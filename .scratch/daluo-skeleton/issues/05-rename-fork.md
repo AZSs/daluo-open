@@ -1,7 +1,7 @@
 # 05 · fork 改名落地执行（@daluo/*）
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 02, 03
 
 ## Question
@@ -17,3 +17,13 @@ Blocked by: 02, 03
 ## 交付
 
 改名后的 fork 包可被内核 workspace 引用、typecheck/test 全绿、**单独 commit**（本 ticket 是执行块：前置决策 resolved 后按 Notes 的执行策略直接落地）。
+
+## Answer
+
+执行完成，commit `4861d8a`（chore: 工程基座落地）。实际产出比 ticket 原标题（改名 fork）更大——按用户"快进落骨架"决定，把 02/03/04 的决策与 05 一并落地：
+- cordis/cosmokit 移入 `packages/`，改名 `@daluo/cordis` / `@daluo/cosmokit`（src 内 import sed、版本号匹配 workspace 链接、删 plugin-include/loader peerDeps、exports → `./src/index.ts`）。
+- 15 fork 文件头部 `@ts-nocheck`；根 `tsconfig.base.json` + 单一根 tsconfig + `vitest.config.ts` + 根协调壳 package.json。
+- husky pre-commit = `npm run check`。**拦截验证**：故意改坏测试 → commit 被拒（`husky - pre-commit script failed (code 1)`），恢复后全绿——强制机关真生效，非纸面纪律。
+- core smoke（`packages/core/test/smoke.test.ts`）：new Context / Service 子类 plugin / emit / dispose + `declare module` augmentation，验证 vendor 改名后跨包可用。typecheck 0 错、vitest 2 用例全绿。
+- 同 commit 同步：`spec/engineering-skeleton.md`（决策 spec）、`spec/tech-stack.md`（fork 路径更新）、`CLAUDE.md`（目录图 → monorepo）、`TODO.md`（首建）。
+- 一个执行中的修正：vitest 配置放根、各包不设 test script（core 曾设 `vitest run` 但 cwd 在包内找不到根配置，改为根统一 `vitest run`）。
