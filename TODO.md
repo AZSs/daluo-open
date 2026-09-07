@@ -12,9 +12,9 @@
   - [x] core 包建包 + smoke 测试（Context/Service/plugin/emit/dispose + augmentation）typecheck 0 错、vitest 2 用例全绿
   - [ ] ~~completeness 子串扫描~~（已决策不做：防误报→绕过）
 
-- [ ] **事件契约 SessionEvent**（基座第一块石头，下一阶段 spec+tdd）
+- [x] **事件契约 SessionEvent**（基座第一块石头）
   - [x] `spec/session-event.md`：事件契约 zod schema + 语义 + 测试决定
-  - [x] core 内实现 + tdd 红绿（schema.ts，13 用例全绿、typecheck 0 错）
+  - [x] core 内实现 + tdd 红绿（schema.ts，18 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
 
 - [x] **fold / 会话真相**：append-only JSONL 事件日志 → fold 重放派生会话态
@@ -22,11 +22,14 @@
   - [x] core 内实现 + tdd 红绿（fold.ts，8 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
 
-- [ ] **JSONL 事件日志存储层**：append-only 落盘（纯文件读写）
+- [x] **JSONL 事件日志存储层**：append-only 落盘（纯文件读写）
   - [x] `spec/jsonl-store.md`：版本头 + 事件本体行 + fail loud + torn tail + 纯文件层决策
-  - [x] core 内实现 + 测试（jsonl.ts，8 用例全绿、typecheck 0 错）
+  - [x] core 内实现 + 测试（jsonl.ts，9 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
-  - [ ] **拼接层（EventLog）**：fold 接 append/load，组成「append→load→fold」闭环——下一个模块
+- [x] **产品 v1 范围与迭代路线** — `spec/product-v1.md`（用户拍板 2026-09-07）
+  - [x] v1 = `@daluo/cli` 跑通真实 agent 会话（CLI + 真实 LLM + bash/read/write 最小集）
+  - [x] 迭代机制 = 四个生长点（SessionEvent / ctx 决策点 / Step / core 消费者包）
+- [ ] **EventLog 拼接层**：append→load→fold 闭环（spec 已审待实现）——封口内核三件套
 - [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）
 - [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
 
