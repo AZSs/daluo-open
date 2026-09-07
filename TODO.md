@@ -45,7 +45,10 @@
   - [x] .env（gitignore）+ .env.example；reasoning 不进事件日志（契约不动）
   - [x] env.ts + client.ts，8 用例全绿、typecheck 0 错、**真实冒烟通过**（真实 key 打 hub 解析 content+reasoning）
   - [ ] 流式 SSE（后续增强）
-- [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
+- [x] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
+  - [x] `spec/decision-points.md`：决策点 = cordis 原生 waterfall 事件 + Events augmentation 类型化
+  - [x] core 内实现（hooks/decision-points.ts：before/request + before/tool + on/error 三事件 + dispatch），8 用例全绿、typecheck 0 错
+  - [x] 接线：决策点消费（接进真实 request/tool step 时调 dispatch）——随真实 step 落地
 
 ## 开发纪律备忘
 
