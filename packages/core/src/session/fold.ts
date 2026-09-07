@@ -1,0 +1,96 @@
+/**
+ * 会话真相投影 fold v1（spec: spec/fold.md）。
+ * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
+ */
+import type { SessionEvent, ContentPart } from './event/schema.ts'
+
+/** 投影出的用户消息（message/user 的投影形态）。 */
+export interface FoldedUserMessage {
+  role: 'user'
+  content: string
+}
+
+/** 投影出的 assistant 消息（message/assistant 的投影形态，content 不含 result）。 */
+export interface FoldedAssistantMessage {
+  role: 'assistant'
+  content: ContentPart[]
+}
+
+export type SessionMessage = FoldedUserMessage | FoldedAssistantMessage
+
+/** 工具调用事实：从 assistant 消息的 tool-call 块扫描建 entry，被 tool/result 补 output。 */
+export interface ToolCallState {
+  toolCallId: string
+  toolName: string
+  input: unknown
+  output?: unknown
+}
+
+export interface FoldedSession {
+  sessionId?: string
+  messages: SessionMessage[]
+  toolCalls: Map<string, ToolCallState>
+}
+
+export function emptySession(): FoldedSession {
+  return {
+    messages: [],
+    toolCalls: new Map(),
+  }
+}
+
+/** 从 assistant 消息 content 的 tool-call 块建 toolCalls entry。 */
+function scanToolCalls(state: FoldedSession, content: ContentPart[]): void {
+  for (const part of content) {
+    if (part.type === 'tool-call') {
+      state.toolCalls.set(part.toolCallId, {
+        toolCallId: part.toolCallId,
+        toolName: part.toolName,
+        input: part.input,
+      })
+    }
+  }
+}
+
+/**
+ * 把单个事件折叠进投影（原地变异 state）。未知 type / result 先于 call → throw。
+ * 注意：调用方必须从 `emptySession()`（或上次 fold 结果）起步，勿对同一 state 折叠两次。
+ */
+export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSession {
+  switch (event.type) {
+    case 'session/created':
+      state.sessionId = event.sessionId
+      return state
+    case 'message/user':
+      state.messages.push({ role: 'user', content: event.content })
+      return state
+    case 'message/assistant':
+      state.messages.push({ role: 'assistant', content: event.content })
+      scanToolCalls(state, event.content)
+      return state
+    case 'tool/result': {
+      const target = state.toolCalls.get(event.toolCallId)
+      if (!target) {
+        throw new Error(`fold: tool/result 找不到对应 tool-call '${event.toolCallId}'`)
+      }
+      target.output = event.output
+      return state
+    }
+    case 'assistant/delta':
+      // 增量事件是渲染过程态，不改变投影事实（spec fold.md 决策 5）。
+      return state
+    default: {
+      // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
+      const _exhaustive: never = event
+      // 运行时兜底：对类型断言/脏输入仍 fail loud。
+      throw new Error(
+        `fold: 无法识别的未知事件 type '${(_exhaustive as { type?: unknown }).type}'（契约演进越界）`,
+      )
+    }
+  }
+}
+
+/** 从事件日志重放得到当前会话状态（全量 reduce）。 */
+export function foldSession(events: readonly SessionEvent[]): FoldedSession {
+  return events.reduce(foldEvent, emptySession())
+}

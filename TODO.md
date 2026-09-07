@@ -18,6 +18,9 @@
   - [x] spec 与实现同 commit 同步
 
 - [ ] **fold / 会话真相**：append-only JSONL 事件日志 → fold 重放派生会话态
+  - [x] `spec/fold.md`：确定性纯函数投影 + 决策（纯函数 / messages+toolCalls / fail loud / foldSession 单入口）
+  - [x] core 内实现 + tdd 红绿（fold.ts，8 用例全绿、typecheck 0 错）
+  - [x] spec 与实现同 commit 同步
 - [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）
 - [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
 
