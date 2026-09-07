@@ -17,10 +17,16 @@
   - [x] core 内实现 + tdd 红绿（schema.ts，13 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
 
-- [ ] **fold / 会话真相**：append-only JSONL 事件日志 → fold 重放派生会话态
+- [x] **fold / 会话真相**：append-only JSONL 事件日志 → fold 重放派生会话态
   - [x] `spec/fold.md`：确定性纯函数投影 + 决策（纯函数 / messages+toolCalls / fail loud / foldSession 单入口）
   - [x] core 内实现 + tdd 红绿（fold.ts，8 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
+
+- [ ] **JSONL 事件日志存储层**：append-only 落盘（纯文件读写）
+  - [x] `spec/jsonl-store.md`：版本头 + 事件本体行 + fail loud + torn tail + 纯文件层决策
+  - [x] core 内实现 + 测试（jsonl.ts，8 用例全绿、typecheck 0 错）
+  - [x] spec 与实现同 commit 同步
+  - [ ] **拼接层（EventLog）**：fold 接 append/load，组成「append→load→fold」闭环——下一个模块
 - [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）
 - [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
 
