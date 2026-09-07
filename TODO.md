@@ -34,7 +34,14 @@
 - [ ] **真实工具集 bash/read/write**（core 内 agent/tools/，不独立发版——发版考量见 spec/tools.md）
   - [x] `spec/tools.md`：Tool 接口 + 三工具（read/write/bash）+ error-result 语义 + core 内目录
   - [x] core 内实现（agent/tool.ts + agent/tools/*.ts），8 用例全绿、typecheck 0 错
-  - [ ] tool 循环接入（tool-loop：transport tool_calls 解析 → dispatch → 执行 → result 回 LLM）
+  - [x] **tool 循环**（tool-loop：transport tool_calls 解析 → tool-dispatch 执行 → result 回 LLM 继续）
+    - [x] `spec/tool-loop.md`：ChatMessage tool role + LlmToolCall(Wire) + to-llm 映射 + tool-dispatch step + 游标回归
+    - [x] transport 解析 tool_calls（HTTP 400 教训：请求 function 嵌套 / 响应扁平，已记 spec）
+    - [x] agent/to-llm.ts 纯函数映射 + agent/tool-dispatch.ts step；runner 装配 tools
+    - [x] 22 用例全绿、typecheck 0 错；**真实 tool 冒烟**：LLM 真调 read_file 读到内容并回答
+    - [ ] 沙箱/权限（before/tool plugin）、并行工具、流式+tool_calls（后续）
+    - [ ] dispatch 层 schema 校验：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
+    - [ ] isToolCallPart guard 收进 schema.ts 导出复用（fold/to-llm/tool-dispatch 三处判别谓词重复）
 - [x] **产品 v1 范围与迭代路线** — `spec/product-v1.md`（用户拍板 2026-09-07）
   - [x] v1 = `@daluo/cli` 跑通真实 agent 会话（CLI + 真实 LLM + bash/read/write 最小集）
   - [x] 迭代机制 = 四个生长点（SessionEvent / ctx 决策点 / Step / core 消费者包）

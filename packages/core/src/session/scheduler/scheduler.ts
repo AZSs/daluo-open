@@ -18,6 +18,8 @@ export interface StepContext {
   llm?: import('../../llm/client.ts').LlmClient
   /** cordis Context（dispatch 决策点用）。 */
   decision?: import('@daluo/cordis').Context
+  /** 注册工具集（name → Tool，tool-dispatch step 用）。 */
+  tools?: Record<string, import('../../agent/tool.ts').Tool>
 }
 
 export interface StepOutcome {
