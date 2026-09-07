@@ -1,0 +1,85 @@
+# CLAUDE.md — 大罗（daluo）
+
+大罗是重做 sirius 的**自研独立内核 + 完整产品**。彻底换血——不复刻 MiMoCode / deepseek-harness / sirius-base 的实现，只把它们的教训吸收进来，长自己的骨。dsh / codex / Tianshu / 旧 sirius 都是**参考**，不是基座。
+
+## 为什么重做（背离清单——防重蹈，必须读）
+
+前两代（sirius 主仓 / sirius-base）的技术债，正是大罗要根治的：
+
+1. **loop 硬编码 overflow/compaction/fork/textLoop 分支** —— sirius-base 与主仓都违反了自己 CLAUDE.md 的禁忌。大罗：分支必须是 Step 不是 if。
+2. **双 DI 体系并存** —— 主仓 Effect Context.Service + vendor Cordis 双栈桥接；sirius-base 用 npm cordis 却渗透成结构依赖。大罗：**唯一 DI = fork 的 `@daluo/cordis`**，不引第二套。
+3. **碎片化补丁 + spec 脱节** —— sirius-base 430 commit 里 A39 独占 55 个，complete-gap 行数与实际严重不符、check 脚本 FAIL。大罗：**spec 与实现同 commit 同步**，check 靠 pre-commit hook 强制，不靠自觉。
+4. **产品层空壳** —— sirius-base 承诺 50+ provider 只做了 1 个、无 TUI。大罗：**先做最小可跑闭环，不铺空壳**。
+5. **SQLite 渗透成第二真相** —— sirius-base 承诺 JSONL、实际 session_events 进 SQLite。大罗：事件日志唯一真相，禁 SQLite 当真相。
+
+## 定位
+
+- **Agent 内核 → 完整产品**：内核（event-sourced + 决策点 + 声明式编排）先行并验证，再基于内核长成完整产品（CLI/TUI/server/…）。每一步都要能真正运行，不做空壳。
+- 命名：产品名**大罗**，CLI/包 `daluo`，scope `@daluo/*`。
+
+## 三原则（不可变约束）
+
+1. **会话真相 = 事件日志**（event-sourced）：一切状态从 append-only 事件日志重放（`fold`）得到，禁止日志之外另存「真相快照」。
+2. **决策点可插拔**：工具执行前、请求前、错误处理等每个决策点留拦截口（经 `@daluo/cordis` 的 `ctx`）。
+3. **执行用声明式编排**：主循环是 steps[] 步进调度器，禁止硬编码 overflow/compaction/fork/textLoop 分支。
+
+> 三原则之外全是可替换实现：DI、provider、TUI、持久化后端，都不构成内核约束。
+
+### 原则 1 的豁免：进程内运行态（二等公民）
+
+原则 1 约束「会话领域态」（需崩溃恢复、跨进程续跑的一等公民：消息/goal/task/subagent descriptor）。进程内运行态（后台任务 registry、传输会话、进程内缓存）**进程死即灭、不需冷恢复**，天然不该进日志。
+
+区分标准：**能不能从日志重放重建**。
+- 能 → 可丢弃派生态（缓存），但必须与全量重放等价（有测试保证）。
+- 不能 → 进程内运行态，豁免进日志，但必须声明「非会话真相，进程内可丢弃」，不得被当作真相读写、不得参与 fold/snapshot/compaction。
+
+## 技术栈（详见 `spec/tech-stack.md`）
+
+| 层 | 选择 |
+|---|---|
+| 运行时 | Node.js ≥ 22 |
+| 语言 | TypeScript（strict + noUncheckedIndexedAccess） |
+| 测试 | vitest |
+| 类型检查 | `tsc --noEmit`（零容忍） |
+| 运行时校验 | zod（`z.infer` 单一来源） |
+| 插件化/DI | **`@daluo/cordis`（fork 自 `@deepseek-ai/cordis@4.0.2`，含 `@daluo/cosmokit`）** |
+| LLM transport | 自研（fetch + eventsource-parser） |
+| 持久化 | JSONL（append-only，事件日志唯一真相） |
+
+## 跨模块禁忌（架构红线）
+
+- [红线] 禁止在事件日志之外另存「真相快照」——任何新状态必须由 `fold` 推导。
+- [红线] 禁止 result-sourced（先跑后落库）——事件先追加，投影后推导。
+- [红线] 禁止为决策点引入第二套 DI——唯一 DI 是 `@daluo/cordis`，不引 Effect-TS、不自实现分发器。
+- [红线] 禁止在 loop 里硬编码 overflow/compaction/fork/textLoop 分支——它们是 Step，不是 if。
+- [红线] 禁止 SQLite / 其他存储当事件真相——JSONL append-only 是唯一事件日志；搜索/索引只读派生，不存真相。
+- [红线] 禁止伪造上游血统——注释里写「fork 自 @deepseek-ai/cordis@4.0.2 / 参考 dsh」是事实溯源，但不得出现「我们跟 dsh 一致」这种把参考当依赖的表述。
+- [红线] 事件契约（`SessionEvent` zod schema）是基座第一块石头，改它必须先改 spec + 测试。
+
+## 开发规范
+
+- **TDD**：测试先行，先写测试后写实现。
+- **spec 先行 + 同 commit 同步**：改架构/选型前先落 `spec/`，改完**同一次 commit** 更新 spec——不许 spec 与代码分叉（sirius-base 教训：spec 行数标注失真，spec 与代码分头提交）。
+- **typecheck 零容忍**：`npx tsc --noEmit` 必须 0 错误。
+- **test 全绿才提交**：vitest 全绿才允许 commit。
+- **pre-commit 强制**：`npm test && npx tsc --noEmit` 用 git pre-commit hook 强制执行——不许像 sirius-base 靠手动（手动会失守）。
+- **一次到位，不留技术债**：不做「简化版 + 后续修补」。补丁式碎片化会把大罗变成「更碎的 sirius」，失去重做意义。
+- **每完成一个阶段单独提交**：一个 commit 只做一件事，但**不把一个完整能力拆成几十个碎片 commit**（sirius-base 教训：A39 一个项 55 个 commit）。
+- **TODO 即更新**：每完成一项立即更新 `TODO.md`。
+
+## 完成判据（对齐能力，非对齐上游行数）
+
+- 大罗是**独立内核**——不要求与任何上游「规模同量级」（那是复刻逻辑）。判据是**能真正运行**：真实 exec、真实持久化、真实协议。
+- 声称完成的能力，源码里残留「TODO / 留口 / 后续接 / 精简版 / stub」= 未完成。
+- subagent 独立自审：每个能力完成开独立 subagent 对照设计自审，给「还差的语义」清单，自审通过才算完成。
+
+## 目录（npm workspaces monorepo）
+
+```
+spec/tech-stack.md   技术栈选型
+packages/cordis/     @daluo/cordis，fork 自 @deepseek-ai/cordis@4.0.2（源码直跑，@ts-nocheck 豁免，见 spec/engineering-skeleton.md）
+packages/cosmokit/   @daluo/cosmokit，fork 自 @deepseek-ai/cosmokit@1.8.3（同上）
+packages/core/       @daluo/core，内核（事件契约 SessionEvent / fold / steps 调度器 / JSONL，逐步长出）
+```
+
+> 工程基座落地决策见 `spec/engineering-skeleton.md`（wayfinder 地图 `.scratch/daluo-skeleton/` 的 01-05 ticket 产出）。

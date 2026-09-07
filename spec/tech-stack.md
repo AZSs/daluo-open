@@ -1,0 +1,58 @@
+# 大罗（daluo）技术栈
+
+> 重做 sirius 的独立内核。本文是每一层选型的决策依据，吸取自 sirius-base（偏离初衷）与 sirius 主仓（技术债）的双向教训。原则：**学原则，不搬框架；骨自造，接面用成熟件**——但接面也 fork 进来自己维护，不 npm 依赖。
+
+## 选型一览
+
+| 层 | 选择 | 关键理由（吸取的债） |
+|---|---|---|
+| 运行时 | **Node.js ≥ 22（LTS）** | 主仓选 bun 导致 bun:test/bun:sqlite/Bun.* 全面渗透、不可移植——去 bun 是大工程。Node 22 标准可移植 |
+| 语言 | **TypeScript strict + noUncheckedIndexedAccess** | 两仓共识。event-sourced 场景事件序列索引访问频繁，必须防 `array[i]` 隐式非空 |
+| 类型唯一来源 | **zod（`z.infer`）** | 两仓共识。事件契约、配置、运行时校验单一来源，不手工维护两套类型 |
+| 测试 | **vitest** | sirius-base 用法、TS 原生。不用 bun:test（bun 绑定）、不用 node:test（生态薄） |
+| 插件化/DI | **fork `@deepseek-ai/cordis@4.0.2` → `@daluo/cordis`**（含 `@daluo/cosmokit`） | 三原则的"决策点经 ctx"最小落点是 `ctx.waterfall`/`ctx.plugin`/`ctx.inject`，cordis 全都有且被 dsh 验证。**不 npm 依赖**——fork 进来自己维护（sirius 主仓 vendor Cordis 是正确方向，sirius-base 用 npm 包是错误——breaking change 卡死） |
+| 事件契约 | **zod `SessionEvent`（自研字段，非复刻）** | 两仓都用 zod。字段自己设计，参考 dsh 语义不照抄 |
+| 持久化 | **JSONL append-only（事件日志唯一真相）** | sirius-base 初衷 JSONL、实际偏离到 SQLite（session_events 表 = 第二份真相）。**禁止 SQLite 当真相**。搜索/索引必须是只读派生投影，不存真相 |
+| LLM transport | **自研（fetch + eventsource-parser）** | 内核定位→自研。不引 AI SDK（20+ 包太重）。overflow/错误分类必须自研掌控 |
+| 编排 | **声明式 steps[] 步进调度器** | sirius-base 与主仓都犯的债：loop 硬编码 overflow/compaction/fork/textLoop 分支。分支必须是 Step 不是 if |
+| 工具系统 | 最小集起步（bash/read/write）→ 按需长 | 第一天能读改跑代码即可，不铺 50+ 工具（sirius-base 承诺 50+ provider 没兑现=空壳债） |
+
+## 为什么 fork cordis 而不自研 / 不 npm 依赖
+
+三个候选对比：
+
+| 方案 | 结论 |
+|---|---|
+| npm `@deepseek-ai/cordis` | **否**。sirius-base 用它，上游 breaking change 会卡死整个内核（4.0.1→4.0.2 已在动） |
+| 自研最小 ctx | **否**。用户决策"可以引框架，但希望 fork"。自研会重复 cordis 的 fiber/effect/waterfall 黑魔法，且不成熟 |
+| **fork `@deepseek-ai/cordis`** | **是**。MIT、2693 行（cordis）+ 477 行（cosmokit）、dsh 已验证、有 arxiv 论文背书。fork 改名 `@daluo/cordis`，源码自己维护，不依赖上游节奏 |
+
+### fork 范围（已复制到 `packages/cordis/` + `packages/cosmokit/`，见 engineering-skeleton.md）
+
+- `packages/cordis/`：完整 9 文件 2693 行（context/events/fiber/logger/reflect/registry/service/utils/index）
+- `packages/cosmokit/`：完整 6 文件 477 行（array/misc/string/time/types/index）
+- cordis 运行时依赖仅 `@standard-schema/spec`（npm 真包，可装）+ `@daluo/cosmokit`（改名后，workspace 版本号匹配链接）
+- 不 fork：loader/schemastery/include/hmr/timer/group/logger-console（cordis 的插件生态，`@daluo/cordis` 核心用不到，等需要再按需 fork）
+
+### fork 后已完成适配（skeleton commit，见 engineering-skeleton.md）
+
+1. ✅ 包名改名：`@deepseek-ai/cordis` → `@daluo/cordis`、`@deepseek-ai/cosmokit` → `@daluo/cosmokit`（含 src 内 import 批量 sed）
+2. ✅ vendor 严格度：15 个 fork 源码文件头部 `// @ts-nocheck`（daluo 严格 tsconfig 下豁免，运行时 smoke 兜底）；单一根 `tsconfig.base.json` 一管到底
+3. ✅ 源码直跑：各包 package.json `exports` 指向 `./src/index.ts`，bundler moduleResolution + `allowImportingTsExtensions`，不预构建 lib
+
+## 参考（学设计，不搬代码）
+
+| 上游 | 学的点 |
+|---|---|
+| dsh（deepseek-harness） | cordis 用法、event-sourced 语义、plugin 组织——**设计参考** |
+| codex-rs | `PluginManifest<Resource>` 泛型资源映射思路（声明式描述插件能力） |
+| Tianshu-harness | 插件 zod manifest 校验 + 动态 import + 失败隔离思路 |
+| sirius 主仓 | vendor Cordis 是正确方向（教训）；Effect 双栈是债（不引） |
+
+## 三原则（承自 sirius-base，大罗宪法）
+
+1. **会话真相 = 事件日志**（event-sourced）：一切状态从 append-only 日志 fold 重放，禁止日志之外另存真相快照。
+2. **决策点可插拔**：工具执行前/请求前/错误处理等决策点经 `ctx`（cordis waterfall/事件），禁止硬编码 if 分支。
+3. **执行用声明式编排**：主循环是 steps[] 调度器，禁止在 loop 里硬编码 overflow/compaction/fork/textLoop。
+
+> 详见根 CLAUDE.md。三原则之外全是可替换实现（DI/provider/TUI/持久化后端）。

@@ -1,0 +1,25 @@
+{
+  "name": "@daluo/daluo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "大罗 — 自研 agent 内核 + 完整产品（重做 sirius）",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "husky": "^9.1.7",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,28 @@
+# 大罗 TODO
+
+> 规则（CLAUDE.md）：每完成一项立即勾选 + 对应 commit hash；test 全绿 + `tsc --noEmit` 0 错才允许勾选。
+
+## 里程碑
+
+- [x] **工程基座（skeleton）** — wayfinder 地图 `.scratch/daluo-skeleton/` 01-05 产出；决策 spec `spec/engineering-skeleton.md`
+  - [x] sirius / sirius-base 前代工程骨架对照研究（research/01）
+  - [x] npm workspaces monorepo：cordis/cosmokit fork 移入 `packages/`，改名 `@daluo/cordis` / `@daluo/cosmokit`，根 = 协调壳
+  - [x] vendor 严格度：15 fork 文件 `@ts-nocheck`；单一 `tsconfig.base.json`；源码直跑（exports → `./src/index.ts`）
+  - [x] husky pre-commit = `npm run check`（tsc + vitest 全绿）；`.gitignore`；`spec/engineering-skeleton.md`
+  - [x] core 包建包 + smoke 测试（Context/Service/plugin/emit/dispose + augmentation）typecheck 0 错、vitest 2 用例全绿
+  - [ ] ~~completeness 子串扫描~~（已决策不做：防误报→绕过）
+
+- [ ] **事件契约 SessionEvent**（基座第一块石头，下一阶段 spec+tdd）
+  - [ ] `spec/session-event.md`：事件契约 zod schema + 语义 + 测试决定
+  - [ ] core 内实现 + tdd 红绿
+  - [ ] spec 与实现同 commit 同步
+
+- [ ] **fold / 会话真相**：append-only JSONL 事件日志 → fold 重放派生会话态
+- [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）
+- [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
+
+## 开发纪律备忘
+
+- pre-commit 已强制：`husky`（.husky/pre-commit → `npm run check`）。
+- typecheck 零容忍：`npx tsc --noEmit`；test 全绿：`npm test`（vitest）。
+- 改架构先落 spec/，改完**同一次 commit** 更新 spec。
