@@ -22,6 +22,9 @@
 - [monorepo 布局与依赖契约](issues/02-workspace-layout.md)：**全收 `packages/*`**——cordis→packages/cordis、cosmokit→packages/cosmokit、内核→packages/core，改名 `@daluo/*`；根 = 私有协调壳（`workspaces:["packages/*"]`）；cordis 依赖 `@daluo/cosmokit: workspace:*`、`@standard-schema/spec` 唯一真包、删除 plugin-include/loader peer；exports 指 `src/*.ts` 源码直跑。
 - [tsconfig 体系与 vendor 严格度边界](issues/03-tsconfig-regime.md)：**逐文件 `@ts-nocheck` + 单一严格 tsconfig**（sirius 路）——根 base = strict+noUncheckedIndexedAccess+bundler+noEmit；vendor 15 文件顶部 @ts-nocheck 仍留 include；core 用 `declare module` 补 cordis ctx/事件类型（研究确认是 cordis DI 骨架绕不开的接缝）。
 - [纪律基建（force hook / TODO / spec 组织）](issues/04-discipline-infra.md)：**husky pre-commit** 跑 `npm run check`（typecheck+vitest 全绿才放行）；check 最小化、**不写子串 completeness 扫描**（防误报→绕过）；spec 机器校验后置到能力 spec（用契约 zod 被代码引用做天然同步，不靠行数标注）；建 .gitignore、TODO.md。
+- [fork 改名落地执行（@daluo/*）](issues/05-rename-fork.md)：commit `4861d8a` 落地整副骨架——packages/* 布局 + 改名 + @ts-nocheck 豁免 + 根 tsconfig/协调壳 + husky pre-commit + core smoke；**拦截验证通过**（坏测试被 pre-commit 拒、恢复后全绿）。spec/engineering-skeleton.md、CLAUDE.md 目录、TODO.md 同 commit 同步。vitest 改根统一跑（修正：core 内跑找不到根配置）。
+
+**地图完成**：5 张 ticket 全部 resolved，destination（工程基座落地可运行）已达——仓库可 install/typecheck/test/pre-commit 全绿，`packages/core` 就绪可写 SessionEvent。内核开发转入 spec+tdd 主链（to-spec → tdd），本图归档。
 
 ## Not yet specified
 
