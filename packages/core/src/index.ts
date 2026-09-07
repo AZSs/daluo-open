@@ -8,8 +8,9 @@
  * - JSONL 事件日志存储层 v1（spec/jsonl-store.md，append/load 纯读写，9 用例全绿）。
  * - 会话事件日志 EventLog v1（spec/event-log.md，append→落盘→fold 闭环，11 用例全绿）。
  * - 声明式 steps 调度器 v1（spec/scheduler.md，outcome 驱动游标 + textLoop/overflow 检测 step，19 用例全绿）。
+ * - LLM transport v1（spec/llm-transport.md，env 配置 + 非流式 chat.completions，真实冒烟通过，8 用例全绿）。
  *
- * 待长出（见 spec/ 与 TODO.md）：决策点体系、LLM transport、@daluo/cli。
+ * 待长出（见 spec/ 与 TODO.md）：决策点体系、@daluo/cli。
  */
 export { Context, Service } from '@daluo/cordis'
 
@@ -22,3 +23,5 @@ export * from './session/scheduler/steps/text-loop.ts'
 export * from './session/scheduler/steps/detect-text-loop.ts'
 export * from './session/scheduler/steps/recover-text-loop.ts'
 export * from './session/scheduler/steps/overflow.ts'
+export * from './llm/env.ts'
+export * from './llm/client.ts'

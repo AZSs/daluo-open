@@ -3,3 +3,8 @@ dist/
 *.tsbuildinfo
 .DS_Store
 *.log
+
+# 本地凭证（LLM key 等），绝不进 git
+.env
+.env.*
+!.env.example

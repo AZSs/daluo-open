@@ -1,0 +1,106 @@
+# LLM transport v1（环境配置 + 非流式 chat.completions）
+
+> 状态：**accepted（已实现，typecheck 0 错 + env/client 单测 11 用例全绿 + smoke 文件落盘真跑通过）**。tech-stack 定案：自研 transport（fetch + 手动解析，不引 AI SDK）。真实协议判据的验证点。
+> 目标端点（已实测确认）：`https://api.example.com/hub/v1/chat/completions`（OpenAI 兼容，Authorization: Bearer，model `deepseek-v4-flash`，HTTP 200 + 标准 chat.completion 返回）。
+> 实现落 `packages/core/src/llm/`。真实冒烟（2026-09-07 用 .env 真实 key 打 hub）：content + reasoning_content + finishReason + usage 全解析成功；`llm.smoke.test.ts` 已落盘，无 key 环境 skipIf 自动跳过。
+
+## Problem Statement
+
+内核的 agent 循环需要真实 LLM 响应，但目前没有任何网络层。tech-stack 指定自研 transport。需要：读环境配置（endpoint/key/model）+ 一个发非流式 chat.completions 请求、解析响应的纯网络客户端。
+
+## Solution
+
+两个部分：
+1. **环境配置**：`.env`（gitignore）+ `env.ts` zod 校验（缺失必填启动即报，fail loud）。
+2. **LlmClient**：纯网络层，`complete(messages)` 发一次非流式请求 → 返回 `{ content, reasoning }`。**不碰 EventLog/step/session**——它只收发，落事件是上层（调度/agent step）的事。
+
+### 领域语言
+
+**transport**：LLM 的网络通道，纯收发不落状态。
+_Avoid_: 把 sessionId/seq 知识塞进 transport（那是 EventLog/调度层的事）。
+
+**reasoning**：模型的思维链（deepseek 系返回 `reasoning_content`）。transport 返回它，但**不进事件日志**（非会话真相，仅显示/诊断用）。
+_Avoid_: 为 reasoning 改 SessionEvent 契约。
+
+## Implementation Decisions
+
+### 1. 环境配置
+
+`.env`（根，gitignore 排除——key 是真实凭证，绝不进 commit）：
+```
+DALUO_LLM_BASE_URL=https://api.example.com/hub/v1
+DALUO_LLM_API_KEY=sk-...
+DALUO_LLM_MODEL=deepseek-v4-flash
+```
+
+`packages/core/src/llm/env.ts`：
+```ts
+const EnvSchema = z.object({
+  DALUO_LLM_BASE_URL: z.string().url(),
+  DALUO_LLM_API_KEY: z.string().min(1),
+  DALUO_LLM_MODEL: z.string().min(1),
+})
+export interface LlmConfig { baseUrl, apiKey, model }
+export function loadLlmConfig(env: NodeJS.ProcessEnv): LlmConfig  // parse fail → throw（fail loud）
+```
+
+- `.env` 用 `dotenv` 或 Node 手动读？**测试不依赖 .env**——`loadLlmConfig` 收 env 对象入参（注入），调用方（CLI/后续）负责读 .env 传入。core 不直接读 process.env，保持可测。
+- zod 单一来源（tech-stack）。
+
+### 2. LlmClient（非流式 chat.completions）
+
+```ts
+export interface ChatMessage {
+  role: 'user' | 'assistant' | 'system'
+  content: string
+}
+
+export interface LlmResponse {
+  content: string          // 最终正文
+  reasoning?: string       // 思维链（deepseek reasoning_content），不进日志
+  finishReason: string
+  usage?: { promptTokens: number; completionTokens: number }
+}
+
+export class LlmClient {
+  constructor(config: LlmConfig)
+  async complete(messages: readonly ChatMessage[]): Promise<LlmResponse>
+}
+```
+
+- `complete`：`fetch(baseUrl + '/chat/completions', { method POST, headers: { Authorization: Bearer <key>, Content-Type: application/json }, body: JSON.stringify({ model, messages, stream: false }) })`。
+- 响应非 2xx → throw（带 status + body 摘要，fail loud）。
+- 解析 `choices[0].message`：`content` + `reasoning_content`（存在则取，deepseek 返回）→ `{ content, reasoning }`。
+- `finish_reason` / `usage` 透出。
+- 不做 tool-call 解析（v1 纯文本；工具调用是后续模块）。
+- timeout（AbortSignal）——请求卡死不能挂循环。默认如 120s，可配。
+
+### 3. 不碰 EventLog / step / 契约
+
+- LlmClient 无 sessionId/seq 概念。它返回纯响应，由上层 step（request step 未来成文件时）决定 append 哪些事件。
+- reasoning 不 append（决策 Q1），契约零改动。
+
+### 4. 测试：不发真实网络（默认）+ 真实冒烟（手动）
+
+- 单测用 mock fetch（注入 fetch 实现，返回固定 JSON）——不真打 hub，测试确定性。
+- **真实冒烟**：一个 `llm.smoke.test.ts` 用 `.env` 真实 key 真打一次 hub（标 `smoke`，CI/默认 vitest 跳过或仅本地跑）——验证真实协议。pre-commit 的 `npm run check` 不跑 smoke（避免 CI 依赖真实网络/key）。
+
+## Testing Decisions
+
+- **测什么**：env 解析 + complete 的请求构造/响应解析/错误路径。
+- **好测试的样子**：①loadLlmConfig 合法 env → LlmConfig；②缺 DALUO_LLM_API_KEY → throw；③base URL 非 url → throw；④complete 用 mock fetch 发正确 URL/header/body；⑤mock 响应含 content+reasoning_content → 解析出 { content, reasoning }；⑥非 2xx → throw；⑦timeout/abort → throw；⑧mock 响应缺 choices/message → throw（fail loud，不静默空成功）；⑨baseUrl 尾斜杠不产生 `//`。
+- **在哪测**：`packages/core/test/llm/env.test.ts` + `llm.test.ts`。smoke 单独文件。
+- **seam 确认**：fetch 注入（LlmClient 构造收 fetch 实现），不真发网络。
+
+## Out of Scope
+
+- 流式 SSE（后续增强）。
+- tool-call / function calling 解析。
+- EventLog append / request step（上层）。
+- 决策点体系（transport 之上）。
+- 多 provider / 重试 / fallback。
+
+## Further Notes
+
+- key 安全：`.env` 进 `.gitignore`；测试不读真实 key；smoke 测试本地跑且不入 pre-commit。
+- 端点已实测：`/hub/v1/chat/completions` HTTP 200，deepseek-v4-flash 返回 `content` + `reasoning_content`。

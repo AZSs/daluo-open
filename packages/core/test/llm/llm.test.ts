@@ -1,0 +1,111 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { LlmClient } from '../../src/llm/client.ts'
+import type { LlmConfig } from '../../src/llm/env.ts'
+
+/** LlmClient 非流式 chat.completions（spec/llm-transport.md 决策 2：纯网络层，fetch 注入）。 */
+
+const config: LlmConfig = {
+  baseUrl: 'https://api.example.com/hub/v1',
+  apiKey: 'sk-test',
+  model: 'deepseek-v4-flash',
+}
+
+function mockFetchResponse(body: unknown, status = 200): typeof fetch {
+  return vi.fn(async () =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+  ) as unknown as typeof fetch
+}
+
+describe('LlmClient.complete', () => {
+  it('发正确 URL/header/body，解析 content + reasoning', async () => {
+    const fetchMock = mockFetchResponse({
+      id: 'x',
+      object: 'chat.completion',
+      created: 1,
+      model: 'deepseek-v4-flash',
+      choices: [
+        {
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: '你好', reasoning_content: '先想一下' },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    })
+    const client = new LlmClient(config, fetchMock)
+
+    const result = await client.complete([{ role: 'user', content: 'hi' }])
+
+    // 请求构造正确
+    const call = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]!
+    const [url, init] = call as [string, RequestInit]
+    expect(url).toBe('https://api.example.com/hub/v1/chat/completions')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test')
+    const body = JSON.parse(init.body as string)
+    expect(body.model).toBe('deepseek-v4-flash')
+    expect(body.stream).toBe(false)
+
+    // 解析正确
+    expect(result.content).toBe('你好')
+    expect(result.reasoning).toBe('先想一下')
+    expect(result.finishReason).toBe('stop')
+  })
+
+  it('无 reasoning_content 时 reasoning 为 undefined', async () => {
+    const fetchMock = mockFetchResponse({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'hi' } }],
+    })
+    const client = new LlmClient(config, fetchMock)
+
+    const result = await client.complete([{ role: 'user', content: 'x' }])
+    expect(result.content).toBe('hi')
+    expect(result.reasoning).toBeUndefined()
+  })
+
+  it('非 2xx → throw（带 status）', async () => {
+    const fetchMock = mockFetchResponse({ error: 'boom' }, 401)
+    const client = new LlmClient(config, fetchMock)
+
+    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/401/)
+  })
+
+  it('fetch 抛网络错误 → 上抛', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error('network down')
+    }) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+
+    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/network down/)
+  })
+
+  it('超时（abort）→ throw', async () => {
+    // fetch 挂起直到 signal abort
+    const fetchMock = vi.fn((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      }),
+    ) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock, 50) // 50ms 超时
+
+    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/aborted/)
+  })
+
+  it('choices 缺失 → throw（不静默返回空成功）', async () => {
+    const fetchMock = mockFetchResponse({ choices: [] })
+    const client = new LlmClient(config, fetchMock)
+
+    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/choices/)
+  })
+
+  it('baseUrl 尾斜杠不会造成双斜杠 URL', async () => {
+    const fetchMock = mockFetchResponse({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'hi' } }],
+    })
+    const client = new LlmClient({ ...config, baseUrl: 'https://x.com/v1/' }, fetchMock)
+
+    await client.complete([{ role: 'user', content: 'x' }])
+    const call = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]!
+    expect((call as [string])[0]).toBe('https://x.com/v1/chat/completions')
+  })
+})
