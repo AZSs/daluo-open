@@ -84,11 +84,13 @@ run: append assistant 事件：
 **tool-dispatch step**（新）：
 ```ts
 run:
-  - 读 fold 态最后一个 assistant 消息的 tool-call 块
-  - 每个：dispatch before/tool 决策点（可拦）→ 找注册工具执行 → append tool/result（output 或 error）
+  - 消费 fold 态 toolCalls 里「待执行」的 call（有 entry 无 output = 刚声明未执行）——单一真相源，
+    不反向扫 messages（fold 已把 tool-call 块提取进 toolCalls；历史已执行的都有 output）
+  - 每个：dispatch before/tool 决策点（可拦/改名）→ 找注册工具执行 → append tool/result（output 或 error）
   - 有执行错误：tool/result 带 error message（LLM 看错继续）
   - → {next:'request'}（游标回归，LLM 看结果继续）
 ```
+- 零工具集 / 无待执行 call → fail-loud throw（装配错防御，见 Testing「装配错保护」）。
 
 - 工具注册：StepContext 加 `tools?: Record<string, Tool>`（name → Tool），runner 装配。
 - 护栏：scheduler 已有 MAX_STEPS 1000，tool 循环天然受其限；若需更严 tool 轮数，step 内计数器（经 ctx）——v1 用 scheduler 护栏即可，不加第二计数。
