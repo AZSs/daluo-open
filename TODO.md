@@ -40,6 +40,11 @@
   - [x] Step.run(ctx, log)：ctx 承载决策点拦截面 + v1 overflow 注入信号
   - [x] spec 与实现同 commit 同步
   - [ ] textLoop/overflow 的 recovery 随真实 LLM agent 流验证（transport 接入后）；request/tool-dispatch step 成文件
+- [ ] **LLM transport**：自研 fetch 非流式 chat.completions（端点已实测 hub/v1）
+  - [x] `spec/llm-transport.md`：env 配置（zod）+ LlmClient 纯网络层（fetch 注入）
+  - [x] .env（gitignore）+ .env.example；reasoning 不进事件日志（契约不动）
+  - [x] env.ts + client.ts，8 用例全绿、typecheck 0 错、**真实冒烟通过**（真实 key 打 hub 解析 content+reasoning）
+  - [ ] 流式 SSE（后续增强）
 - [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
 
 ## 开发纪律备忘
