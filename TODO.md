@@ -29,7 +29,10 @@
 - [x] **产品 v1 范围与迭代路线** — `spec/product-v1.md`（用户拍板 2026-09-07）
   - [x] v1 = `@daluo/cli` 跑通真实 agent 会话（CLI + 真实 LLM + bash/read/write 最小集）
   - [x] 迭代机制 = 四个生长点（SessionEvent / ctx 决策点 / Step / core 消费者包）
-- [ ] **EventLog 拼接层**：append→load→fold 闭环（spec 已审待实现）——封口内核三件套
+- [x] **EventLog 拼接层**：append→load→fold 闭环（封口内核三件套）
+  - [x] `spec/event-log.md`：create/restore 双入口 + append 校验单调 + 进程内态豁免 + 等价测试
+  - [x] core 内实现 + tdd（event-log.ts，10 用例全绿、typecheck 0 错）
+  - [x] spec 与实现同 commit 同步
 - [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）
 - [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
 
