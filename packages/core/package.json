@@ -13,6 +13,7 @@
   "license": "MIT",
   "dependencies": {
     "@daluo/cordis": "0.1.0",
-    "@daluo/cosmokit": "0.1.0"
+    "@daluo/cosmokit": "0.1.0",
+    "zod": "^4.0.0"
   }
 }

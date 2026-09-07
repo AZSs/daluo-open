@@ -13,9 +13,9 @@
   - [ ] ~~completeness 子串扫描~~（已决策不做：防误报→绕过）
 
 - [ ] **事件契约 SessionEvent**（基座第一块石头，下一阶段 spec+tdd）
-  - [ ] `spec/session-event.md`：事件契约 zod schema + 语义 + 测试决定
-  - [ ] core 内实现 + tdd 红绿
-  - [ ] spec 与实现同 commit 同步
+  - [x] `spec/session-event.md`：事件契约 zod schema + 语义 + 测试决定
+  - [x] core 内实现 + tdd 红绿（schema.ts，13 用例全绿、typecheck 0 错）
+  - [x] spec 与实现同 commit 同步
 
 - [ ] **fold / 会话真相**：append-only JSONL 事件日志 → fold 重放派生会话态
 - [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）

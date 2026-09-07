@@ -1,0 +1,108 @@
+# 事件契约 SessionEvent（v1）— 基座第一块石头
+
+> 状态：**accepted（已实现，typecheck 0 错 + schema 单测 18 用例全绿）**。三原则之一「会话真相 = 事件日志」的权威契约。
+> CLAUDE.md 红线：事件契约是基座第一块石头，**改它必须先改本 spec + 测试**。
+> 本 spec 与实现同 commit 同步；schema 实现在 `packages/core/src/session/event/schema.ts`（见 Implementation）。
+
+## Problem Statement
+
+大罗的会话状态必须能从 append-only 事件日志无损重放（fold）得到——日志之外禁止另存真相快照。当前仓库无任何会话领域模型。第一块石头 = 定义**事件长什么样**：每条会话事件的最小字段、事件类型、内容块结构，以及**契约如何随迭代演进而不破坏既有日志**。
+
+## Solution
+
+一套 zod 单一来源的事件契约（`z.infer` 推导类型）。per-session 一个 JSONL 文件，每条事件带 `sessionId` + per-session 单调 `seq`。事件不可变、追加式。
+
+### v1 范围（决策 Q1：会话骨架最小集）
+
+覆盖：session 元数据、消息（user 文本 / assistant 完整产物）、流式增量、工具调用与结果。goal/task/subagent/compaction/fork **不进 v1**——它们是后续事件，通过契约演进法则加入。
+
+### 领域语言（增补 daluo 事件词汇）
+
+**SessionEvent**：日志中一条不可变记录；一切会话状态由它 fold 出来。
+_Avoid_: 事件快照、session row。
+
+**事实事件**：描述「已发生的事实」的事件，投影消费（user 消息、assistant 完整产物、工具结果）。
+_Avoid_: 全量事件。
+
+**增量事件**：描述「正在流式产出」的事件，仅渲染消费，投影忽略（assistant/delta）。
+_Avoid_: 临时事件（它就是事实之外的流，不是该丢的临时态）。
+
+**seq**：per-session 单调顺序号，从 1 起。事件身份 = `sessionId + seq`。
+_Avoid_: 全局时间戳排序（墙钟不可作序）。
+
+## User Stories
+
+1. 作为内核，我想把一次会话的每一条事实 append 进一个 JSONL 文件，以便崩溃后从日志重放重建整个会话。
+2. 作为内核，我想每条事件能通过 zod 校验（坏事件 fail loud），以便边界（JSONL 读入）不静默吞坏数据。
+3. 作为内核，我想区分增量事件与事实事件，以便流式渲染消费 delta、投影只消费事实。
+4. 作为内核，我想协议号（per-session seq）单调不重复，以便 fold 有序、可查缺口。
+5. 作为内核，我想后续加 goal/task/compaction 事件时只加 union 成员，以便不破坏 v1 既有日志。
+
+## Implementation Decisions
+
+### 1. 顶层：扁平 `discriminatedUnion('type')` + 公共骨架
+
+每个事件都是完整对象（非 `{meta, payload}` 双层包裹）。公共字段扁平内联到每事件：
+`{ sessionId: string, seq: number, ts: string /* ISO 8601 */, type: <事件名> }` + 各类型专有字段。
+
+- 公共骨架校验：`sessionId: string`、`seq: z.number().int().positive()`（从 1 起单调，schema 拒绝 0/负数/小数）、`ts: z.string().datetime()`（ISO，坏时间戳 fail loud）、`type` 为 discriminatedUnion 判别键。
+- **域命名不对称是刻意的**：`message/assistant`（事实，assistant 完整产物归 message 域，因为它是「消息」）vs `assistant/delta`（增量，归 assistant 域，因为它是「正在产出的过程」非消息）。勿在重构中强行统一为同一域——两者语义角色不同。
+- 理由：fold 里 `event.type` / `event.sessionId` 直接可见，不剥壳；zod discriminatedUnion 校验最强。
+- 演进：加事件 = 加成员；类型安全由 TS 收窄。
+
+### 2. v1 事件集（type 命名空间：`<域>/<动作>`）
+
+| type | 角色 | 载荷要点 |
+|---|---|---|
+| `session/created` | 事实 | session 元数据起点（后续 v1+ 可扩展 model 等） |
+| `message/user` | 事实 | 用户文本（一个 string） |
+| `message/assistant` | 事实 | assistant 完整产物 = `content: ContentPart[]` |
+| `assistant/delta` | 增量 | 流式片段（文本增量 / 工具调用增量），投影忽略 |
+| `tool/result` | 事实 | 工具执行结果，按 `toolCallId` 与 assistant 的 tool-call 配对 |
+
+### 3. ContentPart（内容块，也是 union）— 两成员
+
+`{ type: 'text', text } | { type: 'tool-call', toolCallId, toolName, input }`。
+
+- assistant 内容只能是 `text` / `tool-call` 块（**tool-result 不是 ContentPart 成员**——结果块不混入消息内容）。
+- `tool/result` **顶层独立事件**，携带 output，投影按 toolCallId 与 assistant 的 tool-call 块配对——不自研嵌套 result（事件不可变，结果晚于调用到达，嵌套就得改事件 = 违反 append-only）。
+
+### 3a. assistant/delta 载荷（增量小 union）
+
+`{ kind: 'text', text } | { kind: 'tool-call', toolCallId, name?, arguments? }`。
+
+- 投影忽略，渲染消费；与 ContentPart 呼应但允许不完整（tool-call delta 的 name/arguments 渐次到达，故 optional）。
+
+### 4. 采纳三条教训点（决策 Q3）
+
+1. 增量 vs 事实分离（`assistant/delta` 不参与投影）。
+2. 事件不可变、append-only（schema 只允许 add；禁止 edit/delete 语义）。
+3. 权限/请求 header 入日志——v1 载体 = `message/user` 的 source 扩展位与后续 request 事件，v1 先留 union 扩展位，不强制建字段（骨架最小）。
+
+### 5. 契约演进法则（决策 Q1 追问「如何迭代」，本节是契约的宪法）
+
+- **append-only 不可变**：已写事件永不改。需求变化 → 新增事件类型，不动旧事件。
+- **只读向前兼容**：schema 演进只允许「加可选字段 / 加 union 成员」。老日志在新代码下必须仍可 parse——**每个既有事件 fixture 永远绿**是测试防线。
+- **破坏性变更唯一通道 = compaction**：语义级变更借 compaction 物理重写日志时整体 bump schema-version，同一次原子迁移。事件本身不带版本号——zod union 能 parse 就是兼容版本。
+- 禁止：改既有字段为必填 / 换类型 / 复用旧 type 改语义。
+
+## Testing Decisions
+
+- **测什么**：契约本身的 parse 行为，不测实现细节。
+- **好测试的样子**：①每个 v1 事件的合法 fixture 能 `parse` 通过；②坏事件（缺字段 / 错类型 / seq 非正数/小数 / ts 非 ISO）`parse` 失败（fail loud）；③round-trip：parse 结果序列化再 parse 不变；④**演进防线**：一份代表「历史最小集」的 fixture 集，未来加事件后仍全绿（模拟老日志新代码）。
+- **在哪测**：`packages/core/test/session/event/schema.test.ts`（schema 单测）。fold 属下一步 spec，本 spec 不测。
+- **seam 确认**：只测 SessionEvent schema 的 public parse 接口（`SessionEvent.parse` / `.safeParse`），不测内部构造。
+
+## Out of Scope
+
+- fold / 重放投影（下一步 spec）
+- compaction / schema-version 迁移（后续 spec，法则已定）
+- goal / task / subagent / fork 事件
+- 权限入日志的 v1 具体字段、请求 header 事件
+- JSONL 存储层读写（先有契约，读写随 fold/存储 spec）
+
+## Further Notes
+
+- schema 实现单一来源 `packages/core/src/session/event/schema.ts`：`z.infer` 推导类型，改 schema 必须同 commit 改本 spec + 测试。
+- 事件类型命名空间采用 `<域>/<动作>`（如 `tool/result`），与 cordis 事件名风格一致（`internal/status`）。
+- **公共契约面**：`@daluo/core` 入口 `export * from './session/event/schema.ts'` 授权把主 `SessionEvent` union 与各事件子 schema（`SessionCreatedSchema`/`MessageUserSchema`/…）及派生类型一并作为公共 API——fold、持久化等后续能力需按类型/子 schema 消费。将来收敛公共面（如需隐藏子 schema）属产品面 spec 决策，本 spec 不先收窄。

@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest'
+
+import { SessionEvent } from '../../../src/session/event/schema.ts'
+
+/** 事件契约 SessionEvent v1 — schema 单测（spec: spec/session-event.md）。 */
+
+describe('SessionEvent.session/created', () => {
+  it('合法 fixture 可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 1,
+      ts: '2026-09-07T00:00:00.000Z',
+      type: 'session/created',
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('seq 为 0 / 负数 / 小数时 fail loud', () => {
+    for (const seq of [0, -1, 1.5]) {
+      const result = SessionEvent.safeParse({
+        sessionId: 's1',
+        seq,
+        ts: '2026-09-07T00:00:00.000Z',
+        type: 'session/created',
+      })
+      expect(result.success).toBe(false)
+    }
+  })
+
+  it('ts 非 ISO 时 fail loud', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 1,
+      ts: 'not-a-date',
+      type: 'session/created',
+    })
+    expect(result.success).toBe(false)
+  })
+})
+
+describe('SessionEvent.message/user', () => {
+  it('合法 fixture 可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 2,
+      ts: '2026-09-07T00:00:01.000Z',
+      type: 'message/user',
+      content: '帮我写个脚本',
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('content 缺失时 fail loud', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 2,
+      ts: '2026-09-07T00:00:01.000Z',
+      type: 'message/user',
+    })
+    expect(result.success).toBe(false)
+  })
+})
+
+describe('SessionEvent.message/assistant（ContentPart）', () => {
+  it('文本 + 工具调用块可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 3,
+      ts: '2026-09-07T00:00:02.000Z',
+      type: 'message/assistant',
+      content: [
+        { type: 'text', text: '我先看看' },
+        { type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: { path: 'a.ts' } },
+      ],
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('assistant 内容拒绝 tool-result 块（结果不是 ContentPart 成员）', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 3,
+      ts: '2026-09-07T00:00:02.000Z',
+      type: 'message/assistant',
+      content: [{ type: 'tool-result', toolCallId: 'call_1', output: 'x' }],
+    })
+    expect(result.success).toBe(false)
+  })
+})
+
+describe('SessionEvent.assistant/delta（增量）', () => {
+  it('文本增量可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 4,
+      ts: '2026-09-07T00:00:03.000Z',
+      type: 'assistant/delta',
+      delta: { kind: 'text', text: '我先' },
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('工具调用增量（name/arguments 渐次到达可缺省）可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 5,
+      ts: '2026-09-07T00:00:04.000Z',
+      type: 'assistant/delta',
+      delta: { kind: 'tool-call', toolCallId: 'call_1' },
+    })
+    expect(result.success).toBe(true)
+  })
+})
+
+describe('SessionEvent.tool/result（顶层事实事件）', () => {
+  it('按 toolCallId 携带结果可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 6,
+      ts: '2026-09-07T00:00:05.000Z',
+      type: 'tool/result',
+      toolCallId: 'call_1',
+      output: { ok: true },
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('缺 toolCallId 时 fail loud', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 6,
+      ts: '2026-09-07T00:00:05.000Z',
+      type: 'tool/result',
+      output: { ok: true },
+    })
+    expect(result.success).toBe(false)
+  })
+})
+
+describe('SessionEvent 坏路径（缺载荷字段 fail loud）', () => {
+  const base = { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z' }
+
+  it('message/user 缺 content', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'message/user' }).success).toBe(false)
+  })
+
+  it('message/assistant 缺 content', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'message/assistant' }).success).toBe(false)
+  })
+
+  it('assistant/delta 缺 delta', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'assistant/delta' }).success).toBe(false)
+  })
+
+  it('tool-call 块缺 toolName', () => {
+    expect(
+      SessionEvent.safeParse({
+        ...base,
+        type: 'message/assistant',
+        content: [{ type: 'tool-call', toolCallId: 'call_1' }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('text 块缺 text', () => {
+    expect(
+      SessionEvent.safeParse({
+        ...base,
+        type: 'message/assistant',
+        content: [{ type: 'text' }],
+      }).success,
+    ).toBe(false)
+  })
+})
+
+/** 演进防线：历史最小集 fixture——未来加事件/字段后仍全绿（老日志新代码可 parse）。
+ * 覆盖 v1 全部 5 事件类型 + delta 两形态 + assistant 的 tool-call 块，任何形态被改都会红。 */
+describe('SessionEvent 演进防线', () => {
+  const historicalFixtures = [
+    {
+      sessionId: 's1',
+      seq: 1,
+      ts: '2026-09-07T00:00:00.000Z',
+      type: 'session/created',
+    },
+    {
+      sessionId: 's1',
+      seq: 2,
+      ts: '2026-09-07T00:00:01.000Z',
+      type: 'message/user',
+      content: '帮我写个脚本',
+    },
+    {
+      sessionId: 's1',
+      seq: 3,
+      ts: '2026-09-07T00:00:02.000Z',
+      type: 'message/assistant',
+      content: [
+        { type: 'text', text: '我先看看' },
+        { type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: { path: 'a.ts' } },
+      ],
+    },
+    {
+      sessionId: 's1',
+      seq: 4,
+      ts: '2026-09-07T00:00:03.000Z',
+      type: 'assistant/delta',
+      delta: { kind: 'text', text: '我先' },
+    },
+    {
+      sessionId: 's1',
+      seq: 5,
+      ts: '2026-09-07T00:00:04.000Z',
+      type: 'assistant/delta',
+      delta: { kind: 'tool-call', toolCallId: 'call_1' },
+    },
+    {
+      sessionId: 's1',
+      seq: 6,
+      ts: '2026-09-07T00:00:05.000Z',
+      type: 'tool/result',
+      toolCallId: 'call_1',
+      output: { ok: true },
+    },
+  ]
+
+  it('历史最小集全部仍可 parse', () => {
+    for (const event of historicalFixtures) {
+      const result = SessionEvent.safeParse(event)
+      expect(result.success, JSON.stringify(event)).toBe(true)
+    }
+  })
+
+  it('round-trip：parse 后序列化再 parse 不变', () => {
+    for (const event of historicalFixtures) {
+      const parsed = SessionEvent.parse(event)
+      const again = SessionEvent.safeParse(JSON.parse(JSON.stringify(parsed)))
+      expect(again.success, JSON.stringify(event)).toBe(true)
+      expect(again.success && again.data).toEqual(parsed)
+    }
+  })
+})
