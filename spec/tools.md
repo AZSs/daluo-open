@@ -1,0 +1,91 @@
+# 真实工具集 v1（bash / read / write）
+
+> 状态：**accepted（已实现，typecheck 0 错 + 工具单测 11 用例全绿）**。让 agent 能真实做事的最小工具集（tech-stack 定案：最小集起步，按需长）。
+> **工具放 core 内 `packages/core/src/agent/tools/`，与内核同仓同版、不独立发版**——发版考量：工具与内核当前强耦合（Tool 接口/契约/循环互相拉扯），独立包发版协调成本 > 收益；等接口稳定、确有第三方自写工具/产品选装工具集需求时再评估拆包（届时 Tool 接口已在 core 稳定，拆是顺手）。
+> 真实执行不沙箱（用户拍板 v1）——本地个人用凭 env key 授权；沙箱/权限经 before/tool 决策点后续接。
+
+## Problem Statement
+
+AgentRunner 目前只会纯文本对话——LLM 说要"读文件"但没有真工具去读。需要真实工具（bash 子进程 / read / write 文件系统），让 agent 能改变现实。tech-stack 定案最小集：bash/read/write。
+
+## Solution
+
+core 内 `agent/tools/`：Tool 接口 + 三个真实工具。工具执行真实子进程/文件系统，失败返回结构化 error（不 throw——工具错误是结果的一部分，回给 LLM 让它决定）。
+
+### 领域语言
+
+**Tool**：一个可被 LLM 调用的具名能力，声明式描述（name + description + JSON schema 参数），执行器真实做事。
+_Avoid_: 把工具参数校验放执行器里（用 schema 声明，LLM 按 schema 生成）。
+
+## User Stories
+
+1. 作为 agent，我想调 `read_file(path)` 读文件内容，以便看到代码再决策。
+2. 作为 agent，我想调 `write_file(path, content)` 写文件，以便产出代码/文本。
+3. 作为 agent，我想调 `bash(command)` 跑命令（读 stdout/stderr/exit code），以便执行/验证。
+4. 作为内核，我想每个工具带 JSON schema 参数声明，以便喂给 LLM 的 tools 参数。
+5. 作为内核，我想工具失败返回结构化结果而非 throw，以便 LLM 能看错误继续（工具错误是输入不是崩溃）。
+
+## Implementation Decisions
+
+### 1. Tool 接口（core 内，`agent/tool.ts`）
+
+```ts
+export interface Tool {
+  name: string
+  description: string
+  /** 参数 JSON schema（OpenAI tools 格式 parameters 部分，喂 LLM 用）。 */
+  parameters: Record<string, unknown>
+  /** 执行；成功 {kind:'success',output}，失败 {kind:'error',message}。 */
+  run(input: Record<string, unknown>): Promise<ToolOutcome>
+}
+
+/** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型，命名避开歧义）。 */
+export type ToolOutcome =
+  | { kind: 'success'; output: unknown }
+  | { kind: 'error'; message: string }
+```
+
+- Tool 接口在 core（tool-dispatch step 要调用/注册工具）——**内核定义抽象，不反向依赖实现**。
+- 三工具实现同放 `core/src/agent/tools/`，同仓同版。
+
+### 2. 三工具（`core/src/agent/tools/`）
+
+- `read_file(path)`：fs.readFile utf8。EACCES/ENOENT → error result。
+- `write_file(path, content)`：fs.writeFile（mkdir 父目录 recursive）。
+- `bash(command)`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 30s）kill。
+
+### 3. 执行方式
+
+- bash 用 execFile('/bin/bash', ['-c', cmd]) 非 shell 字符串拼接（防注入 self——虽然 v1 不沙箱，但 execFile 传数组是正确姿势）。
+- 失败（fs 错误 / 非零 exit / 超时 / spawn 失败）→ `{ kind:'error', message }`，**不 throw**。
+
+### 4. 目录（core 内，非独立包——见头部发版说明）
+
+```
+packages/core/src/agent/tool.ts          # Tool 接口
+packages/core/src/agent/tools/read-file.ts
+packages/core/src/agent/tools/write-file.ts
+packages/core/src/agent/tools/bash.ts
+packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
+```
+
+## Testing Decisions
+
+- **测什么**：三工具的真实行为（真实临时文件/子进程），不 mock。
+- **好测试的样子**：①read_file 读存在的文件返回内容；②read_file 读不存在文件 → error result（不 throw）；③write_file 写文件后可读到；④write_file 自动建父目录；⑤bash echo 返回 stdout；⑥bash 非零 exit → error result 带 code；⑦bash 超时 → error。
+- **在哪测**：`packages/core/test/agent/tools/*.test.ts`（mkdtemp 临时目录，真实 fs/exec）。
+- **seam 确认**：只测 Tool.run 公共接口 + schema 声明存在。
+
+## Out of Scope
+
+- 沙箱/路径白名单/权限（before/tool 决策点后续接）。
+- 更多工具（search/grep/web——按需长）。
+- LLM 集成 / tool 循环（tool-loop spec）。
+- 独立工具包/发版（接口稳定后再评估）。
+
+## Further Notes
+
+- 工具错误是**输入不是崩溃**：error result 回 LLM 让它决策（重试/换法/告诉用户）。
+- 风险声明（v1）：bash 真实执行无沙箱——本地个人用，env key 即授权边界。
+- **发版决策记录**：工具与内核强耦合期同 core 同版；拆独立 `@daluo/tools` 推迟到 Tool 接口稳定、确有独立消费方时。
+- **缺参校验过渡态**：tool-loop 未接前，run 内 typeof 缺参校验是唯一防线（spec _Avoid_ 说校验放 schema/dispatch）；tool-loop 接入后收敛——删 run 内校验，让 dispatch 层按 schema 校验。
