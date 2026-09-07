@@ -21,6 +21,9 @@ describe.skipIf(!hasKey)('LlmClient 真实冒烟', () => {
 
     expect(result.content).toBeTruthy()
     expect(typeof result.finishReason).toBe('string')
-    expect(result.reasoning).toBeDefined() // deepseek-v4-flash 返回思维链
+    // reasoning 是「非会话真相、仅诊断用」，模型版本可能不返回——若存在则须是 string，不硬断言必返
+    if (result.reasoning !== undefined) {
+      expect(typeof result.reasoning).toBe('string')
+    }
   }, 60_000)
 })
