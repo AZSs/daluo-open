@@ -1,0 +1,119 @@
+# 声明式 steps 调度器（v1）
+
+> 状态：**accepted（已实现，typecheck 0 错 + scheduler 单测 19 用例全绿）**。三原则③「执行用声明式编排」的实现：主循环是 steps[] 步进调度器。**CLAUDE.md 红线：禁止在 loop 里硬编码 overflow/compaction/fork/textLoop 分支——它们是 Step，不是 if。**
+> 本 spec 是对前两代（sirius 主仓 agent.ts 1297 行单 for 循环、sirius-base agent.ts 957 行）技术债的结构性根治。
+> 实现落 `packages/core/src/session/scheduler/`。
+
+## Problem Statement
+
+前两代的主循环是**一个巨型 for/while + 无数 if 硬编码**：overflow 恢复、textLoop 检测、compaction、fork 全用计数器和 if 塞在循环体里。结果：任何一个新分支都只能继续往 if 里塞，循环体无限膨胀（1297 行），分支间隐式耦合（计数器在循环顶部声明、在深处判断）。
+
+daluo 要的是：主循环**没有分支关键词**，一切执行分支是**显式的 Step**，它们能组合、能被独立测试、能被替换。
+
+## Solution
+
+一个 outcome 驱动的步进调度器：`steps: Map<StepId, Step>` + 当前游标。调度器每轮只做一件事——取当前 step run，看它返回的 outcome 指向哪，把游标移过去；outcome 说 end 就停。**循环 = 游标回归**（某 step 返回指向早期 step 的 outcome），不需要 for/while。分支 = 某 step 在 run 里检测到条件、返回不同 outcome。
+
+### 领域语言（续）
+
+**Step**：声明式执行单元 `{ id, run }`。run 决定本次要发什么事件、改什么、以及 outcome（下一步）。
+_Avoid_: 把 step 写成 if 分支（step 是编排单元，不是条件）。
+
+**outcome**：step run 的返回，声明「下一步去哪个 step / 结束」。是 step 间唯一通信通道。
+_Avoid_: 全局跳转/隐式共享游标。
+
+**游标回归（loop-as-cursor-return）**：重复执行 = step 返回指向自己的 outcome。textLoop 恢复后回到 request step，就是 request step 再次成为游标。
+_Avoid_: `for (let turn = 0; ; turn++)` 外层计数。
+
+## User Stories
+
+1. 作为内核，我想用 `{ id, run }` 声明 step、把一组 step 注册进调度器，以便循环体本身零分支。
+2. 作为内核，我想 step 返回 outcome（next step id / end）驱动游标，以便分支在 step 的返回值里表达、不经 if 硬编码。
+3. 作为内核，我想某 step 检测到条件后返回指向早期 step 的 outcome，以便 textLoop/overflow 恢复是游标回归而非计数器。
+4. 作为内核，我想调度器暴露「当前 step / 为何停」的可观测状态，以便调试多步流程。
+5. 作为内核，我想一个 step 能发事件进 EventLog（append）并读 fold 态做判断，以便真实 agent 循环（发请求、收结果、检测重复）能由 step 组合。
+
+## Implementation Decisions
+
+### 1. 类型
+
+```ts
+type StepId = string
+
+interface StepOutcome {
+  next: StepId | 'end'
+  /** 可选：调试/审计用原因 */
+  reason?: string
+}
+
+interface Step {
+  id: StepId
+  /** run 里经 ctx 做决策点、append 事件、读状态；返回 outcome 决定下一步。 */
+  run(ctx: StepContext, log: EventLog): Promise<StepOutcome>
+}
+
+interface StepContext {
+  // 决策点拦截口：经 ctx（cordis）——本 spec 只定义存在，具体决策点随各 step 落地
+  // v1: overflow 触发信号注入（模拟 LLM context-overflow 返回；真 LLM 是 transport 替换点）
+  overflow?: { triggered: true } | { triggered: false }
+}
+```
+
+- `run` 拿 `EventLog`（append 事件 + 读 state/snapshot）——事件驱动循环。真实 agent 的「发 LLM 请求」会是某 step 内部经 ctx 调 transport，transport 模块后接。
+
+### 2. 调度器
+
+```ts
+class Scheduler {
+  constructor(steps: Iterable<Step>, initial: StepId)
+  register(step: Step): void
+  async run(log: EventLog, ctx?: StepContext): Promise<RunResult>   // 从 initial 起逐 step，outcome 驱动游标
+}
+```
+
+- `run`：`let current = initial`；`while` 内（这是**唯一的**调度层 while，不含业务分支）取 steps.get(current).run(ctx, log)，得 outcome；`current = outcome.next`；outcome.next === 'end' 则停。ctx 缺省 `{}`（无注入信号时走未溢出路径）。
+- 防死循环：step 数上限（如 1000）——不是业务分支，是调度器护栏。超限 throw。
+- 注册校验：初始 step 必须存在、outcome 指向的 step 必须已注册（否则 throw，fail loud）。
+
+### 3. 分支 = 检测 step 返回不同 outcome（无 if 硬编码）
+
+前代的 textLoop/overflow 恢复在 daluo 表达为：
+- `request` step（run：读 fold 态 → 决定请求内容 → append 请求 → 返回 outcome）。
+- `detect-text-loop` step：读 fold 态里最近的 assistant 消息，检测重复文本模式（纯函数，可从 EventLog snapshot 判断）→ 命中则返回 `{ next: 'recover-text-loop' }`，未命中 `{ next: 'tool-dispatch' }`。
+- `recover-text-loop` step：append 一条恢复指令 → 返回 `{ next: 'request' }`（游标回归）。
+- 溢出同理：`detect-overflow` 读容量信号（v1 用注入的 ctx 信号模拟 LLM 溢出返回）→ `{ next: 'compact' }` → `compact` step append compaction 相关 → `{ next: 'request' }`。
+
+**没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里**——它们全是注册在 steps 里的具名 step，检测逻辑在每个 step 自己的 run 里。
+
+### 4. 验证不靠真 LLM（关键）
+
+textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；overflow 信号 v1 经 ctx 注入（模拟 LLM 返回 overflow）。因此调度机制、游标回归、textLoop/overflow step 的**调度行为**现在就能用 EventLog 事件 + 注入信号真跑验证——真 LLM 是 transport 模块的替换点，不阻塞 steps v1。
+
+### 5. 模块化边界与 v1 落地
+
+**已落（文件）**：调度器机制（scheduler.ts）+ 检测纯函数（steps/text-loop.ts）+ 具名 step 工厂：
+- `detect-text-loop` step（steps/detect-text-loop.ts）：读 fold 态 → 命中回 recover-text-loop / 未命中交 tool-dispatch。
+- `recover-text-loop` step（steps/recover-text-loop.ts）：v1 骨架返回 request（游标回归）；真实恢复（改 prompt）随 LLM transport 接入。
+- `detect-overflow` / `compact` step（steps/overflow.ts）：读 ctx.overflow 注入信号 → compact → 回 request。真实 compaction 引擎后续替换 compact 的 run。
+- request step 未独立成文件——它依赖 LLM transport 的真实动作，v1 由场景测试内联表达（transport 接入时成文件）。tool-dispatch 同理（依赖工具系统）。
+
+真实 LLM transport、真实工具执行、compaction 引擎——后续模块，v1 用 ctx 注入信号占位触发点。骨架 step 的 run 当前只表达「调度路径 + 正确 outcome」，这是 spec 声明的 v1 边界（非隐藏留口）。
+
+## Testing Decisions
+
+- **测什么**：调度器的推进机制 + step 组合行为，不测 LLM。
+- **好测试的样子**：①注册 steps + initial → run 从 initial 逐 step 推进到 end；②step 返回 next 指向另一 step → 游标转移；③textLoop 命中：detect 返回 recover → recover 返回 request → 游标回归（执行序 detect→recover→request→detect，steps.test.ts）；④textLoop 未命中：跳过 recover 直达后续；⑤overflow 信号注入 → compact step → 回 request 且 request 再次执行（requests===2，overflow.test.ts）；⑥outcome 指向未注册 step → throw；⑦循环护栏超限 → throw；⑧step 可经 EventLog append 事件（run 后 log.snapshot 反映）。
+- **在哪测**：`packages/core/test/session/scheduler/` 下 4 文件——`scheduler.test.ts`（推进/校验/护栏）、`text-loop.test.ts`（检测纯函数 + 边界）、`steps.test.ts`（detect/recover/回归组合）、`overflow.test.ts`（overflow/compact + 注入信号）。
+- **seam 确认**：只测 Scheduler.run 的推进 + step 的 run 返回，不测内部游标实现。
+
+## Out of Scope
+
+- 真实 LLM transport（后续模块，v1 注入信号）。
+- compaction 引擎 / fork / 真实工具执行。
+- 决策点体系的具体拦截实现（各 step 落地时经 ctx 加）。
+- 与 CLI 的装配。
+
+## Further Notes
+
+- **本 spec 是 daluo 与前两代的最大背离点**：前代 1297/957 行单循环 + if；本 spec 是零分支主循环 + 具名 step。验证判据 = grep 调度器/主循环无 overflow/textLoop/compaction/fork 关键词。
+- 护栏上限是「调度器不信任 step 会停」的保护，非业务逻辑；与 seq 上限/契约校验同理，属 fail-loud。

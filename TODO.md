@@ -34,6 +34,12 @@
   - [x] core 内实现 + tdd（event-log.ts，10 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
 - [ ] **steps 声明式调度器**：主循环 steps[] 步进（overflow/compaction/fork/textLoop 都是 Step 不是 if）
+  - [x] `spec/scheduler.md`：outcome 驱动游标 + 循环=游标回归 + 分支零硬编码（grep 判据）
+  - [x] core 内实现 + tdd（scheduler.ts + steps/{text-loop,detect-text-loop,recover-text-loop,overflow}.ts，19 用例全绿、typecheck 0 错）
+  - [x] 验证判据：调度器/主循环 grep 无 overflow/textLoop/compaction/fork 业务关键词
+  - [x] Step.run(ctx, log)：ctx 承载决策点拦截面 + v1 overflow 注入信号
+  - [x] spec 与实现同 commit 同步
+  - [ ] textLoop/overflow 的 recovery 随真实 LLM agent 流验证（transport 接入后）；request/tool-dispatch step 成文件
 - [ ] **决策点可插拔**：工具执行前 / 请求前 / 错误处理拦截口（经 ctx）
 
 ## 开发纪律备忘
