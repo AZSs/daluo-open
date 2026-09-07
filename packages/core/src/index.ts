@@ -6,9 +6,10 @@
  * - 事件契约 SessionEvent v1（spec/session-event.md，zod 单一来源，schema 单测全绿）。
  * - 会话真相投影 fold v1（spec/fold.md，确定性纯函数，8 用例全绿）。
  * - JSONL 事件日志存储层 v1（spec/jsonl-store.md，append/load 纯读写，9 用例全绿）。
- * - 会话事件日志 EventLog v1（spec/event-log.md，append→落盘→fold 闭环，10 用例全绿）。
+ * - 会话事件日志 EventLog v1（spec/event-log.md，append→落盘→fold 闭环，11 用例全绿）。
+ * - 声明式 steps 调度器 v1（spec/scheduler.md，outcome 驱动游标 + textLoop/overflow 检测 step，19 用例全绿）。
  *
- * 待长出（见 spec/ 与 TODO.md）：steps 声明式调度器、决策点、LLM transport、@daluo/cli。
+ * 待长出（见 spec/ 与 TODO.md）：决策点体系、LLM transport、@daluo/cli。
  */
 export { Context, Service } from '@daluo/cordis'
 
@@ -16,3 +17,8 @@ export * from './session/event/schema.ts'
 export * from './session/fold.ts'
 export * from './session/storage/jsonl.ts'
 export * from './session/event-log.ts'
+export * from './session/scheduler/scheduler.ts'
+export * from './session/scheduler/steps/text-loop.ts'
+export * from './session/scheduler/steps/detect-text-loop.ts'
+export * from './session/scheduler/steps/recover-text-loop.ts'
+export * from './session/scheduler/steps/overflow.ts'
