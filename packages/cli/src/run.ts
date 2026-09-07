@@ -1,30 +1,26 @@
 #!/usr/bin/env node
 /**
  * daluo CLI v1（薄壳）：读 env → 建 session 目录 → AgentRunner.run → 打印回复 + 日志路径。
- * 用法：daluo run "<prompt>"（从根 .env 读 LLM 配置）。
+ * 用法：daluo run "<prompt>"  或  daluo chat [--resume <log>]
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { AgentRunner, LlmClient, daluoTools, loadLlmConfig } from '@daluo/core'
-
-/** 从根 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
-function loadDotEnv(file: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  if (!existsSync(file)) return out
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z_]+)=(.*)$/)
-    if (m && m[1] !== undefined && m[2] !== undefined) out[m[1]] = m[2]
-  }
-  return out
-}
+import { loadDotEnv, makeNewSessionLogFile } from './cli-shared.ts'
 
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
   const prompt = args[1]
+
+  if (command === 'chat') {
+    const { chatMain } = await import('./chat.ts')
+    await chatMain(args.slice(1))
+    return
+  }
+
   if (command !== 'run' || !prompt) {
-    console.error('用法: daluo run "<prompt>"')
+    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>]')
     process.exit(1)
   }
 
@@ -34,10 +30,9 @@ async function main() {
   const llm = new LlmClient(config)
   const decision = new Context()
 
-  const sessionId = `s-${Date.now()}`
-  const sessionsDir = join(process.cwd(), '.daluo', 'sessions')
-  mkdirSync(sessionsDir, { recursive: true })
-  const logFile = join(sessionsDir, `${sessionId}.jsonl`)
+  const ts = Date.now()
+  const sessionId = `s-${ts}`
+  const logFile = makeNewSessionLogFile(process.cwd(), ts)
 
   const runner = new AgentRunner()
   const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools: daluoTools })

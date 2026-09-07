@@ -48,19 +48,28 @@ function toToolMap(tools: readonly Tool[] | undefined): Record<string, Tool> {
 }
 
 export class AgentRunner {
+  /**
+   * run 一轮：logFile 自动 restore-or-create（restore 对不存在文件 = 空会话）。
+   * 会话身份 = logFile；传同一路径即续跑（created 仅新会话 append，user 每轮 append，seq 续历史末尾）。
+   */
   async run(input: RunInput): Promise<RunOutput> {
-    const log = await EventLog.create(input.logFile)
+    const log = await EventLog.restore(input.logFile) // 新文件 → 空会话；已存在 → 全量重放续跑
+    // sessionId：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId
+    const sessionId = log.state.sessionId ?? input.sessionId
 
-    // append session/created + message/user（seq 1, 2）
+    if (log.snapshot().length === 0) {
+      // 仅新会话 append created
+      await log.append({
+        sessionId,
+        seq: 1,
+        ts: new Date().toISOString(),
+        type: 'session/created',
+      })
+    }
+    // 每轮 append user（seq 续历史末尾）
     await log.append({
-      sessionId: input.sessionId,
-      seq: 1,
-      ts: new Date().toISOString(),
-      type: 'session/created',
-    })
-    await log.append({
-      sessionId: input.sessionId,
-      seq: 2,
+      sessionId,
+      seq: log.snapshot().length + 1,
       ts: new Date().toISOString(),
       type: 'message/user',
       content: input.prompt,
