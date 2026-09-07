@@ -4,16 +4,43 @@
  */
 import type { LlmConfig } from './env.ts'
 
-export interface ChatMessage {
-  role: 'user' | 'assistant' | 'system'
-  content: string
+/** LLM 消息（含 tool role——tool 循环用，spec/tool-loop.md）。 */
+export type ChatMessage =
+  | { role: 'user' | 'system'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: LlmToolCallWire[] }
+  | { role: 'tool'; tool_call_id: string; content: string }
+
+/**
+ * 请求发送的 tool_calls 协议形态（OpenAI）：function 是嵌套对象。
+ * 区别于 LlmToolCall（响应解析的扁平形态，见下）。
+ */
+export interface LlmToolCallWire {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
+/** LLM 要求的工具调用（响应解析扁平形态；name/arguments 直接取）。 */
+export interface LlmToolCall {
+  id: string
+  type: 'function'
+  name: string
+  arguments: string
+}
+
+/** tools 请求参数声明（喂 LLM 知它能调什么）。 */
+export interface LlmToolDef {
+  type: 'function'
+  function: { name: string; description: string; parameters: Record<string, unknown> }
 }
 
 export interface LlmResponse {
-  /** 最终正文。 */
+  /** 最终正文（无 tool_calls 时）。 */
   content: string
   /** 思维链（deepseek reasoning_content）——transport 返回但不进事件日志（非会话真相）。 */
   reasoning?: string
+  /** 非空 = LLM 要求调工具（content 通常为空/结束）。 */
+  tool_calls?: LlmToolCall[]
   finishReason: string
   usage?: { promptTokens: number; completionTokens: number }
 }
@@ -21,7 +48,15 @@ export interface LlmResponse {
 interface RawChatCompletion {
   choices?: {
     finish_reason?: string
-    message?: { content?: string | null; reasoning_content?: string | null }
+    message?: {
+      content?: string | null
+      reasoning_content?: string | null
+      tool_calls?: {
+        id?: string
+        type?: string
+        function?: { name?: string; arguments?: string }
+      }[]
+    }
   }[]
   usage?: { prompt_tokens?: number; completion_tokens?: number }
 }
@@ -41,10 +76,12 @@ export class LlmClient {
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
   ) {}
 
-  /** options.model 可覆盖构造时的 model（决策点 before/request 改 model 用，如 A/B、降级）。 */
+  /**
+   * options.model 覆盖构造 model；options.tools 传工具声明（tool 循环，spec/tool-loop.md）。
+   */
   async complete(
     messages: readonly ChatMessage[],
-    options: { model?: string } = {},
+    options: { model?: string; tools?: readonly LlmToolDef[] } = {},
   ): Promise<LlmResponse> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
@@ -56,7 +93,12 @@ export class LlmClient {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.config.apiKey}`,
         },
-        body: JSON.stringify({ model: options.model ?? this.config.model, messages, stream: false }),
+        body: JSON.stringify({
+          model: options.model ?? this.config.model,
+          messages,
+          stream: false,
+          ...(options.tools && options.tools.length > 0 ? { tools: [...options.tools] } : {}),
+        }),
         signal: controller.signal,
       })
       if (!response.ok) {
@@ -69,9 +111,18 @@ export class LlmClient {
       if (!message) {
         throw new Error('LLM response missing choices[0].message')
       }
+      const toolCalls = (message.tool_calls ?? [])
+        .filter((tc) => tc.id !== undefined && tc.function?.name !== undefined)
+        .map((tc) => ({
+          id: tc.id!,
+          type: 'function' as const,
+          name: tc.function!.name!,
+          arguments: tc.function?.arguments ?? '',
+        }))
       return {
         content: message.content ?? '',
         ...(message.reasoning_content ? { reasoning: message.reasoning_content } : {}),
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
         finishReason: raw.choices?.[0]?.finish_reason ?? '',
         ...(raw.usage
           ? { usage: { promptTokens: raw.usage.prompt_tokens ?? 0, completionTokens: raw.usage.completion_tokens ?? 0 } }

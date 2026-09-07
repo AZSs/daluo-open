@@ -5,10 +5,11 @@
  * typed waterfall 的 Parameters<Events[K]> 即 [value, next]，dispatch 直调无 cast。
  */
 import type { Context } from '@daluo/cordis'
+import type { ChatMessage } from '../llm/client.ts'
 
-/** 请求前待定/可改的 LLM 请求承载（shape 随真实 request step 落地充实）。 */
+/** 请求前待定/可改的 LLM 请求承载（messages 复用 transport ChatMessage 单一类型源）。 */
 export interface PendingRequest {
-  messages: readonly { role: 'user' | 'assistant' | 'system'; content: string }[]
+  messages: readonly ChatMessage[]
   model: string
 }
 

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { AgentRunner, LlmClient, loadLlmConfig } from '@daluo/core'
+import { AgentRunner, LlmClient, daluoTools, loadLlmConfig } from '@daluo/core'
 
 /** 从根 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 function loadDotEnv(file: string): Record<string, string> {
@@ -40,7 +40,7 @@ async function main() {
   const logFile = join(sessionsDir, `${sessionId}.jsonl`)
 
   const runner = new AgentRunner()
-  const result = await runner.run({ prompt, sessionId, logFile, llm, decision })
+  const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools: daluoTools })
 
   console.log(`\n${result.reply}\n`)
   console.log(`日志: ${result.logFile}`)
