@@ -31,6 +31,10 @@
   - [x] core 内实现（agent/runner.ts + agent/request-step.ts），5 用例全绿、typecheck 0 错
   - [x] **真实整链冒烟**：daluo CLI 真 key 打 hub → LLM 回复 → JSONL 落盘 → restore 回同态（三判据达成）
   - [ ] 多轮续跑 / tool 执行循环（transport 支持 function calling 后）
+- [ ] **真实工具集 bash/read/write**（core 内 agent/tools/，不独立发版——发版考量见 spec/tools.md）
+  - [x] `spec/tools.md`：Tool 接口 + 三工具（read/write/bash）+ error-result 语义 + core 内目录
+  - [x] core 内实现（agent/tool.ts + agent/tools/*.ts），8 用例全绿、typecheck 0 错
+  - [ ] tool 循环接入（tool-loop：transport tool_calls 解析 → dispatch → 执行 → result 回 LLM）
 - [x] **产品 v1 范围与迭代路线** — `spec/product-v1.md`（用户拍板 2026-09-07）
   - [x] v1 = `@daluo/cli` 跑通真实 agent 会话（CLI + 真实 LLM + bash/read/write 最小集）
   - [x] 迭代机制 = 四个生长点（SessionEvent / ctx 决策点 / Step / core 消费者包）
