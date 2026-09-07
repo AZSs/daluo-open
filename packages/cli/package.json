@@ -1,0 +1,17 @@
+{
+  "name": "@daluo/cli",
+  "version": "0.1.0",
+  "description": "大罗 CLI — 真实 agent 会话入口（薄壳）",
+  "type": "module",
+  "bin": {
+    "daluo": "./src/run.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@daluo/core": "0.1.0",
+    "@daluo/cordis": "0.1.0"
+  }
+}

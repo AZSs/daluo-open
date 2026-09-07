@@ -30,13 +30,22 @@ interface RawChatCompletion {
 const DEFAULT_TIMEOUT_MS = 120_000
 
 export class LlmClient {
+  /** 构造时的 model（决策点默认用它；可经 complete options 覆盖）。 */
+  get model(): string {
+    return this.config.model
+  }
+
   constructor(
     private readonly config: LlmConfig,
     private readonly doFetch: typeof fetch = fetch,
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
   ) {}
 
-  async complete(messages: readonly ChatMessage[]): Promise<LlmResponse> {
+  /** options.model 可覆盖构造时的 model（决策点 before/request 改 model 用，如 A/B、降级）。 */
+  async complete(
+    messages: readonly ChatMessage[],
+    options: { model?: string } = {},
+  ): Promise<LlmResponse> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     try {
@@ -47,7 +56,7 @@ export class LlmClient {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.config.apiKey}`,
         },
-        body: JSON.stringify({ model: this.config.model, messages, stream: false }),
+        body: JSON.stringify({ model: options.model ?? this.config.model, messages, stream: false }),
         signal: controller.signal,
       })
       if (!response.ok) {

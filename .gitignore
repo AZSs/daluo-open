@@ -8,3 +8,6 @@ dist/
 .env
 .env.*
 !.env.example
+
+# 本地会话日志（daluo run 产物，真实数据不入库）
+.daluo/

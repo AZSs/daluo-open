@@ -8,13 +8,16 @@ import type { EventLog } from '../event-log.ts'
 export type StepId = string
 
 /**
- * Step 运行上下文（三原则②「决策点经 ctx」的承载点）。
- * 具体决策点（工具执行前/请求前/错误处理拦截）随各真实 step 落地时经此扩充
- * （plugin 挂 ctx.waterfall/事件）。
+ * Step 运行上下文（三原则②「决策点经 ctx」的承载点 + AgentRunner 装配）。
+ * overflow = 溢出信号注入；llm/decision 由 AgentRunner 装配给真实 step 用。
  */
 export interface StepContext {
-  /** v1: overflow 触发信号注入（模拟 LLM context-overflow 返回；真 LLM 是 transport 模块替换点）。 */
+  /** overflow 触发信号（模拟 LLM context-overflow 返回；真 LLM 是 transport 替换点）。 */
   overflow?: { triggered: true } | { triggered: false }
+  /** LLM transport（request step 用）。 */
+  llm?: import('../../llm/client.ts').LlmClient
+  /** cordis Context（dispatch 决策点用）。 */
+  decision?: import('@daluo/cordis').Context
 }
 
 export interface StepOutcome {
