@@ -19,15 +19,15 @@ scheduler 的 step 是执行单元，但 step 内部要做的动作（发 LLM �
 **决策点（decision point）**：执行链上一个可拦截的命名点。v1 三个：before/request、before/tool、on/error。
 _Avoid_: 决策点注册表/自研分发器（cordis 事件已是）。
 
-**waterfall**：cordis 组合式派发——listener `(value, next) => next(modified)` 链式改值，末值生效。
-_Avoid_: 手写拦截链。
+**waterfall**：cordis 组合式派发——listener `(value) => modifiedValue`，**改值靠 return**（实测；`next` 是继续链/短路的哨兵，忽略传参）。末个 listener 的返回值生效。
+_Avoid_: `next(modified)` 传参改值（会丢改值——cordis waterfall 的 next 不携带参数）；手写拦截链。
 
 ## User Stories
 
-1. 作为 plugin 作者，我想 `ctx.on('before/request', (req, next) => next({...req, model: 'x'}))` 在请求发出前改模型，以便无需改 step 代码即可注入偏好。
-2. 作为 plugin 作者，我想 `ctx.on('before/request', () => { throw / 拦截 })` 或 bail 短路请求，以便实现权限/门禁。
-3. 作为 plugin 作者，我想 `ctx.on('before/tool', (call, next) => next(改后的 call))` 在工具执行前改参数，以便实现沙箱/改写。
-4. 作为 plugin 作者，我想 `ctx.on('on/error', (err, next) => next(改/吞))` 在错误上抛前处理，以便实现重试/降级。
+1. 作为 plugin 作者，我想 `ctx.on('before/request', (req) => ({ ...req, model: 'x' }))` 在请求发出前改模型（return 改值），以便无需改 step 代码即可注入偏好。
+2. 作为 plugin 作者，我想 `ctx.on('before/request', () => { throw new Error('blocked') })` 短路请求，以便实现权限/门禁。
+3. 作为 plugin 作者，我想 `ctx.on('before/tool', (call) => ({ ...call, input: 改写 }))` 在工具执行前改参数，以便实现沙箱/改写。
+4. 作为 plugin 作者，我想 `ctx.on('on/error', (err) => ({ kind: 'handled' }))` 在错误上抛前吞掉（return handled 即不传播），以便实现重试/降级。
 5. 作为内核，我想决策点经 cordis ctx.waterfall 派发，以便零自研分发器、plugin 挂载有生命周期。
 
 ## Implementation Decisions
@@ -47,7 +47,7 @@ declare module '@daluo/cordis' {
 ```
 
 - 事件签名按 cordis 惯例**带 next 尾参**（同 internal/config(config, next)）——typed `ctx.waterfall` 的 `Parameters<Events[K]>` 即 `[value, next]`，故 dispatch 直调 `ctx.waterfall(name, value, () => value)` 无 cast。
-- 类型：`PendingRequest = { messages, model }`、`PendingToolCall = { toolCallId, toolName, input }`、`ErrorDisposition = { kind:'propagate'|'handled', error? }`。承载类型 shape 随真实 step 落地充实。
+- 类型：`PendingRequest = { messages, model }`、`PendingToolCall = { toolCallId, toolName, input }`、`ErrorDisposition = { kind: 'propagate'; error: Error } | { kind: 'handled' }`（判别联合——handled 分支无 error）。承载类型 shape 随真实 step 落地充实。
 - listener **return 改值**生效（非 next 传参——见 Further Notes 实测）；throw 短路。
 - 决策点宿主 = cordis Context（`new Context()`），step 经它派发。
 
