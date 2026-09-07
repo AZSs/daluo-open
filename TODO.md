@@ -26,6 +26,11 @@
   - [x] `spec/jsonl-store.md`：版本头 + 事件本体行 + fail loud + torn tail + 纯文件层决策
   - [x] core 内实现 + 测试（jsonl.ts，9 用例全绿、typecheck 0 错）
   - [x] spec 与实现同 commit 同步
+- [x] **AgentRunner 真实会话**：串起契约/fold/存储/EventLog/scheduler/transport/决策点
+  - [x] `spec/agent-runner.md`：StepContext 演进(llm/decision) + request step + 单轮编排 + mock LLM 测试
+  - [x] core 内实现（agent/runner.ts + agent/request-step.ts），5 用例全绿、typecheck 0 错
+  - [x] **真实整链冒烟**：daluo CLI 真 key 打 hub → LLM 回复 → JSONL 落盘 → restore 回同态（三判据达成）
+  - [ ] 多轮续跑 / tool 执行循环（transport 支持 function calling 后）
 - [x] **产品 v1 范围与迭代路线** — `spec/product-v1.md`（用户拍板 2026-09-07）
   - [x] v1 = `@daluo/cli` 跑通真实 agent 会话（CLI + 真实 LLM + bash/read/write 最小集）
   - [x] 迭代机制 = 四个生长点（SessionEvent / ctx 决策点 / Step / core 消费者包）

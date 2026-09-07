@@ -68,7 +68,7 @@ export class LlmClient {
 }
 ```
 
-- `complete`：`fetch(baseUrl + '/chat/completions', { method POST, headers: { Authorization: Bearer <key>, Content-Type: application/json }, body: JSON.stringify({ model, messages, stream: false }) })`。
+- `complete(messages, options?)`：`fetch(baseUrl + '/chat/completions', { method POST, headers: { Authorization: Bearer <key>, Content-Type: application/json }, body: JSON.stringify({ model: options.model ?? 构造 model, messages, stream: false }) })`。`options.model` 可覆盖构造 model（before/request 决策点改 model / A-B / 降级用）；`LlmClient.model` getter 暴露默认 model。AgentRunner 配套增强。
 - 响应非 2xx → throw（带 status + body 摘要，fail loud）。
 - 解析 `choices[0].message`：`content` + `reasoning_content`（存在则取，deepseek 返回）→ `{ content, reasoning }`。
 - `finish_reason` / `usage` 透出。

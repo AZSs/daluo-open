@@ -1,0 +1,126 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+import { LlmClient } from '../../src/llm/client.ts'
+
+/** AgentRunner v1 — 真实单轮 agent 会话（spec/agent-runner.md）：mock LLM + 真 EventLog。 */
+
+const dirs: string[] = []
+async function tempLogFile(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-agent-'))
+  dirs.push(dir)
+  return join(dir, 's.jsonl')
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+function mockLlm(content: string): LlmClient {
+  const fetchMock = vi.fn(async () =>
+    new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  ) as unknown as typeof fetch
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, fetchMock)
+}
+
+describe('AgentRunner.run', () => {
+  it('run 后 log 含 created + user + assistant 且 seq 连续', async () => {
+    const logFile = await tempLogFile()
+    const runner = new AgentRunner()
+    const decision = new Context()
+
+    await runner.run({
+      prompt: '帮我写个 hello',
+      sessionId: 's1',
+      logFile,
+      llm: mockLlm('你好'),
+      decision,
+    })
+
+    const log = await EventLog.restore(logFile)
+    const snapshot = log.snapshot()
+    expect(snapshot.map((e) => e.type)).toEqual(['session/created', 'message/user', 'message/assistant'])
+    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3])
+    await decision.fiber.dispose()
+  })
+
+  it('回复 = fold 态最后 assistant 文本', async () => {
+    const runner = new AgentRunner()
+    const decision = new Context()
+    const result = await runner.run({
+      prompt: 'hi',
+      sessionId: 's1',
+      logFile: await tempLogFile(),
+      llm: mockLlm('这是回复'),
+      decision,
+    })
+
+    expect(result.reply).toBe('这是回复')
+    expect(result.logFile).toBeTruthy()
+    await decision.fiber.dispose()
+  })
+
+  it('reasoning 不进日志（assistant content 只有 text）', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: '正文', reasoning_content: '思维链' },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, fetchMock)
+    const runner = new AgentRunner()
+    const decision = new Context()
+    const logFile = await tempLogFile()
+
+    await runner.run({ prompt: 'hi', sessionId: 's1', logFile, llm, decision })
+
+    const log = await EventLog.restore(logFile)
+    const assistant = log.snapshot().find((e) => e.type === 'message/assistant')
+    expect(assistant?.type === 'message/assistant' ? assistant.content : []).toEqual([
+      { type: 'text', text: '正文' },
+    ])
+    await decision.fiber.dispose()
+  })
+
+  it('before/request 决策点拦截（listener throw）→ run 抛', async () => {
+    const decision = new Context()
+    decision.on('before/request', () => {
+      throw new Error('blocked-by-plugin')
+    })
+    const runner = new AgentRunner()
+
+    await expect(
+      runner.run({ prompt: 'hi', sessionId: 's1', logFile: await tempLogFile(), llm: mockLlm('x'), decision }),
+    ).rejects.toThrow(/blocked-by-plugin/)
+    await decision.fiber.dispose()
+  })
+
+  it('before/request 决策点改 model → mock LLM 收到改后 model', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'orig-model' }, fetchMock)
+    const decision = new Context()
+    decision.on('before/request', (req) => ({ ...req, model: 'changed-model' }))
+    const runner = new AgentRunner()
+
+    await runner.run({ prompt: 'hi', sessionId: 's1', logFile: await tempLogFile(), llm, decision })
+
+    const call = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]!
+    const body = JSON.parse((call[1] as RequestInit).body as string)
+    expect(body.model).toBe('changed-model')
+    await decision.fiber.dispose()
+  })
+})
