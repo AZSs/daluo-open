@@ -56,6 +56,11 @@
   - [x] Step.run(ctx, log)：ctx 承载决策点拦截面 + v1 overflow 注入信号
   - [x] spec 与实现同 commit 同步
   - [ ] textLoop/overflow 的 recovery 随真实 LLM agent 流验证（transport 接入后）；request/tool-dispatch step 成文件
+- [x] **多轮会话续跑 / daluo chat**：同一 JSONL 续跑（restore-or-create），fold 态即记忆
+  - [x] `spec/chat-continue.md`：run 自动 restore-or-create、created 仅新会话、user 每轮 append、seq 续
+  - [x] AgentRunner.run 改造（EventLog.restore 对不存在文件=空会话）+ 3 用例全绿、typecheck 0 错
+  - [x] CLI `daluo chat`（readline 交互 + --resume）；真实冒烟：第一轮记住名字 → chat 续问答出（多轮记忆）
+  - [ ] 长会话上下文裁剪/压缩（compaction 后续）
 - [ ] **LLM transport**：自研 fetch 非流式 chat.completions（端点已实测 hub/v1）
   - [x] `spec/llm-transport.md`：env 配置（zod）+ LlmClient 纯网络层（fetch 注入）
   - [x] .env（gitignore）+ .env.example；reasoning 不进事件日志（契约不动）
