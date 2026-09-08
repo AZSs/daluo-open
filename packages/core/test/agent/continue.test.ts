@@ -85,3 +85,28 @@ describe('AgentRunner 多轮续跑', () => {
     await decision.fiber.dispose()
   })
 })
+
+describe('AgentRunner autoCompact（长会话自愈）', () => {
+  it('消息数超阈值 → run 自动 compact 到 keepMessages，日志含 compaction/summary', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const { llm } = recordingLlm()
+    const runner = new AgentRunner()
+
+    // 低阈值触发：每轮 append user+assistant，3 轮后消息数 > 2 → compact
+    for (let i = 1; i <= 4; i++) {
+      await runner.run({
+        prompt: `第${i}轮问题`,
+        sessionId: 's1', logFile, llm, decision,
+        autoCompact: { maxMessages: 3, keepMessages: 1 },
+      })
+    }
+
+    const log = await EventLog.restore(logFile)
+    const types = log.snapshot().map((e) => e.type)
+    expect(types).toContain('compaction/summary') // 自动 compact 发生了
+    // 最终 fold 态 messages 有界（被 compact 控制，不会无限累积到 9+ 条）
+    expect(log.state.messages.length).toBeLessThanOrEqual(3)
+    await decision.fiber.dispose()
+  })
+})

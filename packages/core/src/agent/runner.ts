@@ -4,6 +4,7 @@
  */
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
+import { compactSession } from '../session/compaction.ts'
 import { isTextPart } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
@@ -19,6 +20,8 @@ export interface RunInput {
   decision: Context
   /** 注册工具集（tool 循环用；缺省纯文本对话）。 */
   tools?: readonly Tool[]
+  /** 自动 compaction：每轮后消息数超 maxMessages 则 compact 到 keepMessages（长会话自愈）。 */
+  autoCompact?: { maxMessages: number; keepMessages: number }
 }
 
 export interface RunOutput {
@@ -80,6 +83,11 @@ export class AgentRunner {
     const toolsMap = toToolMap(input.tools)
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
     await scheduler.run(log, { llm: input.llm, decision: input.decision, tools: toolsMap })
+
+    // 自动 compaction（长会话自愈）：本轮后消息数超阈值 → compact 到 keepMessages
+    if (input.autoCompact && log.state.messages.length > input.autoCompact.maxMessages) {
+      await compactSession(log, { keepMessages: input.autoCompact.keepMessages })
+    }
 
     return { reply: lastAssistantText(log), logFile: input.logFile }
   }

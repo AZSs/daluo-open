@@ -46,6 +46,8 @@ export interface RunInput {
   logFile: string
   llm: LlmClient
   decision: Context
+  tools?: readonly Tool[]                 // 注册工具集（tool 循环）
+  autoCompact?: { maxMessages: number; keepMessages: number }  // 每轮后超阈值自动 compact（长会话自愈，见 spec/compaction.md）
 }
 export interface RunOutput {
   reply: string
