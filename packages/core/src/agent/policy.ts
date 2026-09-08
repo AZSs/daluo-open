@@ -20,9 +20,21 @@ export function isPolicyDenied(input: unknown): input is PolicyDenied {
 export interface PolicyConfig {
   /** 工具作用域：read/write 路径须在 cwd 内，bash 默认在此执行。 */
   cwd: string
-  /** bash 禁命令（子串匹配，命中即拒）。 */
+  /** bash 禁命令（子串匹配，命中即拒）；缺省用 DEFAULT_FORBIDDEN。 */
   forbiddenCommands?: string[]
 }
+
+/** 默认禁命令表（spec/policy.md 决策 2）——createPolicy 未显式传时兜底危险命令。 */
+export const DEFAULT_FORBIDDEN = [
+  'rm -rf /',
+  'rm -fr /',
+  'mkfs',
+  'dd if=',
+  'shutdown',
+  'reboot',
+  ':(){:|:&};:', // fork 炸弹
+  'chmod -R 777 /',
+]
 
 export type ToolPolicy = (call: PendingToolCall) => PendingToolCall
 
@@ -34,7 +46,7 @@ function isWithinCwd(cwd: string, path: string): boolean {
 }
 
 export function createPolicy(config: PolicyConfig): ToolPolicy {
-  const forbidden = config.forbiddenCommands ?? []
+  const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   return (call) => {
     const input = (call.input ?? {}) as PolicyInput
 

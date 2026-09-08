@@ -71,4 +71,10 @@ describe('createPolicy bash 禁命令', () => {
     const out = policy(call({ toolName: 'bash', input: { command: 'cd / && ls' } }))
     expect(isPolicyDenied(out.input)).toBe(true)
   })
+
+  it('不传 forbiddenCommands 时默认表兜底（rm -rf / 被拒）', () => {
+    const policy = createPolicy({ cwd }) // 不传 → 用 DEFAULT_FORBIDDEN
+    const out = policy(call({ toolName: 'bash', input: { command: 'rm -rf / --no-preserve-root' } }))
+    expect(isPolicyDenied(out.input)).toBe(true)
+  })
 })
