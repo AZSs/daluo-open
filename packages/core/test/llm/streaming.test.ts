@@ -103,7 +103,7 @@ describe('LlmClient.completeStream', () => {
     expect(result.finishReason).toBe('stop')
   })
 
-  it('finish_reason=tool_calls → throw（v1 流式不解析 tool_calls 增量）', async () => {
+  it('finish_reason=tool_calls 但流式无 tool_calls delta → fail loud（上游异常）', async () => {
     const fetchMock = vi.fn(async () => new Response(
       'data: {"choices":[{"delta":{"content":null},"finish_reason":"tool_calls"}]}\n\n' +
       'data: [DONE]\n\n',
@@ -112,5 +112,23 @@ describe('LlmClient.completeStream', () => {
     const client = new LlmClient(config, fetchMock)
 
     await expect(client.completeStream([{ role: 'user', content: 'hi' }])).rejects.toThrow(/tool_calls/)
+  })
+
+  it('tool_calls 流式聚合：delta.tool_calls 按 index 分片 → arguments 跨块拼成完整 JSON', async () => {
+    // 分片模拟：首块 id/name/空 arguments，后续块 arguments 增量
+    const fetchMock = vi.fn(async () => new Response(
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}\n\n' +
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"path\\":"}}]}}]}\n\n' +
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"/tmp/a.txt\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n' +
+      'data: [DONE]\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    )) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+
+    const result = await client.completeStream([{ role: 'user', content: '读文件' }])
+    expect(result.finishReason).toBe('tool_calls')
+    expect(result.tool_calls).toEqual([
+      { id: 'call_1', type: 'function', name: 'read_file', arguments: '{"path":"/tmp/a.txt"}' },
+    ])
   })
 })

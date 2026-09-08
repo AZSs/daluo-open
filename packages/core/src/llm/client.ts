@@ -61,9 +61,22 @@ interface RawChatCompletion {
   usage?: { prompt_tokens?: number; completion_tokens?: number }
 }
 
-/** 流式 SSE chunk（spec/streaming.md §3：delta.content / reasoning_content / finish_reason）。 */
+/** 流式 SSE chunk（spec/streaming.md §3：delta.content / reasoning_content / tool_calls 分片 / finish_reason）。 */
 interface RawStreamChunk {
-  choices?: { delta?: { content?: string; reasoning_content?: string }; finish_reason?: string }[]
+  choices?: {
+    delta?: {
+      content?: string
+      reasoning_content?: string
+      /** 流式 tool_calls delta：按 index 关联，首块带 id/name，arguments 跨块拼接。 */
+      tool_calls?: {
+        index?: number
+        id?: string
+        type?: string
+        function?: { name?: string; arguments?: string }
+      }[]
+    }
+    finish_reason?: string
+  }[]
 }
 
 /** 默认请求超时。 */
@@ -129,6 +142,8 @@ export class LlmClient {
     let content = ''
     let reasoning = ''
     let finishReason = ''
+    // tool_calls 流式聚合：按 index 关联（首块带 id/name，arguments 跨块拼接）
+    const toolCallsAcc = new Map<number, { id: string; type: string; name: string; arguments: string }>()
     const onDelta = options.onDelta
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -144,7 +159,7 @@ export class LlmClient {
         if (!line.startsWith('data:')) continue
         const data = line.slice('data:'.length).trim()
         if (data === '[DONE]') {
-          return this.finishStream({ content, reasoning, finishReason })
+          return this.finishStream({ content, reasoning, finishReason, toolCallsAcc })
         }
         let chunk: RawStreamChunk | null
         try {
@@ -162,20 +177,39 @@ export class LlmClient {
           reasoning += delta.reasoning_content
           onDelta?.({ kind: 'reasoning', text: delta.reasoning_content })
         }
+        // tool_calls delta 按 index 聚合（spec/streaming.md §3）
+        for (const tc of delta?.tool_calls ?? []) {
+          const i = tc.index ?? 0
+          const acc = toolCallsAcc.get(i) ?? { id: '', type: 'function', name: '', arguments: '' }
+          if (tc.id) acc.id = tc.id
+          if (tc.type) acc.type = tc.type
+          if (tc.function?.name) acc.name = tc.function.name
+          if (tc.function?.arguments) acc.arguments += tc.function.arguments
+          toolCallsAcc.set(i, acc)
+        }
         if (choice?.finish_reason) finishReason = choice.finish_reason
       }
     }
-    return this.finishStream({ content, reasoning, finishReason })
+    return this.finishStream({ content, reasoning, finishReason, toolCallsAcc })
   }
 
-  /** 流式聚合收尾：finish_reason='tool_calls' 但 v1 不解析增量 → fail loud（J1，防上层误判调工具）。 */
-  private finishStream(r: { content: string; reasoning: string; finishReason: string }): LlmResponse {
-    if (r.finishReason === 'tool_calls') {
-      throw new Error('LLM streaming: finish_reason=tool_calls 但 v1 流式不解析 tool_calls 增量——tool 循环请用非流式 complete')
+  /** 流式聚合收尾：合成完整 LlmResponse（含 tool_calls）；finish=tool_calls 但无聚合 → fail loud（防误判）。 */
+  private finishStream(r: {
+    content: string
+    reasoning: string
+    finishReason: string
+    toolCallsAcc: Map<number, { id: string; type: string; name: string; arguments: string }>
+  }): LlmResponse {
+    const toolCalls: LlmToolCall[] = [...r.toolCallsAcc.values()]
+      .filter((tc) => tc.id && tc.name)
+      .map((tc) => ({ id: tc.id, type: 'function' as const, name: tc.name, arguments: tc.arguments }))
+    if (r.finishReason === 'tool_calls' && toolCalls.length === 0) {
+      throw new Error('LLM streaming: finish_reason=tool_calls 但流式无 tool_calls delta（上游异常）')
     }
     return {
       content: r.content,
       ...(r.reasoning ? { reasoning: r.reasoning } : {}),
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       finishReason: r.finishReason,
     }
   }

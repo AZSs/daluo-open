@@ -55,7 +55,10 @@
   - 6 用例全绿 + 真实流式冒烟；delta 仅回调不外发；CLI/TUI 流式渲染待 UI
 - [x] **并行工具执行** — `spec/parallel-tools.md`，commit `2fa4817`：tool-dispatch 执行并行（Promise.all）+ append 串行（seq 单调）
   - executeCall 独立函数；2 用例全绿
-- [ ] tool_calls 流式增量（transport 增强，completeStream 已 fail loud 待解析——流式+工具需跨 chunk 拼 arguments）
+- [x] **tool_calls 流式增量** — `spec/streaming.md`：completeStream 聚合流式 tool_calls（按 index 关联 + arguments 跨 chunk 拼接）
+  - client.ts RawStreamChunk.tool_calls + toolCallsAcc + finishStream 合成；7 用例全绿
+  - 真实流式 tool_calls 冒烟：真 key 触发工具，arguments 完整 parse
+  - spec 决策3 改聚合（原 fail loud 移除，仅无 delta 异常 fail）；commit 待（本批）
 - [ ] 完整沙箱（子进程隔离/权限降级）、细粒度 ACL（policy 增强）
 - [ ] textLoop/overflow 随真实多段生成场景接入（v1 单轮生成即停无触发源，机制已就位待场景）
 
