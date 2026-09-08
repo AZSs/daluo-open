@@ -77,13 +77,13 @@ class Scheduler {
 
 ### 3. 分支 = 检测 step 返回不同 outcome（无 if 硬编码）
 
-前代的 textLoop/overflow 恢复在 daluo 表达为：
-- `request` step（run：读 fold 态 → 决定请求内容 → append 请求 → 返回 outcome）。
-- `detect-text-loop` step：读 fold 态里最近的 assistant 消息，检测重复文本模式（纯函数，可从 EventLog snapshot 判断）→ 命中则返回 `{ next: 'recover-text-loop' }`，未命中 `{ next: 'tool-dispatch' }`。
-- `recover-text-loop` step：append 一条恢复指令 → 返回 `{ next: 'request' }`（游标回归）。
-- 溢出同理：`detect-overflow` 读容量信号（v1 用注入的 ctx 信号模拟 LLM 溢出返回）→ `{ next: 'compact' }` → `compact` step append compaction 相关 → `{ next: 'request' }`。
+前代的 textLoop/overflow 恢复在 daluo 的**设计形态**上表达为具名 step（无 if 硬编码）；当前装配见 §5：
+- `request` step（run：读 fold 态 → 决定请求内容 → append assistant → 返回 outcome；无 tool_calls → end，tool_calls → tool-dispatch）。
+- `detect-text-loop` step：读 fold 态里最近的 assistant 消息，检测重复文本模式（纯函数，可从 EventLog snapshot 判断）→ 命中返回 `{ next: 'recover-text-loop' }`，未命中 end。
+- `recover-text-loop` step：append 一条 user 纠正消息（`[system 纠正]` 前缀，非污染式注入）打破重复 → 返回 `{ next: 'request' }`（游标回归）；计数超上限放弃 end（防无限回环）。
+- 溢出同理：`detect-overflow` 读容量信号 → `{ next: 'compact' }` → `compact` step → `{ next: 'request' }`。
 
-**没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里**——它们全是注册在 steps 里的具名 step，检测逻辑在每个 step 自己的 run 里。
+> 上述 detect/recover/overflow/compact 是**具名 step 的设计形态**——机制与纯函数已实现（测试台验证），但**当前真实循环未装配**（无触发场景，见 Out of Scope）。「没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里」约束不变——将来接线仍走 step 非 if。
 
 ### 4. 验证不靠真 LLM（关键）
 
@@ -91,13 +91,16 @@ textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；ove
 
 ### 5. 模块化边界与 v1 落地
 
-**已落（文件）**：调度器机制（scheduler.ts）+ 检测纯函数（steps/text-loop.ts）+ 具名 step 工厂：
-- `detect-text-loop` step（steps/detect-text-loop.ts）：读 fold 态 → 命中回 recover-text-loop / 未命中交 tool-dispatch。
-- `recover-text-loop` step（steps/recover-text-loop.ts）：v1 骨架返回 request（游标回归）；真实恢复（改 prompt）随 LLM transport 接入。
-- `detect-overflow` / `compact` step（steps/overflow.ts）：读 ctx.overflow 注入信号 → compact → 回 request。真实 compaction 引擎后续替换 compact 的 run。
-- request step 未独立成文件——它依赖 LLM transport 的真实动作，v1 由场景测试内联表达（transport 接入时成文件）。tool-dispatch 同理（依赖工具系统）。
+**已落（文件，真实循环装配于 AgentRunner）**：
+- 调度器机制（scheduler.ts）+ 检测纯函数（steps/text-loop.ts）。
+- `request` step（agent/request-step.ts）：dispatch before/request → 真调 LlmClient → append assistant（tool-call 或 text）。**无 tool_calls → end**（单轮文本回复即停）；tool_calls 路径 → tool-dispatch。
+- `recover-text-loop` step（steps/recover-text-loop.ts）：**真实恢复动作已实现**——append user 纠正消息（`[system 纠正]` 前缀）打破重复 → 回 request；闭包计数超上限（默认 2）放弃 end。**待 detect 接线即活**（当前 textLoop 无真实触发场景，见 Out of Scope）。
+- `detect-text-loop` / `detect-overflow` / `compact` step：机制与纯函数齐备，**未接入真实循环**——textLoop 无触发场景（单轮生成即停，无多段重复源）；overflow 需 LLM 错误→信号映射、compact 需 compaction 引擎。
+- `tool-dispatch` step（agent/tool-dispatch.ts）：消费 pendingCalls 执行并行 + append 串行。
 
-真实 LLM transport、真实工具执行、compaction 引擎——后续模块，v1 用 ctx 注入信号占位触发点。骨架 step 的 run 当前只表达「调度路径 + 正确 outcome」，这是 spec 声明的 v1 边界（非隐藏留口）。
+**on/error 接线（已落地）**：request step 的 `llm.complete` 错误经 dispatchErrorPoint（on/error 决策点）——plugin 可拦/吞（handled → 结束本轮）/放（propagate 默认上抛）。见 spec/decision-points.md。
+
+compaction 引擎、overflow→LLM 错误映射、textLoop 自愈接线（待多段生成/长任务 agent 出现）——Out of Scope（后续模块）。
 
 ## Testing Decisions
 
