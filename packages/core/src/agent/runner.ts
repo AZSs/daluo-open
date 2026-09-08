@@ -76,7 +76,7 @@ export class AgentRunner {
       content: input.prompt,
     })
 
-    // scheduler：request → (tool-dispatch → request)* → end（循环=游标回归，tool 轮受 MAX_STEPS 护栏）
+    // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     const toolsMap = toToolMap(input.tools)
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
     await scheduler.run(log, { llm: input.llm, decision: input.decision, tools: toolsMap })

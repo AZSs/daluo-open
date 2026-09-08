@@ -70,7 +70,9 @@ scheduler 当前 `Step.run(ctx: StepContext, log)`——StepContext 是空壳。
 
 ### 4. 实现边界
 
-v1 定义三个决策点**存在**（before/request、before/tool、on/error 的事件签名 + dispatch 派发），**不含任何内置拦截行为**。权限/沙箱/重试等是 plugin 的事（后续按需实现 plugin 样例）。决策点的**消费**（接进 scheduler 的真实 request/tool step）在 Out of Scope——真实 step 落地时调用 dispatch 并处理 ErrorDisposition。
+v1 定义三个决策点**存在**（before/request、before/tool、on/error 的事件签名 + dispatch 派发），**不含任何内置拦截行为**。权限/沙箱/重试等是 plugin 的事（后续按需实现 plugin 样例）。
+
+**消费现状**：`before/request` 被 request-step 消费（agent/request-step.ts）、`before/tool` 被 tool-dispatch 消费 + policy 挂载、**`on/error` 被 request-step 消费**（LLM 调用错误经 dispatchErrorPoint——plugin 吞错 handled 结束本轮 / 默认 propagate 上抛；见 spec/scheduler.md §5）。before/tool 的错误经 error result 而非 on/error（工具错误是结果）。
 
 ## Testing Decisions
 
