@@ -65,11 +65,16 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       return { ...call, input: { ...input, cwd: config.cwd } }
     }
 
-    // read_file / write_file：路径逃逸 cwd → 拒绝
+    // read_file / write_file：路径逃逸 cwd → 拒绝；放行时把相对 path 重写为 cwd 内绝对
+    // （自审补：原放行原样相对串，工具按进程 cwd 解析会偏离 config.cwd 白名单）
     if (call.toolName === 'read_file' || call.toolName === 'write_file') {
       const path = typeof input.path === 'string' ? input.path : ''
       if (path && !isWithinCwd(config.cwd, path)) {
         return { ...call, input: { __policyDenied: `路径在允许的工作目录之外：${path}` } }
+      }
+      if (path && !isAbsolute(path)) {
+        // 相对路径：resolve 成 config.cwd 内绝对，保证工具执行与白名单判定一致
+        return { ...call, input: { ...input, path: resolve(config.cwd, path) } }
       }
       return call
     }

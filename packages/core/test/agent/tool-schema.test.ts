@@ -26,4 +26,10 @@ describe('parametersToZod', () => {
     // 宽松：非 required 的额外键不拒（LLM 可能多传）
     expect(schema.safeParse({ command: 'ls', extra: 'x' }).success).toBe(true)
   })
+
+  it('bash timeoutMs minimum:100 enforce（自审补：原只校验 type 丢约束）', () => {
+    const schema = parametersToZod(bashTool.parameters)
+    expect(schema.safeParse({ command: 'ls', timeoutMs: 200 }).success).toBe(true) // 合法
+    expect(schema.safeParse({ command: 'ls', timeoutMs: 50 }).success).toBe(false) // < minimum 拒
+  })
 })
