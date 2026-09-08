@@ -17,6 +17,8 @@
 
 <!-- 每个 resolved ticket 一行（gist + link） -->
 
+- [edit 工具语义选型](issues/01-edit-tool-semantics.md)：edit = 简单精确替换（old_string 唯一 + replace_all）、read-first 强制、edit 只管改（view 归 read_file）；多文件批量用多次顺序 edit，不引入 multiedit/apply_patch。对齐 sirius edit.ts / Claude Code 思路。
+
 ## Not yet specified
 
 <!-- fog：frontier 推进后逐渐 graduate -->
