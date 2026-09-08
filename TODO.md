@@ -46,7 +46,10 @@
 
 ### 内核补全
 - [ ] compaction / 长会话上下文裁剪压缩（fold 全量重放慢；EventLog 需 compaction 支持）
-- [ ] 并行工具执行 / 流式 SSE + tool_calls（transport 增强）
+- [x] **流式 SSE（completeStream）** — `spec/streaming.md`：手写 SSE 解析 + onDelta 回调 + 聚合返回
+  - 4 用例全绿 + 真实流式冒烟（真 key 逐块收 text delta）；delta 仅回调不外发
+  - commit 待（本批）；CLI/TUI 流式渲染待 UI；tool_calls 流式增量后续
+- [ ] 并行工具执行 / tool_calls 流式增量（transport 增强）
 - [ ] 完整沙箱（子进程隔离/权限降级）、细粒度 ACL（policy 增强）
 - [ ] textLoop/overflow recovery 随真实 LLM agent 流验证 + request step 成独立文件
 
