@@ -110,6 +110,14 @@ describe('appendEvent / loadEvents', () => {
     await expect(loadEvents(file)).resolves.toEqual([createdEvent])
   })
 
+  it('无版本头老文件：load 从首行当事件宽容回退（spec 决策 1）', async () => {
+    const file = join(await tempDir(), 'old.jsonl')
+    // 老文件/手写：无 $daluoFormat 头，直接事件行
+    await writeFile(file, JSON.stringify(createdEvent) + '\n', 'utf8')
+
+    await expect(loadEvents(file)).resolves.toEqual([createdEvent])
+  })
+
   it('round-trip：append → load → fold 结果与内存 fold 一致', async () => {
     const file = join(await tempDir(), 's1.jsonl')
     const events: SessionEvent[] = [
