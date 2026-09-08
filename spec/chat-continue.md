@@ -62,6 +62,7 @@ daluo chat --resume <log> # 续跑指定会话
 - 每轮：读用户输入 → AgentRunner.run({ logFile: 当前会话路径, ... }) → 打印 reply。
 - sessionId/logFile：chat 启动时定（新会话生成时间戳 id；resume 用给的路径）。
 - 退出：Ctrl-D / "exit" / "quit"。
+- **长会话自愈（autoCompact）**：chat 每轮传给 AgentRunner `autoCompact: { maxMessages: 40, keepMessages: 8 }`——约 15 轮后折叠旧历史为摘要，LLM 上下文有界（见 spec/compaction.md）。
 
 ### 4. run 与 chat 共用 runner
 

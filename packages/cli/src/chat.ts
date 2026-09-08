@@ -28,6 +28,8 @@ export interface ChatLoopOptions {
   llm: LlmClient
   decision: Context
   tools?: readonly Tool[]
+  /** 长会话自动 compaction 配置（缺省开启，见 DEFAULT_AUTO_COMPACT）。 */
+  autoCompact?: { maxMessages: number; keepMessages: number }
   /** 取下一行输入；返回 null = 退出（EOF 或用户 exit/quit）。 */
   ask: () => Promise<string | null>
   write?: (s: string) => void
@@ -51,6 +53,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       llm: opts.llm,
       decision: opts.decision,
       tools: opts.tools,
+      ...(opts.autoCompact ? { autoCompact: opts.autoCompact } : {}),
     })
     write(`\n${result.reply}\n\n`)
   }
@@ -96,7 +99,15 @@ export async function chatMain(argv: string[]): Promise<void> {
 
   const ask = readlineChat({})
   try {
-    await chatLoop({ logFile, sessionId, llm, decision, tools: daluoTools, ask: () => ask() })
+    await chatLoop({
+      logFile,
+      sessionId,
+      llm,
+      decision,
+      tools: daluoTools,
+      autoCompact: { maxMessages: 40, keepMessages: 8 }, // 长会话自愈：~15 轮后折叠旧历史
+      ask: () => ask(),
+    })
   } finally {
     ask.close()
     await decision.fiber.dispose()
