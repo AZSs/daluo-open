@@ -1,6 +1,6 @@
 # LLM 流式 SSE v1（completeStream）
 
-> 状态：**accepted（已实现，typecheck 0 错 + streaming 6 用例全绿 + 真实流式冒烟通过）**。transport 加流式能力：请求 stream:true，SSE 逐块解析，文字实时出（onDelta 回调），同时聚合最终完整响应返回。
+> 状态：**accepted（已实现，typecheck 0 错 + streaming 7 用例全绿 + 真实流式冒烟通过）**。transport 加流式能力：请求 stream:true，SSE 逐块解析，文字实时出（onDelta 回调），聚合出完整 LlmResponse（含 tool_calls 流式增量）。
 > **纯 transport 能力**（用户拍板）——消费方（CLI 逐字渲染 / 未来 TUI）后续接；诚实声明当前无消费方，为将来 UI 铺通道。
 > **delta 仅回调不外发**（用户拍板）——不进事件日志（增量是渲染过程态，会话真相仍是非流式最终 assistant 消息，符合增量/事实分离）。
 > 手写 SSE 解析（tech-stack：不引 eventsource-parser，自研 fetch + reader）。
@@ -96,7 +96,7 @@ interface StreamChunk {
 - `delta.content` → text delta（聚合 content + onDelta {kind:'text'}）
 - `delta.reasoning_content` → reasoning delta（聚合 reasoning + onDelta {kind:'reasoning'}）
 - finish_reason 记录
-- **tool_calls 增量 v1 不解析（已定，非未决）**：流式只做 content/reasoning。若 `finish_reason='tool_calls'` → completeStream **fail loud throw**（J1：v1 不聚合 tool_calls，防上层误判"调工具但无工具"）；tool 循环继续走非流式 complete（已工作）。后续如需流式 tool_calls 再增量解析。
+- **tool_calls 流式聚合**：stream chunk 里 `delta.tool_calls[]`（OpenAI 流式工具调用）按 `index` 关联聚合——首块带 `id`+`type`+`function.name`+`arguments`，后续块只带 `function.arguments` 增量，按 index 跨 chunk 拼接完整 JSON。流结束聚合出 `LlmResponse.tool_calls`（与非流式 complete 同形，见 spec/tool-loop.md），上层可驱动 tool 循环。若流式无 tool_calls 但 finish_reason='tool_calls'（异常）→ fail loud（防误判）。
 
 ### 4. 消费方（诚实声明）
 
@@ -105,14 +105,13 @@ interface StreamChunk {
 ## Testing Decisions
 
 - **测什么**：SSE 解析正确性 + 聚合 + onDelta 回调。
-- **好测试的样子**（6 用例）：①mock SSE 多 chunk（content 分片）→ 聚合拼接正确 + onDelta 各片；②reasoning 与 content 分开聚合与回调；③请求体 stream:true；④无 onDelta 纯聚合；⑤坏 JSON 行忽略不崩、正常 chunk 照常聚合；⑥finish_reason='tool_calls' → throw（v1 不解析增量，防误判）。`[DONE]` 结束隐式覆盖于各用例 body。
+- **好测试的样子**（7 用例）：①mock SSE 多 chunk（content 分片）→ 聚合拼接正确 + onDelta 各片；②reasoning 与 content 分开聚合与回调；③请求体 stream:true；④无 onDelta 纯聚合；⑤坏 JSON 行忽略不崩、正常 chunk 照常聚合；⑥tool_calls 流式聚合（delta.tool_calls 按 index 分片 → arguments 跨块拼成完整 JSON，聚合出 tool_calls）；⑦流式无 tool_calls 但 finish_reason='tool_calls' → fail loud（防误判）。`[DONE]` 结束隐式覆盖于各用例 body。
 - **在哪测**：`packages/core/test/llm/streaming.test.ts`（mock fetch 返回 SSE body）。
 - **seam 确认**：只测 completeStream 公共接口；fetch 注入 mock SSE。
 
 ## Out of Scope
 
 - CLI / TUI 流式渲染（待 UI 落地——当前无消费方，诚实声明）。
-- tool_calls 流式增量解析（v1 只 content/reasoning 流式；tool 循环走非流式 complete）。
 - delta 进事件日志（契约 assistant/delta 事件仍不 append——增量是渲染过程态非真相）。
 
 ## Further Notes
