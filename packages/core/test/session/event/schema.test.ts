@@ -240,3 +240,42 @@ describe('SessionEvent 演进防线', () => {
     }
   })
 })
+
+/** 演进加入：compaction/summary 事件（spec/session-event.md 演进节 + spec/compaction.md）。 */
+describe('SessionEvent.compaction/summary（演进加入）', () => {
+  it('合法 fixture 可 parse', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 7,
+      ts: '2026-09-07T00:00:06.000Z',
+      type: 'compaction/summary',
+      summary: '前文：用户要建排序，assistant 实现了冒泡',
+      keepMessages: 2,
+      shadowedToolCallIds: ['call_1'],
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('缺 summary → fail loud', () => {
+    const result = SessionEvent.safeParse({
+      sessionId: 's1',
+      seq: 7,
+      ts: '2026-09-07T00:00:06.000Z',
+      type: 'compaction/summary',
+      keepMessages: 2,
+      shadowedToolCallIds: [],
+    })
+    expect(result.success).toBe(false)
+  })
+
+  it('演进防线：v1 五事件 fixture 在加 compaction 后仍绿', () => {
+    // historicalFixtures 已在上面验证；这里确认 compaction 加入不破坏 v1 parse
+    const v1 = {
+      sessionId: 's1',
+      seq: 1,
+      ts: '2026-09-07T00:00:00.000Z',
+      type: 'session/created',
+    }
+    expect(SessionEvent.safeParse(v1).success).toBe(true)
+  })
+})

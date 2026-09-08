@@ -96,10 +96,27 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 ## Out of Scope
 
 - fold / 重放投影（下一步 spec）
-- compaction / schema-version 迁移（后续 spec，法则已定）
+- schema-version 迁移（后续 spec，法则已定）
 - goal / task / subagent / fork 事件
 - 权限入日志的 v1 具体字段、请求 header 事件
 - JSONL 存储层读写（先有契约，读写随 fold/存储 spec）
+
+## 演进加入：compaction/summary 事件
+
+compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集原成员）。`spec/compaction.md` 定义：
+
+```ts
+// SessionEvent union 加成员：
+{
+  type: 'compaction/summary'
+  summary: string                      // 规则摘要文本
+  keepMessages: number                 // 保留最近 N 条原消息
+  shadowedToolCallIds: string[]        // 被摘要覆盖的 tool result id
+}
+```
+
+- 加成员不改 v1 五事件——**演进防线测试保证老 fixture 仍绿**（spec Testing ④）。
+- 新代码读老日志（无 compaction 事件）→ 正常；新日志读（含 compaction）→ fold 处理之（见 spec/fold.md + compaction.md）。
 
 ## Further Notes
 
