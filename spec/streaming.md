@@ -1,0 +1,121 @@
+# LLM 流式 SSE v1（completeStream）
+
+> 状态：**accepted（已实现，typecheck 0 错 + streaming 6 用例全绿 + 真实流式冒烟通过）**。transport 加流式能力：请求 stream:true，SSE 逐块解析，文字实时出（onDelta 回调），同时聚合最终完整响应返回。
+> **纯 transport 能力**（用户拍板）——消费方（CLI 逐字渲染 / 未来 TUI）后续接；诚实声明当前无消费方，为将来 UI 铺通道。
+> **delta 仅回调不外发**（用户拍板）——不进事件日志（增量是渲染过程态，会话真相仍是非流式最终 assistant 消息，符合增量/事实分离）。
+> 手写 SSE 解析（tech-stack：不引 eventsource-parser，自研 fetch + reader）。
+
+## Problem Statement
+
+当前 LlmClient.complete 等完整响应（stream:false，1-2s 延迟后才出文字）。长回复体验差——用户看不到生成过程。需要流式：请求发出后逐 chunk 收，文字边生成边出（onDelta），最终聚合完整内容。
+
+## Solution
+
+`LlmClient.completeStream(messages, options)`：
+- 发 stream:true 请求。
+- 手写 SSE 解析：fetch body 的 reader 逐块读，按行切，处理 `data:` 行（JSON chunk），忽略 keep-alive/注释。
+- 每个 delta（content 增量 / reasoning_content 增量）→ onDelta 回调；同时聚合进最终 content/reasoning。
+- 流结束（`data: [DONE]`）→ 返回聚合的完整 LlmResponse。
+
+### 领域语言
+
+**流式（streaming）**：边生成边传输响应（SSE chunk 序列），区别于一次性完整返回。
+**onDelta**：每个内容增量的回调（UI 用它实时渲染）。
+_Avoid_: 把 delta 当事件真相（增量是过程态，非会话真相）。
+
+## User Stories
+
+1. 作为内核，我想 completeStream 请求 stream:true 逐块收响应，以便文字实时出。
+2. 作为 UI 作者，我想 onDelta 收到每个内容片段，以便逐字渲染。
+3. 作为内核，我想流式结束聚合出完整 LlmResponse，以便与 tool 循环/现有逻辑兼容（流式完还要看 tool_calls）。
+4. 作为内核，我想 reasoning_content 增量与 content 增量分开回调/聚合，以便 UI 分别处理（思维链 vs 正文）。
+5. 作为内核，我想流式后仍能拿到 tool_calls（tool 循环需要），以便流式 assistant 消息也能驱动工具。
+
+## Implementation Decisions
+
+### 1. API
+
+```ts
+interface StreamOptions {
+  model?: string
+  tools?: readonly LlmToolDef[]
+  /** 每段 delta 回调：{ kind: 'text'|'reasoning', text }。 */
+  onDelta?: (delta: { kind: 'text' | 'reasoning'; text: string }) => void
+}
+
+class LlmClient {
+  async completeStream(messages: readonly ChatMessage[], options?: StreamOptions): Promise<LlmResponse>
+}
+```
+
+- 复用现有 complete 的请求构造（URL/header/tools/model）——仅 body 加 `stream: true`。
+- onDelta 可选（不给则纯聚合，等完整结果）。
+- 返回 LlmResponse（聚合 content/reasoning/tool_calls/finishReason/usage）——与 complete 同形，tool 循环无感切换。
+
+### 2. SSE 解析（手写）
+
+```ts
+async function parseSse(response: Response, onChunk: (json: unknown) => void): Promise<void> {
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    // 按行切，处理完整行
+    let idx: number
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).trim()
+      buffer = buffer.slice(idx + 1)
+      if (line.startsWith('data:')) {
+        const data = line.slice(5).trim()
+        if (data === '[DONE]') return
+        try { onChunk(JSON.parse(data)) } catch { /* 忽略坏行 */ }
+      }
+      // 其他行（注释/event/id）忽略
+    }
+  }
+}
+```
+
+- 逐块 reader 读，按 `\n` 切行，`data:` 前缀的 JSON parse 出 chunk。
+- `data: [DONE]` 结束。
+- 坏 JSON 行忽略（fail loud 不适用流式——一行坏不应断流）。
+- 不引 eventsource-parser。
+
+### 3. chunk → delta 聚合
+
+OpenAI 流式 chunk：
+```ts
+interface StreamChunk {
+  choices?: [{ delta?: { content?: string; reasoning_content?: string }; finish_reason?: string }]
+  usage?: {...}
+}
+```
+- `delta.content` → text delta（聚合 content + onDelta {kind:'text'}）
+- `delta.reasoning_content` → reasoning delta（聚合 reasoning + onDelta {kind:'reasoning'}）
+- finish_reason 记录
+- **tool_calls 增量 v1 不解析（已定，非未决）**：流式只做 content/reasoning。若 `finish_reason='tool_calls'` → completeStream **fail loud throw**（J1：v1 不聚合 tool_calls，防上层误判"调工具但无工具"）；tool 循环继续走非流式 complete（已工作）。后续如需流式 tool_calls 再增量解析。
+
+### 4. 消费方（诚实声明）
+
+当前无消费方调用 completeStream——CLI 仍是 complete 完整返回。completeStream 为将来 TUI/流式渲染铺通道，独立可测（mock SSE）。**不假装有人用**：spec Out of Scope 明确「CLI 流式渲染待 UI 落地」。
+
+## Testing Decisions
+
+- **测什么**：SSE 解析正确性 + 聚合 + onDelta 回调。
+- **好测试的样子**（6 用例）：①mock SSE 多 chunk（content 分片）→ 聚合拼接正确 + onDelta 各片；②reasoning 与 content 分开聚合与回调；③请求体 stream:true；④无 onDelta 纯聚合；⑤坏 JSON 行忽略不崩、正常 chunk 照常聚合；⑥finish_reason='tool_calls' → throw（v1 不解析增量，防误判）。`[DONE]` 结束隐式覆盖于各用例 body。
+- **在哪测**：`packages/core/test/llm/streaming.test.ts`（mock fetch 返回 SSE body）。
+- **seam 确认**：只测 completeStream 公共接口；fetch 注入 mock SSE。
+
+## Out of Scope
+
+- CLI / TUI 流式渲染（待 UI 落地——当前无消费方，诚实声明）。
+- tool_calls 流式增量解析（v1 只 content/reasoning 流式；tool 循环走非流式 complete）。
+- delta 进事件日志（契约 assistant/delta 事件仍不 append——增量是渲染过程态非真相）。
+
+## Further Notes
+
+- **本 spec 是 transport 的纯能力扩展**：completeStream 与 complete 同形返回，tool 循环可无感切换。消费方待 UI。
+- 诚实边界：无 onDelta 时 completeStream 等价 complete（聚合返回），可为未来默认流式铺路。
