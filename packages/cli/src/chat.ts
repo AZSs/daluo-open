@@ -23,6 +23,8 @@ function parseResume(argv: string[]): string | undefined {
 
 export interface ChatLoopOptions {
   logFile: string
+  /** 会话 id（新会话用 s-<ts>；续跑时 runner 自动用历史 sessionId，此值仅新会话生效）。 */
+  sessionId?: string
   llm: LlmClient
   decision: Context
   tools?: readonly Tool[]
@@ -44,7 +46,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
     if (!prompt) continue
     const result = await runner.run({
       prompt,
-      sessionId: opts.logFile, // 会话身份 = logFile；runner 对续跑用历史 sessionId
+      sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
       logFile: opts.logFile,
       llm: opts.llm,
       decision: opts.decision,
@@ -81,12 +83,20 @@ export async function chatMain(argv: string[]): Promise<void> {
   const llm = new LlmClient(config)
   const decision = new Context()
 
+  // --resume 路径不存在 → fail loud（不静默改道新文件，丢失 resume 意图）
+  if (resume && !existsSync(resume)) {
+    throw new Error(`daluo chat: --resume 文件不存在：${resume}`)
+  }
+
   const ts = Date.now()
-  const logFile = resume && existsSync(resume) ? resume : makeNewSessionLogFile(cwd, ts)
+  // 新会话：s-<ts> 目录；续跑：resume 文件（sessionId 用历史值，input 仅新会话生效）
+  const isNew = !resume
+  const logFile = isNew ? makeNewSessionLogFile(cwd, ts) : resume
+  const sessionId = isNew ? `s-${ts}` : logFile
 
   const ask = readlineChat({})
   try {
-    await chatLoop({ logFile, llm, decision, tools: daluoTools, ask: () => ask() })
+    await chatLoop({ logFile, sessionId, llm, decision, tools: daluoTools, ask: () => ask() })
   } finally {
     ask.close()
     await decision.fiber.dispose()

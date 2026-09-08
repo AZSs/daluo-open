@@ -50,6 +50,8 @@ describe('LlmClient.complete', () => {
     expect(result.content).toBe('你好')
     expect(result.reasoning).toBe('先想一下')
     expect(result.finishReason).toBe('stop')
+    // usage 透出（自审补：原零覆盖）
+    expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 5 })
   })
 
   it('无 reasoning_content 时 reasoning 为 undefined', async () => {
