@@ -68,9 +68,11 @@
 ### 阶段 A：agent 执行深度（roadmap spec/roadmap.md，wayfinder 图 .scratch/daluo-agent/）
 - [x] **A1a edit 工具** — `spec/edit-tool.md`：简单精确替换（old_string 唯一/replace_all）+ read-first 只读门（dispatch 层）
   - edit.ts + tools/index 注册 + StepContext.readSet + executeCall 门；edit 5 + 门 2 用例全绿
-  - spec 状态 accepted；commit 待（本批）；A1b grep/glob、A1c 真实闭环待
-- [ ] A1b grep/glob 工具（代码定位）— wayfinder ticket 03
-- [ ] A1c 真实代码库闭环（A1 验收）— wayfinder ticket 04（blocked by 02+03）
+  - spec accepted；commit `0a4ff3b`
+- [x] **A1b grep/glob 工具** — `spec/grep-glob.md`：ripgrep 子进程（结构化 match / glob 文件列表），显式忽略 node_modules/.git
+  - grep-glob.ts + tools/index 注册；4 用例全绿 + 真实冒烟（core 搜 readSet 定位）
+  - rg exit1 容忍 / 递归 ignore / glob 相对路径；commit 待（本批）
+- [ ] A1c 真实代码库闭环（A1 验收）— wayfinder ticket 04（blocked by 03 已解 + A1a/A1b 完成）
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类

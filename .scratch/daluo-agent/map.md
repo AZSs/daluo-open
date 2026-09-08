@@ -19,6 +19,7 @@
 
 - [edit 工具语义选型](issues/01-edit-tool-semantics.md)：edit = 简单精确替换（old_string 唯一 + replace_all）、read-first 强制、edit 只管改（view 归 read_file）；多文件批量用多次顺序 edit，不引入 multiedit/apply_patch。对齐 sirius edit.ts / Claude Code 思路。
 - [edit 工具实现](issues/02-edit-tool.md)：A1a 完成（spec/edit-tool.md accepted）——edit 工具 + read-first 只读门（dispatch readSet：read_file 记、edit 检查）+ daluoTools 注册；7 用例全绿。frontier = 03（grep/glob）。
+- [grep/glob 工具实现](issues/03-grep-glob.md)：A1b 完成（spec/grep-glob.md accepted）——ripgrep 子进程 grep（结构化 match）/glob（文件列表），忽略 node_modules/.git（`!**/node_modules/**` 递归）；4 用例全绿 + 真实冒烟。frontier = 04（A1c 真实代码库闭环，前置 03 已解）。
 
 ## Not yet specified
 
