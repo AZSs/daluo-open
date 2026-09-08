@@ -20,6 +20,7 @@
 - [edit 工具语义选型](issues/01-edit-tool-semantics.md)：edit = 简单精确替换（old_string 唯一 + replace_all）、read-first 强制、edit 只管改（view 归 read_file）；多文件批量用多次顺序 edit，不引入 multiedit/apply_patch。对齐 sirius edit.ts / Claude Code 思路。
 - [edit 工具实现](issues/02-edit-tool.md)：A1a 完成（spec/edit-tool.md accepted）——edit 工具 + read-first 只读门（dispatch readSet：read_file 记、edit 检查）+ daluoTools 注册；7 用例全绿。frontier = 03（grep/glob）。
 - [grep/glob 工具实现](issues/03-grep-glob.md)：A1b 完成（spec/grep-glob.md accepted）——ripgrep 子进程 grep（结构化 match）/glob（文件列表），忽略 node_modules/.git（`!**/node_modules/**` 递归）；4 用例全绿 + 真实冒烟。frontier = 04（A1c 真实代码库闭环，前置 03 已解）。
+- [真实代码库闭环](issues/04-real-repo-loop.md)：**A1 唯一验收通过**——agent 自主修复真实 bug（grep/read→edit→bash test，3 passed 0 failed，5 工具调用全真）。**A1 工具广度完整（A1a/b/c）**。阶段 A 的 A1 毕业 → 下一 frontier 是 A2（plan）决策（当前在 Not-yet-specified fog，待规划）。
 
 ## Not yet specified
 
