@@ -3,6 +3,7 @@
  * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
  */
 import type { SessionEvent, ContentPart } from './event/schema.ts'
+import { isToolCallPart } from './event/schema.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
 export interface FoldedUserMessage {
@@ -42,7 +43,7 @@ export function emptySession(): FoldedSession {
 /** 从 assistant 消息 content 的 tool-call 块建 toolCalls entry。 */
 function scanToolCalls(state: FoldedSession, content: ContentPart[]): void {
   for (const part of content) {
-    if (part.type === 'tool-call') {
+    if (isToolCallPart(part)) {
       state.toolCalls.set(part.toolCallId, {
         toolCallId: part.toolCallId,
         toolName: part.toolName,

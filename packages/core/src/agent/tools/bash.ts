@@ -21,8 +21,8 @@ export const bashTool: Tool = {
     required: ['command'],
   },
   async run(input) {
-    const command = typeof input.command === 'string' ? input.command : ''
-    if (!command) return { kind: 'error', message: 'bash: 缺少 command 参数' }
+    // command 由 dispatch 层 schema 校验保证（tools.md 校验收敛，run 不重复 typeof）
+    const command = input.command as string
     const timeoutMs =
       typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_TIMEOUT_MS
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined

@@ -168,4 +168,31 @@ describe('tool 循环', () => {
     expect(resultEvent?.type === 'tool/result' ? resultEvent.output : null).toBe('INTERCEPTED_CONTENT')
     await decision.fiber.dispose()
   })
+
+  it('LLM 回缺参 tool_call → dispatch schema 校验 error result（不靠工具 run 兜底）', async () => {
+    const { llm } = sequencedLlm([
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: '{}' }] }, // 缺 path
+      { content: '参数不对，我重新来' },
+    ])
+    const decision = new Context()
+    const logFile = join(await tempDir(), 's.jsonl')
+
+    const runner = new AgentRunner()
+    const result = await runner.run({
+      prompt: '读文件',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [readFileTool],
+    })
+
+    expect(result.reply).toContain('参数不对')
+    const log = await EventLog.restore(logFile)
+    const resultEvent = log.snapshot().find((e) => e.type === 'tool/result')
+    expect(resultEvent?.type === 'tool/result' ? resultEvent.output : null).toMatchObject({
+      error: expect.stringContaining('参数校验失败'),
+    })
+    await decision.fiber.dispose()
+  })
 })
