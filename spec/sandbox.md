@@ -1,0 +1,84 @@
+# Sandbox v1（macOS sandbox-exec 黑名单防破坏）
+
+> 状态：**accepted（已实现，typecheck 0 错 + sandbox 3 用例全绿 + 真实 sandbox 冒烟通过）**。policy（cwd/禁命令）只做「策略层」（决策允许与否），本 spec 做「隔离层」（执行怎么受限）——两层正交。
+> 威胁模型：**防本地破坏**（防 agent 误写系统区/用户目录、误发外联）——非「防恶意代码在 workspace 内任意行为」。
+> 平台：**macOS sandbox-exec（seatbelt）**。实测：禁网 ✓、禁写破坏面 ✓、读正常 ✓、白名单精确复杂（bash 依赖枚举）故 v1 用黑名单。
+
+## Problem Statement
+
+policy 能拦 rm -rf /（命令匹配）但拦不住 `bash -c 'cat /etc/shadow'` 读机密、`curl` 外发、写 /Users 乱文件——bash 命令在真沙箱前有全权限（之前审计确认 bash 全逃逸）。需要执行层隔离：bash 跑在受限环境，文件作用域 + 网络受限。
+
+## Solution
+
+bash 工具可选启用 **macOS sandbox-exec**：seatbelt profile 黑名单（禁写破坏面 /Users 非 workspace、/etc、/System、/var + 禁网）。profile 生成基于 policy 的 cwd（workspace）声明可写区。
+
+### 领域语言
+
+**策略层（policy）**：before/tool 决策点决定「工具是否允许、参数改写」（spec/policy.md）——决策。
+**隔离层（sandbox）**：执行时 OS 强制命令「在什么文件/网络范围内操作」——执行受限。
+_Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的决策，sandbox 是 OS 机制）。
+
+## User Stories
+
+1. 作为用户，我想 agent 的 bash 不能读 /etc/shadow、不能写 /Users 非我 workspace、不能 curl 外发，以便防本地破坏。
+2. 作为内核，我想 sandbox 是执行层的（OS 强制），以便绕 policy 字符串匹配也逃不出文件作用域。
+3. 作为用户，我想 workspace 内读写/命令不受沙箱限制，以便 agent 正常工作。
+
+## Implementation Decisions
+
+### 1. seatbelt profile（黑名单）
+
+给 bash 工具注入一个 sandbox 选项：`sandbox?: { workspace: string }` 或经 ctx。profile 规则（按 workspace 生成）：
+```
+(version 1)
+(allow default)
+(deny network*)                          # 禁网
+(deny file-write* (subpath "/Users"))     # 禁写用户区
+(deny file-write* (subpath "/etc"))       # 禁写系统配置
+(deny file-write* (subpath "/System"))
+(deny file-write* (subpath "/var"))
+(allow file-write* (subpath "<workspace>"))  # 允许写 workspace（allow 前置，见实测）
+```
+
+- **黑名单**而非白名单：只禁破坏面，不枚举 bash 依赖（白名单精确复杂易脆）。
+- workspace 写放行用 allow 前置（seatbelt 规则顺序敏感，allow default 后 deny 覆盖时子路径 allow 需前置）。
+- 禁网 network*：拦 curl/wget（实测 curl DNS 失败生效）。
+
+### 2. bash 工具接入
+
+`bashTool.run(input)` 支持 `sandbox?: { workspace: string }` 输入：给了则 `/usr/bin/sandbox-exec -f <tmp-profile> /bin/bash -c cmd`；不给则现状（策略层 policy 已拦命令级）。
+
+- profile 临时文件（/tmp/daluo-sandbox-<rand>.sb），bash 跑完清理。
+- 禁写 /Users 但 workspace 在 /Users/... 下？——workspace 通常 /Users/<user>/...，禁写 /Users 全禁会拦 workspace。需调整：禁写 /Users 但 allow 具体 workspace 子路径（allow 前置）。profile 顺序：allow workspace 写 → deny /Users 其余。
+
+### 3. 平台策略
+
+- **macOS**：sandbox-exec（本实现）。
+- **非 macOS**（Linux 等）：v1 检测非 darwin → 不注入 sandbox（降级 policy-only），记日志警告「当前平台无 sandbox」。Linux seccomp/bubblewrap 后续。
+- sandbox 不可用（sandbox-exec 不存在/权限）→ 降级 + 警告，不 fail（防可用性破坏）。
+
+### 4. 与 policy 分工
+
+- policy（before/tool）：决策「这次调用允不允许、参数改不改」。
+- sandbox：bash 实际执行时 OS 强制文件/网络范围。
+- 装配：AgentRunner 或 CLI 把 sandbox profile 注入 bash 调用（经 policy 改 input 加 sandbox 字段，或 runner 统一装配）。
+
+## Testing Decisions
+
+- **测什么**：sandbox profile 生成正确性 + bash 在 sandbox 下受限行为。
+- **好测试的样子**：①profile 生成含禁写破坏面 + allow workspace；②sandbox 下 bash 写 workspace 成功；③sandbox 下 bash 写系统区/Users 外 → error result；④sandbox 下 curl → 失败（禁网）；⑤非 darwin 平台检测 → 不注入 + 警告；⑥不给 sandbox 选项 → bash 现状。
+- **在哪测**：`packages/core/test/agent/tools/sandbox.test.ts`（skipIf 非 darwin——macOS 特有）。
+- **seam 确认**：测 bashTool.run 的 sandbox 路径（真 sandbox-exec）；profile 生成纯函数独立测。
+
+## Out of Scope
+
+- **白名单强隔离**（只准写 workspace + 最小依赖枚举——seatbelt 精确但 bash 依赖脆）。
+- Linux/seccomp、bubblewrap、docker 容器、云端 e2b（sirius 用；本地 personal CLI v1 用 sandbox-exec）。
+- 防「agent 在 workspace 内做任何事」（威胁非此）。
+- policy 与 sandbox 的统一装配框架（先 bash 接入，read/write 走 policy 路径白名单已够）。
+
+## Further Notes
+
+- **实测依据**（2026-09-08）：sandbox-exec seatbelt 黑名单禁网 ✓（curl DNS 失败）、禁写破坏面 ✓、读 workspace 正常 ✓。白名单 subpath allow 在 allow-default 后未放行（顺序敏感），v1 用黑名单规避。
+- **policy 是决策、sandbox 是执行**——两层正交：policy 可插拔（plugin），sandbox 是 OS 强制。绕 policy 字符串匹配逃不出 seatbelt 文件作用域。
+- 禁网是双刃：agent 也连不了外部 API（若 bash 工具需要联网后续按需放行白名单域名）。
