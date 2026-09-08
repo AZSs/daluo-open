@@ -51,14 +51,13 @@
   - session/compaction.ts：compactSession + ruleSummary + shadowedToolIds
   - 4 用例全绿（schema 3 + fold/集成 + 触发）；契约演进防线仍绿
   - chat/runner 接入自动压缩触发策略——后续（内核能力已交付）
-- [x] **流式 SSE（completeStream）** — `spec/streaming.md`：手写 SSE 解析 + onDelta 回调 + 聚合返回
-  - 4 用例全绿 + 真实流式冒烟（真 key 逐块收 text delta）；delta 仅回调不外发
-  - commit 待（本批）；CLI/TUI 流式渲染待 UI；tool_calls 流式增量后续
-- [x] **并行工具执行** — `spec/parallel-tools.md`：tool-dispatch 执行并行（Promise.all）+ append 串行（seq 单调）
-  - executeCall 独立函数；2 用例全绿；commit 待（本批）
-- [ ] tool_calls 流式增量（transport 增强，completeStream 已 fail loud 待解析）
+- [x] **流式 SSE（completeStream）** — `spec/streaming.md`，commit `2940dcf`：手写 SSE 解析 + onDelta 回调 + 聚合返回
+  - 6 用例全绿 + 真实流式冒烟；delta 仅回调不外发；CLI/TUI 流式渲染待 UI
+- [x] **并行工具执行** — `spec/parallel-tools.md`，commit `2fa4817`：tool-dispatch 执行并行（Promise.all）+ append 串行（seq 单调）
+  - executeCall 独立函数；2 用例全绿
+- [ ] tool_calls 流式增量（transport 增强，completeStream 已 fail loud 待解析——流式+工具需跨 chunk 拼 arguments）
 - [ ] 完整沙箱（子进程隔离/权限降级）、细粒度 ACL（policy 增强）
-- [ ] textLoop/overflow recovery 随真实 LLM agent 流验证 + request step 成独立文件
+- [ ] textLoop/overflow 随真实多段生成场景接入（v1 单轮生成即停无触发源，机制已就位待场景）
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类
