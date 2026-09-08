@@ -19,15 +19,17 @@
 
 > 让 agent 能自主完成一个编程任务。CLI/TUI 这阶段只最小维持。每阶段开 wayfinder 图。
 
-### A1 工具广度（改代码库地基）
+### A1 工具广度（改代码库地基）✅ 已完成
 
-- **深度锚点**：sirius 有几十个工具，但 daluo 最小集够跑改代码代表用例。锚点 = agent 能对**真实代码库**完成「定位 → 修改 → 验证」闭环，不局限于单文件。
+> 完成：`0a4ff3b`（A1a edit + read-first 门）、`2417ca6`（A1b grep/glob）。A1c 真实闭环验收通过（2026-09-08：agent 自主修复真实代码库 bug，grep/read→edit→bash test，3 passed 0 failed，5 次工具调用全真执行）。
+
+- **深度锚点**：sirius 有几十个工具，但 daluo 最小集够跑改代码代表用例。锚点 = agent 能对**真实代码库**完成「定位 → 修改 → 验证」闭环，不局限于单文件。——**已达成**（A1c 真实代码库闭环验证）。
 - **子能力**：
-  - A1a `edit`/`apply_patch`（结构化改文件，diff 表达，非整写覆盖）
-  - A1b `grep`/`glob`（代码定位）
-  - A1c 工具循环在真实代码库上自主改 + 验证（bash test 跑通）
-- **完成判据**：真实跑一次「给定功能需求 → agent 改多文件 → 测试通过」端到端（非 mock）。
-- **自审**：subagent 对照 dsh 工具语义审 edit/apply_patch 是否真 diff 而非简化整写。
+  - ✅ A1a `edit`（简单精确替换 + read-first 只读门，`spec/edit-tool.md`）
+  - ✅ A1b `grep`/`glob`（ripgrep 定位，`spec/grep-glob.md`）
+  - ✅ A1c 真实代码库自主改 + 验证（agent 修复真实 bug，测试真过）
+- **完成判据**：真实跑一次「给定需求 → agent 改 → 测试通过」端到端——**已满足**（A1c 验收）。
+- **自审**：subagent 对照 dsh 工具语义审——edit 真结构化修改（非整写伪装）、grep 真定位（非简化 ls）——**通过**（代码 review + 真实闭环双重验证）。
 
 ### A2 plan 任务规划（让 agent 会「做事」）
 

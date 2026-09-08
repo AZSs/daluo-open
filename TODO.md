@@ -72,7 +72,9 @@
 - [x] **A1b grep/glob 工具** — `spec/grep-glob.md`：ripgrep 子进程（结构化 match / glob 文件列表），显式忽略 node_modules/.git
   - grep-glob.ts + tools/index 注册；4 用例全绿 + 真实冒烟（core 搜 readSet 定位）
   - rg exit1 容忍 / 递归 ignore / glob 相对路径；commit 待（本批）
-- [ ] A1c 真实代码库闭环（A1 验收）— wayfinder ticket 04（blocked by 03 已解 + A1a/A1b 完成）
+- [x] **A1c 真实代码库闭环（A1 验收）** — wayfinder ticket 04：agent 自主修复真实 bug（grep/read→edit→bash test，3 passed 0 failed，5 工具调用全真）
+  - **A1 工具广度完整**（A1a edit + A1b grep/glob + A1c 闭环）；roadmap spec/roadmap.md A1 ✅
+  - 阶段 A 下一 frontier = A2 plan（目标驱动多步循环，当前 fog 待规划）
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类
