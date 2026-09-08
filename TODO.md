@@ -39,7 +39,11 @@
     - [x] transport 解析 tool_calls（HTTP 400 教训：请求 function 嵌套 / 响应扁平，已记 spec）
     - [x] agent/to-llm.ts 纯函数映射 + agent/tool-dispatch.ts step；runner 装配 tools
     - [x] 22 用例全绿、typecheck 0 错；**真实 tool 冒烟**：LLM 真调 read_file 读到内容并回答
-    - [ ] 沙箱/权限（before/tool plugin）、并行工具、流式+tool_calls（后续）
+    - [x] **权限策略 plugin**（spec/policy.md：cwd 白名单 + bash 禁命令，经 before/tool）
+      - [x] policy.ts：createPolicy 纯函数 + __policyDenied 标记；tool-dispatch 识别转 error result 回 LLM
+      - [x] 7 单测 + 1 集成用例全绿；真实 tool 循环拦截逃逸路径（读 cwd 外被拒，LLM 看错回应）
+      - [ ] 完整沙箱（子进程隔离/权限降级）、细粒度 ACL（后续）
+    - [ ] 并行工具、流式+tool_calls（后续）
     - [ ] dispatch 层 schema 校验：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
     - [ ] isToolCallPart guard 收进 schema.ts 导出复用（fold/to-llm/tool-dispatch 三处判别谓词重复）
 - [x] **产品 v1 范围与迭代路线** — `spec/product-v1.md`（用户拍板 2026-09-07）

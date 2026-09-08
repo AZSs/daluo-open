@@ -1,0 +1,76 @@
+# 权限策略 plugin（cwd 白名单 + bash 禁命令）
+
+> 状态：**accepted（已实现，typecheck 0 错 + policy 单测 9 + 集成 1 用例全绿）**。让决策点机制（before/tool）承载真实权限：工具能跑 bash/改文件后，需要沙箱/权限边界（tools.md Out of Scope：沙箱经 before/tool 决策点后续接）。
+> 拒绝语义：**拒绝 → error result 回 LLM**（会话不中断，LLM 看错改法/放弃）——非 throw 中止。
+
+## Problem Statement
+
+工具已能真实执行（bash/read/write 无沙箱，spec/tools.md 明示 v1 真实执行凭 env key 授权）。多轮对话可反复调工具——真实风险点：agent 可能 `rm -rf`、读写任意路径。决策点 before/tool 已存在但零拦截。需要最小可用权限策略验证决策点能承载安全边界。
+
+## Solution
+
+一个挂在 before/tool 决策点的 policy 函数：**cwd 白名单**（read/write/bash 只在指定工作目录内，路径逃逸拒绝）+ **bash 禁命令**（危险命令如 `rm -rf` 拒绝）。拒绝不 throw——tool-dispatch 识别拒绝后 append tool/result error「权限拒绝：…」，LLM 看错改法。
+
+### 领域语言
+
+**policy（权限策略）**：决定某工具调用是否允许的函数，挂在 before/tool 决策点。
+_Avoid_: 把策略硬编码进工具 run（工具是无权限概念的可替换实现，权限是外层策略）。
+
+## User Stories
+
+1. 作为用户，我想 agent 只读写我指定的工作目录，以便它不乱碰系统文件。
+2. 作为用户，我想 agent 不能执行危险命令（rm -rf /、格式化等），以便降低破坏风险。
+3. 作为 agent，我想被拒时收到 error result 而非中断，以便换个允许的路径/命令继续。
+4. 作为内核，我想权限策略经 before/tool 决策点挂载，以便不入侵工具实现、可插拔可替换。
+
+## Implementation Decisions
+
+### 1. 拒绝表达（Q1：error result 回 LLM 不 throw）
+
+`before/tool` listener 签名 `(call, next) => PendingToolCall`，无法直接表达"拒绝但继续"（只能 return 改后 call 或 throw）。**约定**：policy 拒绝时 return `{ ...call, input: { __policyDenied: '<原因>' } }`——tool-dispatch 识别 `__policyDenied` 标记 → append tool/result error「权限拒绝：<原因>」→ 回 request。LLM 看错改法。
+
+- 哨兵键 `__policyDenied` 是策略与 dispatch 层契约——**记 spec 防 magic**（避免 _parseError 教训重演）。
+- tool-dispatch 改造：执行前检查 input 是否含 `__policyDenied`，含则直接 error result，不调工具。
+
+### 2. policy 函数（挂在 before/tool）
+
+```ts
+createPolicy({ cwd, forbiddenCommands }): (call) => PendingToolCall
+// 返回一个 before/tool listener，用户 ctx.on('before/tool', policy)
+```
+
+- **cwd 白名单**：read_file / write_file / bash 的路径/命令作用域必须在 `cwd` 内。路径逃逸（`../`、绝对路径出 cwd）→ 拒绝。
+  - read_file/write_file：解析 path 的绝对路径，须 `path.startsWith(resolve(cwd))`。
+  - bash：无法静态知道命令读写哪，策略上 bash 命令必须**在 cwd 下执行**——bash 工具加 `cwd` 执行选项（execFile cwd），policy 校验 command 不含路径逃逸命令（`cd /`、绝对路径前缀）则放行，主要靠禁命令表兜底危险操作。
+- **bash 禁命令**：command 匹配 `forbiddenCommands`（默认 `rm -rf /`、`mkfs`、`dd if=`、`shutdown`、`:(){:|:&};:` fork 炸弹等）→ 拒绝。子串/正则匹配。
+
+### 3. 挂载形态
+
+policy 是普通函数，用户/内核装配时：
+```ts
+decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
+```
+演示：AgentRunner 或 CLI 装配时可传 policy（CLI 用 cwd 当白名单 + 默认禁命令）。可选——policy 作为可挂 listener，装配在调用方。
+
+### 4. 目录
+
+`packages/core/src/agent/policy.ts`（policy 函数 + 拒绝标记导出）+ 测试。core 内（与 tools 同仓同版，不独立发版——沿用 tools 发版决策）。
+
+## Testing Decisions
+
+- **测什么**：policy 的允许/拒绝判定 + tool-dispatch 的拒绝→error result 路径。
+- **好测试的样子**：①read_file 路径在 cwd 内 → 允许；②read_file `../` 逃逸 cwd → 拒绝标记；③bash `echo hi` → 允许；④bash `rm -rf /` → 拒绝标记；⑤tool-dispatch 遇 `__policyDenied` → append tool/result error「权限拒绝」不调工具；⑥拒绝后 LLM 看错改允许路径 → 成功（tool 循环集成）。
+- **在哪测**：`packages/core/test/agent/policy.test.ts`（纯函数）+ 集成到 tool 循环测试。
+- **seam 确认**：policy 纯函数（输入 call → 输出 call/拒绝标记）；tool-dispatch 的拒绝分支。
+
+## Out of Scope
+
+- 完整沙箱（子进程隔离/权限降级——后续）。
+- 细粒度 ACL / 按会话授权确认。
+- 多策略组合框架。
+
+## Further Notes
+
+- **决策点价值验证**：本 spec 是 before/tool 决策点第一个真实消费者——证明「可插拔拦截」能承载安全，工具实现零入侵。
+- `__policyDenied` 哨兵与 _parseError 教训不同：这次是 spec 明示的 dispatch 契约（非临时魔法键），且 tool-dispatch 识别它走 error result 不污染工具。
+- 权限拒绝是**外层策略**，工具 run 无权限概念——换策略（拒绝/允许）不碰工具代码。

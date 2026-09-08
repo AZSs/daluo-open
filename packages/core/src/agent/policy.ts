@@ -1,0 +1,67 @@
+/**
+ * 权限策略（spec/policy.md）：cwd 白名单 + bash 禁命令，挂在 before/tool 决策点。
+ * 拒绝不 throw——return { __policyDenied: 原因 } 标记，tool-dispatch 识别转 error result 回 LLM。
+ * 哨兵 __policyDenied 是策略与 dispatch 层契约（spec 明示），只在内存 call 传递，不进事件日志。
+ */
+import { resolve, isAbsolute, relative } from 'node:path'
+import type { PendingToolCall } from '../hooks/decision-points.ts'
+
+/** 策略拒绝标记（tool-dispatch 识别 → error result）。 */
+export interface PolicyDenied {
+  __policyDenied: string
+}
+
+export type PolicyInput = Record<string, unknown> & Partial<PolicyDenied>
+
+export function isPolicyDenied(input: unknown): input is PolicyDenied {
+  return typeof input === 'object' && input !== null && '__policyDenied' in input
+}
+
+export interface PolicyConfig {
+  /** 工具作用域：read/write 路径须在 cwd 内，bash 默认在此执行。 */
+  cwd: string
+  /** bash 禁命令（子串匹配，命中即拒）。 */
+  forbiddenCommands?: string[]
+}
+
+export type ToolPolicy = (call: PendingToolCall) => PendingToolCall
+
+/** 路径是否在 cwd 内（resolve 后校验，防 ../ 逃逸）。 */
+function isWithinCwd(cwd: string, path: string): boolean {
+  const target = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
+  const rel = relative(resolve(cwd), target)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+export function createPolicy(config: PolicyConfig): ToolPolicy {
+  const forbidden = config.forbiddenCommands ?? []
+  return (call) => {
+    const input = (call.input ?? {}) as PolicyInput
+
+    // bash：禁命令命中 → 拒绝
+    if (call.toolName === 'bash') {
+      const command = typeof input.command === 'string' ? input.command : ''
+      for (const bad of forbidden) {
+        if (command.includes(bad)) {
+          return { ...call, input: { __policyDenied: `bash 命令被策略禁止：${bad}` } }
+        }
+      }
+      // 路径逃逸命令（cd 到 cwd 外 / 绝对路径前缀）→ 拒绝；注入 cwd 让命令默认在工作目录执行
+      if (command.includes('cd /') || /^(?:sudo\s+)?\//.test(command.trim())) {
+        return { ...call, input: { __policyDenied: 'bash 命令试图逃逸工作目录（cd / 或绝对路径）' } }
+      }
+      return { ...call, input: { ...input, cwd: config.cwd } }
+    }
+
+    // read_file / write_file：路径逃逸 cwd → 拒绝
+    if (call.toolName === 'read_file' || call.toolName === 'write_file') {
+      const path = typeof input.path === 'string' ? input.path : ''
+      if (path && !isWithinCwd(config.cwd, path)) {
+        return { ...call, input: { __policyDenied: `路径在允许的工作目录之外：${path}` } }
+      }
+      return call
+    }
+
+    return call // 非路径工具放行
+  }
+}

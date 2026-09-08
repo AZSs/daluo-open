@@ -7,6 +7,7 @@ import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { dispatchToolPoint } from '../hooks/decision-points.ts'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
+import { isPolicyDenied } from './policy.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -33,15 +34,21 @@ export function createToolDispatchStep(): Step {
 
       let seq = log.snapshot().length + 1
       for (const call of calls) {
-        // dispatch before/tool 决策点：listener 可改/拦截
+        // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
         const pending: PendingToolCall = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input }
         const approved = dispatchToolPoint(decision, pending)
-        const tool = tools[approved.toolName]
         let result: { kind: 'success'; output: unknown } | { kind: 'error'; message: string }
-        if (!tool) {
-          result = { kind: 'error', message: `tool-dispatch: 未注册工具 '${approved.toolName}'` }
+
+        // 权限拒绝：policy 标记 → 直接 error result（不调工具，LLM 看错改法）——spec/policy.md 决策 1
+        if (isPolicyDenied(approved.input)) {
+          result = { kind: 'error', message: `权限拒绝：${approved.input.__policyDenied}` }
         } else {
-          result = await tool.run(approved.input as Record<string, unknown>)
+          const tool = tools[approved.toolName]
+          if (!tool) {
+            result = { kind: 'error', message: `tool-dispatch: 未注册工具 '${approved.toolName}'` }
+          } else {
+            result = await tool.run(approved.input as Record<string, unknown>)
+          }
         }
         await log.append({
           sessionId,
