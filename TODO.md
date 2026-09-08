@@ -65,6 +65,13 @@
   - commit 待（本批）；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
 - [ ] textLoop/overflow 随真实多段生成场景接入（v1 单轮生成即停无触发源，机制已就位待场景）
 
+### 阶段 A：agent 执行深度（roadmap spec/roadmap.md，wayfinder 图 .scratch/daluo-agent/）
+- [x] **A1a edit 工具** — `spec/edit-tool.md`：简单精确替换（old_string 唯一/replace_all）+ read-first 只读门（dispatch 层）
+  - edit.ts + tools/index 注册 + StepContext.readSet + executeCall 门；edit 5 + 门 2 用例全绿
+  - spec 状态 accepted；commit 待（本批）；A1b grep/glob、A1c 真实闭环待
+- [ ] A1b grep/glob 工具（代码定位）— wayfinder ticket 03
+- [ ] A1c 真实代码库闭环（A1 验收）— wayfinder ticket 04（blocked by 02+03）
+
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类
 - [ ] TUI / server（product-v1 换壳生长点）

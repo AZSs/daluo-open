@@ -21,6 +21,7 @@ async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: Record<string, import('./tool.ts').Tool>,
   call: { toolCallId: string; toolName: string; input: unknown },
+  readSet: Set<string>,
 ): Promise<{ toolCallId: string; output: unknown }> {
   // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
   const pending: PendingToolCall = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input }
@@ -40,7 +41,16 @@ async function executeCall(
     const issues = parse.error.issues.map((i) => i.message).join('; ')
     return { toolCallId: call.toolCallId, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
   }
+  // read-first 门（spec/edit-tool.md）：edit 前须 read_file 过该文件
+  const inputPath = typeof parse.data.path === 'string' ? parse.data.path : undefined
+  if (approved.toolName === 'edit' && inputPath && !readSet.has(inputPath)) {
+    return { toolCallId: call.toolCallId, output: { error: `edit 需先 read_file：${inputPath}` } }
+  }
   const outcome = await tool.run(parse.data as Record<string, unknown>)
+  // read_file 成功 → 记 readSet（后续 edit 放行）
+  if (approved.toolName === 'read_file' && outcome.kind === 'success' && inputPath) {
+    readSet.add(inputPath)
+  }
   return {
     toolCallId: call.toolCallId,
     output: outcome.kind === 'success' ? outcome.output : { error: outcome.message },
@@ -65,8 +75,9 @@ export function createToolDispatchStep(): Step {
         throw new Error('tool-dispatch: 日志中无待执行的 tool-call')
       }
 
-      // 段1：执行并行（Promise.all 保 calls 顺序）
-      const executions = await Promise.all(calls.map((call) => executeCall(decision, tools, call)))
+      // 段1：执行并行（Promise.all 保 calls 顺序）；readSet 跨轮（read-first 门，ctx 装配）
+      const readSet = ctx.readSet ?? new Set<string>()
+      const executions = await Promise.all(calls.map((call) => executeCall(decision, tools, call, readSet)))
 
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
       let seq = log.snapshot().length + 1
