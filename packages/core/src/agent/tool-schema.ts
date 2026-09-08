@@ -36,6 +36,6 @@ export function parametersToZod(parameters: Record<string, unknown>): z.ZodObjec
       ? propertyToZod(prop)
       : propertyToZod(prop).optional()
   }
-  // 宽松：strip 未知键（默认 z.object 行为即 strip）
-  return z.object(shape)
+  // 宽松：passthrough 保留非 schema 键（装配注入字段如 sandbox，spec/sandbox.md）——原 strip 会丢
+  return z.object(shape).passthrough()
 }

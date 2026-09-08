@@ -59,7 +59,10 @@
   - client.ts RawStreamChunk.tool_calls + toolCallsAcc + finishStream 合成；7 用例全绿
   - 真实流式 tool_calls 冒烟：真 key 触发工具，arguments 完整 parse
   - spec 决策3 改聚合（原 fail loud 移除，仅无 delta 异常 fail）；commit 待（本批）
-- [ ] 完整沙箱（子进程隔离/权限降级）、细粒度 ACL（policy 增强）
+- [x] **Sandbox v1**（macOS sandbox-exec 黑名单防破坏）— `spec/sandbox.md`
+  - buildSandboxProfile（禁写破坏面 + 禁网 + allow workspace）+ bash sandbox 注入 + isDarwin 降级
+  - 3 用例全绿 + 真实 sandbox 冒烟（写 /etc 拒/禁网/workspace 正常）；dispatch passthrough 保留 sandbox 键
+  - commit 待（本批）；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
 - [ ] textLoop/overflow 随真实多段生成场景接入（v1 单轮生成即停无触发源，机制已就位待场景）
 
 ### CLI / 产品

@@ -52,11 +52,12 @@ export type ToolOutcome =
 
 - `read_file(path)`：fs.readFile utf8。EACCES/ENOENT → error result。
 - `write_file(path, content)`：fs.writeFile（mkdir 父目录 recursive）。
-- `bash(command)`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 30s）kill。
+- `bash(command, { cwd?, sandbox? })`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 30s）kill。**sandbox 可选**：给定 workspace（+ macOS）→ sandbox-exec 黑名单隔离（见 spec/sandbox.md）。
 
 ### 3. 执行方式
 
-- bash 用 execFile('/bin/bash', ['-c', cmd]) 非 shell 字符串拼接（防注入 self——虽然 v1 不沙箱，但 execFile 传数组是正确姿势）。
+- bash 用 execFile('/bin/bash', ['-c', cmd]) 非 shell 字符串拼接（防注入 self；sandbox 给定则经 sandbox-exec）。
+- sandbox 经 input 注入（装配方/策略层填，非 LLM 在 parameters 里发）——dispatch 校验用 passthrough 保留该键。
 - 失败（fs 错误 / 非零 exit / 超时 / spawn 失败）→ `{ kind:'error', message }`，**不 throw**。
 
 ### 4. 目录（core 内，非独立包——见头部发版说明）

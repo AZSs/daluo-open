@@ -1,16 +1,24 @@
-/** bash 工具（spec/tools.md）：execFile('/bin/bash', ['-c', cmd])，非 shell 字符串拼接。失败 → error result。 */
+/** bash 工具（spec/tools.md + sandbox.md）：execFile('/bin/bash', ['-c', cmd])，非 shell 字符串拼接。
+ *  sandbox 可选：给定 workspace 且 darwin → sandbox-exec 黑名单（禁写破坏面+禁网）。失败 → error result。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { writeFile, unlink } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { buildSandboxProfile, sandboxProfilePath, isDarwin } from './sandbox.ts'
 
 const execFileAsync = promisify(execFile)
 
 /** 默认超时 30s。 */
 const DEFAULT_TIMEOUT_MS = 30_000
 
+/** 沙箱选项（装配方注入，非 LLM 填——不在 parameters schema 里暴露给 LLM）。 */
+interface BashSandboxInput {
+  sandbox?: { workspace?: string }
+}
+
 export const bashTool: Tool = {
   name: 'bash',
-  description: '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行（v1 不沙箱）。cwd 指定执行目录（默认进程 cwd）。',
+  description: '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。',
   parameters: {
     type: 'object',
     properties: {
@@ -26,8 +34,21 @@ export const bashTool: Tool = {
     const timeoutMs =
       typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_TIMEOUT_MS
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
+    const sandboxWs = (input as unknown as BashSandboxInput).sandbox?.workspace
+    const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0 && isDarwin()
+
+    let profilePath: string | undefined
     try {
-      const { stdout, stderr } = await execFileAsync('/bin/bash', ['-c', command], {
+      let execPath = '/bin/bash'
+      const execArgs = ['-c', command]
+      if (useSandbox) {
+        // macOS sandbox-exec：写 seatbelt 黑名单 profile 再执行（spec/sandbox.md）
+        profilePath = sandboxProfilePath(sandboxWs!)
+        await writeFile(profilePath, buildSandboxProfile(sandboxWs!), 'utf8')
+        execPath = '/usr/bin/sandbox-exec'
+        execArgs.unshift('-f', profilePath, '/bin/bash')
+      }
+      const { stdout, stderr } = await execFileAsync(execPath, execArgs, {
         timeout: timeoutMs,
         maxBuffer: 1024 * 1024 * 10, // 10MB
         ...(cwd ? { cwd } : {}),
@@ -44,6 +65,9 @@ export const bashTool: Tool = {
         e.killed ? 'killed (timeout)' : '',
       ].filter(Boolean).join(' | ')
       return { kind: 'error', message: detail || (error instanceof Error ? error.message : String(error)) }
+    } finally {
+      if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
     }
   },
 }
+
