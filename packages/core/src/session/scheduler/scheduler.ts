@@ -20,6 +20,8 @@ export interface StepContext {
   decision?: import('@daluo/cordis').Context
   /** 注册工具集（name → Tool，tool-dispatch step 用）。 */
   tools?: Record<string, import('../../agent/tool.ts').Tool>
+  /** 已 read_file 路径集合（read-first 门，spec/edit-tool.md——进程内运行态跨轮保留）。 */
+  readSet?: Set<string>
 }
 
 export interface StepOutcome {

@@ -81,8 +81,10 @@ export class AgentRunner {
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     const toolsMap = toToolMap(input.tools)
+    // read-first 门 readSet（spec/edit-tool.md）：单 run 内 tool 循环共享，跨 run 重新 read（防过期）
+    const readSet = new Set<string>()
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
-    await scheduler.run(log, { llm: input.llm, decision: input.decision, tools: toolsMap })
+    await scheduler.run(log, { llm: input.llm, decision: input.decision, tools: toolsMap, readSet })
 
     // 自动 compaction（长会话自愈）：本轮后消息数超阈值 → compact 到 keepMessages
     if (input.autoCompact && log.state.messages.length > input.autoCompact.maxMessages) {
