@@ -6,15 +6,16 @@
  */
 import { appendEvent, loadEvents } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
-import type { SessionEvent } from './event/schema.ts'
+import { SessionEvent } from './event/schema.ts'
+import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
 
 export class EventLog {
   readonly file: string
-  private readonly events: SessionEvent[]
+  private readonly events: SessionEventType[]
   private current: FoldedSession
 
-  private constructor(file: string, events: SessionEvent[], current: FoldedSession) {
+  private constructor(file: string, events: SessionEventType[], current: FoldedSession) {
     this.file = file
     this.events = events
     this.current = current
@@ -37,19 +38,24 @@ export class EventLog {
   }
 
   /** 全量事件只读视图（供等价测试/归档/回放）。 */
-  snapshot(): readonly SessionEvent[] {
+  snapshot(): readonly SessionEventType[] {
     return this.events
   }
 
   /**
    * append 一个完整事件（调用方负责构造正确 seq/sessionId）：
-   * 校验 seq === lastSeq+1（单调）、sessionId 与首个事件一致（防串 session）；
-   * 并把 fold 唯一的运行时失败点——孤儿 tool/result（找不到对应 tool-call，fold.ts 会 throw）——
-   * 前置成 O(1) 校验：`current.toolCalls` 缺该 id 即拒收。未知 type 已被 fold 的 never 收窄
-   * 拦在编译期，到不了运行时。保证 fold 永不拒已落盘事件，即 current === foldSession(events) 恒成立。
+   * ① runtime schema 校验（SessionEvent.parse）——脏事件（类型断言绕过编译期、type 不在 union）
+   *    先被拒，未落盘（自审补：原仅靠 fold 的编译期 never，脏 type 会落盘后 throw 分叉磁盘/内存）；
+   * ② seq === lastSeq+1（单调）、sessionId 与首个事件一致（防串 session）；
+   * ③ 孤儿 tool/result 前置 O(1) 校验。保证 fold 永不拒已落盘事件，即 current === foldSession(events) 恒成立。
    * 通过后：先落盘（appendEvent fsync）后投影（增量 foldEvent）。
    */
-  async append(event: SessionEvent): Promise<void> {
+  async append(event: SessionEventType): Promise<void> {
+    // ① runtime schema 校验（zod 单一来源，运行时执行）
+    const parsed = SessionEvent.safeParse(event)
+    if (!parsed.success) {
+      throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+    }
     const lastSeq = this.events.length === 0 ? 0 : this.events[this.events.length - 1]!.seq
     if (event.seq !== lastSeq + 1) {
       throw new Error(

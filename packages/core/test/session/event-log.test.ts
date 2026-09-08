@@ -83,9 +83,28 @@ describe('EventLog.append', () => {
     await expect(log.append({ ...createdEvent })).rejects.toThrow(/seq 不单调/)
   })
 
-  it('append seq 0 throw', async () => {
+  it('append seq 0 throw（schema 先拒非法 seq）', async () => {
     const log = await EventLog.create(await tempFile())
-    await expect(log.append({ ...createdEvent, seq: 0 })).rejects.toThrow(/seq 不单调/)
+    await expect(log.append({ ...createdEvent, seq: 0 })).rejects.toThrow(/schema 校验失败/)
+  })
+
+  it('append 脏 type（不在 union）→ schema 拒，未落盘（无磁盘/内存分叉）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+
+    const dirty = {
+      sessionId: 's1',
+      seq: 2,
+      ts: '2026-09-07T00:00:00.000Z',
+      type: 'mystery/unknown',
+    } as unknown as SessionEvent
+    await expect(log.append(dirty)).rejects.toThrow(/schema 校验失败/)
+
+    // 拒收后无半态：snapshot 只有 created、文件只有 created
+    expect(log.snapshot()).toHaveLength(1)
+    const restored = await EventLog.restore(file)
+    expect(restored.snapshot()).toHaveLength(1)
   })
 
   it('不同 sessionId 事件 append 到同 log throw', async () => {
