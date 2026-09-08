@@ -9,8 +9,15 @@ import type { Step } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
-import type { LlmToolDef } from '../llm/client.ts'
+import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
+
+/** Agent 系统指引（spec/a2-plan-goal.md 层1）：每次会话的稳定行为基线——编程任务改后应验证再报告。 */
+export const AGENT_SYSTEM_PROMPT = `你是 daluo（大罗）编程 agent。你通过工具真实修改代码库（grep/glob 定位、read_file 查看、edit 修改、bash 执行）。
+行为要求：
+- 修改代码后必须验证：查找项目的真实测试（grep/glob 找 test 文件、package.json 的 test script、README 的测试说明），用 bash 运行它们确认改动正确，再报告完成。不要自编轻验证替代真实测试，不要只靠推理判断修改正确。
+- 面对目标时自主决定步骤并逐步执行，不需要用户每步指示。
+- 工具失败（error result）时看错误信息调整，不要反复盲目重试同一失败调用。`
 
 export function createRequestStep(): Step {
   return {
@@ -26,7 +33,10 @@ export function createRequestStep(): Step {
       if (!sessionId) throw new Error('request step: 日志无 sessionId（缺 session/created）')
 
       // 从 fold 态完整映射（含历史 user/assistant + tool result）——循环时 LLM 能看上下文
-      const chatMessages = foldToLlmMessages(log.state)
+      const historyMessages = foldToLlmMessages(log.state)
+      // system 指引前缀（A2 层1：agent 行为基线，spec/a2-plan-goal.md）
+      const systemMessage: ChatMessage = { role: 'system', content: AGENT_SYSTEM_PROMPT }
+      const chatMessages: ChatMessage[] = [systemMessage, ...historyMessages]
       const tools: LlmToolDef[] = Object.values(ctx.tools ?? {}).map(toolToDef)
       const pending = { messages: chatMessages, model: llm.model }
       const request = dispatchRequestPoint(decision, pending)

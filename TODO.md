@@ -74,7 +74,10 @@
   - rg exit1 容忍 / 递归 ignore / glob 相对路径；commit 待（本批）
 - [x] **A1c 真实代码库闭环（A1 验收）** — wayfinder ticket 04：agent 自主修复真实 bug（grep/read→edit→bash test，3 passed 0 failed，5 工具调用全真）
   - **A1 工具广度完整**（A1a edit + A1b grep/glob + A1c 闭环）；roadmap spec/roadmap.md A1 ✅
-  - 阶段 A 下一 frontier = A2 plan（目标驱动多步循环，当前 fog 待规划）
+- [x] **A2 层1：系统指引（验证行为基线）** — `spec/a2-plan-goal.md`
+  - request-step `AGENT_SYSTEM_PROMPT`：让 agent 无引导时**查找并运行项目真实测试**（探测三阶段：无指引=心算假完成→基础=自编轻验证→增强=跑真实 test.mjs 验证）
+  - 真实冒烟：无流程引导修 bug → agent 自主跑 test.mjs（3 passed 0 failed）；typecheck 0 错
+  - 层2（显式完成机制）待评估——纯指引非硬保证，textLoop 自愈随 A2 多步获触发源
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类

@@ -26,7 +26,7 @@
 
 <!-- fog：frontier 推进后逐渐 graduate -->
 
-- **A2 plan 任务规划**（目标驱动多步循环）：契约加 plan/goal 事件？多步循环怎么和现有 request→tool-dispatch 编排融合？textLoop/overflow 自愈在此获真实触发源——机制(step/纯函数)已就位待接。依赖 A1（能改代码才能 plan 改代码任务），A1 推进后毕业。
+- **A2 plan 任务规划**：**层1 已落地**（spec/a2-plan-goal.md）——request-step `AGENT_SYSTEM_PROMPT` 让 agent 无引导时自主运行项目真实测试（探测三阶段：无指引=心算假完成 → 基础=自编轻验证 → 增强=跑真实 test.mjs 验证，达成锚点）。**层2 待评估**（显式完成机制是否需要——纯指引非硬保证，agent 仍可能敷衍；评估后定）。textLoop 自愈随 A2 多步执行获真实触发源。
 - **A3 子代理并行**：契约加 subagent descriptor + 报告事件；子代理是否独立 AgentRunner/session；主代理 fork 决策点。大架构决策，A2 后毕业。
 - **A4 记忆**：显式项目知识（非聊天历史——EventLog 已有）；存哪/怎么检索/跨会话如何引用。依赖前面能力成型后更清晰。
 

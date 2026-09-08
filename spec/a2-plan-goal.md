@@ -1,0 +1,79 @@
+# A2 plan 任务规划（目标驱动多步 + 完成验证）
+
+> 状态：**accepted（层1 已实现，typecheck 0 错 + 真实冒烟验证通过；层2 待评估）**。roadmap 阶段 A A2——从「单轮生成/单 bug 修复」到「目标驱动多步执行到完成」。基于真实缺口探测（2026-09-08）设计。
+
+## Problem Statement
+
+A1c 证明 agent 能修复一个**明确的** bug（给显式指示"用 bash 验证"它照做）。但真实编程任务不是"修这个 bug"——是"实现 X / 重构 Y / 让测试过"，agent 要自己决定步骤、自己判断何时完成。
+
+**真实缺口（探测）**：无流程引导时，agent 修复 bug 后**不自主运行测试就宣布完成**（靠心算验证）——它"改对"是运气（这次恰好对），真实任务会交付未验证的坏代码。A1c 能验证是**因为 prompt 显式要求**，非 agent 自主。
+
+## Solution
+
+A2 不是照搬 dsh 重 goal 架构（goal 四包 ~2560 行 / plan-mode ~477 行——远超 daluo 现状所需）。daluo 需要的是**最小目标驱动**：agent 收到目标后自主拆步执行，且**完成前验证**（不靠 prompt 引导）。
+
+核心分两层：
+1. **agent 指引层**（系统提示）——让 LLM 有"编程任务改后应验证"的默认行为（非每次 prompt 临时要求）。
+2. **目标事件层**（可选，后续）——显式 goal/task 跟踪（当前会话闭环够用则先不做，避免过度）。
+
+### 领域语言
+
+**目标驱动**：agent 收到目标后自己决定步骤、执行、判断完成——非"问一句答一句"。
+**完成验证**：agent 宣布完成前应运行可执行验证（跑测试/回读确认），非心算。
+_Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内不需要跨轮状态机的重量）。
+
+## User Stories
+
+1. 作为 agent，我想收到目标后自主决定步骤并执行，以便不依赖每步显式指示。
+2. 作为 agent，我想改代码后自动运行测试验证再报告完成，以便不交付未验证的坏代码（探测暴露的缺口）。
+3. 作为用户，我想 agent 自主完成任务并验证，以便可信。
+
+## Implementation Decisions（初步）
+
+### 1. 层1：agent 指引（验证行为默认化）——本轮做
+
+- AgentRunner 装配时注入**系统提示指引**（或 request step 的 system 消息），声明 agent 角色 + 编程任务默认行为：
+  - "修改代码后应运行相关测试/验证确认，再报告完成。不要只靠推理判断修改正确。"
+- 这不是每次 prompt 临时要求（会退化），而是**每次 agent 会话的稳定行为基线**。
+- 验证 A2 探测场景：无流程引导 + 有指引 → agent 应自主 bash 跑测试。
+
+- **落点**：request step 构造 LLM messages 时加 system 前缀（`AGENT_SYSTEM_PROMPT`，当前 ChatMessage 已支持 system role）。
+
+#### 层1 已实现 + 探测三阶段结论（2026-09-08）
+
+真实探测揭示指引深度梯度（同一修 bug 任务，无流程引导）：
+- **无指引**：agent 修复后**心算验证就宣布完成**（假完成——测试实际靠运气过）。
+- **基础指引**（"应验证"）：agent 自主跑 bash，但**自编轻验证**（echo all ok），没找真实测试。
+- **增强指引**（"查找并运行项目真实测试：grep 找 test 文件/package.json test script"）：agent **找到并运行真实 test.mjs**（输出 3 passed 0 failed）→ 真验证。
+
+结论：**纯 prompt 指引可让 agent 有验证意识，但须显式要求"运行项目真实测试"才可靠**——基础指引会被 agent 用自编验证敷衍。增强指引达成 A2 锚点（agent 模糊目标 → 自主修复 + 运行真实测试验证）。层1 已实现（request-step AGENT_SYSTEM_PROMPT）。
+
+### 2. 层2：目标/完成显式机制（评估后定，避免过度）
+
+- 若指引不足以让 agent 稳定验证，再考虑：目标描述进会话（agent 记住要做什么）+ 完成判据（如何算完成）。
+- 不照搬 goal 事件状态机——先测指引够不够，不够再按需加最小机制。
+- textLoop 接入：多步执行若产生重复文本（agent 卡在同一尝试），detect-text-loop 有真实触发源——接真实循环。
+
+### 3. 不做（Out of Scope v1）
+
+- dsh goal 四包 / GoalService / round-driver（agent 会话不需要跨轮状态机的重量）。
+- plan-mode 用户审批流（协作 UI 层，B2 TUI 后）。
+
+## Testing Decisions
+
+- **测什么**：指引是否让 agent 自主验证。
+- **好测试的样子**：A2 探测场景复测——无流程引导 + 有指引 → agent 修复 bug 后**自主 bash 跑 test.mjs**（非心算）→ 真验证后报告完成。真实 LLM 冒烟（非 mock——验证行为是 LLM 层）。
+- **在哪测**：真实冒烟脚本（同 A1c 模式，非常驻单测——依赖真 LLM 行为）。
+- **seam 确认**：指引注入（request step system 消息）可单测（messages 含 system）；验证行为需真 LLM 冒烟。
+
+## Out of Scope
+
+- dsh goal 四包 / GoalService / round-driver / CAS / goal/changed 事件（过度）。
+- plan-mode 用户审批协作（TUI 后）。
+- 复杂任务拆分引擎（agent 自主决定步骤即可，不强加 planner）。
+
+## Further Notes
+
+- **本 spec 从 roadmap A2 fog 毕业**（探测揭示真实缺口而非猜测）。wayfinder map `.scratch/daluo-agent/` Not-yet-specified A2 已探明。
+- 防糊弄：指引不是空话——必须真让 agent 跑测试（探测复测验证），否则降级为"加了 system 消息但 agent 照样心算"= 假完成。
+- 完成判据（roadmap A2 锚点）：agent 收到**模糊目标**（非明确 bug）能自主拆步 + 验证完成——真实冒烟验证。
