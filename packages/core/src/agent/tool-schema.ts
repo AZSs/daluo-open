@@ -6,13 +6,18 @@
  */
 import { z } from 'zod'
 
-/** 把单个 JSON schema property 转 zod（不支持的类型 → unknown，宽松）。 */
+/** 把单个 JSON schema property 转 zod（不支持的类型 → unknown，宽松）。
+ *  支持数值约束 minimum/maximum（自审补：原只校验 type，bash timeoutMs minimum:100 不 enforce）。 */
 function propertyToZod(prop: Record<string, unknown>): z.ZodType {
   switch (prop.type) {
     case 'string':
       return z.string()
-    case 'number':
-      return z.number()
+    case 'number': {
+      let schema = z.number()
+      if (typeof prop.minimum === 'number') schema = schema.min(prop.minimum)
+      if (typeof prop.maximum === 'number') schema = schema.max(prop.maximum)
+      return schema
+    }
     case 'boolean':
       return z.boolean()
     default:

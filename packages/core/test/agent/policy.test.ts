@@ -37,6 +37,14 @@ describe('createPolicy cwd 白名单', () => {
     const out = policy(call({ toolName: 'some_tool', input: { x: 1 } }))
     expect(isPolicyDenied(out.input)).toBe(false)
   })
+
+  it('相对路径放行时重写为 cwd 内绝对（与白名单判定一致）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'read_file', input: { path: 'a.txt' } }))
+    expect(isPolicyDenied(out.input)).toBe(false)
+    const rewritten = out.input as { path: string }
+    expect(rewritten.path).toBe(resolve(cwd, 'a.txt')) // 已重写为绝对，工具不再按进程 cwd 解析
+  })
 })
 
 describe('createPolicy bash 禁命令', () => {

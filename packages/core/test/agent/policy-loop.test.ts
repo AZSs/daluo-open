@@ -42,16 +42,20 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
 }
 
 describe('policy + tool 循环', () => {
-  it('逃逸 cwd 的 read_file 被拒 → tool/result 带权限 error → LLM 看错给最终答复', async () => {
+  it('逃逸 cwd 的 read_file 被拒 → LLM 改允许路径 → 成功读到（spec 决策⑥）', async () => {
     const dir = await tempDir() // cwd（策略白名单）
     const cwd = dir
-    const outside = await tempDir() // cwd 外（独立 mkdtemp，victim 逃逸目标）
+    const allowed = join(cwd, 'allowed.txt') // cwd 内（允许）
+    await writeFile(allowed, 'ALLOWED_CONTENT', 'utf8')
+    const outside = await tempDir() // cwd 外（victim 逃逸目标）
     const victim = join(outside, 'secret.txt')
     await writeFile(victim, 'TOP_SECRET', 'utf8')
 
+    // 3 轮：逃逸路径被拒 → LLM 改 allowed 路径 → 成功 → 最终答复
     const llm = sequencedLlm([
       { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: victim }) }] },
-      { content: '我没有权限读那个文件，它在工作目录之外' },
+      { toolCalls: [{ id: 'call_2', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: allowed }) }] },
+      { content: '读了 allowed 文件，内容是 ALLOWED_CONTENT' },
     ])
     const decision = new Context()
     decision.on('before/tool', createPolicy({ cwd, forbiddenCommands: [] }))
@@ -64,13 +68,16 @@ describe('policy + tool 循环', () => {
       tools: [readFileTool],
     })
 
-    // LLM 收到权限错误后正确回应（没读到内容）
-    expect(result.reply).toContain('没有权限')
+    // 最终 LLM 看到 allowed 内容（spec⑥：改允许路径→成功）
+    expect(result.reply).toContain('ALLOWED_CONTENT')
     const log = await EventLog.restore(logFile)
-    const denied = log.snapshot().find((e) => e.type === 'tool/result')
-    expect(denied?.type === 'tool/result' ? denied.output : null).toMatchObject({
+    const toolResults = log.snapshot().filter((e) => e.type === 'tool/result')
+    // 第一个 tool/result 是权限拒绝 error（逃逸 victim）
+    expect(toolResults[0]?.type === 'tool/result' ? toolResults[0].output : null).toMatchObject({
       error: expect.stringContaining('权限拒绝'),
     })
+    // 第二个 tool/result 是真读到 allowed（成功）
+    expect(toolResults[1]?.type === 'tool/result' ? toolResults[1].output : null).toBe('ALLOWED_CONTENT')
     await decision.fiber.dispose()
   })
 })
