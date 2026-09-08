@@ -1,0 +1,99 @@
+# daluo 完整产品 Roadmap
+
+> 状态：**proposed（待审）**。从现状（内核能力较全的会话 agent）到**完整产品**的路线图。能力块级颗粒度；每个能力块带**深度锚点 / 完成判据 / 强制自审**——防「模型偷懒简化」（sirius 主仓 912 commit 仍重构、大量半成品是活标本）。
+> 与 wayfinder 图配合：roadmap 定方向与阶段，每阶段开 wayfinder 图执行决策。
+
+## 现状基线（已交付，git log 索引）
+
+内核会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试 158 用例、typecheck 0 错、私有 GitHub 已推。
+
+## 防糊弄机制（每个能力块的必带三件套）
+
+1. **深度锚点**：该能力在 sirius/dsh 的真实语义 + 必须做到的具体场景（对齐参考，非复制——参考是锚点不是基座）。
+2. **完成判据（可测）**：什么算真完成——能跑通的具体场景/真实冒烟，对照 CLAUDE.md「残留留口=未完成」。
+3. **强制自审关口**：每能力完成开独立 subagent 对照 spec 自审「还差的语义」清单，通过才算完成。
+
+> 铁律：任何能力块**不铺空壳**——要么做到锚点场景，要么明确 Out of Scope。宁缺毋滥（sirius-base「承诺 50+ provider 只做 1」之债）。
+
+## 阶段 A：agent 执行深度（从「应答器」到「执行器」）
+
+> 让 agent 能自主完成一个编程任务。CLI/TUI 这阶段只最小维持。每阶段开 wayfinder 图。
+
+### A1 工具广度（改代码库地基）
+
+- **深度锚点**：sirius 有几十个工具，但 daluo 最小集够跑改代码代表用例。锚点 = agent 能对**真实代码库**完成「定位 → 修改 → 验证」闭环，不局限于单文件。
+- **子能力**：
+  - A1a `edit`/`apply_patch`（结构化改文件，diff 表达，非整写覆盖）
+  - A1b `grep`/`glob`（代码定位）
+  - A1c 工具循环在真实代码库上自主改 + 验证（bash test 跑通）
+- **完成判据**：真实跑一次「给定功能需求 → agent 改多文件 → 测试通过」端到端（非 mock）。
+- **自审**：subagent 对照 dsh 工具语义审 edit/apply_patch 是否真 diff 而非简化整写。
+
+### A2 plan 任务规划（让 agent 会「做事」）
+
+- **深度锚点**：sirius 的 goal/plan 能力——agent 收到目标不是一问一答，是拆解成多步执行到完成。锚点 = 从「单轮生成」到「目标驱动的多步循环」。
+- **子能力**：
+  - A2a 契约加 plan/goal 相关事件（goal/change、task 跟踪——契约演进法则加入）
+  - A2b steps 增加 plan 驱动的执行循环（goal 拆 step → 逐步执行 → 验证 → 更新）
+  - A2c textLoop/overflow 自愈此刻有真实触发源（多步执行产生连续重复）——接真实循环
+- **完成判据**：真实跑「给定一个多文件功能 → agent 自主拆多步 → 完成且测试过」。
+- **自审**：subagent 对照 dsh goal 投影语义审——goal 是否真实驱动循环（非 append 事件壳）。
+
+### A3 子代理/多 agent（并行探索执行）
+
+- **深度锚点**：sirius 的 subagent/fork——大任务拆给并行子代理（各自独立 session + 报告回主）。锚点 = 主 agent 能派子代理并行探索不同文件/方案。
+- **子能力**：
+  - A3a 契约加 subagent descriptor + 报告事件
+  - A3b 子代理执行（独立 AgentRunner/session）+ 结果回主
+  - A3c 主代理调度（fork 决策点：何时拆、拆几个）
+- **完成判据**：真实跑「主 agent 派 2 个子代理读不同文件 → 汇总结果 → 完成任务」。
+- **自审**：subagent 审子代理是否真并行独立（非共享态模拟）。
+
+### A4 记忆（跨会话项目知识）
+
+- **深度锚点**：sirius 的 memory 工具——agent 记住项目结构/约定，跨会话复用。锚点 = 不是聊天历史（EventLog 已有），是**显式项目知识记忆**。
+- **完成判据**：新会话能引用旧会话总结的项目约定/知识。
+- **自审**：subagent 审记忆是否真持久化可检索（非仅聊天历史重放）。
+
+## 阶段 B：产品壳（CLI 完整形态 → TUI/server）
+
+- **深度锚点**：sirius 有 CLI+TUI+desktop+vscode-extension+server。daluo 产品壳 = 先 CLI 完整，TUI 是 product-v1 换壳生长点。
+- **子能力**：
+  - B1 CLI 完整形态：会话列表（daluo ls）/参数完善/错误分类/配置管理
+  - B2 TUI（readline → 交互面板，流式渲染消费 completeStream）
+  - B3 server/API（product-v1 换壳）
+- **完成判据**：CLI 能管理多会话；TUI 流式渲染真实工作（消费此前流式能力）；server 可被外部调。
+- **自审**：subagent 审产品壳是否真用上内核能力（流式/TUI 非空壳重造）。
+
+## 阶段 C：生态与深度（对齐 sirius 长尾能力）
+
+> 这些是 sirius 有、daluo 对齐时按需长的——不铺空壳，每个到锚点才做。
+
+- C1 决策点 plugin 生态（权限交互 ask-user——sandbox/policy 之上的用户确认）
+- C2 MCP 接外部工具（sirius 已接）
+- C3 代码理解（LSP/语义——agent 改大代码库依赖）
+- C4 Linux/容器沙箱扩展（当前 macOS sandbox-exec only）
+
+## 规划图
+
+```
+内核会话链路（现状基线）
+  ↓ 阶段 A：执行深度
+A1 工具广度 ──→ A2 plan ──→ A3 子代理 ──→ A4 记忆
+  （改代码库）    （目标驱动）   （并行）      （项目知识）
+  ↓ 阶段 B：产品壳
+B1 CLI 完整 ──→ B2 TUI ──→ B3 server
+  ↓ 阶段 C：生态
+C1 plugin 交互 · C2 MCP · C3 LSP · C4 跨平台沙箱
+```
+
+## 执行方式
+
+- 每个阶段开 wayfinder 图（.scratch/）逐个解决策 ticket（像工程基座）。
+- 每能力块：spec 先行 + 带锚点/判据/自审 → tdd → 独立自审 → commit。
+- 顺序弹性：A 内部严格序（A1 是 A2 的地基——改代码库才能 plan 改代码任务）；B/C 相对独立可按需插。
+
+## Out of Scope（本 roadmap 不排）
+
+- desktop/vscode-extension（sirius 有，daluo 需明确产品定位后才定——不盲目对齐壳数量）。
+- 完整复刻 sirius 全部能力（对齐是能力语义对齐，非行数/壳数对齐——CLAUDE.md 铁律）。
