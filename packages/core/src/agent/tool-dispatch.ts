@@ -8,6 +8,7 @@ import type { EventLog } from '../session/event-log.ts'
 import { dispatchToolPoint } from '../hooks/decision-points.ts'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
 import { isPolicyDenied } from './policy.ts'
+import { parametersToZod } from './tool-schema.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -47,7 +48,14 @@ export function createToolDispatchStep(): Step {
           if (!tool) {
             result = { kind: 'error', message: `tool-dispatch: 未注册工具 '${approved.toolName}'` }
           } else {
-            result = await tool.run(approved.input as Record<string, unknown>)
+            // dispatch 层 schema 校验（tools.md 校验收敛）：缺参/错型 → error result，工具 run 不再重复 typeof 检查
+            const input = approved.input as Record<string, unknown>
+            const parse = parametersToZod(tool.parameters).safeParse(input)
+            if (!parse.success) {
+              result = { kind: 'error', message: `tool-dispatch: ${approved.toolName} 参数校验失败：${parse.error.issues.map((i) => i.message).join('; ')}` }
+            } else {
+              result = await tool.run(parse.data as Record<string, unknown>)
+            }
           }
         }
         await log.append({

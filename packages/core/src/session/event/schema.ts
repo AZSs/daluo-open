@@ -85,3 +85,15 @@ export type MessageAssistant = z.infer<typeof MessageAssistantSchema>
 export type ContentPart = z.infer<typeof ContentPartSchema>
 export type AssistantDelta = z.infer<typeof AssistantDeltaSchema>
 export type ToolResult = z.infer<typeof ToolResultSchema>
+
+/** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
+export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {
+  return part.type === 'text'
+}
+
+/** type guard：tool-call 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
+export function isToolCallPart(
+  part: ContentPart,
+): part is ContentPart & { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown } {
+  return part.type === 'tool-call'
+}

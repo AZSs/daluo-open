@@ -6,6 +6,7 @@
  */
 import type { ChatMessage } from '../llm/client.ts'
 import type { FoldedSession } from '../session/fold.ts'
+import { isTextPart, isToolCallPart } from '../session/event/schema.ts'
 
 function jsonStringify(value: unknown): string {
   try {
@@ -23,9 +24,9 @@ export function foldToLlmMessages(state: FoldedSession): ChatMessage[] {
       continue
     }
     // assistant
-    const toolCalls = message.content.filter((p) => p.type === 'tool-call')
+    const toolCalls = message.content.filter(isToolCallPart)
     const text = message.content
-      .filter((p): p is Extract<typeof p, { type: 'text' }> => p.type === 'text')
+      .filter(isTextPart)
       .map((p) => p.text)
       .join('')
 

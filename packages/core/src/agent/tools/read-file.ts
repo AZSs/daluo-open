@@ -13,8 +13,8 @@ export const readFileTool: Tool = {
     required: ['path'],
   },
   async run(input) {
-    const path = typeof input.path === 'string' ? input.path : ''
-    if (!path) return { kind: 'error', message: 'read_file: 缺少 path 参数' }
+    // path 由 dispatch 层 schema 校验保证（tools.md 校验收敛，run 不重复 typeof）
+    const path = input.path as string
     try {
       const content = await readFile(path, 'utf8')
       return { kind: 'success', output: content }

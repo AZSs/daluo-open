@@ -4,6 +4,7 @@
  */
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
+import { isTextPart } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import type { LlmClient } from '../llm/client.ts'
@@ -32,7 +33,7 @@ function lastAssistantText(log: EventLog): string {
     const m = messages[i]
     if (m && m.role === 'assistant') {
       const text = m.content
-        .filter((p): p is Extract<typeof p, { type: 'text' }> => p.type === 'text')
+        .filter(isTextPart)
         .map((p) => p.text)
         .join('')
       if (text) return text
