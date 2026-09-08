@@ -1,7 +1,7 @@
 # 01 · edit 工具语义选型（diff 表达锚点）
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by:
 
 ## Question
@@ -19,3 +19,12 @@ daluo 要加改代码工具（roadmap A1a），核心决策是 **edit 的 diff �
 1. 单点替换 vs diff patch vs 混合（推荐：混合——单点替换为主 + 支持多 edit 批量，diff patch 作为后续增强？）
 2. 改动的可验证性：edit 成功如何让 agent 确认（改后读/跑测试）
 3. 与 write_file 重叠（整写 vs 局部 edit 边界）
+
+## Answer
+
+**edit = 简单精确替换**（对齐 sirius edit.ts，Claude Code 思路）：
+- `edit(path, old_string, new_string, replace_all?)`——old_string 必须唯一：出现 0 次 → not found error；>1 次 → ambiguous error（提示加上下文或 replace_all）；replace_all 替换全部。
+- **read-first 强制**：改前须 read_file 过该文件（否则 error「需先读」）——防 agent 盲改猜串反复 not found。
+- **edit 只管改**：无 view 能力（查看归 read_file——职责清晰：read_file 读 / edit 局部改 / write_file 整写）。
+- 多文件批量 = 多次顺序 edit（不引入 multiedit/apply_patch——简单精确为主，复杂 diff patch 后续按需）。
+- 可验证性：edit 成功返回改后确认，agent 靠 read_file + bash test 验证（A1c 闭环）。
