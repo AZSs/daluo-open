@@ -70,12 +70,21 @@ export const ToolResultSchema = BaseEventSchema.extend({
   output: z.unknown(),
 })
 
+/** compaction/summary（演进加入，spec/session-event.md 演进节 + compaction.md）：折叠旧历史。 */
+export const CompactionSummarySchema = BaseEventSchema.extend({
+  type: z.literal('compaction/summary'),
+  summary: z.string(),
+  keepMessages: z.number().int().nonnegative(),
+  shadowedToolCallIds: z.array(z.string()),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
   MessageAssistantSchema,
   AssistantDeltaSchema,
   ToolResultSchema,
+  CompactionSummarySchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -85,6 +94,7 @@ export type MessageAssistant = z.infer<typeof MessageAssistantSchema>
 export type ContentPart = z.infer<typeof ContentPartSchema>
 export type AssistantDelta = z.infer<typeof AssistantDeltaSchema>
 export type ToolResult = z.infer<typeof ToolResultSchema>
+export type CompactionSummary = z.infer<typeof CompactionSummarySchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

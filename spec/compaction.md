@@ -1,0 +1,82 @@
+# Compaction v1（长会话上下文裁剪）
+
+> 状态：**accepted（已实现，typecheck 0 错 + compaction 4 用例全绿）**。chat 多轮后 LLM 上下文随历史增长会超限（foldToLlmMessages 喂全部历史）。compaction 折叠旧消息为摘要 + 保留最近窗口，**裁剪喂给 LLM 的消息**，让长会话可续。
+> **核心定位澄清**：compaction 解决「LLM 上下文超限」，**不解决 fold 重放变慢**——事件日志真相完整，fold 仍全量重放（含被 compaction 遮蔽的旧行，见 Further Notes）。
+
+## Problem Statement
+
+chat 100 轮后，foldToLlmMessages 把 100 轮完整历史（含所有 tool result）喂给 LLM → 超 deepseek 上下文窗口。需要压缩：折叠旧轮为摘要、保留最近窗口，让 LLM 只看压缩后的会话（摘要 + 最近 N 轮），继续工作而不丢会话骨架。
+
+## Solution
+
+**compaction 事件入日志**（append-only 不变）：新增事件 `compaction/summary`，内含 `summary`（规则摘要文本）+ `keepMessages`（保留最近 N 条）+ `shadowedToolCallIds`（被摘要覆盖的 tool result）。fold 遇它：messages 替换为 [摘要消息] + 保留最近 N 条，清被遮蔽 toolCalls。foldToLlmMessages 喂压缩后消息 → 上下文裁剪。
+
+### 领域语言
+
+**compaction**：折叠旧会话历史为摘要的动作，产生一个 compaction/summary 事件。
+_Avoid_: 物理截断日志文件（违背 append-only 真相不可变）。
+
+**shadowed tool result**：被摘要覆盖的旧轮工具结果（fold 后从 toolCalls 清掉，不再回 LLM）。
+
+## User Stories
+
+1. 作为内核，我想达到阈值时触发 compaction append compaction/summary 事件，以便 LLM 上下文被裁剪。
+2. 作为内核，我想 fold 遇 compaction 用摘要替换旧消息、保留最近窗口，以便 fold 态 messages 是压缩后形态。
+3. 作为 agent，我想被压缩的旧轮工具结果不再喂 LLM，以便上下文不超限。
+4. 作为用户，我想压缩后会话骨架仍在（摘要 + 最近轮），以便长任务能续。
+
+## Implementation Decisions
+
+### 1. compaction/summary 事件（契约加成员）
+
+给 SessionEvent 契约加一个事件类型（遵循「契约只加不改」演进法则）：
+```ts
+// schema.ts SessionEvent union 加：
+const CompactionSummarySchema = BaseEventSchema.extend({
+  type: z.literal('compaction/summary'),
+  summary: z.string(),           // 规则摘要文本
+  keepMessages: z.number().int().nonnegative(),  // 保留最近 N 条原消息
+  shadowedToolCallIds: z.array(z.string()),      // 被摘要覆盖的 tool result id
+})
+```
+- **契约变更 → 先改 spec/session-event.md + schema 测试**（CLAUDE.md 红线：契约是石头）。
+
+### 2. fold 处理 compaction/summary
+
+fold.ts foldEvent 加 case：
+- messages = [摘要消息] + 原 messages 保留最近 keepMessages 条。
+- 摘要消息：`{ role: 'assistant', content: [{ type: 'text', text: '[前文摘要] ' + summary }] }`。
+- 删 shadowedToolCallIds 的 toolCalls（旧轮结果不再存在 → foldToLlmMessages 不回 LLM）。
+- 摘要消息自身 append 时当作普通 assistant？——不，摘要消息是 fold 投影产物非事件（事件是 compaction/summary）。fold 生成摘要消息入 messages，但**不 append 对应 assistant 事件**（真相是 compaction/summary 事件）。
+
+### 3. 触发（显式阈值）——已实现
+
+`compactSession(log, { keepMessages, summary? })`（session/compaction.ts）：
+- 调用方判断阈值后调（触发策略非内核，见 Further Notes）。
+- append compaction/summary 事件（含 `ruleSummary` 规则摘要 + keepMessages + `shadowedToolIds` 被遮蔽 toolCallIds）。
+- `ruleSummary`：确定性规则摘要（role 前缀 + 文本截断 200 字），不依赖 LLM；`shadowedToolIds` 从将折叠消息的 tool-call 块提取。
+- 调用方（chat/未来）接入自动触发待后续（见 Out of Scope）。
+
+### 4. to-llm 只喂压缩后消息
+
+foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是摘要+保留窗口，自动裁剪。无需改 to-llm。
+
+## Testing Decisions
+
+- **测什么**：compaction 事件 fold 语义 + 触发。
+- **好测试的样子**：①schema 加 compaction/summary 合法 parse；②fold 遇 compaction/summary → messages 变 [摘要]+保留 N、shadowed toolCalls 清空；③完整会话 compaction 后 foldToLlmMessages 只含摘要+保留轮（上下文裁剪）；④契约演进：既有事件 fixture 仍绿（加成员不改旧的）；⑤触发函数 append 正确事件。
+- **在哪测**：`packages/core/test/session/event/schema.test.ts`（+compaction 事件）+ `packages/core/test/session/fold.test.ts`（+fold case）+ `packages/core/test/session/compaction.test.ts`（集成）。
+- **seam 确认**：契约/fold/触发各测公共接口。
+
+## Out of Scope
+
+- **fold 重放加速**（compaction 不使 fold 跳行——真相完整，fold 全量重放；真加速需快照机制，违背逐行真相，未来另议）。
+- LLM 摘要（规则摘要 v1，智能摘要后续）。
+- 自动 context-overflow 触发（依赖 LLM 错误映射，后续）。
+- 物理日志截断/归档。
+
+## Further Notes
+
+- **compaction 后 fold 仍全量重放**（含被遮蔽旧行）——fold 态 messages 是压缩后形态，但 fold 过程重放了所有事件。这保证真相完整可审计，代价是 fold 不加速（LLM 上下文裁剪才是价值）。
+- 摘要消息是 fold 投影产物，非事件——真相是 compaction/summary 事件，重放时 fold 再生成摘要消息。
+- compaction 触发点是调用方职责（阈值策略非内核）。v1 提供 `compact()` 原语，自动触发后续。

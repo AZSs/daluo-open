@@ -80,6 +80,18 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'assistant/delta':
       // 增量事件是渲染过程态，不改变投影事实（spec fold.md 决策 5）。
       return state
+    case 'compaction/summary': {
+      // 折叠旧历史（spec/compaction.md）：messages = [摘要] + 保留最近 keepMessages 条；清被遮蔽 tool result。
+      // 摘要消息是 fold 投影产物（非事件）——真相是 compaction/summary 事件，重放时重新生成。
+      const summaryMessage: SessionMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: `[前文摘要] ${event.summary}` }],
+      }
+      const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
+      state.messages = [summaryMessage, ...kept]
+      for (const id of event.shadowedToolCallIds) state.toolCalls.delete(id)
+      return state
+    }
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
       const _exhaustive: never = event

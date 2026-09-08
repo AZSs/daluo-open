@@ -45,7 +45,12 @@
 ## 待办（新功能）
 
 ### 内核补全
-- [ ] compaction / 长会话上下文裁剪压缩（fold 全量重放慢；EventLog 需 compaction 支持）
+- [x] **compaction / 长会话上下文裁剪** — `spec/compaction.md`：契约加 compaction/summary 事件 + fold 折叠 + compactSession 触发原语
+  - schema.ts 加 CompactionSummarySchema（演进加入，session-event.md 演进节同步）
+  - fold.ts foldEvent 加 compaction/summary case（messages=[摘要]+保留窗口、清 shadowed toolCalls）
+  - session/compaction.ts：compactSession + ruleSummary + shadowedToolIds
+  - 4 用例全绿（schema 3 + fold/集成 + 触发）；契约演进防线仍绿
+  - chat/runner 接入自动压缩触发策略——后续（内核能力已交付）
 - [x] **流式 SSE（completeStream）** — `spec/streaming.md`：手写 SSE 解析 + onDelta 回调 + 聚合返回
   - 4 用例全绿 + 真实流式冒烟（真 key 逐块收 text delta）；delta 仅回调不外发
   - commit 待（本批）；CLI/TUI 流式渲染待 UI；tool_calls 流式增量后续
