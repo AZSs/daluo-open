@@ -49,13 +49,13 @@ fold.ts foldEvent 加 case：
 - 删 shadowedToolCallIds 的 toolCalls（旧轮结果不再存在 → foldToLlmMessages 不回 LLM）。
 - 摘要消息自身 append 时当作普通 assistant？——不，摘要消息是 fold 投影产物非事件（事件是 compaction/summary）。fold 生成摘要消息入 messages，但**不 append 对应 assistant 事件**（真相是 compaction/summary 事件）。
 
-### 3. 触发（显式阈值）——已实现
+### 3. 触发——已实现（原语 + AgentRunner 自动接入）
 
 `compactSession(log, { keepMessages, summary? })`（session/compaction.ts）：
-- 调用方判断阈值后调（触发策略非内核，见 Further Notes）。
 - append compaction/summary 事件（含 `ruleSummary` 规则摘要 + keepMessages + `shadowedToolIds` 被遮蔽 toolCallIds）。
 - `ruleSummary`：确定性规则摘要（role 前缀 + 文本截断 200 字），不依赖 LLM；`shadowedToolIds` 从将折叠消息的 tool-call 块提取。
-- 调用方（chat/未来）接入自动触发待后续（见 Out of Scope）。
+
+**AgentRunner 自动接入（首个调用方）**：`AgentRunner.run` 接受可选 `autoCompact: { maxMessages, keepMessages }`——每轮结束消息数超 `maxMessages` 自动 `compactSession(log, { keepMessages })`。chat 传配置即长会话自愈（低阈值集成测试验证：3 轮后 messages 有界 + 日志含 compaction/summary）。不传则不 compact（不隐式改会话）。
 
 ### 4. to-llm 只喂压缩后消息
 
@@ -79,4 +79,4 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 
 - **compaction 后 fold 仍全量重放**（含被遮蔽旧行）——fold 态 messages 是压缩后形态，但 fold 过程重放了所有事件。这保证真相完整可审计，代价是 fold 不加速（LLM 上下文裁剪才是价值）。
 - 摘要消息是 fold 投影产物，非事件——真相是 compaction/summary 事件，重放时 fold 再生成摘要消息。
-- compaction 触发点是调用方职责（阈值策略非内核）。v1 提供 `compact()` 原语，自动触发后续。
+- compaction 触发点：AgentRunner 已接 `autoCompact` 配置化（消息条数阈值确定性自动触发）；context-overflow 智能触发（依赖 LLM 错误信号）仍 Out of Scope。其他调用方可直接用 `compactSession` 原语。
