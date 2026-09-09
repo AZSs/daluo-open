@@ -150,13 +150,14 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
     await decision.fiber.dispose()
   })
 
-  it('env 快照（date/workspace）+ 自动相关记忆 → 动态块含对应 part，且不进日志', async () => {
+  it('env 快照 + 自动相关记忆：首轮注入、跨轮去重（同一 session 第二轮不再注入）、不进日志', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     // 项目记忆：存一条与提问相关的约定
     const memFile = join(dir, 'memory.jsonl')
     const memory = await MemoryLog.restore(memFile)
     await memory.remember({ key: 'test-cmd', content: '如何运行测试：使用 npm test' })
+    const memorySession = { injected: new Set<string>(), used: 0 } // chat 装配的共享会话状态
     const decision = new Context()
     let captured: { role: string; content: unknown }[] = []
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
@@ -171,7 +172,7 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
       prompt: '如何运行测试',
       sessionId: 's1', logFile, llm, decision,
       env: { date: '2026-09-09', cwd: dir, gitStatus: 'branch: master' },
-      autoRecall: { store: memory, limit: 3 },
+      autoRecall: { store: memory, limit: 3, session: memorySession },
       tools: [bashTool],
     })
 
@@ -184,6 +185,21 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
     expect(joined).toContain('branch: master')
     expect(joined).toContain('[context:memory]')
     expect(joined).toContain('test-cmd')
+    expect(memorySession.injected.has('test-cmd')).toBe(true)
+    expect(memorySession.used).toBe(1)
+
+    // 第二轮（同一 session，同一提问）→ 去重：不再注入该记忆
+    await runner.run({
+      prompt: '如何运行测试',
+      sessionId: 's1', logFile, llm, decision,
+      env: { date: '2026-09-09', cwd: dir, gitStatus: 'branch: master' },
+      autoRecall: { store: memory, limit: 3, session: memorySession },
+      tools: [bashTool],
+    })
+    const secondJoined = captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:')).map((m) => String(m.content)).join('\n')
+    expect(secondJoined).not.toContain('[context:memory]')
+    expect(memorySession.used).toBe(1)
+
     // 记忆块不带进事件日志（真相只含用户提问与 assistant 回复）
     const log = await EventLog.restore(logFile)
     expect(JSON.stringify(log.snapshot())).not.toContain('test-cmd')

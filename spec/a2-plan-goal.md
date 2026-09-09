@@ -114,3 +114,8 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
   `memory`（自动相关记忆：以当前提问为 query，经装配方注入的 MemoryLog.recallRanked 取 top-N）→ `session-instruction`（extraSystem 会话指令）。
 - runner `RunInput.env`（date/cwd/gitStatus）+ `RunInput.autoRecall`（{store, limit}）；chat/run 默认接线：date 自动锚定、cwd 传入、项目记忆 store 自动召回。
 - 自动记忆只命中「整句子串」仍是限制（claudecode 用 LLM side-query 挑相关记忆）——记 v1 取舍，后续可换 side-query/词元召回。
+
+## 演进5（自动记忆会话预算/去重/重置 + context_management 决策）
+
+- 自动相关记忆加会话治理：跨轮去重（chat 共享 memorySession：injected Set + used 计数）、会话累计上限 MAX_AUTO_MEMORY_SESSION_FACTS(20)、compaction 后重置（可再 surface，对齐 claudecode「清 transcript → 计数归零」）。
+- **决策：不做 Anthropic context_management 兼容/双协议层**。理由：`context_management` 是 Anthropic Messages API 服务端缓存就地裁剪能力，OpenAI chat.completions 协议与当前 deepseek hub 端点无此服务端语义；引入兼容层既无真实端点可验（违反「不铺空壳/要真跑」）也非复用收益。其目标（上下文卫生 + 前缀稳定）由本地机制达成：结果预算（A/B 落盘 stub）+ 发送前 token 预算 summary 压缩 + 静态 system 前缀不漂 + 动态块带预算。

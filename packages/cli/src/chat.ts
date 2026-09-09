@@ -49,10 +49,11 @@ export interface ChatLoopOptions {
   toolResultsDir?: string
   /** 本次会话附加系统指令（per-run，如角色/约束；经动态 context 块前置 user）。 */
   extraSystem?: string
-  /** 自动相关记忆注入（动态 context kind=memory）：装配方传项目记忆 store。 */
+  /** 自动相关记忆注入（动态 context kind=memory）：装配方传项目记忆 store + 会话共享去重状态。 */
   autoRecall?: {
     store: { recallRanked(query: string): readonly { key: string; content: string }[] }
     limit?: number
+    session?: { injected: Set<string>; used: number }
   }
   /** 环境/工作区快照（动态 context：date 自动 + cwd/gitStatus）。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
@@ -143,6 +144,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   const ask = readlineChat({})
   // 项目记忆（spec/a4-memory.md）：跨会话共享约定；chat 循环复用同一 tools（MemoryLog 单例跨 run）
   const memory = await MemoryLog.restore(projectMemoryFile(cwd))
+  const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
   try {
     await chatLoop({
@@ -154,7 +156,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       compact: { contextWindowTokens: 64_000, keepMessages: 8 }, // 长会话自愈：约 15 轮后按预算折叠旧历史
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
-      autoRecall: { store: memory, limit: 5 }, // 自动相关记忆注入（动态 context）
+      autoRecall: { store: memory, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context）
       env: { cwd }, // date 由 runner 自动锚定会话起点
       ask: () => ask(),
     })

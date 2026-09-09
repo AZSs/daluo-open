@@ -7,6 +7,10 @@ import type { ChatMessage } from '../llm/client.ts'
 
 /** 单块最大字符（超限截断 + 提示）。 */
 export const MAX_CONTEXT_BLOCK_CHARS = 4000
+/** 自动相关记忆：每轮最多注入条数（缺省 5，对齐 claudecode relevant_memories ≤5）。 */
+export const MAX_AUTO_MEMORY_TURN_FACTS = 5
+/** 自动相关记忆：每会话累计注入上限（超出停止，防长会话反复注入同批约定噪音）。 */
+export const MAX_AUTO_MEMORY_SESSION_FACTS = 20
 
 /** 一个动态上下文条目（扩展点：后续加记忆/文档 = push 新 kind）。 */
 export interface ContextPart {
