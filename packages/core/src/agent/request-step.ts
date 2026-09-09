@@ -16,7 +16,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { REMEMBER, RECALL } from './tools/names.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
-import { buildContextBlock, contextNotePart, injectUserContext } from './context-block.ts'
+import { buildContextBlock, contextNotePart, injectUserContext, type ContextPart } from './context-block.ts'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
@@ -69,12 +69,32 @@ export function createRequestStep(): Step {
         }
       }
 
-      // 动态附加上下文（对齐 claudecode：会话级指令走 user 侧 context 块，不进静态 system）——
+      // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
       // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
-      if (ctx.extraSystem && ctx.extraSystem.trim() !== '') {
-        const block = buildContextBlock([contextNotePart(ctx.extraSystem)])
-        chatMessages = injectUserContext(chatMessages, block)
+      // 组块：date（会话锚定）→ workspace 快照 → 自动相关记忆（当前提问为 query）→ 会话指令 note。
+      const parts: ContextPart[] = []
+      if (ctx.date) parts.push({ kind: 'date', text: `当前日期：${ctx.date}` })
+      if (ctx.workspace) {
+        const ws: string[] = []
+        if (ctx.workspace.cwd) ws.push(`工作目录：${ctx.workspace.cwd}`)
+        if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
+        if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
       }
+      if (ctx.autoRecall) {
+        const current = [...chatMessages]
+          .reverse()
+          .find((m) => m.role === 'user' && typeof m.content === 'string')
+        const q = current && typeof current.content === 'string' ? current.content : ''
+        if (q) {
+          const facts = ctx.autoRecall(q)
+          if (facts.length > 0) {
+            parts.push({ kind: 'memory', text: facts.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
+          }
+        }
+      }
+      if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
+      const block = buildContextBlock(parts)
+      if (block) chatMessages = injectUserContext(chatMessages, block)
 
       const pending = { messages: chatMessages, model: llm.model }
       const request = dispatchRequestPoint(decision, pending)

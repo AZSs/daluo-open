@@ -47,6 +47,15 @@ export interface ChatLoopOptions {
   confirm?: (question: string) => Promise<boolean>
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。 */
   toolResultsDir?: string
+  /** 本次会话附加系统指令（per-run，如角色/约束；经动态 context 块前置 user）。 */
+  extraSystem?: string
+  /** 自动相关记忆注入（动态 context kind=memory）：装配方传项目记忆 store。 */
+  autoRecall?: {
+    store: { recallRanked(query: string): readonly { key: string; content: string }[] }
+    limit?: number
+  }
+  /** 环境/工作区快照（动态 context：date 自动 + cwd/gitStatus）。 */
+  env?: { date?: string; cwd?: string; gitStatus?: string }
   write?: (s: string) => void
 }
 
@@ -71,6 +80,9 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       enableSubagent: opts.enableSubagent ?? true,
       ...(opts.compact ? { compact: opts.compact } : {}),
       ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
+      ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
+      ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
+      ...(opts.env ? { env: opts.env } : {}),
       ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
     })
     write(`\n${result.reply}\n\n`)
@@ -142,6 +154,8 @@ export async function chatMain(argv: string[]): Promise<void> {
       compact: { contextWindowTokens: 64_000, keepMessages: 8 }, // 长会话自愈：约 15 轮后按预算折叠旧历史
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
+      autoRecall: { store: memory, limit: 5 }, // 自动相关记忆注入（动态 context）
+      env: { cwd }, // date 由 runner 自动锚定会话起点
       ask: () => ask(),
     })
   } finally {

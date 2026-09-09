@@ -57,6 +57,8 @@ async function main() {
     prompt, sessionId, logFile, llm, decision, tools,
     enableSubagent: true,
     toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
+    autoRecall: { store: memory, limit: 5 }, // 自动相关记忆注入（动态 context）
+    env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
   })
 
   console.log(`\n${result.reply}\n`)

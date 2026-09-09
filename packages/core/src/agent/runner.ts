@@ -44,6 +44,14 @@ export interface RunInput {
   toolResultsDir?: string
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
+  /** 环境/工作区快照（动态 context 注入）：date 锚定 + cwd + gitStatus。 */
+  env?: { date?: string; cwd?: string; gitStatus?: string }
+  /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
+  autoRecall?: {
+    store: { recallRanked(query: string): readonly { key: string; content: string }[] }
+    /** 每轮注入条数上限（缺省 5）。 */
+    limit?: number
+  }
 }
 
 export interface RunOutput {
@@ -144,6 +152,15 @@ export class AgentRunner {
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()
     const fileState = new Map<string, import('./file-gate.ts').FileStamp>()
+    const date = input.env?.date ?? new Date().toISOString().slice(0, 10)
+    const workspace =
+      input.env?.cwd || input.env?.gitStatus
+        ? { cwd: input.env?.cwd, gitStatus: input.env?.gitStatus }
+        : undefined
+    const autoRecall = input.autoRecall
+      ? (query: string): readonly { key: string; content: string }[] =>
+          input.autoRecall!.store.recallRanked(query).slice(0, input.autoRecall!.limit ?? 5)
+      : undefined
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
     await scheduler.run(log, {
       llm: input.llm,
@@ -151,6 +168,9 @@ export class AgentRunner {
       tools: toolsMap,
       readSet,
       fileState,
+      date,
+      workspace,
+      ...(autoRecall ? { autoRecall } : {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
