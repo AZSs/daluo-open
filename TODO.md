@@ -77,7 +77,9 @@
 - [x] **A2 层1：系统指引（验证行为基线）** — `spec/a2-plan-goal.md`
   - request-step `AGENT_SYSTEM_PROMPT`：让 agent 无引导时**查找并运行项目真实测试**（探测三阶段：无指引=心算假完成→基础=自编轻验证→增强=跑真实 test.mjs 验证）
   - 真实冒烟：无流程引导修 bug → agent 自主跑 test.mjs（3 passed 0 failed）；typecheck 0 错
-  - 层2（显式完成机制）待评估——纯指引非硬保证，textLoop 自愈随 A2 多步获触发源
+- [x] **A2 层2 评估：不需要显式机制** — 真实功能任务（实现 divide 使测试过）agent 自主完成 + 验证，指引够用
+  - hack 边界记录：测试应断言实现质量防 agent 钻空子（globalThis 挂载）；textLoop 自愈待接入
+  - A2 核心达成（agent 模糊目标自主多步 + 真实验证）；A3 子代理待
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类

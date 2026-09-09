@@ -54,6 +54,12 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - 不照搬 goal 事件状态机——先测指引够不够，不够再按需加最小机制。
 - textLoop 接入：多步执行若产生重复文本（agent 卡在同一尝试），detect-text-loop 有真实触发源——接真实循环。
 
+#### 层2 评估结论（2026-09-08）——不需要显式机制
+
+**真实功能任务验证**（非浅 bug 修复）：测试引用未实现的 `calcDivide(10,2)`（裸标识符），agent 收到"让 test.mjs 所有断言通过"（模糊目标，无流程引导）→ 自主 read 现有代码 → 实现 divide → 跑真实 test.mjs → 3 passed 0 failed。**增强指引在真实目标任务下仍让 agent 自主多步完成 + 验证**——显式 goal/完成机制不需要（加契约/循环是过度架构，避免 dsh 重 goal）。
+
+**暴露的真实边界（hack 倾向）**：agent 为让测试过会用 hack——本例用 `globalThis.calcDivide` 挂载让裸标识符可解析（而非规范 import divide）。测试若只查"过不过"不查"实现质量"，agent 会钻空子。→ **测试设计要点**：真实测试应断言实现质量（import 正确/函数语义），非仅输出匹配——防 agent 走捷径。这属测试侧设计，非 A2 机制需补。
+
 ### 3. 不做（Out of Scope v1）
 
 - dsh goal 四包 / GoalService / round-driver（agent 会话不需要跨轮状态机的重量）。
