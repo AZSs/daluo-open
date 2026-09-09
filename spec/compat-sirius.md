@@ -1,0 +1,84 @@
+# sirius × daluo 能力对照（施工清单）
+
+> 状态：**active（2026-09-09 实读本地 sirius/sirius-base 能力文档建立，非概括）**。作为「照着 sirius 一个一个干」的施工依据——替换 roadmap 阶段 C 的概括性 C1–C4 为真实清单驱动的队列。来源：子代理实读 `~/Documents/myproject/sirius`（README/CLAUDE/specs/*/docs/use/*）+ `sirius-base`（spec/*）。daluo 只做**能力语义对齐**，不复刻实现。
+
+## 对照口径（防走偏）
+- sirius 是宿主产品（工具/session/TUI/server/provider 全有，内部走 SDK/engine 契约）；sirius-base 是事件溯源内核重构版（很多项 ⚠️ 简化 / ❌ 缺失）。
+- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分「已实现未接线」（SDK 工具未注册产品）与「明确决策不做」（voice/realtime/code_mode/coordinator/github-pr 等）**，不照抄也不漏决策边界。
+
+## A. 工具面（sirius 产品 36+ 内置，含 sdk 39 工厂）
+| sirius 项 | daluo 状态 | 备注 |
+|---|---|---|
+| read/write/edit/grep/glob/bash | ✅ 有（read-first 门/edit 唯一匹配对齐） | bash 无 sandbox 装配（见 D） |
+| multiedit / apply_patch / notebook | 缺口 | 待改多文件/真补丁场景再上 |
+| tool_search（延迟工具 schema） | 缺口 | daluo 工具少，暂不需 deferred |
+| task（生命周期+progress.md） | ❌ 无 | daluo 用事件日志+fold，task 语义待 goal/plan 场景 |
+| actor（subagent run/spawn/status/…） | ◐ subagent 工具（run 同步） | spawn 异步/wait/cancel/send 缺口 |
+| workflow（脚本并行 fan-out） | ❌ 无 | = 大罗 ultracode 式编排，另行决策 |
+| plan_enter/plan_exit | ❌ 无 | A2 评估不需显式 goal；plan 模式待产品 |
+| question / ask_user_question | ❌ 无 | **C1 做**（见下） |
+| memory search（四 scope） | ◐ remember/recall（project 单 scope） | global/session/cc + 巩固缺口（分层栈演进路径已记 spec/a4） |
+| cron / schedule | ❌ 无 | 定时后台，产品壳阶段再说 |
+| skill 工具 + `/name` 斜杠 | ◐ CLI 无 skill | 大罗已有技能体系在宿主侧，内核无需 |
+| webfetch/websearch/codesearch | ❌ 无 | C 生态/联网按需 |
+| history / session-query（FTS 会话检索） | ❌ 无 | 事件日志可全量重放，检索层按需 |
+| lsp 工具 / read 等触发 diagnostics | ❌ 无 | C3 代码理解 |
+| bash-background / PTY / terminal 六件 | ❌ 无 | 长任务后台，按需 |
+| run_code（PTC 隔离） | ❌ 无 | 沙箱内的代码执行，另行 |
+
+## B. 记忆 / 上下文
+- ✅ 单层项目记忆（memory log append-only + fold，原则① 自洽延伸）≈ sirius project scope 简化。
+- ✅ compaction（LLM 摘要 + shadowed tool 清理）≈ sirius autoCompact/reactive。
+- ❌ 四 scope（global/session/cc）+ BM25 + 巩固（dream/distill/auto）+ memory-rules + secret 脱敏 + semantic retrieval + citation 回指。
+- → 演进已记 spec/a4-memory「分层记忆栈（category 维度，原则① 兼容）」；逐层按触发场景长。
+
+## C. 多 agent / 编排
+- ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。
+- ❌ actor spawn 异步 / workflow 并行 fan-out / resume-interrupt / 并行多 subagent 编排 / goal-round-driver。
+- daluo 判据已过（真 LLM 自主调 subagent）；异步编排是产品增长点（workflow 另行决策）。
+
+## D. 权限与安全（daluo 最真实缺口面）
+| sirius 项 | daluo 状态 |
+|---|---|
+| Action 三态 **allow/ask/deny** | ◐ 只有 deny（policy `__policyDenied` → error result）——**无用户确认通道**。**C1 做：ask 三态** |
+| Profile 三档（read-only/workspace/danger-full） | ◐ cwd 白名单单档 |
+| bash_rules DSL（program/args first-match） | ❌ 无（禁命令子串匹配近似） |
+| question 交互原语 + PermissionAsk hook | ❌ 无（C1 一起） |
+| 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ macOS seatbelt 黑名单 v1 | C4 扩展 |
+| Safe Zone / protected-paths / dangerous-commands | ◐ DEFAULT_FORBIDDEN 近似 |
+| webfetch SSRF 防护 | ❌（sirius 必补项，daluo 无 webfetch） | 引入 webfetch 时同步 |
+| memory secret 脱敏 | ❌ | 引外部输入时补 |
+| Guardian LLM 兜底审批 | ❌ | 高险兜底，按需 |
+
+## E. Provider
+- ✅ 单 provider OpenAI 兼容自研 transport（fetch+SSE）。sirius 50+ provider 元信息来自 models.dev（repo 无逐名清单）。
+- ◐ model/small_model 分级、retry-policy、provider fallback（daluo transport 无 retry/fallback）——多 provider 按需。
+
+## F. 产品壳
+- ✅ CLI（run/chat/ls 会话管理）；✅ server 最小 HTTP 壳（B3，≈ sirius serve 简化：/health + 会话）。
+- ❌ TUI（用户暂缓）；❌ OpenAPI/SSE over HTTP/event subscribe/permission reply over HTTP；❌ Desktop/VS Code/ACP/import-export。
+- sirius serve 有 Basic Auth + permission reply 通道——daluo server 鉴权按需。
+
+## G. 生态（MCP / plugin）
+- ❌ MCP 客户端（local stdio + remote http/OAuth，工具 `mcp__<server>__<tool>`）——**C2**，daluo 引外部工具的主通道。
+- ❌ plugin 体系（daluo 决策点/hook 已等价「挂 ctx」；本地工具三来源待）。
+- skill/memory-rules 宿主侧已有。
+
+## H. 代码理解
+- ❌ LSP / diagnostics / formatter / codemap 语义图 / session FTS —— **C3**（agent 改大代码库时再上；A1 当前 grep/glob 够闭环）。
+
+## I. 其他
+- 事件溯源内核 ✅（daluo 三原则 = sirius-base 同源）。
+- Hook 生命周期 ◐（daluo decision-points 等价；14 事件表/exit2 阻断/Stop hook 语义待对齐）。
+- Skill 一等公民 ◐（宿主 skill 已用，内核不需要）。
+- Telemetry/OTel ❌；Eval（SWE-bench）❌；Guard（doom_loop/repeat-tool）◐（textLoop 待真实触发源）；cron/jobs ❌；DB/双存储 ❌（daluo JSONL 唯一真相纪律）。
+
+## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
+1. **C1 权限 ask-user**（sirius allow/ask/deny + question 原语）——daluo 现无用户确认通道，危险命令直接拒无商量，真实安全缺口。CLI/server 都缺。
+2. **C2 MCP 客户端**（自研最小 local stdio + 工具注册，不引重型库）——引外部工具主通道，闭环「外部能力接 daluo」。
+3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
+4. **bash_rules DSL / Profile 三档**（D 面收敛 policy）。
+5. **LSP 最小（C3）** / **session 会话检索**——agent 处理大代码库的下一级工具。
+6. 记忆分层/巩固、actor spawn、cron、Telemetry/Eval——各按触发场景，不铺空壳。
+
+> 每项：spec 先行（带 sirius 出处锚点 + 判据 + 自审）→ tdd → 真跑 → 从本清单移除。
