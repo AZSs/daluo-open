@@ -75,7 +75,7 @@
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
-2. **C2 MCP 客户端**（自研最小 local stdio + 工具注册，不引重型库）——引外部工具主通道，闭环「外部能力接 daluo」。
+2. ~~**C2 MCP 客户端**~~ **✅ 完成**（`9b9f08e`，`spec/mcp-client.md`）——自研最小 local stdio（JSON-RPC 2.0 over stdio + 握手 + tools/list + tools/call，不引重型库）+ 工具注册成 daluo Tool（真 spawn 内联 demo server 5 用例全绿 + AgentRunner 真调 MCP）。remote http/OAuth/多 server 装配留触发场景（spec Out of Scope）。
 3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
 4. **bash_rules DSL / Profile 三档**（D 面收敛 policy）。
 5. **LSP 最小（C3）** / **session 会话检索**——agent 处理大代码库的下一级工具。

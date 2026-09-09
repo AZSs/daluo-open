@@ -77,7 +77,7 @@
 > 这些是 sirius 有、daluo 对齐时按需长的——不铺空壳，每个到锚点才做（sirius-base「承诺 50+ provider 只做 1」之债）。
 
 - ~~C1 权限交互 ask-user~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态 + chat confirm 通道
-- C2 MCP 客户端接外部工具（sirius 已接 local stdio + remote http/OAuth）
+- C2 MCP 客户端接外部工具（sirius 已接 local stdio + remote http/OAuth）—— ✅ **local stdio 完成**（`9b9f08e`，spec/mcp-client.md；remote/OAuth 留触发场景）
 - C3 代码理解（LSP/语义——agent 改大代码库依赖）
 - C4 Linux/容器沙箱扩展（当前 macOS sandbox-exec only）
 
