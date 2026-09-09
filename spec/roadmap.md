@@ -79,7 +79,7 @@
 - ~~C1 权限交互 ask-user~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态 + chat confirm 通道
 - C2 MCP 客户端接外部工具（sirius 已接 local stdio + remote http/OAuth）—— ✅ **local stdio 完成**（`9b9f08e`，spec/mcp-client.md；remote/OAuth 留触发场景）
 - C3 代码理解（LSP/语义——agent 改大代码库依赖）—— ✅ **LSP v1 完成**（`d56c9f4`，spec/c3-lsp.md：4 操作 + 分帧自研客户端 + didOpen 状态；IDE bridge/callHierarchy 留后续）
-- C4 Linux/容器沙箱扩展（当前 macOS sandbox-exec only）
+- C4 Linux/容器沙箱扩展（当前 macOS sandbox-exec only）—— ✅ **完成**（`f3337a0`，spec/sandbox.md 演进：linux bubblewrap 计划器 + 平台探测；seccomp/容器/escalation 留后续）
 
 ## 规划图
 
