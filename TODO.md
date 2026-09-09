@@ -129,7 +129,11 @@
   - **2a file-gate.ts run 态**：read 去重（同窗口+未变 → 「内容未变」引用上文，对齐 file_unchanged）+ write 覆盖须先 read + edit/write 防陈旧（读后 mtime 变拒，对齐 code3/7）+ 我方 write/edit 后 dirty/更新 mtime（链式 edit 可续）；dispatch 统一门 + readSet/fileState ctx
   - **2b**：grep `head_limit`（默认 250，0=无限）+ truncated/notice + mtime 降序 + `--hidden`；glob 超 100 truncated/notice + mtime 排序；bash 默认超时 120s（上限 600s 入 schema）；edit old==new 拒；read 空文件提示
   - 测试：file-gate 8 + edit-loop write 覆盖未读被拦 + grep/glob 截断 3 + 全量 281 绿
-- [ ] **回炉3 compaction**（token 预算估算触发 + request 发送前预算检查；LLM 9 段摘要模板 + ruleSummary 兜底；保留窗口 tool 配对）
+- [x] **回炉3 compaction** — commit `7d1589d`（spec/compaction.md 演进节）
+  - token 预算触发替代按消息条数：context-budget.ts（4 字符/token 估算 + 阈值=window-reserve-buffer）；runner `compact`/StepContext.compactBudget
+  - request step 发送前检查（估算历史排除固定 system 前缀，超阈值 → compact → 重建再发；breaker 3）
+  - compact-prompt.ts 9 段 LLM 摘要模板 + compactSession summarize 回调（失败回落 ruleSummary）；enableLlmSummary 开关
+  - chat 默认 64k/keep8；测试 context-budget/compact-prompt/summarize 回落/continue token 触发；全量 288 绿
 - [ ] **回炉4 policy/sandbox**（Profile 三档 gate + bash 规则 DSL token first-match 替代子串 + 只读白名单 + sandbox 参数化）
 - [ ] **回炉5 memory recall**（相关性排序 + top-N + 单条截断 + 超限提示，滤噪防灌爆）
 
