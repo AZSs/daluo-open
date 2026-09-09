@@ -1,7 +1,9 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 /**
- * daluo CLI v1（薄壳）：读 env → 建 session 目录 → AgentRunner.run → 打印回复 + 日志路径。
- * 用法：daluo run "<prompt>"  或  daluo chat [--resume <log>]
+ * daluo CLI 入口（spec/b1-cli.md + chat-continue.md）：命令分发 run/chat/ls。
+ * bin 直跑 TS 源码——运行器用 bun（bun 原生支持 TS + 参数属性 + workspace exports）；
+ * `npm link packages/cli` 后全局 `daluo` 命令可用（Node 需配 ts 转译运行器才能直跑本文件）。
+ * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls
  */
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
@@ -9,7 +11,7 @@ import {
   AgentRunner, LlmClient, daluoTools, loadLlmConfig,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy } from './cli-shared.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -39,6 +41,7 @@ async function main() {
   const config = loadLlmConfig({ ...process.env, ...env })
   const llm = new LlmClient(config)
   const decision = new Context()
+  applyDefaultPolicy(decision, process.cwd()) // 默认安全装配：cwd 白名单 + bash 禁命令 + OS 沙箱
 
   const ts = Date.now()
   const sessionId = `s-${ts}`

@@ -23,6 +23,11 @@ export interface PolicyConfig {
   cwd: string
   /** bash 禁命令（子串匹配，命中即拒）；缺省用 DEFAULT_FORBIDDEN。 */
   forbiddenCommands?: string[]
+  /**
+   * 放行 bash 时注入 OS 级 sandbox（spec/sandbox.md）：input.sandbox.workspace=cwd →
+   * darwin 下 sandbox-exec 黑名单（禁写破坏面 + 禁网）。产品默认安全装配开启；测试可关保语义。
+   */
+  enableBashSandbox?: boolean
 }
 
 /** 默认禁命令表（spec/policy.md 决策 2）——createPolicy 未显式传时兜底危险命令。 */
@@ -63,7 +68,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (command.includes('cd /') || /^(?:sudo\s+)?\//.test(command.trim())) {
         return { ...call, input: { __policyDenied: 'bash 命令试图逃逸工作目录（cd / 或绝对路径）' } }
       }
-      return { ...call, input: { ...input, cwd: config.cwd } }
+      // 放行：注入 cwd（白名单执行目录）；enableBashSandbox → 注入 sandbox.workspace 走 OS 沙箱
+      return {
+        ...call,
+        input: {
+          ...input,
+          cwd: config.cwd,
+          ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}),
+        },
+      }
     }
 
     // read_file / write_file：路径逃逸 cwd → 拒绝；放行时把相对 path 重写为 cwd 内绝对

@@ -11,7 +11,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { AgentRunner, daluoTools } from '@daluo/core'
+import { AgentRunner, createPolicy, daluoTools } from '@daluo/core'
 import { Context } from '@daluo/cordis'
 import type { LlmClient, Tool } from '@daluo/core'
 
@@ -89,6 +89,8 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
       // 跑一次 agent 会话
       if (method === 'POST' && pathname === '/chat') {
         const decision = new Context()
+        // 默认安全装配（同 CLI）：cwd 白名单 + bash 禁命令 + OS 沙箱注入
+        decision.on('before/tool', createPolicy({ cwd, enableBashSandbox: true }))
         try {
           const raw = await readBody(req)
           let body: unknown
