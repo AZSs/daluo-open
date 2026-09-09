@@ -59,6 +59,10 @@ export interface ChatLoopOptions {
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自适应 token 估算器（chat 共享单例，跨轮累积实测 tokens/字符 比值）。 */
   tokenEstimator?: TokenEstimator
+  /** 流式渲染（B2）：request 走 completeStream，assistant 文本增量经 writeDelta 实时打印。 */
+  stream?: boolean
+  /** 流式文本增量回调（配合 stream；true 时 chatLoop 不再整段补打 reply）。 */
+  writeDelta?: (text: string) => void
   write?: (s: string) => void
 }
 
@@ -87,9 +91,14 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
       ...(opts.env ? { env: opts.env } : {}),
       ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
+      ...(opts.stream
+        ? { stream: true, onAssistantText: opts.writeDelta ?? ((s: string) => write(s)) }
+        : {}),
       ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
     })
-    write(`\n${result.reply}\n\n`)
+    // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
+    if (opts.stream) write('\n\n')
+    else write(`\n${result.reply}\n\n`)
   }
 }
 
@@ -126,6 +135,7 @@ function readlineChat(opts: {
 
 export async function chatMain(argv: string[]): Promise<void> {
   const resume = parseResume(argv)
+  const streaming = argv.includes('--stream') // B2：流式渲染（completeStream 增量实时打印）
   const cwd = process.cwd()
   const env = loadDotEnv(join(cwd, '.env'))
   const config = loadLlmConfig({ ...process.env, ...env })
@@ -163,6 +173,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       autoRecall: { store: memory, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context）
       tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点
+      stream: streaming, // B2 流式渲染（--stream）
       ask: () => ask(),
     })
   } finally {

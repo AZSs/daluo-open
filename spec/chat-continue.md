@@ -85,3 +85,10 @@ daluo chat --resume <log> # 续跑指定会话
 
 - **fold 态即记忆**：多轮 LLM 上下文来自 foldToLlmMessages（含全部历史 user/assistant/tool result）——无额外记忆层，符合三原则①。
 - run 与 chat 的区别仅是 CLI 是否循环——runner 层续跑能力单一来源。
+
+## 演进（B2 流式渲染基础，commit 见 TODO）
+
+- request step 支持流式路径：`ctx.useStream` → completeStream 逐块聚合 + `onAssistantText` 实时外发 assistant 文本增量；
+  返回同形 LlmResponse（含 tool_calls 聚合），事件落盘与非流式一致（测试证明无碎片）。
+- runner RunInput.stream / onAssistantText；chatLoop stream/writeDelta；`daluo chat --stream` 开启流式实时打印。
+- 范围说明：这是「流式渲染真实工作（消费 completeStream）」的基础闭环；完整 TUI 交互面板（布局/历史回卷/滚动）留后续产品换壳。
