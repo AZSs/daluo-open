@@ -26,13 +26,19 @@ async function main() {
     return
   }
 
+  if (command === 'tui') {
+    const { tuiChat } = await import('./tui/tui.ts')
+    await tuiChat(args.slice(1))
+    return
+  }
+
   if (command === 'ls') {
     await printSessions(listSessions(sessionsDirOf(process.cwd())))
     return
   }
 
   if (command !== 'run' || !prompt) {
-    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>] [--stream]  或  daluo ls')
+    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>] [--stream]  或  daluo tui ["<prompt>"]  或  daluo ls')
     process.exit(2) // usage 错误稳定退出码 2
   }
 
