@@ -36,22 +36,22 @@ export const MEMORY_PROMPT = `记忆：环境提供 remember/recall 工具（跨
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
-  /** 本次会话附加指令（per-run，如「只改不跑」/用户角色约束）。 */
-  task?: string
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
   fileGate?: boolean
 }
 
-/** 组装 role:system：core 恒在，行为模块按开关，memory/task 可选追加。各模块空行分隔。 */
+/**
+ * 组装 role:system：core 恒在，行为模块按开关，memory 可选追加。各模块空行分隔。
+ * 注：会话级指令（task/附注）**不进 system**（静态前缀须字节稳定）——走 agent/context-block 动态块前置到 user turn。
+ */
 export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   const parts: string[] = [CORE_SYSTEM]
   if (opts.toolPreference !== false) parts.push(TOOL_PREFERENCE_SYSTEM)
   if (opts.resultBudget !== false) parts.push(RESULT_BUDGET_SYSTEM)
   if (opts.fileGate !== false) parts.push(FILE_GATE_SYSTEM)
   if (opts.memory) parts.push(MEMORY_PROMPT)
-  if (opts.task && opts.task.trim() !== '') parts.push(`任务附加（本次会话生效）：\n${opts.task.trim()}`)
   return parts.join('\n\n')
 }
 
