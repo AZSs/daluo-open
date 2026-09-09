@@ -4,7 +4,7 @@
  */
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
-import { compactSession } from '../session/compaction.ts'
+import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
@@ -22,8 +22,11 @@ export interface RunInput {
   decision: Context
   /** 注册工具集（tool 循环用；缺省纯文本对话）。 */
   tools?: readonly Tool[]
-  /** 自动 compaction：每轮后消息数超 maxMessages 则 compact 到 keepMessages（长会话自愈）。 */
-  autoCompact?: { maxMessages: number; keepMessages: number }
+  /**
+   * 长会话上下文预算（spec/compaction.md 演进）：request step 发送前按 token 估算触发压缩，
+   * 不再按消息条数。contextWindowTokens/reserve/buffer + keepMessages（保留窗口）+ enableLlmSummary。
+   */
+  compact?: ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }
   /**
    * 装配 subagent 工具（spec/a3-subagent.md）：主代理可派子代理（独立 session）。默认 false——
    * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
@@ -130,7 +133,7 @@ export class AgentRunner {
             llm: input.llm,
             decision: input.decision,
             tools,
-            ...(input.autoCompact ? { autoCompact: input.autoCompact } : {}),
+            ...(input.compact ? { compact: input.compact } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
           }),
       })
@@ -146,14 +149,10 @@ export class AgentRunner {
       tools: toolsMap,
       readSet,
       fileState,
+      ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
     })
-
-    // 自动 compaction（长会话自愈）：本轮后消息数超阈值 → compact 到 keepMessages
-    if (input.autoCompact && log.state.messages.length > input.autoCompact.maxMessages) {
-      await compactSession(log, { keepMessages: input.autoCompact.keepMessages })
-    }
 
     return { reply: lastAssistantText(log), logFile: input.logFile }
   }

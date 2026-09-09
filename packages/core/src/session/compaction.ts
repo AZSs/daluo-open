@@ -7,8 +7,13 @@ import type { EventLog } from './event-log.ts'
 export interface CompactOptions {
   /** 保留最近 N 条原消息（0 = 全折叠只剩摘要）。 */
   keepMessages: number
-  /** 显式摘要（缺省用规则生成）。 */
+  /** 显式摘要（缺省用规则生成 / summarize 回调）。 */
   summary?: string
+  /**
+   * LLM 摘要回调（spec/compaction.md 演进）：调用方注入（request step 用 llm + compact-prompt 模板）。
+   * 失败/异常 → 自动回落 ruleSummary（摘要绝不能成为会话新故障点）。summary 显式时优先于 summarize。
+   */
+  summarize?: () => Promise<string>
 }
 
 /** 规则摘要：取 messages 里非摘要的 user/assistant 文本，首尾截断拼接（确定性）。 */
@@ -49,7 +54,17 @@ function shadowedToolIds(log: EventLog, keepMessages: number): string[] {
 export async function compactSession(log: EventLog, options: CompactOptions): Promise<void> {
   const sessionId = log.state.sessionId
   if (!sessionId) throw new Error('compact: 日志无 sessionId')
-  const summary = options.summary ?? ruleSummary(log.state.messages)
+  let summary = options.summary
+  if (summary === undefined) {
+    if (options.summarize) {
+      try {
+        summary = await options.summarize()
+      } catch {
+        summary = undefined // 摘要失败回落规则摘要——摘要不成为新故障点
+      }
+    }
+    if (summary === undefined || summary === '') summary = ruleSummary(log.state.messages)
+  }
 
   await log.append({
     sessionId,
