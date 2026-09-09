@@ -16,7 +16,9 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { REMEMBER, RECALL } from './tools/names.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
-import { buildContextBlock, contextNotePart, injectUserContext, type ContextPart } from './context-block.ts'
+import {
+  buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, type ContextPart,
+} from './context-block.ts'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
@@ -67,6 +69,11 @@ export function createRequestStep(): Step {
           compacted += 1
           chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
         }
+        // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
+        if (compacted > 0 && ctx.memorySession) {
+          ctx.memorySession.injected.clear()
+          ctx.memorySession.used = 0
+        }
       }
 
       // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
@@ -80,15 +87,20 @@ export function createRequestStep(): Step {
         if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
         if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
       }
-      if (ctx.autoRecall) {
+      if (ctx.autoRecall && ctx.memorySession && ctx.memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
         const current = [...chatMessages]
           .reverse()
           .find((m) => m.role === 'user' && typeof m.content === 'string')
         const q = current && typeof current.content === 'string' ? current.content : ''
         if (q) {
-          const facts = ctx.autoRecall(q)
-          if (facts.length > 0) {
-            parts.push({ kind: 'memory', text: facts.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
+          // 跨轮去重：会话内已注入过的 fact key 不再重复注入（compaction 后重置）
+          const fresh = ctx.autoRecall(q).filter((f) => !ctx.memorySession!.injected.has(f.key))
+          if (fresh.length > 0) {
+            for (const f of fresh) {
+              ctx.memorySession.injected.add(f.key)
+              ctx.memorySession.used += 1
+            }
+            parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
           }
         }
       }

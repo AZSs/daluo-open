@@ -51,6 +51,8 @@ export interface RunInput {
     store: { recallRanked(query: string): readonly { key: string; content: string }[] }
     /** 每轮注入条数上限（缺省 5）。 */
     limit?: number
+    /** 会话级去重/预算状态（chat 传同一对象实现跨轮去重与累计预算；缺省每 run 新建）。 */
+    session?: { injected: Set<string>; used: number }
   }
 }
 
@@ -161,6 +163,7 @@ export class AgentRunner {
       ? (query: string): readonly { key: string; content: string }[] =>
           input.autoRecall!.store.recallRanked(query).slice(0, input.autoRecall!.limit ?? 5)
       : undefined
+    const memorySession = input.autoRecall?.session ?? { injected: new Set<string>(), used: 0 }
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
     await scheduler.run(log, {
       llm: input.llm,
@@ -170,7 +173,7 @@ export class AgentRunner {
       fileState,
       date,
       workspace,
-      ...(autoRecall ? { autoRecall } : {}),
+      ...(autoRecall ? { autoRecall, memorySession } : {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),

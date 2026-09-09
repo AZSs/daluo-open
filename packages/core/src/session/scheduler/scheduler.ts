@@ -42,6 +42,8 @@ export interface StepContext {
   workspace?: { cwd?: string; gitStatus?: string }
   /** 自动相关记忆查询（装配方注入 store.recallRanked；request 以当前提问为 query，top-N 动态注入 kind=memory）。 */
   autoRecall?: (query: string) => readonly { key: string; content: string }[]
+  /** 自动记忆会话状态（跨轮去重 + 累计预算；chat 装配共享同一对象，compaction 后重置）。 */
+  memorySession?: { injected: Set<string>; used: number }
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
 }
