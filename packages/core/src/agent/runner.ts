@@ -29,6 +29,11 @@ export interface RunInput {
    * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
    */
   enableSubagent?: boolean
+  /**
+   * 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny。
+   * 缺省不传 = fail-safe deny（ask 命中动作在无交互环境直接拒，不悄悄放行）。chat 装配 readline 确认。
+   */
+  askUser?: (question: string) => Promise<boolean>
 }
 
 export interface RunOutput {
@@ -127,7 +132,13 @@ export class AgentRunner {
     // read-first 门 readSet（spec/edit-tool.md）：单 run 内 tool 循环共享，跨 run 重新 read（防过期）
     const readSet = new Set<string>()
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
-    await scheduler.run(log, { llm: input.llm, decision: input.decision, tools: toolsMap, readSet })
+    await scheduler.run(log, {
+      llm: input.llm,
+      decision: input.decision,
+      tools: toolsMap,
+      readSet,
+      ...(input.askUser ? { askUser: input.askUser } : {}),
+    })
 
     // 自动 compaction（长会话自愈）：本轮后消息数超阈值 → compact 到 keepMessages
     if (input.autoCompact && log.state.messages.length > input.autoCompact.maxMessages) {

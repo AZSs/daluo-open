@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { LlmClient } from '@daluo/core'
+import { LlmClient, createPolicy, writeFileTool } from '@daluo/core'
 import { EventLog } from '@daluo/core'
 import { chatLoop } from '../src/chat.ts'
 
@@ -90,6 +90,54 @@ describe('chatLoop 多轮交互', () => {
     const log = await EventLog.restore(logFile)
     // 空行没 append、exit 退出前只有一问一轮
     expect(log.snapshot().filter((e) => e.type === 'message/user')).toHaveLength(1)
+    await decision.fiber.dispose()
+  })
+
+  it('权限确认通道：policy ask 命中 → confirm 被调 → y 放行真执行', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cli-'))
+    dirs.push(dir)
+    const logFile = join(dir, 's.jsonl')
+    const envPath = join(dir, '.env')
+    const decision = new Context()
+    // chat 默认安全装配：policy + ask .env 规则（test 挂，同 applyDefaultPolicy 扩展）
+    decision.on('before/tool', createPolicy({ cwd: dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
+
+    // mock llm：首轮回 write_file 工具调用（写 .env），次轮回文本
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{
+          index: 0, finish_reason: 'tool_calls',
+          message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: envPath, content: 'S=1' }) } }] },
+        }],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '改好了' } }],
+      }), { status: 200 }))
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+    const confirm = vi.fn(async (_q: string) => true) // 用户 y 放行
+    const out: string[] = []
+    let asked = false
+    await chatLoop({
+      logFile,
+      sessionId: 'cli_ask',
+      llm,
+      decision,
+      tools: [writeFileTool],
+      confirm,
+      ask: async () => {
+        if (!asked) { asked = true; return '写 .env' }
+        return null // 一轮后退出
+      },
+      write: (s) => out.push(s),
+    })
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0]![0]).toContain('.env') // 提问含目标
+    expect(out.join('')).toContain('改好了')
+    // .env 真被写 = askUser allow 后工具真执行
+    const { readFile } = await import('node:fs/promises')
+    expect(await readFile(envPath, 'utf8')).toBe('S=1')
     await decision.fiber.dispose()
   })
 })

@@ -37,6 +37,8 @@ export interface ChatLoopOptions {
   enableSubagent?: boolean
   /** 取下一行输入；返回 null = 退出（EOF 或用户 exit/quit）。 */
   ask: () => Promise<string | null>
+  /** 权限确认通道（spec/c1-permission-ask.md）：policy ask 命中 → confirm 问用户 allow/deny；缺省无通道 fail-safe deny。 */
+  confirm?: (question: string) => Promise<boolean>
   write?: (s: string) => void
 }
 
@@ -60,16 +62,17 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       tools: opts.tools,
       enableSubagent: opts.enableSubagent ?? true,
       ...(opts.autoCompact ? { autoCompact: opts.autoCompact } : {}),
+      ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
     })
     write(`\n${result.reply}\n\n`)
   }
 }
 
-/** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null。 */
+/** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null；ask.confirm 提供权限确认二次提问。 */
 function readlineChat(opts: {
   stdin?: NodeJS.ReadableStream
   stdout?: NodeJS.WritableStream
-}): (() => Promise<string | null>) & { close(): void } {
+}): (() => Promise<string | null>) & { close(): void; confirm(q: string): Promise<boolean> } {
   const rl = createInterface({ input: opts.stdin ?? process.stdin, output: opts.stdout ?? process.stdout })
   const ask = async (): Promise<string | null> => {
     try {
@@ -80,8 +83,20 @@ function readlineChat(opts: {
       return null // EOF（Ctrl-D）
     }
   }
-  ask.close = () => rl.close()
-  return ask as (() => Promise<string | null>) & { close(): void }
+  // 权限确认（spec/c1-permission-ask.md）：policy ask 命中 → y/yes 放行，n/no/空 拒绝（fail-safe 偏拒）
+  const confirm = async (question: string): Promise<boolean> => {
+    for (;;) {
+      const line = await rl.question(`权限确认｜${question} [y/N] `)
+      const t = line.trim().toLowerCase()
+      if (t === 'y' || t === 'yes') return true
+      if (t === '' || t === 'n' || t === 'no') return false
+      // 其他输入重新问
+    }
+  }
+  const fn = ask as (() => Promise<string | null>) & { close(): void; confirm(q: string): Promise<boolean> }
+  fn.close = () => rl.close()
+  fn.confirm = confirm
+  return fn
 }
 
 export async function chatMain(argv: string[]): Promise<void> {
@@ -116,6 +131,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       decision,
       tools,
       autoCompact: { maxMessages: 40, keepMessages: 8 }, // 长会话自愈：~15 轮后折叠旧历史
+      confirm: ask.confirm, // 权限 ask 确认通道（C1）
       ask: () => ask(),
     })
   } finally {

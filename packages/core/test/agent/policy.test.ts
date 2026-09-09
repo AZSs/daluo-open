@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { createPolicy, isPolicyDenied } from '../../src/agent/policy.ts'
+import { createPolicy, isPolicyDenied, isPolicyAsk } from '../../src/agent/policy.ts'
 import type { PendingToolCall } from '../../src/hooks/decision-points.ts'
 
 /** 权限策略（spec/policy.md）：cwd 白名单 + bash 禁命令。拒绝= __policyDenied 标记，不 throw。 */
@@ -102,5 +102,46 @@ describe('createPolicy enableBashSandbox（默认安全装配的 OS 沙箱注入
     const input = out.input as { sandbox?: unknown; cwd?: string }
     expect(input.cwd).toBe(cwd)
     expect(input.sandbox).toBeUndefined()
+  })
+})
+
+describe('createPolicy ask 规则（allow/ask/deny 三态，spec/c1-permission-ask.md）', () => {
+  it('write_file 命中 ask.paths（.env）→ __policyAsk（非放行非拒）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], ask: { paths: ['.env', '.daluo'] } })
+    const out = policy(call({ toolName: 'write_file', input: { path: resolve(cwd, '.env'), content: 'x' } }))
+    expect(isPolicyDenied(out.input)).toBe(false) // 不是硬拒
+    expect(isPolicyAsk(out.input)).toBe(true)
+    const ask = out.input as { __policyAsk?: string }
+    expect(ask.__policyAsk).toContain('.env')
+  })
+
+  it('ask.paths 目录前缀命中子路径（.daluo/foo）→ ask', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], ask: { paths: ['.daluo'] } })
+    const out = policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '.daluo/memory.jsonl') } }))
+    expect(isPolicyAsk(out.input)).toBe(true)
+  })
+
+  it('bash 命中 ask.commands 子串 → __policyAsk', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], ask: { commands: ['git push'] } })
+    const out = policy(call({ toolName: 'bash', input: { command: 'git push origin main' } }))
+    expect(isPolicyAsk(out.input)).toBe(true)
+  })
+
+  it('deny 硬规则优先于 ask（命令同时命中 forbidden 与 ask → 拒绝非询问）', () => {
+    const policy = createPolicy({
+      cwd, forbiddenCommands: ['rm -rf /'], ask: { commands: ['rm -rf'] },
+    })
+    const out = policy(call({ toolName: 'bash', input: { command: 'rm -rf / --no-preserve-root' } }))
+    expect(isPolicyDenied(out.input)).toBe(true)
+    expect(isPolicyAsk(out.input)).toBe(false)
+  })
+
+  it('未命中 ask（普通 cwd 内文件/普通命令）→ 原 allow 语义', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], ask: { paths: ['.env'], commands: ['git push'] } })
+    const w = policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'src/a.ts') } }))
+    expect(isPolicyAsk(w.input)).toBe(false)
+    expect(isPolicyDenied(w.input)).toBe(false)
+    const b = policy(call({ toolName: 'bash', input: { command: 'echo hi' } }))
+    expect(isPolicyAsk(b.input)).toBe(false)
   })
 })
