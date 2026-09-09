@@ -118,10 +118,22 @@ export function createRequestStep(): Step {
       // LLM 调用错误经 on/error 决策点（plugin 可拦/改/吞）——spec/scheduler.md §5 + decision-points
       let response
       try {
-        response = await llm.complete(request.messages, {
-          model: request.model,
-          ...(tools.length > 0 ? { tools } : {}),
-        })
+        // 流式渲染路径（B2）：ctx.useStream → completeStream 逐块聚合 + onDelta 实时外发 assistant 文本；
+        // 否则非流式 complete。两者返回同形 LlmResponse（含 tool_calls 聚合），事件落盘一致。
+        if (ctx.useStream && typeof llm.completeStream === 'function') {
+          response = await llm.completeStream(request.messages, {
+            model: request.model,
+            ...(tools.length > 0 ? { tools } : {}),
+            onDelta: (d) => {
+              if (d.kind === 'text') ctx.onAssistantText?.(d.text)
+            },
+          })
+        } else {
+          response = await llm.complete(request.messages, {
+            model: request.model,
+            ...(tools.length > 0 ? { tools } : {}),
+          })
+        }
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
         if (ctx.tokenEstimator && response.usage?.promptTokens) {
           const chars = request.messages.reduce((s, m) => s + chatMessageChars(m), 0)

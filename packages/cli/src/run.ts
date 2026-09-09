@@ -32,7 +32,7 @@ async function main() {
   }
 
   if (command !== 'run' || !prompt) {
-    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>]  或  daluo ls')
+    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>] [--stream]  或  daluo ls')
     process.exit(2) // usage 错误稳定退出码 2
   }
 

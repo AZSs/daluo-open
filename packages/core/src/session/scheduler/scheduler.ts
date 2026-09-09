@@ -46,6 +46,10 @@ export interface StepContext {
   memorySession?: { injected: Set<string>; used: number }
   /** 自适应 token 估算器（usage 自校准；chat 可共享同一单例跨 run 累积比值）。 */
   tokenEstimator?: import('../../session/token-estimator.ts').TokenEstimator
+  /** 流式请求（B2）：request 用 completeStream（逐块 + 聚合），文本增量经 onAssistantText 实时外发。 */
+  useStream?: boolean
+  /** assistant 文本增量回调（流式渲染用，每 delta 文本段）。 */
+  onAssistantText?: (text: string) => void
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
 }

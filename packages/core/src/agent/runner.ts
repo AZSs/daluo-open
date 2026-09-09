@@ -57,6 +57,10 @@ export interface RunInput {
   }
   /** 自适应 token 估算器（usage 自校准，压缩阈值用；chat 传共享单例跨 run 累积，缺省每 run 新建）。 */
   tokenEstimator?: import('../session/token-estimator.ts').TokenEstimator
+  /** 流式请求（B2）：request 用 completeStream，assistant 文本经 onAssistantText 实时外发渲染。 */
+  stream?: boolean
+  /** assistant 文本增量回调（流式渲染；配合 stream）。 */
+  onAssistantText?: (text: string) => void
 }
 
 export interface RunOutput {
@@ -182,6 +186,7 @@ export class AgentRunner {
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
+      ...(input.stream ? { useStream: true, onAssistantText: input.onAssistantText } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
     })
 
