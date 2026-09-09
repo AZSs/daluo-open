@@ -153,6 +153,7 @@
 
 - [x] **动态上下文块** — `58a19d7`：agent/context-block.ts——会话指令/附注作独立 role:user 块（[context:kind]、4000 字符预算截断）前置到当前 user turn（对齐 claudecode attachments）；纯进程内不落日志
 - [x] **静态 system 稳定化** — `58a19d7`：extraSystem/task 移出 system（system=core+行为模块+memory 字节稳定，前缀不漂）
+- [x] **自动记忆会话治理** — `afba835`：跨轮去重（chat 共享 memorySession）+ 会话上限 20 + compaction 重置；不做 Anthropic context_management 兼容层（平台能力，本地预算/压缩/前缀稳定达成目标）
 
 ## 开发纪律备忘
 
