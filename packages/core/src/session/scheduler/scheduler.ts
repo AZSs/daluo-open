@@ -22,7 +22,7 @@ export interface StepContext {
   tools?: Record<string, import('../../agent/tool.ts').Tool>
   /** 已 read_file 路径集合（read-first 门，spec/edit-tool.md——进程内运行态跨轮保留）。 */
   readSet?: Set<string>
-  /** 文件状态表（read 窗口/mtime/dirty，spec/file-gate.ts 回炉2——read 去重 + write/edit 防陈旧）。 */
+  /** 文件状态表（read 窗口/mtime/dirty，spec/file-gate.ts——read 去重 + write/edit 防陈旧）。 */
   fileState?: import('../../agent/file-gate.ts').FileState
   /**
    * 长会话上下文预算（spec/compaction.md 演进）：request step 发送前按 token 估算触发压缩。

@@ -1,5 +1,5 @@
 /**
- * read_file 工具（spec/tools.md + 回炉照上游 claudecode FileReadTool）：读取文件 utf8 内容。
+ * read_file 工具（spec/tools.md + 对齐上游 claudecode FileReadTool）：读取文件 utf8 内容。
  * 上游护栏对齐：大文件预检（超 MAX_READ_BYTES 引导 offset/limit 分段读，防整读灌爆 LLM 上下文）+
  * 行范围读（offset/limit）+ limit 行数上限 + 二进制探测 + 单次输出字符上限。
  * dispatch 预算例外（spec/result-budget.md）：maxResultSizeChars=Infinity —— read 内容即代码本体，

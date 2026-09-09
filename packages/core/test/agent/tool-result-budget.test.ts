@@ -14,7 +14,7 @@ import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { bashTool } from '../../src/agent/tools/bash.ts'
 
-/** 工具结果统一预算（spec/result-budget.md，回炉0）：A 级单结果 + B 级每批聚合 + 落盘 stub + 内联 fallback。 */
+/** 工具结果统一预算（spec/result-budget.md）：A 级单结果 + B 级每批聚合 + 落盘 stub + 内联 fallback。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {

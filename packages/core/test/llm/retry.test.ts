@@ -7,7 +7,7 @@ import {
 import { LlmClient } from '../../src/llm/client.ts'
 import type { LlmConfig } from '../../src/llm/env.ts'
 
-/** transport 回炉1（spec/llm-transport.md 演进）：retryable 分类 + 退避/jitter + Retry-After + abort-aware + 客户端集成。 */
+/** transport（spec/llm-transport.md 演进）：retryable 分类 + 退避/jitter + Retry-After + abort-aware + 客户端集成。 */
 
 const config: LlmConfig = { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }
 

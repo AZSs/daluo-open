@@ -72,7 +72,7 @@ async function executeCall(
     const issues = parse.error.issues.map((i) => i.message).join('; ')
     return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
   }
-  // 文件门（spec/file-gate.ts，回炉2 地基）：read 去重 + write/edit read-first/防陈旧
+  // 文件门（spec/file-gate.ts）：read 去重 + write/edit read-first/防陈旧
   const { path: inputPath, slice } = fileArgs(parse.data)
   const fileTool: 'read_file' | 'write_file' | 'edit' | undefined =
     approved.toolName === READ_FILE || approved.toolName === WRITE_FILE || approved.toolName === EDIT

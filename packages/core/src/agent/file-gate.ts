@@ -1,5 +1,5 @@
 /**
- * 文件状态门（spec/refactor-plan 回炉2 地基 + edit-tool.md/tools.md 演进）：dispatch 层统一文件门——
+ * 文件状态门（对齐上游 claudecode file_unchanged/读后 mtime 防陈旧）：dispatch 层统一文件门——
  * read 去重 stub、write/edit 的 read-first + 防陈旧（读后被外部/自身改 → 拒重读）。进程内 run 态（可丢弃）。
  * 对齐上游 claudecode：Read file_unchanged 去重、Write/Edit 读后 mtime 变拒（code3/7）。
  * 纯逻辑 + fs.stat（mtime），可单测。真「语义层」在工具内（去重 stub 内容、错误文案），门决定放行/拒/去重。
