@@ -5,7 +5,7 @@
 
 ## 现状基线（已交付，git log 索引）
 
-内核会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试 158 用例、typecheck 0 错、私有 GitHub 已推。
+内核会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试 190 用例、typecheck 0 错、私有 GitHub 已推。**阶段 A（agent 执行深度）全完成**：A1 工具广度 + A2 系统指引 + A3 子代理 + A4 跨会话记忆（下方各节标 ✅）。
 
 ## 防糊弄机制（每个能力块的必带三件套）
 
@@ -53,11 +53,13 @@
 - **完成判据**：真实跑「主 agent 派 2 个子代理读不同文件 → 汇总结果 → 完成任务」。——**机制就位**（mock E2E：单 subagent 全真执行 + 独立 session 隔离；并行多 subagent 由 executeCall Promise.all 天然支持）；真 LLM 双并行汇总冒烟 skipIf 待 key。
 - **自审**：subagent 审子代理是否真并行独立（非共享态模拟）。——独立 session/EventLog，隔离测试断言子任务文本不污染主 log；`makeAnnotator` 串行保证并行 fork 不撞 seq。
 
-### A4 记忆（跨会话项目知识）
+### A4 记忆（跨会话项目知识）✅ 已完成
 
-- **深度锚点**：sirius 的 memory 工具——agent 记住项目结构/约定，跨会话复用。锚点 = 不是聊天历史（EventLog 已有），是**显式项目知识记忆**。
-- **完成判据**：新会话能引用旧会话总结的项目约定/知识。
-- **自审**：subagent 审记忆是否真持久化可检索（非仅聊天历史重放）。
+> 完成：`863bf19`（项目级 MemoryLog + remember/recall 工具 + 指引，`spec/a4-memory.md`）。跨会话 E2E：会话 A remember → 会话 B（新 logFile + 新 restore）recall 真取到；真 LLM 冒烟 `memory.smoke.test.ts` 待 key。
+
+- **深度锚点**：sirius 的 memory 工具——agent 记住项目结构/约定，跨会话复用。锚点 = 不是聊天历史（EventLog 已有），是**显式项目知识记忆**。——达成（单层项目记忆：`.daluo/memory.jsonl` append-only + fold key→latest；分层/向量检索留 Out of Scope 待锚点场景）。
+- **完成判据**：新会话能引用旧会话总结的项目约定/知识。——mock E2E 决定性断言（新会话 recall tool/result 真实含旧会话写入约定）；真 LLM 冒烟待 key。
+- **自审**：subagent 审记忆是否真持久化可检索（非仅聊天历史重放）。——memory log 独立于会话日志、restore 重放同态测试；跨会话（新 logFile + 新 restore）recall 命中证明非聊天历史重放。
 
 ## 阶段 B：产品壳（CLI 完整形态 → TUI/server）
 
