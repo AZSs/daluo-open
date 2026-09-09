@@ -113,3 +113,9 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - MemoryLog.recallRanked：key 精确 > 前缀 > 子串 > content 命中，分降序 + seq 稳定序（保留原 recall 子串 seq 序兼容）。
 - recall 工具：取 ranked 前 MAX_RECALL_HITS(8)、单条截断 MAX_RECALL_CONTENT_CHARS(400)，超限附「另有 N 条未显示（收窄 query）」——
   防命中一堆噪音全文灌给 LLM（滤噪预算，确定性排序不引 sideQuery LLM）。
+
+## 演进（召回增强：词元/中文 bigram 重叠，commit 见 TODO）
+
+- recallRanked 评分叠加**词元重叠**：整句命中之上，把 query 拆 latin 词元（≥2）+ CJK run（≥2，run≥3 再补相邻双字 bigram），
+  fact 出现即加分（key 命中权高）；重叠≥1 即候选——真实长问句含多余词也能召回，不再「整句子串才中」。
+- 新增导出 splitQueryTerms 可单测；recall（子串 seq 序）保持不变。auto 相关记忆与 recall 工具同受益。
