@@ -6,6 +6,7 @@
  */
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
+import { join } from 'node:path'
 import { dispatchToolPoint } from '../hooks/decision-points.ts'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
 import { isPolicyDenied, isPolicyAsk } from './policy.ts'
@@ -102,8 +103,12 @@ export function createToolDispatchStep(): Step {
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。
-      // 产物根 ctx.toolResultsDir（CLI 装配在 policy cwd 内 → agent 可 read 续读）；无根 → 内联省略 fallback。
-      const outputs = await budgetTurn(executions, ctx.toolResultsDir)
+      // 产物根按 sessionId 嵌套（ctx.toolResultsDir/<sessionId>）：防跨会话同名 toolCallId 覆盖溢出文件。
+      // 无根 → 内联省略 fallback（每项自限；批聚合需产物根，spec §7 诚实语义）。
+      const budgetDir = ctx.toolResultsDir
+        ? join(ctx.toolResultsDir, sessionId.replace(/[^a-zA-Z0-9._-]/g, '_'))
+        : undefined
+      const outputs = await budgetTurn(executions, budgetDir)
 
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
       let seq = log.snapshot().length + 1

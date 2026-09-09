@@ -73,8 +73,9 @@ export const readFileTool: Tool = {
         return {
           kind: 'error',
           message:
-            `读取内容过大（${text.length} 字符 > ${MAX_READ_OUTPUT_CHARS}），已返回体量上限。` +
-            `请缩小 limit（更少行数）或缩小 offset 窗口分段读。`,
+            `读取内容过大（${text.length} 字符 > ${MAX_READ_OUTPUT_CHARS}）。` +
+            `请缩小 limit（更少行数）/ offset 窗口分段读；若为超宽单行（如 minified/单行 JSON），` +
+            `行粒度切不开——先用 grep 定位或用 bash 拆分后再读。`,
         }
       }
       return { kind: 'success', output: text }

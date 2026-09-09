@@ -53,9 +53,9 @@ export const RESULT_ELIDE_TAIL_CHARS = 300              // 内联省略尾注长
 ### 3. 产物规范化（measure/persist/text）
 
 对 `tool.run` 成功产物 `output`：
-- **measure**（预算尺寸）：`typeof output === 'string' ? output.length : JSON.stringify(output).length`——模型在 to-llm 层看到的正是序列化长度（`tool role` 内容 = `JSON.stringify(output)`），预算对得齐。
-- **persist text**（落盘内容）：string → 原文；object/其它 → `JSON.stringify(output)`（可读、模型 read_file 续读）。
-- 限额判定用 measure 值；A/B 超限落盘 persist text；stub 预览取 persist text 前 `PREVIEW_CHARS`。
+- **measure**（预算尺寸）= `JSON.stringify(output).length`（string/object 一律序列化长度）——to-llm 对 `output` 一律 `JSON.stringify`（`tool role` 内容），**模型实际可见长度即此**；string 因引号/换行转义会比 raw 略大，预算按可见长度计（I2 对齐，不多算也不少放）。
+- **persist text**（落盘内容）：string → 原文（read 友好）；object/其它 → **pretty `JSON.stringify(output, null, 2)`**（多行 → read_file 的 offset/limit 行切片可续读，防 >256KB 单行 JSON 读不出的 D3）。
+- 限额判定用 measure 值；A/B 超限落盘 persist text；stub 预览取 persist text 前 `PREVIEW_CHARS`（多行时按新行边界切）。
 
 ### 4. 持久化 stub 模板
 
@@ -69,13 +69,13 @@ Preview (first 2.0 KB):
 </persisted-output>
 ```
 
-- 路径 = `join(toolResultsRoot, '<toolCallId>.txt')`（toolCallId 唯一，稳定可重放）。
+- 路径 = `join(toolResultsRoot, <sessionId>, '<toolCallId>.txt')`（toolCallId 在 session 内唯一，稳定可重放；session 命名空间防跨会话撞名）。
 - 预览尽量不跨行切坏（对齐上游 generatePreview 新行边界）——实现：取前 `PREVIEW_CHARS`，若尾部未到换行则回退到最近 `\n` 截断。
 - stub 确定性：同一 full + path → 同 stub（测试断言）。
 
 ### 5. 内联省略（无产物根/写失败 fallback）
 
-无 `ctx.toolResultsDir` 或落盘失败 → 不产生文件引用，正文 = 有界内联截断（仍把「大头」移出上下文，语义向上游 bash 内联 30k 看齐）：
+无 `ctx.toolResultsDir`、产物根 mkdir 失败或写失败 → 不产生文件引用，正文 = 有界内联截断（仍把「大头」移出上下文，语义向上游 bash 内联 30k 看齐）：
 
 ```text
 {前 limit 字符}
@@ -83,25 +83,30 @@ Preview (first 2.0 KB):
 ```
 
 - limit = 生效限额。内容有界、确定性。错误结果（`{error}` message）同样走 A 级预算（bash error detail 大也截）。
+- **写失败/内联项标为不可再压（rawLen=null）**：绝不把全量原文静默留在上下文（D1），也不把已截断文本当 full 再落盘（I3）。
+- **产物根 mkdir 失败 → 整批退化 A-only**（dir=undefined：A 级仍逐项内联省略，每项自限）。
 
 ### 6. read 例外（Infinity + 自身语义护栏）
 
 - read 声明 `maxResultSizeChars: Infinity` → dispatch 永不落盘 read 产物。
 - read 自身护栏**补输出字符上限**：单次读返回文本 > `MAX_READ_OUTPUT_CHARS`（100_000，≈25k tokens，对齐上游 token cap）→ error 引导缩小 offset/limit（上游 Read 超 token cap 抛错而非截断）。整读仍在 256KB 字节预检之内，但字符上限兜住「宽行分段读把 250KB 级内容整进上下文」的洞。
+- **超宽单行（minified/单行 JSON）行粒度切不开** → error 文案额外引导先 grep 定位 / bash 拆分（与上游 Read 对超 token 单行同为「拒读 + 引导」，非可截断情形）。
 
 ### 7. 装配（产物根怎么到 dispatch）
 
 - `StepContext` 加可选 `toolResultsDir?: string`；`AgentRunner.run` 的 `RunInput` 加 `toolResultsDir?: string` → ctx 透传。CLI（run/chat）设 `cwd/.daluo/tool-results/`（`mkdir -p`；在 policy cwd 内 → read_file 放行 → agent 可续读）。
 - **子代理复用主会话产物根**：subagent 工厂 closure 把 `input.toolResultsDir` 透传给 `runSubagent` → 子 run 同根（子代理共享主 policy cwd，读放行）。
-- 缺省/无根（测试、服务端未配）→ A/B 预算照跑但**只内联省略不落盘**（预算仍生效，只是无文件续读路径）。
+- **产物根按 sessionId 嵌套**（dispatch 侧 `join(ctx.toolResultsDir, <sessionId>)`）：防跨会话同名 toolCallId 覆盖溢出文件（旧 stub 路径不再被新会话顶掉）。
+- 缺省/无根（测试、服务端未配）→ **A 级照跑（内联省略，每项自限 ≤ 限额）**；**B 级批聚合需产物根**（落盘是唯一释放途径）——无根不强制批预算（每项已被 A 各自主限；产品 CLI/chat 装配总有根，真实场景批预算生效）。spec 诚实语义，非「B 照跑」。
 
 ### 8. dispatch 接线（tool-dispatch step）
 
 - `executeCall` 不再负责截断：policy/schema/工具语义门过后跑 `tool.run` → 返回**原始产物** + toolName/toolCallId（供 A 判定）。
 - dispatch 段2（append 前）：`budgetTurn(results, { dir })` 一步做 A+B：
-  1. 逐 result：measure；工具非 Infinity 且 > 生效限额 → 落盘转 stub。
-  2. 剩余未落盘 raw 结果 measure 总和 > 批限额 → 从最大者起逐个落盘，直到总长落限额内（tie 按 toolCallId 序稳定）。
-  3. 返回预算后 output 列表 → 原串行 append 不变。
+  1. `mkdir(产物根)`（失败 → 整批退化 A-only）。
+  2. 逐 result：measure；工具非 Infinity 且 > 生效限额 → 落盘转 stub。
+  3. 剩余未落盘 raw 结果 measure 总和 > 批限额 → 从最大者起逐个落盘，直到总长落限额内（tie 按 toolCallId 序稳定）；某项落盘失败 → 该项内联省略（有界）+ 不可再压，继续压下一个（**绝不静默放行超预算批次**）。
+  4. 返回预算后 output 列表 → 原串行 append 不变。
 - 并行执行（段1）保持；预算与落盘在 append 前串行做（事件有序真相不变）。
 
 ## Testing Decisions
