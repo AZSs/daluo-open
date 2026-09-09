@@ -35,7 +35,8 @@ async function main() {
   const logFile = makeNewSessionLogFile(process.cwd(), ts)
 
   const runner = new AgentRunner()
-  const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools: daluoTools })
+  // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
+  const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools: daluoTools, enableSubagent: true })
 
   console.log(`\n${result.reply}\n`)
   console.log(`日志: ${result.logFile}`)

@@ -78,6 +78,20 @@ export const CompactionSummarySchema = BaseEventSchema.extend({
   shadowedToolCallIds: z.array(z.string()),
 })
 
+/** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */
+export const SubagentStartSchema = BaseEventSchema.extend({
+  type: z.literal('subagent/start'),
+  subagentId: z.string(),
+  task: z.string(),
+})
+
+/** subagent/report（演进加入，spec/a3-subagent.md）：子代理结果回主。 */
+export const SubagentReportSchema = BaseEventSchema.extend({
+  type: z.literal('subagent/report'),
+  subagentId: z.string(),
+  result: z.string(),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -85,6 +99,8 @@ export const SessionEvent = z.discriminatedUnion('type', [
   AssistantDeltaSchema,
   ToolResultSchema,
   CompactionSummarySchema,
+  SubagentStartSchema,
+  SubagentReportSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -95,6 +111,8 @@ export type ContentPart = z.infer<typeof ContentPartSchema>
 export type AssistantDelta = z.infer<typeof AssistantDeltaSchema>
 export type ToolResult = z.infer<typeof ToolResultSchema>
 export type CompactionSummary = z.infer<typeof CompactionSummarySchema>
+export type SubagentStart = z.infer<typeof SubagentStartSchema>
+export type SubagentReport = z.infer<typeof SubagentReportSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

@@ -5,9 +5,10 @@
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { compactSession } from '../session/compaction.ts'
-import { isTextPart } from '../session/event/schema.ts'
+import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
+import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -22,6 +23,11 @@ export interface RunInput {
   tools?: readonly Tool[]
   /** 自动 compaction：每轮后消息数超 maxMessages 则 compact 到 keepMessages（长会话自愈）。 */
   autoCompact?: { maxMessages: number; keepMessages: number }
+  /**
+   * 装配 subagent 工具（spec/a3-subagent.md）：主代理可派子代理（独立 session）。默认 false——
+   * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
+   */
+  enableSubagent?: boolean
 }
 
 export interface RunOutput {
@@ -49,6 +55,24 @@ function toToolMap(tools: readonly Tool[] | undefined): Record<string, Tool> {
   const map: Record<string, Tool> = {}
   for (const tool of tools ?? []) map[tool.name] = tool
   return map
+}
+
+/**
+ * 串行 annotator（subagent 工具注入用）：向主会话 append 一个 subagent 事件。
+ * executeCall 并行跑多个 subagent 时，各 run 内 annotate 会并发读 snapshot 算 seq → 撞 EventLog seq 单调；
+ * 用 promise chain 串行化——seq 在排队后按最新末尾计算，保真事件顺序。
+ */
+export function makeAnnotator(log: EventLog): (event: EventBody) => Promise<void> {
+  let chain: Promise<void> = Promise.resolve()
+  return (event) => {
+    chain = chain.then(async () => {
+      const sessionId = log.state.sessionId
+      if (!sessionId) throw new Error('annotate: 日志无 sessionId（缺 session/created）')
+      const seq = log.snapshot().length + 1
+      await log.append({ ...event, sessionId, seq, ts: new Date().toISOString() } as SessionEvent)
+    })
+    return chain
+  }
 }
 
 export class AgentRunner {
@@ -81,6 +105,24 @@ export class AgentRunner {
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     const toolsMap = toToolMap(input.tools)
+    // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
+    // 工厂注入：runSubagent 复用 this.run 跑子会话（不 enableSubagent → 单层防递归）；annotate 串行落 start/report。
+    if (input.enableSubagent) {
+      toolsMap.subagent = createSubagentTool({
+        annotate: makeAnnotator(log),
+        subagentTools: input.tools,
+        runSubagent: ({ prompt, logFile, tools }) =>
+          this.run({
+            prompt,
+            sessionId: `sub-${Date.now()}`,
+            logFile,
+            llm: input.llm,
+            decision: input.decision,
+            tools,
+            ...(input.autoCompact ? { autoCompact: input.autoCompact } : {}),
+          }),
+      })
+    }
     // read-first 门 readSet（spec/edit-tool.md）：单 run 内 tool 循环共享，跨 run 重新 read（防过期）
     const readSet = new Set<string>()
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')

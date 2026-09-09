@@ -168,4 +168,38 @@ describe('foldSession fail loud 与增量忽略', () => {
     ])
     expect(withDelta).toEqual(withoutDelta)
   })
+
+  it('subagent/start + report 不改变投影（生命周期注解只进日志，不投影主消息流——spec/a3-subagent.md）', () => {
+    const facts: SessionEvent[] = [
+      ...validPrefix,
+      {
+        sessionId: 's1',
+        seq: 2,
+        ts: '2026-09-07T00:00:01.000Z',
+        type: 'message/user',
+        content: '派个子代理',
+      },
+    ]
+    const before = foldSession(facts)
+    const withSubagent = foldSession([
+      ...facts,
+      {
+        sessionId: 's1',
+        seq: 3,
+        ts: '2026-09-07T00:00:02.000Z',
+        type: 'subagent/start',
+        subagentId: 'sub_1',
+        task: '探索 a.ts',
+      },
+      {
+        sessionId: 's1',
+        seq: 4,
+        ts: '2026-09-07T00:00:03.000Z',
+        type: 'subagent/report',
+        subagentId: 'sub_1',
+        result: '发现 a.ts 有 bug',
+      },
+    ])
+    expect(withSubagent).toEqual(before) // 不投影：主会话 messages 无需子代理中间态
+  })
 })

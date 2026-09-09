@@ -279,3 +279,27 @@ describe('SessionEvent.compaction/summary（演进加入）', () => {
     expect(SessionEvent.safeParse(v1).success).toBe(true)
   })
 })
+
+/** 演进加入：subagent 事件（spec/a3-subagent.md——主代理记录子代理发起与结果）。 */
+describe('SessionEvent.subagent（演进加入）', () => {
+  it('subagent/start 合法 parse', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 8, ts: '2026-09-07T00:00:00.000Z',
+      type: 'subagent/start', subagentId: 'sub_1', task: '探索 a.ts',
+    }).success).toBe(true)
+  })
+
+  it('subagent/report 合法 parse', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 9, ts: '2026-09-07T00:00:00.000Z',
+      type: 'subagent/report', subagentId: 'sub_1', result: '发现 a.ts 有 bug',
+    }).success).toBe(true)
+  })
+
+  it('缺 subagentId → fail loud', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 8, ts: '2026-09-07T00:00:00.000Z',
+      type: 'subagent/start', task: 'x',
+    }).success).toBe(false)
+  })
+})
