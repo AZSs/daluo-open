@@ -42,6 +42,8 @@ export interface RunInput {
    * （policy cwd 内——CLI 设 cwd/.daluo/tool-results）。缺省无根 = 预算内联省略 fallback（测试/未配）。
    */
   toolResultsDir?: string
+  /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
+  extraSystem?: string
 }
 
 export interface RunOutput {
@@ -151,6 +153,7 @@ export class AgentRunner {
       fileState,
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
+      ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
     })
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AGENT_SYSTEM_PROMPT, MEMORY_PROMPT } from '../../src/agent/request-step.ts'
+import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT } from '../../src/agent/request-step.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 
 /** 提示词审计（演进块）：系统指引/工具 description 是否包含引导模型的关键约束——防 shell 裸干、预算续读、文件门、绝对路径。 */
@@ -35,6 +35,34 @@ describe('MEMORY_PROMPT', () => {
   it('引导 recall 先查 / remember 持久化', () => {
     expect(MEMORY_PROMPT).toContain('recall')
     expect(MEMORY_PROMPT).toContain('remember')
+  })
+})
+
+describe('assembleSystemPrompt（分层组装）', () => {
+  it('默认 = core + 三个行为模块；memory/task 可开关追加', () => {
+    const base = assembleSystemPrompt()
+    expect(base).toContain('执行纪律')
+    expect(base).toContain('工具选择（优先专用工具')
+    expect(base).toContain('persisted-output')
+    expect(base).toContain('绝对路径')
+    expect(base).not.toContain('remember')
+    expect(assembleSystemPrompt({}).replace(/\s+/g, ' ')).toBe(AGENT_SYSTEM_PROMPT.replace(/\s+/g, ' '))
+  })
+
+  it('memory=true 追加记忆模块；task 注入 per-run 指令', () => {
+    const withMemory = assembleSystemPrompt({ memory: true })
+    expect(withMemory).toContain('remember')
+    const withTask = assembleSystemPrompt({ task: '只改文件，不要运行命令' })
+    expect(withTask).toContain('任务附加（本次会话生效）')
+    expect(withTask).toContain('只改文件，不要运行命令')
+  })
+
+  it('行为模块可单独关（分层可组合）', () => {
+    const noPref = assembleSystemPrompt({ toolPreference: false })
+    expect(noPref).not.toContain('不要 cat/head/tail/sed 代替')
+    const onlyCore = assembleSystemPrompt({ toolPreference: false, resultBudget: false, fileGate: false })
+    expect(onlyCore).not.toContain('绝对路径')
+    expect(onlyCore).not.toContain('persisted-output')
   })
 })
 
