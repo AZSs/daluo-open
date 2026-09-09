@@ -9,7 +9,9 @@ import {
   AgentRunner, LlmClient, daluoTools, loadLlmConfig,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf } from './cli-shared.ts'
+import { listSessions, printSessions } from './ls.ts'
+import { classifyCliError } from './errors.ts'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -22,9 +24,14 @@ async function main() {
     return
   }
 
+  if (command === 'ls') {
+    await printSessions(listSessions(sessionsDirOf(process.cwd())))
+    return
+  }
+
   if (command !== 'run' || !prompt) {
-    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>]')
-    process.exit(1)
+    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>]  或  daluo ls')
+    process.exit(2) // usage 错误稳定退出码 2
   }
 
   // 从 cwd 读 .env（本地 key 配置）
@@ -51,6 +58,9 @@ async function main() {
 }
 
 main().catch((error) => {
+  // 错误分类（spec/b1-cli.md）：可操作 hint + 稳定退出码
+  const classified = classifyCliError(error)
   console.error(`daluo: ${error instanceof Error ? error.message : String(error)}`)
-  process.exit(1)
+  if (classified.hint) console.error(`提示：${classified.hint}`)
+  process.exit(classified.exitCode)
 })
