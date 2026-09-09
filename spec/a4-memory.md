@@ -93,3 +93,17 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - **与 A3 衔接**：subagent/report 结果经主会话积累——主代理可从中提炼约定 remember（A4 的候选知识来源），v1 不做自动提炼。
 - 防糊弄：mock E2E 证明「新会话（新 logFile + 新 restore）recall 到旧会话 remember 的内容」——非同会话内存，是跨会话持久记忆。
 - 契约演进防线：MemoryEvent 独立，SessionEvent union 不动——会话契约既有测试全保。
+
+## 演进路径：分层记忆栈（暂缓——锚点场景触发再做，不为"别家有"而铺层）
+
+> 决策（2026-09-09 评估）：**v1 保持单层 flat 项目记忆**。分层记忆栈（情景/语义/程序记忆的分类型存储）不做——A2 评估先例：当前完成判据 flat 即满足，分层栈的真正成本在**各层产生机制**（情景层靠会话摘要固化、程序层靠技能提炼），而这些没有真实任务在逼。CLAUDE.md 铁律：对齐是语义对齐非壳对齐；宁缺毋滥。
+
+**从 flat 长成分层栈的机制路径**（设计已想清，落地时按此走，不需要重做）：
+
+1. **分层维度 = MemoryEvent 加 `category` 字段**（如 `fact`/`skill`/`scenario`）——仍是 append-only 一条 memory log、seq 单调，fold 按 category 分投影（`Map<category, Map<key, latest>>`）。**原则① 兼容**：日志是唯一真相，分层只是投影视角。契约演进：既有 flat 事件（无 category）可归 `fact` 默认层，零迁移。这正是 compaction/schema 走过的「演进加入」路径。
+2. **语义层（fact）**：项目事实/约定（测试命令、目录、惯例）——现状 remember 即此层。
+3. **程序层（skill）**：可复用流程/技能（"修 bug 的标准三步"）。产生机制 = agent 提炼（新工具或 remember 引导给 category=skill）；触发场景：agent 跨会话复用同一套流程时才需要，目前无。
+4. **情景层（scenario）**：会话里"发生过什么"的可检索摘要。产生机制 = 会话结束自动摘要落记忆（撞 compaction 已有 fold 摘要机制——固化时机/取舍需专门设计）；触发场景：跨会话追溯历史决策时，目前靠 EventLog 全量重放可读。
+5. **分类检索路由**：recall 按 query 意图路由到层（或全层按 category 标注返回）——需检索策略；v1 的 flat recall 是全池子串，加 category 后按需过滤即可。
+
+**触发场景门**（以下任一真实出现才立项分层栈，否则 v1 flat 保持）：agent 需复用一套可执行流程（→skill 层）；agent 需跨会话检索"上次怎么处理 X 的"且 EventLog 全文太重（→scenario 层）；用户/项目有全局 vs 项目知识分层需求（→作用域层，见 Out of Scope）。
