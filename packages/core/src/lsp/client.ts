@@ -40,9 +40,24 @@ interface JsonRpcMsg {
   error?: { code: number; message: string; data?: unknown }
 }
 
-/** uri → 本地绝对路径（file:// 去前缀）。 */
+/** uri → 本地绝对路径（file:// 去前缀 + 解码 %XX——真 server 可能 encode 空格/非 ASCII 路径）。 */
 export function lspUriToPath(uri: string): string {
-  return uri.replace(/^file:\/\//, '')
+  return safeDecode(uri.replace(/^file:\/\//, ''))
+}
+
+/** 安全 decodeURIComponent（非法 % 序列 → 原样，防炸）。 */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+/** 单 uri 的 waiter（waitForDiagnostics 注册；publishDiagnostics 到达时 FIFO 解一个）。 */
+interface DiagWaiter {
+  resolve: (d: LspDiagnostics | null) => void
+  timer: NodeJS.Timeout
 }
 
 export class LspStdioClient {
@@ -53,6 +68,8 @@ export class LspStdioClient {
   private buf = ''
   private readonly cfg: LspServerConfig
   private readonly diagCb: (d: LspDiagnostics) => void
+  /** 等待中的 publishDiagnostics（key = 解码后本地路径；值 = FIFO 队列）。 */
+  private readonly diagWaiters = new Map<string, DiagWaiter[]>()
 
   constructor(cfg: LspServerConfig, opts?: { onDiagnostics?: (d: LspDiagnostics) => void }) {
     this.cfg = cfg
@@ -61,6 +78,43 @@ export class LspStdioClient {
 
   private get log(): (s: string) => void {
     return this.cfg.log ?? (() => undefined)
+  }
+
+  /** 等待一次对该 path 的 publishDiagnostics；超时/连接关闭 → resolve null（永不 reject）。 */
+  waitForDiagnostics(path: string, timeoutMs: number): Promise<LspDiagnostics | null> {
+    if (!this.opened || !this.child || this.child.killed) return Promise.resolve(null)
+    const key = safeDecode(path)
+    return new Promise<LspDiagnostics | null>((resolve) => {
+      const entry: DiagWaiter = {
+        resolve,
+        timer: setTimeout(() => {
+          this.removeDiagWaiter(key, entry)
+          resolve(null)
+        }, timeoutMs),
+      }
+      const q = this.diagWaiters.get(key)
+      if (q) q.push(entry)
+      else this.diagWaiters.set(key, [entry])
+    })
+  }
+
+  private removeDiagWaiter(key: string, entry: DiagWaiter): void {
+    const q = this.diagWaiters.get(key)
+    if (!q) return
+    const i = q.indexOf(entry)
+    if (i >= 0) q.splice(i, 1)
+    if (q.length === 0) this.diagWaiters.delete(key)
+  }
+
+  /** 清空所有 waiter 并 resolve null（close/failAll 用——防悬挂）。 */
+  private resolveAllDiagWaiters(): void {
+    for (const [, q] of this.diagWaiters) {
+      for (const w of q) {
+        clearTimeout(w.timer)
+        w.resolve(null)
+      }
+    }
+    this.diagWaiters.clear()
   }
 
   /** 连接 + 握手（幂等）。 */
@@ -119,6 +173,7 @@ export class LspStdioClient {
     this.opened = false
     if (child && !child.killed) child.kill()
     this.failAll(new Error('LSP 连接已关闭'))
+    this.resolveAllDiagWaiters()
   }
 
   get connected(): boolean {
@@ -173,6 +228,15 @@ export class LspStdioClient {
     if (msg.method === 'textDocument/publishDiagnostics') {
       const params = msg.params as { uri: string; diagnostics?: { message: string; severity?: number; range?: unknown }[] }
       this.diagCb({ uri: params.uri, diagnostics: params.diagnostics ?? [] })
+      // 解 FIFO 首个等待该 path 的 waiter（true server 可能 encode uri → 解码匹配）
+      const key = lspUriToPath(params.uri)
+      const q = this.diagWaiters.get(key)
+      const w = q?.shift()
+      if (w) {
+        if (q && q.length === 0) this.diagWaiters.delete(key)
+        clearTimeout(w.timer)
+        w.resolve({ uri: params.uri, diagnostics: params.diagnostics ?? [] })
+      }
     }
   }
 

@@ -37,6 +37,8 @@ async function executeCall(
   readSet: Set<string>,
   fileState: FileState,
   askUser?: (question: string) => Promise<boolean>,
+  /** write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：查 LSP 诊断并返回文本块（'' = 无）；尽力而为。 */
+  afterEditDiag?: (path: string) => Promise<string>,
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
   const pending: PendingToolCall = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input }
@@ -95,10 +97,24 @@ async function executeCall(
     readSet.add(inputPath) // 我方 read/创建/改写后视为「已知内容」，后续 edit/write 放行
     await recordFileState({ tool: fileTool, path: inputPath, slice: fileTool === READ_FILE ? slice : undefined, state: fileState })
   }
+  let output: unknown = outcome.kind === 'success' ? outcome.output : { error: outcome.message }
+  // write/edit 后置诊断注入（spec/c3-lsp.md 演进）：并入 tool/result.output = agent 决策真相，
+  // 随 fold→to-llm 自动透传下轮 request、可重放。只拼 string output；probe 尽力而为绝不让 edit 失败。
+  if (
+    outcome.kind === 'success' && fileTool && (fileTool === WRITE_FILE || fileTool === EDIT) &&
+    afterEditDiag && inputPath && typeof output === 'string'
+  ) {
+    try {
+      const block = await afterEditDiag(inputPath)
+      if (block) output = `${output}\n${block}`
+    } catch {
+      // probe 异常 → 丢弃诊断块（编辑结果不受影响）
+    }
+  }
   return {
     toolCallId: call.toolCallId,
     ...meta,
-    output: outcome.kind === 'success' ? outcome.output : { error: outcome.message },
+    output,
   }
 }
 
@@ -124,7 +140,7 @@ export function createToolDispatchStep(): Step {
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       const executions = await Promise.all(
-        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser)),
+        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser, ctx.afterEditDiag)),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

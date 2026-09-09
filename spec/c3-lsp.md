@@ -1,6 +1,6 @@
 # LSP 代码理解 v1（roadmap C3）
 
-> 状态：**accepted（已实现，typecheck 0 错 + 真 stdio demo LSP server 3 用例全绿）**。对照核实：claudecode 默认关 LSP（IDE diagnostics 为主）；sirius 有成熟 9 操作。daluo 取最小可对齐：单 `lsp` 工具 + 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态（server 无需磁盘监听）。不引重型 SDK、不做 IDE bridge / callHierarchy / workspaceSymbol / server 安装器（防铺壳）。
+> 状态：**accepted（已实现，typecheck 0 错 + 真 stdio demo LSP server 全绿）**。对照核实：claudecode 默认关 LSP（IDE diagnostics 为主）；sirius 有成熟 9 操作。daluo 取最小可对齐：单 `lsp` 工具 + 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态（server 无需磁盘监听）。不引重型 SDK、不做 IDE bridge / callHierarchy / workspaceSymbol / server 安装器（防铺壳）。演进（2026-09-09）：**write/edit 后置 diagnostics 注入**并入 tool/result（决策真相可重放）——见「演进」节；lsp 系新增 ~30 用例。
 
 ## 决策
 
@@ -9,7 +9,25 @@
    documentSymbol / goToDefinition / findReferences / hover。**调用前 syncText（读全量文件喂 didOpen/didChange）**——复刻 claudecode LSPTool openFile，server 无需磁盘监听。
 3. server 生命周期：按 (路径扩展名匹配的 config) 懒 spawn 一次、会话内复用 handle；无匹配/未配置 → 清晰 error（对齐参考「No LSP server available for file type」）。一次会话每 (语言, config) 一进程。
 4. 文本结果格式化（location → `path:line:col`、symbol → 名+行、hover → 内容）。
-5. diagnostics 消费能力已就绪（client onDiagnostics）；**write/edit 后置 diagnostics 注入**留后续（需接 dispatch 文件工具 + 附件注入，独立小项）。
+5. diagnostics 消费能力 v1 就绪（client onDiagnostics）；**write/edit 后置 diagnostics 注入**已做（演进，见下节）——并入 tool/result.output，不是附件注入（更合原则①：诊断=决策真相可重放）。
+
+## 演进：write/edit 后置 diagnostics 注入（2026-09-09）
+
+> 目的：C3 之前 agent 改完代码得不到编译/类型错误反馈（只能靠跑测试才暴露）。本演进把「write/edit 成功 → 自动查 LSP 诊断」接进 dispatch 文件工具链，形成 read→edit→诊断 反馈循环（对齐 claudecode read→edit→IDE diagnostics 语义；daluo 无 IDE，用自己的 LSP server 查）。
+
+- **机制（用户定案：并入 tool/result，非动态附件注入）**：dispatch `executeCall` 在 write_file/edit 成功后调用注入的 `afterEditDiag(path)` probe——匹配扩展名的 config LSP server 喂全文（didOpen/didChange）→ 等一次该文件 publishDiagnostics（有界超时）→ 有 error/warning 则格式化为文本块并入该次 `tool/result.output`。output = 事件日志决策真相，**随 fold→to-llm 自动以 tool role 透传下轮 request**（下轮 LLM 必看到），且「agent 为何二次 edit」的诊断依据可重放。**不新增 SessionEvent、不改 schema.ts/fold.ts**（契约红线零改动——诊断是已有 output 的演进内容，非新事件类型）。
+- **shared 基建**：新 `lsp/manager.ts` `LspServerManager`/`LspServer`——原 `createLspTool` 内嵌懒 spawn 句柄抽出共享（`lsp` 工具与 probe 同一 config→client 映射，防双 spawn）；`ensure()` 并发安全（dedupe opening promise，修原并发首开双 spawn 竞态）；didOpen `languageId` 从固定 `plaintext` 升级为 ext→languageId 映射（`.ts/.tsx→typescript` 等——真 server 对 plaintext 不给 TS 诊断）。`createLspTool` 重构消费 manager，公共语义不变。
+- **等待 API**：`client.waitForDiagnostics(path, timeoutMs)`——注册在前、didChange 帧在后（同步紧邻，服务端 push 只在后续事件循环到达 → 配对成立）；FIFO（一次 push 解一个 waiter）；**永不 reject**（超时/close → resolve null）；close/failAll 清空未决 waiter 防悬挂。
+- **probe 语义（尽力而为，绝不 fail edit）**：`createDiagnosticsProbe(configs, opts)`（configs 空 → undefined）。`pickStrict` 仅 extensions 命中（无匹配不兜底 spawn）；有 error/warning 才返回非空块；空 push/超时/无匹配/spawn 失败 → `''`（dispatch 不加塞、output 不变）。
+- **块格式与过滤**：`formatDiagnosticsBlock` 纯函数。severity 1=error 2=warning 显示，3/4（info/hint）滤除，**缺省 severity 按 error**（各 server 不一，宁可多报不静默漏）；range 缺省行/列显 `:1:1`；缺省 maxDiagnostics=20 / maxChars≈1500，超限尾注省略/截断。
+  ```
+  <lsp-diagnostics path="/abs/file.ts">
+  /abs/file.ts:3:1 error: demo syntax broken
+  /abs/file.ts:5:9 warning: foo is unused
+  </lsp-diagnostics>
+  ```
+- **激活**：`DALUO_LSP_SERVERS` 环境变量（JSON 数组 `[{command,args?,extensions?}]`，镜像 DALUO_LLM_* env 模式），`parseLspServersEnv` **宽松解析**（与 loadLlmConfig fail-loud 相反——LSP 可选能力，缺省/坏值/任一 item 非法 → undefined 特性关，零回归）。产品 run/chat/tui 装配（chat/tui 会话级共享 server 进程、run 单发随进程）；server 仅注入接缝（库不读 env）。`afterEditDiag` 经 RunInput→StepContext→executeCall 注入；**subagent 内层不传播**（子代理产物已作主代理 tool 输出回流，避免并行共享同一 client）。
+- **测试判据**：真 demo LSP server（didChange 也推诊断，模拟清除语义）——write BROKEN 文件 → tool/result 带 `error: demo syntax broken` 块；edit 修复后 → server 推空 → 块消失（空→'' 语义）；fake probe 单测（成功并入/空不加塞/失败不调/不注入零回归/同批并发各并入）。schema/fold/schema.test/fold.test 无 diff = 契约护栏。
 
 ## Testing / 真用判据
 
@@ -18,4 +36,4 @@
 
 ## Out of Scope（防铺壳）
 
-- IDE bridge diagnostics（claudecode 默认源，daluo 无 IDE）；callHierarchy/workspaceSymbol；全文符号索引；server 自动安装（sirius gopls auto 属产品负担）；write/edit 后置 diagnostics 附件注入（后续项）；多 server 常驻预热（read 预热后续）。
+- IDE bridge diagnostics（claudecode 默认源，daluo 无 IDE）；callHierarchy/workspaceSymbol；全文符号索引；server 自动安装（sirius gopls auto 属产品负担）；server 每请求 spawn 自动激活（server 库不读 env，宿主自接 createDiagnosticsProbe）；多 server 常驻预热（read 预热后续）。write/edit 后置诊断本演进已做（见上节）。
