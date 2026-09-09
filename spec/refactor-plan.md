@@ -34,7 +34,7 @@
 - **涉及**：新 `agent/tool-result-budget.ts`（预算+落盘+stub 模板，纯函数部分可单测）、tool-dispatch.ts、tools/bash.ts、runner.ts/StepContext（ctx 产物根）；spec: tool-loop.md、tools.md（本计划回炉 0 节落成 spec）。
 - **现有测试将变**：bash-cap.test（工具级截断断言 → dispatch 级 stub）、read-file.test 护栏部分（大文件预检语义保留则不动）；新增预算/聚合/fallback 用例。
 
-### 回炉 1：transport 回炉（retry/退避/fallback/超时）
+### 回炉 1：transport 回炉（retry/退避/fallback/超时） —— ✅ 完成（`3409a23`，spec 演进节落定）
 
 - **现状浅点**：LlmClient.request 单次 fetch + 固定 120s AbortController 超时；HTTP 非 2xx → throw；无重试/退避/jitter/错误码分类/provider fallback；流式无 idle watchdog；usage 只透传非流式、流式聚合丢弃。
 - **上游锚点（claudecode 已实读）**：

@@ -119,7 +119,12 @@
   - Tool 契约 + maxResultSizeChars（缺省 50k / 更小取 min / Infinity=read 永不落盘）；bash 去工具层 cap + maxBuffer 64MB；read 单次输出 100k 字符护栏
   - 三原则 reconcile：事件存有界 stub=决策真相（重放同态）；溢出文件=可丢弃派生缓存（不进 fold/snapshot）
   - 预算模块/集成 13 用例净新增 + bash-cap 重定义 + read 补护栏；全量 250 绿
-- [ ] **回炉1 transport**（retryable 错误码 + 指数退避 500ms×2^n cap 32s + jitter 0–25% + Retry-After + maxRetries；流式 idle watchdog；fallbackModels 529×N 模型切换；abort-aware sleep；usage 流式累计）
+- [x] **回炉1 transport** — commit `3409a23`（spec/llm-transport.md 演进节）
+  - retry/退避：retryable 分类（408/409/429/529/>=500，4xx 硬错否）+ 指数退避 min(base×2^n,32s) + jitter 0–25% + Retry-After 优先 + abort-aware sleep（llm/retry.ts 纯逻辑可测）
+  - 超时：整体超时主动 abort → LlmTimeoutError 不可重试；流式 idle watchdog（默认 90s，cancel + LlmTimeoutError）
+  - 模型 fallback：chain 首=请求方生效 model（决策点 override 不被顶掉）+ fallbackModels，capacity 529/429 逐模型整轮重发（不跨 provider）
+  - 流式 usage 末块累计；env 可选 DALUO_LLM_MAX_RETRIES / DALUO_LLM_FALLBACK_MODELS
+  - llm 系 35 用例（retry.test 15 净新增）；llm.transport 演进 spec 落定（含不移植清单）
 - [ ] **回炉2 工具集语义**（fileState run 态地基 → read 去重/提示 + write read-first 覆盖门 + bash 超时 120s + grep head_limit/mtime + glob mtime/截断提示 + edit 特判）
 - [ ] **回炉3 compaction**（token 预算估算触发 + request 发送前预算检查；LLM 9 段摘要模板 + ruleSummary 兜底；保留窗口 tool 配对）
 - [ ] **回炉4 policy/sandbox**（Profile 三档 gate + bash 规则 DSL token first-match 替代子串 + 只读白名单 + sandbox 参数化）
