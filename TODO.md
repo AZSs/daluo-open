@@ -149,6 +149,11 @@
   - system-prompt.ts：core（角色+纪律恒在）+ 行为模块（tool-preference/result-budget/file-gate 可装配）+ memory + per-run task 附加
   - assembleSystemPrompt({memory, task, ...})；RunInput.extraSystem 会话级附加指令注入点；AGENT_SYSTEM_PROMPT=assemble({}) 兼容导出
 
+### 待办（静态/动态上下文对齐，参考 claudecode）
+
+- [x] **动态上下文块** — `58a19d7`：agent/context-block.ts——会话指令/附注作独立 role:user 块（[context:kind]、4000 字符预算截断）前置到当前 user turn（对齐 claudecode attachments）；纯进程内不落日志
+- [x] **静态 system 稳定化** — `58a19d7`：extraSystem/task 移出 system（system=core+行为模块+memory 字节稳定，前缀不漂）
+
 ## 开发纪律备忘
 
 - pre-commit 已强制：`husky`（.husky/pre-commit → `npm run check`）。
