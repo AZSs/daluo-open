@@ -109,6 +109,13 @@
   - DALUO_LSP_SERVERS env 宽松装配（run/chat/tui 会话共享 server、server 注入接缝）；未配置零回归
   - lsp 系 +27 用例（wait 5/diag 10/env 6/dispatch 5/E2E 1）全绿 + 真 demo server E2E（write BROKEN→块、edit 修复→空）
 
+### C2 演进：remote streamable-http + 产品多 server 装配
+- [x] **MCP remote http + 多 server 装配** — spec/mcp-client.md 演进，commit `13a1d50`（core）+ `42c6208`（产品）
+  - McpRpcClient transport 抽象（stdio + http 共用 seam）；McpHttpClient streamable-http（JSON/SSE 双响应、session 头、超时、fetch 注入）
+  - 工具名 mcp__<server>__<tool>（serverName 显式才前缀，单 server 保 raw C2 兼容）；DALUO_MCP_SERVERS env 宽松逐条跳过坏 entry（一条坏不杀全）
+  - 产品 mcpAssemblyFromEnv 并发装配 run/chat/tui（坏 server warn 跳过不杀会话）；server 包注入接缝（tools 注入数组宿主自组）
+  - 测试 +17（http 8 / env 5 / 命名空间+http E2E 融入 / cli assembly 4）；C2 老 5 用例语义保持；真 demo remote HTTP MCP server（json/sse 变体）真跑
+
 ## 待办（重构欠账——代码质量收敛）
 
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
