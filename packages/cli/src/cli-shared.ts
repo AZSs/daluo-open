@@ -19,3 +19,10 @@ export function makeNewSessionLogFile(cwd: string, ts: number): string {
   mkdirSync(sessionsDir, { recursive: true })
   return join(sessionsDir, `s-${ts}.jsonl`)
 }
+
+/** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志），确保目录存在。 */
+export function projectMemoryFile(cwd: string): string {
+  const daluoDir = join(cwd, '.daluo')
+  mkdirSync(daluoDir, { recursive: true })
+  return join(daluoDir, 'memory.jsonl')
+}

@@ -1,0 +1,95 @@
+# A4 跨会话项目记忆
+
+> 状态：**accepted（实现验证 2026-09-09）**。roadmap 阶段 A A4——agent 记住项目结构/约定，跨会话复用。锚点：不是聊天历史（EventLog 已有），是**显式项目知识记忆**。
+> 完成判据：新会话能引用旧会话总结的项目约定/知识。自审：记忆真持久化可检索（非聊天历史重放）。
+
+## Problem Statement
+
+agent 每次 `daluo chat`/`daluo run` 都是独立 session（独立 EventLog），进程重启后模型对项目零记忆——同一项目反复被告知同一约定（测试命令、代码惯例、目录说明）。需要**跨会话的项目级记忆**：agent 在会话里获知的稳定项目知识显式持久化，后续新会话能检索复用。锚点语义（sirius memory 工具）：记住项目结构/约定，跨会话复用。
+
+## 与三原则的关系（关键约束）
+
+- 原则①「会话真相=事件日志，禁止日志外另存真相快照」。项目记忆跨会话 → 必须持久 → 不是「进程内可丢弃」豁免。
+- **本项目记忆 = 项目级 append-only 事件日志（memory log）的 fold 投影**——不是会话日志（会话日志有 sessionId 概念，跨会话检索会扫全部 sessions/），是独立的项目级事件日志。它同样是「JSONL append-only 唯一真相 + fold 推导」，是原则①对**项目域状态**的自洽延伸，不违反红线。
+- [红线] 禁止为记忆另存真相快照（如 SQLite/内存表当真相）——memory log 之外无第二真相。
+- 记忆事件契约**独立于 SessionEvent**（不塞进会话契约 union——项目级语义与会话真相分离；会话契约防线不动）。
+
+## Solution
+
+**最小落地**（非大架构）：
+1. **项目 memory log**：`<cwd>/.daluo/memory.jsonl`（append-only JSONL，版本头同 storage 层）→ fold 成 `Map<key, latest>`（项目知识键值，同 key 覆盖更新，全历史事件可审计可重放）。
+2. **两个工具**：
+   - `remember(key, content)`：append `memory/write` → 持久化项目约定。
+   - `recall(query)`：fold memory log → 匹配 key/content → 返回相关条目（新会话开头检索复用）。
+3. **工具即决策**：agent 自主决定何时 remember（获知稳定约定）/recall（新会话先检索）——无需专门决策点。
+
+### 领域语言
+
+**项目记忆（project memory）**：项目级 append-only 事件日志（memory log）的 fold 投影，key→latest content 键值——跨会话共享的显式项目知识。
+**约定（convention）**：一条记忆，如测试命令 / 目录说明 / 代码惯例。
+_Avoid_: 记忆 = 聊天历史重放（那是 EventLog 已有能力）；记忆存进程内存当真相（进程死即失 + 违反原则①）。
+
+## User Stories
+
+1. 作为 agent，我想在会话里获知「测试命令是 npm test」后调 remember 持久化，以便跨会话复用。
+2. 作为新会话的 agent，我想在开工前调 recall 检索项目既有约定，以便不重新打探。
+3. 作为内核，我想记忆存项目级 append-only JSONL（memory log）且 fold 推导，以便符合原则①、可审计可重放。
+4. 作为用户，我想重启 daluo chat 后 agent 仍记得上一会话总结的约定，以便不重复沟通。
+
+## Implementation Decisions（敲定）
+
+### 1. MemoryEvent 契约（独立，演进法则加入 MemoryEvent union）
+
+```ts
+// src/memory/memory.ts（独立于 session/event/schema.ts）
+memory/write: { seq, ts, key, content }   // key: 语义键（如 'test-cmd'）；content: 约定正文
+```
+- 无 sessionId（项目级）；seq 单调；runtime zod 校验（`key`/`content` min(1) 非空）。
+- v1 单事件类型 memory/write（forget/update 后续）。
+- **演进防线说明**：单成员 zod discriminated union 的 infer 是单对象类型（非真 union），fold 的 `never` 收窄不可用——fold 以「非 memory/write → throw fail loud」兜底，防线靠契约 parse 测试 + 未来加事件时 fold 需补分支。
+
+### 2. MemoryLog：append-only JSONL + fold + 串行 remember + recall
+
+- `src/memory/memory.ts`：版本头（复用 `DALUO_FORMAT_VERSION`）+ append/load（IO 独立于 SessionEvent storage——记忆事件 schema 独立）；restore 全量重放 fold。
+- `remember({key, content})`：**seq 自动递增**（调用方不手算）——内部 zod 校验脏事件先拒（未落盘）→ 先落盘 fsync → 增量 fold `map.set(key, latest)`。
+- **串行 append**：executeCall 并行跑多个工具（两个 remember 并行）会并发算 seq 撞车——`remember` 用 promise chain 串行化（同 A3 makeAnnotator 模式）；**并发安全边界 = 同 file 共享同一 MemoryLog 实例**（装配方保证：CLI/测试建单例传工具工厂）。
+- `recall(query)`：key 或 content 含 query（大小写不敏感）→ 命中 facts 按 seq 稳定序。
+- fold → `MemoryState.facts: Map<key, MemoryFact>`（facts 是 key→latest，`emptyMemory()` 起步、确定性纯函数、restore 等价测试）。
+
+### 3. remember/recall 工具（工厂注入 MemoryLog）
+
+`src/agent/tools/memory.ts`：`rememberTool(store)` / `recallTool(store)`（两 Tool，工厂注入 store）。
+- remember 缺参/空 content → error result；成功 output `已记住：<key>`。
+- recall 无命中 output `无相关记忆`；命中 output 每行 `- <key>: <content>`。
+
+### 4. 装配
+
+- CLI（run/chat）：`projectMemoryFile(cwd)` = `cwd/.daluo/memory.jsonl`（cli-shared helper）；`MemoryLog.restore` 建单例；tools = `[...daluoTools, rememberTool(store), recallTool(store)]`。chat 循环复用同一 tools 数组 → MemoryLog 单例跨轮。
+- **request-step 指引拼接**：tools 含 remember/recall 时 `AGENT_SYSTEM_PROMPT` 追加 `MEMORY_PROMPT`（「新会话开工前先 recall 复用旧知识；获知稳定约定用 remember 持久化」）——真冒烟依赖 agent 自主 remember/recall，行为基线引导（A2 教训防糊弄）。
+
+### 5. 跨会话判据的达成
+
+memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 remember 后，会话2（不同 logFile + 新 `MemoryLog.restore`，模拟进程重启）restore 同一 memory log → recall 可见。
+
+## Testing Decisions
+
+- **测什么**：MemoryLog append/fold/recall + 跨会话复用 + 工具 + 指引。
+- **在哪测**：
+  - `packages/core/test/memory/memory.test.ts`（9 用例）：MemoryEvent parse + 缺 content fail loud；remember 落盘 seq 自动递增（JSONL + 版本头 + append-only）；同 key 覆盖 latest + 历史保留；restore 全量重放同态；脏 remember 拒且不落盘（seq 不跳）；**并发 remember 同实例 seq 串行连续不撞**；recall 匹配（key/content 大小写不敏感 / 无匹配空）；fold 确定性。
+  - `packages/core/test/agent/memory-tools.test.ts`（4 用例）：remember 写入 + recall 检索；空 content error；无匹配；**跨会话 E2E（mock LLM）**——会话 A remember 约定 → 会话 B（新 logFile + 新 restore 同 memory.jsonl）mock 调 recall → 决定性断言会话 B 的 tool/result 真实含会话 A 写入的 `- test-cmd: npm test`；会话 B 首请求 system 含记忆指引段（`sequencedLlm` memoryPrompt 断言）。
+  - `packages/core/test/memory/memory.smoke.test.ts`（skipIf !DALUO_LLM_API_KEY）：会话1（真 LLM）remember smoke-cmd → 进程重启模拟（新 restore）→ 会话2 recall 引用，reply 含 SMOKE_PROBE_VALUE。
+- **seam 确认**：MemoryLog remember/recall 公共接口 + 工具工厂注入 store + 跨会话共用同一 memory 文件。
+
+## Out of Scope
+
+- 记忆自动总结（会话结束把关键信息自动落记忆——v1 agent 自主 remember）。
+- forget/update 语义（v1 同 key 覆盖即 update；删除后续）。
+- 检索升级（embedding/向量/模糊——v1 子串匹配够过判据）。
+- 记忆作用域分层（项目/全局——v1 项目级 `<cwd>/.daluo/memory.jsonl`）。
+- 记忆版本迁移。
+
+## Further Notes
+
+- **与 A3 衔接**：subagent/report 结果经主会话积累——主代理可从中提炼约定 remember（A4 的候选知识来源），v1 不做自动提炼。
+- 防糊弄：mock E2E 证明「新会话（新 logFile + 新 restore）recall 到旧会话 remember 的内容」——非同会话内存，是跨会话持久记忆。
+- 契约演进防线：MemoryEvent 独立，SessionEvent union 不动——会话契约既有测试全保。

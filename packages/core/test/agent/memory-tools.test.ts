@@ -1,0 +1,136 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { rememberTool, recallTool } from '../../src/agent/tools/memory.ts'
+import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+import { MemoryLog } from '../../src/memory/memory.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+
+/** 记忆工具 + 跨会话复用（spec/a4-memory.md）：会话 A remember → 会话 B（新 logFile 同 memory.jsonl）recall 复用。 */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-memtool-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+/** 按调用次数返回预置响应序列的 mock LLM（首个请求 system 含记忆指引段——顺带断言）。 */
+function sequencedLlm(
+  responses: { content?: string | null; toolCalls?: LlmToolCall[] }[],
+  opts: { memoryPrompt?: boolean } = {},
+): { llm: LlmClient; fetchMock: ReturnType<typeof vi.fn> } {
+  let callCount = 0
+  const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+    const r = responses[Math.min(callCount, responses.length - 1)]!
+    callCount += 1
+    if (opts.memoryPrompt && init && typeof init.body === 'string') {
+      const body = JSON.parse(init.body) as { messages: { role: string; content: string }[] }
+      const system = body.messages.find((m) => m.role === 'system')?.content ?? ''
+      expect(system).toContain('remember/recall') // 记忆行为指引已拼接
+    }
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: r.toolCalls ? 'tool_calls' : 'stop',
+        message: {
+          role: 'assistant',
+          content: r.content ?? null,
+          ...(r.toolCalls
+            ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) }
+            : {}),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, fetchMock as unknown as typeof fetch)
+  return { llm, fetchMock }
+}
+
+describe('remember/recall 工具（工厂注入 MemoryLog 单例）', () => {
+  it('remember 写入项目记忆 + recall 检索到', async () => {
+    const dir = await tempDir()
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+
+    const remember = rememberTool(store)
+    const recall = recallTool(store)
+
+    const w = await remember.run({ key: 'test-cmd', content: 'npm test' })
+    expect(w).toEqual({ kind: 'success', output: expect.stringContaining('test-cmd') })
+
+    const r = await recall.run({ query: 'test' })
+    expect(r).toEqual({ kind: 'success', output: '- test-cmd: npm test' })
+    // 真的落进 store（不是假成功）
+    expect(store.state.facts.get('test-cmd')?.content).toBe('npm test')
+  })
+
+  it('remember 空 content → error result（不落盘）', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const out = await rememberTool(store).run({ key: 'k', content: '' })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('缺 key/content')
+  })
+
+  it('recall 无匹配 → 无相关记忆', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const out = await recallTool(store).run({ query: '不存在的词' })
+    expect(out).toEqual({ kind: 'success', output: '无相关记忆' })
+  })
+})
+
+describe('跨会话 E2E（mock LLM）', () => {
+  it('会话 A remember 约定 → 会话 B（新 logFile，同 memory.jsonl）recall 引用——跨会话真实复用', async () => {
+    const dir = await tempDir()
+    const memoryFile = join(dir, 'memory.jsonl')
+    const storeA = await MemoryLog.restore(memoryFile)
+
+    // 会话 A：mock 让 agent 调 remember(test-cmd, npm test) 后结束
+    const aLog = join(dir, 'session-a.jsonl')
+    const aLlm = sequencedLlm([
+      { toolCalls: [{ id: 'call_rem', type: 'function' as const, name: 'remember', arguments: JSON.stringify({ key: 'test-cmd', content: 'npm test' }) }] },
+      { content: '已记住测试命令' },
+    ])
+    const decisionA = new Context()
+    const runner = new AgentRunner()
+    await runner.run({
+      prompt: '记住：本项目测试用 npm test', sessionId: 'a', logFile: aLog,
+      llm: aLlm.llm, decision: decisionA,
+      tools: [rememberTool(storeA)],
+    })
+    await decisionA.fiber.dispose()
+
+    // 会话 B：新 logFile + 新 MemoryLog.restore（模拟进程重启后新会话），mock 让 agent 调 recall('test') 后引用
+    const bLog = join(dir, 'session-b.jsonl')
+    const bStore = await MemoryLog.restore(memoryFile) // 同一 memory 文件——会话 A 写入可见
+    expect(bStore.state.facts.get('test-cmd')?.content).toBe('npm test') // 先证明持久层跨会话
+
+    const bLlm = sequencedLlm(
+      [
+        { toolCalls: [{ id: 'call_rec', type: 'function' as const, name: 'recall', arguments: JSON.stringify({ query: 'test' }) }] },
+        { content: '测试命令是 npm test（来自项目记忆）' },
+      ],
+      { memoryPrompt: true }, // 断言会话 B 首请求 system 含记忆指引
+    )
+    const decisionB = new Context()
+    const resultB = await new AgentRunner().run({
+      prompt: '本项目测试怎么跑？先查项目记忆', sessionId: 'b', logFile: bLog,
+      llm: bLlm.llm, decision: decisionB,
+      tools: [rememberTool(bStore), recallTool(bStore)],
+    })
+    await decisionB.fiber.dispose()
+
+    expect(resultB.reply).toContain('npm test')
+    // 决定性断言：会话 B 的 recall 工具真实读到了会话 A 写入的约定（tool/result 落 B 会话 log）
+    const bEvents = (await EventLog.restore(bLog)).snapshot()
+    const recallResult = bEvents.find((e) => e.type === 'tool/result')
+    expect(recallResult?.type === 'tool/result' ? recallResult.output : null).toBe('- test-cmd: npm test')
+  })
+})
