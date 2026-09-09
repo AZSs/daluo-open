@@ -107,7 +107,8 @@
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`
 - [x] **isTextPart/isToolCallPart guard 收敛**：fold/to-llm/runner 三处判别谓词重复 → 收进 schema.ts 导出复用，commit `903868b`
-- [ ] **工具名常量**：'read_file'/'write_file'/'bash' 字面量散落（policy.ts + tools）→ 单一 name 常量源，防改名静默失效
+- [x] **工具名常量**：'read_file'/'write_file'/'bash' 字面量散落（policy.ts + tools）→ 单一 name 常量源，防改名静默失效，commit `bd90de1`
+  - tools/names.ts 单一源（9 工具名）；定义方引用常量 + 消费方（policy/tool-dispatch/request-step/runner）字面量改 import
 
 ## 开发纪律备忘
 
