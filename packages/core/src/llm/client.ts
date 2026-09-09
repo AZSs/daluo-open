@@ -1,8 +1,14 @@
 /**
- * LlmClient 非流式 chat.completions（spec/llm-transport.md 决策 2）。
+ * LlmClient 非流式 chat.completions + 流式 SSE（spec/llm-transport.md + streaming.md）。
  * 纯网络层：只发请求收响应，不碰 EventLog/step/session。fetch 注入便于测试。
+ * 回炉1（spec/llm-transport.md 演进）：retry/退避/jitter/Retry-After（llm/retry.ts withRetry）+
+ * 流式 idle watchdog + 模型 fallback（capacity 529/429 逐模型重发）+ 流式 usage 累计。fetch 注入便于测试。
  */
 import type { LlmConfig } from './env.ts'
+import {
+  isRetryableError, LlmHttpError, LlmTimeoutError, withRetry,
+  type WithRetryOptions,
+} from './retry.ts'
 
 /** LLM 消息（含 tool role——tool 循环用，spec/tool-loop.md）。 */
 export type ChatMessage =
@@ -61,7 +67,7 @@ interface RawChatCompletion {
   usage?: { prompt_tokens?: number; completion_tokens?: number }
 }
 
-/** 流式 SSE chunk（spec/streaming.md §3：delta.content / reasoning_content / tool_calls 分片 / finish_reason）。 */
+/** 流式 SSE chunk（spec/streaming.md §3：delta.content / reasoning_content / tool_calls 分片 / finish_reason / usage）。 */
 interface RawStreamChunk {
   choices?: {
     delta?: {
@@ -77,31 +83,88 @@ interface RawStreamChunk {
     }
     finish_reason?: string
   }[]
+  usage?: { prompt_tokens?: number; completion_tokens?: number }
 }
 
-/** 默认请求超时。 */
+/** 默认请求超时（只盖首字节；流式正文另由 idle watchdog 兜）。 */
 const DEFAULT_TIMEOUT_MS = 120_000
+/** 默认流式 idle 阈值（无 chunk 超时 → abort，对齐上游 90s watchdog）。 */
+const DEFAULT_STREAM_IDLE_MS = 90_000
+/** 默认最大重试次数（0 = 只试 1 次；对齐上游可配，取小保交互延迟）。 */
+const DEFAULT_MAX_RETRIES = 2
+
+export interface LlmClientRetryOpts {
+  /** 单请求最多重试次数（0 = 只试 1 次）。 */
+  maxRetries?: number
+  /** 指数退避基数 ms（测试缩倍保快；缺省 500）。 */
+  baseDelayMs?: number
+  /** 主模型 capacity 超限后逐一切换的重试模型链（529/429 触发；缺省无 fallback）。 */
+  fallbackModels?: readonly string[]
+  /** 流式 idle 阈值 ms（无 chunk 超时 abort；缺省 90s）。 */
+  streamIdleTimeoutMs?: number
+}
+
+/** Retry-After 头解析：整数秒 → 毫秒；日期/无效 → undefined（退避兜底）。 */
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined
+  const n = Number.parseInt(header, 10)
+  return Number.isFinite(n) && n >= 0 ? n * 1000 : undefined
+}
+
+/** capacity 错（529 负载/429 限流）——模型 fallback 切换触发条件（对齐上游 529 fallback）。 */
+function isCapacityError(err: unknown): boolean {
+  if (err instanceof LlmHttpError) return err.status === 529 || err.status === 429
+  return false
+}
 
 export class LlmClient {
+  private readonly config: LlmConfig
+  private readonly doFetch: typeof fetch
+  private readonly timeoutMs: number
+  private readonly maxRetries: number
+  private readonly baseDelayMs: number
+  private readonly fallbackModels: readonly string[]
+  private readonly streamIdleMs: number
+
   /** 构造时的 model（决策点默认用它；可经 complete options 覆盖）。 */
   get model(): string {
     return this.config.model
   }
 
   constructor(
-    private readonly config: LlmConfig,
-    private readonly doFetch: typeof fetch = fetch,
-    private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
-  ) {}
+    config: LlmConfig,
+    doFetch: typeof fetch = fetch,
+    timeoutMs: number = DEFAULT_TIMEOUT_MS,
+    retry: LlmClientRetryOpts = {},
+  ) {
+    this.config = config
+    this.doFetch = doFetch
+    this.timeoutMs = timeoutMs
+    this.maxRetries = retry.maxRetries ?? config.maxRetries ?? DEFAULT_MAX_RETRIES
+    this.baseDelayMs = retry.baseDelayMs ?? 500
+    this.fallbackModels = retry.fallbackModels ?? config.fallbackModels ?? []
+    this.streamIdleMs = retry.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS
+  }
 
   /**
    * options.model 覆盖构造 model；options.tools 传工具声明（tool 循环，spec/tool-loop.md）。
+   * 主模型 529/429 持续超限 → 逐模型 fallback 重发（capacity 判定，非 4xx 硬错）。
    */
   async complete(
     messages: readonly ChatMessage[],
     options: { model?: string; tools?: readonly LlmToolDef[] } = {},
   ): Promise<LlmResponse> {
-    const response = await this.request(messages, { ...options, stream: false })
+    // 链首 = 请求方覆盖的 model（before/request 决策点可改）——不是构造 model；fallback 从其后追加
+    const primary = options.model ?? this.config.model
+    return this.withModelFallback(primary, (model) => this.completeOnce(messages, { ...options, model }))
+  }
+
+  /** 单模型一次完整非流式完成（含内部 retry）。 */
+  private async completeOnce(
+    messages: readonly ChatMessage[],
+    options: { model?: string; tools?: readonly LlmToolDef[] },
+  ): Promise<LlmResponse> {
+    const response = await this.fetchWithRetry(messages, { ...options, stream: false })
     const raw = (await response.json()) as RawChatCompletion
     const message = raw.choices?.[0]?.message
     // choices 缺失/空 = 上游异常（非正常完成），fail loud——不静默返回空成功（否则上层误当完成）。
@@ -130,18 +193,27 @@ export class LlmClient {
   /**
    * 流式 SSE（spec/streaming.md）：stream:true 逐块收，onDelta 实时回调内容/思维链增量，
    * 结束聚合出完整 LlmResponse（与 complete 同形）。delta 仅回调不外发（不进事件日志）。
-   * 请求构造复用 request()（V1 收敛——URL/header/timeout/错误处理单一来源）。
+   * 回炉1：idle watchdog（无 chunk 超 streamIdleMs → cancel + LlmTimeoutError）；usage 流式累计。
    */
   async completeStream(
     messages: readonly ChatMessage[],
     options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void } = {},
   ): Promise<LlmResponse> {
-    const response = await this.request(messages, { ...options, stream: true })
+    const primary = options.model ?? this.config.model
+    return this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...options, model }))
+  }
+
+  private async completeStreamOnce(
+    messages: readonly ChatMessage[],
+    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void },
+  ): Promise<LlmResponse> {
+    const response = await this.fetchWithRetry(messages, { ...options, stream: true })
     if (!response.body) throw new Error('LLM streaming: response has no body')
 
     let content = ''
     let reasoning = ''
     let finishReason = ''
+    let usage: { promptTokens: number; completionTokens: number } | undefined
     // tool_calls 流式聚合：按 index 关联（首块带 id/name，arguments 跨块拼接）
     const toolCallsAcc = new Map<number, { id: string; type: string; name: string; arguments: string }>()
     const onDelta = options.onDelta
@@ -149,7 +221,7 @@ export class LlmClient {
     const decoder = new TextDecoder()
     let buffer = ''
     for (;;) {
-      const { done, value } = await reader.read()
+      const { done, value } = await this.nextChunk(reader)
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       let idx: number
@@ -159,7 +231,7 @@ export class LlmClient {
         if (!line.startsWith('data:')) continue
         const data = line.slice('data:'.length).trim()
         if (data === '[DONE]') {
-          return this.finishStream({ content, reasoning, finishReason, toolCallsAcc })
+          return this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
         }
         let chunk: RawStreamChunk | null
         try {
@@ -188,17 +260,43 @@ export class LlmClient {
           toolCallsAcc.set(i, acc)
         }
         if (choice?.finish_reason) finishReason = choice.finish_reason
+        // usage 流式累计（OpenAI 兼容常在末块带 usage；按需取非 0）
+        if (chunk?.usage && (chunk.usage.prompt_tokens || chunk.usage.completion_tokens)) {
+          usage = {
+            promptTokens: chunk.usage.prompt_tokens ?? 0,
+            completionTokens: chunk.usage.completion_tokens ?? 0,
+          }
+        }
       }
     }
-    return this.finishStream({ content, reasoning, finishReason, toolCallsAcc })
+    return this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
   }
 
-  /** 流式聚合收尾：合成完整 LlmResponse（含 tool_calls）；finish=tool_calls 但无聚合 → fail loud（防误判）。 */
+  /** 流式读下一个 chunk（idle watchdog：超 streamIdleMs 无数据 → cancel 流 + LlmTimeoutError）。 */
+  private async nextChunk(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+  ): Promise<{ done: boolean; value?: Uint8Array }> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const idle = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        void reader.cancel().catch(() => {})
+        reject(new LlmTimeoutError(`LLM streaming: idle 超过 ${this.streamIdleMs}ms 无数据（watchdog）`))
+      }, this.streamIdleMs)
+    })
+    try {
+      return await Promise.race([reader.read(), idle])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  /** 流式聚合收尾：合成完整 LlmResponse（含 tool_calls + usage）；finish=tool_calls 但无聚合 → fail loud（防误判）。 */
   private finishStream(r: {
     content: string
     reasoning: string
     finishReason: string
     toolCallsAcc: Map<number, { id: string; type: string; name: string; arguments: string }>
+    usage?: { promptTokens: number; completionTokens: number }
   }): LlmResponse {
     const toolCalls: LlmToolCall[] = [...r.toolCallsAcc.values()]
       .filter((tc) => tc.id && tc.name)
@@ -211,11 +309,50 @@ export class LlmClient {
       ...(r.reasoning ? { reasoning: r.reasoning } : {}),
       ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       finishReason: r.finishReason,
+      ...(r.usage ? { usage: r.usage } : {}),
     }
   }
 
-  /** 共享请求构造（V1）：URL/header/AbortController+timeout/stream/tools/错误处理。返回 ok 的 Response。 */
-  private async request(
+  /**
+   * 主模型 chain（primary + fallbackModels 去重）逐一切换：单模型完整尝试（含内部 retry）失败
+   * 且是 capacity 错（529/429）→ 换下一模型整轮重发；非 capacity 错/链耗尽 → 上抛最后错误。
+   * primary = 本次请求生效的 model（决策点 override 或构造默认）；fallback 从其后追加。
+   */
+  private async withModelFallback(primary: string, fn: (model: string) => Promise<LlmResponse>): Promise<LlmResponse> {
+    const chain = [primary, ...this.fallbackModels].filter((m, i, arr) => arr.indexOf(m) === i)
+    let lastErr: unknown
+    for (const model of chain) {
+      try {
+        return await fn(model)
+      } catch (err) {
+        lastErr = err
+        if (!isCapacityError(err) || model === chain[chain.length - 1]) throw err // 非 capacity 或链耗尽 → 抛
+        // 否则换下一模型重发
+      }
+    }
+    throw lastErr
+  }
+
+  /**
+   * 带 retry 的请求：withRetry 包单次 fetchOnce——
+   * retryable 错（429/5xx/529/网络）指数退避重试，Retry-After 头优先；超时/用户 abort/4xx 硬错即时抛。
+   */
+  private async fetchWithRetry(
+    messages: readonly ChatMessage[],
+    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean },
+  ): Promise<Response> {
+    const retryOpts: WithRetryOptions<Response> = {
+      maxRetries: this.maxRetries,
+      baseDelayMs: this.baseDelayMs,
+      isRetryable: isRetryableError,
+      retryAfterMs: (err) => (err instanceof LlmHttpError ? err.retryAfterMs : undefined),
+      attempt: () => this.fetchOnce(messages, options),
+    }
+    return withRetry(retryOpts)
+  }
+
+  /** 单次请求构造（attempt 内）：URL/header/AbortController+timeout/stream/tools/错误分类。返回 ok 的 Response。 */
+  private async fetchOnce(
     messages: readonly ChatMessage[],
     options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean },
   ): Promise<Response> {
@@ -239,9 +376,19 @@ export class LlmClient {
       })
       if (!response.ok) {
         const text = await response.text().catch(() => '')
-        throw new Error(`LLM request failed: HTTP ${response.status} ${text.slice(0, 200)}`)
+        throw new LlmHttpError(
+          response.status,
+          parseRetryAfterMs(response.headers.get('retry-after')),
+          `LLM request failed: HTTP ${response.status} ${text.slice(0, 200)}`,
+        )
       }
       return response
+    } catch (error) {
+      // 超时主动 abort（timer 触发 controller.abort → fetch 抛 AbortError）→ 转 LlmTimeoutError（不可重试，fail fast）
+      if (controller.signal.aborted) {
+        throw new LlmTimeoutError(`LLM request timeout after ${this.timeoutMs}ms`)
+      }
+      throw error
     } finally {
       clearTimeout(timer)
     }

@@ -72,16 +72,16 @@ describe('LlmClient.complete', () => {
     await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/401/)
   })
 
-  it('fetch 抛网络错误 → 上抛', async () => {
+  it('fetch 抛网络错误 → 上抛（maxRetries 0 = 单发）', async () => {
     const fetchMock = vi.fn(async () => {
       throw new Error('network down')
     }) as unknown as typeof fetch
-    const client = new LlmClient(config, fetchMock)
+    const client = new LlmClient(config, fetchMock, 120_000, { maxRetries: 0 })
 
     await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/network down/)
   })
 
-  it('超时（abort）→ throw', async () => {
+  it('超时（主动 abort）→ LlmTimeoutError（不可重试，fail fast）', async () => {
     // fetch 挂起直到 signal abort
     const fetchMock = vi.fn((_url: string, init: RequestInit) =>
       new Promise((_resolve, reject) => {
@@ -90,7 +90,7 @@ describe('LlmClient.complete', () => {
     ) as unknown as typeof fetch
     const client = new LlmClient(config, fetchMock, 50) // 50ms 超时
 
-    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/aborted/)
+    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/timeout after 50ms/)
   })
 
   it('choices 缺失 → throw（不静默返回空成功）', async () => {

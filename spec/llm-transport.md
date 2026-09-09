@@ -92,13 +92,42 @@ export class LlmClient {
 - **在哪测**：`packages/core/test/llm/env.test.ts` + `llm.test.ts`。smoke 单独文件。
 - **seam 确认**：fetch 注入（LlmClient 构造收 fetch 实现），不真发网络。
 
+## 回炉1 演进：重试 / 退避 / fallback / 超时（accepted，commit 见 TODO）
+
+> 对齐 claudecode `services/api/withRetry.ts` 语义裁剪（本 spec v1 OOS「重试/fallback」已实现）。新增 `llm/retry.ts`（纯逻辑）+ client 集成 + env 可选旋钮。
+
+### 重试与退避
+
+- **retryable 判定** `isRetryableStatus`：408/409/429/529/>=500；其余 4xx 硬错不重试。`LlmHttpError(status, retryAfterMs?)` 携带分类信息（不靠 message 文本）。
+- **超时/外部 abort 不可重试**：整体超时主动 abort → `LlmTimeoutError`（fail fast）；用户 abort（AbortError）→ 不重试。其余网络错误（ECONNRESET/TypeError）→ 视可重试（对齐上游 APIConnectionError）。
+- **退避**：`backoffMs = min(base×2^(attempt-1), 32s) + jitter 0–25%`；`Retry-After` 头（整数秒）直取毫秒优先于退避。
+- **循环** `withRetry`：每轮开头查 abort；sleep abort-aware；`maxRetries` 默认 2（可配），耗尽抛最后错误。abort-aware sleep/退避纯函数 rand 注入可测。
+
+### 模型 fallback（capacity 逐模型整轮重发）
+
+- 主模型 chain = `[model, ...fallbackModels]`（去重）。单模型完整尝试（含内部 retry）失败且是 **capacity 错（529/429）** → 切下一模型整轮重发；非 capacity 错/链耗尽 → 抛最后错误。对齐上游「fallback=同 provider 模型名切换、不级联、不跨 provider」。
+- `fallbackModels` 可经构造 opts 或 env `DALUO_LLM_FALLBACK_MODELS`（逗号分隔）。
+
+### 流式 idle watchdog + usage
+
+- **watchdog**：流式 `nextChunk` 每次 read 竞速 idle 定时器（默认 90s，`streamIdleTimeoutMs` 可配）——无 chunk 超时 → `reader.cancel()` + `LlmTimeoutError`（不可重试，对齐上游 90s watchdog）。整体超时只盖首字节，正文 stall 由 watchdog 兜。
+- **usage 流式累计**：末 chunk `usage` 聚合进 `LlmResponse.usage`（OpenAI 兼容末块携带）。
+
+### env / 构造配置
+
+- `DALUO_LLM_MAX_RETRIES`（0–20）/ `DALUO_LLM_FALLBACK_MODELS` 可选；缺省不产生键（LlmConfig v1 三键兼容）。
+- `LlmClient(config, doFetch?, timeoutMs?, retry?)`：`retry.maxRetries ?? config.maxRetries ?? 2`、`retry.fallbackModels ?? config.fallbackModels ?? []`。
+
+### 明确不移植（对齐取舍，见 refactor-plan 回炉1）
+
+订阅用户 429 不重试 / fast-mode cooldown / Persistent 无人值守无限重试 / 跨 provider（Bedrock/Vertex）故障转移 / SDK 400 max-tokens 自愈（daluo 无 max_tokens）/ cost 价格表（usage 字段已够）。
+
 ## Out of Scope
 
-- 流式 SSE（后续增强）。
+- 流式 SSE（streaming.md，后续增强）。
 - tool-call / function calling 解析。
 - EventLog append / request step（上层）。
 - 决策点体系（transport 之上）。
-- 多 provider / 重试 / fallback。
 
 ## Further Notes
 
