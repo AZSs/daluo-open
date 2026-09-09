@@ -8,7 +8,7 @@ import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { dispatchToolPoint } from '../hooks/decision-points.ts'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
-import { isPolicyDenied } from './policy.ts'
+import { isPolicyDenied, isPolicyAsk } from './policy.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { EDIT, READ_FILE } from './tools/names.ts'
 
@@ -17,19 +17,34 @@ function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; in
   return [...log.state.toolCalls.values()].filter((c) => !('output' in c))
 }
 
-/** 单 call 执行（决策点 + policy + schema 校验 + tool.run）→ 最终事件 output（success 原样 / error 包 {error}）。可并发。 */
+/** 单 call 执行（决策点 + policy + ask 确认 + schema 校验 + tool.run）→ 最终事件 output。可并发。 */
 async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: Record<string, import('./tool.ts').Tool>,
   call: { toolCallId: string; toolName: string; input: unknown },
   readSet: Set<string>,
+  askUser?: (question: string) => Promise<boolean>,
 ): Promise<{ toolCallId: string; output: unknown }> {
   // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
   const pending: PendingToolCall = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input }
-  const approved = dispatchToolPoint(decision, pending)
+  let approved = dispatchToolPoint(decision, pending)
 
   if (isPolicyDenied(approved.input)) {
     return { toolCallId: call.toolCallId, output: { error: `权限拒绝：${approved.input.__policyDenied}` } }
+  }
+  // ask 哨兵（spec/c1-permission-ask.md）：动作命中 ask 规则 → 问用户。无通道（run/server）fail-safe deny。
+  if (isPolicyAsk(approved.input)) {
+    const question = approved.input.__policyAsk
+    if (!askUser) {
+      return { toolCallId: call.toolCallId, output: { error: `权限：${question}（无交互通道，已拒绝——fail-safe）` } }
+    }
+    const allow = await askUser(question)
+    if (!allow) {
+      return { toolCallId: call.toolCallId, output: { error: `权限：用户拒绝（${question}）` } }
+    }
+    // allow → 清 ask 哨兵（哨兵不进 schema/工具，也不进日志）
+    const { __policyAsk: _omit, ...rest } = approved.input
+    approved = { ...approved, input: rest }
   }
   const tool = tools[approved.toolName]
   if (!tool) {
@@ -78,7 +93,9 @@ export function createToolDispatchStep(): Step {
 
       // 段1：执行并行（Promise.all 保 calls 顺序）；readSet 跨轮（read-first 门，ctx 装配）
       const readSet = ctx.readSet ?? new Set<string>()
-      const executions = await Promise.all(calls.map((call) => executeCall(decision, tools, call, readSet)))
+      const executions = await Promise.all(
+        calls.map((call) => executeCall(decision, tools, call, readSet, ctx.askUser)),
+      )
 
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
       let seq = log.snapshot().length + 1
