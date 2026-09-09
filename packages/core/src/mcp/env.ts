@@ -1,0 +1,89 @@
+/**
+ * DALUO_MCP_SERVERS 环境解析（spec/mcp-client.md 演进）：JSON 数组，stdio + http 混合多 server。
+ * 与 lsp/env.ts 的「整段放弃」**有意识区分**：多 server 语义下一条坏不应杀全——逐条校验，
+ * 坏项进 issues（产品 helper warn 跳过），好项保留。env 缺省/坏 JSON/非数组 → undefined（特性关）。
+ * item：{ name(必填, ^[A-Za-z0-9_-]{1,32}$), transport?('stdio'|'http', 缺省 stdio),
+ *         stdio→command(必填); http→url(必填 http(s)); headers?, timeoutMs? }。未知键忽略。
+ */
+import type { McpServerConfig } from './client.ts'
+import type { McpHttpConfig } from './http.ts'
+
+/** env 声明的某条 MCP server（合法项，校验后产物）。 */
+export type McpEnvServer = McpServerConfig | McpHttpConfig
+
+export interface McpEnvIssue {
+  index: number
+  reason: string
+}
+
+const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/
+
+/**
+ * 解析 DALUO_MCP_SERVERS。缺省/空/坏 JSON/非数组 → undefined（特性关）；
+ * '[]' → { servers: [], issues: [] }。逐 item 宽松校验：坏项进 issues、好项保留；重名 name → issue。
+ */
+export function parseMcpServersEnv(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): { servers: McpEnvServer[]; issues: McpEnvIssue[] } | undefined {
+  const raw = env.DALUO_MCP_SERVERS
+  if (raw === undefined || raw.trim() === '') return undefined
+  let arr: unknown
+  try {
+    arr = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(arr)) return undefined
+
+  const servers: McpEnvServer[] = []
+  const issues: McpEnvIssue[] = []
+  const seen = new Set<string>()
+  arr.forEach((item, index) => {
+    const pushIssue = (reason: string): void => {
+      issues.push({ index, reason })
+    }
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      pushIssue('非对象项')
+      return
+    }
+    const it = item as Record<string, unknown>
+    const name = typeof it.name === 'string' ? it.name.trim() : ''
+    if (!name) return pushIssue('缺 name')
+    if (!NAME_RE.test(name)) return pushIssue(`name 非法（仅允许 [A-Za-z0-9_-]{1,32}）：${name}`)
+    if (seen.has(name)) return pushIssue(`name 重复：${name}`)
+    seen.add(name)
+
+    const transport = it.transport === undefined ? 'stdio' : it.transport
+    const hasCommand = typeof it.command === 'string' && it.command.trim() !== ''
+    const hasUrl = typeof it.url === 'string' && it.url.trim() !== ''
+    if (transport !== 'stdio' && transport !== 'http') return pushIssue(`transport 未知：${String(it.transport)}`)
+    if (hasCommand && hasUrl) return pushIssue('command 与 url 同时提供（须二选一）')
+    if (hasUrl && transport !== 'http') return pushIssue('给 url 但 transport 非 http')
+    if (hasCommand && transport !== 'stdio') return pushIssue('给 command 但 transport 非 stdio')
+    const common = { serverName: name } as { serverName: string; timeoutMs?: number }
+    if (typeof it.timeoutMs === 'number' && Number.isFinite(it.timeoutMs) && it.timeoutMs > 0) {
+      common.timeoutMs = it.timeoutMs
+    }
+    if (transport === 'http') {
+      const url = it.url as string
+      if (!/^https?:\/\//i.test(url)) return pushIssue(`http url 非法（须 http(s)://）：${url}`)
+      servers.push({
+        transport: 'http',
+        url,
+        ...common,
+        ...(typeof it.headers === 'object' && it.headers !== null
+          ? { headers: it.headers as Record<string, string> }
+          : {}),
+      })
+      return
+    }
+    const command = it.command as string
+    if (!command) return pushIssue('transport=stdio 但缺 command')
+    servers.push({
+      command,
+      ...common,
+      ...(Array.isArray(it.args) ? { args: (it.args as unknown[]).filter((a) => typeof a === 'string') } : {}),
+    })
+  })
+  return { servers, issues }
+}

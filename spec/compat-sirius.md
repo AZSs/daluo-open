@@ -60,7 +60,7 @@
 - sirius serve 有 Basic Auth + permission reply 通道——daluo server 鉴权按需。
 
 ## G. 生态（MCP / plugin）
-- ❌ MCP 客户端（local stdio + remote http/OAuth，工具 `mcp__<server>__<tool>`）——**C2**，daluo 引外部工具的主通道。
+- ✅ MCP 客户端（local stdio + remote **streamable-http**，工具 `mcp__<server>__<tool>`）——C2 stdio ✅ + remote ✅（2026-09-09，spec/mcp-client.md 演进）；OAuth/PKCE 出范围（config 静态 headers/Bearer 覆盖）。
 - ❌ plugin 体系（daluo 决策点/hook 已等价「挂 ctx」；本地工具三来源待）。
 - skill/memory-rules 宿主侧已有。
 
@@ -75,7 +75,7 @@
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
-2. ~~**C2 MCP 客户端**~~ **✅ 完成**（`9b9f08e`，`spec/mcp-client.md`）——自研最小 local stdio（JSON-RPC 2.0 over stdio + 握手 + tools/list + tools/call，不引重型库）+ 工具注册成 daluo Tool（真 spawn 内联 demo server 5 用例全绿 + AgentRunner 真调 MCP）。remote http/OAuth/多 server 装配留触发场景（spec Out of Scope）。
+2. ~~**C2 MCP 客户端**~~ **✅ 完成**（`9b9f08e` stdio，`595c374`+remote 演进见 spec/mcp-client.md）——自研最小 local stdio（JSON-RPC 2.0 over stdio + 握手 + tools/list + tools/call）+ **remote streamable-http**（`mcp/http.ts`）+ **产品多 server 装配**（DALUO_MCP_SERVERS，`mcp__<server>__<tool>`）；stdio 5 用例 + remote 13 用例全绿。OAuth/PKCE 留触发场景（config 静态 headers 覆盖 v1）。
 3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
 4. **bash_rules DSL / Profile 三档**（D 面收敛 policy）。
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4`，`spec/c3-lsp.md`）——lsp 单工具 4 操作（documentSymbol/goToDefinition/findReferences/hover）+ Content-Length 分帧自研客户端 + 自带 didOpen 状态；真 stdio demo LSP server 3 用例全绿。IDE bridge/callHierarchy/workspaceSymbol/自动装 server/write-edit 后置 diagnostics 注入 Out of Scope。

@@ -138,14 +138,20 @@ describe('MCP stdio client（真进程）', () => {
     }
   })
 
-  it('mcpTool 包装保留 description/schema（供 LLM 工具声明）', async () => {
+  it('mcpTool 包装保留 description/schema（无 serverName → raw 名）', async () => {
     const dir = await tempDir()
     const server = join(dir, 'demo-server.cjs')
     await writeFile(server, DEMO_SERVER, 'utf8')
     const decl: McpToolDecl = { name: 'echo', description: '回显', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }
-    const tool = mcpTool(new McpStdioClient({ command: process.execPath, args: [server] }), decl, { command: 'demo' })
+    const client = new McpStdioClient({ command: process.execPath, args: [server] })
+    const tool = mcpTool(client, decl)
     expect(tool.name).toBe('echo')
     expect((tool.parameters as Record<string, unknown>).required).toContain('text')
     expect(tool.description).toContain('回显')
+    // 显式 serverName → mcp__<serverName>__<tool> 命名空间
+    const nsTool = mcpTool(client, decl, 'demo')
+    expect(nsTool.name).toBe('mcp__demo__echo')
+    const run = await nsTool.run({ text: 'hi' })
+    expect(run).toEqual({ kind: 'success', output: 'hi' })
   })
 })

@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import { parseMcpServersEnv } from '../../src/mcp/env.ts'
+
+/** DALUO_MCP_SERVERS 解析（spec/mcp-client.md 演进）：宽松——坏 JSON/非数组 → undefined；逐条跳过坏 entry + issues（多 server 一条坏不杀全）。 */
+
+describe('parseMcpServersEnv', () => {
+  it('缺省/空/坏 JSON/非数组 → undefined（特性关）', () => {
+    expect(parseMcpServersEnv({})).toBeUndefined()
+    expect(parseMcpServersEnv({ DALUO_MCP_SERVERS: '' })).toBeUndefined()
+    expect(parseMcpServersEnv({ DALUO_MCP_SERVERS: '{oops' })).toBeUndefined()
+    expect(parseMcpServersEnv({ DALUO_MCP_SERVERS: '{"a":1}' })).toBeUndefined()
+  })
+
+  it('合法空 "[]" → 空 servers 无 issues', () => {
+    const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: '[]' })!
+    expect(out.servers).toEqual([])
+    expect(out.issues).toEqual([])
+  })
+
+  it('stdio（transport 缺省）+ http 混合 + headers/timeoutMs 透传 + 未知键忽略', () => {
+    const out = parseMcpServersEnv({
+      DALUO_MCP_SERVERS: JSON.stringify([
+        { name: 'math', command: '/bin/mcp-math', args: ['--x'], extra: 1 },
+        { name: 'gitlab', transport: 'http', url: 'https://gl/mcp', headers: { Authorization: 'Bearer t' }, timeoutMs: 5000 },
+      ]),
+    })!
+    expect(out.issues).toEqual([])
+    expect(out.servers).toHaveLength(2)
+    const a = out.servers[0] as { command: string; args?: string[]; serverName: string }
+    expect(a.command).toBe('/bin/mcp-math')
+    expect(a.serverName).toBe('math')
+    expect(a.args).toEqual(['--x'])
+    const b = out.servers[1] as { transport: string; url: string; headers: Record<string, string>; timeoutMs: number }
+    expect(b.transport).toBe('http')
+    expect(b.url).toBe('https://gl/mcp')
+    expect(b.headers).toEqual({ Authorization: 'Bearer t' })
+    expect(b.timeoutMs).toBe(5000)
+  })
+
+  it('逐条：坏项进 issues、好项保留（一条坏不杀全）', () => {
+    const out = parseMcpServersEnv({
+      DALUO_MCP_SERVERS: JSON.stringify([
+        { name: 'good', command: '/ok' },
+        { name: '', command: '/x' }, // 缺 name
+        { transport: 'http', url: 'https://x' }, // 缺 name
+        { name: 'bad name', command: '/x' }, // name 非法
+        { name: 'dup', command: '/a' },
+        { name: 'dup', command: '/b' }, // 重名
+        { name: 'nourl', transport: 'http' }, // http 缺 url
+        { name: 'nocmd', transport: 'stdio' }, // stdio 缺 command
+        { name: 'both', command: '/a', url: 'https://x' }, // 双给
+        { name: 'weird', transport: 'udp', command: '/a' }, // transport 未知
+      ]),
+    })!
+    // good + dup#1（首现合法）有效；其余全进 issues（一条坏不杀全、重名二次 issue）
+    expect(out.servers).toHaveLength(2)
+    expect((out.servers[0] as { serverName: string }).serverName).toBe('good')
+    expect((out.servers[1] as { serverName: string }).serverName).toBe('dup')
+    const reasons = out.issues.map((i) => i.reason)
+    expect(reasons.some((r) => r.includes('缺 name'))).toBe(true)
+    expect(reasons.some((r) => r.includes('非法'))).toBe(true)
+    expect(reasons.some((r) => r.includes('重复'))).toBe(true)
+    expect(reasons.some((r) => r.includes('http') && r.includes('url'))).toBe(true)
+    expect(reasons.some((r) => r.includes('stdio') && r.includes('command'))).toBe(true)
+    expect(reasons.some((r) => r.includes('同时'))).toBe(true)
+    expect(reasons.some((r) => r.includes('未知'))).toBe(true)
+    expect(out.issues.every((i) => i.index > 0)).toBe(true) // 合法项 index0 无 issue
+  })
+
+  it('http url 非 http(s):// → issue', () => {
+    const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([{ name: 'x', transport: 'http', url: 'ftp://x' }]) })!
+    expect(out.servers).toHaveLength(0)
+    expect(out.issues.some((i) => i.reason.includes('url 非法'))).toBe(true)
+  })
+})
