@@ -3,9 +3,9 @@
  *  输出不做工具层截断——结果预算收敛到 dispatch 统一管线（spec/result-budget.md）：超限落盘+stub。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { writeFile, unlink } from 'node:fs/promises'
+import { unlink } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
-import { buildSandboxProfile, sandboxProfilePath, isDarwin } from './sandbox.ts'
+import { sandboxLaunch } from './sandbox.ts'
 import { BASH } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -43,20 +43,15 @@ export const bashTool: Tool = {
       typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? Math.min(input.timeoutMs, BASH_MAX_TIMEOUT_MS) : BASH_DEFAULT_TIMEOUT_MS
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
     const sandboxWs = (input as unknown as BashSandboxInput).sandbox?.workspace
-    const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0 && isDarwin()
+    const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
 
     let profilePath: string | undefined
     try {
-      let execPath = '/bin/bash'
-      const execArgs = ['-c', command]
-      if (useSandbox) {
-        // macOS sandbox-exec：写 seatbelt 黑名单 profile 再执行（spec/sandbox.md）
-        profilePath = sandboxProfilePath(sandboxWs!)
-        await writeFile(profilePath, buildSandboxProfile(sandboxWs!), 'utf8')
-        execPath = '/usr/bin/sandbox-exec'
-        execArgs.unshift('-f', profilePath, '/bin/bash')
-      }
-      const { stdout, stderr } = await execFileAsync(execPath, execArgs, {
+      // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!) : { command: '/bin/bash', args: [], kind: 'none' as const }
+      profilePath = launch.profilePath
+      const execArgs = [...launch.args, '-c', command]
+      const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {
         timeout: timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
         ...(cwd ? { cwd } : {}),

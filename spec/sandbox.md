@@ -82,3 +82,12 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 - **实测依据**（2026-09-08）：sandbox-exec seatbelt 黑名单禁网 ✓（curl DNS 失败）、禁写破坏面 ✓、读 workspace 正常 ✓。白名单 subpath allow 在 allow-default 后未放行（顺序敏感），v1 用黑名单规避。
 - **policy 是决策、sandbox 是执行**——两层正交：policy 可插拔（plugin），sandbox 是 OS 强制。绕 policy 字符串匹配逃不出 seatbelt 文件作用域。
 - 禁网是双刃：agent 也连不了外部 API（若 bash 工具需要联网后续按需放行白名单域名）。
+
+## 演进（C4 跨平台沙箱，commit 见 TODO）
+
+- sandbox 按平台选择（platformSandboxKind，同步缓存一次）：darwin → seatbelt（现有黑名单）；linux → **bubblewrap**（bwrap
+  存在则 `--unshare-net` + 只读系统 + bind workspace 可写 + proc/dev + chdir，白名单式最小）；其它/无 → none。
+- `sandboxLaunch(workspace)`：返回 {kind, command, args, profilePath?}——bash 装配改为平台无关（seatbelt 需临时 profile，
+  bwrap 直接参数）；policy workspace 自动放行门改用 `hasActiveSandbox()`（不再仅 darwin）。
+- bwrap 计划器纯函数可单测；linux 真跑需 Linux 环境（本机 darwin 真跑 seatbelt 由 bash sandbox 集成覆盖）。
+- 不做（防铺壳/需真环境）：seccomp syscall 过滤、容器（docker/bwrap 容器化 profile 扩展）、escalation 审批三态真跑。
