@@ -41,6 +41,16 @@ export function projectMemoryFile(cwd: string): string {
 }
 
 /**
+ * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
+ * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
+ */
+export function toolResultsDirOf(cwd: string): string {
+  const dir = join(cwd, '.daluo', 'tool-results')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/**
  * 默认安全装配（spec/policy.md + sandbox.md）：把权限策略挂上决策点——
  * cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）+ bash OS 沙箱注入（darwin sandbox-exec）。
  * 让真实 CLI/server 会话默认受保护（agent 的 bash 不是裸执行）。run/chat/server 建 decision 后调用。

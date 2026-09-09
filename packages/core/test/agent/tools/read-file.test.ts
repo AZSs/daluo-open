@@ -102,4 +102,12 @@ describe('read_file 护栏（大文件/行数/二进制）', () => {
     expect(out.kind).toBe('error')
     if (out.kind === 'error') expect(out.message).toContain('二进制')
   })
+
+  it('单次读返回超字符上限（宽行/大切片，>256KB 以内但 >100k 字符）→ error 引导缩 limit（read 语义自限，dispatch 不落盘）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'wide.txt', 'x'.repeat(150_000)) // < 256KB 通过字节预检，但字符超上限
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('读取内容过大')
+  })
 })

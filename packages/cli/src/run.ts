@@ -11,7 +11,7 @@ import {
   AgentRunner, LlmClient, daluoTools, loadLlmConfig,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy, toolResultsDirOf } from './cli-shared.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -53,7 +53,11 @@ async function main() {
 
   const runner = new AgentRunner()
   // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
-  const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools, enableSubagent: true })
+  const result = await runner.run({
+    prompt, sessionId, logFile, llm, decision, tools,
+    enableSubagent: true,
+    toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
+  })
 
   console.log(`\n${result.reply}\n`)
   console.log(`日志: ${result.logFile}`)

@@ -34,6 +34,11 @@ export interface RunInput {
    * 缺省不传 = fail-safe deny（ask 命中动作在无交互环境直接拒，不悄悄放行）。chat 装配 readline 确认。
    */
   askUser?: (question: string) => Promise<boolean>
+  /**
+   * 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处
+   * （policy cwd 内——CLI 设 cwd/.daluo/tool-results）。缺省无根 = 预算内联省略 fallback（测试/未配）。
+   */
+  toolResultsDir?: string
 }
 
 export interface RunOutput {
@@ -126,6 +131,7 @@ export class AgentRunner {
             decision: input.decision,
             tools,
             ...(input.autoCompact ? { autoCompact: input.autoCompact } : {}),
+            ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
           }),
       })
     }
@@ -138,6 +144,7 @@ export class AgentRunner {
       tools: toolsMap,
       readSet,
       ...(input.askUser ? { askUser: input.askUser } : {}),
+      ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
     })
 
     // 自动 compaction（长会话自愈）：本轮后消息数超阈值 → compact 到 keepMessages
