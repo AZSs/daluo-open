@@ -23,7 +23,7 @@ export const readFileTool: Tool = {
   // dispatch 预算例外：read 永不落盘（上游 Read Infinity）；尺寸由工具语义护栏保证
   maxResultSizeChars: Number.POSITIVE_INFINITY,
   description:
-    '读取指定路径文件的内容（utf8）。大文件（>256KB）须用 offset/limit 分段读（offset=起始行号从 1，limit=行数），二进制文件拒绝。文件不存在或无权限时返回错误。重复读同一 offset/limit 且文件未变会返回「内容未变」提示（引用上文，无需空读）。',
+    '读取指定路径文件的内容（utf8）。path 用绝对路径。大文件（>256KB）须用 offset/limit 分段读（offset=起始行号从 1，limit=行数），二进制文件拒绝。文件不存在或无权限时返回错误。重复读同一 offset/limit 且文件未变会返回「内容未变」提示（引用上文，无需空读）。',
   parameters: {
     type: 'object',
     properties: {

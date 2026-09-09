@@ -83,3 +83,12 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **本 spec 从 roadmap A2 fog 毕业**（探测揭示真实缺口而非猜测）。wayfinder map `.scratch/daluo-agent/` Not-yet-specified A2 已探明。
 - 防糊弄：指引不是空话——必须真让 agent 跑测试（探测复测验证），否则降级为"加了 system 消息但 agent 照样心算"= 假完成。
 - 完成判据（roadmap A2 锚点）：agent 收到**模糊目标**（非明确 bug）能自主拆步 + 验证完成——真实冒烟验证。
+
+## 演进（提示词审计 prompt-pass，commit 见 TODO）
+
+- AGENT_SYSTEM_PROMPT 增三层行为引导（防 shell 裸干 + 新机制用法）：
+  ① 工具选择偏好：glob/grep/read_file/edit/write_file 专用，明确禁 cat/head/sed -i/find/ls/rg 代替；bash 仅执行/测试/验证；
+  ② 结果预算续读：超限 `<persisted-output>` stub 用 read_file 读其路径续完整，勿重复跑大命令；read 同窗「内容未变」引用上文；
+  ③ 文件门行为：path 绝对路径、read 大文件 offset/limit、write/edit 先 read_file、文件已变化先重读、小改优先 edit。
+- 保留执行纪律（真实测试验证 / 自主分步 / error 不盲目重试）。
+- 工具 description 补齐绝对路径/offset/先读约束。断言测试 `test/agent/prompt.test.ts` 6 例锁定关键引导词，防回归。
