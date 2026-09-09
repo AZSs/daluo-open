@@ -4,6 +4,7 @@
  */
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
+import { TokenEstimator } from '../session/token-estimator.ts'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
@@ -54,6 +55,8 @@ export interface RunInput {
     /** 会话级去重/预算状态（chat 传同一对象实现跨轮去重与累计预算；缺省每 run 新建）。 */
     session?: { injected: Set<string>; used: number }
   }
+  /** 自适应 token 估算器（usage 自校准，压缩阈值用；chat 传共享单例跨 run 累积，缺省每 run 新建）。 */
+  tokenEstimator?: import('../session/token-estimator.ts').TokenEstimator
 }
 
 export interface RunOutput {
@@ -164,6 +167,7 @@ export class AgentRunner {
           input.autoRecall!.store.recallRanked(query).slice(0, input.autoRecall!.limit ?? 5)
       : undefined
     const memorySession = input.autoRecall?.session ?? { injected: new Set<string>(), used: 0 }
+    const tokenEstimator = input.tokenEstimator ?? new TokenEstimator()
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
     await scheduler.run(log, {
       llm: input.llm,
@@ -173,6 +177,7 @@ export class AgentRunner {
       fileState,
       date,
       workspace,
+      tokenEstimator,
       ...(autoRecall ? { autoRecall, memorySession } : {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),

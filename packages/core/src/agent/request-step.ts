@@ -10,7 +10,7 @@ import type { EventLog } from '../session/event-log.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
 import { compactSession } from '../session/compaction.ts'
-import { contextThresholdTokens, estimateMessagesTokens } from '../session/context-budget.ts'
+import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
 import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
@@ -55,6 +55,8 @@ export function createRequestStep(): Step {
       const budget = ctx.compactBudget
       if (budget && llm) {
         const threshold = contextThresholdTokens(budget)
+        const estTokens = (chars: number): number =>
+          ctx.tokenEstimator ? ctx.tokenEstimator.estimateChars(chars) : estimateTokens(chars)
         let compacted = 0
         let summarize: (() => Promise<string>) | undefined
         if (budget.enableLlmSummary) {
@@ -63,11 +65,13 @@ export function createRequestStep(): Step {
             return extractSummary(res.content)
           }
         }
-        while (compacted < 3 && estimateMessagesTokens(chatMessages.slice(1)) > threshold) {
-          // slice(1) 排除固定 system 前缀——预算只judge 会话历史，不被系统指引长度误触发
+        // slice(1) 排除固定 system 前缀——预算只 judge 会话历史，不被系统指引长度误触发
+        let histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
+        while (compacted < 3 && estTokens(histChars) > threshold) {
           await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
           compacted += 1
           chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
+          histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
         }
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
         if (compacted > 0 && ctx.memorySession) {
@@ -118,6 +122,11 @@ export function createRequestStep(): Step {
           model: request.model,
           ...(tools.length > 0 ? { tools } : {}),
         })
+        // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
+        if (ctx.tokenEstimator && response.usage?.promptTokens) {
+          const chars = request.messages.reduce((s, m) => s + chatMessageChars(m), 0)
+          ctx.tokenEstimator.observe(chars, response.usage.promptTokens)
+        }
       } catch (error) {
         const disposition = dispatchErrorPoint(decision, error instanceof Error ? error : new Error(String(error)))
         if (disposition.kind === 'handled') {
