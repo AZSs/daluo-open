@@ -54,7 +54,7 @@
 - **判据**：mock fetch 注入序列（429→成功 / 5xx×N→耗尽 / 4xx 不重试直接抛）断言退避次数、jitter 区间、Retry-After、abort 中断；流式无 chunk → watchdog 抛清晰错；fallbackModels 529×N → 换模型重发一次成功。
 - **涉及**：llm/client.ts、llm/env.ts（`retry.maxRetries`、`fallbackModels`、`streamIdleTimeoutMs` 等可配置）；spec/llm-transport.md；llm.test/streaming.test 扩展。
 
-### 回炉 2：工具集语义补厚
+### 回炉 2：工具集语义补厚 —— ✅ 完成（`60b5cbd` 2a 文件门 + `9e30972` 2b 工具语义）
 
 - **现状浅点**：read 无去重/空文件/越界提示；write 无「已存在须先 read」门与 mtime 防陈旧；bash 默认超时 30s 过短、stdout/stderr 合并无法区分 exit；grep 上限硬编码 250 静默截断无提示、无 sort/输出模式、无 no-match 文案、固定 flags 少；glob 上限静默 slice 无提示、无 mtime 排序语境。
 - **上游锚点（claudecode 已实读，逐工具）**：
