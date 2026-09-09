@@ -246,5 +246,7 @@ export class LspStdioClient {
       p.reject(err)
     }
     this.pending.clear()
+    // 子进程 error/exit → 清未决 diag waiter（spec：close/failAll 都防悬挂）
+    this.resolveAllDiagWaiters()
   }
 }

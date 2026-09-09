@@ -101,4 +101,14 @@ describe('waitForDiagnostics（真 demo server）', () => {
     client.close() // 在 push 到达前关闭
     await expect(p).resolves.toBeNull()
   })
+
+  it('子进程 exit 期间未决 waiter → failAll 清空 resolve null（不等自身超时）', async () => {
+    const { client, dir } = await spawnDemo() // normal demo：正常走 notify exit 让子进程退出
+    const file = join(dir, 'z.ts')
+    const p = client.waitForDiagnostics(file, 5000)
+    client.notify('exit', {}) // demo server 收到 exit → process.exit(0) → client child 'exit' → failAll 清 waiter
+    const started = Date.now()
+    await expect(p).resolves.toBeNull()
+    expect(Date.now() - started).toBeLessThan(5000) // 立即解，而非等 waiter 自身超时
+  })
 })
