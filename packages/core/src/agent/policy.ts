@@ -9,7 +9,7 @@
 import { resolve, isAbsolute, relative, sep } from 'node:path'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
 import { BASH, EDIT, READ_FILE, WRITE_FILE } from './tools/names.ts'
-import { isDarwin } from './tools/sandbox.ts'
+import { hasActiveSandbox } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 
 /** 策略拒绝标记（tool-dispatch 识别 → error result）。 */
@@ -88,8 +88,8 @@ function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: 
   if (profile === 'danger-full') return true
   if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) return true
   if (profile === 'read-only') return false // 有副作用/非只读 → ask
-  // workspace：OS 沙箱激活才 auto（darwin sandbox-exec）
-  return isDarwin() && config.enableBashSandbox === true
+  // workspace：OS 沙箱激活（darwin seatbelt / linux bwrap）才 auto
+  return config.enableBashSandbox === true && hasActiveSandbox()
 }
 
 /** 路径类工具放行 gate：read-only profile 下只读 read_file 自动，write/edit 降 ask；danger/workspace 规则内自动。 */
