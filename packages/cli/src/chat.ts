@@ -14,8 +14,8 @@ import {
   AgentRunner, LlmClient, daluoTools, loadLlmConfig, TokenEstimator,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
-import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, toolResultsDirOf } from './cli-shared.ts'
+import type { Tool, DiagnosticsProbe } from '@daluo/core'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, toolResultsDirOf, lspProbeFromEnv } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -59,6 +59,8 @@ export interface ChatLoopOptions {
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自适应 token 估算器（chat 共享单例，跨轮累积实测 tokens/字符 比值）。 */
   tokenEstimator?: TokenEstimator
+  /** write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：会话级共享一次（跨轮复用 LSP server 进程），chatMain 建/close。 */
+  probe?: DiagnosticsProbe
   /** 流式渲染（B2）：request 走 completeStream，assistant 文本增量经 writeDelta 实时打印。 */
   stream?: boolean
   /** 流式文本增量回调（配合 stream；true 时 chatLoop 不再整段补打 reply）。 */
@@ -91,6 +93,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
       ...(opts.env ? { env: opts.env } : {}),
       ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
+      ...(opts.probe ? { afterEditDiag: opts.probe.probe } : {}), // write/edit 后置诊断注入
       ...(opts.stream
         ? { stream: true, onAssistantText: opts.writeDelta ?? ((s: string) => write(s)) }
         : {}),
@@ -160,6 +163,8 @@ export async function chatMain(argv: string[]): Promise<void> {
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   const tokenEstimator = new TokenEstimator() // 压缩阈值 token 估算：跨轮累积实测比值
   const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
+  // write/edit 后置诊断（spec/c3-lsp.md 演进）：会话级共享一次（LSP server 进程随整场聊天存活）
+  const probe = lspProbeFromEnv({ ...process.env, ...env })
   try {
     await chatLoop({
       logFile,
@@ -172,12 +177,14 @@ export async function chatMain(argv: string[]): Promise<void> {
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
       autoRecall: { store: memory, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context）
       tokenEstimator, // 压缩阈值自校准
+      probe, // write/edit 后置诊断注入
       env: { cwd }, // date 由 runner 自动锚定会话起点
       stream: streaming, // B2 流式渲染（--stream）
       ask: () => ask(),
     })
   } finally {
     ask.close()
+    probe?.close() // 会话结束关 LSP server 进程
     await decision.fiber.dispose()
   }
 }

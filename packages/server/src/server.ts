@@ -21,6 +21,11 @@ export interface DaluoServerOptions {
   cwd?: string
   /** 工具集（缺省 daluoTools）。 */
   tools?: readonly Tool[]
+  /**
+   * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：注入接缝——库不读 env，宿主用
+   * createDiagnosticsProbe(configs) 生成后传入。生命周期归调用方（建议 server 'close' 时关）。
+   */
+  afterEditDiag?: (path: string) => Promise<string>
 }
 
 export interface ChatRequest {
@@ -117,6 +122,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             decision,
             tools,
             enableSubagent: true,
+            ...(opts.afterEditDiag ? { afterEditDiag: opts.afterEditDiag } : {}),
           })
           respond(res, 200, { reply: result.reply, logFile: result.logFile })
         } finally {

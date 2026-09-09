@@ -2,8 +2,9 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createPolicy } from '@daluo/core'
+import { createPolicy, createDiagnosticsProbe, parseLspServersEnv } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
+import type { DiagnosticsProbe } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -57,4 +58,19 @@ export function toolResultsDirOf(cwd: string): string {
  */
 export function applyDefaultPolicy(decision: Context, cwd: string): void {
   decision.on('before/tool', createPolicy({ cwd, enableBashSandbox: true }))
+}
+
+/**
+ * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：从 DALUO_LSP_SERVERS env（JSON: [{command,args?,extensions?}]）装配。
+ * 缺省/无效/坏 JSON → undefined（特性关，零回归）。返回 handle（probe + close）——生命周期归调用方（chat/tui 会话共享建一次、结束 close）。
+ */
+export function lspProbeFromEnv(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): DiagnosticsProbe | undefined {
+  const configs = parseLspServersEnv(env)
+  if (!configs || configs.length === 0) {
+    if (env.DALUO_LSP_SERVERS) console.warn('DALUO_LSP_SERVERS 无效，write/edit 后置诊断关闭')
+    return undefined
+  }
+  return createDiagnosticsProbe(configs)
 }
