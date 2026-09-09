@@ -43,22 +43,22 @@
 
 ### A3 子代理/多 agent（并行探索执行）✅ 已完成
 
-> 完成：`96118db`（subagent 工具 + 契约事件 + 单层防线，`spec/a3-subagent.md`）。机制链全真跑——子代理=真实 AgentRunner/EventLog/read_file 工具，仅 LLM mock；真实 LLM 冒烟 `subagent.smoke.test.ts` 待 key 验收。
+> 完成：`96118db`（subagent 工具 + 契约事件 + 单层防线，`spec/a3-subagent.md`）。机制链全真跑——子代理=真实 AgentRunner/EventLog/read_file 工具，仅 LLM mock；**真 LLM 冒烟验收通过（2026-09-09：主代理自主调 subagent 派子代理读文件，`subagent.smoke.test.ts` 5.5s）**。
 
 - **深度锚点**：sirius 的 subagent/fork——大任务拆给并行子代理（各自独立 session + 报告回主）。锚点 = 主 agent 能派子代理并行探索不同文件/方案。
 - **子能力**：
   - ✅ A3a 契约加 subagent/start + subagent/report 事件（schema + fold 忽略不投影）
   - ✅ A3b 子代理执行（独立 AgentRunner/session，mkdtemp 独立 logFile）+ 结果经 report 回主
   - ✅ A3c 主代理 fork 决策（工具即决策——subagent 工具装配 enableSubagent，何时拆/拆几个由 LLM 自主；非专门 step）
-- **完成判据**：真实跑「主 agent 派 2 个子代理读不同文件 → 汇总结果 → 完成任务」。——**机制就位**（mock E2E：单 subagent 全真执行 + 独立 session 隔离；并行多 subagent 由 executeCall Promise.all 天然支持）；真 LLM 双并行汇总冒烟 skipIf 待 key。
+- **完成判据**：真实跑「主 agent 派 2 个子代理读不同文件 → 汇总结果 → 完成任务」。——**达成**（mock E2E 单 subagent 全真执行 + 独立 session 隔离；真 LLM 自主调 subagent 验收通过 2026-09-09；并行多 subagent 由 executeCall Promise.all 天然支持）。
 - **自审**：subagent 审子代理是否真并行独立（非共享态模拟）。——独立 session/EventLog，隔离测试断言子任务文本不污染主 log；`makeAnnotator` 串行保证并行 fork 不撞 seq。
 
 ### A4 记忆（跨会话项目知识）✅ 已完成
 
-> 完成：`863bf19`（项目级 MemoryLog + remember/recall 工具 + 指引，`spec/a4-memory.md`）。跨会话 E2E：会话 A remember → 会话 B（新 logFile + 新 restore）recall 真取到；真 LLM 冒烟 `memory.smoke.test.ts` 待 key。
+> 完成：`863bf19`（项目级 MemoryLog + remember/recall 工具 + 指引，`spec/a4-memory.md`）。跨会话 E2E：会话 A remember → 会话 B（新 logFile + 新 restore）recall 真取到；**真 LLM 冒烟验收通过（2026-09-09：会话1 remember → 会话2 recall 引用，`memory.smoke.test.ts` 8.4s）**。
 
 - **深度锚点**：sirius 的 memory 工具——agent 记住项目结构/约定，跨会话复用。锚点 = 不是聊天历史（EventLog 已有），是**显式项目知识记忆**。——达成（单层项目记忆：`.daluo/memory.jsonl` append-only + fold key→latest；分层/向量检索留 Out of Scope 待锚点场景）。
-- **完成判据**：新会话能引用旧会话总结的项目约定/知识。——mock E2E 决定性断言（新会话 recall tool/result 真实含旧会话写入约定）；真 LLM 冒烟待 key。
+- **完成判据**：新会话能引用旧会话总结的项目约定/知识。——**达成**（mock E2E 决定性断言：新会话 recall tool/result 真实含旧会话写入约定；真 LLM 冒烟验收通过 2026-09-09）。
 - **自审**：subagent 审记忆是否真持久化可检索（非仅聊天历史重放）。——memory log 独立于会话日志、restore 重放同态测试；跨会话（新 logFile + 新 restore）recall 命中证明非聊天历史重放。
 
 ## 阶段 B：产品壳（CLI 完整形态 → TUI/server）
