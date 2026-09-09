@@ -9,6 +9,7 @@ import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
+import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { SUBAGENT } from './tools/names.ts'
 import type { LlmClient } from '../llm/client.ts'
@@ -178,7 +179,14 @@ export class AgentRunner {
       : undefined
     const memorySession = input.autoRecall?.session ?? { injected: new Set<string>(), used: 0 }
     const tokenEstimator = input.tokenEstimator ?? new TokenEstimator()
-    const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
+    // 主链：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）。
+    // 溢出恢复（spec/scheduler.md 决策 3 演进）：request catch context-length 400 → detect-overflow →
+    // compact（真 compactSession）→ 回归 request 重发。detect-overflow/compact 无条件装配（韧性默认，
+    // 无 compactBudget 也自愈——compactSession 用默认 keep 即可）。分支是 step 非 if。
+    const scheduler = new Scheduler(
+      [createRequestStep(), createToolDispatchStep(), detectOverflowStep(), compactStep()],
+      'request',
+    )
     await scheduler.run(log, {
       llm: input.llm,
       decision: input.decision,

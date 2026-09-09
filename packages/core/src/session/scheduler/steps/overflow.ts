@@ -1,10 +1,12 @@
 /**
  * overflow 恢复 step 对（spec/scheduler.md 决策 3）：detect-overflow + compact。
- * overflow 触发信号 v1 经 ctx 注入（模拟 LLM context-overflow 返回）；真 LLM 是 transport 替换点。
- * 检测逻辑在各 step 自己的 run 里——调度器/主循环零 overflow 硬编码。
+ * overflow 真实触发源（演进）：request-step catch LLM context-length 类 400 → 置 ctx.overflow → 路由本 step；
+ * detect 读信号 → compact step 跑真 compactSession（规则摘要，逐次减半保留窗口）→ 游标回归 request 重发。
+ * 调度器/主循环零 overflow 硬编码（信号经 ctx，分支是 outcome）。
  */
 import type { Step, StepContext, StepOutcome } from '../scheduler.ts'
 import type { EventLog } from '../../event-log.ts'
+import { compactSession } from '../../compaction.ts'
 
 export interface OverflowStepConfig {
   /** 命中后下一步（默认 compact）。 */
@@ -27,16 +29,42 @@ export function detectOverflowStep(config: OverflowStepConfig = {}): Step {
   }
 }
 
+export interface CompactStepConfig {
+  /** 压缩后下一步（默认 request——游标回归重发）。 */
+  next?: string
+  /** 熔断：最多压缩次数，超限 fail-loud throw（默认 2）。 */
+  maxCompactions?: number
+  /** 首次保留窗口条数（默认 8；ctx.compactBudget?.keepMessages 优先）。 */
+  keepMessages?: number
+  /** 逐次减半的下限（默认 2，防全清历史）。 */
+  minKeepMessages?: number
+}
+
 /**
- * compact step：v1 骨架——真实 compaction 引擎属后续模块（spec/scheduler.md §5）。
- * 当前只表达「压缩后回 request」的调度路径（游标回归），引擎接入时替换其 run 即可。
+ * compact step（真实 compaction 引擎）：跑 compactSession 折叠历史（rule-only——溢出场景下
+ * 不再发 LLM 摘要调用，避免恢复动作自身再次溢出）→ 回 request。keepMessages 逐次减半
+ * （溢出通常意味着预算判太松，越缩越激进）。熔断超限 throw（fail loud——不是 end：
+ * end 会让 run 无回复静默成功，CLI 拿不到真相）。
  */
-export function compactStep(config: { next?: string } = {}): Step {
+export function compactStep(config: CompactStepConfig = {}): Step {
   const next = config.next ?? 'request'
+  const maxCompactions = config.maxCompactions ?? 2
+  const baseKeep = config.keepMessages ?? 8
+  const minKeep = config.minKeepMessages ?? 2
+  let compacted = 0 // 闭包计数：每 Scheduler 实例一个（runner 每 run 新建 → 每 run 熔断重置）
+
   return {
     id: 'compact',
-    run: async (_ctx: StepContext, _log: EventLog): Promise<StepOutcome> => {
-      return { next, reason: 'compacted' }
+    run: async (ctx: StepContext, log: EventLog): Promise<StepOutcome> => {
+      compacted += 1
+      if (compacted > maxCompactions) {
+        throw new Error(`上下文溢出自动恢复失败：经 ${maxCompactions} 次压缩仍超限（自动恢复中断）`)
+      }
+      const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep
+      const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
+      await compactSession(log, { keepMessages: keep })
+      return { next, reason: `compacted-${compacted}` }
     },
   }
 }
+

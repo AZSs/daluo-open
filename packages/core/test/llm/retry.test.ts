@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  applyJitter, backoffBaseMs, backoffMs, isRetryableStatus, LlmHttpError, LlmTimeoutError,
-  sleep, withRetry,
+  applyJitter, backoffBaseMs, backoffMs, isRetryableStatus, isContextOverflowError,
+  LlmHttpError, LlmTimeoutError, sleep, withRetry,
 } from '../../src/llm/retry.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import type { LlmConfig } from '../../src/llm/env.ts'
@@ -204,5 +204,32 @@ describe('流式 usage 累计', () => {
     const r = await client.completeStream([{ role: 'user', content: 'x' }])
     expect(r.content).toBe('hi')
     expect(r.usage).toEqual({ promptTokens: 7, completionTokens: 2 })
+  })
+})
+
+describe('isContextOverflowError', () => {
+  it('400 + maximum context length → true（deepseek/OpenAI 形态）', () => {
+    const err = new LlmHttpError(400, undefined, 'LLM request failed: HTTP 400 {"error":{"message":"This model\'s maximum context length is 65536 tokens. However your messages resulted in 68000 tokens"}}')
+    expect(isContextOverflowError(err)).toBe(true)
+  })
+
+  it('400 + prompt is too long → true（Anthropic 形态）', () => {
+    const err = new LlmHttpError(400, undefined, 'LLM request failed: HTTP 400 prompt is too long: 90000 tokens > 80000 maximum')
+    expect(isContextOverflowError(err)).toBe(true)
+  })
+
+  it('非 400 status（401/429/503）+ 同文 → false（不吞 retryable/capacity/auth）', () => {
+    const msg = 'HTTP 500 maximum context length exceeded'
+    expect(isContextOverflowError(new LlmHttpError(401, undefined, msg))).toBe(false)
+    expect(isContextOverflowError(new LlmHttpError(429, undefined, msg))).toBe(false)
+    expect(isContextOverflowError(new LlmHttpError(503, undefined, msg))).toBe(false)
+  })
+
+  it('400 + 非溢出文案（invalid api key）→ false（content-filter/auth 不误伤）', () => {
+    expect(isContextOverflowError(new LlmHttpError(400, undefined, 'LLM request failed: HTTP 400 invalid api key'))).toBe(false)
+  })
+
+  it('非 LlmHttpError（普通 Error 带同文）→ false', () => {
+    expect(isContextOverflowError(new Error('maximum context length'))).toBe(false)
   })
 })
