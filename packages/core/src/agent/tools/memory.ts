@@ -4,11 +4,12 @@
  */
 import type { Tool } from '../tool.ts'
 import type { MemoryLog } from '../../memory/memory.ts'
+import { REMEMBER, RECALL } from './names.ts'
 
 /** remember：把一条稳定的项目约定写入项目记忆（跨会话持久，同 key 覆盖更新）。 */
 export function rememberTool(store: MemoryLog): Tool {
   return {
-    name: 'remember',
+    name: REMEMBER,
     description:
       '把一条稳定的项目约定/知识写入项目记忆（跨会话持久）。获知项目的测试命令、目录结构、代码惯例等稳定信息后调用，供未来会话复用。key 用语义键（如 test-cmd），同 key 再次 remember 覆盖更新。',
     parameters: {
@@ -36,7 +37,7 @@ export function rememberTool(store: MemoryLog): Tool {
 /** recall：检索项目记忆（跨会话累积）中与 query 相关的约定。 */
 export function recallTool(store: MemoryLog): Tool {
   return {
-    name: 'recall',
+    name: RECALL,
     description:
       '检索项目记忆中与 query 相关的约定/知识（key 或正文匹配，跨会话累积）。新会话开工前先 recall 项目既有约定（测试命令/目录/惯例），避免重复打探。',
     parameters: {

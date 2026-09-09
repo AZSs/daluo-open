@@ -2,9 +2,10 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Tool } from '../tool.ts'
+import { WRITE_FILE } from './names.ts'
 
 export const writeFileTool: Tool = {
-  name: 'write_file',
+  name: WRITE_FILE,
   description: '写入内容到指定路径（自动创建父目录）。覆盖已存在文件。',
   parameters: {
     type: 'object',

@@ -9,6 +9,7 @@ import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
+import { SUBAGENT } from './tools/names.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -108,7 +109,7 @@ export class AgentRunner {
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
     // 工厂注入：runSubagent 复用 this.run 跑子会话（不 enableSubagent → 单层防递归）；annotate 串行落 start/report。
     if (input.enableSubagent) {
-      toolsMap.subagent = createSubagentTool({
+      toolsMap[SUBAGENT] = createSubagentTool({
         annotate: makeAnnotator(log),
         subagentTools: input.tools,
         runSubagent: ({ prompt, logFile, tools }) =>

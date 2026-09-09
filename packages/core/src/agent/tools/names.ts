@@ -1,0 +1,14 @@
+/**
+ * 工具名常量（单一来源，防改名静默失效——TODO 重构欠账）。
+ * 消费方（policy / tool-dispatch / request-step / runner 装配）不再手写字面量——
+ * 工具改名只改这里；谁硬编码 'read_file' 谁就在 toolName 变更时悄悄失效。
+ */
+export const READ_FILE = 'read_file'
+export const WRITE_FILE = 'write_file'
+export const BASH = 'bash'
+export const EDIT = 'edit'
+export const GREP = 'grep'
+export const GLOB = 'glob'
+export const SUBAGENT = 'subagent'
+export const REMEMBER = 'remember'
+export const RECALL = 'recall'

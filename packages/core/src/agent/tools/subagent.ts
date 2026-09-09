@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import type { Tool } from '../tool.ts'
 import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
+import { SUBAGENT } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -31,7 +32,7 @@ export interface SubagentDeps {
 
 export function createSubagentTool(deps: SubagentDeps): Tool {
   return {
-    name: 'subagent',
+    name: SUBAGENT,
     description:
       '派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案。',
     parameters: {

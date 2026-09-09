@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { writeFile, unlink } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { buildSandboxProfile, sandboxProfilePath, isDarwin } from './sandbox.ts'
+import { BASH } from './names.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -17,7 +18,7 @@ interface BashSandboxInput {
 }
 
 export const bashTool: Tool = {
-  name: 'bash',
+  name: BASH,
   description: '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。',
   parameters: {
     type: 'object',
