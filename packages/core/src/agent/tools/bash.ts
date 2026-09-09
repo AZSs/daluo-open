@@ -12,6 +12,18 @@ const execFileAsync = promisify(execFile)
 /** 默认超时 30s。 */
 const DEFAULT_TIMEOUT_MS = 30_000
 
+/** 输出最大字符（回炉护栏：防长构建/长日志刷爆 LLM 上下文；完整输出可重定向到文件再 read）。 */
+export const MAX_BASH_OUTPUT_CHARS = 200_000
+
+/** 截断超长输出（保留头 + 尾部提示重定向到文件）。 */
+function capOutput(text: string): string {
+  if (text.length <= MAX_BASH_OUTPUT_CHARS) return text
+  return (
+    text.slice(0, MAX_BASH_OUTPUT_CHARS) +
+    `\n…[输出超长截断：共 ${text.length} 字符，仅保留前 ${MAX_BASH_OUTPUT_CHARS}。如需完整输出，把命令改为重定向到文件（如 > out.log）再 read_file。]`
+  )
+}
+
 /** 沙箱选项（装配方注入，非 LLM 填——不在 parameters schema 里暴露给 LLM）。 */
 interface BashSandboxInput {
   sandbox?: { workspace?: string }
@@ -57,7 +69,7 @@ export const bashTool: Tool = {
       const output = [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : '']
         .filter(Boolean)
         .join('\n')
-      return { kind: 'success', output: output || '(无输出)' }
+      return { kind: 'success', output: capOutput(output || '(无输出)') }
     } catch (error) {
       const e = error as { stderr?: string; code?: number | string; killed?: boolean }
       const detail = [
@@ -65,7 +77,7 @@ export const bashTool: Tool = {
         e.code !== undefined ? `exit code: ${e.code}` : '',
         e.killed ? 'killed (timeout)' : '',
       ].filter(Boolean).join(' | ')
-      return { kind: 'error', message: detail || (error instanceof Error ? error.message : String(error)) }
+      return { kind: 'error', message: capOutput(detail || (error instanceof Error ? error.message : String(error))) }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
     }
