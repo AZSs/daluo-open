@@ -9,7 +9,8 @@ import { EDIT } from './names.ts'
 
 export const editTool: Tool = {
   name: EDIT,
-  description: '替换文件中的精确文本（old_string → new_string）。old_string 须唯一，除非 replace_all。',
+  description:
+    '替换文件中的精确文本（old_string → new_string）。path 用绝对路径；修改前须先 read_file 过该文件；old_string 须唯一（含足够上下文），除非 replace_all。',
   parameters: {
     type: 'object',
     properties: {
