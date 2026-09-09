@@ -16,6 +16,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { REMEMBER, RECALL } from './tools/names.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
+import { buildContextBlock, contextNotePart, injectUserContext } from './context-block.ts'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
@@ -40,8 +41,8 @@ export function createRequestStep(): Step {
       const toolsList = Object.values(ctx.tools ?? {})
       // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加
       const hasMemory = toolsList.some((t) => t.name === REMEMBER || t.name === RECALL)
-      // 分层组装系统指引（spec/system-prompt.ts）：core + 行为模块 + memory + per-run task
-      const systemContent = assembleSystemPrompt({ memory: hasMemory, task: ctx.extraSystem })
+      // 组装静态 system（core + 行为模块 + memory）；会话级指令不进 system（前缀字节稳定）
+      const systemContent = assembleSystemPrompt({ memory: hasMemory })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
@@ -66,6 +67,13 @@ export function createRequestStep(): Step {
           compacted += 1
           chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
         }
+      }
+
+      // 动态附加上下文（对齐 claudecode：会话级指令走 user 侧 context 块，不进静态 system）——
+      // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
+      if (ctx.extraSystem && ctx.extraSystem.trim() !== '') {
+        const block = buildContextBlock([contextNotePart(ctx.extraSystem)])
+        chatMessages = injectUserContext(chatMessages, block)
       }
 
       const pending = { messages: chatMessages, model: llm.model }

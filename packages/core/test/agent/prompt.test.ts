@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT } from '../../src/agent/request-step.ts'
+import { buildContextBlock, contextNotePart, injectUserContext } from '../../src/agent/context-block.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient } from '../../src/llm/client.ts'
+import { EventLog } from '../../src/session/event-log.ts'
 
 /** 提示词审计（演进块）：系统指引/工具 description 是否包含引导模型的关键约束——防 shell 裸干、预算续读、文件门、绝对路径。 */
 
@@ -49,12 +57,11 @@ describe('assembleSystemPrompt（分层组装）', () => {
     expect(assembleSystemPrompt({}).replace(/\s+/g, ' ')).toBe(AGENT_SYSTEM_PROMPT.replace(/\s+/g, ' '))
   })
 
-  it('memory=true 追加记忆模块；task 注入 per-run 指令', () => {
+  it('memory=true 追加记忆模块；system 不含会话级指令（task 走动态块）', () => {
     const withMemory = assembleSystemPrompt({ memory: true })
     expect(withMemory).toContain('remember')
-    const withTask = assembleSystemPrompt({ task: '只改文件，不要运行命令' })
-    expect(withTask).toContain('任务附加（本次会话生效）')
-    expect(withTask).toContain('只改文件，不要运行命令')
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('[context:')
+    expect(assembleSystemPrompt({ memory: true })).not.toContain('[context:session-instruction]')
   })
 
   it('行为模块可单独关（分层可组合）', () => {
@@ -63,6 +70,83 @@ describe('assembleSystemPrompt（分层组装）', () => {
     const onlyCore = assembleSystemPrompt({ toolPreference: false, resultBudget: false, fileGate: false })
     expect(onlyCore).not.toContain('绝对路径')
     expect(onlyCore).not.toContain('persisted-output')
+  })
+})
+
+describe('动态 context 块（context-block）', () => {
+  it('buildContextBlock：parts 拼块 + 预算截断；空 → undefined', () => {
+    const block = buildContextBlock([contextNotePart('只改文件，不要运行命令')])
+    expect(block).toContain('[context:session-instruction]')
+    expect(block).toContain('只改文件')
+    const huge = 'x'.repeat(5000)
+    const capped = buildContextBlock([{ kind: 'note', text: huge }])!
+    expect(capped.length).toBeLessThan(5000)
+    expect(capped).toContain('已截断')
+    expect(buildContextBlock([{ kind: 'a', text: '  ' }])).toBeUndefined()
+  })
+
+  it('injectUserContext：插到当前 user turn 之前；无 user 则追加', () => {
+    const base: Parameters<typeof injectUserContext>[0] = [
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: 'a1' },
+      { role: 'user', content: 'q2(当前)' },
+    ]
+    const out = injectUserContext(base, '[context:session-instruction]\n只改不改跑')
+    const roles = out.map((m) => m.role)
+    expect(roles).toEqual(['user', 'assistant', 'user', 'user']) // context 块 user 在 q2 前
+    expect(out[out.length - 2]).toEqual({ role: 'user', content: '[context:session-instruction]\n只改不改跑' })
+    expect(out[out.length - 1]).toEqual({ role: 'user', content: 'q2(当前)' })
+    // 无 block / 无末尾 user
+    expect(injectUserContext(base, undefined)).toEqual(base)
+    const onlyAssistant = [{ role: 'assistant' as const, content: 'hi' }]
+    expect(injectUserContext(onlyAssistant, 'b').map((m) => m.role)).toEqual(['assistant', 'user'])
+  })
+})
+
+describe('extraSystem → 动态 context 块（不进 system / 不进日志）', () => {
+  const dirs: string[] = []
+  async function tempDir(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-ctx-'))
+    dirs.push(dir)
+    return dir
+  }
+  afterEach(async () => {
+    await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+    dirs.length = 0
+  })
+
+  it('run 带 extraSystem → LLM 收到的 messages 在 system 外前置 context 块；事件日志无此块', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    let captured: { role: string; content: unknown }[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { role: string; content: unknown }[] }
+      captured = body.messages
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const runner = new AgentRunner()
+
+    await runner.run({
+      prompt: '改这个文件',
+      sessionId: 's1', logFile, llm, decision,
+      extraSystem: '只改文件，不要运行命令',
+      tools: [editTool, readFileTool],
+    })
+
+    const system = captured.find((m) => m.role === 'system')!.content as string
+    expect(system).not.toContain('只改文件') // 静态 system 不含会话指令（前缀稳定）
+    const ctxUser = captured.find((m) => m.role === 'user' && String(m.content).includes('[context:session-instruction]'))
+    expect(ctxUser).toBeTruthy()
+    expect(String(ctxUser!.content)).toContain('只改文件')
+    // 当前 user（prompt）紧跟其后
+    const idx = captured.findIndex((m) => m === ctxUser)
+    expect(captured[idx + 1]).toMatchObject({ role: 'user', content: '改这个文件' })
+    // 事件日志不含 context 块（进程内动态，不落真相）
+    const log = await EventLog.restore(logFile)
+    expect(JSON.stringify(log.snapshot())).not.toContain('只改文件')
+    await decision.fiber.dispose()
   })
 })
 

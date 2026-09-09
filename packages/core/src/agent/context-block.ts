@@ -1,0 +1,48 @@
+/**
+ * 动态附加上下文块（对齐 claudecode：动态内容走 user 侧独立 context 消息，不进静态 system 前缀）。
+ * 用途：会话级指令、显式附注、相关记忆/文档注入点（扩展 ContextPart 种类即可）。
+ * 每个块 = 一条 role:user 消息（纯文本、带预算、不落事件日志——进程内每轮组装）。注入位置 = 当前 user turn 之前。
+ */
+import type { ChatMessage } from '../llm/client.ts'
+
+/** 单块最大字符（超限截断 + 提示）。 */
+export const MAX_CONTEXT_BLOCK_CHARS = 4000
+
+/** 一个动态上下文条目（扩展点：后续加记忆/文档 = push 新 kind）。 */
+export interface ContextPart {
+  kind: string
+  text: string
+}
+
+/** 把 parts 拼成一段 context 块文本（每块独立标记 + 预算截断；空 → undefined）。 */
+export function buildContextBlock(parts: readonly ContextPart[]): string | undefined {
+  const blocks: string[] = []
+  for (const p of parts) {
+    const t = p.text.trim()
+    if (!t) continue
+    const body = t.length > MAX_CONTEXT_BLOCK_CHARS
+      ? `${t.slice(0, MAX_CONTEXT_BLOCK_CHARS)}\n…[附加上下文已截断]`
+      : t
+    blocks.push(`[context:${p.kind}]\n${body}`)
+  }
+  return blocks.length > 0 ? blocks.join('\n\n') : undefined
+}
+
+/** 单条会话指令块（上一版进 system 的 task，现移出为动态块——B 静态稳定化）。 */
+export function contextNotePart(note: string): ContextPart {
+  return { kind: 'session-instruction', text: note }
+}
+
+/** 把 context 块作为独立 user 消息注入到 messages：插到当前 user turn 之前（claudecode 同序）。 */
+export function injectUserContext(messages: readonly ChatMessage[], block: string | undefined): ChatMessage[] {
+  if (!block) return [...messages]
+  const ctxMsg: ChatMessage = { role: 'user', content: block }
+  const arr = [...messages]
+  const last = arr[arr.length - 1]
+  if (last && last.role === 'user') {
+    arr.splice(arr.length - 1, 0, ctxMsg) // 当前 user（本轮 prompt）前插 context 块
+    return arr
+  }
+  arr.push(ctxMsg)
+  return arr
+}
