@@ -134,8 +134,11 @@
   - request step 发送前检查（估算历史排除固定 system 前缀，超阈值 → compact → 重建再发；breaker 3）
   - compact-prompt.ts 9 段 LLM 摘要模板 + compactSession summarize 回调（失败回落 ruleSummary）；enableLlmSummary 开关
   - chat 默认 64k/keep8；测试 context-budget/compact-prompt/summarize 回落/continue token 触发；全量 288 绿
-- [ ] **回炉4 policy/sandbox**（Profile 三档 gate + bash 规则 DSL token first-match 替代子串 + 只读白名单 + sandbox 参数化）
-- [ ] **回炉5 memory recall**（相关性排序 + top-N + 单条截断 + 超限提示，滤噪防灌爆）
+- [x] **回炉4 policy/sandbox** — `1aedcb3`（spec/policy.md 演进）
+  - Profile 三档自动放行 gate：danger-full（缺省）/ workspace（需 OS 沙箱激活否则副作用降 ask）/ read-only（read_file 自动、write/edit 与副作用 bash 降 ask）；SAFE_READONLY_PROGRAMS 只读安全命令自动
+  - bash 规则 DSL：{program,args?,action} token 前缀 first-match；分词保守（元字符/未闭合引号不命中）；DSL deny 覆盖默认、allow 先于 ask 子串；DEFAULT_FORBIDDEN/逃逸 deny 兜底；edit 并入路径门
+- [x] **回炉5 memory recall** — `c945f9d`（spec/a4-memory.md 演进）
+  - recallRanked 相关性排序（key 精确>前缀>子串>content）+ recall 工具取前 8、单条截断 400、超限「另有 N 条」提示（滤噪防灌爆）
 
 ## 开发纪律备忘
 
