@@ -26,7 +26,7 @@
 
 <!-- fog：frontier 推进后逐渐 graduate -->
 
-- **A2 plan 任务规划**：**层1 已落地**（spec/a2-plan-goal.md）——request-step `AGENT_SYSTEM_PROMPT` 让 agent 无引导时自主运行项目真实测试（探测三阶段：无指引=心算假完成 → 基础=自编轻验证 → 增强=跑真实 test.mjs 验证，达成锚点）。**层2 待评估**（显式完成机制是否需要——纯指引非硬保证，agent 仍可能敷衍；评估后定）。textLoop 自愈随 A2 多步执行获真实触发源。
+- **A2 plan 任务规划**：**层1 已落地**（spec/a2-plan-goal.md）——request-step `AGENT_SYSTEM_PROMPT` 让 agent 无引导时自主运行项目真实测试（探测三阶段：无指引=心算假完成 → 基础=自编轻验证 → 增强=跑真实 test.mjs 验证，达成锚点）。**层2 评估完成：不需要显式机制**（真实功能任务验证——agent 自主实现 divide 使测试过；hack 边界记录——测试应断言实现质量防钻空）。textLoop 自愈随 A2 多步执行获真实触发源（待接入）。
 - **A3 子代理并行**：契约加 subagent descriptor + 报告事件；子代理是否独立 AgentRunner/session；主代理 fork 决策点。大架构决策，A2 后毕业。
 - **A4 记忆**：显式项目知识（非聊天历史——EventLog 已有）；存哪/怎么检索/跨会话如何引用。依赖前面能力成型后更清晰。
 
