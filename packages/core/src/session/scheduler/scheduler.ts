@@ -44,6 +44,8 @@ export interface StepContext {
   autoRecall?: (query: string) => readonly { key: string; content: string }[]
   /** 自动记忆会话状态（跨轮去重 + 累计预算；chat 装配共享同一对象，compaction 后重置）。 */
   memorySession?: { injected: Set<string>; used: number }
+  /** 自适应 token 估算器（usage 自校准；chat 可共享同一单例跨 run 累积比值）。 */
+  tokenEstimator?: import('../../session/token-estimator.ts').TokenEstimator
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
 }

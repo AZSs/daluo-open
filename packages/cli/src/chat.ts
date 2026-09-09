@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, daluoTools, loadLlmConfig,
+  AgentRunner, LlmClient, daluoTools, loadLlmConfig, TokenEstimator,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
@@ -57,6 +57,8 @@ export interface ChatLoopOptions {
   }
   /** 环境/工作区快照（动态 context：date 自动 + cwd/gitStatus）。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
+  /** 自适应 token 估算器（chat 共享单例，跨轮累积实测 tokens/字符 比值）。 */
+  tokenEstimator?: TokenEstimator
   write?: (s: string) => void
 }
 
@@ -84,6 +86,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
       ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
       ...(opts.env ? { env: opts.env } : {}),
+      ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
       ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
     })
     write(`\n${result.reply}\n\n`)
@@ -145,6 +148,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   // 项目记忆（spec/a4-memory.md）：跨会话共享约定；chat 循环复用同一 tools（MemoryLog 单例跨 run）
   const memory = await MemoryLog.restore(projectMemoryFile(cwd))
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
+  const tokenEstimator = new TokenEstimator() // 压缩阈值 token 估算：跨轮累积实测比值
   const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
   try {
     await chatLoop({
@@ -157,6 +161,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
       autoRecall: { store: memory, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context）
+      tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点
       ask: () => ask(),
     })

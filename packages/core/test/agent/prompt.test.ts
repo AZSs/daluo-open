@@ -224,3 +224,33 @@ describe('工具 description 引导', () => {
     expect(bashTool.description).toContain('在本地 shell 执行命令')
   })
 })
+
+describe('token 自校准接线（usage 反馈）', () => {
+  it('run 后 LLM 返回 usage → 共享估算器比值被抬升（实测 > 4字符/token 初值）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-tsc-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      const estimator = new (await import('../../src/session/token-estimator.ts')).TokenEstimator()
+      const fetchMock = vi.fn(async () =>
+        new Response(JSON.stringify({
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+          usage: { prompt_tokens: 500, completion_tokens: 5 }, // 模拟高 token 中文/长上下文
+        }), { status: 200 }),
+      ) as unknown as typeof fetch
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+      const runner = new AgentRunner()
+
+      await runner.run({
+        prompt: 'x'.repeat(100), sessionId: 's1', logFile, llm, decision,
+        tokenEstimator: estimator,
+      })
+
+      // 500 prompt_tokens / ~发送字符 >> 0.25 → EMA 后应明显高于初值 0.25
+      expect(estimator.tokensPerChar).toBeGreaterThan(0.25)
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

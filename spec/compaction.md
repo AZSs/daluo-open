@@ -92,3 +92,11 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
   compactSession 加 summarize 回调，失败回落 ruleSummary（摘要不成为故障点）。enableLlmSummary 开启用 llm 生成，缺省规则摘要。
 - **保留窗口 tool 配对**：事件序单调下 tool/result 恒晚于其 assistant tool-call，tail-keep 不拆配对；shadowed 清理覆盖被移除 call（机制沿用）。
 - 原「按消息数 run 末兜底压缩」已删除（被发送前 token 预算取代）。chat 默认 contextWindowTokens 64k / keep 8。
+
+## 演进（token 自校准估算，commit 见 TODO）
+
+- `session/token-estimator.ts`：自适应 tokens/字符 比值——每次真实响应 `usage.promptTokens ÷ 发送字符` 做 EMA(α=0.3) 平滑，
+  供下一轮压缩阈值估算，替代固定 4 字符/token 粗估；比值夹 [0.05,1] 防异常。
+- request step：阈值估算用 `ctx.tokenEstimator`（有则 estimate，无则固定 /4）；每次 llm.complete 成功后喂 usage。
+- runner 缺省每 run 新建估算器（run 内多 request 已校准）；chat 共享单例跨轮累积（TokenEstimator 经 core index 导出）。
+- 非词表级精确（provider 不给 BPE），是自校准近似；测试 token-estimator 3 + 集成 1（usage 反馈抬升比值）。
