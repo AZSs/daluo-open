@@ -92,3 +92,11 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
   ③ 文件门行为：path 绝对路径、read 大文件 offset/limit、write/edit 先 read_file、文件已变化先重读、小改优先 edit。
 - 保留执行纪律（真实测试验证 / 自主分步 / error 不盲目重试）。
 - 工具 description 补齐绝对路径/offset/先读约束。断言测试 `test/agent/prompt.test.ts` 6 例锁定关键引导词，防回归。
+
+## 演进2（系统提示词分层组装，commit 见 TODO）
+
+- L1 从单条平铺字符串拆为 `agent/system-prompt.ts` 分层：**core（角色+执行纪律，恒在）+ 可装配行为模块**
+  （tool-preference / result-budget / file-gate，各自独立文本可单测、可开关）+ memory 模块 + 可选 **per-run task 附加**。
+- request step 用 `assembleSystemPrompt({ memory, task: ctx.extraSystem })` 组装；`RunInput.extraSystem` 提供会话级指令注入点
+  （如「只改文件不跑命令」/角色约束）。默认 `AGENT_SYSTEM_PROMPT = assemble({})`（兼容导出）。
+- 行为语义不变（此前 prompt-pass 的引导逐字保留进各模块）；prompt.test 增组装用例 3（模块开关/内存/任务注入）。

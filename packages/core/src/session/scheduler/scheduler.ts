@@ -34,6 +34,8 @@ export interface StepContext {
   }
   /** 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny；缺省无通道 = fail-safe deny。 */
   askUser?: (question: string) => Promise<boolean>
+  /** 本次会话附加系统指令（per-run，如角色/约束；system-prompt 组装 task 段）。 */
+  extraSystem?: string
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
 }

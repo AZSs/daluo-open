@@ -15,33 +15,13 @@ import { buildSummaryMessages, extractSummary, historyToText } from '../session/
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { REMEMBER, RECALL } from './tools/names.ts'
+import { assembleSystemPrompt } from './system-prompt.ts'
 
-/** Agent 系统指引（spec/a2-plan-goal.md 层1 + 提示词审计演进）：工具选择偏好 / 结果预算续读 / 文件门行为基线。 */
-export const AGENT_SYSTEM_PROMPT = `你是 daluo（大罗）编程 agent，通过工具真实修改代码库。调用前读工具描述与参数 schema。
-
-工具选择（优先专用工具，别用 shell 裸干代替）：
-- 定位文件用 glob、搜代码内容用 grep——不要用 bash 跑 find/ls/rg 代替。
-- 读文件用 read_file（不要 cat/head/tail/sed 代替）。
-- 改既有文件用 edit（精确替换；不要 sed -i/awk 代替）。
-- 新建/整体重写用 write_file（覆盖已存在文件前须先 read_file）。
-- bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。
-
-路径与文件语义：
-- 文件工具 path 一律用绝对路径。
-- read_file 大文件须 offset/limit 分段读（offset=起始行号从 1，limit=行数）；单次超限会报错，缩小窗口分批读。
-- 超限输出（bash/grep 大结果）会返回 <persisted-output> stub 并给出保存路径：用 read_file 读该路径获取完整输出，不要重复跑同一条大命令/搜索。
-- read_file 对同一 offset/limit 且文件未变会返回「内容未变」提示——直接引用上文，不要空读。
-- edit/write 报「文件已变化」= 自上次读后被改过：先重新 read_file 再操作。
-- 既有文件小改动优先 edit；write_file 只用于新文件或整体重写。
-
-执行纪律：
-- 修改代码后必须验证：查找项目的真实测试（grep/glob 找 test 文件、package.json 的 test script、README 测试说明），用 bash 运行确认改动正确再报告。不自编轻验证、不靠推理判断。
-- 面对目标自主决定步骤并逐步执行，不需要每步指示。
-- 工具失败（error result）时看错误信息调整，不反复盲目重试同一失败调用。`
-
-/** 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 工具时追加——跨会话复用项目约定。 */
-export const MEMORY_PROMPT = `
-记忆：环境提供 remember/recall 工具（跨会话项目记忆）。新会话开工前先 recall 检索项目既有约定（测试命令/目录/惯例），避免重复打探；获知稳定的项目知识后用 remember 持久化（key 用语义键）。`
+/** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
+export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
+/** 组装函数（分层：core + 行为模块 + memory + task）。 */
+export { assembleSystemPrompt } from './system-prompt.ts'
+export { MEMORY_PROMPT } from './system-prompt.ts'
 
 export function createRequestStep(): Step {
   return {
@@ -60,7 +40,8 @@ export function createRequestStep(): Step {
       const toolsList = Object.values(ctx.tools ?? {})
       // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加
       const hasMemory = toolsList.some((t) => t.name === REMEMBER || t.name === RECALL)
-      const systemContent = hasMemory ? AGENT_SYSTEM_PROMPT + MEMORY_PROMPT : AGENT_SYSTEM_PROMPT
+      // 分层组装系统指引（spec/system-prompt.ts）：core + 行为模块 + memory + per-run task
+      const systemContent = assembleSystemPrompt({ memory: hasMemory, task: ctx.extraSystem })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
