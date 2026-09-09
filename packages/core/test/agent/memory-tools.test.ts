@@ -134,3 +134,24 @@ describe('跨会话 E2E（mock LLM）', () => {
     expect(recallResult?.type === 'tool/result' ? recallResult.output : null).toBe('- test-cmd: npm test')
   })
 })
+
+describe('recall 预算滤噪（回炉5 演进）', () => {
+  it('命中超上限 → 只回前 MAX_RECALL_HITS + 另有 N 条提示；超长单条截断', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-recallcap-'))
+    try {
+      const file = join(dir, 'm.jsonl')
+      const store = await MemoryLog.restore(file)
+      for (let i = 0; i < 12; i++) await store.remember({ key: `note-${i}`, content: 'xxx'.repeat(300) }) // 全 content 命中 query 'xxx'
+      const tool = recallTool(store)
+      const out = await tool.run({ query: 'xxx' })
+      expect(out.kind).toBe('success')
+      const text = String(out.kind === 'success' ? out.output : '')
+      const lines = text.split('\n').filter((l) => l.startsWith('- note-'))
+      expect(lines.length).toBe(8) // MAX_RECALL_HITS
+      expect(text).toContain('另有 4 条未显示')
+      expect(text).toContain('（截断）') // 单条超长截断
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

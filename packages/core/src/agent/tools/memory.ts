@@ -50,10 +50,24 @@ export function recallTool(store: MemoryLog): Tool {
     async run(input) {
       const query = typeof input.query === 'string' ? input.query : ''
       if (!query) return { kind: 'error', message: 'recall: 缺 query 参数' }
-      const hits = store.recall(query)
-      if (hits.length === 0) return { kind: 'success', output: '无相关记忆' }
-      const text = hits.map((h) => `- ${h.key}: ${h.content}`).join('\n')
-      return { kind: 'success', output: text }
+      const ranked = store.recallRanked(query)
+      if (ranked.length === 0) return { kind: 'success', output: '无相关记忆' }
+      // 相关性排序 + 预算滤噪：取前 MAX_RECALL_HITS、单条截断（防命中一堆噪音全文灌给 LLM）
+      const shown = ranked.slice(0, MAX_RECALL_HITS)
+      const text = shown.map((h) => `- ${h.key}: ${truncateRecallContent(h.content)}`).join('\n')
+      const extra = ranked.length > shown.length ? `\n…另有 ${ranked.length - shown.length} 条未显示（收窄 query 缩小范围）。` : ''
+      return { kind: 'success', output: text + extra }
     },
   }
+}
+
+/** recall 结果条数上限（滤噪）。 */
+export const MAX_RECALL_HITS = 8
+/** recall 单条正文截断字符（防超长记忆占满上下文）。 */
+const MAX_RECALL_CONTENT_CHARS = 400
+
+function truncateRecallContent(content: string): string {
+  return content.length > MAX_RECALL_CONTENT_CHARS
+    ? `${content.slice(0, MAX_RECALL_CONTENT_CHARS)}…（截断）`
+    : content
 }
