@@ -51,7 +51,8 @@ export function compactStep(config: CompactStepConfig = {}): Step {
   const maxCompactions = config.maxCompactions ?? 2
   const baseKeep = config.keepMessages ?? 8
   const minKeep = config.minKeepMessages ?? 2
-  let compacted = 0 // 闭包计数：每 Scheduler 实例一个（runner 每 run 新建 → 每 run 熔断重置）
+  let compacted = 0 // 闭包计数挂在 step 实例：runner 每 run 新建 compactStep() → 等效 per-run 熔断；
+  // 若跨 Scheduler/run 复用同一 step 实例会累积（勿复用——每 run 新实例是惯例）。
 
   return {
     id: 'compact',
@@ -61,8 +62,17 @@ export function compactStep(config: CompactStepConfig = {}): Step {
         throw new Error(`上下文溢出自动恢复失败：经 ${maxCompactions} 次压缩仍超限（自动恢复中断）`)
       }
       const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep
+      // 逐次减半。注：默认熔断 maxCompactions=2 时真实序列只有 [keep, keep/2]——minKeep 下限在
+      // maxCompactions>=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
+      // （消息数 <= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m >> keep）无此问题，记录不特判。
       const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
       await compactSession(log, { keepMessages: keep })
+      // 压缩清场后重置自动记忆去重/预算（镜像 request-step 预算压缩路径的 reset）：溢出请求发送前
+      // 已把 autoRecall facts 的 key 记入 injected，若不清，重发时被去重滤掉 → 本轮相关记忆丢失。
+      if (ctx.memorySession) {
+        ctx.memorySession.injected.clear()
+        ctx.memorySession.used = 0
+      }
       return { next, reason: `compacted-${compacted}` }
     },
   }

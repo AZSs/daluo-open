@@ -84,7 +84,7 @@ class Scheduler {
 - 溢出同理：`detect-overflow` 读容量信号 → `{ next: 'compact' }` → `compact` step → `{ next: 'request' }`。
 
 > 上述 detect/recover/overflow/compact 是**具名 step 的设计形态**——机制与纯函数先行（测试台验证）。
-> **演进（2026-09-09）：overflow 恢复已接真实主链**——真实触发源 = LLM context-length 类 400（token 估算偏松时超长会话返回，此前直接抛致 run 崩）；request-step catch 置 `ctx.overflow` 并路由 `detect-overflow`，`compact` step 跑真 `compactSession`（规则摘要，保留窗口逐次减半，熔断 fail-loud）后游标回归 request 重发。textLoop 的 detect/recover **仍未装配**（单轮生成即停无多段重复源，待多段生成/长任务 agent）。「没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里」约束不变——接线走 step 非 if。
+> **演进（2026-09-09）：overflow 恢复已接真实主链**——真实触发源 = LLM context-length 类 400（token 估算偏松时超长会话返回，此前直接抛致 run 崩）；request-step catch 置 `ctx.overflow` 并路由 `detect-overflow`，`compact` step 跑真 `compactSession`（规则摘要，保留窗口逐次减半，熔断 fail-loud）后游标回归 request 重发。compact 折叠后**重置自动记忆去重/预算**（镜像发送前预算压缩路径——否则溢出请求已注入的记忆 fact 重发被滤掉）。已知边界（自审记档）：极短会话（消息数 ≤ keep）折叠不缩反增一条摘要，真实溢出多为长历史故影响窄，不特判。textLoop 的 detect/recover **仍未装配**（单轮生成即停无多段重复源，待多段生成/长任务 agent）。「没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里」约束不变——接线走 step 非 if。
 
 ### 4. 验证不靠真 LLM（关键）
 
