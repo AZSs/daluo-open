@@ -1,13 +1,13 @@
 /**
  * LSP 代码理解工具（spec/c3-lsp.md，roadmap C3）：单 `lsp` 工具、operation 判别联合、position 入参，
- * v1 四操作 documentSymbol/goToDefinition/findReferences/hover；调前自动 didOpen（读全量文本喂 server，
+ * v1 四操作 documentSymbol/goToDefinition/findReferences/hover；调前自动 syncText（读全量文本喂 server，
  * 复刻 claudecode LSPTool openFile——server 无需磁盘监听）。
- * server 生命周期：按 (路径扩展名匹配的 config) 懒 spawn 一次、会话内复用（handle 缓存）。
+ * server 生命周期经 LspServerManager（lsp/manager.ts，与 write/edit 后置诊断 probe 共享同一 config→client 映射）。
  * 无匹配 server → 清晰 error（对齐两参考「No LSP server available for file type」）。自研不引重型 SDK。
  */
-import { readFile } from 'node:fs/promises'
 import type { Tool } from '../agent/tool.ts'
-import { LspStdioClient, type LspServerConfig } from './client.ts'
+import { LspServerManager } from './manager.ts'
+import type { LspServerConfig } from './client.ts'
 
 export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover'
 
@@ -21,7 +21,6 @@ export interface LspToolParams {
   character?: number
 }
 
-const uriOf = (p: string): string => `file://${p}`
 /** LSP 0 基 → 我们的 1 基输入。 */
 const toLspPos = (line?: number, character?: number): { line: number; character: number } => ({
   line: Math.max((line ?? 1) - 1, 0),
@@ -51,62 +50,20 @@ function fmtHover(res: unknown): string {
   return flatten(c).trim() || '(无 hover 内容)'
 }
 
-/** 一个 config 一个懒 server 句柄。 */
-class LazyLspServer {
-  private client: LspStdioClient | undefined
-  private opened = new Set<string>()
-  constructor(private readonly cfg: LspServerConfig) {}
-
-  async ensure(): Promise<LspStdioClient> {
-    if (!this.client) {
-      this.client = new LspStdioClient(this.cfg)
-      await this.client.open()
-    }
-    return this.client
-  }
-
-  /** didOpen/didChange（带当前全文）——server 状态与磁盘一致，无需监听。 */
-  async syncText(path: string): Promise<void> {
-    const client = await this.ensure()
-    const text = await readFile(path, 'utf8')
-    const params = { textDocument: { uri: uriOf(path), languageId: 'plaintext', version: 1, text } }
-    if (this.opened.has(path)) client.notify('textDocument/didChange', { textDocument: { uri: uriOf(path), version: 2 }, contentChanges: [{ text }] })
-    else {
-      client.notify('textDocument/didOpen', params)
-      this.opened.add(path)
-    }
-  }
-
-  matchesExt(path: string): boolean {
-    const exts = this.cfg.extensions
-    if (!exts || exts.length === 0) return true
-    return exts.some((e) => path.endsWith(e))
-  }
-
-  async close(): Promise<void> {
-    this.client?.close()
-    this.client = undefined
-  }
-}
-
 export interface LspToolHandle {
   tool: Tool
   close: () => void
 }
 
-/** 建 `lsp` 工具（多 config：路径扩展名首匹配；无匹配/未给 config → 清晰 error）。 */
+/** 建 `lsp` 工具（多 config：路径扩展名首匹配，兜底第一个；无匹配/未给 config → 清晰 error）。 */
 export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandle {
-  const servers = configs.map((c) => new LazyLspServer(c))
-  const close = (): void => {
-    for (const s of servers) void s.close()
-  }
-  if (servers.length === 0) {
+  const manager = new LspServerManager(configs)
+  if (!manager.hasConfigs) {
     return {
       tool: { name: 'lsp', description: '语言服务器查询（未配置 server）', parameters: { type: 'object', properties: {} }, run: async () => ({ kind: 'error', message: 'lsp: 未配置语言服务器' }) },
-      close,
+      close: () => void manager.close(),
     }
   }
-  const pick = (path: string): LazyLspServer | undefined => servers.find((s) => s.matchesExt(path)) ?? servers[0]
   const tool: Tool = {
     name: 'lsp',
     description:
@@ -131,14 +88,16 @@ export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandl
       if (!path) return { kind: 'error', message: 'lsp: 缺 path 参数' }
       const line = typeof input.line === 'number' ? input.line : 1
       const character = typeof input.character === 'number' ? input.character : 1
-      const server = pick(path)
+      const server = manager.pick(path)
+      if (!server) return { kind: 'error', message: 'lsp: 未配置语言服务器' }
       try {
-        await server!.syncText(path) // 读文件 + didOpen/didChange（server 状态同步）
-        const td = { textDocument: { uri: uriOf(path) } }
+        await server.syncText(path) // 读文件 + didOpen/didChange（server 状态同步）
+        const client = await server.ensure()
+        const td = { textDocument: { uri: `file://${path}` } }
         const pos = { ...td, position: toLspPos(line, character) }
         switch (operation) {
           case 'documentSymbol': {
-            const res = await server!.ensure().then((c) => c.request('textDocument/documentSymbol', td))
+            const res = await client.request('textDocument/documentSymbol', td)
             const list = Array.isArray(res) ? (res as Record<string, unknown>[]) : []
             const names: string[] = []
             const collect = (node: Record<string, unknown>): void => {
@@ -154,7 +113,7 @@ export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandl
             return { kind: 'success', output: names.join('\n') }
           }
           case 'goToDefinition': {
-            const res = (await server!.ensure().then((c) => c.request('textDocument/definition', pos))) as
+            const res = (await client.request('textDocument/definition', pos)) as
               | { uri?: string; range?: { start?: { line?: number; character?: number } } }
               | { uri?: string; range?: { start?: { line?: number; character?: number } } }[]
               | null
@@ -164,15 +123,16 @@ export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandl
             return { kind: 'success', output: locs.map(fmtLocation).join('\n') }
           }
           case 'findReferences': {
-            const res = (await server!.ensure().then((c) =>
-              c.request('textDocument/references', { ...pos, context: { includeDeclaration: true } }),
-            )) as { uri?: string; range?: { start?: { line?: number; character?: number } } }[] | null
+            const res = (await client.request('textDocument/references', {
+              ...pos,
+              context: { includeDeclaration: true },
+            })) as { uri?: string; range?: { start?: { line?: number; character?: number } } }[] | null
             const locs = Array.isArray(res) ? res : []
             if (locs.length === 0) return { kind: 'success', output: '(无引用)' }
             return { kind: 'success', output: locs.map(fmtLocation).join('\n') }
           }
           case 'hover': {
-            const res = await server!.ensure().then((c) => c.request('textDocument/hover', pos))
+            const res = await client.request('textDocument/hover', pos)
             return { kind: 'success', output: fmtHover(res) }
           }
         }
@@ -182,5 +142,5 @@ export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandl
       }
     },
   }
-  return { tool, close }
+  return { tool, close: () => void manager.close() }
 }
