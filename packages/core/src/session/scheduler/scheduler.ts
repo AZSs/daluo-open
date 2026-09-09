@@ -12,7 +12,11 @@ export type StepId = string
  * overflow = 溢出信号注入；llm/decision 由 AgentRunner 装配给真实 step 用。
  */
 export interface StepContext {
-  /** overflow 触发信号（模拟 LLM context-overflow 返回；真 LLM 是 transport 替换点）。 */
+  /**
+   * overflow 触发信号：v1 注入用于调度器单测；真实链（演进）由 request-step 在 catch
+   * context-length 类 400 时置 {triggered:true} 并 outcome 路由 detect-overflow step。
+   * ctx 是每次 scheduler.run 共享对象——本字段即该信号承载。
+   */
   overflow?: { triggered: true } | { triggered: false }
   /** LLM transport（request step 用）。 */
   llm?: import('../../llm/client.ts').LlmClient

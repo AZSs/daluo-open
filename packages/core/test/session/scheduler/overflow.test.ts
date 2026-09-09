@@ -10,7 +10,7 @@ import {
   detectOverflowStep,
 } from '../../../src/session/scheduler/steps/overflow.ts'
 
-/** overflow 恢复 step（spec/scheduler.md 决策 3/4：ctx 注入信号驱动，非 if 硬编码）。 */
+/** overflow 恢复 step（spec/scheduler.md 决策 3/4）：detect-overflow 读 ctx 信号；compact step 跑真 compactSession（演进，需 sessionId）。 */
 
 const dirs: string[] = []
 async function tempFile(): Promise<string> {
@@ -23,6 +23,14 @@ afterEach(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
+
+/** 有 session 的日志（append session/created + 一条 user——compact step 真跑需要）。 */
+async function sessionLog(): Promise<EventLog> {
+  const log = await EventLog.create(await tempFile())
+  await log.append({ sessionId: 's1', seq: 1, ts: new Date().toISOString(), type: 'session/created' })
+  await log.append({ sessionId: 's1', seq: 2, ts: new Date().toISOString(), type: 'message/user', content: '目标：做个工具' })
+  return log
+}
 
 describe('overflow step（注入信号）', () => {
   it('ctx 无 overflow → detect-overflow 直达 tool-dispatch', async () => {
@@ -43,8 +51,8 @@ describe('overflow step（注入信号）', () => {
     expect(order).toEqual(['tool-dispatch'])
   })
 
-  it('ctx.overflow 触发 → compact → 回 request（游标回归，request 执行两次）', async () => {
-    const log = await EventLog.create(await tempFile())
+  it('ctx.overflow 触发 → compact（真跑）→ 回 request（游标回归，request 执行两次）', async () => {
+    const log = await sessionLog() // compact step 现在真 compactSession，需 sessionId
     let requests = 0
 
     const request: Step = {
@@ -63,5 +71,62 @@ describe('overflow step（注入信号）', () => {
     await sched.run(log, { overflow: { triggered: true } })
 
     expect(requests).toBe(2) // compact 回归后 request 又跑了一次
+    // compact step 真跑：日志含 compaction/summary
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary')).toBe(true)
+  })
+})
+
+describe('compact step（真实 compaction 引擎）', () => {
+  it('有 session → 真 append compaction/summary 且 next=request', async () => {
+    const log = await sessionLog()
+    const step = compactStep()
+    const out = await step.run({}, log)
+    expect(out.next).toBe('request')
+    expect(out.reason).toBe('compacted-1')
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary')).toBe(true)
+  })
+
+  it('无 sessionId → compactSession 拒绝（/日志无 sessionId/）', async () => {
+    const log = await EventLog.create(await tempFile())
+    const step = compactStep()
+    await expect(step.run({}, log)).rejects.toThrow(/日志无 sessionId/)
+  })
+
+  it('熔断：超过 maxCompactions → fail loud throw（不静默 end）', async () => {
+    const log = await sessionLog()
+    const step = compactStep({ maxCompactions: 2 })
+    const ctx = {}
+    // 2 次压缩成功（keep 8 → 4）
+    expect((await step.run(ctx, log)).reason).toBe('compacted-1')
+    expect((await step.run(ctx, log)).reason).toBe('compacted-2')
+    // 第 3 次熔断 → throw
+    await expect(step.run(ctx, log)).rejects.toThrow(/上下文溢出自动恢复失败/)
+  })
+
+  it('keepMessages 逐次减半（ctx.compactBudget.keepMessages 优先）+ minKeep 下限', async () => {
+    const log = await sessionLog()
+    const step = compactStep({ maxCompactions: 3 })
+    const ctx = { compactBudget: { keepMessages: 8 } }
+    await step.run(ctx, log)
+    await step.run(ctx, log)
+    await step.run(ctx, log)
+    const keeps = log
+      .snapshot()
+      .filter((e) => e.type === 'compaction/summary')
+      .map((e) => (e.type === 'compaction/summary' ? e.keepMessages : undefined))
+    expect(keeps).toEqual([8, 4, 2])
+
+    // minKeepMessages 下限（默认 2 → 3）
+    const log2 = await sessionLog()
+    const step2 = compactStep({ maxCompactions: 3, minKeepMessages: 3 })
+    const ctx2 = { compactBudget: { keepMessages: 8 } }
+    await step2.run(ctx2, log2)
+    await step2.run(ctx2, log2)
+    await step2.run(ctx2, log2)
+    const keeps2 = log2
+      .snapshot()
+      .filter((e) => e.type === 'compaction/summary')
+      .map((e) => (e.type === 'compaction/summary' ? e.keepMessages : undefined))
+    expect(keeps2).toEqual([8, 4, 3])
   })
 })

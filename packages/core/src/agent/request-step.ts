@@ -12,6 +12,7 @@ import { foldToLlmMessages } from './to-llm.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
 import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
+import { isContextOverflowError } from '../llm/retry.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { REMEMBER, RECALL } from './tools/names.ts'
@@ -140,12 +141,20 @@ export function createRequestStep(): Step {
           ctx.tokenEstimator.observe(chars, response.usage.promptTokens)
         }
       } catch (error) {
-        const disposition = dispatchErrorPoint(decision, error instanceof Error ? error : new Error(String(error)))
+        const err = error instanceof Error ? error : new Error(String(error))
+        // 内置溢出恢复（spec/scheduler.md 决策 3 + overflow.ts 演进）：context-length 类 400 →
+        // 置 ctx.overflow 信号 + outcome 路由 detect-overflow step（本 step 只路由不自己 compact，
+        // 恢复动作在 detect-overflow → compact step）。绕开 on/error（内置自愈机制，plugin 不该拦）。
+        if (isContextOverflowError(err)) {
+          ctx.overflow = { triggered: true }
+          return { next: 'detect-overflow', reason: 'context-overflow' }
+        }
+        const disposition = dispatchErrorPoint(decision, err)
         if (disposition.kind === 'handled') {
           // plugin 吞错（已自处理）——本 request 无产物，结束本轮
           return { next: 'end', reason: 'error-handled' }
         }
-        throw error // propagate（默认）→ 上抛
+        throw err // propagate（默认）→ 上抛
       }
 
       const seq = log.snapshot().length + 1

@@ -45,6 +45,21 @@ export function isRetryableError(err: unknown): boolean {
   return true
 }
 
+/**
+ * context-length 溢出分类（spec/scheduler.md 决策 3：overflow 真实触发源）。
+ * LLM 超长会话返回 context-length 类 400 硬错（deepseek/OpenAI "maximum context length"、
+ * Anthropic 风格 "prompt is too long"）——isRetryableStatus 对 400 判不可重试，故此前直接抛、run 崩。
+ * 判据保守：status===400 为主门（429/503/529/5xx 天然不命中，不吞 retryable/capacity），
+ * 只 match 带 context-length/window/limit/size 或 prompt/messages/input too long 的文案
+ * （不 match 裸 maximum/too many——content-filter 400 不误伤）。
+ */
+const CONTEXT_OVERFLOW_RE =
+  /context\s*(length|window|limit|size)|(?:prompt|messages?|input)\s+(?:is\s+)?too\s+(?:long|large)|maximum\s+context/i
+
+export function isContextOverflowError(err: unknown): boolean {
+  return err instanceof LlmHttpError && err.status === 400 && CONTEXT_OVERFLOW_RE.test(err.message)
+}
+
 /** 指数退避 base：500ms×2^(attempt-1) cap 32s（attempt 从 1 计，对齐上游）。base 可注入（测试缩倍）。 */
 export function backoffBaseMs(attempt: number, baseDelayMs = 500): number {
   return Math.min(baseDelayMs * 2 ** (attempt - 1), 32_000)

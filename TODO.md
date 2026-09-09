@@ -63,7 +63,8 @@
   - buildSandboxProfile（禁写破坏面 + 禁网 + allow workspace）+ bash sandbox 注入 + isDarwin 降级
   - 3 用例全绿 + 真实 sandbox 冒烟（写 /etc 拒/禁网/workspace 正常）；dispatch passthrough 保留 sandbox 键
   - commit `2611231`；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
-- [ ] textLoop/overflow 随真实多段生成场景接入（v1 单轮生成即停无触发源，机制已就位待场景）
+- [x] **overflow 真实恢复主链接入**（compat #3 Guard）——LLM context-length 400 → request 路由 detect-overflow → compact step 跑真 compactSession（保留窗口逐次减半 + 熔断 2 fail-loud）→ 回归 request 重发。真实触发源落地（此前超长会话 400 直接崩 run）；分类器 isContextOverflowError（400+context 文案保守判）。测试 +12（分类 5 / compact step 4+ / E2E 3）；契约零改动
+- [ ] textLoop 仍待真实多段生成场景（v1 单轮生成即停，结构上无 ≥3 条连续文本源；跨轮比较会误伤——detect/recover step 机制已测在 repo，待 A2c 多段生成 agent 出现再接，不接死代码）
 
 ### 阶段 A：agent 执行深度（roadmap spec/roadmap.md，wayfinder 图 .scratch/daluo-agent/）
 - [x] **A1a edit 工具** — `spec/edit-tool.md`：简单精确替换（old_string 唯一/replace_all）+ read-first 只读门（dispatch 层）

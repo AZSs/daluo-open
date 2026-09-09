@@ -55,7 +55,7 @@ fold.ts foldEvent 加 case：
 - append compaction/summary 事件（含 `ruleSummary` 规则摘要 + keepMessages + `shadowedToolIds` 被遮蔽 toolCallIds）。
 - `ruleSummary`：确定性规则摘要（role 前缀 + 文本截断 200 字），不依赖 LLM；`shadowedToolIds` 从将折叠消息的 tool-call 块提取。
 
-**AgentRunner 自动接入（首个调用方）**：`AgentRunner.run` 接受可选 `autoCompact: { maxMessages, keepMessages }`——每轮结束消息数超 `maxMessages` 自动 `compactSession(log, { keepMessages })`。chat 传配置即长会话自愈（低阈值集成测试验证：3 轮后 messages 有界 + 日志含 compaction/summary）。不传则不 compact（不隐式改会话）。
+**AgentRunner 自动接入（首个调用方）**：`AgentRunner.run` 接受可选 `autoCompact: { maxMessages, keepMessages }`——每轮结束消息数超 `maxMessages` 自动 `compactSession(log, { keepMessages })`。chat 传配置即长会话自愈（低阈值集成测试验证：3 轮后 messages 有界 + 日志含 compaction/summary）。不传则不 compact（不隐式改会话）。**（此「按消息数 run 末兜底」已被演进节「发送前 token 预算驱动」取代并删除——保留为 v1 历史记录。）**
 
 ### 4. to-llm 只喂压缩后消息
 
@@ -71,15 +71,15 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 ## Out of Scope
 
 - **fold 重放加速**（compaction 不使 fold 跳行——真相完整，fold 全量重放；真加速需快照机制，违背逐行真相，未来另议）。
-- LLM 摘要（规则摘要 v1，智能摘要后续）。
-- 自动 context-overflow 触发（依赖 LLM 错误映射，后续）。
+- LLM 摘要（规则摘要 v1，智能摘要后续——enableLlmSummary 选项已接）。
+- 自动 context-overflow 触发 → **已接**（2026-09-09，见 scheduler.md 决策 3 演进：LLM context-length 400 → request-step 置 ctx.overflow 路由 detect-overflow → compact step 跑真 compactSession → 回归 request）。
 - 物理日志截断/归档。
 
 ## Further Notes
 
 - **compaction 后 fold 仍全量重放**（含被遮蔽旧行）——fold 态 messages 是压缩后形态，但 fold 过程重放了所有事件。这保证真相完整可审计，代价是 fold 不加速（LLM 上下文裁剪才是价值）。
 - 摘要消息是 fold 投影产物，非事件——真相是 compaction/summary 事件，重放时 fold 再生成摘要消息。
-- compaction 触发点：AgentRunner 已接 `autoCompact` 配置化（消息条数阈值确定性自动触发）；context-overflow 智能触发（依赖 LLM 错误信号）仍 Out of Scope。其他调用方可直接用 `compactSession` 原语。
+- compaction 触发点：发送前 token 预算（request step，演进节）为常态自动触发；**context-overflow 400 恢复触发已接**（compact step，2026-09-09——见 scheduler.md 演进）；其他调用方可直接用 `compactSession` 原语。
 
 ## 演进（token 预算驱动 + LLM 摘要，commit 见 TODO）
 

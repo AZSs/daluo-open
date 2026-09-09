@@ -1,0 +1,81 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient } from '../../src/llm/client.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+
+/** overflow 真实恢复 E2E（spec/scheduler.md 决策 3 演进）：mock LLM 返 context-length 400 →
+ *  request 路由 detect-overflow → compact 真折叠 → 回归重发成功；熔断耗尽 fail loud；非溢出 400 不触发。 */
+
+const dirs: string[] = []
+async function tempFile(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-runof-'))
+  dirs.push(dir)
+  return join(dir, 's.jsonl')
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+const OVERFLOW_BODY = JSON.stringify({
+  error: { message: "This model's maximum context length is 65536 tokens. However your messages resulted in 70000 tokens" },
+})
+
+function successBody(content = 'ok'): string {
+  return JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
+}
+
+describe('AgentRunner overflow 恢复（context-length 400）', () => {
+  it('溢出 → 自动 compact 折叠历史 → 回归重发 → 成功拿到 reply', async () => {
+    const calls: RequestInit[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(init)
+      if (calls.length === 1) return new Response(OVERFLOW_BODY, { status: 400 })
+      return new Response(successBody('恢复成功'), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const decision = new Context()
+    const logFile = await tempFile()
+    const result = await new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision })
+
+    expect(result.reply).toContain('恢复成功')
+    // 400 不可重试 → 恰好 2 次 fetch（溢出后 compact 回归重发）
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    // 日志含 compaction/summary（真折叠）
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary')).toBe(true)
+    await decision.fiber.dispose()
+  })
+
+  it('恒溢出 → 熔断耗尽 fail loud（不静默 end），fetch 3 次', async () => {
+    const fetchMock = vi.fn(async () => new Response(OVERFLOW_BODY, { status: 400 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const decision = new Context()
+    const logFile = await tempFile()
+    await expect(
+      new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision }),
+    ).rejects.toThrow(/上下文溢出自动恢复失败/)
+    expect(fetchMock).toHaveBeenCalledTimes(3) // 2 次压缩尝试 + 第 3 次触发熔断
+    await decision.fiber.dispose()
+  })
+
+  it('非溢出 400（invalid api key）→ 不触发恢复，run reject 且无 compaction', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: { message: 'invalid api key' } }), { status: 400 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const decision = new Context()
+    const logFile = await tempFile()
+    await expect(
+      new AgentRunner().run({ prompt: 'hi', sessionId: 's1', logFile, llm, decision }),
+    ).rejects.toThrow(/400/)
+    expect(fetchMock).toHaveBeenCalledTimes(1) // 400 硬错不重试
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary')).toBe(false)
+    await decision.fiber.dispose()
+  })
+})
