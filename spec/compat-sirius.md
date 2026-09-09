@@ -78,7 +78,7 @@
 2. ~~**C2 MCP 客户端**~~ **✅ 完成**（`9b9f08e`，`spec/mcp-client.md`）——自研最小 local stdio（JSON-RPC 2.0 over stdio + 握手 + tools/list + tools/call，不引重型库）+ 工具注册成 daluo Tool（真 spawn 内联 demo server 5 用例全绿 + AgentRunner 真调 MCP）。remote http/OAuth/多 server 装配留触发场景（spec Out of Scope）。
 3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
 4. **bash_rules DSL / Profile 三档**（D 面收敛 policy）。
-5. **LSP 最小（C3）** / **session 会话检索**——agent 处理大代码库的下一级工具。
+5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4`，`spec/c3-lsp.md`）——lsp 单工具 4 操作（documentSymbol/goToDefinition/findReferences/hover）+ Content-Length 分帧自研客户端 + 自带 didOpen 状态；真 stdio demo LSP server 3 用例全绿。IDE bridge/callHierarchy/workspaceSymbol/自动装 server/write-edit 后置 diagnostics 注入 Out of Scope。
 6. 记忆分层/巩固、actor spawn、cron、Telemetry/Eval——各按触发场景，不铺空壳。
 
 > 每项：spec 先行（带 sirius 出处锚点 + 判据 + 自审）→ tdd → 真跑 → 从本清单移除。
