@@ -1,0 +1,105 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { readFileTool, MAX_READ_BYTES, MAX_READ_LINES } from '../../../src/agent/tools/read-file.ts'
+
+/** read_file 护栏（回炉照 claudecode FileReadTool）：大文件预检 + offset/limit 分段 + limit 上限 + 二进制探测。 */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-read-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+async function write(dir: string, name: string, content: string): Promise<string> {
+  const p = join(dir, name)
+  await writeFile(p, content, 'utf8')
+  return p
+}
+
+/** 造一个真实总大小 > MAX_READ_BYTES 的多行文件（行数远 > MAX_READ_LINES，测 offset/limit 分段）。 */
+async function bigLinesFile(dir: string): Promise<{ p: string; first3: string }> {
+  const arr: string[] = []
+  let size = 0
+  let i = 0
+  while (size <= MAX_READ_BYTES) {
+    arr.push(`big-${i}`)
+    size += arr[i]!.length + 1
+    i += 1
+  }
+  const p = join(dir, 'big.txt')
+  await writeFile(p, arr.join('\n'), 'utf8')
+  return { p, first3: arr.slice(0, 3).join('\n') }
+}
+
+describe('read_file 基础读', () => {
+  it('小文件整读 → 原文（行为向后兼容）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'a.txt', 'hello\nworld\n')
+    const out = await readFileTool.run({ path: p })
+    expect(out).toEqual({ kind: 'success', output: 'hello\nworld\n' })
+  })
+
+  it('offset/limit 行切片（第 2-3 行）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'multi.txt', 'l1\nl2\nl3\nl4\n')
+    const out = await readFileTool.run({ path: p, offset: 2, limit: 2 })
+    expect(out).toEqual({ kind: 'success', output: 'l2\nl3' })
+  })
+
+  it('offset 超行数 → 空串不崩', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'short.txt', 'only\n')
+    const out = await readFileTool.run({ path: p, offset: 10, limit: 2 })
+    expect(out).toEqual({ kind: 'success', output: '' })
+  })
+})
+
+describe('read_file 护栏（大文件/行数/二进制）', () => {
+  it('文件 > MAX_READ_BYTES 且未 offset/limit → error 引导分段读（不整读灌 LLM）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'huge.txt', 'x'.repeat(MAX_READ_BYTES + 100))
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('offset/limit')
+  })
+
+  it('大文件给 offset+limit → 放行读对应行（分段读真实可用）', async () => {
+    const dir = await tempDir()
+    const { p, first3 } = await bigLinesFile(dir)
+    const out = await readFileTool.run({ path: p, offset: 1, limit: 3 })
+    expect(out).toEqual({ kind: 'success', output: first3 })
+  })
+
+  it('limit 超 MAX_READ_LINES → error（防一次读尾）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'a.txt', 'x\n')
+    const out = await readFileTool.run({ path: p, offset: 1, limit: MAX_READ_LINES + 1 })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('行数超上限')
+  })
+
+  it('大文件只给 offset（缺 limit）→ error（须 offset+limit 一起给，防滑到尾）', async () => {
+    const dir = await tempDir()
+    const { p } = await bigLinesFile(dir)
+    const out = await readFileTool.run({ path: p, offset: 100 })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('offset/limit')
+  })
+
+  it('二进制（null byte）文件 → error（文本工具不读二进制）', async () => {
+    const dir = await tempDir()
+    const p = join(dir, 'bin.dat')
+    await writeFile(p, Buffer.from([1, 0, 2, 3]), 'binary')
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('二进制')
+  })
+})
