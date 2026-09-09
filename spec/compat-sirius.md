@@ -44,7 +44,7 @@
 | Profile 三档（read-only/workspace/danger-full） | ◐ cwd 白名单单档 |
 | bash_rules DSL（program/args first-match） | ❌ 无（禁命令子串匹配近似） |
 | question 交互原语 + PermissionAsk hook | ❌ 无（C1 一起） |
-| 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ macOS seatbelt 黑名单 v1 | C4 扩展 |
+| 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ seatbelt/darwin 真跑 + **linux bwrap 计划器 ✅（C4 `f3337a0`，spec/sandbox.md 演进）** | escalation 审批后续 |
 | Safe Zone / protected-paths / dangerous-commands | ◐ DEFAULT_FORBIDDEN 近似 |
 | webfetch SSRF 防护 | ❌（sirius 必补项，daluo 无 webfetch） | 引入 webfetch 时同步 |
 | memory secret 脱敏 | ❌ | 引外部输入时补 |
