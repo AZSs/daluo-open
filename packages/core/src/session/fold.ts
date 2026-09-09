@@ -92,6 +92,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       for (const id of event.shadowedToolCallIds) state.toolCalls.delete(id)
       return state
     }
+    case 'subagent/start':
+    case 'subagent/report':
+      // 子代理生命周期记录（spec/a3-subagent.md）：不进主会话 messages 投影——
+      // 子代理中间态非主消息，结果经 report 文本由主代理消费。日志可审计可重放。
+      return state
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
       const _exhaustive: never = event

@@ -30,6 +30,8 @@ export interface ChatLoopOptions {
   tools?: readonly Tool[]
   /** 长会话自动 compaction 配置（缺省开启，见 DEFAULT_AUTO_COMPACT）。 */
   autoCompact?: { maxMessages: number; keepMessages: number }
+  /** 装配 subagent 工具（spec/a3-subagent.md）：chat 是主会话，可派子代理；缺省 true。 */
+  enableSubagent?: boolean
   /** 取下一行输入；返回 null = 退出（EOF 或用户 exit/quit）。 */
   ask: () => Promise<string | null>
   write?: (s: string) => void
@@ -53,6 +55,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       llm: opts.llm,
       decision: opts.decision,
       tools: opts.tools,
+      enableSubagent: opts.enableSubagent ?? true,
       ...(opts.autoCompact ? { autoCompact: opts.autoCompact } : {}),
     })
     write(`\n${result.reply}\n\n`)
