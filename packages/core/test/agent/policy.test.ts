@@ -86,3 +86,21 @@ describe('createPolicy bash 禁命令', () => {
     expect(isPolicyDenied(out.input)).toBe(true)
   })
 })
+
+describe('createPolicy enableBashSandbox（默认安全装配的 OS 沙箱注入）', () => {
+  it('enableBashSandbox: true → 放行 bash 注入 sandbox.workspace=cwd', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true })
+    const out = policy(call({ toolName: 'bash', input: { command: 'echo hi' } }))
+    expect(isPolicyDenied(out.input)).toBe(false)
+    const input = out.input as { sandbox?: { workspace?: string } }
+    expect(input.sandbox).toEqual({ workspace: cwd }) // darwin 下 sandbox-exec 生效
+  })
+
+  it('缺省（false）→ 不注入 sandbox（测试/非 darwin 环境保原语义）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'bash', input: { command: 'echo hi' } }))
+    const input = out.input as { sandbox?: unknown; cwd?: string }
+    expect(input.cwd).toBe(cwd)
+    expect(input.sandbox).toBeUndefined()
+  })
+})

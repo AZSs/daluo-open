@@ -1,6 +1,9 @@
-/** CLI 共享 helper（run/chat 共用）：极简 .env 读取 + session 目录构造。 */
+/** CLI 共享 helper（run/chat 共用）：极简 .env 读取 + session 目录构造 + 默认安全装配。 */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { createPolicy } from '@daluo/core'
+import type { Context } from '@daluo/cordis'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -35,4 +38,13 @@ export function makeNewSessionLogFile(cwd: string, ts: number): string {
 /** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
 export function projectMemoryFile(cwd: string): string {
   return join(daluoDirOf(cwd), 'memory.jsonl')
+}
+
+/**
+ * 默认安全装配（spec/policy.md + sandbox.md）：把权限策略挂上决策点——
+ * cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）+ bash OS 沙箱注入（darwin sandbox-exec）。
+ * 让真实 CLI/server 会话默认受保护（agent 的 bash 不是裸执行）。run/chat/server 建 decision 后调用。
+ */
+export function applyDefaultPolicy(decision: Context, cwd: string): void {
+  decision.on('before/tool', createPolicy({ cwd, enableBashSandbox: true }))
 }

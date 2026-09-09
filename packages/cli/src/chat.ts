@@ -15,7 +15,7 @@ import {
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -91,6 +91,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   const config = loadLlmConfig({ ...process.env, ...env })
   const llm = new LlmClient(config)
   const decision = new Context()
+  applyDefaultPolicy(decision, cwd) // 默认安全装配：cwd 白名单 + bash 禁命令 + OS 沙箱
 
   // --resume 路径不存在 → fail loud（不静默改道新文件，丢失 resume 意图）
   if (resume && !existsSync(resume)) {
