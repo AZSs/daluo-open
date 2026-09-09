@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { bashTool } from '../../../src/agent/tools/bash.ts'
 
 /**
- * bash 无工具层 cap（spec/result-budget.md 回炉0）：截断从工具 run 移除，超长输出真实透传到工具结果，
+ * bash 无工具层 cap（spec/result-budget.md）：截断从工具 run 移除，超长输出真实透传到工具结果，
  * 由 dispatch 统一预算管线（tool-result-budget）落盘/stub。本测试证明工具层不再自封顶。
  */
 

@@ -1,6 +1,6 @@
 /** bash 工具（spec/tools.md + sandbox.md）：execFile('/bin/bash', ['-c', cmd])，非 shell 字符串拼接。
  *  sandbox 可选：给定 workspace 且 darwin → sandbox-exec 黑名单（禁写破坏面+禁网）。失败 → error result。
- *  输出不做工具层截断——结果预算收敛到 dispatch 统一管线（spec/result-budget.md 回炉0）：超限落盘+stub。 */
+ *  输出不做工具层截断——结果预算收敛到 dispatch 统一管线（spec/result-budget.md）：超限落盘+stub。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeFile, unlink } from 'node:fs/promises'

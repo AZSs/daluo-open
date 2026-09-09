@@ -96,7 +96,7 @@ export const grepTool: Tool = {
   async run(input) {
     const pattern = input.pattern as string
     const path = typeof input.path === 'string' ? input.path : undefined
-    // head_limit 参数（模型可控，0 = 无限；缺省 250）——回炉2 对齐上游 Grep head_limit
+    // head_limit 参数（模型可控，0 = 无限；缺省 250）——对齐上游 Grep head_limit
     const headLimit =
       typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
     try {

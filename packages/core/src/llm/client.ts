@@ -1,7 +1,7 @@
 /**
  * LlmClient 非流式 chat.completions + 流式 SSE（spec/llm-transport.md + streaming.md）。
  * 纯网络层：只发请求收响应，不碰 EventLog/step/session。fetch 注入便于测试。
- * 回炉1（spec/llm-transport.md 演进）：retry/退避/jitter/Retry-After（llm/retry.ts withRetry）+
+ * （spec/llm-transport.md 演进）：retry/退避/jitter/Retry-After（llm/retry.ts withRetry）+
  * 流式 idle watchdog + 模型 fallback（capacity 529/429 逐模型重发）+ 流式 usage 累计。fetch 注入便于测试。
  */
 import type { LlmConfig } from './env.ts'
@@ -193,7 +193,7 @@ export class LlmClient {
   /**
    * 流式 SSE（spec/streaming.md）：stream:true 逐块收，onDelta 实时回调内容/思维链增量，
    * 结束聚合出完整 LlmResponse（与 complete 同形）。delta 仅回调不外发（不进事件日志）。
-   * 回炉1：idle watchdog（无 chunk 超 streamIdleMs → cancel + LlmTimeoutError）；usage 流式累计。
+   * 演进：idle watchdog（无 chunk 超 streamIdleMs → cancel + LlmTimeoutError）；usage 流式累计。
    */
   async completeStream(
     messages: readonly ChatMessage[],

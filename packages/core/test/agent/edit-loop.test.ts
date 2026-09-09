@@ -105,7 +105,7 @@ describe('read-first 门（dispatch 层）', () => {
     await decision.fiber.dispose()
   })
 
-  it('write_file 覆盖已存在文件但未先 read_file → 被拦（回炉2 文件门）', async () => {
+  it('write_file 覆盖已存在文件但未先 read_file → 被拦（dispatch 文件门）', async () => {
     const dir = await tempDir()
     const file = join(dir, 'doc.txt')
     await writeFile(file, '旧内容\n', 'utf8')

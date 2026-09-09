@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { readFileTool, MAX_READ_BYTES, MAX_READ_LINES } from '../../../src/agent/tools/read-file.ts'
 
-/** read_file 护栏（回炉照 claudecode FileReadTool）：大文件预检 + offset/limit 分段 + limit 上限 + 二进制探测。 */
+/** read_file 护栏（对齐 claudecode FileReadTool）：大文件预检 + offset/limit 分段 + limit 上限 + 二进制探测。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {

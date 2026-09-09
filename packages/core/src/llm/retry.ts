@@ -1,5 +1,5 @@
 /**
- * LLM transport 重试/退避（spec/llm-transport.md 演进，回炉1）——对齐 claudecode `withRetry.ts` 语义裁剪：
+ * LLM transport 重试/退避（spec/llm-transport.md 演进）——对齐 claudecode `withRetry.ts` 语义裁剪：
  * retryable 错误码分类 + 指数退避（cap 32s）+ jitter 0–25% + `Retry-After` + abort-aware sleep。
  * 纯逻辑层（无 fetch/网络依赖），可注入 rand/sleep 单测；client.ts 的 request 经 withRetry 消费。
  */

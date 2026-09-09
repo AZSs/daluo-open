@@ -7,7 +7,7 @@ import {
   FILE_UNCHANGED_STUB, gateFileAccess, recordFileState, type FileState,
 } from '../../src/agent/file-gate.ts'
 
-/** 文件状态门（spec/refactor-plan 回炉2 地基，对齐 claudecode file_unchanged/读后 mtime 防陈旧）。 */
+/** 文件状态门（对齐 claudecode file_unchanged/读后 mtime 防陈旧）。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {

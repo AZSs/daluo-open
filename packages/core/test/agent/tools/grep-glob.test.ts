@@ -60,7 +60,7 @@ describe('grepTool', () => {
   })
 })
 
-describe('grep head_limit（回炉2）', () => {
+describe('grep head_limit', () => {
   it('head_limit 截断 → matches 受限 + truncated/notice', async () => {
     const repo = await tempRepo()
     await writeFile(join(repo, 'a.txt'), Array.from({ length: 5 }, (_, i) => `hit line ${i}`).join('\n'), 'utf8')
@@ -87,7 +87,7 @@ describe('grep head_limit（回炉2）', () => {
   })
 })
 
-describe('glob 截断（回炉2）', () => {
+describe('glob 截断', () => {
   it('结果超 100 → truncated/notice + 前 100', async () => {
     const repo = await tempRepo()
     for (let i = 0; i < 105; i++) await writeFile(join(repo, `f${String(i).padStart(3, '0')}.txt`), '', 'utf8')
@@ -102,7 +102,7 @@ describe('glob 截断（回炉2）', () => {
   })
 })
 
-describe('globTool 基本（回炉2 回归）', () => {
+describe('globTool 基本（回归）', () => {
   it('找匹配文件（忽略 node_modules）', async () => {
     const repo = await tempRepo()
     await writeFile(join(repo, 'a.ts'), '', 'utf8')

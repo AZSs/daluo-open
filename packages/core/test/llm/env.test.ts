@@ -32,7 +32,7 @@ describe('loadLlmConfig', () => {
     expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_MODEL: '' })).toThrow()
   })
 
-  it('可选 retry 旋钮：maxRetries/fallbackModels 解析（回炉1）', () => {
+  it('可选 retry 旋钮：maxRetries/fallbackModels 解析', () => {
     expect(loadLlmConfig({ ...validEnv, DALUO_LLM_MAX_RETRIES: '5', DALUO_LLM_FALLBACK_MODELS: 'm2, m3' })).toEqual({
       baseUrl: validEnv.DALUO_LLM_BASE_URL,
       apiKey: validEnv.DALUO_LLM_API_KEY,
