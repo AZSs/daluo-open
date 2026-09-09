@@ -95,8 +95,11 @@
   - **记忆形态：单层项目记忆**（会话记忆=EventLog 已有；项目记忆 v1 flat 键值，无分层/无向量——分层留 spec Out of Scope，锚点场景到再长）
 
 ### CLI / 产品
-- [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类
-- [ ] TUI / server（product-v1 换壳生长点）
+- [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
+  - daluo ls：listSessions 列历史会话（fold 态末条消息摘要，真用内核）+ lastActive desc + 单会话损坏 [corrupt] 容错
+  - classifyCliError：config(exit 3)/corrupt(4)/network(1)/timeout(1)/unknown(1)，沿 error.cause 判定；顶层 catch 打 hint + exit code
+  - usage exit 2；cli-shared 抽 daluoDirOf/sessionsDirOf；ls.test 9 + errors.test 6 全绿
+- [ ] TUI / server（product-v1 换壳生长点；B1 判据「CLI 能管理多会话」已达成——ls + chat --resume 续跑闭环）
 
 ## 待办（重构欠账——代码质量收敛）
 

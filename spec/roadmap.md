@@ -65,10 +65,10 @@
 
 - **深度锚点**：sirius 有 CLI+TUI+desktop+vscode-extension+server。daluo 产品壳 = 先 CLI 完整，TUI 是 product-v1 换壳生长点。
 - **子能力**：
-  - B1 CLI 完整形态：会话列表（daluo ls）/参数完善/错误分类/配置管理
+  - B1 CLI 完整形态：会话列表（`daluo ls`）/参数完善/错误分类/配置管理 —— **✅ B1 完成**（`ebc39fb`，`spec/b1-cli.md`）：ls 会话列表（fold 摘要 + corrupt 容错）+ 错误分类 exit codes + usage 完善；配置管理 v1 落成 config 错误提示（独立 config 子命令 Out of Scope）
   - B2 TUI（readline → 交互面板，流式渲染消费 completeStream）
   - B3 server/API（product-v1 换壳）
-- **完成判据**：CLI 能管理多会话；TUI 流式渲染真实工作（消费此前流式能力）；server 可被外部调。
+- **完成判据**：CLI 能管理多会话（✅ 已达成——ls 列历史 + `chat --resume` 续跑）；TUI 流式渲染真实工作（消费此前流式能力）；server 可被外部调。
 - **自审**：subagent 审产品壳是否真用上内核能力（流式/TUI 非空壳重造）。
 
 ## 阶段 C：生态与深度（对齐 sirius 长尾能力）
