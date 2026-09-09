@@ -3,7 +3,7 @@
 > 状态：**active（2026-09-09）**。用户判定前几轮「简单件 + 贴片补丁」不够——read_file offset/limit、bash capOutput 是往旧工具上贴小改。本计划改为**管线/能力块级重构**：放开改接口与行为、不保留旧兼容位、靠测试定义新行为、全量重测。
 > 方法纪律：spec 先行 + 与实现同 commit；每块 TDD；`tsc --noEmit` 0 错 + vitest 全绿才 commit；一次到位不铺空壳。现有测试若断言旧行为，**允许按新语义重定义**（非向后兼容——本计划明确放开兼容位）。
 > 参考仓库：claudecode（官方，当教材读实现不整搬）、sirius / sirius-base。daluo 只做语义对齐。
-> 完成即从本清单移除并勾 TODO.md。
+> 完成即从本清单对应节标 ✅ + 勾 TODO.md「待办（回炉工程）」区——TODO 是进度追踪入口，本清单是范围/参考语义/判据。
 
 ## 对照口径
 
@@ -12,7 +12,7 @@
 
 ## 施工队列
 
-### 回炉 0：工具结果统一预算管线（块1 核心）
+### 回炉 0：工具结果统一预算管线 —— ✅ 完成（`9ff1f7a`，spec 落 `spec/result-budget.md`）
 
 - **现状浅点**：
   - 预算散在各工具自封顶：bash `capOutput`（MAX_BASH_OUTPUT_CHARS 200k，tools/bash.ts）；read_file 大文件整读拒绝 + offset/limit 引导（tools/read-file.ts）——`executeCall`/dispatch 层无统一结果预算。

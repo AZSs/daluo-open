@@ -110,6 +110,21 @@
 - [x] **工具名常量**：'read_file'/'write_file'/'bash' 字面量散落（policy.ts + tools）→ 单一 name 常量源，防改名静默失效，commit `bd90de1`
   - tools/names.ts 单一源（9 工具名）；定义方引用常量 + 消费方（policy/tool-dispatch/request-step/runner）字面量改 import
 
+## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
+
+> 回炉 = 对已实现件做块级重构厚化（非贴片），对照 claudecode/sirius 上游语义。范围/参考语义/判据见 `spec/refactor-plan.md`；**本区是 TODO 追踪入口，每块完成即在此勾 + 更新 refactor-plan 对应节**。
+
+- [x] **回炉0 工具结果统一预算管线** — `spec/result-budget.md`，commit `9ff1f7a`
+  - 预算收敛到 dispatch 统一管线：A 级单结果（超限额落盘 tool-results/ + persisted-output stub 含预览/路径，模型 read 续读）+ B 级每批聚合（总和超 200k 逐大落盘）
+  - Tool 契约 + maxResultSizeChars（缺省 50k / 更小取 min / Infinity=read 永不落盘）；bash 去工具层 cap + maxBuffer 64MB；read 单次输出 100k 字符护栏
+  - 三原则 reconcile：事件存有界 stub=决策真相（重放同态）；溢出文件=可丢弃派生缓存（不进 fold/snapshot）
+  - 预算模块/集成 13 用例净新增 + bash-cap 重定义 + read 补护栏；全量 250 绿
+- [ ] **回炉1 transport**（retryable 错误码 + 指数退避 500ms×2^n cap 32s + jitter 0–25% + Retry-After + maxRetries；流式 idle watchdog；fallbackModels 529×N 模型切换；abort-aware sleep；usage 流式累计）
+- [ ] **回炉2 工具集语义**（fileState run 态地基 → read 去重/提示 + write read-first 覆盖门 + bash 超时 120s + grep head_limit/mtime + glob mtime/截断提示 + edit 特判）
+- [ ] **回炉3 compaction**（token 预算估算触发 + request 发送前预算检查；LLM 9 段摘要模板 + ruleSummary 兜底；保留窗口 tool 配对）
+- [ ] **回炉4 policy/sandbox**（Profile 三档 gate + bash 规则 DSL token first-match 替代子串 + 只读白名单 + sandbox 参数化）
+- [ ] **回炉5 memory recall**（相关性排序 + top-N + 单条截断 + 超限提示，滤噪防灌爆）
+
 ## 开发纪律备忘
 
 - pre-commit 已强制：`husky`（.husky/pre-commit → `npm run check`）。
