@@ -11,7 +11,8 @@ import {
   AgentRunner, LlmClient, daluoTools, loadLlmConfig, TokenEstimator,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy } from '../cli-shared.ts'
+import type { DiagnosticsProbe } from '@daluo/core'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, lspProbeFromEnv } from '../cli-shared.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -22,6 +23,7 @@ interface Session {
   memory: MemoryLog
   memorySession: { injected: Set<string>; used: number }
   tokenEstimator: TokenEstimator
+  probe?: DiagnosticsProbe // write/edit 后置诊断（spec/c3-lsp.md 演进）
   logFile: string
   sessionId: string
   cwd: string
@@ -41,7 +43,8 @@ async function buildSession(cwd: string): Promise<Session> {
   const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator()
-  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, logFile, sessionId, cwd, tools: tools as never[] }
+  const probe = lspProbeFromEnv({ ...process.env, ...env })
+  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, probe, logFile, sessionId, cwd, tools: tools as never[] }
 }
 
 function runOpts(s: Session) {
@@ -53,6 +56,7 @@ function runOpts(s: Session) {
     autoRecall: { store: s.memory, limit: 5, session: s.memorySession },
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
+    ...(s.probe ? { afterEditDiag: s.probe.probe } : {}),
     stream: true,
   }
 }
@@ -72,6 +76,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
   } finally {
+    s.probe?.close()
     await s.decision.fiber.dispose()
   }
 }
@@ -94,6 +99,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const { unmount } = render(createTuiApp({ header, run }))
   const dispose = async (): Promise<void> => {
     try { unmount() } catch { /* ignore */ }
+    s.probe?.close()
     await s.decision.fiber.dispose()
   }
   process.once('SIGINT', () => void dispose().then(() => process.exit(0)))
