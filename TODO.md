@@ -99,7 +99,14 @@
   - daluo ls：listSessions 列历史会话（fold 态末条消息摘要，真用内核）+ lastActive desc + 单会话损坏 [corrupt] 容错
   - classifyCliError：config(exit 3)/corrupt(4)/network(1)/timeout(1)/unknown(1)，沿 error.cause 判定；顶层 catch 打 hint + exit code
   - usage exit 2；cli-shared 抽 daluoDirOf/sessionsDirOf；ls.test 9 + errors.test 6 全绿
-- [ ] TUI / server（product-v1 换壳生长点；B1 判据「CLI 能管理多会话」已达成——ls + chat --resume 续跑闭环）
+- [x] **B2 TUI / B3 server**（product-v1 换壳生长点）：B2 ink 交互面板 `0a338c1`（spec/roadmap B2 节，含 `daluo tui` headless）；B3 server 最小 HTTP 壳 `118e260`（spec/b3-server.md，外部可调 agent 会话 + /sessions 列表）
+
+### C3 演进：write/edit 后置诊断注入（compat C3 后续小闭环）
+- [x] **write/edit 后置 LSP 诊断** — spec/c3-lsp.md 演进，commit `ac95308`（core）+ `2dbd5a2`（产品接线）
+  - dispatch 成功钩子调 afterEditDiag probe → LSP 诊断并入 tool/result.output（决策真相随 fold→to-llm 透传下轮、可重放；契约零改动无新 SessionEvent）
+  - lsp/manager.ts 抽 LspServerManager/LspServer（lsp 工具与 probe 共享进程防双 spawn + ensure 并发去重修双开竞态 + languageId 映射）；client.waitForDiagnostics（FIFO 永不 reject）
+  - DALUO_LSP_SERVERS env 宽松装配（run/chat/tui 会话共享 server、server 注入接缝）；未配置零回归
+  - lsp 系 +27 用例（wait 5/diag 10/env 6/dispatch 5/E2E 1）全绿 + 真 demo server E2E（write BROKEN→块、edit 修复→空）
 
 ## 待办（重构欠账——代码质量收敛）
 
