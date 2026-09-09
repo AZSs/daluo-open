@@ -12,7 +12,7 @@ import {
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
 import type { DiagnosticsProbe } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, lspProbeFromEnv } from '../cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, lspProbeFromEnv, mcpAssemblyFromEnv } from '../cli-shared.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -24,6 +24,7 @@ interface Session {
   memorySession: { injected: Set<string>; used: number }
   tokenEstimator: TokenEstimator
   probe?: DiagnosticsProbe // write/edit 后置诊断（spec/c3-lsp.md 演进）
+  mcpClose?: () => void // MCP 多 server close（spec/mcp-client.md 演进）
   logFile: string
   sessionId: string
   cwd: string
@@ -40,11 +41,12 @@ async function buildSession(cwd: string): Promise<Session> {
   const logFile = makeNewSessionLogFile(cwd, ts)
   const sessionId = `t-${ts}`
   const memory = await MemoryLog.restore(projectMemoryFile(cwd))
-  const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
+  const mcp = await mcpAssemblyFromEnv({ ...process.env, ...env })
+  const tools = [...daluoTools, ...(mcp?.tools ?? []), rememberTool(memory), recallTool(memory)] as never[]
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator()
   const probe = lspProbeFromEnv({ ...process.env, ...env })
-  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, probe, logFile, sessionId, cwd, tools: tools as never[] }
+  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, probe, mcpClose: mcp?.close, logFile, sessionId, cwd, tools }
 }
 
 function runOpts(s: Session) {
@@ -77,6 +79,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
     return { reply: result.reply, output: renderLines(model).join('\n') }
   } finally {
     s.probe?.close()
+    s.mcpClose?.()
     await s.decision.fiber.dispose()
   }
 }
@@ -100,6 +103,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const dispose = async (): Promise<void> => {
     try { unmount() } catch { /* ignore */ }
     s.probe?.close()
+    s.mcpClose?.()
     await s.decision.fiber.dispose()
   }
   process.once('SIGINT', () => void dispose().then(() => process.exit(0)))
