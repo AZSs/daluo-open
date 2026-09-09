@@ -102,3 +102,9 @@ grep/glob 进 daluoTools。policy：搜索范围须在 cwd 内（path 逃逸拒�
 - **结构化结果**：grep 返回 {path,lineNumber,line}——A1c 闭环时 agent 靠它 read_file 精确行 + edit。read-first 门不适用于 grep（只读不写）。
 - **实现定案**：①rg 无命中 exit code 1（合法非错误）→ 容忍返回空结果；②忽略用 `!**/node_modules/**` 递归（绝对 path 下 `!node_modules/**` 不生效）；③glob 结果统一转相对 searchPath（rg 绝对 path 时输出绝对）。
 - 对齐参考锚点：sirius-base grep 结构化匹配 + glob 结果上限，均采纳。
+
+## 回炉2 演进（accepted，commit 见 TODO）
+
+- **grep**：加 `head_limit` 参数（默认 250，`0`=不截断，模型可控——对齐上游 Grep head_limit）；截断时结果带 `truncated:true` + `notice` 提示收窄。固定加 `--hidden`。结果按**文件 mtime 降序（最新在前）**排序（同文件保行序；stat 失败文件排后）。
+- **glob**：结果超 100 → `truncated:true` + `notice` 提示（对齐上游 maxResults 100 截断文案）；按 mtime 排序并取**最新在前**（daluo 取向便于 agent 关注最近改动；上游 Glob 原生 `--sort=modified` 为升序——取向差异记录，非语义复刻）。
+- 保持 daluo 结构化返回（matches/files）不搬上游 text 输出——grep→edit 流程依赖结构化。

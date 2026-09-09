@@ -10,8 +10,10 @@ import { BASH } from './names.ts'
 
 const execFileAsync = promisify(execFile)
 
-/** 默认超时 30s。 */
-const DEFAULT_TIMEOUT_MS = 30_000
+/** 默认超时 120s（对齐上游 Bash 默认 2min；更长的长任务显式给 timeoutMs，上限 600s）。 */
+export const BASH_DEFAULT_TIMEOUT_MS = 120_000
+/** bash 超时上限（对齐上游 max 10min）。 */
+export const BASH_MAX_TIMEOUT_MS = 600_000
 
 /** execFile 收包上限（防 execFile 先于预算层把超长 stdout 截成 error——失真点移交 dispatch 预算）。
  *  真超长（>64MB）属极端；预算层在其内落盘+stub。 */
@@ -29,7 +31,7 @@ export const bashTool: Tool = {
     type: 'object',
     properties: {
       command: { type: 'string', description: '要执行的 shell 命令' },
-      timeoutMs: { type: 'number', description: '超时毫秒（默认 30000）', minimum: 100 },
+      timeoutMs: { type: 'number', description: `超时毫秒（默认 ${BASH_DEFAULT_TIMEOUT_MS / 1000}s，上限 ${BASH_MAX_TIMEOUT_MS / 1000}s）`, minimum: 100, maximum: BASH_MAX_TIMEOUT_MS },
       cwd: { type: 'string', description: '执行目录（默认进程 cwd；policy 可注入工作目录）' },
     },
     required: ['command'],
@@ -38,7 +40,7 @@ export const bashTool: Tool = {
     // command 由 dispatch 层 schema 校验保证（tools.md 校验收敛，run 不重复 typeof）
     const command = input.command as string
     const timeoutMs =
-      typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_TIMEOUT_MS
+      typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? Math.min(input.timeoutMs, BASH_MAX_TIMEOUT_MS) : BASH_DEFAULT_TIMEOUT_MS
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
     const sandboxWs = (input as unknown as BashSandboxInput).sandbox?.workspace
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0 && isDarwin()
