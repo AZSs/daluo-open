@@ -10,6 +10,7 @@ import { dispatchToolPoint } from '../hooks/decision-points.ts'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
 import { isPolicyDenied, isPolicyAsk } from './policy.ts'
 import { parametersToZod } from './tool-schema.ts'
+import { budgetTurn } from './tool-result-budget.ts'
 import { EDIT, READ_FILE } from './tools/names.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
@@ -24,23 +25,25 @@ async function executeCall(
   call: { toolCallId: string; toolName: string; input: unknown },
   readSet: Set<string>,
   askUser?: (question: string) => Promise<boolean>,
-): Promise<{ toolCallId: string; output: unknown }> {
+): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
   const pending: PendingToolCall = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input }
   let approved = dispatchToolPoint(decision, pending)
+  // 预算元数据（spec/result-budget.md）：policy 不改名，直接读注册工具声明；产物根在 ctx（run 处装配）
+  const meta = { toolName: call.toolName, maxResultSizeChars: tools[call.toolName]?.maxResultSizeChars }
 
   if (isPolicyDenied(approved.input)) {
-    return { toolCallId: call.toolCallId, output: { error: `权限拒绝：${approved.input.__policyDenied}` } }
+    return { toolCallId: call.toolCallId, ...meta, output: { error: `权限拒绝：${approved.input.__policyDenied}` } }
   }
   // ask 哨兵（spec/c1-permission-ask.md）：动作命中 ask 规则 → 问用户。无通道（run/server）fail-safe deny。
   if (isPolicyAsk(approved.input)) {
     const question = approved.input.__policyAsk
     if (!askUser) {
-      return { toolCallId: call.toolCallId, output: { error: `权限：${question}（无交互通道，已拒绝——fail-safe）` } }
+      return { toolCallId: call.toolCallId, ...meta, output: { error: `权限：${question}（无交互通道，已拒绝——fail-safe）` } }
     }
     const allow = await askUser(question)
     if (!allow) {
-      return { toolCallId: call.toolCallId, output: { error: `权限：用户拒绝（${question}）` } }
+      return { toolCallId: call.toolCallId, ...meta, output: { error: `权限：用户拒绝（${question}）` } }
     }
     // allow → 清 ask 哨兵（哨兵不进 schema/工具，也不进日志）
     const { __policyAsk: _omit, ...rest } = approved.input
@@ -48,19 +51,19 @@ async function executeCall(
   }
   const tool = tools[approved.toolName]
   if (!tool) {
-    return { toolCallId: call.toolCallId, output: { error: `tool-dispatch: 未注册工具 '${approved.toolName}'` } }
+    return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: 未注册工具 '${approved.toolName}'` } }
   }
   // dispatch 层 schema 校验（tools.md 校验收敛）：缺参/错型 → error result，工具 run 不再重复 typeof 检查
   const input = approved.input as Record<string, unknown>
   const parse = parametersToZod(tool.parameters).safeParse(input)
   if (!parse.success) {
     const issues = parse.error.issues.map((i) => i.message).join('; ')
-    return { toolCallId: call.toolCallId, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
+    return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
   }
   // read-first 门（spec/edit-tool.md）：edit 前须 read_file 过该文件
   const inputPath = typeof parse.data.path === 'string' ? parse.data.path : undefined
   if (approved.toolName === EDIT && inputPath && !readSet.has(inputPath)) {
-    return { toolCallId: call.toolCallId, output: { error: `edit 需先 read_file：${inputPath}` } }
+    return { toolCallId: call.toolCallId, ...meta, output: { error: `edit 需先 read_file：${inputPath}` } }
   }
   const outcome = await tool.run(parse.data as Record<string, unknown>)
   // read_file 成功 → 记 readSet（后续 edit 放行）
@@ -69,6 +72,7 @@ async function executeCall(
   }
   return {
     toolCallId: call.toolCallId,
+    ...meta,
     output: outcome.kind === 'success' ? outcome.output : { error: outcome.message },
   }
 }
@@ -97,16 +101,21 @@ export function createToolDispatchStep(): Step {
         calls.map((call) => executeCall(decision, tools, call, readSet, ctx.askUser)),
       )
 
+      // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。
+      // 产物根 ctx.toolResultsDir（CLI 装配在 policy cwd 内 → agent 可 read 续读）；无根 → 内联省略 fallback。
+      const outputs = await budgetTurn(executions, ctx.toolResultsDir)
+
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
       let seq = log.snapshot().length + 1
-      for (const { toolCallId, output } of executions) {
+      for (let i = 0; i < executions.length; i++) {
+        const { toolCallId } = executions[i]!
         await log.append({
           sessionId,
           seq,
           ts: new Date().toISOString(),
           type: 'tool/result',
           toolCallId,
-          output, // executeCall 已产最终事件形态（success 原样 / error 包 {error}）
+          output: outputs[i], // executeCall 已产原始产物 → budgetTurn 预算后的事件形态（full ≤ 限额 / stub / 省略）
         })
         seq += 1
       }

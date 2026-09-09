@@ -8,6 +8,13 @@ export interface Tool {
   description: string
   /** 参数 JSON schema（OpenAI tools 格式 parameters 部分，喂 LLM 用）。 */
   parameters: Record<string, unknown>
+  /**
+   * 结果预算声明（字符，spec/result-budget.md）：dispatch 层对该工具产物做统一字符预算，
+   * 超 `effectiveLimit` 落盘 + persisted-output stub。缺省 = DEFAULT_MAX_RESULT_SIZE_CHARS；
+   * 声明更小取 min；**Infinity = 绝不落盘预算**（read——内容即代码本体，由自身语义护栏限尺寸）。
+   * 执行旋钮，不喂 LLM（不进 parameters/description）。
+   */
+  maxResultSizeChars?: number
   run(input: Record<string, unknown>): Promise<ToolOutcome>
 }
 

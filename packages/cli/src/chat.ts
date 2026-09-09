@@ -15,7 +15,7 @@ import {
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, toolResultsDirOf } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -39,6 +39,8 @@ export interface ChatLoopOptions {
   ask: () => Promise<string | null>
   /** 权限确认通道（spec/c1-permission-ask.md）：policy ask 命中 → confirm 问用户 allow/deny；缺省无通道 fail-safe deny。 */
   confirm?: (question: string) => Promise<boolean>
+  /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。 */
+  toolResultsDir?: string
   write?: (s: string) => void
 }
 
@@ -63,6 +65,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       enableSubagent: opts.enableSubagent ?? true,
       ...(opts.autoCompact ? { autoCompact: opts.autoCompact } : {}),
       ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
+      ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
     })
     write(`\n${result.reply}\n\n`)
   }
@@ -132,6 +135,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       tools,
       autoCompact: { maxMessages: 40, keepMessages: 8 }, // 长会话自愈：~15 轮后折叠旧历史
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
+      toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
       ask: () => ask(),
     })
   } finally {

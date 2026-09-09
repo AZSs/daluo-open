@@ -46,6 +46,7 @@ export type ToolOutcome =
 ```
 
 - Tool 接口在 core（tool-dispatch step 要调用/注册工具）——**内核定义抽象，不反向依赖实现**。
+- **结果预算声明（演进，spec/result-budget.md）**：`Tool` 增可选 `maxResultSizeChars`（字符）——dispatch 层统一字符预算（A 级单结果 + B 级每批聚合），超限额落盘 `tool-results/` + persisted-output stub（模型可 read 续读完整）；缺省 50k、声明更小取 min、**Infinity = 永不落盘**（read，自身语义护栏限尺寸）。执行旋钮，不喂 LLM。工具不再各自截断（bash capOutput 贴片已移除）。
 - 三工具实现同放 `core/src/agent/tools/`，同仓同版。
 
 ### 2. 三工具（`core/src/agent/tools/`）

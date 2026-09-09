@@ -1,0 +1,129 @@
+# 工具结果统一预算（回炉0 —— dispatch 层结果管线）
+
+> 状态：**accepted（已实现，typecheck 0 错 + 预算模块/集成 14 用例全绿 + 全量 250 绿）**。对齐 claudecode 工具结果三层护栏（工具内自限语义 + dispatch 统一字符预算落盘 + 每批聚合预算），取代当前「各工具自封顶贴片」（bash capOutput 200k / read 大文件拒绝是贴片）。本计划见 `spec/refactor-plan.md` 回炉0。
+> 前置：读 `spec/tool-loop.md`（dispatch step 语义）、`spec/tools.md`（Tool 契约）、CLAUDE.md 三原则。
+
+## Problem Statement
+
+现在结果预算散在工具 run 内各自封顶：
+- bash `capOutput`（200k 截断提示）是**工具层贴片**——预算不统一、不可配、与 dispatch 无关；且 bash `execFile maxBuffer 10MB` 会先于 cap 把超长 stdout 截成 error（**失真点在工具层最底，dispatch 管不到**）。
+- 其它工具（grep 返回对象、read 行切片）无统一预算，超长结果直接整段序列化进 `tool/result` 事件 → fold→to-llm 一次灌爆上下文。
+- `tool/result.output` 是 `z.unknown()`，无预算语义。
+
+目标：**预算收敛到 dispatch 统一管线**（`executeCall`/`budgetTurn`），按字符限额；超限结果不丢——落盘到 agent 可读的文件 + 事件正文替换成有界 stub（含路径与预览，模型可 read 续读）。
+
+## 领域语言
+
+- **结果预算（result budget）**：对单个工具产物序列化的**字符**限额；超限不再让模型看到全文（全文移出上下文，经文件可续读）。单位用字符（对齐 claudecode，不用 token——daluo 无 tokenizer，字符即序列化长度）。
+- **持久化 stub（persisted-output stub）**：超限结果正文替换成的有界内容：声明输出过大 + 完整内容已存到的**绝对路径** + 前 N 字符预览。模型据此用 read_file 续读完整输出。
+- **内联省略（inline elide）**：产物根不可用 / 落盘失败时退化的截断：保留头 + 有界尾注（无文件引用）。
+- **工具结果根（tool-results root）**：溢出文件落盘目录（agent 自己的 read_file 能读到的位置）。经 ctx 装配（RunInput→StepContext，与 readSet 同 seam）。
+
+## 三原则 reconcile（本 spec 的豁免声明）
+
+- **事件日志存有界 stub = agent 决策真相**：`tool/result.output` 落的是**预算后的内容**（全文 ≤ 限额，或 stub/省略）。重放日志 → fold → to-llm 与 LLM 当时所见**完全一致**（stub 由 full 确定性导出），可复现决策。原则①「从日志重放重建」对**会话领域态**成立。
+- **溢出文件是可丢弃派生缓存**：它只是 full 序列化的一份磁盘拷贝，**不是会话真相**——不进 fold / snapshot / compaction / to-llm，进程死或清理可丢，不承诺恢复（full 可让模型重跑工具再得）。CLAUDE.md 原则①豁免：**能由日志/工具重放重建的派生态**。
+- 本设计**不改契约**：`output` 仍是 `z.unknown()`（stub 就是一段 string 内容）——零 schema 演进。测试证明：给定 full → stub 确定性；事件含 stub 重放同态。
+
+## Design Decisions
+
+### 1. 常量与工具声明
+
+```ts
+export const DEFAULT_MAX_RESULT_SIZE_CHARS = 50_000   // 单结果限额（A 级，对齐上游 min(声明,50k)）
+export const MAX_BATCH_RESULTS_CHARS = 200_000         // 每批（一轮 dispatch 的并行结果）聚合限额（B 级）
+export const PREVIEW_CHARS = 2_000                      // stub 预览字符（对齐上游 2KB）
+export const RESULT_ELIDE_TAIL_CHARS = 300              // 内联省略尾注长度上限
+```
+
+- `Tool` 接口加可选 **`maxResultSizeChars?: number`**：
+  - 缺省 → 生效限额 = `DEFAULT_MAX_RESULT_SIZE_CHARS`。
+  - 声明更小（如 grep 20_000，上游 Grep 小预算）→ 生效 = `min(声明, DEFAULT)`（上游 `min(声明,全局)`）。
+  - **`Infinity` = 该工具绝不走持久化预算**（只 read——内容即代码本体，落盘再让模型 Read 会「读→落盘→再读」成环；read 由自身语义护栏限尺寸，见下）。
+  - 该字段是**执行旋钮，不喂 LLM**（不进 `parameters` schema、不进 description）。
+
+### 2. 三级护栏（budget 职责边界）
+
+| 级 | 位置 | 职责 |
+|---|---|---|
+| 工具内自限（语义） | 各工具 run | 工具自身语义护栏：read 整读大小预检/offset/limit/二进制、grep 结果条数上限等——**结果内容本身的合理边界**，不是上下文预算。**保留**（回炉2 再逐工具补厚）。 |
+| A 级·单结果预算 | **dispatch 统一**（新 `agent/tool-result-budget.ts`） | 对每个产物：序列化长度 > 生效限额 → 落盘 + stub。**吸收** bash/read 之前的上下文预算贴片。 |
+| B 级·每批聚合预算 | **dispatch 统一**（同模块） | 一轮 dispatch 内**未落盘**结果序列化总长 > `MAX_BATCH_RESULTS_CHARS` → 逐个落盘最大的直到落在限额内（对齐上游「单消息聚合」；dispatch 已知本轮将 append 的整批结果，等价于 per-turn 聚合）。 |
+
+### 3. 产物规范化（measure/persist/text）
+
+对 `tool.run` 成功产物 `output`：
+- **measure**（预算尺寸）：`typeof output === 'string' ? output.length : JSON.stringify(output).length`——模型在 to-llm 层看到的正是序列化长度（`tool role` 内容 = `JSON.stringify(output)`），预算对得齐。
+- **persist text**（落盘内容）：string → 原文；object/其它 → `JSON.stringify(output)`（可读、模型 read_file 续读）。
+- 限额判定用 measure 值；A/B 超限落盘 persist text；stub 预览取 persist text 前 `PREVIEW_CHARS`。
+
+### 4. 持久化 stub 模板
+
+```text
+<persisted-output>
+Output too large (X KB). Full output saved to: {绝对路径}
+
+Preview (first 2.0 KB):
+{前 PREVIEW_CHARS 字符}
+...
+</persisted-output>
+```
+
+- 路径 = `join(toolResultsRoot, '<toolCallId>.txt')`（toolCallId 唯一，稳定可重放）。
+- 预览尽量不跨行切坏（对齐上游 generatePreview 新行边界）——实现：取前 `PREVIEW_CHARS`，若尾部未到换行则回退到最近 `\n` 截断。
+- stub 确定性：同一 full + path → 同 stub（测试断言）。
+
+### 5. 内联省略（无产物根/写失败 fallback）
+
+无 `ctx.toolResultsDir` 或落盘失败 → 不产生文件引用，正文 = 有界内联截断（仍把「大头」移出上下文，语义向上游 bash 内联 30k 看齐）：
+
+```text
+{前 limit 字符}
+…[输出过大：共 {N} 字符，仅保留前 {limit}。完整输出未落盘——请改用更窄的命令/offset/limit 分批获取。]
+```
+
+- limit = 生效限额。内容有界、确定性。错误结果（`{error}` message）同样走 A 级预算（bash error detail 大也截）。
+
+### 6. read 例外（Infinity + 自身语义护栏）
+
+- read 声明 `maxResultSizeChars: Infinity` → dispatch 永不落盘 read 产物。
+- read 自身护栏**补输出字符上限**：单次读返回文本 > `MAX_READ_OUTPUT_CHARS`（100_000，≈25k tokens，对齐上游 token cap）→ error 引导缩小 offset/limit（上游 Read 超 token cap 抛错而非截断）。整读仍在 256KB 字节预检之内，但字符上限兜住「宽行分段读把 250KB 级内容整进上下文」的洞。
+
+### 7. 装配（产物根怎么到 dispatch）
+
+- `StepContext` 加可选 `toolResultsDir?: string`；`AgentRunner.run` 的 `RunInput` 加 `toolResultsDir?: string` → ctx 透传。CLI（run/chat）设 `cwd/.daluo/tool-results/`（`mkdir -p`；在 policy cwd 内 → read_file 放行 → agent 可续读）。
+- **子代理复用主会话产物根**：subagent 工厂 closure 把 `input.toolResultsDir` 透传给 `runSubagent` → 子 run 同根（子代理共享主 policy cwd，读放行）。
+- 缺省/无根（测试、服务端未配）→ A/B 预算照跑但**只内联省略不落盘**（预算仍生效，只是无文件续读路径）。
+
+### 8. dispatch 接线（tool-dispatch step）
+
+- `executeCall` 不再负责截断：policy/schema/工具语义门过后跑 `tool.run` → 返回**原始产物** + toolName/toolCallId（供 A 判定）。
+- dispatch 段2（append 前）：`budgetTurn(results, { dir })` 一步做 A+B：
+  1. 逐 result：measure；工具非 Infinity 且 > 生效限额 → 落盘转 stub。
+  2. 剩余未落盘 raw 结果 measure 总和 > 批限额 → 从最大者起逐个落盘，直到总长落限额内（tie 按 toolCallId 序稳定）。
+  3. 返回预算后 output 列表 → 原串行 append 不变。
+- 并行执行（段1）保持；预算与落盘在 append 前串行做（事件有序真相不变）。
+
+## Testing Decisions
+
+- **好测试的样子**（budget 模块纯函数/带临时目录）：
+  1. `buildStub`：full + path → stub 含路径/预览/尺寸；预览按新行边界切；确定性。
+  2. A 级：>限额 string → 落盘文件存在 + stub 内容 = 模板；≤限额 → 原样不动。
+  3. A 级内联：无 dir → 内联省略有界 + 无文件。
+  4. B 级：多个各自 < A 限额但总和 > 批限额 → 最大的被落盘转 stub，其余保留；总和 ≤ 限额 → 全保留。
+  5. read 例外：read 产物永不落盘（Infinity），stub 不产生。
+- **集成**（tool-dispatch，ctx.toolResultsDir 注入临时目录 + mock 工具返回超限额 string/多结果）：事件日志 output 含 stub + 路径；重放后 output 仍 stub（确定性）。
+- **工具回归**：bash 无工具层 cap——超长输出真实到达 dispatch 预算（不再在工具内截）；read 大文件 offset/limit 语义保留 + 新字符上限 error。
+- **在哪测**：`packages/core/test/agent/tool-result-budget.test.ts`（新）+ 改 `bash-cap.test.ts`（迁 dispatch 语义）+ `read-file.test.ts`（加字符上限）+ tool-dispatch 集成。
+- **判据**：单条 > 预算、多条聚合 > 预算、无根内联、read 例外四路都到有界 stub/省略；typecheck 0 错；全量测试绿。
+
+## Out of Scope
+
+- grep `head_limit` 参数化 / 输出模式、bash 超时默认值、read 去重 stub、write read-first 门——**回炉2**（工具语义）逐工具补。
+- token 精确估算 / context 预算触发 compaction——**回炉3**。
+- 溢出文件清理策略（产物根在 `.daluo`，随会话留存；清理工具另定）。
+
+## Further Notes
+
+- **为什么不是工具内 cap**：预算语义（「模型最多看 X 字符」）是**上下文属性**，只有统一出口（dispatch→append→to-llm 一条链）能保证每类产物都守同一边界；工具内 cap 各自为政、无 B 级聚合、失真点下沉。
+- 对齐锚点：claudecode `toolResultStorage.maybePersistLargeToolResult`（A 级落盘 + persisted-output 模板 + 预览）+ query `enforceToolResultBudget`（单消息聚合）。

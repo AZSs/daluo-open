@@ -53,6 +53,8 @@ async function runRg(args: string[], path: string | undefined): Promise<string> 
 
 export const grepTool: Tool = {
   name: GREP,
+  // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
+  maxResultSizeChars: 20_000,
   description: '搜索文件内容（ripgrep regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。',
   parameters: {
     type: 'object',

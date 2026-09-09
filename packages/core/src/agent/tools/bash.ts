@@ -1,5 +1,6 @@
 /** bash 工具（spec/tools.md + sandbox.md）：execFile('/bin/bash', ['-c', cmd])，非 shell 字符串拼接。
- *  sandbox 可选：给定 workspace 且 darwin → sandbox-exec 黑名单（禁写破坏面+禁网）。失败 → error result。 */
+ *  sandbox 可选：给定 workspace 且 darwin → sandbox-exec 黑名单（禁写破坏面+禁网）。失败 → error result。
+ *  输出不做工具层截断——结果预算收敛到 dispatch 统一管线（spec/result-budget.md 回炉0）：超限落盘+stub。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeFile, unlink } from 'node:fs/promises'
@@ -12,17 +13,9 @@ const execFileAsync = promisify(execFile)
 /** 默认超时 30s。 */
 const DEFAULT_TIMEOUT_MS = 30_000
 
-/** 输出最大字符（回炉护栏：防长构建/长日志刷爆 LLM 上下文；完整输出可重定向到文件再 read）。 */
-export const MAX_BASH_OUTPUT_CHARS = 200_000
-
-/** 截断超长输出（保留头 + 尾部提示重定向到文件）。 */
-function capOutput(text: string): string {
-  if (text.length <= MAX_BASH_OUTPUT_CHARS) return text
-  return (
-    text.slice(0, MAX_BASH_OUTPUT_CHARS) +
-    `\n…[输出超长截断：共 ${text.length} 字符，仅保留前 ${MAX_BASH_OUTPUT_CHARS}。如需完整输出，把命令改为重定向到文件（如 > out.log）再 read_file。]`
-  )
-}
+/** execFile 收包上限（防 execFile 先于预算层把超长 stdout 截成 error——失真点移交 dispatch 预算）。
+ *  真超长（>64MB）属极端；预算层在其内落盘+stub。 */
+const MAX_BUFFER_BYTES = 64 * 1024 * 1024
 
 /** 沙箱选项（装配方注入，非 LLM 填——不在 parameters schema 里暴露给 LLM）。 */
 interface BashSandboxInput {
@@ -63,13 +56,13 @@ export const bashTool: Tool = {
       }
       const { stdout, stderr } = await execFileAsync(execPath, execArgs, {
         timeout: timeoutMs,
-        maxBuffer: 1024 * 1024 * 10, // 10MB
+        maxBuffer: MAX_BUFFER_BYTES,
         ...(cwd ? { cwd } : {}),
       })
       const output = [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : '']
         .filter(Boolean)
         .join('\n')
-      return { kind: 'success', output: capOutput(output || '(无输出)') }
+      return { kind: 'success', output: output || '(无输出)' }
     } catch (error) {
       const e = error as { stderr?: string; code?: number | string; killed?: boolean }
       const detail = [
@@ -77,7 +70,7 @@ export const bashTool: Tool = {
         e.code !== undefined ? `exit code: ${e.code}` : '',
         e.killed ? 'killed (timeout)' : '',
       ].filter(Boolean).join(' | ')
-      return { kind: 'error', message: capOutput(detail || (error instanceof Error ? error.message : String(error))) }
+      return { kind: 'error', message: detail || (error instanceof Error ? error.message : String(error)) }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
     }

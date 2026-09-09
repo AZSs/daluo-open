@@ -1,7 +1,9 @@
 /**
  * read_file 工具（spec/tools.md + 回炉照上游 claudecode FileReadTool）：读取文件 utf8 内容。
  * 上游护栏对齐：大文件预检（超 MAX_READ_BYTES 引导 offset/limit 分段读，防整读灌爆 LLM 上下文）+
- * 行范围读（offset/limit）+ limit 行数上限 + 二进制探测。失败 → error result 不 throw。
+ * 行范围读（offset/limit）+ limit 行数上限 + 二进制探测 + 单次输出字符上限。
+ * dispatch 预算例外（spec/result-budget.md）：maxResultSizeChars=Infinity —— read 内容即代码本体，
+ * 落盘再让模型 Read 会成环；尺寸由本工具自身语义护栏保证（整读字节 + 单次输出字符双 cap）。失败 → error result 不 throw。
  */
 import { readFile, stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
@@ -13,8 +15,13 @@ export const MAX_READ_BYTES = 256 * 1024
 /** 分段读单次最大行数（防 LLM 一次 offset 到尾/limit 无界——上游 maxTokens 后读护栏的近似）。 */
 export const MAX_READ_LINES = 5000
 
+/** 单次读返回文本最大字符（≈25k tokens 近似，对齐上游 Read token cap 100k）；超 → 引导缩 limit。 */
+export const MAX_READ_OUTPUT_CHARS = 100_000
+
 export const readFileTool: Tool = {
   name: READ_FILE,
+  // dispatch 预算例外：read 永不落盘（上游 Read Infinity）；尺寸由工具语义护栏保证
+  maxResultSizeChars: Number.POSITIVE_INFINITY,
   description:
     '读取指定路径文件的内容（utf8）。大文件（>256KB）须用 offset/limit 分段读（offset=起始行号从 1，limit=行数），二进制文件拒绝。文件不存在或无权限时返回错误。',
   parameters: {
@@ -54,13 +61,23 @@ export const readFileTool: Tool = {
         return { kind: 'error', message: '文件是二进制（含 null byte），read_file 只读文本。' }
       }
 
-      if (!offset && !limit) return { kind: 'success', output: content } // 整读（已在 size 内）
-
-      // 行范围读：slice [offset-1, offset-1+limit)
-      const lines = content.split(/\r?\n/)
-      const start = offset !== undefined ? offset - 1 : 0
-      const end = limit !== undefined ? Math.min(start + limit, lines.length) : lines.length
-      return { kind: 'success', output: lines.slice(start, end).join('\n') }
+      // 行范围读：slice [offset-1, offset-1+limit)；整读 size ≤ MAX_READ_BYTES 已放行
+      const lines = offset || limit ? content.split(/\r?\n/) : undefined
+      const text = lines
+        ? lines
+            .slice(offset !== undefined ? offset - 1 : 0, limit !== undefined ? (offset ?? 1) - 1 + limit : undefined)
+            .join('\n')
+        : content
+      // 护栏 4（上游 token cap 近似）：单次返回超字符上限 → 引导缩 limit（防宽行分段把 100KB+ 整进上下文）
+      if (text.length > MAX_READ_OUTPUT_CHARS) {
+        return {
+          kind: 'error',
+          message:
+            `读取内容过大（${text.length} 字符 > ${MAX_READ_OUTPUT_CHARS}），已返回体量上限。` +
+            `请缩小 limit（更少行数）或缩小 offset 窗口分段读。`,
+        }
+      }
+      return { kind: 'success', output: text }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }

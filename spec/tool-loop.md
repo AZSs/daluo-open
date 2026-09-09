@@ -119,6 +119,7 @@ run:
 
 ## Further Notes
 
+- **统一结果预算（演进，spec/result-budget.md）**：tool-dispatch append 前 `budgetTurn` 对整批产物做 A 级单结果 + B 级每批聚合字符预算——超限落盘 `ctx.toolResultsDir`（CLI 装配在 policy cwd 内）+ persisted-output stub，事件存有界 stub = agent 决策真相（可重放），溢出文件 = 可丢弃派生缓存；无产物根 → 内联省略 fallback。
 - **循环=游标回归**：request → tool-dispatch → request 是 scheduler outcome 链，无 for/while（三原则③）。
 - 工具 error result 也 append tool/result（output 是 error message 结构）——LLM 看错决定重试/换法/告诉用户。
 - tool_calls 的 arguments 是 JSON 字符串。**parse 在 request step**（append assistant 前解析成对象）——arguments 非 JSON = LLM 上游异常 → **fail loud throw**（不 append 坏 tool-call 污染会话真相；Spec 决策：坏 arguments 是上游错，中断让调用方知道，不塞哨兵/魔法键）。
