@@ -5,13 +5,16 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { relative, resolve, isAbsolute } from 'node:path'
+import { stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { GREP, GLOB } from './names.ts'
 
 const execFileAsync = promisify(execFile)
 
 const SEARCH_TIMEOUT_MS = 15_000
-const GREP_MAX_MATCHES = 250
+/** grep 默认每文件结果上限（head_limit 参数可覆盖；0 = 无限）。 */
+const GREP_DEFAULT_HEAD_LIMIT = 250
+/** glob 结果上限（对齐上游 100）。 */
 const GLOB_MAX_RESULTS = 100
 
 /** rg 是否可用（PATH 探测）。 */
@@ -51,25 +54,54 @@ async function runRg(args: string[], path: string | undefined): Promise<string> 
   }
 }
 
+/** 按文件 mtime 降序（最新在前）稳定排序 matches——同文件保持行序。stat 失败文件保底排后。 */
+async function sortByMtimeNewest(matches: GrepMatch[]): Promise<GrepMatch[]> {
+  const unique = [...new Set(matches.map((m) => m.path))]
+  const mtimes = await Promise.all(
+    unique.map(async (p) => {
+      try {
+        return { p, ms: (await stat(p)).mtimeMs }
+      } catch {
+        return { p, ms: -1 }
+      }
+    }),
+  )
+  const byPath = new Map(mtimes.map((m) => [m.p, m.ms] as const))
+  const order = new Map(matches.map((m, i) => [m, i] as const))
+  return [...matches].sort((a, b) => {
+    const dm = (byPath.get(b.path) ?? -1) - (byPath.get(a.path) ?? -1)
+    return dm !== 0 ? dm : (order.get(a) ?? 0) - (order.get(b) ?? 0)
+  })
+}
+
 export const grepTool: Tool = {
   name: GREP,
   // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
   maxResultSizeChars: 20_000,
-  description: '搜索文件内容（ripgrep regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。',
+  description:
+    '搜索文件内容（ripgrep regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。head_limit=结果上限（默认 250，0=无限）；结果按文件最近修改时间排序（最新在前）。',
   parameters: {
     type: 'object',
     properties: {
       pattern: { type: 'string', description: '搜索正则（ripgrep regex 语法）' },
       path: { type: 'string', description: '搜索目录/文件（默认当前工作目录）' },
+      head_limit: {
+        type: 'number',
+        description: `结果条数上限（默认 ${GREP_DEFAULT_HEAD_LIMIT}；0 = 不截断）。超限截断并提示，可收窄 pattern 缩小范围。`,
+        minimum: 0,
+      },
     },
     required: ['pattern'],
   },
   async run(input) {
     const pattern = input.pattern as string
     const path = typeof input.path === 'string' ? input.path : undefined
+    // head_limit 参数（模型可控，0 = 无限；缺省 250）——回炉2 对齐上游 Grep head_limit
+    const headLimit =
+      typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
     try {
-      // --json -n：NDJSON 结构化输出
-      const stdout = await runRg(['--json', '-n', pattern], path)
+      // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件
+      const stdout = await runRg(['--json', '-n', '--hidden', pattern], path)
       const matches: GrepMatch[] = []
       for (const line of stdout.split('\n')) {
         if (!line.trim()) continue
@@ -81,13 +113,23 @@ export const grepTool: Tool = {
               lineNumber: obj.data.line_number ?? 0,
               line: obj.data.lines?.text?.trim() ?? '',
             })
-            if (matches.length >= GREP_MAX_MATCHES) break
+            if (headLimit !== 0 && matches.length >= headLimit) break
           }
         } catch {
           // 忽略坏行
         }
       }
-      return { kind: 'success', output: { matches, total: matches.length } }
+      const truncated = headLimit !== 0 && matches.length >= headLimit
+      const sorted = await sortByMtimeNewest(matches)
+      const output = {
+        matches: sorted,
+        total: sorted.length,
+        truncated,
+        ...(truncated
+          ? { notice: `结果已截断（head_limit=${headLimit}）。收窄 pattern 或换更精确 path 缩小范围。` }
+          : {}),
+      }
+      return { kind: 'success', output }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }
@@ -96,7 +138,8 @@ export const grepTool: Tool = {
 
 export const globTool: Tool = {
   name: GLOB,
-  description: '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。',
+  description:
+    '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。',
   parameters: {
     type: 'object',
     properties: {
@@ -110,16 +153,26 @@ export const globTool: Tool = {
     const rawPath = typeof input.path === 'string' ? input.path : undefined
     const searchPath = rawPath ? resolve(rawPath) : process.cwd()
     try {
-      const stdout = await runRg(['--files', '--sort', 'path', '--glob', pattern], rawPath)
+      // --files --sort=modified --hidden：rg 原生 mtime 升序 → 反转得最新在前（取向记录见 spec/grep-glob.md）
+      const stdout = await runRg(['--files', '--sort=modified', '--hidden', '--glob', pattern], rawPath)
       // 统一转相对 searchPath（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
-      const files = stdout.split('\n')
+      const all = stdout.split('\n')
         .filter((l) => l.trim())
         .map((l) => {
           const abs = isAbsolute(l) ? l : resolve(searchPath, l)
           return relative(searchPath, abs)
         })
-        .slice(0, GLOB_MAX_RESULTS)
-      return { kind: 'success', output: { files } }
+        .reverse() // mtime 升序 → 最新在前
+      const truncated = all.length > GLOB_MAX_RESULTS
+      const files = truncated ? all.slice(0, GLOB_MAX_RESULTS) : all
+      const output = {
+        files,
+        truncated,
+        ...(truncated
+          ? { notice: `结果已截断（前 ${GLOB_MAX_RESULTS}）。用更精确的 pattern/path 缩小范围。` }
+          : {}),
+      }
+      return { kind: 'success', output }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }

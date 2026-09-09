@@ -34,6 +34,9 @@ export const editTool: Tool = {
     }
 
     const count = content.split(oldString).length - 1
+    if (oldString === newString) {
+      return { kind: 'error', message: 'edit: old_string 与 new_string 相同（无改动），检查是否忘了改 new_string' }
+    }
     if (count === 0) {
       return { kind: 'error', message: `edit: old_string not found（文件可能已变，先 read_file）` }
     }

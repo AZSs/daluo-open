@@ -60,7 +60,49 @@ describe('grepTool', () => {
   })
 })
 
-describe('globTool', () => {
+describe('grep head_limit（回炉2）', () => {
+  it('head_limit 截断 → matches 受限 + truncated/notice', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), Array.from({ length: 5 }, (_, i) => `hit line ${i}`).join('\n'), 'utf8')
+    const result = await grepTool.run({ pattern: 'hit line', path: repo, head_limit: 2 })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: unknown[]; total: number; truncated: boolean; notice?: string }
+      expect(out.matches.length).toBe(2)
+      expect(out.truncated).toBe(true)
+      expect(out.notice).toContain('截断')
+    }
+  })
+
+  it('head_limit=0 → 不截断（全量）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), Array.from({ length: 5 }, (_, i) => `hit ${i}`).join('\n'), 'utf8')
+    const result = await grepTool.run({ pattern: 'hit', path: repo, head_limit: 0 })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: unknown[]; truncated: boolean }
+      expect(out.matches.length).toBe(5)
+      expect(out.truncated).toBe(false)
+    }
+  })
+})
+
+describe('glob 截断（回炉2）', () => {
+  it('结果超 100 → truncated/notice + 前 100', async () => {
+    const repo = await tempRepo()
+    for (let i = 0; i < 105; i++) await writeFile(join(repo, `f${String(i).padStart(3, '0')}.txt`), '', 'utf8')
+    const result = await globTool.run({ pattern: '*.txt', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { files: string[]; truncated: boolean; notice?: string }
+      expect(out.files.length).toBe(100)
+      expect(out.truncated).toBe(true)
+      expect(out.notice).toContain('截断')
+    }
+  })
+})
+
+describe('globTool 基本（回炉2 回归）', () => {
   it('找匹配文件（忽略 node_modules）', async () => {
     const repo = await tempRepo()
     await writeFile(join(repo, 'a.ts'), '', 'utf8')
@@ -79,3 +121,4 @@ describe('globTool', () => {
     }
   })
 })
+

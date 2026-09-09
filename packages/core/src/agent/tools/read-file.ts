@@ -68,6 +68,10 @@ export const readFileTool: Tool = {
             .slice(offset !== undefined ? offset - 1 : 0, limit !== undefined ? (offset ?? 1) - 1 + limit : undefined)
             .join('\n')
         : content
+      // 空文件提示（对齐上游 Read 空文件警告；避免模型把空结果当「读取失败」）
+      if (!offset && !limit && content === '') {
+        return { kind: 'success', output: '(空文件——无内容可读)' }
+      }
       // 护栏 4（上游 token cap 近似）：单次返回超字符上限 → 引导缩 limit（防宽行分段把 100KB+ 整进上下文）
       if (text.length > MAX_READ_OUTPUT_CHARS) {
         return {
