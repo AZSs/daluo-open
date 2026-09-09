@@ -93,7 +93,7 @@
 - **判据**：构造超预算会话 → 下一 request 发送前自动 compact → fold=摘要+保留窗口且 tool 配对完整；重放同态；LLM 摘要模板产出含 9 段要求（mock llm 断言）；熔断生效。
 - **涉及**：session/compaction.ts（+compact-prompt.ts）、agent/request-step.ts、agent/runner.ts、agent/chat.ts；spec/compaction.md、session-event.md；compaction.test 扩展 + chat 测试。
 
-### 回炉 4：policy / sandbox 多档 Profile + bash 规则 DSL
+### 回炉 4：policy / sandbox 多档 Profile + bash 规则 DSL —— ✅ 完成（`1aedcb3`）
 
 - **现状浅点**：createPolicy 单档（cwd 白名单 + DEFAULT_FORBIDDEN **子串** + ask paths/commands 子串）；子串匹配脆弱（`rm -rf /` 子串防不住变体，如 `rm -rf --no-preserve-root /` 带参数重排）；无 Profile 档位概念；sandbox-exec 黑名单单档写死（禁写破坏面 + 禁网），无读白名单/域名放行参数。
 - **上游锚点（sirius 已实读 + claudecode 对照）**：
@@ -110,7 +110,7 @@
 - **涉及**：agent/policy.ts（+bash-rules 分词模块）、tools/sandbox.ts、cli-shared applyDefaultPolicy（profile 档 + DSL 装配）；spec/policy.md（+c1 演进节）；policy/sandbox 测试重写。compat-sirius 施工队列 #4。
 - **现有测试将变**：policy.test / policy-loop / permission-ask 的禁命令断言从子串语义改 DSL 语义。
 
-### 回炉 5：memory recall 预算滤噪
+### 回炉 5：memory recall 预算滤噪 —— ✅ 完成（`c945f9d`）
 
 - **现状浅点**：recall 是大小写不敏感子串检索（key/content 含 query 即中），无相关性排序、无结果上限/预算、无单条截断——project 记忆多后命中一堆噪音全文灌给 LLM；无「本次已见去重」。
 - **上游锚点（claudecode memdir 已实读 + sirius 对照）**：
