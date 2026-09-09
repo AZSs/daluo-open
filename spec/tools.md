@@ -46,6 +46,10 @@ export type ToolOutcome =
 ```
 
 - Tool 接口在 core（tool-dispatch step 要调用/注册工具）——**内核定义抽象，不反向依赖实现**。
+- **文件状态门（演进，spec/refactor-plan 回炉2 地基 + `agent/file-gate.ts`）**：dispatch 层统一文件门（readSet + fileState run 态）——
+  **read 去重**（同 offset/limit + 文件未变 + 非 dirty → 返回「内容未变」stub 引用上文，对齐上游 file_unchanged）；
+  **write_file 覆盖已存在文件须先 read_file**（新文件直接写）；**edit/write 防陈旧**（读后 mtime 变 → 拒，对齐上游 code3/7）。
+  我方 write/edit 成功更新 stamp + dirty（去重失效、链式 edit 可续）。工具 run 不再自判 read-first（门在 dispatch）。
 - **结果预算声明（演进，spec/result-budget.md）**：`Tool` 增可选 `maxResultSizeChars`（字符）——dispatch 层统一字符预算（A 级单结果 + B 级每批聚合），超限额落盘 `tool-results/` + persisted-output stub（模型可 read 续读完整）；缺省 50k、声明更小取 min、**Infinity = 永不落盘**（read，自身语义护栏限尺寸）。执行旋钮，不喂 LLM。工具不再各自截断（bash capOutput 贴片已移除）。
 - 三工具实现同放 `core/src/agent/tools/`，同仓同版。
 

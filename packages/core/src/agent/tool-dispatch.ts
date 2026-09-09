@@ -12,19 +12,30 @@ import type { PendingToolCall } from '../hooks/decision-points.ts'
 import { isPolicyDenied, isPolicyAsk } from './policy.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
-import { EDIT, READ_FILE } from './tools/names.ts'
+import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
+import { EDIT, READ_FILE, WRITE_FILE } from './tools/names.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
   return [...log.state.toolCalls.values()].filter((c) => !('output' in c))
 }
 
-/** 单 call 执行（决策点 + policy + ask 确认 + schema 校验 + tool.run）→ 最终事件 output。可并发。 */
+/** 从已校验 input 取 path（文件工具）与 read 窗口。 */
+function fileArgs(parseData: unknown): { path?: string; slice?: ReadSlice } {
+  const d = (parseData ?? {}) as Record<string, unknown>
+  const path = typeof d.path === 'string' ? d.path : undefined
+  const offset = typeof d.offset === 'number' ? d.offset : undefined
+  const limit = typeof d.limit === 'number' ? d.limit : undefined
+  return { path, slice: offset !== undefined || limit !== undefined ? { offset, limit } : undefined }
+}
+
+/** 单 call 执行（决策点 + policy + ask 确认 + schema 校验 + 文件门 + tool.run）→ 最终事件 output。可并发。 */
 async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: Record<string, import('./tool.ts').Tool>,
   call: { toolCallId: string; toolName: string; input: unknown },
   readSet: Set<string>,
+  fileState: FileState,
   askUser?: (question: string) => Promise<boolean>,
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
@@ -61,15 +72,28 @@ async function executeCall(
     const issues = parse.error.issues.map((i) => i.message).join('; ')
     return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
   }
-  // read-first 门（spec/edit-tool.md）：edit 前须 read_file 过该文件
-  const inputPath = typeof parse.data.path === 'string' ? parse.data.path : undefined
-  if (approved.toolName === EDIT && inputPath && !readSet.has(inputPath)) {
-    return { toolCallId: call.toolCallId, ...meta, output: { error: `edit 需先 read_file：${inputPath}` } }
+  // 文件门（spec/file-gate.ts，回炉2 地基）：read 去重 + write/edit read-first/防陈旧
+  const { path: inputPath, slice } = fileArgs(parse.data)
+  const fileTool: 'read_file' | 'write_file' | 'edit' | undefined =
+    approved.toolName === READ_FILE || approved.toolName === WRITE_FILE || approved.toolName === EDIT
+      ? (approved.toolName as 'read_file' | 'write_file' | 'edit')
+      : undefined
+  if (inputPath && fileTool) {
+    const gate = await gateFileAccess({
+      tool: fileTool,
+      path: inputPath,
+      slice: fileTool === READ_FILE ? slice : undefined,
+      state: fileState,
+      readSet,
+    })
+    if (gate.action === 'deny') return { toolCallId: call.toolCallId, ...meta, output: { error: gate.message } }
+    if (gate.action === 'dedupe') return { toolCallId: call.toolCallId, ...meta, output: gate.output } // 跳过真读
   }
   const outcome = await tool.run(parse.data as Record<string, unknown>)
-  // read_file 成功 → 记 readSet（后续 edit 放行）
-  if (approved.toolName === READ_FILE && outcome.kind === 'success' && inputPath) {
-    readSet.add(inputPath)
+  // 工具成功 → 记 run 态：read 记窗口（同窗去重）；write/edit 置 dirty（内容已非上次 read，去重失效）+ 更新 mtime
+  if (outcome.kind === 'success' && inputPath && fileTool) {
+    readSet.add(inputPath) // 我方 read/创建/改写后视为「已知内容」，后续 edit/write 放行
+    await recordFileState({ tool: fileTool, path: inputPath, slice: fileTool === READ_FILE ? slice : undefined, state: fileState })
   }
   return {
     toolCallId: call.toolCallId,
@@ -96,10 +120,11 @@ export function createToolDispatchStep(): Step {
         throw new Error('tool-dispatch: 日志中无待执行的 tool-call')
       }
 
-      // 段1：执行并行（Promise.all 保 calls 顺序）；readSet 跨轮（read-first 门，ctx 装配）
+      // 段1：执行并行（Promise.all 保 calls 顺序）；readSet/fileState 跨轮（read-first + 文件门，ctx 装配）
       const readSet = ctx.readSet ?? new Set<string>()
+      const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       const executions = await Promise.all(
-        calls.map((call) => executeCall(decision, tools, call, readSet, ctx.askUser)),
+        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser)),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。
