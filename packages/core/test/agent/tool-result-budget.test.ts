@@ -7,6 +7,7 @@ import { Context } from '@daluo/cordis'
 import {
   applySingleBudget, budgetTurn, buildPersistedStub, DEFAULT_MAX_RESULT_SIZE_CHARS,
   effectiveResultLimit, inlineElide, PREVIEW_CHARS, resultContentLength, resultPersistText,
+  type ResultBudgetItem,
 } from '../../src/agent/tool-result-budget.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
@@ -36,12 +37,18 @@ describe('预算辅助纯函数', () => {
     expect(effectiveResultLimit(1_000_000)).toBe(DEFAULT_MAX_RESULT_SIZE_CHARS)
   })
 
-  it('resultContentLength/resultPersistText：string 按字长、object 按 JSON', () => {
-    expect(resultContentLength('abc')).toBe(3)
+  it('resultContentLength/resultPersistText：一律按模型可见序列化（string 带引号/转义）、对象 pretty 多行', () => {
+    // I2：to-llm 对 output 一律 JSON.stringify，string 也计引号/换行转义（比 raw 略大）
+    expect(resultContentLength('abc')).toBe(JSON.stringify('abc').length)
+    expect(resultContentLength('abc')).toBeGreaterThan(3)
+    expect(resultContentLength('a\n'.repeat(10))).toBe(JSON.stringify('a\n'.repeat(10)).length)
     expect(resultContentLength({ a: 1 })).toBe(JSON.stringify({ a: 1 }).length)
     expect(resultContentLength(undefined)).toBe(0)
     expect(resultPersistText('raw')).toBe('raw')
-    expect(resultPersistText({ a: 1 })).toBe('{"a":1}')
+    // D3：对象落盘 pretty JSON（多行 → read_file 可 offset/limit 行切片续读）
+    const pretty = resultPersistText({ a: 1 })
+    expect(pretty).toContain('"a": 1')
+    expect(pretty).toContain('\n')
   })
 
   it('buildPersistedStub：含路径/预览/尺寸，确定性；预览按新行边界切', () => {
@@ -67,52 +74,54 @@ describe('A 级单结果预算', () => {
   it('> 限额 → 落盘文件存在 + output 变 stub（含路径）', async () => {
     const dir = await tempDir()
     const full = bigText(DEFAULT_MAX_RESULT_SIZE_CHARS + 1000)
-    const { output } = await applySingleBudget(
-      { toolCallId: 'call_1', toolName: 'bash', output: full },
-      dir,
-    )
-    expect(output).toContain('<persisted-output>')
-    expect(String(output)).toContain(join(dir, 'call_1.txt'))
+    const item: ResultBudgetItem = { toolCallId: 'call_1', toolName: 'bash', output: full }
+    await applySingleBudget(item, dir)
+    expect(item.output).toContain('<persisted-output>')
+    expect(String(item.output)).toContain(join(dir, 'call_1.txt'))
+    expect(item.rawLen).toBeNull() // 已落盘 → 不计批预算
     const fileContent = await readFile(join(dir, 'call_1.txt'), 'utf8')
     expect(fileContent).toBe(full) // 全文落盘
   })
 
   it('≤ 限额 → 原样不动', async () => {
     const dir = await tempDir()
-    const { output } = await applySingleBudget(
-      { toolCallId: 'call_1', toolName: 'bash', output: bigText(100) },
-      dir,
-    )
-    expect(output).toBe(bigText(100))
+    const item = { toolCallId: 'call_1', toolName: 'bash', output: bigText(100) }
+    await applySingleBudget(item, dir)
+    expect(item.output).toBe(bigText(100))
     await expect(stat(join(dir, 'call_1.txt'))).rejects.toThrow()
   })
 
-  it('无产物根 → 内联省略（无文件、仍把大头移出上下文）', async () => {
-    const { output } = await applySingleBudget(
-      { toolCallId: 'call_1', toolName: 'bash', output: bigText(DEFAULT_MAX_RESULT_SIZE_CHARS + 1000) },
-      undefined,
-    )
-    expect(String(output)).toContain('输出过大')
-    expect(String(output)).not.toContain('Full output saved to')
+  it('无产物根 → 内联省略（无文件、仍把大头移出上下文），rawLen null 不可再压', async () => {
+    const item: ResultBudgetItem = { toolCallId: 'call_1', toolName: 'bash', output: bigText(DEFAULT_MAX_RESULT_SIZE_CHARS + 1000) }
+    await applySingleBudget(item, undefined)
+    expect(String(item.output)).toContain('输出过大')
+    expect(String(item.output)).not.toContain('Full output saved to')
+    expect(item.rawLen).toBeNull()
   })
 
-  it('Infinity（read 例外）→ 永不落盘，原样返回', async () => {
+  it('Infinity（read 例外）→ 永不落盘，原样返回，rawLen null', async () => {
     const dir = await tempDir()
-    const { output, rawLen } = await applySingleBudget(
-      { toolCallId: 'call_r', toolName: 'read_file', output: bigText(200_000), maxResultSizeChars: Number.POSITIVE_INFINITY },
-      dir,
-    )
-    expect(output).toBe(bigText(200_000))
-    expect(rawLen).toBeNull()
+    const raw = bigText(200_000)
+    const item: ResultBudgetItem = { toolCallId: 'call_r', toolName: 'read_file', output: raw, maxResultSizeChars: Number.POSITIVE_INFINITY }
+    await applySingleBudget(item, dir)
+    expect(item.output).toBe(raw)
+    expect(item.rawLen).toBeNull()
   })
 
   it('声明更小限额（grep 20k）→ 生效更小', async () => {
     const dir = await tempDir()
-    const { output } = await applySingleBudget(
-      { toolCallId: 'call_g', toolName: 'grep', output: bigText(30_000), maxResultSizeChars: 20_000 },
-      dir,
-    )
-    expect(String(output)).toContain('<persisted-output>')
+    const item = { toolCallId: 'call_g', toolName: 'grep', output: bigText(30_000), maxResultSizeChars: 20_000 }
+    await applySingleBudget(item, dir)
+    expect(String(item.output)).toContain('<persisted-output>')
+  })
+
+  it('string 换行多的内容 measure 用序列化长度（I2：换行转义使其比 raw 大，触发预算更早）', async () => {
+    const dir = await tempDir()
+    // raw 40k < 限额 50k，但每个换行 JSON 转义 \n 使序列化 ~60k > 限额 → 触发落盘
+    const raw = 'a\n'.repeat(20_000) // raw 长 40k
+    const item = { toolCallId: 'call_nl', toolName: 'bash', output: raw }
+    await applySingleBudget(item, dir)
+    expect(String(item.output)).toContain('<persisted-output>')
   })
 })
 
@@ -145,7 +154,7 @@ describe('B 级每批聚合预算', () => {
     expect(outputs.every((o) => !String(o).startsWith('<persisted-output>'))).toBe(true)
   })
 
-  it('无产物根 → 批预算退化为各结果 A 级内联（各自有界，无批落盘）', async () => {
+  it('无产物根 → 仅 A 级各自主限（每项 ≤ 限额），批聚合需产物根（spec §7 诚实语义）', async () => {
     const items = Array.from({ length: 5 }, (_, i) => ({
       toolCallId: `call_${i}`,
       toolName: 'bash',
@@ -153,7 +162,24 @@ describe('B 级每批聚合预算', () => {
     }))
     const outputs = await budgetTurn(items, undefined)
     for (const o of outputs) {
-      expect(String(o).length).toBeLessThan(DEFAULT_MAX_RESULT_SIZE_CHARS + 500) // 各自有界
+      expect(String(o).length).toBeLessThan(DEFAULT_MAX_RESULT_SIZE_CHARS) // A 保证每项 ≤ 限额
+    }
+  })
+
+  it('产物根 mkdir 失败（dir 是已有文件）→ 整批退化 A-only：超限项内联省略有界，无 stub、无全量泄漏（D1）', async () => {
+    const dir = await tempDir()
+    const blocker = join(dir, 'not-a-dir')
+    await writeFile(blocker, 'x', 'utf8') // 让 mkdir(blocker) 失败 → budgetTurn 退化
+    const items = Array.from({ length: 6 }, (_, i) => ({
+      toolCallId: `call_${i}`,
+      toolName: 'bash',
+      output: bigText(45_000),
+    }))
+    const outputs = await budgetTurn(items, blocker)
+    for (const o of outputs) {
+      expect(String(o).length).toBeLessThan(DEFAULT_MAX_RESULT_SIZE_CHARS + 500) // 每项有界（含超限被内联的）
+      expect(String(o)).not.toContain('<persisted-output>') // 无 stub（没落盘）
+      expect(String(o)).not.toContain('Full output saved to')
     }
   })
 })
@@ -195,6 +221,8 @@ describe('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）'
       expect(String(output)).toContain('<persisted-output>')
       const m = String(output).match(/saved to: ([^\n]+)/)
       expect(m).toBeTruthy()
+      // 产物根按 sessionId 嵌套（防跨会话 toolCallId 覆盖）
+      expect(m![1]!.trim()).toContain(join(resultsRoot, 's1'))
       // 溢出文件真实落盘，内容 = 全文（模型可 read_file 续读）
       const filePath = m![1]!.trim()
       const full = await readFile(filePath, 'utf8')
