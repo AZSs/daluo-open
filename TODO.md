@@ -125,7 +125,10 @@
   - 模型 fallback：chain 首=请求方生效 model（决策点 override 不被顶掉）+ fallbackModels，capacity 529/429 逐模型整轮重发（不跨 provider）
   - 流式 usage 末块累计；env 可选 DALUO_LLM_MAX_RETRIES / DALUO_LLM_FALLBACK_MODELS
   - llm 系 35 用例（retry.test 15 净新增）；llm.transport 演进 spec 落定（含不移植清单）
-- [ ] **回炉2 工具集语义**（fileState run 态地基 → read 去重/提示 + write read-first 覆盖门 + bash 超时 120s + grep head_limit/mtime + glob mtime/截断提示 + edit 特判）
+- [x] **回炉2 工具集语义** — `60b5cbd`（2a 文件门地基）+ `9e30972`（2b 工具语义）
+  - **2a file-gate.ts run 态**：read 去重（同窗口+未变 → 「内容未变」引用上文，对齐 file_unchanged）+ write 覆盖须先 read + edit/write 防陈旧（读后 mtime 变拒，对齐 code3/7）+ 我方 write/edit 后 dirty/更新 mtime（链式 edit 可续）；dispatch 统一门 + readSet/fileState ctx
+  - **2b**：grep `head_limit`（默认 250，0=无限）+ truncated/notice + mtime 降序 + `--hidden`；glob 超 100 truncated/notice + mtime 排序；bash 默认超时 120s（上限 600s 入 schema）；edit old==new 拒；read 空文件提示
+  - 测试：file-gate 8 + edit-loop write 覆盖未读被拦 + grep/glob 截断 3 + 全量 281 绿
 - [ ] **回炉3 compaction**（token 预算估算触发 + request 发送前预算检查；LLM 9 段摘要模板 + ruleSummary 兜底；保留窗口 tool 配对）
 - [ ] **回炉4 policy/sandbox**（Profile 三档 gate + bash 规则 DSL token first-match 替代子串 + 只读白名单 + sandbox 参数化）
 - [ ] **回炉5 memory recall**（相关性排序 + top-N + 单条截断 + 超限提示，滤噪防灌爆）
