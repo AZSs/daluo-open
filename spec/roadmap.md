@@ -76,7 +76,7 @@
 > **施工清单见 `spec/compat-sirius.md`**（2026-09-09 实读本地 sirius/sirius-base 能力文档建立——sirius 36+ 工具/分层记忆/actor/workflow/权限三态/MCP/LSP/eval 全貌 × daluo 状态逐项对照 + 施工队列）。以下 C1–C4 是该清单前几项，按队列逐个做并从清单移除。
 > 这些是 sirius 有、daluo 对齐时按需长的——不铺空壳，每个到锚点才做（sirius-base「承诺 50+ provider 只做 1」之债）。
 
-- C1 权限交互 ask-user（sirius allow/ask/deny 三态 + question 原语——daluo 现只有 deny，无用户确认通道）
+- ~~C1 权限交互 ask-user~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态 + chat confirm 通道
 - C2 MCP 客户端接外部工具（sirius 已接 local stdio + remote http/OAuth）
 - C3 代码理解（LSP/语义——agent 改大代码库依赖）
 - C4 Linux/容器沙箱扩展（当前 macOS sandbox-exec only）
