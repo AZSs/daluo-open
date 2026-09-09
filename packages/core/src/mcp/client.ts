@@ -1,0 +1,182 @@
+/**
+ * MCP 客户端 v1（spec/mcp-client.md，roadmap C2）：local stdio——JSON-RPC 2.0 over stdio（newline-delimited JSON）。
+ * 自研最小实现，不引重型 SDK：spawn 子进程 → initialize 握手 → tools/list → 每工具注册成 daluo Tool（run → tools/call）。
+ * 进程常驻（open 一次复用）；按 id 配对 pending、单写口、请求超时；会话结束 close() kill。
+ * 协议错/子进程退出/超时 → 结构化 error（工具 {kind:'error'} 回 LLM）。
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+
+/** MCP stdio server 启动配置。 */
+export interface McpServerConfig {
+  command: string
+  args?: string[]
+  cwd?: string
+  env?: Record<string, string>
+  /** 单请求超时 ms（缺省 15s）。 */
+  timeoutMs?: number
+  /** stderr/协议调试日志（缺省静默）。 */
+  log?: (line: string) => void
+}
+
+export interface McpToolDecl {
+  name: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+}
+
+interface JsonRpcMessage {
+  jsonrpc?: string
+  id?: number | string
+  method?: string
+  params?: unknown
+  result?: unknown
+  error?: { code: number; message: string; data?: unknown }
+}
+
+interface Pending {
+  resolve: (value: unknown) => void
+  reject: (err: Error) => void
+  timer: NodeJS.Timeout
+}
+
+export class McpStdioClient {
+  private child: ChildProcessWithoutNullStreams | undefined
+  private opened = false
+  private nextId = 1
+  private readonly pending = new Map<number | string, Pending>()
+  private buf = ''
+  private readonly cfg: McpServerConfig
+
+  constructor(cfg: McpServerConfig) {
+    this.cfg = cfg
+  }
+
+  private get log(): (s: string) => void {
+    return this.cfg.log ?? (() => undefined)
+  }
+
+  /** 连接并握手（幂等）。失败 fail loud。 */
+  async open(): Promise<void> {
+    if (this.opened) return
+    const child = spawn(this.cfg.command, this.cfg.args ?? [], {
+      cwd: this.cfg.cwd,
+      env: { ...process.env, ...this.cfg.env },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.child = child
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (d: string) => this.onData(d))
+    child.stderr.on('data', (d: string) => this.log(`[stderr] ${String(d).trimEnd()}`))
+    child.on('error', (err) => this.failAll(new Error(`MCP spawn 失败：${err.message}`)))
+    child.on('exit', (code) => {
+      this.opened = false
+      this.failAll(new Error(`MCP 子进程退出 code=${code ?? 'null'}`))
+    })
+    this.opened = true
+    try {
+      await this.request(
+        'initialize',
+        { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'daluo', version: '0.1.0' } },
+      )
+      this.notify('notifications/initialized', {})
+    } catch (err) {
+      this.close()
+      throw err
+    }
+  }
+
+  /** 列工具声明。须先 open（自动 open）。 */
+  async listTools(): Promise<McpToolDecl[]> {
+    if (!this.opened) await this.open()
+    const res = await this.request('tools/list', {})
+    const tools = (res as { tools?: McpToolDecl[] } | null)?.tools ?? []
+    return tools
+  }
+
+  /** 调工具。返回文本内容 + 是否错误。 */
+  async callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
+    if (!this.opened) await this.open()
+    const res = (await this.request('tools/call', { name, arguments: args })) as {
+      content?: { type?: string; text?: string }[]
+      isError?: boolean
+    } | null
+    const text = (res?.content ?? [])
+      .filter((c) => c.type === 'text' && c.text !== undefined)
+      .map((c) => c.text)
+      .join('\n')
+    const isError = res?.isError === true
+    if (isError && !text) return { content: `MCP 工具 ${name} 返回 error（无文本）`, isError: true }
+    return { content: text || '(无输出)', isError }
+  }
+
+  /** 关连接（kill 子进程）。 */
+  close(): void {
+    const child = this.child
+    this.child = undefined
+    this.opened = false
+    if (child && !child.killed) child.kill()
+    this.failAll(new Error('MCP 连接已关闭'))
+  }
+
+  /** 发 JSON-RPC 请求，等对应 id 响应（超时抛错）。 */
+  private request(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+    if (!this.child || this.child.killed) return Promise.reject(new Error('MCP 未连接'))
+    const id = this.nextId++
+    const timeout = timeoutMs ?? this.cfg.timeoutMs ?? 15_000
+    return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`MCP 请求超时（${timeout}ms）：${method}`))
+      }, timeout)
+      this.pending.set(id, { resolve, reject, timer })
+      this.write({ jsonrpc: '2.0', id, method, params })
+    })
+  }
+
+  /** 通知（无 id，不需要响应）。 */
+  private notify(method: string, params: unknown): void {
+    this.write({ jsonrpc: '2.0', method, params })
+  }
+
+  private write(obj: JsonRpcMessage): void {
+    if (!this.child || this.child.stdin.destroyed) throw new Error('MCP 未连接/已关闭')
+    this.child.stdin.write(`${JSON.stringify(obj)}\n`)
+  }
+
+  private onData(chunk: string): void {
+    this.buf += chunk
+    let idx: number
+    while ((idx = this.buf.indexOf('\n')) >= 0) {
+      const line = this.buf.slice(0, idx).trim()
+      this.buf = this.buf.slice(idx + 1)
+      if (!line) continue
+      this.handleLine(line)
+    }
+  }
+
+  private handleLine(line: string): void {
+    let msg: JsonRpcMessage
+    try {
+      msg = JSON.parse(line) as JsonRpcMessage
+    } catch {
+      this.log(`[坏行] ${line}`)
+      return
+    }
+    // 无 id = 通知/事件 → 忽略（v1 不做 server→client 请求）
+    if (msg.id === undefined) return
+    const p = this.pending.get(msg.id)
+    if (!p) return
+    this.pending.delete(msg.id)
+    clearTimeout(p.timer)
+    if (msg.error) p.reject(new Error(`MCP ${msg.error.code}: ${msg.error.message}`))
+    else p.resolve(msg.result)
+  }
+
+  private failAll(err: Error): void {
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer)
+      p.reject(err)
+    }
+    this.pending.clear()
+  }
+}
