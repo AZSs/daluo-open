@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { editTool, readFileTool } from '../../src/agent/tools/index.ts'
+import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 
 /** read-first 门集成（spec/edit-tool.md）：edit 未 read_file 被拦、read 后放行（AgentRunner + mock LLM）。 */
 
@@ -102,6 +102,36 @@ describe('read-first 门（dispatch 层）', () => {
     const log = await EventLog.restore(logFile)
     const editResult = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e')
     expect(editResult?.type === 'tool/result' ? editResult.output : null).not.toMatchObject({ error: expect.anything() })
+    await decision.fiber.dispose()
+  })
+
+  it('write_file 覆盖已存在文件但未先 read_file → 被拦（回炉2 文件门）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'doc.txt')
+    await writeFile(file, '旧内容\n', 'utf8')
+
+    // mock LLM：第一轮直接 write（覆盖，没先 read）
+    const { llm } = sequencedLlm([
+      { toolCalls: [{ id: 'call_w', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: file, content: '新内容\n' }) }] },
+      { content: '需要先读' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+
+    const result = await runner.run({
+      prompt: '覆盖 doc.txt', sessionId: 's1', logFile, llm, decision,
+      tools: [editTool, readFileTool, writeFileTool],
+    })
+
+    expect(result.reply).toContain('先读')
+    const log = await EventLog.restore(logFile)
+    const denied = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_w')
+    expect(denied?.type === 'tool/result' ? denied.output : null).toMatchObject({
+      error: expect.stringContaining('需先 read_file'),
+    })
+    // 文件未被覆盖（旧内容保留）
+    await expect(import('node:fs/promises').then((fs) => fs.readFile(file, 'utf8'))).resolves.toBe('旧内容\n')
     await decision.fiber.dispose()
   })
 })

@@ -135,14 +135,17 @@ export class AgentRunner {
           }),
       })
     }
-    // read-first 门 readSet（spec/edit-tool.md）：单 run 内 tool 循环共享，跨 run 重新 read（防过期）
+    // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts 回炉2）：
+    // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()
+    const fileState = new Map<string, import('./file-gate.ts').FileStamp>()
     const scheduler = new Scheduler([createRequestStep(), createToolDispatchStep()], 'request')
     await scheduler.run(log, {
       llm: input.llm,
       decision: input.decision,
       tools: toolsMap,
       readSet,
+      fileState,
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
     })

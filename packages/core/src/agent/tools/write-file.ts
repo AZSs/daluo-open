@@ -6,7 +6,8 @@ import { WRITE_FILE } from './names.ts'
 
 export const writeFileTool: Tool = {
   name: WRITE_FILE,
-  description: '写入内容到指定路径（自动创建父目录）。覆盖已存在文件。',
+  description:
+    '写入内容到指定路径（自动创建父目录）。覆盖已存在文件前须先用 read_file 查看过该文件（dispatch 强制，防覆盖未知内容）；新建文件可直接写。',
   parameters: {
     type: 'object',
     properties: {
