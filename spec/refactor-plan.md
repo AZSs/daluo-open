@@ -76,7 +76,7 @@
 - **涉及**：tools/read-file.ts、write-file.ts、edit.ts、grep-glob.ts、bash.ts（超时）、tool-dispatch.ts（fileState run 态）；spec: tools.md、edit-tool.md、grep-glob.md（各自同 commit 更新）。
 - **现有测试将变**：read-file.test（加去重/提示）、write-file/edit 测试（加 read-first 覆盖门/防陈旧）、grep-glob.test（head_limit/排序/文案）。
 
-### 回炉 3：compaction 模板细化 + token 预算驱动
+### 回炉 3：compaction 模板细化 + token 预算驱动 —— ✅ 完成（`7d1589d`）
 
 - **现状浅点**：触发只按**消息条数**（runner autoCompact.maxMessages 40），无 token/context 预算；ruleSummary 是确定性 200 字符首尾截断（无 LLM 摘要选项接线）；compaction 在 runner.run **结束后**触发（当轮/长 tool 循环内不生效——超预算发生在 request 组装时已灌满）；保留窗口 keepMessages 只是尾部消息数，未显式保 tool-call/result 配对。
 - **上游锚点（claudecode 已实读）**：
