@@ -161,23 +161,45 @@ export class MemoryLog {
   }
 
   /**
-   * recall 相关性排序（演进）：key 命中 > content 命中；key 精确 > 前缀 > 子串。
-   * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方工具做，避免记忆语义耦合展示预算）。
+   * recall 相关性排序（演进）：key 精确 > 前缀 > 子串 > content 命中；再叠加**词元/中文 bigram 重叠**分——
+   * 真实提问常含多余词，整句子串难命中正文；拆成 latin 词元 + CJK bigram 后按「出现词元数」加分，重叠≥1 即候选。
+   * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方做）。
    */
   recallRanked(query: string): MemoryFact[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
+    const terms = splitQueryTerms(q)
     const scored: { f: MemoryFact; score: number }[] = []
     for (const f of this.current.facts.values()) {
       const k = f.key.toLowerCase()
       const c = f.content.toLowerCase()
       let score = 0
-      if (k === q) score += 6
-      else if (k.startsWith(q)) score += 5
-      else if (k.includes(q)) score += 4
-      if (c.includes(q)) score += 1
+      if (k === q) score += 10
+      else if (k.startsWith(q)) score += 9
+      else if (k.includes(q)) score += 8
+      if (c.includes(q)) score += 3 // 整句直接命中 content
+      for (const t of terms) {
+        if (k.includes(t)) score += 2
+        else if (c.includes(t)) score += 1
+      }
       if (score > 0) scored.push({ f, score })
     }
     return scored.sort((a, b) => (b.score - a.score) || (a.f.seq - b.f.seq)).map((s) => s.f)
   }
+}
+
+/** 查询拆词元：latin 词（≥2）+ CJK run（整段 ≥2 或 ≥3 时补每相邻双字 bigram）。供召回/测试。 */
+export function splitQueryTerms(q: string): string[] {
+  const out = new Set<string>()
+  for (const w of q.split(/[^a-z0-9]+/)) {
+    if (w.length >= 2) out.add(w)
+  }
+  const cjkRun = q.match(/[一-龥]+/g) ?? []
+  for (const run of cjkRun) {
+    if (run.length >= 2) out.add(run)
+    if (run.length >= 3) {
+      for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2))
+    }
+  }
+  return [...out]
 }

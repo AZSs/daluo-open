@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MemoryLog, MemoryEvent, foldMemorySession } from '../../src/memory/memory.ts'
+import { MemoryLog, MemoryEvent, foldMemorySession, splitQueryTerms } from '../../src/memory/memory.ts'
 
 /** 项目记忆（spec/a4-memory.md）：项目级 append-only 事件日志（memory log）的 fold 投影——key→latest 键值，跨会话共享。 */
 
@@ -125,5 +125,34 @@ describe('recallRanked（相关性排序）', () => {
     expect(keys[1]).toBe('test-coverage')
     expect(keys).toContain('build')
     expect(keys).not.toContain('lint')
+  })
+})
+
+describe('recallRanked 词元重叠（召回增强）', () => {
+  it('splitQueryTerms：latin 词 + CJK run/bigram', () => {
+    const terms = splitQueryTerms('npm test 如何运行')
+    expect(terms).toContain('npm')
+    expect(terms).toContain('test')
+    expect(terms).toContain('如何运行')
+    expect(terms).toContain('运行') // bigram
+  })
+
+  it('真实长问句（含多余词，整句子串不中正文）→ 经词元重叠仍召回', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'm.jsonl')
+    const store = await MemoryLog.restore(file)
+    await store.remember({ key: 'build', content: '构建命令是 npm run build' })
+    const hits = store.recallRanked('我忘了项目怎么 build 了，帮我看看命令')
+    const keys = hits.map((h) => h.key)
+    expect(keys).toContain('build') // latin 词元 'build' 命中 content
+  })
+
+  it('中文 bigram 命中：正文含「运行」→ 长问句「怎么运行 一下」命中', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'm.jsonl')
+    const store = await MemoryLog.restore(file)
+    await store.remember({ key: 'run-cmd', content: '用 npm start 运行开发服务器' })
+    const hits = store.recallRanked('我怎么运行 这个开发服务器 启动？')
+    expect(hits.map((h) => h.key)).toContain('run-cmd')
   })
 })
