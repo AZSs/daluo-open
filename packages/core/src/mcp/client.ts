@@ -8,6 +8,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 
 /** MCP stdio server 启动配置。 */
 export interface McpServerConfig {
+  /** 缺省 stdio（向后兼容：老配置无 transport 字段即 stdio）。 */
+  transport?: 'stdio'
+  /** 装配用 server 名（工具名前缀 mcp__<serverName>__<tool>）；缺省 stdio 用 command basename。 */
+  serverName?: string
   command: string
   args?: string[]
   cwd?: string
@@ -22,6 +26,31 @@ export interface McpToolDecl {
   name: string
   description?: string
   inputSchema?: Record<string, unknown>
+}
+
+/**
+ * transport 无关的 MCP RPC client（spec/mcp-client.md 演进：stdio 与 http 共用 seam）。
+ * connectMcpServer/mcpTool 只依赖本接口——stdio（McpStdioClient）与 streamable-http（McpHttpClient）各自实现。
+ */
+export interface McpRpcClient {
+  open(): Promise<void>
+  listTools(): Promise<McpToolDecl[]>
+  callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }>
+  close(): void
+}
+
+/** MCP 工具结果文本化（content 只取 text 块；isError 透传）——stdio/http 共用纯函数。 */
+export function mcpTextOfResult(
+  res: { content?: { type?: string; text?: string }[]; isError?: boolean } | null,
+  toolName: string,
+): { content: string; isError: boolean } {
+  const text = (res?.content ?? [])
+    .filter((c) => c.type === 'text' && c.text !== undefined)
+    .map((c) => c.text)
+    .join('\n')
+  const isError = res?.isError === true
+  if (isError && !text) return { content: `MCP 工具 ${toolName} 返回 error（无文本）`, isError: true }
+  return { content: text || '(无输出)', isError }
 }
 
 interface JsonRpcMessage {
@@ -39,7 +68,7 @@ interface Pending {
   timer: NodeJS.Timeout
 }
 
-export class McpStdioClient {
+export class McpStdioClient implements McpRpcClient {
   private child: ChildProcessWithoutNullStreams | undefined
   private opened = false
   private nextId = 1
@@ -100,13 +129,7 @@ export class McpStdioClient {
       content?: { type?: string; text?: string }[]
       isError?: boolean
     } | null
-    const text = (res?.content ?? [])
-      .filter((c) => c.type === 'text' && c.text !== undefined)
-      .map((c) => c.text)
-      .join('\n')
-    const isError = res?.isError === true
-    if (isError && !text) return { content: `MCP 工具 ${name} 返回 error（无文本）`, isError: true }
-    return { content: text || '(无输出)', isError }
+    return mcpTextOfResult(res, name)
   }
 
   /** 关连接（kill 子进程）。 */
