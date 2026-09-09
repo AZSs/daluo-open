@@ -36,6 +36,12 @@ export interface StepContext {
   askUser?: (question: string) => Promise<boolean>
   /** 本次会话附加系统指令（per-run，如角色/约束；system-prompt 组装 task 段）。 */
   extraSystem?: string
+  /** 当前日期快照（会话锚定；经动态 context 块 kind=date 注入，跨轮字节稳定在 system 外）。 */
+  date?: string
+  /** 工作区快照（cwd/gitStatus，可选；经动态 context 块 kind=workspace 注入）。 */
+  workspace?: { cwd?: string; gitStatus?: string }
+  /** 自动相关记忆查询（装配方注入 store.recallRanked；request 以当前提问为 query，top-N 动态注入 kind=memory）。 */
+  autoRecall?: (query: string) => readonly { key: string; content: string }[]
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
 }

@@ -107,3 +107,10 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **动态 context 块（agent/context-block.ts）**：会话指令/附注作为独立 `role:user` 块（`[context:kind]` 标记、单块 4000 字符预算、截断提示）**前置到当前 user turn 之前**，对齐 claudecode attachments 挂最近 user 停止点后的次序；纯进程内组装，不落事件日志。
 - request step：预算压缩循环后注入（动态块不计历史预算）；`RunInput.extraSystem` 语义 = 会话指令（走动态块，非 system）。
 - prompt.test：assemble 不再含 task + context-block 构造/注入/截断 3 + 集成断言（system 不含指令、块前置 user、日志无此块）。参考：claudecode 静态段 cache_control 语义 + 动态全走 user 附件。
+
+## 演进4（动态 context 多 part：date/workspace/自动相关记忆，commit 见 TODO）
+
+- 动态块扩展为多 part（ContextPart）：`date`（会话起点锚定，跨轮稳定在 system 外）→ `workspace`（cwd/gitStatus 快照）→
+  `memory`（自动相关记忆：以当前提问为 query，经装配方注入的 MemoryLog.recallRanked 取 top-N）→ `session-instruction`（extraSystem 会话指令）。
+- runner `RunInput.env`（date/cwd/gitStatus）+ `RunInput.autoRecall`（{store, limit}）；chat/run 默认接线：date 自动锚定、cwd 传入、项目记忆 store 自动召回。
+- 自动记忆只命中「整句子串」仍是限制（claudecode 用 LLM side-query 挑相关记忆）——记 v1 取舍，后续可换 side-query/词元召回。

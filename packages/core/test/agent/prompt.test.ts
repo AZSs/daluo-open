@@ -10,6 +10,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import { MemoryLog } from '../../src/memory/memory.ts'
 
 /** 提示词审计（演进块）：系统指引/工具 description 是否包含引导模型的关键约束——防 shell 裸干、预算续读、文件门、绝对路径。 */
 
@@ -146,6 +147,46 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
     // 事件日志不含 context 块（进程内动态，不落真相）
     const log = await EventLog.restore(logFile)
     expect(JSON.stringify(log.snapshot())).not.toContain('只改文件')
+    await decision.fiber.dispose()
+  })
+
+  it('env 快照（date/workspace）+ 自动相关记忆 → 动态块含对应 part，且不进日志', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    // 项目记忆：存一条与提问相关的约定
+    const memFile = join(dir, 'memory.jsonl')
+    const memory = await MemoryLog.restore(memFile)
+    await memory.remember({ key: 'test-cmd', content: '如何运行测试：使用 npm test' })
+    const decision = new Context()
+    let captured: { role: string; content: unknown }[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { role: string; content: unknown }[] }
+      captured = body.messages
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '用 npm test' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const runner = new AgentRunner()
+
+    await runner.run({
+      prompt: '如何运行测试',
+      sessionId: 's1', logFile, llm, decision,
+      env: { date: '2026-09-09', cwd: dir, gitStatus: 'branch: master' },
+      autoRecall: { store: memory, limit: 3 },
+      tools: [bashTool],
+    })
+
+    const blockUsers = captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:'))
+    const joined = blockUsers.map((m) => String(m.content)).join('\n')
+    expect(joined).toContain('[context:date]')
+    expect(joined).toContain('2026-09-09')
+    expect(joined).toContain('[context:workspace]')
+    expect(joined).toContain(dir)
+    expect(joined).toContain('branch: master')
+    expect(joined).toContain('[context:memory]')
+    expect(joined).toContain('test-cmd')
+    // 记忆块不带进事件日志（真相只含用户提问与 assistant 回复）
+    const log = await EventLog.restore(logFile)
+    expect(JSON.stringify(log.snapshot())).not.toContain('test-cmd')
     await decision.fiber.dispose()
   })
 })
