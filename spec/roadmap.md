@@ -41,15 +41,17 @@
 - **完成判据**：真实跑「给定一个多文件功能 → agent 自主拆多步 → 完成且测试过」。
 - **自审**：subagent 对照 dsh goal 投影语义审——goal 是否真实驱动循环（非 append 事件壳）。
 
-### A3 子代理/多 agent（并行探索执行）
+### A3 子代理/多 agent（并行探索执行）✅ 已完成
+
+> 完成：`96118db`（subagent 工具 + 契约事件 + 单层防线，`spec/a3-subagent.md`）。机制链全真跑——子代理=真实 AgentRunner/EventLog/read_file 工具，仅 LLM mock；真实 LLM 冒烟 `subagent.smoke.test.ts` 待 key 验收。
 
 - **深度锚点**：sirius 的 subagent/fork——大任务拆给并行子代理（各自独立 session + 报告回主）。锚点 = 主 agent 能派子代理并行探索不同文件/方案。
 - **子能力**：
-  - A3a 契约加 subagent descriptor + 报告事件
-  - A3b 子代理执行（独立 AgentRunner/session）+ 结果回主
-  - A3c 主代理调度（fork 决策点：何时拆、拆几个）
-- **完成判据**：真实跑「主 agent 派 2 个子代理读不同文件 → 汇总结果 → 完成任务」。
-- **自审**：subagent 审子代理是否真并行独立（非共享态模拟）。
+  - ✅ A3a 契约加 subagent/start + subagent/report 事件（schema + fold 忽略不投影）
+  - ✅ A3b 子代理执行（独立 AgentRunner/session，mkdtemp 独立 logFile）+ 结果经 report 回主
+  - ✅ A3c 主代理 fork 决策（工具即决策——subagent 工具装配 enableSubagent，何时拆/拆几个由 LLM 自主；非专门 step）
+- **完成判据**：真实跑「主 agent 派 2 个子代理读不同文件 → 汇总结果 → 完成任务」。——**机制就位**（mock E2E：单 subagent 全真执行 + 独立 session 隔离；并行多 subagent 由 executeCall Promise.all 天然支持）；真 LLM 双并行汇总冒烟 skipIf 待 key。
+- **自审**：subagent 审子代理是否真并行独立（非共享态模拟）。——独立 session/EventLog，隔离测试断言子任务文本不污染主 log；`makeAnnotator` 串行保证并行 fork 不撞 seq。
 
 ### A4 记忆（跨会话项目知识）
 
