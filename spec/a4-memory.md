@@ -107,3 +107,9 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 5. **分类检索路由**：recall 按 query 意图路由到层（或全层按 category 标注返回）——需检索策略；v1 的 flat recall 是全池子串，加 category 后按需过滤即可。
 
 **触发场景门**（以下任一真实出现才立项分层栈，否则 v1 flat 保持）：agent 需复用一套可执行流程（→skill 层）；agent 需跨会话检索"上次怎么处理 X 的"且 EventLog 全文太重（→scenario 层）；用户/项目有全局 vs 项目知识分层需求（→作用域层，见 Out of Scope）。
+
+## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
+
+- MemoryLog.recallRanked：key 精确 > 前缀 > 子串 > content 命中，分降序 + seq 稳定序（保留原 recall 子串 seq 序兼容）。
+- recall 工具：取 ranked 前 MAX_RECALL_HITS(8)、单条截断 MAX_RECALL_CONTENT_CHARS(400)，超限附「另有 N 条未显示（收窄 query）」——
+  防命中一堆噪音全文灌给 LLM（滤噪预算，确定性排序不引 sideQuery LLM）。

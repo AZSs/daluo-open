@@ -107,3 +107,23 @@ describe('foldMemorySession（纯函数重放）', () => {
     expect(foldMemorySession(events)).toEqual(foldMemorySession(events))
   })
 })
+
+describe('recallRanked（相关性排序）', () => {
+  it('key 精确 > 前缀 > content 命中，分降序 + seq 稳定', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'm.jsonl')
+    const store = await MemoryLog.restore(file)
+    await store.remember({ key: 'test-cmd', content: 'npm test' })
+    await store.remember({ key: 'test-coverage', content: 'coverage 说明' })
+    await store.remember({ key: 'build', content: '构建命令，与 test 流程相关说明也在此' }) // content 命中 test
+    await store.remember({ key: 'lint', content: 'eslint' }) // 不命中
+
+    const hits = store.recallRanked('test')
+    const keys = hits.map((h) => h.key)
+    // 精确/前缀 key 命中在前：test-cmd / test-coverage，再 content 命中 build
+    expect(keys[0]).toBe('test-cmd')
+    expect(keys[1]).toBe('test-coverage')
+    expect(keys).toContain('build')
+    expect(keys).not.toContain('lint')
+  })
+})

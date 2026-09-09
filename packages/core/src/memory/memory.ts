@@ -159,4 +159,25 @@ export class MemoryLog {
       .filter((f) => f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q))
       .sort((a, b) => a.seq - b.seq)
   }
+
+  /**
+   * recall 相关性排序（演进）：key 命中 > content 命中；key 精确 > 前缀 > 子串。
+   * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方工具做，避免记忆语义耦合展示预算）。
+   */
+  recallRanked(query: string): MemoryFact[] {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    const scored: { f: MemoryFact; score: number }[] = []
+    for (const f of this.current.facts.values()) {
+      const k = f.key.toLowerCase()
+      const c = f.content.toLowerCase()
+      let score = 0
+      if (k === q) score += 6
+      else if (k.startsWith(q)) score += 5
+      else if (k.includes(q)) score += 4
+      if (c.includes(q)) score += 1
+      if (score > 0) scored.push({ f, score })
+    }
+    return scored.sort((a, b) => (b.score - a.score) || (a.f.seq - b.f.seq)).map((s) => s.f)
+  }
 }
