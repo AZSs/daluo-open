@@ -145,6 +145,9 @@
 - [x] **prompt-pass** — `6c1d680`（spec/a2-plan-goal.md 演进）
   - AGENT_SYSTEM_PROMPT 增三层：工具选择偏好（专用工具禁 shell 裸干）/ 预算续读（persisted-output stub 用 read_file 续读）/ 文件门（绝对路径、offset 分段、write/edit 先读、文件变化重读）
   - read/write/edit description 补绝对路径/先读/分段约束；prompt.test 6 例锁定引导词防回归
+- [x] **L1 分层组装** — `d583190`（spec/a2-plan-goal.md 演进2）
+  - system-prompt.ts：core（角色+纪律恒在）+ 行为模块（tool-preference/result-budget/file-gate 可装配）+ memory + per-run task 附加
+  - assembleSystemPrompt({memory, task, ...})；RunInput.extraSystem 会话级附加指令注入点；AGENT_SYSTEM_PROMPT=assemble({}) 兼容导出
 
 ## 开发纪律备忘
 
