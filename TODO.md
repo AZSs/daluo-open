@@ -87,6 +87,12 @@
   - subagent.test 6 用例全绿（单元事件序/error 成对/工具子集过滤/annotator 串行/E2E 独立 session 隔离/E2E 单层防线）
   - CLI run/chat enableSubagent: true 开启；subagent.smoke skipIf 真 key（真实冒烟待 key 验收）
   - 机制链全真跑（子代理=真实 AgentRunner/EventLog/read_file 工具，仅 LLM mock）；spec accepted
+- [x] **A4 跨会话项目记忆** — `spec/a4-memory.md`，commit `863bf19`
+  - MemoryLog（src/memory/memory.ts）：项目级 append-only JSONL（cwd/.daluo/memory.jsonl）+ fold key→latest（同 key 覆盖、历史可审计）；remember 自动 seq + zod 前置校验 + 先落盘后投影
+  - 串行 append（promise chain 防 executeCall 并行撞 seq）；recall 子串检索（key/content 大小写不敏感）；契约独立 SessionEvent（会话契约防线不动）
+  - remember/recall 工具工厂注入 MemoryLog；request-step 装配记忆工具时拼接 MEMORY_PROMPT（先 recall 后干活/获知约定 remember）；CLI run/chat 建 store 组 tools
+  - memory.test 9 + memory-tools.test 4 全绿；跨会话 E2E：会话 A remember → 会话 B（新 logFile + 新 restore）recall 真取到（决定性 tool/result 断言）；memory.smoke skipIf 真 key
+  - **记忆形态：单层项目记忆**（会话记忆=EventLog 已有；项目记忆 v1 flat 键值，无分层/无向量——分层留 spec Out of Scope，锚点场景到再长）
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类
