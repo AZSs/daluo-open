@@ -11,6 +11,7 @@ import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-poin
 import { foldToLlmMessages } from './to-llm.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
+import { REMEMBER, RECALL } from './tools/names.ts'
 
 /** Agent 系统指引（spec/a2-plan-goal.md 层1）：每次会话的稳定行为基线——编程任务改后应验证再报告。 */
 export const AGENT_SYSTEM_PROMPT = `你是 daluo（大罗）编程 agent。你通过工具真实修改代码库（grep/glob 定位、read_file 查看、edit 修改、bash 执行）。
@@ -40,7 +41,7 @@ export function createRequestStep(): Step {
       const historyMessages = foldToLlmMessages(log.state)
       const toolsList = Object.values(ctx.tools ?? {})
       // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加——A2 教训：行为基线防糊弄
-      const hasMemory = toolsList.some((t) => t.name === 'remember' || t.name === 'recall')
+      const hasMemory = toolsList.some((t) => t.name === REMEMBER || t.name === RECALL)
       const systemContent = hasMemory ? AGENT_SYSTEM_PROMPT + MEMORY_PROMPT : AGENT_SYSTEM_PROMPT
       // system 指引前缀（A2 层1：agent 行为基线，spec/a2-plan-goal.md）
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }

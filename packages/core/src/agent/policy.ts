@@ -5,6 +5,7 @@
  */
 import { resolve, isAbsolute, relative } from 'node:path'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
+import { BASH, READ_FILE, WRITE_FILE } from './tools/names.ts'
 
 /** 策略拒绝标记（tool-dispatch 识别 → error result）。 */
 export interface PolicyDenied {
@@ -51,7 +52,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     const input = (call.input ?? {}) as PolicyInput
 
     // bash：禁命令命中 → 拒绝
-    if (call.toolName === 'bash') {
+    if (call.toolName === BASH) {
       const command = typeof input.command === 'string' ? input.command : ''
       for (const bad of forbidden) {
         if (command.includes(bad)) {
@@ -67,7 +68,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
 
     // read_file / write_file：路径逃逸 cwd → 拒绝；放行时把相对 path 重写为 cwd 内绝对
     // （自审补：原放行原样相对串，工具按进程 cwd 解析会偏离 config.cwd 白名单）
-    if (call.toolName === 'read_file' || call.toolName === 'write_file') {
+    if (call.toolName === READ_FILE || call.toolName === WRITE_FILE) {
       const path = typeof input.path === 'string' ? input.path : ''
       if (path && !isWithinCwd(config.cwd, path)) {
         return { ...call, input: { __policyDenied: `路径在允许的工作目录之外：${path}` } }

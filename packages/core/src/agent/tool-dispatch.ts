@@ -10,6 +10,7 @@ import { dispatchToolPoint } from '../hooks/decision-points.ts'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
 import { isPolicyDenied } from './policy.ts'
 import { parametersToZod } from './tool-schema.ts'
+import { EDIT, READ_FILE } from './tools/names.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -43,12 +44,12 @@ async function executeCall(
   }
   // read-first 门（spec/edit-tool.md）：edit 前须 read_file 过该文件
   const inputPath = typeof parse.data.path === 'string' ? parse.data.path : undefined
-  if (approved.toolName === 'edit' && inputPath && !readSet.has(inputPath)) {
+  if (approved.toolName === EDIT && inputPath && !readSet.has(inputPath)) {
     return { toolCallId: call.toolCallId, output: { error: `edit 需先 read_file：${inputPath}` } }
   }
   const outcome = await tool.run(parse.data as Record<string, unknown>)
   // read_file 成功 → 记 readSet（后续 edit 放行）
-  if (approved.toolName === 'read_file' && outcome.kind === 'success' && inputPath) {
+  if (approved.toolName === READ_FILE && outcome.kind === 'success' && inputPath) {
     readSet.add(inputPath)
   }
   return {

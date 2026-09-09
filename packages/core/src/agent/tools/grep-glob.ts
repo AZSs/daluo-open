@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { relative, resolve, isAbsolute } from 'node:path'
 import type { Tool } from '../tool.ts'
+import { GREP, GLOB } from './names.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -51,7 +52,7 @@ async function runRg(args: string[], path: string | undefined): Promise<string> 
 }
 
 export const grepTool: Tool = {
-  name: 'grep',
+  name: GREP,
   description: '搜索文件内容（ripgrep regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。',
   parameters: {
     type: 'object',
@@ -92,7 +93,7 @@ export const grepTool: Tool = {
 }
 
 export const globTool: Tool = {
-  name: 'glob',
+  name: GLOB,
   description: '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。',
   parameters: {
     type: 'object',

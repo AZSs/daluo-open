@@ -5,9 +5,10 @@
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { EDIT } from './names.ts'
 
 export const editTool: Tool = {
-  name: 'edit',
+  name: EDIT,
   description: '替换文件中的精确文本（old_string → new_string）。old_string 须唯一，除非 replace_all。',
   parameters: {
     type: 'object',

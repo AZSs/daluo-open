@@ -1,9 +1,10 @@
 /** read_file 工具（spec/tools.md）：fs.readFile utf8。失败 → error result 不 throw。 */
 import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { READ_FILE } from './names.ts'
 
 export const readFileTool: Tool = {
-  name: 'read_file',
+  name: READ_FILE,
   description: '读取指定路径文件的内容（utf8）。文件不存在或无权限时返回错误。',
   parameters: {
     type: 'object',
