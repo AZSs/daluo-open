@@ -11,7 +11,7 @@ import {
   AgentRunner, LlmClient, daluoTools, loadLlmConfig,
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy, toolResultsDirOf, lspProbeFromEnv } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy, toolResultsDirOf, lspProbeFromEnv, mcpAssemblyFromEnv } from './cli-shared.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -50,6 +50,8 @@ async function main() {
   applyDefaultPolicy(decision, process.cwd()) // 默认安全装配：cwd 白名单 + bash 禁命令 + OS 沙箱
   // write/edit 后置诊断（spec/c3-lsp.md 演进）：DALUO_LSP_SERVERS 配了 LSP server → edit 后自动查诊断并回结果
   const probe = lspProbeFromEnv({ ...process.env, ...env })
+  // MCP 多 server（spec/mcp-client.md 演进）：DALUO_MCP_SERVERS → mcp__<server>__<tool> 工具
+  const mcp = await mcpAssemblyFromEnv({ ...process.env, ...env })
 
   const ts = Date.now()
   const sessionId = `s-${ts}`
@@ -57,7 +59,7 @@ async function main() {
 
   // 项目记忆（spec/a4-memory.md）：跨会话共享的约定，remember/recall 工具装配进主代理
   const memory = await MemoryLog.restore(projectMemoryFile(process.cwd()))
-  const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
+  const tools = [...daluoTools, ...(mcp?.tools ?? []), rememberTool(memory), recallTool(memory)]
 
   const runner = new AgentRunner()
   try {
@@ -75,6 +77,7 @@ async function main() {
     console.log(`日志: ${result.logFile}`)
   } finally {
     probe?.close()
+    mcp?.close() // MCP server 进程
     await decision.fiber.dispose()
   }
 }

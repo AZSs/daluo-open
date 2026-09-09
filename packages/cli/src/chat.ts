@@ -15,7 +15,7 @@ import {
   MemoryLog, rememberTool, recallTool,
 } from '@daluo/core'
 import type { Tool, DiagnosticsProbe } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, toolResultsDirOf, lspProbeFromEnv } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, toolResultsDirOf, lspProbeFromEnv, mcpAssemblyFromEnv } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -162,7 +162,9 @@ export async function chatMain(argv: string[]): Promise<void> {
   const memory = await MemoryLog.restore(projectMemoryFile(cwd))
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   const tokenEstimator = new TokenEstimator() // 压缩阈值 token 估算：跨轮累积实测比值
-  const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
+  // MCP 多 server（spec/mcp-client.md 演进）：会话级共享一次（server 进程随整场聊天存活），坏 server warn 跳过
+  const mcp = await mcpAssemblyFromEnv({ ...process.env, ...env })
+  const tools = [...daluoTools, ...(mcp?.tools ?? []), rememberTool(memory), recallTool(memory)]
   // write/edit 后置诊断（spec/c3-lsp.md 演进）：会话级共享一次（LSP server 进程随整场聊天存活）
   const probe = lspProbeFromEnv({ ...process.env, ...env })
   try {
@@ -184,6 +186,7 @@ export async function chatMain(argv: string[]): Promise<void> {
     })
   } finally {
     ask.close()
+    mcp?.close() // MCP server 进程
     probe?.close() // 会话结束关 LSP server 进程
     await decision.fiber.dispose()
   }
