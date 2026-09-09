@@ -10,9 +10,12 @@ import { createInterface } from 'node:readline/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { AgentRunner, LlmClient, daluoTools, loadLlmConfig } from '@daluo/core'
+import {
+  AgentRunner, LlmClient, daluoTools, loadLlmConfig,
+  MemoryLog, rememberTool, recallTool,
+} from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -101,13 +104,16 @@ export async function chatMain(argv: string[]): Promise<void> {
   const sessionId = isNew ? `s-${ts}` : logFile
 
   const ask = readlineChat({})
+  // 项目记忆（spec/a4-memory.md）：跨会话共享约定；chat 循环复用同一 tools（MemoryLog 单例跨 run）
+  const memory = await MemoryLog.restore(projectMemoryFile(cwd))
+  const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
   try {
     await chatLoop({
       logFile,
       sessionId,
       llm,
       decision,
-      tools: daluoTools,
+      tools,
       autoCompact: { maxMessages: 40, keepMessages: 8 }, // 长会话自愈：~15 轮后折叠旧历史
       ask: () => ask(),
     })

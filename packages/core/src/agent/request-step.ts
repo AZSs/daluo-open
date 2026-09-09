@@ -19,6 +19,10 @@ export const AGENT_SYSTEM_PROMPT = `你是 daluo（大罗）编程 agent。你�
 - 面对目标时自主决定步骤并逐步执行，不需要用户每步指示。
 - 工具失败（error result）时看错误信息调整，不要反复盲目重试同一失败调用。`
 
+/** 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 工具时追加——跨会话复用项目约定。 */
+export const MEMORY_PROMPT = `
+记忆：环境提供 remember/recall 工具（跨会话项目记忆）。新会话开工前先 recall 检索项目既有约定（测试命令/目录/惯例），避免重复打探；获知稳定的项目知识后用 remember 持久化（key 用语义键）。`
+
 export function createRequestStep(): Step {
   return {
     id: 'request',
@@ -34,10 +38,14 @@ export function createRequestStep(): Step {
 
       // 从 fold 态完整映射（含历史 user/assistant + tool result）——循环时 LLM 能看上下文
       const historyMessages = foldToLlmMessages(log.state)
+      const toolsList = Object.values(ctx.tools ?? {})
+      // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加——A2 教训：行为基线防糊弄
+      const hasMemory = toolsList.some((t) => t.name === 'remember' || t.name === 'recall')
+      const systemContent = hasMemory ? AGENT_SYSTEM_PROMPT + MEMORY_PROMPT : AGENT_SYSTEM_PROMPT
       // system 指引前缀（A2 层1：agent 行为基线，spec/a2-plan-goal.md）
-      const systemMessage: ChatMessage = { role: 'system', content: AGENT_SYSTEM_PROMPT }
+      const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const chatMessages: ChatMessage[] = [systemMessage, ...historyMessages]
-      const tools: LlmToolDef[] = Object.values(ctx.tools ?? {}).map(toolToDef)
+      const tools: LlmToolDef[] = toolsList.map(toolToDef)
       const pending = { messages: chatMessages, model: llm.model }
       const request = dispatchRequestPoint(decision, pending)
 

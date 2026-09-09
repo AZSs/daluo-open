@@ -1,0 +1,162 @@
+/**
+ * 项目记忆（spec/a4-memory.md）：跨会话项目级记忆——agent 记项目约定/知识，后续会话检索复用。
+ * 三原则①自洽延伸：项目记忆真相 = 项目级 append-only JSONL（<cwd>/.daluo/memory.jsonl，memory log）
+ * 的 fold 投影 key→latest——不是会话日志（无 sessionId），同是「JSONL append-only 唯一真相 + fold 推导」。
+ * 契约独立于 SessionEvent（项目级语义与会话真相分离，会话契约防线不动）。
+ */
+import { open, readFile } from 'node:fs/promises'
+
+import { z } from 'zod'
+import { DALUO_FORMAT_VERSION } from '../session/storage/jsonl.ts'
+
+/** memory/write：记一条项目约定（key 语义键如 'test-cmd'；content 约定正文）。 */
+const MemoryWriteSchema = z.object({
+  seq: z.number().int().positive(),
+  ts: z.string(),
+  type: z.literal('memory/write'),
+  key: z.string().min(1, 'memory/write key 不能为空'),
+  content: z.string().min(1, 'memory/write content 不能为空'),
+})
+
+export const MemoryEvent = z.discriminatedUnion('type', [MemoryWriteSchema])
+export type MemoryEventType = z.infer<typeof MemoryEvent>
+
+/** fold 投影出的事实（key → latest；同 key 覆盖更新，历史全事件保留可审计）。 */
+export interface MemoryFact {
+  key: string
+  content: string
+  seq: number
+  ts: string
+}
+
+export interface MemoryState {
+  facts: Map<string, MemoryFact>
+}
+
+export function emptyMemory(): MemoryState {
+  return { facts: new Map() }
+}
+
+/**
+ * 把单个 memory 事件折叠进投影（原地变异 state）。
+ * v1 单事件类型无 union（zod 单成员推断非真 union，never 收窄不可用）；演进防线=契约 parse 测试 +
+ * 未来加 memory/* 事件时 MemoryEvent 变 union，此处需补分支（spec/a4-memory.md 契约演进法则）。
+ */
+export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): MemoryState {
+  if (event.type !== 'memory/write') throw new Error(`foldMemory: 未知 memory 事件类型 '${event.type}'`) // 演进兜底 fail loud
+  state.facts.set(event.key, { key: event.key, content: event.content, seq: event.seq, ts: event.ts })
+  return state
+}
+
+/** 全量重放（确定性纯函数）。 */
+export function foldMemorySession(events: readonly MemoryEventType[]): MemoryState {
+  const state = emptyMemory()
+  for (const event of events) foldMemoryEvent(state, event)
+  return state
+}
+
+// --- JSONL 落盘（同 session storage 层模式：版本头 + append-only；memory 事件 schema 独立故 IO 独立） ---
+
+function versionHeader(): string {
+  return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
+}
+
+/** append 一行 JSONL（空文件先写版本头；fsync 后返回，失败抛错不吞）。 */
+async function writeEventLine(file: string, line: string): Promise<void> {
+  const handle = await open(file, 'a')
+  try {
+    if ((await handle.stat()).size === 0) await handle.write(versionHeader())
+    await handle.write(line)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** load 全部事件行（版本头剥离；ENOENT → []；损坏行 → throw fail loud）。 */
+async function loadMemoryEvents(file: string): Promise<MemoryEventType[]> {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const lines = text.split('\n')
+  const events: MemoryEventType[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]
+    if (line === undefined || line.trim() === '') continue
+    try {
+      events.push(MemoryEvent.parse(JSON.parse(line) as Record<string, unknown>))
+    } catch (error) {
+      throw new Error(`corrupt memory log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return events
+}
+
+/**
+ * MemoryLog：项目记忆的 append→落盘→fold 闭环。
+ * append（remember）串行化：executeCall 并行跑多个工具会并发算 seq 撞车——promise chain 逐个落盘。
+ * 并发安全的边界：同 file 须共享同一 MemoryLog 实例（装配方保证——CLI/测试建单例传工具工厂）。
+ */
+export class MemoryLog {
+  readonly file: string
+  private readonly events: MemoryEventType[]
+  private current: MemoryState
+  private chain: Promise<void> = Promise.resolve()
+
+  private constructor(file: string, events: MemoryEventType[], current: MemoryState) {
+    this.file = file
+    this.events = events
+    this.current = current
+  }
+
+  /** 从磁盘恢复（不存在/空 → 空记忆；存在 → 全量重放 fold 同态）。 */
+  static async restore(file: string): Promise<MemoryLog> {
+    const events = await loadMemoryEvents(file)
+    return new MemoryLog(file, events, foldMemorySession(events))
+  }
+
+  /** 当前 fold 态（可丢弃；与全量重放等价——restore 等价测试证明）。 */
+  get state(): MemoryState {
+    return this.current
+  }
+
+  /** 全量事件只读视图（供审计/等价测试）。 */
+  snapshot(): readonly MemoryEventType[] {
+    return this.events
+  }
+
+  /**
+   * remember 一条约定（append memory/write，seq 自动串行递增）。
+   * zod 校验脏事件先拒（未落盘）；通过后先落盘（fsync）后投影。
+   */
+  remember(input: { key: string; content: string }): Promise<void> {
+    // 串行 append：chain 吞错存底（防前次失败卡死后续），原始错误仍抛给本次调用者
+    const run = this.chain.then(async () => {
+      const seq = this.events.length + 1
+      const ts = new Date().toISOString()
+      const event = { seq, ts, type: 'memory/write' as const, key: input.key, content: input.content }
+      const parsed = MemoryEvent.safeParse(event)
+      if (!parsed.success) {
+        throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+      }
+      await writeEventLine(this.file, JSON.stringify(event) + '\n')
+      this.events.push(event)
+      this.current = foldMemoryEvent(this.current, event)
+    })
+    this.chain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /** recall 检索：key 或 content 含 query（大小写不敏感）→ 命中 facts 按 seq 稳定序。 */
+  recall(query: string): MemoryFact[] {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    return [...this.current.facts.values()]
+      .filter((f) => f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q))
+      .sort((a, b) => a.seq - b.seq)
+  }
+}

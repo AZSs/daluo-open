@@ -5,8 +5,11 @@
  */
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { AgentRunner, LlmClient, daluoTools, loadLlmConfig } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile } from './cli-shared.ts'
+import {
+  AgentRunner, LlmClient, daluoTools, loadLlmConfig,
+  MemoryLog, rememberTool, recallTool,
+} from '@daluo/core'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile } from './cli-shared.ts'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -34,9 +37,13 @@ async function main() {
   const sessionId = `s-${ts}`
   const logFile = makeNewSessionLogFile(process.cwd(), ts)
 
+  // 项目记忆（spec/a4-memory.md）：跨会话共享的约定，remember/recall 工具装配进主代理
+  const memory = await MemoryLog.restore(projectMemoryFile(process.cwd()))
+  const tools = [...daluoTools, rememberTool(memory), recallTool(memory)]
+
   const runner = new AgentRunner()
   // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
-  const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools: daluoTools, enableSubagent: true })
+  const result = await runner.run({ prompt, sessionId, logFile, llm, decision, tools, enableSubagent: true })
 
   console.log(`\n${result.reply}\n`)
   console.log(`日志: ${result.logFile}`)
