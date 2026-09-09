@@ -80,3 +80,15 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 - **compaction 后 fold 仍全量重放**（含被遮蔽旧行）——fold 态 messages 是压缩后形态，但 fold 过程重放了所有事件。这保证真相完整可审计，代价是 fold 不加速（LLM 上下文裁剪才是价值）。
 - 摘要消息是 fold 投影产物，非事件——真相是 compaction/summary 事件，重放时 fold 再生成摘要消息。
 - compaction 触发点：AgentRunner 已接 `autoCompact` 配置化（消息条数阈值确定性自动触发）；context-overflow 智能触发（依赖 LLM 错误信号）仍 Out of Scope。其他调用方可直接用 `compactSession` 原语。
+
+## 演进（token 预算驱动 + LLM 摘要，commit 见 TODO）
+
+- **触发改 token 估算**：不再按消息条数。`session/context-budget.ts`：4 字符/token 近似（可注入）；阈值 =
+  effective − buffer，effective = contextWindow − reserve（对齐上游 autoCompact 语义）。runner `RunInput.compact`
+  / StepContext.compactBudget 携带 {contextWindowTokens, reserveOutputTokens, bufferTokens, keepMessages, enableLlmSummary}。
+- **发送前检查**：request step 组装消息后估算历史（**排除固定 system 前缀**），超阈值 → compactSession → 重建消息再发；
+  breaker 上限 3（防连续压缩死循环）。
+- **LLM 摘要选项**：`session/compact-prompt.ts` 9 段模板（任务/概念/文件代码/错误修正/全部用户消息 verbatim/待办/当前工作/下一步）+ analysis 剥除；
+  compactSession 加 summarize 回调，失败回落 ruleSummary（摘要不成为故障点）。enableLlmSummary 开启用 llm 生成，缺省规则摘要。
+- **保留窗口 tool 配对**：事件序单调下 tool/result 恒晚于其 assistant tool-call，tail-keep 不拆配对；shadowed 清理覆盖被移除 call（机制沿用）。
+- 原「按消息数 run 末兜底压缩」已删除（被发送前 token 预算取代）。chat 默认 contextWindowTokens 64k / keep 8。

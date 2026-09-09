@@ -9,6 +9,9 @@ import type { Step } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
+import { compactSession } from '../session/compaction.ts'
+import { contextThresholdTokens, estimateMessagesTokens } from '../session/context-budget.ts'
+import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { REMEMBER, RECALL } from './tools/names.ts'
@@ -38,15 +41,36 @@ export function createRequestStep(): Step {
       if (!sessionId) throw new Error('request step: 日志无 sessionId（缺 session/created）')
 
       // 从 fold 态完整映射（含历史 user/assistant + tool result）——循环时 LLM 能看上下文
-      const historyMessages = foldToLlmMessages(log.state)
       const toolsList = Object.values(ctx.tools ?? {})
-      // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加——A2 教训：行为基线防糊弄
+      // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加
       const hasMemory = toolsList.some((t) => t.name === REMEMBER || t.name === RECALL)
       const systemContent = hasMemory ? AGENT_SYSTEM_PROMPT + MEMORY_PROMPT : AGENT_SYSTEM_PROMPT
-      // system 指引前缀（A2 层1：agent 行为基线，spec/a2-plan-goal.md）
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
-      const chatMessages: ChatMessage[] = [systemMessage, ...historyMessages]
       const tools: LlmToolDef[] = toolsList.map(toolToDef)
+      const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
+      let chatMessages = buildMessages()
+
+      // 发送前上下文预算（spec/compaction.md 演进）：按 token 估算超阈值 → compact 再重建再发。
+      // breaker 上限 3（防连续压缩死循环）；enableLlmSummary 用 llm+9 段模板摘要，否则规则摘要兜底。
+      const budget = ctx.compactBudget
+      if (budget && llm) {
+        const threshold = contextThresholdTokens(budget)
+        let compacted = 0
+        let summarize: (() => Promise<string>) | undefined
+        if (budget.enableLlmSummary) {
+          summarize = async () => {
+            const res = await llm.complete(buildSummaryMessages(historyToText(log.state.messages)))
+            return extractSummary(res.content)
+          }
+        }
+        while (compacted < 3 && estimateMessagesTokens(chatMessages.slice(1)) > threshold) {
+          // slice(1) 排除固定 system 前缀——预算只judge 会话历史，不被系统指引长度误触发
+          await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
+          compacted += 1
+          chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
+        }
+      }
+
       const pending = { messages: chatMessages, model: llm.model }
       const request = dispatchRequestPoint(decision, pending)
 

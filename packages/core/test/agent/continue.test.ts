@@ -86,26 +86,26 @@ describe('AgentRunner 多轮续跑', () => {
   })
 })
 
-describe('AgentRunner autoCompact（长会话自愈）', () => {
-  it('消息数超阈值 → run 自动 compact 到 keepMessages，日志含 compaction/summary', async () => {
+describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）', () => {
+  it('历史按 token 估算超阈值 → request 发送前自动 compact 到 keepMessages，日志含 compaction/summary', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     const { llm } = recordingLlm()
     const runner = new AgentRunner()
 
-    // 低阈值触发：每轮 append user+assistant，3 轮后消息数 > 2 → compact
-    for (let i = 1; i <= 4; i++) {
+    // 极小 contextWindow 触发：system 不计（slice 排除），历史累积后每轮发送前压缩到 keep1
+    for (let i = 1; i <= 10; i++) {
       await runner.run({
         prompt: `第${i}轮问题`,
         sessionId: 's1', logFile, llm, decision,
-        autoCompact: { maxMessages: 3, keepMessages: 1 },
+        compact: { contextWindowTokens: 8, reserveOutputTokens: 0, bufferTokens: 0, keepMessages: 1 },
       })
     }
 
     const log = await EventLog.restore(logFile)
     const types = log.snapshot().map((e) => e.type)
-    expect(types).toContain('compaction/summary') // 自动 compact 发生了
-    // 最终 fold 态 messages 有界（被 compact 控制，不会无限累积到 9+ 条）
+    expect(types).toContain('compaction/summary') // 发送前压缩发生
+    // 最终 fold 态 messages 有界（[摘要] + 保留最近 1，不再按消息条数无限累积）
     expect(log.state.messages.length).toBeLessThanOrEqual(3)
     await decision.fiber.dispose()
   })

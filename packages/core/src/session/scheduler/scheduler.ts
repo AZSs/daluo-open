@@ -24,6 +24,14 @@ export interface StepContext {
   readSet?: Set<string>
   /** 文件状态表（read 窗口/mtime/dirty，spec/file-gate.ts 回炉2——read 去重 + write/edit 防陈旧）。 */
   fileState?: import('../../agent/file-gate.ts').FileState
+  /**
+   * 长会话上下文预算（spec/compaction.md 演进）：request step 发送前按 token 估算触发压缩。
+   * contextWindowTokens/reserve/buffer + keepMessages + enableLlmSummary（LLM 摘要开关）。
+   */
+  compactBudget?: import('../../session/context-budget.ts').ContextBudget & {
+    keepMessages?: number
+    enableLlmSummary?: boolean
+  }
   /** 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny；缺省无通道 = fail-safe deny。 */
   askUser?: (question: string) => Promise<boolean>
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */

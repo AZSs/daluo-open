@@ -31,8 +31,14 @@ export interface ChatLoopOptions {
   llm: LlmClient
   decision: Context
   tools?: readonly Tool[]
-  /** 长会话自动 compaction 配置（缺省开启，见 DEFAULT_AUTO_COMPACT）。 */
-  autoCompact?: { maxMessages: number; keepMessages: number }
+  /** 长会话上下文预算（缺省开启，见 chatMain）：request 发送前按 token 估算自动压缩。 */
+  compact?: {
+    contextWindowTokens?: number
+    reserveOutputTokens?: number
+    bufferTokens?: number
+    keepMessages?: number
+    enableLlmSummary?: boolean
+  }
   /** 装配 subagent 工具（spec/a3-subagent.md）：chat 是主会话，可派子代理；缺省 true。 */
   enableSubagent?: boolean
   /** 取下一行输入；返回 null = 退出（EOF 或用户 exit/quit）。 */
@@ -63,7 +69,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       decision: opts.decision,
       tools: opts.tools,
       enableSubagent: opts.enableSubagent ?? true,
-      ...(opts.autoCompact ? { autoCompact: opts.autoCompact } : {}),
+      ...(opts.compact ? { compact: opts.compact } : {}),
       ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
       ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
     })
@@ -133,7 +139,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       llm,
       decision,
       tools,
-      autoCompact: { maxMessages: 40, keepMessages: 8 }, // 长会话自愈：~15 轮后折叠旧历史
+      compact: { contextWindowTokens: 64_000, keepMessages: 8 }, // 长会话自愈：约 15 轮后按预算折叠旧历史
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
       ask: () => ask(),
