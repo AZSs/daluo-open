@@ -92,6 +92,15 @@ describe('compact step（真实 compaction 引擎）', () => {
     await expect(step.run({}, log)).rejects.toThrow(/日志无 sessionId/)
   })
 
+  it('compact 后重置自动记忆去重/预算（镜像 request-step 预算压缩路径）', async () => {
+    const log = await sessionLog()
+    const step = compactStep()
+    const ms = { injected: new Set(['k1', 'k2']), used: 2 }
+    await step.run({ memorySession: ms }, log)
+    expect(ms.injected.size).toBe(0)
+    expect(ms.used).toBe(0)
+  })
+
   it('熔断：超过 maxCompactions → fail loud throw（不静默 end）', async () => {
     const log = await sessionLog()
     const step = compactStep({ maxCompactions: 2 })
