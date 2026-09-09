@@ -58,11 +58,11 @@
 - [x] **tool_calls 流式增量** — `spec/streaming.md`：completeStream 聚合流式 tool_calls（按 index 关联 + arguments 跨 chunk 拼接）
   - client.ts RawStreamChunk.tool_calls + toolCallsAcc + finishStream 合成；7 用例全绿
   - 真实流式 tool_calls 冒烟：真 key 触发工具，arguments 完整 parse
-  - spec 决策3 改聚合（原 fail loud 移除，仅无 delta 异常 fail）；commit 待（本批）
+  - spec 决策3 改聚合（原 fail loud 移除，仅无 delta 异常 fail），commit `ecade21`
 - [x] **Sandbox v1**（macOS sandbox-exec 黑名单防破坏）— `spec/sandbox.md`
   - buildSandboxProfile（禁写破坏面 + 禁网 + allow workspace）+ bash sandbox 注入 + isDarwin 降级
   - 3 用例全绿 + 真实 sandbox 冒烟（写 /etc 拒/禁网/workspace 正常）；dispatch passthrough 保留 sandbox 键
-  - commit 待（本批）；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
+  - commit `2611231`；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
 - [ ] textLoop/overflow 随真实多段生成场景接入（v1 单轮生成即停无触发源，机制已就位待场景）
 
 ### 阶段 A：agent 执行深度（roadmap spec/roadmap.md，wayfinder 图 .scratch/daluo-agent/）
@@ -71,7 +71,7 @@
   - spec accepted；commit `0a4ff3b`
 - [x] **A1b grep/glob 工具** — `spec/grep-glob.md`：ripgrep 子进程（结构化 match / glob 文件列表），显式忽略 node_modules/.git
   - grep-glob.ts + tools/index 注册；4 用例全绿 + 真实冒烟（core 搜 readSet 定位）
-  - rg exit1 容忍 / 递归 ignore / glob 相对路径；commit 待（本批）
+  - rg exit1 容忍 / 递归 ignore / glob 相对路径，commit `2417ca6`
 - [x] **A1c 真实代码库闭环（A1 验收）** — wayfinder ticket 04：agent 自主修复真实 bug（grep/read→edit→bash test，3 passed 0 failed，5 工具调用全真）
   - **A1 工具广度完整**（A1a edit + A1b grep/glob + A1c 闭环）；roadmap spec/roadmap.md A1 ✅
 - [x] **A2 层1：系统指引（验证行为基线）** — `spec/a2-plan-goal.md`
@@ -79,7 +79,14 @@
   - 真实冒烟：无流程引导修 bug → agent 自主跑 test.mjs（3 passed 0 failed）；typecheck 0 错
 - [x] **A2 层2 评估：不需要显式机制** — 真实功能任务（实现 divide 使测试过）agent 自主完成 + 验证，指引够用
   - hack 边界记录：测试应断言实现质量防 agent 钻空子（globalThis 挂载）；textLoop 自愈待接入
-  - A2 核心达成（agent 模糊目标自主多步 + 真实验证）；A3 子代理待
+  - A2 核心达成（agent 模糊目标自主多步 + 真实验证）
+- [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
+  - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
+  - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
+  - makeAnnotator 串行 append（promise chain 防并行 tool-call 撞 EventLog seq）；灾难失败仍落 report（成对可审计）
+  - subagent.test 6 用例全绿（单元事件序/error 成对/工具子集过滤/annotator 串行/E2E 独立 session 隔离/E2E 单层防线）
+  - CLI run/chat enableSubagent: true 开启；subagent.smoke skipIf 真 key（真实冒烟待 key 验收）
+  - 机制链全真跑（子代理=真实 AgentRunner/EventLog/read_file 工具，仅 LLM mock）；spec accepted
 
 ### CLI / 产品
 - [ ] CLI 完整形态：会话列表 / 参数完善 / 错误分类
@@ -89,8 +96,8 @@
 
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
-  - 删三工具 run 内 typeof 校验；commit 待（自查批）
-- [x] **isTextPart/isToolCallPart guard 收敛**：fold/to-llm/runner 三处判别谓词重复 → 收进 schema.ts 导出复用（commit 待，自查批）
+  - 删三工具 run 内 typeof 校验，commit `903868b`
+- [x] **isTextPart/isToolCallPart guard 收敛**：fold/to-llm/runner 三处判别谓词重复 → 收进 schema.ts 导出复用，commit `903868b`
 - [ ] **工具名常量**：'read_file'/'write_file'/'bash' 字面量散落（policy.ts + tools）→ 单一 name 常量源，防改名静默失效
 
 ## 开发纪律备忘
