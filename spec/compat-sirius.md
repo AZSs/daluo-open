@@ -74,7 +74,7 @@
 - Telemetry/OTel ❌；Eval（SWE-bench）❌；Guard（doom_loop/repeat-tool）◐（textLoop 待真实触发源）；cron/jobs ❌；DB/双存储 ❌（daluo JSONL 唯一真相纪律）。
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
-1. **C1 权限 ask-user**（sirius allow/ask/deny + question 原语）——daluo 现无用户确认通道，危险命令直接拒无商量，真实安全缺口。CLI/server 都缺。
+1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
 2. **C2 MCP 客户端**（自研最小 local stdio + 工具注册，不引重型库）——引外部工具主通道，闭环「外部能力接 daluo」。
 3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
 4. **bash_rules DSL / Profile 三档**（D 面收敛 policy）。
