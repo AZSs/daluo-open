@@ -51,7 +51,10 @@ export function parseMcpServersEnv(
     if (!name) return pushIssue('缺 name')
     if (!NAME_RE.test(name)) return pushIssue(`name 非法（仅允许 [A-Za-z0-9_-]{1,32}）：${name}`)
     if (seen.has(name)) return pushIssue(`name 重复：${name}`)
-    seen.add(name)
+    // 注：name 占位（seen.add）放在完整校验之后（P5）——否则坏项会先占名、遮蔽后面对应合法同名项
+    const reserveName = (): void => {
+      seen.add(name)
+    }
 
     const transport = it.transport === undefined ? 'stdio' : it.transport
     const hasCommand = typeof it.command === 'string' && it.command.trim() !== ''
@@ -67,6 +70,7 @@ export function parseMcpServersEnv(
     if (transport === 'http') {
       const url = it.url as string
       if (!/^https?:\/\//i.test(url)) return pushIssue(`http url 非法（须 http(s)://）：${url}`)
+      reserveName()
       servers.push({
         transport: 'http',
         url,
@@ -79,6 +83,7 @@ export function parseMcpServersEnv(
     }
     const command = it.command as string
     if (!command) return pushIssue('transport=stdio 但缺 command')
+    reserveName()
     servers.push({
       command,
       ...common,

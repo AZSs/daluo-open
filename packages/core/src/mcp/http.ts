@@ -1,7 +1,8 @@
 /**
  * MCP streamable-http 客户端（spec/mcp-client.md 演进，2025-03-26 transport）：
  * 单 POST endpoint，JSON 或 text/event-stream 响应。config 可带任意 headers（真实 server 多用 Bearer token）。
- * OAuth 流程 Out of Scope（RFC8414+PKCE 需真 IdP）——静态 headers 覆盖 v1。notifications（无 id POST）不做。
+ * OAuth 流程 Out of Scope（RFC8414+PKCE 需真 IdP）——静态 headers 覆盖 v1。initialize 后发
+ * notifications/initialized（best-effort）进入正常阶段；其余 notifications（主动推送）v1 不做。
  * fetch 注入（对齐 LlmClient.doFetch 先例，测试注入用）。每请求独立 POST + AbortController 超时。
  * 实现 McpRpcClient（与 McpStdioClient 同 seam）。
  */
@@ -19,7 +20,7 @@ export interface McpHttpConfig {
   log?: (line: string) => void
   /** fetch 注入（测试用；缺省全局 fetch）。 */
   fetch?: typeof fetch
-  /** 装配用 server 名（工具名前缀 mcp__<serverName>__<tool>）；缺省 http 用 hostname。 */
+  /** 装配用 server 名（显式才作工具名前缀 mcp__<serverName>__<tool>；缺省 = raw 名）。 */
   serverName?: string
 }
 
@@ -67,6 +68,9 @@ export class McpHttpClient implements McpRpcClient {
       if (pv && pv !== PROTOCOL_VERSION) this.log(`[warn] server protocolVersion=${pv}（client 用 ${PROTOCOL_VERSION}，接受不硬拒）`)
       this.opened = true
       this.opening = undefined
+      // MCP streamable-http 生命周期：initialize 成功后发 notifications/initialized 进入正常阶段
+      // （stdio 同款）。best-effort——严格状态机 server 会依赖它，容忍失败的 server 也不受影响。
+      void this.notifyVoid('notifications/initialized', {}).catch(() => undefined)
     })().catch((err) => {
       this.opening = undefined
       throw err
@@ -93,6 +97,27 @@ export class McpHttpClient implements McpRpcClient {
   close(): void {
     this.closed = true
     this.opened = false
+  }
+
+  /** best-effort 通知（无 id POST）：发 notifications/initialized 等；任何结果/错误都忽略（容忍 202/空/非 2xx）。 */
+  private async notifyVoid(method: string, params: unknown): Promise<void> {
+    if (this.closed) return
+    try {
+      const response = await this.doFetch(this.cfg.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          ...this.cfg.headers,
+          ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
+      })
+      // 读掉 body（防连接不释放）；结果一律忽略
+      await response.text().catch(() => '')
+    } catch {
+      // best-effort——通知失败不影响会话（部分 server 不依赖 initialized）
+    }
   }
 
   /**
@@ -159,6 +184,8 @@ export class McpHttpClient implements McpRpcClient {
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buf = ''
+    let resolved: unknown
+    let found = false
     try {
       for (;;) {
         const { done, value } = await reader.read()
@@ -179,14 +206,21 @@ export class McpHttpClient implements McpRpcClient {
           }
           if (msg.id !== undefined && msg.id === wantId) {
             if (msg.error) throw new Error(`MCP ${msg.error.code}: ${msg.error.message}`)
-            return msg.result
+            resolved = msg.result
+            found = true
+            break
           }
           // 其它 id 的通知/事件 → v1 忽略
         }
+        if (found) break
       }
     } finally {
-      // abort 时 reader.read 抛 AbortError → exchange catch 转超时
+      // 匹配到即取消 reader（server 发完响应可能保持流开放推 server→client 消息）——
+      // 不 cancel 会让每次 SSE 调用挂住一条连接累积泄漏（自审 P1）。abort（超时）路径 cancel 亦安全。
+      await reader.cancel().catch(() => undefined)
+      reader.releaseLock()
     }
-    throw new Error('MCP HTTP：SSE 流结束未匹配到本请求响应')
+    if (!found) throw new Error('MCP HTTP：SSE 流结束未匹配到本请求响应')
+    return resolved
   }
 }

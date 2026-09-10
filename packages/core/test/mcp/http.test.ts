@@ -167,3 +167,40 @@ describe('remote MCP 工具经 AgentRunner（真 demo http server + mock LLM）'
     }
   }, 15000)
 })
+
+describe('McpHttpClient（自审回归：SSE keep-alive + session/protocol）', () => {
+  it('SSE server 发完响应保持流开放（keep-alive）→ 匹配到即 resolve 不悬挂（reader cancel）', async () => {
+    const { url } = await spawnDemo('keepalive')
+    const client = new McpHttpClient({ transport: 'http', url, timeoutMs: 8000 })
+    const started = Date.now()
+    const echo = await client.callTool('echo', { text: 'ka' })
+    expect(echo.content).toBe('ka')
+    expect(Date.now() - started).toBeLessThan(4000) // 不阻塞等流关闭（cancel 已释放）
+    client.close()
+  }, 12000)
+
+  it('initialize 带 Mcp-Session-Id → 后续请求回显该头；protocolVersion 不同 → 接受不硬拒', async () => {
+    const outbound: string[][] = []
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      outbound.push(init.headers ? Object.keys(init.headers) : [])
+      if (outbound.length === 1) {
+        // initialize：返回不同 protocolVersion（接受） + Mcp-Session-Id
+        return new Response(JSON.stringify({ result: { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 's', version: '1' } } }), {
+          status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+        })
+      }
+      if (outbound.length === 2) return new Response('', { status: 202 }) // notifications/initialized best-effort
+      return new Response(JSON.stringify({ result: { tools: [{ name: 'echo', description: 'e', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: mock })
+    const decls = await client.listTools() // 自动 open（initialize → initialized → tools/list）
+    expect(decls.map((d) => d.name)).toContain('echo')
+    expect(outbound).toHaveLength(3) // initialize + initialized 通知 + tools/list
+    // tools/list 请求回显 Mcp-Session-Id（第 3 次）
+    const listHeaders = (mock as ReturnType<typeof vi.fn>).mock.calls[2]![1]!.headers as Record<string, string>
+    expect(listHeaders['Mcp-Session-Id']).toBe('sess-1')
+    client.close()
+  })
+})
