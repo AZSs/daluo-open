@@ -99,10 +99,10 @@
   - 确定性调度器 orchestrator（validate 无环 → 拓扑分波 → 波内并行 → barrier join → 失败传播 skipped）
   - 事件溯源：workflow/start + workflow/end 进日志（node 执行复用 subagent/start+report，subagentId=workflowId/nodeId）；fold 忽略（对齐 subagent）
   - 硬闸 node 数/并发 fail loud；单层防线 enableWorkflow 默认 false；CLI run/chat/tui/server 开启
-- [x] **A6 subagent 异步 spawn** — `spec/async-subagent.md`，commit `b34f554`
+- [x] **A6 subagent 异步 spawn** — `spec/async-subagent.md`，commit `b34f554`（异步）+ `7bcfd0b`（interrupt 真 abort）
   - AsyncAgentRegistry（进程内运行态豁免）spawn 异步跑子代理 + get/stop；agentId 可注入关联 subagent/start 事件
   - subagent 加 run_in_background（spawn 异步返回 agentId 不阻塞）；结果经 subagent_query 回主（不 annotate report 防跨 run seq 撞）
-  - subagent_query/subagent_stop 静态工具进 daluoTools；stop v1 标记不真 abort（留后续）
+  - subagent_query/subagent_stop 随 enableSubagent 装配；stop 真 abort（AbortSignal 贯穿 run + AbortSignal.any 合并超时 controller）
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
