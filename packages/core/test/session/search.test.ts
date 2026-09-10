@@ -1,0 +1,96 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { searchSessions, renderHits } from '../../src/session/search.ts'
+import { createSessionSearchTool } from '../../src/agent/tools/session-search.ts'
+
+/** 会话检索（spec/session-search.md）：扫 JSONL 抽 user/assistant 文本打分，只读派生不建索引，损坏文件容错。 */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-search-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+const HEADER = '{"$daluoFormat":1}\n'
+
+function line(seq: number, event: Record<string, unknown>): string {
+  return JSON.stringify({ sessionId: 's1', seq, ts: `2026-09-10T0${seq}:00:00.000Z`, ...event }) + '\n'
+}
+
+async function writeSession(dir: string, name: string, body: string): Promise<void> {
+  await writeFile(join(dir, name), HEADER + body, 'utf8')
+}
+
+describe('searchSessions（只读派生）', () => {
+  it('关键词命中 user/assistant 文本 + CJK bigram 命中', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl',
+      line(1, { type: 'session/created' }) +
+      line(2, { type: 'message/user', content: '怎么测试登录功能' }) +
+      line(3, { type: 'message/assistant', content: [{ type: 'text', text: '用 vitest 测试' }] }),
+    )
+    const { hits } = await searchSessions({ dir, query: '测试' })
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits[0]!.file).toBe('a.jsonl')
+    expect(hits.some((h) => h.role === 'user')).toBe(true)
+    expect(hits.some((h) => h.role === 'assistant')).toBe(true)
+  })
+
+  it('user 优先于 assistant（user 文本命中得分更高排序在前）', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl',
+      line(1, { type: 'session/created' }) +
+      line(2, { type: 'message/assistant', content: [{ type: 'text', text: '登录 login' }] }) +
+      line(3, { type: 'message/user', content: 'login 登录' }),
+    )
+    const { hits } = await searchSessions({ dir, query: 'login' })
+    expect(hits[0]!.role).toBe('user')
+  })
+
+  it('损坏文件进 skipped 不抛；limit 截断', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'good.jsonl', line(1, { type: 'session/created' }) + line(2, { type: 'message/user', content: '目标词' }))
+    await writeSession(dir, 'bad.jsonl', 'not-json\n')
+    const { hits, skipped } = await searchSessions({ dir, query: '目标词', limit: 1 })
+    expect(hits.length).toBe(1)
+    expect(skipped).toContain('bad.jsonl')
+  })
+
+  it('空 query → 无命中；目录不存在 → 空结果', async () => {
+    const dir = await tempDir()
+    expect((await searchSessions({ dir, query: '  ' })).hits).toEqual([])
+    expect((await searchSessions({ dir: join(dir, 'nope'), query: 'x' })).hits).toEqual([])
+  })
+})
+
+describe('session_search 工具（目录注入）', () => {
+  it('注入目录 → 检索命中；不暴露目录给 LLM', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl', line(1, { type: 'session/created' }) + line(2, { type: 'message/user', content: '部署方案' }))
+    const tool = createSessionSearchTool(dir)
+    expect(JSON.stringify(tool.parameters)).not.toContain(dir)
+    const out = await tool.run({ query: '部署' })
+    expect(out.kind).toBe('success')
+    expect(String(out.kind === 'success' ? out.output : '')).toContain('部署')
+  })
+
+  it('缺 query → error', async () => {
+    const tool = createSessionSearchTool(await tempDir())
+    expect(await tool.run({})).toMatchObject({ kind: 'error' })
+  })
+})
+
+describe('renderHits', () => {
+  it('空 → 提示；非空 → 逐行 file#seq', () => {
+    expect(renderHits([])).toBe('(无匹配会话)')
+    expect(renderHits([{ file: 'a.jsonl', seq: 2, ts: 'x', role: 'user', snippet: '部署方案', score: 3 }])).toContain('a.jsonl#2')
+  })
+})

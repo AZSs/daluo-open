@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
   parseMcpServersEnv, connectMcpServer,
-  daluoTools, rememberTool, recallTool,
+  daluoTools, rememberTool, recallTool, createSessionSearchTool,
 } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
 import type {
@@ -100,6 +100,7 @@ export async function assembleTools(input: {
     ...(mcp?.tools ?? []),
     rememberTool(memory),
     recallTool(memory),
+    createSessionSearchTool(sessionsDirOf(input.cwd)), // 跨会话检索（只读派生，目录注入）
   ]
   return {
     tools,
