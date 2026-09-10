@@ -17,6 +17,7 @@ function metaOf(toolName: string): ToolMetadata | undefined {
     edit: { readOnly: false, pathScoped: true, fileAccess: { op: 'edit' } },
     bash: { readOnly: false, shell: true },
     lsp: { readOnly: true, pathScoped: true },
+    multiedit: { readOnly: false, pathScoped: true, fileAccess: { op: 'edit' } },
   }
   return map[toolName]
 }
@@ -68,6 +69,14 @@ describe('createPolicy lsp 路径门（spec/c3-lsp.md 演进）', () => {
   it('lsp 查 cwd 外文件 → 拒绝（只读工具也受 cwd 白名单约束）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     expect(policy(call({ toolName: 'lsp', input: { operation: 'hover', path: resolve(cwd, '../etc/x.ts') } })).kind).toBe('deny')
+  })
+
+  it('multiedit 多文件：任一 path 逃逸 cwd → 拒绝；全 cwd 内 → 放行', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const ok = policy(call({ toolName: 'multiedit', input: { edits: [{ path: resolve(cwd, 'a.ts'), old_string: 'a', new_string: 'b' }, { path: resolve(cwd, 'b.ts'), old_string: 'c', new_string: 'd' }] } }))
+    expect(ok.kind).toBe('allow')
+    const escape = policy(call({ toolName: 'multiedit', input: { edits: [{ path: resolve(cwd, 'a.ts'), old_string: 'a', new_string: 'b' }, { path: resolve(cwd, '../etc/passwd'), old_string: 'c', new_string: 'd' }] } }))
+    expect(escape.kind).toBe('deny')
   })
 })
 

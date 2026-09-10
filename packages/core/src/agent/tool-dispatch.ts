@@ -20,13 +20,21 @@ function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; in
   return [...log.state.toolCalls.values()].filter((c) => !('output' in c))
 }
 
-/** 从已校验 input 取 path（文件工具）与 read 窗口。 */
-function fileArgs(parseData: unknown): { path?: string; slice?: ReadSlice } {
-  const d = (parseData ?? {}) as Record<string, unknown>
-  const path = typeof d.path === 'string' ? d.path : undefined
-  const offset = typeof d.offset === 'number' ? d.offset : undefined
-  const limit = typeof d.limit === 'number' ? d.limit : undefined
-  return { path, slice: offset !== undefined || limit !== undefined ? { offset, limit } : undefined }
+/** 从已校验 input 取文件路径与 read 窗口（单 path 工具 = path；multiedit = edits[].path）。 */
+function filePaths(input: unknown): { path: string; slice?: ReadSlice }[] {
+  const d = (input ?? {}) as Record<string, unknown>
+  const sliceOf = (o: Record<string, unknown>): ReadSlice | undefined => {
+    const offset = typeof o.offset === 'number' ? o.offset : undefined
+    const limit = typeof o.limit === 'number' ? o.limit : undefined
+    return offset !== undefined || limit !== undefined ? { offset, limit } : undefined
+  }
+  if (typeof d.path === 'string') return [{ path: d.path, slice: sliceOf(d) }]
+  if (Array.isArray(d.edits)) {
+    return d.edits
+      .filter((e): e is Record<string, unknown> => !!e && typeof (e as Record<string, unknown>).path === 'string')
+      .map((e) => ({ path: e.path as string }))
+  }
+  return []
 }
 
 /** 从工具提取执行元数据（供 pre/post-execute 判别）。 */
@@ -81,19 +89,21 @@ async function executeCall(
     return { toolCallId: call.toolCallId, ...budgetMeta, output: pre.output } // 短路带结果
   }
 
-  // 段2：文件门（确定性阶段，meta.fileAccess.op 驱动）——read 去重 / write·edit read-first/防陈旧
-  const { path: inputPath, slice } = fileArgs(input)
+  // 段2：文件门（确定性阶段，meta.fileAccess.op 驱动）——read 去重 / write·edit read-first/防陈旧（多 path 循环）
   const fileOp = registered?.fileAccess?.op
-  if (inputPath && fileOp) {
-    const gate = await gateFileAccess({
-      op: fileOp,
-      path: inputPath,
-      slice: fileOp === 'read' ? slice : undefined,
-      state: fileState,
-      readSet,
-    })
-    if (gate.action === 'deny') return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: gate.message } }
-    if (gate.action === 'dedupe') return { toolCallId: call.toolCallId, ...budgetMeta, output: gate.output } // 跳过真读
+  const filePathsList = fileOp ? filePaths(input) : []
+  if (fileOp) {
+    for (const p of filePathsList) {
+      const gate = await gateFileAccess({
+        op: fileOp,
+        path: p.path,
+        slice: fileOp === 'read' ? p.slice : undefined,
+        state: fileState,
+        readSet,
+      })
+      if (gate.action === 'deny') return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: gate.message } }
+      if (gate.action === 'dedupe') return { toolCallId: call.toolCallId, ...budgetMeta, output: gate.output } // 跳过真读（单 path read）
+    }
   }
 
   // 段3：execute waterfall（innermost = schema 校验 + tool.run；listener 可 around 拦截）
@@ -109,10 +119,12 @@ async function executeCall(
     return tool.run(parse.data as Record<string, unknown>)
   })
 
-  // 段4：record 成功 run 态（确定性，进程内运行态）
-  if (outcome.kind === 'success' && inputPath && fileOp) {
-    readSet.add(inputPath)
-    await recordFileState({ op: fileOp, path: inputPath, slice: fileOp === 'read' ? slice : undefined, state: fileState })
+  // 段4：record 成功 run 态（确定性，进程内运行态；多 path 逐个记）
+  if (outcome.kind === 'success' && fileOp) {
+    for (const p of filePathsList) {
+      readSet.add(p.path)
+      await recordFileState({ op: fileOp, path: p.path, slice: fileOp === 'read' ? p.slice : undefined, state: fileState })
+    }
   }
 
   // 段5：post-execute waterfall（后置诊断等挂这，可 async）

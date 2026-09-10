@@ -15,6 +15,7 @@ export const TOOL_PREFERENCE_SYSTEM = `工具选择（优先专用工具，别�
 - 定位文件用 glob、搜代码内容用 grep——不要用 bash 跑 find/ls/rg 代替。
 - 读文件用 read_file（不要 cat/head/tail/sed 代替）。
 - 改既有文件用 edit（精确替换；不要 sed -i/awk 代替）。
+- 同一文件多处改动 / 跨多文件同批改动，用 multiedit 一次调用完成（优于多次 edit）。
 - 新建/整体重写用 write_file（覆盖已存在文件前须先 read_file）。
 - bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。`
 

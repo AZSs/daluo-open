@@ -6,6 +6,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { EDIT } from './names.ts'
+import { applyEdits } from './edit-core.ts'
 
 export const editTool: Tool = {
   name: EDIT,
@@ -37,23 +38,15 @@ export const editTool: Tool = {
       return { kind: 'error', message: `edit: 无法读取 ${path}（${error instanceof Error ? error.message : String(error)}）` }
     }
 
-    const count = content.split(oldString).length - 1
-    if (oldString === newString) {
-      return { kind: 'error', message: 'edit: old_string 与 new_string 相同（无改动），检查是否忘了改 new_string' }
+    const result = applyEdits(content, [{ old_string: oldString, new_string: newString, replace_all: replaceAll }])
+    if (!result.ok) {
+      return { kind: 'error', message: `edit: ${result.message}` }
     }
-    if (count === 0) {
-      return { kind: 'error', message: `edit: old_string not found（文件可能已变，先 read_file）` }
-    }
-    if (count > 1 && !replaceAll) {
-      return { kind: 'error', message: `edit: old_string 出现 ${count} 次（ambiguous）——用 replace_all 或加更多上下文` }
-    }
-
-    const updated = replaceAll ? content.split(oldString).join(newString) : content.replace(oldString, newString)
     try {
-      await writeFile(path, updated, 'utf8')
+      await writeFile(path, result.text, 'utf8')
     } catch (error) {
       return { kind: 'error', message: `edit: 写入失败（${error instanceof Error ? error.message : String(error)}）` }
     }
-    return { kind: 'success', output: `已替换 ${count} 处` }
+    return { kind: 'success', output: `已替换 ${result.count} 处` }
   },
 }
