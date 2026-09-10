@@ -101,4 +101,9 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
       }),
     ).rejects.toThrow('execute boom')
   })
+
+  it('maxConcurrency < 1 → 抛错（不静默全 skip）', async () => {
+    const spec = { nodes: [node('a')], dependsOn: {} }
+    await expect(runWorkflow(spec, async () => ({ status: 'completed' }), { maxConcurrency: 0 })).rejects.toThrow('maxConcurrency')
+  })
 })

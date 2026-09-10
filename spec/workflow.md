@@ -16,7 +16,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 
 4. **workflow 工具工厂注入**（对齐 subagent 的 deps seam）：`createWorkflowTool({ runSubagent, annotate, subagentTools })`。单层防递归：`enableWorkflow` 默认 false（子代理工具集无 workflow，同 subagent 防线）。
 
-5. **硬闸（codex 三重硬闸启示，fail loud 非静默降级）**：node 数上限 + 波内并发上限，超限报错（对齐 dsh「编排错误 fatal、child 失败 non-fatal」纪律）。
+5. **硬闸（codex 三重硬闸启示）**：node 数上限 100 超限 fail loud（编排错误 fatal）；波内并发上限 8 = **软节流**（排队，非报错——防一波大量 node 打爆并行度）；`maxConcurrency < 1` fail loud。
 
 ## 契约影响
 
@@ -24,7 +24,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 
 ## Testing 判据
 
-拓扑分波正确（无依赖并行 / 有依赖串行）；环 fail loud；依赖失败 → 下游 skipped；node 数/并发超限 fail loud；workflow 工具真跑「2 并行 + 1 依赖」事件序列 `workflow/start → subagent/start|report ×N → workflow/end`；单层防线。
+拓扑分波正确（无依赖并行 / 有依赖串行）；环 fail loud；依赖失败 → 下游 skipped；node 数超限 + `maxConcurrency<1` fail loud；并发上限软节流（排队）；workflow 工具真跑「2 并行 + 1 依赖」事件序列 `workflow/start → subagent/start|report ×N → workflow/end`；单层防线。
 
 ## Out of Scope
 

@@ -5,6 +5,7 @@
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
+import { randomUUID } from 'node:crypto'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { createRequestStep } from './request-step.ts'
@@ -157,10 +158,11 @@ export class AgentRunner {
     // 工厂注入：runSubagent 复用 this.run 跑子会话（单层防递归靠 subagentTools 不含 subagent + 子 run 不 enableSubagent；
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
-    const runSubagent = ({ prompt, logFile, tools }: { prompt: string; logFile: string; tools?: readonly Tool[] }) =>
+    // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
+    const runSubagent = ({ prompt, logFile, tools, sessionId }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) =>
       this.run({
         prompt,
-        sessionId: `sub-${Date.now()}`,
+        sessionId: sessionId ?? `sub-${randomUUID()}`,
         logFile,
         llm: input.llm,
         decision: input.decision,

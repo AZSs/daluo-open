@@ -80,6 +80,28 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
     expect(await tool.run({})).toMatchObject({ kind: 'error' })
     expect(await tool.run({ nodes: [{ id: 'a' }] })).toMatchObject({ kind: 'error' })
   })
+
+  it('dependsOn 含非字符串依赖 → error（不静默丢弃）', async () => {
+    let calls = 0
+    const tool = createWorkflowTool({ annotate: async () => { calls += 1 }, runSubagent: async () => ({ reply: 'x', logFile: 'x' }) })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: [123] } })
+    expect(out.kind).toBe('error')
+    expect(calls).toBe(0)
+  })
+
+  it('node 执行时 sessionId = workflowId/nodeId（规范名传导，防 Date.now 撞号）', async () => {
+    const seen: string[] = []
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      runSubagent: async ({ sessionId }: { sessionId?: string; prompt: string; logFile: string }) => {
+        if (sessionId) seen.push(sessionId)
+        return { reply: 'ok', logFile: 'x' }
+      },
+    })
+    await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }] })
+    expect(seen.length).toBe(2)
+    expect(seen.every((s) => s.startsWith('wf-') && s.includes('/'))).toBe(true)
+  })
 })
 
 describe('workflow 真 AgentRunner（enableWorkflow + 事件溯源 + 单层防线）', () => {

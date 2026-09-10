@@ -78,6 +78,7 @@ export async function runWorkflow(
   if (!validation.ok) throw new Error(validation.error)
 
   const maxConcurrency = opts.maxConcurrency ?? WORKFLOW_MAX_CONCURRENCY
+  if (maxConcurrency < 1) throw new Error('workflow: maxConcurrency 须 ≥ 1')
   const nodes = new Map(spec.nodes.map((n) => [n.id, n]))
   const dependents = new Map<string, string[]>()
   for (const [id, deps] of Object.entries(spec.dependsOn)) {
