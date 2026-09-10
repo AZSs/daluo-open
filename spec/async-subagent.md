@@ -10,13 +10,15 @@ subagent 现在是同步阻塞（`await` 子代理完成）。面对「spawn 多
 
 1. **异步 subagent = 进程内运行态（原则①豁免）**：`AsyncAgentRegistry`（agentId → 状态 + reply）进程死即灭、豁免进日志。对齐批 5 `BackgroundRegistry`（bash 后台）模式——同一类「异步任务 registry」，但任务类型是「子代理」非「child 进程」，故独立 registry 不泛化（bash/subagent 执行器差异大）。
 
-2. **结果经查询回主**（对齐批 5 `task_output`）：后台完成后**只更新 registry，不 annotate `subagent/report`**——后台完成时主 EventLog 可能已跨 run 过时（旧实例 snapshot 的 seq 会撞新 run 已 append 的事件）。结果经 `subagent_query` 的 tool/result 进日志可回放。`subagent/start`（发起）仍落日志（发起即留痕）。
+2. **结果经查询回主**（对齐批 5 `task_output`）：后台完成后**只更新 registry，不 annotate `subagent/report`**——后台完成时主 EventLog 可能已跨 run 过时（旧实例 snapshot 的 seq 会撞新 run 已 append 的事件）。结果经 `subagent_query` 的 tool/result 进日志可回放。`subagent/start`（发起）仍落日志（发起即留痕）。**已知风险：异步结果不保证落日志**——LLM spawn 后若从不 query，结果只存 registry（进程死即灭），日志留悬空 `subagent/start`（发起有痕、结果无痕）。这是「进程内运行态豁免」的固有边界，不是 bug。
 
 3. **subagent 加 `run_in_background` 参数**：true 时 spawn 异步返回 agentId（不 await）；false 走现有同步 await + `subagent/report`（start/report 成对语义不变）。
 
 4. **`subagent_query`/`subagent_stop` 配套工具**：静态工具（访问单例 registry）进 `daluoTools`（对齐 task_output/task_stop）。query 查状态 + reply（running=运行中 / 完成=reply / stopped/不存在=提示）；stop 标记 stopped。
 
 5. **stop 不真 abort（v1）**：标记 `stopped` 丢弃结果（子代理继续跑完但不查询）——`AgentRunner.run` 无 abort 支持，真 cancel 留后续。
+
+6. **主动引导**：subagent 工具标 `capability: 'subagent'`，request-step 装配 `SUBAGENT_PROMPT`（并行探索用 subagent + 长任务用 run_in_background 异步）——否则 LLM 不会主动想起异步（同步会阻塞，对齐批 5 bash run_in_background 的引导教训）。`subagent_query`/`subagent_stop` 随 `enableSubagent` 装配（不进 daluoTools——producer 不在时会是死工具）。
 
 ## 契约影响
 
@@ -28,4 +30,4 @@ spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；s
 
 ## Out of Scope
 
-stop 真 abort（AbortSignal 贯穿 run）；resume-interrupt（子代理可恢复 + 打断）；异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；子代理并发上限。
+stop 真 abort（AbortSignal 贯穿 run）；resume-interrupt（子代理可恢复 + 打断）；异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；wait 阻塞 / 完成即推送通知（codex `wait_agent` 的「等完成再继续」、dsh `sendMessage` 推回）；子代理并发上限。
