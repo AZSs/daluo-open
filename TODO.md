@@ -125,8 +125,9 @@
   - todo：`todo/update` 事件（全量替换）+ fold 投影（compaction 不触碰）+ todo_write 工具 + TODO_PROMPT 指引
   - ask_user_question：askQuestion 通道（与权限 confirm 分离）+ 工具运行内装配（无通道=不注册）+ chat readline
   - web_fetch：SSRF 防护（禁私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding）+ 工具内置；web_search 记档不做
-- [ ] 批3：multiedit + file-gate 复数化 | session_search（只读派生）
-- [ ] 批4：plan 模式（事件+只读门）| goal（事件+工具）
+- [x] **批3：编辑+会话检索** — `73d783c`（multiedit）+ `af135a6`（session_search）
+  - multiedit：抽 edit-core.applyEdits 共享引擎；两阶段原子（任一 op 失败零写盘）；dispatch/policy 多 path 支持
+  - session_search：扫 sessions/*.jsonl 抽 user/assistant 文本，复用 memory splitQueryTerms 打分；只读派生不建索引（红线）- [ ] 批4：plan 模式（事件+只读门）| goal（事件+工具）
 - [ ] 批5：bash run_in_background + task_output/stop（进程内 registry）
 
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）
