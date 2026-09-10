@@ -94,27 +94,47 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - 防糊弄：mock E2E 证明「新会话（新 logFile + 新 restore）recall 到旧会话 remember 的内容」——非同会话内存，是跨会话持久记忆。
 - 契约演进防线：MemoryEvent 独立，SessionEvent union 不动——会话契约既有测试全保。
 
-## 演进路径：分层记忆栈（category 机制已落地，产生机制留触发场景）
+## 演进路径：完整对齐记忆体系（codex + dsh + claudecode + sirius）
 
-> 决策（2026-09-10）：**category 分层机制落地**——MemoryEvent 加 `category` 字段（`fact`/`skill`/`scenario`，缺省 `fact`），fold 投影 category，remember/recall 工具加 category 参数。**skill/scenario 的产生机制**（agent 提炼技能、会话摘要固化情景）仍留触发场景——机制层先通，内容层不铺空壳。CLAUDE.md 铁律：对齐是语义对齐非壳对齐；宁缺毋滥。
+> 决策（2026-09-10）：**完整对齐记忆能力面**，锚点覆盖四个参考上游（对齐语义，保持 daluo 原则① JSONL append-only + fold，不引 SQLite FTS / .md 文件）。前版「category 三层（fact/skill/scenario）」是拍脑袋的"内容类型"，与上游真实维度不符——改为对齐上游的**正交维度**。
 
-**从 flat 长成分层栈的机制路径**（设计已想清，落地时按此走，不需要重做）：
+### 上游语义对照
 
-1. **分层维度 = MemoryEvent 加 `category` 字段**（如 `fact`/`skill`/`scenario`）——仍是 append-only 一条 memory log、seq 单调，fold 按 category 分投影（`Map<category, Map<key, latest>>`）。**原则① 兼容**：日志是唯一真相，分层只是投影视角。契约演进：既有 flat 事件（无 category）可归 `fact` 默认层，零迁移。这正是 compaction/schema 走过的「演进加入」路径。
-2. **语义层（fact）**：项目事实/约定（测试命令、目录、惯例）——现状 remember 即此层。
-3. **程序层（skill）**：可复用流程/技能（"修 bug 的标准三步"）。产生机制 = agent 提炼（新工具或 remember 引导给 category=skill）；触发场景：agent 跨会话复用同一套流程时才需要，目前无。
-4. **情景层（scenario）**：会话里"发生过什么"的可检索摘要。产生机制 = 会话结束自动摘要落记忆（撞 compaction 已有 fold 摘要机制——固化时机/取舍需专门设计）；触发场景：跨会话追溯历史决策时，目前靠 EventLog 全量重放可读。
-5. **分类检索路由**：recall 按 query 意图路由到层（或全层按 category 标注返回）——需检索策略；v1 的 flat recall 是全池子串，加 category 后按需过滤即可。
+| 上游 | 核心记忆语义 | daluo 对齐 |
+|---|---|---|
+| claudecode | type 四类（user/feedback/project/reference）+ 提取判据（WHAT_NOT_TO_SAVE）+ body 结构（Why/How-to-apply）+ drift 验证 + LLM 检索 | type 字段 + MEMORY_PROMPT 引导 + 召回验证 |
+| sirius | scope 三级（global/projects/sessions）+ FTS BM25 + RetainPolicy + 自动巩固（auto_memory/dream/distill） | scope + 打分 + prune + turn-end 提取 |
+| Tianshu(dsh) | 有效性窗口（validFrom/validTo/supersededBy，invalidate-don't-delete）+ confidence/source + 词元重叠召回 + secret 脱敏 | 有效性窗口 + confidence/source + 脱敏 |
+| codex | citation 回指（`<citation_entries>` + `<rollout_ids>`） | 检索结果结构化回指 |
 
-**触发场景门**（以下任一真实出现才立项分层栈，否则 v1 flat 保持）：agent 需复用一套可执行流程（→skill 层）；agent 需跨会话检索"上次怎么处理 X 的"且 EventLog 全文太重（→scenario 层）；用户/项目有全局 vs 项目知识分层需求（→作用域层，见 Out of Scope）。
+### 核心维度（对齐目标）
 
-## 演进（category 分层落地，commit 见 TODO）
+1. **type 四类**：user（用户偏好）/feedback（指导，Why+How）/project（进行中工作）/reference（外部指针）——替代 category。
+2. **scope 三级**：global（全局 memory log）/projects（项目，现状）/sessions（EventLog 承载，session_search 检索）。
+3. **有效性窗口**：validFrom/validTo/supersededBy/invalidatedAt + **invalidate-don't-delete**（失效封口不删，supersede 链找叶子）。
+4. **confidence + source**：置信度 + 来源（manual/auto/dream/consolidation）。
+5. **检索打分**：词元重叠 + confidence 加权（对齐 Tianshu recall）+ score floor。
+6. **drift 验证**：召回用前验证（对齐 claudecode TRUSTING_RECALL）。
+7. **citation 回指**：scope=sessions 命中回指会话（对齐 codex）。
+8. **提取判据 + body 结构**：MEMORY_PROMPT 引导（WHAT_NOT_TO_SAVE + Why/How-to-apply）。
+9. **自动提取**：turn-end 提取四类（对齐 auto_memory）。
+10. **secret 脱敏**：写入前 scrub（fail-closed 丢弃纯敏感，对齐 Tianshu）。
+11. **RetainPolicy**：retention + prune（对齐 sirius/Tianshu pruneMemoryStore）。
 
-- `MemoryWriteSchema` 加 `category`（`z.enum(['fact','skill','scenario']).optional()`，缺省 `fact`）；`MemoryFact` 加 `category` 字段。
-- `foldMemoryEvent` 投影 category（事件无 category → `fact`——**零迁移**：既有 flat 事件归 fact 层，老 memory log 新代码照读）。
-- `remember` 工具加 `category` 参数（默认 fact）；`recall`/`recallRanked` 加 `category?` 过滤（不传 = 全层，向后兼容）。
-- `MEMORY_PROMPT` 引导补「可复用流程/技能记 `category=skill`，一次性事实记 fact」。
-- **skill/scenario 的产生机制**（agent 提炼技能、会话摘要固化情景）仍留触发场景——机制层先通，内容层不铺空壳。
+### 分阶段
+
+- **Phase 1**（本体）：type 四类 + 有效性窗口 + confidence/source——MemoryEvent 演进（append 可选字段，零迁移），fold 投影「当前有效」叶子。
+- **Phase 2**（作用域）：scope 三级——global/projects 不同 memory log；sessions 由 EventLog 承载。
+- **Phase 3**（检索）：词元重叠 + confidence 打分 + score floor；drift 验证引导；citation 回指。
+- **Phase 4**（提取）：MEMORY_PROMPT 引导（WHAT_NOT_TO_SAVE + Why/How-to-apply）；turn-end 自动提取四类。
+- **Phase 5**（治理）：secret 脱敏 + RetainPolicy（prune）。
+
+## 演进（Phase 1：type 四类 + 有效性窗口，commit 见 TODO）
+
+- `MemoryWriteSchema.category` 改为 `type`（`z.enum(['user','feedback','project','reference']).optional()`，缺省 `project`）+ 加 `confidence`（number 0-1，缺省 0.5）+ `source`（enum `manual`/`auto`/`dream`/`consolidation`，缺省 manual）+ 有效性窗口字段（`validFrom`/`validTo`/`supersededBy`/`invalidatedAt`/`invalidatedReason`）。
+- `foldMemoryEvent` 投影：`MemoryFact` 加 type/confidence/source/validTo/supersededBy/invalidatedAt；导出 `isCurrentFact`（无 validTo/supersededBy/未 invalidate 的叶子）。
+- `remember` 工具加 type/confidence 参数；`recall`/`recallRanked` 加 type 过滤 + 默认只返回 current 叶子（`includeHistory` 可选）。
+- **零迁移**：既有事件无 type/confidence → project/0.5/manual，仍是 current 叶子；老 memory log 新代码照读。
 
 ## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
 

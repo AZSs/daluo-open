@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MemoryLog, MemoryEvent, foldMemorySession, splitQueryTerms } from '../../src/memory/memory.ts'
+import { MemoryLog, MemoryEvent, foldMemorySession, splitQueryTerms, isCurrentFact } from '../../src/memory/memory.ts'
 
 /** 项目记忆（spec/a4-memory.md）：项目级 append-only 事件日志（memory log）的 fold 投影——key→latest 键值，跨会话共享。 */
 
@@ -170,30 +170,47 @@ describe('recallRanked 词元重叠（召回增强）', () => {
   })
 })
 
-describe('category 分层（spec/a4-memory.md 演进）', () => {
-  it('remember category=skill → fold 投影 skill；缺省 → fact', async () => {
+describe('memoryType 四类 + 有效性窗口（spec/a4-memory.md Phase 1）', () => {
+  it('remember memoryType=feedback + confidence → fold 投影；缺省 → project/0.5/manual', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'fix-flow', content: '修 bug 三步', category: 'skill' })
-    await m.remember({ key: 'test-cmd', content: 'npm test' }) // 缺省 → fact
-    expect(m.state.facts.get('fix-flow')?.category).toBe('skill')
-    expect(m.state.facts.get('test-cmd')?.category).toBe('fact')
+    await m.remember({ key: 'fix-rule', content: '集成测试要真库', memoryType: 'feedback', confidence: 0.9 })
+    await m.remember({ key: 'test-cmd', content: 'npm test' }) // 缺省
+    expect(m.state.facts.get('fix-rule')?.memoryType).toBe('feedback')
+    expect(m.state.facts.get('fix-rule')?.confidence).toBe(0.9)
+    expect(m.state.facts.get('test-cmd')?.memoryType).toBe('project')
+    expect(m.state.facts.get('test-cmd')?.confidence).toBe(0.5)
+    expect(m.state.facts.get('test-cmd')?.source).toBe('manual')
   })
 
-  it('recall/recallRanked 按 category 过滤', async () => {
+  it('recall/recallRanked 按 memoryType 过滤', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'fix-flow', content: '修 bug 流程', category: 'skill' })
-    await m.remember({ key: 'test-cmd', content: 'npm test' }) // fact
-    expect(m.recall('fix', 'skill').map((f) => f.key)).toEqual(['fix-flow'])
-    expect(m.recall('fix', 'fact')).toEqual([]) // fix 不在 fact 层
-    expect(m.recall('test', 'fact').map((f) => f.key)).toEqual(['test-cmd'])
-    expect(m.recallRanked('fix', 'skill').map((f) => f.key)).toEqual(['fix-flow'])
-    expect(m.recallRanked('fix', 'fact')).toEqual([])
+    await m.remember({ key: 'fix-rule', content: '集成测试要真库', memoryType: 'feedback' })
+    await m.remember({ key: 'test-cmd', content: 'npm test' }) // project
+    expect(m.recall('fix', 'feedback').map((f) => f.key)).toEqual(['fix-rule'])
+    expect(m.recall('fix', 'project')).toEqual([])
+    expect(m.recall('test', 'project').map((f) => f.key)).toEqual(['test-cmd'])
+    expect(m.recallRanked('fix', 'feedback').map((f) => f.key)).toEqual(['fix-rule'])
+    expect(m.recallRanked('fix', 'project')).toEqual([])
   })
 
-  it('零迁移：既有事件（无 category）restore 后归 fact', async () => {
+  it('有效性窗口：validTo 封口 → 非 current，recall 默认不返回（includeHistory 含）', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    await writeFile(file, '{"$daluoFormat":1}\n' +
+      '{"seq":1,"ts":"2026-09-09T00:00:00.000Z","type":"memory/write","key":"old","content":"过期","validTo":1000}\n' +
+      '{"seq":2,"ts":"2026-09-09T00:00:00.000Z","type":"memory/write","key":"cur","content":"当前"}\n', 'utf8')
+    const m = await MemoryLog.restore(file)
+    expect(isCurrentFact(m.state.facts.get('old')!)).toBe(false)
+    expect(isCurrentFact(m.state.facts.get('cur')!)).toBe(true)
+    expect(m.recall('过期').map((f) => f.key)).toEqual([]) // 默认只返回 current 叶子
+    expect(m.recall('过期', undefined, true).map((f) => f.key)).toEqual(['old']) // includeHistory 含历史
+  })
+
+  it('零迁移：既有事件（无 memoryType/confidence/source）restore 后归 project/0.5/manual', async () => {
     const file = join(await tempDir(), 'memory.jsonl')
     await writeFile(file, '{"$daluoFormat":1}\n{"seq":1,"ts":"2026-09-09T00:00:00.000Z","type":"memory/write","key":"k","content":"c"}\n', 'utf8')
     const m = await MemoryLog.restore(file)
-    expect(m.state.facts.get('k')?.category).toBe('fact')
+    expect(m.state.facts.get('k')?.memoryType).toBe('project')
+    expect(m.state.facts.get('k')?.confidence).toBe(0.5)
+    expect(m.state.facts.get('k')?.source).toBe('manual')
   })
 })

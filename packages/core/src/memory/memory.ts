@@ -9,20 +9,39 @@ import { open, readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { DALUO_FORMAT_VERSION, parseVersionHeader } from '../session/storage/jsonl.ts'
 
-/** 记忆分类（spec/a4-memory.md 分层栈：类型维度 fact/skill/scenario）。 */
-export type MemoryCategory = 'fact' | 'skill' | 'scenario'
-export const MEMORY_CATEGORIES: readonly MemoryCategory[] = ['fact', 'skill', 'scenario'] as const
-/** 缺省分类：既有 flat 事件（无 category）归 fact 层（零迁移）。 */
-export const DEFAULT_MEMORY_CATEGORY: MemoryCategory = 'fact'
+/** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
+export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
+export const MEMORY_TYPES: readonly MemoryType[] = ['user', 'feedback', 'project', 'reference'] as const
+/** 缺省类型：既有 flat 事件（无 memoryType）归 project（零迁移）。 */
+export const DEFAULT_MEMORY_TYPE: MemoryType = 'project'
 
-/** memory/write：记一条项目约定（key 语义键如 'test-cmd'；content 约定正文；category 分类，缺省 fact）。 */
+/** 记忆来源（对齐 Tianshu：manual/auto/dream/consolidation）。 */
+export type MemorySource = 'manual' | 'auto' | 'dream' | 'consolidation'
+export const MEMORY_SOURCES: readonly MemorySource[] = ['manual', 'auto', 'dream', 'consolidation'] as const
+export const DEFAULT_MEMORY_SOURCE: MemorySource = 'manual'
+
+/** 失效原因（对齐 Tianshu：resolved=问题已解决 / forgotten=用户主动遗忘）。 */
+export type MemoryInvalidationReason = 'resolved' | 'forgotten'
+
+/**
+ * memory/write：记一条项目记忆（key 语义键；content 正文）。
+ * 字段演进（Phase 1 完整对齐）：memoryType（类型）+ confidence（置信度）+ source（来源）+
+ * 有效性窗口（validFrom/validTo/supersededBy/invalidatedAt/invalidatedReason，invalidate-don't-delete）。
+ */
 const MemoryWriteSchema = z.object({
   seq: z.number().int().positive(),
   ts: z.string(),
   type: z.literal('memory/write'),
   key: z.string().min(1, 'memory/write key 不能为空'),
   content: z.string().min(1, 'memory/write content 不能为空'),
-  category: z.enum(MEMORY_CATEGORIES).optional(),
+  memoryType: z.enum(MEMORY_TYPES).optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  source: z.enum(MEMORY_SOURCES).optional(),
+  validFrom: z.number().optional(),
+  validTo: z.number().optional(),
+  supersededBy: z.string().optional(),
+  invalidatedAt: z.number().optional(),
+  invalidatedReason: z.enum(['resolved', 'forgotten']).optional(),
 })
 
 export const MemoryEvent = z.discriminatedUnion('type', [MemoryWriteSchema])
@@ -34,7 +53,14 @@ export interface MemoryFact {
   content: string
   seq: number
   ts: string
-  category: MemoryCategory
+  memoryType: MemoryType
+  confidence: number
+  source: MemorySource
+  validFrom?: number
+  validTo?: number
+  supersededBy?: string
+  invalidatedAt?: number
+  invalidatedReason?: MemoryInvalidationReason
 }
 
 export interface MemoryState {
@@ -43,6 +69,17 @@ export interface MemoryState {
 
 export function emptyMemory(): MemoryState {
   return { facts: new Map() }
+}
+
+/**
+ * 事实当前是否有效（对齐 Tianshu isCurrentEntry）：未封口（validTo 未过期）、未被取代、未 invalidate。
+ * 召回默认只返回 current 叶子；失效用封口不删除（invalidate-don't-delete）。
+ */
+export function isCurrentFact(fact: MemoryFact, now = Date.now()): boolean {
+  if (fact.validTo !== undefined && fact.validTo <= now) return false
+  if (fact.supersededBy !== undefined) return false
+  if (fact.invalidatedAt !== undefined) return false
+  return true
 }
 
 /**
@@ -57,7 +94,14 @@ export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): Mem
     content: event.content,
     seq: event.seq,
     ts: event.ts,
-    category: event.category ?? DEFAULT_MEMORY_CATEGORY, // 既有事件无 category → fact（零迁移）
+    memoryType: event.memoryType ?? DEFAULT_MEMORY_TYPE, // 既有事件无 memoryType → project（零迁移）
+    confidence: event.confidence ?? 0.5,
+    source: event.source ?? DEFAULT_MEMORY_SOURCE,
+    validFrom: event.validFrom,
+    validTo: event.validTo,
+    supersededBy: event.supersededBy,
+    invalidatedAt: event.invalidatedAt,
+    invalidatedReason: event.invalidatedReason,
   })
   return state
 }
@@ -170,7 +214,7 @@ export class MemoryLog {
    * remember 一条约定（append memory/write，seq 自动串行递增）。
    * zod 校验脏事件先拒（未落盘）；通过后先落盘（fsync）后投影。
    */
-  remember(input: { key: string; content: string; category?: MemoryCategory }): Promise<void> {
+  remember(input: { key: string; content: string; memoryType?: MemoryType; confidence?: number }): Promise<void> {
     // 串行 append：chain 吞错存底（防前次失败卡死后续），原始错误仍抛给本次调用者
     const run = this.chain.then(async () => {
       const seq = this.events.length + 1
@@ -181,7 +225,8 @@ export class MemoryLog {
         type: 'memory/write' as const,
         key: input.key,
         content: input.content,
-        ...(input.category ? { category: input.category } : {}),
+        ...(input.memoryType ? { memoryType: input.memoryType } : {}),
+        ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
       }
       const parsed = MemoryEvent.safeParse(event)
       if (!parsed.success) {
@@ -195,12 +240,12 @@ export class MemoryLog {
     return run
   }
 
-  /** recall 检索：key 或 content 含 query（大小写不敏感），可选 category 过滤（不传 = 全层）→ 命中 facts 按 seq 稳定序。 */
-  recall(query: string, category?: MemoryCategory): MemoryFact[] {
+  /** recall 检索：key 或 content 含 query（大小写不敏感），可选 memoryType 过滤（不传 = 全类型）+ 默认只返回 current 叶子（includeHistory 含历史）→ 按 seq 稳定序。 */
+  recall(query: string, memoryType?: MemoryType, includeHistory = false): MemoryFact[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
     return [...this.current.facts.values()]
-      .filter((f) => (category === undefined || f.category === category) && (f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q)))
+      .filter((f) => (memoryType === undefined || f.memoryType === memoryType) && (includeHistory || isCurrentFact(f)) && (f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q)))
       .sort((a, b) => a.seq - b.seq)
   }
 
@@ -209,13 +254,14 @@ export class MemoryLog {
    * 真实提问常含多余词，整句子串难命中正文；拆成 latin 词元 + CJK bigram 后按「出现词元数」加分，重叠≥1 即候选。
    * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方做）。
    */
-  recallRanked(query: string, category?: MemoryCategory): MemoryFact[] {
+  recallRanked(query: string, memoryType?: MemoryType, includeHistory = false): MemoryFact[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
     const terms = splitQueryTerms(q)
     const scored: { f: MemoryFact; score: number }[] = []
     for (const f of this.current.facts.values()) {
-      if (category !== undefined && f.category !== category) continue // 分层过滤
+      if (memoryType !== undefined && f.memoryType !== memoryType) continue // 类型过滤
+      if (!includeHistory && !isCurrentFact(f)) continue // 默认只返回 current 叶子
       const k = f.key.toLowerCase()
       const c = f.content.toLowerCase()
       let score = 0
