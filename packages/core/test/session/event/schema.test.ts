@@ -303,3 +303,30 @@ describe('SessionEvent.subagent（演进加入）', () => {
     }).success).toBe(false)
   })
 })
+
+/** 演进加入：todo/update 事件（spec/todo.md——agent 进度清单，全量替换语义）。 */
+describe('SessionEvent.todo/update（演进加入）', () => {
+  const valid = {
+    sessionId: 's1', seq: 10, ts: '2026-09-07T00:00:00.000Z',
+    type: 'todo/update',
+    todos: [
+      { id: 't1', content: '读文件', status: 'pending' },
+      { id: 't2', content: '改 bug', status: 'in_progress' },
+      { id: 't3', content: '跑测试', status: 'completed' },
+    ],
+  }
+  it('todo/update 合法 parse（三态 status）', () => {
+    expect(SessionEvent.safeParse(valid).success).toBe(true)
+  })
+
+  it('缺 todos / 错 status enum → fail loud', () => {
+    expect(SessionEvent.safeParse({ ...valid, todos: undefined }).success).toBe(false)
+    expect(SessionEvent.safeParse({
+      ...valid, todos: [{ id: 't1', content: 'x', status: 'done' }],
+    }).success).toBe(false)
+  })
+
+  it('空 todos 合法（清空清单语义）', () => {
+    expect(SessionEvent.safeParse({ ...valid, todos: [] }).success).toBe(true)
+  })
+})

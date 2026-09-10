@@ -11,7 +11,8 @@ import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
-import { SUBAGENT } from './tools/names.ts'
+import { createTodoWriteTool } from './tools/todo.ts'
+import { SUBAGENT, TODO_WRITE } from './tools/names.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -145,11 +146,13 @@ export class AgentRunner {
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     const toolsMap = toToolMap(input.tools)
+    // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
+    const annotator = makeAnnotator(log)
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
     // 工厂注入：runSubagent 复用 this.run 跑子会话（不 enableSubagent → 单层防递归）；annotate 串行落 start/report。
     if (input.enableSubagent) {
       toolsMap[SUBAGENT] = createSubagentTool({
-        annotate: makeAnnotator(log),
+        annotate: annotator,
         subagentTools: input.tools,
         runSubagent: ({ prompt, logFile, tools }) =>
           this.run({
@@ -164,6 +167,10 @@ export class AgentRunner {
           }),
       })
     }
+    // todo_write 工具装配（spec/todo.md）：agent 进度清单——append todo/update 事件到主会话（无条件，基础能力）。
+    toolsMap[TODO_WRITE] = createTodoWriteTool(async (todos) => {
+      await annotator({ type: 'todo/update', todos })
+    })
     // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts）：
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()

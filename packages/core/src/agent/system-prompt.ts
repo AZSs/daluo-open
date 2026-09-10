@@ -33,9 +33,14 @@ export const FILE_GATE_SYSTEM = `路径与文件语义：
 /** 记忆行为指引（装配 remember/recall 工具时追加——跨会话复用项目约定）。 */
 export const MEMORY_PROMPT = `记忆：环境提供 remember/recall 工具（跨会话项目记忆）。新会话开工前先 recall 检索项目既有约定（测试命令/目录/惯例），避免重复打探；获知稳定的项目知识后用 remember 持久化（key 用语义键）。`
 
+/** 待办行为指引（装配 todo_write 工具时追加——多步任务用进度清单跟踪，不丢步骤）。 */
+export const TODO_PROMPT = `进度清单：环境提供 todo_write 工具（维护任务步骤清单，跨轮持久）。多步任务开工时先规划并写下 todos，完成/进行中逐项更新（status: pending/in_progress/completed），保持 id 稳定（整表替换语义，重写时沿用已有 id）。`
+
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
+  /** 装配 todo_write 工具时追加 todo 模块。 */
+  todo?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -43,7 +48,7 @@ export interface SystemPromptOpts {
 }
 
 /**
- * 组装 role:system：core 恒在，行为模块按开关，memory 可选追加。各模块空行分隔。
+ * 组装 role:system：core 恒在，行为模块按开关，memory/todo 可选追加。各模块空行分隔。
  * 注：会话级指令（task/附注）**不进 system**（静态前缀须字节稳定）——走 agent/context-block 动态块前置到 user turn。
  */
 export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
@@ -52,6 +57,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.resultBudget !== false) parts.push(RESULT_BUDGET_SYSTEM)
   if (opts.fileGate !== false) parts.push(FILE_GATE_SYSTEM)
   if (opts.memory) parts.push(MEMORY_PROMPT)
+  if (opts.todo) parts.push(TODO_PROMPT)
   return parts.join('\n\n')
 }
 

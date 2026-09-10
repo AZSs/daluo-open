@@ -101,6 +101,26 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 - 权限入日志的 v1 具体字段、请求 header 事件
 - JSONL 存储层读写（先有契约，读写随 fold/存储 spec）
 
+## 演进加入：todo/update 事件
+
+agent 进度清单（`spec/todo.md`，工具对齐批次 2）——按契约演进法则加入（非 v1 最小集原成员）：
+
+```ts
+// 待办条目（todo/update 的整表载荷）
+const TodoSchema = z.object({
+  id: z.string(),
+  content: z.string(),
+  status: z.enum(['pending', 'in_progress', 'completed']),
+})
+const TodoUpdateSchema = BaseEventSchema.extend({
+  type: z.literal('todo/update'),
+  todos: z.array(TodoSchema),
+})
+```
+
+- **全量替换语义**：每次 `todo/update` 整表覆盖 `state.todos`（fold 整表替换，非差分合并）；模型重写时保持 id 稳定。
+- 加成员不改 v1 事件——演进防线测试保证老 fixture 仍绿。
+
 ## 演进加入：compaction/summary 事件
 
 compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集原成员）。`spec/compaction.md` 定义：
