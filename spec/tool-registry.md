@@ -54,8 +54,6 @@ export class ToolRegistry {
 
 isConcurrencySafe/timeoutMs 接线（预留字段不接线）；完整 ScopedLayers（own-layer 豁免/presentAs/restrict 跨链—已做跨链相交）；cordis Service 化注册表；sideEffect 细分类/kind/concludesTurn/outputSchema/render。
 
-## 演进路线
-
 ## 演进进度（2026-09-10）
 
 - **批 A** `6add4eb`：元数据字段 + ToolRegistry（纯新增，零改现有 if）。
