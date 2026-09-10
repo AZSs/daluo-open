@@ -6,13 +6,14 @@
  *    防 executeCall 并行 tool-call 撞 EventLog seq 单调）。
  * v1 单层——子代理工具集由 subagentTools 限定（装配方保证不含 subagent，防递归爆炸）。
  */
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Tool } from '../tool.ts'
 import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
+import { asyncAgentRegistry } from '../async-agent.ts'
 import { SUBAGENT } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -22,8 +23,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type EventBody = DistributiveOmit<SessionEvent, 'sessionId' | 'seq' | 'ts'>
 
 export interface SubagentDeps {
-  /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[] }) => Promise<RunOutput>
+  /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。 */
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -41,6 +42,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       properties: {
         task: { type: 'string', description: '子代理要完成的任务（独立 agent 目标）' },
         tools: { type: 'array', items: { type: 'string' }, description: '子代理可用工具名子集（缺省全部）' },
+        run_in_background: { type: 'boolean', description: '异步运行：立即返回 agentId，不阻塞；用 subagent_query 查结果、subagent_stop 停止' },
       },
       required: ['task'],
     },
@@ -51,17 +53,36 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       const subagentId = `sub-${randomUUID().slice(0, 8)}`
       // 主会话先落发起（子代理运行前——审计：发起即留痕，子代理中途失败也可重放，不必等结果才见 start）
       await deps.annotate({ type: 'subagent/start', subagentId, task })
+
+      // input.tools 子集（名字过滤 subagentTools；缺省全 subagentTools）——LLM 自主限定子代理工具面
+      const named = Array.isArray(input.tools) ? input.tools.filter((n): n is string => typeof n === 'string') : []
+      const tools =
+        named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
+
+      // 异步 spawn（spec/async-subagent.md）：spawn 后立即返回 agentId，结果经 subagent_query 查。
+      // 不 annotate subagent/report——后台完成时主 EventLog 可能已跨 run 过时（旧实例 seq 会撞新事件）。
+      if (input.run_in_background === true) {
+        asyncAgentRegistry().spawn(async () => {
+          const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-'))
+          try {
+            const logFile = join(dir, 'sub.jsonl')
+            const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
+            return { status: 'completed' as const, reply: result.reply }
+          } catch (error) {
+            return { status: 'failed' as const, reply: error instanceof Error ? error.message : String(error) }
+          } finally {
+            await rm(dir, { recursive: true, force: true }).catch(() => {}) // 子会话日志是派生缓存（结果经 query 回主），清理防泄漏
+          }
+        }, subagentId) // registry 用 subagentId 作为 agentId——关联 subagent/start 事件溯源
+        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（subagent_query ${subagentId} 查结果 / subagent_stop ${subagentId} 停止）` }
+      }
+
       try {
         // 子代理独立 session：临时目录（CLI 管理子代理目录后续）
         const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-'))
         const logFile = join(dir, 'sub.jsonl')
 
-        // input.tools 子集（名字过滤 subagentTools；缺省全 subagentTools）——LLM 自主限定子代理工具面
-        const named = Array.isArray(input.tools) ? input.tools.filter((n): n is string => typeof n === 'string') : []
-        const tools =
-          named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
-
-        const result = await deps.runSubagent({ prompt: task, logFile, tools })
+        const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
         // 结果回主（subagent/report）→ 返回 reply 给主代理继续
         await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
         return { kind: 'success', output: result.reply }
