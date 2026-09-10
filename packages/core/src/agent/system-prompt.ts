@@ -50,6 +50,9 @@ export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派�
 /** workflow 行为指引（装配 workflow 工具时追加——声明式 DAG 编排，多独立任务 + 依赖关系时用）。 */
 export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具（声明式 DAG：nodes + dependsOn 依赖边）。面对「多个独立子任务 + 依赖关系」的任务（并行探索多文件再汇总、上游产出喂下游），用 workflow 一次声明 nodes 与 dependsOn，由确定性调度器并行 fan-out + 依赖 join + 失败传播（上游失败 → 下游自动跳过），比逐个调 subagent 更确定、更省往返。无依赖的简单并行探索才用多个 subagent。`
 
+/** session_search 行为指引（装配 session_search 工具时追加——跨会话召回历史结论，别重新打探）。 */
+export const SESSION_SEARCH_PROMPT = `跨会话检索：环境提供 session_search 工具（检索历史会话的 user/assistant 文本）。需要回忆之前会话讨论过的结论/约定/代码片段/决策时，先用 session_search 检索，命中再据 file#seq 恢复查看——不要当新问题重新探索。`
+
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
@@ -63,6 +66,8 @@ export interface SystemPromptOpts {
   subagent?: boolean
   /** 装配 workflow 工具时追加 workflow 模块。 */
   workflow?: boolean
+  /** 装配 session_search 工具时追加 session-search 模块。 */
+  sessionSearch?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -84,6 +89,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.plan) parts.push(PLAN_PROMPT)
   if (opts.subagent) parts.push(SUBAGENT_PROMPT)
   if (opts.workflow) parts.push(WORKFLOW_PROMPT)
+  if (opts.sessionSearch) parts.push(SESSION_SEARCH_PROMPT)
   return parts.join('\n\n')
 }
 
