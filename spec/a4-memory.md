@@ -149,6 +149,13 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - **drift 验证**：MEMORY_PROMPT 引导「召回可能是过期快照，用前验证文件/函数/flags」（对齐 claudecode TRUSTING_RECALL）。
 - **citation 回指**：`session_search` 命中已带 `file#seq` 指回会话日志（对齐 codex `<rollout_ids>` 回指语义）；memory（project/global）是项目级知识，不再额外回指会话。
 
+## 演进（Phase 4/5：提取判据 + secret 脱敏，commit 见 TODO）
+
+- **提取判据 + body 结构**：MEMORY_PROMPT 引导补「不存可从代码/git/CLAUDE.md 派生的 + feedback/project 正文带 Why/How-to-apply」（对齐 claudecode WHAT_NOT_TO_SAVE，Phase 1 已随 type 四类落地）。
+- **secret 脱敏**：`memory/scrub.ts` 正则 scrub（API key/Bearer/JWT/私钥/环境变量赋值）+ `MemoryLog.remember` 写入前 scrub，纯敏感 fail-closed 拒写（对齐 Tianshu memory-scrub）。
+- **RetainPolicy max_age**：已被有效性窗口覆盖（`validTo` + `isCurrentFact`，封口不删、召回过滤）——`max_per_type` 截断低价值，不做。
+- **自动提取（turn-end 提取四类）**：较大（需 turn-end 钩子 + LLM 提取器 + 提取判据 prompt），留后续按触发场景做（对齐 sirius auto_memory / Tianshu auto-capture）。
+
 ## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
 
 - MemoryLog.recallRanked：key 精确 > 前缀 > 子串 > content 命中，分降序 + seq 稳定序（保留原 recall 子串 seq 序兼容）。

@@ -8,6 +8,7 @@ import { open, readFile } from 'node:fs/promises'
 
 import { z } from 'zod'
 import { DALUO_FORMAT_VERSION, parseVersionHeader } from '../session/storage/jsonl.ts'
+import { scrubMemoryText } from './scrub.ts'
 
 /** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
 export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
@@ -217,6 +218,11 @@ export class MemoryLog {
   remember(input: { key: string; content: string; memoryType?: MemoryType; confidence?: number }): Promise<void> {
     // 串行 append：chain 吞错存底（防前次失败卡死后续），原始错误仍抛给本次调用者
     const run = this.chain.then(async () => {
+      // 写入前敏感信息 scrub（对齐 Tianshu memory-scrub）：命中 API key/密码/私钥 → ***；纯敏感 → fail-closed 拒写。
+      const scrubbed = scrubMemoryText(input.content)
+      if (scrubbed === null) {
+        throw new Error('MemoryLog: 内容几乎全是敏感信息（API key/密码/私钥），拒绝写入')
+      }
       const seq = this.events.length + 1
       const ts = new Date().toISOString()
       const event = {
@@ -224,7 +230,7 @@ export class MemoryLog {
         ts,
         type: 'memory/write' as const,
         key: input.key,
-        content: input.content,
+        content: scrubbed,
         ...(input.memoryType ? { memoryType: input.memoryType } : {}),
         ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
       }
