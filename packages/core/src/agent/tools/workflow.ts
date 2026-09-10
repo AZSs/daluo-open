@@ -4,7 +4,7 @@
  * node 执行复用 subagent（独立 session + runSubagent），subagentId = `${workflowId}/${nodeId}` 规范名寻址关联。
  * 事件溯源：workflow/start（DAG 定义）→ 每 node subagent/start|report → workflow/end（结果含 skipped）——可回放重建执行轨迹。
  */
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -15,7 +15,7 @@ import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults 
 import { WORKFLOW } from './names.ts'
 
 export interface WorkflowDeps {
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[] }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
   subagentTools?: readonly Tool[]
 }
@@ -42,7 +42,12 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     }
     for (const [id, deps] of Object.entries(rawDependsOn as Record<string, unknown>)) {
       if (!Array.isArray(deps)) return { error: `workflow: dependsOn['${id}'] 须为数组` }
-      dependsOn[id] = deps.filter((d): d is string => typeof d === 'string')
+      const filtered: string[] = []
+      for (const d of deps) {
+        if (typeof d !== 'string') return { error: `workflow: dependsOn['${id}'] 含非字符串依赖（应填 nodeId）` }
+        filtered.push(d)
+      }
+      dependsOn[id] = filtered
     }
   }
   return { nodes, dependsOn }
@@ -100,27 +105,34 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       const results = await runWorkflow(parsed, async (node) => {
         const subagentId = `${workflowId}/${node.id}`
         await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
+        const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-'))
         try {
-          const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-'))
           const logFile = join(dir, 'node.jsonl')
           const named = node.tools ?? []
           const tools =
             named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
-          const result = await deps.runSubagent({ prompt: node.task, logFile, tools })
+          const result = await deps.runSubagent({ prompt: node.task, logFile, tools, sessionId: subagentId })
           await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
           return { status: 'completed' as const, result: result.reply }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
           return { status: 'failed' as const, result: message }
+        } finally {
+          await rm(dir, { recursive: true, force: true }).catch(() => {}) // 子会话日志是派生缓存（结果已入主日志 subagent/report），清理防泄漏
         }
       })
 
-      await deps.annotate({
-        type: 'workflow/end',
-        workflowId,
-        results: Object.entries(results).map(([nodeId, r]) => ({ nodeId, status: r.status, ...(r.result ? { result: r.result } : {}) })),
-      })
+      // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
+      const resultsSorted = Object.entries(results)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([nodeId, r]) => ({ nodeId, status: r.status, ...(r.result ? { result: r.result } : {}) }))
+      try {
+        await deps.annotate({ type: 'workflow/end', workflowId, results: resultsSorted })
+      } catch (error) {
+        // workflow/end annotate 失败不崩整个 run——结果已在 subagent/report 可回放，降级 error result
+        return { kind: 'error', message: `workflow: 落 workflow/end 失败（${error instanceof Error ? error.message : String(error)}）` }
+      }
 
       return { kind: 'success', output: renderResults(results) }
     },
