@@ -129,7 +129,9 @@
   - multiedit：抽 edit-core.applyEdits 共享引擎；两阶段原子（任一 op 失败零写盘）；dispatch/policy 多 path 支持
   - session_search：扫 sessions/*.jsonl 抽 user/assistant 文本，复用 memory splitQueryTerms 打分；只读派生不建索引（红线）- [x] **批4：计划模式+目标** — `720f857`（plan 模式 + goal）
   - plan/mode + goal/set 事件（fold state.planMode/state.goal）；enter/exit_plan_mode 工具对 + goal 单工具 operation 判别
-  - 只读约束经决策点（ToolPreExecution.mode → policy plan 分支）；动态 context 块注入 plan-mode/goal- [ ] 批5：bash run_in_background + task_output/stop（进程内 registry）
+  - 只读约束经决策点（ToolPreExecution.mode → policy plan 分支）；动态 context 块注入 plan-mode/goal（状态提醒）
+  - 自审修正 `286ca2c`：readOnly 语义澄清 = 无外部世界副作用——goal/todo 会话元数据写在 plan 模式放行（对齐 enter/exit）
+  - 主动引导 GOAL_PROMPT/PLAN_PROMPT（capability goal/plan 装配，对齐 todo/memory——否则 goal/plan 工具形同虚设）- [ ] 批5：bash run_in_background + task_output/stop（进程内 registry）
 
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）
 - [x] **批 A** `6add4eb`：Tool 元数据字段（readOnly/pathScoped/fileAccess/shell/capability）+ ToolRegistry（scope 链 + restrict 跨链 + schemas 模型面白名单）

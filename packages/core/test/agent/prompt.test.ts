@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT } from '../../src/agent/request-step.ts'
+import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT } from '../../src/agent/request-step.ts'
 import { buildContextBlock, contextNotePart, injectUserContext } from '../../src/agent/context-block.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 import { Context } from '@daluo/cordis'
@@ -262,5 +262,19 @@ describe('TODO_PROMPT（装配 todo_write 时追加，静态 system 稳定性）
     // 缺省（不装配 todo）不含——静态前缀字节稳定
     expect(assembleSystemPrompt({})).not.toContain('进度清单')
     expect(TODO_PROMPT).toContain('todo_write')
+  })
+})
+
+describe('GOAL_PROMPT / PLAN_PROMPT（装配 goal/plan 工具时追加，静态 system 稳定性）', () => {
+  it('assembleSystemPrompt({goal:true,plan:true}) 含目标与计划模块，缺省不含', () => {
+    expect(assembleSystemPrompt({ goal: true })).toContain('goal create')
+    expect(assembleSystemPrompt({ goal: true })).toContain('为什么做')
+    expect(assembleSystemPrompt({ plan: true })).toContain('enter_plan_mode')
+    expect(assembleSystemPrompt({ plan: true })).toContain('exit_plan_mode')
+    // 缺省（不装配 goal/plan）不含——静态前缀字节稳定
+    expect(assembleSystemPrompt({})).not.toContain('goal create')
+    expect(assembleSystemPrompt({})).not.toContain('enter_plan_mode')
+    expect(GOAL_PROMPT).toContain('goal')
+    expect(PLAN_PROMPT).toContain('enter_plan_mode')
   })
 })

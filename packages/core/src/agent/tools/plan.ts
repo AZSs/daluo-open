@@ -10,6 +10,7 @@ export function createEnterPlanModeTool(annotate: (event: { type: 'plan/mode'; a
   return {
     name: ENTER_PLAN_MODE,
     readOnly: true,
+    capability: 'plan', // 装配 plan 行为指引（PLAN_PROMPT，spec/plan-mode.md 主动引导）
     description: '进入计划模式：此后只做只读探索（read/grep/glob/lsp），不写文件、不改代码，先制定计划。退出用 exit_plan_mode。',
     parameters: { type: 'object', properties: {} },
     async run() {
@@ -23,6 +24,7 @@ export function createExitPlanModeTool(annotate: (event: { type: 'plan/mode'; ac
   return {
     name: EXIT_PLAN_MODE,
     readOnly: true,
+    capability: 'plan', // 装配 plan 行为指引（PLAN_PROMPT，spec/plan-mode.md 主动引导）
     description: '退出计划模式并提交计划（plan 文本）。退出后恢复正常的读写能力。',
     parameters: {
       type: 'object',

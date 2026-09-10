@@ -14,6 +14,7 @@ export function createGoalTool(
   return {
     name: GOAL,
     readOnly: true, // 会话元数据写（仅 append 事件，无外部副作用）——plan 模式只读护栏放行（spec/plan-mode.md）
+    capability: 'goal', // 装配 goal 行为指引（GOAL_PROMPT，spec/goal.md 主动引导）
     description:
       '管理当前会话目标（唯一，回答「为什么做」——区别于 todo 的步骤清单「怎么做」）。operation: get（查当前）/ create（建目标）/ update（改状态 active/completed/blocked）。',
     parameters: {
