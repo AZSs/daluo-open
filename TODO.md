@@ -94,6 +94,11 @@
   - remember/recall 工具工厂注入 MemoryLog；request-step 装配记忆工具时拼接 MEMORY_PROMPT（先 recall 后干活/获知约定 remember）；CLI run/chat 建 store 组 tools
   - memory.test 9 + memory-tools.test 4 全绿；跨会话 E2E：会话 A remember → 会话 B（新 logFile + 新 restore）recall 真取到（决定性 tool/result 断言）；memory.smoke skipIf 真 key——**真 key 验收通过（2026-09-09：会话1 remember → 会话2 recall 引用，reply 含 SMOKE_PROBE_VALUE，8.4s）**
   - **记忆形态：单层项目记忆**（会话记忆=EventLog 已有；项目记忆 v1 flat 键值，无分层/无向量——分层留 spec Out of Scope，锚点场景到再长）
+- [x] **记忆分层（category 维度）** — `spec/a4-memory.md` 演进节，commit `2f1f125`
+  - MemoryWriteSchema 加 category（fact/skill/scenario，缺省 fact）；MemoryFact 加 category；foldMemoryEvent 投影（既有事件无 category → fact，零迁移）
+  - remember 工具加 category 参数；recall/recallRanked 加 category 过滤（不传 = 全层）；MEMORY_PROMPT 补「可复用流程用 category=skill」
+  - skill/scenario 产生机制（agent 提炼/会话摘要固化）留触发场景；memory.test +3 全绿
+
 - [x] **A5 workflow 声明式 DAG 编排** — `spec/workflow.md`，commit `dffb4db`
   - 声明式 DAG（nodes + dependsOn 纯数据，非脚本/非硬编码分支——对齐 dsh agent-team，否掉 sirius 脚本 fan-out）
   - 确定性调度器 orchestrator（validate 无环 → 拓扑分波 → 波内并行 → barrier join → 失败传播 skipped）
