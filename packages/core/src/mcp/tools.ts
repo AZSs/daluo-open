@@ -46,6 +46,7 @@ export function mcpTool(client: McpRpcClient, decl: McpToolDecl, serverName?: st
   const name = serverName ? `mcp__${serverName}__${decl.name}` : decl.name
   return {
     name,
+    readOnly: false,
     description:
       decl.description ?? `调用 MCP 服务器工具 ${decl.name}（参数 schema 见 parameters）。`,
     parameters: (decl.inputSchema as Record<string, unknown> | undefined) ?? {

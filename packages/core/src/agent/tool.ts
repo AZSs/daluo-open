@@ -15,7 +15,29 @@ export interface Tool {
    * 执行旋钮，不喂 LLM（不进 parameters/description）。
    */
   maxResultSizeChars?: number
+  /**
+   * 只读（无副作用）。消费：policy read-only profile 自动放行门。**必填**——强制显式声明副作用，
+   * 消除「按工具名猜只读与否」的 if 链（spec/tool-registry.md）。
+   */
+  readOnly: boolean
+  /** path 参数须 cwd 白名单（路径逃逸/ask-paths/相对路径重写）。消费：policy 路径门。 */
+  pathScoped?: boolean
+  /** 文件状态门参与者 + dispatch 切片/后置诊断判别。消费：file-gate + tool-dispatch。 */
+  fileAccess?: ToolFileAccess
+  /** bash 命令工具（禁命令 + DSL + 逃逸检测 + sandbox 注入）。消费：policy bash 专支。 */
+  shell?: boolean
+  /** 系统提示行为模块装配判别（memory/todo）。消费：request-step。 */
+  capability?: 'memory' | 'todo'
+  /** 并发安全谓词（预留：批 5/6 并发分组接线；本基不接线，工具当前全并行）。 */
+  isConcurrencySafe?: (input: Record<string, unknown>) => boolean
+  /** dispatch 级超时兜底（预留：当前 bash/grep 内部超时硬编码，本基不接线）。 */
+  timeoutMs?: number
   run(input: Record<string, unknown>): Promise<ToolOutcome>
+}
+
+/** 文件门操作语义（file-gate 三态：read 去重 / write·edit read-first + 防陈旧）。 */
+export interface ToolFileAccess {
+  op: 'read' | 'write' | 'edit'
 }
 
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
