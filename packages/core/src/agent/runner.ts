@@ -84,6 +84,8 @@ export interface RunInput {
   onAssistantText?: (text: string) => void
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
+  /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。 */
+  messageInbox?: () => string | undefined
 }
 
 export interface RunOutput {
@@ -164,7 +166,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal }) =>
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => string | undefined }) =>
       this.run({
         prompt,
         sessionId: sessionId ?? `sub-${randomUUID()}`,
@@ -175,6 +177,7 @@ export class AgentRunner {
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
         ...(signal ? { signal } : {}),
+        ...(messageInbox ? { messageInbox } : {}),
       })
     if (input.enableSubagent) {
       registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
@@ -243,6 +246,7 @@ export class AgentRunner {
       ...(input.stream ? { useStream: true, onAssistantText: input.onAssistantText } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.messageInbox ? { messageInbox: input.messageInbox } : {}),
     })
 
     return { reply: lastAssistantText(log), logFile: input.logFile }

@@ -20,7 +20,7 @@ export function createSendMessageTool(runSubagent: SendMessageRunSubagent): Tool
   return {
     name: SUBAGENT_SEND,
     readOnly: false,
-    description: '给已完成的异步子代理发消息续跑——在它的会话上下文上继续（不必重新探索之前的结果）。agent_id 为 subagent run_in_background 返回的 ID。',
+    description: '给异步子代理发消息。已完成 → 续跑（在它的会话上下文上继续）；运行中 → 消息入队（子代理下一轮 request 看到并调整方向，不阻塞）。agent_id 为 subagent run_in_background 返回的 ID。',
     parameters: {
       type: 'object',
       properties: {
@@ -35,7 +35,13 @@ export function createSendMessageTool(runSubagent: SendMessageRunSubagent): Tool
       if (!message) return { kind: 'error', message: 'subagent_send: 需 message' }
       const task = asyncAgentRegistry().get(agentId)
       if (!task) return { kind: 'error', message: `subagent_send: 子代理 ${agentId} 不存在或已随进程退出` }
-      if (task.status === 'running') return { kind: 'error', message: `subagent_send: 子代理 ${agentId} 运行中，先 subagent_query 等完成` }
+      if (task.status === 'running') {
+        // 运行中续写：消息入队消息邮箱（非阻塞），子代理 request step 下一轮 request 时看到并调整方向。
+        if (!asyncAgentRegistry().send(agentId, message)) {
+          return { kind: 'error', message: `subagent_send: 子代理 ${agentId} 已不在运行中` }
+        }
+        return { kind: 'success', output: `已投递消息给运行中的子代理 ${agentId}（子代理下一轮 request 时看到并调整方向）` }
+      }
       if (task.status === 'stopped') return { kind: 'error', message: `subagent_send: 子代理 ${agentId} 已停止，不可续写` }
       // 续跑：同 logFile（restore 已有 session + append user + 继续）——子代理上下文保留。
       const result = await runSubagent({ prompt: message, logFile: task.logFile, sessionId: agentId })

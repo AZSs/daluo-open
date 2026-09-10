@@ -26,6 +26,8 @@ export type AsyncAgentRun = (signal: AbortSignal, logFile: string) => Promise<{ 
 export class AsyncAgentRegistry {
   private readonly tasks = new Map<string, AsyncAgentTask>()
   private readonly controllers = new Map<string, AbortController>()
+  /** 运行中续写的消息邮箱（agentId → 待处理消息 FIFO，进程内运行态豁免）。 */
+  private readonly inbox = new Map<string, string[]>()
   private seq = 0
 
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
@@ -70,6 +72,23 @@ export class AsyncAgentRegistry {
     task.status = 'stopped'
     controller?.abort() // 真 abort：打断子代理 request step 的 LLM 调用
     return { stopped: true }
+  }
+
+  /** 给运行中的子代理投递消息（入队消息邮箱，非阻塞）；非运行中/不存在 → false。 */
+  send(agentId: string, message: string): boolean {
+    const task = this.tasks.get(agentId)
+    if (!task || task.status !== 'running') return false
+    const q = this.inbox.get(agentId) ?? []
+    q.push(message)
+    this.inbox.set(agentId, q)
+    return true
+  }
+
+  /** 取一条待处理消息（FIFO）；无消息返回 undefined。子代理 request step 每轮 request 前调用。 */
+  takeMessage(agentId: string): string | undefined {
+    const q = this.inbox.get(agentId)
+    if (!q || q.length === 0) return undefined
+    return q.shift()
   }
 
   list(): AsyncAgentTask[] {
