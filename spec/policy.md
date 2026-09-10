@@ -79,8 +79,16 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 
 - **Profile 三档自动放行 gate**（对齐 sirius sandbox-policy）：`PolicyConfig.profile`：danger-full（缺省）= 规则放行即自动；
   workspace = 副作用命令需 OS 沙箱激活（darwin sandbox-exec）否则降 ask；read-only = read_file 自动、write/edit 与副作用 bash 降 ask。
+  文件写（write/edit/multiedit）在 workspace/read-only 下**恒降 ask**（daluo 沙箱只包 bash，文件写从不进沙箱，无 OS 保护）——
+  只读工具（read_file/lsp）任何档自动放行。
   `SAFE_READONLY_PROGRAMS`（cat/ls/pwd/echo/head/tail/wc/grep/rg）任何档只读安全命令自动放行。
 - **bash 规则 DSL**（对齐 sirius bash_rules，agent/bash-rules.ts）：{program, args?, action} token 前缀匹配 first-match；
-  分词保守（含 `|&;<>()*?` 等元字符/未闭合引号 → 不分词不命中，绝不让歧义命令自动放行）。DSL deny 覆盖默认放行、allow 先于 ask 子串；
-  DEFAULT_FORBIDDEN 子串与 cd/绝对路径逃逸仍为 deny 兜底（deny 优先于 DSL）。
+  分词保守（含 `|&;<>()*?` 等元字符/未闭合引号 → 不分词不命中，绝不让歧义命令自动放行）。DSL deny 覆盖默认放行、allow 先于 ask 子串。
+- **DEFAULT_FORBIDDEN 拆分（回炉4 修复「子串脆弱」）**：原 `rm -rf /`、`rm -fr /`、`chmod -R 777 /` 字面量防不住参数重排
+  （`rm -rf --no-preserve-root /`）。改写为 **`DEFAULT_FORBIDDEN_RULES` program 规则**（`{program:'rm', args:[['-rf','-fr']]}`、
+  `{program:'chmod', args:[['-R','-r','--recursive']]}`）——token 前缀匹配命中任何「递归强制删除/递归改权限」，不管目标与后续参数；
+  `DEFAULT_FORBIDDEN` 仅保留无重排空间/含元字符的字符串兜底（`mkfs`/`dd if=`/`shutdown`/`reboot`/fork 炸弹）。
+  **`DEFAULT_FORBIDDEN_RULES` 在 `createPolicy` 内部恒生效**（deny 优先于自定义 `bashRules`，后者追加在默认规则后）——
+  调用方不传 `bashRules` 也默认受程序规则保护，消除子串绕过。
+- cd/绝对路径逃逸仍为 deny 兜底（deny 优先于 DSL）。
 - 路径工具并入 EDIT（read/write/edit 统一路径门 + read-only 降 ask）。
