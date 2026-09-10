@@ -1,0 +1,102 @@
+/**
+ * 自动记忆提取（对齐 claudecode extractMemories + sirius auto_memory）：turn-end 单次 LLM 提取四类记忆。
+ * 复用 run 的 llm（非 forked agent）；输入「会话文本 + 提取判据 + 现有记忆（防重复）」，输出结构化记忆 JSON。
+ * LLM 失败/解析失败 → 返回 []（调用方静默，不阻断主循环）。
+ */
+import type { LlmClient } from '../llm/client.ts'
+import type { SessionMessage } from '../session/fold.ts'
+import type { MemoryFact, MemoryType } from '../memory/memory.ts'
+import { MEMORY_TYPES } from '../memory/memory.ts'
+
+export interface ExtractedMemory {
+  key: string
+  content: string
+  memoryType: MemoryType
+  confidence: number
+}
+
+/** 会话消息 → 文本（user/assistant 逐行）。 */
+function messagesToText(messages: readonly SessionMessage[]): string {
+  const lines: string[] = []
+  for (const m of messages) {
+    if (m.role === 'user') {
+      lines.push(`user: ${m.content}`)
+    } else {
+      const text = m.content
+        .filter((p) => p.type === 'text')
+        .map((p) => p.text)
+        .join('')
+      if (text.trim()) lines.push(`assistant: ${text}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+/** 现有记忆 → 清单（防重复：key [type]: content）。 */
+function factsToManifest(facts: readonly MemoryFact[]): string {
+  if (facts.length === 0) return '（无）'
+  return facts.map((f) => `- ${f.key} [${f.memoryType}]: ${f.content}`).join('\n')
+}
+
+/** 提取 prompt（对齐 claudecode：opener + 四类 + WHAT_NOT_TO_SAVE + 结构化输出）。 */
+function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: readonly MemoryFact[]): string {
+  return [
+    '你是记忆提取器。分析下面最近的会话内容，提取值得长期保留的记忆（最多 4 条），输出 JSON 数组。',
+    '',
+    '## 会话内容',
+    '```',
+    messagesToText(messages),
+    '```',
+    '',
+    '## 现有记忆（检查后更新而非重复新增）',
+    '```',
+    factsToManifest(existingFacts),
+    '```',
+    '',
+    '## 记忆类型 memoryType',
+    '- user：用户角色/偏好/背景/知识',
+    '- feedback：用户给的指导（纠正或确认），正文带「规则 + Why 原因 + How to apply 何时生效」',
+    '- project：进行中的工作/目标/决策（相对日期转绝对日期）',
+    '- reference：外部资源指针（如「bug 在 Linear INGEST 跟踪」）',
+    '',
+    '## 不存（从代码/git/CLAUDE.md 可派生的）',
+    '代码模式、架构、文件结构、git 历史、调试配方、已在 CLAUDE.md 的约定、临时任务细节。',
+    '',
+    '只输出 JSON 数组（无 markdown 代码块），每项：{"key":"语义键","content":"正文","memoryType":"user|feedback|project|reference","confidence":0-1}。没有值得记住的就输出 []。',
+  ].join('\n')
+}
+
+/** 解析 LLM 输出为记忆列表（失败/非法 → []，静默）。 */
+function parseExtracted(text: string): ExtractedMemory[] {
+  try {
+    // 容忍 markdown 代码块包裹
+    const jsonText = text.replace(/```json?/g, '').replace(/```/g, '').trim()
+    const arr = JSON.parse(jsonText)
+    if (!Array.isArray(arr)) return []
+    const out: ExtractedMemory[] = []
+    for (const item of arr) {
+      if (typeof item !== 'object' || item === null) continue
+      const key = typeof item.key === 'string' ? item.key.trim() : ''
+      const content = typeof item.content === 'string' ? item.content.trim() : ''
+      if (!key || !content) continue
+      if (item.memoryType !== undefined && !MEMORY_TYPES.includes(item.memoryType as MemoryType)) continue // 非法 memoryType 过滤（LLM 错）
+      const memoryType: MemoryType = (item.memoryType as MemoryType) ?? 'project'
+      const confidence = typeof item.confidence === 'number' && item.confidence >= 0 && item.confidence <= 1 ? item.confidence : 0.5
+      out.push({ key, content, memoryType, confidence })
+    }
+    return out.slice(0, 4)
+  } catch {
+    return []
+  }
+}
+
+/** 从会话提取记忆（LLM 失败 → 抛错，由调用方静默捕获）。 */
+export async function extractMemories(input: {
+  llm: LlmClient
+  messages: readonly SessionMessage[]
+  existingFacts: readonly MemoryFact[]
+}): Promise<ExtractedMemory[]> {
+  const prompt = buildExtractPrompt(input.messages, input.existingFacts)
+  const res = await input.llm.complete([{ role: 'user', content: prompt }])
+  return parseExtracted(res.content)
+}

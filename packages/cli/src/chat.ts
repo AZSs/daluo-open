@@ -58,6 +58,11 @@ export interface ChatLoopOptions {
     limit?: number
     session?: { injected: Set<string>; used: number }
   }
+  /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。 */
+  autoExtract?: {
+    store: import('@daluo/core').MemoryLog
+    llm?: import('@daluo/core').LlmClient
+  }
   /** 环境/工作区快照（动态 context：date 自动 + cwd/gitStatus）。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自适应 token 估算器（chat 共享单例，跨轮累积实测 tokens/字符 比值）。 */
@@ -94,6 +99,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
       ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
       ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
+      ...(opts.autoExtract ? { autoExtract: opts.autoExtract } : {}),
       ...(opts.env ? { env: opts.env } : {}),
       ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
       ...(opts.stream
@@ -205,6 +211,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       askQuestion: ask.askQuestion, // LLM 主动问用户通道
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
       autoRecall: { store: memory.projects, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context，项目 scope）
+      autoExtract: { store: memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点
       stream: streaming, // B2 流式渲染（--stream）
