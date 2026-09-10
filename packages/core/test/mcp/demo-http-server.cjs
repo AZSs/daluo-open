@@ -1,7 +1,7 @@
 // demo remote MCP server（streamable-http 子集）——真 node:http，供 http.test.ts 真 spawn。
-// 用法: node demo-http-server.cjs <variant>    variant: json | sse | slow
+// 用法: node demo-http-server.cjs <variant>    variant: json | sse | slow | keepalive
 // 监听 127.0.0.1:0，listen 后 stdout 打一行 `READY <port>`（父测试读该行取端口，防端口竞态）。
-// 支持 initialize / tools/list / tools/call(echo/add/fail)。slow 变体延迟 800ms（客户端超时测试用）。
+// 支持 initialize / tools/list / tools/call(echo/add/fail)。slow 延迟 800ms；keepalive 发完 SSE 响应不关流（回归悬挂测试）。
 const http = require('node:http')
 const variant = process.argv[2] || 'json'
 
@@ -44,9 +44,10 @@ function handle(msg, res) {
       body = errorOf(id, 'unknown method ' + msg.method)
   }
   res.statusCode = 200
-  if (variant === 'sse') {
+  if (variant === 'sse' || variant === 'keepalive') {
     res.setHeader('Content-Type', 'text/event-stream')
     res.write(`data: ${body}\n\n`)
+    if (variant === 'keepalive') return // 发完响应保持流开放（server→client 通道）——客户端须 cancel 释放
     res.end()
     return
   }

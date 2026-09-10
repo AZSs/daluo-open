@@ -10,7 +10,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 export interface McpServerConfig {
   /** 缺省 stdio（向后兼容：老配置无 transport 字段即 stdio）。 */
   transport?: 'stdio'
-  /** 装配用 server 名（工具名前缀 mcp__<serverName>__<tool>）；缺省 stdio 用 command basename。 */
+  /** 装配用 server 名（显式才作工具名前缀 mcp__<serverName>__<tool>；缺省 = raw 名）。 */
   serverName?: string
   command: string
   args?: string[]
