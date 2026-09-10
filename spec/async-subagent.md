@@ -18,7 +18,9 @@ subagent 现在是同步阻塞（`await` 子代理完成）。面对「spawn 多
 
 5. **stop 真 abort**：标记 `stopped` + 触发 `AbortSignal`（贯穿 `AgentRunner.run` → request step → LLM `fetch` abort）——子代理 LLM 调用真被打断（非继续跑完）。abort 信号经 `AbortSignal.any` 与内部超时 controller 合并，外部 abort 传播 AbortError，request step catch 识别「被打断」→ 静默结束（不落错误事件、不触发 overflow/error 自愈）。
 
-6. **主动引导**：subagent 工具标 `capability: 'subagent'`，request-step 装配 `SUBAGENT_PROMPT`（并行探索用 subagent + 长任务用 run_in_background 异步）——否则 LLM 不会主动想起异步（同步会阻塞，对齐批 5 bash run_in_background 的引导教训）。`subagent_query`/`subagent_stop` 随 `enableSubagent` 装配（不进 daluoTools——producer 不在时会是死工具）。
+6. **主动引导**：subagent 工具标 `capability: 'subagent'`，request-step 装配 `SUBAGENT_PROMPT`（并行探索用 subagent + 长任务用 run_in_background 异步 + 续写用 subagent_send）——否则 LLM 不会主动想起异步（同步会阻塞，对齐批 5 bash run_in_background 的引导教训）。`subagent_query`/`subagent_stop`/`subagent_send` 随 `enableSubagent` 装配（不进 daluoTools——producer 不在时会是死工具）。
+
+7. **resume 续写（subagent_send）**：给**已完成**的异步子代理发消息续跑——子代理 session 持久（`SUBAGENTS_DIR` 可寻址 logFile，非 mkdtemp 临时），续跑 = 同 logFile 再 `runSubagent`（restore 已有 session + append user + 继续，上下文保留）。结果经 subagent_send 的 tool/result 进日志。**v1 只支持已完成续写**（「运行中」发消息 = 消息邮箱，留后续）；logFile 进程内持久（进程死即灭由 OS 清理）。
 
 ## 契约影响
 
@@ -30,4 +32,4 @@ spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；s
 
 ## Out of Scope
 
-resume（子代理可恢复续写 / sendMessage 持久子会话——dsh continuable 的续写语义）；异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；wait 阻塞 / 完成即推送通知（codex `wait_agent` 的「等完成再继续」、dsh `sendMessage` 推回）；子代理并发上限。
+resume 运行中续写（给运行中的子代理发消息 = 消息邮箱，dsh continuable 的 sendMessage 语义）；异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；wait 阻塞 / 完成即推送通知（codex `wait_agent` 的「等完成再继续」、dsh `sendMessage` 推回）；子代理并发上限。
