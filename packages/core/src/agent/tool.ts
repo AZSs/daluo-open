@@ -16,8 +16,11 @@ export interface Tool {
    */
   maxResultSizeChars?: number
   /**
-   * 只读（无副作用）。消费：policy read-only profile 自动放行门。**必填**——强制显式声明副作用，
+   * 只读 = 无外部世界副作用（不写文件/网络/进程）。**必填**——强制显式声明副作用，
    * 消除「按工具名猜只读与否」的 if 链（spec/tool-registry.md）。
+   * 仅 append 会话事件日志的元数据工具（goal/todo/enter·exit_plan_mode）也标 true——
+   * 它们不改外部世界，plan 模式只读护栏据此放行（spec/plan-mode.md）。
+   * 消费：policy read-only profile 自动放行门 + plan 模式只读护栏。
    */
   readOnly: boolean
   /** path 参数须 cwd 白名单（路径逃逸/ask-paths/相对路径重写）。消费：policy 路径门。 */
