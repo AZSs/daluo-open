@@ -8,7 +8,7 @@
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { AgentRunner, LlmClient, loadLlmConfig, MemoryLog } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy, toolResultsDirOf, assembleTools } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -53,6 +53,8 @@ async function main() {
   const memory = await MemoryLog.restore(projectMemoryFile(process.cwd()))
   const assembly = await assembleTools({ cwd: process.cwd(), env: { ...process.env, ...env }, memory })
 
+  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
+
   const runner = new AgentRunner()
   try {
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
@@ -62,7 +64,6 @@ async function main() {
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       autoRecall: { store: memory, limit: 5 }, // 自动相关记忆注入（动态 context）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
-      ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
     })
 
     console.log(`\n${result.reply}\n`)

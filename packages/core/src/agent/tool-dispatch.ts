@@ -7,13 +7,13 @@
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
-import { dispatchToolPoint } from '../hooks/decision-points.ts'
-import type { PendingToolCall } from '../hooks/decision-points.ts'
-import { isPolicyDenied, isPolicyAsk } from './policy.ts'
+import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
+import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
 import { ToolRegistry } from './tool-registry.ts'
+import type { ToolMetadata, ToolOutcome } from './tool.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -29,7 +29,24 @@ function fileArgs(parseData: unknown): { path?: string; slice?: ReadSlice } {
   return { path, slice: offset !== undefined || limit !== undefined ? { offset, limit } : undefined }
 }
 
-/** 单 call 执行（决策点 + policy + ask 确认 + schema 校验 + 文件门 + tool.run）→ 最终事件 output。可并发。 */
+/** 从工具提取执行元数据（供 pre/post-execute 判别）。 */
+function toolMetaOf(registered: import('./tool.ts').Tool | undefined): ToolMetadata | undefined {
+  if (!registered) return undefined
+  return {
+    readOnly: registered.readOnly,
+    pathScoped: registered.pathScoped,
+    fileAccess: registered.fileAccess,
+    shell: registered.shell,
+    capability: registered.capability,
+    maxResultSizeChars: registered.maxResultSizeChars,
+  }
+}
+
+/**
+ * 单 call 执行——三阶段 waterfall（spec/tool-registry.md 批E）：
+ * pre-execute（policy 返回 outcome）→ 文件门（确定性）→ execute（innermost=schema+run）→ record → post-execute（diag）。
+ * 可并发。
+ */
 async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: ToolRegistry,
@@ -37,55 +54,36 @@ async function executeCall(
   readSet: Set<string>,
   fileState: FileState,
   askUser?: (question: string) => Promise<boolean>,
-  /** write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：查 LSP 诊断并返回文本块（'' = 无）；尽力而为。 */
-  afterEditDiag?: (path: string) => Promise<string>,
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
-  // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）。
-  // meta = 工具执行元数据（从注册工具提取），供 policy/file-gate 判别（非按名 if）。未注册 → undefined。
   const registered = tools.get(call.toolName)
-  const pending: PendingToolCall = {
-    toolCallId: call.toolCallId,
-    toolName: call.toolName,
-    input: call.input,
-    ...(registered
-      ? { meta: { readOnly: registered.readOnly, pathScoped: registered.pathScoped, fileAccess: registered.fileAccess, shell: registered.shell, capability: registered.capability, maxResultSizeChars: registered.maxResultSizeChars } }
-      : {}),
-  }
-  let approved = dispatchToolPoint(decision, pending)
-  // 预算元数据（spec/result-budget.md）：policy 不改名，直接读注册工具声明；产物根在 ctx（run 处装配）
-  const meta = { toolName: call.toolName, maxResultSizeChars: tools.get(call.toolName)?.maxResultSizeChars }
+  const meta = toolMetaOf(registered)
+  const budgetMeta = { toolName: call.toolName, maxResultSizeChars: registered?.maxResultSizeChars }
 
-  if (isPolicyDenied(approved.input)) {
-    return { toolCallId: call.toolCallId, ...meta, output: { error: `权限拒绝：${approved.input.__policyDenied}` } }
+  // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
+  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, meta }
+  const pre = dispatchPreExecute(decision, preExec)
+  let input: unknown = call.input
+  if (pre.kind === 'deny') {
+    return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: `权限拒绝：${pre.reason}` } }
   }
-  // ask 哨兵（spec/c1-permission-ask.md）：动作命中 ask 规则 → 问用户。无通道（run/server）fail-safe deny。
-  if (isPolicyAsk(approved.input)) {
-    const question = approved.input.__policyAsk
+  if (pre.kind === 'ask') {
     if (!askUser) {
-      return { toolCallId: call.toolCallId, ...meta, output: { error: `权限：${question}（无交互通道，已拒绝——fail-safe）` } }
+      return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: `权限：${pre.question}（无交互通道，已拒绝——fail-safe）` } }
     }
-    const allow = await askUser(question)
+    const allow = await askUser(pre.question)
     if (!allow) {
-      return { toolCallId: call.toolCallId, ...meta, output: { error: `权限：用户拒绝（${question}）` } }
+      return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: `权限：用户拒绝（${pre.question}）` } }
     }
-    // allow → 清 ask 哨兵（哨兵不进 schema/工具，也不进日志）
-    const { __policyAsk: _omit, ...rest } = approved.input
-    approved = { ...approved, input: rest }
+    input = pre.input ?? call.input // allow 后用 policy 注入的 input（含 cwd/sandbox）
+  } else if (pre.kind === 'allow') {
+    input = pre.input
+  } else if (pre.kind === 'complete') {
+    return { toolCallId: call.toolCallId, ...budgetMeta, output: pre.output } // 短路带结果
   }
-  const tool = tools.get(approved.toolName)
-  if (!tool) {
-    return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: 未注册工具 '${approved.toolName}'` } }
-  }
-  // dispatch 层 schema 校验（tools.md 校验收敛）：缺参/错型 → error result，工具 run 不再重复 typeof 检查
-  const input = approved.input as Record<string, unknown>
-  const parse = parametersToZod(tool.parameters).safeParse(input)
-  if (!parse.success) {
-    const issues = parse.error.issues.map((i) => i.message).join('; ')
-    return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
-  }
-  // 文件门（spec/file-gate.ts）：read 去重 + write/edit read-first/防陈旧——由工具 fileAccess 元数据驱动（非按名）
-  const { path: inputPath, slice } = fileArgs(parse.data)
-  const fileOp = tool.fileAccess?.op
+
+  // 段2：文件门（确定性阶段，meta.fileAccess.op 驱动）——read 去重 / write·edit read-first/防陈旧
+  const { path: inputPath, slice } = fileArgs(input)
+  const fileOp = registered?.fileAccess?.op
   if (inputPath && fileOp) {
     const gate = await gateFileAccess({
       op: fileOp,
@@ -94,32 +92,43 @@ async function executeCall(
       state: fileState,
       readSet,
     })
-    if (gate.action === 'deny') return { toolCallId: call.toolCallId, ...meta, output: { error: gate.message } }
-    if (gate.action === 'dedupe') return { toolCallId: call.toolCallId, ...meta, output: gate.output } // 跳过真读
+    if (gate.action === 'deny') return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: gate.message } }
+    if (gate.action === 'dedupe') return { toolCallId: call.toolCallId, ...budgetMeta, output: gate.output } // 跳过真读
   }
-  const outcome = await tool.run(parse.data as Record<string, unknown>)
-  // 工具成功 → 记 run 态：read 记窗口（同窗去重）；write/edit 置 dirty（内容已非上次 read，去重失效）+ 更新 mtime
+
+  // 段3：execute waterfall（innermost = schema 校验 + tool.run；listener 可 around 拦截）
+  const exec: ToolExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input, meta }
+  const outcome = await dispatchExecute(decision, exec, async (): Promise<ToolOutcome> => {
+    const tool = tools.get(call.toolName)
+    if (!tool) return { kind: 'error', message: `tool-dispatch: 未注册工具 '${call.toolName}'` }
+    const parse = parametersToZod(tool.parameters).safeParse(input as Record<string, unknown>)
+    if (!parse.success) {
+      const issues = parse.error.issues.map((i) => i.message).join('; ')
+      return { kind: 'error', message: `tool-dispatch: ${call.toolName} 参数校验失败：${issues}` }
+    }
+    return tool.run(parse.data as Record<string, unknown>)
+  })
+
+  // 段4：record 成功 run 态（确定性，进程内运行态）
   if (outcome.kind === 'success' && inputPath && fileOp) {
-    readSet.add(inputPath) // 我方 read/创建/改写后视为「已知内容」，后续 edit/write 放行
+    readSet.add(inputPath)
     await recordFileState({ op: fileOp, path: inputPath, slice: fileOp === 'read' ? slice : undefined, state: fileState })
   }
-  let output: unknown = outcome.kind === 'success' ? outcome.output : { error: outcome.message }
-  // write/edit 后置诊断注入（spec/c3-lsp.md 演进）：并入 tool/result.output = agent 决策真相，
-  // 随 fold→to-llm 自动透传下轮 request、可重放。只拼 string output；probe 尽力而为绝不让 edit 失败。
-  if (
-    outcome.kind === 'success' && fileOp && (fileOp === 'write' || fileOp === 'edit') &&
-    afterEditDiag && inputPath && typeof output === 'string'
-  ) {
-    try {
-      const block = await afterEditDiag(inputPath)
-      if (block) output = `${output}\n${block}`
-    } catch {
-      // probe 异常 → 丢弃诊断块（编辑结果不受影响）
-    }
+
+  // 段5：post-execute waterfall（后置诊断等挂这，可 async）
+  const postResult: ToolPostResult = {
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    input,
+    output: outcome.kind === 'success' ? outcome.output : { error: outcome.message },
+    meta,
   }
+  const post = await dispatchPostExecute(decision, postResult)
+  const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output
+
   return {
     toolCallId: call.toolCallId,
-    ...meta,
+    ...budgetMeta,
     output,
   }
 }
@@ -146,7 +155,7 @@ export function createToolDispatchStep(): Step {
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       const executions = await Promise.all(
-        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser, ctx.afterEditDiag)),
+        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser)),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

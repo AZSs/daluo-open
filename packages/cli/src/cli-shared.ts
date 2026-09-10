@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  createPolicy, createLspAssembly, parseLspServersEnv,
+  createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
   parseMcpServersEnv, connectMcpServer,
   daluoTools, rememberTool, recallTool,
 } from '@daluo/core'
@@ -58,13 +58,16 @@ export function toolResultsDirOf(cwd: string): string {
 }
 
 /**
- * 默认安全装配（spec/policy.md + sandbox.md）：把权限策略挂上决策点——
+ * 默认安全装配（spec/policy.md + sandbox.md）：把权限策略挂上 tools/pre-execute 决策点——
  * cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）+ bash OS 沙箱注入（darwin sandbox-exec）。
  * 让真实 CLI/server 会话默认受保护（agent 的 bash 不是裸执行）。run/chat/server 建 decision 后调用。
  */
 export function applyDefaultPolicy(decision: Context, cwd: string): void {
-  decision.on('before/tool', createPolicy({ cwd, enableBashSandbox: true }))
+  decision.on('tools/pre-execute', createPolicy({ cwd, enableBashSandbox: true }))
 }
+
+// 后置诊断装配（spec/c3-lsp.md 演进）：从 core re-export——cli 层无需自己实现 post-execute diag 逻辑。
+export { applyPostExecuteDiag }
 
 /**
  * 工具装配（spec/c3-lsp.md 演进）：daluoTools + LSP 工具（DALUO_LSP_SERVERS）+ MCP 工具（DALUO_MCP_SERVERS）+ 记忆工具，

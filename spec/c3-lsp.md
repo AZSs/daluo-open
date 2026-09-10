@@ -26,7 +26,7 @@
   /abs/file.ts:5:9 warning: foo is unused
   </lsp-diagnostics>
   ```
-- **激活**：`DALUO_LSP_SERVERS` 环境变量（JSON 数组 `[{command,args?,extensions?}]`，镜像 DALUO_LLM_* env 模式），`parseLspServersEnv` **宽松解析**（与 loadLlmConfig fail-loud 相反——LSP 可选能力，缺省/坏值/任一 item 非法 → undefined 特性关，零回归）。产品 run/chat/tui 装配（chat/tui 会话级共享 server 进程、run 单发随进程）；server 仅注入接缝（库不读 env）。`afterEditDiag` 经 RunInput→StepContext→executeCall 注入；**subagent 内层不传播**（子代理产物已作主代理 tool 输出回流，避免并行共享同一 client）。
+- **激活**：`DALUO_LSP_SERVERS` 环境变量（JSON 数组 `[{command,args?,extensions?}]`，镜像 DALUO_LLM_* env 模式），`parseLspServersEnv` **宽松解析**（与 loadLlmConfig fail-loud 相反——LSP 可选能力，缺省/坏值/任一 item 非法 → undefined 特性关，零回归）。产品 run/chat/tui 装配（chat/tui 会话级共享 server 进程、run 单发随进程）；server 仅注入接缝（库不读 env）。后置诊断经 `tools/post-execute` 决策点挂载（`applyPostExecuteDiag(decision, probe)`，tool-registry.md 批E）——**替代早期 RunInput.afterEditDiag 注入**；**subagent 内层不传播**（子代理产物已作主代理 tool 输出回流，避免并行共享同一 client）。
 - **测试判据**：真 demo LSP server（didChange 也推诊断，模拟清除语义）——write BROKEN 文件 → tool/result 带 `error: demo syntax broken` 块；edit 修复后 → server 推空 → 块消失（空→'' 语义）；fake probe 单测（成功并入/空不加塞/失败不调/不注入零回归/同批并发各并入）。schema/fold/schema.test/fold.test 无 diff = 契约护栏。
 
 ### 演进2：`lsp` 工具接产品 + 单 manager 收敛（2026-09-10）

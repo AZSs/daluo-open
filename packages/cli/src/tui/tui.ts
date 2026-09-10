@@ -10,8 +10,7 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, MemoryLog,
 } from '@daluo/core'
-import type { DiagnosticsProbeFn } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, assembleTools, type ToolAssembly } from '../cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, applyPostExecuteDiag, assembleTools, type ToolAssembly } from '../cli-shared.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -22,7 +21,6 @@ interface Session {
   memory: MemoryLog
   memorySession: { injected: Set<string>; used: number }
   tokenEstimator: TokenEstimator
-  probe?: DiagnosticsProbeFn // write/edit 后置诊断（spec/c3-lsp.md 演进）
   assemblyClose: () => Promise<void> // LSP + MCP 外部资源 close（spec/c3-lsp.md + mcp-client.md 演进）
   logFile: string
   sessionId: string
@@ -41,10 +39,11 @@ async function buildSession(cwd: string): Promise<Session> {
   const sessionId = `t-${ts}`
   const memory = await MemoryLog.restore(projectMemoryFile(cwd))
   const assembly: ToolAssembly = await assembleTools({ cwd, env: { ...process.env, ...env }, memory })
+  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
   const tools = assembly.tools as never[]
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator()
-  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, probe: assembly.probe, assemblyClose: assembly.close, logFile, sessionId, cwd, tools }
+  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, assemblyClose: assembly.close, logFile, sessionId, cwd, tools }
 }
 
 function runOpts(s: Session) {
@@ -56,7 +55,6 @@ function runOpts(s: Session) {
     autoRecall: { store: s.memory, limit: 5, session: s.memorySession },
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
-    ...(s.probe ? { afterEditDiag: s.probe } : {}),
     stream: true,
   }
 }

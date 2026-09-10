@@ -4,9 +4,10 @@ import { Context } from '@daluo/cordis'
 import {
   dispatchErrorPoint,
   dispatchRequestPoint,
-  dispatchToolPoint,
+  dispatchPreExecute,
+  dispatchPostExecute,
 } from '../../src/hooks/decision-points.ts'
-import type { PendingRequest } from '../../src/hooks/decision-points.ts'
+import type { PendingRequest, ToolPreExecution } from '../../src/hooks/decision-points.ts'
 
 /** 决策点可插拔体系 v1（spec/decision-points.md）：
  * 决策点 = cordis 原生 waterfall 事件（listener return 改值 / throw 短路），Events augmentation 类型化。 */
@@ -53,21 +54,50 @@ describe('before/request 决策点', () => {
   })
 })
 
-describe('before/tool 决策点', () => {
-  const baseCall = { toolCallId: 'call_1', toolName: 'read', input: { path: 'a.ts' } }
+describe('tools/pre-execute 决策点（三阶段 waterfall 之一，spec/tool-registry.md 批E）', () => {
+  const baseExec: ToolPreExecution = { toolCallId: 'call_1', toolName: 'read', input: { path: 'a.ts' } }
 
-  it('listener 改 input 生效', async () => {
+  it('listener 改 input（返回 allow outcome）生效', async () => {
     const ctx = new Context()
-    ctx.on('before/tool', (call) => ({ ...call, input: { ...(call.input as object), path: 'b.ts' } }))
+    ctx.on('tools/pre-execute', (exec) => ({ kind: 'allow', input: { ...(exec.input as object), path: 'b.ts' } }))
 
-    const result = dispatchToolPoint(ctx, baseCall)
-    expect((result.input as { path: string }).path).toBe('b.ts')
+    const result = dispatchPreExecute(ctx, baseExec)
+    expect(result.kind).toBe('allow')
+    expect((result.kind === 'allow' ? result.input as { path: string } : undefined)!.path).toBe('b.ts')
     await ctx.fiber.dispose()
   })
 
-  it('无拦截返回原 call', async () => {
+  it('listener 返回 deny 短路', async () => {
     const ctx = new Context()
-    expect(dispatchToolPoint(ctx, baseCall)).toEqual(baseCall)
+    ctx.on('tools/pre-execute', () => ({ kind: 'deny', reason: 'blocked' }))
+    expect(dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'deny', reason: 'blocked' })
+    await ctx.fiber.dispose()
+  })
+
+  it('无拦截默认 allow 原 input', async () => {
+    const ctx = new Context()
+    expect(dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'allow', input: { path: 'a.ts' } })
+    await ctx.fiber.dispose()
+  })
+})
+
+describe('tools/post-execute 决策点（async around，可追加诊断）', () => {
+  it('无拦截默认 accept 原 output', async () => {
+    const ctx = new Context()
+    const result = await dispatchPostExecute(ctx, { toolCallId: 'c', toolName: 'edit', input: { path: 'a.ts' }, output: 'ok', meta: { readOnly: false, fileAccess: { op: 'edit' } } })
+    expect(result).toEqual({ kind: 'accept', output: 'ok' })
+    await ctx.fiber.dispose()
+  })
+
+  it('listener around 追加诊断块', async () => {
+    const ctx = new Context()
+    ctx.on('tools/post-execute', async (_result, next) => {
+      const out = await next()
+      if (out.kind === 'accept' && typeof out.output === 'string') return { kind: 'accept', output: `${out.output}\n<diag>` }
+      return out
+    })
+    const result = await dispatchPostExecute(ctx, { toolCallId: 'c', toolName: 'edit', input: { path: 'a.ts' }, output: 'ok', meta: { readOnly: false, fileAccess: { op: 'edit' } } })
+    expect(result).toEqual({ kind: 'accept', output: 'ok\n<diag>' })
     await ctx.fiber.dispose()
   })
 })

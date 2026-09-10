@@ -1,35 +1,13 @@
 /**
- * 权限策略（spec/policy.md + 演进）：cwd 白名单 + bash 禁命令/规则 DSL + Profile 三档自动放行 gate。
- * 挂在 before/tool 决策点。拒绝不 throw——return { __policyDenied: 原因 } 标记，tool-dispatch 转 error result 回 LLM。
- * ask 哨兵 __policyAsk：动作命中 → dispatch 经 askUser 通道问用户（无通道 fail-safe deny）。
- * 哨兵是策略与 dispatch 层契约（spec 明示），只在内存 call 传递，不进事件日志。
+ * 权限策略（spec/policy.md + 演进 tool-registry.md）：cwd 白名单 + bash 禁命令/规则 DSL + Profile 三档自动放行 gate。
+ * 挂在 tools/pre-execute 决策点，返回 PreExecuteOutcome（allow/deny/ask/complete）——不再用 __policyDenied/__policyAsk 哨兵。
  * Profile 语义（对齐 sirius sandbox-policy）：danger-full 仅凭规则放行；workspace/read-only 需 OS 沙箱激活或
- * 只读安全命令才自动放行，否则降级 ask。
+ * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
 import { resolve, isAbsolute, relative, sep } from 'node:path'
-import type { PendingToolCall } from '../hooks/decision-points.ts'
+import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
-
-/** 策略拒绝标记（tool-dispatch 识别 → error result）。 */
-export interface PolicyDenied {
-  __policyDenied: string
-}
-
-/** 策略 ask 标记（spec/c1-permission-ask.md）：动作命中 ask 规则 → dispatch 经 askUser 通道问用户。不进事件日志。 */
-export interface PolicyAsk {
-  __policyAsk: string
-}
-
-export type PolicyInput = Record<string, unknown> & Partial<PolicyDenied> & Partial<PolicyAsk>
-
-export function isPolicyDenied(input: unknown): input is PolicyDenied {
-  return typeof input === 'object' && input !== null && '__policyDenied' in input
-}
-
-export function isPolicyAsk(input: unknown): input is PolicyAsk {
-  return typeof input === 'object' && input !== null && '__policyAsk' in input
-}
 
 export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
 
@@ -48,7 +26,7 @@ export interface PolicyConfig {
   /** bash 规则 DSL（对齐 sirius bash_rules）：token 前缀 first-match，覆盖同程序子串近似。 */
   bashRules?: readonly BashRule[]
   /**
-   * ask 规则（spec/c1-permission-ask.md）：命中 → __policyAsk（用户确认），非直接放行。
+   * ask 规则（spec/c1-permission-ask.md）：命中 → ask（用户确认），非直接放行。
    * deny 硬规则（禁命令/逃逸）优先于 ask。缺省无 ask = 现状 allow/deny 两态。
    * paths：read/write 的 cwd 内路径（文件/目录前缀命中）；commands：bash 命令含子串。
    */
@@ -73,7 +51,8 @@ export const DEFAULT_FORBIDDEN = [
 /** 只读安全命令（read-only/workspace profile 下自动放行，不打扰用户）。 */
 export const SAFE_READONLY_PROGRAMS = new Set(['cat', 'ls', 'pwd', 'echo', 'head', 'tail', 'wc', 'grep', 'rg'])
 
-export type ToolPolicy = (call: PendingToolCall) => PendingToolCall
+/** 策略监听器：tools/pre-execute 上返回 PreExecuteOutcome。 */
+export type ToolPolicy = (exec: ToolPreExecution) => PreExecuteOutcome
 
 /** 路径是否在 cwd 内（resolve 后校验，防 ../ 逃逸）。 */
 function isWithinCwd(cwd: string, path: string): boolean {
@@ -97,25 +76,34 @@ function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean
   return readOnly === true
 }
 
+/** bash 放行 input（注入 cwd + 可选 sandbox）——deny/ask/allow 共用（ask 带上，允许后 bash 仍有 cwd/sandbox）。 */
+function bashInput(input: Record<string, unknown>, config: PolicyConfig): Record<string, unknown> {
+  return {
+    ...input,
+    cwd: config.cwd,
+    ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}),
+  }
+}
+
 export function createPolicy(config: PolicyConfig): ToolPolicy {
   const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   const askPaths = config.ask?.paths ?? []
   const askCommands = config.ask?.commands ?? []
   const profile = config.profile ?? 'danger-full'
-  return (call) => {
-    const input = (call.input ?? {}) as PolicyInput
+  return (exec) => {
+    const input = (exec.input ?? {}) as Record<string, unknown>
 
-    // bash：禁命令子串 → DSL → 逃逸 → ask 规则 → 放行（含 profile gate）
-    if (call.meta?.shell) {
+    // bash：禁命令子串 → 逃逸 → DSL → ask 规则 → 放行（含 profile gate）
+    if (exec.meta?.shell) {
       const command = typeof input.command === 'string' ? input.command : ''
       for (const bad of forbidden) {
         if (command.includes(bad)) {
-          return { ...call, input: { __policyDenied: `bash 命令被策略禁止：${bad}` } }
+          return { kind: 'deny', reason: `bash 命令被策略禁止：${bad}` }
         }
       }
       // 路径逃逸命令（cd 到 cwd 外 / 绝对路径前缀）→ 拒绝
       if (command.includes('cd /') || /^(?:sudo\s+)?\//.test(command.trim())) {
-        return { ...call, input: { __policyDenied: 'bash 命令试图逃逸工作目录（cd / 或绝对路径）' } }
+        return { kind: 'deny', reason: 'bash 命令试图逃逸工作目录（cd / 或绝对路径）' }
       }
       // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）
       const tokens = tokenizeCommand(command)
@@ -123,71 +111,53 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (rule) {
         const program = tokens.ok ? tokens.tokens[0] : undefined
         if (rule.action === 'deny') {
-          return { ...call, input: { __policyDenied: `bash 规则禁止 ${rule.program}` } }
+          return { kind: 'deny', reason: `bash 规则禁止 ${rule.program}` }
         }
         if (rule.action === 'ask' || !bashAutoApprove(profile, config, program)) {
-          return { ...call, input: { ...input, __policyAsk: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}` } }
+          // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
+          return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}`, input: bashInput(input, config) }
         }
-        // allow 且可自动放行 → 落到尾部注入放行
-        return bashAllowedInput(call, input, config, command)
+        return { kind: 'allow', input: bashInput(input, config) }
       }
       // ask 规则（子串）
       for (const c of askCommands) {
         if (command.includes(c)) {
-          return { ...call, input: { ...input, __policyAsk: `bash 命令需用户确认（命中规则 "${c}"）：${command}` } }
+          return { kind: 'ask', question: `bash 命令需用户确认（命中规则 "${c}"）：${command}`, input: bashInput(input, config) }
         }
       }
       const program = tokens.ok ? tokens.tokens[0] : undefined
       if (!bashAutoApprove(profile, config, program)) {
-        return { ...call, input: { ...input, __policyAsk: `bash 命令需用户确认（profile=${profile} 非自动放行）：${command}` } }
+        return { kind: 'ask', question: `bash 命令需用户确认（profile=${profile} 非自动放行）：${command}`, input: bashInput(input, config) }
       }
-      return bashAllowedInput(call, input, config, command)
+      return { kind: 'allow', input: bashInput(input, config) }
     }
 
     // 路径类工具（read/write/edit/lsp）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
-    if (call.meta?.pathScoped) {
+    if (exec.meta?.pathScoped) {
       const path = typeof input.path === 'string' ? input.path : ''
       if (path && !isWithinCwd(config.cwd, path)) {
-        return { ...call, input: { __policyDenied: `路径在允许的工作目录之外：${path}` } }
+        return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}` }
       }
       if (path) {
         const abs = isAbsolute(path) ? path : resolve(config.cwd, path)
         for (const ap of askPaths) {
           if (abs === resolve(config.cwd, ap) || abs.startsWith(resolve(config.cwd, ap) + sep)) {
-            return { ...call, input: { ...input, __policyAsk: `${call.toolName} ${ap} 需用户确认（路径 ${abs}）` } }
+            return { kind: 'ask', question: `${exec.toolName} ${ap} 需用户确认（路径 ${abs}）`, input }
           }
         }
       }
       if (path && !isAbsolute(path)) {
-        return { ...call, input: { ...input, path: resolve(config.cwd, path) } }
+        return { kind: 'allow', input: { ...input, path: resolve(config.cwd, path) } }
       }
       // read-only profile 下有副作用路径工具（write/edit）降 ask；只读（read_file/lsp）自动
-      if (call.meta?.readOnly === false) {
+      if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(profile, false)) {
-          return { ...call, input: { ...input, __policyAsk: `${call.toolName} 需用户确认（profile=read-only）：${path}` } }
+          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=read-only）：${path}`, input }
         }
       }
-      return call
+      return { kind: 'allow', input }
     }
 
-    return call // 非路径工具放行
-  }
-}
-
-/** bash 放行注入（cwd + 可选 sandbox）——deny/ask 之外共用。 */
-function bashAllowedInput(
-  call: PendingToolCall,
-  input: PolicyInput,
-  config: PolicyConfig,
-  command: string,
-): PendingToolCall {
-  void command
-  return {
-    ...call,
-    input: {
-      ...input,
-      cwd: config.cwd,
-      ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}),
-    },
+    return { kind: 'allow', input: exec.input } // 非路径工具放行
   }
 }

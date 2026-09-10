@@ -48,12 +48,6 @@ export interface RunInput {
    */
   askQuestion?: AskQuestion
   /**
-   * write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：装配方注入 LSP 诊断 provider（如 createLspAssembly 的 probe）。
-   * tool-dispatch 在 write/edit 成功时调用、把诊断文本块并入 tool/result.output。缺省不传 = 无后置诊断（零回归）。
-   * 仅主会话（subagent 内层 run 不传播——子代理产物已作主代理 tool 输出回流，避免并行共享同一 LSP client）。
-   */
-  afterEditDiag?: (path: string) => Promise<string>
-  /**
    * 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处
    * （policy cwd 内——CLI 设 cwd/.daluo/tool-results）。缺省无根 = 预算内联省略 fallback（测试/未配）。
    */
@@ -213,7 +207,6 @@ export class AgentRunner {
       ...(autoRecall ? { autoRecall, memorySession } : {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
-      ...(input.afterEditDiag ? { afterEditDiag: input.afterEditDiag } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.stream ? { useStream: true, onAssistantText: input.onAssistantText } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),

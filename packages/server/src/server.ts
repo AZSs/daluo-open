@@ -95,7 +95,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
       if (method === 'POST' && pathname === '/chat') {
         const decision = new Context()
         // 默认安全装配（同 CLI）：cwd 白名单 + bash 禁命令 + OS 沙箱注入
-        decision.on('before/tool', createPolicy({ cwd, enableBashSandbox: true }))
+        decision.on('tools/pre-execute', createPolicy({ cwd, enableBashSandbox: true }))
         try {
           const raw = await readBody(req)
           let body: unknown

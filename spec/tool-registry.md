@@ -56,4 +56,12 @@ isConcurrencySafe/timeoutMs 接线（预留字段不接线）；完整 ScopedLay
 
 ## 演进路线
 
-本基（批 A）只做「元数据字段 + 注册表」纯新增。后续批 B-E 把 policy/file-gate/tool-dispatch/request-step/runner 的 if 链改为查元数据/注册表，批 E 做 waterfall 三阶段（tools/pre-execute/execute/post-execute）。
+## 演进进度（2026-09-10）
+
+- **批 A** `6add4eb`：元数据字段 + ToolRegistry（纯新增，零改现有 if）。
+- **批 B** `127e607`：policy 读 meta 消 5 处名字 if。
+- **批 C** `71f9672`：file-gate/dispatch 查 fileAccess.op 消 9 处名字 if。
+- **批 D** `40a4199`：runner/request-step 改注册表装配消 5 处装配/判别 if。
+- **批 E**（本批）：**waterfall 三阶段**——`tools/pre-execute`（policy 返回 PreExecuteOutcome，替代 `__policyDenied/__policyAsk` 哨兵）/`tools/execute`（around-dispatch，innermost=schema+run）/`tools/post-execute`（async，后置诊断挂这，替代 ctx.afterEditDiag 注入）；`before/tool` 事件删除。
+
+结果：dispatch 硬编码「决策点→policy 哨兵→schema→文件门→run→record→后置诊断」序列重构为「pre-execute waterfall → 确定性文件门 → execute waterfall → record → post-execute waterfall」——工具执行生命周期可插拔（三原则②③），policy/文件门/后置诊断全部按工具元数据判别（非按名 if）。

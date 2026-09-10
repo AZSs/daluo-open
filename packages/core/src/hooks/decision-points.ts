@@ -1,12 +1,15 @@
 /**
- * 决策点可插拔体系 v1（spec/decision-points.md）。
+ * 决策点可插拔体系（spec/decision-points.md + 演进 tool-registry.md）。
  * 三原则②：决策点经 @daluo/cordis 的 ctx（原生事件 waterfall），零自研分发器。
- * 事件签名按 cordis 惯例带 next 尾参（同 internal/config(config, next)）——
- * typed waterfall 的 Parameters<Events[K]> 即 [value, next]，dispatch 直调无 cast。
+ * 工具执行生命周期三阶段（对齐 dsh tools/pre-execute·execute·post-execute）：
+ *  - tools/pre-execute：policy 挂这，返回 PreExecuteOutcome（allow/deny/ask/complete）
+ *  - tools/execute：around-dispatch，可换执行（innermost = schema 校验 + tool.run）
+ *  - tools/post-execute：后置诊断挂这，返回 PostExecuteOutcome（accept/block）
+ * 事件签名按 cordis 惯例带 next 尾参；waterfall 改值靠 return（非 next 传参）。
  */
 import type { Context } from '@daluo/cordis'
 import type { ChatMessage } from '../llm/client.ts'
-import type { ToolMetadata } from '../agent/tool.ts'
+import type { Tool, ToolMetadata, ToolOutcome } from '../agent/tool.ts'
 
 /** 请求前待定/可改的 LLM 请求承载（messages 复用 transport ChatMessage 单一类型源）。 */
 export interface PendingRequest {
@@ -14,14 +17,42 @@ export interface PendingRequest {
   model: string
 }
 
-/** 工具执行前待定/可改的工具调用（meta = 工具执行元数据，供 policy/file-gate 判别，非按名 if）。 */
-export interface PendingToolCall {
+/** 工具 pre-execute 载荷（meta = 工具执行元数据，供 policy 判别，非按名 if）。 */
+export interface ToolPreExecution {
   toolCallId: string
   toolName: string
   input: unknown
-  /** 工具执行元数据（dispatch 从注册工具提取；未注册工具 → undefined，policy fallthrough）。 */
   meta?: ToolMetadata
 }
+
+/** pre-execute 结果：allow 放行（可改写 input）/ deny 拒 / ask 问用户（可带允许后 input）/ complete 短路带结果。 */
+export type PreExecuteOutcome =
+  | { kind: 'allow'; input: unknown }
+  | { kind: 'deny'; reason: string }
+  | { kind: 'ask'; question: string; input?: unknown }
+  | { kind: 'complete'; output: unknown }
+
+/** 工具 execute 载荷（input 已经 pre 改写）。 */
+export interface ToolExecution {
+  toolCallId: string
+  toolName: string
+  input: unknown
+  meta?: ToolMetadata
+}
+
+/** 工具 post-execute 载荷（input = execute 最终 input，diag 从中提 path；output = execute 结果）。 */
+export interface ToolPostResult {
+  toolCallId: string
+  toolName: string
+  input: unknown
+  output: unknown
+  meta?: ToolMetadata
+}
+
+/** post-execute 结果：accept（可改写 output）/ block（变 error 反馈）。 */
+export type PostExecuteOutcome =
+  | { kind: 'accept'; output: unknown }
+  | { kind: 'block'; feedback: string }
 
 /** 错误上抛前的错误承载：listener 可改 err 或吞（返回 undefined 表示已处理，不再上抛）。 */
 export type ErrorDisposition =
@@ -32,8 +63,12 @@ declare module '@daluo/cordis' {
   interface Events {
     /** 请求发出前：listener (req, next) => 改值或 return；next() 走默认。 */
     'before/request'(req: PendingRequest, next: () => PendingRequest): PendingRequest
-    /** 工具执行前：listener (call, next) => 改值或 return；next() 走默认。 */
-    'before/tool'(call: PendingToolCall, next: () => PendingToolCall): PendingToolCall
+    /** 工具执行前（pre-execute）：listener 返回 PreExecuteOutcome；next() 走默认 allow。 */
+    'tools/pre-execute'(exec: ToolPreExecution, next: () => PreExecuteOutcome): PreExecuteOutcome
+    /** 工具执行（execute）：around-dispatch，innermost next 是 schema 校验 + tool.run。 */
+    'tools/execute'(exec: ToolExecution, next: () => Promise<ToolOutcome>): Promise<ToolOutcome>
+    /** 工具执行后（post-execute）：listener 返回 PostExecuteOutcome（可 async——后置诊断需 await probe）；next() 走默认 accept。 */
+    'tools/post-execute'(result: ToolPostResult, next: () => Promise<PostExecuteOutcome>): Promise<PostExecuteOutcome>
     /** 错误上抛前：listener (err, next) => ErrorDisposition 决定上抛/吞。 */
     'on/error'(err: Error, next: () => ErrorDisposition): ErrorDisposition
   }
@@ -44,9 +79,19 @@ export function dispatchRequestPoint(ctx: Context, request: PendingRequest): Pen
   return ctx.waterfall('before/request', request, () => request)
 }
 
-/** 派发 before/tool 决策点。 */
-export function dispatchToolPoint(ctx: Context, call: PendingToolCall): PendingToolCall {
-  return ctx.waterfall('before/tool', call, () => call)
+/** 派发 tools/pre-execute（默认 allow 放行原 input）。 */
+export function dispatchPreExecute(ctx: Context, exec: ToolPreExecution): PreExecuteOutcome {
+  return ctx.waterfall('tools/pre-execute', exec, () => ({ kind: 'allow', input: exec.input }))
+}
+
+/** 派发 tools/execute（innermost = schema 校验 + tool.run）。 */
+export function dispatchExecute(ctx: Context, exec: ToolExecution, next: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
+  return ctx.waterfall('tools/execute', exec, next)
+}
+
+/** 派发 tools/post-execute（默认 accept 原 output；可 async——后置诊断 await probe）。 */
+export function dispatchPostExecute(ctx: Context, result: ToolPostResult): Promise<PostExecuteOutcome> {
+  return ctx.waterfall('tools/post-execute', result, () => Promise.resolve({ kind: 'accept', output: result.output }))
 }
 
 /** 派发 on/error 决策点（默认 propagate 原错误）。 */

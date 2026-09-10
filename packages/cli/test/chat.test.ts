@@ -100,7 +100,7 @@ describe('chatLoop 多轮交互', () => {
     const envPath = join(dir, '.env')
     const decision = new Context()
     // chat 默认安全装配：policy + ask .env 规则（test 挂，同 applyDefaultPolicy 扩展）
-    decision.on('before/tool', createPolicy({ cwd: dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
+    decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
 
     // mock llm：首轮回 write_file 工具调用（写 .env），次轮回文本
     const fetchMock = vi.fn()

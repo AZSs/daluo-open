@@ -8,6 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
+import { applyPostExecuteDiag } from '../../src/lsp/diagnostics.ts'
 
 /** dispatch 后置诊断注入（spec/c3-lsp.md 演进）：write/edit 成功 → afterEditDiag 并入 tool/result.output（fake probe，真 AgentRunner + mock LLM）。 */
 
@@ -61,11 +62,11 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
       { content: '改好了' },
     ])
     const decision = new Context()
+    applyPostExecuteDiag(decision, probe)
     const logFile = join(dir, 's.jsonl')
     await new AgentRunner().run({
       prompt: '改 a', sessionId: 's1', logFile, llm, decision,
       tools: [editTool, readFileTool],
-      afterEditDiag: probe,
     })
     const output = await resultOf(logFile, 'call_e')
     expect(output).toEqual(expect.stringContaining('已替换 1 处'))
@@ -85,11 +86,11 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
       { content: '写了' },
     ])
     const decision = new Context()
+    applyPostExecuteDiag(decision, probe)
     const logFile = join(dir, 's.jsonl')
     await new AgentRunner().run({
       prompt: '写文件', sessionId: 's1', logFile, llm, decision,
       tools: [writeFileTool],
-      afterEditDiag: probe,
     })
     const output = await resultOf(logFile, 'call_w')
     expect(output).toEqual(`已写入 ${file}`)
@@ -108,11 +109,11 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
       { content: 'ok' },
     ])
     const decision = new Context()
+    applyPostExecuteDiag(decision, probe)
     const logFile = join(dir, 's.jsonl')
     await new AgentRunner().run({
       prompt: '改', sessionId: 's1', logFile, llm, decision,
       tools: [editTool, readFileTool],
-      afterEditDiag: probe,
     })
     const output = await resultOf(logFile, 'call_e')
     expect(output).toMatchObject({ error: expect.stringContaining('not found') })
@@ -129,7 +130,7 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
       { toolCalls: [call('call_e', 'edit', { path: file, old_string: 'const a', new_string: 'let a' })] },
       { content: 'done' },
     ])
-    const decision = new Context()
+    const decision = new Context() // 不挂 post-execute diag → 零回归
     const logFile = join(dir, 's.jsonl')
     await new AgentRunner().run({
       prompt: '改', sessionId: 's1', logFile, llm, decision,
@@ -160,11 +161,11 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
       { content: '都写了' },
     ])
     const decision = new Context()
+    applyPostExecuteDiag(decision, probe)
     const logFile = join(dir, 's.jsonl')
     await new AgentRunner().run({
       prompt: '写两个', sessionId: 's1', logFile, llm, decision,
       tools: [writeFileTool],
-      afterEditDiag: probe,
     })
     const o1 = await resultOf(logFile, 'call_1')
     const o2 = await resultOf(logFile, 'call_2')
