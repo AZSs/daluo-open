@@ -1,15 +1,16 @@
 /** CLI 共享 helper（run/chat 共用）：极简 .env 读取 + session 目录构造 + 默认安全装配。 */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
   parseMcpServersEnv, connectMcpServer,
-  daluoTools, rememberTool, recallTool, createSessionSearchTool,
+  daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog,
 } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
 import type {
-  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryLog,
+  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -45,6 +46,21 @@ export function makeNewSessionLogFile(cwd: string, ts: number): string {
 /** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
 export function projectMemoryFile(cwd: string): string {
   return join(daluoDirOf(cwd), 'memory.jsonl')
+}
+
+/** 全局记忆文件路径（~/.config/daluo/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
+export function globalMemoryFile(): string {
+  const dir = join(homedir(), '.config', 'daluo')
+  mkdirSync(dir, { recursive: true })
+  return join(dir, 'memory.jsonl')
+}
+
+/** 恢复记忆存储（projects + global 两个 memory log，对齐 sirius scope）。 */
+export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
+  return {
+    projects: await MemoryLog.restore(projectMemoryFile(cwd)),
+    global: await MemoryLog.restore(globalMemoryFile()),
+  }
 }
 
 /**
@@ -85,7 +101,7 @@ export interface ToolAssembly {
 export async function assembleTools(input: {
   cwd: string
   env: NodeJS.ProcessEnv | Record<string, string | undefined>
-  memory: MemoryLog
+  memory: MemoryStores
 }): Promise<ToolAssembly> {
   const { env, memory } = input
   // LSP（spec/c3-lsp.md 演进）：工具 + 后置诊断 probe 共用一个 manager

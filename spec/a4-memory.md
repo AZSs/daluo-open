@@ -136,6 +136,13 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - `remember` 工具加 type/confidence 参数；`recall`/`recallRanked` 加 type 过滤 + 默认只返回 current 叶子（`includeHistory` 可选）。
 - **零迁移**：既有事件无 type/confidence → project/0.5/manual，仍是 current 叶子；老 memory log 新代码照读。
 
+## 演进（Phase 2：scope 三级，commit 见 TODO）
+
+- `rememberTool`/`recallTool` 工厂签名 `store: MemoryLog` → `stores: MemoryStores`（`{ projects, global? }`）+ `scope` 参数（`projects` 缺省 / `global`）。
+- `resolveStore` 路由 scope → 对应 MemoryLog；`scope=global` 未装配 → throw fail loud。
+- CLI `restoreMemoryStores(cwd)`：project（`<cwd>/.daluo/memory.jsonl`）+ global（`~/.config/daluo/memory.jsonl`）双 memory log；autoRecall 用 `memory.projects`（项目 scope）。
+- **sessions scope** 由 `session_search` 工具承担（历史会话检索，EventLog 真相）——不再单独建 session memory log。
+
 ## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
 
 - MemoryLog.recallRanked：key 精确 > 前缀 > 子串 > content 命中，分降序 + seq 稳定序（保留原 recall 子串 seq 序兼容）。

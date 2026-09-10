@@ -42,7 +42,7 @@ describe.skipIf(!hasKey)('记忆真实冒烟（跨会话持久）', () => {
       logFile: join(dir, 's1.jsonl'),
       llm,
       decision: d1,
-      tools: [rememberTool(store1), recallTool(store1)],
+      tools: [rememberTool({ projects: store1 }), recallTool({ projects: store1 })],
     })
     await d1.fiber.dispose()
 
@@ -58,7 +58,7 @@ describe.skipIf(!hasKey)('记忆真实冒烟（跨会话持久）', () => {
       logFile: join(dir, 's2.jsonl'),
       llm,
       decision: d2,
-      tools: [rememberTool(store2), recallTool(store2)],
+      tools: [rememberTool({ projects: store2 }), recallTool({ projects: store2 })],
     })
     await d2.fiber.dispose()
 

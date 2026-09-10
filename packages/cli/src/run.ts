@@ -7,8 +7,8 @@
  */
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { AgentRunner, LlmClient, loadLlmConfig, MemoryLog } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, sessionsDirOf, applyDefaultPolicy, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
+import { AgentRunner, LlmClient, loadLlmConfig } from '@daluo/core'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, sessionsDirOf, applyDefaultPolicy, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -50,7 +50,7 @@ async function main() {
   const logFile = makeNewSessionLogFile(process.cwd(), ts)
 
   // 工具装配（spec/c3-lsp.md + mcp-client.md 演进）：daluoTools + LSP 工具 + MCP 多 server + 记忆，一处收口
-  const memory = await MemoryLog.restore(projectMemoryFile(process.cwd()))
+  const memory = await restoreMemoryStores(process.cwd())
   const assembly = await assembleTools({ cwd: process.cwd(), env: { ...process.env, ...env }, memory })
 
   if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
@@ -63,7 +63,7 @@ async function main() {
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
-      autoRecall: { store: memory, limit: 5 }, // 自动相关记忆注入（动态 context）
+      autoRecall: { store: memory.projects, limit: 5 }, // 自动相关记忆注入（动态 context，项目 scope）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
 
