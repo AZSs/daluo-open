@@ -13,7 +13,7 @@ import { detectOverflowStep, compactStep } from '../session/scheduler/steps/over
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
 import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
-import { SUBAGENT, TODO_WRITE, ASK_USER_QUESTION } from './tools/names.ts'
+import { ToolRegistry } from './tool-registry.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -99,12 +99,6 @@ function lastAssistantText(log: EventLog): string {
   return ''
 }
 
-function toToolMap(tools: readonly Tool[] | undefined): Record<string, Tool> {
-  const map: Record<string, Tool> = {}
-  for (const tool of tools ?? []) map[tool.name] = tool
-  return map
-}
-
 /**
  * 串行 annotator（subagent 工具注入用）：向主会话 append 一个 subagent 事件。
  * executeCall 并行跑多个 subagent 时，各 run 内 annotate 会并发读 snapshot 算 seq → 撞 EventLog seq 单调；
@@ -152,13 +146,15 @@ export class AgentRunner {
     })
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
-    const toolsMap = toToolMap(input.tools)
+    // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具；子代理用 child() + restrict 单层防递归。
+    const registry = new ToolRegistry()
+    registry.registerMany(input.tools ?? [])
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
-    // 工厂注入：runSubagent 复用 this.run 跑子会话（不 enableSubagent → 单层防递归）；annotate 串行落 start/report。
+    // 工厂注入：runSubagent 复用 this.run 跑子会话（子层 restrict 掉 subagent → 单层防递归）；annotate 串行落 start/report。
     if (input.enableSubagent) {
-      toolsMap[SUBAGENT] = createSubagentTool({
+      registry.register(createSubagentTool({
         annotate: annotator,
         subagentTools: input.tools,
         runSubagent: ({ prompt, logFile, tools }) =>
@@ -172,15 +168,15 @@ export class AgentRunner {
             ...(input.compact ? { compact: input.compact } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
           }),
-      })
+      }))
     }
     // todo_write 工具装配（spec/todo.md）：agent 进度清单——append todo/update 事件到主会话（无条件，基础能力）。
-    toolsMap[TODO_WRITE] = createTodoWriteTool(async (todos) => {
+    registry.register(createTodoWriteTool(async (todos) => {
       await annotator({ type: 'todo/update', todos })
-    })
+    }))
     // ask_user_question 工具装配（spec/ask-user-question.md）：有问答通道才注册（无通道=模型不可见）。
     if (input.askQuestion) {
-      toolsMap[ASK_USER_QUESTION] = createAskUserQuestionTool(input.askQuestion)
+      registry.register(createAskUserQuestionTool(input.askQuestion))
     }
     // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts）：
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
@@ -208,7 +204,7 @@ export class AgentRunner {
     await scheduler.run(log, {
       llm: input.llm,
       decision: input.decision,
-      tools: toolsMap,
+      tools: registry,
       readSet,
       fileState,
       date,

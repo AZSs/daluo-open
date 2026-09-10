@@ -13,6 +13,7 @@ import { isPolicyDenied, isPolicyAsk } from './policy.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
+import { ToolRegistry } from './tool-registry.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -31,7 +32,7 @@ function fileArgs(parseData: unknown): { path?: string; slice?: ReadSlice } {
 /** 单 call 执行（决策点 + policy + ask 确认 + schema 校验 + 文件门 + tool.run）→ 最终事件 output。可并发。 */
 async function executeCall(
   decision: import('@daluo/cordis').Context,
-  tools: Record<string, import('./tool.ts').Tool>,
+  tools: ToolRegistry,
   call: { toolCallId: string; toolName: string; input: unknown },
   readSet: Set<string>,
   fileState: FileState,
@@ -41,7 +42,7 @@ async function executeCall(
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）。
   // meta = 工具执行元数据（从注册工具提取），供 policy/file-gate 判别（非按名 if）。未注册 → undefined。
-  const registered = tools[call.toolName]
+  const registered = tools.get(call.toolName)
   const pending: PendingToolCall = {
     toolCallId: call.toolCallId,
     toolName: call.toolName,
@@ -52,7 +53,7 @@ async function executeCall(
   }
   let approved = dispatchToolPoint(decision, pending)
   // 预算元数据（spec/result-budget.md）：policy 不改名，直接读注册工具声明；产物根在 ctx（run 处装配）
-  const meta = { toolName: call.toolName, maxResultSizeChars: tools[call.toolName]?.maxResultSizeChars }
+  const meta = { toolName: call.toolName, maxResultSizeChars: tools.get(call.toolName)?.maxResultSizeChars }
 
   if (isPolicyDenied(approved.input)) {
     return { toolCallId: call.toolCallId, ...meta, output: { error: `权限拒绝：${approved.input.__policyDenied}` } }
@@ -71,7 +72,7 @@ async function executeCall(
     const { __policyAsk: _omit, ...rest } = approved.input
     approved = { ...approved, input: rest }
   }
-  const tool = tools[approved.toolName]
+  const tool = tools.get(approved.toolName)
   if (!tool) {
     return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: 未注册工具 '${approved.toolName}'` } }
   }
@@ -127,10 +128,10 @@ export function createToolDispatchStep(): Step {
   return {
     id: 'tool-dispatch',
     run: async (ctx: StepContext, log: EventLog) => {
-      const tools = ctx.tools ?? {}
+      const tools = ctx.tools ?? new ToolRegistry()
       const decision = ctx.decision
       if (!decision) throw new Error('tool-dispatch: ctx 缺 decision 装配')
-      if (Object.keys(tools).length === 0) throw new Error('tool-dispatch: ctx 未装配任何工具')
+      if (tools.list().length === 0) throw new Error('tool-dispatch: ctx 未装配任何工具')
 
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('tool-dispatch: 日志无 sessionId')
