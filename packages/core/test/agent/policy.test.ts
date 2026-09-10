@@ -109,8 +109,64 @@ describe('createPolicy bash 禁命令', () => {
   })
 
   it('不传 forbiddenCommands 时默认表兜底（rm -rf / 被拒）', () => {
-    const policy = createPolicy({ cwd }) // 不传 → 用 DEFAULT_FORBIDDEN
+    const policy = createPolicy({ cwd }) // 不传 → 用 DEFAULT_FORBIDDEN + DEFAULT_FORBIDDEN_RULES
     expect(policy(call({ toolName: 'bash', input: { command: 'rm -rf / --no-preserve-root' } })).kind).toBe('deny')
+  })
+})
+
+describe('createPolicy bash 规则 DSL 兜底（DEFAULT_FORBIDDEN_RULES，spec/refactor-plan 回炉4）', () => {
+  // 关键：默认规则恒生效（deny 优先），修复子串 `rm -rf /` 防不住参数重排的安全缺口。
+  it('rm -rf --no-preserve-root /（参数重排）→ 拒绝', () => {
+    const policy = createPolicy({ cwd }) // 不传 forbiddenCommands/bashRules → 默认规则生效
+    expect(policy(call({ toolName: 'bash', input: { command: 'rm -rf --no-preserve-root /' } })).kind).toBe('deny')
+  })
+
+  it('rm -rf ~（递归强制删除任意目标）→ 拒绝', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'rm -rf ~' } })).kind).toBe('deny')
+  })
+
+  it('rm -fr /（-fr 变体）→ 拒绝', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'rm -fr /' } })).kind).toBe('deny')
+  })
+
+  it('rm file.txt（非递归强制）→ 放行（消除子串误伤）', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'rm file.txt' } })).kind).toBe('allow')
+  })
+
+  it('rm -f file.txt（强制删单文件，常规）→ 放行', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'rm -f file.txt' } })).kind).toBe('allow')
+  })
+
+  it('chmod -R 777 /（递归改权限）→ 拒绝', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'chmod -R 777 /' } })).kind).toBe('deny')
+  })
+
+  it('chmod 644 file.txt（非递归）→ 放行', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'chmod 644 file.txt' } })).kind).toBe('allow')
+  })
+
+  it('mkfs.ext4 /dev/sda（子串兜底）→ 拒绝', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: 'mkfs.ext4 /dev/sda' } })).kind).toBe('deny')
+  })
+
+  it('fork 炸弹（子串兜底）→ 拒绝', () => {
+    const policy = createPolicy({ cwd })
+    expect(policy(call({ toolName: 'bash', input: { command: ':(){:|:&};:' } })).kind).toBe('deny')
+  })
+
+  it('自定义 bashRules 追加在默认规则后（deny 优先于自定义 allow）', () => {
+    const policy = createPolicy({ cwd, bashRules: [{ program: 'git', action: 'allow' }] })
+    // 默认规则仍生效：rm -rf 重排仍 deny
+    expect(policy(call({ toolName: 'bash', input: { command: 'rm -rf --no-preserve-root /' } })).kind).toBe('deny')
+    // 自定义规则生效：git 放行
+    expect(policy(call({ toolName: 'bash', input: { command: 'git status' } })).kind).toBe('allow')
   })
 })
 
@@ -169,5 +225,39 @@ describe('createPolicy ask 规则（allow/ask/deny 三态，spec/c1-permission-a
     const policy = createPolicy({ cwd, forbiddenCommands: [], ask: { paths: ['.env'], commands: ['git push'] } })
     expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'src/a.ts') } })).kind).toBe('allow')
     expect(policy(call({ toolName: 'bash', input: { command: 'echo hi' } })).kind).toBe('allow')
+  })
+})
+
+describe('createPolicy workspace profile 文件写降 ask（spec/refactor-plan 回炉4）', () => {
+  // daluo 沙箱只包 bash，write/edit/multiedit 从不进沙箱 → workspace 下文件写无 OS 保护，须降 ask。
+  it('workspace profile 下 write_file 降 ask', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace' })
+    expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'a.ts'), content: 'x' } })).kind).toBe('ask')
+  })
+
+  it('workspace profile 下 edit 降 ask', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace' })
+    expect(policy(call({ toolName: 'edit', input: { path: resolve(cwd, 'a.ts'), old_string: 'a', new_string: 'b' } })).kind).toBe('ask')
+  })
+
+  it('workspace profile 下 multiedit 降 ask', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace' })
+    const input = { edits: [{ path: resolve(cwd, 'a.ts'), old_string: 'a', new_string: 'b' }] }
+    expect(policy(call({ toolName: 'multiedit', input })).kind).toBe('ask')
+  })
+
+  it('workspace profile 下 read_file 自动放行（只读无副作用）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace' })
+    expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, 'a.ts') } })).kind).toBe('allow')
+  })
+
+  it('read-only profile 下 write_file 降 ask（原语义保持）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'a.ts'), content: 'x' } })).kind).toBe('ask')
+  })
+
+  it('danger-full（缺省）下 write_file 自动放行', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'a.ts'), content: 'x' } })).kind).toBe('allow')
   })
 })

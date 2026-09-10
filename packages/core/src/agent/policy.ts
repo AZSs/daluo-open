@@ -36,16 +36,28 @@ export interface PolicyConfig {
   }
 }
 
-/** 默认禁命令表（spec/policy.md 决策 2）——createPolicy 未显式传时兜底危险命令。 */
+/**
+ * 危险命令 program 规则（token 前缀匹配，防参数重排）——DEFAULT_FORBIDDEN 里「带空格、参数可重排」
+ * 危险项的规则化（spec/refactor-plan.md 回炉4：子串 `rm -rf /` 防不住 `rm -rf --no-preserve-root /`）。
+ * 规则命中「任何递归强制删除 / 递归改权限」，不管目标与后续参数。
+ */
+export const DEFAULT_FORBIDDEN_RULES: readonly BashRule[] = [
+  // rm 递归强制删除：命中 rm -rf /、rm -rf --no-preserve-root /、rm -rf ~；放行 rm file、rm -f file
+  { program: 'rm', args: [['-rf', '-fr']], action: 'deny' },
+  // chmod 递归改权限：命中 chmod -R 777 /、chmod --recursive 777；放行 chmod 644 file
+  { program: 'chmod', args: [['-R', '-r', '--recursive']], action: 'deny' },
+]
+
+/**
+ * 危险命令字符串兜底（子串匹配）——无空格重排空间 / 含元字符（DSL 分词不分词）的危险命令。
+ * createPolicy 未显式传 forbiddenCommands 时兜底；program 规则化不了的项留这。
+ */
 export const DEFAULT_FORBIDDEN = [
-  'rm -rf /',
-  'rm -fr /',
-  'mkfs',
-  'dd if=',
+  'mkfs', // mkfs.ext4 等变体（program 规则无法覆盖后缀变体）
+  'dd if=', // dd 前缀（BashRule.args 只精确匹配，无法表达前缀）
   'shutdown',
   'reboot',
-  ':(){:|:&};:', // fork 炸弹
-  'chmod -R 777 /',
+  ':(){:|:&};:', // fork 炸弹（含元字符，DSL 不分词，须字符串兜底）
 ]
 
 /** 只读安全命令（read-only/workspace profile 下自动放行，不打扰用户）。 */
@@ -84,9 +96,9 @@ function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: 
   return config.enableBashSandbox === true && hasActiveSandbox()
 }
 
-/** 路径类工具放行 gate：read-only profile 下只读工具自动，有副作用工具降 ask；danger/workspace 规则内自动。 */
+/** 路径类工具放行 gate：danger-full 全自动；workspace/read-only 下只读工具自动、副作用文件写（write/edit/multiedit）降 ask。 */
 function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean {
-  if (profile !== 'read-only') return true
+  if (profile === 'danger-full') return true
   return readOnly === true
 }
 
@@ -135,9 +147,11 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (command.includes('cd /') || /^(?:sudo\s+)?\//.test(command.trim())) {
         return { kind: 'deny', reason: 'bash 命令试图逃逸工作目录（cd / 或绝对路径）' }
       }
-      // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）
+      // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）。
+      // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
       const tokens = tokenizeCommand(command)
-      const rule = (config.bashRules?.length ?? 0) > 0 ? matchBashRules(config.bashRules ?? [], tokens) : undefined
+      const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]
+      const rule = matchBashRules(rules, tokens)
       if (rule) {
         const program = tokens.ok ? tokens.tokens[0] : undefined
         if (rule.action === 'deny') {
@@ -185,10 +199,10 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (singlePath && !isAbsolute(singlePath)) {
         return { kind: 'allow', input: { ...input, path: resolve(config.cwd, singlePath) } }
       }
-      // read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
+      // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(profile, false)) {
-          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=read-only）`, input }
+          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=${profile} 文件写无沙箱保护）`, input }
         }
       }
       return { kind: 'allow', input }
