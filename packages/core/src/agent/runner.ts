@@ -202,7 +202,10 @@ export class AgentRunner {
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()
     const fileState = new Map<string, import('./file-gate.ts').FileStamp>()
-    const date = input.env?.date ?? new Date().toISOString().slice(0, 10)
+    // date 会话起点锚定（spec/a2-plan-goal.md 演进4）：从 session/created 的 ts 锚定（跨天续跑/跨午夜不漂），
+    // 显式 env.date 优先（测试/调用方覆盖）；新会话缺 created（不可能——上方已 append）则回退今天。
+    const created = log.snapshot().find((e) => e.type === 'session/created')
+    const date = input.env?.date ?? (created ? created.ts.slice(0, 10) : new Date().toISOString().slice(0, 10))
     const workspace =
       input.env?.cwd || input.env?.gitStatus
         ? { cwd: input.env?.cwd, gitStatus: input.env?.gitStatus }
