@@ -17,7 +17,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import {
-  buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, type ContextPart,
+  buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
@@ -110,8 +110,12 @@ export function createRequestStep(): Step {
             .find((m) => m.role === 'user' && typeof m.content === 'string')
           const q = current && typeof current.content === 'string' ? current.content : ''
           if (q) {
-            // 跨轮去重：会话内已注入过的 fact key 不再重复注入（compaction 后重置）
-            const fresh = ctx.autoRecall(q).filter((f) => !ctx.memorySession!.injected.has(f.key))
+            // 跨轮去重（先 filter 已注入、再 slice 每轮 limit——防 top-N 全命中不回填）；
+            // 累计上限 clamp（used 不超过 MAX_AUTO_MEMORY_SESSION_FACTS，防 off-by-one 超到 limit+room）
+            const room = MAX_AUTO_MEMORY_SESSION_FACTS - ctx.memorySession.used
+            const fresh = ctx.autoRecall(q)
+              .filter((f) => !ctx.memorySession!.injected.has(f.key))
+              .slice(0, Math.min(ctx.autoRecallLimit ?? MAX_AUTO_MEMORY_TURN_FACTS, room))
             if (fresh.length > 0) {
               for (const f of fresh) {
                 ctx.memorySession.injected.add(f.key)

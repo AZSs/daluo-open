@@ -57,7 +57,7 @@ export type ToolOutcome =
 
 - `read_file(path)`：fs.readFile utf8。EACCES/ENOENT → error result。
 - `write_file(path, content)`：fs.writeFile（mkdir 父目录 recursive）。
-- `bash(command, { cwd?, sandbox? })`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 30s）kill。**sandbox 可选**：给定 workspace（+ macOS）→ sandbox-exec 黑名单隔离（见 spec/sandbox.md）。
+- `bash(command, { cwd?, sandbox? })`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 120s，上限 600s）kill。**sandbox 可选**：给定 workspace（+ macOS）→ sandbox-exec 黑名单隔离（见 spec/sandbox.md）。
 
 ### 3. 执行方式
 

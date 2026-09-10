@@ -20,6 +20,7 @@ import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts
 import { createGoalTool } from './tools/goal.ts'
 import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
 import { ToolRegistry } from './tool-registry.ts'
+import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -210,10 +211,12 @@ export class AgentRunner {
       input.env?.cwd || input.env?.gitStatus
         ? { cwd: input.env?.cwd, gitStatus: input.env?.gitStatus }
         : undefined
+    // 返回全量——去重（filter injected）与 limit 都在 request-step 做（先 filter 后 slice，防 top-N 全命中不回填）
     const autoRecall = input.autoRecall
       ? (query: string): readonly { key: string; content: string }[] =>
-          input.autoRecall!.store.recallRanked(query).slice(0, input.autoRecall!.limit ?? 5)
+          input.autoRecall!.store.recallRanked(query)
       : undefined
+    const autoRecallLimit = input.autoRecall?.limit ?? MAX_AUTO_MEMORY_TURN_FACTS
     const memorySession = input.autoRecall?.session ?? { injected: new Set<string>(), used: 0 }
     const tokenEstimator = input.tokenEstimator ?? new TokenEstimator()
     // 主链：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）。
@@ -233,7 +236,7 @@ export class AgentRunner {
       date,
       workspace,
       tokenEstimator,
-      ...(autoRecall ? { autoRecall, memorySession } : {}),
+      ...(autoRecall ? { autoRecall, autoRecallLimit, memorySession } : {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
