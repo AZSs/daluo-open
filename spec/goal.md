@@ -20,7 +20,7 @@ agent 需要一个「会话目标」的显式记录（回答「为什么做」�
 
 ## Testing 判据
 
-create→get→update 状态流转；update 未设目标 error；跨轮 goal 持久化。
+create→get→update 状态流转；update 未设目标 error；非法 operation/status error；get 回显含 criteria；跨轮 goal 持久化。
 
 ## Out of Scope
 

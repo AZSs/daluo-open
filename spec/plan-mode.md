@@ -19,7 +19,7 @@ agent 面对复杂任务时，需要「先只读探索制定计划，用户/自�
 
 ## Testing 判据
 
-enter→exit 投影翻转；plan 活跃时 write 被 deny（policy 挂载）、goal/todo 放行（会话元数据写非外部副作用）；跨轮 planMode 持久化。
+enter→exit 投影翻转（含 exit 空 plan 默认文本）；plan 活跃时 write 被 deny（policy 挂载）、goal/todo 放行（会话元数据写非外部副作用）；跨轮 planMode 持久化。
 
 ## Out of Scope
 
