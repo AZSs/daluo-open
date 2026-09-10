@@ -206,6 +206,40 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
     expect(JSON.stringify(log.snapshot())).not.toContain('test-cmd')
     await decision.fiber.dispose()
   })
+
+  it('自动记忆去重后回填：top-N 已注入时下一轮仍注入未注入 fact（先 filter 后 slice）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const memFile = join(dir, 'memory.jsonl')
+    const memory = await MemoryLog.restore(memFile)
+    await memory.remember({ key: 'k1', content: '约定1' })
+    await memory.remember({ key: 'k2', content: '约定2' })
+    await memory.remember({ key: 'k3', content: '约定3' })
+    const memorySession = { injected: new Set<string>(), used: 0 }
+    const decision = new Context()
+    let captured: { role: string; content: unknown }[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { role: string; content: unknown }[] }
+      captured = body.messages
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const runner = new AgentRunner()
+    const memBlock = (): string => captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:memory]')).map((m) => String(m.content)).join('\n')
+
+    // 第一轮：query 命中 3 条，limit=2 → 注入 top-2（k1,k2）
+    await runner.run({ prompt: '约定', sessionId: 's1', logFile, llm, decision, autoRecall: { store: memory, limit: 2, session: memorySession }, tools: [bashTool] })
+    expect(memBlock()).toContain('k1')
+    expect(memBlock()).toContain('k2')
+    expect(memBlock()).not.toContain('k3')
+    expect(memorySession.used).toBe(2)
+
+    // 第二轮：k1,k2 已注入 → filter 后剩 k3 → 回填（先 filter 后 slice，不是先 slice 后 filter 漏回填）
+    await runner.run({ prompt: '约定', sessionId: 's1', logFile, llm, decision, autoRecall: { store: memory, limit: 2, session: memorySession }, tools: [bashTool] })
+    expect(memBlock()).toContain('k3')
+    expect(memorySession.used).toBe(3)
+    await decision.fiber.dispose()
+  })
 })
 
 describe('工具 description 引导', () => {

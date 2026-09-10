@@ -14,7 +14,7 @@ subagent 现在是同步阻塞（`await` 子代理完成）。面对「spawn 多
 
 3. **subagent 加 `run_in_background` 参数**：true 时 spawn 异步返回 agentId（不 await）；false 走现有同步 await + `subagent/report`（start/report 成对语义不变）。
 
-4. **`subagent_query`/`subagent_stop` 配套工具**：静态工具（访问单例 registry）进 `daluoTools`（对齐 task_output/task_stop）。query 查状态 + reply（running=运行中 / 完成=reply / stopped/不存在=提示）；stop 标记 stopped。
+4. **`subagent_query`/`subagent_stop` 配套工具**：静态工具（访问单例 registry），**随 `enableSubagent` 装配（不进 `daluoTools`——producer 不在时是死工具）**。query 查状态 + reply（running=运行中 / 完成=reply / stopped/不存在=提示）；stop 标记 stopped。
 
 5. **stop 真 abort**：标记 `stopped` + 触发 `AbortSignal`（贯穿 `AgentRunner.run` → request step → LLM `fetch` abort）——子代理 LLM 调用真被打断（非继续跑完）。abort 信号经 `AbortSignal.any` 与内部超时 controller 合并，外部 abort 传播 AbortError，request step catch 识别「被打断」→ 静默结束（不落错误事件、不触发 overflow/error 自愈）。
 

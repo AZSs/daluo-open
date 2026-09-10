@@ -44,8 +44,10 @@ export interface StepContext {
   date?: string
   /** 工作区快照（cwd/gitStatus，可选；经动态 context 块 kind=workspace 注入）。 */
   workspace?: { cwd?: string; gitStatus?: string }
-  /** 自动相关记忆查询（装配方注入 store.recallRanked；request 以当前提问为 query，top-N 动态注入 kind=memory）。 */
+  /** 自动相关记忆查询（装配方注入 store.recallRanked；request 以当前提问为 query，动态注入 kind=memory）。返回全量（去重 + limit 在 request-step）。 */
   autoRecall?: (query: string) => readonly { key: string; content: string }[]
+  /** 每轮自动记忆注入条数上限（去重后 slice；缺省 MAX_AUTO_MEMORY_TURN_FACTS）。 */
+  autoRecallLimit?: number
   /** 自动记忆会话状态（跨轮去重 + 累计预算；chat 装配共享同一对象，compaction 后重置）。 */
   memorySession?: { injected: Set<string>; used: number }
   /** 自适应 token 估算器（usage 自校准；chat 可共享同一单例跨 run 累积比值）。 */
