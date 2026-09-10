@@ -63,6 +63,7 @@ async function executeCall(
   fileState: FileState,
   askUser?: (question: string) => Promise<boolean>,
   planMode = false,
+  signal?: AbortSignal,
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -117,7 +118,7 @@ async function executeCall(
       const issues = parse.error.issues.map((i) => i.message).join('; ')
       return { kind: 'error', message: `tool-dispatch: ${call.toolName} 参数校验失败：${issues}` }
     }
-    return tool.run(parse.data as Record<string, unknown>)
+    return tool.run(parse.data as Record<string, unknown>, signal)
   })
 
   // 段4：record 成功 run 态（确定性，进程内运行态；多 path 逐个记）
@@ -168,7 +169,7 @@ export function createToolDispatchStep(): Step {
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       const executions = await Promise.all(
-        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode)),
+        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal)),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

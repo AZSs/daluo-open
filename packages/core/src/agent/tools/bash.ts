@@ -40,7 +40,7 @@ export const bashTool: Tool = {
     },
     required: ['command'],
   },
-  async run(input) {
+  async run(input, signal) {
     // command 由 dispatch 层 schema 校验保证（tools.md 校验收敛，run 不重复 typeof）
     const command = input.command as string
     const timeoutMs =
@@ -69,6 +69,7 @@ export const bashTool: Tool = {
         timeout: timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
         ...(cwd ? { cwd } : {}),
+        ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
       })
       const output = [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : '']
         .filter(Boolean)

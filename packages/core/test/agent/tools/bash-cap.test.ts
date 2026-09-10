@@ -31,3 +31,16 @@ describe('bash 结果预算移交（工具层无 cap）', () => {
     }
   }, 20_000)
 })
+
+describe('bash signal abort（stop 真 abort 贯穿工具层，spec/async-subagent.md）', () => {
+  it('signal abort → 打断长命令（不等跑满 sleep）', async () => {
+    const controller = new AbortController()
+    const start = Date.now()
+    const promise = bashTool.run({ command: 'sleep 10' }, controller.signal)
+    await new Promise((r) => setTimeout(r, 80)) // 等 bash 开始
+    controller.abort()
+    const result = await promise
+    expect(result.kind).toBe('error') // 被 abort → error result（非继续跑完）
+    expect(Date.now() - start).toBeLessThan(5000) // 远小于 10s，证明确被打断
+  }, 10_000)
+})

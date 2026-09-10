@@ -16,7 +16,7 @@ subagent 现在是同步阻塞（`await` 子代理完成）。面对「spawn 多
 
 4. **`subagent_query`/`subagent_stop` 配套工具**：静态工具（访问单例 registry），**随 `enableSubagent` 装配（不进 `daluoTools`——producer 不在时是死工具）**。query 查状态 + reply（running=运行中 / 完成=reply / stopped/不存在=提示）；stop 标记 stopped。
 
-5. **stop 真 abort**：标记 `stopped` + 触发 `AbortSignal`（贯穿 `AgentRunner.run` → request step → LLM `fetch` abort）——子代理 LLM 调用真被打断（非继续跑完）。abort 信号经 `AbortSignal.any` 与内部超时 controller 合并，外部 abort 传播 AbortError，request step catch 识别「被打断」→ 静默结束（不落错误事件、不触发 overflow/error 自愈）。
+5. **stop 真 abort**：标记 `stopped` + 触发 `AbortSignal`（贯穿 `AgentRunner.run` → request step → LLM `fetch` abort）——子代理 LLM 调用真被打断（非继续跑完）。abort 信号经 `AbortSignal.any` 与内部超时 controller 合并，外部 abort 传播 AbortError，request step catch 识别「被打断」→ 静默结束（不落错误事件、不触发 overflow/error 自愈）。**也贯穿工具执行**：`Tool.run(input, signal?)` 增可选 signal，tool-dispatch 从 `ctx.signal` 传入；bash 工具把 signal 透传给 `execFile`（stop 打断长 bash 如 npm install，不再等工具跑完）。
 
 6. **主动引导**：subagent 工具标 `capability: 'subagent'`，request-step 装配 `SUBAGENT_PROMPT`（并行探索用 subagent + 长任务用 run_in_background 异步 + 续写用 subagent_send）——否则 LLM 不会主动想起异步（同步会阻塞，对齐批 5 bash run_in_background 的引导教训）。`subagent_query`/`subagent_stop`/`subagent_send` 随 `enableSubagent` 装配（不进 daluoTools——producer 不在时会是死工具）。
 
