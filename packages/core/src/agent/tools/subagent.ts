@@ -6,14 +6,13 @@
  *    防 executeCall 并行 tool-call 撞 EventLog seq 单调）。
  * v1 单层——子代理工具集由 subagentTools 限定（装配方保证不含 subagent，防递归爆炸）。
  */
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Tool } from '../tool.ts'
 import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
-import { asyncAgentRegistry } from '../async-agent.ts'
+import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
 import { SUBAGENT } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -75,18 +74,15 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       }
 
       try {
-        // 子代理独立 session：临时目录（CLI 管理子代理目录后续）
-        const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-'))
-        try {
-          const logFile = join(dir, 'sub.jsonl')
+        // 子代理独立 session：持久 SUBAGENTS_DIR/<subagentId>.jsonl（子会话真相保留可审计，对齐异步）。
+        // 不 mkdtemp+rm 丢弃——子代理完整事件流（读文件/tool/result/中间推理）是子会话真相的一部分。
+        mkdirSync(SUBAGENTS_DIR, { recursive: true })
+        const logFile = join(SUBAGENTS_DIR, `${subagentId}.jsonl`)
 
-          const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
-          // 结果回主（subagent/report）→ 返回 reply 给主代理继续
-          await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
-          return { kind: 'success', output: result.reply }
-        } finally {
-          await rm(dir, { recursive: true, force: true }).catch(() => {}) // 子会话日志是派生缓存（结果已入 subagent/report），清理防泄漏
-        }
+        const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
+        // 结果回主（subagent/report）→ 返回 reply 给主代理继续
+        await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
+        return { kind: 'success', output: result.reply }
       } catch (error) {
         // 子代理灾难性失败：仍落 report（保 start/report 成对可审计），结果带错误摘要；回主 error result 由 LLM 决策
         const message = error instanceof Error ? error.message : String(error)

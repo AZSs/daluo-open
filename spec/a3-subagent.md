@@ -55,7 +55,7 @@ if (input.enableSubagent) {
 }
 ```
 
-- 子代理复用主代理的 llm/decision/policy（装配传同一份），独立 session（mkdtemp 新 logFile，CLI 管理子代理目录后续）。
+- 子代理复用主代理的 llm/decision/policy（装配传同一份），独立 session（持久 `SUBAGENTS_DIR/<subagentId>.jsonl`，对齐异步 subagent 的 session 目录——**子会话真相（完整事件流）保留可审计**，进程死即灭由 OS 清理 tmpdir，不 mkdtemp+rm 丢弃）。
 - 子代理工具集缺省主代理全部（装配 `subagentTools: input.tools`）；LLM 可在调用时以 `input.tools` 名字子集进一步限定。
 - 返回子代理最终 reply（AgentRunner.run().reply）；error 路径回 error result 由主 LLM 决策。
 
@@ -99,7 +99,7 @@ if (input.enableSubagent) {
 - 子代理并行上限/编排（主代理自主调几个——LLM 决定，不强制）。
 - 子代理共享内存/共享状态（独立 session 隔离）。
 - 子代理专门配置（不同 model/prompt——v1 继承主代理）。
-- 子代理会话目录由 CLI 管理（v1 mkdtemp 临时目录，可审计经主会话 start/report）。
+- 子代理会话目录的清理/归档策略（v1 持久在 OS tmpdir 的 `SUBAGENTS_DIR`，进程死即灭由 OS 清理；CLI 级归档/按龄清理后续）。
 
 ## Further Notes
 

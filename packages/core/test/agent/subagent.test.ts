@@ -170,6 +170,11 @@ describe('AgentRunner enableSubagent E2E', () => {
     // 子代理独立 session 隔离：子任务文本只进子 log，不进主 log 消息流
     const mainHasTaskUser = log.snapshot().some((e) => e.type === 'message/user' && e.content === TASK)
     expect(mainHasTaskUser).toBe(false)
+    // 子代理 logFile 持久化在 SUBAGENTS_DIR（子会话真相保留可审计，不 mkdtemp+rm 丢弃）
+    const subagentId = (start as { subagentId: string }).subagentId
+    const { SUBAGENTS_DIR } = await import('../../src/agent/async-agent.ts')
+    const subLog = await EventLog.restore(join(SUBAGENTS_DIR, `${subagentId}.jsonl`))
+    expect(subLog.snapshot().some((e) => e.type === 'message/user' && e.content === TASK)).toBe(true)
     await decision.fiber.dispose()
   })
 
