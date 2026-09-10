@@ -94,9 +94,9 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - 防糊弄：mock E2E 证明「新会话（新 logFile + 新 restore）recall 到旧会话 remember 的内容」——非同会话内存，是跨会话持久记忆。
 - 契约演进防线：MemoryEvent 独立，SessionEvent union 不动——会话契约既有测试全保。
 
-## 演进路径：分层记忆栈（暂缓——锚点场景触发再做，不为"别家有"而铺层）
+## 演进路径：分层记忆栈（category 机制已落地，产生机制留触发场景）
 
-> 决策（2026-09-09 评估）：**v1 保持单层 flat 项目记忆**。分层记忆栈（情景/语义/程序记忆的分类型存储）不做——A2 评估先例：当前完成判据 flat 即满足，分层栈的真正成本在**各层产生机制**（情景层靠会话摘要固化、程序层靠技能提炼），而这些没有真实任务在逼。CLAUDE.md 铁律：对齐是语义对齐非壳对齐；宁缺毋滥。
+> 决策（2026-09-10）：**category 分层机制落地**——MemoryEvent 加 `category` 字段（`fact`/`skill`/`scenario`，缺省 `fact`），fold 投影 category，remember/recall 工具加 category 参数。**skill/scenario 的产生机制**（agent 提炼技能、会话摘要固化情景）仍留触发场景——机制层先通，内容层不铺空壳。CLAUDE.md 铁律：对齐是语义对齐非壳对齐；宁缺毋滥。
 
 **从 flat 长成分层栈的机制路径**（设计已想清，落地时按此走，不需要重做）：
 
@@ -107,6 +107,14 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 5. **分类检索路由**：recall 按 query 意图路由到层（或全层按 category 标注返回）——需检索策略；v1 的 flat recall 是全池子串，加 category 后按需过滤即可。
 
 **触发场景门**（以下任一真实出现才立项分层栈，否则 v1 flat 保持）：agent 需复用一套可执行流程（→skill 层）；agent 需跨会话检索"上次怎么处理 X 的"且 EventLog 全文太重（→scenario 层）；用户/项目有全局 vs 项目知识分层需求（→作用域层，见 Out of Scope）。
+
+## 演进（category 分层落地，commit 见 TODO）
+
+- `MemoryWriteSchema` 加 `category`（`z.enum(['fact','skill','scenario']).optional()`，缺省 `fact`）；`MemoryFact` 加 `category` 字段。
+- `foldMemoryEvent` 投影 category（事件无 category → `fact`——**零迁移**：既有 flat 事件归 fact 层，老 memory log 新代码照读）。
+- `remember` 工具加 `category` 参数（默认 fact）；`recall`/`recallRanked` 加 `category?` 过滤（不传 = 全层，向后兼容）。
+- `MEMORY_PROMPT` 引导补「可复用流程/技能记 `category=skill`，一次性事实记 fact」。
+- **skill/scenario 的产生机制**（agent 提炼技能、会话摘要固化情景）仍留触发场景——机制层先通，内容层不铺空壳。
 
 ## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
 

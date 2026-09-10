@@ -33,7 +33,7 @@ export const FILE_GATE_SYSTEM = `路径与文件语义：
 - 既有文件小改动优先 edit；write_file 只用于新文件或整体重写。`
 
 /** 记忆行为指引（装配 remember/recall 工具时追加——跨会话复用项目约定）。 */
-export const MEMORY_PROMPT = `记忆：环境提供 remember/recall 工具（跨会话项目记忆）。新会话开工前先 recall 检索项目既有约定（测试命令/目录/惯例），避免重复打探；获知稳定的项目知识后用 remember 持久化（key 用语义键）。`
+export const MEMORY_PROMPT = `记忆：环境提供 remember/recall 工具（跨会话项目记忆）。新会话开工前先 recall 检索项目既有约定（测试命令/目录/惯例），避免重复打探；获知稳定的项目知识后用 remember 持久化（key 用语义键）。一次性项目事实/约定用默认 category=fact；可复用的流程/技能（如「修 bug 的标准步骤」）用 category=skill 记，便于按类召回。`
 
 /** 待办行为指引（装配 todo_write 工具时追加——多步任务用进度清单跟踪，不丢步骤）。 */
 export const TODO_PROMPT = `进度清单：环境提供 todo_write 工具（维护任务步骤清单，跨轮持久）。多步任务开工时先规划并写下 todos，完成/进行中逐项更新（status: pending/in_progress/completed），保持 id 稳定（整表替换语义，重写时沿用已有 id）。`
