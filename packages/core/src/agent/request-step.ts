@@ -15,7 +15,6 @@ import { buildSummaryMessages, extractSummary, historyToText } from '../session/
 import { isContextOverflowError } from '../llm/retry.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
-import { REMEMBER, RECALL, TODO_WRITE } from './tools/names.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import {
   buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, type ContextPart,
@@ -41,16 +40,16 @@ export function createRequestStep(): Step {
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('request step: 日志无 sessionId（缺 session/created）')
 
-      // 从 fold 态完整映射（含历史 user/assistant + tool result）——循环时 LLM 能看上下文
-      const toolsList = Object.values(ctx.tools ?? {})
-      // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加
-      const hasMemory = toolsList.some((t) => t.name === REMEMBER || t.name === RECALL)
-      // 待办行为指引（spec/todo.md）：装配 todo_write 时追加
-      const hasTodo = toolsList.some((t) => t.name === TODO_WRITE)
+      // 从注册表取工具集（scope 可见面）——循环时 LLM 能看上下文
+      const toolsList = ctx.tools?.list() ?? []
+      // 记忆行为指引（spec/a4-memory.md）：装配 memory capability 时追加
+      const hasMemory = toolsList.some((t) => t.capability === 'memory')
+      // 待办行为指引（spec/todo.md）：装配 todo capability 时追加
+      const hasTodo = toolsList.some((t) => t.capability === 'todo')
       // 组装静态 system（core + 行为模块 + memory/todo）；会话级指令不进 system（前缀字节稳定）
       const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
-      const tools: LlmToolDef[] = toolsList.map(toolToDef)
+      const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
       let chatMessages = buildMessages()
 

@@ -22,8 +22,8 @@ export interface StepContext {
   llm?: import('../../llm/client.ts').LlmClient
   /** cordis Context（dispatch 决策点用）。 */
   decision?: import('@daluo/cordis').Context
-  /** 注册工具集（name → Tool，tool-dispatch step 用）。 */
-  tools?: Record<string, import('../../agent/tool.ts').Tool>
+  /** 注册工具集（ToolRegistry——含 scope 分层；tool-dispatch step 用 get/list，request step 用 schemas）。 */
+  tools?: import('../../agent/tool-registry.ts').ToolRegistry
   /** 已 read_file 路径集合（read-first 门，spec/edit-tool.md——进程内运行态跨轮保留）。 */
   readSet?: Set<string>
   /** 文件状态表（read 窗口/mtime/dirty，spec/file-gate.ts——read 去重 + write/edit 防陈旧）。 */
