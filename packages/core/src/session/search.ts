@@ -62,14 +62,15 @@ function extractDocs(events: readonly SessionEvent[], file: string): Doc[] {
   return docs
 }
 
-/** query terms 命中文本的得分（content 整句命中加权；term 命中累加）。 */
-function scoreText(text: string, terms: readonly string[], query: string): number {
+/** query terms 命中文本的得分（content 整句命中加权；term 命中累加；user 命中 +1——用户消息是意图/指令，比 assistant 回复更有检索价值）。 */
+function scoreText(text: string, terms: readonly string[], query: string, role: 'user' | 'assistant'): number {
   const lower = text.toLowerCase()
   let score = 0
   if (lower.includes(query.toLowerCase())) score += 3
   for (const t of terms) {
     if (lower.includes(t.toLowerCase())) score += 1
   }
+  if (score > 0 && role === 'user') score += 1
   return score
 }
 
@@ -125,7 +126,7 @@ export async function searchSessions(opts: SessionSearchOptions): Promise<{ hits
     }
     const docs = extractDocs(events, name)
     for (const d of docs) {
-      const score = scoreText(d.text, terms, query)
+      const score = scoreText(d.text, terms, query, d.role)
       if (score <= 0) continue
       hits.push({
         file: basename(d.file),

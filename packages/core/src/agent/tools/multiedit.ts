@@ -68,7 +68,8 @@ export const multieditTool: Tool = {
       if (!r.ok) {
         return { kind: 'error', message: `multiedit: ${e.path} 第 ${i + 1} 处替换失败：${r.message}` }
       }
-      applied.set(e.path, { text: r.text, count: r.count })
+      // 同文件多 edit 累积 count（否则覆盖成最后一次的 count，成功文案少报替换数）
+      applied.set(e.path, { text: r.text, count: (applied.get(e.path)?.count ?? 0) + r.count })
     }
 
     // 阶段2：顺序写盘（部分失败如实报告）
