@@ -63,19 +63,15 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       // 异步 spawn（spec/async-subagent.md）：spawn 后立即返回 agentId，结果经 subagent_query 查。
       // 不 annotate subagent/report——后台完成时主 EventLog 可能已跨 run 过时（旧实例 seq 会撞新事件）。
       if (input.run_in_background === true) {
-        asyncAgentRegistry().spawn(async (signal) => {
-          const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-'))
+        asyncAgentRegistry().spawn(async (signal, logFile) => {
           try {
-            const logFile = join(dir, 'sub.jsonl')
             const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId, signal })
             return { status: 'completed' as const, reply: result.reply }
           } catch (error) {
             return { status: 'failed' as const, reply: error instanceof Error ? error.message : String(error) }
-          } finally {
-            await rm(dir, { recursive: true, force: true }).catch(() => {}) // 子会话日志是派生缓存（结果经 query 回主），清理防泄漏
           }
-        }, subagentId) // registry 用 subagentId 作为 agentId——关联 subagent/start 事件溯源
-        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（subagent_query ${subagentId} 查结果 / subagent_stop ${subagentId} 停止）` }
+        }, subagentId) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）
+        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（subagent_query ${subagentId} 查结果 / subagent_stop ${subagentId} 停止 / subagent_send ${subagentId} 续写）` }
       }
 
       try {

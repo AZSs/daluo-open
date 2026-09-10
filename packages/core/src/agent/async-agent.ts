@@ -1,19 +1,27 @@
 /**
- * 异步 subagent registry（spec/async-subagent.md）：subagent run_in_background + subagent_query/subagent_stop 的承载。
+ * 异步 subagent registry（spec/async-subagent.md）：subagent run_in_background + subagent_query/subagent_stop + subagent_send（resume 续写）的承载。
  * **进程内运行态（原则①豁免）**——进程死即灭、不需冷恢复，不进事件日志、不参与 fold/snapshot/compaction。
  * 对齐批5 BackgroundRegistry 模式（模块级单例 + reset），但任务类型是「子代理」非「child 进程」——独立 registry 不泛化。
  * agentId 进程级递增唯一（agent-1/agent-2/…）。
  */
+import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/** 子代理持久 session 目录（resume 续写用——进程内持久可寻址，比 mkdtemp 临时目录可续写；进程死即灭由 OS 清理）。 */
+export const SUBAGENTS_DIR = join(tmpdir(), 'daluo-subagents')
 
 export interface AsyncAgentTask {
   agentId: string
   status: 'running' | 'completed' | 'failed' | 'stopped'
   /** 子代理最终 reply（completed/failed 时有）。 */
   reply?: string
+  /** 子代理 session 路径（供 subagent_send 续写）。 */
+  logFile: string
 }
 
-/** 执行器：跑一个子代理，返回结果（异步 subagent 的 run）。signal = 外部取消（stop 触发 abort）。 */
-export type AsyncAgentRun = (signal: AbortSignal) => Promise<{ status: 'completed' | 'failed'; reply: string }>
+/** 执行器：跑一个子代理，返回结果。signal = 外部取消（stop abort）；logFile = 持久 session 路径（resume 续写）。 */
+export type AsyncAgentRun = (signal: AbortSignal, logFile: string) => Promise<{ status: 'completed' | 'failed'; reply: string }>
 
 export class AsyncAgentRegistry {
   private readonly tasks = new Map<string, AsyncAgentTask>()
@@ -24,14 +32,16 @@ export class AsyncAgentRegistry {
   spawn(run: AsyncAgentRun, agentId?: string): { agentId: string } {
     this.seq += 1
     const id = agentId ?? `agent-${this.seq}`
-    const task: AsyncAgentTask = { agentId: id, status: 'running' }
+    mkdirSync(SUBAGENTS_DIR, { recursive: true })
+    const logFile = join(SUBAGENTS_DIR, `${id}.jsonl`)
+    const task: AsyncAgentTask = { agentId: id, status: 'running', logFile }
     this.tasks.set(id, task)
     const controller = new AbortController()
     this.controllers.set(id, controller)
 
     void (async () => {
       try {
-        const r = await run(controller.signal)
+        const r = await run(controller.signal, logFile)
         if (task.status === 'running') {
           task.status = r.status
           task.reply = r.reply
