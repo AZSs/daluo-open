@@ -51,7 +51,7 @@ async function runWithAsk(opts: { dir: string; askUser?: (q: string) => Promise<
   const { llm } = toolCallLlm(envPath)
   const decision = new Context()
   // ask 规则：write_file 到 .env → 问用户（非直接放行）
-  decision.on('before/tool', createPolicy({ cwd: opts.dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
+  decision.on('tools/pre-execute', createPolicy({ cwd: opts.dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
   const questions: string[] = []
   const askUser = opts.askUser
     ? async (q: string): Promise<boolean> => { questions.push(q); return opts.askUser!(q) }

@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { createDiagnosticsProbeFromManager } from '../../src/lsp/diagnostics.ts'
+import { createDiagnosticsProbeFromManager, applyPostExecuteDiag } from '../../src/lsp/diagnostics.ts'
 import { LspServerManager } from '../../src/lsp/manager.ts'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 import { DEMO_LSP_SERVER } from '../lsp/demo-server.ts'
@@ -68,13 +68,14 @@ describe('write/edit 后置诊断 E2E（真 demo LSP server）', () => {
       { content: '写完并修复' },
     ])
     const decision = new Context()
+    applyPostExecuteDiag(decision, probe)
     const logFile = join(dir, 's.jsonl')
     try {
       const result = await new AgentRunner().run({
         prompt: '创建 target.ts 含 BROKEN，然后修复它',
         sessionId: 's1', logFile, llm, decision,
         tools: [writeFileTool, editTool, readFileTool],
-        afterEditDiag: probe,
+
       })
       expect(result.reply).toContain('修复')
 

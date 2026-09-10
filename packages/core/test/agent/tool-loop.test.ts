@@ -146,7 +146,7 @@ describe('tool 循环', () => {
     await decision.fiber.dispose()
   })
 
-  it('before/tool 决策点拦截（listener 改工具名）→ 改后的工具被调', async () => {
+  it('tools/pre-execute 决策点拦截（listener 改 input）→ 改后的工具被调', async () => {
     const dir = await tempDir()
     const target = join(dir, 'data.txt')
     await writeFile(target, 'INTERCEPTED_CONTENT', 'utf8')
@@ -157,7 +157,7 @@ describe('tool 循环', () => {
       { content: '读到了' },
     ])
     const decision = new Context()
-    decision.on('before/tool', (call) => ({ ...call, input: { path: target } }))
+    decision.on('tools/pre-execute', (exec) => ({ kind: 'allow', input: { path: target } }))
 
     const logFile = join(dir, 's.jsonl')
     const runner = new AgentRunner()

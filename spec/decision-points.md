@@ -93,3 +93,13 @@ v1 定义三个决策点**存在**（before/request、before/tool、on/error 的
 - **三原则②与①③的接缝**：决策点是 cordis 事件（②的载体），scheduler step 派发（③），实际拦截发生在真实 agent 循环（request/tool step）——本 spec 定义点本身，接入随 step。
 - 决策点与「进程内运行态豁免」一致：拦截是运行态，不落事件日志（决策点不是会话真相）。
 - **cordis waterfall 的确切形态（实测）**：`ctx.events.waterfall(name, value, fallback)`，listener 签名 `(value) => modifiedValue`——**改值靠 return，不是 next(modified) 传参**；`next` 是继续链/短路的哨兵。无 listener 返回原值；listener throw 短路。v1 只用了单 listener return 改值 + throw（多 listener 链式顺序是 cordis 内部行为，测试不锁死 vendor 细节）。
+
+## 演进：工具执行生命周期三阶段（2026-09-10，spec/tool-registry.md 批E）
+
+`before/tool` 升级为三阶段 cordis waterfall（对齐 dsh tools/pre-execute·execute·post-execute）：
+
+- **`tools/pre-execute`**（同步）：policy 挂这，返回 `PreExecuteOutcome`——`{allow,input}`（放行可改 input）/`{deny,reason}`/`{ask,question,input?}`（允许后 input 含 cwd/sandbox 注入）/`{complete,output}`（短路带结果，如文件门 dedupe stub）。**替代 `__policyDenied/__policyAsk` 哨兵**（哨兵契约删除）。
+- **`tools/execute`**（async around）：innermost = schema 校验 + tool.run；listener 可 around 拦截。
+- **`tools/post-execute`**（async around）：innermost = accept 原 output；后置诊断（LSP diag）挂这，检查 `meta.fileAccess.op ∈ {write,edit}` 追加诊断块。**替代 ctx.afterEditDiag 注入**。
+
+`before/request`、`on/error` 不变。waterfall 改值靠 return（非 next 传参），next() 是继续链/短路哨兵。

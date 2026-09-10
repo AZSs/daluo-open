@@ -38,11 +38,6 @@ export interface StepContext {
   }
   /** 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny；缺省无通道 = fail-safe deny。 */
   askUser?: (question: string) => Promise<boolean>
-  /**
-   * write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：返回该文件 LSP 诊断文本块（'' = 无）。
-   * tool-dispatch 并入 tool/result.output（决策真相，随 fold 透传下轮 request）。尽力而为，不 fail edit。
-   */
-  afterEditDiag?: (path: string) => Promise<string>
   /** 本次会话附加系统指令（per-run，如角色/约束；system-prompt 组装 task 段）。 */
   extraSystem?: string
   /** 当前日期快照（会话锚定；经动态 context 块 kind=date 注入，跨轮字节稳定在 system 外）。 */

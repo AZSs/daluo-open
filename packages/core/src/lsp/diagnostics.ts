@@ -6,9 +6,33 @@
  */
 import type { LspDiagnostics } from './client.ts'
 import type { LspServerManager } from './manager.ts'
+import type { Context } from '@daluo/cordis'
 
 /** 后置诊断 probe 函数（尽力而为，永不 throw；空串 = 无 error/warning）。 */
 export type DiagnosticsProbeFn = (path: string) => Promise<string>
+
+/**
+ * 后置诊断装配（spec/c3-lsp.md 演进 + tool-registry.md 批E）：把 LSP 诊断 probe 挂上 tools/post-execute 决策点——
+ * write/edit 成功后查该文件诊断并并入 tool/result.output（around：先拿默认 accept，再追加诊断块）。尽力而为不 fail edit。
+ */
+export function applyPostExecuteDiag(decision: Context, probe: DiagnosticsProbeFn): void {
+  decision.on('tools/post-execute', async (result, next) => {
+    const outcome = await next()
+    if (outcome.kind !== 'accept') return outcome
+    const op = result.meta?.fileAccess?.op
+    if (op !== 'write' && op !== 'edit') return outcome
+    const path = (result.input as Record<string, unknown> | undefined)?.path
+    if (typeof path !== 'string') return outcome
+    if (typeof outcome.output !== 'string') return outcome
+    try {
+      const block = await probe(path)
+      if (block) return { kind: 'accept', output: `${outcome.output}\n${block}` }
+    } catch {
+      // probe 异常 → 丢弃诊断块（编辑结果不受影响）
+    }
+    return outcome
+  })
+}
 
 export interface DiagnosticsProbeOptions {
   /** 等 publishDiagnostics 超时 ms（缺省 2500）。 */

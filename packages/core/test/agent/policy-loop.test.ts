@@ -58,7 +58,7 @@ describe('policy + tool 循环', () => {
       { content: '读了 allowed 文件，内容是 ALLOWED_CONTENT' },
     ])
     const decision = new Context()
-    decision.on('before/tool', createPolicy({ cwd, forbiddenCommands: [] }))
+    decision.on('tools/pre-execute', createPolicy({ cwd, forbiddenCommands: [] }))
     const logFile = join(dir, 's.jsonl')
 
     const runner = new AgentRunner()
