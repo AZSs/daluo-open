@@ -37,11 +37,21 @@ export const MEMORY_PROMPT = `记忆：环境提供 remember/recall 工具（跨
 /** 待办行为指引（装配 todo_write 工具时追加——多步任务用进度清单跟踪，不丢步骤）。 */
 export const TODO_PROMPT = `进度清单：环境提供 todo_write 工具（维护任务步骤清单，跨轮持久）。多步任务开工时先规划并写下 todos，完成/进行中逐项更新（status: pending/in_progress/completed），保持 id 稳定（整表替换语义，重写时沿用已有 id）。`
 
+/** 目标行为指引（装配 goal 工具时追加——记录会话目标，回答「为什么做」，防长任务跑偏）。 */
+export const GOAL_PROMPT = `目标：环境提供 goal 工具（记录会话目标，唯一，回答「为什么做」）。开工前若目标明确，先 goal create 设定目标（区别于 todo 的步骤清单「怎么做」）；达成后 goal update 置 status=completed。`
+
+/** 计划模式指引（装配 enter/exit_plan_mode 时追加——大改动先只读探索再动手）。 */
+export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_plan_mode 工具。面对大改动/多文件/需先理清思路的任务，先 enter_plan_mode 进入只读探索（read/grep/glob，不写文件不改代码），制定计划后 exit_plan_mode 提交计划再动手改。`
+
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
   /** 装配 todo_write 工具时追加 todo 模块。 */
   todo?: boolean
+  /** 装配 goal 工具时追加 goal 模块。 */
+  goal?: boolean
+  /** 装配 enter/exit_plan_mode 工具时追加 plan 模块。 */
+  plan?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -49,7 +59,7 @@ export interface SystemPromptOpts {
 }
 
 /**
- * 组装 role:system：core 恒在，行为模块按开关，memory/todo 可选追加。各模块空行分隔。
+ * 组装 role:system：core 恒在，行为模块按开关，memory/todo/goal/plan 可选追加。各模块空行分隔。
  * 注：会话级指令（task/附注）**不进 system**（静态前缀须字节稳定）——走 agent/context-block 动态块前置到 user turn。
  */
 export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
@@ -59,6 +69,8 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.fileGate !== false) parts.push(FILE_GATE_SYSTEM)
   if (opts.memory) parts.push(MEMORY_PROMPT)
   if (opts.todo) parts.push(TODO_PROMPT)
+  if (opts.goal) parts.push(GOAL_PROMPT)
+  if (opts.plan) parts.push(PLAN_PROMPT)
   return parts.join('\n\n')
 }
 

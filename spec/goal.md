@@ -12,6 +12,7 @@ agent 需要一个「会话目标」的显式记录（回答「为什么做」�
 2. **单工具 operation 判别**（get/create/update，沿用 lsp 工具先例）。
 3. **不推翻 A2**：A2 否掉的是 goal 驱动的循环/round-driver；本 goal 仅 (a) 投影存档 (b) 动态 context 提醒（kind `goal`），**无任何 step 读它改控制流**。
 4. **语义边界**：goal = 一个会话目标（唯一，为什么做）；todo = 有序步骤清单（多条，怎么做）。
+5. **主动引导**：goal 工具标 `capability: 'goal'`，request-step 装配 `GOAL_PROMPT`（引导 agent「开工前若目标明确先 goal create」）——区别于被动动态 context 提醒（`state.goal` 存在时才提醒「当前目标」）。二者互补：主动引导让工具被用起来，被动提醒让目标跨轮不丢。
 
 ## 契约影响
 
