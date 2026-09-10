@@ -35,7 +35,7 @@ export interface Tool {
   isConcurrencySafe?: (input: Record<string, unknown>) => boolean
   /** dispatch 级超时兜底（预留：当前 bash/grep 内部超时硬编码，本基不接线）。 */
   timeoutMs?: number
-  run(input: Record<string, unknown>): Promise<ToolOutcome>
+  run(input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome>
 }
 
 /** 文件门操作语义（file-gate 三态：read 去重 / write·edit read-first + 防陈旧）。 */
