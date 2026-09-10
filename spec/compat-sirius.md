@@ -12,15 +12,15 @@
 | read/write/edit/grep/glob/bash | ✅ 有（read-first 门/edit 唯一匹配对齐） | bash 无 sandbox 装配（见 D） |
 | multiedit / apply_patch / notebook | ◐ multiedit 计划中 | **工具对齐批3**：multiedit；apply_patch/notebook 不做（claudecode 亦无 MultiEdit，Edit replace_all 覆盖） |
 | tool_search（延迟工具 schema） | 缺口 | daluo 工具少，暂不需 deferred |
-| task（生命周期+progress.md） | ❌ 无 | daluo 用事件日志+fold，task 语义待 goal/plan 场景 |
+| task（生命周期+progress.md） | ◐ todo_write（批2 `34d6ac5`，todo/update 事件） | goal 在批4；progress.md 不做 |
 | actor（subagent run/spawn/status/…） | ◐ subagent 工具（run 同步） | spawn 异步/wait/cancel/send 缺口 |
 | workflow（脚本并行 fan-out） | ❌ 无 | = 大罗 ultracode 式编排，另行决策 |
 | plan_enter/plan_exit | ❌ 无 | **工具对齐批4**：plan/exit_plan_mode（工具对 + 只读策略门）；goal 驱动循环仍不做（A2 保持） |
-| question / ask_user_question | ❌ 无 | C1 做了权限 confirm 通道（`605367a`）；**LLM 可调 ask_user_question 工具在工具对齐批2** |
+| question / ask_user_question | ✅ ask_user_question（批2 `f2588f5`，askQuestion 通道 + chat readline） | tui/server 通道留 Out of Scope |
 | memory search（四 scope） | ◐ remember/recall（project 单 scope） | global/session/cc + 巩固缺口（分层栈演进路径已记 spec/a4） |
 | cron / schedule | ❌ 无 | 定时后台，产品壳阶段再说 |
 | skill 工具 + `/name` 斜杠 | ◐ CLI 无 skill | 大罗已有技能体系在宿主侧，内核无需 |
-| webfetch/websearch/codesearch | ❌ 无 | **工具对齐批2**：web_fetch 做（含 SSRF 防护）；web_search 待 provider（记档不做）；codesearch 不做 |
+| webfetch/websearch/codesearch | ◐ web_fetch ✅（批2 `4d980bf`，含 SSRF 防护）；web_search 待 provider；codesearch 不做 |
 | history / session-query（FTS 会话检索） | ❌ 无 | **工具对齐批3**：session_search（扫 JSONL 只读派生，不建索引——红线） |
 | lsp 工具 / read 等触发 diagnostics | ✅ 有（`lsp` 工具 4 操作 + write/edit 后置诊断，均已接产品） | C3 完成 + 演进2 接产品 |
 | bash-background / PTY / terminal 六件 | ❌ 无 | **工具对齐批5**：bash run_in_background + task_output/stop（进程内 registry 豁免）；PTY/terminal 六件不做 |
@@ -46,7 +46,7 @@
 | question 交互原语 + PermissionAsk hook | ◐ 权限 ask 通道 C1 已做；通用 question 原语批2 |
 | 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ seatbelt/darwin 真跑 + **linux bwrap 计划器 ✅（C4 `f3337a0`，spec/sandbox.md 演进）** | escalation 审批后续 |
 | Safe Zone / protected-paths / dangerous-commands | ◐ DEFAULT_FORBIDDEN 近似 |
-| webfetch SSRF 防护 | ❌ | **批2 随 web_fetch 同步做**（私网/元数据/重定向/DNS rebinding 防护） |
+| webfetch SSRF 防护 | ✅（批2 `4d980bf`：私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding） | |
 | memory secret 脱敏 | ❌ | 引外部输入时补 |
 | Guardian LLM 兜底审批 | ❌ | 高险兜底，按需 |
 

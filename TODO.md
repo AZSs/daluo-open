@@ -121,7 +121,10 @@
   - `createLspAssembly(configs) → {tool, probe, close}`：单 manager 两消费者（lsp 工具 + 后置诊断 probe 共享 server 进程）；删两个 config 版工厂（消除双 spawn）
   - `assembleTools({cwd, env, memory})`：daluoTools + LSP + MCP + 记忆一处收口（run/chat/tui 消费；server 保留注入接缝）
   - policy：lsp 并入路径门（cwd 白名单）；测试 +8（manager 单 spawn/close、cli 装配 3、policy 2）；404 绿
-- [ ] 批2：todo 事件+工具 | ask_user_question 通道+工具 | web_fetch(+SSRF)
+- [x] **批2：进度+交互+网络** — `34d6ac5`（todo）+ `f2588f5`（ask_user_question）+ `4d980bf`（web_fetch）
+  - todo：`todo/update` 事件（全量替换）+ fold 投影（compaction 不触碰）+ todo_write 工具 + TODO_PROMPT 指引
+  - ask_user_question：askQuestion 通道（与权限 confirm 分离）+ 工具运行内装配（无通道=不注册）+ chat readline
+  - web_fetch：SSRF 防护（禁私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding）+ 工具内置；web_search 记档不做
 - [ ] 批3：multiedit + file-gate 复数化 | session_search（只读派生）
 - [ ] 批4：plan 模式（事件+只读门）| goal（事件+工具）
 - [ ] 批5：bash run_in_background + task_output/stop（进程内 registry）
