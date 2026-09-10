@@ -40,8 +40,17 @@ async function executeCall(
   /** write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：查 LSP 诊断并返回文本块（'' = 无）；尽力而为。 */
   afterEditDiag?: (path: string) => Promise<string>,
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
-  // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）
-  const pending: PendingToolCall = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input }
+  // dispatch before/tool 决策点：listener 可改/拦截（policy 拒绝返回 __policyDenied 标记）。
+  // meta = 工具执行元数据（从注册工具提取），供 policy/file-gate 判别（非按名 if）。未注册 → undefined。
+  const registered = tools[call.toolName]
+  const pending: PendingToolCall = {
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    input: call.input,
+    ...(registered
+      ? { meta: { readOnly: registered.readOnly, pathScoped: registered.pathScoped, fileAccess: registered.fileAccess, shell: registered.shell, capability: registered.capability, maxResultSizeChars: registered.maxResultSizeChars } }
+      : {}),
+  }
   let approved = dispatchToolPoint(decision, pending)
   // 预算元数据（spec/result-budget.md）：policy 不改名，直接读注册工具声明；产物根在 ctx（run 处装配）
   const meta = { toolName: call.toolName, maxResultSizeChars: tools[call.toolName]?.maxResultSizeChars }

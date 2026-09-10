@@ -40,6 +40,9 @@ export interface ToolFileAccess {
   op: 'read' | 'write' | 'edit'
 }
 
+/** 工具执行元数据（喂 LLM 之外的执行期字段；dispatch 提取后随 PendingToolCall 传给 policy/file-gate）。 */
+export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'capability' | 'maxResultSizeChars'>
+
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
 export type ToolOutcome =
   | { kind: 'success'; output: unknown }

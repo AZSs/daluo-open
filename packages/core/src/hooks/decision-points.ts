@@ -6,6 +6,7 @@
  */
 import type { Context } from '@daluo/cordis'
 import type { ChatMessage } from '../llm/client.ts'
+import type { ToolMetadata } from '../agent/tool.ts'
 
 /** 请求前待定/可改的 LLM 请求承载（messages 复用 transport ChatMessage 单一类型源）。 */
 export interface PendingRequest {
@@ -13,11 +14,13 @@ export interface PendingRequest {
   model: string
 }
 
-/** 工具执行前待定/可改的工具调用（shape 随真实 tool step 落地充实）。 */
+/** 工具执行前待定/可改的工具调用（meta = 工具执行元数据，供 policy/file-gate 判别，非按名 if）。 */
 export interface PendingToolCall {
   toolCallId: string
   toolName: string
   input: unknown
+  /** 工具执行元数据（dispatch 从注册工具提取；未注册工具 → undefined，policy fallthrough）。 */
+  meta?: ToolMetadata
 }
 
 /** 错误上抛前的错误承载：listener 可改 err 或吞（返回 undefined 表示已处理，不再上抛）。 */

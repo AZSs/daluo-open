@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { matchBashRules, tokenizeCommand, type BashRule } from '../../src/agent/bash-rules.ts'
 import { createPolicy, isPolicyAsk, isPolicyDenied } from '../../src/agent/policy.ts'
+import type { ToolMetadata } from '../../src/agent/tool.ts'
 
 describe('bash-rules 分词', () => {
   it('简单命令 → tokens；引号组词；反斜杠转义', () => {
@@ -42,7 +43,9 @@ describe('bash-rules 匹配（token 前缀 first-match）', () => {
 })
 
 describe('Policy Profile 三档 + DSL 接入', () => {
-  const callFor = (toolName: string, input: Record<string, unknown>) => ({ toolCallId: 'c1', toolName, input })
+  const metaOf = (n: string): ToolMetadata | undefined =>
+    n === 'bash' ? { readOnly: false, shell: true } : n === 'read_file' ? { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } } : n === 'write_file' ? { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } } : undefined
+  const callFor = (toolName: string, input: Record<string, unknown>) => ({ toolCallId: 'c1', toolName, input, meta: metaOf(toolName) })
 
   it('danger-full（缺省）：普通 bash 自动放行注入 cwd，无哨兵', () => {
     const p = createPolicy({ cwd: '/ws' })
