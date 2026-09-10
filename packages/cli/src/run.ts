@@ -8,7 +8,7 @@
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { AgentRunner, LlmClient, loadLlmConfig } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, sessionsDirOf, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, sessionsDirOf, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools, parseProfileEnv, setupEscalation } from './cli-shared.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -44,7 +44,9 @@ async function main() {
   const config = loadLlmConfig({ ...process.env, ...env })
   const llm = new LlmClient(config)
   const decision = new Context()
-  applyDefaultPolicy(decision, process.cwd()) // 默认安全装配：cwd 白名单 + bash 禁命令 + OS 沙箱
+  const profile = parseProfileEnv({ ...process.env, ...env })
+  const esc = setupEscalation(profile) // 低档 profile 起步（DALUO_PROFILE）
+  applyDefaultPolicy(decision, process.cwd(), esc ? { profile, getProfile: () => esc.escalation.profile } : { profile })
   applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
   const ts = Date.now()
   const sessionId = `s-${ts}`

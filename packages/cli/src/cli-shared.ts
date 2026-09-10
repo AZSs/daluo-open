@@ -5,12 +5,12 @@ import { join } from 'node:path'
 
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
-  parseMcpServersEnv, connectMcpServer, createGuardianListener,
+  parseMcpServersEnv, connectMcpServer, createGuardianListener, ProfileEscalation, createEscalationTool,
   daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog,
 } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
 import type {
-  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, LlmClient,
+  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, LlmClient, PolicyProfile,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -77,9 +77,30 @@ export function toolResultsDirOf(cwd: string): string {
  * 默认安全装配（spec/policy.md + sandbox.md）：把权限策略挂上 tools/pre-execute 决策点——
  * cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）+ bash OS 沙箱注入（darwin sandbox-exec）。
  * 让真实 CLI/server 会话默认受保护（agent 的 bash 不是裸执行）。run/chat/server 建 decision 后调用。
+ * opts.getProfile：escalation 可变 profile（低档起步，运行时升级）。
  */
-export function applyDefaultPolicy(decision: Context, cwd: string): void {
-  decision.on('tools/pre-execute', createPolicy({ cwd, enableBashSandbox: true }))
+export function applyDefaultPolicy(decision: Context, cwd: string, opts?: { profile?: PolicyProfile; getProfile?: () => PolicyProfile }): void {
+  decision.on('tools/pre-execute', createPolicy({
+    cwd,
+    enableBashSandbox: true,
+    ...(opts?.profile ? { profile: opts.profile } : {}),
+    ...(opts?.getProfile ? { getProfile: opts.getProfile } : {}),
+  }))
+}
+
+/** 解析 DALUO_PROFILE env（缺省 danger-full；低档 = escalation 起步档）。 */
+export function parseProfileEnv(env: Record<string, string | undefined>): PolicyProfile {
+  const p = env.DALUO_PROFILE
+  return p === 'read-only' || p === 'workspace' || p === 'danger-full' ? p : 'danger-full'
+}
+
+/**
+ * escalation 装配：DALUO_PROFILE 为低档（read-only/workspace）时，创建会话级 ProfileEscalation，
+ * 返回 { profile, escalation }（getProfile 喂 policy + escalation 工具）。缺省 danger-full 返回 undefined（无需升级）。
+ */
+export function setupEscalation(profile: PolicyProfile): { escalation: ProfileEscalation } | undefined {
+  if (profile === 'danger-full') return undefined
+  return { escalation: new ProfileEscalation(profile) }
 }
 
 /**

@@ -10,7 +10,7 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, type MemoryStores,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, assembleTools, type ToolAssembly } from '../cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, assembleTools, parseProfileEnv, setupEscalation, type ToolAssembly } from '../cli-shared.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -33,7 +33,9 @@ async function buildSession(cwd: string): Promise<Session> {
   const config = loadLlmConfig({ ...process.env, ...env })
   const llm = new LlmClient(config)
   const decision = new Context()
-  applyDefaultPolicy(decision, cwd)
+  const profile = parseProfileEnv({ ...process.env, ...env })
+  const esc = setupEscalation(profile) // 低档 profile 起步（DALUO_PROFILE）
+  applyDefaultPolicy(decision, cwd, esc ? { profile, getProfile: () => esc.escalation.profile } : { profile })
   applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
   const ts = Date.now()
   const logFile = makeNewSessionLogFile(cwd, ts)

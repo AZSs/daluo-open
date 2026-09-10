@@ -11,10 +11,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator,
+  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, createEscalationTool,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools, parseProfileEnv, setupEscalation } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -178,7 +178,9 @@ export async function chatMain(argv: string[]): Promise<void> {
   const config = loadLlmConfig({ ...process.env, ...env })
   const llm = new LlmClient(config)
   const decision = new Context()
-  applyDefaultPolicy(decision, cwd) // 默认安全装配：cwd 白名单 + bash 禁命令 + OS 沙箱
+  const profile = parseProfileEnv({ ...process.env, ...env })
+  const esc = setupEscalation(profile) // 低档 profile 起步（DALUO_PROFILE），运行时 escalation 升级
+  applyDefaultPolicy(decision, cwd, esc ? { profile, getProfile: () => esc.escalation.profile } : { profile })
   applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
 
   // --resume 路径不存在 → fail loud（不静默改道新文件，丢失 resume 意图）
@@ -200,6 +202,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   // 工具装配（spec/c3-lsp.md + mcp-client.md 演进）：会话级装配一次（LSP/MCP server 进程随整场聊天存活）
   const assembly = await assembleTools({ cwd, env: { ...process.env, ...env }, memory })
   if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
+  if (esc) assembly.tools.push(createEscalationTool(esc.escalation, ask.confirm)) // escalation 工具（低档起步时装配，confirm 通道审批）
   try {
     await chatLoop({
       logFile,

@@ -47,7 +47,7 @@
 | Profile 三档（read-only/workspace/danger-full） | ✅ 三档（`1aedcb3` 回炉4：profile gate + bash_rules DSL） |
 | bash_rules DSL（program/args first-match） | ✅ 有（`1aedcb3` 回炉4：token 前缀 first-match DSL） |
 | question 交互原语 + PermissionAsk hook | ◐ 权限 ask 通道 C1 已做；通用 question 原语批2 |
-| 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ seatbelt/darwin 真跑 + **linux bwrap 计划器 ✅（C4 `f3337a0`，spec/sandbox.md 演进）** | escalation 审批后续 |
+| 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ seatbelt/darwin 真跑 + **linux bwrap 计划器 ✅（C4 `f3337a0`，spec/sandbox.md 演进）**；escalation 审批 ✅（`agent/escalation.ts`：ProfileEscalation + escalate 工具 + policy getProfile，低档起步运行时升级） | |
 | Safe Zone / protected-paths / dangerous-commands | ◐ DEFAULT_FORBIDDEN 近似 |
 | webfetch SSRF 防护 | ✅（批2 `4d980bf`：私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding） | |
 | memory secret 脱敏 | ❌ | 引外部输入时补 |

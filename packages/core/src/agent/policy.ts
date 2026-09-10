@@ -23,6 +23,8 @@ export interface PolicyConfig {
    * danger-full（缺省）= 规则放行即自动；workspace = 需 OS 沙箱激活否则副作用命令降 ask；read-only = 只读安全命令自动、其余副作用 ask。
    */
   profile?: PolicyProfile
+  /** 可变 profile 读取（escalation，spec：会话级升级）——优先于固定 profile；缺省用 profile ?? danger-full。 */
+  getProfile?: () => PolicyProfile
   /** bash 规则 DSL（对齐 sirius bash_rules）：token 前缀 first-match，覆盖同程序子串近似。 */
   bashRules?: readonly BashRule[]
   /**
@@ -115,7 +117,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   const askPaths = config.ask?.paths ?? []
   const askCommands = config.ask?.commands ?? []
-  const profile = config.profile ?? 'danger-full'
+  const getProfile = config.getProfile ?? (() => config.profile ?? 'danger-full')
   return (exec) => {
     const input = (exec.input ?? {}) as Record<string, unknown>
 
@@ -157,7 +159,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         if (rule.action === 'deny') {
           return { kind: 'deny', reason: `bash 规则禁止 ${rule.program}` }
         }
-        if (rule.action === 'ask' || !bashAutoApprove(profile, config, program)) {
+        if (rule.action === 'ask' || !bashAutoApprove(getProfile(), config, program)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
           return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}`, input: bashInput(input, config) }
         }
@@ -170,8 +172,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
       }
       const program = tokens.ok ? tokens.tokens[0] : undefined
-      if (!bashAutoApprove(profile, config, program)) {
-        return { kind: 'ask', question: `bash 命令需用户确认（profile=${profile} 非自动放行）：${command}`, input: bashInput(input, config) }
+      if (!bashAutoApprove(getProfile(), config, program)) {
+        return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}`, input: bashInput(input, config) }
       }
       return { kind: 'allow', input: bashInput(input, config) }
     }
@@ -201,8 +203,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       }
       // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
-        if (!pathToolAutoApprove(profile, false)) {
-          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=${profile} 文件写无沙箱保护）`, input }
+        if (!pathToolAutoApprove(getProfile(), false)) {
+          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）`, input }
         }
       }
       return { kind: 'allow', input }
