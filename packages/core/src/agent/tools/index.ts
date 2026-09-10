@@ -1,12 +1,13 @@
-/** daluo 工具集（spec/tools.md + edit-tool.md + grep-glob.md）：read/write/bash/edit/grep/glob。 */
+/** daluo 工具集（spec/tools.md + edit-tool.md + grep-glob.md + web-fetch.md）：read/write/bash/edit/grep/glob/web_fetch。 */
 import { bashTool } from './bash.ts'
 import { readFileTool } from './read-file.ts'
 import { writeFileTool } from './write-file.ts'
 import { editTool } from './edit.ts'
 import { grepTool, globTool } from './grep-glob.ts'
+import { createWebFetchTool } from './web-fetch.ts'
 import type { Tool } from '../tool.ts'
 
-/** 内置工具集（tool 循环注册用）。 */
-export const daluoTools: Tool[] = [readFileTool, writeFileTool, bashTool, editTool, grepTool, globTool]
+/** 内置工具集（tool 循环注册用）。web_fetch 无 key 依赖，SSRF 防护内置于 net/。 */
+export const daluoTools: Tool[] = [readFileTool, writeFileTool, bashTool, editTool, grepTool, globTool, createWebFetchTool()]
 
 export { readFileTool, writeFileTool, bashTool, editTool, grepTool, globTool }
