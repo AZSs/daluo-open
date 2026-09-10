@@ -22,6 +22,7 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
     expect(AGENT_SYSTEM_PROMPT).toContain('不要 cat/head/tail/sed 代替')
     expect(AGENT_SYSTEM_PROMPT).toContain('不要 sed -i/awk 代替')
     expect(AGENT_SYSTEM_PROMPT).toContain('bash 用于执行命令/运行测试/验证')
+    expect(AGENT_SYSTEM_PROMPT).toContain('run_in_background') // 长任务后台引导
   })
 
   it('结果预算与文件门引导：stub 续读、内容未变、文件已变化重读、绝对路径', () => {

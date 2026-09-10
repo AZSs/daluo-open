@@ -17,7 +17,8 @@ export const TOOL_PREFERENCE_SYSTEM = `工具选择（优先专用工具，别�
 - 改既有文件用 edit（精确替换；不要 sed -i/awk 代替）。
 - 同一文件多处改动 / 跨多文件同批改动，用 multiedit 一次调用完成（优于多次 edit）。
 - 新建/整体重写用 write_file（覆盖已存在文件前须先 read_file）。
-- bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。`
+- bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。
+- 长任务/耗时命令（npm install、测试、构建等可能超时）用 bash run_in_background 后台运行——返回 taskId 后 task_output 查进度、task_stop 停止。`
 
 /** 结果预算续读模块：大输出 stub 续读、read 内容未变引用上文、分段读。 */
 export const RESULT_BUDGET_SYSTEM = `结果与超限输出：
