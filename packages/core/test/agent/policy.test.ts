@@ -3,13 +3,26 @@ import { describe, expect, it } from 'vitest'
 
 import { createPolicy, isPolicyDenied, isPolicyAsk } from '../../src/agent/policy.ts'
 import type { PendingToolCall } from '../../src/hooks/decision-points.ts'
+import type { ToolMetadata } from '../../src/agent/tool.ts'
 
 /** 权限策略（spec/policy.md）：cwd 白名单 + bash 禁命令。拒绝= __policyDenied 标记，不 throw。 */
 
 const cwd = '/home/user/work'
 
+/** 测试按 toolName 声明 call，helper 补全执行元数据（policy 现读 meta 而非 toolName 判分支）。 */
+function metaOf(toolName: string): ToolMetadata | undefined {
+  const map: Record<string, ToolMetadata> = {
+    read_file: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
+    write_file: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
+    edit: { readOnly: false, pathScoped: true, fileAccess: { op: 'edit' } },
+    bash: { readOnly: false, shell: true },
+    lsp: { readOnly: true, pathScoped: true },
+  }
+  return map[toolName]
+}
+
 function call(partial: Partial<PendingToolCall> & { toolName: string }): PendingToolCall {
-  return { toolCallId: 'c1', input: {}, ...partial }
+  return { toolCallId: 'c1', input: {}, ...partial, meta: partial.meta ?? metaOf(partial.toolName) }
 }
 
 describe('createPolicy cwd 白名单', () => {

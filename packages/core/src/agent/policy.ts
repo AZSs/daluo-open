@@ -8,7 +8,6 @@
  */
 import { resolve, isAbsolute, relative, sep } from 'node:path'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
-import { BASH, EDIT, LSP, READ_FILE, WRITE_FILE } from './tools/names.ts'
 import { hasActiveSandbox } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 
@@ -92,10 +91,10 @@ function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: 
   return config.enableBashSandbox === true && hasActiveSandbox()
 }
 
-/** 路径类工具放行 gate：read-only profile 下只读 read_file 自动，write/edit 降 ask；danger/workspace 规则内自动。 */
-function pathToolAutoApprove(profile: PolicyProfile, toolName: string): boolean {
+/** 路径类工具放行 gate：read-only profile 下只读工具自动，有副作用工具降 ask；danger/workspace 规则内自动。 */
+function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean {
   if (profile !== 'read-only') return true
-  return toolName === READ_FILE
+  return readOnly === true
 }
 
 export function createPolicy(config: PolicyConfig): ToolPolicy {
@@ -107,7 +106,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     const input = (call.input ?? {}) as PolicyInput
 
     // bash：禁命令子串 → DSL → 逃逸 → ask 规则 → 放行（含 profile gate）
-    if (call.toolName === BASH) {
+    if (call.meta?.shell) {
       const command = typeof input.command === 'string' ? input.command : ''
       for (const bad of forbidden) {
         if (command.includes(bad)) {
@@ -145,9 +144,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       return bashAllowedInput(call, input, config, command)
     }
 
-    // read_file / write_file / edit / lsp：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
-    // lsp 是只读路径工具（不参与 read-first 门，只受 cwd 白名单约束）。
-    if (call.toolName === READ_FILE || call.toolName === WRITE_FILE || call.toolName === EDIT || call.toolName === LSP) {
+    // 路径类工具（read/write/edit/lsp）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
+    if (call.meta?.pathScoped) {
       const path = typeof input.path === 'string' ? input.path : ''
       if (path && !isWithinCwd(config.cwd, path)) {
         return { ...call, input: { __policyDenied: `路径在允许的工作目录之外：${path}` } }
@@ -163,8 +161,9 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (path && !isAbsolute(path)) {
         return { ...call, input: { ...input, path: resolve(config.cwd, path) } }
       }
-      if (call.toolName === WRITE_FILE || call.toolName === EDIT) {
-        if (!pathToolAutoApprove(profile, call.toolName)) {
+      // read-only profile 下有副作用路径工具（write/edit）降 ask；只读（read_file/lsp）自动
+      if (call.meta?.readOnly === false) {
+        if (!pathToolAutoApprove(profile, false)) {
           return { ...call, input: { ...input, __policyAsk: `${call.toolName} 需用户确认（profile=read-only）：${path}` } }
         }
       }
