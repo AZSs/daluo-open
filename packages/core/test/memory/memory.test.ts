@@ -214,3 +214,13 @@ describe('memoryType 四类 + 有效性窗口（spec/a4-memory.md Phase 1）', (
     expect(m.state.facts.get('k')?.source).toBe('manual')
   })
 })
+
+describe('confidence 加权打分（spec/a4-memory.md Phase 3）', () => {
+  it('同 query 命中，confidence 高的排序靠前（对齐 Tianshu score *= confidence）', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'low-conf', content: '测试命令 npm test', confidence: 0.1 })
+    await m.remember({ key: 'high-conf', content: '测试命令 pnpm test', confidence: 0.9 })
+    const hits = m.recallRanked('测试命令')
+    expect(hits.map((h) => h.key)).toEqual(['high-conf', 'low-conf'])
+  })
+})

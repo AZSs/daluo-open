@@ -143,6 +143,12 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - CLI `restoreMemoryStores(cwd)`：project（`<cwd>/.daluo/memory.jsonl`）+ global（`~/.config/daluo/memory.jsonl`）双 memory log；autoRecall 用 `memory.projects`（项目 scope）。
 - **sessions scope** 由 `session_search` 工具承担（历史会话检索，EventLog 真相）——不再单独建 session memory log。
 
+## 演进（Phase 3：检索打分 + drift + citation，commit 见 TODO）
+
+- **confidence 加权打分**：`recallRanked` 的 score 乘 `f.confidence`（对齐 Tianshu `score *= confidence`）——低置信度排序靠后。
+- **drift 验证**：MEMORY_PROMPT 引导「召回可能是过期快照，用前验证文件/函数/flags」（对齐 claudecode TRUSTING_RECALL）。
+- **citation 回指**：`session_search` 命中已带 `file#seq` 指回会话日志（对齐 codex `<rollout_ids>` 回指语义）；memory（project/global）是项目级知识，不再额外回指会话。
+
 ## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
 
 - MemoryLog.recallRanked：key 精确 > 前缀 > 子串 > content 命中，分降序 + seq 稳定序（保留原 recall 子串 seq 序兼容）。

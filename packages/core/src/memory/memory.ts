@@ -273,7 +273,7 @@ export class MemoryLog {
         if (k.includes(t)) score += 2
         else if (c.includes(t)) score += 1
       }
-      if (score > 0) scored.push({ f, score })
+      if (score > 0) scored.push({ f, score: score * f.confidence }) // confidence 加权（对齐 Tianshu recall：低置信度排序靠后）
     }
     return scored.sort((a, b) => (b.score - a.score) || (a.f.seq - b.f.seq)).map((s) => s.f)
   }
