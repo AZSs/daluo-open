@@ -33,6 +33,7 @@ export interface SubagentDeps {
 export function createSubagentTool(deps: SubagentDeps): Tool {
   return {
     name: SUBAGENT,
+    readOnly: false,
     description:
       '派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案。',
     parameters: {

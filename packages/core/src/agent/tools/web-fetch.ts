@@ -21,6 +21,7 @@ export type FetchFn = (raw: string, opts?: { allowPrivateHosts?: boolean; timeou
 export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublicText(raw, opts)): Tool {
   return {
     name: WEB_FETCH,
+    readOnly: true,
     description:
       '抓取指定 URL 的文本内容（http/https）。用于获取网页/文档/接口返回内容。SSRF 防护：私网/元数据/localhost 地址被拒。HTML 会尽力转纯文本。',
     parameters: {

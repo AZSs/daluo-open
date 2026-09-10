@@ -26,6 +26,8 @@ interface BashSandboxInput {
 
 export const bashTool: Tool = {
   name: BASH,
+  readOnly: false,
+  shell: true,
   description: '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。',
   parameters: {
     type: 'object',

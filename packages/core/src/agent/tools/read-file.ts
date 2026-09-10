@@ -20,6 +20,9 @@ export const MAX_READ_OUTPUT_CHARS = 100_000
 
 export const readFileTool: Tool = {
   name: READ_FILE,
+  readOnly: true,
+  pathScoped: true,
+  fileAccess: { op: 'read' },
   // dispatch 预算例外：read 永不落盘（上游 Read Infinity）；尺寸由工具语义护栏保证
   maxResultSizeChars: Number.POSITIVE_INFINITY,
   description:

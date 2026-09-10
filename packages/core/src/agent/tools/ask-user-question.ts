@@ -26,6 +26,7 @@ export type AskQuestion = (q: UserQuestion) => Promise<UserAnswer>
 export function createAskUserQuestionTool(askQuestion: AskQuestion): Tool {
   return {
     name: ASK_USER_QUESTION,
+    readOnly: true,
     description:
       '向用户提问以澄清需求/偏好/选择。有明确候选时用 options（单选或 multiSelect）；否则自由文本 question。用户答后继续。',
     parameters: {

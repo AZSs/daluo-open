@@ -1,0 +1,59 @@
+# 工具注册表 + 元数据声明（对齐上游 dsh/sirius-base）
+
+> 状态：**accepted（已实现，typecheck 0 错 + 全量测试绿）**。用户指出 daluo 工具不该散点 if + 手工装配，应走注册表。实读参考项目（deepseek-harness `ToolRuntime`、sirius-base `ToolCapability`）后对齐其核心语义，但按 daluo 实际需求做「元数据归类」（参考项目本身无 readOnly 字段，权限靠 sandbox 模式 + 审批策略分散——daluo 把差别集中成显式元数据，更优）。
+
+## Problem Statement
+
+daluo 工具面随工具对齐变宽（6→13 个），dispatch 层开始**按工具名 if 链退化**（policy 5 处 + file-gate 5 处 + tool-dispatch 4 处 + request-step 2 处 + runner 装配 3 处）。根因：缺「注册表」（散点手工装配）和「元数据」（if 链判名）。本重构补齐两者。
+
+## 核心裁决
+
+1. **契约零改动**：`tool/result.output` 已 `z.unknown()`，注册表/元数据是进程内运行态（原则①豁免）——不动 schema/fold/session-event.md。
+2. **ToolRegistry 用普通类**（非 cordis Service）：它是「工具名 → 定义」的状态，非 DI 分发器；per-run 新建，与 cordis fiber 生命周期错位。决策点走 cordis 事件（②），注册表走普通类——职责分离，防「DI 渗透成结构依赖」。
+3. **scope = prototype 链 Map**（主/子代理两层），nearest-wins 由链自然得出；`restrict` 跨祖先链相交（子层排除继承的 subagent）。不搬完整 ScopedLayers（own-layer 豁免/presentAs 无消费方）。
+
+## 元数据字段（Tool 接口，均不喂 LLM）
+
+| 字段 | 类型 | 消费方 |
+|---|---|---|
+| `readOnly` | `boolean`（**必填**） | policy read-only gate（强制显式声明副作用） |
+| `pathScoped?` | `boolean` | policy 路径逃逸/ask-paths/相对重写 |
+| `fileAccess?` | `{op:'read'\|'write'\|'edit'}` | file-gate 三态 + dispatch 切片/后置诊断 |
+| `shell?` | `boolean` | policy bash 专支 |
+| `capability?` | `'memory'\|'todo'` | request-step 行为模块装配 |
+| `isConcurrencySafe?` | 谓词（**预留**） | 批 5/6 并发分组（本基不接线） |
+| `timeoutMs?` | number（**预留**） | dispatch 级超时（本基不接线） |
+
+**不定义**（避免厨房水槽）：`sideEffect` 细分类 / `kind` 枚举（readOnly 二态已覆盖）、`concludesTurn`（daluo 工具循环固定回 request）、`outputSchema`/`render`（to-llm 统一 JSON.stringify）。
+
+## ToolRegistry（agent/tool-registry.ts）
+
+```ts
+export class ToolRegistry {
+  constructor(parent?: ToolRegistry)
+  register(tool, dispose?) => disposer     // 附外部资源回收（lsp/mcp close）
+  registerMany(tools, dispose?) => disposer
+  get(name) => Tool | undefined            // nearest-wins + restrict 跨链相交
+  has(name) => boolean
+  list() => Tool[]                          // 本层 + 父层未遮蔽，经 restriction 过滤
+  schemas() => LlmToolDef[]                 // 模型面白名单：仅 name/description/parameters
+  restrict(filter)                          // 本层可见性过滤（跨祖先链相交）
+  child() => ToolRegistry                   // 子层
+  disposeAll()                              // 收口 disposer
+}
+```
+
+- **模型面白名单**：`schemas()` 只投 name/description/parameters（对齐 dsh `schemaOf`），元数据/run/maxResultSizeChars 一律不过墙。
+- **子代理 scope**：runner 建 main 注册全部 → `child()` 子层 `restrict(t => t.name !== SUBAGENT)`。
+
+## Testing 判据
+
+`tool-registry.test.ts` 5 用例：register/get/has/list/unregister；schemas 投影只含三字段（元数据/run 不过墙）；scope 链 nearest-wins；restrict 过滤继承面（子层排除父层 subagent）+ 跨链相交；disposeAll 调全部 disposer。
+
+## Out of Scope
+
+isConcurrencySafe/timeoutMs 接线（预留字段不接线）；完整 ScopedLayers（own-layer 豁免/presentAs/restrict 跨链—已做跨链相交）；cordis Service 化注册表；sideEffect 细分类/kind/concludesTurn/outputSchema/render。
+
+## 演进路线
+
+本基（批 A）只做「元数据字段 + 注册表」纯新增。后续批 B-E 把 policy/file-gate/tool-dispatch/request-step/runner 的 if 链改为查元数据/注册表，批 E 做 waterfall 三阶段（tools/pre-execute/execute/post-execute）。

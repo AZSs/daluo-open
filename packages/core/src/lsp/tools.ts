@@ -6,6 +6,7 @@
  * 无匹配 server → 清晰 error（对齐两参考「No LSP server available for file type」）。自研不引重型 SDK。
  */
 import type { Tool } from '../agent/tool.ts'
+import { LSP } from '../agent/tools/names.ts'
 import type { LspServerManager } from './manager.ts'
 
 export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover'
@@ -57,14 +58,18 @@ function fmtHover(res: unknown): string {
 export function createLspToolFromManager(manager: LspServerManager): Tool {
   if (!manager.hasConfigs) {
     return {
-      name: 'lsp',
+      name: LSP,
+      readOnly: true,
+      pathScoped: true,
       description: '语言服务器查询（未配置 server）',
       parameters: { type: 'object', properties: {} },
       run: async () => ({ kind: 'error', message: 'lsp: 未配置语言服务器' }),
     }
   }
   return {
-    name: 'lsp',
+    name: LSP,
+    readOnly: true,
+    pathScoped: true,
     description:
       '代码理解查询（语言服务器）：documentSymbol（文件符号）/ goToDefinition / findReferences / hover。path 绝对路径；position 操作给 line（1 基）。',
     parameters: {
