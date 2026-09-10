@@ -103,6 +103,10 @@
   - AsyncAgentRegistry（进程内运行态豁免）spawn 异步跑子代理 + get/stop；agentId 可注入关联 subagent/start 事件
   - subagent 加 run_in_background（spawn 异步返回 agentId 不阻塞）；结果经 subagent_query 回主（不 annotate report 防跨 run seq 撞）
   - subagent_query/stop/send 随 enableSubagent 装配；stop 真 abort（AbortSignal 贯穿）；send 续写已完成子代理（持久 logFile 上下文保留）
+- [x] **运行中续写（消息邮箱）** — `spec/async-subagent.md` 决策 7 演进，commit `e0dc68c`
+  - AsyncAgentRegistry 加 inbox（send/takeMessage 进程内运行态豁免）；RunInput/StepContext 加 messageInbox
+  - request step 每轮 request 前取消息 append 为 user（中途改方向，非阻塞）；subagent_send 运行中 → 入队（非 error）
+  - 已完成续跑语义不变；spec Out of Scope 移除「运行中续写」
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
