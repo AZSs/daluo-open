@@ -13,7 +13,6 @@ import { isPolicyDenied, isPolicyAsk } from './policy.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
-import { EDIT, READ_FILE, WRITE_FILE } from './tools/names.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -83,17 +82,14 @@ async function executeCall(
     const issues = parse.error.issues.map((i) => i.message).join('; ')
     return { toolCallId: call.toolCallId, ...meta, output: { error: `tool-dispatch: ${approved.toolName} 参数校验失败：${issues}` } }
   }
-  // 文件门（spec/file-gate.ts）：read 去重 + write/edit read-first/防陈旧
+  // 文件门（spec/file-gate.ts）：read 去重 + write/edit read-first/防陈旧——由工具 fileAccess 元数据驱动（非按名）
   const { path: inputPath, slice } = fileArgs(parse.data)
-  const fileTool: 'read_file' | 'write_file' | 'edit' | undefined =
-    approved.toolName === READ_FILE || approved.toolName === WRITE_FILE || approved.toolName === EDIT
-      ? (approved.toolName as 'read_file' | 'write_file' | 'edit')
-      : undefined
-  if (inputPath && fileTool) {
+  const fileOp = tool.fileAccess?.op
+  if (inputPath && fileOp) {
     const gate = await gateFileAccess({
-      tool: fileTool,
+      op: fileOp,
       path: inputPath,
-      slice: fileTool === READ_FILE ? slice : undefined,
+      slice: fileOp === 'read' ? slice : undefined,
       state: fileState,
       readSet,
     })
@@ -102,15 +98,15 @@ async function executeCall(
   }
   const outcome = await tool.run(parse.data as Record<string, unknown>)
   // 工具成功 → 记 run 态：read 记窗口（同窗去重）；write/edit 置 dirty（内容已非上次 read，去重失效）+ 更新 mtime
-  if (outcome.kind === 'success' && inputPath && fileTool) {
+  if (outcome.kind === 'success' && inputPath && fileOp) {
     readSet.add(inputPath) // 我方 read/创建/改写后视为「已知内容」，后续 edit/write 放行
-    await recordFileState({ tool: fileTool, path: inputPath, slice: fileTool === READ_FILE ? slice : undefined, state: fileState })
+    await recordFileState({ op: fileOp, path: inputPath, slice: fileOp === 'read' ? slice : undefined, state: fileState })
   }
   let output: unknown = outcome.kind === 'success' ? outcome.output : { error: outcome.message }
   // write/edit 后置诊断注入（spec/c3-lsp.md 演进）：并入 tool/result.output = agent 决策真相，
   // 随 fold→to-llm 自动透传下轮 request、可重放。只拼 string output；probe 尽力而为绝不让 edit 失败。
   if (
-    outcome.kind === 'success' && fileTool && (fileTool === WRITE_FILE || fileTool === EDIT) &&
+    outcome.kind === 'success' && fileOp && (fileOp === 'write' || fileOp === 'edit') &&
     afterEditDiag && inputPath && typeof output === 'string'
   ) {
     try {

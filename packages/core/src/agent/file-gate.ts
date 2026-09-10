@@ -47,7 +47,7 @@ export type FileGateDecision =
   | { action: 'deny'; message: string }
 
 export interface FileGateOpts {
-  tool: 'read_file' | 'write_file' | 'edit'
+  op: 'read' | 'write' | 'edit'
   path: string
   slice?: ReadSlice
   state: FileState
@@ -63,7 +63,7 @@ export interface FileGateOpts {
 export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecision> {
   const cur = await statMtimeMs(opts.path)
 
-  if (opts.tool === 'read_file') {
+  if (opts.op === 'read') {
     const stamp = opts.state.get(opts.path)
     if (stamp && !stamp.dirty && sameSlice(stamp.slice, opts.slice) && cur !== null && cur === stamp.mtimeMs) {
       return { action: 'dedupe', output: FILE_UNCHANGED_STUB }
@@ -72,9 +72,9 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
   }
 
   // write_file（存在）/ edit 共用 read-first + 防陈旧
-  if (opts.tool === 'write_file' && cur === null) return { action: 'run' } // 新文件，无需先 read
+  if (opts.op === 'write' && cur === null) return { action: 'run' } // 新文件，无需先 read
   if (!opts.readSet.has(opts.path)) {
-    const label = opts.tool === 'edit' ? 'edit' : '覆盖已存在文件'
+    const label = opts.op === 'edit' ? 'edit' : '覆盖已存在文件'
     return { action: 'deny', message: `${label} 需先 read_file：${opts.path}` }
   }
   const stamp = opts.state.get(opts.path)
@@ -88,12 +88,12 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
 /** 记录文件状态（dispatch 在工具成功后调用）：
  *  read → 记窗口 + dirty=false（可去重）；write/edit → dirty=true（内容已非上次 read，去重失效）+ 更新 mtime。 */
 export async function recordFileState(
-  opts: { tool: 'read_file' | 'write_file' | 'edit'; path: string; slice?: ReadSlice; state: FileState },
+  opts: { op: 'read' | 'write' | 'edit'; path: string; slice?: ReadSlice; state: FileState },
 ): Promise<void> {
   const cur = await statMtimeMs(opts.path)
   if (cur === null) return // 刚被删/不存在：不记（下次 read 自然 miss）
   const prev = opts.state.get(opts.path)
-  if (opts.tool === 'read_file') {
+  if (opts.op === 'read') {
     opts.state.set(opts.path, { mtimeMs: cur, slice: opts.slice, dirty: false })
     return
   }
