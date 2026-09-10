@@ -63,4 +63,23 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     expect(reg.spawn('echo a').taskId).toBe('task-1')
     expect(reg.spawn('echo b').taskId).toBe('task-2')
   })
+
+  it('stop 杀整个进程组——孙进程不残留（sleep 不继续执行）', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { existsSync } = await import('node:fs')
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-bg-gc-'))
+    const marker = join(dir, 'done')
+    try {
+      const reg = backgroundRegistry()
+      const { taskId } = reg.spawn(`sleep 0.4 && touch ${marker}`)
+      await new Promise((r) => setTimeout(r, 100)) // 等孙进程 sleep 出生
+      expect(reg.stop(taskId).stopped).toBe(true)
+      await new Promise((r) => setTimeout(r, 700)) // > sleep 0.4——若孙进程残留，touch 会执行
+      expect(existsSync(marker)).toBe(false) // 孙进程被杀，未执行 touch
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -4,7 +4,7 @@
  * 查询/停止结果经 tool/result 落日志（工具调用真相可重放）；registry 本身豁免进日志（原则①豁免）。
  */
 import type { Tool } from '../tool.ts'
-import { backgroundRegistry, type BackgroundTask } from '../background.ts'
+import { backgroundRegistry, BACKGROUND_MAX_BUFFER_CHARS, type BackgroundTask } from '../background.ts'
 import { TASK_OUTPUT, TASK_STOP } from './names.ts'
 
 /** 渲染任务状态 + 输出（agent 看到的回显）。 */
@@ -23,6 +23,7 @@ export function renderTask(task: BackgroundTask): string {
 export const taskOutputTool: Tool = {
   name: TASK_OUTPUT,
   readOnly: true,
+  maxResultSizeChars: BACKGROUND_MAX_BUFFER_CHARS, // 对齐后台缓冲上限，防 result-budget 50KB 二次截断（轮询需看尾部）
   description: '查询后台任务的状态与输出（bash run_in_background 启动的任务）。运行中返回当前累积输出；退出返回全量输出 + exit code。',
   parameters: {
     type: 'object',
