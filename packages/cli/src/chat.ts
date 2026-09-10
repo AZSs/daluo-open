@@ -11,10 +11,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, MemoryLog,
+  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -187,7 +187,7 @@ export async function chatMain(argv: string[]): Promise<void> {
 
   const ask = readlineChat({})
   // 项目记忆（spec/a4-memory.md）：跨会话共享约定；chat 循环复用同一 tools（MemoryLog 单例跨 run）
-  const memory = await MemoryLog.restore(projectMemoryFile(cwd))
+  const memory = await restoreMemoryStores(cwd)
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   const tokenEstimator = new TokenEstimator() // 压缩阈值 token 估算：跨轮累积实测比值
   // 工具装配（spec/c3-lsp.md + mcp-client.md 演进）：会话级装配一次（LSP/MCP server 进程随整场聊天存活）
@@ -204,7 +204,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       askQuestion: ask.askQuestion, // LLM 主动问用户通道
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
-      autoRecall: { store: memory, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context）
+      autoRecall: { store: memory.projects, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context，项目 scope）
       tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点
       stream: streaming, // B2 流式渲染（--stream）

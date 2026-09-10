@@ -8,9 +8,9 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, MemoryLog,
+  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, type MemoryStores,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, projectMemoryFile, applyDefaultPolicy, applyPostExecuteDiag, assembleTools, type ToolAssembly } from '../cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyPostExecuteDiag, assembleTools, type ToolAssembly } from '../cli-shared.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -18,7 +18,7 @@ interface Session {
   runner: AgentRunner
   llm: LlmClient
   decision: Context
-  memory: MemoryLog
+  memory: MemoryStores
   memorySession: { injected: Set<string>; used: number }
   tokenEstimator: TokenEstimator
   assemblyClose: () => Promise<void> // LSP + MCP 外部资源 close（spec/c3-lsp.md + mcp-client.md 演进）
@@ -37,7 +37,7 @@ async function buildSession(cwd: string): Promise<Session> {
   const ts = Date.now()
   const logFile = makeNewSessionLogFile(cwd, ts)
   const sessionId = `t-${ts}`
-  const memory = await MemoryLog.restore(projectMemoryFile(cwd))
+  const memory = await restoreMemoryStores(cwd)
   const assembly: ToolAssembly = await assembleTools({ cwd, env: { ...process.env, ...env }, memory })
   if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
   const tools = assembly.tools as never[]
@@ -53,7 +53,7 @@ function runOpts(s: Session) {
     tools: s.tools,
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
-    autoRecall: { store: s.memory, limit: 5, session: s.memorySession },
+    autoRecall: { store: s.memory.projects, limit: 5, session: s.memorySession },
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
     stream: true,

@@ -60,8 +60,8 @@ describe('remember/recall 工具（工厂注入 MemoryLog 单例）', () => {
     const dir = await tempDir()
     const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
 
-    const remember = rememberTool(store)
-    const recall = recallTool(store)
+    const remember = rememberTool({ projects: store })
+    const recall = recallTool({ projects: store })
 
     const w = await remember.run({ key: 'test-cmd', content: 'npm test' })
     expect(w).toEqual({ kind: 'success', output: expect.stringContaining('test-cmd') })
@@ -74,15 +74,49 @@ describe('remember/recall 工具（工厂注入 MemoryLog 单例）', () => {
 
   it('remember 空 content → error result（不落盘）', async () => {
     const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    const out = await rememberTool(store).run({ key: 'k', content: '' })
+    const out = await rememberTool({ projects: store }).run({ key: 'k', content: '' })
     expect(out.kind).toBe('error')
     if (out.kind === 'error') expect(out.message).toContain('缺 key/content')
   })
 
   it('recall 无匹配 → 无相关记忆', async () => {
     const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    const out = await recallTool(store).run({ query: '不存在的词' })
+    const out = await recallTool({ projects: store }).run({ query: '不存在的词' })
     expect(out).toEqual({ kind: 'success', output: '无相关记忆' })
+  })
+})
+
+describe('scope 分层（spec/a4-memory.md Phase 2）', () => {
+  it('scope=global → 写入 global MemoryLog，与 project 隔离', async () => {
+    const dir = await tempDir()
+    const projectStore = await MemoryLog.restore(join(dir, 'project.jsonl'))
+    const globalStore = await MemoryLog.restore(join(dir, 'global.jsonl'))
+    const stores = { projects: projectStore, global: globalStore }
+
+    const remember = rememberTool(stores)
+    await remember.run({ key: 'g-rule', content: '全局规则', scope: 'global' })
+    await remember.run({ key: 'p-rule', content: '项目规则' }) // 缺省 projects
+
+    expect(globalStore.state.facts.get('g-rule')?.content).toBe('全局规则')
+    expect(projectStore.state.facts.get('g-rule')).toBeUndefined() // 隔离
+    expect(projectStore.state.facts.get('p-rule')?.content).toBe('项目规则')
+    expect(globalStore.state.facts.get('p-rule')).toBeUndefined() // 隔离
+
+    const recall = recallTool(stores)
+    const rg = await recall.run({ query: '规则', scope: 'global' })
+    expect(String(rg.kind === 'success' ? rg.output : '')).toContain('g-rule')
+    expect(String(rg.kind === 'success' ? rg.output : '')).not.toContain('p-rule')
+    const rp = await recall.run({ query: '规则' }) // 缺省 projects
+    expect(String(rp.kind === 'success' ? rp.output : '')).toContain('p-rule')
+    expect(String(rp.kind === 'success' ? rp.output : '')).not.toContain('g-rule')
+  })
+
+  it('scope=global 但未装配 global → error（fail loud）', async () => {
+    const dir = await tempDir()
+    const projectStore = await MemoryLog.restore(join(dir, 'project.jsonl'))
+    const remember = rememberTool({ projects: projectStore }) // 无 global
+    const out = await remember.run({ key: 'k', content: 'c', scope: 'global' })
+    expect(out.kind).toBe('error')
   })
 })
 
@@ -103,7 +137,7 @@ describe('跨会话 E2E（mock LLM）', () => {
     await runner.run({
       prompt: '记住：本项目测试用 npm test', sessionId: 'a', logFile: aLog,
       llm: aLlm.llm, decision: decisionA,
-      tools: [rememberTool(storeA)],
+      tools: [rememberTool({ projects: storeA })],
     })
     await decisionA.fiber.dispose()
 
@@ -123,7 +157,7 @@ describe('跨会话 E2E（mock LLM）', () => {
     const resultB = await new AgentRunner().run({
       prompt: '本项目测试怎么跑？先查项目记忆', sessionId: 'b', logFile: bLog,
       llm: bLlm.llm, decision: decisionB,
-      tools: [rememberTool(bStore), recallTool(bStore)],
+      tools: [rememberTool({ projects: bStore }), recallTool({ projects: bStore })],
     })
     await decisionB.fiber.dispose()
 
@@ -142,7 +176,7 @@ describe('recall 预算滤噪（回炉5 演进）', () => {
       const file = join(dir, 'm.jsonl')
       const store = await MemoryLog.restore(file)
       for (let i = 0; i < 12; i++) await store.remember({ key: `note-${i}`, content: 'xxx'.repeat(300) }) // 全 content 命中 query 'xxx'
-      const tool = recallTool(store)
+      const tool = recallTool({ projects: store })
       const out = await tool.run({ query: 'xxx' })
       expect(out.kind).toBe('success')
       const text = String(out.kind === 'success' ? out.output : '')
