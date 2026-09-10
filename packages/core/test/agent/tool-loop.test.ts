@@ -195,4 +195,44 @@ describe('tool 循环', () => {
     })
     await decision.fiber.dispose()
   })
+
+  it('动态 context 块只在首轮注入（tool 循环后续轮不重复、不落 tool result 后）', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'data.txt')
+    await writeFile(target, 'DATA', 'utf8')
+
+    const { llm, fetchMock } = sequencedLlm([
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { content: '读了 DATA' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+
+    const runner = new AgentRunner()
+    await runner.run({
+      prompt: '读 data.txt',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [readFileTool],
+      extraSystem: '本次是测试附注', // 触发 session-instruction 动态块
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const firstBody = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)
+    const secondBody = JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string)
+    const firstMsgs = firstBody.messages as { role: string; content: string }[]
+    const secondMsgs = secondBody.messages as { role: string; content: string }[]
+
+    // 首轮：context 块注入，且前置到最后一个 user（本轮 prompt）之前
+    const ctxIdx = firstMsgs.findIndex((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))
+    const lastUserIdx = firstMsgs.map((m) => m.role).lastIndexOf('user')
+    expect(ctxIdx).toBeGreaterThanOrEqual(0)
+    expect(ctxIdx).toBeLessThan(lastUserIdx)
+
+    // 第二轮（tool 循环后续轮）：不重复注入 context 块
+    expect(secondMsgs.some((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))).toBe(false)
+    await decision.fiber.dispose()
+  })
 })

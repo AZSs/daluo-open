@@ -67,6 +67,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
   return {
     name: WORKFLOW,
     readOnly: false,
+    capability: 'workflow', // 装配 workflow 行为指引（WORKFLOW_PROMPT，spec/workflow.md 主动引导）
     description:
       '声明式 DAG 编排：并行跑多个子代理任务（node），支持依赖边（dependsOn）与失败传播（上游失败 → 下游跳过）。适合「多个独立探索 + 依赖汇总」的任务，比逐个调 subagent 更确定、更省往返。',
     parameters: {
