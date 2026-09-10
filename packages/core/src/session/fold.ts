@@ -119,6 +119,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 会话目标（spec/goal.md）：upsert 覆盖（唯一目标），fold 自有字段、不被 compaction 触碰。
       state.goal = { goalId: event.goalId, objective: event.objective, status: event.status, ...(event.criteria ? { criteria: event.criteria } : {}) }
       return state
+    case 'workflow/start':
+    case 'workflow/end':
+      // workflow 编排（spec/workflow.md）：只记日志可审计、不投影主 messages（对齐 subagent）。
+      // DAG 定义 + node 结果可回放重建执行轨迹；结果经 tool/result 返回 LLM，fold 不需投影。
+      return state
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
       const _exhaustive: never = event

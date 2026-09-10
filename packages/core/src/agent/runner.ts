@@ -11,6 +11,7 @@ import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
+import { createWorkflowTool } from './tools/workflow.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
 import { createGoalTool } from './tools/goal.ts'
@@ -38,6 +39,11 @@ export interface RunInput {
    * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
    */
   enableSubagent?: boolean
+  /**
+   * 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排。默认 false——
+   * 子代理 run（workflow 内部 node 发起）不设此位 → 子代理无 workflow 工具 → 单层防递归（同 subagent 防线）。
+   */
+  enableWorkflow?: boolean
   /**
    * 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny。
    * 缺省不传 = fail-safe deny（ask 命中动作在无交互环境直接拒，不悄悄放行）。chat 装配 readline 确认。
@@ -150,22 +156,23 @@ export class AgentRunner {
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
     // 工厂注入：runSubagent 复用 this.run 跑子会话（单层防递归靠 subagentTools 不含 subagent + 子 run 不 enableSubagent；
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
+    // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
+    const runSubagent = ({ prompt, logFile, tools }: { prompt: string; logFile: string; tools?: readonly Tool[] }) =>
+      this.run({
+        prompt,
+        sessionId: `sub-${Date.now()}`,
+        logFile,
+        llm: input.llm,
+        decision: input.decision,
+        tools,
+        ...(input.compact ? { compact: input.compact } : {}),
+        ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
+      })
     if (input.enableSubagent) {
-      registry.register(createSubagentTool({
-        annotate: annotator,
-        subagentTools: input.tools,
-        runSubagent: ({ prompt, logFile, tools }) =>
-          this.run({
-            prompt,
-            sessionId: `sub-${Date.now()}`,
-            logFile,
-            llm: input.llm,
-            decision: input.decision,
-            tools,
-            ...(input.compact ? { compact: input.compact } : {}),
-            ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
-          }),
-      }))
+      registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
+    }
+    if (input.enableWorkflow) {
+      registry.register(createWorkflowTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
     }
     // todo_write 工具装配（spec/todo.md）：agent 进度清单——append todo/update 事件到主会话（无条件，基础能力）。
     registry.register(createTodoWriteTool(async (todos) => {

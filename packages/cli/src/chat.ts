@@ -40,6 +40,8 @@ export interface ChatLoopOptions {
   }
   /** 装配 subagent 工具（spec/a3-subagent.md）：chat 是主会话，可派子代理；缺省 true。 */
   enableSubagent?: boolean
+  /** 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排；缺省 true。 */
+  enableWorkflow?: boolean
   /** 取下一行输入；返回 null = 退出（EOF 或用户 exit/quit）。 */
   ask: () => Promise<string | null>
   /** 权限确认通道（spec/c1-permission-ask.md）：policy ask 命中 → confirm 问用户 allow/deny；缺省无通道 fail-safe deny。 */
@@ -86,6 +88,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       decision: opts.decision,
       tools: opts.tools,
       enableSubagent: opts.enableSubagent ?? true,
+      enableWorkflow: opts.enableWorkflow ?? true,
       ...(opts.compact ? { compact: opts.compact } : {}),
       ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
       ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
