@@ -121,6 +121,21 @@ const TodoUpdateSchema = BaseEventSchema.extend({
 - **全量替换语义**：每次 `todo/update` 整表覆盖 `state.todos`（fold 整表替换，非差分合并）；模型重写时保持 id 稳定。
 - 加成员不改 v1 事件——演进防线测试保证老 fixture 仍绿。
 
+## 演进加入：plan/mode + goal/set 事件
+
+计划模式 + 会话目标（`spec/plan-mode.md` + `spec/goal.md`，工具对齐批4）：
+
+```ts
+const PlanModeSchema = BaseEventSchema.extend({ type: z.literal('plan/mode'), active: z.boolean() })
+const GoalSetSchema = BaseEventSchema.extend({
+  type: z.literal('goal/set'), goalId: z.string(), objective: z.string(),
+  status: z.enum(['active', 'completed', 'blocked']), criteria: z.string().optional(),
+})
+```
+
+- plan/mode → `state.planMode`（跨回合只读护栏信号）；goal/set → `state.goal`（upsert 覆盖，单目标）。
+- 加成员不改既有事件——演进防线测试保证老 fixture 仍绿。
+
 ## 演进加入：compaction/summary 事件
 
 compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集原成员）。`spec/compaction.md` 定义：

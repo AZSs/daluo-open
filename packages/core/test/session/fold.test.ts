@@ -236,3 +236,37 @@ describe('foldSession todo 投影（spec/todo.md 演进）', () => {
     expect(foldSession([]).todos).toEqual([])
   })
 })
+
+describe('foldSession plan/goal 投影（spec/plan-mode.md + spec/goal.md 演进）', () => {
+  const ev = (type: string, extra: Record<string, unknown>): SessionEvent =>
+    ({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type, ...extra }) as SessionEvent
+
+  it('plan/mode 投影 state.planMode；goal/set upsert 覆盖 state.goal', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('plan/mode', { active: true }),
+      ev('goal/set', { goalId: 'g1', objective: '修复登录', status: 'active', criteria: '全绿' }),
+      ev('goal/set', { goalId: 'g1', objective: '修复登录', status: 'completed' }),
+      ev('plan/mode', { active: false }),
+    ])
+    expect(s.planMode).toBe(false)
+    expect(s.goal).toEqual({ goalId: 'g1', objective: '修复登录', status: 'completed' })
+  })
+
+  it('compaction 后 planMode/goal 仍在（fold 自有字段不被触碰）', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('plan/mode', { active: true }),
+      ev('goal/set', { goalId: 'g1', objective: 'x', status: 'active' }),
+      ev('compaction/summary', { summary: '折叠', keepMessages: 1, shadowedToolCallIds: [] }),
+    ])
+    expect(s.planMode).toBe(true)
+    expect(s.goal?.objective).toBe('x')
+  })
+
+  it('空态 planMode=false、goal undefined', () => {
+    const s = foldSession([])
+    expect(s.planMode).toBe(false)
+    expect(s.goal).toBeUndefined()
+  })
+})

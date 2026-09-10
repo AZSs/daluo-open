@@ -108,6 +108,35 @@ export const TodoUpdateSchema = BaseEventSchema.extend({
   todos: z.array(TodoSchema),
 })
 
+/**
+ * plan/mode（演进加入，spec/plan-mode.md）：计划模式开关。跨回合必须进日志（同比 todo 理由：
+ * ctx 每 run 重建即丢），fold 投影 `state.planMode`。
+ */
+export const PlanModeSchema = BaseEventSchema.extend({
+  type: z.literal('plan/mode'),
+  active: z.boolean(),
+})
+
+/** 会话目标（goal/set 的载荷）。status 三态：active/completed/blocked。 */
+export const GoalSchema = z.object({
+  goalId: z.string(),
+  objective: z.string(),
+  status: z.enum(['active', 'completed', 'blocked']),
+  criteria: z.string().optional(),
+})
+
+/**
+ * goal/set（演进加入，spec/goal.md）：会话目标（唯一，upsert 覆盖）——回答「为什么做」，
+ * 区别于 todo 的有序步骤清单「怎么做」。仅 (a) 投影存档 (b) 上下文提醒，**无 step 读它改控制流**（不推翻 A2）。
+ */
+export const GoalSetSchema = BaseEventSchema.extend({
+  type: z.literal('goal/set'),
+  goalId: z.string(),
+  objective: z.string(),
+  status: z.enum(['active', 'completed', 'blocked']),
+  criteria: z.string().optional(),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -118,6 +147,8 @@ export const SessionEvent = z.discriminatedUnion('type', [
   SubagentStartSchema,
   SubagentReportSchema,
   TodoUpdateSchema,
+  PlanModeSchema,
+  GoalSetSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -132,6 +163,9 @@ export type SubagentStart = z.infer<typeof SubagentStartSchema>
 export type SubagentReport = z.infer<typeof SubagentReportSchema>
 export type Todo = z.infer<typeof TodoSchema>
 export type TodoUpdate = z.infer<typeof TodoUpdateSchema>
+export type PlanMode = z.infer<typeof PlanModeSchema>
+export type Goal = z.infer<typeof GoalSchema>
+export type GoalSet = z.infer<typeof GoalSetSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

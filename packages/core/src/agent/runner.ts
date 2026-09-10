@@ -12,6 +12,8 @@ import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
+import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
+import { createGoalTool } from './tools/goal.ts'
 import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import type { LlmClient } from '../llm/client.ts'
@@ -173,6 +175,11 @@ export class AgentRunner {
     if (input.askQuestion) {
       registry.register(createAskUserQuestionTool(input.askQuestion))
     }
+    // plan 模式工具对（spec/plan-mode.md）：append plan/mode 事件（无条件，基础能力）。
+    registry.register(createEnterPlanModeTool(async (e) => { await annotator(e) }))
+    registry.register(createExitPlanModeTool(async (e) => { await annotator(e) }))
+    // goal 工具（spec/goal.md）：append goal/set 事件 + 读当前 goal（无条件）。
+    registry.register(createGoalTool(async (e) => { await annotator(e) }, () => log.state.goal))
     // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts）：
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()

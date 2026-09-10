@@ -330,3 +330,25 @@ describe('SessionEvent.todo/update（演进加入）', () => {
     expect(SessionEvent.safeParse({ ...valid, todos: [] }).success).toBe(true)
   })
 })
+
+/** 演进加入：plan/mode + goal/set 事件（spec/plan-mode.md + spec/goal.md）。 */
+describe('SessionEvent.plan/mode + goal/set（演进加入）', () => {
+  it('plan/mode 合法 parse（active 布尔）', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 11, ts: '2026-09-07T00:00:00.000Z', type: 'plan/mode', active: true,
+    }).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 11, ts: '2026-09-07T00:00:00.000Z', type: 'plan/mode',
+    }).success).toBe(false) // 缺 active
+  })
+
+  it('goal/set 合法 parse（三态 status + 可选 criteria）', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 12, ts: '2026-09-07T00:00:00.000Z',
+      type: 'goal/set', goalId: 'g1', objective: '修复登录 bug', status: 'active', criteria: '测试全绿',
+    }).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 12, ts: '2026-09-07T00:00:00.000Z', type: 'goal/set', goalId: 'g1', objective: 'x', status: 'done',
+    }).success).toBe(false) // 错 status enum
+  })
+})

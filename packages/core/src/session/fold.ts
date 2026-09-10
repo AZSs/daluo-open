@@ -2,7 +2,7 @@
  * 会话真相投影 fold v1（spec: spec/fold.md）。
  * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
  */
-import type { SessionEvent, ContentPart, Todo } from './event/schema.ts'
+import type { SessionEvent, ContentPart, Todo, Goal } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
@@ -33,6 +33,10 @@ export interface FoldedSession {
   toolCalls: Map<string, ToolCallState>
   /** agent 进度清单（todo/update 最新整表；compaction 不触碰——见 foldEvent 的 todo/update case）。 */
   todos: Todo[]
+  /** 计划模式（plan/mode 最新值；compaction 不触碰）。 */
+  planMode: boolean
+  /** 会话目标（goal/set 最新 upsert；compaction 不触碰）。 */
+  goal?: Goal
 }
 
 export function emptySession(): FoldedSession {
@@ -40,6 +44,7 @@ export function emptySession(): FoldedSession {
     messages: [],
     toolCalls: new Map(),
     todos: [],
+    planMode: false,
   }
 }
 
@@ -105,6 +110,14 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 关键：compaction 会 toolCalls.delete + messages 替换，但 todos 是 fold 自有字段、不被触碰——
       // 故「从 tool-call input 反推 todo」在压缩后会丢，只有这里的显式投影字段跨压缩存活。
       state.todos = event.todos
+      return state
+    case 'plan/mode':
+      // 计划模式开关（spec/plan-mode.md）：跨回合状态，fold 自有字段、不被 compaction 触碰。
+      state.planMode = event.active
+      return state
+    case 'goal/set':
+      // 会话目标（spec/goal.md）：upsert 覆盖（唯一目标），fold 自有字段、不被 compaction 触碰。
+      state.goal = { goalId: event.goalId, objective: event.objective, status: event.status, ...(event.criteria ? { criteria: event.criteria } : {}) }
       return state
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。

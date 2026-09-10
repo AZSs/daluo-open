@@ -62,13 +62,14 @@ async function executeCall(
   readSet: Set<string>,
   fileState: FileState,
   askUser?: (question: string) => Promise<boolean>,
+  planMode = false,
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
   const budgetMeta = { toolName: call.toolName, maxResultSizeChars: registered?.maxResultSizeChars }
 
   // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
-  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, meta }
+  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, meta, mode: planMode ? 'plan' : 'normal' }
   const pre = dispatchPreExecute(decision, preExec)
   let input: unknown = call.input
   if (pre.kind === 'deny') {
@@ -167,7 +168,7 @@ export function createToolDispatchStep(): Step {
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       const executions = await Promise.all(
-        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser)),
+        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode)),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

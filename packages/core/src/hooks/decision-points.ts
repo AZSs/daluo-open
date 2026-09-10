@@ -17,12 +17,14 @@ export interface PendingRequest {
   model: string
 }
 
-/** 工具 pre-execute 载荷（meta = 工具执行元数据，供 policy 判别，非按名 if）。 */
+/** 工具 pre-execute 载荷（meta = 工具执行元数据；mode = 计划模式开关，供 policy 只读约束，非按名 if）。 */
 export interface ToolPreExecution {
   toolCallId: string
   toolName: string
   input: unknown
   meta?: ToolMetadata
+  /** 计划模式（fold state.planMode 镜像）——plan 活跃时 policy 只读约束。 */
+  mode?: 'plan' | 'normal'
 }
 
 /** pre-execute 结果：allow 放行（可改写 input）/ deny 拒 / ask 问用户（可带允许后 input）/ complete 短路带结果。 */
