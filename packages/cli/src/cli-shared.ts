@@ -5,12 +5,12 @@ import { join } from 'node:path'
 
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
-  parseMcpServersEnv, connectMcpServer,
+  parseMcpServersEnv, connectMcpServer, createGuardianListener,
   daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog,
 } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
 import type {
-  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores,
+  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, LlmClient,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -80,6 +80,14 @@ export function toolResultsDirOf(cwd: string): string {
  */
 export function applyDefaultPolicy(decision: Context, cwd: string): void {
   decision.on('tools/pre-execute', createPolicy({ cwd, enableBashSandbox: true }))
+}
+
+/**
+ * Guardian LLM 审查装配（spec/guardian，对齐 codex guardian）：高风险工具（edit/write/multiedit/bash）
+ * 执行前经只读 LLM 审查，三态 approve/deny/review + 断路器 fail-closed。挂在 tools/execute（async around）。
+ */
+export function applyGuardian(decision: Context, llm: LlmClient): void {
+  decision.on('tools/execute', createGuardianListener(llm))
 }
 
 // 后置诊断装配（spec/c3-lsp.md 演进）：从 core re-export——cli 层无需自己实现 post-execute diag 逻辑。

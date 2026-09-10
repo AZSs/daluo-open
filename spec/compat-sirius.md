@@ -51,7 +51,7 @@
 | Safe Zone / protected-paths / dangerous-commands | ◐ DEFAULT_FORBIDDEN 近似 |
 | webfetch SSRF 防护 | ✅（批2 `4d980bf`：私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding） | |
 | memory secret 脱敏 | ❌ | 引外部输入时补 |
-| Guardian LLM 兜底审批 | ❌ | 高险兜底，按需 |
+| Guardian LLM 兜底审批 | ✅ 有（`agent/guardian.ts`，对齐 codex guardian：高风险工具 edit/write/multiedit/bash 执行前只读 LLM 审查，三态 approve/deny/review + 断路器 fail-closed） | escalation 审批后续 |
 
 ## E. Provider
 - ✅ 单 provider OpenAI 兼容自研 transport（fetch+SSE）。sirius 50+ provider 元信息来自 models.dev（repo 无逐名清单）。
