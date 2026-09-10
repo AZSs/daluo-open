@@ -35,7 +35,8 @@
 ## C. 多 agent / 编排
 - ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。
 - ✅ workflow 声明式 DAG 编排（批6 `spec/workflow.md`）——并行 fan-out + 依赖 join + 失败传播 + 事件溯源 fold 回放。
-- ❌ actor spawn 异步 / resume-interrupt / 并行多 subagent 编排（LLM 自主）/ goal-round-driver。
+- ✅ actor spawn 异步（批7 `spec/async-subagent.md`）——subagent run_in_background + subagent_query/stop（进程内 registry 豁免）。
+- ❌ resume-interrupt / 并行多 subagent 编排（LLM 自主）/ goal-round-driver。
 - daluo 判据已过（真 LLM 自主调 subagent）；异步编排（spawn 异步 / 可恢复 jobs）是产品增长点。
 
 ## D. 权限与安全（daluo 最真实缺口面）
