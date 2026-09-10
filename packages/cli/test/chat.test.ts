@@ -141,3 +141,38 @@ describe('chatLoop 多轮交互', () => {
     await decision.fiber.dispose()
   })
 })
+
+describe('chatLoop 问答通道（spec/ask-user-question.md）', () => {
+  it('注入 askQuestion → runner 注册工具，LLM 调 ask_user_question → 回答回 tool/result', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cli-askq-'))
+    dirs.push(dir)
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{
+          index: 0, finish_reason: 'tool_calls',
+          message: { role: 'assistant', content: null, tool_calls: [{ id: 'cq', type: 'function', function: { name: 'ask_user_question', arguments: JSON.stringify({ question: '用哪个包管理器？' }) } }] },
+        }],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '用 pnpm' } }],
+      }), { status: 200 }))
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+    const askQuestion = vi.fn(async (q: { question: string }) => ({ answer: 'pnpm', selected: undefined }))
+    const out: string[] = []
+    let asked = false
+    await chatLoop({
+      logFile, sessionId: 'cli_askq', llm, decision, tools: [],
+      askQuestion,
+      ask: async () => { if (!asked) { asked = true; return '问一下' } return null },
+      write: (s) => out.push(s),
+    })
+    expect(askQuestion).toHaveBeenCalledTimes(1)
+    expect(askQuestion.mock.calls[0]![0].question).toContain('包管理器')
+    expect(out.join('')).toContain('用 pnpm')
+    await decision.fiber.dispose()
+  })
+})
