@@ -41,7 +41,7 @@ function normalizeTodos(input: unknown): { todos: Todo[] } | { error: string } {
 export function createTodoWriteTool(annotateTodo: (todos: Todo[]) => Promise<void>): Tool {
   return {
     name: TODO_WRITE,
-    readOnly: false,
+    readOnly: true, // 会话元数据写（仅 append 事件，无外部副作用）——plan 模式只读护栏放行（spec/plan-mode.md）
     capability: 'todo',
     description:
       '维护当前任务的步骤进度清单（跨轮持久）。多步任务开工前规划并写下 todos；进行中逐项更新 status（pending/in_progress/completed）。整表替换语义——重写时沿用已有 id。',

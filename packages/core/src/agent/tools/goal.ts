@@ -13,7 +13,7 @@ export function createGoalTool(
 ): Tool {
   return {
     name: GOAL,
-    readOnly: false,
+    readOnly: true, // 会话元数据写（仅 append 事件，无外部副作用）——plan 模式只读护栏放行（spec/plan-mode.md）
     description:
       '管理当前会话目标（唯一，回答「为什么做」——区别于 todo 的步骤清单「怎么做」）。operation: get（查当前）/ create（建目标）/ update（改状态 active/completed/blocked）。',
     parameters: {

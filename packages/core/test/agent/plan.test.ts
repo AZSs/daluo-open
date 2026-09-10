@@ -96,6 +96,36 @@ describe('plan 模式只读约束（policy）', () => {
     expect(w?.type === 'tool/result' ? w.output : null).toMatchObject({ error: expect.stringContaining('只读') })
     await decision.fiber.dispose()
   })
+
+  it('plan 活跃时 goal/todo（会话元数据写，非外部副作用）放行；write 仍 deny', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'a.ts')
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(file, 'const a = 1\n', 'utf8')
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: [] }))
+    const llm = llmWith([
+      { toolCalls: [call('c1', 'enter_plan_mode', {})] },
+      {
+        toolCalls: [
+          call('c2', 'goal', { operation: 'create', objective: '修 bug' }),
+          call('c3', 'todo_write', { todos: [{ id: 't1', content: '读代码', status: 'pending' }] }),
+        ],
+      },
+      { toolCalls: [call('c4', 'write_file', { path: join(dir, 'b.ts'), content: 'x' })] },
+      { content: '收到' },
+    ])
+    await new AgentRunner().run({ prompt: '计划', sessionId: 's1', logFile, llm, decision, tools: [writeFileTool] })
+    const log = await EventLog.restore(logFile)
+    const g = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c2')
+    const t = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c3')
+    const w = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c4')
+    expect(g?.type === 'tool/result' ? g.output : null).toBe('已设定目标：修 bug')
+    expect(t?.type === 'tool/result' ? t.output : null).toBe('[ ] 读代码')
+    expect(w?.type === 'tool/result' ? w.output : null).toMatchObject({ error: expect.stringContaining('只读') })
+    await decision.fiber.dispose()
+  })
 })
 
 describe('plan/goal 跨轮持久化（真 AgentRunner）', () => {
