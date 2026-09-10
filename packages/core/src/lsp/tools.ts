@@ -6,8 +6,7 @@
  * 无匹配 server → 清晰 error（对齐两参考「No LSP server available for file type」）。自研不引重型 SDK。
  */
 import type { Tool } from '../agent/tool.ts'
-import { LspServerManager } from './manager.ts'
-import type { LspServerConfig } from './client.ts'
+import type { LspServerManager } from './manager.ts'
 
 export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover'
 
@@ -50,21 +49,21 @@ function fmtHover(res: unknown): string {
   return flatten(c).trim() || '(无 hover 内容)'
 }
 
-export interface LspToolHandle {
-  tool: Tool
-  close: () => void
-}
-
-/** 建 `lsp` 工具（多 config：路径扩展名首匹配，兜底第一个；无匹配/未给 config → 清晰 error）。 */
-export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandle {
-  const manager = new LspServerManager(configs)
+/**
+ * 建 `lsp` 工具（吃共享 manager——与后置诊断 probe 同 manager，防同 config 双 spawn）。
+ * 多 config：路径扩展名首匹配，兜底第一个；无匹配/未给 config → 清晰 error。
+ * 生命周期归 manager 持有方（createLspAssembly / 调用方 close）。
+ */
+export function createLspToolFromManager(manager: LspServerManager): Tool {
   if (!manager.hasConfigs) {
     return {
-      tool: { name: 'lsp', description: '语言服务器查询（未配置 server）', parameters: { type: 'object', properties: {} }, run: async () => ({ kind: 'error', message: 'lsp: 未配置语言服务器' }) },
-      close: () => void manager.close(),
+      name: 'lsp',
+      description: '语言服务器查询（未配置 server）',
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({ kind: 'error', message: 'lsp: 未配置语言服务器' }),
     }
   }
-  const tool: Tool = {
+  return {
     name: 'lsp',
     description:
       '代码理解查询（语言服务器）：documentSymbol（文件符号）/ goToDefinition / findReferences / hover。path 绝对路径；position 操作给 line（1 基）。',
@@ -142,5 +141,4 @@ export function createLspTool(configs: readonly LspServerConfig[]): LspToolHandl
       }
     },
   }
-  return { tool, close: () => void manager.close() }
 }

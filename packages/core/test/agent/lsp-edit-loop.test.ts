@@ -7,7 +7,8 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { createDiagnosticsProbe } from '../../src/lsp/diagnostics.ts'
+import { createDiagnosticsProbeFromManager } from '../../src/lsp/diagnostics.ts'
+import { LspServerManager } from '../../src/lsp/manager.ts'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 import { DEMO_LSP_SERVER } from '../lsp/demo-server.ts'
 
@@ -58,10 +59,8 @@ describe('write/edit 后置诊断 E2E（真 demo LSP server）', () => {
     const server = join(dir, 'demo-lsp.cjs')
     await writeFile(server, DEMO_LSP_SERVER, 'utf8')
     const file = join(dir, 'target.ts')
-    const probe = createDiagnosticsProbe(
-      [{ command: process.execPath, args: [server], extensions: ['.ts'] }],
-      { timeoutMs: 5000 },
-    )!
+    const manager = new LspServerManager([{ command: process.execPath, args: [server], extensions: ['.ts'] }])
+    const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 5000 })
     // mock LLM：r1 新建含 BROKEN 文件 → r2 edit 修复 → r3 收尾
     const llm = sequencedLlm([
       { toolCalls: [call('call_w', 'write_file', { path: file, content: 'const BROKEN = 1;\n' })] },
@@ -75,7 +74,7 @@ describe('write/edit 后置诊断 E2E（真 demo LSP server）', () => {
         prompt: '创建 target.ts 含 BROKEN，然后修复它',
         sessionId: 's1', logFile, llm, decision,
         tools: [writeFileTool, editTool, readFileTool],
-        afterEditDiag: probe.probe,
+        afterEditDiag: probe,
       })
       expect(result.reply).toContain('修复')
 
@@ -94,7 +93,7 @@ describe('write/edit 后置诊断 E2E（真 demo LSP server）', () => {
       // 文件确实被修复（磁盘真写）
       await expect(readFile(file, 'utf8')).resolves.toBe('const OK = 1;\n')
     } finally {
-      probe.close()
+      await manager.close()
       await decision.fiber.dispose()
     }
   }, 15000)

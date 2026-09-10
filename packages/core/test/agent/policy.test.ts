@@ -47,6 +47,20 @@ describe('createPolicy cwd 白名单', () => {
   })
 })
 
+describe('createPolicy lsp 路径门（spec/c3-lsp.md 演进）', () => {
+  it('lsp 查 cwd 内文件 → 放行', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'lsp', input: { operation: 'hover', path: resolve(cwd, 'a.ts') } }))
+    expect(isPolicyDenied(out.input)).toBe(false)
+  })
+
+  it('lsp 查 cwd 外文件 → 拒绝（只读工具也受 cwd 白名单约束）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'lsp', input: { operation: 'hover', path: resolve(cwd, '../etc/x.ts') } }))
+    expect(isPolicyDenied(out.input)).toBe(true)
+  })
+})
+
 describe('createPolicy bash 禁命令', () => {
   it('bash echo → 放行', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: ['rm -rf /'] })

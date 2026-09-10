@@ -8,7 +8,8 @@
  * - 支持 documentSymbol / hover / definition / references 四请求（lsp 工具测试用）。
  * - initialize/shutdown/exit 握手。
  */
-export const DEMO_LSP_SERVER = String.raw`function send(msg){ const body = JSON.stringify(msg); process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body); }
+export const DEMO_LSP_SERVER = String.raw`if (process.env.DEMO_LSP_SPAWN_LOG) { try { require('node:fs').appendFileSync(process.env.DEMO_LSP_SPAWN_LOG, 'spawn\n') } catch {} }
+function send(msg){ const body = JSON.stringify(msg); process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body); }
 let buf = '';
 const texts = new Map();
 function readBody(chunk){

@@ -1,12 +1,15 @@
 /**
- * LSP server 管理器（spec/c3-lsp.md 演进）：把 createLspTool 内部的懒 spawn server 句柄抽为共享件，
+ * LSP server 管理器（spec/c3-lsp.md 演进）：把懒 spawn server 句柄抽为共享件，
  * 让 `lsp` 工具与 write/edit 后置 diagnostics probe 复用同一（config → client 进程）映射——防一 session 双 spawn。
  * 抽离时顺带修现有竞态：ensure() 加 opening promise 去重（原并发首开会双 spawn）。
  * didOpen 的 languageId 从固定 'plaintext' 升级为 ext → languageId 映射（真 server 对 plaintext 不给 TS 诊断）。
  * 本文件纯进程内运行态，不落事件日志。
  */
 import { readFile } from 'node:fs/promises'
+import type { Tool } from '../agent/tool.ts'
 import { LspStdioClient, type LspDiagnostics, type LspServerConfig } from './client.ts'
+import { createDiagnosticsProbeFromManager, type DiagnosticsProbeFn, type DiagnosticsProbeOptions } from './diagnostics.ts'
+import { createLspToolFromManager } from './tools.ts'
 
 const uriOf = (p: string): string => `file://${p}`
 
@@ -143,5 +146,31 @@ export class LspServerManager {
 
   async close(): Promise<void> {
     await Promise.all(this.servers.map((s) => s.close()))
+  }
+}
+
+/** LSP 装配产物：`lsp` 工具 + 后置诊断 probe，**共享同一 manager**（同 config 只 spawn 一个 server 进程）。 */
+export interface LspAssembly {
+  tool: Tool
+  /** write/edit 后置诊断 probe（尽力而为，空串 = 无诊断）。 */
+  probe: DiagnosticsProbeFn
+  /** 关全部 server（幂等）。 */
+  close(): Promise<void>
+}
+
+/**
+ * 建 LSP 装配（spec/c3-lsp.md 演进）：单 manager → `lsp` 工具 + 后置诊断 probe 两消费者，
+ * 消除此前各自 `new LspServerManager` 导致同 config 双 spawn。configs 为空 → undefined（特性关）。
+ */
+export function createLspAssembly(
+  configs: readonly LspServerConfig[],
+  opts?: DiagnosticsProbeOptions,
+): LspAssembly | undefined {
+  if (!configs || configs.length === 0) return undefined
+  const manager = new LspServerManager(configs)
+  return {
+    tool: createLspToolFromManager(manager),
+    probe: createDiagnosticsProbeFromManager(manager, opts),
+    close: () => manager.close(),
   }
 }

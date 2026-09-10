@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createDiagnosticsProbe, formatDiagnosticsBlock } from '../../src/lsp/diagnostics.ts'
+import { createDiagnosticsProbeFromManager, formatDiagnosticsBlock } from '../../src/lsp/diagnostics.ts'
+import { createLspAssembly, LspServerManager } from '../../src/lsp/manager.ts'
 import { DEMO_LSP_SERVER } from './demo-server.ts'
 
 /** diagnostics probe + 块格式化（spec/c3-lsp.md 演进）：severity 过滤/截断纯函数 + 真 demo server probe 语义。 */
@@ -67,9 +68,11 @@ describe('formatDiagnosticsBlock（纯函数）', () => {
   })
 })
 
-describe('createDiagnosticsProbe（真 demo server）', () => {
-  it('configs 空 → undefined（未配置）', () => {
-    expect(createDiagnosticsProbe([])).toBeUndefined()
+describe('createDiagnosticsProbeFromManager（真 demo server）', () => {
+  it('未配置 LSP → createLspAssembly undefined；空 manager 的 probe 恒空串', async () => {
+    expect(createLspAssembly([])).toBeUndefined()
+    const probe = createDiagnosticsProbeFromManager(new LspServerManager([]))
+    expect(await probe('/tmp/x.ts')).toBe('')
   })
 
   it('文件含 BROKEN → probe 返回含 error 的块', async () => {
@@ -78,15 +81,14 @@ describe('createDiagnosticsProbe（真 demo server）', () => {
     await writeFile(server, DEMO_LSP_SERVER, 'utf8')
     const file = join(dir, 'bad.ts')
     await writeFile(file, 'const BROKEN = 1;\n', 'utf8')
-    const probe = createDiagnosticsProbe([{ command: process.execPath, args: [server], extensions: ['.ts'] }], {
-      timeoutMs: 4000,
-    })!
+    const manager = new LspServerManager([{ command: process.execPath, args: [server], extensions: ['.ts'] }])
+    const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 4000 })
     try {
-      const block = await probe.probe(file)
+      const block = await probe(file)
       expect(block).toContain('<lsp-diagnostics')
       expect(block).toContain('error: demo syntax broken')
     } finally {
-      probe.close()
+      await manager.close()
     }
   })
 
@@ -96,14 +98,13 @@ describe('createDiagnosticsProbe（真 demo server）', () => {
     await writeFile(server, DEMO_LSP_SERVER, 'utf8')
     const file = join(dir, 'ok.ts')
     await writeFile(file, 'const ok = 1;\n', 'utf8')
-    const probe = createDiagnosticsProbe([{ command: process.execPath, args: [server], extensions: ['.ts'] }], {
-      timeoutMs: 4000,
-    })!
+    const manager = new LspServerManager([{ command: process.execPath, args: [server], extensions: ['.ts'] }])
+    const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 4000 })
     try {
-      const block = await probe.probe(file)
+      const block = await probe(file)
       expect(block).toBe('')
     } finally {
-      probe.close()
+      await manager.close()
     }
   })
 
@@ -113,14 +114,13 @@ describe('createDiagnosticsProbe（真 demo server）', () => {
     await writeFile(server, DEMO_LSP_SERVER, 'utf8')
     const file = join(dir, 'notes.md')
     await writeFile(file, '# hi\n', 'utf8')
-    const probe = createDiagnosticsProbe([{ command: process.execPath, args: [server], extensions: ['.ts'] }], {
-      timeoutMs: 1000,
-    })!
+    const manager = new LspServerManager([{ command: process.execPath, args: [server], extensions: ['.ts'] }])
+    const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 1000 })
     try {
-      const block = await probe.probe(file)
+      const block = await probe(file)
       expect(block).toBe('')
     } finally {
-      probe.close()
+      await manager.close()
     }
   })
 })

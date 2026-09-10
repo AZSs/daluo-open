@@ -4,14 +4,11 @@
  * 由 dispatch 并入 tool/result.output（决策真相，随 fold→to-llm 自动透传下轮 request）。
  * 尽力而为：有 error/warning 才返回非空块；无匹配/空/超时/异常一律 ''——绝不 fail edit、绝不加塞。
  */
-import type { LspDiagnostics, LspServerConfig } from './client.ts'
-import { LspServerManager } from './manager.ts'
+import type { LspDiagnostics } from './client.ts'
+import type { LspServerManager } from './manager.ts'
 
-export interface DiagnosticsProbe {
-  /** 对 path 查诊断（尽力而为，永不 throw）；空串 = 无 error/warning。 */
-  probe(path: string): Promise<string>
-  close(): void
-}
+/** 后置诊断 probe 函数（尽力而为，永不 throw；空串 = 无 error/warning）。 */
+export type DiagnosticsProbeFn = (path: string) => Promise<string>
 
 export interface DiagnosticsProbeOptions {
   /** 等 publishDiagnostics 超时 ms（缺省 2500）。 */
@@ -61,17 +58,15 @@ export function formatDiagnosticsBlock(
 }
 
 /**
- * 建 probe。configs 为空 → undefined（未配置）。probe 内部 pickStrict（仅 ext 命中，不兜底 spawn）。
- * 生命周期归调用方：会话共享时建一次、结束 close。
+ * 建后置诊断 probe（吃共享 manager——与 `lsp` 工具同 manager，防同 config 双 spawn）。
+ * probe 内部 pickStrict（仅 ext 命中，不兜底 spawn）；尽力而为（异常/超时 → ''）。生命周期归 manager 持有方。
  */
-export function createDiagnosticsProbe(
-  configs: readonly LspServerConfig[],
+export function createDiagnosticsProbeFromManager(
+  manager: LspServerManager,
   opts?: DiagnosticsProbeOptions,
-): DiagnosticsProbe | undefined {
-  if (!configs || configs.length === 0) return undefined
-  const manager = new LspServerManager(configs)
+): DiagnosticsProbeFn {
   const timeoutMs = opts?.timeoutMs ?? 2500
-  const probe = async (path: string): Promise<string> => {
+  return async (path: string): Promise<string> => {
     try {
       const d = await manager.probeDiagnostics(path, timeoutMs)
       if (!d) return ''
@@ -80,8 +75,4 @@ export function createDiagnosticsProbe(
       return ''
     }
   }
-  const close = (): void => {
-    void manager.close()
-  }
-  return { probe, close }
 }
