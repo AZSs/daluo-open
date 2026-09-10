@@ -34,6 +34,18 @@ describe('AsyncAgentRegistry（进程内运行态）', () => {
     expect(reg.get(agentId)!.status).toBe('stopped')
   })
 
+  it('stop 后子代理完成 → status 保持 stopped（完成回调不覆盖）', async () => {
+    const reg = asyncAgentRegistry()
+    let resolveRun!: (v: { status: 'completed' | 'failed'; reply: string }) => void
+    const { agentId } = reg.spawn(() => new Promise((res) => { resolveRun = res }))
+    expect(reg.stop(agentId).stopped).toBe(true)
+    expect(reg.get(agentId)!.status).toBe('stopped')
+    resolveRun({ status: 'completed', reply: 'x' }) // stop 后子代理才完成
+    await new Promise((r) => setTimeout(r, 10))
+    expect(reg.get(agentId)!.status).toBe('stopped') // 不被完成回调覆盖
+    expect(reg.get(agentId)!.reply).toBeUndefined()
+  })
+
   it('不存在 agentId → undefined；stop 不存在 → stopped:false', () => {
     const reg = asyncAgentRegistry()
     expect(reg.get('agent-999')).toBeUndefined()

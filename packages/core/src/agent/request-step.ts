@@ -24,7 +24,7 @@ import {
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT } from './system-prompt.ts'
 
 export function createRequestStep(): Step {
   return {
@@ -49,8 +49,10 @@ export function createRequestStep(): Step {
       const hasGoal = toolsList.some((t) => t.capability === 'goal')
       // 计划模式指引（spec/plan-mode.md 主动引导）：装配 plan capability 时追加
       const hasPlan = toolsList.some((t) => t.capability === 'plan')
-      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan）；会话级指令不进 system（前缀字节稳定）
-      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan })
+      // 子代理行为指引（spec/a3-subagent.md 主动引导）：装配 subagent capability 时追加
+      const hasSubagent = toolsList.some((t) => t.capability === 'subagent')
+      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent）；会话级指令不进 system（前缀字节稳定）
+      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]

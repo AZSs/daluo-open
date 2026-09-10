@@ -44,6 +44,9 @@ export const GOAL_PROMPT = `目标：环境提供 goal 工具（记录会话目�
 /** 计划模式指引（装配 enter/exit_plan_mode 时追加——大改动先只读探索再动手）。 */
 export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_plan_mode 工具。面对大改动/多文件/需先理清思路的任务，先 enter_plan_mode 进入只读探索（read/grep/glob，不写文件不改代码），制定计划后 exit_plan_mode 提交计划再动手改。`
 
+/** 子代理行为指引（装配 subagent 工具时追加——并行探索 + 长任务异步）。 */
+export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 subagent_query/subagent_stop。并行探索不同文件/方案用 subagent；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，用 subagent_query 查结果、subagent_stop 停止。`
+
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
@@ -53,6 +56,8 @@ export interface SystemPromptOpts {
   goal?: boolean
   /** 装配 enter/exit_plan_mode 工具时追加 plan 模块。 */
   plan?: boolean
+  /** 装配 subagent 工具时追加 subagent 模块。 */
+  subagent?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -72,6 +77,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.todo) parts.push(TODO_PROMPT)
   if (opts.goal) parts.push(GOAL_PROMPT)
   if (opts.plan) parts.push(PLAN_PROMPT)
+  if (opts.subagent) parts.push(SUBAGENT_PROMPT)
   return parts.join('\n\n')
 }
 

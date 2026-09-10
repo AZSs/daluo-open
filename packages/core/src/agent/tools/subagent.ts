@@ -35,8 +35,9 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
   return {
     name: SUBAGENT,
     readOnly: false,
+    capability: 'subagent', // 装配 subagent 行为指引（SUBAGENT_PROMPT，spec/a3-subagent.md 主动引导）
     description:
-      '派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案。',
+      '派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案；长任务子代理用 run_in_background 异步（spawn 后 subagent_query 查结果）。',
     parameters: {
       type: 'object',
       properties: {
@@ -80,12 +81,16 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       try {
         // 子代理独立 session：临时目录（CLI 管理子代理目录后续）
         const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-'))
-        const logFile = join(dir, 'sub.jsonl')
+        try {
+          const logFile = join(dir, 'sub.jsonl')
 
-        const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
-        // 结果回主（subagent/report）→ 返回 reply 给主代理继续
-        await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
-        return { kind: 'success', output: result.reply }
+          const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
+          // 结果回主（subagent/report）→ 返回 reply 给主代理继续
+          await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
+          return { kind: 'success', output: result.reply }
+        } finally {
+          await rm(dir, { recursive: true, force: true }).catch(() => {}) // 子会话日志是派生缓存（结果已入 subagent/report），清理防泄漏
+        }
       } catch (error) {
         // 子代理灾难性失败：仍落 report（保 start/report 成对可审计），结果带错误摘要；回主 error result 由 LLM 决策
         const message = error instanceof Error ? error.message : String(error)

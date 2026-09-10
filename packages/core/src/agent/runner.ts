@@ -13,6 +13,7 @@ import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
+import { subagentQueryTool, subagentStopTool } from './tools/agent-query.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
 import { createGoalTool } from './tools/goal.ts'
@@ -172,6 +173,9 @@ export class AgentRunner {
       })
     if (input.enableSubagent) {
       registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
+      // 异步子代理配套（spec/async-subagent.md）：query/stop 与 subagent 同装配（producer 存在才注册，防死工具）。
+      registry.register(subagentQueryTool)
+      registry.register(subagentStopTool)
     }
     if (input.enableWorkflow) {
       registry.register(createWorkflowTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
