@@ -54,6 +54,7 @@ describe('multieditTool 两阶段原子', () => {
       ],
     })
     expect(out.kind).toBe('success')
+    if (out.kind === 'success') expect(out.output).toContain('3 处替换') // 同文件多 edit count 累积
     await expect(readFile(f1, 'utf8')).resolves.toBe('let A = 1\n')
     await expect(readFile(f2, 'utf8')).resolves.toBe('let b = 2\n')
   })

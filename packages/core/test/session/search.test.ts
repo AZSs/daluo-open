@@ -44,15 +44,15 @@ describe('searchSessions（只读派生）', () => {
     expect(hits.some((h) => h.role === 'assistant')).toBe(true)
   })
 
-  it('user 优先于 assistant（user 文本命中得分更高排序在前）', async () => {
+  it('user 优先于 assistant（role 权重：同分 user 排前，即使 user 早于 assistant）', async () => {
     const dir = await tempDir()
     await writeSession(dir, 'a.jsonl',
       line(1, { type: 'session/created' }) +
-      line(2, { type: 'message/assistant', content: [{ type: 'text', text: '登录 login' }] }) +
-      line(3, { type: 'message/user', content: 'login 登录' }),
+      line(2, { type: 'message/user', content: 'login 登录' }) +
+      line(3, { type: 'message/assistant', content: [{ type: 'text', text: '登录 login' }] }),
     )
     const { hits } = await searchSessions({ dir, query: 'login' })
-    expect(hits[0]!.role).toBe('user')
+    expect(hits[0]!.role).toBe('user') // user role +1，即使 seq 更早（ts 更早）
   })
 
   it('损坏文件进 skipped 不抛；limit 截断', async () => {
