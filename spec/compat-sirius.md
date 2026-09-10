@@ -35,8 +35,8 @@
 ## C. 多 agent / 编排
 - ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。
 - ✅ workflow 声明式 DAG 编排（批6 `spec/workflow.md`）——并行 fan-out + 依赖 join + 失败传播 + 事件溯源 fold 回放。
-- ✅ actor spawn 异步 + interrupt 真 abort（批7+8 `spec/async-subagent.md`）——run_in_background + query/stop + AbortSignal 贯穿打断。
-- ❌ resume 续写（子代理可恢复 / sendMessage 持久子会话——dsh continuable）。
+- ✅ actor spawn 异步 + interrupt 真 abort + resume 续写（批7-9 `spec/async-subagent.md`）——run_in_background + query/stop/send（持久 session 上下文保留）+ AbortSignal 贯穿。
+- ❌ resume 运行中续写（给运行中的子代理发消息 = 消息邮箱——dsh continuable 的 sendMessage 语义）。
 - ❌ goal-round-driver（A2 否掉：goal 驱动循环 = 过度架构，见 `spec/a2-plan-goal.md`）。
 - 并行多 subagent 编排（LLM 自主）✅ 天然支持（executeCall Promise.all，A3）。
 - daluo 判据已过（真 LLM 自主调 subagent）；异步编排（spawn 异步 / 可恢复 jobs）是产品增长点。
