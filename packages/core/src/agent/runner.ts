@@ -24,6 +24,8 @@ import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
+import { extractMemories } from './auto-memory.ts'
+import type { MemoryLog } from '../memory/memory.ts'
 
 export interface RunInput {
   prompt: string
@@ -86,6 +88,11 @@ export interface RunInput {
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。 */
   messageInbox?: () => string | undefined
+  /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store；llm 缺省复用 input.llm。 */
+  autoExtract?: {
+    store: MemoryLog
+    llm?: LlmClient
+  }
 }
 
 export interface RunOutput {
@@ -248,6 +255,23 @@ export class AgentRunner {
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.messageInbox ? { messageInbox: input.messageInbox } : {}),
     })
+
+    // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
+    // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
+    if (input.autoExtract) {
+      try {
+        const extracted = await extractMemories({
+          llm: input.autoExtract.llm ?? input.llm,
+          messages: log.state.messages,
+          existingFacts: [...input.autoExtract.store.state.facts.values()],
+        })
+        for (const m of extracted) {
+          await input.autoExtract.store.remember({ key: m.key, content: m.content, memoryType: m.memoryType, confidence: m.confidence })
+        }
+      } catch {
+        // 静默：自动提取失败不阻断
+      }
+    }
 
     return { reply: lastAssistantText(log), logFile: input.logFile }
   }

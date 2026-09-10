@@ -154,7 +154,7 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - **提取判据 + body 结构**：MEMORY_PROMPT 引导补「不存可从代码/git/CLAUDE.md 派生的 + feedback/project 正文带 Why/How-to-apply」（对齐 claudecode WHAT_NOT_TO_SAVE，Phase 1 已随 type 四类落地）。
 - **secret 脱敏**：`memory/scrub.ts` 正则 scrub（API key/Bearer/JWT/私钥/环境变量赋值）+ `MemoryLog.remember` 写入前 scrub，纯敏感 fail-closed 拒写（对齐 Tianshu memory-scrub）。
 - **RetainPolicy max_age**：已被有效性窗口覆盖（`validTo` + `isCurrentFact`，封口不删、召回过滤）——`max_per_type` 截断低价值，不做。
-- **自动提取（turn-end 提取四类）**：较大（需 turn-end 钩子 + LLM 提取器 + 提取判据 prompt），留后续按触发场景做（对齐 sirius auto_memory / Tianshu auto-capture）。
+- **自动提取（turn-end 提取四类）**：`agent/auto-memory.ts` 单次 LLM 提取器（复用 run 的 llm，非 forked agent）——run 结束后按 `RunInput.autoExtract` 触发，输入「会话文本 + 提取判据 + 现有记忆（防重复）」，输出结构化记忆 JSON 逐个 `store.remember`；LLM 失败/解析失败静默（不阻断主循环）。对齐 claudecode extractMemories + sirius auto_memory。
 
 ## 演进（recall 相关性排序 + 预算滤噪，commit 见 TODO）
 
