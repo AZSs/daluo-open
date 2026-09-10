@@ -352,3 +352,28 @@ describe('SessionEvent.plan/mode + goal/set（演进加入）', () => {
     }).success).toBe(false) // 错 status enum
   })
 })
+
+/** 演进加入：workflow 事件（spec/workflow.md——声明式 DAG 编排）。 */
+describe('SessionEvent.workflow（演进加入）', () => {
+  it('workflow/start 合法 parse（nodes + dependsOn）', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 13, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/start',
+      workflowId: 'wf-1', nodes: [{ id: 'a', task: '探索', tools: ['read_file'] }], dependsOn: {},
+    }).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 13, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/start',
+      nodes: [], dependsOn: {},
+    }).success).toBe(false) // 缺 workflowId
+  })
+
+  it('workflow/end 合法 parse（三态 status）', () => {
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 14, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/end',
+      workflowId: 'wf-1', results: [{ nodeId: 'a', status: 'completed', result: 'ok' }, { nodeId: 'b', status: 'skipped' }],
+    }).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      sessionId: 's1', seq: 14, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/end',
+      workflowId: 'wf-1', results: [{ nodeId: 'a', status: 'done' }],
+    }).success).toBe(false) // 错 status enum
+  })
+})

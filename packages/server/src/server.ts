@@ -123,6 +123,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             decision,
             tools,
             enableSubagent: true,
+            enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
           })
           respond(res, 200, { reply: result.reply, logFile: result.logFile })
         } finally {

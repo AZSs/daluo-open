@@ -137,6 +137,38 @@ export const GoalSetSchema = BaseEventSchema.extend({
   criteria: z.string().optional(),
 })
 
+/**
+ * workflow 节点（声明式 DAG 的 node——纯数据，非脚本）。tools 可选工具子集（缺省继承）。
+ * 类型单一来源：orchestrator 的 WorkflowSpec 复用本 schema 的 z.infer。
+ */
+export const WorkflowNodeSchema = z.object({
+  id: z.string(),
+  task: z.string(),
+  tools: z.array(z.string()).optional(),
+})
+
+/**
+ * workflow/start（演进加入，spec/workflow.md）：声明式 DAG 编排发起。
+ * DAG 完整定义进日志——可回放重建编排结构（对齐 dsh agent-team「声明式任务 DAG + fold 回放」）。
+ */
+export const WorkflowStartSchema = BaseEventSchema.extend({
+  type: z.literal('workflow/start'),
+  workflowId: z.string(),
+  nodes: z.array(WorkflowNodeSchema),
+  dependsOn: z.record(z.string(), z.array(z.string())),
+})
+
+/** workflow/end（演进加入，spec/workflow.md）：完整执行结果（含 skipped 的 node）。 */
+export const WorkflowEndSchema = BaseEventSchema.extend({
+  type: z.literal('workflow/end'),
+  workflowId: z.string(),
+  results: z.array(z.object({
+    nodeId: z.string(),
+    status: z.enum(['completed', 'failed', 'skipped']),
+    result: z.string().optional(),
+  })),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -149,6 +181,8 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TodoUpdateSchema,
   PlanModeSchema,
   GoalSetSchema,
+  WorkflowStartSchema,
+  WorkflowEndSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -166,6 +200,9 @@ export type TodoUpdate = z.infer<typeof TodoUpdateSchema>
 export type PlanMode = z.infer<typeof PlanModeSchema>
 export type Goal = z.infer<typeof GoalSchema>
 export type GoalSet = z.infer<typeof GoalSetSchema>
+export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>
+export type WorkflowStart = z.infer<typeof WorkflowStartSchema>
+export type WorkflowEnd = z.infer<typeof WorkflowEndSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

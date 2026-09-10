@@ -270,3 +270,18 @@ describe('foldSession plan/goal 投影（spec/plan-mode.md + spec/goal.md 演进
     expect(s.goal).toBeUndefined()
   })
 })
+
+describe('foldSession workflow（spec/workflow.md 演进）', () => {
+  const ev = (type: string, extra: Record<string, unknown>): SessionEvent =>
+    ({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type, ...extra }) as SessionEvent
+
+  it('workflow/start + end 不改变投影（只记日志可审计，不投影主消息流）', () => {
+    const base = foldSession([ev('message/user', { content: 'hi' })])
+    const withWorkflow = foldSession([
+      ev('message/user', { content: 'hi' }),
+      ev('workflow/start', { workflowId: 'wf-1', nodes: [{ id: 'a', task: 't' }], dependsOn: {} }),
+      ev('workflow/end', { workflowId: 'wf-1', results: [{ nodeId: 'a', status: 'completed' }] }),
+    ])
+    expect(withWorkflow.messages).toEqual(base.messages)
+  })
+})

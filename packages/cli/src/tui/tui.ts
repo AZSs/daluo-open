@@ -52,6 +52,7 @@ function runOpts(s: Session) {
     decision: s.decision,
     tools: s.tools,
     enableSubagent: true,
+    enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     autoRecall: { store: s.memory, limit: 5, session: s.memorySession },
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),

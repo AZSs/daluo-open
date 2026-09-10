@@ -1,0 +1,138 @@
+/**
+ * workflow 确定性调度器（spec/workflow.md）：声明式 DAG（纯数据）→ 拓扑分波 → 波内并行 → barrier join → 失败传播。
+ * 纯函数可单测（execute 注入）；对齐 dsh agent-team「声明式任务 DAG + 确定性调度」。
+ * 调度器自身的拓扑队列/当前波是进程内运行态——但 DAG 定义 + node 结果走事件进日志（工具层负责 annotate）。
+ */
+import type { WorkflowNode } from '../../session/event/schema.ts'
+
+/** 声明式 DAG：nodes + dependsOn（nodeId -> 依赖的 nodeId 列表，blockedBy 语义）。 */
+export interface WorkflowSpec {
+  nodes: WorkflowNode[]
+  dependsOn: Record<string, string[]>
+}
+
+export type WorkflowNodeStatus = 'completed' | 'failed' | 'skipped'
+
+export interface WorkflowNodeResult {
+  status: WorkflowNodeStatus
+  result?: string
+}
+
+export type WorkflowResults = Record<string, WorkflowNodeResult>
+
+/** 硬闸（codex 三重硬闸启示）：node 数上限 + 波内并发上限，超限 fail loud（对齐 dsh「编排错误 fatal」）。 */
+export const WORKFLOW_MAX_NODES = 100
+export const WORKFLOW_MAX_CONCURRENCY = 8
+
+/** execute 注入：跑单个 node（workflow 工具注入 runSubagent）。返回 failed 而非抛错（fatal/non-fatal 分离）。 */
+export type ExecuteNode = (node: WorkflowNode) => Promise<{ status: 'completed' | 'failed'; result?: string }>
+
+/** 校验：node id 唯一 + dependsOn 引用存在 + 无环 + node 数上限。环 → fail loud（不静默）。 */
+export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false; error: string } {
+  const ids = new Set<string>()
+  for (const n of spec.nodes) {
+    if (ids.has(n.id)) return { ok: false, error: `workflow: 重复 node id '${n.id}'` }
+    ids.add(n.id)
+  }
+  if (spec.nodes.length > WORKFLOW_MAX_NODES) {
+    return { ok: false, error: `workflow: node 数 ${spec.nodes.length} 超上限 ${WORKFLOW_MAX_NODES}` }
+  }
+  for (const [id, deps] of Object.entries(spec.dependsOn)) {
+    if (!ids.has(id)) return { ok: false, error: `workflow: dependsOn 引用不存在的 node '${id}'` }
+    for (const d of deps) {
+      if (!ids.has(d)) return { ok: false, error: `workflow: node '${id}' 依赖不存在的 '${d}'` }
+    }
+  }
+  // 无环（拓扑排序计数）
+  const indegree = new Map<string, number>()
+  const dependents = new Map<string, string[]>()
+  for (const n of spec.nodes) indegree.set(n.id, (spec.dependsOn[n.id] ?? []).length)
+  for (const [id, deps] of Object.entries(spec.dependsOn)) {
+    for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
+  }
+  const queue = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
+  let count = 0
+  while (queue.length > 0) {
+    const id = queue.shift()!
+    count += 1
+    for (const d of dependents.get(id) ?? []) {
+      const ni = (indegree.get(d) ?? 1) - 1
+      indegree.set(d, ni)
+      if (ni === 0) queue.push(d)
+    }
+  }
+  if (count !== spec.nodes.length) return { ok: false, error: 'workflow: 依赖图存在环' }
+  return { ok: true }
+}
+
+/**
+ * 确定性调度执行：拓扑分波（依赖全完成的 node）→ 波内并行（受并发上限）→ barrier join → 失败传播。
+ * node failed → 依赖它的 node 级联合成 skipped（不 execute，绝不静默丢弃）。
+ */
+export async function runWorkflow(
+  spec: WorkflowSpec,
+  execute: ExecuteNode,
+  opts: { maxConcurrency?: number } = {},
+): Promise<WorkflowResults> {
+  const validation = validateWorkflow(spec)
+  if (!validation.ok) throw new Error(validation.error)
+
+  const maxConcurrency = opts.maxConcurrency ?? WORKFLOW_MAX_CONCURRENCY
+  const nodes = new Map(spec.nodes.map((n) => [n.id, n]))
+  const dependents = new Map<string, string[]>()
+  for (const [id, deps] of Object.entries(spec.dependsOn)) {
+    for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
+  }
+
+  const results: WorkflowResults = {}
+  const skipped = new Set<string>()
+  const markSkipped = (id: string): void => {
+    if (results[id] || skipped.has(id)) return
+    skipped.add(id)
+    results[id] = { status: 'skipped', result: '上游 node 失败，跳过' }
+    for (const d of dependents.get(id) ?? []) markSkipped(d)
+  }
+
+  const indegree = new Map<string, number>()
+  for (const n of spec.nodes) indegree.set(n.id, (spec.dependsOn[n.id] ?? []).length)
+  const ready = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
+  const running = new Set<string>()
+
+  for (;;) {
+    while (running.size < maxConcurrency && ready.length > 0) {
+      const id = ready.shift()!
+      if (skipped.has(id)) continue // 已被级联 skip
+      running.add(id)
+    }
+    if (running.size === 0) break
+
+    const ids = [...running]
+    const outcomes = await Promise.all(
+      ids.map(async (id): Promise<{ id: string; status: 'completed' | 'failed' }> => {
+        const node = nodes.get(id)!
+        const r = await execute(node)
+        results[id] = { status: r.status, result: r.result }
+        return { id, status: r.status }
+      }),
+    )
+
+    for (const { id, status } of outcomes) {
+      running.delete(id)
+      if (status === 'completed') {
+        for (const dep of dependents.get(id) ?? []) {
+          const ni = (indegree.get(dep) ?? 1) - 1
+          indegree.set(dep, ni)
+          if (ni === 0 && !skipped.has(dep)) ready.push(dep)
+        }
+      } else {
+        for (const dep of dependents.get(id) ?? []) markSkipped(dep)
+      }
+    }
+  }
+
+  // 兜底：未调度的 node（validate 已保证无环，此处防脏输入）标 skipped 而非静默丢
+  for (const n of spec.nodes) {
+    if (!results[n.id]) results[n.id] = { status: 'skipped', result: '未调度' }
+  }
+  return results
+}

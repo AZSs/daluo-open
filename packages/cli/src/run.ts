@@ -61,6 +61,7 @@ async function main() {
     const result = await runner.run({
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
       enableSubagent: true,
+      enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       autoRecall: { store: memory, limit: 5 }, // 自动相关记忆注入（动态 context）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
