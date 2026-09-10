@@ -3,11 +3,14 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  createPolicy, createDiagnosticsProbe, parseLspServersEnv,
+  createPolicy, createLspAssembly, parseLspServersEnv,
   parseMcpServersEnv, connectMcpServer,
+  daluoTools, rememberTool, recallTool,
 } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
-import type { DiagnosticsProbe, Tool, McpEnvServer, McpServerHandle } from '@daluo/core'
+import type {
+  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryLog,
+} from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -64,18 +67,45 @@ export function applyDefaultPolicy(decision: Context, cwd: string): void {
 }
 
 /**
- * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：从 DALUO_LSP_SERVERS env（JSON: [{command,args?,extensions?}]）装配。
- * 缺省/无效/坏 JSON → undefined（特性关，零回归）。返回 handle（probe + close）——生命周期归调用方（chat/tui 会话共享建一次、结束 close）。
+ * 工具装配（spec/c3-lsp.md 演进）：daluoTools + LSP 工具（DALUO_LSP_SERVERS）+ MCP 工具（DALUO_MCP_SERVERS）+ 记忆工具，
+ * 一处收口——run/chat/tui 共用，避免四处重复拼装。LSP 的 `lsp` 工具与后置诊断 probe 共享单 manager（同 config 不双 spawn）。
+ * 未配 env → 对应能力不挂（零回归）。生命周期归调用方（run 单发 finally close、chat/tui 会话级 close）。
  */
-export function lspProbeFromEnv(
-  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
-): DiagnosticsProbe | undefined {
-  const configs = parseLspServersEnv(env)
-  if (!configs || configs.length === 0) {
-    if (env.DALUO_LSP_SERVERS) console.warn('DALUO_LSP_SERVERS 无效，write/edit 后置诊断关闭')
-    return undefined
+export interface ToolAssembly {
+  tools: Tool[]
+  /** write/edit 后置诊断 probe（未配 LSP → undefined）。 */
+  probe?: DiagnosticsProbeFn
+  /** 关全部外部资源（LSP server + MCP server；幂等）。 */
+  close(): Promise<void>
+}
+
+export async function assembleTools(input: {
+  cwd: string
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>
+  memory: MemoryLog
+}): Promise<ToolAssembly> {
+  const { env, memory } = input
+  // LSP（spec/c3-lsp.md 演进）：工具 + 后置诊断 probe 共用一个 manager
+  const lspConfigs = parseLspServersEnv(env)
+  if (!lspConfigs && env.DALUO_LSP_SERVERS) console.warn('DALUO_LSP_SERVERS 无效，LSP 工具与后置诊断关闭')
+  const lsp = lspConfigs && lspConfigs.length > 0 ? createLspAssembly(lspConfigs) : undefined
+  // MCP 多 server（spec/mcp-client.md 演进）
+  const mcp = await mcpAssemblyFromEnv(env)
+  const tools: Tool[] = [
+    ...daluoTools,
+    ...(lsp ? [lsp.tool] : []),
+    ...(mcp?.tools ?? []),
+    rememberTool(memory),
+    recallTool(memory),
+  ]
+  return {
+    tools,
+    ...(lsp ? { probe: lsp.probe } : {}),
+    close: async () => {
+      await lsp?.close()
+      mcp?.close()
+    },
   }
-  return createDiagnosticsProbe(configs)
 }
 
 export interface McpAssemblyHandle {

@@ -23,7 +23,7 @@ export interface DaluoServerOptions {
   tools?: readonly Tool[]
   /**
    * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：注入接缝——库不读 env，宿主用
-   * createDiagnosticsProbe(configs) 生成后传入。生命周期归调用方（建议 server 'close' 时关）。
+   * createLspAssembly(configs).probe 生成后传入（或直接用 assembleTools 自组 tools+probe）。生命周期归调用方（建议 server 'close' 时关）。
    */
   afterEditDiag?: (path: string) => Promise<string>
 }
