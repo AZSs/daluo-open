@@ -129,6 +129,13 @@
 - [ ] 批4：plan 模式（事件+只读门）| goal（事件+工具）
 - [ ] 批5：bash run_in_background + task_output/stop（进程内 registry）
 
+### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）
+- [x] **批 A** `6add4eb`：Tool 元数据字段（readOnly/pathScoped/fileAccess/shell/capability）+ ToolRegistry（scope 链 + restrict 跨链 + schemas 模型面白名单）
+- [x] **批 B** `127e607`：policy 读 meta 消 5 处名字 if
+- [x] **批 C** `71f9672`：file-gate/dispatch 查 fileAccess.op 消 9 处名字 if
+- [x] **批 D** `40a4199`：runner/request-step 注册表装配消 5 处装配/判别 if
+- [x] **批 E** `453c078`：waterfall 三阶段（tools/pre-execute·execute·post-execute）替代 before/tool + 哨兵 + afterEditDiag 注入
+
 ## 待办（重构欠账——代码质量收敛）
 
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
