@@ -12,7 +12,8 @@ import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
-import { SUBAGENT, TODO_WRITE } from './tools/names.ts'
+import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
+import { SUBAGENT, TODO_WRITE, ASK_USER_QUESTION } from './tools/names.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -40,6 +41,12 @@ export interface RunInput {
    * 缺省不传 = fail-safe deny（ask 命中动作在无交互环境直接拒，不悄悄放行）。chat 装配 readline 确认。
    */
   askUser?: (question: string) => Promise<boolean>
+  /**
+   * 问答通道（spec/ask-user-question.md）：LLM 主动向用户提问。与权限 confirm 分离——
+   * 无通道则 ask_user_question 工具**不注册**（模型不可见），不做 fail-safe 分支。
+   * chat 装配 readline；tui/run/server 缺省不提供。
+   */
+  askQuestion?: AskQuestion
   /**
    * write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：装配方注入 LSP 诊断 provider（如 createLspAssembly 的 probe）。
    * tool-dispatch 在 write/edit 成功时调用、把诊断文本块并入 tool/result.output。缺省不传 = 无后置诊断（零回归）。
@@ -171,6 +178,10 @@ export class AgentRunner {
     toolsMap[TODO_WRITE] = createTodoWriteTool(async (todos) => {
       await annotator({ type: 'todo/update', todos })
     })
+    // ask_user_question 工具装配（spec/ask-user-question.md）：有问答通道才注册（无通道=模型不可见）。
+    if (input.askQuestion) {
+      toolsMap[ASK_USER_QUESTION] = createAskUserQuestionTool(input.askQuestion)
+    }
     // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts）：
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()

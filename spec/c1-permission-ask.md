@@ -68,12 +68,12 @@ _Avoid_: ask 结果进事件日志（哨兵内存态，同 __policyDenied）；�
 
 ## Out of Scope
 
-- `question` 工具（agent 主动问偏好——非权限确认，另立）。
+- `question` 工具（agent 主动问偏好——非权限确认）→ **已交付**：`spec/ask-user-question.md`（工具对齐批2，`askQuestion` 通道 + `ask_user_question` 工具，chat readline 实现）。
 - session-scope allow 记忆 / allow-session；HTTP permission reply 通道（server）；ask 规则 UI 配置。
 - deny 规则转 ask；Guardian LLM 兜底审批。
 
 ## Further Notes
 
-- 对齐 sirius：Action 三态语义 + question 原语拆开——C1 只做权限 ask；question 工具（agent 主动问）是独立能力待 C 段。
+- 对齐 sirius：Action 三态语义 + question 原语拆开——C1 只做权限 ask；question 工具（agent 主动问）已独立交付（spec/ask-user-question.md）。
 - fail-safe deny 保证 run/server（无交互）下 ask 规则不会静默放行——安全默认，宁可拒。
 - 演进：session allow 记忆/HTTP 通道是按触发场景的后续，C1 不铺。

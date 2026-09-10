@@ -44,6 +44,8 @@ export interface ChatLoopOptions {
   ask: () => Promise<string | null>
   /** 权限确认通道（spec/c1-permission-ask.md）：policy ask 命中 → confirm 问用户 allow/deny；缺省无通道 fail-safe deny。 */
   confirm?: (question: string) => Promise<boolean>
+  /** 问答通道（spec/ask-user-question.md）：LLM 主动问用户；缺省不提供（工具不注册）。 */
+  askQuestion?: (q: import('@daluo/core').UserQuestion) => Promise<import('@daluo/core').UserAnswer>
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。 */
   toolResultsDir?: string
   /** 本次会话附加系统指令（per-run，如角色/约束；经动态 context 块前置 user）。 */
@@ -88,6 +90,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       enableSubagent: opts.enableSubagent ?? true,
       ...(opts.compact ? { compact: opts.compact } : {}),
       ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
+      ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
       ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
       ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
       ...(opts.env ? { env: opts.env } : {}),
@@ -104,11 +107,15 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   }
 }
 
-/** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null；ask.confirm 提供权限确认二次提问。 */
+/** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null；ask.confirm 提供权限确认二次提问；ask.askQuestion 提供问答通道。 */
 function readlineChat(opts: {
   stdin?: NodeJS.ReadableStream
   stdout?: NodeJS.WritableStream
-}): (() => Promise<string | null>) & { close(): void; confirm(q: string): Promise<boolean> } {
+}): (() => Promise<string | null>) & {
+  close(): void
+  confirm(q: string): Promise<boolean>
+  askQuestion(q: import('@daluo/core').UserQuestion): Promise<import('@daluo/core').UserAnswer>
+} {
   const rl = createInterface({ input: opts.stdin ?? process.stdin, output: opts.stdout ?? process.stdout })
   const ask = async (): Promise<string | null> => {
     try {
@@ -129,9 +136,31 @@ function readlineChat(opts: {
       // 其他输入重新问
     }
   }
-  const fn = ask as (() => Promise<string | null>) & { close(): void; confirm(q: string): Promise<boolean> }
+  // 问答通道（spec/ask-user-question.md）：有 options 时编号选；否则自由文本；EOF → 抛（工具回 error result）
+  const askQuestion = async (q: import('@daluo/core').UserQuestion): Promise<import('@daluo/core').UserAnswer> => {
+    const opts = q.options ?? []
+    if (opts.length > 0) {
+      const lines = opts.map((o, i) => `  ${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('\n')
+      const prompt = `提问｜${q.question}\n${lines}\n选择编号${q.multiSelect ? '（逗号分隔多选）' : ''} > `
+      for (;;) {
+        const line = await rl.question(prompt)
+        const picks = line.split(',').map((s) => s.trim()).filter(Boolean)
+        const selected = picks.map((p) => opts[Number(p) - 1]?.label).filter((x): x is string => !!x)
+        if (selected.length > 0) return { answer: selected.join('、'), selected }
+        // 空/无效输入重新问（EOF 会 throw 到工具转 error）
+      }
+    }
+    const line = await rl.question(`提问｜${q.question}\n答 > `)
+    return { answer: line.trim() }
+  }
+  const fn = ask as (() => Promise<string | null>) & {
+    close(): void
+    confirm(q: string): Promise<boolean>
+    askQuestion(q: import('@daluo/core').UserQuestion): Promise<import('@daluo/core').UserAnswer>
+  }
   fn.close = () => rl.close()
   fn.confirm = confirm
+  fn.askQuestion = askQuestion
   return fn
 }
 
@@ -172,6 +201,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       tools: assembly.tools,
       compact: { contextWindowTokens: 64_000, keepMessages: 8 }, // 长会话自愈：约 15 轮后按预算折叠旧历史
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
+      askQuestion: ask.askQuestion, // LLM 主动问用户通道
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
       autoRecall: { store: memory, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context）
       tokenEstimator, // 压缩阈值自校准
