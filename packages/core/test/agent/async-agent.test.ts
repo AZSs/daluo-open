@@ -27,10 +27,24 @@ describe('AsyncAgentRegistry（进程内运行态）', () => {
     expect(reg.get(agentId)!.reply).toBe('boom')
   })
 
-  it('stop 运行中 → stopped（v1 标记，不真 abort）', () => {
+  it('stop 运行中 → stopped', () => {
     const reg = asyncAgentRegistry()
     const { agentId } = reg.spawn(async () => ({ status: 'completed', reply: 'x' }))
     expect(reg.stop(agentId).stopped).toBe(true)
+    expect(reg.get(agentId)!.status).toBe('stopped')
+  })
+
+  it('stop 触发 AbortSignal（真 abort，打断子代理 LLM 调用）', async () => {
+    const reg = asyncAgentRegistry()
+    let receivedSignal: AbortSignal | undefined
+    const { agentId } = reg.spawn(async (signal) => {
+      receivedSignal = signal
+      return await new Promise(() => {}) // 永不 resolve（模拟长任务子代理）
+    })
+    await new Promise((r) => setTimeout(r, 10)) // 等 run 执行、receivedSignal 赋值
+    expect(receivedSignal?.aborted).toBe(false)
+    reg.stop(agentId)
+    expect(receivedSignal?.aborted).toBe(true) // stop 真 abort
     expect(reg.get(agentId)!.status).toBe('stopped')
   })
 

@@ -12,11 +12,12 @@ export interface AsyncAgentTask {
   reply?: string
 }
 
-/** 执行器：跑一个子代理，返回结果（异步 subagent 的 run）。 */
-export type AsyncAgentRun = () => Promise<{ status: 'completed' | 'failed'; reply: string }>
+/** 执行器：跑一个子代理，返回结果（异步 subagent 的 run）。signal = 外部取消（stop 触发 abort）。 */
+export type AsyncAgentRun = (signal: AbortSignal) => Promise<{ status: 'completed' | 'failed'; reply: string }>
 
 export class AsyncAgentRegistry {
   private readonly tasks = new Map<string, AsyncAgentTask>()
+  private readonly controllers = new Map<string, AbortController>()
   private seq = 0
 
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
@@ -25,16 +26,19 @@ export class AsyncAgentRegistry {
     const id = agentId ?? `agent-${this.seq}`
     const task: AsyncAgentTask = { agentId: id, status: 'running' }
     this.tasks.set(id, task)
+    const controller = new AbortController()
+    this.controllers.set(id, controller)
 
     void (async () => {
       try {
-        const r = await run()
+        const r = await run(controller.signal)
         if (task.status === 'running') {
           task.status = r.status
           task.reply = r.reply
         }
       } catch (error) {
-        if (task.status === 'running') {
+        // 被打断（stop abort）→ 保持 stopped，不覆盖为 failed
+        if (task.status === 'running' && !controller.signal.aborted) {
           task.status = 'failed'
           task.reply = error instanceof Error ? error.message : String(error)
         }
@@ -48,11 +52,13 @@ export class AsyncAgentRegistry {
     return this.tasks.get(agentId)
   }
 
-  /** 停止运行中任务（标记 stopped，v1 不真 abort）；非运行中/不存在 → stopped:false。 */
+  /** 停止运行中任务（真 abort——触发 AbortSignal 打断子代理 LLM 调用 + 标记 stopped）；非运行中/不存在 → stopped:false。 */
   stop(agentId: string): { stopped: boolean } {
     const task = this.tasks.get(agentId)
+    const controller = this.controllers.get(agentId)
     if (!task || task.status !== 'running') return { stopped: false }
     task.status = 'stopped'
+    controller?.abort() // 真 abort：打断子代理 request step 的 LLM 调用
     return { stopped: true }
   }
 

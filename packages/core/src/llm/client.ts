@@ -152,7 +152,7 @@ export class LlmClient {
    */
   async complete(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[] } = {},
+    options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } = {},
   ): Promise<LlmResponse> {
     // 链首 = 请求方覆盖的 model（before/request 决策点可改）——不是构造 model；fallback 从其后追加
     const primary = options.model ?? this.config.model
@@ -162,7 +162,7 @@ export class LlmClient {
   /** 单模型一次完整非流式完成（含内部 retry）。 */
   private async completeOnce(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[] },
+    options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal },
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: false })
     const raw = (await response.json()) as RawChatCompletion
@@ -197,7 +197,7 @@ export class LlmClient {
    */
   async completeStream(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void } = {},
+    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal } = {},
   ): Promise<LlmResponse> {
     const primary = options.model ?? this.config.model
     return this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...options, model }))
@@ -205,7 +205,7 @@ export class LlmClient {
 
   private async completeStreamOnce(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void },
+    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal },
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: true })
     if (!response.body) throw new Error('LLM streaming: response has no body')
@@ -339,7 +339,7 @@ export class LlmClient {
    */
   private async fetchWithRetry(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean },
+    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal },
   ): Promise<Response> {
     const retryOpts: WithRetryOptions<Response> = {
       maxRetries: this.maxRetries,
@@ -354,10 +354,12 @@ export class LlmClient {
   /** 单次请求构造（attempt 内）：URL/header/AbortController+timeout/stream/tools/错误分类。返回 ok 的 Response。 */
   private async fetchOnce(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean },
+    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal },
   ): Promise<Response> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    // 外部 signal（子代理 stop）与内部超时 controller 合并——任一 abort 都断 fetch。
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
     try {
       const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`
       const response = await this.doFetch(url, {
@@ -372,7 +374,7 @@ export class LlmClient {
           stream: options.stream,
           ...(options.tools && options.tools.length > 0 ? { tools: [...options.tools] } : {}),
         }),
-        signal: controller.signal,
+        signal,
       })
       if (!response.ok) {
         const text = await response.text().catch(() => '')
@@ -384,8 +386,8 @@ export class LlmClient {
       }
       return response
     } catch (error) {
-      // 超时主动 abort（timer 触发 controller.abort → fetch 抛 AbortError）→ 转 LlmTimeoutError（不可重试，fail fast）
-      if (controller.signal.aborted) {
+      // 超时主动 abort（timer 触发 controller）→ 转 LlmTimeoutError（不可重试）；外部 abort（options.signal）→ 传播 AbortError 让上层识别「被打断」。
+      if (controller.signal.aborted && !options.signal?.aborted) {
         throw new LlmTimeoutError(`LLM request timeout after ${this.timeoutMs}ms`)
       }
       throw error

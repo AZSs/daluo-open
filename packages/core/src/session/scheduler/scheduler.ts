@@ -56,6 +56,8 @@ export interface StepContext {
   onAssistantText?: (text: string) => void
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
+  /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */
+  signal?: AbortSignal
 }
 
 export interface StepOutcome {
