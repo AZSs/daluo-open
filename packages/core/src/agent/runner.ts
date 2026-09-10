@@ -140,13 +140,14 @@ export class AgentRunner {
     })
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
-    // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具；子代理用 child() + restrict 单层防递归。
+    // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
     const registry = new ToolRegistry()
     registry.registerMany(input.tools ?? [])
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
-    // 工厂注入：runSubagent 复用 this.run 跑子会话（子层 restrict 掉 subagent → 单层防递归）；annotate 串行落 start/report。
+    // 工厂注入：runSubagent 复用 this.run 跑子会话（单层防递归靠 subagentTools 不含 subagent + 子 run 不 enableSubagent；
+    // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     if (input.enableSubagent) {
       registry.register(createSubagentTool({
         annotate: annotator,

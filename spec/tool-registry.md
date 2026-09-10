@@ -44,7 +44,7 @@ export class ToolRegistry {
 ```
 
 - **模型面白名单**：`schemas()` 只投 name/description/parameters（对齐 dsh `schemaOf`），元数据/run/maxResultSizeChars 一律不过墙。
-- **子代理 scope**：runner 建 main 注册全部 → `child()` 子层 `restrict(t => t.name !== SUBAGENT)`。
+- **子代理 scope**：单层防递归当前靠「subagentTools 不含 subagent + 子 run 不 enableSubagent」实现；`child()`/`restrict()` 接口已就位并测试（restrict 跨链相交），**生产未接线**——预留批5 异步 subagent 再上。
 
 ## Testing 判据
 

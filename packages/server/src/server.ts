@@ -11,7 +11,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { AgentRunner, createPolicy, daluoTools } from '@daluo/core'
+import { AgentRunner, createPolicy, daluoTools, applyPostExecuteDiag } from '@daluo/core'
 import { Context } from '@daluo/cordis'
 import type { LlmClient, Tool } from '@daluo/core'
 
@@ -96,6 +96,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
         const decision = new Context()
         // 默认安全装配（同 CLI）：cwd 白名单 + bash 禁命令 + OS 沙箱注入
         decision.on('tools/pre-execute', createPolicy({ cwd, enableBashSandbox: true }))
+        if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
         try {
           const raw = await readBody(req)
           let body: unknown
@@ -122,7 +123,6 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             decision,
             tools,
             enableSubagent: true,
-            ...(opts.afterEditDiag ? { afterEditDiag: opts.afterEditDiag } : {}),
           })
           respond(res, 200, { reply: result.reply, logFile: result.logFile })
         } finally {

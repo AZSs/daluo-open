@@ -1,6 +1,6 @@
 /**
  * tool-dispatch step（spec/tool-loop.md 决策 3 + spec/parallel-tools.md）：
- * 消费 fold 态 toolCalls map 中「待执行」的 call，dispatch before/tool → 执行 → append tool/result → 回 request。
+ * 消费 fold 态 toolCalls map 中「待执行」的 call，三阶段 waterfall（pre-execute→execute→post-execute）→ append tool/result → 回 request。
  * 执行并行 + append 串行（工具 run 并发，tool/result 事件按 seq 顺序写——事件日志真相有序）。
  * 单一真相源：不反向扫描 messages（fold 已把 tool-call 提取进 toolCalls）——原则①。
  */

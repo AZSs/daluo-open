@@ -5,6 +5,7 @@ import {
   dispatchErrorPoint,
   dispatchRequestPoint,
   dispatchPreExecute,
+  dispatchExecute,
   dispatchPostExecute,
 } from '../../src/hooks/decision-points.ts'
 import type { PendingRequest, ToolPreExecution } from '../../src/hooks/decision-points.ts'
@@ -77,6 +78,23 @@ describe('tools/pre-execute 决策点（三阶段 waterfall 之一，spec/tool-r
   it('无拦截默认 allow 原 input', async () => {
     const ctx = new Context()
     expect(dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'allow', input: { path: 'a.ts' } })
+    await ctx.fiber.dispose()
+  })
+})
+
+describe('tools/execute 决策点（async around，可换执行）', () => {
+  it('无拦截 → innermost（schema+run）执行', async () => {
+    const ctx = new Context()
+    const result = await dispatchExecute(ctx, { toolCallId: 'c', toolName: 'read', input: {}, meta: undefined }, async () => ({ kind: 'success', output: 'ran' }))
+    expect(result).toEqual({ kind: 'success', output: 'ran' })
+    await ctx.fiber.dispose()
+  })
+
+  it('listener around 换执行结果（短路 innermost）', async () => {
+    const ctx = new Context()
+    ctx.on('tools/execute', async () => ({ kind: 'success', output: 'intercepted' }))
+    const result = await dispatchExecute(ctx, { toolCallId: 'c', toolName: 'read', input: {}, meta: undefined }, async () => ({ kind: 'success', output: 'ran' }))
+    expect(result).toEqual({ kind: 'success', output: 'intercepted' })
     await ctx.fiber.dispose()
   })
 })

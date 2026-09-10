@@ -1,6 +1,6 @@
 /**
  * write/edit 后置 diagnostics probe（spec/c3-lsp.md 演进）：agent 成功 write_file/edit 后，
- * dispatch 层经 afterEditDiag 调用本模块——匹配 config 的 LSP server 查该文件诊断，格式化返回文本块，
+ * dispatch 层经 tools/post-execute 决策点（applyPostExecuteDiag）调用本模块——匹配 config 的 LSP server 查该文件诊断，格式化返回文本块，
  * 由 dispatch 并入 tool/result.output（决策真相，随 fold→to-llm 自动透传下轮 request）。
  * 尽力而为：有 error/warning 才返回非空块；无匹配/空/超时/异常一律 ''——绝不 fail edit、绝不加塞。
  */
