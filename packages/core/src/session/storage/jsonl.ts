@@ -16,8 +16,8 @@ function versionHeader(): string {
   return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
 }
 
-/** 试解析首行为版本头；非版本头返回 undefined。 */
-function parseVersionHeader(line: string): number | undefined {
+/** 试解析首行为版本头；非版本头返回 undefined。导出供 memory 存储层复用（同一格式版本契约）。 */
+export function parseVersionHeader(line: string): number | undefined {
   try {
     const raw = JSON.parse(line) as { $daluoFormat?: unknown }
     if (typeof raw.$daluoFormat === 'number') return raw.$daluoFormat

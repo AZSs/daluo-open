@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@daluo/cordis'
 import { createSubagentTool } from '../../src/agent/tools/subagent.ts'
 import { subagentQueryTool, subagentStopTool } from '../../src/agent/tools/agent-query.ts'
 import { createSendMessageTool } from '../../src/agent/tools/agent-message.ts'
 import { resetAsyncAgentRegistry } from '../../src/agent/async-agent.ts'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient } from '../../src/llm/client.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
 
 /** subagent run_in_background + subagent_query/stop（spec/async-subagent.md）：异步 spawn + 查询 + 停止。 */
@@ -96,5 +102,54 @@ describe('subagent_send（resume 续写）', () => {
     const out = await subagentTool.run({ task: '长任务', run_in_background: true })
     const subagentId = subagentIdOf(String(out.kind === 'success' ? out.output : ''))
     expect(await sendTool.run({ agent_id: subagentId, message: 'x' })).toMatchObject({ kind: 'error' })
+  })
+})
+
+describe('stop 真 abort 的底层链路（signal 贯穿 AgentRunner → request-step → fetch）', () => {
+  it('外部 signal abort → fetch 收到 abort 且 run 静默结束（不落错误事件）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-abort-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      let fetchAborted = false
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        await new Promise<void>((_resolve, reject) => {
+          const onAbort = (): void => {
+            fetchAborted = true
+            reject(new DOMException('Aborted', 'AbortError'))
+          }
+          if (init.signal?.aborted) {
+            onAbort()
+            return
+          }
+          init.signal?.addEventListener('abort', onAbort, { once: true })
+        })
+        throw new Error('unreachable')
+      })
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+      const controller = new AbortController()
+
+      const runner = new AgentRunner()
+      const runPromise = runner.run({ prompt: '读文件', sessionId: 's1', logFile, llm, decision, signal: controller.signal })
+
+      // 等 fetch 真正被调用（挂起在 signal 上）再 abort——固定 sleep 在全量并发下会 flaky
+      for (let i = 0; i < 200 && fetchMock.mock.calls.length === 0; i++) {
+        await new Promise((r) => setTimeout(r, 5))
+      }
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(0)
+      controller.abort()
+
+      const result = await runPromise
+      // fetch 真收到 abort（不是继续跑完）
+      expect(fetchAborted).toBe(true)
+      // 静默结束：无 assistant 回复、无错误事件
+      expect(result.reply).toBe('')
+      const log = await (await import('../../src/session/event-log.ts')).EventLog.restore(logFile)
+      const types = log.snapshot().map((e) => e.type)
+      expect(types).toEqual(['session/created', 'message/user'])
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
