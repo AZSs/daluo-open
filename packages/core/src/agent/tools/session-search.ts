@@ -11,6 +11,7 @@ export function createSessionSearchTool(dir: string): Tool {
   return {
     name: SESSION_SEARCH,
     readOnly: true,
+    capability: 'session-search', // 装配 session_search 行为指引（SESSION_SEARCH_PROMPT，主动引导防闲置）
     description:
       '检索历史会话内容（跨会话关键词搜索 user/assistant 文本）。用于找回之前会话里讨论过的结论/约定/代码片段。命中项以 file#seq 指回日志，可用 daluo chat --resume <file> 恢复查看。',
     parameters: {

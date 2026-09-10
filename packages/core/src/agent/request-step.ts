@@ -24,7 +24,7 @@ import {
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT } from './system-prompt.ts'
 
 export function createRequestStep(): Step {
   return {
@@ -53,8 +53,10 @@ export function createRequestStep(): Step {
       const hasSubagent = toolsList.some((t) => t.capability === 'subagent')
       // workflow 行为指引（spec/workflow.md 主动引导）：装配 workflow capability 时追加
       const hasWorkflow = toolsList.some((t) => t.capability === 'workflow')
-      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent/workflow）；会话级指令不进 system（前缀字节稳定）
-      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent, workflow: hasWorkflow })
+      // session_search 行为指引（spec/session-search.md 主动引导）：装配 session-search capability 时追加
+      const hasSessionSearch = toolsList.some((t) => t.capability === 'session-search')
+      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search）；会话级指令不进 system（前缀字节稳定）
+      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent, workflow: hasWorkflow, sessionSearch: hasSessionSearch })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
