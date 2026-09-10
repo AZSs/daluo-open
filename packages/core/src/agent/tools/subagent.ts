@@ -23,8 +23,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type EventBody = DistributiveOmit<SessionEvent, 'sessionId' | 'seq' | 'ts'>
 
 export interface SubagentDeps {
-  /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) => Promise<RunOutput>
+  /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。 */
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -63,11 +63,11 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       // 异步 spawn（spec/async-subagent.md）：spawn 后立即返回 agentId，结果经 subagent_query 查。
       // 不 annotate subagent/report——后台完成时主 EventLog 可能已跨 run 过时（旧实例 seq 会撞新事件）。
       if (input.run_in_background === true) {
-        asyncAgentRegistry().spawn(async () => {
+        asyncAgentRegistry().spawn(async (signal) => {
           const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-'))
           try {
             const logFile = join(dir, 'sub.jsonl')
-            const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId })
+            const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId, signal })
             return { status: 'completed' as const, reply: result.reply }
           } catch (error) {
             return { status: 'failed' as const, reply: error instanceof Error ? error.message : String(error) }

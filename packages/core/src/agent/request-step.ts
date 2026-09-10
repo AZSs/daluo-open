@@ -135,6 +135,7 @@ export function createRequestStep(): Step {
           response = await llm.completeStream(request.messages, {
             model: request.model,
             ...(tools.length > 0 ? { tools } : {}),
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
             onDelta: (d) => {
               if (d.kind === 'text') ctx.onAssistantText?.(d.text)
             },
@@ -143,6 +144,7 @@ export function createRequestStep(): Step {
           response = await llm.complete(request.messages, {
             model: request.model,
             ...(tools.length > 0 ? { tools } : {}),
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
           })
         }
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
@@ -152,6 +154,10 @@ export function createRequestStep(): Step {
         }
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error))
+        // 外部 abort（子代理 stop 真 abort）→ 静默结束（不落错误事件、不触发 overflow/error 自愈）。
+        if (ctx.signal?.aborted) {
+          return { next: 'end', reason: 'aborted' }
+        }
         // 内置溢出恢复（spec/scheduler.md 决策 3 + overflow.ts 演进）：context-length 类 400 →
         // 置 ctx.overflow 信号 + outcome 路由 detect-overflow step（本 step 只路由不自己 compact，
         // 恢复动作在 detect-overflow → compact step）。绕开 on/error（内置自愈机制，plugin 不该拦）。
