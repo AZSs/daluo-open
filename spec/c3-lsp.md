@@ -29,6 +29,15 @@
 - **激活**：`DALUO_LSP_SERVERS` 环境变量（JSON 数组 `[{command,args?,extensions?}]`，镜像 DALUO_LLM_* env 模式），`parseLspServersEnv` **宽松解析**（与 loadLlmConfig fail-loud 相反——LSP 可选能力，缺省/坏值/任一 item 非法 → undefined 特性关，零回归）。产品 run/chat/tui 装配（chat/tui 会话级共享 server 进程、run 单发随进程）；server 仅注入接缝（库不读 env）。`afterEditDiag` 经 RunInput→StepContext→executeCall 注入；**subagent 内层不传播**（子代理产物已作主代理 tool 输出回流，避免并行共享同一 client）。
 - **测试判据**：真 demo LSP server（didChange 也推诊断，模拟清除语义）——write BROKEN 文件 → tool/result 带 `error: demo syntax broken` 块；edit 修复后 → server 推空 → 块消失（空→'' 语义）；fake probe 单测（成功并入/空不加塞/失败不调/不注入零回归/同批并发各并入）。schema/fold/schema.test/fold.test 无 diff = 契约护栏。
 
+### 演进2：`lsp` 工具接产品 + 单 manager 收敛（2026-09-10）
+
+> C3 遗留两处：① `lsp` 工具本体已实现但**产品零装配**（只接了后置诊断 probe）；② `createLspTool(configs)` 与 `createDiagnosticsProbe(configs)` **各 new 一个 LspServerManager**——同 config 双 spawn。
+
+- **单 manager 两消费者**：新增 `createLspAssembly(configs, opts?) → { tool, probe, close } | undefined`（manager.ts）——一个 `LspServerManager` 同时喂 `lsp` 工具与后置诊断 probe。`lsp/tools.ts` 改 `createLspToolFromManager(manager) → Tool`；`lsp/diagnostics.ts` 改 `createDiagnosticsProbeFromManager(manager, opts?) → DiagnosticsProbeFn`（probe 变为纯函数，close 归 manager 持有方）。**删除** `createLspTool(configs)` / `createDiagnosticsProbe(configs)`——消除双 spawn 路径。configs 空 → `createLspAssembly` 返回 undefined（特性关）。
+- **产品装配收口**（`assembleTools`）：cli-shared 新增 `assembleTools({cwd, env, memory}) → { tools, probe?, close }`——daluoTools + LSP 工具 + MCP 工具 + 记忆工具一处拼装（替代此前四处重复），吸收 `lspProbeFromEnv`/`mcpAssemblyFromEnv`。run/chat/tui 改消费；server 保留 `options.tools`/`afterEditDiag` 注入接缝（宿主可自用 assembleTools 组）。
+- **policy**：`lsp` 并入路径门（cwd 白名单；越界 deny）——只读工具也受工作目录约束，不参与 read-first 门。
+- **判据**：`manager.test` 单 spawn 断言（demo server 记录 spawn 次数：工具 + probe 共用一个进程）；`cli/lsp-assembly.test`（配 env → lsp 工具进工具集 + probe 可用 + 真调；未配/坏 JSON → 零回归不挂）。
+
 ## Testing / 真用判据
 
 - **真 stdio demo LSP server**（Content-Length 分帧、didOpen 存文、含 BROKEN 推送 publishDiagnostics、符号/hover/definition 返回）真 spawn 验证：分帧握手、didOpen→publishDiagnostics 通知、四操作工具可调、未配置清晰 error。3 用例全绿。
@@ -36,4 +45,4 @@
 
 ## Out of Scope（防铺壳）
 
-- IDE bridge diagnostics（claudecode 默认源，daluo 无 IDE）；callHierarchy/workspaceSymbol；全文符号索引；server 自动安装（sirius gopls auto 属产品负担）；server 每请求 spawn 自动激活（server 库不读 env，宿主自接 createDiagnosticsProbe）；多 server 常驻预热（read 预热后续）。write/edit 后置诊断本演进已做（见上节）。
+- IDE bridge diagnostics（claudecode 默认源，daluo 无 IDE）；callHierarchy/workspaceSymbol；全文符号索引；server 自动安装（sirius gopls auto 属产品负担）；server 每请求 spawn 自动激活（server 库不读 env，宿主自接 assembly）；多 server 常驻预热（read 预热后续）。write/edit 后置诊断 + `lsp` 工具接产品 + 单 manager 本演进已做（见上两节）。

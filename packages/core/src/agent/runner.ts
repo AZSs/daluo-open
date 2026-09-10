@@ -40,7 +40,7 @@ export interface RunInput {
    */
   askUser?: (question: string) => Promise<boolean>
   /**
-   * write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：装配方注入 LSP 诊断 provider（如 createDiagnosticsProbe 的 probe）。
+   * write/edit 成功后置诊断 probe（spec/c3-lsp.md 演进）：装配方注入 LSP 诊断 provider（如 createLspAssembly 的 probe）。
    * tool-dispatch 在 write/edit 成功时调用、把诊断文本块并入 tool/result.output。缺省不传 = 无后置诊断（零回归）。
    * 仅主会话（subagent 内层 run 不传播——子代理产物已作主代理 tool 输出回流，避免并行共享同一 LSP client）。
    */

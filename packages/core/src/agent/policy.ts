@@ -8,7 +8,7 @@
  */
 import { resolve, isAbsolute, relative, sep } from 'node:path'
 import type { PendingToolCall } from '../hooks/decision-points.ts'
-import { BASH, EDIT, READ_FILE, WRITE_FILE } from './tools/names.ts'
+import { BASH, EDIT, LSP, READ_FILE, WRITE_FILE } from './tools/names.ts'
 import { hasActiveSandbox } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 
@@ -145,8 +145,9 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       return bashAllowedInput(call, input, config, command)
     }
 
-    // read_file / write_file / edit：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
-    if (call.toolName === READ_FILE || call.toolName === WRITE_FILE || call.toolName === EDIT) {
+    // read_file / write_file / edit / lsp：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
+    // lsp 是只读路径工具（不参与 read-first 门，只受 cwd 白名单约束）。
+    if (call.toolName === READ_FILE || call.toolName === WRITE_FILE || call.toolName === EDIT || call.toolName === LSP) {
       const path = typeof input.path === 'string' ? input.path : ''
       if (path && !isWithinCwd(config.cwd, path)) {
         return { ...call, input: { __policyDenied: `路径在允许的工作目录之外：${path}` } }
