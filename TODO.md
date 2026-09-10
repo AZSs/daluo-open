@@ -131,7 +131,11 @@
   - plan/mode + goal/set 事件（fold state.planMode/state.goal）；enter/exit_plan_mode 工具对 + goal 单工具 operation 判别
   - 只读约束经决策点（ToolPreExecution.mode → policy plan 分支）；动态 context 块注入 plan-mode/goal（状态提醒）
   - 自审修正 `286ca2c`：readOnly 语义澄清 = 无外部世界副作用——goal/todo 会话元数据写在 plan 模式放行（对齐 enter/exit）
-  - 主动引导 GOAL_PROMPT/PLAN_PROMPT（capability goal/plan 装配，对齐 todo/memory——否则 goal/plan 工具形同虚设）- [ ] 批5：bash run_in_background + task_output/stop（进程内 registry）
+  - 主动引导 GOAL_PROMPT/PLAN_PROMPT（capability goal/plan 装配，对齐 todo/memory——否则 goal/plan 工具形同虚设）- [x] 批5：bash run_in_background + task_output/stop（进程内 registry）— `82da0a1`
+  - BackgroundRegistry 模块级单例（进程内运行态豁免，原则①豁免条款首落地）；taskId 进程级递增唯一
+  - bash run_in_background 参数（spawn 非阻塞返回 taskId，沙箱一致）；task_output/task_stop 静态工具进 daluoTools
+  - 豁免边界：进程句柄+缓冲豁免进日志；tool/result（启动/查询/停止）正常落日志可重放；无新 SessionEvent
+  - 主动引导 TOOL_PREFERENCE_SYSTEM「长任务用 run_in_background」；输出缓冲有界（256KB 截断尾部）
 
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）
 - [x] **批 A** `6add4eb`：Tool 元数据字段（readOnly/pathScoped/fileAccess/shell/capability）+ ToolRegistry（scope 链 + restrict 跨链 + schemas 模型面白名单）
