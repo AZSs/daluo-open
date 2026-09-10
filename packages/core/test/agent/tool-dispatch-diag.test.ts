@@ -10,7 +10,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 import { applyPostExecuteDiag } from '../../src/lsp/diagnostics.ts'
 
-/** dispatch 后置诊断注入（spec/c3-lsp.md 演进）：write/edit 成功 → afterEditDiag 并入 tool/result.output（fake probe，真 AgentRunner + mock LLM）。 */
+/** dispatch 后置诊断注入（spec/c3-lsp.md 演进）：write/edit 成功 → post-execute 诊断并入 tool/result.output（fake probe，真 AgentRunner + mock LLM）。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -121,7 +121,7 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
     await decision.fiber.dispose()
   })
 
-  it('不传 afterEditDiag → edit 成功 output 原样（零回归护栏）', async () => {
+  it('不挂 post-execute 诊断 → edit 成功 output 原样（零回归护栏）', async () => {
     const dir = await tempDir()
     const file = join(dir, 'code.ts')
     await writeFile(file, 'const a = 1\n', 'utf8')

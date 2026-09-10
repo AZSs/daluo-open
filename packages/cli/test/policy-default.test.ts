@@ -15,7 +15,7 @@ afterEach(async () => {
 })
 
 describe('applyDefaultPolicy（CLI/server 默认装配）', () => {
-  it('挂上后 bash 危险命令（rm -rf /）→ __policyDenied 拒绝', () => {
+  it('挂上后 bash 危险命令（rm -rf /）→ deny 拒绝', () => {
     const decision = new Context()
     decisions.push(decision)
     applyDefaultPolicy(decision, '/ws')

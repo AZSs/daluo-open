@@ -10,7 +10,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
 
-/** 权限策略 + tool 循环集成（spec/policy.md）：policy 挂 before/tool → 逃逸路径被拒 → tool/result error 回 LLM。 */
+/** 权限策略 + tool 循环集成（spec/policy.md）：policy 挂 tools/pre-execute → 逃逸路径被拒 → tool/result error 回 LLM。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {

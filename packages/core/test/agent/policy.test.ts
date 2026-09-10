@@ -140,6 +140,15 @@ describe('createPolicy ask 规则（allow/ask/deny 三态，spec/c1-permission-a
     expect(policy(call({ toolName: 'bash', input: { command: 'git push origin main' } })).kind).toBe('ask')
   })
 
+  it('bash ask 携带注入后 input（允许后仍有 cwd/sandbox——修复历史 ask→allow 丢失注入 bug）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true, ask: { commands: ['git push'] } })
+    const out = policy(call({ toolName: 'bash', input: { command: 'git push origin main' } }))
+    expect(out.kind).toBe('ask')
+    const input = out.kind === 'ask' ? out.input as { cwd?: string; sandbox?: { workspace?: string } } : undefined
+    expect(input?.cwd).toBe(cwd)
+    expect(input?.sandbox).toEqual({ workspace: cwd })
+  })
+
   it('deny 硬规则优先于 ask（命令同时命中 forbidden 与 ask → 拒绝非询问）', () => {
     const policy = createPolicy({
       cwd, forbiddenCommands: ['rm -rf /'], ask: { commands: ['rm -rf'] },
