@@ -39,6 +39,19 @@ export function createRequestStep(): Step {
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('request step: 日志无 sessionId（缺 session/created）')
 
+      // 运行中续写消息邮箱（spec/async-subagent.md）：每轮 request 前取一条，append 为 user 消息（中途改方向/补充）。
+      // buildMessages 在下方，append 后 fold 态含新消息 → 本轮 request 即发给 LLM。
+      const inboxMsg = ctx.messageInbox?.()
+      if (inboxMsg) {
+        await log.append({
+          sessionId,
+          seq: log.snapshot().length + 1,
+          ts: new Date().toISOString(),
+          type: 'message/user',
+          content: inboxMsg,
+        })
+      }
+
       // 从注册表取工具集（scope 可见面）——循环时 LLM 能看上下文
       const toolsList = ctx.tools?.list() ?? []
       // 记忆行为指引（spec/a4-memory.md）：装配 memory capability 时追加

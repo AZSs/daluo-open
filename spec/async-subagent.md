@@ -20,7 +20,10 @@ subagent 现在是同步阻塞（`await` 子代理完成）。面对「spawn 多
 
 6. **主动引导**：subagent 工具标 `capability: 'subagent'`，request-step 装配 `SUBAGENT_PROMPT`（并行探索用 subagent + 长任务用 run_in_background 异步 + 续写用 subagent_send）——否则 LLM 不会主动想起异步（同步会阻塞，对齐批 5 bash run_in_background 的引导教训）。`subagent_query`/`subagent_stop`/`subagent_send` 随 `enableSubagent` 装配（不进 daluoTools——producer 不在时会是死工具）。
 
-7. **resume 续写（subagent_send）**：给**已完成**的异步子代理发消息续跑——子代理 session 持久（`SUBAGENTS_DIR` 可寻址 logFile，非 mkdtemp 临时），续跑 = 同 logFile 再 `runSubagent`（restore 已有 session + append user + 继续，上下文保留）。结果经 subagent_send 的 tool/result 进日志。**v1 只支持已完成续写**（「运行中」发消息 = 消息邮箱，留后续）；logFile 进程内持久（进程死即灭由 OS 清理）。
+7. **resume 续写（subagent_send）**：给异步子代理发消息续跑——子代理 session 持久（`SUBAGENTS_DIR` 可寻址 logFile，非 mkdtemp 临时）。**两态语义**：
+   - **已完成**：同 logFile 再 `runSubagent`（restore 已有 session + append user + 继续，上下文保留），同步 await 返回续跑 reply。
+   - **运行中**：消息**入队消息邮箱**（registry `send`），子代理 `request step` 每轮 request 前 `takeMessage` 取一条 → append 为 `message/user`（下一轮 request 看到新指令，中途改方向/补充）。异步投递不阻塞主代理；子代理在「下一轮 request」软实时看到（不打断 LLM fetch 中的当前轮）。
+   - 结果经 subagent_send 的 tool/result 进日志（已完成）或 subagent_query（运行中）。logFile 进程内持久（进程死即灭由 OS 清理）。
 
 ## 契约影响
 
@@ -32,4 +35,4 @@ spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；s
 
 ## Out of Scope
 
-resume 运行中续写（给运行中的子代理发消息 = 消息邮箱，dsh continuable 的 sendMessage 语义）；异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；wait 阻塞 / 完成即推送通知（codex `wait_agent` 的「等完成再继续」、dsh `sendMessage` 推回）；子代理并发上限。
+异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；wait 阻塞 / 完成即推送通知（codex `wait_agent` 的「等完成再继续」、dsh `sendMessage` 推回）；子代理并发上限。

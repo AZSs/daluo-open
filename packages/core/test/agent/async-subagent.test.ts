@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
@@ -9,6 +9,7 @@ import { createSendMessageTool } from '../../src/agent/tools/agent-message.ts'
 import { resetAsyncAgentRegistry } from '../../src/agent/async-agent.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
+import { readFileTool } from '../../src/agent/tools/index.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
 
 /** subagent run_in_background + subagent_query/stop（spec/async-subagent.md）：异步 spawn + 查询 + 停止。 */
@@ -86,12 +87,12 @@ describe('subagent_send（resume 续写）', () => {
     expect(seenLogFiles[0]).toBe(seenLogFiles[1])
   })
 
-  it('运行中 / 不存在 / 缺 message → error', async () => {
+  it('不存在 / 缺 message → error；运行中 → send 入队（消息邮箱，非 error 非阻塞）', async () => {
     const sendTool = createSendMessageTool(async () => ({ reply: 'x', logFile: 'x' }))
     expect(await sendTool.run({ agent_id: 'sub-nonexist', message: 'x' })).toMatchObject({ kind: 'error' })
     expect(await sendTool.run({ agent_id: 'sub-x', message: '' })).toMatchObject({ kind: 'error' })
 
-    // 运行中 → error（v1 只支持已完成续写）
+    // 运行中 → 消息入队（非 error、不阻塞等子代理跑完）
     const subagentTool = createSubagentTool({
       annotate: async () => {},
       runSubagent: async () => {
@@ -101,7 +102,9 @@ describe('subagent_send（resume 续写）', () => {
     })
     const out = await subagentTool.run({ task: '长任务', run_in_background: true })
     const subagentId = subagentIdOf(String(out.kind === 'success' ? out.output : ''))
-    expect(await sendTool.run({ agent_id: subagentId, message: 'x' })).toMatchObject({ kind: 'error' })
+    const sent = await sendTool.run({ agent_id: subagentId, message: '改方向' })
+    expect(sent.kind).toBe('success')
+    expect(String(sent.kind === 'success' ? sent.output : '')).toContain('已投递')
   })
 })
 
@@ -147,6 +150,46 @@ describe('stop 真 abort 的底层链路（signal 贯穿 AgentRunner → request
       const log = await (await import('../../src/session/event-log.ts')).EventLog.restore(logFile)
       const types = log.snapshot().map((e) => e.type)
       expect(types).toEqual(['session/created', 'message/user'])
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('运行中续写 messageInbox（request step 每轮 request 前取消息 append 为 user）', () => {
+  it('messageInbox 第二轮返回消息 → 第二轮 request 把它作为 user 消息发给 LLM', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-inbox-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const target = join(dir, 'data.txt')
+      await writeFile(target, 'DATA', 'utf8')
+      const decision = new Context()
+      let callCount = 0
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const r = callCount === 0
+          ? { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] }
+          : { content: '读了' }
+        callCount += 1
+        return new Response(JSON.stringify({
+          choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+        }), { status: 200 })
+      })
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+      // messageInbox：第一轮 undefined（无消息），第二轮 '改方向'（运行中投递）
+      const inbox: (string | undefined)[] = [undefined, '改方向']
+      const runner = new AgentRunner()
+      await runner.run({
+        prompt: '读文件', sessionId: 's1', logFile, llm, decision,
+        tools: [readFileTool],
+        messageInbox: () => inbox.shift(),
+      })
+
+      // 第二轮 request 的 body 含 '改方向'（append 为 user 消息，子代理看到新指令）
+      const secondBody = JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string)
+      const secondUsers = secondBody.messages.filter((m: { role: string }) => m.role === 'user').map((m: { content: string }) => m.content)
+      expect(secondUsers).toContain('改方向')
       await decision.fiber.dispose()
     } finally {
       await rm(dir, { recursive: true, force: true })

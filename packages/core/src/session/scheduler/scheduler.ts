@@ -60,6 +60,8 @@ export interface StepContext {
   toolResultsDir?: string
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */
   signal?: AbortSignal
+  /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */
+  messageInbox?: () => string | undefined
 }
 
 export interface StepOutcome {
