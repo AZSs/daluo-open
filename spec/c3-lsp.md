@@ -5,7 +5,7 @@
 ## 决策
 
 1. `lsp/client.ts` LspStdioClient：镜像 mcp/client.ts（spawn + 按 id 配对 + 单写口 + 超时 + close kill），但**分帧 = Content-Length 头 + 定长正文**（LSP，不同于 MCP newline-delimited）。initialize/initialized 握手；通知处理 `textDocument/publishDiagnostics` → onDiagnostics 回调。
-2. `lsp/tools.ts` createLspTool(configs)：单 `lsp` 工具、operation 判别联合、position 入参（path/line/character 1 基 → LSP 0 基）。v1 四操作：
+2. `lsp/tools.ts` `lsp` 工具（演进2 后为 `createLspToolFromManager(manager)`）：单 `lsp` 工具、operation 判别联合、position 入参（path/line/character 1 基 → LSP 0 基）。v1 四操作：
    documentSymbol / goToDefinition / findReferences / hover。**调用前 syncText（读全量文件喂 didOpen/didChange）**——复刻 claudecode LSPTool openFile，server 无需磁盘监听。
 3. server 生命周期：按 (路径扩展名匹配的 config) 懒 spawn 一次、会话内复用 handle；无匹配/未配置 → 清晰 error（对齐参考「No LSP server available for file type」）。一次会话每 (语言, config) 一进程。
 4. 文本结果格式化（location → `path:line:col`、symbol → 名+行、hover → 内容）。
@@ -16,9 +16,9 @@
 > 目的：C3 之前 agent 改完代码得不到编译/类型错误反馈（只能靠跑测试才暴露）。本演进把「write/edit 成功 → 自动查 LSP 诊断」接进 dispatch 文件工具链，形成 read→edit→诊断 反馈循环（对齐 claudecode read→edit→IDE diagnostics 语义；daluo 无 IDE，用自己的 LSP server 查）。
 
 - **机制（用户定案：并入 tool/result，非动态附件注入）**：dispatch `executeCall` 在 write_file/edit 成功后调用注入的 `afterEditDiag(path)` probe——匹配扩展名的 config LSP server 喂全文（didOpen/didChange）→ 等一次该文件 publishDiagnostics（有界超时）→ 有 error/warning 则格式化为文本块并入该次 `tool/result.output`。output = 事件日志决策真相，**随 fold→to-llm 自动以 tool role 透传下轮 request**（下轮 LLM 必看到），且「agent 为何二次 edit」的诊断依据可重放。**不新增 SessionEvent、不改 schema.ts/fold.ts**（契约红线零改动——诊断是已有 output 的演进内容，非新事件类型）。
-- **shared 基建**：新 `lsp/manager.ts` `LspServerManager`/`LspServer`——原 `createLspTool` 内嵌懒 spawn 句柄抽出**类级共享**（`lsp` 工具与 probe 同一 config→client 映射逻辑，防双 spawn）；`ensure()` 并发安全（dedupe opening promise，修原并发首开双 spawn 竞态）；didOpen `languageId` 从固定 `plaintext` 升级为 ext→languageId 映射（`.ts/.tsx→typescript` 等——真 server 对 plaintext 不给 TS 诊断）。`createLspTool` 重构消费 manager，公共语义不变。**共享语义边界**（自审记档）：`createLspTool` 与 `createDiagnosticsProbe` 各自 `new LspServerManager`（实例级未共享）——当前产品未接 lsp 工具故不触发双进程；lsp 工具接入产品时收敛为单 manager 实例。运行期 server 进程崩溃 = 尽力而为降级（ensure 只复位首开失败；不自动重启，无触发场景，接受 '' 兜底）。
+- **shared 基建**（演进2 已进一步收敛为**实例级共享**：单 manager 两消费者）：新 `lsp/manager.ts` `LspServerManager`/`LspServer`——原 `createLspTool` 内嵌懒 spawn 句柄抽出**类级共享**（`lsp` 工具与 probe 同一 config→client 映射逻辑，防双 spawn）；`ensure()` 并发安全（dedupe opening promise，修原并发首开双 spawn 竞态）；didOpen `languageId` 从固定 `plaintext` 升级为 ext→languageId 映射（`.ts/.tsx→typescript` 等——真 server 对 plaintext 不给 TS 诊断）。`createLspTool` 重构消费 manager，公共语义不变。**共享语义边界**（自审记档）：`createLspTool` 与 `createDiagnosticsProbe` 各自 `new LspServerManager`（实例级未共享）——当前产品未接 lsp 工具故不触发双进程；lsp 工具接入产品时收敛为单 manager 实例。运行期 server 进程崩溃 = 尽力而为降级（ensure 只复位首开失败；不自动重启，无触发场景，接受 '' 兜底）。
 - **等待 API**：`client.waitForDiagnostics(path, timeoutMs)`——注册在前、didChange 帧在后（同步紧邻，服务端 push 只在后续事件循环到达 → 配对成立）；FIFO（一次 push 解一个 waiter）；**永不 reject**（超时/close/子进程 error/exit 均 resolve null）；close/failAll 都清空未决 waiter 防悬挂（自审修正：failAll 原只清 pending request，补齐清 diag waiter，有 exit-during-wait 用例）。
-- **probe 语义（尽力而为，绝不 fail edit）**：`createDiagnosticsProbe(configs, opts)`（configs 空 → undefined）。`pickStrict` 仅 extensions 命中（无匹配不兜底 spawn）；有 error/warning 才返回非空块；空 push/超时/无匹配/spawn 失败 → `''`（dispatch 不加塞、output 不变）。
+- **probe 语义（尽力而为，绝不 fail edit）**：`createDiagnosticsProbe(configs, opts)`（configs 空 → undefined；**演进2 已改名 `createDiagnosticsProbeFromManager(manager, opts)`，configs 空门移到 `createLspAssembly`**）。`pickStrict` 仅 extensions 命中（无匹配不兜底 spawn）；有 error/warning 才返回非空块；空 push/超时/无匹配/spawn 失败 → `''`（dispatch 不加塞、output 不变）。
 - **块格式与过滤**：`formatDiagnosticsBlock` 纯函数。severity 1=error 2=warning 显示，3/4（info/hint）滤除，**缺省 severity 按 error**（各 server 不一，宁可多报不静默漏）；range 缺省行/列显 `:1:1`；缺省 maxDiagnostics=20 / maxChars≈1500，超限尾注省略/截断。
   ```
   <lsp-diagnostics path="/abs/file.ts">

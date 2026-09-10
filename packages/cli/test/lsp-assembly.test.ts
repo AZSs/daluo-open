@@ -64,6 +64,8 @@ describe('assembleTools（产品工具装配）', () => {
     try {
       expect(assembly.tools.some((t) => t.name === 'lsp')).toBe(false)
       expect(assembly.probe).toBeUndefined()
+      // 未配 MCP env 同样不挂（assembleTools 四类装配收口护栏）
+      expect(assembly.tools.some((t) => t.name.startsWith('mcp__'))).toBe(false)
     } finally {
       await assembly.close()
     }
