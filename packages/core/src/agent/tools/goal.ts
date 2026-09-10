@@ -29,6 +29,9 @@ export function createGoalTool(
     },
     async run(input) {
       const operation = input.operation as 'get' | 'create' | 'update'
+      if (operation !== 'get' && operation !== 'create' && operation !== 'update') {
+        return { kind: 'error', message: `goal: 非法 operation '${String(operation)}'（get/create/update）` }
+      }
       if (operation === 'get') {
         const g = getGoal()
         if (!g) return { kind: 'success', output: '(未设定目标)' }

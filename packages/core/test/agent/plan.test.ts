@@ -50,6 +50,11 @@ describe('plan 工具对（append plan/mode 事件）', () => {
     expect(await exit.run({ plan: '先读再改' })).toEqual({ kind: 'success', output: '先读再改' })
     expect(events).toEqual([{ type: 'plan/mode', active: true }, { type: 'plan/mode', active: false }])
   })
+
+  it('exit 无 plan → 返回默认文本', async () => {
+    const exit = createExitPlanModeTool(async () => {})
+    expect(await exit.run({})).toEqual({ kind: 'success', output: '已退出计划模式' })
+  })
 })
 
 describe('goal 工具（operation 判别）', () => {
@@ -73,6 +78,17 @@ describe('goal 工具（operation 判别）', () => {
     const tool = createGoalTool(async () => {}, () => undefined)
     expect(await tool.run({ operation: 'update', status: 'completed' })).toMatchObject({ kind: 'error' })
     expect(await tool.run({ operation: 'create' })).toMatchObject({ kind: 'error' })
+  })
+
+  it('非法 operation / 非法 status → error（不 append）', async () => {
+    const tool = createGoalTool(async () => {}, () => ({ goalId: 'g1', objective: 'x', status: 'active' }))
+    expect(await tool.run({ operation: 'delete' })).toMatchObject({ kind: 'error' })
+    expect(await tool.run({ operation: 'update', status: 'done' })).toMatchObject({ kind: 'error' })
+  })
+
+  it('get 回显含 status/objective/criteria', async () => {
+    const tool = createGoalTool(async () => {}, () => ({ goalId: 'g1', objective: '修复登录', status: 'active', criteria: '全绿' }))
+    expect(await tool.run({ operation: 'get' })).toEqual({ kind: 'success', output: '[active] 修复登录（判据：全绿）' })
   })
 })
 
