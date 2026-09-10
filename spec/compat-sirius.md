@@ -29,8 +29,7 @@
 ## B. 记忆 / 上下文
 - ✅ 单层项目记忆（memory log append-only + fold，原则① 自洽延伸）≈ sirius project scope 简化。
 - ✅ compaction（LLM 摘要 + shadowed tool 清理）≈ sirius autoCompact/reactive。
-- ◐ category 分层机制（`2f1f125`：fact/skill/scenario + fold 投影 + recall 过滤 + 零迁移）——**scope 分层（global/session/cc）+ skill/scenario 产生机制 + BM25 + 巩固 + memory-rules + secret 脱敏 + semantic retrieval + citation 回指仍缺**。
-- → 演进已记 spec/a4-memory「分层记忆栈（category 维度，原则① 兼容）」；逐层按触发场景长。
+- ✅ **完整对齐记忆体系**（`2c9a03e`+`128f77e`+`43f657c`+`211673b`+`40a7c06`）：type 四类（claudecode）+ scope 三级（sirius）+ 有效性窗口/confidence/source（Tianshu）+ confidence 加权 + secret 脱敏 + turn-end 自动提取（auto_memory）。**仍缺**：BM25（daluo 用词元重叠 + confidence，不引 SQLite FTS——红线）、memory-rules glob 条件规则、semantic retrieval、dream/distill 巩固、max_per_type 截断。
 
 ## C. 多 agent / 编排
 - ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。
