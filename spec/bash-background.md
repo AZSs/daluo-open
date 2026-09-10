@@ -14,9 +14,9 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 
 3. **registry 模块级单例**（进程级共享，对齐 sandbox 的 `platformSandboxKind` 模块级 `cached` 先例）：bash/task_output/task_stop 三工具访问同一单例；暴露 `reset` 供测试隔离。taskId **进程级递增唯一**（`task-1`/`task-2`/…，非 `Date.now` 防同毫秒撞号）。
 
-4. **bash 加 `run_in_background` 参数**（对齐 claudecode 参数名）：true 时 `spawn`（非 `execFile`——需流式收集输出 + 可 kill），立即返回 taskId；false（缺省）走现有同步路径。后台任务同样读 policy 注入的 `sandbox` 键走 `sandboxLaunch`（沙箱一致）。
+4. **bash 加 `run_in_background` 参数**（对齐 claudecode 参数名）：true 时 `spawn`（非 `execFile`——需流式收集输出 + 可 kill），立即返回 taskId；false（缺省）走现有同步路径。后台任务同样读 policy 注入的 `sandbox` 键走 `sandboxLaunch`（沙箱一致）。**后台任务不受 `timeoutMs` 约束**（长任务语义，靠 `task_stop` 停止）。
 
-5. **`task_output`/`task_stop` 配套工具**：静态工具（访问单例），进 `daluoTools`（与 bash 同处装配）。`task_output({task_id})` 查状态 + 输出（running=增量 / 退出=全量 + exit code）；`task_stop({task_id})` kill（SIGTERM，可选 escalate）。参数名对齐 sirius `task_id`。
+5. **`task_output`/`task_stop` 配套工具**：静态工具（访问单例），进 `daluoTools`（与 bash 同处装配）。`task_output({task_id})` 查状态 + 输出（running=增量 / 退出=全量 + exit code；不存在 → success + 提示 = 进程重启后的正常情况）；`task_stop({task_id})` kill **整个进程组**（spawn `detached` + `process.kill(-pid)`，含孙进程 npm/test 构建树，非只杀直接 shell）。参数名对齐 sirius `task_id`。
 
 6. **输出缓冲有界**：spawn 流式收集 stdout/stderr 到内存缓冲，上限（缺省 256KB）超限截断尾部（保留最新——轮询关心最新进展）+ 尾注提示。
 

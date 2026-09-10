@@ -44,6 +44,7 @@ export class BackgroundRegistry {
     const launch = opts.launch
     const child = spawn(launch?.command ?? '/bin/bash', [...(launch?.args ?? []), '-c', command], {
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
     })
     this.children.set(taskId, child)
 
@@ -58,10 +59,13 @@ export class BackgroundRegistry {
     child.stdout?.on('data', append)
     child.stderr?.on('data', append)
     child.on('error', (err) => {
+      // spawn 失败（ENOENT 等）只发 error 不发 close——必须在此清理，否则 children/profile 泄漏。
       if (task.status === 'running') {
         task.status = 'error'
         task.output += `\n[启动失败] ${err.message}`
       }
+      this.children.delete(taskId)
+      if (launch?.profilePath) void unlink(launch.profilePath).catch(() => {})
     })
     child.on('close', (code, signal) => {
       if (task.status === 'running') {
@@ -81,13 +85,19 @@ export class BackgroundRegistry {
     return this.tasks.get(taskId)
   }
 
-  /** 停止运行中任务（SIGTERM）；非运行中/不存在 → stopped:false。 */
+  /** 停止运行中任务（杀整个进程组，含孙进程）；非运行中/不存在 → stopped:false。 */
   stop(taskId: string): { stopped: boolean } {
     const task = this.tasks.get(taskId)
     const child = this.children.get(taskId)
     if (!task || task.status !== 'running' || !child) return { stopped: false }
     task.status = 'stopped'
-    child.kill('SIGTERM')
+    if (child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, 'SIGTERM') // 杀进程组（detached 组长 + 孙进程）
+      } catch {
+        child.kill('SIGTERM') // 进程组已不存在 → 退化直接杀
+      }
+    }
     return { stopped: true }
   }
 
