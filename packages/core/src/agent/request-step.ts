@@ -112,6 +112,9 @@ export function createRequestStep(): Step {
         }
       }
       if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
+      // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
+      if (log.state.planMode) parts.push({ kind: 'plan-mode', text: '当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码；制定计划后 exit_plan_mode 提交。' })
+      if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
       const block = buildContextBlock(parts)
       if (block) chatMessages = injectUserContext(chatMessages, block)
 

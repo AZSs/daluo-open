@@ -107,6 +107,22 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   return (exec) => {
     const input = (exec.input ?? {}) as Record<string, unknown>
 
+    // plan 模式只读护栏（spec/plan-mode.md）：活跃时只放行只读工具 + 只读安全 bash 命令，
+    // 其余有副作用工具 deny / 非只读 bash ask。**护栏非安全边界**（bash 重定向等残余，真边界是沙箱/OS 权限）。
+    if (exec.mode === 'plan') {
+      if (exec.meta?.readOnly) return { kind: 'allow', input }
+      if (exec.meta?.shell) {
+        const command = typeof input.command === 'string' ? input.command : ''
+        const tokens = tokenizeCommand(command)
+        const program = tokens.ok ? tokens.tokens[0] : undefined
+        if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) {
+          return { kind: 'allow', input: bashInput(input, config) }
+        }
+        return { kind: 'ask', question: `plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, input: bashInput(input, config) }
+      }
+      return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 有副作用，已拒绝（先 exit_plan_mode 提交计划）` }
+    }
+
     // bash：禁命令子串 → 逃逸 → DSL → ask 规则 → 放行（含 profile gate）
     if (exec.meta?.shell) {
       const command = typeof input.command === 'string' ? input.command : ''
