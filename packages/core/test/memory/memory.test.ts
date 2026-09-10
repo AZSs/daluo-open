@@ -224,3 +224,19 @@ describe('confidence 加权打分（spec/a4-memory.md Phase 3）', () => {
     expect(hits.map((h) => h.key)).toEqual(['high-conf', 'low-conf'])
   })
 })
+
+describe('secret 脱敏（spec/a4-memory.md Phase 5）', () => {
+  it('remember 带 API key → scrub 成 *** 写入（不落明文）', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'k', content: '我的 key 是 sk-abcdefghijklmnopqrstuvwx' })
+    const stored = m.state.facts.get('k')?.content
+    expect(stored).toContain('***')
+    expect(stored).not.toContain('sk-abcdefghijklmnopqrstuvwx')
+  })
+
+  it('纯敏感内容 → fail-closed 拒写（不落盘）', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await expect(m.remember({ key: 'k', content: 'sk-abcdefghijklmnopqrstuvwx sk-abcdefghijklmnopqrstuvwx' })).rejects.toThrow(/敏感/)
+    expect(m.state.facts.has('k')).toBe(false) // 未落盘
+  })
+})
