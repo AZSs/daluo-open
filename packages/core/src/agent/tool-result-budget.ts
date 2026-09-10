@@ -1,7 +1,7 @@
 /**
  * 工具结果统一预算（spec/result-budget.md）——预算收敛到 dispatch 统一管线。
  * 替代「各工具自封顶」贴片（bash capOutput 等）：预算/落盘/stub 一处实现，A 级单结果 + B 级每批聚合。
- * 事件日志存有界 stub = agent 决策真相；溢出文件 = 可丢弃派生缓存（不进 fold/snapshot，spec 豁免声明）。
+ * 事件日志存有界 stub = 工具结果事实（会话真相的决策形态，重放同态）；溢出文件 = 可丢弃派生缓存（不进 fold/snapshot，spec 豁免声明）。
  *
  * 自审修正（2026-09-09）：
  *  - measure 一律按 JSON.stringify 长度（模型在 to-llm 层看到的正是序列化长度，string 引号/换行转义会略大）——

@@ -1,6 +1,7 @@
 /**
  * 会话上下文预算（spec/compaction.md 演进）：token 估算 + 触发阈值。
- * daluo 无 tokenizer——按字符近似（英文 ~4 字符/token、中文更密，取 4 为保守下限），可注入精确估算。
+ * daluo 无 tokenizer——按字符近似（英文 ~4 字符/token；中文 ~1 字符/token 更密，用 4 字符/token 对中文**低估**）。
+ * 低估 → 中文长会话触发压缩偏晚，靠 overflow 400 恢复兜底 + token-estimator 实测自校准（observe 修正比值）。
  * 触发语义对齐上游 autoCompact：effective = contextWindow − min(maxOutput,20k)（给摘要/输出预留），
  * threshold = effective − buffer(13k)。这里 reserveOutputTokens/buffer 可配。
  */

@@ -35,6 +35,11 @@ describe('web_fetch 工具（fetch 注入）', () => {
     expect(await boom.run({ url: 'http://127.0.0.1/x' })).toMatchObject({ kind: 'error', message: expect.stringContaining('SSRF') })
   })
 
+  it('2xx（非 200，如 204）→ 放行（不误报 error）', async () => {
+    const tool = createWebFetchTool(async () => ({ status: 204, contentType: 'text/plain', text: '' }))
+    expect(await tool.run({ url: 'https://x/y' })).toEqual({ kind: 'success', output: '(空内容)' })
+  })
+
   it('空内容 → (空内容)', async () => {
     const tool = createWebFetchTool(ok('text/plain', '  '))
     expect(await tool.run({ url: 'https://x/y' })).toEqual({ kind: 'success', output: '(空内容)' })

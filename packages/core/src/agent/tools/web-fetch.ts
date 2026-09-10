@@ -36,7 +36,7 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
       if (!raw) return { kind: 'error', message: 'web_fetch: 缺 url' }
       try {
         const { status, contentType, text } = await fetchFn(raw)
-        if (status !== 200) return { kind: 'error', message: `web_fetch: HTTP ${status}` }
+        if (status < 200 || status >= 300) return { kind: 'error', message: `web_fetch: HTTP ${status}` }
         const ct = (contentType ?? '').split(';')[0]!.trim().toLowerCase()
         if (ct && !isTextContentType(ct)) {
           return { kind: 'error', message: `web_fetch: 不支持的内容类型 ${ct}（仅文本类）` }

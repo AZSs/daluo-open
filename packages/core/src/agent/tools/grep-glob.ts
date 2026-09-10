@@ -86,6 +86,7 @@ export const grepTool: Tool = {
     properties: {
       pattern: { type: 'string', description: '搜索正则（ripgrep regex 语法）' },
       path: { type: 'string', description: '搜索目录/文件（默认当前工作目录）' },
+      include: { type: 'string', description: '仅搜匹配此 glob 的文件（如 *.ts），等价 rg -g' },
       head_limit: {
         type: 'number',
         description: `结果条数上限（默认 ${GREP_DEFAULT_HEAD_LIMIT}；0 = 不截断）。超限截断并提示，可收窄 pattern 缩小范围。`,
@@ -97,30 +98,36 @@ export const grepTool: Tool = {
   async run(input) {
     const pattern = input.pattern as string
     const path = typeof input.path === 'string' ? input.path : undefined
+    const include = typeof input.include === 'string' ? input.include : undefined
     // head_limit 参数（模型可控，0 = 无限；缺省 250）——对齐上游 Grep head_limit
     const headLimit =
       typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
     try {
-      // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件
-      const stdout = await runRg(['--json', '-n', '--hidden', pattern], path)
+      // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件；include → 额外 -g（仅搜匹配 glob 的文件）
+      const includeArgs = include ? ['--glob', include] : []
+      const stdout = await runRg(['--json', '-n', '--hidden', ...includeArgs, pattern], path)
       const matches: GrepMatch[] = []
+      let truncated = false
       for (const line of stdout.split('\n')) {
         if (!line.trim()) continue
         try {
           const obj = JSON.parse(line) as { type?: string; data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } }
           if (obj.type === 'match' && obj.data?.path?.text) {
+            // 已满 headLimit 又见一条 match → 确有截断（不 push）；恰好 headLimit 条则 truncated=false
+            if (headLimit !== 0 && matches.length >= headLimit) {
+              truncated = true
+              break
+            }
             matches.push({
               path: obj.data.path.text,
               lineNumber: obj.data.line_number ?? 0,
               line: obj.data.lines?.text?.trim() ?? '',
             })
-            if (headLimit !== 0 && matches.length >= headLimit) break
           }
         } catch {
           // 忽略坏行
         }
       }
-      const truncated = headLimit !== 0 && matches.length >= headLimit
       const sorted = await sortByMtimeNewest(matches)
       const output = {
         matches: sorted,

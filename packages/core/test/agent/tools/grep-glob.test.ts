@@ -85,6 +85,31 @@ describe('grep head_limit', () => {
       expect(out.truncated).toBe(false)
     }
   })
+
+  it('head_limit 恰好 == 命中数 → truncated=false（不误报截断）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), Array.from({ length: 2 }, (_, i) => `hit ${i}`).join('\n'), 'utf8')
+    const result = await grepTool.run({ pattern: 'hit', path: repo, head_limit: 2 })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: unknown[]; total: number; truncated: boolean }
+      expect(out.total).toBe(2)
+      expect(out.truncated).toBe(false)
+    }
+  })
+
+  it('include 参数：仅搜匹配 glob 的文件（*.ts，跳过 .txt）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), 'const TARGET = 1\n', 'utf8')
+    await writeFile(join(repo, 'b.txt'), 'const TARGET = 999\n', 'utf8')
+    const result = await grepTool.run({ pattern: 'TARGET', path: repo, include: '*.ts' })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const matches = (result.output as { matches: { path: string }[] }).matches
+      expect(matches.some((m) => m.path.endsWith('.ts'))).toBe(true)
+      expect(matches.some((m) => m.path.endsWith('.txt'))).toBe(false)
+    }
+  })
 })
 
 describe('glob 截断', () => {

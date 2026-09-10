@@ -11,8 +11,7 @@
  * - LLM transport v1（spec/llm-transport.md，env 配置 + 非流式 chat.completions，真实冒烟通过，11 用例全绿）。
  * - 决策点可插拔 v1（spec/decision-points.md，cordis 原生 waterfall 事件，8 用例全绿）。
  * - AgentRunner v1（spec/agent-runner.md，真实单轮 agent 会话，5 用例全绿 + 真实整链冒烟通过）。
- *
- * 待长出（见 spec/ 与 TODO.md）：多轮续跑、tool 执行循环、CLI 完整形态。
+ * - 多轮续跑 / tool 执行循环 / subagent·workflow 编排 / 记忆 / policy / compaction（见 TODO.md 已完成索引）。
  */
 export { Context, Service } from '@daluo/cordis'
 
