@@ -2,7 +2,7 @@
  * request step（spec/tool-loop.md + scheduler.md §5）：dispatch before/request → 真调 LlmClient → append assistant。
  * 从 fold 态完整映射 messages（含历史 + tool result）喂 LLM（foldToLlmMessages）。
  * response 有 tool_calls → append assistant（tool-call 块）→ 去 tool-dispatch；
- * 无 tool_calls → append text → 去 detect-text-loop（文本路径插 textLoop 检测，防假完成）。
+ * 无 tool_calls → append text → end（单轮生成即停；textLoop 自愈待多段生成场景，见 spec/scheduler.md Out of Scope）。
  * LLM 错误经 on/error 决策点（plugin 可拦/改/吞）；reasoning_content 丢弃（契约决策）。
  */
 import type { Step } from '../session/scheduler/scheduler.ts'
@@ -24,7 +24,7 @@ import {
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT } from './system-prompt.ts'
 
 export function createRequestStep(): Step {
   return {
@@ -51,8 +51,10 @@ export function createRequestStep(): Step {
       const hasPlan = toolsList.some((t) => t.capability === 'plan')
       // 子代理行为指引（spec/a3-subagent.md 主动引导）：装配 subagent capability 时追加
       const hasSubagent = toolsList.some((t) => t.capability === 'subagent')
-      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent）；会话级指令不进 system（前缀字节稳定）
-      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent })
+      // workflow 行为指引（spec/workflow.md 主动引导）：装配 workflow capability 时追加
+      const hasWorkflow = toolsList.some((t) => t.capability === 'workflow')
+      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent/workflow）；会话级指令不进 system（前缀字节稳定）
+      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent, workflow: hasWorkflow })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
@@ -91,37 +93,41 @@ export function createRequestStep(): Step {
       // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
       // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
       // 组块：date（会话锚定）→ workspace 快照 → 自动相关记忆（当前提问为 query）→ 会话指令 note。
-      const parts: ContextPart[] = []
-      if (ctx.date) parts.push({ kind: 'date', text: `当前日期：${ctx.date}` })
-      if (ctx.workspace) {
-        const ws: string[] = []
-        if (ctx.workspace.cwd) ws.push(`工作目录：${ctx.workspace.cwd}`)
-        if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
-        if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
-      }
-      if (ctx.autoRecall && ctx.memorySession && ctx.memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
-        const current = [...chatMessages]
-          .reverse()
-          .find((m) => m.role === 'user' && typeof m.content === 'string')
-        const q = current && typeof current.content === 'string' ? current.content : ''
-        if (q) {
-          // 跨轮去重：会话内已注入过的 fact key 不再重复注入（compaction 后重置）
-          const fresh = ctx.autoRecall(q).filter((f) => !ctx.memorySession!.injected.has(f.key))
-          if (fresh.length > 0) {
-            for (const f of fresh) {
-              ctx.memorySession.injected.add(f.key)
-              ctx.memorySession.used += 1
+      // 只在首轮（末条=本轮 user prompt）注入：tool 循环后续轮末条是 assistant/tool，重复注入会灌批 token 且位置错。
+      const lastMessage = chatMessages[chatMessages.length - 1]
+      if (lastMessage?.role === 'user') {
+        const parts: ContextPart[] = []
+        if (ctx.date) parts.push({ kind: 'date', text: `当前日期：${ctx.date}` })
+        if (ctx.workspace) {
+          const ws: string[] = []
+          if (ctx.workspace.cwd) ws.push(`工作目录：${ctx.workspace.cwd}`)
+          if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
+          if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
+        }
+        if (ctx.autoRecall && ctx.memorySession && ctx.memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
+          const current = [...chatMessages]
+            .reverse()
+            .find((m) => m.role === 'user' && typeof m.content === 'string')
+          const q = current && typeof current.content === 'string' ? current.content : ''
+          if (q) {
+            // 跨轮去重：会话内已注入过的 fact key 不再重复注入（compaction 后重置）
+            const fresh = ctx.autoRecall(q).filter((f) => !ctx.memorySession!.injected.has(f.key))
+            if (fresh.length > 0) {
+              for (const f of fresh) {
+                ctx.memorySession.injected.add(f.key)
+                ctx.memorySession.used += 1
+              }
+              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
             }
-            parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
           }
         }
+        if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
+        // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
+        if (log.state.planMode) parts.push({ kind: 'plan-mode', text: '当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码；制定计划后 exit_plan_mode 提交。' })
+        if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
+        const block = buildContextBlock(parts)
+        if (block) chatMessages = injectUserContext(chatMessages, block)
       }
-      if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
-      // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
-      if (log.state.planMode) parts.push({ kind: 'plan-mode', text: '当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码；制定计划后 exit_plan_mode 提交。' })
-      if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
-      const block = buildContextBlock(parts)
-      if (block) chatMessages = injectUserContext(chatMessages, block)
 
       const pending = { messages: chatMessages, model: llm.model }
       const request = dispatchRequestPoint(decision, pending)

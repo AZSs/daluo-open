@@ -47,6 +47,9 @@ export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_pla
 /** 子代理行为指引（装配 subagent 工具时追加——并行探索 + 长任务异步 + 续写）。 */
 export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 subagent_query/subagent_stop/subagent_send。并行探索不同文件/方案用 subagent；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，用 subagent_query 查结果、subagent_send 续写（在已完成子代理的上下文上继续，不必重新探索）、subagent_stop 停止。`
 
+/** workflow 行为指引（装配 workflow 工具时追加——声明式 DAG 编排，多独立任务 + 依赖关系时用）。 */
+export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具（声明式 DAG：nodes + dependsOn 依赖边）。面对「多个独立子任务 + 依赖关系」的任务（并行探索多文件再汇总、上游产出喂下游），用 workflow 一次声明 nodes 与 dependsOn，由确定性调度器并行 fan-out + 依赖 join + 失败传播（上游失败 → 下游自动跳过），比逐个调 subagent 更确定、更省往返。无依赖的简单并行探索才用多个 subagent。`
+
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
@@ -58,6 +61,8 @@ export interface SystemPromptOpts {
   plan?: boolean
   /** 装配 subagent 工具时追加 subagent 模块。 */
   subagent?: boolean
+  /** 装配 workflow 工具时追加 workflow 模块。 */
+  workflow?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -78,6 +83,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.goal) parts.push(GOAL_PROMPT)
   if (opts.plan) parts.push(PLAN_PROMPT)
   if (opts.subagent) parts.push(SUBAGENT_PROMPT)
+  if (opts.workflow) parts.push(WORKFLOW_PROMPT)
   return parts.join('\n\n')
 }
 

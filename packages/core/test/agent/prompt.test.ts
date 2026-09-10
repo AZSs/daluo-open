@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT } from '../../src/agent/request-step.ts'
+import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT } from '../../src/agent/request-step.ts'
 import { buildContextBlock, contextNotePart, injectUserContext } from '../../src/agent/context-block.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 import { Context } from '@daluo/cordis'
@@ -288,5 +288,16 @@ describe('SUBAGENT_PROMPT（装配 subagent 工具时追加，静态 system 稳�
     // 缺省（不装配 subagent）不含——静态前缀字节稳定
     expect(assembleSystemPrompt({})).not.toContain('subagent_query')
     expect(SUBAGENT_PROMPT).toContain('run_in_background')
+  })
+})
+
+describe('WORKFLOW_PROMPT（装配 workflow 工具时追加，静态 system 稳定性）', () => {
+  it('assembleSystemPrompt({workflow:true}) 含工作流编排模块，缺省不含', () => {
+    expect(assembleSystemPrompt({ workflow: true })).toContain('nodes')
+    expect(assembleSystemPrompt({ workflow: true })).toContain('dependsOn')
+    // 缺省（不装配 workflow）不含——静态前缀字节稳定
+    expect(assembleSystemPrompt({})).not.toContain('dependsOn')
+    expect(WORKFLOW_PROMPT).toContain('workflow')
+    expect(WORKFLOW_PROMPT).toContain('dependsOn')
   })
 })

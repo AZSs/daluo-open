@@ -146,4 +146,26 @@ describe('workflow 真 AgentRunner（enableWorkflow + 事件溯源 + 单层防�
     const { daluoTools } = await import('../../src/agent/tools/index.ts')
     expect(daluoTools.some((t) => t.name === 'workflow')).toBe(false)
   })
+
+  it('enableWorkflow → system 装配 WORKFLOW_PROMPT（capability 引导接线，防"工具造好但没 prompt 引导"）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-prompt-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      let capturedSystem = ''
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as { messages: { role: string; content: string }[] }
+        capturedSystem = body.messages.find((m) => m.role === 'system')?.content ?? ''
+        return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), { status: 200 })
+      })
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+      await new AgentRunner().run({ prompt: '编排', sessionId: 's1', logFile, llm, decision, tools: [], enableWorkflow: true })
+
+      expect(capturedSystem).toContain('dependsOn') // WORKFLOW_PROMPT 引导词
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

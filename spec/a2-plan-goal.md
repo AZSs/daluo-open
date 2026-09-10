@@ -105,6 +105,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 - **静态 system 前缀不漂**：会话级指令（原 task/extraSystem）**移出 system**——system = core+行为模块+memory（会话内字节稳定，prompt-cache 友好）；对齐 claudecode「运行位不进静态前缀」。
 - **动态 context 块（agent/context-block.ts）**：会话指令/附注作为独立 `role:user` 块（`[context:kind]` 标记、单块 4000 字符预算、截断提示）**前置到当前 user turn 之前**，对齐 claudecode attachments 挂最近 user 停止点后的次序；纯进程内组装，不落事件日志。
+  **只在首轮注入**（末条=本轮 user prompt）：tool 循环后续轮末条是 assistant/tool，重复注入会灌批 token 且把块错落到 tool result 后（被误读为新 user 指令）。`injectUserContext` 前插到「最近的 user 消息」之前（末条非 user 时回溯，不 push 末尾）。
 - request step：预算压缩循环后注入（动态块不计历史预算）；`RunInput.extraSystem` 语义 = 会话指令（走动态块，非 system）。
 - prompt.test：assemble 不再含 task + context-block 构造/注入/截断 3 + 集成断言（system 不含指令、块前置 user、日志无此块）。参考：claudecode 静态段 cache_control 语义 + 动态全走 user 附件。
 
