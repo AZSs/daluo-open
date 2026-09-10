@@ -94,6 +94,11 @@
   - remember/recall 工具工厂注入 MemoryLog；request-step 装配记忆工具时拼接 MEMORY_PROMPT（先 recall 后干活/获知约定 remember）；CLI run/chat 建 store 组 tools
   - memory.test 9 + memory-tools.test 4 全绿；跨会话 E2E：会话 A remember → 会话 B（新 logFile + 新 restore）recall 真取到（决定性 tool/result 断言）；memory.smoke skipIf 真 key——**真 key 验收通过（2026-09-09：会话1 remember → 会话2 recall 引用，reply 含 SMOKE_PROBE_VALUE，8.4s）**
   - **记忆形态：单层项目记忆**（会话记忆=EventLog 已有；项目记忆 v1 flat 键值，无分层/无向量——分层留 spec Out of Scope，锚点场景到再长）
+- [x] **A5 workflow 声明式 DAG 编排** — `spec/workflow.md`，commit `dffb4db`
+  - 声明式 DAG（nodes + dependsOn 纯数据，非脚本/非硬编码分支——对齐 dsh agent-team，否掉 sirius 脚本 fan-out）
+  - 确定性调度器 orchestrator（validate 无环 → 拓扑分波 → 波内并行 → barrier join → 失败传播 skipped）
+  - 事件溯源：workflow/start + workflow/end 进日志（node 执行复用 subagent/start+report，subagentId=workflowId/nodeId）；fold 忽略（对齐 subagent）
+  - 硬闸 node 数/并发 fail loud；单层防线 enableWorkflow 默认 false；CLI run/chat/tui/server 开启
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
