@@ -15,7 +15,7 @@ import { buildSummaryMessages, extractSummary, historyToText } from '../session/
 import { isContextOverflowError } from '../llm/retry.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
-import { REMEMBER, RECALL } from './tools/names.ts'
+import { REMEMBER, RECALL, TODO_WRITE } from './tools/names.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import {
   buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, type ContextPart,
@@ -26,6 +26,7 @@ export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
 export { MEMORY_PROMPT } from './system-prompt.ts'
+export { TODO_PROMPT } from './system-prompt.ts'
 
 export function createRequestStep(): Step {
   return {
@@ -44,8 +45,10 @@ export function createRequestStep(): Step {
       const toolsList = Object.values(ctx.tools ?? {})
       // 记忆行为指引（spec/a4-memory.md）：装配 remember/recall 时追加
       const hasMemory = toolsList.some((t) => t.name === REMEMBER || t.name === RECALL)
-      // 组装静态 system（core + 行为模块 + memory）；会话级指令不进 system（前缀字节稳定）
-      const systemContent = assembleSystemPrompt({ memory: hasMemory })
+      // 待办行为指引（spec/todo.md）：装配 todo_write 时追加
+      const hasTodo = toolsList.some((t) => t.name === TODO_WRITE)
+      // 组装静态 system（core + 行为模块 + memory/todo）；会话级指令不进 system（前缀字节稳定）
+      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]

@@ -86,11 +86,11 @@ sirius-base 用 `tool/call` 事件建 entry——**daluo 契约没有 tool/call 
 
 - JSONL 存储层 append/load/读文件（另 spec）。
 - compaction / snapshot / seq 缺口容忍（后续 spec；fold 已不校验 seq）。
-- turn/step/goal/task/subagent 等事件与投影字段（契约未含）。
+- turn/step/goal/task 等事件与投影字段（契约未含）；subagent/compaction/todo 已随各自模块演进加入投影（见 spec/a3-subagent.md / compaction.md / todo.md）。
 - delta 的渲染消费。
 
 ## Further Notes
 
-- **模块化节奏（用户原则）**：daluo 的建/改一律一个模块一个模块来，不一次铺整片。本 spec 只投影 v1 5 事件能表达的事实——turn/step/goal/task/compaction 等一概不进，等契约真加对应事件、对应消费模块时才逐模块长出。后续模块 spec 遵循同样节奏。
+- **模块化节奏（用户原则）**：daluo 的建/改一律一个模块一个模块来，不一次铺整片。本 spec 只投影 v1 5 事件能表达的事实——turn/step/goal/task 等一概不进；compaction/subagent/todo 已随契约演进（spec/compaction.md / a3-subagent.md / todo.md）逐模块长入 fold。后续模块 spec 遵循同样节奏。
 - fold 是确定性纯函数——测试里严禁 mock 时间/IO，保证「同输入同输出」由用例直接证明。
 - tool 关联的「扫描 assistant 消息建 entry」是本设计与 sirius-base（独立 tool/call 事件）的最大差异点，源自 daluo 契约没有 tool/call 事件。

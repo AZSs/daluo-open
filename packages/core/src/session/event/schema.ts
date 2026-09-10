@@ -92,6 +92,22 @@ export const SubagentReportSchema = BaseEventSchema.extend({
   result: z.string(),
 })
 
+/** 待办条目（todo/update 的整表载荷）。status 三态：pending/in_progress/completed。 */
+export const TodoSchema = z.object({
+  id: z.string(),
+  content: z.string(),
+  status: z.enum(['pending', 'in_progress', 'completed']),
+})
+
+/**
+ * todo/update（演进加入，spec/todo.md）：agent 进度清单——**全量替换语义**（幂等），
+ * fold 整表覆盖 `state.todos`（非差分合并）。LLM 计划是模型产物、非日志确定函数 → 必须落日志（原则①）。
+ */
+export const TodoUpdateSchema = BaseEventSchema.extend({
+  type: z.literal('todo/update'),
+  todos: z.array(TodoSchema),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -101,6 +117,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   CompactionSummarySchema,
   SubagentStartSchema,
   SubagentReportSchema,
+  TodoUpdateSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -113,6 +130,8 @@ export type ToolResult = z.infer<typeof ToolResultSchema>
 export type CompactionSummary = z.infer<typeof CompactionSummarySchema>
 export type SubagentStart = z.infer<typeof SubagentStartSchema>
 export type SubagentReport = z.infer<typeof SubagentReportSchema>
+export type Todo = z.infer<typeof TodoSchema>
+export type TodoUpdate = z.infer<typeof TodoUpdateSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

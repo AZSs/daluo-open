@@ -203,3 +203,36 @@ describe('foldSession fail loud 与增量忽略', () => {
     expect(withSubagent).toEqual(before) // 不投影：主会话 messages 无需子代理中间态
   })
 })
+
+describe('foldSession todo 投影（spec/todo.md 演进）', () => {
+  const ev = (type: string, extra: Record<string, unknown>): SessionEvent =>
+    ({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type, ...extra }) as SessionEvent
+
+  it('todo/update 整表覆盖 state.todos（最新一份胜出）', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('todo/update', { todos: [{ id: 'a', content: '1', status: 'pending' }] }),
+      ev('todo/update', { todos: [{ id: 'a', content: '1', status: 'completed' }, { id: 'b', content: '2', status: 'pending' }] }),
+    ])
+    expect(s.todos).toEqual([
+      { id: 'a', content: '1', status: 'completed' },
+      { id: 'b', content: '2', status: 'pending' },
+    ])
+  })
+
+  it('compaction 后 todos 仍在（不被折叠触碰——钉死「tool-call 反推会丢」的设计理由）', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('message/user', { content: 'hi' }),
+      ev('message/assistant', { content: [{ type: 'text', text: 'ok' }] }),
+      ev('todo/update', { todos: [{ id: 'a', content: '1', status: 'in_progress' }] }),
+      ev('compaction/summary', { summary: '折叠', keepMessages: 1, shadowedToolCallIds: [] }),
+    ])
+    expect(s.todos).toEqual([{ id: 'a', content: '1', status: 'in_progress' }])
+    expect(s.messages.length).toBeLessThan(3) // 确实折叠了
+  })
+
+  it('空态 todos 为 []', () => {
+    expect(foldSession([]).todos).toEqual([])
+  })
+})

@@ -2,7 +2,7 @@
  * 会话真相投影 fold v1（spec: spec/fold.md）。
  * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
  */
-import type { SessionEvent, ContentPart } from './event/schema.ts'
+import type { SessionEvent, ContentPart, Todo } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
@@ -31,12 +31,15 @@ export interface FoldedSession {
   sessionId?: string
   messages: SessionMessage[]
   toolCalls: Map<string, ToolCallState>
+  /** agent 进度清单（todo/update 最新整表；compaction 不触碰——见 foldEvent 的 todo/update case）。 */
+  todos: Todo[]
 }
 
 export function emptySession(): FoldedSession {
   return {
     messages: [],
     toolCalls: new Map(),
+    todos: [],
   }
 }
 
@@ -96,6 +99,12 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'subagent/report':
       // 子代理生命周期记录（spec/a3-subagent.md）：不进主会话 messages 投影——
       // 子代理中间态非主消息，结果经 report 文本由主代理消费。日志可审计可重放。
+      return state
+    case 'todo/update':
+      // 进度清单（spec/todo.md）：整表覆盖（全量替换语义，幂等）。
+      // 关键：compaction 会 toolCalls.delete + messages 替换，但 todos 是 fold 自有字段、不被触碰——
+      // 故「从 tool-call input 反推 todo」在压缩后会丢，只有这里的显式投影字段跨压缩存活。
+      state.todos = event.todos
       return state
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
