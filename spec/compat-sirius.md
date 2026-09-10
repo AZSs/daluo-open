@@ -14,7 +14,7 @@
 | tool_search（延迟工具 schema） | 缺口 | daluo 工具少，暂不需 deferred |
 | task（生命周期+progress.md） | ◐ todo_write（批2 `34d6ac5`，todo/update 事件） | goal 在批4；progress.md 不做 |
 | actor（subagent run/spawn/status/…） | ◐ subagent 工具（run 同步） | spawn 异步/wait/cancel/send 缺口 |
-| workflow（脚本并行 fan-out） | ❌ 无 | = 大罗 ultracode 式编排，另行决策 |
+| workflow（脚本并行 fan-out） | ✅ 有（批6，`spec/workflow.md`） | **声明式 DAG + 确定性调度 + 事件溯源**（对齐 dsh agent-team，非脚本 fan-out——脚本违反三原则③） |
 | plan_enter/plan_exit | ❌ 无 | **工具对齐批4**：plan/exit_plan_mode（工具对 + 只读策略门）；goal 驱动循环仍不做（A2 保持） |
 | question / ask_user_question | ✅ ask_user_question（批2 `f2588f5`，askQuestion 通道 + chat readline） | tui/server 通道留 Out of Scope |
 | memory search（四 scope） | ◐ remember/recall（project 单 scope） | global/session/cc + 巩固缺口（分层栈演进路径已记 spec/a4） |
@@ -34,8 +34,9 @@
 
 ## C. 多 agent / 编排
 - ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。
-- ❌ actor spawn 异步 / workflow 并行 fan-out / resume-interrupt / 并行多 subagent 编排 / goal-round-driver。
-- daluo 判据已过（真 LLM 自主调 subagent）；异步编排是产品增长点（workflow 另行决策）。
+- ✅ workflow 声明式 DAG 编排（批6 `spec/workflow.md`）——并行 fan-out + 依赖 join + 失败传播 + 事件溯源 fold 回放。
+- ❌ actor spawn 异步 / resume-interrupt / 并行多 subagent 编排（LLM 自主）/ goal-round-driver。
+- daluo 判据已过（真 LLM 自主调 subagent）；异步编排（spawn 异步 / 可恢复 jobs）是产品增长点。
 
 ## D. 权限与安全（daluo 最真实缺口面）
 | sirius 项 | daluo 状态 |
