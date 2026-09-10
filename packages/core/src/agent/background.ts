@@ -49,7 +49,7 @@ export class BackgroundRegistry {
     this.children.set(taskId, child)
 
     const append = (chunk: Buffer): void => {
-      if (task.output.length >= BACKGROUND_MAX_BUFFER_CHARS) return // 已满，丢弃后续
+      // 持续滑动窗口：超限截断尾部（保留最新）——轮询关心最新进展，不能满后冻结丢弃后续
       task.output += chunk.toString()
       if (task.output.length > BACKGROUND_MAX_BUFFER_CHARS) {
         task.output = task.output.slice(-BACKGROUND_MAX_BUFFER_CHARS)

@@ -7,7 +7,7 @@
 import { open, readFile } from 'node:fs/promises'
 
 import { z } from 'zod'
-import { DALUO_FORMAT_VERSION } from '../session/storage/jsonl.ts'
+import { DALUO_FORMAT_VERSION, parseVersionHeader } from '../session/storage/jsonl.ts'
 
 /** memory/write：记一条项目约定（key 语义键如 'test-cmd'；content 约定正文）。 */
 const MemoryWriteSchema = z.object({
@@ -61,19 +61,29 @@ function versionHeader(): string {
   return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
 }
 
-/** append 一行 JSONL（空文件先写版本头；fsync 后返回，失败抛错不吞）。 */
+/** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。 */
 async function writeEventLine(file: string, line: string): Promise<void> {
   const handle = await open(file, 'a')
+  const before = await handle.stat()
+  let success = false
   try {
-    if ((await handle.stat()).size === 0) await handle.write(versionHeader())
+    if (before.size === 0) await handle.write(versionHeader())
     await handle.write(line)
     await handle.sync()
+    success = true
   } finally {
+    if (!success) {
+      try {
+        await handle.truncate(before.size)
+      } catch {
+        // 回滚失败时仍把原始写错误抛给调用方。
+      }
+    }
     await handle.close()
   }
 }
 
-/** load 全部事件行（版本头剥离；ENOENT → []；损坏行 → throw fail loud）。 */
+/** load 全部事件行（版本头剥离 + 宽容回退 + 超版本 fail loud；ENOENT → []；损坏行 → throw）。 */
 async function loadMemoryEvents(file: string): Promise<MemoryEventType[]> {
   let text: string
   try {
@@ -83,8 +93,21 @@ async function loadMemoryEvents(file: string): Promise<MemoryEventType[]> {
     throw error
   }
   const lines = text.split('\n')
+  let startIdx = 0
+  const firstLine = lines[0]
+  if (firstLine !== undefined) {
+    const headerVersion = parseVersionHeader(firstLine)
+    if (headerVersion !== undefined) {
+      if (headerVersion > DALUO_FORMAT_VERSION) {
+        throw new Error(
+          `memory log "${file}" has format version ${headerVersion}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
+        )
+      }
+      startIdx = 1
+    }
+  }
   const events: MemoryEventType[] = []
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i]
     if (line === undefined || line.trim() === '') continue
     try {

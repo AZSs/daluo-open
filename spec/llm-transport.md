@@ -101,7 +101,7 @@ export class LlmClient {
 - **retryable 判定** `isRetryableStatus`：408/409/429/529/>=500；其余 4xx 硬错不重试。`LlmHttpError(status, retryAfterMs?)` 携带分类信息（不靠 message 文本）。
 - **超时/外部 abort 不可重试**：整体超时主动 abort → `LlmTimeoutError`（fail fast）；用户 abort（AbortError）→ 不重试。其余网络错误（ECONNRESET/TypeError）→ 视可重试（对齐上游 APIConnectionError）。
 - **退避**：`backoffMs = min(base×2^(attempt-1), 32s) + jitter 0–25%`；`Retry-After` 头（整数秒）直取毫秒优先于退避。
-- **循环** `withRetry`：每轮开头查 abort；sleep abort-aware；`maxRetries` 默认 2（可配），耗尽抛最后错误。abort-aware sleep/退避纯函数 rand 注入可测。
+- **循环** `withRetry`：每轮开头查 abort；sleep abort-aware；`maxRetries` 默认 2（可配），耗尽抛最后错误。abort-aware sleep/退避纯函数 rand 注入可测。**client 集成层接线**：`fetchWithRetry` 把 `options.signal` 传入 `withRetry`（否则退避 sleep 期间外部 abort 不打断、须等满退避）。
 
 ### 模型 fallback（capacity 逐模型整轮重发）
 

@@ -110,4 +110,20 @@ describe('LlmClient.complete', () => {
     const call = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]!
     expect((call as [string])[0]).toBe('https://x.com/v1/chat/completions')
   })
+
+  it('退避 sleep 期间外部 abort → 立即 AbortError（signal 接入 withRetry，不等满退避）', async () => {
+    // fetch 恒返回 429（retryable）→ 进入指数退避 sleep
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ error: 'rate limit' }), { status: 429, headers: { 'Content-Type': 'application/json' } }),
+    ) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock, 120_000, { maxRetries: 5, baseDelayMs: 60_000 }) // 长退避：abort 打断 vs 等满退避可区分
+    const controller = new AbortController()
+
+    const promise = client.complete([{ role: 'user', content: 'x' }], { signal: controller.signal })
+    // 等第一次 fetch 返回 429、进入退避 sleep
+    await new Promise((r) => setTimeout(r, 20))
+    controller.abort()
+
+    await expect(promise).rejects.toThrow(/Abort/)
+  })
 })

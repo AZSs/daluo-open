@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { backgroundRegistry, resetBackgroundRegistry } from '../../src/agent/background.ts'
+import { backgroundRegistry, resetBackgroundRegistry, BACKGROUND_MAX_BUFFER_CHARS } from '../../src/agent/background.ts'
 
 /** 后台任务 registry（spec/bash-background.md）：真进程 spawn + 输出收集 + stop；进程内运行态豁免。 */
 
@@ -81,5 +81,17 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it('产出 >256KB → truncated=true + 滑动窗口保留最新（不冻结在首次溢出）', async () => {
+    const reg = backgroundRegistry()
+    // 产出 0..99999 递增数字（约 488KB > 256KB）
+    const { taskId } = reg.spawn('node -e "for(let i=0;i<100000;i++)console.log(i)"')
+    await waitFor(() => reg.get(taskId)?.status === 'completed', 15000)
+    const task = reg.get(taskId)!
+    expect(task.truncated).toBe(true)
+    expect(task.output.length).toBeLessThanOrEqual(BACKGROUND_MAX_BUFFER_CHARS)
+    // 滑动窗口保留最新：尾部含最后数字 99999；冻结（保留前 256KB）则不含 99999
+    expect(task.output).toContain('99999')
   })
 })

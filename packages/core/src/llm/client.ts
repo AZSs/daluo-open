@@ -346,6 +346,7 @@ export class LlmClient {
       baseDelayMs: this.baseDelayMs,
       isRetryable: isRetryableError,
       retryAfterMs: (err) => (err instanceof LlmHttpError ? err.retryAfterMs : undefined),
+      signal: options.signal, // 外部 abort（subagent stop）在退避 sleep 期间也打断（withRetry abort-aware sleep）
       attempt: () => this.fetchOnce(messages, options),
     }
     return withRetry(retryOpts)

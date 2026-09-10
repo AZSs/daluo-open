@@ -1,4 +1,4 @@
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -96,6 +96,19 @@ describe('MemoryLog append + fold', () => {
     expect(m.recall('NPM')).toHaveLength(2) // content 匹配大小写不敏感
     expect(m.recall('LINT')).toHaveLength(1)
     expect(m.recall('不存在词')).toEqual([])
+  })
+
+  it('版本头 > 当前 → restore 抛「需升级」（对齐 session 存储层）', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    await writeFile(file, '{"$daluoFormat": 2}\n{"seq":1,"ts":"2026-09-09T00:00:00.000Z","type":"memory/write","key":"k","content":"c"}\n', 'utf8')
+    await expect(MemoryLog.restore(file)).rejects.toThrow(/需升级/)
+  })
+
+  it('无版本头（老文件）→ 从第 1 行起读（宽容回退，不丢首事件）', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    await writeFile(file, '{"seq":1,"ts":"2026-09-09T00:00:00.000Z","type":"memory/write","key":"k","content":"c"}\n', 'utf8')
+    const m = await MemoryLog.restore(file)
+    expect(m.state.facts.get('k')?.content).toBe('c')
   })
 })
 
