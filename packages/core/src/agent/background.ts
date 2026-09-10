@@ -1,0 +1,110 @@
+/**
+ * 后台任务 registry（spec/bash-background.md）：bash run_in_background + task_output/task_stop 的承载。
+ * **进程内运行态（原则①豁免）**——进程死即灭、不需冷恢复，不进事件日志、不参与 fold/snapshot/compaction。
+ * 模块级单例（进程级共享，对齐 sandbox 的 platformSandboxKind 模块级 cached 先例）+ reset 供测试隔离。
+ * taskId 进程级递增唯一（task-1/task-2/…，非 Date.now 防同毫秒撞号）。
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { unlink } from 'node:fs/promises'
+
+/** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
+export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
+
+export interface BackgroundTask {
+  taskId: string
+  status: 'running' | 'completed' | 'stopped' | 'error'
+  /** 累积的 stdout/stderr（有界，超限截断尾部）。 */
+  output: string
+  /** 自然退出时的 exit code（stop 杀掉时无）。 */
+  exitCode?: number
+  /** 输出超限截断过（task_output 渲染时提示）。 */
+  truncated?: boolean
+  startedAt: string
+}
+
+/** 沙箱启动参数（bash 工具把 sandboxLaunch 结果透传进来；undefined = 裸 /bin/bash）。 */
+export interface BackgroundLaunch {
+  command: string
+  args: string[]
+  profilePath?: string
+}
+
+export class BackgroundRegistry {
+  private readonly tasks = new Map<string, BackgroundTask>()
+  private readonly children = new Map<string, ChildProcess>()
+  private seq = 0
+
+  /** 启动后台任务（同步返回 taskId，进程异步跑）。 */
+  spawn(command: string, opts: { cwd?: string; launch?: BackgroundLaunch } = {}): { taskId: string } {
+    this.seq += 1
+    const taskId = `task-${this.seq}`
+    const task: BackgroundTask = { taskId, status: 'running', output: '', startedAt: new Date().toISOString() }
+    this.tasks.set(taskId, task)
+
+    const launch = opts.launch
+    const child = spawn(launch?.command ?? '/bin/bash', [...(launch?.args ?? []), '-c', command], {
+      ...(opts.cwd ? { cwd: opts.cwd } : {}),
+    })
+    this.children.set(taskId, child)
+
+    const append = (chunk: Buffer): void => {
+      if (task.output.length >= BACKGROUND_MAX_BUFFER_CHARS) return // 已满，丢弃后续
+      task.output += chunk.toString()
+      if (task.output.length > BACKGROUND_MAX_BUFFER_CHARS) {
+        task.output = task.output.slice(-BACKGROUND_MAX_BUFFER_CHARS)
+        task.truncated = true
+      }
+    }
+    child.stdout?.on('data', append)
+    child.stderr?.on('data', append)
+    child.on('error', (err) => {
+      if (task.status === 'running') {
+        task.status = 'error'
+        task.output += `\n[启动失败] ${err.message}`
+      }
+    })
+    child.on('close', (code, signal) => {
+      if (task.status === 'running') {
+        // 自然退出（非 stop 打断）
+        task.status = code === 0 ? 'completed' : 'error'
+        task.exitCode = code ?? undefined
+        if (signal) task.output += `\n[信号退出 ${signal}]`
+      }
+      this.children.delete(taskId)
+      if (launch?.profilePath) void unlink(launch.profilePath).catch(() => {})
+    })
+
+    return { taskId }
+  }
+
+  get(taskId: string): BackgroundTask | undefined {
+    return this.tasks.get(taskId)
+  }
+
+  /** 停止运行中任务（SIGTERM）；非运行中/不存在 → stopped:false。 */
+  stop(taskId: string): { stopped: boolean } {
+    const task = this.tasks.get(taskId)
+    const child = this.children.get(taskId)
+    if (!task || task.status !== 'running' || !child) return { stopped: false }
+    task.status = 'stopped'
+    child.kill('SIGTERM')
+    return { stopped: true }
+  }
+
+  list(): BackgroundTask[] {
+    return [...this.tasks.values()]
+  }
+}
+
+let singleton: BackgroundRegistry | undefined
+
+/** 进程级单例（进程内所有会话共享；进程死即灭——豁免语义）。 */
+export function backgroundRegistry(): BackgroundRegistry {
+  if (!singleton) singleton = new BackgroundRegistry()
+  return singleton
+}
+
+/** 重置单例（测试隔离用）。 */
+export function resetBackgroundRegistry(): void {
+  singleton = undefined
+}

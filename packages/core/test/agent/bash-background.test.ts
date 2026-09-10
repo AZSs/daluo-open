@@ -1,0 +1,97 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@daluo/cordis'
+import { bashTool } from '../../src/agent/tools/bash.ts'
+import { taskOutputTool, taskStopTool } from '../../src/agent/tools/task.ts'
+import { resetBackgroundRegistry } from '../../src/agent/background.ts'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+
+/** bash run_in_background + task_output/stop 全链路（spec/bash-background.md）：真进程 + registry 豁免。 */
+
+beforeEach(() => resetBackgroundRegistry())
+afterEach(() => resetBackgroundRegistry())
+
+function taskIdOf(output: string): string {
+  const m = output.match(/task-\d+/)
+  if (!m) throw new Error(`未找到 taskId：${output}`)
+  return m[0]
+}
+
+const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
+  ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
+
+describe('bash run_in_background + task_output/stop（工具级）', () => {
+  it('run_in_background 立即返回 taskId（不阻塞）', async () => {
+    const bg = await bashTool.run({ command: 'sleep 1 && echo late', run_in_background: true })
+    expect(bg.kind).toBe('success')
+    const out = String(bg.kind === 'success' ? bg.output : '')
+    expect(out).toMatch(/task-\d+/)
+    expect(out).toContain('已启动后台任务')
+  })
+
+  it('task_output：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0', async () => {
+    const bg = await bashTool.run({ command: 'sleep 0.3 && echo done', run_in_background: true })
+    const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
+    const q0 = await taskOutputTool.run({ task_id: taskId })
+    expect(String(q0.kind === 'success' ? q0.output : '')).toContain('运行中')
+    await new Promise((r) => setTimeout(r, 600)) // 等后台进程自然退出
+    const q1 = await taskOutputTool.run({ task_id: taskId })
+    const text1 = String(q1.kind === 'success' ? q1.output : '')
+    expect(text1).toContain('已完成')
+    expect(text1).toContain('done')
+    expect(text1).toContain('exit 0')
+  })
+
+  it('task_stop 停止运行中任务；task_output 查不存在 → 提示', async () => {
+    const bg = await bashTool.run({ command: 'sleep 10', run_in_background: true })
+    const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
+    const stop = await taskStopTool.run({ task_id: taskId })
+    expect(String(stop.kind === 'success' ? stop.output : '')).toContain('已停止')
+    const q = await taskOutputTool.run({ task_id: taskId })
+    expect(String(q.kind === 'success' ? q.output : '')).toContain('已停止')
+    const missing = await taskOutputTool.run({ task_id: 'task-999' })
+    expect(String(missing.kind === 'success' ? missing.output : '')).toContain('不存在')
+  })
+})
+
+describe('后台任务 registry 豁免（原则①）', () => {
+  it('真 AgentRunner：run_in_background → task_output → 只有 tool/result 落日志，无后台任务专属事件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-bg-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      let i = 0
+      const fetchMock = vi.fn(async () => {
+        const r = [
+          { toolCalls: [call('c1', 'bash', { command: 'sleep 0.2 && echo bg-done', run_in_background: true })] },
+          { toolCalls: [call('c2', 'task_output', { task_id: 'task-1' })] },
+          { content: '后台任务已启动' },
+        ][Math.min(i, 2)]!
+        i += 1
+        return new Response(JSON.stringify({
+          choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+        }), { status: 200 })
+      })
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+      await new AgentRunner().run({ prompt: '后台跑', sessionId: 's1', logFile, llm, decision, tools: [bashTool, taskOutputTool, taskStopTool] })
+
+      const log = await EventLog.restore(logFile)
+      const results = log.snapshot().filter((e) => e.type === 'tool/result')
+      // 工具调用真相落日志（可重放）
+      expect(results.some((e) => String(e.output).includes('已启动后台任务'))).toBe(true)
+      expect(results.some((e) => String(e.output).includes('task-1'))).toBe(true)
+      // 无后台任务专属事件（豁免——registry 是进程内运行态，不进日志）
+      const types = log.snapshot().map((e) => e.type as string)
+      expect(types).not.toContain('task/start')
+      expect(types).not.toContain('task/update')
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

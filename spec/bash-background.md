@@ -1,0 +1,35 @@
+# bash 后台任务（工具对齐批次 5）
+
+> 状态：**accepted（已实现，typecheck 0 错 + 全量测试绿）**。参考 sirius bash-background（`task_output`/`task_stop`）、claudecode `Bash run_in_background` + BashOutput/KillShell。**无新 SessionEvent**——后台任务进程是原则①豁免的「进程内运行态」。
+
+## Problem Statement
+
+agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟级）并**异步等待**——不能同步阻塞（bash 同步等会撞 timeout）。需要三件套：`bash run_in_background` 启动后台任务返回 taskId → `task_output` 轮询输出/状态 → `task_stop` 停止。
+
+## 关键决策
+
+1. **后台任务 = 进程内运行态（原则①豁免）**：后台任务 registry（taskId → 子进程句柄 + 缓冲输出 + 状态）是「进程死即灭、不需冷恢复」的进程内运行态，**豁免进事件日志**——不复刻、不投影、不参与 fold/snapshot/compaction（对齐 CLAUDE.md 原则①豁免条款）。
+
+2. **豁免边界（区分「豁免什么 / 不豁免什么」）**：豁免的是「进程句柄 + 输出缓冲」这个运行态；**工具调用真相仍进日志**——`bash run_in_background` 的 tool/result 记「已启动 taskId」、`task_output` 的 tool/result 记「当前输出」、`task_stop` 的 tool/result 记「已停止」。进程重启后日志重放会看到「已启动 taskId」但 registry 空 → `task_output` 返回「任务不存在」= 预期（后台任务不承诺跨进程恢复）。
+
+3. **registry 模块级单例**（进程级共享，对齐 sandbox 的 `platformSandboxKind` 模块级 `cached` 先例）：bash/task_output/task_stop 三工具访问同一单例；暴露 `reset` 供测试隔离。taskId **进程级递增唯一**（`task-1`/`task-2`/…，非 `Date.now` 防同毫秒撞号）。
+
+4. **bash 加 `run_in_background` 参数**（对齐 claudecode 参数名）：true 时 `spawn`（非 `execFile`——需流式收集输出 + 可 kill），立即返回 taskId；false（缺省）走现有同步路径。后台任务同样读 policy 注入的 `sandbox` 键走 `sandboxLaunch`（沙箱一致）。
+
+5. **`task_output`/`task_stop` 配套工具**：静态工具（访问单例），进 `daluoTools`（与 bash 同处装配）。`task_output({task_id})` 查状态 + 输出（running=增量 / 退出=全量 + exit code）；`task_stop({task_id})` kill（SIGTERM，可选 escalate）。参数名对齐 sirius `task_id`。
+
+6. **输出缓冲有界**：spawn 流式收集 stdout/stderr 到内存缓冲，上限（缺省 256KB）超限截断尾部（保留最新——轮询关心最新进展）+ 尾注提示。
+
+7. **主动引导**：`TOOL_PREFERENCE_SYSTEM` 加「长任务/耗时命令用 `run_in_background`」——bash 参数 description 只被动存在，system 引导让 agent 主动想起后台跑长任务（对齐 claudecode「For long-running commands use run_in_background」）。
+
+## 契约影响
+
+**无新 SessionEvent**——后台任务豁免进日志（原则①豁免）；bash/task_output/task_stop 的调用真相经现有 `tool/result` 事件落日志（可重放，`fold` 无需改动）。
+
+## Testing 判据
+
+真进程 spawn：`run_in_background` 返回 taskId；`task_output` 运行中增量 / 退出全量 + exit code；`task_stop` kill 运行中任务；不存在 taskId → 提示；registry 豁免（EventLog snapshot 只有 tool/result，无后台任务事件）；prompt 引导词锁定（run_in_background）。
+
+## Out of Scope
+
+PTY / terminal 六件；后台任务跨进程恢复（豁免语义——进程死即灭）；孤儿进程清理（父进程退出时 OS 层）；任务队列 / 并发上限；task_output 流式推送（v1 轮询）；会话级任务隔离（v1 进程级共享，taskId 全局唯一不串号）。

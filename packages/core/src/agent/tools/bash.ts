@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { unlink } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch } from './sandbox.ts'
+import { backgroundRegistry } from '../background.ts'
 import { BASH } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -35,6 +36,7 @@ export const bashTool: Tool = {
       command: { type: 'string', description: '要执行的 shell 命令' },
       timeoutMs: { type: 'number', description: `超时毫秒（默认 ${BASH_DEFAULT_TIMEOUT_MS / 1000}s，上限 ${BASH_MAX_TIMEOUT_MS / 1000}s）`, minimum: 100, maximum: BASH_MAX_TIMEOUT_MS },
       cwd: { type: 'string', description: '执行目录（默认进程 cwd；policy 可注入工作目录）' },
+      run_in_background: { type: 'boolean', description: '后台运行（不阻塞，立即返回 taskId；用 task_output 查输出、task_stop 停止）' },
     },
     required: ['command'],
   },
@@ -46,6 +48,16 @@ export const bashTool: Tool = {
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
     const sandboxWs = (input as unknown as BashSandboxInput).sandbox?.workspace
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
+
+    // 后台运行（spec/bash-background.md）：spawn 非阻塞，立即返回 taskId——进程内运行态 registry 豁免进日志。
+    if (input.run_in_background === true) {
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!) : undefined
+      const { taskId } = backgroundRegistry().spawn(command, {
+        ...(cwd ? { cwd } : {}),
+        ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
+      })
+      return { kind: 'success', output: `已启动后台任务 ${taskId}：${command}（task_output ${taskId} 查输出 / task_stop ${taskId} 停止）` }
+    }
 
     let profilePath: string | undefined
     try {
