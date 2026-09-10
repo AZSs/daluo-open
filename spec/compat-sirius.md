@@ -36,7 +36,7 @@
 - ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。
 - ✅ workflow 声明式 DAG 编排（批6 `spec/workflow.md`）——并行 fan-out + 依赖 join + 失败传播 + 事件溯源 fold 回放。
 - ✅ actor spawn 异步 + interrupt 真 abort + resume 续写（批7-9 `spec/async-subagent.md`）——run_in_background + query/stop/send（持久 session 上下文保留）+ AbortSignal 贯穿。
-- ❌ resume 运行中续写（给运行中的子代理发消息 = 消息邮箱——dsh continuable 的 sendMessage 语义）。
+- ✅ resume 运行中续写（消息邮箱，`e0dc68c`）——subagent_send 对运行中子代理投递，request step 每轮取消息 append user（中途改方向，非阻塞）。
 - ❌ goal-round-driver（A2 否掉：goal 驱动循环 = 过度架构，见 `spec/a2-plan-goal.md`）。
 - 并行多 subagent 编排（LLM 自主）✅ 天然支持（executeCall Promise.all，A3）。
 - daluo 判据已过（真 LLM 自主调 subagent）；异步编排（spawn 异步 / 可恢复 jobs）是产品增长点。
@@ -81,7 +81,7 @@
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
 2. ~~**C2 MCP 客户端**~~ **✅ 完成**（`9b9f08e` stdio，`595c374`+remote 演进见 spec/mcp-client.md）——自研最小 local stdio（JSON-RPC 2.0 over stdio + 握手 + tools/list + tools/call）+ **remote streamable-http**（`mcp/http.ts`）+ **产品多 server 装配**（DALUO_MCP_SERVERS，`mcp__<server>__<tool>`）；stdio 5 用例 + remote 13 用例全绿。OAuth/PKCE 留触发场景（config 静态 headers 覆盖 v1）。
 3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
-4. **bash_rules DSL / Profile 三档**（D 面收敛 policy）。
+4. ~~**bash_rules DSL / Profile 三档**~~ **✅ 完成**（`a359db7`，spec/policy.md 演进）——DEFAULT_FORBIDDEN 拆分为 program 规则（token 前缀防参数重排）+ 字符串兜底，规则恒生效 deny 优先；workspace 文件写降 ask。
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4` + 演进2 `741a2f1`/`ba05e29`，`spec/c3-lsp.md`）——lsp 单工具 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态；write/edit 后置诊断注入；**演进2：`lsp` 工具接产品 + 单 manager 收敛（工具与诊断 probe 共享 server 进程）**。IDE bridge/callHierarchy/workspaceSymbol/自动装 server Out of Scope。
 6. 记忆分层/巩固、actor spawn、cron、Telemetry/Eval——各按触发场景，不铺空壳。
 
