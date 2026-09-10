@@ -14,7 +14,7 @@ import {
   AgentRunner, LlmClient, loadLlmConfig, TokenEstimator,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
+import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools } from './cli-shared.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -179,6 +179,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   const llm = new LlmClient(config)
   const decision = new Context()
   applyDefaultPolicy(decision, cwd) // 默认安全装配：cwd 白名单 + bash 禁命令 + OS 沙箱
+  applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
 
   // --resume 路径不存在 → fail loud（不静默改道新文件，丢失 resume 意图）
   if (resume && !existsSync(resume)) {

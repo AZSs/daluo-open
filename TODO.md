@@ -23,6 +23,8 @@
 ### 决策点（三原则②）
 - [x] 决策点可插拔 v1 — `spec/decision-points.md`，commit `2bee928`（8 用例）
   - cordis 原生 waterfall 事件 + Events augmentation；before/request + before/tool + on/error
+- [x] **Guardian LLM 审查** — `agent/guardian.ts`（对齐 codex guardian）：高风险工具（edit/write/multiedit/bash）执行前只读 LLM 审查，三态 approve/deny/review + 断路器 fail-closed
+  - 挂 tools/execute（async around，policy pre-execute 是同步短路无法 await）；CLI run/chat/tui applyGuardian 装配
 
 ### LLM transport
 - [x] LLM transport v1 — `spec/llm-transport.md`，commit `3f18d47`（11 用例 + smoke）
