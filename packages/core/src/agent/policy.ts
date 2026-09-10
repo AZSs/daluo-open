@@ -61,6 +61,20 @@ function isWithinCwd(cwd: string, path: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
+/** 从工具 input 提取全部文件路径（单 path 工具 = path；multiedit = edits[].path）。 */
+function extractPaths(input: Record<string, unknown>): string[] {
+  const paths: string[] = []
+  if (typeof input.path === 'string') paths.push(input.path)
+  if (Array.isArray(input.edits)) {
+    for (const e of input.edits) {
+      if (e && typeof e === 'object' && typeof (e as Record<string, unknown>).path === 'string') {
+        paths.push((e as Record<string, unknown>).path as string)
+      }
+    }
+  }
+  return paths
+}
+
 /** bash 命令自动放行 gate：danger-full 全放；只读安全命令放；read-only 其余 ask；workspace 需 OS 沙箱激活。 */
 function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: string | undefined): boolean {
   if (profile === 'danger-full') return true
@@ -132,13 +146,17 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       return { kind: 'allow', input: bashInput(input, config) }
     }
 
-    // 路径类工具（read/write/edit/lsp）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
+    // 路径类工具（read/write/edit/lsp/multiedit）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
     if (exec.meta?.pathScoped) {
-      const path = typeof input.path === 'string' ? input.path : ''
-      if (path && !isWithinCwd(config.cwd, path)) {
-        return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}` }
+      const paths = extractPaths(input)
+      // 逃逸检查（多 path 任一逃逸 → 拒）
+      for (const path of paths) {
+        if (path && !isWithinCwd(config.cwd, path)) {
+          return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}` }
+        }
       }
-      if (path) {
+      // ask paths 命中（任一命中 → ask）
+      for (const path of paths) {
         const abs = isAbsolute(path) ? path : resolve(config.cwd, path)
         for (const ap of askPaths) {
           if (abs === resolve(config.cwd, ap) || abs.startsWith(resolve(config.cwd, ap) + sep)) {
@@ -146,13 +164,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           }
         }
       }
-      if (path && !isAbsolute(path)) {
-        return { kind: 'allow', input: { ...input, path: resolve(config.cwd, path) } }
+      // 相对路径重写为 cwd 内绝对（仅单 path 工具；multiedit 多文件要求绝对路径，不重写）
+      const singlePath = typeof input.path === 'string' ? input.path : ''
+      if (singlePath && !isAbsolute(singlePath)) {
+        return { kind: 'allow', input: { ...input, path: resolve(config.cwd, singlePath) } }
       }
-      // read-only profile 下有副作用路径工具（write/edit）降 ask；只读（read_file/lsp）自动
+      // read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(profile, false)) {
-          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=read-only）：${path}`, input }
+          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=read-only）`, input }
         }
       }
       return { kind: 'allow', input }
