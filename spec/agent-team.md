@@ -1,0 +1,120 @@
+# Agent Teams：对等多 agent 协作
+
+> 状态：**accepted（实施中）**。参考实读：**claudecode**（`TeamCreateTool` + `SendMessageTool` + `Task*` 四件套）、**dsh 0.1.5**（`experimental/agent-team` 等 5 包，~3,776 src 行）。经实读 **15 个参考项目**确认这是**少数派能力**（详见「上游实证」）。
+
+## Problem Statement
+
+daluo 现有的多 agent 手段是**父子单向**：`subagent`（派一次活拿结果）+ `workflow`（一次性 DAG）。缺的是 **对等协作**——一组**命名常驻成员**，彼此可发消息、共享一块可变的任务板、按需认领工作。
+
+dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-teams.md:9`）：
+
+> The subagent seam supplies fresh/fork providers, durable child Sessions, FIFO follow-ups, and cold-resumable Activations. **Its direct-parent controls do not provide peer communication, a stable named roster, or shared task ownership.** A coordinator can create several workers, but workers cannot address one another, durable follow-up intent lives only in target inboxes, and no common compare-and-set board prevents stale assignment updates.
+
+## 上游实证（15 项目实读，2026-09-11）
+
+| 形态 | 项目 | 关键证据 |
+|---|---|---|
+| **对等团队**（三件套齐全） | **claudecode / dsh** | claudecode：`TeamFile.members[]` + `inboxes/{name}.json` + `tasks/{team}/`（owner/blockedBy/claim）；dsh：三者**均进 Root Session 日志** |
+| **议会审议**（席位 + 辩论 + 裁决） | Tianshu | `council/` 12 文件 1,700 行：`CouncilSeat`（authority+charter+席位专属 provider/model → **异构议事会**）、`runCouncilDebate`（r1 有冲突才扇出 r2 反驳，r2 可见彼此 r1 贡献做**交叉质询**）、三柱对抗（expansion/constraint/balance，**禁同席「又给又砍」**）、`challenges.severity:"blocking"` **可否决计划** |
+| 层级委派（父子 + 深度限） | codex / wave-agent / sirius-base | 单向、无 roster、无共享板 |
+| 仅对等消息层（无团队） | sirius（`src/inbox/`：任意 session/actor 可投递 + 唤醒） | roster 是**死代码**、task 是 per-session 树 |
+| 无 | pi（明文「No sub-agents」）、xiaohu（明文 OOS）、vega、popo-sdk、procode-ide、sandbox-workbench、hicode-sandbox | — |
+
+### 两条警示
+
+1. **sirius 试过「team 成员互发消息」，然后主动删了**——`test/team/migrate-to-inbox.test.ts:97-121` 是墓碑测试，断言 `tool/team.ts`/`team.txt` **必须不存在**、`Team.Interface` 不得再暴露 `sendMessage`/`checkMessages`/`readState`。**警示**：对等消息层若与既有 inbox 重叠，team 层会被判为多余抽象。daluo 的 `subagent_send` 是**父→子单向**且**进程内**，不构成重叠——team 的 mailbox 是**对等 + 落日志**，语义不同。
+2. **Tianshu 的 `claim` 不是任务认领**——`work-order.ts:207` 的 claim 是**文件认领**（防写冲突），`workerFindingSchema.claim` 是"主张"。任务由 `task-planner.ts` **下发**，不可 claim。即「planner 派活 + 议会评审」vs「成员主动认领」是两种哲学。**daluo 取后者**（用户决策）。
+
+## 关键决策
+
+### 1. 三件套进事件日志（原则①的硬要求）
+
+**claudecode 把三件套存独立文件**（`~/.claude/teams/`、`~/.claude/tasks/`）——**daluo 不能抄**：那正是原则①禁止的「日志外另存真相快照」。
+
+**dsh 存 Root Session 日志**（`foldTeam` 投影）——daluo 取这条。附带收益：修掉 daluo 现有已知弱点（`spec/async-subagent.md` 自认「异步结果不保证落日志」）。
+
+新增三个 SessionEvent（**spec + schema + fold + 测试同 commit**，CLAUDE.md 红线）：
+
+| 事件 | 载荷 | 语义 |
+|---|---|---|
+| `team/member` | `{ teamId, member: { name, provider, phase } }` | 成员加入（`phase: provisioning/active/failed`） |
+| `team/message` | `{ teamId, message: { id, senderName, targetName, content } }` | 消息（对等投递） |
+| `team/task` | `{ teamId, task: {...} }` | 任务板**全量快照**（非 delta），`revision` 作 CAS 版本 |
+
+**TeamId = Root SessionId**（隐式 Team，无创建事件）——对齐 dsh `types.ts:15-17`：
+
+> Every ordinary runtime root is the implicit Lead of a Team identified by that root's `SessionId`. The Team has no creation event.
+
+### 2. 扁平花名册（两家共识）
+
+**只有 Lead 能创建成员**；成员**不能再创建成员**。claudecode 强制这条（`AgentTool.tsx:266-274`）：
+
+> Teammates cannot spawn other teammates — the team roster is flat.
+
+**不做 worktree 隔离**——claudecode 的 `worktreePath` 是**死字段**（全仓无人赋值），dsh 明确列为 limitation。成员共享 cwd。
+
+### 3. 父子的不对称只在控制面
+
+| 面 | 是否对等 |
+|---|---|
+| **控制面**（spawn / interrupt / reassign） | ❌ 仅 Lead |
+| **数据面**（消息 / 任务认领） | ✅ 真对等——任意成员↔任意成员 |
+
+### 4. 与现有能力的分工（三者并存）
+
+| | 语义 | 拓扑 | 调度 |
+|---|---|---|---|
+| `subagent` | 「派一次活，拿结果」 | 树 | LLM 逐次调用 |
+| `workflow` | 「确定性 DAG 一次性执行」 | DAG | 确定性调度器 |
+| **`team`** | 「常驻命名成员 + 对等协作」 | 树（创建）+ **对等（数据面）** | LLM + 事件唤醒 |
+
+### 5. 复用（实读确认）
+
+| 设施 | 位置 | 复用方式 |
+|---|---|---|
+| DAG 环检测 | `agent/workflow/orchestrator.ts:31-66` | 任务板 `blockedBy` 校验同构 |
+| 串行 annotator | `runner.ts:145-156` `makeAnnotator` | promise chain 防多 peer 并行撞 seq |
+| 单例模式 | `agent/background.ts:109-120` | 三件套（singleton/getter/reset） |
+| 工具面收窄 | `agent/tool-registry.ts:87-95` | `child()`/`restrict()` 已实现（注释标「预留接线」）——本期接线 |
+| deps 注入缝 | `tools/subagent.ts:24-31` | 解循环依赖 + 可测 |
+
+### 6. 必须新写
+
+- **peer 执行器 `runPeer`**——**不是** `runSubagent`（后者会把 peer 降级成子代理：单向、从属、无自主工具面）
+- **防递归新机制 `teamDepth`**——现有靠「子 run 不 enable」硬编码单层（`runner.ts:199`）；peer 需 enable 能力 → 旧防线失效
+- **任务板 CAS**（`revision` 版本号，对齐 dsh `TEAM_TASK_STALE_REVISION`）
+
+## 工具（核心闭环 6 个）
+
+| 工具 | 语义 | 授权 |
+|---|---|---|
+| `spawn_teammate` | 创建命名成员（含初始 prompt） | **仅 Lead** |
+| `send_message` | 给任意成员发 durable 消息 | 任意成员 |
+| `list_agents` | 列花名册 + 当前状态 | 任意成员 |
+| `team_task_create` | 加任务（可带 blockedBy） | 任意成员 |
+| `team_task_list` | 列任务（readiness/owner/revision） | 任意成员 |
+| `team_task_update` | CAS 变更（claim/complete/reassign） | owner 或 Lead |
+
+## 约束（对齐 dsh Config）
+
+| 项 | 缺省 | 用途 |
+|---|---|---|
+| `maxMembers` | 8 | 成员上限（含失败者占位——对齐 dsh「failed member permanently consumes its slot」） |
+| `maxTasks` | 256 | 活跃任务上限 |
+| `teamDepth` | 1 | 组队深度（peer 不能再组队） |
+
+## Out of Scope
+
+- **worktree 隔离**（两家共识不做）
+- **嵌套 Team**（扁平花名册）
+- **跨进程 mailbox**（dsh 明确不做：process-local only + target-side 去重，非跨进程 exactly-once）
+- **`wait_agent` / `interrupt_agent` / provisioning 崩溃对账**（下一期）
+- **议会审议**（Tianshu 形态；用户决策本期不做）
+
+## Testing 判据
+
+- **fold**：`team/*` 投影（成员/消息/任务）——revision 单调、blockedBy 环拒
+- **对等消息**：A→B、B→A 双向可达；自己发自己拒；目标不存在拒
+- **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
+- **防递归**：peer 不能再 spawn teammate；超 teamDepth 拒
+- **E2E（mock LLM）**：Lead spawn 两 peer → 互相发消息 → 共同认领任务 → Lead 收结果
