@@ -47,6 +47,18 @@ async function service(over: Partial<TeamServiceOptions> = {}): Promise<{
   return { log, svc, spawned }
 }
 
+
+/** 等后台成员跑完（**确定性轮询**，不用 setTimeout 猜时间——避免并发全量跑时飘）。 */
+async function waitForBackground(svc: TeamService, name: string, timeoutMs = 2000): Promise<void> {
+  const t0 = Date.now()
+  while (Date.now() - t0 < timeoutMs) {
+    const r = svc.getMemberResult(name)
+    if (r && r.status !== 'running') return
+    await new Promise((res) => setImmediate(res))
+  }
+  throw new Error(`waitForBackground: ${name} 超时未完成`)
+}
+
 describe('roster（扁平花名册）', () => {
   it('Lead spawn 成员 → 进花名册 + 落 team/member 事件', async () => {
     const { log, svc, spawned } = await service()
@@ -773,5 +785,65 @@ describe('唤醒成员（wake_member：跑完的成员可接新活）', () => {
   it('唤醒不存在的成员 → 拒', async () => {
     const { svc } = await service()
     await expect(svc.wakeMember({ name: 'nobody', prompt: 'x' })).rejects.toMatchObject({ code: 'TEAM_UNKNOWN_MEMBER' })
+  })
+})
+
+describe('成员异步执行（A1：不再阻塞 Lead）', () => {
+  it('spawn 带 background → 立即返回，不等成员跑完', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const { svc } = await service({
+      spawnPeer: async () => { await gate; return '跑完了' },
+    })
+    const t0 = Date.now()
+    const r = await svc.spawnTeammate({ name: 'bg', prompt: 'p', background: true })
+    const elapsed = Date.now() - t0
+    // 立即返回（不等 gate）——若阻塞会等到 release 才返回
+    expect(elapsed).toBeLessThan(200)
+    expect(r).toMatchObject({ name: 'bg', background: true })
+    // 此刻成员应在运行中
+    expect(svc.getMemberView('bg')!.status).toBe('running')
+    release()
+    await waitForBackground(svc, 'bg') // 确定性等待，不用 setTimeout 猜
+    expect(svc.getMemberView('bg')!.status).toBe('idle')
+  })
+
+  it('后台成员的产出可经 getMemberResult 取回', async () => {
+    const { svc } = await service({ spawnPeer: async () => '后台产出内容' })
+    await svc.spawnTeammate({ name: 'bg', prompt: 'p', background: true })
+    await waitForBackground(svc, 'bg')
+    expect(svc.getMemberResult('bg')).toMatchObject({ status: 'completed', reply: '后台产出内容' })
+  })
+
+  it('后台成员失败 → 结果记 failed（不静默）', async () => {
+    const { svc } = await service({ spawnPeer: async () => { throw new Error('后台炸了') } })
+    await svc.spawnTeammate({ name: 'bg', prompt: 'p', background: true })
+    await waitForBackground(svc, 'bg')
+    expect(svc.getMemberResult('bg')?.status).toBe('failed')
+  })
+
+  it('同步 spawn（缺省）行为不变——仍返回成员回复', async () => {
+    const { svc } = await service({ spawnPeer: async () => '同步产出' })
+    const r = await svc.spawnTeammate({ name: 'sync', prompt: 'p' })
+    expect(r).toBe('同步产出')
+  })
+
+  it('wakeMember 也支持 background', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    let call = 0
+    const { svc } = await service({
+      // 第一次（spawn）立即返回；第二次（唤醒）挂住 —— 验证唤醒是后台的
+      spawnPeer: async () => { call += 1; if (call === 2) await gate; return 'ok' },
+    })
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' }) // 同步 spawn，立即返回
+    const t0 = Date.now()
+    const r = await svc.wakeMember({ name: 'w', prompt: '继续', background: true })
+    expect(Date.now() - t0).toBeLessThan(200) // 后台：不等第二次跑完
+    expect(r).toMatchObject({ name: 'w', background: true })
+    expect(svc.getMemberView('w')!.status).toBe('running') // 此刻正在后台跑
+    release()
+    await waitForBackground(svc, 'w')
+    expect(svc.getMemberView('w')!.status).toBe('idle')
   })
 })

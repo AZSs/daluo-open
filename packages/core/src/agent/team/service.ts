@@ -50,7 +50,15 @@ export interface SpawnTeammateInput {
    * 对齐 Tianshu `CouncilSeat.model`（`council-routing.ts:23-24`）。
    */
   model?: string
+  /**
+   * 后台执行（spec 决策 14）：立即返回，不等成员跑完；用 `getMemberResult` 取产出。
+   * 缺省 false = 同步（阻塞到成员返回，行为不变）。
+   */
+  background?: boolean
 }
+
+/** spawn/wake 的返回：同步给回复字符串，后台给确认对象。 */
+export type SpawnOutcome = string | { name: string; background: true }
 
 export interface TeamServiceOptions extends Partial<TeamConfig> {
   /**
@@ -140,6 +148,8 @@ export class TeamService {
    * （消息本身仍落日志，随时可被后续运行读到）。**不参与 fold/snapshot/compaction**。
    */
   private readonly running = new Set<string>()
+  /** 后台成员的结果（进程内运行态——原则①豁免；丢了只影响「查结果」，不影响协作真相）。 */
+  private readonly backgroundResults = new Map<string, { status: 'running' | 'completed' | 'failed'; reply?: string }>()
   /**
    * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
    *
@@ -272,7 +282,7 @@ export class TeamService {
    * 顺序对齐 dsh：先落 provisioning（占名）→ 起会话 → 成功才 active / 失败落 failed。
    * **返回成员首轮回复**——Lead 借此拿到成员产出（否则派了活却收不到结果）。
    */
-  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
+  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<SpawnOutcome> {
     const context = input.context ?? 'fresh'
     // ── 临界区（串行）：校验 + 占名 + 标记运行 —— 只有这些必须互斥 ──
     // **成员执行本身在段外**（下面的 runMember）：否则两个成员会被串行化，
@@ -297,7 +307,40 @@ export class TeamService {
     })
 
     // ── 段外：跑成员（可与其他成员并行）──
+    if (input.background) {
+      // 后台：立即返回（**不阻塞 Lead 的 tool 循环**）。产出经 getMemberResult 取回。
+      this.trackBackground(input.name, () => this.runMember(input, context))
+      return { name: input.name, background: true }
+    }
     return this.runMember(input, context)
+  }
+
+  /**
+   * 后台跑一个成员任务并记录其结果（进程内运行态——原则①豁免）。
+   *
+   * 复刻 `AsyncAgentRegistry` 的模式（registries 是**进程内**的：进程死即灭、不需冷恢复），
+   * 但 key 是**成员名**而非 agentId——成员本就有稳定名字（按名寻址是其设计）。
+   * 不复用 `AsyncAgentRegistry` 的原因：它的 key 空间与 `SUBAGENTS_DIR` 绑定（subagent 专属），
+   * 混用会让两套生命周期纠缠。
+   */
+  private trackBackground(name: string, run: () => Promise<string>): void {
+    this.backgroundResults.set(name, { status: 'running' })
+    void (async () => {
+      try {
+        const reply = await run()
+        this.backgroundResults.set(name, { status: 'completed', reply })
+      } catch (error) {
+        this.backgroundResults.set(name, {
+          status: 'failed',
+          reply: error instanceof Error ? error.message : String(error),
+        })
+      }
+    })()
+  }
+
+  /** 取后台成员的执行结果（未跑过 → undefined）。进程内运行态，不落日志。 */
+  getMemberResult(name: string): { status: 'running' | 'completed' | 'failed'; reply?: string } | undefined {
+    return this.backgroundResults.get(name)
   }
 
   /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed。 */
@@ -340,8 +383,10 @@ export class TeamService {
    * **自动带上未读消息**：唤醒前把该成员收件箱里的未读消息并入 prompt，
    * 否则消息会「永远滞留」（成员跑完才看到，但没人再唤醒它）。
    */
-  wakeMember(input: { name: string; prompt: string }): Promise<string> {
-    return this.serialize(async () => {
+  async wakeMember(input: { name: string; prompt: string; background?: boolean }): Promise<SpawnOutcome> {
+    // ── 临界区（串行）：校验 + 标记运行 + 消费未读 —— 短、互斥 ──
+    // 与 spawnTeammate 同构：**执行放段外**，否则后台分支仍会被串行段阻塞（Lead 照样等）。
+    const { context, prompt } = await this.serialize(async () => {
       const m = this.log.state.team.members.find((x) => x.name === input.name)
       if (!m) throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
       if (m.phase === 'failed') {
@@ -356,16 +401,25 @@ export class TeamService {
           'TEAM_MEMBER_RUNNING',
         )
       }
-      // 未读消息并入 prompt（不丢协作上下文）
-      const unread = this.getInbox(input.name)
-      const prompt = unread.length > 0
-        ? `${input.prompt}\n\n（以下是发给你但尚未处理的消息）\n${unread.map((x) => `- 来自 ${x.senderName}：${x.content}`).join('\n')}`
-        : input.prompt
       this.running.add(input.name) // 段内标记，防并发重复唤醒
-      if (unread.length > 0) await this.markInboxReadInner(input.name) // 已并入 prompt → 记为已消费
-      // 唤醒也走「prompt 落盘确认」（与 spawn 同一门禁，runMember 内）
-      return this.runMember({ name: input.name, prompt }, m.context)
+      // 未读消息并入 prompt（不丢协作上下文）——必须在推进游标**之前**取快照
+      const unread = this.getInbox(input.name)
+      if (unread.length > 0) await this.markInboxReadInner(input.name) // 已并入 → 记为已消费
+      return {
+        context: m.context,
+        prompt:
+          unread.length > 0
+            ? `${input.prompt}\n\n（以下是发给你但尚未处理的消息）\n${unread.map((x) => `- 来自 ${x.senderName}：${x.content}`).join('\n')}`
+            : input.prompt,
+      }
     })
+
+    // ── 段外：执行（可并行 / 可后台）——临界区已释放，后台分支不再阻塞调用方 ──
+    if (input.background) {
+      this.trackBackground(input.name, () => this.runMember({ name: input.name, prompt }, context))
+      return { name: input.name, background: true }
+    }
+    return this.runMember({ name: input.name, prompt }, context)
   }
 
   // ── mailbox ─────────────────────────────────────────────

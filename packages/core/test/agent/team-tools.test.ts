@@ -45,6 +45,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
     const { byName } = await setup({ depth: 0 })
     expect([...byName.keys()].sort()).toEqual([
       'list_agents',
+      'member_result',
       'read_messages',
       'send_message',
       'spawn_teammate',
@@ -62,7 +63,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'team_task_create', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -231,5 +232,53 @@ describe('wake_member（唤醒空闲成员）', () => {
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('idle')   // 跑完 = 空闲可唤醒
     expect(text).toMatch(/1 条未读/)
+  })
+})
+
+describe('后台成员（run_in_background + member_result）', () => {
+  it('后台 spawn → 立即返回；member_result 随后可查产出', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const log = await tempLog()
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async () => { await gate; return '后台产出' },
+    })
+    const tools = createTeamTools({ service, caller: LEAD_NAME, depth: 0 })
+    const spawn = tools.find((t) => t.name === 'spawn_teammate')!
+    const result = tools.find((t) => t.name === 'member_result')!
+
+    const t0 = Date.now()
+    const r = await spawn.run({ name: 'bg', prompt: 'p', run_in_background: true })
+    expect(Date.now() - t0).toBeLessThan(200) // 不阻塞
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('后台运行中')
+
+    // 还在跑
+    const mid = await result.run({ name: 'bg' })
+    expect(String(mid.kind === 'success' ? mid.output : '')).toContain('仍在运行')
+
+    release()
+    // 等完成（确定性轮询）
+    const t1 = Date.now()
+    while (Date.now() - t1 < 2000) {
+      const rr = service.getMemberResult('bg')
+      if (rr && rr.status !== 'running') break
+      await new Promise((res) => setImmediate(res))
+    }
+    const done = await result.run({ name: 'bg' })
+    expect(String(done.kind === 'success' ? done.output : '')).toContain('后台产出')
+  })
+
+  it('未用后台派过的成员 → member_result 如实说无记录', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'sync', prompt: 'p' })
+    const r = await call('member_result', { name: 'sync' })
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('没有后台任务记录')
+  })
+
+  it('缺 name → error 结果', async () => {
+    const { call } = await setup()
+    expect((await call('member_result', {})).kind).toBe('error')
   })
 })

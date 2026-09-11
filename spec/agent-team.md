@@ -182,6 +182,17 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 **`list_agents` 显示派生 status + 未读数**——Lead 据此知谁忙、谁可唤醒、谁有未读。
 
+### 13. 成员后台执行（决策 14）
+
+**问题**（审计 A1）：成员执行是**同步阻塞**的——Lead 的 tool 循环要等成员跑完才继续（真实使用中一个成员跑了 24 分钟，Lead 全程等待）。「常驻成员 + 事件唤醒」缺了「不阻塞」这一环。
+
+**修法**：`spawn_teammate` / `wake_member` 加 `run_in_background`（对齐 subagent 的既有惯例），后台执行经 `member_result` 查产出。
+
+- **临界区仍在串行段内**（校验 / 占名 / 标记运行），**执行放段外**——否则后台分支仍被串行段阻塞（实测：`wakeMember` 初版把整个 body 包在 `serialize` 里，`background` 形同虚设）。
+- 后台结果存**进程内 Map**（原则①豁免）：丢了只影响「查结果」，不影响协作真相（成员产出仍在其会话日志里、`getMemberView` 的 status 仍由 `running` 集合派生）。
+
+**与 subagent 的 `run_in_background` 的差别**：不复用 `AsyncAgentRegistry`——它的 key 空间与 `SUBAGENTS_DIR` 绑定（subagent 专属 `agent-N`），而成员有**稳定名字**（按名寻址是其设计）。混用会让两套生命周期纠缠。
+
 ### 12. 投影层校验（决策 13）
 
 **问题**（审计 A4）：`fold.ts` 三个 team case 全是「覆盖/追加」，**零校验**——而 spec 的 Testing 判据明写「fold：`team/*` 投影——revision 单调、blockedBy 环拒」，**只落了一半**。校验只存在于 `TeamService`，但 service 不是唯一写入方（另一进程/另一入口/类型断言/并发写坏都能绕过）→ `log.state.team` 不是「可信投影」，只是「最近写过什么」。

@@ -17,6 +17,7 @@ import { TeamError } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
 import {
   LIST_AGENTS,
+  MEMBER_RESULT,
   READ_MESSAGES,
   WAKE_MEMBER,
   SEND_MESSAGE,
@@ -94,7 +95,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '创建一个命名成员（对等协作，非从属子代理）。成员有独立会话与自己的上下文，可与其他成员互发消息、共同认领共享任务板。**仅 Team Lead 可创建**，且成员不能再创建成员（花名册扁平）。名字唯一且不可重用（失败也永久占名）。可传 model 让该成员跑在不同模型上。',
+      '创建一个命名成员（对等协作，非从属子代理）。成员有独立会话与自己的上下文，可与其他成员互发消息、共同认领共享任务板。**仅 Team Lead 可创建**，且成员不能再创建成员（花名册扁平）。名字唯一且不可重用（失败也永久占名）。可传 model 让该成员跑在不同模型上。默认阻塞到成员返回；run_in_background=true 则后台跑（立即返回，用 member_result 查结果）。',
     parameters: {
       type: 'object',
       properties: {
@@ -102,6 +103,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         prompt: { type: 'string', description: '该成员的初始任务/角色指令' },
         context: { type: 'string', enum: ['fresh', 'fork'], description: '成员会话的上下文来源：fresh=全新上下文（缺省）；fork=继承已完成轮次（当前未实现，等价 fresh）。注意不是模型供应商——模型用 model 字段' },
         model: { type: 'string', description: '该成员跑的模型（缺省=会话模型）。给审查/约束类成员换一个模型，避免与提案方共享同一盲区——同模型自审等于没审。' },
+        run_in_background: { type: 'boolean', description: '后台执行：立即返回不阻塞，成员在后台跑；用 member_result 查结果。适合「派活后我还要继续干别的」。' },
       },
       required: ['name', 'prompt'],
     },
@@ -112,13 +114,17 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       if (!prompt) return { kind: 'error', message: 'spawn_teammate: 缺少 prompt' }
       const context: 'fresh' | 'fork' = input.context === 'fork' ? 'fork' : 'fresh'
       const model = str(input, 'model')
+      const background = input.run_in_background === true
       return guard(async () => {
-        const reply = await service.spawnTeammate(
-          { name, prompt, context, ...(model ? { model } : {}) },
+        const outcome = await service.spawnTeammate(
+          { name, prompt, context, ...(model ? { model } : {}), ...(background ? { background: true } : {}) },
           { caller },
         )
+        if (typeof outcome !== 'string') {
+          return `已创建成员 ${name}（后台运行中）——用 member_result 查它的产出。`
+        }
         // 回显成员首轮回复——否则 Lead 派了活拿不到结果（真实使用暴露的闭环缺口）
-        return `已创建成员 ${name}\n\n${name} 的回复：\n${reply}`
+        return `已创建成员 ${name}\n\n${name} 的回复：\n${outcome}`
       })
     },
   }
@@ -287,6 +293,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       properties: {
         name: { type: 'string', description: '要唤醒的成员名（须为 idle 状态）' },
         prompt: { type: 'string', description: '这次的指令/新任务（会与未读消息一起交给它）' },
+        run_in_background: { type: 'boolean', description: '后台唤醒：立即返回不阻塞，用 member_result 查结果。' },
       },
       required: ['name', 'prompt'],
     },
@@ -295,14 +302,40 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       const prompt = str(input, 'prompt')
       if (!name) return { kind: 'error', message: 'wake_member: 缺少 name' }
       if (!prompt) return { kind: 'error', message: 'wake_member: 缺少 prompt' }
+      const background = input.run_in_background === true
       return guard(async () => {
-        const reply = await service.wakeMember({ name, prompt })
-        return `${name} 被唤醒并回复：\n${reply}`
+        const outcome = await service.wakeMember({ name, prompt, ...(background ? { background: true } : {}) })
+        if (typeof outcome !== 'string') return `${name} 已在后台被唤醒（用 member_result 查结果）。`
+        return `${name} 被唤醒并回复：\n${outcome}`
       })
     },
   }
 
-  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, taskCreate, taskList, taskUpdate]
+  const memberResult: Tool = {
+    name: MEMBER_RESULT,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '查后台成员的执行结果（run_in_background 派出的成员）。running=还在跑 / completed=有产出 / failed=失败。**进程内运行态**：进程重启后查不到（成员会话本身仍可读）。',
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: '成员名' } },
+      required: ['name'],
+    },
+    async run(input) {
+      const name = str(input, 'name')
+      if (!name) return { kind: 'error', message: 'member_result: 缺少 name' }
+      return guard(async () => {
+        const r = service.getMemberResult(name)
+        if (!r) return `${name} 没有后台任务记录（可能从未用 run_in_background 派过）。`
+        if (r.status === 'running') return `${name} 仍在运行中（稍后再查，或用 list_agents 看状态）。`
+        if (r.status === 'failed') return `${name} 执行失败：${r.reply ?? '(无错误信息)'}`
+        return `${name} 已完成：\n${r.reply ?? '(无文本产出)'}`
+      })
+    },
+  }
+
+  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, memberResult, taskCreate, taskList, taskUpdate]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
   if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
   return tools
