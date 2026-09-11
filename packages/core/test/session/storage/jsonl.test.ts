@@ -154,3 +154,34 @@ describe('appendEvent / loadEvents', () => {
     expect(foldSession(loaded)).toEqual(foldSession(events))
   })
 })
+
+describe('父目录缺失自愈（真实组队审查暴露的 ENOENT）', () => {
+  it('append 到父目录不存在的路径 → 自动补建目录后写入成功（不抛 ENOENT）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-jsonl-mkdir-'))
+    dirs.push(base)
+    const file = join(base, 'no-such-dir', 'nested', 'peer.jsonl')
+    // 前置：父目录确实不存在
+    await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+    await appendEvent(file, {
+      sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created',
+    })
+    // 自愈：目录被补建，事件真落盘且可读回
+    const loaded = await loadEvents(file)
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0]?.type).toBe('session/created')
+  })
+
+  it('父目录已存在时行为不变（不多余副作用）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-jsonl-existing-'))
+    dirs.push(base)
+    const file = join(base, 's.jsonl')
+    await appendEvent(file, {
+      sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created',
+    })
+    await appendEvent(file, {
+      sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'hi',
+    })
+    expect(await loadEvents(file)).toHaveLength(2)
+  })
+})
