@@ -17,11 +17,16 @@ import { dirname, join } from 'node:path'
 
 import { loadDotEnv } from './cli-shared.ts'
 
-/** 用户配置内容（只存 LLM 三键——其余配置项将来按需加）。 */
+/** 用户配置内容。 */
 export interface UserConfig {
   baseUrl?: string
   apiKey?: string
   model?: string
+  /**
+   * 已信任的目录（绝对路径）。**存用户级、绝不存项目内**——放项目里等于让陌生仓库
+   * 自己签发信任状，trust 防线归零（见 trust.ts）。
+   */
+  trustedDirs?: string[]
 }
 
 /** 用户配置目录（`XDG_CONFIG_HOME` 或 `~/.config` + `daluo`，对齐其它 CLI 惯例）。 */
@@ -49,6 +54,10 @@ export async function loadUserConfig(file: string): Promise<UserConfig> {
     if (typeof rec.baseUrl === 'string' && rec.baseUrl) out.baseUrl = rec.baseUrl
     if (typeof rec.apiKey === 'string' && rec.apiKey) out.apiKey = rec.apiKey
     if (typeof rec.model === 'string' && rec.model) out.model = rec.model
+    if (Array.isArray(rec.trustedDirs)) {
+      const dirs = rec.trustedDirs.filter((d): d is string => typeof d === 'string' && d.length > 0)
+      if (dirs.length > 0) out.trustedDirs = dirs
+    }
     return out
   } catch {
     return {}
@@ -58,10 +67,11 @@ export async function loadUserConfig(file: string): Promise<UserConfig> {
 /** 写用户配置（覆盖）。空字段不落盘（保持文件干净、便于人工查看）。自动建父目录。 */
 export async function saveUserConfig(file: string, config: UserConfig): Promise<void> {
   mkdirSync(dirname(file), { recursive: true })
-  const out: Record<string, string> = {}
+  const out: Record<string, string | string[]> = {}
   if (config.baseUrl) out.baseUrl = config.baseUrl
   if (config.apiKey) out.apiKey = config.apiKey
   if (config.model) out.model = config.model
+  if (config.trustedDirs && config.trustedDirs.length > 0) out.trustedDirs = config.trustedDirs
   writeFileSync(file, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 }) // 含密钥 → 仅属主可读
 }
 

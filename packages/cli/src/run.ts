@@ -31,6 +31,19 @@ async function main() {
     return
   }
 
+  // 目录信任（spec/onboarding.md 批次3）：先确认「这个目录的东西能读进来」，再谈配置。
+  // 项目级 skills / 记忆会自动进入模型上下文——陌生仓库需先确认（对齐上游 trust dialog）。
+  {
+    const { ensureTrust } = await import('./trust.ts')
+    const trust = await ensureTrust({
+      cwd: process.cwd(),
+      processEnv: process.env,
+      isTTY: Boolean(process.stdin.isTTY) && Boolean(process.stderr.isTTY),
+      assumeTrust: args.includes('--trust'),
+    })
+    if (!trust.ok) process.exit(0) // 用户拒绝 → 干净退出（对齐上游 trust 的拒绝语义）
+  }
+
   // 首次运行引导（spec：首次体验批次2）：三键不全 + 交互式 → 问一次，写用户配置。
   // 已配好的用户（env / 用户配置 / .env）完全跳过——对齐 sirius 的 env 自动点亮。
   // 放在 chat/tui/run 之前：这三者都要 LLM 凭证，缺了直接 fail-loud 对首次用户太陡。
@@ -65,7 +78,8 @@ async function main() {
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls\n' +
-        '      daluo config                配置 LLM 凭证（写入用户级配置）',
+        '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
+        '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
     )
     process.exit(2) // usage 错误稳定退出码 2
   }

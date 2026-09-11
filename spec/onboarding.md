@@ -74,12 +74,42 @@ process.env  >  用户配置  >  项目 .env
 | sirius 的 env 自动点亮 | **做** | 零配置路径，收益最大 |
 | codex 的自动触发引导 | **做** | 核心 |
 
+### 5. 目录信任（批次3）
+
+`ensureTrust()`：首次在陌生目录运行时确认。**防的是真实攻击面**（不是形式主义）：
+
+- 项目级 `.daluo/skills/<name>/SKILL.md` 会**自动列进模型视野**（listing），模型可能加载并照做；
+- 项目 `.daluo/memory.jsonl` 会被**自动 recall 注入**上下文；
+- 项目 `.env` 可设 `DALUO_PROFILE` 等配置。
+
+即 `git clone <陌生仓库> && daluo run ...` 等于让仓库内容进入 agent 决策链。
+
+**与 policy profile 的关系**（对齐 claudecode 的区分）：
+
+| | 管什么 |
+|---|---|
+| `policy profile`（已有） | **工具执行权限**——放行能不能自动 |
+| `trust`（本批次） | **安全边界**——这个目录的东西能不能被读进来 |
+
+两者正交：profile 是 `danger-full` 也不代表该信任目录（claudecode 同样明确 `bypassPermissions` 不能绕过 trust）。
+
+**设计要点**：
+- **信任粒度 = git 仓库根**（子目录共享，对齐上游）——非 git 目录用自身。
+- **父目录信任对子目录生效**（`isTrusted` 前缀匹配）。
+- **状态存用户级配置**（`~/.config/daluo/config.json` 的 `trustedDirs`），**绝不放项目内**——放项目里等于让陌生仓库自己签发信任状，防线归零（claudecode 也存 `~/.claude.json`）。
+- **非 TTY 不弹**（对齐上游非交互不挂起）；`--trust` flag 供 CI 显式声明。
+- **拒绝 → 干净退出**（exit 0，同上游 trust 的拒绝语义）。
+- 问答 EOF/中断 → **fail-safe 拒绝**。
+
+### 6. README（批次3）
+
+覆盖安装、快速开始、配置（三种方式与优先级）、命令、能力概览、开发命令。
+
 ## Out of Scope
 
-- 目录信任（trust dialog）——**待做**，见 `spec/compat-sirius.md`
-- README / 用户文档——**待做**
 - OAuth / 多 provider 选择 / 主题与终端配置
 - 遥测埋点（claudecode 的 `tengu_onboarding_step` 等）
+- 项目级 checklist（claudecode 的 `/init` 提示 + 「最多烦 4 次」自动消隐）
 
 ## Testing 判据
 
