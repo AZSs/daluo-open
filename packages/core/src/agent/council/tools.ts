@@ -13,6 +13,8 @@ import { z } from 'zod'
 import type { Tool } from '../tool.ts'
 import type { TeamService } from '../team/service.ts'
 import { LEAD_NAME, TeamError } from '../team/service.ts'
+import { EventLog } from '../../session/event-log.ts'
+import { compactSession } from '../../session/compaction.ts'
 import {
   aggregateCouncil,
   buildRebuttalPrompt,
@@ -80,6 +82,14 @@ export interface CouncilToolDeps {
   service: TeamService
   /** 调用者（仅 Lead 可召集议会）。 */
   caller: string
+  /**
+   * 席位会话的日志路径（由装配方给——council 不该知道 team 的存储布局）。
+   * 用于**场末压缩**：议会结束后对参与席位的会话做一次折叠，
+   * 使常驻席位的上下文**以「场」为界**收敛（而非等自动压缩在任意时刻触发）。
+   */
+  seatLogFile?: (authority: string) => string
+  /** 场末压缩的保留窗口（缺省 6 条）。 */
+  compactKeepMessages?: number
 }
 
 /**
@@ -119,7 +129,28 @@ function parseContribution(raw: string, authority: string): SeatContribution | u
  * 流程：r1 各席位并行盲出 → 聚合 → **仅当有冲突且 maxRounds≥2** 才扇 r2 → 收敛 → 输出裁决。
  */
 export function createCouncilTool(deps: CouncilToolDeps): Tool {
-  const { service, caller } = deps
+  const { service, caller, seatLogFile, compactKeepMessages } = deps
+
+  /**
+   * 场末压缩（常驻席位的上下文治理，用户定）：议会结束后对**参与席位**的会话各做一次折叠。
+   *
+   * **为什么在场末而非自动**：自动压缩是被动触发（超 token 才发生），可能在席位**正在审议
+   * 中途**丢细节、影响当前判断。而议会是**有明确边界的事件**——场末压缩如同「开完会写纪要」，
+   * 抽象成要点正合适，且让常驻席位的上下文**以场为界**收敛。
+   *
+   * 失败静默（压缩是治理增强，不该成为新故障点）；无 seatLogFile（未装配）则跳过。
+   */
+  const compactSeats = async (authorities: readonly string[]): Promise<void> => {
+    if (seatLogFile === undefined) return
+    for (const authority of authorities) {
+      try {
+        const log = await EventLog.restore(seatLogFile(authority))
+        await compactSession(log, { keepMessages: compactKeepMessages ?? 6 })
+      } catch {
+        // 压缩失败静默：不影响裁决结果
+      }
+    }
+  }
 
   /** 下一个会场序号（从既有席位成员名里取最大值 + 1——日志即真相，跨进程可恢复）。 */
   const nextCouncilSeq = (): number => {
@@ -251,6 +282,8 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
           }
         }
 
+        // 场末压缩（常驻席位）：对**实际产出的席位**折叠一次会话
+        await compactSeats(seats.map((s) => s.authority))
         return { kind: 'success', output: renderVerdict(aggregate, contributions, failures, round2Used, seats) }
       } catch (error) {
         if (error instanceof TeamError) return { kind: 'error', message: error.message }

@@ -266,3 +266,31 @@ describe('fold 校验能识别真实历史 bug 的痕迹（2026-09-11 组队审�
     expect(s.team.failures.every((f) => f.includes('revision 非连续'))).toBe(true)
   })
 })
+
+describe('成员释放（released 墓碑：临时 team 用完就散）', () => {
+  it('phase 接受 released（第四个终态）', () => {
+    const e = SessionEvent.parse({
+      ...base, seq: 1, type: 'team/member', teamId: 's1',
+      member: { name: '查bug-1', context: 'fresh', phase: 'released' },
+    })
+    expect(e.type === 'team/member' ? e.member.phase : null).toBe('released')
+  })
+
+  it('**released 是墓碑不是删除**：投影后成员仍在日志（可审计），只是标记为已释放', () => {
+    const mk = (seq: number, phase: string) =>
+      SessionEvent.parse({ ...base, seq, type: 'team/member', teamId: 's1', member: { name: 'w', context: 'fresh', phase } })
+    const s = foldSession([mk(1, 'provisioning'), mk(2, 'active'), mk(3, 'released')])
+    // 名单里仍有这条记录（日志 append-only，不删）——但 phase 已是 released
+    expect(s.team.members).toHaveLength(1)
+    expect(s.team.members[0]!.phase).toBe('released')
+  })
+
+  it('active → released 合法；released 后不可再活（终态）', () => {
+    const mk = (seq: number, phase: string) =>
+      SessionEvent.parse({ ...base, seq, type: 'team/member', teamId: 's1', member: { name: 'w', context: 'fresh', phase } })
+    // released 后再 active → fold 拒（终态不可逆）
+    const s = foldSession([mk(1, 'provisioning'), mk(2, 'active'), mk(3, 'released'), mk(4, 'active')])
+    expect(s.team.members[0]!.phase).toBe('released')
+    expect(s.team.failures.length).toBeGreaterThan(0)
+  })
+})

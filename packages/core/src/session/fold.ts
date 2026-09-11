@@ -30,7 +30,7 @@ export interface ToolCallState {
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
 export interface FoldedTeam {
   /** 花名册（扁平，名字唯一；含 provisioning/failed 占位）。 */
-  members: { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }[]
+  members: { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' | 'released' }[]
   /** 收件箱已读游标（成员名 → 已消费前缀长度）。 */
   inboxCursors: Map<string, number>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
@@ -202,8 +202,23 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
         if (prior.context !== event.member.context) {
           return rejectTeam(state, `成员 "${event.member.name}" 的身份字段 context 不可变（${prior.context} → ${event.member.context}）`)
         }
-        if (prior.phase !== 'provisioning') {
-          return rejectTeam(state, `成员 "${event.member.name}" 非法 phase 跃迁（${prior.phase} → ${event.member.phase}，只允许 provisioning → active|failed）`)
+        // 合法跃迁：
+        // - `provisioning → active | failed`（启动结果）
+        // - `active → released`（**临时成员用完散伙**——这是释放的正常路径）
+        // - `provisioning → released`（启动中就散伙，罕见但合法）
+        // `released` 是**终态**（墓碑不可复活）——从 released 出发的任何跃迁都拒。
+        const allowed: Record<string, readonly string[]> = {
+          provisioning: ['active', 'failed', 'released'],
+          active: ['released'],
+          failed: [],
+          released: [],
+        }
+        if (!(allowed[prior.phase] ?? []).includes(event.member.phase)) {
+          return rejectTeam(
+            state,
+            `成员 "${event.member.name}" 非法 phase 跃迁（${prior.phase} → ${event.member.phase}）；` +
+              `released 是终态不可复活`,
+          )
         }
       }
       const members = state.team.members.filter((m) => m.name !== event.member.name)
