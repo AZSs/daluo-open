@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  applyStreamDelta, emptyTui, finishAssistant, renderLines, submitUser,
+  applyStreamDelta, emptyTui, finishAssistant, pushTool, renderLines, submitUser,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
 
@@ -54,5 +54,29 @@ describe('TUI 按键解析（keys）', () => {
     expect(p.feed(bytes.subarray(0, 2))).toEqual([]) // 等完整
     const ev = p.feed(bytes.subarray(2))
     expect(ev).toEqual([{ type: 'char', char: '你' }])
+  })
+})
+
+describe('TUI 工具状态行（spec/agent-complete.md G2）', () => {
+  it('pushTool：追加 tool 行，render 出 ⚙ 前缀', () => {
+    let m = emptyTui('daluo TUI')
+    m = submitUser(m, '跑测试')
+    m = pushTool(m, 'bash pnpm test')
+
+    const last = m.entries[m.entries.length - 1]
+    expect(last && last.role === 'tool').toBe(true)
+    expect(renderLines(m).join('\n')).toContain('bash pnpm test')
+  })
+
+  it('工具行与 assistant 流式共存（互不干扰）', () => {
+    let m = emptyTui()
+    m = submitUser(m, '问')
+    m = pushTool(m, 'grep 关键词')
+    m = applyStreamDelta(m, '正在处理')
+    m = finishAssistant(m, '完成')
+
+    const text = renderLines(m).join('\n')
+    expect(text).toContain('grep 关键词') // 工具行仍在
+    expect(text).toContain('完成') // assistant 回复也在
   })
 })

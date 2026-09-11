@@ -104,6 +104,9 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           enableSubagent: opts.enableSubagent ?? true,
           enableWorkflow: opts.enableWorkflow ?? true,
           signal, // 主会话可中断（G1）
+          // 工具进度（G2）：非流式下也把工具执行外发（流式时 delta 已实时打印，工具行仍要显示）
+          onToolCall: (e) => write(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}\n`),
+          onToolResult: (e) => { if (!e.ok) write(`  ⚠ ${e.toolName} 失败\n`) },
           ...(opts.compact ? { compact: opts.compact } : {}),
           ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
           ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道

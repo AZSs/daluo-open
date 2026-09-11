@@ -66,6 +66,13 @@ export interface StepContext {
   repeatTracker?: import('../../agent/repeat-reminder.ts').RepeatCallTracker
   /** 待注入的重复提醒（tool-dispatch push → request step 消费即清）。 */
   pendingReminders?: string[]
+  /**
+   * 工具执行开始回调（spec/agent-complete.md G2）：tool-dispatch 在真正执行前外发，
+   * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
+   */
+  onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
+  /** 工具执行结束回调（G2）：含成败——失败也要外发（不静默），用户能看到哪一步出了问题。 */
+  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
 }
 
 export interface StepOutcome {

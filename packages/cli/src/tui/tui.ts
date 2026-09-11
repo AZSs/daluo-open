@@ -101,11 +101,14 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const interrupt = new InterruptController({
     exit: () => void (disposeFn?.() ?? Promise.resolve()).then(() => process.exit(0)),
   })
-  const run = async (prompt: string, onDelta: (t: string) => void): Promise<string> => {
+  const run = async (prompt: string, onDelta: (t: string) => void, onTool: (line: string) => void): Promise<string> => {
     const signal = interrupt.beginTurn()
     try {
       const r = await s.runner.run({
         prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onAssistantText: onDelta, signal,
+        // 工具进度（G2）：接上 pushTool——此前该 API 零调用，TUI 工具行永远空
+        onToolCall: (e) => onTool(`${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
+        onToolResult: (e) => { if (!e.ok) onTool(`${e.toolName} 失败`) },
       })
       return r.reply
     } finally {
