@@ -154,8 +154,14 @@
 - [x] **批3：编辑+会话检索** — `73d783c`（multiedit）+ `af135a6`（session_search）
   - multiedit：抽 edit-core.applyEdits 共享引擎；两阶段原子（任一 op 失败零写盘）；dispatch/policy 多 path 支持
   - session_search：扫 sessions/*.jsonl 抽 user/assistant 文本，复用 memory splitQueryTerms 打分；只读派生不建索引（实现选择，非红线——见 `spec/derived-index.md`）
-- [x] **批4：计划模式+目标** — `720f857`（plan 模式 + goal）
-  - plan/mode + goal/set 事件（fold state.planMode/state.goal）；enter/exit_plan_mode 工具对 + goal 单工具 operation 判别
+- [x] **派生索引：session_search FTS5 索引** — 首个派生索引实例（`spec/derived-index.md` C1–C7 落地）
+  - `search/gram.ts` n-gram 分词（C7）：相邻二元组 + FTS5 **短语查询** == 子串匹配——中文「搜索」命中「会话搜索功能」、latin 「test」命中「vitest」（**dsh 的 unicode61 两者都做不到**）；索引侧额外收单字（前置以保二元组相邻）
+  - `search/derived-index.ts` 通用派生索引（C1–C6）：懒开 `ensure` + 指纹 `mtimeNs:size:ino` 变化检测 + 全量替换（**永不写子集**，防 Tianshu 投影中毒）+ 同事务写（只落后不超前）+ `application_id`/先拒绝后写 + `node:sqlite` 零依赖
+  - `session/search-index.ts` 域适配；`session/search.ts` 召回/排序**解耦**（索引只换召回来源，`scoreDocs` 单一实现）
+  - 装配 `cli-shared.ts`：`DALUO_SEARCH_INDEX=off` 关闭、缺省开启、fail-soft 回落扫描（不可用零降级）
+  - 测试 68 例（gram 18 + derived-index 19 + search-index 16 + CLI 装配 16，含 C1「索引召回不漏扫描命中」与「删库重建结果不变」）；全量 661 绿
+  - **不做 memory 索引**：`recallRanked` 遍历已在内存的 fold 态，加索引反而多一次往返（负收益）
+- [x] **批4：计划模式+目标** — `720f857`（plan 模式 + goal）  - plan/mode + goal/set 事件（fold state.planMode/state.goal）；enter/exit_plan_mode 工具对 + goal 单工具 operation 判别
   - 只读约束经决策点（ToolPreExecution.mode → policy plan 分支）；动态 context 块注入 plan-mode/goal（状态提醒）
   - 自审修正 `286ca2c`：readOnly 语义澄清 = 无外部世界副作用——goal/todo 会话元数据写在 plan 模式放行（对齐 enter/exit）
   - 主动引导 GOAL_PROMPT/PLAN_PROMPT（capability goal/plan 装配，对齐 todo/memory——否则 goal/plan 工具形同虚设）- [x] 批5：bash run_in_background + task_output/stop（进程内 registry）— `82da0a1`

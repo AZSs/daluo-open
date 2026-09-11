@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
   parseMcpServersEnv, connectMcpServer, createGuardianListener, ProfileEscalation, createEscalationTool,
-  daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog,
+  daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog, SessionIndex,
 } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
 import type {
@@ -34,6 +34,30 @@ export function daluoDirOf(cwd: string): string {
 /** 会话日志目录（.daluo/sessions）。 */
 export function sessionsDirOf(cwd: string): string {
   return join(cwd, '.daluo', 'sessions')
+}
+
+/** 派生索引目录/文件（.daluo/index/session.sqlite）。与 sessions/ 分离——独立故障边界（spec/derived-index.md C4）。 */
+export function sessionIndexFileOf(cwd: string): string {
+  return join(daluoDirOf(cwd), 'index', 'session.sqlite')
+}
+
+/**
+ * 会话检索索引装配（spec/derived-index.md 第一实例）：`DALUO_SEARCH_INDEX=off` 关闭，缺省开启。
+ *
+ * fail-soft（对齐 parseLspServersEnv 档位，非 loadLlmConfig 的 fail-loud）：索引是可选能力，
+ * 配错/不可用不该炸会话——识别的关闭值返回 undefined（不建索引），其余值一律视为开启。
+ * 非法值如用户确实配了 → warn（照抄 DALUO_LSP_SERVERS 的「配了但无效才提示」形状）。
+ */
+export function resolveSessionIndex(
+  cwd: string,
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): SessionIndex | undefined {
+  const raw = env.DALUO_SEARCH_INDEX?.trim().toLowerCase()
+  if (raw === 'off' || raw === '0' || raw === 'false' || raw === 'disabled') return undefined
+  if (raw !== undefined && raw !== '' && raw !== 'on' && raw !== '1' && raw !== 'true') {
+    console.warn(`DALUO_SEARCH_INDEX="${raw}" 无法识别，按开启处理（可用 off 关闭）`)
+  }
+  return new SessionIndex(sessionIndexFileOf(cwd))
 }
 
 /** 生成新 session 的 logFile 路径（cwd/.daluo/sessions/s-<ts>.jsonl），确保目录存在。 */
@@ -115,7 +139,7 @@ export function applyGuardian(decision: Context, llm: LlmClient): void {
 export { applyPostExecuteDiag }
 
 /**
- * 工具装配（spec/c3-lsp.md 演进）：daluoTools + LSP 工具（DALUO_LSP_SERVERS）+ MCP 工具（DALUO_MCP_SERVERS）+ 记忆工具，
+ * 工具装配（spec/c3-lsp.md 演进）：daluoTools + LSP 工具（DALUO_LSP_SERVERS）+ MCP 工具（DALUO_MCP_SERVERS）+ 记忆工具 + 会话检索索引，
  * 一处收口——run/chat/tui 共用，避免四处重复拼装。LSP 的 `lsp` 工具与后置诊断 probe 共享单 manager（同 config 不双 spawn）。
  * 未配 env → 对应能力不挂（零回归）。生命周期归调用方（run 单发 finally close、chat/tui 会话级 close）。
  */
@@ -123,7 +147,7 @@ export interface ToolAssembly {
   tools: Tool[]
   /** write/edit 后置诊断 probe（未配 LSP → undefined）。 */
   probe?: DiagnosticsProbeFn
-  /** 关全部外部资源（LSP server + MCP server；幂等）。 */
+  /** 关全部外部资源（LSP server + MCP server + 检索索引；幂等）。 */
   close(): Promise<void>
 }
 
@@ -139,13 +163,16 @@ export async function assembleTools(input: {
   const lsp = lspConfigs && lspConfigs.length > 0 ? createLspAssembly(lspConfigs) : undefined
   // MCP 多 server（spec/mcp-client.md 演进）
   const mcp = await mcpAssemblyFromEnv(env)
+  // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
+  const sessionIndex = resolveSessionIndex(input.cwd, env)
   const tools: Tool[] = [
     ...daluoTools,
     ...(lsp ? [lsp.tool] : []),
     ...(mcp?.tools ?? []),
     rememberTool(memory),
     recallTool(memory),
-    createSessionSearchTool(sessionsDirOf(input.cwd)), // 跨会话检索（只读派生，目录注入）
+    // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
+    createSessionSearchTool(sessionsDirOf(input.cwd), sessionIndex ? { index: sessionIndex } : {}),
   ]
   return {
     tools,
@@ -153,6 +180,7 @@ export async function assembleTools(input: {
     close: async () => {
       await lsp?.close()
       mcp?.close()
+      sessionIndex?.close()
     },
   }
 }

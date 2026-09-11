@@ -1,13 +1,21 @@
 /**
  * session_search 工具（spec/session-search.md）：跨会话只读检索历史会话内容。
  * 工厂注入目录（安全靠构造——目录由装配方传入，不暴露给 LLM 防任意目录扫描）。
- * 只读派生：命中以 file+seq 指回事件日志，不写日志、不建索引（三原则①）。
+ * 只读派生：命中以 file+seq 指回事件日志，不写日志（三原则①）。
+ *
+ * 可选 `index`（spec/derived-index.md 第一实例）：提供则走 FTS5 派生索引召回，不可用自动回落扫描。
  */
 import type { Tool } from '../tool.ts'
 import { SESSION_SEARCH } from './names.ts'
 import { searchSessions, renderHits } from '../../session/search.ts'
+import type { SessionIndex } from '../../session/search-index.ts'
 
-export function createSessionSearchTool(dir: string): Tool {
+export interface SessionSearchToolOptions {
+  /** 可选派生索引；不可用时自动回落扫描（fail-soft）。 */
+  index?: SessionIndex
+}
+
+export function createSessionSearchTool(dir: string, opts: SessionSearchToolOptions = {}): Tool {
   return {
     name: SESSION_SEARCH,
     readOnly: true,
@@ -28,7 +36,12 @@ export function createSessionSearchTool(dir: string): Tool {
       if (!query) return { kind: 'error', message: 'session_search: 缺 query' }
       const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
       try {
-        const { hits, skipped } = await searchSessions({ dir, query, ...(limit ? { limit } : {}) })
+        const { hits, skipped } = await searchSessions({
+          dir,
+          query,
+          ...(limit ? { limit } : {}),
+          ...(opts.index ? { index: opts.index } : {}),
+        })
         const body = renderHits(hits)
         const skippedNote = skipped.length > 0 ? `\n（跳过 ${skipped.length} 个损坏会话：${skipped.join(', ')}）` : ''
         return { kind: 'success', output: body + skippedNote }

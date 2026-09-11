@@ -4,6 +4,7 @@
 > 本文是「事件真相 vs 派生索引」的**唯一裁定处**；其他 spec 引用本文件，不再各自表述。
 >
 > **复核记录**：2026-09-11 对照 dsh `0.1.5-rc.2`（HEAD `c291e7961a`）逐条复核——C1–C7 全部仍成立；dsh 侧笔记路径有变动（`implemented/` → `archived/`），已按新路径更新；C7 中文限制**未修**（分词器仍是 `unicode61`）。
+> **落地记录**：2026-09-11 首个实例（session_search 索引）已实现，见下文「第一个实例」。
 
 ## Problem Statement
 
@@ -93,21 +94,40 @@ daluo 是中文场景，这意味着**照搬 FTS5 `unicode61` 必然退化**—�
 
 ## 现状裁定
 
-- daluo 当前**无任何持久化派生索引**：`session/search.ts` 纯内存扫描重放，`memory` recall 为词元重叠打分。**完全合规**——但这**不是红线要求，而是实现选择**（且对中文场景可能是更优选择，见 C7）。
+- **已有第一个持久化派生索引**：session_search 索引（2026-09-11，见上文「第一个实例」）——按 C1–C7 施工，默认开启 + fail-soft。
+- memory 检索**仍为内存词元重叠打分**（`memory.ts:263` `recallRanked`）——**这不是红线要求，而是负收益判断**：它遍历的是已在内存的 fold 态，加索引反而多一次 SQLite 往返。
 - daluo 已有的合法派生先例（判据自洽）：`fold` 的进程内增量态、后台任务 registry（进程内运行态豁免，见 `spec/event-log.md:77-81`）。派生索引是它们的**可持久化**版本，额外受 C1–C7。
-- **未来若加检索索引**（session 全文 / 记忆 / 代码图）：按 C1–C7 施工，**不构成红线违反**。
+- **未来若加检索索引**（记忆 / 代码图）：按 C1–C7 施工，**不构成红线违反**。
 
 ## Out of Scope
 
 具体索引的选型与实现（session 检索索引、记忆索引、代码图）——各归其功能 spec；本文只定边界。
 
-## 附：上游默认关停实践（可选，dsh 主张）
+## 第一个实例：session_search 索引（2026-09-11）
+
+`spec/session-search.md` 的「演进：派生索引」节是本 spec C1–C7 的首个落地：
+
+- 通用件 `packages/core/src/search/derived-index.ts`（C1/C2/C3/C4）+ `search/gram.ts`（C7）
+- 域适配 `packages/core/src/session/search-index.ts`
+- 召回/排序解耦：索引只换召回来源，`scoreDocs` 单一实现（C1 可等价测试）
+- **C7 的解法值得记下来**：不用 `unicode61` 原生分词，改用 **n-gram 短语查询**——把文本切相邻二元组、查询拼成 FTS5 短语，等价于子串匹配。实测中文（`搜索`→`会话搜索功能`）与 latin 子串（`test`→`vitest`）同时成立，**严格强于 dsh 的 `unicode61`**（后者明确做不到 `test` 匹配 `vitest`）。
+- 该实例的另一处教训：**索引召回口径必须与打分口径一致**。打分是「任一 term 命中」（OR），若索引只查整串短语（AND）则召回偏窄、会漏。已改为按 term 各自拼短语取 OR。
+- 指纹用 **`mtimeNs`**（纳秒）而非 `mtimeMs`：同毫秒内改写会算出相同指纹 → 漏更新。
+
+## 附：上游默认关停实践（dsh 主张，daluo 未采纳）
 
 dsh 主张**默认不交付索引**，且是「逐部署」而非「代码级」开关：
 
-- `openAt: 'startup' | 'first-search' | 'never'`，包默认 `'startup'`（`schema.ts` 同级 `index.ts:208`）
+- `openAt: 'startup' | 'first-search' | 'never'`，包默认 `'startup'`（`index.ts:208`）
 - 但**交付组合覆盖为 `never`**（`packages/bundle/base/cordis.patch.yml:133`、`web-app/cordis.patch.yml`），默认部署磁盘上没有派生库、不 import `node:sqlite`
 - 启用 = 逐部署配置一行覆盖，非改代码；`never` 时在**任何请求规范化之前**抛错（`index.ts:334`）
 - 理由（`archived/architecture/2026-08-13-session-content-search-opt-in.zh.md:9`）：「每个默认部署都携带一个派生 FTS 索引……是**部署自身的选择**，产品默认不携带它交付」
 
-**这不是 daluo 的义务**（daluo 尚无索引），但若未来加索引，这条「默认关停 + 逐部署开启」值得照搬——它把「索引是否存在」变成部署决策，避免默认部署承担索引的存储与一致性成本。
+**daluo 的取舍：默认开启 + fail-soft 降级**（`DALUO_SEARCH_INDEX=off` 可关），不照搬 dsh 的默认关停。理由：
+
+1. daluo 的库落在 `.gitignore` 覆盖的 `.daluo/` 内——不污染仓库，也不随包交付；
+2. C1 保证它**可丢弃**（删了自动重建），默认存在的风险远低于 dsh 的「与权威日志同库」场景；
+3. 不可用时**零降级**（自动回落全量扫描，功能与结果不变）——没有「默认部署承担索引成本却得不到保证」的问题；
+4. 让用户配一个开关才能获得性能，是把实现细节推给用户。
+
+> dsh 那条规则的前提是它的索引与规范库的边界风险更高（需独立 `application_id` + 版本重建语义来防守）。daluo 已用 C4 承担了同样的防守，因此不必再叠加「默认关停」。
