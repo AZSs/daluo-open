@@ -170,7 +170,7 @@ describe('task board（共享任务 + CAS）', () => {
     await expect(svc.createTask({ caller: 'lead', subject: 's', blockedBy: ['task-99'] })).rejects.toMatchObject({ code: 'TEAM_TASK_UNKNOWN_BLOCKER' })
   })
 
-  it('**DAG 无环**：自环 / 环拒', async () => {
+  it('**DAG 无环**：二元环拒（a↔b）', async () => {
     const { svc } = await service()
     const a = await svc.createTask({ caller: 'lead', subject: 'a' })
     const b = await svc.createTask({ caller: 'lead', subject: 'b', blockedBy: [a.id] })
@@ -178,6 +178,36 @@ describe('task board（共享任务 + CAS）', () => {
     await expect(
       svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [b.id] }),
     ).rejects.toMatchObject({ code: 'TEAM_TASK_CYCLE' })
+  })
+
+  it('**DAG 无环**：自环拒（task 依赖自身）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [a.id] }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_CYCLE' })
+    // 拒后任务板不被污染（事件未落，revision 不前进）
+    expect(svc.getTaskBoard()[0]).toMatchObject({ blockedBy: [], revision: 0 })
+  })
+
+  it('自环拒后仍可正常设依赖（前次拒不留残留态）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [a.id] }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_CYCLE' })
+    // 同一 revision 仍可用（拒 = 未 append，revision 未前进）
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [b.id] })
+    expect(svc.getTaskBoard().find((t) => t.id === a.id)).toMatchObject({ blockedBy: [b.id], revision: 1 })
+  })
+
+  it('createTask 自环不可达（新 id 在 blockedBy 校验后才生成 → 先撞 UNKNOWN_BLOCKER）', async () => {
+    const { svc } = await service()
+    // 空板时新任务 id 必为 task-1；引用它只能靠猜，且此刻它尚不存在
+    await expect(
+      svc.createTask({ caller: 'lead', subject: 'a', blockedBy: ['task-1'] }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_UNKNOWN_BLOCKER' })
   })
 
   it('非 owner 且非 Lead 改任务拒（授权）', async () => {
@@ -218,18 +248,37 @@ describe('task board（共享任务 + CAS）', () => {
 })
 
 describe('从日志重放（原则①：服务无独立真相）', () => {
-  it('重建服务 → 花名册/消息/任务板全部复原', async () => {
+  it('新服务实例读同一 log → 三件套复原（服务层不自缓存）', async () => {
     const { log, svc } = await service()
     await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'reviewer', content: 'hi' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })
 
-    // 重建（同一 log，新服务实例）
     const rebuilt = new TeamService(log, { spawnPeer: async () => undefined })
     expect(rebuilt.getRoster().map((m) => m.name)).toEqual(['reviewer'])
-    expect(rebuilt.getMessages()).toHaveLength(1)
+    expect(rebuilt.getMessages()[0]).toMatchObject({ senderName: 'lead', targetName: 'reviewer', content: 'hi' })
     expect(rebuilt.getTaskBoard()[0]).toMatchObject({ ownerName: 'reviewer', status: 'in_progress' })
+  })
+
+  it('**真读磁盘**：EventLog.restore 全新实例 → 三件套复原（进程崩溃可恢复）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'reviewer', content: 'hi' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })
+
+    // 模拟进程崩溃重启：**丢弃内存态**，仅从 JSONL 全量重放（不是复用同一 EventLog 实例）
+    const restored = await EventLog.restore(log.file)
+    const rebuilt = new TeamService(restored, { spawnPeer: async () => undefined })
+    expect(rebuilt.getRoster().map((m) => m.name)).toEqual(['reviewer'])
+    expect(rebuilt.getMessages()[0]).toMatchObject({ senderName: 'lead', targetName: 'reviewer', content: 'hi' })
+    expect(rebuilt.getTaskBoard()[0]).toMatchObject({ ownerName: 'reviewer', status: 'in_progress' })
+
+    // 恢复后 append 仍工作：seq 从磁盘全量续起（不撞号、不丢历史）
+    await rebuilt.createTask({ caller: 'lead', subject: 'after-restore' })
+    expect(rebuilt.getTaskBoard()).toHaveLength(2)
+    expect(restored.snapshot()).toHaveLength(log.snapshot().length + 1)
   })
 })
 
