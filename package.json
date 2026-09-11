@@ -2,7 +2,7 @@
   "name": "@daluo/daluo",
   "version": "0.1.0",
   "private": true,
-  "description": "大罗 — 自研 agent 内核 + 完整产品（重做 sirius）",
+  "description": "大罗 — 自研 agent 产品（重做 sirius）",
   "type": "module",
   "engines": {
     "node": ">=22"

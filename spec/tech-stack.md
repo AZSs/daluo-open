@@ -1,6 +1,6 @@
 # 大罗（daluo）技术栈
 
-> 重做 sirius 的独立内核。本文是每一层选型的决策依据，吸取自 sirius-base（偏离初衷）与 sirius 主仓（技术债）的双向教训。原则：**学原则，不搬框架；骨自造，接面用成熟件**——但接面也 fork 进来自己维护，不 npm 依赖。
+> 重做 sirius 的自研 agent 产品。本文是每一层选型的决策依据，吸取自 sirius-base（偏离初衷）与 sirius 主仓（技术债）的双向教训。原则：**学原则，不搬框架；骨自造，接面用成熟件**——但接面也 fork 进来自己维护，不 npm 依赖。
 
 ## 选型一览
 
@@ -13,7 +13,7 @@
 | 插件化/DI | **fork `@deepseek-ai/cordis@4.0.2` → `@daluo/cordis`**（含 `@daluo/cosmokit`） | 三原则的"决策点经 ctx"最小落点是 `ctx.waterfall`/`ctx.plugin`/`ctx.inject`，cordis 全都有且被 dsh 验证。**不 npm 依赖**——fork 进来自己维护（sirius 主仓 vendor Cordis 是正确方向，sirius-base 用 npm 包是错误——breaking change 卡死） |
 | 事件契约 | **zod `SessionEvent`（自研字段，非复刻）** | 两仓都用 zod。字段自己设计，参考 dsh 语义不照抄 |
 | 持久化 | **JSONL append-only（事件日志唯一真相）** | sirius-base 初衷 JSONL、实际偏离到 SQLite（session_events 表 = 第二份真相）。**禁止 SQLite 当真相**——注意禁的是「当真相」而非「引入」：只读派生索引是允许的可替换实现。搜索/索引必须是只读派生投影，不存真相（判据 + 约束 C1–C7 见 `spec/derived-index.md`） |
-| LLM transport | **自研（fetch + eventsource-parser）** | 内核定位→自研。不引 AI SDK（20+ 包太重）。overflow/错误分类必须自研掌控 |
+| LLM transport | **自研（fetch + eventsource-parser）** | 自研定位→不引 AI SDK（20+ 包太重）。overflow/错误分类必须自研掌控 |
 | 编排 | **声明式 steps[] 步进调度器** | sirius-base 与主仓都犯的债：loop 硬编码 overflow/compaction/fork/textLoop 分支。分支必须是 Step 不是 if |
 | 工具系统 | 最小集起步（bash/read/write）→ 按需长 | 第一天能读改跑代码即可，不铺 50+ 工具（sirius-base 承诺 50+ provider 没兑现=空壳债） |
 
@@ -23,7 +23,7 @@
 
 | 方案 | 结论 |
 |---|---|
-| npm `@deepseek-ai/cordis` | **否**。sirius-base 用它，上游 breaking change 会卡死整个内核（4.0.1→4.0.2 已在动） |
+| npm `@deepseek-ai/cordis` | **否**。sirius-base 用它，上游 breaking change 会卡死整个项目（4.0.1→4.0.2 已在动） |
 | 自研最小 ctx | **否**。用户决策"可以引框架，但希望 fork"。自研会重复 cordis 的 fiber/effect/waterfall 黑魔法，且不成熟 |
 | **fork `@deepseek-ai/cordis`** | **是**。MIT、2693 行（cordis）+ 477 行（cosmokit）、dsh 已验证、有 arxiv 论文背书。fork 改名 `@daluo/cordis`，源码自己维护，不依赖上游节奏 |
 
