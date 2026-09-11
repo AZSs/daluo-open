@@ -311,16 +311,18 @@
 
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
-- [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**
-- [ ] **task id 复用风险（P10）**：daluo 用 `tasks.length + 1` 分配（`service.ts:199`），而投影保留删除墓碑 → 删除后新建**可能复用旧 id**；dsh 用单调不回收的 `nextTaskNumber`（`projection.ts:272-282`）正是为避免此
-- [ ] **CAS 并发保证弱（V2）**：daluo 的 read-check-append **不在同一串行段内**，并发两次 `updateTask` 可能读到同一 revision；dsh 全在 `journal.transact` 里（TOCTOU-safe）
-- [ ] **消息无投递语义（M1/M2/M13）**：dsh 是 `queued` + `delivered` 两事件，**目标会话能读回 messageId 才算投递成功**；daluo 只有一条 `team/message` 写日志，**进程内也无 steer/唤醒**——消息不进任何模型的对话历史
+- [x] **投影层零校验（P5/V1）** — ✅ 已修 `6850809`：fold 层独立校验（revision 连续 / 环拒 / phase 跃迁 / 身份不可变 / 消息 id 唯一 / teamId 路由），违规**拒应用 + 记入 failures**（不 throw——保 `current===foldSession(events)` 恒成立）
+- [x] **task id 复用风险（P10）+ 消息 id（M3）** — ✅ 已修：改「已有 id 的**最大编号** + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
+  - **口径修正（subagent 探针验证，非盲从审计）**：审计说「墓碑导致 length 回旧值 → id 复用」**不可复现**——fold 保留墓碑，id 空间恒连续，`length+1 === max+1`。真实缺陷在 **`length ≠ max`** 的接缝（他方写入 / 跨版本日志 / 未来裁剪墓碑）：此时 length 派生的 id 会回填旧号段 → `team/task` 被同 id fold **静默覆盖**、`team/message` 被 fold **拒收**（消息永久丢而服务仍报「已送出」）。已在该接缝上构造测试证明
+- [x] **CAS 并发保证弱（V2）** — ✅ 已修 `abee336`：`TeamService.serialize` 串行执行体（临界区在内、执行在外）；并发建任务撞 id / 同 revision 双成功 / 名额绕过 / 造环 全部修
+- [x] **消息投递语义（M1/M2/M13）** — ✅ 部分修 `dfc8b90`：`SendResult` 如实报告投递（不再谎报）+ 已读游标 `team/inbox-read`。**未做**：dsh 的 queued/delivered 两事件 + 目标会话真读回（需成员运行时 steer）
 - [ ] **消息 id 派生自长度（M3）**：`msg-${messages.length+1}`（`service.ts:158`）——删除/重放会撞号；dsh 用 `team-message-<uuid>`
 - [ ] **成员身份靠名字（R1/M4/M5）**：dsh 用精确 live `Agent` 对象判身份（冒牌对象返回 undefined，有专门测试），并同时存 `senderId`/`targetId`；daluo 全靠 `senderName`/`targetName` 字符串——改名/重名史会让历史消息失指
 - [ ] **complete 无状态前置（T12）**：daluo 任何非 deleted 任务都可 complete（含 pending 无主）；dsh 要求 `in_progress`
 - [ ] **reassign 不流转状态（T9/T10）**：dsh 指派后置 `in_progress` 且支持「指派给空 = 解除回 pending」；daluo 只改 ownerName、status 不变、无取消指派
-- [ ] **输入无长度上限（V5/T7）**：dsh subject ≤200 / description ≤16384 / name ≤64（kebab-case + 保留名）；daluo 只判非空——**超长文本可无限写日志**
-- [ ] **无消息容量/大小限制（M7）**：dsh `maxPendingMessagesPerMember=64` + `maxMessageBytes=65536`；daluo 无限制
+- [x] **输入长度上限（V5/T7）** — ✅ 已修：`boundedStr` 校验（name ≤64 / subject ≤200 / prompt ≤16384 / 消息 ≤65536，对齐 dsh `requiredText` + `maxMessageBytes`）。**理由**：事件日志是唯一真相，一旦写入不可回收——超长文本无限写日志是真实风险
+  - **未做**：kebab-case 格式校验 + 保留名（`lead` 不可注册）
+- [x] **消息大小限制（M7 部分）** — ✅ 已修：单条消息 ≤65536 字符。**未做**：per-member pending 队列上限（daluo 无 pending 队列概念——消息直接落日志）
 - [ ] **provisioning 只允许 active 发消息（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只看 `!== 'failed'`——provisioning 中也能发
 - [ ] **动作面缺口（T5）**：dsh 8 个动作（含 `release` / `reopen` / `edit`）；daluo 5 个
 - [ ] **`writeScopes` 缺失（T6）**：dsh 有任务级写作用域 + 归一化 + 重叠告警（防成员并行改同一片文件）；daluo 无

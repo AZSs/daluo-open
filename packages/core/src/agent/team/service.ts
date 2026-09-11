@@ -133,6 +133,28 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  */
 type TeamEventBody = DistributiveOmit<SessionEvent, 'sessionId' | 'seq' | 'ts'>
 
+/**
+ * 取一组实体 id 里 `^<prefix>-(\d+)$` 的**最大编号**（无匹配 → 0）。
+ *
+ * 用途：id 分配（`nextTaskId` / `nextMessageId`）的**单调计数器**——对齐 dsh 投影里
+ * `nextTaskNumber` 的推进方式（`projection.ts:272-282`：正则匹配 id 后缀取最大值）。
+ *
+ * 为什么按「最大值」而不是「数量」：数量是状态的长度，最大值是 id 空间的边界——
+ * 日志不自洽（他方写入/跨版本/历史被裁剪）时二者会分叉，而回填旧号段会撞号覆盖。
+ * 非本格式的 id（他方注入的）不参与编号，也**不会**被回填：本服务只会分配 `<prefix>-<max+1>`。
+ */
+function maxIdSuffix(items: readonly { id: string }[], prefix: string): number {
+  const pattern = new RegExp(`^${prefix}-(\\d+)$`)
+  let max = 0
+  for (const item of items) {
+    const matched = pattern.exec(item.id)
+    if (!matched) continue
+    const n = Number(matched[1])
+    if (Number.isSafeInteger(n) && n > max) max = n
+  }
+  return max
+}
+
 export class TeamService {
   private readonly log: EventLog
   private readonly config: TeamConfig
@@ -429,6 +451,23 @@ export class TeamService {
   }
 
   /**
+   * 下一条消息 id：**已有 id 里的最大编号 + 1**（单调递增、不回收）。
+   *
+   * 为什么不是 `messages.length + 1`（审计 M3）：长度是「状态里有多少条」，**不等于
+   * id 空间**——日志一旦不自洽（他方写入、跨版本日志、未来墓碑/历史被裁剪），长度就会
+   * 回到旧值 → 回填旧号段。msg id 是**收件箱去重与已读游标的依据**，撞号的后果尤其重：
+   * fold 判「id 重复」**直接拒事件**（消息永久丢），而服务仍照常回报「已送出」——谎报。
+   *
+   * 对齐 dsh `nextTaskNumber`（`projection.ts:272-282`）：正则 `^msg-(\d+)$` 取最大值推进，
+   * 非本格式的 id（他方注入的）不参与编号，也不会被回填（连续段恒为 msg-<n>）。
+   *
+   * 原子性：调用点都在 `serialize` 段内 → 「读最大值 → 分配」是原子的（并发不撞）。
+   */
+  private nextMessageId(): string {
+    return `msg-${maxIdSuffix(this.log.state.team.messages, 'msg') + 1}`
+  }
+
+  /**
    * 收件箱：**发给该成员**的消息（按落日志顺序 FIFO）。
    *
    * 补 mailbox 的读取侧——此前只有 `sendMessage`（写）与 `getMessages`（全量 API），
@@ -480,7 +519,7 @@ export class TeamService {
     if (!this.isMember(input.target)) {
       throw new TeamError(`team: 未知目标 "${input.target}"`, 'TEAM_UNKNOWN_TARGET')
     }
-    const id = `msg-${this.getMessages().length + 1}`
+    const id = this.nextMessageId()
     await this.append({
       type: 'team/message',
       teamId: this.teamId,
@@ -499,6 +538,26 @@ export class TeamService {
   /** 看板（不含 deleted 墓碑）。 */
   getTaskBoard(): readonly Task[] {
     return this.log.state.team.tasks.filter((t) => t.status !== 'deleted')
+  }
+
+  /**
+   * 下一个任务 id：**已有 id 里的最大编号 + 1**——**含 deleted 墓碑**（墓碑也占过 id）。
+   *
+   * 为什么不是 `tasks.length + 1`（审计 P10）：长度是「状态里有多少条」，**不等于 id 空间**。
+   * 长度派生在日志不自洽时会**回填旧号段**（他方写入/跨版本日志/未来墓碑被裁剪）：
+   * 与已存在的同号任务相撞时 fold 按同 id 覆盖 → **静默丢数据**；更糟的是旧号可能仍挂在
+   * 别的任务的 `blockedBy` 里（历史引用），新任务会顶掉那条引用的指向。
+   * 对齐 dsh `nextTaskNumber`（`projection.ts:272-282`）：单调递增、不回收——dsh 在
+   * id 空间耗尽时报 limit 而非复用，这里同样 fail loud 而不是绕回去用旧号。
+   *
+   * 原子性：调用点都在 `serialize` 段内（`createTaskInner`）→「读最大值 → 分配」是原子的。
+   */
+  private nextTaskId(): string {
+    const max = maxIdSuffix(this.log.state.team.tasks, 'task')
+    if (max >= Number.MAX_SAFE_INTEGER) {
+      throw new TeamError('team: 任务 id 空间耗尽（id 不回收复用）', 'TEAM_TASK_LIMIT')
+    }
+    return `task-${max + 1}`
   }
 
   private findTask(taskId: string): Task {
@@ -531,7 +590,7 @@ export class TeamService {
         throw new TeamError(`team: blockedBy 引用未知任务 "${id}"`, 'TEAM_TASK_UNKNOWN_BLOCKER')
       }
     }
-    const id = `task-${this.log.state.team.tasks.length + 1}`
+    const id = this.nextTaskId()
     const task: Task = { id, subject: input.subject, status: 'pending', blockedBy, revision: 0 }
     this.assertNoCycle(task)
     await this.append({ type: 'team/task', teamId: this.teamId, task })
