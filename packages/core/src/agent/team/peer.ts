@@ -69,6 +69,8 @@ export interface RunPeerDeps {
     name: string
     prompt: string
     provider: 'fresh' | 'fork'
+    /** 成员专属模型（缺省 = 会话模型）。装配方据此换 LlmClient（spec 决策 9 异构议事会）。 */
+    model?: string
     /** peer 的会话深度（已 +1）。 */
     depth: number
     /** 可寻址的持久 session 路径（同名 = 同会话）。 */
@@ -86,10 +88,18 @@ export interface RunPeerDeps {
  * 每次执行把深度 +1 下传，且**恒保留团队工具面**：peer 是对等成员，不是从属子代理。
  * 返回成员回复——TeamService 经 `spawnTeammate` 回给 Lead（成员产出回流）。
  */
-export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string> {
+export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, provider: 'fresh' | 'fork', model?: string) => Promise<string> {
   const depth = deps.depth + 1
-  return async (name, prompt, provider) => {
+  return async (name, prompt, provider, model) => {
     mkdirSync(peersDir, { recursive: true })
-    return deps.run({ name, prompt, provider, depth, logFile: peerLogFile(name), teamTools: true })
+    return deps.run({
+      name,
+      prompt,
+      provider,
+      ...(model ? { model } : {}),
+      depth,
+      logFile: peerLogFile(name),
+      teamTools: true,
+    })
   }
 }

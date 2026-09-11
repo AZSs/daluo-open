@@ -91,13 +91,14 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '创建一个命名成员（对等协作，非从属子代理）。成员有独立会话与自己的上下文，可与其他成员互发消息、共同认领共享任务板。**仅 Team Lead 可创建**，且成员不能再创建成员（花名册扁平）。名字唯一且不可重用（失败也永久占名）。',
+      '创建一个命名成员（对等协作，非从属子代理）。成员有独立会话与自己的上下文，可与其他成员互发消息、共同认领共享任务板。**仅 Team Lead 可创建**，且成员不能再创建成员（花名册扁平）。名字唯一且不可重用（失败也永久占名）。可传 model 让该成员跑在不同模型上。',
     parameters: {
       type: 'object',
       properties: {
         name: { type: 'string', description: '成员名（唯一；不可重用）' },
         prompt: { type: 'string', description: '该成员的初始任务/角色指令' },
-        provider: { type: 'string', enum: ['fresh', 'fork'], description: 'fresh=全新上下文（缺省）；fork=继承当前已完成轮次' },
+        provider: { type: 'string', enum: ['fresh', 'fork'], description: 'fresh=全新上下文（缺省）；fork=继承当前已完成轮次（当前等价 fresh，见实现说明）' },
+        model: { type: 'string', description: '该成员跑的模型（缺省=会话模型）。给审查/约束类成员换一个模型，避免与提案方共享同一盲区——同模型自审等于没审。' },
       },
       required: ['name', 'prompt'],
     },
@@ -107,8 +108,12 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       if (!name) return { kind: 'error', message: 'spawn_teammate: 缺少 name' }
       if (!prompt) return { kind: 'error', message: 'spawn_teammate: 缺少 prompt' }
       const provider: 'fresh' | 'fork' = input.provider === 'fork' ? 'fork' : 'fresh'
+      const model = str(input, 'model')
       return guard(async () => {
-        const reply = await service.spawnTeammate({ name, prompt, provider }, { caller })
+        const reply = await service.spawnTeammate(
+          { name, prompt, provider, ...(model ? { model } : {}) },
+          { caller },
+        )
         // 回显成员首轮回复——否则 Lead 派了活拿不到结果（真实使用暴露的闭环缺口）
         return `已创建成员 ${name}\n\n${name} 的回复：\n${reply}`
       })

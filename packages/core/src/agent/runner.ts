@@ -263,14 +263,16 @@ export class AgentRunner {
         // 但 spawnPeer 只在工具被真正调用后才执行，那时 bound 必已赋值（下述 throw 表达该不变量）。
         const runPeer = createRunPeer({
           depth,
-          run: async ({ name, prompt, depth: peerDepth, logFile }) => {
+          run: async ({ name, prompt, depth: peerDepth, logFile, model }) => {
             const service = bound
             if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
             const result = await this.run({
               prompt,
               sessionId: `peer-${name}`,
               logFile,
-              llm: input.llm,
+              // 异构议事会（spec 决策 9）：成员可跑在与会话不同的模型上——约束/审查席位
+              // 换模型才不会与提案席位共享同一盲区（同模型自审等于没审）。
+              llm: model ? input.llm.withModel(model) : input.llm,
               decision: input.decision,
               tools: input.tools,
               enableTeam: true, // peer 保留团队工具面

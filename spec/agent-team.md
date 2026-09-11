@@ -107,6 +107,18 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式探针），装配方在 runner 侧**从磁盘重读** peer 会话（`EventLog.restore(peerLogFile(name))`）确认 prompt 在内——不信任内存态。未注入则跳过（既有调用方行为不变）。不变量：**`phase === 'active'` ⟹ 磁盘上确有该 prompt**。
 
+### 8. 成员独立模型（异构议事会）
+
+**`spawn_teammate` 可传 `model`**——该成员跑在与会话不同的模型上（缺省 = 会话模型）。
+
+**为什么**：**同模型自审等于没审**。审查/约束类成员若与提案方共享同一个模型，也就共享同一个盲区——它能发现的正是提案方能发现的。让约束席位换模型才能真正扩大覆盖面。对齐 Tianshu `CouncilSeat.provider/model`（`council-routing.ts:19-24`：「席位专属 provider/model…实现异构议事会（如天权用 DeepSeek Pro、天府用 GLM）」）。
+
+**实现**：`LlmClient.withModel(model)` 派生同连接、不同模型的客户端（复用 baseUrl/apiKey/fetch/超时/重试，仅换 model）。daluo 的 `LlmConfig` 是单一 endpoint，故不引入多 provider 注册表——需要跨端点时由装配方传完整新 client。
+
+**链**：`spawn_teammate(model)` → `TeamService.spawnTeammate` → `spawnPeer(..., model)` → `createRunPeer` → runner 的 `input.llm.withModel(model)`。
+
+> **`provider` 字段名不副实（已如实标注）**：它是「上下文继承方式」（fresh/fork），**不是模型供应商**——名字借用上游术语易误解。且 `fork` 当前**等价 `fresh`**（未实现继承 Root 已完成轮次的历史），审计标其为死参数（`r2-audit.md` A5）。保留字段是为对齐 spec/上游命名并留演进位。
+
 ### 7.1 装配：共享 Root 日志是硬要求
 
 **`RunInput` 新增**：`enableTeam`（缺省 false）、`teamDepth`（缺省 0）、`teamName`（缺省 `lead`，作工具 caller）、`teamService`（**复用**的团队服务实例）。

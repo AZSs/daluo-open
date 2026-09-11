@@ -213,6 +213,14 @@
   - 修法：`loadEvents` 加 seq 严格递增校验，读取时 fail loud
   - 2 用例；正常递增日志不误伤
 
+- [x] **成员独立模型（异构议事会，spec 决策 8）** —— 你的问题②
+  - 澄清：现有 `provider: 'fresh'|'fork'` **不是模型供应商**，是上下文继承方式；且 `fork` 当前**等价 fresh**（未实现继承 Root 历史），审计标其为死参数（A5）。已加注释如实说明，不再误导
+  - 新增 `spawn_teammate(model)` → `TeamService` → `spawnPeer(..., model)` → `createRunPeer` → runner `input.llm.withModel(model)`
+  - `LlmClient.withModel(model)`：派生同连接、不同模型的客户端（复用 baseUrl/apiKey/fetch/超时/重试）
+  - **动机**（Tianshu `council-routing.ts:19-24`）：同模型自审等于没审——约束席位与提案席位共享同一盲区；换模型才真扩大覆盖面
+  - 5 用例（service 3 + E2E 1 + provider 语义 2）；E2E 断言「成员的请求真打到指定模型」；变异验证：忽略 model → E2E 转红
+  - **这是 council 的地基**：席位异构能力由它承载
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**
