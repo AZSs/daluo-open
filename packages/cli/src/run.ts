@@ -20,6 +20,29 @@ async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
 
+  // 不需要 LLM 凭证的命令——先放行，不触发首次引导
+  if (command === 'ls') {
+    await printSessions(listSessions(sessionsDirOf(process.cwd())))
+    return
+  }
+  if (command === 'config') {
+    const { runConfigCommand } = await import('./onboarding.ts')
+    await runConfigCommand({ processEnv: process.env })
+    return
+  }
+
+  // 首次运行引导（spec：首次体验批次2）：三键不全 + 交互式 → 问一次，写用户配置。
+  // 已配好的用户（env / 用户配置 / .env）完全跳过——对齐 sirius 的 env 自动点亮。
+  // 放在 chat/tui/run 之前：这三者都要 LLM 凭证，缺了直接 fail-loud 对首次用户太陡。
+  {
+    const { ensureCredentials } = await import('./onboarding.ts')
+    await ensureCredentials({
+      cwd: process.cwd(),
+      processEnv: process.env,
+      isTTY: Boolean(process.stdin.isTTY) && Boolean(process.stderr.isTTY),
+    })
+  }
+
   if (command === 'chat') {
     const { chatMain } = await import('./chat.ts')
     await chatMain(args.slice(1))
@@ -32,20 +55,17 @@ async function main() {
     return
   }
 
-  if (command === 'ls') {
-    await printSessions(listSessions(sessionsDirOf(process.cwd())))
-    return
-  }
-
   // run：显式解析（G5/G6）——此前 `args[1]` 假设位置参数必在第二位，加选项后失效
   const parsed = parseCliArgs(args)
   const prompt = parsed.positional[0]
   if (command !== 'run' || !prompt) {
     console.error(
-      '用法: daluo run "<prompt>" [--resume <会话文件>] [--stream]\n' +
+      '用法: daluo <命令>\n' +
+        '      daluo run "<prompt>" [--resume <会话文件>] [--stream]\n' +
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
         '      daluo tui ["<prompt>"]\n' +
-        '      daluo ls',
+        '      daluo ls\n' +
+        '      daluo config                配置 LLM 凭证（写入用户级配置）',
     )
     process.exit(2) // usage 错误稳定退出码 2
   }
