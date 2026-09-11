@@ -284,7 +284,13 @@
   - 20 用例；变异验证 5 项（乱序 key / 空 id / 去重 / 法定人数 / blocking 登记）
   - **自我纠错**：初版「去重」测试是**空转**（构造的冲突 key 天然不同，去重没被触发）→ 变异验证时暴露 → 补了真能触发的用例（同文 challenge 对同一 objective）
 
-- [ ] **C2 两阶段扇出**：r1 全盲出 → 有冲突且 maxRounds≥2 → r2（只收 rebuttals + **交叉可见彼此摘要**）→ 收敛只追加不改写
+- [x] **C2 两阶段扇出** — `agent/council/plan.ts`（同文件续）
+  - `shouldConveneRound2`：**合取条件**（maxRounds≥2 **且** 有冲突）——**无冲突零额外扇出**（退化为单轮，不浪费成员 LLM 调用）；缺省 maxRounds=1 保守不扇
+  - `buildRebuttalPrompt`：r2 能看**其它席位**的 r1 摘要（**交叉质询的关键**——「辩论」与「各说各话」的唯一区别，成本只是一次字符串拼接）；只给摘要不给原始产出（带宽裁剪）；空摘要席位不进上下文
+  - `resolveConflictsWithRebuttals`：concede/revise → resolved；hold → **persisted（仍硬拦）**；**无表态保持 open**（不因没人理就自动通过）
+  - **只追加不改写**：化解依据以 `[r2 收敛]` 追加进 detail，原 detail 保留（「禁折中平均」第二层）
+  - 13 用例；变异验证 4 项（恒扇 / hold 放过 / 无表态自动通过 / 收敛改写）
+
 - [ ] **C3 blocking 否决状态机**：open →(concede|revise)→ resolved；未化解拒绝产出
 - [ ] **C4 工具 `convene_council`**：编排（席位复用 `spawn_teammate`）+ 义务账
 - [ ] **C5 E2E**：真 AgentRunner + 真 team
