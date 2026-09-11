@@ -35,15 +35,23 @@
 - **CLI 消费**：chat 打印 `⚙ tool summary`（失败打 `⚠`）；**TUI 接上 `pushTool`**——那个此前零调用的死 API 现在真的被喂数据了（`app.ts` 的 `run` 回调增第三参 `onTool`）。
 - **测试**：`tool-progress.test.ts` 5 例（含「失败 ok=false」「并行多工具不丢事件」「未传回调不炸」）；chat +1（断言输出含工具名与参数摘要）；tui +2（`pushTool` 渲染 ⚙ 行 + 与流式共存）。
 
-### G3 崩溃后整个会话不可恢复（torn tail）
+### G3 崩溃后整个会话不可恢复（torn tail）✅ 已完成（2026-09-11）
 
 **证据**：`jsonl.ts:93-97` 任何损坏行 → `loadEvents` **throw**；`errors.ts:45-49` 的提示是「删除对应 .jsonl 重建」。
 
 **后果**：崩溃/断电写一半的最后一行 → `ls` 标 corrupt、`--resume` 直接失败，**整个会话弃档**。这是「日常使用」最容易踩的坑，且后果最重。
 
-**现状说明**：`spec/jsonl-store.md` 的 Out of Scope 明确把「torn tail 物理截断修复」列为后续模块——**是有意取舍，不是遗漏**。但按「完整 agent」判据，该提上来。
+**现状说明**：`spec/jsonl-store.md` 的 Out of Scope 明确把「torn tail 物理截断修复」列为后续模块——**是有意取舍**。但按「完整 agent」判据，该提上来。
 
-**修法**：`loadEvents` 对**末行**解析失败降级为「截断至此」（记 warning），非末行仍 fail loud（真损坏应暴露）。
+**落地**（`jsonl.ts` + `event-log.ts`，spec/jsonl-store.md 同步演进）：
+
+- **容忍边界严格**：仅**末行** + **JSON 解析失败**（=物理写一半）+ **前面已有成功解析的事件**（崩溃锚点）三者同时满足才截断容忍；`onTruncated` 信号告知（**不静默**）。
+- **仍 fail loud 的情形**：中间行损坏；末行 JSON 合法但 schema 非法（=逻辑脏数据）；**整体非 JSON**（如 `not-json`）；只有头行无锚点。→ 不把真损坏误判为崩溃残行而静默吞。
+- **`repairTornTail()`**：`EventLog.restore` 容忍后**物理截掉残行**。
+
+> **实现中发现的真陷阱**（不修则本次容忍反成陷阱）：残行**无结尾换行**，直接 `append` 会与之**拼成一行**——新事件被静默写坏（既非合法残行也非合法事件）。且残行留在文件中间，下次 restore 会因「中间损坏」throw，会话第二次启动彻底不可读。
+> 双重修复：`appendEvent` 检查末字节非 `\n` 则先补换行隔离；`restore` 物理截掉残行。端到端测试锁死「残行 → restore 修复 → 续写 → 再次 restore 成功」。
+- **测试**：`torn-tail.test.ts` 12 例（含容忍边界四条反例 + 完整链路两条）。
 
 ## 影响体验
 
@@ -134,8 +142,8 @@
 2. ~~**G2 进度可见**~~ ✅ **完成**（2026-09-11）
 3. ~~**G4 escalate 漏接线 + 补 run.ts 装配测试**~~ ✅ **完成**（2026-09-11）
 4. ~~**G6 chat 默认流式 + G5 run --resume / ls 打印路径**~~ ✅ **完成**（2026-09-11）
-5. **G3 torn-tail 容忍**（日常最易踩）← 下一个
-6. G7 server toolResultsDir（一行）
+5. ~~**G3 torn-tail 容忍**~~ ✅ **完成**（2026-09-11）
+6. G7 server toolResultsDir（一行）← 下一个
 7. G8 server 补 guardian/askUser/memory 等（降级 agent）
 
 ## 明确不必补（有意为之，各有理由）

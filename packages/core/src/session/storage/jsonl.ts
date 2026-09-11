@@ -34,13 +34,20 @@ export function serializeEvent(event: SessionEventType): string {
 
 /** 追加一个事件到 JSONL 文件末尾（append-only + fsync；空文件先写版本头；写失败回滚到写前）。 */
 export async function appendEvent(file: string, event: SessionEventType): Promise<void> {
-  const handle = await open(file, 'a')
+  const handle = await open(file, 'a+') // a+ 读以检测结尾换行（torn tail 隔离，见下）
   const before = await handle.stat()
   let success = false
   try {
     // 以 open 后 size===0 判「首次写入」而非预 stat：即使上次回滚留了 0 字节空文件，
     // 本次 append 也会补写版本头（避免 0 字节文件永久无头）。
     if (before.size === 0) await handle.write(versionHeader())
+    else {
+      // torn tail 隔离（G3）：上次崩溃留下的残行**无结尾换行**，直接 append 会与之拼成一行
+      // → 新事件被写坏（既非合法残行也非合法事件，且是静默的）。先补一个换行把它隔成独立残行。
+      const lastByte = Buffer.alloc(1)
+      await handle.read(lastByte, 0, 1, before.size - 1)
+      if (lastByte[0] !== 0x0a) await handle.write('\n')
+    }
     await handle.write(serializeEvent(event))
     await handle.sync()
     success = true
@@ -56,8 +63,60 @@ export async function appendEvent(file: string, event: SessionEventType): Promis
   }
 }
 
-/** 从 JSONL 文件重放全部事件（逐行 zod 校验；残行/损坏行/超版本 → throw；ENOENT → []）。 */
-export async function loadEvents(file: string): Promise<SessionEventType[]> {
+/** 截断通知（spec/agent-complete.md G3）：末行物理写一半被容忍时的信号——不静默吞。 */
+export interface TornTailInfo {
+  file: string
+  /** 1-based 行号（含版本头行）。 */
+  line: number
+  reason: string
+}
+
+export interface LoadOptions {
+  /**
+   * 末行 torn tail（进程被强杀/断电写一半）→ 截断容忍，保留其前已落盘的事件。
+   * 缺省 **true**——崩溃可恢复是日常需求（此前一律 throw 会让整个会话弃档）。
+   *
+   * 容忍范围**严格限定**：仅「最后一个有内容的行」且**JSON 解析失败**（=物理写一半）。
+   * 中间行损坏、或末行 JSON 合法但 schema 非法（=逻辑脏数据）→ 仍 fail loud。
+   */
+  tolerateTornTail?: boolean
+  /** 截断发生时的回调（供上层提示/记录）。 */
+  onTruncated?: (info: TornTailInfo) => void
+}
+
+/**
+ * 截掉文件末尾的 torn tail 残行（G3）：只保留到最后一个 `\n` 为止。
+ * 由 `EventLog.restore` 在检测到截断后调用——否则残行会在下次 append 时变成「中间损坏行」，
+ * 使会话在下一次启动时彻底不可读（本次容忍反成陷阱）。
+ *
+ * 安全前提：调用方已确认末行是物理残行（JSON 解析失败且前面有完整事件）。
+ */
+export async function repairTornTail(file: string): Promise<void> {
+  const handle = await open(file, 'r+')
+  try {
+    const { size } = await handle.stat()
+    if (size === 0) return
+    const buf = Buffer.alloc(size)
+    await handle.read(buf, 0, size, 0)
+    const lastNewline = buf.lastIndexOf(0x0a)
+    if (lastNewline === size - 1) return // 已以换行结尾，无残行
+    await handle.truncate(lastNewline + 1)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** 从 JSONL 文件重放全部事件（逐行 zod 校验；ENOENT → []）。
+ *
+ * 损坏处理（spec/jsonl-store.md 演进）：
+ * - **中间行**任何损坏 → throw（fail loud，真相不可静默损坏）。
+ * - **末行** 物理写一半（JSON 解析失败）→ 容忍截断（`tolerateTornTail`，缺省开）+ `onTruncated` 信号。
+ * - **末行** JSON 合法但 schema 非法 → throw（那是脏数据，不是崩溃残行，必须暴露）。
+ * - 超版本头 → throw「需升级」。
+ */
+export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<SessionEventType[]> {
+  const tolerate = opts.tolerateTornTail ?? true
   let text: string
   try {
     text = await readFile(file, 'utf8')
@@ -83,14 +142,42 @@ export async function loadEvents(file: string): Promise<SessionEventType[]> {
     }
   }
 
+  // 最后一个「有内容」的行索引（torn tail 只可能出现在这里；末尾空行不算）。
+  let lastContentIdx = -1
+  for (let i = lines.length - 1; i >= startIdx; i--) {
+    const l = lines[i]
+    if (l !== undefined && l.trim() !== '') {
+      lastContentIdx = i
+      break
+    }
+  }
+
   const events: SessionEventType[] = []
   for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i]
     if (line === undefined || line.trim() === '') continue
+    let raw: Record<string, unknown>
     try {
-      const raw = JSON.parse(line) as Record<string, unknown>
+      raw = JSON.parse(line) as Record<string, unknown>
+    } catch (error) {
+      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**才容忍——
+      // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
+      if (tolerate && i === lastContentIdx && events.length > 0) {
+        opts.onTruncated?.({
+          file,
+          line: i + 1,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+        break // 截断至此（其后不可能有完整事件）
+      }
+      throw new Error(
+        `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    try {
       events.push(SessionEvent.parse(raw))
     } catch (error) {
+      // JSON 合法但 schema 非法 = 逻辑脏数据（非崩溃残行）——末行也不容忍，必须暴露。
       throw new Error(
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )

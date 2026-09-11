@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { appendEvent, loadEvents, serializeEvent } from '../../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../../src/session/fold.ts'
@@ -74,22 +74,33 @@ describe('appendEvent / loadEvents', () => {
     await expect(loadEvents(file)).resolves.toEqual([])
   })
 
-  it('中间损坏行：load throw（fail loud，不静默吞）', async () => {
+  it('中间损坏行（其后仍有内容）：load throw（fail loud，不静默吞）', async () => {
     const file = join(await tempDir(), 'bad.jsonl')
+    // 注意：损坏行后**必须有后续内容**才算「中间」——否则那是 torn tail（末行容忍，见 torn-tail.test.ts）
     await writeFile(
       file,
-      '{"$daluoFormat":1}\n' + JSON.stringify(createdEvent) + '\n' + '{"broken": ' + '\n',
+      '{"$daluoFormat":1}\n' + JSON.stringify(createdEvent) + '\n' + '{"broken": ' + '\n' +
+        JSON.stringify({ sessionId: 's1', seq: 2, ts: '2026-09-10T02:00:00.000Z', type: 'message/user', content: '后续' }) + '\n',
       'utf8',
     )
 
     await expect(loadEvents(file)).rejects.toThrow(/corrupt session log/)
   })
 
-  it('文件尾 torn tail（JSON 写一半）：load throw', async () => {
+  it('文件尾 torn tail（JSON 写一半）：容忍截断 + onTruncated 信号（spec/jsonl-store.md 演进）', async () => {
     const file = join(await tempDir(), 'torn.jsonl')
-    await writeFile(file, '{"$daluoFormat":1}\n{"sessionId":', 'utf8')
+    await writeFile(
+      file,
+      '{"$daluoFormat":1}\n' + JSON.stringify(createdEvent) + '\n{"sessionId":',
+      'utf8',
+    )
 
-    await expect(loadEvents(file)).rejects.toThrow(/corrupt session log/)
+    // 崩溃残行不再让整个会话弃档：保留前面已落盘的事件，并经回调告知（不静默）
+    const onTruncated = vi.fn()
+    const events = await loadEvents(file, { onTruncated })
+    expect(events).toHaveLength(1)
+    expect(events[0]!.type).toBe('session/created')
+    expect(onTruncated).toHaveBeenCalledTimes(1)
   })
 
   it('格式版本高于当前：load throw「需升级」', async () => {
