@@ -51,6 +51,15 @@ export const LEAD_NAME = 'lead'
 type Member = { name: string; provider: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
 
+/** 分配式 Omit：逐个 union 成员 Omit，保留 discriminated union 的收窄（直接 Omit 会退化成宽对象）。 */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
+/**
+ * 待 append 的 team 事件：公共骨架（sessionId/seq/ts）由 append 补齐，**载荷字段受 schema 约束**。
+ * 用 Record<string, unknown> 会让 `tsc` 对事件载荷失去校验（字段拼错/漏传要拖到运行时 zod 才拒）。
+ */
+type TeamEventBody = DistributiveOmit<SessionEvent, 'sessionId' | 'seq' | 'ts'>
+
 export class TeamService {
   private readonly log: EventLog
   private readonly config: TeamConfig
@@ -72,10 +81,10 @@ export class TeamService {
   }
 
   /** 落一条 team 事件（经上面的串行链）。 */
-  private append(body: Record<string, unknown> & { type: SessionEvent['type'] }): Promise<void> {
+  private append(body: TeamEventBody): Promise<void> {
     this.chain = this.chain.then(async () => {
       const seq = this.log.snapshot().length + 1
-      await this.log.append({ ...body, sessionId: this.teamId, seq, ts: new Date().toISOString() } as SessionEvent)
+      await this.log.append({ ...body, sessionId: this.teamId, seq, ts: new Date().toISOString() })
     })
     return this.chain
   }
@@ -116,18 +125,18 @@ export class TeamService {
     }
     const provider = input.provider ?? 'fresh'
     // ① 先占名（provisioning）——失败也永久占名
-    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'provisioning' } } as never)
+    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'provisioning' } })
     try {
       await this.spawnPeer(input.name, input.prompt, provider)
     } catch (error) {
-      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'failed' } } as never)
+      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'failed' } })
       throw new TeamError(
         `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
         'TEAM_PROVISIONING_FAILED',
       )
     }
     // ② 起会话成功 → active
-    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'active' } } as never)
+    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'active' } })
   }
 
   // ── mailbox ─────────────────────────────────────────────
@@ -152,7 +161,7 @@ export class TeamService {
       type: 'team/message',
       teamId: this.teamId,
       message: { id, senderName: input.caller, targetName: input.target, content: input.content },
-    } as never)
+    })
   }
 
   // ── task board ──────────────────────────────────────────
@@ -191,7 +200,7 @@ export class TeamService {
     const id = `task-${this.log.state.team.tasks.length + 1}`
     const task: Task = { id, subject: input.subject, status: 'pending', blockedBy, revision: 0 }
     this.assertNoCycle(task)
-    await this.append({ type: 'team/task', teamId: this.teamId, task } as never)
+    await this.append({ type: 'team/task', teamId: this.teamId, task })
     return task
   }
 
@@ -311,6 +320,6 @@ export class TeamService {
         break
       }
     }
-    await this.append({ type: 'team/task', teamId: this.teamId, task: next } as never)
+    await this.append({ type: 'team/task', teamId: this.teamId, task: next })
   }
 }
