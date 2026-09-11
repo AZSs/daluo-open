@@ -37,14 +37,13 @@ export interface SpawnTeammateInput {
   name: string
   prompt: string
   /**
-   * 上下文继承方式（**注意：不是模型供应商**——该名字借用上游术语，易误解）。
+   * 成员会话的**上下文来源**（**不是模型供应商**——曾名 `provider`，与「模型 provider」
+   * 撞义，2026-09-11 改名；模型用 `model` 字段配）。
    *
-   * 当前 `fork` **等价于 `fresh`**：daluo 未实现「继承 Root 已完成轮次的历史」，
-   * peer 一律全新会话（各自独立 logFile）。此字段保留是为对齐 spec/上游命名，
-   * 并留演进位；审计已标其为「死参数」（`r2-audit.md` A5）。
-   * 若需真正 fork，需把 Root 的已完成消息注入 peer 的会话前缀。
+   * 当前 `fork` **等价于 `fresh`**：未实现「继承 Root 已完成轮次的历史」，peer 一律全新
+   * 会话（各自独立 logFile）。保留枚举是为留演进位（审计 A5 标其为未实现的参数）。
    */
-  provider?: 'fresh' | 'fork'
+  context?: 'fresh' | 'fork'
   /**
    * 该成员跑在哪个模型上（缺省 = 会话模型）。**异构议事会**的基础（spec 决策 9）：
    * 让约束/审查席位用不同模型，避免与提案席位共享同一盲区（同模型自审等于没审）。
@@ -58,7 +57,7 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    * 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。
    * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
    */
-  spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork', model?: string) => Promise<string>
+  spawnPeer: (name: string, prompt: string, context: 'fresh' | 'fork', model?: string) => Promise<string>
   /**
    * 落一条 team 事件——**必须与主会话其它事件共用同一个串行器**。
    *
@@ -88,7 +87,7 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
 /** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
 export const LEAD_NAME = 'lead'
 
-type Member = { name: string; provider: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }
+type Member = { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
 
 /** 分配式 Omit：逐个 union 成员 Omit，保留 discriminated union 的收窄（直接 Omit 会退化成宽对象）。 */
@@ -211,15 +210,15 @@ export class TeamService {
     if (this.getRoster().length >= this.config.maxMembers) {
       throw new TeamError(`team: 成员数达上限 ${this.config.maxMembers}（含失败占位）`, 'TEAM_MEMBER_LIMIT')
     }
-    const provider = input.provider ?? 'fresh'
+    const context = input.context ?? 'fresh'
     // ① 先占名（provisioning）——失败也永久占名
-    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'provisioning' } })
+    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'provisioning' } })
     let reply: string
     try {
       reply = await this.spawnPeer(
         input.name,
         input.prompt,
-        provider,
+        context,
         ...(input.model ? [input.model] : []),
       )
       // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：确认初始 prompt 真已落进
@@ -228,14 +227,14 @@ export class TeamService {
         throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
       }
     } catch (error) {
-      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'failed' } })
+      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'failed' } })
       throw new TeamError(
         `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
         'TEAM_PROVISIONING_FAILED',
       )
     }
     // ② 起会话成功且 prompt 确认落盘 → active
-    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'active' } })
+    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'active' } })
     return reply
   }
 

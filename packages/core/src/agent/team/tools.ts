@@ -35,8 +35,8 @@ export interface TeamToolDeps {
 }
 
 /** 成员名 → 该成员在花名册里的状态（Lead 恒在）。 */
-function memberLine(m: { name: string; provider: string; phase: string }): string {
-  return `- ${m.name}（${m.provider}，${m.phase}）`
+function memberLine(m: { name: string; context: string; phase: string }): string {
+  return `- ${m.name}（上下文 ${m.context}，${m.phase}）`
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
@@ -97,7 +97,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       properties: {
         name: { type: 'string', description: '成员名（唯一；不可重用）' },
         prompt: { type: 'string', description: '该成员的初始任务/角色指令' },
-        provider: { type: 'string', enum: ['fresh', 'fork'], description: 'fresh=全新上下文（缺省）；fork=继承当前已完成轮次（当前等价 fresh，见实现说明）' },
+        context: { type: 'string', enum: ['fresh', 'fork'], description: '成员会话的上下文来源：fresh=全新上下文（缺省）；fork=继承已完成轮次（当前未实现，等价 fresh）。注意不是模型供应商——模型用 model 字段' },
         model: { type: 'string', description: '该成员跑的模型（缺省=会话模型）。给审查/约束类成员换一个模型，避免与提案方共享同一盲区——同模型自审等于没审。' },
       },
       required: ['name', 'prompt'],
@@ -107,11 +107,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       const prompt = str(input, 'prompt')
       if (!name) return { kind: 'error', message: 'spawn_teammate: 缺少 name' }
       if (!prompt) return { kind: 'error', message: 'spawn_teammate: 缺少 prompt' }
-      const provider: 'fresh' | 'fork' = input.provider === 'fork' ? 'fork' : 'fresh'
+      const context: 'fresh' | 'fork' = input.context === 'fork' ? 'fork' : 'fresh'
       const model = str(input, 'model')
       return guard(async () => {
         const reply = await service.spawnTeammate(
-          { name, prompt, provider, ...(model ? { model } : {}) },
+          { name, prompt, context, ...(model ? { model } : {}) },
           { caller },
         )
         // 回显成员首轮回复——否则 Lead 派了活拿不到结果（真实使用暴露的闭环缺口）
@@ -150,7 +150,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     name: LIST_AGENTS,
     readOnly: false,
     capability: 'team',
-    description: '列出花名册（成员名 + provider + 当前状态）。发消息或指派任务前先看一眼有哪些成员。',
+    description: '列出花名册（成员名 + 上下文来源 + 当前状态）。发消息或指派任务前先看一眼有哪些成员。',
     parameters: { type: 'object', properties: {}, required: [] },
     async run() {
       return guard(async () => {

@@ -37,7 +37,7 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 | 事件 | 载荷 | 语义 |
 |---|---|---|
-| `team/member` | `{ teamId, member: { name, provider, phase } }` | 成员加入（`phase: provisioning/active/failed`） |
+| `team/member` | `{ teamId, member: { name, context, phase } }` | 成员加入（`context: fresh/fork` = 上下文来源，**非模型供应商**；`phase: provisioning/active/failed`） |
 | `team/message` | `{ teamId, message: { id, senderName, targetName, content } }` | 消息（对等投递） |
 | `team/task` | `{ teamId, task: {...} }` | 任务板**全量快照**（非 delta），`revision` 作 CAS 版本 |
 
@@ -117,7 +117,11 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 **链**：`spawn_teammate(model)` → `TeamService.spawnTeammate` → `spawnPeer(..., model)` → `createRunPeer` → runner 的 `input.llm.withModel(model)`。
 
-> **`provider` 字段名不副实（已如实标注）**：它是「上下文继承方式」（fresh/fork），**不是模型供应商**——名字借用上游术语易误解。且 `fork` 当前**等价 `fresh`**（未实现继承 Root 已完成轮次的历史），审计标其为死参数（`r2-audit.md` A5）。保留字段是为对齐 spec/上游命名并留演进位。
+> **字段改名：`provider` → `context`（2026-09-11）**。原 `provider` 是「上下文继承方式」（fresh/fork），**不是模型供应商**——名字借用上游 subagent 术语，与「模型 provider」撞义（Tianshu council 的 `provider` 才是模型供应商）。一旦引入议会模式，两个相反含义会同时存在，故改名消除歧义：**模型用 `model`，上下文来源用 `context`**。
+>
+> `context: 'fork'` 当前**等价 `fresh`**（未实现继承 Root 已完成轮次的历史），审计标其为未实现的参数（`r2-audit.md` A5），保留枚举为演进位。
+>
+> 改名触及事件契约（重命名既有字段），按 `spec/session-event.md` 的演进法则本属破坏性变更——但**该法则以「已有沉淀日志」为前提，项目未上线故不适用**（法则已补该前提）。
 
 ### 7.1 装配：共享 Root 日志是硬要求
 
