@@ -250,5 +250,8 @@
 
 - pre-commit 已强制：`husky`（.husky/pre-commit → `npm run check`）。
 - typecheck 零容忍：`npx tsc --noEmit`；test 全绿：`npm test`（vitest）。
+- **真实冒烟与 pre-commit 解耦**：`npm test`（pre-commit）排除 `*.smoke.test.ts`。真实 LLM 测试**非确定**——workflow 冒烟要求模型自主选 workflow 工具，实测 3 次挂 2 次；当提交硬闸会随机误拦合法提交，逼人 `--no-verify`（比没有硬闸更糟）。真实冒烟走独立入口 `npm run test:smoke`（`vitest.smoke.config.ts`），用途 = **验收证据**（改完跑一次，通过即记入 TODO）。
+- **冒烟不再静默跳过**：两个 config 都「存在才加载 `.env`」（CI / 干净 checkout 无 .env → 照常 skip，行为不变）。此前 vitest 完全不读 .env，7 个冒烟在每次提交里都是 `↓ skipped`，看着「全绿」却从未真连过 LLM。
 - 改架构先落 spec/，改完**同一次 commit** 更新 spec。
 - 完成判据：真实运行，源码残留「留口/stub」= 未完成。
+- **测试非空转的判据**：声称「持久 / 可恢复 / 重放」的用例，必须由**全新实例读磁盘**（如 `EventLog.restore(file)`）验证；复用内存对象的「重建」是假测试。验证手法 = 变异测试：禁用对应写盘路径，该用例必须转红。
