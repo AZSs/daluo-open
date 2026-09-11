@@ -279,8 +279,27 @@ export class AgentRunner {
               teamDepth: peerDepth, // = 上一级 +1，超限则 spawn_teammate 不注册
               teamName: name,
               teamService: service, // ★ 同一实例 → 同一 Root 日志（共享花名册/任务板）
+              // ── 装配继承（spec 决策 15 / 审计 A6）──
+              // 成员是**对等协作者**，能力面应与 Lead 一致；缺一项都会造成「同一产品内
+              // 成员与 Lead 行为不一致」——例如没有 env 就不知道自己工作目录（系统提示残缺），
+              // 没有 askUser 就永远无法请求权限确认（只能失败）。
+              ...(input.env ? { env: input.env } : {}),
+              ...(input.skills ? { skills: input.skills } : {}),
+              ...(input.askUser ? { askUser: input.askUser } : {}),
+              ...(input.askQuestion ? { askQuestion: input.askQuestion } : {}),
+              // autoRecall 继承（成员应能召回项目约定，否则看不到项目记忆）；
+              // autoExtract **刻意不继承**：成员是「被派活的执行体」不是会话终结点——
+              // 若继承，3 个成员 = 3 次额外 LLM 提取，且写入的是半成品上下文提取的记忆
+              // （与 Lead 的提取重复/冲突）。记忆提取由 Lead 在 run 末尾统一做。
+              ...(input.autoRecall ? { autoRecall: input.autoRecall } : {}),
+              ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
               ...(input.compact ? { compact: input.compact } : {}),
               ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+              // 成员执行对 UI 可见（不静默）；torn tail 也告知（成员会话同样可能崩溃残行）
+              ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
+              ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
+              ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
+              ...(input.tokenEstimator ? { tokenEstimator: input.tokenEstimator } : {}),
             })
             return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）
           },

@@ -182,6 +182,27 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 **`list_agents` 显示派生 status + 未读数**——Lead 据此知谁忙、谁可唤醒、谁有未读。
 
+### 14. 成员装配继承（决策 15）
+
+**成员是「对等协作者」，不是「能力被阉割的下属」**——能力面应与 Lead 一致，否则会出现「同一产品内成员与 Lead 行为不一致」。审计 A6 指出 `runPeer` 只转发了少数几项。
+
+**继承**（缺一项的具体后果）：
+
+| 项 | 缺失后果 |
+|---|---|
+| `env`（cwd/gitStatus） | 成员 system prompt 缺「工作目录」块 → 对自身环境认知与 Lead 不同 |
+| `signal` | Lead 被中断时在飞的成员无法取消 |
+| `askUser` | 成员遇 policy ask → fail-safe 拒绝，**永远无法请求确认** |
+| `skills` | 成员没有 skill 工具（能力不一致） |
+| `askQuestion` | 成员不能向用户提问 |
+| `autoRecall` | 成员看不到项目记忆（不知道项目约定） |
+| `onToolCall`/`onToolResult`/`onTruncated` | 成员执行对 UI 完全不可见；成员会话的 torn tail 不告知 |
+| `tokenEstimator` | 成员不共享 token 估算（压缩阈值不准） |
+
+**刻意不继承**：`autoExtract`（自动记忆提取）。理由：成员是「被派活的执行体」，**不是会话终结点**——若继承，3 个成员 = 3 次额外 LLM 提取，且写入的是半成品上下文提取的记忆（与 Lead 的重复/冲突）。记忆提取由 Lead 在 run 末尾统一做。
+
+> 有测试锁死这条：用 LLM 调用次数判定（4 = 只有 Lead 提取；若成员也提取则 5）。变异验证：加回继承 → 变 5 → 测试红。
+
 ### 13. 成员后台执行（决策 14）
 
 **问题**（审计 A1）：成员执行是**同步阻塞**的——Lead 的 tool 循环要等成员跑完才继续（真实使用中一个成员跑了 24 分钟，Lead 全程等待）。「常驻成员 + 事件唤醒」缺了「不阻塞」这一环。

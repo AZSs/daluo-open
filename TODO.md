@@ -265,6 +265,13 @@
   - 9 用例；变异验证：忽略 background / 后台不记结果 → 各自转红
   - **测试竞态修正**：两条用 `setTimeout(50)` 等后台完成 → 改为 `waitForBackground` 确定性轮询（连跑 3 次稳定）
 
+- [x] **修 A6：peer 装配继承缺口**（成员能力应与 Lead 一致）
+  - 补继承：`env`（成员此前 system prompt 缺工作目录，对自身环境认知与 Lead 不同）/ `signal` / `askUser` / `askQuestion` / `skills` / `autoRecall` / `onToolCall`·`onToolResult`·`onTruncated`（成员执行对 UI 可见、torn tail 告知）/ `tokenEstimator`
+  - **刻意不继承 `autoExtract`**（我的判断，非疏漏）：成员是「被派活的执行体」不是会话终结点——继承则 3 个成员 = 3 次额外 LLM 提取，且写入半成品上下文提取的记忆（与 Lead 重复/冲突）。由 Lead 在 run 末尾统一提取
+  - 该判断有**区分性测试**锁死：用 LLM 调用次数判定（4 = 只有 Lead 提取；若成员也提取则 5）。变异验证：加回继承 → 5 → 转红
+  - 过程中删掉一条**我自己写错的用例**（toolResultsDir 那条：代码本就传了，是我 LLM 序列没触发 peer 内工具）
+  - 5 用例
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**
