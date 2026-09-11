@@ -44,12 +44,37 @@ export interface CouncilSeatSpec {
  * 平衡柱唯一——它是「产出单一方案」的算子，不是求平均的 reducer。
  */
 export const DEFAULT_COUNCIL_SEATS: readonly CouncilSeatSpec[] = [
-  { authority: '元始天尊', pillar: 'expansion', charter: '扩张柱·开天：给出最大杠杆的激进方案与被主流忽视的空位方案。宁可激进后被砍，不可平庸。' },
-  { authority: '灵宝天尊', pillar: 'expansion', charter: '扩张柱·质疑：质疑草案的隐含前提，给出替代路径；每条质疑附可验证依据。' },
-  { authority: '道德天尊', pillar: 'constraint', charter: '约束柱·称量：架构层次、优先级与代价称量；对过度设计与范围膨胀提出 challenge。' },
-  { authority: '勾陈大帝', pillar: 'constraint', charter: '约束柱·否决：边界防守。发现不可接受的风险时发 blocking challenge（附具体依据与化解条件），慎用。' },
-  { authority: '紫微大帝', pillar: 'balance', charter: '平衡柱·统御：合成裁决——产出「扩张与约束双方仍有效」的单一方案。**禁止两边各砍一半的折中平均。**' },
+  {
+    authority: '元始天尊',
+    pillar: 'expansion',
+    charter:
+      '扩张柱·开天：给出最大杠杆的激进方案与被主流忽视的空位方案，并质疑草案的隐含前提。宁可激进后被砍，不可平庸。',
+  },
+  {
+    authority: '灵宝天尊',
+    pillar: 'constraint',
+    charter:
+      '约束柱·经法：架构层次、优先级与代价称量；边界防守——发现不可接受的风险时发 blocking challenge（附具体依据与化解条件），慎用。',
+  },
+  {
+    authority: '道德天尊',
+    pillar: 'balance',
+    charter:
+      '平衡柱·守中：合成裁决——产出「扩张与约束双方仍有效」的单一方案。**禁止两边各砍一半的折中平均。**',
+  },
 ]
+
+/**
+ * 席位失败原因（议会审计：spec 决策 8 要「没意见」与「没解析出来」**可区分**——
+ * 此前压成笼统一行「无法解析」，正是该决策要防的）。
+ */
+export type SeatFailureKind = 'seat_error' | 'malformed_json'
+
+export interface SeatFailure {
+  authority: string
+  kind: SeatFailureKind
+  detail: string
+}
 
 export interface CouncilToolDeps {
   service: TeamService
@@ -182,24 +207,30 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         const settled = await Promise.all(
           seats.map(async (s) => {
             try {
-              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller, seq) }
-            } catch {
-              return { authority: s.authority, contribution: undefined } // 失败留痕，不炸整场
+              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller, seq), error: undefined as string | undefined }
+            } catch (e) {
+              // 席位执行异常（spawn/wake 抛错）——与「产出无法解析」是**两类**失败
+              return { authority: s.authority, contribution: undefined, error: e instanceof Error ? e.message : String(e) }
             }
           }),
         )
         const contributions: SeatContribution[] = []
-        const failed: string[] = []
+        const failures: SeatFailure[] = []
         for (const r of settled) {
-          if (r.contribution === undefined) failed.push(r.authority)
-          else contributions.push(r.contribution)
+          if (r.contribution !== undefined) {
+            contributions.push(r.contribution)
+          } else if (r.error !== undefined) {
+            failures.push({ authority: r.authority, kind: 'seat_error', detail: r.error })
+          } else {
+            failures.push({ authority: r.authority, kind: 'malformed_json', detail: '产出不是合法的 SeatContribution JSON' })
+          }
         }
 
         // 法定人数（fail-loud——「没意见」与「没解析出来」必须可区分）
         if (!checkQuorum(contributions.length, seats.length)) {
           return {
             kind: 'error',
-            message: `convene_council: 法定人数不足（${contributions.length}/${seats.length} 席位产出可解析，需 ≥⌈2/3⌉）。解析失败：${failed.join(', ') || '(无)'}`,
+            message: `convene_council: 法定人数不足（${contributions.length}/${seats.length} 席位产出可解析，需 ≥⌈2/3⌉）。失败：${failures.map((f) => `${f.authority}(${f.kind})`).join(', ') || '(无)'}`,
           }
         }
 
@@ -220,7 +251,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
           }
         }
 
-        return { kind: 'success', output: renderVerdict(aggregate, contributions, failed, round2Used, seats) }
+        return { kind: 'success', output: renderVerdict(aggregate, contributions, failures, round2Used, seats) }
       } catch (error) {
         if (error instanceof TeamError) return { kind: 'error', message: error.message }
         throw error
@@ -327,7 +358,7 @@ function parseRebuttals(raw: string): SeatRebuttal[] {
 function renderVerdict(
   aggregate: ReturnType<typeof aggregateCouncil>,
   contributions: readonly SeatContribution[],
-  failed: readonly string[],
+  failures: readonly SeatFailure[],
   round2Used: boolean,
   seats: readonly CouncilSeatSpec[],
 ): string {
@@ -349,7 +380,27 @@ function renderVerdict(
   }
 
   lines.push('', '### 条目')
-  for (const item of aggregate.mergedItems) lines.push(`- [${item.id}] ${item.title}：${item.detail}`)
+  // **冲突的两侧都要可见**（议会审计）：mergedItems 按 id 合并，席位复用草案 id 时
+  // 只渲染合并结果会让**草案原文在交付面消失**——读者会以为席位版本就是草案。
+  // 故对每个有冲突的 id，把冲突两侧一并列出。
+  const conflictsByItem = new Map<string, typeof aggregate.conflicts>()
+  for (const c of aggregate.conflicts) {
+    if (c.itemId === undefined) continue
+    const list = conflictsByItem.get(c.itemId) ?? []
+    list.push(c)
+    conflictsByItem.set(c.itemId, list)
+  }
+  for (const item of aggregate.mergedItems) {
+    lines.push(`- [${item.id}] ${item.title}：${item.detail}`)
+    const cs = conflictsByItem.get(item.id)
+    if (cs !== undefined) {
+      for (const c of cs) {
+        lines.push(`    · 冲突两侧：`)
+        if (c.left !== item.detail) lines.push(`      - 原文：${c.left}`)
+        lines.push(`      - 另一方：${c.right}`)
+      }
+    }
+  }
 
   const accepted = aggregate.decisions.filter((d) => d.verdict === 'accepted')
   const deferred = aggregate.decisions.filter((d) => d.verdict === 'deferred')
@@ -365,6 +416,13 @@ function renderVerdict(
       lines.push(`- [${c.status}${c.severity === 'blocking' ? ' · blocking' : ''}] ${c.description}${c.resolution ? ` → ${c.resolution}` : ''}`)
     }
   }
-  if (failed.length > 0) lines.push('', `（有 ${failed.length} 席产出无法解析：${failed.join(', ')}）`)
+  if (failures.length > 0) {
+    // **两类失败分开列**（spec 决策 8）：「席位没起来」与「起来了但产出不可解析」截然不同
+    lines.push('', `### 席位失败（${failures.length}）`)
+    for (const f of failures) {
+      const label = f.kind === 'seat_error' ? '席位执行异常' : '产出解析失败'
+      lines.push(`- ${f.authority}：${label} —— ${f.detail}`)
+    }
+  }
   return lines.join('\n')
 }
