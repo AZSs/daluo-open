@@ -8,13 +8,18 @@
 
 ## 阻塞日常使用
 
-### G1 主会话不可中断（最硬的门槛）
+### G1 主会话不可中断（最硬的门槛）✅ 已完成（2026-09-11）
 
 **证据**：`run.ts:64-72`、`chat.ts:88-109` 调 `runner.run()` **均不传 `signal`**；全 CLI 只有 `tui.ts:108-109` 注册 SIGINT/SIGTERM。`request-step.ts:190-193` 的 abort 分支存在，但主会话永远拿不到 signal（`signal` 目前只服务子代理 `subagent_stop`）。
 
 **后果**：长 turn 无法中断。Ctrl-C 直接打死进程——日志虽在、可 `--resume`，但当前 turn 输出与**正在执行的工具**全丢（可能留下半执行的写操作）。
 
-**修法**：runner 接 `AbortSignal`；chat/run 注册 SIGINT → `controller.abort()` → runner 优雅收尾（当前 turn 落 `end` 事件）而非 `process.exit`。
+**落地**：内核侧 signal 早已贯通（`runner.ts:89,256` → `scheduler.ts:62` → `request-step.ts:171,190` 的 LLM 调用 + `tool-dispatch.ts:181` 的工具执行），**缺的只是 CLI 接线**。新增 `cli/src/interrupt.ts` `InterruptController`：
+
+- **语义**：一次 Ctrl-C 中断当前 turn（abort signal → agent 优雅收尾落 `end` 事件 → 回提示符），连按两次（或空闲态）退出。对齐 claudecode 手感。
+- **关键契约**：`signal` **每 turn 换新**（`beginTurn()`）。AbortSignal 一旦 aborted 永不复位，跨 turn 复用会让第一次中断后所有 turn 一开始就空跑。
+- **接线**：`chat.ts`（每 turn beginTurn/finally endTurn + 中断提示）、`run.ts`（单发——中断即优雅收尾后退出）、`tui.ts`（`run` 回调内 beginTurn；空闲态 Ctrl-C 才 dispose 退出；SIGTERM 保持始终终止）。
+- **测试**：`interrupt.test.ts` 10 例（含「新 turn 不粘旧 signal」「空闲退出不触发 onInterrupt」）；`chat.test.ts` +3 例 E2E——**断言 abort 真贯穿到 fetch**（`sawAbort`）与「中断后下一轮仍正常完成」。
 
 ### G2 工具执行过程完全不可见
 
@@ -98,8 +103,8 @@
 
 ## 建议顺序
 
-1. **G1 可中断**（最硬门槛）
-2. **G2 进度可见**（体验断档，且有现成死 API 可接）
+1. ~~**G1 可中断**（最硬门槛）~~ ✅ **完成**（2026-09-11）
+2. **G2 进度可见**（体验断档，且有现成死 API 可接）← 下一个
 3. **G4 修 escalate 漏接线 + 补 run.ts 装配测试**（真 bug，且测试网补上防再犯）
 4. **G6 chat 默认流式 + G5 run --resume / ls 打印路径**
 5. **G3 torn-tail 容忍**（日常最易踩）

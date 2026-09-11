@@ -7,6 +7,7 @@ import { Context } from '@daluo/cordis'
 import { LlmClient, createPolicy, writeFileTool } from '@daluo/core'
 import { EventLog } from '@daluo/core'
 import { chatLoop } from '../src/chat.ts'
+import { InterruptController } from '../src/interrupt.ts'
 
 /** daluo chat（spec/chat-continue.md）：chatLoop 纯逻辑（ask 注入，不碰 readline 时序）。 */
 
@@ -173,6 +174,88 @@ describe('chatLoop 问答通道（spec/ask-user-question.md）', () => {
     expect(askQuestion).toHaveBeenCalledTimes(1)
     expect(askQuestion.mock.calls[0]![0].question).toContain('包管理器')
     expect(out.join('')).toContain('用 pnpm')
+    await decision.fiber.dispose()
+  })
+})
+
+describe('chatLoop 中断（spec/agent-complete.md G1）', () => {
+  it('turn 进行中收到 SIGINT → signal 真传给 runner（fetch 收到 abort），不退出', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const exit = vi.fn()
+    const interrupt = new InterruptController({ exit })
+
+    // fetch 挂起直到 signal abort —— 保证中断发生在「turn 进行中」
+    let sawAbort = false
+    let fetchCalled = false
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      fetchCalled = true
+      const signal = init?.signal
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) { sawAbort = true; resolve(); return }
+        signal?.addEventListener('abort', () => { sawAbort = true; resolve() }, { once: true })
+      })
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '不应出现' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    let asked = 0
+    const loop = chatLoop({
+      logFile, llm, decision, tools: [],
+      interrupt,
+      ask: async () => { asked += 1; return asked === 1 ? '第一问' : null },
+      write: () => undefined,
+    })
+    // 等 fetch 真被调用（挂起在 signal 上）再中断——固定 sleep 会 flaky
+    await vi.waitFor(() => { if (!fetchCalled) throw new Error('wait') })
+    interrupt.handleSigint()
+    await loop
+
+    expect(sawAbort).toBe(true) // abort 真贯穿到 fetch
+    expect(exit).not.toHaveBeenCalled() // 一次中断不退出
+    await decision.fiber.dispose()
+  })
+
+  it('空闲态 SIGINT → 退出（不进 turn 分支）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const exit = vi.fn()
+    const interrupt = new InterruptController({ exit })
+
+    await chatLoop({
+      logFile, llm: mockLlmResponses(['答']), decision, tools: [],
+      interrupt,
+      ask: async () => null, // 立即 EOF，无 turn
+      write: () => undefined,
+    })
+    interrupt.handleSigint()
+    expect(exit).toHaveBeenCalledTimes(1)
+    await decision.fiber.dispose()
+  })
+
+  it('中断后新 turn 用新 signal（不复用已 aborted 的）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const interrupt = new InterruptController({ exit: vi.fn() })
+
+    const signals: AbortSignal[] = []
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal)
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '答' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    let asked = 0
+    await chatLoop({
+      logFile, llm, decision, tools: [],
+      interrupt,
+      ask: async () => { asked += 1; return asked <= 2 ? `问${asked}` : null },
+      write: () => undefined,
+    })
+
+    expect(signals.length).toBeGreaterThanOrEqual(2)
+    expect(signals[0]).not.toBe(signals[1]) // 每 turn 新 signal
+    expect(signals[1]!.aborted).toBe(false) // 第二个 turn 未受第一次影响
     await decision.fiber.dispose()
   })
 })

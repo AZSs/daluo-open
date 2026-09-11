@@ -15,6 +15,7 @@ import {
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools, parseProfileEnv, setupEscalation } from './cli-shared.ts'
+import { InterruptController } from './interrupt.ts'
 
 function parseResume(argv: string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
@@ -72,44 +73,59 @@ export interface ChatLoopOptions {
   /** 流式文本增量回调（配合 stream；true 时 chatLoop 不再整段补打 reply）。 */
   writeDelta?: (text: string) => void
   write?: (s: string) => void
+  /** 中断控制器（spec/agent-complete.md G1）：一次 Ctrl-C 中断当前 turn，两次退出。缺省新建（测试可注入）。 */
+  interrupt?: InterruptController
 }
 
 /** 主循环（纯逻辑，readline 已解耦）：逐行 ask → AgentRunner.run 续跑 → 输出。 */
 export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   const write = opts.write ?? ((s: string) => process.stdout.write(s))
   const runner = new AgentRunner()
-  write(`daluo chat 开始。输入问题，Ctrl-D / exit / quit 退出。\n`)
+  // 中断：一次 Ctrl-C 中断当前 turn（优雅收尾、回提示符），两次退出。signal 每 turn 换新（aborted 不可复用）。
+  const interrupt = opts.interrupt ?? new InterruptController({ exit: () => process.exit(0) })
+  const detach = interrupt.attach()
+  write(`daluo chat 开始。输入问题，Ctrl-D / exit / quit 退出；Ctrl-C 中断当前回合（连按两次退出）。\n`)
   write(`会话日志: ${opts.logFile}\n\n`)
 
-  for (;;) {
-    const prompt = await opts.ask()
-    if (prompt === null) break // EOF / exit / quit
-    if (!prompt) continue
-    const result = await runner.run({
-      prompt,
-      sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
-      logFile: opts.logFile,
-      llm: opts.llm,
-      decision: opts.decision,
-      tools: opts.tools,
-      enableSubagent: opts.enableSubagent ?? true,
-      enableWorkflow: opts.enableWorkflow ?? true,
-      ...(opts.compact ? { compact: opts.compact } : {}),
-      ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
-      ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
-      ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
-      ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
-      ...(opts.autoExtract ? { autoExtract: opts.autoExtract } : {}),
-      ...(opts.env ? { env: opts.env } : {}),
-      ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
-      ...(opts.stream
-        ? { stream: true, onAssistantText: opts.writeDelta ?? ((s: string) => write(s)) }
-        : {}),
-      ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
-    })
-    // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
-    if (opts.stream) write('\n\n')
-    else write(`\n${result.reply}\n\n`)
+  try {
+    for (;;) {
+      const prompt = await opts.ask()
+      if (prompt === null) break // EOF / exit / quit
+      if (!prompt) continue
+      const signal = interrupt.beginTurn() // 该 turn 专用 signal
+      try {
+        const result = await runner.run({
+          prompt,
+          sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
+          logFile: opts.logFile,
+          llm: opts.llm,
+          decision: opts.decision,
+          tools: opts.tools,
+          enableSubagent: opts.enableSubagent ?? true,
+          enableWorkflow: opts.enableWorkflow ?? true,
+          signal, // 主会话可中断（G1）
+          ...(opts.compact ? { compact: opts.compact } : {}),
+          ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
+          ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
+          ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
+          ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
+          ...(opts.autoExtract ? { autoExtract: opts.autoExtract } : {}),
+          ...(opts.env ? { env: opts.env } : {}),
+          ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
+          ...(opts.stream
+            ? { stream: true, onAssistantText: opts.writeDelta ?? ((s: string) => write(s)) }
+            : {}),
+          ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
+        })
+        // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
+        if (opts.stream) write('\n\n')
+        else write(`\n${result.reply}\n\n`)
+      } finally {
+        interrupt.endTurn() // 回空闲态（此后 Ctrl-C 直接退出）
+      }
+    }
+  } finally {
+    detach()
   }
 }
 
@@ -210,6 +226,11 @@ export async function chatMain(argv: string[]): Promise<void> {
       llm,
       decision,
       tools: assembly.tools,
+      // 中断（G1）：一次 Ctrl-C 中断当前回合（打印提示），两次退出
+      interrupt: new InterruptController({
+        exit: () => process.exit(0),
+        onInterrupt: () => process.stdout.write('\n[已中断当前回合，可继续输入；再按 Ctrl-C 退出]\n'),
+      }),
       compact: { contextWindowTokens: 64_000, keepMessages: 8 }, // 长会话自愈：约 15 轮后按预算折叠旧历史
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       askQuestion: ask.askQuestion, // LLM 主动问用户通道

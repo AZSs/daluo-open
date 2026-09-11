@@ -11,6 +11,7 @@ import {
   AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, type MemoryStores,
 } from '@daluo/core'
 import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, assembleTools, parseProfileEnv, setupEscalation, type ToolAssembly } from '../cli-shared.ts'
+import { InterruptController } from '../interrupt.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -95,9 +96,21 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
   const s = await buildSession(cwd)
   const header = `daluo TUI · model ${s.llm.model} · ${s.sessionId} · cwd ${cwd}`
+  // 中断（G1）：Ctrl-C 中断进行中的回合（回空闲态）；空闲时 Ctrl-C 退出。dispose 由控制器统一走。
+  let disposeFn: (() => Promise<void>) | undefined
+  const interrupt = new InterruptController({
+    exit: () => void (disposeFn?.() ?? Promise.resolve()).then(() => process.exit(0)),
+  })
   const run = async (prompt: string, onDelta: (t: string) => void): Promise<string> => {
-    const r = await s.runner.run({ prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onAssistantText: onDelta })
-    return r.reply
+    const signal = interrupt.beginTurn()
+    try {
+      const r = await s.runner.run({
+        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onAssistantText: onDelta, signal,
+      })
+      return r.reply
+    } finally {
+      interrupt.endTurn()
+    }
   }
   const { unmount } = render(createTuiApp({ header, run }))
   const dispose = async (): Promise<void> => {
@@ -105,6 +118,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     await s.assemblyClose()
     await s.decision.fiber.dispose()
   }
-  process.once('SIGINT', () => void dispose().then(() => process.exit(0)))
-  process.once('SIGTERM', () => void dispose().then(() => process.exit(0)))
+  disposeFn = dispose
+  interrupt.attach() // Ctrl-C：回合中 → 中断；空闲 → dispose + 退出
+  process.once('SIGTERM', () => void dispose().then(() => process.exit(0))) // SIGTERM 始终为终止（非交互中断）
 }

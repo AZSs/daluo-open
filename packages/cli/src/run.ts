@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { AgentRunner, LlmClient, loadLlmConfig } from '@daluo/core'
 import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, sessionsDirOf, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools, parseProfileEnv, setupEscalation } from './cli-shared.ts'
+import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
 
@@ -59,10 +60,19 @@ async function main() {
   if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
 
   const runner = new AgentRunner()
+  // 中断（G1）：单发场景——Ctrl-C 中断当前回合（优雅收尾落日志），随后退出。
+  // 单发没有「回提示符」概念，故中断与退出等价；用同一控制器保证语义与 chat 一致。
+  const interrupt = new InterruptController({
+    exit: () => process.exit(0),
+    onInterrupt: () => console.error('\n[已中断，正在收尾…]'),
+  })
+  const detach = interrupt.attach()
+  const signal = interrupt.beginTurn()
   try {
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
+      signal, // 主会话可中断（G1）
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
@@ -74,6 +84,8 @@ async function main() {
     console.log(`\n${result.reply}\n`)
     console.log(`日志: ${result.logFile}`)
   } finally {
+    interrupt.endTurn()
+    detach()
     await assembly.close() // LSP + MCP 外部资源
     await decision.fiber.dispose()
   }
