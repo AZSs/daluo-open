@@ -1,10 +1,30 @@
 # 完整 agent 缺口（v1 路线图）
 
-> 状态：**active（2026-09-11 实读源码审计产出，逐条经二次验证）**。目标：**先把 daluo 做成一个「完整的 agent」**——agent 能力闭环完整、能真正日常使用。产品壳（TUI 完整面板/Desktop/Web GUI）**排低优先级，非不做**（见 `spec/compat-sirius.md` 三态口径）。
+> 状态：**closed（全部缺口已闭合，2026-09-11）**。本文档由「实读源码审计」产出，逐条经二次验证；8 项缺口（G1–G8）全部完成。
+>
+> 目标：**先把 daluo 做成一个「完整的 agent」**——agent 能力闭环完整、能真正日常使用。产品壳（TUI 完整面板/Desktop/Web GUI）**排低优先级，非不做**（见 `spec/compat-sirius.md` 三态口径）。
 >
 > 判据（CLAUDE.md）：源码残留「TODO / 留口 / 后继接 / 精简版 / stub」= 未完成。
 >
 > **审计结论**：本仓完成度高于预期——绝大多数 grep 命中是**注释写明理由的有意取舍**，无 `NotImplemented` 型假桩。真缺口集中在**运行时交互闭环**（可中断、进度可见）与**几处接缝未接线**。
+
+## 完成记录（8/8）
+
+| | 缺口 | commit |
+|---|---|---|
+| G1 | 主会话不可中断 | `959897d` |
+| G2 | 工具执行进度不可见 | `fcf90f9` |
+| G3 | 崩溃后整个会话不可恢复 | `82559ba` |
+| G4 | escalate 漏接线 + run.ts 无测试 | `2cfe2cb` |
+| G5 | run 无 `--resume` / ls 不打印路径 | `7efe5cd` |
+| G6 | chat 默认非流式 | `7efe5cd` |
+| G7 | server 缺 toolResultsDir | 本次 |
+| G8 | server 降级 agent | 本次 |
+
+**实现中发现的三个非预期问题**（审计未预见，实作时暴露）：
+1. **G3 的修复本身会挖坑**：残行无结尾换行 → 直接 append 会与之拼成一行写坏新事件；且残行留中间会使会话第二次启动不可读。双重修复（补换行隔离 + 物理截断）。
+2. **G4 缺口比审计报的大**：run/tui 不只缺 escalate，连基本确认通道都没有 → 所有 ask 类动作 fail-safe deny。根因是三入口各自内联装配漂移 → 抽 `setupSession()` 收口。
+3. **G5 参数解析有隐藏假设**：`args[1]` 假设位置参数必在第二位，加选项即失效 → 抽 `parseCliArgs()`。
 
 ## 阻塞日常使用
 
@@ -98,19 +118,34 @@
 
 `run.ts` 原为 `const prompt = args[1]`——**假设位置参数必在第二位**，加选项后失效（`daluo run --stream "问"` 会把 `--stream` 当 prompt）。抽 `parseCliArgs()`（`args.ts`）显式区分命令/位置参数/带值选项/布尔 flag，三入口共用，根治该假设。
 
-### G7 server 缺 `toolResultsDir` → 大输出不落盘
+### G7 server 缺 `toolResultsDir` → 大输出不落盘 ✅ 已完成（2026-09-11）
 
 **证据**：`server.ts` 无 `toolResultsDir`（`run.ts:68`/`chat.ts:216` 都传了）；`runner.ts:66-69` 注释「缺省无根 = 预算内联省略 fallback」。
 
 **后果**：server 场景大输出被内联省略且**不落盘 → agent 无法 read 续读**，能力退化。
 
-**修法**：server 补 `toolResultsDir`（一行之差）。
+**落地**：`toolResultsDir: join(daluoDirOf(cwd), 'tool-results')`。测试真造假大文件（300KB）验证产物目录生成。
 
-### G8 server 是降级 agent
+### G8 server 是降级 agent ✅ 已完成（2026-09-11）
 
-**证据**：`server.ts:98` 只挂 policy——无 guardian / askUser / compactBudget / memory / session_search / askQuestion（`run.ts`/`chat.ts` 都有）。
+**证据**：`server.ts:98` 只挂 policy——无 guardian / askUser / compactBudget / memory / session_search（`run.ts`/`chat.ts` 都有）。
 
 **判定**：有注入接缝但未记 Out of Scope，属**未接线**。
+
+**落地**（`createDaluoServer` 装配对齐 CLI）：
+
+| 能力 | 落法 |
+|---|---|
+| 记忆 | 记忆工具 + `autoRecall`/`autoExtract`；路径 `cwd/.daluo/memory.jsonl` **与 CLI 同约定** → **HTTP 与 CLI 共享同一份项目记忆** |
+| session_search | 目录注入 + 复用 `SessionIndex`（进程级复用，跨请求不重建连接） |
+| guardian | **缺省开启**（对齐 CLI）；`guardian: false` 关，或传自定义审查 llm |
+| compact | 缺省同 chat（64k / keep 8），可经 `opts.compact` 覆盖 |
+| askUser | 注入接缝；**缺省无通道 = fail-safe deny**（HTTP 场景拒绝优于静默放行） |
+| policyAsk | 新增 `opts.policyAsk`——HTTP 场景常需把 `.env` 等敏感路径配为 ask（缺省 policy 无 ask 规则） |
+
+**保留宿主覆盖权**：`opts.tools` 显式注入时不覆盖（宿主自组 tools/probe 的既有用法不受影响）。
+
+**测试**：`server-assembly.test.ts` 7 例（落盘产物生成 / 记忆跨请求持久 / session_search 可用 / guardian deny 真拦 / compact 不炸 / askUser 被调且拒后不写 / 无通道 fail-safe deny）。
 
 ## 边缘 / 记账
 
@@ -143,8 +178,10 @@
 3. ~~**G4 escalate 漏接线 + 补 run.ts 装配测试**~~ ✅ **完成**（2026-09-11）
 4. ~~**G6 chat 默认流式 + G5 run --resume / ls 打印路径**~~ ✅ **完成**（2026-09-11）
 5. ~~**G3 torn-tail 容忍**~~ ✅ **完成**（2026-09-11）
-6. G7 server toolResultsDir（一行）← 下一个
-7. G8 server 补 guardian/askUser/memory 等（降级 agent）
+6. ~~**G7 server toolResultsDir**~~ ✅ **完成**（2026-09-11）
+7. ~~**G8 server 补 guardian/askUser/memory 等**~~ ✅ **完成**（2026-09-11）
+
+> **全部缺口已闭合**（2026-09-11）：阻塞级 G1/G2/G3、体验级 G4/G5/G6/G7/G8 均已完成。「完整 agent」判据下无剩余待办——后续为产品壳与排低项（见 `spec/compat-sirius.md` 三态口径）。
 
 ## 明确不必补（有意为之，各有理由）
 

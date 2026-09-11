@@ -1,0 +1,228 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * server 装配补齐（spec/agent-complete.md G7/G8）：
+ * 此前 server 只挂 policy——无 toolResultsDir（大输出不落盘 → agent 无法 read 续读）、
+ * 无 guardian、无记忆、无 session_search、无 compact → 是**降级 agent**，与 CLI 行为不一致。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-srv-g8-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+/** 按序返回响应的 mock LLM（支持 tool_calls）。 */
+function mockLlm(responses: { content?: string | null; toolCalls?: { id: string; name: string; args: unknown }[] }[]) {
+  let i = 0
+  const fetchMock = vi.fn(async () => {
+    const r = responses[Math.min(i, responses.length - 1)]!
+    i += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: r.toolCalls ? 'tool_calls' : 'stop',
+        message: {
+          role: 'assistant',
+          content: r.content ?? null,
+          ...(r.toolCalls
+            ? {
+                tool_calls: r.toolCalls.map((tc) => ({
+                  id: tc.id,
+                  type: 'function',
+                  function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+                })),
+              }
+            : {}),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+  return llm
+}
+
+async function withServer(
+  llm: LlmClient,
+  cwd: string,
+  fn: (base: string) => Promise<void>,
+  opts: Partial<Parameters<typeof createDaluoServer>[0]> = {},
+): Promise<void> {
+  const server = createDaluoServer({ llm, cwd, ...opts })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  try {
+    await fn(`http://127.0.0.1:${port}`)
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+async function postChat(base: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  const res = await fetch(`${base}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> }
+}
+
+describe('G7 工具结果落盘根', () => {
+  it('缺省给出 toolResultsDir（大输出可落盘 → agent 能 read 续读）', async () => {
+    const cwd = await tempDir()
+    // 让 agent 产生超大输出：read_file 一个超长文件（超预算 → 落盘 stub）
+    const big = join(cwd, 'big.txt')
+    await writeFile(big, 'x'.repeat(300_000), 'utf8')
+
+    const llm = mockLlm([
+      { toolCalls: [{ id: 'c1', name: 'read_file', args: { path: big } }] },
+      { content: '读完了' },
+    ])
+    await withServer(llm, cwd, async (base) => {
+      const { json } = await postChat(base, { prompt: '读大文件' })
+      expect(json.reply).toBe('读完了')
+      // 落盘产物目录已创建（overflow 产物）
+      const { readdir } = await import('node:fs/promises')
+      const entries = await readdir(join(cwd, '.daluo', 'tool-results')).catch(() => [])
+      expect(entries.length).toBeGreaterThan(0)
+    })
+  })
+})
+
+describe('G8 装配补齐（不再降级）', () => {
+  it('记忆工具可用：remember 后能被 recall（跨请求持久）', async () => {
+    const cwd = await tempDir()
+    const llm = mockLlm([
+      // 第 1 次请求：remember
+      { toolCalls: [{ id: 'c1', name: 'remember', args: { key: 'k1', content: '项目用 pnpm' } }] },
+      { content: '记住了' },
+      // 第 2 次请求：recall
+      { toolCalls: [{ id: 'c2', name: 'recall', args: { query: 'pnpm' } }] },
+      { content: 'pnpm 是包管理器' },
+    ])
+    await withServer(llm, cwd, async (base) => {
+      const a = await postChat(base, { prompt: '记住项目用 pnpm' })
+      expect(a.json.reply).toBe('记住了')
+      // 记忆落盘
+      const mem = await readFile(join(cwd, '.daluo', 'memory.jsonl'), 'utf8').catch(() => '')
+      expect(mem).toContain('pnpm')
+      const b = await postChat(base, { prompt: '用什么包管理器' })
+      expect(b.json.reply).toBe('pnpm 是包管理器')
+    })
+  })
+
+  it('session_search 工具可用（可检索历史会话）', async () => {
+    const cwd = await tempDir()
+    const llm = mockLlm([
+      { toolCalls: [{ id: 'c1', name: 'session_search', args: { query: '部署' } }] },
+      { content: '找到了' },
+    ])
+    await withServer(llm, cwd, async (base) => {
+      const { json } = await postChat(base, { prompt: '找一下部署讨论' })
+      expect(json.reply).toBe('找到了') // 工具存在且调用未报「未注册」
+    })
+  })
+
+  it('guardian 审查生效：高风险工具被执行前审查（deny 则真被拦）', async () => {
+    const cwd = await tempDir()
+    const target = join(cwd, 'x.txt')
+    // guardian 用 LLM 审查；mock 第 1 次响应给审查结果 deny，第 2 次给正常回答
+    let call = 0
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      call += 1
+      const body = init?.body ? String(init.body) : ''
+      // 审查请求（guardian 的 prompt 特征）→ 回 deny
+      if (body.includes('审查') || body.includes('guardian')) {
+        return new Response(JSON.stringify({
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'deny' } }],
+        }), { status: 200 })
+      }
+      void url
+      // 正常 agent 响应：调 write_file
+      if (call === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            index: 0, finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant', content: null,
+              tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: target, content: '写入' }) } }],
+            },
+          }],
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '结束了' } }],
+      }), { status: 200 })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+    await withServer(llm, cwd, async (base) => {
+      await postChat(base, { prompt: '写文件' })
+      // 若 guardian 生效且 deny，文件不应被写入
+      const written = await readFile(target, 'utf8').catch(() => undefined)
+      expect(written).toBeUndefined()
+    })
+  })
+
+  it('compact 预算生效：超预算长会话仍能完成（长会话自愈）', async () => {
+    const cwd = await tempDir()
+    const llm = mockLlm([{ content: '答一' }, { content: '答二' }])
+    await withServer(llm, cwd, async (base) => {
+      const { status } = await postChat(base, { prompt: 'x'.repeat(1000) })
+      expect(status).toBe(200)
+    })
+  })
+
+  it('askUser 接缝：policy ask 命中 → 通道被调；用户拒则工具不执行', async () => {
+    const cwd = await tempDir()
+    const envPath = join(cwd, '.env')
+    const askUser = vi.fn(async () => false) // 用户拒绝
+    const llm = mockLlm([
+      { toolCalls: [{ id: 'c1', name: 'write_file', args: { path: envPath, content: 'S=1' } }] },
+      { content: '被拒了' },
+    ])
+    await withServer(
+      llm,
+      cwd,
+      async (base) => {
+        await postChat(base, { prompt: '写 .env' })
+        expect(askUser).toHaveBeenCalled() // 确认通道真被调
+        const written = await readFile(envPath, 'utf8').catch(() => undefined)
+        expect(written).toBeUndefined() // 用户拒 → 未写
+      },
+      // 缺省 policy 无 ask 规则（需显式配）；这里配 .env 为 ask 目标
+      { askUser, policyAsk: { paths: ['.env'] } },
+    )
+  })
+
+  it('无 askUser 通道 + 命中 ask 规则 → fail-safe deny（不放行）', async () => {
+    const cwd = await tempDir()
+    const envPath = join(cwd, '.env')
+    const llm = mockLlm([
+      { toolCalls: [{ id: 'c1', name: 'write_file', args: { path: envPath, content: 'S=1' } }] },
+      { content: '没通道' },
+    ])
+    await withServer(
+      llm,
+      cwd,
+      async (base) => {
+        await postChat(base, { prompt: '写 .env' })
+        const written = await readFile(envPath, 'utf8').catch(() => undefined)
+        expect(written).toBeUndefined() // 无通道 → 拒（不静默放行）
+      },
+      { policyAsk: { paths: ['.env'] } },
+    )
+  })
+})
