@@ -258,7 +258,7 @@ export class AgentRunner {
           run: async ({ name, prompt, depth: peerDepth, logFile }) => {
             const service = bound
             if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
-            await this.run({
+            const result = await this.run({
               prompt,
               sessionId: `peer-${name}`,
               logFile,
@@ -272,6 +272,7 @@ export class AgentRunner {
               ...(input.compact ? { compact: input.compact } : {}),
               ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
             })
+            return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）
           },
         })
         bound = new TeamService(log, { spawnPeer: runPeer })

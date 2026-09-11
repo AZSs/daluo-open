@@ -27,7 +27,7 @@ afterEach(async () => {
 
 async function setup(opts: { caller?: string; depth?: number } = {}) {
   const log = await tempLog()
-  const service = new TeamService(log, { spawnPeer: async () => undefined })
+  const service = new TeamService(log, { spawnPeer: async () => 'ok' })
   const tools = createTeamTools({ service, caller: opts.caller ?? LEAD_NAME, depth: opts.depth ?? 0 })
   const byName = new Map(tools.map((t) => [t.name, t]))
   /** 调工具（断言存在后执行，省去每处 ! 断言）。 */
@@ -40,10 +40,11 @@ async function setup(opts: { caller?: string; depth?: number } = {}) {
 }
 
 describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
-  it('深度 0（Lead）：6 个核心工具全在', async () => {
+  it('深度 0（Lead）：核心工具全在（含 read_messages 读收件箱）', async () => {
     const { byName } = await setup({ depth: 0 })
     expect([...byName.keys()].sort()).toEqual([
       'list_agents',
+      'read_messages',
       'send_message',
       'spawn_teammate',
       'team_task_create',
@@ -59,7 +60,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'list_agents', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'team_task_create', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })

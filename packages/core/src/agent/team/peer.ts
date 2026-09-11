@@ -47,7 +47,10 @@ export function peerLogFile(name: string): string {
 
 /** 注入的执行器（装配方复用 AgentRunner.run——解 peer→runner 循环依赖，对齐 subagent 的 deps seam）。 */
 export interface RunPeerDeps {
-  /** 跑一次成员会话。装配方在此把 depth/teamTools 落到真实 RunInput（本模块不 import runner，避免循环依赖）。 */
+  /**
+   * 跑一次成员会话，返回其回复（供 Lead 收集产出）。
+   * 装配方在此把 depth/teamTools 落到真实 RunInput（本模块不 import runner，避免循环依赖）。
+   */
   run: (input: {
     name: string
     prompt: string
@@ -58,7 +61,7 @@ export interface RunPeerDeps {
     logFile: string
     /** 是否携带团队工具面（peer 恒 true——保留此位是为了让装配方显式看到该决策）。 */
     teamTools: boolean
-  }) => Promise<void>
+  }) => Promise<string>
   /** 当前深度（Root/Lead 传 0）。 */
   depth: number
 }
@@ -67,11 +70,12 @@ export interface RunPeerDeps {
  * 造一个 `runPeer`——供 TeamService 的 `spawnPeer` 缝注入（见 service.ts TeamServiceOptions）。
  *
  * 每次执行把深度 +1 下传，且**恒保留团队工具面**：peer 是对等成员，不是从属子代理。
+ * 返回成员回复——TeamService 经 `spawnTeammate` 回给 Lead（成员产出回流）。
  */
-export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<void> {
+export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string> {
   const depth = deps.depth + 1
   return async (name, prompt, provider) => {
     mkdirSync(PEERS_DIR, { recursive: true })
-    await deps.run({ name, prompt, provider, depth, logFile: peerLogFile(name), teamTools: true })
+    return deps.run({ name, prompt, provider, depth, logFile: peerLogFile(name), teamTools: true })
   }
 }

@@ -119,13 +119,14 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 **装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
 
-## 工具（核心闭环 6 个）
+## 工具（核心闭环 7 个）
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
 | `spawn_teammate` | 创建命名成员（name + 初始 prompt；名字唯一不可重用，失败永久占名） | **仅 Lead**；深度超限时**不注册** |
 | `send_message` | 给任意成员发 durable 消息 | 任意成员 |
 | `list_agents` | 列花名册 + 当前状态 | 任意成员 |
+| `read_messages` | 读自己的收件箱（发给你的消息，FIFO） | 任意成员 |
 | `team_task_create` | 加任务（可带 blockedBy） | 任意成员 |
 | `team_task_list` | 列任务（readiness/owner/revision） | 任意成员 |
 | `team_task_update` | CAS 变更（claim/complete/reassign/set_dependencies/delete） | owner 或 Lead |

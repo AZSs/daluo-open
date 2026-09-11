@@ -37,6 +37,7 @@ async function service(over: Partial<TeamServiceOptions> = {}): Promise<{
   const svc = new TeamService(log, {
     spawnPeer: async (name: string) => {
       spawned.push(name)
+      return `${name} 干完了`
     },
     ...over,
   })
@@ -89,6 +90,58 @@ describe('roster（扁平花名册）', () => {
     const { log, svc } = await service()
     await svc.spawnTeammate({ name: 'f', prompt: 'p', provider: 'fork' })
     expect(log.state.team.members[0]!.provider).toBe('fork')
+  })
+
+  it('spawnTeammate 返回成员首轮回复（成员产出回流 Lead）', async () => {
+    const { svc } = await service({
+      spawnPeer: async (name: string) => `[${name}] 审查完毕：发现 3 处问题`,
+    })
+    const reply = await svc.spawnTeammate({ name: 'reviewer', prompt: '审查' })
+    expect(reply).toBe('[reviewer] 审查完毕：发现 3 处问题')
+  })
+
+  it('成员启动失败 → 抛 TEAM_PROVISIONING_FAILED（无回复可返回）', async () => {
+    const { svc } = await service({
+      spawnPeer: async () => {
+        throw new Error('boom')
+      },
+    })
+    await expect(svc.spawnTeammate({ name: 'ghost', prompt: 'p' })).rejects.toMatchObject({
+      code: 'TEAM_PROVISIONING_FAILED',
+    })
+  })
+})
+
+describe('mailbox 读取侧（收件箱）', () => {
+  it('getInbox 只返回发给该成员的消息（不含其发出的、不含发给别人的）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '给 a 的' })
+    await svc.sendMessage({ caller: 'a', target: 'b', content: 'a 发给 b 的' })
+    await svc.sendMessage({ caller: 'b', target: 'lead', content: 'b 发给 lead 的' })
+
+    // a 的收件箱：只有 lead 发给 a 的
+    expect(svc.getInbox('a').map((m) => `${m.senderName}:${m.content}`)).toEqual(['lead:给 a 的'])
+    // b 的收件箱：只有 a 发给 b 的
+    expect(svc.getInbox('b').map((m) => `${m.senderName}:${m.content}`)).toEqual(['a:a 发给 b 的'])
+    // lead 的收件箱：只有 b 发给 lead 的
+    expect(svc.getInbox('lead').map((m) => `${m.senderName}:${m.content}`)).toEqual(['b:b 发给 lead 的'])
+  })
+
+  it('无消息 → 空收件箱（不炸）', async () => {
+    const { svc } = await service()
+    expect(svc.getInbox('lead')).toEqual([])
+  })
+
+  it('收件箱按落日志顺序（FIFO），且跨重建服务仍可读（日志即真相）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '第一封' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '第二封' })
+
+    const rebuilt = new TeamService(log, { spawnPeer: async () => '' })
+    expect(rebuilt.getInbox('a').map((m) => m.content)).toEqual(['第一封', '第二封'])
   })
 })
 
@@ -255,7 +308,7 @@ describe('从日志重放（原则①：服务无独立真相）', () => {
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })
 
-    const rebuilt = new TeamService(log, { spawnPeer: async () => undefined })
+    const rebuilt = new TeamService(log, { spawnPeer: async () => '' })
     expect(rebuilt.getRoster().map((m) => m.name)).toEqual(['reviewer'])
     expect(rebuilt.getMessages()[0]).toMatchObject({ senderName: 'lead', targetName: 'reviewer', content: 'hi' })
     expect(rebuilt.getTaskBoard()[0]).toMatchObject({ ownerName: 'reviewer', status: 'in_progress' })
@@ -270,7 +323,7 @@ describe('从日志重放（原则①：服务无独立真相）', () => {
 
     // 模拟进程崩溃重启：**丢弃内存态**，仅从 JSONL 全量重放（不是复用同一 EventLog 实例）
     const restored = await EventLog.restore(log.file)
-    const rebuilt = new TeamService(restored, { spawnPeer: async () => undefined })
+    const rebuilt = new TeamService(restored, { spawnPeer: async () => '' })
     expect(rebuilt.getRoster().map((m) => m.name)).toEqual(['reviewer'])
     expect(rebuilt.getMessages()[0]).toMatchObject({ senderName: 'lead', targetName: 'reviewer', content: 'hi' })
     expect(rebuilt.getTaskBoard()[0]).toMatchObject({ ownerName: 'reviewer', status: 'in_progress' })
