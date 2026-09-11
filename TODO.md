@@ -292,7 +292,16 @@
   - 13 用例；变异验证 4 项（恒扇 / hold 放过 / 无表态自动通过 / 收敛改写）
 
 - [ ] **C3 blocking 否决状态机**：open →(concede|revise)→ resolved；未化解拒绝产出
-- [ ] **C4 工具 `convene_council`**：编排（席位复用 `spawn_teammate`）+ 义务账
+- [x] **C4 工具 `convene_council`** — `agent/council/tools.ts`
+  - **长在 team 之上**：席位 = `spawn_teammate`（name=authority、charter=prompt、model 可选）；r2 = `wake_member`（复用同一成员会话）；**不引入任何新原语**
+  - 三柱缺省席位（扩张 2 / 约束 2 / 平衡 1）；**扩张与约束分属独立席位**（禁同席「又给又砍」）；平衡柱唯一
+  - 编排：r1 **并行**盲出 → 聚合 → 仅「有冲突且 maxRounds≥2」扇 r2 → 收敛 → 渲染裁决
+  - 解析失败**单席重试一次**；法定人数不足 → error（不静默降级）
+  - **authority 以席位居**（不信模型自报身份——防冒充）
+  - **性能修正**：初版 r1 是 `for` 顺序循环 → 5 席 = 5 倍墙钟（实测 566ms）。改 `Promise.all` 并行 → **142ms**。有测试锁死（5×60ms 断言 < 250ms）
+  - 12 用例；变异验证 3 项（法定人数 / 重试 / 防冒充）
+  - **自我纠错**：防冒充测试初版**空转**（该席位无产出 → 裁决里根本没它的决策条目）→ 补产出内容后 mutant 才被抓
+
 - [ ] **C5 E2E**：真 AgentRunner + 真 team
 - [ ] C6（下一期）reconvene 执行失败复议 / obligations 机器核验
 

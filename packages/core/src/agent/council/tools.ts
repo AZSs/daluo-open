@@ -1,0 +1,305 @@
+/**
+ * 议会编排（spec/council.md 决策 1）：**长在 team 之上**——席位就是成员。
+ *
+ * 不引入新原语：
+ * - 席位 → `spawn_teammate`（name = authority，charter = prompt，model 可选）
+ * - r2 复议 → `wake_member`（复用同一成员会话，上下文保留）
+ * - 产出 → 成员回复（结构化 JSON，解析失败单席重试一次）
+ *
+ * 三柱结构（pec 决策 3）：扩张 / 约束**分属独立席位**（禁同席「又给又砍」），
+ * 平衡柱唯一（合成是一个算子，不是投票）。
+ */
+import { z } from 'zod'
+import type { Tool } from '../tool.ts'
+import type { TeamService } from '../team/service.ts'
+import { TeamError } from '../team/service.ts'
+import {
+  aggregateCouncil,
+  buildRebuttalPrompt,
+  checkQuorum,
+  resolveConflictsWithRebuttals,
+  SeatContributionSchema,
+  shouldConveneRound2,
+  unresolvedBlockingConflicts,
+  type CouncilDraft,
+  type SeatContribution,
+  type SeatRebuttal,
+} from './plan.ts'
+
+/** 柱归属（spec 决策 3）。 */
+export type CouncilPillar = 'expansion' | 'constraint' | 'balance'
+
+export interface CouncilSeatSpec {
+  authority: string
+  charter: string
+  pillar: CouncilPillar
+  /** 席位专属模型（异构议事会——同模型自审等于没审）。 */
+  model?: string
+}
+
+/**
+ * 缺省三柱席位（spec 决策 3）。
+ *
+ * **扩张与约束分属独立席位**——同一席位既提方案又砍方案，等于自己跟自己妥协。
+ * 平衡柱唯一——它是「产出单一方案」的算子，不是求平均的 reducer。
+ */
+export const DEFAULT_COUNCIL_SEATS: readonly CouncilSeatSpec[] = [
+  { authority: 'expander', pillar: 'expansion', charter: '扩张柱：给出最大杠杆的激进方案与被忽视的空位方案。宁可激进后被砍，不可平庸。' },
+  { authority: 'challenger', pillar: 'expansion', charter: '扩张柱·质疑：质疑草案的隐含前提，给出替代路径；每条质疑附可验证依据。' },
+  { authority: 'weigher', pillar: 'constraint', charter: '约束柱：架构层次、优先级与代价称量；对过度设计与范围膨胀提出 challenge。' },
+  { authority: 'guardian', pillar: 'constraint', charter: '约束柱·否决：边界防守。发现不可接受的风险时发 blocking challenge（附具体依据），慎用。' },
+  { authority: 'synthesizer', pillar: 'balance', charter: '平衡柱：合成裁决——产出「扩张与约束双方仍有效」的单一方案。**禁止两边各砍一半的折中平均。**' },
+]
+
+export interface CouncilToolDeps {
+  service: TeamService
+  /** 调用者（仅 Lead 可召集议会）。 */
+  caller: string
+}
+
+/** 席位产出的解析：容忍模型包 markdown 代码块。 */
+function parseContribution(raw: string, authority: string): SeatContribution | undefined {
+  const text = raw.trim()
+  // 剥掉可能的 ```json 包裹
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
+  const candidates = fenced?.[1] !== undefined ? [fenced[1], text] : [text]
+  for (const c of candidates) {
+    try {
+      const parsed = SeatContributionSchema.safeParse(JSON.parse(c))
+      if (parsed.success) return { ...parsed.data, authority } // authority 以席位居（不信模型自带）
+    } catch {
+      // 继续试下一个候选
+    }
+  }
+  return undefined
+}
+
+/**
+ * 造 `convene_council` 工具。
+ *
+ * 流程：r1 各席位并行盲出 → 聚合 → **仅当有冲突且 maxRounds≥2** 才扇 r2 → 收敛 → 输出裁决。
+ */
+export function createCouncilTool(deps: CouncilToolDeps): Tool {
+  const { service, caller } = deps
+
+  return {
+    name: 'convene_council',
+    readOnly: false,
+    capability: 'team',
+    description:
+      '召集议会：让多个**独立席位**评审一个方案，产出结构化裁决（哪些条目被接受/否决、有哪些风险和冲突）。席位=团队成员（会真实消耗 LLM 调用），故只在「方案确实需要多视角对抗」时用，别对小改动召集。默认 5 席（三柱），可传 seats 精简。',
+    parameters: {
+      type: 'object',
+      properties: {
+        objective: { type: 'string', description: '待审方案的目标（一句话）' },
+        draft: {
+          type: 'object',
+          description: '待审草案（可选；不传则各席位从 objective 自主提案）',
+          properties: {
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { id: { type: 'string' }, title: { type: 'string' }, detail: { type: 'string' } },
+                required: ['id', 'title', 'detail'],
+              },
+            },
+          },
+        },
+        seats: {
+          type: 'array',
+          description: '自定义席位（缺省三柱 5 席）',
+          items: {
+            type: 'object',
+            properties: {
+              authority: { type: 'string' },
+              charter: { type: 'string' },
+              pillar: { type: 'string', enum: ['expansion', 'constraint', 'balance'] },
+              model: { type: 'string' },
+            },
+            required: ['authority', 'charter', 'pillar'],
+          },
+        },
+        maxRounds: { type: 'number', description: '辩论轮数上限（缺省 1 = 只跑 r1；2 = 有冲突时扇 r2 复议）' },
+      },
+      required: ['objective'],
+    },
+    async run(input) {
+      const objective = typeof input.objective === 'string' ? input.objective.trim() : ''
+      if (!objective) return { kind: 'error', message: 'convene_council: 缺少 objective' }
+
+      const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
+      const maxRounds = typeof input.maxRounds === 'number' ? input.maxRounds : 1
+      const draft: CouncilDraft = {
+        objective,
+        items: Array.isArray((input.draft as { items?: unknown })?.items)
+          ? ((input.draft as { items: CouncilDraft['items'] }).items)
+          : [],
+      }
+
+      try {
+        // ── r1：各席位**并行**盲出 ──
+        // 串行会让 5 席议会 = 5 倍墙钟时间（实测 5×100ms → 566ms）。席位之间本无依赖
+        // （盲出：各自看不到彼此），故用 Promise.all 并行——一次议会 ≈ 单个席位的时间。
+        const settled = await Promise.all(
+          seats.map(async (s) => ({ authority: s.authority, contribution: await runSeat(service, s, objective, draft) })),
+        )
+        const contributions: SeatContribution[] = []
+        const failed: string[] = []
+        for (const r of settled) {
+          if (r.contribution === undefined) failed.push(r.authority)
+          else contributions.push(r.contribution)
+        }
+
+        // 法定人数（fail-loud——「没意见」与「没解析出来」必须可区分）
+        if (!checkQuorum(contributions.length, seats.length)) {
+          return {
+            kind: 'error',
+            message: `convene_council: 法定人数不足（${contributions.length}/${seats.length} 席位产出可解析，需 ≥⌈2/3⌉）。解析失败：${failed.join(', ') || '(无)'}`,
+          }
+        }
+
+        let aggregate = aggregateCouncil(draft, contributions)
+
+        // ── r2：仅在「有冲突 且 轮数允许」时扇出（无冲突零额外扇出）──
+        let round2Used = false
+        if (shouldConveneRound2(aggregate, maxRounds)) {
+          const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective)
+          if (rebuttals.length > 0) {
+            aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
+            round2Used = true
+          }
+        }
+
+        return { kind: 'success', output: renderVerdict(aggregate, contributions, failed, round2Used) }
+      } catch (error) {
+        if (error instanceof TeamError) return { kind: 'error', message: error.message }
+        throw error
+      }
+    },
+  }
+}
+
+/** 跑一个席位（spawn 成员 → 解析产出；解析失败**单席重试一次**）。 */
+async function runSeat(
+  service: TeamService,
+  seat: CouncilSeatSpec,
+  objective: string,
+  draft: CouncilDraft,
+): Promise<SeatContribution | undefined> {
+  const prompt = buildSeatPrompt(seat, objective, draft)
+  const first = await service.spawnTeammate({
+    name: seat.authority,
+    prompt,
+    ...(seat.model ? { model: seat.model } : {}),
+  })
+  const raw = typeof first === 'string' ? first : ''
+  const parsed = parseContribution(raw, seat.authority)
+  if (parsed) return parsed
+  // 单席重试一次（对齐 Tianshu——解析失败不静默降级为空意见）
+  const retry = await service.wakeMember({ name: seat.authority, prompt: SEAT_RETRY_HINT })
+  const raw2 = typeof retry === 'string' ? retry : ''
+  return parseContribution(raw2, seat.authority)
+}
+
+/** r2：唤醒各席位，让它们对冲突表态（**能看到彼此 r1 摘要**——交叉质询）。 */
+async function runRebuttals(
+  service: TeamService,
+  seats: readonly CouncilSeatSpec[],
+  contributions: readonly SeatContribution[],
+  aggregate: ReturnType<typeof aggregateCouncil>,
+  objective: string,
+): Promise<SeatRebuttal[]> {
+  // 同样并行（席位间无依赖，各自对本席位相关的冲突表态）
+  const results = await Promise.all(
+    seats.map(async (seat) => {
+      const self = contributions.find((c) => c.authority === seat.authority)
+      if (self === undefined) return [] // 该席位 r1 没产出，不参与复议
+      const prompt = buildRebuttalPrompt({
+        objective,
+        self: { authority: self.authority, summary: self.summary },
+        peers: contributions.filter((c) => c.authority !== seat.authority).map((c) => ({ authority: c.authority, summary: c.summary })),
+        conflicts: aggregate.conflicts,
+      })
+      const raw = await service.wakeMember({ name: seat.authority, prompt })
+      return parseRebuttals(typeof raw === 'string' ? raw : '')
+    }),
+  )
+  return results.flat()
+}
+
+/** 席位 prompt（决定产出格式——结构化才能裁决）。 */
+function buildSeatPrompt(seat: CouncilSeatSpec, objective: string, draft: CouncilDraft): string {
+  const draftText =
+    draft.items.length > 0
+      ? `\n\n【待审草案】\n${draft.items.map((i) => `- [${i.id}] ${i.title}：${i.detail}`).join('\n')}`
+      : '\n\n（无草案——请自主提案）'
+  return (
+    `你是议会的「${seat.authority}」席。章程：${seat.charter}\n\n` +
+    `【目标】${objective}${draftText}\n\n` +
+    `请评审并**只输出 JSON**（不要额外文字）：\n` +
+    `{"summary":"你的核心观点一句话","additions":[{"id":"<条目id>","title":"","detail":""}],` +
+    `"risks":[{"claim":"","severity":"low|medium|high","mitigation":"","itemId":"<可选>"}],` +
+    `"challenges":[{"text":"","severity":"advisory|blocking"}],` +
+    `"alternatives":[{"proposal":"","recommend":true,"rationale":""}]}\n\n` +
+    `severity=blocking 表示**否决级**（未化解前计划不予通过）——**慎用**，必须给出具体依据。`
+  )
+}
+
+const SEAT_RETRY_HINT = '你上一次的输出不是合法 JSON。请**只输出 JSON 对象**（不要 markdown 代码块、不要解释文字），字段同前。'
+
+/** 解析 r2 表态（容忍代码块包裹）。 */
+function parseRebuttals(raw: string): SeatRebuttal[] {
+  const text = raw.trim()
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
+  const candidates = fenced?.[1] !== undefined ? [fenced[1], text] : [text]
+  for (const c of candidates) {
+    try {
+      const parsed = z
+        .object({ rebuttals: z.array(z.object({ conflictKey: z.string(), stance: z.enum(['concede', 'hold', 'revise']), argument: z.string() })) })
+        .safeParse(JSON.parse(c))
+      if (parsed.success) return parsed.data.rebuttals
+    } catch {
+      // 试下一个候选
+    }
+  }
+  return []
+}
+
+/** 裁决渲染（人类/模型可读）。 */
+function renderVerdict(
+  aggregate: ReturnType<typeof aggregateCouncil>,
+  contributions: readonly SeatContribution[],
+  failed: readonly string[],
+  round2Used: boolean,
+): string {
+  const lines: string[] = []
+  lines.push(`## 议会裁决（${contributions.length} 席产出${round2Used ? '，经 r2 复议' : ''}）`)
+
+  const vetoes = unresolvedBlockingConflicts(aggregate)
+  if (vetoes.length > 0) {
+    lines.push('', '### ⛔ 否决（blocking challenge 未化解）')
+    for (const v of vetoes) lines.push(`- ${v.left}`)
+    lines.push('', '**方案未通过。** 化解方式：传 maxRounds:2 让席位复议（concede/revise 可化解），或修订方案后重新召集。')
+  }
+
+  lines.push('', '### 条目')
+  for (const item of aggregate.mergedItems) lines.push(`- [${item.id}] ${item.title}：${item.detail}`)
+
+  const accepted = aggregate.decisions.filter((d) => d.verdict === 'accepted')
+  const deferred = aggregate.decisions.filter((d) => d.verdict === 'deferred')
+  const rejected = aggregate.decisions.filter((d) => d.verdict === 'rejected')
+  lines.push('', `### 决策（接受 ${accepted.length} / 暂缓 ${deferred.length} / 否决 ${rejected.length}）`)
+  for (const d of [...accepted, ...deferred, ...rejected]) {
+    lines.push(`- [${d.verdict}] (${d.source}) ${d.title}${d.conflictWith ? ` · 冲突 ${d.conflictWith}` : ''}`)
+  }
+
+  if (aggregate.conflicts.length > 0) {
+    lines.push('', `### 冲突（${aggregate.conflicts.length}）`)
+    for (const c of aggregate.conflicts) {
+      lines.push(`- [${c.status}${c.severity === 'blocking' ? ' · blocking' : ''}] ${c.description}${c.resolution ? ` → ${c.resolution}` : ''}`)
+    }
+  }
+  if (failed.length > 0) lines.push('', `（有 ${failed.length} 席产出无法解析：${failed.join(', ')}）`)
+  return lines.join('\n')
+}
