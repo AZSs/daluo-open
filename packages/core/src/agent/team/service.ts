@@ -40,8 +40,11 @@ export interface SpawnTeammateInput {
 }
 
 export interface TeamServiceOptions extends Partial<TeamConfig> {
-  /** 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。 */
-  spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<void>
+  /**
+   * 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。
+   * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
+   */
+  spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string>
 }
 
 /** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
@@ -107,8 +110,9 @@ export class TeamService {
   /**
    * 创建命名成员。**仅 Lead**（扁平花名册：成员不能再创建成员，对齐 claudecode）。
    * 顺序对齐 dsh：先落 provisioning（占名）→ 起会话 → 成功才 active / 失败落 failed。
+   * **返回成员首轮回复**——Lead 借此拿到成员产出（否则派了活却收不到结果）。
    */
-  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<void> {
+  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
     const caller = ctx.caller ?? LEAD_NAME
     if (caller !== LEAD_NAME) {
       throw new TeamError(
@@ -125,8 +129,9 @@ export class TeamService {
     const provider = input.provider ?? 'fresh'
     // ① 先占名（provisioning）——失败也永久占名
     await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'provisioning' } })
+    let reply: string
     try {
-      await this.spawnPeer(input.name, input.prompt, provider)
+      reply = await this.spawnPeer(input.name, input.prompt, provider)
     } catch (error) {
       await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'failed' } })
       throw new TeamError(
@@ -136,12 +141,26 @@ export class TeamService {
     }
     // ② 起会话成功 → active
     await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'active' } })
+    return reply
   }
 
   // ── mailbox ─────────────────────────────────────────────
 
   getMessages(): readonly { id: string; senderName: string; targetName: string; content: string }[] {
     return this.log.state.team.messages
+  }
+
+  /**
+   * 收件箱：**发给该成员**的消息（按落日志顺序 FIFO）。
+   *
+   * 补 mailbox 的读取侧——此前只有 `sendMessage`（写）与 `getMessages`（全量 API），
+   * 模型面上**没有任何工具能读消息**，导致「协同消息只写不读」：成员发的消息 Lead 看不到，
+   * 对等 mailbox 退化成单向广播。本方法供 `read_messages` 工具消费。
+   *
+   * 不含该成员自己发出的（那是「已发送」不是收件箱）；按名精确匹配 target。
+   */
+  getInbox(name: string): readonly { id: string; senderName: string; targetName: string; content: string }[] {
+    return this.log.state.team.messages.filter((m) => m.targetName === name)
   }
 
   /** 对等发消息（任意成员↔任意成员；Lead 是合法 target）。 */

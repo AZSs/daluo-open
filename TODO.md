@@ -157,6 +157,11 @@
   - E2E 4 用例（真 AgentRunner + 真 EventLog，仅 LLM mock）：**共享 Root 日志**（reviewer 建任务 → worker 认领成功）/ peer 会话按名寻址且独立 / 深度闸（peer 无 spawn_teammate）/ peer→Lead 对等消息
   - 变异验证：peer 不共享 TeamService → 恰好依赖共享的 2 条转红（认领 + 消息），另 2 条不受影响
   - 真实冒烟 `team.smoke.test.ts`：真 LLM Lead 自主 spawn + 建任务 → 三件套真进 Root 日志（12.7s 通过；实测 3 次过 2 次，属自主选择类概率性——同 workflow 冒烟，已在欠账记录）
+- [x] **补齐团队闭环：成员产出回流 + 读收件箱**（真实组队审查暴露）
+  - 病根：`spawnPeer` 签名 `=> Promise<void>` **无结果通道**，7 工具**无「读消息」**——Lead 派活拿不到产出（实测 Lead 自述「我没有干预它的执行，也未收到它的回信」）、mailbox 只写不读、成员间消息写进去没人能读，对等 mailbox 退化成单向广播
+  - 修 ①：`spawnPeer` → `Promise<string>`；`spawnTeammate` 返回首轮回复；`createRunPeer` 透传 `result.reply`；`spawn_teammate` 工具回显「成员回复」
+  - 修 ②：`TeamService.getInbox(name)`（只返 target=name，FIFO）+ 新工具 `read_messages`（第 7 个）；`TEAM_PROMPT` 引导「定期读一次」
+  - 6 + 3 用例；变异验证：getInbox 不按 target 过滤 → 转红；spawnTeammate 丢回复 → 转红
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善

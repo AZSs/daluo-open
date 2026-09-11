@@ -17,6 +17,7 @@ import { TeamError } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
 import {
   LIST_AGENTS,
+  READ_MESSAGES,
   SEND_MESSAGE,
   SPAWN_TEAMMATE,
   TEAM_TASK_CREATE,
@@ -107,8 +108,9 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       if (!prompt) return { kind: 'error', message: 'spawn_teammate: 缺少 prompt' }
       const provider: 'fresh' | 'fork' = input.provider === 'fork' ? 'fork' : 'fresh'
       return guard(async () => {
-        await service.spawnTeammate({ name, prompt, provider }, { caller })
-        return `已创建成员 ${name}`
+        const reply = await service.spawnTeammate({ name, prompt, provider }, { caller })
+        // 回显成员首轮回复——否则 Lead 派了活拿不到结果（真实使用暴露的闭环缺口）
+        return `已创建成员 ${name}\n\n${name} 的回复：\n${reply}`
       })
     },
   }
@@ -150,6 +152,22 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         const roster = service.getRoster()
         if (roster.length === 0) return `${caller}（Lead）\n(暂无其他成员)`
         return `${caller}（Lead）\n${roster.map(memberLine).join('\n')}`
+      })
+    },
+  }
+
+  const readMessages: Tool = {
+    name: READ_MESSAGES,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '读自己的收件箱（发给你的消息，按时间顺序）。协作中成员会给你发消息汇报进展/提问题——**定期读一次**，否则消息只写不读等于没收到。',
+    parameters: { type: 'object', properties: {}, required: [] },
+    async run() {
+      return guard(async () => {
+        const inbox = service.getInbox(caller)
+        if (inbox.length === 0) return '(收件箱为空——暂无发给你的消息)'
+        return inbox.map((m) => `- 来自 ${m.senderName}：${m.content}`).join('\n')
       })
     },
   }
@@ -239,7 +257,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
-  const tools: Tool[] = [sendMessage, listAgents, taskCreate, taskList, taskUpdate]
+  const tools: Tool[] = [sendMessage, readMessages, listAgents, taskCreate, taskList, taskUpdate]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
   if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
   return tools

@@ -45,15 +45,17 @@ describe('peerLogFile（按名寻址）', () => {
 describe('createRunPeer（下传深度 + 保留团队能力）', () => {
   /** 记录注入 run 的调用参数。 */
   function stubRun() {
-    const calls: { name: string; prompt: string; depth: number; logFile: string; teamTools: boolean }[] = []
+    const calls: { name: string; prompt: string; provider: 'fresh' | 'fork'; depth: number; logFile: string; teamTools: boolean }[] = []
     const run = async (input: {
       name: string
       prompt: string
+      provider: 'fresh' | 'fork'
       depth: number
       logFile: string
       teamTools: boolean
-    }): Promise<void> => {
+    }): Promise<string> => {
       calls.push(input)
+      return `${input.name} 回复`
     }
     return { calls, run }
   }
@@ -97,7 +99,7 @@ describe('createRunPeer（下传深度 + 保留团队能力）', () => {
   })
 
   it('输出直接作 T2 TeamService 的 spawnPeer 缝（类型层证明接得上，非悬空模块）', () => {
-    const runPeer: TeamServiceOptions['spawnPeer'] = createRunPeer({ run: async () => undefined, depth: 0 })
+    const runPeer: TeamServiceOptions['spawnPeer'] = createRunPeer({ run: async () => 'ok', depth: 0 })
     expect(typeof runPeer).toBe('function')
   })
 })

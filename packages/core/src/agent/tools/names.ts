@@ -33,6 +33,7 @@ export const SKILL = 'skill'
 export {
   SPAWN_TEAMMATE,
   SEND_MESSAGE,
+  READ_MESSAGES,
   LIST_AGENTS,
   TEAM_TASK_CREATE,
   TEAM_TASK_LIST,
