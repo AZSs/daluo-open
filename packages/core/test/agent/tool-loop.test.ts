@@ -196,7 +196,7 @@ describe('tool 循环', () => {
     await decision.fiber.dispose()
   })
 
-  it('动态 context 块只在首轮注入（tool 循环后续轮不重复、不落 tool result 后）', async () => {
+  it('动态 context 块 turn 内每轮都注入（最终回复轮也在场、位置正确、不堆积）', async () => {
     const dir = await tempDir()
     const target = join(dir, 'data.txt')
     await writeFile(target, 'DATA', 'utf8')
@@ -231,8 +231,15 @@ describe('tool 循环', () => {
     expect(ctxIdx).toBeGreaterThanOrEqual(0)
     expect(ctxIdx).toBeLessThan(lastUserIdx)
 
-    // 第二轮（tool 循环后续轮）：不重复注入 context 块
-    expect(secondMsgs.some((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))).toBe(false)
+    // 第二轮（tool 循环后续轮）：**仍注入**——最终回复在这一轮产生，块若消失则会话指令对结果失效
+    // （context.smoke 曾因此失败：模型读了文件却漏了「末尾回显 CTX_OK_99」指令）
+    const secondCtxIdx = secondMsgs.findIndex((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))
+    expect(secondCtxIdx).toBeGreaterThanOrEqual(0)
+    // 位置仍正确：在最后一个 user 之前（tool 循环里最后一个 user 是首轮 prompt）
+    const secondLastUserIdx = secondMsgs.map((m) => m.role).lastIndexOf('user')
+    expect(secondCtxIdx).toBeLessThan(secondLastUserIdx)
+    // 不重复堆积：块只出现一次（每轮从 fold 重建，不累积）
+    expect(secondMsgs.filter((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))).toHaveLength(1)
     await decision.fiber.dispose()
   })
 })
