@@ -62,6 +62,10 @@ export interface StepContext {
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */
   messageInbox?: () => string | undefined
+  /** 重复工具调用追踪器（spec/repeat-reminder，对齐 dsh）：tool-dispatch 观测本轮 call，命中时 push 提醒。 */
+  repeatTracker?: import('../../agent/repeat-reminder.ts').RepeatCallTracker
+  /** 待注入的重复提醒（tool-dispatch push → request step 消费即清）。 */
+  pendingReminders?: string[]
 }
 
 export interface StepOutcome {

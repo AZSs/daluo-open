@@ -165,6 +165,15 @@ export function createToolDispatchStep(): Step {
         throw new Error('tool-dispatch: 日志中无待执行的 tool-call')
       }
 
+      // 重复工具调用提醒（advisory，对齐 dsh repeat-tool-reminder）：观测本轮将执行的 call 链，
+      // 命中阈值 → push 提醒（request step 下一轮消费注入）。只提醒、不否决——工具照常执行。
+      if (ctx.repeatTracker && ctx.pendingReminders) {
+        for (const call of calls) {
+          const r = ctx.repeatTracker.observe(call.toolName, call.input)
+          if (r) ctx.pendingReminders.push(r)
+        }
+      }
+
       // 段1：执行并行（Promise.all 保 calls 顺序）；readSet/fileState 跨轮（read-first + 文件门，ctx 装配）
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()

@@ -107,11 +107,11 @@ export function createRequestStep(): Step {
 
       // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
       // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
-      // 组块：date（会话锚定）→ workspace 快照 → 自动相关记忆（当前提问为 query）→ 会话指令 note。
-      // 只在首轮（末条=本轮 user prompt）注入：tool 循环后续轮末条是 assistant/tool，重复注入会灌批 token 且位置错。
+      const parts: ContextPart[] = []
+      // 会话级块只在首轮注入（末条=本轮 user prompt）：tool 循环后续轮末条是 assistant/tool，
+      // 重复注入会灌批 token 且把块错落到 tool result 后。
       const lastMessage = chatMessages[chatMessages.length - 1]
       if (lastMessage?.role === 'user') {
-        const parts: ContextPart[] = []
         if (ctx.date) parts.push({ kind: 'date', text: `当前日期：${ctx.date}` })
         if (ctx.workspace) {
           const ws: string[] = []
@@ -144,9 +144,17 @@ export function createRequestStep(): Step {
         // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
         if (log.state.planMode) parts.push({ kind: 'plan-mode', text: '当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码；制定计划后 exit_plan_mode 提交。' })
         if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
-        const block = buildContextBlock(parts)
-        if (block) chatMessages = injectUserContext(chatMessages, block)
       }
+      // 重复工具调用提醒（advisory，对齐 dsh repeat-tool-reminder）：读取上一轮 dispatch 记下的提醒
+      // （tool-dispatch 在执行 call 时观测链——那里才是「本轮将执行的 call」，request 时已执行完）。
+      // 消费即清（一次性，避免每轮重复注入同一提醒）。**独立于首轮守卫**：重复发生在 tool 循环后续轮。
+      const reminderParts: ContextPart[] = []
+      if (ctx.pendingReminders && ctx.pendingReminders.length > 0) {
+        for (const r of ctx.pendingReminders) reminderParts.push({ kind: 'repeat-reminder', text: r })
+        ctx.pendingReminders.length = 0
+      }
+      const block = buildContextBlock([...parts, ...reminderParts])
+      if (block) chatMessages = injectUserContext(chatMessages, block)
 
       const pending = { messages: chatMessages, model: llm.model }
       const request = dispatchRequestPoint(decision, pending)
