@@ -64,6 +64,34 @@ daluo 此前**完全没有**这两块，而上游普遍有：
 
 > 改造前的 54 次调用是为审一个文件——模型全程用 `bash grep` 而非 `grep` 工具，尽管提示词明确禁止。改造后一次到位。
 
+### 5. 工具描述的定位与「跨调用习惯」的出口
+
+**实读结论：三家走三条路**
+
+| | 做法 | read 描述 | bash 描述 |
+|---|---|---|---|
+| claudecode | 全塞进 `prompt()`（语义 + 跨调用习惯 + git 流程 + sandbox 策略） | 1,215 | **~10,100** |
+| dsh | **按所有权规则拆分**：`description` 放逐调用语义 + 独立 `section` 放跨调用习惯 | 58 + 175 section | 1,206 + 120 section |
+| codex | 描述近乎为零（82/108），prose 全推到系统提示 `.md` | — | 82 |
+| **daluo** | 描述精简（~1,000 合计），跨调用习惯放系统提示 | 155 | 70 |
+
+**daluo 与 codex 同路**（描述精简 + prose 集中），**不是缺陷**——codex 的核心工具描述合计仅 ~550 字符，比 daluo 还短。
+
+**但有一个真实缺口**：dsh 的编辑规则分两处放（description 说"这是什么调用"，section 说"跨调用怎么做"）。daluo **只有 description 这一处出口**，且部分规则只存在于实现里（模型看不到）：
+
+| 规则 | daluo 实现处 | 此前模型可见？ |
+|---|---|---|
+| edit `old_string` 不唯一 → ambiguous | `edit-core.ts:32` | ❌ |
+| edit `not found` → 文件可能已变 | `edit-core.ts:29` | ❌ |
+| edit `old===new` → 拒 | `edit-core.ts:25` | ❌ |
+| multiedit 顺序应用 + 全量校验后写 | `multiedit.ts:66-76` | ❌ |
+
+**落地**：这几条补进 `FILE_GATE_SYSTEM`（已有机制，不新增 section 层）。约 300 字符。
+
+> 改动过程中**发现并修正了一处我自己写错的描述**：起初按 dsh/pi 的语义写成「multiedit 各条相对**原始文件**匹配」，实读 `multiedit.ts:67` 发现 daluo 是**顺序依次应用**（后一条看到前一条的结果）。以实现为准改写——教训：写提示词也必须核对实现，不能照抄上游语义。
+
+**不抄 claudecode 的 10,100 字符 bash 描述**：那里面塞了 git 工作流、sandbox 策略——与 daluo「系统提示集中」的架构冲突，且这些内容 daluo 已分别放在 policy 层与 `RESULT_BUDGET_SYSTEM`。
+
 ### 4. 代码纪律补充（P3）
 
 | 约束 | 上游出处 |
