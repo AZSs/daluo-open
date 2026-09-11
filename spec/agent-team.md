@@ -275,7 +275,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 > 有测试锁死这条：用 LLM 调用次数判定（4 = 只有 Lead 提取；若成员也提取则 5）。变异验证：加回继承 → 变 5 → 测试红。
 
-## 工具（核心闭环 7 个）
+## 工具（核心闭环 10 个）
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
@@ -285,6 +285,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `read_messages` | 读自己的收件箱（发给你的消息，FIFO） | 任意成员 |
 | `team_task_create` | 加任务（可带 blockedBy） | 任意成员 |
 | `team_task_list` | 列任务（readiness/owner/revision） | 任意成员 |
+| `dismiss_member` | **释放**成员（名字与配额回收；记录留日志可审计） | **仅 Lead** |
 | `team_task_update` | CAS 变更（claim/complete/reassign/set_dependencies/delete） | owner 或 Lead |
 
 **工具只做三件事**：参数校验 → 调 TeamService → 渲染文本结果。授权 / DAG 环检测 / CAS 全在 service（单一真相）——不在工具层重实现，否则两处规则会分叉。

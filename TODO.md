@@ -289,7 +289,11 @@
   - 席位由 council 建时标 `kind: 'seat'`——**临时成员满不影响席位，反之亦然**
   - `kind` 是身份字段（与 context 一同**不可变**，fold 校验）
   - 4 用例；变异验证：席位列共用配额 → 4 条转红
-- [ ] **⚠ 最高优先：`dismiss_member` 工具缺失——本轮语义在模型面不存在**
+- [x] **`dismiss_member` 工具**（本轮语义的模型面出口）
+  - service API → 工具（`dismiss_member`，9 工具中的第 8 个）+ `TEAM_PROMPT` 引导「临时成员用完记得散伙；议会席位例外」
+  - 3 用例，含「maxMembers=2 下反复建→散 5 轮不爆」的额度回收验证；变异验证：dismiss 空操作 → 3 条转红
+  - **至此「临时 team 用完散伙」在产品里可用**（此前只有 service API，LLM 够不到）
+- [~] ~~⚠ 最高优先：`dismiss_member` 工具缺失~~（已补，见上）
   - 现状：`dismissMember` 只有 **service API**，**没有任何工具**（`grep dismiss_member` = 0）
   - **后果**：本轮辛苦厘清的「临时成员用完散伙」在**产品里无法使用**——LLM 够不到释放，
     默认 8 个临时成员用完就再也建不出人（回到修复前的问题）
