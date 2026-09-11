@@ -47,7 +47,7 @@
 
 ## 影响体验
 
-### G4 escalate 工具漏接线——run/tui 在低档 profile 下是残废的
+### G4 escalate 漏接线——run/tui 在低档 profile 下是残废的 ✅ 已完成（2026-09-11）
 
 **证据**：`createEscalationTool` **只在 `chat.ts:205` 装配**。`run.ts:48` 与 `tui.ts:37` 都 `setupEscalation` 并把 `getProfile` 喂了 policy，**却从未注册 escalate 工具**。佐证：`cli-shared.ts:8` 导入了 `createEscalationTool` 却全文未用（死导入）。
 
@@ -55,7 +55,20 @@
 
 **判定**：**这是 bug，不是设计取舍**（无任何 spec/注释说明 run/tui 应排除 escalate）。
 
-**修法**：run/tui 装配 escalate 工具（需 confirm 通道：run 是单发非交互，可退化为「无通道 fail-closed」或从 tty 读确认）。
+**深挖发现更完整的缺口**：run/tui 不只缺 escalate，它们**连基本权限确认通道都没有**（`confirm`/`askUser` 全空）。即 `DALUO_PROFILE=workspace` 下 run/tui 的**所有 ask 类动作都 fail-safe deny**，escalate 只是其中一项。
+
+**根因**：三个入口（chat/run/tui）**各自内联装配** policy+guardian+escalation+工具，逐次演进后漂移。只补 escalate 是治标。
+
+**落地**：抽 `setupSession()`（`cli-shared.ts`）作**唯一装配入口**，三入口共用：
+
+- 一处完成 policy（含 `getProfile` 可变档）+ guardian + 后置诊断 + 记忆 + 工具 + 确认通道。
+- **escalate 注册条件**：低档 profile **且有确认通道**——无通道等于无人可审批，暴露给模型只会空转（对齐 ask_user_question「无通道=模型不可见」先例）。
+- **新增 `createConfirmChannel({ isTTY })`**：有 tty 才返回通道，无 tty（CI/管道）→ `undefined`，**保持 fail-safe deny 语义不变**（不因新增能力而放宽无交互环境的安全边界）。y/yes 放行、空/n 拒、无法识别重问、EOF→拒（同 chat 语义）。
+- **收口范围**：run ✅、tui ✅、chat ✅（chat 保留 `--resume` 与共用 readline 的 `ask.confirm`，装配部分改为调用 `setupSession`）。
+- **测试**：`session-setup.test.ts` 10 例——含「低档+通道 → escalate 可见」「低档无通道 → 不注册」「danger-full → 无 escalation」「getProfile 反映升级后档位」「抽取后不丢工具」。
+- **端到端**：真调 escalate 工具 → `{kind:'success'}` 且 `getProfile()` 变 `danger-full`（policy 真会读到新档）。
+
+**顺带补上审计指出的测试盲区**：`cli/src/run.ts` 此前**无任何测试**，而 G4 漏接线正是这块无网所致——`session-setup.test.ts` 即为该装配面的回归网。
 
 ### G5 run 无 `--resume`，ls 不打印可用路径
 
@@ -101,7 +114,7 @@
 
 | 模块 | 状态 | 严重度 |
 |---|---|---|
-| `cli/src/run.ts`（装配：policy+guardian+assembleTools+参数） | **无测试文件** | **影响体验**——G4 的漏接线正是这块无网 |
+| `cli/src/run.ts`（装配：policy+guardian+assembleTools+参数） | ✅ **已补**（G4：`session-setup.test.ts` 10 例覆盖装配面——G4 漏接线正是这块无网所致） | 已闭合 |
 | `memory/scrub.ts` | 无独立测试（仅经 remember 间接 1 例；正则分支多：AWS/JWT/私钥/Bearer/环境变量式） | 影响体验 |
 | `detect-text-loop.ts` / `recover-text-loop.ts` | 两个 step 文件无直测（`steps.test.ts` 用的是自建模拟 step） | 边缘 |
 | `llm/abort.ts` / `agent/context-block.ts` / `tui/app.ts` | 仅间接覆盖 | 边缘 |
@@ -111,10 +124,11 @@
 
 1. ~~**G1 可中断**（最硬门槛）~~ ✅ **完成**（2026-09-11）
 2. ~~**G2 进度可见**~~ ✅ **完成**（2026-09-11）
-3. **G4 修 escalate 漏接线 + 补 run.ts 装配测试**（真 bug，且测试网补上防再犯）← 下一个
-4. **G6 chat 默认流式 + G5 run --resume / ls 打印路径**
+3. ~~**G4 escalate 漏接线 + 补 run.ts 装配测试**~~ ✅ **完成**（2026-09-11）
+4. **G6 chat 默认流式 + G5 run --resume / ls 打印路径** ← 下一个
 5. **G3 torn-tail 容忍**（日常最易踩）
 6. G7 server toolResultsDir（一行）
+7. G8 server 补 guardian/askUser/memory 等（降级 agent）
 
 ## 明确不必补（有意为之，各有理由）
 
