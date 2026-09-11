@@ -75,6 +75,8 @@ export interface ChatLoopOptions {
   write?: (s: string) => void
   /** 中断控制器（spec/agent-complete.md G1）：一次 Ctrl-C 中断当前 turn，两次退出。缺省新建（测试可注入）。 */
   interrupt?: InterruptController
+  /** 技能注册表（spec/skill.md）：runner 列候选 + 装配 skill 工具。 */
+  skills?: import('@daluo/core').SkillRegistry
 }
 
 /** 主循环（纯逻辑，readline 已解耦）：逐行 ask → AgentRunner.run 续跑 → 输出。 */
@@ -97,6 +99,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
         const result = await runner.run({
           prompt,
           sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
+          ...(opts.skills ? { skills: opts.skills } : {}), // 技能注册表（spec/skill.md）
           logFile: opts.logFile,
           llm: opts.llm,
           decision: opts.decision,
@@ -217,6 +220,7 @@ export async function chatMain(argv: string[]): Promise<void> {
     await chatLoop({
       logFile,
       sessionId,
+      skills: s.skills,
       llm,
       decision,
       tools: assembly.tools,

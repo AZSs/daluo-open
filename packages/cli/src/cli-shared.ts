@@ -8,7 +8,7 @@ import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
   parseMcpServersEnv, connectMcpServer, createGuardianListener, ProfileEscalation, createEscalationTool,
   daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog, SessionIndex,
-  LlmClient, loadLlmConfig,
+  LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
 } from '@daluo/core'
 import { Context } from '@daluo/cordis'
 import type {
@@ -178,6 +178,8 @@ export interface SessionSetup {
   sessionId: string
   /** 确认通道（无 tty 时 undefined）。调用方传给 runner 的 askUser。 */
   confirm?: (question: string) => Promise<boolean>
+  /** 技能注册表（spec/skill.md）：调用方传给 runner，由 runner 列候选 + 装配 skill 工具。 */
+  skills: SkillRegistry
 }
 
 /**
@@ -215,6 +217,10 @@ export async function setupSession(input: {
     assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
   }
   const ts = Date.now()
+  // 技能注册表（spec/skill.md）：文件系统 provider（.daluo/skills 自有优先 + 兼容 .claude/skills）。
+  // 分层：将来加 MCP/打包来源只需 registerProvider，工具与 runner 均不必改。
+  const skills = new SkillRegistry()
+  skills.registerProvider(new FileSystemSkillProvider({ cwd }))
   return {
     llm,
     decision,
@@ -226,6 +232,7 @@ export async function setupSession(input: {
     logFile: makeNewSessionLogFile(cwd, ts),
     sessionId: input.sessionId,
     ...(input.confirm ? { confirm: input.confirm } : {}),
+    skills,
   }
 }
 

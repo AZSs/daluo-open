@@ -56,6 +56,9 @@ export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具�
 /** session_search 行为指引（装配 session_search 工具时追加——跨会话召回历史结论，别重新打探）。 */
 export const SESSION_SEARCH_PROMPT = `跨会话检索：环境提供 session_search 工具（检索历史会话的 user/assistant 文本）。需要回忆之前会话讨论过的结论/约定/代码片段/决策时，先用 session_search 检索，命中再据 file#seq 恢复查看——不要当新问题重新探索。`
 
+/** skill 行为指引（装配 skill 工具时追加——任务与技能描述匹配时先加载技能再动手）。 */
+export const SKILL_PROMPT = `技能：环境提供 skill 工具（按名加载预写的领域指令集）。上下文里列出的可用技能各有用途——**当任务与某技能描述匹配时，先调 skill 加载它再动手**，不要凭常识硬做。技能正文里的相对路径相对「技能目录」（加载结果中给出），需要其脚本/模板时按该目录读取。不要猜测技能名，只用列出的可用技能。`
+
 export interface SystemPromptOpts {
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
@@ -71,6 +74,8 @@ export interface SystemPromptOpts {
   workflow?: boolean
   /** 装配 session_search 工具时追加 session-search 模块。 */
   sessionSearch?: boolean
+  /** 装配 skill 工具时追加 skill 模块。 */
+  skill?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -93,6 +98,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.subagent) parts.push(SUBAGENT_PROMPT)
   if (opts.workflow) parts.push(WORKFLOW_PROMPT)
   if (opts.sessionSearch) parts.push(SESSION_SEARCH_PROMPT)
+  if (opts.skill) parts.push(SKILL_PROMPT)
   return parts.join('\n\n')
 }
 

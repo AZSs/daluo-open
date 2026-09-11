@@ -1,0 +1,109 @@
+# Skill：技能加载（三层可插拔）
+
+> 状态：**accepted（已实现，typecheck 0 错 + 全量测试绿）**。参考 dsh（`dsh-skill` / `dsh-skill-filesystem` / `dsh-tool-skill` 三包）、claudecode（`skills/loadSkillsDir.ts` + `tools/SkillTool/`）、sirius（`skill/index.ts` + `sdk/engine/tools/skill.ts`）三方实读。
+
+## Problem Statement
+
+agent 需要**领域指令集**：把「怎么部署」「怎么审查代码」这类预写流程交给模型，而不是每轮靠常识硬做。claudecode / dsh / sirius 都有此能力；daluo 此前**零实现**（`spec/compat-sirius.md:24,78` 记的「宿主侧已有，内核无需」是**错误判断**——daluo 是独立产品，用户不会同时用 Claude Code，「宿主」不存在）。
+
+## 关键决策
+
+### 1. 三层可插拔（对齐 dsh 的三角，非「loader + tool」两层）
+
+```
+SkillProvider（契约）  ← 来源抽象：文件系统 / 未来 MCP / 未来打包内置
+       ↑ 实现
+FileSystemSkillProvider
+       ↑ 注册
+SkillRegistry（合并 + 懒加载 + 隔离）
+       ↑ 只依赖
+createSkillTool / runner  ← 工具层不知道技能从哪来
+```
+
+**为什么必须有中间层**：dsh 有 4 个包（`dsh-skill` Service + `dsh-skill-filesystem` + `dsh-skill-badge` + `dsh-tool-skill`）；claudecode 有 `loadSkillsDir.ts` 与 `mcpSkillBuilders.ts` 两个来源。**技能来源不止文件系统一种**——把它抽象成契约后，加新来源只需实现接口 + 注册，**工具层与 runner 均不必改**（测试 `skill.test.ts` 的「分层价值」用例锁死这条）。
+
+> 实现过程中曾先做「loader + tool」两层，被指出与参考项目分层不符后重构。两层的问题是**能力耦合**：加载来源写死在工具里，将来加 MCP 来源要改工具。
+
+### 2. 候选与正文分离（`list()` / `get()`）
+
+`list()` 返回 `SkillCandidate`（name + description + resourceBase，**不含正文**）；`get(candidate)` 才加载正文返回 `SkillDefinition`。
+
+dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**（dsh 实现里 `parseSkillFile` 也读全文——frontmatter 必须读文件才知道 name/description），而在**契约清晰**：`get()` 可重新加载最新正文（文件可能已变），且工具层不必知道来源。
+
+### 3. 两阶段渐进披露
+
+| 阶段 | 内容 | 落点 |
+|---|---|---|
+| ① listing | 仅 name + description（截 200 字符） | **动态 context 块** `kind: 'skill'`（`request-step.ts`） |
+| ② 加载 | SKILL.md 正文 | skill 工具的 tool result |
+
+阶段一走**动态 context 块而非静态 system**：技能随文件变化，而 daluo 的静态前缀须**字节稳定**（`system-prompt.ts:82`）。这也与 claudecode（`system-reminder` 附件）、dsh（sourced user message）一致——sirius 把 listing 放 system prompt 是少数派做法，会破坏前缀稳定。
+
+### 4. 目录形态与 frontmatter 解析
+
+- **单一形态** `<name>/SKILL.md`，不递归（claudecode 只认大写 `SKILL.md`；dsh 另支持扁平 `.md`；sirius 递归任意深度——daluo 取最窄，形态多则歧义多）。
+- **frontmatter**：`name` / `description` 为核心（三方一致）。宽容回退：name 缺 → 目录名；description 缺 → 正文首行（对齐 claudecode `extractDescriptionFromMarkdown`）。
+- **不做 YAML 全解析**（daluo 无 yaml 依赖）：逐行 `key: value`，切**第一个**冒号——description 常含冒号（「触发场景：(1) ...」），按最后一个切会截断。复杂 YAML 结构不支持（写入边界）。
+
+### 5. 发现分层：自有优先
+
+| 顺序 | 路径 | source |
+|---|---|---|
+| 1 | `<cwd>/.daluo/skills` | `project` |
+| 2 | `<configHome>/skills`（`~/.config/daluo`） | `user` |
+| 3 | `<cwd>/.claude/skills` | `claude-project` |
+| 4 | `<home>/.claude/skills` | `claude-user` |
+
+**同名 first-wins + warn**（取 dsh 的 rank 思路而非 sirius 的 last-wins——readdir 顺序不定时 last-wins 不可预测，注册顺序是显式的）。兼容 `.claude/skills` 使既有技能资产**直接可用**（实测发现 17 个）。
+
+### 6. 正文带 resourceBase 头
+
+工具返回渲染为：
+
+```
+[技能：<name>]
+技能目录：<dir>
+（正文中出现的相对路径均相对该目录）
+
+<正文>
+```
+
+对齐 claudecode 的 `Base directory for this skill: <dir>`——模型据此**按相对路径读技能目录里的脚本/模板**（正是 `popo-*` 类 skill 带 `scripts/xxx.py` 的工作方式）。
+
+### 7. provider 失败隔离
+
+单 provider 抛错 → warn 并跳过，其余 provider 仍生效（对齐 dsh `skill provider "X" skipped: ...`）。**候选归属校验**：provider 返回的候选其 `provider` 字段必须等于自身名（防串），不符则跳过 + warn。
+
+## 与其他能力的关系
+
+- **`capability: 'skill'`**：装配 skill 工具时经 `assembleSystemPrompt` 追加 `SKILL_PROMPT` 行为指引（与 memory/todo/plan 同机制），引导「任务与技能描述匹配时先加载技能再动手」。
+- **无技能则不装配工具**：runner 列出候选为空时不注册 skill 工具（模型看不到，免空转）——同 `ask_user_question`「无通道=模型不可见」先例。
+- **只读**：`readOnly: true`——加载技能正文到上下文，无外部世界副作用。
+
+## 未实现（明确边界，不铺空壳）
+
+对齐上游时确认以下**三方均未做或 daluo 不需要**，故不做：
+
+| 项 | 依据 |
+|---|---|
+| `allowed-tools` | dsh ADR 明确 Deferred；claudecode 的语义是「**追加授权**」而非「限制」（`SkillTool.ts:775-806` 并进 `alwaysAllowRules`）；sirius 无此概念。三方都不做「技能限制自己只能用某几个工具」 |
+| `context: fork` 子 agent 执行 | dsh Deferred；claudecode 有但属产品细节；daluo 有 subagent 工具可自行组合 |
+| 参数替换（`$ARGUMENTS` / `argument-hint`） | dsh Deferred；技能正文自带说明即可 |
+| `` !`cmd` `` 内联 shell 执行 | 仅 claudecode/sirius 有；安全面大（claudecode 对 MCP 来源显式跳过），daluo v1 不做 |
+| 动态发现（按操作文件路径上溯发现嵌套 skills） | claudecode 独有（Read/Write/Edit 三工具挂载）。daluo 的接入点是 `file-gate.ts`，**留后续**（非不做） |
+| `paths:` glob 条件激活 | claudecode 独有。**留后续** |
+| 远程技能（URL 拉取） | sirius 有；daluo 待 provider 场景 |
+
+## Out of Scope
+
+技能市场/远程分发、技能 hooks（claudecode 的 `registerSkillHooks`）、压缩后保活（`addInvokedSkill`）、内置打包技能（dsh 的 `skill-badge` / claudecode 的 bundled / sirius 的 compose bundle）——均为产品细节，且 daluo 无对应的分发形态。
+
+## Testing 判据
+
+`test/skill/skill.test.ts`（20 例）+ `test/agent/skill-tool.test.ts`（9 例）：
+
+- **契约层**：内存 provider 与文件系统 provider 共存合并（验证可插拔性）；`list` 候选不含正文；`get` 加载正文；文件删除后 `get` → undefined
+- **Registry**：多 provider merge；同名 first-wins + warn；懒加载（未 list 则 get 不到）；provider 抛错隔离；候选 provider 字段不符 → 跳过；重名 provider 注册 → 抛；结果稳定排序
+- **fs provider**：自有优先（`.daluo` 胜 `.claude`）；非目录形态/无 SKILL.md → 跳过
+- **frontmatter**：完整解析；description 含冒号不截断；name/description 缺失回退链；空内容 → undefined
+- **工具层**：加载正文；返回值含 resourceBase；未知技能名 → error；缺 name → error；元数据（readOnly/capability）；description 列可用技能
