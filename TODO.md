@@ -272,6 +272,15 @@
   - 过程中删掉一条**我自己写错的用例**（toolResultsDir 那条：代码本就传了，是我 LLM 序列没触发 peer 内工具）
   - 5 用例
 
+### Council（议会审议，spec/council.md）
+> 定位：**team 之上的编排策略**（席位=成员、辩论=mailbox、否决=任务板），不引入新原语。
+- [ ] **C1 裁决内核（纯函数）**：`SeatContribution` schema（zod）+ `aggregateCouncil`（三值裁决 / 三类冲突检测 / 无序对 key / 无静默丢弃）+ 法定人数
+- [ ] **C2 两阶段扇出**：r1 全盲出 → 有冲突且 maxRounds≥2 → r2（只收 rebuttals + **交叉可见彼此摘要**）→ 收敛只追加不改写
+- [ ] **C3 blocking 否决状态机**：open →(concede|revise)→ resolved；未化解拒绝产出
+- [ ] **C4 工具 `convene_council`**：编排（席位复用 `spawn_teammate`）+ 义务账
+- [ ] **C5 E2E**：真 AgentRunner + 真 team
+- [ ] C6（下一期）reconvene 执行失败复议 / obligations 机器核验
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**

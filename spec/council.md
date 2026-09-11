@@ -1,0 +1,155 @@
+# Council：议会审议（team 之上的协作模式）
+
+> 状态：**proposed**。参考实读：**Tianshu-harness** `src/agent/council/`（11 文件 1,700 行，2026-09-11 深读）。经实读 **15 个参考项目**确认这是**少数派能力**（仅 Tianshu 完整实现）。
+
+## Problem Statement
+
+team 解决了「对等协作」——命名成员、对等消息、共享任务板。但它**没有解决「一个方案该不该做」**：
+
+- Lead 派三个成员审查同一个方案 → 三份**各说各话**的意见，没有结构化对抗
+- 没有「约束方能否决」的机制——意见只是意见，Lead 可以选择性无视
+- 没有**交叉质询**——成员看不到彼此的观点，只是在各自的盲区里重复
+- 合成靠 Lead 自己拍脑袋，容易滑向「两边各砍一半」的折中平均
+
+Tianshu 的议会审议给出了这套机制。**council 是 team 的一个协作模式，不是替代**：席位就是成员、辩论经 mailbox、否决落到任务板。
+
+## 关键决策
+
+### 1. 长在 team 之上，不另起炉灶
+
+| council 概念 | 映射到 team 既有能力 |
+|---|---|
+| 席位（seat） | 成员（`spawn_teammate`，`name` = authority） |
+| 席位章程（charter） | `spawn_teammate` 的 `prompt` |
+| 席位异构模型 | `spawn_teammate` 的 `model`（决策 9，已实现） |
+| r1 扇出 | 多个成员**后台并行**（`run_in_background`，决策 14） |
+| r2 交叉质询 | `send_message` 投递彼此摘要 + `read_messages` 读取 |
+| 否决（blocking） | 任务板阻塞项（`team_task_create` + `blockedBy`） |
+| 议席产出 | 成员回复 + `member_result` |
+
+**不引入新的成员/消息/任务原语**——council 是**编排策略**，不是新基础设施。这是它与「再写一套」的根本区别。
+
+### 2. 席位产出必须是结构化的（可裁决的前提）
+
+自由文本无法裁决。每个席位输出 `SeatContribution`：
+
+```ts
+interface SeatContribution {
+  authority: string
+  summary: string
+  additions: PlanItem[]        // 我建议加什么
+  risks: SeatRisk[]            // 我看到什么风险（severity + mitigation）
+  challenges: SeatChallenge[]  // 我质疑什么（severity: advisory | blocking）
+  alternatives: SeatAlternative[] // 我推荐什么替代
+}
+```
+
+**对齐 Tianshu `council-plan.ts:15-70`**。`daluo` 用 zod 校验解析（解析失败**单席重试一次**，仍失败记为 `contribution_failed`，不静默降级为空意见）。
+
+### 3. 三柱对抗：禁止同席「又给又砍」
+
+| 柱 | 职能 | 默认席位 |
+|---|---|---|
+| **扩张**（expansion） | 激进方案 + 质疑隐含前提 | 2 席 |
+| **约束**（constraint） | 风险称量 + 边界防守 + 否决 | 2 席 |
+| **平衡**（balance） | 合成裁决（唯一） | 1 席 |
+
+**扩张与约束必须分属独立席位**（对齐 Tianshu `council-routing.ts:36-38`）——同一个席位既提方案又砍方案，等于自己跟自己妥协。
+
+### 4. 冲突检测是纯结构化比对，零关键词匹配
+
+这是**能做成纯函数**（零 I/O、零 Date、给定输入输出唯一）的前提。三类冲突来源（对齐 Tianshu `council-plan.ts:184-231`）：
+
+1. **addition id 碰撞且 detail 不同**
+2. **high 风险 vs 同一 itemId 上的推荐备选**
+3. **blocking challenge**（登记为 `severity:'blocking'` 的冲突）
+
+**比较一律精确相等，绝不用 `includes`**（空 id 会让 includes 永真）。冲突按**无序对**去重，key 用排序后拼接再哈希（`(A,B)` 与 `(B,A)` 同 key）。
+
+### 5. 两阶段扇出：r2 只在「有冲突」时发生
+
+```
+r1：全员并行盲出（各自看不到彼此）
+  ↓
+aggregate → 有冲突 且 maxRounds ≥ 2 ?
+  ↓ 是
+r2：只输出 { conflictKey, stance, argument }，stance ∈ concede|hold|revise
+    且**能看到彼此 r1 的摘要**（交叉质询的关键）
+  ↓
+resolveConflicts → 只**追加**化解注记，不改写原条目
+```
+
+**无冲突则零额外扇出**（退化为单轮）。r2 解析失败**不重试**（按 hold 处理——收敛轮不追求满席）。
+
+### 6. 裁决：三值离散，**没有 merged 这个位置**
+
+```ts
+type SeatVerdict = 'accepted' | 'rejected' | 'deferred'
+```
+
+**「禁止折中平均」靠三层保证**（对齐 Tianshu）：
+
+1. **数据结构层**：verdict 只有三值，**不存在 merged/blended**——A 的 detail 和 B 的 detail 永远不会被拼成中间态
+2. **收敛层**：r2 化解后**追加**注记（`detail += "\n[r2 收敛] ..."`），不重写
+3. **拓扑层**：合成由第三个算子（平衡柱）承担，它是「产出单一方案」的提案席，不是求平均的 reducer
+
+**不变量**：每条 addition/risk/challenge/alternative **恰好产生 1 条决策（无静默丢弃）**；`deferred ≠ 删除`。
+
+### 7. 否决可被辩论化解，不可被主控绕过
+
+`blocking` challenge 登记为 `open → (concede|revise) → resolved` 的冲突：
+
+- **未 resolved 时拒绝产出可执行计划**（`compileCouncilPlan` 返回 `ok:false, vetoes`）
+- 化解的**唯一途径**是 r2 中某席位对这条 conflictKey 显式让步/修订
+- `persisted`（坚持）与 `open` 一样是硬拦
+
+**语义是「可被辩论化解的否决」，不是死锁**——但也**不是主控拍板能绕过的**。
+
+### 8. 法定人数 + fail-loud
+
+- 解析失败**单席重试一次**（换后缀做队列去重）
+- 有效席位 < `⌈2/3⌉` → **直接抛错，不静默降级**
+- 理由：「没意见」和「没解析出来」必须可区分
+
+### 9. 与 team 的关系（三者并存）
+
+| | 语义 | 拓扑 |
+|---|---|---|
+| `subagent` | 派一次活拿结果 | 树 |
+| `workflow` | 确定性 DAG | DAG |
+| `team` | 对等协作 | 树 + 对等数据面 |
+| **`council`** | **结构化对抗审议** | **team 之上的编排策略** |
+
+## 工具
+
+| 工具 | 语义 |
+|---|---|
+| `convene_council` | 召集议会：传 `objective` + `draft`（待审方案）+ 可选 `seats` / `maxRounds`；返回裁决结果（含否决项与义务账） |
+
+**席位通过 `spawn_teammate` 创建**（复用既有工具，不新增成员原语）；`convene_council` 负责**编排**（扇出 → 聚合 → 条件 r2 → 裁决）。
+
+## 约束
+
+| 项 | 缺省 | 用途 |
+|---|---|---|
+| `maxRounds` | 1 | 辩论轮数上限（1 = 只跑 r1；2 = 有冲突时扇 r2） |
+| `quorumRatio` | 2/3 | 法定人数（有效席位低于此比例则抛错） |
+| `seats` | 三柱 5 席 | 可覆盖（含每席 `model`） |
+
+## Out of Scope
+
+- **Tianshu 的领域概念**：星域权能、瑶光门、卡巴拉结构、qliphoth 检测——**不照搬**，只提取机制
+- **计划编译/执行**（`compileCouncilPlan` → UnifiedPlan → `executePlanWaves`）——daluo 的 council 产出**裁决结果**，执行交回 Lead 用既有 team 工具
+- **契约封印（seal）**：Tianshu 的 digest 防改写机制——daluo 的事件日志本身不可变，无此需求
+- **reconvene（执行失败复议）**——下一期（依赖计划执行闭环）
+- **obligations 义务账的机器核验**（跑 gate 命令）——本期只列账
+
+## Testing 判据
+
+- **纯函数裁决**：`aggregateCouncil` 给定输入输出唯一；每条产出恰好 1 条决策（无静默丢弃）
+- **冲突检测**：三类来源各自可触发；无序对同 key；空 id 显式拦截（不用 includes）
+- **两阶段扇出**：无冲突 → 不扇 r2；有冲突 + maxRounds≥2 → 扇；r2 只收 rebuttals
+- **blocking 否决**：未化解 → 拒绝产出；r2 concede/revise → 化解；persisted → 仍拦
+- **禁止折中平均**：verdict 无 merged 值（类型层）；收敛只追加不改写
+- **法定人数**：有效席位 < 2/3 → 抛错（不静默降级）
+- **E2E**：真 AgentRunner + 真 team，Lead 召集 → 席位产出 → 裁决
