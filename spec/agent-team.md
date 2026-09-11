@@ -103,6 +103,22 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 **深度经 run 传递**：`RunInput.teamDepth` 由装配方传入，peer 执行时 `teamDepth + 1` 下传。缺省 0 → 现有调用方（CLI/chat/server）行为不变。
 
+### 7.1 装配：共享 Root 日志是硬要求
+
+**`RunInput` 新增**：`enableTeam`（缺省 false）、`teamDepth`（缺省 0）、`teamName`（缺省 `lead`，作工具 caller）、`teamService`（**复用**的团队服务实例）。
+
+**为什么必须复用同一个 `TeamService` 实例**：三件套落 **Root Session 日志**（决策 1），而 peer 跑在**自己独立的 logFile** 里（决策 7，peer 会话按名寻址）。若每个 peer 自建 `TeamService`（绑各自会话 log），则：
+
+- A 建的任务进 A 的日志 → B 在自己的日志里看不到 → **claim 必失败**
+- 花名册各记各的 → `list_agents` 看不到别的成员
+- 消息投不进同一份真相
+
+「共享任务板 / 对等消息」会名存实亡。故 Root 在 run 内建**一个** `TeamService`（绑 Root log），经 `RunInput.teamService` 传给所有 peer——**同一个实例 = 同一份真相**。
+
+**循环依赖的处理**：`TeamService` 构造需要 `spawnPeer`，而 `spawnPeer`（runPeer）又要引用该 service——互为依赖。用**延迟绑定**解：runPeer 闭包引用 `bound`（`let`），`spawnPeer` 只在工具被真正调用时才执行，那时 service 必已赋值。不变量由闭包内显式 throw 表达（不可达分支，防未来误改顺序后静默用上 undefined）。
+
+**装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
+
 ## 工具（核心闭环 6 个）
 
 | 工具 | 语义 | 授权 |

@@ -126,6 +126,7 @@ async function main() {
       onTruncated: (info) => console.error(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续`),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
+      enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       autoRecall: { store: memory.projects, limit: 5 }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）

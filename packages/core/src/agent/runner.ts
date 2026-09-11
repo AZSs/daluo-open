@@ -30,6 +30,9 @@ import type { Tool } from './tool.ts'
 import { extractMemories } from './auto-memory.ts'
 import { RepeatCallTracker } from './repeat-reminder.ts'
 import type { MemoryLog } from '../memory/memory.ts'
+import { TeamService, LEAD_NAME } from './team/service.ts'
+import { createTeamTools } from './team/tools.ts'
+import { createRunPeer } from './team/peer.ts'
 
 export interface RunInput {
   prompt: string
@@ -114,6 +117,24 @@ export interface RunInput {
     store: MemoryLog
     llm?: LlmClient
   }
+  /**
+   * 装配 Agent Teams 工具面（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。默认 false。
+   *
+   * 与 subagent 的「子 run 不 enable」单层防线不同——peer 必须**保留**团队工具面，故
+   * 防递归改由 `teamDepth` 承担（超限时 spawn_teammate 不注册）。
+   */
+  enableTeam?: boolean
+  /** 组队深度（缺省 0=Root/Lead；peer=1）。≥ TEAM_MAX_DEPTH 时 spawn_teammate 不注册。 */
+  teamDepth?: number
+  /** 当前成员在团队中的名字（缺省 lead）——作工具调用的 caller（授权判据）。 */
+  teamName?: string
+  /**
+   * 复用的团队服务（peer 场景由 Root 注入）。
+   *
+   * **为何必须复用**：团队三件套落 **Root Session 日志**（对齐 dsh）——所有成员须绑同一份
+   * Root log，否则 A 建的任务 B 看不到，「共享任务板」名存实亡。Root 自己不传（用本会话 log 自建）。
+   */
+  teamService?: TeamService
 }
 
 export interface RunOutput {
@@ -220,6 +241,42 @@ export class AgentRunner {
     }
     if (input.enableWorkflow) {
       registry.register(createWorkflowTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
+    }
+    // Agent Teams 装配（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。
+    // peer 与 subagent 的关键差别——peer **保留**团队工具面（否则 mailbox/taskboard 无消费者，
+    // Teams 退化成 subagent），故防递归不靠「子 run 不 enable」，而靠 teamDepth
+    // （超限时 spawn_teammate 不注册，见 team/tools.ts）。
+    if (input.enableTeam) {
+      const depth = input.teamDepth ?? 0
+      const teamName = input.teamName ?? LEAD_NAME
+      let bound = input.teamService
+      if (!bound) {
+        // 延迟绑定：runPeer 闭包引用 service，而 service 的构造又需要 spawnPeer——互为依赖。
+        // 但 spawnPeer 只在工具被真正调用后才执行，那时 bound 必已赋值（下述 throw 表达该不变量）。
+        const runPeer = createRunPeer({
+          depth,
+          run: async ({ name, prompt, depth: peerDepth, logFile }) => {
+            const service = bound
+            if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
+            await this.run({
+              prompt,
+              sessionId: `peer-${name}`,
+              logFile,
+              llm: input.llm,
+              decision: input.decision,
+              tools: input.tools,
+              enableTeam: true, // peer 保留团队工具面
+              teamDepth: peerDepth, // = 上一级 +1，超限则 spawn_teammate 不注册
+              teamName: name,
+              teamService: service, // ★ 同一实例 → 同一 Root 日志（共享花名册/任务板）
+              ...(input.compact ? { compact: input.compact } : {}),
+              ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+            })
+          },
+        })
+        bound = new TeamService(log, { spawnPeer: runPeer })
+      }
+      registry.registerMany(createTeamTools({ service: bound, caller: teamName, depth }))
     }
     // skill 工具（spec/skill.md）：有候选才装配（无技能 = 模型看不到，免空转）。
     // 只依赖 registry，来源（文件系统/远程/MCP）对 runner 透明。

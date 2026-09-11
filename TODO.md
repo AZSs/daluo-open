@@ -150,6 +150,13 @@
   - 系统提示新增 `TEAM_PROMPT` 行为模块（capability='team' 驱动）+ `SystemPromptOpts.team` 开关 + request-step 装配
   - 21 + 2 用例；变异验证：guard 不转 TeamError → 6 条 error 用例转红；深度闸失效 → 注册用例转红
   - **清 T2 死字段**：`SpawnTeammateInput.description` 声明后全程无消费者（service/schema/roster/spec 工具表都没用），删除（源码 + 22 处测试调用点）——按「无死字段/不留口」
+- [x] **T5 装配 + E2E** — `runner.ts` 装配 + CLI/server 接线 + `team-e2e.test.ts`
+  - `RunInput` 新增 `enableTeam` / `teamDepth` / `teamName` / `teamService`；根因：peer 跑独立会话，但三件套必须落 **Root 日志** → 必须**复用同一个 TeamService 实例**，否则 A 建的任务 B 看不到（claim 必失败）、花名册各记各的——「共享板」名存实亡
+  - 循环依赖（TeamService 需 spawnPeer，spawnPeer 需 service）用**延迟绑定**解，不变量由闭包内显式 throw 表达
+  - CLI run/chat/tui + server 四处接线 `enableTeam: true`（主会话=隐式 Lead，同 enableSubagent/enableWorkflow 惯例）
+  - E2E 4 用例（真 AgentRunner + 真 EventLog，仅 LLM mock）：**共享 Root 日志**（reviewer 建任务 → worker 认领成功）/ peer 会话按名寻址且独立 / 深度闸（peer 无 spawn_teammate）/ peer→Lead 对等消息
+  - 变异验证：peer 不共享 TeamService → 恰好依赖共享的 2 条转红（认领 + 消息），另 2 条不受影响
+  - 真实冒烟 `team.smoke.test.ts`：真 LLM Lead 自主 spawn + 建任务 → 三件套真进 Root 日志（12.7s 通过；实测 3 次过 2 次，属自主选择类概率性——同 workflow 冒烟，已在欠账记录）
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
