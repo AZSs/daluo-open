@@ -1,0 +1,110 @@
+# 完整 agent 缺口（v1 路线图）
+
+> 状态：**active（2026-09-11 实读源码审计产出，逐条经二次验证）**。目标：**先把 daluo 做成一个「完整的 agent」**——agent 能力闭环完整、能真正日常使用。产品壳（TUI 完整面板/Desktop/Web GUI）**排低优先级，非不做**（见 `spec/compat-sirius.md` 三态口径）。
+>
+> 判据（CLAUDE.md）：源码残留「TODO / 留口 / 后继接 / 精简版 / stub」= 未完成。
+>
+> **审计结论**：本仓完成度高于预期——绝大多数 grep 命中是**注释写明理由的有意取舍**，无 `NotImplemented` 型假桩。真缺口集中在**运行时交互闭环**（可中断、进度可见）与**几处接缝未接线**。
+
+## 阻塞日常使用
+
+### G1 主会话不可中断（最硬的门槛）
+
+**证据**：`run.ts:64-72`、`chat.ts:88-109` 调 `runner.run()` **均不传 `signal`**；全 CLI 只有 `tui.ts:108-109` 注册 SIGINT/SIGTERM。`request-step.ts:190-193` 的 abort 分支存在，但主会话永远拿不到 signal（`signal` 目前只服务子代理 `subagent_stop`）。
+
+**后果**：长 turn 无法中断。Ctrl-C 直接打死进程——日志虽在、可 `--resume`，但当前 turn 输出与**正在执行的工具**全丢（可能留下半执行的写操作）。
+
+**修法**：runner 接 `AbortSignal`；chat/run 注册 SIGINT → `controller.abort()` → runner 优雅收尾（当前 turn 落 `end` 事件）而非 `process.exit`。
+
+### G2 工具执行过程完全不可见
+
+**证据**：`runner.ts:87` 只有 `onAssistantText`；全仓 `grep onTool/onToolResult` **无结果**；`cli/src/tui/screen.ts:69` `pushTool()` **零调用**（连测试都没有），而 `tui/app.ts:56` 已在渲染 `role:'tool'` 的 ⚙ 行——**没人往里推，工具行永远空**。
+
+**后果**：一次 tool 循环里屏幕静止数十秒，用户不知道 agent 在 grep 还是在跑测试，也无法判断是否卡死。
+
+**修法**：runner 增 `onToolCall/onToolResult` 回调（与 `onAssistantText` 同层）；CLI 消费——chat 打一行`→ tool(args)`，TUI 接 `pushTool`（现成的死 API，实现成本低）。
+
+### G3 崩溃后整个会话不可恢复（torn tail）
+
+**证据**：`jsonl.ts:93-97` 任何损坏行 → `loadEvents` **throw**；`errors.ts:45-49` 的提示是「删除对应 .jsonl 重建」。
+
+**后果**：崩溃/断电写一半的最后一行 → `ls` 标 corrupt、`--resume` 直接失败，**整个会话弃档**。这是「日常使用」最容易踩的坑，且后果最重。
+
+**现状说明**：`spec/jsonl-store.md` 的 Out of Scope 明确把「torn tail 物理截断修复」列为后续模块——**是有意取舍，不是遗漏**。但按「完整 agent」判据，该提上来。
+
+**修法**：`loadEvents` 对**末行**解析失败降级为「截断至此」（记 warning），非末行仍 fail loud（真损坏应暴露）。
+
+## 影响体验
+
+### G4 escalate 工具漏接线——run/tui 在低档 profile 下是残废的
+
+**证据**：`createEscalationTool` **只在 `chat.ts:205` 装配**。`run.ts:48` 与 `tui.ts:37` 都 `setupEscalation` 并把 `getProfile` 喂了 policy，**却从未注册 escalate 工具**。佐证：`cli-shared.ts:8` 导入了 `createEscalationTool` 却全文未用（死导入）。
+
+**后果**：`DALUO_PROFILE=read-only/workspace` 下用 `daluo run` / `daluo tui`，ask 类动作**永远无法升级、直接拒**——而 policy 已按可变 profile 配置，等于只装了一半。
+
+**判定**：**这是 bug，不是设计取舍**（无任何 spec/注释说明 run/tui 应排除 escalate）。
+
+**修法**：run/tui 装配 escalate 工具（需 confirm 通道：run 是单发非交互，可退化为「无通道 fail-closed」或从 tty 读确认）。
+
+### G5 run 无 `--resume`，ls 不打印可用路径
+
+**证据**：`run.ts:37-40` 无 `--resume`/`--continue`；`ls.ts:78` 只打 basename（`${m.file}`），而 `chat --resume` 只吃**路径** → 用户必须自己拼 `.daluo/sessions/`。`tui.ts:43` 每次新建 logFile，无 resume 入口（chat 有、tui 没有）。
+
+**修法**：`ls` 打印完整路径（或 sessionId 短名）；`run` 支持 `--resume <log>`；tui 加 resume 入口。
+
+### G6 chat 默认非流式
+
+**证据**：`chat.ts:175` `const streaming = argv.includes('--stream')` —— 默认非流式；`run.ts:74` 更是只打最后 reply。
+
+**修法**：chat 默认流式（`--no-stream` 关）；run 加 `--stream`。
+
+### G7 server 缺 `toolResultsDir` → 大输出不落盘
+
+**证据**：`server.ts` 无 `toolResultsDir`（`run.ts:68`/`chat.ts:216` 都传了）；`runner.ts:66-69` 注释「缺省无根 = 预算内联省略 fallback」。
+
+**后果**：server 场景大输出被内联省略且**不落盘 → agent 无法 read 续读**，能力退化。
+
+**修法**：server 补 `toolResultsDir`（一行之差）。
+
+### G8 server 是降级 agent
+
+**证据**：`server.ts:98` 只挂 policy——无 guardian / askUser / compactBudget / memory / session_search / askQuestion（`run.ts`/`chat.ts` 都有）。
+
+**判定**：有注入接缝但未记 Out of Scope，属**未接线**。
+
+## 边缘 / 记账
+
+| 项 | 证据 | 说明 |
+|---|---|---|
+| textLoop 两个 step 未接线 | `detect-text-loop.ts`/`recover-text-loop.ts` 经 `index.ts:31-32` 导出，但**不在 runner 的 steps 数组**（`runner.ts:237-240` 只有 request/tool-dispatch/detect-overflow/compact） | **有意为之**：`TODO.md` 明说「待 A2c 多段生成出现再接，不接死代码」。注：`text-loop.ts`（纯函数）**有 6 例测试**，未覆盖的是那两个 step 文件 |
+| `Tool.isConcurrencySafe` / `timeoutMs` | `tool.ts:34,36` 自述「预留…本基不接线」 | 有意为之（死字段） |
+| `ToolRegistry.child()`/`restrict()`/`disposeAll()` | `tool-registry.ts:84,90,99` 实现+测试，**生产零调用** | 有意为之（`runner.ts:174` 自述预留） |
+| `cli/src/tui/keys.ts` `KeyParser` | 生产零调用，仅测试引用（TUI 实际用 ink TextInput） | 死代码，可删 |
+| `agent-message.ts:4` 注释过时 | 注释说「运行中发消息留后续」，但**消息邮箱已实现**（inbox 在 `request-step.ts:44-53`） | 文档漂移，非缺口 |
+| `chat.ts:213` compact 预算硬编码 | `{ contextWindowTokens: 64_000, keepMessages: 8 }`，无 env 覆盖 | 边缘 |
+| `chat.ts:129` readline 单行 | 无多行输入/粘贴合并；无 `/` 命令、无 model 切换、无 token/成本显示 | 边缘 |
+| `async-agent.ts:12` 子代理会话落 tmpdir | 不在 `.daluo/sessions`，`daluo ls` 看不到 | 有意为之（原则①豁免已声明） |
+| `cli/package.json` bin 用 bun shebang | `run.ts:1` `#!/usr/bin/env bun` | 分发问题，非 agent 能力 |
+
+## 测试盲区
+
+| 模块 | 状态 | 严重度 |
+|---|---|---|
+| `cli/src/run.ts`（装配：policy+guardian+assembleTools+参数） | **无测试文件** | **影响体验**——G4 的漏接线正是这块无网 |
+| `memory/scrub.ts` | 无独立测试（仅经 remember 间接 1 例；正则分支多：AWS/JWT/私钥/Bearer/环境变量式） | 影响体验 |
+| `detect-text-loop.ts` / `recover-text-loop.ts` | 两个 step 文件无直测（`steps.test.ts` 用的是自建模拟 step） | 边缘 |
+| `llm/abort.ts` / `agent/context-block.ts` / `tui/app.ts` | 仅间接覆盖 | 边缘 |
+| 6 个 smoke（llm/streaming/subagent/workflow/memory/context） | `describe.skipIf(!DALUO_LLM_API_KEY)` → **CI/pre-commit 恒跳过** | 真 key 验收是一次性人工结论，非回归防线 |
+
+## 建议顺序
+
+1. **G1 可中断**（最硬门槛）
+2. **G2 进度可见**（体验断档，且有现成死 API 可接）
+3. **G4 修 escalate 漏接线 + 补 run.ts 装配测试**（真 bug，且测试网补上防再犯）
+4. **G6 chat 默认流式 + G5 run --resume / ls 打印路径**
+5. **G3 torn-tail 容忍**（日常最易踩）
+6. G7 server toolResultsDir（一行）
+
+## 明确不必补（有意为之，各有理由）
+
+textLoop 接线（等 A2c 多段生成）、fork/分支会话（未规划）、`Tool.isConcurrencySafe/timeoutMs` 预留、`child/restrict/disposeAll`、`ask_user_question` 在 run/tui/server 缺席、ls 的删除/分页、web_search（需 provider）、MCP notifications、子代理会话在 tmpdir。

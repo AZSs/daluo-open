@@ -6,7 +6,7 @@
 
 ## 对照口径（防走偏）
 - sirius 是宿主产品（工具/session/TUI/server/provider 全有，内部走 SDK/engine 契约）；sirius-base 是事件溯源内核重构版（很多项 ⚠️ 简化 / ❌ 缺失）。
-- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分「已实现未接线」（SDK 工具未注册产品）与「明确决策不做」（voice/realtime/code_mode/coordinator/github-pr 等）**，不照抄也不漏决策边界。
+- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分三种状态**：①「已实现未接线」（SDK 工具未注册产品）；②「**优先级排低**」（不是不做——先做成完整 agent，之后再补：TUI 完整面板、Desktop/VS Code/ACP、plugin 体系、Telemetry/Eval、cron、web_search、formatter/codemap、OpenAPI/SSE、run_code）；③「明确决策不做」（有设计理由：voice/realtime/code_mode/coordinator/github-pr、textLoop、PTY/terminal 六件、apply_patch/notebook、codesearch——各在对应 spec 记了理由）。**不得把 ② 记成 ③**（曾经记错，2026-09-11 已纠）。
 
 ## A. 工具面（sirius 产品 36+ 内置，含 sdk 39 工厂）
 | sirius 项 | daluo 状态 | 备注 |
@@ -59,14 +59,14 @@
 - ✅ 单 provider OpenAI 兼容自研 transport（fetch+SSE）。sirius 50+ provider 元信息来自 models.dev（repo 无逐名清单）。
 - ◐ model/small_model 分级留后续；**retry/退避/jitter/Retry-After/模型 fallback 已做**（`3409a23` 回炉1）；多 provider 按需。
 
-## F. 产品壳
+## F. 产品壳（**整体排低优先级——先做成完整 agent，不是不做**）
 - ✅ CLI（run/chat/ls 会话管理）；✅ server 最小 HTTP 壳（B3，≈ sirius serve 简化：/health + 会话）。
-- ◐ TUI（B2 ink 最小面板已交付 `0a338c1`，完整面板用户暂缓）；❌ OpenAPI/SSE over HTTP/permission reply over HTTP；❌ Desktop/VS Code/ACP。
+- ⏸ **排低**（非不做）：TUI 完整面板（B2 ink 最小面板已交付 `0a338c1`）；OpenAPI/SSE over HTTP/permission reply over HTTP；Desktop/VS Code/ACP。
 - sirius serve 有 Basic Auth + permission reply 通道——daluo server 鉴权按需。
 
 ## G. 生态（MCP / plugin）
 - ✅ MCP 客户端（local stdio + remote **streamable-http**，工具 `mcp__<server>__<tool>`）——C2 stdio ✅ + remote ✅（2026-09-09，spec/mcp-client.md 演进）；OAuth/PKCE 出范围（config 静态 headers/Bearer 覆盖）。
-- ❌ plugin 体系（daluo 决策点/hook 已等价「挂 ctx」；本地工具三来源待）。
+- ⏸ plugin 体系**排低**（非不做；daluo 决策点/hook 已等价「挂 ctx」；本地工具三来源待）。
 - skill/memory-rules 宿主侧已有。
 
 ## H. 代码理解
@@ -76,7 +76,7 @@
 - 事件溯源内核 ✅（daluo 三原则 = sirius-base 同源）。
 - Hook 生命周期 ◐（daluo decision-points 等价；14 事件表/exit2 阻断/Stop hook 语义待对齐）。
 - Skill 一等公民 ◐（宿主 skill 已用，内核不需要）。
-- Telemetry/OTel ❌；Eval（SWE-bench）❌；Guard ◐（overflow 真恢复已接 `595c374`；textLoop 待真实多段生成触发源）；cron/jobs ❌；DB/双存储 ❌（daluo JSONL 唯一真相纪律）。
+- ⏸ Telemetry/OTel、Eval（SWE-bench）、cron/jobs 均**排低**（非不做）；Guard ◐（overflow 真恢复已接 `595c374`；textLoop **明确不做**——依赖多段生成，与「单轮即停」设计取舍冲突）；DB/双存储 **明确不做**（daluo JSONL 唯一真相纪律）。
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
@@ -85,6 +85,9 @@
 4. ~~**bash_rules DSL / Profile 三档**~~ **✅ 完成**（`a359db7`，spec/policy.md 演进）——DEFAULT_FORBIDDEN 拆分为 program 规则（token 前缀防参数重排）+ 字符串兜底，规则恒生效 deny 优先；workspace 文件写降 ask。
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4` + 演进2 `741a2f1`/`ba05e29`，`spec/c3-lsp.md`）——lsp 单工具 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态；write/edit 后置诊断注入；**演进2：`lsp` 工具接产品 + 单 manager 收敛（工具与诊断 probe 共享 server 进程）**。IDE bridge/callHierarchy/workspaceSymbol/自动装 server Out of Scope。
 6. ~~**工具对齐批1-9**~~ **✅ 全部完成**——批1 基础工具、批2 进度+交互+网络、批3 编辑+会话检索、批4 计划模式+目标、批5 后台任务、批6 workflow、批7-9 subagent 异步编排；另有回炉1-5（llm/工具语义/compaction/policy/memory recall）+ 记忆完整对齐 + Guardian + escalation + repeat-reminder + **派生索引**（`d8fefb4`）。
-7. 余下为**有外因或待触发**项（非债）：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop——各按触发场景，不铺空壳。
+7. **当前总优先级：先把 daluo 做成一个「完整的 agent」**（用户 2026-09-11 明确）——即 agent 能力闭环完整、能真正日常使用。
+   - **排低（不是不做）**，待完整 agent 达成后再补：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop/VS Code/ACP。
+   - **明确不做**（各有设计理由，见对应 spec）：textLoop、PTY/terminal 六件、apply_patch/notebook、codesearch、voice/realtime/code_mode/coordinator/github-pr、DB/双存储。
+   - 「完整 agent」的缺口清单见 `spec/agent-complete.md`（2026-09-11 实审产出）。
 
 > 每项：spec 先行（带 sirius 出处锚点 + 判据 + 自审）→ tdd → 真跑 → 从本清单移除。
