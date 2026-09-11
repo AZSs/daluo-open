@@ -274,7 +274,16 @@
 
 ### Council（议会审议，spec/council.md）
 > 定位：**team 之上的编排策略**（席位=成员、辩论=mailbox、否决=任务板），不引入新原语。
-- [ ] **C1 裁决内核（纯函数）**：`SeatContribution` schema（zod）+ `aggregateCouncil`（三值裁决 / 三类冲突检测 / 无序对 key / 无静默丢弃）+ 法定人数
+- [x] **C1 裁决内核（纯函数）** — `agent/council/plan.ts`
+  - `SeatContribution` zod schema（结构化才能裁决）+ `aggregateCouncil`（零 I/O、零 Date、给定输入输出唯一）
+  - 三值裁决 **accepted/rejected/deferred**——**不存在 merged 这个值**（「禁止折中平均」的数据结构层保证）
+  - 三类冲突来源（**纯结构化比对、零关键词匹配**）：addition id 碰撞且 detail 异 / high 风险 vs 同 itemId 推荐备选 / blocking challenge
+  - 防退化：空 id 显式拦截（否则 `includes('')` 永真）；冲突按**无序对**去重（`(A,B)` 与 `(B,A)` 同 key）
+  - 不变量：**无静默丢弃**（每条产出恰好 1 条决策）；`deferred ≠ 删除`
+  - 法定人数 `⌈2/3⌉`（fail-loud——「没意见」与「没解析出来」必须可区分）
+  - 20 用例；变异验证 5 项（乱序 key / 空 id / 去重 / 法定人数 / blocking 登记）
+  - **自我纠错**：初版「去重」测试是**空转**（构造的冲突 key 天然不同，去重没被触发）→ 变异验证时暴露 → 补了真能触发的用例（同文 challenge 对同一 objective）
+
 - [ ] **C2 两阶段扇出**：r1 全盲出 → 有冲突且 maxRounds≥2 → r2（只收 rebuttals + **交叉可见彼此摘要**）→ 收敛只追加不改写
 - [ ] **C3 blocking 否决状态机**：open →(concede|revise)→ resolved；未化解拒绝产出
 - [ ] **C4 工具 `convene_council`**：编排（席位复用 `spawn_teammate`）+ 义务账
