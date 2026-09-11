@@ -142,6 +142,14 @@
   - peer 会话**按成员名寻址**（`PEERS_DIR/<name>.jsonl` 非随机 id）——同名 = 同会话，跨 run 续跑回到同态（与 subagent `sub-<uuid>` 一次性的关键差别）。用 tmpdir，不宣称跨进程持久（那是 Out of Scope）
   - 12 用例 + 变异验证（去掉深度上限 / teamTools=false / 深度不累加 → 各让对应用例转红）；含「输出直接作 T2 `spawnPeer` 缝」的类型层兼容断言（改签名 tsc 报 8 错）
   - `RunInput.teamDepth` 归属 T4（工具层才有消费者），T3 不加空悬字段——避免「留口」
+- [x] **T4 团队工具集（6 个）** — `agent/team/tools.ts` + `agent/team/names.ts`
+  - 6 工具：spawn_teammate / send_message / list_agents / team_task_create / team_task_list / team_task_update
+  - **分层**：工具只做「参数校验 → 调 TeamService → 渲染结果」；授权/环检测/CAS 全在 service（单一真相），不在工具层重实现（防两处规则分叉）
+  - **错误是结果不是崩溃**：dispatch 不兜底 catch（`return tool.run(...)` 直返），故工具自捕 `TeamError` 转 `{kind:'error'}`——让模型看到原因自行修正（CAS 冲突后重读 revision 重试）；非 TeamError 照抛不掩盖
+  - **深度闸落在工具注册**：`canSpawnTeam(depth)` 为假时 `spawn_teammate` 不进数组（模型看不到）
+  - 系统提示新增 `TEAM_PROMPT` 行为模块（capability='team' 驱动）+ `SystemPromptOpts.team` 开关 + request-step 装配
+  - 21 + 2 用例；变异验证：guard 不转 TeamError → 6 条 error 用例转红；深度闸失效 → 注册用例转红
+  - **清 T2 死字段**：`SpawnTeammateInput.description` 声明后全程无消费者（service/schema/roster/spec 工具表都没用），删除（源码 + 22 处测试调用点）——按「无死字段/不留口」
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善

@@ -1,0 +1,246 @@
+/**
+ * 团队工具集（spec/agent-team.md「工具（核心闭环 6 个）」）：TeamService 的 LLM 面。
+ *
+ * **分层**：工具只做「参数校验 + 调 service + 渲染结果」；授权 / DAG 环检测 / CAS
+ * 全在 TeamService（单一真相）——不在这里重实现一遍，否则两处规则会分叉。
+ *
+ * **错误处理**：dispatch **不兜底 catch**（`return tool.run(...)` 直返），故每个工具
+ * 自捕 `TeamError` 转 `{kind:'error'}`——工具错误是结果不是崩溃（Tool 接口约定），
+ * 让 LLM 看到原因后自己改（如 CAS 冲突后重读 revision 重试）。
+ *
+ * **深度闸是结构性的**（spec 决策 7）：`canSpawnTeam(depth)` 为假时 `spawn_teammate`
+ * **根本不注册**——模型看不到该工具，而非调用后被拒。
+ */
+import type { Tool } from '../tool.ts'
+import type { TeamService } from './service.ts'
+import { TeamError } from './service.ts'
+import { canSpawnTeam } from './peer.ts'
+import {
+  LIST_AGENTS,
+  SEND_MESSAGE,
+  SPAWN_TEAMMATE,
+  TEAM_TASK_CREATE,
+  TEAM_TASK_LIST,
+  TEAM_TASK_UPDATE,
+} from './names.ts'
+
+export interface TeamToolDeps {
+  /** 团队服务（真相来源；工具不持状态）。 */
+  service: TeamService
+  /** 调用者（Lead 名或成员名）——授权判据。 */
+  caller: string
+  /** 组队深度（0=Root/Lead，1=peer）——决定 spawn_teammate 是否注册。 */
+  depth: number
+}
+
+/** 成员名 → 该成员在花名册里的状态（Lead 恒在）。 */
+function memberLine(m: { name: string; provider: string; phase: string }): string {
+  return `- ${m.name}（${m.provider}，${m.phase}）`
+}
+
+/** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
+function taskLine(t: { id: string; subject: string; status: string; ownerName?: string; blockedBy: readonly string[]; revision: number }): string {
+  const owner = t.ownerName ? `，owner=${t.ownerName}` : ''
+  const deps = t.blockedBy.length > 0 ? `，blockedBy=[${t.blockedBy.join(',')}]` : ''
+  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}）`
+}
+
+/**
+ * 跑一次工具动作，把 `TeamError` 转成错误结果。
+ * 非 TeamError（真 bug）照抛——不掩盖；dispatch 层会当崩溃处理。
+ */
+async function guard(fn: () => Promise<unknown>): Promise<{ kind: 'success'; output: unknown } | { kind: 'error'; message: string }> {
+  try {
+    return { kind: 'success', output: await fn() }
+  } catch (error) {
+    if (error instanceof TeamError) return { kind: 'error', message: error.message }
+    throw error
+  }
+}
+
+/** 取必填字符串参数（dispatch 已按 schema 校验类型，这里补非空语义）。 */
+function str(input: Record<string, unknown>, key: string): string | undefined {
+  const v = input[key]
+  return typeof v === 'string' && v.trim().length > 0 ? v : undefined
+}
+
+/** 取字符串数组参数（缺省空数组）。 */
+function strArray(input: Record<string, unknown>, key: string): string[] {
+  const v = input[key]
+  if (!Array.isArray(v)) return []
+  return v.filter((x): x is string => typeof x === 'string')
+}
+
+const TEAM_TASK_ACTIONS = ['claim', 'complete', 'reassign', 'set_dependencies', 'delete'] as const
+type TeamTaskAction = (typeof TEAM_TASK_ACTIONS)[number]
+
+function isTeamTaskAction(v: unknown): v is TeamTaskAction {
+  return typeof v === 'string' && (TEAM_TASK_ACTIONS as readonly string[]).includes(v)
+}
+
+/**
+ * 造团队工具集。`spawn_teammate` 仅在 `canSpawnTeam(depth)` 为真时**在返回数组里**——
+ * 深度超限时模型完全看不到它。
+ */
+export function createTeamTools(deps: TeamToolDeps): Tool[] {
+  const { service, caller, depth } = deps
+
+  const spawnTeammate: Tool = {
+    name: SPAWN_TEAMMATE,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '创建一个命名成员（对等协作，非从属子代理）。成员有独立会话与自己的上下文，可与其他成员互发消息、共同认领共享任务板。**仅 Team Lead 可创建**，且成员不能再创建成员（花名册扁平）。名字唯一且不可重用（失败也永久占名）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '成员名（唯一；不可重用）' },
+        prompt: { type: 'string', description: '该成员的初始任务/角色指令' },
+        provider: { type: 'string', enum: ['fresh', 'fork'], description: 'fresh=全新上下文（缺省）；fork=继承当前已完成轮次' },
+      },
+      required: ['name', 'prompt'],
+    },
+    async run(input) {
+      const name = str(input, 'name')
+      const prompt = str(input, 'prompt')
+      if (!name) return { kind: 'error', message: 'spawn_teammate: 缺少 name' }
+      if (!prompt) return { kind: 'error', message: 'spawn_teammate: 缺少 prompt' }
+      const provider: 'fresh' | 'fork' = input.provider === 'fork' ? 'fork' : 'fresh'
+      return guard(async () => {
+        await service.spawnTeammate({ name, prompt, provider }, { caller })
+        return `已创建成员 ${name}`
+      })
+    },
+  }
+
+  const sendMessage: Tool = {
+    name: SEND_MESSAGE,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '给任意成员发消息（对等——成员之间也可互发，不限父子）。消息进会话日志可重放，是协作决策的真相。',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: '目标成员名（任意成员，含 lead）' },
+        content: { type: 'string', description: '消息内容' },
+      },
+      required: ['target', 'content'],
+    },
+    async run(input) {
+      const target = str(input, 'target')
+      const content = str(input, 'content')
+      if (!target) return { kind: 'error', message: 'send_message: 缺少 target' }
+      if (!content) return { kind: 'error', message: 'send_message: 缺少 content' }
+      return guard(async () => {
+        await service.sendMessage({ caller, target, content })
+        return `已发送给 ${target}`
+      })
+    },
+  }
+
+  const listAgents: Tool = {
+    name: LIST_AGENTS,
+    readOnly: false,
+    capability: 'team',
+    description: '列出花名册（成员名 + provider + 当前状态）。发消息或指派任务前先看一眼有哪些成员。',
+    parameters: { type: 'object', properties: {}, required: [] },
+    async run() {
+      return guard(async () => {
+        const roster = service.getRoster()
+        if (roster.length === 0) return `${caller}（Lead）\n(暂无其他成员)`
+        return `${caller}（Lead）\n${roster.map(memberLine).join('\n')}`
+      })
+    },
+  }
+
+  const taskCreate: Tool = {
+    name: TEAM_TASK_CREATE,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '在共享任务板上建任务（任意成员可建）。可带 blockedBy 声明前置任务——全部完成后该任务才可认领（DAG，不得成环）。任务是**主动认领**的，不是派发的。',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: '任务描述' },
+        blockedBy: { type: 'array', items: { type: 'string' }, description: '前置任务 id（须已存在）' },
+      },
+      required: ['subject'],
+    },
+    async run(input) {
+      const subject = str(input, 'subject')
+      if (!subject) return { kind: 'error', message: 'team_task_create: 缺少 subject' }
+      const blockedBy = strArray(input, 'blockedBy')
+      return guard(async () => {
+        const task = await service.createTask({ caller, subject, blockedBy })
+        return `已建任务 ${task.id}：${task.subject}（revision=${task.revision}）`
+      })
+    },
+  }
+
+  const taskList: Tool = {
+    name: TEAM_TASK_LIST,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '列出共享任务板（状态 / 认领者 / 前置依赖 / revision）。认领前先用它看哪些任务已就绪（前置全部完成）；变更前记下 revision 供 CAS 用。',
+    parameters: { type: 'object', properties: {}, required: [] },
+    async run() {
+      return guard(async () => {
+        const board = service.getTaskBoard()
+        if (board.length === 0) return '(任务板为空)'
+        return board.map(taskLine).join('\n')
+      })
+    },
+  }
+
+  const taskUpdate: Tool = {
+    name: TEAM_TASK_UPDATE,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '变更任务（CAS：expectedRevision 必须是当前 revision，过期即拒——拒后重读 task_list 再试）。action：claim 认领（须 pending 且前置全完成）/ complete 完成 / reassign 改派（仅 Lead）/ set_dependencies 改依赖 / delete 删除。',
+    parameters: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '任务 id' },
+        action: { type: 'string', enum: [...TEAM_TASK_ACTIONS], description: '变更动作' },
+        expectedRevision: { type: 'number', description: '期望的当前 revision（CAS 版本）' },
+        ownerName: { type: 'string', description: 'reassign 的目标成员' },
+        blockedBy: { type: 'array', items: { type: 'string' }, description: 'set_dependencies 的新前置任务 id 列表' },
+      },
+      required: ['taskId', 'action', 'expectedRevision'],
+    },
+    async run(input) {
+      const taskId = str(input, 'taskId')
+      if (!taskId) return { kind: 'error', message: 'team_task_update: 缺少 taskId' }
+      if (!isTeamTaskAction(input.action)) {
+        return { kind: 'error', message: `team_task_update: 非法 action '${String(input.action)}'（${TEAM_TASK_ACTIONS.join('/')}）` }
+      }
+      if (typeof input.expectedRevision !== 'number') {
+        return { kind: 'error', message: 'team_task_update: 缺少 expectedRevision（number）' }
+      }
+      const action = input.action
+      const expectedRevision = input.expectedRevision
+      const ownerName = str(input, 'ownerName')
+      const blockedBy = strArray(input, 'blockedBy')
+      return guard(async () => {
+        await service.updateTask({
+          caller,
+          taskId,
+          action,
+          expectedRevision,
+          ...(ownerName ? { ownerName } : {}),
+          ...(blockedBy.length > 0 ? { blockedBy } : {}),
+        })
+        return `已 ${action} 任务 ${taskId}`
+      })
+    },
+  }
+
+  const tools: Tool[] = [sendMessage, listAgents, taskCreate, taskList, taskUpdate]
+  // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
+  if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
+  return tools
+}

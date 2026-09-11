@@ -35,7 +35,6 @@ export class TeamError extends Error {
 
 export interface SpawnTeammateInput {
   name: string
-  description: string
   prompt: string
   provider?: 'fresh' | 'fork'
 }
