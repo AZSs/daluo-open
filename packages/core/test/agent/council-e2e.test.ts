@@ -95,8 +95,9 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
     expect(result.reply).toContain('LRU')
 
     // ★ 席位是**真成员**：Root 日志里落了 team/member（证明复用 team 而非新建原语）
+    // 成员名带会场序号（`<authority>#<seq>`）——允许同会话重复召集
     const log = await EventLog.restore(logFile)
-    const members = log.state.team.members.map((m) => m.name).sort()
+    const members = log.state.team.members.map((m) => m.name.replace(/#\d+$/, '')).sort()
     expect(members).toEqual(['con', 'exp', 'syn'])
 
     // 裁决经由 tool/result 回到 Lead（含风险留痕）

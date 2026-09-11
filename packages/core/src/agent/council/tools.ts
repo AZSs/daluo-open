@@ -44,17 +44,31 @@ export interface CouncilSeatSpec {
  * 平衡柱唯一——它是「产出单一方案」的算子，不是求平均的 reducer。
  */
 export const DEFAULT_COUNCIL_SEATS: readonly CouncilSeatSpec[] = [
-  { authority: 'expander', pillar: 'expansion', charter: '扩张柱：给出最大杠杆的激进方案与被忽视的空位方案。宁可激进后被砍，不可平庸。' },
-  { authority: 'challenger', pillar: 'expansion', charter: '扩张柱·质疑：质疑草案的隐含前提，给出替代路径；每条质疑附可验证依据。' },
-  { authority: 'weigher', pillar: 'constraint', charter: '约束柱：架构层次、优先级与代价称量；对过度设计与范围膨胀提出 challenge。' },
-  { authority: 'guardian', pillar: 'constraint', charter: '约束柱·否决：边界防守。发现不可接受的风险时发 blocking challenge（附具体依据），慎用。' },
-  { authority: 'synthesizer', pillar: 'balance', charter: '平衡柱：合成裁决——产出「扩张与约束双方仍有效」的单一方案。**禁止两边各砍一半的折中平均。**' },
+  { authority: '元始天尊', pillar: 'expansion', charter: '扩张柱·开天：给出最大杠杆的激进方案与被主流忽视的空位方案。宁可激进后被砍，不可平庸。' },
+  { authority: '灵宝天尊', pillar: 'expansion', charter: '扩张柱·质疑：质疑草案的隐含前提，给出替代路径；每条质疑附可验证依据。' },
+  { authority: '道德天尊', pillar: 'constraint', charter: '约束柱·称量：架构层次、优先级与代价称量；对过度设计与范围膨胀提出 challenge。' },
+  { authority: '勾陈大帝', pillar: 'constraint', charter: '约束柱·否决：边界防守。发现不可接受的风险时发 blocking challenge（附具体依据与化解条件），慎用。' },
+  { authority: '紫微大帝', pillar: 'balance', charter: '平衡柱·统御：合成裁决——产出「扩张与约束双方仍有效」的单一方案。**禁止两边各砍一半的折中平均。**' },
 ]
 
 export interface CouncilToolDeps {
   service: TeamService
   /** 调用者（仅 Lead 可召集议会）。 */
   caller: string
+}
+
+/**
+ * 席位成员名：`<authority>#<seq>`（议会审计：席位名不可重用致同会话第二次召集必失败）。
+ *
+ * **为什么带序号**：daluo roster 的名字**永久占用**（含 failed 占位），席位直接叫
+ * `expander` 会让「修订草案后重新召集」这条 spec 给的化解路径**完全不可用**。
+ * 加序号后：既能每场新派成员，又保住「席位 = 成员、可 wake 复用会话」的设计。
+ *
+ * **血缘仍用原 authority**（`SeatContribution.authority`）——序号只用于成员寻址，
+ * 不污染裁决里的问责血缘。序号的推导见 `nextCouncilSeq`（从日志恢复，非进程内计数）。
+ */
+function seatMemberName(authority: string, seq: number): string {
+  return `${authority}#${seq}`
 }
 
 /** 席位产出的解析：容忍模型包 markdown 代码块。 */
@@ -81,6 +95,19 @@ function parseContribution(raw: string, authority: string): SeatContribution | u
  */
 export function createCouncilTool(deps: CouncilToolDeps): Tool {
   const { service, caller } = deps
+
+  /** 下一个会场序号（从既有席位成员名里取最大值 + 1——日志即真相，跨进程可恢复）。 */
+  const nextCouncilSeq = (): number => {
+    let max = 0
+    for (const m of service.listMemberViews()) {
+      const matched = /#(\d+)$/.exec(m.name)
+      if (matched) {
+        const n = Number(matched[1])
+        if (Number.isSafeInteger(n) && n > max) max = n
+      }
+    }
+    return max + 1
+  }
 
   return {
     name: 'convene_council',
@@ -135,6 +162,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
       if (!objective) return { kind: 'error', message: 'convene_council: 缺少 objective' }
 
       const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
+      const seq = nextCouncilSeq() // 会场序号（同会话可重复召集）
       const maxRounds = typeof input.maxRounds === 'number' ? input.maxRounds : 1
       const draft: CouncilDraft = {
         objective,
@@ -154,7 +182,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         const settled = await Promise.all(
           seats.map(async (s) => {
             try {
-              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller) }
+              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller, seq) }
             } catch {
               return { authority: s.authority, contribution: undefined } // 失败留痕，不炸整场
             }
@@ -182,7 +210,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         if (shouldConveneRound2(aggregate, maxRounds)) {
           // r2 同样隔离：复议异常不该让 r1 已成立的裁决作废（无表态 → 冲突保持 open）
           try {
-            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective)
+            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective, seq)
             if (rebuttals.length > 0) {
               aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
               round2Used = true
@@ -192,7 +220,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
           }
         }
 
-        return { kind: 'success', output: renderVerdict(aggregate, contributions, failed, round2Used) }
+        return { kind: 'success', output: renderVerdict(aggregate, contributions, failed, round2Used, seats) }
       } catch (error) {
         if (error instanceof TeamError) return { kind: 'error', message: error.message }
         throw error
@@ -208,17 +236,20 @@ async function runSeat(
   objective: string,
   draft: CouncilDraft,
   caller: string,
+  seq: number,
 ): Promise<SeatContribution | undefined> {
   const prompt = buildSeatPrompt(seat, objective, draft)
+  // 成员名带会场序号（同会话可重复召集）；血缘仍用 seat.authority
+  const memberName = seatMemberName(seat.authority, seq)
   const first = await service.spawnTeammate(
-    { name: seat.authority, prompt, ...(seat.model ? { model: seat.model } : {}) },
+    { name: memberName, prompt, ...(seat.model ? { model: seat.model } : {}) },
     { caller }, // 显式传 caller（service 端据此授权，不靠 LEAD_NAME 缺省）
   )
   const raw = typeof first === 'string' ? first : ''
   const parsed = parseContribution(raw, seat.authority)
   if (parsed) return parsed
   // 单席重试一次（对齐 Tianshu——解析失败不静默降级为空意见）
-  const retry = await service.wakeMember({ name: seat.authority, prompt: SEAT_RETRY_HINT })
+  const retry = await service.wakeMember({ name: memberName, prompt: SEAT_RETRY_HINT })
   const raw2 = typeof retry === 'string' ? retry : ''
   return parseContribution(raw2, seat.authority)
 }
@@ -230,6 +261,7 @@ async function runRebuttals(
   contributions: readonly SeatContribution[],
   aggregate: ReturnType<typeof aggregateCouncil>,
   objective: string,
+  seq: number,
 ): Promise<SeatRebuttal[]> {
   // 同样并行（席位间无依赖，各自对本席位相关的冲突表态）
   const results = await Promise.all(
@@ -243,7 +275,7 @@ async function runRebuttals(
         conflicts: aggregate.conflicts,
       })
       try {
-        const raw = await service.wakeMember({ name: seat.authority, prompt })
+        const raw = await service.wakeMember({ name: seatMemberName(seat.authority, seq), prompt })
         return parseRebuttals(typeof raw === 'string' ? raw : '')
       } catch {
         return [] // 单席复议失败 → 无表态（冲突保持 open，不静默放行）
@@ -297,9 +329,17 @@ function renderVerdict(
   contributions: readonly SeatContribution[],
   failed: readonly string[],
   round2Used: boolean,
+  seats: readonly CouncilSeatSpec[],
 ): string {
   const lines: string[] = []
   lines.push(`## 议会裁决（${contributions.length} 席产出${round2Used ? '，经 r2 复议' : ''}）`)
+  // 席位模型（议会审计：决策 8 声称的「异构议事会」此前在交付面不可审计）
+  if (seats.length > 0) {
+    const modelLine = seats
+      .map((s) => `${s.authority}${s.model ? `@${s.model}` : '@会话模型'}`)
+      .join(' · ')
+    lines.push(`席位：${modelLine}`)
+  }
 
   const vetoes = unresolvedBlockingConflicts(aggregate)
   if (vetoes.length > 0) {
