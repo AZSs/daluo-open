@@ -4,7 +4,8 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
-import { appendEvent, loadEvents } from './storage/jsonl.ts'
+import { appendEvent, loadEvents, repairTornTail } from './storage/jsonl.ts'
+import type { TornTailInfo } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
 import { SessionEvent } from './event/schema.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
@@ -26,9 +27,24 @@ export class EventLog {
     return new EventLog(file, [], emptySession())
   }
 
-  /** 从磁盘恢复：loadEvents(file) → fold 全量 → 同态；空文件/不存在 → 空会话。 */
-  static async restore(file: string): Promise<EventLog> {
-    const events = await loadEvents(file)
+  /**
+   * 从磁盘恢复：loadEvents(file) → fold 全量 → 同态；空文件/不存在 → 空会话。
+   *
+   * 崩溃可恢复（spec/agent-complete.md G3）：末行 torn tail（写一半）容忍截断并 `onTruncated` 告知，
+   * 随后**物理截掉残行**——否则残行会在下次 append 时变成「中间损坏行」，使会话下次启动彻底不可读。
+   * 中间行损坏仍 fail loud。
+   */
+  static async restore(file: string, opts: { onTruncated?: (info: TornTailInfo) => void } = {}): Promise<EventLog> {
+    let truncated: TornTailInfo | undefined
+    const events = await loadEvents(file, {
+      onTruncated: (info) => {
+        truncated = info
+      },
+    })
+    if (truncated) {
+      await repairTornTail(file) // 截掉残行，避免污染后续 append
+      opts.onTruncated?.(truncated)
+    }
     return new EventLog(file, events, foldSession(events))
   }
 

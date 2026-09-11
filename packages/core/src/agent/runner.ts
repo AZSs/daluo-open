@@ -4,6 +4,7 @@
  */
 import { Scheduler } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
+import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { randomUUID } from 'node:crypto'
 import type { ContextBudget } from '../session/context-budget.ts'
@@ -92,6 +93,11 @@ export interface RunInput {
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
   /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。 */
   onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
+  /**
+   * 会话日志恢复时发生 torn tail 截断（G3）：末行写一半被容忍时告知——
+   * 不静默丢数据，调用方可提示用户「日志尾部有 X 行被跳过」。
+   */
+  onTruncated?: (info: TornTailInfo) => void
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。 */
@@ -148,7 +154,11 @@ export class AgentRunner {
    * 会话身份 = logFile；传同一路径即续跑（created 仅新会话 append，user 每轮 append，seq 续历史末尾）。
    */
   async run(input: RunInput): Promise<RunOutput> {
-    const log = await EventLog.restore(input.logFile) // 新文件 → 空会话；已存在 → 全量重放续跑
+    // 崩溃残行（G3）：末行 torn tail 容忍截断，经 input.onTruncated 告知（不静默丢）
+    const log = await EventLog.restore(
+      input.logFile,
+      input.onTruncated ? { onTruncated: input.onTruncated } : {},
+    ) // 新文件 → 空会话；已存在 → 全量重放续跑
     // sessionId：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId
     const sessionId = log.state.sessionId ?? input.sessionId
 

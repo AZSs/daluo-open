@@ -47,7 +47,8 @@ export async function listSessions(sessionsDir: string): Promise<SessionMeta[]> 
       return undefined // stat 竞态（文件消失）——跳过
     }
     try {
-      const log = await EventLog.restore(path)
+      // 崩溃残行（G3）：容忍末行截断——会话仍可列出/续跑，不因写一半而整条标 corrupt。
+      const log = await EventLog.restore(path, { onTruncated: () => undefined })
       const last = log.state.messages[log.state.messages.length - 1]
       return {
         file: name,

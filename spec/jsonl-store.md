@@ -16,14 +16,21 @@ fold 只投影"内存里传入的事件数组"。事件从哪来？必须落盘�
 **JSONL 事件日志**：每个事件一行、append-only 的文件。首行格式版本头，其余行是 SessionEvent 本体（非 envelope）。
 _Avoid_: 事件外另存 seq/time 信封（daluo seq/ts 已在事件内）。
 
-**torn tail**：崩溃写一半的残行。load 遇之 **fail loud**（真相不可静默损坏）。
+**torn tail**：崩溃写一半的残行。load 遇之**容忍截断**（保留其前已落盘事件）+ `onTruncated` 信号（演进，见下）。
+
+> **演进（2026-09-11，spec/agent-complete.md G3）**：原 v1 声明「torn tail 一律 fail loud」。实践中这会让**整个会话弃档**——`--resume` 直接失败，用户只能删日志丢历史。决策改为容忍，但边界严格：
+> - 仅**末行**且 **JSON 解析失败**（=物理写一半）**且前面已有成功解析的事件**（作崩溃锚点）才容忍；
+> - 中间行损坏、末行 JSON 合法但 schema 非法（=逻辑脏数据）、整体非 JSON（如 `not-json`）→ **仍 fail loud**（不把真损坏误判为崩溃残行而静默吞）；
+> - `EventLog.restore` 容忍后**物理截掉残行**（`repairTornTail`）——否则残行会在下次 append 时变成「中间损坏行」使会话下次启动彻底不可读（本次容忍反成陷阱）；
+> - `loadEvents` 提供 `tolerateTornTail: false` 回到严格模式（显式可选）。
 
 ## User Stories
 
 1. 作为内核，我想把事件 append 到一个 JSONL 文件（不存在则建并写版本头），以便事件即持久。
 2. 作为内核，我想从 JSONL 文件读回全部事件并逐行 zod 校验，以便 fold 重放有合法输入。
 3. 作为内核，我想读不存在的文件得到空数组（视为新会话），以便首个 append 前 load 是合法操作。
-4. 作为内核，我想文件尾是 torn tail（写一半）时读抛错，以便不静默丢真相。
+4. 作为内核，我想文件尾是 torn tail（写一半）时**容忍截断并告知**，以便崩溃后会话仍可续跑而非整个弃档。
+   - ~~原 v1：读抛错，不静默丢真相~~ → 演进理由见上（弃档代价高于截断代价；且截断经 `onTruncated` 明确告知，非静默）。
 5. 作为内核，我想文件格式版本高于当前时读抛错「需升级」，以便破坏性迁移不被静默忽略。
 
 ## Implementation Decisions
@@ -48,7 +55,7 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 ```
 
 - append：`fs.open(file, 'a')`；以 **open 后 `size === 0`** 判「首次写入」先写版本头（非预 stat——即使上次回滚 truncate 留了 0 字节空文件，本次 append 也补写版本头，避免空文件永久无头）；写事件行后 `handle.sync()`（fsync 保证持久）；写失败回滚 truncate 到写前大小。
-- load：`fs.readFile`；按行 parse——空行跳过；每事件行 `SessionEvent.parse`（zod），**任何一行 parse 失败 → throw**（含 torn tail：JSON 残行 fail loud，无 repairTornTail 选项，v1 不吞损坏）。
+- load：`fs.readFile`；按行 parse——空行跳过；每事件行 `SessionEvent.parse`（zod）。**中间行**任何失败 → throw；**末行**物理写一半且前面有完整事件 → 容忍截断（`tolerateTornTail`，缺省开；见演进节）。`repairTornTail` 物理截掉残行（由 `EventLog.restore` 调用）。
 - 版本头 > `DALUO_FORMAT_VERSION` → throw「需升级」。
 - seq 单调性/缺口**不校验**——append 层保证顺序，fold 不查 seq，存储层也不重复（与 fold spec 一致；缺口容忍属 compaction/恢复模块）。
 
@@ -59,7 +66,7 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 
 ### 4. 模块化节奏（用户原则）
 
-本模块只做「事件 ↔ JSONL 文件」。torn tail 物理截断修复、schema 版本迁移、compaction、session 目录管理、write-behind 批写**一律后续模块**，v1 不铺。
+本模块只做「事件 ↔ JSONL 文件」。torn tail **物理截断修复已实现**（`repairTornTail`，G3 演进）；schema 版本迁移、compaction、session 目录管理、write-behind 批写**一律后续模块**，v1 不铺。
 
 ## Testing Decisions
 

@@ -84,6 +84,8 @@ async function main() {
       ...(streaming ? { stream: true, onAssistantText: (t: string) => process.stdout.write(t) } : {}),
       onToolCall: (e) => console.error(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
       onToolResult: (e) => { if (!e.ok) console.error(`  ⚠ ${e.toolName} 失败`) },
+      // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过
+      onTruncated: (info) => console.error(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续`),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
