@@ -87,6 +87,27 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
 /** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
 export const LEAD_NAME = 'lead'
 
+/**
+ * 成员视图（**读时派生，不落盘**）——对齐 dsh `TeamMemberView`（`types.ts:56-67`）。
+ *
+ * **为什么要两套状态**：durable `phase` 是「生命周期的落盘记录」（provisioning 成功 →
+ * active），它**不等于「现在在干什么」**——成员跑完后 `phase` 仍是 `active`，但早已不在运行。
+ * 只靠 phase 判断可用性 → 消息发给早已跑完的成员（谎报成功，审计 A3 的根因）。
+ *
+ * `status` 才是「现在能不能用它」：`running` 忙 / `idle` **空闲可唤醒** / `failed` 不可用。
+ * 不落盘的理由：它是运行时的瞬时事实，落盘就是「日志外另存真相」（原则①）。
+ */
+export interface MemberView {
+  name: string
+  context: 'fresh' | 'fork'
+  /** durable：生命周期落盘记录。 */
+  phase: 'provisioning' | 'active' | 'failed'
+  /** 派生：当前可用性（不落盘）。 */
+  status: 'running' | 'idle' | 'provisioning' | 'failed'
+  /** 收件箱未读数（唤醒决策依据）。 */
+  unread: number
+}
+
 /** 发消息结果——**如实**反映投递状态（审计 A3：此前一律谎报成功）。 */
 export type SendResult =
   | { id: string; delivered: true }
@@ -190,6 +211,42 @@ export class TeamService {
     return this.log.state.team.members
   }
 
+  /**
+   * 派生成员视图（durable phase + 运行时 status + 未读数）。
+   * 对齐 dsh `roster.ts:145-157` 的派生规则：failed→failed、provisioning→provisioning、
+   * 其余取运行时状态（无运行 → idle）。
+   */
+  getMemberView(name: string): MemberView | undefined {
+    const m = this.log.state.team.members.find((x) => x.name === name)
+    if (!m) return undefined
+    return {
+      name: m.name,
+      context: m.context,
+      phase: m.phase,
+      status: this.deriveStatus(name, m.phase),
+      unread: this.getInbox(name).length,
+    }
+  }
+
+  /** 列全部成员视图（`list_agents` 用——Lead 据此知谁忙、谁可唤醒、谁有待读消息）。 */
+  listMemberViews(): readonly MemberView[] {
+    return this.log.state.team.members.map((m) => this.getMemberView(m.name)!)
+  }
+
+  /**
+   * phase + 运行态 → status。
+   *
+   * **运行态优先于 provisioning**：成员正在跑（running）但还没落 active 时，
+   * 「在跑」是更具体的事实——`provisioning` 只说明它在启动过程中，而 `running`
+   * 回答「现在能不能给它派活」（能收消息）。dsh 的 `status` 也从 live agent 取。
+   */
+  private deriveStatus(name: string, phase: MemberView['phase']): MemberView['status'] {
+    if (phase === 'failed') return 'failed'
+    if (this.running.has(name)) return 'running'
+    if (phase === 'provisioning') return 'provisioning'
+    return 'idle'
+  }
+
   /** 成员是否存在（Lead 恒存在）。 */
   private isMember(name: string): boolean {
     return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name && m.phase !== 'failed')
@@ -205,32 +262,38 @@ export class TeamService {
    * 顺序对齐 dsh：先落 provisioning（占名）→ 起会话 → 成功才 active / 失败落 failed。
    * **返回成员首轮回复**——Lead 借此拿到成员产出（否则派了活却收不到结果）。
    */
-  spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
-    return this.serialize(() => this.spawnTeammateInner(input, ctx))
+  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
+    const context = input.context ?? 'fresh'
+    // ── 临界区（串行）：校验 + 占名 + 标记运行 —— 只有这些必须互斥 ──
+    // **成员执行本身在段外**（下面的 runMember）：否则两个成员会被串行化，
+    // 「同批 spawn 多个成员并行工作」就退化成逐个跑（实测：a:start→a:end→b:start→b:end）。
+    await this.serialize(async () => {
+      const caller = ctx.caller ?? LEAD_NAME
+      if (caller !== LEAD_NAME) {
+        throw new TeamError(
+          `team: 只有 Team Lead 能创建成员（扁平花名册——对齐 claudecode「roster is flat」）`,
+          'TEAM_LEAD_REQUIRED',
+        )
+      }
+      if (this.nameTaken(input.name)) {
+        throw new TeamError(`team: 名字 "${input.name}" 已被使用（名字不可重用）`, 'TEAM_MEMBER_NAME_TAKEN')
+      }
+      if (this.getRoster().length >= this.config.maxMembers) {
+        throw new TeamError(`team: 成员数达上限 ${this.config.maxMembers}（含失败占位）`, 'TEAM_MEMBER_LIMIT')
+      }
+      // 先占名（provisioning）——失败也永久占名
+      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'provisioning' } })
+      this.running.add(input.name) // 运行标记（进程内豁免）——此后可收消息
+    })
+
+    // ── 段外：跑成员（可与其他成员并行）──
+    return this.runMember(input, context)
   }
 
-  private async spawnTeammateInner(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
-    const caller = ctx.caller ?? LEAD_NAME
-    if (caller !== LEAD_NAME) {
-      throw new TeamError(
-        `team: 只有 Team Lead 能创建成员（扁平花名册——对齐 claudecode「roster is flat」）`,
-        'TEAM_LEAD_REQUIRED',
-      )
-    }
-    if (this.nameTaken(input.name)) {
-      throw new TeamError(`team: 名字 "${input.name}" 已被使用（名字不可重用）`, 'TEAM_MEMBER_NAME_TAKEN')
-    }
-    if (this.getRoster().length >= this.config.maxMembers) {
-      throw new TeamError(`team: 成员数达上限 ${this.config.maxMembers}（含失败占位）`, 'TEAM_MEMBER_LIMIT')
-    }
-    const context = input.context ?? 'fresh'
-    // ① 先占名（provisioning）——失败也永久占名
-    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'provisioning' } })
-    let reply: string
-    // 运行态标记（进程内豁免）：spawnPeer 期间该成员「正在运行」，可接收消息
-    this.running.add(input.name)
+  /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed。 */
+  private async runMember(input: SpawnTeammateInput, context: 'fresh' | 'fork'): Promise<string> {
     try {
-      reply = await this.spawnPeer(
+      const reply = await this.spawnPeer(
         input.name,
         input.prompt,
         context,
@@ -241,8 +304,14 @@ export class TeamService {
       if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt))) {
         throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
       }
+      await this.serialize(() =>
+        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'active' } }),
+      )
+      return reply
     } catch (error) {
-      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'failed' } })
+      await this.serialize(() =>
+        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'failed' } }),
+      )
       throw new TeamError(
         `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
         'TEAM_PROVISIONING_FAILED',
@@ -250,9 +319,43 @@ export class TeamService {
     } finally {
       this.running.delete(input.name) // 跑完即不在运行（消息将滞留，如实告知）
     }
-    // ② 起会话成功且 prompt 确认落盘 → active
-    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'active' } })
-    return reply
+  }
+
+  /**
+   * 唤醒成员：用其**已有会话**续跑（上下文保留），可携带新指令。
+   *
+   * 这是「常驻成员」的核心缺口（审计 A1）：此前 spawn 是一次性的——成员跑完后再无路径
+   * 让它接新活。唤醒复用同一 peer 会话文件（按成员名寻址），故历史上下文保留。
+   *
+   * **自动带上未读消息**：唤醒前把该成员收件箱里的未读消息并入 prompt，
+   * 否则消息会「永远滞留」（成员跑完才看到，但没人再唤醒它）。
+   */
+  wakeMember(input: { name: string; prompt: string }): Promise<string> {
+    return this.serialize(async () => {
+      const m = this.log.state.team.members.find((x) => x.name === input.name)
+      if (!m) throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
+      if (m.phase === 'failed') {
+        throw new TeamError(
+          `team: 成员 "${input.name}" 启动失败过，不可唤醒（名字已永久占用）`,
+          'TEAM_MEMBER_NOT_WAKEABLE',
+        )
+      }
+      if (this.running.has(input.name)) {
+        throw new TeamError(
+          `team: 成员 "${input.name}" 正在运行，不可重复唤醒（用 send_message 投递消息）`,
+          'TEAM_MEMBER_RUNNING',
+        )
+      }
+      // 未读消息并入 prompt（不丢协作上下文）
+      const unread = this.getInbox(input.name)
+      const prompt = unread.length > 0
+        ? `${input.prompt}\n\n（以下是发给你但尚未处理的消息）\n${unread.map((x) => `- 来自 ${x.senderName}：${x.content}`).join('\n')}`
+        : input.prompt
+      this.running.add(input.name) // 段内标记，防并发重复唤醒
+      if (unread.length > 0) await this.markInboxReadInner(input.name) // 已并入 prompt → 记为已消费
+      // 唤醒也走「prompt 落盘确认」（与 spawn 同一门禁，runMember 内）
+      return this.runMember({ name: input.name, prompt }, m.context)
+    })
   }
 
   // ── mailbox ─────────────────────────────────────────────
