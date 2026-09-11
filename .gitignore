@@ -11,3 +11,10 @@ dist/
 
 # 本地会话日志（daluo run 产物，真实数据不入库）
 .daluo/
+
+# 议会/审查的临时探针产物（成员审查时自建的调试文件，非交付物）
+# 注：.scratch 下的 *.md（wayfinder 地图 + 审查报告）**保留入库**——那是产物，有留档价值
+.scratch/**/*.probe.test.ts
+.scratch/**/vitest.*.config.cjs
+.scratch/**/vitest.*.config.ts
+.scratch/**/race-probe.mts
