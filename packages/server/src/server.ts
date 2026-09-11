@@ -193,6 +193,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             tools,
             enableSubagent: true,
             enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
+            enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——外部请求会话是隐式 Lead
             // G7：工具结果溢出产物根——无根则大输出只能内联省略且不落盘，agent 无法 read 续读
             toolResultsDir: join(daluoDirOf(cwd), 'tool-results'),
             // G8：长会话自愈（同 chat）

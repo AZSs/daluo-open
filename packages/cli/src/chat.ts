@@ -43,6 +43,8 @@ export interface ChatLoopOptions {
   enableSubagent?: boolean
   /** 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排；缺省 true。 */
   enableWorkflow?: boolean
+  /** 装配 Agent Teams 工具面（spec/agent-team.md）：对等协作；缺省 true。 */
+  enableTeam?: boolean
   /** 取下一行输入；返回 null = 退出（EOF 或用户 exit/quit）。 */
   ask: () => Promise<string | null>
   /** 权限确认通道（spec/c1-permission-ask.md）：policy ask 命中 → confirm 问用户 allow/deny；缺省无通道 fail-safe deny。 */
@@ -106,6 +108,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           tools: opts.tools,
           enableSubagent: opts.enableSubagent ?? true,
           enableWorkflow: opts.enableWorkflow ?? true,
+          enableTeam: opts.enableTeam ?? true, // Agent Teams 对等协作（主会话=隐式 Lead）
           signal, // 主会话可中断（G1）
           // 工具进度（G2）：非流式下也把工具执行外发（流式时 delta 已实时打印，工具行仍要显示）
           onToolCall: (e) => write(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}\n`),

@@ -69,6 +69,7 @@ function runOpts(s: Session) {
     skills: s.skills, // 技能注册表（spec/skill.md）
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
+    enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）
     ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
     autoRecall: { store: s.memory.projects, limit: 5, session: s.memorySession },
     autoExtract: { store: s.memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类）
