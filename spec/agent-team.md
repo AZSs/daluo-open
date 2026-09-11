@@ -108,23 +108,7 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式探针），装配方在 runner 侧**从磁盘重读** peer 会话（`EventLog.restore(peerLogFile(name))`）确认 prompt 在内——不信任内存态。未注入则跳过（既有调用方行为不变）。不变量：**`phase === 'active'` ⟹ 磁盘上确有该 prompt**。
 
-### 8. 成员独立模型（异构议事会）
-
-**`spawn_teammate` 可传 `model`**——该成员跑在与会话不同的模型上（缺省 = 会话模型）。
-
-**为什么**：**同模型自审等于没审**。审查/约束类成员若与提案方共享同一个模型，也就共享同一个盲区——它能发现的正是提案方能发现的。让约束席位换模型才能真正扩大覆盖面。对齐 Tianshu `CouncilSeat.provider/model`（`council-routing.ts:19-24`：「席位专属 provider/model…实现异构议事会（如天权用 DeepSeek Pro、天府用 GLM）」）。
-
-**实现**：`LlmClient.withModel(model)` 派生同连接、不同模型的客户端（复用 baseUrl/apiKey/fetch/超时/重试，仅换 model）。daluo 的 `LlmConfig` 是单一 endpoint，故不引入多 provider 注册表——需要跨端点时由装配方传完整新 client。
-
-**链**：`spawn_teammate(model)` → `TeamService.spawnTeammate` → `spawnPeer(..., model)` → `createRunPeer` → runner 的 `input.llm.withModel(model)`。
-
-> **字段改名：`provider` → `context`（2026-09-11）**。原 `provider` 是「上下文继承方式」（fresh/fork），**不是模型供应商**——名字借用上游 subagent 术语，与「模型 provider」撞义（Tianshu council 的 `provider` 才是模型供应商）。一旦引入议会模式，两个相反含义会同时存在，故改名消除歧义：**模型用 `model`，上下文来源用 `context`**。
->
-> `context: 'fork'` 当前**等价 `fresh`**（未实现继承 Root 已完成轮次的历史），审计标其为未实现的参数（`r2-audit.md` A5），保留枚举为演进位。
->
-> 改名触及事件契约（重命名既有字段），按 `spec/session-event.md` 的演进法则本属破坏性变更——但**该法则以「已有沉淀日志」为前提，项目未上线故不适用**（法则已补该前提）。
-
-### 7.1 装配：共享 Root 日志是硬要求
+### 8. 装配：共享 Root 日志是硬要求
 
 **`RunInput` 新增**：`enableTeam`（缺省 false）、`teamDepth`（缺省 0）、`teamName`（缺省 `lead`，作工具 caller）、`teamService`（**复用**的团队服务实例）。
 
@@ -146,7 +130,23 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 > 残留：`request-step` / `tool-dispatch` 仍直接 `log.append` 自算 seq，目前靠「阶段串行」的约定而非结构保证；彻底做法是 `EventLog` 收口 seq 分配（改契约，单独立项）。
 
-### 9. 消息投递语义（决策 10）
+### 9. 成员独立模型（异构议事会）
+
+**`spawn_teammate` 可传 `model`**——该成员跑在与会话不同的模型上（缺省 = 会话模型）。
+
+**为什么**：**同模型自审等于没审**。审查/约束类成员若与提案方共享同一个模型，也就共享同一个盲区——它能发现的正是提案方能发现的。让约束席位换模型才能真正扩大覆盖面。对齐 Tianshu `CouncilSeat.provider/model`（`council-routing.ts:19-24`：「席位专属 provider/model…实现异构议事会（如天权用 DeepSeek Pro、天府用 GLM）」）。
+
+**实现**：`LlmClient.withModel(model)` 派生同连接、不同模型的客户端（复用 baseUrl/apiKey/fetch/超时/重试，仅换 model）。daluo 的 `LlmConfig` 是单一 endpoint，故不引入多 provider 注册表——需要跨端点时由装配方传完整新 client。
+
+**链**：`spawn_teammate(model)` → `TeamService.spawnTeammate` → `spawnPeer(..., model)` → `createRunPeer` → runner 的 `input.llm.withModel(model)`。
+
+> **字段改名：`provider` → `context`（2026-09-11）**。原 `provider` 是「上下文继承方式」（fresh/fork），**不是模型供应商**——名字借用上游 subagent 术语，与「模型 provider」撞义（Tianshu council 的 `provider` 才是模型供应商）。一旦引入议会模式，两个相反含义会同时存在，故改名消除歧义：**模型用 `model`，上下文来源用 `context`**。
+>
+> `context: 'fork'` 当前**等价 `fresh`**（未实现继承 Root 已完成轮次的历史），审计标其为未实现的参数（`r2-audit.md` A5），保留枚举为演进位。
+>
+> 改名触及事件契约（重命名既有字段），按 `spec/session-event.md` 的演进法则本属破坏性变更——但**该法则以「已有沉淀日志」为前提，项目未上线故不适用**（法则已补该前提）。
+
+### 10. 消息投递语义
 
 **两个缺口**（真实组队审查审计员实测，`r2-audit.md` A3）：
 
@@ -161,7 +161,7 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 > **A1「常驻成员」仍未实现**：成员目前只活在一次 `spawn` 内，此后无路径再运行它。本次只修了「谎报」这个**错误行为**，未做后台执行/唤醒（那是独立能力，见 TODO）。
 
-### 10. 成员状态模型与唤醒（决策 11）
+### 11. 成员状态模型与唤醒
 
 **问题的根**：原来只有一套状态 `phase`（provisioning/active/failed），而它**回答不了「现在能不能用它」**——成员跑完后 `phase` 仍是 `active`，但它早就不在运行。于是 `isMember()` 放行 → 消息发给早已跑完的成员（审计 A3 谎报的根因）。且「常驻成员」无载体：成员跑完后再无路径接新活（审计 A1）。
 
@@ -182,39 +182,15 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 **`list_agents` 显示派生 status + 未读数**——Lead 据此知谁忙、谁可唤醒、谁有未读。
 
-### 14. 成员装配继承（决策 15）
+### 12. 临界区与执行分离
 
-**成员是「对等协作者」，不是「能力被阉割的下属」**——能力面应与 Lead 一致，否则会出现「同一产品内成员与 Lead 行为不一致」。审计 A6 指出 `runPeer` 只转发了少数几项。
+B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串了——两个成员本该并行，退化成 `a:start→a:end→b:start→b:end`（实测）。
 
-**继承**（缺一项的具体后果）：
+**修法**：串行段只包**短临界区**（校验 + 占名 + 标记运行），**成员执行放段外**（`runMember`）。只有「读-校验-写」必须互斥；跑 LLM 几秒到几分钟不该占着锁。
 
-| 项 | 缺失后果 |
-|---|---|
-| `env`（cwd/gitStatus） | 成员 system prompt 缺「工作目录」块 → 对自身环境认知与 Lead 不同 |
-| `signal` | Lead 被中断时在飞的成员无法取消 |
-| `askUser` | 成员遇 policy ask → fail-safe 拒绝，**永远无法请求确认** |
-| `skills` | 成员没有 skill 工具（能力不一致） |
-| `askQuestion` | 成员不能向用户提问 |
-| `autoRecall` | 成员看不到项目记忆（不知道项目约定） |
-| `onToolCall`/`onToolResult`/`onTruncated` | 成员执行对 UI 完全不可见；成员会话的 torn tail 不告知 |
-| `tokenEstimator` | 成员不共享 token 估算（压缩阈值不准） |
+**装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
 
-**刻意不继承**：`autoExtract`（自动记忆提取）。理由：成员是「被派活的执行体」，**不是会话终结点**——若继承，3 个成员 = 3 次额外 LLM 提取，且写入的是半成品上下文提取的记忆（与 Lead 的重复/冲突）。记忆提取由 Lead 在 run 末尾统一做。
-
-> 有测试锁死这条：用 LLM 调用次数判定（4 = 只有 Lead 提取；若成员也提取则 5）。变异验证：加回继承 → 变 5 → 测试红。
-
-### 13. 成员后台执行（决策 14）
-
-**问题**（审计 A1）：成员执行是**同步阻塞**的——Lead 的 tool 循环要等成员跑完才继续（真实使用中一个成员跑了 24 分钟，Lead 全程等待）。「常驻成员 + 事件唤醒」缺了「不阻塞」这一环。
-
-**修法**：`spawn_teammate` / `wake_member` 加 `run_in_background`（对齐 subagent 的既有惯例），后台执行经 `member_result` 查产出。
-
-- **临界区仍在串行段内**（校验 / 占名 / 标记运行），**执行放段外**——否则后台分支仍被串行段阻塞（实测：`wakeMember` 初版把整个 body 包在 `serialize` 里，`background` 形同虚设）。
-- 后台结果存**进程内 Map**（原则①豁免）：丢了只影响「查结果」，不影响协作真相（成员产出仍在其会话日志里、`getMemberView` 的 status 仍由 `running` 集合派生）。
-
-**与 subagent 的 `run_in_background` 的差别**：不复用 `AsyncAgentRegistry`——它的 key 空间与 `SUBAGENTS_DIR` 绑定（subagent 专属 `agent-N`），而成员有**稳定名字**（按名寻址是其设计）。混用会让两套生命周期纠缠。
-
-### 12. 投影层校验（决策 13）
+### 13. 投影层校验
 
 **问题**（审计 A4）：`fold.ts` 三个 team case 全是「覆盖/追加」，**零校验**——而 spec 的 Testing 判据明写「fold：`team/*` 投影——revision 单调、blockedBy 环拒」，**只落了一半**。校验只存在于 `TeamService`，但 service 不是唯一写入方（另一进程/另一入口/类型断言/并发写坏都能绕过）→ `log.state.team` 不是「可信投影」，只是「最近写过什么」。
 
@@ -235,13 +211,37 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 > **实证**：该校验上线后，用 2026-09-11 组队审查的**真实日志**验证——直接抓出 2 条违规（三个成员并发建任务撞同一 `task-1`，即审计 B1 的真实形态）。该 bug 已于当天修（`abee336` 串行化），但其历史痕迹被投影层识别——**证明校验不是空转**。
 
-### 11. 临界区与执行分离（决策 12）
+### 14. 成员后台执行
 
-B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串了——两个成员本该并行，退化成 `a:start→a:end→b:start→b:end`（实测）。
+**问题**（审计 A1）：成员执行是**同步阻塞**的——Lead 的 tool 循环要等成员跑完才继续（真实使用中一个成员跑了 24 分钟，Lead 全程等待）。「常驻成员 + 事件唤醒」缺了「不阻塞」这一环。
 
-**修法**：串行段只包**短临界区**（校验 + 占名 + 标记运行），**成员执行放段外**（`runMember`）。只有「读-校验-写」必须互斥；跑 LLM 几秒到几分钟不该占着锁。
+**修法**：`spawn_teammate` / `wake_member` 加 `run_in_background`（对齐 subagent 的既有惯例），后台执行经 `member_result` 查产出。
 
-**装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
+- **临界区仍在串行段内**（校验 / 占名 / 标记运行），**执行放段外**——否则后台分支仍被串行段阻塞（实测：`wakeMember` 初版把整个 body 包在 `serialize` 里，`background` 形同虚设）。
+- 后台结果存**进程内 Map**（原则①豁免）：丢了只影响「查结果」，不影响协作真相（成员产出仍在其会话日志里、`getMemberView` 的 status 仍由 `running` 集合派生）。
+
+**与 subagent 的 `run_in_background` 的差别**：不复用 `AsyncAgentRegistry`——它的 key 空间与 `SUBAGENTS_DIR` 绑定（subagent 专属 `agent-N`），而成员有**稳定名字**（按名寻址是其设计）。混用会让两套生命周期纠缠。
+
+### 15. 成员装配继承
+
+**成员是「对等协作者」，不是「能力被阉割的下属」**——能力面应与 Lead 一致，否则会出现「同一产品内成员与 Lead 行为不一致」。审计 A6 指出 `runPeer` 只转发了少数几项。
+
+**继承**（缺一项的具体后果）：
+
+| 项 | 缺失后果 |
+|---|---|
+| `env`（cwd/gitStatus） | 成员 system prompt 缺「工作目录」块 → 对自身环境认知与 Lead 不同 |
+| `signal` | Lead 被中断时在飞的成员无法取消 |
+| `askUser` | 成员遇 policy ask → fail-safe 拒绝，**永远无法请求确认** |
+| `skills` | 成员没有 skill 工具（能力不一致） |
+| `askQuestion` | 成员不能向用户提问 |
+| `autoRecall` | 成员看不到项目记忆（不知道项目约定） |
+| `onToolCall`/`onToolResult`/`onTruncated` | 成员执行对 UI 完全不可见；成员会话的 torn tail 不告知 |
+| `tokenEstimator` | 成员不共享 token 估算（压缩阈值不准） |
+
+**刻意不继承**：`autoExtract`（自动记忆提取）。理由：成员是「被派活的执行体」，**不是会话终结点**——若继承，3 个成员 = 3 次额外 LLM 提取，且写入的是半成品上下文提取的记忆（与 Lead 的重复/冲突）。记忆提取由 Lead 在 run 末尾统一做。
+
+> 有测试锁死这条：用 LLM 调用次数判定（4 = 只有 Lead 提取；若成员也提取则 5）。变异验证：加回继承 → 变 5 → 测试红。
 
 ## 工具（核心闭环 7 个）
 
@@ -273,7 +273,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **嵌套 Team**（扁平花名册）
 - **跨进程 mailbox**（dsh 明确不做：process-local only + target-side 去重，非跨进程 exactly-once）
 - **`wait_agent` / `interrupt_agent` / provisioning 崩溃对账**（下一期）
-- ~~**议会审议**（Tianshu 形态；用户决策本期不做）~~ —— **决策变更（2026-09-11）**：原「本期不做」的前提是「team 未实现」；team 已落地并对齐 dsh，故议会审议改为 **team 的**新增协作模式**（非替代）**，见「演进」节。
+- ~~**议会审议**（Tianshu 形态；用户决策本期不做）~~ —— **决策变更（2026-09-11）**：原「本期不做」的前提是「team 未实现」；team 已落地并对齐 dsh，故议会审议**独立成篇** → `spec/council.md`（定位：team 之上的**编排策略**，不引入新原语）。
 
 ## Testing 判据
 
