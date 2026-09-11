@@ -79,7 +79,7 @@
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
 2. ~~**C2 MCP 客户端**~~ **✅ 完成**（`9b9f08e` stdio，`595c374`+remote 演进见 spec/mcp-client.md）——自研最小 local stdio（JSON-RPC 2.0 over stdio + 握手 + tools/list + tools/call）+ **remote streamable-http**（`mcp/http.ts`）+ **产品多 server 装配**（DALUO_MCP_SERVERS，`mcp__<server>__<tool>`）；stdio 5 用例 + remote 13 用例全绿。OAuth/PKCE 留触发场景（config 静态 headers 覆盖 v1）。
-3. **Guard：textLoop/doom_loop 真实接入**（sirius repeat-tool-reminder/doom_loop）——需先有真实重复触发源场景。
+3. ~~**Guard：doom_loop 真实接入**~~ **✅ 完成**（`agent/repeat-reminder.ts`，spec/repeat-reminder.md）——对齐 **dsh `dsh-repeat-tool-reminder`**（sirius-base 为二次对齐）：连续相同工具调用（同工具 + 规范化同参数）在阈值 `[3,5,8]` 处逐级提醒（gentle→detailed），advisory 只提醒不否决。**注：是工具调用重复检测，非文本重复（text-loop）**——后者依赖多段生成，与「单轮即停」设计取舍冲突，不接（sirius `refactor-loop-text-loop.md` 对应能力）。
 4. ~~**bash_rules DSL / Profile 三档**~~ **✅ 完成**（`a359db7`，spec/policy.md 演进）——DEFAULT_FORBIDDEN 拆分为 program 规则（token 前缀防参数重排）+ 字符串兜底，规则恒生效 deny 优先；workspace 文件写降 ask。
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4` + 演进2 `741a2f1`/`ba05e29`，`spec/c3-lsp.md`）——lsp 单工具 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态；write/edit 后置诊断注入；**演进2：`lsp` 工具接产品 + 单 manager 收敛（工具与诊断 probe 共享 server 进程）**。IDE bridge/callHierarchy/workspaceSymbol/自动装 server Out of Scope。
 6. 记忆分层/巩固、actor spawn、cron、Telemetry/Eval——各按触发场景，不铺空壳。

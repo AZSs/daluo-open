@@ -25,6 +25,7 @@ import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { extractMemories } from './auto-memory.ts'
+import { RepeatCallTracker } from './repeat-reminder.ts'
 import type { MemoryLog } from '../memory/memory.ts'
 
 export interface RunInput {
@@ -254,6 +255,9 @@ export class AgentRunner {
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.messageInbox ? { messageInbox: input.messageInbox } : {}),
+      // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
+      repeatTracker: new RepeatCallTracker(),
+      pendingReminders: [],
     })
 
     // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。

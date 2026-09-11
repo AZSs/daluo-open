@@ -27,6 +27,8 @@
   - 挂 tools/execute（async around，policy pre-execute 是同步短路无法 await）；CLI run/chat/tui applyGuardian 装配
 - [x] **escalation 权限升级** — `agent/escalation.ts`（对齐 sirius）：ProfileEscalation（只能升不能降）+ escalate 工具（ask 审批）+ policy getProfile（可变 profile）
   - DALUO_PROFILE 低档起步（read-only/workspace），agent 需要更高权限时 escalate 工具请求升级；CLI chat/run/tui 接线
+- [x] **重复工具调用提醒** — `spec/repeat-reminder.md`（对齐 dsh `dsh-repeat-tool-reminder`）：连续相同调用（同工具+规范化同参数）阈值 `[3,5,8]` 逐级提醒（gentle→detailed），advisory 不否决
+  - RepeatCallTracker 纯逻辑（canonicalize 深层 key-sort + include/exclude 通配 + fail loud 校验）；tool-dispatch 观测 → request 下一轮注入 context 块
 
 ### LLM transport
 - [x] LLM transport v1 — `spec/llm-transport.md`，commit `3f18d47`（11 用例 + smoke）
