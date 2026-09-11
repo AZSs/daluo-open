@@ -1,14 +1,19 @@
 /**
  * 会话检索（spec/session-search.md）：跨会话只读派生检索——扫 cwd/.daluo/sessions/*.jsonl，
  * 抽 user/assistant 文本，复用 memory 的 splitQueryTerms（latin 词 + CJK bigram）打分。
- * **只读派生**（三原则① reconcile）：不写任何日志、不建索引文件、不落缓存——命中以 file+seq 指回既有事件日志（真相仍在 JSONL）。
+ * **只读派生**（三原则① reconcile）：不写任何日志；命中以 file+seq 指回既有事件日志（真相仍在 JSONL）。
  * 目录由构造注入（工具不暴露路径给 LLM）；损坏文件进 skipped 不炸（同 ls 的 [corrupt] 语义）。
+ *
+ * **召回/排序解耦**（spec/derived-index.md 第一实例）：可选 `index` 提供 FTS5 召回，
+ * `scoreDocs` 排序逻辑与内存扫描路径**完全相同**——索引只替换召回来源，不改变排序语义。
+ * 索引不可用/失败 → 回落 `scanDocs`（fail-soft，功能零降级）。
  */
-import { readdir, stat, readFile } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { loadEvents } from './storage/jsonl.ts'
 import { isTextPart, type SessionEvent } from './event/schema.ts'
 import { splitQueryTerms } from '../memory/memory.ts'
+import type { SessionIndex } from './search-index.ts'
 
 export interface SessionSearchHit {
   /** 会话日志 basename（供 daluo chat --resume）。 */
@@ -21,20 +26,8 @@ export interface SessionSearchHit {
   score: number
 }
 
-export interface SessionSearchOptions {
-  /** 会话目录（cwd/.daluo/sessions）。 */
-  dir: string
-  query: string
-  /** 最多返回条数（缺省 20）。 */
-  limit?: number
-  /** 最多扫描文件数（按 mtime 降序取，缺省 50）。 */
-  maxFiles?: number
-  /** 排除当前会话（可选，缺省包含）。 */
-  excludeFile?: string
-}
-
-/** 单条可检索文档（user 文本 / assistant text 块）。 */
-interface Doc {
+/** 单条可检索文档（user 文本 / assistant text 块）。索引与扫描两条召回路径的公共单位。 */
+export interface Doc {
   file: string
   sessionId?: string
   seq: number
@@ -43,8 +36,22 @@ interface Doc {
   text: string
 }
 
+export interface SessionSearchOptions {
+  /** 会话目录（cwd/.daluo/sessions）。 */
+  dir: string
+  query: string
+  /** 最多返回条数（缺省 20）。 */
+  limit?: number
+  /** 最多扫描文件数（按 mtime 降序取，缺省 50）。仅扫描回落路径生效——索引覆盖全部文件。 */
+  maxFiles?: number
+  /** 排除当前会话（可选，缺省包含）。 */
+  excludeFile?: string
+  /** 可选派生索引；提供则优先用其召回，失败回落扫描。 */
+  index?: SessionIndex
+}
+
 /** 从事件日志抽可检索文档（message/user content + message/assistant text 块；不含 tool/result）。 */
-function extractDocs(events: readonly SessionEvent[], file: string): Doc[] {
+export function extractDocs(events: readonly SessionEvent[], file: string): Doc[] {
   const docs: Doc[] = []
   let sessionId: string | undefined
   for (const e of events) {
@@ -60,6 +67,37 @@ function extractDocs(events: readonly SessionEvent[], file: string): Doc[] {
     }
   }
   return docs
+}
+
+/** 扫描目录全量重放（索引不可用时的回落路径；本次调用读的是全部文件——召回面不受 maxFiles 限制之外的影响）。 */
+export async function scanDocs(
+  dir: string,
+  excludeFile: string | undefined,
+  maxFiles: number,
+): Promise<{ docs: Doc[]; filesScanned: number; skipped: string[] }> {
+  let names: string[]
+  try {
+    names = (await readdir(dir)).filter((n) => n.endsWith('.jsonl') && n !== excludeFile)
+  } catch {
+    return { docs: [], filesScanned: 0, skipped: [] } // 目录不存在
+  }
+  // mtime 降序取前 maxFiles
+  const withMtime = await Promise.all(
+    names.map(async (n) => ({ name: n, mtime: await stat(join(dir, n)).then((s) => s.mtimeMs).catch(() => 0) })),
+  )
+  withMtime.sort((a, b) => b.mtime - a.mtime)
+  const picked = withMtime.slice(0, maxFiles)
+
+  const docs: Doc[] = []
+  const skipped: string[] = []
+  for (const { name } of picked) {
+    try {
+      docs.push(...extractDocs(await loadEvents(join(dir, name)), name))
+    } catch {
+      skipped.push(name) // 损坏文件不炸整次检索
+    }
+  }
+  return { docs, filesScanned: picked.length, skipped }
 }
 
 /** query terms 命中文本的得分（content 整句命中加权；term 命中累加；user 命中 +1——用户消息是意图/指令，比 assistant 回复更有检索价值）。 */
@@ -81,7 +119,10 @@ function snippetOf(text: string, terms: readonly string[], query: string): strin
   if (idx < 0) {
     for (const t of terms) {
       const i = lower.indexOf(t.toLowerCase())
-      if (i >= 0) { idx = i; break }
+      if (i >= 0) {
+        idx = i
+        break
+      }
     }
   }
   if (idx < 0) idx = 0
@@ -90,57 +131,43 @@ function snippetOf(text: string, terms: readonly string[], query: string): strin
   return (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ') + (end < text.length ? '…' : '')
 }
 
+/** 排序（两条召回路径共用）：打分 → score desc + ts desc tiebreak → top-limit。 */
+export function scoreDocs(docs: readonly Doc[], query: string, limit: number): SessionSearchHit[] {
+  const terms = splitQueryTerms(query)
+  const hits: SessionSearchHit[] = []
+  for (const d of docs) {
+    const score = scoreText(d.text, terms, query, d.role)
+    if (score <= 0) continue
+    hits.push({
+      file: basename(d.file),
+      ...(d.sessionId ? { sessionId: d.sessionId } : {}),
+      seq: d.seq,
+      ts: d.ts,
+      role: d.role,
+      snippet: snippetOf(d.text, terms, query),
+      score,
+    })
+  }
+  hits.sort((a, b) => (b.score - a.score) || (b.ts.localeCompare(a.ts)))
+  return hits.slice(0, limit)
+}
+
 /**
- * 跨会话检索。扫 dir 下 *.jsonl（mtime 降序取 maxFiles），抽文档打分排序，返回 top-limit。
+ * 跨会话检索。优先用索引召回（FTS5），索引不可用/失败 → 回落全量扫描（fail-soft）。
  * 损坏文件进 skipped 不抛（loadEvents throw → 记录 basename 继续）。
  */
-export async function searchSessions(opts: SessionSearchOptions): Promise<{ hits: SessionSearchHit[]; filesScanned: number; skipped: string[] }> {
+export async function searchSessions(
+  opts: SessionSearchOptions,
+): Promise<{ hits: SessionSearchHit[]; filesScanned: number; skipped: string[] }> {
   const limit = opts.limit ?? 20
-  const maxFiles = opts.maxFiles ?? 50
   const query = opts.query.trim()
   if (!query) return { hits: [], filesScanned: 0, skipped: [] }
 
-  let names: string[]
-  try {
-    names = (await readdir(opts.dir)).filter((n) => n.endsWith('.jsonl') && n !== opts.excludeFile)
-  } catch {
-    return { hits: [], filesScanned: 0, skipped: [] } // 目录不存在
-  }
-  // mtime 降序取前 maxFiles
-  const withMtime = await Promise.all(
-    names.map(async (n) => ({ name: n, mtime: await stat(join(opts.dir, n)).then((s) => s.mtimeMs).catch(() => 0) })),
-  )
-  withMtime.sort((a, b) => b.mtime - a.mtime)
-  const picked = withMtime.slice(0, maxFiles)
+  // 索引召回 —— 失败/不可用返回 null，回落扫描
+  const retrieved = opts.index ? await opts.index.retrieve(query, opts.dir, opts.excludeFile) : null
+  const { docs, filesScanned, skipped } = retrieved ?? (await scanDocs(opts.dir, opts.excludeFile, opts.maxFiles ?? 50))
 
-  const terms = splitQueryTerms(query)
-  const hits: SessionSearchHit[] = []
-  const skipped: string[] = []
-  for (const { name } of picked) {
-    let events: SessionEvent[]
-    try {
-      events = await loadEvents(join(opts.dir, name))
-    } catch {
-      skipped.push(name)
-      continue
-    }
-    const docs = extractDocs(events, name)
-    for (const d of docs) {
-      const score = scoreText(d.text, terms, query, d.role)
-      if (score <= 0) continue
-      hits.push({
-        file: basename(d.file),
-        ...(d.sessionId ? { sessionId: d.sessionId } : {}),
-        seq: d.seq,
-        ts: d.ts,
-        role: d.role,
-        snippet: snippetOf(d.text, terms, query),
-        score,
-      })
-    }
-  }
-  hits.sort((a, b) => (b.score - a.score) || (b.ts.localeCompare(a.ts)))
-  return { hits: hits.slice(0, limit), filesScanned: picked.length, skipped }
+  return { hits: scoreDocs(docs, query, limit), filesScanned, skipped }
 }
 
 /** 渲染命中为可读文本（session_search 工具回显）。 */
