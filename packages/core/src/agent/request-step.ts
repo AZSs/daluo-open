@@ -109,11 +109,15 @@ export function createRequestStep(): Step {
 
       // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
       // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
+      //
+      // 注入时机：turn 内**每轮请求都注入**。曾用 `lastMessage?.role === 'user'` 守卫限定首轮，
+      // 但一次 turn 里模型常先发 tool_calls、**最终回复产生在后续轮**（末条是 tool result）——
+      // 守卫会让会话指令对最终回复失效（context.smoke 曾因此失败：模型读了文件却漏了指令）。
+      // 不重复堆积：chatMessages 每轮由 buildMessages() 从 log.state 重建，块从不持久化，故不累积。
+      // 位置稳定：injectUserContext 每次定位「最后一个 user 消息之前」。
       const parts: ContextPart[] = []
-      // 会话级块只在首轮注入（末条=本轮 user prompt）：tool 循环后续轮末条是 assistant/tool，
-      // 重复注入会灌批 token 且把块错落到 tool result 后。
-      const lastMessage = chatMessages[chatMessages.length - 1]
-      if (lastMessage?.role === 'user') {
+      // memory autoRecall 的重入安全由 memorySession.injected 去重保证（重跑时 fresh 为空、无副作用）
+      {
         if (ctx.date) parts.push({ kind: 'date', text: `当前日期：${ctx.date}` })
         // 技能目录（spec/skill.md 阶段一）：只列 name + description，body 由 skill 工具按需加载。
         // 走动态 context 块（**不进静态 system**——技能随文件变化，静态前缀须字节稳定）。

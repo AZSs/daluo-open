@@ -30,6 +30,22 @@ function parseMemoryType(v: unknown): MemoryType | undefined {
   return typeof v === 'string' && (MEMORY_TYPES as readonly string[]).includes(v) ? (v as MemoryType) : undefined
 }
 
+/**
+ * scope 参数声明按**实际装配**生成（对齐 ask_user_question「无通道=模型不可见」/ escalate「无通道不注册」）：
+ * 未装 global 时模型看不到该选项——声明与能力一致，避免模型选用后撞 fail-loud。
+ * （`resolveStore` 的 throw 保留作内部误用防御；正常路径模型不会再看到不可用 scope。）
+ */
+function scopeParam(stores: MemoryStores, purpose: string): { type: 'string'; enum: string[]; description: string } {
+  const hasGlobal = stores.global !== undefined
+  return {
+    type: 'string',
+    enum: hasGlobal ? ['projects', 'global'] : ['projects'],
+    description: hasGlobal
+      ? `作用域（缺省 projects=${purpose}；global=全局记忆，跨项目共享）`
+      : `作用域（缺省且当前仅 projects=${purpose}）`,
+  }
+}
+
 /** remember：把一条稳定的知识写入记忆（跨会话持久，同 key 覆盖更新）。scope 选 projects/global。 */
 export function rememberTool(stores: MemoryStores): Tool {
   return {
@@ -45,7 +61,7 @@ export function rememberTool(stores: MemoryStores): Tool {
         content: { type: 'string', description: '记忆正文（未来 recall 复用的内容）' },
         memoryType: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'], description: '记忆类型（缺省 project=项目约定；user=用户偏好；feedback=用户指导/教训；reference=外部资源指针）' },
         confidence: { type: 'number', description: '置信度 0-1（缺省 0.5；越高越优先召回）', minimum: 0, maximum: 1 },
-        scope: { type: 'string', enum: ['projects', 'global'], description: '作用域（缺省 projects=项目记忆；global=全局记忆，跨项目共享）' },
+        scope: scopeParam(stores, '项目记忆'),
       },
       required: ['key', 'content'],
     },
@@ -79,7 +95,9 @@ export function recallTool(stores: MemoryStores): Tool {
       properties: {
         query: { type: 'string', description: '检索词（如 test / 目录 / lint）' },
         memoryType: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'], description: '按类型过滤（缺省全类型检索）' },
-        scope: { type: 'string', enum: ['projects', 'global'], description: '作用域（缺省 projects=项目记忆；global=全局记忆；历史会话用 session_search）' },
+        scope: stores.global
+          ? { type: 'string', enum: ['projects', 'global'], description: '作用域（缺省 projects=项目记忆；global=全局记忆；历史会话用 session_search）' }
+          : { type: 'string', enum: ['projects'], description: '作用域（缺省且当前仅 projects=项目记忆；历史会话用 session_search）' },
       },
       required: ['query'],
     },

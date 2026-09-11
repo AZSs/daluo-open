@@ -189,3 +189,37 @@ describe('recall 预算滤噪（回炉5 演进）', () => {
     }
   })
 })
+
+describe('scope 声明按实际装配（spec/a4-memory.md；对齐 ask_user_question「无通道=模型不可见」原则）', () => {
+  it('只装 projects → scope enum 不含 global（模型看不到不可用选项）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-mem-scope-'))
+    dirs.push(dir)
+    const projects = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+
+    for (const tool of [rememberTool({ projects }), recallTool({ projects })]) {
+      const scope = (tool.parameters.properties as Record<string, { enum?: string[] }>).scope
+      expect(scope?.enum).toEqual(['projects'])
+      expect(JSON.stringify(tool.parameters)).not.toContain('global')
+    }
+  })
+
+  it('装了 global → scope enum 含 global', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-mem-scope2-'))
+    dirs.push(dir)
+    const projects = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    const global = await MemoryLog.restore(join(dir, 'global.jsonl'))
+
+    for (const tool of [rememberTool({ projects, global }), recallTool({ projects, global })]) {
+      const scope = (tool.parameters.properties as Record<string, { enum?: string[] }>).scope
+      expect(scope?.enum).toEqual(['projects', 'global'])
+    }
+  })
+
+  it('无 global 时 description 不宣传 global（声明与能力一致）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-mem-scope3-'))
+    dirs.push(dir)
+    const projects = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    const scope = (rememberTool({ projects }).parameters.properties as Record<string, { description?: string }>).scope
+    expect(scope?.description).not.toContain('global')
+  })
+})
