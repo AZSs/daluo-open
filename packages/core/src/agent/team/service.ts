@@ -22,6 +22,20 @@ export interface TeamConfig {
 
 export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, maxTasks: 256 }
 
+/**
+ * 配置边界校验（对齐 dsh `index.ts:51-56` 的 `positiveLimit`）。
+ *
+ * **为什么在构造时 fail loud**：坏配置（0 / 负数 / 小数 / NaN / 超安全整数）此前靠
+ * `?? 默认值` 兜底——`0` 不是 undefined，故会**静默生效**成「任何操作都撞上限」，
+ * 表现为莫名其妙的拒绝，而非清晰的配置错误。配置错就该在启动时炸。
+ */
+function positiveLimit(name: string, value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new TeamError(`team: 配置 ${name} 必须是正整数（收到 ${value}）`, 'TEAM_INVALID_CONFIG')
+  }
+  return value
+}
+
 /** 团队错误（带机器可读码，对齐 dsh TeamError）。 */
 export class TeamError extends Error {
   readonly code: string
@@ -215,7 +229,10 @@ export class TeamService {
 
   constructor(log: EventLog, opts: TeamServiceOptions) {
     this.log = log
-    this.config = { maxMembers: opts.maxMembers ?? TEAM_DEFAULTS.maxMembers, maxTasks: opts.maxTasks ?? TEAM_DEFAULTS.maxTasks }
+    this.config = {
+      maxMembers: positiveLimit('maxMembers', opts.maxMembers ?? TEAM_DEFAULTS.maxMembers),
+      maxTasks: positiveLimit('maxTasks', opts.maxTasks ?? TEAM_DEFAULTS.maxTasks),
+    }
     this.spawnPeer = opts.spawnPeer
     this.appendEvent = opts.appendEvent
     this.verifyPromptPersisted = opts.verifyPromptPersisted
@@ -684,10 +701,25 @@ export class TeamService {
       }
       case 'reassign': {
         if (!isLead) throw new TeamError('team: 只有 Lead 能重新指派任务', 'TEAM_LEAD_REQUIRED')
-        if (!input.ownerName || !this.isMember(input.ownerName)) {
-          throw new TeamError(`team: reassign 目标未知 "${input.ownerName ?? ''}"`, 'TEAM_UNKNOWN_MEMBER')
+        // 已交付的活不可再改派（审计 T10 的反面：防改派已完成任务）
+        if (current.status === 'completed') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 已完成，不可再改派（如需返工请新建任务）`,
+            'TEAM_TASK_INVALID_TRANSITION',
+          )
+        }
+        // 指派给空 = **解除指派**并回到 pending（可被重新认领）——对齐 dsh `task-board.ts:176-191`
+        if (!input.ownerName) {
+          next.ownerName = undefined
+          next.status = 'pending'
+          break
+        }
+        if (!this.isMember(input.ownerName)) {
+          throw new TeamError(`team: reassign 目标未知 "${input.ownerName}"`, 'TEAM_UNKNOWN_MEMBER')
         }
         next.ownerName = input.ownerName
+        // 指派即开工（审计 T10：此前只改 owner 不动 status）——对齐 dsh `task-board.ts:190`
+        next.status = 'in_progress'
         break
       }
       case 'set_dependencies': {
@@ -719,6 +751,14 @@ export class TeamService {
       case 'complete': {
         if (!isLead && !isOwner) {
           throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        // 状态前置（审计 T12）：pending 无主任务不可直接完成——须先 claim 认领。
+        // 否则「谁做的」无从追溯（completed 但无 owner 的任务是记账漏洞）。
+        if (current.status !== 'in_progress') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 非 in_progress（${current.status}），不可完成（须先 claim）`,
+            'TEAM_TASK_INVALID_TRANSITION',
+          )
         }
         next.status = 'completed'
         break

@@ -956,3 +956,83 @@ describe('成员异步执行（A1：不再阻塞 Lead）', () => {
     expect(svc.getMemberView('w')!.status).toBe('idle')
   })
 })
+
+describe('配置边界校验（审计 V4：此前只有 ?? 兜底，坏配置静默生效）', () => {
+  const bad = [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]
+
+  it('maxMembers 非正整数 → 构造时 fail loud（对齐 dsh positiveLimit）', async () => {
+    const log = await tempLog()
+    for (const v of bad) {
+      expect(
+        () => new TeamService(log, { maxMembers: v, spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) }),
+      ).toThrow()
+    }
+  })
+
+  it('maxTasks 非正整数 → 构造时 fail loud', async () => {
+    const log = await tempLog()
+    for (const v of bad) {
+      expect(
+        () => new TeamService(log, { maxTasks: v, spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) }),
+      ).toThrow()
+    }
+  })
+
+  it('缺省/合法值 → 正常构造（不误伤）', async () => {
+    const { svc } = await service() // 缺省
+    expect(svc.getProjectionFailures()).toEqual([])
+    const { svc: svc2 } = await service({ maxMembers: 1, maxTasks: 1 }) // 边界值 1 合法
+    expect(svc2.getProjectionFailures()).toEqual([])
+  })
+})
+
+describe('任务状态机（审计 T12/T9/T10：状态前置与流转缺失）', () => {
+  it('T12：pending 无主任务**不可 complete**（须先 claim 认领）', async () => {
+    const { svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 0 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
+  })
+
+  it('T12：in_progress 任务可 complete（正常流转）', async () => {
+    const { svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 1 })
+    expect(svc.getTaskBoard()[0]!.status).toBe('completed')
+  })
+
+  it('T10：reassign 后状态转 in_progress（指派即开工）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 0, ownerName: 'w' })
+    const task = svc.getTaskBoard()[0]!
+    expect(task.ownerName).toBe('w')
+    expect(task.status).toBe('in_progress') // 不只是改 owner
+  })
+
+  it('T9：reassign 给空 → 解除指派并回 pending（可再被认领）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 0, ownerName: 'w' })
+    // 解除指派
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 1 })
+    const task = svc.getTaskBoard()[0]!
+    expect(task.ownerName).toBeUndefined()
+    expect(task.status).toBe('pending') // 回到可认领
+  })
+
+  it('已完成任务不可再 reassign（防改派已交付的活）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 1 })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 2, ownerName: 'w' }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
+  })
+})

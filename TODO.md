@@ -318,17 +318,18 @@
 - [x] **消息投递语义（M1/M2/M13）** — ✅ 部分修 `dfc8b90`：`SendResult` 如实报告投递（不再谎报）+ 已读游标 `team/inbox-read`。**未做**：dsh 的 queued/delivered 两事件 + 目标会话真读回（需成员运行时 steer）
 - [ ] **消息 id 派生自长度（M3）**：`msg-${messages.length+1}`（`service.ts:158`）——删除/重放会撞号；dsh 用 `team-message-<uuid>`
 - [ ] **成员身份靠名字（R1/M4/M5）**：dsh 用精确 live `Agent` 对象判身份（冒牌对象返回 undefined，有专门测试），并同时存 `senderId`/`targetId`；daluo 全靠 `senderName`/`targetName` 字符串——改名/重名史会让历史消息失指
-- [ ] **complete 无状态前置（T12）**：daluo 任何非 deleted 任务都可 complete（含 pending 无主）；dsh 要求 `in_progress`
-- [ ] **reassign 不流转状态（T9/T10）**：dsh 指派后置 `in_progress` 且支持「指派给空 = 解除回 pending」；daluo 只改 ownerName、status 不变、无取消指派
+- [x] **complete 状态前置（T12）** — ✅ 已修：须 `in_progress` 才可 complete（pending 无主任务不可直接完成——否则「谁做的」无从追溯）
+- [x] **reassign 状态流转（T9/T10）** — ✅ 已修：指派即 `in_progress`；指派给空 = **解除指派回 pending**；已完成任务不可再改派（新增 `TEAM_TASK_INVALID_TRANSITION`）
 - [x] **输入长度上限（V5/T7）** — ✅ 已修：`boundedStr` 校验（name ≤64 / subject ≤200 / prompt ≤16384 / 消息 ≤65536，对齐 dsh `requiredText` + `maxMessageBytes`）。**理由**：事件日志是唯一真相，一旦写入不可回收——超长文本无限写日志是真实风险
   - **未做**：kebab-case 格式校验 + 保留名（`lead` 不可注册）
 - [x] **消息大小限制（M7 部分）** — ✅ 已修：单条消息 ≤65536 字符。**未做**：per-member pending 队列上限（daluo 无 pending 队列概念——消息直接落日志）
-- [ ] **provisioning 只允许 active 发消息（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只看 `!== 'failed'`——provisioning 中也能发
+- [ ] **provisioning 发消息约束（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只看 `!== 'failed'`
+  - **我的判断：暂不做**。daluo 的 provisioning 是**极短暂**的瞬时态（spawn 期间），且 `sendMessage` 现在会**如实报告未投递**（决策 9）——谎报问题已解。收紧成「只准 active」反而会让「成员正在启动时给它发消息」变成硬错误，而那条消息本可滞留待读。**要让 dsh 完全对齐再说**
 - [ ] **动作面缺口（T5）**：dsh 8 个动作（含 `release` / `reopen` / `edit`）；daluo 5 个
 - [ ] **`writeScopes` 缺失（T6）**：dsh 有任务级写作用域 + 归一化 + 重叠告警（防成员并行改同一片文件）；daluo 无
 - [ ] **task 列表无过滤/分页（T14）**：dsh `team_task_list` 支持 status/owner/ready 过滤 + cursor/limit；daluo 只有整表
 - [ ] **无 wait_agent / interrupt_agent（M11/M12）**：dsh 有 `TeamActivity` one-shot waiter + interrupt（保留 inbox）
-- [ ] **配置无边界校验（V4）**：dsh 启动校验 5 个限制为正安全整数（测试遍历 `[0, 1.5, MAX_SAFE_INTEGER+1]`）；daluo 只有 `??` 兜底
+- [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 
 
