@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../src/session/event-log.ts'
+import { makeAnnotator } from '../../src/agent/runner.ts'
 import { LEAD_NAME, TeamService } from '../../src/agent/team/service.ts'
 import { createTeamTools } from '../../src/agent/team/tools.ts'
 
@@ -27,7 +28,7 @@ afterEach(async () => {
 
 async function setup(opts: { caller?: string; depth?: number } = {}) {
   const log = await tempLog()
-  const service = new TeamService(log, { spawnPeer: async () => 'ok' })
+  const service = new TeamService(log, { spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) })
   const tools = createTeamTools({ service, caller: opts.caller ?? LEAD_NAME, depth: opts.depth ?? 0 })
   const byName = new Map(tools.map((t) => [t.name, t]))
   /** 调工具（断言存在后执行，省去每处 ! 断言）。 */

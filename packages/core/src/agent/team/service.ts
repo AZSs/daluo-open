@@ -46,6 +46,19 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    */
   spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string>
   /**
+   * 落一条 team 事件——**必须与主会话其它事件共用同一个串行器**。
+   *
+   * 为什么是注入而不是本服务自建 promise chain：Root 日志有**多个写入方**
+   * （runner 的 request/dispatch、todo/goal 工具走 annotator、本服务的 team/*）。
+   * 各自维护一条链 = 多条链并发读同一个 `snapshot()` 算 seq = **撞号**。
+   *
+   * 真实事故（2026-09-11 组队审查）：并发 spawn 时 `seq=13` 被写两次
+   * （`goal/set` 与 `team/member` 各算了一次），随后 `EventLog.append` 因
+   * 「lastSeq=14，收到 16」直接崩掉整个 run。修法即此处——统一到一条链
+   * （对齐 dsh 的 `TeamJournal.transact`：每 rootId 单一串行事务）。
+   */
+  appendEvent: (event: TeamEventBody) => Promise<void>
+  /**
    * 确认成员的初始 prompt **真已落进它的会话**（落 active 前的门禁）。
    *
    * 对齐 dsh `checkpointInitialPrompt`（`roster.ts:340-390`）：dsh 必须等到能从子 Session
@@ -78,13 +91,14 @@ export class TeamService {
   private readonly config: TeamConfig
   private readonly spawnPeer: TeamServiceOptions['spawnPeer']
   private readonly verifyPromptPersisted: TeamServiceOptions['verifyPromptPersisted']
-  /** 落盘串行链（防并发撞 seq——对齐 makeAnnotator 的 promise chain）。 */
-  private chain: Promise<void> = Promise.resolve()
+  /** 落盘（与主会话其它事件共用同一串行器——见 TeamServiceOptions.appendEvent 的说明）。 */
+  private readonly appendEvent: TeamServiceOptions['appendEvent']
 
   constructor(log: EventLog, opts: TeamServiceOptions) {
     this.log = log
     this.config = { maxMembers: opts.maxMembers ?? TEAM_DEFAULTS.maxMembers, maxTasks: opts.maxTasks ?? TEAM_DEFAULTS.maxTasks }
     this.spawnPeer = opts.spawnPeer
+    this.appendEvent = opts.appendEvent
     this.verifyPromptPersisted = opts.verifyPromptPersisted
   }
 
@@ -95,13 +109,13 @@ export class TeamService {
     return id
   }
 
-  /** 落一条 team 事件（经上面的串行链）。 */
+  /**
+   * 落一条 team 事件——委托给注入的串行器（与主会话其它事件同一条链）。
+   * 本服务**不自建** promise chain：那会绕过共享串行器，与 annotator/Root append 并发撞 seq。
+   */
   private append(body: TeamEventBody): Promise<void> {
-    this.chain = this.chain.then(async () => {
-      const seq = this.log.snapshot().length + 1
-      await this.log.append({ ...body, sessionId: this.teamId, seq, ts: new Date().toISOString() })
-    })
-    return this.chain
+    if (!this.teamId) throw new TeamError('team: 日志无 sessionId（缺 session/created）', 'TEAM_NO_SESSION')
+    return this.appendEvent(body)
   }
 
   // ── roster ──────────────────────────────────────────────
