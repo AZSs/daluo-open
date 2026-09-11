@@ -5,7 +5,7 @@
   "description": "大罗 — 自研 agent 产品（重做 sirius）",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18.0"
   },
   "workspaces": [
     "packages/*"
@@ -13,8 +13,9 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test",
-    "prepare": "husky"
+    "check": "npm run typecheck && npm run check:erasable && npm test",
+    "prepare": "husky",
+    "check:erasable": "node scripts/check-erasable.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -14,11 +14,11 @@ export function camelCase(source: string) {
   return source.replace(/[_-][a-z]/g, str => str.slice(1).toUpperCase())
 }
 
-const enum State {
-  DELIM,
-  UPPER,
-  LOWER,
-}
+const State = {
+  DELIM: 0,
+  UPPER: 1,
+  LOWER: 2,
+} as const
 
 function tokenize(source: string, delimiters: number[], delimiter: number) {
   const output: number[] = []

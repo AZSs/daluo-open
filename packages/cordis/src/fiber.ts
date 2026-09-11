@@ -145,33 +145,37 @@ function emitPluginDisposed(context: Context, fiber: Fiber) {
  * config threw; `UNLOADING` — disposers are running; `DISPOSED` — the fiber
  * was removed and cannot restart.
  */
-export const enum FiberState {
-  PENDING,
-  LOADING,
-  ACTIVE,
-  FAILED,
-  DISPOSED,
-  UNLOADING,
-}
+export const FiberState = {
+  PENDING: 0,
+  LOADING: 1,
+  ACTIVE: 2,
+  FAILED: 3,
+  DISPOSED: 4,
+  UNLOADING: 5,
+} as const
+export type FiberState = (typeof FiberState)[keyof typeof FiberState]
+
+/** Cordis error code definitions. */
+const ERROR_CODE_MAP = {
+  INACTIVE_EFFECT: 'cannot create effect on inactive context',
+} as const
+
+/** 错误码键联合（等价原 `CordisError.Code` 类型位）。 */
+export type CordisErrorCode = keyof typeof ERROR_CODE_MAP
 
 /** Framework error with a stable machine-readable code. */
 export class CordisError extends Error {
+  readonly code: CordisErrorCode
+
   /**
    * @param code — the stable error code; also the default message.
    * @param message — optional human-readable override.
    */
-  constructor(public code: CordisError.Code, message?: string) {
-    super(message ?? CordisError.Code[code])
+  constructor(code: CordisErrorCode, message?: string) {
+    super(message ?? ERROR_CODE_MAP[code])
+    this.name = 'CordisError'
+    this.code = code
   }
-}
-
-/** Cordis error code definitions. */
-export namespace CordisError {
-  export type Code = keyof typeof Code
-
-  export const Code = {
-    INACTIVE_EFFECT: 'cannot create effect on inactive context',
-  } as const
 }
 
 const INACTIVE = '__INACTIVE__'
@@ -220,13 +224,20 @@ export class Fiber {
    * @param runtime — the shared plugin runtime, or `null` for the root fiber.
    * @param getOuterStack — captures the caller stack for effect diagnostics.
    */
+  parent: Context
+  inject: Dict<any>
+  runtime: Plugin.Runtime | null
+
   constructor(
-    public parent: Context,
+    parent: Context,
     config: any,
-    public inject: Dict<any>,
-    public runtime: Plugin.Runtime | null,
+    inject: Dict<any>,
+    runtime: Plugin.Runtime | null,
     getOuterStack: () => string[],
   ) {
+    this.parent = parent
+    this.inject = inject
+    this.runtime = runtime
     this._config = config
     const collect = (dispose: Disposable) => {
       this._disposables.push(dispose)

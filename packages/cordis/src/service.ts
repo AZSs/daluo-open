@@ -40,7 +40,10 @@ export abstract class Service<out T = never> {
    * @param ctx — the context to register in (stored as `this.ctx`).
    * @param name — the service name; defaults to the static `provide` field.
    */
-  constructor(protected ctx: Context, name: string) {
+  ctx: Context
+
+  constructor(ctx: Context, name: string) {
+    this.ctx = ctx
     name ??= this.constructor['provide'] as string
 
     let self = this

@@ -15,10 +15,14 @@ export type GuardianAssessment =
 export class CircuitBreaker {
   private failures = 0
   private openedAt = 0
-  constructor(
-    private readonly threshold = 3,
-    private readonly cooldownMs = 60_000,
-  ) {}
+  // 显式字段（不用构造器参数属性——Node 原生 strip-only 不支持，spec/tech-stack.md 运行时=Node）
+  private readonly threshold: number
+  private readonly cooldownMs: number
+
+  constructor(threshold = 3, cooldownMs = 60_000) {
+    this.threshold = threshold
+    this.cooldownMs = cooldownMs
+  }
 
   /** 是否开路（fail-closed：拒绝审查，直接 deny）。半开 = 冷却后重置、试探一次。 */
   get isOpen(): boolean {

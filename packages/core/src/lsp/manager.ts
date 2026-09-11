@@ -34,7 +34,11 @@ export class LspServer {
   private readonly opened = new Set<string>()
   private readonly versions = new Map<string, number>()
 
-  constructor(private readonly cfg: LspServerConfig) {}
+  private readonly cfg: LspServerConfig
+
+  constructor(cfg: LspServerConfig) {
+    this.cfg = cfg
+  }
 
   /** 连接（懒 + 并发安全：dedupe opening promise，失败复位可重试）。 */
   ensure(): Promise<LspStdioClient> {

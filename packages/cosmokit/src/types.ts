@@ -20,59 +20,66 @@ function isArrayBufferLike(value: any): value is ArrayBufferLike {
   return is('ArrayBuffer', value) || is('SharedArrayBuffer', value)
 }
 
-function isArrayBufferSource(value: any): value is Binary.Source {
+function isArrayBufferSource(value: any): value is BinarySource {
   return isArrayBufferLike(value) || ArrayBuffer.isView(value)
 }
 
+/** Binary source type（原 `Binary.Source`）。 */
+export type BinarySource<T extends ArrayBufferLike = ArrayBufferLike> = T | ArrayBufferView<T>
+
 /** Binary source detection and base64/hex conversion helpers. */
-export namespace Binary {
-  export type Source<T extends ArrayBufferLike = ArrayBufferLike> = T | ArrayBufferView<T>
-
-  export const is = isArrayBufferLike
-  export const isSource = isArrayBufferSource
-
-  export function fromSource<T extends ArrayBufferLike>(source: Source<T>): T {
-    if (ArrayBuffer.isView(source)) {
-      // https://stackoverflow.com/questions/8609289/convert-a-binary-nodejs-buffer-to-javascript-arraybuffer#answer-31394257
-      return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as T
-    } else {
-      return source
-    }
+function binaryFromSource<T extends ArrayBufferLike>(source: BinarySource<T>): T {
+  if (ArrayBuffer.isView(source)) {
+    // https://stackoverflow.com/questions/8609289/convert-a-binary-nodejs-buffer-to-javascript-arraybuffer#answer-31394257
+    return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as T
+  } else {
+    return source as T
   }
+}
 
-  export function toBase64(source: Source) {
-    source = fromSource(source)
-    if (typeof Buffer !== 'undefined') {
-      return Buffer.from(source).toString('base64')
-    }
-    let binary = ''
-    const bytes = new Uint8Array(source)
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i])
-    }
-    return btoa(binary)
+function binaryToBase64(source: BinarySource) {
+  const src = binaryFromSource(source)
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(src).toString('base64')
   }
+  let binary = ''
+  const bytes = new Uint8Array(src)
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary)
+}
 
-  export function fromBase64(source: string) {
-    if (typeof Buffer !== 'undefined') return fromSource(Buffer.from(source, 'base64'))
-    return Uint8Array.from(atob(source), c => c.charCodeAt(0))
-  }
+function binaryFromBase64(source: string) {
+  if (typeof Buffer !== 'undefined') return binaryFromSource(Buffer.from(source, 'base64'))
+  return Uint8Array.from(atob(source), c => c.charCodeAt(0))
+}
 
-  export function toHex(source: Source) {
-    source = fromSource(source)
-    if (typeof Buffer !== 'undefined') return Buffer.from(source).toString('hex')
-    return Array.from(new Uint8Array(source), byte => byte.toString(16).padStart(2, '0')).join('')
-  }
+function binaryToHex(source: BinarySource) {
+  const src = binaryFromSource(source)
+  if (typeof Buffer !== 'undefined') return Buffer.from(src).toString('hex')
+  return Array.from(new Uint8Array(src), byte => byte.toString(16).padStart(2, '0')).join('')
+}
 
-  export function fromHex(source: string) {
-    if (typeof Buffer !== 'undefined') return fromSource(Buffer.from(source, 'hex'))
-    const hex = source.length % 2 === 0 ? source : source.slice(0, source.length - 1)
-    const buffer: number[] = []
-    for (let i = 0; i < hex.length; i += 2) {
-      buffer.push(parseInt(`${hex[i]}${hex[i + 1]}`, 16))
-    }
-    return Uint8Array.from(buffer).buffer
+function binaryFromHex(source: string) {
+  if (typeof Buffer !== 'undefined') return binaryFromSource(Buffer.from(source, 'hex'))
+  const hex = source.length % 2 === 0 ? source : source.slice(0, source.length - 1)
+  const buffer: number[] = []
+  for (let i = 0; i < hex.length; i += 2) {
+    buffer.push(parseInt(`${hex[i]}${hex[i + 1]}`, 16))
   }
+  return Uint8Array.from(buffer).buffer
+}
+
+/** Binary helpers（原 namespace 合并 → 对象导出，`Binary.X` 调用点不变）。 */
+export const Binary = {
+  is: isArrayBufferLike,
+  isSource: isArrayBufferSource,
+  fromSource: binaryFromSource,
+  toBase64: binaryToBase64,
+  fromBase64: binaryFromBase64,
+  toHex: binaryToHex,
+  fromHex: binaryFromHex,
 }
 
 /** Decode a base64 string into binary data. */

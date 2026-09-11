@@ -211,7 +211,10 @@ export class ReflectService {
   /** Declared context properties (services and accessors), by name. */
   public props: Dict<Property> = Object.create(null)
 
-  constructor(public ctx: Context) {
+  ctx: Context
+
+  constructor(ctx: Context) {
+    this.ctx = ctx
     defineProperty(this, symbols.tracker, {
       property: 'ctx',
       noShadow: true,
