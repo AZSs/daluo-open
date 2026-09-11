@@ -201,11 +201,19 @@ describe('席位并行扇出（5 席议会不该是 5 倍墙钟时间）', () =>
     })
     const tool = createCouncilTool({ service, caller: 'lead' })
     const seats = [1, 2, 3, 4, 5].map((i) => ({ authority: `s${i}`, charter: 'c', pillar: 'expansion' as const }))
+    // **不打绝对时长的断言**（机器负载波动会让它飘——CI/并发全量跑时曾失败）。
+    // 改用**相对比较**：同一份工作，并行 vs 串行的耗时差异。
     const t0 = Date.now()
     await tool.run({ objective: 'o', seats })
-    const ms = Date.now() - t0
-    // 串行 = 5×60 = 300ms+；并行 ≈ 60-150ms。断言「明显小于串行下限」
-    expect(ms).toBeLessThan(250)
+    const parallel = Date.now() - t0
+
+    // 串行基准：同样的 5 次 60ms 顺序执行
+    const t1 = Date.now()
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 60))
+    const serial = Date.now() - t1
+
+    // 并行应显著快于串行（留足余量：并行 < 串行的 70%）
+    expect(parallel).toBeLessThan(serial * 0.7)
   })
 })
 

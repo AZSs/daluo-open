@@ -282,3 +282,44 @@ describe('后台成员（run_in_background + member_result）', () => {
     expect((await call('member_result', {})).kind).toBe('error')
   })
 })
+
+describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无限写日志）', () => {
+  it('name 超 64 字符 → error（对齐 dsh roster.ts:453）', async () => {
+    const { call } = await setup()
+    const r = await call('spawn_teammate', { name: 'a'.repeat(65), prompt: 'p' })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/64|过长|长度/i)
+  })
+
+  it('name 恰好 64 字符 → 通过（边界）', async () => {
+    const { call } = await setup()
+    const r = await call('spawn_teammate', { name: 'a'.repeat(64), prompt: 'p' })
+    expect(r.kind).toBe('success')
+  })
+
+  it('subject 超 200 字符 → error（对齐 dsh task-board.ts:62）', async () => {
+    const { call } = await setup()
+    const r = await call('team_task_create', { subject: 'x'.repeat(201) })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/200|过长|长度/i)
+  })
+
+  it('prompt 超 16384 字符 → error（防超长文本无限写日志）', async () => {
+    const { call } = await setup()
+    const r = await call('spawn_teammate', { name: 'x', prompt: 'p'.repeat(16_385) })
+    expect(r.kind).toBe('error')
+  })
+
+  it('消息内容超 65536 字符 → error（对齐 dsh maxMessageBytes）', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'a', prompt: 'p' })
+    const r = await call('send_message', { target: 'a', content: 'x'.repeat(65_537) })
+    expect(r.kind).toBe('error')
+  })
+
+  it('非空但纯空白 → error（trim 后为空）', async () => {
+    const { call } = await setup()
+    const r = await call('spawn_teammate', { name: '   ', prompt: 'p' })
+    expect(r.kind).toBe('error')
+  })
+})

@@ -63,10 +63,35 @@ async function guard(fn: () => Promise<unknown>): Promise<{ kind: 'success'; out
   }
 }
 
+/**
+ * 输入长度上限（对齐 dsh `validation.ts` 的 `requiredText`）。
+ *
+ * **为什么必须有**：此前只判非空——超长文本会**无限写进事件日志**（那是唯一真相，
+ * 一旦写入不可回收）。上限值对齐 dsh：成员名 64 / subject 200 / prompt 16384。
+ */
+const MAX_NAME = 64
+const MAX_SUBJECT = 200
+const MAX_PROMPT = 16_384
+/** 单条消息字节上限（对齐 dsh `maxMessageBytes`）。 */
+const MAX_MESSAGE = 65_536
+
 /** 取必填字符串参数（dispatch 已按 schema 校验类型，这里补非空语义）。 */
 function str(input: Record<string, unknown>, key: string): string | undefined {
   const v = input[key]
   return typeof v === 'string' && v.trim().length > 0 ? v : undefined
+}
+
+/**
+ * 取必填字符串 + **长度上限校验**（对齐 dsh `requiredText`：trim → 非空 → 超长拒）。
+ * 返回 undefined 表示不合格；调用方据此回 error 结果。
+ */
+function boundedStr(input: Record<string, unknown>, key: string, max: number): string | undefined {
+  const v = input[key]
+  if (typeof v !== 'string') return undefined
+  const text = v.trim()
+  if (text.length === 0) return undefined
+  if (text.length > max) return undefined
+  return text
 }
 
 /** 取字符串数组参数（缺省空数组）。 */
@@ -108,10 +133,14 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       required: ['name', 'prompt'],
     },
     async run(input) {
-      const name = str(input, 'name')
-      const prompt = str(input, 'prompt')
-      if (!name) return { kind: 'error', message: 'spawn_teammate: 缺少 name' }
-      if (!prompt) return { kind: 'error', message: 'spawn_teammate: 缺少 prompt' }
+      const name = boundedStr(input, 'name', MAX_NAME)
+      const prompt = boundedStr(input, 'prompt', MAX_PROMPT)
+      if (!name) {
+        return { kind: 'error', message: `spawn_teammate: name 缺失、空白或超长（须 ≤${MAX_NAME} 字符）` }
+      }
+      if (!prompt) {
+        return { kind: 'error', message: `spawn_teammate: prompt 缺失、空白或超长（须 ≤${MAX_PROMPT} 字符）` }
+      }
       const context: 'fresh' | 'fork' = input.context === 'fork' ? 'fork' : 'fresh'
       const model = str(input, 'model')
       const background = input.run_in_background === true
@@ -144,10 +173,12 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       required: ['target', 'content'],
     },
     async run(input) {
-      const target = str(input, 'target')
-      const content = str(input, 'content')
-      if (!target) return { kind: 'error', message: 'send_message: 缺少 target' }
-      if (!content) return { kind: 'error', message: 'send_message: 缺少 content' }
+      const target = boundedStr(input, 'target', MAX_NAME)
+      const content = boundedStr(input, 'content', MAX_MESSAGE)
+      if (!target) return { kind: 'error', message: `send_message: target 缺失、空白或超长（须 ≤${MAX_NAME} 字符）` }
+      if (!content) {
+        return { kind: 'error', message: `send_message: content 缺失、空白或超长（须 ≤${MAX_MESSAGE} 字符）` }
+      }
       return guard(async () => {
         const r = await service.sendMessage({ caller, target, content })
         // 如实报告投递状态（审计 A3）：目标不在运行时消息不会被消费，不能一律回「已发送」
@@ -212,8 +243,10 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       required: ['subject'],
     },
     async run(input) {
-      const subject = str(input, 'subject')
-      if (!subject) return { kind: 'error', message: 'team_task_create: 缺少 subject' }
+      const subject = boundedStr(input, 'subject', MAX_SUBJECT)
+      if (!subject) {
+        return { kind: 'error', message: `team_task_create: subject 缺失、空白或超长（须 ≤${MAX_SUBJECT} 字符）` }
+      }
       const blockedBy = strArray(input, 'blockedBy')
       return guard(async () => {
         const task = await service.createTask({ caller, subject, blockedBy })
@@ -298,10 +331,10 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       required: ['name', 'prompt'],
     },
     async run(input) {
-      const name = str(input, 'name')
-      const prompt = str(input, 'prompt')
-      if (!name) return { kind: 'error', message: 'wake_member: 缺少 name' }
-      if (!prompt) return { kind: 'error', message: 'wake_member: 缺少 prompt' }
+      const name = boundedStr(input, 'name', MAX_NAME)
+      const prompt = boundedStr(input, 'prompt', MAX_PROMPT)
+      if (!name) return { kind: 'error', message: `wake_member: name 缺失、空白或超长（须 ≤${MAX_NAME} 字符）` }
+      if (!prompt) return { kind: 'error', message: `wake_member: prompt 缺失、空白或超长（须 ≤${MAX_PROMPT} 字符）` }
       const background = input.run_in_background === true
       return guard(async () => {
         const outcome = await service.wakeMember({ name, prompt, ...(background ? { background: true } : {}) })

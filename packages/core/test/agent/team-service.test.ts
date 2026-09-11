@@ -525,6 +525,115 @@ describe('并发原子性（审计探针 B1-B5 实测复现）', () => {
   })
 })
 
+/**
+ * id 分配（审计 P10 task / M3 msg）：id 必须**单调递增、不回收**——取「已有 id 里的最大
+ * 编号 + 1」，而非「数组长度 + 1」。对齐 dsh `nextTaskNumber`（`projection.ts:272-282`）。
+ *
+ * 为什么长度派生会撞号：长度是「当前状态里有多少条」——它与「id 空间」不等价。一旦
+ * id 号段出现空洞（他方写入的日志 / 未来墓碑被裁剪 / 跨版本日志）长度就回到旧值，
+ * 长度派生会**回填旧号段**：与已存在的同号任务相撞时 fold 按同 id 覆盖 → **静默丢数据**；
+ * 落到消息上则是 fold 判「id 重复」直接拒事件 → 消息永久丢（服务却照常返回一个 id、
+ * 甚至回报 delivered=true——谎报）。
+ */
+describe('id 分配单调不回收（审计 P10/M3）', () => {
+  it('P10：删除任务后新建**不复用**旧 id（墓碑仍占 id 空间）', async () => {
+    const { log, svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b' })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'delete', expectedRevision: 0 })
+    const c = await svc.createTask({ caller: 'lead', subject: 'c' })
+
+    expect(c.id).not.toBe(a.id)
+    expect(new Set([a.id, b.id, c.id]).size).toBe(3) // 三个 id 互不相同
+    expect(svc.getTaskBoard().map((t) => t.id).sort()).toEqual([b.id, c.id].sort())
+    expect(log.state.team.tasks.map((t) => t.id)).toContain(a.id) // 墓碑仍在（id 不回收）
+  })
+
+  it('P10：墓碑的 blockedBy 历史引用不被新任务顶掉（旧 id 仍指向老任务）', async () => {
+    const { log, svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b', blockedBy: [a.id] })
+    await svc.updateTask({ caller: 'lead', taskId: b.id, action: 'delete', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'delete', expectedRevision: 0 })
+
+    const c = await svc.createTask({ caller: 'lead', subject: 'c' })
+    // 不得回填 task-1 / task-2（那会让墓碑的历史引用指向新任务）
+    expect([a.id, b.id]).not.toContain(c.id)
+    const tombstone = log.state.team.tasks.find((t) => t.id === b.id)!
+    expect(tombstone.blockedBy).toEqual([a.id]) // 历史引用保持原样
+    // task-1 仍是老任务的墓碑，没有被 c 覆盖成 pending
+    expect(log.state.team.tasks.find((t) => t.id === a.id)!.status).toBe('deleted')
+    expect(log.state.team.tasks.find((t) => t.id === a.id)!.subject).toBe('a')
+  })
+
+  it('P10：日志 id 号段有空洞（他方写入/墓碑被裁剪）→ 取最大编号 + 1，不得回填（回填 = 静默覆盖）', async () => {
+    const { log, svc } = await service()
+    // 直接落事件模拟「日志里已有 task-3/task-9，却没有 task-1/task-2 的日志」
+    // （他方写入、跨版本日志、或未来墓碑被裁剪——服务不得假设日志 id 连续）
+    const append = makeAnnotator(log)
+    await append({
+      type: 'team/task',
+      teamId: 's1',
+      task: { id: 'task-3', subject: '既有', status: 'pending', blockedBy: [], revision: 0 },
+    })
+    await append({
+      type: 'team/task',
+      teamId: 's1',
+      task: { id: 'task-9', subject: '高号', status: 'pending', blockedBy: [], revision: 0 },
+    })
+
+    const t = await svc.createTask({ caller: 'lead', subject: '新' })
+    expect(t.id).toBe('task-10') // 长度派生会算出 task-3 → 撞号覆盖
+    // 三条任务全在（existing 那条不得被顶掉）
+    expect([...svc.getTaskBoard().map((x) => x.subject)].sort()).toEqual(['既有', '新', '高号'].sort())
+    expect(svc.getTaskBoard().map((x) => x.id).sort()).toEqual(['task-10', 'task-3', 'task-9'])
+  })
+
+  it('M3：消息 id 号段有空洞 → 仍取最大编号 + 1（长度派生撞号会被 fold 直接拒 → 消息永久丢）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    const append = makeAnnotator(log)
+    await append({
+      type: 'team/message',
+      teamId: 's1',
+      message: { id: 'msg-3', senderName: 'lead', targetName: 'a', content: '历史' },
+    })
+    await append({
+      type: 'team/message',
+      teamId: 's1',
+      message: { id: 'msg-9', senderName: 'lead', targetName: 'a', content: '高号' },
+    })
+
+    const r = await svc.sendMessage({ caller: 'lead', target: 'a', content: '新' })
+    expect(r.id).toBe('msg-10')
+    expect(svc.getMessages().map((m) => m.content)).toEqual(['历史', '高号', '新'])
+    expect(log.state.team.failures).toEqual([]) // 无「消息 id 重复」的投影拒绝
+  })
+
+  it('M3：消息 id 单调不回收——重建服务后继续发不复用旧号', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '1' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '2' })
+
+    // 重建服务（日志即真相）后续发第三条
+    const rebuilt = new TeamService(log, { spawnPeer: async () => '', appendEvent: makeAnnotator(log) })
+    const r = await rebuilt.sendMessage({ caller: 'lead', target: 'a', content: '3' })
+    expect(r.id).toBe('msg-3')
+    expect(new Set(svc.getMessages().map((m) => m.id)).size).toBe(3)
+  })
+
+  it('并发建任务仍不撞（串行段内「读最大值 → 分配」是原子的）', async () => {
+    const { svc } = await service()
+    const seed = await svc.createTask({ caller: 'lead', subject: 'seed' })
+    await svc.updateTask({ caller: 'lead', taskId: seed.id, action: 'delete', expectedRevision: 0 })
+
+    const made = await Promise.all(['A', 'B', 'C', 'D'].map((s) => svc.createTask({ caller: 'lead', subject: s })))
+    expect(new Set(made.map((t) => t.id)).size).toBe(4) // 撞 id = 后写覆盖前写（静默丢）
+    expect(svc.getTaskBoard()).toHaveLength(4)
+  })
+})
+
 describe('成员独立模型（spec 决策 9：异构议事会）', () => {
   it('spawnTeammate 接受 model 并传给 spawnPeer', async () => {
     const seen: { name: string; model?: string }[] = []
