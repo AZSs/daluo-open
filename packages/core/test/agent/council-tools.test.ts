@@ -247,3 +247,72 @@ describe('authority 以席位居（不信模型自报身份）', () => {
     expect(out).not.toContain('(guardian)')
   })
 })
+
+describe('召集授权（议会审计：caller 曾是死代码）', () => {
+  it('非 Lead 调用 → error（议会是 Lead 的特权编排）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-auth-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, { appendEvent: makeAnnotator(log), spawnPeer: async (n) => JSON.stringify(seat(n)) })
+    // caller 是普通成员，不是 Lead
+    const tool = createCouncilTool({ service, caller: 'somebody' })
+    const r = await tool.run({ objective: 'o', seats: [{ authority: 'a', charter: 'c', pillar: 'expansion' }] })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/Lead|授权/i)
+  })
+
+  it('Lead 调用 → 正常（不误伤）', async () => {
+    const { tool } = await setup({ exp: seat('exp') })
+    const r = await tool.run({ objective: 'o', seats: [{ authority: 'exp', charter: 'c', pillar: 'expansion' }] })
+    expect(r.kind).toBe('success')
+  })
+})
+
+describe('席位异常隔离（议会审计：单席异常曾让整场丢裁决）', () => {
+  it('某席位抛错 → 其他席位产出**不丢**，按失败留痕 + 计入法定人数', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-iso-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => {
+        if (name === 'boom') throw new Error('席位炸了')
+        return JSON.stringify(seat(name, { additions: [{ id: `it-${name}`, title: 'T', detail: 'D' }] }))
+      },
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const r = await tool.run({
+      objective: 'o',
+      seats: [
+        { authority: 'ok1', charter: 'c', pillar: 'expansion' },
+        { authority: 'boom', charter: 'c', pillar: 'constraint' }, // 抛错
+        { authority: 'ok2', charter: 'c', pillar: 'balance' },
+      ],
+    })
+    // 2/3 有效 ≥ ⌈2/3⌉ → 成会；且其余席位产出必须保留
+    expect(r.kind).toBe('success')
+    const out = String(r.kind === 'success' ? r.output : '')
+    expect(out).toContain('it-ok1') // ok1 的产出在
+    expect(out).toContain('it-ok2') // ok2 的产出在
+    expect(out).toContain('boom') // 失败席位留痕
+  })
+
+  it('全席位抛错 → 法定人数不足 → error（不是静默空裁决）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-iso2-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async () => { throw new Error('全炸') },
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const r = await tool.run({ objective: 'o', seats: [{ authority: 'a', charter: 'c', pillar: 'expansion' }] })
+    expect(r.kind).toBe('error')
+  })
+})

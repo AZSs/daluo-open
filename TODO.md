@@ -302,6 +302,14 @@
   - 12 用例；变异验证 3 项（法定人数 / 重试 / 防冒充）
   - **自我纠错**：防冒充测试初版**空转**（该席位无产出 → 裁决里根本没它的决策条目）→ 补产出内容后 mutant 才被抓
 
+- [x] **议会自审修复**（用 daluo 自己的议会审查 council，产出 9 additions / 5 risks / 3 challenges）
+  - **blocking（最高优先）**：`resolveConflictsWithRebuttals` 用 Map（后者覆盖前者）→ **同一份 r1 产出因成员答复到达顺序不同而时放行时硬拦**。实测 `[hold,concede]`→resolved、`[concede,hold]`→persisted。**我没只信它的结论**，实测确认后修：改为顺序无关（任一 concede/revise 即 resolved，对齐 Tianshu `:250-262`）
+  - **席位异常未隔离**：裸 `Promise.all` → 任一席位抛错**整场丢裁决**（其他席位产出一起消失）。改为 r1/r2 逐席 try/catch 转失败留痕（对齐 Tianshu 的 `[contribution_failed]`）
+  - **`caller` 是死代码**：解构后从未使用 → 授权检查形同虚设（成员可自行召集议会借 `spawnTeammate` 越权扩军）。已接线 + 显式传 `{ caller }`
+  - **`plan.ts` 含真实 NUL 字节**：我在 `stableConflictKey` 写分隔符时写成真实 0x00 而非源码转义序列（grep/read_file 无法正常读取该文件）。已替换为转义写法
+  - 6 用例；变异验证 3 项（收敛顺序 / 授权 / 隔离）
+  - **议会审计的其余发现**（未修，值得后续）：座位名不可重用致「同会话第二次召集必失败」、mergedItems 按 id 合并致草案原文在交付面消失、失败原因粒度不足（缺 Tianshu 的 `missing_artifact`/`budget_exhausted` 分类）、`modelUsed` 缺失致「异构议事会」不可审计
+
 - [x] **C5 E2E** — `agent/council-e2e.test.ts` + runner 装配
   - runner 装配：`createCouncilTool` 仅在 `enableTeam` 时注册（席位就是成员，无 team 则无从 spawn）
   - E2E 2 用例（真 AgentRunner + 真 team + 真 EventLog，仅 LLM mock）：Lead 召集 → **席位真被 spawn**（Root 日志落 `team/member`）→ 裁决回 Lead；否决警告不被吞
