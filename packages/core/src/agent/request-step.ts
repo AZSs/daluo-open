@@ -70,8 +70,20 @@ export function createRequestStep(): Step {
       const hasSessionSearch = toolsList.some((t) => t.capability === 'session-search')
       // skill 行为指引（spec/skill.md 主动引导）：装配 skill capability 时追加
       const hasSkill = toolsList.some((t) => t.capability === 'skill')
-      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search/skill）；会话级指令不进 system（前缀字节稳定）
-      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent, workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill })
+      // 组装静态 system（core + 环境节 + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search/skill）；
+      // 会话级指令不进 system（前缀字节稳定）。env 只放会话内不变项（cwd/platform/model/是否 git）；
+      // date 会变 → 仍走动态 context 块。hasTool 让「工具选择偏好」按实际在场工具渲染（对齐 dsh）。
+      const systemContent = assembleSystemPrompt({
+        memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent,
+        workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill,
+        hasTool: (name: string) => toolsList.some((t) => t.name === name),
+        env: {
+          ...(ctx.workspace?.cwd ? { cwd: ctx.workspace.cwd } : {}),
+          ...(ctx.workspace?.gitStatus !== undefined ? { isGit: true } : {}),
+          platform: process.platform,
+          model: llm.model,
+        },
+      })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]

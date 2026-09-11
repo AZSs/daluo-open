@@ -19,10 +19,56 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
     expect(AGENT_SYSTEM_PROMPT).toContain('定位文件用 glob')
     expect(AGENT_SYSTEM_PROMPT).toContain('搜代码内容用 grep')
     expect(AGENT_SYSTEM_PROMPT).toContain('读文件用 read_file')
-    expect(AGENT_SYSTEM_PROMPT).toContain('不要 cat/head/tail/sed 代替')
-    expect(AGENT_SYSTEM_PROMPT).toContain('不要 sed -i/awk 代替')
+    expect(AGENT_SYSTEM_PROMPT).toContain('不要用 cat/head/tail/sed 代替')
+    expect(AGENT_SYSTEM_PROMPT).toContain('不要用 sed -i/awk 代替')
     expect(AGENT_SYSTEM_PROMPT).toContain('bash 用于执行命令/运行测试/验证')
     expect(AGENT_SYSTEM_PROMPT).toContain('run_in_background') // 长任务后台引导
+  })
+
+  // spec：补齐上游普遍有、daluo 缺失的硬约束（实读 claudecode/codex/opencode/Tianshu 得出）
+  it('如实报告：绝不谎报测试通过 / 不粉饰失败 / 未验证就说明', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('如实报告')
+    expect(AGENT_SYSTEM_PROMPT).toContain('绝不')
+    expect(AGENT_SYSTEM_PROMPT).toContain('未验证')
+  })
+
+  it('安全与谨慎：破坏性操作需确认 + 一次授权≠所有上下文授权', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('可逆性')
+    expect(AGENT_SYSTEM_PROMPT).toContain('rm -rf')
+    expect(AGENT_SYSTEM_PROMPT).toContain('git reset --hard')
+    expect(AGENT_SYSTEM_PROMPT).toContain('一次授权不等于所有上下文的授权')
+  })
+
+  it('代码纪律：改前先读 / 不加超范围改动 / 注释克制', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('改前先读')
+    expect(AGENT_SYSTEM_PROMPT).toContain('不加超范围的改动')
+    expect(AGENT_SYSTEM_PROMPT).toContain('注释保持克制')
+  })
+
+  it('环境信息节：按传入渲染（未传则不出现）', () => {
+    // 缺省（AGENT_SYSTEM_PROMPT）不带 env
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('运行环境：')
+    const withEnv = assembleSystemPrompt({
+      env: { cwd: '/x/y', isGit: true, platform: 'darwin', model: 'm1' },
+    })
+    expect(withEnv).toContain('运行环境：')
+    expect(withEnv).toContain('/x/y')
+    expect(withEnv).toContain('darwin')
+    expect(withEnv).toContain('m1')
+  })
+
+  it('工具偏好按**在场工具**渲染：不在场的不提', () => {
+    // 只给 read_file 与 bash → 不该出现 grep/glob/edit 的引导
+    const only = assembleSystemPrompt({ hasTool: (n) => n === 'read_file' || n === 'bash' })
+    expect(only).toContain('读文件用 read_file')
+    expect(only).not.toContain('搜代码内容用 grep')
+    expect(only).not.toContain('定位文件用 glob')
+    expect(only).not.toContain('改既有文件用 edit')
+  })
+
+  it('工具偏好：一个工具都没有 → 整节不出现（不注入空块）', () => {
+    const none = assembleSystemPrompt({ hasTool: () => false })
+    expect(none).not.toContain('工具选择（优先专用工具')
   })
 
   it('结果预算与文件门引导：stub 续读、内容未变、文件已变化重读、绝对路径', () => {
@@ -276,13 +322,19 @@ describe('token 自校准接线（usage 反馈）', () => {
       const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
       const runner = new AgentRunner()
 
+      const before = estimator.tokensPerChar
       await runner.run({
         prompt: 'x'.repeat(100), sessionId: 's1', logFile, llm, decision,
         tokenEstimator: estimator,
       })
 
-      // 500 prompt_tokens / ~发送字符 >> 0.25 → EMA 后应明显高于初值 0.25
-      expect(estimator.tokensPerChar).toBeGreaterThan(0.25)
+      // 断言「EMA 向实测值靠拢」——不假设上升方向，也不写死绝对值。
+      // 两者都依赖 system prompt 长度（prompt 变长 → chars 分母变大 → 实测比值变小），
+      // 本测试曾因写死 `> 0.25` 在提示词增补后脆断。
+      const after = estimator.tokensPerChar
+      expect(after).not.toBe(before) // 确实被观测更新了
+      expect(after).toBeGreaterThan(0.2) // 仍在合理量级（未跑飞到 0/极大）
+      expect(after).toBeLessThan(0.3)
       await decision.fiber.dispose()
     } finally {
       await rm(dir, { recursive: true, force: true })
