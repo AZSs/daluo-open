@@ -121,6 +121,18 @@
   - request step 每轮 request 前取消息 append 为 user（中途改方向，非阻塞）；subagent_send 运行中 → 入队（非 error）
   - 已完成续跑语义不变；spec Out of Scope 移除「运行中续写」
 
+### Agent Teams（对等多 agent 协作，spec/agent-team.md；T1–T5 面向上游 dsh/claudecode 实读切分）
+- [x] **T1 事件契约 + fold 投影** — 三个 SessionEvent（`team/member`·`team/message`·`team/task`）+ foldTeam 投影，commit `867b79a`
+  - TeamId = Root SessionId（隐式 Team，无创建事件——对齐 dsh）；三件套**均进事件日志**（原则①硬要求，否掉 claudecode 的独立文件存法）
+  - `team/task` 为**全量快照**（非 delta），revision 单调作 CAS 版本；契约演进防线 12 用例全绿
+- [x] **T2 TeamService（roster/mailbox/taskboard 三件套纯逻辑）** — commit `e33c9b3`
+  - roster：名字唯一不可重用 + failed 永久占名；**仅 Lead 能建成员**（扁平花名册，对齐 claudecode「roster is flat」）
+  - mailbox：真对等（任意成员↔任意成员）；自发自拒 / 未知发送者 / 未知目标 fail loud
+  - taskboard：CAS revision（`TEAM_TASK_STALE_REVISION`）+ blockedBy DAG 环检测 + 主动认领（非 planner 下发）
+  - 无独立真相：服务不持状态，全部经 `log.append` 落日志、从 `log.state.team` 读回；**重建服务即复原**（有测试保证）
+  - 23 用例全绿
+  - 收尾加固：`append` 载荷类型由 `Record<string, unknown>` 收窄为 `DistributiveOmit<SessionEvent, 骨架>`，移除 6 处 `as never` 逃逸——事件载荷重新纳入 `tsc` 编译期校验（此前字段拼错只会拖到运行时 zod 才拒）
+
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
   - daluo ls：listSessions 列历史会话（fold 态末条消息摘要，真用核心）+ lastActive desc + 单会话损坏 [corrupt] 容错
