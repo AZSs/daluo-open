@@ -311,7 +311,9 @@
   - [x] **席位名永久占用致第二次召集必失败** — 已修：成员名带会场序号（`<authority>#<seq>`），序号从日志推（可恢复），**血缘仍用原 authority**
   - [x] **`modelUsed` 缺失致异构不可审计** — 已修：裁决渲染列出每席模型（`元始天尊@deepseek-pro · …`）
   - [x] **席位改名（用户提议）**：`expander/challenger/weigher/guardian/synthesizer` → **道教神系**（元始天尊/灵宝天尊/道德天尊/勾陈大帝/紫微大帝）——产品名「大罗」本就该配道教神系，比借用 Tianshu 的星域名更贴
-  - [ ] **未修**：mergedItems 按 id 合并致草案原文在交付面消失；失败原因粒度不足（缺 `missing_artifact`/`budget_exhausted` 等分类）
+  - [x] **草案原文在交付面消失** — 已修：有冲突的 id **两侧都渲染**（原文 + 另一方），读者不会把席位版本误当草案
+  - [x] **失败原因粒度不足** — 已修：`SeatFailure{kind: 'seat_error' | 'malformed_json'}` 分开列（spec 决策 8 要的「没意见」vs「没解析出来」可区分）
+  - [x] **席位改三清三柱（用户定）**：元始天尊（扩张）/ 灵宝天尊（约束）/ 道德天尊（平衡）——5 席降到 3 席，一次议会省 40% 成本
 
 - [x] **C5 E2E** — `agent/council-e2e.test.ts` + runner 装配
   - runner 装配：`createCouncilTool` 仅在 `enableTeam` 时注册（席位就是成员，无 team 则无从 spawn）

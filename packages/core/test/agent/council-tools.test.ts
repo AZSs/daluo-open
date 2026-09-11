@@ -417,3 +417,66 @@ describe('裁决渲染含席位模型', () => {
     expect(out).toContain('glm-4')
   })
 })
+
+describe('草案原文不消失（议会审计：mergedItems 按 id 合并致草案原文在交付面消失）', () => {
+  it('席位复用草案 id 时，裁决里**两侧都可见**（草案原文不丢）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-merge-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => JSON.stringify(seat(name.replace(/#\d+$/, ''), { additions: [{ id: 'it-1', title: '缓存层', detail: '席位提的完全不同方案' }] })),
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const r = await tool.run({
+      objective: 'o',
+      draft: { items: [{ id: 'it-1', title: '缓存层', detail: '草案原文：用 LRU' }] },
+      seats: [{ authority: 'exp', charter: 'c', pillar: 'expansion' }],
+    })
+    const out = String(r.kind === 'success' ? r.output : '')
+    // 草案原文必须可见（否则交付面只剩席位版本，读者以为那就是草案）
+    expect(out).toContain('草案原文：用 LRU')
+    expect(out).toContain('席位提的完全不同方案')
+  })
+})
+
+describe('席位失败原因分类（议会审计：spec 决策 8 要「没意见」与「没解析出来」可区分）', () => {
+  it('裁决里区分**席位异常**与**解析失败**（不是笼统一行「无法解析」）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-fail-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => {
+        const a = name.replace(/#\d+$/, '')
+        if (a === 'boom') throw new Error('席位起不来') // 席位异常
+        if (a === 'badjson') return '这不是 JSON' // 解析失败
+        return JSON.stringify(seat(a))
+      },
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const r = await tool.run({
+      objective: 'o',
+      // 6 席、4 有效（4/6 ≥ ⌈6×2/3⌉=4）——两类失败各一席
+      seats: [
+        { authority: 'ok', charter: 'c', pillar: 'expansion' },
+        { authority: 'boom', charter: 'c', pillar: 'expansion' },
+        { authority: 'badjson', charter: 'c', pillar: 'constraint' },
+        { authority: 'ok2', charter: 'c', pillar: 'constraint' },
+        { authority: 'ok3', charter: 'c', pillar: 'balance' },
+        { authority: 'ok4', charter: 'c', pillar: 'balance' },
+      ],
+    })
+    const out = String(r.kind === 'success' ? r.output : '')
+    // 两类失败要能区分（spec 决策 8 的核心要求）——断言**分类标签**，不是泛泛的关键词
+    expect(out).toContain('boom：席位执行异常')
+    expect(out).toContain('badjson：产出解析失败')
+    // 反向：boom 不得被标成解析失败（否则分类形同虚设）
+    expect(out).not.toContain('boom：产出解析失败')
+    expect(out).not.toContain('badjson：席位执行异常')
+  })
+})
