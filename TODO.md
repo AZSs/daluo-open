@@ -256,6 +256,15 @@
   - 12 用例；变异验证：去掉 revision 校验 → 4 条转红；去掉环检测 → 2 条转红
   - **实证非空转**：用 2026-09-11 组队审查的**真实日志**验证，抓出 2 条违规（三成员并发建任务撞同一 `task-1` —— 即 B1 的真实形态，已于 `abee336` 修复，其历史痕迹被投影层识别）
 
+- [x] **成员后台执行（A1 异步化，spec 决策 13）**
+  - 病根：成员执行**同步阻塞** Lead 的 tool 循环（真实使用：一个成员跑 24 分钟，Lead 全程等待）
+  - 修法：`spawn_teammate` / `wake_member` 加 `run_in_background`（对齐 subagent 既有惯例）+ 新工具 `member_result` 查产出
+  - **关键**：临界区仍在串行段内，**执行放段外**——`wakeMember` 初版把整个 body 包在 `serialize` 里，导致 `background` 形同虚设（实测 5s 超时）。重构为与 `spawnTeammate` 同构
+  - **不复用 `AsyncAgentRegistry`**：它的 key 与 `SUBAGENTS_DIR` 绑定（subagent 专属），成员有稳定名字——混用会让两套生命周期纠缠
+  - 结果存进程内 Map（原则①豁免）；`getMemberView().status` 仍由 `running` 集合派生，与后台状态一致
+  - 9 用例；变异验证：忽略 background / 后台不记结果 → 各自转红
+  - **测试竞态修正**：两条用 `setTimeout(50)` 等后台完成 → 改为 `waitForBackground` 确定性轮询（连跑 3 次稳定）
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**
