@@ -88,6 +88,9 @@ export const SESSION_SEARCH_PROMPT = `跨会话检索：环境提供 session_sea
 /** skill 行为指引（装配 skill 工具时追加——任务与技能描述匹配时先加载技能再动手）。 */
 export const SKILL_PROMPT = `技能：环境提供 skill 工具（按名加载预写的领域指令集）。上下文里列出的可用技能各有用途——**当任务与某技能描述匹配时，先调 skill 加载它再动手**，不要凭常识硬做。技能正文里的相对路径相对「技能目录」（加载结果中给出），需要其脚本/模板时按该目录读取。不要猜测技能名，只用列出的可用技能。`
 
+/** team 行为指引（装配团队工具时追加——对等协作，与 subagent 的「派活拿结果」分工不同）。 */
+export const TEAM_PROMPT = `团队协作：环境提供 Team 工具（spawn_teammate 建命名成员 / send_message 互发消息 / list_agents 看花名册 / team_task_create·team_task_list·team_task_update 共享任务板）。**何时用**：需要多个**长期并行、彼此可见**的协作者时（分工明确、要互相通气、共享一份任务进度）——这与 subagent 的「派一次活、拿结果就结束」不同，别把两者混用。**任务板是主动认领的，不是派发的**：建任务后成员自行 team_task_list 看就绪项、claim 认领（前置未完成的 claim 会被拒）。变更任务必须带 expectedRevision（CAS）——被拒说明有人先改了，重读 task_list 拿新 revision 再试。花名册扁平：只有 Lead 能建成员，成员不能再建。`
+
 export interface SystemPromptOpts {
   /**
    * 在场工具名判定（如 `(n) => toolsList.some(t => t.name === n)`）。
@@ -121,6 +124,8 @@ export interface SystemPromptOpts {
   sessionSearch?: boolean
   /** 装配 skill 工具时追加 skill 模块。 */
   skill?: boolean
+  /** 装配团队工具时追加 team 模块。 */
+  team?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -169,6 +174,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.workflow) parts.push(WORKFLOW_PROMPT)
   if (opts.sessionSearch) parts.push(SESSION_SEARCH_PROMPT)
   if (opts.skill) parts.push(SKILL_PROMPT)
+  if (opts.team) parts.push(TEAM_PROMPT)
   return parts.join('\n\n')
 }
 

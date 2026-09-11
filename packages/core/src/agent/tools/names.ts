@@ -29,3 +29,12 @@ export const SUBAGENT_STOP = 'subagent_stop'
 export const SUBAGENT_SEND = 'subagent_send'
 export const ESCALATE = 'escalate'
 export const SKILL = 'skill'
+/** Agent Teams（spec/agent-team.md）：对等协作工具面（team/names.ts 就近定义，此处转出防散落）。 */
+export {
+  SPAWN_TEAMMATE,
+  SEND_MESSAGE,
+  LIST_AGENTS,
+  TEAM_TASK_CREATE,
+  TEAM_TASK_LIST,
+  TEAM_TASK_UPDATE,
+} from '../team/names.ts'

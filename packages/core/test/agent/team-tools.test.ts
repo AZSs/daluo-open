@@ -1,0 +1,200 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { EventLog } from '../../src/session/event-log.ts'
+import { LEAD_NAME, TeamService } from '../../src/agent/team/service.ts'
+import { createTeamTools } from '../../src/agent/team/tools.ts'
+
+/**
+ * 团队工具集（spec/agent-team.md「工具（核心闭环 6 个）」）：TeamService 的 LLM 面。
+ * 工具只做参数校验 + 调 service + 渲染结果；授权/环检测/CAS 全在 service（单一真相）。
+ */
+
+const dirs: string[] = []
+async function tempLog(): Promise<EventLog> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-team-tools-'))
+  dirs.push(dir)
+  const log = await EventLog.create(join(dir, 's.jsonl'))
+  await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+  return log
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+async function setup(opts: { caller?: string; depth?: number } = {}) {
+  const log = await tempLog()
+  const service = new TeamService(log, { spawnPeer: async () => undefined })
+  const tools = createTeamTools({ service, caller: opts.caller ?? LEAD_NAME, depth: opts.depth ?? 0 })
+  const byName = new Map(tools.map((t) => [t.name, t]))
+  /** 调工具（断言存在后执行，省去每处 ! 断言）。 */
+  const call = async (name: string, input: Record<string, unknown>) => {
+    const t = byName.get(name)
+    if (!t) throw new Error(`工具未注册：${name}`)
+    return t.run(input)
+  }
+  return { log, service, tools, byName, call }
+}
+
+describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
+  it('深度 0（Lead）：6 个核心工具全在', async () => {
+    const { byName } = await setup({ depth: 0 })
+    expect([...byName.keys()].sort()).toEqual([
+      'list_agents',
+      'send_message',
+      'spawn_teammate',
+      'team_task_create',
+      'team_task_list',
+      'team_task_update',
+    ])
+  })
+
+  it('深度 1（peer）：spawn_teammate **不注册**（模型看不到，非运行期拒绝）', async () => {
+    const { byName } = await setup({ depth: 1 })
+    expect(byName.has('spawn_teammate')).toBe(false)
+  })
+
+  it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
+    const { byName } = await setup({ depth: 1 })
+    for (const n of ['send_message', 'list_agents', 'team_task_create', 'team_task_list', 'team_task_update']) {
+      expect(byName.has(n)).toBe(true)
+    }
+  })
+
+  it('全部工具 readOnly=false（都会改会话协作态）', async () => {
+    const { tools } = await setup()
+    expect(tools.every((t) => t.readOnly === false)).toBe(true)
+  })
+
+  it('全部工具带 capability=team（驱动系统提示行为模块）', async () => {
+    const { tools } = await setup()
+    expect(tools.every((t) => t.capability === 'team')).toBe(true)
+  })
+})
+
+describe('spawn_teammate', () => {
+  it('创建成员 → 进花名册', async () => {
+    const { call, service } = await setup()
+    const r = await call('spawn_teammate', { name: 'reviewer', prompt: '审一下' })
+    expect(r.kind).toBe('success')
+    expect(service.getRoster().map((m) => m.name)).toContain('reviewer')
+  })
+
+  it('缺 name → error 结果（不 throw）', async () => {
+    const { call } = await setup()
+    const r = await call('spawn_teammate', { prompt: '审一下' })
+    expect(r.kind).toBe('error')
+  })
+
+  it('第二道防线：即便工具在手，非 Lead 调也被 service 授权拒（兜底）', async () => {
+    // 刻意的矛盾配置：工具在（depth 0）但 caller 不是 Lead——验证深度闸失效时授权仍拦得住
+    const { call } = await setup({ caller: 'reviewer', depth: 0 })
+    const r = await call('spawn_teammate', { name: 'x', prompt: 'p' })
+    expect(r.kind).toBe('error')
+    expect(r.kind === 'error' ? r.message : '').toMatch(/Lead/i)
+  })
+})
+
+describe('send_message', () => {
+  it('Lead → 成员 对等投递成功', async () => {
+    const { call, service } = await setup()
+    await call('spawn_teammate', { name: 'reviewer', prompt: 'p' })
+    const r = await call('send_message', { target: 'reviewer', content: 'hi' })
+    expect(r.kind).toBe('success')
+    expect(service.getMessages()).toHaveLength(1)
+  })
+
+  it('成员 → 成员 对等（非父子）', async () => {
+    const { call, service } = await setup()
+    await call('spawn_teammate', { name: 'a', prompt: 'p' })
+    await call('spawn_teammate', { name: 'b', prompt: 'p' })
+    const peerTools = createTeamTools({ service, caller: 'a', depth: 1 })
+    const send = peerTools.find((t) => t.name === 'send_message')!
+    const r = await send.run({ target: 'b', content: 'ping' })
+    expect(r.kind).toBe('success')
+    expect(service.getMessages()[0]).toMatchObject({ senderName: 'a', targetName: 'b' })
+  })
+
+  it('自己发自己 → error 结果', async () => {
+    const { call } = await setup()
+    const r = await call('send_message', { target: LEAD_NAME, content: 'x' })
+    expect(r.kind).toBe('error')
+  })
+
+  it('目标不存在 → error 结果（不 throw）', async () => {
+    const { call } = await setup()
+    const r = await call('send_message', { target: 'nobody', content: 'x' })
+    expect(r.kind).toBe('error')
+  })
+})
+
+describe('list_agents', () => {
+  it('列出花名册（含成员名）', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'reviewer', prompt: 'p' })
+    const r = await call('list_agents', {})
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('reviewer')
+  })
+
+  it('空花名册也可读（不炸）', async () => {
+    const { call } = await setup()
+    await expect(call('list_agents', {})).resolves.toMatchObject({ kind: 'success' })
+  })
+})
+
+describe('team_task_*', () => {
+  it('create → 任务进看板（pending 无主）', async () => {
+    const { call, service } = await setup()
+    const r = await call('team_task_create', { subject: '写文档' })
+    expect(r.kind).toBe('success')
+    expect(service.getTaskBoard()[0]).toMatchObject({ subject: '写文档', status: 'pending' })
+  })
+
+  it('list 渲染任务（含 revision，供 CAS 用）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: '写文档' })
+    const r = await call('team_task_list', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('写文档')
+    expect(text).toMatch(/revision|rev|r0/i)
+  })
+
+  it('update claim（CAS 命中）→ in_progress + owner', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: 's' })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
+    expect(r.kind).toBe('success')
+    expect(service.getTaskBoard()[0]).toMatchObject({ status: 'in_progress', ownerName: LEAD_NAME })
+  })
+
+  it('update stale revision → error 结果（CAS 拒）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 's' })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 99 })
+    expect(r.kind).toBe('error')
+    expect(r.kind === 'error' ? r.message : '').toMatch(/revision|过期/i)
+  })
+
+  it('create 带未知 blockedBy → error 结果', async () => {
+    const { call } = await setup()
+    const r = await call('team_task_create', { subject: 's', blockedBy: ['task-99'] })
+    expect(r.kind).toBe('error')
+  })
+
+  it('update 未知任务 → error 结果（不 throw）', async () => {
+    const { call } = await setup()
+    const r = await call('team_task_update', { taskId: 'task-99', action: 'claim', expectedRevision: 0 })
+    expect(r.kind).toBe('error')
+  })
+
+  it('非法 action → error 结果（不让 undefined 穿到 service 的 switch）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 's' })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'nonsense', expectedRevision: 0 })
+    expect(r.kind).toBe('error')
+  })
+})

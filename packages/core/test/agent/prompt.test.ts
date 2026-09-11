@@ -133,6 +133,21 @@ describe('assembleSystemPrompt（分层组装）', () => {
     expect(onlyCore).not.toContain('绝对路径')
     expect(onlyCore).not.toContain('persisted-output')
   })
+
+  it('team=true 追加团队模块（含任务板认领 + CAS 用法引导）', () => {
+    const withTeam = assembleSystemPrompt({ team: true })
+    expect(withTeam).toContain('spawn_teammate')
+    expect(withTeam).toContain('team_task_list')
+    expect(withTeam).toContain('expectedRevision')
+    // 未装配时不出现（免误导模型调用不存在的工具）
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('spawn_teammate')
+  })
+
+  it('team 与 subagent 模块并存（两者分工不同，不能混用）', () => {
+    const both = assembleSystemPrompt({ subagent: true, team: true })
+    expect(both).toContain('subagent')
+    expect(both).toContain('spawn_teammate')
+  })
 })
 
 describe('动态 context 块（context-block）', () => {

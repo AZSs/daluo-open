@@ -46,15 +46,15 @@ async function service(over: Partial<TeamServiceOptions> = {}): Promise<{
 describe('roster（扁平花名册）', () => {
   it('Lead spawn 成员 → 进花名册 + 落 team/member 事件', async () => {
     const { log, svc, spawned } = await service()
-    await svc.spawnTeammate({ name: 'reviewer', description: '审查', prompt: '审查 diff' })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: '审查 diff' })
     expect(spawned).toEqual(['reviewer'])
     expect(log.state.team.members).toEqual([{ name: 'reviewer', provider: 'fresh', phase: 'active' }])
   })
 
   it('名字唯一——重复名拒（对齐 dsh「name was already used」）', async () => {
     const { svc } = await service()
-    await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
-    await expect(svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NAME_TAKEN' })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
+    await expect(svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NAME_TAKEN' })
   })
 
   it('失败成员**永久占名**（对齐 dsh）——失败后同名仍拒', async () => {
@@ -63,31 +63,31 @@ describe('roster（扁平花名册）', () => {
         throw new Error('spawn boom')
       },
     })
-    await expect(svc.spawnTeammate({ name: 'ghost', description: 'd', prompt: 'p' })).rejects.toThrow()
+    await expect(svc.spawnTeammate({ name: 'ghost', prompt: 'p' })).rejects.toThrow()
     expect(log.state.team.members[0]).toMatchObject({ name: 'ghost', phase: 'failed' })
     // 同名再试仍拒（名字被永久占用）
-    await expect(svc.spawnTeammate({ name: 'ghost', description: 'd', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NAME_TAKEN' })
+    await expect(svc.spawnTeammate({ name: 'ghost', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NAME_TAKEN' })
   })
 
   it('成员上限 fail loud（含失败占位）', async () => {
     const { svc } = await service({ maxMembers: 2 })
-    await svc.spawnTeammate({ name: 'a', description: 'd', prompt: 'p' })
-    await svc.spawnTeammate({ name: 'b', description: 'd', prompt: 'p' })
-    await expect(svc.spawnTeammate({ name: 'c', description: 'd', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_LIMIT' })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
+    await expect(svc.spawnTeammate({ name: 'c', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_LIMIT' })
   })
 
   it('**扁平花名册**：成员不能再 spawn（对齐 claudecode「roster is flat」）', async () => {
     const { svc } = await service()
-    await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
     // 以 reviewer 身份 spawn → 拒
     await expect(
-      svc.spawnTeammate({ name: 'sub', description: 'd', prompt: 'p' }, { caller: 'reviewer' }),
+      svc.spawnTeammate({ name: 'sub', prompt: 'p' }, { caller: 'reviewer' }),
     ).rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
   })
 
   it('provider fresh/fork 可选（缺省 fresh）', async () => {
     const { log, svc } = await service()
-    await svc.spawnTeammate({ name: 'f', description: 'd', prompt: 'p', provider: 'fork' })
+    await svc.spawnTeammate({ name: 'f', prompt: 'p', provider: 'fork' })
     expect(log.state.team.members[0]!.provider).toBe('fork')
   })
 })
@@ -95,8 +95,8 @@ describe('roster（扁平花名册）', () => {
 describe('mailbox（对等消息）', () => {
   it('任意成员 → 任意成员（对等，非父子）', async () => {
     const { log, svc } = await service()
-    await svc.spawnTeammate({ name: 'a', description: 'd', prompt: 'p' })
-    await svc.spawnTeammate({ name: 'b', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
     await svc.sendMessage({ caller: 'a', target: 'b', content: 'hi b' })
     await svc.sendMessage({ caller: 'b', target: 'a', content: 'hi a' })
     expect(log.state.team.messages.map((m) => `${m.senderName}->${m.targetName}`)).toEqual(['a->b', 'b->a'])
@@ -104,7 +104,7 @@ describe('mailbox（对等消息）', () => {
 
   it('Lead 可发给成员；成员可发给 Lead（lead 是合法 target）', async () => {
     const { log, svc } = await service()
-    await svc.spawnTeammate({ name: 'a', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: 'do it' })
     await svc.sendMessage({ caller: 'a', target: 'lead', content: 'done' })
     expect(log.state.team.messages).toHaveLength(2)
@@ -112,7 +112,7 @@ describe('mailbox（对等消息）', () => {
 
   it('自己发自己拒（对齐 dsh TEAM_SELF_MESSAGE）', async () => {
     const { svc } = await service()
-    await svc.spawnTeammate({ name: 'a', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await expect(svc.sendMessage({ caller: 'a', target: 'a', content: 'x' })).rejects.toMatchObject({ code: 'TEAM_SELF_MESSAGE' })
   })
 
@@ -137,7 +137,7 @@ describe('task board（共享任务 + CAS）', () => {
 
   it('claim：任意成员可认领无主 pending 任务（**主动认领**，非 planner 下发）', async () => {
     const { log, svc } = await service()
-    await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })
     expect(log.state.team.tasks[0]).toMatchObject({ status: 'in_progress', ownerName: 'reviewer', revision: 1 })
@@ -212,8 +212,8 @@ describe('task board（共享任务 + CAS）', () => {
 
   it('非 owner 且非 Lead 改任务拒（授权）', async () => {
     const { svc } = await service()
-    await svc.spawnTeammate({ name: 'a', description: 'd', prompt: 'p' })
-    await svc.spawnTeammate({ name: 'b', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'a', taskId: t.id, action: 'claim', expectedRevision: 0 })
     // b 试图 complete a 的任务
@@ -224,8 +224,8 @@ describe('task board（共享任务 + CAS）', () => {
 
   it('Lead 可改任何任务（含 reassign）', async () => {
     const { svc } = await service()
-    await svc.spawnTeammate({ name: 'a', description: 'd', prompt: 'p' })
-    await svc.spawnTeammate({ name: 'b', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 0, ownerName: 'b' })
     expect(svc.getTaskBoard()[0]).toMatchObject({ ownerName: 'b' })
@@ -250,7 +250,7 @@ describe('task board（共享任务 + CAS）', () => {
 describe('从日志重放（原则①：服务无独立真相）', () => {
   it('新服务实例读同一 log → 三件套复原（服务层不自缓存）', async () => {
     const { log, svc } = await service()
-    await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'reviewer', content: 'hi' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })
@@ -263,7 +263,7 @@ describe('从日志重放（原则①：服务无独立真相）', () => {
 
   it('**真读磁盘**：EventLog.restore 全新实例 → 三件套复原（进程崩溃可恢复）', async () => {
     const { log, svc } = await service()
-    await svc.spawnTeammate({ name: 'reviewer', description: 'd', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'reviewer', content: 'hi' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })

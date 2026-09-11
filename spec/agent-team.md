@@ -107,12 +107,16 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
-| `spawn_teammate` | 创建命名成员（含初始 prompt） | **仅 Lead** |
+| `spawn_teammate` | 创建命名成员（name + 初始 prompt；名字唯一不可重用，失败永久占名） | **仅 Lead**；深度超限时**不注册** |
 | `send_message` | 给任意成员发 durable 消息 | 任意成员 |
 | `list_agents` | 列花名册 + 当前状态 | 任意成员 |
 | `team_task_create` | 加任务（可带 blockedBy） | 任意成员 |
 | `team_task_list` | 列任务（readiness/owner/revision） | 任意成员 |
-| `team_task_update` | CAS 变更（claim/complete/reassign） | owner 或 Lead |
+| `team_task_update` | CAS 变更（claim/complete/reassign/set_dependencies/delete） | owner 或 Lead |
+
+**工具只做三件事**：参数校验 → 调 TeamService → 渲染文本结果。授权 / DAG 环检测 / CAS 全在 service（单一真相）——不在工具层重实现，否则两处规则会分叉。
+
+**错误是结果不是崩溃**：dispatch 不兜底 catch，故工具自捕 `TeamError` 转 `{kind:'error'}`，让模型看到原因后自行修正（如 CAS 冲突后重读 `team_task_list` 拿新 revision 重试）。非 `TeamError` 的真 bug 照抛，不掩盖。
 
 ## 约束（对齐 dsh Config）
 
