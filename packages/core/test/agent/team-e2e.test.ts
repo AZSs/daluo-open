@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { PEERS_DIR, peerLogFile } from '../../src/agent/team/peer.ts'
+import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
 
 /**
  * Agent Teams E2E（spec/agent-team.md「Testing 判据」末条）：
@@ -28,10 +28,11 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
+  // 只清自己的临时目录：**不删全局 PEERS_DIR**（那会删掉别处正在运行的 peer 会话——
+  // 真实事故：审查运行中跑 npm test，删掉成员正在写的会话 → 门禁误判 failed）。
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
-  // peer 会话按成员名寻址（同名 = 同会话）——跨测试必须清，否则复用上次会话
-  await rm(PEERS_DIR, { recursive: true, force: true })
+  setPeersDir(undefined)
 })
 
 /** 按调用次数返回预置响应序列的 mock LLM（主/peer 共享，fetch 天然按序——peer 阻塞 Lead）。 */
@@ -67,6 +68,7 @@ const call = (id: string, name: string, args: Record<string, unknown>): LlmToolC
 describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
   it('Lead spawn 两 peer → peer 建任务 → 另一 peer 认领 → Lead 收结果（**共享 Root 日志**）', async () => {
     const dir = await tempDir()
+    setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
     const logFile = join(dir, 'lead.jsonl')
 
     const { llm, fetchMock } = sequencedLlm([
@@ -124,6 +126,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
   it('peer 的会话独立（PEERS_DIR 按名寻址），team 事件仍落 Root 日志', async () => {
     const dir = await tempDir()
+    setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
     const logFile = join(dir, 'lead.jsonl')
 
     const { llm } = sequencedLlm([
@@ -151,6 +154,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
   it('**深度闸 E2E**：peer 无 spawn_teammate 工具 → 调用得未注册 error（不能再组队）', async () => {
     const dir = await tempDir()
+    setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
     const logFile = join(dir, 'lead.jsonl')
 
     const { llm } = sequencedLlm([
@@ -179,6 +183,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
   it('peer 可给 Lead 发消息（对等数据面——成员 → Lead 也是合法投递）', async () => {
     const dir = await tempDir()
+    setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
     const logFile = join(dir, 'lead.jsonl')
 
     const { llm } = sequencedLlm([

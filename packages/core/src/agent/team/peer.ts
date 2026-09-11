@@ -25,8 +25,22 @@ export const TEAM_MAX_DEPTH = 1
  *
  * 用 tmpdir 与 subagent 一致——**进程内可寻址、OS 重启即清理**（不宣称跨进程持久；
  * 跨进程 mailbox/session 是 spec 明确的 Out of Scope）。
+ *
+ * **注意**：这是**全局共享**路径。测试**不得** delete 它——那会删掉别处（另一个进程/
+ * 另一个测试文件）正在运行的 peer 会话。真实事故（2026-09-11）：组队审查运行期间跑
+ * `npm run test`，`team-e2e` 的 afterEach `rm -rf PEERS_DIR` 删掉了成员正在写的会话，
+ * 导致「初始 prompt 落盘确认」读不回（判 failed）却**已经产出了结果**。
+ * 测试请用 `setPeersDir()` 隔离到临时目录。
  */
 export const PEERS_DIR = join(tmpdir(), 'daluo-peers')
+
+/** 当前 peer 目录（可被测试隔离覆盖；生产恒为 PEERS_DIR）。 */
+let peersDir = PEERS_DIR
+
+/** 覆盖 peer 目录（**仅供测试隔离**——避免全局共享路径被测试删除/串扰）。 */
+export function setPeersDir(dir: string | undefined): void {
+  peersDir = dir ?? PEERS_DIR
+}
 
 /** 该深度是否还能组队（Root 0 可 / peer 1 不可）。 */
 export function canSpawnTeam(depth: number): boolean {
@@ -42,7 +56,7 @@ export function canSpawnTeam(depth: number): boolean {
  */
 export function peerLogFile(name: string): string {
   const safe = name.replace(/[/\\]/g, '_').replace(/\.\./g, '_')
-  return join(PEERS_DIR, `${safe}.jsonl`)
+  return join(peersDir, `${safe}.jsonl`)
 }
 
 /** 注入的执行器（装配方复用 AgentRunner.run——解 peer→runner 循环依赖，对齐 subagent 的 deps seam）。 */
@@ -75,7 +89,7 @@ export interface RunPeerDeps {
 export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string> {
   const depth = deps.depth + 1
   return async (name, prompt, provider) => {
-    mkdirSync(PEERS_DIR, { recursive: true })
+    mkdirSync(peersDir, { recursive: true })
     return deps.run({ name, prompt, provider, depth, logFile: peerLogFile(name), teamTools: true })
   }
 }
