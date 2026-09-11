@@ -130,8 +130,11 @@
   - mailbox：真对等（任意成员↔任意成员）；自发自拒 / 未知发送者 / 未知目标 fail loud
   - taskboard：CAS revision（`TEAM_TASK_STALE_REVISION`）+ blockedBy DAG 环检测 + 主动认领（非 planner 下发）
   - 无独立真相：服务不持状态，全部经 `log.append` 落日志、从 `log.state.team` 读回；**重建服务即复原**（有测试保证）
-  - 23 用例全绿
+  - 27 用例全绿
   - 收尾加固：`append` 载荷类型由 `Record<string, unknown>` 收窄为 `DistributiveOmit<SessionEvent, 骨架>`，移除 6 处 `as never` 逃逸——事件载荷重新纳入 `tsc` 编译期校验（此前字段拼错只会拖到运行时 zod 才拒）
+  - 收尾加固：自环 / 二元环 / 拒后无残留态用例补齐（变异验证：禁用环检测 → 恰这 3 条转红）
+  - **修假测试**：原「从日志重放」复用同一内存 EventLog 实例，靠 `log.state.team` 内存态「复原」，**不读磁盘**（变异验证：禁用磁盘写入 26 用例仍全绿）。改为 `EventLog.restore(log.file)` 全新实例——真 JSONL 全量重放 + 恢复后续 append 不撞 seq
+  - 真实冒烟全跑通（此前 7 个 smoke 因未加载 `.env` 被静默 skip）：llm / streaming / server / context / workflow / memory / subagent 均真 LLM 通过
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
