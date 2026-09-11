@@ -9,7 +9,39 @@ export interface ClassifiedCliError {
   kind: CliErrorKind
   /** 稳定退出码：config=3 corrupt=4；usage=2（调用方直接打 usage）；network/timeout/unknown=1。 */
   exitCode: number
+  /**
+   * 用户可读的主信息（**覆盖** error.message）。缺省 undefined = 直接用 error.message。
+   *
+   * 为什么需要它：zod 的 ZodError.message 是一坨内部 JSON（`"code":"invalid_type"` 十余行），
+   * 对用户毫无意义。这里把它转成人话（缺哪项、怎么配），对齐 claudecode 的错误文案常量思路。
+   */
+  message?: string
   hint?: string
+}
+
+/**
+ * 把 zod 的 ZodError 转成用户可读文案（缺哪项 / 哪项非法）。
+ *
+ * 只认 zod 的 `issues` 结构（不 parse message 字符串）：ZodError 有 `issues: {path,message}[]`。
+ * 返回 undefined = 不是 zod 错误（或无可读 issue），调用方回退原 message。
+ */
+function zodIssuesToUserMessage(error: unknown): string | undefined {
+  const issues = (error as { issues?: unknown }).issues
+  if (!Array.isArray(issues) || issues.length === 0) return undefined
+  const missing: string[] = []
+  const invalid: string[] = []
+  for (const issue of issues as { path?: unknown[]; message?: unknown; code?: unknown }[]) {
+    const key = Array.isArray(issue.path) ? issue.path.join('.') : ''
+    if (!key) continue
+    // zod 的 code：invalid_type + received undefined = 没配；其余 = 配了但非法
+    const isMissing = issue.code === 'invalid_type' && typeof issue.message === 'string' && issue.message.includes('received undefined')
+    if (isMissing) missing.push(key)
+    else invalid.push(key)
+  }
+  const parts: string[] = []
+  if (missing.length > 0) parts.push(`未配置 ${missing.join(' / ')}`)
+  if (invalid.length > 0) parts.push(`非法值 ${invalid.join(' / ')}`)
+  return parts.length > 0 ? `配置有误：${parts.join('；')}` : undefined
 }
 
 /** 沿 cause 链收集全部 message（fetch 的 ECONNREFUSED 常在 cause 不在顶层 message）。 */
@@ -30,10 +62,12 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
 
   // config：LLM env schema（loadLlmConfig zod parse）缺/非法 DALUO_LLM_*
   if (text.includes('DALUO_LLM_')) {
+    const userMessage = zodIssuesToUserMessage(error)
     return {
       kind: 'config',
       exitCode: 3,
-      hint: '在项目根 .env 或环境变量配 DALUO_LLM_BASE_URL / DALUO_LLM_API_KEY / DALUO_LLM_MODEL（见 spec/llm-transport.md）后重试。',
+      ...(userMessage ? { message: userMessage } : {}),
+      hint: '配 DALUO_LLM_BASE_URL / DALUO_LLM_API_KEY / DALUO_LLM_MODEL 三项：放进项目根 .env、环境变量，或运行 `daluo config` 写入用户级配置（见 README「配置」）。',
     }
   }
   // corrupt：会话/记忆日志损坏或版本过高（EventLog/loadEvents restore throw）

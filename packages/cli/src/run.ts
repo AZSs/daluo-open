@@ -109,9 +109,11 @@ async function main() {
 }
 
 main().catch((error) => {
-  // 错误分类（spec/b1-cli.md）：可操作 hint + 稳定退出码
+  // 错误分类（spec/b1-cli.md）：可操作 hint + 稳定退出码。
+  // message 缺省用 error.message；config 类由分类器给出人话（zod 的原始 JSON 对用户无意义）。
   const classified = classifyCliError(error)
-  console.error(`daluo: ${error instanceof Error ? error.message : String(error)}`)
+  const detail = classified.message ?? (error instanceof Error ? error.message : String(error))
+  console.error(`daluo: ${detail}`)
   if (classified.hint) console.error(`提示：${classified.hint}`)
   process.exit(classified.exitCode)
 })

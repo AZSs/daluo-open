@@ -78,3 +78,47 @@ describe('classifyCliError', () => {
     expect(c.kind).toBe('unknown')
   })
 })
+
+describe('配置缺失的用户可读提示（spec：首次体验，对齐 claudecode 的错误文案常量思路）', () => {
+  function missingConfigError(env: Record<string, string>): unknown {
+    try {
+      loadLlmConfig(env)
+      return undefined
+    } catch (e) {
+      return e
+    }
+  }
+
+  it('缺全部 DALUO_LLM_* → message 是人话，不含 zod 内部 JSON', () => {
+    const c = classifyCliError(missingConfigError({}))
+    expect(c.message).toBeDefined()
+    expect(c.message).not.toContain('invalid_type') // zod 内部码不外泄
+    expect(c.message).not.toContain('"expected"')
+    expect(c.message).not.toContain('received undefined')
+    expect(c.message).toContain('未配置') // 人话
+  })
+
+  it('缺哪几项就列哪几项（可操作）', () => {
+    const c = classifyCliError(missingConfigError({ DALUO_LLM_API_KEY: 'k' }))
+    expect(c.message).toContain('DALUO_LLM_BASE_URL')
+    expect(c.message).toContain('DALUO_LLM_MODEL')
+    expect(c.message).not.toContain('DALUO_LLM_API_KEY') // 已提供的不用列
+  })
+
+  it('base_url 非法（非 url）→ 指出该项与原因', () => {
+    const c = classifyCliError(
+      missingConfigError({ DALUO_LLM_BASE_URL: 'not-a-url', DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm' }),
+    )
+    expect(c.message).toContain('DALUO_LLM_BASE_URL')
+  })
+
+  it('hint 指向配置方式（含配置文件与 README）', () => {
+    const c = classifyCliError(missingConfigError({}))
+    expect(c.hint).toContain('DALUO_LLM_')
+  })
+
+  it('非 config 类错误的 message 不被改动（回归）', () => {
+    const c = classifyCliError(new Error('fetch failed'))
+    expect(c.message).toBeUndefined() // 非 config 不设自定义 message，走原 error.message
+  })
+})
