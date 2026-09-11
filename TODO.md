@@ -302,7 +302,11 @@
   - 12 用例；变异验证 3 项（法定人数 / 重试 / 防冒充）
   - **自我纠错**：防冒充测试初版**空转**（该席位无产出 → 裁决里根本没它的决策条目）→ 补产出内容后 mutant 才被抓
 
-- [ ] **C5 E2E**：真 AgentRunner + 真 team
+- [x] **C5 E2E** — `agent/council-e2e.test.ts` + runner 装配
+  - runner 装配：`createCouncilTool` 仅在 `enableTeam` 时注册（席位就是成员，无 team 则无从 spawn）
+  - E2E 2 用例（真 AgentRunner + 真 team + 真 EventLog，仅 LLM mock）：Lead 召集 → **席位真被 spawn**（Root 日志落 `team/member`）→ 裁决回 Lead；否决警告不被吞
+  - 变异验证：不装配工具 / 席位不复用 team → 各自全红
+  - **待做**：用 daluo team 真跑议会审查 council 实现（详见下）
 - [ ] C6（下一期）reconvene 执行失败复议 / obligations 机器核验
 
 ### Agent Teams 对上游（dsh）差异待办

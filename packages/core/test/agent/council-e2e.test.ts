@@ -1,0 +1,142 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+import { setPeersDir } from '../../src/agent/team/peer.ts'
+
+/**
+ * 议会 E2E（spec/council.md Testing 判据末条）：**真 AgentRunner + 真 team**，仅 LLM mock。
+ *
+ * 验的是「编排真的接通了」：Lead 调 convene_council → 席位作为**真成员**被 spawn
+ * （落 Root 日志的 team/member）→ 产出被聚合 → 裁决回 Lead。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-council-e2e-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+  setPeersDir(undefined)
+})
+
+/** 按调用次数返回预置响应（Lead 与席位共享，fetch 天然按序）。 */
+function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolCall[] }[]): LlmClient {
+  let n = 0
+  const fetchMock = vi.fn(async () => {
+    const r = responses[Math.min(n, responses.length - 1)]!
+    n += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: r.toolCalls ? 'tool_calls' : 'stop',
+        message: {
+          role: 'assistant',
+          content: r.content ?? null,
+          ...(r.toolCalls
+            ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) }
+            : {}),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+}
+
+const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
+  ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
+
+const contrib = (authority: string, over: Record<string, unknown> = {}) =>
+  JSON.stringify({ authority, summary: `${authority} 的意见`, additions: [], risks: [], challenges: [], alternatives: [], ...over })
+
+describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
+  it('Lead 召集议会 → 席位作为真成员被 spawn → 裁决回 Lead', async () => {
+    const dir = await tempDir()
+    setPeersDir(join(dir, 'peers'))
+    const logFile = join(dir, 'lead.jsonl')
+
+    const llm = sequencedLlm([
+      // ① Lead：召集议会（两席，避免 5 席的 mock 序列过长）
+      { toolCalls: [call('c1', 'convene_council', {
+        objective: '给 agent 加缓存层',
+        seats: [
+          { authority: 'exp', charter: '扩张', pillar: 'expansion' },
+          { authority: 'con', charter: '约束', pillar: 'constraint' },
+          { authority: 'syn', charter: '合成', pillar: 'balance' },
+        ],
+      })] },
+      // ② 席位产出（并行，但 mock 按序返回——顺序不保证，故三个都预置）
+      { content: contrib('exp', { additions: [{ id: 'it-2', title: '加 LRU 缓存', detail: '缓存 LLM 调用' }] }) },
+      { content: contrib('con', { risks: [{ claim: '内存可能涨', severity: 'medium', mitigation: '限上界' }] }) },
+      { content: contrib('syn') },
+      // ③ Lead 汇总
+      { content: '议会裁决已收到：加 LRU 缓存' },
+    ])
+
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '这个方案要不要做？召集议会审一下',
+      sessionId: 'lead_council',
+      logFile,
+      llm,
+      decision,
+      enableTeam: true,
+    })
+
+    // Lead 拿到了裁决（含席位提的条目）
+    expect(result.reply).toContain('LRU')
+
+    // ★ 席位是**真成员**：Root 日志里落了 team/member（证明复用 team 而非新建原语）
+    const log = await EventLog.restore(logFile)
+    const members = log.state.team.members.map((m) => m.name).sort()
+    expect(members).toEqual(['con', 'exp', 'syn'])
+
+    // 裁决经由 tool/result 回到 Lead（含风险留痕）
+    const toolResult = log.snapshot().find((e) => e.type === 'tool/result')
+    const text = toolResult?.type === 'tool/result' ? String(toolResult.output) : ''
+    expect(text).toContain('加 LRU 缓存')
+    expect(text).toContain('内存可能涨')
+
+    await decision.fiber.dispose()
+  })
+
+  it('议会裁决含否决警告时 Lead 能看到（blocking 不被吞）', async () => {
+    const dir = await tempDir()
+    setPeersDir(join(dir, 'peers'))
+    const logFile = join(dir, 'lead.jsonl')
+
+    const llm = sequencedLlm([
+      { toolCalls: [call('c1', 'convene_council', {
+        objective: '删掉所有测试',
+        seats: [
+          { authority: 'exp', charter: '扩张', pillar: 'expansion' },
+          { authority: 'guard', charter: '约束', pillar: 'constraint' },
+        ],
+      })] },
+      { content: contrib('exp') },
+      { content: contrib('guard', { challenges: [{ text: '会失去回归保护', severity: 'blocking' }] }) },
+      { content: '议会否决了这个方案' },
+    ])
+
+    const decision = new Context()
+    await new AgentRunner().run({
+      prompt: '审一下', sessionId: 'lead_veto', logFile, llm, decision, enableTeam: true,
+    })
+
+    const log = await EventLog.restore(logFile)
+    const toolResult = log.snapshot().find((e) => e.type === 'tool/result')
+    const text = toolResult?.type === 'tool/result' ? String(toolResult.output) : ''
+    expect(text).toMatch(/否决|blocking/i)
+    expect(text).toContain('会失去回归保护')
+
+    await decision.fiber.dispose()
+  })
+})

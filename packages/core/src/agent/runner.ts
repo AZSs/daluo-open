@@ -33,6 +33,7 @@ import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFile } from './team/peer.ts'
+import { createCouncilTool } from './council/tools.ts'
 
 export interface RunInput {
   prompt: string
@@ -317,6 +318,9 @@ export class AgentRunner {
         })
       }
       registry.registerMany(createTeamTools({ service: bound, caller: teamName, depth }))
+      // 议会审议（spec/council.md）：**长在 team 之上**——席位就是成员，
+      // 故仅在 enableTeam 时装配（否则 convened 的席位无从 spawn）。
+      registry.register(createCouncilTool({ service: bound, caller: teamName }))
     }
     // skill 工具（spec/skill.md）：有候选才装配（无技能 = 模型看不到，免空转）。
     // 只依赖 registry，来源（文件系统/远程/MCP）对 runner 透明。
