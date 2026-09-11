@@ -21,7 +21,7 @@
 | cron / schedule | ❌ 无 | 定时后台，产品壳阶段再说 |
 | skill 工具 + `/name` 斜杠 | ◐ CLI 无 skill | 大罗已有技能体系在宿主侧，内核无需 |
 | webfetch/websearch/codesearch | ◐ web_fetch ✅（批2 `4d980bf`，含 SSRF 防护）；web_search 待 provider；codesearch 不做 |
-| history / session-query（FTS 会话检索） | ❌ 无 | **工具对齐批3**：session_search（扫 JSONL 只读派生，不建索引——红线） |
+| history / session-query（FTS 会话检索） | ❌ 无 | **工具对齐批3**：session_search（扫 JSONL 只读派生，当前不建索引——**实现选择，非红线**，见 `spec/derived-index.md`） |
 | lsp 工具 / read 等触发 diagnostics | ✅ 有（`lsp` 工具 4 操作 + write/edit 后置诊断，均已接产品） | C3 完成 + 演进2 接产品 |
 | bash-background / PTY / terminal 六件 | ❌ 无 | **工具对齐批5**：bash run_in_background + task_output/stop（进程内 registry 豁免）；PTY/terminal 六件不做 |
 | run_code（PTC 隔离） | ❌ 无 | 沙箱内的代码执行，另行 |
@@ -29,7 +29,7 @@
 ## B. 记忆 / 上下文
 - ✅ 单层项目记忆（memory log append-only + fold，原则① 自洽延伸）≈ sirius project scope 简化。
 - ✅ compaction（LLM 摘要 + shadowed tool 清理）≈ sirius autoCompact/reactive。
-- ✅ **完整对齐记忆体系**（`2c9a03e`+`128f77e`+`43f657c`+`211673b`+`40a7c06`）：type 四类（claudecode）+ scope 三级（sirius）+ 有效性窗口/confidence/source（Tianshu）+ confidence 加权 + secret 脱敏 + turn-end 自动提取（auto_memory）。**仍缺**：BM25（daluo 用词元重叠 + confidence，不引 SQLite FTS——红线）、memory-rules glob 条件规则、semantic retrieval、dream/distill 巩固、max_per_type 截断。
+- ✅ **完整对齐记忆体系**（`2c9a03e`+`128f77e`+`43f657c`+`211673b`+`40a7c06`）：type 四类（claudecode）+ scope 三级（sirius）+ 有效性窗口/confidence/source（Tianshu）+ confidence 加权 + secret 脱敏 + turn-end 自动提取（auto_memory）。**仍缺**：BM25（daluo 用词元重叠 + confidence；不引 SQLite FTS 是**实现选择，非红线**——红线禁的是「当真相」，见 `spec/derived-index.md`）、memory-rules glob 条件规则、semantic retrieval、dream/distill 巩固、max_per_type 截断。
 
 ## C. 多 agent / 编排
 - ✅ subagent（独立 session/AgentRunner，A3）≈ actor run 同步 + task-bound。

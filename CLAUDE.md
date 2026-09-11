@@ -52,7 +52,7 @@
 - [红线] 禁止 result-sourced（先跑后落库）——事件先追加，投影后推导。
 - [红线] 禁止为决策点引入第二套 DI——唯一 DI 是 `@daluo/cordis`，不引 Effect-TS、不自实现分发器。
 - [红线] 禁止在 loop 里硬编码 overflow/compaction/fork/textLoop 分支——它们是 Step，不是 if。
-- [红线] 禁止 SQLite / 其他存储当事件真相——JSONL append-only 是唯一事件日志；搜索/索引只读派生，不存真相。
+- [红线] 禁止 SQLite / 其他存储**当事件真相**——JSONL append-only 是唯一事件日志；搜索/索引只读派生，不存真相。**注意**：禁的是「当真相」，不是「引入 SQLite」——只读派生索引（含 SQLite/FTS）是允许的可替换实现，判据「删掉它会不会丢信息」+ 约束见 `spec/derived-index.md`。claudecode 纯 JSONL，codex/dsh/Tianshu 均引 SQLite 但仅作派生投影；真正踩坑的只有 sirius-base（`session_events` 表成第二真相）与 sirius 主仓（SQLite 即唯一真相）。
 - [红线] 禁止伪造上游血统——注释里写「fork 自 @deepseek-ai/cordis@4.0.2 / 参考 dsh」是事实溯源，但不得出现「我们跟 dsh 一致」这种把参考当依赖的表述。
 - [红线] 事件契约（`SessionEvent` zod schema）是基座第一块石头，改它必须先改 spec + 测试。
 
