@@ -58,9 +58,20 @@ describe('classifyCliError', () => {
     expect(c.hint).toContain('DALUO_LLM_BASE_URL')
   })
 
-  it('timeout：AbortError → kind timeout exit 1 hint 含重试', () => {
+  // 原断言「AbortError → timeout」是错的（daluo 自审发现 #4）：Ctrl-C 中断也 abort 出 AbortError，
+  // 归 timeout 会让「用户主动中断」被打成「请重试」。现在单独归 interrupted（exit 130）。
+  it('interrupted：AbortError（用户中断）→ kind interrupted exit 130，不提示重试', () => {
     const err = new Error('This operation was aborted')
     err.name = 'AbortError'
+    const c = classifyCliError(err)
+    expect(c.kind).toBe('interrupted')
+    expect(c.exitCode).toBe(130)
+    expect(c.hint ?? '').not.toContain('重试')
+  })
+
+  it('timeout：TimeoutError → kind timeout exit 1 hint 含重试', () => {
+    const err = new Error('request timed out')
+    err.name = 'TimeoutError'
     const c = classifyCliError(err)
     expect(c.kind).toBe('timeout')
     expect(c.exitCode).toBe(1)
