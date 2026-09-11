@@ -40,22 +40,41 @@
   **daluo 的规模不同**（22 处 vs 200+），且 `tech-stack.md:28` 已定「fork 源码自己维护，不依赖上游节奏」，
   故该理由不适用。
 
-**🔴 已知限制：分发（`npm i -g`）需构建步骤**
+**🔴 分发需构建步骤 —— 已实现（2026-09-11）**
 
-Node **硬性拒绝剥离 `node_modules` 下的 `.ts`**：
+开发期可 Node 原生直跑 TS；**分发必须产出 `.js`**，因为 Node 硬性拒绝剥离 `node_modules` 下的 `.ts`：
+
 ```
 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING
 ```
-`npm i -g` 安装的 bin 正是 node_modules 下的真实路径 → **必死**。
 
 | 场景 | 结果 |
 |---|---|
 | 仓库内 `node packages/cli/src/run.ts` | ✅（workspace 符号链接被 realpath 出 node_modules） |
 | `npm link packages/cli` | ✅ |
-| `npm i -g`（分发） | ❌ 需先构建出 `.js` |
+| `npm i -g` / `npm install @daluo/cli` | ✅ **已通过装包验证** |
 
-**本仓当前无发布需求**，故构建步骤**未做**；将来要分发时加（`tsc` 或 esbuild 产出 `dist/`，bin 指向它）——
-与 claudecode/dsh 的做法一致。这是**已知且已记录**的缺口，非遗漏。
+**实现**（对齐 claudecode 的「单文件 bundle 后由 node 跑」，用 esbuild 而非 bun）：
+
+- `npm run build`（`scripts/build.ts`）：esbuild bundle `src/run.ts` → `packages/cli/dist/run.js`（约 371 KB）。
+- **外部化策略**：`node:*` 与**全部 workspace 包 dependencies 的并集**（zod/@standard-schema/spec/react/ink/ink-text-input）
+  走 external（由 npm 装，不 inline）。理由：inline 会让体积翻 3 倍，且同一依赖可能在宿主出现两份实例
+  （cordis 的 Context augmentation 会重复注册）。
+- **依赖自动提升**：`@daluo/*` 被 inline 进产物后，它们原本的 npm 依赖会变成**产物的直接 import**。
+  构建脚本据此**自动写回** `cli/package.json` 的 `dependencies`（防手写漂移）——`@daluo/*` 移到 devDependencies。
+- `bin` → `./dist/run.js`；`files: ["dist"]`（**src 不进包**，构建脚本会校验 tarball 内无 `.ts`/`.map`）。
+
+**`npm run verify:install`（`scripts/verify-install.ts`）—— 价值最高的一步**：
+
+`npm pack` → **仓库外**一次性 consumer（`file:` 指 tarball，其余依赖走 registry）→ `npm install` → 真跑 bin。
+对齐 dsh `verify-packed-install` 的两个关键做法：
+① **从 tarball 内部读 manifest**（不是读 checkout，否则验的是仓库状态而非发布物）；
+② **净化环境**（删 `NODE_OPTIONS`/`NODE_PATH`），避免宿主钩子或 checkout 里的东西替缺失文件顶班。
+
+> 该脚本在落地时**发现并修复了两个真实分发缺陷**（缺 `@daluo/*` 会 404、缺 `zod` 声明会 ERR_MODULE_NOT_FOUND）
+> ——workspace 符号链接会让开发期跑通，掩盖这些问题。这就是"真装真跑"不可省的原因。
+
+**未做的**（当前无发布需求）：npm publish 流程、版本管理、CI 发布流水线。`publishConfig.access` 已就位。
 
 ## 为什么 fork cordis 而不自研 / 不 npm 依赖
 

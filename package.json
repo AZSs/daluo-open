@@ -15,12 +15,15 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run check:erasable && npm test",
     "prepare": "husky",
-    "check:erasable": "node scripts/check-erasable.ts"
+    "check:erasable": "node scripts/check-erasable.ts",
+    "build": "node scripts/build.ts",
+    "verify:install": "node scripts/verify-install.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "husky": "^9.1.7",
     "typescript": "^5.6.0",
-    "vitest": "^3.0.0"
+    "vitest": "^3.0.0",
+    "esbuild": "^0.28.2"
   }
 }
