@@ -3,11 +3,11 @@
  * classifyCliError 纯函数（收 error，不碰 process）——注入可测。沿 error.cause 收集全部 message 再判定。
  */
 
-export type CliErrorKind = 'config' | 'corrupt' | 'network' | 'timeout' | 'usage' | 'unknown'
+export type CliErrorKind = 'config' | 'corrupt' | 'network' | 'timeout' | 'interrupted' | 'usage' | 'unknown'
 
 export interface ClassifiedCliError {
   kind: CliErrorKind
-  /** 稳定退出码：config=3 corrupt=4；usage=2（调用方直接打 usage）；network/timeout/unknown=1。 */
+  /** 稳定退出码：config=3 corrupt=4；usage=2（调用方直接打 usage）；interrupted=130（128+SIGINT）；network/timeout/unknown=1。 */
   exitCode: number
   /**
    * 用户可读的主信息（**覆盖** error.message）。缺省 undefined = 直接用 error.message。
@@ -44,13 +44,25 @@ function zodIssuesToUserMessage(error: unknown): string | undefined {
   return parts.length > 0 ? `配置有误：${parts.join('；')}` : undefined
 }
 
-/** 沿 cause 链收集全部 message（fetch 的 ECONNREFUSED 常在 cause 不在顶层 message）。 */
+/**
+ * 沿 cause 链收集全部 message（fetch 的 ECONNREFUSED 常在 cause 不在顶层 message）。
+ *
+ * **必须防环**：`Error.cause` 可以是任意值，自引用（`e.cause = e`）或环状链会让朴素 while 死循环
+ * ——daluo 自审自身代码时实测（真实输入，非臆测）。用 seen 集合 + 深度上限双保险。
+ */
+const MAX_CAUSE_DEPTH = 10
+
 function collectMessages(error: unknown): string[] {
   const out: string[] = []
+  const seen = new Set<unknown>()
   let cur: unknown = error
-  while (cur instanceof Error) {
+  let depth = 0
+  while (cur instanceof Error && depth < MAX_CAUSE_DEPTH) {
+    if (seen.has(cur)) break // 环（含自引用）
+    seen.add(cur)
     if (!out.includes(cur.message)) out.push(cur.message)
     cur = (cur as { cause?: unknown }).cause
+    depth += 1
   }
   return out
 }
@@ -78,12 +90,18 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
       hint: '日志文件损坏或版本过高。可忽略（重新 run/chat）或删除对应 .jsonl 重建——见 daluo ls 标注 [corrupt]。',
     }
   }
-  // timeout：AbortError / 显式超时
-  if (name === 'AbortError' || name === 'TimeoutError' || /timeout|timed out|aborted/i.test(text)) {
+  // interrupted：用户主动中断（Ctrl-C → AbortController.abort('user-interrupt')）。
+  // **必须与 timeout 分开**：中断是用户意图，提示「可重试」是误导（自审 #4）。
+  const isUserInterrupt = /user-interrupt/.test(text) || /This operation was aborted/i.test(text)
+  if (isUserInterrupt) {
+    return { kind: 'interrupted', exitCode: 130 } // 130 = 128 + SIGINT，shell 惯例
+  }
+  // timeout：显式超时（TimeoutError / 超时文案）——不含 AbortError（那可能是用户中断，见上）
+  if (name === 'TimeoutError' || /timeout|timed out/i.test(text)) {
     return {
       kind: 'timeout',
       exitCode: 1,
-      hint: '请求超时。可重试，或调大超时（环境 API_TIMEOUT_MS）。',
+      hint: '请求超时，可重试。若持续超时，检查网络到 DALUO_LLM_BASE_URL 的连通性。',
     }
   }
   // network：fetch 失败 / 连接
@@ -94,5 +112,6 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
       hint: '网络/连接失败。检查网络与 DALUO_LLM_BASE_URL。',
     }
   }
-  return { kind: 'unknown', exitCode: 1, hint: msg }
+  // hint 不重复 message——否则输出「daluo: X」+「提示：X」同一句打两遍（自审 #9）
+  return { kind: 'unknown', exitCode: 1 }
 }
