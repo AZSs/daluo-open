@@ -96,7 +96,7 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 
 ## 演进路径：完整对齐记忆体系（codex + dsh + claudecode + sirius）
 
-> 决策（2026-09-10）：**完整对齐记忆能力面**，锚点覆盖四个参考上游（对齐语义，保持 daluo 原则① JSONL append-only + fold，不引 SQLite FTS / .md 文件）。前版「category 三层（fact/skill/scenario）」是拍脑袋的"内容类型"，与上游真实维度不符——改为对齐上游的**正交维度**。
+> 决策（2026-09-10）：**完整对齐记忆能力面**，锚点覆盖四个参考上游（对齐语义，保持 daluo 原则① JSONL append-only + fold；当前记忆检索用词元重叠打分，**不引 SQLite FTS 是实现选择而非红线**——红线禁的是「当真相」，派生索引约束见 `spec/derived-index.md`；亦不引 .md 文件形态）。前版「category 三层（fact/skill/scenario）」是拍脑袋的"内容类型"，与上游真实维度不符——改为对齐上游的**正交维度**。
 
 ### 上游语义对照
 

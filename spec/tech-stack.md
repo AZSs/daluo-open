@@ -12,7 +12,7 @@
 | 测试 | **vitest** | sirius-base 用法、TS 原生。不用 bun:test（bun 绑定）、不用 node:test（生态薄） |
 | 插件化/DI | **fork `@deepseek-ai/cordis@4.0.2` → `@daluo/cordis`**（含 `@daluo/cosmokit`） | 三原则的"决策点经 ctx"最小落点是 `ctx.waterfall`/`ctx.plugin`/`ctx.inject`，cordis 全都有且被 dsh 验证。**不 npm 依赖**——fork 进来自己维护（sirius 主仓 vendor Cordis 是正确方向，sirius-base 用 npm 包是错误——breaking change 卡死） |
 | 事件契约 | **zod `SessionEvent`（自研字段，非复刻）** | 两仓都用 zod。字段自己设计，参考 dsh 语义不照抄 |
-| 持久化 | **JSONL append-only（事件日志唯一真相）** | sirius-base 初衷 JSONL、实际偏离到 SQLite（session_events 表 = 第二份真相）。**禁止 SQLite 当真相**。搜索/索引必须是只读派生投影，不存真相 |
+| 持久化 | **JSONL append-only（事件日志唯一真相）** | sirius-base 初衷 JSONL、实际偏离到 SQLite（session_events 表 = 第二份真相）。**禁止 SQLite 当真相**——注意禁的是「当真相」而非「引入」：只读派生索引是允许的可替换实现。搜索/索引必须是只读派生投影，不存真相（判据 + 约束 C1–C7 见 `spec/derived-index.md`） |
 | LLM transport | **自研（fetch + eventsource-parser）** | 内核定位→自研。不引 AI SDK（20+ 包太重）。overflow/错误分类必须自研掌控 |
 | 编排 | **声明式 steps[] 步进调度器** | sirius-base 与主仓都犯的债：loop 硬编码 overflow/compaction/fork/textLoop 分支。分支必须是 Step 不是 if |
 | 工具系统 | 最小集起步（bash/read/write）→ 按需长 | 第一天能读改跑代码即可，不铺 50+ 工具（sirius-base 承诺 50+ provider 没兑现=空壳债） |
