@@ -1,7 +1,7 @@
 # B1 CLI 完整形态（会话列表 + 错误分类 + 参数完善）
 
 > 状态：**accepted（实现验证 2026-09-09）**。roadmap 阶段 B B1——产品壳第一块。从「run/chat 单会话薄壳」到「能管理多会话的 CLI」。
-> 完成判据（roadmap）：**CLI 能管理多会话**（`daluo ls` 列出历史会话 + 输出 logFile 供 `chat --resume` 续跑）。自审：产品壳真用上内核能力（ls 摘要经 EventLog.restore fold 态，非空壳重造）。
+> 完成判据（roadmap）：**CLI 能管理多会话**（`daluo ls` 列出历史会话 + 输出 logFile 供 `chat --resume` 续跑）。自审：产品壳真用上核心能力（ls 摘要经 EventLog.restore fold 态，非空壳重造）。
 
 ## Problem Statement
 
@@ -20,7 +20,7 @@ s-1690000000001.jsonl  会话 s-1690000000001   3 事件  2026-09-09T09:30  「�
 ```
 
 - 每会话：logFile（basename）、sessionId、事件数、lastActive（mtime）、摘要（fold 态末条消息——user 原句或 assistant 文本，截断）。
-- **摘要经 `EventLog.restore` fold 态取**（真用内核——不是自己 parse JSONL 拼凑）；单个会话损坏（restore throw）→ 标 `[corrupt]` 继续列其他，不中断整表。
+- **摘要经 `EventLog.restore` fold 态取**（真用核心——不是自己 parse JSONL 拼凑）；单个会话损坏（restore throw）→ 标 `[corrupt]` 继续列其他，不中断整表。
 - sort：lastActive desc。无会话 → 提示「无历史会话（.daluo/sessions 空）」。
 - ls 输出 logFile 名供 `daluo chat --resume <logFile>` 续跑——闭环「管理多会话」。
 
@@ -65,5 +65,5 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 
 ## Further Notes
 
-- **真用内核**：ls 摘要经 EventLog.restore（fold/snapshot/state），不是空壳重造解析；corrupt 单会话容错是管理视图该有的韧性（ls 不该被一个坏会话炸掉整表）。
+- **真用核心**：ls 摘要经 EventLog.restore（fold/snapshot/state），不是空壳重造解析；corrupt 单会话容错是管理视图该有的韧性（ls 不该被一个坏会话炸掉整表）。
 - 防糊弄：ls 测试断言「会话 A 的摘要 = A 会话 fold 态末条消息」，证明真从日志重放而非假列。

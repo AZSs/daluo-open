@@ -50,13 +50,13 @@
 
 ## 待办（新功能）
 
-### 内核补全
+### 核心补全
 - [x] **compaction / 长会话上下文裁剪** — `spec/compaction.md`：契约加 compaction/summary 事件 + fold 折叠 + compactSession 触发原语
   - schema.ts 加 CompactionSummarySchema（演进加入，session-event.md 演进节同步）
   - fold.ts foldEvent 加 compaction/summary case（messages=[摘要]+保留窗口、清 shadowed toolCalls）
   - session/compaction.ts：compactSession + ruleSummary + shadowedToolIds
   - 4 用例全绿（schema 3 + fold/集成 + 触发）；契约演进防线仍绿
-  - chat/runner 接入自动压缩触发策略——后续（内核能力已交付）
+  - chat/runner 接入自动压缩触发策略——后续（核心能力已交付）
 - [x] **流式 SSE（completeStream）** — `spec/streaming.md`，commit `2940dcf`：手写 SSE 解析 + onDelta 回调 + 聚合返回
   - 6 用例全绿 + 真实流式冒烟；delta 仅回调不外发；CLI/TUI 流式渲染待 UI
 - [x] **并行工具执行** — `spec/parallel-tools.md`，commit `2fa4817`：tool-dispatch 执行并行（Promise.all）+ append 串行（seq 单调）
@@ -123,7 +123,7 @@
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
-  - daluo ls：listSessions 列历史会话（fold 态末条消息摘要，真用内核）+ lastActive desc + 单会话损坏 [corrupt] 容错
+  - daluo ls：listSessions 列历史会话（fold 态末条消息摘要，真用核心）+ lastActive desc + 单会话损坏 [corrupt] 容错
   - classifyCliError：config(exit 3)/corrupt(4)/network(1)/timeout(1)/unknown(1)，沿 error.cause 判定；顶层 catch 打 hint + exit code
   - usage exit 2；cli-shared 抽 daluoDirOf/sessionsDirOf；ls.test 9 + errors.test 6 全绿
 - [x] **B2 TUI / B3 server**（product-v1 换壳生长点）：B2 ink 交互面板 `0a338c1`（spec/roadmap B2 节，含 `daluo tui` headless）；B3 server 最小 HTTP 壳 `118e260`（spec/b3-server.md，外部可调 agent 会话 + /sessions 列表）

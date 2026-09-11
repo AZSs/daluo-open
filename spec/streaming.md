@@ -25,11 +25,11 @@ _Avoid_: 把 delta 当事件真相（增量是过程态，非会话真相）。
 
 ## User Stories
 
-1. 作为内核，我想 completeStream 请求 stream:true 逐块收响应，以便文字实时出。
+1. 作为核心，我想 completeStream 请求 stream:true 逐块收响应，以便文字实时出。
 2. 作为 UI 作者，我想 onDelta 收到每个内容片段，以便逐字渲染。
-3. 作为内核，我想流式结束聚合出完整 LlmResponse，以便与 tool 循环/现有逻辑兼容（流式完还要看 tool_calls）。
-4. 作为内核，我想 reasoning_content 增量与 content 增量分开回调/聚合，以便 UI 分别处理（思维链 vs 正文）。
-5. 作为内核，我想流式后仍能拿到 tool_calls（tool 循环需要），以便流式 assistant 消息也能驱动工具。
+3. 作为核心，我想流式结束聚合出完整 LlmResponse，以便与 tool 循环/现有逻辑兼容（流式完还要看 tool_calls）。
+4. 作为核心，我想 reasoning_content 增量与 content 增量分开回调/聚合，以便 UI 分别处理（思维链 vs 正文）。
+5. 作为核心，我想流式后仍能拿到 tool_calls（tool 循环需要），以便流式 assistant 消息也能驱动工具。
 
 ## Implementation Decisions
 

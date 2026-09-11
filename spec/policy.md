@@ -21,7 +21,7 @@ _Avoid_: 把策略硬编码进工具 run（工具是无权限概念的可替换�
 1. 作为用户，我想 agent 只读写我指定的工作目录，以便它不乱碰系统文件。
 2. 作为用户，我想 agent 不能执行危险命令（rm -rf /、格式化等），以便降低破坏风险。
 3. 作为 agent，我想被拒时收到 error result 而非中断，以便换个允许的路径/命令继续。
-4. 作为内核，我想权限策略经 before/tool 决策点挂载，以便不入侵工具实现、可插拔可替换。
+4. 作为核心，我想权限策略经 before/tool 决策点挂载，以便不入侵工具实现、可插拔可替换。
 
 ## Implementation Decisions
 
@@ -46,7 +46,7 @@ createPolicy({ cwd, forbiddenCommands }): (call) => PendingToolCall
 
 ### 3. 挂载形态
 
-policy 是普通函数，用户/内核装配时：
+policy 是普通函数，用户/核心装配时：
 ```ts
 decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 ```

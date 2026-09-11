@@ -5,7 +5,7 @@
 
 ## Problem Statement
 
-schema/fold/storage 是三个独立模块：契约定义事件、fold 投影内存数组、storage 读写文件。但没有东西把「append 一个事件 → 落盘 → 当前会话态」串成一个对象。内核需要一个**会话级事件日志**：追加即持久、随时可取当前 fold 态、崩溃后能从磁盘恢复。
+schema/fold/storage 是三个独立模块：契约定义事件、fold 投影内存数组、storage 读写文件。但没有东西把「append 一个事件 → 落盘 → 当前会话态」串成一个对象。核心需要一个**会话级事件日志**：追加即持久、随时可取当前 fold 态、崩溃后能从磁盘恢复。
 
 ## Solution
 
@@ -21,12 +21,12 @@ _Avoid_: 用 events.length 代替（seq 从 1 起，length 从 0 起，restore �
 
 ## User Stories
 
-1. 作为内核，我想 `EventLog.create(file)` 得到一个空会话日志，以便从零追加首个事件（通常 session/created，seq 1）。
-2. 作为内核，我想 `log.append(event)` 校验 seq 单调（=== lastSeq+1）后落盘并增量 fold，以便当前态始终反映已持久化的事件。
-3. 作为内核，我想 `log.state` 返回当前 FoldedSession，以便渲染/决策读当前态不碰磁盘。
-4. 作为内核，我想 `log.restore(file)` 读磁盘全量重放回到崩溃前同态，以便续跑。
-5. 作为内核，我想 append seq 不单调时 throw，以便调用方构造错 seq 立刻红（不静默覆盖）。
-6. 作为内核，我想内存态与全量重放等价有测试保证，以便增量缓存不偏离真相。
+1. 作为核心，我想 `EventLog.create(file)` 得到一个空会话日志，以便从零追加首个事件（通常 session/created，seq 1）。
+2. 作为核心，我想 `log.append(event)` 校验 seq 单调（=== lastSeq+1）后落盘并增量 fold，以便当前态始终反映已持久化的事件。
+3. 作为核心，我想 `log.state` 返回当前 FoldedSession，以便渲染/决策读当前态不碰磁盘。
+4. 作为核心，我想 `log.restore(file)` 读磁盘全量重放回到崩溃前同态，以便续跑。
+5. 作为核心，我想 append seq 不单调时 throw，以便调用方构造错 seq 立刻红（不静默覆盖）。
+6. 作为核心，我想内存态与全量重放等价有测试保证，以便增量缓存不偏离真相。
 
 ## Implementation Decisions
 
@@ -82,7 +82,7 @@ async append(event: SessionEvent): Promise<void>
 
 ### 5. 模块化边界
 
-只做单会话闭环。多 session 目录管理、seq 由内核外分配器接管、compaction/截断恢复——后续模块。EventLog 是「append 方已构造好带 seq 事件」的校验 + 组装（Q1：调用方传完整事件）。
+只做单会话闭环。多 session 目录管理、seq 由核心外分配器接管、compaction/截断恢复——后续模块。EventLog 是「append 方已构造好带 seq 事件」的校验 + 组装（Q1：调用方传完整事件）。
 
 ## Testing Decisions
 

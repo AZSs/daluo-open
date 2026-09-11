@@ -28,7 +28,7 @@ _Avoid_: `next(modified)` 传参改值（会丢改值——cordis waterfall 的 
 2. 作为 plugin 作者，我想 `ctx.on('before/request', () => { throw new Error('blocked') })` 短路请求，以便实现权限/门禁。
 3. 作为 plugin 作者，我想 `ctx.on('before/tool', (call) => ({ ...call, input: 改写 }))` 在工具执行前改参数，以便实现沙箱/改写。
 4. 作为 plugin 作者，我想 `ctx.on('on/error', (err) => ({ kind: 'handled' }))` 在错误上抛前吞掉（return handled 即不传播），以便实现重试/降级。
-5. 作为内核，我想决策点经 cordis ctx.waterfall 派发，以便零自研分发器、plugin 挂载有生命周期。
+5. 作为核心，我想决策点经 cordis ctx.waterfall 派发，以便零自研分发器、plugin 挂载有生命周期。
 
 ## Implementation Decisions
 

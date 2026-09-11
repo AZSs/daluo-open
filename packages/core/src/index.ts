@@ -1,5 +1,5 @@
 /**
- * 大罗内核入口。
+ * 大罗核心入口。
  *
  * 已实现能力：
  * - re-export @daluo/cordis 的 Context/Service（vendor 改名后跨包引用基座，smoke 验证）。

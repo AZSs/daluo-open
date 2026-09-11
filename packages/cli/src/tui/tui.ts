@@ -1,7 +1,7 @@
 /**
  * daluo TUI（B2）：入口——
  * `daluo tui "<prompt>"` = 一次性 headless（无 tty，供冒烟/自动化，纯行输出）；
- * `daluo tui` = 交互面板（官方 ink 渲染，react-reconciler；壳可依赖、内核自研）。
+ * `daluo tui` = 交互面板（官方 ink 渲染，react-reconciler；壳可依赖、核心自研）。
  * 流式统一走 AgentRunner stream（onAssistantText）→ screen 模型 applyStreamDelta/finishAssistant。
  */
 import { existsSync } from 'node:fs'

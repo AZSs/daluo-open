@@ -1,7 +1,7 @@
 /**
  * ink TUI App（B2，复刻 claudecode 单列消息流语义）：header + 滚动消息 + 流式 assistant 尾 + 底部输入。
  * 数据模型复用 tui/screen.ts（纯函数，可测）；流式经 runner.onAssistantText → applyStreamDelta 逐 delta 进模型。
- * 用官方 ink（react-reconciler），不手写 raw 键解析/渲染；交互壳可依赖，内核仍自研。
+ * 用官方 ink（react-reconciler），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
  */
 import { createElement as h } from 'react'
 import { useState } from 'react'

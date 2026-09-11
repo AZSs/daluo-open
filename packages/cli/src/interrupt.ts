@@ -1,7 +1,7 @@
 /**
  * 主会话中断控制器（spec/agent-complete.md G1）：把 SIGINT 语义收敛成「一次中断当前 turn，两次退出」。
  *
- * 背景：内核侧 signal 早已贯通（runner → scheduler → request-step 的 LLM 调用 + tool-dispatch 的工具执行），
+ * 背景：核心侧 signal 早已贯通（runner → scheduler → request-step 的 LLM 调用 + tool-dispatch 的工具执行），
  * 但 CLI 三个入口都不传 signal，且只有 tui 注册了 SIGINT（且是直接退出）——长 turn 无法优雅中断。
  *
  * 关键契约：**signal 每 turn 换新**。AbortSignal 一旦 aborted 永不复位，跨 turn 复用会让

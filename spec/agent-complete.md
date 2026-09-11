@@ -34,7 +34,7 @@
 
 **后果**：长 turn 无法中断。Ctrl-C 直接打死进程——日志虽在、可 `--resume`，但当前 turn 输出与**正在执行的工具**全丢（可能留下半执行的写操作）。
 
-**落地**：内核侧 signal 早已贯通（`runner.ts:89,256` → `scheduler.ts:62` → `request-step.ts:171,190` 的 LLM 调用 + `tool-dispatch.ts:181` 的工具执行），**缺的只是 CLI 接线**。新增 `cli/src/interrupt.ts` `InterruptController`：
+**落地**：核心侧 signal 早已贯通（`runner.ts:89,256` → `scheduler.ts:62` → `request-step.ts:171,190` 的 LLM 调用 + `tool-dispatch.ts:181` 的工具执行），**缺的只是 CLI 接线**。新增 `cli/src/interrupt.ts` `InterruptController`：
 
 - **语义**：一次 Ctrl-C 中断当前 turn（abort signal → agent 优雅收尾落 `end` 事件 → 回提示符），连按两次（或空闲态）退出。对齐 claudecode 手感。
 - **关键契约**：`signal` **每 turn 换新**（`beginTurn()`）。AbortSignal 一旦 aborted 永不复位，跨 turn 复用会让第一次中断后所有 turn 一开始就空跑。
@@ -49,7 +49,7 @@
 
 **落地**：
 
-- **内核**：`StepContext` 增 `onToolCall`/`onToolResult`（`scheduler.ts`）；`tool-dispatch.ts` 在 `executeCall` 内触发——**含早退分支**（deny/ask 拒/dedupe/未注册），用统一 `finish()` 收口保证 call/result 配对不丢。`toolCallSummary()` 抽参数摘要（优先 path/command/pattern/query 等可辨识字段，截断 120 字符防刷屏）。
+- **核心**：`StepContext` 增 `onToolCall`/`onToolResult`（`scheduler.ts`）；`tool-dispatch.ts` 在 `executeCall` 内触发——**含早退分支**（deny/ask 拒/dedupe/未注册），用统一 `finish()` 收口保证 call/result 配对不丢。`toolCallSummary()` 抽参数摘要（优先 path/command/pattern/query 等可辨识字段，截断 120 字符防刷屏）。
 - **成败判定**：`ok = !('error' in output)` —— 失败也外发（**不静默**），用户能看到哪一步出错。
 - **runner** 透传（与 `onAssistantText` 同层，均可选）。
 - **CLI 消费**：chat 打印 `⚙ tool summary`（失败打 `⚠`）；**TUI 接上 `pushTool`**——那个此前零调用的死 API 现在真的被喂数据了（`app.ts` 的 `run` 回调增第三参 `onTool`）。

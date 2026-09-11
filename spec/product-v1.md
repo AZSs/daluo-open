@@ -36,7 +36,7 @@
 ```
 已跑通        契约 → fold → JSONL 存储
                  ↑ EventLog 拼接层（append→load→fold 闭环）
-内核补全      steps 调度器 · 决策点体系 · LLM transport
+核心补全      steps 调度器 · 决策点体系 · LLM transport
                  ↓ 三判据验证
 v1 产品       @daluo/cli：真实 session + 真实 LLM + bash/read/write
                  ↓ 换壳生长点
@@ -46,7 +46,7 @@ v1 产品       @daluo/cli：真实 session + 真实 LLM + bash/read/write
 ```
 
 - 只依赖下层已跑通，不跳层。
-- 预估：内核最小可跑闭环 ≈ 2-4 周全职；完整产品按月计，范围待内核闭环后另定。
+- 预估：核心最小可跑闭环 ≈ 2-4 周全职；完整产品按月计，范围待核心闭环后另定。
 
 ## Out of Scope（v1）
 

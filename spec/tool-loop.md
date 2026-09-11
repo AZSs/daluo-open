@@ -24,10 +24,10 @@ AgentRunner 目前只会纯文本对话：request step 把 user prompt 喂 LLM �
 ## User Stories
 
 1. 作为 agent，我想 LLM 需要读文件时能返回 read_file 的 tool_call，以便工具被执行。
-2. 作为内核，我想 request step 见 tool_calls 就去 tool-dispatch（游标回归），以便循环表达在 step 不在 for。
+2. 作为核心，我想 request step 见 tool_calls 就去 tool-dispatch（游标回归），以便循环表达在 step 不在 for。
 3. 作为 agent，我想工具结果 append 成 tool/result 事件并回传 LLM（tool role），以便 LLM 看结果继续。
-4. 作为内核，我想给 LLM 传 tools 声明（name/description/parameters schema），以便 LLM 知道能调什么。
-5. 作为内核，我想 tool 循环有最大轮护栏，以便不无限调工具。
+4. 作为核心，我想给 LLM 传 tools 声明（name/description/parameters schema），以便 LLM 知道能调什么。
+5. 作为核心，我想 tool 循环有最大轮护栏，以便不无限调工具。
 
 ## Implementation Decisions
 
