@@ -1,6 +1,8 @@
 # sirius × daluo 能力对照（施工清单）
 
 > 状态：**active（2026-09-09 实读本地 sirius/sirius-base 能力文档建立，非概括）**。作为「照着 sirius 一个一个干」的施工依据——替换 roadmap 阶段 C 的概括性 C1–C4 为真实清单驱动的队列。来源：子代理实读 `~/Documents/myproject/sirius`（README/CLAUDE/specs/*/docs/use/*）+ `sirius-base`（spec/*）。daluo 只做**能力语义对齐**，不复刻实现。
+>
+> **复核记录**：2026-09-11 逐项对照源码修正 A/D/H 面滞后条目（表格曾与实际分叉）。修正项：multiedit、plan 工具对、session_search（含 FTS 索引）、bash-background、actor 异步、memory scope 三级、secret 脱敏、question 原语——这些**均已实现**，表格却仍标「计划中/❌/缺口」。教训：批量完成后须回头同步表格，仅更新 TODO 不够。
 
 ## 对照口径（防走偏）
 - sirius 是宿主产品（工具/session/TUI/server/provider 全有，内部走 SDK/engine 契约）；sirius-base 是事件溯源内核重构版（很多项 ⚠️ 简化 / ❌ 缺失）。
@@ -10,20 +12,20 @@
 | sirius 项 | daluo 状态 | 备注 |
 |---|---|---|
 | read/write/edit/grep/glob/bash | ✅ 有（read-first 门/edit 唯一匹配对齐） | bash 无 sandbox 装配（见 D） |
-| multiedit / apply_patch / notebook | ◐ multiedit 计划中 | **工具对齐批3**：multiedit；apply_patch/notebook 不做（claudecode 亦无 MultiEdit，Edit replace_all 覆盖） |
+| multiedit / apply_patch / notebook | ✅ multiedit（批3 `73d783c`） | apply_patch/notebook 不做（claudecode 亦无 MultiEdit，Edit replace_all 覆盖） |
 | tool_search（延迟工具 schema） | 缺口 | daluo 工具少，暂不需 deferred |
-| task（生命周期+progress.md） | ◐ todo_write（批2 `34d6ac5`，todo/update 事件） | goal 在批4；progress.md 不做 |
-| actor（subagent run/spawn/status/…） | ◐ subagent 工具（run 同步） | spawn 异步/wait/cancel/send 缺口 |
+| task（生命周期+progress.md） | ◐ todo_write（批2 `34d6ac5`，todo/update 事件）+ goal（批4 `720f857`） | progress.md 不做 |
+| actor（subagent run/spawn/status/…） | ✅ subagent_run 同步 + **异步 spawn/query/stop/send**（批7-9 `b34f554` 等，`spec/async-subagent.md`） | 见 C 面 |
 | workflow（脚本并行 fan-out） | ✅ 有（批6，`spec/workflow.md`） | **声明式 DAG + 确定性调度 + 事件溯源**（对齐 dsh agent-team，非脚本 fan-out——脚本违反三原则③） |
-| plan_enter/plan_exit | ❌ 无 | **工具对齐批4**：plan/exit_plan_mode（工具对 + 只读策略门）；goal 驱动循环仍不做（A2 保持） |
+| plan_enter/plan_exit | ✅ enter_plan_mode/exit_plan_mode（批4 `720f857`，工具对 + 只读策略门） | goal 驱动循环仍不做（A2 保持） |
 | question / ask_user_question | ✅ ask_user_question（批2 `f2588f5`，askQuestion 通道 + chat readline） | tui/server 通道留 Out of Scope |
-| memory search（四 scope） | ◐ remember/recall（project 单 scope） | global/session/cc + 巩固缺口（分层栈演进路径已记 spec/a4） |
+| memory search（四 scope） | ◐ remember/recall（scope 三级 project/global/session，`128f77e`） | cc scope + 巩固缺口（分层栈演进路径已记 spec/a4） |
 | cron / schedule | ❌ 无 | 定时后台，产品壳阶段再说 |
 | skill 工具 + `/name` 斜杠 | ◐ CLI 无 skill | 大罗已有技能体系在宿主侧，内核无需 |
 | webfetch/websearch/codesearch | ◐ web_fetch ✅（批2 `4d980bf`，含 SSRF 防护）；web_search 待 provider；codesearch 不做 |
-| history / session-query（FTS 会话检索） | ❌ 无 | **工具对齐批3**：session_search（扫 JSONL 只读派生，当前不建索引——**实现选择，非红线**，见 `spec/derived-index.md`） |
+| history / session-query（FTS 会话检索） | ✅ session_search（批3 `af135a6`）+ **FTS5 派生索引**（`d8fefb4`，`spec/derived-index.md` 首个实例） | n-gram 短语查询解中文分词（严格强于 dsh unicode61），默认开启 + fail-soft |
 | lsp 工具 / read 等触发 diagnostics | ✅ 有（`lsp` 工具 4 操作 + write/edit 后置诊断，均已接产品） | C3 完成 + 演进2 接产品 |
-| bash-background / PTY / terminal 六件 | ❌ 无 | **工具对齐批5**：bash run_in_background + task_output/stop（进程内 registry 豁免）；PTY/terminal 六件不做 |
+| bash-background / PTY / terminal 六件 | ◐ bash run_in_background + task_output/task_stop（批5 `82da0a1`，进程内 registry 豁免） | PTY/terminal 六件不做 |
 | run_code（PTC 隔离） | ❌ 无 | 沙箱内的代码执行，另行 |
 
 ## B. 记忆 / 上下文
@@ -46,11 +48,11 @@
 | Action 三态 **allow/ask/deny** | ✅ 三态（`605367a` C1：PolicyAsk 哨兵 + chat confirm 通道 + 无通道 fail-safe deny）；session allow 记忆/HTTP permission 通道留触发场景 |
 | Profile 三档（read-only/workspace/danger-full） | ✅ 三档（`1aedcb3` 回炉4：profile gate + bash_rules DSL） |
 | bash_rules DSL（program/args first-match） | ✅ 有（`1aedcb3` 回炉4：token 前缀 first-match DSL） |
-| question 交互原语 + PermissionAsk hook | ◐ 权限 ask 通道 C1 已做；通用 question 原语批2 |
+| question 交互原语 + PermissionAsk hook | ✅ 权限 ask 通道（C1 `605367a`）+ 通用 question 原语（批2 `f2588f5`） |
 | 沙箱 OS 级（seatbelt/landlock/bwrap）+ 三态探测 + escalation 审批 | ◐ seatbelt/darwin 真跑 + **linux bwrap 计划器 ✅（C4 `f3337a0`，spec/sandbox.md 演进）**；escalation 审批 ✅（`agent/escalation.ts`：ProfileEscalation + escalate 工具 + policy getProfile，低档起步运行时升级） | |
 | Safe Zone / protected-paths / dangerous-commands | ◐ DEFAULT_FORBIDDEN 近似 |
 | webfetch SSRF 防护 | ✅（批2 `4d980bf`：私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding） | |
-| memory secret 脱敏 | ❌ | 引外部输入时补 |
+| memory secret 脱敏 | ✅ 有（`211673b` Phase 4/5：`memory/scrub.ts` regex 脱敏 api_key/secret/password/token/auth） |
 | Guardian LLM 兜底审批 | ✅ 有（`agent/guardian.ts`，对齐 codex guardian：高风险工具 edit/write/multiedit/bash 执行前只读 LLM 审查，三态 approve/deny/review + 断路器 fail-closed） | escalation 审批后续 |
 
 ## E. Provider
@@ -68,7 +70,7 @@
 - skill/memory-rules 宿主侧已有。
 
 ## H. 代码理解
-- ◐ LSP 工具 + diagnostics 已接产品（C3 + 演进2，2026-09-10）；**缺**：formatter、codemap 语义图、session FTS 检索（session FTS 在工具对齐批次 3 计划内）。
+- ◐ LSP 工具 + diagnostics 已接产品（C3 + 演进2，2026-09-10）；session FTS 检索 ✅（`d8fefb4`）；**缺**：formatter、codemap 语义图。
 
 ## I. 其他
 - 事件溯源内核 ✅（daluo 三原则 = sirius-base 同源）。
@@ -82,6 +84,7 @@
 3. ~~**Guard：doom_loop 真实接入**~~ **✅ 完成**（`agent/repeat-reminder.ts`，spec/repeat-reminder.md）——对齐 **dsh `dsh-repeat-tool-reminder`**（sirius-base 为二次对齐）：连续相同工具调用（同工具 + 规范化同参数）在阈值 `[3,5,8]` 处逐级提醒（gentle→detailed），advisory 只提醒不否决。**注：是工具调用重复检测，非文本重复（text-loop）**——后者依赖多段生成，与「单轮即停」设计取舍冲突，不接（sirius `refactor-loop-text-loop.md` 对应能力）。
 4. ~~**bash_rules DSL / Profile 三档**~~ **✅ 完成**（`a359db7`，spec/policy.md 演进）——DEFAULT_FORBIDDEN 拆分为 program 规则（token 前缀防参数重排）+ 字符串兜底，规则恒生效 deny 优先；workspace 文件写降 ask。
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4` + 演进2 `741a2f1`/`ba05e29`，`spec/c3-lsp.md`）——lsp 单工具 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态；write/edit 后置诊断注入；**演进2：`lsp` 工具接产品 + 单 manager 收敛（工具与诊断 probe 共享 server 进程）**。IDE bridge/callHierarchy/workspaceSymbol/自动装 server Out of Scope。
-6. 记忆分层/巩固、actor spawn、cron、Telemetry/Eval——各按触发场景，不铺空壳。
+6. ~~**工具对齐批1-9**~~ **✅ 全部完成**——批1 基础工具、批2 进度+交互+网络、批3 编辑+会话检索、批4 计划模式+目标、批5 后台任务、批6 workflow、批7-9 subagent 异步编排；另有回炉1-5（llm/工具语义/compaction/policy/memory recall）+ 记忆完整对齐 + Guardian + escalation + repeat-reminder + **派生索引**（`d8fefb4`）。
+7. 余下为**有外因或待触发**项（非债）：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop——各按触发场景，不铺空壳。
 
 > 每项：spec 先行（带 sirius 出处锚点 + 判据 + 自审）→ tdd → 真跑 → 从本清单移除。
