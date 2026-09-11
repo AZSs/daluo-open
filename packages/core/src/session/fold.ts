@@ -30,7 +30,7 @@ export interface ToolCallState {
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
 export interface FoldedTeam {
   /** 花名册（扁平，名字唯一；含 provisioning/failed 占位）。 */
-  members: { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' | 'released' }[]
+  members: { name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }[]
   /** 收件箱已读游标（成员名 → 已消费前缀长度）。 */
   inboxCursors: Map<string, number>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
@@ -199,8 +199,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
         return rejectTeam(state, `成员 "${event.member.name}" 首现 phase 必须是 provisioning（收到 ${event.member.phase}）`)
       }
       if (prior) {
-        if (prior.context !== event.member.context) {
-          return rejectTeam(state, `成员 "${event.member.name}" 的身份字段 context 不可变（${prior.context} → ${event.member.context}）`)
+        if (prior.context !== event.member.context || prior.kind !== event.member.kind) {
+          return rejectTeam(
+            state,
+            `成员 "${event.member.name}" 的身份字段不可变（context/kind：${prior.context}/${prior.kind} → ${event.member.context}/${event.member.kind}）`,
+          )
         }
         // 合法跃迁：
         // - `provisioning → active | failed`（启动结果）

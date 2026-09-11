@@ -297,6 +297,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 |---|---|---|
 | `maxMembers` | 8 | 成员上限（含失败者占位——对齐 dsh「failed member permanently consumes its slot」） |
 | `maxTasks` | 256 | 活跃任务上限 |
+| `councilSeats` | 8 | **议会席位上限（独立配额）** —— 席位常驻、可积累上下文，是**长期资源承诺**；临时成员按需消耗。两者**互不挤占**（用户定 A 方案） |
 | `teamDepth` | 1 | 组队深度（peer 不能再组队） |
 
 ## Out of Scope

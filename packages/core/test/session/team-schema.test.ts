@@ -14,26 +14,26 @@ describe('team/member 契约与投影', () => {
   it('parse 通过 + fold 进 roster（生命周期：provisioning → active）', () => {
     // 单条 active 不是合法生命周期起点（审计 R2 / fold 校验）——首现必须 provisioning。
     const mk = (phase: string) =>
-      SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'reviewer', context: 'fresh', phase } })
+      SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'reviewer', context: 'fresh', kind: 'temp', phase } })
     const s = foldSession([mk('provisioning'), mk('active')])
-    expect(s.team.members).toEqual([{ name: 'reviewer', context: 'fresh', phase: 'active' }])
+    expect(s.team.members).toEqual([{ name: 'reviewer', context: 'fresh', kind: 'temp', phase: 'active' }])
     expect(s.team.failures).toEqual([])
   })
 
   it('同名后续事件覆盖 phase（provisioning → active）', () => {
-    const mk = (phase: string) => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', phase } })
+    const mk = (phase: string) => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', kind: 'temp', phase } })
     const s = foldSession([mk('provisioning'), mk('active')])
     expect(s.team.members).toHaveLength(1)
     expect(s.team.members[0]!.phase).toBe('active')
   })
 
   it('context 只接受 fresh/fork；phase 只接受三态', () => {
-    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'other', phase: 'active' } })).toThrow()
-    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', phase: 'unknown' } })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'other', kind: 'temp', phase: 'active' } })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', kind: 'temp', phase: 'unknown' } })).toThrow()
   })
 
   it('name 非空', () => {
-    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: '', context: 'fresh', phase: 'active' } })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: '', context: 'fresh', kind: 'temp', phase: 'active' } })).toThrow()
   })
 })
 
@@ -85,7 +85,7 @@ describe('空会话与既有契约不受影响', () => {
   })
 
   it('team 事件不污染 messages（协作态独立投影）', () => {
-    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', phase: 'active' } })
+    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', kind: 'temp', phase: 'active' } })
     expect(foldSession([e]).messages).toEqual([])
   })
 })
@@ -95,7 +95,7 @@ describe('team 事件契约防回归（改名后的字段形态锁定）', () =>
     const ok = {
       sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
       type: 'team/member', teamId: 's1',
-      member: { name: 'r', context: 'fresh', phase: 'active' },
+      member: { name: 'r', context: 'fresh', kind: 'temp', phase: 'active' },
     }
     expect(SessionEvent.parse(ok)).toMatchObject({ type: 'team/member' })
 
@@ -109,7 +109,7 @@ describe('team 事件契约防回归（改名后的字段形态锁定）', () =>
     const withModel = {
       sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
       type: 'team/member', teamId: 's1',
-      member: { name: 'r', context: 'fresh', phase: 'active', model: 'glm-4' },
+      member: { name: 'r', context: 'fresh', kind: 'temp', phase: 'active', model: 'glm-4' },
     }
     // zod 默认 strip 未知键——model 被丢弃，不进契约
     const parsed = SessionEvent.parse(withModel)
@@ -139,7 +139,7 @@ describe('team/inbox-read 契约（已读游标，spec 决策 10）', () => {
 describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染）', () => {
   const ev = (over: Record<string, unknown>) => SessionEvent.parse({ ...base, ...over })
   const member = (name: string, context: string, phase: string) =>
-    ev({ type: 'team/member', teamId: 's1', member: { name, context, phase } })
+    ev({ type: 'team/member', teamId: 's1', member: { name, context, kind: 'temp', phase } })
   const task = (id: string, revision: number, extra: Record<string, unknown> = {}) =>
     ev({ type: 'team/task', teamId: 's1', task: { id, subject: 's', status: 'pending', blockedBy: [], revision, ...extra } })
 
@@ -220,11 +220,11 @@ describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染�
     const created = SessionEvent.parse({ ...base, type: 'session/created' })
     const otherTeam = SessionEvent.parse({
       ...base, seq: 2, type: 'team/member', teamId: 'OTHER',
-      member: { name: 'r', context: 'fresh', phase: 'provisioning' },
+      member: { name: 'r', context: 'fresh', kind: 'temp', phase: 'provisioning' },
     })
     const ownTeam = SessionEvent.parse({
       ...base, seq: 3, type: 'team/member', teamId: 's1',
-      member: { name: 'own', context: 'fresh', phase: 'provisioning' },
+      member: { name: 'own', context: 'fresh', kind: 'temp', phase: 'provisioning' },
     })
     const s = foldSession([created, otherTeam, ownTeam])
     expect(s.team.members.map((m) => m.name)).toEqual(['own']) // 别队的被跳过
@@ -271,14 +271,14 @@ describe('成员释放（released 墓碑：临时 team 用完就散）', () => {
   it('phase 接受 released（第四个终态）', () => {
     const e = SessionEvent.parse({
       ...base, seq: 1, type: 'team/member', teamId: 's1',
-      member: { name: '查bug-1', context: 'fresh', phase: 'released' },
+      member: { name: '查bug-1', context: 'fresh', kind: 'temp', phase: 'released' },
     })
     expect(e.type === 'team/member' ? e.member.phase : null).toBe('released')
   })
 
   it('**released 是墓碑不是删除**：投影后成员仍在日志（可审计），只是标记为已释放', () => {
     const mk = (seq: number, phase: string) =>
-      SessionEvent.parse({ ...base, seq, type: 'team/member', teamId: 's1', member: { name: 'w', context: 'fresh', phase } })
+      SessionEvent.parse({ ...base, seq, type: 'team/member', teamId: 's1', member: { name: 'w', context: 'fresh', kind: 'temp', phase } })
     const s = foldSession([mk(1, 'provisioning'), mk(2, 'active'), mk(3, 'released')])
     // 名单里仍有这条记录（日志 append-only，不删）——但 phase 已是 released
     expect(s.team.members).toHaveLength(1)
@@ -287,7 +287,7 @@ describe('成员释放（released 墓碑：临时 team 用完就散）', () => {
 
   it('active → released 合法；released 后不可再活（终态）', () => {
     const mk = (seq: number, phase: string) =>
-      SessionEvent.parse({ ...base, seq, type: 'team/member', teamId: 's1', member: { name: 'w', context: 'fresh', phase } })
+      SessionEvent.parse({ ...base, seq, type: 'team/member', teamId: 's1', member: { name: 'w', context: 'fresh', kind: 'temp', phase } })
     // released 后再 active → fold 拒（终态不可逆）
     const s = foldSession([mk(1, 'provisioning'), mk(2, 'active'), mk(3, 'released'), mk(4, 'active')])
     expect(s.team.members[0]!.phase).toBe('released')

@@ -102,8 +102,8 @@ export interface CouncilToolDeps {
  * **血缘仍用原 authority**（`SeatContribution.authority`）——序号只用于成员寻址，
  * 不污染裁决里的问责血缘。序号的推导见 `nextCouncilSeq`（从日志恢复，非进程内计数）。
  */
-function seatMemberName(authority: string, seq: number): string {
-  return `${authority}#${seq}`
+function seatMemberName(authority: string): string {
+  return authority
 }
 
 /** 席位产出的解析：容忍模型包 markdown 代码块。 */
@@ -152,18 +152,9 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
     }
   }
 
-  /** 下一个会场序号（从既有席位成员名里取最大值 + 1——日志即真相，跨进程可恢复）。 */
-  const nextCouncilSeq = (): number => {
-    let max = 0
-    for (const m of service.listMemberViews()) {
-      const matched = /#(\d+)$/.exec(m.name)
-      if (matched) {
-        const n = Number(matched[1])
-        if (Number.isSafeInteger(n) && n > max) max = n
-      }
-    }
-    return max + 1
-  }
+  /** 该席位是否已建立（席位常设：已存在则唤醒而非新建）。 */
+  const isSeatEstablished = (authority: string): boolean =>
+    service.listMemberViews().some((m) => m.name === authority)
 
   return {
     name: 'convene_council',
@@ -218,7 +209,6 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
       if (!objective) return { kind: 'error', message: 'convene_council: 缺少 objective' }
 
       const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
-      const seq = nextCouncilSeq() // 会场序号（同会话可重复召集）
       const maxRounds = typeof input.maxRounds === 'number' ? input.maxRounds : 1
       const draft: CouncilDraft = {
         objective,
@@ -238,7 +228,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         const settled = await Promise.all(
           seats.map(async (s) => {
             try {
-              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller, seq), error: undefined as string | undefined }
+              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller, isSeatEstablished(s.authority)), error: undefined as string | undefined }
             } catch (e) {
               // 席位执行异常（spawn/wake 抛错）——与「产出无法解析」是**两类**失败
               return { authority: s.authority, contribution: undefined, error: e instanceof Error ? e.message : String(e) }
@@ -272,7 +262,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         if (shouldConveneRound2(aggregate, maxRounds)) {
           // r2 同样隔离：复议异常不该让 r1 已成立的裁决作废（无表态 → 冲突保持 open）
           try {
-            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective, seq)
+            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective)
             if (rebuttals.length > 0) {
               aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
               round2Used = true
@@ -300,15 +290,19 @@ async function runSeat(
   objective: string,
   draft: CouncilDraft,
   caller: string,
-  seq: number,
+  established: boolean,
 ): Promise<SeatContribution | undefined> {
   const prompt = buildSeatPrompt(seat, objective, draft)
-  // 成员名带会场序号（同会话可重复召集）；血缘仍用 seat.authority
-  const memberName = seatMemberName(seat.authority, seq)
-  const first = await service.spawnTeammate(
-    { name: memberName, prompt, ...(seat.model ? { model: seat.model } : {}) },
-    { caller }, // 显式传 caller（service 端据此授权，不靠 LEAD_NAME 缺省）
-  )
+  const memberName = seatMemberName(seat.authority) // = authority（席位常设，无序号）
+  // **席位常驻**：首次召集 spawn 建立，此后每场 **wake 复用同一成员会话**——
+  // 于是配额只按「不同席位名」消耗一次，开多少场议会都不涨。
+  // 且席位 `kind='seat'` 占**独立配额**（councilSeats），不挤占临时成员的 maxMembers。
+  const first = established
+    ? await service.wakeMember({ name: memberName, prompt })
+    : await service.spawnTeammate(
+        { name: memberName, prompt, kind: 'seat', ...(seat.model ? { model: seat.model } : {}) },
+        { caller }, // 显式传 caller（service 端据此授权，不靠 LEAD_NAME 缺省）
+      )
   const raw = typeof first === 'string' ? first : ''
   const parsed = parseContribution(raw, seat.authority)
   if (parsed) return parsed
@@ -325,7 +319,6 @@ async function runRebuttals(
   contributions: readonly SeatContribution[],
   aggregate: ReturnType<typeof aggregateCouncil>,
   objective: string,
-  seq: number,
 ): Promise<SeatRebuttal[]> {
   // 同样并行（席位间无依赖，各自对本席位相关的冲突表态）
   const results = await Promise.all(
@@ -339,7 +332,7 @@ async function runRebuttals(
         conflicts: aggregate.conflicts,
       })
       try {
-        const raw = await service.wakeMember({ name: seatMemberName(seat.authority, seq), prompt })
+        const raw = await service.wakeMember({ name: seatMemberName(seat.authority), prompt })
         return parseRebuttals(typeof raw === 'string' ? raw : '')
       } catch {
         return [] // 单席复议失败 → 无表态（冲突保持 open，不静默放行）
