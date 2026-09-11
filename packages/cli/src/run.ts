@@ -4,8 +4,8 @@
  * bin 直跑 TS 源码——**Node 原生**（≥22.18 的 type stripping，源码保持可擦除语法）；
  * `npm link packages/cli` 后全局 `daluo` 命令可用。
  *
- * 注：分发（`npm i -g`）会撞 Node 的 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`
- * （Node 拒绝剥离 node_modules 下的 .ts），需构建步骤产出 .js——见 spec/tech-stack.md。
+ * 注：Node 拒绝剥离 `node_modules` 下的 .ts，故**分发**用 `npm run build`（esbuild bundle
+ * → dist/run.js，bin 指它）+ `npm run verify:install` 验证——见 spec/tech-stack.md。
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls
  */
 import { existsSync } from 'node:fs'
