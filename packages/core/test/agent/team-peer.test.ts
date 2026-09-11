@@ -45,11 +45,11 @@ describe('peerLogFile（按名寻址）', () => {
 describe('createRunPeer（下传深度 + 保留团队能力）', () => {
   /** 记录注入 run 的调用参数。 */
   function stubRun() {
-    const calls: { name: string; prompt: string; provider: 'fresh' | 'fork'; depth: number; logFile: string; teamTools: boolean }[] = []
+    const calls: { name: string; prompt: string; context: 'fresh' | 'fork'; depth: number; logFile: string; teamTools: boolean }[] = []
     const run = async (input: {
       name: string
       prompt: string
-      provider: 'fresh' | 'fork'
+      context: 'fresh' | 'fork'
       depth: number
       logFile: string
       teamTools: boolean
@@ -84,7 +84,7 @@ describe('createRunPeer（下传深度 + 保留团队能力）', () => {
     expect(calls[0]?.logFile).toBe(peerLogFile('reviewer'))
   })
 
-  it('prompt / provider 原样透传（provider 影响 fork 与否）', async () => {
+  it('prompt / context 原样透传（context 决定会话上下文来源）', async () => {
     const { calls, run } = stubRun()
     const runPeer = createRunPeer({ run, depth: 0 })
     await runPeer('reviewer', '读 spec 再评审', 'fork')

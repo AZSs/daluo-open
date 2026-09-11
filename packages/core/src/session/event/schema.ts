@@ -176,8 +176,12 @@ export const WorkflowEndSchema = BaseEventSchema.extend({
  */
 export const TeamMemberSchema = z.object({
   name: z.string().min(1),
-  /** 成员类型（fresh=不带主会话历史 / fork=继承已完成轮次）。 */
-  provider: z.enum(['fresh', 'fork']),
+  /**
+   * 成员会话的**上下文来源**（**不是模型供应商**——该字段曾名 `provider`，借用上游
+   * subagent 术语，与「模型 provider」撞义，2026-09-11 改名）。
+   * `fresh` = 全新上下文（当前唯一已实现行为）/ `fork` = 继承 Root 已完成轮次（未实现，暂等价 fresh）。
+   */
+  context: z.enum(['fresh', 'fork']),
   phase: z.enum(['provisioning', 'active', 'failed']),
 })
 

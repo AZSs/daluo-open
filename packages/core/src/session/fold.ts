@@ -30,7 +30,7 @@ export interface ToolCallState {
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
 export interface FoldedTeam {
   /** 花名册（扁平，名字唯一；含 provisioning/failed 占位）。 */
-  members: { name: string; provider: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }[]
+  members: { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }[]
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
   messages: { id: string; senderName: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */

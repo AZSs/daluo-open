@@ -12,25 +12,25 @@ const base = { sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z' }
 
 describe('team/member 契约与投影', () => {
   it('parse 通过 + fold 进 roster', () => {
-    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'reviewer', provider: 'fresh', phase: 'active' } })
+    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'reviewer', context: 'fresh', phase: 'active' } })
     const s = foldSession([e])
-    expect(s.team.members).toEqual([{ name: 'reviewer', provider: 'fresh', phase: 'active' }])
+    expect(s.team.members).toEqual([{ name: 'reviewer', context: 'fresh', phase: 'active' }])
   })
 
   it('同名后续事件覆盖 phase（provisioning → active）', () => {
-    const mk = (phase: string) => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', provider: 'fresh', phase } })
+    const mk = (phase: string) => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', phase } })
     const s = foldSession([mk('provisioning'), mk('active')])
     expect(s.team.members).toHaveLength(1)
     expect(s.team.members[0]!.phase).toBe('active')
   })
 
-  it('provider 只接受 fresh/fork；phase 只接受三态', () => {
-    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', provider: 'other', phase: 'active' } })).toThrow()
-    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', provider: 'fresh', phase: 'unknown' } })).toThrow()
+  it('context 只接受 fresh/fork；phase 只接受三态', () => {
+    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'other', phase: 'active' } })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', phase: 'unknown' } })).toThrow()
   })
 
   it('name 非空', () => {
-    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: '', provider: 'fresh', phase: 'active' } })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: '', context: 'fresh', phase: 'active' } })).toThrow()
   })
 })
 
@@ -82,7 +82,34 @@ describe('空会话与既有契约不受影响', () => {
   })
 
   it('team 事件不污染 messages（协作态独立投影）', () => {
-    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', provider: 'fresh', phase: 'active' } })
+    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'r', context: 'fresh', phase: 'active' } })
     expect(foldSession([e]).messages).toEqual([])
+  })
+})
+
+describe('team 事件契约防回归（改名后的字段形态锁定）', () => {
+  it('team/member 用 context 字段（非 provider）——防回退到撞义命名', () => {
+    const ok = {
+      sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
+      type: 'team/member', teamId: 's1',
+      member: { name: 'r', context: 'fresh', phase: 'active' },
+    }
+    expect(SessionEvent.parse(ok)).toMatchObject({ type: 'team/member' })
+
+    // 旧名 provider 必须被拒——它的语义是「上下文来源」，与「模型供应商」撞义
+    // （Tianshu council 的 provider 才是模型供应商；一旦引入议会模式两者会并存）。
+    const legacy = { ...ok, member: { name: 'r', provider: 'fresh', phase: 'active' } }
+    expect(() => SessionEvent.parse(legacy)).toThrow()
+  })
+
+  it('成员模型不在事件里（模型是运行时装配，非协作真相）', () => {
+    const withModel = {
+      sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
+      type: 'team/member', teamId: 's1',
+      member: { name: 'r', context: 'fresh', phase: 'active', model: 'glm-4' },
+    }
+    // zod 默认 strip 未知键——model 被丢弃，不进契约
+    const parsed = SessionEvent.parse(withModel)
+    expect(parsed.type === 'team/member' ? parsed.member : null).not.toHaveProperty('model')
   })
 })
