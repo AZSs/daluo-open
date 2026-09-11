@@ -35,7 +35,8 @@ async function setup(seatOutputs: Record<string, SeatContribution | string>) {
     // 席位产出由测试预置：成员名（authority）→ 产出
     spawnPeer: async (name: string) => {
       spawned.push(name)
-      const out = seatOutputs[name]
+      // 成员名带会场序号（exp#1）——按 authority 查预置产出
+      const out = seatOutputs[name.replace(/#\d+$/, '')]
       if (out === undefined) return '{}'
       return typeof out === 'string' ? out : JSON.stringify(out)
     },
@@ -64,7 +65,8 @@ describe('convene_council：编排', () => {
       objective: '给 agent 加缓存',
       seats: [{ authority: 'exp', charter: '扩张' }, { authority: 'con', charter: '约束' }],
     })
-    expect(spawned).toEqual(['exp', 'con'])
+    // 成员名带会场序号（同会话可重复召集）；按 authority 比较内容
+    expect(spawned.map((n) => n.replace(/#\d+$/, '')).sort()).toEqual(['con', 'exp'])
   })
 
   it('席位产出被聚合：返回裁决（mergedItems / decisions / conflicts）', async () => {
@@ -138,7 +140,8 @@ describe('convene_council：编排', () => {
     const service = new TeamService(log, {
       appendEvent: makeAnnotator(log),
       spawnPeer: async (name: string) => {
-        if (name !== 'flaky') return JSON.stringify(seat(name))
+        const authority = name.replace(/#\d+$/, '')
+        if (authority !== 'flaky') return JSON.stringify(seat(authority))
         attempts += 1
         return attempts === 1 ? 'JSON 坏了' : JSON.stringify(seat('flaky')) // 第二次成功
       },
@@ -314,5 +317,103 @@ describe('席位异常隔离（议会审计：单席异常曾让整场丢裁决�
     const tool = createCouncilTool({ service, caller: 'lead' })
     const r = await tool.run({ objective: 'o', seats: [{ authority: 'a', charter: 'c', pillar: 'expansion' }] })
     expect(r.kind).toBe('error')
+  })
+})
+
+describe('同会话重复召集（议会审计：席位名永久占用致第二次必失败）', () => {
+  it('同一 service 连续召集两次 → 都成功（不撞名）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-again-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => JSON.stringify(seat(name.replace(/#\d+$/, ''))),
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const seats = [{ authority: 'exp', charter: 'c', pillar: 'expansion' as const }]
+
+    const r1 = await tool.run({ objective: '第一次', seats })
+    expect(r1.kind).toBe('success')
+    // 第二次：spec 教的化解路径是「修订草案后重新召集」——不能因席位名被占而失败
+    const r2 = await tool.run({ objective: '第二次', seats })
+    expect(r2.kind).toBe('success')
+  })
+
+  it('席位成员名带会场序号（血缘仍用原 authority）', async () => {
+    const spawned: string[] = []
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-seq-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => { spawned.push(name); return JSON.stringify(seat('exp')) },
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const seats = [{ authority: 'exp', charter: 'c', pillar: 'expansion' as const }]
+    await tool.run({ objective: 'a', seats })
+    await tool.run({ objective: 'b', seats })
+    // 两次的成员名不同（带序号）
+    expect(spawned).toHaveLength(2)
+    expect(spawned[0]).not.toBe(spawned[1])
+    expect(spawned[0]).toMatch(/^exp#\d+$/)
+  })
+})
+
+describe('异构议事会可审计（议会审计：决策 8 的声称在交付面不可见）', () => {
+  it('席位配了 model → 裁决里能看到**实际生效的模型**（证明真异构）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-model-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const usedModels: string[] = []
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      // 桩记录每个席位用了哪个模型（简化：按名字后缀判断）
+      spawnPeer: async (name: string, _p: string, _c: string, model?: string) => {
+        if (model) usedModels.push(`${name.replace(/#\d+$/, '')}:${model}`)
+        return JSON.stringify(seat(name.replace(/#\d+$/, '')))
+      },
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    await tool.run({
+      objective: 'o',
+      seats: [
+        { authority: 'exp', charter: 'c', pillar: 'expansion', model: 'deepseek-pro' },
+        { authority: 'con', charter: 'c', pillar: 'constraint', model: 'glm-4' },
+        { authority: 'syn', charter: 'c', pillar: 'balance' },
+      ],
+    })
+    // 席位确实跑在各自指定的模型上（异构）
+    expect(usedModels.sort()).toEqual(['con:glm-4', 'exp:deepseek-pro'])
+  })
+})
+
+describe('裁决渲染含席位模型', () => {
+  it('裁决输出里能看到每个席位的模型（异构可审计）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-render-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => JSON.stringify(seat(name.replace(/#\d+$/, ''))),
+    })
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const r = await tool.run({
+      objective: 'o',
+      seats: [
+        { authority: 'exp', charter: 'c', pillar: 'expansion', model: 'deepseek-pro' },
+        { authority: 'con', charter: 'c', pillar: 'constraint', model: 'glm-4' },
+      ],
+    })
+    const out = String(r.kind === 'success' ? r.output : '')
+    expect(out).toContain('deepseek-pro') // 席位模型可见
+    expect(out).toContain('glm-4')
   })
 })

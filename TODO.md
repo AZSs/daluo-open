@@ -308,7 +308,10 @@
   - **`caller` 是死代码**：解构后从未使用 → 授权检查形同虚设（成员可自行召集议会借 `spawnTeammate` 越权扩军）。已接线 + 显式传 `{ caller }`
   - **`plan.ts` 含真实 NUL 字节**：我在 `stableConflictKey` 写分隔符时写成真实 0x00 而非源码转义序列（grep/read_file 无法正常读取该文件）。已替换为转义写法
   - 6 用例；变异验证 3 项（收敛顺序 / 授权 / 隔离）
-  - **议会审计的其余发现**（未修，值得后续）：座位名不可重用致「同会话第二次召集必失败」、mergedItems 按 id 合并致草案原文在交付面消失、失败原因粒度不足（缺 Tianshu 的 `missing_artifact`/`budget_exhausted` 分类）、`modelUsed` 缺失致「异构议事会」不可审计
+  - [x] **席位名永久占用致第二次召集必失败** — 已修：成员名带会场序号（`<authority>#<seq>`），序号从日志推（可恢复），**血缘仍用原 authority**
+  - [x] **`modelUsed` 缺失致异构不可审计** — 已修：裁决渲染列出每席模型（`元始天尊@deepseek-pro · …`）
+  - [x] **席位改名（用户提议）**：`expander/challenger/weigher/guardian/synthesizer` → **道教神系**（元始天尊/灵宝天尊/道德天尊/勾陈大帝/紫微大帝）——产品名「大罗」本就该配道教神系，比借用 Tianshu 的星域名更贴
+  - [ ] **未修**：mergedItems 按 id 合并致草案原文在交付面消失；失败原因粒度不足（缺 `missing_artifact`/`budget_exhausted` 等分类）
 
 - [x] **C5 E2E** — `agent/council-e2e.test.ts` + runner 装配
   - runner 装配：`createCouncilTool` 仅在 `enableTeam` 时注册（席位就是成员，无 team 则无从 spawn）
