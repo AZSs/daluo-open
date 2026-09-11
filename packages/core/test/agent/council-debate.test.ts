@@ -146,3 +146,29 @@ describe('resolveConflictsWithRebuttals（收敛：只追加注记，不改写�
     expect(after.mergedItems[0]!.detail).toMatch(/\[r2 收敛\]/)
   })
 })
+
+describe('收敛的**顺序无关性**（议会审计 blocking challenge）', () => {
+  const mk = (): CouncilAggregate => ({
+    mergedItems: [],
+    decisions: [],
+    conflicts: [{ description: 'd', left: 'L', right: 'R', key: 'k1', status: 'open', severity: 'blocking' }],
+  })
+  const hold = { conflictKey: 'k1', stance: 'hold' as const, argument: '坚持' }
+  const concede = { conflictKey: 'k1', stance: 'concede' as const, argument: '让步' }
+
+  it('[hold, concede] 与 [concede, hold] 收敛出**同一状态**', () => {
+    const a = resolveConflictsWithRebuttals(mk(), [hold, concede]).conflicts[0]!.status
+    const b = resolveConflictsWithRebuttals(mk(), [concede, hold]).conflicts[0]!.status
+    expect(a).toBe(b)
+  })
+
+  it('任一 concede/revise 即 resolved（对齐 Tianshu：让步优先于坚持）', () => {
+    // 语义：有人让步说明冲突可化解；hold 只代表某一方仍坚持，不该压过化解
+    expect(resolveConflictsWithRebuttals(mk(), [hold, concede]).conflicts[0]!.status).toBe('resolved')
+    expect(resolveConflictsWithRebuttals(mk(), [concede, hold]).conflicts[0]!.status).toBe('resolved')
+  })
+
+  it('全部 hold → persisted（没人让步才是真僵持）', () => {
+    expect(resolveConflictsWithRebuttals(mk(), [hold, { ...hold, argument: '也坚持' }]).conflicts[0]!.status).toBe('persisted')
+  })
+})

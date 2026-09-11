@@ -12,7 +12,7 @@
 import { z } from 'zod'
 import type { Tool } from '../tool.ts'
 import type { TeamService } from '../team/service.ts'
-import { TeamError } from '../team/service.ts'
+import { LEAD_NAME, TeamError } from '../team/service.ts'
 import {
   aggregateCouncil,
   buildRebuttalPrompt,
@@ -125,6 +125,12 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
       required: ['objective'],
     },
     async run(input) {
+      // 授权（议会审计：此前 caller 解构后从未使用 → 授权检查形同虚设）：
+      // 议会是 **Lead 的特权编排**——它借 spawnTeammate 创建成员，若成员能自行召集，
+      // 就能绕过扁平花名册（「成员不能再创建成员」）自行扩军。
+      if (caller !== LEAD_NAME) {
+        return { kind: 'error', message: `convene_council: 只有 Team Lead 能召集议会（当前 caller="${caller}"）` }
+      }
       const objective = typeof input.objective === 'string' ? input.objective.trim() : ''
       if (!objective) return { kind: 'error', message: 'convene_council: 缺少 objective' }
 
@@ -141,8 +147,18 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         // ── r1：各席位**并行**盲出 ──
         // 串行会让 5 席议会 = 5 倍墙钟时间（实测 5×100ms → 566ms）。席位之间本无依赖
         // （盲出：各自看不到彼此），故用 Promise.all 并行——一次议会 ≈ 单个席位的时间。
+        // **席位异常隔离**（议会审计）：单个席位抛错（TEAM_PROVISIONING_FAILED 等）
+        // 不得让**整场**丢裁决——此前用裸 Promise.all，任一抛错冒泡到外层转 error，
+        // 其他席位的产出与 r2 收敛全部作废。对齐 Tianshu：缺产出的席位以「失败」留痕、
+        // 只按有效人次计法定人数，编排绝不整体失明。
         const settled = await Promise.all(
-          seats.map(async (s) => ({ authority: s.authority, contribution: await runSeat(service, s, objective, draft) })),
+          seats.map(async (s) => {
+            try {
+              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller) }
+            } catch {
+              return { authority: s.authority, contribution: undefined } // 失败留痕，不炸整场
+            }
+          }),
         )
         const contributions: SeatContribution[] = []
         const failed: string[] = []
@@ -164,10 +180,15 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         // ── r2：仅在「有冲突 且 轮数允许」时扇出（无冲突零额外扇出）──
         let round2Used = false
         if (shouldConveneRound2(aggregate, maxRounds)) {
-          const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective)
-          if (rebuttals.length > 0) {
-            aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
-            round2Used = true
+          // r2 同样隔离：复议异常不该让 r1 已成立的裁决作废（无表态 → 冲突保持 open）
+          try {
+            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective)
+            if (rebuttals.length > 0) {
+              aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
+              round2Used = true
+            }
+          } catch {
+            // r2 整体失败 → 不收敛（冲突保持 open/persisted，仍是硬拦）——保守但正确
           }
         }
 
@@ -186,13 +207,13 @@ async function runSeat(
   seat: CouncilSeatSpec,
   objective: string,
   draft: CouncilDraft,
+  caller: string,
 ): Promise<SeatContribution | undefined> {
   const prompt = buildSeatPrompt(seat, objective, draft)
-  const first = await service.spawnTeammate({
-    name: seat.authority,
-    prompt,
-    ...(seat.model ? { model: seat.model } : {}),
-  })
+  const first = await service.spawnTeammate(
+    { name: seat.authority, prompt, ...(seat.model ? { model: seat.model } : {}) },
+    { caller }, // 显式传 caller（service 端据此授权，不靠 LEAD_NAME 缺省）
+  )
   const raw = typeof first === 'string' ? first : ''
   const parsed = parseContribution(raw, seat.authority)
   if (parsed) return parsed
@@ -221,8 +242,12 @@ async function runRebuttals(
         peers: contributions.filter((c) => c.authority !== seat.authority).map((c) => ({ authority: c.authority, summary: c.summary })),
         conflicts: aggregate.conflicts,
       })
-      const raw = await service.wakeMember({ name: seat.authority, prompt })
-      return parseRebuttals(typeof raw === 'string' ? raw : '')
+      try {
+        const raw = await service.wakeMember({ name: seat.authority, prompt })
+        return parseRebuttals(typeof raw === 'string' ? raw : '')
+      } catch {
+        return [] // 单席复议失败 → 无表态（冲突保持 open，不静默放行）
+      }
     }),
   )
   return results.flat()
