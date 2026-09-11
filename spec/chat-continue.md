@@ -22,8 +22,8 @@ _Avoid_: 每次重开新会话（LLM 无记忆）。
 
 1. 作为用户，我想对同一会话追问（第二句基于第一句上下文），以便多轮协作。
 2. 作为用户，我想 `daluo chat` 里一问一答连续进行，以便自然对话。
-3. 作为内核，我想续跑不重复 append session/created（历史已有），以便日志单一真相无重复。
-4. 作为内核，我想续跑时 seq 从历史末尾续（append 校验已保证单调），以便 fold 正确。
+3. 作为核心，我想续跑不重复 append session/created（历史已有），以便日志单一真相无重复。
+4. 作为核心，我想续跑时 seq 从历史末尾续（append 校验已保证单调），以便 fold 正确。
 
 ## Implementation Decisions
 

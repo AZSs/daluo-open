@@ -1,7 +1,7 @@
 # 真实工具集 v1（bash / read / write）
 
 > 状态：**accepted（已实现，typecheck 0 错 + 工具单测 11 用例全绿）**。让 agent 能真实做事的最小工具集（tech-stack 定案：最小集起步，按需长）。
-> **工具放 core 内 `packages/core/src/agent/tools/`，与内核同仓同版、不独立发版**——发版考量：工具与内核当前强耦合（Tool 接口/契约/循环互相拉扯），独立包发版协调成本 > 收益；等接口稳定、确有第三方自写工具/产品选装工具集需求时再评估拆包（届时 Tool 接口已在 core 稳定，拆是顺手）。
+> **工具放 core 内 `packages/core/src/agent/tools/`，与核心同仓同版、不独立发版**——发版考量：工具与核心当前强耦合（Tool 接口/契约/循环互相拉扯），独立包发版协调成本 > 收益；等接口稳定、确有第三方自写工具/产品选装工具集需求时再评估拆包（届时 Tool 接口已在 core 稳定，拆是顺手）。
 > 真实执行不沙箱（用户拍板 v1）——本地个人用凭 env key 授权；沙箱/权限经 before/tool 决策点后续接。
 
 ## Problem Statement
@@ -22,8 +22,8 @@ _Avoid_: 把工具参数校验放执行器里（用 schema 声明，LLM 按 sche
 1. 作为 agent，我想调 `read_file(path)` 读文件内容，以便看到代码再决策。
 2. 作为 agent，我想调 `write_file(path, content)` 写文件，以便产出代码/文本。
 3. 作为 agent，我想调 `bash(command)` 跑命令（读 stdout/stderr/exit code），以便执行/验证。
-4. 作为内核，我想每个工具带 JSON schema 参数声明，以便喂给 LLM 的 tools 参数。
-5. 作为内核，我想工具失败返回结构化结果而非 throw，以便 LLM 能看错误继续（工具错误是输入不是崩溃）。
+4. 作为核心，我想每个工具带 JSON schema 参数声明，以便喂给 LLM 的 tools 参数。
+5. 作为核心，我想工具失败返回结构化结果而非 throw，以便 LLM 能看错误继续（工具错误是输入不是崩溃）。
 
 ## Implementation Decisions
 
@@ -45,7 +45,7 @@ export type ToolOutcome =
   | { kind: 'error'; message: string }
 ```
 
-- Tool 接口在 core（tool-dispatch step 要调用/注册工具）——**内核定义抽象，不反向依赖实现**。
+- Tool 接口在 core（tool-dispatch step 要调用/注册工具）——**核心定义抽象，不反向依赖实现**。
 - **文件状态门（演进，spec/refactor-plan 回炉2 地基 + `agent/file-gate.ts`）**：dispatch 层统一文件门（readSet + fileState run 态）——
   **read 去重**（同 offset/limit + 文件未变 + 非 dirty → 返回「内容未变」stub 引用上文，对齐上游 file_unchanged）；
   **write_file 覆盖已存在文件须先 read_file**（新文件直接写）；**edit/write 防陈旧**（读后 mtime 变 → 拒，对齐上游 code3/7）。
@@ -93,5 +93,5 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 
 - 工具错误是**输入不是崩溃**：error result 回 LLM 让它决策（重试/换法/告诉用户）。
 - 风险声明（v1）：bash 真实执行无沙箱——本地个人用，env key 即授权边界。
-- **发版决策记录**：工具与内核强耦合期同 core 同版；拆独立 `@daluo/tools` 推迟到 Tool 接口稳定、确有独立消费方时。
+- **发版决策记录**：工具与核心强耦合期同 core 同版；拆独立 `@daluo/tools` 推迟到 Tool 接口稳定、确有独立消费方时。
 - **参数校验收敛（已落地）**：tool-loop 接入后已收敛——删三工具 run 内 typeof 缺参校验，dispatch 层（tool-dispatch）执行前用 `tool-schema.ts` 的 `parametersToZod` 从 tool.parameters（唯一来源，喂 LLM + 校验同源）生成 zod 校验器，缺参/错型 → error result「参数校验失败」回 LLM。`parametersToZod` 支持数值约束（JSON schema minimum/maximum，如 bash timeoutMs minimum:100 会 enforce，自审补）。工具 run 假设 input 已校验。Tool 接口不增 schema 字段（无 tools.md 双写）。

@@ -32,11 +32,11 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 
 ## User Stories
 
-1. 作为内核，我想把一次会话的每一条事实 append 进一个 JSONL 文件，以便崩溃后从日志重放重建整个会话。
-2. 作为内核，我想每条事件能通过 zod 校验（坏事件 fail loud），以便边界（JSONL 读入）不静默吞坏数据。
-3. 作为内核，我想区分增量事件与事实事件，以便流式渲染消费 delta、投影只消费事实。
-4. 作为内核，我想协议号（per-session seq）单调不重复，以便 fold 有序、可查缺口。
-5. 作为内核，我想后续加 goal/task/compaction 事件时只加 union 成员，以便不破坏 v1 既有日志。
+1. 作为核心，我想把一次会话的每一条事实 append 进一个 JSONL 文件，以便崩溃后从日志重放重建整个会话。
+2. 作为核心，我想每条事件能通过 zod 校验（坏事件 fail loud），以便边界（JSONL 读入）不静默吞坏数据。
+3. 作为核心，我想区分增量事件与事实事件，以便流式渲染消费 delta、投影只消费事实。
+4. 作为核心，我想协议号（per-session seq）单调不重复，以便 fold 有序、可查缺口。
+5. 作为核心，我想后续加 goal/task/compaction 事件时只加 union 成员，以便不破坏 v1 既有日志。
 
 ## Implementation Decisions
 

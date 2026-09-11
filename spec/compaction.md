@@ -20,8 +20,8 @@ _Avoid_: 物理截断日志文件（违背 append-only 真相不可变）。
 
 ## User Stories
 
-1. 作为内核，我想达到阈值时触发 compaction append compaction/summary 事件，以便 LLM 上下文被裁剪。
-2. 作为内核，我想 fold 遇 compaction 用摘要替换旧消息、保留最近窗口，以便 fold 态 messages 是压缩后形态。
+1. 作为核心，我想达到阈值时触发 compaction append compaction/summary 事件，以便 LLM 上下文被裁剪。
+2. 作为核心，我想 fold 遇 compaction 用摘要替换旧消息、保留最近窗口，以便 fold 态 messages 是压缩后形态。
 3. 作为 agent，我想被压缩的旧轮工具结果不再喂 LLM，以便上下文不超限。
 4. 作为用户，我想压缩后会话骨架仍在（摘要 + 最近轮），以便长任务能续。
 

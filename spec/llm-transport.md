@@ -6,7 +6,7 @@
 
 ## Problem Statement
 
-内核的 agent 循环需要真实 LLM 响应，但目前没有任何网络层。tech-stack 指定自研 transport。需要：读环境配置（endpoint/key/model）+ 一个发非流式 chat.completions 请求、解析响应的纯网络客户端。
+核心的 agent 循环需要真实 LLM 响应，但目前没有任何网络层。tech-stack 指定自研 transport。需要：读环境配置（endpoint/key/model）+ 一个发非流式 chat.completions 请求、解析响应的纯网络客户端。
 
 ## Solution
 

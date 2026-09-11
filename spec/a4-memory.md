@@ -33,7 +33,7 @@ _Avoid_: 记忆 = 聊天历史重放（那是 EventLog 已有能力）；记忆�
 
 1. 作为 agent，我想在会话里获知「测试命令是 npm test」后调 remember 持久化，以便跨会话复用。
 2. 作为新会话的 agent，我想在开工前调 recall 检索项目既有约定，以便不重新打探。
-3. 作为内核，我想记忆存项目级 append-only JSONL（memory log）且 fold 推导，以便符合原则①、可审计可重放。
+3. 作为核心，我想记忆存项目级 append-only JSONL（memory log）且 fold 推导，以便符合原则①、可审计可重放。
 4. 作为用户，我想重启 daluo chat 后 agent 仍记得上一会话总结的约定，以便不重复沟通。
 
 ## Implementation Decisions（敲定）

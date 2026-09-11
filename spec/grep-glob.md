@@ -24,7 +24,7 @@ ripgrep 子进程：
 
 1. 作为 agent，我想 grep(pattern) 搜内容找到含某函数的文件+行号，以便定位要改的代码。
 2. 作为 agent，我想 glob('**/*.ts') 找文件清单，以便了解代码库结构。
-3. 作为内核，我想搜索忽略 node_modules/.git，以便不搜依赖噪音。
+3. 作为核心，我想搜索忽略 node_modules/.git，以便不搜依赖噪音。
 4. 作为 agent，我想搜索结果结构化（path+line），以便直接 read_file 精确行。
 
 ## Implementation Decisions

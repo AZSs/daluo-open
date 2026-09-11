@@ -46,7 +46,7 @@ _Avoid_: ask 结果进事件日志（哨兵内存态，同 __policyDenied）；�
 ## User Stories
 
 1. 作为用户，agent 想 write .env 时（ask 规则命中）chat 弹确认 → 我 y 放行执行 / N 拒绝。
-2. 作为内核，ask 命中的动作经注入的 askUser 通道异步确认，无通道 fail-safe deny——不悄悄放行也不卡死。
+2. 作为核心，ask 命中的动作经注入的 askUser 通道异步确认，无通道 fail-safe deny——不悄悄放行也不卡死。
 3. 作为装配方，chat 接 readline 确认；run/server 缺省 fail-safe deny（后续 server 可接 HTTP permission 通道）。
 
 ## Implementation Decisions

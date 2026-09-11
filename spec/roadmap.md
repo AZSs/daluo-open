@@ -7,7 +7,7 @@
 
 ## 现状基线（已交付，git log 索引）
 
-内核会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试 190 用例、typecheck 0 错、私有 GitHub 已推。**阶段 A（agent 执行深度）全完成**：A1 工具广度 + A2 系统指引 + A3 子代理 + A4 跨会话记忆（下方各节标 ✅）。
+核心会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试 190 用例、typecheck 0 错、私有 GitHub 已推。**阶段 A（agent 执行深度）全完成**：A1 工具广度 + A2 系统指引 + A3 子代理 + A4 跨会话记忆（下方各节标 ✅）。
 
 ## 防糊弄机制（每个能力块的必带三件套）
 
@@ -71,7 +71,7 @@
   - B2 TUI（readline → 交互面板，流式渲染消费 completeStream）—— ✅ **完成**（`84cf56b` 流式基础 + `0a338c1` ink 交互面板：header + 单列消息流 + 流式整行尾 + tool 行 + 底部输入；`daluo tui` 交互 / `daluo tui "<prompt>"` headless 冒烟）
   - B3 server/API（product-v1 换壳）—— ✅ **完成**（`118e260`，`spec/b3-server.md`：node:http 最小壳——POST /chat 跑 AgentRunner + GET /sessions + /health；decision 每请求自建释放）
 - **完成判据**：CLI 能管理多会话（✅ 已达成——ls 列历史 + `chat --resume` 续跑）；TUI 流式渲染真实工作（消费此前流式能力）；server 可被外部调。
-- **自审**：subagent 审产品壳是否真用上内核能力（流式/TUI 非空壳重造）。
+- **自审**：subagent 审产品壳是否真用上核心能力（流式/TUI 非空壳重造）。
 
 ## 阶段 C：生态与深度（对齐 sirius 长尾能力）
 
@@ -86,7 +86,7 @@
 ## 规划图
 
 ```
-内核会话链路（现状基线）
+核心会话链路（现状基线）
   ↓ 阶段 A：执行深度
 A1 工具广度 ──→ A2 plan ──→ A3 子代理 ──→ A4 记忆
   （改代码库）    （目标驱动）   （并行）      （项目知识）

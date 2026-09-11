@@ -1,7 +1,7 @@
 /**
  * daluo ls（spec/b1-cli.md）：会话列表——列 .daluo/sessions/*.jsonl 的历史会话。
  * listSessions 是纯函数（收 sessionsDir 参数，不碰 cwd/exit）：摘要经 EventLog.restore fold 态取
- * （真用内核，非空壳重造解析）；单会话损坏（restore throw）标 corrupt 不中断整表。
+ * （真用核心，非空壳重造解析）；单会话损坏（restore throw）标 corrupt 不中断整表。
  */
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'

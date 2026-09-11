@@ -21,7 +21,7 @@ _Avoid_: 把 append 也并发（会破坏 seq 单调 / EventLog 校验 throw）�
 ## User Stories
 
 1. 作为 agent，我想一次发多个 tool_calls 时工具被并发执行，以便读多文件/多操作更快。
-2. 作为内核，我想 tool/result 事件仍按 seq 顺序写入日志，以便事件日志真相不变、fold 正确。
+2. 作为核心，我想 tool/result 事件仍按 seq 顺序写入日志，以便事件日志真相不变、fold 正确。
 
 ## Implementation Decisions
 

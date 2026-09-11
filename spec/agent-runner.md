@@ -20,8 +20,8 @@ _Avoid_: runner 自己做逻辑分支（分支在 step/scheduler）；runner 只
 
 1. 作为用户，我想 `daluo run "帮我写个 hello.ts"` 让真实 LLM 回应并把会话落盘，以便看到一次真实 agent 会话跑通。
 2. 作为用户，我想 run 输出回复文本 + 会话日志路径，以便知道发生了什么、在哪。
-3. 作为内核，我想 run 前 dispatch before/request 决策点，以便 plugin 能在真实请求发出前拦截/改。
-4. 作为内核，我想会话真实 append 进 EventLog（JSONL 落盘），以便能 restore 续跑。
+3. 作为核心，我想 run 前 dispatch before/request 决策点，以便 plugin 能在真实请求发出前拦截/改。
+4. 作为核心，我想会话真实 append 进 EventLog（JSONL 落盘），以便能 restore 续跑。
 
 ## Implementation Decisions
 

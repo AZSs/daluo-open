@@ -128,7 +128,7 @@
 
 - **overflow 已接真实触发源**（2026-09-09，独立能力非回炉块）：request-step catch context-length 400 → detect-overflow → compact step 真 compactSession → 回归 request；熔断 2 fail-loud。detect-text-loop **仍未进主链**（textLoop 无真实多段重复源，属 roadmap 明确「机制就位待真实多段生成场景」，不接死代码）。
 - **on/error 决策点只包 LLM 错误**：工具执行错误直接进 result 不进 on/error（工具错误是 LLM 的输入，语义成立，不改）。
-- **run/server 无 ask 确认通道**（fail-safe deny 是意图）：产品层「run 给 `--yolo`/`-y` 之类显式放行」随触发场景，不在内核回炉范围。
+- **run/server 无 ask 确认通道**（fail-safe deny 是意图）：产品层「run 给 `--yolo`/`-y` 之类显式放行」随触发场景，不在核心回炉范围。
 - **文件状态 run 态（fileState）**：见回炉 2 #1，作为 read/write/edit 共享地基，随回炉 2 落地（非独立块）。
 
 ## 顺序与交接

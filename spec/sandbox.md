@@ -21,7 +21,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 ## User Stories
 
 1. 作为用户，我想 agent 的 bash 不能读 /etc/shadow、不能写 /Users 非我 workspace、不能 curl 外发，以便防本地破坏。
-2. 作为内核，我想 sandbox 是执行层的（OS 强制），以便绕 policy 字符串匹配也逃不出文件作用域。
+2. 作为核心，我想 sandbox 是执行层的（OS 强制），以便绕 policy 字符串匹配也逃不出文件作用域。
 3. 作为用户，我想 workspace 内读写/命令不受沙箱限制，以便 agent 正常工作。
 
 ## Implementation Decisions

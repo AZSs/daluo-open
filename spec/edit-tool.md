@@ -27,7 +27,7 @@ _Avoid_: 严格脏跟踪（dispatch 硬编码感知写工具，违背工具可�
 
 1. 作为 agent，我想 edit(path, old_string, new_string) 精确替换一段代码，以便小改动不整写。
 2. 作为 agent，我想 old_string 唯一时安全替换、>1 次时被提示（用 replace_all 或加上下文），以便不误改多处。
-3. 作为内核，我想 edit 前须已 read_file（read-first），以便 agent 不盲改猜串。
+3. 作为核心，我想 edit 前须已 read_file（read-first），以便 agent 不盲改猜串。
 4. 作为 agent，我想 edit 后靠 read_file + bash test 验证改动，以便确认改对了。
 
 ## Implementation Decisions

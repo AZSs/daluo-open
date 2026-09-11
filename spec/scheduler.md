@@ -27,11 +27,11 @@ _Avoid_: `for (let turn = 0; ; turn++)` 外层计数。
 
 ## User Stories
 
-1. 作为内核，我想用 `{ id, run }` 声明 step、把一组 step 注册进调度器，以便循环体本身零分支。
-2. 作为内核，我想 step 返回 outcome（next step id / end）驱动游标，以便分支在 step 的返回值里表达、不经 if 硬编码。
-3. 作为内核，我想某 step 检测到条件后返回指向早期 step 的 outcome，以便 textLoop/overflow 恢复是游标回归而非计数器。
-4. 作为内核，我想调度器暴露「当前 step / 为何停」的可观测状态，以便调试多步流程。
-5. 作为内核，我想一个 step 能发事件进 EventLog（append）并读 fold 态做判断，以便真实 agent 循环（发请求、收结果、检测重复）能由 step 组合。
+1. 作为核心，我想用 `{ id, run }` 声明 step、把一组 step 注册进调度器，以便循环体本身零分支。
+2. 作为核心，我想 step 返回 outcome（next step id / end）驱动游标，以便分支在 step 的返回值里表达、不经 if 硬编码。
+3. 作为核心，我想某 step 检测到条件后返回指向早期 step 的 outcome，以便 textLoop/overflow 恢复是游标回归而非计数器。
+4. 作为核心，我想调度器暴露「当前 step / 为何停」的可观测状态，以便调试多步流程。
+5. 作为核心，我想一个 step 能发事件进 EventLog（append）并读 fold 态做判断，以便真实 agent 循环（发请求、收结果、检测重复）能由 step 组合。
 
 ## Implementation Decisions
 

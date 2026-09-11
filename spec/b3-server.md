@@ -1,17 +1,17 @@
 # B3 server（最小 HTTP 壳——产品壳可被外部调）
 
 > 状态：**accepted（实现验证 2026-09-09）**。roadmap 阶段 B B3——server/API 是 product-v1 换壳生长点
-> （sirius 有 CLI/TUI/server 壳；daluo 做最小 HTTP 壳，agent 内核已完备，壳只做消费）。完成判据：**server 可被外部调**（真跑验收 2026-09-09：测试起真 http ephemeral 端口 fetch 全通过）。
+> （sirius 有 CLI/TUI/server 壳；daluo 做最小 HTTP 壳，agent 核心已完备，壳只做消费）。完成判据：**server 可被外部调**（真跑验收 2026-09-09：测试起真 http ephemeral 端口 fetch 全通过）。
 
 ## Problem Statement
 
-内核 + CLI 已完备（阶段 A + B1）。要把 daluo 的 agent 能力变成「可被外部程序调用的 API」——其他工具/进程通过 HTTP 跑一次 agent 会话拿回复与日志。锚点语义（sirius server/API）：外部可调。
+核心 + CLI 已完备（阶段 A + B1）。要把 daluo 的 agent 能力变成「可被外部程序调用的 API」——其他工具/进程通过 HTTP 跑一次 agent 会话拿回复与日志。锚点语义（sirius server/API）：外部可调。
 
 ## Solution
 
 **新包 `packages/server`（@daluo/server）消费 core**（product-v1「新界面=新包」生长点，非另起炉灶）。
 
-**原生 `node:http`，不引 HTTP 框架**——tech-stack 无 server 依赖（少依赖纪律：内核/CLI/server 三层，server 只是薄壳路由，无框架必要）。
+**原生 `node:http`，不引 HTTP 框架**——tech-stack 无 server 依赖（少依赖纪律：核心/CLI/server 三层，server 只是薄壳路由，无框架必要）。
 
 ```
 GET  /health          → { ok: true }                      （存活探针）
@@ -29,7 +29,7 @@ GET  /sessions        → 复用会话列表（同 B1 daluo ls 语义）
 - `packages/server/test/server.test.ts`（5 用例，全绿）：ephemeral 端口起真 http server + fetch——/health 200；/chat mock llm → 200 reply + logFile 落 `.daluo/sessions`（EventLog.restore 重放 created/user/assistant）；/chat 带 logFile 续跑（第二条 user 追加 + 首轮历史喂 LLM）；缺 prompt / body 非 JSON → 400；/sessions 列会话 + 404。
 - 真跑 smoke（skipIf !key）：POST /chat 真 LLM 一次 → reply 非空（`server.smoke.test.ts`）。
 - **seam**：createDaluoServer 收注入（llm/cwd/tools），不碰 process——路由纯逻辑可测；decision 每请求自建并 dispose。
-- 自审：真消费内核（AgentRunner/EventLog/会话目录同 CLI），非空壳 mock 数据接口。
+- 自审：真消费核心（AgentRunner/EventLog/会话目录同 CLI），非空壳 mock 数据接口。
 
 ## Out of Scope
 

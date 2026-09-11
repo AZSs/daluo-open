@@ -23,8 +23,8 @@ _Avoid_: 子代理共享主会话状态（独立 session——隔离；结果经
 ## User Stories
 
 1. 作为主 agent，我想调 subagent("探索 a.ts", {tools:[read,grep]}) 派子代理并行探索，以便不串行拖慢。
-2. 作为内核，我想子代理跑独立 session（独立 logFile），以便隔离不污染主会话。
-3. 作为内核，我想主会话 append subagent/start + subagent/report 事件，以便子代理生命周期可审计可重放。
+2. 作为核心，我想子代理跑独立 session（独立 logFile），以便隔离不污染主会话。
+3. 作为核心，我想主会话 append subagent/start + subagent/report 事件，以便子代理生命周期可审计可重放。
 4. 作为主 agent，我想拿到子代理最终 reply 继续，以便汇总结果完成任务。
 
 ## Implementation Decisions（敲定）
@@ -106,4 +106,4 @@ if (input.enableSubagent) {
 - **A3 最小落地关键**：AgentRunner 复用 + 契约事件——不引入子代理运行时/池/编排框架（基础已够）。防糊弄：真实冒烟验证主代理派子代理并行探索（非"工具存在但主代理不用"）。
 - **与 A4 记忆衔接**：子代理结果经 subagent/report 回主会话——主会话可积累子代理知识（A4 显式项目记忆的候选来源）。
 - hack 边界（A2 教训）：子代理也可能为完成任务走捷径——子代理 run 复用 AgentRunner → request-step 自动加 AGENT_SYSTEM_PROMPT（验证行为基线），子代理继承系统指引。
-- **装配点归属**：subagent 不在 daluoTools 静态数组（非纯工具），由 runner.run 按 enableSubagent 动态装配——内核能力完整交付，CLI 一层只是开启位。
+- **装配点归属**：subagent 不在 daluoTools 静态数组（非纯工具），由 runner.run 按 enableSubagent 动态装配——核心能力完整交付，CLI 一层只是开启位。

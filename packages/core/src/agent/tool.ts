@@ -1,5 +1,5 @@
 /**
- * Tool 接口（spec/tools.md 决策 1）。在 core——内核定义抽象，tool-dispatch step 调用/注册，不反向依赖实现。
+ * Tool 接口（spec/tools.md 决策 1）。在 core——核心定义抽象，tool-dispatch step 调用/注册，不反向依赖实现。
  * 工具错误是结果不是崩溃：run 失败返回 {kind:'error'} 而非 throw（回 LLM 决策）。
  */
 
