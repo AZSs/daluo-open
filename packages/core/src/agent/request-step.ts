@@ -68,8 +68,10 @@ export function createRequestStep(): Step {
       const hasWorkflow = toolsList.some((t) => t.capability === 'workflow')
       // session_search 行为指引（spec/session-search.md 主动引导）：装配 session-search capability 时追加
       const hasSessionSearch = toolsList.some((t) => t.capability === 'session-search')
-      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search）；会话级指令不进 system（前缀字节稳定）
-      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent, workflow: hasWorkflow, sessionSearch: hasSessionSearch })
+      // skill 行为指引（spec/skill.md 主动引导）：装配 skill capability 时追加
+      const hasSkill = toolsList.some((t) => t.capability === 'skill')
+      // 组装静态 system（core + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search/skill）；会话级指令不进 system（前缀字节稳定）
+      const systemContent = assembleSystemPrompt({ memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent, workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
@@ -113,6 +115,9 @@ export function createRequestStep(): Step {
       const lastMessage = chatMessages[chatMessages.length - 1]
       if (lastMessage?.role === 'user') {
         if (ctx.date) parts.push({ kind: 'date', text: `当前日期：${ctx.date}` })
+        // 技能目录（spec/skill.md 阶段一）：只列 name + description，body 由 skill 工具按需加载。
+        // 走动态 context 块（**不进静态 system**——技能随文件变化，静态前缀须字节稳定）。
+        if (ctx.skillListing) parts.push({ kind: 'skill', text: ctx.skillListing })
         if (ctx.workspace) {
           const ws: string[] = []
           if (ctx.workspace.cwd) ws.push(`工作目录：${ctx.workspace.cwd}`)

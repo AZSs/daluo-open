@@ -78,6 +78,7 @@ async function main() {
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
+      skills: s.skills, // 技能注册表（spec/skill.md）
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
       // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）

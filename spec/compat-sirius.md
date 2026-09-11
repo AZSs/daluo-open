@@ -21,7 +21,7 @@
 | question / ask_user_question | ✅ ask_user_question（批2 `f2588f5`，askQuestion 通道 + chat readline） | tui/server 通道留 Out of Scope |
 | memory search（四 scope） | ◐ remember/recall（scope 三级 project/global/session，`128f77e`） | cc scope + 巩固缺口（分层栈演进路径已记 spec/a4） |
 | cron / schedule | ❌ 无 | 定时后台，产品壳阶段再说 |
-| skill 工具 + `/name` 斜杠 | ◐ CLI 无 skill | 大罗已有技能体系在宿主侧，内核无需 |
+| skill 工具 + `/name` 斜杠 | ✅ skill 三层可插拔（`spec/skill.md`）——Provider 契约 / Registry / fs-provider + skill 工具；`/name` 斜杠留后续 | 前版记「宿主侧已有，内核无需」是**误判**（daluo 是独立产品，无「宿主」） |
 | webfetch/websearch/codesearch | ◐ web_fetch ✅（批2 `4d980bf`，含 SSRF 防护）；web_search 待 provider；codesearch 不做 |
 | history / session-query（FTS 会话检索） | ✅ session_search（批3 `af135a6`）+ **FTS5 派生索引**（`d8fefb4`，`spec/derived-index.md` 首个实例） | n-gram 短语查询解中文分词（严格强于 dsh unicode61），默认开启 + fail-soft |
 | lsp 工具 / read 等触发 diagnostics | ✅ 有（`lsp` 工具 4 操作 + write/edit 后置诊断，均已接产品） | C3 完成 + 演进2 接产品 |
@@ -67,7 +67,7 @@
 ## G. 生态（MCP / plugin）
 - ✅ MCP 客户端（local stdio + remote **streamable-http**，工具 `mcp__<server>__<tool>`）——C2 stdio ✅ + remote ✅（2026-09-09，spec/mcp-client.md 演进）；OAuth/PKCE 出范围（config 静态 headers/Bearer 覆盖）。
 - ⏸ plugin 体系**排低**（非不做；daluo 决策点/hook 已等价「挂 ctx」；本地工具三来源待）。
-- skill/memory-rules 宿主侧已有。
+- memory-rules 宿主侧已有；skill 已实现（`spec/skill.md`，2026-09-11）。
 
 ## H. 代码理解
 - ◐ LSP 工具 + diagnostics 已接产品（C3 + 演进2，2026-09-10）；session FTS 检索 ✅（`d8fefb4`）；**缺**：formatter、codemap 语义图。
@@ -75,7 +75,7 @@
 ## I. 其他
 - 事件溯源内核 ✅（daluo 三原则 = sirius-base 同源）。
 - Hook 生命周期 ◐（daluo decision-points 等价；14 事件表/exit2 阻断/Stop hook 语义待对齐）。
-- Skill 一等公民 ◐（宿主 skill 已用，内核不需要）。
+- Skill 一等公民 ✅（`spec/skill.md`：三层可插拔 + 两阶段披露，2026-09-11）。
 - ⏸ Telemetry/OTel、Eval（SWE-bench）、cron/jobs 均**排低**（非不做）；Guard ◐（overflow 真恢复已接 `595c374`；textLoop **明确不做**——依赖多段生成，与「单轮即停」设计取舍冲突）；DB/双存储 **明确不做**（daluo JSONL 唯一真相纪律）。
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）

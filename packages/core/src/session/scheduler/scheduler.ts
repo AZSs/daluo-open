@@ -73,6 +73,12 @@ export interface StepContext {
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
   /** 工具执行结束回调（G2）：含成败——失败也要外发（不静默），用户能看到哪一步出了问题。 */
   onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
+  /**
+   * 技能目录文本（spec/skill.md 阶段一）：仅 name + description，经动态 context 块注入
+   * （**不进静态 system**——技能随文件变化，静态前缀须字节稳定）。
+   * 由装配方用 `renderSkillListing(skills)` 生成；缺省不注入（无技能）。
+   */
+  skillListing?: string
 }
 
 export interface StepOutcome {

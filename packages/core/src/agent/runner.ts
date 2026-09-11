@@ -20,6 +20,8 @@ import { createTodoWriteTool } from './tools/todo.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
 import { createGoalTool } from './tools/goal.ts'
 import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
+import { createSkillTool, renderSkillListing } from './tools/skill.ts'
+import type { SkillRegistry } from '../skill/registry.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
@@ -98,6 +100,11 @@ export interface RunInput {
    * 不静默丢数据，调用方可提示用户「日志尾部有 X 行被跳过」。
    */
   onTruncated?: (info: TornTailInfo) => void
+  /**
+   * 技能注册表（spec/skill.md）：装配方注册 provider 后传入，runner 用其列出候选并装配 skill 工具。
+   * 缺省不装配 skill 工具（无注册表 = 模型看不到，免空转）。来源对 runner 透明（分层）。
+   */
+  skills?: SkillRegistry
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。 */
@@ -214,6 +221,12 @@ export class AgentRunner {
     if (input.enableWorkflow) {
       registry.register(createWorkflowTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
     }
+    // skill 工具（spec/skill.md）：有候选才装配（无技能 = 模型看不到，免空转）。
+    // 只依赖 registry，来源（文件系统/远程/MCP）对 runner 透明。
+    const skillCandidates = input.skills ? await input.skills.list({ cwd: input.env?.cwd ?? process.cwd() }) : []
+    if (input.skills && skillCandidates.length > 0) {
+      registry.register(createSkillTool({ registry: input.skills, cwd: input.env?.cwd ?? process.cwd() }))
+    }
     // todo_write 工具装配（spec/todo.md）：agent 进度清单——append todo/update 事件到主会话（无条件，基础能力）。
     registry.register(createTodoWriteTool(async (todos) => {
       await annotator({ type: 'todo/update', todos })
@@ -274,6 +287,8 @@ export class AgentRunner {
       ...(input.messageInbox ? { messageInbox: input.messageInbox } : {}),
       ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
       ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
+      // 技能目录（阶段一）：listing 走动态 context 块（不进静态 system）
+      ...(skillCandidates.length > 0 ? { skillListing: renderSkillListing(skillCandidates) } : {}),
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],

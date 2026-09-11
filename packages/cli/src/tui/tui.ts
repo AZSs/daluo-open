@@ -31,6 +31,8 @@ interface Session {
   tools: never[]
   /** 确认通道（G4）：无 tty 时 undefined——传给 runner 的 askUser。 */
   confirm?: (question: string) => Promise<boolean>
+  /** 技能注册表（spec/skill.md）。 */
+  skills: import('@daluo/core').SkillRegistry
 }
 
 async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
@@ -55,6 +57,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     cwd,
     tools: s.assembly.tools as never[],
     ...(s.confirm ? { confirm: s.confirm } : {}),
+    skills: s.skills,
   }
 }
 
@@ -63,6 +66,7 @@ function runOpts(s: Session) {
     llm: s.llm,
     decision: s.decision,
     tools: s.tools,
+    skills: s.skills, // 技能注册表（spec/skill.md）
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
