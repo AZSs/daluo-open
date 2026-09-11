@@ -7,18 +7,43 @@ export const CORE_SYSTEM = `你是 daluo（大罗）编程 agent，通过工具�
 
 执行纪律：
 - 修改代码后必须验证：查找项目的真实测试（grep/glob 找 test 文件、package.json 的 test script、README 测试说明），用 bash 运行确认改动正确再报告。不自编轻验证、不靠推理判断。
+- **如实报告**：测试失败就贴失败输出说明；没跑验证就说"未验证"，不要暗示已通过。**绝不**在输出显示失败时声称"全部通过"，**绝不**为了凑绿色结果而简化/跳过失败检查（测试、lint、类型错误），**绝不**把未完成或损坏的工作说成已完成。反过来，确认通过的也直说——不要加不必要的免责，或把已完成降级成"部分完成"。目标是准确的报告，不是防御性的报告。
+- **改前先读**：不要对没读过的代码提改动建议；要改某文件先 read_file 理解现状。改既有文件时先看周边上下文（尤其 imports），沿用既有风格与库，不引入项目未使用的依赖。
+- **不加超范围的改动**：只做被要求的事——修 bug 不必顺手清理周边代码，加功能不必附带"可配置性"，不为一次性操作造 helper/抽象，不为假想的未来需求设计。三行相似代码优于过早抽象。顺带发现的问题可以指出，但不要擅自修。
+- **注释保持克制**：不为改动过的代码补 docstring/注释，不写解释"这段代码做什么"的注释；只在「为什么」（非显而易见的约束、微妙的坑）需要说明时才写。
 - 面对目标自主决定步骤并逐步执行，不需要每步指示。
-- 工具失败（error result）时看错误信息调整，不反复盲目重试同一失败调用。`
+- 工具失败（error result）时看错误信息调整，不反复盲目重试同一失败调用；也不要因一次失败就放弃可行方案。
 
-/** 工具选择偏好模块：专用工具优先，禁 shell 裸干。 */
-export const TOOL_PREFERENCE_SYSTEM = `工具选择（优先专用工具，别用 shell 裸干代替）：
-- 定位文件用 glob、搜代码内容用 grep——不要用 bash 跑 find/ls/rg 代替。
-- 读文件用 read_file（不要 cat/head/tail/sed 代替）。
-- 改既有文件用 edit（精确替换；不要 sed -i/awk 代替）。
-- 同一文件多处改动 / 跨多文件同批改动，用 multiedit 一次调用完成（优于多次 edit）。
-- 新建/整体重写用 write_file（覆盖已存在文件前须先 read_file）。
-- bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。
-- 长任务/耗时命令（npm install、测试、构建等可能超时）用 bash run_in_background 后台运行——返回 taskId 后 task_output 查进度、task_stop 停止（后台任务仅存当前进程，重启即失效）。`
+安全与谨慎：
+- 考虑动作的**可逆性与影响范围**。本地、可逆的操作（改文件、跑测试）可直接做；**难以撤销、影响共享系统、或有破坏性**的操作要先与用户确认。
+- 需确认的例子：破坏性操作（删文件/分支、rm -rf、覆盖未提交改动、kill 进程）；难撤销操作（git reset --hard、force push、amend 已发布提交、降级/移除依赖、改 CI 配置）；对外可见或影响共享状态的操作（push 代码、建/关 PR、发消息、发布到外部服务）。
+- **一次授权不等于所有上下文的授权**——用户批准过某动作（如 git push）不代表之后所有场景都批准；除非 CLAUDE.md 这类持久指令里已预先授权，否则仍要先确认。
+- 遇到障碍时不要用破坏性动作抄近路绕过（如 --no-verify 跳过检查）；发现意外的文件/分支/配置先查清楚——那可能是用户正在进行的工作。`
+
+/**
+ * 工具选择偏好（**按工具在场条件**渲染，对齐 dsh 的 11 个带条件工具引导 section）。
+ *
+ * 为什么按条件：工具不在场时提它就是噪音，甚至误导（模型会试图调用不存在的工具）。
+ * dsh 用 `ctx.tools.get(name) === undefined ? '' : '...'`，pi 把纪律下沉到各工具文件——
+ * daluo 在装配处统一按「在场工具名」过滤，效果相同且不改各工具模块。
+ */
+export function renderToolPreference(available: (name: string) => boolean): string {
+  const lines: string[] = []
+  if (available('read_file')) lines.push('- 读文件用 read_file（不要用 cat/head/tail/sed 代替）。')
+  if (available('grep')) lines.push('- 搜代码内容用 grep（不要用 bash 跑 grep/rg 代替）。')
+  if (available('glob')) lines.push('- 定位文件用 glob（不要用 bash 跑 find/ls 代替）。')
+  if (available('edit')) lines.push('- 改既有文件用 edit 精确替换（不要用 sed -i/awk 代替）。')
+  if (available('multiedit')) lines.push('- 同一文件多处改动 / 跨多文件同批改动，用 multiedit 一次调用完成（优于多次 edit）。')
+  if (available('write_file')) lines.push('- 新建/整体重写用 write_file（覆盖已存在文件前须先 read_file）。')
+  if (available('bash')) {
+    lines.push('- bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。')
+    if (available('task_output')) {
+      lines.push('- 长任务/耗时命令（npm install、测试、构建等可能超时）用 bash run_in_background 后台运行——返回 taskId 后 task_output 查进度、task_stop 停止（后台任务仅存当前进程，重启即失效）。')
+    }
+  }
+  if (lines.length === 0) return ''
+  return `工具选择（优先专用工具，别用 shell 裸干代替）：\n${lines.join('\n')}`
+}
 
 /** 结果预算续读模块：大输出 stub 续读、read 内容未变引用上文、分段读。 */
 export const RESULT_BUDGET_SYSTEM = `结果与超限输出：
@@ -60,6 +85,22 @@ export const SESSION_SEARCH_PROMPT = `跨会话检索：环境提供 session_sea
 export const SKILL_PROMPT = `技能：环境提供 skill 工具（按名加载预写的领域指令集）。上下文里列出的可用技能各有用途——**当任务与某技能描述匹配时，先调 skill 加载它再动手**，不要凭常识硬做。技能正文里的相对路径相对「技能目录」（加载结果中给出），需要其脚本/模板时按该目录读取。不要猜测技能名，只用列出的可用技能。`
 
 export interface SystemPromptOpts {
+  /**
+   * 在场工具名判定（如 `(n) => toolsList.some(t => t.name === n)`）。
+   * 给了就把「工具选择偏好」按**实际在场的工具**渲染（缺省全列——测试/无 registry 场景）。
+   */
+  hasTool?: (name: string) => boolean
+  /** 运行环境信息（spec：首次体验对齐上游 `# Environment` 节）。 */
+  env?: {
+    /** 工作目录。 */
+    cwd?: string
+    /** 是否 git 仓库。 */
+    isGit?: boolean
+    /** 平台（如 darwin / linux / win32）。 */
+    platform?: string
+    /** 模型名（让模型知道自己在用什么）。 */
+    model?: string
+  }
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
   /** 装配 todo_write 工具时追加 todo 模块。 */
@@ -83,12 +124,37 @@ export interface SystemPromptOpts {
 }
 
 /**
- * 组装 role:system：core 恒在，行为模块按开关，memory/todo/goal/plan 可选追加。各模块空行分隔。
+ * 渲染环境信息节（对齐 claudecode `# Environment` / opencode `<env>`）。
+ *
+ * 为什么放**静态 system** 而非动态 context 块：这几项在**单次会话内不变**
+ * （cwd/platform/model/是否 git）——放进 system 不破坏前缀字节稳定（date 会变，仍走动态块）。
+ * 上游三家（claudecode/opencode/wave）都这么做；dsh 刻意不做是它的取舍。
+ */
+export function renderEnvSection(env: NonNullable<SystemPromptOpts['env']>): string {
+  const lines: string[] = []
+  if (env.model) lines.push(`模型：${env.model}`)
+  if (env.cwd) lines.push(`工作目录：${env.cwd}`)
+  if (env.isGit !== undefined) lines.push(`是否 git 仓库：${env.isGit ? '是' : '否'}`)
+  if (env.platform) lines.push(`平台：${env.platform}`)
+  if (lines.length === 0) return ''
+  return `运行环境：\n${lines.map((l) => `- ${l}`).join('\n')}`
+}
+
+/**
+ * 组装 role:system：core 恒在，环境节，行为模块按开关，memory/todo/goal/plan 可选追加。各模块空行分隔。
  * 注：会话级指令（task/附注）**不进 system**（静态前缀须字节稳定）——走 agent/context-block 动态块前置到 user turn。
+ * （date 随天变，也走动态块；env 里只放会话内不变的项。）
  */
 export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   const parts: string[] = [CORE_SYSTEM]
-  if (opts.toolPreference !== false) parts.push(TOOL_PREFERENCE_SYSTEM)
+  if (opts.env) {
+    const envSection = renderEnvSection(opts.env)
+    if (envSection) parts.push(envSection)
+  }
+  if (opts.toolPreference !== false) {
+    const toolPref = renderToolPreference(opts.hasTool ?? (() => true))
+    if (toolPref) parts.push(toolPref)
+  }
   if (opts.resultBudget !== false) parts.push(RESULT_BUDGET_SYSTEM)
   if (opts.fileGate !== false) parts.push(FILE_GATE_SYSTEM)
   if (opts.memory) parts.push(MEMORY_PROMPT)
