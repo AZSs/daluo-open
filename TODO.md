@@ -135,6 +135,13 @@
   - 收尾加固：自环 / 二元环 / 拒后无残留态用例补齐（变异验证：禁用环检测 → 恰这 3 条转红）
   - **修假测试**：原「从日志重放」复用同一内存 EventLog 实例，靠 `log.state.team` 内存态「复原」，**不读磁盘**（变异验证：禁用磁盘写入 26 用例仍全绿）。改为 `EventLog.restore(log.file)` 全新实例——真 JSONL 全量重放 + 恢复后续 append 不撞 seq
   - 真实冒烟全跑通（此前 7 个 smoke 因未加载 `.env` 被静默 skip）：llm / streaming / server / context / workflow / memory / subagent 均真 LLM 通过
+- [x] **T3 peer 执行器 runPeer + teamDepth 防递归** — `agent/team/peer.ts`
+  - **为何不是 runSubagent**：subagent 工具面被收窄且不继承能力（单层防线正建立在「子 run 不 enable」）；peer 是对等成员，必须**保留团队工具面**（否则 mailbox/taskboard 无消费者，Teams 退化成 subagent）→ 旧防线失效，换成显式深度控制
+  - `canSpawnTeam(depth) = depth < TEAM_MAX_DEPTH(=1)`；Root/Lead=0 可组队，peer=1 不可
+  - **防线是结构性的**：超深时 `spawn_teammate` 根本不注册（模型看不到，非运行期拒绝）；TeamService 的 `TEAM_LEAD_REQUIRED` 为第二道，两道并存
+  - peer 会话**按成员名寻址**（`PEERS_DIR/<name>.jsonl` 非随机 id）——同名 = 同会话，跨 run 续跑回到同态（与 subagent `sub-<uuid>` 一次性的关键差别）。用 tmpdir，不宣称跨进程持久（那是 Out of Scope）
+  - 12 用例 + 变异验证（去掉深度上限 / teamTools=false / 深度不累加 → 各让对应用例转红）；含「输出直接作 T2 `spawnPeer` 缝」的类型层兼容断言（改签名 tsc 报 8 错）
+  - `RunInput.teamDepth` 归属 T4（工具层才有消费者），T3 不加空悬字段——避免「留口」
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
@@ -200,6 +207,10 @@
 - [x] **isTextPart/isToolCallPart guard 收敛**：fold/to-llm/runner 三处判别谓词重复 → 收进 schema.ts 导出复用，commit `903868b`
 - [x] **工具名常量**：'read_file'/'write_file'/'bash' 字面量散落（policy.ts + tools）→ 单一 name 常量源，防改名静默失效，commit `bd90de1`
   - tools/names.ts 单一源（9 工具名）；定义方引用常量 + 消费方（policy/tool-dispatch/request-step/runner）字面量改 import
+- [ ] **依赖模型自主性的冒烟测试需去随机化**（2026-09-11 记）：`context` / `subagent` / `workflow` 三条 smoke 断言模型**自主选择**某工具，天然带概率——`workflow` 实测 3 次挂 2 次，曾随机误拦提交。目前靠「不进 pre-commit」隔离，但若将来要入 CI/CR，需二选一：
+  - (a) 显式引导（prompt 里点名该工具，把「自主选择」降级为「能否正确使用」）
+  - (b) 对自主选择类断言加**重试**（N 次内成功即过），并标注是概率性验收
+  - 判据：同一断言连跑 5 次须 5/5，否则是 flaky 不是验收
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 

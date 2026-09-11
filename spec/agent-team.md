@@ -84,6 +84,25 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 - **防递归新机制 `teamDepth`**——现有靠「子 run 不 enable」硬编码单层（`runner.ts:199`）；peer 需 enable 能力 → 旧防线失效
 - **任务板 CAS**（`revision` 版本号，对齐 dsh `TEAM_TASK_STALE_REVISION`）
 
+### 7. peer 执行与防递归（teamDepth）
+
+**为什么不能复用 runSubagent**：subagent 是「派一次活拿结果」的从属执行体，工具面被 `subagentTools` 收窄且**不继承 subagent 能力**——单层防线正是建立在「子 run 不 enable」上。peer 恰恰相反：它是**对等成员**，必须拿到团队工具面（发消息 / 认领任务板），否则 mailbox 与 task board 无消费者，Teams 退化成 subagent。**peer 保留了团队能力，旧防线即失效**——必须换成显式深度控制。
+
+**深度语义**（`teamDepth`，缺省 0 = Root/Lead）：
+
+| 深度 | 角色 | 可否组队 |
+|---|---|---|
+| 0 | Root（隐式 Lead） | ✅ 可 spawn 成员 |
+| 1 | peer（成员） | ❌ 不能再组队（扁平花名册的深度表达） |
+
+判据 `canSpawnTeam(depth) = depth < TEAM_MAX_DEPTH`（`TEAM_MAX_DEPTH = 1`）。
+
+**防线是结构性的，不是运行期拒绝**：超深时 `spawn_teammate` **根本不注册**——模型看不到该工具，而不是调用后被 TeamService 拒。理由：运行期拒绝依赖模型把 caller 传对才触发，而「工具不存在」对模型是硬事实（对齐 `subagent` 的既有做法——子代理无 subagent 工具）。TeamService 的 `TEAM_LEAD_REQUIRED` 是**第二道**防线，两道并存，不互相替代。
+
+**peer 会话按名寻址**：peer 的 logFile 由**成员名**派生（`PEERS_DIR/<name>.jsonl`，非 randomUUID）——同名 = 同一会话，跨 run 续跑回到同态、可被 `send_message` 投递后唤醒。这是与 subagent（`sub-<uuid>`，一次性）的关键差别。目录用 `tmpdir`，**进程内可寻址，不宣称跨进程持久**（跨进程 session/mailbox 见 Out of Scope）。
+
+**深度经 run 传递**：`RunInput.teamDepth` 由装配方传入，peer 执行时 `teamDepth + 1` 下传。缺省 0 → 现有调用方（CLI/chat/server）行为不变。
+
 ## 工具（核心闭环 6 个）
 
 | 工具 | 语义 | 授权 |
@@ -116,5 +135,7 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 - **fold**：`team/*` 投影（成员/消息/任务）——revision 单调、blockedBy 环拒
 - **对等消息**：A→B、B→A 双向可达；自己发自己拒；目标不存在拒
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
-- **防递归**：peer 不能再 spawn teammate；超 teamDepth 拒
+- **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
+- **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
+- **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变
 - **E2E（mock LLM）**：Lead spawn 两 peer → 互相发消息 → 共同认领任务 → Lead 收结果
