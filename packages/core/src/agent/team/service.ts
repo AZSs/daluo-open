@@ -93,6 +93,46 @@ export class TeamService {
   private readonly verifyPromptPersisted: TeamServiceOptions['verifyPromptPersisted']
   /** 落盘（与主会话其它事件共用同一串行器——见 TeamServiceOptions.appendEvent 的说明）。 */
   private readonly appendEvent: TeamServiceOptions['appendEvent']
+  /**
+   * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
+   *
+   * 为什么必须：此前每个变更各自 check-then-act（读 fold 态 → 判断 → append），
+   * 而 `tool-dispatch` 用 `Promise.all` **并行**执行同批工具调用——两个并发变更会读到
+   * **同一份旧状态**，于是：建任务撞 id 静默丢数据、CAS 同 revision **双成功**、
+   * maxTasks/maxMembers 被突破、`set_dependencies` 互指**造环后永久死锁**、
+   * 同名并发 spawn 写坏 peer 文件。审计探针 B1–B5 逐条实测复现（`r2-audit.md`）。
+   *
+   * 对齐 dsh `TeamJournal.transact`（每 rootId 单一串行事务）——daluo 此前只串行了
+   * `append`（seq 不撞），但**校验仍在串行段外**，故 CAS 是假的。
+   */
+  private writeChain: Promise<unknown> = Promise.resolve()
+  /**
+   * 当前是否已在串行段内。**必须**：`spawnTeammate` 在段内 `await spawnPeer`，而 peer
+   * 内部会再调 `sendMessage`/`createTask` —— 那些调用若重新排队，就排在**正被自己占着**
+   * 的链后面 → 自我死锁（E2E 实测：5000ms 超时）。
+   *
+   * 语义上这也对：重入发生在外层变更**尚未提交完**的中间态，它本就属于同一个原子段。
+   */
+  private inWrite = false
+
+  /**
+   * 把一次变更放进串行段（读-校验-写在链内原子完成）；**重入直接执行**（不再排队）。
+   * 失败不阻断后续（链上吞掉结果，错误仍抛给本次调用方）。
+   */
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.inWrite) return fn() // 重入（peer 回调内再调本服务）——同属外层原子段
+    const run = async (): Promise<T> => {
+      this.inWrite = true
+      try {
+        return await fn()
+      } finally {
+        this.inWrite = false
+      }
+    }
+    const next = this.writeChain.then(run, run)
+    this.writeChain = next.catch(() => undefined)
+    return next
+  }
 
   constructor(log: EventLog, opts: TeamServiceOptions) {
     this.log = log
@@ -139,7 +179,11 @@ export class TeamService {
    * 顺序对齐 dsh：先落 provisioning（占名）→ 起会话 → 成功才 active / 失败落 failed。
    * **返回成员首轮回复**——Lead 借此拿到成员产出（否则派了活却收不到结果）。
    */
-  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
+  spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
+    return this.serialize(() => this.spawnTeammateInner(input, ctx))
+  }
+
+  private async spawnTeammateInner(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<string> {
     const caller = ctx.caller ?? LEAD_NAME
     if (caller !== LEAD_NAME) {
       throw new TeamError(
@@ -196,7 +240,11 @@ export class TeamService {
   }
 
   /** 对等发消息（任意成员↔任意成员；Lead 是合法 target）。 */
-  async sendMessage(input: { caller: string; target: string; content: string }): Promise<void> {
+  sendMessage(input: { caller: string; target: string; content: string }): Promise<void> {
+    return this.serialize(() => this.sendMessageInner(input))
+  }
+
+  private async sendMessageInner(input: { caller: string; target: string; content: string }): Promise<void> {
     if (input.caller === input.target) {
       throw new TeamError('team: 不能给自己发消息', 'TEAM_SELF_MESSAGE')
     }
@@ -235,7 +283,11 @@ export class TeamService {
   }
 
   /** 建任务（任意成员）。blockedBy 引用必须存在，且**不得成环**。 */
-  async createTask(input: { caller: string; subject: string; blockedBy?: readonly string[] }): Promise<Task> {
+  createTask(input: { caller: string; subject: string; blockedBy?: readonly string[] }): Promise<Task> {
+    return this.serialize(() => this.createTaskInner(input))
+  }
+
+  private async createTaskInner(input: { caller: string; subject: string; blockedBy?: readonly string[] }): Promise<Task> {
     if (!this.isMember(input.caller)) throw new TeamError(`team: 未知成员 "${input.caller}"`, 'TEAM_UNKNOWN_MEMBER')
     const active = this.getTaskBoard()
     if (active.length >= this.config.maxTasks) {
@@ -296,7 +348,18 @@ export class TeamService {
    * 变更任务（CAS：expectedRevision 必须匹配）。
    * 授权：claim 任意成员（须 ready）；其余动作仅 owner 或 Lead。
    */
-  async updateTask(input: {
+  updateTask(input: {
+    caller: string
+    taskId: string
+    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'delete'
+    expectedRevision: number
+    ownerName?: string
+    blockedBy?: readonly string[]
+  }): Promise<void> {
+    return this.serialize(() => this.updateTaskInner(input))
+  }
+
+  private async updateTaskInner(input: {
     caller: string
     taskId: string
     action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'delete'

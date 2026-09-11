@@ -433,3 +433,81 @@ describe('门禁的失败面（真实事故：PEERS_DIR 被外部删除 → 误�
     await expect(svc.spawnTeammate({ name: 'x', prompt: 'p' })).rejects.toThrow(/ENOENT/)
   })
 })
+
+describe('并发原子性（审计探针 B1-B5 实测复现）', () => {
+  it('B1：并发建任务 → id 不撞、两条都真落盘（不静默丢）', async () => {
+    const { svc } = await service()
+    const [a, b] = await Promise.all([
+      svc.createTask({ caller: 'lead', subject: 'A' }),
+      svc.createTask({ caller: 'lead', subject: 'B' }),
+    ])
+    expect(a.id).not.toBe(b.id) // 撞 id = 后写覆盖前写
+    const board = svc.getTaskBoard()
+    expect(board).toHaveLength(2)
+    expect(board.map((t) => t.subject).sort()).toEqual(['A', 'B'])
+  })
+
+  it('B2：并发 claim 同一任务同 revision → 只有一个成功（真 CAS）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'x', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'y', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+
+    const results = await Promise.allSettled([
+      svc.updateTask({ caller: 'x', taskId: t.id, action: 'claim', expectedRevision: 0 }),
+      svc.updateTask({ caller: 'y', taskId: t.id, action: 'claim', expectedRevision: 0 }),
+    ])
+    const ok = results.filter((r) => r.status === 'fulfilled')
+    expect(ok).toHaveLength(1) // 冲突必拒，不能双成功
+    expect(svc.getTaskBoard()[0]!.revision).toBe(1)
+  })
+
+  it('B3：并发建任务 → maxTasks 不可被绕过', async () => {
+    const { svc } = await service({ maxTasks: 1 })
+    const results = await Promise.allSettled([
+      svc.createTask({ caller: 'lead', subject: 'A' }),
+      svc.createTask({ caller: 'lead', subject: 'B' }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(svc.getTaskBoard()).toHaveLength(1)
+  })
+
+  it('B4：并发 set_dependencies 互指 → 不可造环（造环即永久死锁）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b' })
+    const results = await Promise.allSettled([
+      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [b.id] }),
+      svc.updateTask({ caller: 'lead', taskId: b.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [a.id] }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1) // 成环必拒
+    // 板子上不得出现互指
+    const board = svc.getTaskBoard()
+    const cycle = board.some((t) => t.blockedBy.includes(board.find((o) => o.id !== t.id && o.blockedBy.includes(t.id))?.id ?? ''))
+    expect(cycle).toBe(false)
+  })
+
+  it('B5：并发同名 spawn → 只有一个成功（名不可重用）', async () => {
+    const { svc, log } = await service()
+    const results = await Promise.allSettled([
+      svc.spawnTeammate({ name: 'dup', prompt: 'p1' }),
+      svc.spawnTeammate({ name: 'dup', prompt: 'p2' }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    // 只应有一个 dup 成员（不能出现两条 active）
+    const dupEvents = log.state.team.members.filter((m) => m.name === 'dup')
+    expect(dupEvents).toHaveLength(1)
+  })
+
+  it('B1b：并发发消息 → msg id 不撞（收件箱可区分）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await Promise.all([
+      svc.sendMessage({ caller: 'lead', target: 'a', content: 'one' }),
+      svc.sendMessage({ caller: 'lead', target: 'a', content: 'two' }),
+    ])
+    const msgs = svc.getMessages()
+    expect(msgs).toHaveLength(2)
+    expect(new Set(msgs.map((m) => m.id)).size).toBe(2) // id 唯一
+  })
+})

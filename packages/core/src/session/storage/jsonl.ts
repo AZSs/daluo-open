@@ -250,14 +250,25 @@ export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
+    let parsed
     try {
-      events.push(SessionEvent.parse(raw))
+      parsed = SessionEvent.parse(raw)
     } catch (error) {
       // JSON 合法但 schema 非法 = 逻辑脏数据（非崩溃残行）——末行也不容忍，必须暴露。
       throw new Error(
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
+    // seq 单调唯一校验（审计 B10）：并发写坏（如 1,2,1,2）或重复 append 的日志，
+    // 若在此静默放行，restore 后**每条 append 都会抛 seq 不单调**——会话「能读不能续写」，
+    // 且故障延后到下一次交互才爆。故在读取时 fail loud。
+    const prev = events[events.length - 1]
+    if (prev && parsed.seq !== prev.seq + 1) {
+      throw new Error(
+        `corrupt session log at ${file}:${i + 1}: seq 非单调（前一条 ${prev.seq}，本条 ${parsed.seq}，须 === ${prev.seq + 1}）`,
+      )
+    }
+    events.push(parsed)
   }
   return events
 }
