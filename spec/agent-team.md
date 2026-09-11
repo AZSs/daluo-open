@@ -103,6 +103,10 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 **深度经 run 传递**：`RunInput.teamDepth` 由装配方传入，peer 执行时 `teamDepth + 1` 下传。缺省 0 → 现有调用方（CLI/chat/server）行为不变。
 
+**落 active 前的门禁**（对齐 dsh `checkpointInitialPrompt`，`roster.ts:340-390`）：dsh 必须等到能从子 Session 读回那条 initial user message 才允许提交 `active`，否则宁可判 `failed`。**防的是「谎报可用」**——花名册说成员 active，但它的 prompt 根本没落盘，后续 `send_message` 投递、任务认领都建立在错误前提上。
+
+daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式探针），装配方在 runner 侧**从磁盘重读** peer 会话（`EventLog.restore(peerLogFile(name))`）确认 prompt 在内——不信任内存态。未注入则跳过（既有调用方行为不变）。不变量：**`phase === 'active'` ⟹ 磁盘上确有该 prompt**。
+
 ### 7.1 装配：共享 Root 日志是硬要求
 
 **`RunInput` 新增**：`enableTeam`（缺省 false）、`teamDepth`（缺省 0）、`teamName`（缺省 `lead`，作工具 caller）、`teamService`（**复用**的团队服务实例）。

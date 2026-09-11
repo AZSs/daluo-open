@@ -168,6 +168,12 @@
   - 修法：写盘层加 `openForAppend`——open 遇 ENOENT 补建父目录重试一次。放在存储层而非调用方，因为「给我一个路径就能写进去」是存储层的责任，靠调用方记得 mkdir 必然有漏网的
   - 同源脆弱性一并修：`memory.ts` 的 `writeEventLine` 同样自愈（独立实现、同样的坑）
   - 2 + 1 用例；变异验证：去掉自愈 → 2 条转红
+- [x] **落 active 前确认初始 prompt 已落盘**（对齐 dsh R7 `checkpointInitialPrompt`）
+  - dsh 判据（`session-message.ts:25-31`）：能从子 Session 读回那条 initial user message 才许提交 active，否则判 failed——**防「谎报可用」**（花名册说 active，但 prompt 没落盘，后续投递/认领都建立在错误前提上）
+  - daluo：`TeamServiceOptions.verifyPromptPersisted` 注入式探针；runner 侧**从磁盘重读** peer 会话确认 prompt 在内（不信任内存态）；未注入则跳过（既有调用方行为不变）
+  - 不变量：`phase === 'active'` ⟹ 磁盘上确有该 prompt（E2E 验证成立）
+  - 4 用例；变异验证：探针返回 false → 成员落 failed（谎言拦得住）
+
 
 
 ### CLI / 产品

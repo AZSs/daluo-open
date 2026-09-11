@@ -45,6 +45,17 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
    */
   spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string>
+  /**
+   * 确认成员的初始 prompt **真已落进它的会话**（落 active 前的门禁）。
+   *
+   * 对齐 dsh `checkpointInitialPrompt`（`roster.ts:340-390`）：dsh 必须等到能从子 Session
+   * 读回那条 initial user message 才允许提交 `active`，否则宁可判 `failed`——防止
+   * 「花名册说成员 active 了，但它的 prompt 根本没落盘」这种**谎报可用**。
+   *
+   * daluo 的对应做法：peer 会话是 JSONL，**从磁盘重读**确认 prompt 在内（不是信任内存态）。
+   * 缺省不注入 = 跳过该门禁（既有调用方/测试行为不变）。
+   */
+  verifyPromptPersisted?: (name: string, prompt: string) => Promise<boolean>
 }
 
 /** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
@@ -66,6 +77,7 @@ export class TeamService {
   private readonly log: EventLog
   private readonly config: TeamConfig
   private readonly spawnPeer: TeamServiceOptions['spawnPeer']
+  private readonly verifyPromptPersisted: TeamServiceOptions['verifyPromptPersisted']
   /** 落盘串行链（防并发撞 seq——对齐 makeAnnotator 的 promise chain）。 */
   private chain: Promise<void> = Promise.resolve()
 
@@ -73,6 +85,7 @@ export class TeamService {
     this.log = log
     this.config = { maxMembers: opts.maxMembers ?? TEAM_DEFAULTS.maxMembers, maxTasks: opts.maxTasks ?? TEAM_DEFAULTS.maxTasks }
     this.spawnPeer = opts.spawnPeer
+    this.verifyPromptPersisted = opts.verifyPromptPersisted
   }
 
   /** TeamId 是隐式的——就是 Root SessionId（对齐 dsh：无创建事件）。 */
@@ -132,6 +145,11 @@ export class TeamService {
     let reply: string
     try {
       reply = await this.spawnPeer(input.name, input.prompt, provider)
+      // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：确认初始 prompt 真已落进
+      // 成员会话，否则宁可判 failed——不谎报「成员可用」。
+      if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt))) {
+        throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
+      }
     } catch (error) {
       await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'failed' } })
       throw new TeamError(
@@ -139,7 +157,7 @@ export class TeamService {
         'TEAM_PROVISIONING_FAILED',
       )
     }
-    // ② 起会话成功 → active
+    // ② 起会话成功且 prompt 确认落盘 → active
     await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'active' } })
     return reply
   }

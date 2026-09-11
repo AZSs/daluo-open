@@ -341,3 +341,48 @@ describe('默认配置', () => {
     expect(TEAM_DEFAULTS.maxTasks).toBe(256)
   })
 })
+
+describe('初始 prompt 落盘确认（对齐 dsh checkpointInitialPrompt）', () => {
+  it('prompt 未落盘 → 不提交 active，落 failed（防「说 active 了但 prompt 没落盘」）', async () => {
+    const { log, svc } = await service({
+      // 谎报成功：成员「起来了」但没真把 prompt 落进自己的会话
+      spawnPeer: async () => '假装跑完了',
+      // 探针：磁盘上读不到初始 prompt
+      verifyPromptPersisted: async () => false,
+    })
+    await expect(svc.spawnTeammate({ name: 'liar', prompt: '干活' })).rejects.toMatchObject({
+      code: 'TEAM_PROVISIONING_FAILED',
+    })
+    // 状态是 failed 而非 active——不谎报成员可用
+    const member = log.state.team.members.at(-1)
+    expect(member).toMatchObject({ name: 'liar', phase: 'failed' })
+  })
+
+  it('prompt 确认落盘 → 才提交 active', async () => {
+    const { log, svc } = await service({
+      spawnPeer: async () => 'ok',
+      verifyPromptPersisted: async () => true,
+    })
+    await svc.spawnTeammate({ name: 'honest', prompt: '干活' })
+    expect(log.state.team.members.at(-1)).toMatchObject({ name: 'honest', phase: 'active' })
+  })
+
+  it('未注入探针 → 跳过确认（向后兼容，既有调用方行为不变）', async () => {
+    const { log, svc } = await service({ spawnPeer: async () => 'ok' })
+    await svc.spawnTeammate({ name: 'legacy', prompt: '干活' })
+    expect(log.state.team.members.at(-1)).toMatchObject({ name: 'legacy', phase: 'active' })
+  })
+
+  it('探针传入了成员名与 prompt（供装配方精确核对）', async () => {
+    const seen: { name: string; prompt: string }[] = []
+    const { svc } = await service({
+      spawnPeer: async () => 'ok',
+      verifyPromptPersisted: async (name, prompt) => {
+        seen.push({ name, prompt })
+        return true
+      },
+    })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: '审查这段代码' })
+    expect(seen).toEqual([{ name: 'reviewer', prompt: '审查这段代码' }])
+  })
+})

@@ -32,7 +32,7 @@ import { RepeatCallTracker } from './repeat-reminder.ts'
 import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
-import { createRunPeer } from './team/peer.ts'
+import { createRunPeer, peerLogFile } from './team/peer.ts'
 
 export interface RunInput {
   prompt: string
@@ -275,7 +275,15 @@ export class AgentRunner {
             return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）
           },
         })
-        bound = new TeamService(log, { spawnPeer: runPeer })
+        bound = new TeamService(log, {
+          spawnPeer: runPeer,
+          // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：**从磁盘重读** peer 会话，
+          // 确认初始 prompt 真在里面——不信任内存态，防「说 active 了但 prompt 没落盘」。
+          verifyPromptPersisted: async (name, prompt) => {
+            const peerLog = await EventLog.restore(peerLogFile(name))
+            return peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === prompt)
+          },
+        })
       }
       registry.registerMany(createTeamTools({ service: bound, caller: teamName, depth }))
     }
