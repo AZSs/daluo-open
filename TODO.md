@@ -228,6 +228,14 @@
   - **同时补了 spec 的漏洞**：法则原文没写适用前提，我这次一度为此设计了兼容层（属对法则的误读）。已补「适用前提：该事件已有沉淀日志；上线前不适用」+ 本次反例
   - 2 用例锁定新字段形态（旧名 `provider` 必须被拒 + model 不进契约）；防回退
 
+- [x] **修 A3：send_message 谎报成功 + getInbox 无已读游标**（审计实测）
+  - ① **谎报**：成员跑完后不在运行，工具仍回「已发送」——消息**永不被消费**（死信）而调用方不知情。修：`sendMessage` 返回 `SendResult`（delivered / delivered:false + reason），消息**始终入日志不丢**，但明确告知「待其下次运行时读到」
+  - ② **无已读游标**：`getInbox` 每次返全量历史 → 成员每轮 `read_messages` 重读全部旧消息（context 膨胀 + **可能重复执行同一指令**）。修：新事件 `team/inbox-read { member, cursor }` + fold 取 max（单调，防游标回退致重复消费）
+  - 运行态（`running`）是**进程内豁免**（原则①）：丢了只让 delivered 判定偏保守，不影响真相
+  - 7 用例（service 5 + 契约 2）；`read_messages` 读后自动推进游标
+  - **测试竞态修正**：其中一条用 `setTimeout(10)` 等成员进入运行态——全量并发跑时飘过一次。改为**确定性同步**（spawnPeer 内发信号），连跑 5 次稳定
+  - **A1「常驻成员」仍未做**（见下条）：本次只修「谎报」这个错误行为，未做后台执行/唤醒
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**

@@ -39,6 +39,7 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 |---|---|---|
 | `team/member` | `{ teamId, member: { name, context, phase } }` | 成员加入（`context: fresh/fork` = 上下文来源，**非模型供应商**；`phase: provisioning/active/failed`） |
 | `team/message` | `{ teamId, message: { id, senderName, targetName, content } }` | 消息（对等投递） |
+| `team/inbox-read` | `{ teamId, member, cursor }` | 收件箱已读游标（决策 10） |
 | `team/task` | `{ teamId, task: {...} }` | 任务板**全量快照**（非 delta），`revision` 作 CAS 版本 |
 
 **TeamId = Root SessionId**（隐式 Team，无创建事件）——对齐 dsh `types.ts:15-17`：
@@ -144,6 +145,21 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 修法：`TeamServiceOptions.appendEvent` 注入式——runner 传**同一个** `makeAnnotator` 实例（该函数升格为「主会话单一写入串行器」）。对齐 dsh `TeamJournal.transact`（每 rootId 单一串行事务）。
 
 > 残留：`request-step` / `tool-dispatch` 仍直接 `log.append` 自算 seq，目前靠「阶段串行」的约定而非结构保证；彻底做法是 `EventLog` 收口 seq 分配（改契约，单独立项）。
+
+### 9. 消息投递语义（决策 10）
+
+**两个缺口**（真实组队审查审计员实测，`r2-audit.md` A3）：
+
+1. **`send_message` 谎报成功**：成员跑完后不在运行，但工具仍回「已发送」——消息**永不被消费**（死信），调用方毫不知情。直接违背本文档「常驻成员 + 可被 `send_message` 投递后唤醒」的承诺。
+2. **`getInbox` 无已读游标**：每次返回**全量历史**——成员每轮 `read_messages` 都重读所有旧消息 → context 膨胀 + 可能**重复执行同一指令**。
+
+**修法**：
+
+- **如实报告投递**：`sendMessage` 返回 `SendResult`（`delivered: true` / `false + reason`）。消息**始终入日志**（不丢），但目标不在运行时明确告知「待其下次运行时读到」——不谎报。
+- **已读游标落日志**：新事件 `team/inbox-read { teamId, member, cursor }`。游标决定「哪些消息已被消费」——若只在内存，进程重启后成员会重读全部历史；落日志则可恢复。fold 取 `max`（单调推进，防乱序事件让游标回退导致重复消费）。
+- **运行态是进程内豁免**（原则①）：`TeamService.running` 是 `Set<string>`，进程死即灭。丢了只会让 delivered 判定偏保守（当作不在运行），不影响协作真相（消息仍在日志里）。**不参与 fold/snapshot/compaction**。
+
+> **A1「常驻成员」仍未实现**：成员目前只活在一次 `spawn` 内，此后无路径再运行它。本次只修了「谎报」这个**错误行为**，未做后台执行/唤醒（那是独立能力，见 TODO）。
 
 **装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
 

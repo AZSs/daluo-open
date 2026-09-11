@@ -78,7 +78,7 @@ describe('team/task 契约与投影', () => {
 
 describe('空会话与既有契约不受影响', () => {
   it('emptySession 有空的 team 态', () => {
-    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [] })
+    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], inboxCursors: new Map() })
   })
 
   it('team 事件不污染 messages（协作态独立投影）', () => {
@@ -111,5 +111,24 @@ describe('team 事件契约防回归（改名后的字段形态锁定）', () =>
     // zod 默认 strip 未知键——model 被丢弃，不进契约
     const parsed = SessionEvent.parse(withModel)
     expect(parsed.type === 'team/member' ? parsed.member : null).not.toHaveProperty('model')
+  })
+})
+
+describe('team/inbox-read 契约（已读游标，spec 决策 10）', () => {
+  it('合法事件 parse 通过（member + 非负 cursor）', () => {
+    const e = {
+      sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
+      type: 'team/inbox-read', teamId: 's1', member: 'a', cursor: 2,
+    }
+    expect(SessionEvent.parse(e)).toMatchObject({ type: 'team/inbox-read', cursor: 2 })
+  })
+
+  it('负 cursor / 非整数 → 拒（fail loud）', () => {
+    const base = {
+      sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
+      type: 'team/inbox-read', teamId: 's1', member: 'a',
+    }
+    expect(() => SessionEvent.parse({ ...base, cursor: -1 })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, cursor: 1.5 })).toThrow()
   })
 })

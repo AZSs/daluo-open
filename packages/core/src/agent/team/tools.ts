@@ -125,7 +125,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '给任意成员发消息（对等——成员之间也可互发，不限父子）。消息进会话日志可重放，是协作决策的真相。',
+      '给任意成员发消息（对等——成员之间也可互发，不限父子）。消息进会话日志可重放。若目标当前不在运行，消息会**滞留待其下次运行时读到**（工具会如实告知未投递）。',
     parameters: {
       type: 'object',
       properties: {
@@ -140,8 +140,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       if (!target) return { kind: 'error', message: 'send_message: 缺少 target' }
       if (!content) return { kind: 'error', message: 'send_message: 缺少 content' }
       return guard(async () => {
-        await service.sendMessage({ caller, target, content })
-        return `已发送给 ${target}`
+        const r = await service.sendMessage({ caller, target, content })
+        // 如实报告投递状态（审计 A3）：目标不在运行时消息不会被消费，不能一律回「已发送」
+        return r.delivered
+          ? `已投递给 ${target}`
+          : `⚠ 消息已入日志但**未投递**：${r.reason}`
       })
     },
   }
@@ -166,13 +169,16 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '读自己的收件箱（发给你的消息，按时间顺序）。协作中成员会给你发消息汇报进展/提问题——**定期读一次**，否则消息只写不读等于没收到。',
+      '读自己的收件箱（发给你的**未读**消息，按时间顺序）。协作中成员会给你发消息汇报进展/提问题——**定期读一次**，否则消息只写不读等于没收到。读过的不再重复返回。',
     parameters: { type: 'object', properties: {}, required: [] },
     async run() {
       return guard(async () => {
         const inbox = service.getInbox(caller)
-        if (inbox.length === 0) return '(收件箱为空——暂无发给你的消息)'
-        return inbox.map((m) => `- 来自 ${m.senderName}：${m.content}`).join('\n')
+        if (inbox.length === 0) return '(收件箱为空——暂无新消息)'
+        const text = inbox.map((m) => `- 来自 ${m.senderName}：${m.content}`).join('\n')
+        // 读后推进游标：同一批消息不再重复返回（防 context 膨胀 + 重复执行同一指令，审计 A3）
+        await service.markInboxRead(caller)
+        return text
       })
     },
   }
