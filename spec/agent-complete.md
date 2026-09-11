@@ -21,13 +21,19 @@
 - **接线**：`chat.ts`（每 turn beginTurn/finally endTurn + 中断提示）、`run.ts`（单发——中断即优雅收尾后退出）、`tui.ts`（`run` 回调内 beginTurn；空闲态 Ctrl-C 才 dispose 退出；SIGTERM 保持始终终止）。
 - **测试**：`interrupt.test.ts` 10 例（含「新 turn 不粘旧 signal」「空闲退出不触发 onInterrupt」）；`chat.test.ts` +3 例 E2E——**断言 abort 真贯穿到 fetch**（`sawAbort`）与「中断后下一轮仍正常完成」。
 
-### G2 工具执行过程完全不可见
+### G2 工具执行过程完全不可见 ✅ 已完成（2026-09-11）
 
 **证据**：`runner.ts:87` 只有 `onAssistantText`；全仓 `grep onTool/onToolResult` **无结果**；`cli/src/tui/screen.ts:69` `pushTool()` **零调用**（连测试都没有），而 `tui/app.ts:56` 已在渲染 `role:'tool'` 的 ⚙ 行——**没人往里推，工具行永远空**。
 
 **后果**：一次 tool 循环里屏幕静止数十秒，用户不知道 agent 在 grep 还是在跑测试，也无法判断是否卡死。
 
-**修法**：runner 增 `onToolCall/onToolResult` 回调（与 `onAssistantText` 同层）；CLI 消费——chat 打一行`→ tool(args)`，TUI 接 `pushTool`（现成的死 API，实现成本低）。
+**落地**：
+
+- **内核**：`StepContext` 增 `onToolCall`/`onToolResult`（`scheduler.ts`）；`tool-dispatch.ts` 在 `executeCall` 内触发——**含早退分支**（deny/ask 拒/dedupe/未注册），用统一 `finish()` 收口保证 call/result 配对不丢。`toolCallSummary()` 抽参数摘要（优先 path/command/pattern/query 等可辨识字段，截断 120 字符防刷屏）。
+- **成败判定**：`ok = !('error' in output)` —— 失败也外发（**不静默**），用户能看到哪一步出错。
+- **runner** 透传（与 `onAssistantText` 同层，均可选）。
+- **CLI 消费**：chat 打印 `⚙ tool summary`（失败打 `⚠`）；**TUI 接上 `pushTool`**——那个此前零调用的死 API 现在真的被喂数据了（`app.ts` 的 `run` 回调增第三参 `onTool`）。
+- **测试**：`tool-progress.test.ts` 5 例（含「失败 ok=false」「并行多工具不丢事件」「未传回调不炸」）；chat +1（断言输出含工具名与参数摘要）；tui +2（`pushTool` 渲染 ⚙ 行 + 与流式共存）。
 
 ### G3 崩溃后整个会话不可恢复（torn tail）
 
@@ -104,8 +110,8 @@
 ## 建议顺序
 
 1. ~~**G1 可中断**（最硬门槛）~~ ✅ **完成**（2026-09-11）
-2. **G2 进度可见**（体验断档，且有现成死 API 可接）← 下一个
-3. **G4 修 escalate 漏接线 + 补 run.ts 装配测试**（真 bug，且测试网补上防再犯）
+2. ~~**G2 进度可见**~~ ✅ **完成**（2026-09-11）
+3. **G4 修 escalate 漏接线 + 补 run.ts 装配测试**（真 bug，且测试网补上防再犯）← 下一个
 4. **G6 chat 默认流式 + G5 run --resume / ls 打印路径**
 5. **G3 torn-tail 容忍**（日常最易踩）
 6. G7 server toolResultsDir（一行）

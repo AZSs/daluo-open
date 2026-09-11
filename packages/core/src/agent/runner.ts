@@ -85,6 +85,13 @@ export interface RunInput {
   stream?: boolean
   /** assistant 文本增量回调（流式渲染；配合 stream）。 */
   onAssistantText?: (text: string) => void
+  /**
+   * 工具执行进度回调（spec/agent-complete.md G2）：工具真正执行前/后外发，
+   * 供 CLI/TUI 显示「正在做什么」（此前一次 tool 循环屏幕静止数十秒）。
+   */
+  onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
+  /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。 */
+  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。 */
@@ -255,6 +262,8 @@ export class AgentRunner {
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.messageInbox ? { messageInbox: input.messageInbox } : {}),
+      ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
+      ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],

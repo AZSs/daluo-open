@@ -20,6 +20,28 @@ function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; in
   return [...log.state.toolCalls.values()].filter((c) => !('output' in c))
 }
 
+/**
+ * 一行参数摘要（spec/agent-complete.md G2）：供 UI 显示「正在做什么」。
+ * 优先展示最可辨识的字段（path/pattern/command），截断防长参数刷屏；无可用字段则回退紧凑 JSON。
+ */
+export function toolCallSummary(input: unknown): string {
+  const d = (input ?? {}) as Record<string, unknown>
+  for (const key of ['path', 'file_path', 'command', 'pattern', 'query', 'url', 'prompt']) {
+    const v = d[key]
+    if (typeof v === 'string' && v.trim()) return truncate(v.trim())
+  }
+  // multiedit/其它结构化参数：取首个可用字符串值
+  for (const v of Object.values(d)) {
+    if (typeof v === 'string' && v.trim()) return truncate(v.trim())
+  }
+  const keys = Object.keys(d)
+  return keys.length > 0 ? `{${keys.join(',')}}` : ''
+}
+
+function truncate(s: string, max = 120): string {
+  return s.length > max ? `${s.slice(0, max)}…` : s
+}
+
 /** 从已校验 input 取文件路径与 read 窗口（单 path 工具 = path；multiedit = edits[].path）。 */
 function filePaths(input: unknown): { path: string; slice?: ReadSlice }[] {
   const d = (input ?? {}) as Record<string, unknown>
@@ -64,31 +86,44 @@ async function executeCall(
   askUser?: (question: string) => Promise<boolean>,
   planMode = false,
   signal?: AbortSignal,
+  progress?: {
+    onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
+    onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
+  },
 ): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
   const budgetMeta = { toolName: call.toolName, maxResultSizeChars: registered?.maxResultSizeChars }
+  // 进度外发（G2）：工具开始执行——含早退分支（deny/ask 拒/dedupe）也算「这次调用发生过了」，
+  // 故在下游各 return 前统一用 finish() 收口，保证 call/result 配对不丢。
+  const summary = toolCallSummary(call.input)
+  progress?.onToolCall?.({ toolCallId: call.toolCallId, toolName: call.toolName, summary })
+  const finish = (output: unknown): { toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown } => {
+    const ok = !(output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>))
+    progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary })
+    return { toolCallId: call.toolCallId, ...budgetMeta, output }
+  }
 
   // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
   const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, meta, mode: planMode ? 'plan' : 'normal' }
   const pre = dispatchPreExecute(decision, preExec)
   let input: unknown = call.input
   if (pre.kind === 'deny') {
-    return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: `权限拒绝：${pre.reason}` } }
+    return finish({ error: `权限拒绝：${pre.reason}` })
   }
   if (pre.kind === 'ask') {
     if (!askUser) {
-      return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: `权限：${pre.question}（无交互通道，已拒绝——fail-safe）` } }
+      return finish({ error: `权限：${pre.question}（无交互通道，已拒绝——fail-safe）` })
     }
     const allow = await askUser(pre.question)
     if (!allow) {
-      return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: `权限：用户拒绝（${pre.question}）` } }
+      return finish({ error: `权限：用户拒绝（${pre.question}）` })
     }
     input = pre.input ?? call.input // allow 后用 policy 注入的 input（含 cwd/sandbox）
   } else if (pre.kind === 'allow') {
     input = pre.input
   } else if (pre.kind === 'complete') {
-    return { toolCallId: call.toolCallId, ...budgetMeta, output: pre.output } // 短路带结果
+    return finish(pre.output) // 短路带结果
   }
 
   // 段2：文件门（确定性阶段，meta.fileAccess.op 驱动）——read 去重 / write·edit read-first/防陈旧（多 path 循环）
@@ -103,8 +138,8 @@ async function executeCall(
         state: fileState,
         readSet,
       })
-      if (gate.action === 'deny') return { toolCallId: call.toolCallId, ...budgetMeta, output: { error: gate.message } }
-      if (gate.action === 'dedupe') return { toolCallId: call.toolCallId, ...budgetMeta, output: gate.output } // 跳过真读（单 path read）
+      if (gate.action === 'deny') return finish({ error: gate.message })
+      if (gate.action === 'dedupe') return finish(gate.output) // 跳过真读（单 path read）
     }
   }
 
@@ -140,11 +175,7 @@ async function executeCall(
   const post = await dispatchPostExecute(decision, postResult)
   const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output
 
-  return {
-    toolCallId: call.toolCallId,
-    ...budgetMeta,
-    output,
-  }
+  return finish(output)
 }
 
 export function createToolDispatchStep(): Step {
@@ -178,7 +209,12 @@ export function createToolDispatchStep(): Step {
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       const executions = await Promise.all(
-        calls.map((call) => executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal)),
+        calls.map((call) =>
+          executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, {
+            ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
+            ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
+          }),
+        ),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

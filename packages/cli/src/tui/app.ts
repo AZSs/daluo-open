@@ -8,13 +8,13 @@ import { useState } from 'react'
 import { Box, Text } from 'ink'
 import TextInput from 'ink-text-input'
 import {
-  applyStreamDelta, emptyTui, finishAssistant, submitUser, type TuiModel,
+  applyStreamDelta, emptyTui, finishAssistant, pushTool, submitUser, type TuiModel,
 } from './screen.ts'
 
 export interface TuiAppProps {
   header: string
-  /** 跑一轮（流式增量经 onDelta）。 */
-  run: (prompt: string, onDelta: (t: string) => void) => Promise<string>
+  /** 跑一轮（流式增量经 onDelta；工具执行经 onTool 落状态行——spec/agent-complete.md G2）。 */
+  run: (prompt: string, onDelta: (t: string) => void, onTool: (line: string) => void) => Promise<string>
 }
 
 export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
@@ -33,7 +33,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (!text || busy) return
     setInput('')
     setModel((m) => submitUser(m, text))
-    props.run(text, (delta) => setModel((m) => applyStreamDelta(m, delta))).then(
+    props.run(
+      text,
+      (delta) => setModel((m) => applyStreamDelta(m, delta)),
+      (line) => setModel((m) => pushTool(m, line)), // 工具状态行（G2）
+    ).then(
       (reply) => setModel((m) => finishAssistant(m, reply)),
       (err: unknown) =>
         setModel((m) =>

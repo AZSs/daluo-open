@@ -1,10 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { LlmClient, createPolicy, writeFileTool } from '@daluo/core'
+import { LlmClient, createPolicy, readFileTool, writeFileTool } from '@daluo/core'
 import { EventLog } from '@daluo/core'
 import { chatLoop } from '../src/chat.ts'
 import { InterruptController } from '../src/interrupt.ts'
@@ -256,6 +256,42 @@ describe('chatLoop 中断（spec/agent-complete.md G1）', () => {
     expect(signals.length).toBeGreaterThanOrEqual(2)
     expect(signals[0]).not.toBe(signals[1]) // 每 turn 新 signal
     expect(signals[1]!.aborted).toBe(false) // 第二个 turn 未受第一次影响
+    await decision.fiber.dispose()
+  })
+})
+
+describe('chatLoop 工具进度可见（spec/agent-complete.md G2）', () => {
+  it('工具执行 → 输出含工具名与参数摘要（不再静止无反馈）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-tp-'))
+    dirs.push(dir)
+    const logFile = join(dir, 's.jsonl')
+    const target = join(dir, 'x.txt')
+    await writeFile(target, '内容', 'utf8')
+    const decision = new Context()
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{
+          index: 0, finish_reason: 'tool_calls',
+          message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: target }) } }] },
+        }],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '读完了' } }],
+      }), { status: 200 }))
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+    const out: string[] = []
+    let asked = false
+    await chatLoop({
+      logFile, llm, decision, tools: [readFileTool],
+      ask: async () => { if (!asked) { asked = true; return '读一下' } return null },
+      write: (s) => out.push(s),
+    })
+    const text = out.join('')
+    expect(text).toContain('read_file') // 工具名可见
+    expect(text).toContain('x.txt')     // 参数摘要可见（知道它在读哪个文件）
+    expect(text).toContain('读完了')
     await decision.fiber.dispose()
   })
 })
