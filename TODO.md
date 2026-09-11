@@ -300,8 +300,9 @@
   - **判据**（CLAUDE.md「声称完成的能力，源码里残留留口 = 未完成」）：服务层已就绪，但**模型面缺工具** = 该能力对用户**不可用**
   - 需要：`dismiss_member` 工具 + `TEAM_PROMPT` 引导「临时成员用完记得散伙」
   - **这是本轮唯一「服务层做了但产品不可用」的缺口**，建议立刻补
-- [ ] **`kind` 的 UI/可观测暴露**：`list_agents` 应区分显示「临时成员」与「议会席位」（当前只显示 name/status/unread）
-- [ ] **席位跨会话持久性**：席位会话在 `PEERS_DIR`（tmpdir，OS 重启即清）——「常驻」目前只到**进程级**
+- [ ] **P2 · `kind` 的可观测暴露**：`list_agents` 应区分显示「临时成员」与「议会席位」——否则 Lead 分不清「这个成员该不该释放」
+  - 现状：`memberLine` 只显示 `name/status/context/unread`（`tools.ts:40-44`），无 `kind`
+- [ ] **P3 · 席位跨会话持久性**：席位会话在 `PEERS_DIR`（tmpdir，OS 重启即清）——「常驻」目前只到**进程级**
   - spec 已声明「不宣称跨进程持久」（Out of Scope），但席位作为「常设编制」，跨进程恢复的价值高于临时成员
   - 需评估：是否把席位会话放到项目 `.daluo/` 下（与 team 成员的 tmpdir 策略分离）
 
@@ -365,7 +366,14 @@
   - 需要时：把裁决结果作为结构化返回值（或落 `council/*` 事件），供 Lead 用既有 team 工具消费
 
 ### Agent Teams 对上游（dsh）差异待办
-> 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
+> 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。
+> **2026-09-11 核对**：逐条验证仍属实（`writeScope`/`wait_agent` grep=0、`team_task_list` 参数为空对象）。
+>
+> **优先级**（按「真实使用会不会踩」排）：
+> - **P1 会踩**：`writeScopes`（成员并行改同一文件无防护）· `wait_agent`（Lead 派完活只能空等）
+> - **P2 体验**：身份靠名字（改名/重名史会让历史消息失指）· `task_list` 无过滤（任务多时看板难读）
+> - **P3 增量**：动作面（`release`/`reopen`/`edit`）· `interrupt_agent`
+> - **已决定不做**：`provisioning 发消息约束`（理由见该条）
 - [x] **投影层零校验（P5/V1）** — ✅ 已修 `6850809`：fold 层独立校验（revision 连续 / 环拒 / phase 跃迁 / 身份不可变 / 消息 id 唯一 / teamId 路由），违规**拒应用 + 记入 failures**（不 throw——保 `current===foldSession(events)` 恒成立）
 - [x] **task id 复用风险（P10）+ 消息 id（M3）** — ✅ 已修：改「已有 id 的**最大编号** + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
   - **口径修正（subagent 探针验证，非盲从审计）**：审计说「墓碑导致 length 回旧值 → id 复用」**不可复现**——fold 保留墓碑，id 空间恒连续，`length+1 === max+1`。真实缺陷在 **`length ≠ max`** 的接缝（他方写入 / 跨版本日志 / 未来裁剪墓碑）：此时 length 派生的 id 会回填旧号段 → `team/task` 被同 id fold **静默覆盖**、`team/message` 被 fold **拒收**（消息永久丢而服务仍报「已送出」）。已在该接缝上构造测试证明
@@ -378,7 +386,8 @@
 - [x] **输入长度上限（V5/T7）** — ✅ 已修：`boundedStr` 校验（name ≤64 / subject ≤200 / prompt ≤16384 / 消息 ≤65536，对齐 dsh `requiredText` + `maxMessageBytes`）。**理由**：事件日志是唯一真相，一旦写入不可回收——超长文本无限写日志是真实风险
   - **未做**：kebab-case 格式校验 + 保留名（`lead` 不可注册）
 - [x] **消息大小限制（M7 部分）** — ✅ 已修：单条消息 ≤65536 字符。**未做**：per-member pending 队列上限（daluo 无 pending 队列概念——消息直接落日志）
-- [ ] **provisioning 发消息约束（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只看 `!== 'failed'`
+- [ ] **provisioning 发消息约束（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只排除 `failed`/`released`（provisioning 中也能发）
+  - **我的判断：暂不做**（已在 spec 记理由）——daluo 的 provisioning 是极短暂瞬时态，且 `sendMessage` 现会**如实报告未投递**（决策 9），谎报问题已解。收紧成「只准 active」会让「成员启动时给它发消息」变成硬错误，而那条消息本可滞留待读
   - **我的判断：暂不做**。daluo 的 provisioning 是**极短暂**的瞬时态（spawn 期间），且 `sendMessage` 现在会**如实报告未投递**（决策 9）——谎报问题已解。收紧成「只准 active」反而会让「成员正在启动时给它发消息」变成硬错误，而那条消息本可滞留待读。**要让 dsh 完全对齐再说**
 - [ ] **动作面缺口（T5）**：dsh 8 个动作（含 `release` / `reopen` / `edit`）；daluo 5 个
 - [ ] **`writeScopes` 缺失（T6）**：dsh 有任务级写作用域 + 归一化 + 重叠告警（防成员并行改同一片文件）；daluo 无
