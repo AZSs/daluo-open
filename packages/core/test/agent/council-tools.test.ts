@@ -201,19 +201,25 @@ describe('席位并行扇出（5 席议会不该是 5 倍墙钟时间）', () =>
     })
     const tool = createCouncilTool({ service, caller: 'lead' })
     const seats = [1, 2, 3, 4, 5].map((i) => ({ authority: `s${i}`, charter: 'c', pillar: 'expansion' as const }))
-    // **不打绝对时长的断言**（机器负载波动会让它飘——CI/并发全量跑时曾失败）。
-    // 改用**相对比较**：同一份工作，并行 vs 串行的耗时差异。
-    const t0 = Date.now()
-    await tool.run({ objective: 'o', seats })
-    const parallel = Date.now() - t0
+    // **不用时长断言**（绝对/相对时长在负载高时都会飘——试过两版都失败过）。
+    // 改测**结构**：记录每个席位的执行区间，断言「区间重叠」= 真并行。
+    const events: string[] = []
+    const parallelService = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => {
+        events.push(`${name}:enter`)
+        await new Promise((r) => setTimeout(r, 30))
+        events.push(`${name}:exit`)
+        return JSON.stringify(seat(name))
+      },
+    })
+    const parallelTool = createCouncilTool({ service: parallelService, caller: 'lead' })
+    await parallelTool.run({ objective: 'o', seats })
 
-    // 串行基准：同样的 5 次 60ms 顺序执行
-    const t1 = Date.now()
-    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 60))
-    const serial = Date.now() - t1
-
-    // 并行应显著快于串行（留足余量：并行 < 串行的 70%）
-    expect(parallel).toBeLessThan(serial * 0.7)
+    // 并行 ⟺ 存在两个席位的 enter 都早于某个 exit（执行区间重叠）
+    const firstExit = events.findIndex((e) => e.endsWith(':exit'))
+    const entersBeforeFirstExit = events.slice(0, firstExit).filter((e) => e.endsWith(':enter')).length
+    expect(entersBeforeFirstExit).toBeGreaterThan(1) // 至少两个席位同时在做
   })
 })
 
