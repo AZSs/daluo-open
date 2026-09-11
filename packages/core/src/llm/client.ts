@@ -147,6 +147,26 @@ export class LlmClient {
   }
 
   /**
+   * 派生一个**同连接、不同模型**的客户端（spec/agent-team.md 决策 9：成员独立模型）。
+   *
+   * 用途：团队成员的**异构议事会**——约束席位用不同模型，才不会与提案席位共享同一盲区
+   * （同一模型自审等于没审）。对齐 Tianshu `CouncilSeat.provider/model`
+   * （`council-routing.ts:19-24`：「席位专属 provider/model…实现异构议事会」）。
+   *
+   * 复用 baseUrl/apiKey/fetch/超时/重试配置，仅换 model——成员与 Root 打同一个端点，
+   * 只是模型不同（daluo 的 LlmConfig 是单一 endpoint，不引入多 provider 注册表；
+   * 需要跨端点时由装配方传完整新 client）。
+   */
+  withModel(model: string): LlmClient {
+    return new LlmClient({ ...this.config, model }, this.doFetch, this.timeoutMs, {
+      maxRetries: this.maxRetries,
+      baseDelayMs: this.baseDelayMs,
+      fallbackModels: this.fallbackModels,
+      streamIdleTimeoutMs: this.streamIdleMs,
+    })
+  }
+
+  /**
    * options.model 覆盖构造 model；options.tools 传工具声明（tool 循环，spec/tool-loop.md）。
    * 主模型 529/429 持续超限 → 逐模型 fallback 重发（capacity 判定，非 4xx 硬错）。
    */

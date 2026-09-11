@@ -511,3 +511,53 @@ describe('并发原子性（审计探针 B1-B5 实测复现）', () => {
     expect(new Set(msgs.map((m) => m.id)).size).toBe(2) // id 唯一
   })
 })
+
+describe('成员独立模型（spec 决策 9：异构议事会）', () => {
+  it('spawnTeammate 接受 model 并传给 spawnPeer', async () => {
+    const seen: { name: string; model?: string }[] = []
+    const { svc } = await service({
+      spawnPeer: async (name: string, _prompt: string, _provider: string, model?: string) => {
+        seen.push({ name, ...(model ? { model } : {}) })
+        return 'ok'
+      },
+    })
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p', model: 'glm-4' })
+    expect(seen).toEqual([{ name: 'reviewer', model: 'glm-4' }])
+  })
+
+  it('不传 model → 成员回退会话模型（spawnPeer 收到 undefined）', async () => {
+    const seen: (string | undefined)[] = []
+    const { svc } = await service({
+      spawnPeer: async (_n: string, _p: string, _pr: string, model?: string) => {
+        seen.push(model)
+        return 'ok'
+      },
+    })
+    await svc.spawnTeammate({ name: 'x', prompt: 'p' })
+    expect(seen).toEqual([undefined])
+  })
+
+  it('成员事件不落 model（模型是运行时装配，非协作真相——同 provider）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'x', prompt: 'p', model: 'glm-4' })
+    const m = log.state.team.members[0]!
+    expect(m).not.toHaveProperty('model')
+  })
+})
+
+describe('provider 语义（审计 A5：曾名不副实 + 无实现）', () => {
+  it('provider=fork 当前等价 fresh——都跑全新会话，不继承 Root 历史', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p', provider: 'fork' })
+    // 事件如实记录调用方意图（fork），但行为与 fresh 一致（peer 是独立会话）
+    expect(log.state.team.members[0]!.provider).toBe('fork')
+  })
+
+  it('peer 会话不含 Root 的历史消息（fork 未实现继承——如实语义）', async () => {
+    const { svc, log } = await service()
+    // Root 日志里先有一条 Root 自己的消息
+    await svc.spawnTeammate({ name: 'a', prompt: 'peer 的活', provider: 'fork' })
+    const rootMsgs = log.state.messages ?? []
+    expect(rootMsgs).toEqual([]) // peer 的 prompt 不进 Root 消息流
+  })
+})

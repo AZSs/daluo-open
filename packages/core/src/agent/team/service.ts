@@ -36,7 +36,21 @@ export class TeamError extends Error {
 export interface SpawnTeammateInput {
   name: string
   prompt: string
+  /**
+   * 上下文继承方式（**注意：不是模型供应商**——该名字借用上游术语，易误解）。
+   *
+   * 当前 `fork` **等价于 `fresh`**：daluo 未实现「继承 Root 已完成轮次的历史」，
+   * peer 一律全新会话（各自独立 logFile）。此字段保留是为对齐 spec/上游命名，
+   * 并留演进位；审计已标其为「死参数」（`r2-audit.md` A5）。
+   * 若需真正 fork，需把 Root 的已完成消息注入 peer 的会话前缀。
+   */
   provider?: 'fresh' | 'fork'
+  /**
+   * 该成员跑在哪个模型上（缺省 = 会话模型）。**异构议事会**的基础（spec 决策 9）：
+   * 让约束/审查席位用不同模型，避免与提案席位共享同一盲区（同模型自审等于没审）。
+   * 对齐 Tianshu `CouncilSeat.model`（`council-routing.ts:23-24`）。
+   */
+  model?: string
 }
 
 export interface TeamServiceOptions extends Partial<TeamConfig> {
@@ -44,7 +58,7 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    * 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。
    * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
    */
-  spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<string>
+  spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork', model?: string) => Promise<string>
   /**
    * 落一条 team 事件——**必须与主会话其它事件共用同一个串行器**。
    *
@@ -202,7 +216,12 @@ export class TeamService {
     await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'provisioning' } })
     let reply: string
     try {
-      reply = await this.spawnPeer(input.name, input.prompt, provider)
+      reply = await this.spawnPeer(
+        input.name,
+        input.prompt,
+        provider,
+        ...(input.model ? [input.model] : []),
+      )
       // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：确认初始 prompt 真已落进
       // 成员会话，否则宁可判 failed——不谎报「成员可用」。
       if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt))) {

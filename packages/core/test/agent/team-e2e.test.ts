@@ -206,3 +206,41 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
     await decision.fiber.dispose()
   })
 })
+
+describe('成员独立模型 E2E（spec 决策 9：异构议事会）', () => {
+  it('Lead 给成员指定 model → 该成员的请求真打到那个模型', async () => {
+    const dir = await tempDir()
+    setPeersDir(join(dir, 'peers'))
+    const logFile = join(dir, 'lead.jsonl')
+
+    // 记录每次请求用的模型
+    const modelsUsed: string[] = []
+    const { llm } = sequencedLlm([
+      { toolCalls: [call('c1', 'spawn_teammate', { name: 'auditor', prompt: '审一下', model: 'glm-4-plus' })] },
+      { content: '审完了' },
+      { content: '主汇总' },
+    ])
+    // 包一层 fetch，捕获 body 里的 model 字段
+    const inner = (llm as unknown as { doFetch: typeof fetch }).doFetch
+    const spy = vi.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string }
+      if (body.model) modelsUsed.push(body.model)
+      return inner(url, init)
+    })
+    const spyLlm = new LlmClient(
+      { baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' },
+      spy as unknown as typeof fetch,
+    )
+
+    const decision = new Context()
+    await new AgentRunner().run({
+      prompt: '组队审查', sessionId: 'lead_m', logFile, llm: spyLlm, decision, enableTeam: true,
+    })
+
+    // Lead 用会话模型；auditor 用指定模型（异构议事会生效）
+    expect(modelsUsed).toContain('deepseek-v4-flash')
+    expect(modelsUsed).toContain('glm-4-plus')
+
+    await decision.fiber.dispose()
+  })
+})
