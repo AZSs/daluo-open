@@ -8,7 +8,7 @@ import { makeAnnotator } from '../../src/agent/runner.ts'
 import { TeamService } from '../../src/agent/team/service.ts'
 import { createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../../src/agent/council/tools.ts'
 import type { SeatContribution } from '../../src/agent/council/plan.ts'
-import { setPeersDir } from '../../src/agent/team/peer.ts'
+import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
 
 /**
  * 议会编排（spec/council.md 决策 1）：**长在 team 之上**——席位就是成员，
@@ -478,5 +478,35 @@ describe('席位失败原因分类（议会审计：spec 决策 8 要「没意�
     // 反向：boom 不得被标成解析失败（否则分类形同虚设）
     expect(out).not.toContain('boom：产出解析失败')
     expect(out).not.toContain('badjson：席位执行异常')
+  })
+})
+
+describe('场末压缩（常驻席位的上下文治理）', () => {
+  it('议会结束后对**参与席位**的会话做一次压缩', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-compact-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+
+    // 席位会话预置若干轮（模拟常驻积累）
+    const seatLog = await EventLog.create(peerLogFile('exp'))
+    await seatLog.append({ sessionId: 'peer-exp', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    for (let i = 0; i < 6; i++) {
+      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 2, ts: '2026-09-11T01:00:00.000Z', type: 'message/user', content: `历次审议 ${i}` })
+      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 3, ts: '2026-09-11T01:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: '回复' }] })
+    }
+    const before = (await EventLog.restore(peerLogFile('exp'))).state.messages.length
+
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => JSON.stringify(seat(name)),
+    })
+    const tool = createCouncilTool({ service, caller: 'lead', seatLogFile: peerLogFile })
+    await tool.run({ objective: 'o', seats: [{ authority: 'exp', charter: 'c', pillar: 'expansion' }] })
+
+    // 场末压缩后：席位会话被折叠（消息数显著减少）
+    const after = (await EventLog.restore(peerLogFile('exp'))).state.messages.length
+    expect(after).toBeLessThan(before)
   })
 })

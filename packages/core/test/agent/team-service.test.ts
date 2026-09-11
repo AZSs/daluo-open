@@ -1036,3 +1036,51 @@ describe('任务状态机（审计 T12/T9/T10：状态前置与流转缺失）',
     ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
   })
 })
+
+describe('成员释放（临时 team 用完就散）', () => {
+  it('dismiss → phase 变 released，名字与额度**释放**', async () => {
+    const { svc, log } = await service()
+    await svc.spawnTeammate({ name: '查bug-1', prompt: '查 A' })
+    expect(svc.getRoster()).toHaveLength(1)
+    await svc.dismissMember({ caller: 'lead', name: '查bug-1' })
+    // 花名册（活跃）里没了
+    expect(svc.getRoster()).toHaveLength(0)
+    // 但**日志里仍在**（墓碑可审计）
+    expect(log.state.team.members.find((m) => m.name === '查bug-1')?.phase).toBe('released')
+  })
+
+  it('释放后**同名可重新 spawn**（临时工轮换）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: '查bug-1', prompt: '第一轮' })
+    await svc.dismissMember({ caller: 'lead', name: '查bug-1' })
+    // 同名再建（上一轮已散伙）——不该报 TEAM_MEMBER_NAME_TAKEN
+    await expect(svc.spawnTeammate({ name: '查bug-1', prompt: '第二轮' })).resolves.toBeDefined()
+  })
+
+  it('**额度按活跃算**：查 10 轮 bug（每轮 3 人散伙）不爆 maxMembers', async () => {
+    const { svc } = await service({ maxMembers: 3 })
+    for (let round = 1; round <= 10; round++) {
+      for (const n of ['a', 'b', 'c']) await svc.spawnTeammate({ name: `${n}-r${round}`, prompt: 'p' })
+      for (const n of ['a', 'b', 'c']) await svc.dismissMember({ caller: 'lead', name: `${n}-r${round}` })
+    }
+    expect(svc.getRoster()).toHaveLength(0) // 全散伙
+  })
+
+  it('已 released 的成员不可唤醒（终态）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.dismissMember({ caller: 'lead', name: 'w' })
+    await expect(svc.wakeMember({ name: 'w', prompt: 'x' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_WAKEABLE' })
+  })
+
+  it('未 released 的名字仍不可重用（防活跃重名）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await expect(svc.spawnTeammate({ name: 'w', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NAME_TAKEN' })
+  })
+
+  it('释放不存在的成员 → 拒', async () => {
+    const { svc } = await service()
+    await expect(svc.dismissMember({ caller: 'lead', name: 'nobody' })).rejects.toMatchObject({ code: 'TEAM_UNKNOWN_MEMBER' })
+  })
+})

@@ -171,8 +171,14 @@ export const WorkflowEndSchema = BaseEventSchema.extend({
 
 /**
  * team/member（spec/agent-team.md）：对等团队成员加入。
- * `phase` 三态：provisioning（已占名，正在起会话）/ active / failed（起失败，**永久占名**对齐 dsh）。
- * 名字唯一且不可重用（扁平花名册）。
+ *
+ * `phase` 四态：
+ * - `provisioning`（已占名，正在起会话）/ `active`（起成功，可派活）/ `failed`（起失败）
+ * - **`released`（已释放的墓碑）**——临时成员用完散伙（`dismiss_member`）。
+ *   名字与配额**随之释放**（可重用），但**记录仍在日志**（append-only，可审计谁何时干过什么）。
+ *   议会席位**永不 released**（常驻，重复召集走 wake 复用）。
+ *
+ * 名字唯一且不可重用——**仅限未 released 的成员**（释放后名字可重用）。
  */
 export const TeamMemberSchema = z.object({
   name: z.string().min(1),
@@ -182,7 +188,7 @@ export const TeamMemberSchema = z.object({
    * `fresh` = 全新上下文（当前唯一已实现行为）/ `fork` = 继承 Root 已完成轮次（未实现，暂等价 fresh）。
    */
   context: z.enum(['fresh', 'fork']),
-  phase: z.enum(['provisioning', 'active', 'failed']),
+  phase: z.enum(['provisioning', 'active', 'failed', 'released']),
 })
 
 export const TeamMemberCreateSchema = BaseEventSchema.extend({

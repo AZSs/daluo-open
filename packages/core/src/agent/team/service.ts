@@ -122,10 +122,10 @@ export const LEAD_NAME = 'lead'
 export interface MemberView {
   name: string
   context: 'fresh' | 'fork'
-  /** durable：生命周期落盘记录。 */
-  phase: 'provisioning' | 'active' | 'failed'
-  /** 派生：当前可用性（不落盘）。 */
-  status: 'running' | 'idle' | 'provisioning' | 'failed'
+  /** durable：生命周期落盘记录（`released` = 已释放的墓碑）。 */
+  phase: 'provisioning' | 'active' | 'failed' | 'released'
+  /** 派生：当前可用性（不落盘）。`released` 成员不可用（不可唤醒、不可派活）。 */
+  status: 'running' | 'idle' | 'provisioning' | 'failed' | 'released'
   /** 收件箱未读数（唤醒决策依据）。 */
   unread: number
 }
@@ -135,7 +135,7 @@ export type SendResult =
   | { id: string; delivered: true }
   | { id: string; delivered: false; reason: string }
 
-type Member = { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }
+type Member = { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
 
 /** 分配式 Omit：逐个 union 成员 Omit，保留 discriminated union 的收窄（直接 Omit 会退化成宽对象）。 */
@@ -256,7 +256,18 @@ export class TeamService {
 
   // ── roster ──────────────────────────────────────────────
 
+  /**
+   * **活跃**花名册（不含 released 墓碑）——`list_agents` 与**额度计数**都用它。
+   *
+   * 墓碑仍留在日志（`log.state.team.members`，可审计），但不再占名额、不再可派活。
+   * 这是「临时 team 用完散伙」的核心：查 10 轮 bug，每轮 3 人散伙 → 额度始终 3，不累积。
+   */
   getRoster(): readonly Member[] {
+    return this.log.state.team.members.filter((m) => m.phase !== 'released')
+  }
+
+  /** 全部成员记录（**含 released 墓碑**）——审计/回放用。 */
+  getAllMembers(): readonly Member[] {
     return this.log.state.team.members
   }
 
@@ -266,6 +277,7 @@ export class TeamService {
    * 其余取运行时状态（无运行 → idle）。
    */
   getMemberView(name: string): MemberView | undefined {
+    // 查**全部**（含墓碑）——释放过的成员也应有视图（status=released），而非「查无此人」
     const m = this.log.state.team.members.find((x) => x.name === name)
     if (!m) return undefined
     return {
@@ -288,8 +300,9 @@ export class TeamService {
   }
 
   /** 列全部成员视图（`list_agents` 用——Lead 据此知谁忙、谁可唤醒、谁有待读消息）。 */
+  /** 列**活跃**成员视图（墓碑不出现在 list_agents——它们已散伙）。 */
   listMemberViews(): readonly MemberView[] {
-    return this.log.state.team.members.map((m) => this.getMemberView(m.name)!)
+    return this.getRoster().map((m) => this.getMemberView(m.name)!)
   }
 
   /**
@@ -301,6 +314,7 @@ export class TeamService {
    */
   private deriveStatus(name: string, phase: MemberView['phase']): MemberView['status'] {
     if (phase === 'failed') return 'failed'
+    if (phase === 'released') return 'released' // 墓碑：已散伙，不可唤醒
     if (this.running.has(name)) return 'running'
     if (phase === 'provisioning') return 'provisioning'
     return 'idle'
@@ -308,12 +322,22 @@ export class TeamService {
 
   /** 成员是否存在（Lead 恒存在）。 */
   private isMember(name: string): boolean {
-    return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name && m.phase !== 'failed')
+    return (
+      name === LEAD_NAME ||
+      this.log.state.team.members.some((m) => m.name === name && m.phase !== 'failed' && m.phase !== 'released')
+    )
   }
 
-  /** 名字是否已被占用（**含 failed 占位**——对齐 dsh「failed member permanently consumes its name」）。 */
+  /**
+   * 名字是否已被占用。
+   *
+   * **含 failed 占位**（对齐 dsh「failed member permanently consumes its name」）——
+   * 起失败的成员不该被静默顶替（否则花名册会撒谎）。
+   * **不含 released**（散伙即释放名字）——这是与 dsh 的关键差异：dsh 成员皆常驻、名字永久；
+   * daluo 的临时成员用完散伙，名字必须能重用（否则「QA 查 10 轮 bug」用 10 轮就再也建不出人）。
+   */
   private nameTaken(name: string): boolean {
-    return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name)
+    return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name && m.phase !== 'released')
   }
 
   /**
@@ -338,7 +362,12 @@ export class TeamService {
         throw new TeamError(`team: 名字 "${input.name}" 已被使用（名字不可重用）`, 'TEAM_MEMBER_NAME_TAKEN')
       }
       if (this.getRoster().length >= this.config.maxMembers) {
-        throw new TeamError(`team: 成员数达上限 ${this.config.maxMembers}（含失败占位）`, 'TEAM_MEMBER_LIMIT')
+        // 额度按**活跃成员**算（released 已散伙、不占名额）；failed 仍占（对齐 dsh）
+        throw new TeamError(
+          `team: 活跃成员数达上限 ${this.config.maxMembers}（含失败占位，不含已释放）——` +
+            `可 dismiss_member 释放不再需要的临时成员`,
+          'TEAM_MEMBER_LIMIT',
+        )
       }
       // 先占名（provisioning）——失败也永久占名
       await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'provisioning' } })
@@ -428,9 +457,11 @@ export class TeamService {
     const { context, prompt } = await this.serialize(async () => {
       const m = this.log.state.team.members.find((x) => x.name === input.name)
       if (!m) throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
-      if (m.phase === 'failed') {
+      if (m.phase === 'failed' || m.phase === 'released') {
+        // failed：启动失败过（名字仍占，不可唤醒）；released：已散伙（终态墓碑）
+        const why = m.phase === 'failed' ? '启动失败过' : '已释放（散伙）'
         throw new TeamError(
-          `team: 成员 "${input.name}" 启动失败过，不可唤醒（名字已永久占用）`,
+          `team: 成员 "${input.name}" ${why}，不可唤醒`,
           'TEAM_MEMBER_NOT_WAKEABLE',
         )
       }
@@ -459,6 +490,36 @@ export class TeamService {
       return { name: input.name, background: true }
     }
     return this.runMember({ name: input.name, prompt }, context)
+  }
+
+  /**
+   * 释放成员（**临时 team 用完就散**）：落 `released` 墓碑——名字与额度随之释放。
+   *
+   * 与任务的 `deleted` 墓碑同构：**记录仍在日志**（append-only 可审计谁何时干过什么），
+   * 只是从活跃花名册移除。释放后同名可重新 spawn（临时工轮换）。
+   *
+   * **议会席位不调用它**——席位是大罗编制、常驻（重复召集走 `wakeMember` 复用）。
+   */
+  dismissMember(input: { caller: string; name: string }): Promise<void> {
+    return this.serialize(() => this.dismissMemberInner(input))
+  }
+
+  private async dismissMemberInner(input: { caller: string; name: string }): Promise<void> {
+    if (input.caller !== LEAD_NAME) {
+      throw new TeamError('team: 只有 Team Lead 能释放成员', 'TEAM_LEAD_REQUIRED')
+    }
+    const m = this.log.state.team.members.find((x) => x.name === input.name)
+    if (m === undefined || m.phase === 'released') {
+      throw new TeamError(`team: 未知成员 "${input.name}"（或已释放）`, 'TEAM_UNKNOWN_MEMBER')
+    }
+    if (this.running.has(input.name)) {
+      throw new TeamError(`team: 成员 "${input.name}" 正在运行，不可释放`, 'TEAM_MEMBER_RUNNING')
+    }
+    await this.append({
+      type: 'team/member',
+      teamId: this.teamId,
+      member: { name: m.name, context: m.context, phase: 'released' },
+    })
   }
 
   // ── mailbox ─────────────────────────────────────────────

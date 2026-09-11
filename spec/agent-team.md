@@ -4,7 +4,20 @@
 
 ## Problem Statement
 
-daluo 现有的多 agent 手段是**父子单向**：`subagent`（派一次活拿结果）+ `workflow`（一次性 DAG）。缺的是 **对等协作**——一组**命名常驻成员**，彼此可发消息、共享一块可变的任务板、按需认领工作。
+daluo 现有的多 agent 手段是**父子单向**：`subagent`（派一次活拿结果）+ `workflow`（一次性 DAG）。缺的是 **对等协作**——一组**命名成员**，彼此可发消息、共享一块可变的任务板、按需认领工作。
+
+**两类成员，生命周期不同**（2026-09-11 澄清，与 dsh 的关键差异）：
+
+| | 常规 team 成员 | 议会席位 |
+|---|---|---|
+| 身份 | 用户自定义名（`查bug-1`） | **大罗编制**（元始天尊/灵宝天尊/道德天尊…） |
+| 生命周期 | **临时**——干完 `dismiss_member` 释放 | **常驻**——永不释放（重复召集用 `wake_member` 复用） |
+| 配额 | `maxMembers`（默认 8，**按未 released 计**） | `councilSeats`（**独立配额**，用户自负成本） |
+| 上下文 | 不需要积累 | **需要积累**（记得历次审议） |
+
+**为什么与 dsh 不同**：dsh 的成员**全为常驻**且 `maxMembers` 语义是「历史累计」（`README.md:51` 原文 `Maximum teammates a team may ever create, including failed ones`）——在「QA 拉 3 人查 bug、干完散伙」这个 daluo 的主场景下，**查 10 轮就爆配额**。dsh 没有这个问题是因为它没有「重复组织临时小组」的用法。故 daluo 取「临时成员 + 墓碑释放」，同时**保留常驻能力的载体（议会席位）**。
+
+**配额分两套**（用户定）：常规成员与议会席位**互不挤占**——席位是「长期资源承诺」，临时员工是「按需消耗」，成本性质不同。
 
 dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-teams.md:9`）：
 
@@ -26,6 +39,25 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 2. **Tianshu 的 `claim` 不是任务认领**——`work-order.ts:207` 的 claim 是**文件认领**（防写冲突），`workerFindingSchema.claim` 是"主张"。任务由 `task-planner.ts` **下发**，不可 claim。即「planner 派活 + 议会评审」vs「成员主动认领」是两种哲学。**daluo 取后者**（用户决策）。
 
 ## 关键决策
+
+### 0. 成员释放（临时 team 用完就散）
+
+**`phase` 四态**（新增 `released` 墓碑）：`provisioning → active | failed | released`，`active → released` 合法，**`released` 是终态**（不可复活）。
+
+**语义差异**（vs `failed`）：
+
+| | `failed` | `released` |
+|---|---|---|
+| 占名 | ✅（对齐 dsh「failed member permanently consumes its name」——起失败的成员不该被静默顶替） | ❌ **释放名字**（可重用） |
+| 占额度 | ✅ | ❌ **释放额度** |
+| 唤醒 | ❌ | ❌（终态） |
+| 日志 | 保留 | **保留**（append-only 墓碑，可审计谁何时干过什么） |
+
+**为什么需要**：dsh 的成员**全为常驻**、`maxMembers` 语义是「历史累计」——在「QA 拉 3 人查 bug、干完散伙」这个 daluo 主场景下，**查 10 轮就爆配额**。dsh 无此问题是因为它没有「反复组织临时小组」的用法。
+
+**工具**：`dismiss_member(name)`（仅 Lead）——释放不再需要的临时成员。释放后同名可重新 `spawn_teammate`（临时工轮换）。
+
+**议会席位不调用它**——席位是大罗编制、常驻（重复召集走 `wakeMember` 复用）。两套配额互不挤占（决策见「问题陈述」）。
 
 ### 1. 三件套进事件日志（原则①的硬要求）
 
