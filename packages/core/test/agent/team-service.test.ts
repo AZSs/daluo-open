@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../src/session/event-log.ts'
+import { makeAnnotator } from '../../src/agent/runner.ts'
 import { TeamService, TEAM_DEFAULTS } from '../../src/agent/team/service.ts'
 import type { TeamServiceOptions } from '../../src/agent/team/service.ts'
 
@@ -39,6 +40,7 @@ async function service(over: Partial<TeamServiceOptions> = {}): Promise<{
       spawned.push(name)
       return `${name} 干完了`
     },
+    appendEvent: makeAnnotator(log), // 与主会话共用同一条串行链
     ...over,
   })
   return { log, svc, spawned }
@@ -140,7 +142,7 @@ describe('mailbox 读取侧（收件箱）', () => {
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '第一封' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '第二封' })
 
-    const rebuilt = new TeamService(log, { spawnPeer: async () => '' })
+    const rebuilt = new TeamService(log, { spawnPeer: async () => '', appendEvent: makeAnnotator(log) })
     expect(rebuilt.getInbox('a').map((m) => m.content)).toEqual(['第一封', '第二封'])
   })
 })
@@ -308,7 +310,7 @@ describe('从日志重放（原则①：服务无独立真相）', () => {
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'reviewer', taskId: t.id, action: 'claim', expectedRevision: 0 })
 
-    const rebuilt = new TeamService(log, { spawnPeer: async () => '' })
+    const rebuilt = new TeamService(log, { spawnPeer: async () => '', appendEvent: makeAnnotator(log) })
     expect(rebuilt.getRoster().map((m) => m.name)).toEqual(['reviewer'])
     expect(rebuilt.getMessages()[0]).toMatchObject({ senderName: 'lead', targetName: 'reviewer', content: 'hi' })
     expect(rebuilt.getTaskBoard()[0]).toMatchObject({ ownerName: 'reviewer', status: 'in_progress' })
@@ -323,7 +325,7 @@ describe('从日志重放（原则①：服务无独立真相）', () => {
 
     // 模拟进程崩溃重启：**丢弃内存态**，仅从 JSONL 全量重放（不是复用同一 EventLog 实例）
     const restored = await EventLog.restore(log.file)
-    const rebuilt = new TeamService(restored, { spawnPeer: async () => '' })
+    const rebuilt = new TeamService(restored, { spawnPeer: async () => '', appendEvent: makeAnnotator(restored) })
     expect(rebuilt.getRoster().map((m) => m.name)).toEqual(['reviewer'])
     expect(rebuilt.getMessages()[0]).toMatchObject({ senderName: 'lead', targetName: 'reviewer', content: 'hi' })
     expect(rebuilt.getTaskBoard()[0]).toMatchObject({ ownerName: 'reviewer', status: 'in_progress' })
@@ -384,5 +386,25 @@ describe('初始 prompt 落盘确认（对齐 dsh checkpointInitialPrompt）', (
     })
     await svc.spawnTeammate({ name: 'reviewer', prompt: '审查这段代码' })
     expect(seen).toEqual([{ name: 'reviewer', prompt: '审查这段代码' }])
+  })
+})
+
+describe('并发写 Root 日志（真实事故：seq=13 被写两次）', () => {
+  it('team 事件与其它事件**共用同一个串行器** → seq 不撞', async () => {
+    const log = await tempLog()
+    // ★ 关键：两个写入方必须共用**同一个**串行器实例（两条 makeAnnotator = 两条链 = 仍会撞）
+    const annotator = makeAnnotator(log)
+    const svc = new TeamService(log, { spawnPeer: async () => 'ok', appendEvent: annotator })
+
+    // 同时发起两条链：annotator（todo/goal 等）与 TeamService（team/*）
+    // 各自算 seq → 若各持一条链，会同时算出同一个 seq（真实事故即此）
+    await Promise.all([
+      annotator({ type: 'todo/update', todos: [{ id: 'a', content: 'x', status: 'pending' }] }),
+      svc.createTask({ caller: 'lead', subject: '并发建的任务' }),
+    ])
+
+    const seqs = log.snapshot().map((e) => e.seq)
+    // seq 必须严格单调且无重复：1(created) + 2 + 3
+    expect(seqs).toEqual([1, 2, 3])
   })
 })

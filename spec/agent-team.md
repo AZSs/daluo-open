@@ -121,6 +121,14 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 **循环依赖的处理**：`TeamService` 构造需要 `spawnPeer`，而 `spawnPeer`（runPeer）又要引用该 service——互为依赖。用**延迟绑定**解：runPeer 闭包引用 `bound`（`let`），`spawnPeer` 只在工具被真正调用时才执行，那时 service 必已赋值。不变量由闭包内显式 throw 表达（不可达分支，防未来误改顺序后静默用上 undefined）。
 
+**串行器必须共用**：Root 日志有多个写入方（runner 的 request/dispatch、todo/goal 等元数据工具、团队事件）。各自维护 promise chain = 多条链并发读同一 `snapshot()` 算 seq = **撞号**。
+
+真实事故（2026-09-11 组队审查）：`TeamService` 曾自建一条链，并发 spawn 时 `seq=13` 被写两次（`goal/set` 与 `team/member` 各算一次），随后 `EventLog.append` 因「lastSeq=14，收到 16」**崩掉整个 run**。
+
+修法：`TeamServiceOptions.appendEvent` 注入式——runner 传**同一个** `makeAnnotator` 实例（该函数升格为「主会话单一写入串行器」）。对齐 dsh `TeamJournal.transact`（每 rootId 单一串行事务）。
+
+> 残留：`request-step` / `tool-dispatch` 仍直接 `log.append` 自算 seq，目前靠「阶段串行」的约定而非结构保证；彻底做法是 `EventLog` 收口 seq 分配（改契约，单独立项）。
+
 **装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
 
 ## 工具（核心闭环 7 个）

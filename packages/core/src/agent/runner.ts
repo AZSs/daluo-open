@@ -159,9 +159,17 @@ function lastAssistantText(log: EventLog): string {
 }
 
 /**
- * 串行 annotator（subagent 工具注入用）：向主会话 append 一个 subagent 事件。
- * executeCall 并行跑多个 subagent 时，各 run 内 annotate 会并发读 snapshot 算 seq → 撞 EventLog seq 单调；
- * 用 promise chain 串行化——seq 在排队后按最新末尾计算，保真事件顺序。
+ * 串行 annotator（**主会话的单一写入串行器**）：向主会话 append 一个事件
+ * （subagent/workflow 的 start·report、todo/goal 等元数据、team/* 均走此处）。
+ *
+ * 为什么必须**只有一条链**：Root 日志有多个写入方（runner 的 request/dispatch、各种工具）。
+ * 并发时各写入方若各自读 `snapshot().length` 算 seq，会算出同一个 seq → 撞 `EventLog`
+ * 的 seq 单调校验。
+ *
+ * 真实事故（2026-09-11 组队审查）：TeamService 曾**自建一条链**，与这里并发——
+ * 并发 spawn 时 `seq=13` 被写两次（`goal/set` 与 `team/member` 各算一次），
+ * 随后 append 因「lastSeq=14，收到 16」直接崩掉整个 run。故团队事件也走这一条链
+ * （对齐 dsh `TeamJournal.transact`：每 rootId 单一串行事务）。
  */
 export function makeAnnotator(log: EventLog): (event: EventBody) => Promise<void> {
   let chain: Promise<void> = Promise.resolve()
@@ -277,6 +285,8 @@ export class AgentRunner {
         })
         bound = new TeamService(log, {
           spawnPeer: runPeer,
+          // 团队事件走**同一条**串行链（annotator）——否则与主会话其它写入方并发撞 seq。
+          appendEvent: (event) => annotator(event as EventBody),
           // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：**从磁盘重读** peer 会话，
           // 确认初始 prompt 真在里面——不信任内存态，防「说 active 了但 prompt 没落盘」。
           verifyPromptPersisted: async (name, prompt) => {
