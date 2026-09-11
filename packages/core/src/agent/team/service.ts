@@ -228,6 +228,16 @@ export class TeamService {
     }
   }
 
+  /**
+   * 投影期违规（fold 层校验拒绝应用的事件，审计 A4）。
+   *
+   * **为什么不静默**：协作态可能因此不完整（漏了任务/成员）——Lead 需要知道
+   * 「你看到的状态可能不全」，而不是把残缺态当真。对齐 `onTruncated` 的「不静默丢」原则。
+   */
+  getProjectionFailures(): readonly string[] {
+    return this.log.state.team.failures
+  }
+
   /** 列全部成员视图（`list_agents` 用——Lead 据此知谁忙、谁可唤醒、谁有待读消息）。 */
   listMemberViews(): readonly MemberView[] {
     return this.log.state.team.members.map((m) => this.getMemberView(m.name)!)

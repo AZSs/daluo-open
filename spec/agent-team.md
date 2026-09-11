@@ -182,6 +182,27 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 **`list_agents` 显示派生 status + 未读数**——Lead 据此知谁忙、谁可唤醒、谁有未读。
 
+### 12. 投影层校验（决策 13）
+
+**问题**（审计 A4）：`fold.ts` 三个 team case 全是「覆盖/追加」，**零校验**——而 spec 的 Testing 判据明写「fold：`team/*` 投影——revision 单调、blockedBy 环拒」，**只落了一半**。校验只存在于 `TeamService`，但 service 不是唯一写入方（另一进程/另一入口/类型断言/并发写坏都能绕过）→ `log.state.team` 不是「可信投影」，只是「最近写过什么」。
+
+**修法**：fold 层独立校验，违规**拒应用 + 记入 `team.failures`**（不 throw）——
+
+| 校验 | 依据 |
+|---|---|
+| task `revision` 连续（首现 0，其后 +1） | 审计 P6/T1；对齐 dsh `projection.ts:264-270` |
+| task `blockedBy` 不成环（含自环） | spec Testing 判据 |
+| member 首现必须 `provisioning`；只允许 `provisioning → active\|failed` | 审计 R2；对齐 dsh `projection.ts:243-257` |
+| member 身份字段 `context` 不可变 | 审计 R3 |
+| message `id` 唯一 | 审计 B1（撞号让收件箱无法区分） |
+| `teamId ≠ sessionId` 的事件**直接跳过** | 审计 S4（别队事件不污染本队） |
+
+**为什么是「拒应用 + 记录」而非 throw**：`EventLog` 的不变式是 `current === foldSession(events)` **恒成立**——若 fold 对已落盘事件抛错，该事件已写盘却进不了内存态 → **磁盘/内存分叉**（比 spec/event-log.md 的 H1 更严重）。故 state 保持「最后一个合法状态」，违规显式可见。（对齐 dsh 投影层的 `failure` 概念；dsh 是整体冻结，daluo 是逐条拒绝。）
+
+**不静默**：`list_agents` 会显示「⚠ 协作态有 N 条事件被投影层拒绝」——Lead 需要知道状态可能不完整，而不是把残缺态当真（对齐 `onTruncated` 的「不静默丢」原则）。
+
+> **实证**：该校验上线后，用 2026-09-11 组队审查的**真实日志**验证——直接抓出 2 条违规（三个成员并发建任务撞同一 `task-1`，即审计 B1 的真实形态）。该 bug 已于当天修（`abee336` 串行化），但其历史痕迹被投影层识别——**证明校验不是空转**。
+
 ### 11. 临界区与执行分离（决策 12）
 
 B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串了——两个成员本该并行，退化成 `a:start→a:end→b:start→b:end`（实测）。
@@ -224,7 +245,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 ## Testing 判据
 
-- **fold**：`team/*` 投影（成员/消息/任务）——revision 单调、blockedBy 环拒
+- **fold**：`team/*` 投影（成员/消息/任务）——**投影层独立校验**（不只靠 service）：revision 连续、blockedBy 环拒、phase 合法跃迁、身份字段不可变、消息 id 唯一、teamId 路由；违规**拒应用 + 记入 `team.failures`**（不静默污染）
 - **对等消息**：A→B、B→A 双向可达；自己发自己拒；目标不存在拒
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）

@@ -11,10 +11,13 @@ import { emptySession, foldSession } from '../../src/session/fold.ts'
 const base = { sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z' }
 
 describe('team/member 契约与投影', () => {
-  it('parse 通过 + fold 进 roster', () => {
-    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'reviewer', context: 'fresh', phase: 'active' } })
-    const s = foldSession([e])
+  it('parse 通过 + fold 进 roster（生命周期：provisioning → active）', () => {
+    // 单条 active 不是合法生命周期起点（审计 R2 / fold 校验）——首现必须 provisioning。
+    const mk = (phase: string) =>
+      SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { name: 'reviewer', context: 'fresh', phase } })
+    const s = foldSession([mk('provisioning'), mk('active')])
     expect(s.team.members).toEqual([{ name: 'reviewer', context: 'fresh', phase: 'active' }])
+    expect(s.team.failures).toEqual([])
   })
 
   it('同名后续事件覆盖 phase（provisioning → active）', () => {
@@ -78,7 +81,7 @@ describe('team/task 契约与投影', () => {
 
 describe('空会话与既有契约不受影响', () => {
   it('emptySession 有空的 team 态', () => {
-    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], inboxCursors: new Map() })
+    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], inboxCursors: new Map(), failures: [] })
   })
 
   it('team 事件不污染 messages（协作态独立投影）', () => {
@@ -130,5 +133,136 @@ describe('team/inbox-read 契约（已读游标，spec 决策 10）', () => {
     }
     expect(() => SessionEvent.parse({ ...base, cursor: -1 })).toThrow()
     expect(() => SessionEvent.parse({ ...base, cursor: 1.5 })).toThrow()
+  })
+})
+
+describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染）', () => {
+  const ev = (over: Record<string, unknown>) => SessionEvent.parse({ ...base, ...over })
+  const member = (name: string, context: string, phase: string) =>
+    ev({ type: 'team/member', teamId: 's1', member: { name, context, phase } })
+  const task = (id: string, revision: number, extra: Record<string, unknown> = {}) =>
+    ev({ type: 'team/task', teamId: 's1', task: { id, subject: 's', status: 'pending', blockedBy: [], revision, ...extra } })
+
+  it('**revision 回退** → 拒应用 + 记录违规（此前照单全收）', () => {
+    // rev0 → rev1（合法）→ rev0（回退，期望 2 实收 0）→ rev 拒
+    const s = foldSession([task('task-1', 0), task('task-1', 1), task('task-1', 0)])
+    expect(s.team.tasks[0]!.revision).toBe(1) // 回退那条被拒，保留 rev1
+    expect(s.team.failures).toHaveLength(1)
+    expect(s.team.failures[0]).toMatch(/revision 非连续/)
+  })
+
+  it('**revision 必须连续**（+1）：跳号拒', () => {
+    const s = foldSession([task('task-1', 0), task('task-1', 2)])
+    expect(s.team.tasks[0]!.revision).toBe(0)
+    expect(s.team.failures).toHaveLength(1)
+  })
+
+  it('首现 revision 必须是 0（非 0 拒）', () => {
+    const s = foldSession([task('task-1', 3)])
+    expect(s.team.tasks).toHaveLength(0)
+    expect(s.team.failures).toHaveLength(1)
+  })
+
+  it('**blockedBy 成环** → 拒（spec 判据「blockedBy 环拒」）', () => {
+    const s = foldSession([
+      task('task-1', 0),
+      task('task-2', 0, { blockedBy: ['task-1'] }),
+      task('task-1', 1, { blockedBy: ['task-2'] }), // 让 task-1 反过来依赖 task-2 → 成环
+    ])
+    expect(s.team.failures).toHaveLength(1)
+    // 成环的那条被拒，task-1 仍是无依赖态
+    expect(s.team.tasks.find((t) => t.id === 'task-1')!.blockedBy).toEqual([])
+  })
+
+  it('自环拒', () => {
+    const s = foldSession([task('task-1', 0), task('task-1', 1, { blockedBy: ['task-1'] })])
+    expect(s.team.failures).toHaveLength(1)
+  })
+
+  it('**phase 非法跃迁** → 拒（只允许 provisioning → active|failed）', () => {
+    const s = foldSession([
+      member('r', 'fresh', 'provisioning'),
+      member('r', 'fresh', 'active'),
+      member('r', 'fresh', 'provisioning'), // 回退 → 拒
+      member('r', 'fresh', 'failed'),       // active → failed 也非法（已 active 过）
+    ])
+    expect(s.team.members[0]!.phase).toBe('active')
+    expect(s.team.failures).toHaveLength(2)
+  })
+
+  it('**首现必须是 provisioning**（直接 active 拒）', () => {
+    const s = foldSession([member('r', 'fresh', 'active')])
+    expect(s.team.members).toHaveLength(0)
+    expect(s.team.failures).toHaveLength(1)
+  })
+
+  it('**身份字段不可变**：同名成员改 context → 拒（审计 R3）', () => {
+    const s = foldSession([
+      member('r', 'fresh', 'provisioning'),
+      member('r', 'fresh', 'active'),
+      member('r', 'fork', 'active'), // context 变了 → 拒
+    ])
+    expect(s.team.members[0]!.context).toBe('fresh')
+    expect(s.team.failures).toHaveLength(1)
+  })
+
+  it('**消息 id 重复** → 拒（防重放/并发撞号污染收件箱）', () => {
+    const msg = (id: string, c: string) =>
+      ev({ type: 'team/message', teamId: 's1', message: { id, senderName: 'a', targetName: 'b', content: c } })
+    const s = foldSession([msg('msg-1', 'one'), msg('msg-1', 'two')])
+    expect(s.team.messages).toHaveLength(1)
+    expect(s.team.messages[0]!.content).toBe('one')
+    expect(s.team.failures).toHaveLength(1)
+  })
+
+  it('**teamId ≠ sessionId 的事件直接跳过**（审计 S4：别队事件不污染本队）', () => {
+    // 需先有 session/created 才能判定 teamId 归属（TeamId = Root SessionId）
+    const created = SessionEvent.parse({ ...base, type: 'session/created' })
+    const otherTeam = SessionEvent.parse({
+      ...base, seq: 2, type: 'team/member', teamId: 'OTHER',
+      member: { name: 'r', context: 'fresh', phase: 'provisioning' },
+    })
+    const ownTeam = SessionEvent.parse({
+      ...base, seq: 3, type: 'team/member', teamId: 's1',
+      member: { name: 'own', context: 'fresh', phase: 'provisioning' },
+    })
+    const s = foldSession([created, otherTeam, ownTeam])
+    expect(s.team.members.map((m) => m.name)).toEqual(['own']) // 别队的被跳过
+    // 跳过 ≠ 违规（那是别的团队的事件，不是坏事件）
+    expect(s.team.failures).toEqual([])
+  })
+
+  it('**合法事件流不产生 failure**（不误伤正常日志）', () => {
+    const s = foldSession([
+      member('r', 'fresh', 'provisioning'),
+      member('r', 'fresh', 'active'),
+      task('task-1', 0),
+      task('task-2', 0, { blockedBy: ['task-1'] }),
+      task('task-1', 1, { status: 'completed' }),
+      task('task-2', 1, { status: 'in_progress', ownerName: 'r' }),
+    ])
+    expect(s.team.failures).toEqual([])
+    expect(s.team.tasks).toHaveLength(2)
+  })
+})
+
+describe('fold 校验能识别真实历史 bug 的痕迹（2026-09-11 组队审查日志）', () => {
+  it('三条不同任务撞同一 id（B1 并发 bug 的真实形态）→ 后两条被拒并记录', () => {
+    // 真实日志形态：三个成员并发建任务，都算出 task-1（id = tasks.length + 1）
+    const mk = (seq: number, subject: string) =>
+      SessionEvent.parse({
+        ...base, seq, type: 'team/task', teamId: 's1',
+        task: { id: 'task-1', subject, status: 'pending', blockedBy: [], revision: 0 },
+      })
+    const s = foldSession([
+      mk(1, '读 dsh 参考实现'),
+      mk(2, '读 claudecode 参考实现'),
+      mk(3, '审查 daluo 实现'),
+    ])
+    // 只有第一条保留；后两条 revision 不连续（期望 1，收到 0）→ 拒
+    expect(s.team.tasks).toHaveLength(1)
+    expect(s.team.tasks[0]!.subject).toBe('读 dsh 参考实现')
+    expect(s.team.failures).toHaveLength(2)
+    expect(s.team.failures.every((f) => f.includes('revision 非连续'))).toBe(true)
   })
 })

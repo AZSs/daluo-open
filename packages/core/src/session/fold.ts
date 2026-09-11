@@ -37,6 +37,18 @@ export interface FoldedTeam {
   messages: { id: string; senderName: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
   tasks: { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }[]
+  /**
+   * 投影期发现并**拒绝应用**的语义违规（空 = 投影可信）。
+   *
+   * 为什么是「记录」而非 throw：`EventLog` 的不变式是 `current === foldSession(events)`
+   * 恒成立，若 fold 对已落盘事件抛错，那条事件已写盘却进不了内存态 → 磁盘/内存分叉
+   * （比 spec/event-log.md 的 H1 更严重）。故**拒应用 + 记录**：state 保持「最后一个合法状态」，
+   * 违规显式可见而非静默污染（对齐 dsh 投影层的 `failure`，但 dsh 是整体冻结，daluo 是逐条拒绝）。
+   *
+   * 校验只存在于 TeamService 是不够的——service 不是唯一写入方（另一进程/另一入口/
+   * 类型断言/并发写坏都能绕过）。审计 A4：此前 fold 零校验，`log.state.team` 只是「最近写过什么」。
+   */
+  failures: string[]
 }
 
 export interface FoldedSession {
@@ -59,8 +71,40 @@ export function emptySession(): FoldedSession {
     toolCalls: new Map(),
     todos: [],
     planMode: false,
-    team: { members: [], messages: [], tasks: [], inboxCursors: new Map() },
+    team: { members: [], messages: [], tasks: [], inboxCursors: new Map(), failures: [] },
   }
+}
+
+/** 拒绝应用一条 team 事件并记录违规（state 保持「最后一个合法状态」）。 */
+function rejectTeam(state: FoldedSession, reason: string): FoldedSession {
+  state.team = { ...state.team, failures: [...state.team.failures, reason] }
+  return state
+}
+
+/**
+ * 事件流里的任务图是否有环（含自环）——fold 层守卫（spec 判据「blockedBy 环拒」）。
+ *
+ * 与 `TeamService.assertNoCycle` 的关系：service 那版是**主校验**（抛 TEAM_TASK_CYCLE、
+ * 排除 deleted 墓碑、给模型可懂的报错）；这版是**投影层兜底**（拒应用 + 记录），
+ * 防的是绕过 service 的写入（别的进程/手写日志/并发写坏）。
+ * 两者语义不同（throw vs 记录、是否滤 deleted），故不强行合并。
+ */
+function hasTaskCycle(tasks: readonly { id: string; blockedBy: readonly string[] }[]): boolean {
+  const deps = new Map(tasks.map((t) => [t.id, t.blockedBy]))
+  const seen = new Map<string, 'visiting' | 'done'>()
+  const visit = (id: string): boolean => {
+    const st = seen.get(id)
+    if (st === 'visiting') return true
+    if (st === 'done') return false
+    seen.set(id, 'visiting')
+    for (const dep of deps.get(id) ?? []) {
+      if (deps.has(dep) && visit(dep)) return true
+    }
+    seen.set(id, 'done')
+    return false
+  }
+  for (const id of deps.keys()) if (visit(id)) return true
+  return false
 }
 
 /** 从 assistant 消息 content 的 tool-call 块建 toolCalls entry。 */
@@ -81,6 +125,14 @@ function scanToolCalls(state: FoldedSession, content: ContentPart[]): void {
  * 注意：调用方必须从 `emptySession()`（或上次 fold 结果）起步，勿对同一 state 折叠两次。
  */
 export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSession {
+  // team 事件带 teamId 路由（审计 S4）：**别的团队**的事件直接跳过（不投影、不算违规）。
+  // TeamId = Root SessionId（spec 决策 1），故与当前会话 sessionId 不符者非本队事件——
+  // 例如 fork 继承父日志时，父队的团队态不该污染本队。
+  if (event.type.startsWith('team/')) {
+    const teamId = (event as { teamId: string }).teamId
+    // sessionId 未定（该会话尚无 session/created）时不拦——否则单条事件 fold 的场景会静默丢事件。
+    if (state.sessionId !== undefined && teamId !== state.sessionId) return state
+  }
   switch (event.type) {
     case 'session/created':
       state.sessionId = event.sessionId
@@ -140,16 +192,34 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // DAG 定义 + node 结果可回放重建执行轨迹；结果经 tool/result 返回 LLM，fold 不需投影。
       return state
     case 'team/member': {
-      // 对等团队成员（spec/agent-team.md）：名字唯一（扁平花名册），后写覆盖同名的 phase 演进。
+      // 对等团队成员（spec/agent-team.md）：名字唯一（扁平花名册），phase 按生命周期演进。
+      // 校验（审计 A4）：首现必须 provisioning；context 是身份字段不可变；只允许 provisioning → active|failed。
+      const prior = state.team.members.find((m) => m.name === event.member.name)
+      if (!prior && event.member.phase !== 'provisioning') {
+        return rejectTeam(state, `成员 "${event.member.name}" 首现 phase 必须是 provisioning（收到 ${event.member.phase}）`)
+      }
+      if (prior) {
+        if (prior.context !== event.member.context) {
+          return rejectTeam(state, `成员 "${event.member.name}" 的身份字段 context 不可变（${prior.context} → ${event.member.context}）`)
+        }
+        if (prior.phase !== 'provisioning') {
+          return rejectTeam(state, `成员 "${event.member.name}" 非法 phase 跃迁（${prior.phase} → ${event.member.phase}，只允许 provisioning → active|failed）`)
+        }
+      }
       const members = state.team.members.filter((m) => m.name !== event.member.name)
       members.push(event.member)
       state.team = { ...state.team, members }
       return state
     }
-    case 'team/message':
-      // 对等消息（spec/agent-team.md）：按序累积（可回放重建协作过程）。投递语义在团队服务层。
+    case 'team/message': {
+      // 对等消息（spec/agent-team.md）：按序累积。投递语义在团队服务层。
+      // 校验：id 唯一（撞号会让收件箱无法区分/去重——审计 B1）。
+      if (state.team.messages.some((m) => m.id === event.message.id)) {
+        return rejectTeam(state, `消息 id "${event.message.id}" 重复（id 必须唯一）`)
+      }
       state.team = { ...state.team, messages: [...state.team.messages, event.message] }
       return state
+    }
     case 'team/inbox-read': {
       // 已读游标（spec 决策 10）：单调推进（取 max，防乱序事件让游标回退 → 重复消费）。
       const prev = state.team.inboxCursors.get(event.member) ?? 0
@@ -161,10 +231,18 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       return state
     }
     case 'team/task': {
-      // 共享任务板（spec/agent-team.md）：**全量快照**覆盖同 id（revision 单调由服务层保证）。
-      const tasks = state.team.tasks.filter((t) => t.id !== event.task.id)
-      tasks.push(event.task)
-      state.team = { ...state.team, tasks }
+      // 共享任务板（spec/agent-team.md）：**全量快照**覆盖同 id。
+      // 校验（审计 A4）：revision 必须连续（首现 0，其后 +1）；blockedBy 不得成环。
+      const priorTask = state.team.tasks.find((t) => t.id === event.task.id)
+      const expected = priorTask ? priorTask.revision + 1 : 0
+      if (event.task.revision !== expected) {
+        return rejectTeam(state, `任务 "${event.task.id}" revision 非连续（期望 ${expected}，收到 ${event.task.revision}）`)
+      }
+      const nextTasks = [...state.team.tasks.filter((t) => t.id !== event.task.id), event.task]
+      if (hasTaskCycle(nextTasks)) {
+        return rejectTeam(state, `任务 "${event.task.id}" 的 blockedBy 会形成环（spec 判据：blockedBy 环拒）`)
+      }
+      state.team = { ...state.team, tasks: nextTasks }
       return state
     }
     default: {

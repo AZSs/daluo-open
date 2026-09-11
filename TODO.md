@@ -248,6 +248,14 @@
   - 修法：串行段只包**短临界区**（校验 + 占名 + 标记运行），**执行放段外**（`runMember`）。跑 LLM 几秒到几分钟不该占着锁
   - 2 用例锁死（真并行 + 并发同名仍只一个成功）；实测恢复 `a:start → b:start → a:end → b:end`
 
+- [x] **修 A4：fold 层校验（投影可信化）**
+  - 病根：`fold.ts` 的 team case 全是「覆盖/追加」，**零校验**——而 spec 判据明写「fold：revision 单调、blockedBy 环拒」却只落一半。校验只在 service，而 service 不是唯一写入方（别进程/手写/并发写坏可绕过）→ `log.state.team` 只是「最近写过什么」
+  - 修法：fold 层独立校验（revision 连续 / 环拒 / phase 合法跃迁 / context 不可变 / 消息 id 唯一 / teamId 路由），违规 **拒应用 + 记入 `team.failures`**
+  - **为何不 throw**：`EventLog` 不变式是 `current === foldSession(events)` 恒成立——fold 对已落盘事件抛错会造成**磁盘/内存分叉**（比 H1 更严重）
+  - **不静默**：`list_agents` 显示「⚠ 协作态有 N 条事件被投影层拒绝」——Lead 需知道状态可能不完整
+  - 12 用例；变异验证：去掉 revision 校验 → 4 条转红；去掉环检测 → 2 条转红
+  - **实证非空转**：用 2026-09-11 组队审查的**真实日志**验证，抓出 2 条违规（三成员并发建任务撞同一 `task-1` —— 即 B1 的真实形态，已于 `abee336` 修复，其历史痕迹被投影层识别）
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**
