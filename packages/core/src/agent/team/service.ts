@@ -1,0 +1,316 @@
+/**
+ * Agent Teams 服务（spec/agent-team.md）：对等多 agent 协作的三件套**纯逻辑**。
+ *
+ * - **roster**：扁平花名册（名字唯一、不可重用、只有 Lead 能创建）
+ * - **mailbox**：对等消息（任意成员↔任意成员，落日志可重放）
+ * - **task board**：共享任务 + CAS revision + blockedBy DAG（主动认领，非 planner 下发）
+ *
+ * **原则①**：本服务不持有真相——所有状态经 `log.append` 落事件、从 `log.state.team` 读回投影。
+ * 进程崩了重建服务即复原（有测试保证）。**不使用**进程内 registry 存协作态（那会让 Teams 重启失忆）。
+ *
+ * 对齐上游：dsh（三件套均进 Root Session 日志、CAS `TEAM_TASK_STALE_REVISION`、
+ * failed 成员永久占名、`TEAM_SELF_MESSAGE`）+ claudecode（扁平花名册「roster is flat」）。
+ */
+import type { EventLog } from '../../session/event-log.ts'
+import type { SessionEvent } from '../../session/event/schema.ts'
+
+/** 团队配置（对齐 dsh Config 缺省）。 */
+export interface TeamConfig {
+  maxMembers: number
+  maxTasks: number
+}
+
+export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, maxTasks: 256 }
+
+/** 团队错误（带机器可读码，对齐 dsh TeamError）。 */
+export class TeamError extends Error {
+  readonly code: string
+
+  constructor(message: string, code: string) {
+    super(message)
+    this.name = 'TeamError'
+    this.code = code
+  }
+}
+
+export interface SpawnTeammateInput {
+  name: string
+  description: string
+  prompt: string
+  provider?: 'fresh' | 'fork'
+}
+
+export interface TeamServiceOptions extends Partial<TeamConfig> {
+  /** 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。 */
+  spawnPeer: (name: string, prompt: string, provider: 'fresh' | 'fork') => Promise<void>
+}
+
+/** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
+export const LEAD_NAME = 'lead'
+
+type Member = { name: string; provider: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }
+type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
+
+export class TeamService {
+  private readonly log: EventLog
+  private readonly config: TeamConfig
+  private readonly spawnPeer: TeamServiceOptions['spawnPeer']
+  /** 落盘串行链（防并发撞 seq——对齐 makeAnnotator 的 promise chain）。 */
+  private chain: Promise<void> = Promise.resolve()
+
+  constructor(log: EventLog, opts: TeamServiceOptions) {
+    this.log = log
+    this.config = { maxMembers: opts.maxMembers ?? TEAM_DEFAULTS.maxMembers, maxTasks: opts.maxTasks ?? TEAM_DEFAULTS.maxTasks }
+    this.spawnPeer = opts.spawnPeer
+  }
+
+  /** TeamId 是隐式的——就是 Root SessionId（对齐 dsh：无创建事件）。 */
+  private get teamId(): string {
+    const id = this.log.state.sessionId
+    if (!id) throw new TeamError('team: 日志无 sessionId（缺 session/created）', 'TEAM_NO_SESSION')
+    return id
+  }
+
+  /** 落一条 team 事件（经上面的串行链）。 */
+  private append(body: Record<string, unknown> & { type: SessionEvent['type'] }): Promise<void> {
+    this.chain = this.chain.then(async () => {
+      const seq = this.log.snapshot().length + 1
+      await this.log.append({ ...body, sessionId: this.teamId, seq, ts: new Date().toISOString() } as SessionEvent)
+    })
+    return this.chain
+  }
+
+  // ── roster ──────────────────────────────────────────────
+
+  getRoster(): readonly Member[] {
+    return this.log.state.team.members
+  }
+
+  /** 成员是否存在（Lead 恒存在）。 */
+  private isMember(name: string): boolean {
+    return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name && m.phase !== 'failed')
+  }
+
+  /** 名字是否已被占用（**含 failed 占位**——对齐 dsh「failed member permanently consumes its name」）。 */
+  private nameTaken(name: string): boolean {
+    return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name)
+  }
+
+  /**
+   * 创建命名成员。**仅 Lead**（扁平花名册：成员不能再创建成员，对齐 claudecode）。
+   * 顺序对齐 dsh：先落 provisioning（占名）→ 起会话 → 成功才 active / 失败落 failed。
+   */
+  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<void> {
+    const caller = ctx.caller ?? LEAD_NAME
+    if (caller !== LEAD_NAME) {
+      throw new TeamError(
+        `team: 只有 Team Lead 能创建成员（扁平花名册——对齐 claudecode「roster is flat」）`,
+        'TEAM_LEAD_REQUIRED',
+      )
+    }
+    if (this.nameTaken(input.name)) {
+      throw new TeamError(`team: 名字 "${input.name}" 已被使用（名字不可重用）`, 'TEAM_MEMBER_NAME_TAKEN')
+    }
+    if (this.getRoster().length >= this.config.maxMembers) {
+      throw new TeamError(`team: 成员数达上限 ${this.config.maxMembers}（含失败占位）`, 'TEAM_MEMBER_LIMIT')
+    }
+    const provider = input.provider ?? 'fresh'
+    // ① 先占名（provisioning）——失败也永久占名
+    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'provisioning' } } as never)
+    try {
+      await this.spawnPeer(input.name, input.prompt, provider)
+    } catch (error) {
+      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'failed' } } as never)
+      throw new TeamError(
+        `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
+        'TEAM_PROVISIONING_FAILED',
+      )
+    }
+    // ② 起会话成功 → active
+    await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, provider, phase: 'active' } } as never)
+  }
+
+  // ── mailbox ─────────────────────────────────────────────
+
+  getMessages(): readonly { id: string; senderName: string; targetName: string; content: string }[] {
+    return this.log.state.team.messages
+  }
+
+  /** 对等发消息（任意成员↔任意成员；Lead 是合法 target）。 */
+  async sendMessage(input: { caller: string; target: string; content: string }): Promise<void> {
+    if (input.caller === input.target) {
+      throw new TeamError('team: 不能给自己发消息', 'TEAM_SELF_MESSAGE')
+    }
+    if (!this.isMember(input.caller)) {
+      throw new TeamError(`team: 未知发送者 "${input.caller}"`, 'TEAM_UNKNOWN_SENDER')
+    }
+    if (!this.isMember(input.target)) {
+      throw new TeamError(`team: 未知目标 "${input.target}"`, 'TEAM_UNKNOWN_TARGET')
+    }
+    const id = `msg-${this.getMessages().length + 1}`
+    await this.append({
+      type: 'team/message',
+      teamId: this.teamId,
+      message: { id, senderName: input.caller, targetName: input.target, content: input.content },
+    } as never)
+  }
+
+  // ── task board ──────────────────────────────────────────
+
+  /** 看板（不含 deleted 墓碑）。 */
+  getTaskBoard(): readonly Task[] {
+    return this.log.state.team.tasks.filter((t) => t.status !== 'deleted')
+  }
+
+  private findTask(taskId: string): Task {
+    const task = this.log.state.team.tasks.find((t) => t.id === taskId && t.status !== 'deleted')
+    if (!task) throw new TeamError(`team: 未知任务 "${taskId}"`, 'TEAM_UNKNOWN_TASK')
+    return task
+  }
+
+  /** 依赖是否全完成（DAG 门禁：**只影响可否 claim，不自动启动**——对齐 dsh）。 */
+  private taskReady(task: Task): boolean {
+    return task.blockedBy.every(
+      (id) => this.log.state.team.tasks.find((t) => t.id === id)?.status === 'completed',
+    )
+  }
+
+  /** 建任务（任意成员）。blockedBy 引用必须存在，且**不得成环**。 */
+  async createTask(input: { caller: string; subject: string; blockedBy?: readonly string[] }): Promise<Task> {
+    if (!this.isMember(input.caller)) throw new TeamError(`team: 未知成员 "${input.caller}"`, 'TEAM_UNKNOWN_MEMBER')
+    const active = this.getTaskBoard()
+    if (active.length >= this.config.maxTasks) {
+      throw new TeamError(`team: 任务数达上限 ${this.config.maxTasks}`, 'TEAM_TASK_LIMIT')
+    }
+    const blockedBy = [...(input.blockedBy ?? [])]
+    for (const id of blockedBy) {
+      if (!this.log.state.team.tasks.some((t) => t.id === id && t.status !== 'deleted')) {
+        throw new TeamError(`team: blockedBy 引用未知任务 "${id}"`, 'TEAM_TASK_UNKNOWN_BLOCKER')
+      }
+    }
+    const id = `task-${this.log.state.team.tasks.length + 1}`
+    const task: Task = { id, subject: input.subject, status: 'pending', blockedBy, revision: 0 }
+    this.assertNoCycle(task)
+    await this.append({ type: 'team/task', teamId: this.teamId, task } as never)
+    return task
+  }
+
+  /**
+   * 环检测（对齐 workflow/orchestrator.validateWorkflow 的拓扑排序）。
+   *
+   * 边方向：`task.blockedBy` 是**本任务依赖的**任务 → 有向边 `dep → task`（dep 完成才轮到 task）。
+   * Kahn：入度 = 该任务的 blockedBy 数；每弹出一个节点，把「依赖它的」任务入度减一。
+   */
+  private assertNoCycle(candidate: Task): void {
+    const blockedBy = new Map<string, readonly string[]>()
+    for (const t of this.log.state.team.tasks) {
+      if (t.status === 'deleted' || t.id === candidate.id) continue
+      blockedBy.set(t.id, t.blockedBy)
+    }
+    blockedBy.set(candidate.id, candidate.blockedBy)
+
+    const indegree = new Map<string, number>()
+    for (const [id, deps] of blockedBy) indegree.set(id, deps.length)
+    // 反向索引：dep → 依赖它的任务列表
+    const dependents = new Map<string, string[]>()
+    for (const [id, deps] of blockedBy) {
+      for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
+    }
+
+    const queue = [...indegree.entries()].filter(([, n]) => n === 0).map(([k]) => k)
+    let seen = 0
+    while (queue.length > 0) {
+      const id = queue.shift()!
+      seen += 1
+      for (const dependent of dependents.get(id) ?? []) {
+        const n = (indegree.get(dependent) ?? 1) - 1
+        indegree.set(dependent, n)
+        if (n === 0) queue.push(dependent)
+      }
+    }
+    if (seen !== blockedBy.size) {
+      throw new TeamError('team: 任务依赖成环（blockedBy DAG 环）', 'TEAM_TASK_CYCLE')
+    }
+  }
+
+  /**
+   * 变更任务（CAS：expectedRevision 必须匹配）。
+   * 授权：claim 任意成员（须 ready）；其余动作仅 owner 或 Lead。
+   */
+  async updateTask(input: {
+    caller: string
+    taskId: string
+    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'delete'
+    expectedRevision: number
+    ownerName?: string
+    blockedBy?: readonly string[]
+  }): Promise<void> {
+    const current = this.findTask(input.taskId)
+    if (current.revision !== input.expectedRevision) {
+      throw new TeamError(
+        `team: 任务 "${current.id}" revision 过期（期望 ${input.expectedRevision}，实际 ${current.revision}）`,
+        'TEAM_TASK_STALE_REVISION',
+      )
+    }
+    const isLead = input.caller === LEAD_NAME
+    const isOwner = current.ownerName === input.caller
+    const next: Task = { ...current, revision: current.revision + 1 }
+
+    switch (input.action) {
+      case 'claim': {
+        if (!this.isMember(input.caller)) throw new TeamError(`team: 未知成员 "${input.caller}"`, 'TEAM_UNKNOWN_MEMBER')
+        if (current.status !== 'pending') {
+          throw new TeamError(`team: 任务 "${current.id}" 非 pending（${current.status}），不可认领`, 'TEAM_TASK_NOT_CLAIMABLE')
+        }
+        if (!this.taskReady(current)) {
+          throw new TeamError(`team: 任务 "${current.id}" 被未完成的前置任务阻塞`, 'TEAM_TASK_BLOCKED')
+        }
+        next.status = 'in_progress'
+        next.ownerName = input.caller
+        break
+      }
+      case 'reassign': {
+        if (!isLead) throw new TeamError('team: 只有 Lead 能重新指派任务', 'TEAM_LEAD_REQUIRED')
+        if (!input.ownerName || !this.isMember(input.ownerName)) {
+          throw new TeamError(`team: reassign 目标未知 "${input.ownerName ?? ''}"`, 'TEAM_UNKNOWN_MEMBER')
+        }
+        next.ownerName = input.ownerName
+        break
+      }
+      case 'set_dependencies': {
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        const deps = [...(input.blockedBy ?? [])]
+        for (const id of deps) {
+          if (!this.log.state.team.tasks.some((t) => t.id === id && t.status !== 'deleted')) {
+            throw new TeamError(`team: blockedBy 引用未知任务 "${id}"`, 'TEAM_TASK_UNKNOWN_BLOCKER')
+          }
+        }
+        next.blockedBy = deps
+        this.assertNoCycle(next)
+        break
+      }
+      case 'delete': {
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        // 删除前检查：不得有活跃任务依赖它
+        const dependent = this.getTaskBoard().find((t) => t.id !== current.id && t.blockedBy.includes(current.id))
+        if (dependent) {
+          throw new TeamError(`team: 任务 "${current.id}" 仍阻塞 "${dependent.id}"`, 'TEAM_TASK_HAS_DEPENDENTS')
+        }
+        next.status = 'deleted'
+        break
+      }
+      case 'complete': {
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        next.status = 'completed'
+        break
+      }
+    }
+    await this.append({ type: 'team/task', teamId: this.teamId, task: next } as never)
+  }
+}
