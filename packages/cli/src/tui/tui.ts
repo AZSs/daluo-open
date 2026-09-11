@@ -4,6 +4,7 @@
  * `daluo tui` = 交互面板（官方 ink 渲染，react-reconciler；壳可依赖、内核自研）。
  * 流式统一走 AgentRunner stream（onAssistantText）→ screen 模型 applyStreamDelta/finishAssistant。
  */
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
@@ -11,6 +12,7 @@ import {
   AgentRunner, LlmClient, TokenEstimator, type MemoryStores,
 } from '@daluo/core'
 import { setupSession, createConfirmChannel } from '../cli-shared.ts'
+import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
@@ -31,7 +33,7 @@ interface Session {
   confirm?: (question: string) => Promise<boolean>
 }
 
-async function buildSession(cwd: string): Promise<Session> {
+async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   const s = await setupSession({
     cwd,
@@ -48,7 +50,7 @@ async function buildSession(cwd: string): Promise<Session> {
     memorySession,
     tokenEstimator,
     assemblyClose: s.assembly.close,
-    logFile: s.logFile,
+    logFile: resumeLog ?? s.logFile, // 续跑（G5）：用既有日志，runner restore 后沿用历史 sessionId
     sessionId: s.sessionId,
     cwd,
     tools: s.assembly.tools as never[],
@@ -94,14 +96,21 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
 
 /** 交互面板（ink）。 */
 export async function tuiChat(argv: string[]): Promise<void> {
-  const oncePrompt = argv[0]
+  const parsed = parseCliArgs(['tui', ...argv])
+  const oncePrompt = parsed.positional[0]
   const cwd = process.cwd()
+  // 续跑（G5）：--resume <会话文件>（裸文件名补 .daluo/sessions 前缀）
+  const resumeRaw = parsed.options.get('resume')
+  const resumeLog = resumeRaw ? resolveResumeTarget(resumeRaw, cwd) : undefined
   if (oncePrompt) {
     const { output } = await tuiOnce(oncePrompt, cwd)
     process.stdout.write(`${output}\n`)
     return
   }
-  const s = await buildSession(cwd)
+  if (resumeLog && !existsSync(resumeLog)) {
+    throw new Error(`daluo tui: --resume 文件不存在：${resumeLog}`)
+  }
+  const s = await buildSession(cwd, resumeLog)
   const header = `daluo TUI · model ${s.llm.model} · ${s.sessionId} · cwd ${cwd}`
   // 中断（G1）：Ctrl-C 中断进行中的回合（回空闲态）；空闲时 Ctrl-C 退出。dispose 由控制器统一走。
   let disposeFn: (() => Promise<void>) | undefined

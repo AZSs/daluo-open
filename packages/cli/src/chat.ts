@@ -15,13 +15,13 @@ import {
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession } from './cli-shared.ts'
+import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 
 function parseResume(argv: string[]): string | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--resume' && argv[i + 1]) return argv[i + 1]
-  }
-  return undefined
+  const raw = parseCliArgs(['chat', ...argv]).options.get('resume')
+  // G5：裸文件名（ls 输出）补 .daluo/sessions 前缀，用户不必自己拼路径
+  return raw ? resolveResumeTarget(raw, process.cwd()) : undefined
 }
 
 export interface ChatLoopOptions {
@@ -191,7 +191,7 @@ function readlineChat(opts: {
 
 export async function chatMain(argv: string[]): Promise<void> {
   const resume = parseResume(argv)
-  const streaming = argv.includes('--stream') // B2：流式渲染（completeStream 增量实时打印）
+  const streaming = !argv.includes('--no-stream') // G6：默认流式（--no-stream 关闭）
   const cwd = process.cwd()
   const ask = readlineChat({})
 
