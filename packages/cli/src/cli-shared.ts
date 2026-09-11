@@ -10,6 +10,7 @@ import {
   daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog, SessionIndex,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
 } from '@daluo/core'
+import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
 import type {
   DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile,
@@ -197,9 +198,19 @@ export async function setupSession(input: {
   env?: Record<string, string | undefined>
   sessionId: string
   confirm?: (question: string) => Promise<boolean>
+  /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
+  configHome?: string
 }): Promise<SessionSetup> {
   const cwd = input.cwd
-  const env: Record<string, string | undefined> = { ...process.env, ...loadDotEnv(join(cwd, '.env')), ...input.env }
+  // 凭证优先级链（spec：首次体验批次2）：process.env > 用户配置 > 项目 .env。
+  // 用户配置让「配一次，到处能用」；env 最高保证 CI/临时覆盖不被顶掉。
+  // input.env 作为最高优先的显式覆盖（测试注入 / 调用方强制值）。
+  const llmEnv = await resolveLlmEnv({
+    cwd,
+    processEnv: { ...process.env, ...input.env },
+    ...(input.configHome ? { configHome: input.configHome } : {}),
+  })
+  const env: Record<string, string | undefined> = { ...llmEnv, ...input.env }
   const config = loadLlmConfig(env)
   const llm = new LlmClient(config)
   const decision = new Context()

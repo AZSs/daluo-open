@@ -1,0 +1,144 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import {
+  configFilePath,
+  hasCredentials,
+  loadUserConfig,
+  resolveLlmEnv,
+  saveUserConfig,
+  userConfigDir,
+} from '../src/user-config.ts'
+
+/**
+ * 用户级配置（spec：首次体验批次2）：`<configHome>/config.json` 存 LLM 凭证。
+ *
+ * 优先级链（对齐 sirius 的 env 自动点亮 / dsh 的 credentials 分层）：
+ *   process.env  >  用户配置  >  项目 .env
+ * 环境变量最高 = 已用 env 配好的用户不被用户配置覆盖（CI/临时覆盖场景同理）。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-uc-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+describe('路径', () => {
+  it('configHome 缺省是 ~/.config/daluo，文件是 config.json', () => {
+    expect(configFilePath('/home/u/.config/daluo')).toBe('/home/u/.config/daluo/config.json')
+  })
+
+  it('userConfigDir 可用 XDG_CONFIG_HOME 覆盖（对齐其它 CLI 惯例）', () => {
+    expect(userConfigDir({ XDG_CONFIG_HOME: '/xdg' }, '/home/u')).toBe('/xdg/daluo')
+    expect(userConfigDir({}, '/home/u')).toBe('/home/u/.config/daluo')
+  })
+})
+
+describe('loadUserConfig / saveUserConfig', () => {
+  it('不存在 → 空对象（不抛）', async () => {
+    expect(await loadUserConfig(join(await tempDir(), 'nope.json'))).toEqual({})
+  })
+
+  it('save → load 往返一致', async () => {
+    const file = join(await tempDir(), 'config.json')
+    await saveUserConfig(file, { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' })
+    expect(await loadUserConfig(file)).toEqual({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' })
+  })
+
+  it('save 自动建父目录', async () => {
+    const file = join(await tempDir(), 'deep', 'nested', 'config.json')
+    await saveUserConfig(file, { apiKey: 'k' })
+    expect(await loadUserConfig(file)).toEqual({ apiKey: 'k' })
+  })
+
+  it('文件损坏（非 JSON）→ 空对象（不炸，容忍手改坏）', async () => {
+    const file = join(await tempDir(), 'config.json')
+    await writeFile(file, 'not json{{{', 'utf8')
+    expect(await loadUserConfig(file)).toEqual({})
+  })
+
+  it('保存时不落空字段（保持文件干净）', async () => {
+    const file = join(await tempDir(), 'config.json')
+    await saveUserConfig(file, { apiKey: 'k' })
+    const raw = await readFile(file, 'utf8')
+    expect(raw).not.toContain('baseUrl')
+  })
+})
+
+describe('hasCredentials（首次运行判定用）', () => {
+  it('三键齐 → true；缺任一 → false', () => {
+    const full = { DALUO_LLM_BASE_URL: 'b', DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm' }
+    expect(hasCredentials(full)).toBe(true)
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'b', DALUO_LLM_API_KEY: 'k' })).toBe(false)
+    expect(hasCredentials({})).toBe(false)
+  })
+})
+
+describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () => {
+  it('三者皆无 → 空（调用方据此走引导）', async () => {
+    const cwd = await tempDir()
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome: join(cwd, 'nope') })
+    expect(hasCredentials(env)).toBe(false)
+  })
+
+  it('仅用户配置 → 采用（用户配过一次即长期有效）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await saveUserConfig(configFilePath(configHome), { baseUrl: 'https://cfg/v1', apiKey: 'k-cfg', model: 'm-cfg' })
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(env).toMatchObject({ DALUO_LLM_BASE_URL: 'https://cfg/v1', DALUO_LLM_API_KEY: 'k-cfg' })
+  })
+
+  it('仅项目 .env → 采用', async () => {
+    const cwd = await tempDir()
+    await writeFile(
+      join(cwd, '.env'),
+      'DALUO_LLM_BASE_URL=https://dotenv/v1\nDALUO_LLM_API_KEY=k-dotenv\nDALUO_LLM_MODEL=m-dotenv\n',
+      'utf8',
+    )
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome: join(cwd, 'nope') })
+    expect(env.DALUO_LLM_API_KEY).toBe('k-dotenv')
+  })
+
+  it('process.env 最高优先（覆盖用户配置与 .env）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_LLM_API_KEY=k-dotenv\n', 'utf8')
+    await saveUserConfig(configFilePath(configHome), { apiKey: 'k-cfg' })
+    const env = await resolveLlmEnv({
+      cwd,
+      processEnv: { DALUO_LLM_API_KEY: 'k-env' },
+      configHome,
+    })
+    expect(env.DALUO_LLM_API_KEY).toBe('k-env')
+  })
+
+  it('用户配置覆盖项目 .env（用户级 > 项目级）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_LLM_API_KEY=k-dotenv\n', 'utf8')
+    await saveUserConfig(configFilePath(configHome), { apiKey: 'k-cfg' })
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(env.DALUO_LLM_API_KEY).toBe('k-cfg')
+  })
+
+  it('来源混合（如 env 给 key、配置给 base_url）→ 正确合并', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await saveUserConfig(configFilePath(configHome), { baseUrl: 'https://cfg/v1', model: 'm-cfg' })
+    const env = await resolveLlmEnv({ cwd, processEnv: { DALUO_LLM_API_KEY: 'k-env' }, configHome })
+    expect(env).toMatchObject({
+      DALUO_LLM_BASE_URL: 'https://cfg/v1',
+      DALUO_LLM_API_KEY: 'k-env',
+      DALUO_LLM_MODEL: 'm-cfg',
+    })
+  })
+})
