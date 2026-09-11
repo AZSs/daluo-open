@@ -9,7 +9,7 @@ import { daluoTools } from '../../src/agent/tools/index.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { loadLlmConfig } from '../../src/llm/env.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { PEERS_DIR } from '../../src/agent/team/peer.ts'
+import { setPeersDir } from '../../src/agent/team/peer.ts'
 
 /**
  * Agent Teams 真实冒烟（spec/agent-team.md）：真 LLM Lead 自主 spawn 成员 + 建共享任务。
@@ -28,13 +28,14 @@ const dirs: string[] = []
 afterEach(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
-  await rm(PEERS_DIR, { recursive: true, force: true }) // peer 按名寻址，跨跑须清
+  setPeersDir(undefined) // 不删全局 PEERS_DIR（会误伤别处运行的 peer 会话）
 })
 
 describe.skipIf(!hasKey)('Team 真实冒烟（Lead 自主组队）', () => {
   it('真 LLM Lead 自主 spawn 成员 + 建共享任务 → Root 日志落三件套', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-team-smoke-'))
     dirs.push(dir)
+    setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
     const target = join(dir, 'secret.txt')
     await writeFile(target, 'TEAMPROBE_SECRET', 'utf8')
 

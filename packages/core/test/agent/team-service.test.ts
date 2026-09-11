@@ -408,3 +408,28 @@ describe('并发写 Root 日志（真实事故：seq=13 被写两次）', () => 
     expect(seqs).toEqual([1, 2, 3])
   })
 })
+
+describe('门禁的失败面（真实事故：PEERS_DIR 被外部删除 → 误判 failed）', () => {
+  it('peer 会话读不回 prompt（如目录被外部删除）→ 判 failed 且**不谎报 active**', async () => {
+    const { log, svc } = await service({
+      spawnPeer: async () => '产出其实已经写好了',
+      verifyPromptPersisted: async () => {
+        throw new Error('ENOENT: peer 会话文件不存在')
+      },
+    })
+    await expect(svc.spawnTeammate({ name: 'x', prompt: 'p' })).rejects.toMatchObject({
+      code: 'TEAM_PROVISIONING_FAILED',
+    })
+    expect(log.state.team.members.at(-1)).toMatchObject({ name: 'x', phase: 'failed' })
+  })
+
+  it('门禁探针抛错不吞（错误信息带进 TEAM_PROVISIONING_FAILED，可归因）', async () => {
+    const { svc } = await service({
+      spawnPeer: async () => 'ok',
+      verifyPromptPersisted: async () => {
+        throw new Error('ENOENT: open /tmp/daluo-peers/x.jsonl')
+      },
+    })
+    await expect(svc.spawnTeammate({ name: 'x', prompt: 'p' })).rejects.toThrow(/ENOENT/)
+  })
+})
