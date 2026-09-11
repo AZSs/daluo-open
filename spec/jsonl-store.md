@@ -87,3 +87,19 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 - 实现可用 `node:fs/promises`。测试用 `fs.mkdtemp(os.tmpdir())` + `afterEach` 清理，保证不污染仓。
 - 存储行 = 事件本体（决策 Q4），与 sirius 的 envelope 分离设计不同——daluo seq/ts 已在契约内。
 - fail loud 哲学与 fold/schema 一致：损坏真相让使用者知道，不静默吞。
+
+## 演进：文件身份校验（2026-09-11）
+
+**问题**：`EventLog` 在内存累积事件，`appendEvent` 每次重新 `open`。若文件被**外部删除或替换**，
+`open` 会新建空文件 → 从零重写 → **内存态与磁盘态静默分叉**，且磁盘那份残缺的反被 `restore`
+当完整日志读回（违反原则①）。
+
+实证：append 2 条 → 外部 `unlink` → 再 append 1 条 → 内存 3 条、磁盘 1 条（`seq=3`）。
+
+**修法**：`FileIdentity`（`dev + ino + size`）。`EventLog` 持有磁盘身份，每次 `append` 前比对，
+不符即 **fail loud**（拒写，不静默重建）。
+
+- `dev + ino` 识别「同一路径但换了文件」——删除后重建的 inode 必然不同
+- `size` 兜住「同一文件被截断」
+- `appendEvent(file, event, expected?)` 的 `expected` 为**可选**：不传保持旧行为，
+  强制校验落在 `EventLog` 层（storage 层保持「纯文件读写」定位）

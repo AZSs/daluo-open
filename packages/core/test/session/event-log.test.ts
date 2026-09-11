@@ -181,3 +181,46 @@ describe('EventLog.restore 与等价', () => {
     expect(log.state).toEqual(foldSession(log.snapshot()))
   })
 })
+
+describe('文件被外部删除 → 拒写（防内存/磁盘静默分叉）', () => {
+  it('append 若干条 → 外部删除文件 → 再 append 必须 fail loud', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+    await log.append({
+      sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z',
+      type: 'message/user', content: '第一条',
+    })
+
+    // 模拟外部删除（真实事故：rm -rf PEERS_DIR 删掉成员正在写的会话）
+    await rm(file, { force: true })
+
+    // 修前：静默从零重建 → 内存 3 条 vs 磁盘 1 条，前两条永久丢失
+    await expect(
+      log.append({
+        sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z',
+        type: 'message/user', content: '删除后写的',
+      }),
+    ).rejects.toThrow(/已被外部改动/i)
+  })
+
+  it('**无外部改动时正常续写**（不误伤）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+    for (let seq = 2; seq <= 5; seq++) {
+      await log.append({
+        sessionId: 's1', seq, ts: `2026-09-07T00:00:0${seq}.000Z`,
+        type: 'message/user', content: `m${seq}`,
+      })
+    }
+    expect(log.snapshot()).toHaveLength(5)
+    // 跨 restore 续写同样不受影响（restore 会重新读取当前身份）
+    const restored = await EventLog.restore(file)
+    await restored.append({
+      sessionId: 's1', seq: 6, ts: '2026-09-07T00:00:06.000Z',
+      type: 'message/user', content: 'm6',
+    })
+    expect(restored.snapshot()).toHaveLength(6)
+  })
+})

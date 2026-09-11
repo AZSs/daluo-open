@@ -4,7 +4,8 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
-import { appendEvent, loadEvents, repairTornTail } from './storage/jsonl.ts'
+import { appendEvent, fileIdentity, loadEvents, repairTornTail } from './storage/jsonl.ts'
+import type { FileIdentity } from './storage/jsonl.ts'
 import type { TornTailInfo } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
 import { SessionEvent } from './event/schema.ts'
@@ -15,11 +16,19 @@ export class EventLog {
   readonly file: string
   private readonly events: SessionEventType[]
   private current: FoldedSession
+  /**
+   * 磁盘上这份日志的文件身份（dev+ino+size）——每次 append 前校验，**不符即拒**。
+   *
+   * 防「文件被外部删除/替换后继续 append」造成的**内存态与磁盘态静默分叉**
+   * （实证：内存 3 条 vs 磁盘 1 条，前两条永久丢失且无检测）。见 storage/jsonl.ts FileIdentity。
+   */
+  private identity: FileIdentity | undefined
 
-  private constructor(file: string, events: SessionEventType[], current: FoldedSession) {
+  private constructor(file: string, events: SessionEventType[], current: FoldedSession, identity?: FileIdentity) {
     this.file = file
     this.events = events
     this.current = current
+    this.identity = identity
   }
 
   /** 空会话（events=[], current=emptySession()）；首个 append 须 seq 1。 */
@@ -45,7 +54,7 @@ export class EventLog {
       await repairTornTail(file) // 截掉残行，避免污染后续 append
       opts.onTruncated?.(truncated)
     }
-    return new EventLog(file, events, foldSession(events))
+    return new EventLog(file, events, foldSession(events), await fileIdentity(file))
   }
 
   /** 当前 fold 态（进程内运行态，可丢弃；与全量重放等价的证明见测试）。 */
@@ -90,7 +99,8 @@ export class EventLog {
       )
     }
     // 先落盘后投影（禁 result-sourced）。
-    await appendEvent(this.file, event)
+    // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
+    this.identity = await appendEvent(this.file, event, this.identity)
     this.events.push(event)
     this.current = foldEvent(this.current, event)
   }

@@ -185,3 +185,46 @@ describe('父目录缺失自愈（真实组队审查暴露的 ENOENT）', () => 
     expect(await loadEvents(file)).toHaveLength(2)
   })
 })
+
+describe('日志文件被外部非法替换 → fail loud（防内存/磁盘分叉）', () => {
+  it('显式传身份：文件被外部替换 → 拒（不静默重建、不丢历史）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-trunc-detect-'))
+    dirs.push(base)
+    const file = join(base, 's.jsonl')
+    const id1 = await appendEvent(file, { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    const id2 = await appendEvent(file, { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: '第一条' }, id1)
+
+    // 外部删除（模拟 rm -rf 目录 / 日志被清）
+    await rm(file, { force: true })
+
+    // 继续 append（传上一轮身份）：必须 fail loud
+    // 此前会静默从零重建 → 内存 3 条 vs 磁盘 1 条，前两条永久丢失
+    await expect(
+      appendEvent(file, { sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z', type: 'message/user', content: '删除后写的' }, id2),
+    ).rejects.toThrow(/已被外部改动/i)
+  })
+
+  it('不传身份 → 保持旧行为（不校验，兼容既有调用方）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-trunc-compat-'))
+    dirs.push(base)
+    const file = join(base, 's.jsonl')
+    await appendEvent(file, { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    await rm(file, { force: true })
+    // 无 expected → 照旧重建（本层不强制；强制在 EventLog 层）
+    await appendEvent(file, { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    expect(await loadEvents(file)).toHaveLength(1)
+  })
+
+  it('**单进程正常续写不受影响**（无外部改动时逐条 append 照常）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-trunc-ok-'))
+    dirs.push(base)
+    const file = join(base, 's.jsonl')
+    for (let seq = 1; seq <= 4; seq++) {
+      await appendEvent(file, {
+        sessionId: 's1', seq, ts: `2026-09-07T00:00:0${seq}.000Z`,
+        ...(seq === 1 ? { type: 'session/created' as const } : { type: 'message/user' as const, content: `m${seq}` }),
+      })
+    }
+    expect(await loadEvents(file)).toHaveLength(4)
+  })
+})

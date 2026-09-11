@@ -34,6 +34,41 @@ export function serializeEvent(event: SessionEventType): string {
 }
 
 /**
+ * 事件日志文件身份（dev + inode + 预期大小）。
+ *
+ * **为什么需要它**：`EventLog` 在内存里累积事件，`appendEvent` 每次重新 `open`——
+ * 若文件被**外部删除或替换**，`open` 会新建一个空文件，于是从零重写。后果是
+ * 内存态与磁盘态**静默分叉**，且磁盘那份残缺的反而成为「真相」（`restore` 会把它当完整日志读回）。
+ *
+ * 实证（2026-09-11）：append 2 条 → 外部 `unlink` → 再 append 1 条 →
+ * **内存 3 条、磁盘 1 条（seq=3）**，前两条永久丢失、无任何检测。违反原则①。
+ *
+ * dev+ino 能识别「同一路径但换了文件」（删除后重建的 inode 必不同），
+ * size 兜住「同文件被截断」。两者都不符才拒——正常单进程续写恒等。
+ */
+export interface FileIdentity {
+  dev: number
+  ino: number
+  size: number
+}
+
+/** 读取文件身份（不存在 → undefined）。 */
+export async function fileIdentity(file: string): Promise<FileIdentity | undefined> {
+  try {
+    const handle = await open(file, 'r')
+    try {
+      const st = await handle.stat()
+      return { dev: st.dev, ino: st.ino, size: st.size }
+    } finally {
+      await handle.close()
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+/**
  * 以 append 模式打开（`a+`：读以检测结尾换行，见 torn tail 隔离）。
  *
  * **父目录缺失自愈**：`restore` 对不存在的文件静默返回空会话，**首次 `append` 才 `open`**——
@@ -55,9 +90,25 @@ async function openForAppend(file: string) {
 }
 
 /** 追加一个事件到 JSONL 文件末尾（append-only + fsync；空文件先写版本头；写失败回滚到写前）。 */
-export async function appendEvent(file: string, event: SessionEventType): Promise<void> {
+export async function appendEvent(
+  file: string,
+  event: SessionEventType,
+  /**
+   * 预期文件身份（由 EventLog 持有）。给了就校验——不符 → fail loud，**不静默重建**。
+   * 防的是「文件被外部删除/替换后继续 append」导致的**内存态与磁盘态分叉**（见 FileIdentity）。
+   */
+  expected?: FileIdentity,
+): Promise<FileIdentity> {
   const handle = await openForAppend(file)
   const before = await handle.stat()
+  if (expected && (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
+    await handle.close()
+    throw new Error(
+      `EventLog: 日志文件 "${file}" 已被外部改动（预期 dev=${expected.dev} ino=${expected.ino} size=${expected.size}，` +
+        `实际 dev=${before.dev} ino=${before.ino} size=${before.size}）——` +
+        `继续写入会静默丢失已有历史并造成内存/磁盘分叉，故拒收`,
+    )
+  }
   let success = false
   try {
     // 以 open 后 size===0 判「首次写入」而非预 stat：即使上次回滚留了 0 字节空文件，
@@ -73,6 +124,9 @@ export async function appendEvent(file: string, event: SessionEventType): Promis
     await handle.write(serializeEvent(event))
     await handle.sync()
     success = true
+    // 回传写完后的身份，供 EventLog 更新预期值（下次 append 据此校验）
+    const after = await handle.stat()
+    return { dev: after.dev, ino: after.ino, size: after.size }
   } finally {
     if (!success) {
       try {
