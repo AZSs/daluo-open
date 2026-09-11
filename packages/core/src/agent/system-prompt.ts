@@ -51,11 +51,15 @@ export const RESULT_BUDGET_SYSTEM = `结果与超限输出：
 - 超限输出（bash/grep 大结果）会返回 <persisted-output> stub 并给出保存路径：用 read_file 读该路径获取完整输出，不要重复跑同一条大命令/搜索。
 - read_file 对同一 offset/limit 且文件未变会返回「内容未变」提示——直接引用上文，不要空读。`
 
-/** 文件门模块：绝对路径、先读后写、文件变化重读、小改优先 edit。 */
+/** 文件门模块：绝对路径、先读后写、文件变化重读、小改优先 edit、编辑失败与重叠的处理。 */
 export const FILE_GATE_SYSTEM = `路径与文件语义：
 - 文件工具 path 一律用绝对路径。
 - edit/write 报「文件已变化」= 自上次读后被改过：先重新 read_file 再操作。
-- 既有文件小改动优先 edit；write_file 只用于新文件或整体重写。`
+- 既有文件小改动优先 edit；write_file 只用于新文件或整体重写。
+- edit 报「出现 N 次（ambiguous）」= old_string 不唯一：加更多上下文让它唯一，或用 replace_all。
+- edit 报「not found」= old_string 在文件中找不到（可能已变）：先 read_file 确认现状再改。
+- edit 报「old_string 与 new_string 相同」= 无改动，检查是否忘了改 new_string。
+- multiedit 的多条编辑**按顺序依次应用**——后一条看到的是前一条改过的文本；任一条失败则全部不写盘（先全量校验再写）。`
 
 /** 记忆行为指引（装配 remember/recall 工具时追加——跨会话复用项目记忆，对齐 claudecode type 四类 + 提取判据）。 */
 export const MEMORY_PROMPT = `记忆：环境提供 remember/recall 工具（跨会话项目记忆）。新会话开工前先 recall 检索既有记忆；获知稳定、非派生的知识后用 remember 持久化（key 用语义键）。

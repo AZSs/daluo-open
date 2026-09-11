@@ -71,6 +71,20 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
     expect(none).not.toContain('工具选择（优先专用工具')
   })
 
+  // 跨调用习惯（对齐 dsh 的「description 放逐调用语义、section 放跨调用习惯」所有权规则）：
+  // 这些规则只存在于 edit-core 实现里，模型看不到——必须在提示词里有出口。
+  it('edit 跨调用规则：ambiguous / not found / old==new 三种失败的处理', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('ambiguous')
+    expect(AGENT_SYSTEM_PROMPT).toContain('replace_all')
+    expect(AGENT_SYSTEM_PROMPT).toContain('not found')
+    expect(AGENT_SYSTEM_PROMPT).toContain('old_string 与 new_string 相同')
+  })
+
+  it('multiedit 语义：顺序依次应用 + 任一失败全不写盘', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('按顺序依次应用')
+    expect(AGENT_SYSTEM_PROMPT).toContain('全部不写盘')
+  })
+
   it('结果预算与文件门引导：stub 续读、内容未变、文件已变化重读、绝对路径', () => {
     expect(AGENT_SYSTEM_PROMPT).toContain('<persisted-output>')
     expect(AGENT_SYSTEM_PROMPT).toContain('用 read_file 读该路径获取完整输出')
