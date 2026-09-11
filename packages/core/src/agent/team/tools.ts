@@ -18,6 +18,7 @@ import { canSpawnTeam } from './peer.ts'
 import {
   LIST_AGENTS,
   READ_MESSAGES,
+  WAKE_MEMBER,
   SEND_MESSAGE,
   SPAWN_TEAMMATE,
   TEAM_TASK_CREATE,
@@ -34,9 +35,11 @@ export interface TeamToolDeps {
   depth: number
 }
 
-/** 成员名 → 该成员在花名册里的状态（Lead 恒在）。 */
-function memberLine(m: { name: string; context: string; phase: string }): string {
-  return `- ${m.name}（上下文 ${m.context}，${m.phase}）`
+/** 成员视图 → 一行可读文本（**status 是派生的可用性**，不是落盘 phase）。 */
+function memberLine(m: { name: string; context: string; status: string; unread: number }): string {
+  const unread = m.unread > 0 ? `，${m.unread} 条未读` : ''
+  const hint = m.status === 'idle' ? '（空闲，可唤醒）' : m.status === 'running' ? '（正在忙）' : ''
+  return `- ${m.name}（${m.status}${hint}，上下文 ${m.context}${unread}）`
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
@@ -153,13 +156,13 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     name: LIST_AGENTS,
     readOnly: false,
     capability: 'team',
-    description: '列出花名册（成员名 + 上下文来源 + 当前状态）。发消息或指派任务前先看一眼有哪些成员。',
+    description: '列出花名册（成员名 + 当前状态 + 未读数）。**status 是当前可用性**：running 忙 / idle 空闲可唤醒 / failed 不可用。发消息或派活前先看一眼。',
     parameters: { type: 'object', properties: {}, required: [] },
     async run() {
       return guard(async () => {
-        const roster = service.getRoster()
-        if (roster.length === 0) return `${caller}（Lead）\n(暂无其他成员)`
-        return `${caller}（Lead）\n${roster.map(memberLine).join('\n')}`
+        const views = service.listMemberViews()
+        if (views.length === 0) return `${caller}（Lead）\n(暂无其他成员)`
+        return `${caller}（Lead）\n${views.map(memberLine).join('\n')}`
       })
     },
   }
@@ -268,7 +271,33 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
-  const tools: Tool[] = [sendMessage, readMessages, listAgents, taskCreate, taskList, taskUpdate]
+  const wakeMember: Tool = {
+    name: WAKE_MEMBER,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '唤醒一个空闲（idle）成员，让它接着干活——复用其**已有会话**（上下文保留），可给新指令。成员收件箱里的未读消息会自动并入。**running 或 failed 的成员不可唤醒**（前者用 send_message 投递，后者名字已永久占用）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '要唤醒的成员名（须为 idle 状态）' },
+        prompt: { type: 'string', description: '这次的指令/新任务（会与未读消息一起交给它）' },
+      },
+      required: ['name', 'prompt'],
+    },
+    async run(input) {
+      const name = str(input, 'name')
+      const prompt = str(input, 'prompt')
+      if (!name) return { kind: 'error', message: 'wake_member: 缺少 name' }
+      if (!prompt) return { kind: 'error', message: 'wake_member: 缺少 prompt' }
+      return guard(async () => {
+        const reply = await service.wakeMember({ name, prompt })
+        return `${name} 被唤醒并回复：\n${reply}`
+      })
+    },
+  }
+
+  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, taskCreate, taskList, taskUpdate]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
   if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
   return tools

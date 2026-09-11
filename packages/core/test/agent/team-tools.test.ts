@@ -51,6 +51,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
       'team_task_create',
       'team_task_list',
       'team_task_update',
+      'wake_member',
     ])
   })
 
@@ -61,7 +62,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -198,5 +199,37 @@ describe('team_task_*', () => {
     await call('team_task_create', { subject: 's' })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'nonsense', expectedRevision: 0 })
     expect(r.kind).toBe('error')
+  })
+})
+
+describe('wake_member（唤醒空闲成员）', () => {
+  it('唤醒 idle 成员 → 返回其回复', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'w', prompt: '初始' })
+    const r = await call('wake_member', { name: 'w', prompt: '继续做' })
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('被唤醒')
+  })
+
+  it('缺 name / prompt → error 结果', async () => {
+    const { call } = await setup()
+    expect((await call('wake_member', { prompt: 'x' })).kind).toBe('error')
+    expect((await call('wake_member', { name: 'w' })).kind).toBe('error')
+  })
+
+  it('唤醒不存在/失败的成员 → error 结果（不 throw）', async () => {
+    const { call } = await setup()
+    const r = await call('wake_member', { name: 'nobody', prompt: 'x' })
+    expect(r.kind).toBe('error')
+  })
+
+  it('list_agents 显示派生 status 与未读数（唤醒决策依据）', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'w', prompt: 'p' })
+    await call('send_message', { target: 'w', content: '有消息' })
+    const r = await call('list_agents', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('idle')   // 跑完 = 空闲可唤醒
+    expect(text).toMatch(/1 条未读/)
   })
 })

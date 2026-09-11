@@ -5,6 +5,7 @@
 export const SPAWN_TEAMMATE = 'spawn_teammate'
 export const SEND_MESSAGE = 'send_message'
 export const LIST_AGENTS = 'list_agents'
+export const WAKE_MEMBER = 'wake_member'
 export const READ_MESSAGES = 'read_messages'
 export const TEAM_TASK_CREATE = 'team_task_create'
 export const TEAM_TASK_LIST = 'team_task_list'

@@ -7,6 +7,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { makeAnnotator } from '../../src/agent/runner.ts'
 import { TeamService, TEAM_DEFAULTS } from '../../src/agent/team/service.ts'
 import type { TeamServiceOptions } from '../../src/agent/team/service.ts'
+import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
 
 /**
  * TeamService（spec/agent-team.md）：三件套纯逻辑——roster（扁平花名册）+ mailbox（对等）+ task board（CAS）。
@@ -638,5 +639,139 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     // 重建服务（同一 log）
     const rebuilt = new TeamService(log, { spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) })
     expect(rebuilt.getInbox('a')).toEqual([])
+  })
+})
+
+describe('并发 spawn 必须真并行（临界区与执行分离）', () => {
+  it('两个成员同时 spawn → 执行区间重叠（不因串行化退化）', async () => {
+    const order: string[] = []
+    const { svc } = await service({
+      spawnPeer: async (name: string) => {
+        order.push(`${name}:start`)
+        await new Promise((r) => setTimeout(r, 30))
+        order.push(`${name}:end`)
+        return 'ok'
+      },
+    })
+    await Promise.all([
+      svc.spawnTeammate({ name: 'a', prompt: 'p' }),
+      svc.spawnTeammate({ name: 'b', prompt: 'p' }),
+    ])
+    // 真并行 = 两个 start 相邻在各自 end 之前
+    expect(order.slice(0, 2).sort()).toEqual(['a:start', 'b:start'])
+  })
+
+  it('串行段仍保证校验原子（并发同名 spawn 只有一个成功）', async () => {
+    const { svc } = await service()
+    const results = await Promise.allSettled([
+      svc.spawnTeammate({ name: 'same', prompt: 'p1' }),
+      svc.spawnTeammate({ name: 'same', prompt: 'p2' }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+  })
+})
+
+describe('成员状态模型（durable phase + 派生 status，对齐 dsh TeamMemberView）', () => {
+  it('跑完的成员 → status=idle（不落盘；phase 仍是 active 的记录）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const view = svc.getMemberView('w')!
+    expect(view.status).toBe('idle') // 跑完 = 空闲可唤醒
+    expect(view.phase).toBe('active') // 落盘记录不变（曾 provisioning 成功）
+  })
+
+  it('运行中的成员 → status=running', async () => {
+    let entered!: () => void
+    const running = new Promise<void>((r) => { entered = r })
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const { svc } = await service({
+      spawnPeer: async (name: string) => { if (name === 'busy') { entered(); await gate } return 'ok' },
+    })
+    const p = svc.spawnTeammate({ name: 'busy', prompt: 'p' })
+    await running
+    expect(svc.getMemberView('busy')!.status).toBe('running')
+    release(); await p
+  })
+
+  it('failed 成员 → status=failed（不可唤醒）', async () => {
+    const { svc } = await service({
+      spawnPeer: async () => { throw new Error('boom') },
+    })
+    await expect(svc.spawnTeammate({ name: 'bad', prompt: 'p' })).rejects.toThrow()
+    expect(svc.getMemberView('bad')!.status).toBe('failed')
+  })
+
+  it('派生 status 带未读数（唤醒决策依据）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: '新活' })
+    expect(svc.getMemberView('w')!.unread).toBe(1)
+  })
+
+  it('listMemberViews 列全部成员（含 status）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
+    expect(svc.listMemberViews().map((v) => `${v.name}:${v.status}`)).toEqual(['a:idle', 'b:idle'])
+  })
+})
+
+describe('唤醒成员（wake_member：跑完的成员可接新活）', () => {
+  it('唤醒 idle 成员 → 用其已有会话续跑，带上新指令', async () => {
+    const seen: { name: string; prompt: string; logFile: string }[] = []
+    let logFileOf: (n: string) => string = () => ''
+    const { svc } = await service({
+      spawnPeer: async (name: string, prompt: string) => {
+        seen.push({ name, prompt, logFile: logFileOf(name) })
+        return `回复:${prompt}`
+      },
+    })
+    logFileOf = (n: string) => peerLogFile(n)
+    await svc.spawnTeammate({ name: 'w', prompt: '第一件活' })
+    const reply = await svc.wakeMember({ name: 'w', prompt: '第二件活' })
+    expect(reply).toBe('回复:第二件活')
+    expect(seen).toHaveLength(2)
+    // 同一会话续跑（logFile 不变 = 上下文保留）
+    expect(seen[0]!.logFile).toBe(seen[1]!.logFile)
+  })
+
+  it('唤醒时自动带上未读消息（不丢协作上下文）', async () => {
+    const prompts: string[] = []
+    const { svc } = await service({
+      spawnPeer: async (_n: string, prompt: string) => { prompts.push(prompt); return 'ok' },
+    })
+    await svc.spawnTeammate({ name: 'w', prompt: '初始' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: '追加要求 X' })
+    await svc.wakeMember({ name: 'w', prompt: '继续' })
+    // 唤醒的 prompt 里应并入未读消息
+    expect(prompts[1]).toContain('追加要求 X')
+    // 唤醒后未读清零（已消费）
+    expect(svc.getMemberView('w')!.unread).toBe(0)
+  })
+
+  it('唤醒 running 成员 → 拒（已在跑，不能重入）', async () => {
+    let entered!: () => void
+    const runningP = new Promise<void>((r) => { entered = r })
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const { svc } = await service({
+      spawnPeer: async (name: string) => { if (name === 'busy') { entered(); await gate } return 'ok' },
+    })
+    const p = svc.spawnTeammate({ name: 'busy', prompt: 'p' })
+    await runningP
+    await expect(svc.wakeMember({ name: 'busy', prompt: 'x' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_RUNNING' })
+    release(); await p
+  })
+
+  it('唤醒 failed 成员 → 拒（未能启动的成员不可唤醒）', async () => {
+    const { svc } = await service({ spawnPeer: async () => { throw new Error('boom') } })
+    await expect(svc.spawnTeammate({ name: 'bad', prompt: 'p' })).rejects.toThrow()
+    await expect(svc.wakeMember({ name: 'bad', prompt: 'x' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_WAKEABLE' })
+  })
+
+  it('唤醒不存在的成员 → 拒', async () => {
+    const { svc } = await service()
+    await expect(svc.wakeMember({ name: 'nobody', prompt: 'x' })).rejects.toMatchObject({ code: 'TEAM_UNKNOWN_MEMBER' })
   })
 })

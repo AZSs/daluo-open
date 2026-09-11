@@ -236,6 +236,18 @@
   - **测试竞态修正**：其中一条用 `setTimeout(10)` 等成员进入运行态——全量并发跑时飘过一次。改为**确定性同步**（spawnPeer 内发信号），连跑 5 次稳定
   - **A1「常驻成员」仍未做**（见下条）：本次只修「谎报」这个错误行为，未做后台执行/唤醒
 
+- [x] **成员状态模型（durable phase + 派生 status）+ 唤醒（wake_member）** —— 你的判断
+  - **病根**：只有一套 `phase`，它回答不了「现在能不能用」——成员跑完后 `phase` 仍是 `active` 却早已不在运行 → `isMember()` 放行 → 消息发给跑完的成员（这正是 A3 谎报的根因）。且「常驻成员」无载体（A1）
+  - **对齐 dsh 两套状态**（`types.ts:47-67`）：durable `phase`（落盘）+ 派生 `status`（不落盘，运行时的瞬时事实——落盘即「日志外另存真相」）
+  - 派生规则对齐 dsh `roster.ts:145-157`；**运行态优先于 provisioning**（「在跑」比「正在起」更具体）
+  - **`wake_member`**：用成员已有会话续跑（上下文保留）+ **自动并入未读消息**（否则永远滞留）；拒唤醒 running（用 send_message）/ failed（名字永久占用）
+  - `list_agents` 改显示派生 status + 未读数（Lead 据此知谁忙、谁可唤醒）
+  - 10 + 4 用例；变异验证：status 恒 idle / 唤醒不清未读 → 各自转红
+- [x] **修我自己引入的回归：并发 spawn 被串行化**
+  - B1–B5 的串行化修复把**成员执行**也串了——两个成员本该并行，退化成 `a:start→a:end→b:start→b:end`（实测确认）
+  - 修法：串行段只包**短临界区**（校验 + 占名 + 标记运行），**执行放段外**（`runMember`）。跑 LLM 几秒到几分钟不该占着锁
+  - 2 用例锁死（真并行 + 并发同名仍只一个成功）；实测恢复 `a:start → b:start → a:end → b:end`
+
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
 - [ ] **投影层零校验（P5/V1）**：dsh 在投影层做完整状态机校验（phase 迁移、immutable 字段、revision 连续、图校验），并挂 `invariant` companion 在 append **前**拦截；daluo `fold.ts:140-156` 只有「同名覆盖」，**手写/损坏的事件流会被静默投影**

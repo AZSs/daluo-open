@@ -161,6 +161,33 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 
 > **A1「常驻成员」仍未实现**：成员目前只活在一次 `spawn` 内，此后无路径再运行它。本次只修了「谎报」这个**错误行为**，未做后台执行/唤醒（那是独立能力，见 TODO）。
 
+### 10. 成员状态模型与唤醒（决策 11）
+
+**问题的根**：原来只有一套状态 `phase`（provisioning/active/failed），而它**回答不了「现在能不能用它」**——成员跑完后 `phase` 仍是 `active`，但它早就不在运行。于是 `isMember()` 放行 → 消息发给早已跑完的成员（审计 A3 谎报的根因）。且「常驻成员」无载体：成员跑完后再无路径接新活（审计 A1）。
+
+**对齐 dsh 的两套状态**（`types.ts:47-67`）：
+
+| 层 | 字段 | 落盘 | 语义 |
+|---|---|---|---|
+| durable | `phase` | ✅ | 生命周期落盘记录（provisioning 成功 → active） |
+| **派生** | `status` | ❌ | 当前可用性：`running` / `idle` / `provisioning` / `failed` |
+
+派生规则（对齐 dsh `roster.ts:145-157`）：`failed` → failed；有运行态 → **running**；`provisioning` → provisioning；否则 → **idle**。
+
+**为什么 status 不落盘**：它是运行时的瞬时事实，落盘即「日志外另存真相」（原则①）。`running` 来自进程内 `Set`（原则①豁免，进程死即灭）。
+
+> **实现细节**：运行态判定**优先于** `provisioning`——成员正在跑但尚未落 active 时，「在跑」是更具体的事实（`provisioning` 只说它在启动中，`running` 回答「能否给它派活」）。
+
+**`wake_member`（唤醒）**：用成员**已有会话**（按名寻址，上下文保留）续跑，可带新指令；**自动并入收件箱未读消息**（否则消息永远滞留）。拒绝唤醒 `running`（用 `send_message` 投递）与 `failed`（名字已永久占用）成员。
+
+**`list_agents` 显示派生 status + 未读数**——Lead 据此知谁忙、谁可唤醒、谁有未读。
+
+### 11. 临界区与执行分离（决策 12）
+
+B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串了——两个成员本该并行，退化成 `a:start→a:end→b:start→b:end`（实测）。
+
+**修法**：串行段只包**短临界区**（校验 + 占名 + 标记运行），**成员执行放段外**（`runMember`）。只有「读-校验-写」必须互斥；跑 LLM 几秒到几分钟不该占着锁。
+
 **装配点**：CLI `run` / `chat` / `tui` / server 均 `enableTeam: true`（主会话是隐式 Lead，与 `enableSubagent`/`enableWorkflow` 同惯例）。peer 由 Root 装配时自动带 `enableTeam: true` + `teamDepth+1` + `teamName` + 同一 `teamService`。
 
 ## 工具（核心闭环 7 个）
