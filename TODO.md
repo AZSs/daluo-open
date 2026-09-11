@@ -289,6 +289,17 @@
   - 席位由 council 建时标 `kind: 'seat'`——**临时成员满不影响席位，反之亦然**
   - `kind` 是身份字段（与 context 一同**不可变**，fold 校验）
   - 4 用例；变异验证：席位列共用配额 → 4 条转红
+- [ ] **⚠ 最高优先：`dismiss_member` 工具缺失——本轮语义在模型面不存在**
+  - 现状：`dismissMember` 只有 **service API**，**没有任何工具**（`grep dismiss_member` = 0）
+  - **后果**：本轮辛苦厘清的「临时成员用完散伙」在**产品里无法使用**——LLM 够不到释放，
+    默认 8 个临时成员用完就再也建不出人（回到修复前的问题）
+  - **判据**（CLAUDE.md「声称完成的能力，源码里残留留口 = 未完成」）：服务层已就绪，但**模型面缺工具** = 该能力对用户**不可用**
+  - 需要：`dismiss_member` 工具 + `TEAM_PROMPT` 引导「临时成员用完记得散伙」
+  - **这是本轮唯一「服务层做了但产品不可用」的缺口**，建议立刻补
+- [ ] **`kind` 的 UI/可观测暴露**：`list_agents` 应区分显示「临时成员」与「议会席位」（当前只显示 name/status/unread）
+- [ ] **席位跨会话持久性**：席位会话在 `PEERS_DIR`（tmpdir，OS 重启即清）——「常驻」目前只到**进程级**
+  - spec 已声明「不宣称跨进程持久」（Out of Scope），但席位作为「常设编制」，跨进程恢复的价值高于临时成员
+  - 需评估：是否把席位会话放到项目 `.daluo/` 下（与 team 成员的 tmpdir 策略分离）
 
 ### Council（议会审议，spec/council.md）
 > 定位：**team 之上的编排策略**（席位=成员、辩论=mailbox、否决=任务板），不引入新原语。
@@ -309,7 +320,7 @@
   - **只追加不改写**：化解依据以 `[r2 收敛]` 追加进 detail，原 detail 保留（「禁折中平均」第二层）
   - 13 用例；变异验证 4 项（恒扇 / hold 放过 / 无表态自动通过 / 收敛改写）
 
-- [ ] **C3 blocking 否决状态机**：open →(concede|revise)→ resolved；未化解拒绝产出
+- [x] **C3 blocking 否决状态机** —— ✅ 已实现（`9fc0772`）：`unresolvedBlockingConflicts` + 裁决渲染「⛔ 否决」段；收敛**顺序无关**（任一 concede/revise 即 resolved）
 - [x] **C4 工具 `convene_council`** — `agent/council/tools.ts`
   - **长在 team 之上**：席位 = `spawn_teammate`（name=authority、charter=prompt、model 可选）；r2 = `wake_member`（复用同一成员会话）；**不引入任何新原语**
   - 三柱缺省席位（扩张 2 / 约束 2 / 平衡 1）；**扩张与约束分属独立席位**（禁同席「又给又砍」）；平衡柱唯一
@@ -338,7 +349,16 @@
   - E2E 2 用例（真 AgentRunner + 真 team + 真 EventLog，仅 LLM mock）：Lead 召集 → **席位真被 spawn**（Root 日志落 `team/member`）→ 裁决回 Lead；否决警告不被吞
   - 变异验证：不装配工具 / 席位不复用 team → 各自全红
   - **待做**：用 daluo team 真跑议会审查 council 实现（详见下）
-- [ ] C6（下一期）reconvene 执行失败复议 / obligations 机器核验
+- [x] **C5.1 议会自审** — 用 daluo 自己的 `convene_council` 审查 council 实现（真跑，3 席位并行）
+  - 产出 9 additions / 5 risks / 3 challenges（含 1 blocking）/ 3 alternatives，每条带 `文件:行号` + 实测
+  - 已修 6 条（`9fc0772` + `deca02c` + `42e5386`）：收敛顺序相关（blocking）/ 席位异常未隔离 / caller 死代码 / NUL 字节 / 席位名不可重用 / 异构不可审计 / 草案原文消失 / 失败原因未分类
+- [ ] **C6 执行闭环（下一期）**：`reconvene`（执行失败复议）+ `obligations` 机器核验（跑 gate 命令）+ 计划编译为 team 任务
+  - 现状：council 只产出**裁决文本**，不落事件、不编译为可执行任务——「以队列入账、由任务板消费」尚未物化（议会审计 advisory 指出）
+- [ ] **C7 议会成本/超时护栏**：席位跑的是**完整 LLM 会话**，`convene_council` 同步阻塞 Lead 直到全部席位返回
+  - 现状：3 席并行 ≈ 单席耗时，但若席位跑很久（实测单成员可跑 24 分钟），Lead 全程等待
+  - 方向：席位走 `run_in_background`（成员已支持）+ 议会级超时/预算
+- [ ] **C8 议会产出的结构化出口**：目前 `renderVerdict` 只返渲染字符串——无程序化 `mergedItems`/`conflicts` 出口
+  - 需要时：把裁决结果作为结构化返回值（或落 `council/*` 事件），供 Lead 用既有 team 工具消费
 
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。
@@ -347,7 +367,7 @@
   - **口径修正（subagent 探针验证，非盲从审计）**：审计说「墓碑导致 length 回旧值 → id 复用」**不可复现**——fold 保留墓碑，id 空间恒连续，`length+1 === max+1`。真实缺陷在 **`length ≠ max`** 的接缝（他方写入 / 跨版本日志 / 未来裁剪墓碑）：此时 length 派生的 id 会回填旧号段 → `team/task` 被同 id fold **静默覆盖**、`team/message` 被 fold **拒收**（消息永久丢而服务仍报「已送出」）。已在该接缝上构造测试证明
 - [x] **CAS 并发保证弱（V2）** — ✅ 已修 `abee336`：`TeamService.serialize` 串行执行体（临界区在内、执行在外）；并发建任务撞 id / 同 revision 双成功 / 名额绕过 / 造环 全部修
 - [x] **消息投递语义（M1/M2/M13）** — ✅ 部分修 `dfc8b90`：`SendResult` 如实报告投递（不再谎报）+ 已读游标 `team/inbox-read`。**未做**：dsh 的 queued/delivered 两事件 + 目标会话真读回（需成员运行时 steer）
-- [ ] **消息 id 派生自长度（M3）**：`msg-${messages.length+1}`（`service.ts:158`）——删除/重放会撞号；dsh 用 `team-message-<uuid>`
+- [x] **消息 id 派生自长度（M3）** — ✅ 已修（`929b246`）：改「已有 id 的最大编号 + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
 - [ ] **成员身份靠名字（R1/M4/M5）**：dsh 用精确 live `Agent` 对象判身份（冒牌对象返回 undefined，有专门测试），并同时存 `senderId`/`targetId`；daluo 全靠 `senderName`/`targetName` 字符串——改名/重名史会让历史消息失指
 - [x] **complete 状态前置（T12）** — ✅ 已修：须 `in_progress` 才可 complete（pending 无主任务不可直接完成——否则「谁做的」无从追溯）
 - [x] **reassign 状态流转（T9/T10）** — ✅ 已修：指派即 `in_progress`；指派给空 = **解除指派回 pending**；已完成任务不可再改派（新增 `TEAM_TASK_INVALID_TRANSITION`）
