@@ -161,8 +161,13 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     async run() {
       return guard(async () => {
         const views = service.listMemberViews()
-        if (views.length === 0) return `${caller}（Lead）\n(暂无其他成员)`
-        return `${caller}（Lead）\n${views.map(memberLine).join('\n')}`
+        const base = views.length === 0
+          ? `${caller}（Lead）\n(暂无其他成员)`
+          : `${caller}（Lead）\n${views.map(memberLine).join('\n')}`
+        // 投影期违规（fold 层校验拒绝应用的坏事件）——**不静默**：协作态可能不完整
+        const failures = service.getProjectionFailures()
+        if (failures.length === 0) return base
+        return `${base}\n\n⚠ 协作态有 ${failures.length} 条事件被投影层拒绝（状态可能不完整）：\n${failures.map((f) => `  - ${f}`).join('\n')}`
       })
     },
   }
