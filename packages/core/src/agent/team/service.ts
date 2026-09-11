@@ -16,11 +16,19 @@ import type { SessionEvent } from '../../session/event/schema.ts'
 
 /** 团队配置（对齐 dsh Config 缺省）。 */
 export interface TeamConfig {
+  /** **临时成员**上限（spec 决策 0：released 的不占）。 */
   maxMembers: number
+  /**
+   * **议会席位**上限（独立配额，用户定 A 方案）。
+   *
+   * 为什么独立：席位是**长期资源承诺**（常驻、可积累上下文），临时员工是**按需消耗**
+   * （用完散伙）——成本性质不同，不该互相挤占。用户选了 N 个席位就承担 N 个常驻的代价。
+   */
+  councilSeats: number
   maxTasks: number
 }
 
-export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, maxTasks: 256 }
+export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, councilSeats: 8, maxTasks: 256 }
 
 /**
  * 配置边界校验（对齐 dsh `index.ts:51-56` 的 `positiveLimit`）。
@@ -69,6 +77,11 @@ export interface SpawnTeammateInput {
    * 缺省 false = 同步（阻塞到成员返回，行为不变）。
    */
   background?: boolean
+  /**
+   * 成员种类（配额归属）：`temp`（缺省，临时员工，占 `maxMembers`）/
+   * `seat`（议会席位，占 `councilSeats` 的独立配额）——两套配额互不挤占（用户定）。
+   */
+  kind?: 'temp' | 'seat'
 }
 
 /** spawn/wake 的返回：同步给回复字符串，后台给确认对象。 */
@@ -135,7 +148,7 @@ export type SendResult =
   | { id: string; delivered: true }
   | { id: string; delivered: false; reason: string }
 
-type Member = { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
+type Member = { name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
 
 /** 分配式 Omit：逐个 union 成员 Omit，保留 discriminated union 的收窄（直接 Omit 会退化成宽对象）。 */
@@ -231,6 +244,7 @@ export class TeamService {
     this.log = log
     this.config = {
       maxMembers: positiveLimit('maxMembers', opts.maxMembers ?? TEAM_DEFAULTS.maxMembers),
+      councilSeats: positiveLimit('councilSeats', opts.councilSeats ?? TEAM_DEFAULTS.councilSeats),
       maxTasks: positiveLimit('maxTasks', opts.maxTasks ?? TEAM_DEFAULTS.maxTasks),
     }
     this.spawnPeer = opts.spawnPeer
@@ -361,26 +375,37 @@ export class TeamService {
       if (this.nameTaken(input.name)) {
         throw new TeamError(`team: 名字 "${input.name}" 已被使用（名字不可重用）`, 'TEAM_MEMBER_NAME_TAKEN')
       }
-      if (this.getRoster().length >= this.config.maxMembers) {
-        // 额度按**活跃成员**算（released 已散伙、不占名额）；failed 仍占（对齐 dsh）
+      // 配额按 kind 分流（用户定 A 方案：两套互不挤占）
+      // 额度按**活跃成员**算（released 已散伙、不占名额）；failed 仍占（对齐 dsh）
+      const kind = input.kind ?? 'temp'
+      const active = this.getRoster()
+      if (kind === 'seat') {
+        const seats = active.filter((m) => m.kind === 'seat').length
+        if (seats >= this.config.councilSeats) {
+          throw new TeamError(
+            `team: 议会席位数达上限 ${this.config.councilSeats}（独立配额，不占临时成员额度）`,
+            'TEAM_SEAT_LIMIT',
+          )
+        }
+      } else if (active.filter((m) => m.kind !== 'seat').length >= this.config.maxMembers) {
         throw new TeamError(
-          `team: 活跃成员数达上限 ${this.config.maxMembers}（含失败占位，不含已释放）——` +
+          `team: 临时成员数达上限 ${this.config.maxMembers}（含失败占位，不含已释放）——` +
             `可 dismiss_member 释放不再需要的临时成员`,
           'TEAM_MEMBER_LIMIT',
         )
       }
       // 先占名（provisioning）——失败也永久占名
-      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'provisioning' } })
+      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'provisioning' } })
       this.running.add(input.name) // 运行标记（进程内豁免）——此后可收消息
     })
 
     // ── 段外：跑成员（可与其他成员并行）──
     if (input.background) {
       // 后台：立即返回（**不阻塞 Lead 的 tool 循环**）。产出经 getMemberResult 取回。
-      this.trackBackground(input.name, () => this.runMember(input, context))
+      this.trackBackground(input.name, () => this.runMember(input, context, input.kind ?? 'temp'))
       return { name: input.name, background: true }
     }
-    return this.runMember(input, context)
+    return this.runMember(input, context, input.kind ?? 'temp')
   }
 
   /**
@@ -412,7 +437,7 @@ export class TeamService {
   }
 
   /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed。 */
-  private async runMember(input: SpawnTeammateInput, context: 'fresh' | 'fork'): Promise<string> {
+  private async runMember(input: SpawnTeammateInput, context: 'fresh' | 'fork', kind: 'temp' | 'seat'): Promise<string> {
     try {
       const reply = await this.spawnPeer(
         input.name,
@@ -426,12 +451,12 @@ export class TeamService {
         throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
       }
       await this.serialize(() =>
-        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'active' } }),
+        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'active' } }),
       )
       return reply
     } catch (error) {
       await this.serialize(() =>
-        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'failed' } }),
+        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'failed' } }),
       )
       throw new TeamError(
         `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
@@ -454,7 +479,7 @@ export class TeamService {
   async wakeMember(input: { name: string; prompt: string; background?: boolean }): Promise<SpawnOutcome> {
     // ── 临界区（串行）：校验 + 标记运行 + 消费未读 —— 短、互斥 ──
     // 与 spawnTeammate 同构：**执行放段外**，否则后台分支仍会被串行段阻塞（Lead 照样等）。
-    const { context, prompt } = await this.serialize(async () => {
+    const { context, prompt, kind } = await this.serialize(async () => {
       const m = this.log.state.team.members.find((x) => x.name === input.name)
       if (!m) throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
       if (m.phase === 'failed' || m.phase === 'released') {
@@ -477,6 +502,7 @@ export class TeamService {
       if (unread.length > 0) await this.markInboxReadInner(input.name) // 已并入 → 记为已消费
       return {
         context: m.context,
+        kind: m.kind,
         prompt:
           unread.length > 0
             ? `${input.prompt}\n\n（以下是发给你但尚未处理的消息）\n${unread.map((x) => `- 来自 ${x.senderName}：${x.content}`).join('\n')}`
@@ -486,10 +512,10 @@ export class TeamService {
 
     // ── 段外：执行（可并行 / 可后台）——临界区已释放，后台分支不再阻塞调用方 ──
     if (input.background) {
-      this.trackBackground(input.name, () => this.runMember({ name: input.name, prompt }, context))
+      this.trackBackground(input.name, () => this.runMember({ name: input.name, prompt }, context, kind))
       return { name: input.name, background: true }
     }
-    return this.runMember({ name: input.name, prompt }, context)
+    return this.runMember({ name: input.name, prompt }, context, kind)
   }
 
   /**
@@ -518,7 +544,7 @@ export class TeamService {
     await this.append({
       type: 'team/member',
       teamId: this.teamId,
-      member: { name: m.name, context: m.context, phase: 'released' },
+      member: { name: m.name, context: m.context, kind: m.kind, phase: 'released' },
     })
   }
 

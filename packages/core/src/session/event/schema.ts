@@ -188,6 +188,11 @@ export const TeamMemberSchema = z.object({
    * `fresh` = 全新上下文（当前唯一已实现行为）/ `fork` = 继承 Root 已完成轮次（未实现，暂等价 fresh）。
    */
   context: z.enum(['fresh', 'fork']),
+  /**
+   * 成员种类（配额归属）：`temp` = 临时员工（占 `maxMembers`）/ `seat` = 议会席位
+   * （占 `councilSeats` 独立配额）。两套配额互不挤占（用户定 A 方案）。
+   */
+  kind: z.enum(['temp', 'seat']),
   phase: z.enum(['provisioning', 'active', 'failed', 'released']),
 })
 

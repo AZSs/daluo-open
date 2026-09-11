@@ -341,8 +341,9 @@ describe('同会话重复召集（议会审计：席位名永久占用致第二�
     expect(r2.kind).toBe('success')
   })
 
-  it('席位成员名带会场序号（血缘仍用原 authority）', async () => {
-    const spawned: string[] = []
+  it('**席位常设**：第二次召集唤醒复用（不新建成员）', async () => {
+    // 注意：spawnPeer 桩分不清「新建」与「唤醒」（wakeMember 内部也走 spawnPeer），
+    // 故用**日志里的 team/member 事件数**判断——席位常设 ⟹ 只有一对 provisioning/active。
     const dir = await mkdtemp(join(tmpdir(), 'daluo-council-seq-'))
     dirs.push(dir)
     setPeersDir(join(dir, 'peers'))
@@ -350,16 +351,16 @@ describe('同会话重复召集（议会审计：席位名永久占用致第二�
     await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
     const service = new TeamService(log, {
       appendEvent: makeAnnotator(log),
-      spawnPeer: async (name: string) => { spawned.push(name); return JSON.stringify(seat('exp')) },
+      spawnPeer: async () => JSON.stringify(seat('exp')),
     })
     const tool = createCouncilTool({ service, caller: 'lead' })
     const seats = [{ authority: 'exp', charter: 'c', pillar: 'expansion' as const }]
     await tool.run({ objective: 'a', seats })
+    const afterFirst = log.state.team.members.length
     await tool.run({ objective: 'b', seats })
-    // 两次的成员名不同（带序号）
-    expect(spawned).toHaveLength(2)
-    expect(spawned[0]).not.toBe(spawned[1])
-    expect(spawned[0]).toMatch(/^exp#\d+$/)
+    // 成员记录未增加（第二次是 wake，不是新建）
+    expect(log.state.team.members.length).toBe(afterFirst)
+    expect(service.getRoster()).toHaveLength(1)
   })
 })
 
@@ -508,5 +509,26 @@ describe('场末压缩（常驻席位的上下文治理）', () => {
     // 场末压缩后：席位会话被折叠（消息数显著减少）
     const after = (await EventLog.restore(peerLogFile('exp'))).state.messages.length
     expect(after).toBeLessThan(before)
+  })
+})
+
+describe('席位占独立配额（不挤占临时成员额度）', () => {
+  it('临时成员额度满 → 席位仍能建立（两套配额互不挤占）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-quota-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    // 临时成员额度只有 1
+    const service = new TeamService(log, {
+      maxMembers: 1,
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => JSON.stringify(seat(name)),
+    })
+    await service.spawnTeammate({ name: '临时1', prompt: 'p' })
+    // 临时额度已满，但议会席位不受影响
+    const tool = createCouncilTool({ service, caller: 'lead' })
+    const r = await tool.run({ objective: 'o', seats: [{ authority: '元始天尊', charter: 'c', pillar: 'expansion' }] })
+    expect(r.kind).toBe('success')
   })
 })

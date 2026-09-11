@@ -283,7 +283,12 @@
   - 席位是**大罗编制**常设角色：首次 `spawn_teammate` 建立，此后 `wake_member` 复用（与 r2 同机制）——配额只按席位名消耗一次，开多少场都不涨
   - **场末压缩**（用户定）：议会结束对参与席位会话各折叠一次（复用 `compactSession`）。**在场末而非自动**——自动压缩可能在审议中途丢细节；场末如同「开完会写纪要」，且让常驻上下文**以场为界**收敛
   - 2 用例；变异验证 1 项（场末不压缩）
-- [ ] **两套配额**（用户定 A 方案）：`maxMembers`（临时成员）与 `councilSeats`（议会编制）**互不挤占**——席位是长期资源承诺、临时员工是按需消耗，成本性质不同。**待实现**
+- [x] **两套配额**（用户定 A 方案）
+  - `TeamConfig.councilSeats`（缺省 8，独立于 `maxMembers`）；成员事件加 `kind: 'temp' | 'seat'`
+  - 额度按 `kind` 分流：`seat` 走 `councilSeats`（超限 `TEAM_SEAT_LIMIT`）/ `temp` 走 `maxMembers`（`TEAM_MEMBER_LIMIT`）
+  - 席位由 council 建时标 `kind: 'seat'`——**临时成员满不影响席位，反之亦然**
+  - `kind` 是身份字段（与 context 一同**不可变**，fold 校验）
+  - 4 用例；变异验证：席位列共用配额 → 4 条转红
 
 ### Council（议会审议，spec/council.md）
 > 定位：**team 之上的编排策略**（席位=成员、辩论=mailbox、否决=任务板），不引入新原语。

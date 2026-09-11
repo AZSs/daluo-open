@@ -64,7 +64,7 @@ describe('roster（扁平花名册）', () => {
     const { log, svc, spawned } = await service()
     await svc.spawnTeammate({ name: 'reviewer', prompt: '审查 diff' })
     expect(spawned).toEqual(['reviewer'])
-    expect(log.state.team.members).toEqual([{ name: 'reviewer', context: 'fresh', phase: 'active' }])
+    expect(log.state.team.members).toEqual([{ name: 'reviewer', context: 'fresh', kind: 'temp', phase: 'active' }])
   })
 
   it('名字唯一——重复名拒（对齐 dsh「name was already used」）', async () => {
@@ -1082,5 +1082,45 @@ describe('成员释放（临时 team 用完就散）', () => {
   it('释放不存在的成员 → 拒', async () => {
     const { svc } = await service()
     await expect(svc.dismissMember({ caller: 'lead', name: 'nobody' })).rejects.toMatchObject({ code: 'TEAM_UNKNOWN_MEMBER' })
+  })
+})
+
+describe('两套配额（用户定 A 方案：临时成员与议会编制互不挤占）', () => {
+  it('席位不占 maxMembers（临时成员已满，仍能建席位）', async () => {
+    const { svc } = await service({ maxMembers: 2 })
+    // 占满临时成员额度
+    await svc.spawnTeammate({ name: '临时1', prompt: 'p' })
+    await svc.spawnTeammate({ name: '临时2', prompt: 'p' })
+    await expect(svc.spawnTeammate({ name: '临时3', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_MEMBER_LIMIT' })
+    // 但席位**不受 maxMembers 限制**（它走 councilSeats 配额）
+    await expect(
+      svc.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' }),
+    ).resolves.toBeDefined()
+  })
+
+  it('席位配额独立（councilSeats 满 → 拒绝新席位，但不影响临时成员）', async () => {
+    const { svc } = await service({ maxMembers: 8, councilSeats: 2 })
+    await svc.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' })
+    await svc.spawnTeammate({ name: '灵宝天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' })
+    await expect(
+      svc.spawnTeammate({ name: '道德天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' }),
+    ).rejects.toMatchObject({ code: 'TEAM_SEAT_LIMIT' })
+    // 临时成员仍能建（互不挤占）
+    await expect(svc.spawnTeammate({ name: '临时1', prompt: 'p' })).resolves.toBeDefined()
+  })
+
+  it('临时成员满不影响已建席位的唤醒（席位常驻）', async () => {
+    const { svc } = await service({ maxMembers: 1, councilSeats: 1 })
+    await svc.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' })
+    await svc.spawnTeammate({ name: '临时1', prompt: 'p' })
+    // 额度已满，但席位唤醒不受影响
+    await expect(svc.wakeMember({ name: '元始天尊', prompt: '继续' })).resolves.toBeDefined()
+  })
+
+  it('默认 councilSeats 有值（否则席位建不出来）', async () => {
+    const { svc } = await service() // 全缺省
+    await expect(
+      svc.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' }),
+    ).resolves.toBeDefined()
   })
 })
