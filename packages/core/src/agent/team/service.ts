@@ -87,6 +87,11 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
 /** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
 export const LEAD_NAME = 'lead'
 
+/** 发消息结果——**如实**反映投递状态（审计 A3：此前一律谎报成功）。 */
+export type SendResult =
+  | { id: string; delivered: true }
+  | { id: string; delivered: false; reason: string }
+
 type Member = { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
 
@@ -106,6 +111,14 @@ export class TeamService {
   private readonly verifyPromptPersisted: TeamServiceOptions['verifyPromptPersisted']
   /** 落盘（与主会话其它事件共用同一串行器——见 TeamServiceOptions.appendEvent 的说明）。 */
   private readonly appendEvent: TeamServiceOptions['appendEvent']
+  /**
+   * 正在运行的成员（进程内运行态——**原则①豁免**：进程死即灭、不需冷恢复）。
+   *
+   * 用途：`send_message` 据此**如实报告**消息是否被投递（而非一律谎报成功）。
+   * 可丢弃性：丢了只会让 delivered 判定偏保守（当作不在运行），不影响协作真相
+   * （消息本身仍落日志，随时可被后续运行读到）。**不参与 fold/snapshot/compaction**。
+   */
+  private readonly running = new Set<string>()
   /**
    * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
    *
@@ -214,6 +227,8 @@ export class TeamService {
     // ① 先占名（provisioning）——失败也永久占名
     await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'provisioning' } })
     let reply: string
+    // 运行态标记（进程内豁免）：spawnPeer 期间该成员「正在运行」，可接收消息
+    this.running.add(input.name)
     try {
       reply = await this.spawnPeer(
         input.name,
@@ -232,6 +247,8 @@ export class TeamService {
         `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
         'TEAM_PROVISIONING_FAILED',
       )
+    } finally {
+      this.running.delete(input.name) // 跑完即不在运行（消息将滞留，如实告知）
     }
     // ② 起会话成功且 prompt 确认落盘 → active
     await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, phase: 'active' } })
@@ -254,15 +271,39 @@ export class TeamService {
    * 不含该成员自己发出的（那是「已发送」不是收件箱）；按名精确匹配 target。
    */
   getInbox(name: string): readonly { id: string; senderName: string; targetName: string; content: string }[] {
-    return this.log.state.team.messages.filter((m) => m.targetName === name)
+    return this.log.state.team.messages
+      .filter((m) => m.targetName === name)
+      .slice(this.inboxCursorOf(name))
+  }
+
+  /** 该成员的收件箱已读游标（已消费前缀长度——由 `team/inbox-read` 事件推进，进程崩了可恢复）。 */
+  private inboxCursorOf(name: string): number {
+    return this.log.state.team.inboxCursors.get(name) ?? 0
+  }
+
+  /**
+   * 把该成员的收件箱标记为已读（游标推进到当前末尾）。
+   *
+   * 为什么需要：此前 `getInbox` 每次返回**全量历史**（无消费语义）——成员每轮
+   * `read_messages` 都会重读所有旧消息 → context 膨胀 + 可能重复执行同一指令（审计 A3）。
+   * 游标落日志（`team/inbox-read`），故跨进程恢复仍生效。
+   */
+  markInboxRead(name: string): Promise<void> {
+    return this.serialize(() => this.markInboxReadInner(name))
+  }
+
+  private async markInboxReadInner(name: string): Promise<void> {
+    const cursor = this.log.state.team.messages.filter((m) => m.targetName === name).length
+    if (cursor === this.inboxCursorOf(name)) return // 无新消息，不落冗余事件
+    await this.append({ type: 'team/inbox-read', teamId: this.teamId, member: name, cursor })
   }
 
   /** 对等发消息（任意成员↔任意成员；Lead 是合法 target）。 */
-  sendMessage(input: { caller: string; target: string; content: string }): Promise<void> {
+  sendMessage(input: { caller: string; target: string; content: string }): Promise<SendResult> {
     return this.serialize(() => this.sendMessageInner(input))
   }
 
-  private async sendMessageInner(input: { caller: string; target: string; content: string }): Promise<void> {
+  private async sendMessageInner(input: { caller: string; target: string; content: string }): Promise<SendResult> {
     if (input.caller === input.target) {
       throw new TeamError('team: 不能给自己发消息', 'TEAM_SELF_MESSAGE')
     }
@@ -278,6 +319,12 @@ export class TeamService {
       teamId: this.teamId,
       message: { id, senderName: input.caller, targetName: input.target, content: input.content },
     })
+    // **如实报告投递结果**（审计 A3）：消息已入日志永不丢，但若目标当前不在运行，
+    // 它不会被消费——必须让调用方知道，而不是一律回「已发送」。
+    const delivered = this.running.has(input.target)
+    return delivered
+      ? { id, delivered: true }
+      : { id, delivered: false, reason: `成员 "${input.target}" 当前不在运行（消息已入日志，待其下次运行时读到）` }
   }
 
   // ── task board ──────────────────────────────────────────

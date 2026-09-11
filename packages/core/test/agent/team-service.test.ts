@@ -561,3 +561,82 @@ describe('context 语义（审计 A5：原 provider 名不副实 + 无实现）'
     expect(rootMsgs).toEqual([]) // peer 的 prompt 不进 Root 消息流
   })
 })
+
+describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', () => {
+  it('目标不在运行 → 仍收下消息，但**如实标注**未投递（不谎报）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' }) // w 跑完了 = 不在运行
+    const r = await svc.sendMessage({ caller: 'lead', target: 'w', content: '再改一处' })
+    // 消息仍入日志（不丢），但结果如实说"未投递，成员不在运行"
+    expect(r.delivered).toBe(false)
+    expect(r.delivered === false ? r.reason : '').toMatch(/不在运行|未投递/)
+    // 消息确实落盘了（不静默丢弃）
+    expect(svc.getMessages().map((m) => m.content)).toEqual(['再改一处'])
+  })
+
+  it('成员在运行中 → 投递成功（delivered=true）', async () => {
+    // 确定性等待（不用 setTimeout——那会让测试在并发全量跑时飘）：
+    // spawnPeer 内部发信号，表示「成员已进入运行态」，此时再发消息。
+    let entered!: () => void
+    const running = new Promise<void>((res) => { entered = res })
+    let release!: () => void
+    const gate = new Promise<void>((res) => { release = res })
+
+    const { svc } = await service({
+      spawnPeer: async (name: string) => {
+        if (name === 'busy') {
+          entered() // 已进入运行态（running 集合此刻已被标记）
+          await gate // 挂住 = 仍在运行
+        }
+        return 'done'
+      },
+    })
+    const spawnPromise = svc.spawnTeammate({ name: 'busy', prompt: 'p' })
+    await running // 确定性同步点：成员确已进入运行态
+
+    const sent = await svc.sendMessage({ caller: 'lead', target: 'busy', content: '中途改方向' })
+    expect(sent.delivered).toBe(true)
+
+    release()
+    await spawnPromise
+  })
+
+  it('getInbox 有已读游标：读过的不再重复返回（防 context 膨胀/重复执行）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '第一条' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '第二条' })
+
+    // 第一次读：全部
+    expect(svc.getInbox('a').map((m) => m.content)).toEqual(['第一条', '第二条'])
+    // 标记已读后（游标推进到末尾）
+    await svc.markInboxRead('a')
+    // 再读：空（不重复返回已读的）
+    expect(svc.getInbox('a')).toEqual([])
+
+    // 新消息到达 → 只返回新的
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '第三条' })
+    expect(svc.getInbox('a').map((m) => m.content)).toEqual(['第三条'])
+  })
+
+  it('已读游标按成员独立（a 读了不影响 b）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '给 a' })
+    await svc.sendMessage({ caller: 'lead', target: 'b', content: '给 b' })
+    await svc.markInboxRead('a')
+    expect(svc.getInbox('a')).toEqual([])
+    expect(svc.getInbox('b').map((m) => m.content)).toEqual(['给 b'])
+  })
+
+  it('已读游标跨重建服务仍生效（落日志 = 真相）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '旧的' })
+    await svc.markInboxRead('a')
+    // 重建服务（同一 log）
+    const rebuilt = new TeamService(log, { spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) })
+    expect(rebuilt.getInbox('a')).toEqual([])
+  })
+})

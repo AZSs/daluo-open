@@ -31,6 +31,8 @@ export interface ToolCallState {
 export interface FoldedTeam {
   /** 花名册（扁平，名字唯一；含 provisioning/failed 占位）。 */
   members: { name: string; context: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }[]
+  /** 收件箱已读游标（成员名 → 已消费前缀长度）。 */
+  inboxCursors: Map<string, number>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
   messages: { id: string; senderName: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
@@ -57,7 +59,7 @@ export function emptySession(): FoldedSession {
     toolCalls: new Map(),
     todos: [],
     planMode: false,
-    team: { members: [], messages: [], tasks: [] },
+    team: { members: [], messages: [], tasks: [], inboxCursors: new Map() },
   }
 }
 
@@ -148,6 +150,16 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 对等消息（spec/agent-team.md）：按序累积（可回放重建协作过程）。投递语义在团队服务层。
       state.team = { ...state.team, messages: [...state.team.messages, event.message] }
       return state
+    case 'team/inbox-read': {
+      // 已读游标（spec 决策 10）：单调推进（取 max，防乱序事件让游标回退 → 重复消费）。
+      const prev = state.team.inboxCursors.get(event.member) ?? 0
+      if (event.cursor > prev) {
+        const cursors = new Map(state.team.inboxCursors)
+        cursors.set(event.member, event.cursor)
+        state.team = { ...state.team, inboxCursors: cursors }
+      }
+      return state
+    }
     case 'team/task': {
       // 共享任务板（spec/agent-team.md）：**全量快照**覆盖同 id（revision 单调由服务层保证）。
       const tasks = state.team.tasks.filter((t) => t.id !== event.task.id)

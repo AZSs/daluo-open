@@ -229,6 +229,20 @@ export const TeamTaskUpdateSchema = BaseEventSchema.extend({
   task: TeamTaskSchema,
 })
 
+/**
+ * team/inbox-read（spec/agent-team.md 决策 10）：成员收件箱的**已读游标**推进。
+ *
+ * 为什么是事件而非进程内状态：游标决定「哪些消息已被消费」——若只在内存，进程重启后
+ * 成员会重读全部历史消息（context 膨胀 + 重复执行同一指令）。落日志则可恢复。
+ * `cursor` = 该成员已消费的收件箱前缀长度（单调不减）。
+ */
+export const TeamInboxReadSchema = BaseEventSchema.extend({
+  type: z.literal('team/inbox-read'),
+  teamId: z.string(),
+  member: z.string(),
+  cursor: z.number().int().nonnegative(),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -246,6 +260,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TeamMemberCreateSchema,
   TeamMessageSendSchema,
   TeamTaskUpdateSchema,
+  TeamInboxReadSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
