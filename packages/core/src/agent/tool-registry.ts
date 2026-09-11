@@ -16,8 +16,11 @@ export interface RegisteredTool {
 export class ToolRegistry {
   private readonly tools = new Map<string, RegisteredTool>()
   private restriction: ((tool: Tool) => boolean) | undefined
+  private readonly parent: ToolRegistry | undefined
 
-  constructor(private readonly parent?: ToolRegistry) {}
+  constructor(parent?: ToolRegistry) {
+    this.parent = parent
+  }
 
   /** 注册（本层），返回精确 disposer。同名覆盖本层已有。 */
   register(tool: Tool, dispose?: () => void): () => void {

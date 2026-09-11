@@ -132,7 +132,10 @@ export interface Hook extends EventOptions {
 export class EventsService {
   _hooks: Record<keyof any, Hook[]> = {}
 
-  constructor(private ctx: Context) {
+  private ctx: Context
+
+  constructor(ctx: Context) {
+    this.ctx = ctx
     defineProperty(this, symbols.tracker, {
       property: 'ctx',
       noShadow: true,

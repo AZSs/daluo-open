@@ -1,8 +1,11 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * daluo CLI 入口（spec/b1-cli.md + chat-continue.md）：命令分发 run/chat/ls。
- * bin 直跑 TS 源码——运行器用 bun（bun 原生支持 TS + 参数属性 + workspace exports）；
- * `npm link packages/cli` 后全局 `daluo` 命令可用（Node 需配 ts 转译运行器才能直跑本文件）。
+ * bin 直跑 TS 源码——**Node 原生**（≥22.18 的 type stripping，源码保持可擦除语法）；
+ * `npm link packages/cli` 后全局 `daluo` 命令可用。
+ *
+ * 注：分发（`npm i -g`）会撞 Node 的 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`
+ * （Node 拒绝剥离 node_modules 下的 .ts），需构建步骤产出 .js——见 spec/tech-stack.md。
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls
  */
 import { existsSync } from 'node:fs'

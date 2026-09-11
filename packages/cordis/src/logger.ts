@@ -20,12 +20,13 @@ export type LoggerMethod = (format: any, ...param: any[]) => void
 export type Formatter = (value: any, exporter: Exporter, message: Message) => any
 
 /** Numeric severity used when exporters decide whether to emit a message. */
-export const enum LoggerLevel {
-  ERROR = 0,
-  INFO = 1,
-  WARN = 2,
-  DEBUG = 3,
-}
+export const LoggerLevel = {
+  ERROR: 0,
+  INFO: 1,
+  WARN: 2,
+  DEBUG: 3,
+} as const
+export type LoggerLevel = (typeof LoggerLevel)[keyof typeof LoggerLevel]
 
 /** Structured log record delivered to exporters. */
 export interface Message {
@@ -131,7 +132,10 @@ export class Logger {
     }).join('\n')
   }
 
-  constructor(options: LoggerOptions, private service: LoggerService) {
+  private service: LoggerService
+
+  constructor(options: LoggerOptions, service: LoggerService) {
+    this.service = service
     Object.assign(this, options)
     this.error = this._method('error', LoggerLevel.ERROR)
     this.info = this._method('info', LoggerLevel.INFO)

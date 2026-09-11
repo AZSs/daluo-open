@@ -6,7 +6,7 @@
 
 | 层 | 选择 | 关键理由（吸取的债） |
 |---|---|---|
-| 运行时 | **Node.js ≥ 22（LTS）** | 主仓选 bun 导致 bun:test/bun:sqlite/Bun.* 全面渗透、不可移植——去 bun 是大工程。Node 22 标准可移植 |
+| 运行时 | **Node.js ≥ 22.18（LTS）** | 主仓选 bun 导致 bun:test/bun:sqlite/Bun.* 全面渗透、不可移植——去 bun 是大工程。Node 标准可移植。**22.18 = type stripping 默认开启**（< 22.18 需 `--experimental-strip-types`；本仓源码保持**可擦除语法**，见下） |
 | 语言 | **TypeScript strict + noUncheckedIndexedAccess** | 两仓共识。event-sourced 场景事件序列索引访问频繁，必须防 `array[i]` 隐式非空 |
 | 类型唯一来源 | **zod（`z.infer`）** | 两仓共识。事件契约、配置、运行时校验单一来源，不手工维护两套类型 |
 | 测试 | **vitest** | sirius-base 用法、TS 原生。不用 bun:test（bun 绑定）、不用 node:test（生态薄） |
@@ -16,6 +16,46 @@
 | LLM transport | **自研（fetch + eventsource-parser）** | 自研定位→不引 AI SDK（20+ 包太重）。overflow/错误分类必须自研掌控 |
 | 编排 | **声明式 steps[] 步进调度器** | sirius-base 与主仓都犯的债：loop 硬编码 overflow/compaction/fork/textLoop 分支。分支必须是 Step 不是 if |
 | 工具系统 | 最小集起步（bash/read/write）→ 按需长 | 第一天能读改跑代码即可，不铺 50+ 工具（sirius-base 承诺 50+ provider 没兑现=空壳债） |
+
+## Node 原生跑：源码可擦除约束（2026-09-11）
+
+**背景**：本仓原 `run.ts` shebang 是 `#!/usr/bin/env bun`，与上表「运行时 = Node」**分叉**。已消除，改为 Node 原生直跑。
+
+**做法**（对齐现实约束，非抄任一上游）：
+- **源码保持可擦除语法**（erasable）：不用参数属性 / `enum` / 运行时 `namespace` / 装饰器语法。
+  Node 的 TS 支持是 **strip-only**（纯类型擦除），`--experimental-transform-types` **已在 Node 26 移除**，无退路。
+- **`tsconfig.base.json` 加 `erasableSyntaxOnly: true`** 作编译期防线。
+- **`npm run check:erasable`**（`scripts/check-erasable.ts`）用 Node 自己的 `stripTypeScriptTypes`
+  逐文件实测——因为 `erasableSyntaxOnly` 对 **`@ts-nocheck` 的 fork 文件不可见**（16 个 vendor 文件），
+  那正是最容易引入不可擦除语法的地方。
+- **已改写 22 处**：15 参数属性 / 3 `const enum` / 4 运行时 `namespace`（其中 4 个 type-only 的无需改）。
+  改法：参数属性 → 显式字段；`const enum` → `as const` 对象 + 同名类型；运行时 namespace → 具名导出/对象。
+
+**为什么不照抄上游**（实读结论）：
+- **claudecode**：源码**跑在 bun 上**（196 处 `from 'bun:bundle'`、960 处 `feature()`，Node 无法解析），
+  靠 **bun build 产出 `cli.js`** 后用 `node` 跑。即使按它对齐，也仍需**构建步骤**。
+- **dsh**：源码跑在 **tsx loader**（`node --import tsx/esm`），发布物用 `tsc -b` + `tsdown` 产出 `lib/*.js`。
+  它**明确评估并否决了「改源码为可擦除」**（`.agents/notes/implemented/architecture/2026-07-29-...:11`），
+  理由是该仓有 138 参数属性 + 64 装饰器 + 大量运行时 enum/namespace，"重写是无界改动，每次 vendor sync 都要重做"。
+  **daluo 的规模不同**（22 处 vs 200+），且 `tech-stack.md:28` 已定「fork 源码自己维护，不依赖上游节奏」，
+  故该理由不适用。
+
+**🔴 已知限制：分发（`npm i -g`）需构建步骤**
+
+Node **硬性拒绝剥离 `node_modules` 下的 `.ts`**：
+```
+ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING
+```
+`npm i -g` 安装的 bin 正是 node_modules 下的真实路径 → **必死**。
+
+| 场景 | 结果 |
+|---|---|
+| 仓库内 `node packages/cli/src/run.ts` | ✅（workspace 符号链接被 realpath 出 node_modules） |
+| `npm link packages/cli` | ✅ |
+| `npm i -g`（分发） | ❌ 需先构建出 `.js` |
+
+**本仓当前无发布需求**，故构建步骤**未做**；将来要分发时加（`tsc` 或 esbuild 产出 `dist/`，bin 指向它）——
+与 claudecode/dsh 的做法一致。这是**已知且已记录**的缺口，非遗漏。
 
 ## 为什么 fork cordis 而不自研 / 不 npm 依赖
 

@@ -61,32 +61,30 @@ export function Inject<K extends InjectKey>(name: K, config?: Context[K] extends
 }
 
 /** Utilities for normalizing plugin dependency declarations. */
-export namespace Inject {
-  /**
-   * Convert array/object/class-inherited inject metadata into a plain map.
-   *
-   * @param inject — the declaration to normalize; `null`/`undefined` add nothing.
-   * @param result — the map to fill (service name → intercept config or `null`).
-   * @returns `result`.
-   */
-  export function resolve(inject: Inject | null | undefined, result: Dict = Object.create(null)) {
-    if (!inject) return result
-    if (Array.isArray(inject)) {
-      for (const name of inject) {
-        result[name] = null
-      }
-    } else if (Reflect.has(inject, symbols.checkProto)) {
-      Object.assign(result, resolve(Object.getPrototypeOf(inject)))
-      for (const name of Object.keys(inject)) {
-        result[name] = inject[name] ?? null
-      }
-    } else {
-      for (const name of Object.keys(inject)) {
-        result[name] = inject[name] ?? null
-      }
+/**
+ * Convert array/object/class-inherited inject metadata into a plain map.
+ *
+ * @param inject — the declaration to normalize; `null`/`undefined` add nothing.
+ * @param result — the map to fill (service name → intercept config or `null`).
+ * @returns `result`.
+ */
+function resolveInject(inject: unknown, result: Dict = Object.create(null)) {
+  if (!inject) return result
+  if (Array.isArray(inject)) {
+    for (const name of inject) {
+      result[name] = null
     }
-    return result
+  } else if (Reflect.has(inject, symbols.checkProto)) {
+    Object.assign(result, resolveInject(Object.getPrototypeOf(inject)))
+    for (const name of Object.keys(inject)) {
+      result[name] = inject[name] ?? null
+    }
+  } else {
+    for (const name of Object.keys(inject)) {
+      result[name] = inject[name] ?? null
+    }
   }
+  return result
 }
 
 /** Supported plugin entrypoint shapes. */
@@ -197,7 +195,10 @@ export class RegistryService {
   private _counter = 0
   private _internal = new Map<Function, Plugin.Runtime>()
 
-  constructor(public ctx: Context) {
+  ctx: Context
+
+  constructor(ctx: Context) {
+    this.ctx = ctx
     defineProperty(this, symbols.tracker, {
       property: 'ctx',
       noShadow: true,
@@ -328,7 +329,7 @@ export class RegistryService {
       this._internal.set(callback, runtime)
     }
 
-    const fiber = new Fiber(this.ctx, config, Inject.resolve(plugin.inject), runtime, getOuterStack)
+    const fiber = new Fiber(this.ctx, config, resolveInject(plugin.inject), runtime, getOuterStack)
     const wrapped = Object.create(fiber) as Fiber & PromiseLike<Fiber>
     wrapped.then = (onFulfilled, onRejected) => {
       return fiber.await().then(onFulfilled, onRejected)

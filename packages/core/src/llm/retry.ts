@@ -19,13 +19,14 @@ export function isRetryableStatus(status: number, bodyText = ''): boolean {
 
 /** 非 2xx 的 HTTP 错误（携带 status + Retry-After）。分类用 instance + status，不依赖 message 文本。 */
 export class LlmHttpError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly retryAfterMs: number | undefined,
-    message?: string,
-  ) {
+  readonly status: number
+  readonly retryAfterMs: number | undefined
+
+  constructor(status: number, retryAfterMs: number | undefined, message?: string) {
     super(message ?? `LLM request failed: HTTP ${status}`)
     this.name = 'LlmHttpError'
+    this.status = status
+    this.retryAfterMs = retryAfterMs
   }
 }
 
