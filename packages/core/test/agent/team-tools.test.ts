@@ -44,6 +44,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
   it('深度 0（Lead）：核心工具全在（含 read_messages 读收件箱）', async () => {
     const { byName } = await setup({ depth: 0 })
     expect([...byName.keys()].sort()).toEqual([
+      'dismiss_member',
       'list_agents',
       'member_result',
       'read_messages',
@@ -63,7 +64,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'dismiss_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -321,5 +322,40 @@ describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无�
     const { call } = await setup()
     const r = await call('spawn_teammate', { name: '   ', prompt: 'p' })
     expect(r.kind).toBe('error')
+  })
+})
+
+describe('dismiss_member 工具（临时 team 用完就散）', () => {
+  it('释放成员 → 名字与配额回收（同名可重建）', async () => {
+    const { call, service } = await setup()
+    await call('spawn_teammate', { name: '查bug-1', prompt: 'p' })
+    expect(service.getRoster()).toHaveLength(1)
+    const r = await call('dismiss_member', { name: '查bug-1' })
+    expect(r.kind).toBe('success')
+    expect(service.getRoster()).toHaveLength(0) // 额度回收
+    // 同名可重建（这是「散伙」的意义）
+    const r2 = await call('spawn_teammate', { name: '查bug-1', prompt: 'p' })
+    expect(r2.kind).toBe('success')
+  })
+
+  it('缺 name / 未知成员 → error 结果（不 throw）', async () => {
+    const { call } = await setup()
+    expect((await call('dismiss_member', {})).kind).toBe('error')
+    expect((await call('dismiss_member', { name: 'nobody' })).kind).toBe('error')
+  })
+
+  it('**额度回收可验证**：maxMembers=2 下反复「建→散」不爆', async () => {
+    const log = await tempLog()
+    const service = new TeamService(log, { maxMembers: 2, appendEvent: makeAnnotator(log), spawnPeer: async () => 'ok' })
+    const tools = createTeamTools({ service, caller: LEAD_NAME, depth: 0 })
+    const call = async (n: string, i: Record<string, unknown>) => tools.find((t) => t.name === n)!.run(i)
+    for (let round = 1; round <= 5; round++) {
+      await call('spawn_teammate', { name: `a${round}`, prompt: 'p' })
+      await call('spawn_teammate', { name: `b${round}`, prompt: 'p' })
+      expect((await call('spawn_teammate', { name: `c${round}`, prompt: 'p' })).kind).toBe('error') // 满了
+      await call('dismiss_member', { name: `a${round}` })
+      await call('dismiss_member', { name: `b${round}` })
+    }
+    expect(service.getRoster()).toHaveLength(0)
   })
 })

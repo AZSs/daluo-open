@@ -16,6 +16,7 @@ import type { TeamService } from './service.ts'
 import { TeamError } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
 import {
+  DISMISS_MEMBER,
   LIST_AGENTS,
   MEMBER_RESULT,
   READ_MESSAGES,
@@ -368,7 +369,28 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
-  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, memberResult, taskCreate, taskList, taskUpdate]
+  const dismissMember: Tool = {
+    name: DISMISS_MEMBER,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '**释放**一个成员（临时 team 用完就散）：名字与配额随之释放，同一名字可再建新成员。成员记录仍留在日志（可审计），但不再占用额度、不再可派活。**议会席位不要释放**（席位是常驻编制，重复召集会唤醒复用）。释放后该成员不可再唤醒。',
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: '要释放的成员名' } },
+      required: ['name'],
+    },
+    async run(input) {
+      const name = boundedStr(input, 'name', MAX_NAME)
+      if (!name) return { kind: 'error', message: `dismiss_member: name 缺失、空白或超长（须 ≤${MAX_NAME} 字符）` }
+      return guard(async () => {
+        await service.dismissMember({ caller, name })
+        return `已释放成员 ${name}（名字与配额已回收，同名可重建）`
+      })
+    },
+  }
+
+  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, memberResult, dismissMember, taskCreate, taskList, taskUpdate]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
   if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
   return tools
