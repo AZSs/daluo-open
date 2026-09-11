@@ -5,8 +5,10 @@
  * `npm link packages/cli` 后全局 `daluo` 命令可用（Node 需配 ts 转译运行器才能直跑本文件）。
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls
  */
+import { existsSync } from 'node:fs'
 import { AgentRunner } from '@daluo/core'
 import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
+import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
@@ -14,7 +16,6 @@ import { classifyCliError } from './errors.ts'
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
-  const prompt = args[1]
 
   if (command === 'chat') {
     const { chatMain } = await import('./chat.ts')
@@ -33,9 +34,23 @@ async function main() {
     return
   }
 
+  // run：显式解析（G5/G6）——此前 `args[1]` 假设位置参数必在第二位，加选项后失效
+  const parsed = parseCliArgs(args)
+  const prompt = parsed.positional[0]
   if (command !== 'run' || !prompt) {
-    console.error('用法: daluo run "<prompt>"  或  daluo chat [--resume <log>] [--stream]  或  daluo tui ["<prompt>"]  或  daluo ls')
+    console.error(
+      '用法: daluo run "<prompt>" [--resume <会话文件>] [--stream]\n' +
+        '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
+        '      daluo tui ["<prompt>"]\n' +
+        '      daluo ls',
+    )
     process.exit(2) // usage 错误稳定退出码 2
+  }
+  // 续跑（G5）：--resume 裸文件名补 .daluo/sessions 前缀；未给则开新会话
+  const resumeRaw = parsed.options.get('resume')
+  const resumeLog = resumeRaw ? resolveResumeTarget(resumeRaw, process.cwd()) : undefined
+  if (resumeLog && !existsSync(resumeLog)) {
+    throw new Error(`daluo run: --resume 文件不存在：${resumeLog}`)
   }
 
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
@@ -45,7 +60,10 @@ async function main() {
     // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
   })
-  const { llm, decision, assembly, memory, logFile, sessionId } = s
+  const { llm, decision, assembly, memory, sessionId } = s
+  // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径
+  const logFile = resumeLog ?? s.logFile
+  const streaming = parsed.flags.has('stream') // G6：run 可选流式（默认只打最终 reply）
 
   const runner = new AgentRunner()
   // 中断（G1）：单发场景——Ctrl-C 中断当前回合（优雅收尾落日志），随后退出。
@@ -62,6 +80,10 @@ async function main() {
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
+      // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）
+      ...(streaming ? { stream: true, onAssistantText: (t: string) => process.stdout.write(t) } : {}),
+      onToolCall: (e) => console.error(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
+      onToolResult: (e) => { if (!e.ok) console.error(`  ⚠ ${e.toolName} 失败`) },
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）

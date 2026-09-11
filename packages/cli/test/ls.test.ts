@@ -128,4 +128,28 @@ describe('printSessions（打印壳——防糊弄：真输出到 stdout）', ()
     await printSessions(listSessions(join(await tempDir(), 'empty')))
     expect(lines.join('')).toContain('无历史会话')
   })
+
+  it('输出续跑指引，且用最近的非损坏会话（G5：basename 可直接喂 --resume）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-old.jsonl', 's-old', [{ user: '旧' }], Date.now() - 10_000)
+    await seedSession(dir, 's-new.jsonl', 's-new', [{ user: '新' }], Date.now())
+    const lines: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+
+    await printSessions(listSessions(dir))
+    const out = lines.join('')
+    expect(out).toContain('daluo chat --resume s-new.jsonl') // 引导直接可复制
+  })
+
+  it('损坏会话不被选为续跑目标', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-ok.jsonl', 's-ok', [{ user: '好' }], Date.now() - 10_000)
+    // 更近但损坏
+    await writeFile(join(dir, 's-bad.jsonl'), 'nope', 'utf8')
+    const lines: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+
+    await printSessions(listSessions(dir))
+    expect(lines.join('')).toContain('--resume s-ok.jsonl') // 跳过 corrupt
+  })
 })

@@ -70,17 +70,25 @@
 
 **顺带补上审计指出的测试盲区**：`cli/src/run.ts` 此前**无任何测试**，而 G4 漏接线正是这块无网所致——`session-setup.test.ts` 即为该装配面的回归网。
 
-### G5 run 无 `--resume`，ls 不打印可用路径
+### G5 run 无 `--resume`，ls 不打印可用路径 ✅ 已完成（2026-09-11）
 
 **证据**：`run.ts:37-40` 无 `--resume`/`--continue`；`ls.ts:78` 只打 basename（`${m.file}`），而 `chat --resume` 只吃**路径** → 用户必须自己拼 `.daluo/sessions/`。`tui.ts:43` 每次新建 logFile，无 resume 入口（chat 有、tui 没有）。
 
-**修法**：`ls` 打印完整路径（或 sessionId 短名）；`run` 支持 `--resume <log>`；tui 加 resume 入口。
+**落地**：
 
-### G6 chat 默认非流式
+- **`ls` 打印续跑指引**：末尾输出 `续跑：daluo chat --resume <file>`（取最近的非损坏会话），可直接复制。
+- **`--resume` 接受裸文件名**：新增 `resolveResumeTarget()`——含分隔符/绝对路径原样，裸文件名补 `.daluo/sessions/` 前缀。于是 `ls` 输出的 basename 可直接喂 `--resume`，两侧闭环。
+- **`run` / `tui` 均支持 `--resume`**（此前只有 chat 有）；文件不存在 → fail loud **且给出解析后的完整路径**（便于用户看出前缀补在哪）。
+
+### G6 chat 默认非流式 ✅ 已完成（2026-09-11）
 
 **证据**：`chat.ts:175` `const streaming = argv.includes('--stream')` —— 默认非流式；`run.ts:74` 更是只打最后 reply。
 
-**修法**：chat 默认流式（`--no-stream` 关）；run 加 `--stream`。
+**落地**：chat **默认流式**（`--no-stream` 关闭）；`run` 增 `--stream`（默认仍只打最终 reply，便于脚本消费）；`run` 同时接上 G2 的工具进度行（`⚙`/`⚠`，走 stderr 不污染 stdout 结果）。
+
+### 附带修复：参数解析的位置假设
+
+`run.ts` 原为 `const prompt = args[1]`——**假设位置参数必在第二位**，加选项后失效（`daluo run --stream "问"` 会把 `--stream` 当 prompt）。抽 `parseCliArgs()`（`args.ts`）显式区分命令/位置参数/带值选项/布尔 flag，三入口共用，根治该假设。
 
 ### G7 server 缺 `toolResultsDir` → 大输出不落盘
 
@@ -125,8 +133,8 @@
 1. ~~**G1 可中断**（最硬门槛）~~ ✅ **完成**（2026-09-11）
 2. ~~**G2 进度可见**~~ ✅ **完成**（2026-09-11）
 3. ~~**G4 escalate 漏接线 + 补 run.ts 装配测试**~~ ✅ **完成**（2026-09-11）
-4. **G6 chat 默认流式 + G5 run --resume / ls 打印路径** ← 下一个
-5. **G3 torn-tail 容忍**（日常最易踩）
+4. ~~**G6 chat 默认流式 + G5 run --resume / ls 打印路径**~~ ✅ **完成**（2026-09-11）
+5. **G3 torn-tail 容忍**（日常最易踩）← 下一个
 6. G7 server toolResultsDir（一行）
 7. G8 server 补 guardian/askUser/memory 等（降级 agent）
 

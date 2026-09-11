@@ -82,4 +82,9 @@ export async function printSessions(promise: Promise<SessionMeta[]>): Promise<vo
     const corrupt = m.corrupt ? '  [corrupt]' : ''
     process.stdout.write(`${m.file}  ${id}  ${m.events} 事件  ${when}${summary}${corrupt}\n`)
   }
+  // 续跑指引（G5）：直接给出可复制的命令——`--resume` 可直接吃 basename（resolveResumeTarget 补前缀）
+  const latest = metas.find((m) => !m.corrupt)
+  process.stdout.write(
+    `\n续跑：daluo chat --resume ${latest ? latest.file : '<会话文件>'}\n`,
+  )
 }
