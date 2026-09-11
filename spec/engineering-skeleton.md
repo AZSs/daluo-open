@@ -1,11 +1,11 @@
 # 大罗工程基座（engineering skeleton）
 
-> 决定 daluo 从空仓到「能写内核」的工程组织。source：wayfinder 地图 `.scratch/daluo-skeleton/` 的 ticket 01–05（sirius / sirius-base 只读对照研究见 `research/01-predecessor-skeleton-compare.md`）。
+> 决定 daluo 从空仓到「能写核心」的工程组织。source：wayfinder 地图 `.scratch/daluo-skeleton/` 的 ticket 01–05（sirius / sirius-base 只读对照研究见 `research/01-predecessor-skeleton-compare.md`）。
 
 ## 决策
 
 1. **npm workspaces monorepo，全收 `packages/*`**。
-   - cordis/cosmokit fork 移入 `packages/cordis/`、`packages/cosmokit/`，改名 `@daluo/cordis` / `@daluo/cosmokit`；内核为 `packages/core`（`@daluo/core`）。
+   - cordis/cosmokit fork 移入 `packages/cordis/`、`packages/cosmokit/`，改名 `@daluo/cordis` / `@daluo/cosmokit`；核心为 `packages/core`（`@daluo/core`）。
    - 根 `package.json` = 私有协调壳（`@daluo/daluo`，`workspaces: ["packages/*"]`），scripts 委托。
    - 依赖解析：fork 之间用版本号匹配（npm 不解析 `workspace:*` 写法）→ `@daluo/cosmokit: 0.1.0`；cordis 删除不 fork 的 `cordis-plugin-include` / `cordis-plugin-loader` peerDeps；`@standard-schema/spec` 为唯一 npm 真包依赖。
    - 源码直跑：`exports` 指向 `./src/index.ts`，不预构建 lib（tech-stack 定案）。

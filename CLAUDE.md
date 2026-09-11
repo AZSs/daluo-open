@@ -1,6 +1,6 @@
 # CLAUDE.md — 大罗（daluo）
 
-大罗是重做 sirius 的**自研独立内核 + 完整产品**。彻底换血——不复刻 MiMoCode / deepseek-harness / sirius-base 的实现，只把它们的教训吸收进来，长自己的骨。dsh / codex / Tianshu / 旧 sirius 都是**参考**，不是基座。
+大罗是重做 sirius 的**自研 agent 产品**。彻底换血——不复刻 MiMoCode / deepseek-harness / sirius-base 的实现，只把它们的教训吸收进来，长自己的骨。dsh / codex / Tianshu / 旧 sirius 都是**参考**，不是基座。
 
 ## 为什么重做（背离清单——防重蹈，必须读）
 
@@ -14,7 +14,7 @@
 
 ## 定位
 
-- **Agent 内核 → 完整产品**：内核（event-sourced + 决策点 + 声明式编排）先行并验证，再基于内核长成完整产品（CLI/TUI/server/…）。每一步都要能真正运行，不做空壳。
+- **核心先行 → 长成完整产品**：核心（event-sourced + 决策点 + 声明式编排）先行并验证，再长成完整产品（CLI/TUI/server/…）。每一步都要能真正运行，不做空壳。
 - 命名：产品名**大罗**，CLI/包 `daluo`，scope `@daluo/*`。
 
 ## 三原则（不可变约束）
@@ -23,7 +23,7 @@
 2. **决策点可插拔**：工具执行前、请求前、错误处理等每个决策点留拦截口（经 `@daluo/cordis` 的 `ctx`）。
 3. **执行用声明式编排**：主循环是 steps[] 步进调度器，禁止硬编码 overflow/compaction/fork/textLoop 分支。
 
-> 三原则之外全是可替换实现：DI、provider、TUI、持久化后端，都不构成内核约束。
+> 三原则之外全是可替换实现：DI、provider、TUI、持久化后端，都不构成约束。
 
 ### 原则 1 的豁免：进程内运行态（二等公民）
 
@@ -69,7 +69,7 @@
 
 ## 完成判据（对齐能力，非对齐上游行数）
 
-- 大罗是**独立内核**——不要求与任何上游「规模同量级」（那是复刻逻辑）。判据是**能真正运行**：真实 exec、真实持久化、真实协议。
+- 大罗是**独立产品**——不要求与任何上游「规模同量级」（那是复刻逻辑）。判据是**能真正运行**：真实 exec、真实持久化、真实协议。
 - 声称完成的能力，源码里残留「TODO / 留口 / 后续接 / 精简版 / stub」= 未完成。
 - subagent 独立自审：每个能力完成开独立 subagent 对照设计自审，给「还差的语义」清单，自审通过才算完成。
 
@@ -79,7 +79,7 @@
 spec/tech-stack.md   技术栈选型
 packages/cordis/     @daluo/cordis，fork 自 @deepseek-ai/cordis@4.0.2（源码直跑，@ts-nocheck 豁免，见 spec/engineering-skeleton.md）
 packages/cosmokit/   @daluo/cosmokit，fork 自 @deepseek-ai/cosmokit@1.8.3（同上）
-packages/core/       @daluo/core，内核（事件契约 SessionEvent / fold / steps 调度器 / JSONL，逐步长出）
+packages/core/       @daluo/core，核心包（事件契约 SessionEvent / fold / steps 调度器 / JSONL，逐步长出）
 ```
 
 > 工程基座落地决策见 `spec/engineering-skeleton.md`（wayfinder 地图 `.scratch/daluo-skeleton/` 的 01-05 ticket 产出）。
