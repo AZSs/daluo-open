@@ -169,6 +169,62 @@ export const WorkflowEndSchema = BaseEventSchema.extend({
   })),
 })
 
+/**
+ * team/member（spec/agent-team.md）：对等团队成员加入。
+ * `phase` 三态：provisioning（已占名，正在起会话）/ active / failed（起失败，**永久占名**对齐 dsh）。
+ * 名字唯一且不可重用（扁平花名册）。
+ */
+export const TeamMemberSchema = z.object({
+  name: z.string().min(1),
+  /** 成员类型（fresh=不带主会话历史 / fork=继承已完成轮次）。 */
+  provider: z.enum(['fresh', 'fork']),
+  phase: z.enum(['provisioning', 'active', 'failed']),
+})
+
+export const TeamMemberCreateSchema = BaseEventSchema.extend({
+  type: z.literal('team/member'),
+  teamId: z.string(),
+  member: TeamMemberSchema,
+})
+
+/**
+ * team/message（spec/agent-team.md）：**对等**消息投递（任意成员→任意成员）。
+ * 落日志而非进程内 registry——消息是协作决策真相，进程崩了必须能恢复（原则①）。
+ */
+export const TeamMessageSchema = z.object({
+  id: z.string().min(1),
+  senderName: z.string().min(1),
+  targetName: z.string().min(1),
+  content: z.string(),
+})
+
+export const TeamMessageSendSchema = BaseEventSchema.extend({
+  type: z.literal('team/message'),
+  teamId: z.string(),
+  message: TeamMessageSchema,
+})
+
+/**
+ * team/task（spec/agent-team.md）：共享任务板条目——**全量快照**（非 delta），
+ * `revision` 单调递增作 CAS 版本（对齐 dsh `TEAM_TASK_STALE_REVISION`）。
+ */
+export const TeamTaskSchema = z.object({
+  id: z.string().min(1),
+  subject: z.string(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'deleted']),
+  /** 认领者名字（未认领缺省）。 */
+  ownerName: z.string().optional(),
+  /** 依赖的任务 id：全部 completed 才可 claim（DAG 边）。 */
+  blockedBy: z.array(z.string()),
+  revision: z.number().int().nonnegative(),
+})
+
+export const TeamTaskUpdateSchema = BaseEventSchema.extend({
+  type: z.literal('team/task'),
+  teamId: z.string(),
+  task: TeamTaskSchema,
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -183,6 +239,9 @@ export const SessionEvent = z.discriminatedUnion('type', [
   GoalSetSchema,
   WorkflowStartSchema,
   WorkflowEndSchema,
+  TeamMemberCreateSchema,
+  TeamMessageSendSchema,
+  TeamTaskUpdateSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -203,6 +262,10 @@ export type GoalSet = z.infer<typeof GoalSetSchema>
 export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>
 export type WorkflowStart = z.infer<typeof WorkflowStartSchema>
 export type WorkflowEnd = z.infer<typeof WorkflowEndSchema>
+export type TeamMemberCreate = z.infer<typeof TeamMemberCreateSchema>
+export type TeamMessageSend = z.infer<typeof TeamMessageSendSchema>
+export type TeamTask = z.infer<typeof TeamTaskSchema>
+export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

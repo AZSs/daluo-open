@@ -27,6 +27,16 @@ export interface ToolCallState {
   output?: unknown
 }
 
+/** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
+export interface FoldedTeam {
+  /** 花名册（扁平，名字唯一；含 provisioning/failed 占位）。 */
+  members: { name: string; provider: 'fresh' | 'fork'; phase: 'provisioning' | 'active' | 'failed' }[]
+  /** 消息流水（按 appends 序，可回放重建协作过程）。 */
+  messages: { id: string; senderName: string; targetName: string; content: string }[]
+  /** 共享任务板（按 id 去重，revision 单调）。 */
+  tasks: { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }[]
+}
+
 export interface FoldedSession {
   sessionId?: string
   messages: SessionMessage[]
@@ -37,6 +47,8 @@ export interface FoldedSession {
   planMode: boolean
   /** 会话目标（goal/set 最新 upsert；compaction 不触碰）。 */
   goal?: Goal
+  /** 团队协作态（team/* 重放；compaction 不触碰）。 */
+  team: FoldedTeam
 }
 
 export function emptySession(): FoldedSession {
@@ -45,6 +57,7 @@ export function emptySession(): FoldedSession {
     toolCalls: new Map(),
     todos: [],
     planMode: false,
+    team: { members: [], messages: [], tasks: [] },
   }
 }
 
@@ -124,6 +137,24 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // workflow 编排（spec/workflow.md）：只记日志可审计、不投影主 messages（对齐 subagent）。
       // DAG 定义 + node 结果可回放重建执行轨迹；结果经 tool/result 返回 LLM，fold 不需投影。
       return state
+    case 'team/member': {
+      // 对等团队成员（spec/agent-team.md）：名字唯一（扁平花名册），后写覆盖同名的 phase 演进。
+      const members = state.team.members.filter((m) => m.name !== event.member.name)
+      members.push(event.member)
+      state.team = { ...state.team, members }
+      return state
+    }
+    case 'team/message':
+      // 对等消息（spec/agent-team.md）：按序累积（可回放重建协作过程）。投递语义在团队服务层。
+      state.team = { ...state.team, messages: [...state.team.messages, event.message] }
+      return state
+    case 'team/task': {
+      // 共享任务板（spec/agent-team.md）：**全量快照**覆盖同 id（revision 单调由服务层保证）。
+      const tasks = state.team.tasks.filter((t) => t.id !== event.task.id)
+      tasks.push(event.task)
+      state.team = { ...state.team, tasks }
+      return state
+    }
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
       const _exhaustive: never = event
