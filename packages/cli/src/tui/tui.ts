@@ -8,9 +8,9 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, type MemoryStores,
+  AgentRunner, LlmClient, TokenEstimator, type MemoryStores,
 } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, assembleTools, parseProfileEnv, setupEscalation, type ToolAssembly } from '../cli-shared.ts'
+import { setupSession, createConfirmChannel } from '../cli-shared.ts'
 import { InterruptController } from '../interrupt.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
@@ -27,27 +27,33 @@ interface Session {
   sessionId: string
   cwd: string
   tools: never[]
+  /** 确认通道（G4）：无 tty 时 undefined——传给 runner 的 askUser。 */
+  confirm?: (question: string) => Promise<boolean>
 }
 
 async function buildSession(cwd: string): Promise<Session> {
-  const env = loadDotEnv(join(cwd, '.env'))
-  const config = loadLlmConfig({ ...process.env, ...env })
-  const llm = new LlmClient(config)
-  const decision = new Context()
-  const profile = parseProfileEnv({ ...process.env, ...env })
-  const esc = setupEscalation(profile) // 低档 profile 起步（DALUO_PROFILE）
-  applyDefaultPolicy(decision, cwd, esc ? { profile, getProfile: () => esc.escalation.profile } : { profile })
-  applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
-  const ts = Date.now()
-  const logFile = makeNewSessionLogFile(cwd, ts)
-  const sessionId = `t-${ts}`
-  const memory = await restoreMemoryStores(cwd)
-  const assembly: ToolAssembly = await assembleTools({ cwd, env: { ...process.env, ...env }, memory })
-  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
-  const tools = assembly.tools as never[]
+  // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
+  const s = await setupSession({
+    cwd,
+    sessionId: `t-${Date.now()}`,
+    confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
+  })
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator()
-  return { runner: new AgentRunner(), llm, decision, memory, memorySession, tokenEstimator, assemblyClose: assembly.close, logFile, sessionId, cwd, tools }
+  return {
+    runner: new AgentRunner(),
+    llm: s.llm,
+    decision: s.decision,
+    memory: s.memory,
+    memorySession,
+    tokenEstimator,
+    assemblyClose: s.assembly.close,
+    logFile: s.logFile,
+    sessionId: s.sessionId,
+    cwd,
+    tools: s.assembly.tools as never[],
+    ...(s.confirm ? { confirm: s.confirm } : {}),
+  }
 }
 
 function runOpts(s: Session) {
@@ -57,6 +63,7 @@ function runOpts(s: Session) {
     tools: s.tools,
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
+    ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
     autoRecall: { store: s.memory.projects, limit: 5, session: s.memorySession },
     autoExtract: { store: s.memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类）
     tokenEstimator: s.tokenEstimator,

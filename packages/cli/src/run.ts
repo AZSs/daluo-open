@@ -5,10 +5,8 @@
  * `npm link packages/cli` 后全局 `daluo` 命令可用（Node 需配 ts 转译运行器才能直跑本文件）。
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls
  */
-import { join } from 'node:path'
-import { Context } from '@daluo/cordis'
-import { AgentRunner, LlmClient, loadLlmConfig } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, sessionsDirOf, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools, parseProfileEnv, setupEscalation } from './cli-shared.ts'
+import { AgentRunner } from '@daluo/core'
+import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
@@ -40,24 +38,14 @@ async function main() {
     process.exit(2) // usage 错误稳定退出码 2
   }
 
-  // 从 cwd 读 .env（本地 key 配置）
-  const env = loadDotEnv(join(process.cwd(), '.env'))
-  const config = loadLlmConfig({ ...process.env, ...env })
-  const llm = new LlmClient(config)
-  const decision = new Context()
-  const profile = parseProfileEnv({ ...process.env, ...env })
-  const esc = setupEscalation(profile) // 低档 profile 起步（DALUO_PROFILE）
-  applyDefaultPolicy(decision, process.cwd(), esc ? { profile, getProfile: () => esc.escalation.profile } : { profile })
-  applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
-  const ts = Date.now()
-  const sessionId = `s-${ts}`
-  const logFile = makeNewSessionLogFile(process.cwd(), ts)
-
-  // 工具装配（spec/c3-lsp.md + mcp-client.md 演进）：daluoTools + LSP 工具 + MCP 多 server + 记忆，一处收口
-  const memory = await restoreMemoryStores(process.cwd())
-  const assembly = await assembleTools({ cwd: process.cwd(), env: { ...process.env, ...env }, memory })
-
-  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
+  // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
+  const s = await setupSession({
+    cwd: process.cwd(),
+    sessionId: `s-${Date.now()}`,
+    // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
+    confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
+  })
+  const { llm, decision, assembly, memory, logFile, sessionId } = s
 
   const runner = new AgentRunner()
   // 中断（G1）：单发场景——Ctrl-C 中断当前回合（优雅收尾落日志），随后退出。
@@ -73,6 +61,7 @@ async function main() {
     const result = await runner.run({
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
       signal, // 主会话可中断（G1）
+      ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）

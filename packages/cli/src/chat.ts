@@ -11,10 +11,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, loadLlmConfig, TokenEstimator, createEscalationTool,
+  AgentRunner, LlmClient, TokenEstimator,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { loadDotEnv, makeNewSessionLogFile, restoreMemoryStores, applyDefaultPolicy, applyGuardian, applyPostExecuteDiag, toolResultsDirOf, assembleTools, parseProfileEnv, setupEscalation } from './cli-shared.ts'
+import { makeNewSessionLogFile, toolResultsDirOf, setupSession } from './cli-shared.ts'
 import { InterruptController } from './interrupt.ts'
 
 function parseResume(argv: string[]): string | undefined {
@@ -193,35 +193,24 @@ export async function chatMain(argv: string[]): Promise<void> {
   const resume = parseResume(argv)
   const streaming = argv.includes('--stream') // B2：流式渲染（completeStream 增量实时打印）
   const cwd = process.cwd()
-  const env = loadDotEnv(join(cwd, '.env'))
-  const config = loadLlmConfig({ ...process.env, ...env })
-  const llm = new LlmClient(config)
-  const decision = new Context()
-  const profile = parseProfileEnv({ ...process.env, ...env })
-  const esc = setupEscalation(profile) // 低档 profile 起步（DALUO_PROFILE），运行时 escalation 升级
-  applyDefaultPolicy(decision, cwd, esc ? { profile, getProfile: () => esc.escalation.profile } : { profile })
-  applyGuardian(decision, llm) // Guardian LLM 审查（高风险工具执行前，对齐 codex guardian）
+  const ask = readlineChat({})
 
   // --resume 路径不存在 → fail loud（不静默改道新文件，丢失 resume 意图）
   if (resume && !existsSync(resume)) {
     throw new Error(`daluo chat: --resume 文件不存在：${resume}`)
   }
-
   const ts = Date.now()
   // 新会话：s-<ts> 目录；续跑：resume 文件（sessionId 用历史值，input 仅新会话生效）
   const isNew = !resume
-  const logFile = isNew ? makeNewSessionLogFile(cwd, ts) : resume
-  const sessionId = isNew ? `s-${ts}` : logFile
+  const sessionId = isNew ? `s-${ts}` : resume
 
-  const ask = readlineChat({})
-  // 项目记忆（spec/a4-memory.md）：跨会话共享约定；chat 循环复用同一 tools（MemoryLog 单例跨 run）
-  const memory = await restoreMemoryStores(cwd)
+  // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用。
+  // chat 的确认通道用 readline（与主输入共用同一 rl，避免抢 stdin）+ 问答通道。
+  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm })
+  const { llm, decision, memory, assembly } = s
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   const tokenEstimator = new TokenEstimator() // 压缩阈值 token 估算：跨轮累积实测比值
-  // 工具装配（spec/c3-lsp.md + mcp-client.md 演进）：会话级装配一次（LSP/MCP server 进程随整场聊天存活）
-  const assembly = await assembleTools({ cwd, env: { ...process.env, ...env }, memory })
-  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe) // 后置诊断挂 post-execute 决策点
-  if (esc) assembly.tools.push(createEscalationTool(esc.escalation, ask.confirm)) // escalation 工具（低档起步时装配，confirm 通道审批）
+  const logFile = isNew ? makeNewSessionLogFile(cwd, ts) : resume
   try {
     await chatLoop({
       logFile,

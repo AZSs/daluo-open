@@ -2,15 +2,17 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline/promises'
 
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
   parseMcpServersEnv, connectMcpServer, createGuardianListener, ProfileEscalation, createEscalationTool,
   daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog, SessionIndex,
+  LlmClient, loadLlmConfig,
 } from '@daluo/core'
-import type { Context } from '@daluo/cordis'
+import { Context } from '@daluo/cordis'
 import type {
-  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, LlmClient, PolicyProfile,
+  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -125,6 +127,106 @@ export function parseProfileEnv(env: Record<string, string | undefined>): Policy
 export function setupEscalation(profile: PolicyProfile): { escalation: ProfileEscalation } | undefined {
   if (profile === 'danger-full') return undefined
   return { escalation: new ProfileEscalation(profile) }
+}
+
+/**
+ * 终端确认通道（spec/agent-complete.md G4）：有 tty 才可用，无 tty 返回 undefined——
+ * 保持 fail-safe（无通道 → policy ask 拒绝、escalate 不暴露给模型）。
+ * 问答语义同 chat：y/yes 放行，空/n/no 拒，无法识别则重问；EOF/中断 → 拒（不炸）。
+ * readline 惰性创建：只在真要确认时占用 stdin（run 单发场景不需要常驻）。
+ */
+export function createConfirmChannel(opts: {
+  isTTY: boolean
+  /** 注入问答（测试）；缺省用真 readline。 */
+  question?: (prompt: string) => Promise<string>
+}): ((question: string) => Promise<boolean>) | undefined {
+  if (!opts.isTTY) return undefined
+  return async (question: string): Promise<boolean> => {
+    let ask = opts.question
+    let close: (() => void) | undefined
+    if (!ask) {
+      const rl = createInterface({ input: process.stdin, output: process.stdout })
+      ask = (p: string) => rl.question(p)
+      close = () => rl.close()
+    }
+    try {
+      for (;;) {
+        const line = await ask(`${question} [y/N] `)
+        const t = line.trim().toLowerCase()
+        if (t === 'y' || t === 'yes') return true
+        if (t === '' || t === 'n' || t === 'no') return false
+      }
+    } catch {
+      return false // EOF/中断 → 拒（fail-safe 偏拒）
+    } finally {
+      close?.()
+    }
+  }
+}
+
+export interface SessionSetup {
+  llm: LlmClient
+  decision: Context
+  profile: PolicyProfile
+  /** 低档起步的运行时升级器（danger-full 时 undefined——无需升级）。 */
+  escalation?: ProfileEscalation
+  /** policy 消费的可变 profile 读取器（escalation 提升后反映新档）。 */
+  getProfile: () => PolicyProfile
+  memory: MemoryStores
+  assembly: ToolAssembly
+  logFile: string
+  sessionId: string
+  /** 确认通道（无 tty 时 undefined）。调用方传给 runner 的 askUser。 */
+  confirm?: (question: string) => Promise<boolean>
+}
+
+/**
+ * 会话装配（run/tui 共用，spec/agent-complete.md G4）：policy + guardian + escalation + 工具一处收口。
+ *
+ * 此前三入口（chat/run/tui）各自内联装配而漂移——`escalate` 工具只在 chat 注册，
+ * run/tui 在低档 profile 下 ask 类动作**永远无法升级、直接拒**。收口后不可能再漏。
+ *
+ * escalate 注册条件：低档 profile **且有确认通道**——无通道等于无人可审批，暴露给模型只会空转
+ * （对齐 ask_user_question 的「无通道=模型不可见」先例）。
+ */
+export async function setupSession(input: {
+  cwd: string
+  /** 额外环境（覆盖 .env 与 process.env；测试注入用）。 */
+  env?: Record<string, string | undefined>
+  sessionId: string
+  confirm?: (question: string) => Promise<boolean>
+}): Promise<SessionSetup> {
+  const cwd = input.cwd
+  const env: Record<string, string | undefined> = { ...process.env, ...loadDotEnv(join(cwd, '.env')), ...input.env }
+  const config = loadLlmConfig(env)
+  const llm = new LlmClient(config)
+  const decision = new Context()
+  const profile = parseProfileEnv(env)
+  const esc = setupEscalation(profile)
+  const getProfile = (): PolicyProfile => esc?.escalation.profile ?? profile
+  applyDefaultPolicy(decision, cwd, { profile, getProfile })
+  applyGuardian(decision, llm)
+
+  const memory = await restoreMemoryStores(cwd)
+  const assembly = await assembleTools({ cwd, env, memory })
+  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe)
+  // escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）
+  if (esc && input.confirm) {
+    assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
+  }
+  const ts = Date.now()
+  return {
+    llm,
+    decision,
+    profile,
+    ...(esc ? { escalation: esc.escalation } : {}),
+    getProfile,
+    memory,
+    assembly,
+    logFile: makeNewSessionLogFile(cwd, ts),
+    sessionId: input.sessionId,
+    ...(input.confirm ? { confirm: input.confirm } : {}),
+  }
 }
 
 /**
