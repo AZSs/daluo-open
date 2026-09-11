@@ -162,6 +162,13 @@
   - 修 ①：`spawnPeer` → `Promise<string>`；`spawnTeammate` 返回首轮回复；`createRunPeer` 透传 `result.reply`；`spawn_teammate` 工具回显「成员回复」
   - 修 ②：`TeamService.getInbox(name)`（只返 target=name，FIFO）+ 新工具 `read_messages`（第 7 个）；`TEAM_PROMPT` 引导「定期读一次」
   - 6 + 3 用例；变异验证：getInbox 不按 target 过滤 → 转红；spawnTeammate 丢回复 → 转红
+- [x] **修 PEERS_DIR ENOENT 脆弱点**（真实组队审查中 3 个成员全因此启动失败）
+  - 失败模式**精确复现**：`EventLog.restore` 对不存在文件静默返回空会话（不报错），**首次 `append` 才 `open`** → 父目录不存在即抛 `ENOENT`，报错字符串与真实日志逐字一致
+  - **诚实说明**：原始触发条件未复现（单发/连发/真 CLI 均正常，`mkdirSync` 就在路径上），故不编造根因。采取的是**消除这一整类脆弱性**而非修补某个时序
+  - 修法：写盘层加 `openForAppend`——open 遇 ENOENT 补建父目录重试一次。放在存储层而非调用方，因为「给我一个路径就能写进去」是存储层的责任，靠调用方记得 mkdir 必然有漏网的
+  - 同源脆弱性一并修：`memory.ts` 的 `writeEventLine` 同样自愈（独立实现、同样的坑）
+  - 2 + 1 用例；变异验证：去掉自愈 → 2 条转红
+
 
 ### CLI / 产品
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善

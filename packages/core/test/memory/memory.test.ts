@@ -240,3 +240,15 @@ describe('secret 脱敏（spec/a4-memory.md Phase 5）', () => {
     expect(m.state.facts.has('k')).toBe(false) // 未落盘
   })
 })
+
+describe('父目录缺失自愈（与 session 存储层同源脆弱性）', () => {
+  it('remember 到父目录不存在的路径 → 补建目录后落盘成功', async () => {
+    const file = join(await tempDir(), 'no-such-dir', 'deep', 'memory.jsonl')
+    const m = await MemoryLog.restore(file)
+    await m.remember({ key: 'k', content: 'v' })
+    expect(m.state.facts.get('k')?.content).toBe('v')
+    // 真落盘：重新 restore 读得回
+    const reopened = await MemoryLog.restore(file)
+    expect(reopened.state.facts.get('k')?.content).toBe('v')
+  })
+})

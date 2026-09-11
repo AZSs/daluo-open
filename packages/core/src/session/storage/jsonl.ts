@@ -3,7 +3,8 @@
  * 三原则①的落盘侧：append-only JSONL 是唯一事件日志。
  * 纯文件读写：事件 ↔ JSONL 文件，不管理 session 目录/不 mkdir/不写批。
  */
-import { open, readFile } from 'node:fs/promises'
+import { mkdir, open, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import { SessionEvent } from '../event/schema.ts'
 import type { SessionEvent as SessionEventType } from '../event/schema.ts'
@@ -32,9 +33,30 @@ export function serializeEvent(event: SessionEventType): string {
   return JSON.stringify(event) + '\n'
 }
 
+/**
+ * 以 append 模式打开（`a+`：读以检测结尾换行，见 torn tail 隔离）。
+ *
+ * **父目录缺失自愈**：`restore` 对不存在的文件静默返回空会话，**首次 `append` 才 `open`**——
+ * 若父目录不存在，这里会抛 `ENOENT`，而错误发生在「写第一个事件」这种与目录无关的地方，
+ * 极难归因（真实组队审查中 3 个成员全部这样失败，报错只有一句 ENOENT）。
+ * 故 open 失败且原因为 ENOENT 时补建父目录重试一次。
+ *
+ * 这不违反本层「不管理 session 目录」的约定：它不决定目录**布局**（命名/列举仍在上层），
+ * 只保证「给我一个路径，我就能写进去」。
+ */
+async function openForAppend(file: string) {
+  try {
+    return await open(file, 'a+')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    await mkdir(dirname(file), { recursive: true })
+    return await open(file, 'a+')
+  }
+}
+
 /** 追加一个事件到 JSONL 文件末尾（append-only + fsync；空文件先写版本头；写失败回滚到写前）。 */
 export async function appendEvent(file: string, event: SessionEventType): Promise<void> {
-  const handle = await open(file, 'a+') // a+ 读以检测结尾换行（torn tail 隔离，见下）
+  const handle = await openForAppend(file)
   const before = await handle.stat()
   let success = false
   try {

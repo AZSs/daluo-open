@@ -4,7 +4,8 @@
  * 的 fold 投影 key→latest——不是会话日志（无 sessionId），同是「JSONL append-only 唯一真相 + fold 推导」。
  * 契约独立于 SessionEvent（项目级语义与会话真相分离，会话契约防线不动）。
  */
-import { open, readFile } from 'node:fs/promises'
+import { mkdir, open, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import { z } from 'zod'
 import { DALUO_FORMAT_VERSION, parseVersionHeader } from '../session/storage/jsonl.ts'
@@ -120,9 +121,17 @@ function versionHeader(): string {
   return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
 }
 
-/** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。 */
+/** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。
+ * 父目录缺失自愈：open 遇 ENOENT 则补建目录重试（同 session 存储层——见 jsonl.ts openForAppend）。 */
 async function writeEventLine(file: string, line: string): Promise<void> {
-  const handle = await open(file, 'a')
+  let handle
+  try {
+    handle = await open(file, 'a')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    await mkdir(dirname(file), { recursive: true })
+    handle = await open(file, 'a')
+  }
   const before = await handle.stat()
   let success = false
   try {
