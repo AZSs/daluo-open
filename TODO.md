@@ -192,9 +192,26 @@
   - 向后兼容：`appendEvent` 的 `expected` 为可选——不传保持旧行为（强制校验在 `EventLog` 层）
   - 3 用例（storage 2 + EventLog E2E 1）；变异验证：去掉 EventLog 层校验 / 去掉 storage 层比对 → 各自转红
   - 全量 909 通过，**无误伤**（先确认了校验不会破坏既有写入路径）
+- [ ] **同步 spawn + 成员无预算 → Lead 可能无限阻塞**（第 4 次重跑实证，非推演）
+  - 现象：`daluo-auditor` 成员连续工作 **24 分钟**（213 次工具调用：read 36 / grep 27 / bash 37 / write 24 / edit 2），期间 `spawn_teammate` **同步阻塞** Lead，Lead 全程等待
+  - 它的工作是**有效的**（写探针测试 → 跑 vitest → 看结果 → 再改，做到 probe12）——问题不是「卡死」，是**没有任何预算/时限**
+  - 缺口：member 无 token/时间/工具调用数预算；`spawn_teammate` 无超时；无 `wait_agent` 让 Lead 能「先干别的再收」
+  - 这是 dsh 对比报告 M11（无 `TeamActivity`/`wait_agent`）缺口的**具体后果**——不是理论问题
+  - 建议方向：给 member 加预算（对齐 subagent 的 MAX_STEPS 思路）+ spawn 支持异步（对齐 `subagent run_in_background` 的既有模式）
 - [x] **成员「卡住」的结论已修正**（我先前判断有误）
   - 初始判断「静默卡死」**不成立**：LLM 超时 120s + `maxRetries=2`（最坏约 6 分钟），而观察到的静默 ≈ 2 分钟——**恰在超时边界**，极可能是超时重试循环，本该自行恢复或失败
   - 教训：判断「卡死」需长于「超时×重试」的最坏窗口，否则会把正常的重试等待误判为死锁
+
+- [x] **修 B1–B5：team 写操作收敛到串行执行体（真 CAS）**（审计探针逐条实测复现）
+  - 病根：所有变更都是 **check-then-act**（读 fold 态 → 判断 → append），而 `tool-dispatch` 用 `Promise.all` **并行**执行同批工具调用 → 两个并发变更读到**同一份旧状态**
+  - 实测后果：并发建任务撞 id **静默丢数据**（两条都报 `task-1`，日志只剩一条）/ CAS 同 revision **双成功**（两个成员都以为自己拿到了任务）/ `maxTasks`·`maxMembers` 被突破 / `set_dependencies` 互指**造环后永久死锁**（claim 恒被拒、delete 恒被拒，跨进程进日志不能自愈）/ 同名并发 spawn **写坏 peer 文件**（会话永久不可续写）
+  - 修法：`TeamService.serialize`——所有写方法走单条串行链，「读-校验-写」成为**原子段**（对齐 dsh `TeamJournal.transact`）。此前只串行了 `append`（seq 不撞），但**校验在串行段外**，故 CAS 是假的
+  - **重入保护**：`spawnTeammate` 在段内 `await spawnPeer`，peer 内部会再调 `sendMessage`/`createTask`——重新排队就排在正被自己占着的链后 → **自我死锁**（E2E 实测 5s 超时）。加 `inWrite` 标记让重入直接执行（语义上本就属同一原子段）
+  - 6 用例（B1/B1b/B2/B3/B4/B5）；变异验证：去掉串行 → 6 条全转红
+- [x] **修 B10：restore 校验 seq 单调**（审计探针实测）
+  - 病根：`EventLog.append` 有 seq 校验，但 `loadEvents`/`restore` **只做 zod schema 校验**——`[1,2,1,2]` 这类并发写坏的日志能正常 restore、投影也正常，之后**每条 append 都抛「seq 不单调」** → 会话「**能读不能续写**」，且故障延后到下一次交互才爆
+  - 修法：`loadEvents` 加 seq 严格递增校验，读取时 fail loud
+  - 2 用例；正常递增日志不误伤
 
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。以下按「真缺陷」与「对齐增量」分组。

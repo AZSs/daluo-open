@@ -161,7 +161,7 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 - **嵌套 Team**（扁平花名册）
 - **跨进程 mailbox**（dsh 明确不做：process-local only + target-side 去重，非跨进程 exactly-once）
 - **`wait_agent` / `interrupt_agent` / provisioning 崩溃对账**（下一期）
-- **议会审议**（Tianshu 形态；用户决策本期不做）
+- ~~**议会审议**（Tianshu 形态；用户决策本期不做）~~ —— **决策变更（2026-09-11）**：原「本期不做」的前提是「team 未实现」；team 已落地并对齐 dsh，故议会审议改为 **team 的**新增协作模式**（非替代）**，见「演进」节。
 
 ## Testing 判据
 

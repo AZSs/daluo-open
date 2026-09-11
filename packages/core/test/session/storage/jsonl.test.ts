@@ -228,3 +228,28 @@ describe('日志文件被外部非法替换 → fail loud（防内存/磁盘分�
     expect(await loadEvents(file)).toHaveLength(4)
   })
 })
+
+describe('loadEvents 校验 seq 单调唯一（审计 B10）', () => {
+  it('seq 重复/回退的日志 → 拒（此前「能读不能续写」）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-seq-check-'))
+    dirs.push(base)
+    const file = join(base, 's.jsonl')
+    // 人工造坏日志：seq 1,2,1,2（并发写坏的真实形态）
+    const rows = [
+      { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' },
+      { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'a' },
+      { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:02.000Z', type: 'message/user', content: 'b' },
+    ]
+    await writeFile(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+    await expect(loadEvents(file)).rejects.toThrow(/seq/i)
+  })
+
+  it('正常递增日志照常读（不误伤）', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'daluo-seq-ok-'))
+    dirs.push(base)
+    const file = join(base, 's.jsonl')
+    await appendEvent(file, { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    await appendEvent(file, { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'hi' })
+    expect(await loadEvents(file)).toHaveLength(2)
+  })
+})
