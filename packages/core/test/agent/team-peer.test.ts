@@ -1,9 +1,30 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
-import { canSpawnTeam, createRunPeer, peerLogFile, seatLogFileIn, TEAM_MAX_DEPTH } from '../../src/agent/team/peer.ts'
+import {
+  canSpawnTeam,
+  createRunPeer,
+  peerLogFile,
+  peerLogFileIn,
+  projectKeyOf,
+  seatLogFileIn,
+  setPeersDir,
+  TEAM_MAX_DEPTH,
+  tempPeersDirIn,
+} from '../../src/agent/team/peer.ts'
 import type { TeamServiceOptions } from '../../src/agent/team/service.ts'
+
+/** 本文件专属的 peer 基目录——createRunPeer 会 mkdirSync，隔离到临时目录才不碰全局 PEERS_DIR。 */
+const base = join(tmpdir(), 'daluo-team-peer-test')
+
+beforeEach(() => { setPeersDir(base) })
+afterEach(async () => {
+  setPeersDir(undefined)
+  await rm(base, { recursive: true, force: true })
+})
 
 /**
  * peer 执行器（spec/agent-team.md 决策 7）：对等成员的会话执行 + teamDepth 防递归。
@@ -106,6 +127,62 @@ describe('createRunPeer（下传深度 + 保留团队能力）', () => {
   })
 })
 
+describe('临时成员会话按项目分桶（决策 29：跨项目不泄漏）', () => {
+  it('同项目 + 同名 → 同路径（唤醒续跑仍可寻址）', () => {
+    expect(peerLogFileIn('/proj/a', 'reviewer')).toBe(peerLogFileIn('/proj/a', 'reviewer'))
+    expect(peerLogFileIn('/proj/a', 'reviewer')).toMatch(/reviewer\.jsonl$/)
+  })
+
+  it('★ 不同项目 + 同名 → 不同路径（否则两项目的 reviewer 共用一份会话）', () => {
+    expect(peerLogFileIn('/proj/a', 'reviewer')).not.toBe(peerLogFileIn('/proj/b', 'reviewer'))
+  })
+
+  it('同名不同目录的项目不互撞（按绝对路径，不是 basename）', () => {
+    expect(peerLogFileIn('/work/api', 'x')).not.toBe(peerLogFileIn('/home/me/api', 'x'))
+  })
+
+  it('相对路径与绝对路径指同一目录 → 同路径（哈希前 resolve）', () => {
+    expect(projectKeyOf('.')).toBe(projectKeyOf(process.cwd()))
+    expect(peerLogFileIn('.', 'x')).toBe(peerLogFileIn(process.cwd(), 'x'))
+  })
+
+  it('项目键是 12 位 hex（可安全作目录名）；会话落在该桶内', () => {
+    expect(projectKeyOf('/a/b')).toMatch(/^[0-9a-f]{12}$/)
+    expect(dirname(peerLogFileIn('/proj', 'x'))).toBe(tempPeersDirIn('/proj'))
+  })
+
+  it('名字含分隔符/`..` → 归一化（不逃逸出项目桶）', () => {
+    expect(dirname(peerLogFileIn('/proj', '../evil'))).toBe(tempPeersDirIn('/proj'))
+    expect(peerLogFileIn('/proj', 'a/b')).toBe(join(tempPeersDirIn('/proj'), 'a_b.jsonl'))
+  })
+
+  it('setPeersDir 覆盖的是**基目录**——项目分桶仍在其下（测试隔离不丢隔离性）', () => {
+    setPeersDir(join('/tmp', 'iso'))
+    try {
+      expect(peerLogFileIn('/proj', 'x')).toBe(join('/tmp', 'iso', projectKeyOf('/proj'), 'x.jsonl'))
+    } finally {
+      setPeersDir(undefined)
+    }
+  })
+
+  it('createRunPeer：注入 tempLogFile → 临时成员走它；席位仍走 seatLogFile', async () => {
+    const seen: { kind: string; logFile: string }[] = []
+    const runPeer = createRunPeer({
+      depth: 0,
+      seatLogFile: (a) => join(base, 'seats', a),
+      tempLogFile: (n) => peerLogFileIn('/proj', n),
+      run: async (i) => {
+        seen.push({ kind: i.kind, logFile: i.logFile })
+        return 'ok'
+      },
+    })
+    await runPeer('借用工', 'p', 'fresh', undefined, undefined, 'temp')
+    await runPeer('元始天尊', 'p', 'fresh', undefined, undefined, 'seat')
+    expect(seen[0]).toEqual({ kind: 'temp', logFile: peerLogFileIn('/proj', '借用工') })
+    expect(seen[1]).toEqual({ kind: 'seat', logFile: join(base, 'seats', '元始天尊') })
+  })
+})
+
 describe('席位会话落点（决策 28：跨进程持久）', () => {
   it('seatLogFileIn：项目级 `.daluo/seats/<authority>.jsonl`', () => {
     expect(seatLogFileIn('/proj', 'exp')).toBe(join('/proj', '.daluo', 'seats', 'exp.jsonl'))
@@ -116,11 +193,11 @@ describe('席位会话落点（决策 28：跨进程持久）', () => {
     expect(seatLogFileIn('/proj', '../evil')).not.toContain('..')
   })
 
-  it('createRunPeer：kind=seat → 装配方注入的席位路径；temp/未传 → PEERS_DIR（tmpdir）', async () => {
+  it('createRunPeer：kind=seat → 装配方注入的席位路径；temp/未传 → 基目录（tmpdir）', async () => {
     const seen: { kind: string; logFile: string }[] = []
     const runPeer = createRunPeer({
       depth: 0,
-      seatLogFile: (a) => seatLogFileIn('/proj', a),
+      seatLogFile: (a) => join(base, 'seats', a),
       run: async (i) => {
         seen.push({ kind: i.kind, logFile: i.logFile })
         return 'ok'
@@ -129,12 +206,12 @@ describe('席位会话落点（决策 28：跨进程持久）', () => {
     await runPeer('元始天尊', 'p', 'fresh', undefined, undefined, 'seat')
     await runPeer('borrow-1', 'p', 'fresh', undefined, undefined, 'temp')
     await runPeer('legacy', 'p', 'fresh') // 未传 kind（既有调用方）→ 按临时处理
-    expect(seen[0]).toEqual({ kind: 'seat', logFile: seatLogFileIn('/proj', '元始天尊') })
+    expect(seen[0]).toEqual({ kind: 'seat', logFile: join(base, 'seats', '元始天尊') })
     expect(seen[1]!.logFile).toBe(peerLogFile('borrow-1'))
     expect(seen[2]!.logFile).toBe(peerLogFile('legacy'))
   })
 
-  it('未注入 seatLogFile → 席位也回落到 PEERS_DIR（既有调用方行为不变）', async () => {
+  it('未注入 seatLogFile → 席位也回落到基目录（既有调用方行为不变）', async () => {
     const seen: string[] = []
     const runPeer = createRunPeer({
       depth: 0,

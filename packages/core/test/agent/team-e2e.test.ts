@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
+import { peerLogFileIn, setPeersDir } from '../../src/agent/team/peer.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 
 /**
@@ -125,7 +125,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
     await decision.fiber.dispose()
   })
 
-  it('peer 的会话独立（PEERS_DIR 按名寻址），team 事件仍落 Root 日志', async () => {
+  it('peer 的会话独立（临时成员按项目分桶 + 按名寻址），team 事件仍落 Root 日志', async () => {
     const dir = await tempDir()
     setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
     const logFile = join(dir, 'lead.jsonl')
@@ -139,10 +139,11 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
     const decision = new Context()
     await new AgentRunner().run({
       prompt: '派个成员', sessionId: 'lead_2', logFile, llm, decision, enableTeam: true,
+      env: { cwd: dir }, // 项目落点（决策 29 的分桶键由此来）
     })
 
     // peer 会话按名寻址且独立：PEER_TASK_TEXT 只在 peer log，不进 Root log 消息流
-    const peerLog = await EventLog.restore(peerLogFile('reviewer'))
+    const peerLog = await EventLog.restore(peerLogFileIn(dir, 'reviewer'))
     expect(peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === 'PEER_TASK_TEXT')).toBe(true)
 
     const rootLog = await EventLog.restore(logFile)
@@ -151,6 +152,43 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
     expect(rootLog.state.team.members.map((m) => m.name)).toEqual(['reviewer'])
 
     await decision.fiber.dispose()
+  })
+
+  it('**项目隔离 E2E**：两个项目里的同名成员不共用会话（跨项目上下文不泄漏）', async () => {
+    const base = await tempDir()
+    setPeersDir(join(base, 'peers')) // 同一个基目录——分桶若失效，两次 run 必然撞同一文件
+    const projA = await tempDir()
+    const projB = await tempDir()
+
+    const runOnce = async (cwd: string, prompt: string, sessionId: string): Promise<void> => {
+      const { llm } = sequencedLlm([
+        { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'reviewer', prompt })] },
+        { content: '成员干完了' },
+        { content: '主汇总' },
+      ])
+      const decision = new Context()
+      await new AgentRunner().run({
+        prompt: '派个成员', sessionId, logFile: join(cwd, `${sessionId}.jsonl`), llm, decision,
+        enableTeam: true, env: { cwd },
+      })
+      await decision.fiber.dispose()
+    }
+
+    await runOnce(projA, 'A 项目的机密任务', 'lead_a')
+    await runOnce(projB, 'B 项目的机密任务', 'lead_b')
+
+    // 分桶键不同 → 两个独立会话文件（同名 reviewer，但各归各项目）
+    expect(peerLogFileIn(projA, 'reviewer')).not.toBe(peerLogFileIn(projB, 'reviewer'))
+
+    // ★ 核心：A 的会话里读不到 B 的任务文本，反之亦然（分桶失效时这里必红）
+    const logA = await EventLog.restore(peerLogFileIn(projA, 'reviewer'))
+    const logB = await EventLog.restore(peerLogFileIn(projB, 'reviewer'))
+    const textsA = logA.snapshot().filter((e) => e.type === 'message/user').map((e) => e.content)
+    const textsB = logB.snapshot().filter((e) => e.type === 'message/user').map((e) => e.content)
+    expect(textsA).toContain('A 项目的机密任务')
+    expect(textsA).not.toContain('B 项目的机密任务')
+    expect(textsB).toContain('B 项目的机密任务')
+    expect(textsB).not.toContain('A 项目的机密任务')
   })
 
   it('**深度闸 E2E**：peer 无 spawn_teammate 工具 → 调用得未注册 error（不能再组队）', async () => {

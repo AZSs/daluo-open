@@ -132,7 +132,7 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 **防线是结构性的，不是运行期拒绝**：超深时 `spawn_teammate` **根本不注册**——模型看不到该工具，而不是调用后被 TeamService 拒。理由：运行期拒绝依赖模型把 caller 传对才触发，而「工具不存在」对模型是硬事实（对齐 `subagent` 的既有做法——子代理无 subagent 工具）。TeamService 的 `TEAM_LEAD_REQUIRED` 是**第二道**防线，两道并存，不互相替代。
 
-**peer 会话按名寻址**：peer 的 logFile 由**成员名**派生（`PEERS_DIR/<name>.jsonl`，非 randomUUID）——同名 = 同一会话，跨 run 续跑回到同态、可被 `send_message` 投递后唤醒。这是与 subagent（`sub-<uuid>`，一次性）的关键差别。目录用 `tmpdir`，**进程内可寻址，不宣称跨进程持久**（跨进程 session/mailbox 见 Out of Scope）。
+**peer 会话按名寻址**：peer 的 logFile 由**成员名**派生（`PEERS_DIR/<项目键>/<name>.jsonl`，非 randomUUID）——同名 = 同一会话，跨 run 续跑回到同态、可被 `send_message` 投递后唤醒。这是与 subagent（`sub-<uuid>`，一次性）的关键差别。目录用 `tmpdir` 且**按项目分桶**（决策 29：同名不跨项目互撞），**进程内可寻址，不宣称跨进程持久**（跨进程 session/mailbox 见 Out of Scope）。
 
 **深度经 run 传递**：`RunInput.teamDepth` 由装配方传入，peer 执行时 `teamDepth + 1` 下传。缺省 0 → 现有调用方（CLI/chat/server）行为不变。
 
@@ -472,13 +472,29 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | 谁 | 落点 | 理由 |
 |---|---|---|
 | **席位**（`kind='seat'`） | **`<项目>/.daluo/seats/<authority>.jsonl`**（注入式路径，与主会话同处项目 `.daluo/`） | 常设编制：跨场/跨进程唤醒复用，上下文需要积累 |
-| **临时成员**（`kind='temp'`） | `PEERS_DIR`（`tmpdir()`，**不变**） | 「用完散伙」（`released`）——持久化只会攒垃圾 |
+| **临时成员**（`kind='temp'`） | `PEERS_DIR/<项目键>/<name>.jsonl`（`tmpdir()`，**按项目分桶**——决策 29） | 「用完散伙」（`released`）——持久化只会攒垃圾；但仍须项目隔离 |
 
 **接缝**：`kind` 由 `TeamService` 沿 `spawnPeer` 下传（第 6 参）；会话路径由装配方注入（`RunPeerDeps.seatLogFile`，runner 用 `seatLogFileIn(cwd, authority)`）——**core 不认识项目目录**（与 `daluoDirOf` 在 CLI 层同理）。`verifyPromptPersisted` 探针也带 `kind`（否则会去错的路径读回）。
 
 **跨进程可恢复**：席位会话是普通 JSONL（`EventLog.restore` 读回）——新进程按名拿到同一文件、同一席位上下文。测试用**全新实例读磁盘**验证（非复用内存态）。
 
-**不做**：跨进程 **mailbox** 仍 Out of Scope（dsh 亦 process-local）；**临时成员**的跨项目隔离（其落点仍是全局 tmpdir，不同项目的同名成员理论上会撞——独立议题，见 TODO）。
+**不做**：跨进程 **mailbox** 仍 Out of Scope（dsh 亦 process-local）。
+
+### 29. 临时成员会话按项目分桶（跨项目同名不互撞）
+
+**问题**（TODO P3 顺带发现）：席位已项目化，但**临时成员**会话仍落全局 `PEERS_DIR/<name>.jsonl`。peer 按**名字**寻址（`reviewer` 恒得同一会话，这是「唤醒续跑」的前提），于是两个不同项目里各自的 `reviewer` 会读写**同一份会话文件**——B 项目能看到 A 项目的任务文本，**跨项目上下文泄漏**。subagent 无此问题（会话 id 是一次性 UUID，天然唯一）；peer 按名寻址就必须显式补上「哪个项目」这一维。
+
+**修法**：临时成员会话落点改为 `PEERS_DIR/<项目键>/<name>.jsonl`——仍在 `tmpdir`（用完散伙，不往项目目录攒垃圾），只在 tmpdir 下按项目分桶。
+
+| 项 | 取值 | 理由 |
+|---|---|---|
+| 项目键 | `sha1(resolve(项目目录))` 前 12 hex（`projectKeyOf`） | 跨进程稳定；用**绝对路径**而非 basename——`/work/api` 与 `/home/me/api` 同名不同项目，不得互撞 |
+| 解析入口 | `peerLogFileIn(项目目录, 名)`；装配置为 `RunPeerDeps.tempLogFile`（runner 注入 `peerLogFileIn(cwd, name)`） | 与决策 28 的 `seatLogFile` 同构——**core 不认识项目目录**，由装配方注入 |
+| `peerLogFile(name)` | 保留为**无项目上下文回落**（未注入解析器 / 测试） | 显式标注「全局共享，不得用于生产装配」，避免悄悄退回旧行为 |
+
+**边界（刻意不做）**：同一项目内**不同 Lead 会话**仍共用同名临时成员会话（点名寻址跨会话可寻址是设计意图；跨项目才是泄漏）。跨进程 **mailbox** 仍 Out of Scope。
+
+**测试判据**：同项目同名 → 同路径 · 同名不同目录项目 → 不同路径 · `setPeersDir` 覆盖的是**基目录**（分桶仍在其下，测试隔离不失真）· `tempLogFile` 注入生效 · **E2E**：两个项目各跑一次同名成员 → 两份会话互不含对方 prompt（去掉分桶即红——已实测）。
 
 ## 工具（核心闭环 13 个）
 
@@ -538,5 +554,6 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
 - **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
 - **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变
-- **席位持久**：`seatLogFileIn` 路径形如 `<项目>/.daluo/seats/<authority>.jsonl` · 含分隔符/`..` 的名字归一化不逃逸 · `kind='seat'` 走注入路径、`temp`/未传走 PEERS_DIR · 未注入 seatLogFile 时回落 PEERS_DIR（既有行为不变）· **E2E**：议会跑完 → 席位会话真在**项目目录**下且**全新实例可 restore**（含 prompt）
+- **席位持久**：`seatLogFileIn` 路径形如 `<项目>/.daluo/seats/<authority>.jsonl` · 含分隔符/`..` 的名字归一化不逃逸 · `kind='seat'` 走注入路径、`temp`/未传走注入的 `tempLogFile` · 未注入解析器时回落 `peerLogFile`（既有行为不变）· **E2E**：议会跑完 → 席位会话真在**项目目录**下且**全新实例可 restore**（含 prompt）
+- **临时成员项目分桶**：同项目同名 → 同路径（唤醒可寻址）· 不同项目同名 → 不同路径 · 同名不同目录的项目不互撞（按绝对路径哈希）· 项目键 12 位 hex 可作目录名 · 名字含分隔符/`..` 不逃逸出桶 · `setPeersDir` 覆盖基目录后分桶仍在其下 · `createRunPeer` 注入 `tempLogFile` 生效 · **E2E**：两项目各跑同名成员 → 两份会话互不含对方 prompt
 - **E2E（mock LLM）**：Lead spawn 两 peer → 互相发消息 → 共同认领任务 → Lead 收结果

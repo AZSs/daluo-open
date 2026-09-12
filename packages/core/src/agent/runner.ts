@@ -33,7 +33,7 @@ import { RepeatCallTracker } from './repeat-reminder.ts'
 import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
-import { createRunPeer, peerLogFile, seatLogFileIn } from './team/peer.ts'
+import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
 import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
@@ -278,8 +278,11 @@ export class AgentRunner {
       const depth = input.teamDepth ?? 0
       const teamName = input.teamName ?? LEAD_NAME
       // 席位会话的项目级落点（决策 28）：跨进程持久——常设编制不该每重启一次忘光。
-      // 临时成员仍走 PEERS_DIR(tmpdir)——用完散伙，持久化只会攒垃圾。
-      const seatLogFile = (authority: string): string => seatLogFileIn(input.env?.cwd ?? process.cwd(), authority)
+      // 临时成员留在 tmpdir（用完散伙，不往项目里攒垃圾），但**按项目分桶**（决策 29）：
+      // peer 按名寻址，共用一个全局目录会让两个项目里的同名成员读写同一份会话（上下文泄漏）。
+      const projectDir = input.env?.cwd ?? process.cwd()
+      const seatLogFile = (authority: string): string => seatLogFileIn(projectDir, authority)
+      const tempLogFile = (name: string): string => peerLogFileIn(projectDir, name)
       let bound = input.teamService
       if (!bound) {
         // 延迟绑定：runPeer 闭包引用 service，而 service 的构造又需要 spawnPeer——互为依赖。
@@ -287,6 +290,7 @@ export class AgentRunner {
         const runPeer = createRunPeer({
           depth,
           seatLogFile,
+          tempLogFile,
           run: async ({ name, prompt, depth: peerDepth, logFile, model, signal, kind }) => {
             const service = bound
             if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
@@ -341,8 +345,8 @@ export class AgentRunner {
           // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：**从磁盘重读** peer 会话，
           // 确认初始 prompt 真在里面——不信任内存态，防「说 active 了但 prompt 没落盘」。
           verifyPromptPersisted: async (name, prompt, kind) => {
-            // 席位与临时成员会话落点不同（决策 28）——探针须按 kind 去对应路径读
-            const peerLog = await EventLog.restore(kind === 'seat' ? seatLogFile(name) : peerLogFile(name))
+            // 席位与临时成员会话落点不同（决策 28/29）——探针须按 kind 去对应路径读
+            const peerLog = await EventLog.restore(kind === 'seat' ? seatLogFile(name) : tempLogFile(name))
             return peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === prompt)
           },
         })
