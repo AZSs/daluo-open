@@ -42,5 +42,6 @@ export {
   DISMISS_MEMBER,
   TEAM_TASK_CREATE,
   TEAM_TASK_LIST,
+  TEAM_TASK_GET,
   TEAM_TASK_UPDATE,
 } from '../team/names.ts'

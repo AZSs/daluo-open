@@ -43,7 +43,7 @@ export interface FoldedTeam {
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
   messages: { id: string; senderId: string; senderName: string; targetId: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
-  tasks: { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }[]
+  tasks: { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }[]
   /**
    * 投影期发现并**拒绝应用**的语义违规（空 = 投影可信）。
    *

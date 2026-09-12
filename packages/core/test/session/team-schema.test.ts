@@ -381,3 +381,19 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
     expect(s.team.failures).toHaveLength(1)
   })
 })
+
+describe('任务 description 契约（对齐 dsh subject/description 双段）', () => {
+  const ev = (over: Record<string, unknown>) =>
+    SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 0, ...over } })
+
+  it('description 缺省为 `\'\'`（加字段前的旧事件 parse 后视为未写）', () => {
+    const e = ev({})
+    expect(e.type === 'team/task' && e.task.description).toBe('')
+  })
+
+  it('显式 description 投影进任务板', () => {
+    const s = foldSession([ev({ description: '完整细节' })])
+    expect(s.team.tasks[0]!.description).toBe('完整细节')
+    expect(s.team.failures).toEqual([])
+  })
+})

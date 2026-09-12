@@ -375,6 +375,12 @@
 > - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
 > - **P3 增量**：~~动作面（`release`/`reopen`/`edit`）~~ **✅ 已做** · ~~`interrupt_agent`~~ **✅ 已做**（2026-09-12，P3 亦清空；仅剩 `provisioning 崩溃对账` 为下一期）
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
+- [x] **任务文本双段 `subject` + `description`（T7 另一半）** — ✅ 已实现（2026-09-12）：对齐 dsh `types.ts:78` + `task-board.ts:63,149-158`
+  - 契约 `TeamTaskSchema.description`（缺省 `''` 兼容旧事件）；`edit` 并入 description（三项至少一项）
+  - `team_task_create` 的 subject 与 description **都必填**（≤200 / ≤16384，对齐 dsh `requiredText`）
+  - **新增 `team_task_get`**（dsh 有）：列表里 description **截断 120 字符**（上限 16k 全渲染会灌爆 context），要全文用 get
+  - 分层说明：dsh 在命令层强制，daluo 的输入校验统一在工具层（与 subject/name/prompt 一致）
+  - 测试 +13（工具 4 / schema 2 / service 2 / 既有调用点补 description）；spec 决策 23 同步
 - [x] **依赖图/作用域校验细节对齐 dsh**（2026-09-12，实读 `task-graph.ts` / `validation.ts`）
   - **duplicate blocker 拒**（`TEAM_INVALID_ARGUMENT`，对齐 dsh `task-graph.ts:40-42`）——此前 create / set_dependencies 静默接受重复前置（不影响环检测，却让 `blockedBy` 失去集合语义）
   - **`writeScope` 前导 `./` 只剥一次**（对齐 dsh `validation.ts:27` 的 `^\.\//`）：`././a` 剥后剩 `.` 段 → 拒，不再层层宽容

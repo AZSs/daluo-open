@@ -55,6 +55,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
       'send_message',
       'spawn_teammate',
       'team_task_create',
+      'team_task_get',
       'team_task_list',
       'team_task_update',
       'wait_agent',
@@ -69,7 +70,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -159,14 +160,14 @@ describe('list_agents', () => {
 describe('team_task_*', () => {
   it('create → 任务进看板（pending 无主）', async () => {
     const { call, service } = await setup()
-    const r = await call('team_task_create', { subject: '写文档' })
+    const r = await call('team_task_create', { description: '任务细节', subject: '写文档' })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]).toMatchObject({ subject: '写文档', status: 'pending' })
   })
 
   it('list 渲染任务（含 revision，供 CAS 用）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: '写文档' })
+    await call('team_task_create', { description: '任务细节', subject: '写文档' })
     const r = await call('team_task_list', {})
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('写文档')
@@ -175,7 +176,7 @@ describe('team_task_*', () => {
 
   it('update claim（CAS 命中）→ in_progress + owner', async () => {
     const { call, service } = await setup()
-    await call('team_task_create', { subject: 's' })
+    await call('team_task_create', { description: '任务细节', subject: 's' })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]).toMatchObject({ status: 'in_progress', ownerName: LEAD_NAME })
@@ -183,7 +184,7 @@ describe('team_task_*', () => {
 
   it('update stale revision → error 结果（CAS 拒）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: 's' })
+    await call('team_task_create', { description: '任务细节', subject: 's' })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 99 })
     expect(r.kind).toBe('error')
     expect(r.kind === 'error' ? r.message : '').toMatch(/revision|过期/i)
@@ -191,7 +192,7 @@ describe('team_task_*', () => {
 
   it('create 带未知 blockedBy → error 结果', async () => {
     const { call } = await setup()
-    const r = await call('team_task_create', { subject: 's', blockedBy: ['task-99'] })
+    const r = await call('team_task_create', { description: '任务细节', subject: 's', blockedBy: ['task-99'] })
     expect(r.kind).toBe('error')
   })
 
@@ -203,14 +204,14 @@ describe('team_task_*', () => {
 
   it('非法 action → error 结果（不让 undefined 穿到 service 的 switch）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: 's' })
+    await call('team_task_create', { description: '任务细节', subject: 's' })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'nonsense', expectedRevision: 0 })
     expect(r.kind).toBe('error')
   })
 
   it('create 带 writeScopes → 建任务成功并回显写作用域（LLM 可见）', async () => {
     const { call, service } = await setup()
-    const r = await call('team_task_create', { subject: '改 runner', writeScopes: ['./src\\agent/runner.ts'] })
+    const r = await call('team_task_create', { description: '任务细节', subject: '改 runner', writeScopes: ['./src\\agent/runner.ts'] })
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('src/agent/runner.ts') // 归一化后回显
     expect(service.getTaskBoard()[0]!.writeScopes).toEqual(['src/agent/runner.ts'])
@@ -218,10 +219,10 @@ describe('team_task_*', () => {
 
   it('**重叠告警在模型面可见**：第二条重叠任务建完即告警（advisory 不阻塞）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: 'a', writeScopes: ['src/agent'] })
+    await call('team_task_create', { description: '任务细节', subject: 'a', writeScopes: ['src/agent'] })
     // 对齐 dsh：需有一方在办才告警 → 先认领 task-1
     await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
-    const r = await call('team_task_create', { subject: 'b', writeScopes: ['src/agent/runner.ts'] })
+    const r = await call('team_task_create', { description: '任务细节', subject: 'b', writeScopes: ['src/agent/runner.ts'] })
     expect(r.kind).toBe('success') // 不阻塞
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('写作用域重叠')
@@ -231,8 +232,8 @@ describe('team_task_*', () => {
 
   it('list 显示写作用域 + 尾部重叠告警（需有一方在办）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: 'a', writeScopes: ['src'] })
-    await call('team_task_create', { subject: 'b', writeScopes: ['src/a.ts'] })
+    await call('team_task_create', { description: '任务细节', subject: 'a', writeScopes: ['src'] })
+    await call('team_task_create', { description: '任务细节', subject: 'b', writeScopes: ['src/a.ts'] })
     await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 0 })
     const r = await call('team_task_list', {})
     const text = String(r.kind === 'success' ? r.output : '')
@@ -242,7 +243,7 @@ describe('team_task_*', () => {
 
   it('edit → 改写作用域生效并回显', async () => {
     const { call, service } = await setup()
-    await call('team_task_create', { subject: 'a', writeScopes: ['src/a.ts'] })
+    await call('team_task_create', { description: '任务细节', subject: 'a', writeScopes: ['src/a.ts'] })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, writeScopes: ['src/b.ts'] })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]!.writeScopes).toEqual(['src/b.ts'])
@@ -251,7 +252,7 @@ describe('team_task_*', () => {
 
   it('edit → 改标题；空标题被拒（≤200 且非空白）', async () => {
     const { call, service } = await setup()
-    await call('team_task_create', { subject: '旧' })
+    await call('team_task_create', { description: '任务细节', subject: '旧' })
     const ok = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, subject: '新' })
     expect(ok.kind).toBe('success')
     expect(service.getTaskBoard()[0]!.subject).toBe('新')
@@ -261,7 +262,7 @@ describe('team_task_*', () => {
 
   it('edit 什么都不给 → error（service 的 TEAM_INVALID_ARGUMENT 透出）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: 'a' })
+    await call('team_task_create', { description: '任务细节', subject: 'a' })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0 })
     expect(r.kind).toBe('error')
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/至少要给/)
@@ -269,7 +270,7 @@ describe('team_task_*', () => {
 
   it('release → 在办任务退回池子（owner 自己可退）', async () => {
     const { call, service } = await setup() // caller = Lead
-    await call('team_task_create', { subject: 'a' })
+    await call('team_task_create', { description: '任务细节', subject: 'a' })
     await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'release', expectedRevision: 1 })
     expect(r.kind).toBe('success')
@@ -278,7 +279,7 @@ describe('team_task_*', () => {
 
   it('reopen → 已完成打回待办', async () => {
     const { call, service } = await setup()
-    await call('team_task_create', { subject: 'a' })
+    await call('team_task_create', { description: '任务细节', subject: 'a' })
     await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
     await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 1 })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'reopen', expectedRevision: 2 })
@@ -296,7 +297,7 @@ describe('team_task_*', () => {
 
   it('非法写作用域（绝对路径）→ error 结果（不静默丢弃）', async () => {
     const { call } = await setup()
-    const r = await call('team_task_create', { subject: 's', writeScopes: ['/etc/passwd'] })
+    const r = await call('team_task_create', { description: '任务细节', subject: 's', writeScopes: ['/etc/passwd'] })
     expect(r.kind).toBe('error')
     expect(r.kind === 'error' ? r.message : '').toMatch(/写作用域非法/)
   })
@@ -398,7 +399,7 @@ describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无�
 
   it('subject 超 200 字符 → error（对齐 dsh task-board.ts:62）', async () => {
     const { call } = await setup()
-    const r = await call('team_task_create', { subject: 'x'.repeat(201) })
+    const r = await call('team_task_create', { description: '任务细节', subject: 'x'.repeat(201) })
     expect(r.kind).toBe('error')
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/200|过长|长度/i)
   })
@@ -513,8 +514,8 @@ describe('list_agents 显示 kind（TODO P2）', () => {
 describe('team_task_list 过滤 + 分页（决策 18）', () => {
   async function seeded(call: (n: string, i: Record<string, unknown>) => Promise<{ kind: string; output?: unknown; message?: string }>) {
     await call('spawn_teammate', { name: 'r1', prompt: 'p' })
-    await call('team_task_create', { subject: '未认领' })
-    await call('team_task_create', { subject: '已认领' })
+    await call('team_task_create', { description: '任务细节', subject: '未认领' })
+    await call('team_task_create', { description: '任务细节', subject: '已认领' })
     await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 0 })
   }
 
@@ -529,8 +530,8 @@ describe('team_task_list 过滤 + 分页（决策 18）', () => {
 
   it('ready=true 只列可认领项（前置未完成的被滤掉）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: '前置' })
-    await call('team_task_create', { subject: '后置', blockedBy: ['task-1'] })
+    await call('team_task_create', { description: '任务细节', subject: '前置' })
+    await call('team_task_create', { description: '任务细节', subject: '后置', blockedBy: ['task-1'] })
     const r = await call('team_task_list', { ready: true })
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('前置')
@@ -540,7 +541,7 @@ describe('team_task_list 过滤 + 分页（决策 18）', () => {
 
   it('分页：limit 生效 + hasMore 提示 offset 翻页', async () => {
     const { call } = await setup()
-    for (let i = 0; i < 5; i += 1) await call('team_task_create', { subject: `t${i}` })
+    for (let i = 0; i < 5; i += 1) await call('team_task_create', { description: '任务细节', subject: `t${i}` })
     const r = await call('team_task_list', { limit: 2 })
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('显示 2/5 条')
@@ -549,7 +550,7 @@ describe('team_task_list 过滤 + 分页（决策 18）', () => {
 
   it('过滤无命中 → 明确告知（不假装任务板为空）', async () => {
     const { call } = await setup()
-    await call('team_task_create', { subject: 'a' })
+    await call('team_task_create', { description: '任务细节', subject: 'a' })
     const r = await call('team_task_list', { status: 'completed' })
     expect(r.kind).toBe('success')
     expect(String(r.kind === 'success' ? r.output : '')).toContain('没有匹配')
@@ -596,5 +597,45 @@ describe('interrupt_agent（仅 Lead；决策 19）', () => {
     const { call } = await setup()
     expect((await call('interrupt_agent', { name: 'nobody' })).kind).toBe('error')
     expect((await call('interrupt_agent', {})).kind).toBe('error')
+  })
+})
+
+describe('任务 description（subject 标题 / description 细节，对齐 dsh）+ team_task_get', () => {
+  it('create：**description 必填**（缺/空白/超长 → error）', async () => {
+    const { call } = await setup()
+    expect((await call('team_task_create', { subject: 's' })).kind).toBe('error')
+    expect((await call('team_task_create', { subject: 's', description: '   ' })).kind).toBe('error')
+    expect((await call('team_task_create', { subject: 's', description: 'x'.repeat(16_385) })).kind).toBe('error')
+    const ok = await call('team_task_create', { subject: 's', description: '细节' })
+    expect(ok.kind).toBe('success')
+  })
+
+  it('team_task_get：读**完整** description（列表里是截断的）', async () => {
+    const { call } = await setup()
+    const long = 'D'.repeat(300)
+    await call('team_task_create', { subject: 's', description: long })
+    const listed = await call('team_task_list', {})
+    const listText = String(listed.kind === 'success' ? listed.output : '')
+    expect(listText).toContain('截断') // 列表截断
+    const got = await call('team_task_get', { taskId: 'task-1' })
+    const text = String(got.kind === 'success' ? got.output : '')
+    expect(text).toContain(long) // 全文
+    expect(text).toContain('revision=0')
+  })
+
+  it('team_task_get：未知任务 → error；缺 taskId → error', async () => {
+    const { call } = await setup()
+    expect((await call('team_task_get', { taskId: 'nope' })).kind).toBe('error')
+    expect((await call('team_task_get', {})).kind).toBe('error')
+  })
+
+  it('edit：可改 description（三者至少给一）', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: 's', description: '旧细节' })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, description: '新细节' })
+    expect(r.kind).toBe('success')
+    expect(service.getTaskBoard()[0]!.description).toBe('新细节')
+    // 只给 description 也合法（至少给一项）
+    expect((await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1 })).kind).toBe('error')
   })
 })

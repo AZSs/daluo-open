@@ -574,12 +574,12 @@ describe('id 分配单调不回收（审计 P10/M3）', () => {
     await append({
       type: 'team/task',
       teamId: 's1',
-      task: { id: 'task-3', subject: '既有', status: 'pending', blockedBy: [], writeScopes: [], revision: 0 },
+      task: { id: 'task-3', subject: '既有', description: '', status: 'pending', blockedBy: [], writeScopes: [], revision: 0 },
     })
     await append({
       type: 'team/task',
       teamId: 's1',
-      task: { id: 'task-9', subject: '高号', status: 'pending', blockedBy: [], writeScopes: [], revision: 0 },
+      task: { id: 'task-9', subject: '高号', description: '', status: 'pending', blockedBy: [], writeScopes: [], revision: 0 },
     })
 
     const t = await svc.createTask({ caller: 'lead', subject: '新' })
@@ -1617,5 +1617,22 @@ describe('依赖建模校验（对齐 dsh task-graph.ts：缺/重/环）', () =>
     await expect(
       svc.updateTask({ caller: 'lead', taskId: b.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [a.id, a.id] }),
     ).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
+  })
+})
+
+describe('任务 description（对齐 dsh subject/description 双段）', () => {
+  it('create 落 description；缺省为空串（旧事件兼容）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: '标题', description: '细节' })
+    expect(a.description).toBe('细节')
+    const b = await svc.createTask({ caller: 'lead', subject: '无细节' })
+    expect(b.description).toBe('')
+  })
+
+  it('edit 可改 description（与 subject/writeScopes 同一条动作路径）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 's', description: '旧' })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'edit', expectedRevision: 0, description: '新' })
+    expect(svc.getTaskBoard()[0]).toMatchObject({ description: '新', revision: 1 })
   })
 })

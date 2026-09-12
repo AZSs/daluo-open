@@ -166,7 +166,7 @@ export type SendResult =
   | { id: string; delivered: false; reason: string }
 
 type Member = { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
-type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
+type Task = { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
 
 /** 任务视图（读时派生 `ready`；`ready` = blockedBy 全 completed，可认领）。 */
 export interface TaskView extends Task {
@@ -974,11 +974,11 @@ export class TeamService {
   }
 
   /** 建任务（任意成员）。blockedBy 引用必须存在，且**不得成环**。 */
-  createTask(input: { caller: string; subject: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
+  createTask(input: { caller: string; subject: string; description?: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
     return this.serialize(() => this.createTaskInner(input))
   }
 
-  private async createTaskInner(input: { caller: string; subject: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
+  private async createTaskInner(input: { caller: string; subject: string; description?: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
     if (!this.isMember(input.caller)) throw new TeamError(`team: 未知成员 "${input.caller}"`, 'TEAM_UNKNOWN_MEMBER')
     const active = this.getTaskBoard()
     if (active.length >= this.config.maxTasks) {
@@ -993,7 +993,7 @@ export class TeamService {
     }
     const writeScopes = this.normalizeScopesOrThrow(input.writeScopes ?? [])
     const id = this.nextTaskId()
-    const task: Task = { id, subject: input.subject, status: 'pending', blockedBy, writeScopes, revision: 0 }
+    const task: Task = { id, subject: input.subject, description: input.description ?? '', status: 'pending', blockedBy, writeScopes, revision: 0 }
     this.assertNoCycle(task)
     await this.append({ type: 'team/task', teamId: this.teamId, task })
     return task
@@ -1111,8 +1111,10 @@ export class TeamService {
     ownerName?: string
     blockedBy?: readonly string[]
     writeScopes?: readonly string[]
-    /** edit 用：改任务标题（dsh 的 edit 还可改 description——daluo 暂无该字段）。 */
+    /** edit 用：改标题（dsh `subject`）。 */
     subject?: string
+    /** edit 用：改完整细节（dsh `description`）。 */
+    description?: string
   }): Promise<void> {
     return this.serialize(() => this.updateTaskInner(input))
   }
@@ -1126,6 +1128,7 @@ export class TeamService {
     blockedBy?: readonly string[]
     writeScopes?: readonly string[]
     subject?: string
+    description?: string
   }): Promise<void> {
     const current = this.findTask(input.taskId)
     if (current.revision !== input.expectedRevision) {
@@ -1217,10 +1220,11 @@ export class TeamService {
         if (!isLead && !isOwner) {
           throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
         }
-        if (input.subject === undefined && input.writeScopes === undefined) {
-          throw new TeamError('team: edit 至少要给 subject 或 writeScopes 之一', 'TEAM_INVALID_ARGUMENT')
+        if (input.subject === undefined && input.description === undefined && input.writeScopes === undefined) {
+          throw new TeamError('team: edit 至少要给 subject / description / writeScopes 之一', 'TEAM_INVALID_ARGUMENT')
         }
         if (input.subject !== undefined) next.subject = input.subject
+        if (input.description !== undefined) next.description = input.description
         if (input.writeScopes !== undefined) next.writeScopes = this.normalizeScopesOrThrow(input.writeScopes)
         break
       }

@@ -400,7 +400,22 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 投影层（fold）在 daluo 只校验**环**（另有 revision 连续性校验）；missing/duplicate 在 service 层把关——写入侧拒绝比「落盘后投影层记 failures」更早、更省。
 
-## 工具（核心闭环 12 个）
+### 23. 任务文本双段（subject + description）与 `team_task_get`
+
+**问题**（审计 T7 的另一半）：dsh 的任务文本分**两段**——`subject`（简短标题，≤200）+ `description`（完整细节与验收标准，≤16384），而 daluo 只有 `subject`；于是「这活到底要什么」没有落脚处。
+
+**对齐**：
+
+| 项 | dsh | daluo |
+|---|---|---|
+| 契约 | `TeamTaskSnapshot.description: string` | `TeamTaskSchema.description`（缺省 `''` 兼容旧事件） |
+| create | `requiredText(subject,200)` + `requiredText(description,16384)`（**都必填**） | `team_task_create` 两者**都必填**（`required: ['subject','description']` + ≤200/≤16384） |
+| edit | 可改 subject / description / writeScopes（至少一项） | 同（`edit` 三项至少一项） |
+| 读取 | 独立工具 `team_task_get`（读单任务完整值） | **本次新增** `team_task_get`——列表里 description **截断 120 字符**（契约上限 16k，全量渲染会灌爆 context），要全文走 get |
+
+**分层说明**：dsh 在**命令层**用 `requiredText` 强制；daluo 的输入校验统一在**工具层**（与 subject/name/prompt 一致），service 只做业务规则（归一化/环/重复/状态机）。故 service 的 `createTask({description?})` 允许省略，模型面由工具强制。
+
+## 工具（核心闭环 13 个）
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
@@ -408,8 +423,9 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `send_message` | 给任意成员发 durable 消息 | 任意成员 |
 | `list_agents` | 列花名册 + 当前状态 | 任意成员 |
 | `read_messages` | 读自己的收件箱（发给你的消息，FIFO） | 任意成员 |
-| `team_task_create` | 加任务（可带 blockedBy + `writeScopes` 写作用域） | 任意成员 |
-| `team_task_list` | 列任务（readiness/owner/写作用域/revision）+ **过滤**（status/owner/ready）+ **分页**（limit/offset）+ 末尾重叠告警 | 任意成员 |
+| `team_task_create` | 加任务（**subject + description 都必填**；可带 blockedBy + `writeScopes` 写作用域） | 任意成员 |
+| `team_task_list` | 列任务（readiness/owner/写作用域/revision；description 截断 120）+ **过滤**（status/owner/ready）+ **分页**（limit/offset）+ 末尾重叠告警 | 任意成员 |
+| `team_task_get` | 读**单个任务完整值**（description 全文）——动手前确认细节/revision | 任意成员 |
 | `dismiss_member` | **释放**成员（名字与配额回收；记录留日志可审计） | **仅 Lead** |
 | `wait_agent` | 等后台成员跑完（传 name 等指定 / 不传等任一）；超时返回「仍在运行」 | 任意成员 |
 | `interrupt_agent` | **中断**正在跑的成员（不落 failed、保留 inbox、可再唤醒） | **仅 Lead** |
@@ -443,6 +459,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
+- **任务文本**：create **subject 与 description 都必填**（≤200 / ≤16384）· edit 三项至少一项 · 列表 description 截断 120 · `team_task_get` 返全文
 - **依赖图校验**：missing（引用不存在/已删）· **duplicate 拒**（`TEAM_INVALID_ARGUMENT`）· cycle（自环/多环）
 - **写作用域**：前导 `./` 只剥一次 · 重叠告警需**至少一方在办**
 - **看板查询**：status/ownerName/ready 过滤 · `ready` 读时派生（不改落盘快照）· limit/offset 分页 + total/hasMore · 缺省 limit 50 防灌爆 · 「无命中」与「板为空」区分告知

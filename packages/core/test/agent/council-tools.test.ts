@@ -189,29 +189,37 @@ describe('DEFAULT_COUNCIL_SEATS（三柱，spec 决策 3）', () => {
 })
 
 describe('席位并行扇出（5 席议会不该是 5 倍墙钟时间）', () => {
-  it('r1 各席位并发执行，总耗时 ≈ 单席耗时（而非 N 倍）', async () => {
+  it('r1 各席位并发执行（执行区间重叠）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-council-par-'))
     dirs.push(dir)
     setPeersDir(join(dir, 'peers'))
     const log = await EventLog.create(join(dir, 'lead.jsonl'))
     await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
-    const service = new TeamService(log, {
-      appendEvent: makeAnnotator(log),
-      spawnPeer: async (name: string) => {
-        await new Promise((r) => setTimeout(r, 60)) // 模拟每个席位耗时
-        return JSON.stringify(seat(name))
-      },
-    })
-    const tool = createCouncilTool({ service, caller: 'lead' })
     const seats = [1, 2, 3, 4, 5].map((i) => ({ authority: `s${i}`, charter: 'c', pillar: 'expansion' as const }))
-    // **不用时长断言**（绝对/相对时长在负载高时都会飘——试过两版都失败过）。
-    // 改测**结构**：记录每个席位的执行区间，断言「区间重叠」= 真并行。
+    // **不用时长断言**（绝对/相对时长在负载高时都会飘）。也不靠「30ms 窗口内各席位能否进场」
+    // ——席位的 spawn 临界区是异步的（串行段 + append），满量负载下第一个席位的窗口可能
+    // 早于其余席位进场而误判串行。改用**确定性屏障**：N 席都进入执行体才放行；
+    // 若扇出真被串行化，屏障永不满足 → 超时 fail 并明说「疑似串行化」。
     const events: string[] = []
+    let entered = 0
+    let release!: () => void
+    const allEntered = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('席位未并发进入执行体（疑似扇出被串行化）')), 5000)
+      release = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
     const parallelService = new TeamService(log, {
       appendEvent: makeAnnotator(log),
       spawnPeer: async (name: string) => {
+        const idx = entered
+        entered += 1
         events.push(`${name}:enter`)
-        await new Promise((r) => setTimeout(r, 30))
+        if (idx < seats.length) {
+          if (entered === seats.length) release()
+          await allEntered // 只有 N 席同时在跑时才可能放行
+        }
         events.push(`${name}:exit`)
         return JSON.stringify(seat(name))
       },
@@ -219,10 +227,10 @@ describe('席位并行扇出（5 席议会不该是 5 倍墙钟时间）', () =>
     const parallelTool = createCouncilTool({ service: parallelService, caller: 'lead' })
     await parallelTool.run({ objective: 'o', seats })
 
-    // 并行 ⟺ 存在两个席位的 enter 都早于某个 exit（执行区间重叠）
+    // 并行 ⟺ 所有席位的 enter 都早于第一个 exit（执行区间重叠）
     const firstExit = events.findIndex((e) => e.endsWith(':exit'))
     const entersBeforeFirstExit = events.slice(0, firstExit).filter((e) => e.endsWith(':enter')).length
-    expect(entersBeforeFirstExit).toBeGreaterThan(1) // 至少两个席位同时在做
+    expect(entersBeforeFirstExit).toBe(seats.length)
   })
 })
 
