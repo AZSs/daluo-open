@@ -152,6 +152,22 @@ interface CouncilVerdict {
 
 **为什么两者同源**：都由同一份 `aggregate` 构造，**不可能**出现「文本说通过、结构说否决」的分叉。`vetoes` 非空即「未通过」——调用方**不必解析文本**（对齐 dsh 工具返回结构化 JSON 的做法）。
 
+### 11. 成本与超时护栏（席位后台 + 限时 + 超时止损）
+
+**问题**（审计 C7）：席位跑的是**完整 LLM 会话**（实测单个成员可连续跑 **24 分钟**、213 次工具调用），而 `convene_council` 同步阻塞 Lead 直到全部席位返回——一个跑飞的席位就能把 Lead 钉死，且 LLM 调用持续烧钱。
+
+**修法**（复用既有机制，不新增原语）：
+
+| 项 | 做法 |
+|---|---|
+| 席位执行 | 走成员的 **`run_in_background`**（决策 14）+ `waitForMember` 限时收——编排侧不再同步等会话跑完 |
+| 等待上限 | 工具参数 `timeoutMs`（缺省 **300s**、上限 **3600s**、下限 100ms）——对齐 bash/wait_agent 惯例，因席位是完整会话故放宽 |
+| 超时处置 | **主动 `interruptMember` 止损**（只放开等待而不叫停，LLM 照样在烧）；该席位记 `SeatFailure{kind:'timeout'}` |
+| 失败分类 | `seat_error`（席位抛错）/ `malformed_json`（产出不可解析）/ **`timeout`** 三者可区分（决策 8 的粒度延伸） |
+| 法定人数 | 照常按**有效产出**判：个别超时不影响裁决（其余席位产出不丢）；全部超时 → 法定人数不足 → error（不静默空裁决） |
+
+**为什么不自动重试超时席位**：超时的含义就是「它已经跑了 budget 还没回来」——再给一轮预算等于没有预算。要复议由调用方显式传 `maxRounds:2`。
+
 ## 工具
 
 | 工具 | 语义 |
@@ -165,6 +181,7 @@ interface CouncilVerdict {
 | 项 | 缺省 | 用途 |
 |---|---|---|
 | `maxRounds` | 1 | 辩论轮数上限（1 = 只跑 r1；2 = 有冲突时扇 r2） |
+| `timeoutMs` | 300000 | 单席位等待上限（ms，上限 3600000）——超时即中断止损并按失败留痕 |
 | `quorumRatio` | 2/3 | 法定人数（有效席位低于此比例则抛错） |
 | `seats` | 三柱 5 席 | 可覆盖（含每席 `model`） |
 
@@ -184,5 +201,6 @@ interface CouncilVerdict {
 - **blocking 否决**：未化解 → 拒绝产出；r2 concede/revise → 化解；persisted → 仍拦
 - **禁止折中平均**：verdict 无 merged 值（类型层）；收敛只追加不改写
 - **法定人数**：有效席位 < 2/3 → 抛错（不静默降级）
+- **超时护栏**：某席位超时 → `failures.kind='timeout'` 且其余产出不丢 · 超时后席位**被中断**（不再 running）· 全部超时 → 法定人数不足 error · 席位后台执行不阻塞编排
 - **结构化出口**：`output.rendered` 与 `output.verdict` 同源 · `verdict.decisions` 无静默丢弃 · blocking 未化解 → `verdict.vetoes` 非空（程序可判未通过）· `seats` 带 model 可审计
 - **E2E**：真 AgentRunner + 真 team，Lead 召集 → 席位产出 → 裁决

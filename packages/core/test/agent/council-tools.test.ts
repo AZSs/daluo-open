@@ -22,7 +22,10 @@ afterEach(async () => {
   setPeersDir(undefined)
 })
 
-async function setup(seatOutputs: Record<string, SeatContribution | string>) {
+async function setup(
+  seatOutputs: Record<string, SeatContribution | string>,
+  opts: { hang?: (authority: string) => boolean } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-council-'))
   dirs.push(dir)
   setPeersDir(join(dir, 'peers'))
@@ -33,12 +36,21 @@ async function setup(seatOutputs: Record<string, SeatContribution | string>) {
   const service = new TeamService(log, {
     appendEvent: makeAnnotator(log),
     // 席位产出由测试预置：成员名（authority）→ 产出
-    spawnPeer: async (name: string) => {
+    spawnPeer: (name: string, _p: string, _c: 'fresh' | 'fork', _m?: string, signal?: AbortSignal) => {
       spawned.push(name)
       // 成员名带会场序号（exp#1）——按 authority 查预置产出
-      const out = seatOutputs[name.replace(/#\d+$/, '')]
-      if (out === undefined) return '{}'
-      return typeof out === 'string' ? out : JSON.stringify(out)
+      const base = name.replace(/#\d+$/, '')
+      if (opts.hang?.(base) === true) {
+        // 挂住不返回（模拟跑飞的席位）；**响应中断**（否则止损叫不停）
+        return new Promise<string>((_resolve, reject) => {
+          const fail = (): void => reject(new Error('aborted'))
+          if (signal?.aborted) fail()
+          else signal?.addEventListener('abort', fail)
+        })
+      }
+      const out = seatOutputs[base]
+      if (out === undefined) return Promise.resolve('{}')
+      return Promise.resolve(typeof out === 'string' ? out : JSON.stringify(out))
     },
   })
   const tool = createCouncilTool({ service, caller: 'lead' })
@@ -588,5 +600,38 @@ describe('结构化裁决出口（决策 10：rendered + verdict）', () => {
     const v = (r.kind === 'success' ? r.output : undefined) as { verdict: { vetoes: { key: string }[] } }
     expect(v.verdict.vetoes.length).toBeGreaterThan(0)
     expect(v.verdict.vetoes[0]!.key).toBeTruthy()
+  })
+})
+
+describe('议会超时护栏（决策 11：席位后台 + 限时 + 超时中断止损）', () => {
+  const threeSeats = [
+    { authority: 'exp', charter: 'x', pillar: 'expansion' as const },
+    { authority: 'con', charter: 'y', pillar: 'constraint' as const },
+    { authority: 'syn', charter: 'z', pillar: 'balance' as const },
+  ]
+
+  it('某席位超时 → 计 `failures.kind=timeout`，**其他席位产出不丢**，法定人数照常判', async () => {
+    const { tool, service } = await setup(
+      { exp: seat('exp'), con: seat('con'), syn: seat('syn') },
+      { hang: (a) => a === 'syn' },
+    )
+    const r = await tool.run({ objective: 'o', seats: threeSeats, timeoutMs: 120 })
+    expect(r.kind).toBe('success') // 2/3 达法定人数
+    const v = (r.kind === 'success' ? r.output : undefined) as { verdict: { failures: { authority: string; kind: string }[] } }
+    const timedOut = v.verdict.failures.filter((f) => f.kind === 'timeout')
+    expect(timedOut.map((f) => f.authority)).toEqual(['syn'])
+    // **超时后主动中断**（止损）：席位不再处于运行态
+    expect(service.getMemberView('syn')!.status).not.toBe('running')
+  })
+
+  it('全部席位超时 → 法定人数不足 → error（不静默空裁决），且点名超时', async () => {
+    const { tool } = await setup(
+      { exp: seat('exp'), con: seat('con'), syn: seat('syn') },
+      { hang: () => true },
+    )
+    const r = await tool.run({ objective: 'o', seats: threeSeats, timeoutMs: 120 })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/法定人数不足/)
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/timeout/)
   })
 })

@@ -71,7 +71,7 @@ export const DEFAULT_COUNCIL_SEATS: readonly CouncilSeatSpec[] = [
  * 席位失败原因（议会审计：spec 决策 8 要「没意见」与「没解析出来」**可区分**——
  * 此前压成笼统一行「无法解析」，正是该决策要防的）。
  */
-export type SeatFailureKind = 'seat_error' | 'malformed_json'
+export type SeatFailureKind = 'seat_error' | 'malformed_json' | 'timeout'
 
 export interface SeatFailure {
   authority: string
@@ -99,6 +99,25 @@ export interface CouncilVerdict {
   /** 席位与模型（异构可审计）。 */
   seats: { authority: string; pillar: string; model?: string }[]
   round2Used: boolean
+}
+
+/**
+ * 席位等待缺省 / 上限（毫秒，spec/council.md 决策 11）——对齐 bash/wait_agent 的 120s/600s 惯例，
+ * 但席位跑的是完整 LLM 会话，故缺省放宽到 5 分钟、上限 1 小时。
+ */
+export const COUNCIL_SEAT_TIMEOUT_DEFAULT_MS = 300_000
+export const COUNCIL_SEAT_TIMEOUT_MAX_MS = 3_600_000
+
+/** 席位超时（与「席位执行异常」「产出不可解析」是**三类**可区分的失败）。 */
+class SeatTimeoutError extends Error {
+  readonly authority: string
+  readonly timeoutMs: number
+  constructor(authority: string, timeoutMs: number) {
+    super(`席位 ${authority} 等待 ${timeoutMs}ms 未返回`)
+    this.name = 'SeatTimeoutError'
+    this.authority = authority
+    this.timeoutMs = timeoutMs
+  }
 }
 
 export interface CouncilToolDeps {
@@ -218,6 +237,10 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
           },
         },
         maxRounds: { type: 'number', description: '辩论轮数上限（缺省 1 = 只跑 r1；2 = 有冲突时扇 r2 复议）' },
+        timeoutMs: {
+          type: 'number',
+          description: `单席位等待上限（毫秒；缺省 ${COUNCIL_SEAT_TIMEOUT_DEFAULT_MS}，上限 ${COUNCIL_SEAT_TIMEOUT_MAX_MS}）——超时即中断该席位止损并按失败留痕（法定人数照常判）`,
+        },
       },
       required: ['objective'],
     },
@@ -233,6 +256,10 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
 
       const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
       const maxRounds = typeof input.maxRounds === 'number' ? input.maxRounds : 1
+      const timeoutMs =
+        typeof input.timeoutMs === 'number' && input.timeoutMs >= 100
+          ? Math.min(input.timeoutMs, COUNCIL_SEAT_TIMEOUT_MAX_MS)
+          : COUNCIL_SEAT_TIMEOUT_DEFAULT_MS
       const draft: CouncilDraft = {
         objective,
         items: Array.isArray((input.draft as { items?: unknown })?.items)
@@ -251,10 +278,16 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         const settled = await Promise.all(
           seats.map(async (s) => {
             try {
-              return { authority: s.authority, contribution: await runSeat(service, s, objective, draft, caller, isSeatEstablished(s.authority)), error: undefined as string | undefined }
+              const contribution = await runSeat(service, s, objective, draft, caller, isSeatEstablished(s.authority), timeoutMs)
+              return { authority: s.authority, contribution, error: undefined as string | undefined, failureKind: undefined as SeatFailureKind | undefined }
             } catch (e) {
-              // 席位执行异常（spawn/wake 抛错）——与「产出无法解析」是**两类**失败
-              return { authority: s.authority, contribution: undefined, error: e instanceof Error ? e.message : String(e) }
+              // 失败分类（spec 决策 8/11）：席位抛错 / 产出不可解析 / **超时**——三者可区分
+              return {
+                authority: s.authority,
+                contribution: undefined,
+                error: e instanceof Error ? e.message : String(e),
+                failureKind: e instanceof SeatTimeoutError ? ('timeout' as SeatFailureKind) : ('seat_error' as SeatFailureKind),
+              }
             }
           }),
         )
@@ -264,7 +297,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
           if (r.contribution !== undefined) {
             contributions.push(r.contribution)
           } else if (r.error !== undefined) {
-            failures.push({ authority: r.authority, kind: 'seat_error', detail: r.error })
+            failures.push({ authority: r.authority, kind: r.failureKind ?? 'seat_error', detail: r.error })
           } else {
             failures.push({ authority: r.authority, kind: 'malformed_json', detail: '产出不是合法的 SeatContribution JSON' })
           }
@@ -285,7 +318,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         if (shouldConveneRound2(aggregate, maxRounds)) {
           // r2 同样隔离：复议异常不该让 r1 已成立的裁决作废（无表态 → 冲突保持 open）
           try {
-            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective)
+            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective, timeoutMs)
             if (rebuttals.length > 0) {
               aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
               round2Used = true
@@ -328,7 +361,52 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
   }
 }
 
-/** 跑一个席位（spawn 成员 → 解析产出；解析失败**单席重试一次**）。 */
+/**
+ * 跑一轮席位会话并取回产出：**后台起**（不占编排线程）+ 限时等待（决策 11）。
+ *
+ * 为什么必须限时：席位跑的是**完整 LLM 会话**，实测单个成员可跑 24 分钟；
+ * 而 `convene_council` 是同步阻塞 Lead 的——没有预算，一个跑飞的席位就能把 Lead 钉住。
+ * 超时后**主动中断**该席位（`interruptMember`）止损：只放开等待而不叫停，LLM 调用照样在烧。
+ *
+ * 中断/超时**不算 failed**（成员仍可唤醒复用），故这里只抛 SeatTimeoutError 交给调用方分类。
+ */
+async function runSeatTurn(
+  service: TeamService,
+  memberName: string,
+  prompt: string,
+  spawned: { seat: CouncilSeatSpec; caller: string } | undefined,
+  timeoutMs: number,
+): Promise<string> {
+  if (spawned !== undefined) {
+    await service.spawnTeammate(
+      {
+        name: memberName,
+        description: `议会席位（${spawned.seat.pillar}柱）：${spawned.seat.charter}`,
+        prompt,
+        kind: 'seat',
+        background: true, // 后台跑：编排侧用 waitForMember 限时收
+        ...(spawned.seat.model ? { model: spawned.seat.model } : {}),
+      },
+      { caller: spawned.caller },
+    )
+  } else {
+    await service.wakeMember({ name: memberName, prompt, background: true })
+  }
+  const waited = await service.waitForMember(memberName, timeoutMs)
+  if (waited.status === 'completed') return waited.reply ?? ''
+  if (waited.status === 'running') {
+    // 超时：先叫停（止损），再抛——顺序重要，叫停失败也不能吞掉超时事实
+    try {
+      service.interruptMember({ caller: LEAD_NAME, name: memberName })
+    } catch {
+      // 已不在跑（刚好跑完）→ 不重要，超时结论照旧
+    }
+    throw new SeatTimeoutError(memberName, timeoutMs)
+  }
+  throw new Error(`席位 ${memberName} 执行未完成（${waited.status}）：${waited.reply ?? '(无信息)'}`)
+}
+
+/** 跑一个席位（spawn/wake → 解析产出；解析失败**单席重试一次**）。 */
 async function runSeat(
   service: TeamService,
   seat: CouncilSeatSpec,
@@ -336,30 +414,18 @@ async function runSeat(
   draft: CouncilDraft,
   caller: string,
   established: boolean,
+  timeoutMs: number,
 ): Promise<SeatContribution | undefined> {
   const prompt = buildSeatPrompt(seat, objective, draft)
   const memberName = seatMemberName(seat.authority) // = authority（席位常设，无序号）
   // **席位常驻**：首次召集 spawn 建立，此后每场 **wake 复用同一成员会话**——
   // 于是配额只按「不同席位名」消耗一次，开多少场议会都不涨。
   // 且席位 `kind='seat'` 占**独立配额**（councilSeats），不挤占临时成员的 maxMembers。
-  const first = established
-    ? await service.wakeMember({ name: memberName, prompt })
-    : await service.spawnTeammate(
-        {
-          name: memberName,
-          description: `议会席位（${seat.pillar}柱）：${seat.charter}`,
-          prompt,
-          kind: 'seat',
-          ...(seat.model ? { model: seat.model } : {}),
-        },
-        { caller }, // 显式传 caller（service 端据此授权，不靠 LEAD_NAME 缺省）
-      )
-  const raw = typeof first === 'string' ? first : ''
+  const raw = await runSeatTurn(service, memberName, prompt, established ? undefined : { seat, caller }, timeoutMs)
   const parsed = parseContribution(raw, seat.authority)
   if (parsed) return parsed
   // 单席重试一次（对齐 Tianshu——解析失败不静默降级为空意见）
-  const retry = await service.wakeMember({ name: memberName, prompt: SEAT_RETRY_HINT })
-  const raw2 = typeof retry === 'string' ? retry : ''
+  const raw2 = await runSeatTurn(service, memberName, SEAT_RETRY_HINT, undefined, timeoutMs)
   return parseContribution(raw2, seat.authority)
 }
 
@@ -370,6 +436,7 @@ async function runRebuttals(
   contributions: readonly SeatContribution[],
   aggregate: ReturnType<typeof aggregateCouncil>,
   objective: string,
+  timeoutMs: number,
 ): Promise<SeatRebuttal[]> {
   // 同样并行（席位间无依赖，各自对本席位相关的冲突表态）
   const results = await Promise.all(
@@ -383,10 +450,11 @@ async function runRebuttals(
         conflicts: aggregate.conflicts,
       })
       try {
-        const raw = await service.wakeMember({ name: seatMemberName(seat.authority), prompt })
-        return parseRebuttals(typeof raw === 'string' ? raw : '')
+        // r2 同样限时（决策 11）：复议席位超时/失败 → 无表态（冲突保持 open，不静默放行）
+        const raw = await runSeatTurn(service, seatMemberName(seat.authority), prompt, undefined, timeoutMs)
+        return parseRebuttals(raw)
       } catch {
-        return [] // 单席复议失败 → 无表态（冲突保持 open，不静默放行）
+        return []
       }
     }),
   )
@@ -497,7 +565,8 @@ function renderVerdict(
     // **两类失败分开列**（spec 决策 8）：「席位没起来」与「起来了但产出不可解析」截然不同
     lines.push('', `### 席位失败（${failures.length}）`)
     for (const f of failures) {
-      const label = f.kind === 'seat_error' ? '席位执行异常' : '产出解析失败'
+      const label =
+        f.kind === 'seat_error' ? '席位执行异常' : f.kind === 'timeout' ? '席位超时（已中断止损）' : '产出解析失败'
       lines.push(`- ${f.authority}：${label} —— ${f.detail}`)
     }
   }
