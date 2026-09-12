@@ -358,8 +358,11 @@
 - [x] **C5.1 议会自审** — 用 daluo 自己的 `convene_council` 审查 council 实现（真跑，3 席位并行）
   - 产出 9 additions / 5 risks / 3 challenges（含 1 blocking）/ 3 alternatives，每条带 `文件:行号` + 实测
   - 已修 6 条（`9fc0772` + `deca02c` + `42e5386`）：收敛顺序相关（blocking）/ 席位异常未隔离 / caller 死代码 / NUL 字节 / 席位名不可重用 / 异构不可审计 / 草案原文消失 / 失败原因未分类
-- [ ] **C6 执行闭环（下一期）**：`reconvene`（执行失败复议）+ `obligations` 机器核验（跑 gate 命令）+ 计划编译为 team 任务
-  - 现状：council 只产出**裁决文本**，不落事件、不编译为可执行任务——「以队列入账、由任务板消费」尚未物化（议会审计 advisory 指出）
+- [~] **C6 执行闭环** — **「裁决 → 任务」已实现**（2026-09-12，spec/council.md 决策 12）；`reconvene`/`obligations` 仍下一期
+  - [x] **显式编译 `council_compile_plan`**（用户定：显式而非自动）：从**会话日志**读最近一次裁决（它就是 convene_council 的 tool/result——不为已记录的事再造 `council/*` 事件），把 `mergedItems` 逐条编译为 pending 无主任务（subject 截断 ≤200、description = 标题+细节+`[council:<itemId>]` 幂等标记）
+  - 无未化解否决才可编译（对齐决策 7）；itemIds 可只编译几条；重复调用跳过已编译；**只信结构化 verdict，绝不解析渲染文本**
+  - 测试 +8（工具 6 + E2E：真跑「召集 → 编译 → 任务板落 team/task」）；`TEAM_PROMPT` 补议会与编译引导（此前议会**无任何提示词引导**）
+  - [ ] `obligations` 机器核验（跑 gate 命令）与 `reconvene`（执行失败复议）仍待做——它们依赖「执行结果」的机器可读回执，属下一期
 - [x] **C7 议会成本/超时护栏** — ✅ 已实现（2026-09-12）：席位后台执行 + 单席位限时 + 超时**中断止损**
   - 席位走成员 `run_in_background`（决策 14）+ `waitForMember` 限时收；工具参数 `timeoutMs`（缺省 300s / 上限 3600s / 下限 100ms）
   - **超时 → 主动 `interruptMember` 止损**（只放开等待不叫停，LLM 照样烧钱）；失败分类新增 `kind:'timeout'`（与 seat_error/malformed_json 可区分）

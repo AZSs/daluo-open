@@ -12,6 +12,7 @@
 import { z } from 'zod'
 import type { Tool } from '../tool.ts'
 import type { TeamService } from '../team/service.ts'
+import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN } from './names.ts'
 import { LEAD_NAME, TeamError } from '../team/service.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { compactSession } from '../../session/compaction.ts'
@@ -120,6 +121,111 @@ class SeatTimeoutError extends Error {
   }
 }
 
+/** 任务标题上限（对齐 dsh `requiredText(subject, 200)`）。 */
+const COMPILE_SUBJECT_MAX = 200
+
+export interface CouncilCompileDeps {
+  service: TeamService
+  /** 调用者（仅 Lead 可编译——它写任务板）。 */
+  caller: string
+  /**
+   * 读**最近一次议会裁决**（由装配方从会话日志读：裁决已作为 `convene_council` 的
+   * `tool/result` 落盘，故无需新增 `council/*` 事件——**不为已记录的事实再造事件**）。
+   */
+  lastVerdict: () => CouncilVerdict | undefined
+}
+
+/**
+ * 把最近一次议会裁决**显式**编译为任务板上的任务（spec/council.md 决策 12）。
+ *
+ * **为什么不自动**（用户定）：`convene_council` 是「评审」，不该偷偷改任务板；且一次议会可能
+ * 给出多条 accepted，Lead 常只想先做其中几条——自动全建反而要它再删。故编译是**独立动作**，
+ * 也符合「工具只做一件事」。
+ *
+ * **幂等**：任务的 description 里带 `[council:<itemId>]` 标记，已编译过的条目**跳过**——
+ * 重复调用不会灌出重复任务（判定来自任务板本身，不需要额外的「已编译」状态）。
+ */
+export function createCouncilCompileTool(deps: CouncilCompileDeps): Tool {
+  const { service, caller, lastVerdict } = deps
+  return {
+    name: COUNCIL_COMPILE_PLAN,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '把**最近一次议会裁决**（convene_council 的结论）编译成共享任务板上的任务（**仅 Lead**）。只编译**无未化解否决**的裁决；条目按 `mergedItems` 逐条建任务（subject=标题、description=标题+细节，带 `[council:<itemId>]` 标记以便重复调用时跳过）。用 itemIds 可只编译其中几条。',
+    parameters: {
+      type: 'object',
+      properties: {
+        itemIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '只编译这些条目 id（缺省 = 全部条目）',
+        },
+      },
+      required: [],
+    },
+    async run(input) {
+      if (caller !== LEAD_NAME) {
+        return { kind: 'error', message: `council_compile_plan: 只有 Team Lead 能把裁决编译为任务（当前 caller="${caller}"）` }
+      }
+      const verdict = lastVerdict()
+      if (verdict === undefined) {
+        return { kind: 'error', message: 'council_compile_plan: 没有可编译的议会裁决（先调用 convene_council）' }
+      }
+      // 决策 7：未化解的 blocking 否决 → **拒绝产出可执行产物**（编译即「可执行计划」）
+      if (verdict.vetoes.length > 0) {
+        return {
+          kind: 'error',
+          message: `council_compile_plan: 裁决含 ${verdict.vetoes.length} 条未化解否决（方案未通过），不可编译为任务：${verdict.vetoes
+            .map((v) => v.itemId ?? v.key)
+            .join(', ')}。先传 maxRounds:2 复议，或修订方案后重新召集。`,
+        }
+      }
+      const filter = Array.isArray(input.itemIds) ? input.itemIds.filter((x): x is string => typeof x === 'string') : undefined
+      const targets = filter === undefined ? verdict.mergedItems : verdict.mergedItems.filter((i) => filter.includes(i.id))
+      if (targets.length === 0) {
+        return { kind: 'error', message: 'council_compile_plan: 没有可编译的条目（itemIds 未命中任何条目？）' }
+      }
+      const existing = service.getTaskBoard()
+      const created: { itemId: string; taskId: string }[] = []
+      const skipped: string[] = []
+      try {
+        for (const item of targets) {
+          const marker = `[council:${item.id}]`
+          // 幂等：任务板里已有该条目的任务 → 跳过（不灌重复任务）
+          if (existing.some((t) => t.description.includes(marker))) {
+            skipped.push(item.id)
+            continue
+          }
+          const title = item.title.trim() === '' ? item.id : item.title
+          const subject = title.length > COMPILE_SUBJECT_MAX ? `${title.slice(0, COMPILE_SUBJECT_MAX - 1)}…` : title
+          const task = await service.createTask({
+            caller,
+            subject,
+            description: `${item.title}
+
+${item.detail}
+${marker}`,
+          })
+          created.push({ itemId: item.id, taskId: task.id })
+        }
+      } catch (error) {
+        // 部分成功要说清楚（已建的不回滚——事件日志 append-only；如实报账）
+        if (error instanceof TeamError) {
+          const done = created.map((c) => c.taskId).join(', ') || '(无)'
+          return { kind: 'error', message: `${error.message}（已入账：${done}；编译中止）` }
+        }
+        throw error
+      }
+      const lines = [`已从议会裁决编译 ${created.length} 条任务并计入任务板：`]
+      for (const c of created) lines.push(`- ${c.taskId} ← ${c.itemId}`)
+      if (skipped.length > 0) lines.push(`（已编译过、跳过 ${skipped.length} 条：${skipped.join(', ')}）`)
+      lines.push('任务是**主动认领**的（pending 无主）——成员自行 team_task_list 看就绪项认领。')
+      return { kind: 'success', output: lines.join('\n') }
+    },
+  }
+}
+
 export interface CouncilToolDeps {
   service: TeamService
   /** 调用者（仅 Lead 可召集议会）。 */
@@ -199,7 +305,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
     service.listMemberViews().some((m) => m.name === authority)
 
   return {
-    name: 'convene_council',
+    name: CONVENE_COUNCIL,
     readOnly: false,
     capability: 'team',
     description:

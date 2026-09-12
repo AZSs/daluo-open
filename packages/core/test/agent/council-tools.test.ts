@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { EventLog } from '../../src/session/event-log.ts'
 import { makeAnnotator } from '../../src/agent/runner.ts'
 import { TeamService } from '../../src/agent/team/service.ts'
-import { createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../../src/agent/council/tools.ts'
+import { createCouncilCompileTool, createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../../src/agent/council/tools.ts'
 import type { SeatContribution } from '../../src/agent/council/plan.ts'
+import type { CouncilVerdict } from '../../src/agent/council/tools.ts'
 import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
 
 /**
@@ -633,5 +634,90 @@ describe('议会超时护栏（决策 11：席位后台 + 限时 + 超时中断�
     expect(r.kind).toBe('error')
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/法定人数不足/)
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/timeout/)
+  })
+})
+
+describe('council_compile_plan（决策 12：显式编译裁决 → 任务板）', () => {
+  const verdictOf = (items: { id: string; title: string; detail: string }[], over: Partial<CouncilVerdict> = {}): CouncilVerdict => ({
+    mergedItems: items,
+    decisions: [],
+    conflicts: [],
+    vetoes: [],
+    failures: [],
+    seats: [],
+    round2Used: false,
+    ...over,
+  })
+
+  /** 建 service + 编译工具（lastVerdict 由测试桩给）。 */
+  async function compileSetup(v: ReturnType<typeof verdictOf> | undefined, caller = 'lead') {
+    const { service } = await setup({})
+    const tool = createCouncilCompileTool({ service, caller, lastVerdict: () => v })
+    return { tool, service }
+  }
+
+  it('把 mergedItems 逐条编译为任务（pending 无主 + 带 [council:itemId] 标记）', async () => {
+    const { tool, service } = await compileSetup(
+      verdictOf([
+        { id: 'it-1', title: '加 LRU 缓存', detail: '缓存 LLM 调用' },
+        { id: 'it-2', title: '加失效钩子', detail: 'TTL 到期清理' },
+      ]),
+    )
+    const r = await tool.run({})
+    expect(r.kind).toBe('success')
+    const board = service.getTaskBoard()
+    expect(board.map((t) => t.subject).sort()).toEqual(['加 LRU 缓存', '加失效钩子'].sort())
+    expect(board.every((t) => t.status === 'pending')).toBe(true) // 主动认领，不指派
+    expect(board[0]!.description).toContain('[council:')
+    expect(board[0]!.description).toContain('缓存 LLM 调用') // 细节不丢
+  })
+
+  it('**幂等**：重复编译跳过已编译条目（不灌重复任务）', async () => {
+    const { tool, service } = await compileSetup(verdictOf([{ id: 'it-1', title: '加 LRU 缓存', detail: 'd' }]))
+    await tool.run({})
+    const r2 = await tool.run({})
+    expect(r2.kind).toBe('success')
+    expect(service.getTaskBoard()).toHaveLength(1) // 没多出来
+    expect(String(r2.kind === 'success' ? r2.output : '')).toContain('跳过')
+  })
+
+  it('**未化解否决 → 拒绝编译**（对齐决策 7：否决挡住「可执行产物」）', async () => {
+    const { tool, service } = await compileSetup(
+      verdictOf([{ id: 'it-1', title: 'x', detail: 'd' }], { vetoes: [{ key: 'k', description: '会失去回归保护', itemId: 'it-1' }] }),
+    )
+    const r = await tool.run({})
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/否决/)
+    expect(service.getTaskBoard()).toHaveLength(0) // 一条都不建
+  })
+
+  it('itemIds 子集 → 只编译选中的条目', async () => {
+    const { tool, service } = await compileSetup(
+      verdictOf([
+        { id: 'it-1', title: 'A', detail: 'a' },
+        { id: 'it-2', title: 'B', detail: 'b' },
+      ]),
+    )
+    await tool.run({ itemIds: ['it-2'] })
+    expect(service.getTaskBoard().map((t) => t.subject)).toEqual(['B'])
+  })
+
+  it('无裁决 / 非 Lead → error（不静默）', async () => {
+    const none = await compileSetup(undefined)
+    expect((await none.tool.run({})).kind).toBe('error')
+
+    const asPeer = await compileSetup(verdictOf([{ id: 'it-1', title: 'A', detail: 'a' }]), 'peer1')
+    const r = await asPeer.tool.run({})
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/只有 Team Lead/)
+  })
+
+  it('超长标题 → subject 截断到 200，全文保留在 description 里（有损压缩不静默）', async () => {
+    const long = 'T'.repeat(260)
+    const { tool, service } = await compileSetup(verdictOf([{ id: 'it-1', title: long, detail: 'd' }]))
+    await tool.run({})
+    const t = service.getTaskBoard()[0]!
+    expect(t.subject.length).toBeLessThanOrEqual(200)
+    expect(t.description).toContain(long) // 全文仍在
   })
 })

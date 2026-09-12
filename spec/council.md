@@ -168,10 +168,31 @@ interface CouncilVerdict {
 
 **为什么不自动重试超时席位**：超时的含义就是「它已经跑了 budget 还没回来」——再给一轮预算等于没有预算。要复议由调用方显式传 `maxRounds:2`。
 
+### 12. 执行闭环：裁决**显式**编译为任务（`council_compile_plan`）
+
+**问题**（审计 C6）：议会只产出裁决（文本 + 结构化），**没有人把它变成任务**——任务板上一条都没有，成员无从认领。所谓「以队列入账、由任务板消费」此前只是说法。
+
+**为什么不自动**（用户定，A/B 二选一后取 B）：`convene_council` 是**评审**工具，不该偷偷改任务板；且一次议会可能给出多条 accepted，Lead 常只想先做其中几条——自动全建反而要它再删。故编译是**独立动作**，也符合「工具只做一件事」。
+
+**读什么**：裁决从**会话日志**读（它就是 `convene_council` 的 `tool/result` 输出）。**不为已记录的事实再造 `council/*` 事件**——事件日志里已有，重记一份就是重复真相。
+
+| 规则 | 说明 |
+|---|---|
+| 授权 | **仅 Lead**（它写任务板） |
+| 前置 | 有裁决（否则 error「先 convene_council」）；**无未化解否决**（对齐决策 7：否决挡住「可执行产物」） |
+| 编译源 | `verdict.mergedItems` 逐条 → 一条任务（`subject` = 标题截断 ≤200、`description` = 标题 + 细节 + `[council:<itemId>]` 标记） |
+| 归属 | **pending 无主**——沿「任务是主动认领的，不是派发的」（决策见 agent-team） |
+| 幂等 | 任务 description 带 `[council:<itemId>]`；已有该标记的条目**跳过**（重复调用不灌重复任务，判定来自任务板本身，无需额外状态） |
+| 子集 | `itemIds` 可选，只编译指定条目 |
+| 部分失败 | 中途抛错（如任务数上限）**如实报账**已入账的 taskId，不回滚（日志 append-only） |
+
+**与 `rendered` 的关系**：编译**只信结构化的 `verdict`**（决策 10），绝不解析渲染文本——这正是决策 10 的意义。
+
 ## 工具
 
 | 工具 | 语义 |
 |---|---|
+| `council_compile_plan` | 把**最近一次裁决**编译为任务板上的任务（仅 Lead；无未化解否决才可编译；`itemIds` 可只选几条；带幂等标记） |
 | `convene_council` | 召集议会：传 `objective` + `draft`（待审方案）+ 可选 `seats` / `maxRounds` / `timeoutMs`；返回 `{ rendered, verdict }`（结构化：条目/决策/冲突/**否决**/失败/席位） |
 
 **席位通过 `spawn_teammate` 创建**（复用既有工具，不新增成员原语）；`convene_council` 负责**编排**（扇出 → 聚合 → 条件 r2 → 裁决）。
@@ -190,7 +211,7 @@ interface CouncilVerdict {
 - **Tianshu 的领域概念**：星域权能、瑶光门、卡巴拉结构、qliphoth 检测——**不照搬**，只提取机制
 - **计划编译/执行**（`compileCouncilPlan` → UnifiedPlan → `executePlanWaves`）——daluo 的 council 产出**裁决结果**，执行交回 Lead 用既有 team 工具
 - **契约封印（seal）**：Tianshu 的 digest 防改写机制——daluo 的事件日志本身不可变，无此需求
-- **reconvene（执行失败复议）**——下一期（依赖计划执行闭环）
+- **reconvene（执行失败复议）**——下一期（需要「执行结果」的机器可读回执：失败了要带失败原因回来，才谈得上复议）
 - **obligations 义务账的机器核验**（跑 gate 命令）——本期只列账
 
 ## Testing 判据
@@ -201,6 +222,7 @@ interface CouncilVerdict {
 - **blocking 否决**：未化解 → 拒绝产出；r2 concede/revise → 化解；persisted → 仍拦
 - **禁止折中平均**：verdict 无 merged 值（类型层）；收敛只追加不改写
 - **法定人数**：有效席位 < 2/3 → 抛错（不静默降级）
+- **显式编译**：无裁决 → error · 有未化解否决 → error 且**一条任务都不建** · 逐条建 pending 无主任务（description 带标记）· 重复编译**跳过**（幂等）· itemIds 子集只编译选中 · 超长标题截断到 200 且全文保留在 description · 非 Lead → error
 - **超时护栏**：某席位超时 → `failures.kind='timeout'` 且其余产出不丢 · 超时后席位**被中断**（不再 running）· 全部超时 → 法定人数不足 error · 席位后台执行不阻塞编排
 - **结构化出口**：`output.rendered` 与 `output.verdict` 同源 · `verdict.decisions` 无静默丢弃 · blocking 未化解 → `verdict.vetoes` 非空（程序可判未通过）· `seats` 带 model 可审计
 - **E2E**：真 AgentRunner + 真 team，Lead 召集 → 席位产出 → 裁决

@@ -33,7 +33,8 @@ import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFile } from './team/peer.ts'
-import { createCouncilTool } from './council/tools.ts'
+import { CONVENE_COUNCIL } from './council/names.ts'
+import { createCouncilCompileTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
 export interface RunInput {
   prompt: string
@@ -328,6 +329,24 @@ export class AgentRunner {
           service: bound,
           caller: teamName,
           seatLogFile: peerLogFile, // 场末压缩用（席位会话路径）
+        }),
+      )
+      // 议会裁决 → 任务板（spec/council.md 决策 12）：**显式**编译动作，不藏在评审工具里。
+      // 裁决从**会话日志**读（它就是 convene_council 的 tool/result 输出）——不为已记录的事实再造事件。
+      registry.register(
+        createCouncilCompileTool({
+          service: bound,
+          caller: teamName,
+          lastVerdict: () => {
+            const calls = [...log.state.toolCalls.values()]
+            for (let i = calls.length - 1; i >= 0; i -= 1) {
+              const c = calls[i]!
+              if (c.toolName !== CONVENE_COUNCIL) continue
+              const out = c.output as { verdict?: CouncilVerdict } | undefined
+              if (out !== undefined && out !== null && typeof out === 'object' && out.verdict !== undefined) return out.verdict
+            }
+            return undefined
+          },
         }),
       )
     }
