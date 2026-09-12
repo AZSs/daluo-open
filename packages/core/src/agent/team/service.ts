@@ -158,6 +158,35 @@ export type SendResult =
 type Member = { name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
 
+/** 任务视图（读时派生 `ready`；`ready` = blockedBy 全 completed，可认领）。 */
+export interface TaskView extends Task {
+  ready: boolean
+}
+
+/** 看板查询（spec/agent-team.md 决策 18）：过滤 + 分页。 */
+export interface TaskQuery {
+  /** 按状态过滤（墓碑 `deleted` 不在看板内，不可选）。 */
+  status?: 'pending' | 'in_progress' | 'completed'
+  /** 按认领者过滤（未认领的任务 ownerName 为 undefined，不会被此过滤命中）。 */
+  ownerName?: string
+  /** 按就绪度过滤：true = 前置全完成（可认领）。 */
+  ready?: boolean
+  /** 每页条数（缺省 {@link TASK_QUERY_DEFAULT_LIMIT}）。 */
+  limit?: number
+  /** 跳过条数（分页游标）。 */
+  offset?: number
+}
+
+export interface TaskQueryResult {
+  tasks: TaskView[]
+  /** 过滤后的总数（用于分页与「还有 N 条」提示）。 */
+  total: number
+  hasMore: boolean
+}
+
+/** 看板查询缺省页大小（防整表灌爆模型 context；dsh 同有 limit）。 */
+export const TASK_QUERY_DEFAULT_LIMIT = 50
+
 /**
  * 写作用域重叠告警（spec/agent-team.md 决策 16，对齐 dsh `task-board.ts:271-296`）。
  * **advisory 不阻塞**——声明了重叠仍可建任务；告警是给 Lead 的「这两个成员会撞车」提示。
@@ -746,6 +775,32 @@ export class TeamService {
   /** 看板（不含 deleted 墓碑）。 */
   getTaskBoard(): readonly Task[] {
     return this.log.state.team.tasks.filter((t) => t.status !== 'deleted')
+  }
+
+  /**
+   * 过滤 + 分页查询看板（spec/agent-team.md 决策 18，对齐 dsh `team_task_list` 的
+   * status/owner/ready 过滤 + cursor/limit）。
+   *
+   * **为什么需要**：`maxTasks` 缺省 256——整表渲染会灌爆模型 context，且 Lead 常只关心
+   * 「谁还没干完」「哪些已就绪可认领」。过滤在 service（单一真相），工具只传参。
+   *
+   * `ready` 是**读时派生**（blockedBy 全 completed），不是落盘字段——与 `MemberView.status` 同理。
+   */
+  queryTaskBoard(query: TaskQuery = {}): TaskQueryResult {
+    const all = this.getTaskBoard()
+    let filtered = all
+    if (query.status !== undefined) filtered = filtered.filter((t) => t.status === query.status)
+    if (query.ownerName !== undefined) filtered = filtered.filter((t) => t.ownerName === query.ownerName)
+    if (query.ready !== undefined) filtered = filtered.filter((t) => this.taskReady(t) === query.ready)
+    const offset = Math.max(0, query.offset ?? 0)
+    const limit = query.limit ?? TASK_QUERY_DEFAULT_LIMIT
+    const tasks = filtered.slice(offset, offset + limit).map((t) => ({ ...t, ready: this.taskReady(t) }))
+    return {
+      tasks,
+      /** 过滤后的总数（不含 deleted）——用于「还有 N 条」提示与分页判断。 */
+      total: filtered.length,
+      hasMore: offset + limit < filtered.length,
+    }
   }
 
   /**

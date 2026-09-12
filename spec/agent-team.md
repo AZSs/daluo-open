@@ -316,6 +316,19 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **为什么不无限等**：LLM 不该无限阻塞 tool 循环——缺省 120s、上限 600s（对齐 bash 的既有缺省/上限惯例）。超时被建模为**可继续的状态**而非失败，Lead 据此决定再等还是先干别的。
 
+### 18. 看板过滤 + 分页
+
+**问题**（审计 T14）：`team_task_list` **无参数**、整表返回——`maxTasks` 缺省 256，任务一多就灌爆模型 context；而 Lead 多数时候只关心「谁还没干完」「哪些已就绪可认领」。
+
+**对齐 dsh**：`team_task_list` 支持 `status` / `owner` / `ready` 过滤 + cursor/limit。
+
+**修法**：`TeamService.queryTaskBoard({ status?, ownerName?, ready?, limit?, offset? })` → `{ tasks: TaskView[], total, hasMore }`；工具 `team_task_list` 透传同名参数。
+
+- `ready` 是**读时派生**（`blockedBy` 全 completed），不是落盘字段——与 `MemberView.status` 同理（落盘即「日志外另存真相」）。`TaskView.ready` 只在 `pending` 任务上有意义（已认领/已完成不再「可认领」）。
+- **缺省 limit 50**：防整表灌爆；`hasMore` 时提示 `offset` 翻页（cursor = offset）。
+- 「过滤后无命中」与「任务板为空」**分开告知**（不把「筛掉了」说成「没有任务」）。
+- 过滤在 service（单一真相），工具只传参——不在工具层重写过滤规则。
+
 ## 工具（核心闭环 11 个）
 
 | 工具 | 语义 | 授权 |
@@ -325,7 +338,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `list_agents` | 列花名册 + 当前状态 | 任意成员 |
 | `read_messages` | 读自己的收件箱（发给你的消息，FIFO） | 任意成员 |
 | `team_task_create` | 加任务（可带 blockedBy + `writeScopes` 写作用域） | 任意成员 |
-| `team_task_list` | 列任务（readiness/owner/写作用域/revision）+ 末尾重叠告警 | 任意成员 |
+| `team_task_list` | 列任务（readiness/owner/写作用域/revision）+ **过滤**（status/owner/ready）+ **分页**（limit/offset）+ 末尾重叠告警 | 任意成员 |
 | `dismiss_member` | **释放**成员（名字与配额回收；记录留日志可审计） | **仅 Lead** |
 | `wait_agent` | 等后台成员跑完（传 name 等指定 / 不传等任一）；超时返回「仍在运行」 | 任意成员 |
 | `team_task_update` | CAS 变更（claim/complete/reassign/set_dependencies/set_write_scopes/delete） | owner 或 Lead |
@@ -358,6 +371,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
+- **看板查询**：status/ownerName/ready 过滤 · `ready` 读时派生（不改落盘快照）· limit/offset 分页 + total/hasMore · 缺省 limit 50 防灌爆 · 「无命中」与「板为空」区分告知
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
 - **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
 - **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变
