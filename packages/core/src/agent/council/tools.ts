@@ -12,7 +12,7 @@
 import { z } from 'zod'
 import type { Tool } from '../tool.ts'
 import type { TeamService } from '../team/service.ts'
-import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN } from './names.ts'
+import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN, COUNCIL_RECONVENE } from './names.ts'
 import { LEAD_NAME, TeamError } from '../team/service.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { compactSession } from '../../session/compaction.ts'
@@ -124,6 +124,108 @@ class SeatTimeoutError extends Error {
 /** 任务标题上限（对齐 dsh `requiredText(subject, 200)`）。 */
 const COMPILE_SUBJECT_MAX = 200
 
+/**
+ * 议会编排（**抽出以便复用**：`convene_council` 与 `council_reconvene` 共用同一条流水线）。
+ *
+ * r1 各席位**并行**盲出（串行会让 N 席 = N 倍墙钟）→ 逐席隔离失败（一席抛错不让整场丢裁决）
+ * → 法定人数 fail-loud → 仅「有冲突且轮数允许」时扇 r2 → 场末压缩参与席位。
+ *
+ * 返回结构化裁决（决策 10）；**法定人数不足时抛 TeamError**（由调用方转 error 结果）。
+ */
+async function runCouncil(
+  service: TeamService,
+  opts: {
+    objective: string
+    draft: CouncilDraft
+    seats: readonly CouncilSeatSpec[]
+    maxRounds: number
+    timeoutMs: number
+    caller: string
+  },
+  compact: (authorities: readonly string[]) => Promise<void>,
+): Promise<{ rendered: string; verdict: CouncilVerdict; aggregate: CouncilAggregate }> {
+  const { objective, draft, seats, maxRounds, timeoutMs, caller } = opts
+  const isSeatEstablished = (authority: string): boolean =>
+    service.listMemberViews().some((m) => m.name === authority)
+
+  // ── r1：各席位**并行**盲出 ──
+  // **席位异常隔离**：单个席位抛错（TEAM_PROVISIONING_FAILED / 超时等）不得让**整场**丢裁决——
+  // 其他席位的产出与 r2 收敛不该作废。缺产出的席位以「失败」留痕，只按有效人次计法定人数。
+  const settled = await Promise.all(
+    seats.map(async (s) => {
+      try {
+        const contribution = await runSeat(service, s, objective, draft, caller, isSeatEstablished(s.authority), timeoutMs)
+        return { authority: s.authority, contribution, error: undefined as string | undefined, failureKind: undefined as SeatFailureKind | undefined }
+      } catch (e) {
+        // 失败分类（spec 决策 8/11）：席位抛错 / 产出不可解析 / **超时**——三者可区分
+        return {
+          authority: s.authority,
+          contribution: undefined,
+          error: e instanceof Error ? e.message : String(e),
+          failureKind: e instanceof SeatTimeoutError ? ('timeout' as SeatFailureKind) : ('seat_error' as SeatFailureKind),
+        }
+      }
+    }),
+  )
+  const contributions: SeatContribution[] = []
+  const failures: SeatFailure[] = []
+  for (const r of settled) {
+    if (r.contribution !== undefined) {
+      contributions.push(r.contribution)
+    } else if (r.error !== undefined) {
+      failures.push({ authority: r.authority, kind: r.failureKind ?? 'seat_error', detail: r.error })
+    } else {
+      failures.push({ authority: r.authority, kind: 'malformed_json', detail: '产出不是合法的 SeatContribution JSON' })
+    }
+  }
+
+  // 法定人数（fail-loud——「没意见」与「没解析出来」必须可区分）
+  if (!checkQuorum(contributions.length, seats.length)) {
+    throw new TeamError(
+      `法定人数不足（${contributions.length}/${seats.length} 席位产出可解析，需 ≥⌈2/3⌉）。失败：${failures.map((f) => `${f.authority}(${f.kind})`).join(', ') || '(无)'}`,
+      'COUNCIL_QUORUM_NOT_MET',
+    )
+  }
+
+  let aggregate = aggregateCouncil(draft, contributions)
+
+  // ── r2：仅在「有冲突 且 轮数允许」时扇出（无冲突零额外扇出）──
+  let round2Used = false
+  if (shouldConveneRound2(aggregate, maxRounds)) {
+    try {
+      const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective, timeoutMs)
+      if (rebuttals.length > 0) {
+        aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
+        round2Used = true
+      }
+    } catch {
+      // r2 整体失败 → 不收敛（冲突保持 open/persisted，仍是硬拦）——保守但正确
+    }
+  }
+
+  // 场末压缩（常驻席位）：对**实际产出的席位**折叠一次会话
+  await compact(seats.map((s) => s.authority))
+
+  const verdict: CouncilVerdict = {
+    mergedItems: aggregate.mergedItems,
+    decisions: aggregate.decisions,
+    conflicts: aggregate.conflicts,
+    vetoes: unresolvedBlockingConflicts(aggregate).map((v) => ({
+      key: v.key,
+      description: v.description,
+      ...(v.itemId !== undefined ? { itemId: v.itemId } : {}),
+    })),
+    failures,
+    seats: seats.map((s) => ({
+      authority: s.authority,
+      pillar: s.pillar,
+      ...(s.model !== undefined ? { model: s.model } : {}),
+    })),
+    round2Used,
+  }
+  return { rendered: renderVerdict(aggregate, contributions, failures, round2Used, seats), verdict, aggregate }
+}
+
 export interface CouncilCompileDeps {
   service: TeamService
   /** 调用者（仅 Lead 可编译——它写任务板）。 */
@@ -145,6 +247,92 @@ export interface CouncilCompileDeps {
  * **幂等**：任务的 description 里带 `[council:<itemId>]` 标记，已编译过的条目**跳过**——
  * 重复调用不会灌出重复任务（判定来自任务板本身，不需要额外的「已编译」状态）。
  */
+/**
+ * 执行失败**复议**（spec/council.md 决策 14）：把失败回执喂回议会，让席位在「它失败过」的
+ * 事实上重审——产出新裁决（Lead 随后可用 `council_compile_plan` 立新任务，或改写原任务）。
+ *
+ * **只复议 `failed`**（用户定）：`interrupted` 是「被叫停」，不是「干不成」——复议它等于对超时抱怨。
+ * 复议是**只读编排**：不改任务板、不改原任务状态；结论交回 Lead 决定（沿用「显式」哲学）。
+ */
+export function createCouncilReconveneTool(deps: CouncilToolDeps): Tool {
+  const { service, caller } = deps
+  const compactSeats = makeCompactSeats(deps)
+  return {
+    name: COUNCIL_RECONVENE,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '对**执行失败**的任务召集复议（**仅 Lead**）：把该任务的失败回执（error/结论）作为既定事实喂给席位重审，产出新裁决。只复议最近回执为 failed 的任务（interrupted 是被叫停，不复议）。复议本身不改任务板——拿到新裁决后用 council_compile_plan 立新任务，或改派/修订原任务。',
+    parameters: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '失败的任务 id（其最近回执须为 failed）' },
+        seats: {
+          type: 'array',
+          description: '自定义席位（缺省三柱 3 席）——复议可换一组成员（如换更强的模型）',
+          items: {
+            type: 'object',
+            properties: {
+              authority: { type: 'string' },
+              charter: { type: 'string' },
+              pillar: { type: 'string', enum: ['expansion', 'constraint', 'balance'] },
+              model: { type: 'string' },
+            },
+            required: ['authority', 'charter', 'pillar'],
+          },
+        },
+        maxRounds: { type: 'number', description: '辩论轮数上限（缺省 2——复议场景默认允许交叉质询）' },
+        timeoutMs: { type: 'number', description: `单席位等待上限（毫秒；缺省 ${COUNCIL_SEAT_TIMEOUT_DEFAULT_MS}，上限 ${COUNCIL_SEAT_TIMEOUT_MAX_MS}）` },
+      },
+      required: ['taskId'],
+    },
+    async run(input) {
+      if (caller !== LEAD_NAME) {
+        return { kind: 'error', message: `council_reconvene: 只有 Team Lead 能召集复议（当前 caller="${caller}"）` }
+      }
+      const taskId = typeof input.taskId === 'string' ? input.taskId.trim() : ''
+      if (!taskId) return { kind: 'error', message: 'council_reconvene: 缺少 taskId' }
+      const task = service.getTaskBoard().find((t) => t.id === taskId)
+      if (task === undefined) return { kind: 'error', message: `council_reconvene: 未知任务 "${taskId}"` }
+      const result = service.latestTaskResult(taskId)
+      if (result === undefined) {
+        return { kind: 'error', message: `council_reconvene: 任务 "${taskId}" 没有回执（先 task_report 交结论）` }
+      }
+      if (result.status !== 'failed') {
+        return {
+          kind: 'error',
+          message:
+            `council_reconvene: 任务 "${taskId}" 最近回执是 ${result.status}，不可复议` +
+            `（只复议 failed——interrupted 是被叫停，不是干不成）`,
+        }
+      }
+      const maxRounds = typeof input.maxRounds === 'number' ? input.maxRounds : 2
+      const timeoutMs =
+        typeof input.timeoutMs === 'number' && input.timeoutMs >= 100
+          ? Math.min(input.timeoutMs, COUNCIL_SEAT_TIMEOUT_MAX_MS)
+          : COUNCIL_SEAT_TIMEOUT_DEFAULT_MS
+      const failure = result.error ?? result.summary
+      const objective = `复议任务 ${task.id}：${task.subject}`
+      // 待审「草案」= 该任务本身 + 失败回执——席位看到的是「它做过、且这样失败了」
+      const draft: CouncilDraft = {
+        objective,
+        items: [{ id: task.id, title: task.subject, detail: `${task.description}
+
+【失败回执】
+${failure}` }],
+      }
+      try {
+        const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
+        const outcome = await runCouncil(service, { objective, draft, seats, maxRounds, timeoutMs, caller }, compactSeats)
+        return { kind: 'success', output: { rendered: outcome.rendered, verdict: outcome.verdict } }
+      } catch (error) {
+        if (error instanceof TeamError) return { kind: 'error', message: error.message }
+        throw error
+      }
+    },
+  }
+}
+
 export function createCouncilCompileTool(deps: CouncilCompileDeps): Tool {
   const { service, caller, lastVerdict } = deps
   return {
@@ -276,19 +464,13 @@ function parseContribution(raw: string, authority: string): SeatContribution | u
  *
  * 流程：r1 各席位并行盲出 → 聚合 → **仅当有冲突且 maxRounds≥2** 才扇 r2 → 收敛 → 输出裁决。
  */
-export function createCouncilTool(deps: CouncilToolDeps): Tool {
-  const { service, caller, seatLogFile, compactKeepMessages } = deps
-
-  /**
-   * 场末压缩（常驻席位的上下文治理，用户定）：议会结束后对**参与席位**的会话各做一次折叠。
-   *
-   * **为什么在场末而非自动**：自动压缩是被动触发（超 token 才发生），可能在席位**正在审议
-   * 中途**丢细节、影响当前判断。而议会是**有明确边界的事件**——场末压缩如同「开完会写纪要」，
-   * 抽象成要点正合适，且让常驻席位的上下文**以场为界**收敛。
-   *
-   * 失败静默（压缩是治理增强，不该成为新故障点）；无 seatLogFile（未装配）则跳过。
-   */
-  const compactSeats = async (authorities: readonly string[]): Promise<void> => {
+/**
+ * 场末压缩工厂（两个议会工具共用：召集与复议都要给参与席位折叠一次）。
+ * 失败静默（压缩是治理增强，不该成为新故障点）；无 seatLogFile（未装配）则 no-op。
+ */
+function makeCompactSeats(deps: CouncilToolDeps): (authorities: readonly string[]) => Promise<void> {
+  const { seatLogFile, compactKeepMessages } = deps
+  return async (authorities) => {
     if (seatLogFile === undefined) return
     for (const authority of authorities) {
       try {
@@ -299,6 +481,12 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
       }
     }
   }
+}
+
+export function createCouncilTool(deps: CouncilToolDeps): Tool {
+  const { service, caller, seatLogFile, compactKeepMessages } = deps
+
+  const compactSeats = makeCompactSeats(deps)
 
   /** 该席位是否已建立（席位常设：已存在则唤醒而非新建）。 */
   const isSeatEstablished = (authority: string): boolean =>
@@ -374,91 +562,8 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
       }
 
       try {
-        // ── r1：各席位**并行**盲出 ──
-        // 串行会让 5 席议会 = 5 倍墙钟时间（实测 5×100ms → 566ms）。席位之间本无依赖
-        // （盲出：各自看不到彼此），故用 Promise.all 并行——一次议会 ≈ 单个席位的时间。
-        // **席位异常隔离**（议会审计）：单个席位抛错（TEAM_PROVISIONING_FAILED 等）
-        // 不得让**整场**丢裁决——此前用裸 Promise.all，任一抛错冒泡到外层转 error，
-        // 其他席位的产出与 r2 收敛全部作废。对齐 Tianshu：缺产出的席位以「失败」留痕、
-        // 只按有效人次计法定人数，编排绝不整体失明。
-        const settled = await Promise.all(
-          seats.map(async (s) => {
-            try {
-              const contribution = await runSeat(service, s, objective, draft, caller, isSeatEstablished(s.authority), timeoutMs)
-              return { authority: s.authority, contribution, error: undefined as string | undefined, failureKind: undefined as SeatFailureKind | undefined }
-            } catch (e) {
-              // 失败分类（spec 决策 8/11）：席位抛错 / 产出不可解析 / **超时**——三者可区分
-              return {
-                authority: s.authority,
-                contribution: undefined,
-                error: e instanceof Error ? e.message : String(e),
-                failureKind: e instanceof SeatTimeoutError ? ('timeout' as SeatFailureKind) : ('seat_error' as SeatFailureKind),
-              }
-            }
-          }),
-        )
-        const contributions: SeatContribution[] = []
-        const failures: SeatFailure[] = []
-        for (const r of settled) {
-          if (r.contribution !== undefined) {
-            contributions.push(r.contribution)
-          } else if (r.error !== undefined) {
-            failures.push({ authority: r.authority, kind: r.failureKind ?? 'seat_error', detail: r.error })
-          } else {
-            failures.push({ authority: r.authority, kind: 'malformed_json', detail: '产出不是合法的 SeatContribution JSON' })
-          }
-        }
-
-        // 法定人数（fail-loud——「没意见」与「没解析出来」必须可区分）
-        if (!checkQuorum(contributions.length, seats.length)) {
-          return {
-            kind: 'error',
-            message: `convene_council: 法定人数不足（${contributions.length}/${seats.length} 席位产出可解析，需 ≥⌈2/3⌉）。失败：${failures.map((f) => `${f.authority}(${f.kind})`).join(', ') || '(无)'}`,
-          }
-        }
-
-        let aggregate = aggregateCouncil(draft, contributions)
-
-        // ── r2：仅在「有冲突 且 轮数允许」时扇出（无冲突零额外扇出）──
-        let round2Used = false
-        if (shouldConveneRound2(aggregate, maxRounds)) {
-          // r2 同样隔离：复议异常不该让 r1 已成立的裁决作废（无表态 → 冲突保持 open）
-          try {
-            const rebuttals = await runRebuttals(service, seats, contributions, aggregate, objective, timeoutMs)
-            if (rebuttals.length > 0) {
-              aggregate = resolveConflictsWithRebuttals(aggregate, rebuttals)
-              round2Used = true
-            }
-          } catch {
-            // r2 整体失败 → 不收敛（冲突保持 open/persisted，仍是硬拦）——保守但正确
-          }
-        }
-
-        // 场末压缩（常驻席位）：对**实际产出的席位**折叠一次会话
-        await compactSeats(seats.map((s) => s.authority))
-        // 结构化出口（决策 10）：`rendered` 给人/模型读，`verdict` 给程序消费
-        // （C6 的「裁决 → 编译为可执行任务」需要它）。两者同源于同一份 aggregate。
-        const verdict: CouncilVerdict = {
-          mergedItems: aggregate.mergedItems,
-          decisions: aggregate.decisions,
-          conflicts: aggregate.conflicts,
-          vetoes: unresolvedBlockingConflicts(aggregate).map((v) => ({
-            key: v.key,
-            description: v.description,
-            ...(v.itemId !== undefined ? { itemId: v.itemId } : {}),
-          })),
-          failures,
-          seats: seats.map((s) => ({
-            authority: s.authority,
-            pillar: s.pillar,
-            ...(s.model !== undefined ? { model: s.model } : {}),
-          })),
-          round2Used,
-        }
-        return {
-          kind: 'success',
-          output: { rendered: renderVerdict(aggregate, contributions, failures, round2Used, seats), verdict },
-        }
+        const outcome = await runCouncil(service, { objective, draft, seats, maxRounds, timeoutMs, caller }, compactSeats)
+        return { kind: 'success', output: { rendered: outcome.rendered, verdict: outcome.verdict } }
       } catch (error) {
         if (error instanceof TeamError) return { kind: 'error', message: error.message }
         throw error

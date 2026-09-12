@@ -223,10 +223,30 @@ interface CouncilVerdict {
 
 **诚实性边界**：回执由执行者自报。系统能保证的是**结构完整 + 声明被覆盖**（每条 obligation 都有 exitCode=0 的证据），**不能**保证证据没被伪造。要更强保证得让服务自己跑命令（涉及沙箱与权限），本决策不做——宁可说清边界，不假装有而实际没有。
 
+### 14. 执行失败复议（`council_reconvene`）
+
+**问题**（C6 最后一块）：任务失败后，要么原样重试（大概率再失败一次），要么换人做——**没有「把失败当成新证据，让议会重审」这条路**。而复议的前提（机器可读的失败原因）已由决策 13 备好。
+
+**修法**：新工具 `council_reconvene({taskId, seats?, maxRounds?, timeoutMs?})`——把**失败回执**作为既定事实喂回议会：
+
+| 规则 | 说明 |
+|---|---|
+| 授权 | **仅 Lead**（与召集同——都是借 spawnTeammate 的编排） |
+| 前置 | 任务存在；**最近回执 `status='failed'`**。`completed`/`interrupted`/无回执 → error 并说清原因 |
+| **只复议 failed**（用户定） | `interrupted` 是「被叫停」不是「干不成」——复议它等于对超时抱怨；`completed` 更无从复议 |
+| 待审「草案」 | **该任务本身**（`id` = taskId、title = subject）+ `【失败回执】{error ?? summary}` 附在 detail 里——席位看到的是「它做过、且这样失败了」，不是凭空再议 |
+| 轮数缺省 | **2**（复议场景默认允许交叉质询：一次失败往往需要席位互相质询才收敛） |
+| 只读编排 | **不改任务板、不改原任务状态**；产出新裁决交回 Lead（随后可用 `council_compile_plan` 立新任务，或 `edit`/`reassign` 原任务） |
+
+**为什么不是「自动重试」**：失败的语义是「这条路没走通」。自动重跑同一条路是赌博；把失败喂回辩论是要**换个方案**。要让工具自己重试就该用 `team`/`workflow` 的重试语义，不该借复议之名。
+
+**复用**：编排抽成 `runCouncil()`（召集与复议共用同一条流水线：并行盲出 → 隔离失败 → 法定人数 → 条件 r2 → 场末压缩），复议只是**换了个草案与轮数缺省**。
+
 ## 工具
 
 | 工具 | 语义 |
 |---|---|
+| `council_reconvene` | 对**执行失败**的任务召集复议（仅 Lead；只认最近回执 `failed`；失败回执作为既定事实进草案；只读编排不改任务板） |
 | `task_report` | 交**执行回执**（owner/Lead；任务须在办）：结论 + 证据 + 度量；`complete` 前必须先交成功回执 |
 | `council_compile_plan` | 把**最近一次裁决**编译为任务板上的任务（仅 Lead；无未化解否决才可编译；`itemIds` 可只选几条；带幂等标记） |
 | `convene_council` | 召集议会：传 `objective` + `draft`（待审方案）+ 可选 `seats` / `maxRounds` / `timeoutMs`；返回 `{ rendered, verdict }`（结构化：条目/决策/冲突/**否决**/失败/席位） |
@@ -247,7 +267,8 @@ interface CouncilVerdict {
 - **Tianshu 的领域概念**：星域权能、瑶光门、卡巴拉结构、qliphoth 检测——**不照搬**，只提取机制
 - **计划编译/执行**（`compileCouncilPlan` → UnifiedPlan → `executePlanWaves`）——daluo 的 council 产出**裁决结果**，执行交回 Lead 用既有 team 工具
 - **契约封印（seal）**：Tianshu 的 digest 防改写机制——daluo 的事件日志本身不可变，无此需求
-- **reconvene（执行失败复议）**——下一期（**回执已就绪**（决策 13 提供 `status='failed'` + `error`）——只差把失败回执喂回议会重审这一步）
+- ~~**reconvene（执行失败复议）**~~ —— **已实现（决策 14）**
+- **`obligations` 的机器执行**（由服务自己跑 gate 命令而非只比对自报证据）——**刻意不做**：跑命令要走 bash 的 policy/沙箱，任务板服务不该执行 shell（决策 13 已记边界）
 - **obligations 义务账的机器核验**（跑 gate 命令）——本期只列账
 
 ## Testing 判据
@@ -258,6 +279,7 @@ interface CouncilVerdict {
 - **blocking 否决**：未化解 → 拒绝产出；r2 concede/revise → 化解；persisted → 仍拦
 - **禁止折中平均**：verdict 无 merged 值（类型层）；收敛只追加不改写
 - **法定人数**：有效席位 < 2/3 → 抛错（不静默降级）
+- **失败复议**：failed 回执 → 复议产出新裁决（草案 = 任务 + 失败回执）· completed/interrupted/无回执 → error（各自说清原因）· 未知任务/非 Lead → error · 复议**不改任务板** · 与召集共用 `runCouncil`（法定人数/隔离/r2 语义一致）
 - **回执/义务**：无成功回执 → `complete` 拒（`TEAM_TASK_RESULT_REQUIRED`）· failed/interrupted 回执不解锁完成 · 义务未覆盖或 exitCode≠0 → `TEAM_TASK_OBLIGATION_UNMET` 且点名 · 逐字相等比对（不模糊）· 回执落身份 id · 悬空回执 fold 拒 · 义务规范化去重 · `interrupted` 与 `failed` 可区分
 - **显式编译**：无裁决 → error · 有未化解否决 → error 且**一条任务都不建** · 逐条建 pending 无主任务（description 带标记）· 重复编译**跳过**（幂等）· itemIds 子集只编译选中 · 超长标题截断到 200 且全文保留在 description · 非 Lead → error
 - **超时护栏**：某席位超时 → `failures.kind='timeout'` 且其余产出不丢 · 超时后席位**被中断**（不再 running）· 全部超时 → 法定人数不足 error · 席位后台执行不阻塞编排

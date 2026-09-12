@@ -369,7 +369,12 @@
     - 边界如实标注：核验的是「声明 vs **自报**证据」，不保证证据未伪造——服务**不自己跑命令**（跑命令要走 bash 的 policy/沙箱）
     - 参考实读：claudecode `agentToolResultSchema`（结论+度量）/ 4 态 / `extractPartialResult`（没干完也交回执）；dsh 任务板**无回执字段**（本条无现成范式）；OpenAI handoff 默认**整段接管**（反面参照 → 回执取紧凑但留追溯入口 `by`）
     - 测试 +17（service 7 / 工具 5 / 契约 3 / 既有 complete 调用点补回执）；`task_report` 工具 + `team_task_get` 渲染回执与义务；提示词引导待后续
-  - [ ] `reconvene`（执行失败复议）仍待做——**回执已就绪**（失败带 error），只差「把失败回执喂回议会重审」这一步
+  - [x] **`reconvene`（执行失败复议）**（2026-09-12，spec/council.md 决策 14）：新工具 `council_reconvene({taskId, seats?, maxRounds?, timeoutMs?})`
+    - 把**失败回执**作为既定事实喂回议会（待审草案 = 该任务本身 + `【失败回执】{error??summary}`）；**只复议 `failed`**（interrupted 是被叫停，不是干不成）；轮数缺省 2（复议默认允许交叉质询）
+    - **只读编排**：不改任务板/原任务状态，产出新裁决交回 Lead（再走 compile/edit/reassign）
+    - 编排抽成 `runCouncil()`——召集与复议共用一条流水线（并行盲出/隔离失败/法定人数/条件 r2/场末压缩），复议只换了草案与轮数缺省
+    - 测试 +4（复议产出含失败回执 / 只认 failed 三态 / 未知任务 / 非 Lead）；`TEAM_PROMPT` 补回执与复议引导
+  - **C6 三块（编译 / 回执+义务 / 复议）全部完成**；`obligations` 的「服务自己跑命令」刻意不做（跑命令要走 bash 的 policy/沙箱，spec 决策 13 已记边界）
 - [x] **C7 议会成本/超时护栏** — ✅ 已实现（2026-09-12）：席位后台执行 + 单席位限时 + 超时**中断止损**
   - 席位走成员 `run_in_background`（决策 14）+ `waitForMember` 限时收；工具参数 `timeoutMs`（缺省 300s / 上限 3600s / 下限 100ms）
   - **超时 → 主动 `interruptMember` 止损**（只放开等待不叫停，LLM 照样烧钱）；失败分类新增 `kind:'timeout'`（与 seat_error/malformed_json 可区分）

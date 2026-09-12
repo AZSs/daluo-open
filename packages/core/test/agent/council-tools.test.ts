@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { EventLog } from '../../src/session/event-log.ts'
 import { makeAnnotator } from '../../src/agent/runner.ts'
 import { TeamService } from '../../src/agent/team/service.ts'
-import { createCouncilCompileTool, createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../../src/agent/council/tools.ts'
+import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../../src/agent/council/tools.ts'
 import type { SeatContribution } from '../../src/agent/council/plan.ts'
 import type { CouncilVerdict } from '../../src/agent/council/tools.ts'
 import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
@@ -721,5 +721,81 @@ describe('council_compile_plan（决策 12：显式编译裁决 → 任务板）
     const t = service.getTaskBoard()[0]!
     expect(t.subject.length).toBeLessThanOrEqual(200)
     expect(t.description).toContain(long) // 全文仍在
+  })
+})
+
+describe('council_reconvene（决策 14：执行失败复议）', () => {
+  const seats = [
+    { authority: 'exp', charter: 'x', pillar: 'expansion' as const },
+    { authority: 'con', charter: 'y', pillar: 'constraint' as const },
+    { authority: 'syn', charter: 'z', pillar: 'balance' as const },
+  ]
+
+  /** 建一个「失败」的任务（claim → task_report failed）。 */
+  async function failedTask(service: TeamService, over: Record<string, unknown> = {}) {
+    const t = await service.createTask({ caller: 'lead', subject: '加缓存层', description: '用 LRU', ...over })
+    await service.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    await service.reportTaskResult({
+      caller: 'lead',
+      taskId: t.id,
+      status: 'failed',
+      summary: '跑不通',
+      error: '测试超时：缓存未失效',
+    })
+    return t
+  }
+
+  it('失败任务 → 复议产出新裁决；**失败回执作为既定事实**进草案（席位看得到）', async () => {
+    const { service, spawned } = await setup({ exp: seat('exp'), con: seat('con'), syn: seat('syn') })
+    const t = await failedTask(service)
+    const tool = createCouncilReconveneTool({ service, caller: 'lead' })
+    const r = await tool.run({ taskId: t.id, seats, maxRounds: 1 })
+    expect(r.kind).toBe('success')
+    const out = r.kind === 'success' ? (r.output as { rendered: string; verdict: { mergedItems: { id: string; detail: string }[] } }) : undefined
+    // 待审条目 = 该任务本身（id 一致），草案里带失败回执——席位据此重审而不是凭空再议
+    expect(out!.verdict.mergedItems[0]!.id).toBe(t.id)
+    expect(out!.verdict.mergedItems[0]!.detail).toContain('失败回执')
+    expect(out!.verdict.mergedItems[0]!.detail).toContain('缓存未失效')
+    // 席位真被 spawn（复用 team）
+    expect(spawned.map((n) => n.replace(/#\d+$/, '')).sort()).toEqual(['con', 'exp', 'syn'])
+  })
+
+  it('**只复议 failed**：completed / interrupted / 无回执 → error（并说清原因）', async () => {
+    const { service } = await setup({ concat: seat('exp'), exp: seat('exp'), con: seat('con'), syn: seat('syn') })
+    const tool = createCouncilReconveneTool({ service, caller: 'lead' })
+
+    // 无回执
+    const t0 = await service.createTask({ caller: 'lead', subject: 's', description: 'd' })
+    await service.updateTask({ caller: 'lead', taskId: t0.id, action: 'claim', expectedRevision: 1 })
+    const r0 = await tool.run({ taskId: t0.id })
+    expect(r0.kind).toBe('error')
+    expect(String(r0.kind === 'error' ? r0.message : '')).toMatch(/没有回执/)
+
+    // completed
+    await service.reportTaskResult({ caller: 'lead', taskId: t0.id, status: 'completed', summary: 'ok' })
+    const r1 = await tool.run({ taskId: t0.id })
+    expect(r1.kind).toBe('error')
+    expect(String(r1.kind === 'error' ? r1.message : '')).toMatch(/只复议 failed/)
+
+    // interrupted
+    await service.reportTaskResult({ caller: 'lead', taskId: t0.id, status: 'interrupted', summary: '被叫停' })
+    const r2 = await tool.run({ taskId: t0.id })
+    expect(r2.kind).toBe('error')
+    expect(String(r2.kind === 'error' ? r2.message : '')).toMatch(/被叫停/)
+  })
+
+  it('未知任务 / 非 Lead → error', async () => {
+    const { service } = await setup({})
+    const asPeer = createCouncilReconveneTool({ service, caller: 'peer1' })
+    const r0 = await asPeer.run({ taskId: 'task-1' })
+    expect(r0.kind).toBe('error')
+    expect(String(r0.kind === 'error' ? r0.message : '')).toMatch(/只有 Team Lead/)
+
+    const t = await failedTask(service)
+    const lead = createCouncilReconveneTool({ service, caller: 'lead' })
+    const r1 = await lead.run({ taskId: 'nope' })
+    expect(r1.kind).toBe('error')
+    expect(String(r1.kind === 'error' ? r1.message : '')).toMatch(/未知任务/)
+    void t
   })
 })

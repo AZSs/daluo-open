@@ -34,7 +34,7 @@ import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFile } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
-import { createCouncilCompileTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
+import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
 export interface RunInput {
   prompt: string
@@ -329,6 +329,14 @@ export class AgentRunner {
           service: bound,
           caller: teamName,
           seatLogFile: peerLogFile, // 场末压缩用（席位会话路径）
+        }),
+      )
+      // 执行失败复议（决策 14）：把失败回执喂回议会重审——只读编排，不改任务板
+      registry.register(
+        createCouncilReconveneTool({
+          service: bound,
+          caller: teamName,
+          seatLogFile: peerLogFile,
         }),
       )
       // 议会裁决 → 任务板（spec/council.md 决策 12）：**显式**编译动作，不藏在评审工具里。

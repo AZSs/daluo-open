@@ -3,3 +3,4 @@
  */
 export const CONVENE_COUNCIL = 'convene_council'
 export const COUNCIL_COMPILE_PLAN = 'council_compile_plan'
+export const COUNCIL_RECONVENE = 'council_reconvene'
