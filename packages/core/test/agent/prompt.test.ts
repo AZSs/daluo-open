@@ -141,6 +141,8 @@ describe('assembleSystemPrompt（分层组装）', () => {
     expect(withTeam).toContain('expectedRevision')
     expect(withTeam).toContain('wait_agent') // 后台成员等待（决策 17）
     expect(withTeam).toContain('writeScopes') // 写作用域重叠告警（决策 16）
+    expect(withTeam).toContain('convene_council') // 议会（council.md）
+    expect(withTeam).toContain('council_compile_plan') // 裁决→任务板（决策 12）
     // 未装配时不出现（免误导模型调用不存在的工具）
     expect(AGENT_SYSTEM_PROMPT).not.toContain('spawn_teammate')
   })

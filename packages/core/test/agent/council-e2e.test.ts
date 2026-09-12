@@ -77,7 +77,9 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
       { content: contrib('exp', { additions: [{ id: 'it-2', title: '加 LRU 缓存', detail: '缓存 LLM 调用' }] }) },
       { content: contrib('con', { risks: [{ claim: '内存可能涨', severity: 'medium', mitigation: '限上界' }] }) },
       { content: contrib('syn') },
-      // ③ Lead 汇总
+      // ③ Lead 把裁决**显式编译**为任务（决策 12）
+      { toolCalls: [call('c2', 'council_compile_plan', {})] },
+      // ④ Lead 汇总
       { content: '议会裁决已收到：加 LRU 缓存' },
     ])
 
@@ -100,7 +102,15 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
     const members = log.state.team.members.map((m) => m.name.replace(/#\d+$/, '')).sort()
     expect(members).toEqual(['con', 'exp', 'syn'])
 
+    // ★ C6 执行闭环：编译工具把裁决**真落进任务板**（team/task 事件 + pending 无主）
+    const tasks = log.state.team.tasks
+    expect(tasks.length).toBeGreaterThan(0)
+    expect(tasks.every((t) => t.status === 'pending')).toBe(true)
+    expect(tasks.some((t) => t.subject.includes('LRU'))).toBe(true)
+    expect(tasks[0]!.description).toContain('[council:')
+
     // 裁决经由 tool/result 回到 Lead（含风险留痕）
+    // 首个 tool/result = convene_council 的裁决（tool/result 只有 toolCallId，无工具名；顺序即调用序）
     const toolResult = log.snapshot().find((e) => e.type === 'tool/result')
     // 输出是 { rendered, verdict }（决策 10 结构化出口）——取渲染文本断言
     const raw = toolResult?.type === 'tool/result' ? toolResult.output : undefined
