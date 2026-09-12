@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { canSpawnTeam, createRunPeer, peerLogFile, TEAM_MAX_DEPTH } from '../../src/agent/team/peer.ts'
+import { join } from 'node:path'
+
+import { canSpawnTeam, createRunPeer, peerLogFile, seatLogFileIn, TEAM_MAX_DEPTH } from '../../src/agent/team/peer.ts'
 import type { TeamServiceOptions } from '../../src/agent/team/service.ts'
 
 /**
@@ -101,5 +103,47 @@ describe('createRunPeer（下传深度 + 保留团队能力）', () => {
   it('输出直接作 T2 TeamService 的 spawnPeer 缝（类型层证明接得上，非悬空模块）', () => {
     const runPeer: TeamServiceOptions['spawnPeer'] = createRunPeer({ run: async () => 'ok', depth: 0 })
     expect(typeof runPeer).toBe('function')
+  })
+})
+
+describe('席位会话落点（决策 28：跨进程持久）', () => {
+  it('seatLogFileIn：项目级 `.daluo/seats/<authority>.jsonl`', () => {
+    expect(seatLogFileIn('/proj', 'exp')).toBe(join('/proj', '.daluo', 'seats', 'exp.jsonl'))
+  })
+
+  it('席位名含分隔符/`..` → 归一化（不逃逸出 seats 目录）', () => {
+    expect(seatLogFileIn('/proj', 'a/b')).toBe(join('/proj', '.daluo', 'seats', 'a_b.jsonl'))
+    expect(seatLogFileIn('/proj', '../evil')).not.toContain('..')
+  })
+
+  it('createRunPeer：kind=seat → 装配方注入的席位路径；temp/未传 → PEERS_DIR（tmpdir）', async () => {
+    const seen: { kind: string; logFile: string }[] = []
+    const runPeer = createRunPeer({
+      depth: 0,
+      seatLogFile: (a) => seatLogFileIn('/proj', a),
+      run: async (i) => {
+        seen.push({ kind: i.kind, logFile: i.logFile })
+        return 'ok'
+      },
+    })
+    await runPeer('元始天尊', 'p', 'fresh', undefined, undefined, 'seat')
+    await runPeer('borrow-1', 'p', 'fresh', undefined, undefined, 'temp')
+    await runPeer('legacy', 'p', 'fresh') // 未传 kind（既有调用方）→ 按临时处理
+    expect(seen[0]).toEqual({ kind: 'seat', logFile: seatLogFileIn('/proj', '元始天尊') })
+    expect(seen[1]!.logFile).toBe(peerLogFile('borrow-1'))
+    expect(seen[2]!.logFile).toBe(peerLogFile('legacy'))
+  })
+
+  it('未注入 seatLogFile → 席位也回落到 PEERS_DIR（既有调用方行为不变）', async () => {
+    const seen: string[] = []
+    const runPeer = createRunPeer({
+      depth: 0,
+      run: async (i) => {
+        seen.push(i.logFile)
+        return 'ok'
+      },
+    })
+    await runPeer('exp', 'p', 'fresh', undefined, undefined, 'seat')
+    expect(seen[0]).toBe(peerLogFile('exp'))
   })
 })

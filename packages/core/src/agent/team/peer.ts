@@ -11,7 +11,7 @@
  * 而非调用后才拒。TeamService 的 `TEAM_LEAD_REQUIRED` 是第二道防线，两者并存。
  */
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 /**
@@ -33,6 +33,29 @@ export const TEAM_MAX_DEPTH = 1
  * 测试请用 `setPeersDir()` 隔离到临时目录。
  */
 export const PEERS_DIR = join(tmpdir(), 'daluo-peers')
+
+/**
+ * **席位会话**目录（项目级、跨进程持久——spec/agent-team.md 决策 28）。
+ *
+ * 为什么与 PEERS_DIR 分开：席会是**常设编制**（首场建立、此后场场唤醒复用、上下文需要积累），
+ * 「常驻」若只到进程级就等于每重启一次忘光。对齐 claudecode 的布局（实读 `utils/sessionStorage.ts:198-257`：
+ * 主会话与子代理 transcript 都在 `~/.claude/projects/<proj>/` 下、子代理嵌在 `<sessionId>/subagents/`，
+ * **不是 tmpdir**）；dsh 亦有专门的 `session-persistence` 且 root 可配
+ * （`packages/session/session-persistence`，见其测试里 `config: { root: join(root,'sessions') }`）。
+ *
+ * daluo 的落点：`<项目>/.daluo/seats/<authority>.jsonl`（与主会话同处项目 `.daluo/`）。
+ * **临时成员仍走 PEERS_DIR（tmpdir）**——它们是「用完散伙」的（`released`），
+ * 持久化只会攒垃圾；这是 daluo 自己的生命周期设计（claudecode 无「临时/常驻」之分）。
+ */
+export function seatsDirOf(projectDir: string): string {
+  return join(projectDir, '.daluo', 'seats')
+}
+
+/** 席位会话路径（按 authority 寻址；名字里的分隔符归一化，防逃逸）。 */
+export function seatLogFileIn(projectDir: string, authority: string): string {
+  const safe = authority.replace(/[/\\]/g, '_').replace(/\.\./g, '_')
+  return join(seatsDirOf(projectDir), `${safe}.jsonl`)
+}
 
 /** 当前 peer 目录（可被测试隔离覆盖；生产恒为 PEERS_DIR）。 */
 let peersDir = PEERS_DIR
@@ -79,9 +102,16 @@ export interface RunPeerDeps {
     teamTools: boolean
     /** 成员专属中断信号（`interrupt_agent` 用；装配方须贯穿到会话 run）。 */
     signal?: AbortSignal
+    /** 成员种类（决定会话落点：seat 持久 / temp 临时——决策 28）。 */
+    kind: 'temp' | 'seat'
   }) => Promise<string>
   /** 当前深度（Root/Lead 传 0）。 */
   depth: number
+  /**
+   * 席位会话路径解析（装配方注入——本模块不知道项目目录）。
+   * 缺省回落到 PEERS_DIR（未注入 = 席位也临时；既有调用方行为不变）。
+   */
+  seatLogFile?: (authority: string) => string
 }
 
 /**
@@ -90,19 +120,26 @@ export interface RunPeerDeps {
  * 每次执行把深度 +1 下传，且**恒保留团队工具面**：peer 是对等成员，不是从属子代理。
  * 返回成员回复——TeamService 经 `spawnTeammate` 回给 Lead（成员产出回流）。
  */
-export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal) => Promise<string> {
+export function createRunPeer(
+  deps: RunPeerDeps,
+): (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal, kind?: 'temp' | 'seat') => Promise<string> {
   const depth = deps.depth + 1
-  return async (name, prompt, context, model, signal) => {
-    mkdirSync(peersDir, { recursive: true })
+  return async (name, prompt, context, model, signal, kind) => {
+    const resolvedKind = kind ?? 'temp'
+    // 席位走装配方注入的项目级路径（跨进程持久）；临时成员走 PEERS_DIR（tmpdir，用完散伙）。
+    // 未注入 seatLogFile 时回落到 peerLogFile（既有行为不变——测试与未装配场景）。
+    const logFile = resolvedKind === 'seat' && deps.seatLogFile ? deps.seatLogFile(name) : peerLogFile(name)
+    mkdirSync(dirname(logFile), { recursive: true })
     return deps.run({
       name,
       prompt,
       context,
       ...(model ? { model } : {}),
       depth,
-      logFile: peerLogFile(name),
+      logFile,
       teamTools: true,
       ...(signal ? { signal } : {}),
+      kind: resolvedKind,
     })
   }
 }

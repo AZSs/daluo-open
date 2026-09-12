@@ -308,9 +308,12 @@
 - [x] **P2 · `kind` 的可观测暴露** — ✅ 已做（2026-09-12）：`MemberView.kind`（读时派生）+ `list_agents` 区分显示
   - 渲染：`临时成员（用完可 dismiss 释放）` vs `议会席位（常驻，勿释放）`——Lead 据此判断该不该释放
   - 不暴露给 `spawn_teammate`（席位只有 council 能建，防 LLM 烧席位配额）；测试 +2（service 视图 / 工具渲染）
-- [ ] **P3 · 席位跨会话持久性**：席位会话在 `PEERS_DIR`（tmpdir，OS 重启即清）——「常驻」目前只到**进程级**
-  - spec 已声明「不宣称跨进程持久」（Out of Scope），但席位作为「常设编制」，跨进程恢复的价值高于临时成员
-  - 需评估：是否把席位会话放到项目 `.daluo/` 下（与 team 成员的 tmpdir 策略分离）
+- [x] **P3 · 席位跨会话持久性** — ✅ 已实现（2026-09-12，spec/agent-team.md 决策 28）
+  - **席位** → `<项目>/.daluo/seats/<authority>.jsonl`（与主会话同处项目 `.daluo/`，跨进程持久）；**临时成员仍 tmpdir**（用完散伙，持久化只会攒垃圾）——按 daluo 自己的生命周期分流
+  - 上游实读：claudecode `utils/sessionStorage.ts:198-257`（会话+子代理 transcript 都在配置目录的项目路径下、子代理嵌套 `<sessionId>/subagents/`，**不是 tmpdir**）；dsh `session-persistence` root 可配
+  - 接缝：`kind` 沿 `spawnPeer` 下传 + 路径由装配方注入（`RunPeerDeps.seatLogFile`）——core 不认识项目目录；`verifyPromptPersisted` 探针也带 kind（否则去错路径读回，会误判 failed）
+  - 测试 +6（路径解析/归一化/kind 选择/回落 4 + 议会 E2E「席位真落项目目录且全新实例可 restore」+ 隔离修正）；**顺带修**：council E2E 原先没传 `env.cwd`，席位会写进仓库根 → 已隔离到临时项目目录
+  - [ ] **新发现（独立议题）**：临时成员的落点仍是**全局 tmpdir**（`tmpdir/daluo-peers/<name>.jsonl`，按名寻址）——不同项目的同名成员会撞同一文件（跨项目上下文串味）。席位已因项目级落点免疫；临时成员的跨项目隔离待处理
 
 ### Council（议会审议，spec/council.md）
 > 定位：**team 之上的编排策略**（席位=成员、辩论=mailbox、否决=任务板），不引入新原语。

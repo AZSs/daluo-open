@@ -131,8 +131,16 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    * 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。
    * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
    * `signal` 为该成员**专属**的中断信号（`interrupt_agent` 用）——装配方须贯穿到会话 run。
+   * `kind` 决定会话落点（`seat` 持久 / `temp` 临时——决策 28）。
    */
-  spawnPeer: (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal) => Promise<string>
+  spawnPeer: (
+    name: string,
+    prompt: string,
+    context: 'fresh' | 'fork',
+    model?: string,
+    signal?: AbortSignal,
+    kind?: 'temp' | 'seat',
+  ) => Promise<string>
   /**
    * 落一条 team 事件——**必须与主会话其它事件共用同一个串行器**。
    *
@@ -155,8 +163,9 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    *
    * daluo 的对应做法：peer 会话是 JSONL，**从磁盘重读**确认 prompt 在内（不是信任内存态）。
    * 缺省不注入 = 跳过该门禁（既有调用方/测试行为不变）。
+   * `kind` 一并传入——席位与临时成员的会话路径不同（决策 28），探针须知道去哪读。
    */
-  verifyPromptPersisted?: (name: string, prompt: string) => Promise<boolean>
+  verifyPromptPersisted?: (name: string, prompt: string, kind?: 'temp' | 'seat') => Promise<boolean>
 }
 
 /** Lead 的保留名（对齐 claudecode `TEAM_LEAD_NAME = 'team-lead'` 的简化：daluo 用 `lead`）。 */
@@ -779,10 +788,10 @@ export class TeamService {
     try {
       // 显式按位传参——**不能**用「条件展开数组」拼参数：模型缺省时会少一位，
       // 让 signal 落到 model 位（中断信号静默丢失）。
-      const reply = await this.spawnPeer(input.name, input.prompt, context, input.model, signal)
+      const reply = await this.spawnPeer(input.name, input.prompt, context, input.model, signal, kind)
       // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：确认初始 prompt 真已落进
       // 成员会话，否则宁可判 failed——不谎报「成员可用」。
-      if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt))) {
+      if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt, kind))) {
         throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
       }
       await this.serialize(() =>

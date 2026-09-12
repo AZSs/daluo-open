@@ -456,6 +456,30 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **诚实性**（审计 A3 的延续）：`delivered` 只写「目标已收到」这一已发生事实；发送方永远得不到 `accepted`——因为 daluo 做不到当场投递。宁可少报，不可谎报。
 
+### 28. 席位会话跨进程持久（seat 落项目 `.daluo/`，temp 留 tmpdir）
+
+**问题**（TODO P3）：席位会话落在 `PEERS_DIR`（`tmpdir()`）——「常驻编制」实际只到**进程级**；OS 重启/清理即忘光，与「席位能积累历次审议上下文」的设计相矛盾。
+
+**上游实读**：
+
+| 来源 | 事实 |
+|---|---|
+| claudecode `utils/sessionStorage.ts:198-257` | 会话与子代理 transcript 都在**配置目录的项目路径**下（`~/.claude/projects/<proj>/`）；子代理嵌套在 `<sessionId>/subagents/agent-<id>.jsonl`——**不是 tmpdir**；且路径经 realpath+NFC 归一（symlink 不分裂成两个项目目录） |
+| dsh `packages/session/session-persistence` | 有独立的持久化模块且 **root 可配**（其测试即 `config: { root: join(root,'sessions') }`）——持久性是显式概念，不是临时目录 |
+
+**修法**：按 daluo 自己的**生命周期**分流（claudecode 无「临时/常驻」之分）：
+
+| 谁 | 落点 | 理由 |
+|---|---|---|
+| **席位**（`kind='seat'`） | **`<项目>/.daluo/seats/<authority>.jsonl`**（注入式路径，与主会话同处项目 `.daluo/`） | 常设编制：跨场/跨进程唤醒复用，上下文需要积累 |
+| **临时成员**（`kind='temp'`） | `PEERS_DIR`（`tmpdir()`，**不变**） | 「用完散伙」（`released`）——持久化只会攒垃圾 |
+
+**接缝**：`kind` 由 `TeamService` 沿 `spawnPeer` 下传（第 6 参）；会话路径由装配方注入（`RunPeerDeps.seatLogFile`，runner 用 `seatLogFileIn(cwd, authority)`）——**core 不认识项目目录**（与 `daluoDirOf` 在 CLI 层同理）。`verifyPromptPersisted` 探针也带 `kind`（否则会去错的路径读回）。
+
+**跨进程可恢复**：席位会话是普通 JSONL（`EventLog.restore` 读回）——新进程按名拿到同一文件、同一席位上下文。测试用**全新实例读磁盘**验证（非复用内存态）。
+
+**不做**：跨进程 **mailbox** 仍 Out of Scope（dsh 亦 process-local）；**临时成员**的跨项目隔离（其落点仍是全局 tmpdir，不同项目的同名成员理论上会撞——独立议题，见 TODO）。
+
 ## 工具（核心闭环 13 个）
 
 | 工具 | 语义 | 授权 |
@@ -514,4 +538,5 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
 - **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
 - **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变
+- **席位持久**：`seatLogFileIn` 路径形如 `<项目>/.daluo/seats/<authority>.jsonl` · 含分隔符/`..` 的名字归一化不逃逸 · `kind='seat'` 走注入路径、`temp`/未传走 PEERS_DIR · 未注入 seatLogFile 时回落 PEERS_DIR（既有行为不变）· **E2E**：议会跑完 → 席位会话真在**项目目录**下且**全新实例可 restore**（含 prompt）
 - **E2E（mock LLM）**：Lead spawn 两 peer → 互相发消息 → 共同认领任务 → Lead 收结果
