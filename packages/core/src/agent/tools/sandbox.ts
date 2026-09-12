@@ -6,6 +6,7 @@
  * C4 最小不做：seccomp/容器/跨平台三态真跑（本机 darwin 真跑；linux bwrap 真跑需 Linux 环境，测试标平台门）。
  */
 import { spawnSync } from 'node:child_process'
+import { defaultShell } from './shell.ts'
 
 export type SandboxKind = 'seatbelt' | 'bwrap' | 'none'
 
@@ -99,5 +100,9 @@ export async function sandboxLaunch(
   if (kind === 'bwrap') {
     return { kind, command: 'bwrap', args: [...buildBwrapProfileArgs(workspace), '/bin/bash'] }
   }
-  return { kind, command: '/bin/bash', args: [] }
+  // 无 OS 沙箱平台（含 Windows）→ 回落到**平台默认 shell**（与 bash 工具同一解析）。
+  // 这里曾硬编码 `/bin/bash`：Windows 上该路径不存在 → spawn ENOENT；而 CLI 默认
+  // `enableBashSandbox: true` 会走这条分支，于是产品在 Windows 上**每一条 bash 都失败**
+  // （2026-09-13 真跑 daluo 分析两个仓库时暴露：连 `echo hello` 都 ENOENT）。
+  return { kind, command: defaultShell(), args: [] }
 }

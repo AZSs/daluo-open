@@ -1,9 +1,35 @@
+import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 
-import { buildSandboxProfile, isDarwin } from '../../../src/agent/tools/sandbox.ts'
+import { buildSandboxProfile, isDarwin, platformSandboxKind, sandboxLaunch } from '../../../src/agent/tools/sandbox.ts'
+import { defaultShell } from '../../../src/agent/tools/shell.ts'
 import { bashTool } from '../../../src/agent/tools/index.ts'
 
-/** Sandbox v1（spec/sandbox.md）：seatbelt 黑名单 profile 生成 + bash sandbox 集成（macOS）。 */
+/**
+ * Sandbox v1（spec/sandbox.md）：seatbelt 黑名单 profile 生成 + bash sandbox 集成（macOS）。
+ * 2026-09-13 补：**无沙箱平台（含 Windows）的回落 shell 必须可 spawn**——此前硬编码
+ * `/bin/bash`，Windows 上每一条 bash 都 ENOENT（CLI 默认 enableBashSandbox 会走这条分支）。
+ */
+
+describe('sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows）', () => {
+  it('kind=none 用平台默认 shell——不硬编码 /bin/bash', async () => {
+    const launch = await sandboxLaunch('/tmp/ws')
+    expect(launch.kind).toBe(platformSandboxKind())
+    if (platformSandboxKind() === 'none') {
+      expect(launch.command).toBe(defaultShell())
+      expect(launch.args).toEqual([])
+    }
+  })
+
+  it('回落的 shell 真能 spawn（真跑 `-c echo`，不是查字符串）', async () => {
+    const launch = await sandboxLaunch('/tmp/ws')
+    if (launch.kind !== 'none') return // 有 OS 沙箱的平台由下面 darwin 集成用例覆盖
+    const probe = spawnSync(launch.command, [...launch.args, '-c', 'echo daluo-sandbox-probe'], { encoding: 'utf8', timeout: 20_000 })
+    expect(probe.error).toBeUndefined() // 硬编码 /bin/bash 时这里正是 ENOENT
+    expect(probe.status).toBe(0)
+    expect(probe.stdout).toContain('daluo-sandbox-probe')
+  })
+})
 
 describe('buildSandboxProfile', () => {
   it('生成 profile：allow workspace 写前置 + deny /Users 等破坏面 + deny network', () => {

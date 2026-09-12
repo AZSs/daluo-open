@@ -186,6 +186,11 @@
   - 修 ①：`spawnPeer` → `Promise<string>`；`spawnTeammate` 返回首轮回复；`createRunPeer` 透传 `result.reply`；`spawn_teammate` 工具回显「成员回复」
   - 修 ②：`TeamService.getInbox(name)`（只返 target=name，FIFO）+ 新工具 `read_messages`（第 7 个）；`TEAM_PROMPT` 引导「定期读一次」
   - 6 + 3 用例；变异验证：getInbox 不按 target 过滤 → 转红；spawnTeammate 丢回复 → 转红
+- [x] **修 Windows 无沙箱回落的 shell 硬编码**（`sandboxLaunch` none 分支 → `/bin/bash` ENOENT）— 2026-09-13
+  - **症状**：Windows 上每一条 bash 都失败（连 `echo hello`）——CLI 默认 `enableBashSandbox: true` → policy 注入 `sandbox.workspace` → **所有** bash 都走 `sandboxLaunch`，而 none 分支硬编码 `/bin/bash`（Windows 无此路径）
+  - **根因**：`defaultShell()` 的平台感知修复此前只落在 `bash.ts` 的无沙箱回落分支，漏了 sandbox 回落的同一处语义（「回落 shell」有两条路径，只修了一条）
+  - **修法**：none 分支改用 `defaultShell()`；补两条**平台无关**直测（command === defaultShell()；**真 spawn** `-c echo` 断言无 error/exit 0）。变异验证：改回 `/bin/bash` → 两条转红（`spawnSync /bin/bash ENOENT`，与真跑报错逐字一致）
+  - **发现方式**：用 daluo 自己分析两个仓库时暴露；逐条取会话日志 tool/result error 定位（另一条「绝对路径逃逸」是 policy 正常拦截，非 bug）
 - [x] **修 PEERS_DIR ENOENT 脆弱点**（真实组队审查中 3 个成员全因此启动失败）
   - 失败模式**精确复现**：`EventLog.restore` 对不存在文件静默返回空会话（不报错），**首次 `append` 才 `open`** → 父目录不存在即抛 `ENOENT`，报错字符串与真实日志逐字一致
   - **诚实说明**：原始触发条件未复现（单发/连发/真 CLI 均正常，`mkdirSync` 就在路径上），故不编造根因。采取的是**消除这一整类脆弱性**而非修补某个时序

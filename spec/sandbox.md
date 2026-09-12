@@ -91,3 +91,12 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
   bwrap 直接参数）；policy workspace 自动放行门改用 `hasActiveSandbox()`（不再仅 darwin）。
 - bwrap 计划器纯函数可单测；linux 真跑需 Linux 环境（本机 darwin 真跑 seatbelt 由 bash sandbox 集成覆盖）。
 - 不做（防铺壳/需真环境）：seccomp syscall 过滤、容器（docker/bwrap 容器化 profile 扩展）、escalation 审批三态真跑。
+
+### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
+
+- **症状**：Windows 上（`platformSandboxKind() === 'none'`）**每一条 bash 都 ENOENT**——连 `echo hello` 都不行。CLI 默认 `enableBashSandbox: true`，policy 注入 `sandbox.workspace`，于是所有命令都走 `sandboxLaunch`。
+- **根因**：`sandboxLaunch` 的 none 分支 `return { kind, command: '/bin/bash', args: [] }` 硬编码了 POSIX 路径。`defaultShell()` 的平台感知修复此前只落在 `bash.ts` 的**无沙箱**回落分支，漏了这里。
+- **修法**：none 分支改用 `defaultShell()`（与 bash 工具同一解析，shell.ts 是叶子模块，不引环）。
+- **为什么测试没抓到**：既有单测走的是无 `sandbox.workspace` 的路径（不经过 `sandboxLaunch`）；darwin 集成用例又被平台门 skip。→ 补两条**平台无关**的直测：断言 none 分支的 command 等于 `defaultShell()`，并**真 spawn** `command -c 'echo …'` 断言无 error、exit 0（变异验证：改回 `/bin/bash` → 两条转红，报 `spawnSync /bin/bash ENOENT`）。
+- **发现方式**：用 daluo 自己分析两个仓库时，它连 `echo hello` 都跑不通，逐条取会话日志里的 tool/result error 定位（`权限拒绝…逃逸` 是另一条，属 policy 正常拦截）。
+
