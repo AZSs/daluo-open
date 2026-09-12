@@ -427,3 +427,74 @@ describe('动作 → 必须显式声明完成（A2b-3：不创建目标也绕不
     await decision.fiber.dispose()
   })
 })
+
+describe('自述未验证 → 未确认完成（A2b-4：把免责变成待办）', () => {
+  const bashOnly = (): Tool[] => [fakeTool('bash', 'ok')]
+
+  it('★ 说「build 未实测」→ 被要求去跑；真跑了 build 才放行', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'git log --oneline -3' })] },
+      { content: '结论：留 A（build 未实测）' }, // 自述未验证 → 被拦
+      { toolCalls: [call('c2', 'bash', { command: 'npm run build' })] },
+      { toolCalls: [call('c3', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '结论：留 A（build 已实测通过，exit 0）' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '审一下两个仓库', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(result.stopReason).toBeUndefined() // 补上实测 + 声明 → 正常结束
+    expect(result.reply).toBe('结论：留 A（build 已实测通过，exit 0）')
+    const log = await EventLog.restore(logFile)
+    const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
+    const text = msg?.type === 'message/user' ? msg.content : ''
+    expect(text).toContain('不是免责')
+    await decision.fiber.dispose()
+  })
+
+  it('★ 始终只说「未实测」→ 有界提醒后如实收尾（verification-missing）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'git log --oneline -3' })] },
+      { content: '结论：留 A（build 未实测）' },
+      { content: '结论：留 A（build 未实测）' },
+      { content: '结论：留 A（build 未实测）' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '审一下两个仓库', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(result.stopReason).toBe('verification-missing')
+    expect(result.reply).toContain('未验证')
+    expect(result.reply).toContain('不是免责')
+    await decision.fiber.dispose()
+  })
+
+  it('已跑过成功验证后再自述未验证 → 不触发（自述被证据覆盖）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'npm run build' })] },
+      // 一次调用就完成表态（create 直接给 completed）——本用例只隔离 A2b-4，不掺 A2b-3 的声明判据
+      { toolCalls: [call('c2', 'goal', { operation: 'create', objective: '审两个仓库', status: 'completed' })] },
+      { content: '结论：留 A（早期快照未验证的部分已补测）' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '审一下两个仓库', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(3) // 无额外提醒轮次
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+})

@@ -5,7 +5,8 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
-const PROMPT_FILE = 'D:/DesktopProjects/Nodejs/daluo/.scratch/hicode-compare/prompt.md'
+// 提示词文件可经 argv[2] 覆盖（缺省 = hicode 双仓选型那一轮）
+const PROMPT_FILE = process.argv[2] ?? 'D:/DesktopProjects/Nodejs/daluo/.scratch/hicode-compare/prompt.md'
 const RUN_TS = 'D:/DesktopProjects/Nodejs/daluo/packages/cli/src/run.ts'
 const CWD = 'D:/DesktopProjects/Nodejs'
 const MAX_MS = 30 * 60 * 1000

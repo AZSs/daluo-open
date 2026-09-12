@@ -111,6 +111,13 @@
     - **已知行为**：代建目标跨轮持久 → 未表态前后续轮次继续要求表态（「不许悄悄放弃」）；表态后停止
     - 测试：`completion-guard.test.ts` 32→43（`actionsPerformed`/`declaredThisRun`/`runObjective` 纯函数 + step 的代建/不重复代建/本轮声明/只读豁免/计划模式/未注入）；`goal-completion.test.ts` 10→15（只跑命令不声明→代建+拦下→声明后放行 / 始终不声明→`goal-incomplete` / 验证过但没声明仍被拦 / 纯文档仍须声明 / read-only 零打扰 / 整条关闭）；**变异验证**：`actionTools` 置空 → 6 条声明用例转红，其余仍绿
     - 受影响的既有测试（4 处）逐个收口：permission-ask（只测 ask 通道 → 关契约）、subagent E2E / team-e2e ×2（测机制而非契约 → 关契约 + 注释指向专项用例）、server 记忆用例（补上声明响应，保持 reply 精确断言）
+  - [x] **A2b-4 · 自述未验证不是免责**（用户决策，2026-09-13）— ✅ 已实现（spec/a2-plan-goal.md A2b-4 节）
+    - **暴露方式**：拿 daluo 自己跑一轮真实分析（审两个仓库），它的报告里写「A 的 build / 真机端到端**未实测**」——既没跑（build 只有一条命令的距离），也没写不可验证的原因；而当时的契约把「我承认没验证」当合法收尾
+    - **判据**：`unverifiedClaimed` = 本轮最后一条 assistant 文本匹配「未验证/未实测/未跑/无法验证/untested/not verified…」（`DEFAULT_UNVERIFIED_CLAIM_PATTERNS`，可配）**且** 本轮一次成功通过的验证命令都没跑（`ranVerificationCommand`；失败/后台/非验证命令不算）**且** 有实际动作（只读问答不打扰）
+    - **分工**：A2b-2 管「改过文件没验证」；A2b-4 管「没改文件也要交付结论、却在结论里自认没验证」（写 .md 报告豁免可执行验证，正是那轮的情形）
+    - **行为**：提醒「先跑验证；确实跑不了就写明**具体原因**」→ 游标回归 request；超限 `stopReason:'verification-missing'` 如实收尾
+    - 测试 +10（`completion-guard.test.ts` 43→50：模式识别/`ranVerificationCommand` 三反例/条件隔离/step 两态；`goal-completion.test.ts` 15→18 E2E：说「build 未实测」→ 去跑 build 才放行 / 始终不改→如实收尾 / 已跑过验证则自述被证据覆盖）；**变异验证**：关掉判据 → 5 条转红
+    - 系统提示同步：**自述未验证不是免责**（环境还能跑就先跑，跑不了写明具体原因）
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）

@@ -30,7 +30,7 @@
  * 不做命令语义理解；真·独立核验（起验证子代理）是后续强化项，不是本版假装做到了。
  * 纯文档改动（`.md/.mdx/.txt/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
  */
-import { isToolCallPart } from '../../event/schema.ts'
+import { isTextPart, isToolCallPart } from '../../event/schema.ts'
 import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
@@ -117,20 +117,11 @@ function isDocPath(path: string): boolean {
 /** 命令是否匹配验证模式（先剥掉引号内容——防 `echo "hello tests"` 这类误命中）。 */
 export function isVerificationCommand(command: string, patterns: readonly RegExp[] = DEFAULT_VERIFY_PATTERNS): boolean {
   const bare = command.replace(/"[^"]*"|'[^']*'/g, ' ')
-  return patterns.some((p) => p.test(bare))
+  return patterns.some((p) => bare.match(p) !== null)
 }
 
-/**
- * 核验本轮证据（纯函数，只读事件序列；`seq` 递增即时间序）。
- *
- * 判定链：成功的改动工具 → 最后一次「需验证改动」的位置 → 其后是否有**成功**的验证命令。
- * 后台 bash（`run_in_background`）不算验证——它立即返回，没有结果可言。
- */
-export function inspectVerification(
-  events: readonly SessionEvent[],
-  tools: VerificationTools,
-): VerificationInspection {
-  const patterns = tools.patterns ?? DEFAULT_VERIFY_PATTERNS
+/** 事件窗口内的 assistant tool-call 索引（toolCallId → 工具名 + 入参）。 */
+function collectCalls(events: readonly SessionEvent[]): Map<string, { toolName: string; input: unknown }> {
   const calls = new Map<string, { toolName: string; input: unknown }>()
   for (const event of events) {
     if (event.type !== 'message/assistant') continue
@@ -138,34 +129,94 @@ export function inspectVerification(
       if (isToolCallPart(part)) calls.set(part.toolCallId, { toolName: part.toolName, input: part.input })
     }
   }
+  return calls
+}
+
+/** 成功通过的验证命令（按时间序；后台 bash 不算——它立即返回，没有结果可言）。 */
+function successfulVerifications(
+  events: readonly SessionEvent[],
+  calls: Map<string, { toolName: string; input: unknown }>,
+  tools: VerificationTools,
+): { seq: number; command: string }[] {
+  const patterns = tools.patterns ?? DEFAULT_VERIFY_PATTERNS
+  const runs: { seq: number; command: string }[] = []
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    const call = calls.get(event.toolCallId)
+    if (!call || call.toolName !== tools.bashTool || isFailedOutput(event.output)) continue
+    const rec = asRecord(call.input)
+    const command = typeof rec?.command === 'string' ? rec.command : undefined
+    if (command === undefined || rec?.run_in_background === true) continue
+    if (isVerificationCommand(command, patterns)) runs.push({ seq: event.seq, command })
+  }
+  return runs
+}
+
+/**
+ * 核验本轮证据（纯函数，只读事件序列；`seq` 递增即时间序）。
+ * 判定链：成功的改动工具 → 最后一次「需验证改动」的位置 → 其后是否有**成功**的验证命令。
+ */
+export function inspectVerification(
+  events: readonly SessionEvent[],
+  tools: VerificationTools,
+): VerificationInspection {
+  const calls = collectCalls(events)
+  const runs = successfulVerifications(events, calls, tools)
   let lastMutationSeq = -1
   let mutated = false
-  let verifiedBy: string | undefined
   let blocked = false
   for (const event of events) {
     if (event.type === 'goal/set' && event.status === 'blocked') blocked = true
     if (event.type !== 'tool/result') continue
     const call = calls.get(event.toolCallId)
     if (!call || isFailedOutput(event.output)) continue
-    if (tools.mutationTools.includes(call.toolName)) {
-      const paths = mutatedPaths(call.input)
-      if (paths.some((p) => !isDocPath(p))) {
-        mutated = true
-        lastMutationSeq = event.seq
-        verifiedBy = undefined // 新改动让此前的验证失效（核验必须覆盖最新状态）
-      }
-      continue
-    }
-    if (call.toolName === tools.bashTool && mutated && event.seq > lastMutationSeq) {
-      const rec = asRecord(call.input)
-      const command = typeof rec?.command === 'string' ? rec.command : undefined
-      // 后台 bash 没有结果，不算验证
-      if (command !== undefined && rec?.run_in_background !== true && isVerificationCommand(command, patterns)) {
-        verifiedBy = command
-      }
+    if (!tools.mutationTools.includes(call.toolName)) continue
+    const paths = mutatedPaths(call.input)
+    if (paths.some((p) => !isDocPath(p))) {
+      mutated = true
+      lastMutationSeq = event.seq // 新改动让此前的验证失效（核验必须覆盖最新状态）
     }
   }
+  const after = runs.filter((r) => r.seq > lastMutationSeq)
+  const verifiedBy = mutated && after.length > 0 ? after[after.length - 1]!.command : undefined
   return { mutated, blocked, ...(verifiedBy ? { verifiedBy } : {}) }
+}
+
+/** 本轮是否跑过**成功通过的验证命令**（不看改动——只问「有没有真跑过一次验证」）。 */
+export function ranVerificationCommand(
+  events: readonly SessionEvent[],
+  tools: VerificationTools,
+): string | undefined {
+  const runs = successfulVerifications(events, collectCalls(events), tools)
+  return runs.length > 0 ? runs[runs.length - 1]!.command : undefined
+}
+
+/**
+ * 「自述未验证」模式（可经装配覆盖）：目标指向**第一人称的未验证声明**——
+ * 把「我承认没验证」从免责变成待办（spec/a2-plan-goal.md A2b-4）。
+ */
+export const DEFAULT_UNVERIFIED_CLAIM_PATTERNS: readonly RegExp[] = [
+  /未(经)?验证|未实测|未测试|未经测试|未做验证|未跑|没跑|未执行验证|无法验证|无法实测|未能验证/,
+  /\b(unverified|untested|not verified|not tested|no tests? run|not measured)\b/i,
+]
+
+/** 交付文本是否自述「未验证」。**不剥引号**——引号里的自述同样是自述（宁可多问一轮，不可漏）。 */
+export function claimsUnverified(
+  text: string,
+  patterns: readonly RegExp[] = DEFAULT_UNVERIFIED_CLAIM_PATTERNS,
+): boolean {
+  return patterns.some((p) => text.match(p) !== null)
+}
+
+/** 事件窗口内**最后一条 assistant 文本**（自述声明的载体）。 */
+function lastAssistantTextOf(events: readonly SessionEvent[]): string {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!
+    if (event.type !== 'message/assistant') continue
+    const text = event.content.filter(isTextPart).map((p) => p.text).join('')
+    if (text) return text
+  }
+  return ''
 }
 
 /** 完成前的未满足条件（step 与 runner 共用，防两处判据漂移）。 */
@@ -180,6 +231,11 @@ export interface CompletionConditions {
    * 这是「契约不能被『不创建目标』绕过」的那一条。
    */
   declarationMissing: boolean
+  /**
+   * 交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑**（且有实际动作）。
+   * 「我承认没验证」不再算免责——要么去跑一次，要么写明不可验证的原因（A2b-4）。
+   */
+  unverifiedClaimed: boolean
 }
 
 /** 本轮是否执行过非只读工具（attempt 级：工具被真正调用即算，失败/被拒也算「动过手」）。 */
@@ -226,13 +282,22 @@ export function inspectCompletion(input: {
   planMode: boolean | undefined
   verification?: VerificationTools
   actionTools?: readonly string[]
+  /** 「自述未验证」模式（缺省 `DEFAULT_UNVERIFIED_CLAIM_PATTERNS`）。 */
+  claimPatterns?: readonly RegExp[]
 }): CompletionConditions {
   const goalActive = goalUnconfirmed(input.goal, input.planMode)
   let verificationMissing = false
+  let unverifiedClaimed = false
   if (input.verification !== undefined) {
     const v = inspectVerification(input.events, input.verification)
     // blocked = 显式承认没干完 → 没有「完成」被声称，不要求验证（但 blocked 必须在**本轮**表态）
     verificationMissing = v.mutated && v.verifiedBy === undefined && !v.blocked
+    // A2b-4：交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑** → 免责变待办
+    const claimed = claimsUnverified(lastAssistantTextOf(input.events), input.claimPatterns)
+    unverifiedClaimed = claimed
+      && ranVerificationCommand(input.events, input.verification) === undefined
+      && input.actionTools !== undefined
+      && actionsPerformed(input.events, input.actionTools)
   }
   const declared = declaredThisRun(input.events)
   const actionPerformed = input.actionTools !== undefined && actionsPerformed(input.events, input.actionTools)
@@ -240,6 +305,7 @@ export function inspectCompletion(input: {
     goalActive,
     verificationMissing,
     declarationMissing: actionPerformed && !declared && input.planMode !== true,
+    unverifiedClaimed,
   }
 }
 
@@ -253,6 +319,9 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
   }
   if (conditions.verificationMissing) {
     parts.push('改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build）')
+  }
+  if (conditions.unverifiedClaimed) {
+    parts.push('交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证（自述未验证不是免责——要么去跑一次，要么写明不可验证的具体原因）')
   }
   return `（本轮结束时完成未被确认：${parts.join('；')}）`
 }
@@ -304,7 +373,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
     run: async (_ctx, log: EventLog): Promise<StepOutcome> => {
       const events = windowOf(log)
       const conditions = inspect(log)
-      if (!conditions.goalActive && !conditions.verificationMissing && !conditions.declarationMissing) {
+      if (!conditions.goalActive && !conditions.verificationMissing && !conditions.declarationMissing && !conditions.unverifiedClaimed) {
         const goal = log.state.goal
         const reason = goal === undefined
           ? 'no-goal'
@@ -330,7 +399,8 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
       nudges += 1
       if (nudges > maxNudges) {
         // 提醒无效：如实结束（runner 据同一判据补 stopReason + 说明），不无限回环
-        const reason = conditions.verificationMissing && !conditions.goalActive && !conditions.declarationMissing
+        const verifyLike = conditions.verificationMissing || conditions.unverifiedClaimed
+        const reason = verifyLike && !conditions.goalActive && !conditions.declarationMissing
           ? 'verification-abandoned'
           : 'incomplete-abandoned'
         return { next: 'end', reason }
@@ -354,6 +424,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
 /** 主因（用于 reason 标签；多条并存时按「验证 → 声明 → 目标」取最具体的一条）。 */
 function primaryIssue(conditions: CompletionConditions): string {
   if (conditions.verificationMissing) return 'verification-missing'
+  if (conditions.unverifiedClaimed) return 'unverified-claimed'
   if (conditions.declarationMissing && !conditions.goalActive) return 'completion-undeclared'
   return 'goal-incomplete'
 }
@@ -364,8 +435,11 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
   else if (conditions.declarationMissing) parts.push('本轮执行了实际动作，却没有显式声明完成')
   if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
+  if (conditions.unverifiedClaimed) parts.push('你的回复自述了「未验证/未实测」，而本轮**一次成功通过的验证都没跑过**')
   const actions: string[] = []
-  if (conditions.verificationMissing) actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过')
+  if (conditions.verificationMissing || conditions.unverifiedClaimed) {
+    actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；**自述未验证不是免责**——确实跑不了（缺 key/无网络/无对照样本）就在交付物里写明不可验证的具体原因与依据')
+  }
   if (conditions.goalActive || conditions.declarationMissing) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`
 }
