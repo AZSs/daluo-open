@@ -10,7 +10,8 @@ agent 需要一个「会话目标」的显式记录（回答「为什么做」�
 
 1. **goal/set 必须进事件日志**（`goal/set {goalId,objective,status,criteria?}` → `state.goal` upsert 覆盖）：同比 todo/planMode 理由。
 2. **单工具 operation 判别**（get/create/update，沿用 lsp 工具先例）。
-3. **不推翻 A2**：A2 否掉的是 goal 驱动的循环/round-driver；本 goal 仅 (a) 投影存档 (b) 动态 context 提醒（kind `goal`），**无任何 step 读它改控制流**。
+3. **不推翻 A2**：A2 否掉的是 goal 驱动的循环/round-driver（重型状态机 + CAS + goal 事件）；本 goal 定位为 (a) 投影存档 (b) 动态 context 提醒（kind `goal`）。
+   - **演进（2026-09-12，A2b 显式完成契约）**：新增 `completion-guard` step 读 `state.goal.status` 改控制流——目标活跃时 request 的文本出口不再等于完成（有界回归 request，直到显式 `completed`/`blocked`）。这**不恢复** A2 否掉的 round-driver/CAS/goal 事件状态机（均未引入），只加「完成必须是显式动作」的最小契约。见 `spec/a2-plan-goal.md` A2b 节。
 4. **语义边界**：goal = 一个会话目标（唯一，为什么做）；todo = 有序步骤清单（多条，怎么做）。
 5. **主动引导**：goal 工具标 `capability: 'goal'`，request-step 装配 `GOAL_PROMPT`（引导 agent「开工前若目标明确先 goal create」）——区别于被动动态 context 提醒（`state.goal` 存在时才提醒「当前目标」）。二者互补：主动引导让工具被用起来，被动提醒让目标跨轮不丢。
 
@@ -24,4 +25,4 @@ create→get→update 状态流转；update 未设目标 error；非法 operatio
 
 ## Out of Scope
 
-goal 驱动的循环/round-driver/CAS（A2 保持）；多目标并行（v1 单目标）。
+goal 驱动的**自动续跑/round-driver/CAS/跨目标状态机**（A2 保持；注意 `completion-guard` 不是 round-driver——它只在文本出口做一次有界回归，不主动发起轮次）；多目标并行（v1 单目标）。

@@ -78,7 +78,7 @@ class Scheduler {
 ### 3. 分支 = 检测 step 返回不同 outcome（无 if 硬编码）
 
 前代的 textLoop/overflow 恢复在 daluo 的**设计形态**上表达为具名 step（无 if 硬编码）；当前装配见 §5：
-- `request` step（run：读 fold 态 → 决定请求内容 → append assistant → 返回 outcome；无 tool_calls → end，tool_calls → tool-dispatch）。
+- `request` step（run：读 fold 态 → 决定请求内容 → append assistant → 返回 outcome；无 tool_calls → `textNext`（缺省 end；完成契约时为 completion-guard），tool_calls → tool-dispatch）。
 - `detect-text-loop` step：读 fold 态里最近的 assistant 消息，检测重复文本模式（纯函数，可从 EventLog snapshot 判断）→ 命中返回 `{ next: 'recover-text-loop' }`，未命中 end。
 - `recover-text-loop` step：append 一条 user 纠正消息（`[system 纠正]` 前缀，非污染式注入）打破重复 → 返回 `{ next: 'request' }`（游标回归）；计数超上限放弃 end（防无限回环）。
 - 溢出同理：`detect-overflow` 读容量信号 → `{ next: 'compact' }` → `compact` step → `{ next: 'request' }`。
@@ -94,7 +94,8 @@ textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；ove
 
 **已落（文件，真实循环装配于 AgentRunner）**：
 - 调度器机制（scheduler.ts）+ 检测纯函数（steps/text-loop.ts）。
-- `request` step（agent/request-step.ts）：dispatch before/request → 真调 LlmClient → append assistant（tool-call 或 text）。**无 tool_calls → end**（单轮文本回复即停）；tool_calls 路径 → tool-dispatch。
+- `request` step（agent/request-step.ts）：dispatch before/request → 真调 LlmClient → append assistant（tool-call 或 text）。**无 tool_calls → textNext**（缺省 `end`：单轮文本回复即停；装配完成契约时为 `completion-guard`）；tool_calls 路径 → tool-dispatch。
+- `completion-guard` step（steps/completion-guard.ts，**2026-09-12 接入**）：request 的文本出口不再直接 `end`，先过闸——有活跃目标（`state.goal.status==='active'`）且不在计划模式时，append `[system 纠正]` 并**游标回归 request**（要求显式 `goal update status=completed`/`blocked`）；提醒有上限（默认 2），超限如实结束（runner 据同一判据补 `stopReason:'goal-incomplete'`）。见 `spec/a2-plan-goal.md` A2b；装配由 `RunInput.requireGoalCompletion` 控制（缺省开启）。
 - `recover-text-loop` step（steps/recover-text-loop.ts）：**真实恢复动作已实现**——append user 纠正消息（`[system 纠正]` 前缀）打破重复 → 回 request；闭包计数超上限（默认 2）放弃 end。**待 detect 接线即活**（当前 textLoop 无真实触发场景，见 Out of Scope）。
 - `detect-text-loop` step：机制与纯函数齐备，**仍未接入真实循环**——textLoop 无触发场景（单轮生成即停，无多段重复源；待多段生成/长任务 agent，见 A2c 记录）。
 - `detect-overflow` / `compact` step：**已接入真实循环**（2026-09-09）——detect 读 request-step 置的 `ctx.overflow`；compact 跑真 `compactSession`（session/compaction.ts 规则摘要 + 保留窗口逐次减半 + 熔断 maxCompactions=2 fail-loud）。装配于 AgentRunner 主链（runner 无条件加两 step）。
@@ -108,7 +109,7 @@ textLoop 自愈接线（待多段生成/长任务 agent 出现）——Out of Sc
 
 - **测什么**：调度器的推进机制 + step 组合行为，不测 LLM。
 - **好测试的样子**：①注册 steps + initial → run 从 initial 逐 step 推进到 end；②step 返回 next 指向另一 step → 游标转移；③textLoop 命中：detect 返回 recover → recover 返回 request → 游标回归（执行序 detect→recover→request→detect，steps.test.ts）；④textLoop 未命中：跳过 recover 直达后续；⑤overflow 信号注入 → compact step → 回 request 且 request 再次执行（requests===2，overflow.test.ts）；⑥outcome 指向未注册 step → throw；⑦循环护栏超限 → throw；⑧step 可经 EventLog append 事件（run 后 log.snapshot 反映）。
-- **在哪测**：`packages/core/test/session/scheduler/` 下 4 文件——`scheduler.test.ts`（推进/校验/护栏）、`text-loop.test.ts`（检测纯函数 + 边界）、`steps.test.ts`（detect/recover/回归组合）、`overflow.test.ts`（overflow/compact + 注入信号）。
+- **在哪测**：`packages/core/test/session/scheduler/` 下 5 文件——`scheduler.test.ts`（推进/校验/护栏）、`text-loop.test.ts`（检测纯函数 + 边界）、`steps.test.ts`（detect/recover/回归组合）、`overflow.test.ts`（overflow/compact + 注入信号）、`completion-guard.test.ts`（完成契约：判据纯函数 + 放行/回归/有界放弃；E2E 在同层 `test/agent/goal-completion.test.ts`）。
 - **seam 确认**：只测 Scheduler.run 的推进 + step 的 run 返回，不测内部游标实现。
 
 ## Out of Scope

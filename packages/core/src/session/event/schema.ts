@@ -127,7 +127,8 @@ export const GoalSchema = z.object({
 
 /**
  * goal/set（演进加入，spec/goal.md）：会话目标（唯一，upsert 覆盖）——回答「为什么做」，
- * 区别于 todo 的有序步骤清单「怎么做」。仅 (a) 投影存档 (b) 上下文提醒，**无 step 读它改控制流**（不推翻 A2）。
+ * 区别于 todo 的有序步骤清单「怎么做」。投影存档 + 上下文提醒；**另有一个 step 读它**：
+ * `completion-guard` 以 `status` 判「完成是否已显式表态」（spec/a2-plan-goal.md A2b）。
  */
 export const GoalSetSchema = BaseEventSchema.extend({
   type: z.literal('goal/set'),

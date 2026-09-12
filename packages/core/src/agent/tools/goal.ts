@@ -1,7 +1,8 @@
 /**
  * goal 工具（spec/goal.md）：单工具 operation 判别（get/create/update）——会话目标（唯一，回答「为什么做」）。
  * 依赖注入（append goal/set 事件 + 读当前 goal，runner 装配）。
- * 不是驱动器：无任何 step 读它改控制流——仅 (a) 投影存档 (b) 动态 context 提醒（不推翻 A2）。
+ * 不是驱动器：不跑 round-driver/CAS（不推翻 A2）；但**有一个 step 读它**——
+ * `completion-guard` 以 status 判「完成是否已显式表态」（spec/a2-plan-goal.md A2b）。
  */
 import type { Tool } from '../tool.ts'
 import { GOAL } from './names.ts'
