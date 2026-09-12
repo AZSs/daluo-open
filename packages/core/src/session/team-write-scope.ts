@@ -15,11 +15,10 @@
  * 本模块不 import 任何东西——`TeamError` 之类留在 service，用 `null` 表达非法。
  */
 
-/** 去掉前导 `./`（可重复），其余 `.`/`..` 段由后续校验拒绝。 */
+/** 去掉**一个**前导 `./`（对齐 dsh `validation.ts:27` 的正则 `^\.\//`——只剥一次；
+ *  `././a` 剩下的 `.` 段由后续校验拒绝，而不是被"宽容"地层层剥掉）。 */
 function stripLeadingDotSlash(path: string): string {
-  let out = path
-  while (out.startsWith('./')) out = out.slice(2)
-  return out
+  return path.startsWith('./') ? path.slice(2) : path
 }
 
 /**

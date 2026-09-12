@@ -375,6 +375,11 @@
 > - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
 > - **P3 增量**：~~动作面（`release`/`reopen`/`edit`）~~ **✅ 已做** · ~~`interrupt_agent`~~ **✅ 已做**（2026-09-12，P3 亦清空；仅剩 `provisioning 崩溃对账` 为下一期）
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
+- [x] **依赖图/作用域校验细节对齐 dsh**（2026-09-12，实读 `task-graph.ts` / `validation.ts`）
+  - **duplicate blocker 拒**（`TEAM_INVALID_ARGUMENT`，对齐 dsh `task-graph.ts:40-42`）——此前 create / set_dependencies 静默接受重复前置（不影响环检测，却让 `blockedBy` 失去集合语义）
+  - **`writeScope` 前导 `./` 只剥一次**（对齐 dsh `validation.ts:27` 的 `^\.\//`）：`././a` 剥后剩 `.` 段 → 拒，不再层层宽容
+  - **重叠告警只与在办任务比**（对齐 dsh `task-board.ts:279`）：两条都没开工只是排期重叠，喊早了会让告警贬值
+  - 测试 +5（service 4 / 纯逻辑 1 改写）；spec 决策 22 + 决策 16 修订
 - [x] **投影层零校验（P5/V1）** — ✅ 已修 `6850809`：fold 层独立校验（revision 连续 / 环拒 / phase 跃迁 / 身份不可变 / 消息 id 唯一 / teamId 路由），违规**拒应用 + 记入 failures**（不 throw——保 `current===foldSession(events)` 恒成立）
 - [x] **task id 复用风险（P10）+ 消息 id（M3）** — ✅ 已修：改「已有 id 的**最大编号** + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
   - **口径修正（subagent 探针验证，非盲从审计）**：审计说「墓碑导致 length 回旧值 → id 复用」**不可复现**——fold 保留墓碑，id 空间恒连续，`length+1 === max+1`。真实缺陷在 **`length ≠ max`** 的接缝（他方写入 / 跨版本日志 / 未来裁剪墓碑）：此时 length 派生的 id 会回填旧号段 → `team/task` 被同 id fold **静默覆盖**、`team/message` 被 fold **拒收**（消息永久丢而服务仍报「已送出」）。已在该接缝上构造测试证明

@@ -985,6 +985,7 @@ export class TeamService {
       throw new TeamError(`team: 任务数达上限 ${this.config.maxTasks}`, 'TEAM_TASK_LIMIT')
     }
     const blockedBy = [...(input.blockedBy ?? [])]
+    this.assertNoDuplicateBlockers(blockedBy)
     for (const id of blockedBy) {
       if (!this.log.state.team.tasks.some((t) => t.id === id && t.status !== 'deleted')) {
         throw new TeamError(`team: blockedBy 引用未知任务 "${id}"`, 'TEAM_TASK_UNKNOWN_BLOCKER')
@@ -1028,6 +1029,9 @@ export class TeamService {
       for (let j = i + 1; j < active.length; j += 1) {
         const a = active[i]!
         const b = active[j]!
+        // 对齐 dsh `task-board.ts:279`：只与**在办**（in_progress）任务比——「两条都没开工」
+        // 只是排期重叠，还没到会互相覆盖的时候；喊早了会让告警贬值。
+        if (a.status !== 'in_progress' && b.status !== 'in_progress') continue
         for (const sa of a.writeScopes) {
           for (const sb of b.writeScopes) {
             if (scopesOverlap(sa, sb)) out.push({ taskId: a.id, otherTaskId: b.id, a: sa, b: sb })
@@ -1036,6 +1040,21 @@ export class TeamService {
       }
     }
     return out
+  }
+
+  /**
+   * 重复 blocker 拒（对齐 dsh `task-graph.ts:40-42`；错误码对齐 `task-board.ts:25-29`
+   * 的 `duplicate → TEAM_INVALID_ARGUMENT`）。
+   *
+   * 为什么要有：重复依赖不影响环检测（Kahn 入度会重复计数但仍收敛），却让 `blockedBy`
+   * 失去「集合」语义——同一前置写两遍是**建模错误**，早点报出来比静默接受好。
+   */
+  private assertNoDuplicateBlockers(ids: readonly string[]): void {
+    const seen = new Set<string>()
+    for (const id of ids) {
+      if (seen.has(id)) throw new TeamError(`team: blockedBy 重复引用 "${id}"`, 'TEAM_INVALID_ARGUMENT')
+      seen.add(id)
+    }
   }
 
   /**
@@ -1210,6 +1229,7 @@ export class TeamService {
           throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
         }
         const deps = [...(input.blockedBy ?? [])]
+        this.assertNoDuplicateBlockers(deps)
         for (const id of deps) {
           if (!this.log.state.team.tasks.some((t) => t.id === id && t.status !== 'deleted')) {
             throw new TeamError(`team: blockedBy 引用未知任务 "${id}"`, 'TEAM_TASK_UNKNOWN_BLOCKER')

@@ -12,9 +12,10 @@ describe('normalizeWriteScope 归一化', () => {
     expect(normalizeWriteScope('src\\agent\\runner.ts')).toBe('src/agent/runner.ts')
   })
 
-  it('去前导 ./ 与尾部 /', () => {
+  it('去前导 ./ 与尾部 /（前导只剥**一次**——对齐 dsh validation.ts:27）', () => {
     expect(normalizeWriteScope('./src/core/')).toBe('src/core')
-    expect(normalizeWriteScope('././a/b')).toBe('a/b')
+    // 只剥一次：`././a/b` 剥后剩 `.` 段 → 拒（dsh 同：不层层宽容）
+    expect(normalizeWriteScope('././a/b')).toBeNull()
   })
 
   it('保留目录层级与文件名原样（仅结构规范化，不改大小写）', () => {
