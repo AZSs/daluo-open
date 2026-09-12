@@ -94,6 +94,14 @@
   - **参考实读**（两条都只强制「显式完成/可拦截」，验证仍在提示词层）：dsh `tool-goal/src/index.ts:40`（`update_goal` 的 `complete` 动作，完成受权威门禁非证据门禁 `authority.ts:111-118`）+ `goal-round-driver/src/index.ts:140-183`（自动续跑至终态，`maxGoalRounds` 以 `round-limit` 收束）；claudecode `query/stopHooks.ts:60-63,257-267` + `query.ts:1282-1302`（Stop 钩子 blockingError → 主循环重入）+ `utils/hooks.ts:3776-3796`（TaskCompleted 拦截「标记完成」）
   - 刻意不做：不查验证证据（不发明超参考的硬闸，且会误伤纯文档任务）；不引入 round-driver/CAS/goal 状态机（A2 原决策不变）
   - 测试 +16（`completion-guard.test.ts` 11：判据纯函数/放行三态/回归+纠正消息/有界放弃/next+maxNudges 可配 · `goal-completion.test.ts` 5：敷衍被拦→显式声明才放行 / 始终不表态→如实 `goal-incomplete` / 无目标零打扰 / 计划模式不触发 / 开关关闭）；**变异验证**：关掉装配 → 两条契约用例转红
+  - [x] **A2b-2 · 验证核验（用户决策：harness 该自己核验，不靠模型自觉）** — ✅ 已实现（2026-09-13，spec/a2-plan-goal.md A2b-2 节）
+    - **推翻的理由**：A2b 原以「dsh/claudecode 都没做硬闸」为由不查证据——用户判定不成立：**参考没做 ≠ 不该做，那是它们的 harness 不够完善**（dsh 只做权威门禁 `authority.ts:111-118`；claudecode 的验证是 `VERIFICATION_AGENT` 特性开关 + 提示词契约，未开即无）
+    - **判据**：`verificationMissing` = 本轮改过**非文档**文件（成功 write_file/edit/multiedit，排除 `.md/.mdx/.txt/.rst/.adoc`）且最后一次改动之后没有**成功通过**的验证命令（`bash` + 非零退出被 dispatch 转 error 故「成功=通过」+ 命令匹配验证模式 `DEFAULT_VERIFY_PATTERNS`：test/vitest/tsc/typecheck/lint/build/check/verif* 等词边界匹配、先剥引号防 `echo "…tests"` 误命中、可经 `verifyPatterns` 覆盖）
+    - **「之后」是关键**：新改动让旧验证失效（改代码 → 跑通测试才算数；先跑测试再改不算）；后台 bash 不算（立即返回无结果）；`fromSeq` 限定本轮事件（历史轮次的账不重算）
+    - **豁免/零打扰**：只读轮次、纯文档改动、本轮显式 `goal status=blocked`（承认没干完）不触发；`RunInput.requireVerifiedCompletion:false` 可关（缺省开启）
+    - **超限如实收尾**：`stopReason:'verification-missing'` + 回复写明「完成未被确认」（绝不谎报完成）
+    - **诚实边界**：只按模式识别命令，不做语义理解；真·独立核验（验证子代理对抗性复检 = claudecode VERIFICATION_AGENT 形态）是后续强化项，本版不假装做到
+    - 测试 +26（`completion-guard.test.ts` 11→32：核验纯函数/失败不算/陈旧失效/后台不算/文档豁免/multiedit/blocked 豁免/fromSeq 等 + `goal-completion.test.ts` 5→10 的验证核验 E2E：拦下→跑验证才放行 / 始终不验证→`verification-missing` / 验证失败不算 / 纯文档零打扰 / 开关关闭）；**变异验证**：关掉 verify 装配 → 3 条转红，其余仍绿
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）

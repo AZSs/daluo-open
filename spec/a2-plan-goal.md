@@ -52,7 +52,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 - 若指引不足以让 agent 稳定验证，再考虑：目标描述进会话（agent 记住要做什么）+ 完成判据（如何算完成）。
 - 不照搬 goal 事件状态机——先测指引够不够，不够再按需加最小机制。
-- **完成契约**已按此落地（A2b，见下）；**textLoop 接入**仍未做（多步执行若产生重复文本，`detect-text-loop` 才有真实触发源——独立议题 A2c）。
+- **完成契约**已按此落地（A2b，见下）；**验证核验**也已落地（A2b-2，见下）；**textLoop 接入**仍未做（多步执行若产生重复文本，`detect-text-loop` 才有真实触发源——独立议题 A2c）。
 
 #### 层2 评估结论（2026-09-08）——不需要显式机制
 
@@ -93,6 +93,31 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **不强制每轮声明**——只有活跃目标在场才设契约。
 - **已知行为**：目标跨轮持久 → 未完成的目标在后续轮次仍会要求显式表态（这正是「不许悄悄放弃」的语义）；上限 2 次后如实收尾并告知。
 
+#### A2b-2 结论变更（2026-09-13）——验证核验（用户决策：harness 该自己核验）
+
+**为什么改**：A2b 放弃了「不查验证证据」，理由是「两家参考都没做」。用户判定不成立——**参考没做不等于不该做，那是它们的 harness 不够完善**。纯提示词管不住「改完就宣布完成」：模型可以靠心算/自编轻验证敷衍，而完成判定只看它停不停嘴。所以补上**确定性核验**。
+
+**修法**：`completion-guard` step 增加第二条判据（与目标判据并列，同一有界提醒机制）：
+
+| 判据 | 成立条件 | 行为 |
+|---|---|---|
+| `verificationMissing` | 本轮**改过非文档文件**（成功的 `write_file`/`edit`/`multiedit`，路径扩展名不在 `.md/.mdx/.txt/.rst/.adoc`）**且**最后一次改动之后没有**成功通过**的验证命令 | 未确认完成：提醒「先跑验证」→ 游标回归 request |
+| 豁免 | 本轮显式 `goal update status=blocked`（显式承认没干完——没有「完成」被声称） | 不要求验证 |
+| 超限（默认提醒 2 次） | — | 如实结束：`stopReason: 'verification-missing'` + 返回文本写明「完成未被确认」 |
+
+- **验证命令判定**（`inspectVerification`，纯函数，只读事件）：`bash` 工具 + 执行**成功**（dispatch 把非零退出转 `{error}`，故成功=通过）+ 命令匹配验证模式（`DEFAULT_VERIFY_PATTERNS`：`test|vitest|jest|pytest|tsc|typecheck|lint|build|check|verif*` 等，**词边界**匹配且先剥引号内容防 `echo "…tests"` 误命中；可经 `RunInput.verifyPatterns` 覆盖/补充）。
+- **「之后」是关键**：新改动让此前的验证失效——核验必须覆盖最新状态（改完 → 跑过测试才算数；先跑测试再改代码不算）。
+- **后台 bash 不算**（`run_in_background` 立即返回，没有结果可言）。
+- **本轮边界**（`fromSeq`）：只核验本轮事件，不把历史轮次的账算到本轮（上一轮改完没验证，不会在本轮追问）。
+- **零打扰**：只读轮次、纯文档改动、显式 blocked 都不触发（E2E 锁死：2 次调用 / 0 条提醒）。
+- **可关**：`RunInput.requireVerifiedCompletion: false`（缺省开启）。
+
+**参考实读**（同样是「harness 不够完善」的证据，不是照抄对象）：dsh 的完成门禁是**权威**门禁（`authority.ts:111-118`）——只查「谁在什么轮次声明完成」，不查「你验证了吗」；claudecode 把验证做成**特性开关 + 提示词契约**（`tools/AgentTool/built-in/verificationAgent.ts:134-151` 的独立验证子代理，`constants/prompts.ts:211,391-394` 的 "verify it actually works"，特征 `VERIFICATION_AGENT` 未开则不生效）。两家都**没有**内置的「没验证就不许结束」硬闸——daluo 补齐它。
+
+**刻意不做 / 诚实边界（v1）**：
+- **不做命令语义理解**：按模式识别，不判断「这条测试是否真的覆盖了改动」。真·独立核验（起一个验证子代理来对抗性复检，即 claudecode 的 VERIFICATION_AGENT 形态）是**后续强化项**，本版不假装做到了。
+- **配置/数据类改动同样要求验证**（如 `.env`/`.json`）——合法路径是跑一条能证明它有效的命令（回读/解析/构建）；这会有提醒成本，是「广覆盖优先于零打扰」的有意取舍。收窄或放宽用 `verifyPatterns` / `requireVerifiedCompletion`。
+
 ### 3. 不做（Out of Scope v1）
 
 - dsh goal 四包 / GoalService / round-driver（agent 会话不需要跨轮状态机的重量）。
@@ -104,11 +129,13 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **好测试的样子**：A2 探测场景复测——无流程引导 + 有指引 → agent 修复 bug 后**自主 bash 跑 test.mjs**（非心算）→ 真验证后报告完成。真实 LLM 冒烟（非 mock——验证行为是 LLM 层）。
 - **在哪测**：真实冒烟脚本（同 A1c 模式，非常驻单测——依赖真 LLM 行为）。
 - **seam 确认**：指引注入（request step system 消息）可单测（messages 含 system）；验证行为需真 LLM 冒烟。
-- **A2b 完成契约判据**（`completion-guard.test.ts` 11 例 + `goal-completion.test.ts` 5 例）：
+- **A2b 完成契约判据**（`completion-guard.test.ts` 32 例 + `goal-completion.test.ts` 10 例）：
   - 判据纯函数 `goalUnconfirmed`：无目标 / `completed` / `blocked` → false；`active` → true；`active` + 计划模式 → false（step 与 runner 共用，防两处漂移）。
-  - step：无目标 → `end/no-goal`；已表态 → `end/goal-{status}`；计划中 → `end/goal-active-planning`；活跃 → `request/goal-incomplete-nudged-N` + append `[system 纠正]`（点名目标与两种表态）；超上限 → `end/goal-incomplete-abandoned` 且不再追加提醒；`next`/`maxNudges` 可配。
-  - **E2E（mock LLM，真 AgentRunner）**：①敷衍「做完了」被拦（4 次 LLM 调用 = 立目标/敷衍/声明完成/汇报；日志含 1 条纠正）→ `goal update completed` 后才 `stopReason=undefined`；②始终不表态 → 4 次调用、2 条纠正、`stopReason='goal-incomplete'`、回复含「完成未被确认」；③无目标 → 1 次调用零纠正（零打扰）；④计划模式 → 不触发；⑤`requireGoalCompletion:false` → 关闭。
-  - **变异验证**：把装配关掉（`completionGate=false`）→ ① ② 转红（2 次调用），③④⑤ 仍绿——证明测试锁的是机制而非路径字符串。
+  - **核验判据** `inspectVerification`：改动→验证→通过（记 `verifiedBy`）· 失败验证不算 · 验证后又有改动 → 旧验证失效 · 非验证命令/后台 bash 不算 · 失败改动不算 · 纯文档改动不要求 · multiedit 按 `edits[].path` 逐条判 · 本轮 blocked 豁免。
+  - **命令模式** `isVerificationCommand`：`npm test`/`npx vitest run`/`node test.mjs`/`npm run check`/`tsc --noEmit`/`npm run build`/`pytest`/`cargo test`/`make verify` 命中；`git checkout`/`git status`/`ls`/`echo "hello tests"` 不命中；可覆盖。
+  - step：无目标无改动 → `end/no-goal`；已表态 → `end/confirmed-*`；计划中 → `end/confirmed-planning`；活跃目标 → `request/goal-incomplete-nudged-N`（纠正消息点名目标与两种表态）；改过代码未验证 → `request/verification-missing-nudged-N`；两条都不满足 → 合并提醒 `incomplete-unverified-nudged-N`；超上限 → `end/*-abandoned` 且不再追加提醒；`fromSeq` 让历史轮次的改动不算本轮；`next`/`maxNudges` 可配。
+  - **E2E（mock LLM，真 AgentRunner）**：①敷衍「做完了」被拦 → 显式 `goal update completed` 才放行（4 次 LLM 调用，日志含 1 条纠正）；②始终不表态 → `stopReason='goal-incomplete'` + 回复含「完成未被确认」；③**改完代码不验证被拦 → 跑过 `npx vitest run` 才放行**；④**始终不验证 → `stopReason='verification-missing'` + 如实告知**；⑤**验证失败（非零退出）不算核验**；⑥无目标 → 1 次调用零纠正；⑦纯文档改动 → 2 次调用零提醒；⑧计划模式 → 不触发；⑨/⑩两个开关各自关闭。
+  - **变异验证**：①关掉 goal 装配 → ①②转红（2 次调用）；②关掉 verify 装配 → ③④⑤转红，其余仍绿——证明测试锁的是机制而非路径字符串。
 
 ## Out of Scope
 

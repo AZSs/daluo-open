@@ -7,6 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 
 /**
  * 显式完成契约 E2E（spec/a2-plan-goal.md A2b，真 AgentRunner + LLM mock）。
@@ -59,6 +60,17 @@ function llmWith(responses: { toolCalls?: LlmToolCall[]; content?: string }[]): 
 
 const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
   ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
+
+/** 假工具：核验只看日志里的工具名 + 结果，不需要真执行（bash 绝不能真跑）。 */
+function fakeTool(name: string, output: string): Tool {
+  return {
+    name,
+    description: 'test stub',
+    parameters: { type: 'object', properties: {} },
+    readOnly: false,
+    run: async () => ({ kind: 'success', output }),
+  }
+}
 
 /** [system 纠正] 前缀的 user 事件数（契约触发的提醒）。 */
 function correctionCount(log: EventLog): number {
@@ -168,6 +180,120 @@ describe('显式完成契约 E2E（goal 活跃期文本出口不算完成）', (
 
     expect(result.reply).toBe('做完了')
     expect(result.stopReason).toBeUndefined() // 关闭后连「未确认」的如实告知也不给
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+})
+
+describe('验证核验（A2b 第二条契约：改过代码必须有成功通过的可执行验证）', () => {
+  const editAndBash = (): Tool[] => [fakeTool('edit', '已写入'), fakeTool('bash', '3 passed 0 failed')]
+
+  it('★ 改完代码不验证就宣布完成 → 被拦下；跑过验证才放行', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
+      { content: '改好了' }, // 未验证 → 应被拦
+      { toolCalls: [call('c2', 'bash', { command: 'npx vitest run' })] },
+      { content: '完成：a.ts 已改，验证通过（3 passed 0 failed）' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(4) // 改动 / 未验证文本 / 验证 / 汇报
+    expect(result.stopReason).toBeUndefined() // 验证通过 → 正常结束
+    expect(result.reply).toBe('完成：a.ts 已改，验证通过（3 passed 0 failed）')
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(1)
+    expect(log.snapshot().some((e) => e.type === 'message/user' && e.content.includes('验证'))).toBe(true)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 始终不验证 → 有界提醒后如实收尾（stopReason=verification-missing，不谎报完成）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
+      { content: '改好了' },
+      { content: '真的改好了' },
+      { content: '就这样' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(4) // 改动 + 三句文本（两次提醒后放弃）
+    expect(result.stopReason).toBe('verification-missing')
+    expect(result.reply).toContain('就这样')
+    expect(result.reply).toContain('未检测到') // 如实告知，不谎报完成
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(2)
+    await decision.fiber.dispose()
+  })
+
+  it('纯文档改动 → 不要求可执行验证（零打扰）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'write_file', { path: '/p/README.md', content: '# hi' })] },
+      { content: '文档写好了' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '补个 README', sessionId: 's1', logFile, llm, decision,
+      tools: [fakeTool('write_file', '已写入'), fakeTool('bash', 'ok')],
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+
+  it('验证命令失败（非零退出）不算核验 → 仍被拦', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
+      { toolCalls: [call('c2', 'bash', { command: 'npm test' })] }, // 会失败
+      { content: '改好了' },
+    ])
+    const failing = fakeTool('bash', 'boom')
+    const bashFails: Tool = { ...failing, run: async () => ({ kind: 'error', message: 'exit code: 1' }) }
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision,
+      tools: [fakeTool('edit', '已写入'), bashFails],
+    })
+
+    // 失败验证后仍要求重试（提醒 1 次即因 mock 不响应而耗尽）
+    expect(result.stopReason).toBe('verification-missing')
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBeGreaterThan(0)
+    await decision.fiber.dispose()
+  })
+
+  it('requireVerifiedCompletion:false → 核验关闭（嵌入方自管）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
+      { content: '改好了' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision,
+      tools: editAndBash(), requireVerifiedCompletion: false,
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.reply).toBe('改好了')
+    expect(result.stopReason).toBeUndefined()
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(0)
     await decision.fiber.dispose()

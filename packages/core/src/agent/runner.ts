@@ -16,8 +16,9 @@ import { detectOverflowStep, compactStep } from '../session/scheduler/steps/over
 import {
   COMPLETION_GUARD_STEP_ID,
   createCompletionGuardStep,
-  describeGoalIncomplete,
-  goalUnconfirmed,
+  describeUnconfirmed,
+  inspectCompletion,
+  type VerificationTools,
 } from '../session/scheduler/steps/completion-guard.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
@@ -41,6 +42,7 @@ import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
+import { BASH, EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
 export interface RunInput {
@@ -98,10 +100,19 @@ export interface RunInput {
    * 显式完成契约（spec/a2-plan-goal.md A2b）：会话有**活跃目标**（`state.goal.status === 'active'`）
    * 时，「LLM 不再调工具」不再等于完成——request 文本出口改走 `completion-guard`，由它回归
    * request 要求模型显式 `goal update status=completed`（或 `blocked`）后才结束；提醒有上限，
-   * 超限如实补 `stopReason: 'goal-incomplete'`（不谎报完成）。无目标 / 计划模式不受影响。
+   * 超限如实补 `stopReason`（不谎报完成）。无目标 / 计划模式不受影响。
    * **缺省开启**；嵌入方若要自管完成语义可传 `false`。
    */
   requireGoalCompletion?: boolean
+  /**
+   * 验证核验（A2b 第二条契约，**缺省开启**）：本轮**改过非文档文件**时，文本出口前必须有
+   * 一次**成功通过**的验证命令（`bash` 且命令匹配验证模式，见 `DEFAULT_VERIFY_PATTERNS`），
+   * 否则不算完成（有界提醒 → 超限 `stopReason: 'verification-missing'`）。
+   * 纯文档改动、显式 `goal status=blocked`、只读轮次不受影响。传 `false` 关闭。
+   */
+  requireVerifiedCompletion?: boolean
+  /** 验证命令模式覆盖（缺省 `DEFAULT_VERIFY_PATTERNS`）——项目自有验证命令（如 `make verify`）在此追加。 */
+  verifyPatterns?: readonly RegExp[]
   /** 环境/工作区快照（动态 context 注入）：date 锚定 + cwd + gitStatus。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
@@ -175,9 +186,9 @@ export interface RunOutput {
 }
 
 /**
- * run 的结束原因——预算截断 / 目标未确认完成（对齐 sirius 的 stopReason 语义）。
+ * run 的结束原因——预算截断 / 完成未被确认（目标未表态 / 改动未核验）。对齐 sirius 的 stopReason 语义。
  */
-export type RunStopReason = BudgetStopReason | 'goal-incomplete'
+export type RunStopReason = BudgetStopReason | 'goal-incomplete' | 'verification-missing'
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
 function lastAssistantText(log: EventLog): string {
@@ -451,8 +462,19 @@ export class AgentRunner {
     // compact（真 compactSession）→ 回归 request 重发。detect-overflow/compact 无条件装配（韧性默认，
     // 无 compactBudget 也自愈——compactSession 用默认 keep 即可）。分支是 step 非 if。
     // 预算守门在链首（tool-dispatch 回归也回它）——超限走向 end；无预算时直通（spec/budget.md）。
-    // 显式完成契约（A2b）缺省开启：有活跃目标时文本出口不再等于完成。嵌入方若要自管完成语义可关。
+    // 显式完成契约（A2b）缺省开启：有活跃目标 → 须显式表态；改过代码 → 须有成功的可执行验证。
     const completionGate = input.requireGoalCompletion !== false
+    const verifyGate = completionGate && input.requireVerifiedCompletion !== false
+    // 验证核验的工具面（session 层的 step 不认识 agent 层工具名——装配方注入；单一来源 names.ts）
+    const verificationTools: VerificationTools | undefined = verifyGate
+      ? {
+          mutationTools: [WRITE_FILE, EDIT, MULTIEDIT],
+          bashTool: BASH,
+          ...(input.verifyPatterns ? { patterns: input.verifyPatterns } : {}),
+        }
+      : undefined
+    // 本轮 run 边界（用户的 prompt 刚 append，其 seq = 当前长度）：核验只看本轮，不把历史账算过来
+    const runStartSeq = log.snapshot().length
     const scheduler = new Scheduler(
       [
         createBudgetGuardStep(),
@@ -460,8 +482,8 @@ export class AgentRunner {
         createToolDispatchStep(),
         detectOverflowStep(),
         compactStep(),
-        // 显式完成契约（spec/a2-plan-goal.md A2b）：仅在有活跃目标时生效，见 goalUnconfirmed
-        ...(completionGate ? [createCompletionGuardStep()] : []),
+        // 显式完成契约（spec/a2-plan-goal.md A2b）：仅在有活跃目标 / 有未核验改动时生效
+        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
       ],
       BUDGET_GUARD_STEP_ID,
     )
@@ -515,16 +537,23 @@ export class AgentRunner {
 
     // 预算耗尽 → 把终止说明**写进返回文本**（对齐 claudecode runAgent.ts:772-780：调方要能看见
     // 「为什么停在这儿」），并作为结构化 stopReason 交给程序（对齐 sirius 的 stopReason）。
-    // 目标未确认完成（A2b）同理：门没过 → 同样如实告知，绝不谎报完成。
+    // 完成未被确认（A2b：目标未表态 / 改动未核验）同理——如实告知，绝不谎报完成。
     const budgetStop = budgetState?.stop
-    const goal = log.state.goal
-    const goalStop = !budgetStop && completionGate && goalUnconfirmed(goal, log.state.planMode)
-    const stopReason: RunStopReason | undefined = budgetStop ?? (goalStop ? 'goal-incomplete' : undefined)
+    const conditions = completionGate
+      ? inspectCompletion({
+          events: log.snapshot().filter((e) => e.seq > runStartSeq),
+          goal: log.state.goal,
+          planMode: log.state.planMode,
+          ...(verificationTools ? { verification: verificationTools } : {}),
+        })
+      : undefined
+    const incompleteStop: RunStopReason | undefined = conditions?.verificationMissing
+      ? 'verification-missing'
+      : conditions?.goalActive ? 'goal-incomplete' : undefined
+    const stopReason: RunStopReason | undefined = budgetStop ?? incompleteStop
     const notice = budgetStop
       ? describeBudgetStop(budgetStop, budgetState!)
-      : goalStop && goal
-        ? describeGoalIncomplete(goal)
-        : ''
+      : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
     const reply = lastAssistantText(log)
     return {
       reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,

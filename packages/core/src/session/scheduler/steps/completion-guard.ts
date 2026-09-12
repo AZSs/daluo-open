@@ -1,36 +1,37 @@
 /**
- * completion-guard step（spec/a2-plan-goal.md A2b：显式完成机制）。
+ * completion-guard step（spec/a2-plan-goal.md A2b：显式完成契约 + 验证核验）。
  *
- * **问题**：request step 此前把「LLM 不再要求调工具」直接当作完成（`{next:'end'}`）——
- * 完成是**推断**出来的（模型不说话 = 干完了），于是「敷衍」在结构上无法被发现：
- * 目标还挂着 active，run 已经结束，用户以为干完了。A2 层1 的探测已证实纯指引不是硬保证
- * （agent 会用自编轻验证敷衍，甚至用 globalThis 挂载绕开真实实现）。
+ * **问题（A2 层1 探测暴露）**：完成此前是**推断**出来的——request step 把「LLM 不再要求调工具」
+ * 直接当作完成（`{next:'end'}`）。两处漏：①目标还挂着 active，run 已结束；②**改过文件却没有
+ * 跑过任何通过的验证**，模型照样宣布完成（探测里 agent 靠心算/自编轻验证敷衍，甚至用
+ * `globalThis` 挂载绕开真实实现）。纯提示词管不住第二条——所以这里做**结构性核验**。
  *
- * **契约**（对齐 dsh goal 的显式 complete + round cap，但不引入 goal 状态机）：
- * 会话一旦有**活跃目标**（`state.goal.status === 'active'`），文本出口就不再等于完成——
- * 游标回归 request 继续干，直到模型用 `goal update status=completed` **显式**宣布完成
- * （或 `status=blocked` 显式声明受阻）。提醒有上限（默认 2，对齐 recover-text-loop），
- * 超限就如实结束：runner 据同一判据补 `stopReason: 'goal-incomplete'` 并把说明写进回复，
- * **绝不谎报完成**。
+ * **契约**（`goalUnconfirmed` + `verificationMissing`，两条都在文本出口前判定）：
+ * | 条件 | 行为 |
+ * |---|---|
+ * | 有活跃目标（`state.goal.status==='active'`）且不在计划模式 | 未确认完成：须显式 `goal update status=completed`（或 blocked） |
+ * | 本轮改过**非文档**文件，且最后一次改动之后没有**成功的**验证命令 | 未确认完成：须真跑一次通过的验证 |
+ * | 都不成立 | 放行 `{next:'end'}` |
+ * | 成立 | append `[system 纠正]` 点名缺什么 → **游标回归 request**（继续干） |
+ * | 提醒超上限（默认 2） | 如实结束：runner 据同一判据补 `stopReason`（`goal-incomplete` / `verification-missing`）并把说明写进返回文本——**绝不谎报完成** |
  *
- * **参考实读**（禁止胡扯）：dsh `packages/goal/tool-goal/src/index.ts:40` 有模型面
- * `update_goal` 的 `complete` 动作（`:113-121` 提示词「Mark complete only when the objective
- * is actually achieved」），完成受**权威**门禁而非证据门禁（`authority.ts:111-118`）；
- * 自动续跑由 round driver 做、到 `maxGoalRounds` 以 `round-limit` 收束
- * （`goal-round-driver/src/index.ts:140-183`）。claudecode 侧是同形：Stop 钩子可返回
- * `blockingError`，主循环据此**重新进入**（`src/query/stopHooks.ts:60-63,257-267`，
- * `src/query.ts:1282-1302`），`TaskCompleted` 钩子拦截「标记为完成」并在被拦时返回反馈
- * （`src/utils/hooks.ts:3776-3796`）。**二者都没有**内置「没跑测试就不许结束」的证据硬闸
- * （验证只在提示词层：dsh `goal-round-driver/src/prompt.ts:20-23`、claudecode 的
- * VERIFICATION_AGENT 特性开关）——故 daluo 只强制「显式完成声明」，不发明超参考的
- * 验证证据门禁。
+ * **为什么参考里没有、daluo 仍要做**（用户决策）：dsh 与 claudecode 的完成门禁都停在
+ * 「显式声明 / 可配钩子」层（dsh `authority.ts:111-118` 是权威门禁非证据门禁；claudecode 的
+ * 验证靠 `VERIFICATION_AGENT` 特性开关 + 提示词契约），内置的「没验证就不许结束」硬闸两家都没有。
+ * daluo 的产品判断是：**harness 该自己核验，而不是求模型自觉**——故补上确定性核验。
  *
- * **为什么用 goal 而不是 todo**：todo 是有序步骤清单（可重排/可放弃，无会话级终态动作）；
- * goal 的 `completed`/`blocked` 才是「完成」这一**显式声明**（spec/goal.md 语义边界）。
- * **为什么排除 plan 模式**：计划中本就还没进入执行，此时要求标记完成是错的——对齐 dsh
- * goal 的 `activation` 语义（未 armed 的 goal 不驱动续跑）。
+ * **参考实读**：dsh `goal-round-driver/src/index.ts:140-183`（续跑至终态，`maxGoalRounds`
+ * 以 `round-limit` 收束：**有界**）；`tool-goal/src/prompt.ts:20-23`「声称完成前取证」；
+ * claudecode `query/stopHooks.ts:60-63,257-267` + `query.ts:1282-1302`（Stop 钩子阻断 →
+ * 主循环重入）、`utils/hooks.ts:3776-3796`（TaskCompleted 拦截「标记完成」并回传反馈）、
+ * `tools/AgentTool/built-in/verificationAgent.ts:134-151`（独立验证子代理，特性开关）。
+ *
+ * **诚实边界（v1）**：验证命令按**模式**识别（`DEFAULT_VERIFY_PATTERNS`，可经装配覆盖）——
+ * 不做命令语义理解；真·独立核验（起验证子代理）是后续强化项，不是本版假装做到了。
+ * 纯文档改动（`.md/.mdx/.txt/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
  */
-import type { Goal } from '../../event/schema.ts'
+import { isToolCallPart } from '../../event/schema.ts'
+import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
 
@@ -40,22 +41,171 @@ export const COMPLETION_GUARD_STEP_ID = 'completion-guard'
 /** 默认最多提醒次数（对齐 recover-text-loop 的 maxRecoveries）。 */
 export const DEFAULT_COMPLETION_NUDGES = 2
 
+/** 纯文档扩展名：改这些不要求可执行验证（缺口的对象是代码改动）。 */
+const DOC_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.adoc'] as const
+
+/**
+ * 默认「验证命令」模式（**可经装配覆盖**，见 `CompletionGuardConfig.body` 的 patterns）。
+ * 只做**词边界**匹配，不解析命令语义——命中即视为候选，还须该命令**执行成功**才算数。
+ */
+export const DEFAULT_VERIFY_PATTERNS: readonly RegExp[] = [
+  /(^|[\s;&|(])(test|tests|vitest|jest|pytest|mocha|rspec|spec)([\s;&|)"'.:/]|$)/i,
+  /(^|[\s;&|(])(tsc|typecheck|type-check|lint|eslint|biome)([\s;&|)"'.:/]|$)/i,
+  /(^|[\s;&|(])(build|compile|make|check|verif\w*)([\s;&|)"'.:/]|$)/i,
+  /npm\s+run\s+[\w:-]*(test|check|lint|build|verify|typecheck)[\w:-]*/i,
+  /(cargo|go|dotnet)\s+test\b/i,
+]
+
 /** 活跃目标：存在且尚未终态（completed/blocked 都算已表态，放行）。 */
 export function activeGoal(goal: Goal | undefined): Goal | undefined {
   return goal?.status === 'active' ? goal : undefined
 }
 
-/**
- * 该 fold 态是否「完成未被确认」——**step 与 runner 共用同一判据**（防两处条件漂移）：
- * 有活跃目标、且不在计划模式。
- */
+/** 该 fold 态是否有「未表态的活跃目标」（step 与 runner 共用同一判据，防两处条件漂移）。 */
 export function goalUnconfirmed(goal: Goal | undefined, planMode: boolean | undefined): boolean {
   return activeGoal(goal) !== undefined && planMode !== true
 }
 
+/** 一次文件改动的可核验信息。 */
+export interface VerificationInspection {
+  /** 本轮是否改过**需要验证**的文件（成功改动；纯文档不算）。 */
+  mutated: boolean
+  /** 最后一次需验证改动**之后**成功通过的验证命令（无则 undefined）。 */
+  verifiedBy?: string
+  /** 本轮是否显式声明受阻（`goal update status=blocked`）——显式承认没干完，不再要求验证。 */
+  blocked: boolean
+}
+
+/** 工具名注入（**由装配方传入**——session 层不反向依赖 agent 层的工具名常量）。 */
+export interface VerificationTools {
+  /** 会改动文件的工具名（write_file/edit/multiedit）。 */
+  mutationTools: readonly string[]
+  /** 执行类工具名（bash）。 */
+  bashTool: string
+  /** 验证命令模式（缺省 `DEFAULT_VERIFY_PATTERNS`）。 */
+  patterns?: readonly RegExp[]
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
+}
+
+/** 该工具输出是否失败（dispatch 把失败统一成 `{ error }`）。 */
+function isFailedOutput(output: unknown): boolean {
+  const rec = asRecord(output)
+  return rec !== undefined && 'error' in rec
+}
+
+/** 取本次改动涉及的文件路径（multiedit 是 edits[].path，其余是 path）。 */
+function mutatedPaths(input: unknown): string[] {
+  const rec = asRecord(input)
+  if (!rec) return []
+  if (Array.isArray(rec.edits)) {
+    return rec.edits
+      .map((e) => asRecord(e)?.path)
+      .filter((p): p is string => typeof p === 'string')
+  }
+  return typeof rec.path === 'string' ? [rec.path] : []
+}
+
+/** 是否纯文档路径（不要求可执行验证）。 */
+function isDocPath(path: string): boolean {
+  const lower = path.toLowerCase()
+  return DOC_EXTENSIONS.some((ext) => lower.endsWith(ext))
+}
+
+/** 命令是否匹配验证模式（先剥掉引号内容——防 `echo "hello tests"` 这类误命中）。 */
+export function isVerificationCommand(command: string, patterns: readonly RegExp[] = DEFAULT_VERIFY_PATTERNS): boolean {
+  const bare = command.replace(/"[^"]*"|'[^']*'/g, ' ')
+  return patterns.some((p) => p.test(bare))
+}
+
+/**
+ * 核验本轮证据（纯函数，只读事件序列；`seq` 递增即时间序）。
+ *
+ * 判定链：成功的改动工具 → 最后一次「需验证改动」的位置 → 其后是否有**成功**的验证命令。
+ * 后台 bash（`run_in_background`）不算验证——它立即返回，没有结果可言。
+ */
+export function inspectVerification(
+  events: readonly SessionEvent[],
+  tools: VerificationTools,
+): VerificationInspection {
+  const patterns = tools.patterns ?? DEFAULT_VERIFY_PATTERNS
+  const calls = new Map<string, { toolName: string; input: unknown }>()
+  for (const event of events) {
+    if (event.type !== 'message/assistant') continue
+    for (const part of event.content) {
+      if (isToolCallPart(part)) calls.set(part.toolCallId, { toolName: part.toolName, input: part.input })
+    }
+  }
+  let lastMutationSeq = -1
+  let mutated = false
+  let verifiedBy: string | undefined
+  let blocked = false
+  for (const event of events) {
+    if (event.type === 'goal/set' && event.status === 'blocked') blocked = true
+    if (event.type !== 'tool/result') continue
+    const call = calls.get(event.toolCallId)
+    if (!call || isFailedOutput(event.output)) continue
+    if (tools.mutationTools.includes(call.toolName)) {
+      const paths = mutatedPaths(call.input)
+      if (paths.some((p) => !isDocPath(p))) {
+        mutated = true
+        lastMutationSeq = event.seq
+        verifiedBy = undefined // 新改动让此前的验证失效（核验必须覆盖最新状态）
+      }
+      continue
+    }
+    if (call.toolName === tools.bashTool && mutated && event.seq > lastMutationSeq) {
+      const rec = asRecord(call.input)
+      const command = typeof rec?.command === 'string' ? rec.command : undefined
+      // 后台 bash 没有结果，不算验证
+      if (command !== undefined && rec?.run_in_background !== true && isVerificationCommand(command, patterns)) {
+        verifiedBy = command
+      }
+    }
+  }
+  return { mutated, blocked, ...(verifiedBy ? { verifiedBy } : {}) }
+}
+
+/** 完成前的未满足条件（step 与 runner 共用，防两处判据漂移）。 */
+export interface CompletionConditions {
+  /** 有活跃目标未显式表态。 */
+  goalActive: boolean
+  /** 改过非文档文件，但之后没有成功通过的验证命令。 */
+  verificationMissing: boolean
+}
+
+/**
+ * 判定「是否可以算完成」。`verification` 缺省 = 不做验证核验（仅目标契约）。
+ * `events` 应是**本轮**事件（装配方按 run 边界切）。
+ */
+export function inspectCompletion(input: {
+  events: readonly SessionEvent[]
+  goal: Goal | undefined
+  planMode: boolean | undefined
+  verification?: VerificationTools
+}): CompletionConditions {
+  const goalActive = goalUnconfirmed(input.goal, input.planMode)
+  let verificationMissing = false
+  if (input.verification !== undefined) {
+    const v = inspectVerification(input.events, input.verification)
+    // blocked = 显式承认没干完 → 没有「完成」被声称，不要求验证（但 blocked 必须在**本轮**表态）
+    verificationMissing = v.mutated && v.verifiedBy === undefined && !v.blocked
+  }
+  return { goalActive, verificationMissing }
+}
+
 /** 未确认完成时写进返回文本的说明（与预算终止说明同层——调方要能看见「为什么停在这儿」）。 */
-export function describeGoalIncomplete(goal: Goal): string {
-  return `（本轮结束时目标「${goal.objective}」仍未标记完成（status=active）——完成未被确认。若已完成，用 goal update status=completed 显式声明；若受阻，用 status=blocked 说明卡点）`
+export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal | undefined): string {
+  const parts: string[] = []
+  if (conditions.goalActive && goal) {
+    parts.push(`目标「${goal.objective}」仍为 active（若已完成用 goal update status=completed 显式声明，若受阻用 status=blocked 说明卡点）`)
+  }
+  if (conditions.verificationMissing) {
+    parts.push('改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build）')
+  }
+  return `（本轮结束时完成未被确认：${parts.join('；')}）`
 }
 
 export interface CompletionGuardConfig {
@@ -63,6 +213,12 @@ export interface CompletionGuardConfig {
   next?: string
   /** 最多提醒次数（默认 2）；超限如实结束，不无限回环。 */
   maxNudges?: number
+  /** 本轮起始 seq：只核验**本轮**的改动与验证（不把历史轮次的账算到本轮）。缺省 0 = 全日志。 */
+  fromSeq?: number
+  /**
+   * 验证核验的工具面（装配方注入）。缺省不核验——仅做目标契约（既有行为不变）。
+   */
+  verification?: VerificationTools
 }
 
 /**
@@ -71,24 +227,37 @@ export interface CompletionGuardConfig {
 export function createCompletionGuardStep(config: CompletionGuardConfig = {}): Step {
   const next = config.next ?? 'request'
   const maxNudges = config.maxNudges ?? DEFAULT_COMPLETION_NUDGES
+  const fromSeq = config.fromSeq ?? 0
   let nudges = 0
+
+  const inspect = (log: EventLog): CompletionConditions =>
+    inspectCompletion({
+      events: log.snapshot().filter((e) => e.seq > fromSeq),
+      goal: log.state.goal,
+      planMode: log.state.planMode,
+      ...(config.verification ? { verification: config.verification } : {}),
+    })
 
   return {
     id: COMPLETION_GUARD_STEP_ID,
     run: async (_ctx, log: EventLog): Promise<StepOutcome> => {
-      const current = log.state.goal
-      const reason = current === undefined
-        ? 'no-goal'
-        : `goal-${current.status}${log.state.planMode === true ? '-planning' : ''}`
-      const goal = activeGoal(current)
-      // 无目标（问答/闲聊——不设契约，也就没有额外的 LLM 往返）/ 已显式完成或受阻 / 计划模式 → 放行
-      if (goal === undefined || log.state.planMode === true) {
+      const conditions = inspect(log)
+      if (!conditions.goalActive && !conditions.verificationMissing) {
+        const goal = log.state.goal
+        const reason = goal === undefined
+          ? 'no-goal'
+          : log.state.planMode === true ? 'confirmed-planning' : `confirmed-${goal.status}`
         return { next: 'end', reason }
       }
       nudges += 1
       if (nudges > maxNudges) {
         // 提醒无效：如实结束（runner 据同一判据补 stopReason + 说明），不无限回环
-        return { next: 'end', reason: 'goal-incomplete-abandoned' }
+        const reason = conditions.verificationMissing && !conditions.goalActive
+          ? 'verification-abandoned'
+          : conditions.goalActive && !conditions.verificationMissing
+            ? 'goal-incomplete-abandoned'
+            : 'incomplete-unverified-abandoned'
+        return { next: 'end', reason }
       }
       // append user 纠正（[system 纠正] 前缀，与 recover-text-loop 同形）——下一轮 request 看到它
       const sessionId = log.state.sessionId
@@ -98,10 +267,26 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
           seq: log.snapshot().length + 1,
           ts: new Date().toISOString(),
           type: 'message/user',
-          content: `[system 纠正] 会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成。若已完成：调 goal update status=completed，并在回复里说明你如何验证的；若无法推进：调 goal update status=blocked 说明卡点；否则继续执行，不要停在中途。`,
+          content: `[system 纠正] ${nudgeText(conditions, log.state.goal)}`,
         })
       }
-      return { next, reason: `goal-incomplete-nudged-${nudges}` }
+      const reason = conditions.verificationMissing && !conditions.goalActive
+        ? `verification-missing-nudged-${nudges}`
+        : conditions.goalActive && !conditions.verificationMissing
+          ? `goal-incomplete-nudged-${nudges}`
+          : `incomplete-unverified-nudged-${nudges}`
+      return { next, reason }
     },
   }
+}
+
+/** 提醒文本：点名缺什么 + 可执行的补救动作（模型据此自我修正，而非猜）。 */
+function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): string {
+  const parts: string[] = []
+  if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
+  if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
+  const actions: string[] = []
+  if (conditions.verificationMissing) actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过')
+  if (conditions.goalActive) actions.push('然后调 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
+  return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`
 }
