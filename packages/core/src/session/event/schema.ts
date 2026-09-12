@@ -242,7 +242,14 @@ export type TeamMessage = z.infer<typeof TeamMessageSchema>
  */
 export const TeamTaskSchema = z.object({
   id: z.string().min(1),
+  /** 简短标题（dsh `requiredText(subject, 200)`）。 */
   subject: z.string(),
+  /**
+   * 完整细节 / 验收标准（dsh `requiredText(description, 16384)`）。
+   * daluo 与 dsh 的差别：**必填性在工具层强制**（daluo 的输入校验统一在工具层，如 subject）；
+   * 契约给缺省 `''` 以兼容加字段前的旧事件。
+   */
+  description: z.string().default(''),
   status: z.enum(['pending', 'in_progress', 'completed', 'deleted']),
   /** 认领者名字（未认领缺省）。 */
   ownerName: z.string().optional(),

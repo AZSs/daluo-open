@@ -75,7 +75,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       // ① Lead 首轮：派 reviewer
       { toolCalls: [call('c1', 'spawn_teammate', { name: 'reviewer', prompt: '建一个审查任务' })] },
       // ② reviewer（peer，独立 session）：建任务
-      { toolCalls: [call('c2', 'team_task_create', { subject: '审查 diff' })] },
+      { toolCalls: [call('c2', 'team_task_create', { description: '任务细节', subject: '审查 diff' })] },
       // ③ reviewer 次轮：收工
       { content: '已建任务 task-1' },
       // ④ Lead 次轮：派 worker

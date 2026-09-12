@@ -25,6 +25,7 @@ import {
   SPAWN_TEAMMATE,
   TEAM_TASK_CREATE,
   TEAM_TASK_LIST,
+  TEAM_TASK_GET,
   TEAM_TASK_UPDATE,
   WAIT_AGENT,
   INTERRUPT_AGENT,
@@ -49,13 +50,23 @@ function memberLine(m: { name: string; context: string; kind: 'temp' | 'seat'; s
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
-function taskLine(t: { id: string; subject: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; revision: number; ready?: boolean }): string {
+function taskLine(t: { id: string; subject: string; description?: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; revision: number; ready?: boolean }): string {
   const owner = t.ownerName ? `，owner=${t.ownerName}` : ''
   const deps = t.blockedBy.length > 0 ? `，blockedBy=[${t.blockedBy.join(',')}]` : ''
   const scopes = t.writeScopes.length > 0 ? `，写作用域=[${t.writeScopes.join(', ')}]` : ''
   // 就绪标注只在 pending 有意义（in_progress/completed 不再「可认领」）
   const ready = t.ready === true && t.status === 'pending' ? '，就绪可认领' : ''
-  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}${ready}）`
+  // 列表内描述**截断**（契约上限 16k，全量渲染会灌爆 context）；要全文用 team_task_get
+  const desc = t.description ? `
+    ${truncate(t.description, TASK_LINE_DESC_CHARS)}` : ''
+  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}${ready}）${desc}`
+}
+
+/** 列表内描述截断长度（全文走 team_task_get）。 */
+const TASK_LINE_DESC_CHARS = 120
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…（截断，全文用 team_task_get）` : text
 }
 
 const TASK_STATUSES = ['pending', 'in_progress', 'completed'] as const
@@ -103,6 +114,8 @@ async function guard(fn: () => Promise<unknown>): Promise<{ kind: 'success'; out
  */
 const MAX_NAME = 64
 const MAX_SUBJECT = 200
+/** 任务完整细节上限（对齐 dsh `requiredText(description, 16384)`）。 */
+const MAX_DESCRIPTION = 16_384
 const MAX_PROMPT = 16_384
 /** 单条消息字节上限（对齐 dsh `maxMessageBytes`）。 */
 const MAX_MESSAGE = 65_536
@@ -269,29 +282,34 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '在共享任务板上建任务（任意成员可建）。可带 blockedBy 声明前置任务——全部完成后该任务才可认领（DAG，不得成环）。任务是**主动认领**的，不是派发的。writeScopes 声明本任务要改的文件/目录（规范化相对路径，如 src/agent/runner.ts）——多条任务作用域重叠时会告警，防两个成员并行改同一片文件互相覆盖。',
+      '在共享任务板上建任务（任意成员可建）。subject 是**简短标题**、description 是**完整细节与验收标准**（两者都必填，对齐 dsh）。可带 blockedBy 声明前置任务——全部完成后该任务才可认领（DAG，不得成环、不得重复引用）。任务是**主动认领**的，不是派发的。writeScopes 声明本任务要改的文件/目录（规范化相对路径，如 src/agent/runner.ts）——多条任务作用域重叠时会告警（需至少一方在办），防两个成员并行改同一片文件互相覆盖。',
     parameters: {
       type: 'object',
       properties: {
-        subject: { type: 'string', description: '任务描述' },
-        blockedBy: { type: 'array', items: { type: 'string' }, description: '前置任务 id（须已存在）' },
+        subject: { type: 'string', description: '简短标题（≤200 字符）' },
+        description: { type: 'string', description: '完整细节与验收标准（≤16384 字符）' },
+        blockedBy: { type: 'array', items: { type: 'string' }, description: '前置任务 id（须已存在；不得重复）' },
         writeScopes: {
           type: 'array',
           items: { type: 'string' },
           description: '本任务要改的文件/目录（相对项目根，如 src/agent/runner.ts；禁绝对路径与 ..）',
         },
       },
-      required: ['subject'],
+      required: ['subject', 'description'],
     },
     async run(input) {
       const subject = boundedStr(input, 'subject', MAX_SUBJECT)
       if (!subject) {
         return { kind: 'error', message: `team_task_create: subject 缺失、空白或超长（须 ≤${MAX_SUBJECT} 字符）` }
       }
+      const description = boundedStr(input, 'description', MAX_DESCRIPTION)
+      if (!description) {
+        return { kind: 'error', message: `team_task_create: description 缺失、空白或超长（须 ≤${MAX_DESCRIPTION} 字符）` }
+      }
       const blockedBy = strArray(input, 'blockedBy')
       const writeScopes = strArray(input, 'writeScopes')
       return guard(async () => {
-        const task = await service.createTask({ caller, subject, blockedBy, writeScopes })
+        const task = await service.createTask({ caller, subject, description, blockedBy, writeScopes })
         const scopeText = task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
         return `已建任务 ${task.id}：${task.subject}（revision=${task.revision}${scopeText}）${renderScopeWarnings(warningsFor(service.writeScopeWarnings(), task.id))}`
       })
@@ -335,6 +353,36 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
+  const taskGet: Tool = {
+    name: TEAM_TASK_GET,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '读**单个任务的最新完整值**（含 description 全文、blockedBy、写作用域、owner、revision、就绪度）。列表（team_task_list）会截断 description 且可能分页——动手前要完整细节、或变更前要确认 revision，用它。',
+    parameters: {
+      type: 'object',
+      properties: { taskId: { type: 'string', description: '任务 id' } },
+      required: ['taskId'],
+    },
+    async run(input) {
+      const taskId = str(input, 'taskId')
+      if (!taskId) return { kind: 'error', message: 'team_task_get: 缺少 taskId' }
+      return guard(async () => {
+        const task = service.queryTaskBoard({ limit: Number.MAX_SAFE_INTEGER }).tasks.find((t) => t.id === taskId)
+        if (!task) throw new TeamError(`team_task_get: 未知任务 "${taskId}"`, 'TEAM_UNKNOWN_TASK')
+        const lines = [
+          `${task.id} [${task.status}] ${task.subject}`,
+          `revision=${task.revision}${task.ownerName ? `，owner=${task.ownerName}` : ''}${task.status === 'pending' && task.ready ? '，就绪可认领' : ''}`,
+          `description:`,
+          task.description || '(无)',
+          `blockedBy: ${task.blockedBy.length > 0 ? `[${task.blockedBy.join(', ')}]` : '(无)'}`,
+          `写作用域: ${task.writeScopes.length > 0 ? `[${task.writeScopes.join(', ')}]` : '(未声明)'}`,
+        ]
+        return lines.join('\n')
+      })
+    },
+  }
+
   const taskUpdate: Tool = {
     name: TEAM_TASK_UPDATE,
     readOnly: false,
@@ -354,7 +402,8 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
           items: { type: 'string' },
           description: 'edit 的新写作用域（相对项目根，如 src/agent/runner.ts）',
         },
-        subject: { type: 'string', description: 'edit 的新任务标题' },
+        subject: { type: 'string', description: 'edit 的新任务标题（≤200）' },
+        description: { type: 'string', description: 'edit 的新完整细节（≤16384）' },
       },
       required: ['taskId', 'action', 'expectedRevision'],
     },
@@ -376,6 +425,10 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       if (action === 'edit' && input.subject !== undefined && subject === undefined) {
         return { kind: 'error', message: `team_task_update: edit 的 subject 缺失、空白或超长（须 ≤${MAX_SUBJECT} 字符）` }
       }
+      const description = input.description === undefined ? undefined : boundedStr(input, 'description', MAX_DESCRIPTION)
+      if (action === 'edit' && input.description !== undefined && description === undefined) {
+        return { kind: 'error', message: `team_task_update: edit 的 description 缺失、空白或超长（须 ≤${MAX_DESCRIPTION} 字符）` }
+      }
       const writeScopes = input.writeScopes === undefined ? undefined : strArray(input, 'writeScopes')
       return guard(async () => {
         await service.updateTask({
@@ -388,6 +441,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
           ...(action === 'set_dependencies' ? { blockedBy } : {}),
           ...(action === 'edit' && writeScopes !== undefined ? { writeScopes } : {}),
           ...(action === 'edit' && subject !== undefined ? { subject } : {}),
+          ...(action === 'edit' && description !== undefined ? { description } : {}),
         })
         const task = service.getTaskBoard().find((t) => t.id === taskId)
         const scopeText = task && task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
@@ -535,6 +589,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     dismissMember,
     taskCreate,
     taskList,
+    taskGet,
     taskUpdate,
   ]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
