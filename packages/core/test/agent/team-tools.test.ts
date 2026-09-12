@@ -639,3 +639,19 @@ describe('任务 description（subject 标题 / description 细节，对齐 dsh�
     expect((await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1 })).kind).toBe('error')
   })
 })
+
+describe('成员失败原因可见（对齐 dsh roster diagnostics）', () => {
+  it('list_agents 显示失败成员的原因（不只是「失败了」）', async () => {
+    const { call } = await setup({
+      spawnPeer: async () => {
+        throw new Error('prompt 未落盘')
+      },
+    })
+    await call('spawn_teammate', { name: 'bad', prompt: 'p' }).catch(() => undefined)
+    const r = await call('list_agents', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('bad')
+    expect(text).toContain('失败原因：')
+    expect(text).toContain('prompt 未落盘')
+  })
+})

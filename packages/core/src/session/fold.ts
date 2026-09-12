@@ -37,7 +37,7 @@ export interface FoldedTeam {
    * **多个不同的人**（不同 id）。按名建索引会把新成员判成「墓碑复活」而整条拒收（实测 bug）。
    * 名字的约束降级为「**活跃期**唯一」——见 fold 的 team/member 校验。
    */
-  members: { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }[]
+  members: { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }[]
   /** 收件箱已读游标（**成员 id** → 已消费前缀长度；按身份而非名字，防同名串味）。 */
   inboxCursors: Map<string, number>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */

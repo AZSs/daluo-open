@@ -158,6 +158,11 @@ export interface MemberView {
   status: 'running' | 'idle' | 'provisioning' | 'failed' | 'released'
   /** 收件箱未读数（唤醒决策依据）。 */
   unread: number
+  /**
+   * 失败原因（仅 `status/phase === 'failed'` 有值）——对齐 dsh `roster.ts:156` 的 diagnostics：
+   * 「失败了」之外还要能归因（启动异常 / prompt 未落盘 / …）。
+   */
+  error?: string
 }
 
 /** 发消息结果——**如实**反映投递状态（审计 A3：此前一律谎报成功）。 */
@@ -165,7 +170,7 @@ export type SendResult =
   | { id: string; delivered: true }
   | { id: string; delivered: false; reason: string }
 
-type Member = { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
+type Member = { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }
 type Task = { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
 
 /** 任务视图（读时派生 `ready`；`ready` = blockedBy 全 completed，可认领）。 */
@@ -417,6 +422,7 @@ export class TeamService {
       phase: m.phase,
       status: this.deriveStatus(name, m.phase),
       unread: this.getInbox(name).length,
+      ...(m.error !== undefined ? { error: m.error } : {}),
     }
   }
 
@@ -695,11 +701,16 @@ export class TeamService {
       if (signal?.aborted) {
         throw new TeamError(`team: 成员 "${input.name}" 已被中断`, 'TEAM_MEMBER_INTERRUPTED')
       }
+      const reason = error instanceof Error ? error.message : String(error)
       await this.serialize(() =>
-        this.append({ type: 'team/member', teamId: this.teamId, member: { id: memberId, name: input.name, context, kind, phase: 'failed' } }),
+        this.append({
+          type: 'team/member',
+          teamId: this.teamId,
+          member: { id: memberId, name: input.name, context, kind, phase: 'failed', error: reason },
+        }),
       )
       throw new TeamError(
-        `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
+        `team: 成员 "${input.name}" 启动失败：${reason}`,
         'TEAM_PROVISIONING_FAILED',
       )
     } finally {

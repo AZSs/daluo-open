@@ -1636,3 +1636,17 @@ describe('任务 description（对齐 dsh subject/description 双段）', () => 
     expect(svc.getTaskBoard()[0]).toMatchObject({ description: '新', revision: 1 })
   })
 })
+
+describe('成员失败原因落快照（对齐 dsh roster.ts:297,425 的 error）', () => {
+  it('启动失败 → 视图带 error（可归因，而非只有 failed）', async () => {
+    const { svc } = await service({
+      spawnPeer: async () => {
+        throw new Error('session boom')
+      },
+    })
+    await expect(svc.spawnTeammate({ name: 'bad', prompt: 'p' })).rejects.toMatchObject({ code: 'TEAM_PROVISIONING_FAILED' })
+    const view = svc.getMemberView('bad')!
+    expect(view.phase).toBe('failed')
+    expect(view.error).toMatch(/session boom/)
+  })
+})

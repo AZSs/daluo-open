@@ -397,3 +397,19 @@ describe('任务 description 契约（对齐 dsh subject/description 双段）',
     expect(s.team.failures).toEqual([])
   })
 })
+
+describe('成员 error 字段（失败原因，对齐 dsh 快照）', () => {
+  const ev = (over: Record<string, unknown>) =>
+    SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { id: 'mem-1', name: 'r', context: 'fresh', kind: 'temp', phase: 'provisioning', ...over } })
+
+  it('error 可选（旧事件不带 → parse 通过且无该键）', () => {
+    const e = ev({})
+    expect(e.type === 'team/member' && e.member.error).toBeUndefined()
+  })
+
+  it('failed 带 error → 投影保留原因', () => {
+    const s = foldSession([ev({}), ev({ phase: 'failed', error: '启动炸了' })])
+    expect(s.team.members[0]).toMatchObject({ phase: 'failed', error: '启动炸了' })
+    expect(s.team.failures).toEqual([])
+  })
+})
