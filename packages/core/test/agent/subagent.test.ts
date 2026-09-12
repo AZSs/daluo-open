@@ -150,6 +150,9 @@ describe('AgentRunner enableSubagent E2E', () => {
       decision,
       tools: [readFileTool],
       enableSubagent: true,
+      // 本用例测子代理机制（独立 session / start-report 成对 / 结果回主）；完成契约有自己的 E2E
+      // （goal-completion.test.ts）——主运行派完子代理也要显式声明完成，那是另一条判据。
+      requireGoalCompletion: false,
     })
 
     expect(result.reply).toBe('汇总：子代理读到 ABC_CONTENT')

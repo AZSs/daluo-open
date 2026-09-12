@@ -102,6 +102,15 @@
     - **超限如实收尾**：`stopReason:'verification-missing'` + 回复写明「完成未被确认」（绝不谎报完成）
     - **诚实边界**：只按模式识别命令，不做语义理解；真·独立核验（验证子代理对抗性复检 = claudecode VERIFICATION_AGENT 形态）是后续强化项，本版不假装做到
     - 测试 +26（`completion-guard.test.ts` 11→32：核验纯函数/失败不算/陈旧失效/后台不算/文档豁免/multiedit/blocked 豁免/fromSeq 等 + `goal-completion.test.ts` 5→10 的验证核验 E2E：拦下→跑验证才放行 / 始终不验证→`verification-missing` / 验证失败不算 / 纯文档零打扰 / 开关关闭）；**变异验证**：关掉 verify 装配 → 3 条转红，其余仍绿
+  - [x] **A2b-3 · 动作即须声明（契约不能再被「不创建目标」绕过）** — ✅ 已实现（2026-09-13，spec/a2-plan-goal.md A2b-3 节）
+    - **推翻的理由**：A2b-1 的目标契约以 `state.goal` 存在为前提——**模型只要不调 `goal create` 就不被约束**，等于把「要不要被约束」交给被约束者。用户判定不可接受（「任何行为都不能只靠模型自觉性」）
+    - **判据**：`declarationMissing` = 本轮**调用过非只读工具**（工具自身 `readOnly` 元数据，装配方从 registry 注入 `actionTools`）且本轮窗口内**没有** `goal/set` 终态（completed/blocked）且不在计划模式
+    - **修法**：模型没 create 目标时，**harness 从本轮 prompt 自动立目标**（`goalId` 带 `g-auto-` 前缀可审计）并提醒表态；模型只剩两个出口：`completed` 或 `blocked`。目标不再是模型的选择
+    - **零打扰**：纯文本回复、只读轮次（read_file/grep/glob/recall/lsp）、计划模式不触发
+    - **嵌套运行豁免**（刻意）：子代理/peer 是父运行消费的返回值，声明由父负责（装配处 `requireGoalCompletion:false`）；但**验证核验仍继承**——成员改过代码同样必须有成功通过的验证（成员敷衍的堵口）
+    - **已知行为**：代建目标跨轮持久 → 未表态前后续轮次继续要求表态（「不许悄悄放弃」）；表态后停止
+    - 测试：`completion-guard.test.ts` 32→43（`actionsPerformed`/`declaredThisRun`/`runObjective` 纯函数 + step 的代建/不重复代建/本轮声明/只读豁免/计划模式/未注入）；`goal-completion.test.ts` 10→15（只跑命令不声明→代建+拦下→声明后放行 / 始终不声明→`goal-incomplete` / 验证过但没声明仍被拦 / 纯文档仍须声明 / read-only 零打扰 / 整条关闭）；**变异验证**：`actionTools` 置空 → 6 条声明用例转红，其余仍绿
+    - 受影响的既有测试（4 处）逐个收口：permission-ask（只测 ask 通道 → 关契约）、subagent E2E / team-e2e ×2（测机制而非契约 → 关契约 + 注释指向专项用例）、server 记忆用例（补上声明响应，保持 reply 精确断言）
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）

@@ -110,7 +110,10 @@ describe('G8 装配补齐（不再降级）', () => {
       // 第 1 次请求：remember
       { toolCalls: [{ id: 'c1', name: 'remember', args: { key: 'k1', content: '项目用 pnpm' } }] },
       { content: '记住了' },
-      // 第 2 次请求：recall
+      // 完成契约（spec/a2-plan-goal.md A2b-2/3）：remember 是实际动作 → 必须显式声明完成，否则 run 追加提醒
+      { toolCalls: [{ id: 'c3', name: 'goal', args: { operation: 'update', status: 'completed' } }] },
+      { content: '记住了' },
+      // 第 2 次请求：recall（只读，无动作 → 不触发声明要求）
       { toolCalls: [{ id: 'c2', name: 'recall', args: { query: 'pnpm' } }] },
       { content: 'pnpm 是包管理器' },
     ])

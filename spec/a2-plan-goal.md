@@ -1,6 +1,6 @@
 # A2 plan 任务规划（目标驱动多步 + 完成验证）
 
-> 状态：**accepted（层1 已实现 + 层2 显式完成契约已实现，typecheck 0 错 + 真实冒烟验证通过）**。roadmap 阶段 A A2——从「单轮生成/单 bug 修复」到「目标驱动多步执行到完成」。基于真实缺口探测（2026-09-08）设计。
+> 状态：**accepted（层1 已实现 + 层2 显式完成契约/验证核验/动作即须声明 均已实现，typecheck 0 错 + 真实冒烟验证通过）**。roadmap 阶段 A A2——从「单轮生成/单 bug 修复」到「目标驱动多步执行到完成」。基于真实缺口探测（2026-09-08）设计。
 
 ## Problem Statement
 
@@ -52,7 +52,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 - 若指引不足以让 agent 稳定验证，再考虑：目标描述进会话（agent 记住要做什么）+ 完成判据（如何算完成）。
 - 不照搬 goal 事件状态机——先测指引够不够，不够再按需加最小机制。
-- **完成契约**已按此落地（A2b，见下）；**验证核验**也已落地（A2b-2，见下）；**textLoop 接入**仍未做（多步执行若产生重复文本，`detect-text-loop` 才有真实触发源——独立议题 A2c）。
+- **完成契约**已按此落地（A2b，见下）；**验证核验**也已落地（A2b-2）；**「不创建目标也绕不过」**已落地（A2b-3）；**textLoop 接入**仍未做（多步执行若产生重复文本，`detect-text-loop` 才有真实触发源——独立议题 A2c）。
 
 #### 层2 评估结论（2026-09-08）——不需要显式机制
 
@@ -117,6 +117,29 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 **刻意不做 / 诚实边界（v1）**：
 - **不做命令语义理解**：按模式识别，不判断「这条测试是否真的覆盖了改动」。真·独立核验（起一个验证子代理来对抗性复检，即 claudecode 的 VERIFICATION_AGENT 形态）是**后续强化项**，本版不假装做到了。
 - **配置/数据类改动同样要求验证**（如 `.env`/`.json`）——合法路径是跑一条能证明它有效的命令（回读/解析/构建）；这会有提醒成本，是「广覆盖优先于零打扰」的有意取舍。收窄或放宽用 `verifyPatterns` / `requireVerifiedCompletion`。
+
+#### A2b-3 结论变更（2026-09-13）——契约不能再被「不创建目标」绕过（用户决策）
+
+**为什么再改**：A2b-1 的目标契约以 `state.goal` 存在为前提——**模型只要不调 `goal create`，就不需要显式声明完成**。这等于把「要不要被约束」交给了被约束者：声明与否靠的是模型自觉。用户判定不可接受（「任何行为都不能只靠模型自觉性」）。
+
+**修法**：`completion-guard` 增加第三条判据 `declarationMissing`，判据来源是 **harness 观察到的动作**，不是模型的自我声明：
+
+| 项 | 取值 |
+|---|---|
+| 动作 | 本轮**调用过非只读工具**（工具自身的 `readOnly` 元数据，装配方从 registry 注入 `actionTools`）——改文件、跑命令、派子代理/成员、写记忆…… 只读（read_file/grep/glob/recall/lsp）不算 |
+| 声明 | 本轮窗口内出现 `goal/set` 且 `status ∈ {completed, blocked}`（**本轮**表态才算，历史轮次不算） |
+| 未满足 | 有动作、无本轮声明、且不在计划模式 → **harness 自动立目标**（objective = 本轮 prompt，goalId `g-auto-*`）并提醒「显式声明完成」；超限如实收尾（`stopReason: 'goal-incomplete'`） |
+| 零打扰 | 纯文本回复、只读轮次、计划模式 |
+
+- **目标不再是模型的选择**：模型不 create，harness 就从**已发生的动作**替它建（可审计：`g-auto-` 前缀 + 事件落在用户 prompt 之后）。模型只剩两个出口：`completed`（干完了）或 `blocked`（没干完，如实说）。
+- **嵌套运行豁免**（刻意）：子代理 / peer 成员的运行是**父运行消费的返回值**，完成声明由父运行负责——装配处显式传 `requireGoalCompletion: false`。但**验证核验仍继承**：成员改过代码同样必须有一次成功通过的验证（这正是「成员跑飞/敷衍」的堵口）。
+- **已知行为**：harness 代建的目标跨轮持久 → 模型没表态前，后续轮次会继续要求表态（这正是「不许悄悄放弃」）。表态后自然停止。
+
+**测试判据**（`completion-guard.test.ts` 43 例 + `goal-completion.test.ts` 15 例，含 A2b-3 专项）：
+- 纯函数：`actionsPerformed`（只读不算）· `declaredThisRun`（终态事件在本轮才算）· `runObjective`（第一条非纠正 user 消息，截断 200）。
+- step：动过手未声明 → harness 代建目标（`g-auto-` + objective 取自 prompt）+ `completion-undeclared-nudged-1`；已有活跃目标不重复代建；本轮声明 completed/blocked → 放行；只读轮次/计划模式/未注入 actionTools → 不要求。
+- E2E：只跑命令不声明 → 代建目标 + 拦下 → 声明后放行；始终不声明 → `goal-incomplete` 如实收尾；`requireGoalCompletion:false` 关闭。
+- **变异验证**：把 `actionTools` 置空 → 6 条声明相关用例转红，只读/关闭/纯验证用例仍绿。
 
 ### 3. 不做（Out of Scope v1）
 
