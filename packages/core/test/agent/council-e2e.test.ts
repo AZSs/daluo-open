@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+import { existsSync } from 'node:fs'
+
 import { EventLog } from '../../src/session/event-log.ts'
+import { seatLogFileIn } from '../../src/agent/team/peer.ts'
 import { setPeersDir } from '../../src/agent/team/peer.ts'
 
 /**
@@ -91,6 +94,7 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
       llm,
       decision,
       enableTeam: true,
+      env: { cwd: dir }, // 席位于项目 .daluo/seats（决策 28）——隔离到临时目录，别写进仓库
     })
 
     // Lead 拿到了裁决（含席位提的条目）
@@ -108,6 +112,14 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
     expect(tasks.every((t) => t.status === 'pending')).toBe(true)
     expect(tasks.some((t) => t.subject.includes('LRU'))).toBe(true)
     expect(tasks[0]!.description).toContain('[council:')
+
+    // ★ 席位跨进程持久（决策 28）：席位会话落在**项目** `.daluo/seats/`，不是 tmpdir——
+    // 「常驻编制」不该每重启一次忘光。用**全新 EventLog 实例读磁盘**验证（不是复用内存态）。
+    const seatFile = seatLogFileIn(dir, 'exp')
+    expect(existsSync(seatFile)).toBe(true)
+    const seatLog = await EventLog.restore(seatFile)
+    expect(seatLog.snapshot().length).toBeGreaterThan(0)
+    expect(seatLog.snapshot().some((e) => e.type === 'message/user')).toBe(true) // 席位 prompt 真落盘
 
     // 裁决经由 tool/result 回到 Lead（含风险留痕）
     // 首个 tool/result = convene_council 的裁决（tool/result 只有 toolCallId，无工具名；顺序即调用序）
@@ -142,6 +154,7 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
     const decision = new Context()
     await new AgentRunner().run({
       prompt: '审一下', sessionId: 'lead_veto', logFile, llm, decision, enableTeam: true,
+      env: { cwd: dir }, // 同上：席位隔离到临时项目目录
     })
 
     const log = await EventLog.restore(logFile)

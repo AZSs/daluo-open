@@ -33,7 +33,7 @@ import { RepeatCallTracker } from './repeat-reminder.ts'
 import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
-import { createRunPeer, peerLogFile } from './team/peer.ts'
+import { createRunPeer, peerLogFile, seatLogFileIn } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
 import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
@@ -277,13 +277,17 @@ export class AgentRunner {
     if (input.enableTeam) {
       const depth = input.teamDepth ?? 0
       const teamName = input.teamName ?? LEAD_NAME
+      // 席位会话的项目级落点（决策 28）：跨进程持久——常设编制不该每重启一次忘光。
+      // 临时成员仍走 PEERS_DIR(tmpdir)——用完散伙，持久化只会攒垃圾。
+      const seatLogFile = (authority: string): string => seatLogFileIn(input.env?.cwd ?? process.cwd(), authority)
       let bound = input.teamService
       if (!bound) {
         // 延迟绑定：runPeer 闭包引用 service，而 service 的构造又需要 spawnPeer——互为依赖。
         // 但 spawnPeer 只在工具被真正调用后才执行，那时 bound 必已赋值（下述 throw 表达该不变量）。
         const runPeer = createRunPeer({
           depth,
-          run: async ({ name, prompt, depth: peerDepth, logFile, model, signal }) => {
+          seatLogFile,
+          run: async ({ name, prompt, depth: peerDepth, logFile, model, signal, kind }) => {
             const service = bound
             if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
             const result = await this.run({
@@ -336,8 +340,9 @@ export class AgentRunner {
           appendEvent: (event) => annotator(event as EventBody),
           // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：**从磁盘重读** peer 会话，
           // 确认初始 prompt 真在里面——不信任内存态，防「说 active 了但 prompt 没落盘」。
-          verifyPromptPersisted: async (name, prompt) => {
-            const peerLog = await EventLog.restore(peerLogFile(name))
+          verifyPromptPersisted: async (name, prompt, kind) => {
+            // 席位与临时成员会话落点不同（决策 28）——探针须按 kind 去对应路径读
+            const peerLog = await EventLog.restore(kind === 'seat' ? seatLogFile(name) : peerLogFile(name))
             return peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === prompt)
           },
         })
@@ -349,7 +354,7 @@ export class AgentRunner {
         createCouncilTool({
           service: bound,
           caller: teamName,
-          seatLogFile: peerLogFile, // 场末压缩用（席位会话路径）
+          seatLogFile, // 场末压缩用（席位会话路径——项目级持久，决策 28）
         }),
       )
       // 执行失败复议（决策 14）：把失败回执喂回议会重审——只读编排，不改任务板
@@ -357,7 +362,7 @@ export class AgentRunner {
         createCouncilReconveneTool({
           service: bound,
           caller: teamName,
-          seatLogFile: peerLogFile,
+          seatLogFile,
         }),
       )
       // 议会裁决 → 任务板（spec/council.md 决策 12）：**显式**编译动作，不藏在评审工具里。
