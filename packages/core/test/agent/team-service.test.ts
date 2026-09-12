@@ -1197,38 +1197,123 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
     expect(svc.writeScopeWarnings()).toEqual([])
   })
 
-  it('set_write_scopes：owner 可改 + 归一化；改后告警随之更新', async () => {
+  it('edit：owner 可改写作用域 + 归一化；改后告警随之更新', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
     const a = await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src/a.ts'] })
     const b = await svc.createTask({ caller: 'lead', subject: 'b' })
     await svc.updateTask({ caller: 'reviewer', taskId: b.id, action: 'claim', expectedRevision: 0 })
     expect(svc.writeScopeWarnings()).toEqual([])
-    await svc.updateTask({ caller: 'reviewer', taskId: b.id, action: 'set_write_scopes', expectedRevision: 1, writeScopes: ['./src/a.ts'] })
+    await svc.updateTask({ caller: 'reviewer', taskId: b.id, action: 'edit', expectedRevision: 1, writeScopes: ['./src/a.ts'] })
     expect(svc.getTaskBoard().find((t) => t.id === b.id)).toMatchObject({ writeScopes: ['src/a.ts'], revision: 2 })
     expect(svc.writeScopeWarnings()).toEqual([{ taskId: a.id, otherTaskId: b.id, a: 'src/a.ts', b: 'src/a.ts' }])
   })
 
-  it('set_write_scopes：非 owner 且非 Lead 拒（授权与其它变更一致）', async () => {
+  it('edit：改 title（subject）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: '旧标题' })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'edit', expectedRevision: 0, subject: '新标题' })
+    expect(svc.getTaskBoard()[0]).toMatchObject({ subject: '新标题', revision: 1 })
+  })
+
+  it('edit：**至少要给一项**（subject 或 writeScopes）——对齐 dsh TEAM_INVALID_ARGUMENT', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'edit', expectedRevision: 0 }),
+    ).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
+  })
+
+  it('edit：非 owner 且非 Lead 拒（授权与其它变更一致）', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'r1', prompt: 'p' })
     await svc.spawnTeammate({ name: 'r2', prompt: 'p' })
     const a = await svc.createTask({ caller: 'lead', subject: 'a' })
     await svc.updateTask({ caller: 'r1', taskId: a.id, action: 'claim', expectedRevision: 0 })
     await expect(
-      svc.updateTask({ caller: 'r2', taskId: a.id, action: 'set_write_scopes', expectedRevision: 1, writeScopes: ['x'] }),
+      svc.updateTask({ caller: 'r2', taskId: a.id, action: 'edit', expectedRevision: 1, subject: 'x' }),
     ).rejects.toMatchObject({ code: 'TEAM_TASK_UNAUTHORIZED' })
   })
 
-  it('set_write_scopes：已完成任务不可改（历史不可污染）', async () => {
+  it('edit：非法写作用域 fail loud（与建任务同规则）', async () => {
     const { svc } = await service()
     const a = await svc.createTask({ caller: 'lead', subject: 'a' })
-    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'claim', expectedRevision: 0 })
-    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'complete', expectedRevision: 1 })
     await expect(
-      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_write_scopes', expectedRevision: 2, writeScopes: ['x'] }),
+      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'edit', expectedRevision: 0, writeScopes: ['/abs'] }),
+    ).rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
+  })
+})
+
+describe('任务动作面（T5：对齐 dsh 8 个动作）', () => {
+  /** 完成任务 a 的辅助。 */
+  async function completed(svc: TeamService, subject = 'a') {
+    const t = await svc.createTask({ caller: 'lead', subject })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 1 })
+    return t
+  }
+
+  it('**release：在办任务退回池子**（清 owner + 回 pending）——owner 自己就能退', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await svc.updateTask({ caller: 'w', taskId: t.id, action: 'claim', expectedRevision: 0 })
+    // owner（非 Lead）自己 release——此前只有 Lead 专属 reassign 能解除指派
+    await svc.updateTask({ caller: 'w', taskId: t.id, action: 'release', expectedRevision: 1 })
+    expect(svc.getTaskBoard()[0]).toMatchObject({ status: 'pending', revision: 2 })
+    expect(svc.getTaskBoard()[0]!.ownerName).toBeUndefined()
+  })
+
+  it('release：只对 in_progress 有效（pending 退不了）', async () => {
+    const { svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: t.id, action: 'release', expectedRevision: 0 }),
     ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
   })
+
+  it('release：非 owner 且非 Lead 拒', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'r1', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'r2', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await svc.updateTask({ caller: 'r1', taskId: t.id, action: 'claim', expectedRevision: 0 })
+    await expect(
+      svc.updateTask({ caller: 'r2', taskId: t.id, action: 'release', expectedRevision: 1 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_UNAUTHORIZED' })
+  })
+
+  it('**reopen：已完成打回待办**（返工）——清 owner 可再被认领', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const t = await completed(svc)
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reopen', expectedRevision: 2 })
+    expect(svc.getTaskBoard()[0]).toMatchObject({ status: 'pending', revision: 3 })
+    expect(svc.getTaskBoard()[0]!.ownerName).toBeUndefined()
+    // 可再被认领（返工闭环）
+    await svc.updateTask({ caller: 'w', taskId: t.id, action: 'claim', expectedRevision: 3 })
+    expect(svc.getTaskBoard()[0]).toMatchObject({ status: 'in_progress', ownerName: 'w' })
+  })
+
+  it('reopen：只对 completed 有效（在办任务不能 reopen）', async () => {
+    const { svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 0 })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reopen', expectedRevision: 1 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
+  })
+
+  it('**reassign 指派被阻塞的任务 → 拒**（指派即开工，不可假开工；对齐 dsh task-board.ts:188）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const dep = await svc.createTask({ caller: 'lead', subject: '前置' })
+    const t = await svc.createTask({ caller: 'lead', subject: '后置', blockedBy: [dep.id] })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 0, ownerName: 'w' }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_BLOCKED' })
+  })
+
 })
 
 describe('wait_agent（等待后台成员，决策 17）', () => {

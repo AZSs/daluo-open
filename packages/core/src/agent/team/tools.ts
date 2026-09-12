@@ -136,7 +136,8 @@ function strArray(input: Record<string, unknown>, key: string): string[] {
   return v.filter((x): x is string => typeof x === 'string')
 }
 
-const TEAM_TASK_ACTIONS = ['claim', 'complete', 'reassign', 'set_dependencies', 'set_write_scopes', 'delete'] as const
+/** 任务动作（对齐 dsh `types.ts:180-189` 的 8 个）。 */
+const TEAM_TASK_ACTIONS = ['claim', 'release', 'edit', 'set_dependencies', 'complete', 'reopen', 'reassign', 'delete'] as const
 type TeamTaskAction = (typeof TEAM_TASK_ACTIONS)[number]
 
 function isTeamTaskAction(v: unknown): v is TeamTaskAction {
@@ -339,20 +340,21 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '变更任务（CAS：expectedRevision 必须是当前 revision，过期即拒——拒后重读 task_list 再试）。action：claim 认领（须 pending 且前置全完成）/ complete 完成 / reassign 改派（仅 Lead）/ set_dependencies 改依赖 / set_write_scopes 改写作用域（owner 或 Lead）/ delete 删除。',
+      '变更任务（CAS：expectedRevision 必须是当前 revision，过期即拒——拒后重读 task_list 再试）。action（对齐 dsh 8 个）：claim 认领（须 pending 且前置全完成）/ release 退回（在办任务交回池子，owner 或 Lead）/ edit 改标题或写作用域（owner 或 Lead，至少给一项）/ set_dependencies 改依赖 / complete 完成 / reopen 重开（已完成打回待办返工）/ reassign 改派（仅 Lead，给空 ownerName = 解除指派）/ delete 删除。',
     parameters: {
       type: 'object',
       properties: {
         taskId: { type: 'string', description: '任务 id' },
         action: { type: 'string', enum: [...TEAM_TASK_ACTIONS], description: '变更动作' },
         expectedRevision: { type: 'number', description: '期望的当前 revision（CAS 版本）' },
-        ownerName: { type: 'string', description: 'reassign 的目标成员' },
+        ownerName: { type: 'string', description: 'reassign 的目标成员（给空字符串 = 解除指派回 pending）' },
         blockedBy: { type: 'array', items: { type: 'string' }, description: 'set_dependencies 的新前置任务 id 列表' },
         writeScopes: {
           type: 'array',
           items: { type: 'string' },
-          description: 'set_write_scopes 的新写作用域（相对项目根，如 src/agent/runner.ts）',
+          description: 'edit 的新写作用域（相对项目根，如 src/agent/runner.ts）',
         },
+        subject: { type: 'string', description: 'edit 的新任务标题' },
       },
       required: ['taskId', 'action', 'expectedRevision'],
     },
@@ -369,16 +371,23 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       const expectedRevision = input.expectedRevision
       const ownerName = str(input, 'ownerName')
       const blockedBy = strArray(input, 'blockedBy')
-      const writeScopes = strArray(input, 'writeScopes')
+      // edit 用：subject 限长（对齐 dsh `requiredText(subject, 200)`）；writeScopes 可空数组（清空作用域）
+      const subject = input.subject === undefined ? undefined : boundedStr(input, 'subject', MAX_SUBJECT)
+      if (action === 'edit' && input.subject !== undefined && subject === undefined) {
+        return { kind: 'error', message: `team_task_update: edit 的 subject 缺失、空白或超长（须 ≤${MAX_SUBJECT} 字符）` }
+      }
+      const writeScopes = input.writeScopes === undefined ? undefined : strArray(input, 'writeScopes')
       return guard(async () => {
         await service.updateTask({
           caller,
           taskId,
           action,
           expectedRevision,
+          // reassign：ownerName 缺失/空 = 解除指派（service 的 `!input.ownerName` 分支，对齐 dsh）
           ...(ownerName ? { ownerName } : {}),
-          ...(blockedBy.length > 0 ? { blockedBy } : {}),
-          ...(action === 'set_write_scopes' ? { writeScopes } : {}),
+          ...(action === 'set_dependencies' ? { blockedBy } : {}),
+          ...(action === 'edit' && writeScopes !== undefined ? { writeScopes } : {}),
+          ...(action === 'edit' && subject !== undefined ? { subject } : {}),
         })
         const task = service.getTaskBoard().find((t) => t.id === taskId)
         const scopeText = task && task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
