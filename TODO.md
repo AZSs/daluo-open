@@ -192,12 +192,17 @@
   - 向后兼容：`appendEvent` 的 `expected` 为可选——不传保持旧行为（强制校验在 `EventLog` 层）
   - 3 用例（storage 2 + EventLog E2E 1）；变异验证：去掉 EventLog 层校验 / 去掉 storage 层比对 → 各自转红
   - 全量 909 通过，**无误伤**（先确认了校验不会破坏既有写入路径）
-- [ ] **同步 spawn + 成员无预算 → Lead 可能无限阻塞**（第 4 次重跑实证，非推演）
-  - 现象：`daluo-auditor` 成员连续工作 **24 分钟**（213 次工具调用：read 36 / grep 27 / bash 37 / write 24 / edit 2），期间 `spawn_teammate` **同步阻塞** Lead，Lead 全程等待
-  - 它的工作是**有效的**（写探针测试 → 跑 vitest → 看结果 → 再改，做到 probe12）——问题不是「卡死」，是**没有任何预算/时限**
-  - 缺口：member 无 token/时间/工具调用数预算；`spawn_teammate` 无超时；无 `wait_agent` 让 Lead 能「先干别的再收」
-  - 这是 dsh 对比报告 M11（无 `TeamActivity`/`wait_agent`）缺口的**具体后果**——不是理论问题
-  - 建议方向：给 member 加预算（对齐 subagent 的 MAX_STEPS 思路）+ spawn 支持异步（对齐 `subagent run_in_background` 的既有模式）
+- [x] **同步 spawn + 成员无预算 → Lead 可能无限阻塞**（第 4 次重跑实证，非推演）— ✅ 三块都已修
+  - 现象：`daluo-auditor` 成员连续工作 **24 分钟**（213 次工具调用），期间 `spawn_teammate` **同步阻塞** Lead；其工作**有效**（做探针测试到 probe12）——问题不是卡死，是**没有任何预算/时限**
+  - [x] **异步 spawn**（决策 14，`run_in_background`）+ `member_result` 查产出 → Lead 不再全程等待
+  - [x] **`wait_agent`**（决策 17）→ Lead 能「先干别的再收」；`interrupt_agent`（决策 19）→ 真能叫停
+  - [x] **成员运行预算**（spec/budget.md，2026-09-12）→ 有了业务语义的上限：
+    - `RunBudget { maxTurns?, maxTokens?, maxDurationMs? }`；超限**优雅停**（不是抛错）并给**可区分**的 `stopReason`（`budget-turns`/`budget-tokens`/`budget-time`），终止说明写进返回文本（对齐 claudecode `runAgent.ts:772-780`）
+    - 形式 = **Step**（`budget-guard` 挂链首、tool-dispatch 回归回它——原则③「分支是 step 不是 if」）；turns/tokens 由 request step 累计（token 取**真实 usage**，与估算器同源）
+    - 缺省：成员/子代理 **`maxTurns: 200`**（**直接对齐** claudecode `forkSubagent.ts:65`）；`maxTokens`/`maxDurationMs` **我们选择不设缺省**（上游无公认值，且 24 分钟那次是有效工作——拍脑袋的时长缺省会误伤正常长任务），由装配方显式给
+    - 装配：`RunInput.budget` / `RunInput.teamConfig.memberBudget`；`TeamConfig.memberBudget` 构造时 fail loud 校验
+    - 与回执的关系：被预算截停 → 回执报 `interrupted`（被叫停，**不是 failed**）→ 不触发 `reconvene`（只认 failed）
+    - 测试 +14（纯逻辑/Step 8 + runner 真循环 2 + 团队配置 2 + 团队 E2E 1 + 既有不回归）；`spec/budget.md` 落定（含上游逐条引用与**刻意不做**：成本 USD / taskBudget / 按工具数计费 / CLI env 装配）
 - [x] **成员「卡住」的结论已修正**（我先前判断有误）
   - 初始判断「静默卡死」**不成立**：LLM 超时 120s + `maxRetries=2`（最坏约 6 分钟），而观察到的静默 ≈ 2 分钟——**恰在超时边界**，极可能是超时重试循环，本该自行恢复或失败
   - 教训：判断「卡死」需长于「超时×重试」的最坏窗口，否则会把正常的重试等待误判为死锁

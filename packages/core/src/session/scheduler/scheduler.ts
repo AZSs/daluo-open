@@ -62,6 +62,11 @@ export interface StepContext {
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */
   messageInbox?: () => string | undefined
+  /**
+   * 运行预算运行态（spec/budget.md）：turns/tokens 由 request step 累计，budget-guard step 检查。
+   * 缺省不设 = 无预算（行为与加预算前一致）。
+   */
+  budgetState?: import('../../agent/budget.ts').BudgetState
   /** 重复工具调用追踪器（spec/repeat-reminder，对齐 dsh）：tool-dispatch 观测本轮 call，命中时 push 提醒。 */
   repeatTracker?: import('../../agent/repeat-reminder.ts').RepeatCallTracker
   /** 待注入的重复提醒（tool-dispatch push → request step 消费即清）。 */

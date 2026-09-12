@@ -12,6 +12,7 @@ import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/d
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
+import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import type { ToolMetadata, ToolOutcome } from './tool.ts'
 
@@ -239,7 +240,8 @@ export function createToolDispatchStep(): Step {
         })
         seq += 1
       }
-      return { next: 'request' } // 游标回归：LLM 看 result 继续
+      // 游标回归：LLM 看 result 继续。先过**预算守门**（spec/budget.md）——分支是 step 不是 if
+      return { next: BUDGET_GUARD_STEP_ID }
     },
   }
 }

@@ -14,6 +14,7 @@
 import type { EventLog } from '../../session/event-log.ts'
 import type { SessionEvent, TeamMessage, TeamTaskResult } from '../../session/event/schema.ts'
 import { normalizeWriteScopes, scopesOverlap } from '../../session/team-write-scope.ts'
+import { DEFAULT_SUBAGENT_BUDGET, type RunBudget } from '../budget.ts'
 
 /** 团队配置（对齐 dsh Config 缺省）。 */
 export interface TeamConfig {
@@ -25,6 +26,13 @@ export interface TeamConfig {
    */
   maxPendingMessagesPerMember: number
   /**
+   * 成员的**运行预算**（spec/budget.md）：轮次 / token / 时长上限，防成员跑飞（实测单个成员
+   * 可连续跑 24 分钟、213 次工具调用，期间 Lead 全程阻塞）。
+   * 缺省 `{ maxTurns: 200 }`——**直接对齐** claudecode 子代理缺省（`forkSubagent.ts:65`）；
+   * `maxDurationMs` 缺省不设（要限时由装配方显式给，避免误伤正常长任务）。
+   */
+  memberBudget: RunBudget
+  /**
    * **议会席位**上限（独立配额，用户定 A 方案）。
    *
    * 为什么独立：席位是**长期资源承诺**（常驻、可积累上下文），临时员工是**按需消耗**
@@ -34,7 +42,13 @@ export interface TeamConfig {
   maxTasks: number
 }
 
-export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, councilSeats: 8, maxTasks: 256, maxPendingMessagesPerMember: 64 }
+export const TEAM_DEFAULTS: TeamConfig = {
+  maxMembers: 8,
+  councilSeats: 8,
+  maxTasks: 256,
+  maxPendingMessagesPerMember: 64,
+  memberBudget: DEFAULT_SUBAGENT_BUDGET, // maxTurns: 200（对齐 claudecode 子代理缺省）
+}
 
 /**
  * 配置边界校验（对齐 dsh `index.ts:51-56` 的 `positiveLimit`）。
@@ -48,6 +62,20 @@ function positiveLimit(name: string, value: number): number {
     throw new TeamError(`team: 配置 ${name} 必须是正整数（收到 ${value}）`, 'TEAM_INVALID_CONFIG')
   }
   return value
+}
+
+/** 预算配置校验（构造时 fail loud——坏配置（0/负数/小数）会让「任何操作都撞上限」静默生效）。 */
+function validateBudget(budget: RunBudget): RunBudget {
+  const out: RunBudget = {}
+  for (const key of ['maxTurns', 'maxTokens', 'maxDurationMs'] as const) {
+    const value = budget[key]
+    if (value === undefined) continue
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new TeamError(`team: 配置 ${key} 必须是正整数（收到 ${String(value)}）`, 'TEAM_INVALID_CONFIG')
+    }
+    out[key] = value
+  }
+  return out
 }
 
 /** 团队错误（带机器可读码，对齐 dsh TeamError）。 */
@@ -398,6 +426,7 @@ export class TeamService {
         'maxPendingMessagesPerMember',
         opts.maxPendingMessagesPerMember ?? TEAM_DEFAULTS.maxPendingMessagesPerMember,
       ),
+      memberBudget: validateBudget(opts.memberBudget ?? TEAM_DEFAULTS.memberBudget),
     }
     this.spawnPeer = opts.spawnPeer
     this.appendEvent = opts.appendEvent
@@ -430,6 +459,11 @@ export class TeamService {
    */
   getRoster(): readonly Member[] {
     return this.log.state.team.members.filter((m) => m.phase !== 'released')
+  }
+
+  /** 成员运行预算（装配方给成员 run 传——spec/budget.md；防成员跑飞）。 */
+  get memberBudget(): RunBudget {
+    return this.config.memberBudget
   }
 
   /** 全部成员记录（**含 released 墓碑**）——审计/回放用。 */

@@ -1864,3 +1864,16 @@ describe('执行回执 + 义务核验（spec/council.md 决策 13）', () => {
     expect(t.obligations).toEqual(['npm run check'])
   })
 })
+
+describe('成员运行预算（spec/budget.md）', () => {
+  it('缺省 memberBudget = maxTurns 200（对齐 claudecode 子代理缺省）', async () => {
+    const { svc } = await service()
+    expect(svc.memberBudget).toEqual({ maxTurns: 200 })
+  })
+
+  it('可配置；坏配置 fail loud（0/负数/小数都不行——`??` 兜不住 0）', async () => {
+    const { svc } = await service({ memberBudget: { maxTurns: 5, maxDurationMs: 60_000 } })
+    expect(svc.memberBudget).toEqual({ maxTurns: 5, maxDurationMs: 60_000 })
+    expect(() => new TeamService({} as never, { spawnPeer: async () => '', appendEvent: async () => {}, memberBudget: { maxTurns: 0 } })).toThrow()
+  })
+})

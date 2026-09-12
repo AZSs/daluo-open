@@ -9,6 +9,7 @@ import { TokenEstimator } from '../session/token-estimator.ts'
 import { randomUUID } from 'node:crypto'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
+import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type RunBudget } from './budget.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
@@ -49,6 +50,16 @@ export interface RunInput {
    * 不再按消息条数。contextWindowTokens/reserve/buffer + keepMessages（保留窗口）+ enableLlmSummary。
    */
   compact?: ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }
+  /**
+   * 运行预算（spec/budget.md）：轮次/token/时长上限，超限**优雅停**并把原因写进返回文本。
+   * 缺省不设 = 无限制（行为与加预算前一致）。团队装配给成员传预算（防成员跑飞）。
+   */
+  budget?: RunBudget
+  /**
+   * 团队配置覆盖（spec/agent-team.md 约束表）：装配方调成员配额/成员预算等
+   * （如 `{ memberBudget: { maxTurns: 50 } }`）。缺省用 TEAM_DEFAULTS。
+   */
+  teamConfig?: Partial<import('./team/service.ts').TeamConfig>
   /**
    * 装配 subagent 工具（spec/a3-subagent.md）：主代理可派子代理（独立 session）。默认 false——
    * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
@@ -142,6 +153,11 @@ export interface RunInput {
 export interface RunOutput {
   reply: string
   logFile: string
+  /**
+   * run 因**预算耗尽**而停止时的原因（spec/budget.md；对齐 sirius `stopReason`）。
+   * 缺省不设 = 正常结束。调用方可据它判断「是干完了，还是被预算截断了」。
+   */
+  stopReason?: import('./budget.ts').BudgetStopReason
 }
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
@@ -234,6 +250,8 @@ export class AgentRunner {
         prompt,
         sessionId: sessionId ?? `sub-${randomUUID()}`,
         logFile,
+        // 子代理预算（spec/budget.md）：缺省 maxTurns 200（对齐 claudecode forkSubagent.ts:65）
+        budget: DEFAULT_SUBAGENT_BUDGET,
         llm: input.llm,
         decision: input.decision,
         tools,
@@ -277,6 +295,8 @@ export class AgentRunner {
               llm: model ? input.llm.withModel(model) : input.llm,
               decision: input.decision,
               tools: input.tools,
+              // 成员运行预算（spec/budget.md）：防成员跑飞（实测 24 分钟/213 次工具调用）
+              budget: service.memberBudget,
               // 成员专属中断信号（spec 决策 19 interrupt_agent）：成员可被单独叫停，
               // 而非只能靠 Lead 的 signal 连带取消。
               ...(signal ? { signal } : {}),
@@ -310,6 +330,7 @@ export class AgentRunner {
           },
         })
         bound = new TeamService(log, {
+          ...input.teamConfig,
           spawnPeer: runPeer,
           // 团队事件走**同一条**串行链（annotator）——否则与主会话其它写入方并发撞 seq。
           appendEvent: (event) => annotator(event as EventBody),
@@ -401,11 +422,17 @@ export class AgentRunner {
     // 溢出恢复（spec/scheduler.md 决策 3 演进）：request catch context-length 400 → detect-overflow →
     // compact（真 compactSession）→ 回归 request 重发。detect-overflow/compact 无条件装配（韧性默认，
     // 无 compactBudget 也自愈——compactSession 用默认 keep 即可）。分支是 step 非 if。
+    // 预算守门在链首（tool-dispatch 回归也回它）——超限走向 end；无预算时直通（spec/budget.md）。
     const scheduler = new Scheduler(
-      [createRequestStep(), createToolDispatchStep(), detectOverflowStep(), compactStep()],
-      'request',
+      [createBudgetGuardStep(), createRequestStep(), createToolDispatchStep(), detectOverflowStep(), compactStep()],
+      BUDGET_GUARD_STEP_ID,
     )
+    // 预算运行态（进程内，per-run）：turns/tokens 由 request step 累计，guard 检查
+    const budgetState: BudgetState | undefined = input.budget
+      ? { limits: input.budget, turns: 0, tokens: 0, startedAt: Date.now() }
+      : undefined
     await scheduler.run(log, {
+      ...(budgetState ? { budgetState } : {}),
       llm: input.llm,
       decision: input.decision,
       tools: registry,
@@ -448,6 +475,14 @@ export class AgentRunner {
       }
     }
 
-    return { reply: lastAssistantText(log), logFile: input.logFile }
+    // 预算耗尽 → 把终止说明**写进返回文本**（对齐 claudecode runAgent.ts:772-780：调方要能看见
+    // 「为什么停在这儿」），并作为结构化 stopReason 交给程序（对齐 sirius 的 stopReason）。
+    const budgetStop = budgetState?.stop
+    const reply = lastAssistantText(log)
+    return {
+      reply: budgetStop ? `${reply}${reply ? '\n\n' : ''}${describeBudgetStop(budgetStop, budgetState!)}` : reply,
+      logFile: input.logFile,
+      ...(budgetStop ? { stopReason: budgetStop } : {}),
+    }
   }
 }
