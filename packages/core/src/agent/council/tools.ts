@@ -300,7 +300,13 @@ async function runSeat(
   const first = established
     ? await service.wakeMember({ name: memberName, prompt })
     : await service.spawnTeammate(
-        { name: memberName, prompt, kind: 'seat', ...(seat.model ? { model: seat.model } : {}) },
+        {
+          name: memberName,
+          description: `议会席位（${seat.pillar}柱）：${seat.charter}`,
+          prompt,
+          kind: 'seat',
+          ...(seat.model ? { model: seat.model } : {}),
+        },
         { caller }, // 显式传 caller（service 端据此授权，不靠 LEAD_NAME 缺省）
       )
   const raw = typeof first === 'string' ? first : ''

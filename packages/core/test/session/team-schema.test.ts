@@ -18,7 +18,7 @@ describe('team/member 契约与投影', () => {
   it('parse 通过 + fold 进 roster（生命周期：provisioning → active）', () => {
     // 单条 active 不是合法生命周期起点（审计 R2 / fold 校验）——首现必须 provisioning。
     const s = foldSession([mk('mem-1', 'reviewer', 'provisioning'), mk('mem-1', 'reviewer', 'active')])
-    expect(s.team.members).toEqual([{ id: 'mem-1', name: 'reviewer', context: 'fresh', kind: 'temp', phase: 'active' }])
+    expect(s.team.members).toEqual([{ id: 'mem-1', name: 'reviewer', description: '', context: 'fresh', kind: 'temp', phase: 'active' }])
     expect(s.team.failures).toEqual([])
   })
 
@@ -411,5 +411,21 @@ describe('成员 error 字段（失败原因，对齐 dsh 快照）', () => {
     const s = foldSession([ev({}), ev({ phase: 'failed', error: '启动炸了' })])
     expect(s.team.members[0]).toMatchObject({ phase: 'failed', error: '启动炸了' })
     expect(s.team.failures).toEqual([])
+  })
+})
+
+describe('成员 description 契约（对齐 dsh）', () => {
+  const ev = (over: Record<string, unknown>) =>
+    SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { id: 'mem-1', name: 'r', description: '职责', context: 'fresh', kind: 'temp', phase: 'provisioning', ...over } })
+
+  it('缺省为空串（加字段前的旧事件 parse 后视为未写）', () => {
+    const e = SessionEvent.parse({ ...base, type: 'team/member', teamId: 's1', member: { id: 'mem-1', name: 'r', context: 'fresh', kind: 'temp', phase: 'provisioning' } })
+    expect(e.type === 'team/member' && e.member.description).toBe('')
+  })
+
+  it('description 是身份字段：后续 stage 事件改它 → fold 拒（防职责说明静默丢失）', () => {
+    const s = foldSession([ev({}), ev({ phase: 'active', description: '换了说法' })])
+    expect(s.team.failures).toHaveLength(1)
+    expect(s.team.failures[0]).toMatch(/身份字段不可变/)
   })
 })

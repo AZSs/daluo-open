@@ -89,21 +89,21 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 describe('spawn_teammate', () => {
   it('创建成员 → 进花名册', async () => {
     const { call, service } = await setup()
-    const r = await call('spawn_teammate', { name: 'reviewer', prompt: '审一下' })
+    const r = await call('spawn_teammate', { description: '职责', name: 'reviewer', prompt: '审一下' })
     expect(r.kind).toBe('success')
     expect(service.getRoster().map((m) => m.name)).toContain('reviewer')
   })
 
   it('缺 name → error 结果（不 throw）', async () => {
     const { call } = await setup()
-    const r = await call('spawn_teammate', { prompt: '审一下' })
+    const r = await call('spawn_teammate', { description: '职责', prompt: '审一下' })
     expect(r.kind).toBe('error')
   })
 
   it('第二道防线：即便工具在手，非 Lead 调也被 service 授权拒（兜底）', async () => {
     // 刻意的矛盾配置：工具在（depth 0）但 caller 不是 Lead——验证深度闸失效时授权仍拦得住
     const { call } = await setup({ caller: 'reviewer', depth: 0 })
-    const r = await call('spawn_teammate', { name: 'x', prompt: 'p' })
+    const r = await call('spawn_teammate', { description: '职责', name: 'x', prompt: 'p' })
     expect(r.kind).toBe('error')
     expect(r.kind === 'error' ? r.message : '').toMatch(/Lead/i)
   })
@@ -112,7 +112,7 @@ describe('spawn_teammate', () => {
 describe('send_message', () => {
   it('Lead → 成员 对等投递成功', async () => {
     const { call, service } = await setup()
-    await call('spawn_teammate', { name: 'reviewer', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'reviewer', prompt: 'p' })
     const r = await call('send_message', { target: 'reviewer', content: 'hi' })
     expect(r.kind).toBe('success')
     expect(service.getMessages()).toHaveLength(1)
@@ -120,8 +120,8 @@ describe('send_message', () => {
 
   it('成员 → 成员 对等（非父子）', async () => {
     const { call, service } = await setup()
-    await call('spawn_teammate', { name: 'a', prompt: 'p' })
-    await call('spawn_teammate', { name: 'b', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'a', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'b', prompt: 'p' })
     const peerTools = createTeamTools({ service, caller: 'a', depth: 1 })
     const send = peerTools.find((t) => t.name === 'send_message')!
     const r = await send.run({ target: 'b', content: 'ping' })
@@ -145,7 +145,7 @@ describe('send_message', () => {
 describe('list_agents', () => {
   it('列出花名册（含成员名）', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'reviewer', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'reviewer', prompt: 'p' })
     const r = await call('list_agents', {})
     expect(r.kind).toBe('success')
     expect(String(r.kind === 'success' ? r.output : '')).toContain('reviewer')
@@ -306,7 +306,7 @@ describe('team_task_*', () => {
 describe('wake_member（唤醒空闲成员）', () => {
   it('唤醒 idle 成员 → 返回其回复', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'w', prompt: '初始' })
+    await call('spawn_teammate', { description: '职责', name: 'w', prompt: '初始' })
     const r = await call('wake_member', { name: 'w', prompt: '继续做' })
     expect(r.kind).toBe('success')
     expect(String(r.kind === 'success' ? r.output : '')).toContain('被唤醒')
@@ -326,7 +326,7 @@ describe('wake_member（唤醒空闲成员）', () => {
 
   it('list_agents 显示派生 status 与未读数（唤醒决策依据）', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'w', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'w', prompt: 'p' })
     await call('send_message', { target: 'w', content: '有消息' })
     const r = await call('list_agents', {})
     const text = String(r.kind === 'success' ? r.output : '')
@@ -349,7 +349,7 @@ describe('后台成员（run_in_background + member_result）', () => {
     const result = tools.find((t) => t.name === 'member_result')!
 
     const t0 = Date.now()
-    const r = await spawn.run({ name: 'bg', prompt: 'p', run_in_background: true })
+    const r = await spawn.run({ description: '职责', name: 'bg', prompt: 'p', run_in_background: true })
     expect(Date.now() - t0).toBeLessThan(200) // 不阻塞
     expect(r.kind).toBe('success')
     expect(String(r.kind === 'success' ? r.output : '')).toContain('后台运行中')
@@ -372,7 +372,7 @@ describe('后台成员（run_in_background + member_result）', () => {
 
   it('未用后台派过的成员 → member_result 如实说无记录', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'sync', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'sync', prompt: 'p' })
     const r = await call('member_result', { name: 'sync' })
     expect(String(r.kind === 'success' ? r.output : '')).toContain('没有后台任务记录')
   })
@@ -386,14 +386,14 @@ describe('后台成员（run_in_background + member_result）', () => {
 describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无限写日志）', () => {
   it('name 超 64 字符 → error（对齐 dsh roster.ts:453）', async () => {
     const { call } = await setup()
-    const r = await call('spawn_teammate', { name: 'a'.repeat(65), prompt: 'p' })
+    const r = await call('spawn_teammate', { description: '职责', name: 'a'.repeat(65), prompt: 'p' })
     expect(r.kind).toBe('error')
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/64|过长|长度/i)
   })
 
   it('name 恰好 64 字符 → 通过（边界）', async () => {
     const { call } = await setup()
-    const r = await call('spawn_teammate', { name: 'a'.repeat(64), prompt: 'p' })
+    const r = await call('spawn_teammate', { description: '职责', name: 'a'.repeat(64), prompt: 'p' })
     expect(r.kind).toBe('success')
   })
 
@@ -406,20 +406,20 @@ describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无�
 
   it('prompt 超 16384 字符 → error（防超长文本无限写日志）', async () => {
     const { call } = await setup()
-    const r = await call('spawn_teammate', { name: 'x', prompt: 'p'.repeat(16_385) })
+    const r = await call('spawn_teammate', { description: '职责', name: 'x', prompt: 'p'.repeat(16_385) })
     expect(r.kind).toBe('error')
   })
 
   it('消息内容超 65536 字符 → error（对齐 dsh maxMessageBytes）', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'a', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'a', prompt: 'p' })
     const r = await call('send_message', { target: 'a', content: 'x'.repeat(65_537) })
     expect(r.kind).toBe('error')
   })
 
   it('非空但纯空白 → error（trim 后为空）', async () => {
     const { call } = await setup()
-    const r = await call('spawn_teammate', { name: '   ', prompt: 'p' })
+    const r = await call('spawn_teammate', { description: '职责', name: '   ', prompt: 'p' })
     expect(r.kind).toBe('error')
   })
 })
@@ -427,13 +427,13 @@ describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无�
 describe('dismiss_member 工具（临时 team 用完就散）', () => {
   it('释放成员 → 名字与配额回收（同名可重建，且**在模型面真可见**）', async () => {
     const { call, service } = await setup()
-    await call('spawn_teammate', { name: '查bug-1', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: '查bug-1', prompt: 'p' })
     expect(service.getRoster()).toHaveLength(1)
     const r = await call('dismiss_member', { name: '查bug-1' })
     expect(r.kind).toBe('success')
     expect(service.getRoster()).toHaveLength(0) // 额度回收
     // 同名可重建（这是「散伙」的意义）
-    const r2 = await call('spawn_teammate', { name: '查bug-1', prompt: 'p' })
+    const r2 = await call('spawn_teammate', { description: '职责', name: '查bug-1', prompt: 'p' })
     expect(r2.kind).toBe('success')
     // **新身份真进了投影**（此前按名建索引 → 被当墓碑复活拒收，roster 空而工具却报成功）
     expect(service.getRoster().map((m) => m.id)).toEqual(['mem-2'])
@@ -454,9 +454,9 @@ describe('dismiss_member 工具（临时 team 用完就散）', () => {
     const tools = createTeamTools({ service, caller: LEAD_NAME, depth: 0 })
     const call = async (n: string, i: Record<string, unknown>) => tools.find((t) => t.name === n)!.run(i)
     for (let round = 1; round <= 5; round++) {
-      await call('spawn_teammate', { name: `a${round}`, prompt: 'p' })
-      await call('spawn_teammate', { name: `b${round}`, prompt: 'p' })
-      expect((await call('spawn_teammate', { name: `c${round}`, prompt: 'p' })).kind).toBe('error') // 满了
+      await call('spawn_teammate', { description: '职责', name: `a${round}`, prompt: 'p' })
+      await call('spawn_teammate', { description: '职责', name: `b${round}`, prompt: 'p' })
+      expect((await call('spawn_teammate', { description: '职责', name: `c${round}`, prompt: 'p' })).kind).toBe('error') // 满了
       await call('dismiss_member', { name: `a${round}` })
       await call('dismiss_member', { name: `b${round}` })
     }
@@ -467,7 +467,7 @@ describe('dismiss_member 工具（临时 team 用完就散）', () => {
 describe('wait_agent（等后台成员，决策 17）', () => {
   it('等指定后台成员 → 返回其产出', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'auditor', prompt: '查 bug', run_in_background: true })
+    await call('spawn_teammate', { description: '职责', name: 'auditor', prompt: '查 bug', run_in_background: true })
     const r = await call('wait_agent', { name: 'auditor' })
     const text = String(r.kind === 'success' ? r.output : '')
     expect(r.kind).toBe('success')
@@ -477,7 +477,7 @@ describe('wait_agent（等后台成员，决策 17）', () => {
 
   it('不传 name → 等任一后台成员（one-shot waiter）', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'a', prompt: 'p', run_in_background: true })
+    await call('spawn_teammate', { description: '职责', name: 'a', prompt: 'p', run_in_background: true })
     const r = await call('wait_agent', {})
     const text = String(r.kind === 'success' ? r.output : '')
     expect(r.kind).toBe('success')
@@ -501,7 +501,7 @@ describe('wait_agent（等后台成员，决策 17）', () => {
 describe('list_agents 显示 kind（TODO P2）', () => {
   it('临时成员标「用完可 dismiss」、议会席位标「常驻勿释放」', async () => {
     const { call, service } = await setup()
-    await call('spawn_teammate', { name: 'borrow-1', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'borrow-1', prompt: 'p' })
     // 席位不暴露给 spawn_teammate（只有 council 能建，防 LLM 烧席位配额）——经 service 直建
     await service.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: LEAD_NAME })
     const r = await call('list_agents', {})
@@ -513,7 +513,7 @@ describe('list_agents 显示 kind（TODO P2）', () => {
 
 describe('team_task_list 过滤 + 分页（决策 18）', () => {
   async function seeded(call: (n: string, i: Record<string, unknown>) => Promise<{ kind: string; output?: unknown; message?: string }>) {
-    await call('spawn_teammate', { name: 'r1', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'r1', prompt: 'p' })
     await call('team_task_create', { description: '任务细节', subject: '未认领' })
     await call('team_task_create', { description: '任务细节', subject: '已认领' })
     await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 1 })
@@ -568,7 +568,7 @@ describe('interrupt_agent（仅 Lead；决策 19）', () => {
 
   it('中断在跑的后台成员 → success（叫停成功）', async () => {
     const { call } = await setup({ spawnPeer: hanging })
-    await call('spawn_teammate', { name: 'slow', prompt: 'p', run_in_background: true })
+    await call('spawn_teammate', { description: '职责', name: 'slow', prompt: 'p', run_in_background: true })
     const r = await call('interrupt_agent', { name: 'slow' })
     expect(r.kind).toBe('success')
     expect(String(r.kind === 'success' ? r.output : '')).toContain('已中断')
@@ -576,7 +576,7 @@ describe('interrupt_agent（仅 Lead；决策 19）', () => {
 
   it('**成员越权 → error**（控制面仅 Lead）', async () => {
     const { call, service } = await setup({ spawnPeer: hanging })
-    await call('spawn_teammate', { name: 'slow', prompt: 'p', run_in_background: true })
+    await call('spawn_teammate', { description: '职责', name: 'slow', prompt: 'p', run_in_background: true })
     // 同一 service 上以成员身份再组工具集（peer 看不到 spawn_teammate，但看得到 interrupt_agent）
     const peerTools = createTeamTools({ service, caller: 'peer1', depth: 1 })
     const interrupt = peerTools.find((t) => t.name === 'interrupt_agent')!
@@ -587,7 +587,7 @@ describe('interrupt_agent（仅 Lead；决策 19）', () => {
 
   it('未在运行 → error 结果（不静默）', async () => {
     const { call } = await setup()
-    await call('spawn_teammate', { name: 'idle-one', prompt: 'p' })
+    await call('spawn_teammate', { description: '职责', name: 'idle-one', prompt: 'p' })
     const r = await call('interrupt_agent', { name: 'idle-one' })
     expect(r.kind).toBe('error')
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/未在运行/)
@@ -647,11 +647,24 @@ describe('成员失败原因可见（对齐 dsh roster diagnostics）', () => {
         throw new Error('prompt 未落盘')
       },
     })
-    await call('spawn_teammate', { name: 'bad', prompt: 'p' }).catch(() => undefined)
+    await call('spawn_teammate', { description: '职责', name: 'bad', prompt: 'p' }).catch(() => undefined)
     const r = await call('list_agents', {})
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('bad')
     expect(text).toContain('失败原因：')
     expect(text).toContain('prompt 未落盘')
+  })
+})
+
+describe('成员 description（对齐 dsh spawn_teammate.description ≤200）', () => {
+  it('**必填**（缺/空白/超长 → error），并在 list_agents 显示为「职责」', async () => {
+    const { call } = await setup()
+    expect((await call('spawn_teammate', { name: 'w', prompt: 'p' })).kind).toBe('error')
+    expect((await call('spawn_teammate', { name: 'w', description: '   ', prompt: 'p' })).kind).toBe('error')
+    expect((await call('spawn_teammate', { name: 'w', description: 'x'.repeat(201), prompt: 'p' })).kind).toBe('error')
+    const ok = await call('spawn_teammate', { name: 'w', description: '查 bug 的临时工', prompt: 'p' })
+    expect(ok.kind).toBe('success')
+    const listed = await call('list_agents', {})
+    expect(String(listed.kind === 'success' ? listed.output : '')).toContain('职责：查 bug 的临时工')
   })
 })

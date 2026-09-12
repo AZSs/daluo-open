@@ -73,13 +73,13 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
     const { llm, fetchMock } = sequencedLlm([
       // ① Lead 首轮：派 reviewer
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'reviewer', prompt: '建一个审查任务' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'reviewer', prompt: '建一个审查任务' })] },
       // ② reviewer（peer，独立 session）：建任务
       { toolCalls: [call('c2', 'team_task_create', { description: '任务细节', subject: '审查 diff' })] },
       // ③ reviewer 次轮：收工
       { content: '已建任务 task-1' },
       // ④ Lead 次轮：派 worker
-      { toolCalls: [call('c3', 'spawn_teammate', { name: 'worker', prompt: '认领一个任务' })] },
+      { toolCalls: [call('c3', 'spawn_teammate', { description: '职责', name: 'worker', prompt: '认领一个任务' })] },
       // ⑤ worker（peer）：先看板（应能看到 reviewer 建的 task-1）
       { toolCalls: [call('c4', 'team_task_list', {})] },
       // ⑥ worker：认领（CAS revision 0）
@@ -130,7 +130,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
     const logFile = join(dir, 'lead.jsonl')
 
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'reviewer', prompt: 'PEER_TASK_TEXT' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'reviewer', prompt: 'PEER_TASK_TEXT' })] },
       { content: 'peer 干完了' },
       { content: '主汇总' },
     ])
@@ -159,9 +159,9 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
     const { llm } = sequencedLlm([
       // Lead：派 reviewer
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'reviewer', prompt: '试着再组队' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'reviewer', prompt: '试着再组队' })] },
       // reviewer（peer）：想再 spawn 一个 → 工具不存在
-      { toolCalls: [call('c2', 'spawn_teammate', { name: 'nested', prompt: 'x' })] },
+      { toolCalls: [call('c2', 'spawn_teammate', { description: '职责', name: 'nested', prompt: 'x' })] },
       // reviewer 看到未注册 error 后收手
       { content: '我不能再组队，自己干' },
       // Lead 汇总
@@ -187,7 +187,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
     const logFile = join(dir, 'lead.jsonl')
 
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'reviewer', prompt: '汇报给 lead' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'reviewer', prompt: '汇报给 lead' })] },
       // peer → Lead（对等，非父子）
       { toolCalls: [call('c2', 'send_message', { target: 'lead', content: '发现一处风险' })] },
       { content: '已汇报' },
@@ -216,7 +216,7 @@ describe('成员独立模型 E2E（spec 决策 9：异构议事会）', () => {
     // 记录每次请求用的模型
     const modelsUsed: string[] = []
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'auditor', prompt: '审一下', model: 'glm-4-plus' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'auditor', prompt: '审一下', model: 'glm-4-plus' })] },
       { content: '审完了' },
       { content: '主汇总' },
     ])
@@ -254,7 +254,7 @@ describe('peer 装配继承（审计 A6：成员能力应与 Lead 一致）', ()
 
     let peerSawAbort = false
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'w', prompt: '长任务' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'w', prompt: '长任务' })] },
       { content: '干完了' },
       { content: '汇总' },
     ])
@@ -277,7 +277,7 @@ describe('peer 装配继承（审计 A6：成员能力应与 Lead 一致）', ()
     // 捕获 peer 请求的 system prompt（含 env 节才有「工作目录」）
     const systems: string[] = []
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'w', prompt: 'p' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'w', prompt: 'p' })] },
       { content: 'ok' },
       { content: '汇总' },
     ])
@@ -315,7 +315,7 @@ describe('peer 装配继承（审计 A6：成员能力应与 Lead 一致）', ()
       load: async (n: string) => ({ name: n, body: '' }),
     }
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'w', prompt: 'p' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'w', prompt: 'p' })] },
       { content: 'ok' },
       { content: '汇总' },
     ])
@@ -346,7 +346,7 @@ describe('peer 装配的**刻意不继承**项（判断，非疏漏）', () => {
     // 序列：Lead spawn → peer 回复 →  Lead 汇总。若 peer 也提取，会多出 LLM 调用。
     let llmCalls = 0
     const { llm } = sequencedLlm([
-      { toolCalls: [call('c1', 'spawn_teammate', { name: 'w', prompt: 'p' })] },
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '职责', name: 'w', prompt: 'p' })] },
       { content: 'peer 完成' },
       { content: '主汇总' },
     ])
