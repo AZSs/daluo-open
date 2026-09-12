@@ -119,7 +119,7 @@ export const grepTool: Tool = {
               break
             }
             matches.push({
-              path: obj.data.path.text,
+              path: obj.data.path.text.replaceAll('\\', '/'), // 同 glob：agent 面路径统一正斜杠
               lineNumber: obj.data.line_number ?? 0,
               line: obj.data.lines?.text?.trim() ?? '',
             })
@@ -169,7 +169,9 @@ export const globTool: Tool = {
         .filter((l) => l.trim())
         .map((l) => {
           const abs = isAbsolute(l) ? l : resolve(searchPath, l)
-          return relative(searchPath, abs)
+          // 统一正斜杠：agent 面路径一律 POSIX 形态（Windows 的 relative() 给反斜杠，
+          // 会让模型面路径与本项目文档/提示词里的写法不一致，也让测试无法跨平台断言）
+          return relative(searchPath, abs).replaceAll('\\', '/')
         })
         .reverse() // mtime 升序 → 最新在前
       const truncated = all.length > GLOB_MAX_RESULTS

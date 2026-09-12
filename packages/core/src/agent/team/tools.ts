@@ -13,7 +13,7 @@
  */
 import type { Tool } from '../tool.ts'
 import type { TeamService } from './service.ts'
-import { TeamError } from './service.ts'
+import { TeamError, type WriteScopeWarning } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
 import {
   DISMISS_MEMBER,
@@ -26,6 +26,7 @@ import {
   TEAM_TASK_CREATE,
   TEAM_TASK_LIST,
   TEAM_TASK_UPDATE,
+  WAIT_AGENT,
 } from './names.ts'
 
 export interface TeamToolDeps {
@@ -38,17 +39,37 @@ export interface TeamToolDeps {
 }
 
 /** 成员视图 → 一行可读文本（**status 是派生的可用性**，不是落盘 phase）。 */
-function memberLine(m: { name: string; context: string; status: string; unread: number }): string {
+function memberLine(m: { name: string; context: string; kind: 'temp' | 'seat'; status: string; unread: number }): string {
   const unread = m.unread > 0 ? `，${m.unread} 条未读` : ''
   const hint = m.status === 'idle' ? '（空闲，可唤醒）' : m.status === 'running' ? '（正在忙）' : ''
-  return `- ${m.name}（${m.status}${hint}，上下文 ${m.context}${unread}）`
+  // kind 显示：Lead 据此判断「干完活的成员该不该 dismiss」——席位常驻，不该释放。
+  const kind = m.kind === 'seat' ? '议会席位（常驻，勿释放）' : '临时成员（用完可 dismiss 释放）'
+  return `- ${m.name}（${m.status}${hint}，${kind}，上下文 ${m.context}${unread}）`
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
-function taskLine(t: { id: string; subject: string; status: string; ownerName?: string; blockedBy: readonly string[]; revision: number }): string {
+function taskLine(t: { id: string; subject: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; revision: number }): string {
   const owner = t.ownerName ? `，owner=${t.ownerName}` : ''
   const deps = t.blockedBy.length > 0 ? `，blockedBy=[${t.blockedBy.join(',')}]` : ''
-  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}）`
+  const scopes = t.writeScopes.length > 0 ? `，写作用域=[${t.writeScopes.join(', ')}]` : ''
+  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}）`
+}
+
+/**
+ * 渲染写作用域重叠告警（决策 16，advisory 不阻塞）。
+ * 空数组 → 空串（调用方拼接时无需判空）。
+ */
+function renderScopeWarnings(warnings: readonly WriteScopeWarning[]): string {
+  if (warnings.length === 0) return ''
+  const lines = warnings.map(
+    (w) => `  - ${w.taskId} 的 "${w.a}" 与 ${w.otherTaskId} 的 "${w.b}" 重叠`,
+  )
+  return `\n⚠ 写作用域重叠（并行修改可能互相覆盖，请协调）：\n${lines.join('\n')}`
+}
+
+/** 只保留与某个任务相关的告警（建任务/改作用域后回报给调用方）。 */
+function warningsFor(warnings: readonly WriteScopeWarning[], taskId: string): WriteScopeWarning[] {
+  return warnings.filter((w) => w.taskId === taskId || w.otherTaskId === taskId)
 }
 
 /**
@@ -75,6 +96,9 @@ const MAX_SUBJECT = 200
 const MAX_PROMPT = 16_384
 /** 单条消息字节上限（对齐 dsh `maxMessageBytes`）。 */
 const MAX_MESSAGE = 65_536
+/** `wait_agent` 等待缺省 / 上限（毫秒）——对齐 bash 的 120s 缺省 / 600s 上限惯例。 */
+const WAIT_DEFAULT_MS = 120_000
+const WAIT_MAX_MS = 600_000
 
 /** 取必填字符串参数（dispatch 已按 schema 校验类型，这里补非空语义）。 */
 function str(input: Record<string, unknown>, key: string): string | undefined {
@@ -102,7 +126,7 @@ function strArray(input: Record<string, unknown>, key: string): string[] {
   return v.filter((x): x is string => typeof x === 'string')
 }
 
-const TEAM_TASK_ACTIONS = ['claim', 'complete', 'reassign', 'set_dependencies', 'delete'] as const
+const TEAM_TASK_ACTIONS = ['claim', 'complete', 'reassign', 'set_dependencies', 'set_write_scopes', 'delete'] as const
 type TeamTaskAction = (typeof TEAM_TASK_ACTIONS)[number]
 
 function isTeamTaskAction(v: unknown): v is TeamTaskAction {
@@ -234,12 +258,17 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '在共享任务板上建任务（任意成员可建）。可带 blockedBy 声明前置任务——全部完成后该任务才可认领（DAG，不得成环）。任务是**主动认领**的，不是派发的。',
+      '在共享任务板上建任务（任意成员可建）。可带 blockedBy 声明前置任务——全部完成后该任务才可认领（DAG，不得成环）。任务是**主动认领**的，不是派发的。writeScopes 声明本任务要改的文件/目录（规范化相对路径，如 src/agent/runner.ts）——多条任务作用域重叠时会告警，防两个成员并行改同一片文件互相覆盖。',
     parameters: {
       type: 'object',
       properties: {
         subject: { type: 'string', description: '任务描述' },
         blockedBy: { type: 'array', items: { type: 'string' }, description: '前置任务 id（须已存在）' },
+        writeScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '本任务要改的文件/目录（相对项目根，如 src/agent/runner.ts；禁绝对路径与 ..）',
+        },
       },
       required: ['subject'],
     },
@@ -249,9 +278,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         return { kind: 'error', message: `team_task_create: subject 缺失、空白或超长（须 ≤${MAX_SUBJECT} 字符）` }
       }
       const blockedBy = strArray(input, 'blockedBy')
+      const writeScopes = strArray(input, 'writeScopes')
       return guard(async () => {
-        const task = await service.createTask({ caller, subject, blockedBy })
-        return `已建任务 ${task.id}：${task.subject}（revision=${task.revision}）`
+        const task = await service.createTask({ caller, subject, blockedBy, writeScopes })
+        const scopeText = task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
+        return `已建任务 ${task.id}：${task.subject}（revision=${task.revision}${scopeText}）${renderScopeWarnings(warningsFor(service.writeScopeWarnings(), task.id))}`
       })
     },
   }
@@ -261,13 +292,14 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '列出共享任务板（状态 / 认领者 / 前置依赖 / revision）。认领前先用它看哪些任务已就绪（前置全部完成）；变更前记下 revision 供 CAS 用。',
+      '列出共享任务板（状态 / 认领者 / 前置依赖 / 写作用域 / revision）。认领前先用它看哪些任务已就绪（前置全部完成）；变更前记下 revision 供 CAS 用。末尾会列出写作用域重叠告警（并行改同一片文件的风险）。',
     parameters: { type: 'object', properties: {}, required: [] },
     async run() {
       return guard(async () => {
         const board = service.getTaskBoard()
+        const warnings = service.writeScopeWarnings()
         if (board.length === 0) return '(任务板为空)'
-        return board.map(taskLine).join('\n')
+        return board.map(taskLine).join('\n') + renderScopeWarnings(warnings)
       })
     },
   }
@@ -277,7 +309,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '变更任务（CAS：expectedRevision 必须是当前 revision，过期即拒——拒后重读 task_list 再试）。action：claim 认领（须 pending 且前置全完成）/ complete 完成 / reassign 改派（仅 Lead）/ set_dependencies 改依赖 / delete 删除。',
+      '变更任务（CAS：expectedRevision 必须是当前 revision，过期即拒——拒后重读 task_list 再试）。action：claim 认领（须 pending 且前置全完成）/ complete 完成 / reassign 改派（仅 Lead）/ set_dependencies 改依赖 / set_write_scopes 改写作用域（owner 或 Lead）/ delete 删除。',
     parameters: {
       type: 'object',
       properties: {
@@ -286,6 +318,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         expectedRevision: { type: 'number', description: '期望的当前 revision（CAS 版本）' },
         ownerName: { type: 'string', description: 'reassign 的目标成员' },
         blockedBy: { type: 'array', items: { type: 'string' }, description: 'set_dependencies 的新前置任务 id 列表' },
+        writeScopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'set_write_scopes 的新写作用域（相对项目根，如 src/agent/runner.ts）',
+        },
       },
       required: ['taskId', 'action', 'expectedRevision'],
     },
@@ -302,6 +339,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       const expectedRevision = input.expectedRevision
       const ownerName = str(input, 'ownerName')
       const blockedBy = strArray(input, 'blockedBy')
+      const writeScopes = strArray(input, 'writeScopes')
       return guard(async () => {
         await service.updateTask({
           caller,
@@ -310,8 +348,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
           expectedRevision,
           ...(ownerName ? { ownerName } : {}),
           ...(blockedBy.length > 0 ? { blockedBy } : {}),
+          ...(action === 'set_write_scopes' ? { writeScopes } : {}),
         })
-        return `已 ${action} 任务 ${taskId}`
+        const task = service.getTaskBoard().find((t) => t.id === taskId)
+        const scopeText = task && task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
+        return `已 ${action} 任务 ${taskId}${scopeText}${renderScopeWarnings(warningsFor(service.writeScopeWarnings(), taskId))}`
       })
     },
   }
@@ -369,6 +410,39 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
+  const waitAgent: Tool = {
+    name: WAIT_AGENT,
+    readOnly: false, // 与其它团队工具一致（团队工具统一 readOnly=false 是既有不变量）
+    capability: 'team',
+    description:
+      '等后台成员跑完再继续（run_in_background 派出的成员）——比反复轮询 member_result 省事。传 name 等指定成员；不传则等**任一**后台成员跑完。超时不算失败：返回「仍在运行」，可稍后再等或先去干别的。已完成/未在跑的成员立即返回，不无谓阻塞。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '要等的成员名；缺省 = 等任一后台成员跑完' },
+        timeoutMs: { type: 'number', description: '最长等待毫秒数（缺省 120000，上限 600000）' },
+      },
+      required: [],
+    },
+    async run(input) {
+      const name = str(input, 'name')
+      const raw = input.timeoutMs
+      const timeoutMs = raw === undefined ? WAIT_DEFAULT_MS : Math.min(Math.max(0, Number(raw) || 0), WAIT_MAX_MS)
+      return guard(async () => {
+        const r = name ? await service.waitForMember(name, timeoutMs) : await service.waitForAnyMember(timeoutMs)
+        if (r.status === 'idle') {
+          return name ? `${name} 未在后台运行——没有待收的产出。` : '当前没有正在后台运行的成员。'
+        }
+        if (r.status === 'running') {
+          const who = name || r.name || '成员'
+          return `已等待 ${timeoutMs}ms，${who} 仍在运行中——可稍后再 wait_agent，或先干别的。`
+        }
+        if (r.status === 'failed') return `${r.name} 执行失败：${r.reply ?? '(无错误信息)'}`
+        return `${r.name} 已完成：\n${r.reply ?? '(无文本产出)'}`
+      })
+    },
+  }
+
   const dismissMember: Tool = {
     name: DISMISS_MEMBER,
     readOnly: false,
@@ -390,7 +464,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
-  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, memberResult, dismissMember, taskCreate, taskList, taskUpdate]
+  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, memberResult, waitAgent, dismissMember, taskCreate, taskList, taskUpdate]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
   if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
   return tools

@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { describe, expect, it } from 'vitest'
 
 import { parseCliArgs, resolveResumeTarget } from '../src/args.ts'
@@ -63,7 +65,8 @@ describe('resolveResumeTarget（G5: 路径或会话名都能续跑）', () => {
   })
 
   it('裸文件名 → 补 .daluo/sessions 前缀（ls 输出的 basename 可直接用）', () => {
-    expect(resolveResumeTarget('s-1.jsonl', '/cwd')).toBe('/cwd/.daluo/sessions/s-1.jsonl')
+    // 用 join 构造期望：resolveResumeTarget 走 path.join，产物是平台原生分隔符（Windows 反斜杠）
+    expect(resolveResumeTarget('s-1.jsonl', '/cwd')).toBe(join('/cwd', '.daluo', 'sessions', 's-1.jsonl'))
   })
 
   it('含目录分隔符的相对路径 → 原样（视为路径而非会话名）', () => {

@@ -231,6 +231,13 @@ export const TeamTaskSchema = z.object({
   ownerName: z.string().optional(),
   /** 依赖的任务 id：全部 completed 才可 claim（DAG 边）。 */
   blockedBy: z.array(z.string()),
+  /**
+   * 任务级**写作用域**（spec/agent-team.md 决策 16，对齐 dsh `writeScope`）：
+   * 该任务计划修改的文件/目录（**规范化相对路径**：无前导 `/`、无双斜杠、无 `.`/`..` 段）。
+   * 用于并行成员改同一片文件时的**重叠告警**（按路径段前缀判定，advisory 不阻塞）。
+   * 演进加入：缺省 `[]`（旧事件不带该字段 → parse 后视为未声明）。
+   */
+  writeScopes: z.array(z.string()).default([]),
   revision: z.number().int().nonnegative(),
 })
 

@@ -300,8 +300,9 @@
   - **判据**（CLAUDE.md「声称完成的能力，源码里残留留口 = 未完成」）：服务层已就绪，但**模型面缺工具** = 该能力对用户**不可用**
   - 需要：`dismiss_member` 工具 + `TEAM_PROMPT` 引导「临时成员用完记得散伙」
   - **这是本轮唯一「服务层做了但产品不可用」的缺口**，建议立刻补
-- [ ] **P2 · `kind` 的可观测暴露**：`list_agents` 应区分显示「临时成员」与「议会席位」——否则 Lead 分不清「这个成员该不该释放」
-  - 现状：`memberLine` 只显示 `name/status/context/unread`（`tools.ts:40-44`），无 `kind`
+- [x] **P2 · `kind` 的可观测暴露** — ✅ 已做（2026-09-12）：`MemberView.kind`（读时派生）+ `list_agents` 区分显示
+  - 渲染：`临时成员（用完可 dismiss 释放）` vs `议会席位（常驻，勿释放）`——Lead 据此判断该不该释放
+  - 不暴露给 `spawn_teammate`（席位只有 council 能建，防 LLM 烧席位配额）；测试 +2（service 视图 / 工具渲染）
 - [ ] **P3 · 席位跨会话持久性**：席位会话在 `PEERS_DIR`（tmpdir，OS 重启即清）——「常驻」目前只到**进程级**
   - spec 已声明「不宣称跨进程持久」（Out of Scope），但席位作为「常设编制」，跨进程恢复的价值高于临时成员
   - 需评估：是否把席位会话放到项目 `.daluo/` 下（与 team 成员的 tmpdir 策略分离）
@@ -370,7 +371,7 @@
 > **2026-09-11 核对**：逐条验证仍属实（`writeScope`/`wait_agent` grep=0、`team_task_list` 参数为空对象）。
 >
 > **优先级**（按「真实使用会不会踩」排）：
-> - **P1 会踩**：`writeScopes`（成员并行改同一文件无防护）· `wait_agent`（Lead 派完活只能空等）
+> - **P1 会踩**：~~`writeScopes`~~ **✅ 已做** · ~~`wait_agent`~~ **✅ 已做**（2026-09-12，两条 P1 清空）
 > - **P2 体验**：身份靠名字（改名/重名史会让历史消息失指）· `task_list` 无过滤（任务多时看板难读）
 > - **P3 增量**：动作面（`release`/`reopen`/`edit`）· `interrupt_agent`
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
@@ -390,9 +391,20 @@
   - **我的判断：暂不做**（已在 spec 记理由）——daluo 的 provisioning 是极短暂瞬时态，且 `sendMessage` 现会**如实报告未投递**（决策 9），谎报问题已解。收紧成「只准 active」会让「成员启动时给它发消息」变成硬错误，而那条消息本可滞留待读
   - **我的判断：暂不做**。daluo 的 provisioning 是**极短暂**的瞬时态（spawn 期间），且 `sendMessage` 现在会**如实报告未投递**（决策 9）——谎报问题已解。收紧成「只准 active」反而会让「成员正在启动时给它发消息」变成硬错误，而那条消息本可滞留待读。**要让 dsh 完全对齐再说**
 - [ ] **动作面缺口（T5）**：dsh 8 个动作（含 `release` / `reopen` / `edit`）；daluo 5 个
-- [ ] **`writeScopes` 缺失（T6）**：dsh 有任务级写作用域 + 归一化 + 重叠告警（防成员并行改同一片文件）；daluo 无
+- [x] **`writeScopes` 缺失（T6）** — ✅ 已实现（2026-09-12）：任务级写作用域 + 归一化 + 重叠告警
+  - 纯模块 `session/team-write-scope.ts`（零 import，放 session 层避免 fold 反向依赖）：`normalizeWriteScope`（反斜杠→正斜杠 / 去前导 `./` / 去尾 `/`；**拒**绝对路径·盘符·`.`·`..`·空段）+ `scopesOverlap`（路径段前缀：`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）
+  - 契约 `TeamTaskSchema.writeScopes: string[]`（缺省 `[]`，演进加入）；fold 投影层**独立再校验**（未归一化/逃逸 → 拒应用 + 记 failures）
+  - service：`createTask(writeScopes)` + `updateTask(action:'set_write_scopes')` + `writeScopeWarnings()`（只比对**活跃**任务；已完成/已删除不参与、不可改写作用域）
+  - 工具面：`team_task_create(writeScopes)` / `team_task_update(set_write_scopes)` / `team_task_list`（回包与列表尾部渲染告警——模型面可见）；非法作用域 `TEAM_INVALID_WRITE_SCOPE` fail loud（不静默丢弃）
+  - **advisory 不阻塞**（对齐 dsh `task-board.ts:271-296`）：重叠仍可建任务，只提示 Lead 协调
+  - 测试 +36（纯逻辑 15 / 契约+fold 5 / service 10 / 工具 6）；spec 决策 16 同步
 - [ ] **task 列表无过滤/分页（T14）**：dsh `team_task_list` 支持 status/owner/ready 过滤 + cursor/limit；daluo 只有整表
-- [ ] **无 wait_agent / interrupt_agent（M11/M12）**：dsh 有 `TeamActivity` one-shot waiter + interrupt（保留 inbox）
+- [x] **无 `wait_agent`（M11）** — ✅ 已实现（2026-09-12）：成员后台执行后的**等待**（对齐 dsh `TeamActivity` one-shot waiter）
+  - `TeamService.waitForMember(name, timeoutMs)` / `waitForAnyMember(timeoutMs)` + 工具 `wait_agent(name?, timeoutMs?)`
+  - 语义：已有终态**立即返回**（不无谓阻塞）/ 在飞与超时赛跑（超时返回 `running` **非错误**——活还在干）/ 未在跑 → `idle` / 不传 name 等任一
+  - 进程内 `backgroundRuns: Map<name, Promise<void>>`（原则①豁免）；超时定时器总 `clearTimeout`（不吊住事件循环）；缺省 120s · 上限 600s（对齐 bash 惯例）
+  - 工具面 + `TEAM_PROMPT` 引导（`wait_agent` 与 writeScopes）；测试 +12（service 8 / 工具 4）
+- [ ] **无 `interrupt_agent`（M12）**：dsh 有 interrupt（**保留 inbox**）——打断正在跑的成员、已收消息不丢；daluo 无（部分被 `wait_agent` 超时 + `member_result` 缓解，但打断不了 runaway 成员）
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 
@@ -521,3 +533,9 @@
 - 改架构先落 spec/，改完**同一次 commit** 更新 spec。
 - 完成判据：真实运行，源码残留「留口/stub」= 未完成。
 - **测试非空转的判据**：声称「持久 / 可恢复 / 重放」的用例，必须由**全新实例读磁盘**（如 `EventLog.restore(file)`）验证；复用内存对象的「重建」是假测试。验证手法 = 变异测试：禁用对应写盘路径，该用例必须转红。
+- **跨平台闸门（2026-09-12，Windows 全量可跑）**：此前 23 条用例在 Windows 上必红（本机跑 `npm run check` 无法通过 → 提交只能 `--no-verify`，违背「不绕过闸门」）。
+  - 产品修：bash/background 按平台解析 shell（win32 → `bash.exe`，**不静默换 cmd**——POSIX 命令语义会漂）；`grep`/`glob` 输出路径统一正斜杠（agent 面路径 POSIX 形态）；`server` close 时**释放派生索引 sqlite 句柄**（Windows 不释放会锁住 `.daluo/index/*.sqlite`，删目录 EBUSY —— POSIX 允许 unlink 打开中文件，掩盖了该缺口）。
+  - 测试修：CLI 路径断言用 `join` 构造（断言结构而非分隔符）；OS 沙箱激活用例 `skipIf(!hasActiveSandbox())`（对齐既有 `skipIf(!isDarwin())` 惯例——无沙箱平台恒 ask 才是正确行为）。
+  - **去竞态**：并发 spawn「真并行」用例原用固定 30ms 窗口判重叠，满负载下会抖（bash 用例真跑后负载变重即暴露）→ 改**确定性屏障**（两个执行体都进入才放行，超时 fail 报「疑似串行化」）。
+  - 注：`rm` 的 `maxRetries` 在 Windows 是**指数退避**（实测 10 次重试耗 34s，直接吊死 hook）——勿用它兜 EBUSY，要关句柄。
+  - 验证：`npm run check` 全绿（1118 passed / 2 skipped 平台门），零 `--no-verify`。

@@ -20,6 +20,8 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
+  // 注：不再用 rm 的 maxRetries——Windows 上其退避是指数级（实测 10 次重试要 34s，直接吊死 hook）。
+  // sqlite 句柄现在由 server 'close' 释放（server.ts），删目录不再撞 EBUSY。
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })

@@ -33,12 +33,13 @@ afterEach(async () => {
 
 describe('路径', () => {
   it('configHome 缺省是 ~/.config/daluo，文件是 config.json', () => {
-    expect(configFilePath('/home/u/.config/daluo')).toBe('/home/u/.config/daluo/config.json')
+    // 期望用 join 构造：产物是平台原生路径（Windows 反斜杠），断言的是结构而非分隔符
+    expect(configFilePath('/home/u/.config/daluo')).toBe(join('/home/u/.config/daluo', 'config.json'))
   })
 
   it('userConfigDir 可用 XDG_CONFIG_HOME 覆盖（对齐其它 CLI 惯例）', () => {
-    expect(userConfigDir({ XDG_CONFIG_HOME: '/xdg' }, '/home/u')).toBe('/xdg/daluo')
-    expect(userConfigDir({}, '/home/u')).toBe('/home/u/.config/daluo')
+    expect(userConfigDir({ XDG_CONFIG_HOME: '/xdg' }, '/home/u')).toBe(join('/xdg', 'daluo'))
+    expect(userConfigDir({}, '/home/u')).toBe(join('/home/u', '.config', 'daluo'))
   })
 })
 

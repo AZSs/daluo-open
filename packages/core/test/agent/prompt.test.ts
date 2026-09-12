@@ -134,11 +134,13 @@ describe('assembleSystemPrompt（分层组装）', () => {
     expect(onlyCore).not.toContain('persisted-output')
   })
 
-  it('team=true 追加团队模块（含任务板认领 + CAS 用法引导）', () => {
+  it('team=true 追加团队模块（含任务板认领 + CAS + wait_agent + writeScopes 引导）', () => {
     const withTeam = assembleSystemPrompt({ team: true })
     expect(withTeam).toContain('spawn_teammate')
     expect(withTeam).toContain('team_task_list')
     expect(withTeam).toContain('expectedRevision')
+    expect(withTeam).toContain('wait_agent') // 后台成员等待（决策 17）
+    expect(withTeam).toContain('writeScopes') // 写作用域重叠告警（决策 16）
     // 未装配时不出现（免误导模型调用不存在的工具）
     expect(AGENT_SYSTEM_PROMPT).not.toContain('spawn_teammate')
   })

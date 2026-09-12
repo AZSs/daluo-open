@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { matchBashRules, tokenizeCommand, type BashRule } from '../../src/agent/bash-rules.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
+import { hasActiveSandbox } from '../../src/agent/tools/sandbox.ts'
 import type { ToolMetadata } from '../../src/agent/tool.ts'
 
 describe('bash-rules 分词', () => {
@@ -63,12 +64,17 @@ describe('Policy Profile 三档 + DSL 接入', () => {
     expect(p(callFor('bash', { command: 'touch /ws/x' })).kind).toBe('ask') // 副作用 → ask
   })
 
-  it('workspace：OS 沙箱未激活 → 非只读 bash 降 ask；激活 → 自动', () => {
+  it('workspace：OS 沙箱未激活 → 非只读 bash 降 ask', () => {
     const noSandbox = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: false })
     expect(noSandbox(callFor('bash', { command: 'make build' })).kind).toBe('ask')
+    expect(noSandbox(callFor('bash', { command: 'ls /ws' })).kind).toBe('allow') // 只读安全自动
+  })
+
+  // 激活门是**平台能力**（darwin seatbelt / linux bwrap）：无 OS 沙箱的平台（如 win32）
+  // 恒为 ask 才是正确行为，故该断言只在真有沙箱的平台上跑（对齐 sandbox.test 的 skipIf 惯例）。
+  it.skipIf(!hasActiveSandbox())('workspace：OS 沙箱激活 → 非只读 bash 自动放行', () => {
     const withSandbox = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: true })
     expect(withSandbox(callFor('bash', { command: 'make build' })).kind).toBe('allow')
-    expect(noSandbox(callFor('bash', { command: 'ls /ws' })).kind).toBe('allow') // 只读安全自动
   })
 
   it('DSL deny 覆盖默认放行；DSL allow 先于 ask 子串', () => {

@@ -13,6 +13,7 @@
  */
 import type { EventLog } from '../../session/event-log.ts'
 import type { SessionEvent } from '../../session/event/schema.ts'
+import { normalizeWriteScopes, scopesOverlap } from '../../session/team-write-scope.ts'
 
 /** 团队配置（对齐 dsh Config 缺省）。 */
 export interface TeamConfig {
@@ -135,6 +136,12 @@ export const LEAD_NAME = 'lead'
 export interface MemberView {
   name: string
   context: 'fresh' | 'fork'
+  /**
+   * 成员种类（配额归属，身份字段）：`temp` = 临时员工（用完 `dismiss_member` 散伙）/
+   * `seat` = 议会席位（常驻编制，**不该释放**）。`list_agents` 据此提示 Lead 该不该释放——
+   * 否则 Lead 分不清「这个成员干完活了该不该 dismiss」（对齐 dsh 的 kind 可观测性）。
+   */
+  kind: 'temp' | 'seat'
   /** durable：生命周期落盘记录（`released` = 已释放的墓碑）。 */
   phase: 'provisioning' | 'active' | 'failed' | 'released'
   /** 派生：当前可用性（不落盘）。`released` 成员不可用（不可唤醒、不可派活）。 */
@@ -149,7 +156,46 @@ export type SendResult =
   | { id: string; delivered: false; reason: string }
 
 type Member = { name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
-type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }
+type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
+
+/**
+ * 写作用域重叠告警（spec/agent-team.md 决策 16，对齐 dsh `task-board.ts:271-296`）。
+ * **advisory 不阻塞**——声明了重叠仍可建任务；告警是给 Lead 的「这两个成员会撞车」提示。
+ */
+export interface WriteScopeWarning {
+  taskId: string
+  otherTaskId: string
+  /** 重叠的两个作用域（`a` 属 `taskId`，`b` 属 `otherTaskId`）。 */
+  a: string
+  b: string
+}
+
+/**
+ * `wait_agent` 的等待结果（spec/agent-team.md 决策 17）。
+ *
+ * `running` = **超时**时成员仍在跑（不是失败——活还在干，Lead 可再等或去干别的）；
+ * `idle` = 未在跑过任何后台活（无待收产出）；`waited` = 是否真阻塞过（终态结果立即返回为 false）。
+ */
+export interface MemberWaitOutcome {
+  name: string
+  status: 'completed' | 'failed' | 'running' | 'idle'
+  reply?: string
+  waited: boolean
+  timedOut?: boolean
+}
+
+/** 与超时赛跑：`'timeout'` 表示超时（定时器总是被清理，不吊住事件循环）。 */
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | 'timeout'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), Math.max(0, timeoutMs))
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 /** 分配式 Omit：逐个 union 成员 Omit，保留 discriminated union 的收窄（直接 Omit 会退化成宽对象）。 */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -199,6 +245,11 @@ export class TeamService {
   private readonly running = new Set<string>()
   /** 后台成员的结果（进程内运行态——原则①豁免；丢了只影响「查结果」，不影响协作真相）。 */
   private readonly backgroundResults = new Map<string, { status: 'running' | 'completed' | 'failed'; reply?: string }>()
+  /**
+   * 后台成员的**在飞执行**（进程内运行态——原则①豁免）：`wait_agent` 据此阻塞到跑完。
+   * 跑完不删（promise 已 resolve，重复 await 立即返回）——成员数有 `maxMembers` 上界。
+   */
+  private readonly backgroundRuns = new Map<string, Promise<void>>()
   /**
    * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
    *
@@ -297,6 +348,7 @@ export class TeamService {
     return {
       name: m.name,
       context: m.context,
+      kind: m.kind,
       phase: m.phase,
       status: this.deriveStatus(name, m.phase),
       unread: this.getInbox(name).length,
@@ -418,7 +470,7 @@ export class TeamService {
    */
   private trackBackground(name: string, run: () => Promise<string>): void {
     this.backgroundResults.set(name, { status: 'running' })
-    void (async () => {
+    const promise = (async () => {
       try {
         const reply = await run()
         this.backgroundResults.set(name, { status: 'completed', reply })
@@ -429,11 +481,63 @@ export class TeamService {
         })
       }
     })()
+    this.backgroundRuns.set(name, promise)
+    void promise
   }
 
   /** 取后台成员的执行结果（未跑过 → undefined）。进程内运行态，不落日志。 */
   getMemberResult(name: string): { status: 'running' | 'completed' | 'failed'; reply?: string } | undefined {
     return this.backgroundResults.get(name)
+  }
+
+  /**
+   * 等成员**后台执行**跑完（spec/agent-team.md 决策 17，对齐 dsh `TeamActivity` / `wait_agent`）。
+   *
+   * **为什么需要**：决策 14 让成员可后台跑（不阻塞 Lead），但 Lead 只能轮询 `member_result`
+   * ——「派完活只能空等」或「反复轮询」。dsh 用 one-shot waiter 解决，这里对齐。
+   *
+   * 语义：
+   * - 已有终态结果（completed/failed）→ **立即返回**（`waited:false`），不无谓阻塞
+   * - 在飞 → 阻塞到跑完或超时（超时返回 `running` + `timedOut`，**不是错误**——活还在干）
+   * - 未在跑过任何活 → `idle`（无待收产出）
+   *
+   * 超时是**工具层**的责任（LLM 不该无限阻塞 tool 循环）；本方法收 ms 参数、不自设缺省。
+   */
+  async waitForMember(name: string, timeoutMs: number): Promise<MemberWaitOutcome> {
+    if (!this.getAllMembers().some((m) => m.name === name)) {
+      throw new TeamError(`team: 未知成员 "${name}"`, 'TEAM_UNKNOWN_MEMBER')
+    }
+    const settled = this.getMemberResult(name)
+    if (settled && settled.status !== 'running') {
+      return { name, status: settled.status, ...(settled.reply !== undefined ? { reply: settled.reply } : {}), waited: false }
+    }
+    const promise = this.backgroundRuns.get(name)
+    if (!promise) return { name, status: 'idle', waited: false }
+    const raced = await raceWithTimeout(promise, timeoutMs)
+    if (raced === 'timeout') return { name, status: 'running', waited: true, timedOut: true }
+    return this.settledOutcome(name, true)
+  }
+
+  /**
+   * 等**任一**后台成员跑完（对齐 dsh one-shot waiter）——Lead 派了多个成员时的常用形态。
+   * 无在飞成员 → `idle`（不阻塞）。返回最先跑完的那个（其余结果留给后续调用取）。
+   */
+  async waitForAnyMember(timeoutMs: number): Promise<MemberWaitOutcome> {
+    const pending = [...this.backgroundRuns.entries()].filter(
+      ([name]) => this.getMemberResult(name)?.status === 'running',
+    )
+    if (pending.length === 0) return { name: '', status: 'idle', waited: false }
+    const first = Promise.race(pending.map(async ([name, p]) => { await p; return name }))
+    const raced = await raceWithTimeout(first, timeoutMs)
+    if (raced === 'timeout') return { name: '', status: 'running', waited: true, timedOut: true }
+    return this.settledOutcome(raced, true)
+  }
+
+  /** 从已落定的后台结果构 outcome（`waited` 由调用方给：真等过 / 立即返回）。 */
+  private settledOutcome(name: string, waited: boolean): MemberWaitOutcome {
+    const r = this.getMemberResult(name)
+    if (!r) return { name, status: 'idle', waited }
+    return { name, status: r.status, ...(r.reply !== undefined ? { reply: r.reply } : {}), waited }
   }
 
   /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed。 */
@@ -678,11 +782,11 @@ export class TeamService {
   }
 
   /** 建任务（任意成员）。blockedBy 引用必须存在，且**不得成环**。 */
-  createTask(input: { caller: string; subject: string; blockedBy?: readonly string[] }): Promise<Task> {
+  createTask(input: { caller: string; subject: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
     return this.serialize(() => this.createTaskInner(input))
   }
 
-  private async createTaskInner(input: { caller: string; subject: string; blockedBy?: readonly string[] }): Promise<Task> {
+  private async createTaskInner(input: { caller: string; subject: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
     if (!this.isMember(input.caller)) throw new TeamError(`team: 未知成员 "${input.caller}"`, 'TEAM_UNKNOWN_MEMBER')
     const active = this.getTaskBoard()
     if (active.length >= this.config.maxTasks) {
@@ -694,11 +798,52 @@ export class TeamService {
         throw new TeamError(`team: blockedBy 引用未知任务 "${id}"`, 'TEAM_TASK_UNKNOWN_BLOCKER')
       }
     }
+    const writeScopes = this.normalizeScopesOrThrow(input.writeScopes ?? [])
     const id = this.nextTaskId()
-    const task: Task = { id, subject: input.subject, status: 'pending', blockedBy, revision: 0 }
+    const task: Task = { id, subject: input.subject, status: 'pending', blockedBy, writeScopes, revision: 0 }
     this.assertNoCycle(task)
     await this.append({ type: 'team/task', teamId: this.teamId, task })
     return task
+  }
+
+  /**
+   * 归一化写作用域；**有任何非法项即 fail loud**（不静默丢弃）。
+   *
+   * 为什么拒而不是忽略：作用域写错（绝对路径/逃逸段）却静默变成空，等于「重叠告警」
+   * 静默失效——成员并行改同一片文件，Lead 以为声明过就安全。宁可报错让它改对。
+   */
+  private normalizeScopesOrThrow(raw: readonly string[]): string[] {
+    const { scopes, invalid } = normalizeWriteScopes(raw)
+    if (invalid.length > 0) {
+      throw new TeamError(
+        `team: 写作用域非法（须为规范化相对路径：无反斜杠/无前导斜杠/无 . 或 .. 段）：${invalid.map((s) => `"${s}"`).join('、')}`,
+        'TEAM_INVALID_WRITE_SCOPE',
+      )
+    }
+    return scopes
+  }
+
+  /**
+   * 写作用域重叠告警（对齐 dsh `task-board.ts:271-296`）：在**活跃**任务（pending/in_progress）
+   * 两两之间按路径段前缀找重叠。已完成/已删除的任务不再改文件，不参与比对。
+   *
+   * 纯派生、无副作用——Lead 与成员都能查；**不阻塞任何操作**（advisory）。
+   */
+  writeScopeWarnings(): readonly WriteScopeWarning[] {
+    const active = this.getTaskBoard().filter((t) => t.status === 'pending' || t.status === 'in_progress')
+    const out: WriteScopeWarning[] = []
+    for (let i = 0; i < active.length; i += 1) {
+      for (let j = i + 1; j < active.length; j += 1) {
+        const a = active[i]!
+        const b = active[j]!
+        for (const sa of a.writeScopes) {
+          for (const sb of b.writeScopes) {
+            if (scopesOverlap(sa, sb)) out.push({ taskId: a.id, otherTaskId: b.id, a: sa, b: sb })
+          }
+        }
+      }
+    }
+    return out
   }
 
   /**
@@ -746,10 +891,11 @@ export class TeamService {
   updateTask(input: {
     caller: string
     taskId: string
-    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'delete'
+    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'set_write_scopes' | 'delete'
     expectedRevision: number
     ownerName?: string
     blockedBy?: readonly string[]
+    writeScopes?: readonly string[]
   }): Promise<void> {
     return this.serialize(() => this.updateTaskInner(input))
   }
@@ -757,10 +903,11 @@ export class TeamService {
   private async updateTaskInner(input: {
     caller: string
     taskId: string
-    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'delete'
+    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'set_write_scopes' | 'delete'
     expectedRevision: number
     ownerName?: string
     blockedBy?: readonly string[]
+    writeScopes?: readonly string[]
   }): Promise<void> {
     const current = this.findTask(input.taskId)
     if (current.revision !== input.expectedRevision) {
@@ -821,6 +968,20 @@ export class TeamService {
         }
         next.blockedBy = deps
         this.assertNoCycle(next)
+        break
+      }
+      case 'set_write_scopes': {
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        // 已完成/已删除的任务不再改文件，改作用域无意义（且会污染历史告警）
+        if (current.status === 'completed' || current.status === 'deleted') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 已 ${current.status}，不可再改写作用域`,
+            'TEAM_TASK_INVALID_TRANSITION',
+          )
+        }
+        next.writeScopes = this.normalizeScopesOrThrow(input.writeScopes ?? [])
         break
       }
       case 'delete': {

@@ -1,11 +1,12 @@
-/** bash 工具（spec/tools.md + sandbox.md）：execFile('/bin/bash', ['-c', cmd])，非 shell 字符串拼接。
- *  sandbox 可选：给定 workspace 且 darwin → sandbox-exec 黑名单（禁写破坏面+禁网）。失败 → error result。
+/** bash 工具（spec/tools.md + sandbox.md）：execFile(shell, ['-c', cmd])，非 shell 字符串拼接。
+ *  sandbox 可选：给定 workspace 且平台支持 → seatbelt/bwrap 黑名单（禁写破坏面+禁网）。失败 → error result。
  *  输出不做工具层截断——结果预算收敛到 dispatch 统一管线（spec/result-budget.md）：超限落盘+stub。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unlink } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch } from './sandbox.ts'
+import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
 import { BASH } from './names.ts'
 
@@ -62,7 +63,7 @@ export const bashTool: Tool = {
     let profilePath: string | undefined
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!) : { command: '/bin/bash', args: [], kind: 'none' as const }
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!) : { command: defaultShell(), args: [], kind: 'none' as const }
       profilePath = launch.profilePath
       const execArgs = [...launch.args, '-c', command]
       const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {

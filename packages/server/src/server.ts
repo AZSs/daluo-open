@@ -144,7 +144,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
     return { tools, ...(memory ? { memory } : {}) }
   }
 
-  return createServer(async (req, res) => {
+  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET'
     const { pathname } = new URL(req.url ?? '/', 'http://daluo')
     try {
@@ -221,5 +221,12 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
     } catch (error) {
       respondError(res, 500, error instanceof Error ? error.message : String(error))
     }
+  }
+
+  return createServer(handler).on('close', () => {
+    // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接（见上），
+    // 不释放会在 Windows 上锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；
+    // POSIX 因允许 unlink 打开中的文件而掩盖了这点）。
+    sessionIndex?.close()
   })
 }

@@ -294,3 +294,48 @@ describe('成员释放（released 墓碑：临时 team 用完就散）', () => {
     expect(s.team.failures.length).toBeGreaterThan(0)
   })
 })
+
+describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
+  const mk = (seq: number, id: string, revision: number, writeScopes?: string[]) =>
+    SessionEvent.parse({
+      ...base,
+      seq,
+      type: 'team/task',
+      teamId: 's1',
+      task: { id, subject: 's', status: 'pending', blockedBy: [], revision, ...(writeScopes ? { writeScopes } : {}) },
+    })
+
+  it('缺省 []（旧事件不带该字段 → parse 后视为未声明，向后兼容）', () => {
+    const e = SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 0 } })
+    expect(e.type === 'team/task' && e.task.writeScopes).toEqual([])
+  })
+
+  it('规范化相对路径投影进任务板', () => {
+    const s = foldSession([mk(1, 'task-1', 0, ['src/a.ts', 'packages/core'])])
+    expect(s.team.tasks[0]!.writeScopes).toEqual(['src/a.ts', 'packages/core'])
+    expect(s.team.failures).toEqual([])
+  })
+
+  it('**未归一化** scope（`./src` / `src/` / 反斜杠）→ fold 拒应用 + 记录（不能拿未归一化路径比 prefix）', () => {
+    for (const bad of ['./src', 'src/', 'src\\a.ts']) {
+      const s = foldSession([mk(1, 'task-1', 0, [bad])])
+      expect(s.team.tasks).toHaveLength(0)
+      expect(s.team.failures).toHaveLength(1)
+      expect(s.team.failures[0]).toMatch(/写作用域非法/)
+    }
+  })
+
+  it('绝对路径 / 逃逸段 → fold 拒应用（防作用域指向项目外）', () => {
+    for (const bad of ['/etc/passwd', '../outside', 'C:/x']) {
+      const s = foldSession([mk(1, 'task-1', 0, [bad])])
+      expect(s.team.tasks).toHaveLength(0)
+      expect(s.team.failures[0]).toMatch(/写作用域非法/)
+    }
+  })
+
+  it('后一条坏快照被拒后，任务板保留**上一个合法状态**（不整场丢）', () => {
+    const s = foldSession([mk(1, 'task-1', 0, ['src/a.ts']), mk(2, 'task-1', 1, ['/abs'])])
+    expect(s.team.tasks[0]!.writeScopes).toEqual(['src/a.ts'])
+    expect(s.team.failures).toHaveLength(1)
+  })
+})
