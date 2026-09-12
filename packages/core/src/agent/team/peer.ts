@@ -77,6 +77,8 @@ export interface RunPeerDeps {
     logFile: string
     /** 是否携带团队工具面（peer 恒 true——保留此位是为了让装配方显式看到该决策）。 */
     teamTools: boolean
+    /** 成员专属中断信号（`interrupt_agent` 用；装配方须贯穿到会话 run）。 */
+    signal?: AbortSignal
   }) => Promise<string>
   /** 当前深度（Root/Lead 传 0）。 */
   depth: number
@@ -88,9 +90,9 @@ export interface RunPeerDeps {
  * 每次执行把深度 +1 下传，且**恒保留团队工具面**：peer 是对等成员，不是从属子代理。
  * 返回成员回复——TeamService 经 `spawnTeammate` 回给 Lead（成员产出回流）。
  */
-export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, context: 'fresh' | 'fork', model?: string) => Promise<string> {
+export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal) => Promise<string> {
   const depth = deps.depth + 1
-  return async (name, prompt, context, model) => {
+  return async (name, prompt, context, model, signal) => {
     mkdirSync(peersDir, { recursive: true })
     return deps.run({
       name,
@@ -100,6 +102,7 @@ export function createRunPeer(deps: RunPeerDeps): (name: string, prompt: string,
       depth,
       logFile: peerLogFile(name),
       teamTools: true,
+      ...(signal ? { signal } : {}),
     })
   }
 }

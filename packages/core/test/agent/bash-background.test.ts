@@ -24,6 +24,21 @@ function taskIdOf(output: string): string {
 const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
   ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
 
+/**
+ * 确定性等后台任务跑完（**不猜时间**）：Windows 上 git-bash 进程启动本身就要几百毫秒，
+ * 「固定 sleep 600ms」在 `sleep 0.3` 用例上会飘。轮询到「已完成」为止，超时才 fail。
+ */
+async function waitForDone(taskId: string, timeoutMs = 8000): Promise<string> {
+  const t0 = Date.now()
+  for (;;) {
+    const q = await taskOutputTool.run({ task_id: taskId })
+    const text = String(q.kind === 'success' ? q.output : '')
+    if (text.includes('已完成')) return text
+    if (Date.now() - t0 > timeoutMs) throw new Error(`后台任务未在 ${timeoutMs}ms 内完成：${text}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+}
+
 describe('bash run_in_background + task_output/stop（工具级）', () => {
   it('run_in_background 立即返回 taskId（不阻塞）', async () => {
     const bg = await bashTool.run({ command: 'sleep 1 && echo late', run_in_background: true })
@@ -38,10 +53,7 @@ describe('bash run_in_background + task_output/stop（工具级）', () => {
     const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
     const q0 = await taskOutputTool.run({ task_id: taskId })
     expect(String(q0.kind === 'success' ? q0.output : '')).toContain('运行中')
-    await new Promise((r) => setTimeout(r, 600)) // 等后台进程自然退出
-    const q1 = await taskOutputTool.run({ task_id: taskId })
-    const text1 = String(q1.kind === 'success' ? q1.output : '')
-    expect(text1).toContain('已完成')
+    const text1 = await waitForDone(taskId) // 确定性轮询（不用固定 sleep 猜时间）
     expect(text1).toContain('done')
     expect(text1).toContain('exit 0')
   })

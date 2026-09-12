@@ -329,7 +329,25 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - 「过滤后无命中」与「任务板为空」**分开告知**（不把「筛掉了」说成「没有任务」）。
 - 过滤在 service（单一真相），工具只传参——不在工具层重写过滤规则。
 
-## 工具（核心闭环 11 个）
+### 19. 成员中断（`interrupt_agent`）
+
+**问题**（审计 M12）：成员可能跑飞——真实事故：一个成员连续工作 **24 分钟、213 次工具调用**。`wait_agent` 只能「超时返回」不让 Lead 空等，但**拦不住**它。
+
+**对齐 dsh**：`interrupt_agent` 打断正在跑的成员，且**保留 inbox**（已收消息不丢）。
+
+**语义**：
+
+| 项 | 规则 |
+|---|---|
+| 授权 | **仅 Lead**（控制面 spawn / interrupt / reassign 均 Lead 专属，对齐决策 3） |
+| 条件 | 只对**正在运行**的成员有效；未在跑 → `TEAM_MEMBER_NOT_RUNNING`（不静默） |
+| **不落 `failed`** | `failed` 永久占名、不可唤醒（对齐 dsh）；中断的是「**当前这次执行**」，成员仍可 `wake_member` 复用 |
+| **保留 inbox** | 消息与已读游标一律不动——中断不改变协作状态 |
+| 结果状态 | 后台结果为 `interrupted`（与 `failed` 区分）；首轮未跑完则 `phase` 停在 `provisioning`（它确实从未激活——不是谎言记录），仍可唤醒 |
+
+**实现**：`TeamService` 为每次成员执行登记 `AbortController`（进程内运行态——原则①豁免，进程死即灭），经 `spawnPeer(..., signal)` 注入，`peer.ts` → runner 贯穿到成员会话的 `run`。这也是 spec 决策 15 声称的 **`signal` 继承**的落地：此前成员只继承 Lead 的 signal（Lead 被取消才连带），现在有**成员专属**信号可单独叫停。
+
+## 工具（核心闭环 12 个）
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
@@ -341,6 +359,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `team_task_list` | 列任务（readiness/owner/写作用域/revision）+ **过滤**（status/owner/ready）+ **分页**（limit/offset）+ 末尾重叠告警 | 任意成员 |
 | `dismiss_member` | **释放**成员（名字与配额回收；记录留日志可审计） | **仅 Lead** |
 | `wait_agent` | 等后台成员跑完（传 name 等指定 / 不传等任一）；超时返回「仍在运行」 | 任意成员 |
+| `interrupt_agent` | **中断**正在跑的成员（不落 failed、保留 inbox、可再唤醒） | **仅 Lead** |
 | `team_task_update` | CAS 变更（claim/complete/reassign/set_dependencies/set_write_scopes/delete） | owner 或 Lead |
 
 **工具只做三件事**：参数校验 → 调 TeamService → 渲染文本结果。授权 / DAG 环检测 / CAS 全在 service（单一真相）——不在工具层重实现，否则两处规则会分叉。
@@ -361,7 +380,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **worktree 隔离**（两家共识不做）
 - **嵌套 Team**（扁平花名册）
 - **跨进程 mailbox**（dsh 明确不做：process-local only + target-side 去重，非跨进程 exactly-once）
-- **`wait_agent` / `interrupt_agent` / provisioning 崩溃对账**（下一期）—— **`wait_agent` 已实现（决策 17）**；`interrupt_agent` 与 provisioning 崩溃对账仍在下一期
+- **provisioning 崩溃对账（下一期）**—— `wait_agent`（决策 17）与 `interrupt_agent`（决策 19）均已实现
 - ~~**议会审议**（Tianshu 形态；用户决策本期不做）~~ —— **决策变更（2026-09-11）**：原「本期不做」的前提是「team 未实现」；team 已落地并对齐 dsh，故议会审议**独立成篇** → `spec/council.md`（定位：team 之上的**编排策略**，不引入新原语）。
 
 ## Testing 判据
@@ -372,6 +391,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
 - **看板查询**：status/ownerName/ready 过滤 · `ready` 读时派生（不改落盘快照）· limit/offset 分页 + total/hasMore · 缺省 limit 50 防灌爆 · 「无命中」与「板为空」区分告知
+- **成员中断**：仅 Lead · 未在跑拒 · 中断后结果 `interrupted`（与 failed 区分）· **不落 failed**（名字不被永久占用）· **inbox 与已读游标原样**（消息不丢）· 中断后可 `wake_member` 复用
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
 - **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
 - **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变

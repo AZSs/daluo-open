@@ -27,6 +27,7 @@ import {
   TEAM_TASK_LIST,
   TEAM_TASK_UPDATE,
   WAIT_AGENT,
+  INTERRUPT_AGENT,
 } from './names.ts'
 
 export interface TeamToolDeps {
@@ -472,6 +473,27 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
+  const interruptAgent: Tool = {
+    name: INTERRUPT_AGENT,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '中断正在跑的成员（**仅 Lead**）——成员跑飞或方向错了时主动叫停，别等它自己结束。中断的是「当前这次执行」：成员**不会**被记为失败，名字不占用，可再 wake_member 复用；它的收件箱消息与已读游标**原样保留**（不丢协作上下文）。',
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: '要中断的成员名（须正在运行）' } },
+      required: ['name'],
+    },
+    async run(input) {
+      const name = boundedStr(input, 'name', MAX_NAME)
+      if (!name) return { kind: 'error', message: `interrupt_agent: name 缺失、空白或超长（须 ≤${MAX_NAME} 字符）` }
+      return guard(async () => {
+        service.interruptMember({ caller, name })
+        return `已中断成员 ${name}（本次执行已叫停；成员仍可唤醒，收件箱未动）`
+      })
+    },
+  }
+
   const dismissMember: Tool = {
     name: DISMISS_MEMBER,
     readOnly: false,
@@ -493,7 +515,19 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
-  const tools: Tool[] = [sendMessage, readMessages, listAgents, wakeMember, memberResult, waitAgent, dismissMember, taskCreate, taskList, taskUpdate]
+  const tools: Tool[] = [
+    sendMessage,
+    readMessages,
+    listAgents,
+    wakeMember,
+    memberResult,
+    waitAgent,
+    interruptAgent,
+    dismissMember,
+    taskCreate,
+    taskList,
+    taskUpdate,
+  ]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。
   if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)
   return tools
