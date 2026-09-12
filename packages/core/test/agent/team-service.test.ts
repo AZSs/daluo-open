@@ -64,7 +64,7 @@ describe('roster（扁平花名册）', () => {
     const { log, svc, spawned } = await service()
     await svc.spawnTeammate({ name: 'reviewer', prompt: '审查 diff' })
     expect(spawned).toEqual(['reviewer'])
-    expect(log.state.team.members).toEqual([{ id: 'mem-1', name: 'reviewer', context: 'fresh', kind: 'temp', phase: 'active' }])
+    expect(log.state.team.members).toEqual([{ id: 'mem-1', name: 'reviewer', description: '', context: 'fresh', kind: 'temp', phase: 'active' }])
   })
 
   it('名字唯一——重复名拒（对齐 dsh「name was already used」）', async () => {
@@ -1666,5 +1666,29 @@ describe('任务 revision 从 1 起（对齐 dsh projection.ts:265 / task-board.
     ).rejects.toMatchObject({ code: 'TEAM_TASK_STALE_REVISION' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
     expect(svc.getTaskBoard()[0]!.revision).toBe(2)
+  })
+})
+
+describe('成员 description 落快照（对齐 dsh roster.ts:258）', () => {
+  it('spawn 携带 description；active/failed/released 各阶段都保留（不丢职责）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', description: '查 bug', prompt: 'p' })
+    expect(svc.getMemberView('w')!.description).toBe('查 bug') // active
+    await svc.dismissMember({ caller: 'lead', name: 'w' })
+    expect(svc.getAllMembers().find((m) => m.name === 'w')!.description).toBe('查 bug') // released 墓碑
+  })
+
+  it('失败路径也保留 description（可归因 + 职责都在）', async () => {
+    const { svc } = await service({
+      spawnPeer: async () => {
+        throw new Error('boom')
+      },
+    })
+    await expect(svc.spawnTeammate({ name: 'bad', description: '审查员', prompt: 'p' })).rejects.toMatchObject({
+      code: 'TEAM_PROVISIONING_FAILED',
+    })
+    const view = svc.getMemberView('bad')!
+    expect(view.description).toBe('审查员')
+    expect(view.error).toMatch(/boom/)
   })
 })

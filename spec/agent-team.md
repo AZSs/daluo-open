@@ -429,11 +429,19 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **契约演进**：`revision: 0` 的旧事件（加此改前的日志）会被 parse 拒（`.positive()`）——与决策 20 同理（项目未上线、无沉淀日志前提）。
 
+### 26. 成员职责简述（`description`）
+
+**问题**（审计 R2 的另一半）：dsh 的成员有 `description`（`roster.ts:258` 的 `requiredText(description, 200)`）——「名字是短标识、description 说明派什么责」；daluo 只有 `name` + `prompt`（后者是初始任务，不是职责）。
+
+**修法**（对齐 dsh）：`TeamMemberSchema.description`（缺省 `''` 兼容旧事件）；`spawn_teammate` **必填**（≤200，工具层强制）；`MemberView.description` 透出，`list_agents` 渲染 `职责：…`；议会席位由 council 以 `${pillar}柱：${charter}` 填充。
+
+**`description` 进身份不可变集**（fold 校验，与 `context`/`kind` 同规则）：daluo 的成员事件是**全量快照**（每次 phase 变更都带全字段），若某次漏带/改带 description，投影会静默丢掉职责说明 —— dsh 不校验是因为它在命令层构造快照、无此风险；daluo 的投影层独立校验必须补上。
+
 ## 工具（核心闭环 13 个）
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
-| `spawn_teammate` | 创建命名成员（name + 初始 prompt；名字**活跃期唯一**、released 后可重用；失败永久占名） | **仅 Lead**；深度超限时**不注册** |
+| `spawn_teammate` | 创建命名成员（name + **description 职责** + 初始 prompt；名字**活跃期唯一**、released 后可重用；失败永久占名） | **仅 Lead**；深度超限时**不注册** |
 | `send_message` | 给任意成员发 durable 消息 | 任意成员 |
 | `list_agents` | 列花名册 + 当前状态 | 任意成员 |
 | `read_messages` | 读自己的收件箱（发给你的消息，FIFO） | 任意成员 |
@@ -473,6 +481,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
+- **成员职责**：`spawn_teammate.description` 必填（≤200）· `list_agents` 显示职责 · description 进身份不可变集（阶段事件改它 → fold 拒）
 - **任务 revision**：create = 1 · 首现非 1 拒 · CAS 以 1 为首个合法 expectedRevision（0 过期）
 - **成员失败可归因**：`phase: 'failed'` 时快照带 `error` · `list_agents` 显示失败原因
 - **任务文本**：create **subject 与 description 都必填**（≤200 / ≤16384）· edit 三项至少一项 · 列表 description 截断 120 · `team_task_get` 返全文

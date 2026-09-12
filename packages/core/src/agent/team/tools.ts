@@ -41,14 +41,15 @@ export interface TeamToolDeps {
 }
 
 /** 成员视图 → 一行可读文本（**status 是派生的可用性**，不是落盘 phase）。 */
-function memberLine(m: { name: string; context: string; kind: 'temp' | 'seat'; status: string; unread: number; error?: string }): string {
+function memberLine(m: { name: string; description: string; context: string; kind: 'temp' | 'seat'; status: string; unread: number; error?: string }): string {
   const unread = m.unread > 0 ? `，${m.unread} 条未读` : ''
   const hint = m.status === 'idle' ? '（空闲，可唤醒）' : m.status === 'running' ? '（正在忙）' : ''
   // 失败原因（对齐 dsh diagnostics）：只有「失败了」不够，要能归因
   const why = m.status === 'failed' && m.error ? `，失败原因：${m.error}` : ''
   // kind 显示：Lead 据此判断「干完活的成员该不该 dismiss」——席位常驻，不该释放。
   const kind = m.kind === 'seat' ? '议会席位（常驻，勿释放）' : '临时成员（用完可 dismiss 释放）'
-  return `- ${m.name}（${m.status}${hint}，${kind}，上下文 ${m.context}${unread}${why}）`
+  const duty = m.description ? `，职责：${m.description}` : ''
+  return `- ${m.name}（${m.status}${hint}，${kind}，上下文 ${m.context}${unread}${duty}${why}）`
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
@@ -118,6 +119,8 @@ const MAX_NAME = 64
 const MAX_SUBJECT = 200
 /** 任务完整细节上限（对齐 dsh `requiredText(description, 16384)`）。 */
 const MAX_DESCRIPTION = 16_384
+/** 成员职责简述上限（对齐 dsh `requiredText(description, 200)`，roster.ts:258）。 */
+const MAX_MEMBER_DESCRIPTION = 200
 const MAX_PROMPT = 16_384
 /** 单条消息字节上限（对齐 dsh `maxMessageBytes`）。 */
 const MAX_MESSAGE = 65_536
@@ -176,18 +179,23 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       type: 'object',
       properties: {
         name: { type: 'string', description: '成员名（唯一；不可重用）' },
+        description: { type: 'string', description: '职责简述（≤200 字符）——这个名字负责什么，与 prompt 的「具体初始任务」区分' },
         prompt: { type: 'string', description: '该成员的初始任务/角色指令' },
         context: { type: 'string', enum: ['fresh', 'fork'], description: '成员会话的上下文来源：fresh=全新上下文（缺省）；fork=继承已完成轮次（当前未实现，等价 fresh）。注意不是模型供应商——模型用 model 字段' },
         model: { type: 'string', description: '该成员跑的模型（缺省=会话模型）。给审查/约束类成员换一个模型，避免与提案方共享同一盲区——同模型自审等于没审。' },
         run_in_background: { type: 'boolean', description: '后台执行：立即返回不阻塞，成员在后台跑；用 member_result 查结果。适合「派活后我还要继续干别的」。' },
       },
-      required: ['name', 'prompt'],
+      required: ['name', 'description', 'prompt'],
     },
     async run(input) {
       const name = boundedStr(input, 'name', MAX_NAME)
       const prompt = boundedStr(input, 'prompt', MAX_PROMPT)
+      const description = boundedStr(input, 'description', MAX_MEMBER_DESCRIPTION)
       if (!name) {
         return { kind: 'error', message: `spawn_teammate: name 缺失、空白或超长（须 ≤${MAX_NAME} 字符）` }
+      }
+      if (!description) {
+        return { kind: 'error', message: `spawn_teammate: description 缺失、空白或超长（须 ≤${MAX_MEMBER_DESCRIPTION} 字符）` }
       }
       if (!prompt) {
         return { kind: 'error', message: `spawn_teammate: prompt 缺失、空白或超长（须 ≤${MAX_PROMPT} 字符）` }
@@ -197,7 +205,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       const background = input.run_in_background === true
       return guard(async () => {
         const outcome = await service.spawnTeammate(
-          { name, prompt, context, ...(model ? { model } : {}), ...(background ? { background: true } : {}) },
+          { name, description, prompt, context, ...(model ? { model } : {}), ...(background ? { background: true } : {}) },
           { caller },
         )
         if (typeof outcome !== 'string') {

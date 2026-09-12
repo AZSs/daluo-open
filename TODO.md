@@ -375,6 +375,10 @@
 > - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
 > - **P3 增量**：~~动作面（`release`/`reopen`/`edit`）~~ **✅ 已做** · ~~`interrupt_agent`~~ **✅ 已做**（2026-09-12，P3 亦清空；仅剩 `provisioning 崩溃对账` 为下一期）
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
+- [x] **成员 `description`（R2 的另一半）** — ✅ 已实现（2026-09-12，对齐 dsh `roster.ts:258`）
+  - 契约 `TeamMemberSchema.description`（缺省 `''`）；`spawn_teammate` **必填**（≤200）；`MemberView.description` + `list_agents` 显示「职责」
+  - council 席位填 `${pillar}柱：${charter}`；description 进**身份不可变集**（阶段事件改它 → fold 拒，防全量快照丢字段）
+  - 测试 +9；spec 决策 26 同步
 - [x] **任务 `revision` 起点对齐（create=1）** — ✅ 已实现（2026-09-12，对齐 dsh `task-board.ts:62` + `projection.ts:265-270`）
   - 契约 `.int().positive()`；create 落 1；fold 首现校验 1（此前 0 起）
   - 语义更准：0 是「还不存在」，与「已建」区分；CAS 以 1 为首个合法 expectedRevision

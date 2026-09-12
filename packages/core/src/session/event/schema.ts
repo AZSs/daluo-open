@@ -192,6 +192,12 @@ export const TeamMemberSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   /**
+   * 成员的**职责简述**（对齐 dsh `roster.ts:258` 的 `requiredText(description, 200)`）。
+   * 与任务一样是「标签 + 完整说明」两段式的成员侧：`name` 是短标识，`description` 说明它被派什么责。
+   * 契约给缺省 `''` 以兼容加字段前的旧事件；必填性在工具层强制（同 daluo 的输入校验约定）。
+   */
+  description: z.string().default(''),
+  /**
    * 成员会话的**上下文来源**（**不是模型供应商**——该字段曾名 `provider`，借用上游
    * subagent 术语，与「模型 provider」撞义，2026-09-11 改名）。
    * `fresh` = 全新上下文（当前唯一已实现行为）/ `fork` = 继承 Root 已完成轮次（未实现，暂等价 fresh）。

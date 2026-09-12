@@ -58,6 +58,11 @@ export class TeamError extends Error {
 
 export interface SpawnTeammateInput {
   name: string
+  /**
+   * 职责简述（对齐 dsh `spawn_teammate.description`，≤200）。名字是短标识，description 说明派什么责；
+   * 必填性在工具层强制（service 允许省略 → 落 `''`，与任务 description 同约定）。
+   */
+  description?: string
   prompt: string
   /**
    * 成员会话的**上下文来源**（**不是模型供应商**——曾名 `provider`，与「模型 provider」
@@ -145,6 +150,8 @@ export interface MemberView {
   name: string
   /** 身份 id（`mem-<n>`；Lead 为 `lead`）——名字可重用，id 不重用（决策 20）。 */
   id: string
+  /** 职责简述（对齐 dsh `TeamMemberView.description`）。 */
+  description: string
   context: 'fresh' | 'fork'
   /**
    * 成员种类（配额归属，身份字段）：`temp` = 临时员工（用完 `dismiss_member` 散伙）/
@@ -170,7 +177,7 @@ export type SendResult =
   | { id: string; delivered: true }
   | { id: string; delivered: false; reason: string }
 
-type Member = { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }
+type Member = { id: string; name: string; description: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }
 type Task = { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
 
 /** 任务视图（读时派生 `ready`；`ready` = blockedBy 全 completed，可认领）。 */
@@ -417,6 +424,7 @@ export class TeamService {
     return {
       name: m.name,
       id: m.id,
+      description: m.description,
       context: m.context,
       kind: m.kind,
       phase: m.phase,
@@ -487,7 +495,7 @@ export class TeamService {
     // ── 临界区（串行）：校验 + 占名 + 标记运行 —— 只有这些必须互斥 ──
     // **成员执行本身在段外**（下面的 runMember）：否则两个成员会被串行化，
     // 「同批 spawn 多个成员并行工作」就退化成逐个跑（实测：a:start→a:end→b:start→b:end）。
-    const memberId = await this.serialize(async () => {
+    const { id: memberId, description } = await this.serialize(async () => {
       const caller = ctx.caller ?? LEAD_NAME
       if (caller !== LEAD_NAME) {
         throw new TeamError(
@@ -520,9 +528,14 @@ export class TeamService {
       // 先占名（provisioning）——失败也永久占名。
       // 同时分配**身份 id**（决策 20）：名字可被 released 释放后重用，id 单调不回收。
       const id = this.nextMemberId()
-      await this.append({ type: 'team/member', teamId: this.teamId, member: { id, name: input.name, context, kind, phase: 'provisioning' } })
+      const description = input.description ?? ''
+      await this.append({
+        type: 'team/member',
+        teamId: this.teamId,
+        member: { id, name: input.name, description, context, kind, phase: 'provisioning' },
+      })
       this.running.add(input.name) // 运行标记（进程内豁免）——此后可收消息
-      return id
+      return { id, description }
     })
 
     // ── 段外：跑成员（可与其他成员并行）──
@@ -531,12 +544,12 @@ export class TeamService {
       const controller = this.beginMemberRun(input.name)
       this.trackBackground(
         input.name,
-        () => this.runMember(input, context, input.kind ?? 'temp', memberId, controller.signal),
+        () => this.runMember(input, description, context, input.kind ?? 'temp', memberId, controller.signal),
         controller.signal,
       )
       return { name: input.name, background: true }
     }
-    return this.runMemberWithAbort(input, context, input.kind ?? 'temp', memberId)
+    return this.runMemberWithAbort(input, description, context, input.kind ?? 'temp', memberId)
   }
 
   /** 登记一次成员执行的 AbortController（`interrupt_agent` 用；进程内运行态，原则①豁免）。 */
@@ -549,13 +562,14 @@ export class TeamService {
   /** 同步跑成员并保证执行结束后注销 AbortController。 */
   private async runMemberWithAbort(
     input: SpawnTeammateInput,
+    description: string,
     context: 'fresh' | 'fork',
     kind: 'temp' | 'seat',
     memberId: string,
   ): Promise<string> {
     const controller = this.beginMemberRun(input.name)
     try {
-      return await this.runMember(input, context, kind, memberId, controller.signal)
+      return await this.runMember(input, description, context, kind, memberId, controller.signal)
     } finally {
       this.memberAborts.delete(input.name)
     }
@@ -677,6 +691,7 @@ export class TeamService {
   /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed（**中断不落 failed**）。 */
   private async runMember(
     input: SpawnTeammateInput,
+    description: string,
     context: 'fresh' | 'fork',
     kind: 'temp' | 'seat',
     memberId: string,
@@ -692,7 +707,7 @@ export class TeamService {
         throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
       }
       await this.serialize(() =>
-        this.append({ type: 'team/member', teamId: this.teamId, member: { id: memberId, name: input.name, context, kind, phase: 'active' } }),
+        this.append({ type: 'team/member', teamId: this.teamId, member: { id: memberId, name: input.name, description, context, kind, phase: 'active' } }),
       )
       return reply
     } catch (error) {
@@ -706,7 +721,7 @@ export class TeamService {
         this.append({
           type: 'team/member',
           teamId: this.teamId,
-          member: { id: memberId, name: input.name, context, kind, phase: 'failed', error: reason },
+          member: { id: memberId, name: input.name, description, context, kind, phase: 'failed', error: reason },
         }),
       )
       throw new TeamError(
@@ -730,7 +745,7 @@ export class TeamService {
   async wakeMember(input: { name: string; prompt: string; background?: boolean }): Promise<SpawnOutcome> {
     // ── 临界区（串行）：校验 + 标记运行 + 消费未读 —— 短、互斥 ──
     // 与 spawnTeammate 同构：**执行放段外**，否则后台分支仍会被串行段阻塞（Lead 照样等）。
-    const { context, prompt, kind, id: memberId } = await this.serialize(async () => {
+    const { context, prompt, kind, id: memberId, description } = await this.serialize(async () => {
       // 按名找**当前活跃**记录（同名可能有历史 released 墓碑；身份 id 随之带回）
       const m = this.currentMemberByName(input.name)
       if (!m) {
@@ -763,6 +778,7 @@ export class TeamService {
         context: m.context,
         kind: m.kind,
         id: m.id, // 唤醒**复用同一身份**（同一 peer 会话）——不是新建成员
+        description: m.description,
         prompt:
           unread.length > 0
             ? `${input.prompt}\n\n（以下是发给你但尚未处理的消息）\n${unread.map((x) => `- 来自 ${x.senderName}：${x.content}`).join('\n')}`
@@ -775,12 +791,12 @@ export class TeamService {
       const controller = this.beginMemberRun(input.name)
       this.trackBackground(
         input.name,
-        () => this.runMember({ name: input.name, prompt }, context, kind, memberId, controller.signal),
+        () => this.runMember({ name: input.name, prompt }, description, context, kind, memberId, controller.signal),
         controller.signal,
       )
       return { name: input.name, background: true }
     }
-    return this.runMemberWithAbort({ name: input.name, prompt }, context, kind, memberId)
+    return this.runMemberWithAbort({ name: input.name, prompt }, description, context, kind, memberId)
   }
 
   /**
@@ -810,7 +826,7 @@ export class TeamService {
     await this.append({
       type: 'team/member',
       teamId: this.teamId,
-      member: { id: m.id, name: m.name, context: m.context, kind: m.kind, phase: 'released' },
+      member: { id: m.id, name: m.name, description: m.description, context: m.context, kind: m.kind, phase: 'released' },
     })
   }
 

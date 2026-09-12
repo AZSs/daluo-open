@@ -37,7 +37,7 @@ export interface FoldedTeam {
    * **多个不同的人**（不同 id）。按名建索引会把新成员判成「墓碑复活」而整条拒收（实测 bug）。
    * 名字的约束降级为「**活跃期**唯一」——见 fold 的 team/member 校验。
    */
-  members: { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }[]
+  members: { id: string; name: string; description: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }[]
   /** 收件箱已读游标（**成员 id** → 已消费前缀长度；按身份而非名字，防同名串味）。 */
   inboxCursors: Map<string, number>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
@@ -217,10 +217,18 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
           )
         }
       } else {
-        if (prior.context !== event.member.context || prior.kind !== event.member.kind) {
+        // 身份字段不可变：context/kind + **description**（daluo 的快照每次 phase 事件都带全量字段，
+        // 若某次漏带/改带 description，投影会静默丢职责说明——故一并锁住，与 context/kind 同规则）。
+        if (
+          prior.context !== event.member.context ||
+          prior.kind !== event.member.kind ||
+          prior.description !== event.member.description
+        ) {
           return rejectTeam(
             state,
-            `成员 "${event.member.name}"（${event.member.id}）的身份字段不可变（context/kind：${prior.context}/${prior.kind} → ${event.member.context}/${event.member.kind}）`,
+            `成员 "${event.member.name}"（${event.member.id}）的身份字段不可变（context/kind/description：` +
+              `${prior.context}/${prior.kind}/${JSON.stringify(prior.description)} → ` +
+              `${event.member.context}/${event.member.kind}/${JSON.stringify(event.member.description)}）`,
           )
         }
         // 合法跃迁：
