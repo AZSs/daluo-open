@@ -372,8 +372,8 @@
 >
 > **优先级**（按「真实使用会不会踩」排）：
 > - **P1 会踩**：~~`writeScopes`~~ **✅ 已做** · ~~`wait_agent`~~ **✅ 已做**（2026-09-12，两条 P1 清空）
-> - **P2 体验**：身份靠名字（改名/重名史会让历史消息失指）· `task_list` 无过滤（任务多时看板难读）
-> - **P3 增量**：动作面（`release`/`reopen`/`edit`）· `interrupt_agent`
+> - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
+> - **P3 增量**：动作面（`release`/`reopen`/`edit`）· ~~`interrupt_agent`~~ **✅ 已做**
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
 - [x] **投影层零校验（P5/V1）** — ✅ 已修 `6850809`：fold 层独立校验（revision 连续 / 环拒 / phase 跃迁 / 身份不可变 / 消息 id 唯一 / teamId 路由），违规**拒应用 + 记入 failures**（不 throw——保 `current===foldSession(events)` 恒成立）
 - [x] **task id 复用风险（P10）+ 消息 id（M3）** — ✅ 已修：改「已有 id 的**最大编号** + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
@@ -381,7 +381,12 @@
 - [x] **CAS 并发保证弱（V2）** — ✅ 已修 `abee336`：`TeamService.serialize` 串行执行体（临界区在内、执行在外）；并发建任务撞 id / 同 revision 双成功 / 名额绕过 / 造环 全部修
 - [x] **消息投递语义（M1/M2/M13）** — ✅ 部分修 `dfc8b90`：`SendResult` 如实报告投递（不再谎报）+ 已读游标 `team/inbox-read`。**未做**：dsh 的 queued/delivered 两事件 + 目标会话真读回（需成员运行时 steer）
 - [x] **消息 id 派生自长度（M3）** — ✅ 已修（`929b246`）：改「已有 id 的最大编号 + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
-- [ ] **成员身份靠名字（R1/M4/M5）**：dsh 用精确 live `Agent` 对象判身份（冒牌对象返回 undefined，有专门测试），并同时存 `senderId`/`targetId`；daluo 全靠 `senderName`/`targetName` 字符串——改名/重名史会让历史消息失指
+- [x] **成员身份靠名字（R1/M4/M5）** — ✅ 已实现（2026-09-12）：身份 id + 名字只是标签（spec 决策 20）
+  - `member.id = mem-<n>`（**单调不回收**）；名字降级为**活跃期唯一**的可重用标签；Lead 保留 id `lead`（不在花名册但可收发）
+  - `team/message` 加 `senderId/targetId`（寻址与审计）+ 保留 `*Name` 作投递时标签；`team/inbox-read.member` → **`memberId`**（游标按身份记）
+  - **实证修掉一个真 bug**：fold 原先按**名字**建成员索引 → 「释放后同名重建」被投影层判「墓碑复活」整条拒收（实测 `roster=[]`、`phase=released`、2 条违规），而 `spawn_teammate` 却回报成功。改按 **id** 建索引后，同名新身份正常进投影
+  - 收件箱/已读游标按身份隔离：新成员**不继承**前任的消息与已读位置；历史消息在名字重用后**不失指**；唤醒复用同一身份
+  - 测试 +20（契约 6 / service 13（含 6 条身份行为）/ 工具断言强化）；spec 决策 20 + 事件表 + 判据同步
 - [x] **complete 状态前置（T12）** — ✅ 已修：须 `in_progress` 才可 complete（pending 无主任务不可直接完成——否则「谁做的」无从追溯）
 - [x] **reassign 状态流转（T9/T10）** — ✅ 已修：指派即 `in_progress`；指派给空 = **解除指派回 pending**；已完成任务不可再改派（新增 `TEAM_TASK_INVALID_TRANSITION`）
 - [x] **输入长度上限（V5/T7）** — ✅ 已修：`boundedStr` 校验（name ≤64 / subject ≤200 / prompt ≤16384 / 消息 ≤65536，对齐 dsh `requiredText` + `maxMessageBytes`）。**理由**：事件日志是唯一真相，一旦写入不可回收——超长文本无限写日志是真实风险

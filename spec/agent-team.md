@@ -69,9 +69,9 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 
 | 事件 | 载荷 | 语义 |
 |---|---|---|
-| `team/member` | `{ teamId, member: { name, context, phase } }` | 成员加入（`context: fresh/fork` = 上下文来源，**非模型供应商**；`phase: provisioning/active/failed`） |
-| `team/message` | `{ teamId, message: { id, senderName, targetName, content } }` | 消息（对等投递） |
-| `team/inbox-read` | `{ teamId, member, cursor }` | 收件箱已读游标（决策 10） |
+| `team/member` | `{ teamId, member: { id, name, context, kind, phase } }` | 成员加入（`id` = **身份**，决策 20；`name` = 可重用标签；`context: fresh/fork` = 上下文来源，**非模型供应商**；`phase: provisioning/active/failed/released`） |
+| `team/message` | `{ teamId, message: { id, senderId, senderName, targetId, targetName, content } }` | 消息（对等投递；`*Id` 是身份、`*Name` 是投递时标签——名字重用后仍不失指） |
+| `team/inbox-read` | `{ teamId, memberId, cursor }` | 收件箱已读游标（决策 10/20；按**身份**记，防同名串味） |
 | `team/task` | `{ teamId, task: {...} }` | 任务板**全量快照**（非 delta），`revision` 作 CAS 版本 |
 
 **TeamId = Root SessionId**（隐式 Team，无创建事件）——对齐 dsh `types.ts:15-17`：
@@ -347,11 +347,31 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **实现**：`TeamService` 为每次成员执行登记 `AbortController`（进程内运行态——原则①豁免，进程死即灭），经 `spawnPeer(..., signal)` 注入，`peer.ts` → runner 贯穿到成员会话的 `run`。这也是 spec 决策 15 声称的 **`signal` 继承**的落地：此前成员只继承 Lead 的 signal（Lead 被取消才连带），现在有**成员专属**信号可单独叫停。
 
+### 20. 成员身份（id）与「名字只是标签」
+
+**问题**（审计 R1/M4/M5）：daluo 全程用 `senderName`/`targetName` 字符串判定身份，而 `released` 会**释放名字**（同名可重用）。于是同一名字在不同时期指向**不同的人**——历史消息、收件箱、已读游标全靠名字就会**失指/串味**（新成员读到前任的消息、继承前任的已读位置）。dsh 用**精确 live `Agent` 对象**判身份（冒牌对象返回 undefined，有专门测试），并同时存 `senderId`/`targetId`。
+
+**实证的连带 bug（本次修掉）**：`fold` 原先按**名字**建成员索引。`nameTaken` 放行「同名重建」（因为 released 不占名），但投影层看到同名的 `released → provisioning` 就判「墓碑复活」而**整条拒收**——于是 `spawn_teammate` 回报成功、**花名册里却没有这个人**（实测：`roster=[]`、`phase=released`、2 条投影违规）。「释放后同名可重建」在投影层其实是坏的。
+
+**修法**：身份用**单调不回收**的 `mem-<n>`；名字退化为**可复用的显示标签**。
+
+| 层 | 规则 |
+|---|---|
+| 身份 | `member.id = mem-<n>`（从不重用）；**Lead 的保留 id = `lead`**（`mem-` 前缀保证不撞；Lead 不在花名册里但可收发消息） |
+| 名字 | **活跃期唯一**（另有非 released 的 id 占着同名 → 拒）；`released` 后释放，同名可重建为**新 id** |
+| 消息 | `senderId`/`targetId` 承担寻址与审计；`*Name` 只是投递当时的标签（便于人读） |
+| 收件箱 | `getInbox(name)` 先解析成当前身份 id，再按 `targetId` 过滤——新成员**不继承**前任的消息 |
+| 已读游标 | `team/inbox-read.memberId`（按身份记）——新成员**不继承**前任的已读位置 |
+| fold | 成员**按 id 建索引**；`released` 是**该身份**的终态（同名新身份是合法新成员，不是复活） |
+| 唤醒 | 复用**同一身份**（同一 peer 会话），不新建 id |
+
+**契约演进**：`member.id`、`message.senderId/targetId`、`inbox-read.memberId` 均为**必填**（破坏性加字段/改名）。按 `spec/session-event.md` 的演进法则，其适用前提是「该事件已有沉淀日志」——项目未上线，且 peer 会话本就是 tmpdir 临时文件（不宣称跨进程持久），故不适用。**代价**：改动前的旧会话日志无法 restore（fail loud，不静默降级）。
+
 ## 工具（核心闭环 12 个）
 
 | 工具 | 语义 | 授权 |
 |---|---|---|
-| `spawn_teammate` | 创建命名成员（name + 初始 prompt；名字唯一不可重用，失败永久占名） | **仅 Lead**；深度超限时**不注册** |
+| `spawn_teammate` | 创建命名成员（name + 初始 prompt；名字**活跃期唯一**、released 后可重用；失败永久占名） | **仅 Lead**；深度超限时**不注册** |
 | `send_message` | 给任意成员发 durable 消息 | 任意成员 |
 | `list_agents` | 列花名册 + 当前状态 | 任意成员 |
 | `read_messages` | 读自己的收件箱（发给你的消息，FIFO） | 任意成员 |
@@ -392,6 +412,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
 - **看板查询**：status/ownerName/ready 过滤 · `ready` 读时派生（不改落盘快照）· limit/offset 分页 + total/hasMore · 缺省 limit 50 防灌爆 · 「无命中」与「板为空」区分告知
 - **成员中断**：仅 Lead · 未在跑拒 · 中断后结果 `interrupted`（与 failed 区分）· **不落 failed**（名字不被永久占用）· **inbox 与已读游标原样**（消息不丢）· 中断后可 `wake_member` 复用
+- **成员身份**：`id` 必填且**单调不回收** · 同名重建（released 后新 id）**进投影不报违规** · 名字活跃期唯一（另一 id 占同名拒）· 同一身份 released 是终态不可复活 · 消息 `senderId/targetId` 在名字重用后仍不失指 · 收件箱与游标按身份隔离（新成员不继承前任）· 唤醒复用同一身份 id · Lead 用保留 id `lead`
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
 - **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
 - **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变

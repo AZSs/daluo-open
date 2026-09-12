@@ -30,12 +30,18 @@ export interface ToolCallState {
 
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
 export interface FoldedTeam {
-  /** 花名册（扁平，名字唯一；含 provisioning/failed 占位）。 */
-  members: { name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }[]
-  /** 收件箱已读游标（成员名 → 已消费前缀长度）。 */
+  /**
+   * 花名册（**按身份 id 去重**，含 provisioning/failed/released 墓碑）。
+   *
+   * 按 id 而非名字建索引（决策 20）：`released` 释放名字后同名可重用，同名会对应
+   * **多个不同的人**（不同 id）。按名建索引会把新成员判成「墓碑复活」而整条拒收（实测 bug）。
+   * 名字的约束降级为「**活跃期**唯一」——见 fold 的 team/member 校验。
+   */
+  members: { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }[]
+  /** 收件箱已读游标（**成员 id** → 已消费前缀长度；按身份而非名字，防同名串味）。 */
   inboxCursors: Map<string, number>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
-  messages: { id: string; senderName: string; targetName: string; content: string }[]
+  messages: { id: string; senderId: string; senderName: string; targetId: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
   tasks: { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }[]
   /**
@@ -193,24 +199,36 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // DAG 定义 + node 结果可回放重建执行轨迹；结果经 tool/result 返回 LLM，fold 不需投影。
       return state
     case 'team/member': {
-      // 对等团队成员（spec/agent-team.md）：名字唯一（扁平花名册），phase 按生命周期演进。
-      // 校验（审计 A4）：首现必须 provisioning；context 是身份字段不可变；只允许 provisioning → active|failed。
-      const prior = state.team.members.find((m) => m.name === event.member.name)
-      if (!prior && event.member.phase !== 'provisioning') {
-        return rejectTeam(state, `成员 "${event.member.name}" 首现 phase 必须是 provisioning（收到 ${event.member.phase}）`)
-      }
-      if (prior) {
+      // 对等团队成员（spec/agent-team.md 决策 20）：**按身份 id 建索引**；
+      // 名字只在**活跃期**唯一（released 后释放名字 → 同名可重建为新 id）。
+      // 校验（审计 A4）：首现必须是 provisioning；另一活跃成员不得占用同名；
+      // context/kind 是身份字段不可变；phase 按生命周期演进（released 是该 id 的终态）。
+      const prior = state.team.members.find((m) => m.id === event.member.id)
+      if (!prior) {
+        if (event.member.phase !== 'provisioning') {
+          return rejectTeam(state, `成员 "${event.member.name}"（${event.member.id}）首现 phase 必须是 provisioning（收到 ${event.member.phase}）`)
+        }
+        // 名字活跃期唯一：另有**未 released** 的 id 占着同名 → 拒（名字只在散伙后释放）
+        const nameTaken = state.team.members.find((m) => m.name === event.member.name && m.phase !== 'released')
+        if (nameTaken) {
+          return rejectTeam(
+            state,
+            `成员名 "${event.member.name}" 已被活跃成员 ${nameTaken.id} 占用（名字仅在 released 后可重用）`,
+          )
+        }
+      } else {
         if (prior.context !== event.member.context || prior.kind !== event.member.kind) {
           return rejectTeam(
             state,
-            `成员 "${event.member.name}" 的身份字段不可变（context/kind：${prior.context}/${prior.kind} → ${event.member.context}/${event.member.kind}）`,
+            `成员 "${event.member.name}"（${event.member.id}）的身份字段不可变（context/kind：${prior.context}/${prior.kind} → ${event.member.context}/${event.member.kind}）`,
           )
         }
         // 合法跃迁：
         // - `provisioning → active | failed`（启动结果）
         // - `active → released`（**临时成员用完散伙**——这是释放的正常路径）
         // - `provisioning → released`（启动中就散伙，罕见但合法）
-        // `released` 是**终态**（墓碑不可复活）——从 released 出发的任何跃迁都拒。
+        // `released` 是该 id 的**终态**（不可复活）——同 id 不得再起；
+        // 但**同名的新 id** 是合法新成员（上面 !prior 分支放行）。
         const allowed: Record<string, readonly string[]> = {
           provisioning: ['active', 'failed', 'released'],
           active: ['released'],
@@ -220,12 +238,12 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
         if (!(allowed[prior.phase] ?? []).includes(event.member.phase)) {
           return rejectTeam(
             state,
-            `成员 "${event.member.name}" 非法 phase 跃迁（${prior.phase} → ${event.member.phase}）；` +
-              `released 是终态不可复活`,
+            `成员 "${event.member.name}"（${event.member.id}）非法 phase 跃迁（${prior.phase} → ${event.member.phase}）；` +
+              `released 是同一身份的终态不可复活`,
           )
         }
       }
-      const members = state.team.members.filter((m) => m.name !== event.member.name)
+      const members = state.team.members.filter((m) => m.id !== event.member.id)
       members.push(event.member)
       state.team = { ...state.team, members }
       return state
@@ -240,11 +258,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       return state
     }
     case 'team/inbox-read': {
-      // 已读游标（spec 决策 10）：单调推进（取 max，防乱序事件让游标回退 → 重复消费）。
-      const prev = state.team.inboxCursors.get(event.member) ?? 0
+      // 已读游标（spec 决策 10/20）：按**成员 id** 记；单调推进（取 max，防乱序回退 → 重复消费）。
+      const prev = state.team.inboxCursors.get(event.memberId) ?? 0
       if (event.cursor > prev) {
         const cursors = new Map(state.team.inboxCursors)
-        cursors.set(event.member, event.cursor)
+        cursors.set(event.memberId, event.cursor)
         state.team = { ...state.team, inboxCursors: cursors }
       }
       return state

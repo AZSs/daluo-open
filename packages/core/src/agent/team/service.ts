@@ -12,7 +12,7 @@
  * failed 成员永久占名、`TEAM_SELF_MESSAGE`）+ claudecode（扁平花名册「roster is flat」）。
  */
 import type { EventLog } from '../../session/event-log.ts'
-import type { SessionEvent } from '../../session/event/schema.ts'
+import type { SessionEvent, TeamMessage } from '../../session/event/schema.ts'
 import { normalizeWriteScopes, scopesOverlap } from '../../session/team-write-scope.ts'
 
 /** 团队配置（对齐 dsh Config 缺省）。 */
@@ -125,6 +125,13 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
 export const LEAD_NAME = 'lead'
 
 /**
+ * Lead 的保留**身份 id**（spec/agent-team.md 决策 20）：Lead 不在花名册里（隐式），
+ * 但它是消息的合法发送方/接收方——身份空间里给它一个固定 id。成员 id 恒为 `mem-<n>`，
+ * 前缀不同故不可能与 `lead` 相撞。
+ */
+export const LEAD_ID = 'lead'
+
+/**
  * 成员视图（**读时派生，不落盘**）——对齐 dsh `TeamMemberView`（`types.ts:56-67`）。
  *
  * **为什么要两套状态**：durable `phase` 是「生命周期的落盘记录」（provisioning 成功 →
@@ -136,6 +143,8 @@ export const LEAD_NAME = 'lead'
  */
 export interface MemberView {
   name: string
+  /** 身份 id（`mem-<n>`；Lead 为 `lead`）——名字可重用，id 不重用（决策 20）。 */
+  id: string
   context: 'fresh' | 'fork'
   /**
    * 成员种类（配额归属，身份字段）：`temp` = 临时员工（用完 `dismiss_member` 散伙）/
@@ -156,7 +165,7 @@ export type SendResult =
   | { id: string; delivered: true }
   | { id: string; delivered: false; reason: string }
 
-type Member = { name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
+type Member = { id: string; name: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released' }
 type Task = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
 
 /** 任务视图（读时派生 `ready`；`ready` = blockedBy 全 completed，可认领）。 */
@@ -372,16 +381,37 @@ export class TeamService {
   }
 
   /**
+   * 按名取**当前活跃**成员记录（同名可能有历史 released 墓碑 → 取非 released 的那条）。
+   * 这是「名字 → 身份 id」的解析点（决策 20）：名字是标签，id 才是身份。
+   */
+  private currentMemberByName(name: string): Member | undefined {
+    return this.log.state.team.members.find((m) => m.name === name && m.phase !== 'released')
+  }
+
+  /** 名字 → 身份 id（Lead → `LEAD_ID`；未知 → undefined）。 */
+  private memberIdOf(name: string): string | undefined {
+    if (name === LEAD_NAME) return LEAD_ID
+    return this.currentMemberByName(name)?.id
+  }
+
+  /** 下一个成员身份 id（`mem-<n>`，**单调不回收**——与 task/message id 同策，防身份复用）。 */
+  private nextMemberId(): string {
+    return `mem-${maxIdSuffix(this.log.state.team.members, 'mem') + 1}`
+  }
+
+  /**
    * 派生成员视图（durable phase + 运行时 status + 未读数）。
    * 对齐 dsh `roster.ts:145-157` 的派生规则：failed→failed、provisioning→provisioning、
    * 其余取运行时状态（无运行 → idle）。
    */
   getMemberView(name: string): MemberView | undefined {
-    // 查**全部**（含墓碑）——释放过的成员也应有视图（status=released），而非「查无此人」
-    const m = this.log.state.team.members.find((x) => x.name === name)
+    // 优先**当前活跃**记录（同名可能既有历史墓碑又有活跃成员）；没有活跃的才回落到最近的墓碑
+    const all = this.log.state.team.members.filter((x) => x.name === name)
+    const m = all.find((x) => x.phase !== 'released') ?? all[all.length - 1]
     if (!m) return undefined
     return {
       name: m.name,
+      id: m.id,
       context: m.context,
       kind: m.kind,
       phase: m.phase,
@@ -451,7 +481,7 @@ export class TeamService {
     // ── 临界区（串行）：校验 + 占名 + 标记运行 —— 只有这些必须互斥 ──
     // **成员执行本身在段外**（下面的 runMember）：否则两个成员会被串行化，
     // 「同批 spawn 多个成员并行工作」就退化成逐个跑（实测：a:start→a:end→b:start→b:end）。
-    await this.serialize(async () => {
+    const memberId = await this.serialize(async () => {
       const caller = ctx.caller ?? LEAD_NAME
       if (caller !== LEAD_NAME) {
         throw new TeamError(
@@ -481,9 +511,12 @@ export class TeamService {
           'TEAM_MEMBER_LIMIT',
         )
       }
-      // 先占名（provisioning）——失败也永久占名
-      await this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'provisioning' } })
+      // 先占名（provisioning）——失败也永久占名。
+      // 同时分配**身份 id**（决策 20）：名字可被 released 释放后重用，id 单调不回收。
+      const id = this.nextMemberId()
+      await this.append({ type: 'team/member', teamId: this.teamId, member: { id, name: input.name, context, kind, phase: 'provisioning' } })
       this.running.add(input.name) // 运行标记（进程内豁免）——此后可收消息
+      return id
     })
 
     // ── 段外：跑成员（可与其他成员并行）──
@@ -492,12 +525,12 @@ export class TeamService {
       const controller = this.beginMemberRun(input.name)
       this.trackBackground(
         input.name,
-        () => this.runMember(input, context, input.kind ?? 'temp', controller.signal),
+        () => this.runMember(input, context, input.kind ?? 'temp', memberId, controller.signal),
         controller.signal,
       )
       return { name: input.name, background: true }
     }
-    return this.runMemberWithAbort(input, context, input.kind ?? 'temp')
+    return this.runMemberWithAbort(input, context, input.kind ?? 'temp', memberId)
   }
 
   /** 登记一次成员执行的 AbortController（`interrupt_agent` 用；进程内运行态，原则①豁免）。 */
@@ -508,10 +541,15 @@ export class TeamService {
   }
 
   /** 同步跑成员并保证执行结束后注销 AbortController。 */
-  private async runMemberWithAbort(input: SpawnTeammateInput, context: 'fresh' | 'fork', kind: 'temp' | 'seat'): Promise<string> {
+  private async runMemberWithAbort(
+    input: SpawnTeammateInput,
+    context: 'fresh' | 'fork',
+    kind: 'temp' | 'seat',
+    memberId: string,
+  ): Promise<string> {
     const controller = this.beginMemberRun(input.name)
     try {
-      return await this.runMember(input, context, kind, controller.signal)
+      return await this.runMember(input, context, kind, memberId, controller.signal)
     } finally {
       this.memberAborts.delete(input.name)
     }
@@ -631,7 +669,13 @@ export class TeamService {
   }
 
   /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed（**中断不落 failed**）。 */
-  private async runMember(input: SpawnTeammateInput, context: 'fresh' | 'fork', kind: 'temp' | 'seat', signal?: AbortSignal): Promise<string> {
+  private async runMember(
+    input: SpawnTeammateInput,
+    context: 'fresh' | 'fork',
+    kind: 'temp' | 'seat',
+    memberId: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
     try {
       // 显式按位传参——**不能**用「条件展开数组」拼参数：模型缺省时会少一位，
       // 让 signal 落到 model 位（中断信号静默丢失）。
@@ -642,7 +686,7 @@ export class TeamService {
         throw new Error('初始 prompt 未落进成员会话（磁盘读不回）')
       }
       await this.serialize(() =>
-        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'active' } }),
+        this.append({ type: 'team/member', teamId: this.teamId, member: { id: memberId, name: input.name, context, kind, phase: 'active' } }),
       )
       return reply
     } catch (error) {
@@ -652,7 +696,7 @@ export class TeamService {
         throw new TeamError(`team: 成员 "${input.name}" 已被中断`, 'TEAM_MEMBER_INTERRUPTED')
       }
       await this.serialize(() =>
-        this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'failed' } }),
+        this.append({ type: 'team/member', teamId: this.teamId, member: { id: memberId, name: input.name, context, kind, phase: 'failed' } }),
       )
       throw new TeamError(
         `team: 成员 "${input.name}" 启动失败：${error instanceof Error ? error.message : String(error)}`,
@@ -675,9 +719,17 @@ export class TeamService {
   async wakeMember(input: { name: string; prompt: string; background?: boolean }): Promise<SpawnOutcome> {
     // ── 临界区（串行）：校验 + 标记运行 + 消费未读 —— 短、互斥 ──
     // 与 spawnTeammate 同构：**执行放段外**，否则后台分支仍会被串行段阻塞（Lead 照样等）。
-    const { context, prompt, kind } = await this.serialize(async () => {
-      const m = this.log.state.team.members.find((x) => x.name === input.name)
-      if (!m) throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
+    const { context, prompt, kind, id: memberId } = await this.serialize(async () => {
+      // 按名找**当前活跃**记录（同名可能有历史 released 墓碑；身份 id 随之带回）
+      const m = this.currentMemberByName(input.name)
+      if (!m) {
+        // 没有活跃记录：要么从未存在，要么已 released（散伙是终态）——后者给更准确的错因
+        const tombstone = this.log.state.team.members.find((x) => x.name === input.name)
+        if (tombstone) {
+          throw new TeamError(`team: 成员 "${input.name}" 已释放（散伙），不可唤醒`, 'TEAM_MEMBER_NOT_WAKEABLE')
+        }
+        throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
+      }
       if (m.phase === 'failed' || m.phase === 'released') {
         // failed：启动失败过（名字仍占，不可唤醒）；released：已散伙（终态墓碑）
         const why = m.phase === 'failed' ? '启动失败过' : '已释放（散伙）'
@@ -699,6 +751,7 @@ export class TeamService {
       return {
         context: m.context,
         kind: m.kind,
+        id: m.id, // 唤醒**复用同一身份**（同一 peer 会话）——不是新建成员
         prompt:
           unread.length > 0
             ? `${input.prompt}\n\n（以下是发给你但尚未处理的消息）\n${unread.map((x) => `- 来自 ${x.senderName}：${x.content}`).join('\n')}`
@@ -711,12 +764,12 @@ export class TeamService {
       const controller = this.beginMemberRun(input.name)
       this.trackBackground(
         input.name,
-        () => this.runMember({ name: input.name, prompt }, context, kind, controller.signal),
+        () => this.runMember({ name: input.name, prompt }, context, kind, memberId, controller.signal),
         controller.signal,
       )
       return { name: input.name, background: true }
     }
-    return this.runMemberWithAbort({ name: input.name, prompt }, context, kind)
+    return this.runMemberWithAbort({ name: input.name, prompt }, context, kind, memberId)
   }
 
   /**
@@ -735,23 +788,24 @@ export class TeamService {
     if (input.caller !== LEAD_NAME) {
       throw new TeamError('team: 只有 Team Lead 能释放成员', 'TEAM_LEAD_REQUIRED')
     }
-    const m = this.log.state.team.members.find((x) => x.name === input.name)
-    if (m === undefined || m.phase === 'released') {
+    const m = this.currentMemberByName(input.name)
+    if (m === undefined) {
       throw new TeamError(`team: 未知成员 "${input.name}"（或已释放）`, 'TEAM_UNKNOWN_MEMBER')
     }
     if (this.running.has(input.name)) {
       throw new TeamError(`team: 成员 "${input.name}" 正在运行，不可释放`, 'TEAM_MEMBER_RUNNING')
     }
+    // 落墓碑须带**该身份 id**：同名可能有历史墓碑，不带 id 会释放错人（决策 20）。
     await this.append({
       type: 'team/member',
       teamId: this.teamId,
-      member: { name: m.name, context: m.context, kind: m.kind, phase: 'released' },
+      member: { id: m.id, name: m.name, context: m.context, kind: m.kind, phase: 'released' },
     })
   }
 
   // ── mailbox ─────────────────────────────────────────────
 
-  getMessages(): readonly { id: string; senderName: string; targetName: string; content: string }[] {
+  getMessages(): readonly TeamMessage[] {
     return this.log.state.team.messages
   }
 
@@ -781,15 +835,20 @@ export class TeamService {
    *
    * 不含该成员自己发出的（那是「已发送」不是收件箱）；按名精确匹配 target。
    */
-  getInbox(name: string): readonly { id: string; senderName: string; targetName: string; content: string }[] {
-    return this.log.state.team.messages
-      .filter((m) => m.targetName === name)
-      .slice(this.inboxCursorOf(name))
+  getInbox(name: string): readonly TeamMessage[] {
+    const id = this.memberIdOf(name)
+    if (id === undefined) return [] // 未知/已散伙 → 无收件箱（不按名字兜底：那正是「同名串味」的来源）
+    return this.messagesTo(id).slice(this.inboxCursorOf(id))
   }
 
-  /** 该成员的收件箱已读游标（已消费前缀长度——由 `team/inbox-read` 事件推进，进程崩了可恢复）。 */
-  private inboxCursorOf(name: string): number {
-    return this.log.state.team.inboxCursors.get(name) ?? 0
+  /** 按**身份 id** 取发给它的消息（决策 20：按 id 而非名字，防同名读者读到前任的消息）。 */
+  private messagesTo(id: string): readonly TeamMessage[] {
+    return this.log.state.team.messages.filter((m) => m.targetId === id)
+  }
+
+  /** 该**身份**的收件箱已读游标（已消费前缀长度——由 `team/inbox-read` 事件推进，进程崩了可恢复）。 */
+  private inboxCursorOf(memberId: string): number {
+    return this.log.state.team.inboxCursors.get(memberId) ?? 0
   }
 
   /**
@@ -797,16 +856,18 @@ export class TeamService {
    *
    * 为什么需要：此前 `getInbox` 每次返回**全量历史**（无消费语义）——成员每轮
    * `read_messages` 都会重读所有旧消息 → context 膨胀 + 可能重复执行同一指令（审计 A3）。
-   * 游标落日志（`team/inbox-read`），故跨进程恢复仍生效。
+   * 游标落日志（`team/inbox-read`）且**按身份 id** 记（决策 20），故跨进程恢复 + 同名复用都正确。
    */
   markInboxRead(name: string): Promise<void> {
     return this.serialize(() => this.markInboxReadInner(name))
   }
 
   private async markInboxReadInner(name: string): Promise<void> {
-    const cursor = this.log.state.team.messages.filter((m) => m.targetName === name).length
-    if (cursor === this.inboxCursorOf(name)) return // 无新消息，不落冗余事件
-    await this.append({ type: 'team/inbox-read', teamId: this.teamId, member: name, cursor })
+    const id = this.memberIdOf(name)
+    if (id === undefined) return
+    const cursor = this.messagesTo(id).length
+    if (cursor === this.inboxCursorOf(id)) return // 无新消息，不落冗余事件
+    await this.append({ type: 'team/inbox-read', teamId: this.teamId, memberId: id, cursor })
   }
 
   /** 对等发消息（任意成员↔任意成员；Lead 是合法 target）。 */
@@ -825,10 +886,18 @@ export class TeamService {
       throw new TeamError(`team: 未知目标 "${input.target}"`, 'TEAM_UNKNOWN_TARGET')
     }
     const id = this.nextMessageId()
+    // 身份 id 一起落（决策 20）：名字可重用，寻址/审计以 id 为准；名字仅作展示标签。
     await this.append({
       type: 'team/message',
       teamId: this.teamId,
-      message: { id, senderName: input.caller, targetName: input.target, content: input.content },
+      message: {
+        id,
+        senderId: this.memberIdOf(input.caller)!,
+        senderName: input.caller,
+        targetId: this.memberIdOf(input.target)!,
+        targetName: input.target,
+        content: input.content,
+      },
     })
     // **如实报告投递结果**（审计 A3）：消息已入日志永不丢，但若目标当前不在运行，
     // 它不会被消费——必须让调用方知道，而不是一律回「已发送」。
