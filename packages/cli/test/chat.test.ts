@@ -114,6 +114,11 @@ describe('chatLoop 多轮交互', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '改好了' } }],
       }), { status: 200 }))
+      // 兜底（非 Once）：完成契约会因「改了 .env 但没跑验证」追加提醒轮次——兜底响应让 run 能收敛。
+      // 每次新建 Response（Body 只能读一次，复用同一个会报 "Body has already been read"）。
+      .mockImplementation(async () => new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '改好了' } }],
+      }), { status: 200 }))
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
 
     const confirm = vi.fn(async (_q: string) => true) // 用户 y 放行

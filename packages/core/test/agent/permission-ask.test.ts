@@ -60,6 +60,9 @@ async function runWithAsk(opts: { dir: string; askUser?: (q: string) => Promise<
   const reply = await new AgentRunner().run({
     prompt: '写 .env', sessionId: 's', logFile,
     llm, decision, tools: [writeFileTool], askUser,
+    // 本用例只测权限 ask 通道；完成契约（改文件须验证）有自己的 E2E（goal-completion.test.ts）——
+    // 否则提醒轮次会把这里的两次响应序列耗光。
+    requireVerifiedCompletion: false,
   })
   await decision.fiber.dispose()
   let envWritten = false

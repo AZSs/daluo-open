@@ -38,7 +38,7 @@
 - **深度锚点**：sirius 的 goal/plan 能力——agent 收到目标不是一问一答，是拆解成多步执行到完成。锚点 = 从「单轮生成」到「目标驱动的多步循环」。——**层1 达成**（agent 无引导时自主运行项目真实测试验证，见 spec/a2-plan-goal.md）。
 - **子能力**：
   - ✅ A2a 层1：系统指引（request-step `AGENT_SYSTEM_PROMPT`——agent 改后查找运行项目真实测试；探测三阶段验证）
-  - ✅ A2b 显式完成机制（2026-09-12：`completion-guard` step——有活跃目标时文本出口不再等于完成，须显式 `goal update status=completed`/`blocked`；有界提醒后如实收尾。见 spec/a2-plan-goal.md A2b ）
+  - ✅ A2b 显式完成机制（2026-09-12：`completion-guard` step——有活跃目标时文本出口不再等于完成，须显式 `goal update status=completed`/`blocked`；有界提醒后如实收尾。2026-09-13 增**验证核验**：改过非文档文件须有一次成功通过的验证命令，否则如实 `stopReason:'verification-missing'`。见 spec/a2-plan-goal.md A2b / A2b-2）
   - ⬜ A2c textLoop/overflow 自愈此刻有真实触发源（多步执行产生连续重复）——接真实循环
 - **完成判据**：真实跑「给定一个多文件功能 → agent 自主拆多步 → 完成且测试过」。
 - **自审**：subagent 对照 dsh goal 投影语义审——goal 是否真实驱动循环（非 append 事件壳）。**A2b 后此项已成立**：`completion-guard` 真读 `state.goal.status` 决定游标走向（活跃目标 → 回归 request），不再是纯投影壳。
