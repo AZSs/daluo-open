@@ -594,12 +594,12 @@ describe('id 分配单调不回收（审计 P10/M3）', () => {
     await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     const append = makeAnnotator(log)
     await append({
-      type: 'team/message',
+      type: 'team/message/queued',
       teamId: 's1',
       message: { id: 'msg-3', senderId: 'lead', senderName: 'lead', targetId: 'mem-1', targetName: 'a', content: '历史' },
     })
     await append({
-      type: 'team/message',
+      type: 'team/message/queued',
       teamId: 's1',
       message: { id: 'msg-9', senderId: 'lead', senderName: 'lead', targetId: 'mem-1', targetName: 'a', content: '高号' },
     })
@@ -685,18 +685,18 @@ describe('context 语义（审计 A5：原 provider 名不副实 + 无实现）'
 })
 
 describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', () => {
-  it('目标不在运行 → 仍收下消息，但**如实标注**未投递（不谎报）', async () => {
+  it('目标不在运行 → 仍**入队**（不丢），但不谎报投递（对齐 dsh：只有 queued）', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'w', prompt: 'p' }) // w 跑完了 = 不在运行
     const r = await svc.sendMessage({ caller: 'lead', target: 'w', content: '再改一处' })
-    // 消息仍入日志（不丢），但结果如实说"未投递，成员不在运行"
-    expect(r.delivered).toBe(false)
-    expect(r.delivered === false ? r.reason : '').toMatch(/不在运行|未投递/)
+    // 发表面恒为 queued（daluo 无 live steer，不谎报 accepted）；targetRunning 只是观察
+    expect(r.status).toBe('queued')
+    expect(r.targetRunning).toBe(false)
     // 消息确实落盘了（不静默丢弃）
     expect(svc.getMessages().map((m) => m.content)).toEqual(['再改一处'])
   })
 
-  it('成员在运行中 → 投递成功（delivered=true）', async () => {
+  it('成员在运行中 → 仍是 queued（投递凭证由目标消费时写 delivered，不是发送时）', async () => {
     // 确定性等待（不用 setTimeout——那会让测试在并发全量跑时飘）：
     // spawnPeer 内部发信号，表示「成员已进入运行态」，此时再发消息。
     let entered!: () => void
@@ -717,13 +717,14 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     await running // 确定性同步点：成员确已进入运行态
 
     const sent = await svc.sendMessage({ caller: 'lead', target: 'busy', content: '中途改方向' })
-    expect(sent.delivered).toBe(true)
+    expect(sent.status).toBe('queued') // 不谎报 accepted
+    expect(sent.targetRunning).toBe(true) // 进程内观察：它在跑
 
     release()
     await spawnPromise
   })
 
-  it('getInbox 有已读游标：读过的不再重复返回（防 context 膨胀/重复执行）', async () => {
+  it('getInbox 按「已投递」过滤：读过的不再重复返回（防 context 膨胀/重复执行）', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '第一条' })
@@ -732,7 +733,7 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     // 第一次读：全部
     expect(svc.getInbox('a').map((m) => m.content)).toEqual(['第一条', '第二条'])
     // 标记已读后（游标推进到末尾）
-    await svc.markInboxRead('a')
+    await svc.markInboxDelivered('a')
     // 再读：空（不重复返回已读的）
     expect(svc.getInbox('a')).toEqual([])
 
@@ -747,7 +748,7 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     await svc.spawnTeammate({ name: 'b', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '给 a' })
     await svc.sendMessage({ caller: 'lead', target: 'b', content: '给 b' })
-    await svc.markInboxRead('a')
+    await svc.markInboxDelivered('a')
     expect(svc.getInbox('a')).toEqual([])
     expect(svc.getInbox('b').map((m) => m.content)).toEqual(['给 b'])
   })
@@ -756,7 +757,7 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     const { log, svc } = await service()
     await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '旧的' })
-    await svc.markInboxRead('a')
+    await svc.markInboxDelivered('a')
     // 重建服务（同一 log）
     const rebuilt = new TeamService(log, { spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) })
     expect(rebuilt.getInbox('a')).toEqual([])
@@ -1564,7 +1565,7 @@ describe('成员身份 id（决策 20：名字可重用，身份不可重用）'
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'w', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'w', content: 'm1' })
-    await svc.markInboxRead('w') // 前任已读
+    await svc.markInboxDelivered('w') // 前任已读
     expect(svc.getMemberView('w')!.unread).toBe(0)
     await svc.dismissMember({ caller: 'lead', name: 'w' })
     await svc.spawnTeammate({ name: 'w', prompt: 'p2' })
@@ -1690,5 +1691,53 @@ describe('成员 description 落快照（对齐 dsh roster.ts:258）', () => {
     const view = svc.getMemberView('bad')!
     expect(view.description).toBe('审查员')
     expect(view.error).toMatch(/boom/)
+  })
+})
+
+describe('消息双事件（决策 27：queued 入队 + delivered 投递确认）', () => {
+  it('发送 → 落 `team/message/queued`（durable 入队，先于任何投递尝试）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: 'm' })
+    const types = log.snapshot().map((e) => e.type)
+    expect(types).toContain('team/message/queued')
+    expect(types).not.toContain('team/message') // 旧单事件已废
+  })
+
+  it('**目标消费时**才写 delivered（不是发送时）——pending = queued − delivered', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: 'm1' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: 'm2' })
+    // 未读 = 2（发送不产生 delivered）
+    expect(svc.getInbox('a')).toHaveLength(2)
+    await svc.markInboxDelivered('a')
+    expect(log.snapshot().filter((e) => e.type === 'team/message/delivered')).toHaveLength(2) // 逐条确认
+    // 全部投递后 → 待收清空；再发一条 → 只这一条
+    expect(svc.getInbox('a')).toHaveLength(0)
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: 'm3' })
+    expect(svc.getInbox('a').map((m) => m.content)).toEqual(['m3'])
+  })
+
+  it('唤醒时并入未读 → 同时记为已投递（否则永远滞留）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: '待办' })
+    await svc.wakeMember({ name: 'a', prompt: '继续' })
+    expect(svc.getInbox('a')).toHaveLength(0) // 已并入 prompt → 已投递
+    expect(log.snapshot().some((e) => e.type === 'team/message/delivered')).toBe(true)
+  })
+
+  it('**待收上限**（对齐 dsh maxPendingMessagesPerMember=64 / TEAM_MAILBOX_FULL）', async () => {
+    const { svc } = await service({ maxPendingMessagesPerMember: 2 })
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: 'm1' })
+    await svc.sendMessage({ caller: 'lead', target: 'a', content: 'm2' })
+    await expect(svc.sendMessage({ caller: 'lead', target: 'a', content: 'm3' })).rejects.toMatchObject({
+      code: 'TEAM_MAILBOX_FULL',
+    })
+    // 消费后可再发（上限按**待收**算，不是累计）
+    await svc.markInboxDelivered('a')
+    await expect(svc.sendMessage({ caller: 'lead', target: 'a', content: 'm4' })).resolves.toBeDefined()
   })
 })

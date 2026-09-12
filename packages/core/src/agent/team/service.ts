@@ -20,6 +20,11 @@ export interface TeamConfig {
   /** **临时成员**上限（spec 决策 0：released 的不占）。 */
   maxMembers: number
   /**
+   * 每个成员的**待收消息上限**（对齐 dsh `maxPendingMessagesPerMember`，缺省 64 / `TEAM_MAILBOX_FULL`）。
+   * 目标长期不读而发送方狂发 → 收件箱会变成 context 炸弹，故在写入侧挡。
+   */
+  maxPendingMessagesPerMember: number
+  /**
    * **议会席位**上限（独立配额，用户定 A 方案）。
    *
    * 为什么独立：席位是**长期资源承诺**（常驻、可积累上下文），临时员工是**按需消耗**
@@ -29,7 +34,7 @@ export interface TeamConfig {
   maxTasks: number
 }
 
-export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, councilSeats: 8, maxTasks: 256 }
+export const TEAM_DEFAULTS: TeamConfig = { maxMembers: 8, councilSeats: 8, maxTasks: 256, maxPendingMessagesPerMember: 64 }
 
 /**
  * 配置边界校验（对齐 dsh `index.ts:51-56` 的 `positiveLimit`）。
@@ -172,10 +177,19 @@ export interface MemberView {
   error?: string
 }
 
-/** 发消息结果——**如实**反映投递状态（审计 A3：此前一律谎报成功）。 */
-export type SendResult =
-  | { id: string; delivered: true }
-  | { id: string; delivered: false; reason: string }
+/**
+ * 发消息结果（对齐 dsh `{ messageId, status: 'accepted' | 'queued' }`，但**只保留诚实的部分**）。
+ *
+ * dsh 的 `accepted` = 目标会话当场记下了（live steer / 冷恢复确认）；daluo **没有 mid-turn steer**，
+ * 发送时目标不可能当场收到，故 status 恒为 `queued`（durable 入队）。
+ * `targetRunning` 是**进程内观察**（目标此刻是否在跑），供调用方判断「要不要等/唤醒」——
+ * **不是投递凭证**（审计 A3 的教训：不报告未发生的事）。
+ */
+export interface SendResult {
+  id: string
+  status: 'queued'
+  targetRunning: boolean
+}
 
 type Member = { id: string; name: string; description: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }
 type Task = { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
@@ -353,6 +367,10 @@ export class TeamService {
       maxMembers: positiveLimit('maxMembers', opts.maxMembers ?? TEAM_DEFAULTS.maxMembers),
       councilSeats: positiveLimit('councilSeats', opts.councilSeats ?? TEAM_DEFAULTS.councilSeats),
       maxTasks: positiveLimit('maxTasks', opts.maxTasks ?? TEAM_DEFAULTS.maxTasks),
+      maxPendingMessagesPerMember: positiveLimit(
+        'maxPendingMessagesPerMember',
+        opts.maxPendingMessagesPerMember ?? TEAM_DEFAULTS.maxPendingMessagesPerMember,
+      ),
     }
     this.spawnPeer = opts.spawnPeer
     this.appendEvent = opts.appendEvent
@@ -773,7 +791,7 @@ export class TeamService {
       this.running.add(input.name) // 段内标记，防并发重复唤醒
       // 未读消息并入 prompt（不丢协作上下文）——必须在推进游标**之前**取快照
       const unread = this.getInbox(input.name)
-      if (unread.length > 0) await this.markInboxReadInner(input.name) // 已并入 → 记为已消费
+      if (unread.length > 0) await this.markInboxDeliveredInner(input.name) // 已并入 → 记为已投递（目标已收到）
       return {
         context: m.context,
         kind: m.kind,
@@ -854,47 +872,40 @@ export class TeamService {
   }
 
   /**
-   * 收件箱：**发给该成员**的消息（按落日志顺序 FIFO）。
+   * 收件箱（**待收 = 已入队 − 已投递**，对齐 dsh `mailbox.ts:92`）。
    *
-   * 补 mailbox 的读取侧——此前只有 `sendMessage`（写）与 `getMessages`（全量 API），
-   * 模型面上**没有任何工具能读消息**，导致「协同消息只写不读」：成员发的消息 Lead 看不到，
-   * 对等 mailbox 退化成单向广播。本方法供 `read_messages` 工具消费。
-   *
-   * 不含该成员自己发出的（那是「已发送」不是收件箱）；按名精确匹配 target。
+   * 补 mailbox 的读取侧——此前只有写侧，模型面上没有任何工具能读消息，对等 mailbox 退化成广播。
+   * 不含该成员自己发出的（那是「已发送」）；按**身份 id** 过滤（决策 20，防同名串味）。
    */
   getInbox(name: string): readonly TeamMessage[] {
     const id = this.memberIdOf(name)
     if (id === undefined) return [] // 未知/已散伙 → 无收件箱（不按名字兜底：那正是「同名串味」的来源）
-    return this.messagesTo(id).slice(this.inboxCursorOf(id))
+    return this.pendingFor(id)
   }
 
-  /** 按**身份 id** 取发给它的消息（决策 20：按 id 而非名字，防同名读者读到前任的消息）。 */
-  private messagesTo(id: string): readonly TeamMessage[] {
-    return this.log.state.team.messages.filter((m) => m.targetId === id)
-  }
-
-  /** 该**身份**的收件箱已读游标（已消费前缀长度——由 `team/inbox-read` 事件推进，进程崩了可恢复）。 */
-  private inboxCursorOf(memberId: string): number {
-    return this.log.state.team.inboxCursors.get(memberId) ?? 0
+  /** 按**身份 id** 取发给它、且**尚未投递确认**的消息（决策 20/27）。 */
+  private pendingFor(id: string): readonly TeamMessage[] {
+    const { messages, delivered } = this.log.state.team
+    return messages.filter((m) => m.targetId === id && !delivered.has(m.id))
   }
 
   /**
-   * 把该成员的收件箱标记为已读（游标推进到当前末尾）。
+   * 记录这些消息**已被目标消费**（写 `team/message/delivered`，逐条）。
    *
-   * 为什么需要：此前 `getInbox` 每次返回**全量历史**（无消费语义）——成员每轮
-   * `read_messages` 都会重读所有旧消息 → context 膨胀 + 可能重复执行同一指令（审计 A3）。
-   * 游标落日志（`team/inbox-read`）且**按身份 id** 记（决策 20），故跨进程恢复 + 同名复用都正确。
+   * 语义对齐 dsh：**delivered ⟺ 目标已收到**，而非「发送方以为发出去了」。dsh 的触发点是
+   * live steer / 冷恢复读回；daluo 没有 mid-turn steer，故触发点是目标**真正读它**时
+   * （`read_messages` 或唤醒时并入 prompt）——比「按游标推进前缀」更精确（部分消费/乱序都不失真）。
    */
-  markInboxRead(name: string): Promise<void> {
-    return this.serialize(() => this.markInboxReadInner(name))
+  markInboxDelivered(name: string): Promise<void> {
+    return this.serialize(() => this.markInboxDeliveredInner(name))
   }
 
-  private async markInboxReadInner(name: string): Promise<void> {
+  private async markInboxDeliveredInner(name: string): Promise<void> {
     const id = this.memberIdOf(name)
     if (id === undefined) return
-    const cursor = this.messagesTo(id).length
-    if (cursor === this.inboxCursorOf(id)) return // 无新消息，不落冗余事件
-    await this.append({ type: 'team/inbox-read', teamId: this.teamId, memberId: id, cursor })
+    for (const message of this.pendingFor(id)) {
+      await this.append({ type: 'team/message/delivered', teamId: this.teamId, messageId: message.id, targetId: id })
+    }
   }
 
   /** 对等发消息（任意成员↔任意成员；Lead 是合法 target）。 */
@@ -912,26 +923,35 @@ export class TeamService {
     if (!this.isMember(input.target)) {
       throw new TeamError(`team: 未知目标 "${input.target}"`, 'TEAM_UNKNOWN_TARGET')
     }
+    const targetId = this.memberIdOf(input.target)!
+    // 待收上限（对齐 dsh `mailbox.ts:123-129` 的 maxPendingMessagesPerMember / TEAM_MAILBOX_FULL）：
+    // 目标长期不读而发送方狂发，会把它的收件箱堆成 context 炸弹——在写入侧就挡住。
+    const pending = this.pendingFor(targetId).length
+    if (pending >= this.config.maxPendingMessagesPerMember) {
+      throw new TeamError(
+        `team: 成员 "${input.target}" 待收消息已达上限 ${this.config.maxPendingMessagesPerMember}（TEAM_MAILBOX_FULL）`,
+        'TEAM_MAILBOX_FULL',
+      )
+    }
     const id = this.nextMessageId()
+    // **入队**（durable，先于任何投递尝试）：消息是协作真相，投递失败也不能丢。
     // 身份 id 一起落（决策 20）：名字可重用，寻址/审计以 id 为准；名字仅作展示标签。
     await this.append({
-      type: 'team/message',
+      type: 'team/message/queued',
       teamId: this.teamId,
       message: {
         id,
         senderId: this.memberIdOf(input.caller)!,
         senderName: input.caller,
-        targetId: this.memberIdOf(input.target)!,
+        targetId,
         targetName: input.target,
         content: input.content,
       },
     })
-    // **如实报告投递结果**（审计 A3）：消息已入日志永不丢，但若目标当前不在运行，
-    // 它不会被消费——必须让调用方知道，而不是一律回「已发送」。
-    const delivered = this.running.has(input.target)
-    return delivered
-      ? { id, delivered: true }
-      : { id, delivered: false, reason: `成员 "${input.target}" 当前不在运行（消息已入日志，待其下次运行时读到）` }
+    // 投递状态：daluo **没有 live steer**，故发表面恒为 `queued`（durable 入队，等目标读）——
+    // 不谎报 `accepted`（那在 dsh 里意味着目标已收到）。`targetRunning` 只是**进程内观察**，
+    // 供调用方判断「要不要等/唤醒」，不是投递凭证（审计 A3 的教训：不报告未发生的事）。
+    return { id, status: 'queued', targetRunning: this.running.has(input.target) }
   }
 
   // ── task board ──────────────────────────────────────────

@@ -230,7 +230,7 @@
 
 - [x] **修 A3：send_message 谎报成功 + getInbox 无已读游标**（审计实测）
   - ① **谎报**：成员跑完后不在运行，工具仍回「已发送」——消息**永不被消费**（死信）而调用方不知情。修：`sendMessage` 返回 `SendResult`（delivered / delivered:false + reason），消息**始终入日志不丢**，但明确告知「待其下次运行时读到」
-  - ② **无已读游标**：`getInbox` 每次返全量历史 → 成员每轮 `read_messages` 重读全部旧消息（context 膨胀 + **可能重复执行同一指令**）。修：新事件 `team/inbox-read { member, cursor }` + fold 取 max（单调，防游标回退致重复消费）
+  - ② **无已读游标**：`getInbox` 每次返全量历史 → 成员每轮 `read_messages` 重读全部旧消息（context 膨胀 + **可能重复执行同一指令**）。修：新事件 `team/inbox-read { member, cursor }` + fold 取 max（单调，防游标回退致重复消费）——**后由决策 27 的 per-message `delivered` 取代**（诊断不变，解法升级）
   - 运行态（`running`）是**进程内豁免**（原则①）：丢了只让 delivered 判定偏保守，不影响真相
   - 7 用例（service 5 + 契约 2）；`read_messages` 读后自动推进游标
   - **测试竞态修正**：其中一条用 `setTimeout(10)` 等成员进入运行态——全量并发跑时飘过一次。改为**确定性同步**（spawnPeer 内发信号），连跑 5 次稳定
@@ -401,7 +401,14 @@
 - [x] **task id 复用风险（P10）+ 消息 id（M3）** — ✅ 已修：改「已有 id 的**最大编号** + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
   - **口径修正（subagent 探针验证，非盲从审计）**：审计说「墓碑导致 length 回旧值 → id 复用」**不可复现**——fold 保留墓碑，id 空间恒连续，`length+1 === max+1`。真实缺陷在 **`length ≠ max`** 的接缝（他方写入 / 跨版本日志 / 未来裁剪墓碑）：此时 length 派生的 id 会回填旧号段 → `team/task` 被同 id fold **静默覆盖**、`team/message` 被 fold **拒收**（消息永久丢而服务仍报「已送出」）。已在该接缝上构造测试证明
 - [x] **CAS 并发保证弱（V2）** — ✅ 已修 `abee336`：`TeamService.serialize` 串行执行体（临界区在内、执行在外）；并发建任务撞 id / 同 revision 双成功 / 名额绕过 / 造环 全部修
-- [x] **消息投递语义（M1/M2/M13）** — ✅ 部分修 `dfc8b90`：`SendResult` 如实报告投递（不再谎报）+ 已读游标 `team/inbox-read`。**未做**：dsh 的 queued/delivered 两事件 + 目标会话真读回（需成员运行时 steer）
+- [x] **消息投递语义（M1/M2/M13）** — ✅ 已对齐（2026-09-12，spec 决策 27；`dfc8b90` 为前半程）
+  - **两事件**：`team/message/queued`（durable 入队，先于投递尝试；原单事件 `team/message` 改名）+ `team/message/delivered { messageId, targetId }`（**目标真收到**才写）
+  - **pending = queued − delivered** 取代已读游标（`team/inbox-read` 移除）：per-message 确认比「前缀 N」精确（部分消费/乱序都不失真）
+  - **触发点差异（如实记录）**：dsh 的 delivered 来自 live steer / 冷恢复读回；daluo **无 mid-turn steer**（成员回合不可注入），故触发点是目标**真消费**时（`read_messages` / 唤醒并入 prompt）。语义一致：delivered ⟺ 目标已收到
+  - **发送返回** `{ id, status:'queued', targetRunning }`：恒 queued（不谎报 dsh 的 accepted）；`targetRunning` 只是进程内观察，非投递凭证（审计 A3 的诚实性延续）
+  - **待收上限** `maxPendingMessagesPerMember`（缺省 64 → `TEAM_MAILBOX_FULL`，对齐 dsh `mailbox.ts:123-129`）——闭掉 M7 的「per-member pending 队列上限」
+  - 投影层校验：delivered 必须先 queued 且 targetId 相符（对齐 dsh「delivered before queueing」）；重复确认幂等
+  - 测试 +9（service 4 / 契约投影 5）；spec 决策 27 + 决策 10/20 修订
 - [x] **消息 id 派生自长度（M3）** — ✅ 已修（`929b246`）：改「已有 id 的最大编号 + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
 - [x] **成员身份靠名字（R1/M4/M5）** — ✅ 已实现（2026-09-12）：身份 id + 名字只是标签（spec 决策 20）
   - `member.id = mem-<n>`（**单调不回收**）；名字降级为**活跃期唯一**的可重用标签；Lead 保留 id `lead`（不在花名册但可收发）

@@ -69,18 +69,18 @@ describe('team/member 契约与投影', () => {
   })
 })
 
-describe('team/message 契约与投影', () => {
+describe('team/message/queued 契约与投影', () => {
   it('parse 通过 + fold 按序累积（对等：sender 与 target 可以是任意成员）', () => {
     const msg = (id: string, fromId: string, toId: string) =>
-      SessionEvent.parse({ ...base, type: 'team/message', teamId: 's1', message: { id, senderId: fromId, senderName: fromId, targetId: toId, targetName: toId, content: `hi ${toId}` } })
+      SessionEvent.parse({ ...base, type: 'team/message/queued', teamId: 's1', message: { id, senderId: fromId, senderName: fromId, targetId: toId, targetName: toId, content: `hi ${toId}` } })
     const s = foldSession([msg('m1', 'mem-1', 'mem-2'), msg('m2', 'mem-2', 'mem-1')])
     expect(s.team.messages.map((m) => `${m.senderId}->${m.targetId}`)).toEqual(['mem-1->mem-2', 'mem-2->mem-1'])
   })
 
   it('sender/target 的 id 与 name 均非空（缺则 parse 拒）', () => {
     const m = (over: Record<string, unknown>) =>
-      SessionEvent.parse({ ...base, type: 'team/message', teamId: 's1', message: { id: 'm1', senderId: 'mem-1', senderName: 'a', targetId: 'mem-2', targetName: 'b', content: 'c', ...over } })
-    expect(() => SessionEvent.parse({ ...base, type: 'team/message', teamId: 's1', message: { id: 'm1', senderName: 'a', targetName: 'b', content: 'c' } })).toThrow()
+      SessionEvent.parse({ ...base, type: 'team/message/queued', teamId: 's1', message: { id: 'm1', senderId: 'mem-1', senderName: 'a', targetId: 'mem-2', targetName: 'b', content: 'c', ...over } })
+    expect(() => SessionEvent.parse({ ...base, type: 'team/message/queued', teamId: 's1', message: { id: 'm1', senderName: 'a', targetName: 'b', content: 'c' } })).toThrow()
     expect(() => m({ senderName: '' })).toThrow()
     expect(() => m({ targetId: '' })).toThrow()
   })
@@ -117,7 +117,7 @@ describe('team/task 契约与投影', () => {
 
 describe('空会话与既有契约不受影响', () => {
   it('emptySession 有空的 team 态', () => {
-    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], inboxCursors: new Map(), failures: [] })
+    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], delivered: new Set(), failures: [] })
   })
 
   it('team 事件不污染 messages（协作态独立投影）', () => {
@@ -153,28 +153,52 @@ describe('team 事件契约防回归（改名后的字段形态锁定）', () =>
   })
 })
 
-describe('team/inbox-read 契约（已读游标，spec 决策 10/20）', () => {
-  it('合法事件 parse 通过（**memberId** + 非负 cursor）', () => {
+describe('team/message/delivered 契约（投递确认，spec 决策 27）', () => {
+  it('合法事件 parse 通过（messageId + targetId）', () => {
     const e = {
       sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
-      type: 'team/inbox-read', teamId: 's1', memberId: 'mem-1', cursor: 2,
+      type: 'team/message/delivered', teamId: 's1', messageId: 'msg-1', targetId: 'mem-1',
     }
-    expect(SessionEvent.parse(e)).toMatchObject({ type: 'team/inbox-read', cursor: 2 })
+    expect(SessionEvent.parse(e)).toMatchObject({ type: 'team/message/delivered', messageId: 'msg-1' })
   })
 
-  it('游标按**身份 id**记（旧字段名 `member` 已废除 → parse 拒，防按名串味）', () => {
-    expect(() =>
-      SessionEvent.parse({ sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'team/inbox-read', teamId: 's1', member: 'a', cursor: 1 }),
-    ).toThrow()
+  it('messageId / targetId 非空（缺则 parse 拒）', () => {
+    const base = { sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'team/message/delivered', teamId: 's1' }
+    expect(() => SessionEvent.parse({ ...base, targetId: 'mem-1' })).toThrow()
+    expect(() => SessionEvent.parse({ ...base, messageId: 'msg-1' })).toThrow()
+  })
+})
+
+describe('投递确认的投影校验（对齐 dsh：delivered 必须先 queued）', () => {
+  const queued = (id: string, targetId = 'mem-b') =>
+    SessionEvent.parse({ ...base, type: 'team/message/queued', teamId: 's1', message: { id, senderId: 'mem-a', senderName: 'a', targetId, targetName: 'b', content: 'c' } })
+  const delivered = (messageId: string, targetId = 'mem-b') =>
+    SessionEvent.parse({ ...base, type: 'team/message/delivered', teamId: 's1', messageId, targetId })
+
+  it('先入队再确认 → 记入 delivered 集；pending 即 queued − delivered', () => {
+    const s = foldSession([queued('msg-1'), queued('msg-2'), delivered('msg-1')])
+    expect([...s.team.delivered]).toEqual(['msg-1'])
+    expect(s.team.messages).toHaveLength(2)
+    expect(s.team.failures).toEqual([])
   })
 
-  it('负 cursor / 非整数 → 拒（fail loud）', () => {
-    const base = {
-      sessionId: 's1', seq: 1, ts: '2026-09-11T01:00:00.000Z',
-      type: 'team/inbox-read', teamId: 's1', memberId: 'mem-1',
-    }
-    expect(() => SessionEvent.parse({ ...base, cursor: -1 })).toThrow()
-    expect(() => SessionEvent.parse({ ...base, cursor: 1.5 })).toThrow()
+  it('**未入队就确认** → 拒（坏日志，对齐 dsh「delivered before queueing」）', () => {
+    const s = foldSession([delivered('msg-9')])
+    expect(s.team.delivered.size).toBe(0)
+    expect(s.team.failures).toHaveLength(1)
+    expect(s.team.failures[0]).toMatch(/先于入队/)
+  })
+
+  it('确认的 target 与入队不符 → 拒（防张冠李戴）', () => {
+    const s = foldSession([queued('msg-1', 'mem-b'), delivered('msg-1', 'mem-OTHER')])
+    expect(s.team.delivered.size).toBe(0)
+    expect(s.team.failures[0]).toMatch(/目标不符/)
+  })
+
+  it('重复确认 → 幂等（不重复记、不算违规）', () => {
+    const s = foldSession([queued('msg-1'), delivered('msg-1'), delivered('msg-1')])
+    expect([...s.team.delivered]).toEqual(['msg-1'])
+    expect(s.team.failures).toEqual([])
   })
 })
 
@@ -250,7 +274,7 @@ describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染�
 
   it('**消息 id 重复** → 拒（防重放/并发撞号污染收件箱）', () => {
     const msg = (id: string, c: string) =>
-      ev({ type: 'team/message', teamId: 's1', message: { id, senderId: 'mem-a', senderName: 'a', targetId: 'mem-b', targetName: 'b', content: c } })
+      ev({ type: 'team/message/queued', teamId: 's1', message: { id, senderId: 'mem-a', senderName: 'a', targetId: 'mem-b', targetName: 'b', content: c } })
     const s = foldSession([msg('msg-1', 'one'), msg('msg-1', 'two')])
     expect(s.team.messages).toHaveLength(1)
     expect(s.team.messages[0]!.content).toBe('one')

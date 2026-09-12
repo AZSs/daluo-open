@@ -239,10 +239,27 @@ export const TeamMessageSchema = z.object({
   content: z.string(),
 })
 
-export const TeamMessageSendSchema = BaseEventSchema.extend({
-  type: z.literal('team/message'),
+/**
+ * 消息**入队**（对齐 dsh `team/message/queued`）：durable 落盘发生在**投递尝试之前**——
+ * 投递失败也不能丢消息（原则①：消息是协作决策真相）。原 `team/message` 单事件即此语义，改名对齐。
+ */
+export const TeamMessageQueuedSchema = BaseEventSchema.extend({
+  type: z.literal('team/message/queued'),
   teamId: z.string(),
   message: TeamMessageSchema,
+})
+
+/**
+ * 消息**投递确认**（对齐 dsh `team/message/delivered`）：只有**目标会话真记录下这条消息**
+ * 才写这个事件。dsh 的触发点是 live steer 成功或冷恢复读回确认；daluo **没有 mid-turn steer**
+ * （成员的回合不可注入），故对应触发点是目标**消费**该消息时（`read_messages` 或唤醒并入）。
+ * 语义一致：**delivered ⟺ 目标已收到**，而非「发送方以为发出去了」。
+ */
+export const TeamMessageDeliveredSchema = BaseEventSchema.extend({
+  type: z.literal('team/message/delivered'),
+  teamId: z.string(),
+  messageId: z.string().min(1),
+  targetId: z.string().min(1),
 })
 
 /** 消息投影形态（z.infer 单一来源——消费方不重复拼字段）。 */
@@ -288,23 +305,6 @@ export const TeamTaskUpdateSchema = BaseEventSchema.extend({
   task: TeamTaskSchema,
 })
 
-/**
- * team/inbox-read（spec/agent-team.md 决策 10）：成员收件箱的**已读游标**推进。
- *
- * 为什么是事件而非进程内状态：游标决定「哪些消息已被消费」——若只在内存，进程重启后
- * 成员会重读全部历史消息（context 膨胀 + 重复执行同一指令）。落日志则可恢复。
- * `cursor` = 该成员已消费的收件箱前缀长度（单调不减）。
- *
- * 键是 **memberId**（身份）而非名字：名字在 `released` 后可重用，按名记游标会让
- * **新成员**继承前任的已读位置（漏读或重读）。对齐决策 20。
- */
-export const TeamInboxReadSchema = BaseEventSchema.extend({
-  type: z.literal('team/inbox-read'),
-  teamId: z.string(),
-  memberId: z.string().min(1),
-  cursor: z.number().int().nonnegative(),
-})
-
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -320,9 +320,9 @@ export const SessionEvent = z.discriminatedUnion('type', [
   WorkflowStartSchema,
   WorkflowEndSchema,
   TeamMemberCreateSchema,
-  TeamMessageSendSchema,
+  TeamMessageQueuedSchema,
+  TeamMessageDeliveredSchema,
   TeamTaskUpdateSchema,
-  TeamInboxReadSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -344,7 +344,8 @@ export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>
 export type WorkflowStart = z.infer<typeof WorkflowStartSchema>
 export type WorkflowEnd = z.infer<typeof WorkflowEndSchema>
 export type TeamMemberCreate = z.infer<typeof TeamMemberCreateSchema>
-export type TeamMessageSend = z.infer<typeof TeamMessageSendSchema>
+export type TeamMessageQueued = z.infer<typeof TeamMessageQueuedSchema>
+export type TeamMessageDelivered = z.infer<typeof TeamMessageDeliveredSchema>
 export type TeamTask = z.infer<typeof TeamTaskSchema>
 export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 
