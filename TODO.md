@@ -139,7 +139,7 @@
   - **为何不是 runSubagent**：subagent 工具面被收窄且不继承能力（单层防线正建立在「子 run 不 enable」）；peer 是对等成员，必须**保留团队工具面**（否则 mailbox/taskboard 无消费者，Teams 退化成 subagent）→ 旧防线失效，换成显式深度控制
   - `canSpawnTeam(depth) = depth < TEAM_MAX_DEPTH(=1)`；Root/Lead=0 可组队，peer=1 不可
   - **防线是结构性的**：超深时 `spawn_teammate` 根本不注册（模型看不到，非运行期拒绝）；TeamService 的 `TEAM_LEAD_REQUIRED` 为第二道，两道并存
-  - peer 会话**按成员名寻址**（`PEERS_DIR/<name>.jsonl` 非随机 id）——同名 = 同会话，跨 run 续跑回到同态（与 subagent `sub-<uuid>` 一次性的关键差别）。用 tmpdir，不宣称跨进程持久（那是 Out of Scope）
+  - peer 会话**按成员名寻址**（`PEERS_DIR/<项目键>/<name>.jsonl` 非随机 id）——同名 = 同会话，跨 run 续跑回到同态（与 subagent `sub-<uuid>` 一次性的关键差别）。用 tmpdir + 按项目分桶（决策 29），不宣称跨进程持久（那是 Out of Scope）
   - 12 用例 + 变异验证（去掉深度上限 / teamTools=false / 深度不累加 → 各让对应用例转红）；含「输出直接作 T2 `spawnPeer` 缝」的类型层兼容断言（改签名 tsc 报 8 错）
   - `RunInput.teamDepth` 归属 T4（工具层才有消费者），T3 不加空悬字段——避免「留口」
 - [x] **T4 团队工具集（6 个）** — `agent/team/tools.ts` + `agent/team/names.ts`
@@ -313,7 +313,7 @@
   - 上游实读：claudecode `utils/sessionStorage.ts:198-257`（会话+子代理 transcript 都在配置目录的项目路径下、子代理嵌套 `<sessionId>/subagents/`，**不是 tmpdir**）；dsh `session-persistence` root 可配
   - 接缝：`kind` 沿 `spawnPeer` 下传 + 路径由装配方注入（`RunPeerDeps.seatLogFile`）——core 不认识项目目录；`verifyPromptPersisted` 探针也带 kind（否则去错路径读回，会误判 failed）
   - 测试 +6（路径解析/归一化/kind 选择/回落 4 + 议会 E2E「席位真落项目目录且全新实例可 restore」+ 隔离修正）；**顺带修**：council E2E 原先没传 `env.cwd`，席位会写进仓库根 → 已隔离到临时项目目录
-  - [ ] **新发现（独立议题）**：临时成员的落点仍是**全局 tmpdir**（`tmpdir/daluo-peers/<name>.jsonl`，按名寻址）——不同项目的同名成员会撞同一文件（跨项目上下文串味）。席位已因项目级落点免疫；临时成员的跨项目隔离待处理
+  - [x] **新发现（独立议题）→ 已修（决策 29）**：临时成员原落**全局 tmpdir**（`tmpdir/daluo-peers/<name>.jsonl`，按名寻址）——不同项目的同名成员撞同一文件（跨项目上下文串味）。修法：临时成员改落 `PEERS_DIR/<项目键>/<name>.jsonl`（`sha1(resolve(项目目录))` 前 12 hex）——仍在 tmpdir（用完散伙，不往项目里攒垃圾），只按项目分桶；`tempLogFile` 由 runner 注入（与 `seatLogFile` 同构）。测试 +8（分桶路径 7 + `tempLogFile` 注入 1）+ E2E 1（两项目同名成员互不含对方 prompt；去掉分桶实测转红）
 
 ### Council（议会审议，spec/council.md）
 > 定位：**team 之上的编排策略**（席位=成员、辩论=mailbox、否决=任务板），不引入新原语。
