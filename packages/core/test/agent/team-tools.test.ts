@@ -237,13 +237,58 @@ describe('team_task_*', () => {
     expect(text).toContain('写作用域重叠')
   })
 
-  it('set_write_scopes → 更新生效并回显', async () => {
+  it('edit → 改写作用域生效并回显', async () => {
     const { call, service } = await setup()
     await call('team_task_create', { subject: 'a', writeScopes: ['src/a.ts'] })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'set_write_scopes', expectedRevision: 0, writeScopes: ['src/b.ts'] })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, writeScopes: ['src/b.ts'] })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]!.writeScopes).toEqual(['src/b.ts'])
     expect(String(r.kind === 'success' ? r.output : '')).toContain('src/b.ts')
+  })
+
+  it('edit → 改标题；空标题被拒（≤200 且非空白）', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: '旧' })
+    const ok = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, subject: '新' })
+    expect(ok.kind).toBe('success')
+    expect(service.getTaskBoard()[0]!.subject).toBe('新')
+    const bad = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1, subject: '   ' })
+    expect(bad.kind).toBe('error')
+  })
+
+  it('edit 什么都不给 → error（service 的 TEAM_INVALID_ARGUMENT 透出）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a' })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0 })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/至少要给/)
+  })
+
+  it('release → 在办任务退回池子（owner 自己可退）', async () => {
+    const { call, service } = await setup() // caller = Lead
+    await call('team_task_create', { subject: 'a' })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'release', expectedRevision: 1 })
+    expect(r.kind).toBe('success')
+    expect(service.getTaskBoard()[0]).toMatchObject({ status: 'pending' })
+  })
+
+  it('reopen → 已完成打回待办', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: 'a' })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
+    await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 1 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'reopen', expectedRevision: 2 })
+    expect(r.kind).toBe('success')
+    expect(service.getTaskBoard()[0]).toMatchObject({ status: 'pending' })
+  })
+
+  it('**动作集 = dsh 的 8 个**（模型面枚举）', async () => {
+    const { byName } = await setup()
+    const schema = byName.get('team_task_update')!.parameters as { properties: { action: { enum: string[] } } }
+    expect([...schema.properties.action.enum].sort()).toEqual(
+      ['claim', 'release', 'edit', 'set_dependencies', 'complete', 'reopen', 'reassign', 'delete'].sort(),
+    )
   })
 
   it('非法写作用域（绝对路径）→ error 结果（不静默丢弃）', async () => {

@@ -293,9 +293,9 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **契约**：`TeamTaskSchema.writeScopes: string[]`（缺省 `[]`，演进加入——旧事件不带该字段，parse 后视为未声明）。
 
-**工具面**：`team_task_create(writeScopes)` + `team_task_update(action: set_write_scopes)`；告警在 create/update 回包与 `team_task_list` 尾部渲染（**模型面可见**，否则 Lead 看不到风险）。
+**工具面**：`team_task_create(writeScopes)` + `team_task_update(action: edit)`（决策 21 起 `edit` 取代最初的 `set_write_scopes`——对齐 dsh）；告警在 create/update 回包与 `team_task_list` 尾部渲染（**模型面可见**，否则 Lead 看不到风险）。
 
-**比对范围**：只在**活跃**任务（pending / in_progress）两两之间——completed / deleted 的任务不再改文件。`set_write_scopes` 对已完成/已删除任务拒绝（历史不可污染）。
+**比对范围**：只在**活跃**任务（pending / in_progress）两两之间——completed / deleted 的任务不再改文件。（`edit` 对已完成任务不额外设限：对齐 dsh；改 title/作用域不产生副作用，且每次变更都是可审计的新 revision。）
 
 **非法即拒**：写错的作用域报 `TEAM_INVALID_WRITE_SCOPE`，**不静默丢弃**——静默丢等于告警体系静默失效，Lead 以为声明过就安全。`fold` 层独立再校验一次（service 不是唯一写入方：他方进程/手写日志/类型断言都能绕）。
 
@@ -367,6 +367,27 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **契约演进**：`member.id`、`message.senderId/targetId`、`inbox-read.memberId` 均为**必填**（破坏性加字段/改名）。按 `spec/session-event.md` 的演进法则，其适用前提是「该事件已有沉淀日志」——项目未上线，且 peer 会话本就是 tmpdir 临时文件（不宣称跨进程持久），故不适用。**代价**：改动前的旧会话日志无法 restore（fail loud，不静默降级）。
 
+### 21. 任务动作面（对齐 dsh 8 个）
+
+**问题**（审计 T5）：dsh 有 8 个动作，daluo 只有 5 个——缺 `release` / `reopen` / `edit`。
+
+**实读 dsh**（`task-board.ts:126-192`、`types.ts:180-189`）后的对齐：
+
+| 动作 | 语义（dsh） | daluo 实现 |
+|---|---|---|
+| `claim` | 任意 active 成员，须 `pending` 且 `ready` | 同（`TEAM_TASK_NOT_CLAIMABLE` / `TEAM_TASK_BLOCKED`） |
+| `release` | **owner 或 Lead**；须 `in_progress` → `pending` 且**清 owner** | 同（**新增**：此前只有 Lead 专属的 `reassign` 能解除指派，owner 自己退不了活） |
+| `reopen` | owner 或 Lead；须 `completed` → `pending` 且清 owner | 同（返工闭环） |
+| `edit` | owner 或 Lead；`subject`/`description`/`writeScopes` 至少给一项 | 编辑面 = `subject` + `writeScopes`（daluo 暂无 `description` 字段，见下） |
+| `set_dependencies` | owner 或 Lead | 同（环拒） |
+| `complete` | owner 或 Lead；须 `in_progress` | 同（daluo 的 T12 前置：pending 无主不可直接完成） |
+| `reassign` | **仅 Lead**；空 owner → 解除指派；**指派前须 `ready`** | 仅 Lead + 空 owner 解除（已有）；**新增 `ready` 前置**（指派即开工，不可假开工） |
+| `delete` | owner 或 Lead；须无活跃依赖者 | 同（`TEAM_TASK_HAS_DEPENDENTS`） |
+
+**授权三元组**（对齐 dsh）：`claim` 任意成员（且 ready）；其余「owner 或 Lead」；`reassign` 仅 Lead。
+
+**取舍说明**：最初随 writeScopes 一起加的 `set_write_scopes` **删除**——dsh 用 `edit` 覆盖同一件事，两套并存会分叉。`edit` 的 `description` 编辑面**留白**：daluo 的 `TeamTaskSnapshot` 无 `description` 字段（dsh 分 `subject`/`description` 长短两段），补该字段时并入 `edit`，不再新开动作。
+
 ## 工具（核心闭环 12 个）
 
 | 工具 | 语义 | 授权 |
@@ -380,7 +401,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `dismiss_member` | **释放**成员（名字与配额回收；记录留日志可审计） | **仅 Lead** |
 | `wait_agent` | 等后台成员跑完（传 name 等指定 / 不传等任一）；超时返回「仍在运行」 | 任意成员 |
 | `interrupt_agent` | **中断**正在跑的成员（不落 failed、保留 inbox、可再唤醒） | **仅 Lead** |
-| `team_task_update` | CAS 变更（claim/complete/reassign/set_dependencies/set_write_scopes/delete） | owner 或 Lead |
+| `team_task_update` | CAS 变更（**dsh 8 动作**：claim/release/edit/set_dependencies/complete/reopen/reassign/delete） | claim 任意成员（须 ready）；其余 owner 或 Lead；reassign 仅 Lead |
 
 **工具只做三件事**：参数校验 → 调 TeamService → 渲染文本结果。授权 / DAG 环检测 / CAS 全在 service（单一真相）——不在工具层重实现，否则两处规则会分叉。
 
@@ -413,6 +434,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **看板查询**：status/ownerName/ready 过滤 · `ready` 读时派生（不改落盘快照）· limit/offset 分页 + total/hasMore · 缺省 limit 50 防灌爆 · 「无命中」与「板为空」区分告知
 - **成员中断**：仅 Lead · 未在跑拒 · 中断后结果 `interrupted`（与 failed 区分）· **不落 failed**（名字不被永久占用）· **inbox 与已读游标原样**（消息不丢）· 中断后可 `wake_member` 复用
 - **成员身份**：`id` 必填且**单调不回收** · 同名重建（released 后新 id）**进投影不报违规** · 名字活跃期唯一（另一 id 占同名拒）· 同一身份 released 是终态不可复活 · 消息 `senderId/targetId` 在名字重用后仍不失指 · 收件箱与游标按身份隔离（新成员不继承前任）· 唤醒复用同一身份 id · Lead 用保留 id `lead`
+- **任务动作面（8 个）**：release 仅 `in_progress` 可退 + 清 owner（owner 自己可退）· reopen 仅 `completed` 可重开 + 清 owner + 可再 claim · edit 至少给一项（`TEAM_INVALID_ARGUMENT`）+ 改作用域走同一归一化 · reassign 指派被阻塞任务拒（`TEAM_TASK_BLOCKED`）· 动作集恰为 dsh 的 8 个
 - **防递归**：`canSpawnTeam` 边界（0 可 / 1 不可）；超深时 `spawn_teammate` **不注册**（模型看不到，非运行期拒绝）；peer 在深度上限内仍持有数据面工具（mailbox / task board）
 - **peer 可寻址**：peer logFile 由成员名派生（同名 = 同会话，可续写），非随机——跨 run 续跑回到同态
 - **深度不漂**：peer 下传 `teamDepth + 1`；缺省 0 时现有调用方行为不变

@@ -373,7 +373,7 @@
 > **优先级**（按「真实使用会不会踩」排）：
 > - **P1 会踩**：~~`writeScopes`~~ **✅ 已做** · ~~`wait_agent`~~ **✅ 已做**（2026-09-12，两条 P1 清空）
 > - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
-> - **P3 增量**：动作面（`release`/`reopen`/`edit`）· ~~`interrupt_agent`~~ **✅ 已做**
+> - **P3 增量**：~~动作面（`release`/`reopen`/`edit`）~~ **✅ 已做** · ~~`interrupt_agent`~~ **✅ 已做**（2026-09-12，P3 亦清空；仅剩 `provisioning 崩溃对账` 为下一期）
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
 - [x] **投影层零校验（P5/V1）** — ✅ 已修 `6850809`：fold 层独立校验（revision 连续 / 环拒 / phase 跃迁 / 身份不可变 / 消息 id 唯一 / teamId 路由），违规**拒应用 + 记入 failures**（不 throw——保 `current===foldSession(events)` 恒成立）
 - [x] **task id 复用风险（P10）+ 消息 id（M3）** — ✅ 已修：改「已有 id 的**最大编号** + 1」（单调不回收，对齐 dsh `nextTaskNumber`）；id 空间耗尽 fail loud
@@ -395,7 +395,13 @@
 - [ ] **provisioning 发消息约束（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只排除 `failed`/`released`（provisioning 中也能发）
   - **我的判断：暂不做**（已在 spec 记理由）——daluo 的 provisioning 是极短暂瞬时态，且 `sendMessage` 现会**如实报告未投递**（决策 9），谎报问题已解。收紧成「只准 active」会让「成员启动时给它发消息」变成硬错误，而那条消息本可滞留待读
   - **我的判断：暂不做**。daluo 的 provisioning 是**极短暂**的瞬时态（spawn 期间），且 `sendMessage` 现在会**如实报告未投递**（决策 9）——谎报问题已解。收紧成「只准 active」反而会让「成员正在启动时给它发消息」变成硬错误，而那条消息本可滞留待读。**要让 dsh 完全对齐再说**
-- [ ] **动作面缺口（T5）**：dsh 8 个动作（含 `release` / `reopen` / `edit`）；daluo 5 个
+- [x] **动作面缺口（T5）** — ✅ 已实现（2026-09-12，**实读 dsh** `task-board.ts:126-192` + `types.ts:180-189` 后对齐）：动作集 = dsh 的 8 个
+  - 新增 `release`（**owner 自己可退**在办任务→pending 清 owner；此前只有 Lead 专属 reassign 能解除指派）/ `reopen`（completed→pending 清 owner，可再 claim）/ `edit`（owner 或 Lead，`subject`/`writeScopes` 至少给一项）
+  - **删掉自造的 `set_write_scopes`**：dsh 用 `edit` 覆盖同一件事，两套并存会分叉（本次一并迁移测试）
+  - 顺带对齐 dsh `task-board.ts:188`：**reassign 指派被阻塞任务 → 拒**（指派即开工，不可假开工）
+  - 授权三元组对齐 dsh：claim 任意成员（须 ready）/ 其余 owner 或 Lead / reassign 仅 Lead
+  - `edit` 的 `description` 编辑面**留白**：dsh 分 subject(≤200)/description(≤16384) 两段，daluo 无 description 字段——补该字段时并入 `edit`，不新开动作
+  - 测试 +14（service 9 / 工具 6，含 8 动作枚举断言）；spec 决策 21 + 判据同步
 - [x] **`writeScopes` 缺失（T6）** — ✅ 已实现（2026-09-12）：任务级写作用域 + 归一化 + 重叠告警
   - 纯模块 `session/team-write-scope.ts`（零 import，放 session 层避免 fold 反向依赖）：`normalizeWriteScope`（反斜杠→正斜杠 / 去前导 `./` / 去尾 `/`；**拒**绝对路径·盘符·`.`·`..`·空段）+ `scopesOverlap`（路径段前缀：`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）
   - 契约 `TeamTaskSchema.writeScopes: string[]`（缺省 `[]`，演进加入）；fold 投影层**独立再校验**（未归一化/逃逸 → 拒应用 + 记 failures）

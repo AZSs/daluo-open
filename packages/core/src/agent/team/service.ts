@@ -1078,16 +1078,22 @@ export class TeamService {
 
   /**
    * 变更任务（CAS：expectedRevision 必须匹配）。
-   * 授权：claim 任意成员（须 ready）；其余动作仅 owner 或 Lead。
+   * 授权：claim 任意成员（须 ready）；其余动作仅 owner 或 Lead（reassign 仅 Lead）——
+   * 对齐 dsh `task-board.ts:126-192` 的授权三元组。
+   *
+   * 动作集 = dsh 的 8 个（`types.ts:180-189`）：claim / release / edit / set_dependencies /
+   * complete / reopen / reassign / delete。
    */
   updateTask(input: {
     caller: string
     taskId: string
-    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'set_write_scopes' | 'delete'
+    action: 'claim' | 'release' | 'edit' | 'set_dependencies' | 'complete' | 'reopen' | 'reassign' | 'delete'
     expectedRevision: number
     ownerName?: string
     blockedBy?: readonly string[]
     writeScopes?: readonly string[]
+    /** edit 用：改任务标题（dsh 的 edit 还可改 description——daluo 暂无该字段）。 */
+    subject?: string
   }): Promise<void> {
     return this.serialize(() => this.updateTaskInner(input))
   }
@@ -1095,11 +1101,12 @@ export class TeamService {
   private async updateTaskInner(input: {
     caller: string
     taskId: string
-    action: 'claim' | 'complete' | 'reassign' | 'set_dependencies' | 'set_write_scopes' | 'delete'
+    action: 'claim' | 'release' | 'edit' | 'set_dependencies' | 'complete' | 'reopen' | 'reassign' | 'delete'
     expectedRevision: number
     ownerName?: string
     blockedBy?: readonly string[]
     writeScopes?: readonly string[]
+    subject?: string
   }): Promise<void> {
     const current = this.findTask(input.taskId)
     if (current.revision !== input.expectedRevision) {
@@ -1143,9 +1150,59 @@ export class TeamService {
         if (!this.isMember(input.ownerName)) {
           throw new TeamError(`team: reassign 目标未知 "${input.ownerName}"`, 'TEAM_UNKNOWN_MEMBER')
         }
+        // 指派前置：被阻塞的任务不可开工（对齐 dsh `task-board.ts:188`）——reassign 即
+        // 置 in_progress（指派即开工），把干不了的活派出去等于制造假开工。
+        if (!this.taskReady(current)) {
+          throw new TeamError(`team: 任务 "${current.id}" 被未完成的前置任务阻塞，不可指派开工`, 'TEAM_TASK_BLOCKED')
+        }
         next.ownerName = input.ownerName
         // 指派即开工（审计 T10：此前只改 owner 不动 status）——对齐 dsh `task-board.ts:190`
         next.status = 'in_progress'
+        break
+      }
+      case 'release': {
+        // 对齐 dsh `task-board.ts:142-146`：owner 或 Lead 可把**在办**任务退回池子（自解锁）。
+        // 这在 daluo 是新增能力——此前只有 Lead 专属的 reassign 能解除指派，owner 自己退不了。
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        if (current.status !== 'in_progress') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 非 in_progress（${current.status}），不可退回（只有在办任务能 release）`,
+            'TEAM_TASK_INVALID_TRANSITION',
+          )
+        }
+        next.status = 'pending'
+        next.ownerName = undefined
+        break
+      }
+      case 'reopen': {
+        // 对齐 dsh `task-board.ts:171-175`：owner 或 Lead 可把**已完成**任务打回待办（返工）。
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        if (current.status !== 'completed') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 非 completed（${current.status}），不可重开（只有已完成任务能 reopen）`,
+            'TEAM_TASK_INVALID_TRANSITION',
+          )
+        }
+        next.status = 'pending'
+        next.ownerName = undefined
+        break
+      }
+      case 'edit': {
+        // 对齐 dsh `task-board.ts:147-160`：owner 或 Lead 就地改文本/作用域。
+        // dsh 的编辑面是 subject/description/writeScopes；daluo 暂无 description 字段，
+        // 故编辑面 = subject + writeScopes（新增字段后并入这里，不另开动作）。
+        if (!isLead && !isOwner) {
+          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+        }
+        if (input.subject === undefined && input.writeScopes === undefined) {
+          throw new TeamError('team: edit 至少要给 subject 或 writeScopes 之一', 'TEAM_INVALID_ARGUMENT')
+        }
+        if (input.subject !== undefined) next.subject = input.subject
+        if (input.writeScopes !== undefined) next.writeScopes = this.normalizeScopesOrThrow(input.writeScopes)
         break
       }
       case 'set_dependencies': {
@@ -1160,20 +1217,6 @@ export class TeamService {
         }
         next.blockedBy = deps
         this.assertNoCycle(next)
-        break
-      }
-      case 'set_write_scopes': {
-        if (!isLead && !isOwner) {
-          throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
-        }
-        // 已完成/已删除的任务不再改文件，改作用域无意义（且会污染历史告警）
-        if (current.status === 'completed' || current.status === 'deleted') {
-          throw new TeamError(
-            `team: 任务 "${current.id}" 已 ${current.status}，不可再改写作用域`,
-            'TEAM_TASK_INVALID_TRANSITION',
-          )
-        }
-        next.writeScopes = this.normalizeScopesOrThrow(input.writeScopes ?? [])
         break
       }
       case 'delete': {
