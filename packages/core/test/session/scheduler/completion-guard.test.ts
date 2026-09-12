@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../../src/session/event-log.ts'
 import {
+  actionsPerformed,
   activeGoal,
   createCompletionGuardStep,
+  declaredThisRun,
   describeUnconfirmed,
   goalUnconfirmed,
   inspectCompletion,
   inspectVerification,
   isVerificationCommand,
+  runObjective,
   DEFAULT_COMPLETION_NUDGES,
   DEFAULT_VERIFY_PATTERNS,
   type VerificationTools,
@@ -46,6 +49,7 @@ function appenderFor(log: EventLog) {
   }
   return {
     sessionCreated: () => push({ type: 'session/created' }),
+    user: (content: string) => push({ type: 'message/user', content }),
     goal: (status: Goal['status'], objective = '修 bug') => push({ type: 'goal/set', goalId: 'g1', objective, status }),
     planMode: (active: boolean) => push({ type: 'plan/mode', active }),
     toolCall: (toolCallId: string, toolName: string, input: unknown) =>
@@ -187,7 +191,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ goalActive: false, verificationMissing: false })
+      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false })
   })
 })
 
@@ -196,7 +200,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
-      .toEqual({ goalActive: false, verificationMissing: false })
+      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false })
   })
 
   it('两条都不满足 → 同时报（改过文件 + 目标活跃）', async () => {
@@ -204,7 +208,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ goalActive: true, verificationMissing: true })
+      .toEqual({ goalActive: true, verificationMissing: true, declarationMissing: false })
   })
 })
 
@@ -258,12 +262,12 @@ describe('completion-guard step', () => {
     expect(await createCompletionGuardStep({ verification: TOOLS }).run({}, log)).toEqual({ next: 'end', reason: 'no-goal' })
   })
 
-  it('两条都不满足 → 合并提醒（incomplete-unverified）', async () => {
+  it('两条都不满足 → 合并提醒（目标 + 验证）', async () => {
     const { log, a } = await makeLog()
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     const step = createCompletionGuardStep({ verification: TOOLS })
-    expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'incomplete-unverified-nudged-1' })
+    expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'verification-missing-nudged-1' })
     const msg = corrections(log)[0]!
     expect(msg).toContain('status=completed')
     expect(msg).toContain('验证')
@@ -293,7 +297,7 @@ describe('completion-guard step', () => {
     const { log, a } = await makeLog()
     await a.goal('active')
     const step = createCompletionGuardStep({ maxNudges: 0 })
-    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'goal-incomplete-abandoned' })
+    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'incomplete-abandoned' })
     expect(corrections(log)).toHaveLength(0)
   })
 
@@ -304,18 +308,119 @@ describe('completion-guard step', () => {
   })
 })
 
+describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创建目标」绕过）', () => {
+  const ACTIONS = ['edit', 'write_file', 'multiedit', 'bash', 'spawn_teammate']
+
+  it('actionsPerformed / declaredThisRun：按动作与终态事件判定，与模型是否 create goal 无关', async () => {
+    const { log, a } = await makeLog()
+    await a.toolCall('c1', 'edit', { path: '/p/src/a.ts' })
+    expect(actionsPerformed(log.snapshot(), ACTIONS)).toBe(true)
+    expect(declaredThisRun(log.snapshot())).toBe(false)
+    await a.goal('completed')
+    expect(declaredThisRun(log.snapshot())).toBe(true)
+  })
+
+  it('只读动作不算（read_file/grep 不触发声明要求）', async () => {
+    const { log, a } = await makeLog()
+    await a.toolCall('c1', 'read_file', { path: '/p/src/a.ts' })
+    expect(actionsPerformed(log.snapshot(), ACTIONS)).toBe(false)
+  })
+
+  it('runObjective：取本轮第一条非纠正 user 消息（截断 200）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('把 divide 实现好')
+    await a.user('[system 纠正] 忽略我')
+    expect(runObjective(log.snapshot())).toBe('把 divide 实现好')
+    const { log: long, a: a2 } = await makeLog()
+    await a2.user('x'.repeat(300))
+    expect(runObjective(long.snapshot())).toHaveLength(201) // 200 + 省略号
+  })
+
+  it('★ 动过手但没声明完成（且无目标）→ harness 代建目标 + 提醒，而不是放行', async () => {
+    const { log, a } = await makeLog()
+    await a.user('跑一下构建')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    const step = createCompletionGuardStep({ actionTools: ACTIONS })
+    expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'completion-undeclared-nudged-1' })
+    // 目标由 harness 建立（客观来源是本轮 prompt，不是模型自觉）
+    expect(log.state.goal?.status).toBe('active')
+    expect(log.state.goal?.objective).toBe('跑一下构建')
+    expect(log.state.goal?.goalId).toMatch(/^g-auto-/)
+    expect(corrections(log)[0]).toContain('没有显式声明完成')
+  })
+
+  it('★ 本轮显式声明完成 → 放行（不再要求）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('跑一下构建')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    await a.goal('completed')
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'confirmed-completed' })
+  })
+
+  it('★ 本轮声明受阻（blocked）也算表态 → 放行（显式承认没干完，不谎报）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('跑一下构建')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    await a.goal('blocked')
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'confirmed-blocked' })
+  })
+
+  it('只读轮次不要求声明（问答/查看文件是正常回复）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('看下 a.ts')
+    await a.toolCall('c1', 'read_file', { path: '/p/src/a.ts' })
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'no-goal' })
+  })
+
+  it('计划模式中不要求（计划动作不是「完成任务」）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('规划一下')
+    await a.planMode(true)
+    await a.toolCall('c1', 'bash', { command: 'git log' })
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'no-goal' })
+  })
+
+  it('已有活跃目标时不重复代建（沿用模型自己的目标与措辞）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('跑一下构建')
+    await a.goal('active', '模型自设的目标')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    const step = createCompletionGuardStep({ actionTools: ACTIONS })
+    expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'goal-incomplete-nudged-1' })
+    expect(log.state.goal?.objective).toBe('模型自设的目标')
+    expect(log.snapshot().filter((e) => e.type === 'goal/set')).toHaveLength(1)
+  })
+
+  it('未注入 actionTools → 不判动作（既有装配行为不变）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('跑一下构建')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    expect(await createCompletionGuardStep().run({}, log)).toEqual({ next: 'end', reason: 'no-goal' })
+  })
+})
+
 describe('describeUnconfirmed（写进返回文本的说明）', () => {
   it('完成未被确认时点名原因与补救动作', () => {
     const goal: Goal = { goalId: 'g1', objective: '实现 divide', status: 'active' }
-    const text = describeUnconfirmed({ goalActive: true, verificationMissing: true }, goal)
+    const text = describeUnconfirmed({ goalActive: true, verificationMissing: true, declarationMissing: false }, goal)
     expect(text).toContain('实现 divide')
     expect(text).toContain('status=completed')
     expect(text).toContain('完成未被确认')
   })
 
   it('只有验证缺失时也如实说明', () => {
-    const text = describeUnconfirmed({ goalActive: false, verificationMissing: true }, undefined)
+    const text = describeUnconfirmed({ goalActive: false, verificationMissing: true, declarationMissing: false }, undefined)
     expect(text).toContain('未检测到')
     expect(text).toContain('验证')
+  })
+
+  it('动过手却未声明（目标由 harness 代建）也如实说明', () => {
+    const text = describeUnconfirmed({ goalActive: false, verificationMissing: false, declarationMissing: true }, undefined)
+    expect(text).toContain('没有显式声明完成')
+    expect(text).toContain('harness 已代为建立目标')
   })
 })

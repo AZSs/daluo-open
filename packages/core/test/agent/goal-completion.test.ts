@@ -186,16 +186,17 @@ describe('显式完成契约 E2E（goal 活跃期文本出口不算完成）', (
   })
 })
 
-describe('验证核验（A2b 第二条契约：改过代码必须有成功通过的可执行验证）', () => {
+describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不靠模型自觉）', () => {
   const editAndBash = (): Tool[] => [fakeTool('edit', '已写入'), fakeTool('bash', '3 passed 0 failed')]
 
-  it('★ 改完代码不验证就宣布完成 → 被拦下；跑过验证才放行', async () => {
+  it('★ 改完不验证就宣布完成 → 被拦下；补跑验证 + 显式声明才放行', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
-      { content: '改好了' }, // 未验证 → 应被拦
+      { content: '改好了' }, // 未验证、未声明 → 应被拦
       { toolCalls: [call('c2', 'bash', { command: 'npx vitest run' })] },
+      { toolCalls: [call('c3', 'goal', { operation: 'update', status: 'completed' })] },
       { content: '完成：a.ts 已改，验证通过（3 passed 0 failed）' },
     ])
     const decision = new Context()
@@ -203,16 +204,45 @@ describe('验证核验（A2b 第二条契约：改过代码必须有成功通过
       prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(4) // 改动 / 未验证文本 / 验证 / 汇报
-    expect(result.stopReason).toBeUndefined() // 验证通过 → 正常结束
+    expect(fetchMock).toHaveBeenCalledTimes(5) // 改动 / 敷衍文本 / 验证 / 声明 / 汇报
+    expect(result.stopReason).toBeUndefined() // 验证 + 声明都齐 → 正常结束
     expect(result.reply).toBe('完成：a.ts 已改，验证通过（3 passed 0 failed）')
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(1)
-    expect(log.snapshot().some((e) => e.type === 'message/user' && e.content.includes('验证'))).toBe(true)
+    const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
+    const text = msg?.type === 'message/user' ? msg.content : ''
+    expect(text).toContain('验证')
+    expect(text).toContain('显式声明完成')
     await decision.fiber.dispose()
   })
 
-  it('★ 始终不验证 → 有界提醒后如实收尾（stopReason=verification-missing，不谎报完成）', async () => {
+  it('★ 验证过了但没声明完成 → 仍被拦（harness 代建目标，不许悄悄收尾）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
+      { toolCalls: [call('c2', 'bash', { command: 'npm test' })] },
+      { content: '都绿了，收工' }, // 验证过但没声明 → 仍被拦
+      { toolCalls: [call('c3', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '完成：a.ts 已改并验证' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(result.stopReason).toBeUndefined()
+    expect(result.reply).toBe('完成：a.ts 已改并验证')
+    const log = await EventLog.restore(logFile)
+    // 目标由 harness 从本轮 prompt 代建（模型没 create goal，契约照样生效）
+    expect(log.state.goal).toMatchObject({ status: 'completed', objective: '把 a.ts 改一下' })
+    expect(log.state.goal?.goalId).toMatch(/^g-auto-/)
+    expect(correctionCount(log)).toBe(1)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 始终不验证也不声明 → 有界提醒后如实收尾（verification-missing，不谎报完成）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
@@ -235,12 +265,14 @@ describe('验证核验（A2b 第二条契约：改过代码必须有成功通过
     await decision.fiber.dispose()
   })
 
-  it('纯文档改动 → 不要求可执行验证（零打扰）', async () => {
+  it('纯文档改动 → 不要求可执行验证（但仍要声明完成）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'write_file', { path: '/p/README.md', content: '# hi' })] },
       { content: '文档写好了' },
+      { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '完成：README 已补' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
@@ -248,10 +280,13 @@ describe('验证核验（A2b 第二条契约：改过代码必须有成功通过
       tools: [fakeTool('write_file', '已写入'), fakeTool('bash', 'ok')],
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(result.stopReason).toBeUndefined()
     const log = await EventLog.restore(logFile)
-    expect(correctionCount(log)).toBe(0)
+    const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
+    const text = msg?.type === 'message/user' ? msg.content : ''
+    expect(text).toContain('显式声明完成')
+    expect(text).not.toContain('可执行验证') // 文档改动不要求跑验证
     await decision.fiber.dispose()
   })
 
@@ -278,12 +313,14 @@ describe('验证核验（A2b 第二条契约：改过代码必须有成功通过
     await decision.fiber.dispose()
   })
 
-  it('requireVerifiedCompletion:false → 核验关闭（嵌入方自管）', async () => {
+  it('requireVerifiedCompletion:false → 只关验证核验，声明契约仍在', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
-    const { llm, fetchMock } = llmWith([
+    const { llm } = llmWith([
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { content: '改好了' },
+      { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '完成：改好了（未跑验证）' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
@@ -291,8 +328,99 @@ describe('验证核验（A2b 第二条契约：改过代码必须有成功通过
       tools: editAndBash(), requireVerifiedCompletion: false,
     })
 
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
+    const text = msg?.type === 'message/user' ? msg.content : ''
+    expect(text).toContain('显式声明完成')
+    expect(text).not.toContain('可执行验证') // 验证核验已关
+    await decision.fiber.dispose()
+  })
+})
+
+describe('动作 → 必须显式声明完成（A2b-3：不创建目标也绕不过契约）', () => {
+  const bashOnly = (): Tool[] => [fakeTool('bash', 'main.go:12 ok')]
+
+  it('★ 只跑命令不声明完成 → harness 代建目标 + 拦下；声明后才放行', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'npm run build' })] },
+      { content: '构建输出看过了，没问题' }, // 动过手却没声明 → 被拦
+      { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '完成：构建通过' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '看下构建有没有问题', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    expect(log.state.goal).toMatchObject({ status: 'completed', objective: '看下构建有没有问题' })
+    expect(log.state.goal?.goalId).toMatch(/^g-auto-/)
+    expect(correctionCount(log)).toBe(1)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 始终不声明 → 有界提醒后如实收尾（goal-incomplete）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'git log --oneline -3' })] },
+      { content: '看完了' },
+      { content: '真看完了' },
+      { content: '就这样' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '看下最近的提交', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(result.stopReason).toBe('goal-incomplete')
+    expect(result.reply).toContain('完成未被确认')
+    const log = await EventLog.restore(logFile)
+    expect(log.state.goal?.status).toBe('active') // 代建的目标没被完成
+    await decision.fiber.dispose()
+  })
+
+  it('只读轮次（read_file）不需要声明（正常问答，零打扰）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'read_file', { path: '/p/src/a.ts' })] },
+      { content: '这个文件里是 a' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '看下 a.ts', sessionId: 's1', logFile, llm, decision,
+      tools: [{ ...fakeTool('read_file', 'const a = 1'), readOnly: true, fileAccess: { op: 'read' } }],
+    })
+
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(result.reply).toBe('改好了')
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+
+  it('requireGoalCompletion:false → 整条契约关闭（动过手也不要求声明）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'git status' })] },
+      { content: '看完了' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '看下状态', sessionId: 's1', logFile, llm, decision,
+      tools: bashOnly(), requireGoalCompletion: false,
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.reply).toBe('看完了')
     expect(result.stopReason).toBeUndefined()
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(0)

@@ -255,6 +255,9 @@ export class AgentRunner {
         type: 'session/created',
       })
     }
+    // 本轮 run 边界（在 append 用户 prompt **之前**取）：完成契约只看本轮事件——
+    // 含本轮 prompt（guard 据它代建目标）、不含历史轮次（旧账不重算）。
+    const runStartSeq = log.snapshot().length
     // 每轮 append user（seq 续历史末尾）
     await log.append({
       sessionId,
@@ -282,6 +285,9 @@ export class AgentRunner {
         logFile,
         // 子代理预算（spec/budget.md）：缺省 maxTurns 200（对齐 claudecode forkSubagent.ts:65）
         budget: DEFAULT_SUBAGENT_BUDGET,
+        // 嵌套运行不适用「完成声明」契约：子代理的产出是被父运行消费的返回值，不是会话轮次的完成。
+        // 但**验证核验仍继承**（子代理改过代码同样必须有一次成功通过的验证）。
+        requireGoalCompletion: false,
         llm: input.llm,
         decision: input.decision,
         tools,
@@ -341,6 +347,9 @@ export class AgentRunner {
               enableTeam: true, // peer 保留团队工具面
               teamDepth: peerDepth, // = 上一级 +1，超限则 spawn_teammate 不注册
               teamName: name,
+              // 成员是**嵌套运行**：它的产出回给 Lead，完成声明由 Lead 负责（同子代理）。
+              // 验证核验仍继承——成员改过代码同样必须有成功通过的验证（这正是「成员敷衍」的堵口）。
+              requireGoalCompletion: false,
               teamService: service, // ★ 同一实例 → 同一 Root 日志（共享花名册/任务板）
               // ── 装配继承（spec 决策 15 / 审计 A6）──
               // 成员是**对等协作者**，能力面应与 Lead 一致；缺一项都会造成「同一产品内
@@ -473,8 +482,9 @@ export class AgentRunner {
           ...(input.verifyPatterns ? { patterns: input.verifyPatterns } : {}),
         }
       : undefined
-    // 本轮 run 边界（用户的 prompt 刚 append，其 seq = 当前长度）：核验只看本轮，不把历史账算过来
-    const runStartSeq = log.snapshot().length
+    // 非只读工具名（readOnly 元数据，单一来源是工具自身的声明）——动作 → 必须显式声明完成。
+    // 用 registry 的实际装配面推导：模型不 create goal 也绕不过完成契约（A2b-3）。
+    const actionTools = registry.list().filter((t) => !t.readOnly).map((t) => t.name)
     const scheduler = new Scheduler(
       [
         createBudgetGuardStep(),
@@ -482,8 +492,8 @@ export class AgentRunner {
         createToolDispatchStep(),
         detectOverflowStep(),
         compactStep(),
-        // 显式完成契约（spec/a2-plan-goal.md A2b）：仅在有活跃目标 / 有未核验改动时生效
-        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
+        // 显式完成契约（spec/a2-plan-goal.md A2b/A2b-3）：活跃目标 / 未核验改动 / 本轮动过手未声明
+        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
       ],
       BUDGET_GUARD_STEP_ID,
     )
@@ -544,12 +554,13 @@ export class AgentRunner {
           events: log.snapshot().filter((e) => e.seq > runStartSeq),
           goal: log.state.goal,
           planMode: log.state.planMode,
+          actionTools,
           ...(verificationTools ? { verification: verificationTools } : {}),
         })
       : undefined
     const incompleteStop: RunStopReason | undefined = conditions?.verificationMissing
       ? 'verification-missing'
-      : conditions?.goalActive ? 'goal-incomplete' : undefined
+      : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined
     const stopReason: RunStopReason | undefined = budgetStop ?? incompleteStop
     const notice = budgetStop
       ? describeBudgetStop(budgetStop, budgetState!)

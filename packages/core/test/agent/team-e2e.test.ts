@@ -101,6 +101,9 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       llm,
       decision,
       enableTeam: true,
+      // 本用例测「共享 Root 日志」语义（派活/任务板/认领）；完成契约有自己的 E2E
+      // （goal-completion.test.ts）——Lead 派完成员也要显式声明完成，那是另一条判据，会改变调用数。
+      requireGoalCompletion: false,
     })
 
     expect(result.reply).toBe('汇总：task-1 已由 worker 认领')
@@ -397,6 +400,9 @@ describe('peer 装配的**刻意不继承**项（判断，非疏漏）', () => {
     await new AgentRunner().run({
       prompt: '派个成员', sessionId: 'lead_ae', logFile, llm: spyLlm, decision, enableTeam: true,
       autoExtract: { store: store as never },
+      // 本用例用 LLM 调用次数区分「是否继承 autoExtract」——完成契约会引入额外轮次，故关闭
+      //（它的行为由 goal-completion.test.ts 覆盖）。
+      requireGoalCompletion: false,
     })
     // 区分性断言（用 LLM 调用次数，因为 mock 返回的不是记忆 JSON → 提取结果为空）：
     //   4 次 = Lead 首轮 + peer 首轮 + Lead 汇总 + **Lead 的 autoExtract 提取**
