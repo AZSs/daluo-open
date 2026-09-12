@@ -181,6 +181,15 @@ export const WorkflowEndSchema = BaseEventSchema.extend({
  * 名字唯一且不可重用——**仅限未 released 的成员**（释放后名字可重用）。
  */
 export const TeamMemberSchema = z.object({
+  /**
+   * 成员**身份 id**（spec/agent-team.md 决策 20，对齐 dsh 的 live `Agent` 身份 + `senderId/targetId`）。
+   *
+   * **为什么名字不够**：`released` 会**释放名字**（同名可重用）——于是同一名字在不同时期
+   * 指向不同的人，历史消息、收件箱、已读游标全靠名字就会**失指/串味**（新成员读到前任的消息）。
+   * 故身份用单调不回收的 `mem-<n>`，名字退化为**可复用的显示标签**（仅活跃期唯一）。
+   * Lead 的保留 id 是 `lead`（`mem-` 前缀保证不撞）。
+   */
+  id: z.string().min(1),
   name: z.string().min(1),
   /**
    * 成员会话的**上下文来源**（**不是模型供应商**——该字段曾名 `provider`，借用上游
@@ -205,10 +214,15 @@ export const TeamMemberCreateSchema = BaseEventSchema.extend({
 /**
  * team/message（spec/agent-team.md）：**对等**消息投递（任意成员→任意成员）。
  * 落日志而非进程内 registry——消息是协作决策真相，进程崩了必须能恢复（原则①）。
+ *
+ * `senderId`/`targetId` 是**身份**（防名字重用后历史消息失指）；`*Name` 是投递当时的
+ * **显示标签**（便于人读；不承担寻址职责）。
  */
 export const TeamMessageSchema = z.object({
   id: z.string().min(1),
+  senderId: z.string().min(1),
   senderName: z.string().min(1),
+  targetId: z.string().min(1),
   targetName: z.string().min(1),
   content: z.string(),
 })
@@ -218,6 +232,9 @@ export const TeamMessageSendSchema = BaseEventSchema.extend({
   teamId: z.string(),
   message: TeamMessageSchema,
 })
+
+/** 消息投影形态（z.infer 单一来源——消费方不重复拼字段）。 */
+export type TeamMessage = z.infer<typeof TeamMessageSchema>
 
 /**
  * team/task（spec/agent-team.md）：共享任务板条目——**全量快照**（非 delta），
@@ -253,11 +270,14 @@ export const TeamTaskUpdateSchema = BaseEventSchema.extend({
  * 为什么是事件而非进程内状态：游标决定「哪些消息已被消费」——若只在内存，进程重启后
  * 成员会重读全部历史消息（context 膨胀 + 重复执行同一指令）。落日志则可恢复。
  * `cursor` = 该成员已消费的收件箱前缀长度（单调不减）。
+ *
+ * 键是 **memberId**（身份）而非名字：名字在 `released` 后可重用，按名记游标会让
+ * **新成员**继承前任的已读位置（漏读或重读）。对齐决策 20。
  */
 export const TeamInboxReadSchema = BaseEventSchema.extend({
   type: z.literal('team/inbox-read'),
   teamId: z.string(),
-  member: z.string(),
+  memberId: z.string().min(1),
   cursor: z.number().int().nonnegative(),
 })
 

@@ -64,7 +64,7 @@ describe('roster（扁平花名册）', () => {
     const { log, svc, spawned } = await service()
     await svc.spawnTeammate({ name: 'reviewer', prompt: '审查 diff' })
     expect(spawned).toEqual(['reviewer'])
-    expect(log.state.team.members).toEqual([{ name: 'reviewer', context: 'fresh', kind: 'temp', phase: 'active' }])
+    expect(log.state.team.members).toEqual([{ id: 'mem-1', name: 'reviewer', context: 'fresh', kind: 'temp', phase: 'active' }])
   })
 
   it('名字唯一——重复名拒（对齐 dsh「name was already used」）', async () => {
@@ -596,12 +596,12 @@ describe('id 分配单调不回收（审计 P10/M3）', () => {
     await append({
       type: 'team/message',
       teamId: 's1',
-      message: { id: 'msg-3', senderName: 'lead', targetName: 'a', content: '历史' },
+      message: { id: 'msg-3', senderId: 'lead', senderName: 'lead', targetId: 'mem-1', targetName: 'a', content: '历史' },
     })
     await append({
       type: 'team/message',
       teamId: 's1',
-      message: { id: 'msg-9', senderName: 'lead', targetName: 'a', content: '高号' },
+      message: { id: 'msg-9', senderId: 'lead', senderName: 'lead', targetId: 'mem-1', targetName: 'a', content: '高号' },
     })
 
     const r = await svc.sendMessage({ caller: 'lead', target: 'a', content: '新' })
@@ -1444,5 +1444,71 @@ describe('interrupt_agent（中断在跑成员，决策 19）', () => {
     svc.interruptMember({ caller: 'lead', name: 'slow' })
     await waitForBackground(svc, 'slow')
     await expect(svc.wakeMember({ name: 'slow', prompt: '再来一次' })).resolves.toBe('ok')
+  })
+})
+
+describe('成员身份 id（决策 20：名字可重用，身份不可重用）', () => {
+  it('**同名重建不再破投影**（此前 fold 按名建索引 → 新成员被当墓碑复活整条拒收）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: '查bug-1', prompt: 'p1' })
+    await svc.dismissMember({ caller: 'lead', name: '查bug-1' })
+    await svc.spawnTeammate({ name: '查bug-1', prompt: 'p2' })
+    // 新身份进 roster、可见、无投影违规（旧实现在此 roster 为空 + 2 条 failures）
+    expect(log.state.team.failures).toEqual([])
+    expect(svc.getRoster().map((m) => [m.name, m.id, m.phase])).toEqual([['查bug-1', 'mem-2', 'active']])
+    expect(svc.getMemberView('查bug-1')).toMatchObject({ id: 'mem-2', phase: 'active' })
+    // 两个身份都在日志里（append-only 可审计）
+    expect(svc.getAllMembers().map((m) => m.id)).toEqual(['mem-1', 'mem-2'])
+  })
+
+  it('**收件箱按身份隔离**：新成员不继承前任的消息（同名不是同人）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: '给前任的活' })
+    expect(svc.getMemberView('w')!.unread).toBe(1)
+    await svc.dismissMember({ caller: 'lead', name: 'w' })
+    await svc.spawnTeammate({ name: 'w', prompt: 'p2' })
+    // 新身份收件箱为空——前任的消息不会「串味」给新成员
+    expect(svc.getMemberView('w')!.unread).toBe(0)
+  })
+
+  it('**已读游标按身份隔离**：新成员不会继承前任的已读位置', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: 'm1' })
+    await svc.markInboxRead('w') // 前任已读
+    expect(svc.getMemberView('w')!.unread).toBe(0)
+    await svc.dismissMember({ caller: 'lead', name: 'w' })
+    await svc.spawnTeammate({ name: 'w', prompt: 'p2' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: 'm2' })
+    expect(svc.getMemberView('w')!.unread).toBe(1) // 只有发给新身份的那条
+  })
+
+  it('**历史消息不失指**：名字被重用后，旧消息仍指向原身份 id', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: '给 mem-1 的' })
+    await svc.dismissMember({ caller: 'lead', name: 'w' })
+    await svc.spawnTeammate({ name: 'w', prompt: 'p2' })
+    const first = svc.getMessages()[0]!
+    expect(first.targetId).toBe('mem-1') // 身份不变，名字相同也不歧义
+    expect(first.targetName).toBe('w')
+  })
+
+  it('唤醒**复用同一身份**（不新建 id——同一 peer 会话继续）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.wakeMember({ name: 'w', prompt: '再来' })
+    expect(svc.getAllMembers().map((m) => m.id)).toEqual(['mem-1'])
+  })
+
+  it('Lead 的保留身份 id 是 `lead`（消息可来自/发给 Lead）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    await svc.sendMessage({ caller: 'lead', target: 'w', content: 'hi' })
+    await svc.sendMessage({ caller: 'w', target: 'lead', content: 'hi back' })
+    const [toW, toLead] = svc.getMessages()
+    expect(toW).toMatchObject({ senderId: 'lead', targetId: 'mem-1' })
+    expect(toLead).toMatchObject({ senderId: 'mem-1', targetId: 'lead' })
   })
 })

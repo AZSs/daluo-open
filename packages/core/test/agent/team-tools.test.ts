@@ -376,7 +376,7 @@ describe('输入长度上限（审计 V5/T7：此前只判非空，超长可无�
 })
 
 describe('dismiss_member 工具（临时 team 用完就散）', () => {
-  it('释放成员 → 名字与配额回收（同名可重建）', async () => {
+  it('释放成员 → 名字与配额回收（同名可重建，且**在模型面真可见**）', async () => {
     const { call, service } = await setup()
     await call('spawn_teammate', { name: '查bug-1', prompt: 'p' })
     expect(service.getRoster()).toHaveLength(1)
@@ -386,6 +386,11 @@ describe('dismiss_member 工具（临时 team 用完就散）', () => {
     // 同名可重建（这是「散伙」的意义）
     const r2 = await call('spawn_teammate', { name: '查bug-1', prompt: 'p' })
     expect(r2.kind).toBe('success')
+    // **新身份真进了投影**（此前按名建索引 → 被当墓碑复活拒收，roster 空而工具却报成功）
+    expect(service.getRoster().map((m) => m.id)).toEqual(['mem-2'])
+    expect(service.getProjectionFailures()).toEqual([])
+    const listed = await call('list_agents', {})
+    expect(String(listed.kind === 'success' ? listed.output : '')).toContain('查bug-1')
   })
 
   it('缺 name / 未知成员 → error 结果（不 throw）', async () => {
