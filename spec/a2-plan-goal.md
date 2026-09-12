@@ -141,6 +141,22 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - E2E：只跑命令不声明 → 代建目标 + 拦下 → 声明后放行；始终不声明 → `goal-incomplete` 如实收尾；`requireGoalCompletion:false` 关闭。
 - **变异验证**：把 `actionTools` 置空 → 6 条声明相关用例转红，只读/关闭/纯验证用例仍绿。
 
+#### A2b-4 结论变更（2026-09-13）——自述「未验证」不是免责（用户决策）
+
+**为什么**：拿 daluo 自己跑一轮真实分析（审两个仓库）后暴露的短板——它交付的报告里写着「A 的 build / 真机端到端**未实测**」，既没跑（build 只有一条命令的距离），也没写不可验证的原因。**「我承认没验证」在契约里被当成了合法收尾**。用户判定：这类自述必须变成待办。
+
+**修法**：`completion-guard` 增第四条判据 `unverifiedClaimed`：
+
+| 项 | 取值 |
+|---|---|
+| 自述 | 本轮**最后一条 assistant 文本**匹配 `DEFAULT_UNVERIFIED_CLAIM_PATTERNS`（未验证/未实测/未测试/未跑/无法验证/untested/not verified…，可经 `claimPatterns` 覆盖） |
+| 无证据 | 本轮**一次成功通过的验证命令都没有**（`ranVerificationCommand` 未命中；失败/后台/非验证命令都不算） |
+| 有动作 | 本轮调用过非只读工具（只读问答不受打扰） |
+| 命中 | 提醒「先跑验证；确实跑不了就写明**具体原因**」→ 游标回归 request；超限如实收尾（`stopReason:'verification-missing'`） |
+
+- **与 A2b-2 的分工**：A2b-2 管「改过文件却没验证」；A2b-4 管「**没改文件也要交付结论**、却在结论里自认没验证」——正是那轮分析的情形（写 `.md` 报告，文档豁免可执行验证，于是「build 未实测」被放过）。
+- **诚实边界**：文字模式识别与验证命令模式识别同属**启发式**（可配置，非语义理解）；「确实跑不了」的正当性由模型写明原因承担，harness 只负责不让它**默默**过去。测试 7 例单测 + 3 例 E2E；变异验证：关掉该判据 → 5 条转红。
+
 ### 3. 不做（Out of Scope v1）
 
 - dsh goal 四包 / GoalService / round-driver（agent 会话不需要跨轮状态机的重量）。

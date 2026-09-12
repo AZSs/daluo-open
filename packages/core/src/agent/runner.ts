@@ -109,6 +109,8 @@ export interface RunInput {
    * 一次**成功通过**的验证命令（`bash` 且命令匹配验证模式，见 `DEFAULT_VERIFY_PATTERNS`），
    * 否则不算完成（有界提醒 → 超限 `stopReason: 'verification-missing'`）。
    * 纯文档改动、显式 `goal status=blocked`、只读轮次不受影响。传 `false` 关闭。
+   * **A2b-4**：交付文本自述「未验证/未实测」而本轮一次成功通过的验证都没跑 → 同样未确认完成
+   * （自述未验证不是免责：要么去跑一次，要么写明不可验证的具体原因）。
    */
   requireVerifiedCompletion?: boolean
   /** 验证命令模式覆盖（缺省 `DEFAULT_VERIFY_PATTERNS`）——项目自有验证命令（如 `make verify`）在此追加。 */
@@ -558,7 +560,7 @@ export class AgentRunner {
           ...(verificationTools ? { verification: verificationTools } : {}),
         })
       : undefined
-    const incompleteStop: RunStopReason | undefined = conditions?.verificationMissing
+    const incompleteStop: RunStopReason | undefined = conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed)
       ? 'verification-missing'
       : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined
     const stopReason: RunStopReason | undefined = budgetStop ?? incompleteStop
