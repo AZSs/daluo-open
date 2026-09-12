@@ -421,6 +421,14 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **修法**（对齐 dsh `roster.ts:297,425`）：`TeamMemberSchema.error?: string`——`phase: 'failed'` 时由 service 落失败原因；`MemberView.error` 透出，`list_agents` 渲染 `失败原因：…`（对齐 dsh `roster.ts:156` 的 `diagnostics`）。可选字段，旧事件 parse 不受影响。
 
+### 25. 任务 `revision` 从 1 起
+
+**问题**（审计 T1/P6 的边角）：dsh 的任务 `revision` **从 1 开始**（`task-board.ts:62` 的 `revision: 1`），投影层明确要求「首现必须是 1、其后连续 +1」（`projection.ts:265-270`）；daluo 从 0 起。
+
+**修法**：`TeamTaskSchema.revision` 改 `.int().positive()`；`createTask` 落 `revision: 1`；fold 首现校验期望值由 0 改 1。语义上更准：**0 是「还不存在」的味道**，与「已建」区分。
+
+**契约演进**：`revision: 0` 的旧事件（加此改前的日志）会被 parse 拒（`.positive()`）——与决策 20 同理（项目未上线、无沉淀日志前提）。
+
 ## 工具（核心闭环 13 个）
 
 | 工具 | 语义 | 授权 |
@@ -465,6 +473,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
+- **任务 revision**：create = 1 · 首现非 1 拒 · CAS 以 1 为首个合法 expectedRevision（0 过期）
 - **成员失败可归因**：`phase: 'failed'` 时快照带 `error` · `list_agents` 显示失败原因
 - **任务文本**：create **subject 与 description 都必填**（≤200 / ≤16384）· edit 三项至少一项 · 列表 description 截断 120 · `team_task_get` 返全文
 - **依赖图校验**：missing（引用不存在/已删）· **duplicate 拒**（`TEAM_INVALID_ARGUMENT`）· cycle（自环/多环）

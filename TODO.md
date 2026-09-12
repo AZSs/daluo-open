@@ -375,6 +375,10 @@
 > - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
 > - **P3 增量**：~~动作面（`release`/`reopen`/`edit`）~~ **✅ 已做** · ~~`interrupt_agent`~~ **✅ 已做**（2026-09-12，P3 亦清空；仅剩 `provisioning 崩溃对账` 为下一期）
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
+- [x] **任务 `revision` 起点对齐（create=1）** — ✅ 已实现（2026-09-12，对齐 dsh `task-board.ts:62` + `projection.ts:265-270`）
+  - 契约 `.int().positive()`；create 落 1；fold 首现校验 1（此前 0 起）
+  - 语义更准：0 是「还不存在」，与「已建」区分；CAS 以 1 为首个合法 expectedRevision
+  - 测试：既有断言整体 +1 迁移 + 新增 2 条；spec 决策 25 同步
 - [x] **成员失败原因 `error?`（R2 的 error 部分）** — ✅ 已实现（2026-09-12，对齐 dsh `roster.ts:297,425`）
   - `TeamMemberSchema.error?: string`：`phase: 'failed'` 时落失败原因；`MemberView.error` 透出，`list_agents` 渲染「失败原因：…」（对齐 dsh diagnostics）
   - 测试 +4（service 1 / 工具 1 / schema 2）；spec 决策 24 同步

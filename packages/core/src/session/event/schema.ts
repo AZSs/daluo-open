@@ -268,7 +268,12 @@ export const TeamTaskSchema = z.object({
    * 演进加入：缺省 `[]`（旧事件不带该字段 → parse 后视为未声明）。
    */
   writeScopes: z.array(z.string()).default([]),
-  revision: z.number().int().nonnegative(),
+  /**
+   * CAS 版本，**从 1 起**（对齐 dsh `task-board.ts:62` 的 `revision: 1` 与
+   * `projection.ts:265` 的「must begin at revision 1」）——0 是「还不存在」的味道，
+   * 与「已建」区分开。
+   */
+  revision: z.number().int().positive(),
 })
 
 export const TeamTaskUpdateSchema = BaseEventSchema.extend({

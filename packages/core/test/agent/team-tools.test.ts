@@ -177,7 +177,7 @@ describe('team_task_*', () => {
   it('update claim（CAS 命中）→ in_progress + owner', async () => {
     const { call, service } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 's' })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]).toMatchObject({ status: 'in_progress', ownerName: LEAD_NAME })
   })
@@ -185,7 +185,7 @@ describe('team_task_*', () => {
   it('update stale revision → error 结果（CAS 拒）', async () => {
     const { call } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 's' })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 99 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 100 })
     expect(r.kind).toBe('error')
     expect(r.kind === 'error' ? r.message : '').toMatch(/revision|过期/i)
   })
@@ -198,14 +198,14 @@ describe('team_task_*', () => {
 
   it('update 未知任务 → error 结果（不 throw）', async () => {
     const { call } = await setup()
-    const r = await call('team_task_update', { taskId: 'task-99', action: 'claim', expectedRevision: 0 })
+    const r = await call('team_task_update', { taskId: 'task-99', action: 'claim', expectedRevision: 1 })
     expect(r.kind).toBe('error')
   })
 
   it('非法 action → error 结果（不让 undefined 穿到 service 的 switch）', async () => {
     const { call } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 's' })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'nonsense', expectedRevision: 0 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'nonsense', expectedRevision: 1 })
     expect(r.kind).toBe('error')
   })
 
@@ -221,7 +221,7 @@ describe('team_task_*', () => {
     const { call } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 'a', writeScopes: ['src/agent'] })
     // 对齐 dsh：需有一方在办才告警 → 先认领 task-1
-    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
     const r = await call('team_task_create', { description: '任务细节', subject: 'b', writeScopes: ['src/agent/runner.ts'] })
     expect(r.kind).toBe('success') // 不阻塞
     const text = String(r.kind === 'success' ? r.output : '')
@@ -234,7 +234,7 @@ describe('team_task_*', () => {
     const { call } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 'a', writeScopes: ['src'] })
     await call('team_task_create', { description: '任务细节', subject: 'b', writeScopes: ['src/a.ts'] })
-    await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 0 })
+    await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 1 })
     const r = await call('team_task_list', {})
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('写作用域=[src]')
@@ -244,7 +244,7 @@ describe('team_task_*', () => {
   it('edit → 改写作用域生效并回显', async () => {
     const { call, service } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 'a', writeScopes: ['src/a.ts'] })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, writeScopes: ['src/b.ts'] })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1, writeScopes: ['src/b.ts'] })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]!.writeScopes).toEqual(['src/b.ts'])
     expect(String(r.kind === 'success' ? r.output : '')).toContain('src/b.ts')
@@ -253,17 +253,17 @@ describe('team_task_*', () => {
   it('edit → 改标题；空标题被拒（≤200 且非空白）', async () => {
     const { call, service } = await setup()
     await call('team_task_create', { description: '任务细节', subject: '旧' })
-    const ok = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, subject: '新' })
+    const ok = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1, subject: '新' })
     expect(ok.kind).toBe('success')
     expect(service.getTaskBoard()[0]!.subject).toBe('新')
-    const bad = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1, subject: '   ' })
+    const bad = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 2, subject: '   ' })
     expect(bad.kind).toBe('error')
   })
 
   it('edit 什么都不给 → error（service 的 TEAM_INVALID_ARGUMENT 透出）', async () => {
     const { call } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 'a' })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1 })
     expect(r.kind).toBe('error')
     expect(String(r.kind === 'error' ? r.message : '')).toMatch(/至少要给/)
   })
@@ -271,8 +271,8 @@ describe('team_task_*', () => {
   it('release → 在办任务退回池子（owner 自己可退）', async () => {
     const { call, service } = await setup() // caller = Lead
     await call('team_task_create', { description: '任务细节', subject: 'a' })
-    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'release', expectedRevision: 1 })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'release', expectedRevision: 2 })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]).toMatchObject({ status: 'pending' })
   })
@@ -280,9 +280,9 @@ describe('team_task_*', () => {
   it('reopen → 已完成打回待办', async () => {
     const { call, service } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 'a' })
-    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
-    await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 1 })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'reopen', expectedRevision: 2 })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 2 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'reopen', expectedRevision: 3 })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]).toMatchObject({ status: 'pending' })
   })
@@ -516,7 +516,7 @@ describe('team_task_list 过滤 + 分页（决策 18）', () => {
     await call('spawn_teammate', { name: 'r1', prompt: 'p' })
     await call('team_task_create', { description: '任务细节', subject: '未认领' })
     await call('team_task_create', { description: '任务细节', subject: '已认领' })
-    await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 0 })
+    await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 1 })
   }
 
   it('status 过滤只看想看的（不再拉整表）', async () => {
@@ -620,7 +620,7 @@ describe('任务 description（subject 标题 / description 细节，对齐 dsh�
     const got = await call('team_task_get', { taskId: 'task-1' })
     const text = String(got.kind === 'success' ? got.output : '')
     expect(text).toContain(long) // 全文
-    expect(text).toContain('revision=0')
+    expect(text).toContain('revision=1')
   })
 
   it('team_task_get：未知任务 → error；缺 taskId → error', async () => {
@@ -632,11 +632,11 @@ describe('任务 description（subject 标题 / description 细节，对齐 dsh�
   it('edit：可改 description（三者至少给一）', async () => {
     const { call, service } = await setup()
     await call('team_task_create', { subject: 's', description: '旧细节' })
-    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 0, description: '新细节' })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1, description: '新细节' })
     expect(r.kind).toBe('success')
     expect(service.getTaskBoard()[0]!.description).toBe('新细节')
     // 只给 description 也合法（至少给一项）
-    expect((await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 1 })).kind).toBe('error')
+    expect((await call('team_task_update', { taskId: 'task-1', action: 'edit', expectedRevision: 2 })).kind).toBe('error')
   })
 })
 
