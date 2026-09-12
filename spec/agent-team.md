@@ -287,7 +287,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `scopesOverlap` 按**路径段前缀**判重叠（`task-board.ts:21-23`） | 同 |
 | 重叠只产出 `writeScopeWarnings`、**不阻塞**（`task-board.ts:271-296`） | 同（advisory） |
 
-**归一化规则**：反斜杠→正斜杠；去前导 `./`；去尾 `/`；**拒绝**绝对路径 / 盘符 / `.` / `..` / 空段。作用域必须**相对项目根**——否则「重叠」失去意义（绝对路径各写各的，且可能指向项目外）。
+**归一化规则**（对齐 dsh `validation.ts:26-33`）：反斜杠→正斜杠；去**一个**前导 `./`（`././a` 剥后剩 `.` 段 → 拒，不层层宽容）；去尾 `/`；**拒绝**绝对路径 / 盘符 / `.` / `..` / 空段。作用域必须**相对项目根**——否则「重叠」失去意义（绝对路径各写各的，且可能指向项目外）。
 
 **为什么是纯模块且放 `session/` 层**：`TeamService`（写侧）与 `fold`（投影层独立校验）必须用同一套规则，放两份必然分叉；`fold` 在低层，规则若放 `agent/team/` 就成了低层反向依赖高层，故放 `session/team-write-scope.ts`（零 import）。
 
@@ -295,7 +295,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **工具面**：`team_task_create(writeScopes)` + `team_task_update(action: edit)`（决策 21 起 `edit` 取代最初的 `set_write_scopes`——对齐 dsh）；告警在 create/update 回包与 `team_task_list` 尾部渲染（**模型面可见**，否则 Lead 看不到风险）。
 
-**比对范围**：只在**活跃**任务（pending / in_progress）两两之间——completed / deleted 的任务不再改文件。（`edit` 对已完成任务不额外设限：对齐 dsh；改 title/作用域不产生副作用，且每次变更都是可审计的新 revision。）
+**比对范围**（对齐 dsh `task-board.ts:279`）：只在**至少一方在办**（`in_progress`）的活跃任务之间告警——「两条都还没开工」只是排期重叠，还没到会互相覆盖的时候，喊早了会让告警贬值。completed / deleted 不参与。（`edit` 对已完成任务不额外设限（对齐 dsh）：改 title/作用域无副作用，且每次变更都是可审计的新 revision。）
 
 **非法即拒**：写错的作用域报 `TEAM_INVALID_WRITE_SCOPE`，**不静默丢弃**——静默丢等于告警体系静默失效，Lead 以为声明过就安全。`fold` 层独立再校验一次（service 不是唯一写入方：他方进程/手写日志/类型断言都能绕）。
 
@@ -388,6 +388,18 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **取舍说明**：最初随 writeScopes 一起加的 `set_write_scopes` **删除**——dsh 用 `edit` 覆盖同一件事，两套并存会分叉。`edit` 的 `description` 编辑面**留白**：daluo 的 `TeamTaskSnapshot` 无 `description` 字段（dsh 分 `subject`/`description` 长短两段），补该字段时并入 `edit`，不再新开动作。
 
+### 22. 任务依赖图校验（缺 / 重 / 环）
+
+对齐 dsh `task-graph.ts`：依赖关系分三类违规——**missing**（引用不存在或已删除的任务）、**duplicate**（同一前置写两遍）、**cycle**（自环/多任务成环）。dsh 在命令层与投影层共用同一校验器（`assertTaskGraphCandidate`）。
+
+| 违规 | dsh | daluo |
+|---|---|---|
+| missing | `TEAM_TASK_NOT_FOUND` | `TEAM_TASK_UNKNOWN_BLOCKER`（自有码名，语义等价） |
+| duplicate | `TEAM_INVALID_ARGUMENT` | **本次新增**：`TEAM_INVALID_ARGUMENT`（此前静默接受——不影响环检测，却让 `blockedBy` 失去集合语义） |
+| cycle | `TEAM_TASK_DEPENDENCY_CYCLE` | `TEAM_TASK_CYCLE`（语义等价） |
+
+投影层（fold）在 daluo 只校验**环**（另有 revision 连续性校验）；missing/duplicate 在 service 层把关——写入侧拒绝比「落盘后投影层记 failures」更早、更省。
+
 ## 工具（核心闭环 12 个）
 
 | 工具 | 语义 | 授权 |
@@ -431,6 +443,8 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
+- **依赖图校验**：missing（引用不存在/已删）· **duplicate 拒**（`TEAM_INVALID_ARGUMENT`）· cycle（自环/多环）
+- **写作用域**：前导 `./` 只剥一次 · 重叠告警需**至少一方在办**
 - **看板查询**：status/ownerName/ready 过滤 · `ready` 读时派生（不改落盘快照）· limit/offset 分页 + total/hasMore · 缺省 limit 50 防灌爆 · 「无命中」与「板为空」区分告知
 - **成员中断**：仅 Lead · 未在跑拒 · 中断后结果 `interrupted`（与 failed 区分）· **不落 failed**（名字不被永久占用）· **inbox 与已读游标原样**（消息不丢）· 中断后可 `wake_member` 复用
 - **成员身份**：`id` 必填且**单调不回收** · 同名重建（released 后新 id）**进投影不报违规** · 名字活跃期唯一（另一 id 占同名拒）· 同一身份 released 是终态不可复活 · 消息 `senderId/targetId` 在名字重用后仍不失指 · 收件箱与游标按身份隔离（新成员不继承前任）· 唤醒复用同一身份 id · Lead 用保留 id `lead`

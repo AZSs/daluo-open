@@ -219,6 +219,8 @@ describe('team_task_*', () => {
   it('**重叠告警在模型面可见**：第二条重叠任务建完即告警（advisory 不阻塞）', async () => {
     const { call } = await setup()
     await call('team_task_create', { subject: 'a', writeScopes: ['src/agent'] })
+    // 对齐 dsh：需有一方在办才告警 → 先认领 task-1
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })
     const r = await call('team_task_create', { subject: 'b', writeScopes: ['src/agent/runner.ts'] })
     expect(r.kind).toBe('success') // 不阻塞
     const text = String(r.kind === 'success' ? r.output : '')
@@ -227,10 +229,11 @@ describe('team_task_*', () => {
     expect(text).toContain('task-2')
   })
 
-  it('list 显示写作用域 + 尾部重叠告警', async () => {
+  it('list 显示写作用域 + 尾部重叠告警（需有一方在办）', async () => {
     const { call } = await setup()
     await call('team_task_create', { subject: 'a', writeScopes: ['src'] })
     await call('team_task_create', { subject: 'b', writeScopes: ['src/a.ts'] })
+    await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 0 })
     const r = await call('team_task_list', {})
     const text = String(r.kind === 'success' ? r.output : '')
     expect(text).toContain('写作用域=[src]')

@@ -1166,11 +1166,14 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
     expect(svc.getTaskBoard()).toHaveLength(0)
   })
 
-  it('重叠告警：目录与其中文件重叠（按路径段前缀）', async () => {
+  it('重叠告警：目录与其中文件重叠（按路径段前缀）——且需有一方在办', async () => {
     const { svc } = await service()
     const a = await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src/agent'] })
-    await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/agent/runner.ts'] })
-    expect(svc.writeScopeWarnings()).toEqual([{ taskId: a.id, otherTaskId: 'task-2', a: 'src/agent', b: 'src/agent/runner.ts' }])
+    const b = await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/agent/runner.ts'] })
+    // 对齐 dsh：两条都没开工 → 不告警（还没到会互相覆盖的时候）
+    expect(svc.writeScopeWarnings()).toEqual([])
+    await svc.updateTask({ caller: 'lead', taskId: b.id, action: 'claim', expectedRevision: 0 })
+    expect(svc.writeScopeWarnings()).toEqual([{ taskId: a.id, otherTaskId: b.id, a: 'src/agent', b: 'src/agent/runner.ts' }])
   })
 
   it('前缀相同但非完整段 → 不告警（src 与 srcx 是两回事）', async () => {
@@ -1191,8 +1194,8 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
     const { svc } = await service()
     const a = await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src'] })
     await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/a.ts'] })
-    expect(svc.writeScopeWarnings()).toHaveLength(1)
     await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'claim', expectedRevision: 0 })
+    expect(svc.writeScopeWarnings()).toHaveLength(1) // a 在办 → 才告警
     await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'complete', expectedRevision: 1 })
     expect(svc.writeScopeWarnings()).toEqual([])
   })
@@ -1595,5 +1598,24 @@ describe('成员身份 id（决策 20：名字可重用，身份不可重用）'
     const [toW, toLead] = svc.getMessages()
     expect(toW).toMatchObject({ senderId: 'lead', targetId: 'mem-1' })
     expect(toLead).toMatchObject({ senderId: 'mem-1', targetId: 'lead' })
+  })
+})
+
+describe('依赖建模校验（对齐 dsh task-graph.ts：缺/重/环）', () => {
+  it('create：**重复 blocker 拒**（TEAM_INVALID_ARGUMENT，对齐 dsh duplicate）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await expect(
+      svc.createTask({ caller: 'lead', subject: 'b', blockedBy: [a.id, a.id] }),
+    ).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
+  })
+
+  it('set_dependencies：重复 blocker 拒（同一前置写两遍是建模错误）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: b.id, action: 'set_dependencies', expectedRevision: 0, blockedBy: [a.id, a.id] }),
+    ).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
   })
 })
