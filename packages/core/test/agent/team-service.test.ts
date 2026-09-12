@@ -684,7 +684,7 @@ describe('context 语义（审计 A5：原 provider 名不副实 + 无实现）'
   })
 })
 
-describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', () => {
+describe('消息投递语义（审计 A3：死信谎报 + 消费确认；决策 27 用 delivered 取代游标）', () => {
   it('目标不在运行 → 仍**入队**（不丢），但不谎报投递（对齐 dsh：只有 queued）', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'w', prompt: 'p' }) // w 跑完了 = 不在运行
@@ -724,7 +724,7 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     await spawnPromise
   })
 
-  it('getInbox 按「已投递」过滤：读过的不再重复返回（防 context 膨胀/重复执行）', async () => {
+  it('getInbox 按「已投递」过滤：消费过的不再重复返回（防 context 膨胀/重复执行）', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '第一条' })
@@ -742,7 +742,7 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     expect(svc.getInbox('a').map((m) => m.content)).toEqual(['第三条'])
   })
 
-  it('已读游标按成员独立（a 读了不影响 b）', async () => {
+  it('投递确认按成员独立（a 读了不影响 b）', async () => {
     const { svc } = await service()
     await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await svc.spawnTeammate({ name: 'b', prompt: 'p' })
@@ -753,7 +753,7 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
     expect(svc.getInbox('b').map((m) => m.content)).toEqual(['给 b'])
   })
 
-  it('已读游标跨重建服务仍生效（落日志 = 真相）', async () => {
+  it('投递确认跨重建服务仍生效（落日志 = 真相）', async () => {
     const { log, svc } = await service()
     await svc.spawnTeammate({ name: 'a', prompt: 'p' })
     await svc.sendMessage({ caller: 'lead', target: 'a', content: '旧的' })
