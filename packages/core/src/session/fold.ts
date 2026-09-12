@@ -38,8 +38,12 @@ export interface FoldedTeam {
    * 名字的约束降级为「**活跃期**唯一」——见 fold 的 team/member 校验。
    */
   members: { id: string; name: string; description: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }[]
-  /** 收件箱已读游标（**成员 id** → 已消费前缀长度；按身份而非名字，防同名串味）。 */
-  inboxCursors: Map<string, number>
+  /**
+   * 已投递的消息 id 集（对齐 dsh：pending = queued − delivered）。
+   * 取代原「已读游标」（决策 10）：per-message 确认更精确（乱序/部分消费都不失真），
+   * 且与 dsh 的 `team/message/delivered` 同构。
+   */
+  delivered: Set<string>
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
   messages: { id: string; senderId: string; senderName: string; targetId: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
@@ -78,7 +82,7 @@ export function emptySession(): FoldedSession {
     toolCalls: new Map(),
     todos: [],
     planMode: false,
-    team: { members: [], messages: [], tasks: [], inboxCursors: new Map(), failures: [] },
+    team: { members: [], messages: [], tasks: [], delivered: new Set(), failures: [] },
   }
 }
 
@@ -256,8 +260,8 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       state.team = { ...state.team, members }
       return state
     }
-    case 'team/message': {
-      // 对等消息（spec/agent-team.md）：按序累积。投递语义在团队服务层。
+    case 'team/message/queued': {
+      // 消息入队（spec/agent-team.md 决策 27）：按序累积。投递语义在团队服务层。
       // 校验：id 唯一（撞号会让收件箱无法区分/去重——审计 B1）。
       if (state.team.messages.some((m) => m.id === event.message.id)) {
         return rejectTeam(state, `消息 id "${event.message.id}" 重复（id 必须唯一）`)
@@ -265,14 +269,22 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       state.team = { ...state.team, messages: [...state.team.messages, event.message] }
       return state
     }
-    case 'team/inbox-read': {
-      // 已读游标（spec 决策 10/20）：按**成员 id** 记；单调推进（取 max，防乱序回退 → 重复消费）。
-      const prev = state.team.inboxCursors.get(event.memberId) ?? 0
-      if (event.cursor > prev) {
-        const cursors = new Map(state.team.inboxCursors)
-        cursors.set(event.memberId, event.cursor)
-        state.team = { ...state.team, inboxCursors: cursors }
+    case 'team/message/delivered': {
+      // 投递确认：**必须先入队**且目标一致（对齐 dsh：delivered before queueing 是坏日志）。
+      const queued = state.team.messages.find((m) => m.id === event.messageId)
+      if (queued === undefined) {
+        return rejectTeam(state, `消息 "${event.messageId}" 的投递确认先于入队（坏日志）`)
       }
+      if (queued.targetId !== event.targetId) {
+        return rejectTeam(
+          state,
+          `消息 "${event.messageId}" 的投递确认目标不符（入队 target=${queued.targetId}，确认 target=${event.targetId}）`,
+        )
+      }
+      if (state.team.delivered.has(event.messageId)) return state // 幂等：重复确认不重复记
+      const delivered = new Set(state.team.delivered)
+      delivered.add(event.messageId)
+      state.team = { ...state.team, delivered }
       return state
     }
     case 'team/task': {

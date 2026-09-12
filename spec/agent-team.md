@@ -70,8 +70,8 @@ dsh 的问题定义原文（`.agents/notes/implemented/feature/2026-08-05-agent-
 | 事件 | 载荷 | 语义 |
 |---|---|---|
 | `team/member` | `{ teamId, member: { id, name, context, kind, phase } }` | 成员加入（`id` = **身份**，决策 20；`name` = 可重用标签；`context: fresh/fork` = 上下文来源，**非模型供应商**；`phase: provisioning/active/failed/released`） |
-| `team/message` | `{ teamId, message: { id, senderId, senderName, targetId, targetName, content } }` | 消息（对等投递；`*Id` 是身份、`*Name` 是投递时标签——名字重用后仍不失指） |
-| `team/inbox-read` | `{ teamId, memberId, cursor }` | 收件箱已读游标（决策 10/20；按**身份**记，防同名串味） |
+| `team/message/queued` | `{ teamId, message: { id, senderId, senderName, targetId, targetName, content } }` | 消息**入队**（对等投递；durable，先于投递尝试；`*Id` 是身份、`*Name` 是投递时标签） |
+| `team/message/delivered` | `{ teamId, messageId, targetId }` | **投递确认**（决策 27）：目标真收到才写；pending = queued − delivered |
 | `team/task` | `{ teamId, task: {...} }` | 任务板**全量快照**（非 delta），`revision` 作 CAS 版本 |
 
 **TeamId = Root SessionId**（隐式 Team，无创建事件）——对齐 dsh `types.ts:15-17`：
@@ -188,7 +188,8 @@ daluo 的对应做法：`TeamServiceOptions.verifyPromptPersisted`（注入式�
 **修法**：
 
 - **如实报告投递**：`sendMessage` 返回 `SendResult`（`delivered: true` / `false + reason`）。消息**始终入日志**（不丢），但目标不在运行时明确告知「待其下次运行时读到」——不谎报。
-- **已读游标落日志**：新事件 `team/inbox-read { teamId, member, cursor }`。游标决定「哪些消息已被消费」——若只在内存，进程重启后成员会重读全部历史；落日志则可恢复。fold 取 `max`（单调推进，防乱序事件让游标回退导致重复消费）。
+- **已读游标落日志**（原方案）：新事件 `team/inbox-read { teamId, member, cursor }`。游标决定「哪些消息已被消费」——若只在内存，进程重启后成员会重读全部历史；落日志则可恢复。fold 取 `max`（单调推进，防乱序事件让游标回退导致重复消费）。
+  > **已被决策 27 取代**：游标是「前缀」模型（只能表达「读到第 N 条」），难表达部分消费/乱序；改用 dsh 的 per-message `delivered` 确认（pending = queued − delivered），语义更精确。本决策的**问题诊断**仍然成立，只是解法换了。
 - **运行态是进程内豁免**（原则①）：`TeamService.running` 是 `Set<string>`，进程死即灭。丢了只会让 delivered 判定偏保守（当作不在运行），不影响协作真相（消息仍在日志里）。**不参与 fold/snapshot/compaction**。
 
 > **A1「常驻成员」仍未实现**：成员目前只活在一次 `spawn` 内，此后无路径再运行它。本次只修了「谎报」这个**错误行为**，未做后台执行/唤醒（那是独立能力，见 TODO）。
@@ -361,11 +362,11 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | 名字 | **活跃期唯一**（另有非 released 的 id 占着同名 → 拒）；`released` 后释放，同名可重建为**新 id** |
 | 消息 | `senderId`/`targetId` 承担寻址与审计；`*Name` 只是投递当时的标签（便于人读） |
 | 收件箱 | `getInbox(name)` 先解析成当前身份 id，再按 `targetId` 过滤——新成员**不继承**前任的消息 |
-| 已读游标 | `team/inbox-read.memberId`（按身份记）——新成员**不继承**前任的已读位置 |
+| 待收与投递 | 收件箱按**身份 id** 过滤（新成员不继承前任的消息）；投递确认（决策 27）也按 `targetId` 记 |
 | fold | 成员**按 id 建索引**；`released` 是**该身份**的终态（同名新身份是合法新成员，不是复活） |
 | 唤醒 | 复用**同一身份**（同一 peer 会话），不新建 id |
 
-**契约演进**：`member.id`、`message.senderId/targetId`、`inbox-read.memberId` 均为**必填**（破坏性加字段/改名）。按 `spec/session-event.md` 的演进法则，其适用前提是「该事件已有沉淀日志」——项目未上线，且 peer 会话本就是 tmpdir 临时文件（不宣称跨进程持久），故不适用。**代价**：改动前的旧会话日志无法 restore（fail loud，不静默降级）。
+**契约演进**：`member.id`、`message.senderId/targetId` 均为**必填**（破坏性加字段/改名）；`team/message` → `team/message/queued` 改名、`team/inbox-read` 移除（决策 27）。按 `spec/session-event.md` 的演进法则，其适用前提是「该事件已有沉淀日志」——项目未上线，且 peer 会话本就是 tmpdir 临时文件（不宣称跨进程持久），故不适用。**代价**：改动前的旧会话日志无法 restore（fail loud，不静默降级）。
 
 ### 21. 任务动作面（对齐 dsh 8 个）
 
@@ -437,6 +438,24 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 
 **`description` 进身份不可变集**（fold 校验，与 `context`/`kind` 同规则）：daluo 的成员事件是**全量快照**（每次 phase 变更都带全字段），若某次漏带/改带 description，投影会静默丢掉职责说明 —— dsh 不校验是因为它在命令层构造快照、无此风险；daluo 的投影层独立校验必须补上。
 
+### 27. 消息双事件（`queued` + `delivered`）取代已读游标
+
+**问题**（审计 M1/M2/M13）：dsh 的消息是**两事件**——`team/message/queued`（durable 入队，**先于**投递尝试）+ `team/message/delivered`（目标会话**真记录**后才写）；daluo 是单事件 `team/message` + 进程内「已读游标」。差异的实质：**「发出去」与「收到了」必须可区分**。游标还有个表达力缺陷——它是「前缀 N」，表达不了部分消费/乱序。
+
+**对齐**（dsh `mailbox.ts:117-150`、`projection.ts:284-296`）：
+
+| 项 | dsh | daluo |
+|---|---|---|
+| 入队 | `team/message/queued`（durable，先落盘再投递） | 同（原 `team/message` 改名——语义本就一致） |
+| 投递确认 | `team/message/delivered { messageId, targetId }`，触发点 = live steer 成功 / 冷恢复读回确认 | 同事件；触发点 = **目标真消费时**（`read_messages` 或唤醒并入 prompt）——daluo **没有 mid-turn steer**（成员回合不可注入），故没有「当场投递」这条路 |
+| pending | `queued − delivered` | 同（取代游标） |
+| 待收上限 | `maxPendingMessagesPerMember`（缺省 64）→ `TEAM_MAILBOX_FULL` | 同（缺省 64） |
+| 发送返回 | `{ messageId, status: 'accepted' \| 'queued' }` | `{ id, status: 'queued', targetRunning }`——daluo 无常场投递，故**恒 queued**（不谎报 accepted）；`targetRunning` 是进程内观察，非投递凭证 |
+
+**投影层校验**（对齐 dsh）：`delivered` 必须先有对应 `queued` 且 `targetId` 相符，否则拒应用 + 记 failures（dsh 对「delivered before queueing」直接抛错）；重复确认**幂等**。
+
+**诚实性**（审计 A3 的延续）：`delivered` 只写「目标已收到」这一已发生事实；发送方永远得不到 `accepted`——因为 daluo 做不到当场投递。宁可少报，不可谎报。
+
 ## 工具（核心闭环 13 个）
 
 | 工具 | 语义 | 授权 |
@@ -481,6 +500,7 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **任务 CAS**：stale revision 拒；非 owner 改拒（Lead 例外）；blockedBy 未完成不可 claim
 - **写作用域**：归一化（反斜杠/前导 `./`/尾 `/`）· 逃逸拒（绝对路径/盘符/`.`/`..`/空段）· 重叠按路径段前缀（`src` vs `src/a.ts` 重叠、`src` vs `srcx` 不重叠）· 告警**不阻塞**· 只比对活跃任务 · 非法作用域 fail loud（不静默丢弃）· fold 层独立校验
 - **成员等待**：后台成员跑完 `wait_agent` 拿到产出（真等待）· 已有终态立即返回（不无谓阻塞）· 超时返回 running（非错误）· 未在跑 → idle · 未知成员拒 · 不传 name 等任一（one-shot waiter）
+- **消息双事件**：发送落 `queued`（durable 入队）· 消费才落 `delivered`（逐条）· pending = queued − delivered · 未入队就确认/目标不符 → fold 拒 · 重复确认幂等 · 待收上限 `TEAM_MAILBOX_FULL`
 - **成员职责**：`spawn_teammate.description` 必填（≤200）· `list_agents` 显示职责 · description 进身份不可变集（阶段事件改它 → fold 拒）
 - **任务 revision**：create = 1 · 首现非 1 拒 · CAS 以 1 为首个合法 expectedRevision（0 过期）
 - **成员失败可归因**：`phase: 'failed'` 时快照带 `error` · `list_agents` 显示失败原因

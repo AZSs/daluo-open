@@ -240,10 +240,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       }
       return guard(async () => {
         const r = await service.sendMessage({ caller, target, content })
-        // 如实报告投递状态（审计 A3）：目标不在运行时消息不会被消费，不能一律回「已发送」
-        return r.delivered
-          ? `已投递给 ${target}`
-          : `⚠ 消息已入日志但**未投递**：${r.reason}`
+        // 如实报告（审计 A3）：daluo 无 live steer，消息**只保证入队**；目标是否在跑只是观察，
+        // 不是投递凭证（dsh 的 accepted 才算「目标已收到」，daluo 没有那条路）。
+        return r.targetRunning
+          ? `已入队给 ${target}（它正在运行，会在下一次 read_messages / 唤醒时读到）`
+          : `已入队给 ${target}（它当前不在运行，消息落日志保留，待其下次运行时读到）`
       })
     },
   }
@@ -280,8 +281,9 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         const inbox = service.getInbox(caller)
         if (inbox.length === 0) return '(收件箱为空——暂无新消息)'
         const text = inbox.map((m) => `- 来自 ${m.senderName}：${m.content}`).join('\n')
-        // 读后推进游标：同一批消息不再重复返回（防 context 膨胀 + 重复执行同一指令，审计 A3）
-        await service.markInboxRead(caller)
+        // 读后逐条记录**已投递**（对齐 dsh：delivered ⟺ 目标已收到）——同一批不再重复返回，
+        // 也防 context 膨胀 + 重复执行同一指令（审计 A3）。
+        await service.markInboxDelivered(caller)
         return text
       })
     },
