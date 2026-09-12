@@ -102,7 +102,9 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
 
     // 裁决经由 tool/result 回到 Lead（含风险留痕）
     const toolResult = log.snapshot().find((e) => e.type === 'tool/result')
-    const text = toolResult?.type === 'tool/result' ? String(toolResult.output) : ''
+    // 输出是 { rendered, verdict }（决策 10 结构化出口）——取渲染文本断言
+    const raw = toolResult?.type === 'tool/result' ? toolResult.output : undefined
+    const text = typeof raw === 'string' ? raw : String((raw as { rendered?: string } | undefined)?.rendered ?? '')
     expect(text).toContain('加 LRU 缓存')
     expect(text).toContain('内存可能涨')
 
@@ -134,7 +136,9 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
 
     const log = await EventLog.restore(logFile)
     const toolResult = log.snapshot().find((e) => e.type === 'tool/result')
-    const text = toolResult?.type === 'tool/result' ? String(toolResult.output) : ''
+    // 输出是 { rendered, verdict }（决策 10 结构化出口）——取渲染文本断言
+    const raw = toolResult?.type === 'tool/result' ? toolResult.output : undefined
+    const text = typeof raw === 'string' ? raw : String((raw as { rendered?: string } | undefined)?.rendered ?? '')
     expect(text).toMatch(/否决|blocking/i)
     expect(text).toContain('会失去回归保护')
 

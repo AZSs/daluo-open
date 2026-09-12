@@ -79,7 +79,7 @@ describe('convene_council：编排', () => {
       seats: [{ authority: 'exp', charter: 'x' }, { authority: 'con', charter: 'y' }],
     })
     expect(r.kind).toBe('success')
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     expect(out).toContain('缓存层') // 聚合后的条目
     expect(out).toContain('内存涨') // 风险留痕
   })
@@ -161,7 +161,7 @@ describe('convene_council：编排', () => {
       objective: 'o',
       seats: [{ authority: 'exp', charter: 'x' }, { authority: 'con', charter: 'y' }],
     })
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     expect(out).toMatch(/否决|blocking/i)
     expect(out).toContain('数据一致性没解决')
   })
@@ -252,7 +252,7 @@ describe('authority 以席位居（不信模型自报身份）', () => {
       objective: 'o',
       seats: [{ authority: 'imposter', charter: 'x' }, { authority: 'con', charter: 'y' }],
     })
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     // 决策来源应显示席位名 imposter，不是它自称的 guardian
     expect(out).toContain('(imposter)')
     expect(out).not.toContain('(guardian)')
@@ -306,7 +306,7 @@ describe('席位异常隔离（议会审计：单席异常曾让整场丢裁决�
     })
     // 2/3 有效 ≥ ⌈2/3⌉ → 成会；且其余席位产出必须保留
     expect(r.kind).toBe('success')
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     expect(out).toContain('it-ok1') // ok1 的产出在
     expect(out).toContain('it-ok2') // ok2 的产出在
     expect(out).toContain('boom') // 失败席位留痕
@@ -421,7 +421,7 @@ describe('裁决渲染含席位模型', () => {
         { authority: 'con', charter: 'c', pillar: 'constraint', model: 'glm-4' },
       ],
     })
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     expect(out).toContain('deepseek-pro') // 席位模型可见
     expect(out).toContain('glm-4')
   })
@@ -444,7 +444,7 @@ describe('草案原文不消失（议会审计：mergedItems 按 id 合并致草
       draft: { items: [{ id: 'it-1', title: '缓存层', detail: '草案原文：用 LRU' }] },
       seats: [{ authority: 'exp', charter: 'c', pillar: 'expansion' }],
     })
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     // 草案原文必须可见（否则交付面只剩席位版本，读者以为那就是草案）
     expect(out).toContain('草案原文：用 LRU')
     expect(out).toContain('席位提的完全不同方案')
@@ -480,7 +480,7 @@ describe('席位失败原因分类（议会审计：spec 决策 8 要「没意�
         { authority: 'ok4', charter: 'c', pillar: 'balance' },
       ],
     })
-    const out = String(r.kind === 'success' ? r.output : '')
+    const out = String(r.kind === 'success' ? (r.output as { rendered: string }).rendered : '')
     // 两类失败要能区分（spec 决策 8 的核心要求）——断言**分类标签**，不是泛泛的关键词
     expect(out).toContain('boom：席位执行异常')
     expect(out).toContain('badjson：产出解析失败')
@@ -538,5 +538,55 @@ describe('席位占独立配额（不挤占临时成员额度）', () => {
     const tool = createCouncilTool({ service, caller: 'lead' })
     const r = await tool.run({ objective: 'o', seats: [{ authority: '元始天尊', charter: 'c', pillar: 'expansion' }] })
     expect(r.kind).toBe('success')
+  })
+})
+
+describe('结构化裁决出口（决策 10：rendered + verdict）', () => {
+  it('output 同源给出 rendered 与 verdict（decisions/vetoes/failures/seats/round2Used）', async () => {
+    const { tool } = await setup({
+      exp: seat('exp', { additions: [{ id: 'x', title: '加缓存', detail: 'LRU' }] }),
+      con: seat('con', { risks: [{ claim: '内存涨', severity: 'high', mitigation: '限大小' }] }),
+    })
+    const r = await tool.run({
+      objective: '加缓存',
+      seats: [
+        { authority: 'exp', charter: 'x', pillar: 'expansion' },
+        { authority: 'con', charter: 'y', pillar: 'constraint' },
+      ],
+    })
+    expect(r.kind).toBe('success')
+    const out = r.kind === 'success' ? (r.output as { rendered: string; verdict: Record<string, unknown> }) : undefined
+    expect(typeof out?.rendered).toBe('string')
+    expect(out!.rendered).toContain('缓存') // 渲染文本仍在
+    const v = out!.verdict
+    expect(Array.isArray(v.decisions)).toBe(true)
+    expect((v.decisions as unknown[]).length).toBeGreaterThan(0) // 无静默丢弃
+    expect(Array.isArray(v.vetoes)).toBe(true)
+    expect(Array.isArray(v.failures)).toBe(true)
+    expect(v.round2Used).toBe(false)
+    // 席位与模型可审计（异构议事会）；未配 model → 不带该键
+    expect(v.seats).toEqual([
+      { authority: 'exp', pillar: 'expansion' },
+      { authority: 'con', pillar: 'constraint' },
+    ])
+    expect(Array.isArray(v.mergedItems)).toBe(true)
+  })
+
+  it('blocking 未化解 → verdict.vetoes 非空（程序可判「未通过」，不必解析文本）', async () => {
+    const { tool } = await setup({
+      exp: seat('exp'),
+      con: seat('con', { challenges: [{ text: '会失去回归保护', severity: 'blocking' }] }),
+    })
+    const r = await tool.run({
+      objective: 'o',
+      seats: [
+        { authority: 'exp', charter: 'x', pillar: 'expansion' },
+        { authority: 'con', charter: 'y', pillar: 'constraint' },
+      ],
+    })
+    expect(r.kind).toBe('success')
+    const v = (r.kind === 'success' ? r.output : undefined) as { verdict: { vetoes: { key: string }[] } }
+    expect(v.verdict.vetoes.length).toBeGreaterThan(0)
+    expect(v.verdict.vetoes[0]!.key).toBeTruthy()
   })
 })

@@ -363,8 +363,11 @@
 - [ ] **C7 议会成本/超时护栏**：席位跑的是**完整 LLM 会话**，`convene_council` 同步阻塞 Lead 直到全部席位返回
   - 现状：3 席并行 ≈ 单席耗时，但若席位跑很久（实测单成员可跑 24 分钟），Lead 全程等待
   - 方向：席位走 `run_in_background`（成员已支持）+ 议会级超时/预算
-- [ ] **C8 议会产出的结构化出口**：目前 `renderVerdict` 只返渲染字符串——无程序化 `mergedItems`/`conflicts` 出口
-  - 需要时：把裁决结果作为结构化返回值（或落 `council/*` 事件），供 Lead 用既有 team 工具消费
+- [x] **C8 议会产出的结构化出口** — ✅ 已实现（2026-09-12）：`output = { rendered, verdict }`
+  - `verdict = { mergedItems, decisions, conflicts, vetoes, failures, seats, round2Used }`——`vetoes` 非空即「未通过」，调用方不必解析文本
+  - `rendered` 与 `verdict` **同源**（同一份 aggregate）→ 不可能「文本说通过、结构说否决」
+  - 这是 **C6 的前置**（「裁决 → 编译为可执行任务」需要程序化出口）；选**结构化返回值**而非 `council/*` 事件：Lead 要在**同一回合内**消费它（事件要跨回合读日志）
+  - 测试 +2（rendered/verdict 同源 + vetoes 程序可判）；spec/council.md 决策 10 同步
 
 ### Agent Teams 对上游（dsh）差异待办
 > 来源：真实组队审查产出 `.scratch/team-review/ref-dsh.md`（189 行，每条带 `文件:行号`）。
