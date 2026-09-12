@@ -375,6 +375,9 @@
 > - **P2 体验**：~~身份靠名字~~ **✅ 已做** · ~~`task_list` 无过滤~~ **✅ 已做**（2026-09-12，两条 P2 清空）
 > - **P3 增量**：~~动作面（`release`/`reopen`/`edit`）~~ **✅ 已做** · ~~`interrupt_agent`~~ **✅ 已做**（2026-09-12，P3 亦清空；仅剩 `provisioning 崩溃对账` 为下一期）
 > - **已决定不做**：`provisioning 发消息约束`（理由见该条）
+- [x] **成员失败原因 `error?`（R2 的 error 部分）** — ✅ 已实现（2026-09-12，对齐 dsh `roster.ts:297,425`）
+  - `TeamMemberSchema.error?: string`：`phase: 'failed'` 时落失败原因；`MemberView.error` 透出，`list_agents` 渲染「失败原因：…」（对齐 dsh diagnostics）
+  - 测试 +4（service 1 / 工具 1 / schema 2）；spec 决策 24 同步
 - [x] **任务文本双段 `subject` + `description`（T7 另一半）** — ✅ 已实现（2026-09-12）：对齐 dsh `types.ts:78` + `task-board.ts:63,149-158`
   - 契约 `TeamTaskSchema.description`（缺省 `''` 兼容旧事件）；`edit` 并入 description（三项至少一项）
   - `team_task_create` 的 subject 与 description **都必填**（≤200 / ≤16384，对齐 dsh `requiredText`）

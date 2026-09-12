@@ -41,12 +41,14 @@ export interface TeamToolDeps {
 }
 
 /** 成员视图 → 一行可读文本（**status 是派生的可用性**，不是落盘 phase）。 */
-function memberLine(m: { name: string; context: string; kind: 'temp' | 'seat'; status: string; unread: number }): string {
+function memberLine(m: { name: string; context: string; kind: 'temp' | 'seat'; status: string; unread: number; error?: string }): string {
   const unread = m.unread > 0 ? `，${m.unread} 条未读` : ''
   const hint = m.status === 'idle' ? '（空闲，可唤醒）' : m.status === 'running' ? '（正在忙）' : ''
+  // 失败原因（对齐 dsh diagnostics）：只有「失败了」不够，要能归因
+  const why = m.status === 'failed' && m.error ? `，失败原因：${m.error}` : ''
   // kind 显示：Lead 据此判断「干完活的成员该不该 dismiss」——席位常驻，不该释放。
   const kind = m.kind === 'seat' ? '议会席位（常驻，勿释放）' : '临时成员（用完可 dismiss 释放）'
-  return `- ${m.name}（${m.status}${hint}，${kind}，上下文 ${m.context}${unread}）`
+  return `- ${m.name}（${m.status}${hint}，${kind}，上下文 ${m.context}${unread}${why}）`
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */

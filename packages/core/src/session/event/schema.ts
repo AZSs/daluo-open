@@ -203,6 +203,12 @@ export const TeamMemberSchema = z.object({
    */
   kind: z.enum(['temp', 'seat']),
   phase: z.enum(['provisioning', 'active', 'failed', 'released']),
+  /**
+   * 失败原因（仅 `phase: 'failed'` 有意义）——对齐 dsh `roster.ts:297,425`：
+   * 快照带 `error`，`list_agents` 的 diagnostics 据此可归因（否则只有「失败了」，
+   * 不知道是启动炸了还是 prompt 没落盘）。可选，故旧事件 parse 不受影响。
+   */
+  error: z.string().optional(),
 })
 
 export const TeamMemberCreateSchema = BaseEventSchema.extend({
