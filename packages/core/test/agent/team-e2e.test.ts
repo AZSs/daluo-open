@@ -83,7 +83,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       // ⑤ worker（peer）：先看板（应能看到 reviewer 建的 task-1）
       { toolCalls: [call('c4', 'team_task_list', {})] },
       // ⑥ worker：认领（CAS revision 0）
-      { toolCalls: [call('c5', 'team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 0 })] },
+      { toolCalls: [call('c5', 'team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })] },
       // ⑦ worker 收工
       { content: '已认领 task-1' },
       // ⑧ Lead：看板确认（peer 的改动对 Lead 可见）

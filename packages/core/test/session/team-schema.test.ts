@@ -88,7 +88,7 @@ describe('team/message 契约与投影', () => {
 
 describe('team/task 契约与投影', () => {
   const task = (over: Record<string, unknown> = {}) => ({
-    id: 'task-1', subject: '审查 diff', status: 'pending', blockedBy: [], revision: 0, ...over,
+    id: 'task-1', subject: '审查 diff', status: 'pending', blockedBy: [], revision: 1, ...over,
   })
 
   it('parse 通过 + fold 进任务板', () => {
@@ -99,9 +99,9 @@ describe('team/task 契约与投影', () => {
   it('同 id 后续快照覆盖（revision 演进，不累积多行）', () => {
     const mk = (revision: number, status: string, owner?: string) =>
       SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: task({ revision, status, ...(owner ? { ownerName: owner } : {}) }) })
-    const s = foldSession([mk(0, 'pending'), mk(1, 'in_progress', 'reviewer'), mk(2, 'completed', 'reviewer')])
+    const s = foldSession([mk(1, 'pending'), mk(2, 'in_progress', 'reviewer'), mk(3, 'completed', 'reviewer')])
     expect(s.team.tasks).toHaveLength(1)
-    expect(s.team.tasks[0]).toMatchObject({ status: 'completed', ownerName: 'reviewer', revision: 2 })
+    expect(s.team.tasks[0]).toMatchObject({ status: 'completed', ownerName: 'reviewer', revision: 3 })
   })
 
   it('blockedBy 是数组（DAG 边）；status 四态含 deleted 墓碑', () => {
@@ -186,30 +186,30 @@ describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染�
     ev({ type: 'team/task', teamId: 's1', task: { id, subject: 's', status: 'pending', blockedBy: [], revision, ...extra } })
 
   it('**revision 回退** → 拒应用 + 记录违规（此前照单全收）', () => {
-    // rev0 → rev1（合法）→ rev0（回退，期望 2 实收 0）→ rev 拒
-    const s = foldSession([task('task-1', 0), task('task-1', 1), task('task-1', 0)])
-    expect(s.team.tasks[0]!.revision).toBe(1) // 回退那条被拒，保留 rev1
+    // rev1 → rev2（合法）→ rev1（回退，期望 3 实收 1）→ rev 拒
+    const s = foldSession([task('task-1', 1), task('task-1', 2), task('task-1', 1)])
+    expect(s.team.tasks[0]!.revision).toBe(2) // 回退那条被拒，保留 rev2
     expect(s.team.failures).toHaveLength(1)
     expect(s.team.failures[0]).toMatch(/revision 非连续/)
   })
 
   it('**revision 必须连续**（+1）：跳号拒', () => {
-    const s = foldSession([task('task-1', 0), task('task-1', 2)])
-    expect(s.team.tasks[0]!.revision).toBe(0)
+    const s = foldSession([task('task-1', 1), task('task-1', 3)])
+    expect(s.team.tasks[0]!.revision).toBe(1)
     expect(s.team.failures).toHaveLength(1)
   })
 
-  it('首现 revision 必须是 0（非 0 拒）', () => {
-    const s = foldSession([task('task-1', 3)])
+  it('首现 revision 必须是 1（非 1 拒，对齐 dsh projection.ts:265）', () => {
+    const s = foldSession([task('task-1', 4)])
     expect(s.team.tasks).toHaveLength(0)
     expect(s.team.failures).toHaveLength(1)
   })
 
   it('**blockedBy 成环** → 拒（spec 判据「blockedBy 环拒」）', () => {
     const s = foldSession([
-      task('task-1', 0),
-      task('task-2', 0, { blockedBy: ['task-1'] }),
-      task('task-1', 1, { blockedBy: ['task-2'] }), // 让 task-1 反过来依赖 task-2 → 成环
+      task('task-1', 1),
+      task('task-2', 1, { blockedBy: ['task-1'] }),
+      task('task-1', 2, { blockedBy: ['task-2'] }), // 让 task-1 反过来依赖 task-2 → 成环
     ])
     expect(s.team.failures).toHaveLength(1)
     // 成环的那条被拒，task-1 仍是无依赖态
@@ -217,7 +217,7 @@ describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染�
   })
 
   it('自环拒', () => {
-    const s = foldSession([task('task-1', 0), task('task-1', 1, { blockedBy: ['task-1'] })])
+    const s = foldSession([task('task-1', 1), task('task-1', 2, { blockedBy: ['task-1'] })])
     expect(s.team.failures).toHaveLength(1)
   })
 
@@ -278,10 +278,10 @@ describe('fold 层校验（审计 A4：此前零校验，坏事件静默污染�
     const s = foldSession([
       member('r', 'fresh', 'provisioning'),
       member('r', 'fresh', 'active'),
-      task('task-1', 0),
-      task('task-2', 0, { blockedBy: ['task-1'] }),
-      task('task-1', 1, { status: 'completed' }),
-      task('task-2', 1, { status: 'in_progress', ownerName: 'r' }),
+      task('task-1', 1),
+      task('task-2', 1, { blockedBy: ['task-1'] }),
+      task('task-1', 2, { status: 'completed' }),
+      task('task-2', 2, { status: 'in_progress', ownerName: 'r' }),
     ])
     expect(s.team.failures).toEqual([])
     expect(s.team.tasks).toHaveLength(2)
@@ -294,14 +294,14 @@ describe('fold 校验能识别真实历史 bug 的痕迹（2026-09-11 组队审�
     const mk = (seq: number, subject: string) =>
       SessionEvent.parse({
         ...base, seq, type: 'team/task', teamId: 's1',
-        task: { id: 'task-1', subject, status: 'pending', blockedBy: [], revision: 0 },
+        task: { id: 'task-1', subject, status: 'pending', blockedBy: [], revision: 1 },
       })
     const s = foldSession([
       mk(1, '读 dsh 参考实现'),
       mk(2, '读 claudecode 参考实现'),
       mk(3, '审查 daluo 实现'),
     ])
-    // 只有第一条保留；后两条 revision 不连续（期望 1，收到 0）→ 拒
+    // 只有第一条保留；后两条 revision 不连续（期望 2，收到 1）→ 拒
     expect(s.team.tasks).toHaveLength(1)
     expect(s.team.tasks[0]!.subject).toBe('读 dsh 参考实现')
     expect(s.team.failures).toHaveLength(2)
@@ -348,19 +348,19 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
     })
 
   it('缺省 []（旧事件不带该字段 → parse 后视为未声明，向后兼容）', () => {
-    const e = SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 0 } })
+    const e = SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 1 } })
     expect(e.type === 'team/task' && e.task.writeScopes).toEqual([])
   })
 
   it('规范化相对路径投影进任务板', () => {
-    const s = foldSession([mk(1, 'task-1', 0, ['src/a.ts', 'packages/core'])])
+    const s = foldSession([mk(1, 'task-1', 1, ['src/a.ts', 'packages/core'])])
     expect(s.team.tasks[0]!.writeScopes).toEqual(['src/a.ts', 'packages/core'])
     expect(s.team.failures).toEqual([])
   })
 
   it('**未归一化** scope（`./src` / `src/` / 反斜杠）→ fold 拒应用 + 记录（不能拿未归一化路径比 prefix）', () => {
     for (const bad of ['./src', 'src/', 'src\\a.ts']) {
-      const s = foldSession([mk(1, 'task-1', 0, [bad])])
+      const s = foldSession([mk(1, 'task-1', 1, [bad])])
       expect(s.team.tasks).toHaveLength(0)
       expect(s.team.failures).toHaveLength(1)
       expect(s.team.failures[0]).toMatch(/写作用域非法/)
@@ -369,14 +369,14 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
 
   it('绝对路径 / 逃逸段 → fold 拒应用（防作用域指向项目外）', () => {
     for (const bad of ['/etc/passwd', '../outside', 'C:/x']) {
-      const s = foldSession([mk(1, 'task-1', 0, [bad])])
+      const s = foldSession([mk(1, 'task-1', 1, [bad])])
       expect(s.team.tasks).toHaveLength(0)
       expect(s.team.failures[0]).toMatch(/写作用域非法/)
     }
   })
 
   it('后一条坏快照被拒后，任务板保留**上一个合法状态**（不整场丢）', () => {
-    const s = foldSession([mk(1, 'task-1', 0, ['src/a.ts']), mk(2, 'task-1', 1, ['/abs'])])
+    const s = foldSession([mk(1, 'task-1', 1, ['src/a.ts']), mk(2, 'task-1', 2, ['/abs'])])
     expect(s.team.tasks[0]!.writeScopes).toEqual(['src/a.ts'])
     expect(s.team.failures).toHaveLength(1)
   })
@@ -384,7 +384,7 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
 
 describe('任务 description 契约（对齐 dsh subject/description 双段）', () => {
   const ev = (over: Record<string, unknown>) =>
-    SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 0, ...over } })
+    SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 1, ...over } })
 
   it('description 缺省为 `\'\'`（加字段前的旧事件 parse 后视为未写）', () => {
     const e = ev({})

@@ -1004,7 +1004,7 @@ export class TeamService {
     }
     const writeScopes = this.normalizeScopesOrThrow(input.writeScopes ?? [])
     const id = this.nextTaskId()
-    const task: Task = { id, subject: input.subject, description: input.description ?? '', status: 'pending', blockedBy, writeScopes, revision: 0 }
+    const task: Task = { id, subject: input.subject, description: input.description ?? '', status: 'pending', blockedBy, writeScopes, revision: 1 }
     this.assertNoCycle(task)
     await this.append({ type: 'team/task', teamId: this.teamId, task })
     return task

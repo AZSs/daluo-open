@@ -271,7 +271,8 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 共享任务板（spec/agent-team.md）：**全量快照**覆盖同 id。
       // 校验（审计 A4）：revision 必须连续（首现 0，其后 +1）；blockedBy 不得成环。
       const priorTask = state.team.tasks.find((t) => t.id === event.task.id)
-      const expected = priorTask ? priorTask.revision + 1 : 0
+      // 首现必须是 1（对齐 dsh `projection.ts:265`）；其后连续 +1。
+      const expected = priorTask ? priorTask.revision + 1 : 1
       if (event.task.revision !== expected) {
         return rejectTeam(state, `任务 "${event.task.id}" revision 非连续（期望 ${expected}，收到 ${event.task.revision}）`)
       }
