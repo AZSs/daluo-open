@@ -26,9 +26,12 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-async function setup(opts: { caller?: string; depth?: number } = {}) {
+async function setup(opts: { caller?: string; depth?: number; spawnPeer?: (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal) => Promise<string> } = {}) {
   const log = await tempLog()
-  const service = new TeamService(log, { spawnPeer: async () => 'ok', appendEvent: makeAnnotator(log) })
+  const service = new TeamService(log, {
+    spawnPeer: opts.spawnPeer ?? (async () => 'ok'),
+    appendEvent: makeAnnotator(log),
+  })
   const tools = createTeamTools({ service, caller: opts.caller ?? LEAD_NAME, depth: opts.depth ?? 0 })
   const byName = new Map(tools.map((t) => [t.name, t]))
   /** 调工具（断言存在后执行，省去每处 ! 断言）。 */
@@ -45,6 +48,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
     const { byName } = await setup({ depth: 0 })
     expect([...byName.keys()].sort()).toEqual([
       'dismiss_member',
+      'interrupt_agent',
       'list_agents',
       'member_result',
       'read_messages',
@@ -65,7 +69,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'dismiss_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -496,5 +500,48 @@ describe('team_task_list 过滤 + 分页（决策 18）', () => {
     const r = await call('team_task_list', { status: 'completed' })
     expect(r.kind).toBe('success')
     expect(String(r.kind === 'success' ? r.output : '')).toContain('没有匹配')
+  })
+})
+
+describe('interrupt_agent（仅 Lead；决策 19）', () => {
+  /** 挂住的桩：不 abort 就永不返回。 */
+  const hanging = (_n: string, _p: string, _c: 'fresh' | 'fork', _m?: string, signal?: AbortSignal) =>
+    new Promise<string>((_resolve, reject) => {
+      const fail = (): void => reject(new Error('aborted'))
+      if (signal?.aborted) fail()
+      else signal?.addEventListener('abort', fail)
+    })
+
+  it('中断在跑的后台成员 → success（叫停成功）', async () => {
+    const { call } = await setup({ spawnPeer: hanging })
+    await call('spawn_teammate', { name: 'slow', prompt: 'p', run_in_background: true })
+    const r = await call('interrupt_agent', { name: 'slow' })
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('已中断')
+  })
+
+  it('**成员越权 → error**（控制面仅 Lead）', async () => {
+    const { call, service } = await setup({ spawnPeer: hanging })
+    await call('spawn_teammate', { name: 'slow', prompt: 'p', run_in_background: true })
+    // 同一 service 上以成员身份再组工具集（peer 看不到 spawn_teammate，但看得到 interrupt_agent）
+    const peerTools = createTeamTools({ service, caller: 'peer1', depth: 1 })
+    const interrupt = peerTools.find((t) => t.name === 'interrupt_agent')!
+    const r = await interrupt.run({ name: 'slow' })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/只有 Team Lead/)
+  })
+
+  it('未在运行 → error 结果（不静默）', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'idle-one', prompt: 'p' })
+    const r = await call('interrupt_agent', { name: 'idle-one' })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/未在运行/)
+  })
+
+  it('未知成员 / 缺 name → error 结果', async () => {
+    const { call } = await setup()
+    expect((await call('interrupt_agent', { name: 'nobody' })).kind).toBe('error')
+    expect((await call('interrupt_agent', {})).kind).toBe('error')
   })
 })

@@ -264,7 +264,7 @@ export class AgentRunner {
         // 但 spawnPeer 只在工具被真正调用后才执行，那时 bound 必已赋值（下述 throw 表达该不变量）。
         const runPeer = createRunPeer({
           depth,
-          run: async ({ name, prompt, depth: peerDepth, logFile, model }) => {
+          run: async ({ name, prompt, depth: peerDepth, logFile, model, signal }) => {
             const service = bound
             if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
             const result = await this.run({
@@ -276,6 +276,9 @@ export class AgentRunner {
               llm: model ? input.llm.withModel(model) : input.llm,
               decision: input.decision,
               tools: input.tools,
+              // 成员专属中断信号（spec 决策 19 interrupt_agent）：成员可被单独叫停，
+              // 而非只能靠 Lead 的 signal 连带取消。
+              ...(signal ? { signal } : {}),
               enableTeam: true, // peer 保留团队工具面
               teamDepth: peerDepth, // = 上一级 +1，超限则 spawn_teammate 不注册
               teamName: name,

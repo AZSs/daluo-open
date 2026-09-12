@@ -92,8 +92,9 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
   /**
    * 起成员会话（由 runner 注入——解循环依赖，对齐 subagent 的 deps seam）。
    * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
+   * `signal` 为该成员**专属**的中断信号（`interrupt_agent` 用）——装配方须贯穿到会话 run。
    */
-  spawnPeer: (name: string, prompt: string, context: 'fresh' | 'fork', model?: string) => Promise<string>
+  spawnPeer: (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal) => Promise<string>
   /**
    * 落一条 team 事件——**必须与主会话其它事件共用同一个串行器**。
    *
@@ -207,7 +208,7 @@ export interface WriteScopeWarning {
  */
 export interface MemberWaitOutcome {
   name: string
-  status: 'completed' | 'failed' | 'running' | 'idle'
+  status: 'completed' | 'failed' | 'running' | 'idle' | 'interrupted'
   reply?: string
   waited: boolean
   timedOut?: boolean
@@ -273,12 +274,17 @@ export class TeamService {
    */
   private readonly running = new Set<string>()
   /** 后台成员的结果（进程内运行态——原则①豁免；丢了只影响「查结果」，不影响协作真相）。 */
-  private readonly backgroundResults = new Map<string, { status: 'running' | 'completed' | 'failed'; reply?: string }>()
+  private readonly backgroundResults = new Map<string, { status: 'running' | 'completed' | 'failed' | 'interrupted'; reply?: string }>()
   /**
    * 后台成员的**在飞执行**（进程内运行态——原则①豁免）：`wait_agent` 据此阻塞到跑完。
    * 跑完不删（promise 已 resolve，重复 await 立即返回）——成员数有 `maxMembers` 上界。
    */
   private readonly backgroundRuns = new Map<string, Promise<void>>()
+  /**
+   * 在飞成员执行的 **AbortController**（进程内运行态——原则①豁免）：`interrupt_agent` 据此中断。
+   * 进程死即灭；每次执行登记、结束即删。丢了只是「本次中断失效」，不影响协作真相。
+   */
+  private readonly memberAborts = new Map<string, AbortController>()
   /**
    * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
    *
@@ -483,10 +489,32 @@ export class TeamService {
     // ── 段外：跑成员（可与其他成员并行）──
     if (input.background) {
       // 后台：立即返回（**不阻塞 Lead 的 tool 循环**）。产出经 getMemberResult 取回。
-      this.trackBackground(input.name, () => this.runMember(input, context, input.kind ?? 'temp'))
+      const controller = this.beginMemberRun(input.name)
+      this.trackBackground(
+        input.name,
+        () => this.runMember(input, context, input.kind ?? 'temp', controller.signal),
+        controller.signal,
+      )
       return { name: input.name, background: true }
     }
-    return this.runMember(input, context, input.kind ?? 'temp')
+    return this.runMemberWithAbort(input, context, input.kind ?? 'temp')
+  }
+
+  /** 登记一次成员执行的 AbortController（`interrupt_agent` 用；进程内运行态，原则①豁免）。 */
+  private beginMemberRun(name: string): AbortController {
+    const controller = new AbortController()
+    this.memberAborts.set(name, controller)
+    return controller
+  }
+
+  /** 同步跑成员并保证执行结束后注销 AbortController。 */
+  private async runMemberWithAbort(input: SpawnTeammateInput, context: 'fresh' | 'fork', kind: 'temp' | 'seat'): Promise<string> {
+    const controller = this.beginMemberRun(input.name)
+    try {
+      return await this.runMember(input, context, kind, controller.signal)
+    } finally {
+      this.memberAborts.delete(input.name)
+    }
   }
 
   /**
@@ -497,17 +525,21 @@ export class TeamService {
    * 不复用 `AsyncAgentRegistry` 的原因：它的 key 空间与 `SUBAGENTS_DIR` 绑定（subagent 专属），
    * 混用会让两套生命周期纠缠。
    */
-  private trackBackground(name: string, run: () => Promise<string>): void {
+  private trackBackground(name: string, run: () => Promise<string>, signal?: AbortSignal): void {
     this.backgroundResults.set(name, { status: 'running' })
     const promise = (async () => {
       try {
         const reply = await run()
         this.backgroundResults.set(name, { status: 'completed', reply })
       } catch (error) {
+        // 中断 ≠ 失败：中断是「本次活被叫停」，成员仍可再唤醒（见 interruptMember）。
+        const status = signal?.aborted ? ('interrupted' as const) : ('failed' as const)
         this.backgroundResults.set(name, {
-          status: 'failed',
+          status,
           reply: error instanceof Error ? error.message : String(error),
         })
+      } finally {
+        this.memberAborts.delete(name)
       }
     })()
     this.backgroundRuns.set(name, promise)
@@ -515,8 +547,37 @@ export class TeamService {
   }
 
   /** 取后台成员的执行结果（未跑过 → undefined）。进程内运行态，不落日志。 */
-  getMemberResult(name: string): { status: 'running' | 'completed' | 'failed'; reply?: string } | undefined {
+  getMemberResult(name: string): { status: 'running' | 'completed' | 'failed' | 'interrupted'; reply?: string } | undefined {
     return this.backgroundResults.get(name)
+  }
+
+  /**
+   * 中断正在跑的成员（spec/agent-team.md 决策 19，对齐 dsh `interrupt` —— **保留 inbox**）。
+   *
+   * **为什么需要**：成员可能跑飞（真实事故：一个成员连续工作 24 分钟、213 次工具调用）。
+   * `wait_agent` 只能超时不阻塞，**拦不住**；需要能主动叫停。
+   *
+   * 语义：
+   * - **仅 Lead**（控制面：spawn / interrupt / reassign 均为 Lead 专属，对齐 spec 决策 3）
+   * - 只对**正在跑**的成员有效（未在跑 → `TEAM_MEMBER_NOT_RUNNING`）
+   * - **不落 `failed`**：failed 永久占名（对齐 dsh），而中断后成员应可再 `wake_member` 复用
+   * - **保留 inbox**：消息与已读游标一律不动——中断的是「当前这次执行」，不是协作状态
+   */
+  interruptMember(input: { caller: string; name: string }): void {
+    if (input.caller !== LEAD_NAME) {
+      throw new TeamError('team: 只有 Team Lead 能中断成员', 'TEAM_LEAD_REQUIRED')
+    }
+    if (!this.getAllMembers().some((m) => m.name === input.name)) {
+      throw new TeamError(`team: 未知成员 "${input.name}"`, 'TEAM_UNKNOWN_MEMBER')
+    }
+    const controller = this.memberAborts.get(input.name)
+    if (!controller || !this.running.has(input.name)) {
+      throw new TeamError(
+        `team: 成员 "${input.name}" 当前未在运行，无需中断`,
+        'TEAM_MEMBER_NOT_RUNNING',
+      )
+    }
+    controller.abort()
   }
 
   /**
@@ -569,15 +630,12 @@ export class TeamService {
     return { name, status: r.status, ...(r.reply !== undefined ? { reply: r.reply } : {}), waited }
   }
 
-  /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed。 */
-  private async runMember(input: SpawnTeammateInput, context: 'fresh' | 'fork', kind: 'temp' | 'seat'): Promise<string> {
+  /** 跑一次成员会话（段外，可并行）；成功落 active / 失败落 failed（**中断不落 failed**）。 */
+  private async runMember(input: SpawnTeammateInput, context: 'fresh' | 'fork', kind: 'temp' | 'seat', signal?: AbortSignal): Promise<string> {
     try {
-      const reply = await this.spawnPeer(
-        input.name,
-        input.prompt,
-        context,
-        ...(input.model ? [input.model] : []),
-      )
+      // 显式按位传参——**不能**用「条件展开数组」拼参数：模型缺省时会少一位，
+      // 让 signal 落到 model 位（中断信号静默丢失）。
+      const reply = await this.spawnPeer(input.name, input.prompt, context, input.model, signal)
       // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：确认初始 prompt 真已落进
       // 成员会话，否则宁可判 failed——不谎报「成员可用」。
       if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt))) {
@@ -588,6 +646,11 @@ export class TeamService {
       )
       return reply
     } catch (error) {
+      // 被中断 → **不落 failed**（failed 永久占名、不可唤醒；中断后成员应仍可用）。
+      // 中断的是「当前这次执行」，不是成员身份。
+      if (signal?.aborted) {
+        throw new TeamError(`team: 成员 "${input.name}" 已被中断`, 'TEAM_MEMBER_INTERRUPTED')
+      }
       await this.serialize(() =>
         this.append({ type: 'team/member', teamId: this.teamId, member: { name: input.name, context, kind, phase: 'failed' } }),
       )
@@ -645,10 +708,15 @@ export class TeamService {
 
     // ── 段外：执行（可并行 / 可后台）——临界区已释放，后台分支不再阻塞调用方 ──
     if (input.background) {
-      this.trackBackground(input.name, () => this.runMember({ name: input.name, prompt }, context, kind))
+      const controller = this.beginMemberRun(input.name)
+      this.trackBackground(
+        input.name,
+        () => this.runMember({ name: input.name, prompt }, context, kind, controller.signal),
+        controller.signal,
+      )
       return { name: input.name, background: true }
     }
-    return this.runMember({ name: input.name, prompt }, context, kind)
+    return this.runMemberWithAbort({ name: input.name, prompt }, context, kind)
   }
 
   /**

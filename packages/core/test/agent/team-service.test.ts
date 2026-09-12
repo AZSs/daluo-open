@@ -1371,3 +1371,78 @@ describe('看板过滤 + 分页（决策 18，对齐 dsh team_task_list）', () 
     expect(svc.getTaskBoard()[0]).not.toHaveProperty('ready')
   })
 })
+
+
+describe('interrupt_agent（中断在跑成员，决策 19）', () => {
+  /** 可中断桩：挂 signal，abort 时 reject；`resolveFrom` 之后改正常返回（测再唤醒）。 */
+  function abortablePeer(opts: { resolveFrom?: number } = {}) {
+    let calls = 0
+    return (_n: string, _p: string, _c: 'fresh' | 'fork', _m?: string, signal?: AbortSignal): Promise<string> => {
+      calls += 1
+      if (opts.resolveFrom !== undefined && calls >= opts.resolveFrom) return Promise.resolve('ok')
+      return new Promise<string>((_resolve, reject) => {
+        const fail = (): void => reject(new Error('aborted'))
+        if (signal?.aborted) fail()
+        else signal?.addEventListener('abort', fail)
+      })
+    }
+  }
+
+  async function runningMember(spawnPeer = abortablePeer()) {
+    const { svc } = await service({ spawnPeer })
+    await svc.spawnTeammate({ name: 'slow', prompt: '长活', background: true })
+    expect(svc.getMemberResult('slow')!.status).toBe('running') // 后台登记是同步的
+    return svc
+  }
+
+  it('中断在跑成员 → 结果 interrupted（不是 failed）', async () => {
+    const svc = await runningMember()
+    svc.interruptMember({ caller: 'lead', name: 'slow' })
+    await waitForBackground(svc, 'slow')
+    expect(svc.getMemberResult('slow')).toMatchObject({ status: 'interrupted' })
+  })
+
+  it('**中断不落 failed**（failed 永久占名）——无 failed 墓碑、不在运行、可再唤醒', async () => {
+    const svc = await runningMember()
+    svc.interruptMember({ caller: 'lead', name: 'slow' })
+    await waitForBackground(svc, 'slow')
+    // 中断的是「当前这次执行」：**不写 failed**（那会永久占名、不可唤醒）。
+    // 首轮未跑完 → phase 停在 provisioning（它确实从未激活过——不是谎言记录）。
+    expect(svc.getMemberView('slow')!.phase).not.toBe('failed')
+    expect(svc.getMemberView('slow')!.status).not.toBe('running')
+    expect(svc.getMemberResult('slow')!.status).toBe('interrupted')
+  })
+
+  it('**保留 inbox**：中断不动消息与已读游标', async () => {
+    const svc = await runningMember()
+    await svc.sendMessage({ caller: 'lead', target: 'slow', content: '待办事项' })
+    expect(svc.getMemberView('slow')!.unread).toBe(1)
+    svc.interruptMember({ caller: 'lead', name: 'slow' })
+    await waitForBackground(svc, 'slow')
+    expect(svc.getMemberView('slow')!.unread).toBe(1) // 未被消费/清空
+  })
+
+  it('仅 Lead 可中断（成员越权拒）', async () => {
+    const svc = await runningMember()
+    await svc.spawnTeammate({ name: 'peer1', prompt: 'p', background: true })
+    expect(() => svc.interruptMember({ caller: 'peer1', name: 'slow' })).toThrow(/只有 Team Lead/)
+  })
+
+  it('未在运行的成员 → 拒（不静默）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'idle-one', prompt: 'p' })
+    expect(() => svc.interruptMember({ caller: 'lead', name: 'idle-one' })).toThrow(/未在运行/)
+  })
+
+  it('未知成员 → 拒', async () => {
+    const { svc } = await service()
+    expect(() => svc.interruptMember({ caller: 'lead', name: 'nobody' })).toThrow(/未知成员/)
+  })
+
+  it('中断后可正常再唤醒（同名复用，不占名）', async () => {
+    const svc = await runningMember(abortablePeer({ resolveFrom: 2 }))
+    svc.interruptMember({ caller: 'lead', name: 'slow' })
+    await waitForBackground(svc, 'slow')
+    await expect(svc.wakeMember({ name: 'slow', prompt: '再来一次' })).resolves.toBe('ok')
+  })
+})

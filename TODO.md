@@ -407,7 +407,12 @@
   - 语义：已有终态**立即返回**（不无谓阻塞）/ 在飞与超时赛跑（超时返回 `running` **非错误**——活还在干）/ 未在跑 → `idle` / 不传 name 等任一
   - 进程内 `backgroundRuns: Map<name, Promise<void>>`（原则①豁免）；超时定时器总 `clearTimeout`（不吊住事件循环）；缺省 120s · 上限 600s（对齐 bash 惯例）
   - 工具面 + `TEAM_PROMPT` 引导（`wait_agent` 与 writeScopes）；测试 +12（service 8 / 工具 4）
-- [ ] **无 `interrupt_agent`（M12）**：dsh 有 interrupt（**保留 inbox**）——打断正在跑的成员、已收消息不丢；daluo 无（部分被 `wait_agent` 超时 + `member_result` 缓解，但打断不了 runaway 成员）
+- [x] **无 `interrupt_agent`（M12）** — ✅ 已实现（2026-09-12）：打断正在跑的成员（对齐 dsh `interrupt`，**保留 inbox**）
+  - 仅 Lead（控制面）；未在跑 → `TEAM_MEMBER_NOT_RUNNING`；**不落 `failed`**（failed 永久占名，中断后应可再唤醒）；inbox 与已读游标原样不动
+  - 后台结果新增 `interrupted`（与 `failed` 区分）；首轮未跑完 → `phase` 停在 `provisioning`（从未激活，非谎言），仍可 `wake_member`
+  - 实现：`TeamService` 每次成员执行登记 `AbortController`（进程内运行态，原则①豁免）→ `spawnPeer(..., signal)` → `peer.ts` → runner 贯穿到成员会话（**落地 spec 决策 15 声称的 signal 继承**）
+  - **修一个真 bug**：原用「条件展开数组」拼 spawnPeer 参数——`model` 缺省时 `signal` 会落到 model 位（中断信号静默丢失）。改正为显式按位传参
+  - 测试 +10（service 7 / 工具 4，含「中断不落 failed」「inbox 保留」「越权拒」）；spec 决策 19 + `TEAM_PROMPT` 引导同步
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 
