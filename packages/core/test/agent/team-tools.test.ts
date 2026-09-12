@@ -53,6 +53,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
       'team_task_create',
       'team_task_list',
       'team_task_update',
+      'wait_agent',
       'wake_member',
     ])
   })
@@ -64,7 +65,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'dismiss_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'dismiss_member', 'team_task_create', 'team_task_list', 'team_task_update']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -201,6 +202,51 @@ describe('team_task_*', () => {
     await call('team_task_create', { subject: 's' })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'nonsense', expectedRevision: 0 })
     expect(r.kind).toBe('error')
+  })
+
+  it('create 带 writeScopes → 建任务成功并回显写作用域（LLM 可见）', async () => {
+    const { call, service } = await setup()
+    const r = await call('team_task_create', { subject: '改 runner', writeScopes: ['./src\\agent/runner.ts'] })
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('src/agent/runner.ts') // 归一化后回显
+    expect(service.getTaskBoard()[0]!.writeScopes).toEqual(['src/agent/runner.ts'])
+  })
+
+  it('**重叠告警在模型面可见**：第二条重叠任务建完即告警（advisory 不阻塞）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a', writeScopes: ['src/agent'] })
+    const r = await call('team_task_create', { subject: 'b', writeScopes: ['src/agent/runner.ts'] })
+    expect(r.kind).toBe('success') // 不阻塞
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('写作用域重叠')
+    expect(text).toContain('task-1')
+    expect(text).toContain('task-2')
+  })
+
+  it('list 显示写作用域 + 尾部重叠告警', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a', writeScopes: ['src'] })
+    await call('team_task_create', { subject: 'b', writeScopes: ['src/a.ts'] })
+    const r = await call('team_task_list', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('写作用域=[src]')
+    expect(text).toContain('写作用域重叠')
+  })
+
+  it('set_write_scopes → 更新生效并回显', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: 'a', writeScopes: ['src/a.ts'] })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'set_write_scopes', expectedRevision: 0, writeScopes: ['src/b.ts'] })
+    expect(r.kind).toBe('success')
+    expect(service.getTaskBoard()[0]!.writeScopes).toEqual(['src/b.ts'])
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('src/b.ts')
+  })
+
+  it('非法写作用域（绝对路径）→ error 结果（不静默丢弃）', async () => {
+    const { call } = await setup()
+    const r = await call('team_task_create', { subject: 's', writeScopes: ['/etc/passwd'] })
+    expect(r.kind).toBe('error')
+    expect(r.kind === 'error' ? r.message : '').toMatch(/写作用域非法/)
   })
 })
 
@@ -357,5 +403,52 @@ describe('dismiss_member 工具（临时 team 用完就散）', () => {
       await call('dismiss_member', { name: `b${round}` })
     }
     expect(service.getRoster()).toHaveLength(0)
+  })
+})
+
+describe('wait_agent（等后台成员，决策 17）', () => {
+  it('等指定后台成员 → 返回其产出', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'auditor', prompt: '查 bug', run_in_background: true })
+    const r = await call('wait_agent', { name: 'auditor' })
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(r.kind).toBe('success')
+    expect(text).toContain('auditor 已完成')
+    expect(text).toContain('ok') // setup 的 spawnPeer 桩返回 'ok'
+  })
+
+  it('不传 name → 等任一后台成员（one-shot waiter）', async () => {
+    const { call } = await setup()
+    await call('spawn_teammate', { name: 'a', prompt: 'p', run_in_background: true })
+    const r = await call('wait_agent', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(r.kind).toBe('success')
+    expect(text).toContain('已完成')
+  })
+
+  it('无后台成员 → 明确告知（不阻塞、不谎报）', async () => {
+    const { call } = await setup()
+    const r = await call('wait_agent', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('没有正在后台运行的成员')
+  })
+
+  it('未知成员 → error 结果（不静默返回 idle）', async () => {
+    const { call } = await setup()
+    const r = await call('wait_agent', { name: 'nobody' })
+    expect(r.kind).toBe('error')
+  })
+})
+
+describe('list_agents 显示 kind（TODO P2）', () => {
+  it('临时成员标「用完可 dismiss」、议会席位标「常驻勿释放」', async () => {
+    const { call, service } = await setup()
+    await call('spawn_teammate', { name: 'borrow-1', prompt: 'p' })
+    // 席位不暴露给 spawn_teammate（只有 council 能建，防 LLM 烧席位配额）——经 service 直建
+    await service.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: LEAD_NAME })
+    const r = await call('list_agents', {})
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('borrow-1（idle（空闲，可唤醒），临时成员')
+    expect(text).toContain('元始天尊（idle（空闲，可唤醒），议会席位')
   })
 })

@@ -4,6 +4,7 @@
  */
 import type { SessionEvent, ContentPart, Todo, Goal } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
+import { isNormalizedWriteScope } from './team-write-scope.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
 export interface FoldedUserMessage {
@@ -36,7 +37,7 @@ export interface FoldedTeam {
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
   messages: { id: string; senderName: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
-  tasks: { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; revision: number }[]
+  tasks: { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }[]
   /**
    * 投影期发现并**拒绝应用**的语义违规（空 = 投影可信）。
    *
@@ -255,6 +256,16 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       const expected = priorTask ? priorTask.revision + 1 : 0
       if (event.task.revision !== expected) {
         return rejectTeam(state, `任务 "${event.task.id}" revision 非连续（期望 ${expected}，收到 ${event.task.revision}）`)
+      }
+      // 写作用域必须是**规范化相对路径**（决策 16）：未归一化/绝对路径/逃逸段一律拒。
+      // service 不是唯一写入方（他方进程/手写日志/类型断言）——投影层独立再校验一次，
+      // 否则「重叠告警」会拿未归一化的路径去比 prefix，静默漏报。
+      const badScope = event.task.writeScopes.find((s) => !isNormalizedWriteScope(s))
+      if (badScope !== undefined) {
+        return rejectTeam(
+          state,
+          `任务 "${event.task.id}" 的写作用域非法（须为规范化相对路径：无反斜杠/无前导斜杠/无 . 或 .. 段）："${badScope}"`,
+        )
       }
       const nextTasks = [...state.team.tasks.filter((t) => t.id !== event.task.id), event.task]
       if (hasTaskCycle(nextTasks)) {

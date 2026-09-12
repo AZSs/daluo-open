@@ -6,6 +6,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { unlink } from 'node:fs/promises'
+import { defaultShell } from './tools/shell.ts'
 
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
 export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
@@ -22,7 +23,7 @@ export interface BackgroundTask {
   startedAt: string
 }
 
-/** 沙箱启动参数（bash 工具把 sandboxLaunch 结果透传进来；undefined = 裸 /bin/bash）。 */
+/** 沙箱启动参数（bash 工具把 sandboxLaunch 结果透传进来；undefined = 平台默认 shell）。 */
 export interface BackgroundLaunch {
   command: string
   args: string[]
@@ -42,7 +43,7 @@ export class BackgroundRegistry {
     this.tasks.set(taskId, task)
 
     const launch = opts.launch
-    const child = spawn(launch?.command ?? '/bin/bash', [...(launch?.args ?? []), '-c', command], {
+    const child = spawn(launch?.command ?? defaultShell(), [...(launch?.args ?? []), '-c', command], {
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
     })

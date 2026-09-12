@@ -574,12 +574,12 @@ describe('id 分配单调不回收（审计 P10/M3）', () => {
     await append({
       type: 'team/task',
       teamId: 's1',
-      task: { id: 'task-3', subject: '既有', status: 'pending', blockedBy: [], revision: 0 },
+      task: { id: 'task-3', subject: '既有', status: 'pending', blockedBy: [], writeScopes: [], revision: 0 },
     })
     await append({
       type: 'team/task',
       teamId: 's1',
-      task: { id: 'task-9', subject: '高号', status: 'pending', blockedBy: [], revision: 0 },
+      task: { id: 'task-9', subject: '高号', status: 'pending', blockedBy: [], writeScopes: [], revision: 0 },
     })
 
     const t = await svc.createTask({ caller: 'lead', subject: '新' })
@@ -765,11 +765,25 @@ describe('消息投递语义（审计 A3：死信谎报 + 无已读游标）', (
 
 describe('并发 spawn 必须真并行（临界区与执行分离）', () => {
   it('两个成员同时 spawn → 执行区间重叠（不因串行化退化）', async () => {
+    // 确定性屏障（不用固定 sleep 窗口）：两个执行体都进入后才放行。
+    // 判据不变——「两个 start 都在各自 end 之前」= 执行区间重叠；若实现退化成串行，
+    // 第二个执行体永远进不来 → 超时 fail（明确报「疑似串行化」，而非吊死）。
     const order: string[] = []
+    let entered = 0
+    let release!: () => void
+    const bothEntered = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('两个成员未同时进入执行体（疑似串行化退化）')), 2000)
+      release = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
     const { svc } = await service({
       spawnPeer: async (name: string) => {
         order.push(`${name}:start`)
-        await new Promise((r) => setTimeout(r, 30))
+        entered += 1
+        if (entered === 2) release()
+        await bothEntered // 等另一个也进入（证明两者同时在跑）
         order.push(`${name}:end`)
         return 'ok'
       },
@@ -1122,5 +1136,171 @@ describe('两套配额（用户定 A 方案：临时成员与议会编制互不�
     await expect(
       svc.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' }),
     ).resolves.toBeDefined()
+  })
+})
+
+describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
+  it('create 带 writeScopes → 归一化后落事件 + 进任务板', async () => {
+    const { log, svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: '改 runner', writeScopes: ['./src\\agent/runner.ts', 'src/agent/'] })
+    expect(t.writeScopes).toEqual(['src/agent/runner.ts', 'src/agent'])
+    expect(log.state.team.tasks[0]!.writeScopes).toEqual(['src/agent/runner.ts', 'src/agent'])
+  })
+
+  it('未声明写作用域 → 缺省空数组（不阻塞既有用法）', async () => {
+    const { svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    expect(t.writeScopes).toEqual([])
+    expect(svc.writeScopeWarnings()).toEqual([])
+  })
+
+  it('**非法作用域 fail loud**（绝对路径 / 逃逸段）——不静默丢弃', async () => {
+    const { svc } = await service()
+    await expect(
+      svc.createTask({ caller: 'lead', subject: 's', writeScopes: ['/etc/passwd'] }),
+    ).rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
+    await expect(
+      svc.createTask({ caller: 'lead', subject: 's', writeScopes: ['../outside'] }),
+    ).rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
+    // 拒 = 未落事件，任务板干净
+    expect(svc.getTaskBoard()).toHaveLength(0)
+  })
+
+  it('重叠告警：目录与其中文件重叠（按路径段前缀）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src/agent'] })
+    await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/agent/runner.ts'] })
+    expect(svc.writeScopeWarnings()).toEqual([{ taskId: a.id, otherTaskId: 'task-2', a: 'src/agent', b: 'src/agent/runner.ts' }])
+  })
+
+  it('前缀相同但非完整段 → 不告警（src 与 srcx 是两回事）', async () => {
+    const { svc } = await service()
+    await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src'] })
+    await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['srcx/a.ts'] })
+    expect(svc.writeScopeWarnings()).toEqual([])
+  })
+
+  it('**告警不阻塞**：重叠仍可建任务（advisory，不是硬闸）', async () => {
+    const { svc } = await service()
+    await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src'] })
+    await expect(svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/a.ts'] })).resolves.toBeDefined()
+    expect(svc.getTaskBoard()).toHaveLength(2)
+  })
+
+  it('已完成任务不再参与重叠比对（活干完了，不再改文件）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src'] })
+    await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/a.ts'] })
+    expect(svc.writeScopeWarnings()).toHaveLength(1)
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'claim', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'complete', expectedRevision: 1 })
+    expect(svc.writeScopeWarnings()).toEqual([])
+  })
+
+  it('set_write_scopes：owner 可改 + 归一化；改后告警随之更新', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'reviewer', prompt: 'p' })
+    const a = await svc.createTask({ caller: 'lead', subject: 'a', writeScopes: ['src/a.ts'] })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b' })
+    await svc.updateTask({ caller: 'reviewer', taskId: b.id, action: 'claim', expectedRevision: 0 })
+    expect(svc.writeScopeWarnings()).toEqual([])
+    await svc.updateTask({ caller: 'reviewer', taskId: b.id, action: 'set_write_scopes', expectedRevision: 1, writeScopes: ['./src/a.ts'] })
+    expect(svc.getTaskBoard().find((t) => t.id === b.id)).toMatchObject({ writeScopes: ['src/a.ts'], revision: 2 })
+    expect(svc.writeScopeWarnings()).toEqual([{ taskId: a.id, otherTaskId: b.id, a: 'src/a.ts', b: 'src/a.ts' }])
+  })
+
+  it('set_write_scopes：非 owner 且非 Lead 拒（授权与其它变更一致）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'r1', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'r2', prompt: 'p' })
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await svc.updateTask({ caller: 'r1', taskId: a.id, action: 'claim', expectedRevision: 0 })
+    await expect(
+      svc.updateTask({ caller: 'r2', taskId: a.id, action: 'set_write_scopes', expectedRevision: 1, writeScopes: ['x'] }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_UNAUTHORIZED' })
+  })
+
+  it('set_write_scopes：已完成任务不可改（历史不可污染）', async () => {
+    const { svc } = await service()
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'claim', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'complete', expectedRevision: 1 })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: a.id, action: 'set_write_scopes', expectedRevision: 2, writeScopes: ['x'] }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
+  })
+})
+
+describe('wait_agent（等待后台成员，决策 17）', () => {
+  it('等后台成员跑完 → 拿到产出（真等待）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'auditor', prompt: '查 bug', background: true })
+    const r = await svc.waitForMember('auditor', 2000)
+    expect(r).toMatchObject({ name: 'auditor', status: 'completed', reply: 'auditor 干完了', waited: true })
+  })
+
+  it('已有终态结果 → 立即返回（waited=false，不无谓阻塞）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'auditor', prompt: 'p', background: true })
+    await svc.waitForMember('auditor', 2000)
+    const again = await svc.waitForMember('auditor', 2000)
+    expect(again).toMatchObject({ status: 'completed', waited: false })
+  })
+
+  it('成员失败 → status=failed + 原因（不 throw，等待本身是查询）', async () => {
+    const { svc } = await service({
+      spawnPeer: async () => {
+        throw new Error('member boom')
+      },
+    })
+    await svc.spawnTeammate({ name: 'bad', prompt: 'p', background: true })
+    const r = await svc.waitForMember('bad', 2000)
+    expect(r.status).toBe('failed')
+    expect(r.reply).toMatch(/member boom/)
+  })
+
+  it('成员没跑过后台活 → idle（无待收产出，不阻塞）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'idle-one', prompt: 'p' }) // 同步跑完，无后台结果
+    const r = await svc.waitForMember('idle-one', 2000)
+    expect(r).toMatchObject({ status: 'idle', waited: false })
+  })
+
+  it('未知成员 → 拒（不静默返回 idle）', async () => {
+    const { svc } = await service()
+    await expect(svc.waitForMember('nobody', 100)).rejects.toMatchObject({ code: 'TEAM_UNKNOWN_MEMBER' })
+  })
+
+  it('**超时不吞活**：仍在跑 → status=running + timedOut（不是错误）', async () => {
+    const { svc } = await service({ spawnPeer: () => new Promise<string>(() => {}) })
+    await svc.spawnTeammate({ name: 'slow', prompt: 'p', background: true })
+    const r = await svc.waitForMember('slow', 20)
+    expect(r).toMatchObject({ name: 'slow', status: 'running', waited: true, timedOut: true })
+  })
+
+  it('waitForAnyMember：等最先跑完的那个', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p', background: true })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p', background: true })
+    const r = await svc.waitForAnyMember(2000)
+    expect(['a', 'b']).toContain(r.name)
+    expect(r.status).toBe('completed')
+  })
+
+  it('waitForAnyMember：无在飞成员 → idle（不阻塞）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    const r = await svc.waitForAnyMember(2000)
+    expect(r).toMatchObject({ name: '', status: 'idle', waited: false })
+  })
+})
+
+describe('成员视图暴露 kind（TODO P2：Lead 才能分清该不该释放）', () => {
+  it('临时成员 kind=temp，议会席位 kind=seat（视图与花名册一致）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'borrow-1', prompt: 'p' })
+    await svc.spawnTeammate({ name: '元始天尊', prompt: 'p', kind: 'seat' }, { caller: 'lead' })
+    expect(svc.getMemberView('borrow-1')!.kind).toBe('temp')
+    expect(svc.getMemberView('元始天尊')!.kind).toBe('seat')
   })
 })
