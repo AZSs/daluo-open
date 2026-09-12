@@ -117,7 +117,7 @@ describe('team/task 契约与投影', () => {
 
 describe('空会话与既有契约不受影响', () => {
   it('emptySession 有空的 team 态', () => {
-    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], delivered: new Set(), failures: [] })
+    expect(emptySession().team).toEqual({ members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] })
   })
 
   it('team 事件不污染 messages（协作态独立投影）', () => {
@@ -451,5 +451,32 @@ describe('成员 description 契约（对齐 dsh）', () => {
     const s = foldSession([ev({}), ev({ phase: 'active', description: '换了说法' })])
     expect(s.team.failures).toHaveLength(1)
     expect(s.team.failures[0]).toMatch(/身份字段不可变/)
+  })
+})
+
+describe('任务回执契约（决策 13：team/task/result）', () => {
+  const taskEvent = () =>
+    SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'in_progress', blockedBy: [], revision: 1 } })
+  const resultEvent = (over: Record<string, unknown> = {}) =>
+    SessionEvent.parse({ ...base, seq: 2, type: 'team/task/result', teamId: 's1', result: { taskId: 'task-1', status: 'completed', summary: 'done', by: 'lead', ...over } })
+
+  it('obligations 缺省 []（加字段前旧事件兼容）', () => {
+    const e = SessionEvent.parse({ ...base, type: 'team/task', teamId: 's1', task: { id: 'task-1', subject: 's', status: 'pending', blockedBy: [], revision: 1 } })
+    expect(e.type === 'team/task' && e.task.obligations).toEqual([])
+  })
+
+  it('回执投影进 results 流水；status 三态含 interrupted', () => {
+    const s = foldSession([taskEvent(), resultEvent({ evidence: [{ command: 'npm test', exitCode: 0 }] })])
+    expect(s.team.results).toHaveLength(1)
+    expect(s.team.results[0]).toMatchObject({ taskId: 'task-1', status: 'completed', by: 'lead' })
+    expect(s.team.results[0]!.evidence).toEqual([{ command: 'npm test', exitCode: 0 }])
+    expect(s.team.failures).toEqual([])
+  })
+
+  it('**悬空回执**（引用不存在的任务）→ 拒应用 + 记违规', () => {
+    const s = foldSession([resultEvent({ taskId: 'task-99' })])
+    expect(s.team.results).toHaveLength(0)
+    expect(s.team.failures).toHaveLength(1)
+    expect(s.team.failures[0]).toMatch(/不存在的任务/)
   })
 })

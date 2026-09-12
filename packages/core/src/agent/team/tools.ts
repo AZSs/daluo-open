@@ -13,7 +13,7 @@
  */
 import type { Tool } from '../tool.ts'
 import type { TeamService } from './service.ts'
-import { TeamError, TASK_QUERY_DEFAULT_LIMIT, type WriteScopeWarning } from './service.ts'
+import { TeamError, TASK_QUERY_DEFAULT_LIMIT, unmetObligations, type WriteScopeWarning } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
 import {
   DISMISS_MEMBER,
@@ -27,6 +27,7 @@ import {
   TEAM_TASK_LIST,
   TEAM_TASK_GET,
   TEAM_TASK_UPDATE,
+  TASK_REPORT,
   WAIT_AGENT,
   INTERRUPT_AGENT,
 } from './names.ts'
@@ -53,16 +54,43 @@ function memberLine(m: { name: string; description: string; context: string; kin
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
-function taskLine(t: { id: string; subject: string; description?: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; revision: number; ready?: boolean }): string {
+function taskLine(t: { id: string; subject: string; description?: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; obligations?: readonly string[]; revision: number; ready?: boolean }): string {
   const owner = t.ownerName ? `，owner=${t.ownerName}` : ''
   const deps = t.blockedBy.length > 0 ? `，blockedBy=[${t.blockedBy.join(',')}]` : ''
   const scopes = t.writeScopes.length > 0 ? `，写作用域=[${t.writeScopes.join(', ')}]` : ''
   // 就绪标注只在 pending 有意义（in_progress/completed 不再「可认领」）
   const ready = t.ready === true && t.status === 'pending' ? '，就绪可认领' : ''
+  const ob = (t.obligations?.length ?? 0) > 0 ? `，义务=${t.obligations!.length}` : ''
   // 列表内描述**截断**（契约上限 16k，全量渲染会灌爆 context）；要全文用 team_task_get
   const desc = t.description ? `
     ${truncate(t.description, TASK_LINE_DESC_CHARS)}` : ''
-  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}${ready}）${desc}`
+  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}${ob}${ready}）${desc}`
+}
+
+/** 回执证据的宽松归一（dispatch 已按 schema 校验，这里只挡形状不对的直调）。 */
+function normalizeEvidence(v: unknown): { command: string; exitCode: number; output?: string }[] | undefined {
+  if (v === undefined) return []
+  if (!Array.isArray(v)) return undefined
+  const out: { command: string; exitCode: number; output?: string }[] = []
+  for (const item of v) {
+    if (typeof item !== 'object' || item === null) return undefined
+    const e = item as { command?: unknown; exitCode?: unknown; output?: unknown }
+    if (typeof e.command !== 'string' || e.command.trim() === '' || typeof e.exitCode !== 'number') return undefined
+    out.push({
+      command: e.command.trim(),
+      exitCode: e.exitCode,
+      ...(typeof e.output === 'string' ? { output: e.output } : {}),
+    })
+  }
+  return out
+}
+
+function normalizeMetrics(v: unknown): { toolUses: number; durationMs: number; tokens?: number } | undefined {
+  if (v === undefined) return undefined
+  if (typeof v !== 'object' || v === null) return undefined
+  const m = v as { toolUses?: unknown; durationMs?: unknown; tokens?: unknown }
+  if (typeof m.toolUses !== 'number' || typeof m.durationMs !== 'number') return undefined
+  return { toolUses: m.toolUses, durationMs: m.durationMs, ...(typeof m.tokens === 'number' ? { tokens: m.tokens } : {}) }
 }
 
 /** 列表内描述截断长度（全文走 team_task_get）。 */
@@ -306,6 +334,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
           items: { type: 'string' },
           description: '本任务要改的文件/目录（相对项目根，如 src/agent/runner.ts；禁绝对路径与 ..）',
         },
+        obligations: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '本任务声明「完成后必须通过」的核验命令（如 npm run check）——complete 时会拿回执证据逐条核对（须跑过且 exitCode=0），核不过不让完成',
+        },
       },
       required: ['subject', 'description'],
     },
@@ -320,8 +353,9 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       }
       const blockedBy = strArray(input, 'blockedBy')
       const writeScopes = strArray(input, 'writeScopes')
+      const obligations = strArray(input, 'obligations')
       return guard(async () => {
-        const task = await service.createTask({ caller, subject, description, blockedBy, writeScopes })
+        const task = await service.createTask({ caller, subject, description, blockedBy, writeScopes, obligations })
         const scopeText = task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
         return `已建任务 ${task.id}：${task.subject}（revision=${task.revision}${scopeText}）${renderScopeWarnings(warningsFor(service.writeScopeWarnings(), task.id))}`
       })
@@ -389,8 +423,100 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
           task.description || '(无)',
           `blockedBy: ${task.blockedBy.length > 0 ? `[${task.blockedBy.join(', ')}]` : '(无)'}`,
           `写作用域: ${task.writeScopes.length > 0 ? `[${task.writeScopes.join(', ')}]` : '(未声明)'}`,
+          `义务: ${task.obligations.length > 0 ? task.obligations.map((c) => `"${c}"`).join(' / ') : '(未声明)'}`,
         ]
+        // 最近回执（决策 13）：完成前必须交、完成时据此核验——「这活干成什么样」的交付面
+        const result = service.latestTaskResult(task.id)
+        if (result === undefined) {
+          lines.push('最近回执: (无——完成前须先 task_report)')
+        } else {
+          lines.push(
+            `最近回执: [${result.status}] by ${result.by}`,
+            `  ${result.summary}`,
+            ...(result.error !== undefined ? [`  error: ${result.error}`] : []),
+            ...(result.evidence.length > 0
+              ? [`  证据: ${result.evidence.map((e) => `${e.command} → exit ${e.exitCode}`).join(' / ')}`]
+              : []),
+          )
+        }
         return lines.join('\n')
+      })
+    },
+  }
+
+  const taskReport: Tool = {
+    name: TASK_REPORT,
+    readOnly: false,
+    capability: 'team',
+    description:
+      '交**执行回执**（owner 或 Lead；任务须在办）：一次执行尝试的产出报告 = 结论 summary + 证据 evidence（跑过的核验命令与 exitCode）+ 度量 metrics。status 三态：completed 干成 / failed 没干成（带 error）/ interrupted 被叫停。**完成任务前必须先交成功回执**——complete 会拿回执证据核对任务声明的 obligations（须跑过且 exitCode=0）。回执不是全文：完整过程在你自己的会话里，回执只给交付面。',
+    parameters: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '任务 id' },
+        status: { type: 'string', enum: ['completed', 'failed', 'interrupted'], description: '本次尝试的结论' },
+        summary: { type: 'string', description: '结论文本（交付面；不是全文）' },
+        evidence: {
+          type: 'array',
+          description: '证据：跑过的核验命令与结果（与任务 obligations 逐字比对）',
+          items: {
+            type: 'object',
+            properties: {
+              command: { type: 'string' },
+              exitCode: { type: 'number' },
+              output: { type: 'string' },
+            },
+            required: ['command', 'exitCode'],
+          },
+        },
+        metrics: {
+          type: 'object',
+          description: '度量（工具次数 / 耗时 ms / token）',
+          properties: {
+            toolUses: { type: 'number' },
+            durationMs: { type: 'number' },
+            tokens: { type: 'number' },
+          },
+          required: ['toolUses', 'durationMs'],
+        },
+        error: { type: 'string', description: 'status=failed 时的失败原因' },
+      },
+      required: ['taskId', 'status', 'summary'],
+    },
+    async run(input) {
+      const taskId = str(input, 'taskId')
+      if (!taskId) return { kind: 'error', message: 'task_report: 缺少 taskId' }
+      const status = input.status
+      if (status !== 'completed' && status !== 'failed' && status !== 'interrupted') {
+        return { kind: 'error', message: `task_report: 非法 status '${String(status)}'（completed/failed/interrupted）` }
+      }
+      const summary = boundedStr(input, 'summary', MAX_DESCRIPTION)
+      if (summary === undefined) {
+        return { kind: 'error', message: `task_report: summary 缺失、空白或超长（须 ≤${MAX_DESCRIPTION} 字符）` }
+      }
+      const evidence = normalizeEvidence(input.evidence)
+      if (evidence === undefined) {
+        return { kind: 'error', message: 'task_report: evidence 非法（每项须含 command:string 与 exitCode:number）' }
+      }
+      // metrics **可选**：没传 ≠ 传错（前者合法缺省，后者才是 error）
+      const metrics = input.metrics === undefined ? undefined : normalizeMetrics(input.metrics)
+      if (input.metrics !== undefined && metrics === undefined) {
+        return { kind: 'error', message: 'task_report: metrics 非法（须含 toolUses:number 与 durationMs:number）' }
+      }
+      const err = typeof input.error === 'string' && input.error.trim() !== '' ? input.error.trim() : undefined
+      return guard(async () => {
+        await service.reportTaskResult({
+          caller,
+          taskId,
+          status,
+          summary,
+          evidence,
+          ...(metrics ? { metrics } : {}),
+          ...(err !== undefined ? { error: err } : {}),
+        })
+        const unmet = status === 'completed' ? unmetObligations(service.getTaskBoard().find((t) => t.id === taskId)?.obligations ?? [], evidence) : []
+        const tail = unmet.length > 0 ? `（⚠ 仍有义务未通过：${unmet.map((c) => `"${c}"`).join('、')}——complete 会被拒）` : ''
+        return `已交回执 ${taskId}：${status}${tail}`
       })
     },
   }
@@ -416,6 +542,11 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         },
         subject: { type: 'string', description: 'edit 的新任务标题（≤200）' },
         description: { type: 'string', description: 'edit 的新完整细节（≤16384）' },
+        obligations: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'edit 的新核验义务命令列表（整体替换）',
+        },
       },
       required: ['taskId', 'action', 'expectedRevision'],
     },
@@ -442,6 +573,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
         return { kind: 'error', message: `team_task_update: edit 的 description 缺失、空白或超长（须 ≤${MAX_DESCRIPTION} 字符）` }
       }
       const writeScopes = input.writeScopes === undefined ? undefined : strArray(input, 'writeScopes')
+      const obligations = input.obligations === undefined ? undefined : strArray(input, 'obligations')
       return guard(async () => {
         await service.updateTask({
           caller,
@@ -454,6 +586,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
           ...(action === 'edit' && writeScopes !== undefined ? { writeScopes } : {}),
           ...(action === 'edit' && subject !== undefined ? { subject } : {}),
           ...(action === 'edit' && description !== undefined ? { description } : {}),
+          ...(action === 'edit' && obligations !== undefined ? { obligations } : {}),
         })
         const task = service.getTaskBoard().find((t) => t.id === taskId)
         const scopeText = task && task.writeScopes.length > 0 ? `，写作用域=[${task.writeScopes.join(', ')}]` : ''
@@ -602,6 +735,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     taskCreate,
     taskList,
     taskGet,
+    taskReport,
     taskUpdate,
   ]
   // 结构性防线：深度超限时 spawn_teammate 不进工具表（模型看不到），非运行期拒绝。

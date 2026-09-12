@@ -12,7 +12,7 @@
  * failed 成员永久占名、`TEAM_SELF_MESSAGE`）+ claudecode（扁平花名册「roster is flat」）。
  */
 import type { EventLog } from '../../session/event-log.ts'
-import type { SessionEvent, TeamMessage } from '../../session/event/schema.ts'
+import type { SessionEvent, TeamMessage, TeamTaskResult } from '../../session/event/schema.ts'
 import { normalizeWriteScopes, scopesOverlap } from '../../session/team-write-scope.ts'
 
 /** 团队配置（对齐 dsh Config 缺省）。 */
@@ -192,7 +192,21 @@ export interface SendResult {
 }
 
 type Member = { id: string; name: string; description: string; context: 'fresh' | 'fork'; kind: 'temp' | 'seat'; phase: 'provisioning' | 'active' | 'failed' | 'released'; error?: string }
-type Task = { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }
+type Task = {
+  id: string
+  subject: string
+  description: string
+  status: 'pending' | 'in_progress' | 'completed' | 'deleted'
+  ownerName?: string
+  blockedBy: string[]
+  writeScopes: string[]
+  /** 完成后必须能通过的核验命令（决策 13）。 */
+  obligations: string[]
+  revision: number
+}
+
+/** 任务执行回执（投影形态，z.infer 单一来源）。 */
+export type TaskResult = TeamTaskResult
 
 /** 任务视图（读时派生 `ready`；`ready` = blockedBy 全 completed，可认领）。 */
 export interface TaskView extends Task {
@@ -270,6 +284,19 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  * 用 Record<string, unknown> 会让 `tsc` 对事件载荷失去校验（字段拼错/漏传要拖到运行时 zod 才拒）。
  */
 type TeamEventBody = DistributiveOmit<SessionEvent, 'sessionId' | 'seq' | 'ts'>
+
+/**
+ * 义务核验（决策 13）：声明的每条命令，回执证据里是否**跑过且 exitCode=0**。
+ *
+ * 返回**未满足**的命令列表（空 = 全过）。纯函数便于单测与复用。
+ * **不比命令前缀/模糊匹配**——必须逐字相等：宽松匹配会让核验形同虚设。
+ */
+export function unmetObligations(
+  obligations: readonly string[],
+  evidence: readonly { command: string; exitCode: number }[],
+): string[] {
+  return obligations.filter((cmd) => !evidence.some((e) => e.command.trim() === cmd.trim() && e.exitCode === 0))
+}
 
 /**
  * 取一组实体 id 里 `^<prefix>-(\d+)$` 的**最大编号**（无匹配 → 0）。
@@ -961,6 +988,73 @@ export class TeamService {
     return this.log.state.team.tasks.filter((t) => t.status !== 'deleted')
   }
 
+  /** 某任务的**最近一条回执**（append-only 流水的末条；无 → undefined）。 */
+  latestTaskResult(taskId: string): TaskResult | undefined {
+    const all = this.log.state.team.results.filter((r) => r.taskId === taskId)
+    return all[all.length - 1]
+  }
+
+  /** 全部回执（按 appends 序）——reconvene/审计用。 */
+  taskResults(): readonly TaskResult[] {
+    return this.log.state.team.results
+  }
+
+  /**
+   * 交**执行回执**（决策 13）：一次执行尝试的产出报告（结论 + 证据 + 度量）。
+   *
+   * 授权：任务的 owner 或 Lead；任务须 `in_progress`（对在做的事交回执）。
+   * `status` 三态含 `interrupted`（≈ claudecode 的 killed）——**reconvene 只认 failed**。
+   * 回执**先落日志**再随 fold 投影，`complete` 时据此核验（无回执不可完成）。
+   */
+  reportTaskResult(input: {
+    caller: string
+    taskId: string
+    status: 'completed' | 'failed' | 'interrupted'
+    summary: string
+    evidence?: readonly { command: string; exitCode: number; output?: string }[]
+    metrics?: { toolUses: number; durationMs: number; tokens?: number }
+    error?: string
+  }): Promise<void> {
+    return this.serialize(() => this.reportTaskResultInner(input))
+  }
+
+  private async reportTaskResultInner(input: {
+    caller: string
+    taskId: string
+    status: 'completed' | 'failed' | 'interrupted'
+    summary: string
+    evidence?: readonly { command: string; exitCode: number; output?: string }[]
+    metrics?: { toolUses: number; durationMs: number; tokens?: number }
+    error?: string
+  }): Promise<void> {
+    const current = this.findTask(input.taskId)
+    const isLead = input.caller === LEAD_NAME
+    if (!isLead && current.ownerName !== input.caller) {
+      throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
+    }
+    if (current.status !== 'in_progress') {
+      throw new TeamError(
+        `team: 任务 "${current.id}" 非 in_progress（${current.status}），不可交回执（须先 claim）`,
+        'TEAM_TASK_INVALID_TRANSITION',
+      )
+    }
+    // 身份 id 落回执（决策 20：名字可重用，审计以 id 为准）
+    const by = input.caller === LEAD_NAME ? LEAD_ID : (this.currentMemberByName(input.caller)?.id ?? input.caller)
+    await this.append({
+      type: 'team/task/result',
+      teamId: this.teamId,
+      result: {
+        taskId: current.id,
+        status: input.status,
+        summary: input.summary,
+        evidence: [...(input.evidence ?? [])],
+        ...(input.metrics ? { metrics: input.metrics } : {}),
+        ...(input.error !== undefined ? { error: input.error } : {}),
+        by,
+      },
+    })
+  }
+
   /**
    * 过滤 + 分页查询看板（spec/agent-team.md 决策 18，对齐 dsh `team_task_list` 的
    * status/owner/ready 过滤 + cursor/limit）。
@@ -1021,11 +1115,11 @@ export class TeamService {
   }
 
   /** 建任务（任意成员）。blockedBy 引用必须存在，且**不得成环**。 */
-  createTask(input: { caller: string; subject: string; description?: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
+  createTask(input: { caller: string; subject: string; description?: string; blockedBy?: readonly string[]; writeScopes?: readonly string[]; obligations?: readonly string[] }): Promise<Task> {
     return this.serialize(() => this.createTaskInner(input))
   }
 
-  private async createTaskInner(input: { caller: string; subject: string; description?: string; blockedBy?: readonly string[]; writeScopes?: readonly string[] }): Promise<Task> {
+  private async createTaskInner(input: { caller: string; subject: string; description?: string; blockedBy?: readonly string[]; writeScopes?: readonly string[]; obligations?: readonly string[] }): Promise<Task> {
     if (!this.isMember(input.caller)) throw new TeamError(`team: 未知成员 "${input.caller}"`, 'TEAM_UNKNOWN_MEMBER')
     const active = this.getTaskBoard()
     if (active.length >= this.config.maxTasks) {
@@ -1039,8 +1133,9 @@ export class TeamService {
       }
     }
     const writeScopes = this.normalizeScopesOrThrow(input.writeScopes ?? [])
+    const obligations = this.normalizeObligations(input.obligations ?? [])
     const id = this.nextTaskId()
-    const task: Task = { id, subject: input.subject, description: input.description ?? '', status: 'pending', blockedBy, writeScopes, revision: 1 }
+    const task: Task = { id, subject: input.subject, description: input.description ?? '', status: 'pending', blockedBy, writeScopes, obligations, revision: 1 }
     this.assertNoCycle(task)
     await this.append({ type: 'team/task', teamId: this.teamId, task })
     return task
@@ -1061,6 +1156,22 @@ export class TeamService {
       )
     }
     return scopes
+  }
+
+  /**
+   * 义务命令规范化（决策 13）：trim + 去空 + 去重。
+   *
+   * 不做「像不像命令」的语法校验——命令的合法性由**证据**说话（跑没跑过、exitCode 多少），
+   * 这里只管去噪，避免同一条命令写两遍让核验重复。
+   */
+  private normalizeObligations(raw: readonly string[]): string[] {
+    const out: string[] = []
+    for (const item of raw) {
+      const cmd = item.trim()
+      if (cmd === '' || out.includes(cmd)) continue
+      out.push(cmd)
+    }
+    return out
   }
 
   /**
@@ -1158,6 +1269,8 @@ export class TeamService {
     ownerName?: string
     blockedBy?: readonly string[]
     writeScopes?: readonly string[]
+    /** edit 用：改核验义务命令（决策 13）。 */
+    obligations?: readonly string[]
     /** edit 用：改标题（dsh `subject`）。 */
     subject?: string
     /** edit 用：改完整细节（dsh `description`）。 */
@@ -1174,6 +1287,7 @@ export class TeamService {
     ownerName?: string
     blockedBy?: readonly string[]
     writeScopes?: readonly string[]
+    obligations?: readonly string[]
     subject?: string
     description?: string
   }): Promise<void> {
@@ -1267,11 +1381,17 @@ export class TeamService {
         if (!isLead && !isOwner) {
           throw new TeamError('team: 需要任务 owner 或 Team Lead', 'TEAM_TASK_UNAUTHORIZED')
         }
-        if (input.subject === undefined && input.description === undefined && input.writeScopes === undefined) {
-          throw new TeamError('team: edit 至少要给 subject / description / writeScopes 之一', 'TEAM_INVALID_ARGUMENT')
+        if (
+          input.subject === undefined &&
+          input.description === undefined &&
+          input.writeScopes === undefined &&
+          input.obligations === undefined
+        ) {
+          throw new TeamError('team: edit 至少要给 subject / description / writeScopes / obligations 之一', 'TEAM_INVALID_ARGUMENT')
         }
         if (input.subject !== undefined) next.subject = input.subject
         if (input.description !== undefined) next.description = input.description
+        if (input.obligations !== undefined) next.obligations = this.normalizeObligations(input.obligations)
         if (input.writeScopes !== undefined) next.writeScopes = this.normalizeScopesOrThrow(input.writeScopes)
         break
       }
@@ -1312,6 +1432,26 @@ export class TeamService {
           throw new TeamError(
             `team: 任务 "${current.id}" 非 in_progress（${current.status}），不可完成（须先 claim）`,
             'TEAM_TASK_INVALID_TRANSITION',
+          )
+        }
+        // ── 完成门（决策 13）：先交回执，再核验义务 ──
+        // 1) 必须有**成功回执**（`task_report status='completed'`）——否则「完成了」只是一句话，
+        //    没有结论、没有度量、无从复查（回执是完成的意义所在）。
+        const latest = this.latestTaskResult(current.id)
+        if (latest === undefined || latest.status !== 'completed') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 缺少成功回执——先 task_report（status='completed' + summary 结论` +
+              `${current.obligations.length > 0 ? ' + 各义务命令的证据' : ''}）再 complete`,
+            'TEAM_TASK_RESULT_REQUIRED',
+          )
+        }
+        // 2) 声明的义务必须**在证据里跑过且通过**（exitCode=0）——核验的是**声明 vs 证据**，
+        //    不是服务自己去跑命令：跑命令要走 bash 工具的 policy/沙箱，任务板服务不该偷偷执行 shell。
+        const unmet = unmetObligations(current.obligations, latest.evidence)
+        if (unmet.length > 0) {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 的义务未通过：${unmet.map((c) => `"${c}"`).join('、')}（须在回执证据里 exitCode=0）`,
+            'TEAM_TASK_OBLIGATION_UNMET',
           )
         }
         next.status = 'completed'
