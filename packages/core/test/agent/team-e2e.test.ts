@@ -8,6 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 
 /**
  * Agent Teams E2E（spec/agent-team.md「Testing 判据」末条）：
@@ -364,6 +365,66 @@ describe('peer 装配的**刻意不继承**项（判断，非疏漏）', () => {
     //   若 peer 继承 autoExtract，peer 末尾会**再多一次** → 5
     // 故 4 恰好证明「只有 Lead 提取，成员没有」。
     expect(llmCalls).toBe(4)
+    await decision.fiber.dispose()
+  })
+})
+
+describe('成员运行预算 E2E（spec/budget.md）：成员跑飞被截断，提示回流 Lead', () => {
+  it('成员循环撞 maxTurns → 其回复带终止说明（Lead 从 spawn 回包就能看见）', async () => {
+    const dir = await tempDir()
+    setPeersDir(join(dir, 'peers'))
+    const logFile = join(dir, 'lead.jsonl')
+    const ping: Tool = {
+      name: 'ping',
+      readOnly: true,
+      description: 'ping',
+      parameters: { type: 'object', properties: {}, required: [] },
+      async run() {
+        return { kind: 'success', output: 'pong' }
+      },
+    }
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      // ① Lead：派一个成员；②③ 成员连着两轮都要求调工具（撞预算）；④ Lead 收尾
+      const step = n
+      const loop = step >= 2 && step <= 3
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: step === 1 ? 'tool_calls' : loop ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: loop ? `成员第 ${step - 1} 轮` : step === 1 ? null : '收到了',
+            ...(step === 1
+              ? { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'spawn_teammate', arguments: JSON.stringify({ name: 'worker', description: '干活', prompt: '循环干' }) } }] }
+              : loop
+                ? { tool_calls: [{ id: `p${step}`, type: 'function', function: { name: 'ping', arguments: '{}' } }] }
+                : {}),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+    const decision = new Context()
+    await new AgentRunner().run({
+      prompt: '派个成员干活',
+      sessionId: 'lead_budget',
+      logFile,
+      llm,
+      decision,
+      tools: [ping],
+      enableTeam: true,
+      teamConfig: { memberBudget: { maxTurns: 2 } }, // 成员最多 2 次 request
+    })
+
+    // 成员被预算截断：spawn_teammate 的 tool/result 里能看到终止说明（回包即产出）
+    const log = await EventLog.restore(logFile)
+    const spawnResult = log.snapshot().find((e) => e.type === 'tool/result')
+    const text = spawnResult?.type === 'tool/result' ? JSON.stringify(spawnResult.output) : ''
+    expect(text).toContain('已达运行预算')
+    expect(text).toContain('maxTurns=2')
     await decision.fiber.dispose()
   })
 })

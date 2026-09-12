@@ -1,0 +1,188 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+import { LlmClient } from '../../src/llm/client.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import {
+  BUDGET_GUARD_STEP_ID,
+  budgetExceeded,
+  createBudgetGuardStep,
+  describeBudgetStop,
+  type BudgetState,
+} from '../../src/agent/budget.ts'
+
+/**
+ * 运行预算（spec/budget.md）：**优雅停 + 可解释终止原因**，不是崩溃。
+ * 对齐 claudecode（`maxTurns` 200 / `error_max_budget_usd` / 提示写进返回文本）与
+ * sirius（`stopReason='max-turns'`）、codex（`tokenBudget`/`timeUsedSeconds`）。
+ */
+
+const state = (over: Partial<BudgetState['limits']> = {}, used: Partial<BudgetState> = {}): BudgetState => ({
+  limits: over,
+  turns: 0,
+  tokens: 0,
+  startedAt: 1_000,
+  ...used,
+})
+
+describe('budgetExceeded（纯逻辑）', () => {
+  it('无限额 → 永不超（行为与加预算前一致）', () => {
+    expect(budgetExceeded(state(), 999_999)).toBeUndefined()
+  })
+
+  it('轮次：达到上限即算超（turns >= maxTurns）', () => {
+    expect(budgetExceeded(state({ maxTurns: 2 }, { turns: 1 }))).toBeUndefined()
+    expect(budgetExceeded(state({ maxTurns: 2 }, { turns: 2 }))).toBe('budget-turns')
+  })
+
+  it('token：累计达到上限即算超', () => {
+    expect(budgetExceeded(state({ maxTokens: 100 }, { tokens: 99 }))).toBeUndefined()
+    expect(budgetExceeded(state({ maxTokens: 100 }, { tokens: 100 }))).toBe('budget-tokens')
+  })
+
+  it('时长：elapsed >= maxDurationMs（用传入的 now，测试可确定性）', () => {
+    expect(budgetExceeded(state({ maxDurationMs: 1000 }, { startedAt: 0 }), 999)).toBeUndefined()
+    expect(budgetExceeded(state({ maxDurationMs: 1000 }, { startedAt: 0 }), 1000)).toBe('budget-time')
+  })
+
+  it('多条同时超 → 取**先声明的**（turns → tokens → time，确定性优先）', () => {
+    const st = state({ maxTurns: 1, maxTokens: 1, maxDurationMs: 1 }, { turns: 5, tokens: 5, startedAt: 0 })
+    expect(budgetExceeded(st, 10_000)).toBe('budget-turns')
+  })
+})
+
+describe('budget-guard step（原则③：分支是 Step 不是 if）', () => {
+  it('无预算 → 直通 request（无条件装配，链保持静态）', async () => {
+    const outcome = await createBudgetGuardStep().run({}, {} as EventLog)
+    expect(outcome.next).toBe('request')
+    expect(BUDGET_GUARD_STEP_ID).toBe('budget-guard')
+  })
+
+  it('超限 → 走向 end 并置 stop（run 结束原因可读）', async () => {
+    const st = state({ maxTurns: 1 }, { turns: 1 })
+    const outcome = await createBudgetGuardStep().run({ budgetState: st }, {} as EventLog)
+    expect(outcome).toEqual({ next: 'end', reason: 'budget-turns' })
+    expect(st.stop).toBe('budget-turns')
+  })
+
+  it('未超 → 直通 request（不置 stop）', async () => {
+    const st = state({ maxTurns: 5 }, { turns: 1 })
+    const outcome = await createBudgetGuardStep().run({ budgetState: st }, {} as EventLog)
+    expect(outcome.next).toBe('request')
+    expect(st.stop).toBeUndefined()
+  })
+})
+
+describe('describeBudgetStop', () => {
+  it('说明里点名**哪条**预算 + 具体限额（调用方才知道怎么调）', () => {
+    const text = describeBudgetStop('budget-turns', state({ maxTurns: 200 }))
+    expect(text).toMatch(/轮次/)
+    expect(text).toContain('maxTurns=200')
+  })
+})
+
+// ── runner 集成：真 AgentRunner + mock LLM（工具循环）──
+
+const dirs: string[] = []
+async function tempLogFile(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-budget-'))
+  dirs.push(dir)
+  return join(dir, 's.jsonl')
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+/** 每次都要求调工具的 LLM（逼出工具循环）；toolCalls 有 id 递增以免与历史撞。 */
+function loopingLlm(): LlmClient {
+  let n = 0
+  const fetchMock = vi.fn(async () => {
+    n += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: `第 ${n} 轮`,
+          tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'ping', arguments: '{}' } }],
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as unknown as typeof fetch
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+}
+
+const pingTool: Tool = {
+  name: 'ping',
+  readOnly: true,
+  description: 'ping',
+  parameters: { type: 'object', properties: {}, required: [] },
+  async run() {
+    return { kind: 'success', output: 'pong' }
+  },
+}
+
+describe('runner 集成（真循环 + 预算）', () => {
+  it('**maxTurns 到点即停**：不发下一次 request，返回文本带终止说明 + stopReason', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '一直干',
+      sessionId: 's1',
+      logFile,
+      llm: loopingLlm(),
+      decision,
+      tools: [pingTool],
+      budget: { maxTurns: 2 },
+    })
+    expect(result.stopReason).toBe('budget-turns')
+    expect(result.reply).toContain('已达运行预算')
+    expect(result.reply).toContain('maxTurns=2')
+
+    // 真停住了：LLM 只被请求 2 次（guard 在链首，第 3 轮前截断）
+    const log = await EventLog.restore(logFile)
+    const assistantTurns = log.snapshot().filter((e) => e.type === 'message/assistant').length
+    expect(assistantTurns).toBe(2)
+    await decision.fiber.dispose()
+  })
+
+  it('无预算 → 不截断、无 stopReason（行为与加预算前一致）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    // 第 3 次起改回文本 → 自然结束（证明「循环不是被预算截断的」）
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      const loop = n <= 2
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: loop ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: loop ? `第 ${n} 轮` : '干完了',
+            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'ping', arguments: '{}' } }] } : {}),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const result = await new AgentRunner().run({
+      prompt: '干两轮',
+      sessionId: 's1',
+      logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+      tools: [pingTool],
+    })
+    expect(result.stopReason).toBeUndefined()
+    expect(result.reply).toBe('干完了')
+    await decision.fiber.dispose()
+  })
+})

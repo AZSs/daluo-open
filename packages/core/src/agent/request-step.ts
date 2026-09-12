@@ -35,6 +35,8 @@ export function createRequestStep(): Step {
       if (!llm || !decision) {
         throw new Error('request step: ctx 缺 llm/decision 装配')
       }
+      // 预算计数（spec/budget.md）：本轮即为第 (turns+1) 次 request；token 在拿到 usage 后累计
+      if (ctx.budgetState) ctx.budgetState.turns += 1
 
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('request step: 日志无 sessionId（缺 session/created）')
@@ -202,6 +204,10 @@ export function createRequestStep(): Step {
             ...(tools.length > 0 ? { tools } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
           })
+        }
+        // 预算：真实 usage 累计（spec/budget.md；与下面的估算器校准同源于 response.usage）
+        if (ctx.budgetState && response.usage) {
+          ctx.budgetState.tokens += response.usage.promptTokens + response.usage.completionTokens
         }
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
         if (ctx.tokenEstimator && response.usage?.promptTokens) {
