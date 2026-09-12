@@ -132,11 +132,31 @@ type SeatVerdict = 'accepted' | 'rejected' | 'deferred'
 | `team` | 对等协作 | 树 + 对等数据面 |
 | **`council`** | **结构化对抗审议** | **team 之上的编排策略** |
 
+### 10. 结构化裁决出口（`rendered` + `verdict`）
+
+**问题**（审计 C8）：`convene_council` 只返回 `renderVerdict(...)` 的**渲染字符串**——程序无法据此消费，「裁决 → 编译为可执行任务」（C6 执行闭环）就无从落地。
+
+**修法**：`output = { rendered, verdict }`——`rendered` 给人/模型读（原文本一字不动），`verdict` 给程序消费：
+
+```ts
+interface CouncilVerdict {
+  mergedItems: PlanItem[]         // 合并后条目
+  decisions: CouncilDecision[]    // 每条产出恰好一条（无静默丢弃）
+  conflicts: CouncilConflict[]
+  vetoes: { key, description, itemId? }[]  // 未化解 blocking；空 = 通过
+  failures: SeatFailure[]         // 含 timeout 类（决策 11）
+  seats: { authority, pillar, model? }[]   // 异构可审计
+  round2Used: boolean
+}
+```
+
+**为什么两者同源**：都由同一份 `aggregate` 构造，**不可能**出现「文本说通过、结构说否决」的分叉。`vetoes` 非空即「未通过」——调用方**不必解析文本**（对齐 dsh 工具返回结构化 JSON 的做法）。
+
 ## 工具
 
 | 工具 | 语义 |
 |---|---|
-| `convene_council` | 召集议会：传 `objective` + `draft`（待审方案）+ 可选 `seats` / `maxRounds`；返回裁决结果（含否决项与义务账） |
+| `convene_council` | 召集议会：传 `objective` + `draft`（待审方案）+ 可选 `seats` / `maxRounds` / `timeoutMs`；返回 `{ rendered, verdict }`（结构化：条目/决策/冲突/**否决**/失败/席位） |
 
 **席位通过 `spawn_teammate` 创建**（复用既有工具，不新增成员原语）；`convene_council` 负责**编排**（扇出 → 聚合 → 条件 r2 → 裁决）。
 
@@ -164,4 +184,5 @@ type SeatVerdict = 'accepted' | 'rejected' | 'deferred'
 - **blocking 否决**：未化解 → 拒绝产出；r2 concede/revise → 化解；persisted → 仍拦
 - **禁止折中平均**：verdict 无 merged 值（类型层）；收敛只追加不改写
 - **法定人数**：有效席位 < 2/3 → 抛错（不静默降级）
+- **结构化出口**：`output.rendered` 与 `output.verdict` 同源 · `verdict.decisions` 无静默丢弃 · blocking 未化解 → `verdict.vetoes` 非空（程序可判未通过）· `seats` 带 model 可审计
 - **E2E**：真 AgentRunner + 真 team，Lead 召集 → 席位产出 → 裁决

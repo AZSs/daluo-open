@@ -23,6 +23,7 @@ import {
   SeatContributionSchema,
   shouldConveneRound2,
   unresolvedBlockingConflicts,
+  type CouncilAggregate,
   type CouncilDraft,
   type SeatContribution,
   type SeatRebuttal,
@@ -76,6 +77,28 @@ export interface SeatFailure {
   authority: string
   kind: SeatFailureKind
   detail: string
+}
+
+/**
+ * 议会的**结构化裁决出口**（spec/council.md 决策 10；对齐 dsh 工具返回结构化 JSON 的做法）。
+ *
+ * 为什么不能只有渲染文本：渲染是给人看的，程序无法据此消费——「裁决 → 编译为可执行任务」
+ * （C6 执行闭环）需要 `decisions` / `vetoes` 这类字段。`rendered` 与结构化字段**同源**
+ * （同一份 aggregate），不会出现「文本说 A、结构说 B」。
+ */
+export interface CouncilVerdict {
+  /** 结构化条目（合并后）。 */
+  mergedItems: CouncilAggregate['mergedItems']
+  /** 每条产出恰好一条决策（无静默丢弃）。 */
+  decisions: CouncilAggregate['decisions']
+  conflicts: CouncilAggregate['conflicts']
+  /** 未化解的 blocking（**硬拦**：方案未通过）。 */
+  vetoes: { key: string; description: string; itemId?: string }[]
+  /** 席位失败（含 `timeout` 类，决策 11）。 */
+  failures: SeatFailure[]
+  /** 席位与模型（异构可审计）。 */
+  seats: { authority: string; pillar: string; model?: string }[]
+  round2Used: boolean
 }
 
 export interface CouncilToolDeps {
@@ -274,7 +297,29 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
 
         // 场末压缩（常驻席位）：对**实际产出的席位**折叠一次会话
         await compactSeats(seats.map((s) => s.authority))
-        return { kind: 'success', output: renderVerdict(aggregate, contributions, failures, round2Used, seats) }
+        // 结构化出口（决策 10）：`rendered` 给人/模型读，`verdict` 给程序消费
+        // （C6 的「裁决 → 编译为可执行任务」需要它）。两者同源于同一份 aggregate。
+        const verdict: CouncilVerdict = {
+          mergedItems: aggregate.mergedItems,
+          decisions: aggregate.decisions,
+          conflicts: aggregate.conflicts,
+          vetoes: unresolvedBlockingConflicts(aggregate).map((v) => ({
+            key: v.key,
+            description: v.description,
+            ...(v.itemId !== undefined ? { itemId: v.itemId } : {}),
+          })),
+          failures,
+          seats: seats.map((s) => ({
+            authority: s.authority,
+            pillar: s.pillar,
+            ...(s.model !== undefined ? { model: s.model } : {}),
+          })),
+          round2Used,
+        }
+        return {
+          kind: 'success',
+          output: { rendered: renderVerdict(aggregate, contributions, failures, round2Used, seats), verdict },
+        }
       } catch (error) {
         if (error instanceof TeamError) return { kind: 'error', message: error.message }
         throw error
