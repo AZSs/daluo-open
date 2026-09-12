@@ -87,6 +87,13 @@
 - [x] **A2 层2 评估：不需要显式机制** — 真实功能任务（实现 divide 使测试过）agent 自主完成 + 验证，指引够用
   - hack 边界记录：测试应断言实现质量防 agent 钻空子（globalThis 挂载）；textLoop 自愈待接入
   - A2 核心达成（agent 模糊目标自主多步 + 真实验证）
+- [x] **A2b · 显式完成契约**（用户决策改判：指引不是硬保证）— ✅ 已实现（2026-09-12，spec/a2-plan-goal.md A2b 节）
+  - **缺口**：完成此前是**推断**的——request 把「LLM 不再调工具」直接当完成（`{next:'end'}`）；模型停止说话 run 就结束，目标还挂着 active，用户看到的却是「干完了」。层1 探测已证实纯指引会被敷衍（自编轻验证、globalThis 挂载绕实现）
+  - **修法**：新增 `completion-guard` step（`session/scheduler/steps/completion-guard.ts`）挂在 request 的文本出口——有活跃目标（`state.goal.status==='active'`）且不在计划模式 → append `[system 纠正]` + **游标回归 request**，要求显式 `goal update status=completed`（或 `blocked`）才结束；提醒上限 2（对齐 recover-text-loop），超限**如实收尾**（runner 据同一判据补 `stopReason:'goal-incomplete'` + 回复里写明「完成未被确认」，不谎报）
+  - 零打扰边界：无目标（问答/闲聊）不设契约（E2E 锁死 1 次 LLM 调用）；`RunInput.requireGoalCompletion:false` 可关（缺省开启）
+  - **参考实读**（两条都只强制「显式完成/可拦截」，验证仍在提示词层）：dsh `tool-goal/src/index.ts:40`（`update_goal` 的 `complete` 动作，完成受权威门禁非证据门禁 `authority.ts:111-118`）+ `goal-round-driver/src/index.ts:140-183`（自动续跑至终态，`maxGoalRounds` 以 `round-limit` 收束）；claudecode `query/stopHooks.ts:60-63,257-267` + `query.ts:1282-1302`（Stop 钩子 blockingError → 主循环重入）+ `utils/hooks.ts:3776-3796`（TaskCompleted 拦截「标记完成」）
+  - 刻意不做：不查验证证据（不发明超参考的硬闸，且会误伤纯文档任务）；不引入 round-driver/CAS/goal 状态机（A2 原决策不变）
+  - 测试 +16（`completion-guard.test.ts` 11：判据纯函数/放行三态/回归+纠正消息/有界放弃/next+maxNudges 可配 · `goal-completion.test.ts` 5：敷衍被拦→显式声明才放行 / 始终不表态→如实 `goal-incomplete` / 无目标零打扰 / 计划模式不触发 / 开关关闭）；**变异验证**：关掉装配 → 两条契约用例转红
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）

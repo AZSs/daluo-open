@@ -1,6 +1,6 @@
 # A2 plan 任务规划（目标驱动多步 + 完成验证）
 
-> 状态：**accepted（层1 已实现，typecheck 0 错 + 真实冒烟验证通过；层2 待评估）**。roadmap 阶段 A A2——从「单轮生成/单 bug 修复」到「目标驱动多步执行到完成」。基于真实缺口探测（2026-09-08）设计。
+> 状态：**accepted（层1 已实现 + 层2 显式完成契约已实现，typecheck 0 错 + 真实冒烟验证通过）**。roadmap 阶段 A A2——从「单轮生成/单 bug 修复」到「目标驱动多步执行到完成」。基于真实缺口探测（2026-09-08）设计。
 
 ## Problem Statement
 
@@ -52,13 +52,46 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 - 若指引不足以让 agent 稳定验证，再考虑：目标描述进会话（agent 记住要做什么）+ 完成判据（如何算完成）。
 - 不照搬 goal 事件状态机——先测指引够不够，不够再按需加最小机制。
-- textLoop 接入：多步执行若产生重复文本（agent 卡在同一尝试），detect-text-loop 有真实触发源——接真实循环。
+- **完成契约**已按此落地（A2b，见下）；**textLoop 接入**仍未做（多步执行若产生重复文本，`detect-text-loop` 才有真实触发源——独立议题 A2c）。
 
 #### 层2 评估结论（2026-09-08）——不需要显式机制
 
 **真实功能任务验证**（非浅 bug 修复）：测试引用未实现的 `calcDivide(10,2)`（裸标识符），agent 收到"让 test.mjs 所有断言通过"（模糊目标，无流程引导）→ 自主 read 现有代码 → 实现 divide → 跑真实 test.mjs → 3 passed 0 failed。**增强指引在真实目标任务下仍让 agent 自主多步完成 + 验证**——显式 goal/完成机制不需要（加契约/循环是过度架构，避免 dsh 重 goal）。
 
 **暴露的真实边界（hack 倾向）**：agent 为让测试过会用 hack——本例用 `globalThis.calcDivide` 挂载让裸标识符可解析（而非规范 import divide）。测试若只查"过不过"不查"实现质量"，agent 会钻空子。→ **测试设计要点**：真实测试应断言实现质量（import 正确/函数语义），非仅输出匹配——防 agent 走捷径。这属测试侧设计，非 A2 机制需补。
+
+#### A2b 结论变更（2026-09-12）——显式完成契约实现（用户决策）
+
+**为什么改**：层2 原结论是「增强指引在真实目标任务下够用」。但**指引不是硬保证**——完成仍然是**推断**出来的：request step 把「LLM 不再要求调工具」直接当作完成（`{next:'end'}`）。模型只要停止说话，run 就结束，而目标还挂着 `active`；用户看到的是一个「干完了」的回复，没有任何结构性证据说它真干完了。用户决策：补上契约。
+
+**修法（最小契约，不引入 goal 状态机）**：新增 `completion-guard` step（`session/scheduler/steps/completion-guard.ts`），把 request 的**文本出口**从 `end` 改为先过闸：
+
+| 条件（`goalUnconfirmed`：有活跃目标且不在计划模式） | 行为 |
+|---|---|
+| 不成立（无目标 / `completed` / `blocked` / 计划模式） | `{next:'end'}` 放行（reason 记录是哪一种） |
+| 成立 | append `[system 纠正]` user 消息点名目标与两种显式表态 → `{next:'request'}` **游标回归**（继续干） |
+| 成立但提醒已达上限（默认 2，对齐 `recover-text-loop`） | `{next:'end', reason:'goal-incomplete-abandoned'}`——runner 据**同一判据**补 `stopReason: 'goal-incomplete'` 并把说明写进返回文本（**绝不谎报完成**） |
+
+- **完成 = 显式动作**：`goal update status=completed`；受阻 = `status=blocked`（两者都放行——表态即结束，不区分成败）。契约从此把「完成」从推断变成会话状态里的一次显式跃迁。
+- **为什么用 goal 不用 todo**：todo 是有序步骤清单（可重排/可放弃，无会话级终态动作）；goal 的 `completed`/`blocked` 才是「完成」这一显式声明（见 `spec/goal.md` 语义边界）。
+- **为什么排除计划模式**：规划期本就还没进入执行，此时要求标记完成是错的——对齐 dsh goal 的 `activation` 语义（未 armed 的 goal 不驱动续跑）。
+- **零打扰边界**：无目标（问答/闲聊）不设契约——不产生任何额外 LLM 往返（E2E 锁死：1 次调用）。
+- **可关**：`RunInput.requireGoalCompletion: false`（**缺省开启**）——嵌入方自管完成语义时用。
+
+**参考实读**（禁止胡扯）：
+
+| 来源 | 事实 |
+|---|---|
+| dsh `packages/goal/tool-goal/src/index.ts:40`（+`authority.ts:111-118`） | 模型面 `update_goal` 有 `complete` 动作；完成受**权威**门禁（须有直接人类回合或当前 goal round），非证据门禁 |
+| dsh `packages/goal/goal-round-driver/src/index.ts:140-183`（+`prompt.ts:20-23`） | 自动续跑直到终态；到 `maxGoalRounds` 以 `round-limit` 收束（**有界**）；轮次提示词要求「声称完成前取证」 |
+| claudecode `src/query/stopHooks.ts:60-63,257-267` + `src/query.ts:1282-1302` | Stop 钩子可返回 `blockingError` → 主循环**重新进入**（`stop_hook_blocking`）；`TaskCompleted` 钩子在「标记完成」时拦截并返回反馈（`src/utils/hooks.ts:3776-3796`） |
+| 两者共同点 | **都只强制「显式完成/可拦截」，验证仍停在提示词层**——没有内置「没跑测试就不许结束」的硬闸（dsh 侧无；claudecode 的验证是 `VERIFICATION_AGENT` 特性开关 + 提示词契约） |
+
+**刻意不做（诚实边界）**：
+- **不查验证证据**（不因「改过文件但没跑命令」而拦）——超出两家参考的机制不发明；且会误伤纯文档/纯问答任务。验证纪律仍由层1 指引 + `criteria` 自述承担。
+- **不做 goal 状态机 / round-driver / CAS / goal 事件**（见下 §3 Out of Scope，A2 原决策不变）。
+- **不强制每轮声明**——只有活跃目标在场才设契约。
+- **已知行为**：目标跨轮持久 → 未完成的目标在后续轮次仍会要求显式表态（这正是「不许悄悄放弃」的语义）；上限 2 次后如实收尾并告知。
 
 ### 3. 不做（Out of Scope v1）
 
@@ -71,6 +104,11 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **好测试的样子**：A2 探测场景复测——无流程引导 + 有指引 → agent 修复 bug 后**自主 bash 跑 test.mjs**（非心算）→ 真验证后报告完成。真实 LLM 冒烟（非 mock——验证行为是 LLM 层）。
 - **在哪测**：真实冒烟脚本（同 A1c 模式，非常驻单测——依赖真 LLM 行为）。
 - **seam 确认**：指引注入（request step system 消息）可单测（messages 含 system）；验证行为需真 LLM 冒烟。
+- **A2b 完成契约判据**（`completion-guard.test.ts` 11 例 + `goal-completion.test.ts` 5 例）：
+  - 判据纯函数 `goalUnconfirmed`：无目标 / `completed` / `blocked` → false；`active` → true；`active` + 计划模式 → false（step 与 runner 共用，防两处漂移）。
+  - step：无目标 → `end/no-goal`；已表态 → `end/goal-{status}`；计划中 → `end/goal-active-planning`；活跃 → `request/goal-incomplete-nudged-N` + append `[system 纠正]`（点名目标与两种表态）；超上限 → `end/goal-incomplete-abandoned` 且不再追加提醒；`next`/`maxNudges` 可配。
+  - **E2E（mock LLM，真 AgentRunner）**：①敷衍「做完了」被拦（4 次 LLM 调用 = 立目标/敷衍/声明完成/汇报；日志含 1 条纠正）→ `goal update completed` 后才 `stopReason=undefined`；②始终不表态 → 4 次调用、2 条纠正、`stopReason='goal-incomplete'`、回复含「完成未被确认」；③无目标 → 1 次调用零纠正（零打扰）；④计划模式 → 不触发；⑤`requireGoalCompletion:false` → 关闭。
+  - **变异验证**：把装配关掉（`completionGate=false`）→ ① ② 转红（2 次调用），③④⑤ 仍绿——证明测试锁的是机制而非路径字符串。
 
 ## Out of Scope
 

@@ -9,10 +9,16 @@ import { TokenEstimator } from '../session/token-estimator.ts'
 import { randomUUID } from 'node:crypto'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
-import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
+import {
+  COMPLETION_GUARD_STEP_ID,
+  createCompletionGuardStep,
+  describeGoalIncomplete,
+  goalUnconfirmed,
+} from '../session/scheduler/steps/completion-guard.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
 import { subagentQueryTool, subagentStopTool } from './tools/agent-query.ts'
@@ -88,6 +94,14 @@ export interface RunInput {
   toolResultsDir?: string
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
+  /**
+   * 显式完成契约（spec/a2-plan-goal.md A2b）：会话有**活跃目标**（`state.goal.status === 'active'`）
+   * 时，「LLM 不再调工具」不再等于完成——request 文本出口改走 `completion-guard`，由它回归
+   * request 要求模型显式 `goal update status=completed`（或 `blocked`）后才结束；提醒有上限，
+   * 超限如实补 `stopReason: 'goal-incomplete'`（不谎报完成）。无目标 / 计划模式不受影响。
+   * **缺省开启**；嵌入方若要自管完成语义可传 `false`。
+   */
+  requireGoalCompletion?: boolean
   /** 环境/工作区快照（动态 context 注入）：date 锚定 + cwd + gitStatus。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
@@ -154,11 +168,16 @@ export interface RunOutput {
   reply: string
   logFile: string
   /**
-   * run 因**预算耗尽**而停止时的原因（spec/budget.md；对齐 sirius `stopReason`）。
-   * 缺省不设 = 正常结束。调用方可据它判断「是干完了，还是被预算截断了」。
+   * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
+   * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
    */
-  stopReason?: import('./budget.ts').BudgetStopReason
+  stopReason?: RunStopReason
 }
+
+/**
+ * run 的结束原因——预算截断 / 目标未确认完成（对齐 sirius 的 stopReason 语义）。
+ */
+export type RunStopReason = BudgetStopReason | 'goal-incomplete'
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
 function lastAssistantText(log: EventLog): string {
@@ -432,8 +451,18 @@ export class AgentRunner {
     // compact（真 compactSession）→ 回归 request 重发。detect-overflow/compact 无条件装配（韧性默认，
     // 无 compactBudget 也自愈——compactSession 用默认 keep 即可）。分支是 step 非 if。
     // 预算守门在链首（tool-dispatch 回归也回它）——超限走向 end；无预算时直通（spec/budget.md）。
+    // 显式完成契约（A2b）缺省开启：有活跃目标时文本出口不再等于完成。嵌入方若要自管完成语义可关。
+    const completionGate = input.requireGoalCompletion !== false
     const scheduler = new Scheduler(
-      [createBudgetGuardStep(), createRequestStep(), createToolDispatchStep(), detectOverflowStep(), compactStep()],
+      [
+        createBudgetGuardStep(),
+        createRequestStep(completionGate ? { textNext: COMPLETION_GUARD_STEP_ID } : {}),
+        createToolDispatchStep(),
+        detectOverflowStep(),
+        compactStep(),
+        // 显式完成契约（spec/a2-plan-goal.md A2b）：仅在有活跃目标时生效，见 goalUnconfirmed
+        ...(completionGate ? [createCompletionGuardStep()] : []),
+      ],
       BUDGET_GUARD_STEP_ID,
     )
     // 预算运行态（进程内，per-run）：turns/tokens 由 request step 累计，guard 检查
@@ -486,12 +515,21 @@ export class AgentRunner {
 
     // 预算耗尽 → 把终止说明**写进返回文本**（对齐 claudecode runAgent.ts:772-780：调方要能看见
     // 「为什么停在这儿」），并作为结构化 stopReason 交给程序（对齐 sirius 的 stopReason）。
+    // 目标未确认完成（A2b）同理：门没过 → 同样如实告知，绝不谎报完成。
     const budgetStop = budgetState?.stop
+    const goal = log.state.goal
+    const goalStop = !budgetStop && completionGate && goalUnconfirmed(goal, log.state.planMode)
+    const stopReason: RunStopReason | undefined = budgetStop ?? (goalStop ? 'goal-incomplete' : undefined)
+    const notice = budgetStop
+      ? describeBudgetStop(budgetStop, budgetState!)
+      : goalStop && goal
+        ? describeGoalIncomplete(goal)
+        : ''
     const reply = lastAssistantText(log)
     return {
-      reply: budgetStop ? `${reply}${reply ? '\n\n' : ''}${describeBudgetStop(budgetStop, budgetState!)}` : reply,
+      reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,
       logFile: input.logFile,
-      ...(budgetStop ? { stopReason: budgetStop } : {}),
+      ...(stopReason ? { stopReason } : {}),
     }
   }
 }

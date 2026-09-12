@@ -1,0 +1,175 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+
+/**
+ * 显式完成契约 E2E（spec/a2-plan-goal.md A2b，真 AgentRunner + LLM mock）。
+ *
+ * 层1 探测暴露的真实缺口：agent 改完就「宣布完成」，而完成是**推断**出来的
+ * （模型不调工具 = 干完了）。本契约把完成变成**显式动作**：目标挂着 active 时，
+ * 文本出口回归 request 要求 `goal update status=completed`（或 blocked）。
+ *
+ * 四个判据：①显式表态后才放行；②一直不表态 → 有界提醒后**如实**收尾（不谎报完成）；
+ * ③无目标（问答）零打扰、零额外 LLM 往返；④`requireGoalCompletion:false` 可关。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-goal-completion-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+/** 按调用次数返回预置响应（超出后重复最后一条）的 mock LLM。 */
+function llmWith(responses: { toolCalls?: LlmToolCall[]; content?: string }[]): {
+  llm: LlmClient
+  fetchMock: ReturnType<typeof vi.fn>
+} {
+  let i = 0
+  const fetchMock = vi.fn(async () => {
+    const r = responses[Math.min(i, responses.length - 1)]!
+    i += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: r.toolCalls ? 'tool_calls' : 'stop',
+        message: {
+          role: 'assistant',
+          content: r.content ?? null,
+          ...(r.toolCalls
+            ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) }
+            : {}),
+        },
+      }],
+    }), { status: 200 })
+  })
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+  return { llm, fetchMock }
+}
+
+const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
+  ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
+
+/** [system 纠正] 前缀的 user 事件数（契约触发的提醒）。 */
+function correctionCount(log: EventLog): number {
+  return log.snapshot().filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]')).length
+}
+
+describe('显式完成契约 E2E（goal 活跃期文本出口不算完成）', () => {
+  it('★ 敷衍「做完了」被拦下 → 显式 goal update completed 才放行（完成声明进日志）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      // ① 立目标（活跃）
+      { toolCalls: [call('c1', 'goal', { operation: 'create', objective: '实现 divide', criteria: 'test.mjs 全绿' })] },
+      // ② 只有文本、没有完成声明 → 应被拦下
+      { content: '我做完了' },
+      // ③ 被提醒后显式声明完成
+      { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
+      // ④ 最终汇报
+      { content: '完成：divide 已实现（验证：node test.mjs 3 passed 0 failed）' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '让 test.mjs 全过', sessionId: 's1', logFile, llm, decision,
+    })
+
+    // 4 次 LLM 调用 = 立目标 / 敷衍文本 / 声明完成 / 汇报；多出的往返正来自契约
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(result.stopReason).toBeUndefined() // 显式完成 → 正常结束
+    expect(result.reply).toBe('完成：divide 已实现（验证：node test.mjs 3 passed 0 failed）')
+
+    const log = await EventLog.restore(logFile)
+    expect(log.state.goal?.status).toBe('completed')
+    // 提醒真落了日志（可审计：模型是被结构性提醒过的，不是自己想起来）
+    expect(correctionCount(log)).toBe(1)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 始终不表态 → 有界提醒后如实收尾（stopReason=goal-incomplete，绝不谎报完成）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'goal', { operation: 'create', objective: '实现 divide' })] },
+      { content: '做完了' },
+      { content: '真的做完了' },
+      { content: '就这样' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '让 test.mjs 全过', sessionId: 's1', logFile, llm, decision,
+    })
+
+    // 立目标 / 三句文本 = 4 次；两次提醒后放弃（默认上限 2）
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(result.stopReason).toBe('goal-incomplete')
+    expect(result.reply).toContain('就这样')
+    expect(result.reply).toContain('完成未被确认') // 如实告知，不谎报完成
+
+    const log = await EventLog.restore(logFile)
+    expect(log.state.goal?.status).toBe('active') // 目标确实没完成
+    expect(correctionCount(log)).toBe(2)
+    await decision.fiber.dispose()
+  })
+
+  it('无目标（问答）→ 零打扰、零额外往返（契约只在有目标时生效）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm, fetchMock } = llmWith([{ content: '你好' }])
+    const decision = new Context()
+    const result = await new AgentRunner().run({ prompt: '你好', sessionId: 's1', logFile, llm, decision })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.reply).toBe('你好')
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+
+  it('计划模式中不触发（规划期本就还没进入执行）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm } = llmWith([
+      { toolCalls: [call('c1', 'enter_plan_mode', {})] },
+      { toolCalls: [call('c2', 'goal', { operation: 'create', objective: '修 bug' })] },
+      { content: '计划好了' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({ prompt: '规划', sessionId: 's1', logFile, llm, decision })
+
+    expect(result.stopReason).toBeUndefined()
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+
+  it('requireGoalCompletion:false → 契约关闭（嵌入方自管完成语义）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm } = llmWith([
+      { toolCalls: [call('c1', 'goal', { operation: 'create', objective: '修 bug' })] },
+      { content: '做完了' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '修 bug', sessionId: 's1', logFile, llm, decision, requireGoalCompletion: false,
+    })
+
+    expect(result.reply).toBe('做完了')
+    expect(result.stopReason).toBeUndefined() // 关闭后连「未确认」的如实告知也不给
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+})
