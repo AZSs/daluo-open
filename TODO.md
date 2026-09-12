@@ -362,7 +362,14 @@
   - [x] **显式编译 `council_compile_plan`**（用户定：显式而非自动）：从**会话日志**读最近一次裁决（它就是 convene_council 的 tool/result——不为已记录的事再造 `council/*` 事件），把 `mergedItems` 逐条编译为 pending 无主任务（subject 截断 ≤200、description = 标题+细节+`[council:<itemId>]` 幂等标记）
   - 无未化解否决才可编译（对齐决策 7）；itemIds 可只编译几条；重复调用跳过已编译；**只信结构化 verdict，绝不解析渲染文本**
   - 测试 +8（工具 6 + E2E：真跑「召集 → 编译 → 任务板落 team/task」）；`TEAM_PROMPT` 补议会与编译引导（此前议会**无任何提示词引导**）
-  - [ ] `obligations` 机器核验（跑 gate 命令）与 `reconvene`（执行失败复议）仍待做——它们依赖「执行结果」的机器可读回执，属下一期
+  - [x] **执行回执 + 义务核验**（2026-09-12，spec/council.md 决策 13）——补齐 C6 的**前提**
+    - 新事件 `team/task/result`（**独立事件**，不塞进 team/task 的 CAS 快照）：结论 summary + 证据 evidence（命令/exitCode）+ 度量 metrics + error + `by`（身份 id）；status 三态含 **interrupted**（≈ claudecode 的 killed）
+    - **完成门**：`complete` 要求「最近回执 status=completed」→ 否则 `TEAM_TASK_RESULT_REQUIRED`（「完成了」不能只是一句话）；failed/interrupted 不解锁完成
+    - **义务核验**：任务 `obligations: string[]`（create/edit 声明）→ `complete` 时逐条比对回执证据（**逐字相等**且 exitCode=0）→ 未覆盖则 `TEAM_TASK_OBLIGATION_UNMET` 并点名
+    - 边界如实标注：核验的是「声明 vs **自报**证据」，不保证证据未伪造——服务**不自己跑命令**（跑命令要走 bash 的 policy/沙箱）
+    - 参考实读：claudecode `agentToolResultSchema`（结论+度量）/ 4 态 / `extractPartialResult`（没干完也交回执）；dsh 任务板**无回执字段**（本条无现成范式）；OpenAI handoff 默认**整段接管**（反面参照 → 回执取紧凑但留追溯入口 `by`）
+    - 测试 +17（service 7 / 工具 5 / 契约 3 / 既有 complete 调用点补回执）；`task_report` 工具 + `team_task_get` 渲染回执与义务；提示词引导待后续
+  - [ ] `reconvene`（执行失败复议）仍待做——**回执已就绪**（失败带 error），只差「把失败回执喂回议会重审」这一步
 - [x] **C7 议会成本/超时护栏** — ✅ 已实现（2026-09-12）：席位后台执行 + 单席位限时 + 超时**中断止损**
   - 席位走成员 `run_in_background`（决策 14）+ `waitForMember` 限时收；工具参数 `timeoutMs`（缺省 300s / 上限 3600s / 下限 100ms）
   - **超时 → 主动 `interruptMember` 止损**（只放开等待不叫停，LLM 照样烧钱）；失败分类新增 `kind:'timeout'`（与 seat_error/malformed_json 可区分）

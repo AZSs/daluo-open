@@ -292,6 +292,12 @@ export const TeamTaskSchema = z.object({
    */
   writeScopes: z.array(z.string()).default([]),
   /**
+   * 任务**义务**（spec/council.md 决策 13）：本任务声称「完成后必须能通过」的核验命令
+   * （如 `npm run check`）。完成时服务会拿**回执里的证据**逐条比对（跑过且 exitCode=0），
+   * 比对不齐 → 拒绝完成。声明在**任务上**（而非议会条目上）——它要可核验、要跟任务同生命周期。
+   */
+  obligations: z.array(z.string()).default([]),
+  /**
    * CAS 版本，**从 1 起**（对齐 dsh `task-board.ts:62` 的 `revision: 1` 与
    * `projection.ts:265` 的「must begin at revision 1」）——0 是「还不存在」的味道，
    * 与「已建」区分开。
@@ -303,6 +309,48 @@ export const TeamTaskUpdateSchema = BaseEventSchema.extend({
   type: z.literal('team/task'),
   teamId: z.string(),
   task: TeamTaskSchema,
+})
+
+/**
+ * 任务**执行回执**（spec/council.md 决策 13）：一次执行尝试的产出报告——
+ * **紧凑交付面**（结论 + 证据 + 度量），不是 transcript（全文在成员会话日志里，回执给追溯入口 `by`）。
+ *
+ * 对齐 claudecode 的 `agentToolResultSchema`（结论 + 度量）与其任务 4 态；`interrupted` 与
+ * 成员的中断语义同构（≈ claudecode 的 `killed`）——**reconvene 只认 failed**，
+ * 被打断不是「干不成」。
+ */
+export const TaskEvidenceSchema = z.object({
+  /** 跑过的核验命令（与任务 obligations 逐条比对）。 */
+  command: z.string().min(1),
+  exitCode: z.number().int(),
+  /** 输出摘要（可选；大输出留成员会话，不灌进事件）。 */
+  output: z.string().optional(),
+})
+
+export const TeamTaskResultSchema = z.object({
+  taskId: z.string().min(1),
+  status: z.enum(['completed', 'failed', 'interrupted']),
+  /** 结论文本（交付面——给 Lead/下一环读，不是全文）。 */
+  summary: z.string(),
+  evidence: z.array(TaskEvidenceSchema).default([]),
+  /** 度量（对齐 claudecode：工具次数 / 耗时 / token）。 */
+  metrics: z
+    .object({
+      toolUses: z.number().int().nonnegative(),
+      durationMs: z.number().int().nonnegative(),
+      tokens: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  /** 失败原因（status='failed' 时有值）。 */
+  error: z.string().optional(),
+  /** 谁报的（成员身份 id，决策 20；Lead 为 `lead`）。 */
+  by: z.string().min(1),
+})
+
+export const TeamTaskResultEventSchema = BaseEventSchema.extend({
+  type: z.literal('team/task/result'),
+  teamId: z.string(),
+  result: TeamTaskResultSchema,
 })
 
 export const SessionEvent = z.discriminatedUnion('type', [
@@ -323,6 +371,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TeamMessageQueuedSchema,
   TeamMessageDeliveredSchema,
   TeamTaskUpdateSchema,
+  TeamTaskResultEventSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -347,6 +396,8 @@ export type TeamMemberCreate = z.infer<typeof TeamMemberCreateSchema>
 export type TeamMessageQueued = z.infer<typeof TeamMessageQueuedSchema>
 export type TeamMessageDelivered = z.infer<typeof TeamMessageDeliveredSchema>
 export type TeamTask = z.infer<typeof TeamTaskSchema>
+export type TaskEvidence = z.infer<typeof TaskEvidenceSchema>
+export type TeamTaskResult = z.infer<typeof TeamTaskResultSchema>
 export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */

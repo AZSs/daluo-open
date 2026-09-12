@@ -188,10 +188,46 @@ interface CouncilVerdict {
 
 **与 `rendered` 的关系**：编译**只信结构化的 `verdict`**（决策 10），绝不解析渲染文本——这正是决策 10 的意义。
 
+### 13. 执行回执与义务核验（`team/task/result` + `task_report` + obligations）
+
+**问题**（C6 的剩余前提）：任务完成只落一个 `status='completed'`——**没有结论、没有证据、没有度量**；而 `reconvene`（执行失败复议）需要「失败原因」，`obligations`（义务核验）需要「跑过的命令与结果」。**没有回执，这两件事都无从挂载。**
+
+**市面参考（实读）**：
+
+| 来源 | 形状 |
+|---|---|
+| claudecode `agentToolResultSchema`（`agentToolUtils.ts:227`） | `{agentId, content[text], totalToolUseCount, totalDurationMs, totalTokens, usage}`——**结论 + 度量**，不是 transcript |
+| claudecode 任务状态 | `running / completed / failed / **killed**`——「被打断」独立于「失败」 |
+| claudecode `extractPartialResult`（:488） | 被 kill 也交**部分产出**（最后一条 assistant 文本）——**没干完也要有回执** |
+| dsh `TeamTaskSnapshot`（`types.ts:74-83`） | 任务板**无回执字段**——dsh 把执行结果留在别处，本条**没有现成范式可抄** |
+| OpenAI Agents SDK `handoffs` | handoff 默认**整段会话接管**；「压成摘要」是可选特性（默认关） |
+
+**修法**：新增**独立事件** `team/task/result`（**不塞进 `team/task`**——后者是状态快照 + revision CAS，回执是**追加事实**，两者性质不同）：
+
+```ts
+{ taskId, status: 'completed'|'failed'|'interrupted', summary: string,     // 结论（交付面）
+  evidence: [{ command, exitCode, output? }],                              // 义务核验的证据
+  metrics?: { toolUses, durationMs, tokens? },                             // 度量
+  error?: string, by: string }                                             // 失败原因 / 谁报的（身份 id）
+```
+
+| 规则 | 说明 |
+|---|---|
+| 授权 | owner 或 Lead；任务须 `in_progress` |
+| `interrupted` | 与成员中断语义同构（≈ claudecode `killed`）；**reconvene 只认 `failed`**——被叫停不是「干不成」 |
+| 紧凑而非全文 | 回执是**交付面**；完整过程在成员会话日志里，回执只留追溯入口 `by`（对齐「handoff 用紧凑状态」的本意；OpenAI 默认全文是反面参照） |
+| 完成门（**先交回执再完成**） | `complete` 要求「最近一条回执 `status='completed'`」→ 否则 `TEAM_TASK_RESULT_REQUIRED`。**「完成了」不能只是一句话** |
+| 义务核验 | 任务 `obligations: string[]`（create/edit 声明）；`complete` 时逐条比对**回执证据**（命令逐字相等且 `exitCode=0`）→ 未覆盖 `TEAM_TASK_OBLIGATION_UNMET` 并点名 |
+| **核验的是「声明 vs 证据」** | 服务**不自己跑命令**：跑命令要走 bash 工具的 policy/沙箱，任务板服务不该偷偷执行 shell；且回执是自报，核验只保证「声明被证据覆盖」，不保证证据未伪造（诚实标注，见下） |
+| 投影层 | 悬空回执（引用不存在的任务）→ 拒应用 + 记 failures |
+
+**诚实性边界**：回执由执行者自报。系统能保证的是**结构完整 + 声明被覆盖**（每条 obligation 都有 exitCode=0 的证据），**不能**保证证据没被伪造。要更强保证得让服务自己跑命令（涉及沙箱与权限），本决策不做——宁可说清边界，不假装有而实际没有。
+
 ## 工具
 
 | 工具 | 语义 |
 |---|---|
+| `task_report` | 交**执行回执**（owner/Lead；任务须在办）：结论 + 证据 + 度量；`complete` 前必须先交成功回执 |
 | `council_compile_plan` | 把**最近一次裁决**编译为任务板上的任务（仅 Lead；无未化解否决才可编译；`itemIds` 可只选几条；带幂等标记） |
 | `convene_council` | 召集议会：传 `objective` + `draft`（待审方案）+ 可选 `seats` / `maxRounds` / `timeoutMs`；返回 `{ rendered, verdict }`（结构化：条目/决策/冲突/**否决**/失败/席位） |
 
@@ -211,7 +247,7 @@ interface CouncilVerdict {
 - **Tianshu 的领域概念**：星域权能、瑶光门、卡巴拉结构、qliphoth 检测——**不照搬**，只提取机制
 - **计划编译/执行**（`compileCouncilPlan` → UnifiedPlan → `executePlanWaves`）——daluo 的 council 产出**裁决结果**，执行交回 Lead 用既有 team 工具
 - **契约封印（seal）**：Tianshu 的 digest 防改写机制——daluo 的事件日志本身不可变，无此需求
-- **reconvene（执行失败复议）**——下一期（需要「执行结果」的机器可读回执：失败了要带失败原因回来，才谈得上复议）
+- **reconvene（执行失败复议）**——下一期（**回执已就绪**（决策 13 提供 `status='failed'` + `error`）——只差把失败回执喂回议会重审这一步）
 - **obligations 义务账的机器核验**（跑 gate 命令）——本期只列账
 
 ## Testing 判据
@@ -222,6 +258,7 @@ interface CouncilVerdict {
 - **blocking 否决**：未化解 → 拒绝产出；r2 concede/revise → 化解；persisted → 仍拦
 - **禁止折中平均**：verdict 无 merged 值（类型层）；收敛只追加不改写
 - **法定人数**：有效席位 < 2/3 → 抛错（不静默降级）
+- **回执/义务**：无成功回执 → `complete` 拒（`TEAM_TASK_RESULT_REQUIRED`）· failed/interrupted 回执不解锁完成 · 义务未覆盖或 exitCode≠0 → `TEAM_TASK_OBLIGATION_UNMET` 且点名 · 逐字相等比对（不模糊）· 回执落身份 id · 悬空回执 fold 拒 · 义务规范化去重 · `interrupted` 与 `failed` 可区分
 - **显式编译**：无裁决 → error · 有未化解否决 → error 且**一条任务都不建** · 逐条建 pending 无主任务（description 带标记）· 重复编译**跳过**（幂等）· itemIds 子集只编译选中 · 超长标题截断到 200 且全文保留在 description · 非 Lead → error
 - **超时护栏**：某席位超时 → `failures.kind='timeout'` 且其余产出不丢 · 超时后席位**被中断**（不再 running）· 全部超时 → 法定人数不足 error · 席位后台执行不阻塞编排
 - **结构化出口**：`output.rendered` 与 `output.verdict` 同源 · `verdict.decisions` 无静默丢弃 · blocking 未化解 → `verdict.vetoes` 非空（程序可判未通过）· `seats` 带 model 可审计

@@ -44,10 +44,23 @@ export interface FoldedTeam {
    * 且与 dsh 的 `team/message/delivered` 同构。
    */
   delivered: Set<string>
+  /**
+   * 任务**执行回执**流水（append-only，按 appends 序）。同一任务可有多条（失败一次、返工后再成功），
+   * 取**最后一条**为当前回执——`reconvene` 据此读失败原因。
+   */
+  results: {
+    taskId: string
+    status: 'completed' | 'failed' | 'interrupted'
+    summary: string
+    evidence: { command: string; exitCode: number; output?: string }[]
+    metrics?: { toolUses: number; durationMs: number; tokens?: number }
+    error?: string
+    by: string
+  }[]
   /** 消息流水（按 appends 序，可回放重建协作过程）。 */
   messages: { id: string; senderId: string; senderName: string; targetId: string; targetName: string; content: string }[]
   /** 共享任务板（按 id 去重，revision 单调）。 */
-  tasks: { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; revision: number }[]
+  tasks: { id: string; subject: string; description: string; status: 'pending' | 'in_progress' | 'completed' | 'deleted'; ownerName?: string; blockedBy: string[]; writeScopes: string[]; obligations: string[]; revision: number }[]
   /**
    * 投影期发现并**拒绝应用**的语义违规（空 = 投影可信）。
    *
@@ -82,7 +95,7 @@ export function emptySession(): FoldedSession {
     toolCalls: new Map(),
     todos: [],
     planMode: false,
-    team: { members: [], messages: [], tasks: [], delivered: new Set(), failures: [] },
+    team: { members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] },
   }
 }
 
@@ -285,6 +298,15 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       const delivered = new Set(state.team.delivered)
       delivered.add(event.messageId)
       state.team = { ...state.team, delivered }
+      return state
+    }
+    case 'team/task/result': {
+      // 执行回执（spec/council.md 决策 13）：**必须先有该任务**（悬空回执是坏日志）。
+      const known = state.team.tasks.some((t) => t.id === event.result.taskId)
+      if (!known) {
+        return rejectTeam(state, `任务回执引用了不存在的任务 "${event.result.taskId}"（坏日志）`)
+      }
+      state.team = { ...state.team, results: [...state.team.results, event.result] }
       return state
     }
     case 'team/task': {

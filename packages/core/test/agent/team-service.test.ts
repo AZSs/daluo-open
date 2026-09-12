@@ -228,6 +228,7 @@ describe('task board（共享任务 + CAS）', () => {
     ).rejects.toMatchObject({ code: 'TEAM_TASK_BLOCKED' })
     // 前置完成后可 claim
     await svc.updateTask({ caller: 'lead', taskId: dep.id, action: 'claim', expectedRevision: 1 })
+    await svc.reportTaskResult({ caller: 'lead', taskId: dep.id, status: 'completed', summary: 'done' })
     await svc.updateTask({ caller: 'lead', taskId: dep.id, action: 'complete', expectedRevision: 2 })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
     expect(svc.getTaskBoard().find((x) => x.id === t.id)!.status).toBe('in_progress')
@@ -574,12 +575,12 @@ describe('id 分配单调不回收（审计 P10/M3）', () => {
     await append({
       type: 'team/task',
       teamId: 's1',
-      task: { id: 'task-3', subject: '既有', description: '', status: 'pending', blockedBy: [], writeScopes: [], revision: 1 },
+      task: { id: 'task-3', subject: '既有', description: '', status: 'pending', blockedBy: [], writeScopes: [], obligations: [], revision: 1 },
     })
     await append({
       type: 'team/task',
       teamId: 's1',
-      task: { id: 'task-9', subject: '高号', description: '', status: 'pending', blockedBy: [], writeScopes: [], revision: 1 },
+      task: { id: 'task-9', subject: '高号', description: '', status: 'pending', blockedBy: [], writeScopes: [], obligations: [], revision: 1 },
     })
 
     const t = await svc.createTask({ caller: 'lead', subject: '新' })
@@ -1014,6 +1015,7 @@ describe('任务状态机（审计 T12/T9/T10：状态前置与流转缺失）',
     const { svc } = await service()
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    await svc.reportTaskResult({ caller: 'lead', taskId: t.id, status: 'completed', summary: 'done' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 2 })
     expect(svc.getTaskBoard()[0]!.status).toBe('completed')
   })
@@ -1045,6 +1047,7 @@ describe('任务状态机（审计 T12/T9/T10：状态前置与流转缺失）',
     await svc.spawnTeammate({ name: 'w', prompt: 'p' })
     const t = await svc.createTask({ caller: 'lead', subject: 's' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    await svc.reportTaskResult({ caller: 'lead', taskId: t.id, status: 'completed', summary: 'done' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 2 })
     await expect(
       svc.updateTask({ caller: 'lead', taskId: t.id, action: 'reassign', expectedRevision: 3, ownerName: 'w' }),
@@ -1072,7 +1075,8 @@ describe('成员释放（临时 team 用完就散）', () => {
     await expect(svc.spawnTeammate({ name: '查bug-1', prompt: '第二轮' })).resolves.toBeDefined()
   })
 
-  it('**额度按活跃算**：查 10 轮 bug（每轮 3 人散伙）不爆 maxMembers', async () => {
+  // 60 次串行 spawn/dismiss（各带 append）——满量并发跑时可能超过默认 5s 上限，故显式放宽
+  it('**额度按活跃算**：查 10 轮 bug（每轮 3 人散伙）不爆 maxMembers', { timeout: 20_000 }, async () => {
     const { svc } = await service({ maxMembers: 3 })
     for (let round = 1; round <= 10; round++) {
       for (const n of ['a', 'b', 'c']) await svc.spawnTeammate({ name: `${n}-r${round}`, prompt: 'p' })
@@ -1197,6 +1201,7 @@ describe('任务写作用域（决策 16，对齐 dsh writeScope）', () => {
     await svc.createTask({ caller: 'lead', subject: 'b', writeScopes: ['src/a.ts'] })
     await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'claim', expectedRevision: 1 })
     expect(svc.writeScopeWarnings()).toHaveLength(1) // a 在办 → 才告警
+    await svc.reportTaskResult({ caller: 'lead', taskId: a.id, status: 'completed', summary: 'done' })
     await svc.updateTask({ caller: 'lead', taskId: a.id, action: 'complete', expectedRevision: 2 })
     expect(svc.writeScopeWarnings()).toEqual([])
   })
@@ -1253,6 +1258,7 @@ describe('任务动作面（T5：对齐 dsh 8 个动作）', () => {
   async function completed(svc: TeamService, subject = 'a') {
     const t = await svc.createTask({ caller: 'lead', subject })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    await svc.reportTaskResult({ caller: 'lead', taskId: t.id, status: 'completed', summary: 'done' })
     await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'complete', expectedRevision: 2 })
     return t
   }
@@ -1427,6 +1433,7 @@ describe('看板过滤 + 分页（决策 18，对齐 dsh team_task_list）', () 
     expect(svc.queryTaskBoard({ ready: false }).tasks.map((t) => t.id)).toEqual(['task-2'])
     // 前置完成后 b 变 ready
     await svc.updateTask({ caller: 'lead', taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    await svc.reportTaskResult({ caller: 'lead', taskId: 'task-1', status: 'completed', summary: 'done' })
     await svc.updateTask({ caller: 'lead', taskId: 'task-1', action: 'complete', expectedRevision: 2 })
     expect(svc.queryTaskBoard({ ready: true }).tasks.map((t) => t.id)).toContain('task-2')
     void c
@@ -1739,5 +1746,121 @@ describe('消息双事件（决策 27：queued 入队 + delivered 投递确认�
     // 消费后可再发（上限按**待收**算，不是累计）
     await svc.markInboxDelivered('a')
     await expect(svc.sendMessage({ caller: 'lead', target: 'a', content: 'm4' })).resolves.toBeDefined()
+  })
+})
+
+describe('执行回执 + 义务核验（spec/council.md 决策 13）', () => {
+  /** 建在办任务（lead 认领），返回 id。 */
+  async function inProgress(svc: TeamService, over: Record<string, unknown> = {}, subject = 's') {
+    const t = await svc.createTask({ caller: 'lead', subject, ...over })
+    await svc.updateTask({ caller: 'lead', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    return t.id
+  }
+
+  it('**无回执不可完成**（complete 只是状态 → 服务拒绝并要求先交结论）', async () => {
+    const { svc } = await service()
+    const id = await inProgress(svc)
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: id, action: 'complete', expectedRevision: 2 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_RESULT_REQUIRED' })
+  })
+
+  it('交了成功回执 → 可完成；回执含结论与度量（不是全文）', async () => {
+    const { svc } = await service()
+    const id = await inProgress(svc)
+    await svc.reportTaskResult({
+      caller: 'lead',
+      taskId: id,
+      status: 'completed',
+      summary: '改成 LRU，命中率 92%',
+      metrics: { toolUses: 12, durationMs: 34_000 },
+    })
+    await svc.updateTask({ caller: 'lead', taskId: id, action: 'complete', expectedRevision: 2 })
+    const r = svc.latestTaskResult(id)!
+    expect(r).toMatchObject({ status: 'completed', summary: '改成 LRU，命中率 92%', by: 'lead' })
+    expect(r.metrics).toEqual({ toolUses: 12, durationMs: 34_000 })
+  })
+
+  it('**failed 回执 → 不可完成**（没干成不能算完成）；被叫停（interrupted）同理', async () => {
+    const { svc } = await service()
+    const id1 = await inProgress(svc, {}, 'a')
+    await svc.reportTaskResult({ caller: 'lead', taskId: id1, status: 'failed', summary: '编译不过', error: 'TS2345' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: id1, action: 'complete', expectedRevision: 2 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_RESULT_REQUIRED' })
+
+    const id2 = await inProgress(svc, {}, 'b')
+    await svc.reportTaskResult({ caller: 'lead', taskId: id2, status: 'interrupted', summary: '被叫停' })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: id2, action: 'complete', expectedRevision: 2 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_RESULT_REQUIRED' })
+  })
+
+  it('**义务核验**：声明了核验命令 → 证据没覆盖（或 exitCode≠0）→ 拒绝完成并点名', async () => {
+    const { svc } = await service()
+    const id = await inProgress(svc, { obligations: ['npm run check'] })
+    // 只跑了别的命令 → 未满足
+    await svc.reportTaskResult({
+      caller: 'lead',
+      taskId: id,
+      status: 'completed',
+      summary: 'done',
+      evidence: [{ command: 'npm test', exitCode: 0 }],
+    })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: id, action: 'complete', expectedRevision: 2 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_OBLIGATION_UNMET' })
+    // 跑了但失败（exitCode≠0）→ 仍未满足
+    await svc.reportTaskResult({
+      caller: 'lead',
+      taskId: id,
+      status: 'completed',
+      summary: 'done',
+      evidence: [{ command: 'npm run check', exitCode: 1 }],
+    })
+    await expect(
+      svc.updateTask({ caller: 'lead', taskId: id, action: 'complete', expectedRevision: 2 }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_OBLIGATION_UNMET' })
+    // 跑过且 exitCode=0 → 放行
+    await svc.reportTaskResult({
+      caller: 'lead',
+      taskId: id,
+      status: 'completed',
+      summary: 'done',
+      evidence: [{ command: 'npm run check', exitCode: 0 }],
+    })
+    await svc.updateTask({ caller: 'lead', taskId: id, action: 'complete', expectedRevision: 2 })
+    expect(svc.getTaskBoard()[0]!.status).toBe('completed')
+  })
+
+  it('回执授权：非 owner 且非 Lead 拒；非在办任务拒', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'a', prompt: 'p' })
+    await svc.spawnTeammate({ name: 'b', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'a', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    await expect(
+      svc.reportTaskResult({ caller: 'b', taskId: t.id, status: 'completed', summary: 'x' }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_UNAUTHORIZED' })
+    // pending（未 claim）→ 不可交
+    const t2 = await svc.createTask({ caller: 'lead', subject: 'p' })
+    await expect(
+      svc.reportTaskResult({ caller: 'lead', taskId: t2.id, status: 'completed', summary: 'x' }),
+    ).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
+  })
+
+  it('回执落**身份 id**（by）而非名字（决策 20）', async () => {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'w', prompt: 'p' })
+    const t = await svc.createTask({ caller: 'lead', subject: 's' })
+    await svc.updateTask({ caller: 'w', taskId: t.id, action: 'claim', expectedRevision: 1 })
+    await svc.reportTaskResult({ caller: 'w', taskId: t.id, status: 'completed', summary: 'done' })
+    expect(svc.latestTaskResult(t.id)!.by).toBe('mem-1')
+  })
+
+  it('义务规范化：trim + 去空 + 去重（同一条写两遍不让核验重复）', async () => {
+    const { svc } = await service()
+    const t = await svc.createTask({ caller: 'lead', subject: 's', obligations: [' npm run check ', '', 'npm run check'] })
+    expect(t.obligations).toEqual(['npm run check'])
   })
 })

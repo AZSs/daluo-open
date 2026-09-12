@@ -616,7 +616,9 @@ describe('议会超时护栏（决策 11：席位后台 + 限时 + 超时中断�
       { exp: seat('exp'), con: seat('con'), syn: seat('syn') },
       { hang: (a) => a === 'syn' },
     )
-    const r = await tool.run({ objective: 'o', seats: threeSeats, timeoutMs: 120 })
+    // 预算放宽到 1s：健康席位（mock 立即返回，但含 append 落盘）在满量负载下也须跑完，
+    // 否则它们会一起超时、法定人数不足，把「个别超时」的用例变成「全部超时」
+    const r = await tool.run({ objective: 'o', seats: threeSeats, timeoutMs: 1000 })
     expect(r.kind).toBe('success') // 2/3 达法定人数
     const v = (r.kind === 'success' ? r.output : undefined) as { verdict: { failures: { authority: string; kind: string }[] } }
     const timedOut = v.verdict.failures.filter((f) => f.kind === 'timeout')

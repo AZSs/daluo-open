@@ -54,6 +54,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
       'read_messages',
       'send_message',
       'spawn_teammate',
+      'task_report',
       'team_task_create',
       'team_task_get',
       'team_task_list',
@@ -70,7 +71,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'task_report']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -281,6 +282,7 @@ describe('team_task_*', () => {
     const { call, service } = await setup()
     await call('team_task_create', { description: '任务细节', subject: 'a' })
     await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    await call('task_report', { taskId: 'task-1', status: 'completed', summary: 'done' })
     await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 2 })
     const r = await call('team_task_update', { taskId: 'task-1', action: 'reopen', expectedRevision: 3 })
     expect(r.kind).toBe('success')
@@ -666,5 +668,69 @@ describe('成员 description（对齐 dsh spawn_teammate.description ≤200）',
     expect(ok.kind).toBe('success')
     const listed = await call('list_agents', {})
     expect(String(listed.kind === 'success' ? listed.output : '')).toContain('职责：查 bug 的临时工')
+  })
+})
+
+describe('task_report（决策 13：回执）+ 完成门 + 义务', () => {
+  it('回执 → 可完成；taskGet 显示回执与义务', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: 'a', description: '细节', obligations: ['npm run check'] })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    const rep = await call('task_report', {
+      taskId: 'task-1',
+      status: 'completed',
+      summary: '改完了',
+      evidence: [{ command: 'npm run check', exitCode: 0 }],
+      metrics: { toolUses: 3, durationMs: 1000 },
+    })
+    expect(rep.kind).toBe('success')
+    await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 2 })
+    expect(service.getTaskBoard()[0]!.status).toBe('completed')
+    const got = await call('team_task_get', { taskId: 'task-1' })
+    const text = String(got.kind === 'success' ? got.output : '')
+    expect(text).toContain('义务: "npm run check"')
+    expect(text).toContain('最近回执: [completed]')
+    expect(text).toContain('改完了')
+  })
+
+  it('**义务未覆盖 → complete 被拒**，回执回包里就提醒（模型能自己纠）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a', description: 'd', obligations: ['npm run check'] })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    const rep = await call('task_report', { taskId: 'task-1', status: 'completed', summary: 'ok' })
+    expect(String(rep.kind === 'success' ? rep.output : '')).toMatch(/义务未通过|仍未通过/)
+    const done = await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 2 })
+    expect(done.kind).toBe('error')
+    expect(String(done.kind === 'error' ? done.message : '')).toMatch(/义务未通过/)
+  })
+
+  it('缺少成功回执 → complete 被拒（服务要求先交结论）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a', description: 'd' })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    const r = await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 2 })
+    expect(r.kind).toBe('error')
+    expect(String(r.kind === 'error' ? r.message : '')).toMatch(/缺少成功回执/)
+  })
+
+  it('task_report 参数校验：非法 status / 空 summary / 形状不对的 evidence → error', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a', description: 'd' })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    expect((await call('task_report', { taskId: 'task-1', status: 'nope', summary: 'x' })).kind).toBe('error')
+    expect((await call('task_report', { taskId: 'task-1', status: 'completed', summary: '  ' })).kind).toBe('error')
+    expect((await call('task_report', { taskId: 'task-1', status: 'completed', summary: 'x', evidence: [{ command: 'c' }] })).kind).toBe('error')
+    // metrics 是**可选**（不传合法）
+    expect((await call('task_report', { taskId: 'task-1', status: 'completed', summary: 'x' })).kind).toBe('success')
+  })
+
+  it('failed 回执可查（reconvene 的输入）——但不解锁完成', async () => {
+    const { call, service } = await setup()
+    await call('team_task_create', { subject: 'a', description: 'd' })
+    await call('team_task_update', { taskId: 'task-1', action: 'claim', expectedRevision: 1 })
+    await call('task_report', { taskId: 'task-1', status: 'failed', summary: '没跑通', error: 'exit 1' })
+    const r = service.latestTaskResult('task-1')!
+    expect(r).toMatchObject({ status: 'failed', error: 'exit 1' })
+    expect((await call('team_task_update', { taskId: 'task-1', action: 'complete', expectedRevision: 2 })).kind).toBe('error')
   })
 })
