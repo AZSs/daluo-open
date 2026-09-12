@@ -1304,3 +1304,70 @@ describe('成员视图暴露 kind（TODO P2：Lead 才能分清该不该释放�
     expect(svc.getMemberView('元始天尊')!.kind).toBe('seat')
   })
 })
+
+describe('看板过滤 + 分页（决策 18，对齐 dsh team_task_list）', () => {
+  async function seeded() {
+    const { svc } = await service()
+    await svc.spawnTeammate({ name: 'r1', prompt: 'p' })
+    const a = await svc.createTask({ caller: 'lead', subject: 'a' })
+    const b = await svc.createTask({ caller: 'lead', subject: 'b', blockedBy: [a.id] })
+    const c = await svc.createTask({ caller: 'lead', subject: 'c' })
+    await svc.updateTask({ caller: 'r1', taskId: c.id, action: 'claim', expectedRevision: 0 })
+    return { svc, a, b, c }
+  }
+
+  it('status 过滤', async () => {
+    const { svc } = await seeded()
+    expect(svc.queryTaskBoard({ status: 'pending' }).tasks.map((t) => t.subject)).toEqual(['a', 'b'])
+    expect(svc.queryTaskBoard({ status: 'in_progress' }).tasks.map((t) => t.subject)).toEqual(['c'])
+    expect(svc.queryTaskBoard({ status: 'completed' }).tasks).toEqual([])
+  })
+
+  it('ownerName 过滤', async () => {
+    const { svc } = await seeded()
+    expect(svc.queryTaskBoard({ ownerName: 'r1' }).tasks.map((t) => t.subject)).toEqual(['c'])
+    expect(svc.queryTaskBoard({ ownerName: 'nobody' }).tasks).toEqual([])
+  })
+
+  it('ready 过滤：只列前置全完成、可认领的任务（读时派生）', async () => {
+    const { svc, c } = await seeded()
+    // a 无前置 → ready；b 依赖 a → 未 ready；c 已认领 → ready 但非 pending
+    const readyIds = svc.queryTaskBoard({ ready: true }).tasks.map((t) => t.id)
+    expect(readyIds).toContain('task-1')
+    expect(readyIds).not.toContain('task-2')
+    expect(svc.queryTaskBoard({ ready: false }).tasks.map((t) => t.id)).toEqual(['task-2'])
+    // 前置完成后 b 变 ready
+    await svc.updateTask({ caller: 'lead', taskId: 'task-1', action: 'claim', expectedRevision: 0 })
+    await svc.updateTask({ caller: 'lead', taskId: 'task-1', action: 'complete', expectedRevision: 1 })
+    expect(svc.queryTaskBoard({ ready: true }).tasks.map((t) => t.id)).toContain('task-2')
+    void c
+  })
+
+  it('分页：limit/offset + total/hasMore', async () => {
+    const { svc } = await seeded()
+    const page1 = svc.queryTaskBoard({ limit: 2 })
+    expect(page1.tasks.map((t) => t.subject)).toEqual(['a', 'b'])
+    expect(page1.total).toBe(3)
+    expect(page1.hasMore).toBe(true)
+    const page2 = svc.queryTaskBoard({ limit: 2, offset: 2 })
+    expect(page2.tasks.map((t) => t.subject)).toEqual(['c'])
+    expect(page2.hasMore).toBe(false)
+  })
+
+  it('缺省 limit 防整表灌爆（256 条默认页 50）', async () => {
+    const { svc } = await service()
+    for (let i = 0; i < 60; i += 1) await svc.createTask({ caller: 'lead', subject: `t${i}` })
+    const r = svc.queryTaskBoard()
+    expect(r.tasks).toHaveLength(50)
+    expect(r.total).toBe(60)
+    expect(r.hasMore).toBe(true)
+  })
+
+  it('每个视图带派生 ready（不改落盘快照）', async () => {
+    const { svc, a } = await seeded()
+    const view = svc.queryTaskBoard({}).tasks.find((t) => t.id === a.id)!
+    expect(view.ready).toBe(true)
+    // 快照本体无 ready 字段（派生不落盘）
+    expect(svc.getTaskBoard()[0]).not.toHaveProperty('ready')
+  })
+})

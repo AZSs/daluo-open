@@ -452,3 +452,49 @@ describe('list_agents 显示 kind（TODO P2）', () => {
     expect(text).toContain('元始天尊（idle（空闲，可唤醒），议会席位')
   })
 })
+
+describe('team_task_list 过滤 + 分页（决策 18）', () => {
+  async function seeded(call: (n: string, i: Record<string, unknown>) => Promise<{ kind: string; output?: unknown; message?: string }>) {
+    await call('spawn_teammate', { name: 'r1', prompt: 'p' })
+    await call('team_task_create', { subject: '未认领' })
+    await call('team_task_create', { subject: '已认领' })
+    await call('team_task_update', { taskId: 'task-2', action: 'claim', expectedRevision: 0 })
+  }
+
+  it('status 过滤只看想看的（不再拉整表）', async () => {
+    const { call } = await setup()
+    await seeded(call)
+    const r = await call('team_task_list', { status: 'in_progress' })
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('已认领')
+    expect(text).not.toContain('未认领')
+  })
+
+  it('ready=true 只列可认领项（前置未完成的被滤掉）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: '前置' })
+    await call('team_task_create', { subject: '后置', blockedBy: ['task-1'] })
+    const r = await call('team_task_list', { ready: true })
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('前置')
+    expect(text).not.toContain('后置')
+    expect(text).toContain('就绪可认领')
+  })
+
+  it('分页：limit 生效 + hasMore 提示 offset 翻页', async () => {
+    const { call } = await setup()
+    for (let i = 0; i < 5; i += 1) await call('team_task_create', { subject: `t${i}` })
+    const r = await call('team_task_list', { limit: 2 })
+    const text = String(r.kind === 'success' ? r.output : '')
+    expect(text).toContain('显示 2/5 条')
+    expect(text).toContain('offset=2')
+  })
+
+  it('过滤无命中 → 明确告知（不假装任务板为空）', async () => {
+    const { call } = await setup()
+    await call('team_task_create', { subject: 'a' })
+    const r = await call('team_task_list', { status: 'completed' })
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('没有匹配')
+  })
+})

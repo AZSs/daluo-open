@@ -398,7 +398,10 @@
   - 工具面：`team_task_create(writeScopes)` / `team_task_update(set_write_scopes)` / `team_task_list`（回包与列表尾部渲染告警——模型面可见）；非法作用域 `TEAM_INVALID_WRITE_SCOPE` fail loud（不静默丢弃）
   - **advisory 不阻塞**（对齐 dsh `task-board.ts:271-296`）：重叠仍可建任务，只提示 Lead 协调
   - 测试 +36（纯逻辑 15 / 契约+fold 5 / service 10 / 工具 6）；spec 决策 16 同步
-- [ ] **task 列表无过滤/分页（T14）**：dsh `team_task_list` 支持 status/owner/ready 过滤 + cursor/limit；daluo 只有整表
+- [x] **task 列表无过滤/分页（T14）** — ✅ 已实现（2026-09-12）：`queryTaskBoard({status?, ownerName?, ready?, limit?, offset?})` + 工具同名参数
+  - `ready` 读时派生（blockedBy 全 completed；不改落盘快照，对齐 `MemberView.status` 的派生原则）；`TaskView.ready` 只在 pending 上标注「就绪可认领」
+  - 缺省 limit **50** 防整表灌爆 context；`hasMore` 时提示 `offset` 翻页；「过滤无命中」与「板为空」**分开告知**
+  - 过滤在 service（单一真相），工具只传参；测试 +10（service 6 / 工具 4）；spec 决策 18 同步
 - [x] **无 `wait_agent`（M11）** — ✅ 已实现（2026-09-12）：成员后台执行后的**等待**（对齐 dsh `TeamActivity` one-shot waiter）
   - `TeamService.waitForMember(name, timeoutMs)` / `waitForAnyMember(timeoutMs)` + 工具 `wait_agent(name?, timeoutMs?)`
   - 语义：已有终态**立即返回**（不无谓阻塞）/ 在飞与超时赛跑（超时返回 `running` **非错误**——活还在干）/ 未在跑 → `idle` / 不传 name 等任一

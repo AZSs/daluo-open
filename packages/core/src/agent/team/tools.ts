@@ -13,7 +13,7 @@
  */
 import type { Tool } from '../tool.ts'
 import type { TeamService } from './service.ts'
-import { TeamError, type WriteScopeWarning } from './service.ts'
+import { TeamError, TASK_QUERY_DEFAULT_LIMIT, type WriteScopeWarning } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
 import {
   DISMISS_MEMBER,
@@ -48,11 +48,20 @@ function memberLine(m: { name: string; context: string; kind: 'temp' | 'seat'; s
 }
 
 /** 任务 → 一行可读文本（含 revision，LLM 拿去填 expectedRevision）。 */
-function taskLine(t: { id: string; subject: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; revision: number }): string {
+function taskLine(t: { id: string; subject: string; status: string; ownerName?: string; blockedBy: readonly string[]; writeScopes: readonly string[]; revision: number; ready?: boolean }): string {
   const owner = t.ownerName ? `，owner=${t.ownerName}` : ''
   const deps = t.blockedBy.length > 0 ? `，blockedBy=[${t.blockedBy.join(',')}]` : ''
   const scopes = t.writeScopes.length > 0 ? `，写作用域=[${t.writeScopes.join(', ')}]` : ''
-  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}）`
+  // 就绪标注只在 pending 有意义（in_progress/completed 不再「可认领」）
+  const ready = t.ready === true && t.status === 'pending' ? '，就绪可认领' : ''
+  return `- ${t.id} [${t.status}] ${t.subject}（revision=${t.revision}${owner}${deps}${scopes}${ready}）`
+}
+
+const TASK_STATUSES = ['pending', 'in_progress', 'completed'] as const
+type TaskStatus = (typeof TASK_STATUSES)[number]
+
+function isTaskStatus(v: unknown): v is TaskStatus {
+  return typeof v === 'string' && (TASK_STATUSES as readonly string[]).includes(v)
 }
 
 /**
@@ -292,14 +301,34 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readOnly: false,
     capability: 'team',
     description:
-      '列出共享任务板（状态 / 认领者 / 前置依赖 / 写作用域 / revision）。认领前先用它看哪些任务已就绪（前置全部完成）；变更前记下 revision 供 CAS 用。末尾会列出写作用域重叠告警（并行改同一片文件的风险）。',
-    parameters: { type: 'object', properties: {}, required: [] },
-    async run() {
+      '列出共享任务板（状态 / 认领者 / 前置依赖 / 就绪度 / 写作用域 / revision）。可过滤：status（pending/in_progress/completed）、ownerName、ready=true（前置全完成、可认领）。任务多时用它们收窄，别拉整表（缺省每页 50，用 offset 翻页）。认领前先用 ready=true 看可认领项；变更前记下 revision 供 CAS 用。末尾列出写作用域重叠告警（并行改同一片文件的风险）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['pending', 'in_progress', 'completed'], description: '按状态过滤' },
+        ownerName: { type: 'string', description: '按认领者过滤' },
+        ready: { type: 'boolean', description: 'true = 只看已就绪（前置全完成）的任务' },
+        limit: { type: 'number', description: `每页条数（缺省 ${TASK_QUERY_DEFAULT_LIMIT}）`, minimum: 1 },
+        offset: { type: 'number', description: '跳过条数（分页；缺省 0）', minimum: 0 },
+      },
+      required: [],
+    },
+    async run(input) {
       return guard(async () => {
-        const board = service.getTaskBoard()
-        const warnings = service.writeScopeWarnings()
-        if (board.length === 0) return '(任务板为空)'
-        return board.map(taskLine).join('\n') + renderScopeWarnings(warnings)
+        const status = input.status
+        const query = {
+          ...(isTaskStatus(status) ? { status } : {}),
+          ...(typeof input.ownerName === 'string' && input.ownerName ? { ownerName: input.ownerName } : {}),
+          ...(typeof input.ready === 'boolean' ? { ready: input.ready } : {}),
+          ...(typeof input.limit === 'number' && input.limit >= 1 ? { limit: Math.floor(input.limit) } : {}),
+          ...(typeof input.offset === 'number' && input.offset >= 0 ? { offset: Math.floor(input.offset) } : {}),
+        }
+        const { tasks, total, hasMore } = service.queryTaskBoard(query)
+        if (tasks.length === 0) {
+          return total === 0 ? '(任务板为空或没有匹配的任务)' : `(当前过滤下无更多任务——共 ${total} 条，offset 已越界)`
+        }
+        const footer = hasMore ? `\n（显示 ${tasks.length}/${total} 条，还有更多——用 offset=${(query.offset ?? 0) + tasks.length} 翻页）` : ''
+        return tasks.map(taskLine).join('\n') + footer + renderScopeWarnings(service.writeScopeWarnings())
       })
     },
   }
