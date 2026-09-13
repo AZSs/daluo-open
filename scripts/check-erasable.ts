@@ -23,6 +23,36 @@ import { stripTypeScriptTypes } from 'node:module'
 
 const ROOTS = ['packages', 'scripts']
 
+/**
+ * 扫描文件数下限：**防「空结果 = 绿」的假通过**。
+ * 若 ROOTS 写错、目录改名、或排除规则误伤，`collect` 会返回很少甚至 0 个文件，
+ * 而脚本会照样打印「✓ 全部可解析」——这正是「规则存在但覆盖不到该覆盖的东西」
+ * 那类失效（claudecode `bootstrap-isolation` 同形）。低于下限即判闸门失效。
+ *
+ * 取值依据：2026-09-13 实测 packages 134 + scripts 8 = 142；留出删文件余量取 100。
+ */
+const MIN_SCANNED_FILES = 100
+
+/**
+ * 闸门自检：**本脚本必须先证明自己拦得住**。
+ * 拿一段已知不可擦除的语法（enum 是 transform-only，strip 模式必拒）跑一次——
+ * 若它竟然没抛错，说明闸门本身失效（Node 语义变了 / 调用被绕过），
+ * 此时**任何「✓」都是假的**，必须先修闸再谈结果。退出码 2 与「发现违规」的 1 区分。
+ */
+function selfTest(): void {
+  const knownBad = 'enum GateSelfTest { A }\n'
+  try {
+    stripTypeScriptTypes(knownBad, { mode: 'strip' })
+  } catch {
+    return // 期望路径：非法语法确实被拒 → 闸门有效
+  }
+  console.error(
+    '✗ 闸门自检失败：已知不可擦除的语法（enum）竟然通过了 strip 模式。\n'
+    + '  本闸已失效，此时的「✓」没有意义——先修 check-erasable 再看扫描结果。',
+  )
+  process.exit(2)
+}
+
 /** 递归收集 .ts 源文件（跳过 test——测试由 vitest 转译，不经 Node 直跑）。 */
 async function collect(dir: string): Promise<string[]> {
   const out: string[] = []
@@ -38,9 +68,14 @@ async function collect(dir: string): Promise<string[]> {
   return out
 }
 
+selfTest()
+
 const failures: { file: string; reason: string }[] = []
+let scanned = 0
 for (const root of ROOTS) {
-  for (const file of await collect(root)) {
+  const files = await collect(root)
+  scanned += files.length
+  for (const file of files) {
     const source = await readFile(file, 'utf8')
     try {
       stripTypeScriptTypes(source, { mode: 'strip' })
@@ -50,10 +85,19 @@ for (const root of ROOTS) {
   }
 }
 
+// 防「空结果 = 绿」：扫不到该扫的（改目录名/排除规则误伤/ROOTS 写错）本身就是闸门失效
+if (scanned < MIN_SCANNED_FILES) {
+  console.error(
+    `✗ 闸门失效：只扫到 ${scanned} 个 .ts（下限 ${MIN_SCANNED_FILES}）——检查 ROOTS 与排除规则，`
+    + '此时的「全部可解析」是空集上的真命题，没有意义。',
+  )
+  process.exit(2)
+}
+
 if (failures.length > 0) {
-  console.error(`✗ ${failures.length} 个文件含 Node strip 模式不支持的语法（原生直跑会失败）：\n`)
+  console.error(`✗ ${failures.length} / ${scanned} 个文件含 Node strip 模式不支持的语法（原生直跑会失败）：\n`)
   for (const { file, reason } of failures) console.error(`  ${file}\n    ${reason}`)
   console.error('\n改用可擦除写法：参数属性 → 显式字段；enum → as const 对象；namespace → 具名导出/对象。')
   process.exit(1)
 }
-console.log('✓ 全部 .ts 源码可被 Node strip 模式解析（原生直跑前提满足）')
+console.log(`✓ 已扫 ${scanned} 个 .ts，全部可被 Node strip 模式解析（原生直跑前提满足）`)
