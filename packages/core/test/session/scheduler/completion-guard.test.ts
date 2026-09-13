@@ -17,6 +17,7 @@ import {
   inspectVerification,
   isVerificationCommand,
   ranVerificationCommand,
+  unverifiableDeclarations,
   runObjective,
   DEFAULT_COMPLETION_NUDGES,
   DEFAULT_VERIFY_PATTERNS,
@@ -500,7 +501,8 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'unverified-claimed-nudged-1' })
     const msg = corrections(log)[0]!
     expect(msg).toContain('未验证')
-    expect(msg).toContain('不是免责')
+    // 提醒必须点名**结构化**出口（不是让它在正文里补一句话）
+    expect(msg).toContain('declare_unverifiable')
   })
 
   it('★ step：始终不改 → 有界提醒后如实收尾（verification-abandoned）', async () => {
@@ -580,5 +582,91 @@ describe('独立验证（A2b-5 / 审计 B6：不只「跑过一条命令」，�
     expect(corrections(log)[0]).toContain('verify_work')
     for (let i = 2; i <= DEFAULT_COMPLETION_NUDGES; i++) await step.run({}, log)
     expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'verification-abandoned' })
+  })
+})
+
+describe('结构化豁免通道（A2b-4 补充：不可验证 → 登记声明，不靠文本猜）', () => {
+  const ACTIONS = ['bash']
+  const EXEMPT: VerificationTools = { ...TOOLS, exemptionTool: 'declare_unverifiable' }
+  const decl = {
+    what: 'A 仓的 build 与真机端到端',
+    category: 'environment',
+    why: '本机没有该仓依赖且纪律禁止 install，无法执行构建。',
+    attempted: '读过 task.md 的构建记录，未执行 pnpm build。',
+  }
+  /** 追加一条 declare_unverifiable 的成功结果（结构化字段）。 */
+  const declare = async (log: EventLog, a: ReturnType<typeof appenderFor>, id: string, payload: unknown) => {
+    await a.toolCall(id, 'declare_unverifiable', payload)
+    await a.toolResult(id, { declared: payload, rendered: '已登记不可验证声明' })
+  }
+
+  it('unverifiableDeclarations：只认**合规**的结构化声明（旧格式/字段不全/失败结果都不算）', async () => {
+    const { log, a } = await makeLog()
+    await declare(log, a, 'c1', decl)
+    expect(unverifiableDeclarations(log.snapshot(), 'declare_unverifiable')).toEqual([decl])
+
+    const { log: l2, a: a2 } = await makeLog()
+    await declare(l2, a2, 'c1', { ...decl, why: '太短' }) // 理由敷衍
+    expect(unverifiableDeclarations(l2.snapshot(), 'declare_unverifiable')).toEqual([])
+
+    const { log: l3, a: a3 } = await makeLog()
+    await a3.toolCall('c1', 'declare_unverifiable', decl)
+    await a3.toolResult('c1', '已登记不可验证声明') // 字符串（非结构化）→ 不认
+    expect(unverifiableDeclarations(l3.snapshot(), 'declare_unverifiable')).toEqual([])
+
+    const { log: l4, a: a4 } = await makeLog()
+    await a4.toolCall('c1', 'declare_unverifiable', decl)
+    await a4.toolResult('c1', { error: 'boom' }) // 失败结果 → 不认
+    expect(unverifiableDeclarations(l4.snapshot(), 'declare_unverifiable')).toEqual([])
+  })
+
+  it('★ 有效声明 → unverifiedClaimed 被豁免（自述不再算未确认）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('分析两个仓库')
+    await a.bash('c1', 'git log --oneline -3')
+    await a.text('结论：留 A（build 未实测）')
+    const before = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: EXEMPT, actionTools: ACTIONS })
+    expect(before.unverifiedClaimed).toBe(true) // 未登记 → 未确认
+
+    await declare(log, a, 'c2', decl)
+    const after = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: EXEMPT, actionTools: ACTIONS })
+    expect(after.unverifiedClaimed).toBe(false) // 登记 → 豁免
+  })
+
+  it('★ 豁免只作用于自述：改过文件的 verificationMissing / independentMissing **不受豁免**', async () => {
+    const { log, a } = await makeLog()
+    await a.user('改点东西')
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a.text('改完了（未实测）')
+    await declare(log, a, 'c2', decl)
+    const c = inspectCompletion({
+      events: log.snapshot(), goal: undefined, planMode: false,
+      verification: { ...EXEMPT, verifyTool: 'verify_work', requireIndependent: true }, actionTools: ACTIONS,
+    })
+    expect(c.unverifiedClaimed).toBe(false) // 自述被豁免
+    expect(c.verificationMissing).toBe(true) // 但「改过文件没验证」不豁免
+    expect(c.independentMissing).toBe(true) // 「没有独立验证」也不豁免
+  })
+
+  it('未注入 exemptionTool → 声明无效（既有装配行为不变）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('分析')
+    await a.bash('c1', 'git log --oneline -3')
+    await a.text('结论：留 A（build 未实测）')
+    await declare(log, a, 'c2', decl)
+    const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
+    expect(c.unverifiedClaimed).toBe(true)
+  })
+
+  it('★ step：登记豁免后放行（不再要求跑验证）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('分析两个仓库')
+    await a.bash('c1', 'git log --oneline -3')
+    await a.text('结论：留 A（build 未实测）')
+    await declare(log, a, 'c2', decl)
+    await a.goal('completed') // 排除 A2b-3 的声明判据
+    expect(await createCompletionGuardStep({ verification: EXEMPT, actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'confirmed-completed' })
+    expect(corrections(log)).toHaveLength(0)
   })
 })

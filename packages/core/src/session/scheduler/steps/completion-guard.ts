@@ -31,6 +31,7 @@
  * 纯文档改动（`.md/.mdx/.txt/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
  */
 import { isTextPart, isToolCallPart } from '../../event/schema.ts'
+import { normalizeDeclaration, type UnverifiableDeclaration } from '../../../agent/tools/declare-unverifiable.ts'
 import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
@@ -86,6 +87,8 @@ export interface VerificationTools {
   patterns?: readonly RegExp[]
   /** 独立验证工具名（verify_work）。注入 + `requireIndependent` 才启用「改文件须独立验证」。 */
   verifyTool?: string
+  /** 「不可验证」结构化声明工具名（declare_unverifiable）。注入后自述未验证可被有效声明豁免。 */
+  exemptionTool?: string
   /** 是否要求独立验证（A2b-5）：改过非文档文件时必须有 verify_work 的 verified 结论。 */
   requireIndependent?: boolean
 }
@@ -218,6 +221,29 @@ export function independentVerificationPassed(
   return false
 }
 
+/**
+ * 读本轮**结构化**的「不可验证」声明（`declare_unverifiable` 的成功结果）。
+ *
+ * **不解析文本**：只认工具输出里的 `declared` 字段，并用**与工具同一套规则**（`normalizeDeclaration`）
+ * 复核一遍——日志被手改/旧格式/字段不合规都不算数（不自证清白）。
+ */
+export function unverifiableDeclarations(
+  events: readonly SessionEvent[],
+  exemptionTool: string,
+): UnverifiableDeclaration[] {
+  const calls = collectCalls(events)
+  const out: UnverifiableDeclaration[] = []
+  for (const event of events) {
+    if (event.type !== 'tool/result' || isFailedOutput(event.output)) continue
+    const call = calls.get(event.toolCallId)
+    if (!call || call.toolName !== exemptionTool) continue
+    const rec = asRecord(event.output)
+    const normalized = normalizeDeclaration(rec?.declared)
+    if ('declaration' in normalized) out.push(normalized.declaration)
+  }
+  return out
+}
+
 /** 本轮是否跑过**成功通过的验证命令**（不看改动——只问「有没有真跑过一次验证」）。 */
 export function ranVerificationCommand(
   events: readonly SessionEvent[],
@@ -335,7 +361,10 @@ export function inspectCompletion(input: {
     verificationMissing = v.mutated && v.verifiedBy === undefined && !v.blocked
     // A2b-4：交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑** → 免责变待办
     const claimed = claimsUnverified(lastAssistantTextOf(input.events), input.claimPatterns)
-    unverifiedClaimed = claimed
+    // 结构化豁免：本轮登记过**有效**的「不可验证」声明 → 自述不再算未确认（且声明已入日志可审计）
+    const exempted = input.verification.exemptionTool !== undefined
+      && unverifiableDeclarations(input.events, input.verification.exemptionTool).length > 0
+    unverifiedClaimed = claimed && !exempted
       && ranVerificationCommand(input.events, input.verification) === undefined
       && input.actionTools !== undefined
       && actionsPerformed(input.events, input.actionTools)
@@ -371,7 +400,7 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
     parts.push('改过文件但没有**独立验证**（verify_work 的 verified 结论）——自验证只到命令模式匹配层面（请用 verify_work 起独立验证者对关键主张复检）')
   }
   if (conditions.unverifiedClaimed) {
-    parts.push('交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证（自述未验证不是免责——要么去跑一次，要么写明不可验证的具体原因）')
+    parts.push('交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证，也没有登记结构化豁免（要么去跑一次；确实跑不了就用 declare_unverifiable 写明是什么/分类/具体原因/试过什么——只在正文里含糊说一句不算）')
   }
   return `（本轮结束时完成未被确认：${parts.join('；')}）`
 }
@@ -493,7 +522,7 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
     actions.push('用 verify_work 起独立验证者对关键主张做对抗性复检（独立会话、只读+shell、任务是证伪）')
   }
   if (conditions.verificationMissing || conditions.unverifiedClaimed) {
-    actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；**自述未验证不是免责**——确实跑不了（缺 key/无网络/无对照样本）就在交付物里写明不可验证的具体原因与依据')
+    actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 declare_unverifiable 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**')
   }
   if (conditions.goalActive || conditions.declarationMissing) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`

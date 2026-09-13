@@ -135,6 +135,18 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **嵌套运行豁免**（刻意）：子代理 / peer 成员的运行是**父运行消费的返回值**，完成声明由父运行负责——装配处显式传 `requireGoalCompletion: false`。但**验证核验仍继承**：成员改过代码同样必须有一次成功通过的验证（这正是「成员跑飞/敷衍」的堵口）。
 - **已知行为**：harness 代建的目标跨轮持久 → 模型没表态前，后续轮次会继续要求表态（这正是「不许悄悄放弃」）。表态后自然停止。
 
+**结构化豁免通道（2026-09-13 补充，用户决策）**：A2b-4 起初只有文本匹配一种判据——判不出「确实无法验证（缺 key/无网络/无对照样本）」与「懒得验证」的区别。而两条路都不对：只按文本拦，会**逼模型删掉诚实的保留意见**（用说谎换绿灯）；只按文本放，等于免责。故开出结构化出口：
+
+| 项 | 取值 |
+|---|---|
+| 声明 | `declare_unverifiable { what, category, why, attempted }`——**四要素齐全才算**（`what` ≥4 字符、`why` ≥20、`attempted` ≥8、`category` 为枚举） |
+| 落点 | 工具返回**结构化** output（`{declared, rendered}`）随 `tool/result` 落日志；guard 读 `declared` 字段，并**用同一套 `normalizeDeclaration` 复核**（日志被改/旧格式/字段不全都不算——不自证清白） |
+| 生效面 | **只豁免 `unverifiedClaimed`**（「我承认没验证」）。**改过文件却没有成功验证**（`verificationMissing`）与**没有独立验证**（`independentMissing`）**不因声明豁免**——那条路的诚实出口是 `goal update status=blocked`（承认没干完，而不是声称完成） |
+| 分类枚举 | `missing-credential / no-network / environment / no-baseline / no-means / out-of-scope`（可审计可统计，逼模型选一个而不是含糊其辞） |
+| 反例 | 「没法验证」四个字过不了（`why` 太短）；只在正文里写「未验证」不产生豁免；失败的工具调用不算 |
+
+**为什么不加宽文本匹配**（用户原话的方向）：把扫描面扩到「本轮写进文件的内容」会让**删掉保留意见**成为清除条件的捷径（惩罚诚实）；而且审计/评估类交付物本来就会大量出现「未实测」（说的是**别的**项目），触发面会被噪声淹没。结构化声明的成本是 1 次工具调用，收益是**可审计**——用户能看到它声称什么、依据什么分类、试过什么。
+
 **测试判据**（`completion-guard.test.ts` 43 例 + `goal-completion.test.ts` 15 例，含 A2b-3 专项）：
 - 纯函数：`actionsPerformed`（只读不算）· `declaredThisRun`（终态事件在本轮才算）· `runObjective`（第一条非纠正 user 消息，截断 200）。
 - step：动过手未声明 → harness 代建目标（`g-auto-` + objective 取自 prompt）+ `completion-undeclared-nudged-1`；已有活跃目标不重复代建；本轮声明 completed/blocked → 放行；只读轮次/计划模式/未注入 actionTools → 不要求。
@@ -152,7 +164,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 | 自述 | 本轮**最后一条 assistant 文本**匹配 `DEFAULT_UNVERIFIED_CLAIM_PATTERNS`（未验证/未实测/未测试/未跑/无法验证/untested/not verified…，可经 `claimPatterns` 覆盖） |
 | 无证据 | 本轮**一次成功通过的验证命令都没有**（`ranVerificationCommand` 未命中；失败/后台/非验证命令都不算） |
 | 有动作 | 本轮调用过非只读工具（只读问答不受打扰） |
-| 命中 | 提醒「先跑验证；确实跑不了就写明**具体原因**」→ 游标回归 request；超限如实收尾（`stopReason:'verification-missing'`） |
+| 命中 | 提醒「先跑验证；确实跑不了就用 `declare_unverifiable` 登记结构化豁免」→ 游标回归 request；超限如实收尾（`stopReason:'verification-missing'`）。**本轮登记过有效豁免则不算命中**（见下节） |
 
 - **与 A2b-2 的分工**：A2b-2 管「改过文件却没验证」；A2b-4 管「**没改文件也要交付结论**、却在结论里自认没验证」——正是那轮分析的情形（写 `.md` 报告，文档豁免可执行验证，于是「build 未实测」被放过）。
 - **诚实边界**：文字模式识别与验证命令模式识别同属**启发式**（可配置，非语义理解）；「确实跑不了」的正当性由模型写明原因承担，harness 只负责不让它**默默**过去。测试 7 例单测 + 3 例 E2E；变异验证：关掉该判据 → 5 条转红。
