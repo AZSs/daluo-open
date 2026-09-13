@@ -135,6 +135,25 @@ function tokenizeSegment(segment: string): string[] {
 }
 
 /**
+ * Git Bash（MSYS）盘符路径 → Windows 原生路径：`/d/x` → `D:\x`。
+ *
+ * **为什么必须做**：CLI 默认 shell 是 `bash.exe`（`defaultShell()`），所以命令里的
+ * `/d/DesktopProjects/Nodejs` 在**真实执行**时就是 `D:\DesktopProjects\Nodejs`；而 policy 用
+ * Node 的 win32 语义解析它 → `<当前盘>:\d\DesktopProjects\Nodejs` → 判成 cwd 外，**误拒**。
+ * 这不是理论问题：真实日志 130 条 bash 里 6 条拒绝、其中 **4 条**正是这个形态（cwd 自己的
+ * MSYS 写法），还有一条模型自己加了 `|| cd D:/...` 兜底——摩擦真实且反复。
+ *
+ * 只翻译 `/<单个字母>/...`（含裸 `/<字母>`）：`/tmp`、`/usr/...` 这类 MSYS 特殊路径**不翻译**
+ * （它们确实在项目外；`/tmp` 是 Git Bash 的临时区，除非 cwd 恰在 Windows temp 下）。
+ * 非 win32 平台**不翻译**（POSIX 下 `/d/x` 是货真价实的绝对路径——平台守卫由用例锁住）。
+ */
+export function normalizeBashPath(target: string): string {
+  if (process.platform !== 'win32') return target
+  const m = /^\/([a-zA-Z])(\/.*)?$/.exec(target)
+  return m ? `${m[1]!.toUpperCase()}:${m[2] ?? '\\'}` : target
+}
+
+/**
  * 判定一条 bash 命令是否（静态可辨地）跑到 cwd 外。
  *
  * 只对「看得懂的写法」下结论：cd/pushd 的目标、以及程序本身是绝对路径的情形；
@@ -160,21 +179,28 @@ export function inspectBashEscape(command: string, cwd: string): BashEscapeVerdi
     if (program === undefined) continue
 
     if (CD_PROGRAMS.has(program)) {
-      const target = tokens[i + 1]
-      if (target === undefined) return { kind: 'escape', detail: `${program} 无参数 → 家目录` }
-      if (target === '-') return { kind: 'ambiguous', detail: `${program} - → 上一个目录（静态不可知）` }
-      if (DYNAMIC.test(target)) return { kind: 'ambiguous', detail: `${program} 目标含变量/命令替换：${target}` }
-      if (target.startsWith('~')) return { kind: 'escape', detail: `${program} 目标为家目录：${target}` }
+      const rawTarget = tokens[i + 1]
+      if (rawTarget === undefined) return { kind: 'escape', detail: `${program} 无参数 → 家目录` }
+      if (rawTarget === '-') return { kind: 'ambiguous', detail: `${program} - → 上一个目录（静态不可知）` }
+      if (DYNAMIC.test(rawTarget)) return { kind: 'ambiguous', detail: `${program} 目标含变量/命令替换：${rawTarget}` }
+      if (rawTarget.startsWith('~')) return { kind: 'escape', detail: `${program} 目标为家目录：${rawTarget}` }
+      // Git Bash 写法先归一到 Windows 原生（`/d/x` → `D:\x`），再判内外
+      const target = normalizeBashPath(rawTarget)
       // 绝对路径或含 `..` 才可能跑出去（纯相对名必在 cwd 内）；判准由 resolve 后比对给出
       if (isAbsolute(target) || target.split(/[/\\]/).includes('..')) {
-        if (!isWithinDir(cwd, target)) return { kind: 'escape', detail: `${program} 目标在 cwd 外：${target}` }
+        if (!isWithinDir(cwd, target)) {
+          return { kind: 'escape', detail: `${program} 目标在 cwd 外：${rawTarget}（解析为 ${resolve(cwd, target)}）` }
+        }
       }
       continue
     }
 
     // 程序本身写在 cwd 外的绝对路径：`/tmp/x.sh`（旧实现只拦「命令以 / 开头」，同理但不完整）
-    if (isAbsolute(program) || program.startsWith('~')) {
-      if (!isWithinDir(cwd, program)) return { kind: 'escape', detail: `程序在 cwd 外：${program}` }
+    const programPath = normalizeBashPath(program)
+    if (isAbsolute(programPath) || programPath.startsWith('~')) {
+      if (!isWithinDir(cwd, programPath)) {
+        return { kind: 'escape', detail: `程序在 cwd 外：${program}（解析为 ${resolve(cwd, programPath)}）` }
+      }
     }
   }
   return { kind: 'ok' }

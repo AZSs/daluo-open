@@ -102,11 +102,20 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
   - `cd` 无参数（= 家目录）/ `~` → deny；程序本身是 cwd 外绝对路径 → deny；
   - 静态判不了（`$VAR`、`$(...)`、反引号、`cd -`）→ **ask**（非静默放行）；判不了就说不判不了。
   - 顺带修掉一处误判：引号里的文本不再算调用（`grep -n "cd /tmp" file` 此前会被误拒）。
+  - **Git Bash 盘符形态归一（Windows 特有，同类摩擦的另一半）**：CLI 默认 shell 是 `bash.exe`，
+    命令里的 `/d/DesktopProjects/Nodejs` 在**执行时**就是 `D:\DesktopProjects\Nodejs`；而 policy 用
+    Node 的 win32 语义解析它 → `<当前盘>:\d\DesktopProjects\Nodejs` → 仍判成 cwd 外。故 win32 上先做
+    `normalizeBashPath`（只翻译 `/<单字母>/...`），非 win32 不翻译（POSIX 下 `/d/x` 是真实绝对路径，
+    平台守卫由用例锁住）；`/tmp`、`/usr/...` 这类 MSYS 特殊路径**不翻译**（确实在项目外）。
+  - **真实数据重放（改前/改后对照，130 条真实 bash 命令）**：`deny→allow` **4**（cwd 的 MSYS 写法，
+    即反复摩擦的来源）、`allow→allow` **124**、`deny→deny` **2**（`cd /tmp`、`cd /tmp/daluo-probe`，
+    确实在项目外，保持拒）；**`allow→deny` 0 条**——修掉了误拒，且**没有引入新摩擦**（真逃逸的洞是
+    补上的能力，不在旧日志里，由单测覆盖）。
   - **这不是安全边界，也不冒充**（与 plan 模式护栏同一调子）：字符串静态分析**不可能**穷尽 shell 语义，
     残余如实记档并有对应用例锁住认知——`bash -c "cd /tmp"`、`echo x > /tmp/f`（重定向写到外）、
     `cat /etc/passwd`（绝对路径**参数**读外）都判不出来。真边界是 OS 沙箱（darwin seatbelt / linux bwrap）
     与 profile gate；**Windows 没有 OS 沙箱**（A1 的修法另立，不靠字符串假装）。
-  - 证据与用例：`bash-escape.test.ts`（36 例，含「已知残余」组：谁以为逃逸已完备，改期望值就会红）、
-    `policy.test.ts` 4 例（cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask / 拒因含目标与 cwd）；
-    **变异验证**：让判定恒返回 ok → 26 条转红。
+  - 证据与用例：`bash-escape.test.ts`（42 例，含「MSYS 盘符形态」与「已知残余」两组：谁以为逃逸已完备，
+    改期望值就会红）、`policy.test.ts` 4 例（cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask /
+    拒因含目标与 cwd）；**变异验证**：让判定恒返回 ok → 26 条转红。
 - 路径工具并入 EDIT（read/write/edit 统一路径门 + read-only 降 ask）。

@@ -175,9 +175,12 @@
 - [x] **修 bash 逃逸判据（B1 复核发现的真实缺口，2026-09-13）** — ✅ 已实现（spec/policy.md「逃逸判定重写」）
   - **缺口**：逃逸判定是子串 `command.includes('cd /') || /^(?:sudo\s+)?\//` —— **两个方向都错**：误拒 cwd 内合法绝对路径（真实日志 `cd /d/DesktopProjects/Nodejs && ls` 被拒 **6 次**，模型只好改相对写法绕过），同时漏判它宣称要拦的逃逸（`cd ..`、`cd ~`、`cat /etc/passwd`、`ls ../../../` 在默认 danger-full 档下**全是 ALLOW**）。即**摩擦真实、保护基本不存在**
   - **修法**：新增 `agent/bash-escape.ts`——按控制符切段（引号内不切）→ 段内分词取 `cd`/`pushd` 目标与程序 → 绝对路径/含 `..`/家目录 `resolve` 后与 cwd 比对（**在内放行、在外 deny、判不了 ask**）；`cd` 无参/`~`/cwd 外绝对路径程序 → deny；`$VAR`/`$(...)`/反引号/`cd -` → ask。拒因带出解析后的目标与 cwd（负反馈可行动）
+  - **同类摩擦的另一半（Windows）**：CLI 默认 shell 是 bash.exe，命令里的 `/d/DesktopProjects/Nodejs` 执行时就是 `D:\DesktopProjects\Nodejs`，而 Node 的 win32 语义读成 `<当前盘>:\d\...` → 仍判外。故 win32 先 `normalizeBashPath`（只翻译 `/<单字母>/...`），非 win32 不翻译（POSIX 下 `/d/x` 是真实绝对路径）；`/tmp` 等 MSYS 特殊路径不翻译（确实在项目外）
+  - **真实数据重放（改前/改后，130 条真实 bash 命令）**：`deny→allow` 4（cwd 的 MSYS 写法——反复摩擦的来源）、`allow→allow` 124、`deny→deny` 2（`cd /tmp`、`cd /tmp/daluo-probe`，确实在外，保持拒）、**`allow→deny` 0**（无新摩擦）
+  - **顺带修正上一版说法**：上一提交信息说「6 次误拒」不准确——6 次拒绝里 **4 次**是 cwd 自己的 MSYS 写法（本轮归一后才真正放行）、**2 次是 `cd /tmp`**（真在项目外，保持拒）。以重放数字为准
   - **顺带修**：引号里的文本不再算调用（`grep -n "cd /tmp" file` 此前被误拒）；`isWithinDir` 单一来源（policy 路径门与逃逸判定同用一份，修掉 `..foo` 同类目录被误判为外）
   - **不冒充完备**：残余**如实记档并锁进用例**（「已知残余」组）——`bash -c "cd /tmp"`、`echo x > /tmp/f`、`cat /etc/passwd` 判不出来；真边界是 OS 沙箱（Windows 没有，A1 另立）
-  - 测试 +40（`bash-escape.test.ts` 36：三态逐条 + 残余组 + 跨盘符 skipIf；`policy.test.ts` +4：cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask / 拒因含目标与 cwd）
+  - 测试 +46（`bash-escape.test.ts` 42：三态逐条 + MSYS 盘符形态（win32/POSIX 双向守卫）+ 残余组；`policy.test.ts` +4：cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask / 拒因含目标与 cwd）
   - **变异验证**：判定恒返回 ok → **26 条转红**
   - **顺带解释一条此前存疑的现象**：`read-only` 档下 `cat /etc/passwd` 实测 ALLOW 不是缺陷——`bashAutoApprove` 对 `SAFE_READONLY_PROGRAMS`（cat/ls/grep…）恒放行，该档语义是「只读动作放行」而非「读也限于 cwd」
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
