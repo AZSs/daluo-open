@@ -186,7 +186,9 @@ export async function executeCall(
   return finish(output)
 }
 
-export function createToolDispatchStep(): Step {
+export function createToolDispatchStep(config: { next?: string } = {}): Step {
+  // 出口可配：denial-guard 要插在「每批工具结果之后、回到 request 之前」（spec/policy.md 拒绝熔断）
+  const next = config.next ?? BUDGET_GUARD_STEP_ID
   return {
     id: 'tool-dispatch',
     run: async (ctx: StepContext, log: EventLog) => {
@@ -248,7 +250,7 @@ export function createToolDispatchStep(): Step {
         seq += 1
       }
       // 游标回归：LLM 看 result 继续。先过**预算守门**（spec/budget.md）——分支是 step 不是 if
-      return { next: BUDGET_GUARD_STEP_ID }
+      return { next }
     },
   }
 }

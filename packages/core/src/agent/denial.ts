@@ -69,6 +69,20 @@ export function countDenials(events: readonly SessionEvent[]): DenialCounts {
   return { consecutive, total, ...(lastReason === undefined ? {} : { lastReason }) }
 }
 
+/** 提醒阈值（与 repeat-reminder 的 [3,5,8] 同 idiom）：连续拒绝到这几档各提醒一次。 */
+export const DEFAULT_DENIAL_NUDGE_THRESHOLDS: readonly number[] = [3, 5, 8]
+
+/**
+ * 提醒文案（**单一来源**：循环中的 `denial-guard` 与结束门的 `completion-guard` 共用）。
+ * 点名「连续几次 + 累计几次 + 最近一次原因」，并给出**两条出路**（说明卡点 / 换路径）。
+ */
+export function denialNudgeText(counts: DenialCounts): string {
+  const reason = counts.lastReason === undefined ? '' : `，最近一次：${counts.lastReason}`
+  return `你已经被连续拒绝了 ${counts.consecutive} 次（本轮累计 ${counts.total} 次）${reason}。`
+    + '停下来说明卡点，或换一条**不被拒绝**的路径——换着参数反复撞同一类拒绝不会成功；'
+    + '确实需要越界操作就把它作为受阻原因报给用户（或登记 declare_unverifiable）。'
+}
+
 /** 是否已构成「拒绝回环」（连续或累计越限）。 */
 export function denialLoopActive(
   counts: DenialCounts,
