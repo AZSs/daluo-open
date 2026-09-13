@@ -118,6 +118,15 @@
     - **行为**：提醒「先跑验证；确实跑不了就写明**具体原因**」→ 游标回归 request；超限 `stopReason:'verification-missing'` 如实收尾
     - 测试 +10（`completion-guard.test.ts` 43→50：模式识别/`ranVerificationCommand` 三反例/条件隔离/step 两态；`goal-completion.test.ts` 15→18 E2E：说「build 未实测」→ 去跑 build 才放行 / 始终不改→如实收尾 / 已跑过验证则自述被证据覆盖）；**变异验证**：关掉判据 → 5 条转红
     - 系统提示同步：**自述未验证不是免责**（环境还能跑就先跑，跑不了写明具体原因）
+  - [x] **A2b-5 · 独立验证子代理 `verify_work`**（能力差距审计 B6 的修法）— ✅ 已实现（2026-09-13，spec/a2-plan-goal.md A2b-5 节）
+    - **缺口**：A2b-2 的验证核验是**启发式**（命令模式匹配）——判断不了「这条测试是否真的覆盖了改动」；claudecode 用独立验证代理（`verificationAgent.ts:134-151`，特性开关），dsh 无等价物
+    - **形态**：`verify_work(claim, artifacts?)` 起**独立会话**验证者（独立 log）；工具面收窄为**只读 + shell**（能读、能跑测试，**不能改产物**——否则「修好再报 verified」就是掩盖）；任务是对抗性**证伪**；判定三值 `verified/falsified/inconclusive`，**严格解析 VERDICT 行，认不出即 inconclusive（绝不默认通过）**；不继承 `enableSubagent`（天然防递归）
+    - **接进完成契约**：第五条判据 `independentMissing`——改过非文档文件时，除「跑过成功验证命令」外还须有 `verify_work` 的 verified（且是**最后一次改动之后**的）；**只在工具真注册（enableSubagent）时才要求**（不要求提供不了的手段）；缺省开，`requireIndependentVerification:false` 关（代价：改文件的轮次多一次子代理运行，受成员预算约束）
+    - 测试 +21（`verify-tool.test.ts` 14 + `completion-guard.test.ts` 5 + E2E 2）；**变异验证**：关掉该判据 → 2 条转红
+  - [x] **A4 · 补 CI（能力差距审计 A4）** — ✅ 已实现（2026-09-13，`.github/workflows/ci.yml`）
+    - **缺口**：闸门此前只有本地 husky pre-commit（可被 `--no-verify` 绕过），跨平台回归靠人肉发现——Windows 上「无沙箱回落 shell 硬编码」正是这么暴露的
+    - **形态**：CI 里**不引入本机没有的步骤**，跑的就是 `npm ci` + `npm run check`；矩阵 ubuntu/windows **阻塞**，macOS **experimental（非阻塞）**——darwin 的 seatbelt 真跑用例首次上 CI 是否可用未验证，绿了转阻塞
+    - **不做**：B5 的 Linux bwrap 真跑**没进 CI**——`buildBwrapProfileArgs` 只有纯函数单测，真跑需要先写 Linux 沙箱集成用例 + 一个允许 `bwrap`/userns 的 runner（GitHub 默认 runner 是否可用未验证）。这是下一步，不是本轮假装做完的事
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
@@ -651,4 +660,4 @@
   - 测试修：CLI 路径断言用 `join` 构造（断言结构而非分隔符）；OS 沙箱激活用例 `skipIf(!hasActiveSandbox())`（对齐既有 `skipIf(!isDarwin())` 惯例——无沙箱平台恒 ask 才是正确行为）。
   - **去竞态**：并发 spawn「真并行」用例原用固定 30ms 窗口判重叠，满负载下会抖（bash 用例真跑后负载变重即暴露）→ 改**确定性屏障**（两个执行体都进入才放行，超时 fail 报「疑似串行化」）。
   - 注：`rm` 的 `maxRetries` 在 Windows 是**指数退避**（实测 10 次重试耗 34s，直接吊死 hook）——勿用它兜 EBUSY，要关句柄。
-  - 验证：`npm run check` 全绿（1118 passed / 2 skipped 平台门），零 `--no-verify`。
+  - 验证：`npm run check` 全绿（**2026-09-13 更新为 1334 passed / 2 skipped 平台门**；原文写 1118，属数量漂移——能力差距审计 ⑤#5 点出），零 `--no-verify`。

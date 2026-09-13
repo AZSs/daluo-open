@@ -84,6 +84,10 @@ export interface VerificationTools {
   bashTool: string
   /** 验证命令模式（缺省 `DEFAULT_VERIFY_PATTERNS`）。 */
   patterns?: readonly RegExp[]
+  /** 独立验证工具名（verify_work）。注入 + `requireIndependent` 才启用「改文件须独立验证」。 */
+  verifyTool?: string
+  /** 是否要求独立验证（A2b-5）：改过非文档文件时必须有 verify_work 的 verified 结论。 */
+  requireIndependent?: boolean
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -182,6 +186,38 @@ export function inspectVerification(
   return { mutated, blocked, ...(verifiedBy ? { verifiedBy } : {}) }
 }
 
+/**
+ * 本轮在**最后一次需验证改动之后**是否拿到过独立验证通过（`verify_work` → verified）。
+ * 判定只看工具结果里的判定行——那是验证者的产物，不是执行者的自述。
+ */
+export function independentVerificationPassed(
+  events: readonly SessionEvent[],
+  tools: VerificationTools,
+): boolean {
+  const verifyTool = tools.verifyTool
+  if (verifyTool === undefined) return false
+  const calls = collectCalls(events)
+  const runs = successfulVerifications(events, calls, tools)
+  let lastMutationSeq = -1
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    const call = calls.get(event.toolCallId)
+    if (!call || isFailedOutput(event.output)) continue
+    if (!tools.mutationTools.includes(call.toolName)) continue
+    const paths = mutatedPaths(call.input)
+    if (paths.some((p) => !isDocPath(p))) lastMutationSeq = event.seq
+  }
+  void runs // 独立验证与「跑过验证命令」是两条独立判据；此处只找 verify_work 的结论
+  for (const event of events) {
+    if (event.type !== 'tool/result' || event.seq <= lastMutationSeq) continue
+    const call = calls.get(event.toolCallId)
+    if (!call || call.toolName !== verifyTool || isFailedOutput(event.output)) continue
+    const out = typeof event.output === 'string' ? event.output : JSON.stringify(event.output)
+    if (out.includes('独立验证结果：verified')) return true
+  }
+  return false
+}
+
 /** 本轮是否跑过**成功通过的验证命令**（不看改动——只问「有没有真跑过一次验证」）。 */
 export function ranVerificationCommand(
   events: readonly SessionEvent[],
@@ -236,6 +272,11 @@ export interface CompletionConditions {
    * 「我承认没验证」不再算免责——要么去跑一次，要么写明不可验证的原因（A2b-4）。
    */
   unverifiedClaimed: boolean
+  /**
+   * 改过非文档文件、却**没有独立验证**（verify_work → verified）——自验证只到命令模式匹配层面。
+   * 仅当装配方注入 `verification.verifyTool` 且 `requireIndependent` 为真时判定（A2b-5 / 审计 B6）。
+   */
+  independentMissing: boolean
 }
 
 /** 本轮是否执行过非只读工具（attempt 级：工具被真正调用即算，失败/被拒也算「动过手」）。 */
@@ -299,6 +340,11 @@ export function inspectCompletion(input: {
       && input.actionTools !== undefined
       && actionsPerformed(input.events, input.actionTools)
   }
+  let independentMissing = false
+  if (input.verification !== undefined && input.verification.requireIndependent === true && input.verification.verifyTool !== undefined) {
+    const v = inspectVerification(input.events, input.verification)
+    independentMissing = v.mutated && !v.blocked && !independentVerificationPassed(input.events, input.verification)
+  }
   const declared = declaredThisRun(input.events)
   const actionPerformed = input.actionTools !== undefined && actionsPerformed(input.events, input.actionTools)
   return {
@@ -306,6 +352,7 @@ export function inspectCompletion(input: {
     verificationMissing,
     declarationMissing: actionPerformed && !declared && input.planMode !== true,
     unverifiedClaimed,
+    independentMissing,
   }
 }
 
@@ -319,6 +366,9 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
   }
   if (conditions.verificationMissing) {
     parts.push('改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build）')
+  }
+  if (conditions.independentMissing) {
+    parts.push('改过文件但没有**独立验证**（verify_work 的 verified 结论）——自验证只到命令模式匹配层面（请用 verify_work 起独立验证者对关键主张复检）')
   }
   if (conditions.unverifiedClaimed) {
     parts.push('交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证（自述未验证不是免责——要么去跑一次，要么写明不可验证的具体原因）')
@@ -373,7 +423,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
     run: async (_ctx, log: EventLog): Promise<StepOutcome> => {
       const events = windowOf(log)
       const conditions = inspect(log)
-      if (!conditions.goalActive && !conditions.verificationMissing && !conditions.declarationMissing && !conditions.unverifiedClaimed) {
+      if (!conditions.goalActive && !conditions.verificationMissing && !conditions.declarationMissing && !conditions.unverifiedClaimed && !conditions.independentMissing) {
         const goal = log.state.goal
         const reason = goal === undefined
           ? 'no-goal'
@@ -399,7 +449,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
       nudges += 1
       if (nudges > maxNudges) {
         // 提醒无效：如实结束（runner 据同一判据补 stopReason + 说明），不无限回环
-        const verifyLike = conditions.verificationMissing || conditions.unverifiedClaimed
+        const verifyLike = conditions.independentMissing || conditions.verificationMissing || conditions.unverifiedClaimed
         const reason = verifyLike && !conditions.goalActive && !conditions.declarationMissing
           ? 'verification-abandoned'
           : 'incomplete-abandoned'
@@ -423,6 +473,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
 
 /** 主因（用于 reason 标签；多条并存时按「验证 → 声明 → 目标」取最具体的一条）。 */
 function primaryIssue(conditions: CompletionConditions): string {
+  if (conditions.independentMissing) return 'independent-verification-missing'
   if (conditions.verificationMissing) return 'verification-missing'
   if (conditions.unverifiedClaimed) return 'unverified-claimed'
   if (conditions.declarationMissing && !conditions.goalActive) return 'completion-undeclared'
@@ -435,8 +486,12 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
   else if (conditions.declarationMissing) parts.push('本轮执行了实际动作，却没有显式声明完成')
   if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
+  if (conditions.independentMissing) parts.push('你改过文件，但只有**自验证**（跑过一条命令）而没有**独立验证**——模式匹配判断不了「这条测试是否覆盖了改动」')
   if (conditions.unverifiedClaimed) parts.push('你的回复自述了「未验证/未实测」，而本轮**一次成功通过的验证都没跑过**')
   const actions: string[] = []
+  if (conditions.independentMissing) {
+    actions.push('用 verify_work 起独立验证者对关键主张做对抗性复检（独立会话、只读+shell、任务是证伪）')
+  }
   if (conditions.verificationMissing || conditions.unverifiedClaimed) {
     actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；**自述未验证不是免责**——确实跑不了（缺 key/无网络/无对照样本）就在交付物里写明不可验证的具体原因与依据')
   }

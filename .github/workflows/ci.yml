@@ -1,0 +1,47 @@
+# CI（能力差距审计 A4：此前唯一的闸门是本地 .husky/pre-commit——可被 --no-verify 绕过，
+# 跨平台回归只能靠人肉发现；Windows 上「无沙箱回落 shell 硬编码 /bin/bash 导致每条 bash 都 ENOENT」
+# 就是这么暴露的）。
+#
+# 设计原则：**CI 里不引入本机没有的步骤**——跑的就是本机那一条 `npm run check`
+# （typecheck + check:erasable + 全量测试）。本机能绿，这里就该绿；这里红了，就是本机也红。
+#
+# 平台矩阵的诚实边界：
+# - ubuntu / windows 为**阻塞**项（本机 Windows 已全绿；ubuntu 走 /bin/bash，无 OS 沙箱 → 沙箱用例平台门跳过）
+# - macos 暂为 **experimental**（非阻塞）：darwin 的 seatbelt 真跑用例（sandbox-exec + curl）
+#   首次上 CI 是否可用未经验证。绿了就把 experimental 改成 false 转成阻塞。
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            experimental: false
+          - os: windows-latest
+            experimental: false
+          - os: macos-latest
+            experimental: true # seatbelt 真跑首次上 CI，待观察（见文件头说明）
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+      # lockfile 已在仓内；--no-audit/--no-fund 只是去掉噪音输出
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check

@@ -13,6 +13,7 @@ import {
   describeUnconfirmed,
   goalUnconfirmed,
   inspectCompletion,
+  independentVerificationPassed,
   inspectVerification,
   isVerificationCommand,
   ranVerificationCommand,
@@ -195,7 +196,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false })
+      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 })
 
@@ -204,7 +205,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
-      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false })
+      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 
   it('两条都不满足 → 同时报（改过文件 + 目标活跃）', async () => {
@@ -212,7 +213,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false })
+      .toEqual({ goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 })
 
@@ -410,20 +411,20 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
 describe('describeUnconfirmed（写进返回文本的说明）', () => {
   it('完成未被确认时点名原因与补救动作', () => {
     const goal: Goal = { goalId: 'g1', objective: '实现 divide', status: 'active' }
-    const text = describeUnconfirmed({ goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false }, goal)
+    const text = describeUnconfirmed({ goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, goal)
     expect(text).toContain('实现 divide')
     expect(text).toContain('status=completed')
     expect(text).toContain('完成未被确认')
   })
 
   it('只有验证缺失时也如实说明', () => {
-    const text = describeUnconfirmed({ goalActive: false, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false }, undefined)
+    const text = describeUnconfirmed({ goalActive: false, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('未检测到')
     expect(text).toContain('验证')
   })
 
   it('动过手却未声明（目标由 harness 代建）也如实说明', () => {
-    const text = describeUnconfirmed({ goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: false }, undefined)
+    const text = describeUnconfirmed({ goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('没有显式声明完成')
     expect(text).toContain('harness 已代为建立目标')
   })
@@ -468,7 +469,7 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(true)
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS }))
-      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: true })
+      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: true, independentMissing: false })
   })
 
   it('文本自述未验证但**已跑过**成功验证 → 不触发（自述被证据覆盖）', async () => {
@@ -512,6 +513,72 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     for (let i = 1; i <= DEFAULT_COMPLETION_NUDGES; i++) {
       expect(await step.run({}, log)).toMatchObject({ next: 'request', reason: `unverified-claimed-nudged-${i}` })
     }
+    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'verification-abandoned' })
+  })
+})
+
+describe('独立验证（A2b-5 / 审计 B6：不只「跑过一条命令」，还要独立复检）', () => {
+  const ACTIONS = ['edit', 'bash', 'verify_work']
+  const INDEP: VerificationTools = { ...TOOLS, verifyTool: 'verify_work', requireIndependent: true }
+
+  it('independentVerificationPassed：只认**改动之后**的 verify_work → verified', async () => {
+    const { log: l1, a: a1 } = await makeLog()
+    await a1.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a1.toolCall('c2', 'verify_work', { claim: 'x' })
+    await a1.toolResult('c2', '独立验证结果：verified（通过）证据：npx vitest run → 3 passed')
+    expect(independentVerificationPassed(l1.snapshot(), INDEP)).toBe(true)
+
+    // falsified / inconclusive 都不算通过
+    const { log: l2, a: a2 } = await makeLog()
+    await a2.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a2.toolCall('c2', 'verify_work', { claim: 'x' })
+    await a2.toolResult('c2', '独立验证结果：falsified（**被证伪**）')
+    expect(independentVerificationPassed(l2.snapshot(), INDEP)).toBe(false)
+
+    // 验证在改动**之前** → 旧结论失效
+    const { log: l3, a: a3 } = await makeLog()
+    await a3.toolCall('c1', 'verify_work', { claim: 'x' })
+    await a3.toolResult('c1', '独立验证结果：verified（通过）')
+    await a3.mutation('c2', 'edit', { path: '/p/src/a.ts' })
+    expect(independentVerificationPassed(l3.snapshot(), INDEP)).toBe(false)
+  })
+
+  it('未注入 verifyTool → 不判独立验证（既有装配行为不变）', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
+    expect(c.independentMissing).toBe(false)
+  })
+
+  it('★ 改过文件 + 自验证通过但无独立验证 → independentMissing', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a.bash('c2', 'npm test') // 自验证：跑过通过的命令
+    const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: INDEP, actionTools: ACTIONS })
+    expect(c.verificationMissing).toBe(false) // A2b-2 已满足
+    expect(c.independentMissing).toBe(true) // A2b-5 未满足
+  })
+
+  it('★ step：拿到 verify_work 的 verified → 放行', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a.bash('c2', 'npm test')
+    await a.toolCall('c3', 'verify_work', { claim: 'x' })
+    await a.toolResult('c3', '独立验证结果：verified（通过）')
+    await a.goal('completed')
+    expect(await createCompletionGuardStep({ verification: INDEP, actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'confirmed-completed' })
+  })
+
+  it('★ step：缺独立验证 → 提醒点名 verify_work，超限如实收尾', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a.bash('c2', 'npm test')
+    await a.goal('completed') // 排除目标/声明两条干扰
+    const step = createCompletionGuardStep({ verification: INDEP, actionTools: ACTIONS })
+    expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'independent-verification-missing-nudged-1' })
+    expect(corrections(log)[0]).toContain('verify_work')
+    for (let i = 2; i <= DEFAULT_COMPLETION_NUDGES; i++) await step.run({}, log)
     expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'verification-abandoned' })
   })
 })

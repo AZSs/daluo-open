@@ -30,7 +30,7 @@ export interface Tool {
   /** bash 命令工具（禁命令 + DSL + 逃逸检测 + sandbox 注入）。消费：policy bash 专支。 */
   shell?: boolean
   /** 系统提示行为模块装配判别（memory/todo/goal/plan/subagent/workflow/session-search/skill/team）。消费：request-step 按此注入对应行为指引 prompt。 */
-  capability?: 'memory' | 'todo' | 'goal' | 'plan' | 'subagent' | 'workflow' | 'session-search' | 'skill' | 'team'
+  capability?: 'memory' | 'todo' | 'goal' | 'plan' | 'subagent' | 'workflow' | 'session-search' | 'skill' | 'team' | 'verify'
   /** 并发安全谓词（预留：批 5/6 并发分组接线；本基不接线，工具当前全并行）。 */
   isConcurrencySafe?: (input: Record<string, unknown>) => boolean
   /** dispatch 级超时兜底（预留：当前 bash/grep 内部超时硬编码，本基不接线）。 */

@@ -79,6 +79,9 @@ export const GOAL_PROMPT = `目标：环境提供 goal 工具（记录会话目�
 /** 计划模式指引（装配 enter/exit_plan_mode 时追加——大改动先只读探索再动手）。 */
 export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_plan_mode 工具。面对大改动/多文件/需先理清思路的任务，先 enter_plan_mode 进入只读探索（read/grep/glob，不写文件不改代码），制定计划后 exit_plan_mode 提交计划再动手改。`
 
+/** 独立验证行为指引（装配 verify_work 工具时追加——把「我觉得没问题」换成「独立代理证伪过」）。 */
+export const VERIFY_PROMPT = `独立验证：环境提供 verify_work 工具（起独立验证者做对抗性复检）。交付前对**关键主张**用它——尤其：改动涉及外部行为、你只是推断「应该没问题」、或你的验证只到「跑过一条看起来是测试的命令」这一层。验证者在独立会话里自己读文件、自己跑测试，任务是**证伪**；判定三值 verified / falsified / inconclusive。拿到 falsified 先修复或改判 blocked，不要直接收尾；拿不到证据时它会给 inconclusive——那是诚实结论，不是绿灯。`
+
 /** 子代理行为指引（装配 subagent 工具时追加——并行探索 + 长任务异步 + 续写）。 */
 export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 subagent_query/subagent_stop/subagent_send。并行探索不同文件/方案用 subagent；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，用 subagent_query 查结果、subagent_send 续写（在已完成子代理的上下文上继续，不必重新探索）、subagent_stop 停止。`
 
@@ -123,6 +126,8 @@ export interface SystemPromptOpts {
   subagent?: boolean
   /** 装配 workflow 工具时追加 workflow 模块。 */
   workflow?: boolean
+  /** 装配 verify_work 工具时追加独立验证模块。 */
+  verify?: boolean
   /** 装配 session_search 工具时追加 session-search 模块。 */
   sessionSearch?: boolean
   /** 装配 skill 工具时追加 skill 模块。 */
@@ -174,6 +179,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.goal) parts.push(GOAL_PROMPT)
   if (opts.plan) parts.push(PLAN_PROMPT)
   if (opts.subagent) parts.push(SUBAGENT_PROMPT)
+  if (opts.verify) parts.push(VERIFY_PROMPT)
   if (opts.workflow) parts.push(WORKFLOW_PROMPT)
   if (opts.sessionSearch) parts.push(SESSION_SEARCH_PROMPT)
   if (opts.skill) parts.push(SKILL_PROMPT)
