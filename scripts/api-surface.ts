@@ -14,7 +14,9 @@
  * - 每个符号记录 kind（`value` / `type` / `both`），改名或改种类都会在 diff 里现形。
  *
  * **它不是「承诺冻结」**：本文件是**现状快照**。公开面要不要**收窄**（策展成稳定 SDK 面）
- * 仍未决策；快照的作用只是让**任何**变化都必须是一次可评审的 diff。
+ * 已于 2026-09-13 决策为**要**：`index.ts` 现在是**策展入口**（显式列举、不许 `export *`），
+ * 内部实现走 `@daluo/core/internal`（无兼容承诺）。故本快照覆盖的就是**策展入口**——
+ * 它现在是一份真契约：任何变化都必须更新本文件，让 diff 可评审。
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -39,10 +41,10 @@ export interface SurfaceSnapshot {
   exports: SurfaceEntry[]
 }
 
-/** 枚举 `index.ts` 的导出面（值与类型都算；kind 区分）。 */
-export function computeSurface(projectDir: string = root): SurfaceEntry[] {
+/** 枚举入口文件的导出面（值与类型都算；kind 区分）。缺省 = 策展入口 `index.ts`。 */
+export function computeSurface(entryFile: string = entry): SurfaceEntry[] {
   const program = ts.createProgram({
-    rootNames: [entry],
+    rootNames: [entryFile],
     // 只做符号枚举、不做类型检查：不拉 @types/node（快、且不受环境依赖影响）
     options: {
       target: ts.ScriptTarget.ESNext,
@@ -57,8 +59,8 @@ export function computeSurface(projectDir: string = root): SurfaceEntry[] {
     projectReferences: undefined,
   })
   const checker = program.getTypeChecker()
-  const source = program.getSourceFile(entry)
-  if (source === undefined) throw new Error(`找不到入口：${entry}`)
+  const source = program.getSourceFile(entryFile)
+  if (source === undefined) throw new Error(`找不到入口：${entryFile}`)
   const moduleSymbol = checker.getSymbolAtLocation(source)
   if (moduleSymbol === undefined) throw new Error('入口不是模块（无 symbol）')
 
@@ -73,7 +75,6 @@ export function computeSurface(projectDir: string = root): SurfaceEntry[] {
       kind: isValue && isType ? 'both' : isValue ? 'value' : 'type',
     })
   }
-  void projectDir
   // 码点序排序（localeCompare 会随 ICU 变，快照必须逐字节稳定）
   return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
@@ -85,7 +86,7 @@ export function buildSnapshot(): SurfaceSnapshot {
   return {
     schema: 1,
     package: pkg.name,
-    note: '现状快照（不是承诺冻结）：公开面要不要收窄仍未决策；任何变化都必须更新本文件，让 diff 可评审。`npm run api:surface` 重新生成。',
+    note: '契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。',
     count: exports.length,
     exports,
   }

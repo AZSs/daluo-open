@@ -86,7 +86,7 @@ workspace 里「能 import」不等于「装出去能 import」。
 | `.d.ts` 说明符 | 产物必须**没有残留 `./x.ts`** | TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly` 下实测**不改写**（三种 module 组合都试过）→ 构建期自己做 `.ts` → `.js` 后处理（`rewriteDeclarationSpecifiers`） |
 | 校验 | `npm run verify:sdk`（`scripts/verify-sdk.ts`） | 载荷（只有 `.js`/`.d.ts`、无 `src/`、说明符干净）→ 仓库外 consumer 真装 → **普通 node import**（照妖镜）→ consumer 侧 `tsc --noEmit` 解析公开类型 |
 | 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；CI 里串在 `check` 之后跑 |
-| 未做 | 公开面的**冻结/收窄** | 当前 206 个运行时导出是「现状即契约」；要不要收窄成一个策展过的 SDK 面是**产品决策**，未擅自做 |
+| 未做 | 公开面的**冻结/收窄** | ✅ 已决并实现（2026-09-13，`spec/sdk-surface.md`）：策展入口 199（运行时 92）+ 内部入口。语义化版本政策留到真有外部消费者时再定 |
 
 **公开面：现状快照 + 策展待决（A3 后半，2026-09-13）**
 
@@ -115,9 +115,9 @@ workspace 里「能 import」不等于「装出去能 import」。
 2. 产物 `packages/core/api-surface.json` **提交入库**，JSON 里带 `note` 明确写着「现状快照、**不是承诺冻结**」。
 3. 测试三条断言：①与快照一致（**任何**增删改都必须显式 diff；失败信息给 `npm run api:surface`）②**编译器视角 ↔ 运行时视角互证**（`value + both` 必须等于 `Object.keys(await import(index))` 的条数——两侧不一致说明有一侧在说谎）③纯类型导出确实被枚举到（`RunInput` 等运行时看不见的名字）。
 
-**现状**：337 个导出（value 183 / both 23 / type 131）。注意 `183 + 23 = 206`，正好等于 `dist/index.js` 的运行时导出数——两个视角自洽。
+**现状**：策展入口 **199 个导出**（value 75 / both 17 / type 107，即**运行时 92**）；内部入口（`@daluo/core/internal`）保留收窄前的 368 个。`verify:sdk` 实测 dist 的运行时导出数 = **92**，与编译器视角自洽。
 
-**未决（产品决策）**：要不要把公开面**收窄**成一个策展过的稳定 SDK 面（用 `stripInternal` + `@internal` 剥离内部符号）。快照只负责让变化可见，不代替这个决策。
+**已决（2026-09-13）：收窄成策展面** —— 见 `spec/sdk-surface.md`。要点：两个入口（策展 `index.ts` 显式列举、不许 `export *`；内部 `internal.ts` 无兼容承诺）+ 实测判据（368 里仓库内被别的包引用的只有 48、未被引用的运行时成员 188）+ 「现在做免费、以后做是 breaking」。**不再需要** `stripInternal`/`@internal`：显式入口更强（同时收窄类型面与运行时面），而 `stripInternal` 只管 `.d.ts`。
 
 > 顺带修：`scripts/verify-install.ts` 在本轮首次于 Windows 真跑时暴露两处平台 bug——
 > `execFileSync('npm')`（Windows 上 `npm.cmd`，且 Node 20+ 拒无 shell 执行 `.cmd` → EINVAL）与

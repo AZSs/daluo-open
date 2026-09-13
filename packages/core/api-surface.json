@@ -1,17 +1,9 @@
 {
   "schema": 1,
   "package": "@daluo/core",
-  "note": "现状快照（不是承诺冻结）：公开面要不要收窄仍未决策；任何变化都必须更新本文件，让 diff 可评审。`npm run api:surface` 重新生成。",
-  "count": 368,
+  "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
+  "count": 199,
   "exports": [
-    {
-      "name": "AGENT_SYSTEM_PROMPT",
-      "kind": "value"
-    },
-    {
-      "name": "APPLICATION_ID",
-      "kind": "value"
-    },
     {
       "name": "AgentRunner",
       "kind": "both"
@@ -41,27 +33,11 @@
       "kind": "type"
     },
     {
-      "name": "CircuitBreaker",
-      "kind": "both"
-    },
-    {
       "name": "CompactOptions",
       "kind": "type"
     },
     {
-      "name": "CompactStepConfig",
-      "kind": "type"
-    },
-    {
       "name": "CompactionSummary",
-      "kind": "type"
-    },
-    {
-      "name": "CompactionSummarySchema",
-      "kind": "value"
-    },
-    {
-      "name": "CompletionConditions",
       "kind": "type"
     },
     {
@@ -89,10 +65,6 @@
       "kind": "value"
     },
     {
-      "name": "DEFAULT_ARGUMENTS_PREVIEW_CHARS",
-      "kind": "value"
-    },
-    {
       "name": "DEFAULT_COMPLETION_NUDGES",
       "kind": "value"
     },
@@ -117,10 +89,6 @@
       "kind": "value"
     },
     {
-      "name": "DEFAULT_THRESHOLDS",
-      "kind": "value"
-    },
-    {
       "name": "DEFAULT_UNVERIFIED_CLAIM_PATTERNS",
       "kind": "value"
     },
@@ -137,31 +105,7 @@
       "kind": "both"
     },
     {
-      "name": "DetectTextLoopStepConfig",
-      "kind": "type"
-    },
-    {
-      "name": "DiagnosticsProbeFn",
-      "kind": "type"
-    },
-    {
-      "name": "DiagnosticsProbeOptions",
-      "kind": "type"
-    },
-    {
       "name": "Doc",
-      "kind": "type"
-    },
-    {
-      "name": "DocRow",
-      "kind": "type"
-    },
-    {
-      "name": "EditOp",
-      "kind": "type"
-    },
-    {
-      "name": "EditResult",
       "kind": "type"
     },
     {
@@ -169,24 +113,8 @@
       "kind": "type"
     },
     {
-      "name": "EventBody",
-      "kind": "type"
-    },
-    {
       "name": "EventLog",
       "kind": "both"
-    },
-    {
-      "name": "ExtractedMemory",
-      "kind": "type"
-    },
-    {
-      "name": "FILE_UNCHANGED_STUB",
-      "kind": "value"
-    },
-    {
-      "name": "FetchFn",
-      "kind": "type"
     },
     {
       "name": "FetchTextOptions",
@@ -194,26 +122,6 @@
     },
     {
       "name": "FetchTextResult",
-      "kind": "type"
-    },
-    {
-      "name": "FileGateDecision",
-      "kind": "type"
-    },
-    {
-      "name": "FileGateOpts",
-      "kind": "type"
-    },
-    {
-      "name": "FileIdentity",
-      "kind": "type"
-    },
-    {
-      "name": "FileStamp",
-      "kind": "type"
-    },
-    {
-      "name": "FileState",
       "kind": "type"
     },
     {
@@ -237,35 +145,15 @@
       "kind": "type"
     },
     {
-      "name": "FoldedTextRun",
-      "kind": "type"
-    },
-    {
       "name": "FoldedUserMessage",
       "kind": "type"
-    },
-    {
-      "name": "GOAL_PROMPT",
-      "kind": "value"
     },
     {
       "name": "Goal",
       "kind": "type"
     },
     {
-      "name": "GoalSchema",
-      "kind": "value"
-    },
-    {
       "name": "GoalSet",
-      "kind": "type"
-    },
-    {
-      "name": "GoalSetSchema",
-      "kind": "value"
-    },
-    {
-      "name": "GuardianAssessment",
       "kind": "type"
     },
     {
@@ -305,43 +193,11 @@
       "kind": "type"
     },
     {
-      "name": "LspDiagnostics",
-      "kind": "type"
-    },
-    {
-      "name": "LspOperation",
-      "kind": "type"
-    },
-    {
-      "name": "LspServer",
-      "kind": "both"
-    },
-    {
       "name": "LspServerConfig",
       "kind": "type"
     },
     {
-      "name": "LspServerManager",
-      "kind": "both"
-    },
-    {
-      "name": "LspStdioClient",
-      "kind": "both"
-    },
-    {
-      "name": "LspToolParams",
-      "kind": "type"
-    },
-    {
-      "name": "MAX_RECALL_HITS",
-      "kind": "value"
-    },
-    {
       "name": "MCP_PROTOCOL_VERSION",
-      "kind": "value"
-    },
-    {
-      "name": "MEMORY_PROMPT",
       "kind": "value"
     },
     {
@@ -350,14 +206,6 @@
     },
     {
       "name": "MEMORY_TYPES",
-      "kind": "value"
-    },
-    {
-      "name": "MIN_ATTEMPTED_CHARS",
-      "kind": "value"
-    },
-    {
-      "name": "MIN_WHY_CHARS",
       "kind": "value"
     },
     {
@@ -433,10 +281,6 @@
       "kind": "both"
     },
     {
-      "name": "MemoryScopeParam",
-      "kind": "type"
-    },
-    {
       "name": "MemorySource",
       "kind": "type"
     },
@@ -469,24 +313,12 @@
       "kind": "value"
     },
     {
-      "name": "OverflowStepConfig",
-      "kind": "type"
-    },
-    {
-      "name": "PLAN_PROMPT",
-      "kind": "value"
-    },
-    {
       "name": "PendingRequest",
       "kind": "type"
     },
     {
       "name": "PlanMode",
       "kind": "type"
-    },
-    {
-      "name": "PlanModeSchema",
-      "kind": "value"
     },
     {
       "name": "PolicyConfig",
@@ -505,27 +337,7 @@
       "kind": "type"
     },
     {
-      "name": "ProfileEscalation",
-      "kind": "both"
-    },
-    {
-      "name": "ReadSlice",
-      "kind": "type"
-    },
-    {
-      "name": "RecoverTextLoopConfig",
-      "kind": "type"
-    },
-    {
       "name": "RegisteredTool",
-      "kind": "type"
-    },
-    {
-      "name": "RepeatCallTracker",
-      "kind": "both"
-    },
-    {
-      "name": "RepeatReminderConfig",
       "kind": "type"
     },
     {
@@ -554,26 +366,6 @@
     },
     {
       "name": "SAFE_READONLY_PROGRAMS",
-      "kind": "value"
-    },
-    {
-      "name": "SCHEMA_VERSION",
-      "kind": "value"
-    },
-    {
-      "name": "SESSION_SEARCH_PROMPT",
-      "kind": "value"
-    },
-    {
-      "name": "SKILL_PROMPT",
-      "kind": "value"
-    },
-    {
-      "name": "SKILL_TOOL_NAME",
-      "kind": "value"
-    },
-    {
-      "name": "SUBAGENT_PROMPT",
       "kind": "value"
     },
     {
@@ -613,10 +405,6 @@
       "kind": "type"
     },
     {
-      "name": "SessionSearchToolOptions",
-      "kind": "type"
-    },
-    {
       "name": "SkillCandidate",
       "kind": "type"
     },
@@ -645,14 +433,6 @@
       "kind": "type"
     },
     {
-      "name": "SkillToolOptions",
-      "kind": "type"
-    },
-    {
-      "name": "SourceEntry",
-      "kind": "type"
-    },
-    {
       "name": "Step",
       "kind": "type"
     },
@@ -669,52 +449,20 @@
       "kind": "type"
     },
     {
-      "name": "SubagentDeps",
-      "kind": "type"
-    },
-    {
       "name": "SubagentReport",
       "kind": "type"
-    },
-    {
-      "name": "SubagentReportSchema",
-      "kind": "value"
     },
     {
       "name": "SubagentStart",
       "kind": "type"
     },
     {
-      "name": "SubagentStartSchema",
-      "kind": "value"
-    },
-    {
-      "name": "TEAM_PROMPT",
-      "kind": "value"
-    },
-    {
-      "name": "TODO_PROMPT",
-      "kind": "value"
-    },
-    {
       "name": "TaskEvidence",
       "kind": "type"
     },
     {
-      "name": "TaskEvidenceSchema",
-      "kind": "value"
-    },
-    {
       "name": "TeamMemberCreate",
       "kind": "type"
-    },
-    {
-      "name": "TeamMemberCreateSchema",
-      "kind": "value"
-    },
-    {
-      "name": "TeamMemberSchema",
-      "kind": "value"
     },
     {
       "name": "TeamMessage",
@@ -725,20 +473,8 @@
       "kind": "type"
     },
     {
-      "name": "TeamMessageDeliveredSchema",
-      "kind": "value"
-    },
-    {
       "name": "TeamMessageQueued",
       "kind": "type"
-    },
-    {
-      "name": "TeamMessageQueuedSchema",
-      "kind": "value"
-    },
-    {
-      "name": "TeamMessageSchema",
-      "kind": "value"
     },
     {
       "name": "TeamTask",
@@ -749,40 +485,16 @@
       "kind": "type"
     },
     {
-      "name": "TeamTaskResultEventSchema",
-      "kind": "value"
-    },
-    {
-      "name": "TeamTaskResultSchema",
-      "kind": "value"
-    },
-    {
-      "name": "TeamTaskSchema",
-      "kind": "value"
-    },
-    {
       "name": "TeamTaskUpdate",
       "kind": "type"
-    },
-    {
-      "name": "TeamTaskUpdateSchema",
-      "kind": "value"
     },
     {
       "name": "Todo",
       "kind": "type"
     },
     {
-      "name": "TodoSchema",
-      "kind": "value"
-    },
-    {
       "name": "TodoUpdate",
       "kind": "type"
-    },
-    {
-      "name": "TodoUpdateSchema",
-      "kind": "value"
     },
     {
       "name": "TokenEstimator",
@@ -845,28 +557,12 @@
       "kind": "type"
     },
     {
-      "name": "UNVERIFIABLE_CATEGORIES",
-      "kind": "value"
-    },
-    {
-      "name": "UnverifiableCategory",
-      "kind": "type"
-    },
-    {
-      "name": "UnverifiableDeclaration",
-      "kind": "type"
-    },
-    {
       "name": "UserAnswer",
       "kind": "type"
     },
     {
       "name": "UserQuestion",
       "kind": "type"
-    },
-    {
-      "name": "VERIFY_PROMPT",
-      "kind": "value"
     },
     {
       "name": "VerificationInspection",
@@ -877,64 +573,16 @@
       "kind": "type"
     },
     {
-      "name": "VerifyOutput",
-      "kind": "type"
-    },
-    {
-      "name": "VerifyVerdict",
-      "kind": "type"
-    },
-    {
-      "name": "VerifyWorkDeps",
-      "kind": "type"
-    },
-    {
-      "name": "WORKFLOW_PROMPT",
-      "kind": "value"
-    },
-    {
       "name": "WorkflowEnd",
       "kind": "type"
-    },
-    {
-      "name": "WorkflowEndSchema",
-      "kind": "value"
     },
     {
       "name": "WorkflowNode",
       "kind": "type"
     },
     {
-      "name": "WorkflowNodeSchema",
-      "kind": "value"
-    },
-    {
       "name": "WorkflowStart",
       "kind": "type"
-    },
-    {
-      "name": "WorkflowStartSchema",
-      "kind": "value"
-    },
-    {
-      "name": "actionsPerformed",
-      "kind": "value"
-    },
-    {
-      "name": "activeGoal",
-      "kind": "value"
-    },
-    {
-      "name": "appendEvent",
-      "kind": "value"
-    },
-    {
-      "name": "applyEdits",
-      "kind": "value"
-    },
-    {
-      "name": "applyPostExecuteDiag",
-      "kind": "value"
     },
     {
       "name": "assembleSystemPrompt",
@@ -949,31 +597,7 @@
       "kind": "value"
     },
     {
-      "name": "bashTool",
-      "kind": "value"
-    },
-    {
-      "name": "buildVerifierPrompt",
-      "kind": "value"
-    },
-    {
-      "name": "canonicalize",
-      "kind": "value"
-    },
-    {
-      "name": "chatMessageChars",
-      "kind": "value"
-    },
-    {
-      "name": "claimsUnverified",
-      "kind": "value"
-    },
-    {
       "name": "compactSession",
-      "kind": "value"
-    },
-    {
-      "name": "compactStep",
       "kind": "value"
     },
     {
@@ -985,47 +609,11 @@
       "kind": "value"
     },
     {
-      "name": "createAskUserQuestionTool",
-      "kind": "value"
-    },
-    {
       "name": "createCompletionGuardStep",
       "kind": "value"
     },
     {
-      "name": "createDeclareUnverifiableTool",
-      "kind": "value"
-    },
-    {
-      "name": "createDiagnosticsProbeFromManager",
-      "kind": "value"
-    },
-    {
-      "name": "createEnterPlanModeTool",
-      "kind": "value"
-    },
-    {
-      "name": "createEscalationTool",
-      "kind": "value"
-    },
-    {
-      "name": "createExitPlanModeTool",
-      "kind": "value"
-    },
-    {
-      "name": "createGoalTool",
-      "kind": "value"
-    },
-    {
-      "name": "createGuardianListener",
-      "kind": "value"
-    },
-    {
       "name": "createLspAssembly",
-      "kind": "value"
-    },
-    {
-      "name": "createLspToolFromManager",
       "kind": "value"
     },
     {
@@ -1037,31 +625,7 @@
       "kind": "value"
     },
     {
-      "name": "createSessionSearchTool",
-      "kind": "value"
-    },
-    {
-      "name": "createSkillTool",
-      "kind": "value"
-    },
-    {
-      "name": "createSubagentTool",
-      "kind": "value"
-    },
-    {
-      "name": "createTodoWriteTool",
-      "kind": "value"
-    },
-    {
       "name": "createToolDispatchStep",
-      "kind": "value"
-    },
-    {
-      "name": "createVerifyWorkTool",
-      "kind": "value"
-    },
-    {
-      "name": "createWebFetchTool",
       "kind": "value"
     },
     {
@@ -1070,26 +634,6 @@
     },
     {
       "name": "daluoTools",
-      "kind": "value"
-    },
-    {
-      "name": "declaredThisRun",
-      "kind": "value"
-    },
-    {
-      "name": "describeUnconfirmed",
-      "kind": "value"
-    },
-    {
-      "name": "detectOverflowStep",
-      "kind": "value"
-    },
-    {
-      "name": "detectTextLoop",
-      "kind": "value"
-    },
-    {
-      "name": "detectTextLoopStep",
       "kind": "value"
     },
     {
@@ -1113,19 +657,11 @@
       "kind": "value"
     },
     {
-      "name": "editTool",
-      "kind": "value"
-    },
-    {
       "name": "emptyMemory",
       "kind": "value"
     },
     {
       "name": "emptySession",
-      "kind": "value"
-    },
-    {
-      "name": "estimateMessagesTokens",
       "kind": "value"
     },
     {
@@ -1141,23 +677,7 @@
       "kind": "value"
     },
     {
-      "name": "extractDocs",
-      "kind": "value"
-    },
-    {
-      "name": "extractMemories",
-      "kind": "value"
-    },
-    {
-      "name": "extractTextRuns",
-      "kind": "value"
-    },
-    {
       "name": "fetchPublicText",
-      "kind": "value"
-    },
-    {
-      "name": "fileIdentity",
       "kind": "value"
     },
     {
@@ -1181,39 +701,7 @@
       "kind": "value"
     },
     {
-      "name": "formatDiagnosticsBlock",
-      "kind": "value"
-    },
-    {
-      "name": "gateFileAccess",
-      "kind": "value"
-    },
-    {
-      "name": "globTool",
-      "kind": "value"
-    },
-    {
       "name": "globalMemoryFile",
-      "kind": "value"
-    },
-    {
-      "name": "goalUnconfirmed",
-      "kind": "value"
-    },
-    {
-      "name": "gramMatchExpr",
-      "kind": "value"
-    },
-    {
-      "name": "grams",
-      "kind": "value"
-    },
-    {
-      "name": "grepTool",
-      "kind": "value"
-    },
-    {
-      "name": "guardianReview",
       "kind": "value"
     },
     {
@@ -1225,31 +713,7 @@
       "kind": "value"
     },
     {
-      "name": "independentVerificationPassed",
-      "kind": "value"
-    },
-    {
-      "name": "indexGrams",
-      "kind": "value"
-    },
-    {
-      "name": "inspectCompletion",
-      "kind": "value"
-    },
-    {
-      "name": "inspectVerification",
-      "kind": "value"
-    },
-    {
       "name": "isBlockedIp",
-      "kind": "value"
-    },
-    {
-      "name": "isCurrentFact",
-      "kind": "value"
-    },
-    {
-      "name": "isHighRiskTool",
       "kind": "value"
     },
     {
@@ -1261,27 +725,11 @@
       "kind": "value"
     },
     {
-      "name": "isVerificationCommand",
-      "kind": "value"
-    },
-    {
-      "name": "languageIdOf",
-      "kind": "value"
-    },
-    {
       "name": "loadEvents",
       "kind": "value"
     },
     {
       "name": "loadLlmConfig",
-      "kind": "value"
-    },
-    {
-      "name": "lspUriToPath",
-      "kind": "value"
-    },
-    {
-      "name": "makeAnnotator",
       "kind": "value"
     },
     {
@@ -1301,14 +749,6 @@
       "kind": "value"
     },
     {
-      "name": "multieditTool",
-      "kind": "value"
-    },
-    {
-      "name": "normalizeDeclaration",
-      "kind": "value"
-    },
-    {
       "name": "normalizeHost",
       "kind": "value"
     },
@@ -1325,63 +765,7 @@
       "kind": "value"
     },
     {
-      "name": "parseVerdict",
-      "kind": "value"
-    },
-    {
-      "name": "parseVersionHeader",
-      "kind": "value"
-    },
-    {
       "name": "projectMemoryFile",
-      "kind": "value"
-    },
-    {
-      "name": "ranVerificationCommand",
-      "kind": "value"
-    },
-    {
-      "name": "readFileTool",
-      "kind": "value"
-    },
-    {
-      "name": "recallTool",
-      "kind": "value"
-    },
-    {
-      "name": "recordFileState",
-      "kind": "value"
-    },
-    {
-      "name": "recoverTextLoopStep",
-      "kind": "value"
-    },
-    {
-      "name": "rememberTool",
-      "kind": "value"
-    },
-    {
-      "name": "renderDeclaration",
-      "kind": "value"
-    },
-    {
-      "name": "renderHits",
-      "kind": "value"
-    },
-    {
-      "name": "renderSkillListing",
-      "kind": "value"
-    },
-    {
-      "name": "renderTodos",
-      "kind": "value"
-    },
-    {
-      "name": "renderVerifyOutput",
-      "kind": "value"
-    },
-    {
-      "name": "repairTornTail",
       "kind": "value"
     },
     {
@@ -1397,27 +781,7 @@
       "kind": "value"
     },
     {
-      "name": "ruleSummary",
-      "kind": "value"
-    },
-    {
-      "name": "runObjective",
-      "kind": "value"
-    },
-    {
-      "name": "scanDocs",
-      "kind": "value"
-    },
-    {
-      "name": "scoreDocs",
-      "kind": "value"
-    },
-    {
       "name": "searchSessions",
-      "kind": "value"
-    },
-    {
-      "name": "serializeEvent",
       "kind": "value"
     },
     {
@@ -1433,47 +797,7 @@
       "kind": "value"
     },
     {
-      "name": "splitQueryTerms",
-      "kind": "value"
-    },
-    {
-      "name": "statMtimeMs",
-      "kind": "value"
-    },
-    {
-      "name": "subagentQueryTool",
-      "kind": "value"
-    },
-    {
-      "name": "subagentStopTool",
-      "kind": "value"
-    },
-    {
-      "name": "taskOutputTool",
-      "kind": "value"
-    },
-    {
-      "name": "taskStopTool",
-      "kind": "value"
-    },
-    {
-      "name": "toolCallSummary",
-      "kind": "value"
-    },
-    {
       "name": "toolResultsDirOf",
-      "kind": "value"
-    },
-    {
-      "name": "unverifiableDeclarations",
-      "kind": "value"
-    },
-    {
-      "name": "validateThresholds",
-      "kind": "value"
-    },
-    {
-      "name": "writeFileTool",
       "kind": "value"
     }
   ]

@@ -5,19 +5,24 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
-  createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
-  createGuardianListener, ProfileEscalation, createEscalationTool,
-  daluoTools, rememberTool, recallTool, createSessionSearchTool,
+  createPolicy, createLspAssembly, parseLspServersEnv,
+  daluoTools,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools,
 } from '@daluo/core'
+// 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
+import {
+  applyPostExecuteDiag, createGuardianListener, createEscalationTool,
+  rememberTool, recallTool, createSessionSearchTool, ProfileEscalation,
+  type DiagnosticsProbeFn,
+} from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
 import type {
-  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly,
+  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
