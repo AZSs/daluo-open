@@ -183,6 +183,16 @@
   - 测试 +46（`bash-escape.test.ts` 42：三态逐条 + MSYS 盘符形态（win32/POSIX 双向守卫）+ 残余组；`policy.test.ts` +4：cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask / 拒因含目标与 cwd）
   - **变异验证**：判定恒返回 ok → **26 条转红**
   - **顺带解释一条此前存疑的现象**：`read-only` 档下 `cat /etc/passwd` 实测 ALLOW 不是缺陷——`bashAutoApprove` 对 `SAFE_READONLY_PROGRAMS`（cat/ls/grep…）恒放行，该档语义是「只读动作放行」而非「读也限于 cwd」
+- [x] **A3 后半 · 公开面策展（收窄成稳定 SDK 面）** — ✅ 已实现（2026-09-13，`spec/sdk-surface.md`）
+  - **决策依据（实测，不是品味）**：收窄前 368 个导出（运行时 **226** + 纯类型 142），而仓库内被**别的包**真正引用的只有 **48**（运行时 38）→ 未被引用的运行时成员 **188**，占运行时面 83%。也就是说「公开面 368 个」不是谁决定的，是 `index.ts` 45+ 条 `export *` + `exports` 封子路径的机械后果
+  - **时机论证**：外部消费者为 **0** → 今天收窄免费；有人依赖之后再收窄就是 breaking。**这道题只会越来越贵**
+  - **形态：两个入口**——`@daluo/core`（策展，显式列举、**不许 `export *`**）+ `@daluo/core/internal`（内部件，**无兼容承诺**，内容=收窄前 `export *` 清单逐字保留）
+  - **策展判据**：①嵌入绕不开的（runner/LLM/事件真相/工具契约/`assembleSystemPrompt`/上下文治理）；②跨包在用的真 API；③插件形态能力面（policy+五决策点/记忆/技能/MCP 两端/检索/LSP 装配/SSRF 安全网）。**不进**：循环内建工具工厂、提示词常量、判定与实现细节、单工具实现
+  - **效果**：368 → **199**（运行时 **226 → 92**）；纯类型 142 → 107（类型便宜，不为数字硬砍）；**零丢失**（策展面 ⊆ 内部面，有测试锁）
+  - **不用 `stripInternal`**（原计划项）：它只管 `.d.ts`，运行时导出照旧漏；显式入口两个面一起收窄，且「新增导出必须先写进 index.ts」本身就是它的门
+  - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
+  - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
+  - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）

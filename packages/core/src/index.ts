@@ -1,83 +1,141 @@
 /**
- * 大罗核心入口。
+ * `@daluo/core` 的**策展入口**（spec/sdk-surface.md）：这里的每一个符号都是对外契约。
  *
- * 已实现能力：
- * - re-export @daluo/cordis 的 Context/Service（vendor 改名后跨包引用基座，smoke 验证）。
- * - 事件契约 SessionEvent v1（spec/session-event.md，zod 单一来源，schema 单测全绿）。
- * - 会话真相投影 fold v1（spec/fold.md，确定性纯函数，8 用例全绿）。
- * - JSONL 事件日志存储层 v1（spec/jsonl-store.md，append/load 纯读写，9 用例全绿）。
- * - 会话事件日志 EventLog v1（spec/event-log.md，append→落盘→fold 闭环，11 用例全绿）。
- * - 声明式 steps 调度器 v1（spec/scheduler.md，outcome 驱动游标 + textLoop/overflow 检测 step，19 用例全绿）。
- * - LLM transport v1（spec/llm-transport.md，env 配置 + 非流式 chat.completions，真实冒烟通过，11 用例全绿）。
- * - 决策点可插拔 v1（spec/decision-points.md，cordis 原生 waterfall 事件，8 用例全绿）。
- * - AgentRunner v1（spec/agent-runner.md，真实单轮 agent 会话，5 用例全绿 + 真实整链冒烟通过）。
- * - 多轮续跑 / tool 执行循环 / subagent·workflow 编排 / 记忆 / policy / compaction（见 TODO.md 已完成索引）。
+ * **规则（改动前先读）**：本文件**不许出现 `export *`**——新增导出必须在此显式列举，
+ * 并想清楚「它是契约，还是内部实现」。内部实现请加进 `src/internal.ts`（`@daluo/core/internal`，
+ * **无兼容承诺**）。
+ *
+ * **为什么要有这份策展**：此前 45+ 条 `export *` 等于把整棵模块树当公开面——368 个导出里
+ * 仓库内真正被别的包引用的只有 48 个，其余是「没人拦着」泄漏出来的（`api-surface.json` 的
+ * 快照只让变化可见，不代替决策）。收窄的时机是**现在**：外部消费者为 0 时收窄是免费的，
+ * 有人依赖之后再收窄就是 breaking change。
+ *
+ * **判据**（细化基线见 spec/sdk-surface.md）：①嵌入 daluo 绕不开的（runner/LLM/事件真相/工具契约）；
+ * ②跨包在用的真 API；③插件形态的能力面（policy 决策点/skill provider/MCP 两端/记忆）。
+ * 不满足的进 internal——**提上来是加号，不是破坏性变更**。
  */
+
+// ── DI 基座 ──
+// 插件/扩展的注入点本身（fork 自 cordis）。
 export { Context, Service } from '@daluo/cordis'
 
-export * from './session/event/schema.ts'
-export * from './session/fold.ts'
-export * from './session/storage/jsonl.ts'
-export * from './session/event-log.ts'
-export * from './session/compaction.ts'
-export * from './session/token-estimator.ts'
-export * from './session/context-budget.ts'
-export * from './session/scheduler/scheduler.ts'
-export * from './session/search.ts'
-export * from './session/project-paths.ts'
-export * from './session/search-index.ts'
-export * from './search/gram.ts'
-export * from './search/derived-index.ts'
-export * from './session/scheduler/steps/text-loop.ts'
-export * from './session/scheduler/steps/detect-text-loop.ts'
-export * from './session/scheduler/steps/recover-text-loop.ts'
-export * from './session/scheduler/steps/completion-guard.ts'
-export * from './session/scheduler/steps/overflow.ts'
-export * from './llm/env.ts'
-export * from './llm/client.ts'
-export * from './hooks/decision-points.ts'
-export * from './agent/runner.ts'
-export * from './agent/assembly.ts'
-export * from './agent/auto-memory.ts'
-export * from './agent/guardian.ts'
-export * from './agent/escalation.ts'
-export * from './agent/repeat-reminder.ts'
-export * from './agent/tool.ts'
-export * from './agent/file-gate.ts'
-export * from './agent/tool-registry.ts'
-export * from './agent/tools/index.ts'
-export * from './agent/tools/edit-core.ts'
-export * from './agent/tools/multiedit.ts'
-export * from './agent/tools/session-search.ts'
-export * from './agent/tools/plan.ts'
-export * from './agent/tools/goal.ts'
-export * from './agent/tools/subagent.ts'
-export * from './agent/tools/memory.ts'
-export * from './agent/tools/todo.ts'
-export * from './agent/tools/ask-user-question.ts'
-export * from './agent/tools/skill.ts'
-export * from './skill/provider.ts'
-export * from './skill/registry.ts'
-export * from './skill/fs-provider.ts'
-export * from './agent/tools/web-fetch.ts'
-export * from './agent/tools/verify.ts'
-export * from './agent/tools/declare-unverifiable.ts'
-export * from './net/ssrf.ts'
-export * from './net/fetch.ts'
-export * from './net/html.ts'
-export * from './memory/memory.ts'
-export * from './agent/to-llm.ts'
-export * from './agent/request-step.ts'
-export * from './agent/tool-dispatch.ts'
-export * from './agent/policy.ts'
-export * from './mcp/client.ts'
-export * from './mcp/server.ts'
-export * from './mcp/tools.ts'
-export * from './mcp/http.ts'
-export * from './mcp/env.ts'
-export * from './mcp/assembly.ts'
-export * from './lsp/client.ts'
-export * from './lsp/tools.ts'
-export * from './lsp/manager.ts'
-export * from './lsp/env.ts'
-export * from './lsp/diagnostics.ts'
+// ── 会话真相：事件词汇表 ──
+// 日志格式即对外契约。**类型全给**（读日志要能收窄联合），**schema 只给核心消息词汇**（只有构造 user/assistant/tool 消息才需要它；特性事件用 SessionEvent
+// 联合校验即可）。
+export { AssistantDeltaSchema, ContentPartSchema, MessageAssistantSchema, MessageUserSchema, SessionCreatedSchema, SessionEvent, ToolResultSchema, isTextPart, isToolCallPart } from './session/event/schema.ts'
+export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
+
+// ── 会话读态（fold：事件 → 当前态） ──
+// 封装的唯一读法；fold 的返回类型必须一起给，否则拿到的值没法标注类型。
+export { emptySession, foldEvent, foldSession } from './session/fold.ts'
+export type { FoldedAssistantMessage, FoldedSession, FoldedTeam, FoldedUserMessage, SessionMessage, ToolCallState } from './session/fold.ts'
+
+// ── 会话存储（append-only JSONL） ──
+// 写走 EventLog、读走 loadEvents；格式版本与 torn-tail 信息是消费者必须能看到的。
+export { EventLog } from './session/event-log.ts'
+export { DALUO_FORMAT_VERSION, loadEvents } from './session/storage/jsonl.ts'
+export type { LoadOptions, TornTailInfo } from './session/storage/jsonl.ts'
+
+// ── 项目布局（`.daluo/` 下放什么） ──
+// 用户可见的数据落点，属契约（消费者要知道去哪读会话/记忆/产物）。
+export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile, resolveSessionIndex, restoreMemoryStores, sessionIndexFileOf, sessionsDirOf, toolResultsDirOf } from './session/project-paths.ts'
+
+// ── 运行一次会话 ──
+// 嵌入 daluo 的最小面：runner + LLM 客户端与配置 + 结束原因。
+// `assembleSystemPrompt` 在列：自建循环（用下面的 Scheduler/createRequestStep）必须能拿到同一份系统提示词，
+// 否则自建出来的循环是个「没有行为指引的 agent」。**内建工具工厂**（goal/todo/plan/verify…）不公开——
+// AgentRunner 负责装配；将来若自建循环需要，从 internal 提上来即可（加法，不破坏）。
+export { AgentRunner } from './agent/runner.ts'
+export { assembleSystemPrompt } from './agent/system-prompt.ts'
+export type { RunInput, RunOutput, RunStopReason } from './agent/runner.ts'
+export { LlmClient } from './llm/client.ts'
+export type { ChatMessage, LlmClientRetryOpts, LlmResponse, LlmToolCall, LlmToolCallWire, LlmToolDef } from './llm/client.ts'
+export { loadLlmConfig } from './llm/env.ts'
+export type { LlmConfig } from './llm/env.ts'
+
+// ── 工具契约 ──
+// 注册自己的工具、看装配面、按装配面派生（MCP server 就是这么派生的）。
+export { assembleTools } from './agent/assembly.ts'
+export type { AssembleToolsInput, ToolAssembly } from './agent/assembly.ts'
+export { foldToLlmMessages } from './agent/to-llm.ts'
+export { executeCall } from './agent/tool-dispatch.ts'
+export { ToolRegistry } from './agent/tool-registry.ts'
+export type { RegisteredTool } from './agent/tool-registry.ts'
+export type { Tool, ToolFileAccess, ToolMetadata, ToolOutcome } from './agent/tool.ts'
+export { daluoTools } from './agent/tools/index.ts'
+
+// ── 权限与决策点（插件接缝） ──
+// policy 三档 + 五个 waterfall 决策点的类型与派发器——第三方挂行为就挂在这里。
+export { DEFAULT_FORBIDDEN, DEFAULT_FORBIDDEN_RULES, SAFE_READONLY_PROGRAMS, createPolicy } from './agent/policy.ts'
+export type { PolicyConfig, PolicyProfile, ToolPolicy } from './agent/policy.ts'
+export type { AskQuestion, UserAnswer, UserQuestion } from './agent/tools/ask-user-question.ts'
+export { dispatchErrorPoint, dispatchExecute, dispatchPostExecute, dispatchPreExecute, dispatchRequestPoint } from './hooks/decision-points.ts'
+export type { ErrorDisposition, PendingRequest, PostExecuteOutcome, PreExecuteOutcome, ToolExecution, ToolPostResult, ToolPreExecution } from './hooks/decision-points.ts'
+
+// ── 声明式编排（scheduler + 内建 step） ──
+// 「分支是 step，不是 loop 里的 if」——自建循环要用 Scheduler 与三个内建 step；完成契约的判定细节留在内部。
+export { createRequestStep } from './agent/request-step.ts'
+export type { RequestStepConfig } from './agent/request-step.ts'
+export { createToolDispatchStep } from './agent/tool-dispatch.ts'
+export { Scheduler } from './session/scheduler/scheduler.ts'
+export type { RunResult, Step, StepContext, StepId, StepOutcome } from './session/scheduler/scheduler.ts'
+export { COMPLETION_GUARD_STEP_ID, DEFAULT_COMPLETION_NUDGES, DEFAULT_UNVERIFIED_CLAIM_PATTERNS, DEFAULT_VERIFY_PATTERNS, createCompletionGuardStep } from './session/scheduler/steps/completion-guard.ts'
+export type { CompletionGuardConfig, VerificationInspection, VerificationTools } from './session/scheduler/steps/completion-guard.ts'
+
+// ── 上下文治理（压缩与预算） ──
+// 长会话是嵌入方绕不开的账；压缩入口与阈值口径公开，内部排序/摘要细节不公开。
+export { compactSession } from './session/compaction.ts'
+export type { CompactOptions } from './session/compaction.ts'
+export { DEFAULT_CONTEXT_WINDOW_TOKENS, contextThresholdTokens, estimateTokens } from './session/context-budget.ts'
+export type { ContextBudget } from './session/context-budget.ts'
+export { TokenEstimator } from './session/token-estimator.ts'
+
+// ── 记忆 ──
+// 记忆是 append-only 的独立日志，读写与折叠口径属契约。
+export type { MemoryStores } from './agent/tools/memory.ts'
+export { DEFAULT_MEMORY_SOURCE, DEFAULT_MEMORY_TYPE, MEMORY_SOURCES, MEMORY_TYPES, MemoryEvent, MemoryLog, emptyMemory, foldMemoryEvent, foldMemorySession } from './memory/memory.ts'
+export type { MemoryEventType, MemoryFact, MemoryInvalidationReason, MemorySource, MemoryState, MemoryType } from './memory/memory.ts'
+
+// ── 技能 ──
+// 技能供给方是插件形态（自带 provider 注册进 registry）。
+export { FileSystemSkillProvider, parseSkillMd } from './skill/fs-provider.ts'
+export type { FileSystemSkillProviderOptions } from './skill/fs-provider.ts'
+export type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderObservation, SkillSource } from './skill/provider.ts'
+export { SkillRegistry } from './skill/registry.ts'
+
+// ── 会话检索与派生索引 ──
+// 检索是消费者会用的能力面；语法/internal 结构（grams、扫描打分、派生表结构）不公开。
+export { DerivedIndex, DerivedIndexBoundaryError } from './search/derived-index.ts'
+export { SessionIndex } from './session/search-index.ts'
+export type { RetrieveResult } from './session/search-index.ts'
+export { searchSessions } from './session/search.ts'
+export type { Doc, SessionSearchHit, SessionSearchOptions } from './session/search.ts'
+
+// ── LSP ──
+// 只公开装配入口与 server 配置；协议客户端与诊断渲染是实现细节。
+export type { LspServerConfig } from './lsp/client.ts'
+export { parseLspServersEnv } from './lsp/env.ts'
+export { createLspAssembly } from './lsp/manager.ts'
+export type { LspAssembly } from './lsp/manager.ts'
+
+// ── MCP 两端 ──
+// daluo 既能消费别人的 MCP server，也能把自己暴露成 MCP server——两侧都是对外契约。
+export { mcpAssemblyFromEnv } from './mcp/assembly.ts'
+export type { McpAssemblyHandle } from './mcp/assembly.ts'
+export { McpStdioClient, mcpTextOfResult } from './mcp/client.ts'
+export type { McpRpcClient, McpServerConfig, McpToolDecl } from './mcp/client.ts'
+export { parseMcpServersEnv } from './mcp/env.ts'
+export type { McpEnvIssue, McpEnvServer } from './mcp/env.ts'
+export { McpHttpClient } from './mcp/http.ts'
+export type { McpHttpConfig } from './mcp/http.ts'
+export { MCP_PROTOCOL_VERSION, exposedTools, handleMcpMessage, serveMcpStdio } from './mcp/server.ts'
+export type { McpCallContext, McpToolCaller, McpToolServerOptions } from './mcp/server.ts'
+export { connectMcpServer, mcpTool } from './mcp/tools.ts'
+export type { McpServerHandle } from './mcp/tools.ts'
+
+// ── 网络安全工具（SSRF 安全网） ──
+// 安全相关的基础件，公开比让每个嵌入方各写一遍更安全。
+export { fetchPublicText } from './net/fetch.ts'
+export type { FetchTextOptions, FetchTextResult } from './net/fetch.ts'
+export { htmlToText } from './net/html.ts'
+export { assertFetchableUrl, isBlockedIp, normalizeHost, resolvePublicHost } from './net/ssrf.ts'

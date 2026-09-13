@@ -16,11 +16,13 @@ import { mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  AgentRunner, createPolicy, applyPostExecuteDiag, createGuardianListener,
+  AgentRunner, createPolicy,
   assembleTools, daluoDirOf, toolResultsDirOf,
 } from '@daluo/core'
+// 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
+import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import type { LlmClient, Tool, MemoryStores, ToolAssembly, DiagnosticsProbeFn } from '@daluo/core'
+import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 
 export interface DaluoServerOptions {
   llm: LlmClient

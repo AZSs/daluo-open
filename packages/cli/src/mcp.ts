@@ -50,7 +50,7 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   registry.registerMany(assembly.tools)
   // 服务生命周期内共用（见文件头：否则 read-first 门对外部客户端不可通过）
   const readSet = new Set<string>()
-  const fileState = new Map<string, import('@daluo/core').FileStamp>()
+  const fileState = new Map<string, import('@daluo/core/internal').FileStamp>()
   let seq = 0
 
   /** `ToolOutcome` → MCP `{content, isError}`（两条执行路径共用同一渲染）。 */

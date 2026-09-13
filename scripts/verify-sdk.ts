@@ -24,15 +24,21 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const coreDir = join(root, 'packages', 'core')
 const distDir = join(coreDir, 'dist')
 
-/** 要求发布物必须导出的具名符号（SDK 契约的抽样锚点）。 */
+/**
+ * 要求发布物必须导出的具名符号（SDK 契约的抽样锚点）。
+ *
+ * 早先这里列了 `createVerifyWorkTool` / `createDeclareUnverifiableTool`——属「循环内建工具工厂」，
+ * 收窄后进 `@daluo/core/internal`（spec/sdk-surface.md），故换成策展面上的代表（runner/装配/提示词）。
+ * 抽查目的不变：证明 tarball 装出来能被**普通 node** import 到真货。
+ */
 const REQUIRED_EXPORTS = [
   'AgentRunner',
   'EventLog',
   'Scheduler',
   'createPolicy',
   'assembleSystemPrompt',
-  'createVerifyWorkTool',
-  'createDeclareUnverifiableTool',
+  'assembleTools',
+  'loadLlmConfig',
 ]
 
 function run(cmd: string, args: string[], cwd: string): string {
@@ -126,8 +132,8 @@ console.log('导出数=' + Object.keys(m).length)`
     // ⑦ 类型：consumer 侧 tsc 解析公开类型（声明树必须自洽）
     writeFileSync(
       join(consumerDir, 'use.ts'),
-      `import { AgentRunner, EventLog, createVerifyWorkTool, type RunInput, type SessionEvent } from '${manifest.name}'
-const names: string[] = [AgentRunner.name, EventLog.name, createVerifyWorkTool.name]
+      `import { AgentRunner, EventLog, assembleTools, type RunInput, type SessionEvent } from '${manifest.name}'
+const names: string[] = [AgentRunner.name, EventLog.name, assembleTools.name]
 const input = null as unknown as RunInput
 const event = null as unknown as SessionEvent
 export { names, input, event }
