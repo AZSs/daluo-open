@@ -97,7 +97,7 @@ describe('拒绝熔断 E2E', () => {
     // ③ 提示真落了日志（可审计：模型是被结构性提醒过的，不是自己想起来）
     const corrections = events.filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
     expect(corrections).toHaveLength(2) // 默认 maxNudges=2 → 两次提醒用尽后止损
-    expect(corrections[0]?.type === 'message/user' ? corrections[0].content : '').toContain('已经被策略拒绝了 3 次')
+    expect(corrections[0]?.type === 'message/user' ? corrections[0].content : '').toContain('已经被拒绝了 3 次')
 
     await decision.fiber.dispose()
   })

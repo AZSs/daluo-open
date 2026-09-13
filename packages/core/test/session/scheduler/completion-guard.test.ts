@@ -701,7 +701,7 @@ describe('拒绝熔断（denial-loop guard）', () => {
     expect(last?.type).toBe('message/user')
     const content = last?.type === 'message/user' ? last.content : ''
     expect(content).toContain('[system 纠正]')
-    expect(content).toContain('已经被策略拒绝了 3 次')
+    expect(content).toContain('已经被拒绝了 3 次')
     expect(content).toContain('bash 规则禁止 rm') // 最近一次原因
     expect(content).toContain('撞同一类拒绝不会成功')
   })

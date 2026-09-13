@@ -120,11 +120,12 @@ export async function executeCall(
   }
   if (pre.kind === 'ask') {
     if (!askUser) {
-      return finish({ error: `权限：${pre.question}（无交互通道，已拒绝——fail-safe）` })
+      // 前缀与 policy deny 同源（denial.ts）：**被拒就是被拒**——否则拒绝熔断数不到这一类
+      return finish({ error: `${POLICY_DENY_PREFIX}无交互通道，已拒绝——fail-safe（${pre.question}）` })
     }
     const allow = await askUser(pre.question)
     if (!allow) {
-      return finish({ error: `权限：用户拒绝（${pre.question}）` })
+      return finish({ error: `${POLICY_DENY_PREFIX}用户拒绝（${pre.question}）` })
     }
     input = pre.input ?? call.input // allow 后用 policy 注入的 input（含 cwd/sandbox）
   } else if (pre.kind === 'allow') {
