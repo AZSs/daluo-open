@@ -22,7 +22,7 @@
 | memory search（四 scope） | ◐ remember/recall（scope 三级 project/global/session，`128f77e`） | cc scope + 巩固缺口（分层栈演进路径已记 spec/a4） |
 | cron / schedule | ❌ 无 | 定时后台，产品壳阶段再说 |
 | skill 工具 + `/name` 斜杠 | ✅ skill 三层可插拔（`spec/skill.md`）——Provider 契约 / Registry / fs-provider + skill 工具；`/name` 斜杠留后续 | 前版记「宿主侧已有，内核无需」是**误判**（daluo 是独立产品，无「宿主」） |
-| webfetch/websearch/codesearch | ◐ web_fetch ✅（批2 `4d980bf`，含 SSRF 防护）；web_search 待 provider；codesearch 不做 |
+| webfetch/websearch/codesearch | ◐ web_fetch ✅（批2 `4d980bf`，含 SSRF 防护）；web_search **不引第三方 provider**（切官方模型后按模式 2 接，见 spec/web-fetch.md 决策 1）；codesearch 不做 |
 | history / session-query（FTS 会话检索） | ✅ session_search（批3 `af135a6`）+ **FTS5 派生索引**（`d8fefb4`，`spec/derived-index.md` 首个实例） | n-gram 短语查询解中文分词（严格强于 dsh unicode61），默认开启 + fail-soft |
 | lsp 工具 / read 等触发 diagnostics | ✅ 有（`lsp` 工具 4 操作 + write/edit 后置诊断，均已接产品） | C3 完成 + 演进2 接产品 |
 | bash-background / PTY / terminal 六件 | ◐ bash run_in_background + task_output/task_stop（批5 `82da0a1`，进程内 registry 豁免） | PTY/terminal 六件不做 |
@@ -109,7 +109,7 @@
 
 | 缺项 | 处置 | 依据 |
 |---|---|---|
-| `web_search` | 维持不做 | spec/web-fetch.md 决策 1：**无 provider 时建了只能自证是壳**。信号：裸 HTTP（curl/wget）**0** 次，包检索仅 2 次（`npm view`）→ 无需求证据 |
+| `web_search` | 维持不做（第三方 provider 路线） | spec/web-fetch.md 决策 1：**无 key 时建了只能自证是壳**。信号：裸 HTTP（curl/wget）**0** 次，包检索仅 2 次（`npm view`）→ 无需求证据。**决定（2026-09-13）**：后续切官方模型（服务端自带搜索）时按**模式 2**接（复用已有 key、零新增依赖） |
 | `notebook` | 维持明确不做 | 在册（与 apply_patch 同类） |
 | `schedule/cron` | 维持排低 | 在册；且它是**产品壳**能力，不是会话内工具 |
 | `REPL / run_code` | 维持排低 | 在册；bash 已能跑内联解释器，实测仅 1 次 → 无需求证据 |
