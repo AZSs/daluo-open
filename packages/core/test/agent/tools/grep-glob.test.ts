@@ -145,5 +145,46 @@ describe('globTool 基本（回归）', () => {
       expect(files.some((f) => f.includes('node_modules'))).toBe(false)
     }
   })
+
+  it('exclude：多项排除（真实日志里模型为此绕去 bash 手搓 rg --glob !… 并失败）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), '', 'utf8')
+    await writeFile(join(repo, 'b.md'), '', 'utf8')
+    await mkdir(join(repo, 'docs'), { recursive: true })
+    await writeFile(join(repo, 'docs', 'c.md'), '', 'utf8')
+
+    const result = await globTool.run({ pattern: '**/*', path: repo, exclude: ['**/*.md'] })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const files = (result.output as { files: string[] }).files
+      expect(files).toContain('a.ts')
+      expect(files.some((f) => f.endsWith('.md'))).toBe(false)
+    }
+  })
+
+  it('exclude：已带 ! 前缀不重复加；空串忽略（模型可能照抄 rg 写法）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), '', 'utf8')
+    await writeFile(join(repo, 'b.md'), '', 'utf8')
+
+    const result = await globTool.run({ pattern: '**/*', path: repo, exclude: ['!**/*.md', '  '] })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const files = (result.output as { files: string[] }).files
+      expect(files).toContain('a.ts')
+      expect(files).not.toContain('b.md')
+    }
+  })
+
+  it('exclude 缺省不改变行为（回归）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), '', 'utf8')
+    await writeFile(join(repo, 'b.md'), '', 'utf8')
+    const result = await globTool.run({ pattern: '**/*', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      expect((result.output as { files: string[] }).files).toEqual(expect.arrayContaining(['a.ts', 'b.md']))
+    }
+  })
 })
 
