@@ -54,7 +54,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 ### 3. 平台策略
 
 - **macOS**：sandbox-exec（本实现）。
-- **非 macOS**（Linux 等）：v1 检测非 darwin → 不注入 sandbox（降级 policy-only），记日志警告「当前平台无 sandbox」。Linux seccomp/bubblewrap 后续。
+- **非 macOS**（Linux 等）：v1 检测非 darwin → 不注入 sandbox（降级 policy-only），记日志警告「当前平台无 sandbox」。（**过时，见 C4 演进**：linux 现有 bwrap 后端；`seccomp` 属排低而非「后续不做」，且 win32 无后端是**缺口**——参照 dsh `sandbox-windows-acl` 受限令牌方案。）
 - sandbox 不可用（sandbox-exec 不存在/权限）→ 降级 + 警告，不 fail（防可用性破坏）。
 
 ### 4. 与 policy 分工
@@ -73,9 +73,31 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 ## Out of Scope
 
 - **白名单强隔离**（只准写 workspace + 最小依赖枚举——seatbelt 精确但 bash 依赖脆）。
-- Linux/seccomp、bubblewrap、docker 容器、云端 e2b（sirius 用；本地 personal CLI v1 用 sandbox-exec）。
 - 防「agent 在 workspace 内做任何事」（威胁非此）。
 - policy 与 sandbox 的统一装配框架（先 bash 接入，read/write 走 policy 路径白名单已够）。
+- ~~Linux/seccomp、bubblewrap、docker 容器、云端 e2b（sirius 用；本地 personal CLI v1 用 sandbox-exec）。~~
+  **2026-09-13 修正**：这条清单**没跟着实现更新**——bubblewrap 已在 C4 落地（`f3337a0`：linux bwrap 计划器 + 平台探测），却仍列在 Out of Scope 里；其余三项的正确归桶见下方「排低」清单（**排低 ≠ 不做**）。
+- **本仓从未决定「不做沙箱」**：沙箱一直是**在做**的（darwin seatbelt 真跑 + linux bwrap 计划器）。把「v1 阶段边界 / 未完成的工作量」写成「有意取舍的不做」，是审计报告 `daluo-能力差距审计.md` 的 C3 行造成的转述失真（详见文末「记档修正」）。
+
+## 排低（不是不做）
+
+对齐 `spec/compat-sirius.md` 的三态纪律（①已实现未接线 ②排低 ③明确不做）——以下四项属 **②排低**，各有代价与参照，不是拒绝：
+
+- **seccomp syscall 过滤**：需真环境；且现有后端已覆盖**文件作用域**（seatbelt / bwrap / landlock 都按路径管），seccomp 只多管 syscall 面，收益不确定。
+- **容器化 profile 扩展（docker）**：防「铺壳」；本地 CLI 场景收益低（进程隔离已由后端提供）。
+- **云端沙箱（e2b，sirius 用）**：**产品形态不同**——要云端基础设施，daluo 是本地 CLI。与 `web_search` 那题同构：不是不愿做，是没有那层基础设施（要做得先有服务端）。
+- **escalation 审批三态真跑**：接缝已在（`agent/escalation.ts` + policy `getProfile`），缺的是真跑证据。
+
+**Windows 是当前真实缺口，且有先例**——`platformSandboxKind` 在 win32 / 无 bwrap 的 linux → `none`（**静默降级 policy-only**，这是缺口，不是取舍）：
+
+- daluo 现状：win32 无 OS 沙箱。
+- **但这不是平台死路**：dsh 有 `packages/sandbox/sandbox-windows-acl` —— Win32 **受限令牌** runner（`ffi.ts` / `token.ts` / `grant.ts` / `workspace-sid.ts`：按会话私有 temp 目录 + workspace SID + standing grant，随进程 dispose 清理），且**如实标注** `enforcement: 'partial'`（不假装 full）。故 Windows 后端属**排低**，不是做不到。
+- 参照 dsh 的后端链（`sandbox-local/src/index.ts`）：`linux: ['bwrap','landlock']`、`darwin: ['seatbelt']`、`win32: ['windows-acl']`；**用前实测探针**（真跑一次 profile 的 `true` 命令），不可用即抛 `SandboxUnavailableError`——**拒绝在无约束下执行**（"refusing to run the command unconfined"），绝不静默降级。这三条（多档后端链 / 探针实测 / 不可用即拒）是 daluo 该对齐的方向。
+- 附：daluo `none` 分支的回落 shell 硬编码 `/bin/bash` 已于 2026-09-13 修复（真跑暴露，见「修复」小节）。
+
+### 记档修正（2026-09-13）
+
+审计报告 `daluo-能力差距审计.md` 的 **C3 行**把本文件读成「**不做** seccomp / 容器 / 云沙箱」并归入「C. 有意取舍」，**转述有误**：它把「v1 阶段边界 + 未完成的工作量」压缩成了「一条决策」。同一份审计的正文（`:90`）其实区分正确（「属有意取舍的边界，但『Linux bwrap 未真跑』是未完成的工作量」）——是**表格行失真**，且与本文件 `:76` 过时清单互为因果。按本仓纪律「**不得把 ②排低 记成 ③不做**」，勿照该行排活；审计报告本身是那次交付的历史产物，**不改**，以本文件为准。
 
 ## Further Notes
 
@@ -90,7 +112,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 - `sandboxLaunch(workspace)`：返回 {kind, command, args, profilePath?}——bash 装配改为平台无关（seatbelt 需临时 profile，
   bwrap 直接参数）；policy workspace 自动放行门改用 `hasActiveSandbox()`（不再仅 darwin）。
 - bwrap 计划器纯函数可单测；linux 真跑需 Linux 环境（本机 darwin 真跑 seatbelt 由 bash sandbox 集成覆盖）。
-- 不做（防铺壳/需真环境）：seccomp syscall 过滤、容器（docker/bwrap 容器化 profile 扩展）、escalation 审批三态真跑。
+- **排低（不是不做——见上「排低」清单；2026-09-13 由「不做」改口径）**：seccomp syscall 过滤、容器（docker/bwrap 容器化 profile 扩展）、escalation 审批三态真跑。
 
 ### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
 

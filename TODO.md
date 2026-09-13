@@ -193,6 +193,12 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **修正沙箱记档失真（审计 C3 把 v1 边界写成「不做」）** — ✅ 已完成（2026-09-13，`spec/sandbox.md`）
+  - **缺口**：审计报告 C3 行写「**不做** seccomp / 容器 / 云沙箱」并归入「有意取舍」，代价栏写「隔离强度上限低于 dsh/claudecode」——**转述失真**：本仓从未决定「不做沙箱」（darwin seatbelt 真跑 + linux bwrap 计划器一直在做）。同一份审计正文 `:90` 其实区分正确（边界 vs 未完成工作量），是**表格行把「v1 阶段边界 + 未完成的工作量」压成了一条决策**；且与 `spec/sandbox.md` 原 `:76` 的过时清单互为因果（bubblewrap 已实现却仍列 Out of Scope）
+  - **口径冲突实据**：同一批东西四处两种写法——`spec/sandbox.md:76/93` 写「不做」、`roadmap.md:84`/`TODO.md:71` 写「后续」。违反本仓纪律「**不得把 ②排低 记成 ③不做**」
+  - **修法**：`spec/sandbox.md` 重写 Out of Scope——删掉已实现的 bubblewrap；四类（seccomp / 容器化 profile / 云端 e2b / escalation 三态真跑）明确归 **②排低** 并各写代价与理由（e2b 是**产品形态不同**：要云端基础设施，与 web_search 同构）；加「本仓从未决定不做沙箱」与「记档修正」两节；C4 演进节的「不做（防铺壳/需真环境）」改口径；决策 3 的过时表述加交叉引用。`compat-sirius.md` 沙箱行同步（补 Windows 缺口属排低，非做不到）
+  - **顺带取证：dsh 的沙箱远比审计那一行丰富**（`packages/sandbox/{sandbox,sandbox-local,sandbox-windows-acl,sandbox-policy}` + `e2b` + `shell/{bash,pwsh}-sandbox`）：后端链 `linux: ['bwrap','landlock']` / `darwin: ['seatbelt']` / **`win32: ['windows-acl']`**（Win32 **受限令牌** runner：`ffi.ts`/`token.ts`/`grant.ts`/`workspace-sid.ts`，按会话私有 temp + workspace SID，如实标 `enforcement: 'partial'`）；**用前真跑探针**（跑一次 profile 的 `true`）；不可用即抛 `SandboxUnavailableError`——**拒绝在无约束下执行**（"refusing to run the command unconfined"），绝不静默降级；另有 per-backend `denialSignatures`（EROFS/EACCES/EPERM 方言，不做跨后端并集）
+  - **对 daluo 的结论**：daluo 的 Windows `none` 是**真实缺口**（静默降级），但**不是平台死路**（有可循参照）→ 属排低；值得对齐的三条方向是「多档后端链 / 用前实测探针 / 不可用即拒而非静默降级」
 - [x] **把参照实读学到的教训落成机制与纪律** — ✅ 已完成（2026-09-13，`CLAUDE.md` + `scripts/check-erasable.ts`）
   - **背景**：读完《Claude Reviews Claude》17 章（`spec/claude-reviews-claude.md`）后自省出四条，其中**只有两条能咬住**——「断言先取源」只能做纪律（自然语言断言不可机检），「数字要生成」已在机制里（`api-surface` / `tool-usage`），「比能力看成本结构」只在做对照时适用（落 spec 模板）
   - **纪律（CLAUDE.md 新增两条硬要求）**：①**断言先取源**——写「某系统有/没有某行为」必须就地给 `文件:行号`/命令/探针输出，给不出写「未核实」；理由栏记了本案 **4 次从记忆断言全错**的实例。②**规则必红过**——新增/修改任何闸必须附「塞违规样本 → 变红」记录（进 commit message），没红过不算加过；提交前检查清单从三条加到四条
