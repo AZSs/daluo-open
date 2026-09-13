@@ -88,6 +88,32 @@ workspace 里「能 import」不等于「装出去能 import」。
 | 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；CI 里串在 `check` 之后跑 |
 | 未做 | 公开面的**冻结/收窄** | 当前 206 个运行时导出是「现状即契约」；要不要收窄成一个策展过的 SDK 面是**产品决策**，未擅自做 |
 
+**公开面：现状快照 + 策展待决（A3 后半，2026-09-13）**
+
+**问题**：`packages/core/src/index.ts` 有 45+ 条 `export *`，等于把整棵模块树当成公开面——
+**没人知道公开面是什么，变了也没人发现**。
+
+**参照实读**（禁止胡扯；三个参照各自的 SDK 形态差异极大）：
+
+| 来源 | 事实 | 取舍 |
+|---|---|---|
+| codex `sdk/python/tests/test_public_api_signatures.py:27-50` | **手写** `EXPECTED_ROOT_EXPORTS` 清单 + 漂移测试锁 Python SDK 公共面 | **抄机制、改进实现**：daluo 从**编译器生成**——手写清单必然滞后，且覆盖不到类型导出 |
+| codex `sdk/typescript` | **无任何**公共面纪律（无 api-report / 快照），且协议类型手写、与生成的 schema 脱节 | 不抄（调研 agent 亦标为隐患） |
+| codex `sdk/typescript/tsconfig.json:20` `stripInternal` + `/* @internal */` | 编译期剥离控公共面 | **暂不启用**：daluo 现有 **0 处** `@internal`，加一个没人用的开关就是「留着口」；等真要收窄时与标注一起上 |
+| claudecode `src/entrypoints/agentSdkTypes.ts` | SDK 入口存在，但**每个导出都 `throw`**（15 处桩），且 `@alpha`/`@internal`/UNSTABLE 标注**没有配套的稳定与废弃政策** | 不抄：标注不配政策等于没承诺；桩入口更不行 |
+| claudecode `src/entrypoints/sdk/controlSchemas.ts:642-663` | NDJSON 行协议 + **zod 联合类型**（stdin/stdout 各一条联合）+ stdout 守卫保证流里只有 JSON | 留给 B2（MCP server 的 stdio 传输是同一类问题） |
+
+**机制**（`scripts/api-surface.ts` + `packages/core/test/api-surface.test.ts`）：
+
+1. TS Compiler API 枚举 `index.ts` 的 `getExportsOfModule`，解析 alias（`export *`），
+   每个符号记 `kind`：`value` / `type` / `both`（zod 单一来源的符号同名既是值又是类型）；码点序排序（`localeCompare` 随 ICU 变，快照必须逐字节稳定）。
+2. 产物 `packages/core/api-surface.json` **提交入库**，JSON 里带 `note` 明确写着「现状快照、**不是承诺冻结**」。
+3. 测试三条断言：①与快照一致（**任何**增删改都必须显式 diff；失败信息给 `npm run api:surface`）②**编译器视角 ↔ 运行时视角互证**（`value + both` 必须等于 `Object.keys(await import(index))` 的条数——两侧不一致说明有一侧在说谎）③纯类型导出确实被枚举到（`RunInput` 等运行时看不见的名字）。
+
+**现状**：337 个导出（value 183 / both 23 / type 131）。注意 `183 + 23 = 206`，正好等于 `dist/index.js` 的运行时导出数——两个视角自洽。
+
+**未决（产品决策）**：要不要把公开面**收窄**成一个策展过的稳定 SDK 面（用 `stripInternal` + `@internal` 剥离内部符号）。快照只负责让变化可见，不代替这个决策。
+
 > 顺带修：`scripts/verify-install.ts` 在本轮首次于 Windows 真跑时暴露两处平台 bug——
 > `execFileSync('npm')`（Windows 上 `npm.cmd`，且 Node 20+ 拒无 shell 执行 `.cmd` → EINVAL）与
 > `tar -xOzf C:\…`（GNU tar 把盘符当远端主机）。两处都抽到 `scripts/npm-run.ts` +
