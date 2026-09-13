@@ -17,7 +17,9 @@
 import { readFileSync } from 'node:fs'
 import { Context } from '@daluo/cordis'
 import { ToolRegistry, executeCall, serveMcpStdio } from '@daluo/core'
+import type { ToolOutcome } from '@daluo/core'
 import { assembleTools, applyDefaultPolicy, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
+import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
 
 /** 版本单一来源：读本包 package.json（源码直跑与 bundle 产物都能对上）。 */
 function cliVersion(): string {
@@ -51,11 +53,26 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const fileState = new Map<string, import('@daluo/core').FileStamp>()
   let seq = 0
 
+  /** `ToolOutcome` → MCP `{content, isError}`（两条执行路径共用同一渲染）。 */
+  const render = (outcome: ToolOutcome): { content: string; isError: boolean } => {
+    if (outcome.kind === 'error') return { content: outcome.message, isError: true }
+    const text = typeof outcome.output === 'string' ? outcome.output : JSON.stringify(outcome.output)
+    return { content: text.length > 0 ? text : '(无输出)', isError: false }
+  }
+
   try {
     await serveMcpStdio(
       {
-        tools: assembly.tools,
-        callTool: async (name, args) => {
+        // run_agent **无条件入册**：它 `readOnly: false`，默认只读收窄自动把它挡在外面，
+        // `--all-tools` 才暴露——边界复用既有语义，不新增开关，也不让清单两处维护。
+        tools: [...assembly.tools, createRunAgentTool({ cwd: cmd.cwd, env: cmd.env, tools: assembly.tools, decision, memory })],
+        callTool: async (name, args, ctx) => {
+          if (name === RUN_AGENT) {
+            // run_agent 不在 registry 里（也不该走 policy 路径门——它自己要跑完整会话）；
+            // 按次构造以带上本次 ctx（进度通知 + 取消信号）。
+            const tool = createRunAgentTool({ cwd: cmd.cwd, env: cmd.env, tools: assembly.tools, decision, memory, ctx })
+            return render(await tool.run(args, ctx.signal))
+          }
           seq += 1
           const { output } = await executeCall(
             decision, registry,

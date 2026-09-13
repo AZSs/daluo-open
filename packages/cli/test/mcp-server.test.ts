@@ -1,4 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { readdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,10 +12,11 @@ import { McpStdioClient } from '@daluo/core'
  * `daluo mcp` 的端到端验收（能力差距审计 B2）：**用本仓自己的 MCP client 打自己的 server**
  * ——对手方现成，协议镜像是否真的一致由它来判，不是我自说自话。
  *
- * 三条要锁死的性质：
+ * 要锁死的性质：
  * ① `tools/list` **从实际装配面派生**且默认只读收窄（write_file / bash / edit 都不该出现）；
  * ② `tools/call` 真能读到文件（走的是 agent 循环同一条 dispatch，policy 在场）；
- * ③ 未暴露的工具被**边界**拒绝（不是「模型不会去调」）——`--all-tools` 才放开。
+ * ③ 未暴露的工具被**边界**拒绝（不是「模型不会去调」）——`--all-tools` 才放开；
+ * ④ `run_agent`（写类）默认**不在**暴露面，`--all-tools` 下能真跑一次会话并返回回复。
  */
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -47,12 +50,49 @@ async function withServer<T>(
   args: string[],
   dir: string,
   fn: (client: McpStdioClient) => Promise<T>,
+  env?: Record<string, string>,
 ): Promise<T> {
-  const client = new McpStdioClient({ command: process.execPath, args: [runTs, 'mcp', '--trust', ...args], cwd: dir, timeoutMs: 30_000 })
+  const client = new McpStdioClient({
+    command: process.execPath,
+    args: [runTs, 'mcp', '--trust', ...args],
+    cwd: dir,
+    ...(env ? { env } : {}),
+    timeoutMs: 60_000,
+  })
   try {
     return await fn(client)
   } finally {
     client.close()
+  }
+}
+
+/**
+ * 本地 mock LLM（OpenAI chat/completions 形状）：让 `run_agent` 能**真跑**一次会话，
+ * 又不依赖外网与凭证。永远回同一句终稿（无 tool_calls → 一轮结束）。
+ */
+async function withMockLlm<T>(fn: (baseUrl: string, hits: () => number) => Promise<T>): Promise<T> {
+  let hits = 0
+  const server = createServer((req, res) => {
+    req.on('data', () => undefined)
+    req.on('end', () => {
+      hits += 1
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({
+        id: 'chatcmpl-mock',
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: 'mock',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'MOCK_REPLY_OK' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }))
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const { port } = server.address() as AddressInfo
+  try {
+    return await fn(`http://127.0.0.1:${port}/v1`, () => hits)
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()))
   }
 }
 
@@ -111,5 +151,46 @@ describe('daluo mcp（MCP server 侧，本仓 client 当对手方）', () => {
       const tools = await client.listTools()
       expect(tools.length).toBeGreaterThan(0)
     })
+  })
+
+  it('★ run_agent 默认不在暴露面（它是写类：会改文件/跑命令）', async () => {
+    const dir = await tempDir()
+    await withServer([], dir, async (client) => {
+      expect((await client.listTools()).map((t) => t.name)).not.toContain('run_agent')
+      await expect(client.callTool('run_agent', { prompt: '干活' })).rejects.toThrow(/未暴露/)
+    })
+  })
+
+  it('★ --all-tools 下 run_agent 真跑一次会话（mock LLM）→ 回复 + 会话日志落盘', async () => {
+    const dir = await tempDir()
+    await withMockLlm(async (baseUrl, hits) => {
+      await withServer(
+        ['--all-tools'],
+        dir,
+        async (client) => {
+          expect((await client.listTools()).map((t) => t.name)).toContain('run_agent')
+          const res = await client.callTool('run_agent', { prompt: '回一句 MOCK_REPLY_OK' })
+          expect(res.isError).toBe(false)
+          expect(res.content).toContain('MOCK_REPLY_OK')
+          expect(res.content).toContain('会话文件') // 续跑线索（session_file）不能少
+          expect(hits()).toBeGreaterThan(0)
+        },
+        { DALUO_LLM_BASE_URL: baseUrl, DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'mock' },
+      )
+    })
+    // 会话日志真的落在**本项目** .daluo/sessions/（不是别处）
+    const entries = await readdir(join(dir, '.daluo', 'sessions'))
+    expect(entries.some((e) => e.endsWith('.jsonl'))).toBe(true)
+  })
+
+  it('run_agent 缺凭证 → 可读错误（惰性：服务本身不需要 key 就能起）', async () => {
+    const dir = await tempDir()
+    // 显式清空：父进程环境若恰好有 DALUO_LLM_*，这条用例就会变成假绿
+    const blank = { DALUO_LLM_BASE_URL: '', DALUO_LLM_API_KEY: '', DALUO_LLM_MODEL: '' }
+    await withServer(['--all-tools'], dir, async (client) => {
+      const res = await client.callTool('run_agent', { prompt: '干活' })
+      expect(res.isError).toBe(true)
+      expect(res.content).toContain('凭证')
+    }, blank)
   })
 })

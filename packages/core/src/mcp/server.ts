@@ -25,10 +25,22 @@ import type { Tool } from '../agent/tool.ts'
 /** 与本仓 MCP client 发来的 `protocolVersion` 一致（client.ts 的 initialize 参数）。 */
 export const MCP_PROTOCOL_VERSION = '2024-11-05'
 
+/**
+ * 调用上下文（**长任务的两条命脉**）：
+ * - `signal`：客户端发 `notifications/cancelled` 时中止（run_agent 这类长任务必须能停）；
+ * - `notify`：服务端 → 客户端的进度/日志通知（MCP notification，无 id 不回包）；
+ *   尽力而为——客户端不支持通知也无害，不影响请求响应。
+ */
+export interface McpCallContext {
+  signal: AbortSignal
+  notify: (method: string, params: unknown) => void
+}
+
 /** `tools/call` 的执行器（装配方注入——内部必须是**同一条** dispatch，不能直接 tool.run）。 */
 export type McpToolCaller = (
   name: string,
   args: Record<string, unknown>,
+  ctx: McpCallContext,
 ) => Promise<{ content: string; isError: boolean }>
 
 export interface McpToolServerOptions {
@@ -67,10 +79,16 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
   return tools.filter((t) => (readOnlyOnly ? t.readOnly : true))
 }
 
-/** 处理一条 JSON-RPC 消息；通知（无需回包）返回 `undefined`。 */
+/**
+ * 处理一条 JSON-RPC 消息；通知（无需回包）返回 `undefined`。
+ *
+ * `runtime.ctx`：本次调用的上下文（取消信号 + 通知通道）；缺省自建（单测/无长任务场景）。
+ * `runtime.onCancelled`：收到 `notifications/cancelled` 时的钩子（装配方据此 abort 在飞的调用）。
+ */
 export async function handleMcpMessage(
   opts: McpToolServerOptions,
   raw: unknown,
+  runtime: { ctx?: McpCallContext; onCancelled?: (requestId: unknown, reason: unknown) => void } = {},
 ): Promise<unknown | undefined> {
   if (typeof raw !== 'object' || raw === null) return errorOf(undefined, -32600, '非法请求（非对象）')
   const msg = raw as JsonRpcRequest
@@ -79,7 +97,17 @@ export async function handleMcpMessage(
     return errorOf(msg.id, -32600, '非法请求（缺 jsonrpc/method）')
   }
   // 通知：没有 id，不需要响应
-  if (method.startsWith('notifications/')) return undefined
+  if (method.startsWith('notifications/')) {
+    // 客户端取消在飞请求（MCP 规范）：把 requestId 交给装配方去 abort
+    if (method === 'notifications/cancelled') {
+      const params = (typeof msg.params === 'object' && msg.params !== null ? msg.params : {}) as {
+        requestId?: unknown
+        reason?: unknown
+      }
+      runtime.onCancelled?.(params.requestId, params.reason)
+    }
+    return undefined
+  }
 
   switch (method) {
     case 'initialize':
@@ -110,8 +138,9 @@ export async function handleMcpMessage(
       const args = (typeof params.arguments === 'object' && params.arguments !== null
         ? params.arguments
         : {}) as Record<string, unknown>
+      const ctx = runtime.ctx ?? { signal: new AbortController().signal, notify: () => undefined }
       try {
-        const out = await opts.callTool(name, args)
+        const out = await opts.callTool(name, args, ctx)
         return resultOf(msg.id, {
           content: [{ type: 'text', text: out.content }],
           ...(out.isError ? { isError: true } : {}),
@@ -131,6 +160,16 @@ export async function handleMcpMessage(
  *
  * **stdout 只允许 JSON**——任何日志/进度必须走 stderr（调用方负责）。输入流结束
  * （客户端关闭 stdin）即返回，进程可干净退出。
+ *
+ * **为什么不是「读到一条就 await 一条」**（第一版就是这么写的，是错的）：那样读循环
+ * 会**卡在在飞的长任务上**（run_agent 可能跑几分钟），期间 `notifications/cancelled`
+ * 根本读不进来——取消永远送不到。所以：
+ * - **请求**进串行队列（逐条执行，保住工具调用之间不并发交错共享的 readSet/fileState，
+ *   也保住响应顺序）；
+ * - **通知不排队**（尤其 `cancelled`），当前任务在飞时也要立刻处理 → abort 其 signal；
+ * - 输入结束后 `await chain` 收尾（在飞请求的响应不静默丢）。
+ *
+ * 响应按 id 对应，JSON-RPC 不要求与请求同序（队列化后实际仍同序）。
  */
 export async function serveMcpStdio(
   opts: McpToolServerOptions,
@@ -140,6 +179,16 @@ export async function serveMcpStdio(
   let buffer = ''
   const write = (payload: unknown): void => {
     output.write(`${JSON.stringify(payload)}\n`)
+  }
+  /** 服务端 → 客户的进度/日志通知（无 id；尽力而为——客户端忽略也不影响请求响应） */
+  const notify = (method: string, params: unknown): void => write({ jsonrpc: '2.0', method, params })
+  /** 在飞请求 → AbortController：`notifications/cancelled` 据此止损长任务（run_agent 等） */
+  const inflight = new Map<unknown, AbortController>()
+  /** 请求串行队列（通知不入队——见函数头注释） */
+  let chain: Promise<void> = Promise.resolve()
+  const enqueue = (fn: () => Promise<void>): void => {
+    // 逐个串起来（前一个无论成败都要接着跑下一个，故 catch 后仍保持 resolved）
+    chain = chain.then(fn).catch(() => undefined)
   }
   for await (const chunk of input) {
     buffer += String(chunk)
@@ -152,11 +201,40 @@ export async function serveMcpStdio(
       try {
         parsed = JSON.parse(line)
       } catch {
-        write(errorOf(undefined, -32700, 'JSON 解析失败'))
+        // 坏行也入队：保住输出顺序（与合法请求的相对次序可预期），响应不丢
+        enqueue(async () => write(errorOf(undefined, -32700, 'JSON 解析失败')))
         continue
       }
-      const response = await handleMcpMessage(opts, parsed)
-      if (response !== undefined) write(response)
+      const method = (parsed as { method?: unknown }).method
+      // 通知：不排队（排在一个跑几分钟的任务后面 = 取消形同虚设）
+      if (typeof method === 'string' && method.startsWith('notifications/')) {
+        await handleMcpMessage(opts, parsed, {
+          onCancelled: (requestId, reason) => {
+            const target = inflight.get(requestId)
+            if (target === undefined) return
+            notify('notifications/message', {
+              level: 'info',
+              data: `收到取消请求（${String(reason ?? '未给原因')}），正在中止`,
+            })
+            target.abort(reason)
+          },
+        })
+        continue
+      }
+      const id = (parsed as { id?: unknown }).id
+      const controller = new AbortController()
+      if (id !== undefined) inflight.set(id, controller)
+      enqueue(async () => {
+        try {
+          const response = await handleMcpMessage(opts, parsed, {
+            ctx: { signal: controller.signal, notify },
+          })
+          if (response !== undefined) write(response)
+        } finally {
+          if (id !== undefined) inflight.delete(id)
+        }
+      })
     }
   }
+  await chain // 输入结束 → 等在飞请求收尾
 }

@@ -138,3 +138,91 @@ describe('serveMcpStdio（NDJSON；stdout 只写 JSON）', () => {
     expect(parsed[2]?.id).toBe(2)
   })
 })
+
+/**
+ * 长任务的两条命脉（run_agent 这类调用可能跑几分钟）。
+ *
+ * **这一版修掉了一个真实设计错误**：第一版 stdio 循环是「读到一条就 `await` 一条」，
+ * 于是读循环卡在在飞任务上，`notifications/cancelled` 根本读不进来 → 取消形同虚设。
+ * 现在请求走串行队列、通知不排队，下面的用例就是钉这一点。
+ */
+describe('serveMcpStdio：取消 + 进度通知（请求排队，通知不排队）', () => {
+  /** 起一个受控的 server：`slow` 工具一直挂着，直到被 abort。 */
+  const slowServer = (onStart: () => void) => {
+    let reason: string | undefined
+    const opts: McpToolServerOptions = {
+      tools: [mkTool('slow', false)],
+      readOnlyOnly: false,
+      serverInfo: { name: 'daluo', version: '9.9.9' },
+      callTool: (_name, _args, ctx) =>
+        new Promise((resolve) => {
+          ctx.notify('notifications/message', { level: 'info', data: '⚙ slow 开跑' })
+          ctx.signal.addEventListener('abort', () => {
+            reason = String(ctx.signal.reason)
+            resolve({ content: '已被取消', isError: true })
+          })
+          onStart()
+        }),
+    }
+    return { opts, reasonOf: () => reason }
+  }
+
+  it('★ 在飞长任务能被 notifications/cancelled 中止（通知不被长任务挡住）', async () => {
+    let started!: () => void
+    const startedP = new Promise<void>((r) => { started = r })
+    const { opts, reasonOf } = slowServer(started)
+    const input = new Readable({ read() {} })
+    const chunks: string[] = []
+    const output = new Writable({ write(c, _e, cb) { chunks.push(String(c)); cb() } })
+
+    const done = serveMcpStdio(opts, input, output)
+    input.push(`${JSON.stringify(call('tools/call', { name: 'slow', arguments: {} }, 7))}\n`)
+    await startedP // 确保任务已在飞（取消必须在飞行中送达才有意义）
+    input.push(`${JSON.stringify(call('notifications/cancelled', { requestId: 7, reason: '用户按了停止' }, undefined))}\n`)
+    input.push(null)
+    await done
+
+    expect(reasonOf()).toBe('用户按了停止')
+    const parsed = chunks.join('').trim().split('\n').map((l) => JSON.parse(l) as {
+      id?: unknown
+      method?: string
+      params?: { level?: string; data?: unknown }
+      result?: { content?: { text?: string }[]; isError?: boolean }
+    })
+    // 进度通知：无 id 的 notifications/message（客户端忽略也无害）
+    expect(parsed.some((m) => m.method === 'notifications/message' && m.id === undefined)).toBe(true)
+    // 取消中继：也外发一条通知（不留空白等待）
+    expect(parsed.some((m) => m.method === 'notifications/message' && String(m.params?.data).includes('取消'))).toBe(true)
+    // 请求本身仍有一条 id=7 的响应（内容为取消后的结果）
+    const response = parsed.filter((m) => m.id === 7)
+    expect(response).toHaveLength(1)
+    expect(response[0]?.result?.isError).toBe(true)
+    expect(response[0]?.result?.content?.[0]?.text).toBe('已被取消')
+  })
+
+  it('单条请求抛错不阻断后续（队列不因异常中断）', async () => {
+    const opts: McpToolServerOptions = {
+      ...OPTS,
+      callTool: async (name) => {
+        if (name === 'grep') throw new Error('炸了')
+        return { content: `ran:${name}`, isError: false }
+      },
+    }
+    const input = Readable.from([
+      `${JSON.stringify(call('tools/call', { name: 'grep', arguments: {} }, 1))}\n`,
+      `${JSON.stringify(call('tools/call', { name: 'read_file', arguments: {} }, 2))}\n`,
+    ])
+    const chunks: string[] = []
+    const output = new Writable({ write(c, _e, cb) { chunks.push(String(c)); cb() } })
+    await serveMcpStdio(opts, input, output)
+
+    const parsed = chunks.join('').trim().split('\n').map((l) => JSON.parse(l) as {
+      id?: unknown
+      error?: { code: number }
+      result?: { content?: { text?: string }[] }
+    })
+    expect(parsed).toHaveLength(2)
+    expect(parsed[0]?.error?.code).toBe(-32603)
+    expect(parsed[1]?.result?.content?.[0]?.text).toBe('ran:read_file')
+  })
+})
