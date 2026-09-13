@@ -169,7 +169,7 @@
   - **审计建议原文**：「按真实使用频率排序补，不必对齐全表」→ 那判据必须是**频率证据**，否则「不补」是不可证伪的记档
   - **判据工具入库**：`scripts/tool-usage.ts`（只读，`--sessions <dir>` / `--json`）——从会话日志（append-only JSONL = 唯一真相）统计工具频率、错误分类、bash 能力信号，并打印样本构成（样本只能证「没用到」，不能单独证「以后用不到」）
   - **样本**：4 会话 / 4 条用户消息 / 300 次工具调用（双仓选型 + daluo 自审，均只读分析型）。频率：bash 130(43%) / read_file 56 / glob 45 / grep 34 / task_output 10 / 其余 25
-  - **六项对账**：`web_search` 维持不做（裸 HTTP 0 次、包检索 2 次 → 无需求；且无 provider 只能做成壳）、`notebook` 维持明确不做、`schedule/cron` 维持排低（且它是产品壳能力非会话内工具）、`REPL/run_code` 维持排低（实测仅 1 次）→ 以上四项**本就在册**；`worktree`、`ToolSearch` 两份清单都没收 → **补入册排低**（worktree 可由 bash 表达无新权限面；ToolSearch 触发条件=工具面显著增大或出现误选，实测 **0 次选错工具**）
+  - **六项对账**：`web_search` 维持不做第三方 provider（裸 HTTP 0 次、包检索 2 次 → 无需求；无 key 只能做成壳）——**决定（2026-09-13）：后续切官方模型**（服务端自带搜索）时按模式 2 接、`notebook` 维持明确不做、`schedule/cron` 维持排低（且它是产品壳能力非会话内工具）、`REPL/run_code` 维持排低（实测仅 1 次）→ 以上四项**本就在册**；`worktree`、`ToolSearch` 两份清单都没收 → **补入册排低**（worktree 可由 bash 表达无新权限面；ToolSearch 触发条件=工具面显著增大或出现误选，实测 **0 次选错工具**）
   - **证据反而指出两处真实缺口（这才是 B1 的真产出）**：①**`glob` 无法表达排除项** → 模型 4 次绕去 bash 手搓 `rg --files --glob !…` 全失败（rg 不在 bash PATH）→ 已加 `exclude`（多项）参数 + 3 条真实 rg 用例，**变异验证：不把 exclude 传给 rg → 2 条转红**（spec/grep-glob.md）；②**policy 对绝对路径 bash 拒绝过粗**（`cd /d/... && ls` 这类合法侦察被拒 6 次，模型改相对路径绕过）→ **记档未改**（要动逃逸判据，需单独设计 + 用例，不在 B1 范围）
   - **顺带挡住一个误判**：bash 占 43% 里 **83/130 是多命令检索流水线**（`echo` 标签 + `find|wc` + `git log` + `diff <(...)`），不是 grep/glob 能表达的单次检索 → bash 高占比是**任务形态**使然，不是工具缺项
 - [x] **修 bash 逃逸判据（B1 复核发现的真实缺口，2026-09-13）** — ✅ 已实现（spec/policy.md「逃逸判定重写」）
@@ -277,7 +277,7 @@
   - **文档可信度结论**：结构类论断高度可信（`BASE_DELAY_MS=500`/`32s`/`MAX_529_RETRIES=3`/`AUTOCOMPACT_BUFFER_TOKENS=13_000`/`COMPACTABLE_TOOLS` 8 项/`SPAWN_SESSIONS_DEFAULT=32` 等数百条精确命中）；但三类必须现查：①**行数系统性差 1**（个别差很多：`ink/` 目录 48 文件 → 实测 96）；②**把门控当默认**（90s 流看门狗、`UNATTENDED_RETRY`、时间触发微压缩、`auto` 权限模式、缓存微压缩 —— 全是 ant-only/实验开关）；③个别硬错（GrepTool 上限 100K → 实际 **20K**；清单字段 `outputStyle` → 实际 `outputStyles`；Hook 事件 20 种 → 实际 **27 种**，类型含 `function` → 实际只有 command/prompt/agent/http）
   - **第 08 章专项（Swarm vs daluo team，两边都经源码核实）**：daluo 强在可审计性（事件溯源）、任务回执与义务核验、席位/临时成员额度分离；claudecode 强在多后端执行（tmux/iTerm2/进程内）、**类型化控制消息 9 种**（daluo 只有内容消息、无类型子枚举）、**成员侧协商**（可拒绝解散给理由、`plan_mode_required`）、**统一的 7 变体任务状态**（daluo 四套独立）。daluo 的「运行中不许解散」（`TEAM_MEMBER_RUNNING`，须先 interrupt）与「peer 直接继承 Lead 的 askUser」都是**已处理的差异**，不是缺陷
   - **顺带修一处真缺陷（本轮唯一改动）**：`scripts/check-erasable.ts` 的 `ROOTS` 只有 `packages`，但 `package.json` 里 **8 条命令是 `node scripts/*.ts` 直跑**（build / verify:sd k / api:surface / tool:usage…），它们同样必须可擦除 → 在 scripts 里写 `enum` 这类 transform-only 语法**能过闸却会在运行时崩**。探针复现（`scripts/_probe-erasable.ts` 一个 enum 顺利通过）→ 修 `ROOTS = ['packages','scripts']` → 同一探针被拦下。**这正是本材料教的那条**：声明式约束必须有能真的失败的检查
-  - **搜索能力横向（8 家 + 实测）**：claudecode/codex/MiMo/dsh-deepseek/sirius 默认走**厂商服务端内建**（用户不要新 key，但按次计你的模型账单：claudecode `webSearchRequests: 0.01`、MiMo 免费额度+超量充值）；dsh 的 exa/perplexity 与 wave-agent 要走 **BYO 第三方 key**（dsh 注释原文「Empty → provider unavailable」）；wave-agent 与 pi **无内置搜索**。**daluo 实测：当前 endpoint `/models` 无搜索条目、内建 `web_search` 工具被静默忽略 → 模式 2 不成立，只能 BYO key**（真实使用证据为零）→ 维持不做，记档触发条件与形态
+  - **搜索能力横向（8 家 + 实测）**：claudecode/codex/MiMo/dsh-deepseek/sirius 默认走**厂商服务端内建**（用户不要新 key，但按次计你的模型账单：claudecode `webSearchRequests: 0.01`、MiMo 免费额度+超量充值）；dsh 的 exa/perplexity 与 wave-agent 要走 **BYO 第三方 key**（dsh 注释原文「Empty → provider unavailable」）；wave-agent 与 pi **无内置搜索**。**daluo 实测：当前 endpoint `/models` 无搜索条目、内建 `web_search` 工具被静默忽略 → 模式 2 不成立，只能 BYO key**（真实使用证据为零）→ **决定（2026-09-13）：不引第三方 provider；后续切官方模型**（服务端自带搜索）时按**模式 2** 接（复用已有 key、零新增依赖；形态见 spec/web-fetch.md 决策 1）
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
@@ -712,7 +712,7 @@
 - [x] **批2：进度+交互+网络** — `34d6ac5`（todo）+ `f2588f5`（ask_user_question）+ `4d980bf`（web_fetch）
   - todo：`todo/update` 事件（全量替换）+ fold 投影（compaction 不触碰）+ todo_write 工具 + TODO_PROMPT 指引
   - ask_user_question：askQuestion 通道（与权限 confirm 分离）+ 工具运行内装配（无通道=不注册）+ chat readline
-  - web_fetch：SSRF 防护（禁私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding）+ 工具内置；web_search 记档不做
+  - web_fetch：SSRF 防护（禁私网/元数据/IPv6 内嵌 v4/pin 直连防 rebinding）+ 工具内置；web_search 不引第三方 provider（切官方模型后按模式 2 接）
 - [x] **批3：编辑+会话检索** — `73d783c`（multiedit）+ `af135a6`（session_search）
   - multiedit：抽 edit-core.applyEdits 共享引擎；两阶段原子（任一 op 失败零写盘）；dispatch/policy 多 path 支持
   - session_search：扫 sessions/*.jsonl 抽 user/assistant 文本，复用 memory splitQueryTerms 打分；只读派生不建索引（实现选择，非红线——见 `spec/derived-index.md`）

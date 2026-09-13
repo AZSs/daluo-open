@@ -1,6 +1,6 @@
 # web_fetch：联网抓取 + SSRF 防护（工具对齐批次 2）
 
-> 状态：**accepted（已实现，typecheck 0 错 + 全量测试绿）**。参考 claudecode WebFetch / dsh & sirius-base web_fetch。web_search 记档不做（需搜索 provider，无 key 时建了只能自证是壳）。
+> 状态：**accepted（已实现，typecheck 0 错 + 全量测试绿）**。参考 claudecode WebFetch / dsh & sirius-base web_fetch。web_search **不引第三方 provider**（无 key 时建了只能自证是壳）；**后续切官方模型**（服务端自带搜索）时按模式 2 接。
 
 ## Problem Statement
 
@@ -8,7 +8,10 @@ agent 需要获取网页/接口内容（查文档、看远端 JSON）时没有�
 
 ## 关键决策
 
-### 1. web_search 不做（记档）
+### 1. web_search：不引第三方 provider（记档）
+
+**决定（2026-09-13）**：**不引第三方搜索 provider**——后续切到官方模型即可（其服务端自带搜索：如 MiMo 那样在 chat/completions 回 `annotations`，或支持 OpenAI Responses 的 `web_search` 内建工具）。**那时按「模式 2」接**：复用已有 LLM key、**零新增依赖**；形态=搜索只回 URL+片段、读取仍走 `web_fetch`（同一条 SSRF 闸门）、结果在完成契约里标为**非证据**、配了才注册、真机用例进 `test:smoke`。
+
 
 daluo 无搜索 provider/key。一个没有真实 provider 可验的搜索工具，测试只能对自造 demo 自证，交付的是壳——违背「要真跑」。触发场景 = 用户提供 provider（endpoint + key）时接；届时最小可插拔设计是 `DALUO_WEB_SEARCH_ENDPOINT/API_KEY` + zod 响应映射 `{results:[{title,url,snippet}]}`。
 
@@ -41,4 +44,4 @@ daluo 无搜索 provider/key。一个没有真实 provider 可验的搜索工具
 
 ## Out of Scope
 
-- web_search（待 provider）；robots.txt 尊重；缓存/限速；cookie/session 管理；PDF/二进制解析；JS 渲染页面（headless）。
+- web_search 的第三方 provider 路线（不引——见决策 1；官方模型自带搜索时按模式 2 接）；robots.txt 尊重；缓存/限速；cookie/session 管理；PDF/二进制解析；JS 渲染页面（headless）。
