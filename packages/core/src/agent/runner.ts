@@ -7,6 +7,8 @@ import { EventLog } from '../session/event-log.ts'
 import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
@@ -42,7 +44,9 @@ import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
-import { BASH, EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
+import { BASH, EDIT, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
+import { SUBAGENTS_DIR } from './async-agent.ts'
 import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
 export interface RunInput {
@@ -115,6 +119,13 @@ export interface RunInput {
   requireVerifiedCompletion?: boolean
   /** 验证命令模式覆盖（缺省 `DEFAULT_VERIFY_PATTERNS`）——项目自有验证命令（如 `make verify`）在此追加。 */
   verifyPatterns?: readonly RegExp[]
+  /**
+   * **独立验证**（spec/a2-plan-goal.md A2b-5 / 能力差距审计 B6，**缺省开启**）：改过非文档文件时，
+   * 除「跑过一条成功通过的验证命令」外，还要有 `verify_work` 的 `verified` 结论——验证者跑在独立
+   * 会话、只读 + shell 工具面、任务是证伪。**代价**：每个改文件的轮次会多一次子代理运行（预算内）。
+   * 传 `false` 只保留模式匹配级的验证核验（A2b-2）。需要 `enableSubagent` 才注册该工具。
+   */
+  requireIndependentVerification?: boolean
   /** 环境/工作区快照（动态 context 注入）：date 锚定 + cwd + gitStatus。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
@@ -304,6 +315,33 @@ export class AgentRunner {
       registry.register(subagentQueryTool)
       registry.register(subagentStopTool)
       registry.register(createSendMessageTool(runSubagent))
+      // 独立验证子代理（spec/a2-plan-goal.md A2b-5 / 能力差距审计 B6）：把「验证」从
+      // 命令模式匹配升级成**独立会话里的对抗性复检**。工具面收窄是硬要求——
+      // 验证者只拿只读工具 + shell（能读、能跑测试，**不能改产物**），否则「修好再报 verified」就是掩盖问题。
+      const verifierTools = (input.tools ?? []).filter((t) => t.readOnly || t.shell === true)
+      registry.register(createVerifyWorkTool({
+        runVerifier: async ({ claim, artifacts }) => {
+          const id = `verify-${randomUUID()}`
+          mkdirSync(SUBAGENTS_DIR, { recursive: true })
+          const logFile = join(SUBAGENTS_DIR, `${id}.jsonl`)
+          const result = await this.run({
+            prompt: buildVerifierPrompt({ claim, ...(artifacts ? { artifacts } : {}) }),
+            sessionId: id,
+            logFile,
+            budget: DEFAULT_SUBAGENT_BUDGET,
+            llm: input.llm,
+            decision: input.decision,
+            tools: verifierTools,
+            // 嵌套运行：完成声明由父运行负责；验证核验对验证者自身也生效（它改不动文件，故通常不触发）
+            requireGoalCompletion: false,
+            // 不继承 enableSubagent → 验证者拿不到 subagent/verify_work（天然防递归）
+            ...(input.env ? { env: input.env } : {}),
+            ...(input.signal ? { signal: input.signal } : {}),
+            ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+          })
+          return { reply: result.reply, logFile }
+        },
+      }))
     }
     if (input.enableWorkflow) {
       registry.register(createWorkflowTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
@@ -482,6 +520,13 @@ export class AgentRunner {
           mutationTools: [WRITE_FILE, EDIT, MULTIEDIT],
           bashTool: BASH,
           ...(input.verifyPatterns ? { patterns: input.verifyPatterns } : {}),
+          // A2b-5 / 审计 B6：改过文件还要有**独立验证**（verify_work → verified），不只是
+          // 「跑过一条看起来是测试的命令」。**只在工具真注册（enableSubagent）时才要求**——
+          // 不能要求 harness 提供不了的手段（缺工具的开着门只会把人拦死在门口）。
+          // 缺省开；requireIndependentVerification:false 关。
+          ...(input.enableSubagent && input.requireIndependentVerification !== false
+            ? { verifyTool: VERIFY_WORK, requireIndependent: true }
+            : {}),
         }
       : undefined
     // 非只读工具名（readOnly 元数据，单一来源是工具自身的声明）——动作 → 必须显式声明完成。
@@ -560,7 +605,7 @@ export class AgentRunner {
           ...(verificationTools ? { verification: verificationTools } : {}),
         })
       : undefined
-    const incompleteStop: RunStopReason | undefined = conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed)
+    const incompleteStop: RunStopReason | undefined = conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed || conditions.independentMissing)
       ? 'verification-missing'
       : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined
     const stopReason: RunStopReason | undefined = budgetStop ?? incompleteStop

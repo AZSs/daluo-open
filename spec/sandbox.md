@@ -1,6 +1,6 @@
 # Sandbox v1（macOS sandbox-exec 黑名单防破坏）
 
-> 状态：**accepted（已实现，typecheck 0 错 + sandbox 3 用例全绿 + 真实 sandbox 冒烟通过）**。policy（cwd/禁命令）只做「策略层」（决策允许与否），本 spec 做「隔离层」（执行怎么受限）——两层正交。
+> 状态：**accepted（已实现，typecheck 0 错 + sandbox 用例全绿）**。**平台限定（2026-09-13 补正）**：真实 sandbox 冒烟只在 **macOS（sandbox-exec/seatbelt）** 跑过；Linux `bwrap` 分支目前只有**纯函数单测**（真跑需 Linux 环境，见演进节与 Testing）；Windows/无沙箱平台（`platformSandboxKind() === 'none'`）**没有 OS 级强制隔离**，只有 policy 层——且该平台的回落 shell 必须走 `defaultShell()`（曾硬编码 `/bin/bash` 导致每条 bash 都 ENOENT，2026-09-13 修）。policy（cwd/禁命令）只做「策略层」（决策允许与否），本 spec 做「隔离层」（执行怎么受限）——两层正交。
 > 威胁模型：**防本地破坏**（防 agent 误写系统区/用户目录、误发外联）——非「防恶意代码在 workspace 内任意行为」。
 > 平台：**macOS sandbox-exec（seatbelt）**。实测：禁网 ✓、禁写破坏面 ✓、读正常 ✓、白名单精确复杂（bash 依赖枚举）故 v1 用黑名单。
 

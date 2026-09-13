@@ -25,7 +25,7 @@ import {
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT } from './system-prompt.ts'
 
 export interface RequestStepConfig {
   /**
@@ -84,12 +84,14 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       const hasSkill = toolsList.some((t) => t.capability === 'skill')
       // team 行为指引（spec/agent-team.md 主动引导）：装配 team capability 时追加
       const hasTeam = toolsList.some((t) => t.capability === 'team')
+      // 独立验证指引（spec/a2-plan-goal.md A2b-5）：装配 verify_work 时追加
+      const hasVerify = toolsList.some((t) => t.capability === 'verify')
       // 组装静态 system（core + 环境节 + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search/skill/team）；
       // 会话级指令不进 system（前缀字节稳定）。env 只放会话内不变项（cwd/platform/model/是否 git）；
       // date 会变 → 仍走动态 context 块。hasTool 让「工具选择偏好」按实际在场工具渲染（对齐 dsh）。
       const systemContent = assembleSystemPrompt({
         memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent,
-        workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam,
+        workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
         hasTool: (name: string) => toolsList.some((t) => t.name === name),
         env: {
           ...(ctx.workspace?.cwd ? { cwd: ctx.workspace.cwd } : {}),

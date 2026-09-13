@@ -115,7 +115,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 **参考实读**（同样是「harness 不够完善」的证据，不是照抄对象）：dsh 的完成门禁是**权威**门禁（`authority.ts:111-118`）——只查「谁在什么轮次声明完成」，不查「你验证了吗」；claudecode 把验证做成**特性开关 + 提示词契约**（`tools/AgentTool/built-in/verificationAgent.ts:134-151` 的独立验证子代理，`constants/prompts.ts:211,391-394` 的 "verify it actually works"，特征 `VERIFICATION_AGENT` 未开则不生效）。两家都**没有**内置的「没验证就不许结束」硬闸——daluo 补齐它。
 
 **刻意不做 / 诚实边界（v1）**：
-- **不做命令语义理解**：按模式识别，不判断「这条测试是否真的覆盖了改动」。真·独立核验（起一个验证子代理来对抗性复检，即 claudecode 的 VERIFICATION_AGENT 形态）是**后续强化项**，本版不假装做到了。
+- ~~不做命令语义理解：真·独立核验是后续强化项~~ → **已由 A2b-5 补上**（`verify_work` 独立验证子代理）。本节的模式匹配仍是**第一层**（廉价、每次都跑），独立验证是**第二层**（重、按需/按契约触发）。
 - **配置/数据类改动同样要求验证**（如 `.env`/`.json`）——合法路径是跑一条能证明它有效的命令（回读/解析/构建）；这会有提醒成本，是「广覆盖优先于零打扰」的有意取舍。收窄或放宽用 `verifyPatterns` / `requireVerifiedCompletion`。
 
 #### A2b-3 结论变更（2026-09-13）——契约不能再被「不创建目标」绕过（用户决策）
@@ -156,6 +156,23 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 - **与 A2b-2 的分工**：A2b-2 管「改过文件却没验证」；A2b-4 管「**没改文件也要交付结论**、却在结论里自认没验证」——正是那轮分析的情形（写 `.md` 报告，文档豁免可执行验证，于是「build 未实测」被放过）。
 - **诚实边界**：文字模式识别与验证命令模式识别同属**启发式**（可配置，非语义理解）；「确实跑不了」的正当性由模型写明原因承担，harness 只负责不让它**默默**过去。测试 7 例单测 + 3 例 E2E；变异验证：关掉该判据 → 5 条转红。
+
+#### A2b-5 结论（2026-09-13）——独立验证子代理 `verify_work`（把「跑过一条命令」升级成「独立复检」）
+
+**为什么**：A2b-2 的验证核验是**启发式**——按命令模式判断「跑过一条看起来是测试的命令且成功」。它判断不了「这条测试是否真的覆盖了改动」（能力差距审计 B6 点名此条；A2b-2 自己也在诚实边界里记着这是后续强化项）。claudecode 的对应物是**独立验证代理**（`tools/AgentTool/built-in/verificationAgent.ts:134-151`，特性开关）；dsh 无等价物。
+
+**形态**（`agent/tools/verify.ts`）：`verify_work(claim, artifacts?)` 起一个**独立会话**的验证者：
+| 要点 | 取值 | 理由 |
+|---|---|---|
+| 会话 | 自己的 session/log（`SUBAGENTS_DIR/verify-<uuid>.jsonl`） | 同一上下文里「复核」等于自己查自己（与议会「换模型才扩大覆盖面」同源） |
+| 工具面 | **只读工具 + shell**（`readOnly \|\| shell`） | 验证者要能读、能跑测试，但**不能改产物**——否则「修好再报 verified」就是掩盖问题 |
+| 任务 | **证伪**（对抗性），不是附和 | 提示词写明：优先证明它是错的；不得在没有证据时写 verified |
+| 判定 | 三值 `verified / falsified / inconclusive`，**严格解析 `VERDICT` 行** | 认不出即 `inconclusive`——绝不默认通过（与议会「不存在 merged」同构） |
+| 递归 | 验证者不继承 `enableSubagent` | 拿不到 subagent/verify_work（天然防递归） |
+
+**接进完成契约**（`unverifiedClaimed` 之后的第五条判据 `independentMissing`）：**改过非文档文件**时，除「跑过一条成功通过的验证命令」外，还要有 `verify_work` 的 `verified` 结论（且必须是**最后一次改动之后**的结论）。**只在工具真注册（`enableSubagent`）时才要求**——不要求 harness 提供不了的手段。缺省开，`RunInput.requireIndependentVerification: false` 关（代价：每个改文件的轮次多一次子代理运行，受成员预算约束）。
+
+**测试**：`verify-tool.test.ts` 14 例（严格解析 / 认不出即 inconclusive / falsified 是结果不是错误 / 非法输入不启动验证者 / 抛错成 error / 渲染判定行）+ `completion-guard.test.ts` 5 例（改动前后的结论时效、未注入不判、自验证通过但缺独立验证、step 放行/提醒）+ 2 例 E2E（改文件 → 自验证 → 缺独立验证被拦 → `verify_work` verified 后放行）。**变异验证**：关掉 `independentMissing` → 2 条转红。
 
 ### 3. 不做（Out of Scope v1）
 

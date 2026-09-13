@@ -196,17 +196,21 @@ describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { content: '改好了' }, // 未验证、未声明 → 应被拦
       { toolCalls: [call('c2', 'bash', { command: 'npx vitest run' })] },
-      { toolCalls: [call('c3', 'goal', { operation: 'update', status: 'completed' })] },
-      { content: '完成：a.ts 已改，验证通过（3 passed 0 failed）' },
+      // A2b-5：改过文件还要**独立验证**（verify_work → verified）；验证者是自己一个会话
+      { toolCalls: [call('c3', 'verify_work', { claim: 'a.ts 的改动已实现且 npx vitest run 全绿' })] },
+      { content: 'VERDICT: verified 证据：独立跑过测试 → 全绿' },
+      { toolCalls: [call('c4', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '完成：a.ts 已改，验证通过（3 passed 0 failed）+ 独立验证 verified' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
       prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
+      enableSubagent: true, // CLI 缺省：verify_work 随 subagent 能力注册（A2b-5 的门只在有手段时才开）
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(5) // 改动 / 敷衍文本 / 验证 / 声明 / 汇报
-    expect(result.stopReason).toBeUndefined() // 验证 + 声明都齐 → 正常结束
-    expect(result.reply).toBe('完成：a.ts 已改，验证通过（3 passed 0 failed）')
+    expect(fetchMock).toHaveBeenCalledTimes(7) // 改动 / 敷衍 / 验证 / 独立验证 / 验证者判定 / 声明 / 汇报
+    expect(result.stopReason).toBeUndefined() // 验证 + 独立验证 + 声明都齐 → 正常结束
+    expect(result.reply).toBe('完成：a.ts 已改，验证通过（3 passed 0 failed）+ 独立验证 verified')
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(1)
     const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
@@ -222,18 +226,21 @@ describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { toolCalls: [call('c2', 'bash', { command: 'npm test' })] },
-      { content: '都绿了，收工' }, // 验证过但没声明 → 仍被拦
-      { toolCalls: [call('c3', 'goal', { operation: 'update', status: 'completed' })] },
-      { content: '完成：a.ts 已改并验证' },
+      { content: '都绿了，收工' }, // 只是自验证、且没声明 → 被拦（独立验证缺失 + 声明缺失）
+      { toolCalls: [call('c3', 'verify_work', { claim: 'a.ts 已改并 npm test 全绿' })] },
+      { content: 'VERDICT: verified 证据：独立跑过测试 → 全绿' },
+      { toolCalls: [call('c4', 'goal', { operation: 'update', status: 'completed' })] },
+      { content: '完成：a.ts 已改并验证（含独立验证 verified）' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
       prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
+      enableSubagent: true, // CLI 缺省：verify_work 随 subagent 能力注册（A2b-5 的门只在有手段时才开）
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock).toHaveBeenCalledTimes(7)
     expect(result.stopReason).toBeUndefined()
-    expect(result.reply).toBe('完成：a.ts 已改并验证')
+    expect(result.reply).toBe('完成：a.ts 已改并验证（含独立验证 verified）')
     const log = await EventLog.restore(logFile)
     // 目标由 harness 从本轮 prompt 代建（模型没 create goal，契约照样生效）
     expect(log.state.goal).toMatchObject({ status: 'completed', objective: '把 a.ts 改一下' })
