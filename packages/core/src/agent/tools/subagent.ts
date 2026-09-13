@@ -36,13 +36,13 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
     readOnly: false,
     capability: 'subagent', // 装配 subagent 行为指引（SUBAGENT_PROMPT，spec/a3-subagent.md 主动引导）
     description:
-      '派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案；长任务子代理用 run_in_background 异步（spawn 后 subagent_query 查结果）。',
+      '派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案；长任务子代理用 run_in_background 异步（spawn 后用 task_list task=subagent:<id> 查结果）。',
     parameters: {
       type: 'object',
       properties: {
         task: { type: 'string', description: '子代理要完成的任务（独立 agent 目标）' },
         tools: { type: 'array', items: { type: 'string' }, description: '子代理可用工具名子集（缺省全部）' },
-        run_in_background: { type: 'boolean', description: '异步运行：立即返回 agentId，不阻塞；用 subagent_query 查结果、subagent_stop 停止' },
+        run_in_background: { type: 'boolean', description: '异步运行：立即返回 agentId，不阻塞；用 task_list task=subagent:<agentId> 查结果、subagent_stop 停止' },
       },
       required: ['task'],
     },
@@ -71,7 +71,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
             return { status: 'failed' as const, reply: error instanceof Error ? error.message : String(error) }
           }
         }, subagentId) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）
-        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（subagent_query ${subagentId} 查结果 / subagent_stop ${subagentId} 停止 / subagent_send ${subagentId} 续写）` }
+        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（task_list task=subagent:${subagentId} 查结果 / subagent_stop ${subagentId} 停止 / subagent_send ${subagentId} 续写）` }
       }
 
       try {

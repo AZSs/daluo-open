@@ -193,6 +193,14 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **真跑验收（B/A 落地后的手感）：挖出两个真 bug** — 2026-09-13，真 endpoint（deepseek-flash）
+  - **Run 1（A：`task_list`）**：模型**自然用起来了** —— 先 `task_list` 列（拿到 `[bash:task-1] 运行中`），再 `task_list task=bash:task-1` 看明细（`[task-1] 已完成 exit 0` + `BGDONE`），最后正常声明完成。归一形态在真模型下可用 ✓
+    - **发现①（已修）**：bash 工具的后台回执与参数描述、子代理/团队的 6 处描述**仍在教模型用已删的 `member_result`/`subagent_query`/`task_output`**（共 11 处）——模型照着调会得「未注册工具」。根因：我第一遍 sweep 被 `head` 截断漏看 → 已全修，并加**源码级残留闸**（`packages/*/src` 非注释处出现这三个名字即红；变异验证：改回一处 → 转红）
+  - **Run 2（B：拒绝熔断，探针设计失误）**：我选了 `echo`/`pwd`/`ls`——三个都在 `SAFE_READONLY_PROGRAMS` 白名单里，workspace 档下照样自动放行 → 0 拒绝。**阴性结果也有价值**：合法会话零打扰（0 次 `[system 纠正]`、goal 正常声明完成）✓
+  - **Run 3（同探针仍 0 拒绝，挖出真 bug）**：`mkdir`/`curl`/`git` 也被放行 → 顺着查发现 **`DALUO_PROFILE` 被静默忽略**：`setupSession` 把 `resolveLlmEnv()` 的产物（**只有 5 个 LLM 键**）当成整个运行时 `env`，于是 `DALUO_PROFILE=workspace daluo run …` 实际跑在缺省的 `danger-full` 上——**安全档位形同虚设**；项目 `.env` 里的非 LLM 配置同样失效（`trust.ts` 明写 `.env` 可设 `DALUO_PROFILE`）
+    - **修法**：`env = { ...项目 .env, ...process.env, ...llmEnv, ...input.env }`（优先级：项目 .env < process.env < 凭证链 < 显式注入）
+    - **回归测试**：3 条（process.env 生效 / 项目 .env 生效 / 优先级），**变异验证**：退回旧合并 → 2 条红
+  - **顺带发现（未修，属既有取舍）**：`bashAutoApprove` 白名单只看**程序名**，所以 `echo x > file` 这类「白名单程序 + 重定向写」在 workspace 档下也自动放行（无沙箱时尤其明显）。这是既有行为、不在本轮范围，记此备查
 - [x] **A · 归一查询入口：`task_list`（模型面）** — ✅ 已实现（2026-09-13，`agent/tools/task-list.ts`，spec/tool-registry.md「归一查询」）
   - **决定**：用户选**直接归一**（不是「加汇总工具 + 保留旧的」）
   - **归一掉**：`task_output` / `subagent_query` / `member_result` 三个查询工具（含各自的状态文案映射）→ 一个 `task_list`：无参=列全部三类（运行中在前，`[kind:id] 状态 · 摘要`）；带 `task=<kind>:<id>`=明细（bash 全量输出 / 子代理与成员最终 reply）

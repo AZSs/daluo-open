@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -117,6 +117,52 @@ describe('setupSession 装配（G4 防再犯）', () => {
     expect(s.profile).toBe('read-only')
     s.escalation!.escalate('workspace') // 运行时升级
     expect(s.getProfile()).toBe('workspace') // policy 消费的 getProfile 反映新档
+    await s.assembly.close()
+    await s.decision.fiber.dispose()
+  })
+})
+
+/**
+ * **运行时环境 != LLM 环境**（2026-09-13 真跑发现）。
+ *
+ * 此前 `setupSession` 把 `resolveLlmEnv()` 的产物（**只有 5 个 LLM 键**）当成整个 `env`，
+ * 于是 `DALUO_PROFILE` 等非 LLM 配置被静默丢弃：`DALUO_PROFILE=workspace daluo run ...`
+ * 实际仍跑在缺省的 `danger-full` 上——**安全档位形同虚设**（真跑时我据此以为拒绝熔断坏了：
+ * 三次探针都没触发拒绝，查了半天才发现是档位没生效）。项目 `.env` 里的非 LLM 配置同样失效，
+ * 而 `trust.ts` 明写「项目 `.env` 可设 `DALUO_PROFILE` 等配置」。
+ */
+describe('运行时环境：process.env 与项目 .env 的非 LLM 配置必须生效', () => {
+  const original = process.env.DALUO_PROFILE
+  afterEach(() => {
+    if (original === undefined) delete process.env.DALUO_PROFILE
+    else process.env.DALUO_PROFILE = original
+  })
+
+  it('★ process.env.DALUO_PROFILE 生效（此前被忽略 → 仍是最宽的 danger-full）', async () => {
+    process.env.DALUO_PROFILE = 'workspace'
+    const cwd = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: cwd })
+    expect(s.profile).toBe('workspace')
+    await s.assembly.close()
+    await s.decision.fiber.dispose()
+  })
+
+  it('★ 项目 .env 里的非 LLM 配置生效', async () => {
+    delete process.env.DALUO_PROFILE
+    const cwd = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_PROFILE=read-only\n', 'utf8')
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: cwd })
+    expect(s.profile).toBe('read-only')
+    await s.assembly.close()
+    await s.decision.fiber.dispose()
+  })
+
+  it('优先级：input.env > process.env > 项目 .env', async () => {
+    process.env.DALUO_PROFILE = 'workspace'
+    const cwd = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_PROFILE=read-only\n', 'utf8')
+    const s = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'danger-full' }, sessionId: 's1', configHome: cwd })
+    expect(s.profile).toBe('danger-full')
     await s.assembly.close()
     await s.decision.fiber.dispose()
   })

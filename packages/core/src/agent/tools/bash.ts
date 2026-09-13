@@ -37,7 +37,7 @@ export const bashTool: Tool = {
       command: { type: 'string', description: '要执行的 shell 命令' },
       timeoutMs: { type: 'number', description: `超时毫秒（默认 ${BASH_DEFAULT_TIMEOUT_MS / 1000}s，上限 ${BASH_MAX_TIMEOUT_MS / 1000}s）`, minimum: 100, maximum: BASH_MAX_TIMEOUT_MS },
       cwd: { type: 'string', description: '执行目录（默认进程 cwd；policy 可注入工作目录）' },
-      run_in_background: { type: 'boolean', description: '后台运行（不阻塞，立即返回 taskId；用 task_output 查输出、task_stop 停止）' },
+      run_in_background: { type: 'boolean', description: '后台运行（不阻塞，立即返回 taskId；用 task_list task=bash:<taskId> 查输出、task_stop 停止）' },
     },
     required: ['command'],
   },
@@ -57,7 +57,7 @@ export const bashTool: Tool = {
         ...(cwd ? { cwd } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
       })
-      return { kind: 'success', output: `已启动后台任务 ${taskId}：${command}（task_output ${taskId} 查输出 / task_stop ${taskId} 停止）` }
+      return { kind: 'success', output: `已启动后台任务 ${taskId}：${command}（task_list task=bash:${taskId} 查输出 / task_stop ${taskId} 停止）` }
     }
 
     let profilePath: string | undefined

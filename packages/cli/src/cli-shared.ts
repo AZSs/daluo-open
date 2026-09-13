@@ -156,7 +156,17 @@ export async function setupSession(input: {
     processEnv: { ...process.env, ...input.env },
     ...(input.configHome ? { configHome: input.configHome } : {}),
   })
-  const env: Record<string, string | undefined> = { ...llmEnv, ...input.env }
+  // **运行时环境 ≠ LLM 环境**（2026-09-13 真跑发现）：此前 env 只取 resolveLlmEnv 的产物
+  // （它只返回 5 个 LLM 键），于是 `DALUO_PROFILE` 等**非 LLM 配置被静默丢弃**——
+  // `DALUO_PROFILE=workspace daluo run …` 实际仍跑在缺省的 danger-full 上（安全档位形同虚设），
+  // 项目 `.env` 里的非 LLM 配置同样失效（而 trust.ts 明写「项目 .env 可设 DALUO_PROFILE 等配置」）。
+  // 优先级：项目 .env < process.env < 凭证链结果 < 调用方显式注入。
+  const env: Record<string, string | undefined> = {
+    ...loadDotEnv(join(cwd, '.env')),
+    ...process.env,
+    ...llmEnv,
+    ...input.env,
+  }
   const config = loadLlmConfig(env)
   const llm = new LlmClient(config)
   const decision = new Context()
