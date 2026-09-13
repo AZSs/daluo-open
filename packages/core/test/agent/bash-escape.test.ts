@@ -1,0 +1,135 @@
+import { join, resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+import { inspectBashEscape, isWithinDir } from '../../src/agent/bash-escape.ts'
+
+/**
+ * bash 逃逸判定（spec/policy.md）：旧实现是 `command.includes('cd /')` 子串——两个方向都错
+ * （拒 cwd 内合法绝对路径；漏 `cd ..`/`cd ~`/绝对路径参数）。本文件把「看得懂的写法」逐条钉住。
+ *
+ * 期望值分三类，与实现的三个 verdict 一一对应：
+ * - allow：解析后仍在 cwd 内（含 cwd 内绝对路径、没跑出去的 `..`）；
+ * - deny：明确在 cwd 外；
+ * - ask：静态判不了（变量/命令替换/`cd -`）——**不静默放行**。
+ */
+
+const cwd = resolve('/home/user/work')
+const inCwd = (...p: string[]): string => join(cwd, ...p)
+
+describe('isWithinDir', () => {
+  it('cwd 自身 / 子路径在内；家长路径在外；跨盘符在外', () => {
+    expect(isWithinDir(cwd, cwd)).toBe(true)
+    expect(isWithinDir(cwd, inCwd('a', 'b'))).toBe(true)
+    expect(isWithinDir(cwd, '..')).toBe(false)
+    expect(isWithinDir(cwd, inCwd('..', 'sibling'))).toBe(false)
+  })
+
+  it('名为 `..foo` 的同级目录**在内**（不被 `..` 前缀误判）', () => {
+    expect(isWithinDir(cwd, inCwd('..foo'))).toBe(true)
+  })
+
+  it.skipIf(process.platform !== 'win32')('Windows：跨盘符判外（relative 返回绝对路径）', () => {
+    expect(isWithinDir(cwd, 'Z:\\other')).toBe(false)
+  })
+})
+
+describe('inspectBashEscape：allow（cwd 内）', () => {
+  const cases: [string, string][] = [
+    ['普通命令', 'echo hi'],
+    ['相对子目录', 'cd sub && ls'],
+    ['带 ./ 的相对路径', 'cd ./sub'],
+    ['含 .. 但没跑出去', 'cd a/../b'],
+    ['cd 后接链式命令', 'cd apps/spec-server && grep -rn nasl src | head -20'],
+  ]
+  for (const [name, command] of cases) {
+    it(`${name}：${command}`, () => {
+      expect(inspectBashEscape(command, cwd).kind).toBe('ok')
+    })
+  }
+
+  it('★ cwd 内的**绝对路径** → ok（真实日志里这类被旧规则拒了 6 次）', () => {
+    expect(inspectBashEscape(`cd ${cwd} && ls -la`, cwd).kind).toBe('ok')
+    expect(inspectBashEscape(`cd ${inCwd('sub')} && ls`, cwd).kind).toBe('ok')
+  })
+
+  it('引号里的 cd 文本不算调用（旧子串规则会误拒 grep 这类命令）', () => {
+    expect(inspectBashEscape('echo "cd /tmp"', cwd).kind).toBe('ok')
+    expect(inspectBashEscape('grep -n "cd /tmp" file.txt', cwd).kind).toBe('ok')
+    expect(inspectBashEscape("git commit -m 'cd /etc'", cwd).kind).toBe('ok')
+  })
+
+  it('子 shell 里 cd 到 cwd 内 → ok；`find .)` 这种尾括号不误判', () => {
+    expect(inspectBashEscape('(cd sub && ls)', cwd).kind).toBe('ok')
+    expect(inspectBashEscape('find .)', cwd).kind).toBe('ok')
+  })
+})
+
+describe('inspectBashEscape：deny（明确在 cwd 外）', () => {
+  const cases: [string, string][] = [
+    ['绝对路径出去', 'cd /tmp && ls'],
+    ['相对路径上去一层', 'cd .. && ls'],
+    ['上去三层', 'cd ../../.. && ls'],
+    ['家目录', 'cd ~ && ls'],
+    ['家目录子路径', 'cd ~/other && ls'],
+    ['cd 无参数（= 家目录）', 'cd'],
+    ['引号包起来的 ..', 'cd ".."'],
+    ['单引号包起来的 ..', "cd '..'"],
+    ['分号前的赋值不影响判定', 'F=/tmp; cd /tmp && ls'],
+    ['子 shell 里逃逸', '(cd /tmp && ls)'],
+    ['绝对路径带尾括号（子 shell 尾段）', 'cd /tmp)'],
+    ['pushd 同样判', 'pushd /tmp'],
+    ['程序本身是 cwd 外绝对路径', '/tmp/x.sh'],
+    ['sudo + 绝对路径程序', 'sudo /tmp/x.sh'],
+    ['.. 走一半再出去', 'cd sub/../../..'],
+  ]
+  for (const [name, command] of cases) {
+    it(`${name}：${command}`, () => {
+      const verdict = inspectBashEscape(command, cwd)
+      expect(verdict.kind, command).toBe('escape')
+    })
+  }
+
+  it.skipIf(process.platform !== 'win32')('Windows：cd C:\\Windows → escape', () => {
+    expect(inspectBashEscape('cd C:\\Windows && dir', cwd).kind).toBe('escape')
+  })
+})
+
+describe('inspectBashEscape：ask（静态判不了 → 不静默放行）', () => {
+  const cases: [string, string][] = [
+    ['变量展开', 'cd $DIR && ls'],
+    ['花括号变量', 'cd ${DIR} && ls'],
+    ['命令替换', 'cd $(pwd)/sub'],
+    ['反引号', 'cd `pwd`'],
+    ['cd -（上一个目录）', 'cd - && ls'],
+  ]
+  for (const [name, command] of cases) {
+    it(`${name}：${command}`, () => {
+      expect(inspectBashEscape(command, cwd).kind).toBe('ambiguous')
+    })
+  }
+
+  it('说明文字如实带出目标（命令替换的括号不被吞掉）', () => {
+    const verdict = inspectBashEscape('cd $(pwd)', cwd)
+    expect(verdict.kind === 'ambiguous' && verdict.detail).toContain('$(pwd)')
+  })
+})
+
+/**
+ * 残余（**不改，如实记档**）：字符串静态分析不可能穷尽 shell 语义，这几条判不出来 ——
+ * 真边界是 OS 沙箱（darwin/linux）与 profile gate，不是本模块。写进用例是为了**锁住这个认知**：
+ * 谁哪天以为「逃逸已完备」，改这几条期望值就会红，从而被迫先读 spec 里的残余声明。
+ */
+describe('inspectBashEscape：已知残余（判不出来，不是忘了）', () => {
+  it('bash -c 里包一层', () => {
+    expect(inspectBashEscape('bash -c "cd /tmp && ls"', cwd).kind).toBe('ok')
+  })
+
+  it('重定向写到 cwd 外', () => {
+    expect(inspectBashEscape('echo x > /tmp/out.txt', cwd).kind).toBe('ok')
+  })
+
+  it('绝对路径**参数**读 cwd 外（cd 之外的位置）', () => {
+    expect(inspectBashEscape('cat /etc/passwd', cwd).kind).toBe('ok')
+    expect(inspectBashEscape('ls ../../../', cwd).kind).toBe('ok')
+  })
+})

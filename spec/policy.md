@@ -41,7 +41,7 @@ createPolicy({ cwd, forbiddenCommands }): (call) => PendingToolCall
 
 - **cwd 白名单**：read_file / write_file / bash 的路径/命令作用域必须在 `cwd` 内。路径逃逸（`../`、绝对路径出 cwd）→ 拒绝。
   - read_file/write_file：解析 path 的绝对路径，须在 `cwd` 内（resolve 判定，防 `../` 逃逸）。**放行时把相对 path 重写为 cwd 内绝对路径**——工具执行不再按进程 cwd 解析，与白名单判定一致（自审补：原放行原样相对串，config.cwd≠进程 cwd 时偏离）。
-  - bash：无法静态知道命令读写哪，策略上 bash 命令必须**在 cwd 下执行**——bash 工具加 `cwd` 执行选项（execFile cwd），policy 校验 command 不含路径逃逸命令（`cd /`、绝对路径前缀）则放行，主要靠禁命令表兜底危险操作。
+  - bash：无法静态知道命令读写哪，策略上 bash 命令必须**在 cwd 下执行**——bash 工具加 `cwd` 执行选项（execFile cwd），policy 校验 command 的目录目标是否跑到 cwd 外（2026-09-13 起为解析型判定，见下「逃逸判定重写」；此前是 `cd /` 子串），主要靠禁命令表兜底危险操作。
 - **bash 禁命令**：command 匹配 `forbiddenCommands`（默认 `rm -rf /`、`mkfs`、`dd if=`、`shutdown`、`:(){:|:&};:` fork 炸弹等）→ 拒绝。子串/正则匹配。
 
 ### 3. 挂载形态
@@ -91,4 +91,22 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
   **`DEFAULT_FORBIDDEN_RULES` 在 `createPolicy` 内部恒生效**（deny 优先于自定义 `bashRules`，后者追加在默认规则后）——
   调用方不传 `bashRules` 也默认受程序规则保护，消除子串绕过。
 - cd/绝对路径逃逸仍为 deny 兜底（deny 优先于 DSL）。
+- **逃逸判定重写（2026-09-13，证据驱动）**：旧实现是**子串**——`command.includes('cd /') || /^(?:sudo\s+)?\//`。
+  它两个方向都错：①**误拒** cwd 内的合法绝对路径（真实会话日志里 `cd /d/DesktopProjects/Nodejs && ls`
+  被拒 **6 次**，模型只好改成相对写法绕过）；②**漏判**它名字里写的逃逸——`cd ..`、`cd ~`、
+  `cat /etc/passwd`、`ls ../../../` 在默认 danger-full 档下全是 ALLOW（`cd /` 子串只命中「cd + 斜杠」一种写法）。
+  即：**成本（摩擦）真实存在，宣称的保护基本不存在**。故改为解析型判定（`agent/bash-escape.ts`）：
+  - 按控制符（`&&`/`||`/`;`/`|`/换行）切段（引号内不切），段内分词取 `cd`/`pushd` 的**目标**与程序；
+  - 目标是绝对路径 / 含 `..` / 家目录 → `resolve` 后与 cwd 比对：**在内 → 放行**（含 `a/../b` 这种没跑出去的），
+    **在外 → deny**（拒因带出解析后的目标与 cwd，让负反馈可行动）；
+  - `cd` 无参数（= 家目录）/ `~` → deny；程序本身是 cwd 外绝对路径 → deny；
+  - 静态判不了（`$VAR`、`$(...)`、反引号、`cd -`）→ **ask**（非静默放行）；判不了就说不判不了。
+  - 顺带修掉一处误判：引号里的文本不再算调用（`grep -n "cd /tmp" file` 此前会被误拒）。
+  - **这不是安全边界，也不冒充**（与 plan 模式护栏同一调子）：字符串静态分析**不可能**穷尽 shell 语义，
+    残余如实记档并有对应用例锁住认知——`bash -c "cd /tmp"`、`echo x > /tmp/f`（重定向写到外）、
+    `cat /etc/passwd`（绝对路径**参数**读外）都判不出来。真边界是 OS 沙箱（darwin seatbelt / linux bwrap）
+    与 profile gate；**Windows 没有 OS 沙箱**（A1 的修法另立，不靠字符串假装）。
+  - 证据与用例：`bash-escape.test.ts`（36 例，含「已知残余」组：谁以为逃逸已完备，改期望值就会红）、
+    `policy.test.ts` 4 例（cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask / 拒因含目标与 cwd）；
+    **变异验证**：让判定恒返回 ok → 26 条转红。
 - 路径工具并入 EDIT（read/write/edit 统一路径门 + read-only 降 ask）。

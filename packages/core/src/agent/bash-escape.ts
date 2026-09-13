@@ -1,0 +1,181 @@
+/**
+ * bash 逃逸判定（spec/policy.md）：把「这条 bash 命令会不会跑到工作目录外面」从**子串启发式**
+ * 升级为**解析 cd 目标 + 解析后比对**。
+ *
+ * **为什么必须换掉旧实现**（旧：`command.includes('cd /') || /^(?:sudo\s+)?\//`）：
+ * 真实会话日志（`npm run tool:usage`）里它 **6 次拒绝合法命令**——`cd /d/DesktopProjects/Nodejs && ls`
+ * 是 cwd 内的绝对路径，被当成逃逸；而它名字里写的逃逸**基本没拦住**：`cd ..`、`cd ~`、
+ * `cat /etc/passwd`、`ls ../../../` 在默认 danger-full 档下全是 ALLOW（`cd /` 子串命中的只是
+ * 「cd + 斜杠」这一种写法）。也就是说这条规则**两个方向都错**——修它是纠错，不是放宽。
+ *
+ * **判定语义**（静态可判的才判，判不了就如实说判不了）：
+ * - `ok`：cd/pushd 目标解析后仍在 cwd 内（含 cwd 内绝对路径、`a/../b` 这类**没跑出去**的 `..`）；
+ * - `escape`：明确在 cwd 外（绝对路径 / 家目录 / `..` 跑出去 / 程序本身是 cwd 外的绝对路径）；
+ * - `ambiguous`：目标含变量展开、命令替换或 `cd -`，静态不可知 → 交调用方 ask（**不静默放行**）。
+ *
+ * **这不是安全边界，也不冒充**（与 spec/policy.md 的既有定调一致）：字符串静态分析**不可能**穷尽
+ * shell 语义——`bash -c "cd /tmp"`、`x=/tmp; cd $x`、`echo x > /etc/f` 都判不出来，故本模块
+ * 只保证「看得懂的写法判得准」，真边界仍是 OS 沙箱（darwin seatbelt / linux bwrap；Windows 没有）。
+ * 把判不出的情形写成 ask/放行并**在 spec 里明说残余**，好过假装完备。
+ */
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+
+/** 逃逸判定结果（与 policy 的 PreExecuteOutcome 词汇对齐，但**不含文案**——文案由 policy 渲染）。 */
+export type BashEscapeVerdict =
+  | { kind: 'ok' }
+  | { kind: 'escape'; detail: string }
+  | { kind: 'ambiguous'; detail: string }
+
+/** 会改变工作目录的命令（`popd` 无目标，不管）。 */
+const CD_PROGRAMS = new Set(['cd', 'pushd'])
+
+/** 静态判不了的信号：变量展开 / 命令替换 / 反引号（`cd -` 另判）。 */
+const DYNAMIC = /[$`]/
+
+/**
+ * 路径是否在目录内（resolve 后比对；跨盘符 → relative 返回绝对路径 → 判外）。
+ *
+ * 单一来源：policy 的路径门与 bash 逃逸判定同用一份——两处各写一份必然漂移。
+ * `rel === '..'` 才算出去（用 `..${sep}` 前缀判，避免把名为 `..foo` 的**同级目录**误判成外面）。
+ */
+export function isWithinDir(dir: string, target: string): boolean {
+  const base = resolve(dir)
+  const abs = isAbsolute(target) ? resolve(target) : resolve(base, target)
+  const rel = relative(base, abs)
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+/**
+ * 按 shell 控制符切分命令段（`&&` / `||` / `;` / `|` / 换行）。
+ *
+ * 引号内的控制符不切（`echo "a && b"` 是一段）；反斜杠转义不切。**不做**子 shell 语法分析，
+ * 但把段首尾的括号剥掉（`(cd /tmp` → `cd /tmp`）——子 shell 里的 cd 同样会改变后续命令的执行目录。
+ */
+function splitSegments(command: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quote: string | undefined
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i]!
+    if (quote !== undefined) {
+      cur += c
+      if (c === '\\' && quote === '"') {
+        i += 1
+        if (i < command.length) cur += command[i]!
+        continue
+      }
+      if (c === quote) quote = undefined
+      continue
+    }
+    if (c === '\\') {
+      cur += c
+      i += 1
+      if (i < command.length) cur += command[i]!
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      cur += c
+      continue
+    }
+    if (c === '&' || c === '|' || c === ';' || c === '\n') {
+      out.push(cur)
+      cur = ''
+      if ((c === '&' || c === '|') && command[i + 1] === c) i += 1 // 吃掉成对的 && / ||
+      continue
+    }
+    cur += c
+  }
+  out.push(cur)
+  return out
+}
+
+/** 段内分词（空白分隔 + 引号剥离 + 转义）；与 tokenizeCommand 不同，**不**因元字符拒绝分词。 */
+function tokenizeSegment(segment: string): string[] {
+  const tokens: string[] = []
+  let cur = ''
+  let started = false
+  let quote: string | undefined
+  const push = (): void => {
+    if (started) {
+      tokens.push(cur)
+      cur = ''
+      started = false
+    }
+  }
+  for (let i = 0; i < segment.length; i += 1) {
+    const c = segment[i]!
+    if (quote !== undefined) {
+      if (c === '\\' && quote === '"') {
+        i += 1
+        if (i < segment.length) cur += segment[i]!
+        continue
+      }
+      if (c === quote) {
+        quote = undefined
+        continue
+      }
+      cur += c
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      started = true
+      continue
+    }
+    if (c === ' ' || c === '\t') {
+      push()
+      continue
+    }
+    cur += c
+    started = true
+  }
+  push()
+  return tokens
+}
+
+/**
+ * 判定一条 bash 命令是否（静态可辨地）跑到 cwd 外。
+ *
+ * 只对「看得懂的写法」下结论：cd/pushd 的目标、以及程序本身是绝对路径的情形；
+ * 其余一律 ok（残余见文件头——不假装完备）。
+ */
+export function inspectBashEscape(command: string, cwd: string): BashEscapeVerdict {
+  for (const rawSegment of splitSegments(command)) {
+    // 剥掉子 shell 括号与首尾空白：`(cd /tmp` / `find .)`
+    // 括号数配对时**不剥**——`cd $(pwd)` 的 `)` 属于命令替换，剥了会让说明文字变成 `$(pwd`
+    const trimmed = rawSegment.trim()
+    const opens = (trimmed.match(/\(/g) ?? []).length
+    const closes = (trimmed.match(/\)/g) ?? []).length
+    const segment = trimmed
+      .replace(/^[({]+/, '')
+      .replace(closes > opens ? /[)}]+$/ : /$^/, '')
+      .trim()
+    if (segment === '') continue
+    const tokens = tokenizeSegment(segment)
+    // 跳过前置 sudo 与环境变量赋值（`FOO=1 /tmp/x`）——它们不改变「程序/目标在不在 cwd 外」
+    let i = 0
+    while (i < tokens.length && (tokens[i] === 'sudo' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!))) i += 1
+    const program = tokens[i]
+    if (program === undefined) continue
+
+    if (CD_PROGRAMS.has(program)) {
+      const target = tokens[i + 1]
+      if (target === undefined) return { kind: 'escape', detail: `${program} 无参数 → 家目录` }
+      if (target === '-') return { kind: 'ambiguous', detail: `${program} - → 上一个目录（静态不可知）` }
+      if (DYNAMIC.test(target)) return { kind: 'ambiguous', detail: `${program} 目标含变量/命令替换：${target}` }
+      if (target.startsWith('~')) return { kind: 'escape', detail: `${program} 目标为家目录：${target}` }
+      // 绝对路径或含 `..` 才可能跑出去（纯相对名必在 cwd 内）；判准由 resolve 后比对给出
+      if (isAbsolute(target) || target.split(/[/\\]/).includes('..')) {
+        if (!isWithinDir(cwd, target)) return { kind: 'escape', detail: `${program} 目标在 cwd 外：${target}` }
+      }
+      continue
+    }
+
+    // 程序本身写在 cwd 外的绝对路径：`/tmp/x.sh`（旧实现只拦「命令以 / 开头」，同理但不完整）
+    if (isAbsolute(program) || program.startsWith('~')) {
+      if (!isWithinDir(cwd, program)) return { kind: 'escape', detail: `程序在 cwd 外：${program}` }
+    }
+  }
+  return { kind: 'ok' }
+}

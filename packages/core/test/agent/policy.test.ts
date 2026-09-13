@@ -108,6 +108,32 @@ describe('createPolicy bash 禁命令', () => {
     expect(policy(call({ toolName: 'bash', input: { command: 'cd / && ls' } })).kind).toBe('deny')
   })
 
+  it('★ bash：cwd 内的绝对路径**放行**（旧子串规则误拒；真实日志里被拒 6 次）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'bash', input: { command: `cd ${cwd} && ls -la` } }))
+    expect(out.kind).toBe('allow')
+    expect((inputOf(out) as { cwd?: string }).cwd).toBe(cwd)
+  })
+
+  it('★ bash：相对路径出去（cd .. / cd ~）→ 拒绝（旧规则漏判，默认档下静默放行）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    expect(policy(call({ toolName: 'bash', input: { command: 'cd .. && ls' } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'bash', input: { command: 'cd ~ && ls' } })).kind).toBe('deny')
+  })
+
+  it('bash：目录目标静态判不了（变量/命令替换）→ ask，不静默放行', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    expect(policy(call({ toolName: 'bash', input: { command: 'cd $DIR && ls' } })).kind).toBe('ask')
+  })
+
+  it('bash：拒因带出解析后的目标与 cwd（负反馈可行动，少走弯路）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'bash', input: { command: 'cd ../sibling && ls' } }))
+    expect(out.kind).toBe('deny')
+    expect(out.kind === 'deny' && out.reason).toContain('../sibling')
+    expect(out.kind === 'deny' && out.reason).toContain(cwd)
+  })
+
   it('不传 forbiddenCommands 时默认表兜底（rm -rf / 被拒）', () => {
     const policy = createPolicy({ cwd }) // 不传 → 用 DEFAULT_FORBIDDEN + DEFAULT_FORBIDDEN_RULES
     expect(policy(call({ toolName: 'bash', input: { command: 'rm -rf / --no-preserve-root' } })).kind).toBe('deny')

@@ -172,6 +172,14 @@
   - **六项对账**：`web_search` 维持不做（裸 HTTP 0 次、包检索 2 次 → 无需求；且无 provider 只能做成壳）、`notebook` 维持明确不做、`schedule/cron` 维持排低（且它是产品壳能力非会话内工具）、`REPL/run_code` 维持排低（实测仅 1 次）→ 以上四项**本就在册**；`worktree`、`ToolSearch` 两份清单都没收 → **补入册排低**（worktree 可由 bash 表达无新权限面；ToolSearch 触发条件=工具面显著增大或出现误选，实测 **0 次选错工具**）
   - **证据反而指出两处真实缺口（这才是 B1 的真产出）**：①**`glob` 无法表达排除项** → 模型 4 次绕去 bash 手搓 `rg --files --glob !…` 全失败（rg 不在 bash PATH）→ 已加 `exclude`（多项）参数 + 3 条真实 rg 用例，**变异验证：不把 exclude 传给 rg → 2 条转红**（spec/grep-glob.md）；②**policy 对绝对路径 bash 拒绝过粗**（`cd /d/... && ls` 这类合法侦察被拒 6 次，模型改相对路径绕过）→ **记档未改**（要动逃逸判据，需单独设计 + 用例，不在 B1 范围）
   - **顺带挡住一个误判**：bash 占 43% 里 **83/130 是多命令检索流水线**（`echo` 标签 + `find|wc` + `git log` + `diff <(...)`），不是 grep/glob 能表达的单次检索 → bash 高占比是**任务形态**使然，不是工具缺项
+- [x] **修 bash 逃逸判据（B1 复核发现的真实缺口，2026-09-13）** — ✅ 已实现（spec/policy.md「逃逸判定重写」）
+  - **缺口**：逃逸判定是子串 `command.includes('cd /') || /^(?:sudo\s+)?\//` —— **两个方向都错**：误拒 cwd 内合法绝对路径（真实日志 `cd /d/DesktopProjects/Nodejs && ls` 被拒 **6 次**，模型只好改相对写法绕过），同时漏判它宣称要拦的逃逸（`cd ..`、`cd ~`、`cat /etc/passwd`、`ls ../../../` 在默认 danger-full 档下**全是 ALLOW**）。即**摩擦真实、保护基本不存在**
+  - **修法**：新增 `agent/bash-escape.ts`——按控制符切段（引号内不切）→ 段内分词取 `cd`/`pushd` 目标与程序 → 绝对路径/含 `..`/家目录 `resolve` 后与 cwd 比对（**在内放行、在外 deny、判不了 ask**）；`cd` 无参/`~`/cwd 外绝对路径程序 → deny；`$VAR`/`$(...)`/反引号/`cd -` → ask。拒因带出解析后的目标与 cwd（负反馈可行动）
+  - **顺带修**：引号里的文本不再算调用（`grep -n "cd /tmp" file` 此前被误拒）；`isWithinDir` 单一来源（policy 路径门与逃逸判定同用一份，修掉 `..foo` 同类目录被误判为外）
+  - **不冒充完备**：残余**如实记档并锁进用例**（「已知残余」组）——`bash -c "cd /tmp"`、`echo x > /tmp/f`、`cat /etc/passwd` 判不出来；真边界是 OS 沙箱（Windows 没有，A1 另立）
+  - 测试 +40（`bash-escape.test.ts` 36：三态逐条 + 残余组 + 跨盘符 skipIf；`policy.test.ts` +4：cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask / 拒因含目标与 cwd）
+  - **变异验证**：判定恒返回 ok → **26 条转红**
+  - **顺带解释一条此前存疑的现象**：`read-only` 档下 `cat /etc/passwd` 实测 ALLOW 不是缺陷——`bashAutoApprove` 对 `SAFE_READONLY_PROGRAMS`（cat/ls/grep…）恒放行，该档语义是「只读动作放行」而非「读也限于 cwd」
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
