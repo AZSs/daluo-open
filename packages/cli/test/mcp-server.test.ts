@@ -121,7 +121,9 @@ describe('daluo mcp（MCP server 侧，本仓 client 当对手方）', () => {
     await writeFile(target, 'MCP_E2E_TEXT', 'utf8')
     await withServer([], dir, async (client) => {
       const res = await client.callTool('read_file', { path: target })
-      expect(res.isError).toBe(false)
+      // 失败时把工具返回的内容带进断言信息——否则 CI 上只看到 `expected true to be false`，
+      // 拿不到「为什么错」（本行在 ubuntu 上就红过，正是靠这条信息定位）
+      expect(res.isError, `工具返回：${res.content}`).toBe(false)
       expect(res.content).toContain('MCP_E2E_TEXT')
     })
   })

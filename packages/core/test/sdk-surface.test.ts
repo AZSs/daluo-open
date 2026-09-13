@@ -21,7 +21,10 @@ const internalFile = join(coreSrc, 'internal.ts')
 
 /** 去掉块注释与行注释（策展入口的说明里就写着 `export *` 这个词，不能算违规）。 */
 function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  // 先归一换行：CI 的 Windows runner 检出为 CRLF，而下面的「每条导出」断言用 `$` 锚定行尾——
+  // `$` 不把 `\r` 当行尾（首版就在 CI 上红了，本机 LF 看不出来）
+  const normalized = source.replaceAll('\r\n', '\n')
+  return normalized.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 }
 
 describe('策展入口结构（spec/sdk-surface.md）', () => {
@@ -35,7 +38,7 @@ describe('策展入口结构（spec/sdk-surface.md）', () => {
     const exportLines = code.split('\n').filter((l) => l.trim().startsWith('export '))
     expect(exportLines.length).toBeGreaterThan(0)
     for (const line of exportLines) {
-      expect(line, line).toMatch(/^export (type )?\{[^}]+\} from '[^']+'$/)
+      expect(line.trim(), line).toMatch(/^export (type )?\{[^}]+\} from '[^']+'$/)
     }
   })
 
