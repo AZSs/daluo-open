@@ -6,16 +6,12 @@
 import type { Tool } from '../tool.ts'
 import { backgroundRegistry, BACKGROUND_MAX_BUFFER_CHARS, type BackgroundTask } from '../background.ts'
 import { TASK_OUTPUT, TASK_STOP } from './names.ts'
+import { FROM_BACKGROUND, statusLabel } from '../task-status.ts'
 
 /** 渲染任务状态 + 输出（agent 看到的回显）。 */
 export function renderTask(task: BackgroundTask): string {
-  const mark: Record<BackgroundTask['status'], string> = {
-    running: '运行中',
-    completed: '已完成',
-    stopped: '已停止',
-    error: '失败',
-  }
-  const head = `[${task.taskId}] ${mark[task.status]}${task.exitCode !== undefined ? ` exit ${task.exitCode}` : ''}`
+  // 文案走统一词汇（agent/task-status.ts）——不再各写一份映射（stopped/error 曾与别处用词打架）
+  const head = `[${task.taskId}] ${statusLabel(FROM_BACKGROUND[task.status])}${task.exitCode !== undefined ? ` exit ${task.exitCode}` : ''}`
   const tail = task.truncated ? '\n…[输出超限已截断，仅保留最新部分]' : ''
   return `${head}\n${task.output || '(无输出)'}${tail}`
 }

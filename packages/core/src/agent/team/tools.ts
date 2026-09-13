@@ -15,6 +15,7 @@ import type { Tool } from '../tool.ts'
 import type { TeamService } from './service.ts'
 import { TeamError, TASK_QUERY_DEFAULT_LIMIT, unmetObligations, type WriteScopeWarning } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
+import { memberRunProse } from '../task-status.ts'
 import {
   DISMISS_MEMBER,
   LIST_AGENTS,
@@ -641,9 +642,9 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       return guard(async () => {
         const r = service.getMemberResult(name)
         if (!r) return `${name} 没有后台任务记录（可能从未用 run_in_background 派过）。`
-        if (r.status === 'running') return `${name} 仍在运行中（稍后再查，或用 list_agents 看状态）。`
-        if (r.status === 'failed') return `${name} 执行失败：${r.reply ?? '(无错误信息)'}`
-        return `${name} 已完成：\n${r.reply ?? '(无文本产出)'}`
+        // 文案走统一词汇（agent/task-status.ts）：**被中断 ≠ 已完成**——原分支只列了
+        // running/failed，`interrupted`（成员被 interrupt_agent 打断时置）会落进「已完成」
+        return memberRunProse(name, r)
       })
     },
   }

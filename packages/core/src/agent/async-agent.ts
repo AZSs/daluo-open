@@ -11,9 +11,15 @@ import { join } from 'node:path'
 /** 子代理持久 session 目录（resume 续写用——进程内持久可寻址，比 mkdtemp 临时目录可续写；进程死即灭由 OS 清理）。 */
 export const SUBAGENTS_DIR = join(tmpdir(), 'daluo-subagents')
 
+/**
+ * 异步子代理的**执行态**（来源词表之一）：「停了」叫 `stopped`（与 bash 后台一致），
+ * 「失败」叫 `failed`（与 bash 的 `error` 不同）——统一映射见 `agent/task-status.ts`。
+ */
+export type AsyncAgentStatus = 'running' | 'completed' | 'failed' | 'stopped'
+
 export interface AsyncAgentTask {
   agentId: string
-  status: 'running' | 'completed' | 'failed' | 'stopped'
+  status: AsyncAgentStatus
   /** 子代理最终 reply（completed/failed 时有）。 */
   reply?: string
   /** 子代理 session 路径（供 subagent_send 续写）。 */

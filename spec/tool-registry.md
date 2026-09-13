@@ -88,3 +88,31 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 
 **回归测试**：`server-assembly.test.ts` 新增 1 例——`DALUO_LSP_SERVERS` 配了就必须在 LLM 请求的
 工具面里看到 `lsp`（变异验证：把 server 的 `enableLsp` 关掉 → 该例转红）。
+
+## 统一执行态（agent/task-status.ts，2026-09-13）
+
+**问题**：同一种东西（异步任务的执行态）在四处各有一套词表，而且互相打架——
+`background.ts` 的「停了」叫 `stopped`、「失败」叫 `error`；`async-agent.ts` 的「停了」也叫 `stopped`
+但「失败」叫 `failed`；`team/service.ts` 的成员运行态「被停」叫 `interrupted`。于是**每个渲染点各写一份
+中文映射**，语义对齐靠人记。**真实后果（已修）**：`member_result` 的分支只列了 `running/failed`，
+其余一律「已完成」——被 `interrupt_agent` 打断的成员因此被报成**已完成**。
+
+**做法**：
+
+- **统一执行态只有四个**：`running | completed | failed | cancelled`。「被主动停」的三种写法
+  （`stopped` / `stopped` / `interrupted`）收敛到 `cancelled`，「失败」的两种写法（`error` / `failed`）收敛到 `failed`。
+- **两层分开**：成员的 `idle/provisioning/released` 是**编制态**（花名册维度），**不进**本词汇——
+  把编制与执行混进一个枚举，正是原来「一个成员挂两个 status」的混乱来源。故 `team/service.ts` 现显式分成
+  `MemberLifecycleStatus` 与 `MemberRunStatus` 两个命名类型。
+- **穷尽映射由编译器保证**：每个来源写成 `Record<来源状态, TaskStatus>`——来源新增一个字面量就是**编译错误**
+  （变异验证：删一个映射键 → typecheck 报 1 个错），而不是运行时漏判。
+- **文案单一来源**：`TASK_STATUS_LABEL` + `statusLabel()`；渲染点（`task_output`、`member_result`）不再各写映射。
+- **workflow 节点结果**（`WorkflowEndSchema` 的 `completed/failed/skipped`）**有意不纳入**：
+  它是 DAG 节点的**结果**而非有生命周期的任务，且 `skipped`（未执行）≠「被停止」，硬映射会逼出误导标签；
+  真要统一展示时再定第五个态或专用标签。它的字面量在**事件契约**里，改契约要按红线先改 spec + 测试。
+- **未做（下一步，需决策）**：**统一轮询入口**（今天仍是 `task_output` / `subagent_query` / `member_result`
+  三段各自轮询）。它改的是**模型面工具**（新增/归一工具 + 提示词），属行为变化，故与本次的「结构统一」分开。
+
+**Testing 判据**：`agent/task-status.test.ts` 8 例（映射键完整 / 语义逐条对齐 / 值不越界 / 标签齐备 /
+`isTerminal` / ★`memberRunProse` 回归钉子「被中断 ≠ 已完成」）。**变异验证**：①`interrupted` 映射回
+`completed`（旧行为）→ **2 条红**；②删一个映射键 → **编译期 1 错**（比运行时更早）。

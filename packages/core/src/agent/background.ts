@@ -11,9 +11,15 @@ import { defaultShell } from './tools/shell.ts'
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
 export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
 
+/**
+ * bash 后台任务的**执行态**（来源词表之一）。注意与其它来源的用词差异：
+ * 这里「停了」叫 `stopped`、「失败」叫 `error`——统一映射见 `agent/task-status.ts`。
+ */
+export type BackgroundTaskStatus = 'running' | 'completed' | 'stopped' | 'error'
+
 export interface BackgroundTask {
   taskId: string
-  status: 'running' | 'completed' | 'stopped' | 'error'
+  status: BackgroundTaskStatus
   /** 累积的 stdout/stderr（有界，超限截断尾部）。 */
   output: string
   /** 自然退出时的 exit code（stop 杀掉时无）。 */

@@ -193,6 +193,14 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **A · 统一任务状态面（结构统一，不改模型面）** — ✅ 已实现（2026-09-13，`agent/task-status.ts`，spec/tool-registry.md「统一执行态」）
+  - **修的缺陷（统一之前就存在的误报）**：`member_result` 的分支只列 `running/failed`，其余一律「已完成」→ 被 `interrupt_agent` 打断的成员（`service.ts` 在 abort 时置 `interrupted`）**被报成已完成**
+  - **做法**：统一执行态只四个 `running|completed|failed|cancelled`（`stopped`×2 / `interrupted` → `cancelled`；`error`/`failed` → `failed`）；**编制态与执行态分开**（`team/service.ts` 现显式分成 `MemberLifecycleStatus` 与 `MemberRunStatus`，这是原来「一个成员挂两个 status」的根因）；映射写成 `Record<来源状态, TaskStatus>` → **来源加字面量即编译错误**；文案单一来源 `TASK_STATUS_LABEL`
+  - **有意不纳入**：workflow 节点结果（`completed|failed|skipped`）——它是 DAG 节点**结果**而非有生命周期的任务，且 `skipped`（未执行）≠「被停止」，硬映射会逼出误导标签；它的字面量在事件契约里（改契约按红线先 spec+测试）
+  - **未做（下一步，需决策）**：**统一轮询入口**（今天仍 `task_output`/`subagent_query`/`member_result` 三段各自轮询）——它改模型面工具 + 提示词，属行为变化，与本次结构统一分开
+  - 测试 +8（映射键完整 / 语义逐条 / 值不越界 / 标签齐备 / `isTerminal` / ★回归钉子「被中断 ≠ 已完成」）
+  - **变异验证**：①`interrupted` 映射回 `completed` → **2 条红**；②删一个映射键 → **编译期 1 错**（比运行时更早）
+  - **文案影响**：标签统一为「已停止」（`cancelled`）——与既有断言一致，**未制造模型面文案变更**
 - [x] **C · 成员侧协商：记为「不做 + 理由」（2026-09-13 决策）** — 见 `spec/agent-team.md`「Out of Scope」
   - **参照**：claudecode `shutdown_request → approved/rejected`（成员可拒绝解散并给理由）+ `plan_mode_required`
   - **不做的理由（前提不同，不是难）**：本仓临时成员「用完散伙」、dismiss 是**资源回收**而非请求许可；参照里「拒绝解散」的意义是别丢关键工作，而 daluo 已用**运行中不许解散**（`TEAM_MEMBER_RUNNING`）堵住主风险；且 `TeamMessageSchema` **无类型子枚举**，要承载异议语义必须先改 `SessionEvent` 契约（红线，先 spec+测试）
