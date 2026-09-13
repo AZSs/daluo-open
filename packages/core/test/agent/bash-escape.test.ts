@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { inspectBashEscape, isWithinDir, normalizeBashPath } from '../../src/agent/bash-escape.ts'
 
@@ -169,5 +169,48 @@ describe('inspectBashEscape：已知残余（判不出来，不是忘了）', ()
   it('绝对路径**参数**读 cwd 外（cd 之外的位置）', () => {
     expect(inspectBashEscape('cat /etc/passwd', cwd).kind).toBe('ok')
     expect(inspectBashEscape('ls ../../../', cwd).kind).toBe('ok')
+  })
+})
+
+/**
+ * 符号链接前缀回退（2026-09-13，macOS CI 真跑暴露的真缺陷）。
+ *
+ * 事故形态：macOS 上 `process.cwd()` 给**物理路径**（`/private/var/...`），用户给逻辑路径
+ * （`/var/...`）——同一个目录被字符串判定说成「在外面」，MCP 读临时文件被拒。
+ * macOS 的 `/var`、`/tmp`、`/etc` 都指向 `/private/*`，是常见写法，故必须回退规范化判定。
+ */
+describe('isWithinDir 符号链接前缀（macOS /var → /private/var 类）', () => {
+  const dirs: string[] = []
+  afterEach(async () => {
+    const { rm } = await import('node:fs/promises')
+    await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
+  })
+
+  it('★ 逻辑路径（经符号链接）与物理路径指同一处时，判**在内**（不再误拒）', async () => {
+    const { mkdtempSync, symlinkSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const real = mkdtempSync(join(tmpdir(), 'daluo-realpath-'))
+    dirs.push(real)
+    const link = `${real}-link`
+    try {
+      // Windows 上 dir 符号链接要开发者模式（EPERM），**junction 不要**且 realpath 同样能解析
+      // ——用 junction 让本用例在 Windows 上也**真跑**（首版用 'dir' 导致本机空转：
+      // 建链失败 → 提前 return → 记成 passed，变异验证时没红才发现，见 TODO）
+      symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir')
+    } catch (error) {
+      // 建不了链就**说出来**，别静默 pass（这类「空转绿」是本仓明确反对的）
+      console.warn(`[bash-escape] 跳过符号链接用例：建链失败 —— ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    dirs.push(link)
+    // 物理路径（real）为 cwd、逻辑路径（link）下的文件 → 字符串判外，规范化后判内
+    expect(isWithinDir(real, join(link, 'f.txt'))).toBe(true)
+    // 反向同样成立
+    expect(isWithinDir(link, join(real, 'f.txt'))).toBe(true)
+  })
+
+  it('真的在外面 → 仍判外（回退不放宽逃逸）', () => {
+    expect(isWithinDir(cwd, resolve('/home/user/other/file.txt'))).toBe(false)
   })
 })
