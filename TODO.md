@@ -137,6 +137,10 @@
     - **校验**：`npm run verify:sdk`（`scripts/verify-sdk.ts`）= 载荷断言（只有 `.js`/`.d.ts`、无 `src/`、**说明符无残留 `.ts`**）+ 仓库外 consumer 真装 tarball + **普通 node import**（206 导出，抽查 7 个具名）+ consumer 侧 `tsc --noEmit` 解析公开类型。CI 里在 `check` 之后跑（非 macOS）；**不进 `check`**——它要走 registry 装 zod，check 必须离线可跑
     - **顺带修的两处真实缺陷**：①`createVerifyWorkTool`/`createDeclareUnverifiableTool` 等**没从 SDK 入口导出**（index.ts 是显式列举模块的）→ 补上；②`scripts/verify-install.ts` 此前**在 Windows 上根本跑不起来**（`execFileSync('npm')` → ENOENT；`npm.cmd` → EINVAL，Node 20+ 拒无 shell 执行 .cmd；`tar -xOzf C:\…` → GNU tar 把盘符当远端主机）→ 抽 `scripts/npm-run.ts`（优先直跑 npm-cli.js，无 shell）+ tar 相对路径
     - **未做（产品决策）**：公开面的**冻结/收窄**——现在 206 个运行时导出是「现状即契约」，要不要策展成一个稳定的 SDK 面得先定；机制（TS compiler API 快照 + 测试强制 diff）已想好，等决策
+    - **A3 后半 · 公开面快照（2026-09-13 已实现，收窄仍待决策）**：`scripts/api-surface.ts` 用 TS Compiler API 枚举 `index.ts` 导出面（解析 alias、记 kind=value/type/both、码点序）→ `packages/core/api-surface.json` 提交入库（note 明写「现状快照、非承诺冻结」）→ `api-surface.test.ts` 三条断言：①**任何**增删改必须显式 diff（失败信息给 `npm run api:surface`）②**编译器视角 ↔ 运行时视角互证**（value+both == `Object.keys(import index)`）③纯类型导出被枚举到
+      - 现状 **337 个导出**（value 183 / both 23 / type 131）——`183+23=206` 正好等于 dist 运行时导出数，两视角自洽
+      - **参照实读**（派 3 个子代理读 dsh/claudecode/codex）：codex Python 用**手写清单 + 漂移测试**锁公共面（`sdk/python/tests/test_public_api_signatures.py:27-50`）→ **抄机制、改为编译器生成**；codex TS **无任何**公共面纪律且协议类型手写脱节（不抄）；codex TS 用 `stripInternal`+`@internal`（**暂不启用**：daluo 现有 0 处标注，没人用的开关就是留口）；claudecode 的 SDK 入口**每个导出都 throw**（15 处桩）且 `@alpha/@internal` 无配套政策（不抄）
+      - **未决**：要不要**收窄**成策展过的稳定面（`stripInternal` + `@internal` 剥离）。快照只让变化可见，不代替决策
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
