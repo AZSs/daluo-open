@@ -530,6 +530,16 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **worktree 隔离**（两家共识不做）
 - **嵌套 Team**（扁平花名册）
 - **跨进程 mailbox**（dsh 明确不做：process-local only + target-side 去重，非跨进程 exactly-once）
+- **成员侧协商（不做，2026-09-13 决策）**——参照 claudecode 有 `shutdown_request → approved/rejected`
+  （**成员可拒绝解散并给理由**）与 `plan_mode_required`（成员计划需 Lead 批准）。daluo **不做**，理由不是难而是**前提不同**：
+  本仓临时成员是「用完散伙」、`dismiss_member` 是**资源回收**而非「请求许可」；而参照里「拒绝解散」的意义是
+  「别丢掉成员手上的关键工作」——daluo 已用**运行中不许解散**（`TEAM_MEMBER_RUNNING`，须先 `interrupt_agent`）堵住主风险。
+  更根本的是：daluo 的 `TeamMessageSchema` **没有类型子枚举**（只有 `content`），要承载「异议 / 我还差一步」这类
+  控制语义必须先改 `SessionEvent` 契约（红线：先改 spec + 测试），量级与收益不匹配。
+  **便宜替代（若确有需求，先做这个）**：`dismiss_member` 被 `TEAM_MEMBER_RUNNING` 拒时**顺带返回决策信息**
+  （该成员现在在做什么、距上次产出多久、写域是什么），让 Lead 自己决定 interrupt 还是等——**不动事件契约**。
+  **触发条件**：出现真实会话记录表明「Lead 在成员产出的关键段把它 interrupt 了，导致工作白做」（可用 `tool:usage`
+  那类日志复盘核查，不靠猜）。
 - **provisioning 崩溃对账（下一期）**—— `wait_agent`（决策 17）与 `interrupt_agent`（决策 19）均已实现
 - ~~**议会审议**（Tianshu 形态；用户决策本期不做）~~ —— **决策变更（2026-09-11）**：原「本期不做」的前提是「team 未实现」；team 已落地并对齐 dsh，故议会审议**独立成篇** → `spec/council.md`（定位：team 之上的**编排策略**，不引入新原语）。
 
