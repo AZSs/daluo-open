@@ -44,8 +44,9 @@ import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
-import { BASH, EDIT, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { BASH, DECLARE_UNVERIFIABLE, EDIT, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
+import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
 import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
@@ -473,6 +474,9 @@ export class AgentRunner {
     if (input.skills && skillCandidates.length > 0) {
       registry.register(createSkillTool({ registry: input.skills, cwd: input.env?.cwd ?? process.cwd() }))
     }
+    // declare_unverifiable 工具装配（spec/a2-plan-goal.md A2b-4 补充）：**结构化豁免通道**——
+    // 确实跑不了验证时登记 what/category/why/attempted，harness 读字段而非猜文本（无条件，基础能力）。
+    registry.register(createDeclareUnverifiableTool())
     // todo_write 工具装配（spec/todo.md）：agent 进度清单——append todo/update 事件到主会话（无条件，基础能力）。
     registry.register(createTodoWriteTool(async (todos) => {
       await annotator({ type: 'todo/update', todos })
@@ -527,6 +531,8 @@ export class AgentRunner {
           ...(input.enableSubagent && input.requireIndependentVerification !== false
             ? { verifyTool: VERIFY_WORK, requireIndependent: true }
             : {}),
+          // 结构化豁免通道：自述「未验证」时，harness 只认 declare_unverifiable 登记的声明
+          exemptionTool: DECLARE_UNVERIFIABLE,
         }
       : undefined
     // 非只读工具名（readOnly 元数据，单一来源是工具自身的声明）——动作 → 必须显式声明完成。

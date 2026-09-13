@@ -118,6 +118,9 @@
     - **行为**：提醒「先跑验证；确实跑不了就写明**具体原因**」→ 游标回归 request；超限 `stopReason:'verification-missing'` 如实收尾
     - 测试 +10（`completion-guard.test.ts` 43→50：模式识别/`ranVerificationCommand` 三反例/条件隔离/step 两态；`goal-completion.test.ts` 15→18 E2E：说「build 未实测」→ 去跑 build 才放行 / 始终不改→如实收尾 / 已跑过验证则自述被证据覆盖）；**变异验证**：关掉判据 → 5 条转红
     - 系统提示同步：**自述未验证不是免责**（环境还能跑就先跑，跑不了写明具体原因）
+    - **结构化豁免通道（2026-09-13 补充，用户决策）**：`declare_unverifiable { what, category, why, attempted }` —— 四要素齐全才算（why ≥20 字符、attempted ≥8、category 为枚举）；工具返回**结构化** output，guard 读字段并用同一套 `normalizeDeclaration` 复核（**不猜文本**）；**只豁免 `unverifiedClaimed`**——改过文件没验证 / 没有独立验证**不因声明豁免**（那条路的出口是 `goal status=blocked`）
+      - 为什么不开宽文本匹配：扩到「本轮写进文件的内容」会让**删掉保留意见**成为清条件的捷径（惩罚诚实），且审计类交付物本就会大量出现「未实测」（说别的项目）→ 噪声淹没
+      - 测试 +8（`declare-unverifiable.test.ts` 11：四要素校验矩阵/枚举/超长/结构化 output/非法即 error + `completion-guard.test.ts` 5：合规才认/豁免生效/不豁免验证类/未注入无效/step 放行 + E2E 1：登记豁免后放行且**声明结构化落日志**）；**变异验证**：去掉豁免 → 3 条转红
   - [x] **A2b-5 · 独立验证子代理 `verify_work`**（能力差距审计 B6 的修法）— ✅ 已实现（2026-09-13，spec/a2-plan-goal.md A2b-5 节）
     - **缺口**：A2b-2 的验证核验是**启发式**（命令模式匹配）——判断不了「这条测试是否真的覆盖了改动」；claudecode 用独立验证代理（`verificationAgent.ts:134-151`，特性开关），dsh 无等价物
     - **形态**：`verify_work(claim, artifacts?)` 起**独立会话**验证者（独立 log）；工具面收窄为**只读 + shell**（能读、能跑测试，**不能改产物**——否则「修好再报 verified」就是掩盖）；任务是对抗性**证伪**；判定三值 `verified/falsified/inconclusive`，**严格解析 VERDICT 行，认不出即 inconclusive（绝不默认通过）**；不继承 `enableSubagent`（天然防递归）

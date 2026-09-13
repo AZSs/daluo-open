@@ -459,7 +459,7 @@ describe('自述未验证 → 未确认完成（A2b-4：把免责变成待办）
     const log = await EventLog.restore(logFile)
     const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
     const text = msg?.type === 'message/user' ? msg.content : ''
-    expect(text).toContain('不是免责')
+    expect(text).toContain('declare_unverifiable')
     await decision.fiber.dispose()
   })
 
@@ -480,7 +480,7 @@ describe('自述未验证 → 未确认完成（A2b-4：把免责变成待办）
     expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(result.stopReason).toBe('verification-missing')
     expect(result.reply).toContain('未验证')
-    expect(result.reply).toContain('不是免责')
+    expect(result.reply).toContain('declare_unverifiable')
     await decision.fiber.dispose()
   })
 
@@ -502,6 +502,37 @@ describe('自述未验证 → 未确认完成（A2b-4：把免责变成待办）
     expect(result.stopReason).toBeUndefined()
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(0)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 确实不可验证 → 登记结构化豁免后放行（不靠文本猜：字段齐全才算）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const decl = {
+      what: 'A 仓的 build 与真机端到端',
+      category: 'environment',
+      why: '本机没有该仓依赖且不允许 install，无法执行构建命令。',
+      attempted: '读过 task.md 的构建记录，未执行 pnpm build。',
+    }
+    const { llm, fetchMock } = llmWith([
+      { toolCalls: [call('c1', 'bash', { command: 'git log --oneline -3' })] },
+      { toolCalls: [call('c2', 'declare_unverifiable', decl)] },
+      // 先显式声明完成（A2b-3 的判据），再出最终文本——否则文本出口会先被 A2b-3 拦一次
+      { toolCalls: [call('c3', 'goal', { operation: 'create', objective: '审两个仓库', status: 'completed' })] },
+      { content: '结论：留 A（build 未实测——已登记豁免）' },
+    ])
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '审一下两个仓库', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
+    })
+
+    expect(result.stopReason).toBeUndefined() // 有效豁免 → 自述不再算未确认
+    expect(result.reply).toBe('结论：留 A（build 未实测——已登记豁免）')
+    const log = await EventLog.restore(logFile)
+    expect(correctionCount(log)).toBe(0)
+    // 声明**结构化**落在日志里（可审计：是什么 / 分类 / 原因 / 试过什么）
+    const declEvent = log.snapshot().find((e) => e.type === 'tool/result' && JSON.stringify(e.output).includes('"declared"'))
+    expect(declEvent?.type === 'tool/result' ? (declEvent.output as { declared?: unknown }).declared : undefined).toEqual(decl)
     await decision.fiber.dispose()
   })
 })
