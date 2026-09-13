@@ -92,6 +92,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 
 - daluo 现状：win32 无 OS 沙箱。
 - **但这不是平台死路**：dsh 有 `packages/sandbox/sandbox-windows-acl` —— Win32 **受限令牌** runner（`ffi.ts` / `token.ts` / `grant.ts` / `workspace-sid.ts`：按会话私有 temp 目录 + workspace SID + standing grant，随进程 dispose 清理），且**如实标注** `enforcement: 'partial'`（不假装 full）。故 Windows 后端属**排低**，不是做不到。
+- **2026-09-13 实测更正（见「演进 4」）**：上面这条「有先例」需要补一句——dsh 那种受限令牌要 `SeIncreaseQuota`（本机 UAC 过滤令牌里没有 → 必然 1314），**它的先例在未提权下不可复现**；而唯一未提权可用的 AppContainer 又因「授读要求目录属调用者」而跑不了用户的工具链。**所以 Windows 无沙箱是平台约束，不是欠账**；「排低」这条仅保留给「将来若接受提权/服务形态」的情形。
 - 参照 dsh 的后端链（`sandbox-local/src/index.ts`）：`linux: ['bwrap','landlock']`、`darwin: ['seatbelt']`、`win32: ['windows-acl']`；**用前实测探针**（真跑一次 profile 的 `true` 命令），不可用即抛 `SandboxUnavailableError`——**拒绝在无约束下执行**（"refusing to run the command unconfined"），绝不静默降级。这三条（多档后端链 / 探针实测 / 不可用即拒）是 daluo 该对齐的方向。
 - 附：daluo `none` 分支的回落 shell 硬编码 `/bin/bash` 已于 2026-09-13 修复（真跑暴露，见「修复」小节）。
 
@@ -173,9 +174,34 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 4. `CreateAppContainerProfile` 对已存在的 profile 返回 `0x800700B7`（ERROR_ALREADY_EXISTS）→ 须有
    `DeriveAppContainerSidFromAppContainerName` 兜底（与 dsh 的处理一致）。
 
-**生产化待做**（下一步，机制已验证）：模块 `sandbox-windows-acl.ts`（探针真启一次 + 启动 + 授权生命周期）
-→ 探针接入平台链（`win32: ['windows-acl']`，enforcement `partial`）→ stdout 捕获（重定向到已授权目录，
-AppContainer 只能写授权处）→ 真跑用例（**本机 Windows 即可真跑**，这是唯一能在本机端到端验证的沙箱缺口）。
+**生产化结论：`win32` 维持 `none`——但性质从「欠账」变成「平台约束」**（2026-09-13 追加实测，见「演进 4」）。
+
+### 演进 4：Windows 沙箱的**平台约束**（2026-09-13，两次实测后定论）
+
+AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内可写、外写不进去），但**它救不了 bash 工具**，
+因为 AppContainer 是**另一个身份**，几乎没有读权限——与受限令牌（沿用用户身份，读写自然）完全不同：
+
+- 未授读时，容器**读不了**用户自己的工具链：实测 `type D:\software\Git\usr\bin\bash.exe` → `READ_DENIED`。
+- 而给它授读**做不到**：实测 `icacls D:\software\Git /grant *<包SID>:(OI)(CI)R` → **拒绝访问**。
+  原因正是 dsh README 里那条约束——**只有「调用者拥有的目录」才能在不提权的情况下改 DACL**
+  （owner 的隐式 `WRITE_DAC`）。用户 temp 下的 workspace 是自己的 → 能授权 ✓；`D:\software\Git`、
+  `Program Files` 下的 node/pnpm 之类不是 → 授权失败。
+
+**因此 Windows 上「非提权 + OS 级沙箱 + 能跑用户工具链」三者不可兼得**：
+
+| 路线 | 前提 | 未提权可用？ | 能跑 bash/node/npm？ |
+|---|---|---|---|
+| 受限令牌 + `CreateProcessAsUser`（dsh 的做法） | `SeIncreaseQuota`（管理员专属，UAC 过滤令牌里没有） | ✗（必然 1314） | — |
+| AppContainer（未提权可用） | 需给工具链安装目录**授读**，而授读要求目录属调用者 | ✓ 机制可用 | ✗（用户安装的工具链授不了读） |
+
+**故 daluo 的结论**：`win32` 记 `none` **不是「没做」而是「非提权下做不到」**——要保持「跑用户工具链」的可用性，
+就不能给它套 AppContainer；要套，就得先有提权（或把 daluo 做成服务）。后者是**产品决策**，且
+「运行 daluo 要管理员」对本地 CLI 不可接受，故不做。**替代**：把「无约束」这件事**显式化**（已落地，
+见「演进 2」的 `bareRunCaveat`——ask 文案明说「将以无约束方式执行」）。
+
+**仍然值得留下的东西**：AppContainer 的**可工作配方**（包 SID 派生 / icacls 授权 / `SECURITY_CAPABILITIES`
+启动 / 手工 SID 解析）已在演进 3 记录，连同四个 koffi 陷阱。将来若出现「只在 workspace 内跑项目自带脚本」这类
+**不需要用户工具链**的受限需求，这个配方可直接复用。
 
 ### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
 

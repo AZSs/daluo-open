@@ -193,14 +193,13 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
-- [x] **Windows 沙箱后端：可行性穿刺**（机制选定，生产实现待做）— 2026-09-13 本机实测
-  - **用户决策**：①先做 Windows 后端（唯一能在本机端到端真验证的缺口）；②**允许引入原生依赖**（koffi FFI，对齐 dsh）；③seccomp/容器/云 e2b 维持 **②排低**
-  - **穿刺结论 1（否决 dsh 路线）**：受限令牌（`CreateRestrictedToken` + `CreateProcessAsUser`）在**未提权**进程里不可行——它需要 `SeIncreaseQuota`，而 **UAC 过滤令牌里的权限只有 5 个**（`whoami /priv` 实测：Shutdown/ChangeNotify/Undock/IncreaseWorkingSet/TimeZone），`SeIncreaseQuota`/`SeAssignPrimaryToken` 都不在 → 必然 `1314 ERROR_PRIVILEGE_NOT_HELD`。dsh 那条路要么在提权下跑，要么另有细节（其 README 只说不提权也能改 DACL，未谈启动）。**「运行 daluo 需要管理员」不可接受**，故不照抄
-  - **穿刺结论 2（选定机制）**：**AppContainer** 可行且未提权。包 SID + 给该 SID 授权 workspace（ACL）+ `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` 启动。本机实测：**授权目录内可写（内容 INSIDE）/ 未授权目录写不进去（文件不存在）** ✓
-  - **额外收益**：AppContainer **默认禁网**（不给 `internetClient` 能力）→ 比 dsh 的令牌路线多一层（他们明确「网络与进程可见性不在该词汇表内」）。enforcement 仍如实记 **`partial`**（不覆盖进程/IPC 面，且可写区不止 workspace）
-  - **四个踩坑（都已花过时间）**：①**koffi 对象参数是调用期临时缓冲**——属性表长期持有该指针 → 悬垂 → `87 ERROR_INVALID_PARAMETER`；正解 `koffi.alloc(STRUCT,1)` + `koffi.encode`；②`ConvertSidToStringSidW` + 双重 `koffi.decode` **段错误** → 改手工拼 SID 字符串；③x64 尺寸：`STARTUPINFOEXW=112`/`SECURITY_CAPABILITIES=24`/`STARTUPINFOW=104`/`PROCESS_INFORMATION=24`（与 dsh 钉住值一致，可作自检）；④`CreateAppContainerProfile` 对已存在 profile 返回 `0x800700B7` → 须 `DeriveAppContainerSidFromAppContainerName` 兜底
-  - **下一步（生产化）**：模块 `sandbox-windows-acl.ts`（探针真启一次 + 启动 + 授权生命周期）→ 接入平台链（`win32: ['windows-acl']`，`partial`）→ stdout 捕获（只能重定向到已授权目录）→ **本机真跑用例**（Windows-only，但本机可验）
-  - **本步未改产品代码**：穿刺脚本在 `.scratch`（未入库）；koffi 依赖**已撤**（不留半截依赖）——模块落地时一并加入
+- [x] **Windows 沙箱后端：定论「非提权下做不到」（平台约束，不是欠账）** — 2026-09-13 三次实测
+  - **用户决策**：先做 Windows 后端、允许原生依赖、其余三类维持 ②排低
+  - **路径一（dsh 的受限令牌）否决**：`CreateRestrictedToken` + `CreateProcessAsUser` 需要 `SeIncreaseQuota`，UAC 过滤令牌里没有（本机 `whoami /priv` 实测只有 5 个权限）→ 必然 `1314 ERROR_PRIVILEGE_NOT_HELD`
+  - **路径二（AppContainer）机制可用但救不了 bash 工具**：机制本身未提权可跑（**已实现并真跑验证**：授权区内可写 / 区外写不进 / stdout 捕获 / 退出码传递全通），但 AppContainer 是**另一个身份、几乎没有读权限**——实测容器**读不了**用户的 `bash.exe`（`READ_DENIED`），而给它**授读失败**：`icacls D:\software\Git /grant …` → **拒绝访问**（只有「调用者拥有的目录」才能不提权改 DACL，dsh README 也写了这条）。用户 temp 下的 workspace 是自己的 → 能授权 ✓；`D:\software\Git` / `Program Files` 下的 node 等不是 → 授不了
+  - **结论**：Windows 上「非提权 + OS 沙箱 + 能跑用户工具链」三者不可兼得 → `win32` 维持 `none`，**性质从「没做」改为「平台约束」**；替代是**把无约束显式化**（已落地：`bareRunCaveat` 让 ask 文案明说「将以无约束方式执行」）。若将来接受提权/服务形态，演进 3 的配方可直接复用
+  - **本步的完整过程留痕**：模块 `sandbox-windows.ts` 曾在本地写完并真跑通过（含 ABI 自检、句柄重定向、退出码传递），因结论是「不该给 bash 用」而**按「不留死代码」原则撤除**；依赖 koffi 亦已撤。四个 koffi 陷阱与可工作配方全在 `spec/sandbox.md`「演进 3/4」
+  - **两个新踩坑（补充演进 3 的四个）**：①**koffi 不回写输出结构**——传普通 JS 对象给 `PROCESS_INFORMATION*` 得到 `undefined` 句柄，于是等 NULL、`WAIT_FAILED`、退出码恒 0，而子进程在自生自灭（表现极具迷惑性）；正解 `alloc` + 传指针 + `decode`。②`CreateFileW` 的 `INVALID_HANDLE_VALUE` 必须显式判，否则子进程 stdout 静默消失
 - [x] **Linux bwrap 真跑用例（审计 B5 的实现部分）** — ✅ **已真跑并通过**（2026-09-13，CI run `34756451649` ubuntu job）
   - **缺口**：`buildBwrapProfileArgs` 此前只有纯函数单测——只能证明「参数长这样」，证明不了「内核真按它约束」（审计 A1/B5、audit `spec/sandbox.md` 自陈）
   - **形态**：真跑三条内核级语义——①沙箱内可执行；②workspace 内可写、**workspace 外写不进去**；③`--unshare-net` 下**网络不可用**（自带**阳性对照**：沙箱外同一条连接命令必须先连上，否则明示「未验证」而非静默跳过）。用与生产同一条装配（`sandboxLaunch` 的 command/args）
