@@ -188,6 +188,21 @@ export const LEAD_ID = 'lead'
  * `status` 才是「现在能不能用它」：`running` 忙 / `idle` **空闲可唤醒** / `failed` 不可用。
  * 不落盘的理由：它是运行时的瞬时事实，落盘就是「日志外另存真相」（原则①）。
  */
+/**
+ * 成员的**编制态**（花名册维度：在编 / 空闲 / 建置中 / 失败 / 已释放）——
+ * **不是执行态**，故不参与 `agent/task-status.ts` 的统一执行词汇。
+ */
+export type MemberLifecycleStatus = 'running' | 'idle' | 'provisioning' | 'failed' | 'released'
+
+/**
+ * 成员的**后台执行态**（run_in_background 派出的那次运行）：「被停」叫 `interrupted`
+ * （与 bash/子代理的 `stopped` 同义不同词）——统一映射见 `agent/task-status.ts`。
+ */
+export type MemberRunStatus = 'running' | 'completed' | 'failed' | 'interrupted'
+
+/** 后台成员的一次运行结果（进程内运行态，不落日志）。 */
+export interface MemberRun { status: MemberRunStatus; reply?: string }
+
 export interface MemberView {
   name: string
   /** 身份 id（`mem-<n>`；Lead 为 `lead`）——名字可重用，id 不重用（决策 20）。 */
@@ -204,7 +219,7 @@ export interface MemberView {
   /** durable：生命周期落盘记录（`released` = 已释放的墓碑）。 */
   phase: 'provisioning' | 'active' | 'failed' | 'released'
   /** 派生：当前可用性（不落盘）。`released` 成员不可用（不可唤醒、不可派活）。 */
-  status: 'running' | 'idle' | 'provisioning' | 'failed' | 'released'
+  status: MemberLifecycleStatus
   /** 收件箱未读数（唤醒决策依据）。 */
   unread: number
   /**
@@ -373,7 +388,7 @@ export class TeamService {
    */
   private readonly running = new Set<string>()
   /** 后台成员的结果（进程内运行态——原则①豁免；丢了只影响「查结果」，不影响协作真相）。 */
-  private readonly backgroundResults = new Map<string, { status: 'running' | 'completed' | 'failed' | 'interrupted'; reply?: string }>()
+  private readonly backgroundResults = new Map<string, { status: MemberRunStatus; reply?: string }>()
   /**
    * 后台成员的**在飞执行**（进程内运行态——原则①豁免）：`wait_agent` 据此阻塞到跑完。
    * 跑完不删（promise 已 resolve，重复 await 立即返回）——成员数有 `maxMembers` 上界。
@@ -693,7 +708,7 @@ export class TeamService {
   }
 
   /** 取后台成员的执行结果（未跑过 → undefined）。进程内运行态，不落日志。 */
-  getMemberResult(name: string): { status: 'running' | 'completed' | 'failed' | 'interrupted'; reply?: string } | undefined {
+  getMemberResult(name: string): MemberRun | undefined {
     return this.backgroundResults.get(name)
   }
 
