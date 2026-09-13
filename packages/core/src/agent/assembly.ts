@@ -1,0 +1,87 @@
+/**
+ * 工具装配（**唯一入口**）：daluoTools + LSP（`DALUO_LSP_SERVERS`）+ MCP（`DALUO_MCP_SERVERS`）
+ * + 记忆工具 + 会话检索索引。
+ *
+ * **为什么在 core**：CLI（run/chat/tui）、HTTP server、MCP server 三处都要「同一份装配」——
+ * 各写一份必然漂移，而漂移已经真实发生过（server 的手写版缺 LSP/MCP 工具、不认
+ * `DALUO_SEARCH_INDEX` 开关、记忆只 restore `projects` 漏了 `global`，见 spec/tech-stack.md）。
+ * 放在 core 后：**装配面同源**，「HTTP 与 CLI 共享同一份项目记忆」「MCP 暴露的就是 agent 拿到的那份」
+ * 这些承诺才有结构保证。
+ *
+ * 未配 env → 对应能力不挂（零回归）。生命周期归调用方（run 单发 finally close、chat/tui 会话级、
+ * MCP server 退出时 close）。
+ */
+import type { Tool } from './tool.ts'
+import { daluoTools } from './tools/index.ts'
+import { recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
+import { createLspAssembly } from '../lsp/manager.ts'
+import { parseLspServersEnv } from '../lsp/env.ts'
+import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
+import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
+import { createSessionSearchTool } from './tools/session-search.ts'
+import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf } from '../session/project-paths.ts'
+
+export interface ToolAssembly {
+  tools: Tool[]
+  /** 记忆 store（projects + global）；`enableMemory: false` 时 undefined。调用方还要拿它做 autoRecall。 */
+  memory?: MemoryStores
+  /** write/edit 后置诊断 probe（未配 LSP → undefined）。 */
+  probe?: DiagnosticsProbeFn
+  /** 关全部外部资源（LSP server + MCP server + 检索索引；幂等）。 */
+  close(): Promise<void>
+}
+
+export interface AssembleToolsInput {
+  cwd: string
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>
+  /** 记忆 store；缺省按项目约定 restore（projects + global）。 */
+  memory?: MemoryStores
+  /** 是否挂记忆工具（缺省 true）。false → 不挂、`memory` 返回 undefined。 */
+  enableMemory?: boolean
+  /** 是否按 env 挂 LSP 工具（缺省 true——env 没配就自然不挂）。 */
+  enableLsp?: boolean
+  /** 是否按 env 挂 MCP 工具（缺省 true）。 */
+  enableMcp?: boolean
+  /** 是否挂会话检索索引（缺省 true；`DALUO_SEARCH_INDEX=off` 亦关闭）。 */
+  enableSessionIndex?: boolean
+}
+
+export async function assembleTools(input: AssembleToolsInput): Promise<ToolAssembly> {
+  const { cwd, env } = input
+  const enableMemory = input.enableMemory ?? true
+  // 记忆（spec/a4-memory.md）：projects + global 两个 scope——**别只 restore projects**
+  // （HTTP 入口曾漏 global，导致那边 recall 少一半）
+  const memory = enableMemory ? input.memory ?? (await restoreMemoryStores(cwd)) : undefined
+
+  // LSP（spec/c3-lsp.md 演进）：工具 + 后置诊断 probe 共用一个 manager（同 config 不双 spawn）
+  const lspConfigs = (input.enableLsp ?? true) ? parseLspServersEnv(env) : undefined
+  if ((input.enableLsp ?? true) && !lspConfigs && env.DALUO_LSP_SERVERS) {
+    console.warn('DALUO_LSP_SERVERS 无效，LSP 工具与后置诊断关闭')
+  }
+  const lsp = lspConfigs && lspConfigs.length > 0 ? createLspAssembly(lspConfigs) : undefined
+
+  // MCP 多 server（spec/mcp-client.md 演进）
+  const mcp = (input.enableMcp ?? true) ? await mcpAssemblyFromEnv(env) : undefined
+
+  // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
+  const sessionIndex = (input.enableSessionIndex ?? true) ? resolveSessionIndex(cwd, env) : undefined
+
+  const tools: Tool[] = [
+    ...daluoTools,
+    ...(lsp ? [lsp.tool] : []),
+    ...(mcp?.tools ?? []),
+    ...(memory ? [rememberTool(memory), recallTool(memory)] : []),
+    // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
+    createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
+  ]
+  return {
+    tools,
+    ...(memory ? { memory } : {}),
+    ...(lsp ? { probe: lsp.probe } : {}),
+    close: async () => {
+      await lsp?.close()
+      mcp?.close()
+      sessionIndex?.close()
+    },
+  }
+}

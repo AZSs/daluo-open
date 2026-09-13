@@ -16,11 +16,11 @@ import { mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  AgentRunner, createPolicy, daluoTools, applyPostExecuteDiag, createGuardianListener,
-  rememberTool, recallTool, createSessionSearchTool, SessionIndex, MemoryLog,
+  AgentRunner, createPolicy, applyPostExecuteDiag, createGuardianListener,
+  assembleTools, daluoDirOf, toolResultsDirOf,
 } from '@daluo/core'
 import { Context } from '@daluo/cordis'
-import type { LlmClient, Tool, MemoryStores } from '@daluo/core'
+import type { LlmClient, Tool, MemoryStores, ToolAssembly, DiagnosticsProbeFn } from '@daluo/core'
 
 export interface DaluoServerOptions {
   llm: LlmClient
@@ -107,13 +107,6 @@ function sessionFiles(cwd: string): string[] {
   }
 }
 
-/** 记忆存储根（同 CLI 约定：cwd/.daluo），确保存在。 */
-function daluoDirOf(cwd: string): string {
-  const dir = join(cwd, '.daluo')
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
-
 export function createDaluoServer(opts: DaluoServerOptions): Server {
   const cwd = opts.cwd ?? process.cwd()
   const runner = new AgentRunner()
@@ -122,26 +115,27 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
   const guardian = opts.guardian ?? true
   const guardianLlm = guardian === false ? undefined : guardian === true ? opts.llm : guardian
   const compact = opts.compact ?? { contextWindowTokens: 64_000, keepMessages: 8 }
-  // 会话检索索引（spec/derived-index.md 第一实例）：进程级复用（跨请求不重建连接）
-  const sessionIndex = enableIndex
-    ? new SessionIndex(join(daluoDirOf(cwd), 'index', 'session.sqlite'))
-    : undefined
-
-  /** 每请求装配（decision 必须 per-request 释放；工具与记忆 store 可复用）。 */
-  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores }> {
+  /**
+   * 工具装配（**懒建一次、进程级复用**）：走 core 的 `assembleTools`——与 CLI/MCP server
+   * **同一份装配面**。此前这里手写了一份（注释还写着「对齐 CLI assembleTools」），真实漂移：
+   * 缺 LSP/MCP 工具、不认 `DALUO_SEARCH_INDEX` 开关、记忆只 restore `projects` 漏了 `global`
+   * （HTTP 下 recall 少一半）。现在装配面同源，`close()` 一次关齐 LSP/MCP/索引。
+   * （懒建而非构造时建：createDaluoServer 是同步工厂。）
+   */
+  let toolsAssembly: ToolAssembly | undefined
+  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }> {
     if (opts.tools) return { tools: opts.tools } // 宿主显式注入 → 不覆盖
-    const tools: Tool[] = [...daluoTools]
-    let memory: MemoryStores | undefined
-    if (enableMemory) {
-      // 记忆（spec/a4-memory.md）：与 CLI 同约定路径 → HTTP 与 CLI 共享项目记忆
-      memory = { projects: await MemoryLog.restore(join(daluoDirOf(cwd), 'memory.jsonl')) }
-      tools.push(rememberTool(memory), recallTool(memory))
+    toolsAssembly ??= await assembleTools({
+      cwd,
+      env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
+      enableMemory,
+      enableSessionIndex: enableIndex,
+    })
+    return {
+      tools: toolsAssembly.tools,
+      ...(toolsAssembly.memory ? { memory: toolsAssembly.memory } : {}),
+      ...(toolsAssembly.probe ? { probe: toolsAssembly.probe } : {}),
     }
-    // 跨会话检索（目录注入；有索引走索引，不可用自动回落扫描）
-    tools.push(
-      createSessionSearchTool(join(cwd, '.daluo', 'sessions'), sessionIndex ? { index: sessionIndex } : {}),
-    )
-    return { tools, ...(memory ? { memory } : {}) }
   }
 
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -162,6 +156,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
           enableBashSandbox: true,
           ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
         }))
+        // 后置诊断：宿主显式注入优先；否则用装配面自带的 probe（配了 LSP 就有——此前 HTTP 侧拿不到）
         if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
         // Guardian LLM 审查（G8，缺省开启——对齐 CLI）
         if (guardianLlm) decision.on('tools/execute', createGuardianListener(guardianLlm))
@@ -182,7 +177,8 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
           const ts = Date.now()
           const sessionId = chat.sessionId ?? `s-${ts}`
           const logFile = chat.logFile ?? newLogFile(cwd, ts)
-          const { tools, memory } = await buildTools()
+          const { tools, memory, probe } = await buildTools()
+          if (!opts.afterEditDiag && probe) applyPostExecuteDiag(decision, probe)
           // 主会话可派子代理（同 daluo run：enableSubagent）；llm 注入；tools 装配方给
           const result = await runner.run({
             prompt: chat.prompt,
@@ -195,7 +191,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
             enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——外部请求会话是隐式 Lead
             // G7：工具结果溢出产物根——无根则大输出只能内联省略且不落盘，agent 无法 read 续读
-            toolResultsDir: join(daluoDirOf(cwd), 'tool-results'),
+            toolResultsDir: toolResultsDirOf(cwd),
             // G8：长会话自愈（同 chat）
             compact,
             ...(opts.askUser ? { askUser: opts.askUser } : {}), // 权限确认接缝（缺省 fail-safe deny）
@@ -227,6 +223,6 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
     // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接（见上），
     // 不释放会在 Windows 上锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；
     // POSIX 因允许 unlink 打开中的文件而掩盖了这点）。
-    sessionIndex?.close()
+    void toolsAssembly?.close()
   })
 }

@@ -126,7 +126,14 @@
     - **形态**：`verify_work(claim, artifacts?)` 起**独立会话**验证者（独立 log）；工具面收窄为**只读 + shell**（能读、能跑测试，**不能改产物**——否则「修好再报 verified」就是掩盖）；任务是对抗性**证伪**；判定三值 `verified/falsified/inconclusive`，**严格解析 VERDICT 行，认不出即 inconclusive（绝不默认通过）**；不继承 `enableSubagent`（天然防递归）
     - **接进完成契约**：第五条判据 `independentMissing`——改过非文档文件时，除「跑过成功验证命令」外还须有 `verify_work` 的 verified（且是**最后一次改动之后**的）；**只在工具真注册（enableSubagent）时才要求**（不要求提供不了的手段）；缺省开，`requireIndependentVerification:false` 关（代价：改文件的轮次多一次子代理运行，受成员预算约束）
     - 测试 +21（`verify-tool.test.ts` 14 + `completion-guard.test.ts` 5 + E2E 2）；**变异验证**：关掉该判据 → 2 条转红
-  - [x] **B2 · MCP server 侧（把 daluo 的工具面暴露给别的 agent）** — ✅ 已实现（2026-09-13，spec/mcp-server.md）
+  - [x] **装配面同源：消除 CLI/server 两份工具装配** — ✅ 已实现（2026-09-13，spec/tool-registry.md「装配面同源」节）
+  - **起因**：用户问「为啥是两层」时量化出——工具管理确实三层各司其职（静态清单 / per-run registry / 宿主装配），但**宿主装配被复制成两份**（CLI `assembleTools` 与 server 手写 `buildTools`，注释还写着「对齐 CLI」= 人肉对齐）
+  - **真实漂移（非理论）**：server **没有 LSP 工具、没有 MCP 工具**；自建 SessionIndex **不认 `DALUO_SEARCH_INDEX=off`**；记忆只 restore `projects` **漏了 `global`**（→ HTTP 下 recall 少一半）；`daluoDirOf` 在 server 里**第三次**重复实现
+  - **修法**：叶子先搬（`session/project-paths.ts` 路径约定 + `mcp/assembly.ts`，cli-shared 转出、零调用方改动）→ 再把 `assembleTools` 本体搬进 `agent/assembly.ts`（可选接 memory、总是返回它；`enableMemory/enableLsp/enableMcp/enableSessionIndex` 显式开关），**server 改调同一份**（懒建一次进程级复用，保住「跨请求不重建 sqlite 连接」；`close()` 一次关齐；后置诊断优先宿主注入、否则用装配面 probe）
+  - **公开面随动**：337 → 364 → 371（快照机制逐次显式 diff）
+  - 测试：`server-assembly.test.ts` +1（env 配了 LSP 就必须在 LLM 请求的工具面里看到 `lsp`）；**变异验证**：关掉 server 的 `enableLsp` → 该例转红
+  - **踩坑留痕**：`export { x } from './y'` **不建立本地绑定**（值/类型都一样），文件内部用法必须另行 `import`——同一天踩了两次
+- [x] **B2 · MCP server 侧（把 daluo 的工具面暴露给别的 agent）** — ✅ 已实现（2026-09-13，spec/mcp-server.md）
   - **缺口**（审计 B2）：daluo 一直是 MCP **client**，但自己不能被消费——编辑器/其它 harness 挂不进 daluo 的工具；三家参照（claudecode `mcp serve` / dsh `dsh-sdk-jsonrpc-server` / codex `app-server`）都把自己暴露出去，只有 daluo 是单向的
   - **形态**：`daluo mcp`（stdio；**不需要 LLM 凭证**，与 ls/config 同列）→ `packages/core/src/mcp/server.ts`（协议，严格镜像本仓 client）+ `packages/cli/src/mcp.ts`（装配）
   - **九条决策**（详见 spec）：暴露面 = **宿主装配面**（`assembleTools()` 产物，不另列清单）；`tools/call` 走**同一条 dispatch**（导出 `executeCall` 复用，policy/文件门/预算在场）；**缺省只读收窄**（`--all-tools` 才放开）；暴露面是**白名单边界**（不在里面一律拒，执行器都不碰）；协议镜像 client（对手方现成）；stdout 只写 JSON（坏行 -32700）；`serverInfo.version` 读 package.json（不写假版本号——dsh 的反面教训）；readSet/fileState 服务生命周期共用（否则 read-first 门对外部客户端永远不可通过）；退出 `disposeAll`+`close()` 防孤儿进程

@@ -12,11 +12,12 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
+  assembleTools,
 } from '@daluo/core'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
 import type {
-  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile,
+  DiagnosticsProbeFn, Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -199,51 +200,12 @@ export function applyGuardian(decision: Context, llm: LlmClient): void {
 export { applyPostExecuteDiag }
 
 /**
- * 工具装配（spec/c3-lsp.md 演进）：daluoTools + LSP 工具（DALUO_LSP_SERVERS）+ MCP 工具（DALUO_MCP_SERVERS）+ 记忆工具 + 会话检索索引，
- * 一处收口——run/chat/tui 共用，避免四处重复拼装。LSP 的 `lsp` 工具与后置诊断 probe 共享单 manager（同 config 不双 spawn）。
- * 未配 env → 对应能力不挂（零回归）。生命周期归调用方（run 单发 finally close、chat/tui 会话级 close）。
+ * 工具装配**已移入 core**（`@daluo/core` 的 `assembleTools`）——CLI / HTTP server / MCP server
+ * 三处共用同一份装配，装配面同源（此前各写一份，server 那份缺 LSP/MCP/global 记忆/索引开关）。
  */
-export interface ToolAssembly {
-  tools: Tool[]
-  /** write/edit 后置诊断 probe（未配 LSP → undefined）。 */
-  probe?: DiagnosticsProbeFn
-  /** 关全部外部资源（LSP server + MCP server + 检索索引；幂等）。 */
-  close(): Promise<void>
-}
+export { assembleTools }
+export type { ToolAssembly } from '@daluo/core'
 
-export async function assembleTools(input: {
-  cwd: string
-  env: NodeJS.ProcessEnv | Record<string, string | undefined>
-  memory: MemoryStores
-}): Promise<ToolAssembly> {
-  const { env, memory } = input
-  // LSP（spec/c3-lsp.md 演进）：工具 + 后置诊断 probe 共用一个 manager
-  const lspConfigs = parseLspServersEnv(env)
-  if (!lspConfigs && env.DALUO_LSP_SERVERS) console.warn('DALUO_LSP_SERVERS 无效，LSP 工具与后置诊断关闭')
-  const lsp = lspConfigs && lspConfigs.length > 0 ? createLspAssembly(lspConfigs) : undefined
-  // MCP 多 server（spec/mcp-client.md 演进）
-  const mcp = await mcpAssemblyFromEnv(env)
-  // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
-  const sessionIndex = resolveSessionIndex(input.cwd, env)
-  const tools: Tool[] = [
-    ...daluoTools,
-    ...(lsp ? [lsp.tool] : []),
-    ...(mcp?.tools ?? []),
-    rememberTool(memory),
-    recallTool(memory),
-    // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
-    createSessionSearchTool(sessionsDirOf(input.cwd), sessionIndex ? { index: sessionIndex } : {}),
-  ]
-  return {
-    tools,
-    ...(lsp ? { probe: lsp.probe } : {}),
-    close: async () => {
-      await lsp?.close()
-      mcp?.close()
-      sessionIndex?.close()
-    },
-  }
-}
 
 
 

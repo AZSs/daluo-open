@@ -63,3 +63,28 @@ isConcurrencySafe/timeoutMs 接线（预留字段不接线）；完整 ScopedLay
 - **批 E**（本批）：**waterfall 三阶段**——`tools/pre-execute`（policy 返回 PreExecuteOutcome，替代 `__policyDenied/__policyAsk` 哨兵）/`tools/execute`（around-dispatch，innermost=schema+run）/`tools/post-execute`（async，后置诊断挂这，替代 ctx.afterEditDiag 注入）；`before/tool` 事件删除。
 
 结果：dispatch 硬编码「决策点→policy 哨兵→schema→文件门→run→record→后置诊断」序列重构为「pre-execute waterfall → 确定性文件门 → execute waterfall → record → post-execute waterfall」——工具执行生命周期可插拔（三原则②③），policy/文件门/后置诊断全部按工具元数据判别（非按名 if）。
+
+## 装配面同源（2026-09-13：消除 CLI/server 两份装配）
+
+**三层各司其职**（不是重复劳动）：
+
+| 层 | 谁写 | 何时 | 作用域 | 唯一职责 |
+|---|---|---|---|---|
+| `tools/index.ts` 的 `daluoTools` | 核心作者 | 编译期静态表 | 全集（基线） | 声明「基线有哪些」——宿主不必手搓清单 |
+| `ToolRegistry` | `AgentRunner.run()` | **每次 run 一个实例** | 本次 run 的可见面 | 作用域 + **收窄**（`child`/`restrict`，子代理与验证者的工具面靠它——那是安全边界）+ 生命周期 |
+| `assembleTools()`（`agent/assembly.ts`） | 宿主入口 | 每次会话 | 产品装配面 | 把**环境**（env/LSP/MCP/技能/索引）翻译成能力族 |
+
+**为什么装配必须同源**：CLI（run/chat/tui）、HTTP server、MCP server 都要「同一份装配」——
+各写一份必然漂移，而它已经真实发生过：`packages/server/src/server.ts` 原有一段手写的
+`buildTools()`，注释写着「对齐 CLI assembleTools」= **靠人肉对齐**，实际缺三项：
+- **没有 LSP 工具、没有 MCP 工具**（CLI 都有）
+- 自建 `SessionIndex`，**不认 `DALUO_SEARCH_INDEX=off`** 开关
+- 记忆只 restore `projects`，**漏了 `global`**（CLI 是两者都有）→ HTTP 下 recall 少一半
+
+**修法**：`assembleTools` 移入 core（`agent/assembly.ts`），路径约定移入
+`session/project-paths.ts`、MCP 装配移入 `mcp/assembly.ts`；CLI 转出兼容，**server 改调同一份**。
+server 的装配**懒建一次、进程级复用**（保留「跨请求不重建 sqlite 连接」的原语义），
+`close()` 一次关齐 LSP/MCP/索引；后置诊断改用装配面自带的 probe（宿主显式注入优先）。
+
+**回归测试**：`server-assembly.test.ts` 新增 1 例——`DALUO_LSP_SERVERS` 配了就必须在 LLM 请求的
+工具面里看到 `lsp`（变异验证：把 server 的 `enableLsp` 关掉 → 该例转红）。
