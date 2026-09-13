@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "现状快照（不是承诺冻结）：公开面要不要收窄仍未决策；任何变化都必须更新本文件，让 diff 可评审。`npm run api:surface` 重新生成。",
-  "count": 337,
+  "count": 353,
   "exports": [
     {
       "name": "AGENT_SYSTEM_PROMPT",
@@ -177,6 +177,10 @@
       "kind": "type"
     },
     {
+      "name": "FILE_UNCHANGED_STUB",
+      "kind": "value"
+    },
+    {
       "name": "FetchFn",
       "kind": "type"
     },
@@ -189,7 +193,23 @@
       "kind": "type"
     },
     {
+      "name": "FileGateDecision",
+      "kind": "type"
+    },
+    {
+      "name": "FileGateOpts",
+      "kind": "type"
+    },
+    {
       "name": "FileIdentity",
+      "kind": "type"
+    },
+    {
+      "name": "FileStamp",
+      "kind": "type"
+    },
+    {
+      "name": "FileState",
       "kind": "type"
     },
     {
@@ -313,6 +333,10 @@
       "kind": "value"
     },
     {
+      "name": "MCP_PROTOCOL_VERSION",
+      "kind": "value"
+    },
+    {
       "name": "MEMORY_PROMPT",
       "kind": "value"
     },
@@ -365,7 +389,15 @@
       "kind": "both"
     },
     {
+      "name": "McpToolCaller",
+      "kind": "type"
+    },
+    {
       "name": "McpToolDecl",
+      "kind": "type"
+    },
+    {
+      "name": "McpToolServerOptions",
       "kind": "type"
     },
     {
@@ -463,6 +495,10 @@
     {
       "name": "ProfileEscalation",
       "kind": "both"
+    },
+    {
+      "name": "ReadSlice",
+      "kind": "type"
     },
     {
       "name": "RecoverTextLoopConfig",
@@ -1073,6 +1109,14 @@
       "kind": "value"
     },
     {
+      "name": "executeCall",
+      "kind": "value"
+    },
+    {
+      "name": "exposedTools",
+      "kind": "value"
+    },
+    {
       "name": "extractDocs",
       "kind": "value"
     },
@@ -1117,6 +1161,10 @@
       "kind": "value"
     },
     {
+      "name": "gateFileAccess",
+      "kind": "value"
+    },
+    {
       "name": "globTool",
       "kind": "value"
     },
@@ -1138,6 +1186,10 @@
     },
     {
       "name": "guardianReview",
+      "kind": "value"
+    },
+    {
+      "name": "handleMcpMessage",
       "kind": "value"
     },
     {
@@ -1257,6 +1309,10 @@
       "kind": "value"
     },
     {
+      "name": "recordFileState",
+      "kind": "value"
+    },
+    {
       "name": "recoverTextLoopStep",
       "kind": "value"
     },
@@ -1317,7 +1373,15 @@
       "kind": "value"
     },
     {
+      "name": "serveMcpStdio",
+      "kind": "value"
+    },
+    {
       "name": "splitQueryTerms",
+      "kind": "value"
+    },
+    {
+      "name": "statMtimeMs",
       "kind": "value"
     },
     {

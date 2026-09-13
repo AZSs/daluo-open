@@ -126,7 +126,15 @@
     - **形态**：`verify_work(claim, artifacts?)` 起**独立会话**验证者（独立 log）；工具面收窄为**只读 + shell**（能读、能跑测试，**不能改产物**——否则「修好再报 verified」就是掩盖）；任务是对抗性**证伪**；判定三值 `verified/falsified/inconclusive`，**严格解析 VERDICT 行，认不出即 inconclusive（绝不默认通过）**；不继承 `enableSubagent`（天然防递归）
     - **接进完成契约**：第五条判据 `independentMissing`——改过非文档文件时，除「跑过成功验证命令」外还须有 `verify_work` 的 verified（且是**最后一次改动之后**的）；**只在工具真注册（enableSubagent）时才要求**（不要求提供不了的手段）；缺省开，`requireIndependentVerification:false` 关（代价：改文件的轮次多一次子代理运行，受成员预算约束）
     - 测试 +21（`verify-tool.test.ts` 14 + `completion-guard.test.ts` 5 + E2E 2）；**变异验证**：关掉该判据 → 2 条转红
-  - [x] **A4 · 补 CI（能力差距审计 A4）** — ✅ 已实现（2026-09-13，`.github/workflows/ci.yml`）
+  - [x] **B2 · MCP server 侧（把 daluo 的工具面暴露给别的 agent）** — ✅ 已实现（2026-09-13，spec/mcp-server.md）
+  - **缺口**（审计 B2）：daluo 一直是 MCP **client**，但自己不能被消费——编辑器/其它 harness 挂不进 daluo 的工具；三家参照（claudecode `mcp serve` / dsh `dsh-sdk-jsonrpc-server` / codex `app-server`）都把自己暴露出去，只有 daluo 是单向的
+  - **形态**：`daluo mcp`（stdio；**不需要 LLM 凭证**，与 ls/config 同列）→ `packages/core/src/mcp/server.ts`（协议，严格镜像本仓 client）+ `packages/cli/src/mcp.ts`（装配）
+  - **九条决策**（详见 spec）：暴露面 = **宿主装配面**（`assembleTools()` 产物，不另列清单）；`tools/call` 走**同一条 dispatch**（导出 `executeCall` 复用，policy/文件门/预算在场）；**缺省只读收窄**（`--all-tools` 才放开）；暴露面是**白名单边界**（不在里面一律拒，执行器都不碰）；协议镜像 client（对手方现成）；stdout 只写 JSON（坏行 -32700）；`serverInfo.version` 读 package.json（不写假版本号——dsh 的反面教训）；readSet/fileState 服务生命周期共用（否则 read-first 门对外部客户端永远不可通过）；退出 `disposeAll`+`close()` 防孤儿进程
+  - **刻意边界**：只暴露「这台机器上的工具面」；runner 注册的循环内建（todo/goal/plan/verify_work/declare_unverifiable）**不外露**——那是 agent 循环脚手架，外部 agent 有自己的
+  - **顺带修真 bug**：`web_fetch` 原标 `readOnly: true`，与契约（`tool.ts:19`「只读 = 不写文件/**网络**/进程」）冲突，真实后果是 `read-only` profile 下**自动放行网络请求**（数据可编码进 URL 外泄）+ MCP 默认暴露面会透出去 → 改为 `false`（该标记无注释无 spec 依据，判为疏漏）
+  - 测试 +16（`mcp/server.test.ts` 11：收窄/握手/形状/白名单拒绝且不碰执行器/放开可调/四类错误码/stdio 坏行与「每行都是合法 JSON」；`cli/test/mcp-server.test.ts` 5：**用本仓 McpStdioClient 打自己的 server** 走真子进程——收窄、真读到文件、边界拒绝、--all-tools 放开、握手）
+  - **未做（在案）**：`run_agent`（把 daluo 当 agent 用，需要凭证/进度通知/取消/会话复用）、MCP resources/prompts、HTTP 传输
+- [x] **A4 · 补 CI（能力差距审计 A4）** — ✅ 已实现（2026-09-13，`.github/workflows/ci.yml`）
     - **缺口**：闸门此前只有本地 husky pre-commit（可被 `--no-verify` 绕过），跨平台回归靠人肉发现——Windows 上「无沙箱回落 shell 硬编码」正是这么暴露的
     - **形态**：CI 里**不引入本机没有的步骤**，跑的就是 `npm ci` + `npm run check`；矩阵 ubuntu/windows **阻塞**，macOS **experimental（非阻塞）**——darwin 的 seatbelt 真跑用例首次上 CI 是否可用未验证，绿了转阻塞
     - **不做**：B5 的 Linux bwrap 真跑**没进 CI**——`buildBwrapProfileArgs` 只有纯函数单测，真跑需要先写 Linux 沙箱集成用例 + 一个允许 `bwrap`/userns 的 runner（GitHub 默认 runner 是否可用未验证）。这是下一步，不是本轮假装做完的事
