@@ -5,10 +5,16 @@
 # 设计原则：**CI 里不引入本机没有的步骤**——跑的就是本机那一条 `npm run check`
 # （typecheck + check:erasable + 全量测试）。本机能绿，这里就该绿；这里红了，就是本机也红。
 #
-# 平台矩阵的诚实边界：
-# - ubuntu / windows 为**阻塞**项（本机 Windows 已全绿；ubuntu 走 /bin/bash，无 OS 沙箱 → 沙箱用例平台门跳过）
-# - macos 暂为 **experimental**（非阻塞）：darwin 的 seatbelt 真跑用例（sandbox-exec + curl）
-#   首次上 CI 是否可用未经验证。绿了就把 experimental 改成 false 转成阻塞。
+# **2026-09-13 补正（血的教训）**：上面这条原则的前提是「CI 的运行环境 == 本机环境」，
+# 而它此前**不成立**——本机装了 ripgrep（grep/glob 工具的运行依赖），runner 没装，
+# 于是所有 grep/glob 用例在三个平台一律 error，**这条闸自建立起 12/12 次全红**。
+# 结论：**闸的运行环境缺依赖 = 死闸，比没有闸更糟**（会训练人忽略红）。
+# 故现在显式安装测试运行依赖（ripgrep + bubblewrap），并在 CLAUDE.md 立了「规则必红过」。
+#
+# 平台矩阵：
+# - ubuntu / windows / macOS 全为**阻塞**项（macOS 于 2026-09-13 由 experimental 转阻塞：
+#   seatbelt 真跑已绿过一次）。Linux 上还会放宽 AppArmor 的 unprivileged-userns 限制，
+#   让 `sandbox-bwrap-real.test.ts` 能**真跑**（否则会如实 skip 并打印原因）。
 name: CI
 
 on:
@@ -35,7 +41,7 @@ jobs:
           - os: windows-latest
             experimental: false
           - os: macos-latest
-            experimental: true # seatbelt 真跑首次上 CI，待观察（见文件头说明）
+            experimental: false # 2026-09-13 转阻塞：seatbelt 真跑已在此平台绿过一次（run 34755835624 三 job 全绿）
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,7 +68,16 @@ jobs:
             choco install ripgrep --no-progress -y
           fi
           rg --version
-          if [ "$RUNNER_OS" = "Linux" ]; then echo "--- bwrap ---"; bwrap --version || true; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            echo "--- bwrap ---"; bwrap --version || true
+            # Ubuntu 24.04 起 AppArmor 默认限制 **unprivileged userns** → bwrap 装了也起不来
+            # （沙箱探针会如实报「已安装但探针失败」并 skip 真跑用例）。这里把该限制关掉，
+            # 让 `sandbox-bwrap-real.test.ts` 能**真跑**（审计 B5 要的正是「真跑」而非「跳过」）。
+            # 只影响本 job 的临时 runner；knob 不存在时 `|| true` 兜底（老内核无此项）。
+            echo "--- relax userns restriction (for real bwrap run) ---"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+            sysctl kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo "(knob 不存在：老内核，无需放宽)"
+          fi
       - run: npm run check
       # SDK 消费验证（A3）：构建 dist → 打 tarball → 仓库外 consumer 真装真 import + 类型解析。
       # 不进 `check`（它需要 registry 装 zod，check 必须保持离线可跑）；这里按平台选择性跑：
