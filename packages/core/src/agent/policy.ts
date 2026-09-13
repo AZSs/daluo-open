@@ -4,10 +4,11 @@
  * Profile 语义（对齐 sirius sandbox-policy）：danger-full 仅凭规则放行；workspace/read-only 需 OS 沙箱激活或
  * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
-import { resolve, isAbsolute, relative, sep } from 'node:path'
+import { resolve, isAbsolute, sep } from 'node:path'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
+import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 
 export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
 
@@ -67,13 +68,6 @@ export const SAFE_READONLY_PROGRAMS = new Set(['cat', 'ls', 'pwd', 'echo', 'head
 
 /** 策略监听器：tools/pre-execute 上返回 PreExecuteOutcome。 */
 export type ToolPolicy = (exec: ToolPreExecution) => PreExecuteOutcome
-
-/** 路径是否在 cwd 内（resolve 后校验，防 ../ 逃逸）。 */
-function isWithinCwd(cwd: string, path: string): boolean {
-  const target = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
-  const rel = relative(resolve(cwd), target)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
 
 /** 从工具 input 提取全部文件路径（单 path 工具 = path；multiedit = edits[].path）。 */
 function extractPaths(input: Record<string, unknown>): string[] {
@@ -145,9 +139,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return { kind: 'deny', reason: `bash 命令被策略禁止：${bad}` }
         }
       }
-      // 路径逃逸命令（cd 到 cwd 外 / 绝对路径前缀）→ 拒绝
-      if (command.includes('cd /') || /^(?:sudo\s+)?\//.test(command.trim())) {
-        return { kind: 'deny', reason: 'bash 命令试图逃逸工作目录（cd / 或绝对路径）' }
+      // 路径逃逸：解析 cd/pushd 目标与绝对路径程序，**resolve 后**比对 cwd（旧实现是
+      // `includes('cd /')` 子串——既拒了 cwd 内的合法绝对路径，又漏了 `cd ..`/`cd ~`/绝对路径参数；
+      // 见 spec/policy.md 与 bash-escape.ts 文件头）。判不了（变量/命令替换/`cd -`）→ ask，不静默放行。
+      const escape = inspectBashEscape(command, config.cwd)
+      if (escape.kind === 'escape') {
+        return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
+      }
+      if (escape.kind === 'ambiguous') {
+        return { kind: 'ask', question: `bash 命令的目录目标无法静态判定，需确认（${escape.detail}）`, input: bashInput(input, config) }
       }
       // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）。
       // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
@@ -183,7 +183,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       const paths = extractPaths(input)
       // 逃逸检查（多 path 任一逃逸 → 拒）
       for (const path of paths) {
-        if (path && !isWithinCwd(config.cwd, path)) {
+        if (path && !isWithinDir(config.cwd, path)) {
           return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}` }
         }
       }
