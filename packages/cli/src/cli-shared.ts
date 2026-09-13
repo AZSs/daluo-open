@@ -6,9 +6,12 @@ import { createInterface } from 'node:readline/promises'
 
 import {
   createPolicy, createLspAssembly, parseLspServersEnv, applyPostExecuteDiag,
-  parseMcpServersEnv, connectMcpServer, createGuardianListener, ProfileEscalation, createEscalationTool,
-  daluoTools, rememberTool, recallTool, createSessionSearchTool, MemoryLog, SessionIndex,
+  createGuardianListener, ProfileEscalation, createEscalationTool,
+  daluoTools, rememberTool, recallTool, createSessionSearchTool,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
+  // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
+  daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
+  projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
 } from '@daluo/core'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
@@ -27,77 +30,14 @@ export function loadDotEnv(file: string): Record<string, string> {
   return out
 }
 
-/** daluo 工作目录（cwd/.daluo——session 日志 + 项目记忆），确保存在。 */
-export function daluoDirOf(cwd: string): string {
-  const dir = join(cwd, '.daluo')
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
-
-/** 会话日志目录（.daluo/sessions）。 */
-export function sessionsDirOf(cwd: string): string {
-  return join(cwd, '.daluo', 'sessions')
-}
-
-/** 派生索引目录/文件（.daluo/index/session.sqlite）。与 sessions/ 分离——独立故障边界（spec/derived-index.md C4）。 */
-export function sessionIndexFileOf(cwd: string): string {
-  return join(daluoDirOf(cwd), 'index', 'session.sqlite')
-}
-
 /**
- * 会话检索索引装配（spec/derived-index.md 第一实例）：`DALUO_SEARCH_INDEX=off` 关闭，缺省开启。
- *
- * fail-soft（对齐 parseLspServersEnv 档位，非 loadLlmConfig 的 fail-loud）：索引是可选能力，
- * 配错/不可用不该炸会话——识别的关闭值返回 undefined（不建索引），其余值一律视为开启。
- * 非法值如用户确实配了 → warn（照抄 DALUO_LSP_SERVERS 的「配了但无效才提示」形状）。
+ * 项目布局约定（`.daluo/` 路径、记忆/索引装配）**已移入 core**（单一来源）——这里转出以兼容
+ * 既有调用方。为什么搬：HTTP/MCP 入口要按同一约定读写，否则「HTTP 与 CLI 共享同一份项目记忆」
+ * 这类承诺会悄悄失效（真实漂移：server 曾漏 restore `global`、且不认 `DALUO_SEARCH_INDEX`）。
  */
-export function resolveSessionIndex(
-  cwd: string,
-  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
-): SessionIndex | undefined {
-  const raw = env.DALUO_SEARCH_INDEX?.trim().toLowerCase()
-  if (raw === 'off' || raw === '0' || raw === 'false' || raw === 'disabled') return undefined
-  if (raw !== undefined && raw !== '' && raw !== 'on' && raw !== '1' && raw !== 'true') {
-    console.warn(`DALUO_SEARCH_INDEX="${raw}" 无法识别，按开启处理（可用 off 关闭）`)
-  }
-  return new SessionIndex(sessionIndexFileOf(cwd))
-}
-
-/** 生成新 session 的 logFile 路径（cwd/.daluo/sessions/s-<ts>.jsonl），确保目录存在。 */
-export function makeNewSessionLogFile(cwd: string, ts: number): string {
-  const sessionsDir = sessionsDirOf(cwd)
-  mkdirSync(sessionsDir, { recursive: true })
-  return join(sessionsDir, `s-${ts}.jsonl`)
-}
-
-/** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
-export function projectMemoryFile(cwd: string): string {
-  return join(daluoDirOf(cwd), 'memory.jsonl')
-}
-
-/** 全局记忆文件路径（~/.config/daluo/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
-export function globalMemoryFile(): string {
-  const dir = join(homedir(), '.config', 'daluo')
-  mkdirSync(dir, { recursive: true })
-  return join(dir, 'memory.jsonl')
-}
-
-/** 恢复记忆存储（projects + global 两个 memory log，对齐 sirius scope）。 */
-export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
-  return {
-    projects: await MemoryLog.restore(projectMemoryFile(cwd)),
-    global: await MemoryLog.restore(globalMemoryFile()),
-  }
-}
-
-/**
- * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
- * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
- */
-export function toolResultsDirOf(cwd: string): string {
-  const dir = join(cwd, '.daluo', 'tool-results')
-  mkdirSync(dir, { recursive: true })
-  return dir
+export {
+  daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
+  projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf,
 }
 
 /**
@@ -305,47 +245,10 @@ export async function assembleTools(input: {
   }
 }
 
-export interface McpAssemblyHandle {
-  /** 全部成功 server 的工具（mcp__<server>__<tool>）。 */
-  tools: Tool[]
-  /** 关所有连接（幂等）。 */
-  close(): void
-}
+
 
 /**
- * MCP 多 server 装配（spec/mcp-client.md 演进）：从 DALUO_MCP_SERVERS env（JSON: [{name,transport?,command?|url?,headers?,timeoutMs?}]）
- * 并发 connect 各 server（stdio + http 混合），成功工具的扁平合并。坏 item/连接失败 → warn + 跳过该 server，
- * **不杀全**（多 server 语义）；零成功/未配置 → undefined（特性关）。生命周期归调用方（chat/tui 会话级、run 单发）。
+ * MCP 多 server 装配**已移入 core**（单一来源——CLI 与 HTTP/MCP 入口共用同一份 env 约定）。
  */
-export async function mcpAssemblyFromEnv(
-  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
-): Promise<McpAssemblyHandle | undefined> {
-  const parsed = parseMcpServersEnv(env)
-  if (!parsed) {
-    if (env.DALUO_MCP_SERVERS) console.warn('DALUO_MCP_SERVERS 无效（期望 JSON 数组 [{name,transport?,command?,url?,headers?,timeoutMs?}]），MCP 工具关闭')
-    return undefined
-  }
-  for (const issue of parsed.issues) {
-    console.warn(`DALUO_MCP_SERVERS[${issue.index}] 跳过：${issue.reason}`)
-  }
-  if (parsed.servers.length === 0) return undefined
-  // 并发 connect（各条 try/catch 吞错 warn 跳过；按原序归并保确定性；单条超时由各自 timeoutMs 兜底）
-  const results = await Promise.all(
-    parsed.servers.map(async (cfg: McpEnvServer) => {
-      try {
-        return { cfg, handle: await connectMcpServer(cfg) }
-      } catch (err) {
-        console.warn(`DALUO_MCP_SERVERS server '${cfg.serverName}' 连接失败：${err instanceof Error ? err.message : String(err)}（跳过该 server）`)
-        return { cfg, handle: undefined }
-      }
-    }),
-  )
-  const ok: { cfg: McpEnvServer; handle: McpServerHandle }[] = []
-  for (const r of results) if (r.handle) ok.push(r as { cfg: McpEnvServer; handle: McpServerHandle })
-  if (ok.length === 0) return undefined
-  const tools = ok.flatMap((r) => r.handle.tools)
-  const close = (): void => {
-    for (const r of ok) r.handle.close()
-  }
-  return { tools, close }
-}
+export { mcpAssemblyFromEnv }
+export type { McpAssemblyHandle } from '@daluo/core'

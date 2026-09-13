@@ -1,0 +1,89 @@
+/**
+ * daluo 项目布局约定（**单一来源**）：`.daluo/` 下的目录与文件路径、记忆/索引的装配。
+ *
+ * **为什么在 core 而不是 CLI**：这些是「daluo 把状态放哪」的约定，**不是 CLI 专属**——
+ * HTTP server、MCP server、子代理都要按同一约定读写，否则「HTTP 与 CLI 共享同一份项目记忆」
+ * 这类承诺就会悄悄失效（真实漂移：server 曾只 restore `projects` 而漏了 `global`，
+ * 于是 HTTP 下的 recall 少一半；索引也没认 `DALUO_SEARCH_INDEX` 开关）。
+ * 本模块由 `packages/cli/src/cli-shared.ts` 转出以兼容既有调用方。
+ */
+import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import { MemoryLog } from '../memory/memory.ts'
+import type { MemoryStores } from '../agent/tools/memory.ts'
+import { SessionIndex } from './search-index.ts'
+
+/** daluo 工作目录（cwd/.daluo——session 日志 + 项目记忆），确保存在。 */
+export function daluoDirOf(cwd: string): string {
+  const dir = join(cwd, '.daluo')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 会话日志目录（.daluo/sessions）。 */
+export function sessionsDirOf(cwd: string): string {
+  return join(cwd, '.daluo', 'sessions')
+}
+
+/** 派生索引目录/文件（.daluo/index/session.sqlite）。与 sessions/ 分离——独立故障边界（spec/derived-index.md C4）。 */
+export function sessionIndexFileOf(cwd: string): string {
+  return join(daluoDirOf(cwd), 'index', 'session.sqlite')
+}
+
+/** 生成新 session 的 logFile 路径（cwd/.daluo/sessions/s-<ts>.jsonl），确保目录存在。 */
+export function makeNewSessionLogFile(cwd: string, ts: number): string {
+  const sessionsDir = sessionsDirOf(cwd)
+  mkdirSync(sessionsDir, { recursive: true })
+  return join(sessionsDir, `s-${ts}.jsonl`)
+}
+
+/** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
+export function projectMemoryFile(cwd: string): string {
+  return join(daluoDirOf(cwd), 'memory.jsonl')
+}
+
+/** 全局记忆文件路径（~/.config/daluo/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
+export function globalMemoryFile(): string {
+  const dir = join(homedir(), '.config', 'daluo')
+  mkdirSync(dir, { recursive: true })
+  return join(dir, 'memory.jsonl')
+}
+
+/** 恢复记忆存储（projects + global 两个 memory log，对齐 sirius scope）。 */
+export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
+  return {
+    projects: await MemoryLog.restore(projectMemoryFile(cwd)),
+    global: await MemoryLog.restore(globalMemoryFile()),
+  }
+}
+
+/**
+ * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
+ * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
+ */
+export function toolResultsDirOf(cwd: string): string {
+  const dir = join(cwd, '.daluo', 'tool-results')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/**
+ * 会话检索索引装配（spec/derived-index.md 第一实例）：`DALUO_SEARCH_INDEX=off` 关闭，缺省开启。
+ *
+ * fail-soft（对齐 parseLspServersEnv 档位，非 loadLlmConfig 的 fail-loud）：索引是可选能力，
+ * 配错/不可用不该炸会话——识别的关闭值返回 undefined（不建索引），其余值一律视为开启。
+ * 非法值如用户确实配了 → warn（照抄 DALUO_LSP_SERVERS 的「配了但无效才提示」形状）。
+ */
+export function resolveSessionIndex(
+  cwd: string,
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): SessionIndex | undefined {
+  const raw = env.DALUO_SEARCH_INDEX?.trim().toLowerCase()
+  if (raw === 'off' || raw === '0' || raw === 'false' || raw === 'disabled') return undefined
+  if (raw !== undefined && raw !== '' && raw !== 'on' && raw !== '1' && raw !== 'true') {
+    console.warn(`DALUO_SEARCH_INDEX="${raw}" 无法识别，按开启处理（可用 off 关闭）`)
+  }
+  return new SessionIndex(sessionIndexFileOf(cwd))
+}
