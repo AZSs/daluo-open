@@ -71,6 +71,27 @@ ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING
 ① **从 tarball 内部读 manifest**（不是读 checkout，否则验的是仓库状态而非发布物）；
 ② **净化环境**（删 `NODE_OPTIONS`/`NODE_PATH`），避免宿主钩子或 checkout 里的东西替缺失文件顶班。
 
+
+
+**SDK 分发（`@daluo/core`，能力差距审计 A3 —— 已实现 2026-09-13）**
+
+同一道门槛对**库形态**同样成立：`@daluo/core` 原先 `exports` 指向源码（`./src/index.ts`），
+第三方装进 `node_modules` 后照样撞 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`——
+workspace 里「能 import」不等于「装出去能 import」。
+
+| 决定 | 取值 | 理由 |
+|---|---|---|
+| 构建 | `npm run build:sdk`（`scripts/build-sdk.ts`） | esbuild 出 `dist/index.js`（内联 `@daluo/*`、`zod` 外置）+ tsc 出 `.d.ts` 树 |
+| 打包源 | **从 `packages/core/dist` 打包**（dist 内生成一份只含入口的 `package.json`） | 不动源码树的 `exports`——开发期保住「Node 原生直跑 TS」；也避开 npm `publishConfig` 对 `exports` 的覆盖语义（版本间不一致） |
+| `.d.ts` 说明符 | 产物必须**没有残留 `./x.ts`** | TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly` 下实测**不改写**（三种 module 组合都试过）→ 构建期自己做 `.ts` → `.js` 后处理（`rewriteDeclarationSpecifiers`） |
+| 校验 | `npm run verify:sdk`（`scripts/verify-sdk.ts`） | 载荷（只有 `.js`/`.d.ts`、无 `src/`、说明符干净）→ 仓库外 consumer 真装 → **普通 node import**（照妖镜）→ consumer 侧 `tsc --noEmit` 解析公开类型 |
+| 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；CI 里串在 `check` 之后跑 |
+| 未做 | 公开面的**冻结/收窄** | 当前 206 个运行时导出是「现状即契约」；要不要收窄成一个策展过的 SDK 面是**产品决策**，未擅自做 |
+
+> 顺带修：`scripts/verify-install.ts` 在本轮首次于 Windows 真跑时暴露两处平台 bug——
+> `execFileSync('npm')`（Windows 上 `npm.cmd`，且 Node 20+ 拒无 shell 执行 `.cmd` → EINVAL）与
+> `tar -xOzf C:\…`（GNU tar 把盘符当远端主机）。两处都抽到 `scripts/npm-run.ts` +
+> 相对路径调用，`verify-sdk` 复用同一套（**Windows 上这两种脚本此前都跑不起来**）。
 > 该脚本在落地时**发现并修复了两个真实分发缺陷**（缺 `@daluo/*` 会 404、缺 `zod` 声明会 ERR_MODULE_NOT_FOUND）
 > ——workspace 符号链接会让开发期跑通，掩盖这些问题。这就是"真装真跑"不可省的原因。
 

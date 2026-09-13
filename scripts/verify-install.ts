@@ -11,9 +11,10 @@
  *    或 checkout 里的东西替一个缺失文件顶班。
  */
 import { execFileSync } from 'node:child_process'
+import { cleanEnv, runNpm } from './npm-run.ts'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -23,27 +24,20 @@ function run(cmd: string, args: string[], cwd: string): string {
   return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
 
-/** 净化环境：宿主 Node 钩子不得替缺失文件顶班（对齐 dsh 的做法）。 */
-function cleanEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env }
-  delete env.NODE_OPTIONS
-  delete env.NODE_PATH
-  delete env.npm_config_user_agent
-  return env
-}
-
 function main(): void {
   const packedDir = mkdtempSync(join(tmpdir(), 'daluo-pack-'))
   const consumerDir = mkdtempSync(join(tmpdir(), 'daluo-consumer-'))
   try {
     // ① 打包（产出 tarball 到仓库外临时目录）
-    const out = run('npm', ['pack', '--pack-destination', packedDir], cliDir)
+    const out = runNpm(['pack', '--pack-destination', packedDir], cliDir)
     const tarball = out.trim().split('\n').pop()!.trim()
     const tarballPath = join(packedDir, tarball)
+    // GNU tar 会把 `C:\…` 当远端主机（Cannot connect to C:）——传相对名 + cwd
+    const tarIn = (args: string[]): string => run('tar', args, packedDir)
     console.log(`  打包：${tarball}`)
 
     // ② 从 tarball 内部读 manifest（不是读 checkout）
-    const manifestRaw = run('tar', ['-xOzf', tarballPath, 'package/package.json'], root)
+    const manifestRaw = tarIn(['-xOzf', tarball, 'package/package.json'])
     const manifest = JSON.parse(manifestRaw) as { name: string; version: string; bin?: Record<string, string> }
     const binPath = manifest.bin?.daluo
     if (!binPath) throw new Error('tarball 的 package.json 缺 bin.daluo')
@@ -64,7 +58,7 @@ function main(): void {
       JSON.stringify({ name: 'daluo-verify-consumer', private: true, type: 'module', dependencies: { [manifest.name]: `file:${tarballPath}` } }, null, 2),
     )
     console.log('  安装（仓库外 consumer，依赖走 registry）…')
-    run('npm', ['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
+    runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
 
     // ⑤ 真跑 bin：证明装出来的命令能启动（ls 在空目录下输出提示文案）
     const installedBin = join(consumerDir, 'node_modules', ...manifest.name.split('/'), binPath)

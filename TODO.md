@@ -130,6 +130,13 @@
     - **缺口**：闸门此前只有本地 husky pre-commit（可被 `--no-verify` 绕过），跨平台回归靠人肉发现——Windows 上「无沙箱回落 shell 硬编码」正是这么暴露的
     - **形态**：CI 里**不引入本机没有的步骤**，跑的就是 `npm ci` + `npm run check`；矩阵 ubuntu/windows **阻塞**，macOS **experimental（非阻塞）**——darwin 的 seatbelt 真跑用例首次上 CI 是否可用未验证，绿了转阻塞
     - **不做**：B5 的 Linux bwrap 真跑**没进 CI**——`buildBwrapProfileArgs` 只有纯函数单测，真跑需要先写 Linux 沙箱集成用例 + 一个允许 `bwrap`/userns 的 runner（GitHub 默认 runner 是否可用未验证）。这是下一步，不是本轮假装做完的事
+  - [x] **A3 · SDK 编译产物 + 消费者往返（能力差距审计 A3，前半）** — ✅ 已实现（2026-09-13）
+    - **缺口**：`@daluo/core` 的 `exports` 指向源码（`./src/index.ts`）——第三方装进 `node_modules` 后撞 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`（与 CLI 同一个门槛），只有 workspace 内能 import
+    - **修法**：`npm run build:sdk`（esbuild bundle → `dist/index.js`，内联 `@daluo/*`、`zod` 外置；tsc 出 `.d.ts` 树）；**从 dist 打包**（dist 内生成只含入口的 manifest），源码树 `exports` 不动（保住开发期「Node 原生直跑 TS」，也避开 npm publishConfig 对 exports 的覆盖语义）
+    - **踩到的真坑**：TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly` 下**实测不改写** `.d.ts` 说明符（三种 module 组合都试过）→ 构建期自己做 `.ts` → `.js` 后处理（`rewriteDeclarationSpecifiers`，191 处）；**假报错的坑**：手拼 tsc 命令行会漏 `types:["node"]` 等上下文 → 改用继承基线的 `packages/core/tsconfig.build.json`
+    - **校验**：`npm run verify:sdk`（`scripts/verify-sdk.ts`）= 载荷断言（只有 `.js`/`.d.ts`、无 `src/`、**说明符无残留 `.ts`**）+ 仓库外 consumer 真装 tarball + **普通 node import**（206 导出，抽查 7 个具名）+ consumer 侧 `tsc --noEmit` 解析公开类型。CI 里在 `check` 之后跑（非 macOS）；**不进 `check`**——它要走 registry 装 zod，check 必须离线可跑
+    - **顺带修的两处真实缺陷**：①`createVerifyWorkTool`/`createDeclareUnverifiableTool` 等**没从 SDK 入口导出**（index.ts 是显式列举模块的）→ 补上；②`scripts/verify-install.ts` 此前**在 Windows 上根本跑不起来**（`execFileSync('npm')` → ENOENT；`npm.cmd` → EINVAL，Node 20+ 拒无 shell 执行 .cmd；`tar -xOzf C:\…` → GNU tar 把盘符当远端主机）→ 抽 `scripts/npm-run.ts`（优先直跑 npm-cli.js，无 shell）+ tar 相对路径
+    - **未做（产品决策）**：公开面的**冻结/收窄**——现在 206 个运行时导出是「现状即契约」，要不要策展成一个稳定的 SDK 面得先定；机制（TS compiler API 快照 + 测试强制 diff）已想好，等决策
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
