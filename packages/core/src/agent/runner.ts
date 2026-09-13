@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
+import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
@@ -555,9 +556,13 @@ export class AgentRunner {
       [
         createBudgetGuardStep(),
         createRequestStep(completionGate ? { textNext: COMPLETION_GUARD_STEP_ID } : {}),
-        createToolDispatchStep(),
+        // 出口指向 denial-guard：**每批工具结果之后**查一次拒绝（真跑证据：只在结束门查会漏掉
+        // 「模型中途做对照/豁免就收住」的打转——spec/policy.md 拒绝熔断）
+        createToolDispatchStep({ next: DENIAL_GUARD_STEP_ID }),
         detectOverflowStep(),
         compactStep(),
+        // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
+        createDenialGuardStep({ fromSeq: runStartSeq }),
         // 显式完成契约（spec/a2-plan-goal.md A2b/A2b-3）：活跃目标 / 未核验改动 / 本轮动过手未声明
         ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
       ],

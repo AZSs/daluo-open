@@ -479,6 +479,9 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
           : log.state.planMode === true ? 'confirmed-planning' : `confirmed-${goal.status}`
         return { next: 'end', reason }
       }
+      // 拒绝回环：**提醒已由循环中的 denial-guard 发过**（它能看到「正在打转」那一刻），
+      // 这里不再重复提醒，直接如实止损（避免两处都提醒 → 一次打转发三条纠正）。
+      if (conditions.denialLoop) return { next: 'end', reason: 'denial-loop-abandoned' }
       // 本轮动了手却没有可表态的目标（模型从未 create，或旧目标已终态）→ harness 代为建立。
       // 这是「不创建目标就绕过契约」的堵口：目标由 harness 从**已发生的动作**推出，不靠模型自觉。
       if (conditions.declarationMissing && activeGoal(log.state.goal) === undefined) {
@@ -535,12 +538,6 @@ function primaryIssue(conditions: CompletionConditions): string {
 /** 提醒文本：点名缺什么 + 可执行的补救动作（模型据此自我修正，而非猜）。 */
 function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): string {
   const parts: string[] = []
-  if (conditions.denialLoop) {
-    parts.push(
-      `你已经被拒绝了 ${conditions.denial.consecutive} 次（本轮累计 ${conditions.denial.total} 次）`
-      + (conditions.denial.lastReason === undefined ? '' : `，最近一次：${conditions.denial.lastReason}`),
-    )
-  }
   if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
   else if (conditions.declarationMissing) parts.push('本轮执行了实际动作，却没有显式声明完成')
   if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
@@ -552,9 +549,6 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   }
   if (conditions.verificationMissing || conditions.unverifiedClaimed) {
     actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 declare_unverifiable 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**')
-  }
-  if (conditions.denialLoop) {
-    actions.push('停下来说明卡点，或换一条不被拒绝的路径——**换着参数反复撞同一类拒绝不会成功**；确实需要越界操作就把它作为受阻原因报给用户')
   }
   if (conditions.goalActive || conditions.declarationMissing) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`

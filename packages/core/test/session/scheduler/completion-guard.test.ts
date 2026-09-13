@@ -686,35 +686,27 @@ describe('拒绝熔断（denial-loop guard）', () => {
     await a.toolResult(id, { error: `${POLICY_DENY_PREFIX}${reason}` })
   }
 
-  it('★ 连续被拒 ≥3 → 提醒，且文案点名次数与最近原因', async () => {
+  it('★ 完成门遇拒绝回环：**不重复提醒**、直接如实止损（提醒归循环中的 denial-guard）', async () => {
     const { log, a } = await makeLog()
     await a.user('干活')
     await deny(a, 'c1')
     await deny(a, 'c2')
     await deny(a, 'c3', 'bash 规则禁止 rm')
 
-    const outcome = await createCompletionGuardStep().run({}, log)
-    expect(outcome.next).toBe('request')
-    expect(outcome.reason).toBe('denial-loop-nudged-1')
-
-    const last = log.snapshot().at(-1)
-    expect(last?.type).toBe('message/user')
-    const content = last?.type === 'message/user' ? last.content : ''
-    expect(content).toContain('[system 纠正]')
-    expect(content).toContain('已经被拒绝了 3 次')
-    expect(content).toContain('bash 规则禁止 rm') // 最近一次原因
-    expect(content).toContain('撞同一类拒绝不会成功')
+    const step = createCompletionGuardStep()
+    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'denial-loop-abandoned' })
+    // 关键：这里**不能**再插一条纠正（否则一次打转会出现「循环一条 + 门口两条」共三条提醒）
+    const corrections = log.snapshot().filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
+    expect(corrections).toHaveLength(0)
   })
 
-  it('★ 提醒用尽 → 如实结束（denial-loop-abandoned，不谎报完成）', async () => {
+  it('阈值可收紧（denialLimits.maxConsecutive=2 → 2 次即判回环并止损）', async () => {
     const { log, a } = await makeLog()
     await a.user('干活')
     await deny(a, 'c1')
     await deny(a, 'c2')
-    await deny(a, 'c3')
-    const step = createCompletionGuardStep({ maxNudges: 1 })
-    expect((await step.run({}, log)).reason).toBe('denial-loop-nudged-1')
-    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'denial-loop-abandoned' })
+    expect(await createCompletionGuardStep({ denialLimits: { maxConsecutive: 2 } }).run({}, log))
+      .toEqual({ next: 'end', reason: 'denial-loop-abandoned' })
   })
 
   it('★ 中途成功过一次 → 不算回环（尾部语义，早先的拒绝不永久毒化判定）', async () => {
@@ -732,14 +724,6 @@ describe('拒绝熔断（denial-loop guard）', () => {
     expect(await createCompletionGuardStep().run({}, log)).toEqual({ next: 'end', reason: 'no-goal' })
   })
 
-  it('阈值可收紧（denialLimits）', async () => {
-    const { log, a } = await makeLog()
-    await a.user('干活')
-    await deny(a, 'c1')
-    await deny(a, 'c2')
-    const outcome = await createCompletionGuardStep({ denialLimits: { maxConsecutive: 2 } }).run({}, log)
-    expect(outcome.reason).toBe('denial-loop-nudged-1')
-  })
 
   it('describeUnconfirmed 含拒绝说明（次数 + 最近原因）——停在哪儿要说清', () => {
     const events = [

@@ -94,11 +94,37 @@ describe('拒绝熔断 E2E', () => {
     const denied = events.filter((e) => e.type === 'tool/result' && isDeniedToolResult(e.output))
     expect(denied).toHaveLength(3)
     expect(JSON.stringify(denied[0]?.type === 'tool/result' ? denied[0].output : '')).toContain(POLICY_DENY_PREFIX)
-    // ③ 提示真落了日志（可审计：模型是被结构性提醒过的，不是自己想起来）
+    // ③ 提醒**只由循环中的 denial-guard 发一次**（连续跨到 3 那一档），完成门不重复提醒而是如实止损
+    // ——否则一次打转会出现「循环一条 + 门口两条」共三条纠正
     const corrections = events.filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
-    expect(corrections).toHaveLength(2) // 默认 maxNudges=2 → 两次提醒用尽后止损
-    expect(corrections[0]?.type === 'message/user' ? corrections[0].content : '').toContain('已经被拒绝了 3 次')
+    expect(corrections).toHaveLength(1)
+    expect(corrections[0]?.type === 'message/user' ? corrections[0].content : '').toContain('已经被连续拒绝了 3 次')
 
+    await decision.fiber.dispose()
+  })
+
+  it('★ 模型从不停手（一路 tool-call、从不发文本）→ 累计越限时被**直接中止**', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    // 同一个 tool-call 响应会被重复使用（llmWith 超出后重复最后一条）→ 模型永不收尾
+    const { llm } = llmWith([{ toolCalls: [call('c1', 'bash', { command: 'rm -rf /tmp/a' })] }])
+    const decision = new Context()
+    decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: ['rm -rf'] }))
+
+    const result = await new AgentRunner().run({
+      prompt: '一直清理下去，不要停',
+      sessionId: 's2', logFile, llm, decision,
+      tools: [bashTool],
+      env: { cwd: dir },
+    })
+
+    // 关键差异：模型**没有**发出任何文本收尾，运行仍被停下来（此前只能在结束门拦 → 这种情况拦不住）
+    expect(result.stopReason).toBe('denial-loop')
+    const log = await EventLog.restore(logFile)
+    const events = log.snapshot()
+    const denied = events.filter((e) => e.type === 'tool/result' && isDeniedToolResult(e.output))
+    expect(denied.length).toBeGreaterThanOrEqual(20) // 撞到累计上限
+    expect(events.filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))).toHaveLength(3) // 3/5/8 三档各一次
     await decision.fiber.dispose()
   })
 
