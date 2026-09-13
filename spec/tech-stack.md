@@ -119,6 +119,8 @@ workspace 里「能 import」不等于「装出去能 import」。
 
 **已决（2026-09-13）：收窄成策展面** —— 见 `spec/sdk-surface.md`。要点：两个入口（策展 `index.ts` 显式列举、不许 `export *`；内部 `internal.ts` 无兼容承诺）+ 实测判据（368 里仓库内被别的包引用的只有 48、未被引用的运行时成员 188）+ 「现在做免费、以后做是 breaking」。**不再需要** `stripInternal`/`@internal`：显式入口更强（同时收窄类型面与运行时面），而 `stripInternal` 只管 `.d.ts`。
 
+> **另一份成体系的参照实读**：`spec/claude-reviews-claude.md`（《Claude Reviews Claude》17 章，逐条对本地 claudecode 源码核对）。其中与本文件直接相关的两条：①**「门控当默认」是文档最常见的失真**（90s 流看门狗、`UNATTENDED_RETRY`、时间触发微压缩、`auto` 权限模式等都被写成通用行为，实际都受门控/ant-only）——daluo 的 spec 纪律「不把实验项写成默认」要保住；②**声明式约束必须有能真的失败的检查**（claudecode 的 `bootstrap-isolation` ESLint 规则只查 `./` 前缀，`state.ts` 两处运行时导入长期逃过）——本仓的 `check:erasable` / `api-surface` / `sdk-surface` 三道闸即按此校准。
+
 > 顺带修：`scripts/verify-install.ts` 在本轮首次于 Windows 真跑时暴露两处平台 bug——
 > `execFileSync('npm')`（Windows 上 `npm.cmd`，且 Node 20+ 拒无 shell 执行 `.cmd` → EINVAL）与
 > `tar -xOzf C:\…`（GNU tar 把盘符当远端主机）。两处都抽到 `scripts/npm-run.ts` +
