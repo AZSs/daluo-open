@@ -102,6 +102,11 @@ workspace 里「能 import」不等于「装出去能 import」。
 | codex `sdk/typescript/tsconfig.json:20` `stripInternal` + `/* @internal */` | 编译期剥离控公共面 | **暂不启用**：daluo 现有 **0 处** `@internal`，加一个没人用的开关就是「留着口」；等真要收窄时与标注一起上 |
 | claudecode `src/entrypoints/agentSdkTypes.ts` | SDK 入口存在，但**每个导出都 `throw`**（15 处桩），且 `@alpha`/`@internal`/UNSTABLE 标注**没有配套的稳定与废弃政策** | 不抄：标注不配政策等于没承诺；桩入口更不行 |
 | claudecode `src/entrypoints/sdk/controlSchemas.ts:642-663` | NDJSON 行协议 + **zod 联合类型**（stdin/stdout 各一条联合）+ stdout 守卫保证流里只有 JSON | 留给 B2（MCP server 的 stdio 传输是同一类问题） |
+| **dsh** `packages/sdk/{protocol,client,server}` | 三包切分：**protocol 是唯一 wire contract**（client / server / Python 共用）；单一 curated `index.ts` 入口（README 明写「package root 是唯一导入面，不做深层导入」）；`files` 只含 `lib`，并有**发布物静态守卫**拒绝 `src/`/source map（`scripts/publication-payload.ts:33-39`） | **已同构**：daluo 的 `daluo/ 单个 index.ts` + 从 dist 打包 + `verify-sdk` 载荷断言；**无协议包**（daluo 的契约是 zod schema，天然单一来源，不需要再切一层） |
+| **dsh** `tsconfig.base.json:17` + `2026-06-17-ts-build-config.md:80-84` | **tsc-first 构建**：`tsc -b` 出 `lib/types/*.js` + `.d.ts`（声明归编译器所有），bundler（tsdown）只出 `lib/index.js`（`dts:false`）；`.d.ts` **故意保留 `.ts` 说明符**（靠消费者 NodeNext/Node16 解析），JS emit 才改写成 `.js` | **同构、但更保守**：daluo 也是 tsc 出声明（bundler 只出 JS），但**把 `.d.ts` 说明符一并改写成 `.js`**——dsh 的方案要求消费者 TS ≥5.7 且用 NodeNext/Node16，我们的方案对任何消费者都成立（`verify:sdk` 的 consumer 侧 `tsc --noEmit` 已验证） |
+| **dsh** `scripts/verify-export-jsdoc.ts`（`run-gates.ts:741` 设闸）+ `scripts/verify-node-next-types.ts:40,54` | 两条**公共面质量闸**：①每个非 vendored 导出必须有 JSDoc；②**外部消费者类型检查**构建出的声明 | ②已等价实现（`verify:sdk` 的 consumer tsc）；①**值得抄但目前会红**——daluo 现有 337 个导出里绝大多数没 JSDoc，全量要求等于一个写文档的项目。**候选**：以快照为基线，只对**新增**导出设闸 |
+| **dsh** `protocol/README.md:113` + `server/src/server.ts:168` + `client/src/client.ts:278-282` | **零协议版本协商**：`serverInfo.version` 硬编码 `'0.0.1'`，客户端只校验字段是字符串、不校验值；自述「pre-release stance, no compatibility promise」 | **不抄**（它自己也标为不宜用于有兼容承诺的 SDK）。B2 若暴露 wire contract，版本字段要么真协商、要么如实标注未协商——**不写一个假的版本号** |
+| **dsh** `scripts/release/families.ts:322-363` | **release family**：一组包共用一个版本 + 拓扑发布顺序 + 预发布 `next` dist-tag | 留到真要发布时（daluo 目前无发布链；`0.1.0` 是各包独立字段，尚无单一版本源） |
 
 **机制**（`scripts/api-surface.ts` + `packages/core/test/api-surface.test.ts`）：
 

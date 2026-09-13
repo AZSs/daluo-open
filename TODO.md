@@ -141,6 +141,9 @@
       - 现状 **337 个导出**（value 183 / both 23 / type 131）——`183+23=206` 正好等于 dist 运行时导出数，两视角自洽
       - **参照实读**（派 3 个子代理读 dsh/claudecode/codex）：codex Python 用**手写清单 + 漂移测试**锁公共面（`sdk/python/tests/test_public_api_signatures.py:27-50`）→ **抄机制、改为编译器生成**；codex TS **无任何**公共面纪律且协议类型手写脱节（不抄）；codex TS 用 `stripInternal`+`@internal`（**暂不启用**：daluo 现有 0 处标注，没人用的开关就是留口）；claudecode 的 SDK 入口**每个导出都 throw**（15 处桩）且 `@alpha/@internal` 无配套政策（不抄）
       - **未决**：要不要**收窄**成策展过的稳定面（`stripInternal` + `@internal` 剥离）。快照只让变化可见，不代替决策
+      - **dsh 对照（第三份参照，也是唯一真有 SDK 的）**：三包切分 protocol/client/server（protocol 是唯一 wire contract）+ 单一 curated 入口 + 发布物静态守卫 + release family（单版本/拓扑顺序/next tag）——daluo 的 `index.ts` 单入口 + 从 dist 打包 + 载荷断言**已同构**；**tsc-first 也是同构**（声明归编译器，bundler 只出 JS），差别在 dsh 的 `.d.ts` 故意留 `.ts` 说明符（要求消费者 TS≥5.7 + NodeNext），daluo 改写成 `.js`（任何消费者都成立，已由 consumer tsc 验证）
+      - **dsh 给的两条候选**：①**导出必须有 JSDoc** 的闸（现在 337 个导出全量要求会红 → 候选：以快照为基线，只闸**新增**导出）②发布物静态守卫（我们的载荷断言目前跑在 `verify:sdk` 里，需要 pack+registry；可拆出离线部分）
+      - **dsh 的反面教训**（不抄）：**零协议版本协商**（`serverInfo.version` 硬编码且客户端不校验）——B2 若暴露 wire contract，版本要么真协商、要么如实标注未协商，**不写假版本号**
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
