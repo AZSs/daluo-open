@@ -1,7 +1,8 @@
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { createPolicy } from '../../src/agent/policy.ts'
+import { setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
 import type { ToolPreExecution, PreExecuteOutcome } from '../../src/hooks/decision-points.ts'
 import type { ToolMetadata } from '../../src/agent/tool.ts'
 
@@ -285,5 +286,40 @@ describe('createPolicy workspace profile 文件写降 ask（spec/refactor-plan �
   it('danger-full（缺省）下 write_file 自动放行', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'a.ts'), content: 'x' } })).kind).toBe('allow')
+  })
+})
+
+describe('createPolicy 无沙箱裸跑的告知（bareRunCaveat，2026-09-13）', () => {
+  afterEach(() => setSandboxProbe(undefined))
+
+  it('★ workspace + 请求沙箱但无可用后端 → ask 文案点明「将以无约束方式执行」', () => {
+    setSandboxProbe(() => false)
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true, profile: 'workspace' })
+    const out = policy(call({ toolName: 'bash', input: { command: 'npm test' } }))
+    expect(out.kind).toBe('ask')
+    expect(out.kind === 'ask' && out.question).toContain('无可用 OS 沙箱')
+    expect(out.kind === 'ask' && out.question).toContain('无约束')
+  })
+
+  it('未请求沙箱（enableBashSandbox=false）→ 不加这条提示（用户本来就知道没沙箱）', () => {
+    setSandboxProbe(() => false)
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: false, profile: 'workspace' })
+    const out = policy(call({ toolName: 'bash', input: { command: 'npm test' } }))
+    expect(out.kind).toBe('ask')
+    expect(out.kind === 'ask' && out.question).not.toContain('无可用 OS 沙箱')
+  })
+
+  it('danger-full + 无沙箱后端 → 仍是 allow（缺省档本就不受沙箱约束，不打扰）', () => {
+    setSandboxProbe(() => false)
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true })
+    expect(policy(call({ toolName: 'bash', input: { command: 'npm test' } })).kind).toBe('allow')
+  })
+
+  it.skipIf(process.platform === 'win32')('有可用后端（探针通过）→ 不加裸跑提示', () => {
+    setSandboxProbe(() => true)
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true, profile: 'workspace' })
+    const out = policy(call({ toolName: 'bash', input: { command: 'npm run build' } }))
+    // 探针通过 → workspace 档自动放行（bashAutoApprove），根本不进 ask
+    expect(out.kind).toBe('allow')
   })
 })

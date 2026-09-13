@@ -114,6 +114,27 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 - bwrap 计划器纯函数可单测；linux 真跑需 Linux 环境（本机 darwin 真跑 seatbelt 由 bash sandbox 集成覆盖）。
 - **排低（不是不做——见上「排低」清单；2026-09-13 由「不做」改口径）**：seccomp syscall 过滤、容器（docker/bwrap 容器化 profile 扩展）、escalation 审批三态真跑。
 
+### 演进 2：可用性探针化 + 不再静默降级（2026-09-13）
+
+**问题（假保护）**：旧 `platformSandboxKind()` 是「平台猜」——darwin 一律算 `seatbelt`、linux 只看 `bwrap --version`。两处都不成立：
+
+- `bwrap --version` 成功 ≠ **能创建沙箱**：容器/CI 里 userns 常被禁，bwrap 装了也起不来；
+- 平台是 darwin ≠ `sandbox-exec` 真能接受 profile（系统策略可拒）。
+
+后果不是「少一层保护」，是**假保护**：policy 的 workspace 自动放行门据此放行，命令实际**裸跑**。这与参照实读记的「把门控当默认」同形（`spec/claude-reviews-claude.md` §六）。
+
+**修法（对齐 dsh「用前真跑」）**：
+
+- `SANDBOX_CHAINS`（平台 → 后端链）+ `selectSandboxBackend(platform, probe)`：**链里首个探针通过者胜**，都不通过 → `none` + **可行动**说明（缺什么、为什么）。
+- **探针是真跑**：seatbelt → `sandbox-exec -p '(version 1)(allow default)' /usr/bin/true`；bwrap → `bwrap --unshare-net --ro-bind / / /bin/true`（真起命名空间）。进程级缓存一次；`setSandboxProbe` 注入供测试。
+- **`enforcement` 如实标注**（借用 dsh 的词汇）：`seatbelt='partial'`（**黑名单**：`allow default` + deny 列举的破坏面 → 未列举处仍可写）、`bwrap='full'`（白名单挂载 → 未挂载处不可写）。**不得把 partial 当 full 用**。`win32` 是**空链** = 无后端（缺口，见「排低」）。
+- **无可用后端 = 无约束，但不静默**：`sandboxLaunch` 仍回落平台默认 shell（Windows 上不能 ENOENT），但 policy 的 ask 文案追加裸跑提示——`bareRunCaveat()`：
+  > `bash 命令需用户确认（profile=workspace 非自动放行）：npm test（当前平台无可用 OS 沙箱：Windows 无 OS 沙箱后端…；批准后将以**无约束**方式执行）`
+
+  只在 `enableBashSandbox === true` 且后端不可用时追加；`danger-full` 档不受沙箱约束，不打扰。**为什么写进决策文案而不是只写日志**：看到「将以无约束方式执行」做的决定，和看到「非自动放行」做的决定不是同一个决定——缺口必须可见才可能被决定。
+
+**与 dsh 的差异（有意）**：dsh 在无后端时抛 `SandboxUnavailableError` **硬拒**（"refusing to run the command unconfined"）；daluo 保留**人决定**的口子（ask + 明示），因为 daluo 的 workspace 档本就是「需确认」语义、且 Windows 上硬拒会让产品完全不可用（后端还没做）。**common 的部分是不静默**：两家都不允许「以为有沙箱其实裸跑」。
+
 ### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
 
 - **症状**：Windows 上（`platformSandboxKind() === 'none'`）**每一条 bash 都 ENOENT**——连 `echo hello` 都不行。CLI 默认 `enableBashSandbox: true`，policy 注入 `sandbox.workspace`，于是所有命令都走 `sandboxLaunch`。

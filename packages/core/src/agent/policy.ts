@@ -6,7 +6,7 @@
  */
 import { resolve, isAbsolute, sep } from 'node:path'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
-import { hasActiveSandbox } from './tools/sandbox.ts'
+import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 
@@ -88,8 +88,22 @@ function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: 
   if (profile === 'danger-full') return true
   if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) return true
   if (profile === 'read-only') return false // 有副作用/非只读 → ask
-  // workspace：OS 沙箱激活（darwin seatbelt / linux bwrap）才 auto
+  // workspace：OS 沙箱**探针通过**才 auto（靠平台猜会假保护：装了 bwrap 但 userns 被禁时命令仍裸跑）
   return config.enableBashSandbox === true && hasActiveSandbox()
+}
+
+/**
+ * 「已请求沙箱、但当前平台无可用后端」的说明（追加进 ask 文案；无此情况返回空串）。
+ *
+ * **为什么要写进决策文案而不是只写日志**：沙箱请求了却不可用时命令是**裸跑**的——
+ * 用户/模型在看到「批准后将以无约束方式执行」时做的决定，与看到「profile=workspace 非自动放行」
+ * 时做的决定不是同一个决定。缺口必须可见，才可能被决定（对齐本仓「不静默降级」）。
+ */
+function bareRunCaveat(config: PolicyConfig): string {
+  if (config.enableBashSandbox !== true) return ''
+  const availability = sandboxAvailability()
+  if (availability.backend !== 'none') return ''
+  return `（当前平台无可用 OS 沙箱：${availability.detail}；批准后将以**无约束**方式执行）`
 }
 
 /** 路径类工具放行 gate：danger-full 全自动；workspace/read-only 下只读工具自动、副作用文件写（write/edit/multiedit）降 ask。 */
@@ -147,7 +161,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
       }
       if (escape.kind === 'ambiguous') {
-        return { kind: 'ask', question: `bash 命令的目录目标无法静态判定，需确认（${escape.detail}）`, input: bashInput(input, config) }
+        return { kind: 'ask', question: `bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, input: bashInput(input, config) }
       }
       // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）。
       // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
@@ -161,19 +175,19 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
         if (rule.action === 'ask' || !bashAutoApprove(getProfile(), config, program)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
-          return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}`, input: bashInput(input, config) }
+          return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
         }
         return { kind: 'allow', input: bashInput(input, config) }
       }
       // ask 规则（子串）
       for (const c of askCommands) {
         if (command.includes(c)) {
-          return { kind: 'ask', question: `bash 命令需用户确认（命中规则 "${c}"）：${command}`, input: bashInput(input, config) }
+          return { kind: 'ask', question: `bash 命令需用户确认（命中规则 "${c}"）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
         }
       }
       const program = tokens.ok ? tokens.tokens[0] : undefined
       if (!bashAutoApprove(getProfile(), config, program)) {
-        return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}`, input: bashInput(input, config) }
+        return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
       }
       return { kind: 'allow', input: bashInput(input, config) }
     }

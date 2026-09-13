@@ -193,6 +193,14 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **沙箱可用性探针化 + 不再静默降级（实现）** — ✅ 已实现（2026-09-13，`sandbox.ts` + `policy.ts`，spec/sandbox.md「演进 2」）
+  - **修的缺陷（假保护）**：旧可用性是「平台猜」——darwin 一律算 `seatbelt`、linux 只看 `bwrap --version`。而 `bwrap --version` 成功**≠ 能创建沙箱**（容器/CI 里 userns 常被禁，装在也起不来），darwin 也不保证 `sandbox-exec` 真能起 profile。后果是 policy 的 workspace 自动放行门**以为有沙箱**而放行 → 命令**裸跑**。与参照实读的「把门控当默认」同形
+  - **修法（对齐 dsh「用前真跑」）**：`SANDBOX_CHAINS`（平台→后端链）+ `selectSandboxBackend(platform, probe)` 首个探针通过者胜、都不通过 → `none` + **可行动**说明；探针**真跑**（seatbelt 跑内联 profile 的 `true`、bwrap 真起命名空间）；进程级缓存 + `setSandboxProbe` 注入供测试
+  - **enforcement 如实标注**（借 dsh 词汇）：`seatbelt='partial'`（**黑名单**：allow default + deny 列举破坏面 → 未列举处仍可写）、`bwrap='full'`（白名单挂载）；`win32` 空链 = 无后端（缺口，`spec/sandbox.md`「排低」有 dsh 受限令牌参照）
+  - **不静默降级**：`policy.ts` 新增 `bareRunCaveat()`，在 `enableBashSandbox=true` 且后端不可用时把裸跑写进 **ask 文案**（bash 分支 4 处 ask 站点全接）。真机确认（Windows）文案：`…（当前平台无可用 OS 沙箱：Windows 无 OS 沙箱后端（…参照 dsh 的受限令牌方案…）；批准后将以**无约束**方式执行）`
+  - **与 dsh 的有意差异**：dsh 无后端时硬拒（`SandboxUnavailableError`）；daluo 保留「人决定」的口子（ask + 明示）——因为 Windows 后端还没做，硬拒会让产品完全不可用。**共同点是不静默**
+  - 测试 +15（`sandbox-availability.test.ts` 11：链×探针纯函数、探针失败必须判不可用、多档链下探、win32 缺口说明带参照、enforcement 如实、缓存与复位、真环境探针平台门；`policy.test.ts` +4：裸跑提示出现/未请求沙箱不提示/danger-full 不打扰/有后端不提示）
+  - **变异验证**：① `probe(backend) || true`（退化成平台猜）→ 2 条红；② seatbelt 谎报 `full` → 1 条红；③ 从 fallback ask 去掉 `bareRunCaveat` → 1 条红。三处恢复后全绿
 - [x] **修正沙箱记档失真（审计 C3 把 v1 边界写成「不做」）** — ✅ 已完成（2026-09-13，`spec/sandbox.md`）
   - **缺口**：审计报告 C3 行写「**不做** seccomp / 容器 / 云沙箱」并归入「有意取舍」，代价栏写「隔离强度上限低于 dsh/claudecode」——**转述失真**：本仓从未决定「不做沙箱」（darwin seatbelt 真跑 + linux bwrap 计划器一直在做）。同一份审计正文 `:90` 其实区分正确（边界 vs 未完成工作量），是**表格行把「v1 阶段边界 + 未完成的工作量」压成了一条决策**；且与 `spec/sandbox.md` 原 `:76` 的过时清单互为因果（bubblewrap 已实现却仍列 Out of Scope）
   - **口径冲突实据**：同一批东西四处两种写法——`spec/sandbox.md:76/93` 写「不做」、`roadmap.md:84`/`TODO.md:71` 写「后续」。违反本仓纪律「**不得把 ②排低 记成 ③不做**」

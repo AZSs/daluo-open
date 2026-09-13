@@ -1,18 +1,61 @@
 /**
- * Sandbox（spec/sandbox.md + C4 演进）：按平台选择 OS 级沙箱执行——
- * darwin → sandbox-exec（seatbelt，现有黑名单：禁写破坏面 + 禁网，workspace 写 allow 前置）；
- * linux → bubblewrap（bwrap，若安装）：--unshare-net + 只读系统 + bind workspace + proc/dev（白名单式最小）。
- * 探测（platformSandboxKind，同步缓存）供 policy 自动放行门与 bash 装配。policy 决策层；sandbox 执行层（OS 强制）。
- * C4 最小不做：seccomp/容器/跨平台三态真跑（本机 darwin 真跑；linux bwrap 真跑需 Linux 环境，测试标平台门）。
+ * Sandbox（spec/sandbox.md + C4 演进 + 2026-09-13 探针化）：按平台选 OS 级沙箱后端。
+ * policy 是决策层；sandbox 是执行层（OS 强制）。
+ *
+ * **可用性靠探针，不靠平台猜**（2026-09-13 修，对齐 dsh「用前真跑」）：
+ * 旧实现 darwin 一律算 `seatbelt`、linux 只看 `bwrap --version`。两处都不够：
+ * - `bwrap --version` 成功**不等于能创建沙箱**——容器/CI 里 userns 常被禁，bwrap 装了也起不来；
+ * - 平台是 darwin 也不等于 `sandbox-exec` 真能起 profile（系统策略可能拒绝）。
+ * 后果不是「少一层保护」而是**假保护**：policy 的 workspace 自动放行门据此放行，命令实际裸跑。
+ * 这正是「把门控当默认」那类失真（详见 `spec/claude-reviews-claude.md` §六）。
+ * dsh 的对策是**用前真跑一次空 profile 命令**（`spawnSync(bwrap, [...profile, '--', 'true'])`），
+ * 本模块照此实现，并**如实标注 enforcement**（`full` | `partial`，见下）。
+ *
+ * **无可用后端 = 无约束（不静默）**：`sandboxLaunch` 仍回落平台默认 shell（Windows 无后端时
+ * 绝不能 ENOENT），但调用方必须把「这是裸跑」写进**决策文案**（policy 的 ask 问题里）——
+ * 缺口可见才可能被决定，日志里一行警告不够。
  */
 import { spawnSync } from 'node:child_process'
 import { defaultShell } from './shell.ts'
 
 export type SandboxKind = 'seatbelt' | 'bwrap' | 'none'
 
-let cached: SandboxKind | undefined
+/**
+ * 强制完备度（对齐 dsh 的 `SandboxEnforcement`）：`full` = 白名单式，未授权处根本不可写；
+ * `partial` = 黑名单式，只挡列举的破坏面，其余默许。**不得把 partial 当 full 用**。
+ */
+export type SandboxEnforcement = 'full' | 'partial'
 
-/** 当前平台是否 macOS（sandbox-exec 可用）。 */
+/**
+ * 平台 → 后端链（**首个探针通过者胜**）。
+ * win32 是**空链**：当前无后端。这是**缺口而非死路**——dsh 有 `sandbox-windows-acl`
+ * （Win32 受限令牌 + workspace SID），见 `spec/sandbox.md`「排低」。
+ */
+export const SANDBOX_CHAINS: Readonly<Record<string, readonly SandboxKind[]>> = {
+  darwin: ['seatbelt'],
+  linux: ['bwrap'],
+  win32: [],
+}
+
+/** 各后端的强制完备度（**如实标注**，不假装 full）。 */
+const ENFORCEMENT: Readonly<Record<Exclude<SandboxKind, 'none'>, SandboxEnforcement>> = {
+  seatbelt: 'partial', // 黑名单：allow default + deny 列举的破坏面 → 未列举处仍可写
+  bwrap: 'full', // 白名单挂载：未挂载处不可写，且 --unshare-net
+}
+
+export interface SandboxAvailability {
+  /** `none` = 无可用后端（调用方据此提示「将裸跑」）。 */
+  backend: SandboxKind
+  /** 后端可用时为 `full`/`partial`；`backend === 'none'` 时同值 `none`。 */
+  enforcement: SandboxEnforcement | 'none'
+  /** 人可读的可用性说明（**可行动**：说清为什么不可用、缺什么）。 */
+  detail: string
+}
+
+/** 后端探针：真跑一次空 profile，成功才算可用。可注入（测试）。 */
+export type SandboxProbeFn = (backend: Exclude<SandboxKind, 'none'>) => boolean
+
+/** 当前平台是否 macOS。 */
 export function isDarwin(): boolean {
   return typeof process !== 'undefined' && process.platform === 'darwin'
 }
@@ -22,31 +65,102 @@ export function isLinux(): boolean {
   return typeof process !== 'undefined' && process.platform === 'linux'
 }
 
-function probe(cmd: string): boolean {
+/**
+ * seatbelt 探针：真跑一次内联最小 profile 的 `true`。
+ * 不校验 daluo 的生产 profile（那要写临时文件），只校验「sandbox-exec 能接受 profile 并起进程」。
+ */
+function probeSeatbelt(): boolean {
   try {
-    return spawnSync(cmd, ['--version'], { timeout: 2000 }).status === 0
+    const r = spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true'], { timeout: 2000 })
+    return r.status === 0
   } catch {
     return false
   }
 }
 
-/** 探测当前平台可用的沙箱种类（同步，进程级缓存一次）。 */
-export function platformSandboxKind(): SandboxKind {
-  if (cached) return cached
-  if (isDarwin()) cached = 'seatbelt'
-  else if (isLinux()) cached = probe('bwrap') ? 'bwrap' : 'none'
-  else cached = 'none'
-  return cached
+/**
+ * bwrap 探针：真起一次命名空间（**不是** `bwrap --version`）。
+ * 容器/CI 里 userns 被禁时这里失败 → 如实报不可用，而不是让 policy 以为有沙箱。
+ */
+function probeBwrap(): boolean {
+  try {
+    const r = spawnSync('bwrap', ['--unshare-net', '--ro-bind', '/', '/', '/bin/true'], { timeout: 3000 })
+    return r.status === 0
+  } catch {
+    return false
+  }
 }
 
-/** 当前平台是否有可用的 OS 沙箱（policy workspace 自动放行门用）。 */
+let probeFn: SandboxProbeFn = (backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap())
+
+/** 注入探针（**仅供测试隔离**）；传 `undefined` 复位并清缓存。 */
+export function setSandboxProbe(fn: SandboxProbeFn | undefined): void {
+  probeFn = fn ?? ((backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap()))
+  cachedAvailability = undefined
+}
+
+/**
+ * 纯函数：按平台链 + 探针选后端（可直接单测，无需真环境）。
+ * 链里**首个探针通过**者胜；都不通过 → `none` + 可行动说明。
+ * `chains` 可注入，只为单测「多档链逐级下探」（生产链见 {@link SANDBOX_CHAINS}）。
+ */
+export function selectSandboxBackend(
+  platform: string,
+  probe: SandboxProbeFn,
+  chains: Readonly<Record<string, readonly SandboxKind[]>> = SANDBOX_CHAINS,
+): SandboxAvailability {
+  const chain = chains[platform] ?? []
+  if (chain.length === 0) {
+    return {
+      backend: 'none',
+      enforcement: 'none',
+      detail: platform === 'win32'
+        ? 'Windows 无 OS 沙箱后端（当前平台仅靠 policy 字符串匹配；参照 dsh 的受限令牌方案，见 spec/sandbox.md「排低」）'
+        : `${platform} 无 OS 沙箱后端`,
+    }
+  }
+  const tried: string[] = []
+  for (const backend of chain) {
+    if (backend === 'none') continue
+    if (probe(backend)) {
+      return {
+        backend,
+        enforcement: ENFORCEMENT[backend],
+        detail: `${backend} 探针通过（enforcement=${ENFORCEMENT[backend]}）`,
+      }
+    }
+    tried.push(backend)
+  }
+  return {
+    backend: 'none',
+    enforcement: 'none',
+    detail: `${tried.join(' / ')} 探针未通过（未安装，或内核不允许创建沙箱——容器/CI 里 userns 常被禁）`,
+  }
+}
+
+let cachedAvailability: SandboxAvailability | undefined
+
+/** 当前平台可用性（同步，进程级缓存一次；探针真跑）。 */
+export function sandboxAvailability(): SandboxAvailability {
+  if (cachedAvailability === undefined) {
+    cachedAvailability = selectSandboxBackend(process.platform, probeFn)
+  }
+  return cachedAvailability
+}
+
+/** 当前平台可用的沙箱种类（`none` = 裸跑）。 */
+export function platformSandboxKind(): SandboxKind {
+  return sandboxAvailability().backend
+}
+
+/** 当前平台是否有**可用**的 OS 沙箱（policy workspace 自动放行门用；探针通过才算）。 */
 export function hasActiveSandbox(): boolean {
-  return platformSandboxKind() !== 'none'
+  return sandboxAvailability().backend !== 'none'
 }
 
 /**
  * 生成 seatbelt 黑名单 profile：allow workspace 写前置，随后 deny 破坏面写 + deny network。
- * 黑名单而非白名单（seatbelt 白名单需枚举 bash 依赖，脆）。
+ * 黑名单而非白名单（seatbelt 白名单需枚举 bash 依赖，脆）——**故 enforcement = partial**。
  * 注意 seatbelt 规则顺序：allow 子路径必须在 deny 父路径之前。
  */
 export function buildSandboxProfile(workspace: string): string {
@@ -67,7 +181,7 @@ export function sandboxProfilePath(workspace: string): string {
 
 /**
  * bubblewrap 执行参数（linux，白名单式最小）：禁网 + 只读系统目录 + bind workspace（可写）+ proc/dev + chdir。
- * 纯函数可单测；真跑需 Linux 环境 + bwrap。
+ * 纯函数可单测；真跑需 Linux 环境 + bwrap（可用性由探针判，见文件头）。
  */
 export function buildBwrapProfileArgs(workspace: string): string[] {
   return [
@@ -84,8 +198,8 @@ export function buildBwrapProfileArgs(workspace: string): string[] {
 }
 
 /**
- * 取 workspace 沙箱的启动命令/参数（异步：seatbelt 需先写 profile；返回 cleanup 供调用方删除临时文件）。
- * kind=none → 原样 bash（调用方按无沙箱装配）。
+ * 取 workspace 沙箱的启动命令/参数（异步：seatbelt 需先写 profile）。
+ * `kind='none'` → **裸跑**（调用方须把这一点写进决策文案/提示，别静默）。
  */
 export async function sandboxLaunch(
   workspace: string,
