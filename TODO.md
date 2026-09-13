@@ -193,6 +193,11 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **C · 成员侧协商：记为「不做 + 理由」（2026-09-13 决策）** — 见 `spec/agent-team.md`「Out of Scope」
+  - **参照**：claudecode `shutdown_request → approved/rejected`（成员可拒绝解散并给理由）+ `plan_mode_required`
+  - **不做的理由（前提不同，不是难）**：本仓临时成员「用完散伙」、dismiss 是**资源回收**而非请求许可；参照里「拒绝解散」的意义是别丢关键工作，而 daluo 已用**运行中不许解散**（`TEAM_MEMBER_RUNNING`）堵住主风险；且 `TeamMessageSchema` **无类型子枚举**，要承载异议语义必须先改 `SessionEvent` 契约（红线，先 spec+测试）
+  - **便宜替代（确需时先做）**：`dismiss_member` 被拒时顺带返回该成员在做什么 / 距上次产出多久 / 写域，让 Lead 自己决定——**不动契约**
+  - **触发条件**：真实会话记录显示「Lead 在成员关键产出段把它 interrupt 了，工作白做」（可日志复盘核查）
 - [x] **B · policy 拒绝熔断（denial-loop）** — ✅ 已实现（2026-09-13，`agent/denial.ts` + 接进 `completion-guard`，spec/policy.md「拒绝熔断」）
   - **缺口**：没有任何东西管「被拒了多少次」——`repeat-reminder` 判同工具+同参数的**重复**（拦不住「换着参数撞同一类拒绝」），`completion-guard` 管的是没声明完成/没验证 → 模型可一路撞到预算耗尽
   - **参照**：claudecode `denialTracking.ts:12-14` `maxConsecutive:3` / `maxTotal:20`
