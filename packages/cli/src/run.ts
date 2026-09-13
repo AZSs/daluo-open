@@ -6,7 +6,7 @@
  *
  * 注：Node 拒绝剥离 `node_modules` 下的 .ts，故**分发**用 `npm run build`（esbuild bundle
  * → dist/run.js，bin 指它）+ `npm run verify:install` 验证——见 spec/tech-stack.md。
- * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls
+ * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp
  */
 import { existsSync } from 'node:fs'
 import { AgentRunner } from '@daluo/core'
@@ -28,6 +28,17 @@ async function main() {
   if (command === 'config') {
     const { runConfigCommand } = await import('./onboarding.ts')
     await runConfigCommand({ processEnv: process.env })
+    return
+  }
+  // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
+  // （工具服务，不是 agent 会话）——故同样放在 LLM 引导之前。
+  if (command === 'mcp') {
+    const { runMcpCommand } = await import('./mcp.ts')
+    await runMcpCommand({
+      cwd: process.cwd(),
+      env: process.env,
+      ...(args.includes('--all-tools') ? { allTools: true } : {}),
+    })
     return
   }
 
@@ -78,6 +89,7 @@ async function main() {
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls\n' +
+        '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
     )

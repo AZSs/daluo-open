@@ -21,7 +21,11 @@ export type FetchFn = (raw: string, opts?: { allowPrivateHosts?: boolean; timeou
 export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublicText(raw, opts)): Tool {
   return {
     name: WEB_FETCH,
-    readOnly: true,
+    // **不是只读**：契约（tool.ts）写明「只读 = 无外部世界副作用（不写文件/**网络**/进程）」，
+    // 而抓取 URL 正是外部网络副作用。此前标 true 的真实后果：policy `read-only` profile 对
+    // readOnly 工具自动放行 → 「只读档」实际允许向任意 URL 发请求（数据可编码进 URL 外泄），
+    // 且 MCP 默认只读暴露面会把它透给外部 agent。2026-09-13 修（做 B2 时由暴露面清点暴露）。
+    readOnly: false,
     description:
       '抓取指定 URL 的文本内容（http/https）。用于获取网页/文档/接口返回内容。SSRF 防护：私网/元数据/localhost 地址被拒。HTML 会尽力转纯文本。',
     parameters: {

@@ -78,7 +78,11 @@ function toolMetaOf(registered: import('./tool.ts').Tool | undefined): ToolMetad
  * pre-execute（policy 返回 outcome）→ 文件门（确定性）→ execute（innermost=schema+run）→ record → post-execute（diag）。
  * 可并发。
  */
-async function executeCall(
+/**
+ * 执行一次工具调用（**单一执行路径**）：agent 循环与 MCP tool server 共用它，
+ * 所以 policy / 文件门 / 去重 / 结果预算对两条入口一致——MCP 侧绕不过策略。
+ */
+export async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: ToolRegistry,
   call: { toolCallId: string; toolName: string; input: unknown },
