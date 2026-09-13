@@ -143,6 +143,40 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
   - **结果（CI 实测，run `34756451649`）**：**真跑并全绿**——ubuntu 日志里「跳过真跑」0 次、「阳性对照未连上」0 次（即网络项是真断言），三个平台 job 全部 success。让真跑能跑起来的两步都在 CI 里：装 `bubblewrap`；`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`（Ubuntu 24.04 起 AppArmor 默认禁 unprivileged userns，**不放开则 bwrap 装了也起不来**）。
   - **一处自我纠错**：网络项首版用「stdout 有没有 /dev/tcp」判 shell 特性，而 bash 报错走 stderr → 「不支持」与「被禁网」都走向跳过，**从未断言过**；改成「沙箱外阳性对照必须先连上」后才真能失败。
 
+### 演进 3：Windows 后端的可行性穿刺（2026-09-13，本机实测）
+
+**结论：机制选定 AppContainer；受限令牌路线在未提权进程里不可行。**
+
+- **受限令牌路线（dsh `sandbox-windows-acl` 的做法）走不通**：`CreateRestrictedToken` + `CreateProcessAsUser`
+  需要 `SeIncreaseQuota`（MSDN：函数会尝试启用它，启用不了就失败）。而 **UAC 过滤令牌里没有该权限**
+  —— 本机实测（`whoami /priv`）整枚令牌只有 5 个权限（Shutdown / ChangeNotify / Undock / IncreaseWorkingSet / TimeZone），
+  `SeIncreaseQuota`、`SeAssignPrimaryToken` **都不在** → `CreateProcessAsUser` 必然 1314 `ERROR_PRIVILEGE_NOT_HELD`。
+  也就是说 dsh 那条路要么在**提权**下跑，要么另有细节（其 README 只说不提权也能改 DACL，没谈启动）。
+  **对 daluo 的意义**：不能照抄；且「运行 daluo 需要管理员」是产品上不可接受的默认。
+- **AppContainer 可行且未提权**（微软给未提权沙箱的正规机制）：包 SID + 给该 SID 授权 workspace（ACL）+
+  用 `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` 属性启动。本机穿刺实测：
+  **授权目录内可写（内容 `INSIDE`）/ 未授权目录写不进去（文件不存在）** ✓，全程未提权。
+- **顺带的额外收益**：AppContainer **默认禁网**（不授予 `internetClient` 能力）——比 dsh 的令牌路线多一层
+  （他们明确写「网络与进程可见性不在该词汇表内」）。daluo 因此能同时拿到「文件写白名单 + 禁网」。
+- **enforcement 仍记 `partial`**：AppContainer 不覆盖全部（进程/IPC 面），且其可写区不止 workspace
+  （自身包 profile 目录等）。如实标注，不冒充 full。
+
+**四个踩坑（都花过时间，记下来省下一次）**：
+
+1. **koffi 的对象参数是临时缓冲**：把 JS 对象传给 `void*` 参数时，koffi 造的是**调用期临时**缓冲区，
+   返回即失效。属性表要**长期持有**那个指针（`CreateProcessW` 时才读）→ 悬垂 → `ERROR_INVALID_PARAMETER(87)`。
+   **正解**：`koffi.alloc(STRUCT, 1)` + `koffi.encode(ptr, STRUCT, {...})`，让它活过 `UpdateProcThreadAttribute`。
+2. **`ConvertSidToStringSidW` + 双重 `koffi.decode` 会段错误**（本机 Node 24 + koffi 3.2 实测）。
+   正解：**手工按 SID 二进制拼字符串**（revision / 6 字节大端 authority / N×4 字节小端 subauthority），零原生字符串 API。
+3. x64 结构尺寸实测：`STARTUPINFOEXW = 112`、`SECURITY_CAPABILITIES = 24`（`STARTUPINFOW = 104`、`PROCESS_INFORMATION = 24`）——
+   与 dsh 钉住的值一致，可直接作为自检断言。
+4. `CreateAppContainerProfile` 对已存在的 profile 返回 `0x800700B7`（ERROR_ALREADY_EXISTS）→ 须有
+   `DeriveAppContainerSidFromAppContainerName` 兜底（与 dsh 的处理一致）。
+
+**生产化待做**（下一步，机制已验证）：模块 `sandbox-windows-acl.ts`（探针真启一次 + 启动 + 授权生命周期）
+→ 探针接入平台链（`win32: ['windows-acl']`，enforcement `partial`）→ stdout 捕获（重定向到已授权目录，
+AppContainer 只能写授权处）→ 真跑用例（**本机 Windows 即可真跑**，这是唯一能在本机端到端验证的沙箱缺口）。
+
 ### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
 
 - **症状**：Windows 上（`platformSandboxKind() === 'none'`）**每一条 bash 都 ENOENT**——连 `echo hello` 都不行。CLI 默认 `enableBashSandbox: true`，policy 注入 `sandbox.workspace`，于是所有命令都走 `sandboxLaunch`。
