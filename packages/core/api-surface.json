@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "现状快照（不是承诺冻结）：公开面要不要收窄仍未决策；任何变化都必须更新本文件，让 diff 可评审。`npm run api:surface` 重新生成。",
-  "count": 364,
+  "count": 367,
   "exports": [
     {
       "name": "AGENT_SYSTEM_PROMPT",
@@ -18,6 +18,10 @@
     },
     {
       "name": "AskQuestion",
+      "kind": "type"
+    },
+    {
+      "name": "AssembleToolsInput",
       "kind": "type"
     },
     {
@@ -785,6 +789,10 @@
       "kind": "type"
     },
     {
+      "name": "ToolAssembly",
+      "kind": "type"
+    },
+    {
       "name": "ToolCallState",
       "kind": "type"
     },
@@ -926,6 +934,10 @@
     },
     {
       "name": "assembleSystemPrompt",
+      "kind": "value"
+    },
+    {
+      "name": "assembleTools",
       "kind": "value"
     },
     {

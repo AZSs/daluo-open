@@ -103,6 +103,36 @@ describe('G7 工具结果落盘根', () => {
   })
 })
 
+describe('与 CLI/MCP 同源装配（消除 server 手写装配的漂移）', () => {
+  it('★ 按 DALUO_LSP_SERVERS 挂 lsp 工具（此前 HTTP 侧完全没有——手写 buildTools 漏了）', async () => {
+    const cwd = await tempDir()
+    // 工具面在 LLM 请求体里可观测：捕获每次请求带去的工具名
+    const seenTools: string[][] = []
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: { function: { name: string } }[] }
+      seenTools.push((body.tools ?? []).map((t) => t.function.name))
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+      }), { status: 200 })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+    const prev = process.env.DALUO_LSP_SERVERS
+    // 真 command（不 spawn：createLspAssembly 是惰性的，工具先挂上）
+    process.env.DALUO_LSP_SERVERS = JSON.stringify([{ command: process.execPath, args: ['-e', 'process.stdin.resume()'], extensions: ['.ts'] }])
+    try {
+      await withServer(llm, cwd, async (base) => {
+        const res = await postChat(base, { prompt: '打个招呼' })
+        expect(res.status).toBe(200)
+      })
+    } finally {
+      if (prev === undefined) delete process.env.DALUO_LSP_SERVERS
+      else process.env.DALUO_LSP_SERVERS = prev
+    }
+    expect(seenTools[0]).toContain('lsp') // 与 CLI 同一份装配 → env 配了就该挂
+    expect(seenTools[0]).toContain('read_file') // 基线工具仍在
+  })
+})
+
 describe('G8 装配补齐（不再降级）', () => {
   it('记忆工具可用：remember 后能被 recall（跨请求持久）', async () => {
     const cwd = await tempDir()
