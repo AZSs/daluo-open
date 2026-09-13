@@ -1,0 +1,123 @@
+/**
+ * SDK 构建（能力差距审计 A3）：把 `@daluo/core` 打成**第三方可消费**的发布物。
+ *
+ * **为什么必须构建**：core 现在 `exports` 指向源码（`./src/index.ts`），第三方把它装进
+ * `node_modules` 后，Node **拒绝剥离 node_modules 下的 TS**
+ * （`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`）——只有 workspace 内能跑。这正是
+ * CLI 必须 bundle 的同一个理由（见 `scripts/build.ts` 头注释）。
+ *
+ * **两个关键决定**
+ * 1. **从 `dist/` 目录打包**（在 dist 里生成一份只含入口的 `package.json`），
+ *    **不改源码树的 `exports`**——开发期保持「Node 原生直跑 TS」（`check:erasable` 的价值），
+ *    发布物则只有 `.js` + `.d.ts`。这样不必依赖 npm `publishConfig` 对 `exports` 的覆盖语义
+ *    （各版本行为不一致），发布/校验口径由我们自己写死。
+ * 2. **workspace 包内联、外部依赖外置**：`@daluo/cordis`/`@daluo/cosmokit` 打进产物
+ *    （它们不单独发布），`zod` 等公共依赖留给 npm 安装（避免同一依赖在宿主出现两份实例）。
+ */
+import { build } from 'esbuild'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const coreDir = join(root, 'packages', 'core')
+const outDir = join(coreDir, 'dist')
+
+function readJson(path: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+}
+
+/** 外部依赖 = core 声明的公共依赖（`@daluo/*` 由 esbuild 内联，不进 external）。 */
+export function externalDepsOfCore(): Record<string, string> {
+  const pkg = readJson(join(coreDir, 'package.json'))
+  const deps = (pkg.dependencies ?? {}) as Record<string, string>
+  return Object.fromEntries(Object.entries(deps).filter(([name]) => !name.startsWith('@daluo/')))
+}
+
+/**
+ * 把 dist 下 `.d.ts` 里的相对说明符 `./x.ts` / `../y.ts` 改写成 `.js`。
+ * 只碰**相对**且以 `.ts` 结尾的（不含 `.d.ts`）——bare specifier 与已正确的 `.js` 不动。
+ * @returns 改写的说明符数量（0 表示无需改写）
+ */
+export function rewriteDeclarationSpecifiers(dir: string): number {
+  let count = 0
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) { walk(full); continue }
+      if (!entry.name.endsWith('.d.ts')) continue
+      const before = readFileSync(full, 'utf8')
+      const after = before.replace(/(["'])(\.\.?\/[^"']*?)\.ts(["'])/g, (_all, open: string, path: string, close: string) => {
+        count += 1
+        return `${open}${path}.js${close}`
+      })
+      if (after !== before) writeFileSync(full, after, 'utf8')
+    }
+  }
+  walk(dir)
+  return count
+}
+
+
+async function main(): Promise<void> {
+  const external = externalDepsOfCore()
+  const pkg = readJson(join(coreDir, 'package.json')) as { name: string; version: string; license?: string }
+  rmSync(outDir, { recursive: true, force: true })
+  mkdirSync(outDir, { recursive: true })
+
+  // ① JS：单入口 bundle（ESM）
+  const result = await build({
+    entryPoints: [join(coreDir, 'src', 'index.ts')],
+    outfile: join(outDir, 'index.js'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: ['node:*', ...Object.keys(external)],
+    logLevel: 'warning',
+    metafile: true,
+  })
+
+  // ② 类型：tsc 只出声明。**用 tsconfig.build.json**（继承仓库基线）而不是拼命令行——
+  //    手拼会漏 `types: ["node"]` 等上下文，出现本不存在的类型错误（实测踩过）。
+  execFileSync(
+    process.execPath,
+    [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(coreDir, 'tsconfig.build.json')],
+    { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] },
+  )
+
+  // ②b 说明符后处理：本次 TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly`
+  //     下**没有改写** `.d.ts` 里的相对说明符（三种 module 组合都实测过），留着 `./x.ts`
+  //     消费者解析不了。自己改：只动相对路径且以 `.ts` 结尾的说明符 → `.js`。
+  const rewritten = rewriteDeclarationSpecifiers(outDir)
+  if (rewritten > 0) console.log(`  说明符改写：${rewritten} 处 .ts → .js（.d.ts 树）`)
+
+  // ③ 发布 manifest（只含入口；消费者拿到的就是 .js + .d.ts）
+  writeFileSync(
+    join(outDir, 'package.json'),
+    `${JSON.stringify({
+      name: pkg.name,
+      version: pkg.version,
+      ...(pkg.license ? { license: pkg.license } : {}),
+      type: 'module',
+      main: './index.js',
+      types: './index.d.ts',
+      exports: { '.': { types: './index.d.ts', import: './index.js' } },
+      ...(Object.keys(external).length > 0 ? { dependencies: external } : {}),
+      files: ['index.js', 'index.d.ts', '**/*.d.ts'],
+    }, null, 2)}\n`,
+    'utf8',
+  )
+
+  const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
+  console.log(`✓ SDK 构建完成：packages/core/dist（index.js ${(bytes / 1024).toFixed(1)} KB + 类型声明）`)
+}
+
+// 仅当作为脚本直跑时执行（可被测试 import 复用 rewriteDeclarationSpecifiers）
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
+    console.error(`SDK 构建失败：${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  })
+}

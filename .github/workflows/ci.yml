@@ -45,3 +45,8 @@ jobs:
       # lockfile 已在仓内；--no-audit/--no-fund 只是去掉噪音输出
       - run: npm ci --no-audit --no-fund
       - run: npm run check
+      # SDK 消费验证（A3）：构建 dist → 打 tarball → 仓库外 consumer 真装真 import + 类型解析。
+      # 不进 `check`（它需要 registry 装 zod，check 必须保持离线可跑）；这里按平台选择性跑：
+      # ubuntu + windows 有真信号（Windows 会覆盖 npm 调用与 tar 路径这两处平台差异）。
+      - run: npm run verify:sdk
+        if: matrix.os != 'macos-latest'
