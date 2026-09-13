@@ -30,17 +30,25 @@ afterEach(async () => {
 })
 
 /** 沙箱里跑一段 bash（用与生产同一条装配：sandboxLaunch 的 command/args）。 */
-async function runConfined(workspace: string, script: string): Promise<{ code: number; stdout: string }> {
+async function runConfined(workspace: string, script: string): Promise<{ code: number; stdout: string; stderr: string }> {
   const launch = await sandboxLaunch(workspace)
   expect(launch.kind, '探针通过时 kind 必须是真后端').toBe('bwrap')
+  return runRaw(launch.command, [...launch.args, '-c', script])
+}
+
+/** 跑一段命令并**同时拿 stdout/stderr/退出码**（判「连不出去」必须看 stderr，见网络项）。 */
+async function runRaw(command: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
-    const { stdout } = await execFileAsync(launch.command, [...launch.args, '-c', script], { timeout: 20_000 })
-    return { code: 0, stdout }
+    const { stdout, stderr } = await execFileAsync(command, args, { timeout: 20_000 })
+    return { code: 0, stdout, stderr }
   } catch (error) {
-    const e = error as { code?: number; stdout?: string }
-    return { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout ?? '' }
+    const e = error as { code?: number; stdout?: string; stderr?: string }
+    return { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' }
   }
 }
+
+/** 「连得出去吗」——用 bash 的 /dev/tcp（无外部依赖）。 */
+const CONNECT_SCRIPT = 'exec 3<>/dev/tcp/github.com/443'
 
 describe.skipIf(process.platform !== 'linux')('Linux bwrap 真跑（内核级约束，非纯函数）', () => {
   it('★ 真跑：沙箱内可执行 + workspace 可写 + workspace 外写不进去 + 网络不可用', async () => {
@@ -72,12 +80,19 @@ describe.skipIf(process.platform !== 'linux')('Linux bwrap 真跑（内核级约
     expect(outsideExists, 'workspace 外的写入必须失败（文件不该存在）').toBe(false)
 
     // ③ 网络不可用（--unshare-net：新 netns 只有 lo，连不出去）
-    const net = await runConfined(workspace, "timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' && echo NET_OPEN || echo NET_BLOCKED")
-    if (!net.stdout.includes('/dev/tcp')) {
-      // 该 shell 不支持 /dev/tcp（编译期特性）→ 不假装测过网络
-      console.warn('[sandbox-bwrap-real] 该 bash 不支持 /dev/tcp，网络项未验证')
+    //
+    // **自带阳性对照**：先在沙箱外跑同一条命令。首版用「stdout 里有没有 /dev/tcp」判「shell 是否支持」，
+    // 结果两种情形（不支持 / 被禁网）都走向「跳过」，**网络项从来没被断言过**——CI 日志里的
+    // 「该 bash 不支持 /dev/tcp」就是它（这正是本仓反对的「空转绿」）。现在改成：
+    // 沙箱外必须连得上（证明命令有效、网络确实通），沙箱内必须连不上（证明 --unshare-net 生效）。
+    const control = await runRaw('/bin/bash', ['-c', CONNECT_SCRIPT])
+    if (control.code !== 0) {
+      console.warn(
+        `[sandbox-bwrap-real] 阳性对照未连上 → 网络项未验证（stderr：${control.stderr.trim().split('\n').slice(-1)[0] ?? ''}）`,
+      )
     } else {
-      expect(net.stdout, '禁网必须生效').toContain('NET_BLOCKED')
+      const confined = await runConfined(workspace, CONNECT_SCRIPT)
+      expect(confined.code, `沙箱内必须连不出去（stderr：${confined.stderr.trim().split('\n').slice(-1)[0] ?? ''}）`).not.toBe(0)
     }
 
     await writeFile(join(workspace, 'marker.txt'), 'x', 'utf8') // 保留工作区供失败时排查
