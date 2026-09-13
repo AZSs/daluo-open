@@ -7,6 +7,7 @@
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
+import { POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
@@ -114,7 +115,8 @@ export async function executeCall(
   const pre = dispatchPreExecute(decision, preExec)
   let input: unknown = call.input
   if (pre.kind === 'deny') {
-    return finish({ error: `权限拒绝：${pre.reason}` })
+    // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
+    return finish({ error: `${POLICY_DENY_PREFIX}${pre.reason}` })
   }
   if (pre.kind === 'ask') {
     if (!askUser) {

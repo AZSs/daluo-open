@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../../src/session/event-log.ts'
+import { POLICY_DENY_PREFIX } from '../../../src/agent/denial.ts'
 import {
   actionsPerformed,
   activeGoal,
@@ -197,7 +198,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 })
 
@@ -206,7 +207,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
-      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 
   it('两条都不满足 → 同时报（改过文件 + 目标活跃）', async () => {
@@ -214,7 +215,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 })
 
@@ -412,20 +413,20 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
 describe('describeUnconfirmed（写进返回文本的说明）', () => {
   it('完成未被确认时点名原因与补救动作', () => {
     const goal: Goal = { goalId: 'g1', objective: '实现 divide', status: 'active' }
-    const text = describeUnconfirmed({ goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, goal)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, goal)
     expect(text).toContain('实现 divide')
     expect(text).toContain('status=completed')
     expect(text).toContain('完成未被确认')
   })
 
   it('只有验证缺失时也如实说明', () => {
-    const text = describeUnconfirmed({ goalActive: false, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, undefined)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('未检测到')
     expect(text).toContain('验证')
   })
 
   it('动过手却未声明（目标由 harness 代建）也如实说明', () => {
-    const text = describeUnconfirmed({ goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: false, independentMissing: false }, undefined)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('没有显式声明完成')
     expect(text).toContain('harness 已代为建立目标')
   })
@@ -470,7 +471,7 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(true)
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS }))
-      .toEqual({ goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: true, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: true, independentMissing: false })
   })
 
   it('文本自述未验证但**已跑过**成功验证 → 不触发（自述被证据覆盖）', async () => {
@@ -668,5 +669,87 @@ describe('结构化豁免通道（A2b-4 补充：不可验证 → 登记声明�
     expect(await createCompletionGuardStep({ verification: EXEMPT, actionTools: ACTIONS }).run({}, log))
       .toEqual({ next: 'end', reason: 'confirmed-completed' })
     expect(corrections(log)).toHaveLength(0)
+  })
+})
+
+/**
+ * 拒绝熔断（spec/policy.md；对齐 claudecode `denialTracking: maxConsecutive=3 / maxTotal=20`）。
+ *
+ * 要锁死的性质：①连续 ≥3 → 提醒（文案要点名次数与**最近一次原因**，否则模型不知道在撞什么）；
+ * ②提醒用尽 → **如实结束**（`denial-loop-abandoned`，不谎报完成）；③连续用**尾部**语义
+ * （中途成功过一次就不算还在撞墙）；④阈值可收紧。
+ */
+describe('拒绝熔断（denial-loop guard）', () => {
+  /** 一次「工具被策略拒绝」：EventLog 拒收孤儿 result，故先落 tool-call。 */
+  const deny = async (a: ReturnType<typeof appenderFor>, id: string, reason = '路径在允许的工作目录之外'): Promise<void> => {
+    await a.toolCall(id, 'write_file', { path: '/outside/x.txt' })
+    await a.toolResult(id, { error: `${POLICY_DENY_PREFIX}${reason}` })
+  }
+
+  it('★ 连续被拒 ≥3 → 提醒，且文案点名次数与最近原因', async () => {
+    const { log, a } = await makeLog()
+    await a.user('干活')
+    await deny(a, 'c1')
+    await deny(a, 'c2')
+    await deny(a, 'c3', 'bash 规则禁止 rm')
+
+    const outcome = await createCompletionGuardStep().run({}, log)
+    expect(outcome.next).toBe('request')
+    expect(outcome.reason).toBe('denial-loop-nudged-1')
+
+    const last = log.snapshot().at(-1)
+    expect(last?.type).toBe('message/user')
+    const content = last?.type === 'message/user' ? last.content : ''
+    expect(content).toContain('[system 纠正]')
+    expect(content).toContain('已经被策略拒绝了 3 次')
+    expect(content).toContain('bash 规则禁止 rm') // 最近一次原因
+    expect(content).toContain('撞同一类拒绝不会成功')
+  })
+
+  it('★ 提醒用尽 → 如实结束（denial-loop-abandoned，不谎报完成）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('干活')
+    await deny(a, 'c1')
+    await deny(a, 'c2')
+    await deny(a, 'c3')
+    const step = createCompletionGuardStep({ maxNudges: 1 })
+    expect((await step.run({}, log)).reason).toBe('denial-loop-nudged-1')
+    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'denial-loop-abandoned' })
+  })
+
+  it('★ 中途成功过一次 → 不算回环（尾部语义，早先的拒绝不永久毒化判定）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('干活')
+    await deny(a, 'c1')
+    await deny(a, 'c2')
+    await a.toolCall('c3', 'write_file', { path: '/ws/a.txt' })
+    await a.toolResult('c3', '已写入')
+    await deny(a, 'c4')
+    const conditions = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false })
+    expect(conditions.denialLoop).toBe(false)
+    expect(conditions.denial).toMatchObject({ consecutive: 1, total: 3 })
+    // 没有其它未满足条件 → 正常收尾（不是被拒绝熔断拦下）
+    expect(await createCompletionGuardStep().run({}, log)).toEqual({ next: 'end', reason: 'no-goal' })
+  })
+
+  it('阈值可收紧（denialLimits）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('干活')
+    await deny(a, 'c1')
+    await deny(a, 'c2')
+    const outcome = await createCompletionGuardStep({ denialLimits: { maxConsecutive: 2 } }).run({}, log)
+    expect(outcome.reason).toBe('denial-loop-nudged-1')
+  })
+
+  it('describeUnconfirmed 含拒绝说明（次数 + 最近原因）——停在哪儿要说清', () => {
+    const events = [
+      { sessionId: 's', seq: 1, ts: TS, type: 'tool/result', toolCallId: 'c1', output: { error: `${POLICY_DENY_PREFIX}越界写` } },
+      { sessionId: 's', seq: 2, ts: TS, type: 'tool/result', toolCallId: 'c2', output: { error: `${POLICY_DENY_PREFIX}禁命令` } },
+      { sessionId: 's', seq: 3, ts: TS, type: 'tool/result', toolCallId: 'c3', output: { error: `${POLICY_DENY_PREFIX}禁命令` } },
+    ] as SessionEvent[]
+    const text = describeUnconfirmed(inspectCompletion({ events, goal: undefined, planMode: false }), undefined)
+    expect(text).toContain('拒绝回环')
+    expect(text).toContain('3 次')
+    expect(text).toContain('禁命令')
   })
 })
