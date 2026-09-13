@@ -414,7 +414,7 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
     parts.push('改过文件但没有**独立验证**（verify_work 的 verified 结论）——自验证只到命令模式匹配层面（请用 verify_work 起独立验证者对关键主张复检）')
   }
   if (conditions.denialLoop) {
-    parts.push(`本轮被策略拒绝 ${conditions.denial.total} 次（尾部连续 ${conditions.denial.consecutive} 次）→ 判定为**拒绝回环**而停止；最近一次拒绝：${conditions.denial.lastReason ?? '未记录'}`)
+    parts.push(`本轮被拒绝 ${conditions.denial.total} 次（尾部连续 ${conditions.denial.consecutive} 次）→ 判定为**拒绝回环**而停止；最近一次拒绝：${conditions.denial.lastReason ?? '未记录'}`)
   }
   if (conditions.unverifiedClaimed) {
     parts.push('交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证，也没有登记结构化豁免（要么去跑一次；确实跑不了就用 declare_unverifiable 写明是什么/分类/具体原因/试过什么——只在正文里含糊说一句不算）')
@@ -537,7 +537,7 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   const parts: string[] = []
   if (conditions.denialLoop) {
     parts.push(
-      `你已经被策略拒绝了 ${conditions.denial.consecutive} 次（本轮累计 ${conditions.denial.total} 次）`
+      `你已经被拒绝了 ${conditions.denial.consecutive} 次（本轮累计 ${conditions.denial.total} 次）`
       + (conditions.denial.lastReason === undefined ? '' : `，最近一次：${conditions.denial.lastReason}`),
     )
   }
@@ -554,7 +554,7 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
     actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 declare_unverifiable 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**')
   }
   if (conditions.denialLoop) {
-    actions.push('停下来说明卡点，或换一条不触碰策略的路径——**换着参数反复撞同一类拒绝不会成功**；确实需要越界操作就把它作为受阻原因报给用户')
+    actions.push('停下来说明卡点，或换一条不被拒绝的路径——**换着参数反复撞同一类拒绝不会成功**；确实需要越界操作就把它作为受阻原因报给用户')
   }
   if (conditions.goalActive || conditions.declarationMissing) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`

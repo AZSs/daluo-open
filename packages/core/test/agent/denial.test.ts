@@ -111,4 +111,28 @@ describe('前缀耦合：dispatch 渲染 ↔ 计数识别同源', () => {
     )
     expect(isDeniedToolResult(output), `实际结果：${JSON.stringify(output)}`).toBe(true)
   })
+
+  it('★ 另两条拒绝路径也必须被识别：无交互通道（fail-safe）与用户拒绝', async () => {
+    const { Context } = await import('@daluo/cordis')
+    const { createPolicy } = await import('../../src/agent/policy.ts')
+    const { ToolRegistry } = await import('../../src/agent/tool-registry.ts')
+    const { bashTool } = await import('../../src/agent/tools/bash.ts')
+    const { executeCall } = await import('../../src/agent/tool-dispatch.ts')
+
+    // 用 ask 规则造「需要确认」：命中 ask → 无通道 → fail-safe 拒；或 askUser 拒绝
+    const mkPolicy = (): InstanceType<typeof Context> => {
+      const decision = new Context()
+      decision.on('tools/pre-execute', createPolicy({ cwd: process.cwd(), ask: { commands: ['git push'] } }))
+      return decision
+    }
+    const registry = new ToolRegistry()
+    registry.register(bashTool)
+    const call = { toolCallId: 'c1', toolName: 'bash', input: { command: 'git push origin master' } }
+
+    const noChannel = await executeCall(mkPolicy(), registry, call, new Set(), new Map())
+    expect(isDeniedToolResult(noChannel.output), `无通道实际：${JSON.stringify(noChannel.output)}`).toBe(true)
+
+    const deniedByUser = await executeCall(mkPolicy(), registry, call, new Set(), new Map(), async () => false)
+    expect(isDeniedToolResult(deniedByUser.output), `用户拒绝实际：${JSON.stringify(deniedByUser.output)}`).toBe(true)
+  })
 })
