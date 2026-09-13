@@ -140,7 +140,8 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 - `sandbox-availability.test.ts`（11 例）：平台链 × 探针的**纯函数**判定（探针失败必须判 `none`、多档链逐级下探、win32 缺口说明带参照）、`enforcement` 如实（seatbelt=partial）、缓存与复位、**真环境探针**（darwin/win32 平台门）。
 - `sandbox-c4.test.ts` / `sandbox.test.ts`：bwrap 参数与 seatbelt profile 的纯函数断言 + `none` 分支真 spawn。
 - `sandbox-bwrap-real.test.ts`（Linux only）：**真跑**三条内核级语义——沙箱内可执行、workspace 内可写而 **workspace 外写不进去**、`--unshare-net` 下**网络不可用**。非 Linux 跳过；Linux 上探针不过也跳过但**打印原因**（CI 日志能区分「真跑了」与「因无后端跳过」）。
-  - **诚实标注**：本用例的首次真跑在 CI ubuntu（本机无 Linux 环境：docker daemon 未启、WSL service 报 `HCS_E_SERVICE_NOT_AVAILABLE` 不可用）。**首绿后需回填两件事**：①CI 日志里是否出现了真跑（而非跳过）；②若 runner 也禁 userns → 需另找允许 userns 的 runner（TODO 已记）。
+  - **结果（CI 实测，run `34756451649`）**：**真跑并全绿**——ubuntu 日志里「跳过真跑」0 次、「阳性对照未连上」0 次（即网络项是真断言），三个平台 job 全部 success。让真跑能跑起来的两步都在 CI 里：装 `bubblewrap`；`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`（Ubuntu 24.04 起 AppArmor 默认禁 unprivileged userns，**不放开则 bwrap 装了也起不来**）。
+  - **一处自我纠错**：网络项首版用「stdout 有没有 /dev/tcp」判 shell 特性，而 bash 报错走 stderr → 「不支持」与「被禁网」都走向跳过，**从未断言过**；改成「沙箱外阳性对照必须先连上」后才真能失败。
 
 ### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
 
