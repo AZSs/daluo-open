@@ -1,0 +1,147 @@
+/**
+ * `run_agent` —— 把「跑一次 daluo 会话」作为 MCP 工具暴露（能力差距审计 B2 的另一半）。
+ *
+ * 与 `daluo mcp` 默认暴露的**只读工具**不同，这个工具会**真跑一个 agent**（能改文件、能跑命令），
+ * 所以它 `readOnly: false` → 被默认的只读收窄挡在外面，只有 `daluo mcp --all-tools` 才暴露
+ * （边界复用既有语义，不新增开关；外部 agent 想借 daluo 干活必须让宿主显式放开）。
+ *
+ * **四条命脉**（长任务缺一个都不可用）：
+ * 1. **凭证惰性**：`DALUO_LLM_*` 缺了不在启动时报错（纯工具服务不需要 key），而是**调用时**给出可读错误；
+ * 2. **进度通知**：工具的 call/result 经 MCP `notifications/message` 外发——否则外部客户端只能干等
+ *    （同一信号源：本仓 CLI 的 `⚙/⚠` 进度行）；
+ * 3. **取消**：`ctx.signal` 贯穿到 `runner.run`（客户端发 `notifications/cancelled` 即止损）；
+ * 4. **会话复用**：`session_file` 指定已有会话 → 续跑（上下文保留）。**路径必须落在本项目
+ *    `.daluo/sessions/` 内**——否则外部客户端能让 agent 往任意路径追加写入。
+ */
+import { basename, resolve } from 'node:path'
+
+import { Context } from '@daluo/cordis'
+import {
+  AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
+} from '@daluo/core'
+import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
+
+/** 工具名（只在 CLI 与测试引用——它不是 agent 面工具，故不进 core 的 names.ts）。 */
+export const RUN_AGENT = 'run_agent'
+
+const MAX_PROMPT_CHARS = 8000
+
+export interface RunAgentDeps {
+  cwd: string
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>
+  /** 跑会话用的工具面（与 `daluo mcp` 暴露的同一份装配产物——同源）。 */
+  tools: readonly Tool[]
+  /** 同一条 policy 决策点（外部客户端不该绕过策略）。 */
+  decision: Context
+  /** 记忆 store（autoRecall 用；缺省跳过）。 */
+  memory?: MemoryStores
+  /**
+   * 本次调用的 MCP 上下文（进度通知 + 取消信号）。
+   *
+   * **为什么按次构造工具、而不是把 ctx 塞进一个共享持有者**：core 的 `Tool.run(input, signal)`
+   * 签名不含 MCP 上下文，不能为一个 CLI 工具去改它；而服务端请求虽串行执行，共享可变持有者
+   * 仍是隐式时序耦合（多客户端/未来并发即失效）。ctx 由服务端逐请求给出 → 按次构造即可。
+   */
+  ctx?: McpCallContext
+}
+
+/** 会话文件白名单：只允许本项目的 `.daluo/sessions/` 之下。 */
+function resolveSessionFile(cwd: string, raw: string): string | undefined {
+  const dir = resolve(sessionsDirOf(cwd))
+  const target = resolve(raw)
+  return target === dir || target.startsWith(`${dir}\\`) || target.startsWith(`${dir}/`) ? target : undefined
+}
+
+export function createRunAgentTool(deps: RunAgentDeps): Tool {
+  return {
+    name: RUN_AGENT,
+    // 会真跑 agent（可写文件/跑命令）→ 不是只读；默认收窄把它挡在外面，--all-tools 才放开
+    readOnly: false,
+    description:
+      '在本项目里跑一次 daluo agent 会话（给目标，让它自己多步执行到完成），返回最终回复与会话文件。'
+      + 'prompt：任务描述；session_file（可选）：已有会话文件路径（**须在本项目 .daluo/sessions/ 下**）→ 续跑保留上下文。'
+      + '长任务支持 MCP 取消（notifications/cancelled）中止。需要宿主已配 DALUO_LLM_* 凭证。',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: `任务描述（≤${MAX_PROMPT_CHARS} 字符）` },
+        session_file: { type: 'string', description: '已有会话文件（可选；须在本项目 .daluo/sessions/ 下）→ 续跑' },
+      },
+      required: ['prompt'],
+    },
+    async run(input, signal) {
+      const abortSignal = signal ?? deps.ctx?.signal
+      const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
+      if (prompt === '') return { kind: 'error', message: `${RUN_AGENT}: prompt 必填` }
+      if (prompt.length > MAX_PROMPT_CHARS) {
+        return { kind: 'error', message: `${RUN_AGENT}: prompt 过长（${prompt.length} > ${MAX_PROMPT_CHARS}）` }
+      }
+      const rawSession = typeof input.session_file === 'string' ? input.session_file.trim() : ''
+      let logFile: string
+      if (rawSession !== '') {
+        const resolved = resolveSessionFile(deps.cwd, rawSession)
+        if (resolved === undefined) {
+          return {
+            kind: 'error',
+            message: `${RUN_AGENT}: session_file 必须在本项目会话目录内（${sessionsDirOf(deps.cwd)}）——不允许指向任意路径`,
+          }
+        }
+        logFile = resolved
+      } else {
+        logFile = makeNewSessionLogFile(deps.cwd, Date.now())
+      }
+
+      // 凭证**调用时**才要（纯工具服务不需要 key）
+      let llm: LlmClient
+      try {
+        llm = new LlmClient(loadLlmConfig(deps.env))
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        return {
+          kind: 'error',
+          message: `${RUN_AGENT}: 缺 LLM 凭证（配置 DALUO_LLM_BASE_URL / DALUO_LLM_API_KEY / DALUO_LLM_MODEL 后重试）：${msg}`,
+        }
+      }
+
+      const mcp = deps.ctx
+      const result = await new AgentRunner().run({
+        prompt,
+        sessionId: basename(logFile, '.jsonl'),
+        logFile,
+        llm,
+        decision: deps.decision,
+        tools: deps.tools,
+        ...(abortSignal ? { signal: abortSignal } : {}),
+        enableSubagent: true,
+        enableWorkflow: true,
+        enableTeam: true,
+        toolResultsDir: toolResultsDirOf(deps.cwd),
+        ...(deps.memory ? { autoRecall: { store: deps.memory.projects, limit: 5 } } : {}),
+        env: { cwd: deps.cwd },
+        ...(mcp
+          ? {
+              onToolCall: (e: { toolName: string; summary: string }) => {
+                mcp.notify('notifications/message', {
+                  level: 'info',
+                  data: `⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`,
+                })
+              },
+              onToolResult: (e: { toolName: string; ok: boolean }) => {
+                if (!e.ok) mcp.notify('notifications/message', { level: 'warning', data: `⚠ ${e.toolName} 失败` })
+              },
+            }
+          : {}),
+      })
+      const cancelled = abortSignal?.aborted === true
+      return {
+        kind: 'success',
+        output: {
+          reply: result.reply,
+          sessionFile: logFile,
+          ...(cancelled ? { cancelled: true } : {}),
+          rendered: `${cancelled ? '（本轮被取消）\n' : ''}${result.reply}\n\n（会话文件：${logFile}；续跑传 session_file）`,
+        },
+      }
+    },
+  }
+}
