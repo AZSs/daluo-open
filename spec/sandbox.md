@@ -135,6 +135,13 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 
 **与 dsh 的差异（有意）**：dsh 在无后端时抛 `SandboxUnavailableError` **硬拒**（"refusing to run the command unconfined"）；daluo 保留**人决定**的口子（ask + 明示），因为 daluo 的 workspace 档本就是「需确认」语义、且 Windows 上硬拒会让产品完全不可用（后端还没做）。**common 的部分是不静默**：两家都不允许「以为有沙箱其实裸跑」。
 
+**Testing 判据**（2026-09-13 补）：
+
+- `sandbox-availability.test.ts`（11 例）：平台链 × 探针的**纯函数**判定（探针失败必须判 `none`、多档链逐级下探、win32 缺口说明带参照）、`enforcement` 如实（seatbelt=partial）、缓存与复位、**真环境探针**（darwin/win32 平台门）。
+- `sandbox-c4.test.ts` / `sandbox.test.ts`：bwrap 参数与 seatbelt profile 的纯函数断言 + `none` 分支真 spawn。
+- `sandbox-bwrap-real.test.ts`（Linux only）：**真跑**三条内核级语义——沙箱内可执行、workspace 内可写而 **workspace 外写不进去**、`--unshare-net` 下**网络不可用**。非 Linux 跳过；Linux 上探针不过也跳过但**打印原因**（CI 日志能区分「真跑了」与「因无后端跳过」）。
+  - **诚实标注**：本用例的首次真跑在 CI ubuntu（本机无 Linux 环境：docker daemon 未启、WSL service 报 `HCS_E_SERVICE_NOT_AVAILABLE` 不可用）。**首绿后需回填两件事**：①CI 日志里是否出现了真跑（而非跳过）；②若 runner 也禁 userns → 需另找允许 userns 的 runner（TODO 已记）。
+
 ### 修复：none 分支的回落 shell 硬编码 `/bin/bash`（2026-09-13，真跑暴露）
 
 - **症状**：Windows 上（`platformSandboxKind() === 'none'`）**每一条 bash 都 ENOENT**——连 `echo hello` 都不行。CLI 默认 `enableBashSandbox: true`，policy 注入 `sandbox.workspace`，于是所有命令都走 `sandboxLaunch`。
