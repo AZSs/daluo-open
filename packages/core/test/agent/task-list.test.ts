@@ -100,3 +100,41 @@ describe('task_list：用错时报可行动的错', () => {
     expect(await text({ task: 'workflow:w1' })).toContain('可用：bash / subagent / member')
   })
 })
+
+/**
+ * **源码级残留闸**（2026-09-13 真跑暴露的教训）：归一删掉 `task_output` / `subagent_query` /
+ * `member_result` 之后，**工具描述与回执里仍有 11 处在教模型用它们**（我第一次 sweep 被 `head`
+ * 截断而漏看）——模型照着提示调用只会得到「未注册工具」。这类残留靠人眼扫不可靠，故用源码级断言钉住：
+ * 这三个名字只允许出现在注释里（历史说明），一旦回到代码串里就红。
+ */
+describe('★ 无残留：已归一的三个查询工具名不得回到代码里', () => {
+  it('packages/*/src 下非注释处 0 处出现', async () => {
+    const { readdir, readFile } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const root = join(fileURLToPath(import.meta.url), '..', '..', '..', '..')
+    const removed = ['task_output', 'subagent_query', 'member_result']
+    const stripComments = (src: string): string => {
+      const normalized = src.replaceAll('\r\n', '\n')
+      return normalized.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    }
+    const walk = async (dir: string): Promise<string[]> => {
+      const out: string[] = []
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name === 'dist') continue
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) out.push(...(await walk(full)))
+        else if (entry.name.endsWith('.ts')) out.push(full)
+      }
+      return out
+    }
+    const files = (await Promise.all(['core', 'cli', 'server'].map((pkg) => walk(join(root, pkg, 'src'))))).flat()
+    expect(files.length).toBeGreaterThan(50) // 防「扫了空目录也绿」
+    const hits: string[] = []
+    for (const file of files) {
+      const code = stripComments(await readFile(file, 'utf8'))
+      for (const name of removed) if (code.includes(name)) hits.push(`${file}: ${name}`)
+    }
+    expect(hits, `已删工具名回到代码里（模型会照着调用不存在的工具）：\n${hits.join('\n')}`).toEqual([])
+  })
+})

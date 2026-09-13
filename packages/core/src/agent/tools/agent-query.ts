@@ -11,7 +11,7 @@ import { SUBAGENT_STOP } from './names.ts'
 export const subagentStopTool: Tool = {
   name: SUBAGENT_STOP,
   readOnly: false,
-  description: '停止异步子代理（subagent run_in_background 启动）。停止后 subagent_query 显示「已停止」。',
+  description: '停止异步子代理（subagent run_in_background 启动）。停止后 task_list 显示「已停止」。',
   parameters: {
     type: 'object',
     properties: {
