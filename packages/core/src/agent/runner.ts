@@ -24,7 +24,10 @@ import {
 } from '../session/scheduler/steps/completion-guard.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
-import { subagentQueryTool, subagentStopTool } from './tools/agent-query.ts'
+import { subagentStopTool } from './tools/agent-query.ts'
+import { createTaskListTool } from './tools/task-list.ts'
+import { backgroundRegistry } from './background.ts'
+import { asyncAgentRegistry } from './async-agent.ts'
 import { createSendMessageTool } from './tools/agent-message.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
@@ -285,6 +288,12 @@ export class AgentRunner {
     // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
     const registry = new ToolRegistry()
     registry.registerMany(input.tools ?? [])
+    // `task_list`（唯一查询入口）的来源：bash 始终可用；子代理/成员随后按开关补上
+    // （成员源在团队分支里拿到 service 后回填——见下方 enabledTeam 分支）。
+    const taskSources: import('./tools/task-list.ts').TaskListSources = {
+      background: backgroundRegistry(),
+      ...(input.enableSubagent ? { subagents: asyncAgentRegistry() } : {}),
+    }
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
@@ -313,7 +322,6 @@ export class AgentRunner {
     if (input.enableSubagent) {
       registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
       // 异步子代理配套（spec/async-subagent.md）：query/stop/send 与 subagent 同装配（producer 存在才注册，防死工具）。
-      registry.register(subagentQueryTool)
       registry.register(subagentStopTool)
       registry.register(createSendMessageTool(runSubagent))
       // 独立验证子代理（spec/a2-plan-goal.md A2b-5 / 能力差距审计 B6）：把「验证」从
@@ -432,6 +440,7 @@ export class AgentRunner {
         })
       }
       registry.registerMany(createTeamTools({ service: bound, caller: teamName, depth }))
+      taskSources.members = bound // task_list 的成员来源（enableTeam 才有）
       // 议会审议（spec/council.md）：**长在 team 之上**——席位就是成员，
       // 故仅在 enableTeam 时装配（否则 convened 的席位无从 spawn）。
       registry.register(
@@ -474,6 +483,10 @@ export class AgentRunner {
     if (input.skills && skillCandidates.length > 0) {
       registry.register(createSkillTool({ registry: input.skills, cwd: input.env?.cwd ?? process.cwd() }))
     }
+    // **异步任务的唯一查询入口**（spec/tool-registry.md「归一查询」，2026-09-13）：归一掉
+    // 原先的 task_output / subagent_query / member_result 三个查询工具。按**可用来源**装配
+    // （bash 始终可用；子代理/成员随特性开关），避免「注册了却查不到任何任务」的死工具。
+    registry.register(createTaskListTool(taskSources))
     // declare_unverifiable 工具装配（spec/a2-plan-goal.md A2b-4 补充）：**结构化豁免通道**——
     // 确实跑不了验证时登记 what/category/why/attempted，harness 读字段而非猜文本（无条件，基础能力）。
     registry.register(createDeclareUnverifiableTool())

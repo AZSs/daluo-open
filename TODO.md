@@ -193,6 +193,14 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **A · 归一查询入口：`task_list`（模型面）** — ✅ 已实现（2026-09-13，`agent/tools/task-list.ts`，spec/tool-registry.md「归一查询」）
+  - **决定**：用户选**直接归一**（不是「加汇总工具 + 保留旧的」）
+  - **归一掉**：`task_output` / `subagent_query` / `member_result` 三个查询工具（含各自的状态文案映射）→ 一个 `task_list`：无参=列全部三类（运行中在前，`[kind:id] 状态 · 摘要`）；带 `task=<kind>:<id>`=明细（bash 全量输出 / 子代理与成员最终 reply）
+  - **装配**：由 runner 注册、**按可用来源**装配（bash 始终有；子代理/成员随开关回填）——避免「注册了却查不到任何任务」的死工具；`daluoTools` 随之去掉 `task_output`
+  - **提示词三处同步**：系统提示 bash 后台段 / `SUBAGENT_PROMPT` / `TEAM_PROMPT`（改写时**踩坑**：`SUBAGENT_PROMPT` 是 backtick 模板，我在里面又写了 backtick → 语法错误，改用「」）
+  - **没归一（有意）**：「停」仍是 `task_stop` / `subagent_stop` / `interrupt_agent` 三种——成员的 interrupt 带 Lead 授权与「可再唤醒」语义，硬归一会抹平授权判据；`wait_agent`（阻塞等）、`subagent_send`（续写）、`list_agents`（编制态）语义独立，保留
+  - 测试 +12（`task-list.test.ts` 10 + team/bash/子代理三处改用统一入口后的等价断言）；**变异验证**：①列表漏掉成员来源 → **2 条红**；②成员明细回退成「已完成」兜底 → **1 条红**
+  - **踩坑**：registry 是模块级单例且测试会 reset → 工具必须**在调用点构造**（模块级捕获会拿到被 reset 的旧实例，报「任务不存在」）
 - [x] **A · 统一任务状态面（结构统一，不改模型面）** — ✅ 已实现（2026-09-13，`agent/task-status.ts`，spec/tool-registry.md「统一执行态」）
   - **修的缺陷（统一之前就存在的误报）**：`member_result` 的分支只列 `running/failed`，其余一律「已完成」→ 被 `interrupt_agent` 打断的成员（`service.ts` 在 abort 时置 `interrupted`）**被报成已完成**
   - **做法**：统一执行态只四个 `running|completed|failed|cancelled`（`stopped`×2 / `interrupted` → `cancelled`；`error`/`failed` → `failed`）；**编制态与执行态分开**（`team/service.ts` 现显式分成 `MemberLifecycleStatus` 与 `MemberRunStatus`，这是原来「一个成员挂两个 status」的根因）；映射写成 `Record<来源状态, TaskStatus>` → **来源加字面量即编译错误**；文案单一来源 `TASK_STATUS_LABEL`

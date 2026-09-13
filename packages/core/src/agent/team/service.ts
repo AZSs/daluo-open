@@ -708,6 +708,11 @@ export class TeamService {
   }
 
   /** 取后台成员的执行结果（未跑过 → undefined）。进程内运行态，不落日志。 */
+  /** 列出所有**后台成员的运行**（`task_list` 的来源之一；进程内运行态，重启即空）。 */
+  listBackgroundMembers(): { name: string; status: MemberRunStatus; reply?: string }[] {
+    return [...this.backgroundResults.entries()].map(([name, run]) => ({ name, ...run }))
+  }
+
   getMemberResult(name: string): MemberRun | undefined {
     return this.backgroundResults.get(name)
   }

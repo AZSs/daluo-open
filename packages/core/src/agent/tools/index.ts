@@ -6,14 +6,15 @@ import { editTool } from './edit.ts'
 import { multieditTool } from './multiedit.ts'
 import { grepTool, globTool } from './grep-glob.ts'
 import { createWebFetchTool } from './web-fetch.ts'
-import { taskOutputTool, taskStopTool } from './task.ts'
-import { subagentQueryTool, subagentStopTool } from './agent-query.ts'
+import { taskStopTool } from './task.ts'
+import { subagentStopTool } from './agent-query.ts'
 import type { Tool } from '../tool.ts'
 
 /** 内置工具集（tool 循环注册用）。web_fetch 无 key 依赖，SSRF 防护内置于 net/。
- * 注：subagent_query/stop 不在此——它们的 producer（subagent 工具）是 enableSubagent 时动态装配（runner），
- * 未开启时进 daluoTools 会成死工具（查不到任何任务）。
+ * 注：**异步任务的查询/停止**不在此——查询是 runner 装配的 `task_list`（它要按可用来源汇总三类任务，
+ * 见 tools/task-list.ts）；`task_stop`（bash 后台，始终可用）在列。subagent 的查询/停止同理由 runner 装。
  */
-export const daluoTools: Tool[] = [readFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, createWebFetchTool(), taskOutputTool, taskStopTool]
+export const daluoTools: Tool[] = [readFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, createWebFetchTool(), taskStopTool]
 
-export { readFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, taskOutputTool, taskStopTool, subagentQueryTool, subagentStopTool }
+export { readFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, taskStopTool, subagentStopTool }
+export { createTaskListTool } from './task-list.ts'

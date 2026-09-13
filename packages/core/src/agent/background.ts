@@ -1,5 +1,5 @@
 /**
- * 后台任务 registry（spec/bash-background.md）：bash run_in_background + task_output/task_stop 的承载。
+ * 后台任务 registry（spec/bash-background.md）：bash run_in_background + task_stop 的承载；**查询统一走 `task_list`**（2026-09-13）。
  * **进程内运行态（原则①豁免）**——进程死即灭、不需冷恢复，不进事件日志、不参与 fold/snapshot/compaction。
  * 模块级单例（进程级共享，对齐 sandbox 的 platformSandboxKind 模块级 cached 先例）+ reset 供测试隔离。
  * taskId 进程级递增唯一（task-1/task-2/…，非 Date.now 防同毫秒撞号）。
@@ -24,7 +24,7 @@ export interface BackgroundTask {
   output: string
   /** 自然退出时的 exit code（stop 杀掉时无）。 */
   exitCode?: number
-  /** 输出超限截断过（task_output 渲染时提示）。 */
+  /** 输出超限截断过（task_list 渲染时提示）。 */
   truncated?: boolean
   startedAt: string
 }

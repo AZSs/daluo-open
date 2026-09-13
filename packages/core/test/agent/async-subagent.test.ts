@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { createSubagentTool } from '../../src/agent/tools/subagent.ts'
-import { subagentQueryTool, subagentStopTool } from '../../src/agent/tools/agent-query.ts'
+import { subagentStopTool } from '../../src/agent/tools/agent-query.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
+import { asyncAgentRegistry } from '../../src/agent/async-agent.ts'
 import { createSendMessageTool } from '../../src/agent/tools/agent-message.ts'
 import { resetAsyncAgentRegistry } from '../../src/agent/async-agent.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -12,7 +15,10 @@ import { LlmClient } from '../../src/llm/client.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
 
-/** subagent run_in_background + subagent_query/stop（spec/async-subagent.md）：异步 spawn + 查询 + 停止。 */
+/** subagent run_in_background + 查询/停止（spec/async-subagent.md）：异步 spawn + 查询 + 停止。
+ * 注：查询已于 2026-09-13 归一到 `task_list`（`task=subagent:<id>`）——本文件随之改用它。 */
+// registry 是模块级单例且测试会 reset —— 工具在调用点构造
+const mkTaskList = (): Tool => createTaskListTool({ subagents: asyncAgentRegistry() })
 
 beforeEach(() => resetAsyncAgentRegistry())
 afterEach(() => resetAsyncAgentRegistry())
@@ -23,7 +29,7 @@ const subagentIdOf = (output: string): string => {
   return m[0]
 }
 
-describe('subagent run_in_background + subagent_query/stop', () => {
+describe('subagent run_in_background + task_list（子代理明细）/subagent_stop', () => {
   it('run_in_background → annotate start（不 annotate report）+ 返回 agentId；query 查到结果', async () => {
     const events: { type: string; subagentId?: string }[] = []
     const annotate = async (e: EventBody) => { events.push(e as never) }
@@ -42,7 +48,7 @@ describe('subagent run_in_background + subagent_query/stop', () => {
 
     // 等后台完成 → query 查到结果
     await new Promise((r) => setTimeout(r, 30))
-    const q = await subagentQueryTool.run({ agent_id: subagentId })
+    const q = await mkTaskList().run({ task: `subagent:${subagentId}` })
     const qtext = String(q.kind === 'success' ? q.output : '')
     expect(qtext).toContain('已完成')
     expect(qtext).toContain('REPLY(探索)')
@@ -60,7 +66,7 @@ describe('subagent run_in_background + subagent_query/stop', () => {
     const subagentId = subagentIdOf(String(out.kind === 'success' ? out.output : ''))
     const stop = await subagentStopTool.run({ agent_id: subagentId })
     expect(String(stop.kind === 'success' ? stop.output : '')).toContain('已停止')
-    const missing = await subagentQueryTool.run({ agent_id: 'sub-nonexist' })
+    const missing = await mkTaskList().run({ task: 'subagent:sub-nonexist' })
     expect(String(missing.kind === 'success' ? missing.output : '')).toContain('不存在')
   })
 })
