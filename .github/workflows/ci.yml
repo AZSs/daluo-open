@@ -44,21 +44,25 @@ jobs:
           cache: npm
       # lockfile 已在仓内；--no-audit/--no-fund 只是去掉噪音输出
       - run: npm ci --no-audit --no-fund
-      # **ripgrep 是 grep/glob 工具的运行依赖**（`runRg` 走 PATH 探测，缺了就 throw）。
-      # 此前 CI 没装 → 三个 runner 上**所有** grep/glob 用例 error → 这条闸自建立起
-      # **12/12 次全红**，等于没有闸。教训（已写进 CLAUDE.md「规则必红过」）：
-      # **闸的运行环境缺依赖 = 死闸，比没有闸更糟**——它会训练人忽略红。
-      - name: Install ripgrep (grep/glob 工具的运行依赖)
+      # **grep/glob 与 linux 沙箱的运行依赖都在这装**：
+      # - ripgrep：`runRg` 走 PATH 探测，缺了就 throw → 此前 CI 没装，三个 runner 上
+      #   **所有** grep/glob 用例 error → 这条闸自建立起 12/12 次全红，等于没有闸。
+      # - bubblewrap：Linux 沙箱后端。装上之后**真跑用例**（sandbox-bwrap-real.test.ts）
+      #   才有机会真跑；若装了仍探针失败，说明是内核不允许 unprivileged userns
+      #   （Ubuntu 24.04 的 AppArmor 限制），用例会 skip 并打印**区分过的**原因。
+      # 教训（已写进 CLAUDE.md「规则必红过」）：**闸的运行环境缺依赖 = 死闸**。
+      - name: Install test runtime deps (ripgrep + bubblewrap)
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update && sudo apt-get install -y ripgrep
+            sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install ripgrep
           else
             choco install ripgrep --no-progress -y
           fi
           rg --version
+          if [ "$RUNNER_OS" = "Linux" ]; then echo "--- bwrap ---"; bwrap --version || true; fi
       - run: npm run check
       # SDK 消费验证（A3）：构建 dist → 打 tarball → 仓库外 consumer 真装真 import + 类型解析。
       # 不进 `check`（它需要 registry 装 zod，check 必须保持离线可跑）；这里按平台选择性跑：

@@ -100,6 +100,26 @@ export function setSandboxProbe(fn: SandboxProbeFn | undefined): void {
 }
 
 /**
+ * 探针失败时的**可行动**说明：区分「没装」与「装了但起不来」。
+ *
+ * 为什么必须区分：CI 首跑的教训——ubuntu runner 上探针失败，detail 原文只说
+ * 「未安装，或内核不允许创建沙箱」，**两种原因混在一句里，导致无法据此决定下一步**
+ * （装依赖？还是换 runner？）。两者代价完全不同：前者一条 apt 就解决，后者要换环境。
+ */
+function probeFailureDetail(backend: Exclude<SandboxKind, 'none'>): string {
+  if (backend === 'bwrap') {
+    const installed = spawnSync('bwrap', ['--version'], { timeout: 2000 }).status === 0
+    return installed
+      ? 'bwrap 已安装但探针失败：内核不允许创建沙箱（容器/CI 常见——unprivileged userns 被禁，或 AppArmor 限制）'
+      : 'bwrap 未安装（要真跑需 `apt-get install -y bubblewrap`）'
+  }
+  const exists = spawnSync('test', ['-x', '/usr/bin/sandbox-exec'], { timeout: 2000 }).status === 0
+  return exists
+    ? 'sandbox-exec 存在但探针失败（系统策略拒绝了 profile——少见，需查 secure boot/企业策略）'
+    : 'sandbox-exec 不存在（seatbelt 仅 macOS 可用）'
+}
+
+/**
  * 纯函数：按平台链 + 探针选后端（可直接单测，无需真环境）。
  * 链里**首个探针通过**者胜；都不通过 → `none` + 可行动说明。
  * `chains` 可注入，只为单测「多档链逐级下探」（生产链见 {@link SANDBOX_CHAINS}）。
@@ -108,6 +128,7 @@ export function selectSandboxBackend(
   platform: string,
   probe: SandboxProbeFn,
   chains: Readonly<Record<string, readonly SandboxKind[]>> = SANDBOX_CHAINS,
+  failureDetail: (backend: Exclude<SandboxKind, 'none'>) => string = probeFailureDetail,
 ): SandboxAvailability {
   const chain = chains[platform] ?? []
   if (chain.length === 0) {
@@ -129,12 +150,12 @@ export function selectSandboxBackend(
         detail: `${backend} 探针通过（enforcement=${ENFORCEMENT[backend]}）`,
       }
     }
-    tried.push(backend)
+    tried.push(`${backend}：${failureDetail(backend)}`)
   }
   return {
     backend: 'none',
     enforcement: 'none',
-    detail: `${tried.join(' / ')} 探针未通过（未安装，或内核不允许创建沙箱——容器/CI 里 userns 常被禁）`,
+    detail: tried.join('；'),
   }
 }
 

@@ -18,7 +18,8 @@
  * 只保证「看得懂的写法判得准」，真边界仍是 OS 沙箱（darwin seatbelt / linux bwrap；Windows 没有）。
  * 把判不出的情形写成 ask/放行并**在 spec 里明说残余**，好过假装完备。
  */
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { realpathSync } from 'node:fs'
 
 /** 逃逸判定结果（与 policy 的 PreExecuteOutcome 词汇对齐，但**不含文案**——文案由 policy 渲染）。 */
 export type BashEscapeVerdict =
@@ -32,17 +33,55 @@ const CD_PROGRAMS = new Set(['cd', 'pushd'])
 /** 静态判不了的信号：变量展开 / 命令替换 / 反引号（`cd -` 另判）。 */
 const DYNAMIC = /[$`]/
 
+/** 纯字符串包含判定（分离出来，便于「字符串 → 规范化」两级回退）。 */
+function withinByString(base: string, abs: string): boolean {
+  const rel = relative(base, abs)
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+/**
+ * 对**已存在的部分**取 realpath，再把不存在的尾段接回去。
+ * 为什么不能直接 `realpathSync(p)`：write_file 的目标常常还不存在，realpath 会 throw。
+ */
+function canonicalize(path: string): string | undefined {
+  let head = resolve(path)
+  const tail: string[] = []
+  for (;;) {
+    try {
+      const real = realpathSync(head)
+      return tail.length === 0 ? real : join(real, ...tail.reverse())
+    } catch {
+      const parent = dirname(head)
+      if (parent === head) return undefined // 到根还是不行（权限等）→ 放弃，退回字符串判定结果
+      tail.push(basename(head))
+      head = parent
+    }
+  }
+}
+
 /**
  * 路径是否在目录内（resolve 后比对；跨盘符 → relative 返回绝对路径 → 判外）。
  *
  * 单一来源：policy 的路径门与 bash 逃逸判定同用一份——两处各写一份必然漂移。
  * `rel === '..'` 才算出去（用 `..${sep}` 前缀判，避免把名为 `..foo` 的**同级目录**误判成外面）。
+ *
+ * **符号链接前缀回退（2026-09-13，macOS CI 真跑暴露）**：字符串判外时，再用**规范化路径**判一次。
+ * 起因是真事故：macOS 上 `process.cwd()` 返回**物理路径**（`/private/var/...`，getcwd 会解析
+ * 符号链接），而用户/测试给的是逻辑路径（`/var/...`）——同一个目录被判成「在外面」，
+ * MCP 读临时文件被拒。涉及 `/var`、`/tmp`、`/etc` 在 macOS 上都指向 `/private/*`，是常见写法。
+ *
+ * **安全性**：只在字符串判**外**时回退，且要求 realpath 结果确实在内才放行——realpath 解析符号链接，
+ * 所以「指向 workspace 外的符号链接」反而会被这条拒得更严；不存在放宽逃逸的口子。
+ * （已知残余：位于 cwd **内部**、却指向 cwd 外的符号链接仍按字符串判为内——这是本判定一直以来的边界，
+ * 不是本次改动引入；真边界是 OS 沙箱，见 spec/sandbox.md。）
  */
 export function isWithinDir(dir: string, target: string): boolean {
   const base = resolve(dir)
   const abs = isAbsolute(target) ? resolve(target) : resolve(base, target)
-  const rel = relative(base, abs)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  if (withinByString(base, abs)) return true
+  const realBase = canonicalize(base)
+  const realAbs = canonicalize(abs)
+  return realBase !== undefined && realAbs !== undefined && withinByString(realBase, realAbs)
 }
 
 /**

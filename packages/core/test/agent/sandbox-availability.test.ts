@@ -37,10 +37,11 @@ describe('selectSandboxBackend（纯函数：平台链 × 探针）', () => {
   })
 
   it('★ 探针失败 → none（装了 bwrap 但起不来时必须如实说不可用，不能假称有沙箱）', () => {
-    const a = selectSandboxBackend('linux', () => false)
+    // failureDetail 注入 → 断言纯逻辑；真环境探针失败时的「未装 vs 起不来」区分另测
+    const a = selectSandboxBackend('linux', () => false, undefined, () => 'bwrap 未安装（要真跑需 apt-get install -y bubblewrap）')
     expect(a.backend).toBe('none')
     expect(a.enforcement).toBe('none')
-    expect(a.detail).toContain('探针未通过')
+    expect(a.detail).toContain('bwrap 未安装')
   })
 
   it('★ win32 → none，且说明是「缺口 + 有参照」（可行动，不是一句「不支持」）', () => {
