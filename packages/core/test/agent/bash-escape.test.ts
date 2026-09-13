@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { inspectBashEscape, isWithinDir } from '../../src/agent/bash-escape.ts'
+import { inspectBashEscape, isWithinDir, normalizeBashPath } from '../../src/agent/bash-escape.ts'
 
 /**
  * bash 逃逸判定（spec/policy.md）：旧实现是 `command.includes('cd /')` 子串——两个方向都错
@@ -111,6 +111,44 @@ describe('inspectBashEscape：ask（静态判不了 → 不静默放行）', () 
   it('说明文字如实带出目标（命令替换的括号不被吞掉）', () => {
     const verdict = inspectBashEscape('cd $(pwd)', cwd)
     expect(verdict.kind === 'ambiguous' && verdict.detail).toContain('$(pwd)')
+  })
+})
+
+/**
+ * Git Bash（MSYS）盘符路径归一（真实数据驱动：130 条真实 bash 里 6 条被拒，其中 **4 条**
+ * 是 cwd 自己的 MSYS 写法 `/d/DesktopProjects/...` —— 执行时由 bash 解释为 `D:\...`，
+ * 而 Node 的 win32 语义读成 `<当前盘>:\d\...` → 被判成 cwd 外）。
+ */
+describe('normalizeBashPath / MSYS 盘符形态', () => {
+  it.skipIf(process.platform !== 'win32')('win32：/d/x → D:/x；裸 /d → D:\\；特殊路径不翻译', () => {
+    expect(normalizeBashPath('/d/x')).toBe('D:/x')
+    expect(normalizeBashPath('/d')).toBe('D:\\')
+    expect(normalizeBashPath('/tmp')).toBe('/tmp') // 无单字母段 → 不翻译
+    expect(normalizeBashPath('/usr/local/bin')).toBe('/usr/local/bin')
+    expect(normalizeBashPath('sub/dir')).toBe('sub/dir')
+  })
+
+  it.skipIf(process.platform === 'win32')('POSIX：/d/x 是真实绝对路径，**不翻译**', () => {
+    expect(normalizeBashPath('/d/x')).toBe('/d/x')
+  })
+
+  it.skipIf(process.platform !== 'win32')('win32：cwd 的 MSYS 写法 → 判内（这就是那 4 次误拒）', () => {
+    const drive = /^([a-zA-Z]):/.exec(cwd)?.[1] ?? ''
+    const msys = `/${drive}${cwd.slice(2).replaceAll('\\', '/')}`
+    expect(inspectBashEscape(`cd ${msys} && ls -la`, cwd).kind).toBe('ok')
+  })
+
+  it.skipIf(process.platform !== 'win32')('win32：/tmp 不翻译 → 仍判外（它是 Git Bash 的临时区，不在项目内）', () => {
+    expect(inspectBashEscape('cd /tmp && ls', cwd).kind).toBe('escape')
+  })
+
+  it.skipIf(process.platform === 'win32')('POSIX：/d/... 判外（不因平台守卫而误放）', () => {
+    expect(inspectBashEscape('cd /d/DesktopProjects/Nodejs && ls', cwd).kind).toBe('escape')
+  })
+
+  it('拒因写出解析后的路径（负反馈可行动，不是只丢一句「逃逸」）', () => {
+    const verdict = inspectBashEscape('cd /tmp && ls', cwd)
+    expect(verdict.kind === 'escape' && verdict.detail).toContain('解析为')
   })
 })
 
