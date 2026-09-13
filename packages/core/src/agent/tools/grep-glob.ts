@@ -148,12 +148,17 @@ export const globTool: Tool = {
   name: GLOB,
   readOnly: true,
   description:
-    '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。',
+    '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。可用 exclude 排除模式（如 **/*.md，可多项）。',
   parameters: {
     type: 'object',
     properties: {
       pattern: { type: 'string', description: 'glob 模式，如 **/*.ts' },
       path: { type: 'string', description: '搜索根（默认当前工作目录）' },
+      exclude: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '排除的 glob 模式（可多项），等价 rg --glob !pattern，如 ["**/*.md"]',
+      },
     },
     required: ['pattern'],
   },
@@ -161,9 +166,17 @@ export const globTool: Tool = {
     const pattern = input.pattern as string
     const rawPath = typeof input.path === 'string' ? input.path : undefined
     const searchPath = rawPath ? resolve(rawPath) : process.cwd()
+    // exclude 归一成数组：模型常直接写 rg 风格的多项 --glob（真实日志里它为此绕去 bash 手搓 rg）
+    const rawExclude = input.exclude
+    const excludes = (Array.isArray(rawExclude) ? rawExclude : [rawExclude])
+      .filter((e): e is string => typeof e === 'string' && e.trim() !== '')
+      .map((e) => (e.startsWith('!') ? e : `!${e}`))
     try {
       // --files --sort=modified --hidden：rg 原生 mtime 升序 → 反转得最新在前（取向记录见 spec/grep-glob.md）
-      const stdout = await runRg(['--files', '--sort=modified', '--hidden', '--glob', pattern], rawPath)
+      const stdout = await runRg(
+        ['--files', '--sort=modified', '--hidden', '--glob', pattern, ...excludes.flatMap((e) => ['--glob', e])],
+        rawPath,
+      )
       // 统一转相对 searchPath（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
       const all = stdout.split('\n')
         .filter((l) => l.trim())

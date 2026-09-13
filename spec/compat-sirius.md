@@ -86,8 +86,44 @@
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4` + 演进2 `741a2f1`/`ba05e29`，`spec/c3-lsp.md`）——lsp 单工具 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态；write/edit 后置诊断注入；**演进2：`lsp` 工具接产品 + 单 manager 收敛（工具与诊断 probe 共享 server 进程）**。IDE bridge/callHierarchy/workspaceSymbol/自动装 server Out of Scope。
 6. ~~**工具对齐批1-9**~~ **✅ 全部完成**——批1 基础工具、批2 进度+交互+网络、批3 编辑+会话检索、批4 计划模式+目标、批5 后台任务、批6 workflow、批7-9 subagent 异步编排；另有回炉1-5（llm/工具语义/compaction/policy/memory recall）+ 记忆完整对齐 + Guardian + escalation + repeat-reminder + **派生索引**（`d8fefb4`）。
 7. **当前总优先级：先把 daluo 做成一个「完整的 agent」**（用户 2026-09-11 明确）——即 agent 能力闭环完整、能真正日常使用。
-   - **排低（不是不做）**，待完整 agent 达成后再补：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop/VS Code/ACP。
+   - **排低（不是不做）**，待完整 agent 达成后再补：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop/VS Code/ACP、**worktree 隔离工作区**（`git worktree` 已可由 bash 表达，无新权限面）、**ToolSearch 工具面搜索**（触发条件：工具面显著增大或出现「选错工具」；claudecode 有 `ToolSearchTool`）。
    - **明确不做**（各有设计理由，见对应 spec）：textLoop、PTY/terminal 六件、apply_patch/notebook、codesearch、voice/realtime/code_mode/coordinator/github-pr、DB/双存储。
    - 「完整 agent」的缺口清单见 `spec/agent-complete.md`（2026-09-11 实审产出）。
+
+### B1 工具面缺项复核（2026-09-13，按真实使用频率，附可复现证据）
+
+**审计 B1 的建议原文就是「按真实使用频率排序补，不必对齐全表」**——所以判据必须是频率证据，否则「不补」是不可证伪的。证据源是会话日志本身（append-only JSONL = 唯一真相），用 `node scripts/tool-usage.ts --sessions <dir>` 统计。
+
+样本：**4 会话 / 4 条用户消息 / 300 次工具调用**（双仓选型 + daluo 自审，均为**只读分析型**任务；样本构成要一起读——它只能证「没用到」，不能单独证「以后用不到」）。
+
+| 工具调用 | 次数 | 占比 |
+|---|---|---|
+| bash | 130 | 43% |
+| read_file | 56 | 19% |
+| glob | 45 | 15% |
+| grep | 34 | 11% |
+| task_output | 10 | 3% |
+| goal / todo_write / web_fetch / workflow / write_file / multiedit / recall / edit / remember | 25 | 9% |
+
+**审计六项逐条对账**：
+
+| 缺项 | 处置 | 依据 |
+|---|---|---|
+| `web_search` | 维持不做 | spec/web-fetch.md 决策 1：**无 provider 时建了只能自证是壳**。信号：裸 HTTP（curl/wget）**0** 次，包检索仅 2 次（`npm view`）→ 无需求证据 |
+| `notebook` | 维持明确不做 | 在册（与 apply_patch 同类） |
+| `schedule/cron` | 维持排低 | 在册；且它是**产品壳**能力，不是会话内工具 |
+| `REPL / run_code` | 维持排低 | 在册；bash 已能跑内联解释器，实测仅 1 次 → 无需求证据 |
+| `worktree` | **补入册**（排低） | 两份清单此前都没收它；`git worktree` 已可由 bash 表达，无新权限面 |
+| `ToolSearch` | **补入册**（排低） | 同上；触发条件：工具面显著增大或出现误选——实测 300 次调用、40+ 工具，**0 次选错工具** |
+
+**结论：六项里没有一项有真实使用证据 → 本轮不新增任何工具**；真正被证据指出的是别的东西（见下）。另外把 `worktree`/`ToolSearch` 补进③上方的排低清单——此前两份清单都没收它们，留着就是下次审计再拎出来当「未登记缺项」。
+
+**证据反而指出两处真实缺口（都已处理/记档）**：
+
+1. **`glob` 无法表达排除项**（已修，见 spec/grep-glob.md）：模型 4 次绕开 glob 去 bash 手搓 `rg --files --glob **/* --glob !**/node_modules/**`，全部失败（`rg` 不在 bash 的 PATH 上——工具内部自解析，bash 里没有）。已加 `exclude` 参数（多项），带 3 条真实 rg 用例 + 变异验证。
+2. **policy 对绝对路径 bash 的拒绝过粗**（记档，未改）：错误分类里 `权限拒绝：bash 命令试图逃逸工作目录（cd / 或绝对路径）` 出现 **6 次**，实际命令是 `cd /d/DesktopProjects/Nodejs && ls -la` 这类**合法**侦察（cwd 已在信任根内，只是写法是绝对路径）。模型自己改写成相对路径绕过了，故未升级为阻塞项——但「合法绝对路径被拒」是真实摩擦，改它要动 policy 的逃逸判据（需单独设计 + 用例），不在 B1 范围。
+3. 顺带记档：`bash` 里 83/130 是**多命令检索流水线**（`echo` 标签 + `find|wc` + `git log` + `diff <(...)`），不是 grep/glob 能表达的单次检索——所以 bash 占 43% 是任务形态使然，**不是工具缺项**（这条能挡住「看到 bash 占比高就以为该补工具」的误判）。
+
+判据工具已入库（`scripts/tool-usage.ts`，只读、`--json` 可取机器可读），下次复核直接重跑即可，不必重新发明口径。
 
 > 每项：spec 先行（带 sirius 出处锚点 + 判据 + 自审）→ tdd → 真跑 → 从本清单移除。

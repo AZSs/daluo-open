@@ -165,6 +165,13 @@
       - **dsh 对照（第三份参照，也是唯一真有 SDK 的）**：三包切分 protocol/client/server（protocol 是唯一 wire contract）+ 单一 curated 入口 + 发布物静态守卫 + release family（单版本/拓扑顺序/next tag）——daluo 的 `index.ts` 单入口 + 从 dist 打包 + 载荷断言**已同构**；**tsc-first 也是同构**（声明归编译器，bundler 只出 JS），差别在 dsh 的 `.d.ts` 故意留 `.ts` 说明符（要求消费者 TS≥5.7 + NodeNext），daluo 改写成 `.js`（任何消费者都成立，已由 consumer tsc 验证）
       - **dsh 给的两条候选**：①**导出必须有 JSDoc** 的闸（现在 337 个导出全量要求会红 → 候选：以快照为基线，只闸**新增**导出）②发布物静态守卫（我们的载荷断言目前跑在 `verify:sdk` 里，需要 pack+registry；可拆出离线部分）
       - **dsh 的反面教训**（不抄）：**零协议版本协商**（`serverInfo.version` 硬编码且客户端不校验）——B2 若暴露 wire contract，版本要么真协商、要么如实标注未协商，**不写假版本号**
+- [x] **B1 · 工具面缺项复核（能力差距审计 B1）** — ✅ 已复核（2026-09-13，**结论：六项均无真实使用证据，本轮不新增工具**；见 `spec/compat-sirius.md`「B1 工具面缺项复核」）
+  - **审计建议原文**：「按真实使用频率排序补，不必对齐全表」→ 那判据必须是**频率证据**，否则「不补」是不可证伪的记档
+  - **判据工具入库**：`scripts/tool-usage.ts`（只读，`--sessions <dir>` / `--json`）——从会话日志（append-only JSONL = 唯一真相）统计工具频率、错误分类、bash 能力信号，并打印样本构成（样本只能证「没用到」，不能单独证「以后用不到」）
+  - **样本**：4 会话 / 4 条用户消息 / 300 次工具调用（双仓选型 + daluo 自审，均只读分析型）。频率：bash 130(43%) / read_file 56 / glob 45 / grep 34 / task_output 10 / 其余 25
+  - **六项对账**：`web_search` 维持不做（裸 HTTP 0 次、包检索 2 次 → 无需求；且无 provider 只能做成壳）、`notebook` 维持明确不做、`schedule/cron` 维持排低（且它是产品壳能力非会话内工具）、`REPL/run_code` 维持排低（实测仅 1 次）→ 以上四项**本就在册**；`worktree`、`ToolSearch` 两份清单都没收 → **补入册排低**（worktree 可由 bash 表达无新权限面；ToolSearch 触发条件=工具面显著增大或出现误选，实测 **0 次选错工具**）
+  - **证据反而指出两处真实缺口（这才是 B1 的真产出）**：①**`glob` 无法表达排除项** → 模型 4 次绕去 bash 手搓 `rg --files --glob !…` 全失败（rg 不在 bash PATH）→ 已加 `exclude`（多项）参数 + 3 条真实 rg 用例，**变异验证：不把 exclude 传给 rg → 2 条转红**（spec/grep-glob.md）；②**policy 对绝对路径 bash 拒绝过粗**（`cd /d/... && ls` 这类合法侦察被拒 6 次，模型改相对路径绕过）→ **记档未改**（要动逃逸判据，需单独设计 + 用例，不在 B1 范围）
+  - **顺带挡住一个误判**：bash 占 43% 里 **83/130 是多命令检索流水线**（`echo` 标签 + `find|wc` + `git log` + `diff <(...)`），不是 grep/glob 能表达的单次检索 → bash 高占比是**任务形态**使然，不是工具缺项
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）

@@ -21,7 +21,8 @@
     "verify:install": "node scripts/verify-install.ts",
     "build:sdk": "node scripts/build-sdk.ts",
     "verify:sdk": "node scripts/verify-sdk.ts",
-    "api:surface": "node scripts/api-surface.ts --write"
+    "api:surface": "node scripts/api-surface.ts --write",
+    "tool:usage": "node scripts/tool-usage.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

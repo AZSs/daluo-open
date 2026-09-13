@@ -67,6 +67,7 @@ export const globTool: Tool = {
     properties: {
       pattern: { type: 'string', description: 'glob 模式，如 **/*.ts' },
       path: { type: 'string', description: '搜索根（默认 cwd）' },
+      exclude: { type: 'array', items: { type: 'string' }, description: '排除模式（可多项），等价 rg --glob !pattern' },
     },
     required: ['pattern'],
   },
@@ -77,6 +78,7 @@ export const globTool: Tool = {
 - `rg --files -g <pattern> <path>` + 忽略 node_modules/.git（`--glob '!node_modules/**'`）。
 - 上限 100 文件。
 - 结果 `{ files: string[] }`（相对 path）。
+- `exclude`（2026-09-13 加）：**证据驱动的补参，不是照抄参照**——真实会话日志（`node scripts/tool-usage.ts`）显示模型 4 次绕开 glob、去 bash 手搓 `rg --files --sort=modified --hidden --glob **/* --glob !**/node_modules/**` 并全部失败（改动前的 glob 只收**单个** pattern，排除项无法表达）。实现上照抄 rg 风格：已带 `!` 前缀不重复加，空串忽略（模型可能照抄 rg 写法）；`exclude` 缺省行为不变。**变异验证**：不把 exclude 传给 rg → 2 条用例转红。
 
 ### 3. daluoTools 注册 + policy/sandbox
 
