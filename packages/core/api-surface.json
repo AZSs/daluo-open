@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "现状快照（不是承诺冻结）：公开面要不要收窄仍未决策；任何变化都必须更新本文件，让 diff 可评审。`npm run api:surface` 重新生成。",
-  "count": 353,
+  "count": 364,
   "exports": [
     {
       "name": "AGENT_SYSTEM_PROMPT",
@@ -355,6 +355,10 @@
     {
       "name": "MIN_WHY_CHARS",
       "kind": "value"
+    },
+    {
+      "name": "McpAssemblyHandle",
+      "kind": "type"
     },
     {
       "name": "McpEnvIssue",
@@ -1045,6 +1049,10 @@
       "kind": "value"
     },
     {
+      "name": "daluoDirOf",
+      "kind": "value"
+    },
+    {
       "name": "daluoTools",
       "kind": "value"
     },
@@ -1169,6 +1177,10 @@
       "kind": "value"
     },
     {
+      "name": "globalMemoryFile",
+      "kind": "value"
+    },
+    {
       "name": "goalUnconfirmed",
       "kind": "value"
     },
@@ -1257,6 +1269,14 @@
       "kind": "value"
     },
     {
+      "name": "makeNewSessionLogFile",
+      "kind": "value"
+    },
+    {
+      "name": "mcpAssemblyFromEnv",
+      "kind": "value"
+    },
+    {
       "name": "mcpTextOfResult",
       "kind": "value"
     },
@@ -1294,6 +1314,10 @@
     },
     {
       "name": "parseVersionHeader",
+      "kind": "value"
+    },
+    {
+      "name": "projectMemoryFile",
       "kind": "value"
     },
     {
@@ -1349,6 +1373,14 @@
       "kind": "value"
     },
     {
+      "name": "resolveSessionIndex",
+      "kind": "value"
+    },
+    {
+      "name": "restoreMemoryStores",
+      "kind": "value"
+    },
+    {
       "name": "ruleSummary",
       "kind": "value"
     },
@@ -1377,6 +1409,14 @@
       "kind": "value"
     },
     {
+      "name": "sessionIndexFileOf",
+      "kind": "value"
+    },
+    {
+      "name": "sessionsDirOf",
+      "kind": "value"
+    },
+    {
       "name": "splitQueryTerms",
       "kind": "value"
     },
@@ -1402,6 +1442,10 @@
     },
     {
       "name": "toolCallSummary",
+      "kind": "value"
+    },
+    {
+      "name": "toolResultsDirOf",
       "kind": "value"
     },
     {
