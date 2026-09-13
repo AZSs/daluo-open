@@ -193,6 +193,12 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **参照实读 ·《Claude Reviews Claude》17 章（对标本地 claudecode 源码）** — ✅ 已完成（2026-09-13，`spec/claude-reviews-claude.md`）
+  - **方法**：一章一个子代理读原文 → **拿该章吃重论断去本地 `D:\DesktopProjects\Nodejs\claudecode` 逐条核对**（本地是带 `feature()` 门控的真实源码）→ 12–17 章逐条核对表落 `.scratch/cc-chapters/`
+  - **文档可信度结论**：结构类论断高度可信（`BASE_DELAY_MS=500`/`32s`/`MAX_529_RETRIES=3`/`AUTOCOMPACT_BUFFER_TOKENS=13_000`/`COMPACTABLE_TOOLS` 8 项/`SPAWN_SESSIONS_DEFAULT=32` 等数百条精确命中）；但三类必须现查：①**行数系统性差 1**（个别差很多：`ink/` 目录 48 文件 → 实测 96）；②**把门控当默认**（90s 流看门狗、`UNATTENDED_RETRY`、时间触发微压缩、`auto` 权限模式、缓存微压缩 —— 全是 ant-only/实验开关）；③个别硬错（GrepTool 上限 100K → 实际 **20K**；清单字段 `outputStyle` → 实际 `outputStyles`；Hook 事件 20 种 → 实际 **27 种**，类型含 `function` → 实际只有 command/prompt/agent/http）
+  - **第 08 章专项（Swarm vs daluo team，两边都经源码核实）**：daluo 强在可审计性（事件溯源）、任务回执与义务核验、席位/临时成员额度分离；claudecode 强在多后端执行（tmux/iTerm2/进程内）、**类型化控制消息 9 种**（daluo 只有内容消息、无类型子枚举）、**成员侧协商**（可拒绝解散给理由、`plan_mode_required`）、**统一的 7 变体任务状态**（daluo 四套独立）。daluo 的「运行中不许解散」（`TEAM_MEMBER_RUNNING`，须先 interrupt）与「peer 直接继承 Lead 的 askUser」都是**已处理的差异**，不是缺陷
+  - **顺带修一处真缺陷（本轮唯一改动）**：`scripts/check-erasable.ts` 的 `ROOTS` 只有 `packages`，但 `package.json` 里 **8 条命令是 `node scripts/*.ts` 直跑**（build / verify:sd k / api:surface / tool:usage…），它们同样必须可擦除 → 在 scripts 里写 `enum` 这类 transform-only 语法**能过闸却会在运行时崩**。探针复现（`scripts/_probe-erasable.ts` 一个 enum 顺利通过）→ 修 `ROOTS = ['packages','scripts']` → 同一探针被拦下。**这正是本材料教的那条**：声明式约束必须有能真的失败的检查
+  - **搜索能力横向（8 家 + 实测）**：claudecode/codex/MiMo/dsh-deepseek/sirius 默认走**厂商服务端内建**（用户不要新 key，但按次计你的模型账单：claudecode `webSearchRequests: 0.01`、MiMo 免费额度+超量充值）；dsh 的 exa/perplexity 与 wave-agent 要走 **BYO 第三方 key**（dsh 注释原文「Empty → provider unavailable」）；wave-agent 与 pi **无内置搜索**。**daluo 实测：当前 endpoint `/models` 无搜索条目、内建 `web_search` 工具被静默忽略 → 模式 2 不成立，只能 BYO key**（真实使用证据为零）→ 维持不做，记档触发条件与形态
 - [x] **A3 子代理（多 agent 并行探索）** — `spec/a3-subagent.md`，commit `96118db`
   - subagent 工具（工厂依赖注入 runSubagent/annotate/subagentTools）+ 装配在 AgentRunner.run（enableSubagent 默认 false → 单层防递归）
   - 契约演进：SessionEvent + subagent/start·report（schema 3 用例 + fold 忽略不投影 1 用例）
