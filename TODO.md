@@ -193,12 +193,13 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
-- [x] **Linux bwrap 真跑用例（审计 B5 的实现部分）** — ✅ 已写（2026-09-13，`sandbox-bwrap-real.test.ts`）；**真跑待 CI 首绿**
+- [x] **Linux bwrap 真跑用例（审计 B5 的实现部分）** — ✅ **已真跑并通过**（2026-09-13，CI run `34756451649` ubuntu job）
   - **缺口**：`buildBwrapProfileArgs` 此前只有纯函数单测——只能证明「参数长这样」，证明不了「内核真按它约束」（审计 A1/B5、audit `spec/sandbox.md` 自陈）
-  - **形态**：真跑三条内核级语义——①沙箱内可执行；②workspace 内可写、**workspace 外写不进去**；③`--unshare-net` 下**网络不可用**。用与生产同一条装配（`sandboxLaunch` 的 command/args）
-  - **skip 门设计**：非 Linux 跳过；Linux 上**探针不过也跳过但打印原因**（`console.warn` 带 `availability.detail`）——CI 日志能区分「真跑了」和「因无后端跳过」，不制造「悄悄绿」
-  - **本机验证到哪一步**：Windows 上 1 skipped（skip 门生效）；**本机无 Linux 环境**（docker daemon 未启、WSL service 报 `HCS_E_SERVICE_NOT_AVAILABLE`）→ **绿/红与「是否真跑到」待 CI ubuntu 首跑回填**
-  - **待回填（首绿后必须做）**：①CI 日志确认是真跑而非跳过；②若 GitHub runner 也禁 userns → 该用例会 skip 而非红，需另找允许 userns 的 runner（或改用 privileged 容器）——**不许把它当成「已真跑」记档**
+  - **形态**：真跑三条内核级语义——①沙箱内可执行；②workspace 内可写、**workspace 外写不进去**；③`--unshare-net` 下**网络不可用**（自带**阳性对照**：沙箱外同一条连接命令必须先连上，否则明示「未验证」而非静默跳过）。用与生产同一条装配（`sandboxLaunch` 的 command/args）
+  - **回填结论（CI 证据）**：①**真跑了**——日志里「跳过真跑」出现 0 次；②「阳性对照未连上」0 次 → 网络项**是**真断言（不是空转）；③ubuntu / windows / macOS 三个 job 全绿
+  - **让真跑能跑起来的两步（都在 CI 里）**：装 `bubblewrap`；`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`——Ubuntu 24.04 起 AppArmor 默认禁 unprivileged userns，**不放开则 bwrap 装了也起不来**（首轮实测正是这个原因，且当时探针的 detail 把「未装」和「起不来」混在一句里，无法据此决定下一步 → 已改成区分报）
+  - **顺带纠正我自己的一处空转断言**：网络项首版用「stdout 里有没有 /dev/tcp」判 shell 特性，而 bash 报错走 stderr → 「不支持」与「被禁网」两种情形都走向跳过，**从未断言过**（CI 日志暴露）。改成阳性对照后它才真能失败（若哪天丢了 `--unshare-net`，沙箱内也能连上 → 转红）
+  - **本机验证到哪一步**：Windows 上 1 skipped（skip 门生效）
 - [x] **沙箱可用性探针化 + 不再静默降级（实现）** — ✅ 已实现（2026-09-13，`sandbox.ts` + `policy.ts`，spec/sandbox.md「演进 2」）
   - **修的缺陷（假保护）**：旧可用性是「平台猜」——darwin 一律算 `seatbelt`、linux 只看 `bwrap --version`。而 `bwrap --version` 成功**≠ 能创建沙箱**（容器/CI 里 userns 常被禁，装在也起不来），darwin 也不保证 `sandbox-exec` 真能起 profile。后果是 policy 的 workspace 自动放行门**以为有沙箱**而放行 → 命令**裸跑**。与参照实读的「把门控当默认」同形
   - **修法（对齐 dsh「用前真跑」）**：`SANDBOX_CHAINS`（平台→后端链）+ `selectSandboxBackend(platform, probe)` 首个探针通过者胜、都不通过 → `none` + **可行动**说明；探针**真跑**（seatbelt 跑内联 profile 的 `true`、bwrap 真起命名空间）；进程级缓存 + `setSandboxProbe` 注入供测试
