@@ -193,6 +193,11 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **把参照实读学到的教训落成机制与纪律** — ✅ 已完成（2026-09-13，`CLAUDE.md` + `scripts/check-erasable.ts`）
+  - **背景**：读完《Claude Reviews Claude》17 章（`spec/claude-reviews-claude.md`）后自省出四条，其中**只有两条能咬住**——「断言先取源」只能做纪律（自然语言断言不可机检），「数字要生成」已在机制里（`api-surface` / `tool-usage`），「比能力看成本结构」只在做对照时适用（落 spec 模板）
+  - **纪律（CLAUDE.md 新增两条硬要求）**：①**断言先取源**——写「某系统有/没有某行为」必须就地给 `文件:行号`/命令/探针输出，给不出写「未核实」；理由栏记了本案 **4 次从记忆断言全错**的实例。②**规则必红过**——新增/修改任何闸必须附「塞违规样本 → 变红」记录（进 commit message），没红过不算加过；提交前检查清单从三条加到四条
+  - **机制（闸自证能失败）**：`check-erasable` 加两道自检——①自检：拿已知非法的 `enum` 跑 strip，没抛错即报「闸门失效」（**退出码 2**，与发现违规的 1 区分）；②**扫描数下限**（`MIN_SCANNED_FILES=100`）：防「扫到 0 个文件也打印 ✓」的空集假通过
+  - **变异验证（本闸自身的红记录）**：把自检样本换成合法 TS → `exit 2` + 「闸门自检失败」；把下限抬到 9999 → `exit 2` + 「只扫到 142 个」（同时证明实际扫描量为 142）。恢复后 `exit 0` + 「✓ 已扫 142 个 .ts」
 - [x] **参照实读 ·《Claude Reviews Claude》17 章（对标本地 claudecode 源码）** — ✅ 已完成（2026-09-13，`spec/claude-reviews-claude.md`）
   - **方法**：一章一个子代理读原文 → **拿该章吃重论断去本地 `D:\DesktopProjects\Nodejs\claudecode` 逐条核对**（本地是带 `feature()` 门控的真实源码）→ 12–17 章逐条核对表落 `.scratch/cc-chapters/`
   - **文档可信度结论**：结构类论断高度可信（`BASE_DELAY_MS=500`/`32s`/`MAX_529_RETRIES=3`/`AUTOCOMPACT_BUFFER_TOKENS=13_000`/`COMPACTABLE_TOOLS` 8 项/`SPAWN_SESSIONS_DEFAULT=32` 等数百条精确命中）；但三类必须现查：①**行数系统性差 1**（个别差很多：`ink/` 目录 48 文件 → 实测 96）；②**把门控当默认**（90s 流看门狗、`UNATTENDED_RETRY`、时间触发微压缩、`auto` 权限模式、缓存微压缩 —— 全是 ant-only/实验开关）；③个别硬错（GrepTool 上限 100K → 实际 **20K**；清单字段 `outputStyle` → 实际 `outputStyles`；Hook 事件 20 种 → 实际 **27 种**，类型含 `function` → 实际只有 command/prompt/agent/http）
