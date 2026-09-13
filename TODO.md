@@ -193,6 +193,13 @@
   - **门 + 变异验证**：`sdk-surface.test.ts` 4 例（不许 `export *`／每条显式列举／策展 ⊆ 内部／确实收窄且 >100）；往 index 加一条 `export *` → 转红；从 internal 删一条 → 子集门转红
   - **`verify:sdk` 抓出我初次策展的一处错**：`assembleSystemPrompt` 被误降级——用公开的 `Scheduler`/`createRequestStep` 自建循环的人必须能拿到同一份系统提示词，已提回策展面；`verify:sdk` 的抽查清单也改成策展面符号
   - **实测（`npm run verify:sdk` 全绿）**：仓库外 consumer 真装 tarball → 普通 `node` import 拿到 **92** 个运行时导出（与编译器视角自洽）+ consumer 侧 `tsc --noEmit` 解析公开类型
+- [x] **B · policy 拒绝熔断（denial-loop）** — ✅ 已实现（2026-09-13，`agent/denial.ts` + 接进 `completion-guard`，spec/policy.md「拒绝熔断」）
+  - **缺口**：没有任何东西管「被拒了多少次」——`repeat-reminder` 判同工具+同参数的**重复**（拦不住「换着参数撞同一类拒绝」），`completion-guard` 管的是没声明完成/没验证 → 模型可一路撞到预算耗尽
+  - **参照**：claudecode `denialTracking.ts:12-14` `maxConsecutive:3` / `maxTotal:20`
+  - **实现**：`POLICY_DENY_PREFIX` 共享常量（dispatch 渲染 ↔ 计数识别同源，配**行为级耦合用例**）；**尾部**连续语义（中途成功一次就不算还在撞墙）+ 独立累计；拦截点=完成门（模型试图结束时必经）；连续 ≥3 → 强提醒（点名次数 + 最近原因），提醒用尽 → 如实 `stopReason: 'denial-loop'`（runner 里**优先于**「完成未确认」，因为它更具体）；阈值可配
+  - **测试 +17**：`agent/denial.test.ts` 10（结构判据不靠文案猜 / 尾部连续 / 阈值 / 行为级耦合）；`completion-guard.test.ts` +5（提醒文案 / 用尽止损 / 中途成功不判回环 / 阈值收紧）；`agent/denial-loop-e2e.test.ts` 2（**真 AgentRunner + 真 policy deny** → `stopReason: 'denial-loop'` 且两次提醒落日志；普通会话零额外往返）
+  - **变异验证**：①计数恒 0 → **9 条红**；②渲染前缀改字 → **2 条红**（耦合用例 + E2E）
+  - **踩坑**：EventLog **拒收孤儿 tool/result**（测试夹具须先落 tool-call）；runner 的工具面 = `registerMany(input.tools ?? [])`——**调用方不传就没有**（E2E 一开始栽在这，日志直说「未注册工具 'bash'」）
 - [x] **Windows 沙箱后端：定论「非提权下做不到」（平台约束，不是欠账）** — 2026-09-13 三次实测
   - **用户决策**：先做 Windows 后端、允许原生依赖、其余三类维持 ②排低
   - **路径一（dsh 的受限令牌）否决**：`CreateRestrictedToken` + `CreateProcessAsUser` 需要 `SeIncreaseQuota`，UAC 过滤令牌里没有（本机 `whoami /priv` 实测只有 5 个权限）→ 必然 `1314 ERROR_PRIVILEGE_NOT_HELD`

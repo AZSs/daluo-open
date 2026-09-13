@@ -69,6 +69,35 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 - 细粒度 ACL / 按会话授权确认。
 - 多策略组合框架。
 
+## 拒绝熔断（denial-loop，2026-09-13）
+
+**动机**：今天没有任何东西管「被策略拒了多少次」。相邻的两样都**不管拒绝**——
+`repeat-reminder` 判的是「同工具 + 规范化同参数」的**重复**（阈值 [3,5,8]），
+`completion-guard` 管的是「没声明完成 / 没验证」。于是模型可以**换着参数一路撞同一类拒绝**
+（用例里就是 `rm -rf /tmp/a` → `/b` → `/c`），直到预算耗尽。
+
+**参照**：claudecode `denialTracking.ts:12-14` 的 `maxConsecutive:3` / `maxTotal:20`。
+
+**实现**（`agent/denial.ts` + 接进 `completion-guard`）：
+
+- **前缀单一来源**：dispatch 渲染 deny 用 `POLICY_DENY_PREFIX`（`tool-dispatch.ts`），计数识别用它读——
+  两处各写字面量改一处就静默失联，故有一条**行为级耦合用例**（真跑 executeCall + 真 deny 策略）钉住。
+- **尾部连续语义**：连续计数取窗口**尾部**——中途成功过一次就不算「还在撞墙」（否则早先的拒绝会永久毒化判定）；
+  累计计数独立保留（每次都被别的结果打断也能在 20 次时止损）。
+- **拦截点**：完成门（`request` 的文本出口指向 `completion-guard`）——模型试图结束时必然经过这里。
+  这是**有意的边界**：不在每个 tool 循环里查（那需要另插一个 step 进 hot loop）；
+  若将来要「更早拦住」，再插独立 step，语义不变。
+- **动作**：连续 ≥3 → 一次**强提醒**（点名次数 + **最近一次原因** + 「换着参数撞同一类拒绝不会成功」）；
+  提醒预算用尽 → **如实止损**，`reason: 'denial-loop-abandoned'` → `stopReason: 'denial-loop'`
+  （runner 里拒绝回环**优先于**「完成未确认」：它更具体——模型不是没声明完成，是在反复撞策略）。
+- **阈值可配**（`denialLimits: {maxConsecutive, maxTotal}`），缺省与参照一致。
+
+**Testing 判据**：`agent/denial.test.ts`（10 例：结构判据不靠文案猜、尾部连续、阈值、行为级耦合）；
+`session/scheduler/completion-guard.test.ts`（+5 例：提醒文案带次数与原因、用尽即止损、中途成功不判回环、阈值可收紧）；
+`agent/denial-loop-e2e.test.ts`（2 例：真 AgentRunner + 真 policy deny → `stopReason: 'denial-loop'`
+且两次提醒落日志；不撞拒绝的普通会话零额外往返、无 stopReason）。
+**变异验证**：①计数恒 0 → **9 条红**；②渲染前缀改字 → **2 条红**（耦合用例 + E2E）。
+
 ## Further Notes
 
 - **决策点价值验证**：本 spec 是 before/tool 决策点第一个真实消费者——证明「可插拔拦截」能承载安全，工具实现零入侵。

@@ -202,7 +202,7 @@ export interface RunOutput {
 /**
  * run 的结束原因——预算截断 / 完成未被确认（目标未表态 / 改动未核验）。对齐 sirius 的 stopReason 语义。
  */
-export type RunStopReason = BudgetStopReason | 'goal-incomplete' | 'verification-missing'
+export type RunStopReason = BudgetStopReason | 'goal-incomplete' | 'verification-missing' | 'denial-loop'
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
 function lastAssistantText(log: EventLog): string {
@@ -611,9 +611,11 @@ export class AgentRunner {
           ...(verificationTools ? { verification: verificationTools } : {}),
         })
       : undefined
-    const incompleteStop: RunStopReason | undefined = conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed || conditions.independentMissing)
+    // 拒绝回环优先于「完成未确认」：它更具体（模型不是没声明完成，是在反复撞策略拒绝）。
+    const denialStop: RunStopReason | undefined = conditions?.denialLoop === true ? 'denial-loop' : undefined
+    const incompleteStop: RunStopReason | undefined = denialStop ?? (conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed || conditions.independentMissing)
       ? 'verification-missing'
-      : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined
+      : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined)
     const stopReason: RunStopReason | undefined = budgetStop ?? incompleteStop
     const notice = budgetStop
       ? describeBudgetStop(budgetStop, budgetState!)
