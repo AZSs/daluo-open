@@ -1,5 +1,5 @@
 /**
- * 异步 subagent registry（spec/async-subagent.md）：subagent run_in_background + subagent_query/subagent_stop + subagent_send（resume 续写）的承载。
+ * 异步 subagent registry（spec/async-subagent.md）：subagent run_in_background + subagent_stop + subagent_send（resume 续写）的承载；**查询统一走 `task_list`**（2026-09-13）。
  * **进程内运行态（原则①豁免）**——进程死即灭、不需冷恢复，不进事件日志、不参与 fold/snapshot/compaction。
  * 对齐批5 BackgroundRegistry 模式（模块级单例 + reset），但任务类型是「子代理」非「child 进程」——独立 registry 不泛化。
  * agentId 进程级递增唯一（agent-1/agent-2/…）。

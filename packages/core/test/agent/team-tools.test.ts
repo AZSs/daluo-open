@@ -7,6 +7,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { makeAnnotator } from '../../src/agent/runner.ts'
 import { LEAD_NAME, TeamService } from '../../src/agent/team/service.ts'
 import { createTeamTools } from '../../src/agent/team/tools.ts'
+import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
 
 /**
  * 团队工具集（spec/agent-team.md「工具（核心闭环 6 个）」）：TeamService 的 LLM 面。
@@ -50,7 +51,6 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
       'dismiss_member',
       'interrupt_agent',
       'list_agents',
-      'member_result',
       'read_messages',
       'send_message',
       'spawn_teammate',
@@ -71,7 +71,7 @@ describe('工具集装配 + 深度闸（teamDepth 结构性防线）', () => {
 
   it('深度 1（peer）：数据面工具仍在（否则 peer 退化成 subagent）', async () => {
     const { byName } = await setup({ depth: 1 })
-    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'member_result', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'task_report']) {
+    for (const n of ['send_message', 'read_messages', 'list_agents', 'wake_member', 'wait_agent', 'interrupt_agent', 'dismiss_member', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'task_report']) {
       expect(byName.has(n)).toBe(true)
     }
   })
@@ -337,8 +337,8 @@ describe('wake_member（唤醒空闲成员）', () => {
   })
 })
 
-describe('后台成员（run_in_background + member_result）', () => {
-  it('后台 spawn → 立即返回；member_result 随后可查产出', async () => {
+describe('后台成员（run_in_background + task_list 成员明细）', () => {
+  it('后台 spawn → 立即返回；task_list 随后可查产出', async () => {
     let release!: () => void
     const gate = new Promise<void>((r) => { release = r })
     const log = await tempLog()
@@ -348,7 +348,7 @@ describe('后台成员（run_in_background + member_result）', () => {
     })
     const tools = createTeamTools({ service, caller: LEAD_NAME, depth: 0 })
     const spawn = tools.find((t) => t.name === 'spawn_teammate')!
-    const result = tools.find((t) => t.name === 'member_result')!
+    const taskList = createTaskListTool({ members: service })
 
     const t0 = Date.now()
     const r = await spawn.run({ description: '职责', name: 'bg', prompt: 'p', run_in_background: true })
@@ -357,7 +357,7 @@ describe('后台成员（run_in_background + member_result）', () => {
     expect(String(r.kind === 'success' ? r.output : '')).toContain('后台运行中')
 
     // 还在跑
-    const mid = await result.run({ name: 'bg' })
+    const mid = await taskList.run({ task: 'member:bg' })
     expect(String(mid.kind === 'success' ? mid.output : '')).toContain('仍在运行')
 
     release()
@@ -368,20 +368,23 @@ describe('后台成员（run_in_background + member_result）', () => {
       if (rr && rr.status !== 'running') break
       await new Promise((res) => setImmediate(res))
     }
-    const done = await result.run({ name: 'bg' })
+    const done = await taskList.run({ task: 'member:bg' })
     expect(String(done.kind === 'success' ? done.output : '')).toContain('后台产出')
   })
 
-  it('未用后台派过的成员 → member_result 如实说无记录', async () => {
-    const { call } = await setup()
+  it('未用后台派过的成员 → task_list（成员明细）如实说无记录', async () => {
+    const { call, service } = await setup()
     await call('spawn_teammate', { description: '职责', name: 'sync', prompt: 'p' })
-    const r = await call('member_result', { name: 'sync' })
+    // 查询已归一到 task_list（成员来源注入 service）；同步成员没有「后台运行」记录 → 如实说
+    const r = await createTaskListTool({ members: service }).run({ task: 'member:sync' })
     expect(String(r.kind === 'success' ? r.output : '')).toContain('没有后台任务记录')
   })
 
-  it('缺 name → error 结果', async () => {
-    const { call } = await setup()
-    expect((await call('member_result', {})).kind).toBe('error')
+  it('task_list 不带参数不是错误：列出全部（空则明说）', async () => {
+    const { service } = await setup()
+    const r = await createTaskListTool({ members: service }).run({})
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toBe('(当前没有异步任务)')
   })
 })
 

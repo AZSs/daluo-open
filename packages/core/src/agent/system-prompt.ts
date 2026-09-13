@@ -40,8 +40,8 @@ export function renderToolPreference(available: (name: string) => boolean): stri
   if (available('write_file')) lines.push('- 新建/整体重写用 write_file（覆盖已存在文件前须先 read_file）。')
   if (available('bash')) {
     lines.push('- bash 用于执行命令/运行测试/验证——仅当没有专用工具可覆盖时；受权限策略与 sandbox 约束。')
-    if (available('task_output')) {
-      lines.push('- 长任务/耗时命令（npm install、测试、构建等可能超时）用 bash run_in_background 后台运行——返回 taskId 后 task_output 查进度、task_stop 停止（后台任务仅存当前进程，重启即失效）。')
+    if (available('task_list')) {
+      lines.push('- 长任务/耗时命令（npm install、测试、构建等可能超时）用 bash run_in_background 后台运行——返回 taskId 后用 **task_list** 查进度（`task_list task=bash:<taskId>` 看完整输出）、task_stop 停止（后台任务仅存当前进程，重启即失效）。**异步任务只有 task_list 一个查询入口**（bash 后台 / 子代理 / 后台成员都在里面）。')
     }
   }
   if (lines.length === 0) return ''
@@ -83,7 +83,7 @@ export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_pla
 export const VERIFY_PROMPT = `独立验证：环境提供 verify_work 工具（起独立验证者做对抗性复检）。交付前对**关键主张**用它——尤其：改动涉及外部行为、你只是推断「应该没问题」、或你的验证只到「跑过一条看起来是测试的命令」这一层。验证者在独立会话里自己读文件、自己跑测试，任务是**证伪**；判定三值 verified / falsified / inconclusive。拿到 falsified 先修复或改判 blocked，不要直接收尾；拿不到证据时它会给 inconclusive——那是诚实结论，不是绿灯。`
 
 /** 子代理行为指引（装配 subagent 工具时追加——并行探索 + 长任务异步 + 续写）。 */
-export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 subagent_query/subagent_stop/subagent_send。并行探索不同文件/方案用 subagent；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，用 subagent_query 查结果、subagent_send 续写（在已完成子代理的上下文上继续，不必重新探索）、subagent_stop 停止。`
+export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 subagent_stop/subagent_send。并行探索不同文件/方案用 subagent；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，查结果用 **task_list**（传 task=subagent:<agentId>；异步任务统一入口，别再记多个查询工具）、subagent_send 续写（在已完成子代理的上下文上继续，不必重新探索）、subagent_stop 停止。`
 
 /** workflow 行为指引（装配 workflow 工具时追加——声明式 DAG 编排，多独立任务 + 依赖关系时用）。 */
 export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具（声明式 DAG：nodes + dependsOn 依赖边）。面对「多个独立子任务 + 依赖关系」的任务（并行探索多文件再汇总、上游产出喂下游），用 workflow 一次声明 nodes 与 dependsOn，由确定性调度器并行 fan-out + 依赖 join + 失败传播（上游失败 → 下游自动跳过），比逐个调 subagent 更确定、更省往返。无依赖的简单并行探索才用多个 subagent。`
@@ -95,7 +95,7 @@ export const SESSION_SEARCH_PROMPT = `跨会话检索：环境提供 session_sea
 export const SKILL_PROMPT = `技能：环境提供 skill 工具（按名加载预写的领域指令集）。上下文里列出的可用技能各有用途——**当任务与某技能描述匹配时，先调 skill 加载它再动手**，不要凭常识硬做。技能正文里的相对路径相对「技能目录」（加载结果中给出），需要其脚本/模板时按该目录读取。不要猜测技能名，只用列出的可用技能。`
 
 /** team 行为指引（装配团队工具时追加——对等协作，与 subagent 的「派活拿结果」分工不同）。 */
-export const TEAM_PROMPT = `团队协作：环境提供 Team 工具（spawn_teammate 建命名成员 / send_message 互发消息 / list_agents 看花名册 / team_task_create·team_task_list·team_task_update 共享任务板）。**何时用**：需要多个**长期并行、彼此可见**的协作者时（分工明确、要互相通气、共享一份任务进度）——这与 subagent 的「派一次活、拿结果就结束」不同，别把两者混用。**任务板是主动认领的，不是派发的**：建任务后成员自行 team_task_list 看就绪项、claim 认领（前置未完成的 claim 会被拒）。变更任务必须带 expectedRevision（CAS）——被拒说明有人先改了，重读 task_list 拿新 revision 再试。**成员用完记得散伙**：常规成员是**临时工**——任务干完、不再需要时用 dismiss_member 释放（名字与配额随之回收，同名可再建）。否则额度会被历史成员吃光，之后再也建不出人。**议会席位例外**（常驻编制，重复召集会自动唤醒复用，别释放）。协作闭环两条：① spawn_teammate 会**回显成员的回复**——那是它的产出，别丢；② 别人给你发的消息在收件箱里，用 read_messages **定期读一次**，否则消息只写不读等于没收到。**后台成员**：可能耗时的成员用 spawn_teammate run_in_background=true 派（不阻塞你的循环），之后用 **wait_agent** 等它跑完（传 name 等指定成员、不传等任一——比反复查 member_result 省事）；它跑飞或方向错了用 **interrupt_agent** 叫停（不记为失败、收件箱不丢，可再 wake_member 复用）。**任务可声明 writeScopes**（本任务要改的文件/目录，相对项目根）——多条活跃任务作用域重叠时会告警，用它在派活前发现「两个成员改同一片文件」的风险。**多视角对抗评审**用 convene_council（仅 Lead；席位=常驻成员，默认三清三柱：元始天尊扩张 / 灵宝天尊约束 / 道德天尊平衡，各自产出结构化条目与风险）。**裁决给出的否决（blocking）是硬拦**——先传 maxRounds:2 让席位复议化解，别绕过。**通过后要落地执行**：用 council_compile_plan 把裁决条目**显式**编译成任务板上的任务（不会自动建——由你决定立哪几条，也可传 itemIds 只编译其中几条）。**任务失败要交回执**（task_report：结论 + 证据 + 度量；complete 前必须有成功回执，声明的义务要在证据里跑过且 exitCode=0）；**没跑通别原样重试**——用 council_reconvene 把失败回执喂回议会重审（只认 failed）。花名册扁平：只有 Lead 能建成员，成员不能再建。`
+export const TEAM_PROMPT = `团队协作：环境提供 Team 工具（spawn_teammate 建命名成员 / send_message 互发消息 / list_agents 看花名册 / team_task_create·team_task_list·team_task_update 共享任务板）。**何时用**：需要多个**长期并行、彼此可见**的协作者时（分工明确、要互相通气、共享一份任务进度）——这与 subagent 的「派一次活、拿结果就结束」不同，别把两者混用。**任务板是主动认领的，不是派发的**：建任务后成员自行 team_task_list 看就绪项、claim 认领（前置未完成的 claim 会被拒）。变更任务必须带 expectedRevision（CAS）——被拒说明有人先改了，重读 task_list 拿新 revision 再试。**成员用完记得散伙**：常规成员是**临时工**——任务干完、不再需要时用 dismiss_member 释放（名字与配额随之回收，同名可再建）。否则额度会被历史成员吃光，之后再也建不出人。**议会席位例外**（常驻编制，重复召集会自动唤醒复用，别释放）。协作闭环两条：① spawn_teammate 会**回显成员的回复**——那是它的产出，别丢；② 别人给你发的消息在收件箱里，用 read_messages **定期读一次**，否则消息只写不读等于没收到。**后台成员**：可能耗时的成员用 spawn_teammate run_in_background=true 派（不阻塞你的循环），之后用 **wait_agent** 等它跑完（传 name 等指定成员、不传等任一——比反复用 task_list 查省事）；它跑飞或方向错了用 **interrupt_agent** 叫停（不记为失败、收件箱不丢，可再 wake_member 复用）。**任务可声明 writeScopes**（本任务要改的文件/目录，相对项目根）——多条活跃任务作用域重叠时会告警，用它在派活前发现「两个成员改同一片文件」的风险。**多视角对抗评审**用 convene_council（仅 Lead；席位=常驻成员，默认三清三柱：元始天尊扩张 / 灵宝天尊约束 / 道德天尊平衡，各自产出结构化条目与风险）。**裁决给出的否决（blocking）是硬拦**——先传 maxRounds:2 让席位复议化解，别绕过。**通过后要落地执行**：用 council_compile_plan 把裁决条目**显式**编译成任务板上的任务（不会自动建——由你决定立哪几条，也可传 itemIds 只编译其中几条）。**任务失败要交回执**（task_report：结论 + 证据 + 度量；complete 前必须有成功回执，声明的义务要在证据里跑过且 exitCode=0）；**没跑通别原样重试**——用 council_reconvene 把失败回执喂回议会重审（只认 failed）。花名册扁平：只有 Lead 能建成员，成员不能再建。`
 
 export interface SystemPromptOpts {
   /**

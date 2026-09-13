@@ -72,7 +72,7 @@ export function statusLabel(status: TaskStatus): string {
 }
 
 /**
- * 后台成员的**结果文案**（`member_result` 用它）。
+ * 后台成员的**结果文案**（`task_list` 的成员明细用它）。
  *
  * **为什么单独抽出来**：原来的分支只列了 running/failed，其余一律「已完成」——
  * `interrupted`（成员被 `interrupt_agent` 打断，`service.ts` 在 abort 时置）因此被报成完成。

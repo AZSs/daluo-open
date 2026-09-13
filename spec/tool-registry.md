@@ -116,3 +116,32 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 **Testing 判据**：`agent/task-status.test.ts` 8 例（映射键完整 / 语义逐条对齐 / 值不越界 / 标签齐备 /
 `isTerminal` / ★`memberRunProse` 回归钉子「被中断 ≠ 已完成」）。**变异验证**：①`interrupted` 映射回
 `completed`（旧行为）→ **2 条红**；②删一个映射键 → **编译期 1 错**（比运行时更早）。
+
+## 归一查询：`task_list` 是异步任务的唯一入口（2026-09-13）
+
+**问题**：异步任务的**查询**被切成四段——`task_output`（bash 后台）/ `subagent_query`（异步子代理）/
+`member_result`（后台成员），各自一套状态词表、各自一段提示词。同一件事（「那个任务怎么样了」）
+在不同工具里用词还不同；模型要盯异步产物得先记住「哪类任务用哪个工具」。
+
+**做法**：`task_list`（`agent/tools/task-list.ts`）一个入口两种用法——
+
+- 不带参数：列出全部异步任务（三类来源汇总），**运行中在前**，每条 `[kind:id] 状态 · 摘要`；
+- 带 `task=<kind>:<id>`（id 从列表抄）：返回该任务明细——bash = 全量输出 + exit code；
+  子代理/成员 = 最终 reply。
+
+**装配**：由 **runner** 注册（不是 `daluoTools`），因为要按**可用来源**装配——bash 始终有；
+子代理源随 `enableSubagent`、成员源随 `enableTeam` 回填。这与本文件既有纪律一致：
+**不注册「查不到任何任务」的死工具**；`daluoTools` 随之去掉 `task_output`（bash 的查询并入 task_list）。
+
+**同时删除**：`task_output`（并入）、`subagent_query`（并入）、`member_result`（并入）三个工具与
+它们的状态文案映射（统一走 `api` 层的 `task-status.ts`）。提示词三处同步（系统提示的 bash 后台段、
+`SUBAGENT_PROMPT`、`TEAM_PROMPT`）。
+
+**没归一的部分（有意）**：**「停」仍是三种**——`task_stop`（bash）/ `subagent_stop` /
+`interrupt_agent`（成员）。停不只是「发个信号」：成员的 interrupt 带 **Lead 授权**与
+「可再唤醒、不记失败」的语义，硬归一会把授权判据和语义一起抹平。查询无此顾虑，故先归一查询。
+（`wait_agent` 阻塞等待、`subagent_send` 续写、`list_agents` 看编制态，语义各自独立，保留。）
+
+**Testing 判据**：`agent/task-list.test.ts` 10 例（三类同列且状态用统一词表 / 运行中在前 / 摘要 /
+明细按 kind 分派 / ★成员被中断不得显示「已完成」/ 不存在的 id 给提示 / 缺 kind 前缀与未知 kind 给可行动错误）。
+**变异验证**：①列表漏掉成员来源 → 2 条红；②成员明细回退成「已完成」兜底（旧 bug 形态）→ 1 条红。

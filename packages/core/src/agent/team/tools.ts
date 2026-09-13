@@ -19,7 +19,6 @@ import { memberRunProse } from '../task-status.ts'
 import {
   DISMISS_MEMBER,
   LIST_AGENTS,
-  MEMBER_RESULT,
   READ_MESSAGES,
   WAKE_MEMBER,
   SEND_MESSAGE,
@@ -625,30 +624,6 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     },
   }
 
-  const memberResult: Tool = {
-    name: MEMBER_RESULT,
-    readOnly: false,
-    capability: 'team',
-    description:
-      '查后台成员的执行结果（run_in_background 派出的成员）。running=还在跑 / completed=有产出 / failed=失败。**进程内运行态**：进程重启后查不到（成员会话本身仍可读）。',
-    parameters: {
-      type: 'object',
-      properties: { name: { type: 'string', description: '成员名' } },
-      required: ['name'],
-    },
-    async run(input) {
-      const name = str(input, 'name')
-      if (!name) return { kind: 'error', message: 'member_result: 缺少 name' }
-      return guard(async () => {
-        const r = service.getMemberResult(name)
-        if (!r) return `${name} 没有后台任务记录（可能从未用 run_in_background 派过）。`
-        // 文案走统一词汇（agent/task-status.ts）：**被中断 ≠ 已完成**——原分支只列了
-        // running/failed，`interrupted`（成员被 interrupt_agent 打断时置）会落进「已完成」
-        return memberRunProse(name, r)
-      })
-    },
-  }
-
   const waitAgent: Tool = {
     name: WAIT_AGENT,
     readOnly: false, // 与其它团队工具一致（团队工具统一 readOnly=false 是既有不变量）
@@ -729,7 +704,6 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     readMessages,
     listAgents,
     wakeMember,
-    memberResult,
     waitAgent,
     interruptAgent,
     dismissMember,

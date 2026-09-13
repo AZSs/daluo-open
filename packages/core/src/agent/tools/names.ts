@@ -23,10 +23,10 @@ export const SESSION_SEARCH = 'session_search'
 export const ENTER_PLAN_MODE = 'enter_plan_mode'
 export const EXIT_PLAN_MODE = 'exit_plan_mode'
 export const GOAL = 'goal'
-export const TASK_OUTPUT = 'task_output'
 export const TASK_STOP = 'task_stop'
+/** 异步任务的**唯一查询入口**（归一 task_output/subagent_query/member_result，2026-09-13）。 */
+export const TASK_LIST = 'task_list'
 export const WORKFLOW = 'workflow'
-export const SUBAGENT_QUERY = 'subagent_query'
 export const SUBAGENT_STOP = 'subagent_stop'
 export const SUBAGENT_SEND = 'subagent_send'
 export const ESCALATE = 'escalate'
@@ -38,7 +38,6 @@ export {
   READ_MESSAGES,
   LIST_AGENTS,
   WAKE_MEMBER,
-  MEMBER_RESULT,
   WAIT_AGENT,
   INTERRUPT_AGENT,
   DISMISS_MEMBER,

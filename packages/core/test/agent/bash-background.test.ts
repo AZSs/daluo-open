@@ -4,13 +4,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { bashTool } from '../../src/agent/tools/bash.ts'
-import { taskOutputTool, taskStopTool } from '../../src/agent/tools/task.ts'
+import { taskStopTool } from '../../src/agent/tools/task.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
+import { backgroundRegistry } from '../../src/agent/background.ts'
 import { resetBackgroundRegistry } from '../../src/agent/background.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 
-/** bash run_in_background + task_output/stop 全链路（spec/bash-background.md）：真进程 + registry 豁免。 */
+/** bash run_in_background + task_list/task_stop 全链路（spec/bash-background.md）：真进程 + registry 豁免。
+ * 注：查询工具已于 2026-09-13 归一到 `task_list`（bash 明细形态 `task=bash:<id>`）——本文件随之改用它。 */
+// registry 是模块级单例且测试会 reset —— 工具必须在**调用点**构造（模块级捕获会拿到旧实例）
+const mkTaskList = (): Tool => createTaskListTool({ background: backgroundRegistry() })
 
 beforeEach(() => resetBackgroundRegistry())
 afterEach(() => resetBackgroundRegistry())
@@ -31,7 +37,7 @@ const call = (id: string, name: string, args: Record<string, unknown>): LlmToolC
 async function waitForDone(taskId: string, timeoutMs = 8000): Promise<string> {
   const t0 = Date.now()
   for (;;) {
-    const q = await taskOutputTool.run({ task_id: taskId })
+    const q = await mkTaskList().run({ task: `bash:${taskId}` })
     const text = String(q.kind === 'success' ? q.output : '')
     if (text.includes('已完成')) return text
     if (Date.now() - t0 > timeoutMs) throw new Error(`后台任务未在 ${timeoutMs}ms 内完成：${text}`)
@@ -39,7 +45,7 @@ async function waitForDone(taskId: string, timeoutMs = 8000): Promise<string> {
   }
 }
 
-describe('bash run_in_background + task_output/stop（工具级）', () => {
+describe('bash run_in_background + task_list/task_stop（工具级）', () => {
   it('run_in_background 立即返回 taskId（不阻塞）', async () => {
     const bg = await bashTool.run({ command: 'sleep 1 && echo late', run_in_background: true })
     expect(bg.kind).toBe('success')
@@ -48,30 +54,30 @@ describe('bash run_in_background + task_output/stop（工具级）', () => {
     expect(out).toContain('已启动后台任务')
   })
 
-  it('task_output：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0', async () => {
+  it('task_list（bash 明细）：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0', async () => {
     const bg = await bashTool.run({ command: 'sleep 0.3 && echo done', run_in_background: true })
     const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
-    const q0 = await taskOutputTool.run({ task_id: taskId })
+    const q0 = await mkTaskList().run({ task: `bash:${taskId}` })
     expect(String(q0.kind === 'success' ? q0.output : '')).toContain('运行中')
     const text1 = await waitForDone(taskId) // 确定性轮询（不用固定 sleep 猜时间）
     expect(text1).toContain('done')
     expect(text1).toContain('exit 0')
   })
 
-  it('task_stop 停止运行中任务；task_output 查不存在 → 提示', async () => {
+  it('task_stop 停止运行中任务；task_list 查不存在 → 提示', async () => {
     const bg = await bashTool.run({ command: 'sleep 10', run_in_background: true })
     const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
     const stop = await taskStopTool.run({ task_id: taskId })
     expect(String(stop.kind === 'success' ? stop.output : '')).toContain('已停止')
-    const q = await taskOutputTool.run({ task_id: taskId })
+    const q = await mkTaskList().run({ task: `bash:${taskId}` })
     expect(String(q.kind === 'success' ? q.output : '')).toContain('已停止')
-    const missing = await taskOutputTool.run({ task_id: 'task-999' })
+    const missing = await mkTaskList().run({ task: 'bash:task-999' })
     expect(String(missing.kind === 'success' ? missing.output : '')).toContain('不存在')
   })
 })
 
 describe('后台任务 registry 豁免（原则①）', () => {
-  it('真 AgentRunner：run_in_background → task_output → 只有 tool/result 落日志，无后台任务专属事件', async () => {
+  it('真 AgentRunner：run_in_background → task_list → 只有 tool/result 落日志，无后台任务专属事件', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-bg-'))
     try {
       const logFile = join(dir, 's.jsonl')
@@ -80,7 +86,7 @@ describe('后台任务 registry 豁免（原则①）', () => {
       const fetchMock = vi.fn(async () => {
         const r = [
           { toolCalls: [call('c1', 'bash', { command: 'sleep 0.2 && echo bg-done', run_in_background: true })] },
-          { toolCalls: [call('c2', 'task_output', { task_id: 'task-1' })] },
+          { toolCalls: [call('c2', 'task_list', { task: 'bash:task-1' })] },
           { content: '后台任务已启动' },
         ][Math.min(i, 2)]!
         i += 1
@@ -90,7 +96,7 @@ describe('后台任务 registry 豁免（原则①）', () => {
       })
       const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
 
-      await new AgentRunner().run({ prompt: '后台跑', sessionId: 's1', logFile, llm, decision, tools: [bashTool, taskOutputTool, taskStopTool] })
+      await new AgentRunner().run({ prompt: '后台跑', sessionId: 's1', logFile, llm, decision, tools: [bashTool, mkTaskList(), taskStopTool] })
 
       const log = await EventLog.restore(logFile)
       const results = log.snapshot().filter((e) => e.type === 'tool/result')

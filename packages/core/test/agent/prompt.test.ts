@@ -404,10 +404,10 @@ describe('GOAL_PROMPT / PLAN_PROMPT（装配 goal/plan 工具时追加，静态 
 describe('SUBAGENT_PROMPT（装配 subagent 工具时追加，静态 system 稳定性）', () => {
   it('assembleSystemPrompt({subagent:true}) 含子代理模块，缺省不含', () => {
     expect(assembleSystemPrompt({ subagent: true })).toContain('run_in_background')
-    expect(assembleSystemPrompt({ subagent: true })).toContain('subagent_query')
+    expect(assembleSystemPrompt({ subagent: true })).toContain('task=subagent:') // 归一后：子代理查询也走 task_list
     expect(assembleSystemPrompt({ subagent: true })).toContain('subagent_stop')
     // 缺省（不装配 subagent）不含——静态前缀字节稳定
-    expect(assembleSystemPrompt({})).not.toContain('subagent_query')
+    expect(assembleSystemPrompt({})).not.toContain('task=subagent:')
     expect(SUBAGENT_PROMPT).toContain('run_in_background')
   })
 })
