@@ -14,6 +14,8 @@ export const multieditTool: Tool = {
   readOnly: false,
   pathScoped: true,
   fileAccess: { op: 'edit' },
+  // dispatch 级截止（spec/tool-registry.md 演进）：fs 类无内部超时，且 multiedit 一批可能写多文件 → 给宽一点
+  timeoutMs: 60_000,
   description:
     '对多个文件做多处精确文本替换（一次调用优于多次 edit）。edits 每项 {path(绝对路径), old_string(须唯一), new_string, replace_all?}；修改前须先 read_file 过目标文件。原子语义：任一替换失败则所有文件都不写。',
   parameters: {

@@ -9,6 +9,9 @@ export const writeFileTool: Tool = {
   readOnly: false,
   pathScoped: true,
   fileAccess: { op: 'write' },
+  // dispatch 级截止（spec/tool-registry.md 演进）：fs 类工具链上没有任何内部超时——
+  // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。
+  timeoutMs: 30_000,
   description:
     '写入内容到指定路径（自动创建父目录）。path 用绝对路径。覆盖已存在文件前须先用 read_file 查看过该文件（dispatch 强制，防覆盖未知内容）；新建文件可直接写。',
   parameters: {

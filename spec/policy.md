@@ -102,11 +102,16 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 - **不做「窗口峰值连续」**（原建议）：那是为「只在门口看」打的补丁；检查挪进循环后
   **live 连续**就是准确信号，峰值反而会把「早先撞过 3 次、之后恢复正常」的会话误报。
 - **阈值可配**（`denialLimits: {maxConsecutive, maxTotal}`），缺省与参照一致。
-- **与 `repeat-guard` 的分工（2026-09-14 补）**：被拒的调用同样进重复链（观测在结果之前，不看成败）。
-  故「**同参数**反复撞同一个拒绝」由 `repeat-guard` 在 **12** 次止停（`stopReason: 'repeat-loop'`，
-  早于累计 20）；「**换参数**撞同一类拒绝」（本节的动机形态 `/tmp/a → /b → /c`）才是 `denial-loop` 的射程。
-  E2E 已按此划界：`denial-loop-e2e.test.ts` 的「从不停手」用例用**变参** LLM 构造（同参数形态归
-  `repeat-guard.test.ts`）——两条闸各管一种打转，不互相顶替（spec/repeat-reminder.md 决策 8）。
+- **与 `repeat-guard` 的分工（2026-09-14 补，含 class 档加入后的复核）**：被拒的调用同样进重复链
+  （观测在结果之前，不看成败）。故「**同参数**反复撞同一个拒绝」由 `repeat-guard` 的 exact 档在 **12** 次止停；
+  「**同程序、变参数**」（`rm -rf /tmp/a → /b → /c`）由它的 **class 档在 16** 次止停——**都早于累计 20**，
+  这是有意的（更早停、且 reason 更具体）。于是 `denial-loop` 的累计 20 变成**兜底**：
+  只有当被拒调用**连程序都在换**（`rm` → `dd` → `shred`）、或被成功调用/不同工具打断链时才轮到它。
+  两条闸阈值重叠时**先到者停**，reason 告诉你哪条先到；**不为此调整任何阈值**（把 class 档抬到 20 以上
+  会让它在「非拒绝的同程序打转」上过松，得不偿失）。
+  E2E 按此划界：`denial-loop-e2e.test.ts` 的「从不停手」用例用**变程序** LLM（`DENIED_PROGRAMS` 轮换 +
+  `forbiddenCommands` 配多项），同程序变参形态归 `repeat-guard.test.ts` 的 class 档用例
+  （spec/repeat-reminder.md 决策 9）。
 
 **Testing 判据**：`agent/denial.test.ts`（11 例：结构判据不靠文案猜、尾部连续、阈值、行为级耦合三条拒绝路径）；
 `session/scheduler/denial-guard.test.ts`（7 例：未到档位零打扰 / 连续跨档提醒 / 同档不重复 / 归零重计 / 累计中止 / 两个阈值可配）；

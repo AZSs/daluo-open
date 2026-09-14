@@ -53,6 +53,17 @@
   - **闸必红过（含退出码）**：①`MAX_STEPS` 改回 1000 → ★产品缺省用例红，`Scheduler: 超过 1000 步仍未结束`，**退出码 1**；②熔断阈值 12→100000（牙齿失效）→ ★事故回归用例红，`超过 5000 步…`，**退出码 1**；③`chatLoop` 去掉 env 缺省预算 → ★入口用例红，**退出码 1**；④新增 5 个策展导出 → api-surface 快照门红（`+新增：DEFAULT_SESSION_BUDGET…` 5 处），**退出码 1**，`npm run api:surface` 后转绿
   - **交互修正**：`denial-loop-e2e.test.ts`「从不停手」用例原用**同参数**固定命令（会被新熔断在 12 次先停、reason 变 `repeat-loop`）→ 改为**变参** LLM（`/tmp/d1 → /tmp/d2 …`），回到 spec/policy.md 动机段的形态；两条闸分工写进 spec/policy.md
   - `npm run check` 全绿：**1516 passed / 7 skipped（平台门）**，typecheck 0 错
+- [x] **guard 横向实读 + 补三处保护缺口**（2026-09-14，跨 5 个项目实读后按证据落地）
+  - **实读记档**：`spec/compat-guards.md`——5 个只读子代理分仓审计 claudecode/codex/dsh/sirius+sirius-base/Tianshu，「机制 → 文件:行号 + 常量原文 + 默认开关」；本人再逐条复核 20 条吃重论断（复核清单见该文件 §1 末）
+  - **结论**：打转熔断/轮次缺省/流式看门狗三项 daluo **已不落后**（claudecode 对重复工具调用**根本无检测**、dsh/sirius-base 纯 advisory、codex 主循环注释明写不担心死循环；claudecode 主循环 `maxTurns` 无缺省、其流看门狗受 env 门控默认关）；真差距是**检测面窄** + `timeoutMs`/批并发两处**死字段**
+  - **① class 类指纹 + goal 放宽**（`spec/repeat-reminder.md` 决策 9；形态取自 Tianshu `agent/trace-store.ts:358-372`）：exact 档（12，不变）+ class 档（`classOf`：shell 取命令 program → `bash:rm`，其余取工具名）提醒 12 / 熔断 16；**活跃目标**下 class 放宽到 24（长自主任务里同类操作更正当），**exact 不放宽**（完全相同参数连调 12 次无论有无目标都没新信息）。按 Tianshu 源码注释的约束（class 更粗故阈值必须更高）取值，比其 class `blockConsec` 9–10 略松
+  - **② `Tool.timeoutMs` 接线**（`spec/tool-registry.md` 演进节；形态取自 dsh `guard/timeout-policy`）：**只包 `tool.run`**（不包 policy/`askUser`——用户确认思考几分钟正常）；用 `Promise.race` 而非只 abort（`fs/promises` 不认 AbortSignal，只 abort 则 FIFO 那次读永不返回）；只对**声明了** timeoutMs 的工具生效（零回归）。**诚实标注**：初稿理由「防 MCP/LSP 挂死」经实读**不成立**（各自都有 15s 内部超时），真实依据是 **fs 类工具链上无任何超时**——FIFO 探针复现「4s 后仍未返回」（`spec/compat-guards.md` §3）；已给 read/write/edit（30s）、multiedit（60s）、session_search（30s）声明
+  - **③ 批并发上限 10**（`spec/parallel-tools.md` 演进节；对齐 claudecode `toolOrchestration.ts:8-11`=10、dsh `constants.ts:6`=10、sirius-base `loop/agent.ts:321`=4）：`mapWithConcurrency` 下标回填**保序**（append 仍按 calls 序 seq 连续），`createToolDispatchStep({maxConcurrency})` 可调、非法值 fail loud
+  - **明确不做**（附理由，非遗漏）：**读写分区**（claudecode 串行非只读）——daluo 批内并发写是**刻意既有语义**（`tool-dispatch-diag.test.ts` 有专门用例），无「并发写出事」证据，不做无证据补丁；**`isConcurrencySafe` 谓词**仍预留；**成本预算/收益递减早停**列后续（见「待办（新功能）」）
+  - **阈值重叠的定夺**：被拒调用同时进 repeat 链与 denial 计数 → 「同 program 变参撞拒绝」现由 class 档在 **16** 先停（早于 denial 的 20）——**有意为之**（更早停 + reason 更具体），denial 的止损成为**兜底**（连程序都在换时才轮到）；**不调任何阈值**（抬高 class 会让它对「非拒绝的同程序打转」过松）。划界写进 `spec/policy.md` 分工节 + `spec/repeat-reminder.md` 决策 8；`denial-loop-e2e.test.ts` 改用**变程序** LLM（`DENIED_PROGRAMS` 轮换）测 denial 路径
+  - 测试 +21：`repeat-guard.test.ts` 15（class 单测/分档/goal 放宽/两档同到报 exact/零误伤/变参 E2E）+ `repeat-reminder.test.ts` 6（`classOf`/类链独立/class 提醒/非法配置）+ `tool-dispatch-limits.test.ts` 8（超时 3 + 有界并发保序 5）
+  - **闸必红过（含退出码）**：①class 档失效（`classStopAt` → `MAX_SAFE_INTEGER`）→ 3 条红，**退出码 1**；②超时失效（`runToolWithDeadline` 直通）→ ★FIFO 用例红并在 **5000ms 测试超时**，**退出码 1**；③上限放大到 100 → ★并发峰值用例红（`expected 100 to be 10`），**退出码 1**（**首版该用例自指被测常量，改常量时用例跟着松、变异不变红——已改为字面量断言 + 另钉常量值**）
+  - `npm run check` 全绿：**1537 passed / 7 skipped**，typecheck 0 错
 
 ### 产品
 - [x] 产品 v1 范围与迭代路线 — `spec/product-v1.md`，commit `3db3035`
@@ -60,6 +71,15 @@
 ## 待办（新功能）
 
 ### 核心补全
+- [ ] **溢出压缩熔断改优雅停**（guard 实读产出，`spec/compat-guards.md` §4 第 4 条）
+  - 现状：`session/scheduler/steps/overflow.ts:61-62` 经 `maxCompactions=2` 次压缩仍超限即 **throw**——调用方又拿不到 stopReason（与 `f028d16` 修的那类「抛异常而非优雅停」同型，只是触发在溢出恢复路径）
+  - 三家共识做法：claudecode 连续失败 3 次**停止重试并继续**（`services/compact/autoCompact.ts:70`，源码注释带真实数据：1,279 会话曾连续失败 50+ 次、烧 ~25 万次 API 调用/天）；codex 报错后 `Ok(None)` 优雅停（`session/turn.rs:536-543`）；sirius `MAX_COMPACTION_FAILURES=3`（`session/compaction-breaker.ts:14`）
+  - 要做：熔断 → `end` + `stopReason`（新增如 `'compaction-failed'`）+ 说明写进返回文本；判据：E2E 里连造 3 次 context-length 400 → 不抛异常、stopReason 可读
+- [ ] **收益递减早停（软性无进展判据）**
+  - claudecode `query/tokenBudget.ts:3-4`（`COMPLETION_THRESHOLD=0.9` / `DIMINISHING_THRESHOLD=500`）与 sirius `agent/token-budget.ts:17-19`（`USAGE_THRESHOLD=0.9` / `DIMINISHING_CONTINUATIONS=3` / `DIMINISHING_INCREMENT=500`）同源：**连续 3 次续跑且相邻增量 < 500 token → 判原地打转**
+  - 为何仍值得做：这是唯一能抓「换工具、换参数、但都在磨洋工」的**软**信号，补上 `spec/repeat-reminder.md` Out of Scope 里承认的那块（class 档只覆盖同工具同类）
+  - 前置：需要「续跑/增量」的记账口径（daluo 的 `RunBudget.maxTokens` 已记 usage，但无「相邻增量」概念）——先落 spec 再实现
+
 - [x] **compaction / 长会话上下文裁剪** — `spec/compaction.md`：契约加 compaction/summary 事件 + fold 折叠 + compactSession 触发原语
   - schema.ts 加 CompactionSummarySchema（演进加入，session-event.md 演进节同步）
   - fold.ts foldEvent 加 compaction/summary case（messages=[摘要]+保留窗口、清 shadowed toolCalls）

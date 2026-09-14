@@ -63,8 +63,37 @@ for (const { toolCallId, result } of executions) {
 ## Out of Scope
 
 - 工具间依赖/共享（当前工具独立，无此需）。
-- 并发上限控制（v1 全并发；超多 tool_calls 后续加限制）。
 - 结果乱序回 LLM（tool role 需按 call 序——append 串行保证）。
+- **读写分区（非只读串行）**：claudecode 是「只读并行 / 非只读串行」（`services/tools/toolOrchestration.ts` 的
+  `partitionToolCalls`），v1 曾列为「后续加限制」。**2026-09-14 复核后仍不做**，理由是证据不足：
+  daluo 的批内并发写**是刻意的既有语义**（`test/agent/tool-dispatch-diag.test.ts` 有一条用例专门断言
+  「同批两个 write（不同文件）→ probe 并发各调一次」，且正确性由 file-gate 的 `fileState`/dirty 机制承担）。
+  要改成串行，得先有「并发写真的出过事」的证据，否则就是拿掉一条有意设计去换一条未经验证的保险——
+  与「不做无证据的补丁」相冲。**留下**：若将来出现「同批同路径并发写 → 后写覆盖」的真实现场，
+  再据此（带复现）改判。
+- **`isConcurrencySafe` 谓词接线**：同上，暂不接线（字段仍预留）。
+
+## 演进：批并发上限（2026-09-14）
+
+**动机**：v1「全并发」没有上限——模型一次吐 30 个 `bash`/`edit` 调用，`tool-dispatch.ts:221` 的
+`Promise.all` 就真的同时起 30 个进程/写操作。跨项目实读：claudecode 上限 **10**
+（`CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY`，`services/tools/toolOrchestration.ts:8-11`）、
+dsh `DEFAULT_MAX_PARALLEL_TOOL_CALLS = 10`（`core/agent-loop/src/constants.ts:6`）、
+sirius-base `maxParallelToolCalls ?? 4`（`loop/agent.ts:321`）——三家都设了上限。
+
+**决策**：
+
+- `tool-dispatch` 的执行段改为**有界并发**：`DEFAULT_MAX_PARALLEL_TOOLS = 10`（对齐 claudecode/dsh），
+  经 `createToolDispatchStep({ maxConcurrency })` 可调；非法值（<1/非整数）构造时 fail loud。
+- **仍然保序**：用带下标的并发池（`mapWithConcurrency`）而非「切片 + Promise.all」——结果数组按 **calls 顺序**
+  回填，append 仍按序 seq 连续（事件日志真相约束不变）。
+- **语义不变**：仍是「批内所有 call 都可能并发」（不做读写分区，见 Out of Scope）；
+  上限只约束**同时在跑的数量**，不改变「谁跟谁能并行」。
+- 上限只挂在 step（agent 循环路径）；MCP server 的 `tools/call` 是单发，不经此步，不受影响。
+
+**Testing 判据**：`mapWithConcurrency` 纯逻辑（保序、上限生效、limit>len 不炸、空集）；
+`tool-dispatch` 集成（一批 N 个工具实测并发峰值 ≤ limit 且结果顺序 = calls 顺序）；
+**变异验证**：把上限去掉（limit=∞）→ 并发峰值用例转红。
 
 ## Further Notes
 

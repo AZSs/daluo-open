@@ -22,9 +22,38 @@ daluo 工具面随工具对齐变宽（6→13 个），dispatch 层开始**按�
 | `shell?` | `boolean` | policy bash 专支 |
 | `capability?` | `'memory'\|'todo'` | request-step 行为模块装配 |
 | `isConcurrencySafe?` | 谓词（**预留**） | 批 5/6 并发分组（本基不接线） |
-| `timeoutMs?` | number（**预留**） | dispatch 级超时（本基不接线） |
+| `timeoutMs?` | number（**已接线**，见下） | `executeCall`：`tool.run` 的 dispatch 级截止 |
 
 **不定义**（避免厨房水槽）：`sideEffect` 细分类 / `kind` 枚举（readOnly 二态已覆盖）、`concludesTurn`（daluo 工具循环固定回 request）、`outputSchema`/`render`（to-llm 统一 JSON.stringify）。
+
+## 演进：`timeoutMs` 接线（2026-09-14）
+
+**动机（有复现，非推演）**：`read_file` 走 `fs/promises.readFile`，**不接受 AbortSignal、链上无任何超时**，
+读到 FIFO / `/dev/stdin` 这类特殊文件即**永久挂住整个 run**：
+
+```bash
+mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1','utf8')"
+# 4s 后仍未返回（探针见 spec/compat-guards.md §3）
+```
+
+**诚实标注**：本项初稿的理由是「防 MCP/LSP 工具挂死」——**实读后不成立**：MCP client（`mcp/client.ts:148` 默认
+15s）、LSP（`lsp/client.ts:154` 默认 15s）、`web_fetch`（`net/fetch.ts:85` 默认 30s）、`bash`（工具内
+120–600s）、`grep`/`glob`（`execFile` 自带 `timeout`）**各自都有内部超时**。所以这不是修一个已发生的
+外部依赖事故，而是补**fs 类工具**这一处真实缺口 + 给 dispatch 一个统一的兜底接缝。
+
+**决策**：
+
+- **`executeCall` 里包 `tool.run` 一个 deadline**（**只包 run**，不包 policy/`askUser`——用户在权限确认上
+  思考几分钟是正常的，不该被工具超时打断）。形态取自 dsh `guard/timeout-policy`（只包声明了 `timeoutMs` 的工具）。
+- **`Promise.race` 而非只 abort**：Node 的 `fs/promises` 不认 AbortSignal，只 abort 的话 FIFO 那次读永远不会返回。
+  故超时用 race 让 **dispatch 先返回** error result（`已中止`），同时 abort 信号仍传给工具，**响应信号的工具能被真正停掉**；
+  不响应信号的工具会留一个悬空 promise（进程内运行态，进程死即灭——**诚实标注**：杀不掉它，只是不再阻塞 run）。
+- **只对**声明了 `timeoutMs` 的工具生效；未声明 = 行为与接线前完全一致（零回归）。
+- **不设全局兜底默认值**：`bash` 的 120–600s 由工具自己按用户参数控制，外层再套一个统一值会把它切断。
+- **谁声明**（含理由）：fs 类（`read_file`/`write_file`/`edit`/`multiedit`）与 `session_search`（sqlite）——
+  这些是当前**唯一没有内部超时**的一类；**不声明**：`bash`/`grep`/`glob`/`web_fetch`/LSP/MCP（各自内部有超时，
+  重复声明只会在两处阈值打架）、`subagent`/`workflow`/`task_list`（本来就要跑很久）。
+- 输出是**普通 error result**（回 LLM 让它换方法），不是抛错——与工具执行失败同一条路径。
 
 ## ToolRegistry（agent/tool-registry.ts）
 
@@ -52,7 +81,9 @@ export class ToolRegistry {
 
 ## Out of Scope
 
-isConcurrencySafe/timeoutMs 接线（预留字段不接线）；完整 ScopedLayers（own-layer 豁免/presentAs/restrict 跨链—已做跨链相交）；cordis Service 化注册表；sideEffect 细分类/kind/concludesTurn/outputSchema/render。
+`isConcurrencySafe` 接线（谓词仍预留；批并发**上限**已接线——见 spec/parallel-tools.md 演进节）；
+完整 ScopedLayers（own-layer 豁免/presentAs/restrict 跨链—已做跨链相交）；cordis Service 化注册表；sideEffect 细分类/kind/concludesTurn/outputSchema/render。
+（`timeoutMs` 已于 2026-09-14 接线，见上「演进」节。）
 
 ## 演进进度（2026-09-10）
 

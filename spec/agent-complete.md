@@ -152,7 +152,8 @@
 | 项 | 证据 | 说明 |
 |---|---|---|
 | ~~textLoop 两个 step 未接线~~ | **2026-09-14 已接线**（`runner.ts` steps 数组装配 detect/recover；文本出口 → detect → completion-guard） | 原「有意不接」的理由被 completion-guard 的纠正循环证伪（`spec/scheduler.md` §3.1）。现有测试：纯函数 + 两 step 直测 + 真实 E2E（`text-loop-recovery.test.ts`） |
-| `Tool.isConcurrencySafe` / `timeoutMs` | `tool.ts:34,36` 自述「预留…本基不接线」 | 有意为之（死字段） |
+| `Tool.timeoutMs` | **2026-09-14 已接线**（`executeCall` 的 dispatch 级截止；fs 类工具已声明≥30s）——见 `spec/tool-registry.md` 演进节 | 缺口已闭合 |
+| `Tool.isConcurrencySafe` | `tool.ts:35` 自述「预留…本基不接线」 | 仍有意为之（死字段；批并发**上限**已另接线，见 `spec/parallel-tools.md` 演进节） |
 | `ToolRegistry.child()`/`restrict()`/`disposeAll()` | `tool-registry.ts:84,90,99` 实现+测试，**生产零调用** | 有意为之（`runner.ts:174` 自述预留） |
 | `cli/src/tui/keys.ts` `KeyParser` | 生产零调用，仅测试引用（TUI 实际用 ink TextInput） | 死代码，可删 |
 | `agent-message.ts:4` 注释过时 | 注释说「运行中发消息留后续」，但**消息邮箱已实现**（inbox 在 `request-step.ts:44-53`） | 文档漂移，非缺口 |
@@ -185,4 +186,4 @@
 
 ## 明确不必补（有意为之，各有理由）
 
-fork/分支会话（未规划）、`Tool.isConcurrencySafe/timeoutMs` 预留、`child/restrict/disposeAll`、`ask_user_question` 在 run/tui/server 缺席、ls 的删除/分页、web_search（需 provider）、MCP notifications、子代理会话在 tmpdir。
+fork/分支会话（未规划）、`Tool.isConcurrencySafe` 谓词预留、`child/restrict/disposeAll`、`ask_user_question` 在 run/tui/server 缺席、ls 的删除/分页、web_search（需 provider）、MCP notifications、子代理会话在 tmpdir。

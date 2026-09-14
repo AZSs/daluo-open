@@ -15,7 +15,7 @@ import { budgetTurn } from './tool-result-budget.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { ToolRegistry } from './tool-registry.ts'
-import type { ToolMetadata, ToolOutcome } from './tool.ts'
+import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -71,6 +71,80 @@ function toolMetaOf(registered: import('./tool.ts').Tool | undefined): ToolMetad
     shell: registered.shell,
     capability: registered.capability,
     maxResultSizeChars: registered.maxResultSizeChars,
+  }
+}
+
+/**
+ * 批内并发上限（spec/parallel-tools.md 演进节）：对齐 claudecode `CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY`(10)
+ * 与 dsh `DEFAULT_MAX_PARALLEL_TOOL_CALLS`(10)。防「模型一次吐 30 个 bash → 真起 30 个进程」。
+ */
+export const DEFAULT_MAX_PARALLEL_TOOLS = 10
+
+/**
+ * 有界并发 + **保序**（下标回填）：limit 个 worker 轮流取下标的 item，
+ * 结果按输入顺序落位——append 仍按 calls 顺序 seq 连续（事件日志真相约束）。
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error(`tool-dispatch: 非法并发上限 limit ${limit} —— 须为 ≥1 的整数`)
+  }
+  const results: R[] = new Array(items.length)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = cursor
+      cursor += 1
+      const item = items[i]
+      if (i >= items.length || item === undefined) return
+      results[i] = await fn(item, i)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+/**
+ * 工具 run 的 **dispatch 级截止**（spec/tool-registry.md「演进：timeoutMs 接线」）。
+ *
+ * **只包 run**，不包 policy 与 `askUser`——用户在权限确认上思考几分钟是正常的，不该被工具超时打断。
+ * **用 race 而非只 abort**：Node 的 `fs/promises` 不认 AbortSignal，只 abort 的话那次读永远不会返回
+ * （FIFO 探针见 spec/compat-guards.md §3）；race 让 dispatch 先拿到 error result，
+ * 同时仍把 abort 传给工具——**响应信号的工具会被真停**，不响应的会留一个悬空 promise
+ * （进程内运行态，进程死即灭；诚实标注：杀不掉它，只是不再阻塞 run）。
+ * 未声明 `timeoutMs` → 原样调用（零回归）。
+ */
+async function runToolWithDeadline(
+  tool: Tool,
+  input: Record<string, unknown>,
+  signal: AbortSignal | undefined,
+): Promise<ToolOutcome> {
+  const timeoutMs = tool.timeoutMs
+  if (timeoutMs === undefined) return tool.run(input, signal)
+  const ctrl = new AbortController()
+  const forward = (): void => ctrl.abort(signal?.reason)
+  if (signal) {
+    if (signal.aborted) ctrl.abort(signal.reason)
+    else signal.addEventListener('abort', forward, { once: true })
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const deadline = new Promise<ToolOutcome>((resolve) => {
+      timer = setTimeout(() => {
+        ctrl.abort(new Error(`工具 ${tool.name} 超时 ${timeoutMs}ms`))
+        resolve({
+          kind: 'error',
+          message: `tool-dispatch: ${tool.name} 执行超时（${timeoutMs}ms）——已停止等待（工具可能仍在后台运行）`,
+        })
+      }, timeoutMs)
+    })
+    return await Promise.race([tool.run(input, ctrl.signal), deadline])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    signal?.removeEventListener('abort', forward)
   }
 }
 
@@ -161,7 +235,7 @@ export async function executeCall(
       const issues = parse.error.issues.map((i) => i.message).join('; ')
       return { kind: 'error', message: `tool-dispatch: ${call.toolName} 参数校验失败：${issues}` }
     }
-    return tool.run(parse.data as Record<string, unknown>, signal)
+    return runToolWithDeadline(tool, parse.data as Record<string, unknown>, signal)
   })
 
   // 段4：record 成功 run 态（确定性，进程内运行态；多 path 逐个记）
@@ -186,9 +260,11 @@ export async function executeCall(
   return finish(output)
 }
 
-export function createToolDispatchStep(config: { next?: string } = {}): Step {
+export function createToolDispatchStep(config: { next?: string; maxConcurrency?: number } = {}): Step {
   // 出口可配：denial-guard 要插在「每批工具结果之后、回到 request 之前」（spec/policy.md 拒绝熔断）
   const next = config.next ?? BUDGET_GUARD_STEP_ID
+  // 批内并发上限（spec/parallel-tools.md 演进）：默认 10；非法值在 mapWithConcurrency 里 fail loud
+  const maxConcurrency = config.maxConcurrency ?? DEFAULT_MAX_PARALLEL_TOOLS
   return {
     id: 'tool-dispatch',
     run: async (ctx: StepContext, log: EventLog) => {
@@ -215,16 +291,15 @@ export function createToolDispatchStep(config: { next?: string } = {}): Step {
         }
       }
 
-      // 段1：执行并行（Promise.all 保 calls 顺序）；readSet/fileState 跨轮（read-first + 文件门，ctx 装配）
+      // 段1：执行**有界并行**（mapWithConcurrency 保 calls 顺序 + 上限；spec/parallel-tools.md 演进）；
+      // readSet/fileState 跨轮（read-first + 文件门，ctx 装配）
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
-      const executions = await Promise.all(
-        calls.map((call) =>
-          executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, {
-            ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
-            ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
-          }),
-        ),
+      const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
+        executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, {
+          ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
+          ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
+        }),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

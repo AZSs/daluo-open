@@ -4,7 +4,13 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { RepeatCallTracker, canonicalize, validateThresholds } from '../../src/agent/repeat-reminder.ts'
+import {
+  DEFAULT_CLASS_WARN,
+  RepeatCallTracker,
+  canonicalize,
+  classOf,
+  validateThresholds,
+} from '../../src/agent/repeat-reminder.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
@@ -134,5 +140,56 @@ describe('run 集成（命中提醒注入下一轮 request，不否决执行）'
     // 工具仍正常执行（不否决）
     expect(callCount).toBe(4)
     await decision.fiber.dispose()
+  })
+})
+
+describe('classOf（类指纹，spec/repeat-reminder.md 决策 9）', () => {
+  it('shell 工具取命令首个 token：不同参数的同类命令 → 同一 class', () => {
+    expect(classOf('bash', { command: 'rm -rf /tmp/a' })).toBe('bash:rm')
+    expect(classOf('bash', { command: 'rm -rf /tmp/b' })).toBe('bash:rm')
+    expect(classOf('bash', { command: 'grep -rn foo src' })).toBe('bash:grep')
+    expect(classOf('bash', { command: 'rm -rf /tmp/a' })).not.toBe(classOf('bash', { command: 'grep x' }))
+  })
+
+  it('带目录前缀归一（取 basename）', () => {
+    expect(classOf('bash', { command: '/usr/bin/grep -n x' })).toBe('bash:grep')
+    expect(classOf('bash', { command: '  node   test.mjs  ' })).toBe('bash:node')
+  })
+
+  it('非 shell 工具 / 无 command → 工具名本身', () => {
+    expect(classOf('read_file', { path: '/a/b.ts' })).toBe('read_file')
+    expect(classOf('read_file', { path: '/c/d.ts' })).toBe('read_file')
+    expect(classOf('bash', {})).toBe('bash')
+    expect(classOf('bash', { command: '   ' })).toBe('bash')
+  })
+})
+
+describe('lastClassChain（类链与 exact 链独立）', () => {
+  it('同工具变参连调 → class 递增；换工具 → 重置', () => {
+    const t = new RepeatCallTracker()
+    expect(t.lastClassChain()).toBeUndefined()
+    t.observe('bash', { command: 'rm -rf /tmp/a' })
+    t.observe('bash', { command: 'rm -rf /tmp/b' })
+    t.observe('bash', { command: 'rm -rf /tmp/c' })
+    expect(t.lastClassChain()).toEqual({ className: 'bash:rm', toolName: 'bash', count: 3 })
+    expect(t.lastChain()).toEqual({ toolName: 'bash', count: 1 }) // exact 链被变参打断 → 仍独立正确
+    t.observe('read_file', { path: '/x.ts' })
+    expect(t.lastClassChain()).toEqual({ className: 'read_file', toolName: 'read_file', count: 1 })
+  })
+
+  it('class 档达阈值 → 产出 class 提醒（点名工具 + 类 + 次数）', () => {
+    const t = new RepeatCallTracker()
+    let reminder: string | undefined
+    for (let i = 0; i < DEFAULT_CLASS_WARN; i++) {
+      reminder = t.observe('bash', { command: `rm -rf /tmp/d${i}` })
+    }
+    expect(reminder).toBeDefined()
+    expect(reminder).toContain('bash:rm')
+    expect(reminder).toContain(String(DEFAULT_CLASS_WARN))
+  })
+
+  it('classWarn 非法值 → 构造时 fail loud', () => {
+    expect(() => new RepeatCallTracker({ classWarnThreshold: 1 })).toThrow(/classWarn/)
+    expect(() => new RepeatCallTracker({ classWarnThreshold: 2.5 })).toThrow(/classWarn/)
   })
 })
