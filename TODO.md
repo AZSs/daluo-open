@@ -28,7 +28,8 @@
   - **自测 + 真例变异**：把图 3 改回 `y=322` → 报「估算重叠 47×8px」并红；还原 → 绿（闸不是摆设）
   - 链接豁免只用**页面自述**：标了「编写中」的未产出章节页降为提醒；把该声明摘掉 → 立刻红。**不引入 CI 里没人摘的白名单**
 - [x] **部署** — `.github/workflows/pages.yml`（GitHub Actions 源：`upload-pages-artifact` + `deploy-pages`）
-  - **需你操作一次**：Settings → Pages → Build and deployment → Source = **GitHub Actions**（工作流无权代开；`configure-pages` 的 `enablement: true` 遇到组织策略会失败，那就手动选中再重跑）
+  - **需你操作一次**：Settings → Pages → Build and deployment → Source = **GitHub Actions**
+  - 实测（run 34857902955，14 秒即失败）：`Get Pages site failed: Not Found` + `Create Pages site failed: Resource not accessible by integration`——站点未创建、且 `GITHUB_TOKEN` 无创建权限（`enablement: true` 同样失败）。这是权限边界，不是配置写错；设置一次后重跑工作流即通。报错原文已写进 `pages.yml` 注释。
 - [ ] **章节页 01–05 —— 阻塞在凭据**：提示词已就位（`.scratch/daluo-self-review/prompt-ch01.md`、`prompt-chapters-02-05.md`，含「SVG 注记宽度必须小于所在空档」这条从缺陷里得出的硬要求）
   - 2026-09-14 22:33 起，`DALUO_LLM_*` 打 `https://api.example.com/hub/v1` 恒 `401 invalid_api_key`（该路径存在→不是 404；22:30 前同一 key 还跑完了总览）→ **需要新 key 才能续跑**
   - 每章验收：`npm run check:site`（≥3 张 SVG、良构、链接存在、文字不重叠不越界）+ 抽查 3 条 `文件:行号` 回源码核对
