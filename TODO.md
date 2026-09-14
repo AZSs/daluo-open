@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **确定性 kick：收走探索工具一轮 → 首次拿到计划（3/3）** — commit PENDING；`spec/plan-mode.md` 演进节
+- [x] **确定性 kick：收走探索工具一轮 → 首次拿到计划（3/3）** — commit `b605fd3`；`spec/plan-mode.md` 演进节
   - **判断依据（我先前的选择）**：五次「喊话」全无效 + 计划文件也无效 ⇒ 模型永远在 tool_calls 循环里、assistant 文本 0 段 ⇒ 唯一没试过的杠杆是**改变可选动作集**（不是再说一遍）
   - **纠正一条不能引的先例（实读）**：Tianshu 的 `abortCause:'no-tool'` 指「连续**没有工具输出**」（其注释：工具权限/定义与任务不匹配）——**与我们的形态相反**；其 `shouldKick`（`dissipative-kick.ts:52`）自带注释承认判据数学不可达、901 帧**发火率 0.0%**（死代码）。故本机制**不记为对齐上游**，是本仓自己的**确定性分层**
   - **形态**：plan 轮数达 `kickAt`（缺省 16，介于提醒 [8,14] 与止损 20 之间）→ **下一个 request 的工具面收窄到只剩 `concludesTurn` 工具**（`exit_plan_mode`）+ 注入说明；**只 kick 一轮**（消费即清），仍受 20 轮止损兜底
