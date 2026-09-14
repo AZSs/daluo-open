@@ -18,5 +18,15 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts'],
     exclude: [...configDefaults.exclude, '**/*.smoke.test.ts'],
+    /**
+     * 单测超时放宽到 30s（默认 5s）。**这不是放松断言，是去负载抖动**：
+     * 本套件里有一批「重生」用例（各自起一次 `tsc` 编译器：`api-surface`/`sdk-surface`；
+     * 或 spawn 真进程/LSP/MCP：`grep-glob`/`bash-escape`/`lsp-*`），单跑 0.7–4s、
+     * 但 `npm run check`（并发 + 机器忙）下曾**三次**撞 5s 默认上限（同一批用例单跑恒绿）。
+     * 真被这件事绊过：两轮提交被 pre-commit 钩子拦下（第二次拦的是同文件**另一条**用例）。
+     * 闸因负载变红会逼人 `--no-verify`——比没有闸更糟（CLAUDE.md 的原话），故按证据放宽超时；
+     * 真正挂死的用例仍会失败（只是晚 25 秒），判定不变。
+     */
+    testTimeout: 30_000,
   },
 })

@@ -17,7 +17,7 @@ import { join } from 'node:path'
 
 import {
   AgentRunner, createPolicy,
-  assembleTools, daluoDirOf, toolResultsDirOf, DEFAULT_SESSION_BUDGET,
+  assembleTools, daluoDirOf, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
@@ -122,7 +122,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
   const enableIndex = opts.enableSessionIndex ?? true
   const guardian = opts.guardian ?? true
   const guardianLlm = guardian === false ? undefined : guardian === true ? opts.llm : guardian
-  const compact = opts.compact ?? { contextWindowTokens: 64_000, keepMessages: 8 }
+  const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）：不再各写一份
   /**
    * 工具装配（**懒建一次、进程级复用**）：走 core 的 `assembleTools`——与 CLI/MCP server
    * **同一份装配面**。此前这里手写了一份（注释还写着「对齐 CLI assembleTools」），真实漂移：

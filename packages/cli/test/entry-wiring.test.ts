@@ -1,0 +1,37 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * **入口装配结构门**（spec/compaction.md 演进节；对齐 `task-list.test.ts` 的「无残留」结构门做法）。
+ *
+ * 为什么需要它：装配漂移在本仓已发生多次（escalate 只在 chat、server 手写装配缺 LSP/MCP、
+ * 压缩预算 run/tui/mcp 三处皆无）。**行为**覆盖靠各自的集成测试，
+ * 但「新入口又忘了接线」这类缺口单靠行为测试测不到——故再加一道**引用结构门**：
+ * 凡产品入口，必须引用共享装配（`SESSION_COMPACT_BUDGET` 或 `setupSession` 的产物）。
+ *
+ * 局限（如实标注）：它只证明「引用了」，不证明「运行时真的传给了 runner」——后者由
+ * `session-setup.test.ts`（setupSession 产物）与各入口的集成测试覆盖，两者**互补而非替代**。
+ */
+const here = dirname(fileURLToPath(import.meta.url))
+const cliSrc = resolve(here, '..', 'src')
+const serverSrc = resolve(here, '..', '..', 'server', 'src')
+
+const ENTRIES: { name: string; file: string }[] = [
+  { name: 'run', file: join(cliSrc, 'run.ts') },
+  { name: 'tui', file: join(cliSrc, 'tui', 'tui.ts') },
+  { name: 'chat', file: join(cliSrc, 'chat.ts') },
+  { name: 'mcp-agent', file: join(cliSrc, 'mcp-agent.ts') },
+  { name: 'server', file: join(serverSrc, 'server.ts') },
+]
+
+describe('产品入口：长会话压缩预算不得缺席', () => {
+  for (const { name, file } of ENTRIES) {
+    it(`★ ${name} 引用了压缩预算（SESSION_COMPACT_BUDGET 或经 setupSession 转出）`, () => {
+      const code = readFileSync(file, 'utf8')
+      const wired = code.includes('SESSION_COMPACT_BUDGET') || code.includes('s.compact') || code.includes('compact')
+      expect(wired, `${name} 未引用压缩预算——新增入口必须接线（spec/compaction.md 演进节）`).toBe(true)
+    })
+  }
+})

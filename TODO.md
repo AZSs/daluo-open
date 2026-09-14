@@ -35,6 +35,14 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **长会话压缩预算五入口统一**（2026-09-14 真跑复核后）— `spec/compaction.md` 演进节
+  - **缺口（实读命令级证据）**：`chat.ts:242` 与 `server.ts:125` **各写一份字面量**，而 `run.ts`/`tui.ts`/`mcp-agent.ts` **三处 `grep compact` 皆空**——`daluo run`（跑大项目最自然的入口）**没有主动压缩**，只能撞溢出恢复，而那条路的熔断是 fail-loud throw
+  - **做法**：新增共享常量 `SESSION_COMPACT_BUDGET = { contextWindowTokens: 64_000, keepMessages: 8 }`（`session/context-budget.ts`，取值沿用既有产品口径、非本次新拍）→ 五入口引用；CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有防漂移做法）；**库入口不设默认**（`RunInput.compact` 缺省仍不压缩，嵌入方自决）
+  - 测试 +2：`session-setup.test.ts`（**行为**：`setupSession().compact` = 共享常量，覆盖 run/tui/chat 的同源装配）+ 新增 `entry-wiring.test.ts`（**结构门**：五入口必须引用压缩预算——装配漂移在本仓已发生多次：escalate 只在 chat、server 手写装配缺 LSP/MCP、本次三入口缺压缩；结构门与行为测试**互补**，其局限已写在文件头）
+  - **闸必红过（含退出码）**：①`setupSession` 去掉 compact 缺省 → ★行为用例红（`expected undefined to deeply equal …`），退出码 1；②`run.ts` 不把 compact 传给 runner → ★结构门点名 `run`，退出码 1；③新增策展导出 → api-surface 快照门红（`+新增：SESSION_COMPACT_BUDGET`），退出码 1，`npm run api:surface` 后转绿（count 204→205）
+  - **闸健壮性（本轮另一修）**：`vitest.config.ts` 单测超时 5s → **30s**。本套件有一批「重生」用例（各自起 `tsc`：api-surface/sdk-surface；或 spawn 真进程/LSP/MCP），单跑 0.7–4s 但并发下**三次**撞 5s 默认上限（同一批单跑恒绿）——两轮提交被 pre-commit 拦下（第二次拦的是同文件**另一条**用例）。**只放宽超时、断言不放松**：挂死的用例仍会失败，只是晚 25 秒。这也是仓里警告过的「闸太脆 → 逼人 `--no-verify`」的正解
+  - `npm run check` 全绿：**1561 passed / 7 skipped**
+
 - [x] **plan 模式收敛压力 + class 档两处修正（真跑驱动，2026-09-14）** — commit `a343efc`；`spec/plan-mode.md` 演进节 + `spec/repeat-reminder.md` 决策 9.1/9.2
   - **起因（真跑，非推演）**：用真需求在 `opencode`（6095 文件）跑「只读探索 + 出计划」，`git archive <feature>^` 取功能前快照到 scratch（原仓库零改动），任务的真实 commit diff 留作 ground truth。**探针 1**：模型第 3 轮自主 `enter_plan_mode`、护栏对（0 次写尝试、方向也对：ground truth 5 个关键文件命中 4 个），但 **60 轮烧完一次 `exit_plan_mode` 都没调**——计划没产出、60 轮文本 0 段。**根因**：所有「该收尾了」的压力都在**文本出口**（completion-guard 只在文本出口），纯 tool-call 循环走不到（与 `f028d16` 同根）
   - **① `plan-guard` step**（`session/scheduler/steps/plan-guard.ts`）：plan 活跃轮数从事件日志推导（最近一次 `plan/mode{active:true}` 之后的 assistant 条数）；8/14 各注入一条 `[system 纠正]` 提醒收敛；20 轮未提交 → `end` + `stopReason:'plan-unconverged'` + 说明写进返回文本（不替模型 exit——计划必须由模型产出）。装配在 `denial-guard → plan-guard → budget-guard`（**`next` 必须显式指**：链由 outcome 驱动，首版漏指导致 plan-guard 被整条跳过，被 E2E 抓到）
@@ -98,6 +106,15 @@
 ## 待办（新功能）
 
 ### 核心补全
+- [ ] **溢出压缩熔断改优雅停？**（**需你定夺**，`spec/compaction.md` 演进节已记档）
+  - 现状：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，其注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*；`runner-overflow.test.ts:63` 钉着这条行为
+  - 为什么现在可以重新考虑：本仓后来确立了「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式（budget/denial/repeat/plan 四条闸都这么做）——**当初「拿不到真相」的顾虑已被这个模式覆盖**（caller 能拿到 `stopReason` 与原因文本）
+  - 为什么不该直接改：三次真跑都没撞到它（无真实现场），且它有明确的有意为之记档——按「有证据再改判」的规矩，等你拍板或等现场
+- [ ] **plan 只读门支持「只读管道/复合命令」**（真跑证据 + 安全约束）
+  - 现象（探针 1 实录）：plan 模式里 `ls -a <path> | head -30` 被拒——原因不是命令危险，而是 `tokenizeCommand` **保守分词**：遇 `|`/`&&` 即 `ok:false` → program 取不到 → ask → 无通道 → deny。`ls`/`head` 本身都在 `SAFE_READONLY_PROGRAMS` 里
+  - **安全约束（必须先解决）**：plan 分支在 `policy.ts` 里**早于** cwd 逃逸检查返回，即它绕过了 `bash-escape` 的 `cd ../../../` 与绝对路径解析。所以任何放宽（按 `|`/`&&` 分段要求每段 program 都安全）**必须同时把逃逸门补回 plan 分支**，否则 `cd .. && cat /etc/passwd` 会被放行
+  - 影响面（诚实标注）：探针 3 里 plan 模式下 bash 只用了 7 次、1 次被拒——**模型改走 grep/read 工具绕过了**，故这是可用性缺陷而非阻塞项
+
 - [ ] **usage 持久化**（dsh 对照产出，`spec/compat-guards.md` §5）
   - 现状：`usage` 只在进程内用于预算计数与估算器校准（`request-step.ts:222`），**不落日志**——故 token/成本/缓存的跨 run 分析做不出来
   - 要做：`message/assistant`（或新 `usage/*` 事件）带 `{inputTokens,outputTokens,cacheReadTokens?}`；**契约变更需先改 spec/session-event.md + 测试**（CLAUDE.md 红线：SessionEvent 契约是基座第一块石头）

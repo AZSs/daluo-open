@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SESSION_COMPACT_BUDGET } from '@daluo/core'
 import { createConfirmChannel, setupSession } from '../src/cli-shared.ts'
 
 /**
@@ -165,5 +166,21 @@ describe('运行时环境：process.env 与项目 .env 的非 LLM 配置必须�
     expect(s.profile).toBe('danger-full')
     await s.assembly.close()
     await s.decision.fiber.dispose()
+  })
+})
+
+/**
+ * 长会话压缩预算**五入口统一**（spec/compaction.md 演进节）。
+ *
+ * 缺口（实读）：`chat.ts` 与 `server.ts` 各写一份字面量，而 `run.ts`/`tui.ts`/`mcp-agent.ts`
+ * **三处一个都没有**——`daluo run`（跑大项目最自然的入口）没有主动压缩，只能撞溢出恢复，
+ * 而那条路的熔断是 fail-loud throw。
+ */
+describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
+  it('★ setupSession 返回产品缺省压缩预算（run/tui/chat 共用；此前一个都没有）', async () => {
+    const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
+    expect(s.compact).toEqual({ contextWindowTokens: 64_000, keepMessages: 8 })
+    expect(s.compact).toEqual({ ...SESSION_COMPACT_BUDGET })
+    await s.assembly.close()
   })
 })
