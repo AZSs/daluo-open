@@ -101,7 +101,7 @@
   - **唯一稳定事实：累计 18 次真跑，`exit_plan_mode` 提交 0 次**——瓶颈在机制（exit 缺控制权交回语义），不在语言、不在措辞
   - trace 瘦身：`.scratch/plan-probe-traces/` 只留 **4 份代表性样本**（`run1-no-plan-guard` 事故原始 / `run-zh-1` 中文臂 / `run-en-1` 英文臂 / `run-small-converged` 小任务收敛），1.0MB；判据数字在 spec + 重跑命令（同协议 `DALUO_SESSION_MAX_TURNS=40` + `git archive ed6dc879be^`），其余按需重跑——不留 4.5MB 原始日志在仓里；均核验不含凭证值
 
-- [x] **plan 只读门改判：命令字符串白名单 → OS 只读档（选项 D，2026-09-14）** — commit `17d2395`；`spec/sandbox.md` 只读档节 + `spec/plan-mode.md` 判据改判节
+- [x] **plan 只读门改判：命令字符串白名单 → OS 只读档（选项 D，2026-09-14）** — commit `4fc504d`；`spec/sandbox.md` 只读档节 + `spec/plan-mode.md` 判据改判节
   - **动机（先说清原判错在哪）**：plan 模式此前把「不许写」实现成**命令字符串判定**（只读程序白名单 + 保守分词）——`tokenizeCommand` 遇 `;`/`|`/`&&` 即取不到 program → ask → 无交互通道 → deny。九跑真实 trace 量到：plan 活跃期 47 条 bash 里 **34 条被自己的门拒**（绝大多数是纯读，形状 `cd <abs> && grep -rn …`）。而六家实读（`spec/compat-guards.md` §5）**没有一家用命令级只读白名单**
   - **改判**：把「plan 期间不许写」交给**我们自己的 OS 沙箱**（`agent/tools/sandbox.ts`）——新增**只读档**：seatbelt `(deny file-write*)`、bwrap workspace 用 `--ro-bind`。判据四步（顺序即优先级）：① 禁命令兜底 ② **逃逸门接回 plan 分支**（此前 plan 分支**绕过** `bash-escape`，是隐藏洞）③ 有后端则**放行任意命令**（写由 OS 拒）④ 无后端（win32）回退严格白名单（记档缺口）
   - **两条只有真跑才暴露的洞（都已修 + 钉测）**：① **只读保证曾挂在 `enableBashSandbox` 开关上**——该开关缺省关（实测只有 `cli-shared.ts:58`/`server.ts:169` 显式开），复用 `bashInput` 会「放行任意命令却不带沙箱」⇒ plan 分支改**强制注入**，与开关解耦；② 真跑里 policy 拒绝如期归零，但 `git log`/`git status` 整条以 `/bin/bash: /dev/null: Operation not permitted` 失败——裸 `deny file-write*` 把 git 写 `/dev/null` 也拒了，**等于把策略层误伤换成 OS 层误伤** ⇒ 加**精确字符设备写豁免**（`/dev/null`、`/dev/stdout`、`/dev/stderr`、`/dev/tty`，四条全在 `/dev`、不含任何可写目录），实测 `git status`/`git log | head` 恢复 rc=0 而 workspace 写仍被拒
