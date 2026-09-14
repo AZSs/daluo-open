@@ -112,6 +112,33 @@
   - trace 入库：`.scratch/plan-probe-traces/run-readonly-plan-submitted.jsonl`（已核验：密钥/端点值命中 0；公开模型名不计）
   - `npm run check` 全绿：**1621 passed / 7 skipped**
 
+- [x] **溢出压缩熔断改优雅停（阈值 2 → 3）** — commit `f9c224e`；`spec/compaction.md` 演进节 + `spec/scheduler.md`
+  - **改判理由：判据失效，不是「撞到现场」**。原实现「经 N 次压缩仍超限 → throw」，注释理由是*end 会让 run 无回复静默成功，CLI 拿不到真相*——而这正是本仓后来自己补上的那套机制（优雅停 + `stopReason` + 说明写进返回文本，budget/denial/repeat/plan 四闸同款）所覆盖的。故把**唯一一条会抛异常让 run 崩**的收尾路径收敛成与其余四闸一致的形态
+  - **阈值 2 → 3**（三家逐行核过）：claudecode `MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3`（`src/services/compact/autoCompact.ts:70`；到顶 `return { wasCompacted: false }` **不再重试但会话继续**，注释带真实数据：否则每轮拿注定失败的压缩砸 API）/ sirius `MAX_COMPACTION_FAILURES = 3`（`packages/sirius/src/session/compaction-breaker.ts:15`）/ codex 报错后发 turn error 事件再 `return Ok(None)` 优雅结束（`codex-rs/core/src/session/turn.rs:534-544`）。顺带兑现代码里早先记下的边界：阈值 3 时 keep 窗口 8 → 4 → 2，`minKeepMessages=2` 才可达
+  - 落地：`ctx.compactionStop` + `{next:'end', reason:'compaction-failed'}` → runner 置 `stopReason: 'compaction-failed'` + `describeCompactionStop` 写进返回文本；**未熔断路径逐字节不变**
+  - 测试：+2（单测：熔断 → end + ctx / 默认阈值 = 3）、改 1（E2E 恒溢出：`rejects.toThrow` → 断言 `stopReason` + 返回文本含原因 + fetch 4 次）
+  - **闸必红过（含退出码，全 1）**：① 熔断退回 throw → 3 例红；② 默认阈值退回 2 → 2 例红；③ runner 不读 `compactionStop` → 1 例红
+  - **一次自纠（记档）**：首轮「闸必红过」我跑的是 `npx vitest run $F`（`F` 装了**两个**路径）——zsh **不做未加引号变量的分词**，vitest 把它当成**一个** filter ⇒ 「No test files found」也退 1。**那不是变红，是空断言**（与「断言先取源」同类失守），已改为显式列路径重测
+
+- [x] **既有 bug：seatbelt 规则顺序写反 → macOS 上 `/Users` 下的工作区 bash 写全被拒** — commit `59f6236`；`spec/sandbox.md` 演进节
+  - **怎么发现**：项 3 探针里模型在**非 plan 阶段**探测写权限（`touch .daluo-probe-write` / `mkdir /tmp/daluo-tmp`）却拿到 `Operation not permitted`——非 plan 走的是**可写档**，本不该拒
+  - **根因（矩阵实测）**：可写档把 `allow subpath <workspace>` 放在 `deny subpath /Users` **之前**。SBPL 里**两条带过滤的规则命中同一目标时后在者胜** ⇒ deny /Users 覆盖掉了 workspace 的允许。工作区在 `/Users/...` 下（≈所有真实仓库）⇒ **bash 的任何写都失败**（touch/mkdir/构建产物/`git commit`），而 `write_file`/`edit` 不经沙箱故照常——症状极隐蔽：**改得动文件、却跑不动命令**
+  - **六例矩阵把语义钉清（spec 有表）**：带过滤规则之间「后写覆盖」（P1 旧形态 DENY vs P2 ALLOW）；**不带过滤的 `(deny file-write*)` 表现为 default，任何显式（带过滤的）allow 都能覆盖它、与位置无关**（P3/P4/P5 均 ALLOW）⇒ 顺带证明**只读档的 `/dev/null` 豁免写在裸 deny 之前本来就是对的**，勿「顺手」重排
+  - **为什么一直没抓到**：①单测把**错的顺序当成要求**钉住了（`sandbox.test.ts` 原文「allow 子路径必须在 deny /Users 之前」）；而 spec 的示例块里顺序其实**是对的**（deny 在前、allow 末条）——**注解与示例自相矛盾，实现跟错了那句注解**；②唯一的 seatbelt 写集成测试用 `workspace=/tmp`（不在任何 deny 前缀下），顺序怎么写都通过
+  - **修正**：可写档改为 `allow default` → deny（/Users、/etc、/System、/var）→ **末条 allow workspace** → deny network。测试两处同步：单测改钉**正确**顺序（并注明旧锚点是错的）；新增**真跑回归**（工作区建在 `$HOME` 内：区内写必须成功 + 同前缀的区外写仍被拒）——**这条才抓得住本 bug**
+  - **enforcement 未变**（仍 `partial`）：修的是**功能错误**（该放行的没放行），不是放松安全边界；区外写逐条断言仍被拒
+  - **闸必红过（退出码 1）**：顺序退回「allow 前置」→ 单测 + 真跑回归共 **2 例红**（`expected 28 to be greater than 78`；`expected 1 to be +0`）
+
+- [x] **交计划 → 实现指令（`planApproved` 一次性注入）** — commit `a0af682`；`spec/plan-mode.md` 演进节
+  - **缺口（真跑量到）**：非 planOnly 的「交计划后回合继续」**机制上成立、效果上不发生**——auto 档真跑里交计划后又跑 **23 轮 / 41 次调用**（26 bash + 15 read_file）、**写调用 0 次**，它继续只读探索、从不落笔
+  - **决策**：`tool-dispatch` 在 `concludesTurn` 工具执行后（非 planOnly）置 `ctx.planApproved`；`request-step` **消费即清**、注入一轮 kind `plan-approved` 的实现指令（用 write_file/edit 改码 + 跑验证 + 别重复只读探索）。**产品语义不变**：`--plan`（planOnly）仍只给计划、不注入
+  - **为什么不是又一轮提示词**：此前证伪的是「劝它**交**计划」；本次是「交完之后 harness 给一个**后果**」，属机制类（与 guard/kick/强制注入同类）
+  - **探针（6 次真跑，两批同协议：auto 档 / opencode 6095 文件 / `DALUO_SESSION_MAX_TURNS=40`）**：计划后写调用 = **[0,3,0]（第一批）+ [0,4,0]（第二批）**；对照此前 4 次 auto 档真跑**均 0** ⇒ **1/3 有写，假说未获支持**（两批都只有第 2 跑写，且那一跑**交计划 3 次**——写与「反复交计划」这一模型行为相关，未必由指令引起）
+  - **诚实标注两处**：①`plan-approved` 是**上下文块**、**不进日志**，故真跑里「指令是否真的送达」**未直接观测**（机制由 E2E 单测证明：请求体里确实带、且只带一轮）②第一批探针结果**还被上面那个 seatbelt bug 污染**（模型探测写权限被无关原因拒），故**以第二批为准**
+  - **结论与去向**：机制无害且与上游一致（claudecode 批准后也有指令轮），但**不声称它解决了收敛问题**；回退成本=一行（删置位 + 注入 + 2 用例）。**下一步若要继续追**：先让注入**可观测**（把注入的 context 块 kind 记进日志——需动 session-event 契约，单独做），否则每轮探针都只能看行为猜
+  - 测试 +2（E2E：指令出现在交计划后的**下一轮请求体**、且**只出现一次** + 对照 planOnly 不注入）
+  - **闸必红过（含退出码，全 1）**：① 不置 `planApproved` → 1 例红；② 消费不清（每轮重复注入）→ 1 例红；③ 无视 planOnly → 2 例红
+
 - [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— commit `087b8b5`；`spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
   - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
   - **解析收敛为单一函数** `parseUsage`（`llm/client.ts`）：非流式与流式**同一来源**——此前两处各写一份映射，加字段必漏一处
@@ -204,10 +231,11 @@
 
 ### 核心补全
 
-- [ ] **溢出压缩熔断改优雅停？**（**需你定夺**，`spec/compaction.md` 演进节已记档）
-  - 现状：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，其注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*；`runner-overflow.test.ts:63` 钉着这条行为
-  - 为什么现在可以重新考虑：本仓后来确立了「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式（budget/denial/repeat/plan 四条闸都这么做）——**当初「拿不到真相」的顾虑已被这个模式覆盖**（caller 能拿到 `stopReason` 与原因文本）
-  - 为什么不该直接改：三次真跑都没撞到它（无真实现场），且它有明确的有意为之记档——按「有证据再改判」的规矩，等你拍板或等现场
+- [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
+  - *（下面三条是**改判前**的评估记录，保留为决策经过；「现状」已不再是现状）*
+  - ~~现状~~（改判前）：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*
+  - **为什么可以重新考虑**（成立，也是最终采用的理由）：本仓后来确立了「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式（budget/denial/repeat/plan 四条闸都这么做）——**当初「拿不到真相」的顾虑已被这个模式覆盖**
+  - ~~为什么不该直接改~~（已被用户 2026-09-14 的拍板取代）：三次真跑都没撞到它（无真实现场），按「有证据再改判」的规矩应等你拍板——**这次正是等到了拍板**，且改判依据是「判据失效 + 三家一致」而非现场事故
 - [x] **plan 只读门支持「只读管道/复合命令」** —— **2026-09-14 改判并落地**：不走「按 `|`/`&&` 分段判每段 program」的黑名单路线（仍要枚举命令形状），改为**整条交给 OS 只读档**；同时按本条列出的安全约束**把逃逸门接回 plan 分支**。详见「plan 只读门改判：命令字符串白名单 → OS 只读档（选项 D）」
   - ~~现象（探针 1 实录）~~ / ~~安全约束（必须先解决）~~ / ~~影响面~~ —— 保留为动机原文：`tokenizeCommand` 遇 `|`/`&&` 即 `ok:false` → ask → 无通道 → deny；plan 分支**早于**逃逸检查返回，绕过 `bash-escape`（放任意命令前必须补回，否则 `cd .. && cat /etc/passwd` 会放行）
 
@@ -223,10 +251,10 @@
   - 要做：明确「探索到一定轮数/信息够用即 exit_plan_mode，计划含：改哪些文件 / 分几步 / 每步怎么验证」；判据：同一探针协议下模型**自主**提交计划（连续 3 次跑，≥2 次提交）
   - 附：plan 模式**自主进入率**本身是概率性的（探针 1、3 进了；探针 2 到 30 轮没进）——「要不要给个 CLI `--plan` 强制入口」是产品决策，现行 spec 把它列为 Out of Scope，需证据后再改判
 
-- [ ] **溢出压缩熔断改优雅停**（guard 实读产出，`spec/compat-guards.md` §4 第 4 条）
-  - 现状：`session/scheduler/steps/overflow.ts:61-62` 经 `maxCompactions=2` 次压缩仍超限即 **throw**——调用方又拿不到 stopReason（与 `f028d16` 修的那类「抛异常而非优雅停」同型，只是触发在溢出恢复路径）
+- [x] **溢出压缩熔断改优雅停**（guard 实读产出，`spec/compat-guards.md` §4 第 4 条）—— **2026-09-14 已落地**，见上文同名条目
+  - *（下面三条是**改判前**的评估记录）* ~~现状~~：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限即 **throw**——调用方拿不到 stopReason（与 `f028d16` 修的那类「抛异常而非优雅停」同型，只是触发在溢出恢复路径）
   - 三家共识做法：claudecode 连续失败 3 次**停止重试并继续**（`services/compact/autoCompact.ts:70`，源码注释带真实数据：1,279 会话曾连续失败 50+ 次、烧 ~25 万次 API 调用/天）；codex 报错后 `Ok(None)` 优雅停（`session/turn.rs:536-543`）；sirius `MAX_COMPACTION_FAILURES=3`（`session/compaction-breaker.ts:14`）
-  - 要做：熔断 → `end` + `stopReason`（新增如 `'compaction-failed'`）+ 说明写进返回文本；判据：E2E 里连造 3 次 context-length 400 → 不抛异常、stopReason 可读
+  - ~~要做~~（**已做**）：熔断 → `end` + `stopReason: 'compaction-failed'` + 说明写进返回文本；E2E 判据已兑现（阈值 3 ⇒ 连造 4 次 400 → 不抛异常、`stopReason` 可读）
 - [ ] **收益递减早停（软性无进展判据）**
   - claudecode `query/tokenBudget.ts:3-4`（`COMPLETION_THRESHOLD=0.9` / `DIMINISHING_THRESHOLD=500`）与 sirius `agent/token-budget.ts:17-19`（`USAGE_THRESHOLD=0.9` / `DIMINISHING_CONTINUATIONS=3` / `DIMINISHING_INCREMENT=500`）同源：**连续 3 次续跑且相邻增量 < 500 token → 判原地打转**
   - 为何仍值得做：这是唯一能抓「换工具、换参数、但都在磨洋工」的**软**信号，补上 `spec/repeat-reminder.md` Out of Scope 里承认的那块（class 档只覆盖同工具同类）
