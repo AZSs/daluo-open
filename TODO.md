@@ -70,7 +70,10 @@
   - 3 用例全绿 + 真实 sandbox 冒烟（写 /etc 拒/禁网/workspace 正常）；dispatch passthrough 保留 sandbox 键
   - commit `2611231`；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
 - [x] **overflow 真实恢复主链接入**（compat #3 Guard）——LLM context-length 400 → request 路由 detect-overflow → compact step 跑真 compactSession（保留窗口逐次减半 + 熔断 2 fail-loud）→ 回归 request 重发。真实触发源落地（此前超长会话 400 直接崩 run）；分类器 isContextOverflowError（400+context 文案保守判）。测试 +12（分类 5 / compact step 4+ / E2E 3）；契约零改动
-- [ ] textLoop 仍待真实多段生成场景（v1 单轮生成即停，结构上无 ≥3 条连续文本源；跨轮比较会误伤——detect/recover step 机制已测在 repo，待 A2c 多段生成 agent 出现再接，不接死代码）
+- [ ] **textLoop 仍待真实多段生成场景** — *2026-09-14 复核：仍属实*
+  - 现状：`detect-text-loop.ts` 存在且有实现（`detectTextLoop`/`extractTextRuns`），但 **runner 未装配**——`runner.ts:18` 只 import 了 `detectOverflowStep`/`compactStep`，scheduler 的 steps 数组（`:562`）无 `detectTextLoopStep`
+  - 为何不接：v1 单轮生成即停，结构上无 ≥3 条连续文本源；跨轮比较会误伤。**接了就是死代码**
+  - **触发条件**：A2c 多段生成 agent 出现（有真实的多段文本源）
 
 ### 阶段 A：agent 执行深度（roadmap spec/roadmap.md，wayfinder 图 .scratch/daluo-agent/）
 - [x] **A1a edit 工具** — `spec/edit-tool.md`：简单精确替换（old_string 唯一/replace_all）+ read-first 只读门（dispatch 层）
@@ -494,13 +497,6 @@
   - service API → 工具（`dismiss_member`，9 工具中的第 8 个）+ `TEAM_PROMPT` 引导「临时成员用完记得散伙；议会席位例外」
   - 3 用例，含「maxMembers=2 下反复建→散 5 轮不爆」的额度回收验证；变异验证：dismiss 空操作 → 3 条转红
   - **至此「临时 team 用完散伙」在产品里可用**（此前只有 service API，LLM 够不到）
-- [~] ~~⚠ 最高优先：`dismiss_member` 工具缺失~~（已补，见上）
-  - 现状：`dismissMember` 只有 **service API**，**没有任何工具**（`grep dismiss_member` = 0）
-  - **后果**：本轮辛苦厘清的「临时成员用完散伙」在**产品里无法使用**——LLM 够不到释放，
-    默认 8 个临时成员用完就再也建不出人（回到修复前的问题）
-  - **判据**（CLAUDE.md「声称完成的能力，源码里残留留口 = 未完成」）：服务层已就绪，但**模型面缺工具** = 该能力对用户**不可用**
-  - 需要：`dismiss_member` 工具 + `TEAM_PROMPT` 引导「临时成员用完记得散伙」
-  - **这是本轮唯一「服务层做了但产品不可用」的缺口**，建议立刻补
 - [x] **P2 · `kind` 的可观测暴露** — ✅ 已做（2026-09-12）：`MemberView.kind`（读时派生）+ `list_agents` 区分显示
   - 渲染：`临时成员（用完可 dismiss 释放）` vs `议会席位（常驻，勿释放）`——Lead 据此判断该不该释放
   - 不暴露给 `spawn_teammate`（席位只有 council 能建，防 LLM 烧席位配额）；测试 +2（service 视图 / 工具渲染）
@@ -646,9 +642,10 @@
 - [x] **输入长度上限（V5/T7）** — ✅ 已修：`boundedStr` 校验（name ≤64 / subject ≤200 / prompt ≤16384 / 消息 ≤65536，对齐 dsh `requiredText` + `maxMessageBytes`）。**理由**：事件日志是唯一真相，一旦写入不可回收——超长文本无限写日志是真实风险
   - **未做**：kebab-case 格式校验 + 保留名（`lead` 不可注册）
 - [x] **消息大小限制（M7 部分）** — ✅ 已修：单条消息 ≤65536 字符。**未做**：per-member pending 队列上限（daluo 无 pending 队列概念——消息直接落日志）
-- [ ] **provisioning 发消息约束（M10）**：dsh 要求 target `phase === 'active'`；daluo `isMember` 只排除 `failed`/`released`（provisioning 中也能发）
-  - **我的判断：暂不做**（已在 spec 记理由）——daluo 的 provisioning 是极短暂瞬时态，且 `sendMessage` 现会**如实报告未投递**（决策 9），谎报问题已解。收紧成「只准 active」会让「成员启动时给它发消息」变成硬错误，而那条消息本可滞留待读
-  - **我的判断：暂不做**。daluo 的 provisioning 是**极短暂**的瞬时态（spawn 期间），且 `sendMessage` 现在会**如实报告未投递**（决策 9）——谎报问题已解。收紧成「只准 active」反而会让「成员正在启动时给它发消息」变成硬错误，而那条消息本可滞留待读。**要让 dsh 完全对齐再说**
+- [ ] **provisioning 发消息约束（M10）** — *已决定不做（2026-09-11，理由如下；2026-09-14 复核仍维持）*
+  - dsh 要求 target `phase === 'active'`；daluo `isMember` 只排除 `failed`/`released`（provisioning 中也能发）
+  - **不做的理由**：daluo 的 provisioning 是**极短暂**的瞬时态（spawn 期间），且 `sendMessage` 现会**如实报告未投递**（决策 9）——谎报问题已解。收紧成「只准 active」反而会让「成员正在启动时给它发消息」变成**硬错误**，而那条消息本可滞留待读
+  - **重新评估的触发条件**：若 dsh 侧出现依赖此约束的真实场景（或 provisioning 时长显著增加），再对齐
 - [x] **动作面缺口（T5）** — ✅ 已实现（2026-09-12，**实读 dsh** `task-board.ts:126-192` + `types.ts:180-189` 后对齐）：动作集 = dsh 的 8 个
   - 新增 `release`（**owner 自己可退**在办任务→pending 清 owner；此前只有 Lead 专属 reassign 能解除指派）/ `reopen`（completed→pending 清 owner，可再 claim）/ `edit`（owner 或 Lead，`subject`/`writeScopes` 至少给一项）
   - **删掉自造的 `set_write_scopes`**：dsh 用 `edit` 覆盖同一件事，两套并存会分叉（本次一并迁移测试）
@@ -747,7 +744,10 @@
 - [x] **isTextPart/isToolCallPart guard 收敛**：fold/to-llm/runner 三处判别谓词重复 → 收进 schema.ts 导出复用，commit `903868b`
 - [x] **工具名常量**：'read_file'/'write_file'/'bash' 字面量散落（policy.ts + tools）→ 单一 name 常量源，防改名静默失效，commit `bd90de1`
   - tools/names.ts 单一源（9 工具名）；定义方引用常量 + 消费方（policy/tool-dispatch/request-step/runner）字面量改 import
-- [ ] **依赖模型自主性的冒烟测试需去随机化**（2026-09-11 记）：`context` / `subagent` / `workflow` 三条 smoke 断言模型**自主选择**某工具，天然带概率——`workflow` 实测 3 次挂 2 次，曾随机误拦提交。目前靠「不进 pre-commit」隔离，但若将来要入 CI/CR，需二选一：
+- [ ] **依赖模型自主性的冒烟测试需去随机化** — *2026-09-11 记；2026-09-14 复核：条件未触发，仍搁置*
+  - `context` / `subagent` / `workflow` 三条 smoke 断言模型**自主选择**某工具，天然带概率——`workflow` 实测 3 次挂 2 次，曾随机误拦提交
+  - **现状**：靠「不进 pre-commit」隔离；CI（`.github/workflows/ci.yml`）**也尚未跑 smoke**——故暂无痛点
+  - **触发条件**：若要让 smoke 进 CI/CR（如加真 key secret），需二选一：
   - (a) 显式引导（prompt 里点名该工具，把「自主选择」降级为「能否正确使用」）
   - (b) 对自主选择类断言加**重试**（N 次内成功即过），并标注是概率性验收
   - 判据：同一断言连跑 5 次须 5/5，否则是 flaky 不是验收
