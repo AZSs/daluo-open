@@ -60,7 +60,12 @@ describe('buildSandboxProfile', () => {
     expect(() => buildSandboxProfile('/tmp/a\tb')).toThrow(/工作区路径/)
   })
 
-  it('★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑）', async () => {
+  // **平台门（2026-09-13 补）**：这条要走真 seatbelt——「不安全路径 → profile 生成失败 → 命令**不执行**」
+  // 只有在 `sandbox-exec` 存在的平台上才有意义；非 darwin 上根本没有 profile 这回事（命令照跑）→ 必红。
+  // 为什么不靠「注入假后端」让它跨平台通过：那会让红的原因变成「sandbox-exec 不存在」，
+  // 于是**去掉路径校验的变异下也照样绿**（本用例上方那句注释正是警告这个）。
+  // 纯函数侧的 fail-loud 已由前一条（★ 工作区路径含引号/换行/反斜杠）跨平台覆盖。
+  it.skipIf(!isDarwin())('★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑）', async () => {
     // 这条才是关键断言：安全边界上「报错」不够，必须是**闭**——若 catch 回落成无沙箱执行，
     // 那 fail-loud 反成了「静默降级」，比注入更糟。
     //

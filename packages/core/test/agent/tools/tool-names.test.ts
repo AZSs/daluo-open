@@ -41,10 +41,12 @@ async function allToolNames(): Promise<string[]> {
 
 async function walk(dir: string, out: string[] = []): Promise<string[]> {
   for (const e of await readdir(dir, { withFileTypes: true })) {
-    if (e.name === 'node_modules' || e.name === 'dist') continue
+    // 跳过目录**按目录名**判：`!p.includes('/test/')` 在 Windows 上永远匹配不上（路径用反斜杠）
+    // → 测试文件被一并扫描 → 闸门在 Windows 上恒红（CI windows 阻塞项就是这么红的）。
+    if (e.name === 'node_modules' || e.name === 'dist' || e.name === 'test') continue
     const p = join(dir, e.name)
     if (e.isDirectory()) await walk(p, out)
-    else if (e.name.endsWith('.ts') && !p.includes('/test/')) out.push(p)
+    else if (e.name.endsWith('.ts')) out.push(p)
   }
   return out
 }
@@ -130,7 +132,8 @@ describe('结构门：工具名单一来源（names.ts）', () => {
     const violations: string[] = []
 
     for (const file of files.sort()) {
-      const rel = relative(ROOT, file)
+      // 归一分隔符：`relative()` 在 Windows 给反斜杠，而下面按 '/' 比对（定义文件跳过、路径展示）
+      const rel = relative(ROOT, file).replaceAll('\\', '/')
       if (NAMES_FILE_SUFFIX.some((s) => rel.endsWith(s))) continue
       const lines = scanLiterals(await readFile(file, 'utf8'))
       lines.forEach((line, idx) => {

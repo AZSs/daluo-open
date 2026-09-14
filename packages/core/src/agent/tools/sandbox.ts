@@ -93,6 +93,19 @@ function probeBwrap(): boolean {
 
 let probeFn: SandboxProbeFn = (backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap())
 
+/**
+ * 平台链覆盖（**仅供测试**）。为什么光注入探针不够：`win32` 是**空链**，而
+ * `selectSandboxBackend` 在链为空时根本不问探针 → 在 Windows 上无法用「假后端」驱动
+ * 「有沙箱后端」的行为（plan 只读档、只读档注入等都测不到）。故把链也开成可注入。
+ */
+let chainsOverride: Readonly<Record<string, readonly SandboxKind[]>> | undefined
+
+/** 覆盖平台链（**仅供测试隔离**；传 `undefined` 复位并清缓存）。 */
+export function setSandboxChains(chains: Readonly<Record<string, readonly SandboxKind[]>> | undefined): void {
+  chainsOverride = chains
+  cachedAvailability = undefined
+}
+
 /** 注入探针（**仅供测试隔离**）；传 `undefined` 复位并清缓存。 */
 export function setSandboxProbe(fn: SandboxProbeFn | undefined): void {
   probeFn = fn ?? ((backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap()))
@@ -164,7 +177,7 @@ let cachedAvailability: SandboxAvailability | undefined
 /** 当前平台可用性（同步，进程级缓存一次；探针真跑）。 */
 export function sandboxAvailability(): SandboxAvailability {
   if (cachedAvailability === undefined) {
-    cachedAvailability = selectSandboxBackend(process.platform, probeFn)
+    cachedAvailability = selectSandboxBackend(process.platform, probeFn, chainsOverride ?? SANDBOX_CHAINS)
   }
   return cachedAvailability
 }
