@@ -115,7 +115,7 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 
 **为什么这次要修**：`daluo run` 是「跑真实大项目」最自然的入口（本仓三次 opencode 真跑都用的它）。
 没有主动压缩时，长会话只能靠**溢出恢复**兜（LLM 返 context-length 400 → `detect-overflow` → `compact`），
-而那条路的熔断是 **fail-loud throw**（`steps/overflow.ts:56` 有意为之，见下「关联决策」）——
+而那条路的熔断原为 **fail-loud throw**（`steps/overflow.ts`，见下「关联决策」；2026-09-14 已改判优雅停）——
 即：本该「每 ~15 轮主动折叠一次」的自愈，变成了「撞墙后才抢救，抢救失败即抛错」。
 
 **决策**：新增**单一常量** `SESSION_COMPACT_BUDGET = { contextWindowTokens: 64_000, keepMessages: 8 }`
@@ -123,10 +123,20 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 避免再出现「各写一份 → 漏一处」）。**库入口不设默认**（`RunInput.compact` 缺省仍为「不压缩」）——
 嵌入方自决，与 budget 的分层理由一致。
 
-**关联决策（未改，如实记录）**：`components/overflow.ts` 的「经 2 次压缩仍超限 → throw」是**有意为之**，
-其注释写明理由：*end 会让 run 无回复静默成功，CLI 拿不到真相*，且 `runner-overflow.test.ts:63` 钉着这条行为。
-本仓后来确立的「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式**已能覆盖该顾虑**（caller 不再拿不到真相），
-故这条是否改判属独立决策——**不改就没有证据支撑**（三次真跑都没撞到），留待有真实现场时按证据处理。
+**关联决策（2026-09-14 改判：throw → 优雅停）**：`steps/overflow.ts` 的「经 N 次压缩仍超限」原为
+**fail-loud throw**，注释理由是*end 会让 run 无回复静默成功，CLI 拿不到真相*。该理由**已被覆盖**——
+本仓后来确立的「业务闸优雅停 + `stopReason` + 说明写进返回文本」（budget/denial/repeat/plan 四闸同款）
+让 caller 拿得到真相，故改判为 `{next:'end'}` + `ctx.compactionStop` → runner 置
+`stopReason: 'compaction-failed'` + `describeCompactionStop` 写进返回文本。
+
+- **阈值 2 → 3**（对齐三家实读）：claudecode `MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3`
+  （`src/services/compact/autoCompact.ts:70`，到顶 `return { wasCompacted: false }` **不再重试但会话继续**）、
+  sirius `MAX_COMPACTION_FAILURES = 3`（`packages/sirius/src/session/compaction-breaker.ts:15`）、
+  codex 报错后发 turn error 事件再 `return Ok(None)` 优雅结束（`codex-rs/core/src/session/turn.rs:534-544`）。
+  顺带兑现了代码里早先记下的边界：`maxCompactions=3` 时 keep 窗口 8 → 4 → 2，`minKeepMessages=2` 才可达。
+- **改判的触发不是「撞到现场」**（三次真跑都没撞到）而是**判据失效 + 三家一致**——原注释的反对理由
+  正是本仓后来自己补上的那套机制。这条改动**不影响现有行为**（未熔断路径逐字节不变），只是把
+  唯一一条「会抛异常让 run 崩」的收尾路径收敛成与其余四闸一致的形态。
 
 **Testing 判据**：`session-setup.test.ts` 断言 `setupSession().compact` = 共享常量（覆盖 CLI 三入口的**行为**）；
 结构门断言五入口**都引用了压缩预算**（防「又漏一处」，与 `task-list.test.ts` 的「无残留」同类）；

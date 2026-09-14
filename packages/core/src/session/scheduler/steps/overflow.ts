@@ -32,7 +32,7 @@ export function detectOverflowStep(config: OverflowStepConfig = {}): Step {
 export interface CompactStepConfig {
   /** 压缩后下一步（默认 request——游标回归重发）。 */
   next?: string
-  /** 熔断：最多压缩次数，超限 fail-loud throw（默认 2）。 */
+  /** 熔断：最多压缩次数，超限**优雅停**（默认 3，对齐 claudecode/codex/sirius）。 */
   maxCompactions?: number
   /** 首次保留窗口条数（默认 8；ctx.compactBudget?.keepMessages 优先）。 */
   keepMessages?: number
@@ -41,14 +41,37 @@ export interface CompactStepConfig {
 }
 
 /**
+ * 溢出恢复熔断记录（spec/compaction.md 演进节）：compact step 超限时置，runner 读它生成
+ * `stopReason: 'compaction-failed'` + 终止说明。
+ */
+export interface CompactionStop {
+  /** 已尝试的压缩次数（= 配置上限）。 */
+  attempts: number
+}
+
+/** 终止说明（写入返回文本；与 describeRepeatStop/describePlanStop 同构）。 */
+export function describeCompactionStop(stop: CompactionStop): string {
+  return (
+    `⛔ 上下文溢出自动恢复失败：已连续压缩 ${stop.attempts} 次仍超出模型窗口——本次执行被停止。` +
+    '（历史可能异常庞大；建议拆小任务，或清理/新开会话后重试。）'
+  )
+}
+
+/**
  * compact step（真实 compaction 引擎）：跑 compactSession 折叠历史（rule-only——溢出场景下
  * 不再发 LLM 摘要调用，避免恢复动作自身再次溢出）→ 回 request。keepMessages 逐次减半
- * （溢出通常意味着预算判太松，越缩越激进）。熔断超限 throw（fail loud——不是 end：
- * end 会让 run 无回复静默成功，CLI 拿不到真相）。
+ * （溢出通常意味着预算判太松，越缩越激进）。
+ *
+ * **熔断 = 优雅停（2026-09-14 改判）**：原实现超限即 **throw**，注释理由是「end 会让 run 无回复
+ * 静默成功，CLI 拿不到真相」。该理由**已被覆盖**——本仓后来确立的「优雅停 + `stopReason` +
+ * 说明写进返回文本」（budget/denial/repeat/plan 四闸同款）让 caller 拿得到真相，故改判为
+ * `{next:'end'}` + `ctx.compactionStop`。阈值同时 2 → **3**，对齐三家实读：
+ * claudecode `MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3`、sirius `MAX_COMPACTION_FAILURES = 3`、
+ * codex 报错后 `Ok(None)` 优雅停（`session/turn.rs:534-544`）。
  */
 export function compactStep(config: CompactStepConfig = {}): Step {
   const next = config.next ?? 'request'
-  const maxCompactions = config.maxCompactions ?? 2
+  const maxCompactions = config.maxCompactions ?? 3
   const baseKeep = config.keepMessages ?? 8
   const minKeep = config.minKeepMessages ?? 2
   let compacted = 0 // 闭包计数挂在 step 实例：runner 每 run 新建 compactStep() → 等效 per-run 熔断；
@@ -59,7 +82,9 @@ export function compactStep(config: CompactStepConfig = {}): Step {
     run: async (ctx: StepContext, log: EventLog): Promise<StepOutcome> => {
       compacted += 1
       if (compacted > maxCompactions) {
-        throw new Error(`上下文溢出自动恢复失败：经 ${maxCompactions} 次压缩仍超限（自动恢复中断）`)
+        // 优雅停（不 throw）：把原因交给 runner → stopReason + 返回文本（spec/compaction.md 演进节）
+        ctx.compactionStop = { attempts: maxCompactions }
+        return { next: 'end', reason: 'compaction-failed' }
       }
       const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep
       // 逐次减半。注：默认熔断 maxCompactions=2 时真实序列只有 [keep, keep/2]——minKeep 下限在

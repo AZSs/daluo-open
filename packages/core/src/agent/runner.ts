@@ -15,6 +15,7 @@ import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, d
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
 import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
+import { describeCompactionStop, type CompactionStop } from '../session/scheduler/steps/overflow.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
@@ -242,6 +243,8 @@ export type RunStopReason =
   | 'plan-unconverged'
   /** 计划已提交（`exit_plan_mode` 结束回合）——**成功收尾**，不是异常停。 */
   | 'plan-submitted'
+  /** 溢出自动恢复熔断（连续压缩仍超窗口）——优雅停，非抛异常（spec/compaction.md 演进节）。 */
+  | 'compaction-failed'
 
 /** `concludesTurn` 工具 → 结束原因的**单一映射表**（新增此类工具时只改这一处）。 */
 const TURN_CONCLUSION_STOP_REASONS: Record<string, RunStopReason | undefined> = {
@@ -719,20 +722,24 @@ export class AgentRunner {
     // 计划未收敛同属「它停不下来」类故障：优先于「完成未确认」，与 repeat/denial 同序。
     const planStop: PlanStop | undefined = stepCtx.planStop
     const planStopReason: RunStopReason | undefined = planStop ? 'plan-unconverged' : undefined
+    // 溢出恢复熔断：调度器在 compact step 直接 end，故它优先于其他信号（先解释「为什么连请求都发不出去」）
+    const compactionStop: CompactionStop | undefined = stepCtx.compactionStop
+    const compactionStopReason: RunStopReason | undefined = compactionStop ? 'compaction-failed' : undefined
     // 回合结束（concludesTurn）：**成功收尾**，优先于「完成未确认」；映射表单一处（加工具时在这加）
     const conclusion = stepCtx.turnConclusion
     const conclusionReason: RunStopReason | undefined = conclusion
       ? TURN_CONCLUSION_STOP_REASONS[conclusion.toolName]
       : undefined
     const stopReason: RunStopReason | undefined =
-      budgetStop ?? repeatStopReason ?? planStopReason ?? conclusionReason ?? incompleteStop
-    const notice = budgetStop
-      ? describeBudgetStop(budgetStop, budgetState!)
-      : repeatStop ? describeRepeatStop(repeatStop)
-        : planStop ? describePlanStop(planStop)
-          // 成功收尾（交计划）：不追加任何「未完成」文案——产出本身就是计划（上面 reply 已取它）
-          : conclusion ? ''
-            : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
+      compactionStopReason ?? budgetStop ?? repeatStopReason ?? planStopReason ?? conclusionReason ?? incompleteStop
+    const notice = compactionStop
+      ? describeCompactionStop(compactionStop)
+      : budgetStop ? describeBudgetStop(budgetStop, budgetState!)
+        : repeatStop ? describeRepeatStop(repeatStop)
+          : planStop ? describePlanStop(planStop)
+            // 成功收尾（交计划）：不追加任何「未完成」文案——产出本身就是计划（上面 reply 已取它）
+            : conclusion ? ''
+              : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
     // 收尾时 reply 取**结束回合那个工具的产出**（计划文本）——不能只靠 assistant 文本：实测模型可能全程零文本
     const reply = conclusion ? conclusion.output : lastAssistantText(log)
     return {

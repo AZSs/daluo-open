@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../../src/session/event-log.ts'
-import { Scheduler, type Step } from '../../../src/session/scheduler/scheduler.ts'
+import { Scheduler, type Step, type StepContext } from '../../../src/session/scheduler/scheduler.ts'
 import {
   compactStep,
   detectOverflowStep,
@@ -101,15 +101,28 @@ describe('compact step（真实 compaction 引擎）', () => {
     expect(ms.used).toBe(0)
   })
 
-  it('熔断：超过 maxCompactions → fail loud throw（不静默 end）', async () => {
+  it('★ 熔断：超过 maxCompactions → 优雅停（end + ctx.compactionStop），不再 throw', async () => {
     const log = await sessionLog()
-    const step = compactStep({ maxCompactions: 2 })
-    const ctx = {}
-    // 2 次压缩成功（keep 8 → 4）
+    const step = compactStep({ maxCompactions: 3 })
+    const ctx: StepContext = {}
+    // 3 次压缩成功（keep 8 → 4 → 2，minKeep 下限恰好可达）
     expect((await step.run(ctx, log)).reason).toBe('compacted-1')
     expect((await step.run(ctx, log)).reason).toBe('compacted-2')
-    // 第 3 次熔断 → throw
-    await expect(step.run(ctx, log)).rejects.toThrow(/上下文溢出自动恢复失败/)
+    expect((await step.run(ctx, log)).reason).toBe('compacted-3')
+    // 第 4 次 → 熔断：end（不是 throw）+ 置 ctx.compactionStop 供 runner 生成 stopReason
+    const out = await step.run(ctx, log)
+    expect(out).toEqual({ next: 'end', reason: 'compaction-failed' })
+    expect(ctx.compactionStop).toEqual({ attempts: 3 })
+  })
+
+  it('★ 默认熔断阈值 = 3（对齐 claudecode/codex/sirius 的 3 次）', async () => {
+    const log = await sessionLog()
+    const step = compactStep()
+    const ctx: StepContext = {}
+    expect((await step.run(ctx, log)).reason).toBe('compacted-1')
+    expect((await step.run(ctx, log)).reason).toBe('compacted-2')
+    expect((await step.run(ctx, log)).reason).toBe('compacted-3')
+    expect((await step.run(ctx, log)).next).toBe('end') // 第 4 次才熔断
   })
 
   it('keepMessages 逐次减半（ctx.compactBudget.keepMessages 优先）+ minKeep 下限', async () => {
