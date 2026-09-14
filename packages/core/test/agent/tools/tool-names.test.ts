@@ -13,6 +13,10 @@ import { assembleSystemPrompt, renderToolPreference } from '../../../src/agent/s
  *    `tools.get(...)`、`.name ===/!==`。
  * ② **无歧义工具名**不得作为字符串字面量出现（跳过 import/export 说明符与注释）。
  *
+ * ③ **未求值插值**：单/双引号字符串里残留 `${大写常量}` = 常量插值没生效（模型会看到字面 `${BASH}`）。
+ *   **已知边界**：本扫描器不建模模板串里的 `${}` 嵌套（`` `...${xs.map((s) => `"${s}"`)}` ``），
+ *   故判据 ③ **收窄**到「残留的是大写常量名」——正常的嵌套表达式用 `${s}`/`${c}` 这类小写变量，不会误报。
+ *
  * **为什么 ② 只覆盖「无歧义」子集**：`bash`（也是 shell 路径 / TaskKind）、`edit`（也是 fileAccess op /
  * team action）、`grep`/`glob`（也是命令行与 rg flag）、`goal`/`subagent`/`workflow`/`skill`（也是 capability
  * 值与事件类型前缀）、`lsp`（也是协议名）——字面量闸对这些一律误报。它们的**位置**仍由 ① 覆盖。
@@ -51,10 +55,11 @@ async function walk(dir: string, out: string[] = []): Promise<string[]> {
  * **必须跳过注释**：本仓注释大量使用反引号（如 `` `enter_plan_mode` ``），若不跳过会被当成模板串起始，
  * 把后续行整段误判成「字面量」（首版闸就这么错了，误报 113 处里绝大多数是注释）。
  */
-function scanLiterals(src: string): { code: string; text: string; isSpecifier: boolean }[] {
+function scanLiterals(src: string): { code: string; text: string; dollars: string[]; isSpecifier: boolean }[] {
   const lines = src.split('\n')
-  const out = lines.map(() => ({ code: '', text: '', isSpecifier: false }))
+  const out = lines.map(() => ({ code: '', text: '', dollars: [] as string[], isSpecifier: false }))
   let quote: "'" | '"' | '`' | undefined
+  let cur = ''
   let block = false
   let regex = false
   let regexClass = false
@@ -80,10 +85,22 @@ function scanLiterals(src: string): { code: string; text: string; isSpecifier: b
         continue
       }
       if (quote) {
-        if (c === '\\') { out[idx]!.text += raw[i + 1] ?? ''; i += 2; continue }
-        if (c === quote) { out[idx]!.code += c; quote = undefined; i++; continue }
+        if (c === '\\') { out[idx]!.text += raw[i + 1] ?? ''; cur += raw[i + 1] ?? ''; i += 2; continue }
+        if (c === quote) {
+          out[idx]!.code += c
+          // 按**字面量**判定（首版按行记引号类型：一行多个字面量时闭合即清成 undefined，判据永不命中）
+          // 收窄到**真实失败模式**：残留的是 `${大写常量}`（= 常量插值没生效）。
+          // 不收窄会把「嵌套模板表达式」误报——如 `...${xs.map((s) => `"${s}"`).join('、')}`
+          // 里的 `${s}`（扫描器不建模 `${}` 嵌套，见文件头「已知边界」）。
+          if ((quote === "'" || quote === '"') && /\$\{[A-Z_][A-Z0-9_]*\}/.test(cur)) out[idx]!.dollars.push(cur)
+          cur = ''
+          quote = undefined
+          i++
+          continue
+        }
         out[idx]!.code += c
         out[idx]!.text += c
+        cur += c
         i++
         continue
       }
@@ -97,7 +114,7 @@ function scanLiterals(src: string): { code: string; text: string; isSpecifier: b
         i++
         continue
       }
-      if (c === "'" || c === '"' || c === '`') { quote = c; i++; continue }
+      if (c === "'" || c === '"' || c === '`') { quote = c; cur = ''; i++; continue }
       if (!/\s/.test(c)) prev = c
       i++
     }
@@ -121,6 +138,11 @@ describe('结构门：工具名单一来源（names.ts）', () => {
         for (const n of names) {
           const pos = new RegExp(`(toolName|\\.name)\\s*[!=]==?\\s*['"\`]${n}['"\`]|available\\(\\s*['"\`]${n}['"\`]|tools\\.get\\(\\s*['"\`]${n}['"\`]`)
           if (pos.test(line.code)) violations.push(`${rel}:${idx + 1} [位置] ${n}`)
+        }
+        // ③ 未求值插值：单/双引号字符串的内容里出现 `${` = 常量没插值成功的静默 bug
+        //   （反引号模板串含 `${}` 是正常的，故必须按引号类型区分）
+        for (const d of line.dollars) {
+          if (!line.isSpecifier) violations.push(`${rel}:${idx + 1} [未求值插值] ${d.slice(0, 60)}`)
         }
         // ② 字面量类：无歧义名（模板串正文里出现即算；跳过 import/export 说明符）
         if (!line.isSpecifier) {
