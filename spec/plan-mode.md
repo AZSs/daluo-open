@@ -326,6 +326,25 @@ task-contract/分支/深度层信号，我们没有那套输入），故按我�
 **变异验证**：①`shouldAutoPlan` 恒 false → auto E2E 红；②忽略 `planOnly`（一律结束）→ 继续-用例红；
 ③`planOnly` 恒真（一律结束）→ `--plan` 语义用例仍绿但 auto 继续-用例红（同一断言覆盖）。
 
+## 演进：plan 模式的 bash 判据改为「OS 只读档 + 逃逸门」（2026-09-14）
+
+**改判**：原实现是「只读程序白名单（8 项）+ 保守分词」——实测误伤 4–6 次/run（纯读的复合命令被拒），
+且它把自述「非安全边界」的东西实现成了全场最严的门。**新判据**（plan 分支的 `shell` 分支，顺序即优先级）：
+
+1. **禁命令兜底**（`forbidden` 子串）→ deny（与普通路径同源；fork 炸弹这类**非写**型危险在读只读档里也拦得住）。
+2. **逃逸门接回 plan 分支**（此前 plan 分支绕过它）：`inspectBashEscape` 判 `escape` → deny；`ambiguous` → ask。
+   它**本身按段判**（`splitSegments`），故 `ls A; cd /etc && x` 里的 `cd /etc` 照样被拦。
+3. **有 OS 沙箱后端** → **放行任意命令**，但 `sandbox: { workspace, readOnly: true }`（`spec/sandbox.md` 只读档，
+   **强制注入**、不受 `enableBashSandbox` 开关影响）⇒ 写被 OS 拒、读照跑。
+   **「零误伤」是有条件成立的**（真跑修正）：首版裸 `deny file-write*` 会把 `git log`/`git status` 写 `/dev/null`
+   一并拒掉（`Operation not permitted`）——即把策略层误伤换成了 OS 层误伤。加**精确字符设备写豁免**后才成立。
+   故准确表述是：**除字符设备外零误伤 + 零漏检**。
+4. **无后端平台（win32）** → 回退**现状严格判据**（只读程序白名单），记档为缺口（无 OS 强制可用）。
+
+⇒ `ls A; echo; ls B`、`find … | head`、`grep -rn` 在 plan 模式下**放行**（darwin/linux）；
+`echo x > f`、`sed -i`、`python -c 'open(f,"w")'` 由 **OS** 拒（不是字符串判定）；
+`cd .. && …` 仍 deny（逃逸门）。
+
 ## Out of Scope
 
 ~~计划文件持久化（.daluo/plans/*.md）~~ —— **2026-09-14 改判：接**（见下节「计划文件：从 Out of Scope 到收敛机制」）；

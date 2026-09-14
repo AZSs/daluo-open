@@ -211,3 +211,35 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 - **为什么测试没抓到**：既有单测走的是无 `sandbox.workspace` 的路径（不经过 `sandboxLaunch`）；darwin 集成用例又被平台门 skip。→ 补两条**平台无关**的直测：断言 none 分支的 command 等于 `defaultShell()`，并**真 spawn** `command -c 'echo …'` 断言无 error、exit 0（变异验证：改回 `/bin/bash` → 两条转红，报 `spawnSync /bin/bash ENOENT`）。
 - **发现方式**：用 daluo 自己分析两个仓库时，它连 `echo hello` 都跑不通，逐条取会话日志里的 tool/result error 定位（`权限拒绝…逃逸` 是另一条，属 policy 正常拦截）。
 
+## 演进：**只读档**（plan 模式用，2026-09-14）
+
+**动机（实测）**：plan 模式此前用「只读程序白名单 + 保守分词」当门——`tokenizeCommand` 遇 `;`/`|`/`&&`
+即 `ok:false` → ask → 无交互通道 → deny。真跑量到：**每次 auto 档计划运行被自己的门拒掉 4–6 次**
+（`ls A; echo; ls B`、`find … | head` 这类纯读命令）。而六家实读（`spec/compat-guards.md` §5）显示
+**没有一家用命令级只读白名单**：claudecode plan 模式 bash 一律 `passthrough`（`BashTool/modeValidation.ts`
+无 plan 分支）走普通权限流；codex word-only 安全证明 + execpolicy；opencode/sirius 靠工具层 `edit` deny +
+提示词；dsh 明说 *guides rather than restricts*、靠独立 OS 沙箱强制。
+
+**决策：把「plan 期间不许写」交给已有的 OS 沙箱，而不是命令字符串判定。** 沙箱是我们自己的执行层
+（`agent/tools/sandbox.ts`），加一个**只读档**：
+
+- `buildSandboxProfile(ws, { readOnly: true })` → `(version 1) (allow default)` + 字符设备写豁免 + `(deny file-write*)`
+  + `(deny network*)`：**不再 allow workspace 写**。此档下 `file-write*` 在 OS 层全拒（连模式识别不到的写法——
+  `python -c 'open(f,"w")'`、`dd`、`find -delete`、`$(...)`——都拦得住），而**读不受影响**。
+  - **字符设备豁免是必需的，且是我在真跑里才发现的**：真跑（`.scratch/planD`，2026-09-14）里 policy 拒绝数如期归零，
+    但 `git log`/`git status` 整条以 `/bin/bash: /dev/null: Operation not permitted` 失败——git 会写 `/dev/null`，
+    被裸 `deny file-write*` 一并拒了。**等于把「策略层误伤」换成了「OS 层误伤」**。故在 deny 前加
+    `(allow file-write* (literal "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty"))`：写这些不等于文件系统
+    副作用（丢弃/终端），实测 `git status`/`git log | head` 恢复 rc=0，而 workspace 写仍被拒。
+  - 这不是「模式识别不到的写法」那类漏洞面：豁免是**精确 literal 的字符设备**，四条全在 `/dev`，
+    不含任何可写目录——断言在 `sandbox.test.ts` 里钉死「所有 allow file-write* 只许指向 /dev/*」。
+  **不做计划目录例外**：计划文件由 `write_file`/`edit` 写（**不经 bash、不进沙箱**，见 `spec/policy.md`），
+  bash 里没有正当写需求。
+- `buildBwrapProfileArgs(ws, { readOnly: true })` → workspace 用 **`--ro-bind`** 而非 `--bind`（Linux 白名单式天然成立）。
+- `sandboxLaunch(ws, { readOnly })` 透传；policy 在 plan 分支给出 `sandbox: { workspace, readOnly: true }`，
+  **强制注入、不经 `enableBashSandbox` 条件**——该开关缺省关（实测只有 `cli-shared.ts:58`、`server.ts:169`
+  两个产品入口显式打开），若复用 `bashInput` 则会「放行任意命令却不带沙箱」，只读保证静默消失。
+
+**enforcement 的诚实标注**：只读档在 seatbelt 下**是硬拒**（不再有 `allow file-write*` 前置，单一 `deny file-write*`），
+与「黑名单档 = partial」不同——但**平台依赖性仍在**：`win32` 无后端（空链），该平台 plan 模式**只能回退
+命令级判据**（保留现状严格白名单，记档为缺口）。

@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { readFileTool, writeFileTool, editTool, multieditTool } from '../../src/agent/tools/index.ts'
+import { readFileTool, writeFileTool, editTool, multieditTool, bashTool } from '../../src/agent/tools/index.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from '../../src/agent/tools/plan.ts'
 import { createGoalTool } from '../../src/agent/tools/goal.ts'
@@ -308,4 +308,86 @@ describe('计划文件：plan 模式唯一可写对象（窄例外）', () => {
     const out = await planWriteCase(dir, edits, 'multiedit')
     expect(JSON.stringify(out)).toMatch(/只读|需先 read_file/) // 至少不能真写出去
   })
+})
+
+/**
+ * plan 模式的 bash 判据改判（spec/plan-mode.md 演进节）：**OS 只读档 + 逃逸门**，
+ * 取代原「只读程序白名单 + 保守分词」（实测误伤 4–6 次/run：`ls A; echo; ls B` 这类纯读命令被拒）。
+ * 直驱 policy（不经 runner）：既能断言判定，也能断言**只读档真的注入了 input.sandbox**。
+ */
+describe('plan 模式 bash：只读档 + 逃逸门', () => {
+  const bashExec = (command: string, cwd: string) => ({
+    toolCallId: 'c1',
+    toolName: 'bash',
+    input: { command },
+    meta: { readOnly: false, shell: true } as const,
+    mode: 'plan' as const,
+  })
+
+  async function decide(
+    command: string,
+    sandboxAvailable: boolean,
+    opts: { forbiddenCommands?: string[]; enableBashSandbox?: boolean } = {},
+  ): Promise<{ kind: string; sandbox?: { workspace?: string; readOnly?: boolean }; reason?: string }> {
+    const { setSandboxProbe } = await import('../../src/agent/tools/sandbox.ts')
+    setSandboxProbe(() => sandboxAvailable)
+    try {
+      const dir = await tempDir()
+      const policy = createPolicy({
+        cwd: dir,
+        ...(opts.forbiddenCommands ? { forbiddenCommands: opts.forbiddenCommands } : {}),
+        enableBashSandbox: opts.enableBashSandbox ?? true,
+      })
+      const out = policy(bashExec(command.replaceAll('{CWD}', dir), dir)) as { kind: string; input?: unknown; reason?: string }
+      const input = (out.input ?? {}) as { sandbox?: { workspace?: string; readOnly?: boolean } }
+      return { kind: out.kind, ...(out.reason ? { reason: out.reason } : {}), ...(input.sandbox ? { sandbox: input.sandbox } : {}) }
+    } finally {
+      const { setSandboxProbe } = await import('../../src/agent/tools/sandbox.ts')
+      setSandboxProbe(undefined)
+    }
+  }
+
+  it('★ 有后端：真实误伤形状（`cd <abs> && grep`）不再被拒，且 input.sandbox 切只读档', async () => {
+    // 命令逐字取自真实 trace（.scratch/plan-probe-traces/*.jsonl，全量出现 40+ 次）：
+    // 旧判据取首 token = `cd`（不在 SAFE_READONLY_PROGRAMS）→ 一律 ask，纯读命令被误伤。
+    const d = await decide('cd {CWD} && grep -rn "sandbox" packages/opencode/src/tool/', true)
+    expect(d.kind).toBe('allow')
+    expect(d.sandbox?.readOnly).toBe(true) // ← 真断言：只读档注入到工具 input
+  }, 30_000)
+
+  it('★ 有后端：多段纯读（`pwd; ls; cat`）也放行', async () => {
+    const d = await decide('pwd; ls packages | head -50; cat package.json | head -40', true)
+    expect(d.kind).toBe('allow')
+    expect(d.sandbox?.readOnly).toBe(true)
+  }, 30_000)
+
+  it('★ 有后端：写形状命令不在策略层拦（交给 OS 只读档）——但同样带 readOnly 标记', async () => {
+    const d = await decide('echo x > /tmp/daluo-plan-probe.txt', true)
+    expect(d.kind).toBe('allow')
+    expect(d.sandbox?.readOnly).toBe(true)
+  }, 30_000)
+
+  it('★ 调用方漏开 enableBashSandbox：plan 仍强制注入只读档（保证不依赖开关）', async () => {
+    const d = await decide('ls', true, { enableBashSandbox: false })
+    expect(d.kind).toBe('allow')
+    expect(d.sandbox?.readOnly).toBe(true)
+  }, 30_000)
+
+  it('★ 逃逸门接回：`cd ..` 出界在 plan 分支也照样拒（此前 plan 分支绕过逃逸检查）', async () => {
+    const d = await decide('cd ../../.. && cat /etc/hosts', true)
+    expect(d.kind).toBe('deny')
+  }, 30_000)
+
+  it('★ 禁命令兜底不因放行而失效：`mkfs` 类在 plan 分支仍 deny', async () => {
+    const d = await decide('mkfs.ext4 /dev/sda', true, { forbiddenCommands: ['mkfs'] })
+    expect(d.kind).toBe('deny')
+  }, 30_000)
+
+  it('无后端（win32 场景，探针 false）：回退严格判据——单一只读程序放行、复合命令 ask', async () => {
+    const ok = await decide('ls', false)
+    expect(ok.kind).toBe('allow')
+    expect(ok.sandbox?.readOnly).toBeUndefined() // 无后端 → 不注入只读档（没有 OS 强制可用）
+    // 回退档下，真实误伤形状仍 ask（记档缺口：无 OS 强制可用时只能保守）
+    expect((await decide('cd {CWD} && grep -rn x .', false)).kind).toBe('ask')
+  }, 30_000)
 })

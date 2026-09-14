@@ -180,11 +180,34 @@ export function hasActiveSandbox(): boolean {
 }
 
 /**
- * 生成 seatbelt 黑名单 profile：allow workspace 写前置，随后 deny 破坏面写 + deny network。
- * 黑名单而非白名单（seatbelt 白名单需枚举 bash 依赖，脆）——**故 enforcement = partial**。
- * 注意 seatbelt 规则顺序：allow 子路径必须在 deny 父路径之前。
+ * 沙箱档位选项（spec/sandbox.md 演进节）：`readOnly` = **只读档**（plan 模式用）——
+ * 写全拒、读不限。**不做计划目录例外**：计划文件由 `write_file`/`edit` 写（不经 bash、不进沙箱）。
  */
-export function buildSandboxProfile(workspace: string): string {
+export interface SandboxOptions {
+  readOnly?: boolean
+}
+
+/**
+ * 生成 seatbelt profile：
+ * - 缺省（写档）：`allow default` + **allow workspace 写前置** + deny 破坏面 + deny network
+ *   （黑名单而非白名单——seatbelt 白名单需枚举 bash 依赖，脆）⇒ **enforcement = partial**；
+ *   seatbelt 规则顺序敏感：allow 子路径必须在 deny 父路径之前。
+ * - `readOnly`（只读档）：`allow default` + 字符设备写豁免 + **`deny file-write*`** + deny network ⇒ 写全拒。
+ *   对写而言是**硬拒**（与黑名单档的 partial 语义不同）。
+ *   豁免仅限字符设备（写它们 = 丢弃/终端，非文件系统副作用）：无豁免时 `git log`/`git status`
+ *   这类**纯读**命令会因写 `/dev/null` 整条失败（真跑实测，2026-09-14）。
+ */
+export function buildSandboxProfile(workspace: string, opts: SandboxOptions = {}): string {
+  if (opts.readOnly === true) {
+    const devWrites = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty']
+      .map((d) => `(allow file-write* (literal "${d}"))`)
+      .join('\n')
+    return `(version 1)
+(allow default)
+${devWrites}
+(deny file-write*)
+(deny network*)`
+  }
   return `(version 1)
 (allow default)
 (allow file-write* (subpath "${workspace}"))
@@ -204,7 +227,7 @@ export function sandboxProfilePath(workspace: string): string {
  * bubblewrap 执行参数（linux，白名单式最小）：禁网 + 只读系统目录 + bind workspace（可写）+ proc/dev + chdir。
  * 纯函数可单测；真跑需 Linux 环境 + bwrap（可用性由探针判，见文件头）。
  */
-export function buildBwrapProfileArgs(workspace: string): string[] {
+export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = {}): string[] {
   return [
     '--unshare-net',
     '--proc', '/proc',
@@ -213,7 +236,8 @@ export function buildBwrapProfileArgs(workspace: string): string[] {
     '--ro-bind', '/bin', '/bin',
     '--ro-bind', '/lib', '/lib',
     '--ro-bind', '/lib64', '/lib64',
-    '--bind', workspace, workspace,
+    // 只读档（spec/sandbox.md 演进节）：workspace 用 --ro-bind ⇒ 全树只读（bwrap 白名单式天然成立）
+    ...(opts.readOnly === true ? ['--ro-bind', workspace, workspace] : ['--bind', workspace, workspace]),
     '--chdir', workspace,
   ]
 }
@@ -224,16 +248,17 @@ export function buildBwrapProfileArgs(workspace: string): string[] {
  */
 export async function sandboxLaunch(
   workspace: string,
+  opts: SandboxOptions = {},
 ): Promise<{ kind: SandboxKind; command: string; args: string[]; profilePath?: string }> {
   const kind = platformSandboxKind()
   if (kind === 'seatbelt') {
     const { writeFile } = await import('node:fs/promises')
     const profilePath = sandboxProfilePath(workspace)
-    await writeFile(profilePath, buildSandboxProfile(workspace), 'utf8')
+    await writeFile(profilePath, buildSandboxProfile(workspace, opts), 'utf8')
     return { kind, command: '/usr/bin/sandbox-exec', args: ['-f', profilePath, '/bin/bash'], profilePath }
   }
   if (kind === 'bwrap') {
-    return { kind, command: 'bwrap', args: [...buildBwrapProfileArgs(workspace), '/bin/bash'] }
+    return { kind, command: 'bwrap', args: [...buildBwrapProfileArgs(workspace, opts), '/bin/bash'] }
   }
   // 无 OS 沙箱平台（含 Windows）→ 回落到**平台默认 shell**（与 bash 工具同一解析）。
   // 这里曾硬编码 `/bin/bash`：Windows 上该路径不存在 → spawn ENOENT；而 CLI 默认
