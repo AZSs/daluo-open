@@ -104,7 +104,14 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         },
       })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
-      const tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
+      let tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
+      // kick 轮（spec/plan-mode.md 演进节）：**收走探索工具**——只留 concludesTurn 的工具（exit_plan_mode），
+      // 逼模型产出文本/计划。消费即清（只 kick 一轮，下轮满血）。
+      if (ctx.planKick) {
+        ctx.planKick = false
+        const concluding = new Set(toolsList.filter((t) => t.concludesTurn === true).map((t) => t.name))
+        if (concluding.size > 0) tools = tools.filter((t) => concluding.has(t.function.name))
+      }
       const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
       let chatMessages = buildMessages()
 

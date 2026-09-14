@@ -33,6 +33,14 @@ export const DEFAULT_PLAN_NUDGE_TURNS: readonly number[] = [8, 14]
  */
 export const DEFAULT_PLAN_MAX_TURNS = 20
 
+/**
+ * kick 档：plan 轮数到此值时，**下一个 request 收走探索工具**（只留 `concludesTurn` 的工具），
+ * 逼模型产出文本/计划（spec/plan-mode.md 演进节）。
+ * **为什么是确定性分层**：实测模型永远在 tool_calls 循环里、assistant 文本 0 段——劝导无效，
+ * 只能改它的可选动作集；且不引 Tianshu 的 `shouldKick`（其实读纠正：那条判据数学不可达、发火率 0.0%）。
+ */
+export const DEFAULT_PLAN_KICK_TURNS = 16
+
 /** 熔断记录（`plan-guard` step 置、runner 读来生成终止说明与 stopReason）。 */
 export interface PlanStop {
   /** 停时的 plan 活跃轮数。 */
@@ -81,6 +89,8 @@ export interface PlanGuardConfig {
   nudgeAt?: readonly number[]
   /** plan 活跃轮数上限（缺省 `DEFAULT_PLAN_MAX_TURNS`；须为 ≥1 的整数，否则 fail loud）。 */
   planMaxTurns?: number
+  /** kick 档：到该 plan 轮数时下一轮收走探索工具（缺省 `DEFAULT_PLAN_KICK_TURNS`）。 */
+  kickAt?: number
 }
 
 export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
@@ -92,24 +102,47 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
   }
   if (new Set(nudgeAt).size !== nudgeAt.length) throw new Error('plan-guard: nudgeAt 不能有重复')
   const planMaxTurns = config.planMaxTurns ?? DEFAULT_PLAN_MAX_TURNS
+  const kickAt = config.kickAt ?? DEFAULT_PLAN_KICK_TURNS
+  if (!Number.isInteger(kickAt) || kickAt < 1) {
+    throw new Error(`plan-guard: 非法 kickAt ${kickAt} —— 须为 ≥1 的整数`)
+  }
   if (!Number.isInteger(planMaxTurns) || planMaxTurns < 1) {
     throw new Error(`plan-guard: 非法 planMaxTurns ${planMaxTurns} —— 须为 ≥1 的整数`)
   }
   const nudgeSet = new Set(nudgeAt)
   /** 已提醒过的轮数（同一轮不重复刷屏；离开 plan 模式后重置）。 */
   let nudgedTurn = -1
+  /** 是否已 kick（只 kick 一轮；离开 plan 模式后重置）。 */
+  let kicked = false
 
   return {
     id: PLAN_GUARD_STEP_ID,
     async run(ctx, log: EventLog): Promise<StepOutcome> {
       if (log.state?.planMode !== true) {
         nudgedTurn = -1 // 不在计划模式（或已 exit）→ 归零，再次进入重新计
+        kicked = false
         return { next }
       }
       const turns = planTurnsSinceEnter(log.snapshot(), true)
       if (turns >= planMaxTurns) {
         ctx.planStop = { turns, maxTurns: planMaxTurns }
         return { next: 'end', reason: 'plan-unconverged' }
+      }
+      // kick 档（确定性）：到点收走探索工具一轮，逼模型产出（spec/plan-mode.md 演进节）
+      if (turns === kickAt && !kicked) {
+        kicked = true
+        ctx.planKick = true
+        const sessionId = log.state.sessionId
+        if (sessionId !== undefined) {
+          await log.append({
+            sessionId,
+            seq: log.snapshot().length + 1,
+            ts: new Date().toISOString(),
+            type: 'message/user',
+            content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划（要做什么 / 改哪些文件 / 分几步 / 怎么验证），或用 exit_plan_mode 提交。不要再探索了。`,
+          })
+        }
+        return { next, reason: 'plan-kick' }
       }
       if (nudgeSet.has(turns) && nudgedTurn !== turns) {
         nudgedTurn = turns

@@ -87,6 +87,11 @@ export interface StepContext {
    */
   turnConclusion?: { toolName: string; output: string }
   /**
+   * kick 档标记（spec/plan-mode.md 演进节）：`plan-guard` 到 kickAt 时置，
+   * `request-step` 消费即清——该轮**只提供 `concludesTurn` 工具**（收走探索工具），逼模型产出文本。
+   */
+  planKick?: boolean
+  /**
    * 工具执行开始回调（spec/agent-complete.md G2）：tool-dispatch 在真正执行前外发，
    * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
    */

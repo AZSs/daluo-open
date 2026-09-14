@@ -150,6 +150,50 @@ claudecode 的做法是 `requiresUserInteraction()` 按场景返回 false）。�
    把「交计划」从模型的自愿行为变成 harness 的收尾步骤；顺带解决**进入率**问题（探针 2 曾 30 轮都没自主进入）。
 3. **降 `planMaxTurns`**：只更早止损，**不解决产出**——单独做没有意义。
 
+### 机制层第二件：**确定性 kick**（收走探索工具一轮，2026-09-14 加）
+
+**先澄清一条不能引的先例**（实读纠正）：Tianshu 的 `abortCause: 'no-tool'` 指的是「连续**没有工具输出**」，
+其注释明说含义是「工具权限/定义与任务不匹配」，**与我们的形态相反**（我们每轮都有工具调用）；
+其 `shouldKick`（`dissipative-kick.ts:52`：`momentum < 0.2 && stability < 0.3`）自带注释承认
+`stability < 0.3` 在 `doom='none'` 下**数学不可达**、901 帧实测**发火率 0.0%**——即**死代码**。
+故本机制**不作为对齐上游**，是本仓自己的设计（差别在**确定性**：按 plan 轮数分层，不依赖模糊分数）。
+
+**形态**：plan 轮数达 `kickAt`（缺省 16，介于提醒档 [8,14] 与止损档 20 之间）时，**下一个 request
+不提供探索工具**（工具面收窄到只剩 `concludesTurn` 的工具，即 `exit_plan_mode`），并注入一条
+user 说明（「本轮不提供探索工具：请直接产出计划，或用 exit_plan_mode 提交」）。
+**只 kick 一轮**（消费即清），之后恢复全工具面；仍受 20 轮止损兜底。
+
+**为什么是这个形态**：实测（14+ 次）显示模型**永远在 tool_calls 循环里、assistant 文本 0 段**——
+所有「想清楚就提交」式的劝导都撞在「它没有停下来想的那个回合」。**改变可选动作集**（而不是再说一遍）
+是唯一还没试过的杠杆，且判据确定、可测。
+
+**实测（探针 8：kick 版，同日）——** **首次拿到计划**：同协议跑 3 次 →
+**3/3 都调用了 `exit_plan_mode`**（各 1 次，18–19 轮收尾，kick 说明各 1 条）。
+对照：此前 **18 次真跑 0 提交**。且三次的**最后一次工具调用都是 `exit_plan_mode`** ⇒ `concludesTurn` 生效
+（run 当场收尾、reply = 计划全文、`stopReason: 'plan-submitted'`）。
+
+**规划质量评审（首次可评，对照真实 commit 的 5 个改动文件）**：
+
+| 试次 | 计划长度 | 要素（改/文件/步/验证/风险） | ground-truth 文件命中 |
+|---|---|---|---|
+| 1 | 2964 字符 | 全中 | **2/5**（registry.ts, runtime-flags.ts） |
+| 2 | 3636 字符 | 全中 | **0/5**（路径名不匹配） |
+| 3 | 2916 字符 | 全中 | **3/5**（registry.ts, session/tools.ts, runtime-flags.ts） |
+
+**run3 人工抽验（本仓「断言先取源」纪律）**：它自称「已核实的现状」的 5 处引用**逐条属实**——
+`tool/code-mode.ts:202` 正是 `CodeModeTool = Tool.define(`、`:224` 正是 `Permission.visibleTools(...)`、
+`permission/index.ts:216` 正是 `visibleTools` 定义、`session/tools.ts:385` 正是那个**无条件注册 MCP 工具**的循环、
+`runtime-flags.ts` 确实没有 `experimentalCodeMode`；它甚至选对了**真实 commit 加测试的那个文件**
+（`test/tool/registry.test.ts`）与 flag 惯用法（`enabledByExperimental(...)`）。
+**结论**：方向与关键落点对、引用不造假；**召回不全**（5 个真实改动文件常只命中 2–3 个），
+个别验证命令仍是「以 package.json 实际键名为准」的现场确认式猜测。
+
+**Testing 判据**：`plan-guard` 在 `turns === kickAt` 置 `ctx.planKick`（其他轮不置、只置一次）；
+`request-step` 在 kick 轮把工具面收窄到只剩 `concludesTurn` 工具 + 注入说明，**消费即清**（下一轮满血）；
+**E2E**：plan 循环走到 kick 轮 → 该轮请求的 tools 只含 `exit_plan_mode`（不含 read/grep）、含 kick 说明；
+mock 回文本 → run 以该文本收尾。**零回归**：非 plan 模式永不 kick。
+**变异验证**：①不置 `planKick` → E2E 红；②request-step 不收窄工具面 → E2E 红（tools 里仍有 read_file）。
+
 **Testing 判据**：纯逻辑 `planTurnsSinceEnter`（无 plan/mode → 0；active 后计入；exit 后归零；再次 enter 重新计）；
 step（plan 未激活 → 直通；8、14 各提醒一次且不重复；20 → `end` + `planStop`；非法阈值 fail loud）；
 **E2E**：mock LLM 进 plan 后无限只读探索 → 提醒落盘 2 条、`stopReason='plan-unconverged'`、
