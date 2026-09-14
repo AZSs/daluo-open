@@ -44,7 +44,7 @@
   - cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）经 before/tool 决策点
 - [x] 多轮会话续跑 / daluo chat — `spec/chat-continue.md`，commit `baa5890`（3+2 用例）
   - restore-or-create；fold 态即记忆；chatLoop 解耦 readline 可测
-- [x] **无进展打转的优雅收尾（重复熔断 + 产品缺省预算）** — `spec/repeat-reminder.md` 决策 8 + `spec/budget.md` 决策 6 + `spec/scheduler.md` 步数护栏节
+- [x] **无进展打转的优雅收尾（重复熔断 + 产品缺省预算）** — commit `f028d16`；`spec/repeat-reminder.md` 决策 8 + `spec/budget.md` 决策 6 + `spec/scheduler.md` 步数护栏节
   - **缺口（先复现再改）**：mock LLM 永远回**同一个** tool_call（同工具同参数）+ 工具集只有 1 个非只读 stub → `PROBE llmCalls=250 assistantTurns=250 thrown=Scheduler: 超过 1000 步仍未结束（疑似死循环） result=undefined`——**抛异常、run 崩、调用方拿不到 stopReason**。复核补充：**有活跃目标也一样崩**（完成契约只装在文本出口，永回 tool_call 的模型走不到），故原判「无活跃目标才不停」不准确
   - **为何三条防线都够不着**（逐条实读）：repeat-reminder 是 advisory（只提醒不否决）／denial-guard 数的是 `POLICY_DENY_PREFIX` **策略拒绝**（本例零拒绝）／budget-guard 要装配 `RunInput.budget` 才生效——而 **5 个产品入口一个都没传**（`run.ts:128`、`chat.ts:98`、`tui.ts:87,128`、`server.ts:185`、`mcp-agent.ts:107`）
   - **设计（两层 + 背板序）**：①`repeat-guard` step（tool-dispatch → repeat-guard → denial-guard→budget-guard）——连续**完全相同**调用达 12 → `end` + `stopReason: 'repeat-loop'` + 终止说明写进返回文本；低档 `[3,5,8]` advisory 语义原样保留，参数一变即重置（零误伤）②`DEFAULT_SESSION_BUDGET={maxTurns:200}` 覆盖全部产品入口（CLI 三入口经 `setupSession` 一处装配防漂移；server 用 `maxTurns` 选项；mcp 经 env），`DALUO_SESSION_MAX_TURNS` 可覆盖（非法值 fail loud）；**库语义不变**（`AgentRunner` 缺省仍不设预算）③`MAX_STEPS` 1000→**5000**：旧值 5 步/轮 × 缺省 200 轮 = 1000，背板恰好卡在业务闸上（事故形态），必须远超
