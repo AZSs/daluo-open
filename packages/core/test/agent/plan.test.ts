@@ -11,6 +11,7 @@ import { readFileTool, writeFileTool, editTool } from '../../src/agent/tools/ind
 import { createPolicy } from '../../src/agent/policy.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from '../../src/agent/tools/plan.ts'
 import { createGoalTool } from '../../src/agent/tools/goal.ts'
+import { PLAN_PROMPT } from '../../src/agent/request-step.ts'
 import type { Goal } from '../../src/session/event/schema.ts'
 
 /** plan 模式 + goal（spec/plan-mode.md + spec/goal.md）：工具 append 事件 + 只读约束 + 跨轮持久化。 */
@@ -169,5 +170,70 @@ describe('plan/goal 跨轮持久化（真 AgentRunner）', () => {
     expect(log.state.planMode).toBe(true)
     expect(log.state.goal?.objective).toBe('修 bug')
     await decision.fiber.dispose()
+  })
+})
+
+/**
+ * 收敛指引（spec/plan-mode.md 演进节「指引层」）：探针 3 证据——plan-guard 的两条
+ * `[system 纠正]`（含「再有 N 轮会被停」）被忽略两次，模型 20 轮被止损且无计划。
+ * 闸只能兜底；指引要让模型**不需要被止损**：静态指引补「计划要素 + 收敛纪律」，
+ * 动态块补**每轮可见的实时预算**。
+ */
+describe('plan 收敛指引（三处：静态 / 动态块 / 工具描述）', () => {
+  it('★ 静态 PLAN_PROMPT：含计划要素与收敛纪律（不只是「怎么进怎么提交」）', () => {
+    expect(PLAN_PROMPT).toContain('改哪些文件')
+    expect(PLAN_PROMPT).toContain('分几步')
+    expect(PLAN_PROMPT).toMatch(/验证/)
+    expect(PLAN_PROMPT).toMatch(/够|不要再为完备|立刻提交/) // 收敛纪律
+    expect(PLAN_PROMPT).toMatch(/上限|会被停|拿不到计划/) // 让「拖太久 = 拿不到计划」可见
+  })
+
+  it('★ 动态块带**实时预算**（已探索 N 轮 / 上限 M）——每轮可见，比一次性纠正显眼', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    const seen: string[] = []
+    let n = 0
+    const fetchMock = vi.fn(async (_url: string, init: { body?: string }) => {
+      seen.push(String(init?.body ?? ''))
+      n += 1
+      // 前 2 轮：进计划模式 + 两次只读探索；第 3 轮：提交计划
+      const body = n === 1
+        ? { name: 'enter_plan_mode', arguments: '{}' }
+        : n <= 3
+          ? { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'calc.mjs') }) }
+          : { name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '改 calc.mjs 的 add；跑 node test.mjs 验证' }) }
+      const isTool = n <= 4
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0, finish_reason: isTool ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant', content: isTool ? null : '计划已提交',
+            ...(isTool ? { tool_calls: [{ id: `c${n}`, type: 'function', function: body }] } : {}),
+          },
+        }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(join(dir, 'calc.mjs'), 'export const add = (a,b) => a-b\n', 'utf8')
+    await new AgentRunner().run({
+      prompt: '先探索再给计划', sessionId: 's1', logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+      tools: [readFileTool],
+      budget: { maxTurns: 10 },
+    })
+    // 第 3 轮（已探索 2 轮）的请求里应带实时预算
+    const inPlan = seen.filter((b) => b.includes('计划模式'))
+    expect(inPlan.length).toBeGreaterThan(0)
+    expect(inPlan.some((b) => /已探索\s*\d+\s*轮/.test(b) && /上限\s*\d+/.test(b))).toBe(true)
+    await decision.fiber.dispose()
+  }, 30_000)
+
+  it('工具描述：exit_plan_mode 的 plan 参数点名要素清单（模型必读处）', () => {
+    const exit = createExitPlanModeTool(async () => undefined)
+    const desc = String((exit.parameters as { properties?: Record<string, { description?: string }> }).properties?.plan?.description ?? '')
+    expect(desc).toContain('改哪些文件')
+    expect(desc).toMatch(/分几步|步骤/)
   })
 })
