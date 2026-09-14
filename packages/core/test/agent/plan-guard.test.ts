@@ -202,6 +202,11 @@ describe('plan-guard：kick 档（确定性，非模糊分数）', () => {
     expect(out.reason).toBe('plan-kick')
     const kickNote = log.snapshot().filter((e) => e.type === 'message/user' && String(e.content).includes('不提供探索工具'))
     expect(kickNote).toHaveLength(1)
+    // kick 那一刻要带质量清单（锚点 + 五条自检）——「写计划的那一刻」是最有效的注入点
+    const text = kickNote[0]?.type === 'message/user' ? kickNote[0].content : ''
+    expect(text).toMatch(/行号/)
+    expect(text).toMatch(/未核实/)
+    expect(text).toMatch(/自检/)
     void ns
   })
 

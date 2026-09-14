@@ -139,7 +139,9 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
             seq: log.snapshot().length + 1,
             ts: new Date().toISOString(),
             type: 'message/user',
-            content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划（要做什么 / 改哪些文件 / 分几步 / 怎么验证），或用 exit_plan_mode 提交。不要再探索了。`,
+            content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划并用 exit_plan_mode 提交。`
+              + `\n计划要求：每一步带 \`路径:行号\` 锚点（基于你真读过的内容；核不到的写「未核实」+ 原因，别编）。`
+              + `\n提交前自检：① 入口/注册点在哪 ② flag/env 在哪定义与读取 ③ 受影响调用方有哪些 ④ 测试在哪个文件 ⑤ 本次**未核实**的是哪部分。`,
           })
         }
         return { next, reason: 'plan-kick' }

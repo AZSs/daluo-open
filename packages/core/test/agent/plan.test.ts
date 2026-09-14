@@ -186,6 +186,10 @@ describe('plan 收敛指引（三处：静态 / 动态块 / 工具描述）', ()
     expect(PLAN_PROMPT).toMatch(/验证/)
     expect(PLAN_PROMPT).toMatch(/够|不要再为完备|立刻提交/) // 收敛纪律
     expect(PLAN_PROMPT).toMatch(/上限|会被停|拿不到计划/) // 让「拖太久 = 拿不到计划」可见
+    // 质量门槛（spec/plan-mode.md 演进节「必查清单」）：锚点 + 未核实 + 自检
+    expect(PLAN_PROMPT).toMatch(/行号/)
+    expect(PLAN_PROMPT).toMatch(/未核实/)
+    expect(PLAN_PROMPT).toMatch(/注册/)
   })
 
   it('★ 动态块带**实时预算**（已探索 N 轮 / 上限 M）——每轮可见，比一次性纠正显眼', async () => {

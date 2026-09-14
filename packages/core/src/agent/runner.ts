@@ -72,6 +72,13 @@ export interface RunInput {
    */
   compact?: ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }
   /**
+   * 启动即进入计划模式（spec/plan-mode.md 演进节「`--plan` 显式入口」）：由**入口**（用户）
+   * 在 run 启动时 append `plan/mode{active:true}`——把「进计划模式」从模型的自觉变成用户的显式选择
+   * （实测自主进入率不稳：四轮 3/3、1/3、4/4、1/3；上游六家也都是用户显式切换）。
+   * 进日志（跨轮/重放一致），policy 只读护栏 / plan-guard / kick / 收尾全部照常生效。
+   */
+  startInPlanMode?: boolean
+  /**
    * 运行预算（spec/budget.md）：轮次/token/时长上限，超限**优雅停**并把原因写进返回文本。
    * 缺省不设 = 无限制（行为与加预算前一致）。团队装配给成员传预算（防成员跑飞）。
    */
@@ -289,6 +296,17 @@ export class AgentRunner {
         seq: 1,
         ts: new Date().toISOString(),
         type: 'session/created',
+      })
+    }
+    // `--plan`（spec/plan-mode.md 演进节）：入口显式置位——进日志（重放一致），不是进程内开关。
+    // 放在 prompt 之前：本轮从第一轮就是计划模式（只读护栏 + 收敛链全生效）。
+    if (input.startInPlanMode) {
+      await log.append({
+        sessionId,
+        seq: log.snapshot().length + 1,
+        ts: new Date().toISOString(),
+        type: 'plan/mode',
+        active: true,
       })
     }
     // 本轮 run 边界（在 append 用户 prompt **之前**取）：完成契约只看本轮事件——
