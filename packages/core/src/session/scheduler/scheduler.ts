@@ -102,13 +102,6 @@ export interface StepContext {
    */
   planKick?: boolean
   /**
-   * 「计划已提交、该动手了」标记（spec/plan-mode.md 演进节）：非 planOnly 的 run 里 `exit_plan_mode`
-   * 执行后由 tool-dispatch 置，`request-step` 消费即清——下一轮注入一次**实现指令**
-   * （对齐 claudecode 批准后的 *You can now start coding.*）。真跑证据：无此指令时模型交完计划
-   * 仍只读探索 23 轮、写调用 0 次。
-   */
-  planApproved?: boolean
-  /**
    * 工具执行开始回调（spec/agent-complete.md G2）：tool-dispatch 在真正执行前外发，
    * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
    */
