@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **usage 持久化 + `daluo usage` 读侧**（dsh 对照产出，2026-09-14）— `spec/session-event.md` 演进节 + `spec/b1-cli.md`
+- [x] **usage 持久化 + `daluo usage` 读侧**（dsh 对照产出，2026-09-14）— commit `d4640a2`；`spec/session-event.md` 演进节 + `spec/b1-cli.md`
   - **动机（跨项目实读）**：dsh 把 token 用量持久化在事件负载（`TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`）；daluo 此前只在**进程内**用（预算计数 `request-step.ts:222` + 估算器校准 `:226`），**不落日志** → 「这次 run 烧了多少 token」算不出来，**任何平台接进来也没数据可上报**（这也是「要不要上 Langfuse」那题的真前置）
   - **契约决策（spec/session-event.md 演进节）**：`message/assistant` 增**可选** `usage: { promptTokens, completionTokens }`——字段名与客户端 `LlmResponse.usage` **同源**（不照搬 dsh 的 input/output 命名，避免全链改名）；**provider 未回则缺省不写**（不写 `{0,0}`：「没拿到」与「用了 0」是两回事，伪造 0 会把缺失洗成事实）；**缓存 token 暂不记**（客户端目前不解析该字段，凭空定名会与真实 provider 漂移，已列待办）；符合契约演进法则（加可选字段、老 fixture 仍绿）；**fold 不消费**（记录事实非投影输入）
   - **实现**：`LlmUsageSchema` + `MessageAssistantSchema.usage`（schema.ts）；`request-step` **两条路径**都落（tool-call 路径 + 文本路径——流式聚合也带 usage）；**读侧原语** `sumUsage(events)`（`session/usage.ts`，纯函数、可重算，含 `requests`/`withUsage` 分开报——**如实暴露「有几轮没账」**）
