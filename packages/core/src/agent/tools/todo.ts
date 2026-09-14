@@ -21,17 +21,17 @@ export function renderTodos(todos: readonly Todo[]): string {
 
 /** 校验 todos 载荷（dispatch 已按 schema 校验 status enum；这里补 id/content 非空语义）。 */
 function normalizeTodos(input: unknown): { todos: Todo[] } | { error: string } {
-  if (!Array.isArray(input)) return { error: 'todo_write: todos 须为数组' }
+  if (!Array.isArray(input)) return { error: `${TODO_WRITE}: todos 须为数组` }
   const todos: Todo[] = []
   for (const item of input) {
     const t = item as Record<string, unknown>
     const id = typeof t?.id === 'string' ? t.id.trim() : ''
     const content = typeof t?.content === 'string' ? t.content : ''
     const status = t?.status as Todo['status']
-    if (!id) return { error: 'todo_write: 每条须有非空 id（整表替换语义下保持 id 稳定）' }
-    if (!content) return { error: 'todo_write: 每条须有非空 content' }
+    if (!id) return { error: `${TODO_WRITE}: 每条须有非空 id（整表替换语义下保持 id 稳定）` }
+    if (!content) return { error: `${TODO_WRITE}: 每条须有非空 content` }
     if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') {
-      return { error: `todo_write: 非法 status '${String(status)}'（pending/in_progress/completed）` }
+      return { error: `${TODO_WRITE}: 非法 status '${String(status)}'（pending/in_progress/completed）` }
     }
     todos.push({ id, content, status })
   }

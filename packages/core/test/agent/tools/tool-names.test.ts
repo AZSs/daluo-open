@@ -1,0 +1,147 @@
+import { readdir, readFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+import { assembleSystemPrompt, renderToolPreference } from '../../../src/agent/system-prompt.ts'
+
+/**
+ * 结构门：**工具名不许硬编码**（spec/tool-registry.md 演进节；`names.ts` 开头就写着
+ * 「消费方不再手写字面量——谁硬编码 'read_file' 谁就在 toolName 变更时悄悄失效」）。
+ *
+ * 两条判据：
+ * ① **工具名位置**（任何工具名）不得出现字面量：`toolName ===/!==`、`available(...)`、
+ *    `tools.get(...)`、`.name ===/!==`。
+ * ② **无歧义工具名**不得作为字符串字面量出现（跳过 import/export 说明符与注释）。
+ *
+ * **为什么 ② 只覆盖「无歧义」子集**：`bash`（也是 shell 路径 / TaskKind）、`edit`（也是 fileAccess op /
+ * team action）、`grep`/`glob`（也是命令行与 rg flag）、`goal`/`subagent`/`workflow`/`skill`（也是 capability
+ * 值与事件类型前缀）、`lsp`（也是协议名）——字面量闸对这些一律误报。它们的**位置**仍由 ① 覆盖。
+ */
+
+const ROOT = process.cwd()
+const NAMES_FILE_SUFFIX = ['agent/tools/names.ts', 'agent/team/names.ts']
+
+/** 无歧义子集：不会与其它命名空间的值撞车。 */
+const UNAMBIGUOUS = [
+  'read_file', 'write_file', 'multiedit', 'verify_work', 'declare_unverifiable',
+  'session_search', 'web_fetch', 'ask_user_question', 'task_list', 'task_stop',
+  'remember', 'recall', 'enter_plan_mode', 'exit_plan_mode',
+  'subagent_stop', 'subagent_send', 'todo_write', 'escalate',
+] as const
+
+/** names.ts 里的全部工具名（用于判据 ①）。 */
+async function allToolNames(): Promise<string[]> {
+  const src = await readFile(join(ROOT, 'packages/core/src/agent/tools/names.ts'), 'utf8')
+  return [...src.matchAll(/export const \w+ = '([^']+)'/g)].map((m) => m[1]!)
+}
+
+async function walk(dir: string, out: string[] = []): Promise<string[]> {
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    if (e.name === 'node_modules' || e.name === 'dist') continue
+    const p = join(dir, e.name)
+    if (e.isDirectory()) await walk(p, out)
+    else if (e.name.endsWith('.ts') && !p.includes('/test/')) out.push(p)
+  }
+  return out
+}
+
+/**
+ * 单遍词法扫描：返回每行「字符串字面量内的文本」+ 该行是否 import/export 说明符。
+ *
+ * **必须跳过注释**：本仓注释大量使用反引号（如 `` `enter_plan_mode` ``），若不跳过会被当成模板串起始，
+ * 把后续行整段误判成「字面量」（首版闸就这么错了，误报 113 处里绝大多数是注释）。
+ */
+function scanLiterals(src: string): { code: string; text: string; isSpecifier: boolean }[] {
+  const lines = src.split('\n')
+  const out = lines.map(() => ({ code: '', text: '', isSpecifier: false }))
+  let quote: "'" | '"' | '`' | undefined
+  let block = false
+  let regex = false
+  let regexClass = false
+  let prev = '' // 上一个「有效字符」（用于判 `/` 是正则还是除号）
+  lines.forEach((raw, idx) => {
+    out[idx]!.isSpecifier = /^\s*(import|export)\b/.test(raw) && /\bfrom\b/.test(raw)
+    let i = 0
+    while (i < raw.length) {
+      const c = raw[i]!
+      if (block) {
+        const e = raw.indexOf('*/', i)
+        if (e < 0) return
+        block = false
+        i = e + 2
+        continue
+      }
+      if (regex) {
+        if (c === '\\') { i += 2; continue }
+        if (c === '[') { regexClass = true; i++; continue }
+        if (c === ']') { regexClass = false; i++; continue }
+        if (c === '/' && !regexClass) { regex = false; i++; continue }
+        i++
+        continue
+      }
+      if (quote) {
+        if (c === '\\') { out[idx]!.text += raw[i + 1] ?? ''; i += 2; continue }
+        if (c === quote) { out[idx]!.code += c; quote = undefined; i++; continue }
+        out[idx]!.code += c
+        out[idx]!.text += c
+        i++
+        continue
+      }
+      if (c === '/' && raw[i + 1] === '/') return
+      if (c === '/' && raw[i + 1] === '*') { block = true; i += 2; continue }
+      out[idx]!.code += c
+      // 正则字面量：`/` 前是运算符/开括号/行首 ⇒ 正则（否则是除号）。必须处理——
+      // 本仓 `const DYNAMIC = /[$`]/` 里的反引号会把后续整段误判成模板串（首版闸的第二次误报）。
+      if (c === '/' && (prev === '' || '=(,:[!&|?{};+-*%<>~^'.includes(prev))) {
+        regex = true
+        i++
+        continue
+      }
+      if (c === "'" || c === '"' || c === '`') { quote = c; i++; continue }
+      if (!/\s/.test(c)) prev = c
+      i++
+    }
+  })
+  return out
+}
+
+describe('结构门：工具名单一来源（names.ts）', () => {
+  it('★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量', async () => {
+    const names = await allToolNames()
+    expect(names.length).toBeGreaterThan(20) // 自检：真读到了常量表
+    const files = await walk(join(ROOT, 'packages'))
+    const violations: string[] = []
+
+    for (const file of files.sort()) {
+      const rel = relative(ROOT, file)
+      if (NAMES_FILE_SUFFIX.some((s) => rel.endsWith(s))) continue
+      const lines = scanLiterals(await readFile(file, 'utf8'))
+      lines.forEach((line, idx) => {
+        // ① 位置类：任何工具名（含歧义名）
+        for (const n of names) {
+          const pos = new RegExp(`(toolName|\\.name)\\s*[!=]==?\\s*['"\`]${n}['"\`]|available\\(\\s*['"\`]${n}['"\`]|tools\\.get\\(\\s*['"\`]${n}['"\`]`)
+          if (pos.test(line.code)) violations.push(`${rel}:${idx + 1} [位置] ${n}`)
+        }
+        // ② 字面量类：无歧义名（模板串正文里出现即算；跳过 import/export 说明符）
+        if (!line.isSpecifier) {
+          for (const n of UNAMBIGUOUS) {
+            if (new RegExp(`\\b${n}\\b`).test(line.text)) violations.push(`${rel}:${idx + 1} [字面量] ${n}`)
+          }
+        }
+      })
+    }
+    expect(violations, `硬编码工具名 ${violations.length} 处：\n${violations.join('\n')}`).toEqual([])
+  }, 30_000)
+
+  it('★ 渲染后不得残留未求值插值（守住「改了常量但插值没生效 → 模型看到 ${BASH}」这一失败模式）', () => {
+    const rendered = [
+      assembleSystemPrompt({}),
+      renderToolPreference(() => true),
+      renderToolPreference(() => false),
+    ].join('\n')
+    const unevaluated = [...rendered.matchAll(/\$\{[^}]*\}/g)].map((m) => m[0])
+    expect(unevaluated, `渲染后残留插值：${[...new Set(unevaluated)].join(', ')}`).toEqual([])
+    // 反向自检：渲染文本里应真出现工具名（否则「没有插值」可能只是因为整段没渲染）
+    expect(rendered).toContain('read_file')
+  }, 30_000)
+})

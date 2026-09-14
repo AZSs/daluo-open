@@ -4,18 +4,18 @@
  * 计划模式 = 只读护栏（policy 在 plan/mode 活跃时 deny 写类工具），非安全边界。
  */
 import type { Tool } from '../tool.ts'
-import { ENTER_PLAN_MODE, EXIT_PLAN_MODE } from './names.ts'
+import { ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE } from './names.ts'
 
 export function createEnterPlanModeTool(annotate: (event: { type: 'plan/mode'; active: boolean }) => Promise<void>): Tool {
   return {
     name: ENTER_PLAN_MODE,
     readOnly: true,
     capability: 'plan', // 装配 plan 行为指引（PLAN_PROMPT，spec/plan-mode.md 主动引导）
-    description: '进入计划模式：此后只做只读探索（read/grep/glob/lsp）——除计划文件外不写文件、不改代码；先制定计划（增量写进计划文件）。信息够支撑计划（通常几轮）就用 exit_plan_mode 提交——不要为完备无限探索，超轮数上限会被停掉且拿不到计划。',
+    description: `进入计划模式：此后只做只读探索（${READ_FILE}/${GREP}/${GLOB}/${LSP}）——除计划文件外不写文件、不改代码；先制定计划（增量写进计划文件）。信息够支撑计划（通常几轮）就用 ${EXIT_PLAN_MODE} 提交——不要为完备无限探索，超轮数上限会被停掉且拿不到计划。`,
     parameters: { type: 'object', properties: {} },
     async run() {
       await annotate({ type: 'plan/mode', active: true })
-      return { kind: 'success', output: '已进入计划模式（只读探索，制定计划后 exit_plan_mode 提交）' }
+      return { kind: 'success', output: `已进入计划模式（只读探索，制定计划后 ${EXIT_PLAN_MODE} 提交）` }
     },
   }
 }

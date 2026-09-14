@@ -19,6 +19,7 @@ import type { Step, StepOutcome } from '../scheduler.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { SessionEvent } from '../../event/schema.ts'
 import { BUDGET_GUARD_STEP_ID } from '../../../agent/budget.ts'
+import { EXIT_PLAN_MODE } from '../../../agent/tools/names.ts'
 
 export const PLAN_GUARD_STEP_ID = 'plan-guard'
 
@@ -51,7 +52,7 @@ export interface PlanStop {
 
 /** 终止说明（写进返回文本，与 budget/denial/repeat 的既有形态一致）。 */
 export function describePlanStop(stop: PlanStop): string {
-  return `⛔ 计划模式探索未收敛：已连续 ${stop.turns} 轮只读探索但始终没有用 exit_plan_mode 提交计划`
+  return `⛔ 计划模式探索未收敛：已连续 ${stop.turns} 轮只读探索但始终没有用 ${EXIT_PLAN_MODE} 提交计划`
     + `（上限 ${stop.maxTurns} 轮）——本次执行已停止，**没有产出计划**。`
     + '请把需求收窄后再试，或直接进入实现（跳过计划阶段）。'
 }
@@ -77,8 +78,8 @@ export function planTurnsSinceEnter(events: readonly SessionEvent[], planActive:
 
 /** 提醒文案（点名 exit_plan_mode 与轮数，给模型可执行的动作）。 */
 export function planNudgeText(turns: number, maxTurns: number): string {
-  return `你在计划模式已连续 ${turns} 轮只读探索，但还没有用 exit_plan_mode 提交计划。`
-    + `请立刻收敛：现在就用 exit_plan_mode 提交计划（要做什么 / 改哪些文件 / 分几步 / 怎么验证），`
+  return `你在计划模式已连续 ${turns} 轮只读探索，但还没有用 ${EXIT_PLAN_MODE} 提交计划。`
+    + `请立刻收敛：现在就用 ${EXIT_PLAN_MODE} 提交计划（要做什么 / 改哪些文件 / 分几步 / 怎么验证），`
     + `不要再继续无边界探索（再有 ${Math.max(0, maxTurns - turns)} 轮仍未提交，本次执行会被停止且拿不到计划）。`
 }
 
@@ -139,7 +140,7 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
             seq: log.snapshot().length + 1,
             ts: new Date().toISOString(),
             type: 'message/user',
-            content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划并用 exit_plan_mode 提交。`
+            content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划并用 ${EXIT_PLAN_MODE} 提交。`
               + `\n计划要求：每一步带 \`路径:行号\` 锚点（基于你真读过的内容；核不到的写「未核实」+ 原因，别编）。`
               + `\n提交前自检：① 入口/注册点在哪 ② flag/env 在哪定义与读取 ③ 受影响调用方有哪些 ④ 测试在哪个文件 ⑤ 本次**未核实**的是哪部分。`,
           })

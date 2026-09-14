@@ -36,6 +36,7 @@ import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
 import { countDenials, denialLoopActive, type DenialCounts } from '../../../agent/denial.ts'
+import { DECLARE_UNVERIFIABLE, VERIFY_WORK } from '../../../agent/tools/names.ts'
 
 /** 该 step 的 id（runner 装配 + request step 的文本出口都指向它）。 */
 export const COMPLETION_GUARD_STEP_ID = 'completion-guard'
@@ -411,13 +412,13 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
     parts.push('改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build）')
   }
   if (conditions.independentMissing) {
-    parts.push('改过文件但没有**独立验证**（verify_work 的 verified 结论）——自验证只到命令模式匹配层面（请用 verify_work 起独立验证者对关键主张复检）')
+    parts.push(`改过文件但没有**独立验证**（${VERIFY_WORK} 的 verified 结论）——自验证只到命令模式匹配层面（请用 ${VERIFY_WORK} 起独立验证者对关键主张复检）`)
   }
   if (conditions.denialLoop) {
     parts.push(`本轮被拒绝 ${conditions.denial.total} 次（尾部连续 ${conditions.denial.consecutive} 次）→ 判定为**拒绝回环**而停止；最近一次拒绝：${conditions.denial.lastReason ?? '未记录'}`)
   }
   if (conditions.unverifiedClaimed) {
-    parts.push('交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证，也没有登记结构化豁免（要么去跑一次；确实跑不了就用 declare_unverifiable 写明是什么/分类/具体原因/试过什么——只在正文里含糊说一句不算）')
+    parts.push(`交付文本自述「未验证/未实测」而本轮没跑过任何成功通过的验证，也没有登记结构化豁免（要么去跑一次；确实跑不了就用 ${DECLARE_UNVERIFIABLE} 写明是什么/分类/具体原因/试过什么——只在正文里含糊说一句不算）`)
   }
   return `（本轮结束时完成未被确认：${parts.join('；')}）`
 }
@@ -545,10 +546,10 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   if (conditions.unverifiedClaimed) parts.push('你的回复自述了「未验证/未实测」，而本轮**一次成功通过的验证都没跑过**')
   const actions: string[] = []
   if (conditions.independentMissing) {
-    actions.push('用 verify_work 起独立验证者对关键主张做对抗性复检（独立会话、只读+shell、任务是证伪）')
+    actions.push(`用 ${VERIFY_WORK} 起独立验证者对关键主张做对抗性复检（独立会话、只读+shell、任务是证伪）`)
   }
   if (conditions.verificationMissing || conditions.unverifiedClaimed) {
-    actions.push('先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 declare_unverifiable 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**')
+    actions.push(`先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 ${DECLARE_UNVERIFIABLE} 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**`)
   }
   if (conditions.goalActive || conditions.declarationMissing) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`

@@ -103,11 +103,11 @@ export function createTaskListTool(sources: TaskListSources): Tool {
         const rows = collectTaskRows(sources, (s) => s !== 'running')
         if (rows.length === 0) return { kind: 'success', output: '(当前没有异步任务)' }
         const lines = rows.map((r) => `[${r.kind}:${r.id}] ${TASK_STATUS_LABEL[r.status as keyof typeof TASK_STATUS_LABEL]}${r.summary === '' ? '' : ` · ${r.summary}`}`)
-        return { kind: 'success', output: `${lines.join('\n')}\n\n（细看：task_list task=<kind>:<id>）` }
+        return { kind: 'success', output: `${lines.join('\n')}\n\n（细看：${TASK_LIST} task=<kind>:<id>）` }
       }
       const sep = raw.indexOf(':')
       if (sep <= 0) {
-        return { kind: 'error', message: `task_list: task 需形如 <kind>:<id>（bash:task-1 / subagent:agent-2 / member:reviewer），收到 "${raw}"` }
+        return { kind: 'error', message: `${TASK_LIST}: task 需形如 <kind>:<id>（bash:task-1 / subagent:agent-2 / member:reviewer），收到 "${raw}"` }
       }
       return { kind: 'success', output: detailOf(sources, raw.slice(0, sep), raw.slice(sep + 1)) }
     },

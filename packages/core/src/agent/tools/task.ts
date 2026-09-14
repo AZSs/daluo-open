@@ -5,7 +5,7 @@
  */
 import type { Tool } from '../tool.ts'
 import { backgroundRegistry, BACKGROUND_MAX_BUFFER_CHARS, type BackgroundTask } from '../background.ts'
-import { TASK_STOP } from './names.ts'
+import { TASK_LIST, TASK_STOP } from './names.ts'
 import { FROM_BACKGROUND, statusLabel } from '../task-status.ts'
 
 /** 渲染任务状态 + 输出（`task_list` 的 bash 明细用它）。 */
@@ -19,7 +19,7 @@ export function renderTask(task: BackgroundTask): string {
 export const taskStopTool: Tool = {
   name: TASK_STOP,
   readOnly: false,
-  description: '停止后台任务（bash run_in_background 启动的任务）。停止后 task_list 显示「已停止」。',
+  description: `停止后台任务（bash run_in_background 启动的任务）。停止后 ${TASK_LIST} 显示「已停止」。`,
   parameters: {
     type: 'object',
     properties: {

@@ -194,3 +194,41 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 **Testing 判据**：`agent/task-list.test.ts` 10 例（三类同列且状态用统一词表 / 运行中在前 / 摘要 /
 明细按 kind 分派 / ★成员被中断不得显示「已完成」/ 不存在的 id 给提示 / 缺 kind 前缀与未知 kind 给可行动错误）。
 **变异验证**：①列表漏掉成员来源 → 2 条红；②成员明细回退成「已完成」兜底（旧 bug 形态）→ 1 条红。
+
+## 演进：**工具名不许硬编码**（2026-09-14，用户裁定 + 结构门落地）
+
+**规则**：源码里引用工具名一律走 `agent/tools/names.ts` 的常量，**不得写字面量**
+（该文件开头本就写着「消费方（policy / tool-dispatch / request-step / runner 装配）不再手写字面量——
+谁硬编码 `'read_file'` 谁就在 toolName 变更时悄悄失效」；实际长期无人守，本次裁定为硬约束）。
+
+**为什么这次动全仓**：起因是新加的「计划已提交 → 实现指令」文案里硬编码了 `write_file`/`edit`/`verify_work`
+（用户指出「不允许硬编码」）。顺手一查，全仓有 **97 处**（12 处「按名比较」逻辑 + 85 处字符串文案），
+其中 `guardian.ts` 的 `toolName === 'edit' || ...` 是最危险的一类：工具改名后**静默失效**（高风险工具不再被审查）。
+
+**判据（`test/agent/tools/tool-names.test.ts` 结构门）**：
+
+1. **工具名位置**（任何工具名）不得出现字面量：`toolName ===/!==`、`available(...)`、`tools.get(...)`、`.name ===/!==`。
+2. **无歧义工具名**不得作为字符串字面量出现（跳过 import/export 说明符与注释）。
+
+**判据 2 为什么只覆盖「无歧义」子集（诚实标注）**：`bash`（也是 shell 路径 / `TaskKind`）、`edit`（也是
+fileAccess op / team action）、`grep`/`glob`（也是命令行与 rg flag）、`goal`/`subagent`/`workflow`/`skill`
+（也是 capability 值与事件类型前缀）、`lsp`（也是协议名）——字面量闸对这些**必然误报**，故只对
+`read_file`/`write_file`/`multiedit`/`verify_work`/`declare_unverifiable`/`session_search`/`web_fetch`/
+`ask_user_question`/`task_list`/`task_stop`/`remember`/`recall`/`enter_plan_mode`/`exit_plan_mode`/
+`subagent_stop`/`subagent_send`/`todo_write`/`escalate` 生效；歧义名的**位置**仍由判据 1 覆盖，
+歧义名在散文里的引用本次**手工统一**（`plan.ts`/`system-prompt.ts`/`request-step.ts`/`multiedit.ts`），
+但闸管不住——记档为已知边界。**注释不在射程内**（注释无法用常量；它们是文档）。
+
+**同一闸里另加一条渲染断言**：渲染后的 system prompt / 工具选择指引里不得残留 `${...}`——
+守住「改了常量但漏了插值、模型看到字面 `${BASH}`」这一失败模式（codemod 的典型翻车点）。
+
+**落地规模**：29 个文件、约 130 处引用改为常量（含工具错误文案前缀、工具描述、面向模型的指引文案）。
+
+**闸必红过（含退出码，全 1）**：
+① `guardian.ts` 重引入 `toolName === 'edit'` → 结构门红（`[位置] edit`）；
+② 把一处插值写回单引号（渲染出 `${BASH}`）→ 渲染断言红（`渲染后残留插值：${BASH}`）。
+
+**顺带修掉闸自身的三个 bug（都是「闸写错了会静默放过」的同类）**：① 首版未跳注释，本仓注释大量用反引号
+（`` `enter_plan_mode` ``）被当成模板串起始 → 误报 113 处；② 未处理**正则字面量**（`const DYNAMIC = /[$`]/`
+里的反引号）→ 状态污染；③ 判据 1 拿「字面量内容」去匹配位置模式 → 永远匹配不上（等于该判据不存在）。
+三处都靠「先让闸把违规清单打出来，再人工核对」发现。

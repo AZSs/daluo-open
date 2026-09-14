@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Tool } from '../tool.ts'
-import { WRITE_FILE } from './names.ts'
+import { READ_FILE, WRITE_FILE } from './names.ts'
 
 export const writeFileTool: Tool = {
   name: WRITE_FILE,
@@ -13,7 +13,7 @@ export const writeFileTool: Tool = {
   // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。
   timeoutMs: 30_000,
   description:
-    '写入内容到指定路径（自动创建父目录）。path 用绝对路径。覆盖已存在文件前须先用 read_file 查看过该文件（dispatch 强制，防覆盖未知内容）；新建文件可直接写。',
+    `写入内容到指定路径（自动创建父目录）。path 用绝对路径。覆盖已存在文件前须先用 ${READ_FILE} 查看过该文件（dispatch 强制，防覆盖未知内容）；新建文件可直接写。`,
   parameters: {
     type: 'object',
     properties: {

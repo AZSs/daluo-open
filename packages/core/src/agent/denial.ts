@@ -10,6 +10,7 @@
  * 这里用同一个常量去识别——两处各写一份字面量，改一处就会静默失联（本仓禁止这类漂移）。
  */
 import type { SessionEvent } from '../session/event/schema.ts'
+import { DECLARE_UNVERIFIABLE } from './tools/names.ts'
 
 /** deny 结果的渲染前缀（dispatch 写、这里读；唯一来源）。 */
 export const POLICY_DENY_PREFIX = '权限拒绝：'
@@ -80,7 +81,7 @@ export function denialNudgeText(counts: DenialCounts): string {
   const reason = counts.lastReason === undefined ? '' : `，最近一次：${counts.lastReason}`
   return `你已经被连续拒绝了 ${counts.consecutive} 次（本轮累计 ${counts.total} 次）${reason}。`
     + '停下来说明卡点，或换一条**不被拒绝**的路径——换着参数反复撞同一类拒绝不会成功；'
-    + '确实需要越界操作就把它作为受阻原因报给用户（或登记 declare_unverifiable）。'
+    + `确实需要越界操作就把它作为受阻原因报给用户（或登记 ${DECLARE_UNVERIFIABLE}）。`
 }
 
 /** 是否已构成「拒绝回环」（连续或累计越限）。 */

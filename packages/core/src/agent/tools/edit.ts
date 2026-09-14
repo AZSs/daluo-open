@@ -5,7 +5,7 @@
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
-import { EDIT } from './names.ts'
+import { EDIT, READ_FILE } from './names.ts'
 import { applyEdits } from './edit-core.ts'
 
 export const editTool: Tool = {
@@ -17,7 +17,7 @@ export const editTool: Tool = {
   // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。
   timeoutMs: 30_000,
   description:
-    '替换文件中的精确文本（old_string → new_string）。path 用绝对路径；修改前须先 read_file 过该文件；old_string 须唯一（含足够上下文），除非 replace_all。',
+    `替换文件中的精确文本（old_string → new_string）。path 用绝对路径；修改前须先 ${READ_FILE} 过该文件；old_string 须唯一（含足够上下文），除非 replace_all。`,
   parameters: {
     type: 'object',
     properties: {

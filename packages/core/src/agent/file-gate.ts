@@ -5,6 +5,7 @@
  * 纯逻辑 + fs.stat（mtime），可单测。真「语义层」在工具内（去重 stub 内容、错误文案），门决定放行/拒/去重。
  */
 import { stat } from 'node:fs/promises'
+import { READ_FILE } from './tools/names.ts'
 
 /** 一次 read 的窗口（offset 1 基行 / limit 行数；整读两者皆缺省）。 */
 export interface ReadSlice {
@@ -24,7 +25,7 @@ export type FileState = Map<string, FileStamp>
 
 /** read 去重 stub（对齐上游 FILE_UNCHANGED_STUB 语义：同窗口 + 文件未变 → 引用上文，不重读）。 */
 export const FILE_UNCHANGED_STUB =
-  '内容与上次 read_file 一致（同一 offset/limit 且文件未被修改）——直接引用上文结果即可，无需重读。'
+  `内容与上次 ${READ_FILE} 一致（同一 offset/limit 且文件未被修改）——直接引用上文结果即可，无需重读。`
 
 /** 读文件 mtime（ENOENT → null；其它错误上抛 fail loud）。 */
 export async function statMtimeMs(path: string): Promise<number | null> {
@@ -100,12 +101,12 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
   if (opts.op === 'write' && cur === null) return { action: 'run' } // 新文件，无需先 read
   if (!opts.readSet.has(opts.path)) {
     const label = opts.op === 'edit' ? 'edit' : '覆盖已存在文件'
-    return { action: 'deny', message: `${label} 需先 read_file：${opts.path}` }
+    return { action: 'deny', message: `${label} 需先 ${READ_FILE}：${opts.path}` }
   }
   const stamp = opts.state.get(opts.path)
   // 读后被改（外部或我方另一路径写）：mtime 新于记录 → 拒重读（防基于陈旧内容覆盖/替换）
   if (stamp && cur !== null && cur > stamp.mtimeMs) {
-    return { action: 'deny', message: `文件已变化（读后 mtime 更新），请先重新 read_file 再操作：${opts.path}` }
+    return { action: 'deny', message: `文件已变化（读后 mtime 更新），请先重新 ${READ_FILE} 再操作：${opts.path}` }
   }
   return { action: 'run' }
 }

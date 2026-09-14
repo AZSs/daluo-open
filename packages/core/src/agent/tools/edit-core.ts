@@ -1,3 +1,4 @@
+import { READ_FILE } from './names.ts'
 /**
  * 编辑核心纯函数（spec/multiedit.md）：edit 与 multiedit 共享的精确替换引擎。
  * applyEdits(content, edits) 对一段文本顺序应用多处精确替换——不感知文件/read-first 门（门在 dispatch 层）。
@@ -26,7 +27,7 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
     }
     const count = text.split(op.old_string).length - 1
     if (count === 0) {
-      return { ok: false, message: 'old_string not found（文件可能已变，先 read_file）' }
+      return { ok: false, message: `old_string not found（文件可能已变，先 ${READ_FILE}）` }
     }
     if (count > 1 && !op.replace_all) {
       return { ok: false, message: `old_string 出现 ${count} 次（ambiguous）——用 replace_all 或加更多上下文` }
