@@ -53,7 +53,7 @@
   - **闸必红过（含退出码）**：①`MAX_STEPS` 改回 1000 → ★产品缺省用例红，`Scheduler: 超过 1000 步仍未结束`，**退出码 1**；②熔断阈值 12→100000（牙齿失效）→ ★事故回归用例红，`超过 5000 步…`，**退出码 1**；③`chatLoop` 去掉 env 缺省预算 → ★入口用例红，**退出码 1**；④新增 5 个策展导出 → api-surface 快照门红（`+新增：DEFAULT_SESSION_BUDGET…` 5 处），**退出码 1**，`npm run api:surface` 后转绿
   - **交互修正**：`denial-loop-e2e.test.ts`「从不停手」用例原用**同参数**固定命令（会被新熔断在 12 次先停、reason 变 `repeat-loop`）→ 改为**变参** LLM（`/tmp/d1 → /tmp/d2 …`），回到 spec/policy.md 动机段的形态；两条闸分工写进 spec/policy.md
   - `npm run check` 全绿：**1516 passed / 7 skipped（平台门）**，typecheck 0 错
-- [x] **guard 横向实读 + 补三处保护缺口**（2026-09-14，跨 5 个项目实读后按证据落地）
+- [x] **guard 横向实读 + 补三处保护缺口**（2026-09-14，跨 5 个项目实读后按证据落地）— commit `e3430eb`
   - **实读记档**：`spec/compat-guards.md`——5 个只读子代理分仓审计 claudecode/codex/dsh/sirius+sirius-base/Tianshu，「机制 → 文件:行号 + 常量原文 + 默认开关」；本人再逐条复核 20 条吃重论断（复核清单见该文件 §1 末）
   - **结论**：打转熔断/轮次缺省/流式看门狗三项 daluo **已不落后**（claudecode 对重复工具调用**根本无检测**、dsh/sirius-base 纯 advisory、codex 主循环注释明写不担心死循环；claudecode 主循环 `maxTurns` 无缺省、其流看门狗受 env 门控默认关）；真差距是**检测面窄** + `timeoutMs`/批并发两处**死字段**
   - **① class 类指纹 + goal 放宽**（`spec/repeat-reminder.md` 决策 9；形态取自 Tianshu `agent/trace-store.ts:358-372`）：exact 档（12，不变）+ class 档（`classOf`：shell 取命令 program → `bash:rm`，其余取工具名）提醒 12 / 熔断 16；**活跃目标**下 class 放宽到 24（长自主任务里同类操作更正当），**exact 不放宽**（完全相同参数连调 12 次无论有无目标都没新信息）。按 Tianshu 源码注释的约束（class 更粗故阈值必须更高）取值，比其 class `blockConsec` 9–10 略松
