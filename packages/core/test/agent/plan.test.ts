@@ -329,7 +329,9 @@ describe('plan 模式 bash：只读档 + 逃逸门', () => {
     sandboxAvailable: boolean,
     opts: { forbiddenCommands?: string[]; enableBashSandbox?: boolean } = {},
   ): Promise<{ kind: string; sandbox?: { workspace?: string; readOnly?: boolean }; reason?: string }> {
-    const { setSandboxProbe } = await import('../../src/agent/tools/sandbox.ts')
+    const { setSandboxProbe, setSandboxChains } = await import('../../src/agent/tools/sandbox.ts')
+    // 链也必须注入：win32 是空链，而链为空时探针无关（只注入探针在 Windows 上等于没注入）
+    setSandboxChains(sandboxAvailable ? { [process.platform]: ['seatbelt'] } : undefined)
     setSandboxProbe(() => sandboxAvailable)
     try {
       const dir = await tempDir()
@@ -342,8 +344,9 @@ describe('plan 模式 bash：只读档 + 逃逸门', () => {
       const input = (out.input ?? {}) as { sandbox?: { workspace?: string; readOnly?: boolean } }
       return { kind: out.kind, ...(out.reason ? { reason: out.reason } : {}), ...(input.sandbox ? { sandbox: input.sandbox } : {}) }
     } finally {
-      const { setSandboxProbe } = await import('../../src/agent/tools/sandbox.ts')
+      const { setSandboxProbe, setSandboxChains } = await import('../../src/agent/tools/sandbox.ts')
       setSandboxProbe(undefined)
+      setSandboxChains(undefined)
     }
   }
 

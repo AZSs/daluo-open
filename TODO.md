@@ -1,4 +1,19 @@
 # 大罗 TODO
+## 回绿修复（2026-09-13 夜，拉取远端 43 个提交后）
+
+远端 tip 本地与 CI 皆红（远端最近 8 个提交全 failure）。三组 7 条失败，逐条定位后修好，**未削弱任何断言**：
+
+1. **结构门 `tool-names.test.ts` 在 Windows 上恒红（两处同类坑）**：①`walk()` 用 `!p.includes('/test/')` 排除测试目录——Windows 路径是反斜杠，`'/test/'` **永远匹配不上** → 测试文件被一并扫描（246 处命中里绝大多数是测试）；②跳过定义文件用 `rel.endsWith('agent/tools/names.ts')`——`relative()` 在 Windows 给反斜杠，同样匹配不上（18 处命中全在 `names.ts` 自己）。
+   **修**：按**目录名**排除（`e.name === 'test'`）+ `rel` 归一化。**变异验证**：去掉 `rel` 归一化 → 门转红。
+   教训（当日第 4 次同类坑）：**路径比较必须平台无关**——要么按目录名、要么归一化分隔符，别写死 `'/'`。
+2. **plan 只读沙箱那 5 条**：测试用「注入假后端」跨平台验「有后端」行为，但**只注入探针在 Windows 上等于没注入**——`win32` 是**空链**，而 `selectSandboxBackend` 在链为空时根本不问探针（这是我加的探针化设计的缺口）。
+   **修**：补**测试专用的链注入接缝** `setSandboxChains()`，测试同时注入链与探针 → 4 条立刻转绿（不跳过他们的测试）。另 1 条「动态块带实时预算」的真因是**路径形态**：断言用 `/\.daluo\/plans\//`，而 `join()` 在 Windows 给反斜杠 → 按本仓既有约定（agent 面路径一律 POSIX，grep-glob 已有此注释）**改实现侧**归一化 → 绿。
+3. **seatbelt `fail closed` 集成用例缺平台门**：它要走真 `sandbox-exec`（SBPL profile 生成/拒绝），非 darwin 上根本没 profile 这回事 → 必红。**修**：`it.skipIf(!isDarwin())` + 注释说明为何**不能**靠假后端跨平台通过（那样红的原因会变成「sandbox-exec 不存在」，在去掉路径校验的变异下也照样绿——该文件自己的注释就警告过这条）。纯函数侧 fail-loud 已由前一条跨平台覆盖。
+
+**结果**：`npm run check` 1618 passed / 18 skipped（135 文件通过 / 1 跳过），较拉取后的 7 条红全部转绿。
+
+---
+
 
 > 规则（CLAUDE.md）：每完成一项立即勾选 + 对应 commit hash；test 全绿 + `tsc --noEmit` 0 错才允许勾选。
 

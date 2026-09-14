@@ -196,8 +196,10 @@ if (log.state.planMode) {
           const planTurns = planTurnsSinceEnter(log.snapshot(), true)
           // 计划文件（spec/plan-mode.md 演进节）：plan 模式下**唯一**可写对象——上游的收敛机制。
           // 路径由装配方给的 cwd 推导；拿不到 cwd 就不提（不给模型指不存在的路径）。
+          // agent 面路径统一 POSIX 形态（与 grep-glob/read_file 的既有约定一致）：
+          // `join()` 在 Windows 给反斜杠，模型看到的路径会与其它工具的回显不一致
           const planFile = ctx.workspace?.cwd
-            ? join(ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`)
+            ? join(ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`).replaceAll('\\', '/')
             : undefined
           parts.push({
             kind: 'plan-mode',
