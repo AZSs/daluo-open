@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— `spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
+- [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— commit `087b8b5`；`spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
   - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
   - **解析收敛为单一函数** `parseUsage`（`llm/client.ts`）：非流式与流式**同一来源**——此前两处各写一份映射，加字段必漏一处
   - **流式实测**：不带 `stream_options.include_usage` 也回 usage → **不主动加** `stream_options`（无据改动请求形态）；OpenAI 官方端点流式下需要它，若换 provider 后没账，`daluo usage` 会显示「N 轮无 usage 记录」（`requests`/`withUsage` 分开报正是为此）——届时按现场证据再加
