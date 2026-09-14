@@ -64,6 +64,15 @@
   - 测试 +21：`repeat-guard.test.ts` 15（class 单测/分档/goal 放宽/两档同到报 exact/零误伤/变参 E2E）+ `repeat-reminder.test.ts` 6（`classOf`/类链独立/class 提醒/非法配置）+ `tool-dispatch-limits.test.ts` 8（超时 3 + 有界并发保序 5）
   - **闸必红过（含退出码）**：①class 档失效（`classStopAt` → `MAX_SAFE_INTEGER`）→ 3 条红，**退出码 1**；②超时失效（`runToolWithDeadline` 直通）→ ★FIFO 用例红并在 **5000ms 测试超时**，**退出码 1**；③上限放大到 100 → ★并发峰值用例红（`expected 100 to be 10`），**退出码 1**（**首版该用例自指被测常量，改常量时用例跟着松、变异不变红——已改为字面量断言 + 另钉常量值**）
   - `npm run check` 全绿：**1537 passed / 7 skipped**，typecheck 0 错
+  - **真跑验收（2026-09-14）**：①`npm run test:smoke` **9/9 通过**（真 LLM，44.7s，含 `textloop-notrigger` 真模型多步修 bug 零假纠正）②真 CLI 端到端：`.scratch/guard-check/` 造 bug（`add` 写成减法）→ `daluo run` 真修 + 真跑 `node test.mjs` + 独立验证子代理 verify_work → **exit 0**；会话日志核对：15 轮 / 14 次 tool/result（含「一批 2 调用」→ 有界并发路径被走到）、**`repeat-reminder` 注入 0 次（class 档零误报）**、无超时、无拒绝 ③**per-tool 超时真路径复核**：真 `read_file` 读真 FIFO → **30022ms 返回 error result**（此前永久挂住），但由此暴露新边界 → 见下一条
+- [x] **特殊文件快速拒（验证中发现的新边界）** — commit PENDING；`spec/tools.md`「必须是普通文件」
+  - **怎么发现的**：跑上面的 FIFO 真路径校验时，探针进程**不显式 `process.exit` 就永不退出**——超时解决了「拖死主循环」，没解决「拖住进程退出」（悬空的 fs 读攥着事件循环；我原先只在 spec 里写了「杀不掉它」，没料到这一层）
+  - **另外**：只靠超时兜底要等满 30s 才报错，而这类错本可立刻判定 + 文案更可行动
+  - **做法**：文件门（`agent/file-gate.ts`，read/write/edit 共用的确定性阶段）对**已存在**路径要求 `stat().isFile()`，否则 deny 并点名「不是普通文件（目录 / FIFO / 设备等特殊文件不可读写——读取会永久阻塞）」；新文件（不存在）不受影响（write 仍可直接创建）
+  - **探针（本人实跑）**：读 FIFO（无写端）4s 未返回；**写 FIFO（无读端）3s 未返回**——两侧都阻塞，故三态都拒
+  - 测试 +6（`file-gate.test.ts` 5：FIFO 读/写/目录/新文件/零回归，win32 跳过；`tool-dispatch-limits.test.ts` 1：**真 read_file + 真 FIFO → 秒级 error**）
+  - **闸必红过**：去掉 `!isFile` 判据 → 3 条红（`expected 'run' to be 'deny'`），**退出码 1**
+  - `npm run check` 全绿：**1543 passed / 7 skipped**
 
 ### 产品
 - [x] 产品 v1 范围与迭代路线 — `spec/product-v1.md`，commit `3db3035`

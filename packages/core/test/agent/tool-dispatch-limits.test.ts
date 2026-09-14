@@ -9,6 +9,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { ToolRegistry } from '../../src/agent/tool-registry.ts'
 import { executeCall, mapWithConcurrency, DEFAULT_MAX_PARALLEL_TOOLS } from '../../src/agent/tool-dispatch.ts'
+import { readFileTool } from '../../src/agent/tools/index.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 
 /**
@@ -37,6 +38,27 @@ function registryOf(...tools: Tool[]): ToolRegistry {
   for (const t of tools) r.register(t)
   return r
 }
+
+describe.skipIf(process.platform === 'win32')('★ 真工具 + 真 FIFO：文件门快速拒（不挂住、不靠超时兜底）', () => {
+  it('read_file 读到 FIFO → 秒级 error result（此前永久挂住整轮；加了超时后也要等 30s 才报错）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-fifo-'))
+    dirs.push(dir)
+    const fifo = join(dir, 'pipe1')
+    const { execFile } = await import('node:child_process')
+    await new Promise<void>((resolve, reject) => {
+      execFile('mkfifo', [fifo], (err) => (err ? reject(err) : resolve()))
+    })
+    const decision = new Context()
+    const t0 = Date.now()
+    const out = await executeCall(
+      decision, registryOf(readFileTool), { toolCallId: 'c1', toolName: 'read_file', input: { path: fifo } },
+      new Set(), new Map(),
+    )
+    const elapsed = Date.now() - t0
+    expect(JSON.stringify(out.output)).toMatch(/普通文件/)
+    expect(elapsed).toBeLessThan(2000) // 秒级拒绝（不是 30s 超时，更不是永久挂住）
+  }, 30_000)
+})
 
 describe('per-tool 超时（executeCall 的 dispatch 级 deadline）', () => {
   it('★ 声明 timeoutMs 的工具不返回（模拟 FIFO 阻塞）→ 到点返回 error result，不挂住 run', async () => {

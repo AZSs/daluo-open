@@ -50,6 +50,14 @@ export type ToolOutcome =
   **read 去重**（同 offset/limit + 文件未变 + 非 dirty → 返回「内容未变」stub 引用上文，对齐上游 file_unchanged）；
   **write_file 覆盖已存在文件须先 read_file**（新文件直接写）；**edit/write 防陈旧**（读后 mtime 变 → 拒，对齐上游 code3/7）。
   我方 write/edit 成功更新 stamp + dirty（去重失效、链式 edit 可续）。工具 run 不再自判 read-first（门在 dispatch）。
+- **「必须是普通文件」判据（2026-09-14 加，有实测复现）**：门里对**已存在**的路径要求 `stat().isFile()`，
+  目录 / **FIFO** / 设备等特殊文件一律 `deny`（read/write/edit 三态都拒）。
+  **为什么**：`fs/promises` 的 read/write **不认 AbortSignal**，对 FIFO 这类特殊文件会**永久阻塞**——
+  读（无写端）与写（无读端）都实测阻塞，`readFile`/`writeFile` 3–4s 探针均未返回（`spec/compat-guards.md` §3）。
+  在 `Tool.timeoutMs`（dispatch 级截止）就位后，阻塞不会拖死**主循环**，但仍有两处代价：
+  ①要等满 30s 才报错（用户等一个本可立刻判定的错）；②那次悬空读**拖住进程退出**
+  （真跑实测：探针脚本不显式 `process.exit` 就永不退出）——故在门前**快速拒绝**，超时只作未知形态的兜底。
+  新文件（不存在）不受影响：write 仍可直接创建。
 - **结果预算声明（演进，spec/result-budget.md）**：`Tool` 增可选 `maxResultSizeChars`（字符）——dispatch 层统一字符预算（A 级单结果 + B 级每批聚合），超限额落盘 `tool-results/` + persisted-output stub（模型可 read 续读完整）；缺省 50k、声明更小取 min、**Infinity = 永不落盘**（read，自身语义护栏限尺寸）。执行旋钮，不喂 LLM。工具不再各自截断（bash capOutput 贴片已移除）。
 - 三工具实现同放 `core/src/agent/tools/`，同仓同版。
 
