@@ -129,7 +129,7 @@
   - **enforcement 未变**（仍 `partial`）：修的是**功能错误**（该放行的没放行），不是放松安全边界；区外写逐条断言仍被拒
   - **闸必红过（退出码 1）**：顺序退回「allow 前置」→ 单测 + 真跑回归共 **2 例红**（`expected 28 to be greater than 78`；`expected 1 to be +0`）
 
-- [x] **复查发现：沙箱 profile 注入（workspace 路径未转义）+ 4 处自纠** — commit `<H4>`；`spec/sandbox.md` 演进节
+- [x] **复查发现：沙箱 profile 注入（workspace 路径未转义）+ 4 处自纠** — commit `6db43b1`；`spec/sandbox.md` 演进节
   - **漏洞（既有，在被本轮改动的函数里）**：`buildSandboxProfile` 把 `workspace` 直接插值进 SBPL 字符串。路径带 `"))` + 换行 + 完整规则即可注入——**实测**：生成的 profile 被 sandbox-exec 正常接受（exit 0）且注入的 allow 真生效（`touch canary.txt` 成功），可推翻写黑名单（如注入 `(allow file-write* (subpath "/etc"))`）
   - **修法**：`assertSafeWorkspace` fail loud（含 `"` / `\` / 控制字符即 throw）+ **fail closed 已验证**（bashTool 报错且命令不执行，不是回落裸跑）；正常路径（空格/中文/点）不误伤。仅 seatbelt 可写档受影响（只读档无 workspace 规则、bwrap 走 argv 天然免疫）
   - **闸必红过（退出码 1）**：去掉 `assertSafeWorkspace` → 2 例红，其中 fail-closed 那条红在 `expected 'success' to be 'error'`（= 确认无校验时命令真跑了）
