@@ -102,6 +102,11 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 - **不做「窗口峰值连续」**（原建议）：那是为「只在门口看」打的补丁；检查挪进循环后
   **live 连续**就是准确信号，峰值反而会把「早先撞过 3 次、之后恢复正常」的会话误报。
 - **阈值可配**（`denialLimits: {maxConsecutive, maxTotal}`），缺省与参照一致。
+- **与 `repeat-guard` 的分工（2026-09-14 补）**：被拒的调用同样进重复链（观测在结果之前，不看成败）。
+  故「**同参数**反复撞同一个拒绝」由 `repeat-guard` 在 **12** 次止停（`stopReason: 'repeat-loop'`，
+  早于累计 20）；「**换参数**撞同一类拒绝」（本节的动机形态 `/tmp/a → /b → /c`）才是 `denial-loop` 的射程。
+  E2E 已按此划界：`denial-loop-e2e.test.ts` 的「从不停手」用例用**变参** LLM 构造（同参数形态归
+  `repeat-guard.test.ts`）——两条闸各管一种打转，不互相顶替（spec/repeat-reminder.md 决策 8）。
 
 **Testing 判据**：`agent/denial.test.ts`（11 例：结构判据不靠文案猜、尾部连续、阈值、行为级耦合三条拒绝路径）；
 `session/scheduler/denial-guard.test.ts`（7 例：未到档位零打扰 / 连续跨档提醒 / 同档不重复 / 归零重计 / 累计中止 / 两个阈值可配）；

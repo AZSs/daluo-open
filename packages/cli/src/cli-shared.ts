@@ -11,7 +11,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
-  assembleTools,
+  assembleTools, sessionBudgetFromEnv,
 } from '@daluo/core'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
@@ -22,7 +22,7 @@ import {
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
 import type {
-  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly,
+  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -127,6 +127,12 @@ export interface SessionSetup {
   confirm?: (question: string) => Promise<boolean>
   /** 技能注册表（spec/skill.md）：调用方传给 runner，由 runner 列候选 + 装配 skill 工具。 */
   skills: SkillRegistry
+  /**
+   * 运行预算（spec/budget.md「产品入口缺省」）：产品主会话缺省 `maxTurns: 200`
+   * （`DALUO_SESSION_MAX_TURNS` 可覆盖）。**每个 runner.run 都要带上它**——
+   * 不带的打转会话只能撞 Scheduler 步数护栏（抛异常，用户看不到原因）。
+   */
+  budget: RunBudget
 }
 
 /**
@@ -200,6 +206,9 @@ export async function setupSession(input: {
     sessionId: input.sessionId,
     ...(input.confirm ? { confirm: input.confirm } : {}),
     skills,
+    // 运行预算（spec/budget.md「产品入口缺省」）：三个 CLI 入口（run/chat/tui）同源取它，
+    // 不再各写一份「漏了就崩」的默认值。
+    budget: sessionBudgetFromEnv(env),
   }
 }
 

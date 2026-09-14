@@ -47,11 +47,45 @@ export interface BudgetState {
   stop?: BudgetStopReason
 }
 
+/** 轮次缺省上限（子代理/成员/产品主会话共用；对齐 claudecode 子代理缺省 200）。 */
+export const DEFAULT_MAX_TURNS = 200
+
 /**
  * 子代理缺省预算：`maxTurns: 200`——**直接对齐** claudecode `tools/AgentTool/forkSubagent.ts:65`
  * （其 fork 子代理的缺省值）。子代理与成员一样是完整 LLM 会话，同样需要上限。
  */
-export const DEFAULT_SUBAGENT_BUDGET: RunBudget = { maxTurns: 200 }
+export const DEFAULT_SUBAGENT_BUDGET: RunBudget = { maxTurns: DEFAULT_MAX_TURNS }
+
+/**
+ * 产品主会话缺省预算（spec/budget.md「产品入口缺省」）：**所有产品入口**
+ * （CLI run/chat/tui、HTTP server、MCP server）都套同一上限，缺省 200 轮。
+ *
+ * **为什么主会话也要缺省**（2026-09-14 实测）：产品入口此前一个都不传 budget（`run.ts:128`、
+ * `chat.ts:98`、`tui.ts:87,128`、`server.ts:185`、`mcp-agent.ts:107` 均无 `budget`），于是
+ * 一个打转的模型只能撞 `scheduler.MAX_STEPS` —— **抛异常**，产品直接 500/崩，用户看不到原因。
+ * 上限该由产品给缺省、装配方仍可覆盖（`RunInput.budget` 优先），这与「库缺省不设、
+ * 由嵌入方决定」并不冲突：**产品有产品语义，库没有**。
+ *
+ * **不是硬编码**：`DALUO_SESSION_MAX_TURNS` 可覆盖（长任务放宽 / 调试收紧）。
+ */
+export const DEFAULT_SESSION_BUDGET: RunBudget = { maxTurns: DEFAULT_MAX_TURNS }
+
+/** 覆盖主会话轮次上限的 env 键（spec/budget.md）。 */
+export const SESSION_MAX_TURNS_ENV = 'DALUO_SESSION_MAX_TURNS'
+
+/**
+ * 从 env 解析产品主会话预算：缺省 `DEFAULT_SESSION_BUDGET`；`DALUO_SESSION_MAX_TURNS` 覆盖。
+ * 非法值（非正整数）**fail loud**——静默兜底会让「我明明设了 500」变成查不出的悬案。
+ */
+export function sessionBudgetFromEnv(env: Record<string, string | undefined>): RunBudget {
+  const raw = env[SESSION_MAX_TURNS_ENV]
+  if (raw === undefined || raw === '') return { ...DEFAULT_SESSION_BUDGET }
+  const turns = Number(raw)
+  if (!Number.isInteger(turns) || turns < 1) {
+    throw new Error(`${SESSION_MAX_TURNS_ENV} 非法：'${raw}' —— 须为正整数（最多几次 LLM 请求）`)
+  }
+  return { maxTurns: turns }
+}
 
 /** 预算守门 step 的 id（tool-dispatch 回到它，而非直接回 request——分支是 step 不是 if）。 */
 export const BUDGET_GUARD_STEP_ID = 'budget-guard'

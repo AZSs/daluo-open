@@ -44,6 +44,15 @@
   - cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）经 before/tool 决策点
 - [x] 多轮会话续跑 / daluo chat — `spec/chat-continue.md`，commit `baa5890`（3+2 用例）
   - restore-or-create；fold 态即记忆；chatLoop 解耦 readline 可测
+- [x] **无进展打转的优雅收尾（重复熔断 + 产品缺省预算）** — `spec/repeat-reminder.md` 决策 8 + `spec/budget.md` 决策 6 + `spec/scheduler.md` 步数护栏节
+  - **缺口（先复现再改）**：mock LLM 永远回**同一个** tool_call（同工具同参数）+ 工具集只有 1 个非只读 stub → `PROBE llmCalls=250 assistantTurns=250 thrown=Scheduler: 超过 1000 步仍未结束（疑似死循环） result=undefined`——**抛异常、run 崩、调用方拿不到 stopReason**。复核补充：**有活跃目标也一样崩**（完成契约只装在文本出口，永回 tool_call 的模型走不到），故原判「无活跃目标才不停」不准确
+  - **为何三条防线都够不着**（逐条实读）：repeat-reminder 是 advisory（只提醒不否决）／denial-guard 数的是 `POLICY_DENY_PREFIX` **策略拒绝**（本例零拒绝）／budget-guard 要装配 `RunInput.budget` 才生效——而 **5 个产品入口一个都没传**（`run.ts:128`、`chat.ts:98`、`tui.ts:87,128`、`server.ts:185`、`mcp-agent.ts:107`）
+  - **设计（两层 + 背板序）**：①`repeat-guard` step（tool-dispatch → repeat-guard → denial-guard→budget-guard）——连续**完全相同**调用达 12 → `end` + `stopReason: 'repeat-loop'` + 终止说明写进返回文本；低档 `[3,5,8]` advisory 语义原样保留，参数一变即重置（零误伤）②`DEFAULT_SESSION_BUDGET={maxTurns:200}` 覆盖全部产品入口（CLI 三入口经 `setupSession` 一处装配防漂移；server 用 `maxTurns` 选项；mcp 经 env），`DALUO_SESSION_MAX_TURNS` 可覆盖（非法值 fail loud）；**库语义不变**（`AgentRunner` 缺省仍不设预算）③`MAX_STEPS` 1000→**5000**：旧值 5 步/轮 × 缺省 200 轮 = 1000，背板恰好卡在业务闸上（事故形态），必须远超
+  - **不采用「无进展」一般化判据**（换参/跨工具交替）：进展无法机检（每次调用都 append 事件，日志恒变；语义进展推不出来），强行加只会误伤正当长任务——这类由预算兜住（spec/repeat-reminder.md Out of Scope）
+  - 测试 +10：`test/agent/repeat-guard.test.ts` 8（链长直测／step 直通与熔断／非法 stopAt fail loud／说明文案／**事故回归 E2E：不抛异常 + stopReason + LLM 调用被熔断在阈值附近**／变参打转由预算兜／缺省预算下不撞步数护栏）+ `budget.test.ts` 3（产品缺省/env/非法值）+ `chat.test.ts` 1（入口缺省截断）+ `server.test.ts` 1（HTTP 200 而非 500）
+  - **闸必红过（含退出码）**：①`MAX_STEPS` 改回 1000 → ★产品缺省用例红，`Scheduler: 超过 1000 步仍未结束`，**退出码 1**；②熔断阈值 12→100000（牙齿失效）→ ★事故回归用例红，`超过 5000 步…`，**退出码 1**；③`chatLoop` 去掉 env 缺省预算 → ★入口用例红，**退出码 1**；④新增 5 个策展导出 → api-surface 快照门红（`+新增：DEFAULT_SESSION_BUDGET…` 5 处），**退出码 1**，`npm run api:surface` 后转绿
+  - **交互修正**：`denial-loop-e2e.test.ts`「从不停手」用例原用**同参数**固定命令（会被新熔断在 12 次先停、reason 变 `repeat-loop`）→ 改为**变参** LLM（`/tmp/d1 → /tmp/d2 …`），回到 spec/policy.md 动机段的形态；两条闸分工写进 spec/policy.md
+  - `npm run check` 全绿：**1516 passed / 7 skipped（平台门）**，typecheck 0 错
 
 ### 产品
 - [x] 产品 v1 范围与迭代路线 — `spec/product-v1.md`，commit `3db3035`

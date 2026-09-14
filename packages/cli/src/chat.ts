@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, TokenEstimator,
+  AgentRunner, LlmClient, TokenEstimator, sessionBudgetFromEnv,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession } from './cli-shared.ts'
@@ -79,12 +79,17 @@ export interface ChatLoopOptions {
   interrupt?: InterruptController
   /** 技能注册表（spec/skill.md）：runner 列候选 + 装配 skill 工具。 */
   skills?: import('@daluo/core').SkillRegistry
+  /** 运行预算（spec/budget.md「产品入口缺省」）：缺省取 `DALUO_SESSION_MAX_TURNS`（默认 200 轮）。 */
+  budget?: import('@daluo/core').RunBudget
 }
 
 /** 主循环（纯逻辑，readline 已解耦）：逐行 ask → AgentRunner.run 续跑 → 输出。 */
 export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   const write = opts.write ?? ((s: string) => process.stdout.write(s))
   const runner = new AgentRunner()
+  // 运行预算（spec/budget.md）：chat 缺省也带预算——不带的话打转会话只能撞 Scheduler
+  // 步数护栏（抛异常，用户看不到原因）。显式 opts.budget 优先，其次 env，最后产品缺省 200。
+  const budget = opts.budget ?? sessionBudgetFromEnv(process.env)
   // 中断：一次 Ctrl-C 中断当前 turn（优雅收尾、回提示符），两次退出。signal 每 turn 换新（aborted 不可复用）。
   const interrupt = opts.interrupt ?? new InterruptController({ exit: () => process.exit(0) })
   const detach = interrupt.attach()
@@ -106,6 +111,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           llm: opts.llm,
           decision: opts.decision,
           tools: opts.tools,
+          budget, // 运行预算（spec/budget.md）：产品缺省 maxTurns 200，显式/env 可覆盖
           enableSubagent: opts.enableSubagent ?? true,
           enableWorkflow: opts.enableWorkflow ?? true,
           enableTeam: opts.enableTeam ?? true, // Agent Teams 对等协作（主会话=隐式 Lead）
@@ -224,6 +230,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       logFile,
       sessionId,
       skills: s.skills,
+      budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       llm,
       decision,
       tools: assembly.tools,

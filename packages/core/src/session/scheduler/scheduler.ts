@@ -72,6 +72,11 @@ export interface StepContext {
   /** 待注入的重复提醒（tool-dispatch push → request step 消费即清）。 */
   pendingReminders?: string[]
   /**
+   * 重复调用熔断记录（spec/repeat-reminder.md）：`repeat-guard` step 命中时置，
+   * runner 读它生成终止说明 + `stopReason: 'repeat-loop'`。缺省 undefined = 未熔断。
+   */
+  repeatStop?: import('../../agent/repeat-reminder.ts').RepeatStop
+  /**
    * 工具执行开始回调（spec/agent-complete.md G2）：tool-dispatch 在真正执行前外发，
    * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
    */
@@ -106,8 +111,15 @@ export interface RunResult {
   steps: number
 }
 
-/** 调度护栏：防死循环的 step 上限（非业务逻辑，是 fail-loud 保护）。 */
-const MAX_STEPS = 1000
+/**
+ * 调度护栏：防死循环的 step 上限（非业务逻辑，是 fail-loud 保护——语义是「调度器坏了」，不是「跑够了」）。
+ *
+ * **取值约束（不可退让）**：必须**远超任何业务闸**，否则背板会先于业务闸开火——那正是
+ * 2026-09-14 事故的形态：链 5 步/轮 × 缺失的缺省预算 200 轮 = 1000 步，背板恰好卡在业务上限上，
+ * 把「优雅停」变成「抛异常」。故定为 5000（5 步/轮 ≈ 1000 轮，留 5 倍余量）；
+ * 回归见 `test/agent/repeat-guard.test.ts`「产品缺省预算下打转也不崩」。
+ */
+const MAX_STEPS = 5000
 
 export class Scheduler {
   private readonly steps = new Map<StepId, Step>()

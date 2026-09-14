@@ -17,7 +17,7 @@ import { join } from 'node:path'
 
 import {
   AgentRunner, createPolicy,
-  assembleTools, daluoDirOf, toolResultsDirOf,
+  assembleTools, daluoDirOf, toolResultsDirOf, DEFAULT_SESSION_BUDGET,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
@@ -58,6 +58,12 @@ export interface DaluoServerOptions {
   enableSessionIndex?: boolean
   /** 长会话上下文预算（spec/compaction.md 演进）；缺省同 chat（64k / keep 8）。 */
   compact?: { contextWindowTokens: number; keepMessages: number }
+  /**
+   * 每次 /chat 的 LLM 轮次上限（spec/budget.md「产品入口缺省」）。缺省
+   * `DEFAULT_SESSION_BUDGET.maxTurns`（200）——**不设就会崩**：打转的会话只能撞
+   * Scheduler 步数护栏，抛异常 → HTTP 500，调用方看不到终止原因。
+   */
+  maxTurns?: number
 }
 
 export interface ChatRequest {
@@ -189,6 +195,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             llm: opts.llm,
             decision,
             tools,
+            budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns }, // 运行预算（spec/budget.md）
             enableSubagent: true,
             enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
             enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——外部请求会话是隐式 Lead

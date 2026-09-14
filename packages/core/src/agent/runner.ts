@@ -2,7 +2,7 @@
  * AgentRunner（spec/agent-runner.md + tool-loop.md）：把 EventLog + scheduler + transport + 决策点 + 工具
  * 串成 agent 会话（tool 循环：request → tool-dispatch → request … 直到最终文本）。只装配编排，不分支。
  */
-import { Scheduler } from '../session/scheduler/scheduler.ts'
+import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
@@ -13,6 +13,7 @@ import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
+import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
@@ -44,7 +45,7 @@ import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { extractMemories } from './auto-memory.ts'
-import { RepeatCallTracker } from './repeat-reminder.ts'
+import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
@@ -206,9 +207,15 @@ export interface RunOutput {
 }
 
 /**
- * run 的结束原因——预算截断 / 完成未被确认（目标未表态 / 改动未核验）。对齐 sirius 的 stopReason 语义。
+ * run 的结束原因——预算截断 / 完成未被确认（目标未表态 / 改动未核验）/ 循环熔断
+ * （拒绝回环 `denial-loop`、无进展重复 `repeat-loop`）。对齐 sirius 的 stopReason 语义。
  */
-export type RunStopReason = BudgetStopReason | 'goal-incomplete' | 'verification-missing' | 'denial-loop'
+export type RunStopReason =
+  | BudgetStopReason
+  | 'goal-incomplete'
+  | 'verification-missing'
+  | 'denial-loop'
+  | 'repeat-loop'
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
 function lastAssistantText(log: EventLog): string {
@@ -564,11 +571,13 @@ export class AgentRunner {
         // 纠正循环本身就造出连续多段 assistant 文本。此时模型若对每次纠正都回同一段文本，
         // 纠正只是重复同一句话（同输入同输出），**没有别的信号打破它**——textLoop 补这一口。
         createRequestStep({ textNext: DETECT_TEXT_LOOP_STEP_ID }),
-        // 出口指向 denial-guard：**每批工具结果之后**查一次拒绝（真跑证据：只在结束门查会漏掉
-        // 「模型中途做对照/豁免就收住」的打转——spec/policy.md 拒绝熔断）
-        createToolDispatchStep({ next: DENIAL_GUARD_STEP_ID }),
+        // 出口指向 repeat-guard：**每批工具结果之后**先查「无进展重复」（真跑事故：同工具同参数
+        // 永远重复 + 无预算 → 250 次后撞步数护栏抛错；spec/repeat-reminder.md 熔断节）
+        createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID }),
         detectOverflowStep(),
         compactStep(),
+        // 重复调用熔断：连续**完全相同**的调用达 12 次 → end（低于此仍只提醒，见 tool-dispatch 的 observe）
+        createRepeatGuardStep({ next: DENIAL_GUARD_STEP_ID }),
         // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
         createDenialGuardStep({ fromSeq: runStartSeq }),
         // textLoop 兜底（**无条件装配**——它不依赖完成契约，重复文本本身就该被打破）：
@@ -585,7 +594,8 @@ export class AgentRunner {
     const budgetState: BudgetState | undefined = input.budget
       ? { limits: input.budget, turns: 0, tokens: 0, startedAt: Date.now() }
       : undefined
-    await scheduler.run(log, {
+    // 步骤运行 ctx 提到变量：熔断守卫经它回写 `repeatStop`（run 后读来生成终止说明）。
+    const stepCtx: StepContext = {
       ...(budgetState ? { budgetState } : {}),
       llm: input.llm,
       decision: input.decision,
@@ -610,7 +620,8 @@ export class AgentRunner {
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],
-    })
+    }
+    await scheduler.run(log, stepCtx)
 
     // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
     // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
@@ -647,10 +658,14 @@ export class AgentRunner {
     const incompleteStop: RunStopReason | undefined = denialStop ?? (conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed || conditions.independentMissing)
       ? 'verification-missing'
       : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined)
-    const stopReason: RunStopReason | undefined = budgetStop ?? incompleteStop
+    // 重复熔断（无进展）优先于「完成未确认」：同 denial-loop，它描述的是「它停不下来」这个更具体的故障。
+    const repeatStop: RepeatStop | undefined = stepCtx.repeatStop
+    const repeatStopReason: RunStopReason | undefined = repeatStop ? 'repeat-loop' : undefined
+    const stopReason: RunStopReason | undefined = budgetStop ?? repeatStopReason ?? incompleteStop
     const notice = budgetStop
       ? describeBudgetStop(budgetStop, budgetState!)
-      : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
+      : repeatStop ? describeRepeatStop(repeatStop)
+        : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
     const reply = lastAssistantText(log)
     return {
       reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,
