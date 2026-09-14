@@ -37,11 +37,13 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 (deny file-write* (subpath "/etc"))       # 禁写系统配置
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/var"))
-(allow file-write* (subpath "<workspace>"))  # 允许写 workspace（allow 前置，见实测）
+(allow file-write* (subpath "<workspace>"))  # 允许写 workspace（**末条**：SBPL 后写覆盖）
 ```
 
 - **黑名单**而非白名单：只禁破坏面，不枚举 bash 依赖（白名单精确复杂易脆）。
-- workspace 写放行用 allow 前置（seatbelt 规则顺序敏感，allow default 后 deny 覆盖时子路径 allow 需前置）。
+- workspace 写放行必须是**末条**：SBPL **后写覆盖**（同族规则后出现者胜出），故 allow workspace 必须在所有
+  `deny file-write*` **之后**。写反了后果灾难性且不显眼——工作区只要在 `/Users` 下（几乎所有真实仓库），
+  bash 写全被拒（连 `touch` 都 `Operation not permitted`）。2026-09-14 实测修正，见「演进」节。
 - 禁网 network*：拦 curl/wget（实测 curl DNS 失败生效）。
 
 ### 2. bash 工具接入
@@ -49,7 +51,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 `bashTool.run(input)` 支持 `sandbox?: { workspace: string }` 输入：给了则 `/usr/bin/sandbox-exec -f <tmp-profile> /bin/bash -c cmd`；不给则现状（策略层 policy 已拦命令级）。
 
 - profile 临时文件（/tmp/daluo-sandbox-<rand>.sb），bash 跑完清理。
-- 禁写 /Users 但 workspace 在 /Users/... 下？——workspace 通常 /Users/<user>/...，禁写 /Users 全禁会拦 workspace。需调整：禁写 /Users 但 allow 具体 workspace 子路径（allow 前置）。profile 顺序：allow workspace 写 → deny /Users 其余。
+- 禁写 /Users 但 workspace 在 /Users/... 下？——workspace 通常 /Users/<user>/...，禁写 /Users 会连 workspace 一起拦。解法是**先 deny /Users、末条 allow 具体 workspace 子路径**（后写覆盖 ⇒ 末条胜出；workspace 之外的 /Users 仍被拒）。
 
 ### 3. 平台策略
 
@@ -102,7 +104,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 
 ## Further Notes
 
-- **实测依据**（2026-09-08）：sandbox-exec seatbelt 黑名单禁网 ✓（curl DNS 失败）、禁写破坏面 ✓、读 workspace 正常 ✓。白名单 subpath allow 在 allow-default 后未放行（顺序敏感），v1 用黑名单规避。
+- **实测依据**（2026-09-08）：sandbox-exec seatbelt 黑名单禁网 ✓（curl DNS 失败）、禁写破坏面 ✓、读 workspace 正常 ✓。白名单 subpath allow 在 allow-default 后未放行（顺序敏感）——**这条当时被读反了**：正确的读法是「allow 必须写在 deny 之后」，见 2026-09-14 修正。
 - **policy 是决策、sandbox 是执行**——两层正交：policy 可插拔（plugin），sandbox 是 OS 强制。绕 policy 字符串匹配逃不出 seatbelt 文件作用域。
 - 禁网是双刃：agent 也连不了外部 API（若 bash 工具需要联网后续按需放行白名单域名）。
 
@@ -210,6 +212,43 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 - **修法**：none 分支改用 `defaultShell()`（与 bash 工具同一解析，shell.ts 是叶子模块，不引环）。
 - **为什么测试没抓到**：既有单测走的是无 `sandbox.workspace` 的路径（不经过 `sandboxLaunch`）；darwin 集成用例又被平台门 skip。→ 补两条**平台无关**的直测：断言 none 分支的 command 等于 `defaultShell()`，并**真 spawn** `command -c 'echo …'` 断言无 error、exit 0（变异验证：改回 `/bin/bash` → 两条转红，报 `spawnSync /bin/bash ENOENT`）。
 - **发现方式**：用 daluo 自己分析两个仓库时，它连 `echo hello` 都跑不通，逐条取会话日志里的 tool/result error 定位（`权限拒绝…逃逸` 是另一条，属 policy 正常拦截）。
+
+## 演进：**seatbelt 规则顺序写反了**——macOS 上 /Users 下的工作区写全被拒（2026-09-14 真跑发现）
+
+**怎么发现的**：plan 只读档交付后的探针里，模型在**非 plan 阶段**探测写权限（`touch .daluo-probe-write`、
+`mkdir /tmp/daluo-tmp`），拿到 `Operation not permitted`——但非 plan 走的是**可写档**，本不该拒。
+
+**根因**：可写档把 `(allow file-write* (subpath "<workspace>"))` 放在 `(deny file-write* (subpath "/Users"))`
+**之前**。SBPL 是**后写覆盖**（同族规则后出现者胜出），故 deny /Users 覆盖掉了 workspace 的写允许。
+工作区在 `/Users/...` 下时（= 几乎所有真实仓库）⇒ **bash 的任何写都失败**（`touch`、`mkdir`、构建产物、
+`git commit` 全受影响），而 `write_file`/`edit` 不经沙箱故照常——症状因此很隐蔽：模型**改得动文件、却跑不动命令**。
+
+**为什么一直没抓到**：①单测把**错的顺序当成要求**钉住了（原文：*allow 子路径必须在 deny /Users 之前*）——
+而本文件示例块里写的顺序其实是**对的**（deny 在前、allow 末条），**注解与示例自相矛盾，实现跟错了那句注解**；
+②唯一的 seatbelt 写集成测试用 `workspace=/tmp`，`/tmp` 不在任何 deny 前缀下，顺序怎么写都通过。
+
+**修正**：`buildSandboxProfile` 可写档改为 `allow default` → deny（/Users、/etc、/System、/var）→
+**末条 allow workspace** → deny network。测试两处同步：单测改钉**正确**顺序（并写明旧锚点是错的）；
+新增**真跑回归**（工作区建在 `$HOME` 内：区内写必须成功 + 同前缀的区外写必须仍被拒）——这条才抓得住本 bug。
+
+**enforcement 未变**：仍是 `partial`（黑名单 + allow default）。本次修的是**功能错误**（该放行的没放行），
+不是放松安全边界——区外写（/Users 其余、/etc、/System、/var）逐条断言仍被拒。
+
+**SBPL 语义（六例矩阵实测，别凭直觉推）**——`(allow default)` 恒为首行，其余为被测规则：
+
+| # | 规则序列（简写） | 目标 | 结果 |
+|---|---|---|---|
+| P1 | `allow subpath WS` → `deny subpath /Users` | WS 内 | **DENY** ← 旧 bug 形态 |
+| P2 | `deny subpath /Users` → `allow subpath WS` | WS 内 | ALLOW |
+| P3 | `allow literal /dev/null` → `deny file-write*` | /dev/null | ALLOW |
+| P4 | `deny file-write*` → `allow literal /dev/null` | /dev/null | ALLOW |
+| P5 | `deny subpath /Users` → `allow subpath WS` → `deny file-write*` | WS 内 | ALLOW |
+| P6 | `allow literal /dev/null` → `deny file-write*` → `deny subpath /tmp` | /dev/null | ALLOW |
+
+⇒ 规则是：**两条「带过滤」的规则命中同一目标时，后在者胜**（P1 vs P2 就是本 bug）；
+**不带过滤的 `(deny file-write*)` 表现为 default**——任何显式（带过滤的）allow 都能覆盖它，**与位置无关**（P3/P4/P5）。
+**因此只读档的写法（`allow literal /dev/null` 在裸 `deny file-write*` 之前）本来就是对的，勿「顺手」重排**；
+可写档必须把 `allow subpath WS` 放**末条**（P5 说明末尾再补一条裸 deny 也不会掀翻它，但没必要）。
 
 ## 演进：**只读档**（plan 模式用，2026-09-14）
 
