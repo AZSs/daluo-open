@@ -1092,6 +1092,15 @@
 - [x] **静态 system 稳定化** — `58a19d7`：extraSystem/task 移出 system（system=core+行为模块+memory 字节稳定，前缀不漂）
 - [x] **自动记忆会话治理** — `afba835`：跨轮去重（chat 共享 memorySession）+ 会话上限 20 + compaction 重置；不做 Anthropic context_management 兼容层（平台能力，本地预算/压缩/前缀稳定达成目标）
 
+## 待办（LLM transport 缺口，2026-09-14 自审运行时暴露）
+
+- [x] **首字节超时改为 env 可配** — `DALUO_LLM_TIMEOUT_MS`（≥1000，缺省不产生键）；三级取值：构造入参 > `config.timeoutMs` > 120s 默认。
+  spec/llm-transport.md 早就写「默认如 120s，可配」，但实现只有构造入参、产品入口从不传 → **文档承诺了、实际配不了**。
+  触发场景：20 万 token 级上下文写产物，首字节 >120s 被掐死（读了 16 分钟全白烧）。
+  用例：`env.test.ts` 解析 + `llm.test.ts`「超时可从 config 取」（变异：删该级 → 用例转红，已验证）
+- [ ] **LLM 致命错误仍 exit 0**（同一场景暴露）：`run` 因 `LlmTimeoutError` 中止，进程退出码却是 0——
+  脚本/CI 层面把「失败」看成「成功」。待定口径：致命错误（超时/认证/配置）应非 0 退出；先记不改。
+
 ## 开发纪律备忘
 
 - pre-commit 已强制：`husky`（.husky/pre-commit → `npm run check`）。

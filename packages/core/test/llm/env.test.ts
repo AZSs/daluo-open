@@ -42,6 +42,20 @@ describe('loadLlmConfig', () => {
     })
   })
 
+  it('可选旋钮：DALUO_LLM_TIMEOUT_MS 解析（spec「超时默认 120s，可配」的落点）', () => {
+    expect(loadLlmConfig({ ...validEnv, DALUO_LLM_TIMEOUT_MS: '600000' })).toEqual({
+      baseUrl: validEnv.DALUO_LLM_BASE_URL,
+      apiKey: validEnv.DALUO_LLM_API_KEY,
+      model: validEnv.DALUO_LLM_MODEL,
+      timeoutMs: 600_000,
+    })
+    // 缺省不 set 键（v1 三键不破，与 maxRetries 同款约定）
+    expect(loadLlmConfig(validEnv)).not.toHaveProperty('timeoutMs')
+    // 过小/非法值 fail loud：<1s 的超时必然误杀正常请求
+    expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_TIMEOUT_MS: '500' })).toThrow()
+    expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_TIMEOUT_MS: 'abc' })).toThrow()
+  })
+
   it('非法 maxRetries（负/非数字）→ throw；空 fallback 不产生键', () => {
     expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_MAX_RETRIES: '-1' })).toThrow()
     const cfg = loadLlmConfig({ ...validEnv, DALUO_LLM_FALLBACK_MODELS: ' , ' })

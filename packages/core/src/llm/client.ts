@@ -126,7 +126,7 @@ interface RawStreamChunk {
   usage?: { prompt_tokens?: number; completion_tokens?: number }
 }
 
-/** 默认请求超时（只盖首字节；流式正文另由 idle watchdog 兜）。 */
+/** 默认请求超时（只盖首字节；流式正文另由 idle watchdog 兜）。可被 env `DALUO_LLM_TIMEOUT_MS` 覆盖。 */
 const DEFAULT_TIMEOUT_MS = 120_000
 /** 默认流式 idle 阈值（无 chunk 超时 → abort，对齐上游 90s watchdog）。 */
 const DEFAULT_STREAM_IDLE_MS = 90_000
@@ -174,12 +174,15 @@ export class LlmClient {
   constructor(
     config: LlmConfig,
     doFetch: typeof fetch = fetch,
-    timeoutMs: number = DEFAULT_TIMEOUT_MS,
+    timeoutMs?: number,
     retry: LlmClientRetryOpts = {},
   ) {
     this.config = config
     this.doFetch = doFetch
-    this.timeoutMs = timeoutMs
+    // 三级取超时：构造入参 > config（env `DALUO_LLM_TIMEOUT_MS`）> 默认 120s。
+    // config 这级是补的：产品入口只 `new LlmClient(config)`、从不传入参，此前 env 配了也不生效
+    // （spec/llm-transport.md 却写「默认如 120s，可配」）。maxRetries/fallbackModels 同款三级。
+    this.timeoutMs = timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.maxRetries = retry.maxRetries ?? config.maxRetries ?? DEFAULT_MAX_RETRIES
     this.baseDelayMs = retry.baseDelayMs ?? 500
     this.fallbackModels = retry.fallbackModels ?? config.fallbackModels ?? []
