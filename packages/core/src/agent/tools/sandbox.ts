@@ -189,9 +189,9 @@ export interface SandboxOptions {
 
 /**
  * 生成 seatbelt profile：
- * - 缺省（写档）：`allow default` + **allow workspace 写前置** + deny 破坏面 + deny network
- *   （黑名单而非白名单——seatbelt 白名单需枚举 bash 依赖，脆）⇒ **enforcement = partial**；
- *   seatbelt 规则顺序敏感：allow 子路径必须在 deny 父路径之前。
+ * - 缺省（写档）：`allow default` + deny 破坏面（/Users、/etc、/System、/var）+ **末条 allow workspace 写**
+ *   + deny network（黑名单而非白名单——seatbelt 白名单需枚举 bash 依赖，脆）⇒ **enforcement = partial**。
+ *   **顺序敏感**：SBPL 后写覆盖，故 allow workspace 必须**在 deny 之后**（实测：反了则 /Users 下的工作区写全被拒）。
  * - `readOnly`（只读档）：`allow default` + 字符设备写豁免 + **`deny file-write*`** + deny network ⇒ 写全拒。
  *   对写而言是**硬拒**（与黑名单档的 partial 语义不同）。
  *   豁免仅限字符设备（写它们 = 丢弃/终端，非文件系统副作用）：无豁免时 `git log`/`git status`
@@ -208,13 +208,17 @@ ${devWrites}
 (deny file-write*)
 (deny network*)`
   }
+  // **顺序关键（2026-09-14 实测修正）**：SBPL 是**后写覆盖**（后出现的同族规则胜出）。原实现把
+  // `allow workspace` 放在 deny 之前 → `deny /Users` 覆盖掉它 ⇒ 工作区只要在 /Users 下（几乎所有真实
+  // 仓库）bash 写**全部被拒**（`touch` 都失败）。正确形态：先 deny 破坏面，**最后** allow workspace。
+  // 旧集成测试用 workspace=/tmp（不在任何 deny 前缀下）故未暴露；单测还把错的顺序当要求钉住了。
   return `(version 1)
 (allow default)
-(allow file-write* (subpath "${workspace}"))
 (deny file-write* (subpath "/Users"))
 (deny file-write* (subpath "/etc"))
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/var"))
+(allow file-write* (subpath "${workspace}"))
 (deny network*)`
 }
 

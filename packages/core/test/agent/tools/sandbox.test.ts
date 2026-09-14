@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -49,12 +49,16 @@ describe('buildSandboxProfile', () => {
     expect(profile).toContain('(deny network*)')
   })
 
-  it('workspace 在 /Users 下：allow 子路径必须在 deny /Users 之前（seatbelt 顺序敏感）', () => {
+  it('★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了）', () => {
     const profile = buildSandboxProfile('/Users/alice/work')
     const allowIdx = profile.indexOf('(allow file-write* (subpath "/Users/alice/work"))')
     const denyUsersIdx = profile.indexOf('(deny file-write* (subpath "/Users"))')
     expect(allowIdx).toBeGreaterThan(-1)
-    expect(denyUsersIdx).toBeGreaterThan(allowIdx) // allow 在前，deny 在后
+    expect(denyUsersIdx).toBeGreaterThan(-1)
+    // 实测（2026-09-14，sandbox-exec 真跑）：SBPL 是**后写覆盖**——旧的「allow 前置」让 deny /Users 覆盖掉
+    // workspace 的写允许 ⇒ 工作区只要在 /Users 下（几乎所有真实仓库）bash 写全部 Operation not permitted。
+    // 正确形态：先 deny 破坏面、**最后** allow workspace（末条胜出）。见 spec/sandbox.md 演进节。
+    expect(allowIdx).toBeGreaterThan(denyUsersIdx) // allow 在 deny 之后
   })
 })
 
@@ -131,6 +135,24 @@ describe.skipIf(!isDarwin())('只读档集成（真跑 sandbox-exec）', () => {
     const writable = await sandboxLaunch(ws)
     const w2 = spawnSync(writable.command, [...writable.args, '-c', `echo x > ${target}`], { encoding: 'utf8', timeout: 20_000 })
     expect(w2.status).toBe(0)
+  })
+
+  it('★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败）', async () => {
+    // 旧集成测试用 workspace=/tmp（不在任何 deny 前缀下）⇒ 抓不到「deny /Users 覆盖 allow workspace」。
+    // 真实仓库都在 $HOME 内，故必须在这个位置真跑一次：这是本次实测暴露的既有 bug 的回归钉。
+    const base = await mkdtemp(join(homedir(), '.daluo-sandbox-order-'))
+    const ws = join(base, 'repo')
+    await mkdir(ws, { recursive: true })
+    const launch = await sandboxLaunch(ws)
+    const run = (cmd: string) =>
+      spawnSync(launch.command, [...launch.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
+
+    const inside = run(`echo x > ${join(ws, 'ok.txt')}`) // 区内写：必须成功
+    expect(inside.status).toBe(0)
+    const outside = run(`echo x > ${join(base, 'nope.txt')}`) // 区外（仍在 /Users 下）：必须被拒
+    expect(outside.status).not.toBe(0)
+    expect(outside.stderr).toContain('Operation not permitted')
+    await rm(base, { recursive: true, force: true })
   })
 
   it('★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted）', async () => {
