@@ -35,6 +35,16 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— `spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
+  - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
+  - **解析收敛为单一函数** `parseUsage`（`llm/client.ts`）：非流式与流式**同一来源**——此前两处各写一份映射，加字段必漏一处
+  - **流式实测**：不带 `stream_options.include_usage` 也回 usage → **不主动加** `stream_options`（无据改动请求形态）；OpenAI 官方端点流式下需要它，若换 provider 后没账，`daluo usage` 会显示「N 轮无 usage 记录」（`requests`/`withUsage` 分开报正是为此）——届时按现场证据再加
+  - **读侧兑现价值**：`daluo usage` 增 cache 命中率与 reasoning 合计——**prompt cache 是否生效的唯一观测面**
+  - 测试 +8（`llm.test.ts` parseUsage 3：映射/缺省不伪造/details 缺省不写；`session/usage.test.ts` 3：契约可选+负值拒 / 只在存在时累加 / E2E 真 provider 形态落盘；`cli/usage.test.ts` 1：命中率展示；另 1 条为原有用例扩展）
+  - **闸必红过**：`parseUsage` 不解析 details → ★2 条红（单元映射 + E2E），退出码 1
+  - **真跑验收**：真 provider 9 轮修 bug 任务 → 9/9 轮带 `cachedTokens`/`reasoningTokens`；`daluo usage` 读出 **`cache 103168 (84%)`、`reasoning 205`、合计 123691 tokens**——**84% 命中说明 prompt cache 在长会话里确实生效**（此前完全不可见，成本无从优化）
+  - `npm run check` 全绿：**1578 passed / 7 skipped**
+
 - [x] **usage 持久化 + `daluo usage` 读侧**（dsh 对照产出，2026-09-14）— commit `d4640a2`；`spec/session-event.md` 演进节 + `spec/b1-cli.md`
   - **动机（跨项目实读）**：dsh 把 token 用量持久化在事件负载（`TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`）；daluo 此前只在**进程内**用（预算计数 `request-step.ts:222` + 估算器校准 `:226`），**不落日志** → 「这次 run 烧了多少 token」算不出来，**任何平台接进来也没数据可上报**（这也是「要不要上 Langfuse」那题的真前置）
   - **契约决策（spec/session-event.md 演进节）**：`message/assistant` 增**可选** `usage: { promptTokens, completionTokens }`——字段名与客户端 `LlmResponse.usage` **同源**（不照搬 dsh 的 input/output 命名，避免全链改名）；**provider 未回则缺省不写**（不写 `{0,0}`：「没拿到」与「用了 0」是两回事，伪造 0 会把缺失洗成事实）；**缓存 token 暂不记**（客户端目前不解析该字段，凭空定名会与真实 provider 漂移，已列待办）；符合契约演进法则（加可选字段、老 fixture 仍绿）；**fold 不消费**（记录事实非投影输入）
@@ -116,10 +126,6 @@
 ## 待办（新功能）
 
 ### 核心补全
-- [ ] **缓存 token 记账**（usage 持久化的下一步；`spec/session-event.md` 演进节「暂不记」的兑现）
-  - 现状：只记 `promptTokens`/`completionTokens`。**缓存命中/写入 token 没记**——而定价上缓存读通常便宜一个量级，不记就谈不上真实成本
-  - 为什么当时不记：客户端**根本不解析**这些字段（`llm/client.ts` 只取 `prompt_tokens`/`completion_tokens`），凭空定名（`cacheReadTokens`？`cachedTokens`？`promptCacheHitTokens`？）会与真实 provider 字段漂移——本仓规矩是「不凭空发明」
-  - 前置：先确认真实 provider 响应里到底有没有、字段叫什么（真跑探针打印 `usage` 原文即可）；确认后再定 schema 名 + 加解析 + 加测试
 
 - [ ] **溢出压缩熔断改优雅停？**（**需你定夺**，`spec/compaction.md` 演进节已记档）
   - 现状：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，其注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*；`runner-overflow.test.ts:63` 钉着这条行为

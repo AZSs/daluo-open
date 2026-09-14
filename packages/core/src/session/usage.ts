@@ -17,6 +17,10 @@ export interface UsageTotals {
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  /** 缓存命中 token 合计；**一轮都没报 → undefined**（不伪造 0：否则「缺数据」会被算成 0% 命中）。 */
+  cachedTokens?: number
+  /** 思维链 token 合计；同上，一轮都没报 → undefined。 */
+  reasoningTokens?: number
 }
 
 export function sumUsage(events: readonly SessionEvent[]): UsageTotals {
@@ -28,6 +32,8 @@ export function sumUsage(events: readonly SessionEvent[]): UsageTotals {
     totals.withUsage += 1
     totals.promptTokens += e.usage.promptTokens
     totals.completionTokens += e.usage.completionTokens
+    if (e.usage.cachedTokens !== undefined) totals.cachedTokens = (totals.cachedTokens ?? 0) + e.usage.cachedTokens
+    if (e.usage.reasoningTokens !== undefined) totals.reasoningTokens = (totals.reasoningTokens ?? 0) + e.usage.reasoningTokens
   }
   totals.totalTokens = totals.promptTokens + totals.completionTokens
   return totals

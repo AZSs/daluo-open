@@ -133,3 +133,18 @@ export class LlmClient {
 
 - key 安全：`.env` 进 `.gitignore`；测试不读真实 key；smoke 测试本地跑且不入 pre-commit。
 - 端点已实测：`/hub/v1/chat/completions` HTTP 200，deepseek-v4-flash 返回 `content` + `reasoning_content`。
+
+## 演进：usage 解析单一来源 + 真 provider 载荷实测（2026-09-14）
+
+- **单一来源**：`parseUsage(raw)`（`llm/client.ts`）把 provider 原始载荷映射为本仓命名
+  （`prompt_tokens`→`promptTokens`、`prompt_tokens_details.cached_tokens`→`cachedTokens`、
+  `completion_tokens_details.reasoning_tokens`→`reasoningTokens`）；**非流式与流式都走它**——
+  此前两处各写一份映射，加字段必然漏一处。
+- **缺省不伪造**：`raw` 里既无 `prompt_tokens` 也无 `completion_tokens` → 返回 `undefined`
+  （不写 `{0,0}`）；`cached_tokens`/`reasoning_tokens` 缺失 → 该字段不写。理由见 `spec/session-event.md` 演进节。
+- **实测（真 endpoint，原始载荷）**：非流式在 `usage` 里带 `prompt_tokens_details.cached_tokens` 与
+  `completion_tokens_details.reasoning_tokens`；**流式不带 `stream_options.include_usage` 也带 usage**
+  （末块）。故 daluo **不主动加** `stream_options`——没有证据表明本 endpoint 需要，改请求形态属无据改动。
+  **OpenAI 官方端点在流式下需要 `stream_options.include_usage` 才会回 usage**：若将来换 provider 后
+  发现流式没账，读侧 `daluo usage` 会显示「N 轮无 usage 记录」（`requests` 与 `withUsage` 分开报正是为此），
+  届时按现场证据再加——不提前猜。
