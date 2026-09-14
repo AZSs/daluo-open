@@ -35,6 +35,16 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **usage 持久化 + `daluo usage` 读侧**（dsh 对照产出，2026-09-14）— `spec/session-event.md` 演进节 + `spec/b1-cli.md`
+  - **动机（跨项目实读）**：dsh 把 token 用量持久化在事件负载（`TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`）；daluo 此前只在**进程内**用（预算计数 `request-step.ts:222` + 估算器校准 `:226`），**不落日志** → 「这次 run 烧了多少 token」算不出来，**任何平台接进来也没数据可上报**（这也是「要不要上 Langfuse」那题的真前置）
+  - **契约决策（spec/session-event.md 演进节）**：`message/assistant` 增**可选** `usage: { promptTokens, completionTokens }`——字段名与客户端 `LlmResponse.usage` **同源**（不照搬 dsh 的 input/output 命名，避免全链改名）；**provider 未回则缺省不写**（不写 `{0,0}`：「没拿到」与「用了 0」是两回事，伪造 0 会把缺失洗成事实）；**缓存 token 暂不记**（客户端目前不解析该字段，凭空定名会与真实 provider 漂移，已列待办）；符合契约演进法则（加可选字段、老 fixture 仍绿）；**fold 不消费**（记录事实非投影输入）
+  - **实现**：`LlmUsageSchema` + `MessageAssistantSchema.usage`（schema.ts）；`request-step` **两条路径**都落（tool-call 路径 + 文本路径——流式聚合也带 usage）；**读侧原语** `sumUsage(events)`（`session/usage.ts`，纯函数、可重算，含 `requests`/`withUsage` 分开报——**如实暴露「有几轮没账」**）
+  - **消费侧**（避免又造死字段，本仓有 `Tool.timeoutMs` 前车之鉴）：`daluo usage [<会话文件>]` 只读命令（不需 LLM 凭证，与 ls/config/mcp 同列在凭据引导之前），列每会话「有账轮数/总轮数 + prompt/completion/合计」，损坏文件标 corrupt 不炸整表
+  - 测试 +10：`session/usage.test.ts` 7（契约：可选/缺省合法/非法拒绝；`sumUsage` 聚合与「缺 usage 不计入」；**E2E 非流式与流式两条路径都真落盘**）+ `cli/test/usage.test.ts` 3（单文件合计/目录降序+corrupt/目录不存在）
+  - **闸必红过（含退出码）**：①`request-step` 两条 append 去掉 usage → ★两条 E2E 红，退出码 1；②`sumUsage` 不累加 token → 5 条红（聚合 + E2E + CLI 读侧），退出码 1
+  - **真跑验收**：真 provider 跑一次修 bug 任务（12 轮）→ **12/12 轮全带 usage** 落盘（`{promptTokens:12858,completionTokens:120}` 起、逐轮随历史增长）；`daluo usage` 读出 `12/12 轮有账 prompt 164356 completion 1990 合计 166346 tokens`（exit 0）
+  - `npm run check` 全绿：**1571 passed / 7 skipped**
+
 - [x] **长会话压缩预算五入口统一**（2026-09-14 真跑复核后）— commit `387b7ce`；`spec/compaction.md` 演进节
   - **缺口（实读命令级证据）**：`chat.ts:242` 与 `server.ts:125` **各写一份字面量**，而 `run.ts`/`tui.ts`/`mcp-agent.ts` **三处 `grep compact` 皆空**——`daluo run`（跑大项目最自然的入口）**没有主动压缩**，只能撞溢出恢复，而那条路的熔断是 fail-loud throw
   - **做法**：新增共享常量 `SESSION_COMPACT_BUDGET = { contextWindowTokens: 64_000, keepMessages: 8 }`（`session/context-budget.ts`，取值沿用既有产品口径、非本次新拍）→ 五入口引用；CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有防漂移做法）；**库入口不设默认**（`RunInput.compact` 缺省仍不压缩，嵌入方自决）
@@ -106,6 +116,11 @@
 ## 待办（新功能）
 
 ### 核心补全
+- [ ] **缓存 token 记账**（usage 持久化的下一步；`spec/session-event.md` 演进节「暂不记」的兑现）
+  - 现状：只记 `promptTokens`/`completionTokens`。**缓存命中/写入 token 没记**——而定价上缓存读通常便宜一个量级，不记就谈不上真实成本
+  - 为什么当时不记：客户端**根本不解析**这些字段（`llm/client.ts` 只取 `prompt_tokens`/`completion_tokens`），凭空定名（`cacheReadTokens`？`cachedTokens`？`promptCacheHitTokens`？）会与真实 provider 字段漂移——本仓规矩是「不凭空发明」
+  - 前置：先确认真实 provider 响应里到底有没有、字段叫什么（真跑探针打印 `usage` 原文即可）；确认后再定 schema 名 + 加解析 + 加测试
+
 - [ ] **溢出压缩熔断改优雅停？**（**需你定夺**，`spec/compaction.md` 演进节已记档）
   - 现状：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，其注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*；`runner-overflow.test.ts:63` 钉着这条行为
   - 为什么现在可以重新考虑：本仓后来确立了「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式（budget/denial/repeat/plan 四条闸都这么做）——**当初「拿不到真相」的顾虑已被这个模式覆盖**（caller 能拿到 `stopReason` 与原因文本）

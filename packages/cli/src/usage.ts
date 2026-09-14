@@ -1,0 +1,69 @@
+/**
+ * daluo usage（spec/session-event.md 演进节）：会话 token 用量表——**消费 `message/assistant.usage`**。
+ *
+ * 为什么要有这个命令：usage 落盘后若没有读侧，就是**死字段**（本仓已有 `Tool.timeoutMs` 的前车之鉴）。
+ * 它同时是「批阅/成本」的最小可用面：`sumUsage` 是纯函数原语，命令只是薄壳。
+ *
+ * 与 `ls` 同约定：纯逻辑收参数（不碰 cwd/exit），单会话损坏标 corrupt 不中断整表。
+ */
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { EventLog } from '@daluo/core'
+import { sumUsage, type UsageTotals } from '@daluo/core/internal'
+
+export interface UsageReport extends UsageTotals {
+  /** logFile basename。 */
+  file: string
+  sessionId?: string
+  /** 会话日志损坏（restore throw）——仍列出但标注（不炸整表）。 */
+  corrupt?: boolean
+}
+
+/** 单文件用量（损坏 → corrupt 标注，全 0）。 */
+export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile): Promise<UsageReport> {
+  try {
+    const log = await EventLog.restore(logFile, { onTruncated: () => undefined })
+    return { file, sessionId: log.state.sessionId, ...sumUsage(log.snapshot()) }
+  } catch {
+    return { file, corrupt: true, requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  }
+}
+
+/** 目录下全部会话的用量（按 totalTokens desc；缺 usage 的排后面）。 */
+export async function usageForDir(sessionsDir: string): Promise<UsageReport[]> {
+  let files: string[]
+  try {
+    files = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
+  } catch {
+    return [] // 目录不存在 → 无会话
+  }
+  const reports = await Promise.all(files.map((name) => usageForLog(join(sessionsDir, name), name)))
+  return reports.sort((a, b) => b.totalTokens - a.totalTokens)
+}
+
+/** 打印用量表（薄壳；纯逻辑在 usageForDir/usageForLog）。 */
+export async function printUsage(promise: Promise<UsageReport[]>): Promise<void> {
+  const reports = await promise
+  if (reports.length === 0) {
+    process.stdout.write('无历史会话（.daluo/sessions 空）。\n')
+    return
+  }
+  let sum: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  for (const r of reports) {
+    const note = r.corrupt ? '  [corrupt]' : r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
+    process.stdout.write(
+      `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}  completion ${r.completionTokens}  合计 ${r.totalTokens}${note}\n`,
+    )
+    sum = {
+      requests: sum.requests + r.requests,
+      withUsage: sum.withUsage + r.withUsage,
+      promptTokens: sum.promptTokens + r.promptTokens,
+      completionTokens: sum.completionTokens + r.completionTokens,
+      totalTokens: sum.totalTokens + r.totalTokens,
+    }
+  }
+  process.stdout.write(
+    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens\n`,
+  )
+}

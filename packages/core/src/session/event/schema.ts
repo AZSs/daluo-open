@@ -38,10 +38,21 @@ export const MessageUserSchema = BaseEventSchema.extend({
   content: z.string(),
 })
 
-/** assistant 完整产物（content 为 text/tool-call 块序列）。 */
+/**
+ * 本次请求的真实 token 用量（spec/session-event.md 演进节）。
+ * 字段名与 LLM 客户端 `LlmResponse.usage` **同源**（`llm/client.ts`）——不引第二套命名。
+ * **缺省 = provider 未回**（如部分流式实现）：不写 `{0,0}`——「没拿到」与「用了 0」是两回事。
+ */
+export const LlmUsageSchema = z.object({
+  promptTokens: z.number().int().nonnegative(),
+  completionTokens: z.number().int().nonnegative(),
+})
+
+/** assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。 */
 export const MessageAssistantSchema = BaseEventSchema.extend({
   type: z.literal('message/assistant'),
   content: z.array(ContentPartSchema),
+  usage: LlmUsageSchema.optional(),
 })
 
 /** 增量事件载荷：与 ContentPart 呼应但允许不完整（tool-call delta 的 name/arguments 渐次到达）。 */
