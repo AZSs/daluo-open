@@ -33,6 +33,8 @@ interface Session {
   confirm?: (question: string) => Promise<boolean>
   /** 技能注册表（spec/skill.md）。 */
   skills: import('@daluo/core').SkillRegistry
+  /** 运行预算（spec/budget.md「产品入口缺省」）：主会话缺省 maxTurns 200。 */
+  budget: import('@daluo/core').RunBudget
 }
 
 async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
@@ -58,6 +60,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     tools: s.assembly.tools as never[],
     ...(s.confirm ? { confirm: s.confirm } : {}),
     skills: s.skills,
+    budget: s.budget,
   }
 }
 
@@ -67,6 +70,7 @@ function runOpts(s: Session) {
     decision: s.decision,
     tools: s.tools,
     skills: s.skills, // 技能注册表（spec/skill.md）
+    budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）

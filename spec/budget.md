@@ -8,7 +8,10 @@
 
 已有的两道闸都**不解决**这个问题：
 
-- `scheduler.MAX_STEPS = 1000`：**防死循环的兜底**（超了直接抛错）——语义是「坏了」，不是「够了」；213 次工具调用离 1000 步还远。
+- `scheduler.MAX_STEPS`：**防死循环的兜底**（超了直接抛错）——语义是「坏了」，不是「够了」；213 次工具调用离它很远。
+  **注意（2026-09-14 修正）**：它**不能**当业务上限用。事故：产品入口**一个都不传 budget**，
+  打转模型只能撞它 → **抛异常**、run 崩、调用方拿不到 stopReason。故它必须**远超**任何业务闸
+  （现为 5000，见 spec/scheduler.md），业务语义的上限由本 spec 的缺省预算给。
 - `wait_agent` / 议会 `timeoutMs`：只放开**等待**，拦不住成员继续烧 LLM 调用。
 
 **缺的是业务语义的上限**：跑够多少轮 / 烧了多少 token / 多久，就该停，并且**要说清是哪条撑爆的**。
@@ -79,22 +82,61 @@ budget-guard → request → tool-dispatch → budget-guard
 |---|---|
 | 团队**成员**（peer） | `TeamConfig.memberBudget`（缺省 `{ maxTurns: 200 }`），经 `TeamService.memberBudget` 注入 peer run |
 | **子代理**（subagent） | `DEFAULT_SUBAGENT_BUDGET = { maxTurns: 200 }`（`budget.ts`，直接对齐 claudecode） |
-| Lead / 普通会话 | 不设（除非装配方显式传 `RunInput.budget`） |
+| **产品主会话**（CLI run/chat/tui、HTTP server、MCP server） | `DEFAULT_SESSION_BUDGET = { maxTurns: 200 }`（缺省，spec 决策 6）；server 另有 `maxTurns` 选项 |
+| 直接嵌入 `AgentRunner` 的调用方 | 不设（`RunInput.budget` 给不给由嵌入方定——**库没有产品语义**） |
 
-装配接缝：`RunInput.budget`（单次 run）+ `RunInput.teamConfig`（覆盖团队配置，如调 `memberBudget`）。CLI 环境变量装配留待需要时加（TODO）。
+装配接缝：`RunInput.budget`（单次 run）+ `RunInput.teamConfig`（覆盖团队配置，如调 `memberBudget`）。
 
 **预算耗尽与任务回执的关系**：被预算截停的成员**没干完**，故其任务回执应报 `interrupted`（「被叫停」，spec/council.md 决策 13 的三态之一）——不是 `failed`（不是「干不成」），因此也**不触发** `reconvene` 复议（决策 14 只认 failed）。
+
+### 6. 产品入口缺省给预算（2026-09-14 新增）
+
+**为什么改**：决策 5 原写「Lead / 普通会话不设」——**实测证明这条让产品直接崩**。
+复现（`packages/core/test/agent/repeat-guard.test.ts` 的 E2E 固定）：
+
+```
+mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非只读 stub + 无预算
+→ PROBE llmCalls=250  thrown=Scheduler: 超过 1000 步仍未结束（疑似死循环）  result=undefined
+```
+
+即**产品把「模型打转」变成了「抛异常 / HTTP 500」**，用户看不到任何原因（连 stopReason 都没有）。
+根因不是「缺上限」而是**缺在错误的层**：业务语义的上限必须由**产品**给缺省，不能指望
+「每个入口都记得传」（那正是本条硬要求说的「靠自觉不可靠」——`run.ts` / `chat.ts` / `tui.ts` /
+`server.ts` / `mcp-agent.ts` 五处此前**全都没传**，逐处实读确认）。
+
+**决策**：
+
+- 新增 `DEFAULT_SESSION_BUDGET = { maxTurns: DEFAULT_MAX_TURNS }`（`DEFAULT_MAX_TURNS = 200`，
+  与子代理同值——都是「完整 LLM 会话」）。
+- **五个产品入口**统一套上：CLI 三入口经 `setupSession` 一处装配（`SessionSetup.budget`，run/chat/tui 共用，
+  避免各写一份再漂移——G4 的教训）；`server.ts` 用 `maxTurns` 选项（缺省同上，库不读 env 的既有约定）；
+  `mcp-agent.ts` 经 env 装配。
+- **可覆盖**：`DALUO_SESSION_MAX_TURNS` env（缺省 200；**非法值 fail loud**——静默兜底会让
+  「我明明设了 500」变成查不出的悬案）。项目 `.env` / `process.env` 均生效（走既有的 env 合并链）。
+- **库语义不变**：`AgentRunner.run` 缺省仍不设预算（嵌入方自决）。**产品有产品语义，库没有**——
+  这是两层而非矛盾（所以 `run.ts`/`server.ts` 的既有「缺省不截断」用例不受影响）。
+- **与熔断的分工**：`repeat-guard`（spec/repeat-reminder.md 决策 8）判**可机检的那一种**打转
+  （完全相同重复，12 次止停）；预算兜**其余所有**形态（换参数打转、跨工具交替……）。两层都要有：
+  只有熔断 → 变参打转仍崩；只有预算 → 要好几百轮才停（且直接调库的嵌入方没有预算）。
 
 ## Out of Scope
 
 - **成本（USD）预算**：claudecode 有 `maxBudgetUsd`，但 daluo 的 LLM 层不记账价格（无定价表）。要做得先引入模型定价配置——独立议题。
 - **`taskBudget`（上下文预算）**：claudecode 的 `taskBudget{total}` 是按「上下文占用」扣减（每轮扣 `preCompactContext`），与 daluo 已有的 **compaction 预算**（`spec/compaction.md`）职责重叠——不重复引入。
 - **按工具调用数计预算**：上游三家都按**轮**（一次 request 可含多个并行工具调用）——不另立维度。
-- **CLI 环境变量装配**（如 `DALUO_MEMBER_MAX_TURNS`）：需要时再加，避免过早铺配置面。
+- **CLI 参数级覆盖**（如 `daluo run --max-turns 500`）：目前只给 env 覆盖（`DALUO_SESSION_MAX_TURNS`）；
+  要 flag 时再加（`DEFAULT_SESSION_BUDGET` 与 `sessionBudgetFromEnv` 已是单一来源，加 flag 只需接线）。
+- **成员预算的环境变量装配**（如 `DALUO_MEMBER_MAX_TURNS`）：需要时再加（**主会话**已有
+  `DALUO_SESSION_MAX_TURNS`，见决策 6）；成员预算仍走 `teamConfig.memberBudget`。
 
 ## Testing 判据
 
 - **纯逻辑**：三维度各自触发；未超不触发；无限额永不触发；多条同超取先序。
 - **Step**：无预算直通 `request`；超限 → `end` + 置 `stop`；未超直通且不置 `stop`。
 - **runner 集成（真循环 + mock LLM）**：`maxTurns: 2` → 真的只发 2 次 request（日志 assistant 轮数 = 2）、`stopReason = 'budget-turns'`、`reply` 含终止说明；**无预算时不被截断**（自然结束、无 `stopReason`）。
+- **产品缺省（`sessionBudgetFromEnv`）**：缺省 = `{maxTurns:200}`；env 覆盖；非法值（0/负数/小数/非数）→ **throw**。
+- **端到端优雅停**（决策 6 的回归）：打转的入口会话带缺省预算 → **不抛异常**、`reply` 含 `已达运行预算` + 限额、
+  assistant 轮数正好等于上限；server 侧同（HTTP 200 而非 500）。
+- **步数护栏序**：缺省预算（200 轮）下变参打转 → 优雅 `budget-turns`，**不得**出现 Scheduler 步数护栏异常
+  （保证业务闸先于背板开火，spec/scheduler.md）。
 - **团队**：`memberBudget` 缺省 = `{ maxTurns: 200 }`；坏配置（0/负数/小数）构造时 fail loud；**E2E**：成员的 LLM 循环撞 `maxTurns` → `spawn_teammate` 回包（即成员产出）里能看到终止说明与限额。

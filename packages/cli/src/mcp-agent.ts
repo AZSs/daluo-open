@@ -18,6 +18,7 @@ import { basename, resolve } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
+  sessionBudgetFromEnv,
 } from '@daluo/core'
 import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
 
@@ -111,6 +112,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         llm,
         decision: deps.decision,
         tools: deps.tools,
+        budget: sessionBudgetFromEnv(deps.env), // 运行预算（spec/budget.md）：缺省 maxTurns 200（DALUO_SESSION_MAX_TURNS 可覆盖）
         ...(abortSignal ? { signal: abortSignal } : {}),
         enableSubagent: true,
         enableWorkflow: true,

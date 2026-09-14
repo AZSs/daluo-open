@@ -72,7 +72,13 @@ class Scheduler {
 ```
 
 - `run`：`let current = initial`；`while` 内（这是**唯一的**调度层 while，不含业务分支）取 steps.get(current).run(ctx, log)，得 outcome；`current = outcome.next`；outcome.next === 'end' 则停。ctx 缺省 `{}`（无注入信号时走未溢出路径）。
-- 防死循环：step 数上限（如 1000）——不是业务分支，是调度器护栏。超限 throw。
+- 防死循环：step 数上限（`MAX_STEPS = 5000`）——不是业务分支，是调度器护栏。超限 throw。
+  **约束（2026-09-14 修正，不可退让）**：它必须**远超任何业务闸**，否则背板会先于业务闸开火。
+  实测事故就是这条被违反的形态：链 5 步/轮 × 产品缺省预算 200 轮 = 1000 步，旧值 **1000** 恰好
+  卡在业务上限上 → 打转会话不是「预算优雅停」而是「步数护栏抛异常」，产品崩、调用方拿不到 stopReason
+  （复现见 spec/budget.md 决策 6 / spec/repeat-reminder.md 决策 8）。故抬到 5000（≈1000 轮，留 5 倍余量）。
+  回归用例：`test/agent/repeat-guard.test.ts`「产品缺省预算下打转也不崩」——**把 5000 改回 1000 即转红**
+  （实测 `Scheduler: 超过 1000 步仍未结束`，退出码 1）。
 - 注册校验：初始 step 必须存在、outcome 指向的 step 必须已注册（否则 throw，fail loud）。
 
 ### 3. 分支 = 检测 step 返回不同 outcome（无 if 硬编码）

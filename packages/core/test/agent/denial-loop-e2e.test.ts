@@ -64,6 +64,34 @@ const deniedTurns: { toolCalls: LlmToolCall[] }[] = [
   { toolCalls: [call('c3', 'bash', { command: 'rm -rf /tmp/c' })] },
 ]
 
+/**
+ * 永不收尾，且**每次给不同参数**（`/tmp/d1` → `/tmp/d2` …）的 bash 调用。
+ * 与「同参数重复」区分开：只有**换参数**撞同一类拒绝，才不归 repeat-guard（阈 12）管、
+ * 只能由 denial-guard 的累计上限（20）拦——spec/policy.md 的动机段就是这个形态。
+ */
+function llmVaryingDenialsForever(): LlmClient {
+  let i = 0
+  const fetchMock = vi.fn(async () => {
+    i += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{
+            id: `c${i}`,
+            type: 'function',
+            function: { name: 'bash', arguments: JSON.stringify({ command: `rm -rf /tmp/d${i}` }) },
+          }],
+        },
+      }],
+    }), { status: 200 })
+  })
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+}
+
 describe('拒绝熔断 E2E', () => {
   it('★ 反复撞拒绝 → 有界提醒后如实止损（stopReason=denial-loop，不谎报完成）', async () => {
     const dir = await tempDir()
@@ -106,8 +134,9 @@ describe('拒绝熔断 E2E', () => {
   it('★ 模型从不停手（一路 tool-call、从不发文本）→ 累计越限时被**直接中止**', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
-    // 同一个 tool-call 响应会被重复使用（llmWith 超出后重复最后一条）→ 模型永不收尾
-    const { llm } = llmWith([{ toolCalls: [call('c1', 'bash', { command: 'rm -rf /tmp/a' })] }])
+    // 永不收尾、**每次换命令**（换参数撞同类拒绝）：repeat-guard 判同参数重复 → 这里不归它管，
+    // 只有 denial-guard 的累计上限（20）能拦（同参数重复的场景见 repeat-guard.test.ts）
+    const llm = llmVaryingDenialsForever()
     const decision = new Context()
     decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: ['rm -rf'] }))
 

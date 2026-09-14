@@ -1,7 +1,8 @@
 /**
- * 重复工具调用提醒（advisory，对齐 dsh `@deepseek-ai/dsh-repeat-tool-reminder`）。
- * 观察连续相同（同工具 + 规范化同参数）的调用链，在配置的阈值处产出逐级提醒（gentle → detailed）。
- * **只提醒、不否决、不改写调用**——提醒以 user 消息注入（下轮 request 可见），链状态在观察点推进。
+ * 重复工具调用**提醒 + 熔断**（对齐 dsh `@deepseek-ai/dsh-repeat-tool-reminder` 的检测语义）。
+ * 观察连续相同（同工具 + 规范化同参数）的调用链，在配置的阈值处产出逐级提醒（gentle → detailed）；
+ * 超过熔断档仍不换方法 → 判定「无进展」，由 `repeat-guard` step 止停（见 `DEFAULT_REPEAT_STOP_THRESHOLD`）。
+ * 低档**只提醒、不否决、不改写调用**——提醒以 user 消息注入（下轮 request 可见），链状态在观察点推进。
  * 关键词义取自 dsh 原始实现（sirius-base 是二次对齐，细节有出入）。
  */
 
@@ -9,6 +10,20 @@
 export const DEFAULT_THRESHOLDS: readonly number[] = [3, 5, 8]
 /** detailed 提醒引用的规范化参数最大字符数。 */
 export const DEFAULT_ARGUMENTS_PREVIEW_CHARS = 500
+/**
+ * 熔断档：连续相同调用达到此数 → **停止 run**（advisory 之上的硬闸）。
+ *
+ * **为什么 advisory 不够**（2026-09-14 实测事故）：mock LLM 永远回同一个 tool_call、
+ * 工具集只有 1 个非只读 stub、无预算 → LLM 被调 **250 次**后撞 `scheduler.MAX_STEPS=1000`
+ * **抛异常**，run 崩掉、调用方拿不到 stopReason。三条旧防线都不在这：advisory 只提醒不否决、
+ * denial-guard 数的是**策略拒绝**、budget-guard 要装配 budget 才生效。故给重复检测装上牙齿：
+ * `[3,5,8]` 仍是提醒（给模型自纠的机会），到 **12** 次仍不换方法 → 判定「无进展」并止停。
+ *
+ * 取值理由：12 远高于任意正当用法（同一个工具、**完全相同的参数**连调 12 次不可能有进展），
+ * 又远低于撞上步数护栏所需的量级；只在**完全相同**（同工具 + 规范化同参数）时计数，
+ * 参数一变即重置——故对「换个参数继续干」零误伤（spec/repeat-reminder.md）。
+ */
+export const DEFAULT_REPEAT_STOP_THRESHOLD = 12
 
 export interface RepeatReminderConfig {
   /** 触发提醒的连续重复次数（缺省 [3,5,8]；须为 ≥2 的整数、非空、无重复，否则 fail loud）。 */
@@ -80,10 +95,33 @@ export function validateThresholds(values: readonly number[]): number[] {
   return [...values].sort((a, b) => a - b)
 }
 
-/** 连续重复链：最后被追踪调用的 identity key + 运行长度。 */
+/** 连续重复链：最后被追踪调用的 identity key + 工具名 + 运行长度。 */
 interface Chain {
   key: string
+  toolName: string
   count: number
+}
+
+/** 当前重复链（熔断判据的输入）：工具名 + 连续次数。 */
+export interface RepeatStreak {
+  toolName: string
+  count: number
+}
+
+/** 熔断记录（`repeat-guard` step 置、runner 读来生成终止说明与 stopReason）。 */
+export interface RepeatStop extends RepeatStreak {
+  /** 本次装配的熔断档（说明里要给具体数字）。 */
+  stopAt: number
+}
+
+/**
+ * 熔断的终止说明（写进返回文本——调用方/用户一眼看到「为什么停在这儿」，
+ * 与 `describeBudgetStop` 同形：点名哪条闸 + 具体阈值 + 后续怎么办）。
+ */
+export function describeRepeatStop(stop: RepeatStop): string {
+  return `⛔ 检测到无进展的死循环：工具 ${stop.toolName} 被以完全相同的参数连续调用了 `
+    + `${stop.count} 次（熔断阈值 ${stop.stopAt}），重复同一次调用不会产生新信息——本次执行已被停止。`
+    + '请换一种方法、换一组参数，或由人工介入调整任务后重试。'
 }
 
 /**
@@ -121,6 +159,11 @@ export class RepeatCallTracker {
     this.chain = undefined
   }
 
+  /** 当前重复链（无链 → undefined）；熔断 step 读它判「是否已无进展」。 */
+  lastChain(): RepeatStreak | undefined {
+    return this.chain === undefined ? undefined : { toolName: this.chain.toolName, count: this.chain.count }
+  }
+
   /**
    * 推进链一次；本次运行长度命中阈值时返回要送达的提醒文本，否则 undefined。
    * 命中 thresholds[0] → gentle；更高档 → detailed。
@@ -130,7 +173,7 @@ export class RepeatCallTracker {
     const canonical = canonicalize(input)
     const key = JSON.stringify([toolName, canonical])
     const count = this.chain !== undefined && this.chain.key === key ? this.chain.count + 1 : 1
-    this.chain = { key, count }
+    this.chain = { key, toolName, count }
     if (!this.thresholdSet.has(count)) return undefined
     return count === this.thresholds[0]
       ? GENTLE_REMINDER

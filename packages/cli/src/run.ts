@@ -128,6 +128,7 @@ async function main() {
     const result = await runner.run({
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
       skills: s.skills, // 技能注册表（spec/skill.md）
+      budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
       // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）

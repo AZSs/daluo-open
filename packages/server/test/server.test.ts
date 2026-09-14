@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EventLog, LlmClient } from '@daluo/core'
+import type { Tool } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
 
 /** @daluo/server（spec/b3-server.md）：原生 http 最小壳——外部 fetch 真调 agent 会话。 */
@@ -38,8 +39,9 @@ async function withServer(
   llm: LlmClient,
   cwd: string,
   fn: (base: string) => Promise<void>,
+  extra: { tools?: readonly Tool[]; maxTurns?: number } = {},
 ): Promise<void> {
-  const server = createDaluoServer({ llm, cwd })
+  const server = createDaluoServer({ llm, cwd, ...extra })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const addr = server.address() as AddressInfo
   try {
@@ -135,4 +137,33 @@ describe('server HTTP 壳', () => {
       expect(nf.status).toBe(404)
     })
   })
+
+  it('★ maxTurns 到点优雅截断（打转的 LLM 不再撞 Scheduler 步数护栏抛 500）', async () => {
+    const dir = await tempDir()
+    const stub: Tool = {
+      name: 'stub_action',
+      readOnly: false,
+      description: 'stub',
+      parameters: { type: 'object', properties: {}, required: [] },
+      async run() { return { kind: 'success', output: 'ok' } },
+    }
+    // 每轮都回同一个 tool_call → 若无预算会一直转到 Scheduler 护栏抛错
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{
+        index: 0, finish_reason: 'tool_calls',
+        message: { role: 'assistant', content: '继续', tool_calls: [{ id: `c${Math.random()}`, type: 'function', function: { name: 'stub_action', arguments: '{}' } }] },
+      }],
+    }), { status: 200 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    await withServer(llm, dir, async (base) => {
+      const res = await fetch(`${base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: '一直干', sessionId: 'srv_bt' }),
+      })
+      expect(res.status).toBe(200) // 不再是 500（抛错）
+      const body = (await res.json()) as { reply: string }
+      expect(body.reply).toContain('已达运行预算')
+      expect(body.reply).toContain('maxTurns=2')
+    }, { tools: [stub], maxTurns: 2 })
+  }, 60_000)
 })

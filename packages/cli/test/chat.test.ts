@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { LlmClient, createPolicy } from '@daluo/core'
+import type { Tool } from '@daluo/core'
 import { readFileTool, writeFileTool } from '@daluo/core/internal'
 import { EventLog } from '@daluo/core'
 import { chatLoop } from '../src/chat.ts'
@@ -300,4 +301,47 @@ describe('chatLoop 工具进度可见（spec/agent-complete.md G2）', () => {
     expect(text).toContain('读完了')
     await decision.fiber.dispose()
   })
+})
+
+describe('chat 缺省带运行预算（spec/budget.md：产品入口缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可调）', () => {
+  it('★ 打转的 LLM 被缺省预算优雅截断（此前 chat 不传 budget，只能撞 Scheduler 1000 步护栏抛异常）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cb-'))
+    dirs.push(dir)
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    const stub: Tool = {
+      name: 'stub_action',
+      readOnly: false,
+      description: 'stub',
+      parameters: { type: 'object', properties: {}, required: [] },
+      async run() { return { kind: 'success', output: 'ok' } },
+    }
+    // 每轮都回同一个 tool_call（同工具同参数）——不是靠 repeat 熔断，而是预算先到（阈值设 4）
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{
+        index: 0, finish_reason: 'tool_calls',
+        message: { role: 'assistant', content: '继续', tool_calls: [{ id: `c-${Date.now()}`, type: 'function', function: { name: 'stub_action', arguments: '{}' } }] },
+      }],
+    }), { status: 200 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    const out: string[] = []
+    let asked = false
+    process.env.DALUO_SESSION_MAX_TURNS = '4'
+    try {
+      await chatLoop({
+        logFile, llm, decision, tools: [stub],
+        ask: async () => { if (!asked) { asked = true; return '一直干' } return null },
+        write: (s) => out.push(s),
+      })
+    } finally {
+      delete process.env.DALUO_SESSION_MAX_TURNS
+    }
+    const text = out.join('')
+    expect(text).toContain('已达运行预算') // 终止原因写进返回文本
+    expect(text).toContain('maxTurns=4')
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().filter((e) => e.type === 'message/assistant').length).toBe(4) // 真停在第 4 轮
+    await decision.fiber.dispose()
+  }, 60_000)
 })

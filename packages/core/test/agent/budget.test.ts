@@ -10,9 +10,11 @@ import { LlmClient } from '../../src/llm/client.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import {
   BUDGET_GUARD_STEP_ID,
+  DEFAULT_SESSION_BUDGET,
   budgetExceeded,
   createBudgetGuardStep,
   describeBudgetStop,
+  sessionBudgetFromEnv,
   type BudgetState,
 } from '../../src/agent/budget.ts'
 
@@ -83,6 +85,25 @@ describe('describeBudgetStop', () => {
     const text = describeBudgetStop('budget-turns', state({ maxTurns: 200 }))
     expect(text).toMatch(/轮次/)
     expect(text).toContain('maxTurns=200')
+  })
+})
+
+describe('产品缺省预算（sessionBudgetFromEnv）', () => {
+  it('缺省 = DEFAULT_SESSION_BUDGET（maxTurns 200，对齐子代理/claudecode 缺省）', () => {
+    expect(DEFAULT_SESSION_BUDGET).toEqual({ maxTurns: 200 })
+    expect(sessionBudgetFromEnv({})).toEqual({ maxTurns: 200 })
+  })
+
+  it('DALUO_SESSION_MAX_TURNS 覆盖（长任务可放宽/收紧）', () => {
+    expect(sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '500' })).toEqual({ maxTurns: 500 })
+    expect(sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '1' })).toEqual({ maxTurns: 1 })
+  })
+
+  it('非法值 → fail loud（不静默兜底成默认值）', () => {
+    expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '0' })).toThrow(/DALUO_SESSION_MAX_TURNS/)
+    expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '-3' })).toThrow(/DALUO_SESSION_MAX_TURNS/)
+    expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: 'abc' })).toThrow(/DALUO_SESSION_MAX_TURNS/)
+    expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '2.5' })).toThrow(/DALUO_SESSION_MAX_TURNS/)
   })
 })
 
