@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **`concludesTurn` 接线：交计划即收尾（第四轮，机制层）** — commit PENDING；`spec/tool-registry.md` 演进节 + `spec/plan-mode.md` 决策 3 改判
+- [x] **`concludesTurn` 接线：交计划即收尾（第四轮，机制层）** — commit `e5c8365`；`spec/tool-registry.md` 演进节 + `spec/plan-mode.md` 决策 3 改判
   - **动机（实测）**：`exit_plan_mode` 原设计只 append 事件 + 返回 tool_result，**回合照跑** ⇒ 「交计划」在协议上没有任何后果。**上游六家没有一家是「翻个状态继续跑」**：claudecode `ExitPlanMode.checkPermissions → behavior:'ask'`（阻塞问用户）、opencode `plan_exit → question.ask`、sirius/dsh `onApprove`/`userQuestions.ask`、codex 输出 `<proposed_plan>` 后**回合结束**（`turn.rs:2084`）——本仓原 spec 决策 3 写「不做审批」时漏掉了「至少要结束回合」这一半
   - **改判**：`Tool.concludesTurn?: true`（新契约字段，原 spec 把它列为「不定义」）——调用它即结束本回合；`exit_plan_mode` 声明它；dispatch 批内命中 → 执行落盘照常但出口走 `end` + 置 `ctx.turnConclusion`；runner 取**该工具产出**作 `reply`（实测模型全程零文本，不能只靠 assistant 文本）+ `stopReason: 'plan-submitted'`（映射表单一处，用 `names.ts` 常量）
   - **首版漏了一处，真跑里露出来**：notice 链没带结论分支 → 计划提交成功却打「完成未被确认」。已修（成功收尾不追加异常文案）；**并把对应用例改成可证伪**——首版那条断言在 mock 场景里恒真（无非只读调用 ⇒ `incompleteStop` 本就不触发，属「空集上的真命题」），改成先调非只读 stub 再交计划
