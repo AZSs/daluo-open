@@ -11,7 +11,7 @@ export function createEnterPlanModeTool(annotate: (event: { type: 'plan/mode'; a
     name: ENTER_PLAN_MODE,
     readOnly: true,
     capability: 'plan', // 装配 plan 行为指引（PLAN_PROMPT，spec/plan-mode.md 主动引导）
-    description: '进入计划模式：此后只做只读探索（read/grep/glob/lsp），不写文件、不改代码，先制定计划。信息够支撑计划（通常几轮）就用 exit_plan_mode 提交——不要为完备无限探索，超轮数上限会被停掉且拿不到计划。',
+    description: '进入计划模式：此后只做只读探索（read/grep/glob/lsp）——除计划文件外不写文件、不改代码；先制定计划（增量写进计划文件）。信息够支撑计划（通常几轮）就用 exit_plan_mode 提交——不要为完备无限探索，超轮数上限会被停掉且拿不到计划。',
     parameters: { type: 'object', properties: {} },
     async run() {
       await annotate({ type: 'plan/mode', active: true })
