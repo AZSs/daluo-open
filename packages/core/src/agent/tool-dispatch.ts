@@ -327,6 +327,16 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         })
         seq += 1
       }
+      // 回合结束（spec/tool-registry.md 演进节）：批内**任一** call 命中 `concludesTurn` 工具 →
+      // 执行与落盘照常（上面已完成），但出口走 end；产出交给 runner 作 reply。
+      for (let i = 0; i < calls.length; i++) {
+        const call = calls[i]!
+        if (tools.get(call.toolName)?.concludesTurn === true) {
+          const raw = executions[i]?.output
+          ctx.turnConclusion = { toolName: call.toolName, output: typeof raw === 'string' ? raw : JSON.stringify(raw) }
+          return { next: 'end', reason: 'turn-concluded' }
+        }
+      }
       // 游标回归：LLM 看 result 继续。先过**预算守门**（spec/budget.md）——分支是 step 不是 if
       return { next }
     },

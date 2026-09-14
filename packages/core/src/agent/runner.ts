@@ -52,7 +52,7 @@ import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
-import { BASH, DECLARE_UNVERIFIABLE, EDIT, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
 import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
@@ -218,6 +218,13 @@ export type RunStopReason =
   | 'denial-loop'
   | 'repeat-loop'
   | 'plan-unconverged'
+  /** 计划已提交（`exit_plan_mode` 结束回合）——**成功收尾**，不是异常停。 */
+  | 'plan-submitted'
+
+/** `concludesTurn` 工具 → 结束原因的**单一映射表**（新增此类工具时只改这一处）。 */
+const TURN_CONCLUSION_STOP_REASONS: Record<string, RunStopReason | undefined> = {
+  [EXIT_PLAN_MODE]: 'plan-submitted',
+}
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
 function lastAssistantText(log: EventLog): string {
@@ -669,13 +676,22 @@ export class AgentRunner {
     // 计划未收敛同属「它停不下来」类故障：优先于「完成未确认」，与 repeat/denial 同序。
     const planStop: PlanStop | undefined = stepCtx.planStop
     const planStopReason: RunStopReason | undefined = planStop ? 'plan-unconverged' : undefined
-    const stopReason: RunStopReason | undefined = budgetStop ?? repeatStopReason ?? planStopReason ?? incompleteStop
+    // 回合结束（concludesTurn）：**成功收尾**，优先于「完成未确认」；映射表单一处（加工具时在这加）
+    const conclusion = stepCtx.turnConclusion
+    const conclusionReason: RunStopReason | undefined = conclusion
+      ? TURN_CONCLUSION_STOP_REASONS[conclusion.toolName]
+      : undefined
+    const stopReason: RunStopReason | undefined =
+      budgetStop ?? repeatStopReason ?? planStopReason ?? conclusionReason ?? incompleteStop
     const notice = budgetStop
       ? describeBudgetStop(budgetStop, budgetState!)
       : repeatStop ? describeRepeatStop(repeatStop)
         : planStop ? describePlanStop(planStop)
-          : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
-    const reply = lastAssistantText(log)
+          // 成功收尾（交计划）：不追加任何「未完成」文案——产出本身就是计划（上面 reply 已取它）
+          : conclusion ? ''
+            : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
+    // 收尾时 reply 取**结束回合那个工具的产出**（计划文本）——不能只靠 assistant 文本：实测模型可能全程零文本
+    const reply = conclusion ? conclusion.output : lastAssistantText(log)
     return {
       reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,
       logFile: input.logFile,

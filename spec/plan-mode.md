@@ -10,7 +10,14 @@ agent 面对复杂任务时，需要「先只读探索制定计划，用户/自�
 
 1. **plan/mode 必须进事件日志**（`plan/mode {active}` → `state.planMode`）：跨回合状态（「第1轮先出计划，第2轮批准」跨 run），同比 todo 理由（ctx 每 run 重建即丢；compaction 会擦「从 tool-call 反推」的路）。
 2. **只读约束经决策点（非硬编码分支）**：`ToolPreExecution.mode`（dispatch 从 `log.state.planMode` 镜像）→ `policy` 的 plan 分支：只读工具放行、bash 仅 `SAFE_READONLY_PROGRAMS` 放行（余 ask）、其它有副作用工具 deny。**「只读」= 无外部世界副作用（不写文件/网络/进程）**——故仅 append 会话事件的元数据工具（goal/todo）也放行（在计划模式里照常产出 todo 步骤清单/目标），write/edit/multiedit/remember/subagent 仍 deny。**声明：护栏非安全边界**（bash 重定向等残余，真边界是沙箱/OS 权限）。
-3. **工具对**：`enter_plan_mode` / `exit_plan_mode({plan})`（工厂注入 append plan/mode）。exit 直接退出返回 plan 文本（不做 askQuestion 审批——计划文本已在 tool-call input 可重放）。
+3. **工具对**：`enter_plan_mode` / `exit_plan_mode({plan})`（工厂注入 append plan/mode）。
+   ~~exit 直接退出返回 plan 文本（不做 askQuestion 审批）~~ —— **2026-09-14 改判：exit 是「结束回合」的动作**。
+   原设计的漏洞（实测暴露）：exit 只 append 事件 + 返回 tool_result，**回合照跑**，于是「交计划」
+   在协议上没有任何后果（上游六家都是「阻塞问用户」或「结束回合」，没有一家是「翻状态继续跑」）。
+   现定义：`exit_plan_mode` 声明 `Tool.concludesTurn`（`spec/tool-registry.md` 演进节）→
+   **dispatch 命中即收尾**，`runner` 取该工具产出（计划文本）作为 `reply`，并置 `stopReason: 'plan-submitted'`。
+   **仍不做 askQuestion 审批**（那是可选的下一步：有通道时问「按此计划执行吗」）——先做「结束回合」这一半，
+   因为它**无交互通道也成立**（headless CLI 没有用户可问）。
 4. **指引分两层**：主动引导走静态 system（`PLAN_PROMPT`，`capability: 'plan'` 装配——引导 agent「大改动先 enter_plan_mode」）；状态提醒走动态 context 块（kind `plan-mode`，`state.planMode` 活跃时才注入，不进静态 system——静态前缀字节稳定）。
 
 ## 契约影响

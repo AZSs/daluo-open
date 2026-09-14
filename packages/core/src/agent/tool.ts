@@ -33,8 +33,14 @@ export interface Tool {
   capability?: 'memory' | 'todo' | 'goal' | 'plan' | 'subagent' | 'workflow' | 'session-search' | 'skill' | 'team' | 'verify'
   /** 并发安全谓词（预留：批 5/6 并发分组接线；本基不接线，工具当前全并行）。 */
   isConcurrencySafe?: (input: Record<string, unknown>) => boolean
-  /** dispatch 级超时兜底（预留：当前 bash/grep 内部超时硬编码，本基不接线）。 */
+  /** dispatch 级超时兜底（已接线，见 spec/tool-registry.md 演进节）。 */
   timeoutMs?: number
+  /**
+   * **调用它即结束本回合**（run 收尾，spec/tool-registry.md 演进节）。
+   * 命中它的批仍照常执行与落盘，但 dispatch 出口走 `end`；runner 取该工具**产出**作 reply。
+   * 首例：`exit_plan_mode`（交计划 = 把活儿交出去，不该继续探索）。
+   */
+  concludesTurn?: true
   run(input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome>
 }
 

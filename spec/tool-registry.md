@@ -23,8 +23,25 @@ daluo 工具面随工具对齐变宽（6→13 个），dispatch 层开始**按�
 | `capability?` | `'memory'\|'todo'` | request-step 行为模块装配 |
 | `isConcurrencySafe?` | 谓词（**预留**） | 批 5/6 并发分组（本基不接线） |
 | `timeoutMs?` | number（**已接线**，见下） | `executeCall`：`tool.run` 的 dispatch 级截止 |
+| `concludesTurn?` | `true`（**2026-09-14 新定义**，见下） | `tool-dispatch`：本批含该工具 → 走向 `end`（回合结束） |
 
-**不定义**（避免厨房水槽）：`sideEffect` 细分类 / `kind` 枚举（readOnly 二态已覆盖）、`concludesTurn`（daluo 工具循环固定回 request）、`outputSchema`/`render`（to-llm 统一 JSON.stringify）。
+**不定义**（避免厨房水槽）：`sideEffect` 细分类 / `kind` 枚举（readOnly 二态已覆盖）、`outputSchema`/`render`（to-llm 统一 JSON.stringify）。
+
+### 演进：`concludesTurn` 接线（2026-09-14）
+
+**改判**：原写「daluo 工具循环固定回 request」——**前提被实测推翻**：`exit_plan_mode` 调了之后
+回合**照跑**（tool/result 返回计划文本，模型继续探索），于是「交计划」在协议上**没有任何后果**。
+上游六家的 plan 出口（`ExitPlanMode`/`plan_exit`/`submit`）要么**阻塞问用户**、要么**结束回合**
+（codex 输出 `<proposed_plan>` 后回合即结束，`turn.rs:2084`）；**没有一家是「翻个状态继续跑」**。
+
+**定义**：`Tool.concludesTurn?: true`——**调用它即结束本回合（run 收尾）**。语义与消费：
+
+- `tool-dispatch`：批内**任一** call 命中 `concludesTurn` 工具 → 执行与 append 照常（同批其它调用不丢），
+  但出口走 `{ next: 'end', reason: 'turn-concluded' }`，并把该工具的产出记入 `ctx.turnConclusion`。
+- `runner`：若本 run 因 `concludesTurn` 结束 → **reply 取该产出**（而不是最后一段 assistant 文本——
+  实测中模型可能全程零文本），并置 `stopReason`。**首例映射**：`exit_plan_mode` → `'plan-submitted'`
+  （单一处映射表，用 `names.ts` 常量，不散落字面量）。
+- **不加**「模型可自选结束」的通用能力：只有显式声明 `concludesTurn` 的工具才有此效果。
 
 ## 演进：`timeoutMs` 接线（2026-09-14）
 
@@ -82,7 +99,8 @@ export class ToolRegistry {
 ## Out of Scope
 
 `isConcurrencySafe` 接线（谓词仍预留；批并发**上限**已接线——见 spec/parallel-tools.md 演进节）；
-完整 ScopedLayers（own-layer 豁免/presentAs/restrict 跨链—已做跨链相交）；cordis Service 化注册表；sideEffect 细分类/kind/concludesTurn/outputSchema/render。
+完整 ScopedLayers（own-layer 豁免/presentAs/restrict 跨链—已做跨链相交）；cordis Service 化注册表；sideEffect 细分类/kind/outputSchema/render。
+（`concludesTurn` 已于 2026-09-14 接线，见上「演进」节。）
 （`timeoutMs` 已于 2026-09-14 接线，见上「演进」节。）
 
 ## 演进进度（2026-09-10）

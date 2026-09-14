@@ -24,6 +24,9 @@ export function createExitPlanModeTool(annotate: (event: { type: 'plan/mode'; ac
   return {
     name: EXIT_PLAN_MODE,
     readOnly: true,
+    // 交计划即结束本回合（spec/plan-mode.md 决策 3 改判 + spec/tool-registry.md 演进节）：
+    // 原设计只 append 事件 + 返回 tool_result，回合照跑 ⇒ 交计划在协议上没有任何后果（实测 18 次零提交）。
+    concludesTurn: true,
     capability: 'plan', // 装配 plan 行为指引（PLAN_PROMPT，spec/plan-mode.md 主动引导）
     description: '退出计划模式并提交计划（plan 文本）。退出后恢复正常的读写能力。',
     parameters: {

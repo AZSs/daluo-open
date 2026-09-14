@@ -35,6 +35,16 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **`concludesTurn` 接线：交计划即收尾（第四轮，机制层）** — commit PENDING；`spec/tool-registry.md` 演进节 + `spec/plan-mode.md` 决策 3 改判
+  - **动机（实测）**：`exit_plan_mode` 原设计只 append 事件 + 返回 tool_result，**回合照跑** ⇒ 「交计划」在协议上没有任何后果。**上游六家没有一家是「翻个状态继续跑」**：claudecode `ExitPlanMode.checkPermissions → behavior:'ask'`（阻塞问用户）、opencode `plan_exit → question.ask`、sirius/dsh `onApprove`/`userQuestions.ask`、codex 输出 `<proposed_plan>` 后**回合结束**（`turn.rs:2084`）——本仓原 spec 决策 3 写「不做审批」时漏掉了「至少要结束回合」这一半
+  - **改判**：`Tool.concludesTurn?: true`（新契约字段，原 spec 把它列为「不定义」）——调用它即结束本回合；`exit_plan_mode` 声明它；dispatch 批内命中 → 执行落盘照常但出口走 `end` + 置 `ctx.turnConclusion`；runner 取**该工具产出**作 `reply`（实测模型全程零文本，不能只靠 assistant 文本）+ `stopReason: 'plan-submitted'`（映射表单一处，用 `names.ts` 常量）
+  - **首版漏了一处，真跑里露出来**：notice 链没带结论分支 → 计划提交成功却打「完成未被确认」。已修（成功收尾不追加异常文案）；**并把对应用例改成可证伪**——首版那条断言在 mock 场景里恒真（无非只读调用 ⇒ `incompleteStop` 本就不触发，属「空集上的真命题」），改成先调非只读 stub 再交计划
+  - **真跑验收（小任务，带明确指令）**：`exit_plan_mode` 调用 1 次 → **run 当场收尾**（4 轮、无第 5 轮请求）、`plan/mode [false]`、assistant 文本 **0 段**，**reply = 计划全文**（`## 目标 / ## 现状 / ## 验证步骤 / ## 风险`），stderr 无「完成未被确认」
+  - **同批发现（重要，另记）**：大仓库上**即便明确要求**「必须调用 exit_plan_mode 提交计划，这是唯一交付方式」，模型**仍然不交**（40 轮撞预算；期间还发生多次 compaction）⇒ 「不交计划」不是指令不清的问题，机制层能保证「交了就有后果」，但**不能让它去交**
+  - 测试 +4（契约 1：exit 声明 concludesTurn / enter 与 read_file 不声明；E2E 2：交计划即收尾 + 对照不含该工具的批次照常回 request；另 1 为 plan-guard 对照用例按新语义更新）
+  - **闸必红过（含退出码，全 1）**：①`exit_plan_mode` 不声明 → 契约例 + E2E 红；②dispatch 不检查 `concludesTurn` → E2E 红；③去掉 notice 的结论分支 → E2E 红（首版此例恒真、变异不变红，已改成可证伪）
+  - `npm run check` 全绿：**1589 passed / 7 skipped**
+
 - [x] **plan 收敛：三轮干预（措辞/语言/交付物）全部证伪 + 计划文件机制落地** — commit `d76b346`；`spec/plan-mode.md` 演进节
   - **第三轮：计划文件（交付物可达性）**——按用户直觉「上游的计划文件是可写的吧」实读证实并改判：上游的 plan file 不是便利设施，而是**收敛机制**（模型用此刻正在做的「调工具」**增量**写出交付物；原文 claudecode `messages.ts:3227`：*with the exception of the plan file* / *build your plan incrementally by writing to or editing this file*）。我们原先 plan 模式**禁止一切写** ⇒ 计划只能一次性塞进 `exit_plan_mode` 参数，**探索与交付物之间没有工具形状的路径**
   - **落地**：plan 模式开**窄例外**——只允许写 `<cwd>/.daluo/plans/*.md`（`write_file`/`edit`/`multiedit` **全路径**判据 + 复用 `isWithinDir` 解析 `..`/符号链接，fail-closed）；动态块告知路径（同上游 `## Plan File Info` 结构）；计划文件是**物化派生**（写它的 tool-call 事件带内容，重放可重建，非第二真相）

@@ -82,6 +82,11 @@ export interface StepContext {
    */
   planStop?: import('./steps/plan-guard.ts').PlanStop
   /**
+   * 回合结束记录（spec/tool-registry.md 演进节）：`tool-dispatch` 命中 `concludesTurn` 工具时置，
+   * runner 取 `output` 作 reply（实测里模型可能全程零文本，故不能只靠 assistant 文本）。
+   */
+  turnConclusion?: { toolName: string; output: string }
+  /**
    * 工具执行开始回调（spec/agent-complete.md G2）：tool-dispatch 在真正执行前外发，
    * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
    */
