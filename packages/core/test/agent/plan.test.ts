@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { readFileTool, writeFileTool, editTool } from '../../src/agent/tools/index.ts'
+import { readFileTool, writeFileTool, editTool, multieditTool } from '../../src/agent/tools/index.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from '../../src/agent/tools/plan.ts'
 import { createGoalTool } from '../../src/agent/tools/goal.ts'
@@ -221,12 +221,15 @@ describe('plan 收敛指引（三处：静态 / 动态块 / 工具描述）', ()
       llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
       decision,
       tools: [readFileTool],
+      env: { cwd: dir }, // 计划文件路径由 cwd 推导（spec/plan-mode.md 演进节）
       budget: { maxTurns: 10 },
     })
     // 第 3 轮（已探索 2 轮）的请求里应带实时预算
     const inPlan = seen.filter((b) => b.includes('计划模式'))
     expect(inPlan.length).toBeGreaterThan(0)
     expect(inPlan.some((b) => /已探索\s*\d+\s*轮/.test(b) && /上限\s*\d+/.test(b))).toBe(true)
+    // 计划文件路径必须给到模型（plan 模式唯一可写对象——上游的收敛机制）
+    expect(inPlan.some((b) => /计划文件/.test(b) && /\.daluo\/plans\//.test(b))).toBe(true)
     await decision.fiber.dispose()
   }, 30_000)
 
@@ -235,5 +238,70 @@ describe('plan 收敛指引（三处：静态 / 动态块 / 工具描述）', ()
     const desc = String((exit.parameters as { properties?: Record<string, { description?: string }> }).properties?.plan?.description ?? '')
     expect(desc).toContain('改哪些文件')
     expect(desc).toMatch(/分几步|步骤/)
+  })
+})
+
+/**
+ * 计划文件（spec/plan-mode.md 演进节）：plan 模式开**窄例外**——只允许写计划文件
+ * （`<cwd>/.daluo/plans/*.md`），其余仍拒。动机：上游的计划文件是**收敛机制**
+ * （模型用此刻正在做的「调工具」增量写出交付物），我们此前禁止一切写 → 交付物只能一次性
+ * 塞进 exit_plan_mode 参数，纯工具循环的模型 18 次真跑全卡在这里。
+ * **本组重点在安全边界**：例外必须窄，越界一律仍拒。
+ */
+describe('计划文件：plan 模式唯一可写对象（窄例外）', () => {
+  async function planWriteCase(dir: string, target: string, toolName = 'write_file'): Promise<unknown> {
+    const logFile = join(dir, `s-${Math.random().toString(36).slice(2)}.jsonl`)
+    const decision = new Context()
+    decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: [] }))
+    const args = toolName === 'multiedit'
+      ? { edits: JSON.parse(target) }
+      : { path: target, content: 'x' }
+    const llm = llmWith([
+      { toolCalls: [call('c1', 'enter_plan_mode', {})] },
+      { toolCalls: [call('c2', toolName, args as Record<string, unknown>)] },
+      { content: '收到' },
+    ])
+    await new AgentRunner().run({
+      prompt: '计划', sessionId: 's1', logFile, llm, decision,
+      tools: [writeFileTool, editTool, multieditTool],
+    })
+    const log = await EventLog.restore(logFile)
+    const r = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c2')
+    await decision.fiber.dispose()
+    return r?.type === 'tool/result' ? r.output : null
+  }
+
+  it('★ 写 <cwd>/.daluo/plans/x.md → 放行（唯一的写例外）', async () => {
+    const dir = await tempDir()
+    const out = await planWriteCase(dir, join(dir, '.daluo', 'plans', 'p1.md'))
+    expect(JSON.stringify(out)).not.toContain('只读')
+  })
+
+  it('★ 写 <cwd>/src/x.ts → 仍 deny（例外必须窄）', async () => {
+    const dir = await tempDir()
+    const out = await planWriteCase(dir, join(dir, 'src', 'x.ts'))
+    expect(JSON.stringify(out)).toContain('只读')
+  })
+
+  it('★ 写 <cwd>/.daluo/other/x.md（同前缀但不在 plans/）→ 仍 deny', async () => {
+    const dir = await tempDir()
+    const out = await planWriteCase(dir, join(dir, '.daluo', 'other', 'x.md'))
+    expect(JSON.stringify(out)).toContain('只读')
+  })
+
+  it('★ 逃逸：../plans/x.md → 仍 deny', async () => {
+    const dir = await tempDir()
+    const out = await planWriteCase(dir, join(dir, '..', 'plans', 'x.md'))
+    expect(JSON.stringify(out)).toContain('只读')
+  })
+
+  it('★ multiedit 混合路径（一个在 plans 内、一个在外）→ 仍 deny（全路径判据）', async () => {
+    const dir = await tempDir()
+    const edits = JSON.stringify([
+      { path: join(dir, '.daluo', 'plans', 'p.md'), oldText: 'a', newText: 'b' },
+      { path: join(dir, 'src', 'x.ts'), oldText: 'a', newText: 'b' },
+    ])
+    const out = await planWriteCase(dir, edits, 'multiedit')
+    expect(JSON.stringify(out)).toMatch(/只读|需先 read_file/) // 至少不能真写出去
   })
 })

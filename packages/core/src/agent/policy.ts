@@ -4,11 +4,12 @@
  * Profile 语义（对齐 sirius sandbox-policy）：danger-full 仅凭规则放行；workspace/read-only 需 OS 沙箱激活或
  * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
-import { resolve, isAbsolute, sep } from 'node:path'
+import { resolve, isAbsolute, join, sep } from 'node:path'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
+import { EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 
 export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
 
@@ -83,6 +84,25 @@ function extractPaths(input: Record<string, unknown>): string[] {
   return paths
 }
 
+/** 计划文件目录（相对 cwd）——plan 模式下**唯一**可写位置（spec/plan-mode.md 演进节）。 */
+export const PLAN_DIR_SEGMENTS = ['.daluo', 'plans'] as const
+
+/**
+ * 计划文件窄例外（spec/plan-mode.md 演进节）：plan 模式下只允许写**计划文件**，
+ * 其余一律仍拒（fail-closed）。判据：①工具是写类 ②有路径 ③**所有**路径都在 `<cwd>/.daluo/plans/` 内
+ * 且扩展名 `.md`。路径判定复用 `isWithinDir`（会解析符号链接与 `..`），**不写第二套**。
+ *
+ * 为什么开这个例外：上游的计划文件是**收敛机制**（模型用正在做的「调工具」增量写出交付物），
+ * 我们原先禁止一切写 → 交付物只能一次性塞进 exit_plan_mode 参数，实测 18 次真跑零提交。
+ */
+function isPlanFileWrite(toolName: string, input: Record<string, unknown>, cwd: string): boolean {
+  if (toolName !== WRITE_FILE && toolName !== EDIT && toolName !== MULTIEDIT) return false
+  const paths = extractPaths(input)
+  if (paths.length === 0) return false
+  const planDir = join(cwd, ...PLAN_DIR_SEGMENTS)
+  return paths.every((p) => p.endsWith('.md') && isWithinDir(planDir, p))
+}
+
 /** bash 命令自动放行 gate：danger-full 全放；只读安全命令放；read-only 其余 ask；workspace 需 OS 沙箱激活。 */
 function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: string | undefined): boolean {
   if (profile === 'danger-full') return true
@@ -142,6 +162,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
         return { kind: 'ask', question: `plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, input: bashInput(input, config) }
       }
+      // 唯一例外：计划文件（spec/plan-mode.md 演进节）——只写 plans/ 下的 .md，其余仍拒
+      if (isPlanFileWrite(exec.toolName, input, config.cwd)) return { kind: 'allow', input }
       return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 有副作用，已拒绝（先 exit_plan_mode 提交计划）` }
     }
 

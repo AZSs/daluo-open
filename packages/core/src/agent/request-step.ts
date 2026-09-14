@@ -7,6 +7,7 @@
  * 见 spec/scheduler.md §3.1 与 spec/a2-plan-goal.md A2b）。
  * LLM 错误经 on/error 决策点（plugin 可拦/改/吞）；reasoning_content 丢弃（契约决策）。
  */
+import { join } from 'node:path'
 import type { Step } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
@@ -185,10 +186,19 @@ if (log.state.planMode) {
           // 实时预算（spec/plan-mode.md 演进节「指引层」）：轮数从事件日志算（planTurnsSinceEnter 单一来源，
           // 与 plan-guard 的止损判据同源）。探针 3 证据：模型无视两条一次性提醒 → 每轮可见的消耗更显眼。
           const planTurns = planTurnsSinceEnter(log.snapshot(), true)
+          // 计划文件（spec/plan-mode.md 演进节）：plan 模式下**唯一**可写对象——上游的收敛机制。
+          // 路径由装配方给的 cwd 推导；拿不到 cwd 就不提（不给模型指不存在的路径）。
+          const planFile = ctx.workspace?.cwd
+            ? join(ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`)
+            : undefined
           parts.push({
             kind: 'plan-mode',
             text: `当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码。`
-              + `已探索 ${planTurns} 轮（上限 ${DEFAULT_PLAN_MAX_TURNS}）——信息够支撑计划就立刻 exit_plan_mode 提交`
+              + (planFile
+                ? `\n**计划文件**：${planFile} —— 这是计划模式里你**唯一能写**的文件。把计划**增量**写进去`
+                  + `（想到一段就写一段，可反复 edit 补齐），写完用 exit_plan_mode 提交。`
+                : '')
+              + `\n已探索 ${planTurns} 轮（上限 ${DEFAULT_PLAN_MAX_TURNS}）——信息够支撑计划就立刻 exit_plan_mode 提交`
               + `（含：改哪些文件 / 分几步 / 怎么验证 / 风险）；超限会被停掉且拿不到计划。`,
           })
         }
