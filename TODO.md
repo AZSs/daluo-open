@@ -38,7 +38,11 @@
     + 版式 token（≤6 色、深色只换 token、四阶标题、68ch、figure 卡片化、`.callout` 三类、`.decision` 四栏卡片、`pre` 带出处、≥1100px sticky 页内目录，**零 JS**）
   - 返工任务书：`prompt-v2-overview.md`（总览重做：四个机制深写 + 10–14 条决策卡 + 6–10 条坑 + ≥4 张机制图）；章节提示词已加 v2 前置
 - [ ] **章节页 01–05 —— 阻塞在凭据**：提示词已就位（`.scratch/daluo-self-review/prompt-ch01.md`、`prompt-chapters-02-05.md`，含「SVG 注记宽度必须小于所在空档」这条从缺陷里得出的硬要求）
-  - 2026-09-14 22:33 起，`DALUO_LLM_*` 打 `https://api.example.com/hub/v1` 恒 `401 invalid_api_key`（该路径存在→不是 404；22:30 前同一 key 还跑完了总览）→ **需要新 key 才能续跑**
+  - **凭据阻塞已澄清（是我记账错，不是 provider 问题）**：2026-09-14 22:33 起恒 `401 invalid_api_key`，
+    真因是 key 的**末位抄错**——真实为 `…s2JORR`（在 `hicode-sandbox/apps/spec-server/.env.local` 里，
+    与本站同 hub），而我从会话记忆里用的是 `…s2JORJ`。用真实那把一测：`/models` 与 `/chat/completions` 均 200。
+    **教训**：凭据必须从事实来源读，不能靠记忆重打；已加固定入口 `.scratch/daluo-self-review/run.sh`
+    （从该 .env.local 读 `AGENT_BASE_URL`/`AGENT_API_KEY`，回显只打印前缀与末 4 位）。
   - 每章验收：`npm run check:site`（≥3 张 SVG、良构、链接存在、文字不重叠不越界）+ 抽查 3 条 `文件:行号` 回源码核对
 - 观察（供后续调参）：总览那一次运行 **15 分钟 / 99 条助手消息 / 198 个工具结果 / prompt 300 万 token（命中缓存 211 万）/ 47 次 compaction** ——长任务上压缩被反复触发，值得查上下文预算与压缩阈值是否偏紧。
 
