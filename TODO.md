@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **plan 收敛：三轮干预（措辞/语言/交付物）全部证伪 + 计划文件机制落地** — commit PENDING；`spec/plan-mode.md` 演进节
+- [x] **plan 收敛：三轮干预（措辞/语言/交付物）全部证伪 + 计划文件机制落地** — commit `d76b346`；`spec/plan-mode.md` 演进节
   - **第三轮：计划文件（交付物可达性）**——按用户直觉「上游的计划文件是可写的吧」实读证实并改判：上游的 plan file 不是便利设施，而是**收敛机制**（模型用此刻正在做的「调工具」**增量**写出交付物；原文 claudecode `messages.ts:3227`：*with the exception of the plan file* / *build your plan incrementally by writing to or editing this file*）。我们原先 plan 模式**禁止一切写** ⇒ 计划只能一次性塞进 `exit_plan_mode` 参数，**探索与交付物之间没有工具形状的路径**
   - **落地**：plan 模式开**窄例外**——只允许写 `<cwd>/.daluo/plans/*.md`（`write_file`/`edit`/`multiedit` **全路径**判据 + 复用 `isWithinDir` 解析 `..`/符号链接，fail-closed）；动态块告知路径（同上游 `## Plan File Info` 结构）；计划文件是**物化派生**（写它的 tool-call 事件带内容，重放可重建，非第二真相）
   - **我的措辞 bug（记档）**：首版把例外写在「不写文件」之后，而静态指引标着「硬约束（覆盖一切其他指令）」⇒ 模型听最强那句。改成上游写法（**例外嵌在禁令里**）后重跑
