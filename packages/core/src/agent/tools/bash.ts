@@ -23,7 +23,11 @@ const MAX_BUFFER_BYTES = 64 * 1024 * 1024
 
 /** 沙箱选项（装配方注入，非 LLM 填——不在 parameters schema 里暴露给 LLM）。 */
 interface BashSandboxInput {
-  sandbox?: { workspace?: string }
+  sandbox?: {
+    workspace?: string
+    /** 只读档（spec/sandbox.md 演进节）：plan 模式用——写全拒、读不限。 */
+    readOnly?: boolean
+  }
 }
 
 export const bashTool: Tool = {
@@ -48,11 +52,12 @@ export const bashTool: Tool = {
       typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? Math.min(input.timeoutMs, BASH_MAX_TIMEOUT_MS) : BASH_DEFAULT_TIMEOUT_MS
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
     const sandboxWs = (input as unknown as BashSandboxInput).sandbox?.workspace
+    const sandboxReadOnly = (input as unknown as BashSandboxInput).sandbox?.readOnly === true
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
 
     // 后台运行（spec/bash-background.md）：spawn 非阻塞，立即返回 taskId——进程内运行态 registry 豁免进日志。
     if (input.run_in_background === true) {
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!) : undefined
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly }) : undefined
       const { taskId } = backgroundRegistry().spawn(command, {
         ...(cwd ? { cwd } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
@@ -63,7 +68,7 @@ export const bashTool: Tool = {
     let profilePath: string | undefined
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!) : { command: defaultShell(), args: [], kind: 'none' as const }
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly }) : { command: defaultShell(), args: [], kind: 'none' as const }
       profilePath = launch.profilePath
       const execArgs = [...launch.args, '-c', command]
       const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {

@@ -133,11 +133,17 @@ function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean
 }
 
 /** bash 放行 input（注入 cwd + 可选 sandbox）——deny/ask/allow 共用（ask 带上，允许后 bash 仍有 cwd/sandbox）。 */
-function bashInput(input: Record<string, unknown>, config: PolicyConfig): Record<string, unknown> {
+function bashInput(
+  input: Record<string, unknown>,
+  config: PolicyConfig,
+  opts?: { readOnly?: boolean },
+): Record<string, unknown> {
   return {
     ...input,
     cwd: config.cwd,
-    ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}),
+    ...(config.enableBashSandbox
+      ? { sandbox: { workspace: config.cwd, ...(opts?.readOnly ? { readOnly: true } : {}) } }
+      : {}),
   }
 }
 
@@ -155,6 +161,31 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (exec.meta?.readOnly) return { kind: 'allow', input }
       if (exec.meta?.shell) {
         const command = typeof input.command === 'string' ? input.command : ''
+        // ① 禁命令兜底（与普通路径同源）：fork 炸弹这类**非写**型危险在只读档里也拦得住
+        for (const bad of forbidden) {
+          if (command.includes(bad)) return { kind: 'deny', reason: `bash 命令被策略禁止：${bad}` }
+        }
+        // ② 逃逸门**接回 plan 分支**（此前 plan 分支绕过它）。它自身按段判（splitSegments），
+        //    故 `ls A; cd /etc && x` 里的 `cd /etc` 照样被拦。
+        const escape = inspectBashEscape(command, config.cwd)
+        if (escape.kind === 'escape') {
+          return { kind: 'deny', reason: `plan 模式只读：bash ${escape.detail}（cwd=${config.cwd}）` }
+        }
+        if (escape.kind === 'ambiguous') {
+          return { kind: 'ask', question: `plan 模式只读：bash 目录目标无法静态判定，需确认（${escape.detail}）`, input: bashInput(input, config) }
+        }
+        // ③ 有 OS 沙箱后端 → **放行任意命令**，但把沙箱切**只读档**（写被 OS 拒、读照跑）。
+        //    见 spec/sandbox.md 演进节 + spec/plan-mode.md 演进节：把「plan 期间不许写」交给 OS 强制，
+        //    而不是命令字符串判定（原白名单实测误伤 4–6 次/run；六家也无一用命令级只读白名单）。
+        if (hasActiveSandbox()) {
+          // **不**经 bashInput 的 enableBashSandbox 条件：plan 的只读保证不能因调用方漏开该开关而静默消失
+          //（库调用方缺省不开；只有两个产品入口显式开了）。plan 放行 ⇒ sandbox.readOnly 必在。
+          return {
+            kind: 'allow',
+            input: { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true } },
+          }
+        }
+        // ④ 无后端平台（win32，空链）→ 回退现状严格判据（记档为缺口：无 OS 强制可用）
         const tokens = tokenizeCommand(command)
         const program = tokens.ok ? tokens.tokens[0] : undefined
         if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) {

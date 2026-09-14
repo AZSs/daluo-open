@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { buildSandboxProfile, isDarwin, platformSandboxKind, sandboxLaunch } from '../../../src/agent/tools/sandbox.ts'
+import { buildBwrapProfileArgs, buildSandboxProfile, isDarwin, platformSandboxKind, sandboxLaunch } from '../../../src/agent/tools/sandbox.ts'
 import { defaultShell } from '../../../src/agent/tools/shell.ts'
 import { bashTool } from '../../../src/agent/tools/index.ts'
 
@@ -76,5 +79,82 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
     // 对照：无 sandbox curl 正常
     const nosb = await bashTool.run({ command: 'curl -sS -m 3 -o /dev/null -w "%{http_code}" https://example.com 2>&1', cwd: ws })
     expect(nosb.kind === 'success' ? (nosb.output as string) : '').toContain('200')
+  })
+})
+
+/**
+ * 只读档（spec/sandbox.md 演进节）：plan 模式用——**写全拒、读不限**，由 OS 强制。
+ * 动机：plan 模式的命令级只读白名单实测误伤 4–6 次/run（纯读的复合命令被拒）。
+ */
+describe('buildSandboxProfile / buildBwrapProfileArgs：只读档', () => {
+  it('★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免 + 仍禁网', () => {
+    const ro = buildSandboxProfile('/Users/alice/work', { readOnly: true })
+    expect(ro).toContain('(deny file-write*)')
+    expect(ro).toContain('(allow file-write* (literal "/dev/null"))') // 真跑修：无它 git log/status 整条失败
+    // 除字符设备外无任何写豁免——尤其**不得**有 workspace 写豁免
+    const allows = ro.match(/\(allow file-write\*[^)]*\)/g) ?? []
+    expect(allows.every((a) => a.includes('/dev/'))).toBe(true)
+    expect(ro).not.toContain('(allow file-write* (subpath')
+    expect(ro).toContain('(deny network*)')
+  })
+
+  it('★ bwrap 只读档：workspace 用 --ro-bind 而非 --bind', () => {
+    const ro = buildBwrapProfileArgs('/work', { readOnly: true })
+    expect(ro.join(' ')).toContain('--ro-bind /work /work')
+    expect(ro.includes('--bind')).toBe(false)
+    // 默认档（写）不变，零回归
+    expect(buildBwrapProfileArgs('/work').join(' ')).toContain('--bind /work /work')
+  })
+})
+
+describe.skipIf(!isDarwin())('只读档集成（真跑 sandbox-exec）', () => {
+  it('★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用）', async () => {
+    const ws = '/tmp'
+    const target = `/tmp/daluo-ro-probe-${Date.now()}.txt`
+    const readOnly = await sandboxLaunch(ws, { readOnly: true })
+    const run = (cmd: string) =>
+      spawnSync(readOnly.command, [...readOnly.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
+
+    const writeTry = run(`echo x > ${target}`)
+    expect(writeTry.status).not.toBe(0) // ① 文件系统写被拒
+    expect(writeTry.stderr).toContain('Operation not permitted')
+
+    const readTry = run(`ls ${ws} | head -1`)
+    expect(readTry.status).toBe(0) // ② 读照常
+    expect(readTry.stdout.trim().length).toBeGreaterThan(0)
+
+    const devNull = run('echo discarded > /dev/null && echo ok')
+    expect(devNull.status).toBe(0) // ③ 写 /dev/null 放行（否则 git log/status 会整条失败）
+    expect(devNull.stdout).toContain('ok')
+
+    // 对照：同命令在可写档下写成功（证明上面的拒绝来自只读档，不是路径本身不可写）
+    const writable = await sandboxLaunch(ws)
+    const w2 = spawnSync(writable.command, [...writable.args, '-c', `echo x > ${target}`], { encoding: 'utf8', timeout: 20_000 })
+    expect(w2.status).toBe(0)
+  })
+
+  it('★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted）', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'daluo-ro-git-'))
+    const git = (args: string[]) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 20_000 })
+    git(['init', '-q', '.'])
+    git(['config', 'user.email', 't@t'])
+    git(['config', 'user.name', 't'])
+    await writeFile(join(repo, 'a.txt'), 'a\n', 'utf8')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+
+    const readOnly = await sandboxLaunch(repo, { readOnly: true })
+    const run = (cmd: string) =>
+      spawnSync(readOnly.command, [...readOnly.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
+    // git status / git log 会写 /dev/null（stdout 关闭路径），无字符设备豁免时整条失败
+    const status = run(`cd ${repo} && git status --porcelain`)
+    expect(status.status).toBe(0)
+    expect(status.stderr).not.toContain('Operation not permitted')
+    const log = run(`cd ${repo} && git log --oneline -1 | head -1`)
+    expect(log.status).toBe(0)
+    expect(log.stdout).toContain('init')
+    // 同档下真写仍被拒（只读语义未被豁免破坏）
+    const write = run(`cd ${repo} && echo z >> a.txt`)
+    expect(write.status).not.toBe(0)
   })
 })

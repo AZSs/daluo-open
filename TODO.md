@@ -101,6 +101,17 @@
   - **唯一稳定事实：累计 18 次真跑，`exit_plan_mode` 提交 0 次**——瓶颈在机制（exit 缺控制权交回语义），不在语言、不在措辞
   - trace 瘦身：`.scratch/plan-probe-traces/` 只留 **4 份代表性样本**（`run1-no-plan-guard` 事故原始 / `run-zh-1` 中文臂 / `run-en-1` 英文臂 / `run-small-converged` 小任务收敛），1.0MB；判据数字在 spec + 重跑命令（同协议 `DALUO_SESSION_MAX_TURNS=40` + `git archive ed6dc879be^`），其余按需重跑——不留 4.5MB 原始日志在仓里；均核验不含凭证值
 
+- [x] **plan 只读门改判：命令字符串白名单 → OS 只读档（选项 D，2026-09-14）** — commit `17d2395`；`spec/sandbox.md` 只读档节 + `spec/plan-mode.md` 判据改判节
+  - **动机（先说清原判错在哪）**：plan 模式此前把「不许写」实现成**命令字符串判定**（只读程序白名单 + 保守分词）——`tokenizeCommand` 遇 `;`/`|`/`&&` 即取不到 program → ask → 无交互通道 → deny。九跑真实 trace 量到：plan 活跃期 47 条 bash 里 **34 条被自己的门拒**（绝大多数是纯读，形状 `cd <abs> && grep -rn …`）。而六家实读（`spec/compat-guards.md` §5）**没有一家用命令级只读白名单**
+  - **改判**：把「plan 期间不许写」交给**我们自己的 OS 沙箱**（`agent/tools/sandbox.ts`）——新增**只读档**：seatbelt `(deny file-write*)`、bwrap workspace 用 `--ro-bind`。判据四步（顺序即优先级）：① 禁命令兜底 ② **逃逸门接回 plan 分支**（此前 plan 分支**绕过** `bash-escape`，是隐藏洞）③ 有后端则**放行任意命令**（写由 OS 拒）④ 无后端（win32）回退严格白名单（记档缺口）
+  - **两条只有真跑才暴露的洞（都已修 + 钉测）**：① **只读保证曾挂在 `enableBashSandbox` 开关上**——该开关缺省关（实测只有 `cli-shared.ts:58`/`server.ts:169` 显式开），复用 `bashInput` 会「放行任意命令却不带沙箱」⇒ plan 分支改**强制注入**，与开关解耦；② 真跑里 policy 拒绝如期归零，但 `git log`/`git status` 整条以 `/bin/bash: /dev/null: Operation not permitted` 失败——裸 `deny file-write*` 把 git 写 `/dev/null` 也拒了，**等于把策略层误伤换成 OS 层误伤** ⇒ 加**精确字符设备写豁免**（`/dev/null`、`/dev/stdout`、`/dev/stderr`、`/dev/tty`，四条全在 `/dev`、不含任何可写目录），实测 `git status`/`git log | head` 恢复 rc=0 而 workspace 写仍被拒
+  - **确定性重放（比随机 LLM 更能证明「门变了」）**：9 跑 trace 的 plan 内 47 条命令按**原 cwd** 过新判据 → **界内 46 条：拒 34 → 0**；1 条真逃逸（`cd ..` 出界）仍被拒
+  - **真跑验收 ×2（auto 档，opencode 6095 文件，`git archive ed6dc879be^`，`DALUO_SESSION_MAX_TURNS=40`，无 flag）**：Run 1 进 plan → 交计划 → 继续实现 → 40 轮预算优雅停。**Run 2（工作区建 `.git`，让 git 读命令真跑）**：进 plan、**提交计划 6375 字**、plan 活跃 17 轮里 **17 条 bash 全部成功**、**策略拒绝 0**、**OS `Operation not permitted` 0**、**plan 阶段写工具调用 0**（全 run 也 0）
+  - 测试 +7（sandbox 只读档 4：seatbelt 断言「**所有** `allow file-write*` 只许指向 `/dev/*`」/ bwrap `--ro-bind` / 真跑三断言 / **真跑 git 只读命令可用**；plan policy 5：真实误伤形状放行 + `readOnly` 标记 / 多段纯读放行 / **漏开开关仍只读** / 逃逸仍拒 / 禁命令仍拒 / 无后端回退）
+  - **闸必红过（含退出码，全 1）**：① 去掉 `readOnly` 注入 → 2 例红；② 回退旧白名单（撤销改判）→ 3 例红（**真实 trace 形状在 `kind` 上红**）；③ 逃逸门失效 → 1 例红；④ 去掉字符设备豁免 → 2 例红（含真跑集成）
+  - trace 入库：`.scratch/plan-probe-traces/run-readonly-plan-submitted.jsonl`（已核验：密钥/端点值命中 0；公开模型名不计）
+  - `npm run check` 全绿：**1621 passed / 7 skipped**
+
 - [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— commit `087b8b5`；`spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
   - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
   - **解析收敛为单一函数** `parseUsage`（`llm/client.ts`）：非流式与流式**同一来源**——此前两处各写一份映射，加字段必漏一处
@@ -197,10 +208,8 @@
   - 现状：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，其注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*；`runner-overflow.test.ts:63` 钉着这条行为
   - 为什么现在可以重新考虑：本仓后来确立了「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式（budget/denial/repeat/plan 四条闸都这么做）——**当初「拿不到真相」的顾虑已被这个模式覆盖**（caller 能拿到 `stopReason` 与原因文本）
   - 为什么不该直接改：三次真跑都没撞到它（无真实现场），且它有明确的有意为之记档——按「有证据再改判」的规矩，等你拍板或等现场
-- [ ] **plan 只读门支持「只读管道/复合命令」**（真跑证据 + 安全约束）
-  - 现象（探针 1 实录）：plan 模式里 `ls -a <path> | head -30` 被拒——原因不是命令危险，而是 `tokenizeCommand` **保守分词**：遇 `|`/`&&` 即 `ok:false` → program 取不到 → ask → 无通道 → deny。`ls`/`head` 本身都在 `SAFE_READONLY_PROGRAMS` 里
-  - **安全约束（必须先解决）**：plan 分支在 `policy.ts` 里**早于** cwd 逃逸检查返回，即它绕过了 `bash-escape` 的 `cd ../../../` 与绝对路径解析。所以任何放宽（按 `|`/`&&` 分段要求每段 program 都安全）**必须同时把逃逸门补回 plan 分支**，否则 `cd .. && cat /etc/passwd` 会被放行
-  - 影响面（诚实标注）：探针 3 里 plan 模式下 bash 只用了 7 次、1 次被拒——**模型改走 grep/read 工具绕过了**，故这是可用性缺陷而非阻塞项
+- [x] **plan 只读门支持「只读管道/复合命令」** —— **2026-09-14 改判并落地**：不走「按 `|`/`&&` 分段判每段 program」的黑名单路线（仍要枚举命令形状），改为**整条交给 OS 只读档**；同时按本条列出的安全约束**把逃逸门接回 plan 分支**。详见「plan 只读门改判：命令字符串白名单 → OS 只读档（选项 D）」
+  - ~~现象（探针 1 实录）~~ / ~~安全约束（必须先解决）~~ / ~~影响面~~ —— 保留为动机原文：`tokenizeCommand` 遇 `|`/`&&` 即 `ok:false` → ask → 无通道 → deny；plan 分支**早于**逃逸检查返回，绕过 `bash-escape`（放任意命令前必须补回，否则 `cd .. && cat /etc/passwd` 会放行）
 
 - [ ] **usage 持久化**（dsh 对照产出，`spec/compat-guards.md` §5）
   - 现状：`usage` 只在进程内用于预算计数与估算器校准（`request-step.ts:222`），**不落日志**——故 token/成本/缓存的跨 run 分析做不出来
