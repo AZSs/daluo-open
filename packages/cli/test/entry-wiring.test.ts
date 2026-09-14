@@ -35,3 +35,21 @@ describe('产品入口：长会话压缩预算不得缺席', () => {
     })
   }
 })
+
+/**
+ * `--plan` 显式入口（spec/plan-mode.md 演进节）：产品入口必须把该 flag 接到 runner 的 `startInPlanMode`；
+ * usage 文本要列出来（否则用户不知道有这个模式）。
+ */
+describe('run --plan 显式入口', () => {
+  const runSrc = readFileSync(join(cliSrc, 'run.ts'), 'utf8')
+
+  it('★ run.ts 把 --plan 接到 startInPlanMode', () => {
+    expect(runSrc).toMatch(/flags\.has\('plan'\)/)
+    expect(runSrc).toContain('startInPlanMode')
+  })
+
+  it('usage 文本列出 --plan', () => {
+    expect(runSrc).toMatch(/--plan/)
+    expect(runSrc).toMatch(/计划模式/)
+  })
+})

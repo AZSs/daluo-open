@@ -199,6 +199,30 @@ step（plan 未激活 → 直通；8、14 各提醒一次且不重复；20 → `
 **E2E**：mock LLM 进 plan 后无限只读探索 → 提醒落盘 2 条、`stopReason='plan-unconverged'`、
 返回文本含「未收敛」；**对照**：进 plan 后按时 exit → 无提醒、无 stopReason。
 
+## 演进：`--plan` 显式入口（2026-09-14，产品侧）
+
+**动机（实测）**：plan 模式的**自主进入率不稳**——历史四轮同协议真跑分别是 3/3、1/3、4/4、本轮 1/3。
+即「用户想要计划」这件事，此前**完全依赖模型自己决定进不进**；不进则整条链（只读护栏 / 收敛提醒 /
+kick / 收尾）都不生效。**上游六家没有一家靠模型自觉进**：claudecode 是用户切换（shift+tab）、
+opencode 是 `/plan` 或 agent 选择、codex 是 `/plan` slash command、sirius/dsh 也一样——
+**plan 模式是「用户显式选择的工作模式」，不是模型的自主行为**。
+
+**决策**：加 `RunInput.startInPlanMode?: boolean` + CLI `daluo run --plan`（`--help` 的用法行同步）。
+
+- **语义**：run 启动时由**入口**append 一条 `plan/mode{active:true}`（在 `message/user` 之前）——
+  即「用户要求这次先在计划模式下做」。**进日志**（跨轮/重放一致，同既有 plan/mode 语义），
+  **不是**进程内开关：`log.state.planMode` 直接为真，policy 只读护栏、`plan-guard` 的轮数计数
+  （`planTurnsSinceEnter` 从最近一次 enter 起算）、kick、`concludesTurn` 全部照常生效。
+- **不替代**模型的 `enter_plan_mode` 工具（仍可用，重复 enter 幂等）。
+- **不改**「退出」语义：仍然靠 `exit_plan_mode`（现在会结束回合）。
+- 装配接缝：`run.ts` 传 `startInPlanMode: parsed.flags.has('plan')`；chat/tui 暂不接（需要时再加）。
+
+**Testing 判据**：`startInPlanMode: true` → 日志首事件含 `plan/mode{active:true}` 且
+`log.state.planMode === true`；**首个 request 就带计划模式上下文块**（不依赖模型自觉）；
+写类工具在 plan 模式被拒（护栏生效）；`--plan` 解析进 flags（CLI）；
+**零回归**：不传该位 → 行为与现在完全一致（首事件无 plan/mode）。
+**变异验证**：①runner 不 append 该事件 → E2E 红（首请求无计划块）；②CLI 不传该位 → CLI 用例红。
+
 ## Out of Scope
 
 ~~计划文件持久化（.daluo/plans/*.md）~~ —— **2026-09-14 改判：接**（见下节「计划文件：从 Out of Scope 到收敛机制」）；
