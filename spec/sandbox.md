@@ -32,12 +32,12 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 ```
 (version 1)
 (allow default)
-(deny network*)                          # 禁网
 (deny file-write* (subpath "/Users"))     # 禁写用户区
 (deny file-write* (subpath "/etc"))       # 禁写系统配置
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/var"))
 (allow file-write* (subpath "<workspace>"))  # 允许写 workspace（**末条**：SBPL 后写覆盖）
+(deny network*)                          # 禁网
 ```
 
 - **黑名单**而非白名单：只禁破坏面，不枚举 bash 依赖（白名单精确复杂易脆）。
@@ -249,6 +249,32 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 **不带过滤的 `(deny file-write*)` 表现为 default**——任何显式（带过滤的）allow 都能覆盖它，**与位置无关**（P3/P4/P5）。
 **因此只读档的写法（`allow literal /dev/null` 在裸 `deny file-write*` 之前）本来就是对的，勿「顺手」重排**；
 可写档必须把 `allow subpath WS` 放**末条**（P5 说明末尾再补一条裸 deny 也不会掀翻它，但没必要）。
+
+## 演进：**profile 注入**修复——workspace 路径未转义可注入任意规则（2026-09-14 复查发现）
+
+**缺口**：`buildSandboxProfile` 把 `workspace` **直接插值**进 SBPL 字符串字面量
+（`(allow file-write* (subpath "${workspace}"))`）。路径里带 `"))` + 换行 + 完整规则即可**注入**。
+
+**实测（不是推演）**：workspace = `<dir>/ws"))` + `\n(allow file-write* (subpath "<dir>"))"` + `\n(allow file-write* (subpath "x`，
+生成的 profile 被 sandbox-exec **正常接受（exit 0）**，且注入的 allow **真生效**——`touch <dir>/canary.txt` 成功。
+即：一个能在路径里塞进 `"` 与换行的目录名，就能推翻写黑名单（例：注入 `(allow file-write* (subpath "/etc"))`）。
+（注意载荷必须**括号配对**：少补一层 `)` 会变成 profile 语法错、sandbox-exec 起不来、命令「没跑」——
+那会让人误以为防护生效。这个坑我第一版测试就踩了，见 TODO 的「空断言」记档。）
+
+**决策：fail loud + fail closed**（不静默降级、也不自行转义）：
+- `assertSafeWorkspace`：路径含 `"`、`\` 或控制字符（`\u0000-\u001f`）→ **throw**
+  「工作区路径含无法安全嵌入 profile 的字符」。理由：安全边界上「自己写的转义」错一次就是「看着安全」，
+  而这种路径在真实仓库里不存在（空格/中文/点号均不误伤，有对照用例）。
+- **闭性已验证**：`bashTool` 的 catch 把该错误转成 `{kind:'error'}` 并**不执行命令**
+  （有阳性对照：同一命令 + 合法 workspace → 成功且文件真出现；不安全 workspace → 报错且文件未出现）。
+  若这里回落成「无沙箱裸跑」，fail-loud 就反而变成静默降级——比注入更糟，故单独立断言钉住。
+
+**影响面**：仅 seatbelt 可写档插值路径（只读档不含 workspace 规则；bwrap 走 argv 不经 profile 解析，天然免疫）。
+**enforcement 未变**：仍 `partial`；本次是堵一个**可被路径名触发的黑名单逃逸**。
+
+**Testing**：`sandbox.test.ts` +4（路径不安全 → throw / 正常路径不误伤 / fail-closed 端到端含阳性对照 / 注入载荷的真实性由独立实测记录在案）。
+**闸必红过（退出码 1）**：去掉 `assertSafeWorkspace` → 2 例红（其中 fail-closed 那条红在
+`expected 'success' to be 'error'`——即确认「无校验时命令真的跑了」）。
 
 ## 演进：**只读档**（plan 模式用，2026-09-14）
 

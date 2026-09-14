@@ -129,6 +129,14 @@
   - **enforcement 未变**（仍 `partial`）：修的是**功能错误**（该放行的没放行），不是放松安全边界；区外写逐条断言仍被拒
   - **闸必红过（退出码 1）**：顺序退回「allow 前置」→ 单测 + 真跑回归共 **2 例红**（`expected 28 to be greater than 78`；`expected 1 to be +0`）
 
+- [x] **复查发现：沙箱 profile 注入（workspace 路径未转义）+ 4 处自纠** — commit `<H4>`；`spec/sandbox.md` 演进节
+  - **漏洞（既有，在被本轮改动的函数里）**：`buildSandboxProfile` 把 `workspace` 直接插值进 SBPL 字符串。路径带 `"))` + 换行 + 完整规则即可注入——**实测**：生成的 profile 被 sandbox-exec 正常接受（exit 0）且注入的 allow 真生效（`touch canary.txt` 成功），可推翻写黑名单（如注入 `(allow file-write* (subpath "/etc"))`）
+  - **修法**：`assertSafeWorkspace` fail loud（含 `"` / `\` / 控制字符即 throw）+ **fail closed 已验证**（bashTool 报错且命令不执行，不是回落裸跑）；正常路径（空格/中文/点）不误伤。仅 seatbelt 可写档受影响（只读档无 workspace 规则、bwrap 走 argv 天然免疫）
+  - **闸必红过（退出码 1）**：去掉 `assertSafeWorkspace` → 2 例红，其中 fail-closed 那条红在 `expected 'success' to be 'error'`（= 确认无校验时命令真跑了）
+  - **另 4 处自纠（都是本轮我留下的）**：①单测**标题**仍写「allow workspace 写前置」——测试名在断言一个错事实（那正是 bug 的成因），已改；②spec 示例块把 `(deny network*)` 放第二、实现放末条 → 对齐实现；③「只注入一轮」措辞不精确——标记由 `exit_plan_mode` **每次调用**置位，探针实测模型会重复调（某跑 3 次），已限定作用域；④**覆盖盲点**：所有「写成功」用例都用 `workspace=/tmp`（不在任何 deny 前缀下）——这正是顺序 bug 藏身处，已补 profile 级 + **工具级**（`$HOME` 下）两条
+  - **又一次空断言自纠（记档）**：我加的 fail-closed 用例首版**载荷括号不配对** → profile 语法错 → sandbox-exec 起不来 → 命令「没跑」，于是该用例在去掉校验的变异下**照样绿**。是变异测试抓出来的；改成配对载荷 + **阳性对照**后才真正有牙齿（变异红在行为断言上）
+  - `npm run check` 全绿：**1629 passed / 7 skipped**
+
 - [x] **交计划 → 实现指令（`planApproved` 一次性注入）** — commit `a0af682`；`spec/plan-mode.md` 演进节
   - **缺口（真跑量到）**：非 planOnly 的「交计划后回合继续」**机制上成立、效果上不发生**——auto 档真跑里交计划后又跑 **23 轮 / 41 次调用**（26 bash + 15 read_file）、**写调用 0 次**，它继续只读探索、从不落笔
   - **决策**：`tool-dispatch` 在 `concludesTurn` 工具执行后（非 planOnly）置 `ctx.planApproved`；`request-step` **消费即清**、注入一轮 kind `plan-approved` 的实现指令（用 write_file/edit 改码 + 跑验证 + 别重复只读探索）。**产品语义不变**：`--plan`（planOnly）仍只给计划、不注入

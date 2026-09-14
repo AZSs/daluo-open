@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -35,10 +36,10 @@ describe('sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows）', ()
 })
 
 describe('buildSandboxProfile', () => {
-  it('生成 profile：allow workspace 写前置 + deny /Users 等破坏面 + deny network', () => {
+  it('生成 profile：deny /Users 等破坏面 + 末条 allow workspace + deny network', () => {
     const profile = buildSandboxProfile('/Users/alice/work')
 
-    // workspace 写允许（前置）
+    // workspace 写允许（**末条**——顺序由下一条用例钉；别凭这里的「包含」推顺序）
     expect(profile).toContain('(allow file-write* (subpath "/Users/alice/work"))')
     // 禁写破坏面
     expect(profile).toContain('(deny file-write* (subpath "/Users"))')
@@ -47,6 +48,49 @@ describe('buildSandboxProfile', () => {
     expect(profile).toContain('(deny file-write* (subpath "/var"))')
     // 禁网
     expect(profile).toContain('(deny network*)')
+  })
+
+  it('★ 工作区路径含引号/换行/反斜杠 → fail loud（不给「注入 profile 规则」的机会）', () => {
+    // 实测（2026-09-14 复查）：workspace 直接插值进 SBPL 字符串，路径里带 `")` + 换行即可注入任意规则——
+    // 例如注入 (allow file-write* (subpath "/etc")) 推翻对 /etc 的禁写（沙箱写黑名单逃逸）。
+    // 处置：fail loud（不静默降级/不尝试自行转义——安全边界上错一次就是「看着安全」）。
+    expect(() => buildSandboxProfile('/tmp/ws"))\n(allow file-write* (subpath "/etc"))\n(allow file-write* (subpath "/tmp/x')).toThrow(/工作区路径/)
+    expect(() => buildSandboxProfile('/tmp/a\nb')).toThrow(/工作区路径/)
+    expect(() => buildSandboxProfile('/tmp/a\\b')).toThrow(/工作区路径/)
+    expect(() => buildSandboxProfile('/tmp/a\tb')).toThrow(/工作区路径/)
+  })
+
+  it('★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑）', async () => {
+    // 这条才是关键断言：安全边界上「报错」不够，必须是**闭**——若 catch 回落成无沙箱执行，
+    // 那 fail-loud 反成了「静默降级」，比注入更糟。
+    //
+    // **载荷必须括号配对**（否则 profile 语法错 → sandbox-exec 根本起不来 → 命令「没跑」，
+    // 于是这条用例在**去掉校验**的变异下也照样绿 = 空断言。首版就踩了这个坑，变异测试抓出来了）。
+    // 配对形态：闭合模板的子句后另起两条完整规则，末条把开引号补回来给模板尾部的 `"))`。
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-inj-'))
+    const canary = join(dir, 'canary.txt')
+    const okCanary = join(dir, 'ok.txt')
+    // `"))` 补掉模板尾部的两层括号（`(subpath` 与 `(allow`）——少了这层 profile 语法错、命令「没跑」，
+    // 用例就在变异下恒绿。此载荷已独立实测：sandbox-exec exit 0，注入的 allow 真生效（canary 被创建）。
+    const evil = `${dir}/ws"))\n(allow file-write* (subpath "${dir}"))\n(allow file-write* (subpath "x`
+
+    // **阳性对照**（先跑，且断言放前面）：同一命令 + 合法 workspace → 成功且文件真出现。
+    // 没有它，下面那条「没创建」可能是命令本身写不进去（空断言）；有了它，差异只能来自路径校验。
+    const ok = await bashTool.run({ command: `touch ${okCanary}`, cwd: dir, sandbox: { workspace: dir } })
+    expect(ok.kind).toBe('success')
+    expect(existsSync(okCanary)).toBe(true)
+
+    const res = await bashTool.run({ command: `touch ${canary}`, cwd: dir, sandbox: { workspace: evil } })
+    expect(res.kind).toBe('error') // 可见地失败（错误信息含「工作区路径」）
+    expect(res.kind === 'error' && res.message).toMatch(/工作区路径/)
+    expect(existsSync(canary)).toBe(false) // 且没跑（闭）
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('对照：正常路径（空格 / 中文 / 点）照常生成，不误伤', () => {
+    const p = buildSandboxProfile('/Users/alice/my repo/中文 目录')
+    expect(p).toContain('(allow file-write* (subpath "/Users/alice/my repo/中文 目录"))')
+    expect(p).toContain('(deny file-write* (subpath "/etc"))')
   })
 
   it('★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了）', () => {
@@ -135,6 +179,19 @@ describe.skipIf(!isDarwin())('只读档集成（真跑 sandbox-exec）', () => {
     const writable = await sandboxLaunch(ws)
     const w2 = spawnSync(writable.command, [...writable.args, '-c', `echo x > ${target}`], { encoding: 'utf8', timeout: 20_000 })
     expect(w2.status).toBe(0)
+  })
+
+  it('★ 工具级端到端：工作区在 $HOME 下时 bashTool 真能写（本 bug 的**用户可见症状**）', async () => {
+    // 上面那条「workspace 内写成功」用的是 workspace=/tmp —— 那正是本 bug 藏身之处：
+    // /tmp 不在任何 deny 前缀下，顺序写反也照样通过。真实仓库都在 $HOME 内，故补这条工具级用例
+    // （经 policy 之外的最小路径：直接给 bashTool 传 sandbox，复现模型 `touch` 被判 Operation not permitted 的现场）。
+    const dir = await mkdtemp(join(homedir(), '.daluo-bash-write-'))
+    const ok = await bashTool.run({ command: 'echo hi > ok.txt && cat ok.txt', cwd: dir, sandbox: { workspace: dir } })
+    const text = ok.kind === 'success' ? String(ok.output) : ok.message
+    expect(ok.kind).toBe('success')
+    expect(text).toContain('hi')
+    expect(text).not.toMatch(/not permitted/i)
+    await rm(dir, { recursive: true, force: true })
   })
 
   it('★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败）', async () => {
