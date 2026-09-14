@@ -54,5 +54,5 @@ describe('策展入口结构（spec/sdk-surface.md）', () => {
     const internalable = computeSurface(internalFile).length
     expect(curated).toBeLessThan(internalable)
     expect(curated).toBeGreaterThan(100) // 也不能窄到把嵌入方要用的砍掉
-  })
+  }, 30_000) // 同族：起 TS compiler（两条用例各自调用 computeSurface ×2），并发下 5s 默认上限会抖
 })
