@@ -37,13 +37,13 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
     },
     async run(input) {
       const raw = typeof input.url === 'string' ? input.url.trim() : ''
-      if (!raw) return { kind: 'error', message: 'web_fetch: 缺 url' }
+      if (!raw) return { kind: 'error', message: `${WEB_FETCH}: 缺 url` }
       try {
         const { status, contentType, text } = await fetchFn(raw)
-        if (status < 200 || status >= 300) return { kind: 'error', message: `web_fetch: HTTP ${status}` }
+        if (status < 200 || status >= 300) return { kind: 'error', message: `${WEB_FETCH}: HTTP ${status}` }
         const ct = (contentType ?? '').split(';')[0]!.trim().toLowerCase()
         if (ct && !isTextContentType(ct)) {
-          return { kind: 'error', message: `web_fetch: 不支持的内容类型 ${ct}（仅文本类）` }
+          return { kind: 'error', message: `${WEB_FETCH}: 不支持的内容类型 ${ct}（仅文本类）` }
         }
         const body = ct.startsWith('text/html') ? htmlToText(text) : text
         if (!body.trim()) return { kind: 'success', output: '(空内容)' }

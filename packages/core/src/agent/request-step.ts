@@ -23,6 +23,7 @@ import { assembleSystemPrompt } from './system-prompt.ts'
 import {
   buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
+import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
@@ -200,12 +201,12 @@ if (log.state.planMode) {
             : undefined
           parts.push({
             kind: 'plan-mode',
-            text: `当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码。`
+            text: `当前处于计划模式：只读探索（${READ_FILE}/${GREP}/${GLOB}/${LSP}），不写文件不改代码。`
               + (planFile
                 ? `\n**计划文件**：${planFile} —— 这是计划模式里你**唯一能写**的文件。把计划**增量**写进去`
-                  + `（想到一段就写一段，可反复 edit 补齐），写完用 exit_plan_mode 提交。`
+                  + `（想到一段就写一段，可反复 ${EDIT} 补齐），写完用 ${EXIT_PLAN_MODE} 提交。`
                 : '')
-              + `\n已探索 ${planTurns} 轮（上限 ${DEFAULT_PLAN_MAX_TURNS}）——信息够支撑计划就立刻 exit_plan_mode 提交`
+              + `\n已探索 ${planTurns} 轮（上限 ${DEFAULT_PLAN_MAX_TURNS}）——信息够支撑计划就立刻 ${EXIT_PLAN_MODE} 提交`
               + `（含：改哪些文件 / 分几步 / 怎么验证 / 风险）；超限会被停掉且拿不到计划。`,
           })
         }
@@ -215,8 +216,8 @@ if (log.state.planMode) {
           ctx.planApproved = false
           parts.push({
             kind: 'plan-approved',
-            text: '计划已提交、计划阶段结束。**现在开始实现**：按计划用 write_file/edit 改代码，'
-              + '改完用 bash / verify_work 跑验证。不要重复只读探索；实现中若发现计划需调整，'
+            text: `计划已提交、计划阶段结束。**现在开始实现**：按计划用 ${WRITE_FILE}/edit 改代码，`
+              + `改完用 ${BASH} / ${VERIFY_WORK} 跑验证。不要重复只读探索；实现中若发现计划需调整，`
               + '直接调整并在最后说明改了什么、验证结果如何。',
           })
         }

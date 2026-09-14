@@ -51,7 +51,7 @@ export function createAskUserQuestionTool(askQuestion: AskQuestion): Tool {
     },
     async run(input) {
       const question = typeof input.question === 'string' ? input.question.trim() : ''
-      if (!question) return { kind: 'error', message: 'ask_user_question: 缺 question' }
+      if (!question) return { kind: 'error', message: `${ASK_USER_QUESTION}: 缺 question` }
       const options = Array.isArray(input.options)
         ? (input.options.filter((o) => o && typeof o === 'object' && typeof (o as { label?: unknown }).label === 'string') as { label: string; description?: string }[])
         : []

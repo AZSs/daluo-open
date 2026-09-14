@@ -5,7 +5,7 @@
 import type { Tool } from '../tool.ts'
 import type { MemoryLog, MemoryType } from '../../memory/memory.ts'
 import { MEMORY_TYPES } from '../../memory/memory.ts'
-import { REMEMBER, RECALL } from './names.ts'
+import { RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
 
 /** 记忆作用域（对齐 sirius scope 三级；sessions 由 session_search 工具承担，此处只 projects/global）。 */
 export type MemoryScopeParam = 'projects' | 'global'
@@ -19,7 +19,7 @@ export interface MemoryStores {
 /** 解析 scope 参数 → 目标 MemoryLog（缺省 projects；global 未装配 → throw fail loud）。 */
 function resolveStore(stores: MemoryStores, scope: unknown): MemoryLog {
   if (scope === 'global') {
-    if (!stores.global) throw new Error('remember/recall: global 记忆未装配（scope=global 但无全局 MemoryLog）')
+    if (!stores.global) throw new Error(`${REMEMBER}/${RECALL}: global 记忆未装配（scope=global 但无全局 MemoryLog）`)
     return stores.global
   }
   return stores.projects
@@ -53,12 +53,12 @@ export function rememberTool(stores: MemoryStores): Tool {
     readOnly: false,
     capability: 'memory',
     description:
-      '把一条稳定的知识写入记忆（跨会话持久）。获知项目的测试命令、目录结构、代码惯例等稳定信息后调用，供未来会话复用。key 用语义键（如 test-cmd），同 key 再次 remember 覆盖更新。',
+      `把一条稳定的知识写入记忆（跨会话持久）。获知项目的测试命令、目录结构、代码惯例等稳定信息后调用，供未来会话复用。key 用语义键（如 test-cmd），同 key 再次 ${REMEMBER} 覆盖更新。`,
     parameters: {
       type: 'object',
       properties: {
         key: { type: 'string', description: '语义键（如 test-cmd / build / 目录约定 / 命名惯例）' },
-        content: { type: 'string', description: '记忆正文（未来 recall 复用的内容）' },
+        content: { type: 'string', description: `记忆正文（未来 ${RECALL} 复用的内容）` },
         memoryType: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'], description: '记忆类型（缺省 project=项目约定；user=用户偏好；feedback=用户指导/教训；reference=外部资源指针）' },
         confidence: { type: 'number', description: '置信度 0-1（缺省 0.5；越高越优先召回）', minimum: 0, maximum: 1 },
         scope: scopeParam(stores, '项目记忆'),
@@ -68,7 +68,7 @@ export function rememberTool(stores: MemoryStores): Tool {
     async run(input) {
       const key = typeof input.key === 'string' ? input.key : ''
       const content = typeof input.content === 'string' ? input.content : ''
-      if (!key || !content) return { kind: 'error', message: 'remember: 缺 key/content 参数' }
+      if (!key || !content) return { kind: 'error', message: `${REMEMBER}: 缺 key/content 参数` }
       const memoryType = parseMemoryType(input.memoryType)
       const confidence = typeof input.confidence === 'number' && input.confidence >= 0 && input.confidence <= 1 ? input.confidence : undefined
       try {
@@ -76,7 +76,7 @@ export function rememberTool(stores: MemoryStores): Tool {
         await store.remember({ key, content, ...(memoryType ? { memoryType } : {}), ...(confidence !== undefined ? { confidence } : {}) })
         return { kind: 'success', output: `已记住：${key}${memoryType ? `（${memoryType}）` : ''}` }
       } catch (error) {
-        return { kind: 'error', message: `remember: 写入失败（${error instanceof Error ? error.message : String(error)}）` }
+        return { kind: 'error', message: `${REMEMBER}: 写入失败（${error instanceof Error ? error.message : String(error)}）` }
       }
     },
   }
@@ -89,21 +89,21 @@ export function recallTool(stores: MemoryStores): Tool {
     readOnly: true,
     capability: 'memory',
     description:
-      '检索记忆中与 query 相关的知识（key 或正文匹配，跨会话累积）。新会话开工前先 recall 既有记忆（测试命令/目录/惯例），避免重复打探。',
+      `检索记忆中与 query 相关的知识（key 或正文匹配，跨会话累积）。新会话开工前先 ${RECALL} 既有记忆（测试命令/目录/惯例），避免重复打探。`,
     parameters: {
       type: 'object',
       properties: {
         query: { type: 'string', description: '检索词（如 test / 目录 / lint）' },
         memoryType: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'], description: '按类型过滤（缺省全类型检索）' },
         scope: stores.global
-          ? { type: 'string', enum: ['projects', 'global'], description: '作用域（缺省 projects=项目记忆；global=全局记忆；历史会话用 session_search）' }
-          : { type: 'string', enum: ['projects'], description: '作用域（缺省且当前仅 projects=项目记忆；历史会话用 session_search）' },
+          ? { type: 'string', enum: ['projects', 'global'], description: `作用域（缺省 projects=项目记忆；global=全局记忆；历史会话用 ${SESSION_SEARCH}）` }
+          : { type: 'string', enum: ['projects'], description: `作用域（缺省且当前仅 projects=项目记忆；历史会话用 ${SESSION_SEARCH}）` },
       },
       required: ['query'],
     },
     async run(input) {
       const query = typeof input.query === 'string' ? input.query : ''
-      if (!query) return { kind: 'error', message: 'recall: 缺 query 参数' }
+      if (!query) return { kind: 'error', message: `${RECALL}: 缺 query 参数` }
       const memoryType = parseMemoryType(input.memoryType)
       const store = resolveStore(stores, input.scope)
       const ranked = store.recallRanked(query, memoryType)

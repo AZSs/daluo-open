@@ -6,7 +6,7 @@
  */
 import { readFile, writeFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
-import { MULTIEDIT } from './names.ts'
+import { EDIT, MULTIEDIT, READ_FILE } from './names.ts'
 import { applyEdits, type EditOp } from './edit-core.ts'
 
 export const multieditTool: Tool = {
@@ -17,7 +17,7 @@ export const multieditTool: Tool = {
   // dispatch 级截止（spec/tool-registry.md 演进）：fs 类无内部超时，且 multiedit 一批可能写多文件 → 给宽一点
   timeoutMs: 60_000,
   description:
-    '对多个文件做多处精确文本替换（一次调用优于多次 edit）。edits 每项 {path(绝对路径), old_string(须唯一), new_string, replace_all?}；修改前须先 read_file 过目标文件。原子语义：任一替换失败则所有文件都不写。',
+    `对多个文件做多处精确文本替换（一次调用优于多次 ${EDIT}）。edits 每项 {path(绝对路径), old_string(须唯一), new_string, replace_all?}；修改前须先 ${READ_FILE} 过目标文件。原子语义：任一替换失败则所有文件都不写。`,
   parameters: {
     type: 'object',
     properties: {
@@ -46,11 +46,11 @@ export const multieditTool: Tool = {
     for (let i = 0; i < rawEdits.length; i++) {
       const e = rawEdits[i] as Record<string, unknown>
       if (!e || typeof e.path !== 'string' || typeof e.old_string !== 'string' || typeof e.new_string !== 'string') {
-        return { kind: 'error', message: `multiedit: 第 ${i + 1} 处编辑缺 path/old_string/new_string` }
+        return { kind: 'error', message: `${MULTIEDIT}: 第 ${i + 1} 处编辑缺 path/old_string/new_string` }
       }
       edits.push({ path: e.path, op: { old_string: e.old_string, new_string: e.new_string, replace_all: e.replace_all === true } })
     }
-    if (edits.length === 0) return { kind: 'error', message: 'multiedit: edits 不能为空' }
+    if (edits.length === 0) return { kind: 'error', message: `${MULTIEDIT}: edits 不能为空` }
 
     // 阶段1：读所有涉及文件 + 内存顺序 apply（任一失败零写盘）
     const contents = new Map<string, string>()
@@ -59,7 +59,7 @@ export const multieditTool: Tool = {
       try {
         contents.set(e.path, await readFile(e.path, 'utf8'))
       } catch (error) {
-        return { kind: 'error', message: `multiedit: 无法读取 ${e.path}（${error instanceof Error ? error.message : String(error)}）` }
+        return { kind: 'error', message: `${MULTIEDIT}: 无法读取 ${e.path}（${error instanceof Error ? error.message : String(error)}）` }
       }
     }
     const applied = new Map<string, { text: string; count: number }>()
@@ -68,7 +68,7 @@ export const multieditTool: Tool = {
       const current = applied.get(e.path)?.text ?? contents.get(e.path)!
       const r = applyEdits(current, [e.op])
       if (!r.ok) {
-        return { kind: 'error', message: `multiedit: ${e.path} 第 ${i + 1} 处替换失败：${r.message}` }
+        return { kind: 'error', message: `${MULTIEDIT}: ${e.path} 第 ${i + 1} 处替换失败：${r.message}` }
       }
       // 同文件多 edit 累积 count（否则覆盖成最后一次的 count，成功文案少报替换数）
       applied.set(e.path, { text: r.text, count: (applied.get(e.path)?.count ?? 0) + r.count })
@@ -86,7 +86,7 @@ export const multieditTool: Tool = {
       }
     }
     if (failed > 0) {
-      return { kind: 'error', message: `multiedit: 已应用 ${written} 个文件，${failed} 个写入失败（请检查磁盘/权限后重试）` }
+      return { kind: 'error', message: `${MULTIEDIT}: 已应用 ${written} 个文件，${failed} 个写入失败（请检查磁盘/权限后重试）` }
     }
     const total = [...applied.values()].reduce((s, r) => s + r.count, 0)
     return { kind: 'success', output: `已应用 ${written} 个文件的编辑（共 ${total} 处替换）` }

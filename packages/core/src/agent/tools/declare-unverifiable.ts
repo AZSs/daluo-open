@@ -97,7 +97,7 @@ export function createDeclareUnverifiableTool(): Tool {
     },
     async run(input) {
       const result = normalizeDeclaration(input)
-      if ('error' in result) return { kind: 'error', message: `declare_unverifiable: ${result.error}` }
+      if ('error' in result) return { kind: 'error', message: `${DECLARE_UNVERIFIABLE}: ${result.error}` }
       return { kind: 'success', output: { declared: result.declaration, rendered: renderDeclaration(result.declaration) } }
     },
   }

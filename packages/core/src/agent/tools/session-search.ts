@@ -35,7 +35,7 @@ export function createSessionSearchTool(dir: string, opts: SessionSearchToolOpti
     maxResultSizeChars: 20_000,
     async run(input) {
       const query = typeof input.query === 'string' ? input.query.trim() : ''
-      if (!query) return { kind: 'error', message: 'session_search: 缺 query' }
+      if (!query) return { kind: 'error', message: `${SESSION_SEARCH}: 缺 query` }
       const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
       try {
         const { hits, skipped } = await searchSessions({

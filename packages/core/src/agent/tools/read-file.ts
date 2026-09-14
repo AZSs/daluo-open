@@ -64,7 +64,7 @@ export const readFileTool: Tool = {
       const content = await readFile(path, 'utf8')
       // 护栏 3：二进制探测（null byte）——文本工具不读二进制
       if (content.indexOf('\x00') !== -1) {
-        return { kind: 'error', message: '文件是二进制（含 null byte），read_file 只读文本。' }
+        return { kind: 'error', message: `文件是二进制（含 null byte），${READ_FILE} 只读文本。` }
       }
 
       // 行范围读：slice [offset-1, offset-1+limit)；整读 size ≤ MAX_READ_BYTES 已放行

@@ -5,6 +5,7 @@
  */
 import type { LlmClient } from '../llm/client.ts'
 import type { ToolOutcome } from './tool.ts'
+import { BASH, EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 
 export type GuardianAssessment =
   | { outcome: 'approve'; reasoning: string }
@@ -48,7 +49,7 @@ export class CircuitBreaker {
 
 /** 高风险工具（对齐 codex guardian：edit/write/bash/multiedit）。 */
 export function isHighRiskTool(toolName: string): boolean {
-  return toolName === 'edit' || toolName === 'write_file' || toolName === 'multiedit' || toolName === 'bash'
+  return toolName === EDIT || toolName === WRITE_FILE || toolName === MULTIEDIT || toolName === BASH
 }
 
 /** 审查 prompt（防 prompt injection / 破坏性 / 泄露敏感）。 */

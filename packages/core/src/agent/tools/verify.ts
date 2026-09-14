@@ -119,8 +119,8 @@ export function createVerifyWorkTool(deps: VerifyWorkDeps): Tool {
     },
     async run(input) {
       const claim = typeof input.claim === 'string' ? input.claim.trim() : ''
-      if (!claim) return { kind: 'error', message: 'verify_work: claim 必填（要验证的具体主张）' }
-      if (claim.length > 2000) return { kind: 'error', message: `verify_work: claim 过长（${claim.length} > 2000）` }
+      if (!claim) return { kind: 'error', message: `${VERIFY_WORK}: claim 必填（要验证的具体主张）` }
+      if (claim.length > 2000) return { kind: 'error', message: `${VERIFY_WORK}: claim 过长（${claim.length} > 2000）` }
       const raw = input.artifacts
       const artifacts = Array.isArray(raw)
         ? raw.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
@@ -130,7 +130,7 @@ export function createVerifyWorkTool(deps: VerifyWorkDeps): Tool {
         out = await deps.runVerifier({ claim, ...(artifacts.length > 0 ? { artifacts } : {}) })
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error)
-        return { kind: 'error', message: `verify_work: 验证者启动/执行失败：${msg}` }
+        return { kind: 'error', message: `${VERIFY_WORK}: 验证者启动/执行失败：${msg}` }
       }
       const { verdict, evidence } = parseVerdict(out.reply)
       return { kind: 'success', output: renderVerifyOutput(verdict, evidence, out.logFile) }

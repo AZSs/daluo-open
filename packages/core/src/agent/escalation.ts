@@ -45,15 +45,15 @@ export function createEscalationTool(escalation: ProfileEscalation, askUser?: (q
     async run(input) {
       const to = input.to as PolicyProfile
       if (to !== 'workspace' && to !== 'danger-full') {
-        return { kind: 'error', message: 'escalate: to 须为 workspace 或 danger-full' }
+        return { kind: 'error', message: `${ESCALATE}: to 须为 workspace 或 danger-full` }
       }
       if (!askUser) {
-        return { kind: 'error', message: 'escalate: 无交互通道，无法审批（fail-closed）' }
+        return { kind: 'error', message: `${ESCALATE}: 无交互通道，无法审批（fail-closed）` }
       }
       const allow = await askUser(`是否提升权限到 ${to}？`)
-      if (!allow) return { kind: 'error', message: 'escalate: 用户拒绝提升权限' }
+      if (!allow) return { kind: 'error', message: `${ESCALATE}: 用户拒绝提升权限` }
       if (!escalation.escalate(to)) {
-        return { kind: 'error', message: `escalate: 不能提升到 ${to}（当前已是 ${escalation.profile}）` }
+        return { kind: 'error', message: `${ESCALATE}: 不能提升到 ${to}（当前已是 ${escalation.profile}）` }
       }
       return { kind: 'success', output: `权限已提升到 ${to}` }
     },

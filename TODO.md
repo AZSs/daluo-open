@@ -129,6 +129,17 @@
   - **enforcement 未变**（仍 `partial`）：修的是**功能错误**（该放行的没放行），不是放松安全边界；区外写逐条断言仍被拒
   - **闸必红过（退出码 1）**：顺序退回「allow 前置」→ 单测 + 真跑回归共 **2 例红**（`expected 28 to be greater than 78`；`expected 1 to be +0`）
 
+- [x] **工具名不许硬编码（全仓单一来源 + 结构门）** — commit `<H5>`；`spec/tool-registry.md` 演进节
+  - **起因**：我上一轮加的「计划已提交 → 实现指令」文案里硬编码了 `write_file`/`edit`/`verify_work`，用户裁定「不允许硬编码」
+  - **全仓实况**：**97 处**（12 处「按名比较」逻辑 + 85 处字符串文案）。最危险的是 `guardian.ts` 的 `toolName === 'edit' || ...`——工具改名后**静默失效**（高风险工具不再被审查）
+  - **修法**：codemod 把**无歧义**工具名的字面量换成常量（29 文件 / ~130 处，含错误文案前缀、工具描述、面向模型的指引），歧义名（`bash`/`edit`/`grep`/`glob`/`lsp`）在散文里的引用手工统一；**注释不在射程**（无法用常量，它们是文档）
+  - **结构门**（`test/agent/tools/tool-names.test.ts`）：①「工具名位置」任何工具名不得字面量（`toolName ===`/`available(`/`tools.get(`/`.name ===`）②无歧义工具名不得作字符串字面量（跳过 import/export 与注释）。**判据②只覆盖无歧义子集的原因**：`bash`=shell 路径/TaskKind、`edit`=fileAccess op/team action、`grep`/`glob`=命令行与 rg flag、`goal`/`subagent`/`workflow`/`skill`=capability 值/事件前缀、`lsp`=协议名——字面量闸对这些必然误报，记档为已知边界
+  - **同闸加渲染断言**：渲染后的 prompt 不得残留 `${...}`——守住「漏了插值 → 模型看到字面 `${BASH}`」这个 codemod 典型翻车点
+  - **闸必红过（含退出码，全 1）**：① `guardian.ts` 重引入 `toolName === 'edit'` → 结构门红（`[位置] edit`）；② 一处插值写回单引号 → 渲染断言红（`渲染后残留插值：${BASH}`）
+  - **闸自身三个 bug（记档：闸写错=静默放过）**：①未跳注释（本仓注释大量用反引号 `` `enter_plan_mode` ``）→ 误报 113 处；②未处理**正则字面量**（`const DYNAMIC = /[$`]/` 里的反引号）→ 状态污染；③判据①拿「字面量内容」匹配位置模式 → 永远匹配不上（该判据等于不存在）。三处都靠「先让闸打印违规清单再人工核对」发现
+  - **codemod 自身翻车一次（记档）**：import 插入把多行 import 从中间劈开（`request-step.ts`/`team/tools.ts` 语法错）——tsc 立刻抓到，已归位
+  - `npm run check` 全绿：**1631 passed / 7 skipped**
+
 - [x] **复查发现：沙箱 profile 注入（workspace 路径未转义）+ 4 处自纠** — commit `6db43b1`；`spec/sandbox.md` 演进节
   - **漏洞（既有，在被本轮改动的函数里）**：`buildSandboxProfile` 把 `workspace` 直接插值进 SBPL 字符串。路径带 `"))` + 换行 + 完整规则即可注入——**实测**：生成的 profile 被 sandbox-exec 正常接受（exit 0）且注入的 allow 真生效（`touch canary.txt` 成功），可推翻写黑名单（如注入 `(allow file-write* (subpath "/etc"))`）
   - **修法**：`assertSafeWorkspace` fail loud（含 `"` / `\` / 控制字符即 throw）+ **fail closed 已验证**（bashTool 报错且命令不执行，不是回落裸跑）；正常路径（空格/中文/点）不误伤。仅 seatbelt 可写档受影响（只读档无 workspace 规则、bwrap 走 argv 天然免疫）

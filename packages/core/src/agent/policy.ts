@@ -9,7 +9,7 @@ import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-poin
 import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
-import { EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
+import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 
 export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
 
@@ -195,7 +195,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       }
       // 唯一例外：计划文件（spec/plan-mode.md 演进节）——只写 plans/ 下的 .md，其余仍拒
       if (isPlanFileWrite(exec.toolName, input, config.cwd)) return { kind: 'allow', input }
-      return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 有副作用，已拒绝（先 exit_plan_mode 提交计划）` }
+      return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 有副作用，已拒绝（先 ${EXIT_PLAN_MODE} 提交计划）` }
     }
 
     // bash：禁命令子串 → 逃逸 → DSL → ask 规则 → 放行（含 profile gate）
