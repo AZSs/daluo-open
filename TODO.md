@@ -35,6 +35,16 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **确定性 kick：收走探索工具一轮 → 首次拿到计划（3/3）** — commit PENDING；`spec/plan-mode.md` 演进节
+  - **判断依据（我先前的选择）**：五次「喊话」全无效 + 计划文件也无效 ⇒ 模型永远在 tool_calls 循环里、assistant 文本 0 段 ⇒ 唯一没试过的杠杆是**改变可选动作集**（不是再说一遍）
+  - **纠正一条不能引的先例（实读）**：Tianshu 的 `abortCause:'no-tool'` 指「连续**没有工具输出**」（其注释：工具权限/定义与任务不匹配）——**与我们的形态相反**；其 `shouldKick`（`dissipative-kick.ts:52`）自带注释承认判据数学不可达、901 帧**发火率 0.0%**（死代码）。故本机制**不记为对齐上游**，是本仓自己的**确定性分层**
+  - **形态**：plan 轮数达 `kickAt`（缺省 16，介于提醒 [8,14] 与止损 20 之间）→ **下一个 request 的工具面收窄到只剩 `concludesTurn` 工具**（`exit_plan_mode`）+ 注入说明；**只 kick 一轮**（消费即清），仍受 20 轮止损兜底
+  - **实测（探针 8）**：**3/3 全部提交计划**（各 1 次 `exit_plan_mode`，18–19 轮收尾）；对照此前 **18 次真跑 0 提交**。三次最后一次工具都是 `exit_plan_mode` ⇒ `concludesTurn` 生效（当场收尾、reply = 计划全文、`plan-submitted`）
+  - **规划质量首次可评**（对照真实 commit 的 5 个改动文件）：要素（改/文件/步/验证/风险）**3/3 全中**；文件命中 2/5、0/5、3/5；**run3 人工抽验 5 处自称「已核实的现状」逐条属实**（含选对真实 commit 加测试的文件 `test/tool/registry.test.ts` 与 flag 惯用法）⇒ **方向与关键落点对、引用不造假；召回不全**
+  - 测试 +5（kick 档 2：置位+说明只一次 / 未到不置；E2E 1：kick 轮工具面只剩 exit_plan_mode + 收尾为文本计划；另 2 为既有用例按新 tier 更新）
+  - **闸必红过（含退出码）**：①不置 `planKick` → 2 例红，退出码 1；②request-step 不收窄工具面 → E2E 红（tools 里仍有 read_file），退出码 1
+  - `npm run check` 全绿：**1594 passed / 7 skipped**
+
 - [x] **`concludesTurn` 接线：交计划即收尾（第四轮，机制层）** — commit `e5c8365`；`spec/tool-registry.md` 演进节 + `spec/plan-mode.md` 决策 3 改判
   - **动机（实测）**：`exit_plan_mode` 原设计只 append 事件 + 返回 tool_result，**回合照跑** ⇒ 「交计划」在协议上没有任何后果。**上游六家没有一家是「翻个状态继续跑」**：claudecode `ExitPlanMode.checkPermissions → behavior:'ask'`（阻塞问用户）、opencode `plan_exit → question.ask`、sirius/dsh `onApprove`/`userQuestions.ask`、codex 输出 `<proposed_plan>` 后**回合结束**（`turn.rs:2084`）——本仓原 spec 决策 3 写「不做审批」时漏掉了「至少要结束回合」这一半
   - **改判**：`Tool.concludesTurn?: true`（新契约字段，原 spec 把它列为「不定义」）——调用它即结束本回合；`exit_plan_mode` 声明它；dispatch 批内命中 → 执行落盘照常但出口走 `end` + 置 `ctx.turnConclusion`；runner 取**该工具产出**作 `reply`（实测模型全程零文本，不能只靠 assistant 文本）+ `stopReason: 'plan-submitted'`（映射表单一处，用 `names.ts` 常量）

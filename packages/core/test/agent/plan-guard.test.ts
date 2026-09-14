@@ -10,10 +10,12 @@ import { LlmClient } from '../../src/llm/client.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 import {
+  DEFAULT_PLAN_KICK_TURNS,
   DEFAULT_PLAN_MAX_TURNS,
   DEFAULT_PLAN_NUDGE_TURNS,
   describePlanStop,
   planTurnsSinceEnter,
+  createPlanGuardStep,
 } from '../../src/session/scheduler/steps/plan-guard.ts'
 
 /**
@@ -125,7 +127,8 @@ describe('runner E2E：计划模式收敛（事故回归）', () => {
     expect(calls()).toBe(DEFAULT_PLAN_MAX_TURNS + 1)
     const log = await EventLog.restore(logFile)
     const corrections = log.snapshot().filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
-    expect(corrections).toHaveLength(DEFAULT_PLAN_NUDGE_TURNS.length) // 8、14 各一次
+    // 8、14 两条提醒 + 16 的 kick 说明（kick 是有意加的第二层机制，spec/plan-mode.md 演进节）
+    expect(corrections).toHaveLength(DEFAULT_PLAN_NUDGE_TURNS.length + 1)
     expect(String((corrections[0] as { content: string }).content)).toContain('exit_plan_mode')
     expect(log.state.planMode).toBe(true) // 确实没提交计划（guard 不替它 exit）
     await decision.fiber.dispose()
@@ -173,4 +176,84 @@ describe('runner E2E：计划模式收敛（事故回归）', () => {
     expect(log.snapshot().filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))).toHaveLength(0)
     await decision.fiber.dispose()
   }, 90_000)
+})
+
+/**
+ * 确定性 kick（spec/plan-mode.md 演进节）：plan 轮到 kickAt 时，**下一个 request 收走探索工具**
+ * （只留 concludesTurn 的 exit_plan_mode）+ 注入说明，逼模型产出。**只 kick 一轮**。
+ *
+ * 为什么不是「对齐 Tianshu」：实读纠正——它的 `no-tool` 指「连续无工具输出」，与我们的形态相反；
+ * 其 `shouldKick` 自带注释承认判据数学不可达、901 帧发火率 0.0%（死代码）。本机制是确定性分层。
+ */
+describe('plan-guard：kick 档（确定性，非模糊分数）', () => {
+  it('★ turns === kickAt → 置 planKick + 注入 kick 说明（只置一次）', async () => {
+    const log = await EventLog.create(await tempLogFile())
+    const ns: { n: number } = { n: 0 }
+    // 造一个「进 plan 后已探索 kickAt 轮」的真日志
+    const push = async (event: Record<string, unknown>): Promise<void> => {
+      await log.append({ sessionId: 's1', seq: log.snapshot().length + 1, ts: '2026-09-14T00:00:00.000Z', ...event } as never)
+    }
+    await push({ type: 'session/created' })
+    await push({ type: 'plan/mode', active: true })
+    for (let i = 0; i < DEFAULT_PLAN_KICK_TURNS; i++) await push({ type: 'message/assistant', content: [] })
+    const ctx: Record<string, unknown> = {}
+    const out = await createPlanGuardStep().run(ctx as never, log)
+    expect(ctx.planKick).toBe(true)
+    expect(out.reason).toBe('plan-kick')
+    const kickNote = log.snapshot().filter((e) => e.type === 'message/user' && String(e.content).includes('不提供探索工具'))
+    expect(kickNote).toHaveLength(1)
+    void ns
+  })
+
+  it('未到 kickAt → 不置 planKick（零打扰）', async () => {
+    const log = await EventLog.create(await tempLogFile())
+    const push = async (event: Record<string, unknown>): Promise<void> => {
+      await log.append({ sessionId: 's1', seq: log.snapshot().length + 1, ts: '2026-09-14T00:00:00.000Z', ...event } as never)
+    }
+    await push({ type: 'session/created' })
+    await push({ type: 'plan/mode', active: true })
+    for (let i = 0; i < DEFAULT_PLAN_KICK_TURNS - 1; i++) await push({ type: 'message/assistant', content: [] })
+    const ctx: Record<string, unknown> = {}
+    await createPlanGuardStep().run(ctx as never, log)
+    expect(ctx.planKick).toBeUndefined()
+  })
+
+  it('★ E2E：kick 轮的工具面只剩 exit_plan_mode（不含 read/grep），且该轮带说明', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const seenTools: unknown[] = []
+    let n = 0
+    const fetchMock = vi.fn(async (_u: string, init: { body?: string }) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: unknown[] }
+      seenTools.push(body.tools?.length ?? 0)
+      n += 1
+      const isToolTurn = n < DEFAULT_PLAN_KICK_TURNS + 2
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: isToolTurn ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: isToolTurn ? null : '## 计划\n1. 改 A 文件\n2. 跑测试验证',
+            ...(isToolTurn
+              ? { tool_calls: [{ id: `c${n}`, type: 'function', function: n === 1 ? { name: 'enter_plan_mode', arguments: '{}' } : { name: 'stub_read', arguments: JSON.stringify({ path: `/f${n}.ts` }) } }] }
+              : {}),
+          },
+        }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const result = await new AgentRunner().run({
+      prompt: '先探索再给计划', sessionId: 's1', logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+      tools: [stubRead],
+      budget: { maxTurns: 40 },
+    })
+    // kick 前有探索工具（>1）；kick 轮只剩 1 个（exit_plan_mode）
+    expect(seenTools[0]).toBeGreaterThan(1)
+    expect(seenTools).toContain(1)
+    // 收尾：模型产出文本（kick 逼出来的计划）
+    expect(result.reply).toContain('## 计划')
+    await decision.fiber.dispose()
+  }, 60_000)
 })
