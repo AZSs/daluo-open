@@ -15,6 +15,8 @@
  *  4. **图内文字几何**（**估算**，不是精确排版）：按字号与字符宽度估算每个 `<text>` 的包围盒，
  *     检查两两重叠与越出 `viewBox`。估算宽度必然有误差，所以阈值取得保守（重叠需在**两个方向**
  *     都超过 CLEARANCE 才报），目的是抓住「量级错误」（注记比空档宽一倍这种），不是像素级洁癖。
+ *  5. **源码引用真实性**（精确）：页面里每条 `X.ts:NN` 必须找得到文件、行号在文件长度之内——
+ *     「引用必须真实、不许编造」这条承诺由闸兜住，而不是靠人抽查（抽查只覆盖 5%）。
  *
  * 用法：
  *   node scripts/check-docs-site.ts [--root=docs] [--verbose]
@@ -207,6 +209,7 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
   if (captions < figures) problems.push({ file: rel, kind: 'figcaption 缺失', detail: `${figures} 个 figure 只有 ${captions} 个 figcaption` })
 
   checkBareAmpersand(html, rel)
+  checkSourceCitations(html.replace(/<[^>]+>/g, ' '), rel)
   svgs.forEach((svg, i) => {
     const label = `svg#${i + 1}`
     checkWellFormed(svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>')), rel, label)
@@ -247,6 +250,62 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
   if (verbose) console.log(`  扫过 ${rel}：svg ${svgs.length}、figure ${figures}`)
 }
 
+// ---------------------------------------------------------------- 源码引用（诚实性）
+/**
+ * 页面里每条 `<文件>.ts:<行号>` 都必须**真的存在**：文件找得到、行号在文件长度之内。
+ *
+ * 为什么把它变成闸：站点的核心承诺是「引用必须真实、不许编造」，而后面几章同样由模型产出——
+ * 靠人抽查 3 条挡不住编造（抽查只覆盖 5%）。归属规则按页面实际写法（所在目录 + 文件名，
+ * 如 `memory/memory.ts:195`、`registry.ts:26`）：先按**路径后缀**匹配，退化到同名文件，
+ * 任一条候选成立即通过——重名文件不误报，编造的文件名/行号必被抓住。
+ */
+let sourceIndex: Map<string, string[]> | undefined
+
+function sources(): Map<string, string[]> {
+  if (sourceIndex) return sourceIndex
+  const byBase = new Map<string, string[]>()
+  const walkDir = (dir: string): void => {
+    if (!existsSync(dir)) return
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name === 'dist') continue
+      const p = join(dir, name)
+      if (statSync(p).isDirectory()) walkDir(p)
+      else if (name.endsWith('.ts')) {
+        const rel = relative(process.cwd(), p).replaceAll('\\', '/')
+        byBase.set(name, [...(byBase.get(name) ?? []), rel])
+      }
+    }
+  }
+  // 扫**整个** packages/：页面也会引用 `packages/core/test/*.ts` 这类路径，只扫 src 会误报
+  walkDir('packages')
+  walkDir('scripts')
+  sourceIndex = byBase
+  return byBase
+}
+
+function checkSourceCitations(text: string, file: string): void {
+  const byBase = sources()
+  if (![...byBase.values()].some((v) => v.length)) return // 无源码可核对时由 main 统一提醒
+  for (const m of text.matchAll(/([A-Za-z0-9_./-]+\.ts):(\d+)/g)) {
+    const cited = m[1] ?? ''
+    const line = Number(m[2])
+    const base = cited.split('/').pop() ?? cited
+    const candidates = byBase.get(base) ?? []
+    if (!candidates.length) {
+      problems.push({ file, kind: '引用不实', detail: `${cited}:${line} → 仓库里找不到这个 .ts 文件` })
+      continue
+    }
+    const exact = candidates.filter((c) => c.endsWith(cited))
+    const pool = exact.length ? exact : candidates
+    const sized = pool.map((c) => ({ c, n: readFileSync(resolve(process.cwd(), c), 'utf8').split('\n').length }))
+    sized.sort((a, b) => b.n - a.n)
+    const best = sized[0]
+    if (!best || line < 1 || line > best.n) {
+      problems.push({ file, kind: '引用不实', detail: `${cited}:${line} 越界 —— ${best?.c ?? base} 只有 ${best?.n ?? 0} 行` })
+    }
+  }
+}
+
 // ---------------------------------------------------------------- 自测：闸必须会红
 function selfTest(): void {
   const clean = `<svg viewBox="0 0 200 60"><text class="n" x="10" y="30">左</text><text class="n" x="150" y="30">右</text></svg>`
@@ -274,7 +333,20 @@ function selfTest(): void {
     process.exit(2)
   }
   problems.length = mark
-  console.log('闸自测通过：干净样例不报，重叠/未闭合样例必报')
+
+  // 引用真实性：虚构文件 + 越界行号都必须被抓住
+  if (![...sources().values()].some((v) => v.length)) {
+    console.error('闸自测失败：找不到 packages/*/src 源码，无法核对引用真实性（本闸要求与源码同 checkout 运行）')
+    process.exit(2)
+  }
+  checkSourceCitations('虚构引用 src/nope-not-real.ts:3 与越界 event-log.ts:999999', 'self-test')
+  const caught = problems.slice(mark).map((p) => p.kind)
+  if (caught.length < 2) {
+    console.error('闸自测失败：虚构文件/越界行号没被全部报出来 ——', JSON.stringify(caught))
+    process.exit(2)
+  }
+  problems.length = mark
+  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号必报')
 }
 
 // ---------------------------------------------------------------- main
