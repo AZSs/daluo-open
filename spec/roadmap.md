@@ -39,7 +39,7 @@
 - **子能力**：
   - ✅ A2a 层1：系统指引（request-step `AGENT_SYSTEM_PROMPT`——agent 改后查找运行项目真实测试；探测三阶段验证）
   - ✅ A2b 显式完成机制（2026-09-12：`completion-guard` step——有活跃目标时文本出口不再等于完成，须显式 `goal update status=completed`/`blocked`；有界提醒后如实收尾。2026-09-13 增**验证核验**（改过非文档文件须有一次成功通过的验证命令）+ **动作即须声明**（调用过非只读工具却没有本轮声明 → harness 自动立目标并拦截，模型不 create goal 也绕不过）+ **自述未验证不是免责**（交付文本自认未验证而一次成功验证都没跑 → 拦截要求去跑或写明原因）+ **独立验证**（`verify_work` 独立会话对抗性复检，改过文件须有 verified 结论）+ **不可验证的结构化豁免**（`declare_unverifiable`，四要素齐全才算、harness 读字段不猜文本）。见 spec/a2-plan-goal.md A2b / A2b-2 / A2b-3 / A2b-4 / A2b-5）
-  - ⬜ A2c textLoop/overflow 自愈此刻有真实触发源（多步执行产生连续重复）——接真实循环
+  - ✅ A2c textLoop 自愈已接真实循环（2026-09-14，`spec/scheduler.md` §3.1）；overflow 自愈 2026-09-09 已接
 - **完成判据**：真实跑「给定一个多文件功能 → agent 自主拆多步 → 完成且测试过」。
 - **自审**：subagent 对照 dsh goal 投影语义审——goal 是否真实驱动循环（非 append 事件壳）。**A2b 后此项已成立**：`completion-guard` 真读 `state.goal.status` 决定游标走向（活跃目标 → 回归 request），不再是纯投影壳。
 

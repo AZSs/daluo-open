@@ -151,7 +151,7 @@
 
 | 项 | 证据 | 说明 |
 |---|---|---|
-| textLoop 两个 step 未接线 | `detect-text-loop.ts`/`recover-text-loop.ts` 经 `index.ts:31-32` 导出，但**不在 runner 的 steps 数组**（`runner.ts:237-240` 只有 request/tool-dispatch/detect-overflow/compact） | **有意为之**：`TODO.md` 明说「待 A2c 多段生成出现再接，不接死代码」。注：`text-loop.ts`（纯函数）**有 6 例测试**，未覆盖的是那两个 step 文件 |
+| ~~textLoop 两个 step 未接线~~ | **2026-09-14 已接线**（`runner.ts` steps 数组装配 detect/recover；文本出口 → detect → completion-guard） | 原「有意不接」的理由被 completion-guard 的纠正循环证伪（`spec/scheduler.md` §3.1）。现有测试：纯函数 + 两 step 直测 + 真实 E2E（`text-loop-recovery.test.ts`） |
 | `Tool.isConcurrencySafe` / `timeoutMs` | `tool.ts:34,36` 自述「预留…本基不接线」 | 有意为之（死字段） |
 | `ToolRegistry.child()`/`restrict()`/`disposeAll()` | `tool-registry.ts:84,90,99` 实现+测试，**生产零调用** | 有意为之（`runner.ts:174` 自述预留） |
 | `cli/src/tui/keys.ts` `KeyParser` | 生产零调用，仅测试引用（TUI 实际用 ink TextInput） | 死代码，可删 |
@@ -185,4 +185,4 @@
 
 ## 明确不必补（有意为之，各有理由）
 
-textLoop 接线（等 A2c 多段生成）、fork/分支会话（未规划）、`Tool.isConcurrencySafe/timeoutMs` 预留、`child/restrict/disposeAll`、`ask_user_question` 在 run/tui/server 缺席、ls 的删除/分页、web_search（需 provider）、MCP notifications、子代理会话在 tmpdir。
+fork/分支会话（未规划）、`Tool.isConcurrencySafe/timeoutMs` 预留、`child/restrict/disposeAll`、`ask_user_question` 在 run/tui/server 缺席、ls 的删除/分页、web_search（需 provider）、MCP notifications、子代理会话在 tmpdir。

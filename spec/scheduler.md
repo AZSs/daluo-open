@@ -84,7 +84,43 @@ class Scheduler {
 - 溢出同理：`detect-overflow` 读容量信号 → `{ next: 'compact' }` → `compact` step → `{ next: 'request' }`。
 
 > 上述 detect/recover/overflow/compact 是**具名 step 的设计形态**——机制与纯函数先行（测试台验证）。
-> **演进（2026-09-09）：overflow 恢复已接真实主链**——真实触发源 = LLM context-length 类 400（token 估算偏松时超长会话返回，此前直接抛致 run 崩）；request-step catch 置 `ctx.overflow` 并路由 `detect-overflow`，`compact` step 跑真 `compactSession`（规则摘要，保留窗口逐次减半，熔断 fail-loud）后游标回归 request 重发。compact 折叠后**重置自动记忆去重/预算**（镜像发送前预算压缩路径——否则溢出请求已注入的记忆 fact 重发被滤掉）。已知边界（自审记档）：极短会话（消息数 ≤ keep）折叠不缩反增一条摘要，真实溢出多为长历史故影响窄，不特判。textLoop 的 detect/recover **仍未装配**（单轮生成即停无多段重复源，待多段生成/长任务 agent）。「没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里」约束不变——接线走 step 非 if。
+> **演进（2026-09-09）：overflow 恢复已接真实主链**——真实触发源 = LLM context-length 类 400（token 估算偏松时超长会话返回，此前直接抛致 run 崩）；request-step catch 置 `ctx.overflow` 并路由 `detect-overflow`，`compact` step 跑真 `compactSession`（规则摘要，保留窗口逐次减半，熔断 fail-loud）后游标回归 request 重发。compact 折叠后**重置自动记忆去重/预算**（镜像发送前预算压缩路径——否则溢出请求已注入的记忆 fact 重发被滤掉）。已知边界（自审记档）：极短会话（消息数 ≤ keep）折叠不缩反增一条摘要，真实溢出多为长历史故影响窄，不特判。
+>
+> **演进（2026-09-14）：textLoop 的 detect/recover 已接真实主链**（决策改判，见下节「为何改判」）。原记「不装配」的理由是「v1 单轮生成即停，结构上无 ≥3 条连续文本源」——**该前提已被证伪**。「没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里」约束不变——接线走 step 非 if。
+
+### 3.1 textLoop 接入（2026-09-14 决策改判）
+
+**为什么改判**（原判「不接」的两个理由都不成立了）：
+
+1. **前提被证伪**：`completion-guard` **缺省开启**，且它会把文本出口**回归 request** 并 append
+   `[system 纠正]`（`completion-guard.ts:512-523`，默认最多 2 次 —— `completion-guard.ts:44`）。
+   纠正循环本身就造出连续多段 assistant 文本，**「单轮生成即停」不再是事实**。
+2. **缺口真实存在**（实测）：mock LLM「改文件但不验证 + 每次回同一段文本」→
+   `LLM 调用 4 次 / assistant 段数 4 / 纠正消息 2` —— 连续 4 段相同文本越过阈值 3，
+   而当时**无人检测**，只能等 `maxNudges=2` 耗尽。
+
+**跨轮误伤（旧顾虑）是否仍成立**：**条件是真实的，但可以精确划界**。判据不是「要不要跨轮比较」，
+而是**回合边界**：
+
+| 情形 | 是否算循环 | 为什么 |
+|---|---|---|
+| 同一用户回合内（含 `[system 纠正]` 介入）连续重复 | **算** | 纠正链上每段仍是「同一句话再说一遍」；`[system 纠正]` 是 harness 在同一回合内继续，不开新回合 |
+| 用户把同一问题问两遍、答复逐字相同 | **不算** | 真实用户消息是**重复许可**——重复提问得到同样答复本就合法 |
+| 多段 tool 循环中间轮的文本 | 一般不连续 | 中间轮文本随 tool_calls 一并落盘、`content` 只在文本出口出现（`request-step.ts:266-269` 只 append tool-call 块） |
+
+故 `extractTextRuns` **只提取当前用户回合**的文本段（起点 = 最近一条**非** `[system 纠正]` 的
+user 消息之后；`text-loop.ts`）。若不做这一步，原「跨轮误伤」顾虑在 completion-guard 语境下
+**同样成立**——只是它现在有确定的解，不再是「所以干脆不接」。
+
+**装配形态**（`runner.ts`）：装在 request 的**文本出口**，未命中才交给完成契约——
+`request → detect-text-loop →（未命中）completion-guard /（命中）recover-text-loop → request`。
+两处 id 常量化（`DETECT_TEXT_LOOP_STEP_ID` / `RECOVER_TEXT_LOOP_STEP_ID`），避免 runner 字面量与
+step 定义各写一份而漂移。`detect` 的 `nextOnMiss` 按 `completionGate` 取 `completion-guard` 或
+`end`——**detect/recover 无条件装配**（重复文本本身就该被打破，与完成契约是否开启无关）。
+
+**有界**：recover 计数超上限（默认 2）→ `{next:'end', reason:'text-loop-abandoned'}`，
+防 `detect→recover→request` 无限回环。两条闸各司其职、不互相顶替：E2E 里 textLoop 的纠正
+（换措辞）与完成契约的纠正（点名缺什么）都会出现。
 
 ### 4. 验证不靠真 LLM（关键）
 
@@ -94,22 +130,22 @@ textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；ove
 
 **已落（文件，真实循环装配于 AgentRunner）**：
 - 调度器机制（scheduler.ts）+ 检测纯函数（steps/text-loop.ts）。
-- `request` step（agent/request-step.ts）：dispatch before/request → 真调 LlmClient → append assistant（tool-call 或 text）。**无 tool_calls → textNext**（缺省 `end`：单轮文本回复即停；装配完成契约时为 `completion-guard`）；tool_calls 路径 → tool-dispatch。
+- `request` step（agent/request-step.ts）：dispatch before/request → 真调 LlmClient → append assistant（tool-call 或 text）。**无 tool_calls → textNext**（缺省 `end`：单轮文本回复即停；真实装配指向 `detect-text-loop`——2026-09-14 起文本出口先过 textLoop 兜底，再由它交给完成契约）；tool_calls 路径 → tool-dispatch。
 - `completion-guard` step（steps/completion-guard.ts，**2026-09-12 接入，2026-09-13 增验证核验 + 动作即须声明**）：request 的文本出口不再直接 `end`，先过闸——①有活跃目标（`state.goal.status==='active'`）且不在计划模式 → 要求显式 `goal update status=completed`/`blocked`；②**本轮改过非文档文件却无成功通过的验证命令** → 要求补跑真实验证；③**本轮调用过非只读工具却没有本轮的完成声明** → **harness 自动立目标**（`g-auto-*`，objective 取本轮 prompt）并要求表态（③是「契约不能被『不创建目标』绕过」的堵口，与模型自觉无关）；④**交付文本自述「未验证/未实测」而本轮一次成功通过的验证都没跑** → 要求去跑或写明不可验证的原因（A2b-4：自述未验证不是免责）；⑤**改过非文档文件却没有独立验证**（`verify_work` → verified，取最后一次改动之后的结论）→ 要求起独立验证者复检（A2b-5；只在工具真注册时要求）。命中则 append `[system 纠正]` 并**游标回归 request**；提醒有上限（默认 2），超限如实结束（runner 据同一判据补 `stopReason:'goal-incomplete'` / `'verification-missing'`）。嵌套运行（子代理/peer）装配处传 `requireGoalCompletion:false` 豁免声明（验证仍继承）。见 `spec/a2-plan-goal.md` A2b / A2b-2 / A2b-3。
-- `recover-text-loop` step（steps/recover-text-loop.ts）：**真实恢复动作已实现**——append user 纠正消息（`[system 纠正]` 前缀）打破重复 → 回 request；闭包计数超上限（默认 2）放弃 end。**待 detect 接线即活**（当前 textLoop 无真实触发场景，见 Out of Scope）。
-- `detect-text-loop` step：机制与纯函数齐备，**仍未接入真实循环**——textLoop 无触发场景（单轮生成即停，无多段重复源；待多段生成/长任务 agent，见 A2c 记录）。
+- `recover-text-loop` step（steps/recover-text-loop.ts）：**2026-09-14 已接真实主链**——append user 纠正消息（`[system 纠正]` 前缀）打破重复 → 回 request；闭包计数超上限（默认 2）放弃 end（`text-loop-abandoned`）。由 `detect-text-loop` 命中后进入。
+- `detect-text-loop` step：**2026-09-14 已接真实主链**——装在 request 的文本出口（`textNext: DETECT_TEXT_LOOP_STEP_ID`），命中 → recover，未命中 → `completion-guard`（未装完成契约时 `end`）。判定读**当前用户回合**的文本段（回合边界见 §3.1）。
 - `detect-overflow` / `compact` step：**已接入真实循环**（2026-09-09）——detect 读 request-step 置的 `ctx.overflow`；compact 跑真 `compactSession`（session/compaction.ts 规则摘要 + 保留窗口逐次减半 + 熔断 maxCompactions=2 fail-loud）。装配于 AgentRunner 主链（runner 无条件加两 step）。
 - `tool-dispatch` step（agent/tool-dispatch.ts）：消费 pendingCalls 执行并行 + append 串行。
 
 **on/error 接线（已落地）**：request step 的 `llm.complete` 错误经 dispatchErrorPoint（on/error 决策点）——plugin 可拦/吞（handled → 结束本轮）/放（propagate 默认上抛）。见 spec/decision-points.md。**演进注**：context-length 400 属内置恢复，request-step 在 on/error 之前就路由 detect-overflow，不经 on/error（plugin 不拦内置自愈）；熔断耗尽的 compact throw 也绕开 on/error（step 自身错误，CLI classify 打原文）。
 
-textLoop 自愈接线（待多段生成/长任务 agent 出现）——Out of Scope（后续模块）。
+（textLoop 自愈接线已于 2026-09-14 落地，见 §3.1——不再是 Out of Scope。）
 
 ## Testing Decisions
 
 - **测什么**：调度器的推进机制 + step 组合行为，不测 LLM。
 - **好测试的样子**：①注册 steps + initial → run 从 initial 逐 step 推进到 end；②step 返回 next 指向另一 step → 游标转移；③textLoop 命中：detect 返回 recover → recover 返回 request → 游标回归（执行序 detect→recover→request→detect，steps.test.ts）；④textLoop 未命中：跳过 recover 直达后续；⑤overflow 信号注入 → compact step → 回 request 且 request 再次执行（requests===2，overflow.test.ts）；⑥outcome 指向未注册 step → throw；⑦循环护栏超限 → throw；⑧step 可经 EventLog append 事件（run 后 log.snapshot 反映）。
-- **在哪测**：`packages/core/test/session/scheduler/` 下 5 文件——`scheduler.test.ts`（推进/校验/护栏）、`text-loop.test.ts`（检测纯函数 + 边界）、`steps.test.ts`（detect/recover/回归组合）、`overflow.test.ts`（overflow/compact + 注入信号）、`completion-guard.test.ts`（完成契约：判据纯函数 + 放行/回归/有界放弃；E2E 在同层 `test/agent/goal-completion.test.ts`）。
+- **在哪测**：`packages/core/test/session/scheduler/` 下 6 文件——`scheduler.test.ts`（推进/校验/护栏）、`text-loop.test.ts`（检测纯函数 + 边界 + **回合边界**）、`text-loop-step.test.ts`（两个 step 直测：命中/未命中/未命中去向可配/纠正落盘/超限放弃）、`steps.test.ts`（detect/recover/回归组合）、`overflow.test.ts`（overflow/compact + 注入信号）、`completion-guard.test.ts`（完成契约：判据纯函数 + 放行/回归/有界放弃；E2E 在同层 `test/agent/goal-completion.test.ts`）。**真实接入的 E2E** 在 `test/agent/text-loop-recovery.test.ts`（真 AgentRunner + LLM mock：重复文本被兜底 + 每轮不同文本时静默）。
 - **seam 确认**：只测 Scheduler.run 的推进 + step 的 run 返回，不测内部游标实现。
 
 ## Out of Scope

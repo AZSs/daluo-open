@@ -23,6 +23,8 @@ import {
   inspectCompletion,
   type VerificationTools,
 } from '../session/scheduler/steps/completion-guard.ts'
+import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/scheduler/steps/detect-text-loop.ts'
+import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loop.ts'
 import { createSubagentTool, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
@@ -555,7 +557,13 @@ export class AgentRunner {
     const scheduler = new Scheduler(
       [
         createBudgetGuardStep(),
-        createRequestStep(completionGate ? { textNext: COMPLETION_GUARD_STEP_ID } : {}),
+        // 文本出口 → detect-text-loop（重复文本兜底）→ 未命中才进完成契约（completion-guard）。
+        // **为何 textLoop 要接**（2026-09-14 复核，spec/scheduler.md 演进节）：原「单轮生成即停、
+        // 无 ≥3 条连续文本源」的理由被 completion-guard 证伪——它缺省开启且会把文本出口回归
+        // request 并 append `[system 纠正]`（`completion-guard.ts:512-523`，默认 2 次），
+        // 纠正循环本身就造出连续多段 assistant 文本。此时模型若对每次纠正都回同一段文本，
+        // 纠正只是重复同一句话（同输入同输出），**没有别的信号打破它**——textLoop 补这一口。
+        createRequestStep({ textNext: DETECT_TEXT_LOOP_STEP_ID }),
         // 出口指向 denial-guard：**每批工具结果之后**查一次拒绝（真跑证据：只在结束门查会漏掉
         // 「模型中途做对照/豁免就收住」的打转——spec/policy.md 拒绝熔断）
         createToolDispatchStep({ next: DENIAL_GUARD_STEP_ID }),
@@ -563,6 +571,11 @@ export class AgentRunner {
         compactStep(),
         // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
         createDenialGuardStep({ fromSeq: runStartSeq }),
+        // textLoop 兜底（**无条件装配**——它不依赖完成契约，重复文本本身就该被打破）：
+        // 命中 → recover（换措辞纠正 + 游标回归 request，有界 2 次）；未命中 → 交给下一道闸。
+        // 未装完成契约时下一道就是 end，装配了则是 completion-guard（文本出口的既有去向）。
+        detectTextLoopStep({ nextOnMiss: completionGate ? COMPLETION_GUARD_STEP_ID : 'end' }),
+        recoverTextLoopStep(),
         // 显式完成契约（spec/a2-plan-goal.md A2b/A2b-3）：活跃目标 / 未核验改动 / 本轮动过手未声明
         ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
       ],

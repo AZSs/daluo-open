@@ -2,9 +2,16 @@
  * recover-text-loop step（spec/scheduler.md 决策 3 + §5）：检测命中后的真实恢复动作。
  * append 一条 user 纠正消息（[system 纠正] 前缀）打破重复 → 游标回归 request；
  * 恢复计数超上限（默认 2）→ 放弃自愈 end（防 detect→recover→request 无限回环）。
+ *
+ * **接真实主链（2026-09-14）**：由 `detect-text-loop` 命中后进入，回 request 让模型在
+ * 换过措辞的纠正下重说。若模型仍回同一段文本，两次恢复后放弃自愈、如实收尾
+ * （对比「等完成契约 nudges 耗尽」：那条路只在**同一句纠正**上打转，模型没有新信息可依）。
  */
 import type { Step, StepOutcome } from '../scheduler.ts'
 import type { EventLog } from '../../event-log.ts'
+
+/** 该 step 的 id（detect 命中后的去向 + AgentRunner 装配用）。 */
+export const RECOVER_TEXT_LOOP_STEP_ID = 'recover-text-loop'
 
 export interface RecoverTextLoopConfig {
   /** 恢复后下一步（默认 request）。 */
@@ -22,7 +29,7 @@ export function recoverTextLoopStep(config: RecoverTextLoopConfig = {}): Step {
   let recoveries = 0
 
   return {
-    id: 'recover-text-loop',
+    id: RECOVER_TEXT_LOOP_STEP_ID,
     run: async (_ctx, log: EventLog): Promise<StepOutcome> => {
       recoveries += 1
       if (recoveries > maxRecoveries) {
