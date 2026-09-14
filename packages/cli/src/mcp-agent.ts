@@ -18,7 +18,7 @@ import { basename, resolve } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
-  sessionBudgetFromEnv,
+  sessionBudgetFromEnv, SESSION_COMPACT_BUDGET,
 } from '@daluo/core'
 import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
 
@@ -113,6 +113,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         decision: deps.decision,
         tools: deps.tools,
         budget: sessionBudgetFromEnv(deps.env), // 运行预算（spec/budget.md）：缺省 maxTurns 200（DALUO_SESSION_MAX_TURNS 可覆盖）
+        compact: { ...SESSION_COMPACT_BUDGET }, // 长会话压缩预算（spec/compaction.md 演进节）：此前 mcp 入口没有
         ...(abortSignal ? { signal: abortSignal } : {}),
         enableSubagent: true,
         enableWorkflow: true,

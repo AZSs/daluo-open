@@ -100,3 +100,34 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 - request step：阈值估算用 `ctx.tokenEstimator`（有则 estimate，无则固定 /4）；每次 llm.complete 成功后喂 usage。
 - runner 缺省每 run 新建估算器（run 内多 request 已校准）；chat 共享单例跨轮累积（TokenEstimator 经 core index 导出）。
 - 非词表级精确（provider 不给 BPE），是自校准近似；测试 token-estimator 3 + 集成 1（usage 反馈抬升比值）。
+
+## 演进：产品缺省压缩预算**五入口统一**（2026-09-14 真跑复核后）
+
+**缺口（实读，逐条命令）**：产品有五个入口，压缩预算的装配却是「两处各写一份字面量 + 三处一个都没有」：
+
+| 入口 | 现状（证据） |
+|---|---|
+| `chat.ts` | ✅ `compact: { contextWindowTokens: 64_000, keepMessages: 8 }`（`chat.ts:242`） |
+| `server.ts` | ✅ `opts.compact ?? { contextWindowTokens: 64_000, keepMessages: 8 }`（`server.ts:125`） |
+| **`run.ts`** | ❌ `grep compact packages/cli/src/run.ts` **为空** |
+| **`tui.ts`** | ❌ `grep compact packages/cli/src/tui/tui.ts` **为空** |
+| **`mcp-agent.ts`** | ❌ `grep compact packages/cli/src/mcp-agent.ts` **为空** |
+
+**为什么这次要修**：`daluo run` 是「跑真实大项目」最自然的入口（本仓三次 opencode 真跑都用的它）。
+没有主动压缩时，长会话只能靠**溢出恢复**兜（LLM 返 context-length 400 → `detect-overflow` → `compact`），
+而那条路的熔断是 **fail-loud throw**（`steps/overflow.ts:56` 有意为之，见下「关联决策」）——
+即：本该「每 ~15 轮主动折叠一次」的自愈，变成了「撞墙后才抢救，抢救失败即抛错」。
+
+**决策**：新增**单一常量** `SESSION_COMPACT_BUDGET = { contextWindowTokens: 64_000, keepMessages: 8 }`
+（`session/context-budget.ts`），五入口共用；CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法，
+避免再出现「各写一份 → 漏一处」）。**库入口不设默认**（`RunInput.compact` 缺省仍为「不压缩」）——
+嵌入方自决，与 budget 的分层理由一致。
+
+**关联决策（未改，如实记录）**：`components/overflow.ts` 的「经 2 次压缩仍超限 → throw」是**有意为之**，
+其注释写明理由：*end 会让 run 无回复静默成功，CLI 拿不到真相*，且 `runner-overflow.test.ts:63` 钉着这条行为。
+本仓后来确立的「业务闸优雅停 + `stopReason` + 说明写进返回文本」模式**已能覆盖该顾虑**（caller 不再拿不到真相），
+故这条是否改判属独立决策——**不改就没有证据支撑**（三次真跑都没撞到），留待有真实现场时按证据处理。
+
+**Testing 判据**：`session-setup.test.ts` 断言 `setupSession().compact` = 共享常量（覆盖 CLI 三入口的**行为**）；
+结构门断言五入口**都引用了压缩预算**（防「又漏一处」，与 `task-list.test.ts` 的「无残留」同类）；
+机制本身由既有 `continue.test.ts`（runner 层：真超阈值 → 真 append `compaction/summary`）覆盖。

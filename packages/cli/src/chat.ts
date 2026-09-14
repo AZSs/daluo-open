@@ -239,7 +239,7 @@ export async function chatMain(argv: string[]): Promise<void> {
         exit: () => process.exit(0),
         onInterrupt: () => process.stdout.write('\n[已中断当前回合，可继续输入；再按 Ctrl-C 退出]\n'),
       }),
-      compact: { contextWindowTokens: 64_000, keepMessages: 8 }, // 长会话自愈：约 15 轮后按预算折叠旧历史
+      compact: s.compact, // 长会话自愈（spec/compaction.md 演进节）：共享常量，五入口同源
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       askQuestion: ask.askQuestion, // LLM 主动问用户通道
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根

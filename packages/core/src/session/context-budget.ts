@@ -38,6 +38,20 @@ export interface ContextBudget {
 
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000
 
+/**
+ * 产品缺省的长会话压缩预算——**五个产品入口共用这一份**（spec/compaction.md 演进节）。
+ *
+ * 为什么要有这个常量：先前 `chat.ts` 与 `server.ts` **各写一份字面量**，而 `run.ts`/`tui.ts`/
+ * `mcp-agent.ts` **三处一个都没有**（真跑复核：`grep compact` 三处皆空）。`daluo run` 恰是跑大项目
+ * 最自然的入口——没有主动压缩就只能撞「溢出恢复」，而那条路的熔断是 fail-loud throw。
+ *
+ * 取值沿用既有产品口径（64k 窗口 / 保留 8 条），**不是本次新拍**。库入口不设默认（`RunInput.compact` 缺省不压缩）。
+ */
+export const SESSION_COMPACT_BUDGET: { contextWindowTokens: number; keepMessages: number } = {
+  contextWindowTokens: 64_000,
+  keepMessages: 8,
+}
+
 /** 触发压缩阈值（token）：effective − buffer。 */
 export function contextThresholdTokens(budget: ContextBudget): number {
   const window = budget.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS
