@@ -25,6 +25,18 @@ async function main() {
     await printSessions(listSessions(sessionsDirOf(process.cwd())))
     return
   }
+  // `daluo usage`：会话 token 用量表（spec/session-event.md 演进节）——**只读，不需要 LLM 凭证**，
+  // 故与 ls/config/mcp 一样放在凭据引导之前。
+  if (command === 'usage') {
+    const { usageForDir, usageForLog, printUsage } = await import('./usage.ts')
+    const target = args[1]
+    await printUsage(
+      target
+        ? usageForLog(resolveResumeTarget(target, process.cwd())).then((r) => [r])
+        : usageForDir(sessionsDirOf(process.cwd())),
+    )
+    return
+  }
   if (command === 'config') {
     const { runConfigCommand } = await import('./onboarding.ts')
     await runConfigCommand({ processEnv: process.env })
@@ -89,6 +101,7 @@ async function main() {
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls\n' +
+        '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',

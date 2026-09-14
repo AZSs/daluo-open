@@ -41,7 +41,9 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 
 ### 3. 参数/usage 完善
 
-- usage 文本列全命令：`daluo run "<prompt>"` / `daluo chat [--resume <log>]` / `daluo ls`。
+- usage 文本列全命令：`daluo run "<prompt>"` / `daluo chat [--resume <log>]` / `daluo tui` / `daluo ls` /
+  **`daluo usage [<会话文件>]`**（2026-09-14 加：会话 token 用量表，消费 `message/assistant.usage`——
+  见 spec/session-event.md 演进节）/ `daluo mcp` / `daluo config`。
 - run 无 prompt、未知命令 → usage（exit 2，fail loud——现状已如此，整理进 usage）。
 
 ### 配置管理的最小落点

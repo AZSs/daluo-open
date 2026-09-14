@@ -268,6 +268,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           ts,
           type: 'message/assistant',
           content,
+          // 真实 usage 落日志（spec/session-event.md 演进节）：provider 未回则缺省不写
+          ...(response.usage ? { usage: { ...response.usage } } : {}),
         })
         return { next: 'tool-dispatch' }
       }
@@ -279,6 +281,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         ts,
         type: 'message/assistant',
         content: [{ type: 'text', text: response.content }],
+        ...(response.usage ? { usage: { ...response.usage } } : {}),
       })
       return { next: textNext }
     },

@@ -164,3 +164,34 @@ compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集�
 - schema 实现单一来源 `packages/core/src/session/event/schema.ts`：`z.infer` 推导类型，改 schema 必须同 commit 改本 spec + 测试。
 - 事件类型命名空间采用 `<域>/<动作>`（如 `tool/result`），与 cordis 事件名风格一致（`internal/status`）。
 - **公共契约面**：`@daluo/core` 入口 `export * from './session/event/schema.ts'` 授权把主 `SessionEvent` union 与各事件子 schema（`SessionCreatedSchema`/`MessageUserSchema`/…）及派生类型一并作为公共 API——fold、持久化等后续能力需按类型/子 schema 消费。将来收敛公共面（如需隐藏子 schema）属产品面 spec 决策，本 spec 不先收窄。
+
+## 演进加入：`message/assistant` 的 usage（2026-09-14）
+
+**动机（跨项目实读，见 `spec/compat-guards.md` §5）**：dsh 把 token 用量**持久化在事件负载**里
+（`usage?: TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`），
+这是「批阅 / 成本 / 跨 run 分析」的共同前置。daluo 此前只在**进程内**用它
+（预算计数 `request-step.ts:222` + 估算器校准 `:226`），**不落日志** → 想算「这次 run 烧了多少 token」
+只能重跑，任何平台接进来也**没有数据可上报**。
+
+**决策**：
+
+- `message/assistant` 增**可选**字段 `usage: { promptTokens, completionTokens }`。
+  字段名与 LLM 客户端 `LlmResponse.usage` **同源**（`llm/client.ts:51`），不引入第二套命名
+  （dsh 的 `inputTokens/outputTokens` **不照搬**——我们已有单一来源，改名要全链漂移）。
+- **provider 没回 usage → 字段缺省不写**（不写 `{0,0}`）：**「没拿到」与「用了 0」是两回事**，
+  伪造 0 会被算进均值/总量，把缺失洗成事实。流式路径的 usage 是「末块带才累计」
+  （`client.ts:284-288`），故缺省路径真实存在。
+- **只记真实用量，不记成本**（无定价表；`spec/budget.md` 已把 USD 列为 Out of Scope）。
+- **缓存 token 暂不记**（`cacheReadTokens/cacheWriteTokens`）：客户端目前**不解析**这些字段，
+  凭空定名会与真实 provider 字段漂移——待确认真实响应字段后再加（TODO 已记）。
+- **符合契约演进法则**（本 spec §5）：**加可选字段、老 fixture 仍绿**；老日志无该字段 → 读侧按「不计入」处理。
+- **fold 不消费**：usage 是**记录事实**，不是投影输入，`state.messages` 形态不变（fold 只读 content）。
+  读侧聚合走**纯函数** `sumUsage(events)`（`session/usage.ts`）——与「真相在日志、派生可重算」一致。
+
+```ts
+// message/assistant 追加成员（其余不变）
+usage?: { promptTokens: number; completionTokens: number }   // 缺省 = provider 未回
+```
+
+**消费侧（避免「落盘即死字段」）**：`daluo usage [logFile]`（只读命令，无需 LLM 凭证）——
+列会话的请求数 / prompt / completion / 合计；`sumUsage` 同时是批阅与后续成本看板的原语。
