@@ -338,11 +338,6 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           ctx.turnConclusion = { toolName: call.toolName, output: typeof raw === 'string' ? raw : JSON.stringify(raw) }
           return { next: 'end', reason: 'turn-concluded' }
         }
-        // 非 planOnly：交计划**只结束计划阶段**，但要有可感知的后果——置一次性标记，
-        // request-step 下一轮注入「开始实现」指令（spec/plan-mode.md 演进节；此前只翻状态、无声继续）
-        if (tools.get(call.toolName)?.concludesTurn === true) {
-          ctx.planApproved = true
-        }
       }
       // 游标回归：LLM 看 result 继续。先过**预算守门**（spec/budget.md）——分支是 step 不是 if
       return { next }

@@ -210,17 +210,6 @@ if (log.state.planMode) {
               + `（含：改哪些文件 / 分几步 / 怎么验证 / 风险）；超限会被停掉且拿不到计划。`,
           })
         }
-        // 计划已提交（非 planOnly）→ 注入**一次**实现指令（spec/plan-mode.md 演进节）。
-        // 真跑证据：无此指令时模型交完计划仍只读探索 23 轮、写调用 0 次——「交了计划」缺可感知的后果。
-        if (ctx.planApproved) {
-          ctx.planApproved = false
-          parts.push({
-            kind: 'plan-approved',
-            text: `计划已提交、计划阶段结束。**现在开始实现**：按计划用 ${WRITE_FILE}/edit 改代码，`
-              + `改完用 ${BASH} / ${VERIFY_WORK} 跑验证。不要重复只读探索；实现中若发现计划需调整，`
-              + '直接调整并在最后说明改了什么、验证结果如何。',
-          })
-        }
         if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
       }
       // 重复工具调用提醒（advisory，对齐 dsh repeat-tool-reminder）：读取上一轮 dispatch 记下的提醒
