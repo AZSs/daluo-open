@@ -8,8 +8,9 @@
 # 事实来源（只读，不在本仓库里）：hicode-sandbox 的 .env.local
 #   AGENT_BASE_URL / AGENT_API_KEY  —— 与本站用同一个 hub
 #
+# 默认首字节超时 600s（hub 对超大上下文的首字节可能 >120s；见 spec/llm-transport.md 演进2）
 # 用法：
-#   .scratch/daluo-self-review/run.sh <任务书.md> [快照目录]
+#   .scratch/daluo-self-review/run.sh <任务书.md> [快照目录] [--resume <会话文件>]
 # 例：
 #   .scratch/daluo-self-review/run.sh prompt-v2-overview.md
 set -euo pipefail
@@ -35,4 +36,5 @@ cd "$COPY"
 DALUO_LLM_BASE_URL="$BASE_URL" \
 DALUO_LLM_API_KEY="$API_KEY" \
 DALUO_LLM_MODEL="${DALUO_LLM_MODEL:-deepseek-flash}" \
-  node "$REPO/packages/cli/dist/run.js" run "读 ./$PROMPT 并按其中要求执行（这是本次唯一任务书）。收工前自己跑 node scripts/check-docs-site.ts，必须通过才算完成。" --trust
+DALUO_LLM_TIMEOUT_MS="${DALUO_LLM_TIMEOUT_MS:-600000}" \
+  node "$REPO/packages/cli/dist/run.js" run "读 ./$PROMPT 并按其中要求执行（这是本次唯一任务书）。收工前自己跑 node scripts/check-docs-site.ts，必须通过才算完成。" --trust "${@:3}"
