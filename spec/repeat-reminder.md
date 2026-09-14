@@ -61,11 +61,40 @@ PROBE llmCalls=250  assistantTurns=250  thrown=Scheduler: 超过 1000 步仍未�
   又远低于撞步数护栏的量级；低档 `[3,5,8]` 提醒的 advisory 语义**原样保留**（先给模型自纠机会）。
 - **零误伤边界**：只在**同工具 + 规范化同参数**时计数，**参数一变即重置**——「换参数继续干」永远不触发。
 - **与 `denial-guard` 的交集**：被拒的调用同样进链（观测在结果之前，不看下游成败）。故「**同参数**反复撞同一个拒绝」
-  现在由本闸在 **12** 次止停（reason `repeat-loop`），快于 denial 的累计 20；「**换参数**撞同一类拒绝」
-  仍是 `denial-loop` 的射程（spec/policy.md 动机段举的就是 `/tmp/a → /b → /c` 这种换参形态，
-  `denial-loop-e2e.test.ts` 已按此形态用变参 LLM 固定）。
-- **不做「窗口峰值」或跨工具泛化**：那是为「换个信号判没进展」打的补丁；本闸只判**完全相同**的重复，
-  其余打转形态由 `budget`（轮次上限）兜住——两层分工见 spec/budget.md 决策 6。
+  由 exact 档在 **12** 次止停、「**同程序变参数**」由 class 档在 **16** 次止停，**都早于 denial 的累计 20**；
+  denial 的止损因此成为**兜底**（被拒调用连程序都在换时才轮到）。先到者停、reason 报哪条先到——
+  完整划界与「不调阈值」的理由见 spec/policy.md 的分工节。
+- **不做「窗口峰值」**：那是为「换个信号判没进展」打的补丁；本闸判 **exact + class 两档**（决策 9），
+  跨工具交替（read→grep→read→grep）仍不判、由 `budget`（轮次上限）兜住——两层分工见 spec/budget.md 决策 6。
+
+### 9. 类指纹 + goal 放宽（2026-09-14 加入，跨项目审计产出）
+
+**动机**（跨 5 个项目实读后的结论，见 spec/compat-guards.md）：exact 档只认**字节相同**的参数，
+模型只要「换着参数撞同一件事」（`rm -rf /tmp/a` → `/b` → `/c`；`node test1.mjs` → `test2.mjs`）就绕过。
+**Tianshu 是唯一覆盖这一形态的**——它的 `doom-loop` 明确分 **exact 与 class 双指纹**
+（`src/agent/trace-store.ts:358-365`），源码注释给了理由（`:355-357`）：
+
+> *Bash class fingerprints aggregate many different commands into one bin (e.g. all grep/rg/find
+> patterns share `grep·error`), so the class thresholds must be higher to avoid making sequential
+> debugging unusable.*
+
+即「同类指纹必然更粗，故阈值必须更高」——这条设计约束我们照抄。
+
+**决策**：
+
+- **类指纹 `classOf(toolName, input)`**：`input.command` 是字符串时取**命令首个 token**（去目录前缀），
+  形如 `bash:rm`、`bash:node`、`bash:grep`；其余工具取**工具名**（`read_file`、`grep`…）。
+  **比 Tianshu 少一维**：它的 class bin 是「program + 错误类」（`grep·error`），我们**观测在执行之前**
+  （决策 6），拿不到错误类，故只有 program。改观测点才能补——不做（会把 warn 延后一整轮）。
+- **class 档阈值远高于 exact**（照抄上条约束）：`DEFAULT_CLASS_WARN = 12`（提醒）、`DEFAULT_CLASS_STOP = 16`（熔断）。
+  参照系：Tianshu 的 class `blockConsec` 是 9–10、其 `exploration-stall` 硬阈 15
+  （`src/agent/exploration-stall.ts:36-37`）。我们取 16，比 Tianshu 略松（宁可漏一次，也别在正常大范围探索上误停）。
+- **goal 激活时只放宽 class 档**（16 → `GOAL_CLASS_STOP = 24`）：长自主任务里「连续同类操作」更正当
+  （Tianshu 同样给 goal 模式放宽阈值，`trace-store.ts:367-372`）。
+  **exact 档不放宽**——完全相同参数连调 12 次无论有没有目标都产生不了新信息（不随目标而变）。
+- **exact 优先于 class**：两档同时到线时报 exact（更具体、更可解释）。
+- **仍然是「可机检」判据**：两档都只看**调用形状**（工具名 + 参数/参数类），不猜语义进展——
+  Out of Scope 里那条「语义进展推不出来」的结论不变。
 
 ## 契约影响
 
@@ -78,14 +107,19 @@ PROBE llmCalls=250  assistantTurns=250  thrown=Scheduler: 超过 1000 步仍未�
 - `validateThresholds`：空/非整数/<2/重复 → throw；合法 → 升序归一。
 - 链语义：连续相同达阈值 → gentle（thresholds[0]）再 detailed；参数/工具不同 → 重置；属性顺序不同 → 同链。
 - exclude 透明（不计数不重置）；include 限定；reset 清链；detailed 预览截断。
-- `lastChain`：连续相同 → 递增；换参数/换工具 → 重置（熔断判据的输入，直测）。
-- `repeat-guard` step：无 tracker / 未到档 → 直通（不置 `repeatStop`）；到档 → `end` + `repeatStop`（工具名/次数/阈值）；
-  非法 `stopAt` → 构造时 throw。
+- `lastChain`（exact）：连续相同 → 递增；换参数/换工具 → 重置（熔断判据的输入，直测）。
+- **`classOf`**：bash 不同参数的同类命令 → 同 class（`bash:rm`）；不同 program → 不同 class；带目录前缀
+  （`/usr/bin/grep`）归一为 `bash:grep`；非 shell 工具 → 工具名；无 command → 工具名。
+- **`lastClassChain`**：同工具变参连调 → 递增；换工具 → 重置；exact 链被打断不影响 class 链（两者独立）。
+- `repeat-guard` step：无 tracker / 未到档 → 直通（不置 `repeatStop`）；exact 到档 → `end` + `kind:'exact'`；
+  class 到档 → `end` + `kind:'class'`（含 className）；**goal 激活 → class 档放宽到 24**（20 次不停、24 次才停）；
+  两档同到 → 报 exact；非法 `stopAt`/`classStopAt` → 构造时 throw。
 - E2E：连续 3 次相同 read_file → 第 4 轮 request 含 `[context:repeat-reminder]`，工具仍正常执行（不否决）。
 - **E2E 事故回归**（`test/agent/repeat-guard.test.ts`）：同工具同参数永远重复 + 无预算 → **不抛异常**、
   `stopReason='repeat-loop'`、返回文本含工具名与次数、LLM 调用次数被熔断在阈值附近（不再是 250）。
-- **零误伤**：参数每轮不同 → 熔断不误开（由预算兜住，reason 是 `budget-turns`）。
-- **产品缺省预算 + 步数护栏序**：`DEFAULT_SESSION_BUDGET`（200 轮）下变参打转 → 优雅 `budget-turns`，
+- **E2E 类指纹**：同工具**变参**永远重复 → 在 class 档（16）优雅停 + `kind:'class'`；**且活跃目标下放宽到 24**（对照用例）。
+- **零误伤**：换**工具名**交替（read→grep→read…）→ 两档都不触发（由预算兜住，reason 是 `budget-turns`）。
+- **产品缺省预算 + 步数护栏序**：`DEFAULT_SESSION_BUDGET`（200 轮）下打转 → 优雅 `budget-turns`，
   不发步数护栏异常（保证业务闸先于背板开火）。
 
 ## Out of Scope
@@ -93,7 +127,10 @@ PROBE llmCalls=250  assistantTurns=250  thrown=Scheduler: 超过 1000 步仍未�
 - 文本重复检测（text-loop）——需多段生成场景，与「单轮即停」设计取舍冲突（sirius 有 `refactor-loop-text-loop.md`，daluo 不接）。
 - 跨 run 持久链（每 run 新 tracker，用户介入即重置——对齐 dsh）。
 - 提醒内容的 LLM 生成（用固定模板，对齐 dsh）。
-- **「无进展」的一般化判据**（换参数打转 / 跨工具交替 / 语义原地踏步）：不加——「进展」无法机检
-  （每次调用都会 append 事件，日志恒变；语义进展推不出来），强行加只会误伤正当长任务。
-  这类打转由 `budget` 的轮次上限兜住（spec/budget.md 决策 6）；本闸只判**可机检的那一种**：
-  完全相同的重复。
+- **跨工具交替 / 语义进展**：不加——「进展」无法机检（每次调用都会 append 事件，日志恒变；语义进展推不出来），
+  强行加只会误伤正当长任务。这类打转由 `budget` 的轮次上限兜住（spec/budget.md 决策 6）。
+  （**2026-09-14 修正**：原写「换参数打转也不加」——跨项目审计后改判，理由见决策 9；
+  「同工具 + 参数类相同」是**可机检**的，与「语义进展」不是一回事，先前把两者混为一谈了。）
+- **档内「频次」（滑动窗口内重复次数）**：Tianshu 另有 `warnFreq`/`blockFreq`；我们靠 class 链即可覆盖
+  「同工具交替变参」（class 链不因参数变化而重置），不必再加一维。若将来出现「class 链也断、但窗口内高频」的
+  真实形态再加。

@@ -25,6 +25,38 @@ export const DEFAULT_ARGUMENTS_PREVIEW_CHARS = 500
  */
 export const DEFAULT_REPEAT_STOP_THRESHOLD = 12
 
+/**
+ * class（类指纹）档阈值——比 exact 粗一档的判据：**同工具 + 同参数类**（见 `classOf`）。
+ *
+ * **为什么要有这一档**（spec/compat-guards.md 跨项目实读）：exact 只认字节相同的参数，
+ * 模型「换着参数撞同一件事」（`rm -rf /tmp/a` → `/b` → `/c`）就绕过了。Tianshu 是唯一覆盖该形态的一家
+ * （`src/agent/trace-store.ts:358-365` 的 exact/class 双指纹），其源码注释（`:355-357`）给了设计约束：
+ * class 把不同命令归到一桶（`all grep/rg/find patterns share grep·error`），**故 class 阈值必须更高**，
+ * 否则「顺序调试」会被误判。本档取 12/16（提醒/熔断），比 Tianshu 的 class `blockConsec` 9–10 与其
+ * `exploration-stall` 硬阈 15 略松——宁可漏一次，也别在正常的大范围探索上误停。
+ */
+export const DEFAULT_CLASS_WARN = 12
+/** class 档熔断（连续同类操作达到此数即停）。见 `DEFAULT_CLASS_WARN` 的取值理由。 */
+export const DEFAULT_CLASS_STOP = 16
+/** **活跃目标**下的 class 熔断档（放宽）：长自主任务里「连续同类操作」更正当（形态取自 Tianshu 的 goal 放宽）。 */
+export const GOAL_CLASS_STOP = 24
+
+/**
+ * 参数类指纹（spec/repeat-reminder.md 决策 9）：`command` 是字符串时取**命令首个 token** 的 basename
+ * （`rm -rf /tmp/a` → `bash:rm`；`/usr/bin/grep -n x` → `bash:grep`），否则取**工具名**。
+ *
+ * **比 Tianshu 少一维**：它的 bin 是「program + 错误类」（`grep·error`）；我们观测在**执行之前**
+ * （决策 6），拿不到错误类。要补得把观测点挪到 post-execute——不做（会把提醒延后一整轮）。
+ */
+export function classOf(toolName: string, input: unknown): string {
+  const command = (input as Record<string, unknown> | null | undefined)?.command
+  if (typeof command !== 'string') return toolName
+  const first = command.trim().split(/\s+/)[0]
+  if (!first) return toolName
+  const base = first.split('/').pop()
+  return base ? `${toolName}:${base}` : toolName
+}
+
 export interface RepeatReminderConfig {
   /** 触发提醒的连续重复次数（缺省 [3,5,8]；须为 ≥2 的整数、非空、无重复，否则 fail loud）。 */
   thresholds?: readonly number[]
@@ -34,6 +66,8 @@ export interface RepeatReminderConfig {
   exclude?: readonly string[]
   /** detailed 提醒引用的规范化参数最大字符（缺省 500）。 */
   argumentsPreviewChars?: number
+  /** class 档提醒阈值（缺省 `DEFAULT_CLASS_WARN`；须为 ≥2 的整数，否则 fail loud）。 */
+  classWarnThreshold?: number
 }
 
 /** gentle 首档提醒（键到 thresholds[0]，自定义首档仍保持 gentle→detailed 升级）。 */
@@ -49,6 +83,15 @@ function detailedReminder(toolName: string, count: number, canonicalArguments: s
     + `- arguments: ${canonicalArguments}\n`
     + '这些重复调用没有产生进展。不要再用完全相同参数调用该工具；'
     + '查看最新结果，选择不同的动作、不同的参数，或在证据已足够时结束任务。'
+}
+
+/** class 档提醒（同工具、参数各不相同但同类）：点名**类**与次数，说明「换参数不等于换方法」。 */
+function classReminder(className: string, count: number): string {
+  return '检测到连续的同一种类操作：\n'
+    + `- class: ${className}\n`
+    + `- consecutive_calls: ${count}\n`
+    + '这些调用参数各不相同，但属于同一类操作，已连续多次没有产生进展。'
+    + '换参数不等于换方法——请先分析上几次的结果：要么换一种完全不同的做法，要么结束任务。'
 }
 
 /**
@@ -102,15 +145,35 @@ interface Chain {
   count: number
 }
 
+/** 连续**同类**链（决策 9）：最后被追踪调用的类指纹 + 工具名 + 运行长度。 */
+interface ClassChain {
+  className: string
+  toolName: string
+  count: number
+}
+
 /** 当前重复链（熔断判据的输入）：工具名 + 连续次数。 */
 export interface RepeatStreak {
   toolName: string
   count: number
 }
 
+/** 当前**同类**链（决策 9）：类指纹 + 工具名 + 连续次数。 */
+export interface ClassStreak {
+  className: string
+  toolName: string
+  count: number
+}
+
 /** 熔断记录（`repeat-guard` step 置、runner 读来生成终止说明与 stopReason）。 */
-export interface RepeatStop extends RepeatStreak {
-  /** 本次装配的熔断档（说明里要给具体数字）。 */
+export interface RepeatStop {
+  /** 命中的档：exact（参数完全相同，含 `RepeatStreak` 字段）或 class（同工具同类，含 `className`）。 */
+  kind: 'exact' | 'class'
+  toolName: string
+  /** class 档的类指纹（`bash:rm` 等）；exact 档无。 */
+  className?: string
+  count: number
+  /** 本次装配的熔断档（说明里要给具体数字；class 档在活跃目标下是放宽后的值）。 */
   stopAt: number
 }
 
@@ -119,9 +182,11 @@ export interface RepeatStop extends RepeatStreak {
  * 与 `describeBudgetStop` 同形：点名哪条闸 + 具体阈值 + 后续怎么办）。
  */
 export function describeRepeatStop(stop: RepeatStop): string {
-  return `⛔ 检测到无进展的死循环：工具 ${stop.toolName} 被以完全相同的参数连续调用了 `
-    + `${stop.count} 次（熔断阈值 ${stop.stopAt}），重复同一次调用不会产生新信息——本次执行已被停止。`
-    + '请换一种方法、换一组参数，或由人工介入调整任务后重试。'
+  const what = stop.kind === 'exact'
+    ? `工具 ${stop.toolName} 被以完全相同的参数连续调用了 ${stop.count} 次`
+    : `工具 ${stop.toolName} 的同类操作（class=${stop.className}）被连续调用了 ${stop.count} 次`
+  return `⛔ 检测到无进展的死循环：${what}（熔断阈值 ${stop.stopAt}），这些调用没有产生新信息——本次执行已被停止。`
+    + '请换一种方法、改一处参数之外的东西，或由人工介入调整任务后重试。'
 }
 
 /**
@@ -131,16 +196,23 @@ export function describeRepeatStop(stop: RepeatStop): string {
 export class RepeatCallTracker {
   private readonly thresholds: number[]
   private readonly thresholdSet: Set<number>
+  private readonly classWarnThreshold: number
   private readonly includePatterns: RegExp[]
   private readonly excludePatterns: RegExp[]
   private readonly argumentsPreviewChars: number
   private chain: Chain | undefined
+  private classChain: ClassChain | undefined
 
   constructor(config: RepeatReminderConfig = {}) {
     this.thresholds = validateThresholds(config.thresholds ?? DEFAULT_THRESHOLDS)
     this.thresholdSet = new Set(this.thresholds)
     this.includePatterns = (config.include ?? []).map(wildcardToRegExp)
     this.excludePatterns = (config.exclude ?? []).map(wildcardToRegExp)
+    const classWarn = config.classWarnThreshold ?? DEFAULT_CLASS_WARN
+    if (!Number.isInteger(classWarn) || classWarn < 2) {
+      throw new Error(`repeat-tool-reminder: 非法 classWarnThreshold ${classWarn} —— 须为 ≥2 的整数`)
+    }
+    this.classWarnThreshold = classWarn
     const cap = config.argumentsPreviewChars ?? DEFAULT_ARGUMENTS_PREVIEW_CHARS
     if (!Number.isInteger(cap) || cap < 1) {
       throw new Error(`repeat-tool-reminder: 非法 argumentsPreviewChars ${cap} —— 须为 ≥1 的整数`)
@@ -157,26 +229,46 @@ export class RepeatCallTracker {
   /** 用户介入改变上下文——跨它的重复不是循环。 */
   reset(): void {
     this.chain = undefined
+    this.classChain = undefined
   }
 
-  /** 当前重复链（无链 → undefined）；熔断 step 读它判「是否已无进展」。 */
+  /** 当前重复链（exact，无链 → undefined）；熔断 step 读它判「是否已无进展」。 */
   lastChain(): RepeatStreak | undefined {
     return this.chain === undefined ? undefined : { toolName: this.chain.toolName, count: this.chain.count }
   }
 
+  /** 当前同类链（class，决策 9）；熔断 step 读它判「同类操作是否已无进展」。 */
+  lastClassChain(): ClassStreak | undefined {
+    return this.classChain === undefined
+      ? undefined
+      : { className: this.classChain.className, toolName: this.classChain.toolName, count: this.classChain.count }
+  }
+
   /**
-   * 推进链一次；本次运行长度命中阈值时返回要送达的提醒文本，否则 undefined。
-   * 命中 thresholds[0] → gentle；更高档 → detailed。
+   * 推进 exact 与 class 两条链各一次；命中阈值时返回要送达的提醒文本，否则 undefined。
+   *
+   * 两条链**互相独立**：exact 链被「换参数」打断时 class 链继续增长（这正是 class 档的用途）。
+   * 提醒优先级 exact > class（更具体）。命中 exact `thresholds[0]` → gentle；更高档 → detailed。
    */
   observe(toolName: string, input: unknown): string | undefined {
     if (!this.tracked(toolName)) return undefined
     const canonical = canonicalize(input)
     const key = JSON.stringify([toolName, canonical])
-    const count = this.chain !== undefined && this.chain.key === key ? this.chain.count + 1 : 1
-    this.chain = { key, toolName, count }
-    if (!this.thresholdSet.has(count)) return undefined
-    return count === this.thresholds[0]
-      ? GENTLE_REMINDER
-      : detailedReminder(toolName, count, previewArguments(canonical, this.argumentsPreviewChars))
+    const exactCount = this.chain !== undefined && this.chain.key === key ? this.chain.count + 1 : 1
+    this.chain = { key, toolName, count: exactCount }
+
+    const className = classOf(toolName, input)
+    const classCount = this.classChain !== undefined && this.classChain.className === className
+      ? this.classChain.count + 1
+      : 1
+    this.classChain = { className, toolName, count: classCount }
+
+    if (this.thresholdSet.has(exactCount)) {
+      return exactCount === this.thresholds[0]
+        ? GENTLE_REMINDER
+        : detailedReminder(toolName, exactCount, previewArguments(canonical, this.argumentsPreviewChars))
+    }
+    if (classCount === this.classWarnThreshold) return classReminder(className, classCount)
+    return undefined
   }
 }

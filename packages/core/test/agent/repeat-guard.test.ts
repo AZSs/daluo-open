@@ -9,7 +9,9 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import {
+  DEFAULT_CLASS_STOP,
   DEFAULT_REPEAT_STOP_THRESHOLD,
+  GOAL_CLASS_STOP,
   RepeatCallTracker,
   describeRepeatStop,
 } from '../../src/agent/repeat-reminder.ts'
@@ -66,7 +68,7 @@ function sameCallForeverLlm(): { llm: LlmClient; calls: () => number } {
   return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), calls: () => n }
 }
 
-/** 参数每轮都不同 → 链每轮重置（模拟「不是完全相同重复」的打转）。 */
+/** 同工具、**参数每轮都不同** → exact 链每轮重置，但 class 链持续增长（决策 9 的射程）。 */
 function varyingCallForeverLlm(): { llm: LlmClient; calls: () => number } {
   let n = 0
   const fetchMock = vi.fn(async () => {
@@ -85,6 +87,29 @@ function varyingCallForeverLlm(): { llm: LlmClient; calls: () => number } {
   }) as unknown as typeof fetch
   return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), calls: () => n }
 }
+
+/** 两个工具**交替**、参数也每次都变 → exact 链与 class 链双双重置（真正的「零误伤」对照）。 */
+function alternatingToolsForeverLlm(): { llm: LlmClient; calls: () => number } {
+  let n = 0
+  const fetchMock = vi.fn(async () => {
+    n += 1
+    const name = n % 2 === 0 ? 'stub_action' : 'stub_other'
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: `第 ${n} 轮`,
+          tool_calls: [{ id: `c-${n}`, type: 'function', function: { name, arguments: `{"x":${n}}` } }],
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as unknown as typeof fetch
+  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), calls: () => n }
+}
+
+const stubOther: Tool = { ...stubAction, name: 'stub_other' }
 
 describe('RepeatCallTracker 链长度（熔断判据的输入）', () => {
   it('连续相同调用 → 链长递增；换参数/换工具 → 重置', () => {
@@ -117,27 +142,88 @@ describe('repeat-guard step（原则③：分支是 Step 不是 if）', () => {
     expect(ctx2.repeatStop).toBeUndefined()
   })
 
-  it('链长达到熔断档 → 走向 end + 置 repeatStop（含工具名/次数/阈值）', async () => {
+  it('链长达到熔断档 → 走向 end + 置 repeatStop（含 kind/工具名/次数/阈值）', async () => {
     const ctx = { repeatTracker: withStreak(DEFAULT_REPEAT_STOP_THRESHOLD) } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
     const out = await createRepeatGuardStep().run(ctx, {} as EventLog)
     expect(out.next).toBe('end')
     expect(out.reason).toBe('repeat-loop-abandoned')
-    expect(ctx.repeatStop).toEqual({ toolName: 'stub_action', count: DEFAULT_REPEAT_STOP_THRESHOLD, stopAt: DEFAULT_REPEAT_STOP_THRESHOLD })
+    expect(ctx.repeatStop).toEqual({
+      kind: 'exact',
+      toolName: 'stub_action',
+      count: DEFAULT_REPEAT_STOP_THRESHOLD,
+      stopAt: DEFAULT_REPEAT_STOP_THRESHOLD,
+    })
     expect(REPEAT_GUARD_STEP_ID).toBe('repeat-guard')
   })
 
-  it('非法 stopAt（<2 / 非整数）→ 构造时 fail loud', () => {
+  it('★ class 档：同工具**变参**连调达 classStop → end + kind=class（含 className）', async () => {
+    const t = new RepeatCallTracker()
+    for (let i = 0; i < DEFAULT_CLASS_STOP; i++) t.observe('stub_action', { x: i }) // 参数各不相同
+    const ctx = { repeatTracker: t } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
+    const out = await createRepeatGuardStep().run(ctx, {} as EventLog)
+    expect(out.next).toBe('end')
+    expect(ctx.repeatStop).toEqual({
+      kind: 'class',
+      className: 'stub_action',
+      toolName: 'stub_action',
+      count: DEFAULT_CLASS_STOP,
+      stopAt: DEFAULT_CLASS_STOP,
+    })
+  })
+
+  it('★ class 档在**活跃目标**下放宽（classStopGoal）：20 次不停，24 次才停', async () => {
+    const goalLog = { state: { goal: { status: 'active' } } } as unknown as EventLog
+    const at20 = new RepeatCallTracker()
+    for (let i = 0; i < 20; i++) at20.observe('stub_action', { x: i })
+    const ctx20 = { repeatTracker: at20 } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
+    expect((await createRepeatGuardStep({ next: 'denial-guard' }).run(ctx20, goalLog)).next).toBe('denial-guard')
+    expect(ctx20.repeatStop).toBeUndefined()
+
+    const at24 = new RepeatCallTracker()
+    for (let i = 0; i < GOAL_CLASS_STOP; i++) at24.observe('stub_action', { x: i })
+    const ctx24 = { repeatTracker: at24 } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
+    expect((await createRepeatGuardStep().run(ctx24, goalLog)).next).toBe('end')
+    expect(ctx24.repeatStop?.stopAt).toBe(GOAL_CLASS_STOP)
+  })
+
+  it('精确档**不**随目标放宽（完全相同参数 12 次无论有无目标都停）', async () => {
+    const goalLog = { state: { goal: { status: 'active' } } } as unknown as EventLog
+    const t = new RepeatCallTracker()
+    for (let i = 0; i < DEFAULT_REPEAT_STOP_THRESHOLD; i++) t.observe('stub_action', { x: 1 })
+    const ctx = { repeatTracker: t } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
+    const out = await createRepeatGuardStep().run(ctx, goalLog)
+    expect(out.next).toBe('end')
+    expect(ctx.repeatStop?.kind).toBe('exact')
+  })
+
+  it('非法 stopAt / classStopAt（<2 / 非整数）→ 构造时 fail loud', () => {
     expect(() => createRepeatGuardStep({ stopAt: 1 })).toThrow(/stopAt/)
     expect(() => createRepeatGuardStep({ stopAt: 2.5 })).toThrow(/stopAt/)
+    expect(() => createRepeatGuardStep({ classStopAt: 1 })).toThrow(/classStopAt/)
+    expect(() => createRepeatGuardStep({ classStopAtGoal: 2.5 })).toThrow(/classStopAtGoal/)
+  })
+
+  it('两档同到 → 报 exact（更具体、更可解释）', async () => {
+    const t = new RepeatCallTracker()
+    for (let i = 0; i < DEFAULT_REPEAT_STOP_THRESHOLD; i++) t.observe('stub_action', { x: 1 })
+    const ctx = { repeatTracker: t } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
+    await createRepeatGuardStep().run(ctx, {} as EventLog)
+    expect(ctx.repeatStop?.kind).toBe('exact')
   })
 })
 
 describe('describeRepeatStop', () => {
-  it('说明点名工具 + 连续次数 + 阈值（调用方/用户看得懂为什么停）', () => {
-    const text = describeRepeatStop({ toolName: 'stub_action', count: 12, stopAt: 12 })
+  it('exact 说明点名工具 + 连续次数 + 阈值（调用方/用户看得懂为什么停）', () => {
+    const text = describeRepeatStop({ kind: 'exact', toolName: 'stub_action', count: 12, stopAt: 12 })
     expect(text).toContain('stub_action')
     expect(text).toContain('12')
     expect(text).toMatch(/无进展|死循环/)
+  })
+
+  it('class 说明点名**类**（同工具变参也能看懂）', () => {
+    const text = describeRepeatStop({ kind: 'class', className: 'bash:rm', toolName: 'bash', count: 16, stopAt: 16 })
+    expect(text).toContain('bash:rm')
+    expect(text).toContain('16')
   })
 })
 
@@ -167,25 +253,7 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
     await decision.fiber.dispose()
   }, 60_000)
 
-  it('参数每轮不同（不是完全相同重复）→ 熔断不误开；由预算兜住', async () => {
-    const logFile = await tempLogFile()
-    const decision = new Context()
-    const { llm } = varyingCallForeverLlm()
-    const result = await new AgentRunner().run({
-      prompt: '一直干',
-      sessionId: 's1',
-      logFile,
-      llm,
-      decision,
-      tools: [stubAction],
-      budget: { maxTurns: 5 },
-    })
-    expect(result.stopReason).toBe('budget-turns')
-    expect(result.reply).toContain('已达运行预算')
-    await decision.fiber.dispose()
-  }, 60_000)
-
-  it('★ 产品缺省预算（maxTurns 200）下打转也不崩：步数护栏必须高于业务闸（此前 250 轮撞 1000 步抛错）', async () => {
+  it('★ class 档：同工具**变参**永远重复 + 无预算 → repeat-loop（kind=class），停在 class 档附近', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     const { llm, calls } = varyingCallForeverLlm()
@@ -196,6 +264,80 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
       llm,
       decision,
       tools: [stubAction],
+    })
+    expect(result.stopReason).toBe('repeat-loop')
+    expect(result.reply).toContain('stub_action') // 说明里点名工具/类
+    expect(calls()).toBeLessThanOrEqual(DEFAULT_CLASS_STOP + 1)
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('零误伤：两个工具交替 + 参数每次不同 → 两档都不触发，由预算兜住', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const { llm } = alternatingToolsForeverLlm()
+    const result = await new AgentRunner().run({
+      prompt: '一直干',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [stubAction, stubOther],
+      budget: { maxTurns: 20 },
+    })
+    expect(result.stopReason).toBe('budget-turns')
+    expect(result.reply).toContain('已达运行预算')
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('★ 活跃目标下 class 档放宽：同工具变参 20 次不停（预算兜），无目标则 16 次就停', async () => {
+    // 无目标对照：20 次变参 → class 档 16 先到 → repeat-loop
+    const plain = await tempLogFile()
+    const d1 = new Context()
+    const r1 = await new AgentRunner().run({
+      prompt: '一直干', sessionId: 's1', logFile: plain, llm: varyingCallForeverLlm().llm,
+      decision: d1, tools: [stubAction], budget: { maxTurns: 20 },
+    })
+    expect(r1.stopReason).toBe('repeat-loop')
+    await d1.fiber.dispose()
+
+    // 活跃目标：阈值放宽到 24 → 20 次不到线，由预算停在 21
+    const goalLogFile = await tempLogFile()
+    const d2 = new Context()
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      const isGoal = n === 1
+      const body = isGoal
+        ? { name: 'goal', arguments: JSON.stringify({ operation: 'create', objective: '把 x 做完' }) }
+        : { name: 'stub_action', arguments: JSON.stringify({ x: n }) }
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0, finish_reason: 'tool_calls',
+          message: { role: 'assistant', content: `第 ${n} 轮`, tool_calls: [{ id: `c-${n}`, type: 'function', function: body }] },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const r2 = await new AgentRunner().run({
+      prompt: '一直干', sessionId: 's2', logFile: goalLogFile, decision: d2, tools: [stubAction],
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      budget: { maxTurns: 21 },
+    })
+    expect(r2.stopReason).toBe('budget-turns') // 20 次类重复没触发熔断（goal 放宽生效）
+    await d2.fiber.dispose()
+  }, 60_000)
+
+  it('★ 产品缺省预算（maxTurns 200）下打转也不崩：步数护栏必须高于业务闸（此前 250 轮撞 1000 步抛错）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    // 用「两工具交替」构造**任何熔断都不该管**的打转 → 只有预算能停它（这才验到步数护栏序）
+    const { llm, calls } = alternatingToolsForeverLlm()
+    const result = await new AgentRunner().run({
+      prompt: '一直干',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [stubAction, stubOther],
       budget: { ...DEFAULT_SESSION_BUDGET },
     })
     expect(result.stopReason).toBe('budget-turns')

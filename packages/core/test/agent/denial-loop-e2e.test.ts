@@ -65,13 +65,24 @@ const deniedTurns: { toolCalls: LlmToolCall[] }[] = [
 ]
 
 /**
- * 永不收尾，且**每次给不同参数**（`/tmp/d1` → `/tmp/d2` …）的 bash 调用。
- * 与「同参数重复」区分开：只有**换参数**撞同一类拒绝，才不归 repeat-guard（阈 12）管、
- * 只能由 denial-guard 的累计上限（20）拦——spec/policy.md 的动机段就是这个形态。
+ * 永不收尾，且**每次换程序**撞同一类拒绝（rm → dd → shred → truncate）。
+ *
+ * 为什么必须换程序（2026-09-14 加 class 档后发现的重叠）：repeat-guard 的 class 档按**程序**归类，
+ * 若一直用 `rm -rf`（只换路径），class 链会先到 16 把它停掉（reason `repeat-loop`），
+ * 就测不到 denial-guard 的累计 20 了。换程序后 class 链每轮重置 → 只有 denial-guard 能拦。
+ * 「同程序变参」形态由 `test/agent/repeat-guard.test.ts` 的 class 档用例覆盖。
  */
+const DENIED_PROGRAMS = [
+  'rm -rf /tmp/d',
+  'dd if=/dev/zero of=/tmp/d',
+  'shred /tmp/d',
+  'truncate -s 0 /tmp/d',
+]
+
 function llmVaryingDenialsForever(): LlmClient {
   let i = 0
   const fetchMock = vi.fn(async () => {
+    const command = `${DENIED_PROGRAMS[i % DENIED_PROGRAMS.length]!}${i}`
     i += 1
     return new Response(JSON.stringify({
       choices: [{
@@ -83,7 +94,7 @@ function llmVaryingDenialsForever(): LlmClient {
           tool_calls: [{
             id: `c${i}`,
             type: 'function',
-            function: { name: 'bash', arguments: JSON.stringify({ command: `rm -rf /tmp/d${i}` }) },
+            function: { name: 'bash', arguments: JSON.stringify({ command }) },
           }],
         },
       }],
@@ -134,11 +145,14 @@ describe('拒绝熔断 E2E', () => {
   it('★ 模型从不停手（一路 tool-call、从不发文本）→ 累计越限时被**直接中止**', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
-    // 永不收尾、**每次换命令**（换参数撞同类拒绝）：repeat-guard 判同参数重复 → 这里不归它管，
-    // 只有 denial-guard 的累计上限（20）能拦（同参数重复的场景见 repeat-guard.test.ts）
+    // 永不收尾、**每次换程序**撞同一类拒绝（rm → dd → shred → truncate）：class 链每轮重置 →
+    // 只有 denial-guard 的累计上限（20）能拦（同程序变参形态见 repeat-guard.test.ts 的 class 档）
     const llm = llmVaryingDenialsForever()
     const decision = new Context()
-    decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: ['rm -rf'] }))
+    decision.on('tools/pre-execute', createPolicy({
+      cwd: dir,
+      forbiddenCommands: ['rm -rf', 'dd if=', 'shred', 'truncate'],
+    }))
 
     const result = await new AgentRunner().run({
       prompt: '一直清理下去，不要停',
