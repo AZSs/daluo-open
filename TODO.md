@@ -35,6 +35,13 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **`--plan` 显式入口 + 必查清单（A/B 后如实记档）** — commit `7582844`；`spec/plan-mode.md` 演进节
+  - **`--plan`（这轮最实的一件）**：`RunInput.startInPlanMode` + CLI `daluo run --plan`——把「进计划模式」从**模型的自觉**变成**用户的显式选择**（自主进入率实测是抽奖：3/3、1/3、4/4、1/3；**上游六家也都是用户显式切换**：claudecode shift+tab、opencode/codex `/plan`）。入口在 run 启动时 append `plan/mode{active:true}`（**进日志**，跨轮/重放一致；不是进程内开关）⇒ policy 只读护栏、plan-guard 计数、kick、`concludesTurn` 全照常生效
+    - **实测（探针 9，任务文本完全不提「计划」）**：进入 **3/3**、提交 **3/3**、GT 文件命中 **4/5、3/5、3/5（均值 3.33）**；对照靠自觉进入的 kick 臂（均值 1.67）。**归因诚实标注**：两臂 prompt 措辞不同，召回差异不能单独归因于 `--plan`
+  - **必查清单（A/B 后**不声称**改进）**：kick 说明 + 静态指引加「每步带 `路径:行号` 锚点 / 核不到写『未核实』+ 原因 / 提交前五条自检」→ 同 `--plan` 配置对照 3 次：**锚点 0/0/3 → 5/10/7、带「未核实」段 0/3 → 3/3**（形态**明确改善**），但 **GT 召回 3.33 → 2.33、幻造 0/0/1 → 0/1/2**（**未改善**，差异在 n=3 噪声内）。**保留**（形态改善对消费者有用），**不记为提召回方案**
+  - 测试 +8（`start-in-plan.test.ts` 3 / `entry-wiring.test.ts` +2 / 清单断言 2 + 既有 1 按新 tier 更新）
+  - **闸必红过（含退出码，全 1）**：①runner 不 append plan/mode → 2 例红；②CLI 不传 `startInPlanMode` → CLI 门红；③kick 说明去掉清单 → 断言红
+  - `npm run check` 全绿：**1597 passed / 7 skipped**
 - [x] **确定性 kick：收走探索工具一轮 → 首次拿到计划（3/3）** — commit `b605fd3`；`spec/plan-mode.md` 演进节
   - **判断依据（我先前的选择）**：五次「喊话」全无效 + 计划文件也无效 ⇒ 模型永远在 tool_calls 循环里、assistant 文本 0 段 ⇒ 唯一没试过的杠杆是**改变可选动作集**（不是再说一遍）
   - **纠正一条不能引的先例（实读）**：Tianshu 的 `abortCause:'no-tool'` 指「连续**没有工具输出**」（其注释：工具权限/定义与任务不匹配）——**与我们的形态相反**；其 `shouldKick`（`dissipative-kick.ts:52`）自带注释承认判据数学不可达、901 帧**发火率 0.0%**（死代码）。故本机制**不记为对齐上游**，是本仓自己的**确定性分层**
