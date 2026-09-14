@@ -30,6 +30,13 @@
 - [x] **部署** — `.github/workflows/pages.yml`（GitHub Actions 源：`upload-pages-artifact` + `deploy-pages`）
   - **需你操作一次**：Settings → Pages → Build and deployment → Source = **GitHub Actions**
   - 实测（run 34857902955，14 秒即失败）：`Get Pages site failed: Not Found` + `Create Pages site failed: Resource not accessible by integration`——站点未创建、且 `GITHUB_TOKEN` 无创建权限（`enablement: true` 同样失败）。这是权限边界，不是配置写错；设置一次后重跑工作流即通。报错原文已写进 `pages.yml` 注释。
+- [ ] **v1 总览判定不合格 → v2 返工**（2026-09-14 用户评审：**「太丑，读的不够深」**）
+  - 诊断（对照 v1 实物）：① 内容停在「目录→职责」层，无机制级判定条件/代码摘录/失败模式/替代方案取舍；
+    ② 版式是米黄大底 + 灰边框 + 无层级标题，图也只是把话排进方框
+  - 返工标准已落 `.scratch/daluo-self-review/prompt-v2-standards.md`：**四件套**（不变量 / 判定条件+逐字摘录(≤12 行) / 失败模式 / 「为什么不是另一种写法」）
+    + **反直觉与易踩坑清单**（去 `TODO.md` 回绿与缺陷节、`spec` 演进段、带 ★ 与「变异验证」字样的测试里挖）
+    + 版式 token（≤6 色、深色只换 token、四阶标题、68ch、figure 卡片化、`.callout` 三类、`.decision` 四栏卡片、`pre` 带出处、≥1100px sticky 页内目录，**零 JS**）
+  - 返工任务书：`prompt-v2-overview.md`（总览重做：四个机制深写 + 10–14 条决策卡 + 6–10 条坑 + ≥4 张机制图）；章节提示词已加 v2 前置
 - [ ] **章节页 01–05 —— 阻塞在凭据**：提示词已就位（`.scratch/daluo-self-review/prompt-ch01.md`、`prompt-chapters-02-05.md`，含「SVG 注记宽度必须小于所在空档」这条从缺陷里得出的硬要求）
   - 2026-09-14 22:33 起，`DALUO_LLM_*` 打 `https://api.example.com/hub/v1` 恒 `401 invalid_api_key`（该路径存在→不是 404；22:30 前同一 key 还跑完了总览）→ **需要新 key 才能续跑**
   - 每章验收：`npm run check:site`（≥3 张 SVG、良构、链接存在、文字不重叠不越界）+ 抽查 3 条 `文件:行号` 回源码核对
