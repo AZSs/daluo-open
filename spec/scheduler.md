@@ -90,7 +90,7 @@ class Scheduler {
 - 溢出同理：`detect-overflow` 读容量信号 → `{ next: 'compact' }` → `compact` step → `{ next: 'request' }`。
 
 > 上述 detect/recover/overflow/compact 是**具名 step 的设计形态**——机制与纯函数先行（测试台验证）。
-> **演进（2026-09-09）：overflow 恢复已接真实主链**——真实触发源 = LLM context-length 类 400（token 估算偏松时超长会话返回，此前直接抛致 run 崩）；request-step catch 置 `ctx.overflow` 并路由 `detect-overflow`，`compact` step 跑真 `compactSession`（规则摘要，保留窗口逐次减半，熔断 fail-loud）后游标回归 request 重发。compact 折叠后**重置自动记忆去重/预算**（镜像发送前预算压缩路径——否则溢出请求已注入的记忆 fact 重发被滤掉）。已知边界（自审记档）：极短会话（消息数 ≤ keep）折叠不缩反增一条摘要，真实溢出多为长历史故影响窄，不特判。
+> **演进（2026-09-09）：overflow 恢复已接真实主链**——真实触发源 = LLM context-length 类 400（token 估算偏松时超长会话返回，此前直接抛致 run 崩）；request-step catch 置 `ctx.overflow` 并路由 `detect-overflow`，`compact` step 跑真 `compactSession`（规则摘要，保留窗口逐次减半）后游标回归 request 重发；**熔断已改判为优雅停**（2026-09-14，阈值 3，见 `spec/compaction.md` 演进节——原为 fail-loud throw）。compact 折叠后**重置自动记忆去重/预算**（镜像发送前预算压缩路径——否则溢出请求已注入的记忆 fact 重发被滤掉）。已知边界（自审记档）：极短会话（消息数 ≤ keep）折叠不缩反增一条摘要，真实溢出多为长历史故影响窄，不特判。
 >
 > **演进（2026-09-14）：textLoop 的 detect/recover 已接真实主链**（决策改判，见下节「为何改判」）。原记「不装配」的理由是「v1 单轮生成即停，结构上无 ≥3 条连续文本源」——**该前提已被证伪**。「没有一行 overflow/textLoop/compaction 的 if 出现在调度器或主循环里」约束不变——接线走 step 非 if。
 

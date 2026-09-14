@@ -53,15 +53,17 @@ describe('AgentRunner overflow 恢复（context-length 400）', () => {
     await decision.fiber.dispose()
   })
 
-  it('恒溢出 → 熔断耗尽 fail loud（不静默 end），fetch 3 次', async () => {
+  it('★ 恒溢出 → 熔断后**优雅停**（不抛异常 + stopReason + 原因进返回文本），fetch 4 次', async () => {
     const fetchMock = vi.fn(async () => new Response(OVERFLOW_BODY, { status: 400 })) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const decision = new Context()
     const logFile = await tempFile()
-    await expect(
-      new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision }),
-    ).rejects.toThrow(/上下文溢出自动恢复失败/)
-    expect(fetchMock).toHaveBeenCalledTimes(3) // 2 次压缩尝试 + 第 3 次触发熔断
+    // 不 rejects：调用方能拿到 stopReason（对齐四条业务闸的「优雅停」模式；旧行为是 throw 让 run 崩）
+    const result = await new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision })
+    expect(result.stopReason).toBe('compaction-failed')
+    expect(result.reply).toContain('上下文溢出自动恢复失败')
+    expect(result.reply).toContain('已连续压缩 3 次')
+    expect(fetchMock).toHaveBeenCalledTimes(4) // 3 次压缩尝试 + 第 4 次触发熔断（阈值对齐三家 = 3）
     await decision.fiber.dispose()
   })
 
