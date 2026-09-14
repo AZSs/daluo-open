@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **长会话压缩预算五入口统一**（2026-09-14 真跑复核后）— `spec/compaction.md` 演进节
+- [x] **长会话压缩预算五入口统一**（2026-09-14 真跑复核后）— commit `387b7ce`；`spec/compaction.md` 演进节
   - **缺口（实读命令级证据）**：`chat.ts:242` 与 `server.ts:125` **各写一份字面量**，而 `run.ts`/`tui.ts`/`mcp-agent.ts` **三处 `grep compact` 皆空**——`daluo run`（跑大项目最自然的入口）**没有主动压缩**，只能撞溢出恢复，而那条路的熔断是 fail-loud throw
   - **做法**：新增共享常量 `SESSION_COMPACT_BUDGET = { contextWindowTokens: 64_000, keepMessages: 8 }`（`session/context-budget.ts`，取值沿用既有产品口径、非本次新拍）→ 五入口引用；CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有防漂移做法）；**库入口不设默认**（`RunInput.compact` 缺省仍不压缩，嵌入方自决）
   - 测试 +2：`session-setup.test.ts`（**行为**：`setupSession().compact` = 共享常量，覆盖 run/tui/chat 的同源装配）+ 新增 `entry-wiring.test.ts`（**结构门**：五入口必须引用压缩预算——装配漂移在本仓已发生多次：escalate 只在 chat、server 手写装配缺 LSP/MCP、本次三入口缺压缩；结构门与行为测试**互补**，其局限已写在文件头）
