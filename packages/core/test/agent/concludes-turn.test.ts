@@ -186,7 +186,9 @@ describe('计划提交后 → 实现指令（非 planOnly）', () => {
     return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), bodies }
   }
 
-  it('★ 交计划后的下一次请求带「开始实现」指令；且只注入一次（不每轮重复）', async () => {
+  // 注：**作用域是「一次交计划」**——标记由 exit_plan_mode 每次调用置位；模型重复调用会重复注入
+  // （探针实测某跑调 3 次）。这里钉的是「同一交计划之后不逐轮重复刷」。
+  it('★ 交计划后的下一次请求带「开始实现」指令；且不逐轮重复（一次交计划只注入一轮）', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     const PLAN = '## 计划\n1. 改 x.mjs'

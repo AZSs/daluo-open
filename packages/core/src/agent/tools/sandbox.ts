@@ -197,7 +197,22 @@ export interface SandboxOptions {
  *   豁免仅限字符设备（写它们 = 丢弃/终端，非文件系统副作用）：无豁免时 `git log`/`git status`
  *   这类**纯读**命令会因写 `/dev/null` 整条失败（真跑实测，2026-09-14）。
  */
+/**
+ * 工作区路径的安全校验（**必做**）：路径会被直接插值进 SBPL 字符串字面量，未校验时可注入任意规则——
+ * 实测（2026-09-14 复查）：`/tmp/ws")` + 换行 + `(allow file-write* (subpath "/etc"))` 能推翻对 /etc 的
+ * 禁写（沙箱写黑名单逃逸）。**fail loud**：不静默降级、也不自行尝试转义（安全边界上「转义写错」等于
+ * 「看着安全」；这种路径在真实仓库里不存在）。
+ */
+function assertSafeWorkspace(workspace: string): void {
+  if (/["\\\u0000-\u001f]/.test(workspace)) {
+    throw new Error(
+      `sandbox: 工作区路径含无法安全嵌入 profile 的字符（引号 / 反斜杠 / 控制字符）：${JSON.stringify(workspace)}`,
+    )
+  }
+}
+
 export function buildSandboxProfile(workspace: string, opts: SandboxOptions = {}): string {
+  assertSafeWorkspace(workspace)
   if (opts.readOnly === true) {
     const devWrites = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty']
       .map((d) => `(allow file-write* (literal "${d}"))`)
