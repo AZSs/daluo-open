@@ -35,14 +35,19 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **plan 收敛指引（三处）——实测未改变行为（负结果，已如实记档）** — commit `34cbba8`；`spec/plan-mode.md` 演进节「指引层」
+- [x] **plan 收敛指引（三处）+ 提示词拿来主义——两轮实测均未改变行为（负结果；根因已定位到「缺 exit 的控制权交回语义」）** — commit `34cbba8`；`spec/plan-mode.md` 演进节「指引层」
   - **做了什么**：按「闸只能兜底，指引要让模型不需要被止损」的思路补三处——静态 `PLAN_PROMPT`（计划要素 + 收敛纪律 + 「超限拿不到计划」）、**动态块带每轮可见的实时预算**（`已探索 N 轮（上限 M）`，轮数复用 `planTurnsSinceEnter` 单一来源）、`exit_plan_mode` 的 plan 参数要素清单。测试 +3（三处各一，含「请求体里真带预算」的行为断言）
   - **实测（探针 4）**：opencode 6095 文件同协议**并行跑 3 次** → **3/3 仍是 plan 轮 20、提醒 2 条、`exit_plan_mode` 调用 0**（全部到上限被停、无计划）；**小任务对照**（2 文件合成项目 + 同一套指引）→ **9 轮自主提交计划**（`plan/mode [true,false]`，含现状/文件/步骤）
   - **诊断（比结论更重要）**：**规模相关，不是措辞问题**。同一指引下小任务自然收敛；大仓库那 3 次 **assistant 文本 0 段**——纯 tool_calls 循环，从不产出文本 ⇒ 所有「想清楚就提交」式劝导都撞在同一堵墙上：**它没有停下来想的那个回合**
   - 三份大仓库 trace + 一份小任务 trace 入库（`.scratch/plan-probe-traces/`，已核验不含凭证值）
-  - **未实现、待决策（机制层，spec 已列三候选）**：①**强制文本轮 kick**（阈值轮不带工具，逼产出文本/计划；参照 Tianshu 的 kick 缓一轮；代价：本仓把 `concludesTurn` 列为不定义，需改 spec + 处理与完成契约的交互）②**产品侧 `--plan`**（显式进入 + 由 harness 发起一次无工具总结请求产出计划；顺带解决进入率——探针 2 曾 30 轮没自主进入）③降 `planMaxTurns`（只更早止损，不解决产出，单独做无意义）
+  - **第二轮（提示词拿来主义，六家逐字实读后改写）**：按「他们迭代久、想得更细」逐字读六家 plan 提示词并改写——借到三样我们原先没有的：**回合终止不变量**（claudecode `messages.ts:3227` / opencode `plan-mode.txt`：*your turn should only end with either asking the user or calling ExitPlanMode — do not stop unless for these 2 reasons*）、**三段走 + decision-complete**（codex `templates/plan.md`）、只读硬约束措辞（opencode `plan.txt`）。改写而非照抄：我们**没有计划文件**（Out of Scope），故计划写在 `exit_plan_mode` 参数里；每句出处写进 `PLAN_PROMPT` 注释（红线：不伪造血统）
+  - **第二轮实测（探针 5）**：同协议并行 3 次 → `exit_plan_mode` **0/3**（1 次进了 plan、21 轮未提交；2 次**连进都没进**、40 轮撞预算），assistant 文本仍 **0 段**
+  - **根因（研究给出的、比结论更值钱）**：六家的「交计划」**都不是翻布尔值**——claudecode `ExitPlanMode.checkPermissions → behavior:'ask'`（阻塞问用户）、opencode `plan_exit → question.ask`、sirius/dsh `onApprove`/`userQuestions.ask`、codex 输出 `<proposed_plan>` 后**回合结束** + TUI 确认、Tianshu `plan action=submit` 审批卡。即**exit = 把控制权交回用户/结束回合**；我们的 `exit_plan_mode` 只 append `plan/mode{active:false}` 并把计划当 tool result 返回，**回合照跑、没人被问**（决策 3 当初有意不做审批）⇒ 那句「回合只能以这两种方式结束」在我们这儿是**空指**
+  - **待决策（机制层，spec 已给出六家对照表 + 三候选）**：①`exit_plan_mode` 后**结束回合**（run 以计划为产出收尾，`stopReason: 'plan-submitted'`）——**无交互通道也成立**，是最小忠实对齐 ②有 `askUser` 通道时**阻塞问「按这个计划执行吗」**（对齐六家）③对齐 Tianshu 的机制兜底（无工具轮 / kick 阈值 0.2/0.3 / convergence maxTurns 30/50）
+  - **未实现、待决策（原三候选）**：①**强制文本轮 kick**（阈值轮不带工具，逼产出文本/计划；参照 Tianshu 的 kick 缓一轮；代价：本仓把 `concludesTurn` 列为不定义，需改 spec + 处理与完成契约的交互）②**产品侧 `--plan`**（显式进入 + 由 harness 发起一次无工具总结请求产出计划；顺带解决进入率——探针 2 曾 30 轮没自主进入）③降 `planMaxTurns`（只更早止损，不解决产出，单独做无意义）
   - 闸必红过：三处任一去掉 → 对应用例红（新增用例先红过才实现）
   - `npm run check` 全绿：**1581 passed / 7 skipped**
+  - 七份 trace 入库：`.scratch/plan-probe-traces/`（run1/2/3 = 首轮；run-rate-* = 首轮 3 次；run-small-converged = 小任务收敛；run-borrowed-* = 拿来主义 3 次），均核验不含凭证值
 
 - [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— commit `087b8b5`；`spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
   - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
