@@ -64,6 +64,11 @@ export interface DaluoServerOptions {
    * Scheduler 步数护栏，抛异常 → HTTP 500，调用方看不到终止原因。
    */
   maxTurns?: number
+  /**
+   * 计划模式档（spec/plan-mode.md 演进节）：缺省 `'auto'`（改动意图 + 大工作区 → 启动即进计划模式）。
+   * HTTP 场景无交互通道，`'always'` 会每次都先出计划——宿主可显式覆盖。
+   */
+  planMode?: 'off' | 'auto' | 'always'
 }
 
 export interface ChatRequest {
@@ -196,6 +201,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             decision,
             tools,
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns }, // 运行预算（spec/budget.md）
+            planMode: opts.planMode ?? 'auto', // 计划模式档（spec/plan-mode.md 演进节）
             enableSubagent: true,
             enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
             enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——外部请求会话是隐式 Lead

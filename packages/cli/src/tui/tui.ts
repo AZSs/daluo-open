@@ -37,6 +37,8 @@ interface Session {
   budget: import('@daluo/core').RunBudget
   /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
   compact: { contextWindowTokens: number; keepMessages: number }
+  /** 计划模式档（spec/plan-mode.md 演进节）。 */
+  planMode: import('@daluo/core').PlanModeChoice
 }
 
 async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
@@ -64,6 +66,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     skills: s.skills,
     budget: s.budget,
     compact: s.compact,
+    planMode: s.planMode,
   }
 }
 
@@ -75,6 +78,7 @@ function runOpts(s: Session) {
     skills: s.skills, // 技能注册表（spec/skill.md）
     budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200
     compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）
+    planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）

@@ -47,6 +47,7 @@ import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { extractMemories } from './auto-memory.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
+import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
 import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
@@ -78,6 +79,20 @@ export interface RunInput {
    * 进日志（跨轮/重放一致），policy 只读护栏 / plan-guard / kick / 收尾全部照常生效。
    */
   startInPlanMode?: boolean
+  /**
+   * 计划模式档位（spec/plan-mode.md 演进节「auto 档」）：
+   * - `'off'`：不自动进（模型仍可自己调 enter_plan_mode）
+   * - `'auto'`（缺省）：命中确定性判据（改动意图 + 工作区非琐碎）则启动即进
+   * - `'always'`：无条件进（`--plan`）
+   * 与 `startInPlanMode` 并存：后者是「直接置位」的低层接缝，本档位是产品判据。
+   */
+  planMode?: 'off' | 'auto' | 'always'
+  /**
+   * 「本次只要计划」（`--plan`）：`exit_plan_mode` **结束整个 run**（reply = 计划）。
+   * 非 planOnly（含 auto 进入）→ 只结束**计划阶段**，回合继续 ⇒ 模型带着计划进入实现
+   * （对齐 claudecode `ExitPlanMode` 批准后 *You can now start coding.* 的形态）。
+   */
+  planOnly?: boolean
   /**
    * 运行预算（spec/budget.md）：轮次/token/时长上限，超限**优雅停**并把原因写进返回文本。
    * 缺省不设 = 无限制（行为与加预算前一致）。团队装配给成员传预算（防成员跑飞）。
@@ -300,7 +315,15 @@ export class AgentRunner {
     }
     // `--plan`（spec/plan-mode.md 演进节）：入口显式置位——进日志（重放一致），不是进程内开关。
     // 放在 prompt 之前：本轮从第一轮就是计划模式（只读护栏 + 收敛链全生效）。
-    if (input.startInPlanMode) {
+    // 计划模式档位（spec/plan-mode.md 演进节「auto 档」）：always 无条件；auto 命中判据才进；
+    // off 不进。判据在**循环开始前**定（实测：等「首次写操作」的信号不会出现）。
+    const startPlan = input.startInPlanMode
+      || input.planMode === 'always'
+      || (input.planMode === 'auto' && shouldAutoPlan({
+        prompt: input.prompt,
+        repoFiles: await countRepoFiles(input.env?.cwd ?? process.cwd()),
+      }))
+    if (startPlan) {
       await log.append({
         sessionId,
         seq: log.snapshot().length + 1,
@@ -647,6 +670,8 @@ export class AgentRunner {
       ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
       // 技能目录（阶段一）：listing 走动态 context 块（不进静态 system）
       ...(skillCandidates.length > 0 ? { skillListing: renderSkillListing(skillCandidates) } : {}),
+      // `--plan`（只要计划）：exit_plan_mode 结束**整个 run**；否则只结束计划阶段、继续实现
+      ...(input.planOnly ? { planOnly: true } : {}),
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],

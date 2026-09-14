@@ -35,6 +35,21 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **auto 档：进 plan 模式的确定性判据（缺省 auto）** — commit PENDING；`spec/plan-mode.md` 演进节
+  - **先纠正前提（六家实读）**：并不存在「大多数 agent 默认 auto」——claudecode/opencode/sirius 是「用户选模式 + 模型可调进入工具」、dsh 纯用户 `/plan`、**codex 明确禁止自动进入**（`turn_input.rs:61-65` *Automatic work may neither leave an existing Plan mode nor enter it*）；**只有 Tianshu 有 harness 自动判据且只是 advisory**（其注释明说*绝不直接改 plan mode*）
+  - **为什么不照抄 advisory**：本仓实测劝导五次零效果、机制立刻生效 ⇒ daluo 的 auto **直接定档**（与 `--plan` 同一机制路径）
+  - **判据**（`agent/auto-plan.ts`，循环开始前定）：改动意图（中英动词）+ 工作区非琐碎（文件数 ≥ **200**，有界扫描跳过 node_modules/.git/.daluo）；`DALUO_PLAN_MODE=off|auto|always`（缺省 auto，非法值 fail loud）；`--plan`（=always+只要计划）/`--no-plan`（=off）按次覆盖；**五入口同源接线**（run/tui/chat/mcp 经 `setupSession`、server 用选项）
+  - **为什么必须循环前定**（实测，探针 11）：大仓库 + 改动型任务、无 `--plan`，两次真跑 24 轮/44 次调用、31 轮/61 次调用，**两次都从未发生任何改动**——「等首次写操作」的信号根本不会出现
+  - **`planOnly` 细化 `concludesTurn`**：`--plan` → exit **结束整个 run**（reply=计划）；其他（含 auto）→ 只结束**计划阶段**、回合继续 ⇒ 对齐 claudecode「批准后 start coding」的形态（此前一律结束 run，等于把 auto 变成「只给计划不干活」）
+  - **实测（探针 12，无任何 flag）**：进入 **2/2**、提交计划 **2/2**（此前靠自觉是抽奖）；**但提交后改动调用 = 0**（40 轮/73、77 次调用）
+  - **自我更正（用户当场反驳「你现在不也是这个模型吗」——成立）**：首版写「**这个模型**在大仓库不出手改」是错的；同一模型在 ZCode 里整场都在改本仓（4000+ 文件）⇒ 能力不是问题，**有证据的表述只是「这几次 run 里它没动手」**，差异在 harness/提示词/任务形态
+  - **严格核验（改按结构化字段判；首版测量宽松：把 `2>&1` 当写模式、把 grep 出的文件内容里的 `error` 当错误）**：4 次 run 写类工具 **0**、bash 真写模式 **0**（测度成立）；但**被拒 5/5/7/5 次**，其中 plan 模式两次有 **4 次 / 2 次是「plan 只读门拒掉只读 bash」**（`ls A; echo; ls B`、`find … | head` 这类复合/管道命令）
+  - ⇒ **下一件该做的改成「修 plan 只读门」**（原记档的待办，且对 auto 档是直接削弱：auto 让改动型任务先进计划模式，而计划模式里 `ls; ls` 都被拒）：放宽到「按段判、每段 program 都安全」+ **把 cwd 逃逸门补回 plan 分支**（安全前置）
+  - 测试 +10（auto-plan 9：判据四种组合/中英动词/有界扫描/env fail loud + 既有用例按 `planOnly` 语义更新 2 处）
+  - **闸必红过（含退出码，全 1）**：①`shouldAutoPlan` 恒 false → 2 例红；②**忽略 `planOnly`（一律收尾）→ 「交计划后继续」用例红**；③`planOnly` 恒真 → 同一断言红；④env 解析不 fail loud → 该用例红 ⑤新增策展导出 → api-surface 快照门红（208 导出）→ 更新后绿
+  - **顺带修闸抖动**：`chat.test.ts` 的中断用例（`vi.waitFor` 默认 1s 在负载下不够，本会话第 4 次负载抖动、单跑 3/3 绿）→ 放宽到 10s
+  - `npm run check` 全绿：**1610 passed / 7 skipped**
+
 - [x] **`--plan` 显式入口 + 必查清单（A/B 后如实记档）** — commit `7582844`；`spec/plan-mode.md` 演进节
   - **`--plan`（这轮最实的一件）**：`RunInput.startInPlanMode` + CLI `daluo run --plan`——把「进计划模式」从**模型的自觉**变成**用户的显式选择**（自主进入率实测是抽奖：3/3、1/3、4/4、1/3；**上游六家也都是用户显式切换**：claudecode shift+tab、opencode/codex `/plan`）。入口在 run 启动时 append `plan/mode{active:true}`（**进日志**，跨轮/重放一致；不是进程内开关）⇒ policy 只读护栏、plan-guard 计数、kick、`concludesTurn` 全照常生效
     - **实测（探针 9，任务文本完全不提「计划」）**：进入 **3/3**、提交 **3/3**、GT 文件命中 **4/5、3/5、3/5（均值 3.33）**；对照靠自觉进入的 kick 臂（均值 1.67）。**归因诚实标注**：两臂 prompt 措辞不同，召回差异不能单独归因于 `--plan`

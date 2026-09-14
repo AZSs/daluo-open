@@ -43,13 +43,38 @@ describe('产品入口：长会话压缩预算不得缺席', () => {
 describe('run --plan 显式入口', () => {
   const runSrc = readFileSync(join(cliSrc, 'run.ts'), 'utf8')
 
-  it('★ run.ts 把 --plan 接到 startInPlanMode', () => {
+  it('★ run.ts 把 --plan 接到计划模式档（always + 只要计划）', () => {
     expect(runSrc).toMatch(/flags\.has\('plan'\)/)
-    expect(runSrc).toContain('startInPlanMode')
+    expect(runSrc).toContain("'always'")
+    expect(runSrc).toContain('planOnly')
   })
 
   it('usage 文本列出 --plan', () => {
     expect(runSrc).toMatch(/--plan/)
     expect(runSrc).toMatch(/计划模式/)
+  })
+})
+
+
+/**
+ * 计划模式档（spec/plan-mode.md 演进节）：五入口必须同源接线——漂移在本仓已发生多次。
+ */
+describe('产品入口：计划模式档不得缺席', () => {
+  it('★ 五入口都接线（setupSession 转出的 s.planMode / env 解析 / server 选项）', () => {
+    const cliShared = readFileSync(join(cliSrc, 'cli-shared.ts'), 'utf8')
+    expect(cliShared).toContain('parsePlanModeEnv')
+    for (const f of ['run.ts', 'chat.ts', 'tui/tui.ts', 'mcp-agent.ts']) {
+      const code = readFileSync(join(cliSrc, f), 'utf8')
+      expect(code, `${f} 未接线 planMode`).toMatch(/planMode/)
+    }
+    const server = readFileSync(join(serverSrc, 'server.ts'), 'utf8')
+    expect(server).toMatch(/planMode/)
+  })
+
+  it('run.ts 支持 --plan（只出计划）与 --no-plan（本次不进）', () => {
+    const run = readFileSync(join(cliSrc, 'run.ts'), 'utf8')
+    expect(run).toMatch(/flags\.has\('plan'\)/)
+    expect(run).toMatch(/flags\.has\('no-plan'\)/)
+    expect(run).toContain('planOnly')
   })
 })

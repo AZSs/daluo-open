@@ -214,7 +214,8 @@ describe('chatLoop 中断（spec/agent-complete.md G1）', () => {
       write: () => undefined,
     })
     // 等 fetch 真被调用（挂起在 signal 上）再中断——固定 sleep 会 flaky
-    await vi.waitFor(() => { if (!fetchCalled) throw new Error('wait') })
+    // 放宽 waitFor 默认 1s：负载下 runner 启动 + append 可能超（本会话第 4 次负载抖动，单跑恒绿）
+    await vi.waitFor(() => { if (!fetchCalled) throw new Error('wait') }, { timeout: 10_000 })
     interrupt.handleSigint()
     await loop
 

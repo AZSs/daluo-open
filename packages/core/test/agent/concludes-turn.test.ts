@@ -91,6 +91,7 @@ describe('runner E2E：交计划即收尾（事故回归）', () => {
       prompt: '先探索再给计划', sessionId: 's1', logFile, llm, decision,
       tools: [readFileTool, stubAction],
       budget: { maxTurns: 20 },
+      planOnly: true, // 「只要计划」才收尾（spec/plan-mode.md 演进节：非 planOnly 只结束计划阶段、继续实现）
     })
     expect(result.stopReason).toBe('plan-submitted')
     expect(result.reply).toBe(PLAN) // 产出即计划（不依赖模型产出文本）
@@ -115,6 +116,40 @@ describe('runner E2E：交计划即收尾（事故回归）', () => {
     expect(result.stopReason).toBeUndefined()
     expect(result.reply).toBe('读完了')
     expect(calls()).toBe(2)
+    await decision.fiber.dispose()
+  }, 30_000)
+})
+
+describe('planOnly 门：非「只要计划」时 exit 只结束计划阶段（继续实现）', () => {
+  it('★ 交计划后**继续**：模型可接着调写类工具（对齐 claudecode 批准后 start coding）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const PLAN = '## 计划\n1. 改 x.mjs'
+    const { llm, calls } = llmWith([
+      { toolCalls: [call('c1', 'enter_plan_mode', {})] },
+      { toolCalls: [call('c2', 'exit_plan_mode', { plan: PLAN })] },
+      // 非 planOnly ⇒ 回合继续 → 这一轮必须真的发生（写类调用）
+      { toolCalls: [call('c3', 'stub_action', {})] },
+      { content: '实现完成' },
+    ])
+    const result = await new AgentRunner().run({
+      prompt: '先计划再实现',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [stubAction],
+      budget: { maxTurns: 10 },
+      // 完成契约与本用例主旨（planOnly 门）正交，隔离掉以免它的纠正往返干扰计数
+      requireGoalCompletion: false,
+      // 不传 planOnly
+    })
+    expect(calls()).toBe(4) // 交计划后没有收尾：继续实现（c3）→ 收尾文本
+    expect(result.stopReason).toBeUndefined() // 不是「计划已提交」型收尾
+    expect(result.reply).toBe('实现完成')
+    const log = await EventLog.restore(logFile)
+    expect(log.state.planMode).toBe(false) // 计划阶段确实结束了
+    expect(log.snapshot().some((e) => e.type === 'tool/result' && e.toolCallId === 'c3')).toBe(true) // 实现真发生了
     await decision.fiber.dispose()
   }, 30_000)
 })

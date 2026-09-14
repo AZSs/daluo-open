@@ -97,8 +97,9 @@ async function main() {
   if (command !== 'run' || !prompt) {
     console.error(
       '用法: daluo <命令>\n' +
-        '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan]\n' +
-        '                                 --plan: 启动即在计划模式（只读探索→出计划，不直接改码）\n' +
+        '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
+        '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
+        '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls\n' +
@@ -143,8 +144,10 @@ async function main() {
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
       skills: s.skills, // 技能注册表（spec/skill.md）
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
-      // `--plan` 显式入口（spec/plan-mode.md 演进节）：用户显式要求「先在计划模式下做」
-      ...(parsed.flags.has('plan') ? { startInPlanMode: true } : {}),
+      // 计划模式档（spec/plan-mode.md 演进节）：`--plan` = 只出计划（无条件进 + exit 即收尾）；
+      // `--no-plan` = 本次不进；否则用 env 缺省（DALUO_PLAN_MODE，缺省 auto）
+      planMode: parsed.flags.has('plan') ? 'always' : parsed.flags.has('no-plan') ? 'off' : s.planMode,
+      ...(parsed.flags.has('plan') ? { planOnly: true } : {}),
       compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）：此前 run 完全没有，跑大项目只能撞溢出恢复
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
