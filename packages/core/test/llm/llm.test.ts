@@ -127,3 +127,32 @@ describe('LlmClient.complete', () => {
     await expect(promise).rejects.toThrow(/Abort/)
   })
 })
+
+/**
+ * `parseUsage`：provider 原始载荷 → 本仓命名（**非流式与流式单一来源**，spec/llm-transport.md 演进节）。
+ * 字段名来自真 provider 探针（见 spec/session-event.md 演进节的原始载荷）。
+ */
+describe('parseUsage（usage 解析单一来源）', () => {
+  it('★ 映射 prompt/completion + details 里的缓存与思维 token', async () => {
+    const { parseUsage } = await import('../../src/llm/client.ts')
+    expect(parseUsage({
+      prompt_tokens: 35, completion_tokens: 16, total_tokens: 51,
+      prompt_tokens_details: { cached_tokens: 32 },
+      completion_tokens_details: { reasoning_tokens: 16 },
+    })).toEqual({ promptTokens: 35, completionTokens: 16, cachedTokens: 32, reasoningTokens: 16 })
+  })
+
+  it('无 usage / 两个主字段都缺 → undefined（**不伪造 0**）', async () => {
+    const { parseUsage } = await import('../../src/llm/client.ts')
+    expect(parseUsage(undefined)).toBeUndefined()
+    expect(parseUsage(null)).toBeUndefined()
+    expect(parseUsage({})).toBeUndefined()
+  })
+
+  it('details 缺省 → 对应字段不写（不是 0）', async () => {
+    const { parseUsage } = await import('../../src/llm/client.ts')
+    const u = parseUsage({ prompt_tokens: 5, completion_tokens: 2 })
+    expect(u).toEqual({ promptTokens: 5, completionTokens: 2 })
+    expect(u?.cachedTokens).toBeUndefined()
+  })
+})

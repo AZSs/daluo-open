@@ -182,8 +182,21 @@ compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集�
   伪造 0 会被算进均值/总量，把缺失洗成事实。流式路径的 usage 是「末块带才累计」
   （`client.ts:284-288`），故缺省路径真实存在。
 - **只记真实用量，不记成本**（无定价表；`spec/budget.md` 已把 USD 列为 Out of Scope）。
-- **缓存 token 暂不记**（`cacheReadTokens/cacheWriteTokens`）：客户端目前**不解析**这些字段，
-  凭空定名会与真实 provider 字段漂移——待确认真实响应字段后再加（TODO 已记）。
+- **缓存 / 思维 token：已按真 provider 字段名记**（同日兑现上一版的「待确认后再加」）。
+  探针（真 endpoint，原始载荷，非猜测）：
+
+  ```json
+  {"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,
+   "prompt_tokens_details":{"cached_tokens":0},
+   "completion_tokens_details":{"reasoning_tokens":16}}
+  ```
+
+  → `usage` 增两个**可选**成员：`cachedTokens`（缓存命中；定价上通常便宜一个量级，也是
+  **prompt cache 有没有生效的唯一观测面**）、`reasoningTokens`（思维链占用的输出，已含在
+  `completionTokens` 内，单记是为了解释「为什么回复这么短」）。
+  **`total_tokens` 不记**（= prompt+completion，可派生；本仓不存冗余状态）。
+  解析收敛为**单一函数** `parseUsage`（`llm/client.ts`）——非流式与流式**同一来源**，
+  不再各写一份映射（此前两处重复）。
 - **符合契约演进法则**（本 spec §5）：**加可选字段、老 fixture 仍绿**；老日志无该字段 → 读侧按「不计入」处理。
 - **fold 不消费**：usage 是**记录事实**，不是投影输入，`state.messages` 形态不变（fold 只读 content）。
   读侧聚合走**纯函数** `sumUsage(events)`（`session/usage.ts`）——与「真相在日志、派生可重算」一致。

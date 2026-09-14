@@ -50,10 +50,16 @@ export async function printUsage(promise: Promise<UsageReport[]>): Promise<void>
     return
   }
   let sum: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  let anyCache = false
   for (const r of reports) {
     const note = r.corrupt ? '  [corrupt]' : r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
+    // 缓存命中率（有账才显示）：prompt cache 是否生效的唯一观测面——agent 长会话里它直接决定成本
+    const cache = r.cachedTokens !== undefined && r.promptTokens > 0
+      ? `  cache ${r.cachedTokens} (${Math.round((r.cachedTokens / r.promptTokens) * 100)}%)`
+      : ''
+    const reasoning = r.reasoningTokens !== undefined ? `  reasoning ${r.reasoningTokens}` : ''
     process.stdout.write(
-      `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}  completion ${r.completionTokens}  合计 ${r.totalTokens}${note}\n`,
+      `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}${note}\n`,
     )
     sum = {
       requests: sum.requests + r.requests,
@@ -61,9 +67,19 @@ export async function printUsage(promise: Promise<UsageReport[]>): Promise<void>
       promptTokens: sum.promptTokens + r.promptTokens,
       completionTokens: sum.completionTokens + r.completionTokens,
       totalTokens: sum.totalTokens + r.totalTokens,
+      ...(sum.cachedTokens !== undefined || r.cachedTokens !== undefined
+        ? { cachedTokens: (sum.cachedTokens ?? 0) + (r.cachedTokens ?? 0) }
+        : {}),
+      ...(sum.reasoningTokens !== undefined || r.reasoningTokens !== undefined
+        ? { reasoningTokens: (sum.reasoningTokens ?? 0) + (r.reasoningTokens ?? 0) }
+        : {}),
     }
+    if (r.cachedTokens !== undefined) anyCache = true
   }
+  const cacheSum = anyCache && sum.promptTokens > 0
+    ? `  cache ${sum.cachedTokens ?? 0} (${Math.round(((sum.cachedTokens ?? 0) / sum.promptTokens) * 100)}%)`
+    : ''
   process.stdout.write(
-    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens\n`,
+    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens\n`,
   )
 }

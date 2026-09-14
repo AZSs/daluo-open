@@ -48,7 +48,24 @@ export interface LlmResponse {
   /** 非空 = LLM 要求调工具（content 通常为空/结束）。 */
   tool_calls?: LlmToolCall[]
   finishReason: string
-  usage?: { promptTokens: number; completionTokens: number }
+  usage?: LlmUsage
+}
+
+/**
+ * 真实 token 用量（spec/llm-transport.md 演进节 + spec/session-event.md 演进节）。
+ * 字段名映射自真 provider 探针（**不是猜的**）：
+ *   `prompt_tokens_details.cached_tokens` → `cachedTokens`（**缓存命中**：定价上通常便宜一个量级，
+ *     也是「prompt cache 有没有生效」的唯一观测面）
+ *   `completion_tokens_details.reasoning_tokens` → `reasoningTokens`（思维链占用的输出量——
+ *     已含在 completionTokens 内，单独记是为了解释「为什么回复这么短」）
+ * `total_tokens` **不记**（= prompt+completion，可派生；本仓不存冗余状态）。
+ * 缺省 = provider 未回该项（**不写 0**：「没拿到」≠「是 0」）。
+ */
+export interface LlmUsage {
+  promptTokens: number
+  completionTokens: number
+  cachedTokens?: number
+  reasoningTokens?: number
 }
 
 interface RawChatCompletion {
@@ -64,7 +81,30 @@ interface RawChatCompletion {
       }[]
     }
   }[]
-  usage?: { prompt_tokens?: number; completion_tokens?: number }
+  usage?: RawUsage
+}
+
+/** 原始 usage 载荷（provider 字段名；经 parseUsage 映射为本仓命名）。 */
+interface RawUsage {
+  prompt_tokens?: number
+  completion_tokens?: number
+  /** provider 会发；**接收但不用**（= prompt+completion，可派生——本仓不存冗余状态）。 */
+  total_tokens?: number
+  prompt_tokens_details?: { cached_tokens?: number } | null
+  completion_tokens_details?: { reasoning_tokens?: number } | null
+}
+
+/** 原始 usage → 本仓命名（**两条路径单一来源**：非流式与流式都走它）。缺省项不写（不伪造 0）。 */
+export function parseUsage(raw: RawUsage | null | undefined): LlmUsage | undefined {
+  if (!raw || (raw.prompt_tokens === undefined && raw.completion_tokens === undefined)) return undefined
+  const cached = raw.prompt_tokens_details?.cached_tokens
+  const reasoning = raw.completion_tokens_details?.reasoning_tokens
+  return {
+    promptTokens: raw.prompt_tokens ?? 0,
+    completionTokens: raw.completion_tokens ?? 0,
+    ...(typeof cached === 'number' ? { cachedTokens: cached } : {}),
+    ...(typeof reasoning === 'number' ? { reasoningTokens: reasoning } : {}),
+  }
 }
 
 /** 流式 SSE chunk（spec/streaming.md §3：delta.content / reasoning_content / tool_calls 分片 / finish_reason / usage）。 */
@@ -204,9 +244,7 @@ export class LlmClient {
       ...(message.reasoning_content ? { reasoning: message.reasoning_content } : {}),
       ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       finishReason: raw.choices?.[0]?.finish_reason ?? '',
-      ...(raw.usage
-        ? { usage: { promptTokens: raw.usage.prompt_tokens ?? 0, completionTokens: raw.usage.completion_tokens ?? 0 } }
-        : {}),
+      ...(parseUsage(raw.usage) ? { usage: parseUsage(raw.usage)! } : {}),
     }
   }
 
@@ -233,7 +271,7 @@ export class LlmClient {
     let content = ''
     let reasoning = ''
     let finishReason = ''
-    let usage: { promptTokens: number; completionTokens: number } | undefined
+    let usage: LlmUsage | undefined
     // tool_calls 流式聚合：按 index 关联（首块带 id/name，arguments 跨块拼接）
     const toolCallsAcc = new Map<number, { id: string; type: string; name: string; arguments: string }>()
     const onDelta = options.onDelta
@@ -280,13 +318,9 @@ export class LlmClient {
           toolCallsAcc.set(i, acc)
         }
         if (choice?.finish_reason) finishReason = choice.finish_reason
-        // usage 流式累计（OpenAI 兼容常在末块带 usage；按需取非 0）
-        if (chunk?.usage && (chunk.usage.prompt_tokens || chunk.usage.completion_tokens)) {
-          usage = {
-            promptTokens: chunk.usage.prompt_tokens ?? 0,
-            completionTokens: chunk.usage.completion_tokens ?? 0,
-          }
-        }
+        // usage 流式累计（OpenAI 兼容常在末块带 usage）；解析与**非流式同一来源** parseUsage
+        const parsed = parseUsage(chunk?.usage)
+        if (parsed) usage = parsed
       }
     }
     return this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
@@ -316,7 +350,7 @@ export class LlmClient {
     reasoning: string
     finishReason: string
     toolCallsAcc: Map<number, { id: string; type: string; name: string; arguments: string }>
-    usage?: { promptTokens: number; completionTokens: number }
+    usage?: LlmUsage
   }): LlmResponse {
     const toolCalls: LlmToolCall[] = [...r.toolCallsAcc.values()]
       .filter((tc) => tc.id && tc.name)

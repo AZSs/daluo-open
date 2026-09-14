@@ -46,6 +46,10 @@ export const MessageUserSchema = BaseEventSchema.extend({
 export const LlmUsageSchema = z.object({
   promptTokens: z.number().int().nonnegative(),
   completionTokens: z.number().int().nonnegative(),
+  /** 缓存命中 token（`prompt_tokens_details.cached_tokens`）：provider 未回则不写。 */
+  cachedTokens: z.number().int().nonnegative().optional(),
+  /** 思维链占用的输出 token（`completion_tokens_details.reasoning_tokens`）：含在 completionTokens 内。 */
+  reasoningTokens: z.number().int().nonnegative().optional(),
 })
 
 /** assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。 */

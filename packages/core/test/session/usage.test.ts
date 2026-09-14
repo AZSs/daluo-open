@@ -29,6 +29,10 @@ afterEach(async () => {
 })
 
 const base = { sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'message/assistant', content: [] } as const
+/** assistant 事件构造（两处 describe 共用）。 */
+const ev = (usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; reasoningTokens?: number }): SessionEvent =>
+  ({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'message/assistant', content: [], ...(usage ? { usage } : {}) } as SessionEvent)
+
 
 describe('契约：message/assistant.usage（可选）', () => {
   it('带 usage → 通过校验（且字段不被 zod 剥掉）', () => {
@@ -48,8 +52,6 @@ describe('契约：message/assistant.usage（可选）', () => {
 })
 
 describe('sumUsage（读侧聚合原语）', () => {
-  const ev = (usage?: { promptTokens: number; completionTokens: number }): SessionEvent =>
-    ({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'message/assistant', content: [], ...(usage ? { usage } : {}) } as SessionEvent)
 
   it('累加有 usage 的 assistant；缺 usage 的不计入（不伪造 0）', () => {
     const totals = sumUsage([ev({ promptTokens: 100, completionTokens: 20 }), ev(), ev({ promptTokens: 50, completionTokens: 5 })])
@@ -98,6 +100,58 @@ describe('runner E2E：usage 真落日志', () => {
     })
     const log = await EventLog.restore(logFile)
     expect(sumUsage(log.snapshot())).toMatchObject({ withUsage: 1, promptTokens: 30, completionTokens: 2 })
+    await decision.fiber.dispose()
+  }, 30_000)
+})
+
+/**
+ * 缓存 / 思维 token（spec/session-event.md 演进节「缓存 token」）。
+ * 字段名来自**真 provider 探针**（非猜测）：
+ *   {"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,
+ *    "prompt_tokens_details":{"cached_tokens":0},
+ *    "completion_tokens_details":{"reasoning_tokens":16}}
+ */
+describe('usage 扩展：cachedTokens / reasoningTokens（可选，字段名来自真探针）', () => {
+  it('契约：可选字段合法；缺省不写（不伪造 0）；负值拒绝', () => {
+    const p = SessionEvent.parse({ ...base, usage: { promptTokens: 10, completionTokens: 3, cachedTokens: 8, reasoningTokens: 2 } })
+    expect(p.type === 'message/assistant' && p.usage).toEqual({ promptTokens: 10, completionTokens: 3, cachedTokens: 8, reasoningTokens: 2 })
+    const noCache = SessionEvent.parse({ ...base, usage: { promptTokens: 10, completionTokens: 3 } })
+    expect(noCache.type === 'message/assistant' && noCache.usage?.cachedTokens).toBeUndefined()
+    expect(() => SessionEvent.parse({ ...base, usage: { promptTokens: 1, completionTokens: 0, cachedTokens: -1 } })).toThrow()
+  })
+
+  it('sumUsage：只在**存在时**累加（缺失不当 0 摊进均值）；cache 命中率可算', () => {
+    const totals = sumUsage([
+      ev({ promptTokens: 100, completionTokens: 20 }),
+      ev({ promptTokens: 200, completionTokens: 5 }),
+    ])
+    expect(totals.cachedTokens).toBeUndefined() // 全都缺 → 不伪造 0
+    const mixed = sumUsage([
+      ev({ promptTokens: 100, completionTokens: 20, cachedTokens: 60 }),
+      ev({ promptTokens: 200, completionTokens: 5 }),
+      ev({ promptTokens: 50, completionTokens: 1, cachedTokens: 50, reasoningTokens: 7 }),
+    ])
+    expect(mixed).toMatchObject({ cachedTokens: 110, reasoningTokens: 7, promptTokens: 350, totalTokens: 376 })
+  })
+
+  it('★ runner E2E：真 provider 形态的响应（带 details）→ 两个新字段都落盘', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+      usage: {
+        prompt_tokens: 35, completion_tokens: 16, total_tokens: 51,
+        prompt_tokens_details: { cached_tokens: 32 },
+        completion_tokens_details: { reasoning_tokens: 16 },
+      },
+    }), { status: 200 })) as unknown as typeof fetch
+    await new AgentRunner().run({
+      prompt: 'hi', sessionId: 's1', logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+    })
+    const log = await EventLog.restore(logFile)
+    expect(sumUsage(log.snapshot())).toMatchObject({ cachedTokens: 32, reasoningTokens: 16, promptTokens: 35, completionTokens: 16 })
     await decision.fiber.dispose()
   }, 30_000)
 })

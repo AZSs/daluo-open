@@ -23,7 +23,7 @@ afterEach(async () => {
 })
 
 /** 造一个含两轮 assistant 的会话日志（一轮有 usage、一轮没有 → 验「无账轮」也如实报）。 */
-async function seedLog(file: string, usage?: { promptTokens: number; completionTokens: number }): Promise<void> {
+async function seedLog(file: string, usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; reasoningTokens?: number }): Promise<void> {
   const log = await EventLog.create(file)
   await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'session/created' })
   await log.append({ sessionId: 's1', seq: 2, ts: '2026-09-14T00:00:01.000Z', type: 'message/user', content: 'hi' })
@@ -59,5 +59,20 @@ describe('usageForLog / usageForDir', () => {
 
   it('目录不存在 → 空表（不抛）', async () => {
     expect(await usageForDir(join(await tempDir(), 'nope'))).toEqual([])
+  })
+})
+
+describe('读侧展示：缓存命中率（prompt cache 是否生效的唯一观测面）', () => {
+  it('★ 有 cachedTokens → 报表含 cache 数字与命中率；一轮都没报 → 不显示（不伪装 0%）', async () => {
+    const dir = await tempDir()
+    const withCache = join(dir, 'cache.jsonl')
+    await seedLog(withCache, { promptTokens: 200, completionTokens: 10, cachedTokens: 150 })
+    const r = await usageForLog(withCache)
+    expect(r.cachedTokens).toBe(150)
+    expect(Math.round((r.cachedTokens! / r.promptTokens) * 100)).toBe(75)
+
+    const noCache = join(dir, 'nocache.jsonl')
+    await seedLog(noCache, { promptTokens: 200, completionTokens: 10 })
+    expect((await usageForLog(noCache)).cachedTokens).toBeUndefined()
   })
 })
