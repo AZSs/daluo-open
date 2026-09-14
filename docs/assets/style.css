@@ -1,0 +1,375 @@
+/* 大罗（daluo）源码解读站 —— 唯一外部样式表。
+   硬约束：零 CDN、零外部字体、零 JS 框架。全部字体走系统字体栈。 */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #fcfbf8;
+  --fg: #1d2126;
+  --muted: #5c6572;
+  --line: #e4dfd6;
+  --card: #ffffff;
+  --accent: #8a5a2b;
+  --accent-soft: #f5efe6;
+  --code-bg: #f4f1ea;
+
+  /* 正文可读行宽（约 70ch）。图与表用 .wide 出血到更宽。 */
+  --measure: 70ch;
+
+  --sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+    "Noto Sans SC", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --fg: #e4e6e9;
+    --muted: #99a2af;
+    --line: #2c3138;
+    --card: #1b1f24;
+    --accent: #dda76b;
+    --accent-soft: #241f18;
+    --code-bg: #22262c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.75;
+  text-rendering: optimizeLegibility;
+}
+
+/* ── 顶部导航条 ── */
+
+.site-nav {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.1rem;
+  padding: 0.6rem clamp(0.9rem, 4vw, 2rem);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+
+.site-nav .brand {
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  margin-right: 0.4rem;
+}
+
+.site-nav a {
+  color: var(--muted);
+  text-decoration: none;
+  padding-bottom: 1px;
+  border-bottom: 1px solid transparent;
+}
+
+.site-nav a:hover,
+.site-nav a:focus-visible {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+/* ── 正文容器 ── */
+
+main {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 2.2rem 0 3rem;
+}
+
+/* 窄屏时给正文留出左右边距 */
+@media (max-width: 46rem) {
+  main {
+    padding-inline: 1.25rem;
+  }
+}
+
+h1 {
+  font-size: clamp(1.7rem, 4.4vw, 2.25rem);
+  line-height: 1.25;
+  margin: 0 0 0.6rem;
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: 1.32rem;
+  margin: 2.8rem 0 0.8rem;
+  padding-top: 1.3rem;
+  border-top: 1px solid var(--line);
+}
+
+h3 {
+  font-size: 1.06rem;
+  margin: 1.8rem 0 0.5rem;
+}
+
+p {
+  margin: 0.75rem 0;
+}
+
+.lede {
+  font-size: 1.06rem;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+a {
+  color: var(--accent);
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.06em 0.34em;
+  white-space: nowrap;
+}
+
+ul.plain {
+  padding-left: 1.2rem;
+}
+
+ul.plain li {
+  margin: 0.3rem 0;
+}
+
+/* ── 图（含内联 SVG） ── */
+
+figure {
+  margin: 1.6rem 0;
+}
+
+figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 0.6rem;
+}
+
+figcaption {
+  margin-top: 0.5rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+/* SVG 内部绘图元素的默认样式（文档级 CSS 可作用于内联 SVG） */
+figure svg text {
+  font-family: var(--sans);
+  font-size: 12px;
+  fill: var(--fg);
+}
+
+figure svg .svg-box {
+  fill: var(--card);
+  stroke: var(--line);
+  stroke-width: 1.2;
+}
+
+figure svg .svg-band {
+  fill: var(--accent-soft);
+  stroke: var(--line);
+  stroke-width: 1.2;
+}
+
+figure svg .svg-truth {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+figure svg .svg-title {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+figure svg .svg-sub {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+figure svg .svg-note {
+  font-size: 11.5px;
+  fill: var(--muted);
+}
+
+figure svg .svg-layer {
+  font-size: 13px;
+  font-weight: 650;
+  fill: var(--accent);
+}
+
+/* 只切字体族，不设字号——好与 .svg-title / .svg-sub 组合使用 */
+figure svg .svg-mono {
+  font-family: var(--mono);
+}
+
+figure svg .arrow {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  fill: none;
+}
+
+figure svg .arrow-head {
+  fill: var(--muted);
+}
+
+/* ── 宽出血：图与表可以比正文列更宽，仍居中 ── */
+
+.wide {
+  width: min(62rem, calc(100vw - 2.5rem));
+  margin-inline: calc(50% - min(31rem, calc(50vw - 1.25rem)));
+}
+
+/* ── 表格 ── */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  font-size: 0.86rem;
+  color: var(--muted);
+  padding-bottom: 0.45rem;
+}
+
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
+
+thead th {
+  border-bottom: 1.6px solid var(--line);
+  font-size: 0.84rem;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--line) 26%, transparent);
+}
+
+tbody td:first-child {
+  white-space: nowrap;
+}
+
+td code,
+th code {
+  font-size: 0.83rem;
+}
+
+/* ── 决策索引 ── */
+
+ol.decisions {
+  padding-left: 1.2rem;
+}
+
+ol.decisions > li {
+  margin: 0.85rem 0;
+  padding-left: 0.15rem;
+}
+
+ol.decisions .why {
+  color: var(--muted);
+}
+
+ol.decisions .anchor {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* ── 章节导航卡片 ── */
+
+ul.chapters {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+
+ul.chapters li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  background: var(--card);
+}
+
+ul.chapters a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+ul.chapters a:hover,
+ul.chapters a:focus-visible {
+  text-decoration: underline;
+}
+
+ul.chapters .desc {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.upcoming {
+  font-size: 0.74rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+  color: var(--muted);
+  margin-left: 0.4rem;
+  white-space: nowrap;
+}
+
+/* ── 页脚 ── */
+
+.site-footer {
+  margin-top: 3rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.site-footer p {
+  margin: 0.35rem 0;
+}

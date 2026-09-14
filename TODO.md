@@ -14,6 +14,26 @@
 
 ---
 
+## 源码解读站（`docs/`，2026-09-14）
+
+用 daluo 自审本仓库源码，产出**可静态部署**的 HTML 站（GitHub Pages：从 `docs/` 直发，零构建、零外部依赖、零 JS）。
+
+- [x] **总览页** — `docs/index.html` + `docs/assets/style.css` + `docs/.nojekyll`（3 张手写内联 SVG：分层依赖 / 会话数据流 / 模块地图）
+  - 由 daluo 在**只读快照**上产出（`$TEMP/daluo-self-review`：剔除 `node_modules`/`dist`、无私钥，任务书限定只写 `docs/`）；快照与 `79fce7e` **逐字节一致**（194 个受控文件比对：186 相同 / 0 不同 / 8 是我未拷的 `scripts/`）→ 页脚标 `79fce7e` 属实
+  - 视觉验收（本地 `http.server` + 浏览器逐屏截图）：三张图结构/箭头/题注/表格均正常
+  - **抓到一个真实缺陷**：图 3 的居中注记宽约 400 单位，而它所在空档只有 200（`search/` 与 `mcp/·lsp/` 两盒之间），压住了两侧文字——浏览器几何量出 26×11px 重叠。**修法只动该注记的 `y`（322→344，落为图底脚注行），一个字没改**
+- [x] **站点自检闸** — `scripts/check-docs-site.ts`（`npm run check:site`，已并入 `npm run check` → CI 三平台）
+  - 四类：结构（精确）/ SVG 良构（精确）/ 本地链接存在（精确）/ **图内文字几何（估算）**——重叠与越出 `viewBox`
+  - **自测 + 真例变异**：把图 3 改回 `y=322` → 报「估算重叠 47×8px」并红；还原 → 绿（闸不是摆设）
+  - 链接豁免只用**页面自述**：标了「编写中」的未产出章节页降为提醒；把该声明摘掉 → 立刻红。**不引入 CI 里没人摘的白名单**
+- [x] **部署** — `.github/workflows/pages.yml`（GitHub Actions 源：`upload-pages-artifact` + `deploy-pages`）
+  - **需你操作一次**：Settings → Pages → Build and deployment → Source = **GitHub Actions**（工作流无权代开；`configure-pages` 的 `enablement: true` 遇到组织策略会失败，那就手动选中再重跑）
+- [ ] **章节页 01–05 —— 阻塞在凭据**：提示词已就位（`.scratch/daluo-self-review/prompt-ch01.md`、`prompt-chapters-02-05.md`，含「SVG 注记宽度必须小于所在空档」这条从缺陷里得出的硬要求）
+  - 2026-09-14 22:33 起，`DALUO_LLM_*` 打 `https://api.example.com/hub/v1` 恒 `401 invalid_api_key`（该路径存在→不是 404；22:30 前同一 key 还跑完了总览）→ **需要新 key 才能续跑**
+  - 每章验收：`npm run check:site`（≥3 张 SVG、良构、链接存在、文字不重叠不越界）+ 抽查 3 条 `文件:行号` 回源码核对
+- 观察（供后续调参）：总览那一次运行 **15 分钟 / 99 条助手消息 / 198 个工具结果 / prompt 300 万 token（命中缓存 211 万）/ 47 次 compaction** ——长任务上压缩被反复触发，值得查上下文预算与压缩阈值是否偏紧。
+
+---
 
 > 规则（CLAUDE.md）：每完成一项立即勾选 + 对应 commit hash；test 全绿 + `tsc --noEmit` 0 错才允许勾选。
 

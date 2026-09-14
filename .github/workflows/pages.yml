@@ -1,0 +1,43 @@
+name: Deploy docs site
+
+# 把仓库 `docs/` 作为静态站发布到 GitHub Pages（GitHub Actions 源，零构建）。
+#
+# 一次性设置（只能由人有权限做，工作流无权代替）：
+#   Settings → Pages → Build and deployment → Source = **GitHub Actions**
+# 若组织策略禁止工作流自助开启（下面的 enablement: true 会失败），就手动把上面那一项选好，
+# 再重跑本工作流即可。
+#
+# 站点入口：https://azss.github.io/daluo/
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v4
