@@ -138,8 +138,11 @@
   - **闸必红过（含退出码，全 1）**：① `guardian.ts` 重引入 `toolName === 'edit'` → 结构门红（`[位置] edit`）；② 一处插值写回单引号 → 渲染断言红（`渲染后残留插值：${BASH}`）
   - **闸自身三个 bug（记档：闸写错=静默放过）**：①未跳注释（本仓注释大量用反引号 `` `enter_plan_mode` ``）→ 误报 113 处；②未处理**正则字面量**（`const DYNAMIC = /[$`]/` 里的反引号）→ 状态污染；③判据①拿「字面量内容」匹配位置模式 → 永远匹配不上（该判据等于不存在）。三处都靠「先让闸打印违规清单再人工核对」发现
   - **codemod 自身翻车一次（记档）**：import 插入把多行 import 从中间劈开（`request-step.ts`/`team/tools.ts` 语法错）——tsc 立刻抓到，已归位
+  - **改完复查（比跑测试更强的检查）**：写了「求值后字面量逐字比对」脚本（把改前/改后的字符串字面量内容取出、已知常量插值还原成值，再按多重集比）→ **29 文件中 25 个逐字一致**；4 个差异全部可解释
+  - **查出唯一一处我引入的实质文案变化（已记档、保留）**：三处面向模型的文案 `read/grep/glob/lsp` → `read_file/grep/glob/lsp`（`request-step.ts:204` / `plan.ts:14` / `system-prompt.ts:92`）。原因是我把 `read` 当 `READ_FILE` 的引用替换了——列表里其它项都是真工具名而 `read` 不是，改后更准确
+  - **补判据③（未求值插值）**：单/双引号字符串里残留 `${大写常量}` = 插值没生效（模型会看到字面 `${BASH}`，codemod 最危险的静默翻车）。**边界**：扫描器不建模模板串里的 `${}` 嵌套，故收窄到大写常量名（正常嵌套用 `${s}`/`${c}` 小写变量，不误报）
+  - **闸自身第 4 个 bug（记档）**：判据③ 首版按**行**记引号类型——一行多个字面量时闭合即清成 `undefined`，判据永不命中（= 该判据不存在）。靠「注入违规样本看它是否真变红」发现（与判据① 的 bug 同型，这是第二次）
   - `npm run check` 全绿：**1631 passed / 7 skipped**
-
 - [x] **复查发现：沙箱 profile 注入（workspace 路径未转义）+ 4 处自纠** — commit `6db43b1`；`spec/sandbox.md` 演进节
   - **漏洞（既有，在被本轮改动的函数里）**：`buildSandboxProfile` 把 `workspace` 直接插值进 SBPL 字符串。路径带 `"))` + 换行 + 完整规则即可注入——**实测**：生成的 profile 被 sandbox-exec 正常接受（exit 0）且注入的 allow 真生效（`touch canary.txt` 成功），可推翻写黑名单（如注入 `(allow file-write* (subpath "/etc"))`）
   - **修法**：`assertSafeWorkspace` fail loud（含 `"` / `\` / 控制字符即 throw）+ **fail closed 已验证**（bashTool 报错且命令不执行，不是回落裸跑）；正常路径（空格/中文/点）不误伤。仅 seatbelt 可写档受影响（只读档无 workspace 规则、bwrap 走 argv 天然免疫）
