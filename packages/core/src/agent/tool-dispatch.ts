@@ -286,7 +286,10 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       // 命中阈值 → push 提醒（request step 下一轮消费注入）。只提醒、不否决——工具照常执行。
       if (ctx.repeatTracker && ctx.pendingReminders) {
         for (const call of calls) {
-          const r = ctx.repeatTracker.observe(call.toolName, call.input)
+          // shell 元数据从注册表取：class 档只对 shell 计数（spec/repeat-reminder.md 决策 9.1）
+          const r = ctx.repeatTracker.observe(call.toolName, call.input, {
+            shell: tools.get(call.toolName)?.shell === true,
+          })
           if (r) ctx.pendingReminders.push(r)
         }
       }

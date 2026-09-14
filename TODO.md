@@ -35,6 +35,23 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **plan 模式收敛压力 + class 档两处修正（真跑驱动，2026-09-14）** — `spec/plan-mode.md` 演进节 + `spec/repeat-reminder.md` 决策 9.1/9.2
+  - **起因（真跑，非推演）**：用真需求在 `opencode`（6095 文件）跑「只读探索 + 出计划」，`git archive <feature>^` 取功能前快照到 scratch（原仓库零改动），任务的真实 commit diff 留作 ground truth。**探针 1**：模型第 3 轮自主 `enter_plan_mode`、护栏对（0 次写尝试、方向也对：ground truth 5 个关键文件命中 4 个），但 **60 轮烧完一次 `exit_plan_mode` 都没调**——计划没产出、60 轮文本 0 段。**根因**：所有「该收尾了」的压力都在**文本出口**（completion-guard 只在文本出口），纯 tool-call 循环走不到（与 `f028d16` 同根）
+  - **① `plan-guard` step**（`session/scheduler/steps/plan-guard.ts`）：plan 活跃轮数从事件日志推导（最近一次 `plan/mode{active:true}` 之后的 assistant 条数）；8/14 各注入一条 `[system 纠正]` 提醒收敛；20 轮未提交 → `end` + `stopReason:'plan-unconverged'` + 说明写进返回文本（不替模型 exit——计划必须由模型产出）。装配在 `denial-guard → plan-guard → budget-guard`（**`next` 必须显式指**：链由 outcome 驱动，首版漏指导致 plan-guard 被整条跳过，被 E2E 抓到）
+  - **② class 档限定 shell**（决策 9.1）：探针 1 里 59 次 `grep` 工具调用（不同 pattern）使 class 最长连续 **13**——只读探索是进展不是打转，故 class 只对 `meta.shell` 计数（非 shell 透明），只读边界交预算兜；并承认先前「照抄 Tianshu」漏了它的 class 作用域本就是 bash 专属
+  - **③ program 提取跳过包装前缀**（决策 9.2）：探针 2 里 17 条 bash **16 条以 `cd <绝对路径> &&` 开头** → 首 token 全 `cd` → **16 连 `bash:cd` 误熔断**（它明明在推进）。改为「切段 → 跳包装前缀（`cd X` 的 X 是路径）/flag/赋值 → 取可信 program，允许 `/usr/bin/grep` 形态，取不到即透明」；**用探针 2 的 17 条真实命令做回归样本**（重放最长同类连续：旧口径 16 → 新口径 1）
+  - **真跑验收（探针 3，同协议）**：21 轮 / 1.2 分钟（对照探针 1 的 60 轮 / 9.1 分钟）→ **提醒 2 条（8、14 如期）+ 第 20 个计划轮 `plan-unconverged` 优雅停**；class 最长同类连续 = **2**（不再误熔断）、exact = 1、零写入、ground truth 命中 **4/4**
+  - 测试 +13：`plan-guard.test.ts` 6（纯逻辑计划轮数 / 说明 / E2E 事故回归：提醒 2 条 + 20 轮停 / 对照：按时 exit 零打扰）+ `repeat-reminder.test.ts` +7（含**真实命令**回归）/ `repeat-guard.test.ts` +3（非 shell 变参 30 次不熔断 + 只读探索 E2E 由预算兜）
+  - **闸必红过（含退出码）**：①class 恢复「非 shell 取工具名」→ 3 条红，退出码 1；②`DEFAULT_PLAN_MAX_TURNS` 放大 → ★计划用例红（`expected 'budget-turns' to be 'plan-unconverged'`），退出码 1；③**接线变异**（denial-guard 的 next 不指 plan-guard）→ ★红，退出码 1；④program 提取退回「首 token」→ ★决策 9.2 用例红（`[ 'bash:cd', …]`），退出码 1
+  - `npm run check` 全绿：**1555 passed / 7 skipped**
+  - **预提交闸健壮性**：本轮的提交**被 pre-commit 拦过一次**——`api-surface`/`sdk-surface` 共 3 条用例「Test timed out in 5000ms」。单跑每条 0.7–2.3s（各自起一次 TS compiler），全量并发 + 机器忙时超默认 5s。**是真抖动不是真失败**（单跑 8/8 绿）→ 给这 4 条重用例显式 `30_000`（**只放宽超时、断言不放松**）。这正是仓里警告过的「闸太脆 → 逼人 `--no-verify`」风险，故按证据修闸而不是绕过
+  - **一次操作失误（记档）**：`git add -A` 曾把三次探针的**源快照**（12,299 文件 / 2.4M 行）吞进 commit——未推送时发现，已 `reset` 重做；并补 `.gitignore` 规则 `.scratch/**/src/` 防复发。三次 trace 单独入库（`.scratch/plan-probe-traces/`，已核验不含凭证值：`.env` 里的值 0 命中）
+  - **残留（诚实记档）**：两次提醒模型都**没采纳**（仍不收敛）——guard 能把「无边界探索」变有界，但「何时该出计划」的引导不足，属提示词层（见待办）；class 信号仍比 Tianshu 弱一档（缺**错误类**维度——我们观测在执行前拿不到），若再出现第三次误报，正确处置是**把 class 降为只提醒**，而非继续加提取规则
+- [x] **dsh「轨迹」对照 + 是否上 Langfuse 的判断** — `spec/compat-guards.md` §5（2 个只读子代理分查数据面/消费面）
+  - **dsh 有什么**：会话事件 50+ 类（含 `turn/start|end`、`step/start|end`、`assistant/attempt`、`request/header`、`llm/retry*`）；**usage 持久化在事件负载**（`TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`）；轨迹 UI 是**旁路派生投影**（turn→group→cell + 虚拟滚动），非第二真相；模型可读的 `session_trace`/`session_event_trace` 工具；**人工反馈**（👍/👎 + 分类 + 备注，log-only 不进模型历史）；SQLite 只读派生索引自述 *disposable*（与 daluo `spec/derived-index.md` **同构**）
+  - **dsh 没有**：跨 run 聚合/看板/analytics、成本记账、回放、LLM 评测打分器；上报默认关但**该包内无脱敏**（反面教材）
+  - **结论**：①**该抄 usage 持久化**（批阅/成本/跨 run 分析的共同前置，且**与接不接平台无关**——daluo 现在只在进程内用，`request-step.ts:222`）②该抄**结构化人工反馈事件**（让批阅结论落进会话真相）③**不必上 Langfuse**：逐 run 批阅用现有 JSONL 就够（本轮三次探针的批阅全是脚本读日志做的）；跨 run 聚合连 dsh 都没做，属「有真实诉求再说」，现在加是空壳 ④顺带取得一条对齐证据：SQLite「禁当真相、允许只读派生」的划线与业界一致
+
 - [x] AgentRunner 真实会话 — `spec/agent-runner.md`，commit `8c681f6`（5 用例 + CLI）
   - 串起 EventLog/scheduler/transport/决策点；真实整链冒烟（三判据）
 - [x] 真实工具集 — `spec/tools.md`，commit `b020124`（11 用例，core 内不独立发版）
@@ -81,6 +98,18 @@
 ## 待办（新功能）
 
 ### 核心补全
+- [ ] **usage 持久化**（dsh 对照产出，`spec/compat-guards.md` §5）
+  - 现状：`usage` 只在进程内用于预算计数与估算器校准（`request-step.ts:222`），**不落日志**——故 token/成本/缓存的跨 run 分析做不出来
+  - 要做：`message/assistant`（或新 `usage/*` 事件）带 `{inputTokens,outputTokens,cacheReadTokens?}`；**契约变更需先改 spec/session-event.md + 测试**（CLAUDE.md 红线：SessionEvent 契约是基座第一块石头）
+  - 判据：真跑一次后能从日志算出该 run 的 token 总量；schema 版本头不破坏既有日志（考虑迁移或可选字段）
+- [ ] **结构化人工反馈事件**（批阅产物落进会话真相；dsh `packages/feedback` 形态）
+  - 现状：批阅只存在于对话/我的报告里，没有可累积、可检索的载体
+  - 要做：新事件类型（评级 + 分类 + 备注，log-only、不进模型历史）+ 一个 CLI 入口；判据：批阅一次后能从日志读回该条反馈
+- [ ] **plan 提示词收敛引导**（探针 3 证据：两次 `[system 纠正]` 提醒都被忽略，模型始终不拿计划收尾）
+  - 现状：`PLAN_PROMPT` 只引导「大改动先 enter_plan_mode」，没说**何时该收敛**、计划该多细
+  - 要做：明确「探索到一定轮数/信息够用即 exit_plan_mode，计划含：改哪些文件 / 分几步 / 每步怎么验证」；判据：同一探针协议下模型**自主**提交计划（连续 3 次跑，≥2 次提交）
+  - 附：plan 模式**自主进入率**本身是概率性的（探针 1、3 进了；探针 2 到 30 轮没进）——「要不要给个 CLI `--plan` 强制入口」是产品决策，现行 spec 把它列为 Out of Scope，需证据后再改判
+
 - [ ] **溢出压缩熔断改优雅停**（guard 实读产出，`spec/compat-guards.md` §4 第 4 条）
   - 现状：`session/scheduler/steps/overflow.ts:61-62` 经 `maxCompactions=2` 次压缩仍超限即 **throw**——调用方又拿不到 stopReason（与 `f028d16` 修的那类「抛异常而非优雅停」同型，只是触发在溢出恢复路径）
   - 三家共识做法：claudecode 连续失败 3 次**停止重试并继续**（`services/compact/autoCompact.ts:70`，源码注释带真实数据：1,279 会话曾连续失败 50+ 次、烧 ~25 万次 API 调用/天）；codex 报错后 `Ok(None)` 优雅停（`session/turn.rs:536-543`）；sirius `MAX_COMPACTION_FAILURES=3`（`session/compaction-breaker.ts:14`）

@@ -14,6 +14,7 @@ import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
+import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
@@ -216,6 +217,7 @@ export type RunStopReason =
   | 'verification-missing'
   | 'denial-loop'
   | 'repeat-loop'
+  | 'plan-unconverged'
 
 /** 从 fold 态取最后一条 assistant 文本作回复。 */
 function lastAssistantText(log: EventLog): string {
@@ -579,7 +581,10 @@ export class AgentRunner {
         // 重复调用熔断：连续**完全相同**的调用达 12 次 → end（低于此仍只提醒，见 tool-dispatch 的 observe）
         createRepeatGuardStep({ next: DENIAL_GUARD_STEP_ID }),
         // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
-        createDenialGuardStep({ fromSeq: runStartSeq }),
+        // **next 必须显式指向 plan-guard**——链由 outcome 驱动而非数组顺序，不指就把它整条跳过
+        createDenialGuardStep({ fromSeq: runStartSeq, next: PLAN_GUARD_STEP_ID }),
+        // 计划模式收敛压力（spec/plan-mode.md 演进节）：8/14 提醒、20 轮未提交计划即停
+        createPlanGuardStep(),
         // textLoop 兜底（**无条件装配**——它不依赖完成契约，重复文本本身就该被打破）：
         // 命中 → recover（换措辞纠正 + 游标回归 request，有界 2 次）；未命中 → 交给下一道闸。
         // 未装完成契约时下一道就是 end，装配了则是 completion-guard（文本出口的既有去向）。
@@ -661,11 +666,15 @@ export class AgentRunner {
     // 重复熔断（无进展）优先于「完成未确认」：同 denial-loop，它描述的是「它停不下来」这个更具体的故障。
     const repeatStop: RepeatStop | undefined = stepCtx.repeatStop
     const repeatStopReason: RunStopReason | undefined = repeatStop ? 'repeat-loop' : undefined
-    const stopReason: RunStopReason | undefined = budgetStop ?? repeatStopReason ?? incompleteStop
+    // 计划未收敛同属「它停不下来」类故障：优先于「完成未确认」，与 repeat/denial 同序。
+    const planStop: PlanStop | undefined = stepCtx.planStop
+    const planStopReason: RunStopReason | undefined = planStop ? 'plan-unconverged' : undefined
+    const stopReason: RunStopReason | undefined = budgetStop ?? repeatStopReason ?? planStopReason ?? incompleteStop
     const notice = budgetStop
       ? describeBudgetStop(budgetStop, budgetState!)
       : repeatStop ? describeRepeatStop(repeatStop)
-        : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
+        : planStop ? describePlanStop(planStop)
+          : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
     const reply = lastAssistantText(log)
     return {
       reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,

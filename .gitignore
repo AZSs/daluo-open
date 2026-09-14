@@ -18,3 +18,7 @@ dist/
 .scratch/**/vitest.*.config.cjs
 .scratch/**/vitest.*.config.ts
 .scratch/**/race-probe.mts
+
+# 真跑探针的**源快照**（git archive 出的整仓，动辄数千文件）——只留 trace，快照不入库
+# （教训 2026-09-14：git add -A 曾把 12299 个快照文件吞进一个 commit）
+.scratch/**/src/

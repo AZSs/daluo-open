@@ -187,7 +187,7 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
 
 **吸收（按性价比）**
 
-1. **class 类指纹 + goal 放宽**（Tianshu）→ 已落 `spec/repeat-reminder.md` 决策 9。
+1. **class 类指纹 + goal 放宽**（Tianshu）→ 已落 `spec/repeat-reminder.md` 决策 9；后经真跑**收紧为「只对 shell 计数」**（决策 9.1）。
 2. **dispatch 级 per-tool 超时接线**（dsh `timeout-policy` 形态 + Tianshu 的统一 120s）→ 见 `spec/tool-registry.md`。
 3. **批并发上限**（claudecode 10 / dsh 10 / sirius-base 4）→ 见 `spec/parallel-tools.md` 演进节。
 4. **压缩熔断改优雅停**（claudecode/codex/sirius 共识）→ 待办（见 TODO）。
@@ -203,3 +203,46 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
   抄之前先看开关状态。
 - **「窗口峰值连续」与 27 种 hook 事件**：前者是为「只在门口看」打的补丁（本仓 `spec/policy.md` 已论证不取），
   后者是产品级 hook 面、不是 agent 内核。
+
+## 5. 专项：dsh 的「轨迹（trajectory）」对 daluo 有无借鉴（2026-09-14 实读）
+
+> 起因：本仓在讨论「要不要接 Langfuse / 怎么批阅 trace」。dsh 有轨迹功能，故专查一轮。
+> 方法：2 个只读子代理分查**数据面**与**消费面**，入口由我先定位（`packages/client/ui-trajectory/`、
+> `packages/session/`、`packages/session-query/`、`packages/feedback/`）；下列每条均为子代理给出的
+> `文件:行号`，**未逐条复核**（与 §1 的标注口径一致）。
+
+**它是什么**：dsh 的会话事件日志本身就很厚（`KNOWN_SESSION_EVENT_TYPES` 50+ 类，
+`packages/core/session/src/known-event-types.ts:25-83`：`turn/start|end`、`step/start|end`、
+`assistant/attempt`（含 `stream: AssistantStreamRecord[]`）、`tool/call`、`tool/result`、
+`request/header`（EpochHeader）、`plan/mode`、`todo/write`、`subagent/*`、`team/*`、
+`tool-workflow/*`、`compaction/*`、`llm/retry*`）；**轨迹 UI 是这份日志的旁路派生投影**
+（`trajectory-snapshot-builder.ts`、`EMPTY_TRAJECTORY_SNAPSHOT`、`trajectory-contract.ts:64-72`），
+不是第二真相。
+
+**逐条对照**：
+
+| 项 | dsh | daluo 现状 | 判断 |
+|---|---|---|---|
+| **usage/token 持久化** | ✅ 事件负载带 `usage?: TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`（`packages/core/session/src/types.ts:313-327`、`packages/llm/llm/src/types.ts:149-161`） | ❌ **只在进程内**用（预算计数 + 估算器校准），**不落日志**（`request-step.ts:222`、schema 无 usage 字段） | **最值得抄**：批阅/成本/跨 run 分析的前置；不落盘则接任何平台都无数据可上报 |
+| per-step 时间指标 | ✅ `assistantMetrics{stepStartTime,firstTokenTime,completedTime}`（`trajectory-record.ts:19-26`）→ UI 算 TTFT/吞吐（`TrajectoryTable.tsx:330-353`） | ⚠️ 事件都带 `ts`（时延可算），流式还有 `assistant/delta` 事件（可推首 token 时间），但没有成形的「步级时间指标」 | 值得补（小）：卡住判定靠 TTFT |
+| 轨迹查看器 | ✅ turn→group→cell 表格 + **虚拟滚动**（`@tanstack/react-virtual`，100 行阈值/初始 tail 50，`TrajectoryTable.tsx:38-40`、`README.md:12,52`） | 无（TUI 是 ink；日志靠脚本读） | 等到「要长成产品」再做（当前脚本够批阅） |
+| 模型可读的轨迹工具 | ✅ 5 个：`session_search`/`session_event_search`/**`session_trace`**/**`session_event_trace`**/`session_event_read`（`tool-session-query/src/index.ts:60-109`） | ⚠️ 只有 `session_search`（跨会话检索，对齐 spec/derived-index.md） | 中价值：**自身轨迹查询**能让长会话模型低成本回看自己做过什么；但先要有 usage/步级指标才划算 |
+| 人工反馈 | ✅ `packages/feedback`：每消息 👍/👎 + 分类 + 备注（`message-feedback/src/types.ts:17,24,81`）+ 会话级 `/feedback`（`command-feedback/src/index.ts:121`），**log-only、不进模型历史** | ❌ 无 | **值得抄且与「批阅」直接对应**：批阅产物应落成结构化事件而非只存在于对话里 |
+| 上报门控 + 隐私 | ⚠️ opt-in 默认关（`session-log-deepseek/src/index.ts:45` `enabled: z.boolean().default(false)`），**但该包内搜 `redact\|scrub\|secret\|apikey\|allowlist\|sanitiz` 均无命中** | —— | **反面教材**：daluo 若上报必须带净化（复用 `memory/scrub.ts`） |
+| 跨 run 聚合/看板 | ❌ 未找到（搜 `aggregate`/`dashboard`/`analytics`/`metric`：只有单条会话内的指标展示） | —— | **佐证「不必急着上 Langfuse」**：连 dsh 都没有跨 run 聚合面 |
+| 成本（USD）记账 | ❌ 未找到（搜 `cost`） | ❌ 无（spec/budget.md 已 Out of Scope，缺定价表） | 与业界一致，维持不做 |
+| 回放 / 重放 | ❌ 未找到（仅 `test-support/llm-replay` 是测试用）；只有 `/export` 单向下载 ZIP（`session-log-export/src/index.ts:79-86`） | —— | 不抄 |
+| SQLite 派生索引 | ✅ `session-query-sqlite`：`SESSION_QUERY_SQLITE_SCHEMA_VERSION = 8`、`APPLICATION_ID = 0x44534851`，注释自述 *disposable session full-text read model*（`schema.ts:6,9,15`） | ✅ 同构（`spec/derived-index.md`） | **对齐证据**：daluo 的「只读派生、可丢弃」范式与 dsh 一致 |
+| 会话文件版本 | ✅ `session.v3.jsonl` + v0→v3 **迁移链**（`session-format/src/chain.ts:65`、`filename.ts:5`） | ⚠️ 有版本头（spec/jsonl-store.md），**无迁移链** | 记档：等真出现破坏性 schema 变更时需要 |
+
+**结论（回答「对咱们是否有借鉴」）**：
+
+1. **直接该抄 1 条**：**usage 持久化**（小额 schema 演进 + spec/session-event.md 同步）。它是「批阅 / 成本 /
+   跨 run 分析」的共同前置，且**与是否接 Langfuse 无关**——先有数据，再谈平台。
+2. **该抄 1 条（与批阅直接对应）**：**结构化人工反馈事件**（👍/👎 + 分类 + 备注，log-only 不进模型历史）。
+   让「批阅」的结论能落进会话真相，而不是留在对话里。
+3. **可以缓**：轨迹查看器 / 模型自读轨迹工具 / 步级时间指标——前两者属产品面，第三者要等 usage 先落盘。
+4. **反面对照 2 条**：上报无脱敏（dsh 的缺口，我们不做）；**跨 run 聚合连 dsh 都没有** → 上 Langfuse
+   这类平台属于「有真实跨 run 诉求时再说」，现在加就是空壳。
+5. **顺带得到一条对齐证据**：SQLite 只读派生索引 + `disposable` 自述，与 daluo `spec/derived-index.md`
+   同构——说明我们「禁 SQLite 当真相、允许只读派生」的划线与业界一致。

@@ -77,6 +77,11 @@ export interface StepContext {
    */
   repeatStop?: import('../../agent/repeat-reminder.ts').RepeatStop
   /**
+   * 计划模式收敛失败记录（spec/plan-mode.md 演进节）：`plan-guard` step 命中时置，
+   * runner 读它生成 `stopReason: 'plan-unconverged'`。缺省 undefined = 未触发。
+   */
+  planStop?: import('./steps/plan-guard.ts').PlanStop
+  /**
    * 工具执行开始回调（spec/agent-complete.md G2）：tool-dispatch 在真正执行前外发，
    * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
    */

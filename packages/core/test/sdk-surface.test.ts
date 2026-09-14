@@ -47,7 +47,7 @@ describe('策展入口结构（spec/sdk-surface.md）', () => {
     const internalable = new Set(computeSurface(internalFile).map((e) => e.name))
     const lost = curated.filter((n) => !internalable.has(n))
     expect(lost, `这些符号既不在策展面也不在内部面（凭空消失）：${lost.join(', ')}`).toEqual([])
-  })
+  }, 30_000) // 同 api-surface：起 TS compiler，全量并发下 5s 默认上限会抖
 
   it('策展面确实是**收窄**过的（不是把 368 个原样搬过来）', () => {
     const curated = computeSurface(indexFile).length

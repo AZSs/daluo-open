@@ -20,7 +20,7 @@ describe('公开面快照', () => {
       `公开面变了（${diff.length} 处）。若是有意的：跑 \`npm run api:surface\` 更新快照，并把这次 diff 写进提交说明。\n${diff.join('\n')}`,
     ).toEqual([])
     expect(actual.count).toBe(expected.count)
-  })
+  }, 30_000) // 显式放宽：本用例起一次 TS compiler（单跑 ~0.7–2.3s），全量并发下会超 5s 默认上限（真被拦过一次）
 
   it('★ 编译器视角 ↔ 运行时视角互证：value + both 必须等于真实 import 的导出条数', async () => {
     const entries = computeSurface()
@@ -28,7 +28,7 @@ describe('公开面快照', () => {
     const runtime = await import('../src/index.ts')
     const runtimeCount = Object.keys(runtime).length
     expect(compilerValueCount).toBe(runtimeCount)
-  })
+  }, 30_000)
 
   it('快照覆盖运行时看不见的类型导出，并区分 kind', () => {
     const entries = computeSurface()
@@ -39,7 +39,7 @@ describe('公开面快照', () => {
     // zod 单一来源的符号：同名既是值（schema 常量）又是类型（z.infer）→ kind=both
     const both = entries.filter((e) => e.kind === 'both').map((e) => e.name)
     expect(both).toContain('SessionEvent')
-  })
+  }, 30_000)
 
   it('diffSurfaces 能报出增删改三种变化（快照机制本身要可靠）', () => {
     const base = [{ name: 'A', kind: 'value' as const }, { name: 'B', kind: 'type' as const }]
