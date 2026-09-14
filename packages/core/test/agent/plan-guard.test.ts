@@ -131,7 +131,7 @@ describe('runner E2E：计划模式收敛（事故回归）', () => {
     await decision.fiber.dispose()
   }, 90_000)
 
-  it('对照：进 plan 后按时 exit → 无提醒、无 stopReason（零误伤）', async () => {
+  it('对照：进 plan 后按时 exit → 收尾为 plan-submitted、无提醒（零误伤）', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     let n = 0
@@ -165,7 +165,9 @@ describe('runner E2E：计划模式收敛（事故回归）', () => {
       tools: [stubRead],
       budget: { maxTurns: 60 },
     })
-    expect(result.stopReason).toBeUndefined()
+    // 交了计划 → run 正常收尾（`plan-submitted`；spec/plan-mode.md 决策 3 改判：exit 结束回合）。
+    // 本用例要防的是**误伤**：不该出现 plan-unconverged、也不该发提醒。
+    expect(result.stopReason).toBe('plan-submitted')
     const log = await EventLog.restore(logFile)
     expect(log.state.planMode).toBe(false)
     expect(log.snapshot().filter((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))).toHaveLength(0)
