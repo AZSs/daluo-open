@@ -35,7 +35,7 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
-- [x] **auto 档：进 plan 模式的确定性判据（缺省 auto）** — commit PENDING；`spec/plan-mode.md` 演进节
+- [x] **auto 档：进 plan 模式的确定性判据（缺省 auto）** — commit `a81d70c`；`spec/plan-mode.md` 演进节
   - **先纠正前提（六家实读）**：并不存在「大多数 agent 默认 auto」——claudecode/opencode/sirius 是「用户选模式 + 模型可调进入工具」、dsh 纯用户 `/plan`、**codex 明确禁止自动进入**（`turn_input.rs:61-65` *Automatic work may neither leave an existing Plan mode nor enter it*）；**只有 Tianshu 有 harness 自动判据且只是 advisory**（其注释明说*绝不直接改 plan mode*）
   - **为什么不照抄 advisory**：本仓实测劝导五次零效果、机制立刻生效 ⇒ daluo 的 auto **直接定档**（与 `--plan` 同一机制路径）
   - **判据**（`agent/auto-plan.ts`，循环开始前定）：改动意图（中英动词）+ 工作区非琐碎（文件数 ≥ **200**，有界扫描跳过 node_modules/.git/.daluo）；`DALUO_PLAN_MODE=off|auto|always`（缺省 auto，非法值 fail loud）；`--plan`（=always+只要计划）/`--no-plan`（=off）按次覆盖；**五入口同源接线**（run/tui/chat/mcp 经 `setupSession`、server 用选项）
