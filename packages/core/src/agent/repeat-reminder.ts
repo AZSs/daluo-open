@@ -47,14 +47,71 @@ export const GOAL_CLASS_STOP = 24
  *
  * **比 Tianshu 少一维**：它的 bin 是「program + 错误类」（`grep·error`）；我们观测在**执行之前**
  * （决策 6），拿不到错误类。要补得把观测点挪到 post-execute——不做（会把提醒延后一整轮）。
+ *
+ * **只对 shell 工具成立**（决策 9.1）：无非空 `command` 参数 → 返回 undefined（不参与 class 档）。
+ *
+ * **取 program 的规则（决策 9.2，真跑踩坑后收紧）**：不能只取命令首 token——真跑实测 17 条 bash 里
+ * **16 条都以 `cd <绝对路径> &&` 开头**（模型不确定 cwd 时的自然写法），首 token 全是 `cd`，
+ * 于是「16 连 bash:cd」被误判成同类打转而被熔断（而它明明在稳步推进）。
+ * 故：按 shell 分隔符切段 → **跳过包装前缀段**（`cd X` 这类只有包装+参数、不含真正程序的段）
+ * → 取首个「非包装、非 flag、非赋值、非路径、非引号」的词作 program（最多看前 3 段）。
+ * 都取不到 → undefined（透明，不计不重置）。**宁可漏判，不可误停**（本闸是熔断闸）。
  */
-export function classOf(toolName: string, input: unknown): string {
+export function classOf(toolName: string, input: unknown): string | undefined {
   const command = (input as Record<string, unknown> | null | undefined)?.command
-  if (typeof command !== 'string') return toolName
-  const first = command.trim().split(/\s+/)[0]
-  if (!first) return toolName
-  const base = first.split('/').pop()
-  return base ? `${toolName}:${base}` : toolName
+  if (typeof command !== 'string') return undefined
+  for (const segment of command.split(/&&|\|\||;|\||\n/).slice(0, 3)) {
+    const program = programOf(segment)
+    if (program) return `${toolName}:${program}`
+  }
+  return undefined
+}
+
+/** 包装前缀 / 内建：它们不构成「这一类操作」的类指纹。 */
+const WRAPPER_PROGRAMS = new Set([
+  'cd', 'pushd', 'popd', 'env', 'time', 'timeout', 'nohup', 'sudo', 'doas', 'command', 'exec',
+  'nice', 'ionice', 'setsid', 'stdbuf', 'unbuffer', 'export', 'set', 'unset', 'source', 'builtin',
+])
+
+function basenameOf(token: string): string {
+  return token.split('/').pop() ?? token
+}
+
+/**
+ * 从单个命令段取「可信 program」：跳过包装前缀（`cd X` 的 X 是路径不是程序；`timeout 30` 的 30 是数字）、
+ * flag、赋值；第一个剩下的词即程序（**允许绝对路径形态**，如 `/usr/bin/grep`）。
+ * 段首就不是可信形态（引号/赋值/flag）→ undefined（该段无程序，继续看下一段；宁可漏判不可误停）。
+ */
+function programOf(segment: string): string | undefined {
+  const tokens = segment.trim().split(/\s+/).filter(Boolean)
+  let i = 0
+  while (i < tokens.length) {
+    const base = basenameOf(tokens[i]!)
+    if (!WRAPPER_PROGRAMS.has(base)) break
+    // cd/pushd 的**目标路径**要一起跳过；其余包装只跳自己的 flag/赋值/纯数字参数
+    if (base === 'cd' || base === 'pushd' || base === 'popd') {
+      i += 2
+      continue
+    }
+    i += 1
+    while (i < tokens.length) {
+      const t = tokens[i]!
+      if (t.startsWith('-') || t.includes('=') || /^\d+$/.test(t)) i += 1
+      else break
+    }
+  }
+  const tok = tokens[i]
+  if (tok === undefined) return undefined
+  if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('-') || tok.includes('=')) return undefined
+  return basenameOf(tok) || undefined
+}
+
+/**
+ * 观测时随调用一起送进来的**工具元数据**（tool-dispatch 从注册表取，不新增通道）。
+ * `shell` 决定该调用是否参与 class 档（决策 9.1）。
+ */
+export interface RepeatCallMeta {
+  shell?: boolean
 }
 
 export interface RepeatReminderConfig {
@@ -250,25 +307,30 @@ export class RepeatCallTracker {
    * 两条链**互相独立**：exact 链被「换参数」打断时 class 链继续增长（这正是 class 档的用途）。
    * 提醒优先级 exact > class（更具体）。命中 exact `thresholds[0]` → gentle；更高档 → detailed。
    */
-  observe(toolName: string, input: unknown): string | undefined {
+  observe(toolName: string, input: unknown, meta: RepeatCallMeta = {}): string | undefined {
     if (!this.tracked(toolName)) return undefined
     const canonical = canonicalize(input)
     const key = JSON.stringify([toolName, canonical])
     const exactCount = this.chain !== undefined && this.chain.key === key ? this.chain.count + 1 : 1
     this.chain = { key, toolName, count: exactCount }
 
-    const className = classOf(toolName, input)
-    const classCount = this.classChain !== undefined && this.classChain.className === className
-      ? this.classChain.count + 1
-      : 1
-    this.classChain = { className, toolName, count: classCount }
+    // class 档**只对 shell 工具**计数（决策 9.1）：非 shell / 提取不到 program → 对 class 链透明
+    // （既不计数也不重置——与 exclude 同语义）。只读探索（read/grep ×N）是进展，不是同类打转。
+    const className = meta.shell === true ? classOf(toolName, input) : undefined
+    let classCount: number | undefined
+    if (className !== undefined) {
+      classCount = this.classChain !== undefined && this.classChain.className === className
+        ? this.classChain.count + 1
+        : 1
+      this.classChain = { className, toolName, count: classCount }
+    }
 
     if (this.thresholdSet.has(exactCount)) {
       return exactCount === this.thresholds[0]
         ? GENTLE_REMINDER
         : detailedReminder(toolName, exactCount, previewArguments(canonical, this.argumentsPreviewChars))
     }
-    if (classCount === this.classWarnThreshold) return classReminder(className, classCount)
+    if (className !== undefined && classCount === this.classWarnThreshold) return classReminder(className, classCount)
     return undefined
   }
 }

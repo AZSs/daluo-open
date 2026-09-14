@@ -111,6 +111,72 @@ function alternatingToolsForeverLlm(): { llm: LlmClient; calls: () => number } {
 
 const stubOther: Tool = { ...stubAction, name: 'stub_other' }
 
+/** shell 型 stub（class 档只对 shell 计数，决策 9.1）：命令 program 固定 → 同类链增长。 */
+const stubShell: Tool = {
+  name: 'stub_shell',
+  readOnly: false,
+  shell: true,
+  description: 'shell stub',
+  parameters: { type: 'object', properties: { command: { type: 'string' } }, required: [] },
+  async run() { return { kind: 'success', output: 'ok' } },
+}
+
+/** 同 program（node）、参数各不相同的 shell 调用永远重复 —— class 档的射程。 */
+function shellSameProgramForeverLlm(): { llm: LlmClient; calls: () => number } {
+  let n = 0
+  const fetchMock = vi.fn(async () => {
+    n += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: `第 ${n} 轮`,
+          tool_calls: [{
+            id: `c-${n}`,
+            type: 'function',
+            function: { name: 'stub_shell', arguments: JSON.stringify({ command: `node test${n}.mjs` }) },
+          }],
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as unknown as typeof fetch
+  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), calls: () => n }
+}
+
+/** 只读探索（非 shell）：变参连调**不该**被 class 档拦（真跑 13 连 grep 的回归）。 */
+function readExploreForeverLlm(): { llm: LlmClient; calls: () => number } {
+  let n = 0
+  const fetchMock = vi.fn(async () => {
+    n += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: `第 ${n} 轮`,
+          tool_calls: [{
+            id: `c-${n}`,
+            type: 'function',
+            function: { name: 'stub_read', arguments: JSON.stringify({ path: `/f${n}.ts` }) },
+          }],
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as unknown as typeof fetch
+  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), calls: () => n }
+}
+
+const stubReadOnly: Tool = {
+  name: 'stub_read',
+  readOnly: true,
+  description: 'read-only stub',
+  parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] },
+  async run() { return { kind: 'success', output: 'ok' } },
+}
+
 describe('RepeatCallTracker 链长度（熔断判据的输入）', () => {
   it('连续相同调用 → 链长递增；换参数/换工具 → 重置', () => {
     const t = new RepeatCallTracker()
@@ -156,31 +222,42 @@ describe('repeat-guard step（原则③：分支是 Step 不是 if）', () => {
     expect(REPEAT_GUARD_STEP_ID).toBe('repeat-guard')
   })
 
-  it('★ class 档：同工具**变参**连调达 classStop → end + kind=class（含 className）', async () => {
+  it('★ class 档（shell 同 program 变参）达 classStop → end + kind=class（含 className）', async () => {
     const t = new RepeatCallTracker()
-    for (let i = 0; i < DEFAULT_CLASS_STOP; i++) t.observe('stub_action', { x: i }) // 参数各不相同
+    for (let i = 0; i < DEFAULT_CLASS_STOP; i++) {
+      t.observe('stub_shell', { command: `node test${i}.mjs` }, { shell: true }) // 参数各不相同，program 相同
+    }
     const ctx = { repeatTracker: t } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
     const out = await createRepeatGuardStep().run(ctx, {} as EventLog)
     expect(out.next).toBe('end')
     expect(ctx.repeatStop).toEqual({
       kind: 'class',
-      className: 'stub_action',
-      toolName: 'stub_action',
+      className: 'stub_shell:node',
+      toolName: 'stub_shell',
       count: DEFAULT_CLASS_STOP,
       stopAt: DEFAULT_CLASS_STOP,
     })
   })
 
+  it('★ 决策 9.1：非 shell 变参连调 30 次 → class 档**不**熔断（只读探索是进展，不是打转）', async () => {
+    const t = new RepeatCallTracker()
+    for (let i = 0; i < 30; i++) t.observe('stub_read', { path: `/f${i}.ts` })
+    const ctx = { repeatTracker: t } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
+    const out = await createRepeatGuardStep().run(ctx, {} as EventLog)
+    expect(out.next).toBe('budget-guard') // 直通，不停
+    expect(ctx.repeatStop).toBeUndefined()
+  })
+
   it('★ class 档在**活跃目标**下放宽（classStopGoal）：20 次不停，24 次才停', async () => {
     const goalLog = { state: { goal: { status: 'active' } } } as unknown as EventLog
     const at20 = new RepeatCallTracker()
-    for (let i = 0; i < 20; i++) at20.observe('stub_action', { x: i })
+    for (let i = 0; i < 20; i++) at20.observe('stub_shell', { command: `node test${i}.mjs` }, { shell: true })
     const ctx20 = { repeatTracker: at20 } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
     expect((await createRepeatGuardStep({ next: 'denial-guard' }).run(ctx20, goalLog)).next).toBe('denial-guard')
     expect(ctx20.repeatStop).toBeUndefined()
 
     const at24 = new RepeatCallTracker()
-    for (let i = 0; i < GOAL_CLASS_STOP; i++) at24.observe('stub_action', { x: i })
+    for (let i = 0; i < GOAL_CLASS_STOP; i++) at24.observe('stub_shell', { command: `node test${i}.mjs` }, { shell: true })
     const ctx24 = { repeatTracker: at24 } as Parameters<ReturnType<typeof createRepeatGuardStep>['run']>[0]
     expect((await createRepeatGuardStep().run(ctx24, goalLog)).next).toBe('end')
     expect(ctx24.repeatStop?.stopAt).toBe(GOAL_CLASS_STOP)
@@ -256,18 +333,36 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
   it('★ class 档：同工具**变参**永远重复 + 无预算 → repeat-loop（kind=class），停在 class 档附近', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
-    const { llm, calls } = varyingCallForeverLlm()
+    const { llm, calls } = shellSameProgramForeverLlm()
     const result = await new AgentRunner().run({
       prompt: '一直干',
       sessionId: 's1',
       logFile,
       llm,
       decision,
-      tools: [stubAction],
+      tools: [stubShell],
     })
     expect(result.stopReason).toBe('repeat-loop')
-    expect(result.reply).toContain('stub_action') // 说明里点名工具/类
+    expect(result.reply).toContain('stub_shell:node') // 说明里点名工具与类
     expect(calls()).toBeLessThanOrEqual(DEFAULT_CLASS_STOP + 1)
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('★ 决策 9.1 回归：只读变参探索（真跑 59 连 grep 的形态）→ 不被 repeat 拦，由预算兜', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const { llm, calls } = readExploreForeverLlm()
+    const result = await new AgentRunner().run({
+      prompt: '探索仓库',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [stubReadOnly],
+      budget: { maxTurns: 25 }, // 25 > exactStop 12、> classStop 16：若闸误开就会先停
+    })
+    expect(result.stopReason).toBe('budget-turns') // 真被预算停，不是被 repeat 误停
+    expect(calls()).toBe(25)
     await decision.fiber.dispose()
   }, 60_000)
 
@@ -294,8 +389,8 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
     const plain = await tempLogFile()
     const d1 = new Context()
     const r1 = await new AgentRunner().run({
-      prompt: '一直干', sessionId: 's1', logFile: plain, llm: varyingCallForeverLlm().llm,
-      decision: d1, tools: [stubAction], budget: { maxTurns: 20 },
+      prompt: '一直干', sessionId: 's1', logFile: plain, llm: shellSameProgramForeverLlm().llm,
+      decision: d1, tools: [stubShell], budget: { maxTurns: 20 },
     })
     expect(r1.stopReason).toBe('repeat-loop')
     await d1.fiber.dispose()
@@ -309,7 +404,7 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
       const isGoal = n === 1
       const body = isGoal
         ? { name: 'goal', arguments: JSON.stringify({ operation: 'create', objective: '把 x 做完' }) }
-        : { name: 'stub_action', arguments: JSON.stringify({ x: n }) }
+        : { name: 'stub_shell', arguments: JSON.stringify({ command: `node test${n}.mjs` }) }
       return new Response(JSON.stringify({
         choices: [{
           index: 0, finish_reason: 'tool_calls',
@@ -318,7 +413,7 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }) as unknown as typeof fetch
     const r2 = await new AgentRunner().run({
-      prompt: '一直干', sessionId: 's2', logFile: goalLogFile, decision: d2, tools: [stubAction],
+      prompt: '一直干', sessionId: 's2', logFile: goalLogFile, decision: d2, tools: [stubShell],
       llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
       budget: { maxTurns: 21 },
     })
