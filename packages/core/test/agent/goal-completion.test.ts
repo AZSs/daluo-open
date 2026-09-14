@@ -466,11 +466,14 @@ describe('自述未验证 → 未确认完成（A2b-4：把免责变成待办）
   it('★ 始终只说「未实测」→ 有界提醒后如实收尾（verification-missing）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
+    // 措辞逐轮不同（都不是逐字复读）——本用例只隔离 A2b-4；**「每次回逐字相同文本」是另一条判据**
+    // （textLoop，见 test/agent/text-loop-recovery.test.ts）。若这里三句逐字相同，两条闸会同时触发，
+    // 调用次数不再由 A2b-4 单独决定，用例就不再隔离它要测的东西。
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'bash', { command: 'git log --oneline -3' })] },
       { content: '结论：留 A（build 未实测）' },
-      { content: '结论：留 A（build 未实测）' },
-      { content: '结论：留 A（build 未实测）' },
+      { content: '结论仍是留 A（build 未实测，无对照样本）' },
+      { content: '最终结论：留 A（build 未实测）' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({

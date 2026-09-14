@@ -70,10 +70,13 @@
   - 3 用例全绿 + 真实 sandbox 冒烟（写 /etc 拒/禁网/workspace 正常）；dispatch passthrough 保留 sandbox 键
   - commit `2611231`；Linux seccomp/容器、细粒度 ACL（读白名单/域名放行）后续
 - [x] **overflow 真实恢复主链接入**（compat #3 Guard）——LLM context-length 400 → request 路由 detect-overflow → compact step 跑真 compactSession（保留窗口逐次减半 + 熔断 2 fail-loud）→ 回归 request 重发。真实触发源落地（此前超长会话 400 直接崩 run）；分类器 isContextOverflowError（400+context 文案保守判）。测试 +12（分类 5 / compact step 4+ / E2E 3）；契约零改动
-- [ ] **textLoop 仍待真实多段生成场景** — *2026-09-14 复核：仍属实*
-  - 现状：`detect-text-loop.ts` 存在且有实现（`detectTextLoop`/`extractTextRuns`），但 **runner 未装配**——`runner.ts:18` 只 import 了 `detectOverflowStep`/`compactStep`，scheduler 的 steps 数组（`:562`）无 `detectTextLoopStep`
-  - 为何不接：v1 单轮生成即停，结构上无 ≥3 条连续文本源；跨轮比较会误伤。**接了就是死代码**
-  - **触发条件**：A2c 多段生成 agent 出现（有真实的多段文本源）
+- [x] **textLoop 接入真实主链**（2026-09-14，**决策改判：接**）— `spec/scheduler.md` §3.1
+  - **复核结论**：原「不接」的两条理由都不成立——①「单轮生成即停、结构上无 ≥3 条连续文本源」被 `completion-guard`（缺省开启）证伪：它把文本出口**回归 request** 并 append `[system 纠正]`（`completion-guard.ts:512-523`，默认 2 次），纠正循环本身造出连续多段文本；②实测缺口：mock LLM「每次回同一段文本」→ `LLM 调用 4 次 / assistant 段数 4 / 纠正 2`，连续 4 段相同文本**无人检测**，只能等 `maxNudges=2` 耗尽——纠正只是同一句话再说一遍（同输入同输出），没有别的信号打破它
+  - **跨轮误伤（旧顾虑）的精确解**：判据是**回合边界**，不是「要不要跨轮比较」——`extractTextRuns` 只取**当前用户回合**（起点 = 最近一条非 `[system 纠正]` 的 user 消息之后）。`[system 纠正]` 是 harness 在同一回合内继续、**不开新回合**（否则纠错链上每段各成一回合，恰好漏掉要管的那种）；真实用户消息是**重复许可**（同一问题问两遍、逐字同样答复合法）
+  - **装配**：`request → detect-text-loop →（未命中）completion-guard /（命中）recover-text-loop → request`；两 step **无条件装配**（与完成契约是否开启无关），id 常量化防 runner 与 step 定义漂移；recover 有界（默认 2，超限 `text-loop-abandoned`）
+  - 测试 +13（`text-loop-step.test.ts` 5：step 直测 + `text-loop-recovery.test.ts` 2：真实 E2E「重复文本被兜底 / 每轮不同文本静默」+ `text-loop.test.ts` +6：**回合边界**——跨轮同答复不误判、纠正链照样命中）；**变异验证**：忠实还原改前状态（文本出口直连 completion-guard + 不装配两 step）→ ★ 用例转红、vitest 退出码 **1**，还原后 **0**
+  - 已知边界（自审记档）：`extractTextRuns` 按「最近真实 user 消息」切回合，故**当前回合内**的重复才判；「已答完的回合」不追（这一版的缺口本就是进行中的回合）。多段 tool 循环中间轮的文本随 tool_calls 不进文本出口（`request-step.ts:266-269`），故 runs 只数文本出口段
+  - **真实冒烟**（`textloop-notrigger.smoke.test.ts`，真模型）：agent 自主修 `calc.mjs`（`a - b` → `a + b`）+ 真跑 `node test.mjs` 通过，**全程零 textLoop 假纠正**——证明接主链后正常路径不被误伤（误报=用假纠正骚扰模型，只真打模型才验得到）
 
 ### 阶段 A：agent 执行深度（roadmap spec/roadmap.md，wayfinder 图 .scratch/daluo-agent/）
 - [x] **A1a edit 工具** — `spec/edit-tool.md`：简单精确替换（old_string 唯一/replace_all）+ read-first 只读门（dispatch 层）
@@ -88,7 +91,7 @@
   - request-step `AGENT_SYSTEM_PROMPT`：让 agent 无引导时**查找并运行项目真实测试**（探测三阶段：无指引=心算假完成→基础=自编轻验证→增强=跑真实 test.mjs 验证）
   - 真实冒烟：无流程引导修 bug → agent 自主跑 test.mjs（3 passed 0 failed）；typecheck 0 错
 - [x] **A2 层2 评估：不需要显式机制** — 真实功能任务（实现 divide 使测试过）agent 自主完成 + 验证，指引够用
-  - hack 边界记录：测试应断言实现质量防 agent 钻空子（globalThis 挂载）；textLoop 自愈待接入
+  - hack 边界记录：测试应断言实现质量防 agent 钻空子（globalThis 挂载）；textLoop 自愈已于 2026-09-14 接入（见上方条目）
   - A2 核心达成（agent 模糊目标自主多步 + 真实验证）
 - [x] **A2b · 显式完成契约**（用户决策改判：指引不是硬保证）— ✅ 已实现（2026-09-12，spec/a2-plan-goal.md A2b 节）
   - **缺口**：完成此前是**推断**的——request 把「LLM 不再调工具」直接当完成（`{next:'end'}`）；模型停止说话 run 就结束，目标还挂着 active，用户看到的却是「干完了」。层1 探测已证实纯指引会被敷衍（自编轻验证、globalThis 挂载绕实现）

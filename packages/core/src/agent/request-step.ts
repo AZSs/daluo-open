@@ -2,8 +2,9 @@
  * request step（spec/tool-loop.md + scheduler.md §5）：dispatch before/request → 真调 LlmClient → append assistant。
  * 从 fold 态完整映射 messages（含历史 + tool result）喂 LLM（foldToLlmMessages）。
  * response 有 tool_calls → append assistant（tool-call 块）→ 去 tool-dispatch；
- * 无 tool_calls → append text → textNext（缺省 end：单轮生成即停；装配显式完成契约时为
- * completion-guard，见 spec/a2-plan-goal.md A2b。textLoop 自愈待多段生成场景，见 spec/scheduler.md Out of Scope）。
+ * 无 tool_calls → append text → textNext（缺省 end：单轮生成即停；真实装配指向
+ * detect-text-loop——文本出口先过 textLoop 兜底，未命中再交 completion-guard，
+ * 见 spec/scheduler.md §3.1 与 spec/a2-plan-goal.md A2b）。
  * LLM 错误经 on/error 决策点（plugin 可拦/改/吞）；reasoning_content 丢弃（契约决策）。
  */
 import type { Step } from '../session/scheduler/scheduler.ts'

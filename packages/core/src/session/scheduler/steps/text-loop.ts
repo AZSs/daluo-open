@@ -1,7 +1,11 @@
 /**
- * textLoop 检测纯函数（spec/scheduler.md 决策 4）。
+ * textLoop 检测纯函数（spec/scheduler.md 决策 4 + 演进节）。
  * 读 fold 态里最近的 assistant 文本段，判连续重复——不靠真 LLM。
  * 归一化后比较：去首尾空白、折叠内部空白，避免「只差标点/空格」的假循环漏报。
+ *
+ * **回合边界（2026-09-14 接主链时补）**：只比较**当前用户回合内**的文本段
+ * （见 `extractTextRuns`）——跨回合的逐字相同回答是合法的（用户把同一件事问两遍，
+ * 答复当然一样），不该被判成循环。
  */
 import type { SessionMessage } from '../../fold.ts'
 
@@ -13,6 +17,9 @@ export interface FoldedTextRun {
   step: number
 }
 
+/** harness 注入的纠正消息前缀（与 recover-text-loop / completion-guard 同形）——它不开新回合。 */
+const CORRECTION_PREFIX = '[system 纠正]'
+
 function normalize(text: string): string {
   return text.trim().replace(/\s+/g, ' ')
 }
@@ -21,6 +28,9 @@ function normalize(text: string): string {
  * 检测最近 `triggerCount` 条 assistant 文本是否连续重复。
  * 只取尾部连续相同的窗口：若最近 N 条全等则命中，否则未命中。
  * triggerCount 须 >= 2（1 无循环语义：任意单条恒自等）；runs 不足则未命中。
+ *
+ * 传入的 runs 应已限定在**当前用户回合内**（`extractTextRuns` 负责切）——
+ * 否则「用户把同一问题问两遍 → 同一段答复」会被误判成循环。
  */
 export function detectTextLoop(runs: readonly FoldedTextRun[], triggerCount: number): boolean {
   if (triggerCount < 2) return false
@@ -31,12 +41,25 @@ export function detectTextLoop(runs: readonly FoldedTextRun[], triggerCount: num
 }
 
 /**
- * 从 fold 态的 assistant 消息提取 text 段。
+ * 从 fold 态的 assistant 消息提取 **当前用户回合** 的 text 段。
  * 供 detect-text-loop step 读 EventLog.state.messages 真实消息用。
+ *
+ * **回合起点 = 最近一条真实 user 消息之后**：`[system 纠正]` 是 harness 在同一回合内继续
+ * （它正是用来打破循环的），不算用户开新回合——否则「用户提问 → 纠正 → 纠正」这条链上每段
+ * 各成一回合，textLoop 永远看不到连续重复，恰好漏掉它要管的那一种。
+ * 反过来，真正的用户消息是**重复许可**：同一问题问两遍、逐字同样的答复是合法的。
  */
 export function extractTextRuns(messages: readonly SessionMessage[]): FoldedTextRun[] {
+  let turnStart = 0
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]!
+    if (message.role === 'user' && !message.content.startsWith(CORRECTION_PREFIX)) {
+      turnStart = i + 1
+      break
+    }
+  }
   const runs: FoldedTextRun[] = []
-  for (const message of messages) {
+  for (const message of messages.slice(turnStart)) {
     if (message.role !== 'assistant') continue
     const text = message.content
       .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
