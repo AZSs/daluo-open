@@ -118,6 +118,16 @@ export class LlmClient {
 - `DALUO_LLM_MAX_RETRIES`（0–20）/ `DALUO_LLM_FALLBACK_MODELS` 可选；缺省不产生键（LlmConfig v1 三键兼容）。
 - `LlmClient(config, doFetch?, timeoutMs?, retry?)`：`retry.maxRetries ?? config.maxRetries ?? 2`、`retry.fallbackModels ?? config.fallbackModels ?? []`。
 
+### 演进2：首字节超时**可从 env 配**（补实现与本文档的缺口）
+
+- 本文档上文写「timeout（AbortSignal）…… 默认如 120s，**可配**」，但实现里只有构造函数第三入参，
+  而产品入口一律 `new LlmClient(config)`、从不传 → **env 配不了**（文档承诺 ≠ 可用）。
+- **实测触发**：20 万 token 级上下文的写产物请求，provider 首字节超过 120s → `LlmTimeoutError` 掐死，
+  前面十几分钟的读取全部白烧（且进程仍 exit 0，脚本层面看不出失败——另一个待办）。
+- **落点**：新增可选 `DALUO_LLM_TIMEOUT_MS`（≥1000，缺省不产生键）；`LlmClient` 超时取**三级**：
+  构造入参 > `config.timeoutMs` > 默认 120s（与 `maxRetries`/`fallbackModels` 同款三级）。
+  用例 `llm.test.ts`「超时可从 config 取」锁住这一级——删掉该级用例转红（变异验证过）。
+
 ### 明确不移植（对齐取舍，见 refactor-plan 回炉1）
 
 订阅用户 429 不重试 / fast-mode cooldown / Persistent 无人值守无限重试 / 跨 provider（Bedrock/Vertex）故障转移 / SDK 400 max-tokens 自愈（daluo 无 max_tokens）/ cost 价格表（usage 字段已够）。

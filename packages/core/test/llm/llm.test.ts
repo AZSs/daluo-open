@@ -93,6 +93,19 @@ describe('LlmClient.complete', () => {
     await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/timeout after 50ms/)
   })
 
+  it('超时可从 **config** 取（产品入口只 new LlmClient(config)，env 配了必须生效）', async () => {
+    // 这条锁的是「三级取超时」里的 config 那一级：产品入口从不传构造入参，
+    // 若把 config.timeoutMs 这一级删掉，本用例会退化成等默认 120s → 超时失败。
+    const fetchMock = vi.fn((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      }),
+    ) as unknown as typeof fetch
+    const client = new LlmClient({ ...config, timeoutMs: 40 }, fetchMock) // 注意：不传第三个入参
+
+    await expect(client.complete([{ role: 'user', content: 'x' }])).rejects.toThrow(/timeout after 40ms/)
+  })
+
   it('choices 缺失 → throw（不静默返回空成功）', async () => {
     const fetchMock = mockFetchResponse({ choices: [] })
     const client = new LlmClient(config, fetchMock)
