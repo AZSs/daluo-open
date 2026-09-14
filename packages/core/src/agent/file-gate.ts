@@ -37,6 +37,26 @@ export async function statMtimeMs(path: string): Promise<number | null> {
   }
 }
 
+/** stat 结果（mtime + 是否普通文件）；ENOENT → null。 */
+async function statPath(path: string): Promise<{ mtimeMs: number; isFile: boolean } | null> {
+  try {
+    const st = await stat(path)
+    return { mtimeMs: st.mtimeMs, isFile: st.isFile() }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/**
+ * 非普通文件（目录 / FIFO / 设备…）不可读写：`fs/promises` 的 read/write **不认 AbortSignal**，
+ * 对 FIFO 读（无写端）/写（无读端）会**永久阻塞**（探针见 spec/compat-guards.md §3；写侧同样 3s 未返回）。
+ * `Tool.timeoutMs` 就位后不会拖死主循环，但要等满 30s 才报错、且悬空读会拖住进程退出——
+ * 故在门前**快速拒绝**（spec/tools.md「必须是普通文件」）。超时只作未知形态的兜底。
+ */
+export const NOT_A_REGULAR_FILE = '不是普通文件（目录 / FIFO / 设备等特殊文件不可读写——读取会永久阻塞）'
+
 function sameSlice(a: ReadSlice | undefined, b: ReadSlice | undefined): boolean {
   return (a?.offset ?? undefined) === (b?.offset ?? undefined) && (a?.limit ?? undefined) === (b?.limit ?? undefined)
 }
@@ -61,7 +81,12 @@ export interface FileGateOpts {
  * 新文件 write 无需先 read。返回 run / deny（拒，回 LLM error）/ dedupe（跳过执行直接产出 stub）。
  */
 export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecision> {
-  const cur = await statMtimeMs(opts.path)
+  const st = await statPath(opts.path)
+  // 非普通文件（目录/FIFO/设备）：三态都拒——见 NOT_A_REGULAR_FILE 的理由
+  if (st !== null && !st.isFile) {
+    return { action: 'deny', message: `${NOT_A_REGULAR_FILE}：${opts.path}` }
+  }
+  const cur = st?.mtimeMs ?? null
 
   if (opts.op === 'read') {
     const stamp = opts.state.get(opts.path)

@@ -126,3 +126,68 @@ describe('write/edit read-first + 防陈旧', () => {
     if (g.action === 'deny') expect(g.message).toContain('需先 read_file')
   })
 })
+
+/**
+ * 特殊文件判据（spec/tools.md「必须是普通文件」，2026-09-14 加）。
+ * 依据：fs/promises 的 read/write **不认 AbortSignal**，对 FIFO 读（无写端）/写（无读端）**永久阻塞**
+ * （3–4s 探针均未返回）——在门前快速拒绝；`Tool.timeoutMs` 只作未知形态的兜底。
+ * `mkfifo` 非 Windows 命令 → 该组用例在 win32 跳过（对齐本仓 skipIf 平台门惯例）。
+ */
+describe.skipIf(process.platform === 'win32')('特殊文件（FIFO / 目录）判据', () => {
+  async function makeFifo(dir: string, name = 'pipe1'): Promise<string> {
+    const p = join(dir, name)
+    const { execFile } = await import('node:child_process')
+    await new Promise<void>((resolve, reject) => {
+      execFile('mkfifo', [p], (err) => (err ? reject(err) : resolve()))
+    })
+    return p
+  }
+
+  it('★ read 一个 FIFO → 立刻 deny（不是等 30s 超时，更不是永久挂住）', async () => {
+    const dir = await tempDir()
+    const p = await makeFifo(dir)
+    const { state, readSet } = fresh()
+    const t0 = Date.now()
+    const g = await gateFileAccess({ op: 'read', path: p, state, readSet })
+    expect(Date.now() - t0).toBeLessThan(2000)
+    expect(g.action).toBe('deny')
+    if (g.action === 'deny') expect(g.message).toMatch(/普通文件/)
+  })
+
+  it('★ 覆盖一个 FIFO（write，已存在）→ 立刻 deny（写同样会阻塞）', async () => {
+    const dir = await tempDir()
+    const p = await makeFifo(dir)
+    const { state, readSet } = fresh()
+    readSet.add(p) // 假装已 read 过，越过 read-first 门 → 验的是特殊文件判据本身
+    const t0 = Date.now()
+    const g = await gateFileAccess({ op: 'write', path: p, state, readSet })
+    expect(Date.now() - t0).toBeLessThan(2000)
+    expect(g.action).toBe('deny')
+    if (g.action === 'deny') expect(g.message).toMatch(/普通文件/)
+  })
+
+  it('目录也拒（同一判据覆盖，文案给出可行动信息）', async () => {
+    const dir = await tempDir()
+    const { state, readSet } = fresh()
+    const g = await gateFileAccess({ op: 'read', path: dir, state, readSet })
+    expect(g.action).toBe('deny')
+    if (g.action === 'deny') expect(g.message).toMatch(/普通文件/)
+  })
+
+  it('新文件 write（路径不存在）不受影响 → 仍 run', async () => {
+    const dir = await tempDir()
+    const { state, readSet } = fresh()
+    const g = await gateFileAccess({ op: 'write', path: join(dir, 'brand-new.txt'), state, readSet })
+    expect(g.action).toBe('run')
+  })
+
+  it('普通文件读写不受影响 → run（零回归）', async () => {
+    const dir = await tempDir()
+    const p = join(dir, 'a.txt')
+    await writeFile(p, 'x', 'utf8')
+    const { state, readSet } = fresh()
+    expect((await gateFileAccess({ op: 'read', path: p, state, readSet })).action).toBe('run')
+    readSet.add(p)
+    expect((await gateFileAccess({ op: 'write', path: p, state, readSet })).action).toBe('run')
+  })
+})
