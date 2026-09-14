@@ -72,6 +72,7 @@
   - **探针（本人实跑）**：读 FIFO（无写端）4s 未返回；**写 FIFO（无读端）3s 未返回**——两侧都阻塞，故三态都拒
   - 测试 +6（`file-gate.test.ts` 5：FIFO 读/写/目录/新文件/零回归，win32 跳过；`tool-dispatch-limits.test.ts` 1：**真 read_file + 真 FIFO → 秒级 error**）
   - **闸必红过**：去掉 `!isFile` 判据 → 3 条红（`expected 'run' to be 'deny'`），**退出码 1**
+  - **改完文件门后再真跑一次**（三态门是每次 read/write 都过的路径）：同任务真 CLI `daluo run` → **exit 0**，真修 + 自验证（修复前 `AssertionError: -1 !== 5` / 修复后 `all tests passed`）+ 独立验证子代理带**证伪意图**复算（含 SHA256 比对文件内容）——普通文件路径零回归
   - `npm run check` 全绿：**1543 passed / 7 skipped**
 
 ### 产品
