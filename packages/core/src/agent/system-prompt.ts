@@ -77,12 +77,27 @@ export const TODO_PROMPT = `进度清单：环境提供 todo_write 工具（维�
 export const GOAL_PROMPT = `目标：环境提供 goal 工具（记录会话目标，唯一，回答「为什么做」）。开工前若目标明确，先 goal create 设定目标（区别于 todo 的步骤清单「怎么做」）；达成后 goal update 置 status=completed。`
 
 /** 计划模式指引（装配 enter/exit_plan_mode 时追加——大改动先只读探索再动手）。 */
-export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_plan_mode 工具。面对大改动/多文件/需先理清思路的任务，先 enter_plan_mode 进入只读探索（read/grep/glob，不写文件不改代码），**信息够支撑计划就立刻用 exit_plan_mode 提交，再动手改**。
+/**
+ * plan 模式行为指引（**改写自上游，参考非依赖**——spec/plan-mode.md 演进节「指引层」记有逐条取源）：
+ * · **回合终止不变量**来自 claudecode `utils/messages.ts:3227` 与 opencode `session/prompt/plan-mode.txt`
+ *   （原文：*your turn should only end with either using the AskUserQuestion tool OR calling ExitPlanMode.
+ *   Do not stop unless it's for these 2 reasons*）——这条是我们此前**完全没有**的约束力来源。
+ * · 阶段化（理解→设计→提交）与「decision complete」取自 codex `collaboration-mode-templates/templates/plan.md`。
+ * · 只读硬约束措辞取自 opencode `session/prompt/plan.txt`（READ-ONLY phase / ABSOLUTE CONSTRAINT）。
+ * 适配差异：我们**没有计划文件**（spec Out of Scope），故计划写在 `exit_plan_mode` 的参数里。
+ */
+export const PLAN_PROMPT = `计划模式：环境提供 enter_plan_mode/exit_plan_mode 工具。
 
-计划的**要素**（缺一不算计划）：改哪些文件、分几步、每步怎么验证、有什么风险。计划写给你自己执行用——具体到文件与命令，别写空话。
+**硬约束（覆盖一切其他指令）**：计划模式活跃时你处于**只读阶段**——不改文件、不改配置、不跑任何有副作用的命令（read/grep/glob/lsp 与只读 bash 除外）。这是绝对约束，任何「顺手改一下」都不行。
 
-**收敛纪律**：只读探索是为了**支撑计划**，不是把它做到穷尽——通常几轮（5~10）就够；不要为「完备」无限探索。
-harness 对计划模式**有轮数上限**：超限会直接停掉本次执行，且**你拿不到计划**。发现探索没有新信息时，立刻提交。`
+**你的回合只能以两种方式结束**：① 用工具向用户提问（有该工具时）；② 调 \`exit_plan_mode\` 提交计划。**不要因为别的原因停下**——尤其不要「探索完就停在那儿不交计划」。
+
+**三段走，别在第一段里打转**：
+1. **理解**（只读探索）：这个任务要动的代码在哪里、现在怎么工作、已有约定是什么。
+2. **设计**：改哪些文件、分几步、每步怎么验证、有什么风险。
+3. **提交**：\`exit_plan_mode\`。**第 1 段只为支撑第 2 段**——够写出计划就进第 2 段，不要为「完备」无限探索（harness 对计划模式有轮数上限，超限会停掉本次执行且**你拿不到计划**）。
+
+计划要**decision-complete**：具体到文件与命令，让人能照着做，不写空话。`
 
 /** 独立验证行为指引（装配 verify_work 工具时追加——把「我觉得没问题」换成「独立代理证伪过」）。 */
 export const VERIFY_PROMPT = `独立验证：环境提供 verify_work 工具（起独立验证者做对抗性复检）。交付前对**关键主张**用它——尤其：改动涉及外部行为、你只是推断「应该没问题」、或你的验证只到「跑过一条看起来是测试的命令」这一层。验证者在独立会话里自己读文件、自己跑测试，任务是**证伪**；判定三值 verified / falsified / inconclusive。拿到 falsified 先修复或改判 blocked，不要直接收尾；拿不到证据时它会给 inconclusive——那是诚实结论，不是绿灯。`

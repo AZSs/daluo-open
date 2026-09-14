@@ -75,7 +75,52 @@ trace 里的结构性事实：大仓库那 3 次**全程 assistant 文本 0 段*
 从不产出文本 ⇒ **任何「想清楚就提交」式的劝导都撞在同一堵墙上：它没有停下来想的那个回合**。
 （对照：`spec/compat-guards.md` §1 记过 codex 主循环注释「只要压缩正常就不担心死循环」——业界对「模型自己会停」的假设同样不可靠。）
 
-故**指引层到此为止**（不再堆措辞）。要真解决需**机制层**，候选（**未实现，待决策**）：
+## 演进：提示词拿来主义 + 一个我们缺的配套设计（2026-09-14，六家逐字实读后）
+
+**做法**：提示词层不再自己憋，**逐字读六家再改写**（`spec/compat-guards.md` 的方法论）。逐字取源与借鉴点：
+
+| 来源（逐字实读） | 借鉴的是什么 | 原文关键句 |
+|---|---|---|
+| claudecode `src/utils/messages.ts:3227` | **回合终止不变量** | *your turn should only end with either using the AskUserQuestion tool OR calling ExitPlanMode. **Do not stop unless it's for these 2 reasons*** |
+| opencode `packages/opencode/src/session/prompt/plan-mode.txt:2,63-67` | 同上（实验路径）+ 阶段化 | *Phase 5: Call plan_exit tool* / *you MUST NOT make any edits…* |
+| codex `codex-rs/collaboration-mode-templates/templates/plan.md:1` | **三段走 + decision-complete** | *You work in 3 phases…it must be **decision complete*** |
+| opencode `session/prompt/plan.txt:4-9` | 只读硬约束措辞 | *CRITICAL: Plan mode ACTIVE… This ABSOLUTE CONSTRAINT overrides ALL other instructions* |
+| Tianshu `src/prompt/volatile.ts:74-139` | 「一鼓作气推进、不要每轮停下来问」 | *推进节奏 — 一鼓作气把计划推到成熟* |
+
+我们**改写**（不是照抄）：合并成「硬约束 + 回合终止不变量 + 三段走（理解→设计→提交）+ decision-complete」，
+并**适配差异**——我们**没有计划文件**（本 spec Out of Scope），故计划写在 `exit_plan_mode` 的参数里
+（claudecode/opencode/sirius 都是「增量写计划文件」+ `## Plan File Info`，直接抄会指向不存在的文件）。
+每句的出处写进了 `PLAN_PROMPT` 的注释（本仓红线：不得伪造血统，参考要标明是参考）。
+
+### 更重要的发现：**六家的提示词都配套一个我们没有的机制**
+
+| 项目 | 「交计划」在协议上意味着什么（逐字实读） |
+|---|---|
+| claudecode | `ExitPlanMode` 的 `checkPermissions` 返回 `behavior:'ask'`（`ExitPlanModeV2Tool.ts:233-238`，「Exit plan mode?」）→ **阻塞等用户批准**；批准后返回「User has approved your plan. You can now start coding.」（同回合继续） |
+| opencode | `plan_exit` 内 `question.ask`（`src/tool/plan.ts:30-44`）→ 选 No 抛 `Question.RejectedError`，选 Yes 注入 `agent:"build"` 消息 → **阻塞 + 切换 agent** |
+| sirius / dsh | `ExitPlanMode.onApprove` / `exit_plan_mode` 内 `userQuestions.ask(Approve / Keep planning)`（`sdk/…/plan-mode.ts:76`、`plan-mode/src/index.ts:302-317`）→ **阻塞审批门** |
+| Tianshu | `plan action=submit` → 审批卡（`src/tools/plan.ts:246,290`）；批准才解锁写操作 |
+| codex | 无 exit 工具：助手文本输出 `<proposed_plan>` 块（`turn.rs:2084` 提取）→ **回合结束**，TUI 侧再弹确认 |
+
+**共同点：调 exit ≠ 翻个布尔值**——它是**把控制权交回用户**（阻塞审批，或结束回合 + 客户端确认）。
+而我们的 `exit_plan_mode` 只是 append 一个 `plan/mode{active:false}` 事件、把计划当 tool result 返回，
+**回合照跑、没人被问、控制权没转移**（`spec/plan-mode.md` 决策 3 当初有意「不做 askQuestion 审批」）。
+这就解释了实测：在大仓库里模型**感觉不到「交计划」是个把这活儿交出去的出口**，于是继续探索。
+
+**第二轮实测（拿来主义提示词，探针 5，同日）**：把上面那张表的句子都合进 `PLAN_PROMPT` 后，同协议并行跑 3 次 →
+`exit_plan_mode` 仍是 **0/3**（1 次进了 plan 模式但 21 轮未提交；2 次**连进都没进**，40 轮撞预算），
+三次 assistant 文本仍为 **0 段**。即：**提示词层（自写与拿来主义）两轮都无效**——
+与上表一致：**我们的提示词缺的不是措辞，是它配套的那个机制**。那句「回合只能以这两种方式结束」
+在没有「交回控制权」的 exit 语义下是**空指**。
+
+**是否补这个机制属独立决策**（改决策 3，且要处理「无交互通道时怎么办」：headless 下没有用户可问，
+claudecode 的做法是 `requiresUserInteraction()` 按场景返回 false）。候选形态（**未实现**）：
+①`exit_plan_mode` 后**结束回合**（run 以「计划」为产出收尾，stopReason 如 `plan-submitted`）——无审批通道也成立；
+②有 `askUser` 通道时**阻塞问「按这个计划执行吗」**（对齐六家）；③对齐 Tianshu 的机制兜底（无工具轮 / kick）。
+
+### 机制层候选（提示词之外，仍未实现）
+
+候选（**未实现，待决策**）：
 
 1. **强制文本轮（kick）**：plan 轮达阈值时，该轮 request **不提供工具**（或只提供 `exit_plan_mode`），
    逼模型产出文本/计划。参照 Tianshu `convergence-detector`：首次直落 L3 会**降级为 kick 缓一轮**（`src/agent/loop.ts:3039`）。
