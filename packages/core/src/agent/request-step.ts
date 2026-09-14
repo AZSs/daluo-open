@@ -15,6 +15,7 @@ import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
 import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
 import { isContextOverflowError } from '../llm/retry.ts'
+import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
@@ -180,7 +181,17 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         }
         if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
         // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
-        if (log.state.planMode) parts.push({ kind: 'plan-mode', text: '当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码；制定计划后 exit_plan_mode 提交。' })
+if (log.state.planMode) {
+          // 实时预算（spec/plan-mode.md 演进节「指引层」）：轮数从事件日志算（planTurnsSinceEnter 单一来源，
+          // 与 plan-guard 的止损判据同源）。探针 3 证据：模型无视两条一次性提醒 → 每轮可见的消耗更显眼。
+          const planTurns = planTurnsSinceEnter(log.snapshot(), true)
+          parts.push({
+            kind: 'plan-mode',
+            text: `当前处于计划模式：只读探索（read/grep/glob/lsp），不写文件不改代码。`
+              + `已探索 ${planTurns} 轮（上限 ${DEFAULT_PLAN_MAX_TURNS}）——信息够支撑计划就立刻 exit_plan_mode 提交`
+              + `（含：改哪些文件 / 分几步 / 怎么验证 / 风险）；超限会被停掉且拿不到计划。`,
+          })
+        }
         if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
       }
       // 重复工具调用提醒（advisory，对齐 dsh repeat-tool-reminder）：读取上一轮 dispatch 记下的提醒

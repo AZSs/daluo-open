@@ -11,7 +11,7 @@ export function createEnterPlanModeTool(annotate: (event: { type: 'plan/mode'; a
     name: ENTER_PLAN_MODE,
     readOnly: true,
     capability: 'plan', // 装配 plan 行为指引（PLAN_PROMPT，spec/plan-mode.md 主动引导）
-    description: '进入计划模式：此后只做只读探索（read/grep/glob/lsp），不写文件、不改代码，先制定计划。退出用 exit_plan_mode。',
+    description: '进入计划模式：此后只做只读探索（read/grep/glob/lsp），不写文件、不改代码，先制定计划。信息够支撑计划（通常几轮）就用 exit_plan_mode 提交——不要为完备无限探索，超轮数上限会被停掉且拿不到计划。',
     parameters: { type: 'object', properties: {} },
     async run() {
       await annotate({ type: 'plan/mode', active: true })
@@ -29,7 +29,7 @@ export function createExitPlanModeTool(annotate: (event: { type: 'plan/mode'; ac
     parameters: {
       type: 'object',
       properties: {
-        plan: { type: 'string', description: '计划内容（要做什么、怎么做、验证方式）' },
+        plan: { type: 'string', description: '计划内容——须含：改哪些文件、分几步、每步怎么验证、风险。（给你自己执行用：具体到文件与命令，别写空话）' },
       },
       required: ['plan'],
     },

@@ -35,6 +35,15 @@
   - env 配置（zod）+ 非流式 chat.completions；真实冒烟通过（hub/v1 + deepseek-v4-flash）；reasoning 不进日志
 
 ### Agent 会话
+- [x] **plan 收敛指引（三处）——实测未改变行为（负结果，已如实记档）** — `spec/plan-mode.md` 演进节「指引层」
+  - **做了什么**：按「闸只能兜底，指引要让模型不需要被止损」的思路补三处——静态 `PLAN_PROMPT`（计划要素 + 收敛纪律 + 「超限拿不到计划」）、**动态块带每轮可见的实时预算**（`已探索 N 轮（上限 M）`，轮数复用 `planTurnsSinceEnter` 单一来源）、`exit_plan_mode` 的 plan 参数要素清单。测试 +3（三处各一，含「请求体里真带预算」的行为断言）
+  - **实测（探针 4）**：opencode 6095 文件同协议**并行跑 3 次** → **3/3 仍是 plan 轮 20、提醒 2 条、`exit_plan_mode` 调用 0**（全部到上限被停、无计划）；**小任务对照**（2 文件合成项目 + 同一套指引）→ **9 轮自主提交计划**（`plan/mode [true,false]`，含现状/文件/步骤）
+  - **诊断（比结论更重要）**：**规模相关，不是措辞问题**。同一指引下小任务自然收敛；大仓库那 3 次 **assistant 文本 0 段**——纯 tool_calls 循环，从不产出文本 ⇒ 所有「想清楚就提交」式劝导都撞在同一堵墙上：**它没有停下来想的那个回合**
+  - 三份大仓库 trace + 一份小任务 trace 入库（`.scratch/plan-probe-traces/`，已核验不含凭证值）
+  - **未实现、待决策（机制层，spec 已列三候选）**：①**强制文本轮 kick**（阈值轮不带工具，逼产出文本/计划；参照 Tianshu 的 kick 缓一轮；代价：本仓把 `concludesTurn` 列为不定义，需改 spec + 处理与完成契约的交互）②**产品侧 `--plan`**（显式进入 + 由 harness 发起一次无工具总结请求产出计划；顺带解决进入率——探针 2 曾 30 轮没自主进入）③降 `planMaxTurns`（只更早止损，不解决产出，单独做无意义）
+  - 闸必红过：三处任一去掉 → 对应用例红（新增用例先红过才实现）
+  - `npm run check` 全绿：**1581 passed / 7 skipped**
+
 - [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— commit `087b8b5`；`spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
   - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
   - **解析收敛为单一函数** `parseUsage`（`llm/client.ts`）：非流式与流式**同一来源**——此前两处各写一份映射，加字段必漏一处
