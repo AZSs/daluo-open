@@ -87,6 +87,11 @@ export interface StepContext {
    */
   turnConclusion?: { toolName: string; output: string }
   /**
+   * 「本次只要计划」（`--plan`，spec/plan-mode.md 演进节）：`concludesTurn` 工具是否**结束整个 run**。
+   * 非 planOnly（含 auto 进入）→ 只结束**计划阶段**，回合继续 ⇒ 模型带着计划进入实现。
+   */
+  planOnly?: boolean
+  /**
    * kick 档标记（spec/plan-mode.md 演进节）：`plan-guard` 到 kickAt 时置，
    * `request-step` 消费即清——该轮**只提供 `concludesTurn` 工具**（收走探索工具），逼模型产出文本。
    */

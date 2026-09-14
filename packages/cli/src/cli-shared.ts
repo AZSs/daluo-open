@@ -11,7 +11,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
-  assembleTools, sessionBudgetFromEnv, SESSION_COMPACT_BUDGET,
+  assembleTools, sessionBudgetFromEnv, SESSION_COMPACT_BUDGET, parsePlanModeEnv,
 } from '@daluo/core'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
@@ -138,6 +138,11 @@ export interface SessionSetup {
    * **五个产品入口共用这一份**——先前 chat/server 各写一份字面量，run/tui/mcp 三处一个都没有。
    */
   compact: { contextWindowTokens: number; keepMessages: number }
+  /**
+   * 计划模式档（spec/plan-mode.md 演进节「auto 档」）：由 env `DALUO_PLAN_MODE` 定，
+   * 缺省 `auto`（改动意图 + 大工作区 → 启动即进计划模式）。`--plan` / `--no-plan` 可按次覆盖。
+   */
+  planMode: import('@daluo/core').PlanModeChoice
 }
 
 /**
@@ -216,6 +221,7 @@ export async function setupSession(input: {
     budget: sessionBudgetFromEnv(env),
     // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它
     compact: { ...SESSION_COMPACT_BUDGET },
+    planMode: parsePlanModeEnv(env),
   }
 }
 

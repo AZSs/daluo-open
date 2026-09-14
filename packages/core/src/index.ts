@@ -51,6 +51,9 @@ export type { RunInput, RunOutput, RunStopReason } from './agent/runner.ts'
 // 运行预算（spec/budget.md）：嵌入方要能命名类型 + 复用产品缺省（主会话 maxTurns 200）与 env 覆盖。
 export { DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, SESSION_MAX_TURNS_ENV, sessionBudgetFromEnv } from './agent/budget.ts'
 export type { RunBudget } from './agent/budget.ts'
+// 计划模式档（spec/plan-mode.md 演进节）：产品入口要能命名它 + 复用 env 解析。
+export { PLAN_MODE_ENV, parsePlanModeEnv } from './agent/auto-plan.ts'
+export type { PlanModeChoice } from './agent/auto-plan.ts'
 export { LlmClient } from './llm/client.ts'
 export type { ChatMessage, LlmClientRetryOpts, LlmResponse, LlmToolCall, LlmToolCallWire, LlmToolDef } from './llm/client.ts'
 export { loadLlmConfig } from './llm/env.ts'

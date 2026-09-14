@@ -250,6 +250,82 @@ opencode 是 `/plan` 或 agent 选择、codex 是 `/plan` slash command、sirius
 **但没有改善与真实改动的吻合度，也没减少幻造**；两个 3 次样本的差异在噪声内，**不声称改进**。
 **保留该清单**（形态改善对消费者有用：执行者能分辨哪些已核实），但**不记为「提升召回率」的方案**。
 
+## 演进：auto 档——进 plan 模式的**确定性判据**（2026-09-14，产品侧）
+
+**先纠正一个前提**（六家逐字实读）：并不存在「大多数 agent 默认 auto」。真实分布是——
+
+| 项目 | 谁决定进 plan | harness 自动判据 |
+|---|---|---|
+| claudecode | ①用户（`/plan`、shift+tab、`--plan-mode-required`、config）②**模型工具 `EnterPlanMode`**（其 prompt 里列了 7 条「何时该进」判据）③teammate/config 驱动 | **无**（复杂度判据只在**给模型看的 prompt** 里：`>2-3 files`） |
+| codex | **仅用户**（`/plan`、shift+tab） | **无，且反向禁止**：`turn_input.rs:61-65` *Automatic work may neither leave an existing Plan mode nor enter it* |
+| opencode | 用户选 `plan` agent；模型有 `plan_exit`（`plan_enter` 实现未核实） | **无**（"何时该进"的判据在 `plan-enter.txt` 给模型） |
+| **Tianshu** | ①用户 shift+tab ②模型 `plan action=enter_mode` ③**harness 自动** | **有**：`classifyPlanMethodology()==='full'` → 发 constitutional advisory **建议**模型进入，**明说「绝不直接改 plan mode」**（`plan-mode-advisor.ts:88`）；默认 auto |
+| dsh | **仅用户** `/plan`（plan mode 是 *soft guidance*） | **无** |
+| sirius | 用户选 plan agent + 模型 `plan_enter/plan_exit` | **无** |
+
+**我们的证据（为什么不能照抄 Tianshu 的 advisory）**：本仓实测——对这个模型，**劝导类干预五次全零效果**
+（自写/拿来主义/换语言/计划文件/实时预算），而**机制类立刻生效**（kick 收走工具 → 提交 3/3）。
+故 daluo 的 auto 档**直接置位**（不 advisory）：与 `--plan` 同一条机制路径，只是判据来自 harness。
+
+**判据（确定性、循环开始前定）**：`shouldAutoPlan({ prompt, repoFiles })` —— 两条**同时**满足：
+
+1. **改动意图**：prompt 命中改动动词（中：改/加/实现/重构/迁移/修复/新增/删除/替换/接入；英：add/implement/refactor/migrate/fix/change/update/wire）。
+2. **工作区非琐碎**：仓库文件数 ≥ `AUTO_PLAN_MIN_FILES`（缺省 **200**，跳过 `node_modules`/`.git`/`.daluo`；有界扫描）。
+
+**为什么是「循环开始前 + 文本/规模」而不是「等它出手改再拦」**：实测（探针 11）——大仓库 + 改动型任务、
+不给 `--plan`，两次真跑分别 **24 轮/44 次调用**与 **31 轮/61 次调用**，**两次都从未发生任何改动**（也没进 plan 模式）。
+即「等首次写操作」这个信号**不会出现**；并且这也说明大仓库上普通「去实现」任务会**空转**——
+auto-plan 顺带把这类任务变成「先出计划、再实现」。
+
+**档位**：`DALUO_PLAN_MODE=off|auto|always`（缺省 **auto**）；CLI `--plan`（= always + 只出计划）
+与 `--no-plan`（= off）按次覆盖。阈值与判据**是本仓的选择**（Tianshu 的 `full` 判据依赖它的
+task-contract/分支/深度层信号，我们没有那套输入），故按我们的输入定义，并标注**待真跑校准**。
+
+**`planOnly` 与 `concludesTurn` 的关系（本轮细化）**：`exit_plan_mode` 是否**结束整个 run** 取决于
+「用户是不是只要计划」——
+- `--plan`（`planOnly: true`）→ 结束 run，reply = 计划，`stopReason: 'plan-submitted'`（用户只要计划）；
+- 其他（含 auto 进入）→ **只结束计划阶段**，回合继续 ⇒ 模型带着刚提交的计划**进入实现**
+  （对齐 claudecode `ExitPlanMode` 批准后 *"You can now start coding."* 的形态；此前我们一律结束 run，
+  等于把 auto 变成「只给计划不干活」，产品上说不通）。
+
+### 实测：auto 档解决了「进入」，暴露了「计划→实现」这一环（探针 12/13，同日）
+
+**auto 档验收（探针 12，不给任何 flag，纯缺省判据 `DALUO_PLAN_MODE=auto`）**：大仓库 + 改动型任务 2 次 →
+
+| 试次 | plan/mode | 轮次/工具数 | 提交计划 | **提交后的改动调用** |
+|---|---|---|---|---|
+| 1 | `[true,false]` | 40 / 73 | ✅ | **0** |
+| 2 | `[true,false]` | 40 / 77 | ✅ | **0** |
+
+⇒ **进入问题解决**（两次都从第 1 轮就在计划模式，且都提交了计划——此前靠自觉是抽奖）。
+**但「计划 → 实现」这一环断了**：提交后它继续探索到预算耗尽，**一次改动都没做**。
+
+**与普通模式的对照（探针 11，无 `--plan`、纯模型自觉）**：同样的大仓库 + 改动型任务 2 次 →
+**24 轮/44 次调用**与 **31 轮/61 次调用**，**两次都从未发生任何改动**（也没进计划模式）。
+
+**结论（2026-09-14 自我更正，重要）**：首版我写成「**这个模型**在大仓库上不做出手改动」——**错的**。
+用户当场反驳：「你现在不也是这个模型吗」——**成立**：同一模型（deepseek-flash）在 ZCode 里整场都在
+改这个仓（4000+ 文件）。即能力不是问题，**「这几次 run 里它没动手」才是有证据的表述**，
+差异只可能在 **harness / 提示词 / 任务形态**一面。
+
+**严格核验（结构化字段判，不按子串——首版测量用了宽松匹配，把 `2>&1` 当写模式、把 grep 出来的
+文件内容里的 `error` 当错误，已纠正）**：4 次 run（auto 2 + normal 2）**写类工具调用 0、bash 真写模式 0**
+（测度成立）；但**被拒结果 5/5/7/5 次**，其中 plan 模式那两次有 **4 次与 2 次是「plan 模式只读门拒掉
+**只读** bash 命令」**（`ls A; echo; ls B`、`find … | head` 这类复合/管道命令——保守分词遇 `;`/`|`/`&&`
+即 ask → 无通道 → deny）。
+
+⇒ **下一件该做的不是「再实验」，而是修 plan 只读门**（本节「机制层候选」里那条被搁置的：
+放宽到「按段判、每段 program 都安全」，**同时把 cwd 逃逸门补回 plan 分支**）。它对 auto 档是
+**直接削弱**：auto 让每次改动型任务都先进计划模式，而计划模式里连 `ls; ls` 都被拒。
+「auto → 计划 → 实现」最后一环是否也受影响，等这条修完再量。
+
+**Testing 判据**：`shouldAutoPlan` 纯逻辑（改动意图 × 规模 四种组合；中英动词；问题型 prompt 不触发）；
+`countRepoFiles` 有界 + 跳过 node_modules/.git/.daluo；runner：`planMode:'auto'` + 改动型 prompt + 大工作区
+→ 启动即计划模式（首请求带计划块）；`planMode:'off'` 或问题型 prompt 或小工作区 → 不进入（零回归）；
+`planOnly` 门：`--plan` 场景 exit 结束 run；非 planOnly 场景 exit 后**继续**（有后续实现调用）。
+**变异验证**：①`shouldAutoPlan` 恒 false → auto E2E 红；②忽略 `planOnly`（一律结束）→ 继续-用例红；
+③`planOnly` 恒真（一律结束）→ `--plan` 语义用例仍绿但 auto 继续-用例红（同一断言覆盖）。
+
 ## Out of Scope
 
 ~~计划文件持久化（.daluo/plans/*.md）~~ —— **2026-09-14 改判：接**（见下节「计划文件：从 Out of Scope 到收敛机制」）；

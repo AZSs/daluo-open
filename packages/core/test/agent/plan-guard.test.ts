@@ -167,6 +167,7 @@ describe('runner E2E：计划模式收敛（事故回归）', () => {
       decision,
       tools: [stubRead],
       budget: { maxTurns: 60 },
+      planOnly: true, // 「只要计划」才收尾（spec/plan-mode.md 演进节：非 planOnly 只结束计划阶段、继续实现）
     })
     // 交了计划 → run 正常收尾（`plan-submitted`；spec/plan-mode.md 决策 3 改判：exit 结束回合）。
     // 本用例要防的是**误伤**：不该出现 plan-unconverged、也不该发提醒。

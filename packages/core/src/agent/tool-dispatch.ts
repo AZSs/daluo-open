@@ -331,7 +331,9 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       // 执行与落盘照常（上面已完成），但出口走 end；产出交给 runner 作 reply。
       for (let i = 0; i < calls.length; i++) {
         const call = calls[i]!
-        if (tools.get(call.toolName)?.concludesTurn === true) {
+        // 只有「只要计划」的 run 才把交计划当收尾（spec/plan-mode.md 演进节）；
+        // 否则只退出计划模式、回合继续 → 模型带着计划进入实现（对齐 claudecode 批准后 start coding）
+        if (ctx.planOnly === true && tools.get(call.toolName)?.concludesTurn === true) {
           const raw = executions[i]?.output
           ctx.turnConclusion = { toolName: call.toolName, output: typeof raw === 'string' ? raw : JSON.stringify(raw) }
           return { next: 'end', reason: 'turn-concluded' }
