@@ -47,7 +47,9 @@
   - **未实现、待决策（原三候选）**：①**强制文本轮 kick**（阈值轮不带工具，逼产出文本/计划；参照 Tianshu 的 kick 缓一轮；代价：本仓把 `concludesTurn` 列为不定义，需改 spec + 处理与完成契约的交互）②**产品侧 `--plan`**（显式进入 + 由 harness 发起一次无工具总结请求产出计划；顺带解决进入率——探针 2 曾 30 轮没自主进入）③降 `planMaxTurns`（只更早止损，不解决产出，单独做无意义）
   - 闸必红过：三处任一去掉 → 对应用例红（新增用例先红过才实现）
   - `npm run check` 全绿：**1581 passed / 7 skipped**
-  - 七份 trace 入库：`.scratch/plan-probe-traces/`（run1/2/3 = 首轮；run-rate-* = 首轮 3 次；run-small-converged = 小任务收敛；run-borrowed-* = 拿来主义 3 次），均核验不含凭证值
+  - **第三轮：语言 A/B（假设「英文更遵守指令」——被证伪）**：plan 相关三处（静态指引/每轮动态块/工具描述）全换英文（**上游原句本就是英文**，等于少一层转述），同协议**同条件同时段**各跑 4 次 → **英文 0/4 进 plan 模式**（全 40 轮撞预算）；**中文 4/4 进**（第 1/1/1/3 轮），两臂 `exit_plan_mode` 均 0/4 ⇒ **对 deepseek-v4-flash 中文不劣且进入率更好，不换英文**。次要发现：中文臂进入率历史波动大（3/3 → 1/3 → 4/4），受时段/环境影响，语言非主因
+  - **唯一稳定事实：累计 18 次真跑，`exit_plan_mode` 提交 0 次**——瓶颈在机制（exit 缺控制权交回语义），不在语言、不在措辞
+  - trace 瘦身：`.scratch/plan-probe-traces/` 只留 **4 份代表性样本**（`run1-no-plan-guard` 事故原始 / `run-zh-1` 中文臂 / `run-en-1` 英文臂 / `run-small-converged` 小任务收敛），1.0MB；判据数字在 spec + 重跑命令（同协议 `DALUO_SESSION_MAX_TURNS=40` + `git archive ed6dc879be^`），其余按需重跑——不留 4.5MB 原始日志在仓里；均核验不含凭证值
 
 - [x] **缓存 / 思维 token 记账**（usage 持久化的下一步，2026-09-14）— commit `087b8b5`；`spec/session-event.md` 演进节 + `spec/llm-transport.md` 演进节
   - **先探针后定名（不凭空发明）**：真 endpoint 原始载荷 = `{"prompt_tokens":35,"completion_tokens":16,"total_tokens":51,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":16}}` → 字段名落实，`usage` 增两个**可选**成员 `cachedTokens` / `reasoningTokens`；**`total_tokens` 接收但不用**（可派生，不存冗余）
