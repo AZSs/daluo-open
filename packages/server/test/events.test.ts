@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { eventFrame, followSession, resolveSessionFile } from '../src/events.ts'
+import { eventFrame, followSession, readChunk, resolveSessionFile } from '../src/events.ts'
 
 /**
  * SSE 事件流（spec/web-transport.md §5）：三个纯/半纯部件单测——
@@ -170,6 +170,9 @@ describe('followSession：重放 + 跟随（只读完整行）', () => {
     await new Promise((r) => setTimeout(r, 120))
     expect(frames.join('')).toContain('id: 3')
     expect(frames.join('')).not.toContain('id: 1') // since=2 ⇒ 从 2 之后发（不重发旧帧）
+    // ★ 边界：`since` 的语义是「已收到的**最后一个** id」⇒ **恰好等于** since 的那帧也不发。
+    // 缺这一条时 `<= since` 改成 `< since` 的变异测不出来（自审发现：原有断言只查了「更早的 1 不发」）。
+    expect(frames.join('')).not.toContain('id: 2')
 
     // 追加：先写**半个 JSON**（不能出门），再补完
     const half = e(4)
@@ -187,6 +190,16 @@ describe('followSession：重放 + 跟随（只读完整行）', () => {
 
     ac.abort()
     await done // 断连后 followSession 必须结束（不悬挂）
+  })
+
+  it('★ 单次读取**尊重 max**（不是「一次读到底」）——内存与日志大小解耦的唯一保证', async () => {
+    const file = join(await tempDir(), 'big.jsonl')
+    await writeFile(file, 'x'.repeat(10_000))
+    // 去上限的变异（`len = stats.size - offset`）会让第一条返回 10000 → 红
+    expect(readChunk(file, 0, 1024, undefined).chunk?.length).toBe(1024)
+    expect(readChunk(file, 1024, 4096, undefined).chunk?.length).toBe(4096)
+    expect(readChunk(file, 9000, 4096, undefined).chunk?.length).toBe(1000) // 上限大于剩余 → 只给剩余
+    expect(readChunk(file, 10_000, 1024, undefined).chunk).toBeUndefined() // 已读完 → 没有新字节
   })
 
   it('文件还不存在时等待（UI 常在会话创建前订阅），出现后照常发', async () => {
@@ -215,5 +228,111 @@ describe('followSession：重放 + 跟随（只读完整行）', () => {
     expect(frames.join('')).toContain('id: 1') // 坏行之后仍照常发
     ac.abort()
     await done
+  })
+})
+
+/**
+ * 自审（第五轮）发现的三个缺陷——逐条固化成回归样本。
+ * 三个都不是「没测到」，而是**测试方式选错了**：初版用例只走 `followSession` 且不带 `canAccept`，
+ * 于是限速（只有真实载体才有队列上限）与「合法 JSON 非对象」都没进过门槛。
+ */
+describe('自审发现的三个缺陷（回归样本）', () => {
+  async function waitFor(cond: () => boolean, timeoutMs = 4000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
+    if (!cond()) throw new Error('waitFor 超时')
+  }
+
+  it('★ 合法 JSON 但不是事件对象（null / 数字）→ 跳过并继续，不炸整条流', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's-null.jsonl')
+    await writeFile(file, [
+      JSON.stringify({ seq: 1, type: 'a' }),
+      'null',   // ← 初版：JSON.parse 成功 → 取 .seq 抛 TypeError → 整条流 reject，
+      '42',     //   经端点又被 .catch 吞成「干净的 EOF」，之后的事件全丢且客户端无从察觉
+      JSON.stringify({ seq: 2, type: 'b' }),
+      JSON.stringify({ seq: 3, type: 'c' }),
+    ].join('\n') + '\n')
+    const frames: string[] = []
+    const ac = new AbortController()
+    await followSession(file, {
+      onFrame: (f) => {
+        frames.push(f)
+        if (frames.filter((x) => x.startsWith('id: ')).length >= 3) ac.abort()
+      },
+      signal: ac.signal,
+      pollMs: 5,
+    })
+    expect(frames.filter((f) => f.startsWith('id: ')).map((f) => f.split('\n')[0]))
+      .toEqual(['id: 1', 'id: 2', 'id: 3'])
+    // 跳过**不再静默**：坏行留一条注释帧（EventSource 客户端忽略，人看得见丢在哪）
+    expect(frames.join('')).toContain('skipped malformed line (not-an-event-object)')
+  })
+
+  /** 起一条跟随流，读到首帧后破坏文件，断言能重置游标并读到新事件（两种情况共用）。 */
+  async function assertResyncOnBreach(file: string, breach: () => Promise<void>): Promise<void> {
+    await writeFile(file, JSON.stringify({ seq: 1, type: 'a' }) + '\n') // 21 字节
+    const seen: number[] = []
+    let resets = 0
+    const ac = new AbortController()
+    const done = followSession(file, {
+      onFrame: (f) => {
+        const m = f.match(/^id: (\d+)/)
+        if (m?.[1] !== undefined) seen.push(Number(m[1]))
+      },
+      signal: ac.signal,
+      pollMs: 10,
+      onReset: () => { resets += 1 },
+    })
+    await waitFor(() => seen.length === 1)
+    await breach()
+    await waitFor(() => seen.includes(9))
+    ac.abort()
+    await done
+    expect(resets).toBeGreaterThan(0)
+    expect(seen).toContain(9)
+  }
+
+  it('★ 跟随中**原地截断**（同 inode，文件变短）→ 游标重置（不停摆也不静默丢帧）', async () => {
+    const file = join(await tempDir(), 's-trunc.jsonl')
+    // 新内容 15 字节 < 已读 offset(21) ⇒ 只有「大小 < offset」这条能发现
+    await assertResyncOnBreach(file, () => writeFile(file, JSON.stringify({ seq: 9, t: 1 }) + '\n'))
+  })
+
+  it('★ 跟随中**文件被轮换**（删掉重写 → 新 inode，且新文件不更短）→ 同样重置', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's-rot.jsonl')
+    // 新内容 28 字节 > offset(21) ⇒ 大小这条发现不了，只有 `dev:ino` 变了能发现
+    await assertResyncOnBreach(file, async () => {
+      await rm(file)
+      await writeFile(file, JSON.stringify({ seq: 9, type: 'zzzzzzzz' }) + '\n')
+    })
+  })
+
+  it('★ 背压靠**唤醒**而不是轮询：pollMs=250 下 200 条也要秒级发完', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's-fast.jsonl')
+    await writeFile(file, Array.from({ length: 200 }, (_, i) => JSON.stringify({ seq: i + 1, type: 't' })).join('\n') + '\n')
+    const ids: number[] = []
+    let credit = 1 // 模拟 HWM=1：每发一帧扣一格，消费者读走才补回来
+    const started = Date.now()
+    const ac = new AbortController()
+    const done = followSession(file, {
+      onFrame: (f) => {
+        credit -= 1
+        const m = f.match(/^id: (\d+)/)
+        if (m?.[1] !== undefined) ids.push(Number(m[1]))
+      },
+      signal: ac.signal,
+      canAccept: () => credit > 0,
+      // 载体侧「消费者读走了」→ 补一格并唤醒
+      nextDemand: async () => { credit = 1; await new Promise((r) => setImmediate(r)) },
+      pollMs: 250, // ← 关键：轮询路径下 200 帧 = 200×250ms = 50 秒
+    })
+    await waitFor(() => ids.length === 200)
+    ac.abort()
+    await done
+    expect(ids).toHaveLength(200)
+    expect(Date.now() - started).toBeLessThan(3000)
   })
 })

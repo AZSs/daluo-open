@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -443,6 +443,32 @@ describe('SSE /events', () => {
       expect(frames2.join('')).toContain('追加的一条')
     })
   }, 30_000)
+
+  it('★ 重放 300 条必须秒级完成（自审实测过 ~8 帧/秒：队列腾空没有唤醒源）', async () => {
+    const dir = await tempDir()
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, dir, async (af) => {
+      // 直接造日志（不跑 LLM，本用例只关心帧数与速度）
+      const sessionsDir = join(dir, '.daluo', 'sessions')
+      await mkdir(sessionsDir, { recursive: true })
+      const logFile = join(sessionsDir, 's-big.jsonl')
+      const log = await EventLog.restore(logFile)
+      const ts = new Date().toISOString()
+      await log.append({ sessionId: 'big', seq: 1, ts, type: 'session/created' })
+      for (let seq = 2; seq <= 300; seq += 1) {
+        await log.append({ sessionId: 'big', seq, ts, type: 'message/user', content: `m${seq}` })
+      }
+      const started = Date.now()
+      const res = await af('/events?session=s-big.jsonl&since=0')
+      const frames = await readFrames(res, 300, 20_000)
+      const elapsed = Date.now() - started
+      const ids = frames.filter((f) => f.startsWith('id: '))
+      expect(ids).toHaveLength(300)
+      expect(ids[299]).toContain('id: 300')
+      // 轮询路径：300 × 250ms = 75 秒（自审在 1000 条上实测 125 秒）；唤醒路径是毫秒级
+      expect(elapsed).toBeLessThan(5000)
+    })
+  }, 60_000)
 
   it('★ 路径门：编码过的越界 session → 400（不泄漏文件是否存在）', async () => {
     const { llm } = mockLlm(['ok'])
