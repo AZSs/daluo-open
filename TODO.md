@@ -130,10 +130,25 @@
     ③体积上限按**字符**（40 万汉字 ≈1.2MB 通过）且超限 `req.destroy()` 掐连接 → 改**按字节** + 真 **413**
   - 变异记录（**本轮 4 条，都是 exit=1**）：Host 校验放行(2 例红)/验签放行(7 例)/适配器重新补 Host(1 例)/体积退回按字符(1 例)
   - 自审**确认成立**的：cookie 不可伪造且会过期（含 `1e999`/`Infinity`/`NaN` 边界）、launch token 不落盘不回显、只绑 loopback、seam 成立
-- [ ] **M1-1b SSE 事件流**：`GET /events?session=<file>&since=<seq>` → `text/event-stream`，
-      先按 seq **重放**再**跟随追加**；`Cache-Control: no-cache` + `X-Accel-Buffering: no`；客户端断开清理 watcher；
-      **引入压缩时必须排除 `text/event-stream`**（否则事件流被缓冲住不出）
-  - 判据：真起服务；断线重连带 `since` 能补齐不重不漏；事件流内容与 fold 逐字一致；未授权仍 401
+- [x] **M1-1b SSE 事件流** — `1ee4b60`：`GET /events?session=<file>&since=<seq>` → `text/event-stream`，
+      先按 seq **重放**再**跟随追加**（帧 `id: <seq>` / `data: <单行 JSON>`；断线重连带 `Last-Event-ID` 回来续发，不重不漏）。
+      **不做 WebSocket**：真相是 JSONL + 纯函数 fold，断线重连 = 重放。`spec/web-transport.md` §5 先行。
+  - **四处必须写对的**：①路径门（`session` 是唯一由用户输入决定文件路径的参数）：`basename` + `isWithinDir` +
+    **realpath 后再判包含**；②帧安全：`data` 单行 JSON（换行被转义）→ 正文里的换行/`data:`/`id:` 伪造不出帧；
+    ③背压：流 `highWaterMark: 1` + 接受门**每帧都问** + 单次读 ≤256KiB/每 tick ≤16 块（内存与日志大小解耦）；
+    ④取消/断连**合并到同一个 AbortController**（停轮询 + 清心跳）。
+  - **独立自审（subagent）**：第一轮三处 fail（软链绕路径门 / seam 的 `body.cancel()` 空实现→定时器永久泄漏、进程挂住 /
+    无背压 46MB 日志→每连接 +95.7MB）；第二轮**又抓出我修复引入的两条更严重回归**——**重放停摆**
+    （100 事件日志 3s 只发 1 帧；30k 事件只发 53 帧后彻底停住）与 **256KiB 边界切断多字节字符**成 U+FFFD。
+    修法：重写 `followSession` 为「同一个流式 `TextDecoder` + 排空**不依赖新字节** + 有界分块读」。
+    这也暴露我原先的用例太弱（只 `.toContain('id: N')`，有帧即算过）→ 补完整性/逐字/背压恢复断言。
+  - 判据（**真跑**，非断言）：真起服务 → `/auth` 302 / `location: /`、**无 cookie `/events` 401**、
+    `since=0` 重放帧 `id` = 事件 seq（格式头 `$daluoFormat` 行无 seq，**正确跳过**）、3000+ 事件完整性与逐字（无 U+FFFD）、
+    慢消费者恢复读之后不丢不重、客户端 abort 后不悬挂。`npm run check` = 1757 passed / 7 skipped。
+  - 变异记录（**八条全红**；工具为**断言式**变异：命中必须恰好 1 次 + 还原核 md5 + 结尾跑基线）：路径门 / `since` 过滤 /
+    软链 realpath / 读上限 / seam 取消 / **排空不依赖新字节** / **逐块 `toString`** / **接受门每帧都问**。
+    （此前三次「变异没生效 → 全绿 → 假记录」是 shell 内联串被吃掉所致；两条教训写在 `spec/web-transport.md` §5 末。）
+  - **引入压缩时必须排除 `text/event-stream`**（否则事件流被缓冲住不出）——留给将来的压缩块。
 - [ ] **M1-2 workspace 实体（多工作区）**
   - 现状：`workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104`），无事件与投影
   - 要做：workspace 事件 + fold 投影 + 生命周期（创建/改名/删/排序/归档）
