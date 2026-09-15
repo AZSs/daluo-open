@@ -149,10 +149,29 @@
     软链 realpath / 读上限 / seam 取消 / **排空不依赖新字节** / **逐块 `toString`** / **接受门每帧都问**。
     （此前三次「变异没生效 → 全绿 → 假记录」是 shell 内联串被吃掉所致；两条教训写在 `spec/web-transport.md` §5 末。）
   - **引入压缩时必须排除 `text/event-stream`**（否则事件流被缓冲住不出）——留给将来的压缩块。
-- [ ] **M1-2 workspace 实体（多工作区）**
-  - 现状：`workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104`），无事件与投影
-  - 要做：workspace 事件 + fold 投影 + 生命周期（创建/改名/删/排序/归档）
-  - 判据：多工作区真跑；重放等价（`current === foldSession(events)` 不变式不破）
+- [x] **M1-2 workspace 实体（多工作区注册表）** — `d66583f`：`spec/workspace.md` 先行（决策 1–6 + 判据 1–10 + 变异表）
+  - 现状（写作时实测）：`workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104`），无事件与投影
+  - 形态：**第三种日志**（`~/.config/daluo/workspaces.jsonl`）——工作区跨项目共享，塞进某个会话日志等于拿一个会话
+    当全局状态的宿主（会话没打开就没有列表）；写成 `workspaces.json` 则多一份「可被外部编辑的第二真相」。
+    事件 `workspace/created|renamed|unregistered|reordered` **逐条对应 dsh verb**
+    （`packages/api/workspace-controller/src/index.ts:57/67/77/87`，原文已核对）。
+    名字刻意**不用 `delete`**：dsh 原文是 "Remove one Workspace **registration** while retaining files and Sessions"。
+  - 三处写对的：**root 存 realpath**（macOS 上 `/var/...` 真身是 `/private/var/...`，只比字符串会双登记同一项目）；
+    **校验两层**（落盘前拿克隆**试折叠**→ 被拒即抛，防「事件落盘了、投影却拒应用」这种调用方收到成功而状态没变的不一致；
+    投影期仍保留拒应用 + 记 `failures`，防**绕过 `WorkspaceLog`** 的写入。试折叠还让校验只有一份实现）；
+    **幂等 create**（同 root 第二次不写事件）+ 注销后同 root 得到**新 id** 的墓碑语义（历史引用不悄悄改指）。
+  - 顺带：日志 IO 纪律收成单一来源 `packages/core/src/session/storage/log-io.ts`（版本头/fsync/回滚/损坏行文案），
+    `memory.ts` 一并迁移——此前它自带一份私有拷贝（schema 独立是对的，IO 纪律不该各自一份；23 条记忆测试对照通过）
+  - 真跑判据：`add` 两目录 → `ls` 按序；`rename`（按路径寻址）与 `move --before`（按 id 寻址）后 `ls` 如期；
+    `remove` 后不在列表**且该目录里会话文件与普通文件一个都没少**（"retaining files" 的直接判据）；整条流程不读 LLM 凭证。
+    `npm run check` = **1781 passed** / 7 skipped（新增 24 条：core 16 + CLI 8）
+  - 变异记录（**五条全红**，断言式工具：命中恰好 1 次 + 还原核 md5 + 前后各跑一次基线）：去掉 realpath /
+    去掉 `created` 的 title 唯一校验 / `reordered` 忽略 `before` / `remove` 顺手删该目录 `.daluo` / 去掉幂等短路。
+    **⑤ 如实记**：它的红**不是**「写出了新 id」，而是 fold 的 root 判重把事件拒在落盘前——防线不止一道，
+    这正是决策 4 想要的效果（记录不许美化）
+  - **未做（Out of Scope，不是遗漏）**：HTTP 端点（与「API 面」一起做，现在单做只能得到半截 API）；
+    会话级 rename/fork/archive（M1-3，边界与取舍写在 spec 的 Out of Scope 第 2 条）；跨进程并发写（如实写在决策 6）；
+    目录不存在时替用户建目录（`create` 只登记**已存在**目录，对齐 dsh "over an existing directory"）
 - [ ] **M1-3 会话生命周期：rename / fork / archive**
   - 现状：零命中（`rename` 的两处命中都是**文件**重命名语义：`auto-plan.ts:28` 关键词表、`search-index.ts:71` inode 注释）。
     **注意**：team 里有个 `context: 'fresh' | 'fork'` 字段，但 **fork 未实现、当前等价 fresh**
