@@ -11,11 +11,12 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
-import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, describeBudgetStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
 import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
 import { describeCompactionStop, type CompactionStop } from '../session/scheduler/steps/overflow.ts'
+import { sumUsage } from '../session/usage.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
@@ -158,6 +159,14 @@ export interface RunInput {
    * 传 `false` 只保留模式匹配级的验证核验（A2b-2）。需要 `enableSubagent` 才注册该工具。
    */
   requireIndependentVerification?: boolean
+  /**
+   * 验证者预算（spec/a2-plan-goal.md A2b-6，缺省 `DEFAULT_VERIFY_BUDGET` = 60 轮 / 10 分钟）。
+   *
+   * 与子代理预算分开，因为验证者**阻塞父级**——它的上限就是父级要等的墙钟。被截断的验证
+   * 不算通过（工具侧降级 inconclusive），所以要放宽必须显式给（产品侧读 `DALUO_VERIFY_MAX_TURNS` /
+   * `DALUO_VERIFY_MAX_MINUTES`）。
+   */
+  verifyBudget?: RunBudget
   /** 环境/工作区快照（动态 context 注入）：date 锚定 + cwd + gitStatus。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
@@ -223,6 +232,10 @@ export interface RunInput {
 export interface RunOutput {
   reply: string
   logFile: string
+  /** 本 run 实际发起的 request 轮数（成本可见性：父级据它判断子运行到底跑了多少）。 */
+  turns?: number
+  /** 本 run 的 token 账（同 `message/assistant.usage` 的命名与语义：没拿到就缺省不写）。 */
+  usage?: import('../llm/client.ts').LlmUsage
   /**
    * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
    * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
@@ -280,6 +293,25 @@ function lastAssistantText(log: EventLog): string {
  * 随后 append 因「lastSeq=14，收到 16」直接崩掉整个 run。故团队事件也走这一条链
  * （对齐 dsh `TeamJournal.transact`：每 rootId 单一串行事务）。
  */
+/**
+ * 本 run 的 token 账（成本可见性）：从**自己的事件**重算，复用 `session/usage.ts` 的单一来源。
+ *
+ * 为什么不让 request step 边跑边累加：那样就有第二份口径（与 `daluo usage` 的重算可能对不上）。
+ * 收尾时扫一遍事件是 O(n) 纯计算，换来「日志里有什么，这里就报什么」。
+ * **一轮都没报 usage → 不写**（不伪造 `{0,0}`，与 `LlmUsageSchema` 的语义一致）。
+ */
+export function runUsage(log: EventLog, sinceSeq = 0): import('../llm/client.ts').LlmUsage | undefined {
+  // 只算本次 run 追加的事件（续跑会话的日志里还有前几轮；对它们求和会报出误导性的累计值）
+  const totals = sumUsage(log.snapshot().slice(sinceSeq))
+  if (totals.withUsage === 0) return undefined
+  return {
+    promptTokens: totals.promptTokens,
+    completionTokens: totals.completionTokens,
+    ...(totals.cachedTokens !== undefined ? { cachedTokens: totals.cachedTokens } : {}),
+    ...(totals.reasoningTokens !== undefined ? { reasoningTokens: totals.reasoningTokens } : {}),
+  }
+}
+
 export function makeAnnotator(log: EventLog): (event: EventBody) => Promise<void> {
   let chain: Promise<void> = Promise.resolve()
   return (event) => {
@@ -392,15 +424,21 @@ export class AgentRunner {
       // 验证者只拿只读工具 + shell（能读、能跑测试，**不能改产物**），否则「修好再报 verified」就是掩盖问题。
       const verifierTools = (input.tools ?? []).filter((t) => t.readOnly || t.shell === true)
       registry.register(createVerifyWorkTool({
-        runVerifier: async ({ claim, artifacts }) => {
-          const id = `verify-${randomUUID()}`
+        // 与 subagent/workflow 共用**同一个** annotator（seq 串行链只有一条，见 makeAnnotator 注释）
+        annotate: annotator,
+        runVerifier: async ({ claim, artifacts, verifierId }) => {
+          // 身份由工具生成并传下来（不是这里现造）：start 与 verdict 两个事件才对得上同一次运行。
+          const id = verifierId
           mkdirSync(SUBAGENTS_DIR, { recursive: true })
           const logFile = join(SUBAGENTS_DIR, `${id}.jsonl`)
+          // 验证者预算（spec/a2-plan-goal.md A2b-6）：它与子代理不同——**阻塞父级**，所以上限直接等于
+          // 父级墙钟。缺省比子代理紧（60 轮 / 10 分钟），装配方与 env 旋钮可放宽。
+          const budget = input.verifyBudget ?? DEFAULT_VERIFY_BUDGET
           const result = await this.run({
-            prompt: buildVerifierPrompt({ claim, ...(artifacts ? { artifacts } : {}) }),
+            prompt: buildVerifierPrompt({ claim, ...(artifacts ? { artifacts } : {}), budget }),
             sessionId: id,
             logFile,
-            budget: DEFAULT_SUBAGENT_BUDGET,
+            budget,
             llm: input.llm,
             decision: input.decision,
             tools: verifierTools,
@@ -411,7 +449,17 @@ export class AgentRunner {
             ...(input.signal ? { signal: input.signal } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
           })
-          return { reply: result.reply, logFile }
+          return {
+            reply: result.reply,
+            logFile,
+            verifierId: id,
+            ...(result.turns !== undefined ? { turns: result.turns } : {}),
+            ...(result.usage !== undefined ? { usage: result.usage } : {}),
+            // 任何非正常结束（预算耗尽、熔断）都算「没跑完」——工具侧据此降级为 inconclusive
+            ...(result.stopReason !== undefined
+              ? { stopReason: result.stopReason, stopNote: describeVerifyStop(result.stopReason, budget) }
+              : {}),
+          }
         },
       }))
     }
@@ -742,10 +790,14 @@ export class AgentRunner {
               : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
     // 收尾时 reply 取**结束回合那个工具的产出**（计划文本）——不能只靠 assistant 文本：实测模型可能全程零文本
     const reply = conclusion ? conclusion.output : lastAssistantText(log)
+    const usage = runUsage(log, runStartSeq)
     return {
       reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,
       logFile: input.logFile,
       ...(stopReason ? { stopReason } : {}),
+      // turns 只在配了预算时才有口径（budgetState 由 input.budget 决定存在）——不编造
+      ...(budgetState ? { turns: budgetState.turns } : {}),
+      ...(usage ? { usage } : {}),
     }
   }
 }

@@ -377,3 +377,29 @@ describe('SessionEvent.workflow（演进加入）', () => {
     }).success).toBe(false) // 错 status enum
   })
 })
+
+describe('SessionEvent.verify/verdict（A2b-6：独立验证结论结构化）', () => {
+  const base = { sessionId: 's1', seq: 20, ts: '2026-09-07T00:00:00.000Z', type: 'verify/verdict' as const }
+  const minimal = { ...base, verifierId: 'verify-1', claim: 'a.ts 已改', verdict: 'verified' as const, artifacts: ['src/a.ts'], logFile: '/tmp/v.jsonl' }
+
+  it('合法 parse（三值 verdict + 可选字段）', () => {
+    expect(SessionEvent.safeParse(minimal).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      ...minimal,
+      verdict: 'falsified',
+      subjectHash: 'abcdef0123456789',
+      turns: 12,
+      usage: { promptTokens: 100, completionTokens: 20 },
+      stopReason: 'budget-turns',
+    }).success).toBe(true)
+  })
+
+  it('verdict 只认三值；缺 verifierId/artifacts/logFile 或缺 claim → fail loud', () => {
+    expect(SessionEvent.safeParse({ ...minimal, verdict: 'maybe' }).success).toBe(false)
+    for (const drop of ['verifierId', 'artifacts', 'logFile', 'claim'] as const) {
+      const bad: Record<string, unknown> = { ...minimal }
+      delete bad[drop]
+      expect(SessionEvent.safeParse(bad).success, `缺 ${drop}`).toBe(false)
+    }
+  })
+})

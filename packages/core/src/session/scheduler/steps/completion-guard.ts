@@ -192,17 +192,21 @@ export function inspectVerification(
 }
 
 /**
- * 本轮在**最后一次需验证改动之后**是否拿到过独立验证通过（`verify_work` → verified）。
- * 判定只看工具结果里的判定行——那是验证者的产物，不是执行者的自述。
+ * 本轮在**最后一次需验证改动之后**是否拿到过独立验证通过。
+ *
+ * **判据是结构化事件**（2026-09-15 收紧）：只认 `verify/verdict` 事件的 `verdict === 'verified'`，
+ * 且其 `seq` 晚于最后一次需验证改动。
+ *
+ * 为什么不再看工具结果里的判定行：那是对自由文本做**子串匹配**（`独立验证结果：verified`）——
+ * 执行者自己在工具结果里写一行同样的话就能骗过闸，而「验证者的结论」应当是验证者的产物、
+ * 有独立会话日志可审计。改读事件后这个口子关掉（见 spec/a2-plan-goal.md A2b-6 的变异记录）。
  */
 export function independentVerificationPassed(
   events: readonly SessionEvent[],
   tools: VerificationTools,
 ): boolean {
-  const verifyTool = tools.verifyTool
-  if (verifyTool === undefined) return false
+  if (tools.verifyTool === undefined) return false
   const calls = collectCalls(events)
-  const runs = successfulVerifications(events, calls, tools)
   let lastMutationSeq = -1
   for (const event of events) {
     if (event.type !== 'tool/result') continue
@@ -212,13 +216,11 @@ export function independentVerificationPassed(
     const paths = mutatedPaths(call.input)
     if (paths.some((p) => !isDocPath(p))) lastMutationSeq = event.seq
   }
-  void runs // 独立验证与「跑过验证命令」是两条独立判据；此处只找 verify_work 的结论
   for (const event of events) {
-    if (event.type !== 'tool/result' || event.seq <= lastMutationSeq) continue
-    const call = calls.get(event.toolCallId)
-    if (!call || call.toolName !== verifyTool || isFailedOutput(event.output)) continue
-    const out = typeof event.output === 'string' ? event.output : JSON.stringify(event.output)
-    if (out.includes('独立验证结果：verified')) return true
+    if (event.type !== 'verify/verdict') continue
+    if (event.seq <= lastMutationSeq) continue
+    if (event.verdict !== 'verified') continue
+    return true
   }
   return false
 }

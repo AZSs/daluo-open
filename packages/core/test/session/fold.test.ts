@@ -169,6 +169,39 @@ describe('foldSession fail loud 与增量忽略', () => {
     expect(withDelta).toEqual(withoutDelta)
   })
 
+  it('verify/verdict 不改变投影（独立验证结论只进日志，不投影主消息流——spec/a2-plan-goal.md A2b-6）', () => {
+    const facts: SessionEvent[] = [
+      ...validPrefix,
+      {
+        sessionId: 's1',
+        seq: 2,
+        ts: '2026-09-07T00:00:01.000Z',
+        type: 'message/user',
+        content: '改完验一下',
+      },
+    ]
+    const before = foldSession(facts)
+    const after = foldSession([
+      ...facts,
+      {
+        sessionId: 's1',
+        seq: 3,
+        ts: '2026-09-07T00:00:02.000Z',
+        type: 'verify/verdict',
+        verifierId: 'verify-1',
+        claim: 'a.ts 已改且测试全绿',
+        verdict: 'verified',
+        artifacts: ['src/a.ts'],
+        subjectHash: 'abcdef0123456789',
+        turns: 12,
+        logFile: '/tmp/verify-1.jsonl',
+      },
+    ])
+    // 投影不变（结论由**完成门**直接读事件，不经 messages）
+    expect(after.messages).toEqual(before.messages)
+    expect(after.toolCalls).toEqual(before.toolCalls)
+  })
+
   it('subagent/start + report 不改变投影（生命周期注解只进日志，不投影主消息流——spec/a3-subagent.md）', () => {
     const facts: SessionEvent[] = [
       ...validPrefix,

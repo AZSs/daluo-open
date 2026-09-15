@@ -127,6 +127,37 @@ const TodoUpdateSchema = BaseEventSchema.extend({
 - **全量替换语义**：每次 `todo/update` 整表覆盖 `state.todos`（fold 整表替换，非差分合并）；模型重写时保持 id 稳定。
 - 加成员不改 v1 事件——演进防线测试保证老 fixture 仍绿。
 
+## 演进加入：verify/verdict 事件（2026-09-15）
+
+独立验证者的**结构化结论**（`spec/a2-plan-goal.md` A2b-6）——按契约演进法则加入：
+
+```ts
+const VerifyVerdictSchema = BaseEventSchema.extend({
+  type: z.literal('verify/verdict'),
+  verifierId: z.string(),           // verify-<uuid>，与验证者独立日志一一对应
+  claim: z.string(),                // 被验证的主张原文
+  verdict: z.enum(['verified', 'falsified', 'inconclusive']),
+  artifacts: z.array(z.string()),   // 验证主体
+  subjectHash: z.string().optional(),
+  turns: z.number().int().nonnegative().optional(),
+  usage: LlmUsageSchema.optional(),
+  stopReason: z.string().optional(),// 被截断的原因（budget-turns / budget-time）
+  logFile: z.string(),
+})
+```
+
+- **为什么必须进日志**：此前验证者在事件流里**完全不可见**——完成门只能对**工具结果文本**做子串匹配
+  （`独立验证结果：verified`）。两个后果都不可接受：①与「会话真相 = 事件日志」不相称（结论是文本、
+  重放不出来）；②**一段自由文本就能骗过闸**（执行者自己写一行同样的话）。改读结构化字段后，
+  完成门的判据是「存在 `verify/verdict` 且 `verdict === 'verified'` 且 `seq > 最后一次改动`」。
+- **`turns` / `usage` 是成本可见性**：验证者跑多久、烧多少，父级与 `daluo usage` 都看得到
+  （实测一次审计 82–137 轮 / 16–37 分钟，此前父级全程无感）。
+- **`stopReason` 是诚实边界**：被预算截断的验证**不算通过**（工具侧把 verdict 降级为 inconclusive
+  并在文本里写明原因与放宽旋钮）——只有跑完的验证才有资格说 verified。
+- **fold 语义**：`case 'verify/verdict': return state`（与 `subagent/start|report` 同款 no-op）——
+  结论不投影进 messages（模型读的是工具结果文本），**完成门直接读事件**。
+- 加成员不改 v1 事件——演进防线测试保证老 fixture 仍绿（union 变宽，既有成员不变）。
+
 ## 演进加入：plan/mode + goal/set 事件
 
 计划模式 + 会话目标（`spec/plan-mode.md` + `spec/goal.md`，工具对齐批4）：

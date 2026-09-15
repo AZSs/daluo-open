@@ -11,10 +11,14 @@ import type { Tool } from '../../src/agent/tool.ts'
 import {
   BUDGET_GUARD_STEP_ID,
   DEFAULT_SESSION_BUDGET,
+  DEFAULT_SUBAGENT_BUDGET,
+  DEFAULT_VERIFY_BUDGET,
   budgetExceeded,
   createBudgetGuardStep,
   describeBudgetStop,
+  describeVerifyStop,
   sessionBudgetFromEnv,
+  verifyBudgetFromEnv,
   type BudgetState,
 } from '../../src/agent/budget.ts'
 
@@ -205,5 +209,38 @@ describe('runner 集成（真循环 + 预算）', () => {
     expect(result.stopReason).toBeUndefined()
     expect(result.reply).toBe('干完了')
     await decision.fiber.dispose()
+  })
+})
+
+describe('验证者预算（spec/a2-plan-goal.md A2b-6）', () => {
+  it('缺省比子代理紧：60 轮 / 10 分钟（它是阻塞式调用，上限=父级墙钟）', () => {
+    expect(DEFAULT_VERIFY_BUDGET).toEqual({ maxTurns: 60, maxDurationMs: 600_000 })
+    expect(DEFAULT_VERIFY_BUDGET.maxTurns!).toBeLessThan(DEFAULT_SUBAGENT_BUDGET.maxTurns!)
+  })
+
+  it('env 旋钮各自覆盖；两个都不给 → 全用缺省', () => {
+    expect(verifyBudgetFromEnv({})).toEqual(DEFAULT_VERIFY_BUDGET)
+    expect(verifyBudgetFromEnv({ DALUO_VERIFY_MAX_TURNS: '200' })).toEqual({ maxTurns: 200, maxDurationMs: 600_000 })
+    expect(verifyBudgetFromEnv({ DALUO_VERIFY_MAX_MINUTES: '30' })).toEqual({ maxTurns: 60, maxDurationMs: 1_800_000 })
+    expect(verifyBudgetFromEnv({ DALUO_VERIFY_MAX_TURNS: '80', DALUO_VERIFY_MAX_MINUTES: '5' }))
+      .toEqual({ maxTurns: 80, maxDurationMs: 300_000 })
+  })
+
+  it('非法值 fail loud（不静默兜底：否则「我明明设了 200」变成查不出的悬案）', () => {
+    for (const bad of ['0', '-3', '1.5', 'abc']) {
+      expect(() => verifyBudgetFromEnv({ DALUO_VERIFY_MAX_TURNS: bad })).toThrow(/DALUO_VERIFY_MAX_TURNS 非法/)
+    }
+    expect(() => verifyBudgetFromEnv({ DALUO_VERIFY_MAX_MINUTES: 'x' })).toThrow(/DALUO_VERIFY_MAX_MINUTES 非法/)
+  })
+
+  it('截断说明点名旋钮（不写出来，模型只会用同样预算重试再被截断）', () => {
+    const turns = describeVerifyStop('budget-turns', { maxTurns: 60, maxDurationMs: 600_000 })
+    expect(turns).toContain('budget-turns')
+    expect(turns).toContain('60 轮')
+    expect(turns).toContain('DALUO_VERIFY_MAX_TURNS')
+    const time = describeVerifyStop('budget-time', { maxTurns: 60, maxDurationMs: 600_000 })
+    expect(time).toContain('10 分钟')
+    expect(time).toContain('DALUO_VERIFY_MAX_MINUTES')
+    expect(turns).toContain('不当作通过')
   })
 })

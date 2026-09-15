@@ -134,3 +134,57 @@ export function createBudgetGuardStep(): Step {
     },
   }
 }
+
+/**
+ * 验证者缺省预算（spec/a2-plan-goal.md A2b-6）：**比子代理更紧**，因为它与子代理有两个差别。
+ *
+ * 1. **阻塞式**：`verify_work` 是同步工具调用——父级全程在等（实测三次验证让父级挂了 16 / 30.7 / 37 分钟）。
+ *    子代理可以 run_in_background（父级继续干活），验证者不能，所以它的上限直接等于父级的墙钟。
+ * 2. **成本/收益不对称**：验证者做的是**对抗性复检**，边际收益随轮数快速衰减（实测 82–137 轮里
+ *    大量轮次花在枚举而非抽样）。缺省给 60 轮 / 10 分钟：够写脚本批量核算 + 抽检，不够逐条人工过。
+ *
+ * 放宽由装配方或 env 旋钮给（`DALUO_VERIFY_MAX_TURNS` / `DALUO_VERIFY_MAX_MINUTES`）——
+ * 被截断的验证**不算通过**（工具侧降级为 inconclusive），所以「放宽」必须是显式动作，不能靠默认值兜。
+ */
+export const DEFAULT_VERIFY_BUDGET: RunBudget = { maxTurns: 60, maxDurationMs: 10 * 60_000 }
+
+/** 放宽/收紧验证者轮次上限的 env 键。 */
+export const VERIFY_MAX_TURNS_ENV = 'DALUO_VERIFY_MAX_TURNS'
+/** 放宽/收紧验证者时长上限的 env 键（单位：分钟）。 */
+export const VERIFY_MAX_MINUTES_ENV = 'DALUO_VERIFY_MAX_MINUTES'
+
+/**
+ * 从 env 解析验证者预算：缺省 `DEFAULT_VERIFY_BUDGET`；两个旋钮各自覆盖。
+ * 非法值（非正整数）**fail loud**——与 `sessionBudgetFromEnv` 同规矩：
+ * 静默兜底会让「我明明设了 200 轮」变成查不出的悬案。
+ */
+export function verifyBudgetFromEnv(env: Record<string, string | undefined>): RunBudget {
+  const positive = (raw: string | undefined, key: string): number | undefined => {
+    if (raw === undefined || raw === '') return undefined
+    const n = Number(raw)
+    if (!Number.isInteger(n) || n < 1) throw new Error(`${key} 非法：'${raw}' —— 须为正整数`)
+    return n
+  }
+  const turns = positive(env[VERIFY_MAX_TURNS_ENV], VERIFY_MAX_TURNS_ENV)
+  const minutes = positive(env[VERIFY_MAX_MINUTES_ENV], VERIFY_MAX_MINUTES_ENV)
+  return {
+    maxTurns: turns ?? DEFAULT_VERIFY_BUDGET.maxTurns,
+    maxDurationMs: minutes === undefined ? DEFAULT_VERIFY_BUDGET.maxDurationMs : minutes * 60_000,
+  }
+}
+
+/**
+ * 验证者被截断时给模型/人看的一句话（spec/a2-plan-goal.md A2b-6）。
+ *
+ * 为什么必须写清旋钮名：被截断的验证**不算通过**（工具侧降级 inconclusive），
+ * 于是「怎么放宽」就是唯一的出路——不写出来，模型只会重试同样预算、再被截断一次。
+ */
+export function describeVerifyStop(reason: string, budget: RunBudget): string {
+  const limit = reason === 'budget-time' && budget.maxDurationMs !== undefined
+    ? `上限 ${Math.round(budget.maxDurationMs / 60_000)} 分钟（${VERIFY_MAX_MINUTES_ENV} 可放宽）`
+    : budget.maxTurns !== undefined
+      ? `上限 ${budget.maxTurns} 轮（${VERIFY_MAX_TURNS_ENV} 可放宽）`
+      : '（未设轮次上限）'
+  return `验证者未跑完：${reason}（${limit}）——没跑完的验证不当作通过；`
+    + '要么缩小主张范围重验，要么由装配方放宽预算后再验。'
+}
