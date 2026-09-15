@@ -394,8 +394,17 @@ verify/verdict 事件 2 条：
 第二次工具结果含「未重跑」：true
 ```
 
-**顺带取到一条真实的预算标定**：一次正常验证 **11 轮 / prompt 94k / completion 4.9k**——
+**样本②（重跑同一任务书，日志留档）**：`verify_work` 2 次（claim 逐字相同）、`subagent/start` **1** 个、
+verdict ① `{verified, reused:false, turns:9, subjectHash:38b0df913f209eae}` ② `{verified, reused:true, 同一 hash}` —
+**与样本① 逐项一致**（subjectHash 由文件内容决定，两次相同是应该的；turns 9 vs 11 是模型自然波动）。
+
+**顺带取到一条真实的预算标定**：一次正常验证 **9–11 轮 / prompt 94k / completion 4.9k**——
 远低于缺省 60 轮，说明缺省档不会误伤正常验证（当初定 60 而不是 30，就是怕把好验证也截掉）。
+
+> **证据留档**：两次运行的会话日志已入仓库 `.scratch/daluo-self-review/accept-logs/{A-dedup,B-truncation}.jsonl`，
+> harness 为 `.scratch/daluo-self-review/accept-run.sh`（真 CLI + 真 provider，凭据从本机文件读、不入仓库）。
+> 记账教训：**第一次跑完 A/B 时我为了干净环境 `rm` 了会话日志**，把原始证据删了（数字是当场摘取的、已入档，
+> 但原件没了）——于是重跑两次并留档。**先归档再清理**，这条本轮犯了两次。
 
 **B · 被截断 → 不算通过**（判据：截断必须如实说明且不被完成门当作通过）
 
@@ -403,7 +412,7 @@ verify/verdict 事件 2 条：
 
 ```
 verify/verdict：{verdict: inconclusive, turns: 1, stopReason: budget-turns,
-                 usage: {prompt 5898, completion 171, cached 5376}}
+                 usage: {prompt 5898, completion 171, cached 5376}}   ← 样本② 同 prompt 5898 / completion 98
 工具结果首行：独立验证结果：inconclusive（无法判定）
 证据：验证者未跑完：budget-turns（上限 1 轮（DALUO_VERIFY_MAX_TURNS 可放宽））——没跑完的验证不当作通过；
    （验证者未给出可解析的 VERDICT 行）
