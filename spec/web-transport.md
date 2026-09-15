@@ -114,8 +114,48 @@ GET /events?session=<会话文件名>&since=<seq>      （还有 Last-Event-ID: 
 **明确不做**：WebSocket（SSE 够了）、服务端事件重放的分页窗口（`since` 就是游标；M1-4 再给「一次取 N 条」的
 只读分页端点）、断线期间的事件缓存（重放即恢复，不需要缓存）。
 
+### 6. 只读分页（`GET /page`，M1-4）
+
+§5 的 SSE 解决「边跑边看」；**打开一个大会话**还需要「先拿最新一页、向上滚再拿更早的」——那是**传输窗口**问题，
+不是流问题。dsh 侧 `page`（`session-controller/src/index.ts:388`）没有对应（`spec/web-desktop.md` M1-4）。
+
+```
+GET /page?session=<会话文件名>&limit=<n>[&from=<seq>]
+→ { session, events: [...], firstSeq, lastSeq, total, prevFrom, nextFrom }
+```
+
+- **三种形态**：不带游标 → 返回**末尾 `limit` 条**（UI 打开会话的入口页，一次一跳）；
+  `from=<seq>` → 前向半开窗口 `[from, from+limit)`；`before=<seq>` → **后向**半开窗口
+  `[max(1, before−limit), before)`（排他终点——dsh 的 `beforeSeq` 同款语义；后向游标若改用
+  「起点−limit 再钳 1」会与本页重叠：钳位破坏半开不变量，真跑测试抓到过）。
+  `from` 与 `before` 同传 → 400（二义性 fail loud）。
+- **链式游标（不重不漏的唯一保证）**：`nextFrom` = 本页实际末条 seq + 1（没有更多 → `null`）；
+  `prevFrom` = **本页实际首条 seq**（即上一页的 `before` 值；首条就是 1 或空页 → `null`）。
+  半开窗口 + seq 单调 ⇒ 任意翻页链（nextFrom 链或 prevFrom 链）拼接 = 整份日志，不重不漏。
+- `total` = 日志末条 seq（空日志 0）——客户端要从窗口起点算（如 `max(1, total−limit+1)`）时用它。
+- **参数门**：`limit` 缺省 100、上限 1000（有界）；`from`/`limit` 非正整数 → 400（不静默回落）。
+  `session` 与 `/events` 同走 `resolveSessionFile` 三道门（越界 400）。
+- **传输分页、内存全量读**：JSONL 没有行偏移索引，切窗前须整文件读入（与 `daluo ls` 的成本模型一致：
+  本机单用户、分页请求集中在打开会话时）。行偏移索引（`.daluo/index`）留给将来，不预铺。
+- 只读：不跟随、不订阅（跟随是 §5 的事）；与 `ls` 同款容忍末行 torn tail。
+- **对照 dsh（2026-09-15 核对其本地 checkout `0d1f50007f` 的 `session-controller`）**：dsh 的 `page` 是
+  **消息对齐**分页（`beforeSeq` 后向游标 + `maxMessages`，返回 records）、`throughSeq` 越过游标报 bad-request、
+  同样依赖「密度前缀」假设（其注释原文：*Session and persistence validation guarantee a dense zero-based
+  event prefix*——与 daluo 存储层的 seq 单调硬校验同源）。daluo 取舍：**事件半开窗口**而非消息对齐——
+  daluo 的投影唯一来源是 `foldSession`（客户端 import 同一份纯函数），事件窗口更通用（工具卡片等直接消费事件）；
+  `from` 越界返回**空页 + total**（客户端可算回窗口）而非报错——打开会话的入口页不该被竞态（会话正在被追加）打断。
+  「dsh 是参考不是基座」（`CLAUDE.md:3`），不追求 wire 形态一致。
+- **判据**：大会话（数千事件）任意 `limit` 下两条翻页链拼接 = 全量事件（不重不漏）；
+  缺省形态 = 末尾 `limit` 条；分页取全量后 `foldSession` 的 messages 与 `EventLog.restore` 态**逐字一致**
+  （「流式内容与 fold 一致」的精确化——页与 SSE 发的是同一份事件真值）。
+
+
 ## Testing Decisions
 
+- **分页**（`packages/server/test/page.test.ts`，真 http + 真 cookie，spec §6）：大会话两条翻页链
+  （nextFrom 链 / prevFrom 链）拼接 = 全量事件不重不漏；缺省形态 = 末尾 `limit` 条；
+  翻页取全量后 `foldSession` 与 `EventLog.restore` 的 messages 逐字一致；
+  `from`/`limit` 非法、`session` 越界 → 400；空会话/`from` 越界 → 空页 + `total` 可算。
 - **纯逻辑单测**（`packages/server/test/trust.test.ts`）：`resolveServeHost` 的合法/非法值（非法 fail loud）；
   `evaluateTrust` 的四条判据各配**阴性样本**（伪造 Host / 跨站 Origin / `cross-site` / 缺 Host）；
   cookie 签名-验签往返 + 篡改/过期/换 token 三条**必须失败**；常量时间比较（长度不同也返回 false 而非抛）。

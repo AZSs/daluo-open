@@ -18,6 +18,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   AgentRunner, createPolicy,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
+  EventLog,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
@@ -144,6 +145,9 @@ function newLogFile(cwd: string, ts: number): string {
 function sessionsDirOf(cwd: string): string {
   return join(cwd, '.daluo', 'sessions')
 }
+
+/** 分页单页上限（spec/web-transport.md §6）：有界——分页的意义就是传输窗口，不设限等于没分页。 */
+const MAX_PAGE_LIMIT = 1000
 
 function sessionFiles(cwd: string): string[] {
   try {
@@ -446,6 +450,70 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 任何中间层都别缓冲事件流（spec §5；若将来引入压缩，必须把 text/event-stream 排除）
             'x-accel-buffering': 'no',
           },
+        })
+      }
+
+      // 只读分页（spec/web-transport.md §6，M1-4）：SSE 解决「边跑边看」；这里解决「打开大会话
+      // 先拿最新一页、向上滚再拿更早的」——**传输窗口**问题。session 同走 resolveSessionFile
+      // （与 /events、/chat 的 logFile 一起，仅有的用户可控路径参数）。
+      if (method === 'GET' && url.pathname === '/page') {
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(cwd), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        const rawLimit = url.searchParams.get('limit') ?? '100'
+        const limit = Number(rawLimit)
+        const rawFrom = url.searchParams.get('from')
+        const from = rawFrom === null ? undefined : Number(rawFrom)
+        const rawBefore = url.searchParams.get('before')
+        const before = rawBefore === null ? undefined : Number(rawBefore)
+        // 有界 + fail loud（不静默回落——回落会让「我明明传了 5000」变成查不出的悬案）
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) {
+          return json(400, { error: `limit 非法：${rawLimit}（1-${MAX_PAGE_LIMIT} 的整数）` })
+        }
+        if (from !== undefined && (!Number.isInteger(from) || from < 1)) {
+          return json(400, { error: `from 非法：${rawFrom}（正整数）` })
+        }
+        if (before !== undefined && (!Number.isInteger(before) || before < 1)) {
+          return json(400, { error: `before 非法：${rawBefore}（正整数）` })
+        }
+        if (from !== undefined && before !== undefined) {
+          return json(400, { error: 'from 与 before 是两个方向的游标，只能传一个' })
+        }
+        // 与 daluo ls 同款：容忍末行残尾（读侧分页不因 torn tail 拒掉整个会话）。
+        // 传输分页、内存全量读：JSONL 无行偏移索引（spec §6 如实记），本机单用户可接受。
+        const log = await EventLog.restore(file, { onTruncated: () => undefined })
+        const events = log.snapshot()
+        const total = events.length > 0 ? events[events.length - 1]!.seq : 0
+        // seq 密度由存储层硬校验（seq === 前一条 + 1，loadEvents 非单调即拒）⇒ 下标即 seq-1。
+        // 前向：[from, from+limit)；后向：[max(1, before-limit), before)（排他终点——起点−limit 再钳 1
+        // 会与本页重叠，钳位破坏半开不变量）；缺省：末尾 limit 条（入口页一次一跳）。
+        let window: typeof events
+        if (before !== undefined) {
+          const end = Math.min(before - 1, events.length)
+          window = events.slice(Math.max(0, end - limit), end)
+        } else if (from !== undefined) {
+          window = events.slice(from - 1, from - 1 + limit)
+        } else {
+          window = events.slice(Math.max(0, events.length - limit))
+        }
+        const firstSeq = window.length > 0 ? window[0]!.seq : null
+        const lastSeq = window.length > 0 ? window[window.length - 1]!.seq : null
+        // 链式游标（翻页不重不漏的唯一保证）：半开窗口 + seq 单调 ⇒ 任意链拼接 = 整份日志。
+        // prevFrom = 本页首条 seq（即上一页的 before 值）——不是「首条−limit 钳 1」，见上。
+        const nextFrom = lastSeq !== null && lastSeq < total ? lastSeq + 1 : null
+        const prevFrom = firstSeq !== null && firstSeq > 1 ? firstSeq : null
+        return json(200, {
+          session: basename(file),
+          events: window,
+          firstSeq,
+          lastSeq,
+          total,
+          prevFrom,
+          nextFrom,
         })
       }
 

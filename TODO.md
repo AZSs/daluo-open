@@ -116,7 +116,7 @@
 所以里程碑 1 全是宿主事件/API，不是前端。
 **三个前提（按建议默认，若改判下面的顺序要重排）**：① 采纳「明确不做」6 条；② 先宿主后 UI；③ v1 不做权限降档。
 
-### 里程碑 1：地基（每项都要动 `SessionEvent` 契约 ⇒ **先落 spec** + 与实现同 commit 同步）
+### 里程碑 1：地基（每项都要动 `SessionEvent` 契约 ⇒ **先落 spec** + 与实现同 commit 同步）——**全部完成（2026-09-15）**
 
 - [x] **M1-1a 传输载体：只绑 loopback + 信任围栏 + launch token/cookie + `daluo serve` + 载体 seam**
       （`spec/web-transport.md`）—— commit `2196b72`
@@ -190,10 +190,20 @@
     且带出生记录；`archive` → 缺省 `ls` 隐藏、`--archived` 可见、文件未动；`unarchive` 取回。
   - `npm run check` = **1864 passed / 21 skipped / 0 failed**（净增 42 条：schema/fold/jsonl/lifecycle + CLI E2E）。
     未做（Out of Scope）：HTTP 端点（与 M1-4 分页 API 同批）、跨 workspace 移动、fork 的 UI 选择器（`--at` 已是宿主语义）。
-- [ ] **M1-4 会话分页与流式**
-  - 现状：server 无流式；dsh 侧的 `page` / `mode: 'stream'`（`packages/api/session-controller/src/index.ts:388,400`）没有对应
-  - 要做：按 seq 窗口的分页 API + SSE follow
-  - 判据：大会话翻页不重不漏；流式内容与 fold 逐字一致
+- [x] **M1-4 会话分页与流式** —— `spec/web-transport.md` §6（M1-4）。SSE 跟随是 M1-1b 的 `/events`；
+  本块补的是**分页读侧**：`GET /page?session=<文件名>&limit=<n>[&from=<seq>|&before=<seq>]`。
+  - **后向游标用排他终点 `before`（窗口 `[max(1,before−limit), before)`）**：第一版后向游标写成
+    「起点−limit 再钳 1」，**翻页链测试当场抓到重叠**（钳位破坏半开不变量：`[1,1+limit)` 与本页 `[2,8]`
+    在 2..7 重叠）——这正是 dsh `beforeSeq` 用排他终点的原因（核对其本地 checkout `0d1f50007f`：
+    消息对齐 + beforeSeq 后向 + past-cursor 报错 + 同样依赖「密度前缀」）。daluo 取事件半开窗口
+    （fold 是唯一投影源，客户端 import 同一份 `foldSession`）；`from` 越界回**空页 + total** 而非报错
+    （入口页不该被追加竞态打断）——取舍已写进 spec §6 的对照节。
+  - 判据兑现（`packages/server/test/page.test.ts`，真 http + 真 cookie）：257 事件 × limit ∈ {1,7,100,1000} 的
+    nextFrom 链与 prevFrom 链拼接都 = 全量（不重不漏）；缺省 = 末尾 limit 条；翻页取全量后
+    `foldSession` 与 `EventLog.restore` 态**逐字一致**；limit/from/before 非法、from+before 同传、
+    session 越界 → 400；空会话/越界 → 空页 + total 如实。
+  - `npm run check` = **1869 passed / 0 failed**（净增 5 条）。未做（Out of Scope）：行偏移索引
+    （`.daluo/index`，现在内存全量读——与 ls 成本模型一致，本机单用户可接受）、消息对齐页（客户端 fold 即得）。
 
 ### 里程碑 2：UI 前置的宿主能力（各自独立、可并行；每项自带 spec + 判据）
 
