@@ -10,6 +10,7 @@
  * 拒 `Sec-Fetch-Site: cross-site`）→ **会话 cookie**（`/auth` 用 launch token 换，`/health` 与 `/auth` 除外）。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
 import { mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -21,6 +22,7 @@ import {
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
+import { HEARTBEAT_FRAME, HEARTBEAT_MS, followSession, resolveSessionFile } from './events.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 
 import {
@@ -136,6 +138,11 @@ function newLogFile(cwd: string, ts: number): string {
   const dir = join(cwd, '.daluo', 'sessions')
   mkdirSync(dir, { recursive: true })
   return join(dir, `s-${ts}.jsonl`)
+}
+
+/** 会话目录（与 CLI 同约定：`cwd/.daluo/sessions`）。 */
+function sessionsDirOf(cwd: string): string {
+  return join(cwd, '.daluo', 'sessions')
 }
 
 function sessionFiles(cwd: string): string[] {
@@ -327,6 +334,70 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         })
       }
 
+      // SSE 事件流（spec/web-transport.md §5）：先按 since 重放，再跟随追加。
+      // 这是唯一由**用户输入决定文件路径**的端点 ⇒ session 走 resolveSessionFile（越界 → 400）。
+      if (method === 'GET' && url.pathname === '/events') {
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(cwd), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // 游标：query `since` 优先，其次浏览器断线自动带的 `Last-Event-ID`（两者同义）。
+        const rawSince = url.searchParams.get('since') ?? request.headers.get('last-event-id') ?? '0'
+        const since = Number(rawSince)
+        if (!Number.isFinite(since) || since < 0) return json(400, { error: `since 非法：${rawSince}` })
+
+        const encoder = new TextEncoder()
+        // 两条中止来源合并：①客户端断开（适配器把 node 'close' 转成 request.signal）
+        // ②**消费者 cancel()**（`response.body.cancel()`）——后者是 seam 的唯一取消方式，
+        // 自审实测过：cancel() 空实现时轮询+心跳会永久泄漏、进程挂住。
+        const ac = new AbortController()
+        const onReqAbort = (): void => ac.abort()
+        request.signal.addEventListener('abort', onReqAbort, { once: true })
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            start(controller) {
+              let closed = false
+              const send = (frame: string): void => {
+                if (closed) return
+                try {
+                  controller.enqueue(encoder.encode(frame))
+                } catch {
+                  closed = true
+                }
+              }
+              const beat = setInterval(() => send(HEARTBEAT_FRAME), HEARTBEAT_MS)
+              // **背压**：队列满（HWM=1）就返回 false → followSession 暂停（游标不前进，既不丢帧也不堆积）
+              const canAccept = (): boolean => !closed && (controller.desiredSize ?? 1) > 0
+              void followSession(file, { since, onFrame: send, signal: ac.signal, canAccept })
+                .catch(() => undefined)
+                .finally(() => {
+                  clearInterval(beat)
+                  request.signal.removeEventListener('abort', onReqAbort)
+                  closed = true
+                  try { controller.close() } catch { /* 已关 */ }
+                })
+            },
+            cancel() {
+              ac.abort() // 消费者取消 → 与断连同一条路：停止轮询、清定时器
+            },
+          },
+          // HWM=1：队列里最多压 1 个 chunk，背压立刻生效（内存上界 ≈ 一个 chunk + 新增字节）
+          { highWaterMark: 1 },
+        )
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache',
+            // 任何中间层都别缓冲事件流（spec §5；若将来引入压缩，必须把 text/event-stream 排除）
+            'x-accel-buffering': 'no',
+          },
+        })
+      }
+
       // 会话文件列表
       if (method === 'GET' && url.pathname === '/sessions') {
         return json(200, { sessions: sessionFiles(cwd) })
@@ -349,7 +420,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   }
 }
 
-/** IncomingMessage → Fetch `Request`（node:http 适配器的上半）+ 体积是否超限。 */
+/**
+ * IncomingMessage → Fetch `Request`（node:http 适配器的上半）+ 体积是否超限。
+ *
+ * `signal`：客户端断开时中止——`/events` 靠它停止轮询（否则断连后 watcher 一直转）。
+ */
 async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooLarge: boolean }> {
   // **不替客户端补 Host**：HTTP/1.0 可以不带 Host，但那种请求没有浏览器参与、
   // 也不该被当作本机同源页面——让围栏去拒（见 evaluateTrust 的「缺 Host → 403」）。
@@ -363,11 +438,14 @@ async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooL
   const withBody = method !== 'GET' && method !== 'HEAD'
   const read = withBody ? await readCappedBody(req, MAX_BODY_BYTES) : undefined
   const urlHost = headers.host ?? 'localhost' // 仅用于构造 URL；**不会**被当作 Host 传给围栏
+  const ac = new AbortController()
+  req.on('close', () => ac.abort())
   return {
     tooLarge: read?.tooLarge === true,
     request: new Request(`http://${urlHost}${req.url ?? '/'}`, {
       method,
       headers,
+      signal: ac.signal,
       ...(read !== undefined && !read.tooLarge ? { body: read.text } : {}),
     }),
   }
@@ -396,7 +474,14 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
         const headers: Record<string, string> = {}
         response.headers.forEach((value, key) => { headers[key] = value })
         res.writeHead(response.status, headers)
-        res.end(await response.text())
+        if (response.body === null) {
+          res.end()
+          return
+        }
+        // **流式**转发（不能用 `await response.text()`：那会把响应体整个缓冲，SSE 这类无限流永远等不到结束，
+        // 客户端一个字节都收不到——2026-09-15 由 /events 的集成用例抓到）。`pipe` 同时处理背压与收尾：
+        // 客户端断开 → req 'close' → request.signal 中止 → producer 结束 → 这里随之结束。
+        Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream).pipe(res)
       } catch (error) {
         res.writeHead(500, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
