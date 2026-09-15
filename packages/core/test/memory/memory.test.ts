@@ -13,6 +13,22 @@ async function tempDir(): Promise<string> {
   dirs.push(dir)
   return dir
 }
+describe('自审复验补齐：seq 取末条 + 1（跳号日志不撞号）', () => {
+  it('★ 手写跳号日志（1,2,4）→ 新事件 seq = 5 且全局唯一（改回 length+1 会撞号）', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    const ts = '2026-01-01T00:00:00.000Z'
+    await writeFile(file, JSON.stringify({ $daluoFormat: 1 }) + '\n' +
+      JSON.stringify({ seq: 1, ts, type: 'memory/write', key: 'a', content: '甲' }) + '\n' +
+      JSON.stringify({ seq: 2, ts, type: 'memory/write', key: 'b', content: '乙' }) + '\n' +
+      JSON.stringify({ seq: 4, ts, type: 'memory/write', key: 'c', content: '丙' }) + '\n')
+    const log = await MemoryLog.restore(file)
+    await log.remember({ key: 'd', content: '丁' })
+    const seqs = log.snapshot().map((e) => e.seq)
+    expect(seqs).toEqual([1, 2, 4, 5])
+    expect(new Set(seqs).size).toBe(seqs.length)
+  })
+})
+
 afterEach(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
