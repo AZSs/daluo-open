@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import type { Tool } from '../tool.ts'
 import { REPO_GRAPH } from './names.ts'
 import {
+  CURRENT_INDEX_VERSION,
   queryFlow,
   queryModule,
   queryStats,
@@ -34,7 +35,13 @@ function loadIndex(cwd: string): { index: CodeGraphIndex } | { error: string } {
     return { error: `代码图索引不存在（${path}）。先在仓库根运行 \`node scripts/code-graph.ts\` 生成索引；该索引是派生、可丢弃产物，不进仓库。` }
   }
   try {
-    return { index: JSON.parse(readFileSync(path, 'utf8')) as CodeGraphIndex }
+    const index = JSON.parse(readFileSync(path, 'utf8')) as CodeGraphIndex
+    // 读侧也校验版本：写侧 bump CURRENT_INDEX_VERSION 的防线不能被读侧架空——盘上留着
+    // 旧版本索引时必须拒绝消费，而不是静默按旧语义解释（如 v1 把再导出当定义点）。
+    if (index.version !== CURRENT_INDEX_VERSION) {
+      return { error: `索引版本过期（盘上 v${String(index.version)} ≠ 当前 v${CURRENT_INDEX_VERSION}），重跑 \`node scripts/code-graph.ts\` 重建。` }
+    }
+    return { index }
   } catch (error) {
     return { error: `代码图索引损坏（${path}）：${error instanceof Error ? error.message : String(error)}——重跑 \`node scripts/code-graph.ts\` 重建。` }
   }
@@ -53,7 +60,7 @@ function renderStats(index: CodeGraphIndex): string {
   return [
     `代码图：${s.files} 文件、${s.symbols} 导出符号、${s.edges} 条 import 边（解析到仓内 ${resolved}）`,
     `按包分布：${pkgs}`,
-    `索引基准：commit=${index.generatedAt} root=${index.root} parser=${index.parser}`,
+    `索引基准：生成时间=${index.generatedAt} root=${index.root} parser=${index.parser}`,
     '（派生索引，可丢弃；重建：node scripts/code-graph.ts）',
   ].join('\n')
 }

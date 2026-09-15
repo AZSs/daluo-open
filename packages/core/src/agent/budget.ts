@@ -176,15 +176,25 @@ export function verifyBudgetFromEnv(env: Record<string, string | undefined>): Ru
 /**
  * 验证者被截断时给模型/人看的一句话（spec/a2-plan-goal.md A2b-6）。
  *
- * 为什么必须写清旋钮名：被截断的验证**不算通过**（工具侧降级 inconclusive），
- * 于是「怎么放宽」就是唯一的出路——不写出来，模型只会重试同样预算、再被截断一次。
+ * **按 reason 分支**：budget 类停因各给对应维度的上限与旋钮名（不写出来，模型只会重试同样预算、
+ * 再被截断一次）；非预算类停因（如 repeat-loop）只说「未跑完」——旋钮帮不上忙，带了只会误导
+ * （如「上限 N 轮可放宽」对重复熔断毫无意义）。
  */
 export function describeVerifyStop(reason: string, budget: RunBudget): string {
-  const limit = reason === 'budget-time' && budget.maxDurationMs !== undefined
-    ? `上限 ${Math.round(budget.maxDurationMs / 60_000)} 分钟（${VERIFY_MAX_MINUTES_ENV} 可放宽）`
-    : budget.maxTurns !== undefined
-      ? `上限 ${budget.maxTurns} 轮（${VERIFY_MAX_TURNS_ENV} 可放宽）`
-      : '（未设轮次上限）'
-  return `验证者未跑完：${reason}（${limit}）——没跑完的验证不当作通过；`
-    + '要么缩小主张范围重验，要么由装配方放宽预算后再验。'
+  const tail = '——没跑完的验证不当作通过；要么缩小主张范围重验，要么由装配方放宽预算后再验。'
+  // 对应上限缺失（如嵌入方自定义判停）→ 不猜数、不提旋钮
+  if (reason === 'budget-turns') {
+    const limit = budget.maxTurns !== undefined ? `上限 ${budget.maxTurns} 轮（${VERIFY_MAX_TURNS_ENV} 可放宽）` : '嵌入方自定义上限'
+    return `验证者未跑完：${reason}（${limit}）${tail}`
+  }
+  if (reason === 'budget-time') {
+    const limit = budget.maxDurationMs !== undefined ? `上限 ${Math.round(budget.maxDurationMs / 60_000)} 分钟（${VERIFY_MAX_MINUTES_ENV} 可放宽）` : '嵌入方自定义上限'
+    return `验证者未跑完：${reason}（${limit}）${tail}`
+  }
+  if (reason === 'budget-tokens') {
+    // token 维度没有 env 旋钮（VERIFY_MAX_TURNS/MINUTES 管不到它）——不许误导
+    const limit = budget.maxTokens !== undefined ? `上限 ${budget.maxTokens} token` : '嵌入方自定义上限'
+    return `验证者未跑完：${reason}（${limit}）${tail}`
+  }
+  return `验证者未跑完：${reason}——没跑完的验证不当作通过。`
 }

@@ -38,7 +38,8 @@ describe.skipIf(!hasKey)('server 真实冒烟（外部可调）', () => {
       expect(res.status).toBe(200)
       const body = (await res.json()) as { reply: string; logFile: string }
       expect(body.reply.trim()).toBeTruthy()
-      expect(body.logFile).toContain('.daluo')
+      // wire 形态：logFile 返回会话文件名（basename），续跑原样传回
+      expect(body.logFile).toMatch(/^s-\d+\.jsonl$/)
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
     }

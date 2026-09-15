@@ -1139,7 +1139,7 @@
 
   <figure>
     <svg viewBox="0 0 840 460" role="img" aria-labelledby="fig-guard-t">
-      <title id="fig-guard-t">完成度契约的判定顺序：六条判据依次判定，任一成立即回归 request，全部不成立才放行结束</title>
+      <title id="fig-guard-t">完成度契约的判定顺序：六条判据依次判定，任一成立即经 budget-guard 回归主循环，全部不成立才放行结束</title>
 
       <rect class="svg-box" x="40" y="20" width="380" height="52" rx="8"></rect>
       <text class="svg-sub" x="52" y="42">① denialLoop：连续 ≥3 或累计 ≥20 次被拒</text>
@@ -1169,7 +1169,7 @@
 
       <rect class="svg-band" x="560" y="96" width="260" height="294" rx="8"></rect>
       <text class="svg-sub" x="572" y="130">任一成立</text>
-      <text class="svg-sub" x="572" y="160">→ 游标回归 request</text>
+      <text class="svg-sub" x="572" y="160">→ 经 budget-guard 回 request</text>
       <text class="svg-sub svg-mono" x="572" y="190">+ append [system 纠正]</text>
       <text class="svg-sub" x="572" y="220">点名缺什么与补救动作</text>
       <text class="svg-sub" x="572" y="250">动过手却无目标时</text>

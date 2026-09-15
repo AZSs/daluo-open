@@ -42,6 +42,10 @@ process.env  >  用户配置  >  项目 .env
 
 **容错**：配置文件不存在/损坏 → 空对象（**不抛**）——手改坏一份配置不该让 CLI 完全不可用（对齐 claudecode 的 `wouldLoseAuthState` 思路：配置读取的鲁棒性直接影响可用性）。
 
+**保存凭证 = 读-合并-写**：引导 / `daluo config` 保存三键（及窗口）时必须全量合并既有配置
+（`{ ...existing, ... }`），保留 `trustedDirs` 等其余字段——否则 `daluo run --trust "..."` 在无凭证时
+先把目录记入 config.json，随后的引导保存只写三键就把信任记录抹掉，同一目录下次又要重新弹信任确认。
+
 ### 3. 引导：自动触发 + 已配则跳过（批次2）
 
 `ensureCredentials()` 的触发条件（对齐 codex `should_show_onboarding` 自动触发 + sirius env 自动点亮）：

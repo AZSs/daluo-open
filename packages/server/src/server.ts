@@ -12,7 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { mkdirSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
@@ -199,20 +199,25 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   /**
    * 工具装配（**懒建一次、进程级复用**）：走 core 的 `assembleTools`——与 CLI/MCP server
    * **同一份装配面**（此前这里手写一份，真实漂移过：缺 LSP/MCP 工具、记忆漏 global）。
+   *
+   * 缓存 **promise** 而不是结果：`??= await assembleTools(...)` 跨 await 非原子——
+   * 进程最初的两个并发请求各建一份 assembly，先建的那份资源（sqlite 句柄/MCP 连接）泄漏
+   * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
    */
-  let toolsAssembly: ToolAssembly | undefined
+  let toolsAssembly: Promise<ToolAssembly> | undefined
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }> {
     if (opts.tools) return { tools: opts.tools } // 宿主显式注入 → 不覆盖
-    toolsAssembly ??= await assembleTools({
+    toolsAssembly ??= assembleTools({
       cwd,
       env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
       enableMemory,
       enableSessionIndex: enableIndex,
     })
+    const assembly = await toolsAssembly
     return {
-      tools: toolsAssembly.tools,
-      ...(toolsAssembly.memory ? { memory: toolsAssembly.memory } : {}),
-      ...(toolsAssembly.probe ? { probe: toolsAssembly.probe } : {}),
+      tools: assembly.tools,
+      ...(assembly.memory ? { memory: assembly.memory } : {}),
+      ...(assembly.probe ? { probe: assembly.probe } : {}),
     }
   }
 
@@ -297,7 +302,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
           const ts = Date.now()
           const sessionId = chat.sessionId ?? `s-${ts}`
-          const logFile = chat.logFile ?? newLogFile(cwd, ts)
+          // logFile 门与 /events 的 session 同构（spec/b3-server.md）：用户可控的文件名必须走
+          // resolveSessionFile 三道门（basename / isWithinDir / realpath 后判包含），越界/含路径
+          // 分隔符/非 .jsonl → 400——此前未校验直接落盘 = 任意路径创建/追加。
+          let logFile: string
+          try {
+            logFile = chat.logFile !== undefined
+              ? resolveSessionFile(sessionsDirOf(cwd), chat.logFile)
+              : newLogFile(cwd, ts)
+          } catch (error) {
+            return json(400, { error: error instanceof Error ? error.message : String(error) })
+          }
           const { tools, memory, probe } = await buildTools()
           if (!opts.afterEditDiag && probe) applyPostExecuteDiag(decision, probe)
           const result = await runner.run({
@@ -319,7 +334,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               ? { autoRecall: { store: memory.projects, limit: 5 }, autoExtract: { store: memory.projects } }
               : {}),
           })
-          return json(200, { reply: result.reply, logFile: result.logFile })
+          // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
+          // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
+          return json(200, { reply: result.reply, logFile: basename(result.logFile) })
         } finally {
           await decision.fiber.dispose()
         }
@@ -335,7 +352,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       }
 
       // SSE 事件流（spec/web-transport.md §5）：先按 since 重放，再跟随追加。
-      // 这是唯一由**用户输入决定文件路径**的端点 ⇒ session 走 resolveSessionFile（越界 → 400）。
+      // session 与 /chat 的 logFile 是仅有的两个由**用户输入决定文件路径**的参数 ⇒ 都走 resolveSessionFile（越界 → 400）。
       if (method === 'GET' && url.pathname === '/events') {
         const name = url.searchParams.get('session') ?? ''
         let file: string
@@ -367,7 +384,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
                 try {
                   controller.enqueue(encoder.encode(frame))
                 } catch {
+                  // 防御性不变量（现实路径不可达——enqueue 只在流已关/取消时抛，而那两条路都会先 abort）：
+                  // enqueue 失败 ⇒ 中止。只置 closed 的话，closed 仅拦住后续 enqueue、拦不住
+                  // followSession 的读/轮询主循环（canAccept 看 closed 但循环仍 100% 空转），finally 永不执行。
                   closed = true
+                  ac.abort()
                 }
               }
               const beat = setInterval(() => send(HEARTBEAT_FRAME), HEARTBEAT_MS)
@@ -445,7 +466,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     close: async () => {
       // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接，不释放会在 Windows 上
       // 锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；POSIX 因允许 unlink 打开中的文件而掩盖）。
-      await toolsAssembly?.close()
+      // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
+      const assembly = await toolsAssembly?.catch(() => undefined)
+      await assembly?.close()
     },
   }
 }
@@ -515,8 +538,18 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
         // **流式**转发（不能用 `await response.text()`：那会把响应体整个缓冲，SSE 这类无限流永远等不到结束，
         // 客户端一个字节都收不到——2026-09-15 由 /events 的集成用例抓到）。`pipe` 同时处理背压与收尾：
         // 客户端断开 → req 'close' → request.signal 中止 → producer 结束 → 这里随之结束。
-        Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream).pipe(res)
+        const source = Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream)
+        // 防御性收口（现实路径不可达——但一旦发生就是 uncaughtException 崩进程）：web 流出错时
+        // node 流侧若无 'error' 监听，Readable.fromWeb 会把错误直接抛到事件循环。挂上 → 拆连接。
+        source.on('error', () => res.destroy())
+        source.pipe(res)
       } catch (error) {
+        // headers 已发出（流式响应中途出错）不能再补 500——writeHead 会抛 ERR_HTTP_HEADERS_SENT
+        // 变成 unhandled rejection；此时唯一诚实的做法是拆连接（客户端看到异常结束，spec/b3-server.md 错误节）。
+        if (res.headersSent) {
+          res.destroy()
+          return
+        }
         res.writeHead(500, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
       }

@@ -18,34 +18,60 @@ export interface CliArgs {
   options: Map<string, string>
   /** 布尔 flag（含 `no-` 形式）。 */
   flags: Set<string>
+  /** 带值选项**缺值**（`--resume` 后没跟值）——调用方必须报错，不许静默当布尔用（见 missingValueError）。 */
+  missingValues: Set<string>
+}
+
+export interface ParseCliArgsOptions {
+  /**
+   * 本命令需要取值的选项（缺省用全局 VALUE_OPTIONS）。子命令注入自己的带值选项
+   * （如 workspace 的 `--title`/`--before`），而不是另起第二套解析器——两套解析器会漂移
+   * （此前 workspace 私有的一份把任何 `--x` 的下一个参数都吞掉）。
+   */
+  valueOptions?: readonly string[]
 }
 
 /** 解析 argv（已去掉 node/script 前缀）。 */
-export function parseCliArgs(argv: readonly string[]): CliArgs {
+export function parseCliArgs(argv: readonly string[], opts: ParseCliArgsOptions = {}): CliArgs {
+  const valueOptions = opts.valueOptions === undefined ? VALUE_OPTIONS : new Set(opts.valueOptions)
   const [command, ...rest] = argv
   const positional: string[] = []
   const options = new Map<string, string>()
   const flags = new Set<string>()
-  for (let i = 0; i < rest.length; i++) {
+  const missingValues = new Set<string>()
+  for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i]!
     if (!a.startsWith('--') || a === '--') {
       positional.push(a)
       continue
     }
     const name = a.slice(2)
-    if (VALUE_OPTIONS.has(name)) {
+    if (valueOptions.has(name)) {
       const v = rest[i + 1]
       if (v !== undefined && !v.startsWith('--')) {
         options.set(name, v)
         i += 1 // 跳过已消费的值
         continue
       }
-      flags.add(name) // 缺值 → 当 flag（调用方校验）
+      // 缺值：仍记进 flags（既有语义），但单独点名到 missingValues——调用方必须报错
+      // （此前只写「调用方校验」而 run.ts 没做，`daluo run "问" --resume` 静默开了新会话）
+      flags.add(name)
+      missingValues.add(name)
       continue
     }
     flags.add(name)
   }
-  return { command, positional, options, flags }
+  return { command, positional, options, flags, missingValues }
+}
+
+/**
+ * 带值选项缺值的报错文案（fail loud，不静默降级成 flag）。返回文案；无缺值 → undefined。
+ * 为什么抽成纯函数：判定收敛在一处（run/chat 等入口共用），且可单测——
+ * 丢 resume 意图是最难自查的一类静默失败（对齐 chat 的「--resume 文件不存在 → fail loud」精神）。
+ */
+export function missingValueError(parsed: CliArgs, flag: string): string | undefined {
+  if (!parsed.missingValues.has(flag)) return undefined
+  return `--${flag} 缺值（要省略就整个去掉 --${flag}）`
 }
 
 /**

@@ -42,7 +42,14 @@ export function collectFiles(root: string): string[] {
 /** 解析模块说明符到仓内文件（解析不到 → `undefined`，由调用方标 ambiguous）。 */
 export function resolveSpec(spec: string, fromPath: string, fileSet: ReadonlySet<string>): string | undefined {
   const tryCandidates = (base: string): string | undefined => {
-    for (const c of [base, `${base}.ts`, `${base}/index.ts`]) {
+    const candidates = [base, `${base}.ts`, `${base}/index.ts`]
+    // NodeNext 风格 `./y.js` 指的是编译产物路径，真源是 y.ts（或 y/index.ts）——不加这对候选
+    // 这类说明符永远命不中（索引只收 .ts）
+    if (base.endsWith('.js')) {
+      const stripped = base.slice(0, -'.js'.length)
+      candidates.push(`${stripped}.ts`, `${stripped}/index.ts`)
+    }
+    for (const c of candidates) {
       const norm = posix.normalize(c).replace(/^\.\//, '')
       if (fileSet.has(norm)) return norm
     }
@@ -87,6 +94,21 @@ export function extractFile(path: string, content: string): ParsedFile {
   const symbols: ParsedFile['symbols'] = []
   const imports: (CodeGraphImport & { pos: number })[] = []
 
+  // 两步式再导出（`import { x } from './y'` + `export { x }`）的判定依据：本地名来自 import。
+  // 先收集本文件 import 进来的名字——import 声明会被提升，两步式的 export 可以写在 import 语句之前
+  //（合法语法），故不能边遍历边判。
+  const importedNames = new Set<string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !stmt.importClause || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    const clause = stmt.importClause
+    if (clause.name) importedNames.add(clause.name.text)
+    const named = clause.namedBindings
+    if (named) {
+      if (ts.isNamespaceImport(named)) importedNames.add(named.name.text)
+      else if (ts.isNamedImports(named)) for (const el of named.elements) importedNames.add(el.name.text)
+    }
+  }
+
   for (const stmt of sf.statements) {
     // import 边（含 `export ... from` 再导出）
     if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
@@ -114,7 +136,13 @@ export function extractFile(path: string, content: string): ParsedFile {
       }
     }
     if (ts.isExportDeclaration(stmt) && !stmt.moduleSpecifier && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-      for (const el of stmt.exportClause.elements) symbols.push({ name: el.name.text, kind: 'other', line: line(el) })
+      // 两步式再导出（无 moduleSpecifier 的 `export { x }`）：本地名（export 重命名时取 propertyName）
+      // 来自本文件的 import → 是「再导出」不是「定义处」，kind 标 reexport——否则 barrel 文件的
+      // 两步式导出会被 flow 当成定义点（正是该 kind 要修的问题）
+      for (const el of stmt.exportClause.elements) {
+        const local = el.propertyName?.text ?? el.name.text
+        symbols.push({ name: el.name.text, kind: importedNames.has(local) ? 'reexport' : 'other', line: line(el) })
+      }
     }
   }
   // 动态 import()/require()：**必须全树遍历**——`const p = import('./y')` 是变量声明不是表达式语句，
@@ -163,9 +191,16 @@ export function buildIndexFromFs(input: {
     return parsed
   })
   const files = paths.map((p) => ({ path: p, content: readFileSync(join(input.root, p), 'utf8') }))
-  const prev = existsSync(input.out)
-    ? (JSON.parse(readFileSync(input.out, 'utf8')) as CodeGraphIndex)
-    : undefined
+  // 旧索引损坏（坏 JSON）视同无索引、全量重建：读侧的「损坏」报错恰恰引导用户重跑索引器，
+  // 重跑本身必须能自愈——撞在坏 JSON 上直接崩，用户就没有出路了。
+  let prev: CodeGraphIndex | undefined
+  if (existsSync(input.out)) {
+    try {
+      prev = JSON.parse(readFileSync(input.out, 'utf8')) as CodeGraphIndex
+    } catch {
+      prev = undefined
+    }
+  }
   const built = buildCodeGraph({ root: input.root, files, parse, ...(prev ? { prev } : {}), ...(input.now ? { now: input.now } : {}) })
   // **落盘在这里**（而不是只在 main()）：增量依赖「上一版索引在盘上」——首版把写入留在 main()，
   // 于是任何直接调用 buildIndexFromFs 的路径（含测试）第二遍都读不到 prev，增量形同虚设。测试抓到了这条。

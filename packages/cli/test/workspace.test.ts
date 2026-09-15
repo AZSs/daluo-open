@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { formatWorkspaceList, parseWorkspaceArgs, runWorkspaceCommand, workspaceUsage } from '../src/workspace.ts'
+import { formatWorkspaceList, runWorkspaceCommand, workspaceUsage } from '../src/workspace.ts'
 
 /** daluo workspace（spec/workspace.md）：注册表 CLI 面——真跑判据 8/9/10 的落点。 */
 
@@ -163,17 +163,65 @@ describe('daluo workspace：真跑（add / ls / rename / move / remove）', () =
     expect(await h.run(['add', join(h.cwd, 'not-there')])).toBe(1) // 目录不存在 → 注册表拒
     expect(h.err.join('\n')).toContain('目录不存在')
   })
-})
 
-describe('daluo workspace：解析与格式化（纯逻辑）', () => {
-  it('parseWorkspaceArgs：位置参数与 --flag value 分开；--flag 结尾（无值）不吞下一个', () => {
-    expect(parseWorkspaceArgs(['move', 'ws-1', '--before', 'ws-2'])).toEqual({
-      positional: ['move', 'ws-1'],
-      options: new Map([['before', 'ws-2']]),
-    })
-    expect(parseWorkspaceArgs(['move', 'ws-1', '--before']).options.get('before')).toBe('')
+  it('★ 判据 11：注册表中间行损坏 → 一行可读错误 + exit 2（不是原始堆栈）', async () => {
+    const h = await harness()
+    const a = await project(h.cwd, 'alpha')
+    await h.run(['add', a])
+    // 坏 JSON 后面再跟一行合法事件 → 坏行成了「中间行」，必 throw
+    // （纯末行残缺属 torn tail，由 log-io 容忍丢弃——纪律见 spec/jsonl-store.md 演进节）
+    await appendFile(h.file, '{ 这不是 JSON\n' +
+      JSON.stringify({ seq: 9, ts: 't', type: 'workspace/created', workspaceId: 'w9', root: '/zz', title: 'zz' }) + '\n')
+    h.err.length = 0
+    h.out.length = 0
+    await expect(h.run(['ls'])).resolves.toBe(2)
+    expect(h.err.join('\n')).toContain('corrupt workspace log')
+    expect(h.err.join('\n')).not.toMatch(/\n\s+at /) // 可读一行，不是 Node 原始栈
   })
 
+  it('★ `--title` 缺值/空串 → 退出码 2（显式空值不能静默回退 basename，spec 自审 1e）', async () => {
+    const h = await harness()
+    const a = await project(h.cwd, 'alpha')
+    expect(await h.run(['add', a, '--title'])).toBe(2) // 缺值（降级成 flag 的那种）
+    expect(h.err.join('\n')).toContain('--title 缺值')
+    expect(await h.run(['add', a, '--title', ''])).toBe(2) // 显式空串
+    expect(h.err.join('\n')).toContain('--title 缺值')
+    h.out.length = 0
+    await h.run(['ls'])
+    expect(h.out.join('\n')).toContain('无已登记的工作区') // 被拒的登记没有落盘
+  })
+
+  it('★ 幂等命中 + 传入不同 --title → 提示未生效并给出 rename 出路（spec 决策 2）', async () => {
+    const h = await harness()
+    const a = await project(h.cwd, 'alpha')
+    await h.run(['add', a])
+    h.out.length = 0
+    expect(await h.run(['add', a, '--title', '新名'])).toBe(0)
+    expect(h.out.join('\n')).toContain('幂等命中')
+    expect(h.out.join('\n')).toContain('未生效')
+    expect(h.out.join('\n')).toContain('rename') // 提示的出路是真实存在的子命令
+    // 相同 title / 未传 title → 不提示
+    h.out.length = 0
+    expect(await h.run(['add', a, '--title', 'alpha'])).toBe(0)
+    expect(h.out.join('\n')).not.toContain('未生效')
+    h.out.length = 0
+    expect(await h.run(['add', a])).toBe(0)
+    expect(h.out.join('\n')).not.toContain('未生效')
+  })
+
+  it('未知 flag 按布尔语义：不吞后续位置参数（`add --dry-run <dir>` 照常登记）', async () => {
+    const h = await harness()
+    const a = await project(h.cwd, 'alpha')
+    expect(await h.run(['add', '--dry-run', a])).toBe(0)
+    h.out.length = 0
+    await h.run(['ls'])
+    expect(h.out.join('\n')).toContain('alpha') // a 没被 --dry-run 吃掉
+  })
+})
+
+describe('daluo workspace：格式化（纯逻辑）', () => {
+  // 参数解析已并入仓库统一的 parseCliArgs（valueOptions 注入 --title/--before），
+  // 不再自持第二套解析器——其行为在 args.test.ts 钉住。
   it('formatWorkspaceList：空表给可行动的指引（不是空输出）', () => {
     expect(formatWorkspaceList([])[0]).toContain('daluo workspace add')
     expect(formatWorkspaceList([{ workspaceId: 'ws-1', root: '/a', title: '甲' }])[0])

@@ -7,7 +7,7 @@ import { eventFrame, followSession, readChunk, resolveSessionFile } from '../src
 
 /**
  * SSE 事件流（spec/web-transport.md §5）：三个纯/半纯部件单测——
- * **路径门**（唯一由用户输入决定文件路径的地方）、**帧格式**（注入面）、**只读完整行**（半个 JSON 不能出门）。
+ * **路径门**（与 /chat 的 logFile 同为用户输入决定文件路径的入口）、**帧格式**（注入面）、**只读完整行**（半个 JSON 不能出门）。
  */
 
 const dirs: string[] = []
@@ -21,11 +21,12 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe('resolveSessionFile：路径门（用户输入唯一能指定文件路径的入口）', () => {
-  const sessionsDir = '/w/.daluo/sessions'
+describe('resolveSessionFile：路径门（与 /chat 的 logFile 同为用户输入决定文件路径的入口）', () => {
+  // 期望值用 join 构造：Windows 上 join 出反斜杠，此前硬编码 '/w/.daluo/sessions/…' 在 win32 假红
+  const sessionsDir = join('/w/.daluo', 'sessions')
 
   it('正常文件名 → 解析到 sessions 目录下', () => {
-    expect(resolveSessionFile(sessionsDir, 's-1.jsonl')).toBe('/w/.daluo/sessions/s-1.jsonl')
+    expect(resolveSessionFile(sessionsDir, 's-1.jsonl')).toBe(join(sessionsDir, 's-1.jsonl'))
   })
 
   // 注：URL 编码形态（`..%2F…`）**不在这层测**——它是 `?session=` 的编码问题，`URLSearchParams` 会先解码，
@@ -47,13 +48,19 @@ describe('resolveSessionFile：路径门（用户输入唯一能指定文件路�
 })
 
 describe('resolveSessionFile：符号链接（2026-09-15 自审证伪过）', () => {
-  it('★ 会话目录里指向目录外的 *.jsonl 软链 → 拒（isWithinDir 的字符串短路挡不住它）', async () => {
+  it('★ 会话目录里指向目录外的 *.jsonl 软链 → 拒（isWithinDir 的字符串短路挡不住它）', async (ctx) => {
     const dir = await tempDir()
     const sessions = join(dir, '.daluo', 'sessions')
     await mkdir(sessions, { recursive: true })
     const outside = join(dir, 'secret.jsonl')
     await writeFile(outside, `${JSON.stringify({ seq: 1, content: 'SECRET-EXTERNAL' })}\n`, 'utf8')
-    await symlink(outside, join(sessions, 'evil.jsonl'))
+    try {
+      await symlink(outside, join(sessions, 'evil.jsonl'))
+    } catch (e) {
+      // Windows 无管理员/开发者模式时建软链抛 EPERM：环境限制不是被测行为，显式跳过而非假失败
+      if ((e as NodeJS.ErrnoException).code === 'EPERM') return ctx.skip()
+      throw e
+    }
     expect(() => resolveSessionFile(sessions, 'evil.jsonl')).toThrow(/会话目录之外|符号链接/)
     // 对照：目录内**真实**文件仍可解析
     await writeFile(join(sessions, 'ok.jsonl'), '{}\n', 'utf8')
@@ -333,6 +340,8 @@ describe('自审发现的三个缺陷（回归样本）', () => {
     ac.abort()
     await done
     expect(ids).toHaveLength(200)
-    expect(Date.now() - started).toBeLessThan(3000)
+    // 阈值 10s 仍远低于轮询路径（200×250ms=50s），判据不失真；此前 3s 在 Windows 上擦线
+    // （唤醒路径实测 ~3.05s——setImmediate 调度粒度比 POSIX 粗），慢机器上假红。
+    expect(Date.now() - started).toBeLessThan(10_000)
   })
 })

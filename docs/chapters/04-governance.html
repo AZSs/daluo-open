@@ -214,7 +214,9 @@
   <p>
     它被无条件装配在步骤链<strong>链首</strong>，并且 <code>tool-dispatch</code> 的游标回归<strong>回到它</strong>而不是直接回
     <code>request</code>（<code>agent/runner.ts:617-648</code> 的装配数组 + 起点
-    <code>BUDGET_GUARD_STEP_ID</code>）。所以「一轮里到底跑了几轮 LLM」这件事只在一个地方数：
+    <code>BUDGET_GUARD_STEP_ID</code>）。所有反馈边同样如此——<code>compact</code>、<code>recover-text-loop</code>、
+    <code>completion-guard</code> 的回归都先过它（2026-09-15 修复：此前这三条直连 request，
+    超限后仍可多发数轮纠正/恢复请求，违背「maxTurns: N → 真的只发 N 次」）。所以「一轮里到底跑了几轮 LLM」这件事只在一个地方数：
     request step 进入时 <code>turns += 1</code>（<code>agent/request-step.ts:53</code>），
     拿到真实 <code>usage</code> 后累计 token（<code>agent/request-step.ts:255-258</code>）。
   </p>

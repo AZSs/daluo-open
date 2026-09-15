@@ -309,13 +309,13 @@ export interface Step {
       </thead>
       <tbody>
         <tr><td><code>overflow.ts</code></td><td><code>detectOverflowStep</code>（<code>:18</code>）</td><td><code>detect-overflow</code>（<code>:22</code>）</td><td><code>runner.ts:630</code></td><td>读 <code>ctx.overflow</code> 信号，决定要不要走压缩</td></tr>
-        <tr><td><code>overflow.ts</code></td><td><code>compactStep</code>（<code>:72</code>）</td><td><code>compact</code>（<code>:81</code>）</td><td><code>runner.ts:631</code></td><td>折叠历史后回归 request；压缩次数超限即优雅停</td></tr>
+        <tr><td><code>overflow.ts</code></td><td><code>compactStep</code>（<code>:72</code>）</td><td><code>compact</code>（<code>:81</code>）</td><td><code>runner.ts:631</code></td><td>折叠历史后回链首 <code>budget-guard</code>（过闸再回 request）；压缩次数超限即优雅停</td></tr>
         <tr><td><code>repeat-guard.ts</code></td><td><code>createRepeatGuardStep</code>（<code>:54</code>）</td><td><code>repeat-guard</code>（<code>:29</code>）</td><td><code>runner.ts:633</code></td><td>「无进展」的同工具重复调用（exact / class 两档）</td></tr>
         <tr><td><code>denial-guard.ts</code></td><td><code>createDenialGuardStep</code>（<code>:38</code>）</td><td><code>denial-guard</code>（<code>:25</code>）</td><td><code>runner.ts:636</code></td><td>策略拒绝回环：连续跨档提醒、累计直接中止</td></tr>
         <tr><td><code>plan-guard.ts</code></td><td><code>createPlanGuardStep</code>（<code>:97</code>）</td><td><code>plan-guard</code>（<code>:24</code>）</td><td><code>runner.ts:638</code></td><td>计划模式只探索不收敛：提醒 → kick → 止损</td></tr>
         <tr><td><code>detect-text-loop.ts</code></td><td><code>detectTextLoopStep</code>（<code>:30</code>）</td><td><code>detect-text-loop</code>（<code>:19</code>）</td><td><code>runner.ts:642</code></td><td>当前用户回合内连续重复的 assistant 文本</td></tr>
-        <tr><td><code>recover-text-loop.ts</code></td><td><code>recoverTextLoopStep</code>（<code>:25</code>）</td><td><code>recover-text-loop</code>（<code>:14</code>）</td><td><code>runner.ts:643</code></td><td>换措辞纠正 + 游标回归；恢复次数超限即放弃自愈</td></tr>
-        <tr><td><code>completion-guard.ts</code></td><td><code>createCompletionGuardStep</code>（<code>:454</code>）</td><td><code>completion-guard</code>（<code>:42</code>）</td><td><code>runner.ts:645</code></td><td>六条完成度判据：不满足就把游标拨回 request</td></tr>
+        <tr><td><code>recover-text-loop.ts</code></td><td><code>recoverTextLoopStep</code>（<code>:25</code>）</td><td><code>recover-text-loop</code>（<code>:14</code>）</td><td><code>runner.ts:643</code></td><td>换措辞纠正 + 游标回链首 <code>budget-guard</code>；恢复次数超限即放弃自愈</td></tr>
+        <tr><td><code>completion-guard.ts</code></td><td><code>createCompletionGuardStep</code>（<code>:454</code>）</td><td><code>completion-guard</code>（<code>:42</code>）</td><td><code>runner.ts:645</code></td><td>六条完成度判据：不满足就把游标拨回链首 <code>budget-guard</code>（过闸再回 request）</td></tr>
         <tr><td><code>text-loop.ts</code></td><td><em>无（纯函数，非 step）</em></td><td><em>—</em></td><td><em>被 <code>detect-text-loop</code> 调用</em></td><td>检测算法本体：回合切分 + 尾部连续比较</td></tr>
       </tbody>
     </table>
@@ -427,7 +427,7 @@ export interface Step {
       <path class="arrow-head" d="M144 502 L139 512 L149 512 Z"></path>
 
       <text class="svg-note" x="16" y="580">反馈边（游标回归）：repeat-guard → denial-guard → plan-guard 放行后回 budget-guard（链首）；</text>
-      <text class="svg-note" x="16" y="600">recover-text-loop 与 completion-guard 的纠正回 request。两条回路都不经过 for 计数。</text>
+      <text class="svg-note" x="16" y="600">compact / recover-text-loop / completion-guard 的回归同样先过 budget-guard（超限即停，不再多发）。回路都不经过 for 计数。</text>
     </svg>
     <figcaption>
       分工图：三组护栏各管一段——链首的预算、溢出恢复对、每批工具结果之后的「打转三闸」、以及文本出口一侧的「文本循环 + 完成契约」。
@@ -701,7 +701,7 @@ export interface Step {
     误报合法重复（用户问两遍）与漏报真正要管的那个（纠正链上的重复）。
     <strong>「为什么不是另一种写法」</strong>：textLoop 曾经是<strong>故意不装配</strong>的，
     理由写在 <code>spec/scheduler.md:93-95</code>：v1 单轮生成即停，结构上无 ≥3 条连续文本源。
-    该前提被证伪——<code>completion-guard</code> 缺省开启且会把文本出口回归 request 并 append <code>[system 纠正]</code>
+    该前提被证伪——<code>completion-guard</code> 缺省开启且会把文本出口拉回主循环（经链首 <code>budget-guard</code> 过闸）并 append <code>[system 纠正]</code>
     （每条链写在 <code>completion-guard.ts:513-523</code>），<strong>纠正循环本身就造出连续多段 assistant 文本</strong>。
     装配形态因此变成「装在 request 的文本出口，未命中才交给完成契约」
     （<code>spec/scheduler.md:121-122</code>）。

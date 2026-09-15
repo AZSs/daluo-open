@@ -74,7 +74,9 @@ export async function ensureCredentials(input: EnsureCredentialsInput): Promise<
       write('\n未填写 API Key，已跳过。可稍后运行 `daluo config` 重新配置。\n\n')
       return { onboarded: false }
     }
-    await saveUserConfig(configFilePath(configHome), { baseUrl, apiKey, model })
+    // 读-合并-写（spec/onboarding.md 批次2）：全量带上 existing——只写三键会把 `--trust` 先记的
+    // trustedDirs 抹掉（无凭证跑 `daluo run --trust` 即触发），下次同目录又弹信任确认（trust.ts 同款做法）
+    await saveUserConfig(configFilePath(configHome), { ...existing, baseUrl, apiKey, model })
     write(`\n✓ 已保存到 ${configFilePath(configHome)}\n\n`)
     return { onboarded: true, saved: { baseUrl, apiKey, model } }
   } catch {
@@ -112,7 +114,8 @@ export async function runConfigCommand(input: {
     // 模型上下文窗口：**客户自己声明**（2026-09-15 用户裁定）。窗口是提供商属性、随模型而变，
     // 我们不替客户猜（猜小 → 每轮压缩的活锁；猜大 → 撞窗口 400）。留空 = 按保守兜底 128k 压缩。
     const win = (await ask(`模型上下文窗口 tokens（可留空=按保守默认 128k；如 128000 / 1000000）${existing.contextWindowTokens ? ` [${existing.contextWindowTokens}]` : ''}: `)).trim() || existing.contextWindowTokens
-    await saveUserConfig(file, { baseUrl, apiKey, model, ...(win ? { contextWindowTokens: win } : {}) })
+    // 读-合并-写（同上）：重配只动凭证字段，不抹既有 trustedDirs（否则等价于清空信任状态）
+    await saveUserConfig(file, { ...existing, baseUrl, apiKey, model, ...(win ? { contextWindowTokens: win } : {}) })
     write(`\n✓ 已保存到 ${file}\n\n`)
   } finally {
     close?.()
