@@ -48,7 +48,7 @@
   种 cookie 后 302 跳回 `/`，这样启动行打印一个链接就能直接用）**；token 不对 → **401** 且**不种 cookie**
   （常量时间比较，不泄漏前缀）。
 - 签名 = `HMAC-SHA256(launchToken, `${sid}.${exp}`)`；**过期即失效**（TTL 缺省 12h，`opts.sessionTtlMs` 可调）。
-- 之后**所有端点**（含将来的 SSE）都要求有效 Cookie；`/auth` 与 `/health` 除外：
+- 之后**所有端点**（含将来的 SSE）都要求有效 Cookie；`/auth` 与 `/health` 除外（`/` 是**带 cookie 才可见**的落地页——`/auth` 的 302 落点，如实写明「这一版是 API 载体、前端在里程碑 3」）：
   - `/auth` 是拿 cookie 的唯一入口，当然不能要求 cookie；
   - `/health` 只是 `{ok:true}`（存活探针，供 bin/外部探活）。**它仍过围栏**——不泄漏任何会话内容。
 - **故意不加 `Secure`**：loopback 是 HTTP，加了浏览器不会回送（dsh `client/connection/src/browser-auth.ts:121` 同做法）。
