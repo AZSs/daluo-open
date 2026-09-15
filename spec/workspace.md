@@ -33,10 +33,10 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
 
 | 事件 | 字段 | 对应 dsh verb（证据） |
 |---|---|---|
-| `workspace/created` | `workspaceId`、`root`、`title` | `@Remote('create')`——"Create or **idempotently resolve** one Workspace over an existing directory"（`.scratch/dsh-latest/packages/api/workspace-controller/src/index.ts:57`） |
-| `workspace/renamed` | `workspaceId`、`title` | `@Remote('rename')`——"Rename one Workspace to a **unique non-blank** title"（同文件 `:67`） |
-| `workspace/unregistered` | `workspaceId` | `@Remote('delete')`——"Remove one Workspace **registration while retaining files and Sessions**"（同文件 `:77`） |
-| `workspace/reordered` | `workspaceId`、`before?` | `@Remote('insertBefore')`——"Move one Workspace within the registry display order"，返回**完整**顺序（同文件 `:87`） |
+| `workspace/created` | `workspaceId`、`root`、`title` | `@Remote('create')`——"Create or **idempotently resolve** one Workspace over an existing directory"（`.scratch/dsh-latest/packages/api/workspace-controller/src/index.ts:53`；`@Remote('create')` 在 `:57`——**引用句子在 JSDoc，装饰器在其下一行**，自审核对后改正） |
+| `workspace/renamed` | `workspaceId`、`title` | `@Remote('rename')`——"Rename one Workspace to a **unique non-blank** title"（同文件 `:63`；`@Remote('rename')` 在 `:67`） |
+| `workspace/unregistered` | `workspaceId` | `@Remote('delete')`——"Remove one Workspace **registration while retaining files and Sessions**"（同文件 `:73`；`@Remote('delete')` 在 `:77`） |
+| `workspace/reordered` | `workspaceId`、`before?` | `@Remote('insertBefore')`——"Move one Workspace within the registry display order"，返回**完整**顺序（同文件 `:83`；`@Remote('insertBefore')` 在 `:87`） |
 
 **`unregistered` 是刻意选的名字**：dsh 的注释已经写明它只摘登记（文件与会话保留），
 叫 `deleted` 会诱导调用方以为磁盘被动过。这是命名承载语义，不是措辞偏好。
@@ -76,7 +76,16 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
   没有这层就会出现「事件落盘了、投影却拒应用」——调用方收到成功、注册表没动（CLI 打印「已改名」而实际没改）。
 - **投影期**：fold 侧的拒应用 + 记录保留，防的是**绕过 `WorkspaceLog`** 的写入（手写日志 / 别的进程 / 类型断言）。
 
+**schema 管结构，fold 管语义**（自审发现后写死的一条边界）：schema 只回答「这一行能不能解析成一个已知工作区事件」；
+**值合不合法（空 id / 空 root / 空 title / 空锚点）一律由 fold 判**。
+自审实测过反例：把这些检查写在 schema 的 `min(1)` 里时，一条手写的 `title: ""` 会让 `restore` 直接抛
+`corrupt workspace log at FILE:2`——**整个注册表不可读**（磁盘有、内存没有），正是本节要避免的那个更严重的失败。
+故 `workspaceId`/`root`/`title`/`before` 在 schema 里都是 `z.string()`（不管长度），合法性只在 fold 里判一次。
+**仍会 throw 的只剩「结构性损坏」**：非 JSON、未知 `type`——那种行 fold 无从下手，只能 fail loud（与会话日志同纪律）。
+
 试折叠还顺手保证了**校验只有一份实现**——log 的预检查与 fold 的判定不会各写一套再漂移。
+（自审当时点出过「同一件事有三处校验」：schema 的 `min(1)`、fold 的判空、`rename` 里的 `if (trimmed === '')`。
+现在后两处已删，只剩 fold 一处。）
 
 ### 决策 5：`order` 由 fold 从 `reordered` 事件链算出，不存绝对序号
 
@@ -87,12 +96,18 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
 
 ### 决策 6：并发边界**如实说明**，不假装安全
 
-同一进程内 append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 `MemoryLog` 的做法
-（`packages/core/src/memory/memory.ts:227-256`：先 fsync 落盘、后投影），本模块照抄。
+append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 `MemoryLog` 的做法
+（`packages/core/src/memory/memory.ts:155-183`：先 fsync 落盘、后投影；IO 原语已在
+`packages/core/src/session/storage/log-io.ts` 收成单一来源），本模块照抄。
 
-**跨进程并发写同一注册表不做保证**：两个进程各自算 `seq` 会撞号。
-不掩盖这一点——写进本文的 Out of Scope，并在 `WorkspaceLog` 的类注释里点名。
+**边界要说得比原来准（自审指出）**：串行化是**按实例**的——同一 `file` 必须共享**同一个** `WorkspaceLog` 实例
+（`MemoryLog` 的类注释早就写明了这条，本模块初版漏写）。两个实例各持一份 events 数组时，各自算 `seq` 会撞号
+（自审实测：两实例各 append 一次，磁盘上两条都是 `seq:1`）。**跨进程**并发写同样不做保证。
+不掩盖这一点——写进 Out of Scope、类注释与测试边界。
 （会话日志今天也是这个边界：同一 logFile 由同一进程写。）
+
+`seq` 取**末条 +1**（不是 `events.length + 1`）：日志被外部写坏留了跳号（`1,2,4`）时，后者会造出重复 `seq`
+（自审实测）。这条同样是「外部写坏」边界上的防御，不是常态路径。
 
 ## Testing 判据
 
@@ -101,12 +116,17 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
    （对齐 `MemoryLog` 的等价测试形状）。
 2. **幂等 create**：同 root 第二次 → 不新增事件、`workspaceId` 相同、`created: false`。
 3. **realpath 判重**：经符号链接指向同一目录的路径 → 判为同一工作区（真建软链）。
-4. **title 约束**：空/全空白 → 拒；重名 → 拒；拒发生在**落盘前**（`safeParse` 先卡），
-   fold 层对**手写进日志**的违规同样拒应用 + 记 `failures`。
+4. **title 约束**：空/全空白 → 拒；重名 → 拒。**两层分工要说清**：schema 管结构、fold 管值——
+   所以「落盘前拒」是**试折叠**拒的（不是 schema），而**手写进日志**的空 title 走 fold 的
+   「拒应用 + 记 failures」**且整表仍可读**（自审发现的反例：初版把判空放在 schema 的 `min(1)` 里，
+   一条手写 `title: ""` 让 `restore` 抛 `corrupt` → 整个注册表不可读；已改成值只在 fold 判）。
+   样本还包括：空 `workspaceId` / 空 `root` / 空 `before`。
 5. **顺序**：`reordered(before=X)` 插到 X 前；省略 `before` → 末尾；非法锚点 → 拒 + 记。
 6. **取消登记**：`unregistered` 后不出现在列表里、`root` 索引被清（同 root 不会再解析到墓碑）；
    再次 `create` 同 root → **新 `workspaceId`**（墓碑语义，理由见下节「取消登记的墓碑语义」）。
 7. **版本头**：超版本 fail loud、ENOENT → 空注册表、损坏行 → throw（与 `MemoryLog` 三条同款）。
+   另加一条工程边界：日志被外部写坏留了 **seq 跳号**（`1,2,4`）→ 新事件取**末条 +1**（`5`），
+   不重复既有 seq（自审发现初版用 `events.length + 1` 会撞号）。
 
 **真跑（CLI）**
 8. `daluo workspace add <dir>`（两个不同目录）→ `daluo workspace ls` 按序列出；
@@ -118,9 +138,11 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
 **变异记录**（本仓纪律：每条变异必须让某条测试**转红**，且用**断言式**工具——
 命中必须恰好 1 次、还原后核 md5、结尾跑基线；三次「变异没生效 → 全绿 → 假记录」的教训见
 `spec/web-transport.md` §5 末）：
-**实测（2026-09-15，全部 exit=1、还原后核 md5、收尾基线 exit=0）**：
+**实测（2026-09-15，九条全部 exit=1、还原后核 md5、收尾基线 exit=0；①–⑤ 在自审修复后**重跑**过）**：
 ① 去掉 realpath → 1 红（软链判重）；② 去掉 `created` 的 title 唯一校验 → 2 红；③ `reordered` 忽略 `before` → 2 红；
-④ `remove` 顺手删掉该目录的 `.daluo` → 1 红（判据 9 的「文件一个都没少」）；⑤ 去掉 `create` 的幂等短路 → 2 红。
+④ `remove` 顺手删掉该目录的 `.daluo` → 1 红（判据 9 的「文件一个都没少」）；⑤ 去掉 `create` 的幂等短路 → 2 红；
+⑥ 去掉 fold 的空 `workspaceId` 校验 → 1 红；⑦ 去掉 fold 的空 `before` 校验（退化成「锚点不存在」文案）→ 1 红；
+⑧ `seq` 改回 `events.length + 1`（跳号日志撞号）→ 1 红；⑨ CLI `--before` 缺值静默当末尾 → 1 红。
 **⑤ 如实记**：它的红**不是**「写出了新 id」，而是 fold 的 root 判重把事件拒在落盘前（试折叠抛错）——
 即防线不止一道（幂等短路是第一道，root 判重是第二道），这正是决策 4 想要的效果。
 
@@ -129,6 +151,29 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
 因此「重新 add 同一目录」得到**新 id**——这与判据 2 的幂等不矛盾（幂等只在**未注销**状态下成立）。
 取这个语义是因为「注销 → 重新登记」在 UI 上是两件事（历史引用不该悄悄指向新登记项）。
 
+## 独立自审（subagent）：fail 范围很窄，但有 1 条真行为缺陷
+
+**判据与决策语义没有反例**：10 条判据与决策 1/2/3/5 逐条被独立复核（realpath 系列路径 `l1→l2→real` / `base/` /
+`base//` / `base/./` / `base/sub/..` / 相对路径全部判同一项；墓碑不可被 CLI 寻址——`remove` 已注销项得
+`找不到目标` + exit 2 而**不是**假成功；`foldWorkspaceRegistry` 两次折叠深比较相等、增量 fold 对 200 次
+伪随机移动与全量 fold 深比较相等）。fail 在「spec 的承诺与同期代码不符」，其中一条是行为缺陷：
+
+| 自审发现 | 实质 | 修法 |
+|---|---|---|
+| **1a（真缺陷）** 手写 `title: ""` 让**整个注册表不可读** | schema 的 `min(1)` 在 `restore` 时抛 `corrupt workspace log`，把整表打成不可读——**正是决策 4 自己说更严重的那个失败** | schema 只管结构（`z.string()` 不顾长度），值合法性**只在 fold 判一次**（决策 4）；顺带删掉 `rename` 里的重复判空 |
+| **1b** 「同一进程内串行化」说大了 | 串行化是**按实例**的：两实例 `restore` 同一文件 → 磁盘上两条 `seq:1` | 措辞改准（决策 6）+ 类注释写明「同 file 须共享同一实例」（`MemoryLog` 早有此约定，本模块初版漏写） |
+| **②** `seq = events.length + 1` | 日志被写坏留跳号（`1,2,4`）→ 新事件撞号 | 改「末条 + 1」；`MemoryLog` 同款一并修 |
+| **1d** CLI `move --before`（缺值）静默当「移到末尾」 | 与「锚点为空则拒」不符 | CLI 报错 + exit 2（新增判据） |
+| **1c** spec 引 `memory.ts:227-256` 已失效（**同一次迁移**造成） | 指针漂移 | 改为 `155-183`；dsh 指针也按自审核对改正到 JSDoc 行（引用句子在 JSDoc，`:N` 是其下的 `@Remote` 行） |
+
+**自审同时证实的（独立于我的自述）**：IO 抽取**零行为漂移**——把迁移前实现从 `git show` 取出与新的
+`log-io.ts` 做了 12 例差分（损坏行行号、超版本文案、ENOENT、空/仅版本头/无尾换行/空行夹杂、写路径字节对比、
+父目录自愈），12/12 相同；**试折叠无漏洞**——`structuredClone` 真隔离（改克隆不动真状态）、被拒事件**字节级**确认未落盘、
+单实例内 23 次交错 append 的磁盘 seq `1..23` 连续且与新实例重放深比较相等。
+
+> 教训（写进 `MEMORY.md`）：**「值校验放 schema 还是放 fold」不是风格问题**——它决定坏数据是
+> 「一条被拒 + 全表可读」还是「全表不可读」。凡有 fold 拒应用机制的日志，schema 就该只管结构。
+
 ## Out of Scope（本文不排，附理由）
 
 1. **HTTP 端点**（`/workspaces` 的增删改查）：与 `spec/web-desktop.md` 的「API 面」一起做。
@@ -136,7 +181,7 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
    属 `spec/roadmap.md:18` / `CLAUDE.md:12` 的「不铺空壳」。
 2. **会话级事实**（会话 rename / fork / archive / 排序）：M1-3。**边界写在这里**：
    dsh 把 `insertSessionBefore` / `archiveSession` 放在 workspace controller 里
-   （`.scratch/dsh-latest/packages/api/workspace-controller/src/index.ts:97,107`），
+   （`.scratch/dsh-latest/packages/api/workspace-controller/src/index.ts:97,107` = `@Remote` 行，已核对），
    但 daluo 的**单一真相原则**（每个实体一份日志）指向「会话的事实写会话日志」。
    今天 `daluo ls` 本来就对每个会话做全量 `EventLog.restore`（`packages/cli/src/ls.ts:51`），
    故把会话级事实留在会话日志**不新增**这类成本；真成了瓶颈，去处是派生索引

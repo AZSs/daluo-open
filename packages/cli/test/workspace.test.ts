@@ -131,6 +131,21 @@ describe('daluo workspace：真跑（add / ls / rename / move / remove）', () =
     expect(lines).toHaveLength(2) // 版本头 + 1 条事件
   })
 
+  it('★ `--before` 缺值 → 退出码 2（**不能**静默当成「移到末尾」）', async () => {
+    const h = await harness()
+    const a = await project(h.cwd, 'alpha')
+    const b = await project(h.cwd, 'beta')
+    await h.run(['add', a])
+    await h.run(['add', b])
+    h.out.length = 0
+    expect(await h.run(['move', b, '--before'])).toBe(2)
+    expect(h.err.join('\n')).toContain('缺值')
+    expect(h.out).toEqual([]) // 没有真的移动
+    h.out.length = 0
+    await h.run(['ls'])
+    expect(h.out.map((l) => l.split('  ')[1])).toEqual(['alpha', 'beta']) // 顺序未变
+  })
+
   it('用法错误 → 退出码 2；被注册表拒绝（重名）→ 1；找不到目标 → 2', async () => {
     const h = await harness()
     const a = await project(h.cwd, 'alpha')
