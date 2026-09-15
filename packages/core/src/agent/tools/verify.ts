@@ -51,6 +51,18 @@ export interface VerifyWorkDeps {
    * `makeAnnotator` 的 seq 串行链是一份，自建第二条链会撞 seq，见 runner.ts:278 的真实事故）。
    */
   annotate?: (event: EventBody) => Promise<void>
+  /**
+   * 解析验证主体（显式 artifacts ∪ 会话中最后改动的非文档文件）并给出**内容指纹**。
+   * 装配方注入（只有它拿得到会话事件与文件系统）。`hash === undefined` = 拿不到指纹 →
+   * 只做「在跑去重」，**不做复用**（没有指纹就没有「主体未变」的依据）。
+   */
+  subjectOf?: (artifacts: readonly string[]) => Promise<VerifySubject>
+}
+
+/** 验证主体：要验证的产物 + 内容指纹（指纹是「结论还能不能复用」的唯一依据）。 */
+export interface VerifySubject {
+  artifacts: string[]
+  hash?: string
 }
 
 /** 验证者系统提示（JSON 无关的纯文本主张 → 对抗性复检要求）。 */
@@ -137,6 +149,9 @@ export function renderVerifyOutput(
 }
 
 export function createVerifyWorkTool(deps: VerifyWorkDeps): Tool {
+  // 会话内去重/复用状态：工具实例由 runner **每次 run 创建一个**，作用域正好是一次 run。
+  const inFlight = new Map<string, Promise<{ kind: 'success'; output: string }>>()
+  const verified = new Map<string, { verdict: VerifyVerdict; logFile: string; verifierId: string }>()
   return {
     name: VERIFY_WORK,
     // 现象上它「只是问一个代理」，但验证者会跑命令（测试/构建）——按仓库规矩（readOnly 必须如实声明
@@ -168,48 +183,97 @@ export function createVerifyWorkTool(deps: VerifyWorkDeps): Tool {
       const artifacts = Array.isArray(raw)
         ? raw.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
         : []
+
+      // 去重 / 复用（A2b-6）：键 = 主张 + 主体**内容指纹**。同键 ⇒ 同一件事被问了两次。
+      const subject: VerifySubject = deps.subjectOf ? await deps.subjectOf(artifacts) : { artifacts }
+      const key = subject.hash !== undefined ? `${claim}\u0000${subject.hash}` : undefined
+
+      const running = key !== undefined ? inFlight.get(key) : undefined
+      if (running !== undefined) return await running // 在跑去重：同批两个相同调用只真跑一次
+
+      const cached = key !== undefined ? verified.get(key) : undefined
+      if (cached !== undefined) {
+        // 复用（只对 verified）：主体**内容未变** ⇒ 旧结论仍成立。仍落一条 `reused: true` 的事件——
+        // 否则「改动写回了同样的内容」时完成门看不到新结论（旧事件 seq 早于那次改动）而活锁。
+        await deps.annotate?.({
+          type: 'verify/verdict',
+          verifierId: cached.verifierId,
+          claim,
+          verdict: cached.verdict,
+          artifacts: subject.artifacts,
+          subjectHash: subject.hash,
+          reused: true,
+          logFile: cached.logFile,
+        })
+        return {
+          kind: 'success',
+          output: renderVerifyOutput(
+            cached.verdict,
+            `（复用本次会话的既有结论：同一主张 + 主体指纹 ${subject.hash} 未变，**未重跑**验证者）`,
+            cached.logFile,
+          ),
+        }
+      }
+
       // 身份先于会话：start 与 verdict 两个事件共用它，重放时能对上「哪一次运行的结论」（A2b-6）。
       const verifierId = `verify-${randomUUID()}`
-      await deps.annotate?.({ type: 'subagent/start', subagentId: verifierId, task: claim })
-      let out: VerifyOutput
-      try {
-        out = await deps.runVerifier({ claim, ...(artifacts.length > 0 ? { artifacts } : {}), verifierId })
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error)
-        // 验证者没跑完 = **没有结论**：落 report（让失败在日志里可见），不落 verdict（不伪造结论）。
-        await deps.annotate?.({ type: 'subagent/report', subagentId: verifierId, result: `__verifier_error__: ${msg}` })
-        return { kind: 'error', message: `${VERIFY_WORK}: 验证者启动/执行失败：${msg}` }
-      }
-      const parsed = parseVerdict(out.reply)
-      // **被截断的验证不算通过**（A2b-6）：没跑完就没有资格说 verified——即使它在被截断前已经打过 VERDICT。
-      // 只有「跑完并且说 verified」才降级为不通过的反面成立。
-      const truncated = out.stopReason !== undefined
-      const verdict: VerifyVerdict = truncated ? 'inconclusive' : parsed.verdict
-      const evidence = truncated
-        ? [
-          out.stopNote ?? `验证者未跑完（${out.stopReason}）——没跑完的验证不当作通过。`,
-          parsed.verdict === 'inconclusive' ? '' : `（它被截断前写的是 ${parsed.verdict}：不作为依据）`,
-          parsed.evidence,
-        ].filter((s) => s !== '').join('\n')
-        : parsed.evidence
-      await deps.annotate?.({
-        type: 'verify/verdict',
-        verifierId: out.verifierId ?? verifierId,
-        claim,
-        verdict,
-        artifacts,
-        ...(out.turns !== undefined ? { turns: out.turns } : {}),
-        ...(out.usage !== undefined ? { usage: out.usage } : {}),
-        ...(out.stopReason !== undefined ? { stopReason: out.stopReason } : {}),
-        logFile: out.logFile,
-      })
-      return {
-        kind: 'success',
-        output: renderVerifyOutput(verdict, evidence, out.logFile, {
+      const execution = (async (): Promise<{ kind: 'success'; output: string }> => {
+        await deps.annotate?.({ type: 'subagent/start', subagentId: verifierId, task: claim })
+        let out: VerifyOutput
+        try {
+          out = await deps.runVerifier({ claim, ...(artifacts.length > 0 ? { artifacts } : {}), verifierId })
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error)
+          // 验证者没跑完 = **没有结论**：落 report（让失败在日志里可见），不落 verdict（不伪造结论）。
+          await deps.annotate?.({ type: 'subagent/report', subagentId: verifierId, result: `__verifier_error__: ${msg}` })
+          throw new Error(msg) // 由下面统一转成工具 error 结果（保持「失败不崩 run」的既有语义）
+        }
+        const parsed = parseVerdict(out.reply)
+        // **被截断的验证不算通过**（A2b-6）：没跑完就没有资格说 verified——即使它在被截断前已经打过 VERDICT。
+        const truncated = out.stopReason !== undefined
+        const verdict: VerifyVerdict = truncated ? 'inconclusive' : parsed.verdict
+        const evidence = truncated
+          ? [
+            out.stopNote ?? `验证者未跑完（${out.stopReason}）——没跑完的验证不当作通过。`,
+            parsed.verdict === 'inconclusive' ? '' : `（它被截断前写的是 ${parsed.verdict}：不作为依据）`,
+            parsed.evidence,
+          ].filter((s) => s !== '').join('\n')
+          : parsed.evidence
+        await deps.annotate?.({
+          type: 'verify/verdict',
+          verifierId: out.verifierId ?? verifierId,
+          claim,
+          verdict,
+          artifacts: subject.artifacts,
+          ...(subject.hash !== undefined ? { subjectHash: subject.hash } : {}),
           ...(out.turns !== undefined ? { turns: out.turns } : {}),
           ...(out.usage !== undefined ? { usage: out.usage } : {}),
           ...(out.stopReason !== undefined ? { stopReason: out.stopReason } : {}),
-        }),
+          logFile: out.logFile,
+        })
+        // 只缓存 verified（A2b-6）：falsified 会被「改完再来」改变；inconclusive 往往意味着环境缺东西，
+        // 缓存它会让环境修好后仍拿旧结论。
+        if (verdict === 'verified' && key !== undefined) {
+          verified.set(key, { verdict, logFile: out.logFile, verifierId: out.verifierId ?? verifierId })
+        }
+        return {
+          kind: 'success',
+          output: renderVerifyOutput(verdict, evidence, out.logFile, {
+            ...(out.turns !== undefined ? { turns: out.turns } : {}),
+            ...(out.usage !== undefined ? { usage: out.usage } : {}),
+            ...(out.stopReason !== undefined ? { stopReason: out.stopReason } : {}),
+          }),
+        }
+      })()
+      if (key !== undefined) {
+        inFlight.set(key, execution)
+        void execution.finally(() => inFlight.delete(key))
+      }
+      try {
+        return await execution
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        return { kind: 'error', message: `${VERIFY_WORK}: 验证者启动/执行失败：${msg}` }
       }
     },
   }

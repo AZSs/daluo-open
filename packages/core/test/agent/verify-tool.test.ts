@@ -219,6 +219,105 @@ describe('结构化落痕（A2b-6）', () => {
     expect(text).toContain('prompt 34k / completion 2k tokens')
   })
 
+  it('★ 同主张 + 同主体指纹 → 第二次**不重跑**（复用既有结论 + reused 事件）', async () => {
+    const { events, annotate } = collect()
+    const runVerifier = vi.fn(async ({ verifierId }: { verifierId: string }) => ({
+      reply: 'VERDICT: verified\n证据：npx vitest run → 3 passed',
+      logFile: `/tmp/${verifierId}.jsonl`,
+      verifierId,
+      turns: 3,
+    }))
+    const tool = createVerifyWorkTool({
+      annotate,
+      runVerifier,
+      subjectOf: async (artifacts) => ({ artifacts: [...artifacts], hash: 'hash-unchanged' }),
+    })
+    const first = await tool.run({ claim: 'a.ts 已改且测试全绿', artifacts: ['src/a.ts'] })
+    const second = await tool.run({ claim: 'a.ts 已改且测试全绿', artifacts: ['src/a.ts'] })
+    expect(runVerifier).toHaveBeenCalledTimes(1) // 只真跑一次
+    const firstText = first.kind === 'success' ? String(first.output) : ''
+    const secondText = second.kind === 'success' ? String(second.output) : ''
+    expect(firstText).toContain('独立验证结果：verified')
+    expect(secondText).toContain('独立验证结果：verified')
+    expect(secondText).toContain('未重跑')
+    expect(secondText).toContain('hash-unchanged')
+    // 复用也落事件（reused: true）——否则「改动写回同样内容」时完成门看不到新结论而活锁
+    const verdicts = events.filter((e) => e.type === 'verify/verdict')
+    expect(verdicts).toHaveLength(2)
+    const reusedEvent = verdicts[1]!
+    if (reusedEvent.type !== 'verify/verdict') throw new Error('类型收窄')
+    expect(reusedEvent.reused).toBe(true)
+    expect(reusedEvent.verdict).toBe('verified')
+    expect(reusedEvent.subjectHash).toBe('hash-unchanged')
+  })
+
+  it('主体指纹变了 → 必须重跑（旧结论对新主体无效）', async () => {
+    const runVerifier = vi.fn(async ({ verifierId }: { verifierId: string }) => ({
+      reply: 'VERDICT: verified\n证据：ok',
+      logFile: `/tmp/${verifierId}.jsonl`,
+      verifierId,
+    }))
+    let h = 'h1'
+    const tool = createVerifyWorkTool({
+      runVerifier,
+      subjectOf: async (artifacts) => ({ artifacts: [...artifacts], hash: h }),
+    })
+    await tool.run({ claim: 'x' })
+    h = 'h2'
+    await tool.run({ claim: 'x' })
+    expect(runVerifier).toHaveBeenCalledTimes(2)
+  })
+
+  it('拿不到指纹 → 只做在跑去重，**绝不**复用（没有「主体未变」的依据）', async () => {
+    const runVerifier = vi.fn(async ({ verifierId }: { verifierId: string }) => ({
+      reply: 'VERDICT: verified\n证据：ok',
+      logFile: `/tmp/${verifierId}.jsonl`,
+      verifierId,
+    }))
+    const tool = createVerifyWorkTool({ runVerifier, subjectOf: async (artifacts) => ({ artifacts: [...artifacts] }) })
+    await tool.run({ claim: 'x' })
+    await tool.run({ claim: 'x' })
+    expect(runVerifier).toHaveBeenCalledTimes(2)
+  })
+
+  it('在跑去重：同键并发 → 验证者只跑一次（两个调用共享同一份结果）', async () => {
+    const { events, annotate } = collect()
+    let releases: (() => void) | undefined
+    const gate = new Promise<void>((r) => { releases = r })
+    const runVerifier = vi.fn(async ({ verifierId }: { verifierId: string }) => {
+      await gate
+      return { reply: 'VERDICT: verified\n证据：ok', logFile: `/tmp/${verifierId}.jsonl`, verifierId }
+    })
+    const tool = createVerifyWorkTool({
+      annotate,
+      runVerifier,
+      subjectOf: async (artifacts) => ({ artifacts: [...artifacts], hash: 'same' }),
+    })
+    const [a, b] = [tool.run({ claim: 'x' }), tool.run({ claim: 'x' })]
+    releases?.()
+    const [ra, rb] = await Promise.all([a, b])
+    expect(runVerifier).toHaveBeenCalledTimes(1)
+    expect(ra.kind === 'success' ? String(ra.output) : '').toContain('verified')
+    expect(rb.kind === 'success' ? String(rb.output) : '').toBe(ra.kind === 'success' ? String(ra.output) : '')
+    // 只落一次运行的事件（start + verdict）；第二个调用没有自己的验证者会话
+    expect(events.filter((e) => e.type === 'subagent/start')).toHaveLength(1)
+    expect(events.filter((e) => e.type === 'verify/verdict')).toHaveLength(1)
+  })
+
+  it('只缓存 verified：inconclusive / falsified 不复用（环境或产物可能已变）', async () => {
+    for (const v of ['inconclusive', 'falsified'] as const) {
+      const runVerifier = vi.fn(async ({ verifierId }: { verifierId: string }) => ({
+        reply: `VERDICT: ${v}\n证据：ok`,
+        logFile: `/tmp/${verifierId}.jsonl`,
+        verifierId,
+      }))
+      const tool = createVerifyWorkTool({ runVerifier, subjectOf: async (artifacts) => ({ artifacts: [...artifacts], hash: 'same' }) })
+      await tool.run({ claim: 'x' })
+      await tool.run({ claim: 'x' })
+      expect(runVerifier, v).toHaveBeenCalledTimes(2)
+    }
+  })
+
   it('未注入 annotate → 照常返回结果（嵌入方可不落痕，不因缺依赖报错）', async () => {
     const tool = createVerifyWorkTool({ runVerifier: async () => reply('VERDICT: verified') })
     expect((await tool.run({ claim: 'x' })).kind).toBe('success')
