@@ -192,6 +192,27 @@ export function inspectVerification(
 }
 
 /**
+ * 最后一次「需验证改动」（非文档文件的成功写）涉及的**文件清单**。
+ *
+ * 为什么单独导出：验证主体要按**与完成门完全相同的判据**来定（哪些文件是这次要验的），
+ * 否则会出现「验了 A、门槛要的是 B」——两处各写一份判据必然漂移。
+ * 返回空数组 = 本轮没有需验证的改动（调用方据此走「未指定 artifacts」的退化路径）。
+ */
+export function lastMutatedFiles(events: readonly SessionEvent[], tools: VerificationTools): string[] {
+  const calls = collectCalls(events)
+  let last: string[] = []
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    const call = calls.get(event.toolCallId)
+    if (!call || isFailedOutput(event.output)) continue
+    if (!tools.mutationTools.includes(call.toolName)) continue
+    const paths = mutatedPaths(call.input).filter((p) => !isDocPath(p))
+    if (paths.length > 0) last = paths
+  }
+  return last
+}
+
+/**
  * 本轮在**最后一次需验证改动之后**是否拿到过独立验证通过。
  *
  * **判据是结构化事件**（2026-09-15 收紧）：只认 `verify/verdict` 事件的 `verdict === 'verified'`，

@@ -1,3 +1,4 @@
+import { fileHash } from './content-hash.ts'
 /**
  * 代码结构图（spec/code-graph.md）：**派生索引**（可丢弃、不当真相）+ 只读查询。
  *
@@ -13,7 +14,6 @@
  *
  * 红线（spec/derived-index.md + CLAUDE.md 三原则①）：派生索引**不当真相**、不进事件日志、不进常驻上下文。
  */
-import { createHash } from 'node:crypto'
 
 export type CodeGraphSymbolKind =
   | 'function' | 'class' | 'interface' | 'type' | 'const' | 'enum' | 'other'
@@ -77,10 +77,8 @@ export interface ParsedFile {
 /** 当前索引格式/解析语义版本（见 CodeGraphIndex.version 注释）。 */
 export const CURRENT_INDEX_VERSION = 2
 
-/** 内容指纹（16 位十六进制，够用且短——索引体积敏感）。 */
-export function fileHash(content: string): string {
-  return createHash('sha256').update(content).digest('hex').slice(0, 16)
-}
+// 内容指纹已提为公共模块（验证主体也用同一实现，见 content-hash.ts）；此处保留再导出，调用方不变。
+export { fileHash }
 
 /** 包名归属（供「按模块分片」规划）：`packages/core/src/...` → `packages/core`；其余取首段。 */
 function packageOf(path: string): string {

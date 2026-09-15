@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -106,7 +106,7 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
     expect(v.stopReason).toBe('budget-turns')
     expect(v.turns).toBe(1)
     expect(v.claim).toBe('a.ts 的改动已实现')
-    expect(v.artifacts).toEqual([]) // 未指定 artifacts 时按空集记（主体由后续版本补指纹）
+    expect(v.artifacts).toEqual(['/p/src/a.ts']) // 主体 = 显式 artifacts ∪ 会话中最后改动的非文档文件
 
     // 模型看到的文本：判定行降级 + 明说「没跑完」并给出放宽旋钮
     const verifyResult = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c2')
@@ -167,6 +167,83 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
       verifyTool: 'verify_work',
       requireIndependent: true,
     })).toBe(true)
+    await decision.fiber.dispose()
+  }, 30_000)
+})
+
+describe('去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner）', () => {
+  it('★ 同主张 + 主体未变 → 第二次 verify_work 复用（不新建验证者会话）', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'a.ts')
+    await writeFile(target, 'export const x = 1\n', 'utf8') // 主体指纹取自磁盘内容 → 必须真存在
+    const logFile = join(dir, 's.jsonl')
+    const { llm } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: target, old_string: 'a', new_string: 'b' })] },
+      { toolCalls: [call('c2', 'verify_work', { claim: 'a.ts 的改动已实现' })] },
+      { content: 'VERDICT: verified\n证据：独立跑过测试 → 3 passed' }, // 验证者 1 轮给结论
+      { toolCalls: [call('c3', 'verify_work', { claim: 'a.ts 的改动已实现' })] }, // 同一主张、主体未变
+      { content: '改好了' },
+    ])
+    const decision = new Context()
+    await new AgentRunner().run({
+      prompt: '把 a.ts 改一下',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
+      enableSubagent: true,
+      requireGoalCompletion: false,
+    })
+
+    const log = await EventLog.restore(logFile)
+    const starts = log.snapshot().filter((e) => e.type === 'subagent/start')
+    expect(starts).toHaveLength(1) // 两次调用只起了一个验证者会话
+    const verdicts = log.snapshot().filter((e) => e.type === 'verify/verdict')
+    expect(verdicts).toHaveLength(2)
+    const second = verdicts[1]!
+    if (second.type !== 'verify/verdict') throw new Error('类型收窄')
+    expect(second.reused).toBe(true)
+    expect(second.verdict).toBe('verified')
+    expect(second.subjectHash).toBeTruthy()
+
+    const results = log.snapshot().filter((e) => e.type === 'tool/result')
+    const text = (id: string) => {
+      const r = results.find((e) => e.type === 'tool/result' && e.toolCallId === id)
+      return r?.type === 'tool/result' ? String(r.output) : ''
+    }
+    expect(text('c3')).toContain('未重跑')
+    expect(text('c3')).toContain('独立验证结果：verified')
+    await decision.fiber.dispose()
+  }, 30_000)
+
+  it('验证者的工具进度转发到主会话（不再 30 分钟一片空白）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const { llm } = llmWith([
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
+      { toolCalls: [call('c2', 'verify_work', { claim: 'x' })] },
+      { toolCalls: [call('r1', 'read_file', { path: '/p/src/a.ts' })] }, // 验证者在读——应被转发
+      { content: 'VERDICT: verified\n证据：ok' },
+      { content: '改好了' },
+    ])
+    const seen: string[] = []
+    const decision = new Context()
+    await new AgentRunner().run({
+      prompt: '把 a.ts 改一下',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
+      enableSubagent: true,
+      requireGoalCompletion: false,
+      onToolCall: (e) => { seen.push(e.toolName) },
+    })
+    // 父级自己的调用 + **验证者**的 read_file 都在同一条进度流里（对齐 peer 的既有做法）
+    expect(seen).toContain('edit')
+    expect(seen).toContain('verify_work')
+    expect(seen).toContain('read_file')
     await decision.fiber.dispose()
   }, 30_000)
 })

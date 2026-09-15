@@ -324,6 +324,20 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 **3. 记账与审计**：验证者同时落 `subagent/start` + `verify/verdict`（失败路径落
 `subagent/start` + `subagent/report`，**不落 verdict**——没结论就是没有结论），`verifierId` 两处一致。
 
+**3) 去重 / 复用：主体指纹是唯一依据**
+- 键 = `主张 + 主体内容指纹`。**在跑去重**：同键并发（同一批里两个相同调用）只真跑一次验证者，
+  两个调用共享同一份结果。
+- **复用**：同键且已完成 → 不重跑，直接回既有结论并在文本里写明「未重跑」。**只缓存 `verified`**——
+  `falsified` 会被「改完再来」改变、`inconclusive` 往往意味着环境缺东西（缓存它会让环境修好后仍拿旧结论）。
+- **指纹 = 主体内容**：主体 = 显式 `artifacts` ∪ **会话中最后改动的非文档文件**（与完成门同一判据，
+  由 `lastMutatedFiles` 单一来源导出），逐个文件取 `fileHash`（`content-hash.ts`，与代码图索引同一实现）。
+  拿不到指纹（文件不存在/不可读）→ **只去重、不复用**（没有「主体未变」的依据就不复用）。
+- **复用也落事件**（`reused: true`）：否则「改动写回了同样的内容」时，完成门只看到早于该改动的旧结论
+  → 判定不通过 → 模型再问 → 又复用 → **活锁**。落一条新事件即解（语义也诚实：这次没重跑）。
+
+**4) 进度转发**：子代理与验证者的嵌套运行此前**不转发** `onToolCall`/`onToolResult`（peer 转发，
+它们没有）——于是验证者跑 16–37 分钟期间父级/CLI 一片空白。现已对齐 peer（两处都转发）。
+
 #### 实现中发现的一个坑（记档）
 
 `request-step.ts:290-306`：**带工具调用的那一轮，assistant 的文本会被丢弃**（只记 tool-call parts）。
@@ -339,6 +353,8 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 | 完成门改回**子串匹配**（去掉读事件） | `completion-guard.test.ts` 的「收紧」用例转红，`exit=1`；还原后 `exit=0` |
 | 去掉**截断降级**（`truncated ? 'inconclusive' : parsed.verdict` → `parsed.verdict`） | `verify-tool.test.ts` 的截断用例转红，`exit=1`；还原后 `exit=0` |
 | runner 忽略 `input.verifyBudget`（退回子代理缺省） | `verify-budget-e2e.test.ts` 转红，`exit=1`；还原后 `exit=0` |
+| 关掉**去重/复用**（`key` 恒为 undefined） | 3 例转红（工具 2 + E2E 1），`exit=1`；还原后 `exit=0` |
+| 去掉**验证者进度转发** | E2E 转发用例转红，`exit=1`；还原后 `exit=0` |
 
 #### Testing 判据
 
@@ -346,6 +362,8 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
   闸读字段（verified/falsified/inconclusive/早于改动/仅文本 → 五条）；工具落痕（成功路径 start+verdict、
   失败路径 start+report、未注入 annotate 可跑）；截断降级；成本行；`verifyBudgetFromEnv` 缺省/覆盖/非法。
 - E2E（真 AgentRunner + mock LLM）：预算 1 轮 → 结论 `inconclusive` + `stopReason=budget-turns` +
-  文本写明未跑完 + 完成门不放行；对照（预算充足）→ `verified` + 成本行。
+  文本写明未跑完 + 完成门不放行；对照（预算充足）→ `verified` + 成本行；**同一主张 + 主体未变**
+  第二次调用 → 只起 1 个验证者会话 + `reused: true` 事件 + 文本写明未重跑；验证者的工具调用
+  出现在父级的进度流里。
 - 真跑判据（**尚未取到**）：一次真跑里验证者被截断时，结果必须如实说明且**不被**完成门当作通过；
   同一主体同一主张不得触发两次真验证。

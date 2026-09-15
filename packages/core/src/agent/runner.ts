@@ -16,6 +16,8 @@ import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/schedule
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
 import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
 import { describeCompactionStop, type CompactionStop } from '../session/scheduler/steps/overflow.ts'
+import { fileHash } from './content-hash.ts'
+import { readFileSync } from 'node:fs'
 import { sumUsage } from '../session/usage.ts'
 import { createRequestStep } from './request-step.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
@@ -25,6 +27,7 @@ import {
   createCompletionGuardStep,
   describeUnconfirmed,
   inspectCompletion,
+  lastMutatedFiles,
   type VerificationTools,
 } from '../session/scheduler/steps/completion-guard.ts'
 import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/scheduler/steps/detect-text-loop.ts'
@@ -411,6 +414,9 @@ export class AgentRunner {
         tools,
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
+        // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）
+        ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
+        ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
         ...(signal ? { signal } : {}),
         ...(messageInbox ? { messageInbox } : {}),
       })
@@ -426,6 +432,23 @@ export class AgentRunner {
       registry.register(createVerifyWorkTool({
         // 与 subagent/workflow 共用**同一个** annotator（seq 串行链只有一条，见 makeAnnotator 注释）
         annotate: annotator,
+        // 验证主体（A2b-6 决策 3）：显式 artifacts ∪ 「会话中最后改动的非文档文件」——**与完成门同一判据**
+        // （lastMutatedFiles 是那一份判据的单一来源），再对内容取指纹；指纹拿不到 → 只去重不复用。
+        subjectOf: (artifacts) => {
+          const toolsForSubject: VerificationTools = { mutationTools: [WRITE_FILE, EDIT, MULTIEDIT], bashTool: BASH }
+          const mutated = lastMutatedFiles(log.snapshot(), toolsForSubject)
+          const files = [...new Set([...artifacts, ...mutated])]
+          const hashed: string[] = []
+          for (const file of files) {
+            try {
+              hashed.push(`${file}:${fileHash(readFileSync(file, 'utf8'))}`)
+            } catch {
+              // 文件不存在/不可读 → 跳过（不拿「空哈希」冒充指纹）
+            }
+          }
+          if (hashed.length === 0) return Promise.resolve({ artifacts: files })
+          return Promise.resolve({ artifacts: files, hash: fileHash(hashed.sort().join('\n')) })
+        },
         runVerifier: async ({ claim, artifacts, verifierId }) => {
           // 身份由工具生成并传下来（不是这里现造）：start 与 verdict 两个事件才对得上同一次运行。
           const id = verifierId
@@ -448,6 +471,9 @@ export class AgentRunner {
             ...(input.env ? { env: input.env } : {}),
             ...(input.signal ? { signal: input.signal } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+            // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏
+            ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
+            ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
           })
           return {
             reply: result.reply,
