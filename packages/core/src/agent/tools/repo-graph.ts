@@ -1,0 +1,134 @@
+/**
+ * `repo_graph` 工具（spec/code-graph.md）：**代码结构图**的只读查询面。
+ *
+ * 为什么有它（实测，spec「Problem Statement」）：站内自审两次真跑里，结构关系只能靠 `grep/sed`
+ * 一条条拼——故障那次 `read_file` 158 次只涉 15 个文件（91% 重复读），修好压缩后 169 轮里大头仍是拼引用。
+ * 有了它，「模块 → 导出符号 → 依赖谁」变成**查表**：引用带 `文件:行号`（闸可验），工作集不再被撑爆。
+ *
+ * **运行时零依赖**：索引由 `scripts/code-graph.ts`（dev 期、用根 typescript）预先产出到
+ * `.daluo/index/code-graph.json`（**派生、可丢弃**，spec/derived-index.md）。本工具只读它，
+ * 不做解析——所以既不需要 typescript，也不违反「事件日志是唯一真相」。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import type { Tool } from '../tool.ts'
+import { REPO_GRAPH } from './names.ts'
+import {
+  queryFlow,
+  queryModule,
+  queryStats,
+  queryWhoImports,
+  type CodeGraphIndex,
+} from '../code-graph.ts'
+
+/** 索引落点（与 scripts/code-graph.ts 的默认一致）。 */
+export function codeGraphIndexPath(cwd: string): string {
+  return join(cwd, '.daluo', 'index', 'code-graph.json')
+}
+
+function loadIndex(cwd: string): { index: CodeGraphIndex } | { error: string } {
+  const path = codeGraphIndexPath(cwd)
+  if (!existsSync(path)) {
+    // **可行动的错误**（不是空结果）：告诉它怎么把索引建出来
+    return { error: `代码图索引不存在（${path}）。先在仓库根运行 \`node scripts/code-graph.ts\` 生成索引；该索引是派生、可丢弃产物，不进仓库。` }
+  }
+  try {
+    return { index: JSON.parse(readFileSync(path, 'utf8')) as CodeGraphIndex }
+  } catch (error) {
+    return { error: `代码图索引损坏（${path}）：${error instanceof Error ? error.message : String(error)}——重跑 \`node scripts/code-graph.ts\` 重建。` }
+  }
+}
+
+function renderStats(index: CodeGraphIndex): string {
+  const s = queryStats(index)
+  const resolved = Object.values(index.files).reduce(
+    (n, f) => n + f.imports.filter((i) => i.resolved !== undefined).length,
+    0,
+  )
+  const pkgs = Object.entries(s.byPackage)
+    .sort((a, b) => b[1] - a[1])
+    .map(([p, n]) => `${p}(${n})`)
+    .join('  ')
+  return [
+    `代码图：${s.files} 文件、${s.symbols} 导出符号、${s.edges} 条 import 边（解析到仓内 ${resolved}）`,
+    `按包分布：${pkgs}`,
+    `索引基准：commit=${index.generatedAt} root=${index.root} parser=${index.parser}`,
+    '（派生索引，可丢弃；重建：node scripts/code-graph.ts）',
+  ].join('\n')
+}
+
+export function createRepoGraphTool(cwd: string): Tool {
+  return {
+    name: REPO_GRAPH,
+    readOnly: true, // 纯查询：不写文件、不改索引
+    description:
+      '查询**代码结构图**（派生索引）：模块导出符号（file:line）/ 依赖谁 / 谁依赖它 / 从符号追踪 import 链路。' +
+      '用于结构性问题（「这模块对外是什么」「改这里会波及谁」）——比逐个读文件或 grep 拼结构省一个量级。' +
+      '索引由仓库根的 `node scripts/code-graph.ts` 生成。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          enum: ['stats', 'module', 'who-imports', 'flow'],
+          description:
+            'stats=规模与按包分布（规划「按模块分片」用）；module=某模块的导出符号+内部依赖；' +
+            'who-imports=谁直接依赖它（影响面）；flow=从某符号沿 import 边双向追踪（有界）。',
+        },
+        path: { type: 'string', description: '仓库相对路径（module / who-imports 用），如 packages/core/src/session/fold.ts' },
+        symbol: { type: 'string', description: '导出符号名（flow 用），如 foldSession' },
+        max_nodes: { type: 'number', description: 'flow 的节点上限（缺省 40，成环时靠它兜住）' },
+      },
+      required: ['query'],
+    },
+    async run(input) {
+      const loaded = loadIndex(cwd)
+      if ('error' in loaded) return { kind: 'error', message: loaded.error }
+      const index = loaded.index
+      const query = String(input.query ?? '')
+
+      if (query === 'stats') return { kind: 'success', output: renderStats(index) }
+
+      if (query === 'module') {
+        const path = String(input.path ?? '')
+        const m = queryModule(index, path)
+        if (!m) return { kind: 'error', message: `索引里没有 ${path || '(缺 path 参数)'}。先 \`stats\` 看按包分布，或核对路径为仓库相对路径。` }
+        const lines = [
+          `模块 ${m.path}（${m.lines} 行、${m.symbols.length} 个导出符号）`,
+          ...m.symbols.map((s) => `  ${s.name}\t${s.kind}\t${m.path}:${s.line}`),
+          m.deps.length > 0 ? `  内部依赖（${m.deps.length}）：${m.deps.join(' ')}` : '  内部依赖：无',
+        ]
+        return { kind: 'success', output: lines.join('\n') }
+      }
+
+      if (query === 'who-imports') {
+        const path = String(input.path ?? '')
+        if (!index.files[path]) return { kind: 'error', message: `索引里没有 ${path || '(缺 path 参数)'}——核对路径为仓库相对路径。` }
+        const users = queryWhoImports(index, path)
+        if (users.length === 0) return { kind: 'success', output: `${path}：没有仓内文件直接依赖它（叶节点）。` }
+        return {
+          kind: 'success',
+          output: [`直接依赖 ${path} 的仓内文件（${users.length}）：`, ...users.map((u) => `  ${u.path}\t(${u.spec})`)].join('\n'),
+        }
+      }
+
+      if (query === 'flow') {
+        const symbol = String(input.symbol ?? '')
+        if (!symbol) return { kind: 'error', message: 'flow 需要 symbol 参数（导出符号名）' }
+        const maxNodes = typeof input.max_nodes === 'number' && input.max_nodes > 0 ? Math.floor(input.max_nodes) : undefined
+        const { nodes, truncated } = queryFlow(index, symbol, maxNodes ? { maxNodes } : {})
+        if (nodes.length === 0) return { kind: 'success', output: `未找到导出符号 ${symbol}（只索引导出符号；内部符号不在索引里）。` }
+        return {
+          kind: 'success',
+          output: [
+            `从 ${symbol} 出发（沿 import 边双向，深度=0 是定义处）${truncated ? `［已截断到 ${nodes.length} 节点］` : ''}：`,
+            ...nodes.map((n) => `  ${'  '.repeat(Math.min(n.depth, 6))}${n.path}${n.line !== undefined ? `:${n.line}` : ''}\t${n.direction}`),
+          ].join('\n'),
+        }
+      }
+
+      return { kind: 'error', message: `未知 query：${query}（可用：stats / module / who-imports / flow）` }
+    },
+  }
+}

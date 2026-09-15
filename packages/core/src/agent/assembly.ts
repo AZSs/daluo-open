@@ -19,6 +19,7 @@ import { parseLspServersEnv } from '../lsp/env.ts'
 import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
+import { createRepoGraphTool } from './tools/repo-graph.ts'
 import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf } from '../session/project-paths.ts'
 
 export interface ToolAssembly {
@@ -73,6 +74,9 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ...(memory ? [rememberTool(memory), recallTool(memory)] : []),
     // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
     createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
+    // 代码结构图（spec/code-graph.md）：只读派生索引查询。始终注册——索引缺失时返回**可行动的错误**
+    // （告诉模型怎么建索引），而不是把工具藏起来（藏起来等于「结构性问题只能 grep」）
+    createRepoGraphTool(cwd),
   ]
   return {
     tools,
