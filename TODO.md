@@ -68,7 +68,16 @@
   - **去重/复用**：键 = 主张 + 主体内容指纹（主体 = 显式 artifacts ∪ 会话中最后改动的非文档文件，
     与完成门同一判据）；只缓存 verified；拿不到指纹只去重不复用
   - 变异记录 5 条（闸子串 / 截断降级 / verifyBudget 接线 / 去重 / 进度转发）都在 `spec/a2-plan-goal.md` A2b-6，
-    每条含退出码；真跑判据（**尚未取到**）：一次真跑里截断的验证必须不被当通过；同主体同主张不得触发两次真验证
+    每条含退出码
+  - **真跑判据已取到**（2026-09-15，真 provider / 真 CLI / 最小工作区，任务书 `.scratch/daluo-self-review/accept-{dedup,truncation}.md`）：
+    ① 同主张同主体两次 `verify_work` → `subagent/start` 只 1 个、第二条 verdict `reused: true`、主体指纹一致；
+    ② `DALUO_VERIFY_MAX_TURNS=1` → verdict `inconclusive` + `stopReason=budget-turns` + 如实写明未跑完 +
+    完成门不放行（goal 置 blocked，无「已确认完成」）。顺带标定：一次正常验证 **11 轮 / prompt 94k**（缺省 60 轮有余量）
+- [ ] **待定（真跑冒出来的新观察，非本次改动引入）**：完成契约两条判据中，「匹配 `DEFAULT_VERIFY_PATTERNS` 的验证命令」
+  在**没有测试框架的小项目**里永远无法满足 ⇒ 该会话永远拿不到"确认完成"（实测：独立验证已 `verified`，
+  收尾仍打「完成未被确认」，因为模型跑的是 `node check.mjs`、不在缺省模式表）。
+  候选：① CLI 加 env 补模式（`DALUO_VERIFY_PATTERNS`）② 独立验证 verified 且证据含实际命令时视为覆盖。
+  **未拍板**——②会动 A2b-2 的语义边界
 - [x] **`request-step` 不再丢弃「工具调用轮」的 assistant 文本**（2026-09-15，用户裁定「没有需要兼容的才对」）
   —— 那一轮记 `[text（若有）, ...tool-call]`（契约没变，`content` 一直是 `ContentPart[]`）；
   `VERDICT:` 写在那轮现在能被 `verify_work` 看见（原先到不了工具）；「content 非空 + tool_calls」

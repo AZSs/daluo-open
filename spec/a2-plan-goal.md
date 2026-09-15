@@ -377,5 +377,58 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
   文本写明未跑完 + 完成门不放行；对照（预算充足）→ `verified` + 成本行；**同一主张 + 主体未变**
   第二次调用 → 只起 1 个验证者会话 + `reused: true` 事件 + 文本写明未重跑；验证者的工具调用
   出现在父级的进度流里。
-- 真跑判据（**尚未取到**）：一次真跑里验证者被截断时，结果必须如实说明且**不被**完成门当作通过；
-  同一主体同一主张不得触发两次真验证。
+#### 真跑判据（**2026-09-15 已取到**，真 provider / 真 CLI / 最小工作区）
+
+两次独立真跑（工作区 `/tmp/vrun1`：`hello.ts` + `check.mjs`；任务书 `.scratch/daluo-self-review/accept-*.md`；
+`node packages/cli/dist/run.js run … --trust`，模型 deepseek-flash，窗口声明 200k）：
+
+**A · 同主体同主张 → 只跑一次**（判据：不得触发两次真验证）
+
+```
+verify_work 调用 2 次，claim 逐字相同：「hello.ts 的改动已保存且 node check.mjs 通过」
+subagent/start（verify-*）事件：**1** 个       ← 只起了一个验证者会话
+verify/verdict 事件 2 条：
+  ① {verdict: verified, reused: false, turns: 11, usage: {prompt 93998, completion 4864, cached 79232}, subjectHash: 38b0df913f209eae,
+     artifacts: [hello.ts, check.mjs]}
+  ② {verdict: verified, reused: true,  同一 subjectHash}
+第二次工具结果含「未重跑」：true
+```
+
+**顺带取到一条真实的预算标定**：一次正常验证 **11 轮 / prompt 94k / completion 4.9k**——
+远低于缺省 60 轮，说明缺省档不会误伤正常验证（当初定 60 而不是 30，就是怕把好验证也截掉）。
+
+**B · 被截断 → 不算通过**（判据：截断必须如实说明且不被完成门当作通过）
+
+用旋钮把它压到极限：`DALUO_VERIFY_MAX_TURNS=1`（装配方一侧放宽/收紧的那条路也一并真跑验了）。
+
+```
+verify/verdict：{verdict: inconclusive, turns: 1, stopReason: budget-turns,
+                 usage: {prompt 5898, completion 171, cached 5376}}
+工具结果首行：独立验证结果：inconclusive（无法判定）
+证据：验证者未跑完：budget-turns（上限 1 轮（DALUO_VERIFY_MAX_TURNS 可放宽））——没跑完的验证不当作通过；
+   （验证者未给出可解析的 VERDICT 行）
+goal/set：active → **blocked**（模型最终置 blocked，且明确写「未获独立验证通过」）
+完成确认：**没有**（全程无「已确认完成」）
+```
+
+即：**截断 → 如实降级 → 完成门不放行**，且模型没有硬凑 VERDICT、也没有去改产物刷绿。
+被截断的验证者只烧了 1 轮 / 5.9k prompt（对照 A 的完整验证 11 轮 / 94k）——上限确实按设计兜住了成本。
+
+#### 真跑顺带冒出来的一条**新**观察（不是本次改动引入的，未改）
+
+A 跑完了、独立验证也 `verified` 了，但收尾仍打「完成未被确认」：
+
+```
+（本轮结束时完成未被确认：改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build））
+```
+
+原因：完成契约是**两条独立判据**——①「跑过一条匹配 `DEFAULT_VERIFY_PATTERNS` 的验证命令」（A2b-2）、
+②「有独立验证通过」（A2b-5）。A 的独立验证者**真的跑了** `node ./check.mjs` 并据此判 verified，
+但模型自己跑的命令是 `node check.mjs`，**不在缺省模式表里**；而这个最小工作区里根本不存在
+`npm test` / `vitest` / `tsc` 这类入口 ⇒ ① 永远无法满足 ⇒ 该项目的会话**永远拿不到"确认完成"**。
+
+- 这是 A2b-2 的**启发式**与真实项目的错配，非本次改动引入；`RunInput.verifyPatterns` 已经允许嵌入方补模式，
+  但**产品 CLI 没有把它接到 env**（`daluo run` 只能吃缺省表）。
+- 候选修法（**未拍板**）：① 给 CLI 加 env 旋钮补模式（如 `DALUO_VERIFY_PATTERNS`）；
+  ② 当独立验证 `verified` 且其证据里含**实际命令**时，视为覆盖 ①（验证者本就被告知「自己跑真测试」）。
+  ②更省事但会动 A2b-2 的语义边界，需先想清「验证者没跑任何命令就说 verified」该怎么处理。**先记不动。**
