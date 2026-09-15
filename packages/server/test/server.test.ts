@@ -386,3 +386,169 @@ describe('传输载体：自审证伪后修回的两条', () => {
     })
   })
 })
+
+/**
+ * SSE 事件流（spec/web-transport.md §5）：真 http 上验重放/跟随/断连/路径门。
+ * 这几条必须打在**真实路径**上——`/events` 是唯一由用户输入决定文件路径、且长连接不结束的端点。
+ */
+describe('SSE /events', () => {
+  /** 读 SSE 直到凑够 n 帧或超时（手工解析 id:/data:，不引依赖）。 */
+  async function readFrames(res: Response, n: number, timeoutMs = 3000): Promise<string[]> {
+    const reader = res.body!.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    const frames: string[] = []
+    const deadline = Date.now() + timeoutMs
+    while (frames.length < n && Date.now() < deadline) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      let idx: number
+      while ((idx = buf.indexOf('\n\n')) !== -1) {
+        frames.push(buf.slice(0, idx))
+        buf = buf.slice(idx + 2)
+      }
+    }
+    void reader.cancel()
+    return frames
+  }
+
+  it('★ 先按 since 重放，再跟随追加（id = 事件 seq）', async () => {
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, dir, async (af, base) => {
+      // 先跑一个真实会话，产生日志
+      const r = await af('/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'p', sessionId: 'sse_1' }),
+      })
+      const { logFile } = (await r.json()) as { logFile: string }
+      const name = logFile.split('/').pop()!
+
+      // 从 since=1 订阅（会重放 session/created 之后的帧）
+      const res = await af(`/events?session=${encodeURIComponent(name)}&since=1`)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toContain('text/event-stream')
+      expect(res.headers.get('cache-control')).toBe('no-cache')
+      const frames = await readFrames(res, 2)
+      expect(frames.join('\n')).toContain('id: 2')
+
+      // 跟随：往同一日志追加一条事件 → 新帧（id 应是新 seq）
+      const log = await EventLog.restore(logFile)
+      const nextSeq = log.snapshot().length + 1
+      await log.append({ sessionId: 'sse_1', seq: nextSeq, ts: new Date().toISOString(), type: 'message/user', content: '追加的一条' })
+
+      const res2 = await af(`/events?session=${encodeURIComponent(name)}&since=${nextSeq - 1}`)
+      const frames2 = await readFrames(res2, 1)
+      expect(frames2.join('')).toContain(`id: ${nextSeq}`)
+      expect(frames2.join('')).toContain('追加的一条')
+    })
+  }, 30_000)
+
+  it('★ 路径门：编码过的越界 session → 400（不泄漏文件是否存在）', async () => {
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, await tempDir(), async (af) => {
+      // `sub%2F…` 这条是**判别性**的：去掉 basename 门后它仍落在 sessions 目录内（isWithinDir 放行），
+      // 只有 basename 门能拦——自审指出旧用例集缺这一条，导致「路径门」变异测不出来。
+      for (const bad of ['..%2F..%2Fetc%2Fpasswd', '..%2Fconfig.json', 'sub%2Fs-1.jsonl', '%2Fetc%2Fpasswd', 'x.txt', '']) {
+        const res = await af(`/events?session=${bad}`)
+        expect(res.status, bad).toBe(400)
+      }
+    })
+  })
+
+  it('★ 无 cookie → 401（长连接也不例外）；伪造 Host → 403（原始 socket：undici 不让设 host）', async () => {
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, await tempDir(), async (_af, base) => {
+      expect((await fetch(`${base}/events?session=s-1.jsonl`)).status).toBe(401)
+      const port = Number(new URL(base).port)
+      const forged = await new Promise<string>((resolve, reject) => {
+        const sock = connect(port, '127.0.0.1', () => {
+          sock.write('GET /events?session=s-1.jsonl HTTP/1.1\r\nHost: evil.com\r\nConnection: close\r\n\r\n')
+        })
+        let data = ''
+        sock.on('data', (c: Buffer) => { data += c.toString('utf8') })
+        sock.on('end', () => resolve(data))
+        sock.on('error', reject)
+      })
+      expect(forged).toContain('403')
+    })
+  })
+
+  it('★ 客户端断开 → 服务端不再轮询（流结束、进程不悬挂）', async () => {
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, await tempDir(), async (af) => {
+      const res = await af('/events?session=never-created.jsonl')
+      expect(res.status).toBe(200) // 文件不存在也在等（UI 常在会话创建前订阅）
+      const reader = res.body!.getReader()
+      await reader.cancel() // 模拟断开
+      // 断开后服务端应尽快退出 followSession；这里断言服务端仍健康（后续请求正常）
+      const health = await af('/health')
+      expect(health.status).toBe(200)
+    })
+  }, 30_000)
+})
+
+describe('SSE：自审证伪后修回的三条', () => {
+  it('★ 软链指向目录外 → 400（路径门的 realpath 判定）', async () => {
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    const sessions = join(dir, '.daluo', 'sessions')
+    const { mkdir, symlink, writeFile } = await import('node:fs/promises')
+    await mkdir(sessions, { recursive: true })
+    await writeFile(join(dir, 'secret.jsonl'), `${JSON.stringify({ seq: 1, content: 'SECRET-EXTERNAL' })}\n`, 'utf8')
+    await symlink(join(dir, 'secret.jsonl'), join(sessions, 'evil.jsonl'))
+    await withServer(llm, dir, async (af) => {
+      const res = await af('/events?session=evil.jsonl')
+      expect(res.status).toBe(400)
+      const body = (await res.json()) as { error: string }
+      expect(body.error).toMatch(/会话目录之外|符号链接/)
+    })
+  })
+
+  it('★ seam：`body.cancel()` 必须停止轮询（自审实测过永久泄漏 + 进程挂住）', async () => {
+    const cwd = await tempDir()
+    const handle = createDaluoFetch({ llm: mockLlm(['ok']).llm, cwd })
+    const timeouts = (): number => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+    try {
+      const auth = await handle.fetch(new Request('http://127.0.0.1/auth', {
+        method: 'POST', headers: { 'content-type': 'application/json', host: '127.0.0.1' },
+        body: JSON.stringify({ token: handle.launchToken }),
+      }))
+      const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+      const before = timeouts()
+      const res = await handle.fetch(new Request('http://127.0.0.1/events?session=never.jsonl', {
+        headers: { host: '127.0.0.1', cookie },
+      }))
+      expect(res.status).toBe(200)
+      await new Promise((r) => setTimeout(r, 120))
+      expect(timeouts()).toBeGreaterThan(before) // 流活着：轮询 + 心跳在跑
+      await res.body!.cancel()
+      await new Promise((r) => setTimeout(r, 250))
+      expect(timeouts()).toBeLessThanOrEqual(before) // 取消后定时器归零（此前会永久留着）
+    } finally {
+      await handle.close()
+    }
+  }, 30_000)
+
+  it('★ 背压：消费者不读时内存有界（自审实测：46MB 日志 → 95MB/连接）', async () => {
+    const cwd = await tempDir()
+    const sessions = join(cwd, '.daluo', 'sessions')
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    await mkdir(sessions, { recursive: true })
+    // 造 ~6MB 日志（每行 ~1KB）
+    const line = (seq: number): string => `${JSON.stringify({ sessionId: 's', seq, ts: 't', type: 'message/user', content: 'x'.repeat(1000) })}\n`
+    let big = ''
+    for (let i = 1; i <= 6000; i++) big += line(i)
+    await writeFile(join(sessions, 'big.jsonl'), big, 'utf8')
+
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, cwd, async (af) => {
+      const before = process.memoryUsage().arrayBuffers
+      const res = await af('/events?session=big.jsonl') // **不读** body
+      await new Promise((r) => setTimeout(r, 400)) // 给服务端时间读日志（HWM=1 应让它停住）
+      const growth = process.memoryUsage().arrayBuffers - before
+      expect(growth).toBeLessThan(2 * 1024 * 1024) // 远小于 6MB 日志（无背压/整块读时 ≥ 日志大小）
+      await res.body!.cancel()
+    })
+  }, 30_000)
+})

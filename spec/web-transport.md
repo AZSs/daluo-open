@@ -69,6 +69,50 @@ createDaluoServer(opts) → node:http Server   // 只是上面的适配器：Inc
   前端产物与路由」（`apps/desktop-host/src/index.ts:187` 解析同一份 `dist/index.html`）。
 - seam 也让路由**可脱离 HTTP 单测**（直接构造 `Request` 断言 `Response`）。
 
+### 5. SSE 事件流（`GET /events`，M1-1b）
+
+UI 要能「会话边跑边看」，而会话真相是 JSONL append-only + 纯函数 fold ⇒ **断线重连 = 重放**，
+不需要 WebSocket 多路复用。所以整条流就是一个「按 seq 游标读日志」的服务端游标：
+
+```
+GET /events?session=<会话文件名>&since=<seq>      （还有 Last-Event-ID: <seq>，浏览器自动带）
+→ text/event-stream
+   id: <seq>
+   data: <事件 JSON 单行>
+   （空行分隔）
+```
+
+- **`session` 必须是 `cwd/.daluo/sessions/` 下的 `.jsonl`**，**三道**判定，越界或非 `.jsonl` 一律 **400**
+  （不静默回落——回落会让误配/探测看不出来）：
+  ① `basename`（参数本来就不该含路径分隔符）；② `isWithinDir`（core 的同一份包含判定，防将来放宽成子路径）；
+  ③ **`realpath` 解析后再判包含**。第 ③ 条是独立自审证伪出来的：`isWithinDir` 先做**字符串**包含判定就
+  `return true`（realpath 分支走不到），于是会话目录里一个指向外部的 `x.jsonl` **软链**能读到目录外文件
+  （实测复现，读到 `SECRET-EXTERNAL`）。这是唯一由**用户输入**决定文件路径的端点，必须收死。
+- **重放 + 跟随**：先按 `since`（缺省 0，即整个文件）重放，再**跟随追加**（轮询文件增长，缺省 250ms）。
+  文件**还不存在**时也跟随等待（UI 常在会话创建前就订阅）——不报错、不退出，直到 `signal` 中止。
+- **游标语义**：帧的 `id` 就是事件的 `seq`。浏览器断线后自动带 `Last-Event-ID` 回来 ⇒ 服务端从
+  该 seq **之后**续发，**不重不漏**（seq 是日志的单调真值，不是服务端自造的序号）。
+- **帧安全**：`data` 用 `JSON.stringify(event)` 单行（JSON 会把换行转义成 `\n`）⇒ 事件正文里的
+  换行**不可能**截断 SSE 帧（这是注入面，必须有测试钉住）。
+- **响应头**：`Cache-Control: no-cache`、`X-Accel-Buffering: no`；**`text/event-stream` 必须排除在
+  任何压缩之外**（否则中间层会把事件缓冲住不出）。
+- **心跳**：每 15s 发一行注释 `: ping`——本机场景主要为**探活**（对端没了就结束），不是为穿透代理。
+- **背压（必须有，自审实测过反面）**：消费者不读时**不能**继续往队列里塞。两道：
+  ① 流用 `highWaterMark: 1`，且 `followSession` 每发一帧前问 `canAccept()`（= `controller.desiredSize > 0`）——
+  队列满就**停在当前行**、游标不前进、未处理的留在 `carry`（**不丢帧、不堆积**）；
+  ② **单次读取 ≤256KiB**（每 tick 至多 16 块）——把内存与日志大小**解耦**。
+  反面的实测量级（46MB 日志）：无背压 → 每连接 +95.7MB、三连接 +286MB；一次读完增量 → 6MB 日志就涨 6.4MB。
+  现在同一场景 < 2MB（有回归用例钉住）。
+- **取消必须真的停**：`response.body.cancel()`（seam 的唯一取消方式）与客户端断开（适配器把 node
+  `'close'` 转成 `request.signal`）**合并到同一个内部 AbortController**——旧实现 `cancel()` 是空实现，
+  自审实测：取消后轮询+心跳**永久留着**、进程挂住（8s 仍在跑）。
+- **断连即清理**：客户端断开或 `body.cancel()` → 停止轮询、清心跳定时器、关流。**不泄漏 watcher/定时器**。
+- **单调读**：只读**完整行**（读到半行先留在缓冲里等下一次）——写方 append 到一半时不能把半个 JSON
+  当事件发出去。
+
+**明确不做**：WebSocket（SSE 够了）、服务端事件重放的分页窗口（`since` 就是游标；M1-4 再给「一次取 N 条」的
+只读分页端点）、断线期间的事件缓存（重放即恢复，不需要缓存）。
+
 ## Testing Decisions
 
 - **纯逻辑单测**（`packages/server/test/trust.test.ts`）：`resolveServeHost` 的合法/非法值（非法 fail loud）；
@@ -82,6 +126,21 @@ createDaluoServer(opts) → node:http Server   // 只是上面的适配器：Inc
 - **变异记录**（规则必红，含退出码）：分别去掉 Host 校验 / cookie 验签 / 适配器的字节口径等 → 对应用例转红
   （`exit=1`，各条的命令与例数：Host 校验 2 例、cookie 验签 6 例（`trust.test.ts`+`server.test.ts`）、
   适配器补 Host 1 例、体积按字符 1 例；还原后 `exit=0`）。
+- **SSE 的判据**（M1-1b）：重放能拿到 `since` 之后的全部帧；追加一条事件 → 跟随在 ~1s 内发出新帧且 `id` = 该事件 seq；
+  `?session=../../etc/passwd` → **400**（不泄漏「文件是否存在」）；无 cookie → 401；客户端 abort → 服务端停止轮询；
+  帧内换行不会截断（用含换行的 message 事件钉住）；**软链指向目录外 → 400**；
+  **`body.cancel()` 后定时器回到基线**（用 `process.getActiveResourcesInfo()`）；**消费者不读时内存有界**
+  （6MB 日志 < 2MB 增长）。
+- **SSE 变异记录**（八条全红，每处**断言命中恰好 1 次** + 还原后核 md5 + 结尾跑基线）：
+  路径门 `basename`、`since` 过滤、软链 realpath、读上限（内存 6.4MB > 2MB 阈值）、seam 取消化空、
+  **排空不依赖新字节**（=本轮抓到的「重放只发 1 帧」回归）、**逐块 `toString('utf8')`**（=本轮抓到的
+  U+FFFD 回归）、**接受门每帧都问**（慢消费者下队列不被整块灌满）。
+  工具：`/tmp/mutbatch.mjs` 式**断言式**变异（不命中即非零退出）——此前用 shell 内联串做过三次
+  「变异没生效 → 全绿 → 假记录」。
+- **两处必须记的测试教训**：① 我原来的 SSE 用例只断言 `.toContain('id: N')`（有帧即可），
+  因此**没抓住**「只发 1 帧」「边界字符损坏」这两条真回归——流式产物要查**帧数与逐字内容**；
+  ② 我用例写错过一次（按「被问几次」限流，而外层循环也会问），**被变异工具的收尾基线行抓到**
+  （`收尾基线 exit = 1`）——所以那行不是装饰。
 - **独立自审（2026-09-15）**：subagent 证伪了本 spec 的主张②，三条真缺陷已修并各留一条**回归用例**
   （打在真实 HTTP 路径上，不是 seam 直调）：①HTTP/1.0 无 Host → 现在 403（原 200）；②Origin 严格同源
   （原只比端口）；③体积按字节 + 超限 413（原按字符 + 掐连接）。自审同时确认成立：cookie 不可伪造/会过期
