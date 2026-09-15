@@ -28,8 +28,10 @@
   - **自测 + 真例变异**：把图 3 改回 `y=322` → 报「估算重叠 47×8px」并红；还原 → 绿（闸不是摆设）
   - 链接豁免只用**页面自述**：标了「编写中」的未产出章节页降为提醒；把该声明摘掉 → 立刻红。**不引入 CI 里没人摘的白名单**
 - [x] **部署** — `.github/workflows/pages.yml`（GitHub Actions 源：`upload-pages-artifact` + `deploy-pages`）
-  - **需你操作一次**：Settings → Pages → Build and deployment → Source = **GitHub Actions**
-  - 实测（run 34857902955，14 秒即失败）：`Get Pages site failed: Not Found` + `Create Pages site failed: Resource not accessible by integration`——站点未创建、且 `GITHUB_TOKEN` 无创建权限（`enablement: true` 同样失败）。这是权限边界，不是配置写错；设置一次后重跑工作流即通。报错原文已写进 `pages.yml` 注释。
+  - **更正（2026-09-15，`ab86ab0`）**：此前把失败判为「`GITHUB_TOKEN` 权限边界」——**不是**。真因是
+    **私有仓库 + 免费 plan 不支持 Pages**（`Create Pages site failed: Resource not accessible by integration`，422）。
+    三条可行路线已写进 `pages.yml` 注释：① 仓库转公开 ② 升级付费 plan ③ 换外部托管。
+    **当前状态：按用户 2026-09-15 指示「先不急」，仓库保持私有、未发布**（历史里仍有密钥片段残留，见 `b2a947c`）
 - [ ] **v1 总览判定不合格 → v2 返工**（2026-09-14 用户评审：**「太丑，读的不够深」**）
   - 诊断（对照 v1 实物）：① 内容停在「目录→职责」层，无机制级判定条件/代码摘录/失败模式/替代方案取舍；
     ② 版式是米黄大底 + 灰边框 + 无层级标题，图也只是把话排进方框
@@ -37,14 +39,48 @@
     + **反直觉与易踩坑清单**（去 `TODO.md` 回绿与缺陷节、`spec` 演进段、带 ★ 与「变异验证」字样的测试里挖）
     + 版式 token（≤6 色、深色只换 token、四阶标题、68ch、figure 卡片化、`.callout` 三类、`.decision` 四栏卡片、`pre` 带出处、≥1100px sticky 页内目录，**零 JS**）
   - 返工任务书：`prompt-v2-overview.md`（总览重做：四个机制深写 + 10–14 条决策卡 + 6–10 条坑 + ≥4 张机制图）；章节提示词已加 v2 前置
-- [ ] **章节页 01–05 —— 阻塞在凭据**：提示词已就位（`.scratch/daluo-self-review/prompt-ch01.md`、`prompt-chapters-02-05.md`，含「SVG 注记宽度必须小于所在空档」这条从缺陷里得出的硬要求）
-  - **凭据阻塞已澄清（是我记账错，不是 provider 问题）**：2026-09-14 22:33 起恒 `401 invalid_api_key`，
-    真因是 key 的**末位抄错**——真实 key 在 `hicode-sandbox/apps/spec-server/.env.local` 里
-    （与本站同 hub），而我从会话记忆里抄错了末位。用真实那把一测：`/models` 与 `/chat/completions` 均 200。
-    **教训**：凭据必须从事实来源读，不能靠记忆重打；已加固定入口 `.scratch/daluo-self-review/run.sh`
-    （从该 .env.local 读 `AGENT_BASE_URL`/`AGENT_API_KEY`，回显只打印前缀与末 4 位）。
-  - 每章验收：`npm run check:site`（≥3 张 SVG、良构、链接存在、文字不重叠不越界）+ 抽查 3 条 `文件:行号` 回源码核对
-- 观察（供后续调参）：总览那一次运行 **15 分钟 / 99 条助手消息 / 198 个工具结果 / prompt 300 万 token（命中缓存 211 万）/ 47 次 compaction** ——长任务上压缩被反复触发，值得查上下文预算与压缩阈值是否偏紧。
+- [x] **章节页 01–05 + 总览改地图 —— 全部产出并过闸**（2026-09-15）
+  - 第 1 章单跑（`3efdfa5` 后收进仓库）：**32.4 分钟 / 108 轮 / 压缩 0 次**，产出 69KB；页脚基准 `82cdc53`
+  - 第 2–5 章 + 总览**在同一次 run 内用 `workflow` 并行产出**（`71a6bdb`）：`ch02..ch05` 无依赖并行、
+    `overview` `dependsOn` 四章；`workflow/end` 记 **5 个 node 全 completed、墙钟 65.4 分钟**
+    （对照单章 32.4 分钟 ⇒ 5 件产物约 2 倍单件时间，并行确实生效）。产物 82–136KB/章，各 3–5 张图、20–60 段摘录
+  - **顺带完成两条指引的真跑验收**（此前标注「尚未取到」）：① 索引缺席时它**自己**跑 `node scripts/code-graph.ts`
+    （304 文件/1171 符号/1778 边，316ms）再查 `repo_graph stats`；② 多工件任务**主动声明了并行 DAG**（node task 只指任务书与产出文件）
+  - **验证者证伪过一版（本次最有价值的产出）**：独立会话自写 `.verify/audit.mjs` 复算 → 153 个 `<pre>` 仅 117 个
+    在所引区间逐字一致；**2 个块印着源码里不存在的行**；**2 个块因 `Promise<string>` 未转义被 HTML 吞字**；5 处行号错位
+    ⇒ 父级据此修完全部页面并复验。**它证明了「闸绿 ≠ 摘录真实」**
+  - 收尾核对（我这边，独立实现第二份代码）：5 章 **157 个摘录块 = EXACT 156 + SUBSET 1，0 异常**；
+    `npm run check:site` → `6 个页面，含 5 个章节页`、exit 0、零提醒
+- [x] **站点闸两次升级**（都由真跑缺陷驱动，各带变异记录）
+  - `4509609` **摘录正文必须与出处相符**（此前只验「文件在 + 行号在界内」，抓不到「正文对、位置错」）
+    + **基准感知**：对着页面声明的 `commit X` 判，不是对着工作树判（代码后来移动不算页面说谎；
+    取不到该版本才退工作树且降级提醒；声明了却在历史里找不到的 hash 是**错误**，防用假基准绕过）
+  - `4bfd437` **`<code>` 内裸 `<` 必报**：它会让那段文字在页面上**直接消失**（真跑里 `Promise<string>` 中过）
+  - 两次的变异记录（真实页面 + 自测样本）与退出码都写在 commit message 里
+- [ ] **发布**（阻塞在用户决定，2026-09-15「先不急」）：私有仓库 + 免费 plan 不支持 Pages；
+  三条路线（转公开 / 付费 plan / 外部托管）已记在 `pages.yml`。**注意：git 历史里仍有密钥片段**
+- 观察（供后续调参）：总览那一次运行 **15 分钟 / 99 条助手消息 / 198 个工具结果 / prompt 300 万 token（命中缓存 211 万）/ 47 次 compaction** ——长任务上压缩被反复触发，值得查上下文预算与压缩阈值是否偏紧。（已按 `spec/compaction.md` 演进节改为「窗口由客户声明」并收敛，本次编排 run 压缩 0 次）
+
+---
+
+## 代码结构图检索（`repo_graph`，2026-09-15）
+
+**动机（用户裁定）**：大仓库需要图能力，「这模块对外是什么 / 改这里波及谁 / 这条链路怎么走」不该靠逐文件读或 grep 拼。
+
+- [x] **六家调研 + spec** — `spec/code-graph.md`：6 个同类产品的图能力对照表（逐条带 `文件:行号` 取源），
+  决策 1–6（含**指引层**：工具在场 ≠ 会被用）、Testing 判据、Out of Scope（产品 CLI `daluo index` 不在 v1）
+- [x] **纯逻辑核心** — `packages/core/src/agent/code-graph.ts`：TS 编译器 API 抽**导出符号** + 四类 import 边
+  （静态/动态/`require`/`import type`）、content-hash 增量失效、`version` 兼作解析语义版本、`reexport` 与
+  `ambiguous` 两个诚实边界、`flow` 有界 BFS（`maxNodes` 默认 40 + `truncated`）
+- [x] **索引器** — `scripts/code-graph.ts`（零依赖、Node 直跑；`--root`/`--out`/`--verbose`）
+- [x] **查询工具** — `packages/core/src/agent/tools/repo-graph.ts`：`stats` / `module` / `who-imports` / `flow`，
+  `readOnly: true`、只给 `文件:行号` 不给正文、错误文案可行动（索引缺失/损坏各自给出重建命令）
+- [x] **装配 + 指引** — `839f2f5`：`Tool.capability = 'code-graph'` → 首个请求体的 system 里注入 `CODE_GRAPH_PROMPT`
+  （**大项目先建图再动手** / 四查询各用在哪 / 诚实边界），工具选择偏好加一行「搞结构用 `repo_graph`，别用 grep 拼」
+- [x] **验收** — 真跑抓到三处缺陷并修（`82cdc53`：重复计数 / 再导出当定义 / 增量跨语义陈旧）；
+  指引层的真跑验收见上文编排 run（自建索引 + 声明 DAG）
+- [ ] **未核实**：`repo_graph` 是否**真的减少**了工作量（读了更少的文件/token）——需要一次**受控 A/B**
+  （同任务、同快照，一次带 `repo_graph`、一次不带），目前只有「它被用了、且用得对」的证据，没有省下了什么的证据
 
 ---
 
