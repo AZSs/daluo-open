@@ -118,13 +118,22 @@
 
 ### 里程碑 1：地基（每项都要动 `SessionEvent` 契约 ⇒ **先落 spec** + 与实现同 commit 同步）
 
-- [ ] **M1-1 传输载体：loopback + 信任围栏 + SSE + 可替换 seam**
-  - 现状：server 只有 3 个端点（`packages/server/src/server.ts:159/164/227` 的 `/health`、`/chat`、`/sessions`）；
-    `spec/b3-server.md:25` 的 bin 只写 `listen(port)`——**不传 host 会绑全接口**（要顺手补的缺口）
-  - 要做：bin 显式 `127.0.0.1`；Host/Origin 校验 + 拒 `sec-fetch-site: cross-site`；每进程随机 launch token
-    换 HMAC 签名 Cookie（`HttpOnly; SameSite=Strict`；loopback HTTP 故意不带 `Secure`）；SSE 事件流；
-    `handleFetch(request) → Response` 形状的**载体 seam**（桌面端将来换帧管道时不用重写上层）
-  - 判据：真起服务；伪造 Host / 跨站请求被拒；断线重连按 seq 重放补齐；引入压缩时 `text/event-stream` 未被缓冲住
+- [x] **M1-1a 传输载体：只绑 loopback + 信任围栏 + launch token/cookie + `daluo serve` + 载体 seam**
+      （`spec/web-transport.md`）—— commit `2196b72`
+  - 落地：`packages/server/src/trust.ts`（纯逻辑：host 解析/围栏/cookie 签名验签）、
+    `server.ts` 拆成 **seam**（`createDaluoFetch`：`Request → Response`）+ node:http 适配器、
+    `packages/cli/src/serve.ts`（`daluo serve [port]`，端口/host 解析 + 启动行 + 常驻）；
+    `b3-server` 的既有 3 端点语义不变（`/health` 免认证但仍过围栏，其余要 cookie）
+  - **独立自审（subagent）证伪过主张②，三条真缺陷已修并各留回归用例**（打在真实 HTTP 路径，非 seam 直调）：
+    ①HTTP/1.0 无 Host 被适配器补成 `127.0.0.1` 放行（spec 的「缺 Host 拒」不可达）→ 现在 **403**；
+    ②Origin 只比端口（`http://localhost`/`https://…` 被放行）→ 改**严格同源**（scheme+主机名+端口）；
+    ③体积上限按**字符**（40 万汉字 ≈1.2MB 通过）且超限 `req.destroy()` 掐连接 → 改**按字节** + 真 **413**
+  - 变异记录（**本轮 4 条，都是 exit=1**）：Host 校验放行(2 例红)/验签放行(7 例)/适配器重新补 Host(1 例)/体积退回按字符(1 例)
+  - 自审**确认成立**的：cookie 不可伪造且会过期（含 `1e999`/`Infinity`/`NaN` 边界）、launch token 不落盘不回显、只绑 loopback、seam 成立
+- [ ] **M1-1b SSE 事件流**：`GET /events?session=<file>&since=<seq>` → `text/event-stream`，
+      先按 seq **重放**再**跟随追加**；`Cache-Control: no-cache` + `X-Accel-Buffering: no`；客户端断开清理 watcher；
+      **引入压缩时必须排除 `text/event-stream`**（否则事件流被缓冲住不出）
+  - 判据：真起服务；断线重连带 `since` 能补齐不重不漏；事件流内容与 fold 逐字一致；未授权仍 401
 - [ ] **M1-2 workspace 实体（多工作区）**
   - 现状：`workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104`），无事件与投影
   - 要做：workspace 事件 + fold 投影 + 生命周期（创建/改名/删/排序/归档）
