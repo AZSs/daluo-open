@@ -1,0 +1,178 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { EventLog } from '@daluo/core/internal'
+
+import { runSessionCommand, sessionUsage } from '../src/session.ts'
+import { listSessions } from '../src/ls.ts'
+import { resolveResumeTarget } from '../src/args.ts'
+
+/**
+ * daluo session（spec/session-lifecycle.md 决策 3）：会话生命周期的 CLI 面——真文件 E2E。
+ * rename → restore 重放 title 在；archive 后 ls 缺省不见 / --archived 见 / unarchive 后又见；
+ * fork 输出新文件名且 --resume 可续；空 title / --at 越界 → exit 2 不静默。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-session-cli-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+interface Harness {
+  cwd: string
+  out: string[]
+  err: string[]
+  run: (argv: string[]) => Promise<number>
+}
+
+async function harness(): Promise<Harness> {
+  const dir = await tempDir()
+  const out: string[] = []
+  const err: string[] = []
+  return {
+    cwd: dir,
+    out,
+    err,
+    run: (argv) => runSessionCommand(argv, { out: (l) => out.push(l), err: (l) => err.push(l), cwd: dir }),
+  }
+}
+
+/** 在 cwd/.daluo/sessions 造一个真会话（created + 两轮消息），返回 basename。 */
+async function seed(h: Harness, name = 's-100.jsonl', id = 's-100'): Promise<string> {
+  const file = resolveResumeTarget(name, h.cwd)
+  const log = await EventLog.restore(file)
+  const ts = '2026-09-15T00:00:00.000Z'
+  const events = [
+    { sessionId: id, seq: 1, ts, type: 'session/created' },
+    { sessionId: id, seq: 2, ts, type: 'message/user', content: '第一问' },
+    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'text', text: '第一答' }] },
+    { sessionId: id, seq: 4, ts, type: 'message/user', content: '第二问' },
+    { sessionId: id, seq: 5, ts, type: 'message/assistant', content: [{ type: 'text', text: '第二答' }] },
+  ] as const
+  for (const event of events) await log.append(event as never)
+  return name
+}
+
+describe('daluo session：真文件 E2E', () => {
+  it('★ rename → restore 重放后 title 在', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['rename', name, '调试 token'])).toBe(0)
+
+    const log = await EventLog.restore(resolveResumeTarget(name, h.cwd))
+    expect(log.state.title).toBe('调试 token')
+    expect(log.snapshot().at(-1)!.type).toBe('session/renamed')
+  })
+
+  it('★ `session rename <file> \'\'` → exit 2，不静默（对齐 workspace spec 自审 1e 的空值纪律）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['rename', name, ''])).toBe(2)
+    expect(h.err.join('\n')).toContain('title')
+    // 没有真的改名（重放无 title）
+    expect((await EventLog.restore(resolveResumeTarget(name, h.cwd))).state.title).toBeUndefined()
+  })
+
+  it('rename 缺参 / 文件不存在 / 纯空白 title → exit 2', async () => {
+    const h = await harness()
+    expect(await h.run(['rename'])).toBe(2)
+    expect(await h.run(['rename', 's-1.jsonl'])).toBe(2)
+    expect(await h.run(['rename', 's-1.jsonl', 'x'])).toBe(2) // 文件不存在
+    expect(h.err.join('\n')).toContain('不存在')
+    const name = await seed(h)
+    expect(await h.run(['rename', name, '   '])).toBe(2) // 纯空白同空
+  })
+
+  it('★ archive 后 `daluo ls` 不见 / `--archived` 见 / unarchive 后又见', async () => {
+    const h = await harness()
+    const gone = await seed(h, 's-old.jsonl', 's-old')
+    const stay = await seed(h, 's-live.jsonl', 's-live')
+
+    expect(await h.run(['archive', gone])).toBe(0)
+    const sessionsDir = join(h.cwd, '.daluo', 'sessions')
+    expect((await listSessions(sessionsDir)).map((m) => m.file)).toEqual([stay]) // 缺省排除
+    expect((await listSessions(sessionsDir, { includeArchived: true })).map((m) => m.file).sort())
+      .toEqual([gone, stay].sort()) // 显式取回视图
+
+    expect(await h.run(['unarchive', gone])).toBe(0)
+    expect((await listSessions(sessionsDir)).map((m) => m.file).sort()).toEqual([gone, stay].sort()) // 又见
+    // 归档从未动过文件本身（append 一条 archived 事件而已）
+    expect((await EventLog.restore(resolveResumeTarget(gone, h.cwd))).snapshot().at(-1)!.type)
+      .toBe('session/archived')
+  })
+
+  it('★ fork 输出新文件名，且 --resume 可续（resolveResumeTarget 能找到、restore 能重放、append 不拒）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['fork', name, '--at', '3'])).toBe(0)
+    const newName = h.out.join('\n').match(/s-\d+\.jsonl/g)?.at(-1)
+    expect(newName).toBeDefined()
+    expect(newName).not.toBe(name) // 是新文件
+
+    // --resume 同款寻址可命中新文件
+    const resumed = await EventLog.restore(resolveResumeTarget(newName!, h.cwd))
+    expect(resumed.state.forkOrigin).toEqual({ file: name, seq: 3, sessionId: 's-100' })
+    // 续写不被拒（seq 链从出生记录之后接着走）
+    await resumed.append({
+      sessionId: resumed.snapshot()[0]!.sessionId,
+      seq: resumed.snapshot().at(-1)!.seq + 1,
+      ts: '2026-09-15T01:00:00.000Z',
+      type: 'message/user',
+      content: 'fork 之后继续',
+    })
+  })
+
+  it('fork 缺省 = 整个会话；--at 越界（<1 或 >末条）→ exit 2 不静默', async () => {
+    const h = await harness()
+    const name = await seed(h) // seq 1..5
+    expect(await h.run(['fork', name])).toBe(0)
+    const whole = await EventLog.restore(resolveResumeTarget(
+      h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!, h.cwd))
+    expect(whole.snapshot()).toHaveLength(6) // 5 条前缀 + 出生记录
+    expect(whole.state.messages).toHaveLength(4)
+
+    expect(await h.run(['fork', name, '--at', '0'])).toBe(2)
+    expect(await h.run(['fork', name, '--at', '6'])).toBe(2)
+    expect(h.err.join('\n')).toContain('越界')
+    expect(await h.run(['fork', name, '--at', 'x'])).toBe(2) // 非整数
+  })
+
+  it('fork `--at` 缺值 → exit 2（不静默当布尔）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['fork', name, '--at'])).toBe(2)
+    expect(h.err.join('\n')).toContain('--at')
+  })
+
+  it('用法错误：无子命令 / 未知子命令 → exit 2', async () => {
+    const h = await harness()
+    expect(await h.run([])).toBe(2)
+    expect(h.err.join('\n')).toContain('用法')
+    expect(await h.run(['bogus'])).toBe(2)
+  })
+
+  it('整个流程不碰 LLM 凭证 env（本地状态命令，与 ls/workspace 同组）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const before = { ...process.env }
+    expect(await h.run(['rename', name, 'n'])).toBe(0)
+    expect(await h.run(['archive', name])).toBe(0)
+    expect(await h.run(['fork', name])).toBe(0)
+    expect(process.env).toEqual(before)
+  })
+})
+
+describe('daluo session：格式化（纯逻辑）', () => {
+  it('usage 文本列出全部子命令', () => {
+    const usage = sessionUsage()
+    for (const sub of ['rename', 'fork', 'archive', 'unarchive']) expect(usage).toContain(sub)
+  })
+})

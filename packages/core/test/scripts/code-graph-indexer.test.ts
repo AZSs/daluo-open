@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildIndexFromFs, collectFiles, extractFile, resolveSpec } from '../../../../scripts/code-graph.ts'
-import type { CodeGraphIndex } from '../../src/agent/code-graph.ts'
+import { queryFlow, type CodeGraphIndex } from '../../src/agent/code-graph.ts'
 
 /**
  * 索引器（`scripts/code-graph.ts`，spec/code-graph.md）：**TS 编译器 API 抽导出符号 + import 边**。
@@ -60,6 +60,16 @@ export { b } from './w.ts'
     expect(symbols).toEqual([{ name: 'foldSession', kind: 'reexport', line: 1 }])
   })
 
+  it('★ 两步式再导出（`import { x }` + `export { x }`）同样标 reexport——barrel 文件常用这种形式', () => {
+    const { symbols } = extractFile('a.ts', `import { foldSession } from './fold.ts'\nexport { foldSession }\n`)
+    expect(symbols).toEqual([{ name: 'foldSession', kind: 'reexport', line: 2 }])
+  })
+
+  it('两步式 export 的标识符**不是**来自 import（本地定义）→ 不算再导出，保持 other', () => {
+    const { symbols } = extractFile('a.ts', `function local(): void {}\nexport { local }\n`)
+    expect(symbols).toEqual([{ name: 'local', kind: 'other', line: 2 }])
+  })
+
   it('非导出的顶层声明不进索引（控体积：要的是「这模块对外是什么」）', () => {
     expect(extractFile('a.ts', 'function hidden() {}\nconst alsoHidden = 1\n').symbols).toEqual([])
   })
@@ -77,6 +87,11 @@ describe('resolveSpec：相对路径与 workspace 包名', () => {
   it('外部的解析不到 → undefined（调用方标 ambiguous，不假装）', () => {
     expect(resolveSpec('zod', 'packages/core/src/a.ts', set)).toBeUndefined()
     expect(resolveSpec('node:fs', 'packages/core/src/a.ts', set)).toBeUndefined()
+  })
+  it('★ NodeNext 风格 `.js` 说明符 → 映射到 `.ts` 真源（不加这对候选永远命不中）', () => {
+    const withTs = new Set([...set, 'packages/core/src/y.ts', 'packages/core/src/mod/index.ts'])
+    expect(resolveSpec('./y.js', 'packages/core/src/a.ts', withTs)).toBe('packages/core/src/y.ts')
+    expect(resolveSpec('./mod.js', 'packages/core/src/a.ts', withTs)).toBe('packages/core/src/mod/index.ts')
   })
 })
 
@@ -110,6 +125,25 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
     const i1 = buildIndexFromFs({ root, out, now: 'T1' }).index
     const i2 = buildIndexFromFs({ root, out, now: 'T2' }).index
     expect(i2).toEqual({ ...i1, generatedAt: 'T2' })
+  })
+
+  it('★ 旧索引损坏（坏 JSON）→ 视同无索引全量重建，不崩（读侧报错正是引导重跑，重跑必须自愈）', async () => {
+    const root = await fixture({ 'packages/core/src/a.ts': A_TS, 'packages/core/src/b.ts': B_TS })
+    const out = join(root, 'cg.json')
+    await writeFile(out, '{ not json', 'utf8')
+    const { index, stats } = buildIndexFromFs({ root, out })
+    expect(stats).toEqual({ total: 2, parsed: 2, reused: 0 }) // 全量重建、零复用
+    expect(index.files['packages/core/src/a.ts']!.symbols.map((s) => s.name)).toEqual(['f', 'K', 'T'])
+  })
+
+  it('★ 两步式 barrel 端到端：queryFlow 从真定义出发（两步式再导出点不算 def）', async () => {
+    const root = await fixture({
+      'packages/core/src/fold.ts': 'export function foldSession(): void {}\n',
+      'packages/core/src/index.ts': `import { foldSession } from './fold.ts'\nexport { foldSession }\n`,
+    })
+    const { index } = buildIndexFromFs({ root, out: join(root, 'cg.json') })
+    const defs = queryFlow(index, 'foldSession').nodes.filter((n) => n.direction === 'def')
+    expect(defs.map((n) => n.path)).toEqual(['packages/core/src/fold.ts']) // index.ts 的两步式再导出不在此列
   })
 
   it('collectFiles：跳过 .d.ts（声明不是实现）与非源码目录', async () => {

@@ -174,12 +174,22 @@
   - **未做（Out of Scope，不是遗漏）**：HTTP 端点（与「API 面」一起做，现在单做只能得到半截 API）；
     会话级 rename/fork/archive（M1-3，边界与取舍写在 spec 的 Out of Scope 第 2 条）；跨进程并发写（如实写在决策 6）；
     目录不存在时替用户建目录（`create` 只登记**已存在**目录，对齐 dsh "over an existing directory"）
-- [ ] **M1-3 会话生命周期：rename / fork / archive**
-  - 现状：零命中（`rename` 的两处命中都是**文件**重命名语义：`auto-plan.ts:28` 关键词表、`search-index.ts:71` inode 注释）。
-    **注意**：team 里有个 `context: 'fresh' | 'fork'` 字段，但 **fork 未实现、当前等价 fresh**
-    （`team/service.ts:104`、`event/schema.ts:249`）——与「从某条消息 fork 会话」不是一回事，别混
-  - 要做：rename / archive 是元数据事件；**fork 必须记源会话 + 源 seq**（否则重放不等价）
-  - 判据：fork 出的会话在源 seq 前缀上与源会话**逐事件一致**；archive 后不在缺省列表、可显式取回
+- [x] **M1-3 会话生命周期：rename / fork / archive** —— `spec/session-lifecycle.md` 先行（决策 1–4 + 判据）
+  - **真相位置（决策 1）**：三个新事件 `session/renamed` / `session/archived` / `session/forked` 落**会话自身日志**
+    （不建注册表——workspace 要第三种日志是因为跨项目共享，会话元数据属于会话本身）；都是元数据事件，
+    不进 messages、compaction 不触碰（对齐 goal/todos）；归档不动物文件，取回 = 再 append 一条 `archived: false`。
+    契约演进走 `spec/session-event.md` 演进节（只加 union 成员，历史最小集 fixture 防线仍绿）。
+  - **fork（决策 2）**：复制源前缀 `[1..atSeq]` **逐事件重写 sessionId** + 追加 `session/forked`
+    出生记录（源文件名/源 seq/源 id）。为什么必须重写：`EventLog.append` 校验「sessionId 与首事件一致」，
+    前缀带旧 id 会被拒；共享 id 则两份活跃日志身份崩坏——sessionId 是身份不是内容。
+    前缀**单次写入 + 单次 fsync**（新存储原语 `appendEvents`；逐条 append 是每事件一次 fsync，3000 事件不可用——
+    spy FileHandle 原型钉死「整 fork 恰 1 次 sync / 1 次 write」）。
+  - **判据兑现（四条各一用例）**：前缀逐字段等价（除 sessionId）/ fold 态 messages 等价 / 出生记录在位 / fork 后 append 不拒；
+    `--at` 越界 fail loud；`session rename <file> ''` exit 2 不静默（对齐 workspace 自审 1e）。
+  - **真跑验收（2026-09-15）**：`daluo session rename` → ls 显示新标题；`fork --at 2` → 新会话只含前缀（末条 = seq 2 消息）
+    且带出生记录；`archive` → 缺省 `ls` 隐藏、`--archived` 可见、文件未动；`unarchive` 取回。
+  - `npm run check` = **1864 passed / 21 skipped / 0 failed**（净增 42 条：schema/fold/jsonl/lifecycle + CLI E2E）。
+    未做（Out of Scope）：HTTP 端点（与 M1-4 分页 API 同批）、跨 workspace 移动、fork 的 UI 选择器（`--at` 已是宿主语义）。
 - [ ] **M1-4 会话分页与流式**
   - 现状：server 无流式；dsh 侧的 `page` / `mode: 'stream'`（`packages/api/session-controller/src/index.ts:388,400`）没有对应
   - 要做：按 seq 窗口的分页 API + SSE follow
@@ -243,6 +253,34 @@
   「总用例时长 / 核数」（159s/12 ≈ 13s + 收集开销），再砍要动「哪些 E2E 进硬闸」——那是判据问题，不是提速问题。
 - [ ] **未做（留给以后，需要判据讨论）**：把「必须每次提交跑的」与「可并行/可夜间跑的」E2E 分开。
       目前所有 E2E（含真 spawn 进程/LSP/多代理）都在硬闸里，这是 159s 的大头。
+
+---
+
+## 代码审核修复（2026-09-15，拉取远端 108 文件后）
+
+拉取 `be64ae8..7183c12` 后：typecheck 全绿；全量 5 条失败均为**环境/测试可移植性**问题（3 条 Windows symlink EPERM、2 条测试写死 POSIX 路径分隔符），产品代码无误。随后四组并行深审（可疑项按 spec 逐一核实定性）确认 **21 个真实缺陷**，全部按 SDD+TDD 修复（先改 spec → 红测 → 实现 → 绿测，spec 与实现同批落盘）。**结果**：`npm run check` 全绿——typecheck 0 错、**1822 passed / 21 skipped / 0 failed**（修复前 5 failed）、erasable / site 闸通过。
+
+1. **server/serve（6 修）**
+   - **优雅关闭挂死**：`/events` 是永续 SSE 长连接，`server.close()` 回调要等所有连接结束才触发 → 第一次 Ctrl+C 进程挂住、sqlite 句柄不释放（正是 Windows EBUSY 场景）。修：`stopServeServer` 先 `closeAllConnections()` 再 close（抽成可导出函数）。★ 用例：SSE 还开着 stop 也要能返回（修前实测 3s 挂住超时）。
+   - **工具装配竞态**：`toolsAssembly ??= await assembleTools` 跨 await 非原子，进程首批两个并发请求各建一份，先建者的句柄永久泄漏。修：缓存 **promise** 而非结果。★ 用例：并发只装配一次（计数 mock，修前 = 2）。
+   - **`/chat` 的 logFile 路径门（spec 留白）**：用户可控文件名未校验直接落任意路径，与「/events 是唯一」的注释矛盾（断言为假）。修：同走 `resolveSessionFile` 三道门（越界/含路径/非 .jsonl → 400）；响应 `logFile` 改回 **basename**（未发布，无兼容包袱）。spec：b3-server / web-transport 补「仅有的两个用户可控路径参数」。
+   - **防御性收口 ×2**：enqueue 失败即 `ac.abort()`（否则 closed-without-abort 状态下主循环 100% 空转 + 永久泄漏——此前靠「所有关闭路径恰好先 abort」的巧合撑着）；`pipe` 的 source `'error'` → `res.destroy()`，headers 已发后不补 500（`writeHead` 会再抛 ERR_HTTP_HEADERS_SENT 变 unhandled rejection）。spec：b3-server 补「headers 已发后出错：destroy 连接」。
+2. **workspace / log-io（6 修）**：损坏注册表从炸原始堆栈改一行可读错误 exit 2（`WorkspaceLog.restore` 原在 try 外）；log-io 补齐 **torn-tail 纪律**（append 前无尾换行先补、load 容忍残尾——文件头自称「同一套纪律」实为子集；断电写一半此前会让注册表整体不可用且无修复工具）；`--title` 空值报错 exit 2（spec 自审 1d 为 `--before` 定过同款判据，title 是漏网）；参数解析统一到 `parseCliArgs`（未知 flag 按布尔不再吞位置参数；`--resume` 缺值 fail loud，不再静默开新会话）；幂等命中丢弃 `--title` 时提示未生效 + rename 出路。
+3. **code-graph（6 修）**：索引器对损坏旧索引直接崩（而 repo-graph 的报错恰恰引导用户重跑重建 → 死循环）→ 视同无索引全量重建；读侧补版本校验（写侧 `CURRENT_INDEX_VERSION` 防线此前被读侧架空）；**两步式再导出**标 `reexport`（barrel 的 `import {x} from './y'` + `export {x}` 此前被 flow 当定义点——正是该功能要修的问题，测试只覆盖了内联形式）；增量复用浅拷贝元素（不再原地污染 prev）；`.js` 说明符映射 `.ts`（NodeNext 仓库的通用性）；`commit=` 标签错误改 `生成时间=`。
+4. **预算闸回链（1 修，E2E 钉死）**：`compact` / `recover-text-loop` / `completion-guard` 三条回链直连 request 不过 budget-guard——超限后仍可多发约 4-6 轮纠正/恢复请求，违背 budget.md Testing 判据「maxTurns: N → 真的只发 N 次」。修：装配处显式 `next: BUDGET_GUARD_STEP_ID`（与 plan-guard 同惯例；无预算时直通，行为不变）。E2E：nudge 路径 maxTurns:2 → fetch 恰 2 次、`stopReason='budget-turns'`。spec：决策 3 补「所有回归 request 的 step 一律先过 budget-guard」。
+5. **入口接线（3 修）**：onboarding / `daluo config` 保存凭证时**抹掉 trustedDirs**（`--trust` 先记的信任被随后的引导保存清空 → 同目录反复弹确认；改读-合并-写）；mcp 与 serve 两个入口的压缩预算恒 128k（客户声明 1M 窗口时仍按 95k 阈值折叠历史——正是 db1cb4f 要消灭的「上一轮读进来下一轮被压掉」类别）→ 一律经 `sessionCompactBudget` 接线。
+6. **文案 + 注释澄清**：`describeVerifyStop` 按 stopReason 分支（repeat-loop 等非预算停因不再误导「放宽轮次能解决」）；verify_work 主体窗口（会话全量、偏保守）核实为**有意**，runner 注释与 a2-plan-goal.md 写明与完成门的窗口区别；fold.ts revision 起点注释改对。
+7. **测试可移植性（与修复同批）**：Windows symlink EPERM 的 4 条用例改 `ctx.skip()` 显式跳过（不再假失败）；两处写死 POSIX 路径的断言改 `join`/`basename` 构造。
+8. **check-docs-site 闸缺口（4 条，审核发现的潜在项同批收口；自测先红后绿，现有 6 页零误伤）**：
+   - 转义检查只匹配裸 `<code>` → **带属性的 `<code class>` 整段漏检**。修：`<code\b[^>]*>`（摘录配对同步放宽到 `<pre class>…<code class>`，两处同一口径）。
+   - `.code-src` 与 `<pre><code>` 间隔超 400 字符 → **静默跳过**（摘录核对被整段绕过而闸面全绿）。修：配对审计——能解析「路径:行」的出处必须配上紧邻摘录块，配不上按错误处理。
+   - 被引文件在基准 commit 不存在 → 静默退**工作树**比对且不降级提醒（与文件头策略不符；「超出基准的引用」被洗成「引用真实」）。修：报「引用不在基准」（可行动：改页面基准或改出处），行号核对仍按工作树、不连锁误报。
+   - `declaredBaseline` 取页面**第一个**「commit <hash>」→ 正文先提到的别的 commit 会劫持基准。修：取**最后一次**（页脚在末尾）。
+   自测各加红/绿样本（带属性漏转义必报、转义正确不误报；超窗配不上必报；多 commit 取页脚；初始 commit 下引 `code-graph.ts` 报「引用不在基准」——该文件确系基准之后新增）。
+
+**教训**：① 安全断言（「/events 是唯一用户可控路径的端点」）要靠**全量 grep 验证**，不能只信注释——`/chat` 的 logFile 就漏在断言之外；② 懒初始化 `??= await` 一律竞态——要缓存 promise；③ 写侧设了版本防线而读侧不校验 = 防线被架空（code-graph）；④ 「IO 纪律统一」的声明要拿两边实现逐条对照（log-io 自称统一实为子集）。
+
+**docs 站同步（散文层，本批）**：ch02 / ch04 / index 里三条回链「回归 request」的描述改为「过链首 budget-guard（超限即停）」；摘录仍钉在页脚基准 commit（gate 依旧绿），新代码待下次站点再生成时吸收。
 
 ---
 

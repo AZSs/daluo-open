@@ -89,7 +89,28 @@ async function openForAppend(file: string) {
   }
 }
 
-/** 追加一个事件到 JSONL 文件末尾（append-only + fsync；空文件先写版本头；写失败回滚到写前）。 */
+/**
+ * 追加一批行到 JSONL 文件末尾（append-only；**整批拼成一次 write + 一次 fsync**）。
+ *
+ * 为什么整批一次写：单条路径（appendEvent）每次 open+fsync 是为「事件即真相」的逐条持久化；
+ * 但 fork 前缀这种**成批已知合法**的事件（来自已 parse 的源日志）逐条 append 是每事件一次
+ * fsync——3000 事件会话的 fork 会慢到不可用（spec/session-lifecycle.md 决策 2）。
+ * 拼接成一次 write 后：中断的后果至多是「写了一半的批」（torn tail 纪律照常兜住），
+ * 与逐条 append 的崩溃面相同，不引入新的原子性承诺。
+ *
+ * 版本头 / torn-tail 隔离 / 身份校验 / 失败回滚：与单条 append 完全同一套纪律（见 appendLines）。
+ */
+export async function appendEvents(
+  file: string,
+  events: readonly SessionEventType[],
+  expected?: FileIdentity,
+): Promise<FileIdentity | undefined> {
+  if (events.length === 0) return fileIdentity(file) // 空批 no-op（连版本头都不写——没内容就没头）
+  return appendLines(file, events.map(serializeEvent), expected)
+}
+
+/**
+ * 追加一个事件到 JSONL 文件末尾（append-only + fsync；空文件先写版本头；写失败回滚到写前）。 */
 export async function appendEvent(
   file: string,
   event: SessionEventType,
@@ -99,6 +120,17 @@ export async function appendEvent(
    */
   expected?: FileIdentity,
 ): Promise<FileIdentity> {
+  // 非空批保证有返回身份（appendLines 的返回即此）
+  return (await appendLines(file, [serializeEvent(event)], expected))!
+}
+
+/** 把若干**已序列化**的行一次性追加到文件末尾（单次 write + 单次 fsync）。 */
+async function appendLines(
+  file: string,
+  lines: readonly string[],
+  expected?: FileIdentity,
+): Promise<FileIdentity | undefined> {
+  if (lines.length === 0) return fileIdentity(file)
   const handle = await openForAppend(file)
   const before = await handle.stat()
   if (expected && (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
@@ -113,15 +145,17 @@ export async function appendEvent(
   try {
     // 以 open 后 size===0 判「首次写入」而非预 stat：即使上次回滚留了 0 字节空文件，
     // 本次 append 也会补写版本头（避免 0 字节文件永久无头）。
-    if (before.size === 0) await handle.write(versionHeader())
+    let payload = ''
+    if (before.size === 0) payload += versionHeader()
     else {
       // torn tail 隔离（G3）：上次崩溃留下的残行**无结尾换行**，直接 append 会与之拼成一行
       // → 新事件被写坏（既非合法残行也非合法事件，且是静默的）。先补一个换行把它隔成独立残行。
       const lastByte = Buffer.alloc(1)
       await handle.read(lastByte, 0, 1, before.size - 1)
-      if (lastByte[0] !== 0x0a) await handle.write('\n')
+      if (lastByte[0] !== 0x0a) payload += '\n'
     }
-    await handle.write(serializeEvent(event))
+    // 整批一次 write（批内行已在调用方保证合法）：单次落盘调用，配合下方单次 sync。
+    await handle.write(payload + lines.join(''))
     await handle.sync()
     success = true
     // 回传写完后的身份，供 EventLog 更新预期值（下次 append 据此校验）

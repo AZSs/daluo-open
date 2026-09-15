@@ -19,13 +19,14 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** 造一个会话文件：created + 若干 user/assistant 消息。 */
+/** 造一个会话文件：created + 若干 user/assistant 消息（可选：改名 / 归档）。 */
 async function seedSession(
   dir: string,
   name: string,
   sessionId: string,
   turns: { user?: string; assistant?: string }[],
   mtime: number,
+  opts: { title?: string; archived?: boolean } = {},
 ): Promise<string> {
   const file = join(dir, name)
   const log = await EventLog.restore(file)
@@ -42,6 +43,12 @@ async function seedSession(
         content: [{ type: 'text', text: turn.assistant }],
       })
     }
+  }
+  if (opts.title !== undefined) {
+    await log.append({ sessionId, seq: seq++, ts, type: 'session/renamed', title: opts.title })
+  }
+  if (opts.archived !== undefined) {
+    await log.append({ sessionId, seq: seq++, ts, type: 'session/archived', archived: opts.archived })
   }
   await utimes(file, new Date(mtime), new Date(mtime))
   return file
@@ -92,6 +99,56 @@ describe('listSessions', () => {
     expect(bad).toMatchObject({ file: 's-bad.jsonl', corrupt: true })
     expect(metas.find((m) => m.file === 's-good.jsonl')).toMatchObject({ file: 's-good.jsonl', lastMessage: 'yo' })
     expect(metas.length).toBe(2) // 只列 .jsonl
+  })
+})
+
+describe('listSessions 归档语义（spec/session-lifecycle.md 决策 4）', () => {
+  it('返回值带 title / archived（fold 态投影）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-t.jsonl', 's-t', [{ user: 'hi' }], Date.now(), { title: '重要会话' })
+    await seedSession(dir, 's-a.jsonl', 's-a', [{ user: 'hi' }], Date.now(), { archived: true })
+    await seedSession(dir, 's-p.jsonl', 's-p', [{ user: 'hi' }], Date.now()) // 普通会话
+
+    const all = await listSessions(dir, { includeArchived: true })
+    expect(all.find((m) => m.file === 's-t.jsonl')).toMatchObject({ title: '重要会话', archived: false })
+    expect(all.find((m) => m.file === 's-a.jsonl')).toMatchObject({ archived: true })
+    expect(all.find((m) => m.file === 's-p.jsonl')?.archived).toBe(false)
+  })
+
+  it('缺省排除 archived（旧会话不再永远混在列表里）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-live.jsonl', 's-live', [{ user: '活着' }], Date.now())
+    await seedSession(dir, 's-old.jsonl', 's-old', [{ user: '归档了' }], Date.now(), { archived: true })
+
+    const metas = await listSessions(dir)
+    expect(metas.map((m) => m.file)).toEqual(['s-live.jsonl'])
+
+    // includeArchived = 显式取回视图（`daluo ls --archived`）
+    const withArchived = await listSessions(dir, { includeArchived: true })
+    expect(withArchived.map((m) => m.file).sort()).toEqual(['s-live.jsonl', 's-old.jsonl'])
+  })
+
+  it('corrupt 会话拿不到投影 → 维持现状列出（不因新增字段改变容错行为）', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 's-bad.jsonl'), 'nope', 'utf8')
+    const metas = await listSessions(dir)
+    expect(metas.find((m) => m.file === 's-bad.jsonl')?.corrupt).toBe(true) // 仍可见、仍标注
+  })
+
+  it('printSessions 有 title 优先显示（title 进输出行）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-named.jsonl', 's-named', [{ user: 'hi' }], Date.now(), { title: '调试登录' })
+    await seedSession(dir, 's-plain.jsonl', 's-plain', [{ user: 'hi' }], Date.now())
+    const lines: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+    try {
+      await printSessions(listSessions(dir))
+    } finally {
+      vi.restoreAllMocks()
+    }
+    const out = lines.join('')
+    expect(out).toContain('调试登录') // 有 title 显示 title
+    expect(out).toContain('s-named.jsonl') // 文件名仍在（--resume 要用）
   })
 })
 

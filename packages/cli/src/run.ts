@@ -11,7 +11,7 @@
 import { existsSync } from 'node:fs'
 import { AgentRunner } from '@daluo/core'
 import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
-import { parseCliArgs, resolveResumeTarget } from './args.ts'
+import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError } from './errors.ts'
@@ -22,7 +22,11 @@ async function main() {
 
   // 不需要 LLM 凭证的命令——先放行，不触发首次引导
   if (command === 'ls') {
-    await printSessions(listSessions(sessionsDirOf(process.cwd())))
+    // `--archived` 显式取回视图（spec/session-lifecycle.md 决策 4）：缺省排除归档会话
+    const { flags } = parseCliArgs(args)
+    await printSessions(
+      listSessions(sessionsDirOf(process.cwd()), flags.has('archived') ? { includeArchived: true } : {}),
+    )
     return
   }
   // `daluo usage`：会话 token 用量表（spec/session-event.md 演进节）——**只读，不需要 LLM 凭证**，
@@ -47,6 +51,13 @@ async function main() {
   if (command === 'workspace') {
     const { workspaceMain } = await import('./workspace.ts')
     await workspaceMain(args.slice(1))
+    return
+  }
+  // `daluo session`：会话生命周期 rename/fork/archive（spec/session-lifecycle.md）——同 workspace，
+  // **本地状态管理，不需要 LLM 凭证**，放在引导之前。
+  if (command === 'session') {
+    const { sessionMain } = await import('./session.ts')
+    await sessionMain(args.slice(1))
     return
   }
   // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
@@ -117,8 +128,9 @@ async function main() {
         '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
         '      daluo tui ["<prompt>"]\n' +
-        '      daluo ls\n' +
+        '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
+        '      daluo session <rename|fork|archive|unarchive>   会话生命周期（无需凭证）\n' +
         '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
@@ -128,6 +140,14 @@ async function main() {
     process.exit(2) // usage 错误稳定退出码 2
   }
   // 续跑（G5）：--resume 裸文件名补 .daluo/sessions 前缀；未给则开新会话
+  // 带值选项缺值 → fail loud exit 2（spec/b1-cli.md flag 语义）：此前降级成 flag 后无人校验，
+  // `daluo run "问" --resume` 会静默开新会话——丢了 resume 意图（对齐 chat「--resume 文件不存在 → fail loud」的精神）。
+  // 必须放在 setupSession 之前：否则会话已装配，「静默开新会话」事实上已发生。
+  const resumeMissing = missingValueError(parsed, 'resume')
+  if (resumeMissing !== undefined) {
+    console.error(`daluo run: ${resumeMissing}`)
+    process.exit(2)
+  }
   const resumeRaw = parsed.options.get('resume')
   const resumeLog = resumeRaw ? resolveResumeTarget(resumeRaw, process.cwd()) : undefined
   if (resumeLog && !existsSync(resumeLog)) {
