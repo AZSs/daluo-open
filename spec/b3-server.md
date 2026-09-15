@@ -31,9 +31,21 @@ GET  /sessions        → 复用会话列表（同 B1 daluo ls 语义）
 - **seam**：createDaluoServer 收注入（llm/cwd/tools），不碰 process——路由纯逻辑可测；decision 每请求自建并 dispose。
 - 自审：真消费核心（AgentRunner/EventLog/会话目录同 CLI），非空壳 mock 数据接口。
 
+## 演进（2026-09-15）：认证与载体移进 `spec/web-transport.md`
+
+b3-server 的 Out of Scope 原列「认证/限流/TLS/WebSocket/流式 SSE over HTTP」。本轮 M1-1 把其中
+**认证 + 信任围栏 + 载体 seam** 落进新 spec `spec/web-transport.md`（并补上本文缺的那件：
+**根本没有 bin**——`createDaluoServer` 此前无任何调用方，`daluo serve` 是本次新增的入口）：
+
+- 路由实现搬到载体无关的 seam（`createDaluoFetch`：`Request → Response`），`createDaluoServer` 降为
+  node:http 适配器；本文的 3 个端点语义不变（`/health` 现在免认证但仍过围栏、`/chat` 与 `/sessions` 要 cookie）。
+- 新增：只绑 loopback、信任围栏（Host/Origin/Sec-Fetch-Site）、launch token → 签名 cookie、
+  请求体 1 MiB（按字节）上限。
+- 仍留 Out of Scope：TLS、多用户/配额、WebSocket、**SSE（紧接的下一块）**、桌面帧管道。
+
 ## Out of Scope
 
-- 认证/限流/TLS/WebSocket/流式 SSE over HTTP（后续按需）。
+- 限流/TLS/WebSocket/流式 SSE over HTTP（认证与围栏已移入 `spec/web-transport.md`；SSE 是下一块）。
 - 多用户/并发配额（v1 单进程串行，Node 天然并发即可）。
 - TUI（B2 暂缓）。完整框架化（Express/Fastify——无必要）。
 

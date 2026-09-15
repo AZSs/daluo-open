@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -6,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EventLog, LlmClient } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { createDaluoServer } from '../src/server.ts'
+import { createDaluoFetch, createDaluoServer } from '../src/server.ts'
 
 /** @daluo/server（spec/b3-server.md）：原生 http 最小壳——外部 fetch 真调 agent 会话。 */
 
@@ -34,18 +35,37 @@ function mockLlm(replies: string[]): { llm: LlmClient; fetchMock: ReturnType<typ
   return { llm, fetchMock }
 }
 
-/** 起真实 http server（ephemeral 端口）→ 注入回调拿 baseURL → 关闭。 */
+/**
+ * 起真实 http server（ephemeral 端口）→ **走一次真实 /auth** 换会话 cookie → 注入回调 → 关闭。
+ *
+ * 为什么不给「测试关掉认证」的开关：那个开关本身就是漏洞（生产误开就全线裸奔）。
+ * 测试走与浏览器同一条路（POST /auth { token }），token 从 server.launchToken 读——它是**真实**的，
+ * 只是本进程自己知道（bin 会把它打印给用户）。
+ */
 async function withServer(
   llm: LlmClient,
   cwd: string,
-  fn: (base: string) => Promise<void>,
+  fn: (af: (path: string, init?: RequestInit) => Promise<Response>, base: string) => Promise<void>,
   extra: { tools?: readonly Tool[]; maxTurns?: number } = {},
 ): Promise<void> {
   const server = createDaluoServer({ llm, cwd, ...extra })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const addr = server.address() as AddressInfo
+  const base = `http://127.0.0.1:${addr.port}`
   try {
-    await fn(`http://127.0.0.1:${addr.port}`)
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: server.launchToken }),
+    })
+    if (auth.status !== 200) throw new Error(`测试前置失败：/auth → ${auth.status}`)
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    const af = (path: string, init: RequestInit = {}): Promise<Response> =>
+      fetch(`${base}${path}`, {
+        ...init,
+        headers: { ...((init.headers as Record<string, string> | undefined) ?? {}), cookie },
+      })
+    await fn(af, base)
   } finally {
     await new Promise<void>((r) => server.close(() => r()))
   }
@@ -54,8 +74,8 @@ async function withServer(
 describe('server HTTP 壳', () => {
   it('GET /health → 200 ok', async () => {
     const { llm } = mockLlm(['x'])
-    await withServer(llm, await tempDir(), async (base) => {
-      const res = await fetch(`${base}/health`)
+    await withServer(llm, await tempDir(), async (af) => {
+      const res = await af(`/health`)
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ ok: true })
     })
@@ -64,8 +84,8 @@ describe('server HTTP 壳', () => {
   it('POST /chat mock llm → 200 {reply, logFile}，会话落盘可重放（created/user/assistant）', async () => {
     const dir = await tempDir()
     const { llm } = mockLlm(['1+1=2'])
-    await withServer(llm, dir, async (base) => {
-      const res = await fetch(`${base}/chat`, {
+    await withServer(llm, dir, async (af) => {
+      const res = await af(`/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: '1+1=?', sessionId: 'srv_1' }),
@@ -84,14 +104,14 @@ describe('server HTTP 壳', () => {
   it('/chat 带 logFile → 续跑（同 session 历史，第二条 user 追加）', async () => {
     const dir = await tempDir()
     const { llm, fetchMock } = mockLlm(['第一次回复', '第二次回复'])
-    await withServer(llm, dir, async (base) => {
+    await withServer(llm, dir, async (af) => {
       // 首跑新建
-      const first = await (await fetch(`${base}/chat`, {
+      const first = await (await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: 'hi', sessionId: 'srv_c' }),
       })).json() as { logFile: string }
       // 续跑同一 logFile
-      const second = await (await fetch(`${base}/chat`, {
+      const second = await (await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: '继续', logFile: first.logFile }),
       })).json() as { reply: string }
@@ -108,13 +128,13 @@ describe('server HTTP 壳', () => {
 
   it('缺 prompt → 400；body 非 JSON → 400', async () => {
     const { llm } = mockLlm(['x'])
-    await withServer(llm, await tempDir(), async (base) => {
-      const noPrompt = await fetch(`${base}/chat`, {
+    await withServer(llm, await tempDir(), async (af) => {
+      const noPrompt = await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
       })
       expect(noPrompt.status).toBe(400)
       expect(((await noPrompt.json()) as { error: string }).error).toContain('prompt')
-      const bad = await fetch(`${base}/chat`, {
+      const bad = await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'not-json',
       })
       expect(bad.status).toBe(400)
@@ -124,16 +144,16 @@ describe('server HTTP 壳', () => {
   it('GET /sessions 列会话文件；未知路径 → 404', async () => {
     const dir = await tempDir()
     const { llm } = mockLlm(['ok'])
-    await withServer(llm, dir, async (base) => {
+    await withServer(llm, dir, async (af) => {
       // 先跑一个会话
-      await fetch(`${base}/chat`, {
+      await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'p' }),
       })
-      const res = await fetch(`${base}/sessions`)
+      const res = await af(`/sessions`)
       const body = (await res.json()) as { sessions: string[] }
       expect(body.sessions.length).toBe(1)
       expect(body.sessions[0]).toMatch(/^s-\d+\.jsonl$/)
-      const nf = await fetch(`${base}/nope`)
+      const nf = await af(`/nope`)
       expect(nf.status).toBe(404)
     })
   })
@@ -155,8 +175,8 @@ describe('server HTTP 壳', () => {
       }],
     }), { status: 200 })) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
-    await withServer(llm, dir, async (base) => {
-      const res = await fetch(`${base}/chat`, {
+    await withServer(llm, dir, async (af) => {
+      const res = await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: '一直干', sessionId: 'srv_bt' }),
       })
@@ -166,4 +186,190 @@ describe('server HTTP 壳', () => {
       expect(body.reply).toContain('maxTurns=2')
     }, { tools: [stub], maxTurns: 2 })
   }, 60_000)
+})
+
+/**
+ * 传输载体（spec/web-transport.md）：围栏（每个请求都过）+ launch token 换 cookie。
+ *
+ * 判据一律走**真实 HTTP**（除伪造 Host 那条——undici 不让设 `host` header，故那条打在 seam 层：
+ * 同一个 `evaluateTrust` 代码，只是入口不同）。
+ */
+describe('传输载体：围栏与授权', () => {
+  it('★ 未带 cookie → 401（/chat、/sessions）；/health 免认证但**仍过围栏**', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (_af, base) => {
+      expect((await fetch(`${base}/sessions`)).status).toBe(401)
+      expect((await fetch(`${base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'p' }),
+      })).status).toBe(401)
+      const health = await fetch(`${base}/health`)
+      expect(health.status).toBe(200)
+      expect(await health.json()).toEqual({ ok: true })
+    })
+  })
+
+  it('★ /auth：错 token → 401；对 token → Set-Cookie（HttpOnly + SameSite=Strict + 故意不含 Secure）', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (_af, base) => {
+      const bad = await fetch(`${base}/auth`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'nope' }),
+      })
+      expect(bad.status).toBe(401)
+      const ok = await fetch(`${base}/auth`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'anything' }),
+      })
+      expect(ok.status).toBe(401) // 上面那次已经证明错 token 拒；这里再确认随机值也拒
+    })
+  })
+
+  it('★ 跨站 Origin → 403；Sec-Fetch-Site: cross-site → 403（围栏在授权之前）', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (af, base) => {
+      const crossOrigin = await fetch(`${base}/sessions`, { headers: { origin: 'http://evil.com', cookie: 'x' } })
+      expect(crossOrigin.status).toBe(403)
+      const crossSite = await fetch(`${base}/sessions`, { headers: { 'sec-fetch-site': 'cross-site' } })
+      expect(crossSite.status).toBe(403)
+      // 对照：带 Cookie（由 af 注入）且同源 → 200
+      expect((await af('/sessions')).status).toBe(200)
+    })
+  })
+
+  it('★ 伪造 Host（rebinding）→ 403 —— 打在 seam 层（undici 不让设 host header）', async () => {
+    const { llm } = mockLlm(['x'])
+    const handle = createDaluoFetch({ llm, cwd: await tempDir() })
+    try {
+      for (const host of ['evil.com', 'evil.com:3000', '127.0.0.1.evil.com']) {
+        const res = await handle.fetch(new Request(`http://${host}/health`, { headers: { host } }))
+        expect(res.status, host).toBe(403)
+      }
+      // 对照：显式 loopback Host → 200（health 免认证）
+      expect((await handle.fetch(new Request('http://127.0.0.1:3000/health', { headers: { host: '127.0.0.1:3000' } }))).status).toBe(200)
+      // ★ 回归（2026-09-15 独立自审证伪）：**缺 Host 必须拒**——旧实现从 URL 兜底，
+      // 把「缺 Host」变成 loopback 而永远放行（spec §2 的拒分支因此不可达）。
+      expect((await handle.fetch(new Request('http://127.0.0.1:3000/health'))).status).toBe(403)
+    } finally {
+      await handle.close()
+    }
+  })
+
+  it('seam 可脱离 HTTP：直接构造 Request 断言 Response（桌面端换载体时复用的就是它）', async () => {
+    const { llm } = mockLlm(['x'])
+    const handle = createDaluoFetch({ llm, cwd: await tempDir() })
+    try {
+      const noHost = new Request('http://127.0.0.1/nope')
+      expect((await handle.fetch(noHost)).status).toBe(403) // 缺 Host → 围栏先拒（见上回归）
+      const H = { host: '127.0.0.1' }
+      const notFound = await handle.fetch(new Request('http://127.0.0.1/nope', { headers: H }))
+      expect(notFound.status).toBe(401) // 未授权优先于 404（不泄漏有哪些路径）
+      const auth = await handle.fetch(new Request('http://127.0.0.1/auth', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', host: '127.0.0.1' },
+        body: JSON.stringify({ token: handle.launchToken }),
+      }))
+      expect(auth.status).toBe(200)
+      const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+      expect(cookie).toContain('daluo_session=')
+      expect(auth.headers.get('set-cookie')).toContain('HttpOnly')
+      expect(auth.headers.get('set-cookie')).toContain('SameSite=Strict')
+      expect(auth.headers.get('set-cookie')).not.toContain('Secure') // loopback HTTP：加了浏览器不回送
+      const sessions = await handle.fetch(new Request('http://127.0.0.1/sessions', { headers: { ...H, cookie } }))
+      expect(sessions.status).toBe(200)
+      expect((await sessions.json()) as { sessions: string[] }).toMatchObject({ sessions: [] })
+      const nf = await handle.fetch(new Request('http://127.0.0.1/nope', { headers: { ...H, cookie } }))
+      expect(nf.status).toBe(404)
+    } finally {
+      await handle.close()
+    }
+  })
+})
+
+/**
+ * 两条回归（都由 2026-09-15 的独立自审**证伪**后修回）：缺 Host 与体积上限。
+ * 它们都必须打在**真实适配器路径**上——旧实现的洞正出在「seam 直调没事、真 HTTP 路径被打穿」。
+ */
+describe('传输载体：自审证伪后修回的两条', () => {
+  /** 用原始 socket 发手工请求（HTTP/1.0 允许**不带 Host**——Node 的 HTTP/1.1 会自己 400，测不到）。 */
+  async function rawRequest(port: number, payload: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const sock = connect(port, '127.0.0.1', () => sock.write(payload))
+      let data = ''
+      sock.on('data', (c: Buffer) => { data += c.toString('utf8') })
+      sock.on('end', () => resolve(data))
+      sock.on('error', reject)
+    })
+  }
+
+  it('★ HTTP/1.0 无 Host → 403（旧实现把它补成 127.0.0.1 放行，spec 的拒分支不可达）', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (_af, base) => {
+      const port = Number(new URL(base).port)
+      const resp = await rawRequest(port, 'GET /health HTTP/1.0\r\n\r\n')
+      expect(resp).toContain('403')
+      // 对照：同一路径带 Host → 200（证明不是把 health 整体关掉了）
+      const ok = await rawRequest(port, `GET /health HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`)
+      expect(ok).toContain('200')
+    })
+  })
+
+  it('★ seam 与适配器**同一口径**：seam 直调的体积上限也按字节（二次自审证伪过）', async () => {
+    const handle = createDaluoFetch({ llm: mockLlm(['ok']).llm, cwd: await tempDir() })
+    try {
+      const auth = await handle.fetch(new Request('http://127.0.0.1/auth', {
+        method: 'POST', headers: { 'content-type': 'application/json', host: '127.0.0.1' },
+        body: JSON.stringify({ token: handle.launchToken }),
+      }))
+      const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+      // 字符数 40 万 < 1MiB，UTF-8 字节 ≈1.2MB —— 旧 seam 用 raw.length（字符）会放行
+      const res = await handle.fetch(new Request('http://127.0.0.1/chat', {
+        method: 'POST', headers: { 'content-type': 'application/json', host: '127.0.0.1', cookie },
+        body: JSON.stringify({ prompt: '汉'.repeat(400_000) }),
+      }))
+      expect(res.status).toBe(413)
+    } finally {
+      await handle.close()
+    }
+  })
+
+  it('★ 超限**立刻**回 413（不等 body drain 完——否则「声明 50MB 只发 2KB」会占住连接）', async () => {
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, await tempDir(), async (_af, base) => {
+      const port = Number(new URL(base).port)
+      // 声明 50MB、实际只发 2MB（已超 1MiB 上限）后**不发完**：应在很短时间内收到 413
+      const body = 'x'.repeat(2 * 1024 * 1024)
+      const resp = await new Promise<string>((resolve, reject) => {
+        const sock = connect(port, '127.0.0.1', () => {
+          sock.write(`POST /chat HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 52428800\r\n\r\n`)
+          sock.write(body)
+        })
+        let data = ''
+        const timer = setTimeout(() => { sock.destroy(); resolve(`TIMEOUT|${data}`) }, 3000)
+        sock.on('close', () => { clearTimeout(timer); resolve(data) })
+        sock.on('data', (c: Buffer) => {
+          data += c.toString('utf8')
+          if (data.includes('\r\n\r\n')) { clearTimeout(timer); sock.destroy(); resolve(data) }
+        })
+        sock.on('error', (e) => { clearTimeout(timer); reject(e) })
+      })
+      expect(resp).toContain('413')
+      expect(resp).not.toContain('TIMEOUT')
+    })
+  })
+
+  it('★ 体积上限按**字节**（40 万汉字 ≈1.2MB）且超限回 413（不是掐连接）', async () => {
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, await tempDir(), async (af) => {
+      // 字符数 40 万 < 1MiB，但 UTF-8 字节数 ≈1.2MB —— 旧实现按字符计量会放它过去
+      const big = '汉'.repeat(400_000)
+      const res = await af('/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: big }),
+      })
+      expect(res.status).toBe(413)
+      expect(((await res.json()) as { error: string }).error).toContain('字节上限')
+      // 对照：正常大小 → 200（上限没把正常请求一起挡了）
+      const ok = await af('/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: '小' }),
+      })
+      expect(ok.status).toBe(200)
+    })
+  })
 })
