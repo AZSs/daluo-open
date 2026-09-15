@@ -29,7 +29,7 @@ import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WR
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT, CODE_GRAPH_PROMPT } from './system-prompt.ts'
 
 export interface RequestStepConfig {
   /**
@@ -90,12 +90,15 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       const hasTeam = toolsList.some((t) => t.capability === 'team')
       // 独立验证指引（spec/a2-plan-goal.md A2b-5）：装配 verify_work 时追加
       const hasVerify = toolsList.some((t) => t.capability === 'verify')
+      // 代码结构图指引（spec/code-graph.md 指引层）：装配 repo_graph 时追加——**大项目先建图再查**
+      const hasCodeGraph = toolsList.some((t) => t.capability === 'code-graph')
       // 组装静态 system（core + 环境节 + 行为模块 + memory/todo/goal/plan/subagent/workflow/session-search/skill/team）；
       // 会话级指令不进 system（前缀字节稳定）。env 只放会话内不变项（cwd/platform/model/是否 git）；
       // date 会变 → 仍走动态 context 块。hasTool 让「工具选择偏好」按实际在场工具渲染（对齐 dsh）。
       const systemContent = assembleSystemPrompt({
         memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent,
         workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
+        codeGraph: hasCodeGraph,
         hasTool: (name: string) => toolsList.some((t) => t.name === name),
         env: {
           ...(ctx.workspace?.cwd ? { cwd: ctx.workspace.cwd } : {}),

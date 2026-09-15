@@ -1,4 +1,4 @@
-import { BASH, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { BASH, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 /**
  * 系统提示词分层组装（spec/a2-plan-goal.md 演进）：L1 从「单条平铺字符串」拆为——
  * core（角色+执行纪律）+ 可装配行为模块（tool-preference / 结果预算 / 文件门）+ memory 模块 + 可选 per-run 任务附加。
@@ -36,6 +36,9 @@ export function renderToolPreference(available: (name: string) => boolean): stri
   if (available(READ_FILE)) lines.push(`- 读文件用 ${READ_FILE}（不要用 cat/head/tail/sed 代替）。`)
   if (available(GREP)) lines.push(`- 搜代码内容用 ${GREP}（不要用 ${BASH} 跑 ${GREP}/rg 代替）。`)
   if (available(GLOB)) lines.push(`- 定位文件用 ${GLOB}（不要用 ${BASH} 跑 find/ls 代替）。`)
+  if (available(REPO_GRAPH)) {
+    lines.push(`- **搞清结构**（这模块对外是什么 / 改这里会波及谁 / 一条链路怎么走）用 ${REPO_GRAPH}——不要靠逐文件读或 ${GREP} 拼结构。`)
+  }
   if (available(EDIT)) lines.push(`- 改既有文件用 ${EDIT} 精确替换（不要用 sed -i/awk 代替）。`)
   if (available(MULTIEDIT)) lines.push(`- 同一文件多处改动 / 跨多文件同批改动，用 ${MULTIEDIT} 一次调用完成（优于多次 edit）。`)
   if (available(WRITE_FILE)) lines.push(`- 新建/整体重写用 ${WRITE_FILE}（覆盖已存在文件前须先 ${READ_FILE}）。`)
@@ -66,6 +69,22 @@ export const FILE_GATE_SYSTEM = `路径与文件语义：
 - ${MULTIEDIT} 的多条编辑**按顺序依次应用**——后一条看到的是前一条改过的文本；任一条失败则全部不写盘（先全量校验再写）。`
 
 /** 记忆行为指引（装配 remember/recall 工具时追加——跨会话复用项目记忆，对齐 claudecode type 四类 + 提取判据）。 */
+/**
+ * 代码结构图指引（spec/code-graph.md 指引层）：**工具在场 ≠ 会被用**——上一轮真跑里，工具是新的、
+ * 任务书又明确要求，模型才去用；产品级系统提示必须自己把「什么时候用、先做什么」说清。
+ * 用户 2026-09-15 裁定：**大项目场景下优先给项目构建图检索**（先建索引，再查结构）。
+ */
+export const CODE_GRAPH_PROMPT = `代码结构图：环境提供 ${REPO_GRAPH}（派生索引的只读查询——模块导出符号、依赖谁、谁依赖它、沿 import 边追链路）。
+
+- **大项目先建图、再动手**：仓库大，或任务涉及跨模块结构（「这模块对外是什么」「改这里波及谁」「这条链路怎么走」）时，
+  **优先**用 ${BASH} 跑一次 \`node scripts/code-graph.ts\` 建索引（**增量、可丢弃、不进仓库**），然后用 ${REPO_GRAPH} 取结构——
+  不要一上来就逐文件读、或用 ${GREP} 拼结构（那正是把工作集撑爆、把引用拼错的来源）。
+- 四个查询按需取：\`module <path>\`（导出符号 + \`文件:行号\` + 内部依赖）、\`who-imports <path>\`（影响面）、
+  \`flow <symbol>\`（沿 import 边双向追踪，有界）、\`stats\`（规模与按包分布，用于**按模块分片**）。
+- **它给位置、不给正文**：返回的 \`文件:行号\` 是编译器算的、可直接引用；但**代码正文仍要自己读原文**核对，不许凭符号名想象。
+- 诚实边界：只索引导出符号；\`export {x} from\` 记为 reexport（**不是定义处**）；解析不到目标的 import 标 ambiguous。
+- 索引缺失/损坏时工具会报错并给出重建命令——按提示建一次即可，不要因一次失败就放弃这条路。`
+
 export const MEMORY_PROMPT = `记忆：环境提供 ${REMEMBER}/${RECALL} 工具（跨会话项目记忆）。新会话开工前先 ${RECALL} 检索既有记忆；获知稳定、非派生的知识后用 ${REMEMBER} 持久化（key 用语义键）。
 - 记忆类型 memoryType：user=用户偏好/背景；feedback=用户给的指导（纠正或确认，正文带「规则 + Why 原因 + How to apply 何时生效」）；project=进行中的工作/目标/决策（相对日期转绝对）；reference=外部资源指针（如「bug 在 Linear INGEST 跟踪」）。
 - 不存（能从代码/git/CLAUDE.md 派生的）：代码模式、架构、文件结构、git 历史、调试配方、已在 CLAUDE.md 的约定、临时任务细节——即便用户要求存，先问「有什么 surprising / 非显而易见的」。
@@ -151,6 +170,8 @@ export interface SystemPromptOpts {
   }
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
+  /** 装配 代码结构图 工具时追加代码结构图指引（spec/code-graph.md 指引层）。 */
+  codeGraph?: boolean
   /** 装配 todo_write 工具时追加 todo 模块。 */
   todo?: boolean
   /** 装配 goal 工具时追加 goal 模块。 */
@@ -210,6 +231,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.resultBudget !== false) parts.push(RESULT_BUDGET_SYSTEM)
   if (opts.fileGate !== false) parts.push(FILE_GATE_SYSTEM)
   if (opts.memory) parts.push(MEMORY_PROMPT)
+  if (opts.codeGraph) parts.push(CODE_GRAPH_PROMPT)
   if (opts.todo) parts.push(TODO_PROMPT)
   if (opts.goal) parts.push(GOAL_PROMPT)
   if (opts.plan) parts.push(PLAN_PROMPT)

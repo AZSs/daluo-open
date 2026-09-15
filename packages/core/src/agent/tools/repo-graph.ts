@@ -62,6 +62,7 @@ export function createRepoGraphTool(cwd: string): Tool {
   return {
     name: REPO_GRAPH,
     readOnly: true, // 纯查询：不写文件、不改索引
+    capability: 'code-graph', // 装配代码结构图指引（CODE_GRAPH_PROMPT，spec/code-graph.md 指引层）
     description:
       '查询**代码结构图**（派生索引）：模块导出符号（file:line）/ 依赖谁 / 谁依赖它 / 从符号追踪 import 链路。' +
       '用于结构性问题（「这模块对外是什么」「改这里会波及谁」）——比逐个读文件或 grep 拼结构省一个量级。' +

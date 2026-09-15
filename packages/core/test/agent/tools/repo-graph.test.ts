@@ -1,8 +1,12 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../../src/agent/runner.ts'
+import { LlmClient } from '../../../src/llm/client.ts'
+import { assembleSystemPrompt, renderToolPreference } from '../../../src/agent/system-prompt.ts'
 import { createRepoGraphTool } from '../../../src/agent/tools/repo-graph.ts'
 import { REPO_GRAPH } from '../../../src/agent/tools/names.ts'
 import type { CodeGraphIndex } from '../../../src/agent/code-graph.ts'
@@ -135,4 +139,45 @@ describe('repo_graph：四查询输出', () => {
     expect(r.kind).toBe('error')
     expect(out(r)).toContain('symbol')
   })
+})
+
+describe('指引层（spec/code-graph.md 指引层）：知道有这工具 + 大项目先建图', () => {
+  it('★ 工具在场 → 指引出现（含「大项目先建图」与工具名）；不在场 → 不出现（不误导）', () => {
+    const on = assembleSystemPrompt({ hasTool: () => true, codeGraph: true })
+    expect(on).toContain('大项目先建图')
+    expect(on).toContain(REPO_GRAPH)
+    const off = assembleSystemPrompt({ hasTool: () => false, codeGraph: false })
+    expect(off).not.toContain('大项目先建图')
+  })
+
+  it('★ 工具偏好行：在场时把「搞清结构用它」写进工具选择偏好（不在场不提，免误导）', () => {
+    const on = renderToolPreference((n) => n === REPO_GRAPH)
+    expect(on).toContain(REPO_GRAPH)
+    expect(on).toContain('搞清结构')
+    expect(renderToolPreference(() => false)).not.toContain(REPO_GRAPH)
+  })
+
+  it('★ 装配级：注册了 repo_graph 的 run，首个请求体的 system 里就带这条指引（接线真生效）', async () => {
+    const dir = await withIndex()
+    const bodies: string[] = []
+    let i = 0
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(String(init.body ?? ''))
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好了' } }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({
+      prompt: '看看结构', sessionId: 's1', logFile, decision,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      tools: [createRepoGraphTool(dir)],
+      budget: { maxTurns: 3 },
+    })
+    expect(bodies[0]).toContain('大项目先建图') // 指引在首个请求里
+    expect(bodies[0]).toContain(REPO_GRAPH)
+    await decision.fiber.dispose()
+  }, 30_000)
 })
