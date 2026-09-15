@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 211,
+  "count": 210,
   "exports": [
     {
       "name": "AgentRunner",
@@ -390,10 +390,6 @@
     },
     {
       "name": "SESSION_COMPACT_BUDGET",
-      "kind": "value"
-    },
-    {
-      "name": "SESSION_CONTEXT_TOKENS_ENV",
       "kind": "value"
     },
     {
@@ -833,7 +829,7 @@
       "kind": "value"
     },
     {
-      "name": "sessionCompactBudgetFromEnv",
+      "name": "sessionCompactBudget",
       "kind": "value"
     },
     {

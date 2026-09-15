@@ -143,10 +143,25 @@ CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法�
 - 自洽性：`1M − 20k − 13k = 967k` 阈值，加 20k 输出仍 < 1M。
 - 保留条数 8 → 40：8 条时模型连任务书都保不住（事故里任务书被重读 21–25 次）。
 
-**env 旋钮**（换模型/换任务时用，非法值 fail loud，与 `sessionBudgetFromEnv` 同口径）：
-`DALUO_SESSION_CONTEXT_TOKENS`（正整数 token）、`DALUO_SESSION_KEEP_MESSAGES`（≥3 的整数）。
-**为什么必须开旋钮**：这次事故暴露的不是「64k 这个数错了」，而是**没有任何手段按模型/任务调整**——
-`run.sh` 无从覆盖，只能改代码。超窗仍由溢出恢复路径兜（400 → compact → 重发，熔断已优雅停）。
+**窗口改由客户声明（2026-09-15 用户裁定，取代「产品定个默认值」）**：
+窗口是**模型/提供商属性**，随 provider 而变，故走既有的 `DALUO_LLM_*` 可选旋钮模式
+（与 `DALUO_LLM_TIMEOUT_MS` 同款，见 `llm/env.ts`）：
+
+- **`DALUO_LLM_CONTEXT_WINDOW_TOKENS`**（正整数 token）：**在配置 provider 时由客户声明**——
+  `daluo config` 会问（第 4 问，可留空），也随三键一起可存**用户级配置**
+  （`resolveLlmEnv` 的优先级链 `process.env > 用户配置 > 项目 .env` 对它同样生效）。
+  **未声明 ⇒ 按保守兜底压缩**：`SESSION_COMPACT_BUDGET.contextWindowTokens = DEFAULT_CONTEXT_WINDOW_TOKENS`
+  （128k，仓库既有常量，不是本次新拍的数）。阈值随之 = 128k − 20k − 13k = **95k**（旧默认只有 31k）。
+- **`DALUO_SESSION_KEEP_MESSAGES`**（≥3 整数）：保留条数，属**压缩策略**而非模型属性，故留产品缺省（40）+ env。
+- 两者非法值均 **fail loud**（与 `sessionBudgetFromEnv` 同口径），不静默取默认。
+
+**为什么不给窗口定产品默认值**：猜小就是这次事故；猜大则可能撞窗口 400。
+**为什么必须可声明**：事故暴露的不只是「64k 这个数错了」，而是**没有任何手段按模型/任务调整**
+（`run.sh` 无从覆盖，只能改代码）。超窗仍由溢出恢复路径兜（400 → compact → 重发，熔断已优雅停）。
+
+**残留（诚实标注）**：未声明时的兜底 128k 仍可能小于某些模型的真实窗口 ⇒ 对「读代码写长文档」这类
+大工作集任务仍会压缩（只是不再每轮）。彻底消除要求客户显式声明——这条只能靠**文档与配置流程**推动，
+不是闸能兜住的。
 
 **Testing 判据**：`context-budget.test.ts` +4（★回归：45k 历史在旧默认 31k 阈值下必压、新默认下不压 /
 ★默认值 1M·40 / env 覆盖 / ★env 非法 fail loud）。详见 TODO。

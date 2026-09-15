@@ -18,6 +18,11 @@ const EnvSchema = z.object({
   // 此前只有构造函数入参，产品入口从不传，于是 env 根本配不了）。慢端点 / 超大上下文下
   // 120s 首字节不够：实测 20 万 token 级上下文写产物的那次请求被 120s 掐死（前面读了 16 分钟全白烧）。
   DALUO_LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).optional(),
+  // **模型的上下文窗口**（token）——**由客户在配置 provider 时声明**（2026-09-15 用户裁定）。
+  // 为什么不下一个产品默认值：窗口是「模型/提供商」的属性，随 provider 而变；替客户猜（无论猜 64k 还是 1M）
+  // 都会在某个组合上错——猜小则每轮压缩（实测活锁：阈值仅 31k → 200 轮零产出），猜大则撞窗口 400。
+  // 未声明时按仓库既有保守默认（`DEFAULT_CONTEXT_WINDOW_TOKENS = 128k`）压缩，见 session/context-budget.ts。
+  DALUO_LLM_CONTEXT_WINDOW_TOKENS: z.coerce.number().int().min(1000).optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -26,6 +31,7 @@ const EnvSchema = z.object({
     maxRetries?: number
     fallbackModels?: string[]
     timeoutMs?: number
+    contextWindowTokens?: number
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -33,6 +39,7 @@ const EnvSchema = z.object({
   }
   if (env.DALUO_LLM_MAX_RETRIES !== undefined) out.maxRetries = env.DALUO_LLM_MAX_RETRIES
   if (env.DALUO_LLM_TIMEOUT_MS !== undefined) out.timeoutMs = env.DALUO_LLM_TIMEOUT_MS
+  if (env.DALUO_LLM_CONTEXT_WINDOW_TOKENS !== undefined) out.contextWindowTokens = env.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())

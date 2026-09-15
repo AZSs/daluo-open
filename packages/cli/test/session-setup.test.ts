@@ -185,14 +185,20 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     await s.assembly.close()
   })
 
-  it('★ env 旋钮经 setupSession 真的生效（DALUO_SESSION_CONTEXT_TOKENS / _KEEP_MESSAGES）', async () => {
-    // 事故暴露的是「没有任何手段按模型/任务调整预算」——旋钮必须真的接到装配上，不只是解析函数里能解析
+  it('★ 客户声明的窗口经 setupSession 生效（provider 属性 → 压缩预算）', async () => {
+    // 事故暴露的是「没有任何手段按模型调整预算」；窗口是 provider 属性，声明了就必须真的接到装配上
     const s = await setupSession({
       cwd: await tempDir(),
       sessionId: 's1',
-      env: { ...ENV, DALUO_SESSION_CONTEXT_TOKENS: '320000', DALUO_SESSION_KEEP_MESSAGES: '12' },
+      env: { ...ENV, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' },
     })
-    expect(s.compact).toEqual({ contextWindowTokens: 320_000, keepMessages: 12 })
+    expect(s.compact).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12 })
+    await s.assembly.close()
+  })
+
+  it('对照：未声明窗口 → 按保守兜底（128k），不是替客户猜一个值', async () => {
+    const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
+    expect(s.compact.contextWindowTokens).toBe(128_000)
     await s.assembly.close()
   })
 })

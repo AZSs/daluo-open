@@ -4,6 +4,21 @@
 > 目标端点（已实测确认）：`https://api.example.com/hub/v1/chat/completions`（OpenAI 兼容，Authorization: Bearer，model `deepseek-v4-flash`，HTTP 200 + 标准 chat.completion 返回）。
 > 实现落 `packages/core/src/llm/`。真实冒烟（2026-09-07 用 .env 真实 key 打 hub）：content + reasoning_content + finishReason + usage 全解析成功；`llm.smoke.test.ts` 已落盘，无 key 环境 skipIf 自动跳过。
 
+
+## 演进：`DALUO_LLM_CONTEXT_WINDOW_TOKENS`——上下文窗口由客户声明（2026-09-15 用户裁定）
+
+**为什么放在 provider 配置里**：上下文窗口是**模型/提供商的属性**（换 provider / 换模型就变），
+所以它和三键（BASE_URL / API_KEY / MODEL）是同一类东西，应当**在配置提供商时一起声明**，
+而不是由产品猜一个值。可选旋钮模式沿用 `DALUO_LLM_TIMEOUT_MS`（同样的 zod 可选字段 + `.transform`）。
+
+- 未声明：`LlmConfig` **不含** `contextWindowTokens` 键（保持 v1 三键契约，既有 `toEqual` 不破）；
+  消费方（压缩预算）自行回落到保守兜底（见 `spec/compaction.md`）。
+- 非法（0 / 非数字）：zod **fail loud**（沿用三键口径）。
+- 存储链：与三键同链（`process.env > 用户配置 > 项目 .env`）；`daluo config` 会问它（可留空）。
+
+**动机（真跑事故，详见 `spec/compaction.md` 活锁改判节）**：旧产品默认窗口 64k 使压缩触发阈值只有 31k，
+一个「读本仓源码写长文档」的任务每轮都压缩、91% 的读取是重复读，200 轮跑满预算而写文件 0 次。
+
 ## Problem Statement
 
 核心的 agent 循环需要真实 LLM 响应，但目前没有任何网络层。tech-stack 指定自研 transport。需要：读环境配置（endpoint/key/model）+ 一个发非流式 chat.completions 请求、解析响应的纯网络客户端。

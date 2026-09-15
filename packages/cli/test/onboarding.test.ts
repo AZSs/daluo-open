@@ -178,4 +178,29 @@ describe('runConfigCommand（显式重配）', () => {
     })
     expect(await loadUserConfig(file)).toEqual({ baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new' })
   })
+  it('★ 模型上下文窗口随 provider 一起配（第 4 问）；留空则不写该键', async () => {
+    const configHome = await tempDir()
+    const file = configFilePath(configHome)
+    // 声明了 1M → 入库
+    await runConfigCommand({
+      processEnv: {}, configHome, write: () => undefined,
+      ask: fakeAsk(['https://new/v1', 'k-new', 'm-new', '1000000']),
+    })
+    expect(await loadUserConfig(file)).toEqual({
+      baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new', contextWindowTokens: '1000000',
+    })
+    // 回车保留现值（与三键同语义）
+    await runConfigCommand({
+      processEnv: {}, configHome, write: () => undefined,
+      ask: fakeAsk(['', '', '', '']),
+    })
+    expect((await loadUserConfig(file)).contextWindowTokens).toBe('1000000')
+    // 全新配置 + 留空 → **不写该键**（交回保守兜底，而不是写个猜的值）
+    const fresh = await tempDir()
+    await runConfigCommand({
+      processEnv: {}, configHome: fresh, write: () => undefined,
+      ask: fakeAsk(['https://n/v1', 'kn', 'mn', '']),
+    })
+    expect('contextWindowTokens' in (await loadUserConfig(configFilePath(fresh)))).toBe(false)
+  })
 })
