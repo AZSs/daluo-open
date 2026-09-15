@@ -1,28 +1,50 @@
 /**
- * @daluo/server（spec/b3-server.md）：最小 HTTP 壳——外部可调 daluo agent 会话。
- * 原生 node:http（不引框架）；纯路由壳消费 core（AgentRunner/EventLog/会话目录同 CLI 约定）——
- * 不碰进程全局（llm/cwd/tools 注入可测）；decision 每请求自建并释放。
+ * @daluo/server：HTTP 壳（spec/b3-server.md）+ **传输载体**（spec/web-transport.md）。
  *
- *   GET  /health     → { ok: true }
- *   POST /chat       body { prompt, sessionId?, logFile? } → { reply, logFile }（跑一次 AgentRunner；带 logFile 续跑）
- *   GET  /sessions   → 会话文件列表（cwd/.daluo/sessions）
+ * 两层：
+ * - `createDaluoFetch(opts)` —— **载体无关的 seam**：`Request → Response`。所有路由写在这里，
+ *   不认识 node:http。桌面端将来挂自定义协议/帧管道时复用全部上层（dsh 桌面端就是换载体）。
+ * - `createDaluoServer(opts)` —— node:http 适配器，只是把 IncomingMessage 转成 Request、把 Response 写回。
  *
- * 装配对齐 CLI（spec/agent-complete.md G7/G8）：此前只挂 policy，是**降级 agent**——
- * 现补齐 toolResultsDir（大输出落盘可续读）、guardian、记忆工具、session_search、
- * compact 预算、askUser 接缝。宿主仍可经 opts 覆盖/注入。
+ * 每个请求先过两关（spec/web-transport.md §2/§3）：**信任围栏**（Host 必须 loopback、Origin 同源、
+ * 拒 `Sec-Fetch-Site: cross-site`）→ **会话 cookie**（`/auth` 用 launch token 换，`/health` 与 `/auth` 除外）。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
   AgentRunner, createPolicy,
-  assembleTools, daluoDirOf, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
+  assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
+
+import {
+  DEFAULT_SESSION_TTL_MS,
+  SESSION_COOKIE,
+  evaluateTrust,
+  newLaunchToken,
+  parseCookies,
+  signSession,
+  verifySession,
+} from './trust.ts'
+
+// 传输原语作为**包面**导出：CLI 的 `daluo serve` 要 `resolveServeHost`、嵌入方要自己挂载体时
+// 要 `evaluateTrust`/cookie 原语——它们是 spec/web-transport.md 的公开判据，不是内部细节。
+export * from './trust.ts'
+
+/** 请求体上限（本机服务的硬化：防一个本机进程用超大 body 把内存吃满）。 */
+const MAX_BODY_BYTES = 1024 * 1024
+
+export interface ChatRequest {
+  prompt: string
+  sessionId?: string
+  logFile?: string
+}
 
 export interface DaluoServerOptions {
   llm: LlmClient
@@ -32,7 +54,7 @@ export interface DaluoServerOptions {
   tools?: readonly Tool[]
   /**
    * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：注入接缝——库不读 env，宿主用
-   * createLspAssembly(configs).probe 生成后传入（或直接用 assembleTools 自组 tools+probe）。生命周期归调用方（建议 server 'close' 时关）。
+   * createLspAssembly(configs).probe 生成后传入。生命周期归调用方（建议 server 'close' 时关）。
    */
   afterEditDiag?: (path: string) => Promise<string>
   /**
@@ -40,15 +62,9 @@ export interface DaluoServerOptions {
    * 缺省不传 = fail-safe deny（HTTP 场景无交互通道，拒绝优于静默放行）。
    */
   askUser?: (question: string) => Promise<boolean>
-  /**
-   * ask 规则（spec/c1-permission-ask.md）：命中 → 走 askUser 确认。缺省无 ask 规则（allow/deny 两态）。
-   * HTTP 场景常配 .env/.git 等敏感路径。
-   */
+  /** ask 规则（spec/c1-permission-ask.md）：命中 → 走 askUser 确认。 */
   policyAsk?: { paths?: string[]; commands?: string[] }
-  /**
-   * Guardian LLM 审查（spec/guardian，对齐 codex guardian）：高风险工具执行前只读 LLM 审查。
-   * 缺省 **开启**（对齐 CLI）；传 false 关闭；也可传自定义审查 llm（缺省复用 opts.llm）。
-   */
+  /** Guardian LLM 审查：缺省**开启**（对齐 CLI）；传 false 关闭；也可传自定义审查 llm。 */
   guardian?: boolean | LlmClient
   /** 记忆存储根（缺省 cwd/.daluo；与 CLI 同约定，故 HTTP 与 CLI 共享同一份项目记忆）。 */
   memoryDir?: string
@@ -56,54 +72,66 @@ export interface DaluoServerOptions {
   enableMemory?: boolean
   /** 关闭会话检索索引（缺省开启，spec/derived-index.md 第一实例）。 */
   enableSessionIndex?: boolean
-  /** 长会话上下文预算（spec/compaction.md 演进）；缺省同 chat（64k / keep 8）。 */
+  /** 长会话上下文预算（spec/compaction.md 演进）；缺省共享 `SESSION_COMPACT_BUDGET`。 */
   compact?: { contextWindowTokens: number; keepMessages: number }
-  /**
-   * 每次 /chat 的 LLM 轮次上限（spec/budget.md「产品入口缺省」）。缺省
-   * `DEFAULT_SESSION_BUDGET.maxTurns`（200）——**不设就会崩**：打转的会话只能撞
-   * Scheduler 步数护栏，抛异常 → HTTP 500，调用方看不到终止原因。
-   */
+  /** 每次 /chat 的 LLM 轮次上限（spec/budget.md）：缺省 200——**不设就会崩**（打转只能撞步数护栏→500）。 */
   maxTurns?: number
-  /**
-   * 计划模式档（spec/plan-mode.md 演进节）：缺省 `'auto'`（改动意图 + 大工作区 → 启动即进计划模式）。
-   * HTTP 场景无交互通道，`'always'` 会每次都先出计划——宿主可显式覆盖。
-   */
+  /** 计划模式档（spec/plan-mode.md 演进节）：缺省 `'auto'`。 */
   planMode?: 'off' | 'auto' | 'always'
+  /** launch token（缺省随机生成；bin 打印它、测试据此走 `/auth`——**不是**「关掉认证」的开关）。 */
+  launchToken?: string
+  /** 会话 cookie 有效期（缺省 12h）。 */
+  sessionTtlMs?: number
 }
 
-export interface ChatRequest {
-  prompt: string
-  sessionId?: string
-  /** 会话日志绝对路径；给则续跑（restore 历史），缺省新建 s-<ts>.jsonl。 */
-  logFile?: string
+/** 载体 seam 的句柄（spec/web-transport.md §4）。 */
+export interface DaluoFetchHandle {
+  fetch(request: Request): Promise<Response>
+  /** 本进程 launch token：bin 打印给本机用户；测试据它走一次 `/auth`。 */
+  launchToken: string
+  /** 释放长连接资源（LSP/MCP/派生索引）——与 server.close 同源，可单独调。 */
+  close(): Promise<void>
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  })
+}
+
+/**
+ * 读 body：**按字节**计量（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符但有 ~1.2MB）。
+ * 超限**不掐连接**：继续 drain（丢弃）到请求结束，让调用方收到真正的 **413**——
+ * 旧实现 `req.destroy()` 会让客户端只看到连接被拆（既非 413 也非 500，错误语义不诚实）。
+ */
+function readCappedBody(req: IncomingMessage, limit: number): Promise<{ text: string; tooLarge: boolean }> {
   return new Promise((resolve, reject) => {
-    let data = ''
-    req.on('data', (chunk) => {
-      data += String(chunk)
-      if (data.length > 1_000_000) {
-        reject(new Error('request body too large'))
-        req.destroy()
+    const chunks: Buffer[] = []
+    let bytes = 0
+    let tooLarge = false
+    let settled = false
+    const finish = (result: { text: string; tooLarge: boolean }): void => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    req.on('data', (chunk: Buffer) => {
+      bytes += chunk.length
+      if (bytes > limit) {
+        chunks.length = 0 // 丢弃已收的（不再持有大 body；内存上界 ≈ limit + 单 chunk）
+        // **立刻定案**：不等 body drain 完（二次自审实测：等 drain 会让「声明 50MB 只发 2KB」的
+        // 请求 2s 内拿不到任何响应，占住连接直到 Node 的 requestTimeout）。
+        finish({ text: '', tooLarge: true })
+        return
       }
+      chunks.push(chunk)
     })
-    req.on('end', () => resolve(data))
+    req.on('end', () => finish({ text: Buffer.concat(chunks).toString('utf8'), tooLarge: false }))
     req.on('error', reject)
   })
 }
 
-function respond(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body)
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(text)
-}
-
-function respondError(res: ServerResponse, status: number, message: string): void {
-  respond(res, status, { error: message })
-}
-
-/** 新会话 logFile（同 CLI 约定：cwd/.daluo/sessions/s-<ts>.jsonl），确保目录存在。 */
 function newLogFile(cwd: string, ts: number): string {
   const dir = join(cwd, '.daluo', 'sessions')
   mkdirSync(dir, { recursive: true })
@@ -120,20 +148,26 @@ function sessionFiles(cwd: string): string[] {
   }
 }
 
-export function createDaluoServer(opts: DaluoServerOptions): Server {
+/** 常量时间比较两个 token（长度不同直接 false——长度不是秘密）。 */
+function sameToken(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+}
+
+export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const cwd = opts.cwd ?? process.cwd()
   const runner = new AgentRunner()
   const enableMemory = opts.enableMemory ?? true
   const enableIndex = opts.enableSessionIndex ?? true
   const guardian = opts.guardian ?? true
   const guardianLlm = guardian === false ? undefined : guardian === true ? opts.llm : guardian
-  const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）：不再各写一份
+  const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）
+  const launchToken = opts.launchToken ?? newLaunchToken()
+  const sessionTtlMs = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS
+
   /**
    * 工具装配（**懒建一次、进程级复用**）：走 core 的 `assembleTools`——与 CLI/MCP server
-   * **同一份装配面**。此前这里手写了一份（注释还写着「对齐 CLI assembleTools」），真实漂移：
-   * 缺 LSP/MCP 工具、不认 `DALUO_SEARCH_INDEX` 开关、记忆只 restore `projects` 漏了 `global`
-   * （HTTP 下 recall 少一半）。现在装配面同源，`close()` 一次关齐 LSP/MCP/索引。
-   * （懒建而非构造时建：createDaluoServer 是同步工厂。）
+   * **同一份装配面**（此前这里手写一份，真实漂移过：缺 LSP/MCP 工具、记忆漏 global）。
    */
   let toolsAssembly: ToolAssembly | undefined
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }> {
@@ -151,17 +185,59 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
     }
   }
 
-  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const method = req.method ?? 'GET'
-    const { pathname } = new URL(req.url ?? '/', 'http://daluo')
+  const handle = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url)
+    const method = request.method
     try {
-      // 存活探针
-      if (method === 'GET' && pathname === '/health') {
-        respond(res, 200, { ok: true })
-        return
+      // 关一：信任围栏（每个请求都过；spec/web-transport.md §2）
+      const trust = evaluateTrust({
+        // 只用 header，**不从 URL 兜底**（2026-09-15 独立自审证伪的旧实现：兜底会把「缺 Host」
+        // 变成 loopback 而永远放行——spec §2「缺 Host 直接拒」曾因此不可达）。
+        // 载体约定：调用方必须给出 authority（HTTP 适配器传 Host header；自定义载体自行决定）。
+        host: request.headers.get('host') ?? undefined,
+        origin: request.headers.get('origin') ?? undefined,
+        secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
+      })
+      if (!trust.ok) return json(trust.status, { error: trust.reason })
+
+      // 存活探针（免认证，但仍过围栏；只回答 {ok:true}）
+      if (method === 'GET' && url.pathname === '/health') return json(200, { ok: true })
+
+      // 关二：用 launch token 换会话 cookie（唯一免认证的端点）
+      // 两种入口：POST { token }（程序调）与 GET /auth?token=…（**浏览器启动链接**，种 cookie 后跳回首页）
+      if (url.pathname === '/auth' && (method === 'POST' || method === 'GET')) {
+        let token: unknown
+        if (method === 'GET') {
+          token = url.searchParams.get('token') ?? undefined
+        } else {
+          const raw = await request.text()
+          try {
+            const body: unknown = JSON.parse(raw)
+            token = (typeof body === 'object' && body !== null ? (body as { token?: unknown }).token : undefined)
+          } catch {
+            return json(400, { error: 'body 非 JSON' })
+          }
+        }
+        if (typeof token !== 'string' || !sameToken(token, launchToken)) {
+          return json(401, { error: 'token 不对（用启动行打印的那个）' })
+        }
+        const cookie = signSession(launchToken, randomBytes(8).toString('hex'), Date.now(), sessionTtlMs)
+        // 故意不加 Secure：loopback 是 HTTP，加了浏览器不会回送（spec/web-transport.md §3）
+        const setCookie = { 'set-cookie': `${SESSION_COOKIE}=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(sessionTtlMs / 1000)}` }
+        if (method === 'GET') {
+          return new Response(null, { status: 302, headers: { location: '/', ...setCookie } })
+        }
+        return json(200, { ok: true }, setCookie)
       }
+
+      // 其余端点一律要求有效会话 cookie
+      const cookies = parseCookies(request.headers.get('cookie') ?? undefined)
+      if (!verifySession(launchToken, cookies[SESSION_COOKIE], Date.now())) {
+        return json(401, { error: '未授权：先 POST /auth { token }（token 见启动行）换 cookie' })
+      }
+
       // 跑一次 agent 会话
-      if (method === 'POST' && pathname === '/chat') {
+      if (method === 'POST' && url.pathname === '/chat') {
         const decision = new Context()
         // 默认安全装配（同 CLI）：cwd 白名单 + bash 禁命令 + OS 沙箱注入
         decision.on('tools/pre-execute', createPolicy({
@@ -169,30 +245,30 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
           enableBashSandbox: true,
           ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
         }))
-        // 后置诊断：宿主显式注入优先；否则用装配面自带的 probe（配了 LSP 就有——此前 HTTP 侧拿不到）
         if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
-        // Guardian LLM 审查（G8，缺省开启——对齐 CLI）
         if (guardianLlm) decision.on('tools/execute', createGuardianListener(guardianLlm))
         try {
-          const raw = await readBody(req)
+          const raw = await request.text()
+          // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
+          // seam 路径曾因此放行 ~3–4MB）。适配器侧同口径，两处 413 文案一致。
+          if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
+            return json(413, { error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` })
+          }
           let body: unknown
           try {
             body = JSON.parse(raw)
           } catch {
-            respondError(res, 400, 'body 非 JSON')
-            return
+            return json(400, { error: 'body 非 JSON' })
           }
           const chat = (typeof body === 'object' && body !== null ? body : {}) as Partial<ChatRequest>
           if (typeof chat.prompt !== 'string' || chat.prompt.trim() === '') {
-            respondError(res, 400, '缺 prompt（非空字符串）')
-            return
+            return json(400, { error: '缺 prompt（非空字符串）' })
           }
           const ts = Date.now()
           const sessionId = chat.sessionId ?? `s-${ts}`
           const logFile = chat.logFile ?? newLogFile(cwd, ts)
           const { tools, memory, probe } = await buildTools()
           if (!opts.afterEditDiag && probe) applyPostExecuteDiag(decision, probe)
-          // 主会话可派子代理（同 daluo run：enableSubagent）；llm 注入；tools 装配方给
           const result = await runner.run({
             prompt: chat.prompt,
             sessionId,
@@ -200,44 +276,100 @@ export function createDaluoServer(opts: DaluoServerOptions): Server {
             llm: opts.llm,
             decision,
             tools,
-            budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns }, // 运行预算（spec/budget.md）
-            planMode: opts.planMode ?? 'auto', // 计划模式档（spec/plan-mode.md 演进节）
+            budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
+            planMode: opts.planMode ?? 'auto',
             enableSubagent: true,
-            enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
-            enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——外部请求会话是隐式 Lead
-            // G7：工具结果溢出产物根——无根则大输出只能内联省略且不落盘，agent 无法 read 续读
+            enableWorkflow: true,
+            enableTeam: true,
             toolResultsDir: toolResultsDirOf(cwd),
-            // G8：长会话自愈（同 chat）
             compact,
-            ...(opts.askUser ? { askUser: opts.askUser } : {}), // 权限确认接缝（缺省 fail-safe deny）
+            ...(opts.askUser ? { askUser: opts.askUser } : {}),
             ...(memory
-              ? {
-                  autoRecall: { store: memory.projects, limit: 5 }, // 自动相关记忆注入
-                  autoExtract: { store: memory.projects }, // 自动记忆提取（run 后 LLM 提取四类）
-                }
+              ? { autoRecall: { store: memory.projects, limit: 5 }, autoExtract: { store: memory.projects } }
               : {}),
           })
-          respond(res, 200, { reply: result.reply, logFile: result.logFile })
+          return json(200, { reply: result.reply, logFile: result.logFile })
         } finally {
           await decision.fiber.dispose()
         }
-        return
       }
+
       // 会话文件列表
-      if (method === 'GET' && pathname === '/sessions') {
-        respond(res, 200, { sessions: sessionFiles(cwd) })
-        return
+      if (method === 'GET' && url.pathname === '/sessions') {
+        return json(200, { sessions: sessionFiles(cwd) })
       }
-      respondError(res, 404, `not found: ${method} ${pathname}`)
+
+      return json(404, { error: `not found: ${method} ${url.pathname}` })
     } catch (error) {
-      respondError(res, 500, error instanceof Error ? error.message : String(error))
+      return json(500, { error: error instanceof Error ? error.message : String(error) })
     }
   }
 
-  return createServer(handler).on('close', () => {
-    // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接（见上），
-    // 不释放会在 Windows 上锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；
-    // POSIX 因允许 unlink 打开中的文件而掩盖了这点）。
-    void toolsAssembly?.close()
+  return {
+    fetch: handle,
+    launchToken,
+    close: async () => {
+      // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接，不释放会在 Windows 上
+      // 锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；POSIX 因允许 unlink 打开中的文件而掩盖）。
+      await toolsAssembly?.close()
+    },
+  }
+}
+
+/** IncomingMessage → Fetch `Request`（node:http 适配器的上半）+ 体积是否超限。 */
+async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooLarge: boolean }> {
+  // **不替客户端补 Host**：HTTP/1.0 可以不带 Host，但那种请求没有浏览器参与、
+  // 也不该被当作本机同源页面——让围栏去拒（见 evaluateTrust 的「缺 Host → 403」）。
+  // URL 需要一个 host 才能构造，故用占位；header 保持 Node 给的原文（可能没有）。
+  const method = req.method ?? 'GET'
+  const headers: Record<string, string> = {}
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (typeof v === 'string') headers[k] = v
+    else if (Array.isArray(v)) headers[k] = v.join(', ')
+  }
+  const withBody = method !== 'GET' && method !== 'HEAD'
+  const read = withBody ? await readCappedBody(req, MAX_BODY_BYTES) : undefined
+  const urlHost = headers.host ?? 'localhost' // 仅用于构造 URL；**不会**被当作 Host 传给围栏
+  return {
+    tooLarge: read?.tooLarge === true,
+    request: new Request(`http://${urlHost}${req.url ?? '/'}`, {
+      method,
+      headers,
+      ...(read !== undefined && !read.tooLarge ? { body: read.text } : {}),
+    }),
+  }
+}
+
+/**
+ * node:http 适配器（下半）：本仓既有调用方与测试都经它。返回值带 `launchToken`，
+ * 便于 bin 打印、测试走一次 `/auth`（不是「关掉认证」的开关——认证永远在）。
+ */
+export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string } {
+  const handle = createDaluoFetch(opts)
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    void (async () => {
+      try {
+        const { request, tooLarge } = await toRequest(req)
+        if (tooLarge) {
+          // 立刻回 413 + **把剩余 body drain 掉（丢弃）**：不掐连接——`req.destroy()` 会让客户端
+          // 只看到 RST 而读不到我们的 413（二次自审实测），而「等 drain 完再回」又会让慢 body 干等。
+          // drain 不占内存（数据直接丢），连接在后端读完 body 后仍可复用。
+          req.resume()
+          res.writeHead(413, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` }))
+          return
+        }
+        const response = await handle.fetch(request)
+        const headers: Record<string, string> = {}
+        response.headers.forEach((value, key) => { headers[key] = value })
+        res.writeHead(response.status, headers)
+        res.end(await response.text())
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+      }
+    })()
   })
+  server.on('close', () => { void handle.close() })
+  return Object.assign(server, { launchToken: handle.launchToken })
 }

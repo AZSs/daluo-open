@@ -56,24 +56,45 @@ function mockLlm(responses: { content?: string | null; toolCalls?: { id: string;
   return llm
 }
 
+/**
+ * 起服务并**先走一次真实 /auth**（spec/web-transport.md）：这些用例验的是装配行为，
+ * 不该被授权挡住——但也不给它「关掉认证」的开关（那个开关本身就是漏洞）。
+ * 回调拿到的 `base` 已带一个「自动附 cookie」的 fetch 语义：见 `postChat`/`getJson`。
+ */
 async function withServer(
   llm: LlmClient,
   cwd: string,
-  fn: (base: string) => Promise<void>,
+  fn: (base: string, af: (path: string, init?: RequestInit) => Promise<Response>) => Promise<void>,
   opts: Partial<Parameters<typeof createDaluoServer>[0]> = {},
 ): Promise<void> {
   const server = createDaluoServer({ llm, cwd, ...opts })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
+  const base = `http://127.0.0.1:${port}`
   try {
-    await fn(`http://127.0.0.1:${port}`)
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: server.launchToken }),
+    })
+    if (auth.status !== 200) throw new Error(`测试前置失败：/auth → ${auth.status}`)
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    const af = (path: string, init: RequestInit = {}): Promise<Response> =>
+      fetch(`${base}${path}`, {
+        ...init,
+        headers: { ...((init.headers as Record<string, string> | undefined) ?? {}), cookie },
+      })
+    await fn(base, af)
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 }
 
-async function postChat(base: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await fetch(`${base}/chat`, {
+async function postChat(
+  af: (path: string, init?: RequestInit) => Promise<Response>,
+  body: unknown,
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  const res = await af('/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -92,8 +113,8 @@ describe('G7 工具结果落盘根', () => {
       { toolCalls: [{ id: 'c1', name: 'read_file', args: { path: big } }] },
       { content: '读完了' },
     ])
-    await withServer(llm, cwd, async (base) => {
-      const { json } = await postChat(base, { prompt: '读大文件' })
+    await withServer(llm, cwd, async (base, af) => {
+      const { json } = await postChat(af, { prompt: '读大文件' })
       expect(json.reply).toBe('读完了')
       // 落盘产物目录已创建（overflow 产物）
       const { readdir } = await import('node:fs/promises')
@@ -120,8 +141,8 @@ describe('与 CLI/MCP 同源装配（消除 server 手写装配的漂移）', ()
     // 真 command（不 spawn：createLspAssembly 是惰性的，工具先挂上）
     process.env.DALUO_LSP_SERVERS = JSON.stringify([{ command: process.execPath, args: ['-e', 'process.stdin.resume()'], extensions: ['.ts'] }])
     try {
-      await withServer(llm, cwd, async (base) => {
-        const res = await postChat(base, { prompt: '打个招呼' })
+      await withServer(llm, cwd, async (base, af) => {
+        const res = await postChat(af, { prompt: '打个招呼' })
         expect(res.status).toBe(200)
       })
     } finally {
@@ -147,13 +168,13 @@ describe('G8 装配补齐（不再降级）', () => {
       { toolCalls: [{ id: 'c2', name: 'recall', args: { query: 'pnpm' } }] },
       { content: 'pnpm 是包管理器' },
     ])
-    await withServer(llm, cwd, async (base) => {
-      const a = await postChat(base, { prompt: '记住项目用 pnpm' })
+    await withServer(llm, cwd, async (base, af) => {
+      const a = await postChat(af, { prompt: '记住项目用 pnpm' })
       expect(a.json.reply).toBe('记住了')
       // 记忆落盘
       const mem = await readFile(join(cwd, '.daluo', 'memory.jsonl'), 'utf8').catch(() => '')
       expect(mem).toContain('pnpm')
-      const b = await postChat(base, { prompt: '用什么包管理器' })
+      const b = await postChat(af, { prompt: '用什么包管理器' })
       expect(b.json.reply).toBe('pnpm 是包管理器')
     })
   })
@@ -164,8 +185,8 @@ describe('G8 装配补齐（不再降级）', () => {
       { toolCalls: [{ id: 'c1', name: 'session_search', args: { query: '部署' } }] },
       { content: '找到了' },
     ])
-    await withServer(llm, cwd, async (base) => {
-      const { json } = await postChat(base, { prompt: '找一下部署讨论' })
+    await withServer(llm, cwd, async (base, af) => {
+      const { json } = await postChat(af, { prompt: '找一下部署讨论' })
       expect(json.reply).toBe('找到了') // 工具存在且调用未报「未注册」
     })
   })
@@ -203,8 +224,8 @@ describe('G8 装配补齐（不再降级）', () => {
     })
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
 
-    await withServer(llm, cwd, async (base) => {
-      await postChat(base, { prompt: '写文件' })
+    await withServer(llm, cwd, async (base, af) => {
+      await postChat(af, { prompt: '写文件' })
       // 若 guardian 生效且 deny，文件不应被写入
       const written = await readFile(target, 'utf8').catch(() => undefined)
       expect(written).toBeUndefined()
@@ -214,8 +235,8 @@ describe('G8 装配补齐（不再降级）', () => {
   it('compact 预算生效：超预算长会话仍能完成（长会话自愈）', async () => {
     const cwd = await tempDir()
     const llm = mockLlm([{ content: '答一' }, { content: '答二' }])
-    await withServer(llm, cwd, async (base) => {
-      const { status } = await postChat(base, { prompt: 'x'.repeat(1000) })
+    await withServer(llm, cwd, async (base, af) => {
+      const { status } = await postChat(af, { prompt: 'x'.repeat(1000) })
       expect(status).toBe(200)
     })
   })
@@ -231,8 +252,8 @@ describe('G8 装配补齐（不再降级）', () => {
     await withServer(
       llm,
       cwd,
-      async (base) => {
-        await postChat(base, { prompt: '写 .env' })
+      async (base, af) => {
+        await postChat(af, { prompt: '写 .env' })
         expect(askUser).toHaveBeenCalled() // 确认通道真被调
         const written = await readFile(envPath, 'utf8').catch(() => undefined)
         expect(written).toBeUndefined() // 用户拒 → 未写
@@ -252,8 +273,8 @@ describe('G8 装配补齐（不再降级）', () => {
     await withServer(
       llm,
       cwd,
-      async (base) => {
-        await postChat(base, { prompt: '写 .env' })
+      async (base, af) => {
+        await postChat(af, { prompt: '写 .env' })
         const written = await readFile(envPath, 'utf8').catch(() => undefined)
         expect(written).toBeUndefined() // 无通道 → 拒（不静默放行）
       },

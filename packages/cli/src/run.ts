@@ -85,6 +85,14 @@ async function main() {
     return
   }
 
+  // `daluo serve`：起本机 HTTP 载体（spec/web-transport.md）——要 LLM 凭证（跑 agent 会话），
+  // 故放在凭证引导之后；host 钉死 loopback（resolveServeHost 只接受 loopback 值）。
+  if (command === 'serve') {
+    const { runServeCommand } = await import('./serve.ts')
+    await runServeCommand({ cwd: process.cwd(), env: process.env, argPort: args[1] })
+    return
+  }
+
   if (command === 'tui') {
     const { tuiChat } = await import('./tui/tui.ts')
     await tuiChat(args.slice(1))
@@ -105,6 +113,7 @@ async function main() {
         '      daluo ls\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
+        '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
     )
