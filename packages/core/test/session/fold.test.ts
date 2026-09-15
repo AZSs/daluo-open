@@ -375,3 +375,29 @@ describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）',
     expect(s.archived).toBe(false)
   })
 })
+
+describe('foldSession command 投影（spec/commands.md 演进：log-only，宿主动作不进对话投影）', () => {
+  const ev = (type: string, extra: Record<string, unknown>): SessionEvent =>
+    ({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type, ...extra }) as SessionEvent
+
+  it('command/run + command/done 是 no-op（messages 深比较不变）', () => {
+    const facts = [ev('session/created', {}), ev('message/user', { content: 'hi' })]
+    const withCommands = foldSession([
+      ...facts,
+      ev('command/run', { commandId: 'c-1', name: 'title', args: '新名', source: 'user' }),
+      ev('command/done', { commandId: 'c-1', outcome: { kind: 'ok', message: '已改名' } }),
+    ])
+    expect(withCommands.messages).toEqual(foldSession(facts).messages)
+  })
+
+  it('error 结局 + 无 args 的 run 同样是 no-op（两事件任何形态都不动投影状态）', () => {
+    const facts = [ev('session/created', {}), ev('message/user', { content: 'hi' })]
+    const before = foldSession(facts)
+    const after = foldSession([
+      ...facts,
+      ev('command/run', { commandId: 'c-2', name: 'secret', source: 'user' }), // recordArgs:false → 无 args
+      ev('command/done', { commandId: 'c-2', outcome: { kind: 'error', message: '炸了' } }),
+    ])
+    expect(after).toEqual(before) // 整个投影状态深比较不变（不只 messages）
+  })
+})

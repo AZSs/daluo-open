@@ -436,6 +436,34 @@ export const SessionForkedSchema = BaseEventSchema.extend({
   }),
 })
 
+/**
+ * command/run（演进加入，spec/commands.md）：宿主斜杠命令开始执行——handler 调用**前** append。
+ * log-only（fold no-op）：命令是宿主动作不是对话内容，事件的用途是审计与重放。
+ */
+export const CommandRunSchema = BaseEventSchema.extend({
+  type: z.literal('command/run'),
+  /** 配对 id（`c-<uuid>`）——与 command/done 一一对应。 */
+  commandId: z.string(),
+  name: z.string(),
+  /** recordArgs:false 的命令不落此字段（敏感命令的面：不落日志 ≠ 执行时看不到）。 */
+  args: z.string().optional(),
+  /** 发起方（v1 只有用户输入行——模型侧发起是未来扩展位）。 */
+  source: z.literal('user'),
+})
+
+/**
+ * command/done（演进加入，spec/commands.md）：handler settle 后 append——
+ * 抛错/中止 → kind:'error'（错误信息即 message），execute 本身不抛（settle 语义）。
+ */
+export const CommandDoneSchema = BaseEventSchema.extend({
+  type: z.literal('command/done'),
+  commandId: z.string(),
+  outcome: z.object({
+    kind: z.enum(['ok', 'error']),
+    message: z.string().optional(),
+  }),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -459,6 +487,8 @@ export const SessionEvent = z.discriminatedUnion('type', [
   SessionRenamedSchema,
   SessionArchivedSchema,
   SessionForkedSchema,
+  CommandRunSchema,
+  CommandDoneSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -490,6 +520,8 @@ export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 export type SessionRenamed = z.infer<typeof SessionRenamedSchema>
 export type SessionArchived = z.infer<typeof SessionArchivedSchema>
 export type SessionForked = z.infer<typeof SessionForkedSchema>
+export type CommandRun = z.infer<typeof CommandRunSchema>
+export type CommandDone = z.infer<typeof CommandDoneSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

@@ -207,7 +207,23 @@
 
 ### 里程碑 2：UI 前置的宿主能力（各自独立、可并行；每项自带 spec + 判据）
 
-- [ ] **M2-1 命令注册表（斜杠命令 list/execute）** —— 现状无；判据：注册 → 列出 → 执行 → 结果落事件
+- [x] **M2-1 命令注册表（斜杠命令 list/execute）** —— `spec/commands.md` 先行（决策 1-3 + 判据）；
+  对照 dsh `packages/interaction/commands`（本地 checkout `0d1f50007f`）：execute **不发给模型**、
+  生命周期 `command/run`→`command/done` 落日志（log-only 不包 turn）、admission miss 不落事件——三条语义全对齐。
+  - 事件：`command/run`（commandId/name/args?/source）+ `command/done`（outcome{kind,message}）；
+    fold 对两事件 no-op（命令是宿主动作不是对话内容）。`commandId`（`c-<uuid>`）配对。
+  - core `CommandRegistry`（`packages/core/src/session/commands.ts`）：register（名字 `/^[a-z][a-z0-9-]*$/`、
+    重名 throw、disposer）/ list（按名排序）/ execute（run 落盘失败 fail loud；handler 抛错 settle 成
+    error done 且不抛；`recordArgs:false` 不落 args；**空会话无身份拒绝执行**——事件骨架要 sessionId，
+    伪造身份破坏「sessionId 是身份」）。
+  - CLI：chatLoop 里 `/` 行在 runner.run 之前分流（EventLog 在分流点 restore，命令只在两次 ask 之间、
+    runner 空闲时执行，无并发）；内置 `/help` `/title` `/archive` `/unarchive`（后三个复用 M1-3 生命周期，
+    零新真相）。HTTP 端点不做（与 UI 批次同做——M1-2/M1-3 同款结论）。
+  - **真跑验收（2026-09-15）**：`/title 真跑改的标题` → restore 后 `state.title` 在；`/archive` →
+    `state.archived=true` + command/run|done 成对落日志；`/help` 列出 4 命令（按名排序）；
+    `/未知命令` → 提示且不落事件。（readline/promises 在 Windows 管道下有吞后续行的环境怪癖，
+    真跑须逐行延迟喂入——与产品无关，chatLoop 的 ask 注入设计本就为此解耦。）
+  - `npm run check` 全绿：typecheck 0 错、**1888 passed / 0 failed**（净增 19 条：core 13 + CLI 6）。
 - [ ] **M2-2 `@` 引用解析（文件/目录/会话/子代理）** —— 现状缺；判据：解析成结构化引用 + 越界拒绝（复用 policy 白名单）
 - [ ] **M2-3 工作区文件读 API（右侧文件树）** —— 现状缺；判据：只读、cwd 白名单、大目录有界（不整树灌爆）
 - [ ] **M2-4 目录选择 API** —— 现状缺；web 先做浏览器内浏览，native 留给桌面

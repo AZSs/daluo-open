@@ -8,7 +8,7 @@ import { LlmClient, createPolicy } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { readFileTool, writeFileTool } from '@daluo/core/internal'
 import { EventLog } from '@daluo/core'
-import { chatLoop } from '../src/chat.ts'
+import { chatLoop, createChatCommandRegistry } from '../src/chat.ts'
 import { InterruptController } from '../src/interrupt.ts'
 
 /** daluo chat（spec/chat-continue.md）：chatLoop 纯逻辑（ask 注入，不碰 readline 时序）。 */
@@ -345,4 +345,108 @@ describe('chat 缺省带运行预算（spec/budget.md：产品入口缺省 maxTu
     expect(log.snapshot().filter((e) => e.type === 'message/assistant').length).toBe(4) // 真停在第 4 轮
     await decision.fiber.dispose()
   }, 60_000)
+})
+
+describe('chatLoop 斜杠命令分流（spec/commands.md：宿主动作不进 runner.run、不发给模型）', () => {
+  it('★ /title 新名 真改会话标题（restore 后 title 在），command 两事件落日志，命令行不进模型', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const llm = mockLlmResponses(['答'])
+    const inputs = ['你好', '/title 新名字', null]
+    let i = 0
+    const out: string[] = []
+
+    await chatLoop({
+      logFile,
+      sessionId: 'cli_cmd',
+      llm,
+      decision,
+      tools: [],
+      commands: createChatCommandRegistry(), // chatMain 同款装配（内置 /help /title /archive /unarchive）
+      ask: async () => {
+        const v = inputs[i]
+        i += 1
+        return v ?? null
+      },
+      write: (s) => out.push(s),
+    })
+
+    const text = out.join('')
+    expect(text).toContain('答') // 普通行照旧进模型、回复照常输出
+    expect(text).toContain('已改名：新名字') // execute 的结果文本写给用户
+    // 真持久化：全新实例 restore 后 title 在、command 两事件在
+    const log = await EventLog.restore(logFile)
+    expect(log.state.title).toBe('新名字')
+    const types = log.snapshot().map((e) => e.type)
+    expect(types).toContain('command/run')
+    expect(types).toContain('command/done')
+    // 命令行不进模型：只有一次 message/user（第一问），/title 那行没走 runner
+    expect(types.filter((t) => t === 'message/user')).toHaveLength(1)
+    await decision.fiber.dispose()
+  })
+
+  it('/help 输出含命令名（经 registry 自省，不发起 LLM 请求）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const llm = mockLlmResponses(['答'])
+    const inputs = ['问', '/help', null]
+    let i = 0
+    const out: string[] = []
+
+    await chatLoop({
+      logFile,
+      sessionId: 'cli_help',
+      llm,
+      decision,
+      tools: [],
+      commands: createChatCommandRegistry(),
+      ask: async () => {
+        const v = inputs[i]
+        i += 1
+        return v ?? null
+      },
+      write: (s) => out.push(s),
+    })
+
+    const text = out.join('')
+    expect(text).toContain('/help') // 命令名可见
+    expect(text).toContain('/title')
+    expect(text).toContain('/archive')
+    await decision.fiber.dispose()
+  })
+
+  it('/未知 提示未找到且会话事件数不变（admission miss 不落事件）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const llm = mockLlmResponses(['答'])
+    const out: string[] = []
+    let countBefore = -1
+    let step = 0
+
+    await chatLoop({
+      logFile,
+      sessionId: 'cli_miss',
+      llm,
+      decision,
+      tools: [],
+      commands: createChatCommandRegistry(),
+      ask: async () => {
+        step += 1
+        if (step === 1) return '问一句'
+        if (step === 2) {
+          // 敲 /未知 前的事件数——用 restore 读真文件（不共享 runner 的内存态）
+          countBefore = (await EventLog.restore(logFile)).snapshot().length
+          return '/未知'
+        }
+        return null
+      },
+      write: (s) => out.push(s),
+    })
+
+    expect(out.join('')).toContain('未知命令')
+    const after = await EventLog.restore(logFile)
+    expect(after.snapshot().length).toBe(countBefore) // 事件数不变
+    expect(after.snapshot().filter((e) => e.type.startsWith('command/'))).toHaveLength(0)
+    await decision.fiber.dispose()
+  })
 })

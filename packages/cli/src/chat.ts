@@ -11,9 +11,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, TokenEstimator, sessionBudgetFromEnv,
+  AgentRunner, CommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
+import { renameSession, setArchived } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
@@ -85,6 +86,8 @@ export interface ChatLoopOptions {
   budget?: import('@daluo/core').RunBudget
   /** 计划模式档（spec/plan-mode.md 演进节）：缺省取 `DALUO_PLAN_MODE`（默认 auto）。 */
   planMode?: import('@daluo/core').PlanModeChoice
+  /** 斜杠命令注册表（spec/commands.md）：`/` 开头的行分流到它执行（不进 runner.run）；缺省空表（一切 / 行都是未知名）。 */
+  commands?: CommandRegistry
 }
 
 /** 主循环（纯逻辑，readline 已解耦）：逐行 ask → AgentRunner.run 续跑 → 输出。 */
@@ -98,6 +101,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   // 中断：一次 Ctrl-C 中断当前 turn（优雅收尾、回提示符），两次退出。signal 每 turn 换新（aborted 不可复用）。
   const interrupt = opts.interrupt ?? new InterruptController({ exit: () => process.exit(0) })
   const detach = interrupt.attach()
+  // 斜杠命令注册表（spec/commands.md）：缺省空表——内置命令集是产品决策，由 chatMain 装配传入。
+  const commands = opts.commands ?? new CommandRegistry()
   write(`daluo chat 开始。输入问题，Ctrl-D / exit / quit 退出；Ctrl-C 中断当前回合（连按两次退出）。\n`)
   write(`会话日志: ${opts.logFile}\n\n`)
 
@@ -106,6 +111,24 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       const prompt = await opts.ask()
       if (prompt === null) break // EOF / exit / quit
       if (!prompt) continue
+      // 斜杠命令分流（spec/commands.md）：`/` 开头的行是宿主动作，不进 runner.run、不发给模型。
+      if (prompt.startsWith('/')) {
+        // 命令要往日志落 command/run|done，runner 只给 chatLoop 传了 logFile 字符串——
+        // 在此 restore 一个共享同一日志文件的 EventLog。**时序前提（无并发 append）**：
+        // 命令执行只发生在两次 ask 之间（runner 空闲），runner.run 内部持有的实例此刻不会写；
+        // append 的 seq 单调与文件身份校验由此保证。
+        const log = await EventLog.restore(opts.logFile)
+        try {
+          const result = await commands.execute(log, prompt)
+          // admission miss（未知名/形态不对）不落事件——返回 undefined 提示后继续
+          if (result === undefined) write(`未知命令：${prompt}（/help 查看可用命令）\n\n`)
+          else write(`${result}\n\n`)
+        } catch (err) {
+          // execute 对「空会话还没有身份」等 fail loud——但交互循环不能因此退出
+          write(`命令执行失败：${err instanceof Error ? err.message : String(err)}\n\n`)
+        }
+        continue
+      }
       const signal = interrupt.beginTurn() // 该 turn 专用 signal
       try {
         const result = await runner.run({
@@ -152,6 +175,46 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   } finally {
     detach()
   }
+}
+
+/**
+ * 内置命令集（spec/commands.md 决策 3）——**装配在 CLI**（产品决策不是契约），全部复用
+ * 既有宿主能力、零新真相：/help 列出（经 ctx.registry 自省）、/title 与 /archive、/unarchive
+ * 走 M1-3 的生命周期 core 助手（校验单一来源在 core，CLI 是薄壳）。
+ */
+export function createChatCommandRegistry(): CommandRegistry {
+  const registry = new CommandRegistry()
+  registry.register({
+    name: 'help',
+    description: '列出可用命令',
+    handler: async (ctx) =>
+      ctx.registry.list().map((c) => `/${c.name} — ${c.description}`).join('\n'),
+  })
+  registry.register({
+    name: 'title',
+    description: '修改当前会话标题（/title 新名）',
+    handler: async (ctx) => {
+      await renameSession(ctx.log, ctx.args) // 空 title 是用户错误，core fail loud → done kind:error
+      return `已改名：${ctx.args}`
+    },
+  })
+  registry.register({
+    name: 'archive',
+    description: '归档当前会话',
+    handler: async (ctx) => {
+      await setArchived(ctx.log, true)
+      return '已归档（daluo ls 不再默认列出）'
+    },
+  })
+  registry.register({
+    name: 'unarchive',
+    description: '取消归档当前会话',
+    handler: async (ctx) => {
+      await setArchived(ctx.log, false)
+      return '已取消归档'
+    },
+  })
+  return registry
 }
 
 /** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null；ask.confirm 提供权限确认二次提问；ask.askQuestion 提供问答通道。 */
@@ -241,6 +304,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
+      commands: createChatCommandRegistry(), // 内置斜杠命令 /help /title /archive /unarchive（spec/commands.md 决策 3）
       llm,
       decision,
       tools: assembly.tools,
