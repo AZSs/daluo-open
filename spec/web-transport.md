@@ -168,6 +168,16 @@ GET /events?session=<会话文件名>&since=<seq>      （还有 Last-Event-ID: 
   （20.5MB 日志 → 增长 286KB）、断连泄漏（abort 后定时器回基线）、路径门（6 种编码形态全 400）、
   帧注入、心跳与数据帧交错、`since` 指向末尾之后、并发读同一文件。
 - 真跑验收（bin）：`daluo serve` 起真服务，启动行打印的 URL 带 token → 浏览器可换 cookie（人工一次）。
+- **背压等待必须可被 abort 解开**（2026-09-15 第五轮自审的第二个真缺陷）：队列满时生产者停在 `demand`
+  的等待里，而那个等待原先只由 `pull()` 唤醒——**断连时没人解开它**，于是心跳定时器、连接、fiber 一起泄漏。
+  修法：等待本身挂 `abort` 监听（不依赖 `cancel()` 与 `demand()` 的调用顺序）。
+  **判据放在子进程里**（`test/sse-parked-abort.test.ts` + `test/fixtures/parked-abort-probe.mjs`）：
+  在 vitest worker 内数定时器区分不出这条路径（复验者用新旧代码对照证过），而独立进程里
+  「泄漏 ⇒ 事件循环不空 ⇒ 进程自己退不出去」是干净的判据（变异还原成旧形状 ⇒ 8 秒不退出、`AFTER_CANCEL_TIMERS 1`）。
+- **已知边界（如实记）**：同 inode 把文件**整份覆盖**成比旧 `offset` **更大**的内容 ⇒ 检测不到
+  （既不换 inode 也不变短），会从旧偏移的字节中间续读、静默丢前半段。写入侧从不这样做
+  （`packages/core/src/session/storage/jsonl.ts` 用 `a+` 追加，且 `dev/ino/size` 不符即 fail-loud），
+  且「append 变长」与「覆盖变长」在字节面上不可区分（不做内容哈希）。故归为边界，不修。
 - **响应头必须立刻 flush**（`res.flushHeaders()`，2026-09-15 由集成用例的 15s 耗时反查出来）：
   Node 默认要等**第一次 write** 才发 head，而 SSE 在「会话还没有任何事件」时会等到第一帧
   （最长一个心跳 15s）——客户端（浏览器 `EventSource` / `fetch`）在那之前连 200 都看不到，`onopen` 白等 15 秒。
