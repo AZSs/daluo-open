@@ -91,7 +91,7 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 - **LLM 摘要选项**：`session/compact-prompt.ts` 9 段模板（任务/概念/文件代码/错误修正/全部用户消息 verbatim/待办/当前工作/下一步）+ analysis 剥除；
   compactSession 加 summarize 回调，失败回落 ruleSummary（摘要不成为故障点）。enableLlmSummary 开启用 llm 生成，缺省规则摘要。
 - **保留窗口 tool 配对**：事件序单调下 tool/result 恒晚于其 assistant tool-call，tail-keep 不拆配对；shadowed 清理覆盖被移除 call（机制沿用）。
-- 原「按消息数 run 末兜底压缩」已删除（被发送前 token 预算取代）。chat 默认 contextWindowTokens 64k / keep 8。
+- 原「按消息数 run 末兜底压缩」已删除（被发送前 token 预算取代）。产品默认见下「活锁改判」节（2026-09-15 起：窗口 1M / 保留 40 条）。
 
 ## 演进（token 自校准估算，commit 见 TODO）
 
@@ -118,10 +118,38 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 而那条路的熔断原为 **fail-loud throw**（`steps/overflow.ts`，见下「关联决策」；2026-09-14 已改判优雅停）——
 即：本该「每 ~15 轮主动折叠一次」的自愈，变成了「撞墙后才抢救，抢救失败即抛错」。
 
-**决策**：新增**单一常量** `SESSION_COMPACT_BUDGET = { contextWindowTokens: 64_000, keepMessages: 8 }`
-（`session/context-budget.ts`），五入口共用；CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法，
-避免再出现「各写一份 → 漏一处」）。**库入口不设默认**（`RunInput.compact` 缺省仍为「不压缩」）——
-嵌入方自决，与 budget 的分层理由一致。
+**决策**：新增**单一常量** `SESSION_COMPACT_BUDGET`（`session/context-budget.ts`），五入口共用；
+CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法，避免再出现「各写一份 → 漏一处」）。
+**库入口不设默认**（`RunInput.compact` 缺省仍为「不压缩」）——嵌入方自决，与 budget 的分层理由一致。
+
+### 活锁改判：窗口 64k → 1M、保留 8 → 40 条，并开 env 旋钮（2026-09-15 真跑事故）
+
+**事故**：daluo 自审跑（读本仓源码 → 写一份长文档，只读快照，同任务书）**200 轮跑满预算、22 分钟、
+`write_file/edit/multiedit` 调用 0 次**，交付物一个字节没动。日志实测：
+- `compaction/summary` **215 次**（第 8 轮就开始，中位**每轮 1 次**，103/200 轮发生，单轮最多 3 次）；
+- `read_file` **158 次 / 仅 15 个不同文件** ⇒ **91% 是重复读**（`check-docs-site.ts` 27×、任务书 25×）；
+- **200 轮里 assistant 文本全为空**（纯 tool-call 循环）；
+- 它自己的 todo 一直停在「深读源码面」`in_progress`，「重写 style.css / index.html」始终 `pending`
+  ⇒ **不是不想写，是永远攒不齐写所需的材料**。
+
+**根因**：触发阈值 = `窗口 − 预留 20k − buffer 13k`。旧默认 64k ⇒ **阈值只有 31k tokens**，
+而本任务工作集（任务书 + 标准 + 若干 400–900 行源码 + 大工具输出）一开始就超过它 ⇒
+**每轮都压缩**；规则摘要又有损 + `keepMessages: 8` ⇒ 上一轮读进来的东西下一轮就没了（连任务书都被压掉）
+⇒ 再读一遍 ⇒ 又超阈值。这是**活锁**，不是停顿。
+
+**取值依据（区分实测与确认）**：
+- **实测下界**：向该 hub 发 **480,030 prompt tokens** 的请求被**正常接受**（`usage.prompt_tokens` 如实回报，未报错、未截断）⇒ 旧默认至少小 7.5 倍。
+- **窗口 1M**：**用户确认**（模型 `deepseek-v4-flash-ga-260731`）。两条廉价探针都量不出上限：该 hub **不校验 `max_tokens`**（传 `99999999` 照常回答）、`/models/<id>` 不返回 context 字段；要触顶必须真发 ~1M tokens，代价不值。故此项标注为**用户确认**，非实测。
+- 自洽性：`1M − 20k − 13k = 967k` 阈值，加 20k 输出仍 < 1M。
+- 保留条数 8 → 40：8 条时模型连任务书都保不住（事故里任务书被重读 21–25 次）。
+
+**env 旋钮**（换模型/换任务时用，非法值 fail loud，与 `sessionBudgetFromEnv` 同口径）：
+`DALUO_SESSION_CONTEXT_TOKENS`（正整数 token）、`DALUO_SESSION_KEEP_MESSAGES`（≥3 的整数）。
+**为什么必须开旋钮**：这次事故暴露的不是「64k 这个数错了」，而是**没有任何手段按模型/任务调整**——
+`run.sh` 无从覆盖，只能改代码。超窗仍由溢出恢复路径兜（400 → compact → 重发，熔断已优雅停）。
+
+**Testing 判据**：`context-budget.test.ts` +4（★回归：45k 历史在旧默认 31k 阈值下必压、新默认下不压 /
+★默认值 1M·40 / env 覆盖 / ★env 非法 fail loud）。详见 TODO。
 
 **关联决策（2026-09-14 改判：throw → 优雅停）**：`steps/overflow.ts` 的「经 N 次压缩仍超限」原为
 **fail-loud throw**，注释理由是*end 会让 run 无回复静默成功，CLI 拿不到真相*。该理由**已被覆盖**——
