@@ -338,13 +338,24 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 **4) 进度转发**：子代理与验证者的嵌套运行此前**不转发** `onToolCall`/`onToolResult`（peer 转发，
 它们没有）——于是验证者跑 16–37 分钟期间父级/CLI 一片空白。现已对齐 peer（两处都转发）。
 
-#### 实现中发现的一个坑（记档）
+#### 实现中撞到的坑 → **已修**（2026-09-15 同日）
 
-`request-step.ts:290-306`：**带工具调用的那一轮，assistant 的文本会被丢弃**（只记 tool-call parts）。
-于是「验证者在带工具调用的一轮里写了 `VERDICT:`」这句话**根本到不了工具**——E2E 里构造不出
-「截断 + 已打 VERDICT」这条路径，它只能由工具**桩**用例覆盖（`verify-tool.test.ts` 的截断降级用例）。
-对验证者的现实含义：**结论必须在最后一轮单独给出**（brief 已经这么要求），否则可能被静默丢弃。
-→ 待定项：是否让 loop 也记录那部分文本（会改 `message/assistant` 的既有形态，影响面较大，先记不动）。
+**坑**：`request-step` 在「带工具调用的一轮」只记 tool-call 块，**同一轮的 assistant 文本被丢弃**。
+对验证者是直接伤害：它若把 `VERDICT:` 写在还要继续调工具的那一轮，这句话**到不了 verify_work**
+（完成门判 inconclusive，而模型以为自己已给结论）；对重放也是损失（看不到模型当时的判断）。
+
+**修法**（用户裁定「没有需要兼容的才对」——不留双路）：那一轮的 `content` 记为
+`[text 块（若有）, ...tool-call 块]`。**事件契约没变**（`content` 一直是 `ContentPart[]`），
+下游也早就准备好了（`to-llm.ts` 一直是 `content: text || null` + `tool_calls`）。
+
+**「provider 兼容未知」已核实**（这是当时唯一的顾虑）：真冒烟打 hub（`npm run test:smoke`
+的 `llm.smoke.test.ts` 新用例）——「content 非空 + tool_calls」的 assistant 轮**被接受**（HTTP 200，1.0s）。
+此前这种形状从未发给过 provider（文本一直没记 → content 恒 `null`），所以必须实测而非推断。
+
+**测试**：`assistant-text-with-toolcalls.test.ts` 三例——同轮文本+工具都落盘（顺序文本在前）、
+无文本时不塞空 text 块（形状不变）、以及**原先到不了的那条路径**现在是 E2E 可覆盖的
+（验证者中间轮写 VERDICT → 截断 → 工具如实标注「它被截断前写的是 verified」）。
+变异记录：把那一轮退回「只记 tool-call」→ 2 例转红 `exit=1`，还原 `exit=0`。
 
 #### 变异记录（规则必红，含退出码）
 
@@ -355,6 +366,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 | runner 忽略 `input.verifyBudget`（退回子代理缺省） | `verify-budget-e2e.test.ts` 转红，`exit=1`；还原后 `exit=0` |
 | 关掉**去重/复用**（`key` 恒为 undefined） | 3 例转红（工具 2 + E2E 1），`exit=1`；还原后 `exit=0` |
 | 去掉**验证者进度转发** | E2E 转发用例转红，`exit=1`；还原后 `exit=0` |
+| 退回「带工具调用的一轮只记 tool-call」（丢文本） | `assistant-text-with-toolcalls.test.ts` 2 例转红，`exit=1`；还原后 `exit=0` |
 
 #### Testing 判据
 
