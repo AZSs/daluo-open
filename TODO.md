@@ -69,8 +69,10 @@
     与完成门同一判据）；只缓存 verified；拿不到指纹只去重不复用
   - 变异记录 5 条（闸子串 / 截断降级 / verifyBudget 接线 / 去重 / 进度转发）都在 `spec/a2-plan-goal.md` A2b-6，
     每条含退出码；真跑判据（**尚未取到**）：一次真跑里截断的验证必须不被当通过；同主体同主张不得触发两次真验证
-- [ ] **待定**：`request-step` 在「带工具调用的一轮」丢弃 assistant 文本（`VERDICT:` 若写在那轮就到不了工具）
-  —— 改它会动 `message/assistant` 的既有形态（多处测试断言 + provider 兼容未知），先记不动
+- [x] **`request-step` 不再丢弃「工具调用轮」的 assistant 文本**（2026-09-15，用户裁定「没有需要兼容的才对」）
+  —— 那一轮记 `[text（若有）, ...tool-call]`（契约没变，`content` 一直是 `ContentPart[]`）；
+  `VERDICT:` 写在那轮现在能被 `verify_work` 看见（原先到不了工具）；「content 非空 + tool_calls」
+  这一形状**已在真 hub 实测被接受**（`llm.smoke.test.ts` 新用例 HTTP 200）；变异：退回丢文本 → 2 例红
 - [ ] **发布**（阻塞在用户决定，2026-09-15「先不急」）：私有仓库 + 免费 plan 不支持 Pages；
   三条路线（转公开 / 付费 plan / 外部托管）已记在 `pages.yml`。**注意：git 历史里仍有密钥片段**
 - 观察（供后续调参）：总览那一次运行 **15 分钟 / 99 条助手消息 / 198 个工具结果 / prompt 300 万 token（命中缓存 211 万）/ 47 次 compaction** ——长任务上压缩被反复触发，值得查上下文预算与压缩阈值是否偏紧。（已按 `spec/compaction.md` 演进节改为「窗口由客户声明」并收敛，本次编排 run 压缩 0 次）
