@@ -4,484 +4,1582 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>大罗（daluo）源码解读 · 总览</title>
-<meta name="description" content="大罗（daluo）自研 agent 产品的源码解读站总览页：三原则、分层架构、一次会话的数据流、模块地图与关键设计决策索引。">
+<meta name="description" content="大罗（daluo）自研 agent 的源码解读总览：追加即真相的事件日志、纯函数投影、声明式 step 主循环、完成度契约与护栏，含真实代码引用、踩坑清单与 14 条关键设计决策。">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 
 <nav class="site-nav" aria-label="站内导航">
   <span class="brand">大罗 · 源码解读</span>
-  <a href="#position">定位</a>
-  <a href="#layers">分层架构</a>
-  <a href="#flow">会话数据流</a>
-  <a href="#modules">模块地图</a>
-  <a href="#decisions">设计决策</a>
+  <a href="index.html" aria-current="page">总览</a>
+  <a href="#loop">主循环</a>
+  <a href="#guard">护栏</a>
+  <a href="#traps">坑</a>
+  <a href="#decisions">决策</a>
   <a href="#chapters">章节</a>
 </nav>
 
+<div class="layout">
+
+<aside class="toc">
+  <h2>本页目录</h2>
+  <ol>
+    <li><span class="muted">第一部分 · 地图</span></li>
+    <li><a href="#read">§1 怎么读这一站</a></li>
+    <li><a href="#glance">§2 能力与机制速览</a></li>
+    <li><a href="#layers">§3 分层依赖</a></li>
+    <li><a href="#flow">§4 一次会话的数据流</a></li>
+    <li><a href="#modules">§5 模块地图</a></li>
+    <li><span class="muted">第二部分 · 四个机制</span></li>
+    <li><a href="#truth">§6 追加即真相</a></li>
+    <li><a href="#fold">§7 投影是读法，不是真相</a></li>
+    <li><a href="#loop">§8 主循环是声明式编排</a></li>
+    <li><a href="#guard">§9 完成度契约与护栏</a></li>
+    <li><span class="muted">第三部分 · 取舍</span></li>
+    <li><a href="#traps">§10 反直觉与易踩坑清单</a></li>
+    <li><a href="#decisions">§11 关键设计决策索引</a></li>
+    <li><a href="#patterns">§12 可迁移的设计模式</a></li>
+    <li><a href="#chapters">§13 章节导航</a></li>
+  </ol>
+</aside>
+
 <main>
 
-  <h1>大罗（daluo）源码解读</h1>
+  <h1>00 — 大罗源码解读：事件为真相、步骤为分支、护栏为底线</h1>
+
   <p class="lede">
-    大罗是重做 sirius 的<strong>自研 agent 产品</strong>：核心先行（event-sourced + 决策点 + 声明式编排），
-    再长成完整产品。这个站按「先看懂骨骼、再看懂肌肉」的顺序读源码——
-    总览页给出骨架与索引，五个章节逐层下钻。
+    大罗（daluo）是重做 sirius 的自研 agent 产品。它的骨架只有三根：<strong>会话真相是一份 append-only 事件日志</strong>、
+    <strong>主循环是声明式 step 调度</strong>、<strong>决策点全部经一个 DI 的 <code>ctx</code> 派发</strong>。
+    本页不是章节索引——读完之后你应该能回答「这套 agent 的几个关键机制在什么条件下会怎样、为什么不写成另一种」。
+    每个机制都按<strong>不变量 / 判定条件（真实代码）/ 失败模式 / 为什么不是另一种写法</strong>写。
   </p>
 
-  <section id="position">
-    <h2>定位与三原则</h2>
-    <p>
-      产品名<strong>大罗</strong>，CLI / 包名 <code>daluo</code>，包作用域 <code>@daluo/*</code>。
-      仓库是 monorepo：<code>packages/{cordis,cosmokit,core,cli,server}</code>——
-      其中 <code>@daluo/cordis</code> 是从 <code>@deepseek-ai/cordis@4.0.2</code> fork 来的唯一 DI 基座。
-      三条<strong>不可变约束</strong>贯穿全部代码，本站每一章的动机都能回溯到它们：
-    </p>
-    <ul class="plain">
-      <li><strong>① 会话真相 = 事件日志</strong>：一切状态从 append-only 事件日志重放（fold）得到，禁止日志之外另存「真相快照」。</li>
-      <li><strong>② 决策点可插拔</strong>：工具执行前、请求前、错误处理等每个决策点留拦截口，经 <code>@daluo/cordis</code> 的 <code>ctx</code> 派发。</li>
-      <li><strong>③ 执行用声明式编排</strong>：主循环是 <code>steps[]</code> 步进调度器，分支是 Step 不是 <code>if</code>。</li>
-    </ul>
-    <p class="muted">
-      三原则之外全是可替换实现：DI、provider、TUI、持久化后端都不构成约束。
-      「进程内运行态」（后台任务 registry、传输会话）不满足「能从日志重放重建」，故豁免进日志。
-    </p>
-  </section>
+  <p class="part">第一部分 · 地图</p>
 
-  <section id="layers">
-    <h2>分层架构</h2>
-    <p>
-      依赖方向单一：产品层 → 装配层 → 核心运行时 → 真相层；能力面（LLM / 记忆 / 技能 / 检索 / MCP / LSP / 网络）
-      从核心运行时向外挂载，而非反过来被核心 import。横切的是 <code>hooks/</code>——它不持有状态，只提供决策点。
-    </p>
-    <figure class="wide">
-      <svg viewBox="0 0 840 400" role="img" aria-labelledby="svg-layers-title">
-        <title id="svg-layers-title">大罗的分层架构：产品层、装配层、核心运行时、真相层，以及向外挂载的能力面</title>
+  <h2 id="read">§1 怎么读这一站</h2>
 
-        <!-- 产品层 -->
-        <rect class="svg-band" x="20" y="16" width="800" height="62" rx="8"></rect>
-        <text class="svg-layer" x="36" y="40">产品层</text>
-        <rect class="svg-box" x="120" y="26" width="200" height="42" rx="6"></rect>
-        <text class="svg-title" x="132" y="44">packages/cli</text>
-        <text class="svg-sub svg-mono" x="132" y="60">run.ts · chat.ts · tui/</text>
-        <rect class="svg-box" x="336" y="26" width="200" height="42" rx="6"></rect>
-        <text class="svg-title" x="348" y="44">packages/server</text>
-        <text class="svg-sub svg-mono" x="348" y="60">server.ts:123</text>
-        <rect class="svg-box" x="552" y="26" width="250" height="42" rx="6"></rect>
-        <text class="svg-title" x="564" y="44">cordis / cosmokit</text>
-        <text class="svg-sub svg-mono" x="564" y="60">唯一 DI 基座（fork）</text>
+  <p>
+    本页是<strong>地图</strong>：给出全貌、机制骨架、引用锚点与取舍索引，所有引用都能回源码核对。
+    五张章节页是<strong>深潜</strong>：把某一个面读到能动手改的程度。地图先读，深潜按需跳。
+    每节末尾有「延伸」块——指向相关章节页（未产出的标注「编写中」）与相关 spec 文件。
+  </p>
 
-        <!-- 装配层 -->
-        <rect class="svg-band" x="20" y="94" width="800" height="62" rx="8"></rect>
-        <text class="svg-layer" x="36" y="118">装配层</text>
-        <rect class="svg-box" x="120" y="104" width="240" height="42" rx="6"></rect>
-        <text class="svg-title" x="132" y="122">agent/assembly.ts</text>
-        <text class="svg-sub svg-mono" x="132" y="138">assembleTools():49</text>
-        <rect class="svg-box" x="376" y="104" width="240" height="42" rx="6"></rect>
-        <text class="svg-title" x="388" y="122">cli-shared.ts</text>
-        <text class="svg-sub svg-mono" x="388" y="138">setupSession():157</text>
-        <text class="svg-note" x="632" y="130">按 env 决定挂什么能力</text>
-
-        <!-- 核心运行时 -->
-        <rect class="svg-band" x="20" y="172" width="800" height="118" rx="8"></rect>
-        <text class="svg-layer" x="36" y="196">核心运行时</text>
-        <rect class="svg-box" x="120" y="182" width="180" height="42" rx="6"></rect>
-        <text class="svg-title" x="132" y="200">AgentRunner</text>
-        <text class="svg-sub svg-mono" x="132" y="216">runner.ts:296</text>
-        <rect class="svg-box" x="312" y="182" width="256" height="42" rx="6"></rect>
-        <text class="svg-title" x="324" y="200">Scheduler（steps[] 游标）</text>
-        <text class="svg-sub svg-mono" x="324" y="216">scheduler.ts:149</text>
-        <rect class="svg-box" x="580" y="182" width="222" height="42" rx="6"></rect>
-        <text class="svg-title" x="592" y="200">ToolRegistry</text>
-        <text class="svg-sub svg-mono" x="592" y="216">tool-registry.ts:16</text>
-        <rect class="svg-box" x="120" y="234" width="256" height="42" rx="6"></rect>
-        <text class="svg-title" x="132" y="252">request-step / tool-dispatch</text>
-        <text class="svg-sub svg-mono" x="132" y="268">request-step.ts:42</text>
-        <rect class="svg-box" x="388" y="234" width="240" height="42" rx="6"></rect>
-        <text class="svg-title" x="400" y="252">hooks/decision-points</text>
-        <text class="svg-sub svg-mono" x="400" y="268">五个 waterfall 派发器</text>
-        <text class="svg-note" x="640" y="256">横切：不持状态</text>
-
-        <!-- 真相层 -->
-        <rect class="svg-band" x="20" y="300" width="800" height="84" rx="8"></rect>
-        <text class="svg-layer" x="36" y="324">真相层</text>
-        <rect class="svg-truth" x="120" y="310" width="230" height="62" rx="6"></rect>
-        <text class="svg-title" x="132" y="330">EventLog（append-only）</text>
-        <text class="svg-sub svg-mono" x="132" y="346">event-log.ts:15</text>
-        <text class="svg-sub svg-mono" x="132" y="362">storage/jsonl.ts:13</text>
-        <rect class="svg-box" x="366" y="310" width="200" height="62" rx="6"></rect>
-        <text class="svg-title" x="378" y="330">fold / foldSession</text>
-        <text class="svg-sub svg-mono" x="378" y="346">fold.ts:151 · :350</text>
-        <text class="svg-sub svg-mono" x="378" y="362">唯一读法</text>
-        <rect class="svg-box" x="582" y="310" width="220" height="62" rx="6"></rect>
-        <text class="svg-title" x="594" y="330">能力面（向外挂载）</text>
-        <text class="svg-sub svg-mono" x="594" y="346">llm · memory · skill</text>
-        <text class="svg-sub svg-mono" x="594" y="362">search · mcp · lsp · net</text>
-
-        <path class="arrow" d="M420 78 L420 94"></path>
-        <path class="arrow-head" d="M420 100 L415 90 L425 90 Z"></path>
-        <path class="arrow" d="M420 156 L420 172"></path>
-        <path class="arrow-head" d="M420 178 L415 168 L425 168 Z"></path>
-        <path class="arrow" d="M420 290 L420 300"></path>
-        <path class="arrow-head" d="M420 306 L415 296 L425 296 Z"></path>
-      </svg>
-      <figcaption>
-        分层依赖：产品层只依赖装配层，装配层决定挂哪些能力，核心运行时（Runner + Scheduler + 工具分发）
-        把一切状态变化写成事件，真相层只有一份 append-only 日志。
-        <code>hooks/decision-points.ts:80-100</code> 的五个派发器横切运行时，是原则 ② 的落点。
-      </figcaption>
-    </figure>
-  </section>
-
-  <section id="flow">
-    <h2>一次会话的数据流</h2>
-    <p>
-      关键性质：<strong>事件先追加，投影后推导</strong>（禁止 result-sourced）。模型看到的上下文不是内存里的对象，
-      而是 <code>foldSession</code> 从日志重放出来的读态；工具结果也是先落 <code>tool/result</code> 事件，再进入下一轮。
-      游标由 step 的 <code>outcome.next</code> 驱动，不由数组顺序决定。
-    </p>
-    <figure class="wide">
-      <svg viewBox="0 0 840 330" role="img" aria-labelledby="svg-flow-title">
-        <title id="svg-flow-title">一次会话的数据流：从用户输入到事件落盘、请求、工具分发、护栏 step，再到 fold 读态</title>
-
-        <rect class="svg-box" x="16" y="30" width="128" height="54" rx="6"></rect>
-        <text class="svg-title" x="28" y="52">用户输入</text>
-        <text class="svg-sub svg-mono" x="28" y="70">message/user</text>
-
-        <rect class="svg-truth" x="176" y="30" width="140" height="54" rx="6"></rect>
-        <text class="svg-title" x="188" y="52">EventLog.append</text>
-        <text class="svg-sub svg-mono" x="188" y="70">事件先落盘</text>
-
-        <rect class="svg-box" x="348" y="30" width="152" height="54" rx="6"></rect>
-        <text class="svg-title" x="360" y="52">request step</text>
-        <text class="svg-sub svg-mono" x="360" y="70">request-step.ts:42</text>
-
-        <rect class="svg-box" x="532" y="30" width="140" height="54" rx="6"></rect>
-        <text class="svg-title" x="544" y="52">LlmClient</text>
-        <text class="svg-sub svg-mono" x="544" y="70">client.ts:160</text>
-
-        <rect class="svg-box" x="704" y="30" width="120" height="54" rx="6"></rect>
-        <text class="svg-title" x="716" y="52">流式增量</text>
-        <text class="svg-sub svg-mono" x="716" y="70">assistant/delta</text>
-
-        <rect class="svg-box" x="16" y="126" width="176" height="62" rx="6"></rect>
-        <text class="svg-title" x="28" y="148">决策点（三连）</text>
-        <text class="svg-sub svg-mono" x="28" y="166">preExecute → execute</text>
-        <text class="svg-sub svg-mono" x="28" y="182">→ postExecute</text>
-
-        <rect class="svg-box" x="216" y="126" width="176" height="62" rx="6"></rect>
-        <text class="svg-title" x="228" y="148">tool-dispatch</text>
-        <text class="svg-sub svg-mono" x="228" y="166">executeCall():160</text>
-        <text class="svg-sub svg-mono" x="228" y="182">execute / error 派发</text>
-
-        <rect class="svg-truth" x="416" y="126" width="152" height="62" rx="6"></rect>
-        <text class="svg-title" x="428" y="148">tool/result</text>
-        <text class="svg-sub svg-mono" x="428" y="166">先追加事件</text>
-        <text class="svg-sub svg-mono" x="428" y="182">再供下一轮</text>
-
-        <rect class="svg-band" x="592" y="120" width="232" height="74" rx="6"></rect>
-        <text class="svg-title" x="604" y="140">护栏 steps（8 个）</text>
-        <text class="svg-sub svg-mono" x="604" y="158">budget / repeat / denial</text>
-        <text class="svg-sub svg-mono" x="604" y="174">plan / text-loop / overflow</text>
-        <text class="svg-sub svg-mono" x="604" y="188">completion-guard</text>
-
-        <rect class="svg-box" x="216" y="238" width="352" height="62" rx="6"></rect>
-        <text class="svg-title" x="228" y="260">foldSession：事件 → 读态</text>
-        <text class="svg-sub svg-mono" x="228" y="278">fold.ts:350 · 唯一读法，禁止另存快照</text>
-
-        <text class="svg-note" x="600" y="264">下一步：回到 request 或 end</text>
-
-        <path class="arrow" d="M144 57 L176 57"></path>
-        <path class="arrow-head" d="M176 57 L166 52 L166 62 Z"></path>
-        <path class="arrow" d="M316 57 L348 57"></path>
-        <path class="arrow-head" d="M348 57 L338 52 L338 62 Z"></path>
-        <path class="arrow" d="M500 57 L532 57"></path>
-        <path class="arrow-head" d="M532 57 L522 52 L522 62 Z"></path>
-        <path class="arrow" d="M672 57 L704 57"></path>
-        <path class="arrow-head" d="M704 57 L694 52 L694 62 Z"></path>
-        <path class="arrow" d="M192 157 L216 157"></path>
-        <path class="arrow-head" d="M216 157 L206 152 L206 162 Z"></path>
-        <path class="arrow" d="M392 157 L416 157"></path>
-        <path class="arrow-head" d="M416 157 L406 152 L406 162 Z"></path>
-        <path class="arrow" d="M568 157 L592 157"></path>
-        <path class="arrow-head" d="M592 157 L582 152 L582 162 Z"></path>
-        <path class="arrow" d="M392 216 L392 238"></path>
-        <path class="arrow-head" d="M392 244 L387 234 L397 234 Z"></path>
-      </svg>
-      <figcaption>
-        事件先落盘、投影后推导：<code>message/user</code> 与 <code>assistant/delta</code>
-        （<code>session/event/schema.ts:77</code>）等都是先 append、再 fold。工具执行穿三道决策点
-        （<code>decision-points.ts:85/90/95</code>），结果落 <code>tool/result</code> 事件；
-        随后由护栏 steps 判断是回到 <code>request</code> 还是 <code>end</code>。
-      </figcaption>
-    </figure>
-  </section>
-
-  <section id="modules">
-    <h2>模块地图</h2>
-    <p>
-      核心代码全部在 <code>packages/core/src</code> 下，12 个一级目录。下表是「目录 → 职责 → 入口符号」，
-      锚点均为仓库内真实位置。
-    </p>
-    <figure class="wide">
-      <svg viewBox="0 0 840 360" role="img" aria-labelledby="svg-modules-title">
-        <title id="svg-modules-title">packages/core/src 的模块地图与依赖方向：session 是真相，agent 是运行时，其余是能力面，hooks 横切</title>
-
-        <ellipse class="svg-truth" cx="420" cy="176" rx="132" ry="52"></ellipse>
-        <text class="svg-title" x="420" y="164" text-anchor="middle">session/</text>
-        <text class="svg-sub svg-mono" x="420" y="182" text-anchor="middle">事件真相 + fold 读态</text>
-        <text class="svg-sub svg-mono" x="420" y="198" text-anchor="middle">scheduler/ 也在此</text>
-
-        <rect class="svg-box" x="150" y="24" width="180" height="52" rx="6"></rect>
-        <text class="svg-title" x="162" y="44">agent/</text>
-        <text class="svg-sub svg-mono" x="162" y="62">runner · step · tools</text>
-
-        <rect class="svg-box" x="510" y="24" width="180" height="52" rx="6"></rect>
-        <text class="svg-title" x="522" y="44">llm/</text>
-        <text class="svg-sub svg-mono" x="522" y="62">自研 transport</text>
-
-        <rect class="svg-box" x="30" y="150" width="170" height="52" rx="6"></rect>
-        <text class="svg-title" x="42" y="170">hooks/</text>
-        <text class="svg-sub svg-mono" x="42" y="188">5 个决策点</text>
-
-        <rect class="svg-box" x="640" y="150" width="170" height="52" rx="6"></rect>
-        <text class="svg-title" x="652" y="170">memory/ · skill/</text>
-        <text class="svg-sub svg-mono" x="652" y="188">记忆 · 技能注册</text>
-
-        <rect class="svg-box" x="150" y="280" width="170" height="52" rx="6"></rect>
-        <text class="svg-title" x="162" y="300">search/</text>
-        <text class="svg-sub svg-mono" x="162" y="318">可丢弃派生索引</text>
-
-        <rect class="svg-box" x="520" y="280" width="170" height="52" rx="6"></rect>
-        <text class="svg-title" x="532" y="300">mcp/ · lsp/</text>
-        <text class="svg-sub svg-mono" x="532" y="318">外部能力两端</text>
-
-        <text class="svg-note" x="420" y="300" text-anchor="middle">net/ 提供 SSRF 与 fetch 边界</text>
-        <text class="svg-note" x="420" y="344" text-anchor="middle">index.ts 是策展入口（in → internal.ts 无兼容承诺）</text>
-
-        <path class="arrow" d="M330 50 L372 50 L372 124"></path>
-        <path class="arrow-head" d="M372 130 L367 120 L377 120 Z"></path>
-        <path class="arrow" d="M510 50 L470 50 L470 124"></path>
-        <path class="arrow-head" d="M470 130 L465 120 L475 120 Z"></path>
-        <path class="arrow" d="M200 176 L288 176"></path>
-        <path class="arrow-head" d="M288 176 L278 171 L278 181 Z"></path>
-        <path class="arrow" d="M552 176 L640 176"></path>
-        <path class="arrow-head" d="M640 176 L630 171 L630 181 Z"></path>
-        <path class="arrow" d="M250 280 L370 214"></path>
-        <path class="arrow-head" d="M375 210 L365 212 L370 221 Z"></path>
-        <path class="arrow" d="M590 280 L470 214"></path>
-        <path class="arrow-head" d="M465 210 L470 221 L475 212 Z"></path>
-      </svg>
-      <figcaption>
-        依赖方向单向收敛到 <code>session/</code>（真相）与 <code>agent/</code>（运行时）；
-        <code>hooks/</code> 横切而不持状态。注意 <code>session/scheduler/</code> 与
-        <code>agent/</code> 的分工：调度器只认 <code>Step</code> 接口，具体 step 由
-        <code>agent/runner.ts:617</code> 装配。
-      </figcaption>
-    </figure>
-
-    <table class="wide">
-      <caption>packages/core/src 一级目录（职责 / 入口符号 / 位置）</caption>
+  <div class="table-wrap">
+    <table>
+      <caption>阅读路径：按目的选入口</caption>
       <thead>
-        <tr><th>目录</th><th>职责</th><th>入口符号与位置</th></tr>
+        <tr><th>你的目的</th><th>读哪几节</th><th>预期收获</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>30 秒建立全貌</td>
+          <td><a href="#glance">§2 能力与机制速览</a></td>
+          <td>知道有哪几套机制、各自解决什么问题、代码在哪</td>
+        </tr>
+        <tr>
+          <td>搞清「为什么事件日志是唯一真相」</td>
+          <td><a href="#truth">§6</a> → <a href="#fold">§7</a></td>
+          <td>能说出 append 的三道校验、torn tail 的容忍边界、投影为何是唯一读法</td>
+        </tr>
+        <tr>
+          <td>搞清主循环与它的护栏</td>
+          <td><a href="#loop">§8</a> → <a href="#guard">§9</a></td>
+          <td>能说出主链 11 个 step 各自的去向、以及每道闸的阈值数字</td>
+        </tr>
+        <tr>
+          <td>抄工程取舍 / 提前避坑</td>
+          <td><a href="#traps">§10</a> → <a href="#decisions">§11</a> → <a href="#patterns">§12</a></td>
+          <td>9 条真实踩过的坑、14 条决策卡、5 条可迁移模式</td>
+        </tr>
+        <tr>
+          <td>只想找某个目录在干什么</td>
+          <td><a href="#modules">§5 模块地图</a></td>
+          <td>目录 → 职责 → 入口符号 → 最容易误解的点</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 与 <code>spec/xxx.md</code> 都是<strong>仓库相对路径</strong>。
+      站点只发布 <code>docs/</code> 一个目录，所以 spec 与源码路径只写作代码字体、不做超链接——写成相对链接在部署后会全部变成死链。
+      行号由 <code>scripts/check-docs-site.ts</code> 逐条校验真实性：文件不存在、或行号超出文件长度，闸即报红。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      参考件 <code>https://openedclaude.github.io/claude-reviews-claude/zh-CN/overview</code> <strong>本轮未能打开</strong>：
+      本机 DNS 解析被禁（<code>curl: (6) Could not resolve host</code>）。其结构与「两处不照抄」的结论来自仓库内既有实读记档
+      <code>spec/claude-reviews-claude.md</code>（17 章逐条核对表），不是本轮直读原文。
+    </p>
+  </div>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a><span class="upcoming">编写中</span>——对上游 claudecode 的逐条差异在那章展开。</li>
+    <li>spec：<code>spec/claude-reviews-claude.md</code>（参照实读记档，含「不把门控当默认」这条教训）。</li>
+  </ul>
+
+  <h2 id="glance">§2 能力与机制速览</h2>
+
+  <p>
+    一张表建立全貌。列里的「关键代码位置」都是真实入口符号所在行（闸会逐条校验引用真实性）。
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>机制 / 解决什么问题 / 关键代码位置</caption>
+      <thead>
+        <tr><th>机制</th><th>解决什么问题</th><th>关键代码位置</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>事件日志（append-only JSONL）</td>
+          <td>一切状态的唯一来源；崩溃可恢复、可跨进程续跑</td>
+          <td><code>session/event-log.ts:15</code>、<code>session/storage/jsonl.ts:13</code></td>
+        </tr>
+        <tr>
+          <td>投影 fold</td>
+          <td>从日志推导读态，不另存「真相快照」</td>
+          <td><code>session/fold.ts:151</code>、<code>session/fold.ts:350</code></td>
+        </tr>
+        <tr>
+          <td>声明式编排</td>
+          <td>主循环零业务分支；每道护栏可独立测试、独立装配</td>
+          <td><code>session/scheduler/scheduler.ts:149</code>、<code>session/scheduler/steps/</code></td>
+        </tr>
+        <tr>
+          <td>决策点（waterfall）</td>
+          <td>插件在请求前、工具执行三连、错误处理处拦截</td>
+          <td><code>hooks/decision-points.ts:80</code>–<code>:100</code></td>
+        </tr>
+        <tr>
+          <td>工具注册表 + 分发</td>
+          <td>统一 schema 与只读元数据；有界并发执行、保序落盘</td>
+          <td><code>agent/tool-registry.ts:16</code>、<code>agent/tool-dispatch.ts:263</code></td>
+        </tr>
+        <tr>
+          <td>权限策略</td>
+          <td>档位 + 规则 DSL；缺交互通道时 fail-safe deny</td>
+          <td><code>agent/policy.ts:14</code>、<code>agent/policy.ts:150</code></td>
+        </tr>
+        <tr>
+          <td>预算与压缩</td>
+          <td>轮次 / token / 时长上限；超窗自动压缩后重发</td>
+          <td><code>agent/budget.ts:91</code>、<code>session/compaction.ts:54</code></td>
+        </tr>
+        <tr>
+          <td>完成度契约</td>
+          <td>没表态、没验证、缺独立验证就不许结束</td>
+          <td><code>session/scheduler/steps/completion-guard.ts:454</code></td>
+        </tr>
+        <tr>
+          <td>团队 / 议会 / 工作流</td>
+          <td>对等协作、结构化裁决、声明式 DAG（默认关闭）</td>
+          <td><code>agent/team/service.ts:375</code>、<code>agent/council/plan.ts:135</code></td>
+        </tr>
+        <tr>
+          <td>MCP / LSP / 网络边界</td>
+          <td>对外暴露与接入两端；抓取前过 SSRF 闸</td>
+          <td><code>mcp/server.ts:26</code>、<code>lsp/manager.ts:169</code>、<code>net/ssrf.ts:96</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/tech-stack.md</code>、<code>spec/roadmap.md</code>（能力面与阶段划分）。</li>
+  </ul>
+
+  <h2 id="layers">§3 分层依赖</h2>
+
+  <p>
+    依赖方向单一：产品层 → 装配层 → 核心运行时 → 真相层。能力面（LLM / 记忆 / 技能 / 检索 / MCP / LSP / 网络）
+    从核心运行时<strong>向外挂载</strong>，而不是反过来被核心 import 进去。横切的是 <code>hooks/</code>——它不持有状态，只提供决策点。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 430" role="img" aria-labelledby="fig-layers-t">
+      <title id="fig-layers-t">大罗的分层依赖：产品层、装配层、核心运行时、真相层，以及从核心向外挂载的能力面</title>
+
+      <rect class="svg-band" x="16" y="14" width="808" height="66" rx="10"></rect>
+      <text class="svg-layer" x="32" y="40">产品层</text>
+      <rect class="svg-box" x="110" y="24" width="210" height="44" rx="8"></rect>
+      <text class="svg-title" x="122" y="42">packages/cli</text>
+      <text class="svg-sub svg-mono" x="122" y="58">run.ts · tui/</text>
+      <rect class="svg-box" x="336" y="24" width="190" height="44" rx="8"></rect>
+      <text class="svg-title" x="348" y="42">packages/server</text>
+      <text class="svg-sub svg-mono" x="348" y="58">server.ts:123</text>
+      <rect class="svg-box" x="542" y="24" width="266" height="44" rx="8"></rect>
+      <text class="svg-title" x="554" y="42">cordis + cosmokit</text>
+      <text class="svg-sub svg-mono" x="554" y="58">唯一 DI 基座（fork）</text>
+
+      <rect class="svg-band" x="16" y="94" width="808" height="66" rx="10"></rect>
+      <text class="svg-layer" x="32" y="120">装配层</text>
+      <rect class="svg-box" x="110" y="104" width="240" height="44" rx="8"></rect>
+      <text class="svg-title" x="122" y="122">agent/assembly.ts</text>
+      <text class="svg-sub svg-mono" x="122" y="138">assembleTools():49</text>
+      <rect class="svg-box" x="366" y="104" width="250" height="44" rx="8"></rect>
+      <text class="svg-title" x="378" y="122">cli-shared.ts</text>
+      <text class="svg-sub svg-mono" x="378" y="138">setupSession():157</text>
+      <text class="svg-note" x="640" y="130">按 env 决定挂什么</text>
+
+      <rect class="svg-band" x="16" y="172" width="808" height="126" rx="10"></rect>
+      <text class="svg-layer" x="32" y="198">核心运行时</text>
+      <rect class="svg-box" x="110" y="182" width="190" height="44" rx="8"></rect>
+      <text class="svg-title" x="122" y="200">AgentRunner</text>
+      <text class="svg-sub svg-mono" x="122" y="216">runner.ts:296</text>
+      <rect class="svg-box" x="312" y="182" width="250" height="44" rx="8"></rect>
+      <text class="svg-title" x="324" y="200">Scheduler（游标）</text>
+      <text class="svg-sub svg-mono" x="324" y="216">scheduler.ts:149</text>
+      <rect class="svg-box" x="574" y="182" width="234" height="44" rx="8"></rect>
+      <text class="svg-title" x="586" y="200">ToolRegistry</text>
+      <text class="svg-sub svg-mono" x="586" y="216">tool-registry.ts:16</text>
+      <rect class="svg-box" x="110" y="234" width="250" height="44" rx="8"></rect>
+      <text class="svg-title" x="122" y="252">request / tool-dispatch</text>
+      <text class="svg-sub svg-mono" x="122" y="268">request-step.ts:42</text>
+      <rect class="svg-box" x="372" y="234" width="250" height="44" rx="8"></rect>
+      <text class="svg-title" x="384" y="252">hooks/decision-points</text>
+      <text class="svg-sub svg-mono" x="384" y="268">5 个 waterfall 派发器</text>
+      <text class="svg-note" x="648" y="258">横切：不持状态</text>
+
+      <rect class="svg-band" x="16" y="314" width="808" height="102" rx="10"></rect>
+      <text class="svg-layer" x="32" y="340">真相层</text>
+      <rect class="svg-truth" x="110" y="324" width="240" height="76" rx="8"></rect>
+      <text class="svg-title" x="122" y="344">EventLog（append-only）</text>
+      <text class="svg-sub svg-mono" x="122" y="362">event-log.ts:15</text>
+      <text class="svg-sub svg-mono" x="122" y="380">storage/jsonl.ts:13</text>
+      <rect class="svg-box" x="366" y="324" width="210" height="76" rx="8"></rect>
+      <text class="svg-title" x="378" y="344">fold / foldSession</text>
+      <text class="svg-sub svg-mono" x="378" y="362">fold.ts:350</text>
+      <text class="svg-sub svg-mono" x="378" y="380">唯一读法</text>
+      <rect class="svg-box" x="604" y="324" width="204" height="76" rx="8"></rect>
+      <text class="svg-title" x="616" y="344">能力面（向外挂载）</text>
+      <text class="svg-sub svg-mono" x="616" y="362">llm · memory · skill</text>
+      <text class="svg-sub svg-mono" x="616" y="380">search · mcp · lsp · net</text>
+
+      <path class="arrow" d="M420 80 L420 94"></path>
+      <path class="arrow-head" d="M420 94 L415 84 L425 84 Z"></path>
+      <path class="arrow" d="M420 160 L420 172"></path>
+      <path class="arrow-head" d="M420 172 L415 162 L425 162 Z"></path>
+      <path class="arrow" d="M420 298 L420 314"></path>
+      <path class="arrow-head" d="M420 314 L415 304 L425 304 Z"></path>
+    </svg>
+    <figcaption>
+      依赖方向自上而下单向收敛：装配层决定挂哪些能力，核心运行时把一切状态变化写成事件，真相层只有一份 append-only 日志。
+      <code>hooks/</code> 横切运行时且不持状态，是原则 ② 的落点（<code>hooks/decision-points.ts:80</code>–<code>:100</code> 五个派发器）。
+    </figcaption>
+  </figure>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层</a><span class="upcoming">编写中</span>（分层底部的两个盒子在那里展开）。</li>
+    <li>spec：<code>spec/engineering-skeleton.md</code>（monorepo 与包边界）、<code>spec/sdk-surface.md</code>（策展入口）。</li>
+  </ul>
+
+  <h2 id="flow">§4 一次会话的数据流</h2>
+
+  <p>
+    关键性质：<strong>事件先追加，投影后推导</strong>。模型看到的上下文不是内存里的对象，而是
+    <code>foldSession</code> 从日志重放出来的读态；工具结果也是先落 <code>tool/result</code> 事件，再进入下一轮。
+    三条出口分别是：回到下一轮 request、被护栏判停、结束整个 run。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 360" role="img" aria-labelledby="fig-flow-t">
+      <title id="fig-flow-t">一次会话的数据流：用户输入、事件落盘、请求、决策点与工具分发、护栏，再到 fold 读态</title>
+
+      <rect class="svg-box" x="16" y="24" width="140" height="56" rx="8"></rect>
+      <text class="svg-title" x="28" y="46">用户输入</text>
+      <text class="svg-sub svg-mono" x="28" y="64">message/user</text>
+
+      <rect class="svg-truth" x="180" y="24" width="160" height="56" rx="8"></rect>
+      <text class="svg-title" x="192" y="46">EventLog.append</text>
+      <text class="svg-sub svg-mono" x="192" y="64">先落盘</text>
+
+      <rect class="svg-box" x="364" y="24" width="150" height="56" rx="8"></rect>
+      <text class="svg-title" x="376" y="46">request step</text>
+      <text class="svg-sub svg-mono" x="376" y="64">request-step.ts:42</text>
+
+      <rect class="svg-box" x="538" y="24" width="140" height="56" rx="8"></rect>
+      <text class="svg-title" x="550" y="46">LlmClient</text>
+      <text class="svg-sub svg-mono" x="550" y="64">client.ts:160</text>
+
+      <rect class="svg-box" x="702" y="24" width="122" height="56" rx="8"></rect>
+      <text class="svg-title" x="714" y="46">流式增量</text>
+      <text class="svg-sub svg-mono" x="714" y="64">assistant/delta</text>
+
+      <rect class="svg-box" x="16" y="120" width="180" height="64" rx="8"></rect>
+      <text class="svg-title" x="28" y="142">决策点（三连）</text>
+      <text class="svg-sub svg-mono" x="28" y="160">preExecute → execute</text>
+      <text class="svg-sub svg-mono" x="28" y="176">→ postExecute</text>
+
+      <rect class="svg-box" x="216" y="120" width="170" height="64" rx="8"></rect>
+      <text class="svg-title" x="228" y="142">tool-dispatch</text>
+      <text class="svg-sub svg-mono" x="228" y="160">executeCall():160</text>
+      <text class="svg-sub svg-mono" x="228" y="176">有界并发 + 保序</text>
+
+      <rect class="svg-truth" x="406" y="120" width="160" height="64" rx="8"></rect>
+      <text class="svg-title" x="418" y="142">tool/result</text>
+      <text class="svg-sub svg-mono" x="418" y="160">先追加事件</text>
+      <text class="svg-sub svg-mono" x="418" y="176">再供下一轮</text>
+
+      <rect class="svg-band" x="592" y="120" width="232" height="74" rx="8"></rect>
+      <text class="svg-title" x="604" y="140">护栏 steps（9 个）</text>
+      <text class="svg-sub svg-mono" x="604" y="158">budget · repeat · denial</text>
+      <text class="svg-sub svg-mono" x="604" y="174">plan · text-loop · overflow</text>
+      <text class="svg-sub svg-mono" x="604" y="190">completion-guard</text>
+
+      <rect class="svg-box" x="216" y="252" width="360" height="60" rx="8"></rect>
+      <text class="svg-title" x="228" y="274">foldSession：事件 → 读态</text>
+      <text class="svg-sub svg-mono" x="228" y="292">fold.ts:350 · 禁止另存快照</text>
+
+      <text class="svg-note" x="620" y="272">下一步：回到 request 或 end</text>
+
+      <path class="arrow" d="M156 52 L180 52"></path>
+      <path class="arrow-head" d="M180 52 L170 47 L170 57 Z"></path>
+      <path class="arrow" d="M340 52 L364 52"></path>
+      <path class="arrow-head" d="M364 52 L354 47 L354 57 Z"></path>
+      <path class="arrow" d="M514 52 L538 52"></path>
+      <path class="arrow-head" d="M538 52 L528 47 L528 57 Z"></path>
+      <path class="arrow" d="M678 52 L702 52"></path>
+      <path class="arrow-head" d="M702 52 L692 47 L692 57 Z"></path>
+      <path class="arrow" d="M763 80 L763 100 L100 100 L100 120"></path>
+      <path class="arrow-head" d="M100 120 L95 110 L105 110 Z"></path>
+      <path class="arrow" d="M196 152 L216 152"></path>
+      <path class="arrow-head" d="M216 152 L206 147 L206 157 Z"></path>
+      <path class="arrow" d="M386 152 L406 152"></path>
+      <path class="arrow-head" d="M406 152 L396 147 L396 157 Z"></path>
+      <path class="arrow" d="M566 152 L592 152"></path>
+      <path class="arrow-head" d="M592 152 L582 147 L582 157 Z"></path>
+      <path class="arrow" d="M486 184 L486 252"></path>
+      <path class="arrow-head" d="M486 252 L481 242 L491 242 Z"></path>
+    </svg>
+    <figcaption>
+      事件先落盘、投影后推导：<code>message/user</code> 与 <code>assistant/delta</code>（<code>session/event/schema.ts:76</code>）
+      都是先 append 再 fold。工具执行穿三道决策点（<code>hooks/decision-points.ts:85</code>–<code>:95</code>），结果落
+      <code>tool/result</code> 事件；随后由护栏 step 决定是回到 <code>request</code> 还是 <code>end</code>。
+    </figcaption>
+  </figure>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/tool-loop.md</code>、<code>spec/streaming.md</code>、<code>spec/decision-points.md</code>。</li>
+  </ul>
+
+  <h2 id="modules">§5 模块地图</h2>
+
+  <p>
+    核心代码全部在 <code>packages/core/src</code> 下：10 个一级目录 + <code>index.ts</code> / <code>internal.ts</code> 两个入口文件。每行给「目录 → 职责 → 入口符号 + 位置」，
+    并追加一句<strong>该模块最容易误解的点</strong>——误解点比职责更值钱，因为它决定你会不会改错地方。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 420" role="img" aria-labelledby="fig-modules-t">
+      <title id="fig-modules-t">packages/core/src 的模块依赖：session 是真相与调度，agent 是运行时，其余是能力面，hooks 横切</title>
+
+      <ellipse class="svg-truth" cx="420" cy="200" rx="140" ry="56"></ellipse>
+      <text class="svg-title" x="420" y="190" text-anchor="middle">session/</text>
+      <text class="svg-sub svg-mono" x="420" y="208" text-anchor="middle">事件真相 + fold 读态</text>
+      <text class="svg-sub svg-mono" x="420" y="224" text-anchor="middle">scheduler/ 也在此</text>
+
+      <rect class="svg-box" x="150" y="30" width="190" height="54" rx="8"></rect>
+      <text class="svg-title" x="162" y="50">agent/</text>
+      <text class="svg-sub svg-mono" x="162" y="68">runner · step · tools</text>
+
+      <rect class="svg-box" x="520" y="30" width="180" height="54" rx="8"></rect>
+      <text class="svg-title" x="532" y="50">llm/</text>
+      <text class="svg-sub svg-mono" x="532" y="68">自研 transport</text>
+
+      <rect class="svg-box" x="24" y="176" width="180" height="54" rx="8"></rect>
+      <text class="svg-title" x="36" y="196">hooks/</text>
+      <text class="svg-sub svg-mono" x="36" y="214">5 个决策点</text>
+
+      <rect class="svg-box" x="636" y="176" width="180" height="54" rx="8"></rect>
+      <text class="svg-title" x="648" y="196">memory/ · skill/</text>
+      <text class="svg-sub svg-mono" x="648" y="214">记忆 · 技能注册</text>
+
+      <rect class="svg-box" x="150" y="300" width="180" height="54" rx="8"></rect>
+      <text class="svg-title" x="162" y="320">search/</text>
+      <text class="svg-sub svg-mono" x="162" y="338">可丢弃派生索引</text>
+
+      <rect class="svg-box" x="510" y="300" width="190" height="54" rx="8"></rect>
+      <text class="svg-title" x="522" y="320">mcp/ · lsp/</text>
+      <text class="svg-sub svg-mono" x="522" y="338">外部能力两端</text>
+
+      <text class="svg-note" x="420" y="320" text-anchor="middle">net/：SSRF 与 fetch 边界</text>
+      <text class="svg-note" x="420" y="364" text-anchor="middle">index.ts 是策展入口</text>
+
+      <path class="arrow" d="M245 84 L245 148 L330 160"></path>
+      <path class="arrow-head" d="M330 160 L324 150 L335 155 Z"></path>
+      <path class="arrow" d="M605 84 L605 148 L510 160"></path>
+      <path class="arrow-head" d="M510 160 L505 155 L516 150 Z"></path>
+      <path class="arrow" d="M204 203 L280 203"></path>
+      <path class="arrow-head" d="M280 203 L270 198 L270 208 Z"></path>
+      <path class="arrow" d="M560 203 L636 203"></path>
+      <path class="arrow-head" d="M636 203 L626 198 L626 208 Z"></path>
+      <path class="arrow" d="M240 300 L240 268 L370 268 L370 258"></path>
+      <path class="arrow-head" d="M370 258 L365 268 L375 268 Z"></path>
+      <path class="arrow" d="M600 300 L600 268 L470 268 L470 258"></path>
+      <path class="arrow-head" d="M470 258 L465 268 L475 268 Z"></path>
+    </svg>
+    <figcaption>
+      依赖方向单向收敛到 <code>session/</code>（真相 + 调度）与 <code>agent/</code>（运行时）；<code>hooks/</code> 横切不持状态。
+      注意 <code>session/scheduler/</code> 只认 <code>Step</code> 接口，具体 step 由 <code>agent/runner.ts:617</code> 装配——
+      「哪些 step 进链」是装配期决定，不是调度器决定。
+    </figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <caption>packages/core/src 一级目录：职责 / 入口符号与位置 / 最容易误解的点</caption>
+      <thead>
+        <tr><th>目录</th><th>职责</th><th>入口符号与位置</th><th>最容易误解的点</th></tr>
       </thead>
       <tbody>
         <tr>
           <td><code>session/</code></td>
-          <td>事件真相与读态：schema、append-only JSONL 存储、fold 投影、压缩、上下文预算、检索索引</td>
-          <td><code>EventLog</code> <span class="muted">event-log.ts:15</span>；
-              <code>foldSession</code> <span class="muted">fold.ts:350</span>；
-              <code>compactSession</code> <span class="muted">compaction.ts:54</span></td>
+          <td>事件真相与读态：schema、JSONL 存储、fold 投影、压缩、上下文预算、检索索引</td>
+          <td><code>EventLog</code> <code>session/event-log.ts:15</code>；<code>foldSession</code> <code>session/fold.ts:350</code></td>
+          <td>把 <code>log.state</code> 当成真相。它是可丢弃的进程内运行态，判据是 <code>current === foldSession(events)</code>。</td>
+        </tr>
+        <tr>
+          <td><code>session/storage/</code></td>
+          <td>JSONL 落盘：版本头、append + fsync、载入校验、残行修复</td>
+          <td><code>appendEvent</code> <code>session/storage/jsonl.ts:93</code>；<code>loadEvents</code> <code>:194</code></td>
+          <td>以为 torn tail「一律容忍」。只容忍<strong>末行且 JSON 解析失败</strong>的物理残行，中间行损坏照旧 fail loud。</td>
         </tr>
         <tr>
           <td><code>session/scheduler/</code></td>
-          <td>声明式编排骨架：Step 接口 + 游标调度；8 个护栏 step 作为独立文件（分支不是 if）</td>
-          <td><code>Scheduler</code> <span class="muted">scheduler.ts:149</span>；
-              <code>MAX_STEPS</code> <span class="muted">scheduler.ts:147</span>；
-              <code>scheduler/steps/</code> 8 个文件</td>
+          <td>声明式编排骨架：Step 接口 + 游标；步数背板</td>
+          <td><code>Scheduler</code> <code>session/scheduler/scheduler.ts:149</code>；<code>MAX_STEPS</code> <code>:147</code></td>
+          <td>以为按数组顺序执行。游标只认 <code>outcome.next</code>，没显式指向就等于整条链被跳过。</td>
+        </tr>
+        <tr>
+          <td><code>session/scheduler/steps/</code></td>
+          <td>11 个具名 step（steps/ 下 8 个文件）</td>
+          <td><code>completion-guard.ts:454</code>、<code>denial-guard.ts:38</code>、<code>plan-guard.ts:97</code>、<code>repeat-guard.ts:54</code>、<code>overflow.ts:18</code></td>
+          <td>以为是函数库。它们是装配进 Scheduler 的 step，位置与去向都在装配处显式声明。</td>
         </tr>
         <tr>
           <td><code>agent/</code></td>
-          <td>运行时装配：Runner、请求 step、工具注册与分发、策略、预算、系统提示、团队 / 议会 / 工作流</td>
-          <td><code>AgentRunner</code> <span class="muted">runner.ts:296</span>；
-              <code>assembleTools</code> <span class="muted">assembly.ts:49</span>；
-              <code>ToolRegistry</code> <span class="muted">tool-registry.ts:16</span></td>
+          <td>运行时装配：Runner、请求 step、工具注册与分发、策略、预算、系统提示</td>
+          <td><code>AgentRunner</code> <code>agent/runner.ts:296</code>；<code>assembleTools</code> <code>agent/assembly.ts:49</code></td>
+          <td>以为只有一个入口。嵌套 run（子代理 / 成员）复用同一 Runner，但关掉了完成契约的声明面。</td>
+        </tr>
+        <tr>
+          <td><code>agent/tools/</code></td>
+          <td>工具实现与元数据（readOnly / concludesTurn / timeoutMs）</td>
+          <td><code>ToolRegistry</code> <code>agent/tool-registry.ts:16</code></td>
+          <td>以为工具就是函数。它是契约：schema 校验 + 只读元数据 + 是否结束回合都由元数据驱动。</td>
         </tr>
         <tr>
           <td><code>hooks/</code></td>
-          <td>五个决策点派发器（request / preExecute / execute / postExecute / error），走 cordis waterfall</td>
-          <td><code>dispatchRequestPoint</code> <span class="muted">decision-points.ts:80</span>；
-              <code>dispatchErrorPoint</code> <span class="muted">decision-points.ts:100</span></td>
+          <td>五个决策点派发器（request / preExecute / execute / postExecute / error）</td>
+          <td><code>dispatchRequestPoint</code> <code>hooks/decision-points.ts:80</code></td>
+          <td>以为有一层自研分发器。全是对 <code>ctx.waterfall</code> 的直调，改值靠 listener 的返回值。</td>
         </tr>
         <tr>
           <td><code>llm/</code></td>
-          <td>自研 LLM transport（fetch + SSE），配置从 env 装载</td>
-          <td><code>LlmClient</code> <span class="muted">client.ts:160</span>；
-              <code>loadLlmConfig</code> <span class="muted">env.ts:41</span></td>
+          <td>自研 transport（fetch + SSE），配置从 env 装载</td>
+          <td><code>LlmClient</code> <code>llm/client.ts:160</code>；<code>loadLlmConfig</code> <code>llm/env.ts:47</code></td>
+          <td>以为首字节超时写死 120s。<code>DALUO_LLM_TIMEOUT_MS</code> 可覆盖（大上下文的首字节更慢）。</td>
         </tr>
         <tr>
           <td><code>memory/</code></td>
           <td>跨会话记忆：同样是事件日志 + fold，projects / global 两个 scope</td>
-          <td><code>MemoryLog</code> <span class="muted">memory.ts:195</span>；
-              <code>foldMemorySession</code> <span class="muted">memory.ts:112</span></td>
+          <td><code>MemoryLog</code> <code>memory/memory.ts:195</code>；<code>foldMemorySession</code> <code>:112</code></td>
+          <td>以为记忆是「另一套存储」。它与会话共用同一套 append + fold 形态，只是事件词汇表更小。</td>
         </tr>
         <tr>
           <td><code>skill/</code></td>
           <td>技能注册与文件系统 provider（按需加载领域指令集）</td>
-          <td><code>SkillRegistry</code> <span class="muted">registry.ts:26</span>；
-              <code>FileSystemSkillProvider</code> <span class="muted">fs-provider.ts:98</span></td>
+          <td><code>SkillRegistry</code> <code>skill/registry.ts:26</code></td>
+          <td>以为技能目录写进静态 system。它走动态 context 块——技能随文件变化，静态前缀必须字节稳定。</td>
         </tr>
         <tr>
           <td><code>search/</code></td>
-          <td>可丢弃派生索引（SQLite/FTS 只读派生，不被真相路径读取）</td>
-          <td><code>DerivedIndex</code> <span class="muted">derived-index.ts:69</span>；
-              <code>DerivedIndexBoundaryError</code> <span class="muted">derived-index.ts:62</span></td>
+          <td>可丢弃派生索引（只读派生，不被真相路径读取）</td>
+          <td><code>DerivedIndex</code> <code>search/derived-index.ts:69</code></td>
+          <td>以为它是第二真相。判据只有一条：删掉它会不会丢信息——不会，所以它是派生。</td>
         </tr>
         <tr>
           <td><code>mcp/</code></td>
           <td>MCP 两端：把工具暴露给外部，也把外部工具接进来</td>
-          <td><code>MCP_PROTOCOL_VERSION</code> <span class="muted">server.ts:26</span>；
-              <code>exposedTools</code> <span class="muted">server.ts:78</span></td>
+          <td><code>MCP_PROTOCOL_VERSION</code> <code>mcp/server.ts:26</code>；<code>exposedTools</code> <code>:78</code></td>
+          <td>以为暴露工具＝全部工具。<code>exposedTools</code> 缺省只暴露只读工具。</td>
         </tr>
         <tr>
           <td><code>lsp/</code></td>
-          <td>LSP 工具与后置诊断探针，同一 config 不重复 spawn</td>
-          <td><code>createLspAssembly</code> <span class="muted">manager.ts:169</span></td>
+          <td>LSP 工具与后置诊断探针</td>
+          <td><code>createLspAssembly</code> <code>lsp/manager.ts:169</code></td>
+          <td>以为每次调用都 spawn 一个语言服务。同一份 config 会复用已有连接。</td>
         </tr>
         <tr>
           <td><code>net/</code></td>
           <td>网络边界：SSRF 防护与可抓取性判定</td>
-          <td><code>assertFetchableUrl</code> <span class="muted">ssrf.ts:96</span></td>
+          <td><code>assertFetchableUrl</code> <code>net/ssrf.ts:96</code></td>
+          <td>以为 <code>web_fetch</code> 是普通 fetch。它先过 SSRF 闸门，私网与元数据地址在闸口就被拒。</td>
         </tr>
         <tr>
           <td><code>index.ts</code></td>
-          <td>策展入口：显式列举对外契约，禁止 <code>export *</code>；其余进 <code>internal.ts</code></td>
+          <td>策展入口：显式列举对外契约，其余进 <code>internal.ts</code></td>
           <td><code>index.ts:2</code>（策展规则注释）</td>
+          <td>以为可以随手 <code>export *</code>。该文件是红线：新增导出必须显式列举并想清楚它是不是契约。</td>
         </tr>
       </tbody>
     </table>
-    <p class="muted">
-      产品入口另在 <code>packages/cli/src/run.ts</code>（<code>bin: daluo → ./dist/run.js</code>）
-      与 <code>packages/server/src/server.ts:123</code>（<code>createDaluoServer</code>）。
-    </p>
-  </section>
+  </div>
 
-  <section id="decisions">
-    <h2>关键设计决策索引</h2>
-    <p>
-      读源码最容易问「为什么不那样写」。下面 12 条是仓库里最容易踩错、也最能解释代码形态的决策，
-      每条给出「决策是什么 / 为什么」，并指向对应 spec 与代码锚点。章节页会逐条展开。
-    </p>
-    <ol class="decisions">
-      <li>
-        <strong>会话真相 = append-only 事件日志，且事件先追加、投影后推导。</strong>
-        <span class="why">禁止 result-sourced（先跑后落库）与日志外的「真相快照」——崩溃恢复与跨进程续跑都依赖「日志是唯一事实」。</span>
-        <span class="anchor">spec/event-log.md · <code>session/event-log.ts:15</code> · <code>session/storage/jsonl.ts:13</code>（格式版本）</span>
-      </li>
-      <li>
-        <strong>读态一律由 fold 推导，不提供第二读法。</strong>
-        <span class="why">任何状态都要能从全量重放等价重建；有第二读法就有第二个真相，二者迟早分叉。</span>
-        <span class="anchor">spec/fold.md · <code>session/fold.ts:151</code>（foldEvent） · <code>:350</code>（foldSession） · <code>:92</code>（emptySession）</span>
-      </li>
-      <li>
-        <strong>主循环的分支是 Step，不是 <code>if</code>。</strong>
-        <span class="why">前两代的 loop 硬编码 overflow / compaction / fork / textLoop 分支是明确要根治的技术债；拆成 step 后每道护栏可独立测试、独立装配。</span>
-        <span class="anchor">spec/scheduler.md · <code>session/scheduler/scheduler.ts:149</code> · <code>scheduler/steps/</code> 8 个文件</span>
-      </li>
-      <li>
-        <strong>游标由 <code>outcome.next</code> 驱动，不由数组顺序决定。</strong>
-        <span class="why">数组顺序会让人误以为「排在后面就不会被跳过」；显式 next 才让「某条链被整条略过」这类 bug 在装配处可见。</span>
-        <span class="anchor">spec/scheduler.md · <code>agent/runner.ts:617</code>（装配 steps 的显式 next）</span>
-      </li>
-      <li>
-        <strong>调度器步数上限是 fail-loud 背板，不是业务闸。</strong>
-        <span class="why">背板必须远超任何业务闸：5000 步（约 1000 轮）留出余量，否则背板会先于业务闸开火，把「优雅停」变成「抛异常」——这正是 2026-09-14 事故的形态。</span>
-        <span class="anchor">spec/scheduler.md · <code>session/scheduler/scheduler.ts:147</code>（MAX_STEPS = 5000）</span>
-      </li>
-      <li>
-        <strong>决策点走 cordis 的 waterfall 派发，不引第二套 DI。</strong>
-        <span class="why">双 DI 体系并存（Effect + Cordis 桥接）是上一代的债；唯一 DI 是 fork 的 <code>@daluo/cordis</code>，决策点只在已有 <code>ctx</code> 上挂口。</span>
-        <span class="anchor">spec/decision-points.md · <code>hooks/decision-points.ts:80 / 85 / 90 / 95 / 100</code></span>
-      </li>
-      <li>
-        <strong>权限是策略函数，不是硬编码白名单。</strong>
-        <span class="why">档位（read-only / workspace / danger-full）与禁命令、需询问路径都要可组合、可被上层覆盖；plan 模式的只读护栏也走同一条策略函数。</span>
-        <span class="anchor">spec/policy.md · <code>agent/policy.ts:14</code> · <code>:48</code> · <code>:150</code></span>
-      </li>
-      <li>
-        <strong>轮次预算有显式缺省 200 轮，并可由 env 覆盖。</strong>
-        <span class="why">「缺失的缺省预算」曾与步数背板耦合出事故；预算必须是显式常量 + 显式环境变量，且由独立 step 执行，不藏在循环里。</span>
-        <span class="anchor">spec/budget.md · <code>agent/budget.ts:51</code> · <code>:74</code> · <code>:91</code>（BUDGET_GUARD_STEP_ID）</span>
-      </li>
-      <li>
-        <strong>上下文窗口与压缩阈值是显式常量，压缩作为独立 step 接在 overflow 之后。</strong>
-        <span class="why">压缩策略会改变「模型看到什么」，属可观测契约，不能靠隐式默认；压缩产物本身也是事件（compaction/summary），仍服从原则 ①。</span>
-        <span class="anchor">spec/compaction.md · <code>session/context-budget.ts:39</code> · <code>:50</code> · <code>session/compaction.ts:54</code></span>
-      </li>
-      <li>
-        <strong>检索索引可丢弃、只落后不超前、不被真相路径读取。</strong>
-        <span class="why">「删掉它会不会丢信息」是判据：索引删掉可由全量重建恢复，故允许 SQLite/FTS 作派生投影；但一旦被 fold / 压缩读取就成了第二真相。</span>
-        <span class="anchor">spec/derived-index.md · <code>search/derived-index.ts:62</code> · <code>:69</code> · <code>session/search-index.ts:34</code></span>
-      </li>
-      <li>
-        <strong>子代理与工作流能力默认关闭，天然单层防递归。</strong>
-        <span class="why">装配期不给下层开启同类能力，比运行时加深度计数更简单也更难被绕过；要放开必须显式开 opt-in。</span>
-        <span class="anchor">spec/a3-subagent.md · <code>agent/runner.ts:111</code> · <code>:116</code></span>
-      </li>
-      <li>
-        <strong>torn tail 只容忍「末行的物理残行」，其余损坏一律 fail loud。</strong>
-        <span class="why">容忍范围过宽会把逻辑脏数据静默吞掉；且检测到截断必须立刻修掉残行，否则下一次 append 会让它变成中间损坏行，会话彻底不可读。</span>
-        <span class="anchor">spec/jsonl-store.md · <code>session/storage/jsonl.ts:170</code>（repairTornTail） · <code>:194</code>（loadEvents）</span>
-      </li>
-    </ol>
-    <p class="muted">
-      另有两条「形态性」约定值得单列：对外契约靠<strong>策展入口 + 快照测试</strong>锁死
-      （<code>index.ts:2</code>、<code>packages/core/test/api-surface.test.ts:1</code>）；
-      记忆与技能也各自走 provider / registry 形态
-      （<code>memory/memory.ts:195</code>、<code>skill/registry.ts:26</code>），保证「三原则之外全是可替换实现」。
-    </p>
-  </section>
+  <ul class="extend">
+    <li>深潜：<a href="chapters/04-governance.html">第四章 · 会话治理</a><span class="upcoming">编写中</span>（预算、压缩、记忆、检索四块）。</li>
+    <li>spec：<code>spec/derived-index.md</code>（派生 vs 真相的判别标准）、<code>spec/skill.md</code>、<code>spec/mcp-server.md</code>。</li>
+  </ul>
 
-  <section id="chapters">
-    <h2>章节导航</h2>
+  <p class="part">第二部分 · 四个机制</p>
+
+  <h2 id="truth">§6 追加即真相：EventLog.append 与 JSONL</h2>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
     <p>
-      五章按「真相 → 循环 → 工具 → 治理 → 协作」的顺序下钻，每章都从本页的决策索引条目出发。
-      章节页正在编写中。
+      任何 <code>tool/result</code> 事件在日志里必定有一条更早的 <code>tool-call</code> 与它配对——否则 <code>append</code> 直接抛错、
+      该事件不落盘。由此推出更强的一条：<strong>任何成功落盘的事件，<code>fold</code> 都消费得了</strong>，
+      即 <code>log.state === foldSession(log.snapshot())</code> 恒成立。
     </p>
-    <ul class="chapters">
+  </div>
+
+  <h3>判定条件。</h3>
+  <p> <code>append</code> 在落盘前过三道校验，任一条不过就抛错且不写盘：zod 运行时校验、
+    <code>seq === lastSeq + 1</code> 单调、孤儿 <code>tool/result</code> 前置拒收。前两道拦的是「调用方构造错事件」，
+    第三道拦的是「结果先于调用」。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event-log.ts:96-105</span>
+    <pre><code>    if (event.type === 'tool/result' &amp;&amp; !this.current.toolCalls.has(event.toolCallId)) {
+      throw new Error(
+        `EventLog: tool/result 找不到对应 tool-call '${event.toolCallId}'（孤儿 result 拒收）`,
+      )
+    }
+    // 先落盘后投影（禁 result-sourced）。
+    // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
+    this.identity = await appendEvent(this.file, event, this.identity)
+    this.events.push(event)
+    this.current = foldEvent(this.current, event)</code></pre>
+  </div>
+
+  <h3>落盘格式。</h3>
+  <p> 文件首行是版本头 <code>{"$daluoFormat":1}</code>（<code>session/storage/jsonl.ts:13</code>、
+    <code>:16</code>），其后每行一个事件本体。读到高于当前实现的版本号直接抛「需升级」，破坏性迁移不被静默忽略。
+    <code>appendEvent</code> 还持有文件身份（dev + ino + size）：期望值不符即拒写。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:104-108</span>
+    <pre><code>  if (expected &amp;&amp; (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
+    await handle.close()
+    throw new Error(
+      `EventLog: 日志文件 "${file}" 已被外部改动（预期 dev=${expected.dev} ino=${expected.ino} size=${expected.size}，` +
+        `实际 dev=${before.dev} ino=${before.ino} size=${before.size}）——` +</code></pre>
+  </div>
+
+  <h3>torn tail 的容忍边界与修复口径。</h3>
+  <p> 崩溃留下写一半的末行时：容忍截断并在读取时用
+    <code>onTruncated</code> 告知，随后由 <code>repairTornTail</code>（<code>session/storage/jsonl.ts:170</code>）
+    物理截掉残行。容忍范围严格限定为「最后一个有内容的行 + JSON 解析失败 + 前面已有成功解析的事件」。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:239-248</span>
+    <pre><code>      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**才容忍——
+      // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
+      if (tolerate &amp;&amp; i === lastContentIdx &amp;&amp; events.length &gt; 0) {
+        opts.onTruncated?.({
+          file,
+          line: i + 1,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+        break // 截断至此（其后不可能有完整事件）
+      }</code></pre>
+  </div>
+
+  <p>
+    写入侧还有一道配套：续写前先读最后一个字节，若不是换行就先补一个换行，把残行隔成独立行——
+    否则新事件会与残行拼成一行，写出来的东西既不是合法残行也不是合法事件，而且<strong>是静默的</strong>。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:118-124</span>
+    <pre><code>      // torn tail 隔离（G3）：上次崩溃留下的残行**无结尾换行**，直接 append 会与之拼成一行
+      // → 新事件被写坏（既非合法残行也非合法事件，且是静默的）。先补一个换行把它隔成独立残行。
+      const lastByte = Buffer.alloc(1)
+      await handle.read(lastByte, 0, 1, before.size - 1)
+      if (lastByte[0] !== 0x0a) await handle.write('\n')
+    }
+    await handle.write(serializeEvent(event))</code></pre>
+  </div>
+
+  <h3>失败模式。</h3>
+  <p> 如果孤儿校验放到 fold 里而不是 append 前，事件已经写盘、fold 却抛错——内存态与磁盘态分叉，
+    磁盘那份残缺的反而会被 <code>restore</code> 当完整日志读回（<code>session/event-log.ts:72</code> 的注释记的就是这次自审补丁）。
+    如果容忍范围放宽到「末行 JSON 合法但 schema 非法」，逻辑脏数据会被当崩溃残行静默吞掉。
+    这两条都有用例钉住：<code>packages/core/test/session/event-log.test.ts:118</code>（孤儿拒收：throw 且文件 / snapshot / state 均不变）、
+    <code>packages/core/test/session/event-log.test.ts:167</code>（内存态与全量重放深比较相等）。
+  </p>
+
+  <h3>为什么不是另一种写法。</h3>
+  <p> 最自然的替代是「torn tail 一律 fail loud」——原 v1 就是这么发布的，
+    实践结果是<strong>整个会话弃档</strong>：<code>spec/jsonl-store.md:21</code> 记着「原 v1 声明『torn tail 一律 fail loud』。
+    实践中这会让整个会话弃档——<code>--resume</code> 直接失败，用户只能删日志丢历史」。改成容忍之后，边界必须同时收紧，
+    否则就是拿「不静默丢真相」换「静默吞脏数据」。另一处「不写成另一种」：<code>repairTornTail</code> 之所以必须物理截断，
+    是因为容忍而不修会让残行在下次 append 时变成中间损坏行——<code>spec/jsonl-store.md:25</code> 的原话是「本次容忍反成陷阱」。
+  </p>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/event-log.md</code>、<code>spec/jsonl-store.md</code>、<code>spec/session-event.md</code>。</li>
+  </ul>
+
+  <h2 id="fold">§7 投影是读法，不是真相：fold</h2>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      同一事件序列任意次投影结果深比较相等（纯函数、无 IO、无时间）；反过来，
+      <strong>没有第二读法</strong>——需要状态时一律 <code>foldSession(events)</code>，不存在日志之外的「真相快照」。
+    </p>
+  </div>
+
+  <h3>合并规则。</h3>
+  <p> 事件分四类进投影：<em>合成消息</em>（<code>message/user</code> 合成一条 user 消息、
+    <code>message/assistant</code> 合成一条 assistant 消息）、<em>只改状态</em>（<code>todo/update</code> 整表覆盖、
+    <code>plan/mode</code>、<code>goal/set</code> 是 fold 自有字段，压缩不触碰）、<em>折叠历史</em>
+    （<code>compaction/summary</code> 把 messages 换成「一条摘要 + 保留最近 N 条」）、<em>完全不改投影</em>
+    （<code>assistant/delta</code> 是渲染过程态；<code>subagent/*</code>、<code>workflow/*</code> 只记日志可审计）。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:171-181</span>
+    <pre><code>    case 'tool/result': {
+      const target = state.toolCalls.get(event.toolCallId)
+      if (!target) {
+        throw new Error(`fold: tool/result 找不到对应 tool-call '${event.toolCallId}'`)
+      }
+      target.output = event.output
+      return state
+    }
+    case 'assistant/delta':
+      // 增量事件是渲染过程态，不改变投影事实（spec fold.md 决策 5）。
+      return state</code></pre>
+  </div>
+
+  <h3>为什么禁止 result-sourced。</h3>
+  <p> <code>CLAUDE.md:52</code> 是红线：「禁止 result-sourced（先跑后落库）——
+    事件先追加，投影后推导」。先跑后落库等于把「跑出来的结果」当真相来源，崩溃时那段执行就永久消失；
+    先落盘再投影，才保证「日志是唯一事实」这个前提在每一步都成立。
+  </p>
+
+  <h3>重放口径。</h3>
+  <p> fold 不校验 seq 连续性——压缩后的日志本来就有 seq 缺口，重复校验会误报
+    （<code>spec/fold.md</code> 决策 4）。但遇到不认识的事件类型必须报错：用 <code>const _exhaustive: never</code>
+    把编译期穷尽检查钉死，运行时兜底再抛一次。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:338-345</span>
+    <pre><code>    default: {
+      // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
+      const _exhaustive: never = event
+      // 运行时兜底：对类型断言/脏输入仍 fail loud。
+      throw new Error(
+        `fold: 无法识别的未知事件 type '${(_exhaustive as { type?: unknown }).type}'（契约演进越界）`,
+      )
+    }</code></pre>
+  </div>
+
+  <h3>失败模式。</h3>
+  <p> 反过来的一条更隐蔽：fold <strong>不能对已落盘事件抛错</strong>。若抛，则事件已写盘却进不了内存态，
+    磁盘 / 内存分叉——比「不变量被破坏」更严重。所以 team 系事件的语义校验走「<strong>拒应用 + 记入
+    <code>team.failures</code></strong>」而不是 throw：<code>session/fold.ts:69</code> 的注释写明「state 保持『最后一个合法状态』，
+    违规显式可见而非静默污染」，并且要求 <code>list_agents</code> 把「有 N 条事件被投影层拒绝」显式显示出来，不让残缺态冒充完整态。
+  </p>
+
+  <h3>为什么不是另一种写法。</h3>
+  <p> 上游 sirius-base 的做法是 <code>if (t)</code> 静默跳过找不到的 tool-call
+    （<code>spec/fold.md</code> 决策 4 记的对比）；daluo 从严 fail loud，理由是「result 先于 call 到达 = 契约顺序违反」，
+    静默跳过会让契约违反永远不可见。另一处：<code>case 'todo/update'</code> 之所以要把 todos 做成 fold 自有字段，
+    是因为压缩会删 tool-call、替换 messages——从 tool-call 入参反推 todo 的写法在压缩后会丢，只有显式投影字段跨压缩存活
+    （<code>session/fold.ts:200</code> 起的注释）。
+  </p>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/fold.md</code>（含决策 4/5 与「模块化节奏」原则）。</li>
+  </ul>
+
+  <h2 id="loop">§8 主循环是声明式编排：Scheduler 与 11 个 step</h2>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      调度器与主循环里<strong>不出现任何业务分支关键词</strong>（overflow / compaction / textLoop / fork）。
+      验证判据是可执行的：在调度器与主循环里 grep 这几个词，命中即违规；
+      <code>spec/scheduler.md:166</code> 把这条写成验收标准。分支一律表达为「某个 step 返回不同的 <code>outcome.next</code>」。
+    </p>
+  </div>
+
+  <h3>判定条件。</h3>
+  <p> 调度器只有一件事：取当前 step 跑，按返回的 <code>next</code> 搬游标，说 <code>end</code> 就停。
+    步数上限是 fail-loud 背板，不是业务闸。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/scheduler.ts:173-184</span>
+    <pre><code>      count += 1
+      if (count &gt; MAX_STEPS) {
+        throw new Error(`Scheduler: 超过 ${MAX_STEPS} 步仍未结束（疑似死循环）`)
+      }
+      const step = this.steps.get(current)
+      if (!step) {
+        throw new Error(`Scheduler: outcome 指向未注册 step '${current}'`)
+      }
+      const outcome = await step.run(ctx, log)
+      if (outcome.next === 'end') return { endedAt: current, steps: count }
+      current = outcome.next
+    }</code></pre>
+  </div>
+
+  <h3>逐个 step：拦什么、什么条件下把游标拨到哪。</h3>
+  <p> <code>session/scheduler/steps/</code> 下 8 个文件，
+    对外提供 8 个 step；加上预算守门、请求、工具分发三个，主链缺省装配 <strong>11 个 step</strong>（完成契约未关时还有条件装配的第 11 项）。下表以代码为准。
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>session/scheduler/steps/ 的 step 清单（id / 拦什么 / 去向）</caption>
+      <thead>
+        <tr><th>文件</th><th>step id</th><th>什么条件下拨到哪</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>steps/detect-text-loop.ts</code></td>
+          <td><code>detect-text-loop</code></td>
+          <td>当前用户回合内连续 <code>triggerCount</code>（缺省 3）段 assistant 文本归一化后相同 → <code>recover-text-loop</code>；否则 → <code>nextOnMiss</code>（装配为 <code>completion-guard</code> 或 <code>end</code>）</td>
+        </tr>
+        <tr>
+          <td><code>steps/recover-text-loop.ts</code></td>
+          <td><code>recover-text-loop</code></td>
+          <td>append 一条 <code>[system 纠正]</code> user 消息 → 回 <code>request</code>；恢复次数超过 <code>maxRecoveries</code>（缺省 2）→ <code>end</code>（<code>text-loop-abandoned</code>）</td>
+        </tr>
+        <tr>
+          <td><code>steps/completion-guard.ts</code></td>
+          <td><code>completion-guard</code></td>
+          <td>六条判据全不成立 → <code>end</code>；命中拒绝回环 → 直接 <code>end</code>；其余 → append 纠正 + 回 <code>request</code>；提醒超过 <code>maxNudges</code>（缺省 2）→ 如实 <code>end</code></td>
+        </tr>
+        <tr>
+          <td><code>steps/plan-guard.ts</code></td>
+          <td><code>plan-guard</code></td>
+          <td>plan 活跃轮数 ≥ <code>planMaxTurns</code>（缺省 20）→ <code>end</code>；<code>turns === kickAt</code>（16）→ 置 <code>planKick</code>（下一轮只给收尾工具）；命中 8 / 14 → append 提醒；否则 → 回预算守门</td>
+        </tr>
+        <tr>
+          <td><code>steps/repeat-guard.ts</code></td>
+          <td><code>repeat-guard</code></td>
+          <td>exact 档连续同工具同参数 ≥ 12 → <code>end</code>；class 档连续同类参数 ≥ 16（有活跃目标时 24）→ <code>end</code>；否则 → <code>denial-guard</code></td>
+        </tr>
+        <tr>
+          <td><code>steps/denial-guard.ts</code></td>
+          <td><code>denial-guard</code></td>
+          <td>累计被拒 ≥ 20 → 直接 <code>end</code>；连续被拒跨过 3 / 5 / 8 各提醒一次；否则 → <code>plan-guard</code></td>
+        </tr>
+        <tr>
+          <td><code>steps/overflow.ts</code></td>
+          <td><code>detect-overflow</code></td>
+          <td><code>ctx.overflow.triggered</code> 为真 → <code>compact</code>；否则 → <code>tool-dispatch</code></td>
+        </tr>
+        <tr>
+          <td><code>steps/overflow.ts</code></td>
+          <td><code>compact</code></td>
+          <td>跑 <code>compactSession</code>（保留窗口逐次减半）→ 回 <code>request</code> 重发；超过 <code>maxCompactions</code>（缺省 3）→ 优雅 <code>end</code>（<code>compaction-failed</code>）</td>
+        </tr>
+        <tr>
+          <td><code>steps/text-loop.ts</code></td>
+          <td>（非 step）</td>
+          <td>两个纯函数：<code>detectTextLoop</code> 判尾部连续相同；<code>extractTextRuns</code> 切出当前用户回合的文本段</td>
+        </tr>
+        <tr>
+          <td><code>agent/request-step.ts</code></td>
+          <td><code>request</code></td>
+          <td>有 tool_calls → <code>tool-dispatch</code>；context-length 类 400 → <code>detect-overflow</code>；纯文本 → <code>textNext</code>（装配为 <code>detect-text-loop</code>）</td>
+        </tr>
+        <tr>
+          <td><code>agent/tool-dispatch.ts</code></td>
+          <td><code>tool-dispatch</code></td>
+          <td>批内有 <code>concludesTurn</code> 工具且是「只要计划」的 run → <code>end</code>；否则 → <code>repeat-guard</code></td>
+        </tr>
+        <tr>
+          <td><code>agent/budget.ts</code></td>
+          <td><code>budget-guard</code></td>
+          <td>轮次 / token / 时长任一超限 → <code>end</code>（带可区分的 stopReason）；无预算或未超 → <code>request</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    这些去向不是自明的——它们在装配处<strong>逐条显式声明</strong>，因为游标只认 <code>outcome.next</code>。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/runner.ts:633-642</span>
+    <pre><code>        createRepeatGuardStep({ next: DENIAL_GUARD_STEP_ID }),
+        // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
+        // **next 必须显式指向 plan-guard**——链由 outcome 驱动而非数组顺序，不指就把它整条跳过
+        createDenialGuardStep({ fromSeq: runStartSeq, next: PLAN_GUARD_STEP_ID }),
+        // 计划模式收敛压力（spec/plan-mode.md 演进节）：8/14 提醒、20 轮未提交计划即停
+        createPlanGuardStep(),
+        // textLoop 兜底（**无条件装配**——它不依赖完成契约，重复文本本身就该被打破）：
+        // 命中 → recover（换措辞纠正 + 游标回归 request，有界 2 次）；未命中 → 交给下一道闸。
+        // 未装完成契约时下一道就是 end，装配了则是 completion-guard（文本出口的既有去向）。
+        detectTextLoopStep({ nextOnMiss: completionGate ? COMPLETION_GUARD_STEP_ID : 'end' }),</code></pre>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 840 400" role="img" aria-labelledby="fig-loop-t">
+      <title id="fig-loop-t">主循环的游标推进与每道护栏 step 的判据：左侧是步骤链，右侧是该步的去向与阈值</title>
+
+      <text class="svg-note" x="16" y="12">步骤链按 outcome.next 推进，不按数组顺序</text>
+
+      <rect class="svg-box" x="16" y="20" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="42">request</text>
+      <text class="svg-note" x="290" y="42">tool_calls → 2；纯文本 → 6；400 → detect-overflow</text>
+
+      <rect class="svg-box" x="16" y="62" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="84">tool-dispatch</text>
+      <text class="svg-note" x="290" y="84">concludesTurn 且 planOnly → end；否则 → 3</text>
+
+      <rect class="svg-box" x="16" y="104" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="126">repeat-guard</text>
+      <text class="svg-note" x="290" y="126">exact ≥12 / class ≥16（目标活跃 24）→ end；否则 → 4</text>
+
+      <rect class="svg-box" x="16" y="146" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="168">denial-guard</text>
+      <text class="svg-note" x="290" y="168">累计 ≥20 → end；连续 3/5/8 各提醒；否则 → 5</text>
+
+      <rect class="svg-box" x="16" y="188" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="210">plan-guard</text>
+      <text class="svg-note" x="290" y="210">8/14 提醒、16 收工具、20 轮 → end；否则 → 1</text>
+
+      <rect class="svg-box" x="16" y="230" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="252">detect-text-loop</text>
+      <text class="svg-note" x="290" y="252">连续 3 段同文本 → 7；否则 → 8</text>
+
+      <rect class="svg-box" x="16" y="272" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="294">recover-text-loop</text>
+      <text class="svg-note" x="290" y="294">追加纠正 → 1；恢复 &gt;2 次 → end</text>
+
+      <rect class="svg-box" x="16" y="314" width="250" height="34" rx="6"></rect>
+      <text class="svg-sub svg-mono" x="28" y="336">completion-guard</text>
+      <text class="svg-note" x="290" y="336">六条判据全清 → end；否则 → 1；提醒 &gt;2 → end</text>
+
+      <path class="arrow" d="M141 54 L141 62"></path>
+      <path class="arrow-head" d="M141 62 L136 52 L146 52 Z"></path>
+      <path class="arrow" d="M141 96 L141 104"></path>
+      <path class="arrow-head" d="M141 104 L136 94 L146 94 Z"></path>
+      <path class="arrow" d="M141 138 L141 146"></path>
+      <path class="arrow-head" d="M141 146 L136 136 L146 136 Z"></path>
+      <path class="arrow" d="M141 180 L141 188"></path>
+      <path class="arrow-head" d="M141 188 L136 178 L146 178 Z"></path>
+      <path class="arrow" d="M141 222 L141 230"></path>
+      <path class="arrow-head" d="M141 230 L136 220 L146 220 Z"></path>
+      <path class="arrow" d="M141 264 L141 272"></path>
+      <path class="arrow-head" d="M141 272 L136 262 L146 262 Z"></path>
+      <path class="arrow" d="M141 306 L141 314"></path>
+      <path class="arrow-head" d="M141 314 L136 304 L146 304 Z"></path>
+
+      <path class="arrow" d="M141 348 L141 372 L8 372 L8 37 L16 37"></path>
+      <path class="arrow-head" d="M16 37 L6 32 L6 42 Z"></path>
+      <text class="svg-note" x="200" y="378">游标回归：护栏放行与纠正都回到 request</text>
+    </svg>
+    <figcaption>
+      左列是步骤链，右列是该步「什么条件下把游标拨到哪」——数字对应左列的步骤序号。
+      底部那条回边是循环的本质：<strong>循环等于游标回归</strong>，不需要 <code>for</code> 计数。
+      唯一的计数是调度器背板 <code>MAX_STEPS = 5000</code>（<code>session/scheduler/scheduler.ts:147</code>）。
+    </figcaption>
+  </figure>
+
+  <h3>失败模式。</h3>
+  <p> 最常见的一种不是崩溃，而是<strong>静默跳过</strong>：某个 step 的 <code>next</code> 没显式指向下一个，
+    游标就绕过整条链——因为没有任何地方校验「数组顺序」。
+    <code>packages/core/test/session/scheduler/scheduler.test.ts</code> 用「outcome 指向未注册 step → throw」把这类错误变成显式失败；
+    背板本身的回归在 <code>packages/core/test/agent/repeat-guard.test.ts:424</code>：把 <code>5000</code> 改回 <code>1000</code> 该用例即转红。
+  </p>
+
+  <p>
+    <strong>为什么分支写成 step 而不是 if。</strong> <code>spec/scheduler.md:9</code> 的原文把动机说透了：
+    「前两代的主循环是一个巨型 for/while + 无数 if 硬编码：overflow 恢复、textLoop 检测、compaction、fork 全用计数器和 if
+    塞在循环体里。结果：任何一个新分支都只能继续往 if 里塞，循环体无限膨胀（1297 行），分支间隐式耦合
+    （计数器在循环顶部声明、在深处判断）」。拆成 step 之后，每道护栏是一个独立文件、能单独测、能在装配处换掉——
+    代价是「去向必须显式写」，这正好是上面那条失败模式的来源，属于有意换来的。
+  </p>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/scheduler.md</code>（含 §3.1 textLoop 改判的完整论证）。</li>
+  </ul>
+
+  <h2 id="guard">§9 完成度契约与护栏</h2>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      模型说「做完了」不算完成。文本出口前必须六条判据全清，其中任一条成立就<strong>不能 <code>end</code></strong>：
+      要么回归 request 继续干，要么如实收尾并给出可区分的收尾原因——<strong>绝不谎报完成</strong>。
+    </p>
+  </div>
+
+  <h3>判定条件（顺序敏感）。</h3>
+  <p> 六条判据按固定顺序判，最后一条全不成立才放行。
+    最要紧的是前两条：拒绝回环直接止损，未表态的活跃目标要求显式表态。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/completion-guard.ts:476-485</span>
+    <pre><code>      if (!conditions.denialLoop &amp;&amp; !conditions.goalActive &amp;&amp; !conditions.verificationMissing &amp;&amp; !conditions.declarationMissing &amp;&amp; !conditions.unverifiedClaimed &amp;&amp; !conditions.independentMissing) {
+        const goal = log.state.goal
+        const reason = goal === undefined
+          ? 'no-goal'
+          : log.state.planMode === true ? 'confirmed-planning' : `confirmed-${goal.status}`
+        return { next: 'end', reason }
+      }
+      // 拒绝回环：**提醒已由循环中的 denial-guard 发过**（它能看到「正在打转」那一刻），
+      // 这里不再重复提醒，直接如实止损（避免两处都提醒 → 一次打转发三条纠正）。
+      if (conditions.denialLoop) return { next: 'end', reason: 'denial-loop-abandoned' }</code></pre>
+  </div>
+
+  <h3>「改过文件却没验证」怎么判。</h3>
+  <p> 判据是事件序列上的位置比较：找出最后一次「需要验证的改动」的 seq，
+    再看它之后有没有成功通过的验证命令。新改动会让此前的验证失效。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/completion-guard.ts:370-379</span>
+    <pre><code>  if (input.verification !== undefined) {
+    const v = inspectVerification(input.events, input.verification)
+    // blocked = 显式承认没干完 → 没有「完成」被声称，不要求验证（但 blocked 必须在**本轮**表态）
+    verificationMissing = v.mutated &amp;&amp; v.verifiedBy === undefined &amp;&amp; !v.blocked
+    // A2b-4：交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑** → 免责变待办
+    const claimed = claimsUnverified(lastAssistantTextOf(input.events), input.claimPatterns)
+    // 结构化豁免：本轮登记过**有效**的「不可验证」声明 → 自述不再算未确认（且声明已入日志可审计）
+    const exempted = input.verification.exemptionTool !== undefined
+      &amp;&amp; unverifiableDeclarations(input.events, input.verification.exemptionTool).length &gt; 0
+    unverifiedClaimed = claimed &amp;&amp; !exempted</code></pre>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 840 460" role="img" aria-labelledby="fig-guard-t">
+      <title id="fig-guard-t">完成度契约的判定顺序：六条判据依次判定，任一成立即回归 request，全部不成立才放行结束</title>
+
+      <rect class="svg-box" x="40" y="20" width="380" height="52" rx="8"></rect>
+      <text class="svg-sub" x="52" y="42">① denialLoop：连续 ≥3 或累计 ≥20 次被拒</text>
+      <text class="svg-sub svg-mono" x="52" y="60">denial.ts:19 / :21</text>
+
+      <rect class="svg-box" x="40" y="96" width="380" height="44" rx="8"></rect>
+      <text class="svg-sub" x="52" y="124">② goalActive：目标 active 且不在计划模式</text>
+
+      <rect class="svg-box" x="40" y="156" width="380" height="44" rx="8"></rect>
+      <text class="svg-sub" x="52" y="184">③ verificationMissing：改过非文档文件，之后无成功验证</text>
+
+      <rect class="svg-box" x="40" y="216" width="380" height="44" rx="8"></rect>
+      <text class="svg-sub" x="52" y="244">④ declarationMissing：动过手却没有本轮的完成声明</text>
+
+      <rect class="svg-box" x="40" y="276" width="380" height="44" rx="8"></rect>
+      <text class="svg-sub" x="52" y="304">⑤ unverifiedClaimed：自述未验证且没跑过验证</text>
+
+      <rect class="svg-box" x="40" y="336" width="380" height="44" rx="8"></rect>
+      <text class="svg-sub" x="52" y="364">⑥ independentMissing：改过文件但没有独立验证</text>
+
+      <rect class="svg-truth" x="40" y="400" width="380" height="44" rx="8"></rect>
+      <text class="svg-sub" x="52" y="428">全部不成立 → end（放行）</text>
+
+      <rect class="svg-box" x="560" y="20" width="260" height="52" rx="8"></rect>
+      <text class="svg-sub svg-mono" x="572" y="42">end：denial-loop-abandoned</text>
+      <text class="svg-sub" x="572" y="60">如实止损，不再提醒</text>
+
+      <rect class="svg-band" x="560" y="96" width="260" height="294" rx="8"></rect>
+      <text class="svg-sub" x="572" y="130">任一成立</text>
+      <text class="svg-sub" x="572" y="160">→ 游标回归 request</text>
+      <text class="svg-sub svg-mono" x="572" y="190">+ append [system 纠正]</text>
+      <text class="svg-sub" x="572" y="220">点名缺什么与补救动作</text>
+      <text class="svg-sub" x="572" y="250">动过手却无目标时</text>
+      <text class="svg-sub" x="572" y="280">harness 代为建立一个目标</text>
+      <text class="svg-sub" x="572" y="310">提醒超过 2 次 → end</text>
+      <text class="svg-sub svg-mono" x="572" y="340">completion-guard.ts:503</text>
+      <text class="svg-sub" x="572" y="370">绝不谎报完成</text>
+
+      <rect class="svg-truth" x="560" y="400" width="260" height="44" rx="8"></rect>
+      <text class="svg-sub" x="572" y="428">end（confirmed-*）</text>
+
+      <path class="arrow" d="M230 72 L230 96"></path>
+      <path class="arrow-head" d="M230 96 L225 86 L235 86 Z"></path>
+      <path class="arrow" d="M230 140 L230 156"></path>
+      <path class="arrow-head" d="M230 156 L225 146 L235 146 Z"></path>
+      <path class="arrow" d="M230 200 L230 216"></path>
+      <path class="arrow-head" d="M230 216 L225 206 L235 206 Z"></path>
+      <path class="arrow" d="M230 260 L230 276"></path>
+      <path class="arrow-head" d="M230 276 L225 266 L235 266 Z"></path>
+      <path class="arrow" d="M230 320 L230 336"></path>
+      <path class="arrow-head" d="M230 336 L225 326 L235 326 Z"></path>
+      <path class="arrow" d="M230 380 L230 400"></path>
+      <path class="arrow-head" d="M230 400 L225 390 L235 390 Z"></path>
+      <path class="arrow" d="M420 46 L560 46"></path>
+      <path class="arrow-head" d="M560 46 L550 41 L550 51 Z"></path>
+      <path class="arrow" d="M420 118 L560 118"></path>
+      <path class="arrow-head" d="M560 118 L550 113 L550 123 Z"></path>
+      <path class="arrow" d="M420 178 L560 178"></path>
+      <path class="arrow-head" d="M560 178 L550 173 L550 183 Z"></path>
+      <path class="arrow" d="M420 238 L560 238"></path>
+      <path class="arrow-head" d="M560 238 L550 233 L550 243 Z"></path>
+      <path class="arrow" d="M420 298 L560 298"></path>
+      <path class="arrow-head" d="M560 298 L550 293 L550 303 Z"></path>
+      <path class="arrow" d="M420 358 L560 358"></path>
+      <path class="arrow-head" d="M560 358 L550 353 L550 363 Z"></path>
+      <path class="arrow" d="M420 422 L560 422"></path>
+      <path class="arrow-head" d="M560 422 L550 417 L550 427 Z"></path>
+    </svg>
+    <figcaption>
+      判定顺序是先判「在不在打转」再判「做没做完」：<code>denialLoop</code> 命中时不再发提醒、直接如实止损，
+      避免同一段打转被两处各提醒一次。第 ④ 条是「契约不能被『不创建目标』绕过」的堵口——判据来自 harness 观察到的动作，
+      不来自模型是否主动建目标（<code>session/scheduler/steps/completion-guard.ts:319</code> 的 <code>actionsPerformed</code>）。
+    </figcaption>
+  </figure>
+
+  <h3>拒绝熔断为什么在循环里、为什么先看累计再看连续。</h3>
+  <p> 阈值是两个常量：连续 3（<code>agent/denial.ts:19</code>）、累计 20（<code>agent/denial.ts:21</code>）。
+    它原先只装在结束门，结果是：只要模型最后收得住，熔断永远沉默。真跑记录（<code>session/scheduler/steps/denial-guard.ts:4</code> 起的注释）写着模型最长连续被拒 10 次、
+    累计 17 次，却一次提醒都没发——因为它中途用只读命令做了对照、末尾又调了成功的工具，到门口时连续已归零，
+    而累计 17 还没到 20。形态是「撞一次 → 换个只读命令 → 再撞」，所以先判累计。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/denial-guard.ts:50-60</span>
+    <pre><code>      const counts = countDenials(log.snapshot().filter((e) =&gt; e.seq &gt; fromSeq))
+      // 累计**先判**（与当前连续无关）：真跑里模型的典型形态是「撞一次 → 换个只读命令做对照 → 再撞」
+      // ——连续永远到不了 3，只有累计能看出「它一直在撞」（Run 5：17 次拒绝、最长连续 10，交替分布）
+      if (counts.total &gt;= maxTotal) return { next: 'end', reason: 'denial-loop-abandoned' }
+      if (counts.consecutive &lt; minThreshold) {
+        nudgedAt = 0 // 不再打转 → 重置（下次打转重新提醒）
+        return { next }
+      }
+      const reached = thresholds.filter((t) =&gt; t &lt;= counts.consecutive).at(-1) ?? 0
+      if (reached &lt;= nudgedAt) return { next } // 这一档已提醒过，不重复刷屏
+      nudgedAt = reached</code></pre>
+  </div>
+
+  <h3>重复调用与计划模式的两档阈值。</h3>
+  <p> 重复调用分 exact（同工具同参数连调 12 次）与 class
+    （同工具同<em>类</em>参数连调 16 次；有活跃目标时放宽到 24）两档，exact 优先且不放宽——
+    完全相同的参数连调 12 次，无论有没有目标都产生不了新信息。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/repeat-guard.ts:63-73</span>
+    <pre><code>      const tracker = ctx.repeatTracker
+      if (!tracker) return { next }
+      // exact 优先：更具体、更可解释（两档同到时报 exact）
+      const exact = tracker.lastChain()
+      if (exact &amp;&amp; exact.count &gt;= stopAt) {
+        ctx.repeatStop = { kind: 'exact', toolName: exact.toolName, count: exact.count, stopAt }
+        return { next: 'end', reason: 'repeat-loop-abandoned' }
+      }
+      const limit = goalActive(log) ? classStopAtGoal : classStopAt
+      const cls = tracker.lastClassChain()
+      if (cls &amp;&amp; cls.count &gt;= limit) {</code></pre>
+  </div>
+
+  <p>
+    计划模式的收敛压力是三档：8 / 14 轮各提醒一次，16 轮时<strong>收走探索工具一轮</strong>逼模型产出，
+    20 轮仍没提交计划就优雅停。数值理由写在该文件注释里：事故形态是 57 个计划轮不收敛，20 轮约合 40 次工具调用，
+    仍够充分探索。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/plan-guard.ts:127-135</span>
+    <pre><code>      const turns = planTurnsSinceEnter(log.snapshot(), true)
+      if (turns &gt;= planMaxTurns) {
+        ctx.planStop = { turns, maxTurns: planMaxTurns }
+        return { next: 'end', reason: 'plan-unconverged' }
+      }
+      // kick 档（确定性）：到点收走探索工具一轮，逼模型产出（spec/plan-mode.md 演进节）
+      if (turns === kickAt &amp;&amp; !kicked) {
+        kicked = true
+        ctx.planKick = true</code></pre>
+  </div>
+
+  <h3>溢出恢复的熔断。</h3>
+  <p> 压缩作为独立 step 接在 overflow 之后，保留窗口逐次减半；
+    连续压缩超过 3 次仍溢出就<strong>优雅停</strong>而不是抛异常——这一条是 2026-09-14 的改判，理由写在
+    <code>session/scheduler/steps/overflow.ts:65</code> 起的注释里：原先反对「优雅停」的理由是「end 会让 run 无回复静默成功，
+    CLI 拿不到真相」，而该理由后来被本仓自己的机制覆盖了（业务闸优雅停 + stopReason + 说明写进返回文本）。
+    阈值 3 对齐三家实读：claudecode 的 <code>MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3</code>、sirius 的
+    <code>MAX_COMPACTION_FAILURES = 3</code>、codex 报错后优雅结束。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:82-93</span>
+    <pre><code>    run: async (ctx: StepContext, log: EventLog): Promise&lt;StepOutcome&gt; =&gt; {
+      compacted += 1
+      if (compacted &gt; maxCompactions) {
+        // 优雅停（不 throw）：把原因交给 runner → stopReason + 返回文本（spec/compaction.md 演进节）
+        ctx.compactionStop = { attempts: maxCompactions }
+        return { next: 'end', reason: 'compaction-failed' }
+      }
+      const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep
+      // 逐次减半。注：默认熔断 maxCompactions=2 时真实序列只有 [keep, keep/2]——minKeep 下限在
+      // maxCompactions&gt;=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
+      // （消息数 &lt;= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m &gt;&gt; keep）无此问题，记录不特判。
+      const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)</code></pre>
+  </div>
+
+  <h3>为什么不是另一种写法。</h3>
+  <p> 完成契约最自然的替代是<strong>写进提示词</strong>——「改完文件要跑验证」这类要求
+    放在系统提示里，成本为零、也不会有误拦。本仓不这么做，理由是 A2 层探测已经试过：模型会「靠心算/自编轻验证敷衍，
+    甚至用 <code>globalThis</code> 挂载绕开真实实现」（<code>session/scheduler/steps/completion-guard.ts:4</code> 起的注释）。
+    另一个替代是「自述未验证」加宽文本匹配，让它自动成为免责——<code>spec/a2-plan-goal.md:138</code> 记着为什么不开：
+    「只按文本拦，会逼模型删掉诚实的保留意见（用说谎换绿灯）」，所以开出的是<strong>结构化豁免通道</strong>
+    （<code>declare_unverifiable</code> 要求 what / category / why / attempted 四要素齐全，且只豁免「自述未验证」这一条，
+    「改过文件却没有成功验证」不因声明豁免）。
+  </p>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章</a><span class="upcoming">编写中</span>与<a href="chapters/04-governance.html">第四章</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/a2-plan-goal.md</code>（A2b 完成契约全节）、<code>spec/policy.md</code>（拒绝熔断）、<code>spec/repeat-reminder.md</code>、<code>spec/budget.md</code>。</li>
+  </ul>
+
+  <p class="part">第三部分 · 取舍</p>
+
+  <h2 id="traps">§10 反直觉与易踩坑清单</h2>
+
+  <p>
+    这一节是本页最值钱的部分：下面 9 条都是本仓库<strong>真实踩过</strong>的点，每条给证据锚点。
+    来源是 <code>TODO.md</code> 的修复记录、<code>spec/*.md</code> 的演进节，以及带 <code>★</code> 标记的测试用例。
+  </p>
+
+  <ol class="traps">
+    <li>
+      <h4>路径比较写死 <code>'/'</code>，Windows 上闸恒红</h4>
+      <p>
+        结构门 <code>tool-names.test.ts</code> 用 <code>!p.includes('/test/')</code> 排除测试目录——Windows 路径是反斜杠，
+        这个判断永远匹配不上，于是测试文件被一并扫描，246 处命中里绝大多数是无辜的测试自己。
+        修法是按目录名排除并把相对路径归一化；变异验证：去掉归一化 → 门立刻转红。当事人记的教训是
+        「当日第 4 次同类坑：<strong>路径比较必须平台无关</strong>」。
+      </p>
+      <span class="anchor">证据：TODO.md:3-8</span>
+    </li>
+    <li>
+      <h4>测试全量跑，删掉了正在写的会话文件</h4>
+      <p>
+        一个审查成员在执行任务时自己跑了 <code>npm test</code>，而 <code>team-e2e</code> 的 <code>afterEach</code> 里执行了
+        <code>rm -rf PEERS_DIR</code>——删掉了它自己与同批成员正在写的会话文件，该成员会话 117 条历史全失，
+        磁盘只剩 seq 118 之后的部分。修法是加 <code>setPeersDir()</code> 让测试隔离到临时目录。
+        教训：<strong>全局共享的运行时目录，测试无权清理</strong>。
+      </p>
+      <span class="anchor">证据：TODO.md:678-682</span>
+    </li>
+    <li>
+      <h4>日志文件被外部删除 → 内存态与磁盘态静默分叉</h4>
+      <p>
+        实证序列：append 2 条 → 外部 <code>unlink</code> → 再 append 1 条 → <strong>内存 3 条、磁盘只剩 1 条（seq=3）</strong>，
+        前两条永久丢失且无任何检测；残缺的磁盘那份反而被 <code>restore</code> 当完整日志读回。
+        修法是 <code>FileIdentity</code>（dev + ino + size）——见 §6 的代码摘录。
+      </p>
+      <span class="anchor">证据：TODO.md:683-687；<code>session/storage/jsonl.ts:49</code>；<code>packages/core/test/session/event-log.test.ts:186</code></span>
+    </li>
+    <li>
+      <h4>步数背板卡在业务上限上，把「优雅停」变成「抛异常」</h4>
+      <p>
+        链 5 步/轮 × 缺省预算 200 轮 = 1000 步，而背板恰好是 <code>MAX_STEPS = 1000</code>，于是打转的会话不是被预算优雅停，
+        而是撞护栏抛异常、产品崩、调用方拿不到 stopReason。修法是把背板抬到 5000（约 1000 轮、留 5 倍余量），
+        并把这条写成不可退让的取值约束。回归用例：把 5000 改回 1000 即转红。
+      </p>
+      <span class="anchor">证据：<code>session/scheduler/scheduler.ts:139-147</code>；<code>spec/scheduler.md:76-81</code>；<code>packages/core/test/agent/repeat-guard.test.ts:424</code></span>
+    </li>
+    <li>
+      <h4>熔断只装在结束门 → 只要模型最后收得住，它就永远沉默</h4>
+      <p>
+        拒绝熔断原先只在模型试图结束时的完成门检查，且「连续」是尾部语义。真跑里模型最长连续被拒 10 次、累计 17 次，
+        却一次提醒都没发——因为它中途做了对照、末尾调了成功的工具，到门口时连续已归零，累计又没到 20。
+        修法是把熔断挪进循环：每批工具结果之后看一次，累计先判。
+      </p>
+      <span class="anchor">证据：<code>session/scheduler/steps/denial-guard.ts:4-13</code>、<code>session/scheduler/steps/denial-guard.ts:53</code>；<code>packages/core/test/session/scheduler/denial-guard.test.ts:106</code></span>
+    </li>
+    <li>
+      <h4>压缩阈值偏紧 → 活锁：每轮都压缩、上一轮读的东西下一轮就没了</h4>
+      <p>
+        产品缺省曾是「窗口 64k / 保留 8 条」，触发阈值只有 <code>64k − 20k 预留 − 13k buffer = 31k</code>，
+        而任务工作集一开始就超过它：200 轮的跑里出现 215 次压缩、<code>read_file</code> 158 次但只覆盖 15 个不同文件
+        （91% 是重复读），跑满预算而写文件的调用是 0 次。改判为窗口 1M / 保留 40 条，并开
+        <code>DALUO_SESSION_CONTEXT_TOKENS</code> 与 <code>DALUO_SESSION_KEEP_MESSAGES</code> 两个 env 旋钮。
+      </p>
+      <span class="anchor">证据：<code>session/context-budget.ts:53-59</code>；<code>spec/compaction.md:125-148</code></span>
+    </li>
+    <li>
+      <h4>「能读不能续写」：损坏的 seq 被延后到下一次交互才爆</h4>
+      <p>
+        <code>append</code> 有 seq 单调校验，但读取路径只做 schema 校验——<code>[1,2,1,2]</code> 这类并发写坏的日志能正常载入、
+        投影也正常，之后<strong>每条 append 都抛「seq 不单调」</strong>，故障从启动时推迟到第一次写。修法是在载入时校验
+        seq 严格递增并 fail loud；正常递增日志不误伤。
+      </p>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:262-269</code>；<code>packages/core/test/session/storage/jsonl.test.ts:233</code></span>
+    </li>
+    <li>
+      <h4>容忍残行却不修它 → 下次 append 把它变成「中间损坏行」</h4>
+      <p>
+        torn tail 被容忍的那一刻，如果不物理截掉，下一次 append 会把新事件接在残行后面，残行就不再是「末行」，
+        而是中间损坏行——会话在下一次启动时彻底不可读。所以容忍与修复必须成对出现，这也是
+        <code>repairTornTail</code> 存在的唯一理由。
+      </p>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:118-122</code>、<code>:170</code>；<code>spec/jsonl-store.md:21-25</code></span>
+    </li>
+    <li>
+      <h4>「空转绿」的测试：建链失败就提前 return，被记成 passed</h4>
+      <p>
+        一条符号链接用例里，建链失败会 <code>return</code>（提前退出），于是它被记成通过；直到做变异验证时
+        「去掉对应实现该用例却没变红」才发现它从来没真跑过。修法是建不了链就 <code>console.warn</code> 说出来，
+        并在 Windows 上改用不需要开发者模式的 junction 让它真跑。
+      </p>
+      <span class="anchor">证据：<code>packages/core/test/agent/bash-escape.test.ts:194-205</code></span>
+    </li>
+  </ol>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/04-governance.html">第四章 · 会话治理</a><span class="upcoming">编写中</span>（第 6 条的完整事故复盘在那里）。</li>
+    <li>spec：<code>spec/compaction.md</code>（活锁改判节）、<code>spec/jsonl-store.md</code>（演进节）。</li>
+  </ul>
+
+  <h2 id="decisions">§11 关键设计决策索引</h2>
+
+  <p>
+    14 条最容易踩错、也最能解释代码形态的决策。每张卡四栏：决策是什么 / 为什么这么选（含被否掉的替代方案）/
+    证据（可核对的位置）/ 对应 spec。章节页会逐条展开。
+  </p>
+
+  <ol class="decisions">
+
+    <li class="decision">
+      <h4><span class="dn">01</span>会话真相 = append-only 事件日志，且事件先追加、投影后推导</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案是「先跑后落库」（result-sourced）或另存一份状态快照。两者都让「崩溃后能回到同态」失去保证：
+          先跑后落库时，崩溃会吃掉那段已执行的动作；另存快照则迟早与日志分叉。<code>CLAUDE.md:52</code> 把这条写成红线。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/event-log.ts:101</code>（先落盘后投影）、<code>session/storage/jsonl.ts:13</code>（格式版本）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/event-log.md</code>、<code>spec/jsonl-store.md</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">02</span>读态一律由 fold 推导，不提供第二读法</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          有第二读法就有第二个真相，二者迟早分叉。进程内的增量 fold 态之所以可以存在，是因为它有一个可检验的等价条件
+          （<code>current === foldSession(events)</code>），而不是因为「快一点」。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/fold.ts:151</code>、<code>:350</code>；<code>packages/core/test/session/event-log.test.ts:167</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/fold.md</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">03</span>主循环的分支是 Step，不是 <code>if</code></h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          前两代把 overflow / textLoop / compaction / fork 全塞进一个循环体（1297 行），新分支只能继续往里加，
+          且计数器在循环顶部声明、在深处判断，分支间隐式耦合。拆成 step 后每道护栏可独立测试、独立装配；
+          代价是「去向必须显式声明」。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/scheduler.ts:149</code>、<code>session/scheduler/steps/</code> 8 个文件</dd>
+        <dt>spec</dt>
+        <dd><code>spec/scheduler.md</code>（§166 的 grep 验收判据）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">04</span>游标由 <code>outcome.next</code> 驱动，不由数组顺序决定</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          数组顺序会让人误以为「排在后面就不会被跳过」。显式 next 把「某条链被整条略过」这种 bug 逼到装配处可见——
+          代价就是必须手写每一环，<code>agent/runner.ts:635</code> 的注释专门提醒了这一点。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/runner.ts:617</code>（装配）、<code>session/scheduler/scheduler.ts:181</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/scheduler.md</code>（领域语言：游标回归）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">05</span>步数背板必须远超任何业务闸</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          背板的语义是「调度器坏了」，不是「跑够了」。一旦它与业务上限同量级，用户看到的就不是「预算优雅停 + 原因」，
+          而是抛异常、产品崩。<code>MAX_STEPS = 5000</code> 是「链 5 步/轮 ≈ 1000 轮」的 5 倍余量。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/scheduler.ts:147</code>；<code>packages/core/test/agent/repeat-guard.test.ts:424</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/scheduler.md:76-81</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">06</span>拒绝熔断装在循环里，且累计先判</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案是只装在结束门（原实现）。实测证明它无效：交替形态（撞一次→对照→再撞）让连续计数永远到不了 3，
+          而「最后收得住」的模型本来就不需要被拦。先判累计（≥20 直接止损）才能看见「它一直在撞」。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/steps/denial-guard.ts:53</code>；<code>agent/denial.ts:19</code>、<code>:21</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/policy.md</code>（拒绝熔断节）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">07</span>完成度是结构性核验，不是提示词要求</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          提示词成本低但管不住：探测里 agent 靠心算、自编轻验证敷衍，甚至用 <code>globalThis</code> 挂载绕开真实实现。
+          替代方案是像上游那样的「可配钩子」——那是权威门禁不是证据门禁，没跑过的东西照样能声称跑过。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/steps/completion-guard.ts:476</code>、<code>session/scheduler/steps/completion-guard.ts:186</code>（新改动让旧验证失效）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/a2-plan-goal.md</code>（A2b 节）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">08</span>「不可验证」走结构化声明，而不是加宽文本匹配</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          只按文本拦会逼模型删掉诚实的保留意见（说个谎换绿灯）；只按文本放等于免责。结构化声明一次工具调用，
+          换来可审计：四要素齐全、分类是枚举、guard 用同一套规则复核（日志被改或字段不全都不算）。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/steps/completion-guard.ts:232</code>（复核）、<code>:377</code>（豁免只作用于自述）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/a2-plan-goal.md</code>（A2b-4 结论变更）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">09</span>torn tail 只容忍末行物理残行，且必须立刻物理截掉</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案「一律 fail loud」会让整个会话弃档——<code>--resume</code> 直接失败，用户只能删日志丢历史。
+          容忍而不修则是另一个坑：残行会在下次 append 时变成中间损坏行。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/storage/jsonl.ts:241</code>、<code>:170</code>、<code>:122</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/jsonl-store.md</code>（演进节）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">10</span>日志文件身份（dev + ino + size）在每次 append 前校验</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          不校验的后果不是「报错」而是「静默分叉」：文件被外部删除后 <code>open</code> 会新建空文件，从零重写，
+          残缺磁盘反成真相。dev + ino 识别「同路径换了文件」，size 兜住截断。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/storage/jsonl.ts:104</code>、<code>:49</code>；<code>packages/core/test/session/storage/jsonl.test.ts:190</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/jsonl-store.md:91</code>（文件身份校验节）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">11</span>投影层的语义违规「拒应用 + 记录」，不 throw</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          fold 对已落盘事件抛错会造成磁盘 / 内存分叉，比违规本身更严重。所以选择「保持最后一个合法状态 + 把违规写进
+          <code>team.failures</code>」，并要求上层把「有 N 条被拒」显示出来。校验也不能只留在 service 层——
+          service 不是唯一写入方。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/fold.ts:103</code>、<code>:333</code>；<code>packages/core/test/session/fold.test.ts</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md</code>（投影层校验与「不静默」原则）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">12</span>决策点走 cordis 的 waterfall，不引第二套 DI</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          双 DI 体系并存（Effect + Cordis 桥接）是上一代的债。替代方案是自研分发器——它要重新解决生命周期、
+          短路语义与类型化，而 cordis 已有；这里只是薄封装直调 <code>ctx.waterfall</code>。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>hooks/decision-points.ts:80</code>、<code>:85</code>、<code>:90</code>、<code>:95</code>、<code>:100</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/decision-points.md</code>（红线：不引第二套 DI）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">13</span>派生存储的判据只有一条：删掉它会不会丢信息</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          允许 SQLite/FTS 这类只读派生索引存在，前提是能由日志全量重建；一旦被 fold 或压缩读取，它就成了第二真相。
+          这条判据同时解释了为什么「进程内增量 fold 态」合法而「落盘快照」不合法。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>search/derived-index.ts:69</code>、<code>:62</code>（越界即抛的边界错误）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/derived-index.md</code>（判别标准节）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">14</span>防递归靠「工具不注册」，不靠运行期拒绝</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          运行期拒绝依赖调用方把参数传对才触发；而对模型来说「工具不存在」是硬事实。
+          <code>enableSubagent</code> / <code>enableWorkflow</code> 缺省关闭，子 run 不再打开同类能力，天然单层。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/runner.ts:111</code>、<code>:116</code>；<code>agent/runner.ts:365</code>（子 run 不继承这两面）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md:133</code>（结构性防线）、<code>spec/a3-subagent.md</code></dd>
+      </dl>
+    </li>
+
+  </ol>
+
+  <ul class="extend">
+    <li>深潜：每条决策的展开分散在五章，索引见 <a href="#chapters">§13 章节导航</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/decision-points.md</code>（分派器与红线）、<code>spec/sdk-surface.md</code>（策展入口判据）。</li>
+  </ul>
+
+  <h2 id="patterns">§12 可迁移的设计模式</h2>
+
+  <p>
+    下面 5 条是<strong>换个项目也能用</strong>的做法，不是本仓特有的实现细节。每条给锚点，方便你回源码看它实际长什么样。
+  </p>
+
+  <ul class="plain">
+    <li>
+      <strong>只追加的事件日志 + 纯函数投影。</strong> 把「写」收敛成一条 append 路径（带前置校验），把「读」收敛成一个
+      纯函数 reduce。判断某份存储该不该存在时用一个问题：删掉它会不会丢信息——不会就是派生，可以随时重建。
+      锚点：<code>session/event-log.ts:78</code>、<code>session/fold.ts:350</code>。
+    </li>
+    <li>
+      <strong>把分支写成声明式的 step，而不是 if。</strong> 让「下一步去哪」变成数据（返回值），把「判断条件」关进各自的
+      单元里。收益不是少写几行，而是每道护栏可以单独测、单独换；代价是去向必须显式声明，否则会静默跳过。
+      锚点：<code>session/scheduler/scheduler.ts:181</code>、<code>agent/runner.ts:617</code>。
+    </li>
+    <li>
+      <strong>闸先量后判，且闸本身要能被证伪。</strong> 发布任何检查前先做变异验证：把被检查的实现去掉，闸必须转红。
+      本仓所有「结构门」都按这条走，并且专门记录了反例——一条符号链接用例因建链失败提前 return，被记成 passed，
+      直到变异验证时才暴露它从未真跑。
+      锚点：<code>packages/core/test/agent/bash-escape.test.ts:196</code>、<code>scripts/check-docs-site.ts</code> 的自测段。
+    </li>
+    <li>
+      <strong>动态内容不进静态前缀。</strong> 会变的东西（技能目录、日期、工作区快照、记忆命中）走独立的动态上下文块，
+      静态 system 保持字节稳定——这样跨轮的前缀一致，才有缓存与可复现性可言。
+      锚点：<code>agent/context-block.ts:9</code>（块预算）、<code>agent/context-block.ts:22</code>（拼块）。
+    </li>
+    <li>
+      <strong>用「不注册」代替「运行期拒绝」。</strong> 需要限制能力时，别让工具存在再在运行期拦——让它在那个上下文里
+      根本不存在。防御变成硬事实，而不是依赖调用方配合。
+      锚点：<code>agent/runner.ts:111</code>、<code>agent/runner.ts:116</code>、<code>spec/agent-team.md:133</code>。
+    </li>
+  </ul>
+
+  <ul class="extend">
+    <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a><span class="upcoming">编写中</span></li>
+    <li>spec：<code>spec/a2-plan-goal.md</code>（「闸必须能失败」的实践）、<code>spec/system-prompt.md</code>（静态/动态分层）。</li>
+  </ul>
+
+  <h2 id="chapters">§13 章节导航</h2>
+
+  <p>
+    五章按「真相 → 循环 → 工具 → 治理 → 协作」的顺序下钻，每章都从本页的机制小节与决策索引条目出发。
+  </p>
+
+  <ul class="chapters">
+    <li>
+      <a href="chapters/01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">schema 与格式版本、append 的三道校验、torn tail 容忍边界、fold 的合并规则与 team 系校验。</span>
+    </li>
+    <li>
+      <a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">Step 接口与游标、11 个 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
+    </li>
+    <li>
+      <a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">工具契约与注册表、有界并发与保序落盘、五个 waterfall 派发点、策略档位与确认通道。</span>
+    </li>
+    <li>
+      <a href="chapters/04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">轮次与结果预算、上下文预算与压缩事件、压缩活锁的复盘、跨会话记忆、可丢弃派生索引的边界。</span>
+    </li>
+    <li>
+      <a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
+    </li>
+  </ul>
+
+  <nav class="pager" aria-label="翻页">
+    <ul>
+      <li class="spacer">本页是首页</li>
       <li>
-        <a href="chapters/01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+        <a href="chapters/01-event-log-fold.html">下一章 · 真相层：事件日志与 fold →</a>
         <span class="upcoming">编写中</span>
-        <span class="desc">schema 与格式版本、append-only 语义、torn tail 容忍边界、fold 如何把事件重放成读态。</span>
-      </li>
-      <li>
-        <a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
-        <span class="upcoming">编写中</span>
-        <span class="desc">Step 接口与游标、8 个护栏 step 的分工、背板与业务闸的边界、装配期显式连线。</span>
-      </li>
-      <li>
-        <a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a>
-        <span class="upcoming">编写中</span>
-        <span class="desc">工具契约与注册表、并发分发、五个 waterfall 派发点、策略档位与确认通道。</span>
-      </li>
-      <li>
-        <a href="chapters/04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
-        <span class="upcoming">编写中</span>
-        <span class="desc">轮次与结果预算、上下文预算与压缩事件、跨会话记忆、可丢弃派生索引的边界。</span>
-      </li>
-      <li>
-        <a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
-        <span class="upcoming">编写中</span>
-        <span class="desc">团队任务板与 CAS、议会的结构化裁决、声明式工作流 DAG、对外能力两端。</span>
       </li>
     </ul>
-  </section>
+  </nav>
 
   <footer class="site-footer">
-    <p>大罗（daluo）源码解读站 · 总览页。对应提交 <code>79fce7e</code>（引自任务约定；本站快照内无 <code>.git</code>，未在本地校验该 hash）。</p>
-    <p>由 daluo 自审（self-review）产出 · 2026-09-14 · 静态页，零 JS、零外部依赖。</p>
+    <p>本次解读基于 commit <code>db1cb4f</code>（该 commit 已在本仓库核对存在）。</p>
+    <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
+    <p>静态页：零 JS、零外部依赖、零 CDN。深色模式只切换设计 token。</p>
   </footer>
 
 </main>
+</div>
 
 </body>
 </html>

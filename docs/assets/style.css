@@ -1,36 +1,35 @@
-/* 大罗（daluo）源码解读站 —— 唯一外部样式表。
-   硬约束：零 CDN、零外部字体、零 JS 框架。全部字体走系统字体栈。 */
+/* 大罗（daluo）源码解读站 —— 唯一外部样式表（v2）。
+   硬约束：零 CDN、零外部字体、零 JS。全部字体走系统字体栈；
+   深色模式只换 token 值，不写第二套布局。 */
 
 :root {
   color-scheme: light dark;
 
-  --bg: #fcfbf8;
-  --fg: #1d2126;
-  --muted: #5c6572;
-  --line: #e4dfd6;
-  --card: #ffffff;
-  --accent: #8a5a2b;
-  --accent-soft: #f5efe6;
-  --code-bg: #f4f1ea;
+  /* 语义色板：6 个 + 1 个次强调（--accent-soft） */
+  --paper: #fcfcfb;    /* 页面底（近白，不是米黄） */
+  --surface: #ffffff;  /* 卡片面 */
+  --line: #e7e7e5;     /* 分隔线（中性灰） */
+  --ink: #16181d;      /* 正文（近黑） */
+  --muted: #6b7280;    /* 次要文字 */
+  --accent: #1f6f6b;   /* 强调（深青） */
+  --accent-soft: #eef5f4;
 
-  /* 正文可读行宽（约 70ch）。图与表用 .wide 出血到更宽。 */
-  --measure: 70ch;
+  --measure: 68ch;
+  --radius: 12px;
 
-  --sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
-    "Noto Sans SC", sans-serif;
-  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14161a;
-    --fg: #e4e6e9;
+    --paper: #0f1115;
+    --surface: #161a20;
+    --line: #262b33;
+    --ink: #e6e8ec;
     --muted: #99a2af;
-    --line: #2c3138;
-    --card: #1b1f24;
-    --accent: #dda76b;
-    --accent-soft: #241f18;
-    --code-bg: #22262c;
+    --accent: #6ec5bc;
+    --accent-soft: #14302e;
   }
 }
 
@@ -44,16 +43,15 @@ html {
 
 body {
   margin: 0;
-  overflow-x: hidden;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--paper);
+  color: var(--ink);
   font-family: var(--sans);
-  font-size: 16px;
+  font-size: 17px;
   line-height: 1.75;
   text-rendering: optimizeLegibility;
 }
 
-/* ── 顶部导航条 ── */
+/* ── 顶部导航（含当前页高亮） ── */
 
 .site-nav {
   position: sticky;
@@ -62,23 +60,22 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.25rem 1.1rem;
-  padding: 0.6rem clamp(0.9rem, 4vw, 2rem);
-  background: var(--bg);
+  gap: 4px 28px;
+  padding: 12px clamp(16px, 4vw, 32px);
+  background: var(--paper);
   border-bottom: 1px solid var(--line);
-  font-size: 0.9rem;
+  font-size: 15px;
 }
 
 .site-nav .brand {
-  font-weight: 650;
+  font-weight: 700;
   letter-spacing: 0.02em;
-  margin-right: 0.4rem;
 }
 
 .site-nav a {
   color: var(--muted);
   text-decoration: none;
-  padding-bottom: 1px;
+  padding-bottom: 2px;
   border-bottom: 1px solid transparent;
 }
 
@@ -88,47 +85,141 @@ body {
   border-bottom-color: var(--accent);
 }
 
-/* ── 正文容器 ── */
-
-main {
-  max-width: var(--measure);
-  margin: 0 auto;
-  padding: 2.2rem 0 3rem;
+.site-nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 650;
+  border-bottom-color: var(--accent);
 }
 
-/* 窄屏时给正文留出左右边距 */
-@media (max-width: 46rem) {
+/* ── 版式：单列（窄屏）/ 正文 + sticky 页内目录（≥1100px，纯 CSS） ── */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+  max-width: calc(68ch + 300px);
+  margin: 0 auto;
+  padding: 32px clamp(16px, 4vw, 32px) 0;
+}
+
+main {
+  min-width: 0;
+  max-width: var(--measure);
+}
+
+.toc {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 16px 20px;
+  font-size: 15px;
+  line-height: 1.6;
+  /* 窄屏折到正文上方时与正文同宽，不要比正文更宽 */
+  max-width: var(--measure);
+}
+
+.toc h2 {
+  font-size: 15px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.toc ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.toc li {
+  margin: 4px 0;
+}
+
+.toc a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.toc a:hover,
+.toc a:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+@media (min-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 68ch) 268px;
+    justify-content: center;
+    align-items: start;
+  }
+
+  /* DOM 顺序是「目录在前」以便窄屏折到正文上方，所以宽屏必须显式指定列——
+     否则 auto-placement 会把目录放进宽列、正文挤进 268px 的窄列。 */
   main {
-    padding-inline: 1.25rem;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .toc {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: 72px;
+    max-height: calc(100vh - 104px);
+    overflow: auto;
   }
 }
 
+/* ── 标题四阶 ── */
+
 h1 {
-  font-size: clamp(1.7rem, 4.4vw, 2.25rem);
-  line-height: 1.25;
-  margin: 0 0 0.6rem;
+  font-size: 34px;
+  line-height: 1.3;
+  margin: 0 0 16px;
   letter-spacing: -0.01em;
 }
 
 h2 {
-  font-size: 1.32rem;
-  margin: 2.8rem 0 0.8rem;
-  padding-top: 1.3rem;
+  font-size: 25px;
+  line-height: 1.35;
+  margin: 2.2em 0 0.6em;
+  padding-top: 24px;
   border-top: 1px solid var(--line);
+  letter-spacing: -0.005em;
+}
+
+/* 分部标题（第一部分 / 第二部分 / 第三部分）：是分组带不是标题，故用 <p> 而非 <h*> */
+p.part {
+  margin: 2.6em 0 0;
+  padding: 12px 0 0;
+  border-top: 2px solid var(--line);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }
 
 h3 {
-  font-size: 1.06rem;
-  margin: 1.8rem 0 0.5rem;
+  font-size: 19px;
+  margin: 2.2em 0 0.6em;
+}
+
+h4 {
+  font-size: 17px;
+  margin: 2.2em 0 0.6em;
 }
 
 p {
-  margin: 0.75rem 0;
+  margin: 16px 0;
 }
 
 .lede {
-  font-size: 1.06rem;
+  font-size: 19px;
+  line-height: 1.65;
   color: var(--muted);
+  margin-bottom: 24px;
 }
 
 .muted {
@@ -139,58 +230,69 @@ a {
   color: var(--accent);
 }
 
+ul,
+ol {
+  padding-left: 24px;
+}
+
+ul.plain {
+  padding-left: 24px;
+}
+
+ul.plain li {
+  margin: 12px 0;
+}
+
+li {
+  margin: 8px 0;
+}
+
 code,
 kbd,
 samp {
   font-family: var(--mono);
-  font-size: 0.875em;
-  background: var(--code-bg);
+  font-size: 0.86em;
+  background: var(--accent-soft);
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 0.06em 0.34em;
-  white-space: nowrap;
+  padding: 1px 5px;
+  /* 行内 chip 允许在必要时断行——本页的引用是完整仓库路径（最长 70+ 字符），
+     nowrap 会让它撑破 68ch 度量、把整页拖出横向滚动条。 */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-ul.plain {
-  padding-left: 1.2rem;
-}
-
-ul.plain li {
-  margin: 0.3rem 0;
-}
-
-/* ── 图（含内联 SVG） ── */
+/* ── 图（含手写内联 SVG）：卡片化 ── */
 
 figure {
-  margin: 1.6rem 0;
+  margin: 24px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 18px;
 }
 
 figure svg {
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  padding: 0.6rem;
 }
 
 figcaption {
-  margin-top: 0.5rem;
-  font-size: 0.86rem;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.7;
   color: var(--muted);
-  line-height: 1.6;
 }
 
-/* SVG 内部绘图元素的默认样式（文档级 CSS 可作用于内联 SVG） */
+/* SVG 内部视觉语言：盒子圆角 / 描边 / 字号两档 / 统一箭头，全页一致 */
 figure svg text {
   font-family: var(--sans);
-  font-size: 12px;
-  fill: var(--fg);
+  fill: var(--ink);
 }
 
 figure svg .svg-box {
-  fill: var(--card);
+  fill: var(--surface);
   stroke: var(--line);
   stroke-width: 1.2;
 }
@@ -207,32 +309,6 @@ figure svg .svg-truth {
   stroke-width: 2;
 }
 
-figure svg .svg-title {
-  font-size: 13px;
-  font-weight: 650;
-}
-
-figure svg .svg-sub {
-  font-size: 11px;
-  fill: var(--muted);
-}
-
-figure svg .svg-note {
-  font-size: 11.5px;
-  fill: var(--muted);
-}
-
-figure svg .svg-layer {
-  font-size: 13px;
-  font-weight: 650;
-  fill: var(--accent);
-}
-
-/* 只切字体族，不设字号——好与 .svg-title / .svg-sub 组合使用 */
-figure svg .svg-mono {
-  font-family: var(--mono);
-}
-
 figure svg .arrow {
   stroke: var(--muted);
   stroke-width: 1.4;
@@ -243,98 +319,297 @@ figure svg .arrow-head {
   fill: var(--muted);
 }
 
-/* ── 宽出血：图与表可以比正文列更宽，仍居中 ── */
+figure svg .cross {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 4;
+  fill: none;
+}
 
-.wide {
-  width: min(62rem, calc(100vw - 2.5rem));
-  margin-inline: calc(50% - min(31rem, calc(50vw - 1.25rem)));
+.svg-title {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.svg-sub {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.svg-note {
+  font-size: 11.5px;
+  fill: var(--muted);
+}
+
+.svg-layer {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--accent);
+}
+
+.svg-mono {
+  font-family: var(--mono);
+}
+
+/* ── 代码摘录：出处 + 不换行横向滚动 ── */
+
+.code {
+  margin: 20px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.code .code-src {
+  display: block;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.code pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.code pre code {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 14px;
+  white-space: pre;
+}
+
+/* ── callout：三类语义，同一页里样式可区分 ── */
+
+.callout {
+  margin: 20px 0;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 12px 16px;
+  font-size: 16px;
+}
+
+.callout .label {
+  display: inline-block;
+  margin-right: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.callout p {
+  margin: 4px 0;
+}
+
+.callout--invariant {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.callout--invariant .label {
+  color: var(--accent);
+}
+
+.callout--trap {
+  border-left-color: var(--ink);
+}
+
+.callout--trap .label {
+  color: var(--ink);
+}
+
+.callout--unverified {
+  border-left-color: var(--muted);
+  border-left-style: dashed;
+}
+
+.callout--unverified .label {
+  color: var(--muted);
 }
 
 /* ── 表格 ── */
 
+.table-wrap {
+  margin: 24px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-x: auto;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.88rem;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 1.6;
 }
 
 caption {
   caption-side: top;
   text-align: left;
-  font-size: 0.86rem;
+  padding: 12px 16px 8px;
+  font-size: 13px;
   color: var(--muted);
-  padding-bottom: 0.45rem;
 }
 
 th,
 td {
   text-align: left;
   vertical-align: top;
-  padding: 0.5rem 0.7rem;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 thead th {
-  border-bottom: 1.6px solid var(--line);
-  font-size: 0.84rem;
-  letter-spacing: 0.02em;
+  background: var(--accent-soft);
+  font-size: 13px;
+  letter-spacing: 0.03em;
   color: var(--muted);
-}
-
-tbody tr:nth-child(even) {
-  background: color-mix(in srgb, var(--line) 26%, transparent);
-}
-
-tbody td:first-child {
   white-space: nowrap;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 td code,
 th code {
-  font-size: 0.83rem;
+  white-space: nowrap;
 }
 
-/* ── 决策索引 ── */
+/* ── 决策卡（四栏：决策 / 为什么 / 证据 / spec） ── */
 
 ol.decisions {
-  padding-left: 1.2rem;
+  list-style: none;
+  padding: 0;
+  margin: 24px 0;
 }
 
-ol.decisions > li {
-  margin: 0.85rem 0;
-  padding-left: 0.15rem;
+li.decision {
+  margin: 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 16px 20px;
 }
 
-ol.decisions .why {
+li.decision h4 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+
+li.decision .dn {
+  display: inline-block;
+  min-width: 32px;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+dl.dcols {
+  margin: 0;
+  font-size: 16px;
+}
+
+dl.dcols dt {
+  float: left;
+  clear: left;
+  width: 72px;
   color: var(--muted);
+  font-size: 13px;
+  line-height: 1.85;
+  padding-top: 3px;
 }
 
-ol.decisions .anchor {
+dl.dcols dd {
+  margin: 0 0 4px 84px;
+}
+
+/* ── 坑清单 ── */
+
+ol.traps {
+  list-style: none;
+  padding: 0;
+  margin: 24px 0;
+}
+
+ol.traps > li {
+  margin: 0 0 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 16px 20px;
+}
+
+ol.traps h4 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+
+.anchor {
   display: block;
-  margin-top: 0.2rem;
-  font-size: 0.82rem;
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
   color: var(--muted);
 }
 
-/* ── 章节导航卡片 ── */
+/* ── 延伸（每节末尾） ── */
+
+ul.extend {
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  list-style: none;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+ul.extend li {
+  margin: 4px 0;
+}
+
+/* ── 章节导航 ── */
 
 ul.chapters {
   list-style: none;
   padding: 0;
+  margin: 24px 0;
   display: grid;
-  gap: 0.7rem;
+  gap: 12px;
 }
 
 ul.chapters li {
+  margin: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.7rem 0.9rem;
-  background: var(--card);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 14px 18px;
 }
 
 ul.chapters a {
-  font-weight: 600;
+  font-weight: 650;
   text-decoration: none;
 }
 
@@ -345,31 +620,61 @@ ul.chapters a:focus-visible {
 
 ul.chapters .desc {
   display: block;
-  font-size: 0.86rem;
+  margin-top: 4px;
+  font-size: 15px;
   color: var(--muted);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .upcoming {
-  font-size: 0.74rem;
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 0.05rem 0.5rem;
+  font-size: 12px;
   color: var(--muted);
-  margin-left: 0.4rem;
   white-space: nowrap;
+}
+
+/* ── pager（本页是首页，只给「下一章」） ── */
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 32px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.pager ul {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pager .spacer {
+  flex: 1;
+  color: var(--muted);
 }
 
 /* ── 页脚 ── */
 
 .site-footer {
-  margin-top: 3rem;
-  padding-top: 1.2rem;
+  margin-top: 32px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
-  font-size: 0.85rem;
+  font-size: 14px;
   color: var(--muted);
 }
 
 .site-footer p {
-  margin: 0.35rem 0;
+  margin: 6px 0;
 }
