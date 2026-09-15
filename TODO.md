@@ -109,6 +109,72 @@
 - [ ] **未核实**：`repo_graph` 是否**真的减少**了工作量（读了更少的文件/token）——需要一次**受控 A/B**
   （同任务、同快照，一次带 `repo_graph`、一次不带），目前只有「它被用了、且用得对」的证据，没有省下了什么的证据
 
+## 对齐 dsh Web 端（2026-09-15 规划；口径见 `spec/web-desktop.md`）
+
+**依据**：`spec/web-desktop.md`（proposed）的功能清单 + 本轮逐条实测（dsh 侧行数、daluo 侧零命中均已复核）。
+**核心判断**：UI 只是壳——**每一项是否成立取决于宿主面**（dsh 清单里每条的宿主依赖都是 `remote.*`）。
+所以里程碑 1 全是宿主事件/API，不是前端。
+**三个前提（按建议默认，若改判下面的顺序要重排）**：① 采纳「明确不做」6 条；② 先宿主后 UI；③ v1 不做权限降档。
+
+### 里程碑 1：地基（每项都要动 `SessionEvent` 契约 ⇒ **先落 spec** + 与实现同 commit 同步）
+
+- [ ] **M1-1 传输载体：loopback + 信任围栏 + SSE + 可替换 seam**
+  - 现状：server 只有 3 个端点（`packages/server/src/server.ts:159/164/227` 的 `/health`、`/chat`、`/sessions`）；
+    `spec/b3-server.md:25` 的 bin 只写 `listen(port)`——**不传 host 会绑全接口**（要顺手补的缺口）
+  - 要做：bin 显式 `127.0.0.1`；Host/Origin 校验 + 拒 `sec-fetch-site: cross-site`；每进程随机 launch token
+    换 HMAC 签名 Cookie（`HttpOnly; SameSite=Strict`；loopback HTTP 故意不带 `Secure`）；SSE 事件流；
+    `handleFetch(request) → Response` 形状的**载体 seam**（桌面端将来换帧管道时不用重写上层）
+  - 判据：真起服务；伪造 Host / 跨站请求被拒；断线重连按 seq 重放补齐；引入压缩时 `text/event-stream` 未被缓冲住
+- [ ] **M1-2 workspace 实体（多工作区）**
+  - 现状：`workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104`），无事件与投影
+  - 要做：workspace 事件 + fold 投影 + 生命周期（创建/改名/删/排序/归档）
+  - 判据：多工作区真跑；重放等价（`current === foldSession(events)` 不变式不破）
+- [ ] **M1-3 会话生命周期：rename / fork / archive**
+  - 现状：零命中（`rename` 的两处命中都是**文件**重命名语义：`auto-plan.ts:28` 关键词表、`search-index.ts:71` inode 注释）。
+    **注意**：team 里有个 `context: 'fresh' | 'fork'` 字段，但 **fork 未实现、当前等价 fresh**
+    （`team/service.ts:104`、`event/schema.ts:249`）——与「从某条消息 fork 会话」不是一回事，别混
+  - 要做：rename / archive 是元数据事件；**fork 必须记源会话 + 源 seq**（否则重放不等价）
+  - 判据：fork 出的会话在源 seq 前缀上与源会话**逐事件一致**；archive 后不在缺省列表、可显式取回
+- [ ] **M1-4 会话分页与流式**
+  - 现状：server 无流式；dsh 侧的 `page` / `mode: 'stream'`（`packages/api/session-controller/src/index.ts:388,400`）没有对应
+  - 要做：按 seq 窗口的分页 API + SSE follow
+  - 判据：大会话翻页不重不漏；流式内容与 fold 逐字一致
+
+### 里程碑 2：UI 前置的宿主能力（各自独立、可并行；每项自带 spec + 判据）
+
+- [ ] **M2-1 命令注册表（斜杠命令 list/execute）** —— 现状无；判据：注册 → 列出 → 执行 → 结果落事件
+- [ ] **M2-2 `@` 引用解析（文件/目录/会话/子代理）** —— 现状缺；判据：解析成结构化引用 + 越界拒绝（复用 policy 白名单）
+- [ ] **M2-3 工作区文件读 API（右侧文件树）** —— 现状缺；判据：只读、cwd 白名单、大目录有界（不整树灌爆）
+- [ ] **M2-4 目录选择 API** —— 现状缺；web 先做浏览器内浏览，native 留给桌面
+- [ ] **M2-5 设置体系（命名空间 + 持久化 + 只读/可写分层）** —— 现状只有 `daluo config` 写 `<configHome>/config.json`（`packages/cli/src/user-config.ts:45`）
+- [ ] **M2-6 凭证 API（只写不读：describe/set/unset）** —— 判据：**读不回值**（只回「是否已设 + 末尾提示」）
+- [ ] **M2-7 会话内模型切换 + 模型目录 + 推理档位** —— 现状只有 env；**已有同源先例**：team 成员的 `model` 字段（`packages/core/src/agent/team/tools.ts:214`，异构议事会）
+- [ ] **M2-8 附件上传与展示** —— 现状 `attachment` 零命中；判据：上传落盘 → 事件引用 → `read_file` 能读回
+- [ ] **M2-9 Agent 预设（创建时固定、可编辑/复制/删除）** —— 现状无；判据：预设生效 + 改了预设不影响已建会话
+- [ ] **M2-10 消息反馈事件 + goal 分操作 API 面** —— 反馈：本文件「结构化人工反馈事件」已有条目；goal：现为**单工具 operation**（`get/create/update`，`tools/goal.ts:24`），dsh 侧是 6 个 `@Remote`（get/edit/pause/resume/complete/clear，`packages/goal/goal/src/index.ts:276,328,351,363,390,432`）
+- [ ] **M2-11 输入队列与 mid-turn steer** —— 现状自陈没有（`packages/core/src/agent/team/service.ts:235`）；判据：运行中队列可编辑/删除 + steer **真改变下一轮请求**
+- [ ] **M2-12 审批 / 提问通道 UI 化** —— 现状仅 CLI readline；判据：UI 接管；无通道仍 fail-safe deny（既有语义不破）
+- [ ] **M2-13 会话日志导出 API** —— 判据：导出与 JSONL 真相逐字一致
+
+### 里程碑 3：UI 呈现（宿主面定稿后）
+
+把 `spec/web-desktop.md` 表里**归属=呈现**的那些按 M1/M2 落定的 API 逐个做（流式输出、工具卡片树与专用视图、
+计划/目标/todo 面板、上下文占用环、团队/子代理面板、轨迹视图、主题/字号）。
+判据：对着**真实会话**跑起来，不是静态原型——空壳正是 `CLAUDE.md:12` 与 `spec/roadmap.md:18` 两条铁律禁止的。
+
+### 里程碑 4（可选，最后）：桌面壳
+
+约 **4.2k 行**（`apps/desktop/src` 3,080 + `renderer` 352 + `apps/desktop-host` 809），其中真正另写只有**帧编解码约 400 行**
+（`host-protocol.ts` 215 + `wire.ts` 184）；桌面独有用户可见功能 6 项（插件管理窗口 / 启动页 / 错误恢复页 /
+自动更新 / 单实例锁 / 原生目录选择器）。发布工程按 spec「明确不做」第 6 条：v1 unsigned + 内测分发。
+
+### 横切
+
+- [ ] **清单定稿后加结构门**：`spec/web-desktop.md` 每条必须二选一（真跑通判据 / 标不做 + 理由）。
+  **现在不能加**——清单仍是 proposed，闸会把待拍板项判红；而本仓规矩是闸必须**能红**（塞违规样本必须变红），
+  故只能在它改成 `accepted` 之后开。
+- 三个前提（范围 / 排序 / 权限降档）见 `spec/web-desktop.md` 的「待拍板」节；拍板后该 spec 改 `accepted`，本节顺序随之定稿。
+
 ---
 
 > 规则（CLAUDE.md）：每完成一项立即勾选 + 对应 commit hash；test 全绿 + `tsc --noEmit` 0 错才允许勾选。
