@@ -82,6 +82,7 @@ budget-guard → request → tool-dispatch → budget-guard
 |---|---|
 | 团队**成员**（peer） | `TeamConfig.memberBudget`（缺省 `{ maxTurns: 200 }`），经 `TeamService.memberBudget` 注入 peer run |
 | **子代理**（subagent） | `DEFAULT_SUBAGENT_BUDGET = { maxTurns: 200 }`（`budget.ts`，直接对齐 claudecode） |
+| **验证者**（`verify_work` 的独立会话） | `DEFAULT_VERIFY_BUDGET = { maxTurns: 60, maxDurationMs: 10 分钟 }`（决策 7——比子代理紧，因为它是**阻塞式**调用） |
 | **产品主会话**（CLI run/chat/tui、HTTP server、MCP server） | `DEFAULT_SESSION_BUDGET = { maxTurns: 200 }`（缺省，spec 决策 6）；server 另有 `maxTurns` 选项 |
 | 直接嵌入 `AgentRunner` 的调用方 | 不设（`RunInput.budget` 给不给由嵌入方定——**库没有产品语义**） |
 
@@ -118,6 +119,21 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 - **与熔断的分工**：`repeat-guard`（spec/repeat-reminder.md 决策 8）判**可机检的那一种**打转
   （完全相同重复，12 次止停）；预算兜**其余所有**形态（换参数打转、跨工具交替……）。两层都要有：
   只有熔断 → 变参打转仍崩；只有预算 → 要好几百轮才停（且直接调库的嵌入方没有预算）。
+
+### 7. 验证者预算单独一档（2026-09-15 新增，spec/a2-plan-goal.md A2b-6）
+
+**为什么不能沿用子代理的 200 轮**：`verify_work` 是**同步工具调用**——验证者跑多久，父级就阻塞多久
+（实测：站点编排那次 run 的三次验证让父级挂了 **16 + 30.7 + 37 分钟**，验证尾巴 67.6 分钟**长于产出本体**
+的 65.4 分钟）。子代理可以 `run_in_background`（父级继续干活），验证者不能，所以它的上限**直接等于**
+用户要等的墙钟。
+
+**决策**：`DEFAULT_VERIFY_BUDGET = { maxTurns: 60, maxDurationMs: 10 * 60_000 }`；两个旋钮各自覆盖
+（`DALUO_VERIFY_MAX_TURNS` / `DALUO_VERIFY_MAX_MINUTES`，**非法值 fail loud**，与决策 6 同规矩）。
+装配接缝 `RunInput.verifyBudget`；CLI 四入口（run/chat/tui 经 `setupSession`、`mcp-agent`）从 env 取，
+`server.ts` 用库缺省（嵌入方要改就显式传 `verifyBudget`）。
+
+**截断语义写死为严**：撞上限 → 验证结论**降级 `inconclusive`**（工具侧），并如实写明「未跑完 + 放宽旋钮名」。
+理由：验证的全部价值在于「跑完了才敢说没问题」；把截断当通过，等于把「没审」变成「审过了」。
 
 ## Out of Scope
 

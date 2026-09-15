@@ -26,6 +26,8 @@ function parseResume(argv: string[]): string | undefined {
 
 export interface ChatLoopOptions {
   logFile: string
+  /** 验证者预算（spec/a2-plan-goal.md A2b-6）：缺省 60 轮 / 10 分钟——它是阻塞式调用，上限=父级墙钟。 */
+  verifyBudget?: import('@daluo/core').RunBudget
   /** 会话 id（新会话用 s-<ts>；续跑时 runner 自动用历史 sessionId，此值仅新会话生效）。 */
   sessionId?: string
   llm: LlmClient
@@ -115,6 +117,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           decision: opts.decision,
           tools: opts.tools,
           budget, // 运行预算（spec/budget.md）：产品缺省 maxTurns 200，显式/env 可覆盖
+          // 验证者预算（A2b-6）：它是**阻塞式**调用，上限=用户要等的墙钟
+          ...(opts.verifyBudget ? { verifyBudget: opts.verifyBudget } : {}),
           planMode: planMode ?? 'auto', // 计划模式档（spec/plan-mode.md 演进节）
           enableSubagent: opts.enableSubagent ?? true,
           enableWorkflow: opts.enableWorkflow ?? true,
@@ -235,6 +239,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       sessionId,
       skills: s.skills,
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
+      verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
       llm,
       decision,

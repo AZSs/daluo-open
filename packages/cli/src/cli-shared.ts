@@ -11,7 +11,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
-  assembleTools, sessionBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
+  assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
 } from '@daluo/core'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
@@ -134,6 +134,12 @@ export interface SessionSetup {
    */
   budget: RunBudget
   /**
+   * 验证者预算（spec/a2-plan-goal.md A2b-6）：缺省 60 轮 / 10 分钟，
+   * `DALUO_VERIFY_MAX_TURNS` / `DALUO_VERIFY_MAX_MINUTES` 可放宽。
+   * **验证者是阻塞式调用**（父级全程等），所以它的上限直接等于用户要等的墙钟——不当成可选项。
+   */
+  verifyBudget: RunBudget
+  /**
    * 长会话压缩预算（spec/compaction.md 演进节）：**窗口取客户声明的 provider 值**（`DALUO_LLM_CONTEXT_WINDOW_TOKENS`），未声明则按保守兜底 128k；保留条数缺省 40、`DALUO_SESSION_KEEP_MESSAGES` 可覆盖。
    * **五个产品入口共用这一份**——先前 chat/server 各写一份字面量，run/tui/mcp 三处一个都没有。
    */
@@ -219,6 +225,8 @@ export async function setupSession(input: {
     // 运行预算（spec/budget.md「产品入口缺省」）：三个 CLI 入口（run/chat/tui）同源取它，
     // 不再各写一份「漏了就崩」的默认值。
     budget: sessionBudgetFromEnv(env),
+    // 验证者预算（spec/a2-plan-goal.md A2b-6）：同源取，env 可放宽
+    verifyBudget: verifyBudgetFromEnv(env),
     // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它；
     // env `DALUO_SESSION_CONTEXT_TOKENS` / `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（换模型/换任务时用）
     compact: sessionCompactBudget(config.contextWindowTokens, env),

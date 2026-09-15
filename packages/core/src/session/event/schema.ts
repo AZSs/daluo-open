@@ -107,6 +107,36 @@ export const SubagentReportSchema = BaseEventSchema.extend({
   result: z.string(),
 })
 
+/**
+ * verify/verdict（演进加入，spec/a2-plan-goal.md A2b-6）：独立验证者的**结构化结论**。
+ *
+ * **为什么是事件而不是只回工具结果**：验证者原本在日志里完全不可见，完成门只能对工具结果做
+ * **子串匹配**（`独立验证结果：verified`）——与「会话真相 = 事件日志」这条原则不相称，
+ * 而且一段自由文本就能骗过闸（实测确实存在这个口子）。结构化后完成门读**字段**；
+ * 验证花的账（轮数/usage）与「这一版验过没有」（主体指纹）也都留在日志里。
+ */
+export const VerifyVerdictSchema = BaseEventSchema.extend({
+  type: z.literal('verify/verdict'),
+  /** 验证者会话 id（`verify-<uuid>`）——与它的独立日志一一对应，可审计。 */
+  verifierId: z.string(),
+  /** 被验证的主张原文（重放时能看到「当时验的到底是什么」）。 */
+  claim: z.string(),
+  verdict: z.enum(['verified', 'falsified', 'inconclusive']),
+  /** 验证主体：本次覆盖的产物（显式 `artifacts` ∪ 会话中最后改动的非文档文件）。 */
+  artifacts: z.array(z.string()),
+  /** 主体内容指纹（16 位十六进制）。**取不到就不写**——不伪造。 */
+  subjectHash: z.string().optional(),
+  /** true = 复用既有结论（主体指纹未变，本次**没有**重跑验证者）。 */
+  reused: z.boolean().optional(),
+  /** 验证者实际跑了几轮（复用时不写——那次没跑）。 */
+  turns: z.number().int().nonnegative().optional(),
+  usage: LlmUsageSchema.optional(),
+  /** 非正常结束的原因（如 `budget-turns` / `budget-time`）；缺失 = 正常跑完。 */
+  stopReason: z.string().optional(),
+  /** 验证者独立会话日志路径。 */
+  logFile: z.string(),
+})
+
 /** 待办条目（todo/update 的整表载荷）。status 三态：pending/in_progress/completed。 */
 export const TodoSchema = z.object({
   id: z.string(),
@@ -378,6 +408,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   CompactionSummarySchema,
   SubagentStartSchema,
   SubagentReportSchema,
+  VerifyVerdictSchema,
   TodoUpdateSchema,
   PlanModeSchema,
   GoalSetSchema,
@@ -400,6 +431,7 @@ export type ToolResult = z.infer<typeof ToolResultSchema>
 export type CompactionSummary = z.infer<typeof CompactionSummarySchema>
 export type SubagentStart = z.infer<typeof SubagentStartSchema>
 export type SubagentReport = z.infer<typeof SubagentReportSchema>
+export type VerifyVerdictEvent = z.infer<typeof VerifyVerdictSchema>
 export type Todo = z.infer<typeof TodoSchema>
 export type TodoUpdate = z.infer<typeof TodoUpdateSchema>
 export type PlanMode = z.infer<typeof PlanModeSchema>

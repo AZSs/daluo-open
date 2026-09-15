@@ -7,6 +7,7 @@ import {
   renderVerifyOutput,
   type VerifyOutput,
 } from '../../src/agent/tools/verify.ts'
+import type { EventBody } from '../../src/agent/tools/subagent.ts'
 
 /**
  * verify_work（spec/a2-plan-goal.md A2b-5 / 能力差距审计 B6）：
@@ -76,7 +77,7 @@ describe('createVerifyWorkTool', () => {
     expect(text.split('\n')[0]).toBe('独立验证结果：verified（通过）')
     expect(text).toContain('3 passed 0 failed')
     expect(text).toContain('/tmp/verify-x.jsonl')
-    expect(runVerifier).toHaveBeenCalledWith({ claim: 'a.ts 已改且测试全绿', artifacts: ['src/a.ts'] })
+    expect(runVerifier).toHaveBeenCalledWith(expect.objectContaining({ claim: 'a.ts 已改且测试全绿', artifacts: ['src/a.ts'] }))
   })
 
   it('★ falsified 也是 success 结果（不是 error）——模型必须看见并处理', async () => {
@@ -110,7 +111,7 @@ describe('createVerifyWorkTool', () => {
   it('artifacts 过滤掉空串/非字符串后再透传', async () => {
     const runVerifier = vi.fn(async () => reply('VERDICT: verified'))
     await createVerifyWorkTool({ runVerifier }).run({ claim: 'x', artifacts: ['a.ts', '  ', 42 as unknown as string] })
-    expect(runVerifier).toHaveBeenCalledWith({ claim: 'x', artifacts: ['a.ts'] })
+    expect(runVerifier).toHaveBeenCalledWith(expect.objectContaining({ claim: 'x', artifacts: ['a.ts'] }))
   })
 
   it('工具声明：readOnly=false（验证者会跑命令）+ capability=verify（装配提示词用）', () => {
@@ -118,5 +119,108 @@ describe('createVerifyWorkTool', () => {
     expect(tool.name).toBe('verify_work')
     expect(tool.readOnly).toBe(false)
     expect(tool.capability).toBe('verify')
+  })
+})
+
+/**
+ * 结构化落痕（spec/a2-plan-goal.md A2b-6）：验证者的结论必须成为**事件**，而不是只回一段文本。
+ * 完成门据此判「改过文件之后有没有独立验证通过」——对文本做子串匹配时，执行者自己写一行同样的话
+ * 就能骗过闸（收紧前确实存在这个口子）。
+ */
+describe('结构化落痕（A2b-6）', () => {
+  const collect = () => {
+    const events: EventBody[] = []
+    return { events, annotate: async (e: EventBody) => { events.push(e) } }
+  }
+
+  it('★ 跑完 → 落 subagent/start + verify/verdict，字段齐且 verifierId 两处一致', async () => {
+    const { events, annotate } = collect()
+    const tool = createVerifyWorkTool({
+      annotate,
+      runVerifier: async ({ verifierId }) => ({
+        reply: 'VERDICT: verified\n证据：npx vitest run → 3 passed',
+        logFile: `/tmp/${verifierId}.jsonl`,
+        verifierId,
+        turns: 12,
+        usage: { promptTokens: 100, completionTokens: 20 },
+      }),
+    })
+    const out = await tool.run({ claim: 'a.ts 已改且测试全绿', artifacts: ['src/a.ts'] })
+    expect(out.kind).toBe('success')
+    expect(events.map((e) => e.type)).toEqual(['subagent/start', 'verify/verdict'])
+
+    const start = events[0]!
+    const verdictEvent = events[1]!
+    expect(start.type).toBe('subagent/start')
+    expect(verdictEvent.type).toBe('verify/verdict')
+    if (start.type !== 'subagent/start' || verdictEvent.type !== 'verify/verdict') throw new Error('类型收窄')
+    expect(start.task).toBe('a.ts 已改且测试全绿')
+    expect(verdictEvent.verifierId).toBe(start.subagentId) // 同一身份，便于从 start 追到结论
+    expect(verdictEvent.verdict).toBe('verified')
+    expect(verdictEvent.claim).toBe('a.ts 已改且测试全绿')
+    expect(verdictEvent.artifacts).toEqual(['src/a.ts'])
+    expect(verdictEvent.turns).toBe(12)
+    expect(verdictEvent.usage).toEqual({ promptTokens: 100, completionTokens: 20 })
+    expect(verdictEvent.logFile).toContain(verdictEvent.verifierId)
+  })
+
+  it('★ 验证者抛错 → 落 start + report（错误摘要），**不落 verdict**（没有结论就是没有）', async () => {
+    const { events, annotate } = collect()
+    const tool = createVerifyWorkTool({
+      annotate,
+      runVerifier: async () => { throw new Error('HTTP 400 upstream_error') },
+    })
+    const out = await tool.run({ claim: 'x' })
+    expect(out.kind).toBe('error')
+    expect(events.map((e) => e.type)).toEqual(['subagent/start', 'subagent/report'])
+    const report = events[1]!
+    if (report.type !== 'subagent/report') throw new Error('类型收窄')
+    expect(report.result).toContain('HTTP 400')
+  })
+
+  it('★ 截断 → 降级 inconclusive：即使验证者已打过 VERDICT: verified，也不算通过', async () => {
+    const { events, annotate } = collect()
+    const tool = createVerifyWorkTool({
+      annotate,
+      runVerifier: async ({ verifierId }) => ({
+        reply: 'VERDICT: verified\n证据：我看了一眼，应该没问题',
+        logFile: `/tmp/${verifierId}.jsonl`,
+        verifierId,
+        turns: 7,
+        stopReason: 'budget-turns',
+        stopNote: '验证者未跑完：budget-turns（上限 7 轮（DALUO_VERIFY_MAX_TURNS 可放宽））——没跑完的验证不当作通过。',
+      }),
+    })
+    const out = await tool.run({ claim: 'a.ts 已改' })
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text).toContain('独立验证结果：inconclusive')
+    expect(text).toContain('未跑完')
+    expect(text).toContain('DALUO_VERIFY_MAX_TURNS')
+    const v = events[1]!
+    if (v.type !== 'verify/verdict') throw new Error('类型收窄')
+    expect(v.verdict).toBe('inconclusive') // 降级：不跑完就不算通过
+    expect(v.stopReason).toBe('budget-turns')
+    expect(v.turns).toBe(7)
+  })
+
+  it('成本行：轮数与 token 账打在结果里（父级能看见验证花了多少）', async () => {
+    const tool = createVerifyWorkTool({
+      runVerifier: async ({ verifierId }) => ({
+        reply: 'VERDICT: verified\n证据：ok',
+        logFile: `/tmp/${verifierId}.jsonl`,
+        verifierId,
+        turns: 12,
+        usage: { promptTokens: 34_000, completionTokens: 2_100 },
+      }),
+    })
+    const out = await tool.run({ claim: 'x' })
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text).toContain('12 轮')
+    expect(text).toContain('prompt 34k / completion 2k tokens')
+  })
+
+  it('未注入 annotate → 照常返回结果（嵌入方可不落痕，不因缺依赖报错）', async () => {
+    const tool = createVerifyWorkTool({ runVerifier: async () => reply('VERDICT: verified') })
+    expect((await tool.run({ claim: 'x' })).kind).toBe('success')
   })
 })

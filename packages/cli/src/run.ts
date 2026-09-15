@@ -144,6 +144,7 @@ async function main() {
       prompt, sessionId, logFile, llm, decision, tools: assembly.tools,
       skills: s.skills, // 技能注册表（spec/skill.md）
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
+      verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分，DALUO_VERIFY_MAX_* 可放宽
       // 计划模式档（spec/plan-mode.md 演进节）：`--plan` = 只出计划（无条件进 + exit 即收尾）；
       // `--no-plan` = 本次不进；否则用 env 缺省（DALUO_PLAN_MODE，缺省 auto）
       planMode: parsed.flags.has('plan') ? 'always' : parsed.flags.has('no-plan') ? 'off' : s.planMode,
