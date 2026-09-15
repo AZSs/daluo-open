@@ -42,6 +42,13 @@ async function main() {
     await runConfigCommand({ processEnv: process.env })
     return
   }
+  // `daluo workspace`：工作区注册表（spec/workspace.md）——**本地状态管理，不需要 LLM 凭证**，
+  // 故与 ls/usage/config/mcp 同组放在引导之前。
+  if (command === 'workspace') {
+    const { workspaceMain } = await import('./workspace.ts')
+    await workspaceMain(args.slice(1))
+    return
+  }
   // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
   // （工具服务，不是 agent 会话）——故同样放在 LLM 引导之前。
   if (command === 'mcp') {
@@ -112,6 +119,7 @@ async function main() {
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
+        '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +

@@ -60,6 +60,18 @@ export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
 }
 
 /**
+ * 工作区注册表文件路径（`~/.config/daluo/workspaces.jsonl`，spec/workspace.md）。
+ *
+ * **为什么与全局记忆同处**：这是「daluo 把状态放哪」的单一来源；注册表要回答的正是「有哪些项目」，
+ * 放进某个项目里会在最需要它的时候（还没打开任何项目）取不到。
+ */
+export function globalWorkspaceRegistryFile(): string {
+  const dir = join(homedir(), '.config', 'daluo')
+  mkdirSync(dir, { recursive: true })
+  return join(dir, 'workspaces.jsonl')
+}
+
+/**
  * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
  * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
  */

@@ -1,0 +1,185 @@
+/**
+ * daluo workspace（spec/workspace.md）：工作区注册表的 CLI 面（add / ls / rename / move / remove）。
+ *
+ * 与 `daluo ls` 同组：**本地状态管理，不需要 LLM 凭证**（故在 run.ts 里放在凭据引导之前）。
+ * 纯逻辑（参数解析 / 目标解析 / 行格式化）与 IO 壳分离——测试喂 argv + 假输出 + 临时注册表文件，不碰真 HOME。
+ */
+import { realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
+import { WorkspaceLog, globalWorkspaceRegistryFile } from '@daluo/core/internal'
+import type { WorkspaceEntry } from '@daluo/core/internal'
+
+export function workspaceUsage(): string {
+  return '用法: daluo workspace <子命令>\n' +
+    '      daluo workspace add <目录> [--title <名字>]    登记一个**已存在**的目录（同目录重复登记是幂等的）\n' +
+    '      daluo workspace ls                             列已登记的工作区（按显示顺序）\n' +
+    '      daluo workspace rename <目标> <名字>           改名（名字须非空且唯一）\n' +
+    '      daluo workspace move <目标> [--before <目标>]  移动显示顺序（省略 --before = 移到末尾）\n' +
+    '      daluo workspace remove <目标>                  取消登记（**磁盘文件与会话一律不动**）\n' +
+    '\n目标 = workspaceId（ws-…）或目录路径\n'
+}
+
+export interface WorkspaceCommandIO {
+  out: (line: string) => void
+  err: (line: string) => void
+  /** 注册表文件（产品走 `globalWorkspaceRegistryFile()`；测试注入临时路径）。 */
+  file: string
+  /** 解析相对目录用（产品的 process.cwd()）。 */
+  cwd: string
+}
+
+/** 极简参数解析：位置参数 + `--flag value`（只认这两个开关，不引第二套解析器）。 */
+export function parseWorkspaceArgs(argv: string[]): { positional: string[]; options: Map<string, string> } {
+  const positional: string[] = []
+  const options = new Map<string, string>()
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === undefined) continue
+    if (arg.startsWith('--')) {
+      const value = argv[i + 1]
+      if (value !== undefined && !value.startsWith('--')) {
+        options.set(arg.slice(2), value)
+        i += 1
+      } else {
+        options.set(arg.slice(2), '')
+      }
+      continue
+    }
+    positional.push(arg)
+  }
+  return { positional, options }
+}
+
+/** 目标解析：先按 workspaceId 在**活跃**项里找，再按路径原样比，最后按 realpath 比。 */
+export async function resolveWorkspaceTarget(log: WorkspaceLog, ref: string): Promise<WorkspaceEntry | undefined> {
+  const byId = log.list().find((w) => w.workspaceId === ref)
+  if (byId !== undefined) return byId
+  const byRaw = log.list().find((w) => w.root === ref)
+  if (byRaw !== undefined) return byRaw
+  try {
+    const real = await realpath(ref)
+    return log.list().find((w) => w.root === real)
+  } catch {
+    return undefined // 路径不存在 → 只能按上面的比法命中
+  }
+}
+
+/** 列表行（纯函数，便于测格式）。 */
+export function formatWorkspaceList(list: readonly WorkspaceEntry[]): string[] {
+  if (list.length === 0) return ['无已登记的工作区。用 `daluo workspace add <目录>` 登记第一个。']
+  return list.map((w, i) => `${i + 1}.  ${w.title}  ${w.root}  ${w.workspaceId}`)
+}
+
+/**
+ * 跑一条 workspace 子命令。返回进程退出码（0 成功；2 用法/未找到；1 被注册表拒绝）。
+ * 产物：`out` 正常输出，`err` 错误输出。
+ */
+export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO): Promise<number> {
+  const { positional, options } = parseWorkspaceArgs(argv)
+  const sub = positional[0]
+  if (sub === undefined) {
+    io.err(workspaceUsage())
+    return 2
+  }
+  const log = await WorkspaceLog.restore(io.file)
+  try {
+    switch (sub) {
+      case 'add': {
+        const target = positional[1]
+        if (target === undefined) {
+          io.err('daluo workspace add: 缺目录\n' + workspaceUsage())
+          return 2
+        }
+        const title = options.get('title')
+        const result = await log.create({
+          root: resolve(io.cwd, target),
+          ...(title !== undefined && title !== '' ? { title } : {}),
+        })
+        io.out(result.created
+          ? `已登记：${result.title}  ${result.root}  (${result.workspaceId})`
+          : `已登记过（幂等命中）：${result.title}  ${result.root}  (${result.workspaceId})`)
+        return 0
+      }
+      case 'ls': {
+        for (const line of formatWorkspaceList(log.list())) io.out(line)
+        return 0
+      }
+      case 'rename': {
+        const ref = positional[1]
+        const title = positional[2]
+        if (ref === undefined || title === undefined) {
+          io.err('daluo workspace rename: 用法 `daluo workspace rename <目标> <名字>`')
+          return 2
+        }
+        const entry = await resolveWorkspaceTarget(log, ref)
+        if (entry === undefined) {
+          io.err(`daluo workspace rename: 找不到目标 ${ref}（先 \`daluo workspace ls\` 看已登记的）`)
+          return 2
+        }
+        await log.rename(entry.workspaceId, title)
+        io.out(`已改名：${entry.title} → ${title}  (${entry.workspaceId})`)
+        return 0
+      }
+      case 'move': {
+        const ref = positional[1]
+        if (ref === undefined) {
+          io.err('daluo workspace move: 用法 `daluo workspace move <目标> [--before <目标>]`')
+          return 2
+        }
+        const entry = await resolveWorkspaceTarget(log, ref)
+        if (entry === undefined) {
+          io.err(`daluo workspace move: 找不到目标 ${ref}`)
+          return 2
+        }
+        const beforeRef = options.get('before')
+        let before: string | undefined
+        if (beforeRef !== undefined && beforeRef !== '') {
+          const anchor = await resolveWorkspaceTarget(log, beforeRef)
+          if (anchor === undefined) {
+            io.err(`daluo workspace move: 找不到锚点 ${beforeRef}`)
+            return 2
+          }
+          before = anchor.workspaceId
+        }
+        await log.reorder(entry.workspaceId, before)
+        io.out(`已移动：${entry.title}${before === undefined ? ' 到末尾' : ` 到 ${beforeRef} 之前`}`)
+        return 0
+      }
+      case 'remove': {
+        const ref = positional[1]
+        if (ref === undefined) {
+          io.err('daluo workspace remove: 用法 `daluo workspace remove <目标>`')
+          return 2
+        }
+        const entry = await resolveWorkspaceTarget(log, ref)
+        if (entry === undefined) {
+          io.err(`daluo workspace remove: 找不到目标 ${ref}`)
+          return 2
+        }
+        await log.unregister(entry.workspaceId)
+        io.out(`已取消登记：${entry.title}  ${entry.root}（磁盘文件与会话未改动）`)
+        return 0
+      }
+      default: {
+        io.err(`daluo workspace: 未知子命令 ${sub}\n${workspaceUsage()}`)
+        return 2
+      }
+    }
+  } catch (error) {
+    // 被注册表拒绝（重名 / 空名 / 目录不存在 / 已注销…）→ 可读一行，不抛栈
+    io.err(`daluo workspace: ${error instanceof Error ? error.message : String(error)}`)
+    return 1
+  }
+}
+
+/** 产品入口：接 process 的流与真实注册表路径。 */
+export async function workspaceMain(argv: string[]): Promise<void> {
+  const code = await runWorkspaceCommand(argv, {
+    out: (line) => process.stdout.write(line + '\n'),
+    err: (line) => process.stderr.write(line + '\n'),
+    file: globalWorkspaceRegistryFile(),
+    cwd: process.cwd(),
+  })
+  if (code !== 0) process.exit(code)
+}

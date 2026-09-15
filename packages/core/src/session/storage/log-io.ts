@@ -1,0 +1,93 @@
+/**
+ * 事件日志的 JSONL 落盘/读取原语（**同一 IO 纪律的单一来源**）。
+ *
+ * 为什么存在：会话日志、记忆日志、工作区注册表是**三种独立的真相日志**（各自的 schema 与 fold 分离），
+ * 但「首行版本头 + append-only + fsync + 写失败回滚不留半行」与「读侧：ENOENT → 空、超版本 fail loud、
+ * 损坏行 throw」这两段纪律是同一套。此前记忆日志自带一份私有拷贝，其注释自述
+ * 「memory 事件 schema 独立故 IO 独立」——**schema 独立是对的，IO 纪律不该各自一份**：
+ * 错误文案 / fsync / 回滚任何一处漂移都是难查的静默 bug（同一模式的第三处出现时就该抽，本文件即此）。
+ */
+import { mkdir, open, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+
+import { DALUO_FORMAT_VERSION, parseVersionHeader } from './jsonl.ts'
+
+/** JSONL 首行版本头（空文件 append 时自动写）。 */
+export function versionHeaderLine(): string {
+  return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
+}
+
+/** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。
+ * 父目录缺失自愈：open 遇 ENOENT 则补建目录重试（同 session 存储层——见 jsonl.ts openForAppend）。 */
+export async function appendEventLine(file: string, line: string): Promise<void> {
+  let handle
+  try {
+    handle = await open(file, 'a')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    await mkdir(dirname(file), { recursive: true })
+    handle = await open(file, 'a')
+  }
+  const before = await handle.stat()
+  let success = false
+  try {
+    if (before.size === 0) await handle.write(versionHeaderLine())
+    await handle.write(line)
+    await handle.sync()
+    success = true
+  } finally {
+    if (!success) {
+      try {
+        await handle.truncate(before.size)
+      } catch {
+        // 回滚失败时仍把原始写错误抛给调用方。
+      }
+    }
+    await handle.close()
+  }
+}
+
+export interface LoadEventLinesOptions {
+  /** 错误文案里的日志种类（如 `memory` / `workspace`）——损坏或超版本要指得出是哪份日志。 */
+  label: string
+}
+
+/** 读全部事件行（版本头剥离 + 宽容空行 + 超版本 fail loud；ENOENT → []；损坏行 → throw）。 */
+export async function loadEventLines<T>(
+  file: string,
+  parse: (raw: Record<string, unknown>) => T,
+  options: LoadEventLinesOptions,
+): Promise<T[]> {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const lines = text.split('\n')
+  let startIdx = 0
+  const firstLine = lines[0]
+  if (firstLine !== undefined) {
+    const headerVersion = parseVersionHeader(firstLine)
+    if (headerVersion !== undefined) {
+      if (headerVersion > DALUO_FORMAT_VERSION) {
+        throw new Error(
+          `${options.label} log "${file}" has format version ${headerVersion}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
+        )
+      }
+      startIdx = 1
+    }
+  }
+  const events: T[] = []
+  for (let i = startIdx; i < lines.length; i++) {
+    const line = lines[i]
+    if (line === undefined || line.trim() === '') continue
+    try {
+      events.push(parse(JSON.parse(line) as Record<string, unknown>))
+    } catch (error) {
+      throw new Error(`corrupt ${options.label} log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return events
+}
