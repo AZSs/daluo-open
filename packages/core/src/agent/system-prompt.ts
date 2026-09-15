@@ -137,10 +137,10 @@ export const PLAN_PROMPT = `计划模式：环境提供 ${ENTER_PLAN_MODE}/${EXI
 export const VERIFY_PROMPT = `独立验证：环境提供 ${VERIFY_WORK} 工具（起独立验证者做对抗性复检）。交付前对**关键主张**用它——尤其：改动涉及外部行为、你只是推断「应该没问题」、或你的验证只到「跑过一条看起来是测试的命令」这一层。验证者在独立会话里自己读文件、自己跑测试，任务是**证伪**；判定三值 verified / falsified / inconclusive。拿到 falsified 先修复或改判 blocked，不要直接收尾；拿不到证据时它会给 inconclusive——那是诚实结论，不是绿灯。`
 
 /** 子代理行为指引（装配 subagent 工具时追加——并行探索 + 长任务异步 + 续写）。 */
-export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 ${SUBAGENT_STOP}/${SUBAGENT_SEND}。并行探索不同文件/方案用 subagent；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，查结果用 **${TASK_LIST}**（传 task=subagent:<agentId>；异步任务统一入口，别再记多个查询工具）、${SUBAGENT_SEND} 续写（在已完成子代理的上下文上继续，不必重新探索）、${SUBAGENT_STOP} 停止。`
+export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 ${SUBAGENT_STOP}/${SUBAGENT_SEND}。并行探索不同文件/方案用 subagent；**多工件产出**（多页面/多文件/多模块文档等**彼此独立**的交付物）也用它 fan-out——每个子代理产一个工件、父级只定约定与验收（**单个工件内部的步骤天然串行**，拆出去只会多一层信任跳转，别拆）；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，查结果用 **${TASK_LIST}**（传 task=subagent:<agentId>；异步任务统一入口，别再记多个查询工具）、${SUBAGENT_SEND} 续写（在已完成子代理的上下文上继续，不必重新探索）、${SUBAGENT_STOP} 停止。`
 
 /** workflow 行为指引（装配 workflow 工具时追加——声明式 DAG 编排，多独立任务 + 依赖关系时用）。 */
-export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具（声明式 DAG：nodes + dependsOn 依赖边）。面对「多个独立子任务 + 依赖关系」的任务（并行探索多文件再汇总、上游产出喂下游），用 workflow 一次声明 nodes 与 dependsOn，由确定性调度器并行 fan-out + 依赖 join + 失败传播（上游失败 → 下游自动跳过），比逐个调 subagent 更确定、更省往返。无依赖的简单并行探索才用多个 subagent。`
+export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具（声明式 DAG：nodes + dependsOn 依赖边）。面对「多个独立子任务 + 依赖关系」的任务（并行探索多文件再汇总、上游产出喂下游），用 workflow 一次声明 nodes 与 dependsOn，由确定性调度器并行 fan-out + 依赖 join + 失败传播（上游失败 → 下游自动跳过），比逐个调 subagent 更确定、更省往返。**多工件产出同理**：一批彼此独立的交付物（如一套文档的多个章节）用 workflow 声明 nodes 并行 fan-out；有依赖的（如总览依赖各章产出）加 dependsOn 让调度器 join。无依赖的简单并行探索才用多个 subagent（少一层声明）。`
 
 /** session_search 行为指引（装配 session_search 工具时追加——跨会话召回历史结论，别重新打探）。 */
 export const SESSION_SEARCH_PROMPT = `跨会话检索：环境提供 ${SESSION_SEARCH} 工具（检索历史会话的 user/assistant 文本）。需要回忆之前会话讨论过的结论/约定/代码片段/决策时，先用 ${SESSION_SEARCH} 检索，命中再据 file#seq 恢复查看——不要当新问题重新探索。`
