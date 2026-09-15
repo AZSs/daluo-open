@@ -1,0 +1,119 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { buildIndexFromFs, collectFiles, extractFile, resolveSpec } from '../../../../scripts/code-graph.ts'
+import type { CodeGraphIndex } from '../../src/agent/code-graph.ts'
+
+/**
+ * 索引器（`scripts/code-graph.ts`，spec/code-graph.md）：**TS 编译器 API 抽导出符号 + import 边**。
+ * 为什么测它：查询工具的一切都建立在这份索引上——抽错了，后面「引用变成查表」就变成「查表查错」。
+ * 用临时 fixture 目录（不依赖本仓现状，改代码不会碰坏它）。
+ */
+
+const dirs: string[] = []
+async function fixture(files: Record<string, string>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-cg-'))
+  dirs.push(dir)
+  for (const [p, content] of Object.entries(files)) {
+    await mkdir(join(dir, p, '..'), { recursive: true })
+    await writeFile(join(dir, p), content, 'utf8')
+  }
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+const A_TS = `import { g } from './b.ts'
+import * as z from 'zod'
+import { X } from '@daluo/cordis'
+export function f(): void {}
+export const K = 1
+export type T = X
+`
+const B_TS = `export function g(): void {}`
+const CORDIS = `export class X {}`
+
+describe('extractFile：只收导出符号 + 四种 import 边', () => {
+  it('导出符号取 kind 与行号（函数/常量/类型）', () => {
+    const { symbols } = extractFile('a.ts', A_TS)
+    expect(symbols.map((s) => [s.name, s.kind])).toEqual([['f', 'function'], ['K', 'const'], ['T', 'type']])
+    expect(symbols[0]!.line).toBe(4) // `export function f` 在第 4 行
+  })
+
+  it('四种边：static / 动态 import() / require() / 再导出', () => {
+    const { imports } = extractFile('a.ts', `import { a } from './x.ts'
+const p = import('./y.ts')
+const q = require('./z.ts')
+export { b } from './w.ts'
+`)
+    expect(imports.map((i) => [i.spec, i.kind])).toEqual([
+      ['./x.ts', 'static'], ['./y.ts', 'dynamic'], ['./z.ts', 'require'], ['./w.ts', 'static'],
+    ])
+  })
+
+  it('非导出的顶层声明不进索引（控体积：要的是「这模块对外是什么」）', () => {
+    expect(extractFile('a.ts', 'function hidden() {}\nconst alsoHidden = 1\n').symbols).toEqual([])
+  })
+})
+
+describe('resolveSpec：相对路径与 workspace 包名', () => {
+  const set = new Set(['packages/core/src/b.ts', 'packages/cordis/src/index.ts'])
+  it('相对：`./b.ts` → 同目录；`.`/`..` 归一', () => {
+    expect(resolveSpec('./b.ts', 'packages/core/src/a.ts', set)).toBe('packages/core/src/b.ts')
+    expect(resolveSpec('../src/b.ts', 'packages/core/test/a.ts', set)).toBe('packages/core/src/b.ts')
+  })
+  it('workspace：`@daluo/cordis` → packages/cordis/src/index.ts', () => {
+    expect(resolveSpec('@daluo/cordis', 'packages/core/src/a.ts', set)).toBe('packages/cordis/src/index.ts')
+  })
+  it('外部的解析不到 → undefined（调用方标 ambiguous，不假装）', () => {
+    expect(resolveSpec('zod', 'packages/core/src/a.ts', set)).toBeUndefined()
+    expect(resolveSpec('node:fs', 'packages/core/src/a.ts', set)).toBeUndefined()
+  })
+})
+
+describe('buildIndexFromFs：端到端（含增量）', () => {
+  it('★ 真实抽取：导出符号与四种边的 resolved/ambiguous 判定正确', async () => {
+    const root = await fixture({
+      'packages/core/src/a.ts': A_TS,
+      'packages/core/src/b.ts': B_TS,
+      'packages/cordis/src/index.ts': CORDIS,
+      'packages/core/test/a.test.ts': "import { f } from '../src/a.ts'\n",
+    })
+    const out = join(root, '.daluo/index/code-graph.json')
+    buildIndexFromFs({ root, out })
+    await mkdir(join(root, '.daluo/index'), { recursive: true })
+    // 第二次（写盘后）用以验证复用
+    const { index, stats } = buildIndexFromFs({ root, out })
+    const a = index.files['packages/core/src/a.ts']!
+    expect(a.symbols.map((s) => s.name)).toEqual(['f', 'K', 'T'])
+    const bySpec = Object.fromEntries(a.imports.map((i) => [i.spec, i]))
+    expect(bySpec['./b.ts']).toMatchObject({ resolved: 'packages/core/src/b.ts', confidence: 'resolved' })
+    expect(bySpec['@daluo/cordis']).toMatchObject({ resolved: 'packages/cordis/src/index.ts', confidence: 'resolved' })
+    expect(bySpec['zod']!.resolved).toBeUndefined()
+    expect(bySpec['zod']!.confidence).toBe('ambiguous')
+    expect(stats.total).toBe(4)
+    expect(stats.reused).toBe(4) // 第二遍：内容未变 → 全复用（含上一条断言里那次写盘）
+  })
+
+  it('★ 确定性 + 可丢弃重建：两次构建（不同生成时间）除 generatedAt 外相等', async () => {
+    const root = await fixture({ 'packages/core/src/a.ts': A_TS, 'packages/core/src/b.ts': B_TS })
+    const out = join(root, 'cg.json')
+    const i1 = buildIndexFromFs({ root, out, now: 'T1' }).index
+    const i2 = buildIndexFromFs({ root, out, now: 'T2' }).index
+    expect(i2).toEqual({ ...i1, generatedAt: 'T2' })
+  })
+
+  it('collectFiles：跳过 .d.ts（声明不是实现）与非源码目录', async () => {
+    const root = await fixture({
+      'packages/core/src/a.ts': A_TS,
+      'packages/core/src/types.d.ts': 'export declare const x: number\n',
+      'packages/core/dist/old.ts': 'export const old = 1\n',
+      'packages/core/node_modules/z/index.ts': 'export const z = 1\n',
+    })
+    expect(collectFiles(root)).toEqual(['packages/core/src/a.ts'])
+  })
+})
