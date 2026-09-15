@@ -432,3 +432,15 @@ describe('SESSION_SEARCH_PROMPT（装配 session_search 工具时追加，静态
     expect(SESSION_SEARCH_PROMPT).toContain('session_search')
   })
 })
+
+describe('多工件产出的并行指引（2026-09-15 补；起因：站点 5 章互不依赖却单跑串行）', () => {
+  it('★ subagent 指引：覆盖「多工件产出可 fan-out」，并明确「单工件内部别拆」', () => {
+    expect(SUBAGENT_PROMPT).toContain('多工件产出')
+    expect(SUBAGENT_PROMPT).toContain('别拆') // 反面也说清：单工件内部步骤天然串行，拆了只多信任跳转
+  })
+
+  it('★ workflow 指引：多工件同样用 DAG；有依赖的加 dependsOn（如总览依赖各章）', () => {
+    expect(WORKFLOW_PROMPT).toContain('多工件产出同理')
+    expect(WORKFLOW_PROMPT).toContain('dependsOn')
+  })
+})
