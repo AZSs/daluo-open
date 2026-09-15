@@ -20,7 +20,7 @@ afterEach(async () => {
 })
 
 const INDEX: CodeGraphIndex = {
-  version: 1, root: '/r', parser: 'tsc', generatedAt: 'T',
+  version: 2, root: '/r', parser: 'tsc', generatedAt: 'T',
   files: {
     'packages/core/src/session/fold.ts': {
       hash: 'h1', lines: 300,

@@ -15,7 +15,14 @@
  */
 import { createHash } from 'node:crypto'
 
-export type CodeGraphSymbolKind = 'function' | 'class' | 'interface' | 'type' | 'const' | 'enum' | 'other'
+export type CodeGraphSymbolKind =
+  | 'function' | 'class' | 'interface' | 'type' | 'const' | 'enum' | 'other'
+  /**
+   * **再导出**（`export { x } from './y'`）：它确实是本模块的对外面，**但不是定义处**。
+   * 必须与定义区分开——否则 `flow` 会把「再导出点」当成「定义点」（验收实测：index.ts 的
+   * `export { foldSession } from ...` 被列成 def，误导链路追踪）。
+   */
+  | 'reexport'
 
 /** 导出符号（只收导出的——agent 要的是「这模块对外是什么」；内部符号不进索引，控体积与噪声）。 */
 export interface CodeGraphSymbol {
@@ -47,7 +54,13 @@ export interface CodeGraphFile {
 }
 
 export interface CodeGraphIndex {
-  version: 1
+  /**
+   * 索引格式 **兼解析器输出语义**的版本：**语义一变必须 bump**。
+   * 为什么（验收实测）：增量按 content-hash 复用条目，若解析器改了输出语义（如把 `export {x} from`
+   * 由 `other` 改标 `reexport`），**文件没变 ⇒ 不会重解析 ⇒ 旧语义的条目被复用**，索引静默陈旧。
+   * v2：symbol.kind 增加 `reexport`（再导出与定义区分）。
+   */
+  version: 2
   root: string
   /** 抽取器标识（本版只有 tsc；不做「正则假装 AST」的降级）。 */
   parser: 'tsc'
@@ -60,6 +73,9 @@ export interface ParsedFile {
   symbols: CodeGraphSymbol[]
   imports: CodeGraphImport[]
 }
+
+/** 当前索引格式/解析语义版本（见 CodeGraphIndex.version 注释）。 */
+export const CURRENT_INDEX_VERSION = 2
 
 /** 内容指纹（16 位十六进制，够用且短——索引体积敏感）。 */
 export function fileHash(content: string): string {
@@ -99,7 +115,10 @@ export function buildCodeGraph(input: BuildCodeGraphInput): {
   for (const f of input.files) {
     const hash = fileHash(f.content)
     const lines = f.content.split('\n').length
-    const prior = input.prev?.files[f.path]
+    // 复用前提：**格式/解析语义版本一致** + 内容指纹一致。缺前者会让「改了解析器语义但文件没变」
+    // 的条目被静默复用（验收实测踩到：reexport 改动后索引仍报旧 kind）。
+    const sameSemantics = input.prev?.version === CURRENT_INDEX_VERSION && input.prev.parser === 'tsc'
+    const prior = sameSemantics ? input.prev?.files[f.path] : undefined
     if (prior && prior.hash === hash) {
       files[f.path] = { hash, lines, symbols: prior.symbols, imports: prior.imports }
       reused += 1
@@ -121,7 +140,7 @@ export function buildCodeGraph(input: BuildCodeGraphInput): {
   }
 
   return {
-    index: { version: 1, root: input.root, parser: 'tsc', generatedAt: input.now ?? new Date().toISOString(), files },
+    index: { version: CURRENT_INDEX_VERSION, root: input.root, parser: 'tsc', generatedAt: input.now ?? new Date().toISOString(), files },
     stats: { total: input.files.length, parsed, reused },
   }
 }
@@ -171,10 +190,17 @@ export interface CodeGraphImporter {
 /** 谁直接依赖它（影响面）：返回引用方文件 + 它用的说明符原文。 */
 export function queryWhoImports(index: CodeGraphIndex, path: string): CodeGraphImporter[] {
   const out: CodeGraphImporter[] = []
+  const seen = new Set<string>()
   for (const [from, f] of Object.entries(index.files)) {
     if (from === path) continue
     for (const imp of f.imports) {
-      if (imp.resolved === path) out.push({ path: from, spec: imp.spec })
+      if (imp.resolved !== path) continue
+      // 去重（path+spec）：同一文件可能有多条语句指向它（如 index.ts 的 `export {X} from` 与
+      // `export type {Y} from`）——不去重会把「影响面」虚报成两倍（验收实测 16 条含重复）
+      const key = `${from}\u0000${imp.spec}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ path: from, spec: imp.spec })
     }
   }
   return out.sort((a, b) => a.path.localeCompare(b.path))
@@ -208,7 +234,8 @@ export function queryFlow(
   const dir = opts.direction ?? 'both'
   const starts: CodeGraphFlowNode[] = []
   for (const [path, f] of Object.entries(index.files)) {
-    const hit = f.symbols.find((s) => s.name === symbol)
+    // **只从真定义出发**：跳过再导出（`export {x} from` 不是定义处，见 CodeGraphSymbolKind 注释）
+    const hit = f.symbols.find((s) => s.name === symbol && s.kind !== 'reexport')
     if (hit) starts.push({ path, name: hit.name, line: hit.line, depth: 0, direction: 'def' })
   }
   if (starts.length === 0) return { nodes: [], truncated: false }

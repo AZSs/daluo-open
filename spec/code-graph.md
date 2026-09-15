@@ -56,10 +56,15 @@
 
 ### 2. 索引 schema（JSON，**可丢弃**）
 
+**`version` 兼作「解析器输出语义版本」——语义一变必须 bump**（v2：`symbol.kind` 增加 `reexport`）。
+为什么：增量按 content-hash 复用条目；若解析器改了输出语义而**文件没变 ⇒ 不会重解析 ⇒ 旧语义条目被复用**，
+索引**静默陈旧**（验收实测踩到：reexport 改动后索引仍报旧 kind，`flow` 把再导出点当定义）。
+复用前提因此是「版本一致 **且** 指纹一致」。
+
 ```
-{ version: 1, root: <绝对路径>, parser: 'tsc', generatedAt: <ISO>,
+{ version: 2, root: <绝对路径>, parser: 'tsc', generatedAt: <ISO>,
   files: { "<repo 相对路径>": { hash, lines,
-    symbols: [{ name, kind, line }],            // kind: function|class|interface|type|const|enum|other
+    symbols: [{ name, kind, line }],  // kind: function|class|interface|type|const|enum|other|**reexport**
     imports: [{ spec, resolved?, kind, confidence }]  // kind: static|dynamic|require; confidence: resolved|ambiguous
   } } }
 ```
@@ -118,6 +123,16 @@
   `buildIndexFromFs` 内（**首版把写盘留在 `main()`，导致任何直接调用路径第二遍读不到 prev、增量形同虚设——
   被测试抓到后改**）。本仓实测：**302 文件 / 1165 导出符号 / 1761 条 import 边（1131 条解析到仓内）**；
   首遍 302ms、**第二遍 0 解析 / 302 复用 30ms**（content-hash 增量生效）。索引落 `.daluo/index/`（**派生、不提交**）。
+- 2026-09-15（**验收真跑，抓到三处缺陷**）：在本仓自身建索引（304 文件 / 1169 导出符号 / 1774 条边，
+  1138 条解析到仓内；首遍 327ms → 复跑 0 解析 / 304 复用 33ms）并跑四查询 + 逐条核对行号（`module` 的
+  9 个导出符号 **9/9 属实**）。三处缺陷：
+  1. **`who-imports` 重复计数**：同一文件多条语句指向同一模块（`export {X} from` + `export type {Y} from`）
+     被算成多个依赖方 ⇒ 影响面虚报（实测 16 → 去重后 13）。修：按 (path, spec) 去重。
+  2. **把「再导出」当「定义」**：`export { foldSession } from './fold.ts'` 被记为符号且 `flow` 视其为 def
+     ⇒ 链路起点指向 `index.ts`（错的）。修：kind 增 `reexport`，`flow` **只从真定义出发**。
+  3. **增量跨语义变更静默陈旧**（最隐蔽）：修了 ②之后重跑，`flow` **仍然**报旧 kind——因为只有 4 个文件被
+     重解析、其余 300 个按 hash 复用了**旧语义**的条目。修：`version` 兼作解析语义版本并纳入复用前提（bump 到 v2）。
+  成本对比（同一模块）：`fold.ts` 353 行 → `module` 查询返回 11 行（≈179 tokens）。
 - 2026-09-15（**查询工具落地**）：`repo_graph`（`agent/tools/repo-graph.ts`）——**只读**（`readOnly: true`）、
   **运行时零依赖**（只读索引，不做解析），装配处**始终注册**（`assembly.ts`）。四查询均给紧凑文本、
   引用带 `文件:行号`（闸可验）。**错误必须可行动**：索引缺失 → 报「先在仓库根运行 `node scripts/code-graph.ts`」；

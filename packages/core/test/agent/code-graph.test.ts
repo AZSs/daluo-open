@@ -62,6 +62,17 @@ describe('buildCodeGraph：确定性 + content-hash 增量', () => {
     expect(second.stats).toEqual({ total: 2, parsed: 1, reused: 1 })
   })
 
+  it('★ 语义版本变了 → **不复用**（全量重解析）：否则改了解析器语义、文件没变，旧条目会被静默复用', () => {
+    const parse1 = vi.fn(fakeParse)
+    const first = buildCodeGraph({ root: '/r', files, parse: parse1, now: 'T1' })
+    // 伪造一个「旧版本」的 prev（内容指纹刻意保持一致）
+    const stale = { ...first.index, version: 1 as unknown as 2 }
+    const parse2 = vi.fn(fakeParse)
+    const second = buildCodeGraph({ root: '/r', files, prev: stale, parse: parse2, now: 'T2' })
+    expect(parse2).toHaveBeenCalledTimes(2) // 全部重解析，一个都没复用
+    expect(second.stats.reused).toBe(0)
+  })
+
   it('★ 增删文件：新增被解析、移除的从索引消失（索引是快照，不是累积）', () => {
     const first = buildCodeGraph({ root: '/r', files, parse: fakeParse, now: 'T1' })
     const parse2 = vi.fn(fakeParse)
@@ -91,7 +102,7 @@ describe('buildCodeGraph：确定性 + content-hash 增量', () => {
 
 describe('四查询（只读）', () => {
   const index: CodeGraphIndex = {
-    version: 1, root: '/r', parser: 'tsc', generatedAt: 'T',
+    version: 2, root: '/r', parser: 'tsc', generatedAt: 'T',
     files: {
       'packages/core/src/session/fold.ts': { hash: 'h1', lines: 300, symbols: [{ name: 'foldSession', kind: 'function', line: 42 }], imports: [{ spec: './event/schema.ts', resolved: 'packages/core/src/session/event/schema.ts', kind: 'static', confidence: 'resolved' }] },
       'packages/core/src/session/event-log.ts': { hash: 'h2', lines: 120, symbols: [{ name: 'EventLog', kind: 'class', line: 20 }], imports: [{ spec: './fold.ts', resolved: 'packages/core/src/session/fold.ts', kind: 'static', confidence: 'resolved' }] },
@@ -135,5 +146,37 @@ describe('四查询（只读）', () => {
 
   it('flow：符号不存在 → 空结果（不是抛错）', () => {
     expect(queryFlow(index, 'noSuchSymbol').nodes).toEqual([])
+  })
+})
+
+describe('验收发现的两处缺陷（2026-09-15 真跑）', () => {
+  it('★ who-imports 去重：同一文件多条语句指向它 → 只算一条（否则影响面虚报两倍）', () => {
+    const idx: CodeGraphIndex = {
+      version: 2, root: '/r', parser: 'tsc', generatedAt: 'T',
+      files: {
+        'a.ts': { hash: 'a', lines: 1, symbols: [], imports: [
+          { spec: './b.ts', resolved: 'b.ts', kind: 'static', confidence: 'resolved' },
+          { spec: './b.ts', resolved: 'b.ts', kind: 'static', confidence: 'resolved' }, // 同文件同说明符重复
+          { spec: './b', resolved: 'b.ts', kind: 'static', confidence: 'resolved' },   // 同文件不同说明符 → 保留
+        ] },
+        'b.ts': { hash: 'b', lines: 1, symbols: [], imports: [] },
+      },
+    }
+    const users = queryWhoImports(idx, 'b.ts')
+    expect(users.map((u) => u.spec)).toEqual(['./b.ts', './b'])
+  })
+
+  it('★ flow 只从**真定义**出发：`export { x } from` 的再导出点不算 def', () => {
+    const idx: CodeGraphIndex = {
+      version: 2, root: '/r', parser: 'tsc', generatedAt: 'T',
+      files: {
+        'src/fold.ts': { hash: 'a', lines: 10, symbols: [{ name: 'foldSession', kind: 'function', line: 5 }], imports: [] },
+        'src/index.ts': { hash: 'b', lines: 10, symbols: [{ name: 'foldSession', kind: 'reexport', line: 2 }], imports: [{ spec: './fold.ts', resolved: 'src/fold.ts', kind: 'static', confidence: 'resolved' }] },
+      },
+    }
+    const { nodes } = queryFlow(idx, 'foldSession')
+    const defs = nodes.filter((n) => n.direction === 'def')
+    expect(defs.map((n) => n.path)).toEqual(['src/fold.ts']) // index.ts 的再导出点**不该**被当 def
+    expect(defs[0]!.line).toBe(5)
   })
 })

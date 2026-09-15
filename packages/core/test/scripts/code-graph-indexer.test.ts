@@ -55,6 +55,11 @@ export { b } from './w.ts'
     ])
   })
 
+  it('★ 再导出（`export { x } from`）标 kind=reexport——不是定义处（flow 据此跳过）', () => {
+    const { symbols } = extractFile('a.ts', `export { foldSession } from './fold.ts'\n`)
+    expect(symbols).toEqual([{ name: 'foldSession', kind: 'reexport', line: 1 }])
+  })
+
   it('非导出的顶层声明不进索引（控体积：要的是「这模块对外是什么」）', () => {
     expect(extractFile('a.ts', 'function hidden() {}\nconst alsoHidden = 1\n').symbols).toEqual([])
   })

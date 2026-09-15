@@ -96,7 +96,8 @@ export function extractFile(path: string, content: string): ParsedFile {
     if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
       imports.push({ spec: stmt.moduleSpecifier.text, kind: 'static', confidence: 'ambiguous', pos: stmt.getStart(sf) })
       if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-        for (const el of stmt.exportClause.elements) symbols.push({ name: el.name.text, kind: 'other', line: line(el) })
+        // 再导出：是「本模块的对外面」但**不是定义处**——kind 标 reexport（flow 据此跳过，见 core 注释）
+        for (const el of stmt.exportClause.elements) symbols.push({ name: el.name.text, kind: 'reexport', line: line(el) })
       }
       continue
     }
