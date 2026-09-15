@@ -1,0 +1,185 @@
+# Web 端与桌面端（与 dsh 桌面版功能对齐的清单）
+
+> 状态：**proposed（待拍板范围）**。目标由用户 2026-09-15 给出：「我希望 dsh 桌面版有的功能，我们都有」。
+> 本文是**对齐口径与清单**，不是实现方案——它把一句不可证伪的话变成逐条可验收的表，并标出每条归谁做。
+
+## 本文是什么 / 不是什么
+
+- **是**：功能清单（每条带 dsh 侧证据指针、daluo 现状、归属、完成判据），以及范围待拍板项。
+- **不是**：不是「照 dsh 架构实现」。按 `CLAUDE.md:3`，dsh 是**参考不是基座**；按 `CLAUDE.md:87`，完成判据是**能真正运行**，不是与上游规模同量级。本文不出现「与 dsh 一致」这类表述（`CLAUDE.md:56` 红线）。
+- **写作纪律**：本文每条断言的证据指针**已逐条实测**（写本文时在 `.scratch/dsh-latest` = dsh `c291e79` 上 `sed -n` 出原文核对），取不到的不写成事实（`CLAUDE.md:72`）。
+
+## Problem Statement
+
+「dsh 桌面版有的功能我们都有」目前不可验收，原因有二：
+
+1. **它是三层，成本差一个数量级**，混在一起谈必然失控：桌面壳本身约 4.2k 行（很便宜）、Web UI 功能面数万行（贵）、发布工程另算（与功能无关但没有它交付不出去）。
+2. **功能清单里几乎每一项都写着 `remote.*`**——UI 只是壳，功能是否成立取决于**宿主能力**。daluo 缺的恰好是这一半。
+
+## daluo 现状（本文写作时实测，逐条给证据）
+
+**已经能撑住 UI 的宿主能力**（12 组）：工具调用记录与元数据（`tool-call`/`tool/result` 事件 + `packages/core/src/agent/tools/names.ts` 的 28 个工具名）、审批机制（policy 三态 + C1 confirm 通道 `spec/c1-permission-ask.md` + Guardian）、Agent 提问（`ask_user_question` + askQuestion 通道）、计划与目标与 todo（`packages/core/src/session/event/schema.ts:122,131,149`）、子代理（含 `subagent_send`/`subagent_stop`）、团队与议会（Team 工具集 + `convene_council`/`council_reconvene`）、技能、记忆与检索、后台任务（`task_list` + BackgroundRegistry）、用量记账（`packages/core/src/session/usage.ts` + `packages/cli/src/usage.ts:1`）、压缩与上下文预算（`packages/core/src/session/event/schema.ts:90` 的 `compaction/summary`）、工作流（同文件 `:171`、`:179` 的 `workflow/start|end`）、流式回调（`packages/core/src/llm/client.ts:261` 的 `onDelta`）。
+
+**缺少的宿主能力**（本文的主要发现，证据均为零命中或语义不同）：
+
+| 缺口 | 实测证据 |
+|---|---|
+| workspace 实体（多工作区管理） | daluo 的 `workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104` 的 `ctx.workspace.cwd`），无 workspace 事件与投影 |
+| 会话 rename / fork / archive | 零命中。grep 到的 `rename` 是文件重命名（`packages/core/src/session/search-index.ts:71`），`fork` 是 cordis fork 与 fork 炸弹（`packages/core/src/index.ts:19`、`packages/core/src/agent/policy.ts:64`） |
+| 输入队列与 mid-turn steer | 无。daluo 自己在 `packages/core/src/agent/team/service.ts:235` 写明「**没有 mid-turn steer**」 |
+| 会话内模型切换 + 模型目录 + 推理档位 | `modelCatalog`/`selectModel` 零命中（现只有 env 配置） |
+| 设置体系（命名空间 + 持久化 + 特权分层） | `settings` 零命中（现只有 `daluo config` 写 `~/.config/daluo/config.json`） |
+| 凭证 API（只写不读） | 无 | 
+| 附件上传与展示 | `attachment` 零命中 |
+| 命令注册表（斜杠命令） | 无（有 `skill` 工具，但无命令注册/执行面） |
+| Agent 预设 | 无 |
+| 消息反馈事件 | 无（`TODO.md` 的「结构化人工反馈事件」已列为待办） |
+| i18n | `locale` 命中全是 `localeCompare`（`packages/core/src/skill/registry.ts:79`） |
+| 流式传输 / 会话分页 / 文件读写 API / 目录选择 API | `packages/server/src/server.ts:6-8` 只有 3 个端点；`spec/b3-server.md` 的 Out of Scope 已逐条点名 |
+
+## 对齐清单
+
+**归属三分类**：`呈现` = core 已有数据，只做界面；`宿主` = 需新增事件/投影/工具/API；`不做` = 见下节附理由。
+**通用判据**（`CLAUDE.md:87`）：每条要么真跑通（真实 exec、真实持久化、真实协议），要么标 `不做` 并写理由——**不许留「后续接」**。
+
+### 1. 工作区与会话生命周期
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 多工作区管理（建/改名/删/排序/归档会话） | `packages/api/workspace-controller/src/index.ts:57`（`@Remote('create')`） | 缺 | **宿主**：workspace 事件 + 投影 |
+| 会话改名 | `packages/api/session-controller/src/index.ts:325`（`@Remote('rename')`） | 缺 | **宿主** |
+| 会话分叉（从某条消息 fork） | 同文件 `:335`（`@Remote('fork')`）、`:388`（`page`） | 缺 | **宿主**：fork 事件须记源会话与源 seq，重放等价 |
+| 会话分页与流式跟随 | 同文件 `:388`（`page`）、`:400`（`mode: 'stream'` 的 follow） | 缺（server 无流式） | **宿主**：SSE 事件流 + 分页 |
+| 会话列表 / 搜索 | 同文件 `:223`（list）、`:234`（search） | 有 `session_search` 工具、`daluo ls` | **呈现**（需 API 面） |
+| 会话树 / 分组侧栏 | `packages/client/ui-workspace/src/client/index.ts:73` | 缺 | **呈现**（依赖第 1 行） |
+
+### 2. 对话交互
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 流式输出 | `packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx` | 有 `onDelta`（`packages/core/src/llm/client.ts:261`） | **呈现**（需传输） |
+| 中断当前回合 | `packages/api/session-controller/src/index.ts:377`（`cancel`） | 有（CLI Ctrl-C，`README.md:71`） | **呈现**（需 API） |
+| 输入队列与 steer | 同文件 `:367`（`updateQueue`） | 缺 | **宿主**：队列语义 + 可编辑/删除/steer |
+| 消息动作（复制） | `packages/client/ui-chat/src/client/chat/MessageIconActions.tsx:85` | —— | **呈现**（纯浏览器） |
+| 推理过程行 | `packages/client/ui-chat/src/client/chat/ReasoningRow.tsx` | 有 reasoning 记账 | **呈现** |
+| 上下文占用环 / 用量统计 | `packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx:80` | 有 usage 记账 + 预算 | **呈现** |
+| 系统提示 / 上下文注入 / 压缩行 | `packages/client/ui-chat/src/client/chat/SystemPromptRow.tsx`、同目录 `ContextInjectionRow.tsx`、`CompactionItem.tsx` | 有 `compaction/summary` 事件 + 动态上下文块 | **呈现** |
+| 错误 / 重试 / 超长卡片 | `packages/client/ui-chat/src/client/chat/MessageItem.tsx` | 有 retry/fallback/超时分类 | **呈现** |
+| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | —— | **呈现**（依赖分页 API） |
+| 会话日志导出 | `packages/session-query/session-log-export/src/index.ts:43`（`/api/session.export`） | 有 JSONL 唯一真相 | **呈现** + 打包 |
+
+### 3. 工具调用与审批
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 工具调用卡片树（含 subCalls） | `packages/client/ui-tool/src/client/apply.ts:27` | 有 `tool-call`/`tool/result` 事件 | **呈现** |
+| 专用视图（bash/read/grep/glob/edit-diff/todo/图片） | `packages/client/ui-tool/src/client/tool/toolviews/*` | 有工具元数据（readOnly/pathScoped/fileAccess/shell） | **呈现** |
+| 审批接管 composer | `packages/client/ui-approval/src/client/index.ts:75`；转发面 `packages/api/remotes/src/client/index.ts:150` | 有 policy 三态 + C1 confirm 通道（现为 CLI readline） | **宿主**：把 confirm 通道接到 UI（含回送） |
+| Agent 提问面板 | `packages/client/ui-user-questions/src/client/index.ts:88` | 有 `ask_user_question` + askQuestion 通道 | **宿主**：通道 UI 化 |
+| 会话内权限切换 + 默认预设 | `packages/client/ui-permission-presets/src/client/index.ts:86` | 有 `DALUO_PROFILE` 三档 + escalation（**只能升不能降**） | **宿主**：语义不同，需先定「可切档」是否允许降档 |
+| 计划模式 chip | `packages/client/ui-plan/src/client/index.ts:52` | 有 `plan/mode` + `--plan` | **呈现** |
+| 后台任务列表 | `packages/client/ui-jobs/src/client/index.ts:30` | 有 `task_list` + registry | **呈现** |
+| 工作流运行节点 | `packages/client/ui-workflow-run/src/client/index.ts:25` | 有 `workflow/start|end` | **呈现** |
+| 定时提醒 | dsh 的 `ui-schedule` 行缺省 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`，注释自述 shipped Web graph *leaves it disabled*） | 缺 | **不做**（见下节） |
+
+### 4. 计划 / 目标 / todo
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 目标栏（改/暂停/恢复/清除） | `packages/goal/goal/src/index.ts`（该文件的 `@Remote` 装饰器：`get` 在第 276 行、`edit` 328、`pause` 351、`resume` 363、`complete` 390、`clear` 432） | 有 `goal/set` 事件 + `goal` 工具（单工具 operation 判别） | **宿主**：事件已有，缺**分操作 API 面** |
+| todo 面板 | `packages/client/ui-conversation/src/client/skeleton/TodoPanel.tsx:138` | 有 `todo/update` + `todo_write` | **呈现** |
+| 交付物行（每轮产出文件） | `packages/client/ui-deliverables/src/client/index.ts:42` | 缺 | **呈现**（从工具调用派生，非新真相） |
+
+### 5. 子代理与团队
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 子代理目录 / 切换 / 用量 | `packages/subagent/subagent/src/index.ts:385`（`list`） | 有 `subagent` + 独立 session | **呈现**（需 API） |
+| 可续跑子代理（追加 / 停止） | 同文件 `:412`（`prompt`）、`:479`（`interruptByParent`） | 有 `subagent_send`/`subagent_stop` | **呈现** |
+| Agent 预设 | `packages/preset/agent-presets/src/index.ts:278`（`list`） | 缺 | **宿主** |
+| 团队面板 | dsh 侧为实验包（`packages/experimental/client-ui-agent-team`） | Team 已实现（roster/mailbox/taskboard + 工具集） | **呈现** |
+| 议会 | dsh 无对应面 | 有 `convene_council`/`council_reconvene` | **呈现**（daluo 独有，非对齐项） |
+
+### 6. 技能与命令
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 斜杠命令注册表与执行 | `packages/interaction/commands/src/index.ts:314-315`（`list`） | 无命令注册表 | **宿主** |
+| `@` 引用（文件 / 目录 / 会话 / 子代理） | `packages/api/session-controller/src/file-references.ts:17` | 缺 | **宿主** |
+| 技能调用 + Instructions 卡 | `packages/client/ui-skill/src/client/index.ts:70` | 有 `skill` + registry | **呈现** |
+
+### 7. 工作区文件与预览
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 右侧文件树 | `packages/api/workspace-files/src/index.ts:231-232`（`read`） | 缺 | **宿主**（读文件 API） |
+| 文档预览（md / 代码 / 图片 / PDF / HTML） | `packages/client/ui-sidebar-documentpreview/src/client/index.ts:79` | 缺 | **呈现**（重；PDF 需独立 worker） |
+| 停靠 / 分屏 / 浮动面板 | `packages/client/ui-dockkit/src/index.ts:68` | 缺 | **呈现** |
+| 附件上传 / 展示 / 灯箱 | `packages/client/file-upload/src/index.ts:65`（`fileUploads`） | 缺（`attachment` 零命中） | **宿主** + 呈现 |
+| 目录选择器 | `packages/api/workspace-controller/src/directory-picker.ts:46` | 缺 | **宿主**（web 先做浏览器内浏览，native 留给桌面） |
+| Open In（用本机应用打开） | dsh 桌面端**自己禁用**：`apps/desktop-host/config/desktop.cordis.patch.yml:15-19` | 缺 | **不做**（见下节） |
+
+### 8. 模型与设置
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| 会话内模型切换 + 档位 + 模型目录 | `packages/api/session-controller/src/index.ts:254`（`selectModel`）、`:263`（`modelCatalog`）；`packages/llm/llm/src/index.ts:468-469`（`listProviders`） | 缺 | **宿主** |
+| 凭证管理（只写不读） | `packages/api/settings-controller/src/credentials.ts:82-83`（`describe`） | 有 `daluo config` 写 config.json | **宿主**（API 面 + 只写语义） |
+| 设置体系（命名空间 + 持久化） | `packages/api/settings-controller/src/index.ts:102`（`namespace: 'settings'`） | 缺 | **宿主** |
+| 主题 / 字号 / 语言 | `packages/client/ui-theme/src/client/index.ts:428`；`packages/client/locale/src/client/index.ts:539` | 缺（无 i18n） | **呈现** + 基建 |
+| 首次引导 | `packages/client/ui-settings-models/src/client/OnboardingModal.tsx` | 有 config 引导（`README.md:24`） | **呈现** |
+| 插件配置卡 / 插件清单 / 动态 Cordis 面板 | `packages/host/plugin-inventory/src/index.ts:65`；`packages/extensions/cordis-host-runner` | 无对齐对象 | **不做**（见下节） |
+
+### 9. 轨迹与反馈
+
+| 功能 | dsh 证据 | daluo 现状 | 归属 |
+|---|---|---|---|
+| Trajectory 视图 + 记录检查器 | `packages/client/ui-trajectory/src/client/index.ts:77`（注入 `conversation.view`） | 缺 UI；有事件日志 + usage 投影 | **呈现** |
+| 消息赞/踩 + `/feedback` | `packages/feedback/message-feedback/src/index.ts:154`（`list`）；`packages/client/ui-message-feedback/src/client/index.ts:76`；`packages/feedback/command-feedback/src/index.ts:101`（`record`） | 缺；`TODO.md` 已有「结构化人工反馈事件」待办 | **宿主** + 呈现 |
+
+## 明确不做（附理由，避免以后再被当成遗漏）
+
+1. **客户端插件体系**（cordis 客户端插件、Slot 组合、客户端模块引导图、combo URL、HMR）：服务于 dsh 那种 60+ 客户端插件规模与第三方客户端插件（实测 `grep -rl dsh.client packages/*/*/package.json` = **67** 个文件声明）。daluo 的扩展模型是**技能与工具，全在宿主侧**。硬对齐等于把 dsh 当基座——`CLAUDE.md:3` 禁止。
+2. **动态 Cordis 面板 + 插件管理窗口 + 插件清单**：依附第 1 条，没有对齐对象。
+3. **Typert 类型图 codegen**：dsh 需要它是因为 268 个包跨 host/client 两个面；daluo 只有 5 个包 + 一个策展 SDK 面（`packages/core/api-surface.json`）。手写 RPC 面即可。
+4. **Open In**：dsh 桌面端自己就禁用了（`apps/desktop-host/config/desktop.cordis.patch.yml:15-19`），根因是其宿主插件 `inject` 依赖 `webServer` 而桌面端无 Web 服务。
+5. **定时提醒（schedule）**：dsh 自己把该行缺省设成 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`）。有真实需求再做。
+6. **发布工程三件**（Apple 签名公证 / Windows EV+SafeNet / COS 更新托管）：不是功能，且需要证书与物理 token。桌面端若要交付，v1 先做 unsigned / `:dir` 产物 + 内测分发，公证链等有真实分发对象再做。
+
+## 边界决策（传输，2026-09-15 已核）
+
+**开端口，但只开在 loopback。** 依据（已在 dsh 源码实测）：`packages/bundle/web-app/src/startup.ts:74-75` 显式拒绝 `--host 0.0.0.0`，原文理由是 *it would expose remote code execution to the network*；dsh 的 Web 端本身**是开端口**的（`packages/host/webserver/src/index.ts:60-61` 的 `Config.host` 只允许 loopback 与 all-interfaces 两值），不开端口的只有桌面端（帧管道）与实验性静态预览。daluo 的 agent 有 bash 与 write，故：
+
+- 绑定缺省 `127.0.0.1`，显式拒绝对外；**bin 里必须显式传 host**（`listen(port)` 不传 host 会绑全接口——`spec/b3-server.md:25` 只写了端口、没写 host，这是要顺手补的缺口）。
+- 信任围栏（防 DNS rebinding 与跨站）：`packages/client/connection/src/api-request-trust.ts:1-16` 的注释把原理写清了——纯 HTTP 下浏览器读请求不附 Origin/Fetch-Metadata，**Host 是 rebinding 唯一伪造不了的 header**，故绑 Host 并校验 Origin、拒 `sec-fetch-site: cross-site`。
+- 认证：每进程随机 launch token 换 HMAC 签名 Cookie，属性 `HttpOnly; SameSite=Strict; Path=/`（`packages/client/connection/src/browser-auth.ts:121`，**故意不带 `Secure`**，因为是 loopback HTTP）。
+- 传输用 **SSE** 而非 WebSocket 多路复用：daluo 的会话真相是 JSONL + 纯函数 fold，断线重连即重放。若引入压缩，**必须把 `text/event-stream` 排除**，否则事件流被缓冲住不出。
+- **把载体做成可替换的 seam**（`handleFetch(request) → Response` 形状）：dsh 桌面端就是换载体而复用全部上层（`apps/desktop-host/src/index.ts:187` 解析同一份 `dist/index.html`），这样将来桌面端若选不开端口，不用重写会话/流式/工具面。
+
+## 桌面壳（与上表分开算）
+
+dsh 桌面端 = **Web 组合换载体**：profile 内置 bundle 就是 `['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app']`（`apps/desktop/src/project-manager.ts:81`），桌面 patch 只有 34 行（`apps/desktop-host/config/desktop.cordis.patch.yml`），且只做「禁用行 + 换行」。
+
+桌面独有生产代码合计约 **4,241 行**（`apps/desktop/src` 3,080 + `renderer` 352 + `apps/desktop-host` 809），其中真正另写的只有节流帧编解码约 400 行：两端同构的 13 字节头协议，单帧上限 64 KiB（`apps/desktop/src/host-protocol.ts:16` 与 `apps/desktop-host/src/wire.ts:13` 同值）。
+
+**桌面独有的用户可见功能只有六项**：插件管理窗口、启动页、自包含错误恢复页、自动更新、单实例锁（`apps/desktop/src/single-instance.ts:16`）、强制原生目录选择器。其余是壳职责（无端口载体、窗口导航硬锁、IPC 发送方校验、渲染进程崩溃恢复）与发布工程。
+
+## 排序（建议）
+
+**先宿主后 UI。** 理由：上表每一项 UI 都依赖宿主面，宿主未定就写前端只能 mock 出「看起来有功能」——正是 `spec/roadmap.md` 铁律说的空壳。
+
+第一步建议只做三样，都是宿主侧、可单测、可变异验证：**workspace 生命周期**、**会话生命周期（rename/fork/archive）**、**会话流式与分页**。这三样是 UI 的地基。
+
+## Out of Scope（本文不排）
+
+- 范围待拍板前不排实现顺序（见下节）。
+- 桌面端的发布工程（签名/公证/更新托管）——见「明确不做」第 6 条。
+- 与 dsh 规模对齐（268 包 / 22 万行客户端）——`CLAUDE.md:87` 明确判据是能运行，不是同量级。
+
+## 待拍板（停下等授权）
+
+1. **范围**：全量对齐，还是采纳本文的「明确不做」6 条（排除插件生态、Open In、schedule、发布工程）？
+2. **排序**：是否接受「先宿主后 UI」，且第一步只做 workspace / 会话生命周期 / 流式分页三样？
+3. **权限降档**：daluo 的 escalation 是**只能升不能降**，而 dsh 的权限预设可切。UI 要「会话内切档」就必须先定是否允许降档。
+
+> 拍板后本文改为 accepted，并按 `CLAUDE.md:62` 与实现同 commit 同步。

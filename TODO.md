@@ -385,10 +385,12 @@
 - [x] **plan 只读门支持「只读管道/复合命令」** —— **2026-09-14 改判并落地**：不走「按 `|`/`&&` 分段判每段 program」的黑名单路线（仍要枚举命令形状），改为**整条交给 OS 只读档**；同时按本条列出的安全约束**把逃逸门接回 plan 分支**。详见「plan 只读门改判：命令字符串白名单 → OS 只读档（选项 D）」
   - ~~现象（探针 1 实录）~~ / ~~安全约束（必须先解决）~~ / ~~影响面~~ —— 保留为动机原文：`tokenizeCommand` 遇 `|`/`&&` 即 `ok:false` → ask → 无通道 → deny；plan 分支**早于**逃逸检查返回，绕过 `bash-escape`（放任意命令前必须补回，否则 `cd .. && cat /etc/passwd` 会放行）
 
-- [ ] **usage 持久化**（dsh 对照产出，`spec/compat-guards.md` §5）
-  - 现状：`usage` 只在进程内用于预算计数与估算器校准（`request-step.ts:222`），**不落日志**——故 token/成本/缓存的跨 run 分析做不出来
-  - 要做：`message/assistant`（或新 `usage/*` 事件）带 `{inputTokens,outputTokens,cacheReadTokens?}`；**契约变更需先改 spec/session-event.md + 测试**（CLAUDE.md 红线：SessionEvent 契约是基座第一块石头）
-  - 判据：真跑一次后能从日志算出该 run 的 token 总量；schema 版本头不破坏既有日志（考虑迁移或可选字段）
+- [x] **usage 持久化**（dsh 对照产出，`spec/compat-guards.md` §5）—— **2026-09-14 已落地**，见上文「usage 持久化 + `daluo usage` 读侧」（`d4640a2`）与「缓存 / 思维 token 记账」（`087b8b5`）
+  - **本条此前漏勾（2026-09-15 复核补正）**：它与上文那两条是同一件事——本区这份是**动手前写的待办副本**，实现落在已完成区后没回勾，故一度在「未勾选」清单里冒充待办
+  - ~~现状~~（动手前）：`usage` 只在进程内用于预算计数与估算器校准，**不落日志**
+  - ~~要做~~（**已做，且与原文一处不同**）：落在 `message/assistant.usage`（**可选字段**，非新 `usage/*` 事件），spec 已同步（`spec/session-event.md` 演进节）。原文拟 `{inputTokens,outputTokens,cacheReadTokens?}`，实现取 `promptTokens`/`completionTokens`/`cachedTokens`（+ 后补 `reasoningTokens`）——**与 LLM 客户端 `LlmResponse.usage` 同源**，避免全链第二套命名
+  - ~~判据~~（**已兑现**）：真跑 12 轮 → 12/12 轮带 usage 落盘，`daluo usage` 可算出该 run 的 token 总量（`packages/cli/src/usage.ts`）；可选字段 ⇒ 既有日志无需迁移、fixture 仍绿
+  - **仍不做**：跨 run 聚合 / 成本看板——2026-09-14 已定论「连 dsh 都没做，有真实诉求再说」，非本条遗漏（见上文 dsh 对照条目）
 - [ ] **结构化人工反馈事件**（批阅产物落进会话真相；dsh `packages/feedback` 形态）
   - 现状：批阅只存在于对话/我的报告里，没有可累积、可检索的载体
   - 要做：新事件类型（评级 + 分类 + 备注，log-only、不进模型历史）+ 一个 CLI 入口；判据：批阅一次后能从日志读回该条反馈
@@ -405,6 +407,13 @@
   - claudecode `query/tokenBudget.ts:3-4`（`COMPLETION_THRESHOLD=0.9` / `DIMINISHING_THRESHOLD=500`）与 sirius `agent/token-budget.ts:17-19`（`USAGE_THRESHOLD=0.9` / `DIMINISHING_CONTINUATIONS=3` / `DIMINISHING_INCREMENT=500`）同源：**连续 3 次续跑且相邻增量 < 500 token → 判原地打转**
   - 为何仍值得做：这是唯一能抓「换工具、换参数、但都在磨洋工」的**软**信号，补上 `spec/repeat-reminder.md` Out of Scope 里承认的那块（class 档只覆盖同工具同类）
   - 前置：需要「续跑/增量」的记账口径（daluo 的 `RunBudget.maxTokens` 已记 usage，但无「相邻增量」概念）——先落 spec 再实现
+
+- [ ] **Web / 桌面端与 dsh 桌面版的功能对齐**（2026-09-15 用户目标：「dsh 桌面版有的功能，我们都有」）
+  - 对齐清单已落 `spec/web-desktop.md`（**proposed，待拍板**）：逐条给 dsh 侧证据指针 + daluo 现状 + 归属（`呈现` / `宿主补能力` / `不做`）+ 完成判据；57 条带行号指针已机械复核（文件存在 + 行号不越界）
+  - **核对结论**：dsh 桌面端 = Web 组合换载体（桌面 profile 内置 bundle 就是 `dsh-base` + `dsh-web-app`，桌面 patch 仅 34 行），桌面独有生产代码约 4.2k 行；而功能清单几乎每项都依赖宿主 `remote.*` ⇒  daluo 已能撑住 **12 组**（工具/审批/提问/plan-goal-todo/子代理/团队议会/技能/记忆/后台任务/用量/压缩/工作流），**缺 12 项宿主能力**（workspace 实体、会话 rename/fork/archive、输入队列与 steer、模型切换与目录、设置体系、凭证 API、附件、命令注册表、Agent 预设、消息反馈事件、i18n、流式与分页）
+  - **待拍板 3 项**：①范围（全量对齐 vs 采纳清单里的「明确不做」6 条）②排序（是否接受**先宿主后 UI**，第一步只做 workspace 生命周期 / 会话生命周期 / 流式分页）③权限是否允许降档（daluo escalation 现为**只能升不能降**，而 dsh 的权限预设可切）
+  - **边界已定**（2026-09-15 核对 dsh 源码）：开端口但**只绑 loopback**（`packages/bundle/web-app/src/startup.ts:74-75` 显式拒绝 `--host 0.0.0.0`，理由是会把 RCE 暴露到网络）+ 信任围栏（`packages/client/connection/src/api-request-trust.ts:1-16`）+ launch token 签名 Cookie（同目录 `browser-auth.ts:121`）+ SSE（非 WS 多路复用）+ **载体做成可替换 seam**
+  - 连带缺口：`spec/b3-server.md:25` 只写了端口没写 host，而 `listen(port)` 不传 host 会绑全接口——实现 bin 时必须显式传 host
 
 - [x] **compaction / 长会话上下文裁剪** — `spec/compaction.md`：契约加 compaction/summary 事件 + fold 折叠 + compactSession 触发原语
   - schema.ts 加 CompactionSummarySchema（演进加入，session-event.md 演进节同步）
