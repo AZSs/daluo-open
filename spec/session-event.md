@@ -235,6 +235,35 @@ compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集�
 - 加成员不改 v1 五事件——**演进防线测试保证老 fixture 仍绿**（spec Testing ④）。
 - 新代码读老日志（无 compaction 事件）→ 正常；新日志读（含 compaction）→ fold 处理之（见 spec/fold.md + compaction.md）。
 
+## 演进加入：command/run + command/done 事件（2026-09-15）
+
+宿主斜杠命令的生命周期（`spec/commands.md`，M2-1）——按契约演进法则加入：
+
+```ts
+const CommandRunSchema = BaseEventSchema.extend({
+  type: z.literal('command/run'),
+  commandId: z.string(),          // c-<uuid>，配对 run/done
+  name: z.string(),
+  args: z.string().optional(),    // recordArgs:false 的命令不落（敏感命令的面）
+  source: z.literal('user'),      // 发起方（v1 只有用户输入行）
+})
+const CommandDoneSchema = BaseEventSchema.extend({
+  type: z.literal('command/done'),
+  commandId: z.string(),
+  outcome: {                      // settle 语义：handler 抛错/中止 → kind:'error'
+    kind: z.enum(['ok', 'error']),
+    message: z.string().optional(),
+  },
+})
+```
+
+- **log-only**：fold 对两事件 no-op——不进 messages、不动任何投影状态。命令是**宿主动作**
+  不是对话内容（dsh 原文语义：*without sending it to the model*），与 `session/renamed` 同类；
+  事件的用途是**审计与重放**（用户何时敲了什么命令、结果如何）。
+- run 在 handler 调用**前** append，done 在 settle 后 append；`commandId`（`c-<uuid>`）配对。
+  admission miss（未知名 / 非命令行形态）不落事件——没进过 handler 就没有历史。
+- 加成员不改既有事件——演进防线测试保证老 fixture 仍绿（union 变宽，既有成员不变）。
+
 ## Further Notes
 
 - schema 实现单一来源 `packages/core/src/session/event/schema.ts`：`z.infer` 推导类型，改 schema 必须同 commit 改本 spec + 测试。

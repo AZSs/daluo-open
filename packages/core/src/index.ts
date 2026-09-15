@@ -32,6 +32,12 @@ export type { FoldedAssistantMessage, FoldedSession, FoldedTeam, FoldedUserMessa
 
 // ── 会话存储（append-only JSONL） ──
 // 写走 EventLog、读走 loadEvents；格式版本与 torn-tail 信息是消费者必须能看到的。
+// ── 宿主斜杠命令（spec/commands.md）──
+// 注册表是宿主能力面（CLI/未来 HTTP/UI 入口共用）；执行语义（两事件落盘、admission miss、
+// settle）单一来源在 core。内置命令集是产品决策，注册在各入口装配处（core 不内置）。
+export { CommandRegistry } from './session/commands.ts'
+export type { CommandContext, CommandDescriptor, CommandHandler, RegisterCommandOptions } from './session/commands.ts'
+
 export { EventLog } from './session/event-log.ts'
 export { DALUO_FORMAT_VERSION, loadEvents } from './session/storage/jsonl.ts'
 export type { LoadOptions, TornTailInfo } from './session/storage/jsonl.ts'

@@ -443,3 +443,53 @@ describe('SessionEvent.verify/verdict（A2b-6：独立验证结论结构化）',
     }
   })
 })
+
+/** 演进加入：command/run + command/done 事件（spec/commands.md——宿主斜杠命令生命周期，log-only）。 */
+describe('SessionEvent.command（演进加入）', () => {
+  const base = { sessionId: 's1', seq: 22, ts: '2026-09-07T00:00:00.000Z' }
+
+  it('command/run 合法 parse（commandId/name/source + 可选 args）', () => {
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/run', commandId: 'c-1', name: 'title', args: '新名', source: 'user',
+    }).success).toBe(true)
+    // recordArgs:false 的命令不落 args——字段可选正是为此
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/run', commandId: 'c-1', name: 'archive', source: 'user',
+    }).success).toBe(true)
+  })
+
+  it('command/run 缺 commandId/name 或坏 source → fail loud', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'command/run', name: 'title', source: 'user' }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'command/run', commandId: 'c-1', source: 'user' }).success).toBe(false)
+    // v1 发起方只有用户输入行
+    expect(SessionEvent.safeParse({ ...base, type: 'command/run', commandId: 'c-1', name: 'title', source: 'model' }).success).toBe(false)
+  })
+
+  it('command/done 合法 parse（ok/error 两态 + 可选 message）', () => {
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/done', commandId: 'c-1', outcome: { kind: 'ok', message: '已改名' },
+    }).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/done', commandId: 'c-1', outcome: { kind: 'error', message: '炸了' },
+    }).success).toBe(true)
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/done', commandId: 'c-1', outcome: { kind: 'ok' },
+    }).success).toBe(true) // message 可缺（handler 返回空文本也合法）
+  })
+
+  it('command/done outcome.kind 非法 / 缺 commandId 或 outcome → fail loud', () => {
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/done', commandId: 'c-1', outcome: { kind: 'maybe' },
+    }).success).toBe(false)
+    expect(SessionEvent.safeParse({
+      ...base, type: 'command/done', outcome: { kind: 'ok' },
+    }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'command/done' }).success).toBe(false)
+  })
+
+  it('演进防线：加 command 两事件后 v1 历史 fixture 仍绿', () => {
+    // historicalFixtures 已在上方全量验证；这里确认 union 变宽不破坏 v1 parse
+    const v1 = { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' }
+    expect(SessionEvent.safeParse(v1).success).toBe(true)
+  })
+})

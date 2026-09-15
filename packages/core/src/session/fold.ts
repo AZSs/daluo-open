@@ -234,6 +234,13 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 不进 messages（它是元数据不是消息）。
       state.forkOrigin = { file: event.origin.file, seq: event.origin.seq, sessionId: event.origin.sessionId }
       return state
+    case 'command/run':
+    case 'command/done':
+      // 宿主斜杠命令生命周期（spec/commands.md 决策 2）：**log-only no-op**——不进 messages、
+      // 不动任何投影状态。命令是宿主动作不是对话内容（dsh 原文语义：*without sending it
+      // to the model*），与 session/renamed 同类；事件的用途是审计与重放（用户何时敲了
+      // 什么命令、结果如何），投影消费它没有任何场景——不做「投影成 state.commands」。
+      return state
     case 'workflow/start':
     case 'workflow/end':
       // workflow 编排（spec/workflow.md）：只记日志可审计、不投影主 messages（对齐 subagent）。
