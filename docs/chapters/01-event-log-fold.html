@@ -1,0 +1,1249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第一章 · 真相层：事件日志与 fold — 大罗源码解读</title>
+<meta name="description" content="大罗（daluo）真相层深潜：18 个事件成员的契约、seq 单调与孤儿 tool/result 拒收、append-only JSONL 唯一真相、fold 的确定性重放、torn tail 容忍边界、可丢弃派生索引与压缩事件，含真实代码引用与踩坑清单。">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<nav class="site-nav" aria-label="站内导航">
+  <span class="brand">大罗 · 源码解读</span>
+  <a href="../index.html">← 总览</a>
+  <a href="#contract">契约</a>
+  <a href="#truth">唯一真相</a>
+  <a href="#fold">fold</a>
+  <a href="#store">落盘边界</a>
+  <a href="#derived">派生索引</a>
+  <a href="#compact">压缩</a>
+  <a href="#traps">坑</a>
+  <a href="#decisions">决策</a>
+</nav>
+
+<div class="layout">
+
+<aside class="toc">
+  <h2>本页目录</h2>
+  <ol>
+    <li><a href="#contract">§1 事件契约：18 个成员与三道校验</a></li>
+    <li><a href="#truth">§2 唯一真相与唯一读法</a></li>
+    <li><a href="#fold">§3 fold：事件重放成上下文</a></li>
+    <li><a href="#store">§4 落盘边界：残行、外部改动、读取期校验</a></li>
+    <li><a href="#derived">§5 派生索引：可丢弃，但边界必须响</a></li>
+    <li><a href="#compact">§6 压缩：产物本身也是事件</a></li>
+    <li><a href="#traps">§7 反直觉与易踩坑清单</a></li>
+    <li><a href="#decisions">§8 关键设计决策</a></li>
+    <li><a href="#chapters">§9 章节导航</a></li>
+  </ol>
+</aside>
+
+<main>
+
+  <h1>第一章 · 真相层：事件日志与 fold</h1>
+
+  <p class="lede">
+    这一章只讲一件事：<strong>一次会话的「真相」到底存在哪里</strong>。答案是唯一的——一份 append-only 的 JSONL 事件日志；
+    进程里那份「当前会话长什么样」只是它的<strong>读法</strong>（<code>fold</code>），随时可以丢掉重放。
+    下面每个机制都按<strong>不变量 / 判定条件（逐字代码）/ 失败模式 / 为什么不是另一种写法</strong>四件套写，
+    引用全部可在本仓库核对。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，
+      行号按本页写作时的 <code>packages/</code> 与 <code>scripts/</code> 源码计。
+      自检闸 <code>scripts/check-docs-site.ts</code> 会逐条验：文件必须存在、行号必须在文件长度内——所以下面没有一条是编的。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      页脚写的 commit <code>82cdc53</code> 来自本次任务书；产出它的副本没有 <code>.git</code> 目录，
+      当时无法本地核对。<strong>该 hash 已在本仓库核对存在</strong>（<code>git cat-file -t 82cdc53</code>）。凡涉及「本副本之外」的事实（该 commit、CI 运行结果），本页一律不当作已核实。
+    </p>
+  </div>
+
+  <h2 id="contract">§1 事件契约：18 个成员与三道校验</h2>
+
+  <p>
+    真相层由五个模块叠出来，各自只做一件事：<code>session/event/schema.ts</code> 定义事件契约（zod 单一来源）、
+    <code>session/event-log.ts</code> 组装「校验 → 落盘 → 增量投影」、<code>session/storage/jsonl.ts</code> 只做
+    「事件 ↔ JSONL 文件」的纯读写、<code>session/fold.ts</code> 是纯函数重放、<code>session/compaction.ts</code>
+    是「折叠旧历史」的触发原语（它只 append 一条事件）。
+  </p>
+
+  <h3>1.1 契约的形状：公共骨架 + 判别联合</h3>
+
+  <p>
+    每个事件都内联同一份公共骨架，<code>seq</code> 是<strong>正整数、从 1 起</strong>，<code>ts</code> 是 ISO 8601 字符串。
+    骨架不是「包裹层」：它被扁平内联进每个成员，日志行就是事件本体，没有第二个 envelope。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event/schema.ts:7-12</span>
+    <pre><code>/** 公共骨架：扁平内联到每个事件，seq 正整数从 1 起，ts 为 ISO 8601。 */
+const BaseEventSchema = z.object({
+  sessionId: z.string(),
+  seq: z.number().int().positive(),
+  ts: z.string().datetime(),
+})</code></pre>
+  </div>
+
+  <p>
+    18 个成员挂在同一个判别联合上，判别键是 <code>type</code>。前九个是 v1 骨架与演进早期加入的会话事件，
+    后九个是 workflow 与 team 系列（团队状态同样从日志重放，不是内存对象）。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event/schema.ts:372-380</span>
+    <pre><code>export const SessionEvent = z.discriminatedUnion('type', [
+  SessionCreatedSchema,
+  MessageUserSchema,
+  MessageAssistantSchema,
+  AssistantDeltaSchema,
+  ToolResultSchema,
+  CompactionSummarySchema,
+  SubagentStartSchema,
+  SubagentReportSchema,</code></pre>
+  </div>
+
+  <p class="muted">
+    （上面这段是全量 18 项的前 8 项，摘录到第 380 行止；完整清单见 <code>schema.ts:372-391</code>。）
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      任何 <code>tool/result</code> 事件在被 <code>EventLog.append</code> 接受之前，日志里<strong>必定</strong>已有一条
+      更早的 <code>message/assistant</code>，其 <code>content</code> 里含同 <code>toolCallId</code> 的 tool-call 块；
+      否则这次 append 直接抛错、一个字节都不落盘。
+      反证它只需一条测试：<code>packages/core/test/session/event-log.test.ts:118</code> 构造无前置 tool-call 的孤儿结果，
+      断言 <code>append</code> 抛 <code>/孤儿 result/</code>，且文件、<code>snapshot()</code>、<code>state</code> 三者与拒收前完全一致。
+    </p>
+  </div>
+
+  <h3>1.2 判定条件：三道校验，全在落盘之前</h3>
+
+  <p>
+    <code>append</code> 的注释把顺序写死了：① runtime schema 校验 → ② seq 单调 + sessionId 一致 → ③ 孤儿 <code>tool/result</code> 前置拒收。
+    先看①与②：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event-log.ts:80-89</span>
+    <pre><code>    const parsed = SessionEvent.safeParse(event)
+    if (!parsed.success) {
+      throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) =&gt; i.message).join('; ')}`)
+    }
+    const lastSeq = this.events.length === 0 ? 0 : this.events[this.events.length - 1]!.seq
+    if (event.seq !== lastSeq + 1) {
+      throw new Error(
+        `EventLog: seq 不单调（lastSeq=${lastSeq}，收到 ${event.seq}，须 === ${lastSeq + 1}）`,
+      )
+    }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      对同一个 <code>EventLog</code> 实例，<strong>第 N 次成功的 append，其事件的 <code>seq</code> 恒为 N</strong>
+      （<code>lastSeq</code> 初值 0，首个事件必须 <code>seq === 1</code>）。
+      它可被证伪：把 <code>seq</code> 跳号（1 → 3）或重复，<code>append</code> 必抛 <code>/seq 不单调/</code>
+      （<code>packages/core/test/session/event-log.test.ts:72</code>、<code>:80</code>）；<code>seq: 0</code> 更早被 schema 拒，
+      报的是 <code>/schema 校验失败/</code>（<code>:86</code>）。
+    </p>
+  </div>
+
+  <p>
+    然后是③——这是本层最反直觉的一条：孤儿校验<strong>前移到 append</strong>，而不是留给 fold。
+    判据用 <code>current.toolCalls.has(...)</code>，O(1) 查一次投影态：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event-log.ts:96-101</span>
+    <pre><code>    if (event.type === 'tool/result' &amp;&amp; !this.current.toolCalls.has(event.toolCallId)) {
+      throw new Error(
+        `EventLog: tool/result 找不到对应 tool-call '${event.toolCallId}'（孤儿 result 拒收）`,
+      )
+    }
+    // 先落盘后投影（禁 result-sourced）。</code></pre>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：如果放行孤儿（或者只在 fold 里拒），这条事件已经写进磁盘、却进不了内存投影——
+    <code>current</code> 与 <code>foldSession(events)</code> 就此分叉；更糟的是下次 <code>restore</code> 读到它时
+    <code>fold</code> 会抛错，<strong>整个会话读不回来</strong>。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：上游 sirius-base 的 fold 用 <code>if (t)</code> 静默跳过找不到的 result
+    （见 <code>spec/fold.md:64</code> 的对照），代价是「日志与投影不一致且无人知道」。
+    另一条自然做法是「只在 fold 层 throw」——本仓库明确否掉：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:67-70</span>
+    <pre><code>   * 为什么是「记录」而非 throw：`EventLog` 的不变式是 `current === foldSession(events)`
+   * 恒成立，若 fold 对已落盘事件抛错，那条事件已写盘却进不了内存态 → 磁盘/内存分叉
+   * （比 spec/event-log.md 的 H1 更严重）。故**拒应用 + 记录**：state 保持「最后一个合法状态」，
+   * 违规显式可见而非静默污染（对齐 dsh 投影层的 `failure`，但 dsh 是整体冻结，daluo 是逐条拒绝）。</code></pre>
+  </div>
+
+  <p>
+    逻辑闭环是这样：能落盘的事件<strong>必定</strong> fold 消费得了，所以 <code>fold</code> 对已落盘事件永远不必抛错——
+    <code>spec/event-log.md:81</code> 把它写成「等价为何恒成立」。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 400" role="img" aria-labelledby="fig-append-t">
+      <title id="fig-append-t">追加路径：调用方构造事件，EventLog.append 依次做 schema、seq、sessionId、孤儿校验，最后先落盘再增量投影</title>
+
+      <rect class="svg-box" x="16" y="28" width="176" height="64" rx="8"></rect>
+      <text class="svg-title" x="28" y="50">调用方构造事件</text>
+      <text class="svg-sub svg-mono" x="28" y="68">sessionId·seq·ts·type</text>
+
+      <rect class="svg-truth" x="216" y="28" width="176" height="64" rx="8"></rect>
+      <text class="svg-title" x="228" y="50">EventLog.append</text>
+      <text class="svg-sub svg-mono" x="228" y="68">event-log.ts:78</text>
+
+      <rect class="svg-box" x="416" y="28" width="176" height="64" rx="8"></rect>
+      <text class="svg-title" x="428" y="50">① schema 校验</text>
+      <text class="svg-sub svg-mono" x="428" y="68">SessionEvent.safeParse</text>
+
+      <rect class="svg-box" x="616" y="28" width="208" height="64" rx="8"></rect>
+      <text class="svg-title" x="628" y="50">拒收 → throw</text>
+      <text class="svg-sub" x="628" y="68">未落盘 / 无半态</text>
+
+      <rect class="svg-box" x="110" y="146" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="122" y="168">② seq 单调</text>
+      <text class="svg-sub svg-mono" x="122" y="186">=== lastSeq + 1</text>
+      <text class="svg-sub svg-mono" x="122" y="204">event-log.ts:84</text>
+
+      <rect class="svg-box" x="336" y="146" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="348" y="168">sessionId 一致</text>
+      <text class="svg-sub" x="348" y="186">防串 session（首个事件定）</text>
+
+      <rect class="svg-box" x="562" y="146" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="574" y="168">③ 孤儿 tool/result 拒收</text>
+      <text class="svg-sub svg-mono" x="574" y="186">current.toolCalls.has</text>
+      <text class="svg-sub svg-mono" x="574" y="204">event-log.ts:96-101</text>
+
+      <rect class="svg-band" x="110" y="268" width="250" height="76" rx="8"></rect>
+      <text class="svg-title" x="122" y="290">appendEvent：先落盘</text>
+      <text class="svg-sub svg-mono" x="122" y="308">jsonl.ts:93 · handle.sync()</text>
+      <text class="svg-sub" x="122" y="326">fsync 之后才改内存态</text>
+
+      <rect class="svg-band" x="430" y="268" width="394" height="76" rx="8"></rect>
+      <text class="svg-title" x="442" y="290">foldEvent：后投影</text>
+      <text class="svg-sub svg-mono" x="442" y="308">current = foldEvent(current, event)</text>
+      <text class="svg-sub svg-mono" x="442" y="326">event-log.ts:105</text>
+
+      <path class="arrow" d="M192 60 L216 60"></path>
+      <path class="arrow-head" d="M216 60 L206 55 L206 65 Z"></path>
+      <path class="arrow" d="M392 60 L416 60"></path>
+      <path class="arrow-head" d="M416 60 L406 55 L406 65 Z"></path>
+      <path class="arrow" d="M592 60 L616 60"></path>
+      <path class="arrow-head" d="M616 60 L606 55 L606 65 Z"></path>
+      <path class="arrow" d="M304 92 L304 116 L210 116 L210 146"></path>
+      <path class="arrow-head" d="M210 146 L205 136 L215 136 Z"></path>
+      <path class="arrow" d="M310 184 L336 184"></path>
+      <path class="arrow-head" d="M336 184 L326 179 L326 189 Z"></path>
+      <path class="arrow" d="M536 184 L562 184"></path>
+      <path class="arrow-head" d="M562 184 L552 179 L552 189 Z"></path>
+      <path class="arrow" d="M662 222 L662 246 L235 246 L235 268"></path>
+      <path class="arrow-head" d="M235 268 L230 258 L240 258 Z"></path>
+      <path class="arrow" d="M360 306 L430 306"></path>
+      <path class="arrow-head" d="M430 306 L420 301 L420 311 Z"></path>
+
+      <text class="svg-note" x="16" y="372">任何一步 throw → 事件未落盘、内存态未变（测试：event-log.test.ts:118）</text>
+    </svg>
+    <figcaption>
+      追加路径：四道判定全部发生在落盘之前；<code>appendEvent</code> 返回后才有 <code>this.events.push</code> 与增量 fold。
+      图内每个 <code>文件:行号</code> 都可在本仓库核对；<code>spec/event-log.md:68</code> 把这条顺序写成「先落盘后投影（禁 result-sourced）」。
+    </figcaption>
+  </figure>
+
+  <h2 id="truth">§2 唯一真相与唯一读法</h2>
+
+  <p>
+    <code>CLAUDE.md:22</code> 的第一条原则是：一切状态从 append-only 事件日志重放（<code>fold</code>）得到，
+    禁止日志之外另存「真相快照」；<code>CLAUDE.md:52</code> 补上另一条红线——事件先追加、投影后推导（禁 result-sourced）。
+    落到代码上就是这三行顺序：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event-log.ts:102-105</span>
+    <pre><code>    // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
+    this.identity = await appendEvent(this.file, event, this.identity)
+    this.events.push(event)
+    this.current = foldEvent(this.current, event)</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      任一时刻 <code>log.state</code> 与 <code>foldSession(log.snapshot())</code> <strong>深比较相等</strong>。
+      证伪方式是一条已存在的用例：<code>packages/core/test/session/event-log.test.ts:167</code>（「等价：append 一串后
+      <code>state</code> 与 <code>foldSession(snapshot)</code> 深比较相等」）；
+      再往上一层，<code>restore</code> 也与内存态 <code>toEqual</code>（<code>:143</code>）。
+    </p>
+  </div>
+
+  <h3>2.1 内存里那份「当前态」为什么不是第二份真相</h3>
+
+  <p>
+    <code>EventLog</code> 确实在内存里维护 <code>current: FoldedSession</code>——它按定义就是「日志之外的另一个状态」。
+    它能存在的唯一理由是<strong>可重放重建</strong>，这一点被写成豁免条件（<code>spec/event-log.md:77-81</code>）：
+    <code>current</code> 是进程内运行态，进程死即灭、不需要冷恢复，但必须与全量重放等价。
+    换句话说：它不是被信任，而是被<strong>测试锁住</strong>的缓存。
+  </p>
+
+  <h3>2.2 落盘那一步的真实边界：文件身份</h3>
+
+  <p>
+    <code>appendEvent</code> 每次都要重新 <code>open</code> 文件。这留下一个反直觉的空子：如果文件被外部删除或替换，
+    <code>open</code> 会<strong>新建一个空文件</strong>，于是从零重写，内存里那 N 条历史与磁盘上的 1 条静默分叉。
+    修法是把「磁盘上这份文件」的身份随身携带，每次写前比对：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:102-110</span>
+    <pre><code>  const handle = await openForAppend(file)
+  const before = await handle.stat()
+  if (expected &amp;&amp; (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
+    await handle.close()
+    throw new Error(
+      `EventLog: 日志文件 "${file}" 已被外部改动（预期 dev=${expected.dev} ino=${expected.ino} size=${expected.size}，` +
+        `实际 dev=${before.dev} ino=${before.ino} size=${before.size}）——` +
+        `继续写入会静默丢失已有历史并造成内存/磁盘分叉，故拒收`,
+    )</code></pre>
+  </div>
+
+  <p>
+    <strong>失败模式（真实实证，不是推演）</strong>：append 2 条 → 外部 <code>unlink</code> → 再 append 1 条，
+    得到<strong>内存 3 条、磁盘 1 条（seq=3）</strong>，前两条永久丢失且无任何检测；
+    而残缺的那份磁盘文件反而被 <code>restore</code> 当成「完整日志」读回。这段实证原样写在 <code>jsonl.ts:43-44</code> 的注释里，
+    TODO 的修复条目在 <code>TODO.md:684</code>。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最自然的替代是「每次写前 <code>stat</code> 一下路径」——
+    但路径相同、文件已换的场景（删除后重建）<code>stat</code> 给不出任何异常；另一种是「打开就持有 fd，一直复用」——
+    跨进程、跨 <code>restore</code> 都不成立。三件套 <code>dev + ino + size</code> 才同时覆盖「换了文件」（ino 变）
+    与「同一文件被截断」（size 变）；<code>expected</code> 参数可选，保证强校验只落在 <code>EventLog</code> 层，
+    storage 层仍是「纯文件读写」（<code>spec/jsonl-store.md:104-105</code>）。
+  </p>
+
+  <h2 id="fold">§3 fold：事件重放成上下文</h2>
+
+  <p>
+    fold 的签名只有一行——全量 reduce，从空态起步；它是确定性纯函数，不碰 IO、不看时间：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:349-352</span>
+    <pre><code>/** 从事件日志重放得到当前会话状态（全量 reduce）。 */
+export function foldSession(events: readonly SessionEvent[]): FoldedSession {
+  return events.reduce(foldEvent, emptySession())
+}</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      同一事件序列任意次 <code>foldSession</code>，结果<strong>深比较相等</strong>（纯函数、无 IO、无时间）。
+      用例：<code>packages/core/test/session/fold.test.ts:14</code>；空数组得到 <code>emptySession()</code>（<code>:9</code>）。
+    </p>
+  </div>
+
+  <h3>3.1 哪些事件进 messages，哪些只改状态</h3>
+
+  <p>
+    消息类事件<strong>按事件序 push</strong>，assistant 消息同时被扫描出 tool-call 事实：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:161-170</span>
+    <pre><code>    case 'session/created':
+      state.sessionId = event.sessionId
+      return state
+    case 'message/user':
+      state.messages.push({ role: 'user', content: event.content })
+      return state
+    case 'message/assistant':
+      state.messages.push({ role: 'assistant', content: event.content })
+      scanToolCalls(state, event.content)
+      return state</code></pre>
+  </div>
+
+  <p>
+    工具结果<strong>不 append 消息</strong>，而是补进 <code>toolCalls</code> map 的对应 entry；
+    找不到就抛错（fail loud，不静默跳过）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:171-178</span>
+    <pre><code>    case 'tool/result': {
+      const target = state.toolCalls.get(event.toolCallId)
+      if (!target) {
+        throw new Error(`fold: tool/result 找不到对应 tool-call '${event.toolCallId}'`)
+      }
+      target.output = event.output
+      return state
+    }</code></pre>
+  </div>
+
+  <p>
+    注意 tool-call 事实的来源：daluo 的契约里<strong>没有 <code>tool/call</code> 事件</strong>——
+    entry 是从 assistant 消息的 <code>content</code> 里扫 <code>tool-call</code> 块建出来的
+    （<code>fold.ts:135</code> 的 <code>scanToolCalls</code>）。这是本设计与上游实现最大的差异点（<code>spec/fold.md:96</code>）。
+  </p>
+
+  <h3>3.2 不改变投影的事件：增量与生命周期注解</h3>
+
+  <p>
+    流式增量是渲染过程态，投影对它<strong>什么都不做</strong>——它出现与否，fold 结果深比较相等：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:179-181</span>
+    <pre><code>    case 'assistant/delta':
+      // 增量事件是渲染过程态，不改变投影事实（spec fold.md 决策 5）。
+      return state</code></pre>
+  </div>
+
+  <p>
+    同理，<code>subagent/start</code>、<code>subagent/report</code>、<code>workflow/start</code>、<code>workflow/end</code>
+    只记日志可审计、不进主消息流。而 <code>todo/update</code> 是<strong>整表覆盖</strong>（幂等），
+    并且它刻意绕开了压缩的清理范围：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:199-204</span>
+    <pre><code>    case 'todo/update':
+      // 进度清单（spec/todo.md）：整表覆盖（全量替换语义，幂等）。
+      // 关键：compaction 会 toolCalls.delete + messages 替换，但 todos 是 fold 自有字段、不被触碰——
+      // 故「从 tool-call input 反推 todo」在压缩后会丢，只有这里的显式投影字段跨压缩存活。
+      state.todos = event.todos
+      return state</code></pre>
+  </div>
+
+  <p>
+    <code>plan/mode</code> 与 <code>goal/set</code> 同属「fold 自有字段、不被 compaction 触碰」（<code>fold.ts:205-212</code>）。
+    这条设计有个直接后果：任何想「从工具调用参数里反推状态」的做法，压缩一次就失效。
+  </p>
+
+  <h3>3.3 未知事件必须响：编译期 never + 运行期 throw</h3>
+
+  <p>
+    <code>switch</code> 的 default 前先做一次穷尽收窄，再加一条运行时兜底：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:338-345</span>
+    <pre><code>    default: {
+      // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
+      const _exhaustive: never = event
+      // 运行时兜底：对类型断言/脏输入仍 fail loud。
+      throw new Error(
+        `fold: 无法识别的未知事件 type '${(_exhaustive as { type?: unknown }).type}'（契约演进越界）`,
+      )
+    }</code></pre>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：若写 <code>default: break</code>（上游 sirius-base 的选择），契约加了新事件而 fold 忘了跟进时，
+    该事件会被静默吞掉——状态少一块，没人知道。这里改成编译期红 + 运行期抛（<code>spec/fold.md:63</code>）。
+  </p>
+
+  <p>
+    <strong>「为什么不是另一种写法」还有一条更细的</strong>：fold 明确<strong>不校验 seq 顺序与连续性</strong>
+    （<code>spec/fold.md:65</code>）。理由是职责不重叠——seq 由 append 层与读取层各管一道；
+    compaction 之后的日志本就可能有 seq 缺口，fold 再查一次会误报。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 400" role="img" aria-labelledby="fig-fold-t">
+      <title id="fig-fold-t">fold 投影：六类事件经 foldSession 折叠进 FoldedSession 的各字段，其中增量与生命周期注解不改变投影</title>
+
+      <rect class="svg-box" x="16" y="30" width="210" height="46" rx="8"></rect>
+      <text class="svg-title" x="28" y="52">message/user</text>
+      <text class="svg-sub" x="28" y="70">进 messages</text>
+
+      <rect class="svg-box" x="16" y="88" width="210" height="46" rx="8"></rect>
+      <text class="svg-title" x="28" y="110">message/assistant</text>
+      <text class="svg-sub" x="28" y="128">进 messages + 扫 tool-call</text>
+
+      <rect class="svg-box" x="16" y="146" width="210" height="46" rx="8"></rect>
+      <text class="svg-title" x="28" y="168">tool/result</text>
+      <text class="svg-sub" x="28" y="186">补 toolCalls 的 output</text>
+
+      <rect class="svg-box" x="16" y="204" width="210" height="46" rx="8"></rect>
+      <text class="svg-title" x="28" y="226">assistant/delta</text>
+      <text class="svg-sub" x="28" y="244">不改变投影</text>
+
+      <rect class="svg-box" x="16" y="262" width="210" height="46" rx="8"></rect>
+      <text class="svg-title" x="28" y="284">todo/plan/goal</text>
+      <text class="svg-sub" x="28" y="302">只改状态字段</text>
+
+      <rect class="svg-truth" x="270" y="110" width="260" height="110" rx="8"></rect>
+      <text class="svg-title" x="282" y="140">foldSession（fold.ts:350）</text>
+      <text class="svg-sub" x="282" y="160">纯 reduce，无 IO 依赖</text>
+      <text class="svg-sub" x="282" y="178">同输入同输出（确定性）</text>
+      <text class="svg-sub" x="282" y="196">不校验 seq、不看时间</text>
+
+      <rect class="svg-box" x="560" y="40" width="264" height="300" rx="8"></rect>
+      <text class="svg-title" x="572" y="66">FoldedSession</text>
+      <text class="svg-sub svg-mono" x="572" y="88">fold.ts:78（字段）</text>
+      <text class="svg-sub svg-mono" x="572" y="112">sessionId?: string</text>
+      <text class="svg-sub svg-mono" x="572" y="134">messages: SessionMessage[]</text>
+      <text class="svg-sub svg-mono" x="572" y="156">toolCalls: Map</text>
+      <text class="svg-sub svg-mono" x="572" y="178">todos: Todo[]</text>
+      <text class="svg-sub svg-mono" x="572" y="200">planMode: boolean</text>
+      <text class="svg-sub svg-mono" x="572" y="222">goal?: Goal</text>
+      <text class="svg-sub svg-mono" x="572" y="244">team: FoldedTeam</text>
+
+      <path class="arrow" d="M226 53 L246 53"></path>
+      <path class="arrow" d="M226 111 L246 111"></path>
+      <path class="arrow" d="M226 169 L246 169"></path>
+      <path class="arrow" d="M226 227 L246 227"></path>
+      <path class="arrow" d="M226 285 L246 285"></path>
+      <path class="arrow" d="M246 53 L246 285"></path>
+      <path class="arrow" d="M246 160 L270 160"></path>
+      <path class="arrow-head" d="M270 160 L260 155 L260 165 Z"></path>
+      <path class="arrow" d="M530 160 L560 160"></path>
+      <path class="arrow-head" d="M560 160 L550 155 L550 165 Z"></path>
+
+      <text class="svg-note" x="16" y="372">哪些进 messages、哪些只改状态，只由 foldEvent 的 switch 决定（fold.ts:160-345）</text>
+    </svg>
+    <figcaption>
+      fold 是唯一读法：事件流经 <code>foldSession</code> 折叠成 <code>FoldedSession</code> 的七个字段。
+      增量与生命周期注解（<code>assistant/delta</code>、<code>subagent/*</code>、<code>workflow/*</code>）刻意不改变投影；
+      <code>message/assistant</code> 是 tool-call 事实的唯一来源。
+    </figcaption>
+  </figure>
+
+  <div class="table-wrap">
+    <table>
+      <caption>18 个事件成员在 fold 里的去向（依据 <code>fold.ts</code> 的 switch 分支）</caption>
+      <thead>
+        <tr><th>事件 type</th><th>载荷要点</th><th>fold 去向</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>session/created</code></td><td>骨架三字段</td><td>定 <code>state.sessionId</code></td></tr>
+        <tr><td><code>message/user</code></td><td><code>content: string</code></td><td>push 进 messages</td></tr>
+        <tr><td><code>message/assistant</code></td><td><code>content: ContentPart[]</code>、可选 <code>usage</code></td><td>push + 扫 tool-call 建 entry</td></tr>
+        <tr><td><code>tool/result</code></td><td><code>toolCallId</code> + <code>output</code></td><td>补 entry 的 <code>output</code>；找不到即 throw</td></tr>
+        <tr><td><code>assistant/delta</code></td><td><code>delta</code>（流式，允许不完整）</td><td>不改变投影</td></tr>
+        <tr><td><code>compaction/summary</code></td><td><code>summary</code> / <code>keepMessages</code> / <code>shadowedToolCallIds</code></td><td>messages 替换为 [摘要] + 尾窗；删被遮蔽 toolCalls</td></tr>
+        <tr><td><code>subagent/start</code>、<code>subagent/report</code></td><td><code>subagentId</code> / <code>task</code> / <code>result</code></td><td>不进 messages（只可审计）</td></tr>
+        <tr><td><code>todo/update</code></td><td><code>todos: Todo[]</code>（整表）</td><td>覆盖 <code>state.todos</code></td></tr>
+        <tr><td><code>plan/mode</code></td><td><code>active: boolean</code></td><td>覆盖 <code>state.planMode</code></td></tr>
+        <tr><td><code>goal/set</code></td><td><code>goalId</code> / <code>objective</code> / <code>status</code> / <code>criteria?</code></td><td>upsert <code>state.goal</code></td></tr>
+        <tr><td><code>workflow/start</code>、<code>workflow/end</code></td><td><code>nodes</code> / <code>dependsOn</code> / <code>results</code></td><td>不进 messages（DAG 可回放重建）</td></tr>
+        <tr><td><code>team/member</code> 等 5 个 <code>team/*</code></td><td><code>teamId</code> + 各自载荷</td><td>校验后投影 <code>state.team</code>；违规<strong>拒应用 + 记入 <code>failures</code></strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="muted">
+    team 系列的「违规不 throw 而记录」是同一个不变式的另一种落法：<code>fold</code> 对已落盘事件抛错会造成磁盘/内存分叉，
+    所以改成「拒应用 + 记录」，让 <code>log.state.team</code> 保持最后一个合法状态（<code>fold.ts:103-104</code>）。
+  </p>
+
+  <h2 id="store">§4 落盘边界：残行、外部改动、读取期校验</h2>
+
+  <p>
+    这一节讲三个「看起来该一律 fail loud、实际被迫分档」的边界。它们全部来自真实事故，而不是设计推演。
+  </p>
+
+  <h3>4.1 torn tail：只对「末行 + 物理写一半」容忍</h3>
+
+  <p>
+    进程被强杀或断电会留下写一半的残行。原设计是「一律 throw」，实践中这会让<strong>整个会话弃档</strong>——
+    <code>--resume</code> 直接失败，用户只能删日志丢历史。改判后的边界非常窄：只有<strong>最后一个有内容的行</strong>、
+    <code>JSON.parse</code> 失败、<strong>且前面已有成功解析的事件</strong>（作崩溃锚点）才容忍：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:239-248</span>
+    <pre><code>      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**才容忍——
+      // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
+      if (tolerate &amp;&amp; i === lastContentIdx &amp;&amp; events.length &gt; 0) {
+        opts.onTruncated?.({
+          file,
+          line: i + 1,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+        break // 截断至此（其后不可能有完整事件）
+      }</code></pre>
+  </div>
+
+  <p>
+    容忍有三种「不容忍」的对照面，各自有测试锁死：中间行损坏 → throw（<code>packages/core/test/session/storage/torn-tail.test.ts:63</code>）；
+    末行 JSON 合法但 schema 非法（=逻辑脏数据）→ throw（<code>:70</code>）；
+    整个文件不是 JSON → throw（<code>:92</code>）。还有一条更细的：只有版本头 + 残缺行、前面没有任何完整事件 → 仍 throw（<code>:85</code>）。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <code>loadEvents</code> 返回的事件数组一定<strong>前缀完整</strong>：要么全量、要么在最末一条完整事件处截断，
+      绝不会出现「跳过一个坏行继续读」的结果。这使 <code>restore</code> 之后的状态必然是某个历史时刻的真实状态。
+    </p>
+  </div>
+
+  <h3>4.2 容忍必须配修复：否则下次 append 把它变成「中间损坏行」</h3>
+
+  <p>
+    这是本层最容易漏的一环。残行之所以能被容忍，前提是它<strong>在末行</strong>；下一次 append 会把新事件接在它后面，
+    于是它不再是末行，而变成<strong>中间损坏行</strong>——会话在下一次启动时彻底不可读。所以
+    <code>EventLog.restore</code> 在收到截断信号后会做<strong>物理截断</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event-log.ts:47-57</span>
+    <pre><code>    let truncated: TornTailInfo | undefined
+    const events = await loadEvents(file, {
+      onTruncated: (info) =&gt; {
+        truncated = info
+      },
+    })
+    if (truncated) {
+      await repairTornTail(file) // 截掉残行，避免污染后续 append
+      opts.onTruncated?.(truncated)
+    }
+    return new EventLog(file, events, foldSession(events), await fileIdentity(file))</code></pre>
+  </div>
+
+  <p>
+    <code>repairTornTail</code> 的实现只有一行实质逻辑：读到最后一个 <code>\n</code>，把其后的字节截掉并 fsync
+    （<code>jsonl.ts:170-181</code>）。端到端用例把整条链路钉死了：
+    <strong>残行 → restore 修复 → 续写 → 再次 restore 成功</strong>（<code>torn-tail.test.ts:114</code>），
+    且残行确实从文件里消失（<code>:135</code>）。
+  </p>
+
+  <p>
+    还有一处对称设计：<code>appendEvent</code> 在写入前会先读文件最后一个字节，若不是 <code>\n</code>，
+    先补一个换行把残行隔成独立行——
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:118-123</span>
+    <pre><code>      // torn tail 隔离（G3）：上次崩溃留下的残行**无结尾换行**，直接 append 会与之拼成一行
+      // → 新事件被写坏（既非合法残行也非合法事件，且是静默的）。先补一个换行把它隔成独立残行。
+      const lastByte = Buffer.alloc(1)
+      await handle.read(lastByte, 0, 1, before.size - 1)
+      if (lastByte[0] !== 0x0a) await handle.write('\n')
+    }</code></pre>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：也可以「容忍就当没看见，什么都不修」——那正是上面 4.2 的坑；
+    还可以「直接把整个文件读成字符串、丢掉最后一行再重写」——那要重写整个文件，且在一次写里丢失了 append-only 的语义。
+    本仓库选的是最小物理操作：truncate 到最后一个换行。
+  </p>
+
+  <h3>4.3 读取期也要校验 seq：否则「能读不能续写」</h3>
+
+  <p>
+    <code>append</code> 有 seq 校验，但读取路径原先只做 zod schema 校验。后果是：<code>[1,2,1,2]</code> 这类并发写坏的日志
+    能正常 restore、能正常投影，之后<strong>每条 append 都抛「seq 不单调」</strong>——
+    故障从「启动时」被推迟到「第一次写」，表现为「会话能打开，但一个字也存不进去」。修法是在读取期也 fail loud：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/storage/jsonl.ts:262-270</span>
+    <pre><code>    // seq 单调唯一校验（审计 B10）：并发写坏（如 1,2,1,2）或重复 append 的日志，
+    // 若在此静默放行，restore 后**每条 append 都会抛 seq 不单调**——会话「能读不能续写」，
+    // 且故障延后到下一次交互才爆。故在读取时 fail loud。
+    const prev = events[events.length - 1]
+    if (prev &amp;&amp; parsed.seq !== prev.seq + 1) {
+      throw new Error(
+        `corrupt session log at ${file}:${i + 1}: seq 非单调（前一条 ${prev.seq}，本条 ${parsed.seq}，须 === ${prev.seq + 1}）`,
+      )
+    }</code></pre>
+  </div>
+
+  <p>
+    对应的回归用例在 <code>packages/core/test/session/storage/jsonl.test.ts:233</code>（造 <code>1,2,1,2</code> 坏日志必须被拒），
+    以及一条防误伤用例 <code>:247</code>（正常递增日志照常读）。TODO 里记着这条修法的病根描述（<code>TODO.md:711</code>）。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 380" role="img" aria-labelledby="fig-torn-t">
+      <title id="fig-torn-t">torn tail 的处理分档：断电残行只在末行且前面有完整事件时容忍，并随即物理截断，其余一律 fail loud</title>
+
+      <rect class="svg-box" x="16" y="40" width="200" height="72" rx="8"></rect>
+      <text class="svg-title" x="28" y="68">断电：写入一半</text>
+      <text class="svg-sub" x="28" y="86">文件末尾残行</text>
+
+      <rect class="svg-box" x="280" y="40" width="220" height="72" rx="8"></rect>
+      <text class="svg-title" x="292" y="68">loadEvents 逐行 parse</text>
+      <text class="svg-sub svg-mono" x="292" y="86">jsonl.ts:194</text>
+
+      <rect class="svg-box" x="564" y="40" width="260" height="72" rx="8"></rect>
+      <text class="svg-title" x="576" y="68">JSON.parse 失败</text>
+      <text class="svg-sub" x="576" y="86">≠ 逻辑脏数据</text>
+
+      <rect class="svg-band" x="64" y="164" width="300" height="76" rx="8"></rect>
+      <text class="svg-title" x="76" y="190">容忍：仅末行 + 前面有完整事件</text>
+      <text class="svg-sub svg-mono" x="76" y="208">onTruncated 告知（jsonl.ts:241）</text>
+
+      <rect class="svg-box" x="460" y="164" width="364" height="76" rx="8"></rect>
+      <text class="svg-title" x="472" y="190">throw fail loud</text>
+      <text class="svg-sub" x="472" y="208">中间行损坏 / 末行 JSON 合法但 schema 非法</text>
+
+      <rect class="svg-truth" x="64" y="280" width="300" height="72" rx="8"></rect>
+      <text class="svg-title" x="76" y="308">repairTornTail 物理截掉残行</text>
+      <text class="svg-sub svg-mono" x="76" y="326">jsonl.ts:170 · restore 调用</text>
+
+      <rect class="svg-box" x="460" y="280" width="364" height="72" rx="8"></rect>
+      <text class="svg-title" x="472" y="308">下次启动：日志完整，不弃档</text>
+      <text class="svg-sub svg-mono" x="472" y="326">torn-tail.test.ts:114（端到端）</text>
+
+      <path class="arrow" d="M216 76 L280 76"></path>
+      <path class="arrow-head" d="M280 76 L270 71 L270 81 Z"></path>
+      <path class="arrow" d="M500 76 L564 76"></path>
+      <path class="arrow-head" d="M564 76 L554 71 L554 81 Z"></path>
+      <path class="arrow" d="M694 112 L694 138 L214 138 L214 164"></path>
+      <path class="arrow-head" d="M214 164 L209 154 L219 154 Z"></path>
+      <path class="arrow" d="M760 112 L760 164"></path>
+      <path class="arrow-head" d="M760 164 L755 154 L765 154 Z"></path>
+      <path class="arrow" d="M214 240 L214 280"></path>
+      <path class="arrow-head" d="M214 280 L209 270 L219 270 Z"></path>
+      <path class="arrow" d="M364 316 L460 316"></path>
+      <path class="arrow-head" d="M460 316 L450 311 L450 321 Z"></path>
+
+      <text class="svg-note" x="16" y="374">容忍只发生在「最后一个有内容的行」；中间损坏与逻辑脏数据一律 fail loud</text>
+    </svg>
+    <figcaption>
+      torn tail 的两条分支：左侧容忍路径<strong>必须</strong>紧跟一次物理截断（<code>repairTornTail</code>），
+      否则残行会在下次 append 时退化成中间损坏行；右侧是真损坏，任何时候都不放过。
+      对照的 spec 演进在 <code>spec/jsonl-store.md:21-24</code>。
+    </figcaption>
+  </figure>
+
+  <h2 id="derived">§5 派生索引：可丢弃，但边界必须响</h2>
+
+  <p>
+    <code>CLAUDE.md:55</code> 的红线常被误读成「禁止引入 SQLite」。真实的红线禁的是「SQLite <strong>当真相</strong>」，
+    判据只有一条：
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      删掉派生索引的库文件，<strong>不会丢任何信息</strong>：由 <code>sync</code> 全量重建后，召回结果与全量扫描等价。
+      证伪它只需一条用例：<code>packages/core/test/search/derived-index.test.ts:127</code>（删掉库文件后重建 → 结果不变）。
+      反过来，删掉 <code>sessions/*.jsonl</code> 就真的丢信息——所以它是<strong>唯一真相</strong>。
+    </p>
+  </div>
+
+  <p>
+    这条判据原话在 <code>spec/derived-index.md:41</code>：「一个存储是「真相」还是「派生」，判据只有一条：删掉它，会不会丢信息？」
+  </p>
+
+  <h3>5.1 边界违规必须 respond：两类失败分档</h3>
+
+  <p>
+    索引的失败被刻意分成两类。<strong>能力性失败</strong>（<code>node:sqlite</code> 缺失、目录不可写）→ 置 broken、
+    返回 false，调用方回落全量扫描（fail-soft）；<strong>边界性失败</strong>（库不属于本应用）→ 上抛。
+    分档点就一行 <code>instanceof</code>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/derived-index.ts:84-95</span>
+    <pre><code>  async ensure(): Promise&lt;boolean&gt; {
+    if (this.broken) return false
+    if (this.db) return true
+    if (this.opening) return this.opening
+    this.opening = this.open().then(
+      () =&gt; true,
+      (e: unknown) =&gt; {
+        if (e instanceof DerivedIndexBoundaryError) throw e
+        this.broken = true
+        return false
+      },
+    )</code></pre>
+  </div>
+
+  <p>
+    归属校验本身在 <code>initSchema</code>：非自家 <code>application_id</code>、或「非空但无标识」的库都直接拒，
+    而且顺序是<strong>先拒绝后写</strong>（连 pragma 都还没写）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/derived-index.ts:117-125</span>
+    <pre><code>  private initSchema(db: SqliteDb): void {
+    const appId = (db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
+    if (appId !== 0 &amp;&amp; appId !== APPLICATION_ID) {
+      throw new DerivedIndexBoundaryError(`derived index at "${this.file}" belongs to another application`)
+    }
+    if (appId === 0 &amp;&amp; tables.length &gt; 0) {
+      throw new DerivedIndexBoundaryError(`derived index at "${this.file}" is not an empty or recognized derived index`)
+    }</code></pre>
+  </div>
+
+  <p>
+    这两条 <code>throw</code> 各有用例：异 <code>application_id</code> 的库被拒<strong>且原库一字未改</strong>
+    （<code>derived-index.test.ts:165</code>，断言第三方表里的数据仍在），非空无标识的库被拒（<code>:187</code>）。
+    <strong>失败模式</strong>：少了这道门，一个手滑把 <code>--index</code> 指向别人的 SQLite 文件，就会去改别人的库
+    （DROP 表、重写 schema）——那是不可逆的破坏。
+  </p>
+
+  <h3>5.2 构建恒为全量：绝不写子集</h3>
+
+  <p>
+    第二条约束是「指纹变 → 该源整体替换」。它不是性能选择，而是防一类已经发生过的中毒事故：
+    把「当前可见子集」写进索引、指纹却没变，之后全量召回会<strong>永久漏条目</strong>（<code>spec/derived-index.md:57</code> 记的 Tianshu 事故）。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/derived-index.ts:162-166</span>
+    <pre><code>      // 变化的源 → 先清后插**全部**文档（C2：绝不写子集）
+      for (const e of entries) {
+        const prev = stale.find((s) =&gt; s.path === e.path)
+        if (prev?.fingerprint === e.fingerprint) continue
+        db.prepare('DELETE FROM docs WHERE source = ?').run(e.path)</code></pre>
+  </div>
+
+  <p>
+    写入与指纹更新在同一事务里（<code>COMMIT</code> 在 <code>derived-index.ts:176</code>），失败整体 <code>ROLLBACK</code>——
+    即「宁可索引落后，不可声称拥有未物化的数据」。第三条易踩的坑在指纹粒度：会话索引用的是
+    <code>mtimeNs + size + ino</code>（<code>session/search-index.ts:95</code>），
+    因为毫秒级 mtime 在同毫秒内改写会算出相同指纹 → 漏更新（<code>spec/derived-index.md:115</code>）。
+  </p>
+
+  <h3>5.3 开关与默认值</h3>
+
+  <p>
+    索引默认<strong>开启</strong>，<code>DALUO_SEARCH_INDEX=off</code> 关掉（<code>session/project-paths.ts:83</code>）；
+    装配点在 <code>agent/assembly.ts:68</code>。这不照搬上游 dsh 的「默认不交付」（<code>spec/derived-index.md:117</code> 附节）：
+    daluo 的库落在 <code>.daluo/index/</code>（<code>session/search-index.ts:11</code>），与 <code>sessions/</code> 故障边界分离，
+    且 C1 保证可丢弃、不可用时自动回落扫描。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 400" role="img" aria-labelledby="fig-derived-t">
+      <title id="fig-derived-t">真相与派生：JSONL 是唯一真相，SQLite FTS 是可丢弃派生物，压缩产物本身也是一条事件</title>
+
+      <rect class="svg-truth" x="16" y="56" width="300" height="100" rx="8"></rect>
+      <text class="svg-title" x="28" y="84">sessions/*.jsonl</text>
+      <text class="svg-sub" x="28" y="104">append-only 事件日志 · 唯一真相</text>
+      <text class="svg-sub svg-mono" x="28" y="122">jsonl.ts:13 · DALUO_FORMAT_VERSION</text>
+      <text class="svg-sub" x="28" y="140">删掉就丢信息 ⇒ 真相</text>
+
+      <rect class="svg-box" x="440" y="56" width="384" height="100" rx="8" stroke-dasharray="6 4"></rect>
+      <text class="svg-title" x="452" y="84">index/session.sqlite（FTS5）</text>
+      <text class="svg-sub" x="452" y="104">删掉可全量重建 ⇒ 派生</text>
+      <text class="svg-sub svg-mono" x="452" y="122">derived-index.ts:69 · C1 可丢弃</text>
+      <text class="svg-sub svg-mono" x="452" y="140">DALUO_SEARCH_INDEX=off 可关</text>
+
+      <rect class="svg-band" x="120" y="232" width="320" height="84" rx="8"></rect>
+      <text class="svg-title" x="132" y="260">compactSession（compaction.ts:54）</text>
+      <text class="svg-sub" x="132" y="278">append compaction/summary 事件</text>
+      <text class="svg-sub" x="132" y="296">不物理截断日志（append-only）</text>
+
+      <rect class="svg-box" x="480" y="232" width="344" height="84" rx="8"></rect>
+      <text class="svg-title" x="492" y="260">索引不被真相路径读取</text>
+      <text class="svg-sub svg-mono" x="492" y="278">derived-index.ts:12（C5）</text>
+      <text class="svg-sub svg-mono" x="492" y="296">不进 fold / snapshot / compaction</text>
+
+      <path class="arrow" d="M316 106 L440 106"></path>
+      <path class="arrow-head" d="M440 106 L430 101 L430 111 Z"></path>
+      <path class="arrow" d="M280 232 L280 156"></path>
+      <path class="arrow-head" d="M280 156 L275 166 L285 166 Z"></path>
+
+      <text class="svg-note" x="16" y="176">判别标准只有一条：删掉它会不会丢信息（spec/derived-index.md:41）</text>
+      <text class="svg-note" x="16" y="372">压缩事件本身也在 JSONL 里：fold 重放时重新生成摘要消息（fold.ts:182-192）</text>
+    </svg>
+    <figcaption>
+      三个盒子三种身份：实线加粗的是<strong>真相</strong>（删掉丢信息），虚线框的是<strong>可丢弃派生</strong>（删掉可重建），
+      下方 <code>compactSession</code> 不是「第三个存储」——它只往 JSONL 追加一条 <code>compaction/summary</code> 事件，
+      产物本身仍在真相里。
+    </figcaption>
+  </figure>
+
+  <h2 id="compact">§6 压缩：产物本身也是事件</h2>
+
+  <p>
+    长会话会撞上下文窗口。压缩的做法不是「改内存里的历史」也不是「截断日志文件」，而是
+    <strong>再 append 一条事件</strong>——真相只增不改：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/compaction.ts:69-77</span>
+    <pre><code>  await log.append({
+    sessionId,
+    seq: log.snapshot().length + 1,
+    ts: new Date().toISOString(),
+    type: 'compaction/summary',
+    summary,
+    keepMessages: options.keepMessages,
+    shadowedToolCallIds: shadowedToolIds(log, options.keepMessages),
+  })</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      一次压缩<strong>只产生一条事件、零个字节的日志改写</strong>：被折叠的旧行仍然原样留在 JSONL 里。
+      因此 fold 重放时摘要消息是<strong>重新生成</strong>的（<code>fold.ts:184</code> 注释：「摘要消息是 fold 投影产物（非事件）」）。
+      可证伪的方式：压缩后 <code>log.snapshot()</code> 的长度恰好 +1，而 <code>foldSession(snapshot)</code> 仍等于 <code>log.state</code>。
+    </p>
+  </div>
+
+  <p>
+    fold 侧的处理是「messages = [摘要] + 保留最近 <code>keepMessages</code> 条」，再把被遮蔽的 tool result 从 map 里删掉：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:182-192</span>
+    <pre><code>    case 'compaction/summary': {
+      // 折叠旧历史（spec/compaction.md）：messages = [摘要] + 保留最近 keepMessages 条；清被遮蔽 tool result。
+      // 摘要消息是 fold 投影产物（非事件）——真相是 compaction/summary 事件，重放时重新生成。
+      const summaryMessage: SessionMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: `[前文摘要] ${event.summary}` }],
+      }
+      const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
+      state.messages = [summaryMessage, ...kept]
+      for (const id of event.shadowedToolCallIds) state.toolCalls.delete(id)
+      return state</code></pre>
+  </div>
+
+  <h3>6.1 它在上下文预算里的位置：发送前判、不是事后补</h3>
+
+  <p>
+    触发点在 request step 的<strong>发送前</strong>：组装消息 → 估算历史 token → 超阈值就压缩 → 重建消息再发，
+    断路器上限 3 次（防连续压缩死循环）。注意 <code>slice(1)</code>：固定 system 前缀不参与预算：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/request-step.ts:134-141</span>
+    <pre><code>        // slice(1) 排除固定 system 前缀——预算只 judge 会话历史，不被系统指引长度误触发
+        let histChars = chatMessages.slice(1).reduce((s, m) =&gt; s + chatMessageChars(m), 0)
+        while (compacted &lt; 3 &amp;&amp; estTokens(histChars) &gt; threshold) {
+          await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
+          compacted += 1
+          chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
+          histChars = chatMessages.slice(1).reduce((s, m) =&gt; s + chatMessageChars(m), 0)
+        }</code></pre>
+  </div>
+
+  <p>
+    阈值公式本身在 <code>session/context-budget.ts:101-107</code>：<code>effective = 窗口 − 预留（缺省 20k)</code>，
+    <code>threshold = effective − buffer（缺省 13k）</code>。产品缺省预算是单一常量
+    <code>SESSION_COMPACT_BUDGET</code>（<code>context-budget.ts:62</code>，128k 窗口 / 保留 40 条），
+    五个入口共用一份，避免「各写一份字面量 → 漏一处」。
+  </p>
+
+  <p>
+    <strong>失败模式（真实事故）</strong>：旧缺省是「窗口 64k / 保留 8 条」，于是触发阈值只有
+    <code>64k − 20k − 13k = 31k</code> tokens，而任务工作集一开始就超过它 ⇒ <strong>每轮都压缩</strong> ⇒
+    上一轮读进来的东西下一轮被压掉 ⇒ 再读一遍。200 轮的实跑里出现 <code>compaction/summary</code> 215 次、
+    <code>read_file</code> 158 次只覆盖 15 个不同文件（91% 是重复读），最终写文件的调用是 0 次。
+    这不是「停顿」，是**活锁**——复盘写在 <code>spec/compaction.md:129-138</code>。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：压缩最自然的替代是「就地改写内存里的 messages」或「物理截断日志文件」。
+    前者让压缩态成为日志之外的第二个真相（进程死即丢、与重放结果分叉）；后者直接违背 append-only（
+    <code>spec/compaction.md</code> 的领域语言把「物理截断日志文件」列为 _Avoid_）。
+    daluo 付的代价也如实记着：<strong>fold 不因此加速</strong>，每次重放仍要走过全部旧行。
+  </p>
+
+  <h2 id="traps">§7 反直觉与易踩坑清单</h2>
+
+  <p>
+    下面 9 条都来自本仓库真实踩过或真跑证实的坑，每条给证据锚点。它们比机制描述更值钱——
+    因为每一条都「看起来应该是另一种写法」。
+  </p>
+
+  <ol class="traps">
+
+    <li>
+      <h4>孤儿 <code>tool/result</code> 必须在 append 层拒，不能在 fold 层拒</h4>
+      <p>
+        直觉是「数据校验当然放在使用它的地方（fold）」。但 fold 抛错时那条事件<strong>已经写进磁盘</strong>，
+        于是「已落盘的事件进不了内存态」——磁盘与内存分叉，而且下次 restore 时 fold 又会抛，整个会话读不回来。
+        所以校验被前移到 append（O(1) 查 <code>toolCalls</code>），保证「fold 永不拒已落盘事件」。
+      </p>
+      <span class="anchor">证据：<code>session/event-log.ts:96-101</code>；<code>session/fold.ts:67-70</code>；<code>spec/event-log.md:81</code>；<code>TODO.md:65</code></span>
+    </li>
+
+    <li>
+      <h4>写 E2E 测试时，夹具必须先落 tool-call</h4>
+      <p>
+        承接上一条的副作用：任何直接 append <code>tool/result</code> 的测试夹具都会当场被拒。
+        真实 E2E 第一次跑就栽在这里（日志直说「未注册工具」是另一个坑）。
+      </p>
+      <span class="anchor">证据：<code>TODO.md:539</code>；<code>packages/core/test/session/event-log.test.ts:118</code></span>
+    </li>
+
+    <li>
+      <h4>容忍残行却不修它 → 下次 append 把它变成「中间损坏行」</h4>
+      <p>
+        残行能被容忍的唯一前提是它在<strong>末行</strong>。下一次 append 会接在它后面，它就不再是末行——
+        会话在下一次启动时彻底不可读。<strong>容忍与物理修复必须成对出现</strong>，这是 <code>repairTornTail</code> 存在的唯一理由。
+      </p>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:163-169</code>、<code>:170</code>；<code>spec/jsonl-store.md:24</code>；<code>packages/core/test/session/storage/torn-tail.test.ts:114</code></span>
+    </li>
+
+    <li>
+      <h4>写入路径有 seq 校验 ≠ 读取路径也有</h4>
+      <p>
+        坏的 <code>[1,2,1,2]</code> 日志能被正常 restore、投影也正常，看上去一切健康；
+        但之后<strong>每条 append 都抛「seq 不单调」</strong>——「能读不能续写」，故障从启动推迟到第一次写。
+        修法是在 <code>loadEvents</code> 里也校验严格递增。
+      </p>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:262-270</code>；<code>packages/core/test/session/storage/jsonl.test.ts:233</code>；<code>TODO.md:711</code></span>
+    </li>
+
+    <li>
+      <h4>父目录不存在时，报错发生在「写第一个事件」这种与目录无关的地方</h4>
+      <p>
+        <code>restore</code> 对不存在的文件静默返回空会话，<strong>首次 append 才 open</strong>——
+        若父目录不存在就抛一句光秃秃的 ENOENT，极难归因。真实组队审查里 3 个成员全部这样失败。
+        现在 <code>openForAppend</code> 在 ENOENT 时补建父目录重试一次（仍不负责目录布局）。
+      </p>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:72-90</code>；<code>TODO.md:660</code>；<code>packages/core/test/session/storage/jsonl.test.ts:159</code></span>
+    </li>
+
+    <li>
+      <h4>日志文件被外部删掉 → 不是报错，而是<strong>静默重写</strong></h4>
+      <p>
+        <code>appendEvent</code> 每次重新 <code>open</code>，<code>open</code> 会贴心地把文件新建出来，于是从零重写。
+        实证：内存 3 条 / 磁盘 1 条，前两条永久丢失且无检测；残缺的磁盘那份反而被 restore 当完整日志读回。
+        <code>dev + ino + size</code> 三件套是修法，<code>expected</code> 可选以保持 storage 层「纯读写」定位。
+      </p>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:36-47</code>、<code>:104-110</code>；<code>TODO.md:683-688</code>；<code>packages/core/test/session/event-log.test.ts:186</code></span>
+    </li>
+
+    <li>
+      <h4>把「当前可见子集」写进派生索引 → 永久漏召回</h4>
+      <p>
+        上游 Tianshu 的真实事故：过滤查询把子集写进 FTS 投影，而指纹没变，后续全量 recall 就<strong>永久漏条目</strong>。
+        本仓库的对策是把「整个源」定为最小重建单位，指纹一变先清后插<strong>全部</strong>文档——过滤只允许发生在查询期。
+      </p>
+      <span class="anchor">证据：<code>spec/derived-index.md:57</code>、<code>:59-61</code>；<code>search/derived-index.ts:162-166</code></span>
+    </li>
+
+    <li>
+      <h4>索引的召回口径必须与打分口径一致（OR，不是整串短语）</h4>
+      <p>
+        打分是「任一 term 命中」，如果索引只查整串短语（AND 语义）就会召回偏窄、静默漏结果——
+        表现为「明明有这条会话，搜不到」。已改为按 term 各自拼短语取 OR。
+      </p>
+      <span class="anchor">证据：<code>spec/derived-index.md:114</code>；<code>search/derived-index.ts:191</code>；<code>packages/core/test/search/derived-index.test.ts:78</code></span>
+    </li>
+
+    <li>
+      <h4>压缩阈值偏紧会变成活锁，而不是「慢一点」</h4>
+      <p>
+        旧缺省 64k 窗口让阈值只剩 31k，于是每轮都压缩；规则摘要又有损、保留窗口只有 8 条，
+        于是上一轮读进来的东西下一轮就没了——200 轮的实跑里压缩 215 次、91% 的读是重复读、写文件 0 次。
+        改判为窗口由客户声明（<code>DALUO_LLM_CONTEXT_WINDOW_TOKENS</code>）、保留 40 条，未声明时按 128k 保守兜底。
+      </p>
+      <span class="anchor">证据：<code>spec/compaction.md:129-138</code>；<code>session/context-budget.ts:44-65</code></span>
+    </li>
+
+  </ol>
+
+  <p class="muted">
+    另外两条同类要点（都避免了下一次启动才爆的故障）：0 字节空文件在 append 时会补写版本头，
+    判据是「open 后 <code>size === 0</code>」而不是预 <code>stat</code>（<code>jsonl.ts:114-116</code>，用例 <code>jsonl.test.ts:113</code>）；
+    格式版本高于当前一律抛「需升级」，不做静默降级（<code>jsonl.ts:211</code>，用例 <code>jsonl.test.ts:106</code>）。
+  </p>
+
+  <h2 id="decisions">§8 关键设计决策</h2>
+
+  <p>
+    八条最能解释真相层代码形态的取舍。每张卡四栏：决策 / 为什么（含被否掉的替代）/ 证据（可核对的位置）/ 对应 spec。
+  </p>
+
+  <ol class="decisions">
+
+    <li class="decision">
+      <h4><span class="dn">01</span>孤儿 <code>tool/result</code> 的校验放在 append，而不是 fold</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案是「fold 里发现找不到 tool-call 就抛」——但那时事件已落盘，抛错直接造成磁盘/内存分叉，
+          比「静默跳过」更糟。前移到 append 后，能落盘的事件必定 fold 消费得了。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/event-log.ts:96-101</code>、<code>session/fold.ts:171-178</code>、<code>packages/core/test/session/event-log.test.ts:118</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/event-log.md</code>（等价为何恒成立）、<code>spec/fold.md:64</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">02</span><code>lastSeq</code> 由事件数组末项推导，不另存字段</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          另存一个 <code>lastSeq</code> 字段就是「同一事实存两份」，迟早失同步。领域语言里明确把
+          「用 <code>events.length</code> 代替」列为 _Avoid_：seq 从 1 起、length 从 0 起，restore 后有缺口时更不可靠。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/event-log.ts:84</code>、<code>packages/core/test/session/event-log.test.ts:72</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/event-log.md:19</code>（领域语言）、<code>:63</code>（推导式）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">03</span>先落盘、后投影（禁 result-sourced）</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          反过来（先改内存态再写盘）崩溃会吃掉那段已执行的动作；先跑后落库（result-sourced）同理。
+          三行顺序是本层的全部实现：<code>appendEvent</code> → <code>events.push</code> → <code>foldEvent</code>。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/event-log.ts:102-105</code>、<code>session/storage/jsonl.ts:125</code>（fsync）</dd>
+        <dt>spec</dt>
+        <dd><code>CLAUDE.md:52</code>、<code>spec/event-log.md:68</code>、<code>spec/event-log.md:103</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">04</span>进程内增量 fold 态允许存在，但附等价条件</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          <code>current</code> 按定义是「日志之外的另一个状态」。它的豁免不是「快一点」，而是可被
+          <code>current === foldSession(events)</code> 检验——等价测试就是这条不变式的执行形式。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/event-log.ts:61-63</code>、<code>session/fold.ts:350</code>、<code>packages/core/test/session/event-log.test.ts:167</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/event-log.md:77-81</code>、<code>CLAUDE.md:22</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">05</span>末行 torn tail 容忍，但必须紧跟物理截断</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          原设计「一律 fail loud」的代价是整个会话弃档（<code>--resume</code> 直接失败）。改判后容忍范围被压到最窄：
+          仅末行、仅 JSON 解析失败、且前面有完整事件作锚；读到就立刻 <code>repairTornTail</code>，否则下次 append 会把它变成中间损坏行。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/storage/jsonl.ts:239-248</code>、<code>:170</code>、<code>packages/core/test/session/storage/torn-tail.test.ts:114</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/jsonl-store.md:21-24</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">06</span>读取期校验 seq 严格递增</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          校验只放在写入路径，会让「已经写坏的日志」在读取时被放行，故障延后到下一次交互才爆（能读不能续写）。
+          读取期 fail loud 让坏日志在启动时就暴露。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/storage/jsonl.ts:262-270</code>、<code>packages/core/test/session/storage/jsonl.test.ts:233</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/jsonl-store.md:58</code>、<code>TODO.md:710-713</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">07</span>派生索引：能力性失败 fail-soft，边界性失败 fail-loud</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          <code>node:sqlite</code> 缺失或目录不可写，索引不可用但会话必须照跑（回落全量扫描）；
+          而「库不属于本应用」是配置错误，静默降级等于假装没索引，必须响。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>search/derived-index.ts:84-95</code>、<code>:117-125</code>、<code>packages/core/test/search/derived-index.test.ts:165</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/derived-index.md:50-74</code>（C1–C5）、<code>:117</code>（默认开关的取舍）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">08</span>压缩产物是事件，不是内存改写、也不是日志截断</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          改写内存态会让压缩结果成为第二个真相；截断日志直接违背 append-only。落成
+          <code>compaction/summary</code> 事件后，摘要消息由 fold 重新生成，被折叠的旧行仍在日志里可审计——
+          代价是 fold 不加速。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/compaction.ts:69-77</code>、<code>session/fold.ts:182-192</code>、<code>agent/request-step.ts:136-141</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/compaction.md</code>（领域语言 _Avoid_、活锁改判节）</dd>
+      </dl>
+    </li>
+
+  </ol>
+
+  <h2 id="chapters">§9 章节导航</h2>
+
+  <p>
+    本章只覆盖真相层。往下的四章各从一个面下钻；条目与总览页一致，未产出的仍标「编写中」。
+  </p>
+
+  <ul class="chapters">
+    <li>
+      <a href="01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+      <span class="desc">本章（你正在读）：schema 与格式版本、append 的校验顺序、torn tail 容忍边界、fold 的合并规则、派生索引与压缩事件。</span>
+    </li>
+    <li>
+      <a href="02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">Step 接口与游标、各 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
+    </li>
+    <li>
+      <a href="03-tools-decision-points.html">第三章 · 工具与决策点</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">工具契约与注册表、有界并发与保序落盘、waterfall 派发点、策略档位与确认通道。</span>
+    </li>
+    <li>
+      <a href="04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">轮次与结果预算、上下文预算与压缩事件的完整事故复盘、跨会话记忆、可丢弃派生索引的边界。</span>
+    </li>
+    <li>
+      <a href="05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
+      <span class="upcoming">编写中</span>
+      <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
+    </li>
+  </ul>
+
+  <nav class="pager" aria-label="翻页">
+    <ul>
+      <li><a href="../index.html">← 总览 · 事件为真相、步骤为分支、护栏为底线</a></li>
+      <li>
+        <a href="02-scheduler-steps.html">下一章 · 主循环：Scheduler 与 steps →</a>
+        <span class="upcoming">编写中</span>
+      </li>
+    </ul>
+  </nav>
+
+  <footer class="site-footer">
+    <p>本次解读基于 commit <code>82cdc53</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
+    <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
+  </footer>
+
+</main>
+</div>
+
+</body>
+</html>
