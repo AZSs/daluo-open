@@ -4,11 +4,8 @@
  * 的 fold 投影 key→latest——不是会话日志（无 sessionId），同是「JSONL append-only 唯一真相 + fold 推导」。
  * 契约独立于 SessionEvent（项目级语义与会话真相分离，会话契约防线不动）。
  */
-import { mkdir, open, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-
 import { z } from 'zod'
-import { DALUO_FORMAT_VERSION, parseVersionHeader } from '../session/storage/jsonl.ts'
+import { appendEventLine, loadEventLines } from '../session/storage/log-io.ts'
 import { scrubMemoryText } from './scrub.ts'
 
 /** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
@@ -115,77 +112,7 @@ export function foldMemorySession(events: readonly MemoryEventType[]): MemorySta
   return state
 }
 
-// --- JSONL 落盘（同 session storage 层模式：版本头 + append-only；memory 事件 schema 独立故 IO 独立） ---
-
-function versionHeader(): string {
-  return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
-}
-
-/** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。
- * 父目录缺失自愈：open 遇 ENOENT 则补建目录重试（同 session 存储层——见 jsonl.ts openForAppend）。 */
-async function writeEventLine(file: string, line: string): Promise<void> {
-  let handle
-  try {
-    handle = await open(file, 'a')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    await mkdir(dirname(file), { recursive: true })
-    handle = await open(file, 'a')
-  }
-  const before = await handle.stat()
-  let success = false
-  try {
-    if (before.size === 0) await handle.write(versionHeader())
-    await handle.write(line)
-    await handle.sync()
-    success = true
-  } finally {
-    if (!success) {
-      try {
-        await handle.truncate(before.size)
-      } catch {
-        // 回滚失败时仍把原始写错误抛给调用方。
-      }
-    }
-    await handle.close()
-  }
-}
-
-/** load 全部事件行（版本头剥离 + 宽容回退 + 超版本 fail loud；ENOENT → []；损坏行 → throw）。 */
-async function loadMemoryEvents(file: string): Promise<MemoryEventType[]> {
-  let text: string
-  try {
-    text = await readFile(file, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw error
-  }
-  const lines = text.split('\n')
-  let startIdx = 0
-  const firstLine = lines[0]
-  if (firstLine !== undefined) {
-    const headerVersion = parseVersionHeader(firstLine)
-    if (headerVersion !== undefined) {
-      if (headerVersion > DALUO_FORMAT_VERSION) {
-        throw new Error(
-          `memory log "${file}" has format version ${headerVersion}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
-        )
-      }
-      startIdx = 1
-    }
-  }
-  const events: MemoryEventType[] = []
-  for (let i = startIdx; i < lines.length; i++) {
-    const line = lines[i]
-    if (line === undefined || line.trim() === '') continue
-    try {
-      events.push(MemoryEvent.parse(JSON.parse(line) as Record<string, unknown>))
-    } catch (error) {
-      throw new Error(`corrupt memory log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-  return events
-}
+// --- JSONL 落盘：IO 纪律走 log-io.ts（与工作区注册表同一份实现，不各持一份） ---
 
 /**
  * MemoryLog：项目记忆的 append→落盘→fold 闭环。
@@ -206,7 +133,7 @@ export class MemoryLog {
 
   /** 从磁盘恢复（不存在/空 → 空记忆；存在 → 全量重放 fold 同态）。 */
   static async restore(file: string): Promise<MemoryLog> {
-    const events = await loadMemoryEvents(file)
+    const events = await loadEventLines(file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
     return new MemoryLog(file, events, foldMemorySession(events))
   }
 
@@ -247,7 +174,7 @@ export class MemoryLog {
       if (!parsed.success) {
         throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
       }
-      await writeEventLine(this.file, JSON.stringify(event) + '\n')
+      await appendEventLine(this.file, JSON.stringify(event) + '\n')
       this.events.push(event)
       this.current = foldMemoryEvent(this.current, event)
     })
