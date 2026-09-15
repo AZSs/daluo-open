@@ -513,8 +513,13 @@ describe('SSE /events', () => {
       const timeouts = (): number => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
       const before = timeouts()
       const ac = new AbortController()
+      const t0 = Date.now()
       const res = await af('/events?session=never-created.jsonl', { signal: ac.signal })
+      const headersMs = Date.now() - t0
       expect(res.status).toBe(200) // 文件不存在也在等（UI 常在会话创建前订阅）
+      // ★ 响应头必须**立刻**到：文件里没有事件时，首帧要等心跳（最长 15s），而 Node 默认等第一次 write
+      // 才发 head ⇒ 旧代码这里实测 15011ms（复验者用新旧代码对照证过）。这条时长断言是 `flushHeaders` 的回归样本。
+      expect(headersMs).toBeLessThan(2000)
       await new Promise((r) => setTimeout(r, 150))
       expect(timeouts()).toBeGreaterThan(before) // 流活着：轮询 + 心跳在跑
       // **真断连**：`reader.cancel()` 只是停止读、socket 还开着（服务端看不到断开），
@@ -546,6 +551,10 @@ describe('SSE：自审证伪后修回的三条', () => {
     })
   })
 
+  // 覆盖：**队列未填满**（文件不存在时生产者停在 abort-aware 的 sleep 上）时的断连清理。
+  // **不覆盖**「队列已满 + 断连」那条路径——那时生产者停在**没有定时器**的背压等待里，
+  // 在 vitest worker 里数定时器区分不出来（复验者用新旧代码对照证明过：那种断言在旧代码上同样通过）。
+  // 那条由 `sse-parked-abort.test.ts`（子进程判据）钉住。
   it('★ seam：`body.cancel()` 必须停止轮询（自审实测过永久泄漏 + 进程挂住）', async () => {
     const cwd = await tempDir()
     const handle = createDaluoFetch({ llm: mockLlm(['ok']).llm, cwd })
