@@ -383,7 +383,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
                 // 重查 `desiredSize` 关掉了竞态窗口：从 `canAccept()` 返回 false 到这里**没有 await**，
                 // 消费者回调插不进来；此后若消费者读走，`pull()` 会唤醒我们。
                 if (signal.aborted || closed || (controller.desiredSize ?? 1) > 0) { resolve(); return }
-                wake = resolve
+                // **中止也要解开这个等待**：否则「队列满 + 断连」会让 followSession 永远卡在这里，
+                // 心跳定时器、连接、fiber 一起泄漏。等待本身挂 abort（不依赖 cancel 与 demand 的调用顺序）。
+                const onAbort = (): void => { wake = undefined; resolve() }
+                signal.addEventListener('abort', onAbort, { once: true })
+                wake = (): void => { signal.removeEventListener('abort', onAbort); resolve() }
               })
               void followSession(file, {
                 since,
@@ -407,8 +411,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               w?.() // 消费者腾出空间 → 唤醒背压等待（队列满时这是唯一的唤醒源）
             },
             cancel() {
-              wake = undefined
-              ac.abort() // 消费者取消 → 与断连同一条路：停止轮询、清定时器
+              ac.abort() // 消费者取消 → 与断连同一条路：停止轮询、清定时器（等待由 demand 的 abort 监听解开）
             },
           },
           // HWM=1：队列里最多压 1 个 chunk，背压立刻生效（内存上界 ≈ 一个 chunk + 新增字节）
@@ -501,6 +504,10 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
         const headers: Record<string, string> = {}
         response.headers.forEach((value, key) => { headers[key] = value })
         res.writeHead(response.status, headers)
+        // **立刻把响应头推出去**：Node 默认要等到第一次 `write` 才发 head，而 SSE 在「会话还没有任何事件」
+        // 时会等到第一帧（最长一个心跳 15s）——客户端（浏览器 EventSource / fetch）在那之前连 200 都看不到，
+        // `onopen` 白等 15 秒。这是集成用例耗时 15s 的根因，也是产品级延迟（自审后修）。
+        res.flushHeaders()
         if (response.body === null) {
           res.end()
           return

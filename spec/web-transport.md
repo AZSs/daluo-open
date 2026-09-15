@@ -168,6 +168,11 @@ GET /events?session=<会话文件名>&since=<seq>      （还有 Last-Event-ID: 
   （20.5MB 日志 → 增长 286KB）、断连泄漏（abort 后定时器回基线）、路径门（6 种编码形态全 400）、
   帧注入、心跳与数据帧交错、`since` 指向末尾之后、并发读同一文件。
 - 真跑验收（bin）：`daluo serve` 起真服务，启动行打印的 URL 带 token → 浏览器可换 cookie（人工一次）。
+- **响应头必须立刻 flush**（`res.flushHeaders()`，2026-09-15 由集成用例的 15s 耗时反查出来）：
+  Node 默认要等**第一次 write** 才发 head，而 SSE 在「会话还没有任何事件」时会等到第一帧
+  （最长一个心跳 15s）——客户端（浏览器 `EventSource` / `fetch`）在那之前连 200 都看不到，`onopen` 白等 15 秒。
+  这是**产品级延迟**，不只是测试慢：订阅一个空会话的页面会「像卡住了」。
+  修完后 `server.test.ts` 18.6s → 2.7s（那 15s 就是等 head）。
 
 ## Out of Scope
 
