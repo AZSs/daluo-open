@@ -17,12 +17,21 @@
  *     都超过 CLEARANCE 才报），目的是抓住「量级错误」（注记比空档宽一倍这种），不是像素级洁癖。
  *  5. **源码引用真实性**（精确）：页面里每条 `X.ts:NN` 必须找得到文件、行号在文件长度之内——
  *     「引用必须真实、不许编造」这条承诺由闸兜住，而不是靠人抽查（抽查只覆盖 5%）。
+ *  6. **摘录正文与出处相符**（精确，2026-09-15 补）：`.code-src` 指的那几行必须**就是**页面上
+ *     摘录的那段（首行落在起始行、其余按序在内）。补它的原因：老检查只验「文件在、行号在界内」，
+ *     抓不到「**正文对、位置错**」——真跑产出的第 1 章就有一条出处偏 3 行、四个检查全绿。
+ *
+ * **基准感知**：第 5/6 类对着**页面声明的基准 commit**（页脚「commit X」）判，不是对着工作树——
+ * 页面承诺的是「基于 X 的解读」，代码后来移动不算页面说谎。取不到该版本（副本无 `.git`）时
+ * 才退回工作树，且不一致降级为**提醒**（可能是版本漂移，不该拦下正在产出的人）。
+ * 声明了却**在历史里找不到**的 hash 是错误（防止用假基准绕过检查）。
  *
  * 用法：
  *   node scripts/check-docs-site.ts [--root=docs] [--verbose]
  * 退出码：0 通过；1 有错；2 闸坏了（自测失败或扫到的文件数低于下限——防止「空扫永远绿」）。
  */
 
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
@@ -196,6 +205,21 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
   const html = readFileSync(file, 'utf8')
   const rel = relative(process.cwd(), file).replaceAll('\\', '/')
 
+  // 本页基准版本（页脚声明）：引用/摘录的真实性对着它判。声明了却取不到 → 只能对工作树，降级提醒。
+  pageCommit = undefined
+  pageDriftPossible = false
+  const declared = declaredBaseline(html)
+  if (declared) {
+    if (!hasGit()) {
+      pageDriftPossible = true
+      warnings.push(`${rel}: 页面声明基准 commit ${declared}，但本副本没有 .git——摘录只能与**工作树**比对，不一致时按提醒处理`)
+    } else if (readAtCommit(declared, 'package.json') === null) {
+      problems.push({ file: rel, kind: '基准 commit 不存在', detail: `页脚写的 ${declared} 在仓库历史里找不到` })
+    } else {
+      pageCommit = declared
+    }
+  }
+
   if (!/<html[^>]*\blang="/.test(html)) problems.push({ file: rel, kind: '缺 lang', detail: '<html> 上没有 lang 属性' })
   if (!/<\/html>\s*$/.test(html.trimEnd())) problems.push({ file: rel, kind: '截断', detail: '结尾没有 </html>（疑似写一半）' })
   if (!/<h1[\s>]/.test(html)) problems.push({ file: rel, kind: '缺 h1', detail: '没有 <h1>' })
@@ -210,6 +234,7 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
 
   checkBareAmpersand(html, rel)
   checkSourceCitations(html.replace(/<[^>]+>/g, ' '), rel)
+  checkExcerptBodies(html, rel)
   svgs.forEach((svg, i) => {
     const label = `svg#${i + 1}`
     checkWellFormed(svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>')), rel, label)
@@ -261,6 +286,60 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
  */
 let sourceIndex: Map<string, string[]> | undefined
 
+/**
+ * 本页声明的**基准 commit**（页脚「本次解读基于 commit X」）+ 该版本能否取到。
+ *
+ * 为什么需要它：页面承诺的是「**基于 X 的解读**」，所以引用的真伪要对着 X 判，不是对着工作树判。
+ * （真实事例：第 1 章 的摘录在它的基准 `82cdc53` 里逐字相符；之后另一笔提交在它上方插入 3 行，
+ *  同一段正文在工作树里移到了 137-144。对着工作树判会把「页面没错、代码移动了」报成假错。）
+ *
+ * 取不到基准版本时（副本里没有 `.git`）**只能**与工作树比对——此时不一致有可能是版本漂移，
+ * 故降级为**提醒**，不当作错误拦下正在产出的人。
+ */
+let pageCommit: string | undefined
+let pageDriftPossible = false
+
+function hasGit(): boolean {
+  try {
+    execFileSync('git', ['rev-parse', '--git-dir'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    return true
+  } catch {
+    return false
+  }
+}
+
+const atCommitCache = new Map<string, string[] | null>()
+
+function readAtCommit(commit: string, path: string): string[] | null {
+  const key = `${commit}:${path}`
+  const hit = atCommitCache.get(key)
+  if (hit !== undefined) return hit
+  let out: string[] | null = null
+  try {
+    out = execFileSync('git', ['show', `${commit}:${path}`], {
+      encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+    }).split('\n')
+  } catch {
+    out = null
+  }
+  atCommitCache.set(key, out)
+  return out
+}
+
+/** 读源文件内容：有可解析基准就查那版，否则查工作树。 */
+function sourceLines(rel: string): string[] {
+  if (pageCommit) {
+    const atCommit = readAtCommit(pageCommit, rel)
+    if (atCommit) return atCommit
+  }
+  return readFileSync(resolve(process.cwd(), rel), 'utf8').split('\n')
+}
+
+/** 页脚声明的基准 commit（形如 `commit 82cdc53`；中间可能夹 `<code>` 之类标签）。 */
+function declaredBaseline(html: string): string | undefined {
+  return /\bcommit\s*(?:<[^>]*>\s*)*([0-9a-f]{7,40})\b/i.exec(html)?.[1]
+}
+
 function sources(): Map<string, string[]> {
   if (sourceIndex) return sourceIndex
   const byBase = new Map<string, string[]>()
@@ -297,11 +376,84 @@ function checkSourceCitations(text: string, file: string): void {
     }
     const exact = candidates.filter((c) => c.endsWith(cited))
     const pool = exact.length ? exact : candidates
-    const sized = pool.map((c) => ({ c, n: readFileSync(resolve(process.cwd(), c), 'utf8').split('\n').length }))
+    const sized = pool.map((c) => ({ c, n: sourceLines(c).length }))
     sized.sort((a, b) => b.n - a.n)
     const best = sized[0]
     if (!best || line < 1 || line > best.n) {
       problems.push({ file, kind: '引用不实', detail: `${cited}:${line} 越界 —— ${best?.c ?? base} 只有 ${best?.n ?? 0} 行` })
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 摘录正文（诚实性，2026-09-15 补）
+/**
+ * `.code-src` 出处**指对了行**吗：摘录正文必须与出处那几行逐字相符。
+ *
+ * 为什么补这条：上一版闸只验「文件存在 + 行号在界内」，抓不到「**正文对、位置错**」——
+ * 真跑产出的第 1 章里就有一条 cite `packages/core/src/agent/request-step.ts:134-141`，
+ * 而那段正文实际在 **137-144**（文字逐字正确、出处偏 3 行），四个检查全绿。
+ *
+ * 判据（对每个 `<span class="code-src">路径:N[-M]</span>` 后紧跟的 `<pre><code>`）：
+ *   ① 正文**首行**必须落在出处的起始行 N（出处指向的起点即摘录的起点）；
+ *   ② 其余各行须**按序**在 [N, M] 内找到。
+ * 比对用 `trim()` 后逐字比较：**内容与顺序**是判据，首尾空白不算（页面重排不该误报）。
+ * 页面用省略行（`…` / `// ...`）略去中间部分是允许的——那类行不参与比对。
+ */
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ').replace(/&mdash;/g, '—').replace(/&amp;/g, '&')
+}
+
+const isElision = (line: string): boolean =>
+  /^(?:…|\.{3,}|\/\/\s*\.{3,}|\/\*\s*\.{3,}\s*\*\/|（?略）?…)$/.test(line.trim())
+
+function checkExcerptBodies(text: string, file: string): void {
+  const byBase = sources()
+  if (![...byBase.values()].some((v) => v.length)) return
+  const blocks = text.matchAll(/<span class="code-src">([^<]*)<\/span>[\s\S]{0,400}?<pre><code>([\s\S]*?)<\/code><\/pre>/g)
+  for (const m of blocks) {
+    const cite = decodeEntities(m[1] ?? '').trim()
+    const parsed = /^([A-Za-z0-9_./-]+\.ts):(\d+)(?:\s*-\s*(\d+))?$/.exec(cite)
+    if (!parsed) continue // 非「路径:行」形态的出处（如符号名）本闸不管
+    const cited = parsed[1] ?? ''
+    const from = Number(parsed[2])
+    const to = parsed[3] ? Number(parsed[3]) : from
+    const base = cited.split('/').pop() ?? cited
+    const candidates = byBase.get(base) ?? []
+    const exact = candidates.filter((c) => c.endsWith(cited))
+    const pool = exact.length ? exact : candidates
+    const hit = pool
+      .map((c) => ({ c, lines: sourceLines(c) }))
+      .sort((a, b) => b.lines.length - a.lines.length)[0]
+    if (!hit || from < 1 || to > hit.lines.length) continue // 越界由 checkSourceCitations 报，不重复
+    const range = hit.lines.slice(from - 1, to)
+
+    const body = decodeEntities((m[2] ?? '').replace(/<[^>]+>/g, ''))
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== '' && !isElision(l))
+    if (body.length === 0) continue
+
+    // 有可解析基准 → 不符即**错误**；只能对工作树（副本无 .git）→ 可能是版本漂移，降级**提醒**
+    const report = pageDriftPossible
+      ? (detail: string) => { warnings.push(`${file}: 摘录与工作树不符（本副本取不到页面声明的基准版本，可能是版本漂移）—— ${detail}`) }
+      : (detail: string) => { problems.push({ file, kind: '摘录与出处不符', detail }) }
+
+    if (body[0] !== (range[0] ?? '').trim()) {
+      report(`${cite} —— 首行不在出处起始行（第 ${from} 行是 ${JSON.stringify((range[0] ?? '').trim().slice(0, 60))}）`)
+      continue
+    }
+    const missing: string[] = []
+    let cursor = 1
+    for (const line of body.slice(1)) {
+      let at = -1
+      for (let i = cursor; i < range.length; i++) if (range[i]!.trim() === line) { at = i; break }
+      if (at === -1) missing.push(line)
+      else cursor = at + 1
+    }
+    if (missing.length > 0) {
+      report(`${cite} —— ${missing.length} 行在出处区间内找不到，例：${JSON.stringify(missing[0]!.slice(0, 60))}`)
     }
   }
 }
@@ -346,7 +498,25 @@ function selfTest(): void {
     process.exit(2)
   }
   problems.length = mark
-  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号必报')
+  // 摘录正文：**正文对、出处错**必须被抓住（这正是真跑里漏掉的那类：文字逐字正确、行号偏了 3 行）
+  const sample = [...sources().values()].flat().find((c) => c.endsWith('session/event-log.ts'))
+  if (sample) {
+    const src = readFileSync(resolve(process.cwd(), sample), 'utf8').split('\n')
+    const body = src.slice(4, 8).join('\n')
+    const block = (cite: string) => `<span class="code-src">${cite}</span><pre><code>${body}</code></pre>`
+    checkExcerptBodies(block(`${sample}:5-8`), 'self-test')
+    if (problems.length !== mark) {
+      console.error('闸自测失败：干净的摘录样例被误报 ——', problems.slice(mark).map((p) => p.detail).join(' / '))
+      process.exit(2)
+    }
+    checkExcerptBodies(block(`${sample}:2-5`), 'self-test') // 同正文、出处偏 3 行
+    if (!problems.slice(mark).some((p) => p.kind === '摘录与出处不符')) {
+      console.error('闸自测失败：「正文对、出处错」没被报出来（这闸是假的）')
+      process.exit(2)
+    }
+    problems.length = mark
+  }
+  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 必报')
 }
 
 // ---------------------------------------------------------------- main
