@@ -139,7 +139,7 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 命中必须恰好 1 次、还原后核 md5、结尾跑基线；三次「变异没生效 → 全绿 → 假记录」的教训见
 `spec/web-transport.md` §5 末）：
 **实测（2026-09-15，九条全部 exit=1、还原后核 md5、收尾基线 exit=0；①–⑤ 在自审修复后**重跑**过）**：
-① 去掉 realpath → 1 红（软链判重）；② 去掉 `created` 的 title 唯一校验 → 2 红；③ `reordered` 忽略 `before` → 2 红；
+① 去掉 realpath → 1 红（软链判重）；② 去掉 `created` 的 title 唯一校验 → 2 红；③ `reordered` 忽略 `before` → **3 红**（自审复验时数出来的：除原有两条，新加的「空 before」回归样本也对这个变异敏感；初版记的 2 红是当时样本集的数）；
 ④ `remove` 顺手删掉该目录的 `.daluo` → 1 红（判据 9 的「文件一个都没少」）；⑤ 去掉 `create` 的幂等短路 → 2 红；
 ⑥ 去掉 fold 的空 `workspaceId` 校验 → 1 红；⑦ 去掉 fold 的空 `before` 校验（退化成「锚点不存在」文案）→ 1 红；
 ⑧ `seq` 改回 `events.length + 1`（跳号日志撞号）→ 1 红；⑨ CLI `--before` 缺值静默当末尾 → 1 红。
