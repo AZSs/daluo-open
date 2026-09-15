@@ -179,8 +179,20 @@ describe('运行时环境：process.env 与项目 .env 的非 LLM 配置必须�
 describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
   it('★ setupSession 返回产品缺省压缩预算（run/tui/chat 共用；此前一个都没有）', async () => {
     const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
-    expect(s.compact).toEqual({ contextWindowTokens: 64_000, keepMessages: 8 })
+    // 具体数值由常量自身的测试负责（单源）；这里钉的是「三入口同源取它」这条契约。
+    // （原先还硬写了一份 64_000/8 字面量——2026-09-15 活锁改判后它成了陈旧断言，删。）
     expect(s.compact).toEqual({ ...SESSION_COMPACT_BUDGET })
+    await s.assembly.close()
+  })
+
+  it('★ env 旋钮经 setupSession 真的生效（DALUO_SESSION_CONTEXT_TOKENS / _KEEP_MESSAGES）', async () => {
+    // 事故暴露的是「没有任何手段按模型/任务调整预算」——旋钮必须真的接到装配上，不只是解析函数里能解析
+    const s = await setupSession({
+      cwd: await tempDir(),
+      sessionId: 's1',
+      env: { ...ENV, DALUO_SESSION_CONTEXT_TOKENS: '320000', DALUO_SESSION_KEEP_MESSAGES: '12' },
+    })
+    expect(s.compact).toEqual({ contextWindowTokens: 320_000, keepMessages: 12 })
     await s.assembly.close()
   })
 })

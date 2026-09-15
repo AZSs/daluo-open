@@ -11,7 +11,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
-  assembleTools, sessionBudgetFromEnv, SESSION_COMPACT_BUDGET, parsePlanModeEnv,
+  assembleTools, sessionBudgetFromEnv, sessionCompactBudgetFromEnv, parsePlanModeEnv,
 } from '@daluo/core'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
@@ -134,7 +134,7 @@ export interface SessionSetup {
    */
   budget: RunBudget
   /**
-   * 长会话压缩预算（spec/compaction.md 演进节）：产品缺省 `SESSION_COMPACT_BUDGET`（64k / 保留 8 条）。
+   * 长会话压缩预算（spec/compaction.md 演进节）：产品缺省 `SESSION_COMPACT_BUDGET`（200k / 保留 40 条）、env 可覆盖。
    * **五个产品入口共用这一份**——先前 chat/server 各写一份字面量，run/tui/mcp 三处一个都没有。
    */
   compact: { contextWindowTokens: number; keepMessages: number }
@@ -219,8 +219,9 @@ export async function setupSession(input: {
     // 运行预算（spec/budget.md「产品入口缺省」）：三个 CLI 入口（run/chat/tui）同源取它，
     // 不再各写一份「漏了就崩」的默认值。
     budget: sessionBudgetFromEnv(env),
-    // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它
-    compact: { ...SESSION_COMPACT_BUDGET },
+    // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它；
+    // env `DALUO_SESSION_CONTEXT_TOKENS` / `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（换模型/换任务时用）
+    compact: sessionCompactBudgetFromEnv(env),
     planMode: parsePlanModeEnv(env),
   }
 }

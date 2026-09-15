@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { estimateMessagesTokens, estimateTokens, contextThresholdTokens } from '../../src/session/context-budget.ts'
+import { estimateMessagesTokens, estimateTokens, contextThresholdTokens, SESSION_COMPACT_BUDGET, sessionCompactBudgetFromEnv } from '../../src/session/context-budget.ts'
 import { buildSummaryMessages, extractSummary, historyToText } from '../../src/session/compact-prompt.ts'
 import { compactSession, ruleSummary } from '../../src/session/compaction.ts'
 import { EventLog } from '../../src/session/event-log.ts'
@@ -93,5 +93,43 @@ describe('compactSession summarize 回调', () => {
     const s2 = log.snapshot().filter((e) => e.type === 'compaction/summary').at(-1)
     const sum2 = s2 && s2.type === 'compaction/summary' ? s2.summary : ''
     expect(sum2).toBe(beforeRule) // 回落规则摘要（compact 前 fold 态推的规则值）
+  })
+})
+
+describe('产品缺省压缩预算（spec/compaction.md 演进节·活锁修复 2026-09-15）', () => {
+  it('★ 回归：45k tokens 的历史在**旧**默认（64k 窗口）下会触发压缩、在新默认下不触发', () => {
+    // 事故现场：daluo 自审跑（200 轮 / 22 分钟 / 0 次写文件）里 compaction/summary 触发 215 次，
+    // 91% 的 read_file 是重复读（check-docs-site.ts 被读 27 次）——根因就是旧默认的触发阈值太低：
+    //   64k 窗口 − 预留 20k − buffer 13k = 31k，而任务工作集（任务书 + 源码）一开始就超过它。
+    const oldThreshold = contextThresholdTokens({ contextWindowTokens: 64_000 })
+    const newThreshold = contextThresholdTokens(SESSION_COMPACT_BUDGET)
+    expect(oldThreshold).toBe(31_000)
+    expect(oldThreshold).toBeLessThan(45_000) // 旧：45k 超阈值 → 每轮压缩 → 读进来下一轮就丢
+    expect(newThreshold).toBeGreaterThan(45_000) // 新：不触发，工作集能攒住
+  })
+
+  it('★ 默认值：窗口 1M / 保留 40 条（不是 64k / 8）', () => {
+    // 窗口 1M：**用户确认**（模型 deepseek-v4-flash-ga-260731）。实测只能证下界——480,030 prompt tokens
+    // 被正常接受；该 hub 不校验 max_tokens（传 99999999 照常回答）、/models 不给 context，故量不出精确上限。
+    // 保留 40 条的来由：8 条时模型连任务书都会被压掉（事故里 prompt-v2-standards.md 被重读 25 次）。
+    expect(SESSION_COMPACT_BUDGET.contextWindowTokens).toBe(1_000_000)
+    expect(SESSION_COMPACT_BUDGET.keepMessages).toBe(40)
+  })
+
+  it('env 覆盖：DALUO_SESSION_CONTEXT_TOKENS / DALUO_SESSION_KEEP_MESSAGES', () => {
+    expect(sessionCompactBudgetFromEnv({})).toEqual(SESSION_COMPACT_BUDGET)
+    const out = sessionCompactBudgetFromEnv({
+      DALUO_SESSION_CONTEXT_TOKENS: '480000',
+      DALUO_SESSION_KEEP_MESSAGES: '80',
+    })
+    expect(out.contextWindowTokens).toBe(480_000)
+    expect(out.keepMessages).toBe(80)
+  })
+
+  it('★ env 非法值 fail loud（不静默取默认）', () => {
+    expect(() => sessionCompactBudgetFromEnv({ DALUO_SESSION_CONTEXT_TOKENS: '0' })).toThrow(/DALUO_SESSION_CONTEXT_TOKENS/)
+    expect(() => sessionCompactBudgetFromEnv({ DALUO_SESSION_CONTEXT_TOKENS: 'abc' })).toThrow(/DALUO_SESSION_CONTEXT_TOKENS/)
+    expect(() => sessionCompactBudgetFromEnv({ DALUO_SESSION_KEEP_MESSAGES: '2' })).toThrow(/DALUO_SESSION_KEEP_MESSAGES/)
+    expect(() => sessionCompactBudgetFromEnv({ DALUO_SESSION_KEEP_MESSAGES: 'x' })).toThrow(/DALUO_SESSION_KEEP_MESSAGES/)
   })
 })
