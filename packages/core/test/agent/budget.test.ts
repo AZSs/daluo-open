@@ -196,7 +196,7 @@ describe('runner 集成（真循环 + 预算）', () => {
             ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'ping', arguments: '{}' } }] } : {}),
           },
         }],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }), { status: 200 })
     }) as unknown as typeof fetch
     const result = await new AgentRunner().run({
       prompt: '干两轮',
@@ -208,6 +208,91 @@ describe('runner 集成（真循环 + 预算）', () => {
     })
     expect(result.stopReason).toBeUndefined()
     expect(result.reply).toBe('干完了')
+    await decision.fiber.dispose()
+  })
+
+  /** 非只读 stub：让「动了手却没声明完成」判据成立（completion-guard 因此走 nudge 而非放行）。 */
+  const stampTool: Tool = {
+    name: 'stamp',
+    readOnly: false,
+    description: 'stamp',
+    parameters: { type: 'object', properties: {}, required: [] },
+    async run() {
+      return { kind: 'success', output: 'ok' }
+    },
+  }
+
+  it('★ 文本出口回归也过预算闸：completion-guard nudge 后先经 budget-guard，不发第 3 次请求', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      // 第 1 轮调非只读工具（触发完成契约「动了手未声明」），第 2 轮纯文本出口 → completion-guard nudge
+      const loop = n === 1
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: loop ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: loop ? '第 1 轮' : '我说完了',
+            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'stamp', arguments: '{}' } }] } : {}),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const result = await new AgentRunner().run({
+      prompt: '干点事',
+      sessionId: 's1',
+      logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+      tools: [stampTool],
+      budget: { maxTurns: 2 },
+    })
+    // nudge 的回归被 budget-guard 拦下（修复前直连 request → 至少多发一轮 LLM 请求）
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.stopReason).toBe('budget-turns')
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().filter((e) => e.type === 'message/assistant').length).toBe(2)
+    await decision.fiber.dispose()
+  })
+
+  it('★ text-loop 恢复路径同样过预算闸：recover 后先经 budget-guard，撞限即停', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      // 第 1 轮工具（成立完成契约），其后每轮逐字相同文本 → 纠正打转 → 第 3 条起 detect 命中 → recover
+      const loop = n === 1
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: loop ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: loop ? '第 1 轮' : '一样的回答',
+            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'stamp', arguments: '{}' } }] } : {}),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const result = await new AgentRunner().run({
+      prompt: '干点事',
+      sessionId: 's1',
+      logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+      tools: [stampTool],
+      budget: { maxTurns: 5 },
+    })
+    // 第 4 轮文本后 detect 命中 → recover 回归经 budget-guard（4<5 放行）→ 第 5 轮再命中 → recover → budget-guard 截停
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(result.stopReason).toBe('budget-turns')
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().filter((e) => e.type === 'message/assistant').length).toBe(5)
     await decision.fiber.dispose()
   })
 })
@@ -242,5 +327,26 @@ describe('验证者预算（spec/a2-plan-goal.md A2b-6）', () => {
     expect(time).toContain('10 分钟')
     expect(time).toContain('DALUO_VERIFY_MAX_MINUTES')
     expect(turns).toContain('不当作通过')
+  })
+
+  it('★ 按 reason 分支：budget-tokens 给 token 上限（不给不存在的旋钮名）', () => {
+    const text = describeVerifyStop('budget-tokens', { maxTokens: 5000 })
+    expect(text).toContain('budget-tokens')
+    expect(text).toContain('5000 token')
+    expect(text).not.toContain('DALUO_VERIFY_MAX_TURNS') // 轮次旋钮帮不上 token 超限，不许误导
+  })
+
+  it('★ 对应上限缺失 → 说「嵌入方自定义上限」（不猜数、不给无关旋钮）', () => {
+    expect(describeVerifyStop('budget-turns', {})).toContain('嵌入方自定义上限')
+    expect(describeVerifyStop('budget-tokens', {})).toContain('嵌入方自定义上限')
+    expect(describeVerifyStop('budget-time', {})).toContain('嵌入方自定义上限')
+  })
+
+  it('★ 非预算类停因（如 repeat-loop）→ 通用「未跑完」说明，不带旋钮建议', () => {
+    const text = describeVerifyStop('repeat-loop', { maxTurns: 60, maxDurationMs: 600_000 })
+    expect(text).toContain('repeat-loop')
+    expect(text).toContain('未跑完')
+    expect(text).not.toContain('可放宽')
+    expect(text).not.toContain('DALUO_VERIFY')
   })
 })

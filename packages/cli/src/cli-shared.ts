@@ -228,7 +228,8 @@ export async function setupSession(input: {
     // 验证者预算（spec/a2-plan-goal.md A2b-6）：同源取，env 可放宽
     verifyBudget: verifyBudgetFromEnv(env),
     // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它；
-    // env `DALUO_SESSION_CONTEXT_TOKENS` / `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（换模型/换任务时用）
+    // 窗口取客户声明的 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`（经 loadLlmConfig 解析，未声明保守兜底 128k），
+    // 保留条数 `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（换任务时调）
     compact: sessionCompactBudget(config.contextWindowTokens, env),
     planMode: parsePlanModeEnv(env),
   }

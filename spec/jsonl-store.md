@@ -103,3 +103,19 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 - `size` 兜住「同一文件被截断」
 - `appendEvent(file, event, expected?)` 的 `expected` 为**可选**：不传保持旧行为，
   强制校验落在 `EventLog` 层（storage 层保持「纯文件读写」定位）
+
+## 演进：IO 纪律收口到 log-io.ts（2026-09-15）
+
+会话日志之外的记忆日志、工作区注册表是另两种真相日志，它们的 JSONL IO 已抽成共享原语
+`packages/core/src/session/storage/log-io.ts`（`appendEventLine` / `loadEventLines`）。
+此前它只继承了本 spec 纪律的**子集**（版本头 + fsync + 回滚 + 损坏行 throw），缺 torn-tail 两件，
+与文件头「同一套 IO 纪律」的自述不符——已补齐对齐：
+
+- **append 前补尾换行**：末字节非 `\n`（上次崩溃留的残行）先补一个换行再写新行——
+  否则新事件与残行拼成一行被写坏（与本 spec `appendEvent` 的 torn tail 隔离同款）。
+- **load 容忍残尾**：末行 **JSON 解析失败**且前面已有完整事件（崩溃锚点）→ 丢弃该残行不抛
+  （`tolerateTornTail` 缺省开，`onTruncated` 供上层告知）；中间行损坏、末行 JSON 合法但
+  schema 非法（=逻辑脏数据）、整体非 JSON → 仍 fail loud。
+
+至此三种日志（会话/记忆/工作区）的落盘与读取纪律是**同一份实现**——本 spec 的纪律即 log-io 的纪律，
+错误文案/fsync/回滚/残尾任何一处都不再有第二份可漂移的拷贝。

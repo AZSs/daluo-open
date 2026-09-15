@@ -97,9 +97,10 @@ describe('server HTTP 壳', () => {
       expect(res.status).toBe(200)
       const body = (await res.json()) as { reply: string; logFile: string }
       expect(body.reply).toBe('1+1=2')
+      // wire 形态：logFile 返回**会话文件名**（basename）——续跑原样传回即可，不再泄漏绝对路径
+      expect(body.logFile).toMatch(/^s-\d+\.jsonl$/)
       // 会话落 .daluo/sessions（同 CLI 约定）
-      expect(body.logFile).toContain(join('.daluo', 'sessions'))
-      const log = await EventLog.restore(body.logFile)
+      const log = await EventLog.restore(join(dir, '.daluo', 'sessions', body.logFile))
       expect(log.state.sessionId).toBe('srv_1')
       expect(log.snapshot().map((e) => e.type)).toEqual(['session/created', 'message/user', 'message/assistant'])
     })
@@ -114,19 +115,35 @@ describe('server HTTP 壳', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: 'hi', sessionId: 'srv_c' }),
       })).json() as { logFile: string }
-      // 续跑同一 logFile
+      // 续跑同一 logFile（传回上一响应的 logFile，即 basename——正好过路径门）
       const second = await (await af(`/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: '继续', logFile: first.logFile }),
       })).json() as { reply: string }
       expect(second.reply).toBe('第二次回复')
       // 同一 session：两条 user + 两条 assistant
-      const log = await EventLog.restore(first.logFile)
+      const log = await EventLog.restore(join(dir, '.daluo', 'sessions', first.logFile))
       const users = log.snapshot().filter((e) => e.type === 'message/user')
       expect(users.map((u) => u.content)).toEqual(['hi', '继续'])
       // 第二次请求把第一次历史喂给了 LLM
       const secondBody = JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string)
       expect(JSON.stringify(secondBody.messages)).toContain('第一次回复')
+    })
+  })
+
+  it('★ /chat logFile 路径门：越界/含路径分隔符/非 .jsonl → 400（与 /events 的 session 同走 resolveSessionFile 三道门）', async () => {
+    const dir = await tempDir()
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, dir, async (af) => {
+      // 含分隔符（相对/绝对）、非 .jsonl、空串——用户可控的 logFile 未校验就是任意路径创建/追加
+      for (const bad of ['../config.json', 'sub/s-1.jsonl', '/etc/passwd', join(dir, 'abs.jsonl'), 'x.txt', 's-1.jsonl.bak', '']) {
+        const res = await af('/chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: 'p', logFile: bad }),
+        })
+        expect(res.status, bad).toBe(400)
+        expect(((await res.json()) as { error: string }).error, bad).toBeTruthy() // 错误信息透出
+      }
     })
   })
 
@@ -393,7 +410,7 @@ describe('传输载体：自审证伪后修回的两条', () => {
 
 /**
  * SSE 事件流（spec/web-transport.md §5）：真 http 上验重放/跟随/断连/路径门。
- * 这几条必须打在**真实路径**上——`/events` 是唯一由用户输入决定文件路径、且长连接不结束的端点。
+ * 这几条必须打在**真实路径**上——`/events` 是长连接不结束、且由用户输入决定文件路径的端点之一。
  */
 describe('SSE /events', () => {
   /** 读 SSE 直到凑够 n 帧或超时（手工解析 id:/data:，不引依赖）。 */
@@ -426,7 +443,7 @@ describe('SSE /events', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'p', sessionId: 'sse_1' }),
       })
       const { logFile } = (await r.json()) as { logFile: string }
-      const name = logFile.split('/').pop()!
+      const name = logFile // wire 形态已是文件名（basename）：不用 split 取尾——Windows 的分隔符是 '\'
 
       // 从 since=1 订阅（会重放 session/created 之后的帧）
       const res = await af(`/events?session=${encodeURIComponent(name)}&since=1`)
@@ -437,7 +454,7 @@ describe('SSE /events', () => {
       expect(frames.join('\n')).toContain('id: 2')
 
       // 跟随：往同一日志追加一条事件 → 新帧（id 应是新 seq）
-      const log = await EventLog.restore(logFile)
+      const log = await EventLog.restore(join(dir, '.daluo', 'sessions', name))
       const nextSeq = log.snapshot().length + 1
       await log.append({ sessionId: 'sse_1', seq: nextSeq, ts: new Date().toISOString(), type: 'message/user', content: '追加的一条' })
 
@@ -535,14 +552,20 @@ describe('SSE /events', () => {
 })
 
 describe('SSE：自审证伪后修回的三条', () => {
-  it('★ 软链指向目录外 → 400（路径门的 realpath 判定）', async () => {
+  it('★ 软链指向目录外 → 400（路径门的 realpath 判定）', async (ctx) => {
     const dir = await tempDir()
     const { llm } = mockLlm(['ok'])
     const sessions = join(dir, '.daluo', 'sessions')
     const { mkdir, symlink, writeFile } = await import('node:fs/promises')
     await mkdir(sessions, { recursive: true })
     await writeFile(join(dir, 'secret.jsonl'), `${JSON.stringify({ seq: 1, content: 'SECRET-EXTERNAL' })}\n`, 'utf8')
-    await symlink(join(dir, 'secret.jsonl'), join(sessions, 'evil.jsonl'))
+    try {
+      await symlink(join(dir, 'secret.jsonl'), join(sessions, 'evil.jsonl'))
+    } catch (e) {
+      // Windows 无管理员/开发者模式时建软链抛 EPERM：环境限制不是被测行为，显式跳过而非假失败
+      if ((e as NodeJS.ErrnoException).code === 'EPERM') return ctx.skip()
+      throw e
+    }
     await withServer(llm, dir, async (af) => {
       const res = await af('/events?session=evil.jsonl')
       expect(res.status).toBe(400)
@@ -551,6 +574,15 @@ describe('SSE：自审证伪后修回的三条', () => {
     })
   })
 
+  // 注（两条防御性修复，无自然触发的用例，不硬凑）：
+  // ① send 的 catch 里 enqueue 失败 ⇒ ac.abort()（server.ts）：现实里 enqueue 只在流已关/取消时抛，
+  //    而那两条路都会先 abort，到不了这个 catch。但若只置 closed 不 abort，closed 仅拦后续 enqueue、
+  //    拦不住 followSession 主循环（canAccept 看 closed，循环仍 100% 空转、finally 永不执行）——
+  //    「enqueue 失败 ⇒ 中止」因此写成显式不变量。
+  // ② 适配器对 source 的 'error' → res.destroy()，catch 里 headersSent 后 destroy 不补 500：web 流
+  //    出错若无监听是 uncaughtException（崩进程），headers 已发再 writeHead 是 ERR_HTTP_HEADERS_SENT。
+  //    两者在正常/断连路径都不可达（响应体由本仓自己的 producer 生成、错误在上游已转成 JSON Response），
+  //    属于把崩溃面收口成连接拆除的防御。
   // 覆盖：**队列未填满**（文件不存在时生产者停在 abort-aware 的 sleep 上）时的断连清理。
   // **不覆盖**「队列已满 + 断连」那条路径——那时生产者停在**没有定时器**的背压等待里，
   // 在 vitest worker 里数定时器区分不出来（复验者用新旧代码对照证明过：那种断言在旧代码上同样通过）。

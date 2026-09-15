@@ -80,6 +80,18 @@ describe('repo_graph：工具契约与错误可行动性', () => {
     expect(out(r)).toContain('重建')
   })
 
+  it('★ 索引版本过期 → 可行动的错误（提示重跑重建），不静默按旧语义消费', async () => {
+    const dir = await emptyDir()
+    await mkdir(join(dir, '.daluo/index'), { recursive: true })
+    // 盘上放旧版本索引：写侧 bump CURRENT_INDEX_VERSION 的防线不能被读侧架空
+    const stale = { ...INDEX, version: 1 as unknown as 2 }
+    await writeFile(join(dir, '.daluo/index/code-graph.json'), JSON.stringify(stale), 'utf8')
+    const r = await createRepoGraphTool(dir).run({ query: 'stats' })
+    expect(r.kind).toBe('error')
+    expect(out(r)).toContain('版本过期')
+    expect(out(r)).toContain('code-graph.ts')
+  })
+
   it('未知 query → 报错列出可用值（不猜）', async () => {
     const r = await createRepoGraphTool(await withIndex()).run({ query: 'nope' })
     expect(r.kind).toBe('error')
@@ -93,6 +105,9 @@ describe('repo_graph：四查询输出', () => {
     expect(text).toContain('2 文件')
     expect(text).toContain('2 导出符号')
     expect(text).toContain('packages/core(2)')
+    // 基准行标注的是生成时间（ISO 时间戳），不是 commit——标错会误导追溯
+    expect(text).toContain('生成时间=T')
+    expect(text).not.toContain('commit=')
   })
 
   it('★ module：导出符号带 `文件:行号`（闸可验）+ 依赖', async () => {

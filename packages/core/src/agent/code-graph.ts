@@ -118,7 +118,14 @@ export function buildCodeGraph(input: BuildCodeGraphInput): {
     const sameSemantics = input.prev?.version === CURRENT_INDEX_VERSION && input.prev.parser === 'tsc'
     const prior = sameSemantics ? input.prev?.files[f.path] : undefined
     if (prior && prior.hash === hash) {
-      files[f.path] = { hash, lines, symbols: prior.symbols, imports: prior.imports }
+      // 复用时**浅拷贝元素**：自洽性降级会原地 mutate import 对象，直接共享 prev 的引用
+      // 会把调用方持有的上一版索引一并污染（prev 可能再喂给下一次构建 → 假 resolved 永久丢失）
+      files[f.path] = {
+        hash,
+        lines,
+        symbols: prior.symbols.map((s) => ({ ...s })),
+        imports: prior.imports.map((i) => ({ ...i })),
+      }
       reused += 1
       continue
     }

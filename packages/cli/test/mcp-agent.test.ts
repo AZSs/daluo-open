@@ -2,7 +2,7 @@ import { Context } from '@daluo/cordis'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { RUN_AGENT, createRunAgentTool } from '../src/mcp-agent.ts'
+import { RUN_AGENT, createRunAgentTool, runAgentCompactBudget } from '../src/mcp-agent.ts'
 
 /**
  * `run_agent`（MCP 的另一半：把 daluo 当 agent 用）。
@@ -67,5 +67,34 @@ describe('run_agent：入参边界与暴露语义', () => {
     const out = await tool.run({ prompt: '干活' })
     expect(out).toMatchObject({ kind: 'error' })
     expect(out.kind === 'error' && out.message).toContain('DALUO_LLM_BASE_URL')
+  })
+})
+
+/**
+ * 压缩预算接线（spec/compaction.md「窗口改由客户声明」）：**所有入口一律经 `sessionCompactBudget`**，
+ * 不得直用 `SESSION_COMPACT_BUDGET` 兜底——此前 mcp-agent 恒用 128k，客户声明的 1M 窗口被静默忽略。
+ */
+describe('run_agent：压缩预算随客户声明的窗口缩放', () => {
+  const CRED = {
+    DALUO_LLM_BASE_URL: 'https://x/v1',
+    DALUO_LLM_API_KEY: 'k',
+    DALUO_LLM_MODEL: 'm',
+  }
+
+  it('★ 声明 1M 窗口 → 预算随窗口缩放（不再恒为 128k 兜底）', () => {
+    expect(runAgentCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }))
+      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40 })
+  })
+
+  it('★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（压缩策略旋钮）', () => {
+    expect(runAgentCompactBudget({
+      ...CRED,
+      DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000',
+      DALUO_SESSION_KEEP_MESSAGES: '12',
+    })).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12 })
+  })
+
+  it('未声明窗口 → 保守兜底 128k（不替客户猜一个值）', () => {
+    expect(runAgentCompactBudget(CRED)).toEqual({ contextWindowTokens: 128_000, keepMessages: 40 })
   })
 })

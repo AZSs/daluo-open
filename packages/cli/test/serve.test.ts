@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { DEFAULT_SERVE_PORT, parseServePort, serveStartupLines, startServeServer } from '../src/serve.ts'
+import { DEFAULT_SERVE_PORT, parseServePort, serveCompactBudget, serveStartupLines, startServeServer, stopServeServer } from '../src/serve.ts'
 
 /**
  * `daluo serve`（spec/web-transport.md）：端口/host 解析 + 启动行 + **真起服务的授权往返**。
@@ -95,5 +95,54 @@ describe('startServeServer：真起服务 + 授权往返', () => {
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
     }
+  })
+})
+
+describe('stopServeServer：优雅关闭', () => {
+  it('★ SSE 长连接还开着时 stop 也要能返回（只调 close 会永远等那条连接——第一次 Ctrl+C 进程挂住）', async () => {
+    const cwd = await tempDir()
+    const { server, url, token } = await startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1' })
+    // 换 cookie，然后开一条**不会自己结束**的 SSE 连接（= 浏览器还开着页面的形态）
+    const auth = await fetch(`${url}/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+    expect(auth.status).toBe(200)
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    const res = await fetch(`${url}/events?session=never-created.jsonl`, { headers: { cookie } })
+    expect(res.status).toBe(200)
+    try {
+      // stop 必须在超时内完成：`/events` 是永续长连接，`server.close()` 的回调要等所有连接结束才触发
+      await Promise.race([
+        stopServeServer(server),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('stop 挂住：close 在等 SSE 长连接（缺 closeAllConnections）')), 3000)),
+      ])
+    } finally {
+      // 失败路径也要把进程收拾干净（destroy 连接 → close 回调随之触发），别让 worker 挂住
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+      await res.body!.cancel().catch(() => undefined)
+    }
+  })
+})
+
+describe('serveCompactBudget：客户声明的上下文窗口接线（spec/compaction.md「窗口改由客户声明」——serve 入口不得直用 128k 兜底）', () => {
+  const CRED = {
+    DALUO_LLM_BASE_URL: 'https://x/v1',
+    DALUO_LLM_API_KEY: 'k',
+    DALUO_LLM_MODEL: 'm',
+  }
+
+  it('★ 声明窗口 → 预算随窗口缩放；未声明 → 保守兜底 128k', () => {
+    expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }))
+      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40 })
+    expect(serveCompactBudget(CRED)).toEqual({ contextWindowTokens: 128_000, keepMessages: 40 })
+  })
+
+  it('★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（与 run/chat/mcp 同一条 env 约定）', () => {
+    expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' }))
+      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12 })
   })
 })

@@ -48,6 +48,8 @@ Web/桌面端要画「工作区 → 会话」两层侧栏，第一步得有**工
 - 存 `realpath`：macOS 上 `/tmp` 与 `/private/tmp` 是同一处，只做字符串比较会**双登记**同一个项目。
   故**判重与存储同一口径**（都用 realpath）。代价如实写明：符号链接会折叠到真身。
 - `create` **幂等**：同 root 再调 → 返回既有 `workspaceId`，不新增事件（`created: false`）。
+  幂等命中时传入的 `title` **不生效**（核心层不为此改名是有意的）；CLI 层命中且传入 title 与既有不同
+  **必须提示**（否则用户以为改名成功了）——改名走 `rename`。
 - `title` 缺省取 root 的 basename；**非空 + 全局唯一**（对齐 dsh "unique non-blank"）。
   唯一性是**硬约束**，在 fold 层也校验（见决策 4）——不能只靠 service 把关（审计 A4 的同一条理由）。
 
@@ -124,7 +126,9 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 5. **顺序**：`reordered(before=X)` 插到 X 前；省略 `before` → 末尾；非法锚点 → 拒 + 记。
 6. **取消登记**：`unregistered` 后不出现在列表里、`root` 索引被清（同 root 不会再解析到墓碑）；
    再次 `create` 同 root → **新 `workspaceId`**（墓碑语义，理由见下节「取消登记的墓碑语义」）。
-7. **版本头**：超版本 fail loud、ENOENT → 空注册表、损坏行 → throw（与 `MemoryLog` 三条同款）。
+7. **版本头**：超版本 fail loud、ENOENT → 空注册表、**中间行**损坏 → throw（与 `MemoryLog` 三条同款）；
+   **末行**残缺（torn tail，物理写一半）→ **容忍丢弃**——log-io 与会话存储 `jsonl.ts` 对齐同一套 IO 纪律
+   （纪律全文见 `spec/jsonl-store.md` 演进节：append 前末字节无换行先补一个，把残行隔成独立行）。
    另加一条工程边界：日志被外部写坏留了 **seq 跳号**（`1,2,4`）→ 新事件取**末条 +1**（`5`），
    不重复既有 seq（自审发现初版用 `events.length + 1` 会撞号）。
 
@@ -134,6 +138,8 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 9. `daluo workspace remove <dir>` 后：**再 `ls` 不含它，且那个目录的 `.daluo/sessions/*.jsonl` 一个都没少**
    （这是 dsh "retaining files and Sessions" 的直接判据，必须真查文件数）。
 10. 该命令**不需要 LLM 凭证**（与 `daluo ls` / `usage` 同组，放在凭据引导之前）——真跑验证无 key 可用。
+11. **注册表本身读不了**（中间行损坏 / 超版本）→ CLI 给一行可读错误 + exit 2，**不是原始堆栈**
+    （`WorkspaceLog.restore` 在 try 之外炸栈是缺陷——本地状态命令不该让用户看 Node stack）。
 
 **变异记录**（本仓纪律：每条变异必须让某条测试**转红**，且用**断言式**工具——
 命中必须恰好 1 次、还原后核 md5、结尾跑基线；三次「变异没生效 → 全绿 → 假记录」的教训见
@@ -164,6 +170,7 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 | **1b** 「同一进程内串行化」说大了 | 串行化是**按实例**的：两实例 `restore` 同一文件 → 磁盘上两条 `seq:1` | 措辞改准（决策 6）+ 类注释写明「同 file 须共享同一实例」（`MemoryLog` 早有此约定，本模块初版漏写） |
 | **②** `seq = events.length + 1` | 日志被写坏留跳号（`1,2,4`）→ 新事件撞号 | 改「末条 + 1」；`MemoryLog` 同款一并修 |
 | **1d** CLI `move --before`（缺值）静默当「移到末尾」 | 与「锚点为空则拒」不符 | CLI 报错 + exit 2（新增判据） |
+| **1e** CLI `add --title`（缺值/空串）静默回退 basename | 与 1d 同类漏网：显式给的空值被改写成「未传」，用户以为改了名 | CLI 报错 `--title 缺值` + exit 2（与 1d 对称的判据） |
 | **1c** spec 引 `memory.ts:227-256` 已失效（**同一次迁移**造成） | 指针漂移 | 改为 `155-183`；dsh 指针也按自审核对改正到 JSDoc 行（引用句子在 JSDoc，`:N` 是其下的 `@Remote` 行） |
 
 **自审同时证实的（独立于我的自述）**：IO 抽取**零行为漂移**——把迁移前实现从 `git show` 取出与新的

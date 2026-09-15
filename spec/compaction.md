@@ -154,6 +154,9 @@ CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法�
   （128k，仓库既有常量，不是本次新拍的数）。阈值随之 = 128k − 20k − 13k = **95k**（旧默认只有 31k）。
 - **`DALUO_SESSION_KEEP_MESSAGES`**（≥3 整数）：保留条数，属**压缩策略**而非模型属性，故留产品缺省（40）+ env。
 - 两者非法值均 **fail loud**（与 `sessionBudgetFromEnv` 同口径），不静默取默认。
+- **所有入口（run/chat/tui/mcp/serve）一律经 `sessionCompactBudget` 接线，不得直用 `SESSION_COMPACT_BUDGET`
+  兜底**——兜底只在「客户未声明窗口」时由 `sessionCompactBudget` 内部回落；直用常量会绕过客户声明的值
+  （真实漂移：`mcp-agent.ts` 曾直用 `{ ...SESSION_COMPACT_BUDGET }`，声明 1M 窗口仍按 128k 压缩）。
 
 **为什么不给窗口定产品默认值**：猜小就是这次事故；猜大则可能撞窗口 400。
 **为什么必须可声明**：事故暴露的不只是「64k 这个数错了」，而是**没有任何手段按模型/任务调整**

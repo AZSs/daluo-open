@@ -45,6 +45,12 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
   **`daluo usage [<会话文件>]`**（2026-09-14 加：会话 token 用量表，消费 `message/assistant.usage`——
   见 spec/session-event.md 演进节）/ `daluo mcp` / `daluo config`。
 - run 无 prompt、未知命令 → usage（exit 2，fail loud——现状已如此，整理进 usage）。
+- **flag 语义（2026-09-15 补）**：未知 `--flag` 按**布尔语义**处理、**不消费**后续位置参数
+  （`--dry-run dir` 的 `dir` 仍是位置参数——只有显式注册的带值选项才吃值）；
+  带值选项（如 `--resume`）**缺值一律报错 exit 2**，不静默降级成 flag
+  （否则 `daluo run "问" --resume` 会静默开新会话，丢了 resume 意图——对齐 chat 的
+  `--resume 文件不存在 → fail loud` 精神）。`parseCliArgs` 接受按命令注入的 `valueOptions`
+  （如 workspace 的 `--title`/`--before`），子命令不另起第二套解析器。
 
 ### 配置管理的最小落点
 

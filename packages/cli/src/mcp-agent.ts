@@ -18,7 +18,7 @@ import { basename, resolve } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
-  sessionBudgetFromEnv, verifyBudgetFromEnv, SESSION_COMPACT_BUDGET, parsePlanModeEnv,
+  sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
 } from '@daluo/core'
 import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
 
@@ -26,6 +26,20 @@ import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
 export const RUN_AGENT = 'run_agent'
 
 const MAX_PROMPT_CHARS = 8000
+
+/**
+ * run_agent 的压缩预算装配（spec/compaction.md「窗口改由客户声明」）：**所有入口一律经
+ * `sessionCompactBudget` 接线，不得直用 `SESSION_COMPACT_BUDGET` 兜底**——窗口是客户声明的
+ * provider 属性（`DALUO_LLM_CONTEXT_WINDOW_TOKENS`，经 loadLlmConfig 解析），兜底只在未声明时
+ * 由 sessionCompactBudget 内部回落；保留条数 `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（非法 fail loud）。
+ * 单独成函数并导出：run() 内联装配对测试不可见（工具结果不回传预算），导出即接线缝——
+ * 代价是 run 里 loadLlmConfig 会解析两次（纯函数，无副作用）。
+ */
+export function runAgentCompactBudget(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+): { contextWindowTokens: number; keepMessages: number } {
+  return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env)
+}
 
 export interface RunAgentDeps {
   cwd: string
@@ -114,7 +128,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         tools: deps.tools,
         budget: sessionBudgetFromEnv(deps.env), // 运行预算（spec/budget.md）：缺省 maxTurns 200（DALUO_SESSION_MAX_TURNS 可覆盖）
         verifyBudget: verifyBudgetFromEnv(deps.env), // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
-        compact: { ...SESSION_COMPACT_BUDGET }, // 长会话压缩预算（spec/compaction.md 演进节）：此前 mcp 入口没有
+        compact: runAgentCompactBudget(deps.env), // 长会话压缩预算（spec/compaction.md）：窗口随客户声明缩放，不直用兜底常量
         planMode: parsePlanModeEnv(deps.env), // 计划模式档（spec/plan-mode.md 演进节）
         ...(abortSignal ? { signal: abortSignal } : {}),
         enableSubagent: true,

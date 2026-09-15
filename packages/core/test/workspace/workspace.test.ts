@@ -146,11 +146,22 @@ describe('create：幂等 / realpath 判重 / 目录必须存在', () => {
     expect(log.snapshot().length).toBe(before) // 没多写一条
   })
 
-  it('★ realpath 判重：经符号链接指向同一目录 → 判为同一工作区（不双登记）', async () => {
+  it('★ realpath 判重：经符号链接指向同一目录 → 判为同一工作区（不双登记）', async (ctx) => {
     const dir = await tempDir()
     const root = await projectDir('real')
     const link = join(dir, 'link-to-real')
-    await symlink(root, link)
+    // 该判据依赖**真**符号链接：Windows 无管理员权限时 symlink 抛 EPERM——环境造不出就跳过
+    // （折算成通过/失败都是假信号），其余错误仍抛。
+    try {
+      await symlink(root, link)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'EACCES') {
+        ctx.skip()
+        return
+      }
+      throw error
+    }
 
     const log = await WorkspaceLog.restore(logFileOf(dir))
     const first = await log.create({ root })
@@ -262,13 +273,26 @@ describe('存储层：版本头 / 缺失 / 损坏 / 并发', () => {
     expect(log.snapshot()).toEqual([])
   })
 
-  it('损坏行 → throw（指出行号与文件）', async () => {
+  it('中间行损坏 → throw（指出行号与文件）；末行残缺 → 容忍丢弃（torn tail，纪律见 spec/jsonl-store.md）', async () => {
     const dir = await tempDir()
     const file = logFileOf(dir)
     const log = await WorkspaceLog.restore(file)
     await log.create({ root: await projectDir('a') })
-    await appendFile(file, '{ 这不是 JSON\n')
+    // 坏行后面再跟一行合法事件：坏行成了「中间行」→ fail loud（纯末行残缺会被 log-io 容忍，单测在 log-io.test.ts）
+    await appendFile(file, '{ 这不是 JSON\n' +
+      JSON.stringify({ seq: 9, ts: 't', type: 'workspace/created', workspaceId: 'w9', root: '/zz', title: 'zz' }) + '\n')
     await expect(WorkspaceLog.restore(file)).rejects.toThrow(/corrupt workspace log/)
+  })
+
+  it('★ 末行残缺（torn tail，物理写一半）→ 容忍丢弃，注册表仍可读', async () => {
+    const dir = await tempDir()
+    const file = logFileOf(dir)
+    // 崩溃残行：完整事件之后写一半被杀，无尾换行
+    await writeFile(file, JSON.stringify({ $daluoFormat: 1 }) + '\n' +
+      JSON.stringify({ seq: 1, ts: 't', type: 'workspace/created', workspaceId: 'w1', root: '/a', title: '甲' }) + '\n' +
+      '{"seq":2,"ts":"t","type":"workspace/crea', 'utf8')
+    const log = await WorkspaceLog.restore(file) // 此前这里抛 corrupt → 整个注册表不可读
+    expect(log.list().map((w) => w.workspaceId)).toEqual(['w1'])
   })
 
   it('超版本 fail loud（需升级才读）', async () => {

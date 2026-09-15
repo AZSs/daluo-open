@@ -10,7 +10,7 @@
  */
 import type { Server } from 'node:http'
 
-import { LlmClient, loadLlmConfig } from '@daluo/core'
+import { LlmClient, loadLlmConfig, sessionCompactBudget } from '@daluo/core'
 import { createDaluoServer, resolveServeHost } from '@daluo/server'
 import { loadDotEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
@@ -46,13 +46,27 @@ export interface StartServeInput {
   cwd: string
   port: number
   host: string
+  /** 长会话压缩预算（spec/compaction.md「窗口改由客户声明」）：缺省由 server 侧兜底 128k。 */
+  compact?: { contextWindowTokens: number; keepMessages: number }
+}
+
+/**
+ * serve 入口的压缩预算（spec/compaction.md「窗口改由客户声明」）：
+ * 与 run/chat/mcp 同一条接线——经 `sessionCompactBudget` 随客户声明的窗口缩放，
+ * **不得**直用 `SESSION_COMPACT_BUDGET` 兜底（客户声明 1M 窗口时按 128k 压缩，
+ * 正是「上一轮读进来下一轮被压掉」的事故类别）。
+ */
+export function serveCompactBudget(
+  env: Record<string, string | undefined>,
+): { contextWindowTokens: number; keepMessages: number } {
+  return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env)
 }
 
 /** 起服务（测试直接用它注入 mock llm，不碰凭据链）。 */
 export async function startServeServer(
   input: StartServeInput,
 ): Promise<{ server: Server & { launchToken: string }; url: string; token: string }> {
-  const server = createDaluoServer({ llm: input.llm, cwd: input.cwd })
+  const server = createDaluoServer({ llm: input.llm, cwd: input.cwd, ...(input.compact ? { compact: input.compact } : {}) })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(input.port, input.host, () => {
@@ -67,6 +81,20 @@ export async function startServeServer(
     url: `http://${input.host}:${port}`,
     token: server.launchToken,
   }
+}
+
+/**
+ * 停服务（SIGINT/SIGTERM 到达时走这里；测试直接用它验证关闭语义）。
+ *
+ * 为什么不能只 `server.close(cb)`：`/events` 是**永续 SSE 长连接**，浏览器还开着时那条连接
+ * 既不结束也不空闲——close 的回调要等**所有**连接结束才触发，第一次 Ctrl+C 后进程会挂住。
+ */
+export function stopServeServer(server: Server): Promise<void> {
+  // 先拆存量连接再 close：否则 SSE 永续连接让 close 回调永远不触发（Node ≥18.2，本仓 engines ≥22.18）
+  server.closeAllConnections()
+  return new Promise<void>((resolve) => {
+    server.close(() => resolve())
+  })
 }
 
 export interface ServeCommandInput {
@@ -95,13 +123,15 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     ...input.env,
   }
   const llm = new LlmClient(loadLlmConfig(merged))
+  // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线
+  const compact = serveCompactBudget(merged)
 
-  const { server, url, token } = await startServeServer({ llm, cwd: input.cwd, port, host })
+  const { server, url, token } = await startServeServer({ llm, cwd: input.cwd, port, host, compact })
   for (const line of serveStartupLines({ url, token })) console.log(line)
 
   await new Promise<void>((resolve) => {
     const stop = (): void => {
-      server.close(() => resolve())
+      resolve(stopServeServer(server))
     }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)

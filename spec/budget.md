@@ -70,6 +70,9 @@ budget-guard → request → tool-dispatch → budget-guard
 
 - **无条件装配**（同 detect-overflow/compact）：无预算时直通，链保持静态；「超没超」是 step 的 outcome，不是 loop 里的 `if`。
 - **同一次检查多条同时超 → 取先声明的**（turns → tokens → time）：确定性优先，便于测试与复现。
+- **所有回归 request 的 step（含 completion-guard / recover-text-loop / compact）一律先过 budget-guard**
+  （runner 装配处显式指向）：否则文本出口/恢复路径直连 request，超限后最多多发数轮 LLM 请求，
+  「`maxTurns: 2` → 真的只发 2 次 request」的判据就被架空。无预算时 budget-guard 直通，行为不变。
 
 ### 4. 计数来源：真实 usage，不估算
 
@@ -134,6 +137,8 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 
 **截断语义写死为严**：撞上限 → 验证结论**降级 `inconclusive`**（工具侧），并如实写明「未跑完 + 放宽旋钮名」。
 理由：验证的全部价值在于「跑完了才敢说没问题」；把截断当通过，等于把「没审」变成「审过了」。
+截断说明**按 stopReason 分支**：budget 类（turns/time/tokens）各给对应维度的上限与旋钮；
+非预算类停因（如 repeat-loop）只说「验证者未跑完」——旋钮帮不上忙，带了只会误导。
 
 ## Out of Scope
 

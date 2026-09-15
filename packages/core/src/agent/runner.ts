@@ -432,8 +432,10 @@ export class AgentRunner {
       registry.register(createVerifyWorkTool({
         // 与 subagent/workflow 共用**同一个** annotator（seq 串行链只有一条，见 makeAnnotator 注释）
         annotate: annotator,
-        // 验证主体（A2b-6 决策 3）：显式 artifacts ∪ 「会话中最后改动的非文档文件」——**与完成门同一判据**
-        // （lastMutatedFiles 是那一份判据的单一来源），再对内容取指纹；指纹拿不到 → 只去重不复用。
+        // 验证主体（A2b-6 决策 3）：显式 artifacts ∪ 「会话中最后改动的非文档文件」。判据函数与完成门
+        // **同源**（lastMutatedFiles 是那份判据的单一来源），但**窗口不同**：这里用会话全量
+        // （log.snapshot()，偏大，**保守方向**——宁可多验不漏验）；完成门只看本轮（过滤 seq > runStartSeq）。
+        // 再对内容取指纹；指纹拿不到 → 只去重不复用。
         subjectOf: (artifacts) => {
           const toolsForSubject: VerificationTools = { mutationTools: [WRITE_FILE, EDIT, MULTIEDIT], bashTool: BASH }
           const mutated = lastMutatedFiles(log.snapshot(), toolsForSubject)
@@ -702,7 +704,11 @@ export class AgentRunner {
         // 永远重复 + 无预算 → 250 次后撞步数护栏抛错；spec/repeat-reminder.md 熔断节）
         createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID }),
         detectOverflowStep(),
-        compactStep(),
+        // 以下三个「回归 request」的 step 都**显式先过 budget-guard**（与 denial/repeat/plan-guard 同惯例）：
+        // 直连 request 会绕过预算闸——超限后文本出口/恢复路径仍会多发 LLM 请求，
+        // 「maxTurns: N → 真的只发 N 次 request」的判据被架空（spec/budget.md 决策 3）。
+        // 无预算时 budget-guard 直通，行为不变。
+        compactStep({ next: BUDGET_GUARD_STEP_ID }),
         // 重复调用熔断：连续**完全相同**的调用达 12 次 → end（低于此仍只提醒，见 tool-dispatch 的 observe）
         createRepeatGuardStep({ next: DENIAL_GUARD_STEP_ID }),
         // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
@@ -714,9 +720,9 @@ export class AgentRunner {
         // 命中 → recover（换措辞纠正 + 游标回归 request，有界 2 次）；未命中 → 交给下一道闸。
         // 未装完成契约时下一道就是 end，装配了则是 completion-guard（文本出口的既有去向）。
         detectTextLoopStep({ nextOnMiss: completionGate ? COMPLETION_GUARD_STEP_ID : 'end' }),
-        recoverTextLoopStep(),
+        recoverTextLoopStep({ next: BUDGET_GUARD_STEP_ID }),
         // 显式完成契约（spec/a2-plan-goal.md A2b/A2b-3）：活跃目标 / 未核验改动 / 本轮动过手未声明
-        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
+        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, next: BUDGET_GUARD_STEP_ID, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
       ],
       BUDGET_GUARD_STEP_ID,
     )

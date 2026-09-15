@@ -87,7 +87,8 @@ GET /events?session=<会话文件名>&since=<seq>      （还有 Last-Event-ID: 
   ① `basename`（参数本来就不该含路径分隔符）；② `isWithinDir`（core 的同一份包含判定，防将来放宽成子路径）；
   ③ **`realpath` 解析后再判包含**。第 ③ 条是独立自审证伪出来的：`isWithinDir` 先做**字符串**包含判定就
   `return true`（realpath 分支走不到），于是会话目录里一个指向外部的 `x.jsonl` **软链**能读到目录外文件
-  （实测复现，读到 `SECRET-EXTERNAL`）。这是唯一由**用户输入**决定文件路径的端点，必须收死。
+  （实测复现，读到 `SECRET-EXTERNAL`）。`/events` 的 `session` 与 `/chat` 的 `logFile` 是仅有的两个由
+  **用户输入**决定文件路径的参数，都必须走 `resolveSessionFile`（`/chat` 侧越界/非 `.jsonl` 同样 400）。
 - **重放 + 跟随**：先按 `since`（缺省 0，即整个文件）重放，再**跟随追加**（轮询文件增长，缺省 250ms）。
   文件**还不存在**时也跟随等待（UI 常在会话创建前就订阅）——不报错、不退出，直到 `signal` 中止。
 - **游标语义**：帧的 `id` 就是事件的 `seq`。浏览器断线后自动带 `Last-Event-ID` 回来 ⇒ 服务端从

@@ -19,9 +19,9 @@ POST /chat            body { prompt, sessionId?, logFile? } → { reply, logFile
 GET  /sessions        → 复用会话列表（同 B1 daluo ls 语义）
 ```
 
-- **/chat**：`AgentRunner.run`——session 落 `cwd/.daluo/sessions/s-<ts>.jsonl`（同 CLI 约定）；不带 logFile → 新会话；带 logFile → 续跑（restore 历史）。tools 缺省 daluoTools。真 LLM 从注入的 LlmClient 来（服务方装配，可注入 mock 测路由）。
+- **/chat**：`AgentRunner.run`——session 落 `cwd/.daluo/sessions/s-<ts>.jsonl`（同 CLI 约定）；不带 logFile → 新会话；带 logFile → 续跑（restore 历史）。**`logFile` 只接受会话目录下的 `.jsonl` 文件名**（与 `/events` 的 `session` 同走 `resolveSessionFile` 三道门：basename / isWithinDir / realpath 后判包含；越界、含路径分隔符或非 `.jsonl` 一律 **400**，错误信息透出——不静默回落）。响应里的 `logFile` 字段返回**会话文件名**（basename），续跑把它原样传回即可。tools 缺省 daluoTools。真 LLM 从注入的 LlmClient 来（服务方装配，可注入 mock 测路由）。
 - **会话目录 / llm / decision 注入**：`createDaluoServer(opts)` 收 `{ llm, cwd?, decision?, tools? }`——纯路由壳，不碰进程全局（可测）；llm/decision 生命周期由装配方（bin）管。
-- 错误：body 非法 / prompt 非空缺失 → 400 JSON `{ error }`；内部错 → 500。分类沿用 cli 语义（config 在装配侧）。
+- 错误：body 非法 / prompt 非空缺失 → 400 JSON `{ error }`；内部错 → 500。**headers 已发出后出错：不补 500，destroy 连接**（此时再 `writeHead` 会抛 `ERR_HTTP_HEADERS_SENT` 变成 unhandled rejection；流式响应的中途错误只能拆连接让客户端看到异常结束）。分类沿用 cli 语义（config 在装配侧）。
 - **装配（bin）**：读 env/.env → LlmClient → decision → createDaluoServer → listen(port)。端口 env `DALUO_PORT` 缺省 3000。
 
 ## Testing Decisions

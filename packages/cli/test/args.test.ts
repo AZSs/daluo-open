@@ -2,7 +2,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { parseCliArgs, resolveResumeTarget } from '../src/args.ts'
+import { missingValueError, parseCliArgs, resolveResumeTarget } from '../src/args.ts'
 
 /**
  * CLI 参数解析（spec/agent-complete.md G5/G6）：命令 + 选项 + 位置参数。
@@ -55,6 +55,46 @@ describe('parseCliArgs', () => {
     const a = parseCliArgs(['run', '--verbose', '问题'])
     expect(a.flags.has('verbose')).toBe(true)
     expect(a.positional).toEqual(['问题'])
+  })
+})
+
+describe('parseCliArgs：valueOptions 注入与缺值检测（spec/b1-cli.md flag 语义）', () => {
+  it('★ 未知 flag 不吞后续位置参数（子命令注入 valueOptions 后仍只有注册项吃值）', () => {
+    const a = parseCliArgs(['add', '--dry-run', 'dir', '--title', '名'], { valueOptions: ['title', 'before'] })
+    expect(a.options.get('title')).toBe('名')
+    expect(a.flags.has('dry-run')).toBe(true) // 未注册的 --x 是布尔
+    expect(a.positional).toEqual(['dir']) // 没被 --dry-run 吃掉
+  })
+
+  it('★ 带值选项缺值 → missingValues（调用方必须报错，不许静默当布尔）', () => {
+    const a = parseCliArgs(['run', '问', '--resume'])
+    expect(a.missingValues.has('resume')).toBe(true)
+    expect(a.options.has('resume')).toBe(false)
+    expect(a.positional).toEqual(['问']) // 缺值也不吞 prompt
+  })
+
+  it('缺省 valueOptions 保持现值（resume）；显式注入后覆盖（workspace 场景）', () => {
+    expect(parseCliArgs(['chat', '--resume', 's-1.jsonl']).options.get('resume')).toBe('s-1.jsonl')
+    const a = parseCliArgs(['move', 'ws-1', '--resume', 'x'], { valueOptions: ['before'] })
+    expect(a.flags.has('resume')).toBe(true) // 不再是带值选项
+    expect(a.positional).toEqual(['ws-1', 'x'])
+  })
+
+  it('注入的带值选项缺值 → 同样进 missingValues', () => {
+    const a = parseCliArgs(['move', 'ws-1', '--before'], { valueOptions: ['before'] })
+    expect(a.missingValues.has('before')).toBe(true)
+  })
+})
+
+describe('missingValueError（带值选项缺值的报错文案）', () => {
+  it('缺值 → 给出可读文案（指出怎么省略）', () => {
+    const parsed = parseCliArgs(['run', '问', '--resume'])
+    expect(missingValueError(parsed, 'resume')).toContain('--resume 缺值')
+  })
+
+  it('正常取到值 / 与该选项无关 → undefined', () => {
+    expect(missingValueError(parseCliArgs(['chat', '--resume', 's-1.jsonl']), 'resume')).toBeUndefined()
+    expect(missingValueError(parseCliArgs(['run', '问', '--stream']), 'resume')).toBeUndefined()
   })
 })
 

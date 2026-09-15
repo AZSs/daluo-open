@@ -98,6 +98,28 @@ describe('buildCodeGraph：确定性 + content-hash 增量', () => {
     expect(imports[1]!.resolved).toBeUndefined()
     expect(imports[1]!.confidence).toBe('ambiguous')
   })
+
+  it('★ 增量复用不污染 prev：自洽性降级只改新索引，prev 深比较不变（复用共享引用会被原地 mutate）', () => {
+    const parse = (path: string): ParsedFile => path === 'src/a.ts'
+      ? { symbols: [], imports: [{ spec: './b.ts', resolved: 'src/b.ts', kind: 'static', confidence: 'resolved' as const }] }
+      : { symbols: [], imports: [] }
+    const first = buildCodeGraph({
+      root: '/r',
+      files: [
+        { path: 'src/a.ts', content: 'export const a = 1\n' },
+        { path: 'src/b.ts', content: 'export const b = 1\n' },
+      ],
+      parse, now: 'T1',
+    })
+    const prevSnapshot = structuredClone(first.index)
+    // 第二遍：b.ts 消失 → a.ts 复用条目的 resolved 指向索引外 → 自洽性降级（原地 mutate）
+    const second = buildCodeGraph({
+      root: '/r', prev: first.index, parse, now: 'T2',
+      files: [{ path: 'src/a.ts', content: 'export const a = 1\n' }],
+    })
+    expect(second.index.files['src/a.ts']!.imports[0]!.confidence).toBe('ambiguous') // 降级确实发生了
+    expect(first.index).toEqual(prevSnapshot) // 但 prev 本身必须原封不动
+  })
 })
 
 describe('四查询（只读）', () => {

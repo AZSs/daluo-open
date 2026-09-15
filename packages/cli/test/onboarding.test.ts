@@ -147,6 +147,31 @@ describe('ensureCredentials（首次引导）', () => {
     })
     expect(r.onboarded).toBe(true)
   })
+
+  // ★ 读-合并-写（spec/onboarding.md 批次2）：`--trust` 先记的信任不能被引导保存抹掉——
+  // 否则同一目录下次又要重新弹信任确认（用户状态损坏）。
+  it('★ 引导保存凭证时保留既有 trustedDirs（--trust 先写入的不被抹掉）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const file = configFilePath(configHome)
+    await saveUserConfig(file, { trustedDirs: ['D:/proj/trusted'] })
+
+    const r = await ensureCredentials({
+      cwd,
+      processEnv: {},
+      isTTY: true,
+      configHome,
+      write: () => undefined,
+      ask: fakeAsk(['https://x/v1', 'k', 'm']),
+    })
+    expect(r.onboarded).toBe(true)
+    expect(await loadUserConfig(file)).toEqual({
+      baseUrl: 'https://x/v1',
+      apiKey: 'k',
+      model: 'm',
+      trustedDirs: ['D:/proj/trusted'],
+    })
+  })
 })
 
 describe('runConfigCommand（显式重配）', () => {
@@ -202,5 +227,25 @@ describe('runConfigCommand（显式重配）', () => {
       ask: fakeAsk(['https://n/v1', 'kn', 'mn', '']),
     })
     expect('contextWindowTokens' in (await loadUserConfig(configFilePath(fresh)))).toBe(false)
+  })
+
+  // ★ 同 ensureCredentials：重配只动凭证字段，不抹既有 trustedDirs（读-合并-写，spec/onboarding.md 批次2）
+  it('★ 重配保存时保留既有 trustedDirs', async () => {
+    const configHome = await tempDir()
+    const file = configFilePath(configHome)
+    await saveUserConfig(file, { trustedDirs: ['D:/proj/trusted'] })
+
+    await runConfigCommand({
+      processEnv: {},
+      configHome,
+      write: () => undefined,
+      ask: fakeAsk(['https://new/v1', 'k-new', 'm-new', '']),
+    })
+    expect(await loadUserConfig(file)).toEqual({
+      baseUrl: 'https://new/v1',
+      apiKey: 'k-new',
+      model: 'm-new',
+      trustedDirs: ['D:/proj/trusted'],
+    })
   })
 })

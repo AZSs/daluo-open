@@ -21,10 +21,13 @@
  *     摘录的那段（首行落在起始行、其余按序在内）。补它的原因：老检查只验「文件在、行号在界内」，
  *     抓不到「**正文对、位置错**」——真跑产出的第 1 章就有一条出处偏 3 行、四个检查全绿。
  *
- * **基准感知**：第 5/6 类对着**页面声明的基准 commit**（页脚「commit X」）判，不是对着工作树——
- * 页面承诺的是「基于 X 的解读」，代码后来移动不算页面说谎。取不到该版本（副本无 `.git`）时
- * 才退回工作树，且不一致降级为**提醒**（可能是版本漂移，不该拦下正在产出的人）。
- * 声明了却**在历史里找不到**的 hash 是错误（防止用假基准绕过检查）。
+ * **基准感知**：第 5/6 类对着**页面声明的基准 commit**（页脚「commit X」——取页面**最后一次**声明，
+ * 正文先提到的别的 commit 不劫持）判，不是对着工作树——页面承诺的是「基于 X 的解读」，代码后来
+ * 移动不算页面说谎。取不到该版本（副本无 `.git`）时才退回工作树，且不一致降级为**提醒**
+ * （可能是版本漂移，不该拦下正在产出的人）。**被引文件不在基准里**（基准之后新增）是错误——
+ * 否则「超出基准的引用」被静默洗成「引用真实」。声明了却**在历史里找不到**的 hash 也是错误
+ * （防止用假基准绕过检查）。摘录块的配对允许带属性（`<pre class>…<code class>`），但配不上
+ * （间隔超 400 字符）按错误处理，不静默跳过。
  *
  * 用法：
  *   node scripts/check-docs-site.ts [--root=docs] [--verbose]
@@ -208,6 +211,8 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
   // 本页基准版本（页脚声明）：引用/摘录的真实性对着它判。声明了却取不到 → 只能对工作树，降级提醒。
   pageCommit = undefined
   pageDriftPossible = false
+  currentRel = rel
+  missingAtBaseline.clear()
   const declared = declaredBaseline(html)
   if (declared) {
     if (!hasGit()) {
@@ -299,6 +304,10 @@ let sourceIndex: Map<string, string[]> | undefined
  */
 let pageCommit: string | undefined
 let pageDriftPossible = false
+/** 当前页（相对路径）——sourceLines 报「引用不在基准」时的错误归属。 */
+let currentRel = 'self-test'
+/** 本页已报过「引用不在基准」的文件（同一文件多处引用只报一次）。 */
+const missingAtBaseline = new Set<string>()
 
 function hasGit(): boolean {
   try {
@@ -332,13 +341,30 @@ function sourceLines(rel: string): string[] {
   if (pageCommit) {
     const atCommit = readAtCommit(pageCommit, rel)
     if (atCommit) return atCommit
+    // 第三种情形（2026-09-15 补）：**文件不在声明的基准里**（基准之后新增的源文件）。
+    // 此前静默退回工作树——页面自称「基于 X」却引用 X 之后才有的文件，被洗成「引用真实」，
+    // 与本文件头的策略（只有副本无 .git 才退工作树）不符。报错（可行动：改页面基准或改出处），
+    // 行号核对仍按工作树进行（不因为基准缺失而连锁误报越界）。
+    if (!missingAtBaseline.has(rel)) {
+      missingAtBaseline.add(rel)
+      problems.push({
+        file: currentRel,
+        kind: '引用不在基准',
+        detail: `${rel} 不在页面声明的基准 commit ${pageCommit} 里（基准之后新增？）——页面自称基于该 commit，引用却超出其范围`,
+      })
+    }
   }
   return readFileSync(resolve(process.cwd(), rel), 'utf8').split('\n')
 }
 
-/** 页脚声明的基准 commit（形如 `commit 82cdc53`；中间可能夹 `<code>` 之类标签）。 */
+/**
+ * 页脚声明的基准 commit（形如 `commit 82cdc53`；中间可能夹 `<code>` 之类标签）。
+ * 取**最后一次**出现（2026-09-15 修）：页脚在页面末尾，正文先提到的别的 commit 不该劫持基准。
+ */
 function declaredBaseline(html: string): string | undefined {
-  return /\bcommit\s*(?:<[^>]*>\s*)*([0-9a-f]{7,40})\b/i.exec(html)?.[1]
+  let last: string | undefined
+  for (const m of html.matchAll(/\bcommit\s*(?:<[^>]*>\s*)*([0-9a-f]{7,40})\b/gi)) last = m[1]
+  return last
 }
 
 function sources(): Map<string, string[]> {
@@ -412,8 +438,12 @@ const isElision = (line: string): boolean =>
 function checkExcerptBodies(text: string, file: string): void {
   const byBase = sources()
   if (![...byBase.values()].some((v) => v.length)) return
-  const blocks = text.matchAll(/<span class="code-src">([^<]*)<\/span>[\s\S]{0,400}?<pre><code>([\s\S]*?)<\/code><\/pre>/g)
+  // 配对（2026-09-15 收口）：摘录块允许带属性（<pre class>…<code class>…——与转义检查同一口径），
+  // 间隔窗口 400 仍在（出处与摘录块之间通常只隔一句话）。
+  const blocks = text.matchAll(/<span class="code-src">([^<]*)<\/span>[\s\S]{0,400}?<pre[^>]*><code\b[^>]*>([\s\S]*?)<\/code><\/pre>/g)
+  const paired = new Set<number>()
   for (const m of blocks) {
+    paired.add(m.index)
     const cite = decodeEntities(m[1] ?? '').trim()
     const parsed = /^([A-Za-z0-9_./-]+\.ts):(\d+)(?:\s*-\s*(\d+))?(?:\s*[（(][^）)]*[）)])?$/.exec(cite)
     if (!parsed) continue // 非「路径:行」形态的出处（如符号名）本闸不管
@@ -457,6 +487,19 @@ function checkExcerptBodies(text: string, file: string): void {
       report(`${cite} —— ${missing.length} 行在出处区间内找不到，例：${JSON.stringify(missing[0]!.slice(0, 60))}`)
     }
   }
+  // 配对审计（2026-09-15 收口）：能解析「路径:行」的出处必须配上紧邻的摘录块。
+  // 此前配不上（如间隔超 400 字符）是**静默跳过**——整段摘录核对被绕过而闸面全绿。
+  // 会报错而不是跳过（可行动：把出处挪到摘录块旁，或把中间的长说明移走）。
+  for (const m of text.matchAll(/<span class="code-src">([^<]*)<\/span>/g)) {
+    if (paired.has(m.index)) continue
+    const cite = decodeEntities(m[1] ?? '').trim()
+    if (!/^[A-Za-z0-9_./-]+\.ts:\d+/.test(cite)) continue // 非「路径:行」形态（如符号名）本闸不管
+    problems.push({
+      file,
+      kind: '摘录块配不上',
+      detail: `${cite} —— 后续 400 字符内没有紧邻的 <pre><code> 摘录块（静默跳过即绕过核对）`,
+    })
+  }
 }
 
 /**
@@ -468,7 +511,9 @@ function checkExcerptBodies(text: string, file: string): void {
  * （这些区间里本就不该有标签；正文与代码块**都要查**——两处被吞字的效果一样）。
  */
 function checkCodeEscaping(html: string, file: string): void {
-  for (const m of html.matchAll(/<code>([\s\S]*?)<\/code>/g)) {
+  // 2026-09-15 修：`<code\b[^>]*>`——**带属性的形态（<code class="…">）同样要查**。
+  // 旧正则只匹配裸 `<code>`，属性形态整段漏检（绕过面）。
+  for (const m of html.matchAll(/<code\b[^>]*>([\s\S]*?)<\/code>/g)) {
     const inner = m[1] ?? ''
     const bad = /<[A-Za-z/!?]/.exec(inner)
     if (!bad) continue
@@ -550,7 +595,65 @@ function selfTest(): void {
     process.exit(2)
   }
   problems.length = mark
-  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义 必报')
+
+  // ---------- 闸缺口（2026-09-15 同批收口）：四条都要「会红」 ----------
+  // ① 带属性的 <code class="…"> 同样要查漏转义（旧正则只匹配裸 <code>，属性形态整段漏检）
+  checkCodeEscaping('<pre><code class="language-ts">const p: Promise<string> = f()</code></pre>', 'self-test')
+  if (!problems.slice(mark).some((p) => p.kind === 'code 内漏转义')) {
+    console.error('闸自测失败：带属性的 <code class> 里漏转义没被报出来（绕过面）')
+    process.exit(2)
+  }
+  problems.length = mark
+  checkCodeEscaping('<p>正文 <code class="hl">a &lt; b</code> 转义正确</p>', 'self-test')
+  if (problems.length !== mark) {
+    console.error('闸自测失败：转义正确且带属性的 <code> 被误报 ——', problems.slice(mark).map((p) => p.detail).join(' / '))
+    process.exit(2)
+  }
+
+  // ② 出处与摘录块的**配对**：间隔超窗（或摘录块带属性）不许静默跳过（跳过 = 核对被绕过）
+  if (sample) {
+    const excerpt = readFileSync(resolve(process.cwd(), sample), 'utf8').split('\n').slice(4, 8).join('\n')
+    const blockCls = (cite: string) => `<span class="code-src">${cite}</span><pre><code class="ts">${excerpt}</code></pre>`
+    checkExcerptBodies(blockCls(`${sample}:5-8`), 'self-test')
+    if (problems.length !== mark) {
+      console.error('闸自测失败：带属性的 <pre><code class> 摘录被误报或漏配 ——', problems.slice(mark).map((p) => p.detail).join(' / '))
+      process.exit(2)
+    }
+    const far = `<span class="code-src">${sample}:5-8</span>${'<p>中间隔了很长的说明文字，远超配对窗口。</p>'.repeat(30)}<pre><code>${excerpt}</code></pre>`
+    checkExcerptBodies(far, 'self-test')
+    if (!problems.slice(mark).some((p) => p.kind === '摘录块配不上')) {
+      console.error('闸自测失败：出处与摘录块间隔超窗没被报出来（静默跳过即绕过核对）')
+      process.exit(2)
+    }
+    problems.length = mark
+  }
+
+  // ③ 基准 commit 取页面**最后一次**声明（页脚在末尾；正文先提到别的 commit 不该劫持基准）
+  if (declaredBaseline('正文提到 commit aaa1111，页脚写 commit bbb2222') !== 'bbb2222') {
+    console.error('闸自测失败：基准 commit 应取最后一次（页脚）声明，不能被正文先出现的 commit 劫持')
+    process.exit(2)
+  }
+  if (declaredBaseline('这段没有声明') !== undefined) {
+    console.error('闸自测失败：没有基准声明时应返回 undefined')
+    process.exit(2)
+  }
+
+  // ④ 不在基准里的文件必须报错（此前静默退工作树 → 「超出基准的引用」被洗成「引用真实」）
+  if (hasGit()) {
+    const root = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { encoding: 'utf8' }).split('\n')[0]?.trim()
+    if (root && readAtCommit(root, 'package.json') && readAtCommit(root, 'packages/core/src/agent/code-graph.ts') === null) {
+      const saved = pageCommit
+      pageCommit = root
+      checkSourceCitations('packages/core/src/agent/code-graph.ts:10', 'self-test')
+      pageCommit = saved
+      if (!problems.slice(mark).some((p) => p.kind === '引用不在基准')) {
+        console.error('闸自测失败：不在基准里的文件被静默按工作树核对（应报「引用不在基准」）')
+        process.exit(2)
+      }
+      problems.length = mark
+    }
+  }
+  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报')
 }
 
 // ---------------------------------------------------------------- main
