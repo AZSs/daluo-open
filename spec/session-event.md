@@ -127,6 +127,18 @@ const TodoUpdateSchema = BaseEventSchema.extend({
 - **全量替换语义**：每次 `todo/update` 整表覆盖 `state.todos`（fold 整表替换，非差分合并）；模型重写时保持 id 稳定。
 - 加成员不改 v1 事件——演进防线测试保证老 fixture 仍绿。
 
+## 澄清：`message/assistant` 在「工具调用轮」也可带 text 块（2026-09-15）
+
+契约**没变**（`content` 一直是 `ContentPart[]`，text 与 tool-call 块可共存）——变的是实现：
+此前带工具调用的那一轮**只记 tool-call 块**，模型同轮写的文本被丢弃。现在按原样记
+`[text（若有）, ...tool-call]`。
+
+- 为什么要修：文本是模型当时的判断（「我先查一下」），丢掉它 ①重放看不到推理轨迹；
+  ②对**验证者**是硬伤——`VERDICT:` 写在那轮就到不了 `verify_work`（完成门判 inconclusive）。
+- 回灌形状：`to-llm.ts` 一直映射为 `content: text || null` + `tool_calls`（既有形状，未改）；
+  「content 非空 + tool_calls」这一形状**已在真 hub 实测被接受**（`llm.smoke.test.ts` 新用例，HTTP 200）。
+- 顺序约定：text 块在 tool-call 块之前（渲染/回灌都按 `content` 顺序）。
+
 ## 演进加入：verify/verdict 事件（2026-09-15）
 
 独立验证者的**结构化结论**（`spec/a2-plan-goal.md` A2b-6）——按契约演进法则加入：

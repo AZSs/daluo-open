@@ -26,4 +26,36 @@ describe.skipIf(!hasKey)('LlmClient 真实冒烟', () => {
       expect(typeof result.reasoning).toBe('string')
     }
   }, 60_000)
+
+
+  /**
+   * 回归：`request-step` 现在会把「带工具调用那一轮」的文本也记进 `message/assistant`，
+   * 回灌时就是「content 非空 + tool_calls」的 assistant 轮。**此前这种形状从未发给过 provider**
+   * （文本一直没被记 → content 恒 null），所以「hub 接不接受」是未核实项——本用例就是去核实它。
+   */
+  it('★ hub 接受 content 非空 + tool_calls 的 assistant 轮（多轮工具回环）', async () => {
+    const config = loadLlmConfig(process.env)
+    const client = new LlmClient(config)
+    const tools = [{
+      type: 'function' as const,
+      function: {
+        name: 'get_time',
+        description: '取当前时间（测试用）',
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+    }]
+
+    const result = await client.complete([
+      { role: 'user', content: '用 get_time 查一下时间' },
+      {
+        role: 'assistant',
+        content: '我先调用工具查一下', // ★ 关键：非空 content 与 tool_calls 并存
+        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_time', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: '{"time":"2026-09-15T12:00:00Z"}' },
+    ], { tools })
+
+    // 接受即 200（client 会抛错否则）——形状合法，请求能走完
+    expect(typeof result.finishReason).toBe('string')
+  }, 60_000)
 })

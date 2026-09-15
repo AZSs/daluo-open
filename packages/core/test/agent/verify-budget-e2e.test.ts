@@ -76,8 +76,8 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { toolCalls: [call('c2', 'verify_work', { claim: 'a.ts 的改动已实现' })] },
       // 验证者（独立会话，同一个 mock）：第 1 轮调工具继续查——于是它在第 2 轮前撞上预算。
-      // （注意：带工具调用的那一轮里写的文本会被 request-step 丢弃，所以「截断前已打 VERDICT」
-      //  这条路径在 E2E 里到不了工具；它由 verify-tool.test.ts 的桩用例覆盖。）
+      // （「截断 + 同轮已写 VERDICT」这条路径现在 E2E 可覆盖了：request-step 已不再丢弃同轮文本，
+      //  见 assistant-text-with-toolcalls.test.ts 的第三例。）
       {
         content: '先读一眼再下结论',
         toolCalls: [call('r1', 'read_file', { path: '/p/src/a.ts' })],

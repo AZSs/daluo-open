@@ -285,9 +285,14 @@ if (log.state.planMode) {
       const seq = log.snapshot().length + 1
       const ts = new Date().toISOString()
       if (response.tool_calls && response.tool_calls.length > 0) {
-        // LLM 要求调工具 → append assistant（tool-call 块，input 解析成对象）→ 去 tool-dispatch
+        // LLM 要求调工具 → append assistant（**文本块 + tool-call 块**）→ 去 tool-dispatch
         // arguments 非 JSON = LLM 上游异常 → fail loud（不 append 坏 tool-call 污染会话真相）
-        const content = response.tool_calls.map((tc) => {
+        //
+        // 文本块为什么必须记（2026-09-15 修）：同一轮里模型常先写一句（「我先查一下」），
+        // 此前只记 tool-call 块 → ①重放看不到它当时的判断；②对**验证者**是真坑——它若把
+        // `VERDICT:` 写在还要继续调工具的那一轮，这句话到不了 verify_work（完成门判 inconclusive，
+        // 而模型以为自己已给结论）。下游本就准备好了：`to-llm.ts` 一直是 `content: text || null` + tool_calls。
+        const toolCallParts = response.tool_calls.map((tc) => {
           let input: unknown
           try {
             input = JSON.parse(tc.arguments)
@@ -296,6 +301,10 @@ if (log.state.planMode) {
           }
           return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.name, input }
         })
+        // 有文本才加块（空串/缺省不塞空 text 块——形状与从前一致）
+        const content = response.content
+          ? [{ type: 'text' as const, text: response.content }, ...toolCallParts]
+          : toolCallParts
         await log.append({
           sessionId,
           seq,
