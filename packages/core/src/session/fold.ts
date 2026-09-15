@@ -85,6 +85,12 @@ export interface FoldedSession {
   planMode: boolean
   /** 会话目标（goal/set 最新 upsert；compaction 不触碰）。 */
   goal?: Goal
+  /** 会话显示名（session/renamed 最新值；元数据，compaction 不触碰——同 goal/todos 既有约定）。 */
+  title?: string
+  /** 归档位（session/archived 最新值；缺省 false；compaction 不触碰）。 */
+  archived: boolean
+  /** fork 出生记录（session/forked 的 origin：源文件名 / 截断 seq / 源 sessionId）。 */
+  forkOrigin?: { file: string; seq: number; sessionId: string }
   /** 团队协作态（team/* 重放；compaction 不触碰）。 */
   team: FoldedTeam
 }
@@ -95,6 +101,7 @@ export function emptySession(): FoldedSession {
     toolCalls: new Map(),
     todos: [],
     planMode: false,
+    archived: false,
     team: { members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] },
   }
 }
@@ -212,6 +219,21 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 会话目标（spec/goal.md）：upsert 覆盖（唯一目标），fold 自有字段、不被 compaction 触碰。
       state.goal = { goalId: event.goalId, objective: event.objective, status: event.status, ...(event.criteria ? { criteria: event.criteria } : {}) }
       return state
+    case 'session/renamed':
+      // 显示名（spec/session-lifecycle.md）：最新值覆盖。元数据事件——不进 messages、
+      // fold 自有字段、不被 compaction 触碰（同 goal/todos 的既有处理）。
+      state.title = event.title
+      return state
+    case 'session/archived':
+      // 归档位（spec/session-lifecycle.md）：同一状态位的翻转（单类型带布尔，对齐 goal/set 的
+      // upsert 先例）。归档不移动不改动文件——投影只反映位，缺省 false。
+      state.archived = event.archived
+      return state
+    case 'session/forked':
+      // fork 出生记录（spec/session-lifecycle.md 决策 2）：只投影 forkOrigin 供审计/呈现，
+      // 不进 messages（它是元数据不是消息）。
+      state.forkOrigin = { file: event.origin.file, seq: event.origin.seq, sessionId: event.origin.sessionId }
+      return state
     case 'workflow/start':
     case 'workflow/end':
       // workflow 编排（spec/workflow.md）：只记日志可审计、不投影主 messages（对齐 subagent）。
@@ -313,7 +335,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     }
     case 'team/task': {
       // 共享任务板（spec/agent-team.md）：**全量快照**覆盖同 id。
-      // 校验（审计 A4）：revision 必须连续（首现 0，其后 +1）；blockedBy 不得成环。
+      // 校验（审计 A4）：revision 必须连续（首现 1，其后 +1）；blockedBy 不得成环。
       const priorTask = state.team.tasks.find((t) => t.id === event.task.id)
       // 首现必须是 1（对齐 dsh `projection.ts:265`）；其后连续 +1。
       const expected = priorTask ? priorTask.revision + 1 : 1

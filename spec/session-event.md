@@ -185,6 +185,39 @@ const GoalSetSchema = BaseEventSchema.extend({
 - plan/mode → `state.planMode`（跨回合只读护栏信号）；goal/set → `state.goal`（upsert 覆盖，单目标）。
 - 加成员不改既有事件——演进防线测试保证老 fixture 仍绿。
 
+## 演进加入：会话生命周期三事件（2026-09-15）
+
+会话生命周期 rename / fork / archive（`spec/session-lifecycle.md`，M1-3）——按契约演进法则加入：
+
+```ts
+const SessionRenamedSchema = BaseEventSchema.extend({
+  type: z.literal('session/renamed'),
+  title: z.string().min(1),            // 非空：空改名是用户错误，schema 层 fail loud
+})
+const SessionArchivedSchema = BaseEventSchema.extend({
+  type: z.literal('session/archived'),
+  archived: z.boolean(),               // 单类型带布尔（unarchive = 同一位翻转），对齐 goal/set upsert 先例
+})
+const SessionForkedSchema = BaseEventSchema.extend({
+  type: z.literal('session/forked'),
+  origin: z.object({                   // 出生记录：新会话「从哪来」可审计可重放
+    file: z.string(),                  // 源日志文件名（basename）
+    seq: z.number().int().positive(),  // fork 截断点：新会话继承了源 [1..seq] 前缀
+    sessionId: z.string(),             // 源会话 id（sessionId 是身份不是内容，前缀已重写为新 id）
+  }),
+})
+```
+
+- **为什么是会话自身日志的事件**（而非全局注册表）：会话元数据属于会话本身，塞进注册表等于
+  多一份「可被外部编辑的第二真相」（workspace 需要第三种日志是因为它跨项目共享，会话不是）。
+- 三者都是**元数据事件**：fold 只投影状态字段（`state.title` / `state.archived` / `state.forkOrigin`，
+  最新值胜出），**不进 messages**、**compaction 不触碰**——同 planMode/goal 的既有处理。
+- 归档**不移动、不改动文件**：「显式取回」= 再 append 一条 `archived: false`（文件从未被锁，
+  `--resume` 续跑照常）。
+- `session/forked` 的 seq 走**新会话自己的链**（= 源截断 seq + 1）——前缀逐事件重写 sessionId
+  （`EventLog.append` 校验「sessionId 与首个事件一致」，且两份活跃日志不能共享身份），其余逐字不动。
+- 加成员不改既有事件——演进防线测试保证老 fixture 仍绿（union 变宽，既有成员不变）。
+
 ## 演进加入：compaction/summary 事件
 
 compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集原成员）。`spec/compaction.md` 定义：

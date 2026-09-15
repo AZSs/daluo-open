@@ -399,6 +399,43 @@ export const TeamTaskResultEventSchema = BaseEventSchema.extend({
   result: TeamTaskResultSchema,
 })
 
+/**
+ * session/renamed（演进加入，spec/session-lifecycle.md）：会话显示名。
+ * 元数据事件（同 planMode/goal 同类处理）：fold 投影 `state.title`（最新值）、不进 messages、
+ * compaction 不触碰。title 非空——「改名为空」是用户错误，schema 层就 fail loud。
+ */
+export const SessionRenamedSchema = BaseEventSchema.extend({
+  type: z.literal('session/renamed'),
+  title: z.string().min(1),
+})
+
+/**
+ * session/archived（演进加入，spec/session-lifecycle.md）：归档位。
+ * **单类型带布尔**（而非 archived/unarchived 两个 type）：unarchive 是同一状态位的翻转，
+ * 对齐 `goal/set` 的 upsert 先例。归档不移动不改动文件——「显式取回」= 再 append 一条 false。
+ */
+export const SessionArchivedSchema = BaseEventSchema.extend({
+  type: z.literal('session/archived'),
+  archived: z.boolean(),
+})
+
+/**
+ * session/forked（演进加入，spec/session-lifecycle.md）：fork 的出生记录。
+ * `origin` 指向源会话前缀（文件名 / 截断 seq / 源 sessionId）——新会话「从哪来」可审计可重放；
+ * 其 seq 走**新会话自己的 seq 链**（= 源 seq + 1）。
+ */
+export const SessionForkedSchema = BaseEventSchema.extend({
+  type: z.literal('session/forked'),
+  origin: z.object({
+    /** 源日志文件名（basename）。 */
+    file: z.string(),
+    /** fork 截断点：新会话继承了源 `[1..seq]` 前缀。 */
+    seq: z.number().int().positive(),
+    /** 源会话 id（sessionId 是身份不是内容，前缀已重写为新 id，源 id 只留在这）。 */
+    sessionId: z.string(),
+  }),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
   MessageUserSchema,
@@ -419,6 +456,9 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TeamMessageDeliveredSchema,
   TeamTaskUpdateSchema,
   TeamTaskResultEventSchema,
+  SessionRenamedSchema,
+  SessionArchivedSchema,
+  SessionForkedSchema,
 ])
 
 export type SessionEvent = z.infer<typeof SessionEvent>
@@ -447,6 +487,9 @@ export type TeamTask = z.infer<typeof TeamTaskSchema>
 export type TaskEvidence = z.infer<typeof TaskEvidenceSchema>
 export type TeamTaskResult = z.infer<typeof TeamTaskResultSchema>
 export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
+export type SessionRenamed = z.infer<typeof SessionRenamedSchema>
+export type SessionArchived = z.infer<typeof SessionArchivedSchema>
+export type SessionForked = z.infer<typeof SessionForkedSchema>
 
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {

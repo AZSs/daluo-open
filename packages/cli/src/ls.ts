@@ -19,6 +19,10 @@ export interface SessionMeta {
   lastActiveMs: number
   /** fold 态末条消息摘要（user 原句或 assistant 文本）。 */
   lastMessage?: string
+  /** 会话显示名（session/renamed 投影；有 title 优先显示——spec/session-lifecycle.md 决策 4）。 */
+  title?: string
+  /** 归档位（session/archived 投影；缺省 false——列表**缺省排除**归档会话）。 */
+  archived?: boolean
   /** 会话日志损坏（restore throw）——仍列出但标注。 */
   corrupt?: boolean
 }
@@ -30,8 +34,17 @@ export function summarize(message: SessionMessage | undefined): string | undefin
   return message.content.filter(isTextPart).map((p) => p.text).join('')
 }
 
-/** 列会话：遍历 sessionsDir 下 *.jsonl，restore 取 fold 态；按 lastActive desc。损坏单会话不中断。 */
-export async function listSessions(sessionsDir: string): Promise<SessionMeta[]> {
+/**
+ * 列会话：遍历 sessionsDir 下 *.jsonl，restore 取 fold 态；按 lastActive desc。损坏单会话不中断。
+ *
+ * 归档语义（spec/session-lifecycle.md 决策 4）：**缺省排除 `archived: true`** 的会话
+ * （旧会话不再永远混在列表里）；`includeArchived` 显式取回（`daluo ls --archived`）。
+ * 损坏会话拿不到投影 → 无从判断归档，维持现状列出（不因新增字段改变容错行为）。
+ */
+export async function listSessions(
+  sessionsDir: string,
+  opts: { includeArchived?: boolean } = {},
+): Promise<SessionMeta[]> {
   let files: string[]
   try {
     files = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
@@ -56,12 +69,17 @@ export async function listSessions(sessionsDir: string): Promise<SessionMeta[]> 
         events: log.snapshot().length,
         lastActiveMs,
         lastMessage: summarize(last),
+        title: log.state.title,
+        archived: log.state.archived,
       }
     } catch {
       return { file: name, events: 0, lastActiveMs, corrupt: true } // 损坏标注，不炸整表
     }
   }))
-  return metas.filter((m): m is SessionMeta => m !== undefined).sort((a, b) => b.lastActiveMs - a.lastActiveMs)
+  return metas
+    .filter((m): m is SessionMeta => m !== undefined)
+    .filter((m) => opts.includeArchived === true || !m.archived) // 缺省排除归档（决策 4）
+    .sort((a, b) => b.lastActiveMs - a.lastActiveMs)
 }
 
 /** 截断到 maxLen（字符串，中文按字）。 */
@@ -79,9 +97,11 @@ export async function printSessions(promise: Promise<SessionMeta[]>): Promise<vo
   for (const m of metas) {
     const when = new Date(m.lastActiveMs).toISOString().replace('T', ' ').slice(0, 16)
     const id = m.sessionId ?? '-'
+    // 有 title 优先显示 title（决策 4：列表的首要标识是人起的名字，文件名仍在前供 --resume 复制）
+    const title = m.title ? `「${truncate(m.title, 40)}」  ` : ''
     const summary = m.lastMessage ? `  「${truncate(m.lastMessage, 60)}」` : ''
     const corrupt = m.corrupt ? '  [corrupt]' : ''
-    process.stdout.write(`${m.file}  ${id}  ${m.events} 事件  ${when}${summary}${corrupt}\n`)
+    process.stdout.write(`${m.file}  ${title}${id}  ${m.events} 事件  ${when}${summary}${corrupt}\n`)
   }
   // 续跑指引（G5）：直接给出可复制的命令——`--resume` 可直接吃 basename（resolveResumeTarget 补前缀）
   const latest = metas.find((m) => !m.corrupt)

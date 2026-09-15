@@ -1,0 +1,83 @@
+# 会话生命周期（rename / fork / archive）
+
+> 状态：**accepted（实现与本文同批，2026-09-15）**。里程碑 M1-3（`TODO.md`「对齐 dsh Web 端」）——
+> dsh 侧证据：`packages/api/session-controller/src/index.ts:325`（`@Remote('rename')`）、`:335`（`fork`）。
+> M1-2（workspace）的 Out of Scope 第 2 条把本块明确推迟到这里。
+
+## Problem Statement
+
+会话只有「跑出来」和「列出来」（`daluo ls` / `GET /sessions`），没有生命周期操作：
+不能改名（列表里只有文件名与末条消息摘要）、不能归档（旧会话永远混在列表里）、
+不能从某条消息分叉（想试另一条路线只能整段重跑）。
+
+## Solution
+
+### 决策 1：真相位置——会话**自身日志**的事件，不另建注册表
+
+- workspace 需要第三种日志（`workspaces.jsonl`）是因为它**跨项目共享**；会话元数据属于会话本身，
+  塞进全局注册表等于多一份「可被外部编辑的第二真相」。
+- 三个新事件（契约演进，只加 union 成员——`spec/session-event.md` 演进法则）：
+
+| 事件 | 字段 | 投影 |
+|---|---|---|
+| `session/renamed` | `title`（非空） | `state.title`（最新值） |
+| `session/archived` | `archived: boolean` | `state.archived`（最新值；缺省 `false`） |
+| `session/forked` | `origin: { file, seq, sessionId }` | `state.forkOrigin` |
+
+- 三者都是**元数据事件**：不进 `messages`（fold 只改状态字段，与 planMode/goal 同类处理）；
+  **compaction 不触碰**（压缩折叠的是 messages 窗口，不碰这些状态位——同 goal/todos 的既有约定）。
+- `session/archived` 用单类型带布尔（而非 archived/unarchived 两个类型）：unarchive 是同一状态位的
+  翻转，对齐 `goal/set` 的 upsert 先例。归档**不移动、不改动文件本身**——「显式取回」=
+  再 append 一条 `archived: false`（或直接 `--resume` 续跑，文件从未被锁）。
+
+### 决策 2：fork = 复制前缀 + **重写 sessionId** + 追加出生记录
+
+- 新文件 `s-<ts>.jsonl`（同 CLI 约定）。复制源日志前缀 `[1..seq]`，**逐事件把 `sessionId` 重写为新会话 id**，
+  其余字段逐字不动；随后追加 `session/forked { origin: { file: 源文件名, seq, sessionId: 源 id } }`
+  （其 seq = 源 seq + 1，是新会话自己的 seq 链）。
+- **为什么必须重写 sessionId（而不是逐字复制）**：`EventLog.append` 校验「sessionId 与首个事件一致」
+  （防串 session）——前缀带旧 id、后续带新 id 会被拒；而保持旧 id 则两份**活跃**日志共享同一身份，
+  ls / 搜索索引 / 续跑的身份语义全部崩坏。`sessionId` 是身份不是内容。
+- `--at <seq>` 缺省 = 源末条（fork 整个会话）；越界（<1 或 >末条 seq）fail loud。
+- **落盘原子性与性能**：前缀**单次写入 + 单次 fsync**（走存储层批量 append；不逐条 append——
+  那是每事件一次 fsync，3000 事件会话的 fork 会慢到不可用）。中断的后果是「一个没有 forked 事件的
+  半截合法会话」（前缀重写后自洽、可 restore 可续跑），符合 append-only 纪律，不做回滚。
+- **判据的精确口径**（TODO 原判据「逐事件一致」在本决策下的等价形式）：
+  ① fork 会话 `snapshot()[0..seq-1]` 与源会话同区间**除 `sessionId` 字段外逐字段一致**；
+  ② 两边 fold 态 `messages` 在该前缀上**等价**（用户视角重放等价）；
+  ③ `session/forked` 事件在位且带源文件名/源 seq/源 sessionId；
+  ④ fork 之后向新会话 append 正常（不因 sessionId 被拒）。
+
+### 决策 3：操作入口是 core 助手 + CLI 子命令，HTTP 端点推迟
+
+- core（单一校验来源）：`packages/core/src/session/lifecycle.ts`——
+  `renameSession(log, title)`（title 空/缺 → throw，不静默）、`setArchived(log, archived)`、
+  `forkSession({ sourceFile, atSeq?, newFile, now? })` → 新 `EventLog`。
+- CLI：`daluo session <sub>`（`packages/cli/src/session.ts`，对齐 `daluo workspace` 的形态）：
+  `rename <file> <title>` / `fork <file> [--at <seq>]` / `archive <file>` / `unarchive <file>`。
+  寻址 = 日志文件 basename（与 `--resume` 同语义，复用 `resolveResumeTarget` 补前缀）。
+  用户错（缺参/空 title/seq 越界/文件不存在）→ 一行可读错误 + exit 2。
+- HTTP 端点**不在本块**：与 M1-4 的分页/API 面一起做（单做只能得到半截 API——M1-2 同款结论）。
+
+### 决策 4：ls 的归档语义——缺省排除、显式取回
+
+- `listSessions` 返回值加 `title?` / `archived`；**缺省排除 `archived: true`** 的会话，
+  `daluo ls --archived` 显式包含（取回视图）。显示上：有 title 优先显示 title。
+- 损坏会话（restore throw）拿不到投影——维持现状标注 `[corrupt]`，不因新增字段改变容错行为。
+
+## Testing Decisions
+
+- schema：三个新事件的合法 fixture `parse` 通过；坏样本（空 `title`、`archived` 非布尔）fail loud；
+  **演进防线**（历史最小集 fixture）仍全绿。
+- fold：三个事件各自投影正确；不进 `messages`；compaction 后 `title`/`archived` 仍在。
+- fork（决策 2 的四条判据各一用例）：前缀等价（除 sessionId）、messages 等价、出生记录在位、后续 append 不拒。
+- CLI E2E（真文件）：rename → restore 重放 title 在；archive 后 `ls` 不见、`ls --archived` 见、
+  `unarchive` 后又见；fork 输出新文件名且 `--resume` 可续。
+- 空值纪律（对齐 workspace spec 自审 1e）：`session rename <file> ''` → exit 2，不静默。
+
+## Out of Scope
+
+- HTTP 端点（`POST /session.rename` 之类）——与 M1-4 的分页 API 同批。
+- 会话在 workspace 间移动（dsh 归 workspace-controller 管）。
+- 「从某条消息 fork」的 UI 选择器——`--at` 已是宿主语义，UI 是呈现层。
+- 输入队列与 mid-turn steer（M2-11）。

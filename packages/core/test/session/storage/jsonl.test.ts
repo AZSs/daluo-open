@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { appendEvent, loadEvents, serializeEvent } from '../../../src/session/storage/jsonl.ts'
+import { appendEvent, appendEvents, loadEvents, serializeEvent } from '../../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../../src/session/fold.ts'
 import type { SessionEvent } from '../../../src/session/event/schema.ts'
 
@@ -251,5 +251,77 @@ describe('loadEvents 校验 seq 单调唯一（审计 B10）', () => {
     await appendEvent(file, { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
     await appendEvent(file, { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'hi' })
     expect(await loadEvents(file)).toHaveLength(2)
+  })
+})
+
+/** 批量 append 原语（spec/session-lifecycle.md 决策 2：fork 前缀单次写入 + 单次 fsync）。 */
+describe('appendEvents（批量）', () => {
+  it('单次写入 + 单次 fsync（逐条 append 是每事件一次 fsync，3000 事件会话 fork 慢到不可用）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'fork.jsonl')
+    const events: SessionEvent[] = Array.from({ length: 5 }, (_, i): SessionEvent =>
+      i === 0
+        ? { sessionId: 's-new', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' }
+        : { sessionId: 's-new', seq: i + 1, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `m${i}` })
+    // node 不直接导出 FileHandle 类：从实例偷原型（spy 挂在原型上能数到所有句柄的调用）
+    const probe = await open(join(dir, 'probe'), 'a+')
+    const proto = Object.getPrototypeOf(probe) as {
+      sync: () => Promise<void>
+      write: (data: string | Uint8Array) => Promise<unknown>
+    }
+    await probe.close()
+    const syncSpy = vi.spyOn(proto, 'sync')
+    const writeSpy = vi.spyOn(proto, 'write')
+    let syncCalls = 0
+    let writeCalls = 0
+    try {
+      await appendEvents(file, events)
+      // 计数须在 mockRestore 前取（restore 会清零 mock 状态）
+      syncCalls = syncSpy.mock.calls.length
+      writeCalls = writeSpy.mock.calls.length
+    } finally {
+      syncSpy.mockRestore()
+      writeSpy.mockRestore()
+    }
+    expect(syncCalls).toBe(1) // 整批一次 fsync
+    expect(writeCalls).toBe(1) // 版本头 + 5 条事件合成一次 write
+    await expect(loadEvents(file)).resolves.toEqual(events)
+  })
+
+  it('空文件自动带版本头（与单条 append 同纪律）', async () => {
+    const file = join(await tempDir(), 'fork.jsonl')
+    await appendEvents(file, [createdEvent])
+    const text = await readFile(file, 'utf8')
+    expect(text.startsWith('{"$daluoFormat":1}\n')).toBe(true)
+  })
+
+  it('torn tail 之后批量写：先补换行把残行隔开（新事件自成一整行，不被残行拼坏）', async () => {
+    const file = join(await tempDir(), 'torn.jsonl')
+    // 末行写一半（无结尾换行）
+    await writeFile(file, '{"$daluoFormat":1}\n' + JSON.stringify(createdEvent) + '\n{"sessionId":', 'utf8')
+    const next: SessionEvent = {
+      sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'fork 之后',
+    }
+    await appendEvents(file, [next])
+    // 纪律与单条 append 相同：残行与新事件之间有换行隔开（残行随后成中间行、load 会 fail loud，
+    // 那是既有的「先 restore 修复再续写」流程管的事）——这里只钉住「新事件没被写坏」
+    const text = await readFile(file, 'utf8')
+    expect(text.endsWith('\n' + JSON.stringify(next) + '\n')).toBe(true)
+  })
+
+  it('expected 身份不符 → fail loud（与单条 append 同防线）', async () => {
+    const file = join(await tempDir(), 'id.jsonl')
+    await appendEvents(file, [createdEvent])
+    const stale = { dev: 1, ino: 1, size: 1 } // 伪造的过期身份
+    const next: SessionEvent = {
+      sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'x',
+    }
+    await expect(appendEvents(file, [next], stale)).rejects.toThrow(/已被外部改动/)
+  })
+
+  it('空批是 no-op（返回当前身份，不写头不 fsync）', async () => {
+    const file = join(await tempDir(), 'noop.jsonl')
+    await expect(appendEvents(file, [])).resolves.toBeUndefined()
+    await expect(loadEvents(file)).resolves.toEqual([])
   })
 })

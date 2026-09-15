@@ -378,6 +378,46 @@ describe('SessionEvent.workflow（演进加入）', () => {
   })
 })
 
+/** 演进加入：会话生命周期三事件（spec/session-lifecycle.md——rename / archive / fork 出生记录）。 */
+describe('SessionEvent 生命周期事件（演进加入）', () => {
+  const base = { sessionId: 's1', seq: 21, ts: '2026-09-07T00:00:00.000Z' }
+
+  it('session/renamed 合法 parse（非空 title）', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'session/renamed', title: '修登录 bug' }).success).toBe(true)
+  })
+
+  it('session/renamed 空 title → fail loud（rename 不许静默）', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'session/renamed', title: '' }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'session/renamed' }).success).toBe(false)
+  })
+
+  it('session/archived 合法 parse（布尔，单类型管两个方向）', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'session/archived', archived: true }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...base, type: 'session/archived', archived: false }).success).toBe(true)
+  })
+
+  it('session/archived 非布尔 → fail loud', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'session/archived', archived: 'yes' }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'session/archived', archived: 1 }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'session/archived' }).success).toBe(false)
+  })
+
+  it('session/forked 合法 parse（origin 带源文件名 / 源 seq / 源 sessionId）', () => {
+    expect(SessionEvent.safeParse({
+      ...base, type: 'session/forked',
+      origin: { file: 's-1000.jsonl', seq: 5, sessionId: 's-old' },
+    }).success).toBe(true)
+  })
+
+  it('session/forked origin 缺字段 / seq 非正 → fail loud', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'session/forked', origin: { seq: 5, sessionId: 's-old' } }).success).toBe(false)
+    expect(SessionEvent.safeParse({
+      ...base, type: 'session/forked', origin: { file: 'a.jsonl', seq: 0, sessionId: 's-old' },
+    }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'session/forked' }).success).toBe(false)
+  })
+})
+
 describe('SessionEvent.verify/verdict（A2b-6：独立验证结论结构化）', () => {
   const base = { sessionId: 's1', seq: 20, ts: '2026-09-07T00:00:00.000Z', type: 'verify/verdict' as const }
   const minimal = { ...base, verifierId: 'verify-1', claim: 'a.ts 已改', verdict: 'verified' as const, artifacts: ['src/a.ts'], logFile: '/tmp/v.jsonl' }

@@ -318,3 +318,60 @@ describe('foldSession workflow（spec/workflow.md 演进）', () => {
     expect(withWorkflow.messages).toEqual(base.messages)
   })
 })
+
+describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）', () => {
+  const ev = (type: string, extra: Record<string, unknown>): SessionEvent =>
+    ({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type, ...extra }) as SessionEvent
+
+  it('session/renamed 投影 state.title（最新值胜出）；session/archived 投影 state.archived（同位翻转）', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('session/renamed', { title: '修登录' }),
+      ev('session/renamed', { title: '修登录（二周目）' }),
+      ev('session/archived', { archived: true }),
+      ev('session/archived', { archived: false }),
+    ])
+    expect(s.title).toBe('修登录（二周目）')
+    expect(s.archived).toBe(false) // 最新值（unarchive = 同一状态位翻转）
+  })
+
+  it('session/forked 投影 state.forkOrigin（源文件名 / 截断 seq / 源 sessionId）', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('session/forked', { origin: { file: 's-1000.jsonl', seq: 5, sessionId: 's-old' } }),
+    ])
+    expect(s.forkOrigin).toEqual({ file: 's-1000.jsonl', seq: 5, sessionId: 's-old' })
+  })
+
+  it('三个事件都是元数据：不进 messages（投影前后 messages 深比较相等）', () => {
+    const facts = [ev('session/created', {}), ev('message/user', { content: 'hi' })]
+    const withLifecycle = foldSession([
+      ...facts,
+      ev('session/renamed', { title: 't' }),
+      ev('session/archived', { archived: true }),
+      ev('session/forked', { origin: { file: 'a.jsonl', seq: 1, sessionId: 's-old' } }),
+    ])
+    expect(withLifecycle.messages).toEqual(foldSession(facts).messages)
+  })
+
+  it('compaction 后 title/archived 仍在（fold 自有字段不被触碰，对齐 goal/todos）', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('message/user', { content: 'hi' }),
+      ev('message/assistant', { content: [{ type: 'text', text: 'ok' }] }),
+      ev('session/renamed', { title: '重要会话' }),
+      ev('session/archived', { archived: true }),
+      ev('compaction/summary', { summary: '折叠', keepMessages: 1, shadowedToolCallIds: [] }),
+    ])
+    expect(s.title).toBe('重要会话')
+    expect(s.archived).toBe(true)
+    expect(s.messages.length).toBeLessThan(3) // 确实折叠了
+  })
+
+  it('空态：title/forkOrigin undefined、archived false', () => {
+    const s = foldSession([])
+    expect(s.title).toBeUndefined()
+    expect(s.forkOrigin).toBeUndefined()
+    expect(s.archived).toBe(false)
+  })
+})
