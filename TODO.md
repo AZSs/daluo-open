@@ -57,6 +57,20 @@
     取不到该版本才退工作树且降级提醒；声明了却在历史里找不到的 hash 是**错误**，防用假基准绕过）
   - `4bfd437` **`<code>` 内裸 `<` 必报**：它会让那段文字在页面上**直接消失**（真跑里 `Promise<string>` 中过）
   - 两次的变异记录（真实页面 + 自测样本）与退出码都写在 commit message 里
+- [x] **验证者 `verify_work` 的三处修（A2b-6，2026-09-15）** —— 由上面那次真跑的取证驱动
+  - **有界**：`DEFAULT_VERIFY_BUDGET = { maxTurns: 60, maxDurationMs: 10 分钟 }`（它是**阻塞式**调用，
+    上限=父级要等的墙钟）；`DALUO_VERIFY_MAX_TURNS` / `DALUO_VERIFY_MAX_MINUTES` 可放宽（非法值 fail loud）；
+    **截断不算通过**（降级 inconclusive 并写明原因 + 旋钮名）
+  - **可见**：轮数/token 账进结果文本与 `verify/verdict` 事件；`RunOutput` 补 `turns`/`usage`（只算本次 run）；
+    子代理与验证者的工具进度**转发**到主会话（对齐 peer，此前 30 分钟黑屏）
+  - **结构化**：新增 `verify/verdict` 事件（`spec/session-event.md`），完成门**改读字段**不再子串匹配；
+    **行为收紧**：工具结果里写 `独立验证结果：verified` 不再算数（此前可伪造）
+  - **去重/复用**：键 = 主张 + 主体内容指纹（主体 = 显式 artifacts ∪ 会话中最后改动的非文档文件，
+    与完成门同一判据）；只缓存 verified；拿不到指纹只去重不复用
+  - 变异记录 5 条（闸子串 / 截断降级 / verifyBudget 接线 / 去重 / 进度转发）都在 `spec/a2-plan-goal.md` A2b-6，
+    每条含退出码；真跑判据（**尚未取到**）：一次真跑里截断的验证必须不被当通过；同主体同主张不得触发两次真验证
+- [ ] **待定**：`request-step` 在「带工具调用的一轮」丢弃 assistant 文本（`VERDICT:` 若写在那轮就到不了工具）
+  —— 改它会动 `message/assistant` 的既有形态（多处测试断言 + provider 兼容未知），先记不动
 - [ ] **发布**（阻塞在用户决定，2026-09-15「先不急」）：私有仓库 + 免费 plan 不支持 Pages；
   三条路线（转公开 / 付费 plan / 外部托管）已记在 `pages.yml`。**注意：git 历史里仍有密钥片段**
 - 观察（供后续调参）：总览那一次运行 **15 分钟 / 99 条助手消息 / 198 个工具结果 / prompt 300 万 token（命中缓存 211 万）/ 47 次 compaction** ——长任务上压缩被反复触发，值得查上下文预算与压缩阈值是否偏紧。（已按 `spec/compaction.md` 演进节改为「窗口由客户声明」并收敛，本次编排 run 压缩 0 次）
