@@ -39,8 +39,8 @@
   - 返工任务书：`prompt-v2-overview.md`（总览重做：四个机制深写 + 10–14 条决策卡 + 6–10 条坑 + ≥4 张机制图）；章节提示词已加 v2 前置
 - [ ] **章节页 01–05 —— 阻塞在凭据**：提示词已就位（`.scratch/daluo-self-review/prompt-ch01.md`、`prompt-chapters-02-05.md`，含「SVG 注记宽度必须小于所在空档」这条从缺陷里得出的硬要求）
   - **凭据阻塞已澄清（是我记账错，不是 provider 问题）**：2026-09-14 22:33 起恒 `401 invalid_api_key`，
-    真因是 key 的**末位抄错**——真实为 `…s2JORR`（在 `hicode-sandbox/apps/spec-server/.env.local` 里，
-    与本站同 hub），而我从会话记忆里用的是 `…s2JORJ`。用真实那把一测：`/models` 与 `/chat/completions` 均 200。
+    真因是 key 的**末位抄错**——真实 key 在 `hicode-sandbox/apps/spec-server/.env.local` 里
+    （与本站同 hub），而我从会话记忆里抄错了末位。用真实那把一测：`/models` 与 `/chat/completions` 均 200。
     **教训**：凭据必须从事实来源读，不能靠记忆重打；已加固定入口 `.scratch/daluo-self-review/run.sh`
     （从该 .env.local 读 `AGENT_BASE_URL`/`AGENT_API_KEY`，回显只打印前缀与末 4 位）。
   - 每章验收：`npm run check:site`（≥3 张 SVG、良构、链接存在、文字不重叠不越界）+ 抽查 3 条 `文件:行号` 回源码核对
