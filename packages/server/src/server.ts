@@ -22,7 +22,7 @@ import {
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import { HEARTBEAT_FRAME, HEARTBEAT_MS, followSession, resolveSessionFile } from './events.ts'
+import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 
 import {
@@ -354,6 +354,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // ②**消费者 cancel()**（`response.body.cancel()`）——后者是 seam 的唯一取消方式，
         // 自审实测过：cancel() 空实现时轮询+心跳会永久泄漏、进程挂住。
         const ac = new AbortController()
+        // 背压等待的唤醒者：`pull()`（消费者腾出空间）与 `cancel()`（取消）共用这一格
+        let wake: (() => void) | undefined
         const onReqAbort = (): void => ac.abort()
         request.signal.addEventListener('abort', onReqAbort, { once: true })
         const stream = new ReadableStream<Uint8Array>(
@@ -371,7 +373,26 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               const beat = setInterval(() => send(HEARTBEAT_FRAME), HEARTBEAT_MS)
               // **背压**：队列满（HWM=1）就返回 false → followSession 暂停（游标不前进，既不丢帧也不堆积）
               const canAccept = (): boolean => !closed && (controller.desiredSize ?? 1) > 0
-              void followSession(file, { since, onFrame: send, signal: ac.signal, canAccept })
+              // **唤醒源**：消费者读走 → `pull()` 被调 → 唤醒 followSession 的背压等待。
+              // 少了这一环，队列腾空就没有唤醒源，followSession 只能等下一次轮询 ⇒ 重放被限速到 ~8 帧/秒
+              // （自审实测：1000 事件 125 秒；`canAccept` 恒 true 时只要 2ms）。
+              // 窗口分析：`canAccept()` 返回 false 到 `demand()` 内重查 desiredSize 之间**没有 await**，
+              // 且重查已确认队列非满就立刻返回，故不存在「错过唤醒而永久挂住」的窗口。
+              const demand = (signal: AbortSignal): Promise<void> => new Promise((resolve) => {
+                // 已中止 / 已关闭 / 队列其实还有空间 → 立刻继续。
+                // 重查 `desiredSize` 关掉了竞态窗口：从 `canAccept()` 返回 false 到这里**没有 await**，
+                // 消费者回调插不进来；此后若消费者读走，`pull()` 会唤醒我们。
+                if (signal.aborted || closed || (controller.desiredSize ?? 1) > 0) { resolve(); return }
+                wake = resolve
+              })
+              void followSession(file, {
+                since,
+                onFrame: send,
+                signal: ac.signal,
+                canAccept,
+                nextDemand: demand,
+                onReset: () => send(RESET_FRAME),
+              })
                 .catch(() => undefined)
                 .finally(() => {
                   clearInterval(beat)
@@ -380,7 +401,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
                   try { controller.close() } catch { /* 已关 */ }
                 })
             },
+            pull() {
+              const w = wake
+              wake = undefined
+              w?.() // 消费者腾出空间 → 唤醒背压等待（队列满时这是唯一的唤醒源）
+            },
             cancel() {
+              wake = undefined
               ac.abort() // 消费者取消 → 与断连同一条路：停止轮询、清定时器
             },
           },
