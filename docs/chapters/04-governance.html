@@ -1,0 +1,1439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第四章 · 会话治理：预算、压缩、记忆、检索 — 大罗源码解读</title>
+<meta name="description" content="大罗（daluo）会话治理深潜：运行预算与工具结果预算两道闸各自的边界、上下文预算与 compaction 事件的活锁事故复盘、跨会话记忆的两个 scope、可丢弃派生索引的可删边界，含真实代码引用与踩坑清单。">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<nav class="site-nav" aria-label="站内导航">
+  <span class="brand">大罗 · 源码解读</span>
+  <a href="../index.html">← 总览</a>
+  <a href="#gates">三道闸</a>
+  <a href="#budget">运行预算</a>
+  <a href="#results">结果预算</a>
+  <a href="#context">压缩</a>
+  <a href="#memory">记忆</a>
+  <a href="#derived">派生索引</a>
+  <a href="#traps">坑</a>
+  <a href="#decisions">决策</a>
+</nav>
+
+<div class="layout">
+
+<aside class="toc">
+  <h2>本页目录</h2>
+  <ol>
+    <li><a href="#gates">§1 治理的三道闸：都留痕，都不改写日志</a></li>
+    <li><a href="#budget">§2 运行预算：轮次、token、时长</a></li>
+    <li><a href="#results">§3 工具结果预算：A 级与 B 级</a></li>
+    <li><a href="#context">§4 上下文预算与压缩事件</a></li>
+    <li><a href="#memory">§5 跨会话记忆：两个 scope 与 fold 读法</a></li>
+    <li><a href="#derived">§6 可丢弃派生索引：边界在哪</a></li>
+    <li><a href="#traps">§7 反直觉与易踩坑清单</a></li>
+    <li><a href="#decisions">§8 关键设计决策</a></li>
+    <li><a href="#chapters">§9 章节导航</a></li>
+  </ol>
+</aside>
+
+<main>
+
+  <h1>第四章 · 会话治理：预算、压缩、记忆、检索</h1>
+
+  <p class="lede">
+    前三章讲「事实怎么产生」；这一章讲<strong>事实多到装不下时怎么办</strong>。
+    治理在大罗里分成四类动作，各有完全不同的落点：<strong>预算</strong>（跑够就停，优雅停而非崩溃）、
+    <strong>结果预算</strong>（工具产物超限就移出上下文，但事实仍在）、<strong>压缩</strong>（把旧历史折叠成一条摘要事件）、
+    <strong>记忆与检索</strong>（跨会话/跨项目复用知识，而索引只是可丢弃的派生）。
+    四者的共同约束是同一句话：<strong>治理可以改变「模型看到什么」，但不能改变「什么是真相」</strong>。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，行号按写作时点的源码计，
+      每一条都回源码读过。自检闸 <code>scripts/check-docs-site.ts</code> 会逐条验「文件存在 + 行号在文件长度内」，
+      所以下面没有一条是编的；拿不准的地方本页写「未核实」。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
+      （<code>git cat-file</code> 直接报 <code>not a git repository</code>），故本页无法在本地核对这个 hash 存在。
+      凡涉及「本副本之外」的事实（该 commit、真跑时的 hub 行为），本页一律不当作已核实——
+      前者标未核实，后者引用 <code>spec/*.md</code> 里已记档的实测结论并注明来源。
+    </p>
+  </div>
+
+  <h2 id="gates">§1 治理的三道闸：都留痕，都不改写日志</h2>
+
+  <p>
+    治理代码分散在三个地方：<code>agent/budget.ts</code>（运行预算，一个 Step）、
+    <code>agent/tool-result-budget.ts</code>（工具结果预算，dispatch 管线里的纯函数）、
+    <code>session/context-budget.ts</code> + <code>session/compaction.ts</code>（上下文预算与压缩原语）。
+    它们形状天差地别，但归口一致：<strong>要么不碰真相、要么以事件的形式碰真相</strong>。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      压缩对会话状态的每一次改变，都对应日志里<strong>恰好一条</strong>更晚的 <code>compaction/summary</code> 事件，
+      且除此之外没有任何字段被就地改写——被折叠的旧行原样留在 JSONL 里。
+      可证伪的方式：压缩后 <code>log.snapshot().length</code> 恰好 +1，而 <code>foldSession(snapshot)</code> 仍深比较等于
+      <code>log.state</code>（<code>session/fold.ts:182-193</code> 是这条不变式在投影侧的全部实现）。
+    </p>
+  </div>
+
+  <p>
+    与之相对，<strong>进程内一次性运行态刻意不落事件</strong>：预算的 <code>turns</code>/<code>tokens</code> 计数、
+    防重复熔断的命中记录、溢出恢复的压缩次数，都是 per-run 的，进程死即灭、且能由日志重算。
+    这条划界写在 <code>spec/repeat-reminder.md</code>「契约影响」节：提醒是动态 context 块、
+    熔断记录是 <code>ctx.repeatStop</code>，<strong>无新 SessionEvent</strong>。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 860 430" role="img" aria-labelledby="fig-gates-t">
+      <title id="fig-gates-t">治理三道闸在工具循环里的位置：预算守门在链首、上下文预算在 request 发送前、结果预算在 tool-dispatch 落盘前</title>
+
+      <rect class="svg-box" x="24" y="40" width="190" height="76" rx="8"></rect>
+      <text class="svg-title" x="36" y="66">① budget-guard</text>
+      <text class="svg-sub svg-mono" x="36" y="86">budget.ts:122</text>
+      <text class="svg-sub" x="36" y="104">进循环先查</text>
+
+      <rect class="svg-box" x="272" y="40" width="230" height="76" rx="8"></rect>
+      <text class="svg-title" x="284" y="66">② request（发送前）</text>
+      <text class="svg-sub" x="284" y="86">超阈值先压缩</text>
+      <text class="svg-sub svg-mono" x="284" y="104">compaction.ts:54</text>
+
+      <rect class="svg-box" x="560" y="40" width="276" height="76" rx="8"></rect>
+      <text class="svg-title" x="572" y="66">③ tool-dispatch（落盘前）</text>
+      <text class="svg-sub" x="572" y="86">budgetTurn A+B</text>
+      <text class="svg-sub svg-mono" x="572" y="104">tool-dispatch.ts:314</text>
+
+      <rect class="svg-band" x="24" y="200" width="190" height="80" rx="8"></rect>
+      <text class="svg-title" x="36" y="228">超限 → 优雅停</text>
+      <text class="svg-sub" x="36" y="248">不发下一次 request</text>
+      <text class="svg-sub" x="36" y="266">stopReason 交回</text>
+
+      <rect class="svg-band" x="272" y="200" width="230" height="80" rx="8"></rect>
+      <text class="svg-title" x="284" y="228">压缩后重建再发</text>
+      <text class="svg-sub" x="284" y="248">append 一条事件</text>
+      <text class="svg-sub" x="284" y="266">旧行不删（append-only）</text>
+
+      <rect class="svg-band" x="560" y="200" width="276" height="80" rx="8"></rect>
+      <text class="svg-title" x="572" y="228">超限额 → 落盘 + stub</text>
+      <text class="svg-sub" x="572" y="248">A 级 50k / B 级 200k</text>
+      <text class="svg-sub" x="572" y="266">事件里存 stub（决策形态）</text>
+
+      <path class="arrow" d="M214 78 L272 78"></path>
+      <path class="arrow-head" d="M272 78 L262 73 L262 83 Z"></path>
+      <path class="arrow" d="M502 78 L560 78"></path>
+      <path class="arrow-head" d="M560 78 L550 73 L550 83 Z"></path>
+      <path class="arrow" d="M698 40 L698 20 L119 20 L119 40"></path>
+      <path class="arrow-head" d="M119 40 L114 30 L124 30 Z"></path>
+      <path class="arrow" d="M119 116 L119 200"></path>
+      <path class="arrow-head" d="M119 200 L114 190 L124 190 Z"></path>
+      <path class="arrow" d="M387 116 L387 200"></path>
+      <path class="arrow-head" d="M387 200 L382 190 L392 190 Z"></path>
+      <path class="arrow" d="M698 116 L698 200"></path>
+      <path class="arrow-head" d="M698 200 L693 190 L703 190 Z"></path>
+
+      <text class="svg-note" x="340" y="16" text-anchor="middle">游标回归</text>
+      <text class="svg-note" x="24" y="330">三道闸都不改写日志：压缩 append 事件、结果落 stub、预算停 run（真相只增不改）。</text>
+      <text class="svg-note" x="24" y="356">三道闸都装在链上、不是 loop 里的 if —— 超没超是 step 的 outcome（budget.ts:122-135）。</text>
+    </svg>
+    <figcaption>
+      一次工具循环穿过的三道治理闸。①②③ 是检查点，下面一行是各自「超了之后」的后果：
+      <strong>预算停的是 run，压缩改的是模型看到的 messages，结果预算移的是上下文里的体积</strong>——
+      三者都不动磁盘上的事件行。
+    </figcaption>
+  </figure>
+
+  <h2 id="budget">§2 运行预算：轮次、token、时长</h2>
+
+  <p>
+    运行预算解决的问题在 <code>spec/budget.md:7</code> 有原始记录：一个成员连续工作
+    <strong>24 分钟、213 次工具调用</strong>，期间 Lead 全程阻塞。已有的两道闸都够不着——
+    <code>scheduler.MAX_STEPS</code> 是防死循环的兜底（<code>session/scheduler/scheduler.ts:147</code>
+    定为 <code>5000</code>），语义是「坏了」而不是「够了」；<code>wait_agent</code> / 议会超时只放开「等」，拦不住继续烧调用。
+  </p>
+
+  <h3>2.1 三维度、都可选、缺省只给轮次</h3>
+
+  <p>
+    <code>RunBudget</code> 有三个可选维度（<code>agent/budget.ts:25-33</code>），判定顺序固定
+    <strong>turns → tokens → time</strong>，多条同时超时取先声明的那条——为的是确定性可复现：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/budget.ts:99-105</span>
+    <pre><code>export function budgetExceeded(state: BudgetState, now: number = Date.now()): BudgetStopReason | undefined {
+  const { maxTurns, maxTokens, maxDurationMs } = state.limits
+  if (maxTurns !== undefined &amp;&amp; state.turns >= maxTurns) return 'budget-turns'
+  if (maxTokens !== undefined &amp;&amp; state.tokens >= maxTokens) return 'budget-tokens'
+  if (maxDurationMs !== undefined &amp;&amp; now - state.startedAt >= maxDurationMs) return 'budget-time'
+  return undefined
+}</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      三个维度<strong>都没设</strong>时 <code>budgetExceeded</code> 恒返回 <code>undefined</code>；
+      任一维度设为 <code>n</code> 时，第 <code>n</code> 次 request <strong>不再发出</strong>（判据是
+      <code>turns &gt;= maxTurns</code>「达到即算超」，不是「超过才停」）。
+      证伪它只需两条已存在的用例：<code>packages/core/test/agent/budget.test.ts:40-42</code>
+      （<code>turns: 1</code> 不超、<code>turns: 2</code> 报 <code>budget-turns</code>）与 <code>:36-37</code>（无限额永不超）；
+      端到端那条在 <code>:154-168</code>：<code>maxTurns: 2</code> 时 LLM 只被调 2 次、<code>reply</code> 含终止说明。
+    </p>
+  </div>
+
+  <h3>2.2 它是一个 Step，不是一个 if</h3>
+
+  <p>
+    守门逻辑的全部实现只有十来行，关键是<strong>它挂在哪、以及不满足时走哪</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/budget.ts:126-133</span>
+    <pre><code>      const state = ctx.budgetState
+      if (!state) return { next: 'request' } // 无预算 → 直通（无条件装配，链保持静态）
+      const hit = budgetExceeded(state)
+      if (hit !== undefined) {
+        state.stop = hit
+        return { next: 'end', reason: hit }
+      }
+      return { next: 'request' }</code></pre>
+  </div>
+
+  <p>
+    它被无条件装配在步骤链<strong>链首</strong>，并且 <code>tool-dispatch</code> 的游标回归<strong>回到它</strong>而不是直接回
+    <code>request</code>（<code>agent/runner.ts:617-648</code> 的装配数组 + 起点
+    <code>BUDGET_GUARD_STEP_ID</code>）。所以「一轮里到底跑了几轮 LLM」这件事只在一个地方数：
+    request step 进入时 <code>turns += 1</code>（<code>agent/request-step.ts:53</code>），
+    拿到真实 <code>usage</code> 后累计 token（<code>agent/request-step.ts:255-258</code>）。
+  </p>
+
+  <h3>2.3 超限是优雅停：原因必须能回到调用方</h3>
+
+  <p>
+    <code>budgetExceeded</code> 的结果被写进 <code>state.stop</code>，runner 在收尾时把它映射成
+    可区分的 <code>stopReason</code>（<code>budget-turns</code> / <code>budget-tokens</code> / <code>budget-time</code>），
+    并把 <code>describeBudgetStop</code> 生成的说明<strong>写进返回文本</strong>
+    （<code>agent/budget.ts:108-119</code>，消费点在 <code>agent/runner.ts:733-741</code>）。
+    对齐的上游依据写在 <code>spec/budget.md:51</code>：三家（claudecode / sirius / codex）的共同语义是
+    「预算是优雅停 + 可解释终止原因，不是崩溃」。
+  </p>
+
+  <p>
+    <strong>失败模式（真实事故，非推演）</strong>：产品五个入口此前<strong>一个都不传 budget</strong>，
+    打转的模型于是只能撞 <code>scheduler.MAX_STEPS</code>，而那里是 <strong>throw</strong>——
+    调用方拿不到 <code>stopReason</code>、用户看不到原因，CLI/HTTP 直接崩或 500。
+    <code>spec/budget.md</code>「产品入口缺省」节记了复现输出：
+    <code>llmCalls=250 … thrown=Scheduler: 超过 1000 步仍未结束（疑似死循环）</code>。
+    回归用例锁在 <code>packages/core/test/agent/repeat-guard.test.ts:424-440</code>：
+    缺省预算下打转必须是 <code>budget-turns</code>，<strong>不得</strong>出现步数护栏异常。
+  </p>
+
+  <p>
+    修法是补产品缺省，而不是把兜底当业务闸：<code>DEFAULT_MAX_TURNS = 200</code>（<code>agent/budget.ts:51</code>）被
+    <code>DEFAULT_SUBAGENT_BUDGET</code>（<code>:57</code>）与 <code>DEFAULT_SESSION_BUDGET</code>（<code>:71</code>）共用，
+    仅主会话可被 <code>DALUO_SESSION_MAX_TURNS</code> 覆盖，且<strong>非法值 fail loud</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/budget.ts:80-88</span>
+    <pre><code>export function sessionBudgetFromEnv(env: Record&lt;string, string | undefined>): RunBudget {
+  const raw = env[SESSION_MAX_TURNS_ENV]
+  if (raw === undefined || raw === '') return { ...DEFAULT_SESSION_BUDGET }
+  const turns = Number(raw)
+  if (!Number.isInteger(turns) || turns &lt; 1) {
+    throw new Error(`${SESSION_MAX_TURNS_ENV} 非法：'${raw}' —— 须为正整数（最多几次 LLM 请求）`)
+  }
+  return { maxTurns: turns }
+}</code></pre>
+  </div>
+
+  <p>
+    这条 fail loud 有明确理由（<code>agent/budget.ts:78</code> 注释）：静默兜底会让「我明明设了 500」变成查不出的悬案；
+    用例在 <code>packages/core/test/agent/budget.test.ts:102-106</code>（<code>0</code> / <code>-3</code> / <code>abc</code> / <code>2.5</code> 全抛）。
+    装配侧：CLI 三入口经 <code>cli-shared.ts:221</code> 一处接上 <code>sessionBudgetFromEnv</code>——
+    这本身是防漂移措施，因为「各写一份 → 漏一处」在本仓真实发生过（<code>spec/budget.md</code> 决策 6 逐处列了五行证据）。
+  </p>
+
+  <h3>2.4 为什么不是另一种写法</h3>
+
+  <p>
+    <strong>为什么不做成 loop 里的 <code>if</code>：</strong>主循环的形态约定是「分支即 step」
+    （<code>spec/scheduler.md</code> 的声明式编排）。写成 <code>if</code> 有两个具体代价：
+    一是「超没超」不再是一个可单测的 outcome（现在可以是，用例就在
+    <code>packages/core/test/agent/budget.test.ts:61-80</code>）；
+    二是无预算时的行为会与「有预算」分叉成两条代码路径，而现在的写法是<strong>无条件装配 + 直通</strong>——
+    链在任何配置下都是同一条。
+  </p>
+
+  <p>
+    <strong>为什么不复用 <code>MAX_STEPS</code>：</strong>语义不同。步数护栏的判据是「疑似死循环」，
+    后果是抛错、run 崩；预算的判据是「业务够够了」，后果是优雅停并把原因交回。
+    两者量级也差得远：事故里 213 次工具调用离 <code>5000</code> 步很远，
+    而 <code>spec/budget.md:11</code> 明确写了<strong>它不能当业务上限用</strong>。
+    顺序上还有一条硬要求：业务闸必须先于背板开火（否则用户看到的是「Scheduler 异常」而不是「已达运行预算」）——
+    就是上面 <code>repeat-guard.test.ts:424</code> 那条用例在守的。
+  </p>
+
+  <h3>2.5 token 维度为什么一定要取真实 usage</h3>
+
+  <p>
+    <code>turns</code> 是本进程自计的，可靠；<code>tokens</code> 不是——任何字符级估算都会漂。
+    所以 token 预算只认真实回包：<code>agent/request-step.ts:255-258</code> 在
+    <code>response.usage</code> 存在时累加 <code>promptTokens + completionTokens</code>，
+    <code>spec/budget.md</code> 决策 4 把它写成「与 token 估算器同源，不额外发明估算」。
+    同一个 <code>usage</code> 还被喂给压缩阈值的估算器做自校准
+    （<code>agent/request-step.ts:259-262</code> → <code>session/token-estimator.ts:25</code> 的 <code>observe</code>），
+    这是本页下一节要讲的那条链的前半段。
+  </p>
+
+  <h2 id="results">§3 工具结果预算：A 级与 B 级</h2>
+
+  <p>
+    运行预算管「跑多少轮」，结果预算管<strong>一轮里的产物有多大能进上下文</strong>。
+    它的动因写在 <code>spec/result-budget.md:8-11</code>：预算原本散在各工具内部各自封顶
+    （bash <code>capOutput</code>），而 <code>tool/result.output</code> 在契约里是 <code>z.unknown()</code>，
+    超长结果会整段序列化进事件，再经 fold → to-llm 一次灌爆上下文。
+    改法是<strong>把预算收敛到 dispatch 统一管线</strong>，分两级。
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>两级结果预算的判据与后果（依据 <code>agent/tool-result-budget.ts</code>）</caption>
+      <thead>
+        <tr><th>级别</th><th>判据</th><th>超限后果</th><th>证据</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>A 级 · 单结果</strong></td>
+          <td>序列化长度 &gt; 生效限额（缺省 <code>50_000</code> 字符）</td>
+          <td>全文落盘到 <code>&lt;toolCallId&gt;.txt</code>，事件里的 <code>output</code> 换成有界 stub</td>
+          <td><code>tool-result-budget.ts:86-112</code></td>
+        </tr>
+        <tr>
+          <td><strong>B 级 · 每批聚合</strong></td>
+          <td>本轮<strong>仍驻留</strong>结果总长 &gt; <code>MAX_BATCH_RESULTS_CHARS</code>（<code>200_000</code>）</td>
+          <td>从最大者起逐个落盘，直到总长落回限额内</td>
+          <td><code>tool-result-budget.ts:116-148</code></td>
+        </tr>
+        <tr>
+          <td>工具内自限</td>
+          <td>各工具自身语义护栏（read 的 offset/limit、二进制预检等）</td>
+          <td>与上下文预算无关，保留</td>
+          <td><code>spec/result-budget.md</code> §2 表</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>3.1 A 级的判定顺序：先看 Infinity，再看长度</h3>
+
+  <p>
+    A 级的实现只有三行有效逻辑，但第一行最容易被忽略——<strong>限额可以是 <code>Infinity</code></strong>，
+    表示该工具<strong>永不</strong>走落盘路径：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-result-budget.ts:87-97</span>
+    <pre><code>  const limit = effectiveResultLimit(it.maxResultSizeChars)
+  if (limit === Number.POSITIVE_INFINITY) {
+    // Infinity（read）：dispatch 永不落盘/预算，由工具自身语义护栏限尺寸——rawLen null（不参与批聚合）
+    it.rawLen = null
+    return
+  }
+  const len = resultContentLength(it.output)
+  if (len &lt;= limit) {
+    it.rawLen = len // 仍驻留全量，可作批聚合压缩候选
+    return
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <code>tool/result</code> 事件里永远<strong>不会</strong>出现长度超过生效限额的「未落盘原文」：
+      要么 ≤ 限额、要么是被落盘替换后的 stub、要么是有界的内联省略。
+      因此「重放日志 → fold → to-llm」得到的消息与当时模型所见<strong>逐字节一致</strong>
+      （stub 由 full 与路径确定性导出）。证伪它只需一条用例：
+      <code>packages/core/test/agent/tool-result-budget.test.ts:94-99</code>——
+      无产物根时 <code>output</code> 必须含「输出过大」且<strong>不含</strong>
+      <code>Full output saved to</code>（即不得谎称有文件）。
+    </p>
+  </div>
+
+  <p>
+    测量口径也值得单独说：预算是按 <code>JSON.stringify</code> 后的长度算，不是按原始字符串长度。
+    理由是 to-llm 层对 <code>output</code> 一律 <code>jsonStringify</code>
+    （<code>agent/to-llm.ts:51-56</code>），string 带上引号、换行被转义后会比 raw 略长——
+    <strong>模型实际看见的就是这个长度</strong>，所以预算按它算：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-result-budget.ts:32-36</span>
+    <pre><code>export function resultContentLength(output: unknown): number {
+  if (output === undefined || output === null) return 0
+  const s = JSON.stringify(output)
+  return s === undefined ? String(output).length : s.length
+}</code></pre>
+  </div>
+
+  <p>
+    注意配套的 <code>resultPersistText</code>（<code>:38-43</code>）：string 原样落盘，
+    对象则走 <code>JSON.stringify(output, null, 2)</code>——对象产物落盘要<strong>pretty 多行</strong>，
+    否则一个大 JSON 会变成单行，read_file 的行切片续读就失效了（这是该函数注释里写的 D3）。
+  </p>
+
+  <h3>3.2 B 级为什么需要一个「仍驻留」标记</h3>
+
+  <p>
+    B 级不是「本轮所有结果加起来算」，而是<strong>只有还可能被压的那些</strong>才计入总和。
+    这个区分靠 <code>rawLen</code> 表达：已是 stub、已内联省略、或声明了 <code>Infinity</code> 的项，
+    <code>rawLen</code> 被置 <code>null</code>，不再参与聚合（<code>tool-result-budget.ts:12</code> 的注释把它写成单一来源的语义定义）。
+    于是循环条件很直白：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-result-budget.ts:117-127</span>
+    <pre><code>  if (!dir) return // 无产物根：仅 A 级各自主限（批聚合需落盘才能释放上下文——spec §7 诚实语义）
+  for (;;) {
+    const total = items.reduce((sum, it) => sum + (it.rawLen ?? 0), 0)
+    if (total &lt;= MAX_BATCH_RESULTS_CHARS) return
+    // 候选：仍驻留全量（rawLen>0）且未 stub；取最大者，tie 按原始序稳定
+    let bestIndex = -1
+    let bestLen = 0
+    for (let i = 0; i &lt; items.length; i++) {
+      const it = items[i]!
+      if (it.rawLen == null || it.rawLen &lt;= 0) continue
+      if (isPersistedStub(it.output)) continue</code></pre>
+
+  <p class="muted">
+    （下一行是「该次挑最大者」的比较 <code>:128-131</code>；<code>:133</code> 还有一条出口：当无可压缩候选时直接返回、接受超限——
+    典型情形是整批只剩 read 的 <code>Infinity</code> 大结果。）
+  </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：写失败时<strong>绝不能</strong>把全量原文留在上下文里假装没事。
+    实现里的兜底是「退内联省略 + 标为不可再压」（<code>tool-result-budget.ts:142-146</code>），
+    用例 <code>tool-result-budget.test.ts:169</code> 专门造了「产物根 mkdir 失败」这一路，
+    断言超限项被有界内联省略、<strong>无 stub、无全量泄漏</strong>。
+    同理 <code>budgetTurn</code> 在根不可建时整批退化 A-only（<code>tool-result-budget.ts:156-163</code>）。
+  </p>
+
+  <h3>3.3 结果文件是「可丢弃派生缓存」，不是真相</h3>
+
+  <p>
+    这是本节最容易被误读的一条：<strong>落盘的那份全文不是事实来源</strong>。
+    事实是事件里那个 stub（模型当时看到的就是它，可重放）；<code>.daluo/tool-results/</code> 下的文件只是
+    为了让模型还能 <code>read_file</code> 续读而留的一份拷贝，删掉它不丢任何可重放的信息——
+    <code>spec/result-budget.md</code>「三原则 reconcile」节把它明确写成「可丢弃派生缓存，不进 fold/snapshot/compaction/to-llm」。
+    所以此处的正确读法是：stub 是真相，文件是缓存。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 860 400" role="img" aria-labelledby="fig-results-t">
+      <title id="fig-results-t">结果预算的两级与两条真相边界：事件里存有界 stub，全文落盘为可丢弃缓存</title>
+
+      <rect class="svg-box" x="20" y="46" width="200" height="70" rx="8"></rect>
+      <text class="svg-title" x="32" y="72">工具产物 output</text>
+      <text class="svg-sub svg-mono" x="32" y="92">string / object</text>
+      <text class="svg-sub" x="32" y="108">长度未知</text>
+
+      <rect class="svg-box" x="288" y="46" width="220" height="70" rx="8"></rect>
+      <text class="svg-title" x="300" y="72">A 级：单结果比限额</text>
+      <text class="svg-sub svg-mono" x="300" y="92">resultContentLength</text>
+      <text class="svg-sub" x="300" y="108">限额缺省 50_000</text>
+
+      <rect class="svg-box" x="580" y="46" width="260" height="70" rx="8"></rect>
+      <text class="svg-title" x="592" y="72">B 级：整批和比限额</text>
+      <text class="svg-sub svg-mono" x="592" y="92">rawLen 之和</text>
+      <text class="svg-sub" x="592" y="108">限额 200_000</text>
+
+      <rect class="svg-truth" x="20" y="196" width="300" height="100" rx="8"></rect>
+      <text class="svg-title" x="32" y="222">事件里的 stub = 事实</text>
+      <text class="svg-sub" x="32" y="242">tool/result output 落预算后内容</text>
+      <text class="svg-sub" x="32" y="260">重放与模型所见一致</text>
+      <text class="svg-sub svg-mono" x="32" y="280">tool-dispatch.ts:326</text>
+
+      <rect class="svg-box" x="440" y="196" width="400" height="100" rx="8" stroke-dasharray="6 4"></rect>
+      <text class="svg-title" x="452" y="222">tool-results/&lt;toolCallId&gt;.txt = 缓存</text>
+      <text class="svg-sub" x="452" y="242">删掉不丢信息（不进 fold/snapshot）</text>
+      <text class="svg-sub" x="452" y="260">保留全文供 read_file 续读</text>
+      <text class="svg-sub svg-mono" x="452" y="280">buildPersistedStub（:55）</text>
+
+      <path class="arrow" d="M220 81 L288 81"></path>
+      <path class="arrow-head" d="M288 81 L278 76 L278 86 Z"></path>
+      <path class="arrow" d="M508 81 L580 81"></path>
+      <path class="arrow-head" d="M580 81 L570 76 L570 86 Z"></path>
+      <path class="arrow" d="M398 116 L398 196"></path>
+      <path class="arrow-head" d="M398 196 L393 186 L403 186 Z"></path>
+      <path class="arrow" d="M250 196 L170 116"></path>
+      <path class="arrow-head" d="M170 116 L180 122 L173 130 Z"></path>
+
+      <text class="svg-note" x="20" y="336">判据只有一条：删掉它会不会丢信息。stub 删了会话读不回来 ⇒ 真相；全文文件删了可重跑工具再得 ⇒ 派生。</text>
+      <text class="svg-note" x="20" y="362">无产物根时退「内联省略」：有界截断 + 尾注，绝不谎称有文件（tool-result-budget.ts:67）。</text>
+    </svg>
+    <figcaption>
+      左实线盒是真相（事件里的 stub），右虚线盒是可丢弃派生（落盘的全文）。
+      两级预算都只改「上下文里放什么」，不改「事实是什么」；
+      <code>Infinity</code> 那一档（read）刻意两个都不做，由工具自身的语义护栏限尺寸。
+    </figcaption>
+  </figure>
+
+  <h2 id="context">§4 上下文预算与压缩事件</h2>
+
+  <p>
+    这一节是本页最重的一节，因为它是全仓唯一一次有完整数据记录的<strong>活锁事故</strong>。
+    先讲机制，再复盘事故。
+  </p>
+
+  <h3>4.1 触发点：request step 发送前，不是事后补救</h3>
+
+  <p>
+    压缩不是定时任务，也不是「撞到 400 才救」。常态触发在 request step 组装完消息、
+    <strong>还没发出去</strong>的那一瞬间：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/request-step.ts:137-144</span>
+    <pre><code>        // slice(1) 排除固定 system 前缀——预算只 judge 会话历史，不被系统指引长度误触发
+        let histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
+        while (compacted &lt; 3 &amp;&amp; estTokens(histChars) > threshold) {
+          await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
+          compacted += 1
+          chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
+          histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
+        }</code></pre>
+  </div>
+
+  <p>
+    三处细节都是有意为之。其一，<strong><code>slice(1)</code> 排除 system 前缀</strong>：
+    system 里是每轮字节稳定的指引，拿它参与预算会让「指引变长」误触发压缩。
+    其二，循环上限 <strong>3</strong>：防连续压缩死循环（与溢出恢复那条路的熔断同值，
+    上游三家对齐见 <code>spec/compaction.md</code> 演进节）。
+    其三，每压一次都<strong>重建消息</strong>再重新估算，而不是按算出来的差值一次压到位。
+  </p>
+
+  <p>
+    阈值公式在另一处，只有四行：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/context-budget.ts:101-107</span>
+    <pre><code>export function contextThresholdTokens(budget: ContextBudget): number {
+  const window = budget.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS
+  const reserve = budget.reserveOutputTokens ?? 20_000
+  const buffer = budget.bufferTokens ?? 13_000
+  const effective = Math.max(window - reserve, 0)
+  return Math.max(effective - buffer, 0)
+}</code></pre>
+  </div>
+
+  <p>
+    换算式就是 <code>阈值 = 窗口 − 预留 − buffer</code>：预留 20k 给模型输出与摘要，buffer 13k 是安全边距。
+    注意它<strong>完全由窗口决定</strong>——这就是事故的根因所在。
+  </p>
+
+  <h3>4.2 压缩的产物本身是一条事件</h3>
+
+  <p>
+    <code>compactSession</code> 的整个实现只有一个副作用：append 一条 <code>compaction/summary</code>。
+    没有删行、没有截断文件、没有改内存里的 messages：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/compaction.ts:69-77</span>
+    <pre><code>  await log.append({
+    sessionId,
+    seq: log.snapshot().length + 1,
+    ts: new Date().toISOString(),
+    type: 'compaction/summary',
+    summary,
+    keepMessages: options.keepMessages,
+    shadowedToolCallIds: shadowedToolIds(log, options.keepMessages),
+  })</code></pre>
+  </div>
+
+  <p>
+    摘要本身还带一条「绝不成为新故障点」的兜底：外部注入的 LLM 摘要回调抛错时静默回落到确定性规则摘要
+    （<code>session/compaction.ts:58-67</code>），用例在
+    <code>packages/core/test/session/context-budget.test.ts:80</code>
+    （回调抛错 → 摘要等于压缩前 fold 态推出来的 <code>ruleSummary</code>）。
+    这条兜底的存在理由很直白：压缩是<strong>恢复动作</strong>，
+    如果摘要本身依赖一次可能失败的网络调用，那长会话就多了一个坏法。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      压缩后的「模型可见历史」由 <strong>fold 重放生成</strong>，不是被存下来的：
+      <code>messages = [摘要消息] + 最近 keepMessages 条</code>，同时把被遮蔽的 tool result 从
+      <code>toolCalls</code> 里删掉（<code>session/fold.ts:182-193</code>）。
+      摘要消息的 <code>text</code> 前缀是 <code>[前文摘要] </code>，它在日志里<strong>没有对应的事件</strong>——
+      真相只有 <code>compaction/summary</code> 事件本身。
+      可证伪的方式：从日志里删掉那条事件，重新 fold，摘要消息随之消失而旧行全部回来。
+      用例 <code>packages/core/test/session/compaction.test.ts:38</code>
+      （fold 折叠为 [摘要]+保留 N、shadowed toolCalls 清空）与 <code>:74</code>
+      （<code>foldToLlmMessages</code> 只喂摘要 + 保留轮）就锁这两件事。
+    </p>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 860 420" role="img" aria-labelledby="fig-compact-t">
+      <title id="fig-compact-t">压缩前后：日志只增一条事件，fold 重放出摘要消息与保留窗口，旧行仍原样留在磁盘</title>
+
+      <rect class="svg-box" x="20" y="40" width="380" height="280" rx="8"></rect>
+      <text class="svg-title" x="34" y="66">压缩前：JSONL 里全是原始事件行</text>
+      <text class="svg-sub svg-mono" x="34" y="92">session/created · message/user · message/assistant</text>
+      <text class="svg-sub svg-mono" x="34" y="114">tool/result · message/assistant · …</text>
+      <text class="svg-sub" x="34" y="140">fold 态 messages 长度随轮数线性增长</text>
+      <text class="svg-sub" x="34" y="166">request 发送前估算历史字符 → 超阈值</text>
+
+      <rect class="svg-band" x="34" y="196" width="352" height="100" rx="8"></rect>
+      <text class="svg-title" x="46" y="222">compactSession（compaction.ts:54）</text>
+      <text class="svg-sub" x="46" y="242">只做一件事：append 一条事件</text>
+      <text class="svg-sub svg-mono" x="46" y="262">summary · keepMessages · shadowedToolCallIds</text>
+      <text class="svg-sub" x="46" y="282">不删行、不截断文件、不改内存</text>
+
+      <rect class="svg-box" x="460" y="40" width="380" height="280" rx="8"></rect>
+      <text class="svg-title" x="474" y="66">压缩后：日志 = 旧行 + 1 条新事件</text>
+      <text class="svg-sub svg-mono" x="474" y="92">… 旧行原样保留（append-only）</text>
+      <text class="svg-sub svg-mono" x="474" y="114">compaction/summary（新，seq 最大）</text>
+      <text class="svg-sub" x="474" y="140">fold 重放得到：messages = [摘要] + 尾窗</text>
+      <text class="svg-sub" x="474" y="166">摘要消息是投影产物，事件里没有它</text>
+
+      <rect class="svg-box" x="474" y="196" width="352" height="100" rx="8"></rect>
+      <text class="svg-title" x="486" y="222">模型下一轮看到的历史</text>
+      <text class="svg-sub" x="486" y="242">[前文摘要] ……（一条 assistant）</text>
+      <text class="svg-sub" x="486" y="262">+ 最近 keepMessages 条原消息</text>
+      <text class="svg-sub" x="486" y="282">被遮蔽的 tool result 不再回 LLM</text>
+
+      <path class="arrow" d="M400 109 L460 109"></path>
+      <path class="arrow-head" d="M460 109 L450 104 L450 114 Z"></path>
+      <path class="arrow" d="M400 246 L460 246"></path>
+      <path class="arrow-head" d="M460 246 L450 241 L450 251 Z"></path>
+
+      <text class="svg-note" x="20" y="352">压缩不加速 fold：重放仍要走过全部旧行（含被遮蔽的）——这是「真相完整」的代价，spec/compaction.md Out of Scope 明写。</text>
+      <text class="svg-note" x="20" y="378">摘要失败（LLM 回调抛错）→ 回落 ruleSummary（compaction.ts:62-66），摘要不成为新故障点。</text>
+    </svg>
+    <figcaption>
+      左边是压缩动作，右边是它的两个后果：磁盘上只多一行，而模型看到的历史被折叠。
+      被折叠的内容<strong>没有消失</strong>——它还在日志里，fold 每次重放都会重新走过。
+    </figcaption>
+  </figure>
+
+  <h3>4.3 活锁事故：阈值偏紧不是「慢一点」，是永远攒不齐材料</h3>
+
+  <p>
+    旧产品缺省是「窗口 64k / 保留 8 条」，于是触发阈值只有
+    <code>64k − 20k − 13k = 31k</code>。这个数小于本任务的工作集，后果不是「压缩得频繁一些」，
+    而是<strong>每一轮都压</strong>，上一轮读进来的东西下一轮就被压掉，于是再读一遍。
+    <code>spec/compaction.md:129-132</code> 记的是 200 轮实跑的原始数据：
+    <code>compaction/summary</code> 触发 <strong>215 次</strong>（第 8 轮就开始，103/200 轮发生）；
+    <code>read_file</code> 调 <strong>158 次只涉 15 个不同文件</strong>（91% 是重复读）；
+    而 <code>write_file</code>/<code>edit</code> 调用<strong>是 0 次</strong>。
+    <code>spec/compaction.md:138</code> 给这现象的定性只有两个字：<strong>活锁</strong>。
+  </p>
+
+  <p>
+    修法的取值也值得记：窗口<strong>不再由产品猜</strong>，而是让客户在配置 provider 时声明
+    （<code>DALUO_LLM_CONTEXT_WINDOW_TOKENS</code>，读取点 <code>llm/env.ts:25</code>），
+    未声明时回落到仓库既有的保守常量 128k（不是新拍的数）；保留条数 8 → 40。
+    组装函数是唯一入口：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/context-budget.ts:85-96</span>
+    <pre><code>  const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
+  let keepMessages = SESSION_COMPACT_BUDGET.keepMessages
+  if (keepRaw !== undefined &amp;&amp; keepRaw !== '') {
+    keepMessages = requirePositiveInt(keepRaw, SESSION_KEEP_MESSAGES_ENV)
+    if (keepMessages &lt; 3) {
+      // 保留 &lt;3 条等于把会话历史清空（连当前任务书都留不住）——判为非法而不是放行
+      throw new Error(`${SESSION_KEEP_MESSAGES_ENV} 非法：'${keepRaw}' —— 须为 ≥3 的整数`)
+    }
+  }
+  return {
+    contextWindowTokens: providerContextWindowTokens ?? SESSION_COMPACT_BUDGET.contextWindowTokens,
+    keepMessages,</code></pre>
+  </div>
+
+  <p>
+    这里有个阈值上下界的设计值得注意：<strong>保留条数的下限是 3 而不是 0</strong>，
+    理由是「保留 &lt;3 条等于把会话历史清空」；而这条非法值判定是 fail loud。
+    对应的回归用例是 <code>packages/core/test/session/context-budget.test.ts:100-108</code>，
+    它把事故现场直接写进了断言：<code>oldThreshold === 31_000</code>
+    <strong>且</strong> <code>contextThresholdTokens(sessionCompactBudget(undefined))</code> 大于 45k
+    ——即「同样的 45k 历史，旧默认必压、新兜底不压」。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：压缩最自然的替代是「就地改写内存里的 messages」或「物理截断日志文件」。
+    前者让压缩结果变成日志之外的第二个真相（进程死即丢、与重放分叉）；后者直接违背 append-only——
+    <code>spec/compaction.md</code> 的领域语言把「物理截断日志文件」明确列为 <em>Avoid</em>。
+    daluo 为这个选择付的代价也如实记着：<strong>fold 不因此加速</strong>，每次重放仍要走过全部旧行。
+  </p>
+
+  <h3>4.4 另一条路：溢出 400 之后的恢复</h3>
+
+  <p>
+    发送前的预算是「主动」那一半；撞上模型窗口返回 400 是「被动」那一半。
+    它走的是另一对 step：request 捕获到 context-length 类错误时置信号并路由，
+    由 <code>detect-overflow</code> 读出信号再交给 <code>compact</code> 真跑一次压缩，
+    然后游标回归重发：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:82-89</span>
+    <pre><code>    run: async (ctx: StepContext, log: EventLog): Promise&lt;StepOutcome> => {
+      compacted += 1
+      if (compacted > maxCompactions) {
+        // 优雅停（不 throw）：把原因交给 runner → stopReason + 返回文本（spec/compaction.md 演进节）
+        ctx.compactionStop = { attempts: maxCompactions }
+        return { next: 'end', reason: 'compaction-failed' }
+      }
+      const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep</code></pre>
+  </div>
+
+  <p>
+    再往下一行是本次的保留窗口 <code>keep = max(floor(keepMessages / 2^(n-1)), minKeep)</code>（<code>:93</code>，
+    即越压越激进），然后才是<code>await compactSession(...)</code>（<code>:94</code>）与回归 <code>request</code>（<code>:101</code>）。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:93-101</span>
+    <pre><code>      const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
+      await compactSession(log, { keepMessages: keep })
+      // 压缩清场后重置自动记忆去重/预算（镜像 request-step 预算压缩路径的 reset）：溢出请求发送前
+      // 已把 autoRecall facts 的 key 记入 injected，若不清，重发时被去重滤掉 → 本轮相关记忆丢失。
+      if (ctx.memorySession) {
+        ctx.memorySession.injected.clear()
+        ctx.memorySession.used = 0
+      }
+      return { next, reason: `compacted-${compacted}` }</code></pre>
+  </div>
+
+  <p>
+    这条路的熔断<strong>曾经是 throw</strong>——注释里的理由是「end 会让 run 无回复静默成功，CLI 拿不到真相」。
+    改判的理由不是「撞到了现场」，而是<strong>该理由已被覆盖</strong>：本仓后来确立的
+    「优雅停 + <code>stopReason</code> + 说明写进返回文本」四闸同款机制恰好补上了它担心的那件事
+    （记录在 <code>TODO.md:164</code>，逐字给了改判依据与三家对齐值）。
+    现在它是 <code>ctx.compactionStop</code> + <code>{next:'end'}</code>，
+    用例 <code>packages/core/test/agent/runner-overflow.test.ts:56-66</code>
+    断言「不 reject、<code>stopReason === 'compaction-failed'</code>、返回文本含『已连续压缩 3 次』」。
+  </p>
+
+  <p>
+    还有一处很容易漏的接缝：压缩清场之后要<strong>重置自动记忆的去重与配额</strong>，否则重发时
+    本轮的相关记忆会被去重逻辑滤掉。两处压缩路径都做了（<code>agent/request-step.ts:145-148</code>、
+    <code>session/scheduler/steps/overflow.ts:95-100</code>），
+    后者的注释把原因写得很清楚：「溢出请求发送前已把 autoRecall facts 的 key 记入 injected，
+    若不清，重发时被去重滤掉 → 本轮相关记忆丢失」。
+  </p>
+
+
+  <h2 id="memory">§5 跨会话记忆：两个 scope 与 fold 读法</h2>
+
+  <p>
+    会话真相是「事件日志 + fold」；<strong>跨会话记忆沿用同一套形状，只是换了域</strong>：
+    它是一份<strong>项目级</strong>的 append-only JSONL（<code>&lt;cwd&gt;/.daluo/memory.jsonl</code>），
+    fold 出 <code>Map&lt;key, latest&gt;</code>（同 key 覆盖更新，历史事件全保留可审计）。
+    这条设计不是顺手为之——<code>spec/a4-memory.md</code> 的「与三原则的关系」节写明了理由：
+    记忆必须持久化，因此不能走「进程内运行态」那条豁免，只能同样是
+    「JSONL append-only 唯一真相 + fold 推导」，否则就是日志之外另存了一份真相快照。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      同一份 memory log，<strong>新进程 <code>restore</code> 出来的 fold 态与进程内存态逐字段相等</strong>，
+      且同 key 的多次 <code>remember</code> 只保留最新一条为「事实」、历史事件一条不丢。
+      证伪它只需两条用例：<code>packages/core/test/memory/memory.test.ts:59</code>
+      （写入两条 → 重新 <code>restore</code> → facts 相同、<code>snapshot()</code> <code>toEqual</code>）
+      与 <code>:50</code>（同 key 重复写 → facts 覆盖 latest，事件历史保留）。
+    </p>
+  </div>
+
+  <h3>5.1 判据：先 zod 后落盘，再 fold；且写入必须串行</h3>
+
+  <p>
+    <code>remember</code> 的实现把顺序写死了，三步都在一个 promise 链里：
+    scrub → schema 校验 → <code>writeEventLine</code>（含 fsync）→ <code>events.push</code> → <code>foldMemoryEvent</code>。
+    关键是<strong>先落盘再改内存投影</strong>，以及<strong>整段挂在 <code>this.chain</code> 上串行执行</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/memory/memory.ts:229-234</span>
+    <pre><code>    const run = this.chain.then(async () => {
+      // 写入前敏感信息 scrub（对齐 Tianshu memory-scrub）：命中 API key/密码/私钥 → ***；纯敏感 → fail-closed 拒写。
+      const scrubbed = scrubMemoryText(input.content)
+      if (scrubbed === null) {
+        throw new Error('MemoryLog: 内容几乎全是敏感信息（API key/密码/私钥），拒绝写入')
+      }</code></pre>
+  </div>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/memory/memory.ts:246-252</span>
+    <pre><code>      const parsed = MemoryEvent.safeParse(event)
+      if (!parsed.success) {
+        throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+      }
+      await writeEventLine(this.file, JSON.stringify(event) + '\n')
+      this.events.push(event)
+      this.current = foldMemoryEvent(this.current, event)</code></pre>
+  </div>
+
+  <p>
+    这七行的顺序就是全部要点：<strong>校验 → 落盘（含 fsync）→ 改内存投影</strong>，
+    任何一步抛错都在落盘之前，于是「脏事件不落盘、seq 不跳号」自然成立。
+  </p>
+
+  <p>
+    <strong>失败模式（串行化的理由）</strong>：<code>executeCall</code> 会并行跑同一批里的多个工具调用，
+    两个 <code>remember</code> 同时进来会各自算 <code>seq = events.length + 1</code> 撞车——
+    日志里出现重复 seq，之后读取期校验直接抛。
+    用例 <code>memory.test.ts:79</code> 用 <code>Promise.all</code> 同时发起三条 remember，
+    断言事件 seq 恰好是 <code>[1, 2, 3]</code>。
+    并发的安全边界也在注释里写着：<strong>同一文件必须共享同一 <code>MemoryLog</code> 实例</strong>（由装配方保证）。
+  </p>
+
+  <h3>5.2 两个 scope：两份日志，两种生命周期</h3>
+
+  <p>
+    scope 分三级：<code>projects</code>（项目级，现状）、<code>global</code>（全局，跨项目）、
+    <code>sessions</code>（由 <code>session_search</code> 承担，不另建日志）——
+    这条划界写在 <code>spec/a4-memory.md:113</code> 与 <code>:144</code>。
+    落到代码上是两个路径函数，再加上一次<strong>成对恢复</strong>
+    （<code>session/project-paths.ts:55-60</code>：<code>restoreMemoryStores</code> 把两个 scope 一起 restore，
+    ——注释里那句「别只 restore projects」正是本仓真实漂移的教训）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/project-paths.ts:42-49</span>
+    <pre><code>/** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
+export function projectMemoryFile(cwd: string): string {
+  return join(daluoDirOf(cwd), 'memory.jsonl')
+}
+
+/** 全局记忆文件路径（~/.config/daluo/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
+export function globalMemoryFile(): string {
+  const dir = join(homedir(), '.config', 'daluo')</code></pre>
+  </div>
+
+  <p>
+    <strong>写入时机的三次分岔</strong>都要说清：
+    ①<strong>模型主动</strong>调 <code>remember</code> 工具写（可显式指定 scope）；
+    ②<strong>run 结束后自动提取</strong>：<code>autoExtract</code> 复用同一个 llm 做一次单轮提取，
+    失败或解析失败静默返回空（<code>agent/auto-memory.ts:94</code> 的 <code>extractMemories</code>，
+    消费点在 <code>agent/runner.ts:686-698</code>——catch 里只有一行注释「静默：自动提取失败不阻断」）；
+    ③<strong>每轮请求前的自动召回</strong>：把命中项作为动态 context 块注入当前 user turn。
+  </p>
+
+  <h3>5.3 自动召回是有配额的，而且压缩后会重置</h3>
+
+  <p>
+    召回不是「每次把命中的全塞进去」。它在 request step 里受两道限制：<strong>每轮上限</strong>与
+    <strong>整会话累计上限</strong>，同时用 <code>injected</code> 集合跨轮去重：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/request-step.ts:181-191</span>
+    <pre><code>            const room = MAX_AUTO_MEMORY_SESSION_FACTS - ctx.memorySession.used
+            const fresh = ctx.autoRecall(q)
+              .filter((f) => !ctx.memorySession!.injected.has(f.key))
+              .slice(0, Math.min(ctx.autoRecallLimit ?? MAX_AUTO_MEMORY_TURN_FACTS, room))
+            if (fresh.length > 0) {
+              for (const f of fresh) {
+                ctx.memorySession.injected.add(f.key)
+                ctx.memorySession.used += 1
+              }
+              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
+            }</code></pre>
+  </div>
+
+  <p>
+    两个常量在 <code>agent/context-block.ts:11</code>（每轮 5 条）与 <code>:13</code>（整会话 20 条）；
+    <code>room</code> 那一步是防 off-by-one（注释原话：「防 top-N 全命中不回填」）。
+    而<strong>与压缩的接缝</strong>最容易被忽略：压缩清场后必须重置这套去重与配额，
+    否则「上一轮已经注入过」的 key 会把重发时该给模型的记忆滤掉——
+    两处压缩路径都显式重置（<code>agent/request-step.ts:145-148</code>、
+    <code>session/scheduler/steps/overflow.ts:95-100</code>），后者注释直说「重发时被去重滤掉 → 本轮相关记忆丢失」。
+  </p>
+
+  <h3>5.4 模型看不到「不可用」的 scope</h3>
+
+  <p>
+    <code>scope</code> 参数的 enum 是<strong>按实际装配生成</strong>的，而不是写死两个值：
+    只有真的装了 global 日志，模型才在参数表里看到 <code>global</code> 这个选项
+    （<code>agent/tools/memory.ts:38-46</code>）。这与
+    <code>ask_user_question</code>「无通道 = 模型不可见」是同一条原则——
+    否则模型会选一个必然抛错的选项，而那个 throw 只是「内部误用防御」。
+    用例 <code>packages/core/test/agent/memory-tools.test.ts:194</code>
+    断言只装 projects 时 enum 不含 <code>global</code>（另有 <code>:206</code> 对照装了的情形）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最省事的替代是「把记忆塞进会话日志」。
+    但会话日志带 <code>sessionId</code>、按会话隔离；要跨会话检索就得扫全部 <code>sessions/</code>，
+    而且「一条被遗忘的约定」会散在几十份日志里。
+    另一条替代是「用一段对话历史当记忆」——那正是 <code>spec/a4-memory.md</code> 领域语言里的
+    <em>Avoid</em>：「记忆 = 聊天历史重放（那是 EventLog 已有能力）」。
+    第三条替代（SQLite 表当真相）更直接踩红线，答案同样在那份 spec 里：记忆 log 之外无第二真相。
+  </p>
+
+  <h3>5.5 写入前必须脱敏，且允许整条拒写</h3>
+
+  <p>
+    记忆是<strong>长期</strong>的：一条泄露的 key 会跨会话一直躺在 <code>memory.jsonl</code> 里。
+    所以写入前有一道保守 scrub，命中敏感模式替换为 <code>***</code>；
+    若一段文本 scrub 后几乎全是占位符，则判为「纯敏感」返回 <code>null</code>，
+    调用方 fail-closed 拒写这条（<code>memory/scrub.ts:42-47</code>）。
+    两条用例分别锁「不落明文」与「纯敏感拒写且未落盘」：<code>packages/core/test/memory/memory.test.ts:229</code>、<code>:237</code>。
+  </p>
+
+  <h3>5.6 自动提取刻意不被成员继承</h3>
+
+  <p>
+    装配侧有一条容易被当成疏漏、其实是刻意的判断：子代理/成员继承 <code>autoRecall</code>
+    （否则成员看不到项目约定），但<strong>不继承 <code>autoExtract</code></strong>——
+    理由是「3 个成员 = 3 次额外 LLM 提取，且写入的是半成品上下文提取的记忆」
+    （<code>agent/runner.ts:474-477</code> 的注释原文）。提取统一由 Lead 在 run 末尾做。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 860 430" role="img" aria-labelledby="fig-memory-t">
+      <title id="fig-memory-t">记忆的两个 scope 是两条独立 append-only 日志，各自 fold 成 key 到 latest 的投影；sessions scope 由 session_search 承担</title>
+
+      <rect class="svg-truth" x="24" y="60" width="340" height="90" rx="8"></rect>
+      <text class="svg-title" x="36" y="88">projects：cwd/.daluo/memory.jsonl</text>
+      <text class="svg-sub" x="36" y="110">跨会话共享的项目级知识（同 key 覆盖）</text>
+      <text class="svg-sub" x="36" y="132">写入者：remember 工具 / run 末 autoExtract</text>
+
+      <rect class="svg-truth" x="24" y="190" width="340" height="90" rx="8"></rect>
+      <text class="svg-title" x="36" y="218">global：~/.config/daluo/memory.jsonl</text>
+      <text class="svg-sub" x="36" y="240">跨项目共享（缺省未装配则模型不可见）</text>
+      <text class="svg-sub svg-mono" x="36" y="262">tools/memory.ts:38（scope enum 按装配）</text>
+
+      <rect class="svg-box" x="520" y="80" width="320" height="180" rx="8"></rect>
+      <text class="svg-title" x="532" y="108">fold：MemoryState.facts</text>
+      <text class="svg-sub svg-mono" x="532" y="132">Map&lt;key, MemoryFact&gt;</text>
+      <text class="svg-sub" x="532" y="156">同 key 覆盖 latest，历史事件全留</text>
+      <text class="svg-sub" x="532" y="178">recallRanked：key 精确 &gt; 前缀 &gt; 子串</text>
+      <text class="svg-sub" x="532" y="200">默认只返回 current 叶子</text>
+      <text class="svg-sub svg-mono" x="532" y="222">memory/memory.ts:272</text>
+      <text class="svg-sub" x="532" y="244">restore 全量重放 ⇒ 与内存态同态</text>
+
+      <path class="arrow" d="M364 105 L520 120"></path>
+      <path class="arrow-head" d="M520 120 L510 116 L512 126 Z"></path>
+      <path class="arrow" d="M364 235 L520 220"></path>
+      <path class="arrow-head" d="M520 220 L511 226 L518 216 Z"></path>
+
+      <text class="svg-note" x="24" y="330">两个 scope 是两条互不相干的 append-only 日志：各自的 seq、各自的 fold 态。</text>
+      <text class="svg-note" x="24" y="356">sessions 这个 scope 由 session_search 承担——历史会话真相在 EventLog 里，不另建 memory log。</text>
+      <text class="svg-note" x="24" y="382">写入前 scrub 敏感信息；纯敏感内容 fail-closed 整条拒写（scrub.ts:42）。</text>
+    </svg>
+    <figcaption>
+      两个 scope 各自独立：不同的文件、不同的 <code>seq</code> 序列、不同的 fold 态；
+      <code>sessions</code> 不是第三种日志，而是直接检索会话事件日志（<code>spec/a4-memory.md:144</code>）。
+      自动召回与压缩之间有重置接缝，见 §5.3。
+    </figcaption>
+  </figure>
+
+  <h2 id="derived">§6 可丢弃派生索引：边界在哪</h2>
+
+  <p>
+    这一节的核心不是「用不用 SQLite」，而是<strong>怎么判定一个存储是不是第二真相</strong>。
+    判据只有一句，写在 <code>spec/derived-index.md:41</code>：
+    「一个存储是「真相」还是「派生」，判据只有一条：<strong>删掉它，会不会丢信息？</strong>」
+    会话事件日志删掉就丢信息 ⇒ 真相；FTS 索引删掉可全量重建 ⇒ 派生，允许存在。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      删掉 <code>.daluo/index/session.sqlite</code>，召回结果<strong>不发生任何变化</strong>：
+      <code>sync</code> 会从 JSONL 全量重建索引，产出的命中集合与全量扫描逐条相等。
+      证伪它只要两条用例：<code>packages/core/test/search/derived-index.test.ts:127</code>
+      （删库文件 → 重建 → <code>query</code> 结果 <code>toEqual</code> 重建前）
+      与 <code>packages/core/test/session/search-index.test.ts:81</code>
+      （域适配层同一件事，且断言与「走扫描」的命中一致）。
+    </p>
+  </div>
+
+  <h3>6.1 两类失败必须分档：能力性 fail-soft，边界性 fail-loud</h3>
+
+  <p>
+    索引的失败被刻意分成两类，分档点就在 <code>ensure</code> 的一个 <code>instanceof</code>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/derived-index.ts:88-95</span>
+    <pre><code>    this.opening = this.open().then(
+      () => true,
+      (e: unknown) => {
+        if (e instanceof DerivedIndexBoundaryError) throw e
+        this.broken = true
+        return false
+      },
+    )</code></pre>
+  </div>
+
+  <p>
+    「<code>node:sqlite</code> 不可用 / 目录不可写」是<strong>能力性失败</strong>：索引置 broken、返回 false，
+    调用方回落全量扫描，会话照跑。「库不属于本应用」是<strong>边界性失败</strong>：配置错误必须响。
+    归属校验本身是「<strong>先拒绝后写</strong>」——连 <code>journal_mode</code> 这类 pragma 都还没执行：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/derived-index.ts:118-124</span>
+    <pre><code>    const appId = (db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
+    if (appId !== 0 &amp;&amp; appId !== APPLICATION_ID) {
+      throw new DerivedIndexBoundaryError(`derived index at "${this.file}" belongs to another application`)
+    }
+    if (appId === 0 &amp;&amp; tables.length > 0) {
+      throw new DerivedIndexBoundaryError(`derived index at "${this.file}" is not an empty or recognized derived index`)</code></pre>
+    <span class="code-src">packages/core/src/search/derived-index.ts:125-130（续）</span>
+    <pre><code>    }
+    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+    if (appId === APPLICATION_ID &amp;&amp; version !== SCHEMA_VERSION) {
+      db.exec('DROP TABLE IF EXISTS docs')
+      db.exec('DROP TABLE IF EXISTS sources')
+    }</code></pre>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：少了这道门，一次手滑把索引路径指向别人的 SQLite，就会去改别人的库
+    （DROP 表、重写 schema），不可逆。用例 <code>derived-index.test.ts:165</code> 造了一个异
+    <code>application_id</code> 的库，断言既被拒、<strong>且原库数据一字未改</strong>；
+    <code>:187</code> 覆盖「非空但无标识」的库。反过来，能力性失败那条路由
+    <code>:225</code> 与 <code>:234</code> 锁住（父路径被文件占住 → <code>ensure</code> 返回 false 不抛）。
+  </p>
+
+  <h3>6.2 构建恒为全量：绝不写子集</h3>
+
+  <p>
+    第二条约束不是性能选择，而是防一类已经发生过的中毒事故——
+    <code>spec/derived-index.md:57</code> 记的是 Tianshu 的真实事故：
+    过滤查询把「当前可见子集」写进 FTS 投影、同一指纹下后续全量召回<strong>永久漏条目</strong>。
+    本仓的对策是把「整个源」定为最小重建单位：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/derived-index.ts:162-166</span>
+    <pre><code>      // 变化的源 → 先清后插**全部**文档（C2：绝不写子集）
+      for (const e of entries) {
+        const prev = stale.find((s) => s.path === e.path)
+        if (prev?.fingerprint === e.fingerprint) continue
+        db.prepare('DELETE FROM docs WHERE source = ?').run(e.path)</code></pre>
+  </div>
+
+  <p>
+    配套还有两条：写入与指纹更新在<strong>同一事务</strong>（<code>COMMIT</code> 在 <code>derived-index.ts:176</code>），
+    失败整体 <code>ROLLBACK</code>——即「宁可索引落后，不可声称拥有未物化的数据」（C3）；
+    以及召回口径必须与打分口径一致：对每个 term 各拼一个短语取 <strong>OR</strong>
+    （<code>derived-index.ts:194-196</code>），否则召回偏窄、静默漏结果（教训记在
+    <code>spec/derived-index.md:114</code>，用例 <code>derived-index.test.ts:78</code>）。
+  </p>
+
+  <h3>6.3 中文检索没有照搬 FTS5 的 unicode61</h3>
+
+  <p>
+    <code>spec/derived-index.md</code> 的 C7 指出 dsh 的已知限制：
+    分词器用 <code>unicode61</code> 会把连续中文视作单个 token，「搜索」命不中「会话搜索功能」，
+    而它按 token 边界匹配，<code>test</code> 也命不中 <code>vitest</code>。
+    daluo 的解法是把文本切成相邻二元组、用 FTS5 的<strong>短语查询</strong>换出子串语义：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/search/gram.ts:5-13</span>
+    <pre><code> * 为什么不直接用 `unicode61`：它把一段连续中文视作单个 token，查「搜索」无法命中
+ * 「会话搜索功能」（dsh 已知限制，`archived/feature/2026-07-27-web-session-search.zh.md:22`）；
+ * 且它按 token 边界匹配，`test` 也命不中 `vitest`。切成二元组后，短语查询要求这些 gram
+ * **相邻且有序**出现，恰好等于「子串出现」——中文与 latin 同时成立。
+ *
+ * 索引侧与查询侧**必须分开**：
+ * - 索引侧还要收 CJK 单字（单字查询是真实场景，且单字只以「二元组的一部分」出现时无法命中）。
+ *   单字全部排在二元组**之前**，以保住二元组的相邻性（短语匹配的前提）。
+ * - 查询侧不用单字（否则短语里混入单字会打断二元组相邻性），仅在 run 长度为 1 时退回单字。</code></pre>
+  </div>
+
+  <p>
+    注意这里仍写着 <code>tokenize = 'unicode61'</code>（<code>derived-index.ts:139</code>）——
+    这不是矛盾：FTS5 仍需要一个分词器，但写进 <code>grams</code> 列的内容已经是切好的二元组，
+    查询侧也拼成短语，于是 <code>unicode61</code> 的实际作用被绕开。
+  </p>
+
+  <h3>6.4 指纹为什么用纳秒，以及一个 Windows 特有的坑</h3>
+
+  <p>
+    变化检测的指纹是 <code>mtimeNs + size + ino</code>（<code>session/search-index.ts:95</code>），
+    而不是毫秒：同毫秒内的改写用 <code>mtimeMs</code> 会算出相同指纹 → 索引漏更新
+    （<code>spec/derived-index.md:115</code>）。加上 <code>ino</code> 是为了兜住「原子替换」——
+    <code>rename</code> 换了 inode 而 mtime 可能相同。
+    还有一条跨平台边界记在 <code>TODO.md:1114</code>：<strong>server 关闭时必须释放 sqlite 句柄</strong>，
+    因为 Windows 上不释放会锁住 <code>.daluo/index/*.sqlite</code>，删目录直接 EBUSY；
+    POSIX 允许 unlink 打开中的文件，把这个缺口掩盖了很久。
+  </p>
+
+  <h3>6.5 开关默认开，但记忆检索刻意不建索引</h3>
+
+  <p>
+    索引默认开启，<code>DALUO_SEARCH_INDEX</code> 可关（识别 <code>off</code>/<code>0</code>/<code>false</code>/<code>disabled</code>），
+    识别不了的取值按开启处理并 warn 一句——这是 fail-soft 档位，不是 fail-loud：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/project-paths.ts:83-88</span>
+    <pre><code>  const raw = env.DALUO_SEARCH_INDEX?.trim().toLowerCase()
+  if (raw === 'off' || raw === '0' || raw === 'false' || raw === 'disabled') return undefined
+  if (raw !== undefined &amp;&amp; raw !== '' &amp;&amp; raw !== 'on' &amp;&amp; raw !== '1' &amp;&amp; raw !== 'true') {
+    console.warn(`DALUO_SEARCH_INDEX="${raw}" 无法识别，按开启处理（可用 off 关闭）`)
+  }
+  return new SessionIndex(sessionIndexFileOf(cwd))</code></pre>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：上游 dsh 主张「默认不交付索引」（逐部署配置才启用），
+    <code>spec/derived-index.md</code> 的附节逐条对照后明确不采纳，理由有三：
+    daluo 的库落在被 <code>.gitignore</code> 覆盖的 <code>.daluo/</code> 内、不随包交付；
+    C1 保证可丢弃；不可用时零降级（自动回落扫描，结果不变）。
+    反过来，<strong>记忆检索刻意没做索引</strong>：<code>recallRanked</code> 遍历的是已在内存的 fold 态，
+    加索引只是多一次 SQLite 往返（判断记在 <code>TODO.md:1017</code>，
+    也是负收益判断而非红线约束）。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 860 430" role="img" aria-labelledby="fig-derived-t">
+      <title id="fig-derived-t">真相与派生的可删边界：删掉 JSONL 丢信息，删掉 FTS 索引可全量重建；边界违规上抛、能力失败回落扫描</title>
+
+      <rect class="svg-truth" x="24" y="60" width="380" height="110" rx="8"></rect>
+      <text class="svg-title" x="36" y="88">sessions/*.jsonl</text>
+      <text class="svg-sub" x="36" y="110">append-only 事件日志 · 唯一真相</text>
+      <text class="svg-sub" x="36" y="132">删掉 → 会话历史永久丢失</text>
+      <text class="svg-sub" x="36" y="154">⇒ 真相（不得有第二份）</text>
+
+      <rect class="svg-box" x="456" y="60" width="380" height="110" rx="8" stroke-dasharray="6 4"></rect>
+      <text class="svg-title" x="468" y="88">.daluo/index/session.sqlite</text>
+      <text class="svg-sub" x="468" y="110">FTS5 检索索引 · 可丢弃派生</text>
+      <text class="svg-sub" x="468" y="132">删掉 → sync 全量重建</text>
+      <text class="svg-sub" x="468" y="154">⇒ 派生（重建后等价）</text>
+
+      <rect class="svg-band" x="140" y="232" width="580" height="112" rx="8"></rect>
+      <text class="svg-title" x="152" y="260">initSchema：先拒绝后写（C4）</text>
+      <text class="svg-sub" x="152" y="282">异 application_id / 非空无标识 → DerivedIndexBoundaryError</text>
+      <text class="svg-sub svg-mono" x="152" y="302">derived-index.ts:120-125</text>
+      <text class="svg-sub" x="152" y="324">能力性失败（node:sqlite 缺失/目录不可写）→ broken，回落扫描</text>
+
+      <path class="arrow" d="M404 115 L456 115"></path>
+      <path class="arrow-head" d="M456 115 L446 110 L446 120 Z"></path>
+      <path class="arrow" d="M646 170 L646 232"></path>
+      <path class="arrow-head" d="M646 232 L641 222 L651 222 Z"></path>
+      <path class="arrow" d="M320 170 L320 232"></path>
+      <path class="arrow-head" d="M320 232 L315 222 L325 222 Z"></path>
+
+      <text class="svg-note" x="24" y="378">判据只有一条：删掉它会丢信息 ⇒ 真相；能全量重建 ⇒ 派生（spec/derived-index.md:41）。</text>
+      <text class="svg-note" x="24" y="404">索引只被检索消费，不进 fold / snapshot / compaction / 决策链（C5）；重建恒为全量（C2）。</text>
+    </svg>
+    <figcaption>
+      实线加粗的是真相（删掉丢信息），虚线框的是可丢弃派生（删掉可重建）。
+      边界违规（库不是自家的）必须响；能力性不可用则静默降级成「回落扫描」——
+      两者分档的理由是：前者是配置错误，后者是环境缺失，而会话必须照跑。
+    </figcaption>
+  </figure>
+
+  <h2 id="traps">§7 反直觉与易踩坑清单</h2>
+
+  <p>
+    下面 8 条都来自本仓库真实踩过或真跑证实的坑，每条给证据锚点。
+    它们比机制描述更值钱——因为每一条都「看起来应该是另一种写法」。
+  </p>
+
+  <ol class="traps">
+
+    <li>
+      <h4>上下文阈值偏紧 → 不是「慢一点」，是<strong>活锁</strong></h4>
+      <p>
+        直觉是「压缩得勤一点总比超窗强」。实测相反：旧默认 64k 窗口让阈值只剩 31k，
+        于是一个「读源码写长文档」的任务<strong>每轮都压</strong>，上一轮读进来的东西下一轮就被压掉，
+        再读一遍——200 轮里压缩 215 次、91% 的读取是重复读、写文件 0 次。
+        它跑满了预算却一个字节都没交付，这不是停顿而是活锁。
+      </p>
+      <span class="anchor">证据：<code>spec/compaction.md:129-138</code>；<code>session/context-budget.ts:62-65</code>；<code>packages/core/test/session/context-budget.test.ts:100</code></span>
+    </li>
+
+    <li>
+      <h4>压缩后的摘要消息<strong>不是事件</strong>——你删不掉它，但删得掉那条源事件</h4>
+      <p>
+        直觉是「摘要都进 messages 了，那它当然也在日志里」。真相是：
+        <code>messages</code> 里那条 <code>[前文摘要]</code> 完全由 fold 现算，
+        日志里只有 <code>compaction/summary</code> 事件本身。任何「把摘要当普通 assistant 文本再 append 一次」
+        的写法都会造出第二份真相——重放时摘要出现两次或与事件不一致。
+      </p>
+      <span class="anchor">证据：<code>session/fold.ts:182-193</code>；<code>session/compaction.ts:69-77</code>；<code>packages/core/test/session/compaction.test.ts:38</code></span>
+    </li>
+
+    <li>
+      <h4>工具结果的 <code>stub</code> 是事实，落盘的那份全文<strong>只是缓存</strong></h4>
+      <p>
+        直觉是「全文落盘了，那文件才是原始事实，stub 是摘要」。反过来才对：
+        事件里那条 stub 才是模型当时看到、且会被重放重现的东西；
+        <code>tool-results/*.txt</code> 删掉不丢任何可重放信息，它是「可丢弃派生缓存」。
+        所以既不能「把已截断文本当 full 再落盘」，也不能在写失败时把全文静默留在上下文里。
+      </p>
+      <span class="anchor">证据：<code>agent/tool-result-budget.ts:10-12</code>、<code>:142-146</code>；<code>packages/core/test/agent/tool-result-budget.test.ts:94</code>、<code>:169</code></span>
+    </li>
+
+    <li>
+      <h4>产品入口不传预算 → 优雅停变成抛异常</h4>
+      <p>
+        直觉是「库层不该有产品语义，所以缺省不设预算」。这条在库层是对的，但产品层照做就出事：
+        五个入口全都没传 budget，于是打转的模型只能撞 <code>MAX_STEPS</code> 抛错，
+        CLI/HTTP 直接崩或 500、<code>stopReason</code> 都拿不到。
+        修法是产品给缺省、库仍不设——「产品有产品语义，库没有」是两层而非矛盾。
+      </p>
+      <span class="anchor">证据：<code>agent/budget.ts:58-71</code>；<code>spec/budget.md</code> 决策 6；<code>packages/core/test/agent/repeat-guard.test.ts:424</code></span>
+    </li>
+
+    <li>
+      <h4>压缩后不重置记忆去重 → 本轮记忆静默丢失</h4>
+      <p>
+        直觉是「去重集合是防重复注入的，压缩跟它没关系」。但溢出恢复那条路是「先注入记忆、再撞 400、
+        再压缩、再重发」：重发时本轮已注入的 key 都在 <code>injected</code> 里，会被去重直接滤掉。
+        两处压缩路径都必须重置 <code>injected</code> 与 <code>used</code>。
+      </p>
+      <span class="anchor">证据：<code>agent/request-step.ts:145-148</code>；<code>session/scheduler/steps/overflow.ts:95-100</code></span>
+    </li>
+
+    <li>
+      <h4>索引指纹用毫秒会漏更新</h4>
+      <p>
+        直觉是「mtime 已经够精确了」。同毫秒内的快速连续写（尤其是测试与脚本）会算出<strong>相同</strong>指纹，
+        索引于是认为「这个源没变」而跳过重建——旧内容残留、新内容不可召回。
+        本仓用纳秒 + size + ino 三件套。
+      </p>
+      <span class="anchor">证据：<code>session/search-index.ts:95</code>；<code>spec/derived-index.md:115</code></span>
+    </li>
+
+    <li>
+      <h4>索引召回口径与打分口径不一致 → 「明明有这条会话，搜不到」</h4>
+      <p>
+        打分是「任一 term 命中」（OR），若索引查询只拼整串短语（AND 语义）就会召回偏窄、静默漏掉。
+        修法是按 term 各自拼短语再取 OR——这类不一致不会报错，只表现为搜不到。
+      </p>
+      <span class="anchor">证据：<code>search/derived-index.ts:194-196</code>；<code>spec/derived-index.md:114</code>；<code>packages/core/test/search/derived-index.test.ts:78</code></span>
+    </li>
+
+    <li>
+      <h4>记忆是长期的：写错一次就跨会话留存</h4>
+      <p>
+        与工具结果不同，记忆没有「下一次就过期」这回事。所以写入前必须 scrub；
+        且判定「纯敏感」时整条 fail-closed 拒写，而不是留半条带占位符的残文——
+        后者看起来无害，实际等于把「这里曾经有个 key」永久记录下来。
+      </p>
+      <span class="anchor">证据：<code>memory/scrub.ts:42-47</code>；<code>memory/memory.ts:230-234</code>；<code>packages/core/test/memory/memory.test.ts:229</code>、<code>:237</code></span>
+    </li>
+
+  </ol>
+
+  <p class="muted">
+    另有一条跨平台的同类要点：Windows 上不释放 sqlite 句柄会锁住
+    <code>.daluo/index/*.sqlite</code>，删目录报 EBUSY，而 POSIX 允许 unlink 打开中的文件、
+    把这个缺口掩盖了很久——修法是 server close 时显式关索引（<code>TODO.md:1114</code>）。
+  </p>
+
+  <h2 id="decisions">§8 关键设计决策</h2>
+
+  <p>
+    八条最能解释治理层代码形态的取舍。每张卡四栏：决策 / 为什么（含被否掉的替代）/ 证据（可核对的位置）/ 对应 spec。
+  </p>
+
+  <ol class="decisions">
+
+    <li class="decision">
+      <h4><span class="dn">01</span>预算做成链首的 Step，而不是 loop 里的 if</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          写成 <code>if</code> 会让「超没超」不再是可单测的 outcome，也会让「有预算/无预算」分叉成两条代码路径。
+          现在是无条件装配 + 无预算直通，链在任何配置下都是同一条，且超限是
+          <code>{next:'end', reason}</code>，可被一条纯 step 用例覆盖。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/budget.ts:122-135</code>、<code>agent/runner.ts:617-648</code>、<code>packages/core/test/agent/budget.test.ts:61-80</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/budget.md</code> 决策 3（形式：一个 Step）、<code>spec/scheduler.md</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">02</span>缺省只给轮次，token/时长不凭空定</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          轮次 200 直接对齐 claudecode 子代理缺省；token 与时长上游没有公认缺省值，
+          daluo 不拍脑袋——尤其那次 24 分钟事故是<strong>有效工作</strong>，
+          一个凭感觉的时长缺省会误伤正常长任务。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/budget.ts:25-57</code>、<code>spec/budget.md</code>「三维度」表及诚实标注</dd>
+        <dt>spec</dt>
+        <dd><code>spec/budget.md</code> 决策 1、决策 5</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">03</span>产品入口给缺省预算，库层仍不设</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          「库没有产品语义」这条在库层成立，但把它推到产品层就让打转的 run 只能撞
+          <code>MAX_STEPS</code> 抛错。上限该由产品给缺省、装配方仍可覆盖；
+          env 非法值 fail loud，不静默兜底。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/budget.ts:71-88</code>、<code>packages/cli/src/cli-shared.ts:221</code>、<code>packages/core/test/agent/budget.test.ts:92-106</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/budget.md</code> 决策 6</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">04</span>工具结果预算收敛到 dispatch 统一管线</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          「模型最多看 X 字符」是<strong>上下文属性</strong>，只有统一出口（dispatch → append → to-llm 一条链）
+          能保证每类产物守同一边界；工具内 cap 各自为政、没有批聚合，且失真点下沉到工具层最底。
+          read 例外走 <code>Infinity</code>，由工具自身语义护栏限尺寸。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool-result-budget.ts:86-112</code>、<code>agent/tool-dispatch.ts:308-314</code>、<code>packages/core/test/agent/tool-result-budget.test.ts:102</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/result-budget.md</code> §2 三级护栏、Further Notes</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">05</span>压缩产物是一条事件，不是内存改写、也不是日志截断</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          改写内存态会让压缩结果成为日志之外的第二个真相；截断日志直接违背 append-only。
+          落成事件之后摘要消息由 fold 重新生成、旧行仍可审计——代价是 fold 不加速。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/compaction.ts:69-77</code>、<code>session/fold.ts:182-193</code>、<code>packages/core/test/session/compaction.test.ts:38</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/compaction.md</code>（领域语言 <em>Avoid</em>：物理截断日志文件）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">06</span>窗口由客户声明，未声明按保守兜底</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          窗口是模型/提供商属性，随 provider 而变。产品替客户猜小就是活锁事故，猜大则可能撞窗口 400；
+          故走既有的可选 env 旋钮，未声明时回落到仓库既有常量 128k（不是新拍的数）。
+          保留条数属策略，同样可 env 覆盖且非法值 fail loud。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/context-budget.ts:62-65</code>、<code>:81-98</code>、<code>llm/env.ts:25</code>、<code>packages/core/test/session/context-budget.test.ts:111-131</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/compaction.md</code>「活锁改判」节</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">07</span>溢出恢复的熔断从 throw 改判为优雅停</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          原实现的 throw 理由是「end 会让 run 无回复静默成功、CLI 拿不到真相」——
+          而本仓后来确立的「优雅停 + stopReason + 说明写进返回文本」恰好覆盖了它担心的事。
+          改判依据是判据失效，不是撞到现场；阈值同时 2 → 3，对齐三家实读值。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/steps/overflow.ts:84-94</code>、<code>agent/runner.ts:733-741</code>、<code>packages/core/test/agent/runner-overflow.test.ts:56</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/compaction.md</code>「关联决策」节、<code>TODO.md:164</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">08</span>派生索引：能力性失败 fail-soft，边界性失败 fail-loud</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          <code>node:sqlite</code> 缺失或目录不可写是环境问题，索引不可用但会话必须照跑（回落扫描、结果不变）；
+          「库不属于本应用」是配置错误，静默降级等于假装没索引并可能改坏别人的库。
+          分档点就是一个 <code>instanceof</code>。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>search/derived-index.ts:84-101</code>、<code>:117-129</code>、<code>packages/core/test/search/derived-index.test.ts:165</code>、<code>:225</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/derived-index.md</code> C1–C7、附节（默认开关的取舍）</dd>
+      </dl>
+    </li>
+
+  </ol>
+
+  <h2 id="chapters">§9 章节导航</h2>
+
+  <p>
+    本章只覆盖治理层。五章已全部产出，条目与总览页一致。
+  </p>
+
+  <ul class="chapters">
+    <li>
+      <a href="01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+      <span class="desc">schema 与格式版本、append 的校验顺序、torn tail 容忍边界、fold 的合并规则、派生索引与压缩事件。</span>
+    </li>
+    <li>
+      <a href="02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
+      <span class="desc">Step 接口与游标、各 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
+    </li>
+    <li>
+      <a href="03-tools-decision-points.html">第三章 · 工具与决策点</a>
+      <span class="desc">工具契约与注册表、有界并发与保序落盘、五个 waterfall 派发点、策略档位与确认通道。</span>
+    </li>
+    <li>
+      <a href="04-governance.html" aria-current="page">第四章 · 会话治理：预算、压缩、记忆、检索</a>
+      <span class="desc">本章（你正在读）：运行预算与结果预算两道闸、上下文预算与压缩事件的活锁复盘、跨会话记忆的两个 scope、可丢弃派生索引的边界。</span>
+    </li>
+    <li>
+      <a href="05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
+      <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
+    </li>
+  </ul>
+
+  <nav class="pager" aria-label="翻页">
+    <ul>
+      <li><a href="03-tools-decision-points.html">← 上一章 · 工具与决策点</a></li>
+      <li><a href="05-collaboration-ext.html">下一章 · 协作与扩展：团队、议会、编排、MCP/LSP →</a></li>
+    </ul>
+  </nav>
+
+  <footer class="site-footer">
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
+    <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
+  </footer>
+
+</main>
+</div>
+
+</body>
+</html>

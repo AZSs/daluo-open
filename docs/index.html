@@ -29,7 +29,7 @@
     <li><a href="#glance">§2 能力与机制速览</a></li>
     <li><a href="#layers">§3 分层依赖</a></li>
     <li><a href="#flow">§4 一次会话的数据流</a></li>
-    <li><a href="#modules">§5 模块地图</a></li>
+    <li><a href="#modules">§5 仓库地图（每个包/模块一行）</a></li>
     <li><span class="muted">第二部分 · 四个机制</span></li>
     <li><a href="#truth">§6 追加即真相</a></li>
     <li><a href="#fold">§7 投影是读法，不是真相</a></li>
@@ -61,7 +61,7 @@
   <p>
     本页是<strong>地图</strong>：给出全貌、机制骨架、引用锚点与取舍索引，所有引用都能回源码核对。
     五张章节页是<strong>深潜</strong>：把某一个面读到能动手改的程度。地图先读，深潜按需跳。
-    每节末尾有「延伸」块——指向相关章节页（未产出的标注「编写中」）与相关 spec 文件。
+    每节末尾有「延伸」块——指向相关章节页与相关 spec 文件。五章均已产出，站点里没有任何待产出条目。
   </p>
 
   <div class="table-wrap">
@@ -93,8 +93,8 @@
         </tr>
         <tr>
           <td>只想找某个目录在干什么</td>
-          <td><a href="#modules">§5 模块地图</a></td>
-          <td>目录 → 职责 → 入口符号 → 最容易误解的点</td>
+          <td><a href="#modules">§5 仓库地图</a></td>
+          <td>包 / 模块 → 规模 → 职责 → 入口符号 → 最容易误解的点</td>
         </tr>
       </tbody>
     </table>
@@ -119,7 +119,7 @@
   </div>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a><span class="upcoming">编写中</span>——对上游 claudecode 的逐条差异在那章展开。</li>
+    <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a>——对上游 claudecode 的逐条差异在那章展开。</li>
     <li>spec：<code>spec/claude-reviews-claude.md</code>（参照实读记档，含「不把门控当默认」这条教训）。</li>
   </ul>
 
@@ -191,7 +191,7 @@
   </div>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a><span class="upcoming">编写中</span></li>
+    <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a></li>
     <li>spec：<code>spec/tech-stack.md</code>、<code>spec/roadmap.md</code>（能力面与阶段划分）。</li>
   </ul>
 
@@ -366,20 +366,36 @@
   </figure>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a><span class="upcoming">编写中</span></li>
+    <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a></li>
     <li>spec：<code>spec/tool-loop.md</code>、<code>spec/streaming.md</code>、<code>spec/decision-points.md</code>。</li>
   </ul>
 
-  <h2 id="modules">§5 模块地图</h2>
+  <h2 id="modules">§5 仓库地图：每个包 / 模块一行</h2>
 
   <p>
-    核心代码全部在 <code>packages/core/src</code> 下：10 个一级目录 + <code>index.ts</code> / <code>internal.ts</code> 两个入口文件。每行给「目录 → 职责 → 入口符号 + 位置」，
-    并追加一句<strong>该模块最容易误解的点</strong>——误解点比职责更值钱，因为它决定你会不会改错地方。
+    这张表覆盖<strong>整个仓库</strong>，不是只覆盖 <code>packages/core/src</code>：5 个包 + <code>scripts/</code> + 各包的测试面各占一行，
+    <code>core/src</code> 再按模块拆到子目录粒度（父行是整包口径，与子行<strong>不可相加</strong>）。
+    规模列读作「文件数 · 导出符号数 · 内部依赖数」，数据来自本仓自带的派生索引器
+    <code>node scripts/code-graph.ts</code>（产出 <code>.daluo/index/code-graph.json</code>，可丢弃、可重建；站点闸的引用校验用的是同一片源码宇宙）：
+    全仓 304 个 <code>.ts</code> 文件、1171 个导出符号、1778 条 import 边（其中 1142 条解析到仓内）。
+    口径两条：「内部依赖」＝去重后<strong>解析到仓内</strong>（<code>packages/</code> 或 <code>scripts/</code> 下的 <code>.ts</code>）的被 import 目标数，测试文件也算内；
+    「导出符号」含 <code>export … from</code> 形式的<strong>再导出</strong>——所以入口文件的数字不代表它定义了这么多东西。
+    每行末尾给一句<strong>该模块最容易误解的点</strong>——误解点比职责更值钱，因为它决定你会不会改错地方。
   </p>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      规模列是<strong>本轮按索引聚合出来的</strong>（我跑的聚合脚本，不是仓库里既有的报告），因此它只对「本次解读时的代码形态」成立；
+      索引器只收导出符号、不收文件内私有符号——它衡量的是每个模块的<strong>对外面</strong>大小，不是代码量或复杂度。
+      包血缘（<code>packages/cordis</code> / <code>packages/cosmokit</code> fork 自哪个上游版本）取自两个包自己的
+      <code>package.json</code> 描述与 <code>CLAUDE.md:95</code>–<code>:96</code>，未去上游仓库比对。
+    </p>
+  </div>
 
   <figure>
     <svg viewBox="0 0 840 420" role="img" aria-labelledby="fig-modules-t">
-      <title id="fig-modules-t">packages/core/src 的模块依赖：session 是真相与调度，agent 是运行时，其余是能力面，hooks 横切</title>
+      <title id="fig-modules-t">packages/core/src 的模块依赖：session 是真相与调度，agent 是运行时，能力面环绕，hooks 横切；外层是 cli / server / cordis 三个包</title>
 
       <ellipse class="svg-truth" cx="420" cy="200" rx="140" ry="56"></ellipse>
       <text class="svg-title" x="420" y="190" text-anchor="middle">session/</text>
@@ -429,114 +445,256 @@
     <figcaption>
       依赖方向单向收敛到 <code>session/</code>（真相 + 调度）与 <code>agent/</code>（运行时）；<code>hooks/</code> 横切不持状态。
       注意 <code>session/scheduler/</code> 只认 <code>Step</code> 接口，具体 step 由 <code>agent/runner.ts:617</code> 装配——
-      「哪些 step 进链」是装配期决定，不是调度器决定。
+      「哪些 step 进链」是装配期决定，不是调度器决定。本图只画 core 内部（它是唯一有实现的包）；
+      <code>cli/</code> / <code>server/</code> 从外部调 <code>AgentRunner</code>，<code>cordis/</code> 是被所有层注入的 DI 基座（图见 §3 分层）。
     </figcaption>
   </figure>
 
   <div class="table-wrap">
     <table>
-      <caption>packages/core/src 一级目录：职责 / 入口符号与位置 / 最容易误解的点</caption>
+      <caption>全仓模块表（父行 = 整包口径，其下的 <code>↳</code> 行是同包内模块；父行已含子行，<strong>不可相加</strong>）</caption>
       <thead>
-        <tr><th>目录</th><th>职责</th><th>入口符号与位置</th><th>最容易误解的点</th></tr>
+        <tr><th>包 / 模块</th><th>规模（文件 · 导出 · 内部依赖）</th><th>职责</th><th>入口符号与位置</th><th>最容易误解的点</th></tr>
       </thead>
       <tbody>
         <tr>
-          <td><code>session/</code></td>
-          <td>事件真相与读态：schema、JSONL 存储、fold 投影、压缩、上下文预算、检索索引</td>
+          <td><code>packages/core/</code></td>
+          <td><code>239 · 946 · 115</code></td>
+          <td>整个产品唯一的实现包：会话真相、调度、运行时装配、工具契约，以及 LLM / 记忆 / 技能 / 检索 / MCP / LSP / 网络七块能力面</td>
+          <td><code>EventLog</code> <code>session/event-log.ts:15</code>；<code>AgentRunner</code> <code>agent/runner.ts:296</code></td>
+          <td>把 core 当「一个库」。它是唯一有实现的地方，<code>cli</code> / <code>server</code> 只是薄壳，能力开关全在装配期决定。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>core/src/index.ts</code></td>
+          <td><code>1 · 210 · 47</code></td>
+          <td>策展入口：逐条显式列举对外契约（210 条全是 <code>export … from</code> 再导出，不是定义处）</td>
+          <td><code>index.ts:2</code>（策展规则注释）</td>
+          <td>以为 210 是「core 定义了 210 个东西」。这个数字量的是<strong>对外面</strong>的大小，与实现规模无关。该文件是红线：不许出现 <code>export *</code>。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>core/src/internal.ts</code></td>
+          <td><code>1 · 2 · 70</code></td>
+          <td>内部面：收窄前的原 <code>export *</code> 清单（无兼容承诺），供跨包内部使用</td>
+          <td><code>internal.ts:14</code>（<code>export { Context, Service }</code> 起）</td>
+          <td>以为它也有一份「契约」。从策展入口降级到这里是无痛的；反过来提上去才是加号——拿不准时放这里。</td>
+        </tr>
+        <tr>
+          <td><code>core/src/session/</code></td>
+          <td><code>22 · 177 · 27</code></td>
+          <td>真相与读态：事件词汇表、JSONL 落盘、fold 投影、压缩、上下文预算、用量、检索索引</td>
           <td><code>EventLog</code> <code>session/event-log.ts:15</code>；<code>foldSession</code> <code>session/fold.ts:350</code></td>
           <td>把 <code>log.state</code> 当成真相。它是可丢弃的进程内运行态，判据是 <code>current === foldSession(events)</code>。</td>
         </tr>
         <tr>
-          <td><code>session/storage/</code></td>
-          <td>JSONL 落盘：版本头、append + fsync、载入校验、残行修复</td>
-          <td><code>appendEvent</code> <code>session/storage/jsonl.ts:93</code>；<code>loadEvents</code> <code>:194</code></td>
-          <td>以为 torn tail「一律容忍」。只容忍<strong>末行且 JSON 解析失败</strong>的物理残行，中间行损坏照旧 fail loud。</td>
+          <td><span class="muted">↳</span> <code>session/event/</code></td>
+          <td><code>1 · 57 · 0</code></td>
+          <td>事件词汇表：18 个成员（<code>z.discriminatedUnion</code>）与它们的 zod schema</td>
+          <td><code>SessionEvent</code> <code>session/event/schema.ts:372</code>；<code>AssistantDeltaSchema</code> <code>:76</code></td>
+          <td>以为「加个事件类型」很便宜。它在联合里增员即改日志格式，落到磁盘上就是跨版本契约。</td>
         </tr>
         <tr>
-          <td><code>session/scheduler/</code></td>
-          <td>声明式编排骨架：Step 接口 + 游标；步数背板</td>
+          <td><span class="muted">↳</span> <code>session/scheduler/</code></td>
+          <td><code>9 · 59 · 20</code><br><span class="muted">（含 <code>steps/</code> <code>8 · 53 · 12</code>）</span></td>
+          <td>声明式编排骨架：<code>Step</code> 接口 + 游标；<code>steps/</code> 8 个文件定义了 11 个具名 step 中的 8 个（<code>request</code> / <code>tool-dispatch</code> / <code>budget-guard</code> 定义在 <code>agent/</code>）</td>
           <td><code>Scheduler</code> <code>session/scheduler/scheduler.ts:149</code>；<code>MAX_STEPS</code> <code>:147</code></td>
           <td>以为按数组顺序执行。游标只认 <code>outcome.next</code>，没显式指向就等于整条链被跳过。</td>
         </tr>
         <tr>
-          <td><code>session/scheduler/steps/</code></td>
-          <td>11 个具名 step（steps/ 下 8 个文件）</td>
-          <td><code>completion-guard.ts:454</code>、<code>denial-guard.ts:38</code>、<code>plan-guard.ts:97</code>、<code>repeat-guard.ts:54</code>、<code>overflow.ts:18</code></td>
-          <td>以为是函数库。它们是装配进 Scheduler 的 step，位置与去向都在装配处显式声明。</td>
+          <td><span class="muted">↳</span> <code>session/storage/</code></td>
+          <td><code>1 · 10 · 1</code></td>
+          <td>JSONL 落盘：版本头、append + fsync、载入校验、残行修复</td>
+          <td><code>appendEvent</code> <code>session/storage/jsonl.ts:93</code>；<code>loadEvents</code> <code>:194</code>；<code>repairTornTail</code> <code>:170</code></td>
+          <td>以为 torn tail「一律容忍」。只容忍<strong>末行且 JSON 解析失败</strong>的物理残行，中间行损坏照旧 fail loud。</td>
         </tr>
         <tr>
-          <td><code>agent/</code></td>
-          <td>运行时装配：Runner、请求 step、工具注册与分发、策略、预算、系统提示</td>
-          <td><code>AgentRunner</code> <code>agent/runner.ts:296</code>；<code>assembleTools</code> <code>agent/assembly.ts:49</code></td>
+          <td><span class="muted">↳</span> <code>session/</code> 直接文件</td>
+          <td><code>11 · 51 · 11</code></td>
+          <td>不属上面三个子目录的会话件：fold、压缩、上下文预算、token 估算、用量、检索、写作用域</td>
+          <td><code>compactSession</code> <code>session/compaction.ts:54</code>；<code>SessionIndex</code> <code>session/search-index.ts:34</code>；<code>UsageTotals</code> <code>session/usage.ts:12</code></td>
+          <td>以为它们只是 session 的附属。压缩产物本身是事件（<code>compaction/summary</code>），所以治理机制也走真相路径。</td>
+        </tr>
+        <tr>
+          <td><code>core/src/agent/</code></td>
+          <td><code>62 · 433 · 92</code></td>
+          <td>运行时装配（全仓最大模块）：Runner、请求 step、工具注册与分发、策略、预算、系统提示、团队 / 议会 / 工作流</td>
+          <td><code>AgentRunner</code> <code>agent/runner.ts:296</code>；<code>assembleTools</code> <code>agent/assembly.ts:50</code></td>
           <td>以为只有一个入口。嵌套 run（子代理 / 成员）复用同一 Runner，但关掉了完成契约的声明面。</td>
         </tr>
         <tr>
-          <td><code>agent/tools/</code></td>
-          <td>工具实现与元数据（readOnly / concludesTurn / timeoutMs）</td>
-          <td><code>ToolRegistry</code> <code>agent/tool-registry.ts:16</code></td>
+          <td><span class="muted">↳</span> <code>agent/tools/</code></td>
+          <td><code>28 · 139 · 32</code></td>
+          <td>28 个工具文件与它们的元数据（readOnly / concludesTurn / timeoutMs）</td>
+          <td><code>daluoTools</code> <code>agent/tools/index.ts:17</code></td>
           <td>以为工具就是函数。它是契约：schema 校验 + 只读元数据 + 是否结束回合都由元数据驱动。</td>
         </tr>
         <tr>
-          <td><code>hooks/</code></td>
+          <td><span class="muted">↳</span> <code>agent/team/</code></td>
+          <td><code>4 · 49 · 10</code></td>
+          <td>对等协作：命名成员、消息邮箱、共享任务板（CAS 变更）、写作用域告警</td>
+          <td><code>TeamService</code> <code>agent/team/service.ts:375</code>（CAS 在 <code>:1358</code>）</td>
+          <td>以为任务板是派发制。它是<strong>主动认领</strong>制：依赖未完成的 claim 直接被拒，revision 过期也直接拒。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>agent/council/</code></td>
+          <td><code>3 · 40 · 6</code></td>
+          <td>议会：席位结构化条目、冲突聚合、quorum 判定、复议轮次</td>
+          <td><code>aggregateCouncil</code> <code>agent/council/plan.ts:135</code>；<code>checkQuorum</code> <code>:234</code></td>
+          <td>以为裁决是建议。blocking 冲突是硬拦，只认复议（<code>maxRounds:2</code>）化解，不能绕过。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>agent/workflow/</code></td>
+          <td><code>1 · 9 · 1</code></td>
+          <td>声明式 DAG 编排：<code>nodes</code> + <code>dependsOn</code> 校验、并行 fan-out、依赖 join、失败传播</td>
+          <td><code>runWorkflow</code> <code>agent/workflow/orchestrator.ts:72</code>；<code>WORKFLOW_MAX_NODES</code> <code>:24</code></td>
+          <td>以为它自己会「智能调度」。它只做确定性 DAG：上游失败 → 下游跳过，没有任何重试与补偿。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>agent/</code> 直接文件</td>
+          <td><code>26 · 196 · 71</code></td>
+          <td>装配与护栏的接缝：request step、tool-dispatch、策略、预算闸、系统提示、上下文块、file-gate、guardian</td>
+          <td><code>createRequestStep</code> <code>agent/request-step.ts:42</code>；<code>createToolDispatchStep</code> <code>agent/tool-dispatch.ts:263</code>；<code>createPolicy</code> <code>agent/policy.ts:150</code></td>
+          <td>以为这层只是「胶水」。产品缺省行为（预算 200 轮、step 怎么连）全在 <code>runner.ts:617</code> 的装配处定，不在核心。</td>
+        </tr>
+        <tr>
+          <td><code>core/src/hooks/</code></td>
+          <td><code>1 · 12 · 3</code></td>
           <td>五个决策点派发器（request / preExecute / execute / postExecute / error）</td>
-          <td><code>dispatchRequestPoint</code> <code>hooks/decision-points.ts:80</code></td>
+          <td><code>dispatchRequestPoint</code> <code>hooks/decision-points.ts:80</code>；<code>dispatchErrorPoint</code> <code>:100</code></td>
           <td>以为有一层自研分发器。全是对 <code>ctx.waterfall</code> 的直调，改值靠 listener 的返回值。</td>
         </tr>
         <tr>
-          <td><code>llm/</code></td>
-          <td>自研 transport（fetch + SSE），配置从 env 装载</td>
-          <td><code>LlmClient</code> <code>llm/client.ts:160</code>；<code>loadLlmConfig</code> <code>llm/env.ts:47</code></td>
-          <td>以为首字节超时写死 120s。<code>DALUO_LLM_TIMEOUT_MS</code> 可覆盖（大上下文的首字节更慢）。</td>
+          <td><code>core/src/llm/</code></td>
+          <td><code>4 · 24 · 3</code></td>
+          <td>自研 transport（fetch + SSE + 重试），配置从 env 装载</td>
+          <td><code>LlmClient</code> <code>llm/client.ts:160</code>；<code>loadLlmConfig</code> <code>llm/env.ts:54</code></td>
+          <td>以为首字节超时写死 120s。<code>DALUO_LLM_TIMEOUT_MS</code> 可覆盖；上下文窗口刻意<strong>不给产品默认值</strong>，由客户声明。</td>
         </tr>
         <tr>
-          <td><code>memory/</code></td>
+          <td><code>core/src/memory/</code></td>
+          <td><code>2 · 19 · 2</code></td>
           <td>跨会话记忆：同样是事件日志 + fold，projects / global 两个 scope</td>
           <td><code>MemoryLog</code> <code>memory/memory.ts:195</code>；<code>foldMemorySession</code> <code>:112</code></td>
           <td>以为记忆是「另一套存储」。它与会话共用同一套 append + fold 形态，只是事件词汇表更小。</td>
         </tr>
         <tr>
-          <td><code>skill/</code></td>
+          <td><code>core/src/skill/</code></td>
+          <td><code>3 · 10 · 1</code></td>
           <td>技能注册与文件系统 provider（按需加载领域指令集）</td>
-          <td><code>SkillRegistry</code> <code>skill/registry.ts:26</code></td>
+          <td><code>SkillRegistry</code> <code>skill/registry.ts:26</code>；<code>FileSystemSkillProvider</code> <code>skill/fs-provider.ts:98</code></td>
           <td>以为技能目录写进静态 system。它走动态 context 块——技能随文件变化，静态前缀必须字节稳定。</td>
         </tr>
         <tr>
-          <td><code>search/</code></td>
+          <td><code>core/src/search/</code></td>
+          <td><code>2 · 9 · 1</code></td>
           <td>可丢弃派生索引（只读派生，不被真相路径读取）</td>
-          <td><code>DerivedIndex</code> <code>search/derived-index.ts:69</code></td>
-          <td>以为它是第二真相。判据只有一条：删掉它会不会丢信息——不会，所以它是派生。</td>
+          <td><code>DerivedIndex</code> <code>search/derived-index.ts:69</code>；<code>DerivedIndexBoundaryError</code> <code>:62</code></td>
+          <td>以为它是第二真相。判据只有一条：删掉它会不会丢信息——不会，所以它是派生；越界读到真相路径要抛错。</td>
         </tr>
         <tr>
-          <td><code>mcp/</code></td>
-          <td>MCP 两端：把工具暴露给外部，也把外部工具接进来</td>
+          <td><code>core/src/mcp/</code></td>
+          <td><code>6 · 22 · 5</code></td>
+          <td>MCP 两端：把工具暴露给外部（stdio server），也把外部工具接进来（client）</td>
           <td><code>MCP_PROTOCOL_VERSION</code> <code>mcp/server.ts:26</code>；<code>exposedTools</code> <code>:78</code></td>
-          <td>以为暴露工具＝全部工具。<code>exposedTools</code> 缺省只暴露只读工具。</td>
+          <td>以为暴露工具＝全部工具。<code>exposedTools</code> 缺省只暴露只读工具，且 <code>tools/call</code> 也按这份清单做白名单。</td>
         </tr>
         <tr>
-          <td><code>lsp/</code></td>
-          <td>LSP 工具与后置诊断探针</td>
+          <td><code>core/src/lsp/</code></td>
+          <td><code>5 · 18 · 7</code></td>
+          <td>LSP 工具与 write/edit 后置诊断探针</td>
           <td><code>createLspAssembly</code> <code>lsp/manager.ts:169</code></td>
-          <td>以为每次调用都 spawn 一个语言服务。同一份 config 会复用已有连接。</td>
+          <td>以为每次调用都 spawn 一个语言服务。工具与探针<strong>共享同一 manager</strong>（此前双 spawn 是 bug）。</td>
         </tr>
         <tr>
-          <td><code>net/</code></td>
-          <td>网络边界：SSRF 防护与可抓取性判定</td>
-          <td><code>assertFetchableUrl</code> <code>net/ssrf.ts:96</code></td>
+          <td><code>core/src/net/</code></td>
+          <td><code>3 · 8 · 1</code></td>
+          <td>网络边界：SSRF 防护、可抓取性判定、HTML 转文本</td>
+          <td><code>assertFetchableUrl</code> <code>net/ssrf.ts:96</code>；<code>fetchPublicText</code> <code>net/fetch.ts:83</code>、<code>htmlToText</code> <code>net/html.ts:5</code></td>
           <td>以为 <code>web_fetch</code> 是普通 fetch。它先过 SSRF 闸门，私网与元数据地址在闸口就被拒。</td>
         </tr>
         <tr>
-          <td><code>index.ts</code></td>
-          <td>策展入口：显式列举对外契约，其余进 <code>internal.ts</code></td>
-          <td><code>index.ts:2</code>（策展规则注释）</td>
-          <td>以为可以随手 <code>export *</code>。该文件是红线：新增导出必须显式列举并想清楚它是不是契约。</td>
+          <td><code>packages/core/test/</code></td>
+          <td><code>127 · 2 · 107</code></td>
+          <td>可执行的行为契约：127 个测试文件（比 <code>src/</code> 的 112 个还多），大量带 <code>★</code> 的回归用例</td>
+          <td><code>repeat-guard.test.ts:424</code>（步数护栏必须高于业务闸）</td>
+          <td>以为测试是「附属品」。本页多处结论的唯一证伪手段就是它；规模列第 2 格几乎为 0（<code>core/test</code> 只有 2 个导出）——索引器量的是对外面，而测试文件一般没有导出符号。</td>
+        </tr>
+        <tr>
+          <td><code>packages/cli/</code></td>
+          <td><code>36 · 78 · 19</code></td>
+          <td>产品入口：命令分发（run / chat / ls / mcp）、会话装配、确认通道、ink TUI</td>
+          <td><code>main()</code> <code>cli/src/run.ts:19</code>；<code>setupSession</code> <code>cli/src/cli-shared.ts:157</code></td>
+          <td>以为 cli 也有业务逻辑。它是装配方：把 <code>@daluo/core</code> 的面按 env 连起来，判断都留在 core。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>cli/src/</code></td>
+          <td><code>17 · 78 · 18</code></td>
+          <td>17 个源文件：参数解析、会话装配与晋升、用户配置、错误归类、MCP 子命令</td>
+          <td><code>parseCliArgs</code> <code>cli/src/args.ts:24</code></td>
+          <td>以为 <code>run.ts</code> 是库入口。它 <code>main()</code> 直跑且不可导出，<code>package.json</code> 的 bin 指向打包产物。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>cli/src/tui/</code></td>
+          <td><code>4 · 15 · 7</code></td>
+          <td>ink（React）单列消息流 TUI：header、滚动消息、流式尾巴、底部输入</td>
+          <td><code>tuiChat</code> <code>cli/src/tui/tui.ts:115</code></td>
+          <td>以为 ink / react 违反了仓库的依赖纪律。纪律的适用对象是<strong>根 <code>package.json</code></strong>（<code>dependencies</code> 为空，devDependency 只有 typescript 等五件）；<code>core</code> 自己的 <code>dependencies</code> 是 cordis / cosmokit / zod 三件，交互壳再多带 ink + react。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>cli/test/</code></td>
+          <td><code>19 · 0 · 16</code></td>
+          <td>入口接线测试：压缩预算不得缺席、<code>--plan</code> 真接到计划模式档</td>
+          <td><code>entry-wiring.test.ts:31</code></td>
+          <td>以为「装配漏了一根线」测不出来。这组测试就是靠读入口源码里的引用关系来兜这条。</td>
+        </tr>
+        <tr>
+          <td><code>packages/cordis/</code></td>
+          <td><code>9 · 58 · 10</code></td>
+          <td>唯一 DI 基座：Context / Service、事件总线（含 waterfall 派发）、插件 fiber 生命周期、注入注册表</td>
+          <td><code>Context</code> <code>cordis/src/context.ts:43</code>；<code>EventsService</code> <code>cordis/src/events.ts:132</code>；<code>Fiber</code> <code>cordis/src/fiber.ts:189</code></td>
+          <td>以为它是「我们写的」。它是 fork 的上游 vendor，<code>@ts-nocheck</code> 豁免、源码直跑，改它等于改上游语义。</td>
+        </tr>
+        <tr>
+          <td><code>packages/cosmokit/</code></td>
+          <td><code>6 · 68 · 5</code></td>
+          <td>cordis 的伴生工具集：数组 / 字符串 / 类型 / 时间 / 杂项helper</td>
+          <td><code>camelCase</code> <code>cosmokit/src/string.ts:13</code>；<code>contain</code> <code>cosmokit/src/array.ts:5</code></td>
+          <td>以为可以直接引它图方便。它是 vendor 面，业务代码要的工具应走 <code>@daluo/core</code> 的策展入口。</td>
+        </tr>
+        <tr>
+          <td><code>packages/server/</code></td>
+          <td><code>4 · 3 · 4</code></td>
+          <td>最小 HTTP 壳：外部可调 agent 会话，product-v1 的换壳生长点</td>
+          <td><code>createDaluoServer</code> <code>server/src/server.ts:123</code></td>
+          <td>以为它自己手写了一套工具装配。它已改成与 CLI/MCP <strong>同源</strong>装配（此前手写漏了 lsp 等面）。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>server/src/</code></td>
+          <td><code>1 · 3 · 3</code></td>
+          <td>一个文件 244 行：路由、请求校验、按请求建 run、SSE 回包</td>
+          <td><code>ChatRequest</code> <code>server/src/server.ts:74</code></td>
+          <td>以为「1 个文件」= 已废弃。它是刻意的最小面，只依赖 <code>core</code> / <code>core/internal</code> / <code>cordis</code> 三者。</td>
+        </tr>
+        <tr>
+          <td><span class="muted">↳</span> <code>server/test/</code></td>
+          <td><code>3 · 0 · 2</code></td>
+          <td>装配一致性测试：工具根、记忆可 recall、guardian 真拦、compact 自愈、无通道时 fail-safe deny</td>
+          <td><code>server-assembly.test.ts:107</code>（同源装配回归）</td>
+          <td>以为 HTTP 侧是「另一条代码路径」。装配漂移是真事故，回归就钉在这些用例上。</td>
+        </tr>
+        <tr>
+          <td><code>scripts/</code></td>
+          <td><code>10 · 18 · 2</code></td>
+          <td>dev 期工具与闸：代码结构图索引器、站点闸、可擦除语法门、API 面快照、构建、安装验证</td>
+          <td><code>buildIndexFromFs</code> <code>scripts/code-graph.ts:145</code>；<code>computeSurface</code> <code>scripts/api-surface.ts:45</code>；<code>check-docs-site.ts:1</code></td>
+          <td>以为这些都该进 <code>packages/</code>。索引器要用 <code>typescript</code>（devDependency）——放进去会给发布物背几十 MB 依赖。</td>
         </tr>
       </tbody>
     </table>
   </div>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/04-governance.html">第四章 · 会话治理</a><span class="upcoming">编写中</span>（预算、压缩、记忆、检索四块）。</li>
-    <li>spec：<code>spec/derived-index.md</code>（派生 vs 真相的判别标准）、<code>spec/skill.md</code>、<code>spec/mcp-server.md</code>。</li>
+    <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层</a>（<code>session/</code> 的真相与读态）、<a href="chapters/04-governance.html">第四章 · 会话治理</a>（预算、压缩、记忆、检索四块）。</li>
+    <li>spec：<code>spec/engineering-skeleton.md</code>（monorepo 与包边界）、<code>spec/derived-index.md</code>（派生 vs 真相的判别标准）、<code>spec/sdk-surface.md</code>（策展入口判据）。</li>
   </ul>
 
   <p class="part">第二部分 · 四个机制</p>
@@ -597,7 +755,7 @@
     <span class="code-src">packages/core/src/session/storage/jsonl.ts:239-248</span>
     <pre><code>      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**才容忍——
       // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
-      if (tolerate &amp;&amp; i === lastContentIdx &amp;&amp; events.length &gt; 0) {
+      if (tolerate &amp;&amp; i === lastContentIdx &amp;&amp; events.length > 0) {
         opts.onTruncated?.({
           file,
           line: i + 1,
@@ -740,7 +898,7 @@
   <div class="code">
     <span class="code-src">packages/core/src/session/scheduler/scheduler.ts:173-184</span>
     <pre><code>      count += 1
-      if (count &gt; MAX_STEPS) {
+      if (count > MAX_STEPS) {
         throw new Error(`Scheduler: 超过 ${MAX_STEPS} 步仍未结束（疑似死循环）`)
       }
       const step = this.steps.get(current)
@@ -927,7 +1085,7 @@
   </p>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a><span class="upcoming">编写中</span></li>
+    <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a></li>
     <li>spec：<code>spec/scheduler.md</code>（含 §3.1 textLoop 改判的完整论证）。</li>
   </ul>
 
@@ -975,7 +1133,7 @@
     const claimed = claimsUnverified(lastAssistantTextOf(input.events), input.claimPatterns)
     // 结构化豁免：本轮登记过**有效**的「不可验证」声明 → 自述不再算未确认（且声明已入日志可审计）
     const exempted = input.verification.exemptionTool !== undefined
-      &amp;&amp; unverifiableDeclarations(input.events, input.verification.exemptionTool).length &gt; 0
+      &amp;&amp; unverifiableDeclarations(input.events, input.verification.exemptionTool).length > 0
     unverifiedClaimed = claimed &amp;&amp; !exempted</code></pre>
   </div>
 
@@ -1066,15 +1224,15 @@
 
   <div class="code">
     <span class="code-src">packages/core/src/session/scheduler/steps/denial-guard.ts:50-60</span>
-    <pre><code>      const counts = countDenials(log.snapshot().filter((e) =&gt; e.seq &gt; fromSeq))
+    <pre><code>      const counts = countDenials(log.snapshot().filter((e) => e.seq > fromSeq))
       // 累计**先判**（与当前连续无关）：真跑里模型的典型形态是「撞一次 → 换个只读命令做对照 → 再撞」
       // ——连续永远到不了 3，只有累计能看出「它一直在撞」（Run 5：17 次拒绝、最长连续 10，交替分布）
-      if (counts.total &gt;= maxTotal) return { next: 'end', reason: 'denial-loop-abandoned' }
+      if (counts.total >= maxTotal) return { next: 'end', reason: 'denial-loop-abandoned' }
       if (counts.consecutive &lt; minThreshold) {
         nudgedAt = 0 // 不再打转 → 重置（下次打转重新提醒）
         return { next }
       }
-      const reached = thresholds.filter((t) =&gt; t &lt;= counts.consecutive).at(-1) ?? 0
+      const reached = thresholds.filter((t) => t &lt;= counts.consecutive).at(-1) ?? 0
       if (reached &lt;= nudgedAt) return { next } // 这一档已提醒过，不重复刷屏
       nudgedAt = reached</code></pre>
   </div>
@@ -1091,13 +1249,13 @@
       if (!tracker) return { next }
       // exact 优先：更具体、更可解释（两档同到时报 exact）
       const exact = tracker.lastChain()
-      if (exact &amp;&amp; exact.count &gt;= stopAt) {
+      if (exact &amp;&amp; exact.count >= stopAt) {
         ctx.repeatStop = { kind: 'exact', toolName: exact.toolName, count: exact.count, stopAt }
         return { next: 'end', reason: 'repeat-loop-abandoned' }
       }
       const limit = goalActive(log) ? classStopAtGoal : classStopAt
       const cls = tracker.lastClassChain()
-      if (cls &amp;&amp; cls.count &gt;= limit) {</code></pre>
+      if (cls &amp;&amp; cls.count >= limit) {</code></pre>
   </div>
 
   <p>
@@ -1109,7 +1267,7 @@
   <div class="code">
     <span class="code-src">packages/core/src/session/scheduler/steps/plan-guard.ts:127-135</span>
     <pre><code>      const turns = planTurnsSinceEnter(log.snapshot(), true)
-      if (turns &gt;= planMaxTurns) {
+      if (turns >= planMaxTurns) {
         ctx.planStop = { turns, maxTurns: planMaxTurns }
         return { next: 'end', reason: 'plan-unconverged' }
       }
@@ -1130,17 +1288,17 @@
 
   <div class="code">
     <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:82-93</span>
-    <pre><code>    run: async (ctx: StepContext, log: EventLog): Promise&lt;StepOutcome&gt; =&gt; {
+    <pre><code>    run: async (ctx: StepContext, log: EventLog): Promise&lt;StepOutcome> => {
       compacted += 1
-      if (compacted &gt; maxCompactions) {
+      if (compacted > maxCompactions) {
         // 优雅停（不 throw）：把原因交给 runner → stopReason + 返回文本（spec/compaction.md 演进节）
         ctx.compactionStop = { attempts: maxCompactions }
         return { next: 'end', reason: 'compaction-failed' }
       }
       const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep
       // 逐次减半。注：默认熔断 maxCompactions=2 时真实序列只有 [keep, keep/2]——minKeep 下限在
-      // maxCompactions&gt;=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
-      // （消息数 &lt;= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m &gt;&gt; keep）无此问题，记录不特判。
+      // maxCompactions>=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
+      // （消息数 &lt;= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m >> keep）无此问题，记录不特判。
       const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)</code></pre>
   </div>
 
@@ -1155,7 +1313,7 @@
   </p>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章</a><span class="upcoming">编写中</span>与<a href="chapters/04-governance.html">第四章</a><span class="upcoming">编写中</span></li>
+    <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章</a>与<a href="chapters/04-governance.html">第四章</a></li>
     <li>spec：<code>spec/a2-plan-goal.md</code>（A2b 完成契约全节）、<code>spec/policy.md</code>（拒绝熔断）、<code>spec/repeat-reminder.md</code>、<code>spec/budget.md</code>。</li>
   </ul>
 
@@ -1256,7 +1414,7 @@
   </ol>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/04-governance.html">第四章 · 会话治理</a><span class="upcoming">编写中</span>（第 6 条的完整事故复盘在那里）。</li>
+    <li>深潜：<a href="chapters/04-governance.html">第四章 · 会话治理</a>（第 6 条的完整事故复盘在那里）。</li>
     <li>spec：<code>spec/compaction.md</code>（活锁改判节）、<code>spec/jsonl-store.md</code>（演进节）。</li>
   </ul>
 
@@ -1484,7 +1642,7 @@
   </ol>
 
   <ul class="extend">
-    <li>深潜：每条决策的展开分散在五章，索引见 <a href="#chapters">§13 章节导航</a><span class="upcoming">编写中</span></li>
+    <li>深潜：每条决策的展开分散在五章，索引见 <a href="#chapters">§13 章节导航</a></li>
     <li>spec：<code>spec/decision-points.md</code>（分派器与红线）、<code>spec/sdk-surface.md</code>（策展入口判据）。</li>
   </ul>
 
@@ -1524,7 +1682,7 @@
   </ul>
 
   <ul class="extend">
-    <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a><span class="upcoming">编写中</span></li>
+    <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a></li>
     <li>spec：<code>spec/a2-plan-goal.md</code>（「闸必须能失败」的实践）、<code>spec/system-prompt.md</code>（静态/动态分层）。</li>
   </ul>
 
@@ -1541,22 +1699,22 @@
     </li>
     <li>
       <a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
-      <span class="upcoming">编写中</span>
+      
       <span class="desc">Step 接口与游标、11 个 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
     </li>
     <li>
       <a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a>
-      <span class="upcoming">编写中</span>
+      
       <span class="desc">工具契约与注册表、有界并发与保序落盘、五个 waterfall 派发点、策略档位与确认通道。</span>
     </li>
     <li>
       <a href="chapters/04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
-      <span class="upcoming">编写中</span>
+      
       <span class="desc">轮次与结果预算、上下文预算与压缩事件、压缩活锁的复盘、跨会话记忆、可丢弃派生索引的边界。</span>
     </li>
     <li>
       <a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
-      <span class="upcoming">编写中</span>
+      
       <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
     </li>
   </ul>
@@ -1571,7 +1729,7 @@
   </nav>
 
   <footer class="site-footer">
-    <p>本次解读基于 commit <code>db1cb4f</code>（该 commit 已在本仓库核对存在）。</p>
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
     <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
     <p>静态页：零 JS、零外部依赖、零 CDN。深色模式只切换设计 token。</p>
   </footer>

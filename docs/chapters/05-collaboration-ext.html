@@ -1,0 +1,1685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第五章 · 协作与扩展：团队、议会、编排、MCP/LSP — 大罗源码解读</title>
+<meta name="description" content="大罗（daluo）协作与扩展层深潜：临时成员与议会席位的两套配额、身份 id 与可重用名字、任务板 CAS 的写串行段、完成门与义务核验、议会三值裁决与否决硬拦、workflow 确定性 DAG 的失败传播、MCP 双向与 LSP 单 manager 接缝，含真实代码引用与踩坑清单。">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<nav class="site-nav" aria-label="站内导航">
+  <span class="brand">大罗 · 源码解读</span>
+  <a href="../index.html">← 总览</a>
+  <a href="#forms">协作形态</a>
+  <a href="#team">团队</a>
+  <a href="#board">任务板</a>
+  <a href="#council">议会</a>
+  <a href="#workflow">编排</a>
+  <a href="#ext">外部能力</a>
+  <a href="#traps">坑</a>
+  <a href="#decisions">决策</a>
+</nav>
+
+<div class="layout">
+
+<aside class="toc">
+  <h2>本页目录</h2>
+  <ol>
+    <li><a href="#forms">§1 三种协作形态与边界</a></li>
+    <li><a href="#team">§2 团队：编制、身份、散伙</a></li>
+    <li><a href="#board">§3 任务板：CAS 与完成门</a></li>
+    <li><a href="#council">§4 议会：结构化裁决与否决</a></li>
+    <li><a href="#workflow">§5 声明式编排：workflow DAG</a></li>
+    <li><a href="#ext">§6 对外能力两端：MCP 与 LSP</a></li>
+    <li><a href="#traps">§7 反直觉与易踩坑清单</a></li>
+    <li><a href="#decisions">§8 关键设计决策</a></li>
+    <li><a href="#chapters">§9 章节导航</a></li>
+  </ol>
+</aside>
+
+<main>
+
+  <h1>第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</h1>
+
+  <p class="lede">
+    前四章讲的是<strong>一个</strong> agent 怎么跑：真相是一份事件日志、主循环是声明式 step、工具走决策点、治理动作都留事件痕迹。
+    这一章讲<strong>多</strong>：成员之间怎么不打架、意见怎么变成可裁决的结构、一批独立任务怎么并发跑完、以及这台机器怎么跟外面交换能力。
+    仍然按<strong>不变量 / 判定条件（逐字代码）/ 失败模式 / 为什么不是另一种写法</strong>四件套写，每条引用都能在仓库里核对。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，
+      行号按本页写作时的 <code>packages/</code> 源码计。自检闸 <code>scripts/check-docs-site.ts</code>
+      会逐条验「文件存在 + 行号在文件长度内」——所以下面没有一条是编的；凡是我没真读过的，一律标「未核实」。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
+      （<code>git cat-file</code> 报 <code>not a git repository</code>），故该 hash 我<strong>无法在本地核对</strong>。
+      同理，本章之外的四章页由并行任务产出，本页 §9 指向它们的链接在本页写作时<strong>是否已落盘未核实</strong>。
+    </p>
+  </div>
+
+  <h2 id="forms">§1 三种协作形态与边界</h2>
+
+  <p>
+    协作面不是一个能力，是<strong>四种拓扑</strong>并存，各自的执行体、调度者和真相落点都不同。先把边界摆清楚，
+    后面每一节都只讲其中一个：
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>四种协作拓扑（对照 <code>spec/agent-team.md:96-102</code> 与 <code>spec/council.md:126-133</code> 的两张分工表）</caption>
+      <thead>
+        <tr><th>形态</th><th>语义</th><th>拓扑</th><th>调度者</th><th>真相落点</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>subagent</code></td>
+          <td>派一次活，拿结果</td>
+          <td>树（父子单向）</td>
+          <td>LLM 逐次调用</td>
+          <td><code>subagent/start</code> <code>subagent/report</code></td>
+        </tr>
+        <tr>
+          <td><code>workflow</code></td>
+          <td>确定性 DAG 一次性执行</td>
+          <td>DAG</td>
+          <td>确定性调度器（纯函数）</td>
+          <td><code>workflow/start</code> <code>workflow/end</code></td>
+        </tr>
+        <tr>
+          <td><code>team</code></td>
+          <td>命名成员 + 对等协作</td>
+          <td>树（创建）+ 对等（数据面）</td>
+          <td>LLM + 事件唤醒</td>
+          <td><code>team/*</code> 落 <strong>Root 会话日志</strong></td>
+        </tr>
+        <tr>
+          <td><code>council</code></td>
+          <td>结构化对抗审议</td>
+          <td>team 之上的<strong>编排策略</strong></td>
+          <td>编排函数 <code>runCouncil</code></td>
+          <td>复用 team 三件套，<strong>不新增原语</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>团队身份是隐式的</strong>：<code>TeamId</code> 就是 Root 会话的 <code>sessionId</code>，没有「创建团队」事件。
+      可证伪点：<code>TeamService</code> 的 <code>teamId</code> 取值只来自 <code>log.state.sessionId</code>，缺 <code>session/created</code> 直接抛
+      <code>TEAM_NO_SESSION</code>（<code>packages/core/src/agent/team/service.ts:460-464</code>）——想造一个「TeamId ≠ 会话 id」的团队，
+      在类型与运行时都无路可走（<code>fold</code> 还会把 <code>teamId</code> 不符的事件<strong>整条跳过</strong>，见 §3.4）。
+    </p>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 840 380" role="img" aria-labelledby="fig-forms-t">
+      <title id="fig-forms-t">三种协作形态：subagent 树、workflow 纯数据 DAG、team 对等数据面；council 长在 team 之上</title>
+
+      <rect class="svg-truth" x="300" y="24" width="240" height="64" rx="8"></rect>
+      <text class="svg-title" x="312" y="50">Root 会话（隐式 Lead）</text>
+      <text class="svg-sub svg-mono" x="312" y="70">TeamId = sessionId（无创建事件）</text>
+
+      <rect class="svg-box" x="16" y="200" width="248" height="120" rx="8"></rect>
+      <text class="svg-title" x="28" y="228">subagent：派一次活</text>
+      <text class="svg-sub" x="28" y="250">树状、从属、工具面收窄</text>
+      <text class="svg-sub" x="28" y="268">子 run 不 enable（单层防线）</text>
+
+      <rect class="svg-box" x="296" y="200" width="248" height="120" rx="8"></rect>
+      <text class="svg-title" x="308" y="228">workflow：确定性 DAG</text>
+      <text class="svg-sub" x="308" y="250">纯数据 nodes + dependsOn</text>
+      <text class="svg-sub svg-mono" x="308" y="268">workflow/orchestrator.ts:24-25</text>
+
+      <rect class="svg-band" x="576" y="200" width="248" height="120" rx="8"></rect>
+      <text class="svg-title" x="588" y="228">team：对等协作</text>
+      <text class="svg-sub" x="588" y="250">共享任务板 + 对等 mailbox</text>
+      <text class="svg-sub svg-mono" x="588" y="268">council 长在它之上</text>
+
+      <path class="arrow" d="M420 88 L420 140 L140 140 L140 200"></path>
+      <path class="arrow-head" d="M140 200 L135 190 L145 190 Z"></path>
+      <path class="arrow" d="M420 140 L420 200"></path>
+      <path class="arrow-head" d="M420 200 L415 190 L425 190 Z"></path>
+      <path class="arrow" d="M420 140 L700 140 L700 200"></path>
+      <path class="arrow-head" d="M700 200 L695 190 L705 190 Z"></path>
+
+      <text class="svg-note" x="16" y="340">三者并存而非替代：树（subagent）· DAG（workflow）· 树 + 对等数据面（team）</text>
+      <text class="svg-note" x="16" y="366">council 不引入新原语：席位 = 成员、辩论 = mailbox、否决 = 任务板阻塞项</text>
+    </svg>
+    <figcaption>
+      顶上是唯一的装配主体：Root 会话（隐式 Lead），<code>TeamId</code> 就是它的 <code>sessionId</code>。
+      三个盒子是三种协作形态——注意箭头只表示「由同一装配方拉起」，不是替代关系：<code>subagent</code> 与 <code>workflow</code>
+      在第二章的工具面里，<code>team</code> 的成员执行器是<strong>另一条</strong>路径（<code>peer.ts</code>），不是 <code>runSubagent</code>。
+    </figcaption>
+  </figure>
+
+  <h3>1.1 peer 不是 subagent：这一层最关键的一条边界</h3>
+
+  <p>
+    成员执行器叫 <code>runPeer</code>，<strong>刻意不复用</strong> <code>runSubagent</code>。理由写在文件头，也决定了后面所有防递归机制的形状：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/peer.ts:1-8</span>
+    <pre><code>/**
+ * peer 执行器（spec/agent-team.md 决策 7）：对等成员的会话执行 + teamDepth 防递归。
+ *
+ * **为什么不是 runSubagent**：subagent 是「派一次活拿结果」的从属执行体——工具面被收窄且
+ * **不继承 subagent 能力**，「子 run 不 enable」的硬编码单层防线正建立在这一点上。
+ * peer 恰恰相反：它是对等成员，必须保留**团队工具面**（发消息 / 认领任务板），
+ * 否则 mailbox 与 task board 无消费者，Teams 退化成 subagent。
+ * peer 保留了团队能力 → 旧防线失效 → 换成这里的显式深度控制。</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>深度超限时 <code>spawn_teammate</code> 根本不在工具表里</strong>——模型看不到它，而不是调用后被拒。
+      判据是纯函数 <code>canSpawnTeam(depth) = depth &lt; TEAM_MAX_DEPTH</code>（<code>TEAM_MAX_DEPTH = 1</code>，
+      <code>packages/core/src/agent/team/peer.ts:22</code>、<code>:123-124</code>），装配点只有一行
+      <code>if (canSpawnTeam(depth)) tools.unshift(spawnTeammate)</code>（<code>packages/core/src/agent/team/tools.ts:717-718</code>）。
+      可证伪：E2E 断言 peer 调用该工具得到的是「未注册」错误（<code>packages/core/test/agent/team-e2e.test.ts:197</code>）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：如果改成「运行期拒绝」，防线就依赖模型把 <code>caller</code> 传对才触发——
+    而「工具不存在」对模型是硬事实，不依赖它配合。旧防线（子 run 不 enable）在这里<strong>恰好失效</strong>：
+    peer 必须保留团队工具面，否则对等消息与任务板没有消费者。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最省事的做法是让 peer 复用 <code>runSubagent</code>，代价是它拿不到团队工具面
+    （发消息 / 认领任务板），邮箱与任务板立刻变成没人消费的摆设——「Teams 退化成 subagent」。
+    第二道防线仍存在：<code>TeamService</code> 对非 Lead 的创建请求抛 <code>TEAM_LEAD_REQUIRED</code>
+    （<code>packages/core/src/agent/team/service.ts:603-607</code>），两道并存、互不替代。
+  </p>
+
+  <h2 id="team">§2 团队：编制、身份、散伙</h2>
+
+  <p>
+    成员有三件必须落进 Root 日志的东西：花名册、对等消息、共享任务板。这一节讲<strong>编制</strong>（谁占多少额度、什么时候退场）
+    与<strong>身份</strong>（谁是谁）；任务板本身在 §3。
+  </p>
+
+  <h3>2.1 两套配额：临时员工 vs 议会席位</h3>
+
+  <p>
+    成员分两类，配额<strong>互不挤占</strong>：<code>kind: 'temp'</code> 占 <code>maxMembers</code>（缺省 8），
+    <code>kind: 'seat'</code> 占 <code>councilSeats</code>（缺省 8）。判定条件就一段分流：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/service.ts:615-624</span>
+    <pre><code>      const active = this.getRoster()
+      if (kind === 'seat') {
+        const seats = active.filter((m) => m.kind === 'seat').length
+        if (seats >= this.config.councilSeats) {
+          throw new TeamError(
+            `team: 议会席位数达上限 ${this.config.councilSeats}（独立配额，不占临时成员额度）`,
+            'TEAM_SEAT_LIMIT',
+          )
+        }
+      } else if (active.filter((m) => m.kind !== 'seat').length >= this.config.maxMembers) {</code></pre>
+  </div>
+
+  <p>
+    最后一行截断处（第 624 行）的判据是：<strong>非席位的活跃成员数 ≥ <code>maxMembers</code> 就抛
+    <code>TEAM_MEMBER_LIMIT</code></strong>。注意它数的是 <code>getRoster()</code>——已过滤掉 <code>released</code> 墓碑：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/service.ts:484-486</span>
+    <pre><code>  getRoster(): readonly Member[] {
+    return this.log.state.team.members.filter((m) => m.phase !== 'released')
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>「查 10 轮 bug、每轮 3 人」的额度始终是 3，不累积。</strong>可证伪：<code>released</code> 的成员不计入
+      <code>getRoster()</code>，因此不占 <code>maxMembers</code>；而 <code>failed</code> 的<strong>计入</strong>（它永久占名）。
+      两条都有测试：<code>packages/core/test/agent/team-service.test.ts:1107</code>（两套配额互不挤占）、
+      <code>:1120</code>（<code>councilSeats</code> 满 → <code>TEAM_SEAT_LIMIT</code>，但不影响临时成员）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：两套配额若合并成一套，常驻的三清席位会长期占着额度——
+    「QA 拉 3 人查 bug、干完散伙」这个主场景跑 10 轮就再也建不出人（<code>spec/agent-team.md:18</code> 把这条写成设计动机）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：参照物 dsh 的成员<strong>全为常驻</strong>，它的 <code>maxMembers</code> 语义是「历史累计」
+    （<code>spec/agent-team.md:18</code> 引其原文 <code>Maximum teammates a team may ever create, including failed ones</code>）。
+    daluo 不能照抄，因为它的主场景是「反复组织临时小组」；替代做法也不是「把席位也算进同一额度」——
+    那等于让长期资源承诺与按需消耗互相挤占。故取「临时成员 + 墓碑释放」+ 保留常驻载体（议会席位）。
+  </p>
+
+  <h3>2.2 身份 id 与可重用的名字</h3>
+
+  <p>
+    <code>released</code> 会<strong>释放名字</strong>（同名可重建），于是同一名字在不同时期指向不同的人。
+    若身份靠名字判，历史消息、收件箱、唤醒全会失指。所以身份用单调不回收的 <code>mem-&lt;n&gt;</code>，名字退化为显示标签：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/event/schema.ts:199-208</span>
+    <pre><code>export const TeamMemberSchema = z.object({
+  /**
+   * 成员**身份 id**（spec/agent-team.md 决策 20，对齐 dsh 的 live `Agent` 身份 + `senderId/targetId`）。
+   *
+   * **为什么名字不够**：`released` 会**释放名字**（同名可重用）——于是同一名字在不同时期
+   * 指向不同的人，历史消息、收件箱、已读游标全靠名字就会**失指/串味**（新成员读到前任的消息）。
+   * 故身份用单调不回收的 `mem-&lt;n>`，名字退化为**可复用的显示标签**（仅活跃期唯一）。
+   * Lead 的保留 id 是 `lead`（`mem-` 前缀保证不撞）。
+   */
+  id: z.string().min(1),</code></pre>
+  </div>
+
+  <p>
+    运行侧的对应判据是 <code>nameTaken</code>：<strong>含 <code>failed</code> 占名、不含 <code>released</code></strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/service.ts:587-589</span>
+    <pre><code>  private nameTaken(name: string): boolean {
+    return name === LEAD_NAME || this.log.state.team.members.some((m) => m.name === name &amp;&amp; m.phase !== 'released')
+  }</code></pre>
+  </div>
+
+  <p>
+    投影层必须同意这套语义——否则会出现「<code>spawn_teammate</code> 回报成功、花名册里却没有这个人」。
+    <code>fold</code> 的规则是：<strong>按 id 建索引</strong>，同一 id 的 phase 只能沿这张表走：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:257-263</span>
+    <pre><code>        const allowed: Record&lt;string, readonly string[]> = {
+          provisioning: ['active', 'failed', 'released'],
+          active: ['released'],
+          failed: [],
+          released: [],
+        }
+        if (!(allowed[prior.phase] ?? []).includes(event.member.phase)) {</code></pre>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 840 280" role="img" aria-labelledby="fig-life-t">
+      <title id="fig-life-t">成员 phase 状态迁移：provisioning → active | failed | released，released 是该身份的终态</title>
+
+      <rect class="svg-box" x="16" y="104" width="140" height="64" rx="8"></rect>
+      <text class="svg-title" x="28" y="130">不在花名册</text>
+      <text class="svg-sub svg-mono" x="28" y="150">spawn 之前</text>
+
+      <rect class="svg-truth" x="216" y="104" width="164" height="64" rx="8"></rect>
+      <text class="svg-title" x="228" y="130">provisioning</text>
+      <text class="svg-sub" x="228" y="150">占名（落事件）</text>
+
+      <rect class="svg-box" x="436" y="32" width="170" height="64" rx="8"></rect>
+      <text class="svg-title" x="448" y="58">active</text>
+      <text class="svg-sub" x="448" y="78">prompt 已落盘</text>
+
+      <rect class="svg-box" x="436" y="176" width="170" height="64" rx="8"></rect>
+      <text class="svg-title" x="448" y="202">failed</text>
+      <text class="svg-sub" x="448" y="222">永久占名 · 不可唤醒</text>
+
+      <rect class="svg-band" x="660" y="104" width="164" height="64" rx="8"></rect>
+      <text class="svg-title" x="672" y="130">released</text>
+      <text class="svg-sub" x="672" y="150">墓碑 · 名字释放</text>
+
+      <path class="arrow" d="M156 136 L216 136"></path>
+      <path class="arrow-head" d="M216 136 L206 131 L206 141 Z"></path>
+      <path class="arrow" d="M380 120 L406 120 L406 64 L436 64"></path>
+      <path class="arrow-head" d="M436 64 L426 59 L426 69 Z"></path>
+      <path class="arrow" d="M380 152 L406 152 L406 208 L436 208"></path>
+      <path class="arrow-head" d="M436 208 L426 203 L426 213 Z"></path>
+      <path class="arrow" d="M606 64 L636 64 L636 136 L660 136"></path>
+      <path class="arrow-head" d="M660 136 L650 131 L650 141 Z"></path>
+      <path class="cross" d="M380 136 L520 136 L520 152 L652 152"></path>
+
+      <text class="svg-note" x="16" y="252">非法跃迁（如 released → active）在 fold 层拒应用并记入 team.failures（fold.ts:257-263）</text>
+    </svg>
+    <figcaption>
+      实线加粗的是占名那一步：先落 <code>provisioning</code>（失败也永久占名），成功才 <code>active</code>。
+      虚线是「启动中就散伙」（罕见但合法）——三条出边都从 <code>provisioning</code> 出发，
+      而 <code>released</code> 与 <code>failed</code> 都<strong>没有再出发的边</strong>。
+    </figcaption>
+  </figure>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>同一身份 id 的 <code>released</code> 是终态、不可复活；但同名的新 id 是合法新成员。</strong>
+      可证伪：把 <code>mem-1</code> 走完 <code>provisioning → released → active</code>，投影拒最后一条并记违规
+      （<code>packages/core/test/session/team-schema.test.ts:52-56</code>）；而 <code>mem-2</code> 用同一个名字重新
+      <code>provisioning</code> 则<strong>不</strong>报违规（同文件 <code>:31</code> 起）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：投影层若按<strong>名字</strong>建索引，「释放后同名可重建」就是坏的——
+    它会把同名的 <code>released → provisioning</code> 判成「墓碑复活」而整条拒收，于是
+    <code>spawn_teammate</code> 回报成功、花名册里却没有这个人（<code>spec/agent-team.md:355</code> 记了这个实证 bug：
+    实测 <code>roster=[]</code>、<code>phase=released</code>、2 条投影违规）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：更自然的做法是「名字即身份」（用 <code>senderName</code>/<code>targetName</code> 判）。
+    它的代价已经发生过：收件箱按名字过滤 → 新成员读到前任的消息、继承前任的已读位置（<code>spec/agent-team.md:353-366</code> 的对照表）。
+    另一条替代是「名字永不重用」（dsh 的做法：failed member permanently consumes its name），代价是临时小组无法轮换——
+    两套语义并存才是正解：<code>failed</code> 永久占名（对齐 dsh），<code>released</code> 释放名字（daluo 的临时编制）。
+  </p>
+
+  <h2 id="board">§3 任务板：CAS 与完成门</h2>
+
+  <p>
+    共享任务板是团队的<strong>数据面</strong>：谁都能建、认领、退回、改依赖。并行写一个共享结构，
+    最自然的做法是「读当前 → 判断 → 写回」——这正是本仓库踩过的最重的一类坑（见 §7 第 3 条）。
+    这一节讲它现在怎么保证不打架。
+  </p>
+
+  <h3>3.1 写串行段：读-校验-写在链内原子完成</h3>
+
+  <p>
+    所有变更方法的公开入口都是同一个形状：把内部实现丢进 <code>serialize</code>。
+    串行段里只有<strong>短临界区</strong>，重入直接执行：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/service.ts:428-434</span>
+    <pre><code>  private serialize&lt;T>(fn: () => Promise&lt;T>): Promise&lt;T> {
+    if (this.inWrite) return fn() // 重入（peer 回调内再调本服务）——同属外层原子段
+    const run = async (): Promise&lt;T> => {
+      this.inWrite = true
+      try {
+        return await fn()
+      } finally {</code></pre>
+    <span class="code-src">packages/core/src/agent/team/service.ts:435-441（续）</span>
+    <pre><code>        this.inWrite = false
+      }
+    }
+    const next = this.writeChain.then(run, run)
+    this.writeChain = next.catch(() => undefined)
+    return next
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>两个并发的任务变更不可能读到同一份旧状态</strong>：任何一次「读当前 → 校验 → append」
+      都在同一条 <code>writeChain</code> 的同一个 then 回调里跑完，后一个必然看到前一个已 append 的结果。
+      可证伪：<code>packages/core/test/agent/team-service.test.ts:214-219</code> 用过期 revision 断言
+      <code>TEAM_TASK_STALE_REVISION</code>；配置上限那条在 <code>:1120</code>。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>（这是实测过的，不是推演）：<code>tool-dispatch</code> 用 <code>Promise.all</code>
+    并行执行同批工具调用，两个并发变更各自 check-then-act 就会读到同一份旧状态，后果有五种：
+    建任务撞 id <strong>静默丢数据</strong>（两条都报 <code>task-1</code>，日志只剩一条）、CAS 同 revision
+    <strong>双成功</strong>（两个成员都以为自己拿到了任务）、<code>maxTasks</code>/<code>maxMembers</code> 被突破、
+    <code>set_dependencies</code> 互指<strong>造环后永久死锁</strong>（claim 恒被拒、delete 恒被拒）、
+    同名并发 spawn <strong>写坏 peer 文件</strong>（会话永久不可续写）。逐条实测记录在 <code>TODO.md:706</code>。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>不给重入开口，就会自我死锁。</strong><code>spawnTeammate</code> 在串行段内 <code>await spawnPeer</code>，
+      而 peer 内部还会再调 <code>sendMessage</code>/<code>createTask</code>——那些调用若重新排队，
+      就排在<strong>正被自己占着</strong>的链后面。源码注释记了实测结果：E2E 5000ms 超时
+      （<code>packages/core/src/agent/team/service.ts:415-421</code>）。<code>inWrite</code> 标记让重入直接执行，
+      语义上也对：重入发生在外层变更尚未提交完的中间态，本就属于同一个原子段。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：只串行 <code>append</code> 是最省事的做法（<code>seq</code> 确实不撞了），
+    但<strong>校验仍在串行段外</strong>——CAS 会是假的。本仓库原来就是这样，直到审计探针 B1–B5 逐条复现才改
+    （<code>TODO.md:707</code> 的修法记录明确写了这句：「此前只串行了 <code>append</code>（seq 不撞），但校验在串行段外，故 CAS 是假的」）。
+    对齐物是 dsh 的 <code>TeamJournal.transact</code>（每 rootId 单一串行事务）。
+  </p>
+
+  <h3>3.2 CAS：revision 版本戳</h3>
+
+  <p>
+    任务条目是<strong>全量快照</strong>（不是 delta），<code>revision</code> 作 CAS 版本、从 1 起。
+    变更入口第一件事就是比对期望版本，不符即抛：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/service.ts:1357-1363</span>
+    <pre><code>    const current = this.findTask(input.taskId)
+    if (current.revision !== input.expectedRevision) {
+      throw new TeamError(
+        `team: 任务 "${current.id}" revision 过期（期望 ${input.expectedRevision}，实际 ${current.revision}）`,
+        'TEAM_TASK_STALE_REVISION',
+      )
+    }</code></pre>
+  </div>
+
+  <p>
+    通过之后统一走 <code>next = { ...current, revision: current.revision + 1 }</code>
+    （<code>packages/core/src/agent/team/service.ts:1366</code>），八个动作在 switch 里改这一个副本，
+    末尾落一条新的 <code>team/task</code> 全量快照（<code>:1524</code>）。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 400" role="img" aria-labelledby="fig-cas-t">
+      <title id="fig-cas-t">任务板一次 CAS 写入：两个并发调用都进同一条写串行链，先到者成功推进 revision，后到者读到新值被判过期</title>
+
+      <rect class="svg-box" x="16" y="96" width="176" height="88" rx="8"></rect>
+      <text class="svg-title" x="28" y="124">成员 A / 成员 B</text>
+      <text class="svg-sub" x="28" y="146">同批 tool-call 并行</text>
+      <text class="svg-sub" x="28" y="166">Promise.all 派发</text>
+
+      <rect class="svg-truth" x="232" y="88" width="272" height="104" rx="8"></rect>
+      <text class="svg-title" x="244" y="116">TeamService.serialize</text>
+      <text class="svg-sub" x="244" y="138">读 fold 态 → 校验 → append</text>
+      <text class="svg-sub" x="244" y="158">（一段原子完成）</text>
+      <text class="svg-sub svg-mono" x="244" y="178">team/service.ts:428-441</text>
+
+      <rect class="svg-box" x="552" y="32" width="272" height="72" rx="8"></rect>
+      <text class="svg-title" x="564" y="60">先到者：N → N+1</text>
+      <text class="svg-sub" x="564" y="80">落 team/task 事件（revision+1）</text>
+
+      <rect class="svg-box" x="552" y="168" width="272" height="72" rx="8"></rect>
+      <text class="svg-title" x="564" y="196">后到者：读到 N+1</text>
+      <text class="svg-sub svg-mono" x="564" y="216">TEAM_TASK_STALE_REVISION</text>
+      <text class="svg-sub" x="564" y="236">拒后重读再试</text>
+
+      <rect class="svg-box" x="16" y="280" width="280" height="84" rx="8"></rect>
+      <text class="svg-title" x="28" y="308">若各自 check-then-act</text>
+      <text class="svg-sub" x="28" y="330">两者读到同一份旧状态</text>
+      <text class="svg-sub" x="28" y="348">同 revision 双成功 / 撞 id 静默丢</text>
+
+      <path class="arrow" d="M192 140 L232 140"></path>
+      <path class="arrow-head" d="M232 140 L222 135 L222 145 Z"></path>
+      <path class="arrow" d="M504 116 L528 116 L528 68 L552 68"></path>
+      <path class="arrow-head" d="M552 68 L542 63 L542 73 Z"></path>
+      <path class="arrow" d="M504 150 L528 150 L528 204 L552 204"></path>
+      <path class="arrow-head" d="M552 204 L542 199 L542 209 Z"></path>
+      <path class="cross" d="M104 184 L104 280"></path>
+
+      <text class="svg-note" x="16" y="380">写串行段只包短临界区；成员执行放段外（team/service.ts:598-600）</text>
+    </svg>
+    <figcaption>
+      一次 CAS 写入的完整路径：两个调用都进同一条 <code>writeChain</code>，先到者把 <code>revision</code> 从 N 推到 N+1，
+      后到者拿到的是<strong>新值</strong>，于是它的 <code>expectedRevision</code> 过期、被拒——这正是「双成功」不可能发生的原因。
+      左侧虚线指向的是去掉串行段后的旧行为（实测后果见 <code>TODO.md:706</code>）。
+    </figcaption>
+  </figure>
+
+  <h3>3.3 完成门：先交回执，再核验义务</h3>
+
+  <p>
+    「完成了」不能只是一句话。任务完成前有两道检查：必须有<strong>成功回执</strong>，且回执证据要覆盖任务声明的义务：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/team/service.ts:1503-1511</span>
+    <pre><code>        const latest = this.latestTaskResult(current.id)
+        if (latest === undefined || latest.status !== 'completed') {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 缺少成功回执——先 task_report（status='completed' + summary 结论` +
+              `${current.obligations.length > 0 ? ' + 各义务命令的证据' : ''}）再 complete`,
+            'TEAM_TASK_RESULT_REQUIRED',
+          )
+        }
+        // 2) 声明的义务必须**在证据里跑过且通过**（exitCode=0）——核验的是**声明 vs 证据**，</code></pre>
+    <span class="code-src">packages/core/src/agent/team/service.ts:1512-1519（续）</span>
+    <pre><code>        //    不是服务自己去跑命令：跑命令要走 bash 工具的 policy/沙箱，任务板服务不该偷偷执行 shell。
+        const unmet = unmetObligations(current.obligations, latest.evidence)
+        if (unmet.length > 0) {
+          throw new TeamError(
+            `team: 任务 "${current.id}" 的义务未通过：${unmet.map((c) => `"${c}"`).join('、')}（须在回执证据里 exitCode=0）`,
+            'TEAM_TASK_OBLIGATION_UNMET',
+          )
+        }</code></pre>
+  </div>
+
+  <p>
+    （<code>1503-1514</code> 与 <code>1515-1519</code> 是<strong>逐字连续</strong>的原文两段，拆开只为每段不超过 12 行。）
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>任务进入 <code>completed</code> ⟹ 它的每一条 <code>obligations</code> 都有一条
+      <code>exitCode === 0</code> 的证据、命令逐字相等。</strong>
+      可证伪：无成功回执 → <code>TEAM_TASK_RESULT_REQUIRED</code>；义务未覆盖或退出码非 0 →
+      <code>TEAM_TASK_OBLIGATION_UNMET</code>（<code>packages/core/test/agent/team-service.test.ts:1765</code>、<code>:1812</code>、<code>:1823</code>）。
+      回执是<strong>独立事件</strong> <code>team/task/result</code>，不塞进 <code>team/task</code>——
+    前者是追加事实，后者是带 CAS 的状态快照。
+    </p>
+  </div>
+
+  <p>
+    <strong>诚实性边界</strong>（源码与此处都明说，不假装有而实际没有）：回执由执行者<strong>自报</strong>。
+    系统能保证的是「结构完整 + 声明被证据覆盖」，<strong>不能</strong>保证证据没被伪造——
+    要更强保证得让服务自己跑命令，那涉及沙箱与权限，任务板服务不该偷偷执行 shell
+    （<code>spec/council.md</code> 决策 13 的「诚实性边界」段）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：把回执塞进 <code>team/task</code> 快照是最自然的做法，但那样每次
+    <code>task_report</code> 都要推进一次 <code>revision</code>，CAS 会因「交回执」与「改状态」互相撞车而频繁失败；
+    而且回执是<strong>追加</strong>语义（一个任务可以有多次回执，最近一次才算数），快照只能表达「最新」。
+  </p>
+
+  <h3>3.4 投影层独立校验：service 不是唯一写入方</h3>
+
+  <p>
+    <code>fold</code> 对 <code>team/*</code> 事件做<strong>独立</strong>校验，违规「拒应用 + 记入 <code>team.failures</code>」
+    而不是 throw——因为 <code>EventLog</code> 的不变式是 <code>current === foldSession(events)</code> 恒成立，
+    对已落盘事件抛错会造成磁盘/内存分叉。任务侧的三条校验：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:317-320</span>
+    <pre><code>      const expected = priorTask ? priorTask.revision + 1 : 1
+      if (event.task.revision !== expected) {
+        return rejectTeam(state, `任务 "${event.task.id}" revision 非连续（期望 ${expected}，收到 ${event.task.revision}）`)
+      }</code></pre>
+  </div>
+
+  <p>
+    另两条在紧随其后：写作用域必须是<strong>规范化相对路径</strong>（否则「重叠告警」会拿未归一化的路径去比前缀、
+    静默漏报，<code>packages/core/src/session/fold.ts:324-330</code>），以及 <code>blockedBy</code> 不得成环
+    （<code>:332-334</code>，含自环）。成员侧则是 phase 跃迁表与身份字段不可变（§2.2）。
+  </p>
+
+  <p>
+    <code>team/*</code> 事件还带 <code>teamId</code> 路由：<strong>不是本队的事件直接跳过</strong>（不投影、不算违规）——
+    </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/fold.ts:152-159</span>
+    <pre><code>  // team 事件带 teamId 路由（审计 S4）：**别的团队**的事件直接跳过（不投影、不算违规）。
+  // TeamId = Root SessionId（spec 决策 1），故与当前会话 sessionId 不符者非本队事件——
+  // 例如 fork 继承父日志时，父队的团队态不该污染本队。
+  if (event.type.startsWith('team/')) {
+    const teamId = (event as { teamId: string }).teamId
+    // sessionId 未定（该会话尚无 session/created）时不拦——否则单条事件 fold 的场景会静默丢事件。
+    if (state.sessionId !== undefined &amp;&amp; teamId !== state.sessionId) return state
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>投影里的任务 <code>revision</code> 序列必定是 1,2,3,…；成员 <code>phase</code> 跃迁必定落在合法表内。</strong>
+      可证伪：喂 <code>[rev1, rev2, rev1]</code> → 回退那条被拒、保留 rev2，<code>failures</code> 长度 1；
+      跳号 <code>[1,3]</code> 拒；首现 <code>4</code> 拒（<code>packages/core/test/session/team-schema.test.ts:212-230</code>）；
+      <code>blockedBy</code> 成环与自环各拒一条（<code>:232-245</code>）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：只在 <code>TeamService</code> 里校验是「单一写入方」的假设——
+    而 service 不是唯一写入方：另一进程、另一入口、类型断言、并发写坏都能绕过。
+    实测证据在 <code>spec/agent-team.md</code> 决策 13 的回执段：该校验上线后拿真实组队审查日志跑，
+    <strong>直接抓出 2 条违规</strong>（三个成员并发建任务撞同一 <code>task-1</code>），证明它不是空转。
+  </p>
+
+  <h3>3.5 写作用域：告警但<strong>不</strong>阻塞</h3>
+
+  <p>
+    成员共享同一个 cwd（不做 worktree 隔离是两家共识），两个成员同时改同一片文件会互相覆盖。
+    对策是任务级写作用域——纯函数模块，放 <code>session/</code> 层（因为 <code>fold</code> 也要用同一套规则）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/team-write-scope.ts:61-64</span>
+    <pre><code>export function scopesOverlap(a: string, b: string): boolean {
+  if (a === b) return true
+  return a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}</code></pre>
+  </div>
+
+  <p>
+    <strong>判据是「路径段前缀」</strong>，不是字符串前缀：<code>src</code> 与 <code>src/a.ts</code> 重叠
+    （前者是目录、覆盖后者），而 <code>src</code> 与 <code>srcx/a.ts</code> <strong>不</strong>重叠
+    （<code>src</code> 不是 <code>srcx</code> 的路径段前缀）。两条断言分别在
+    <code>packages/core/test/session/team-write-scope.test.ts:84-92</code>。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>重叠只产生告警，绝不阻塞任何操作</strong>；且只在<strong>至少一方在办</strong>（<code>in_progress</code>）
+      的活跃任务之间比。判据是这一行：<code>if (a.status !== 'in_progress' &amp;&amp; b.status !== 'in_progress') continue</code>
+      （<code>packages/core/src/agent/team/service.ts:1255</code>）。两条都还没开工只是排期重叠——
+      喊早了会让告警贬值（对齐 dsh 任务板的同一判据）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：非法作用域若被<strong>静默丢弃</strong>，告警体系就静默失效——Lead 以为自己声明过就安全。
+    故非法项走 <code>TEAM_INVALID_WRITE_SCOPE</code> fail loud，且 <code>fold</code> 层独立再校验一次
+    （<code>packages/core/src/session/team-write-scope.ts:71-82</code> 返回 <code>invalid</code> 数组供调用方报错）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：worktree 隔离是最「干净」的答案，claudecode 与 dsh 都列为不做或限制
+    （<code>spec/agent-team.md</code> 决策 2：claudecode 的 <code>worktreePath</code> 是<strong>死字段</strong>，全仓无人赋值）。
+    另一条自然做法是「重叠即拒绝建任务」——代价是为了排期冲突挡住本来可并行的活，而真正的冲突只在开工后才发生。
+  </p>
+
+  <h2 id="council">§4 议会：结构化裁决与否决</h2>
+
+  <p>
+    team 解决了「对等协作」，但没解决「一个方案该不该做」：Lead 派三个成员审查同一个方案，
+    得到三份<strong>各说各话</strong>的意见，没有结构化对抗、没有交叉质询、没有可否决的约束。
+    议会是 team 之上的一层<strong>编排策略</strong>——席位就是成员、辩论走 mailbox、否决落到任务板。
+  </p>
+
+  <h3>4.1 席位产出必须是结构化的</h3>
+
+  <p>
+    自由文本无法裁决。每个席位的产出被 zod 校验成固定形状（additions / risks / challenges / alternatives 四类），
+    解析失败<strong>单席重试一次</strong>，仍失败记为 <code>malformed_json</code> 失败，不静默降级为空意见：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/plan.ts:48-55</span>
+    <pre><code>export const SeatContributionSchema = z.object({
+  authority: z.string().min(1),
+  summary: z.string(),
+  additions: z.array(PlanItemSchema).default([]),
+  risks: z.array(SeatRiskSchema).default([]),
+  challenges: z.array(SeatChallengeSchema).default([]),
+  alternatives: z.array(SeatAlternativeSchema).default([]),
+})</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>每条 addition/risk/challenge/alternative 恰好产生 1 条决策——无静默丢弃。</strong>
+      可证伪：<code>packages/core/test/agent/council-plan.test.ts:51</code> 构造每类各两条的席位产出，
+      断言 <code>decisions</code> 条数等于产出条数；且 <code>deferred ≠ 删除</code>——暂缓的条目仍在
+      <code>decisions</code> 里留痕，只是不进 <code>mergedItems</code>（<code>packages/core/src/agent/council/plan.ts:5-11</code> 把自己的三条不变量写在文件头）。
+    </p>
+  </div>
+
+  <h3>4.2 三值裁决：没有 merged 这个位置</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/plan.ts:69-70</span>
+    <pre><code>/** 三值裁决——**不存在第四个值**（如 merged/blended）。 */
+export type SeatVerdict = 'accepted' | 'rejected' | 'deferred'</code></pre>
+  </div>
+
+  <p>
+    「禁止折中平均」靠三层保证：<strong>数据结构层</strong>（verdict 只有三值，A 的 detail 与 B 的 detail
+    永远不会被拼成中间态）、<strong>收敛层</strong>（r2 化解只<strong>追加</strong>注记，不重写原条目）、
+    <strong>拓扑层</strong>（合成由第三个算子——平衡柱承担，它是「产出单一方案」的提案席，不是求平均的 reducer）。
+    第 1 层的可证伪点：<code>packages/core/test/agent/council-plan.test.ts:195</code> 断言
+    <code>mergedItems</code> 里的 detail 不是「甲+乙」的混合；<code>:186</code> 断言每个 verdict 都在三值集合内。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：让模型「综合两边」是最自然的做法（也是大多数多 agent 方案的实际形态），
+    但折中平均会把 A 与 B 的<strong>锐度</strong>同时砍掉——本仓库的取舍是：扩张与约束<strong>必须分属独立席位</strong>
+    （同一席位既给又砍等于自己跟自己妥协），而合成由<strong>第三个</strong>算子做。
+    缺省三柱席位（元始天尊=扩张 / 灵宝天尊=约束 / 道德天尊=平衡）就定义在
+    <code>packages/core/src/agent/council/tools.ts:50-73</code>。
+  </p>
+
+  <h3>4.3 两阶段扇出：r2 只在有冲突时发生</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/plan.ts:255-258</span>
+    <pre><code>export function shouldConveneRound2(agg: CouncilAggregate, maxRounds: number | undefined): boolean {
+  const rounds = maxRounds ?? 1 // 缺省保守：不扇
+  return rounds >= 2 &amp;&amp; agg.conflicts.length > 0
+}</code></pre>
+  </div>
+
+  <p>
+    <strong>合取条件</strong>：轮数允许<strong>且</strong> r1 产生了至少一条冲突。<code>maxRounds</code> 缺省 1——
+    也就是缺省<strong>不扇</strong>。r2 席位只输出 <code>{ conflictKey, stance, argument }</code>，<code>stance</code> 三值
+    <code>concede | hold | revise</code>，且能<strong>看到彼此 r1 的摘要</strong>（交叉质询的关键，也是「辩论」与「各说各话」的唯一区别）。
+  </p>
+
+  <p>
+    <strong>冲突检测是纯结构化比对，零关键词匹配</strong>——三类来源：① addition id 碰撞且 detail 不同；
+    ② high 风险 vs 同一 itemId 上的推荐备选；③ <code>severity: 'blocking'</code> 的 challenge。
+    比较一律<strong>精确相等</strong>，绝不用 <code>includes</code>（空 id 会让 <code>includes('')</code> 永真）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/plan.ts:162-166</span>
+    <pre><code>      if (isBlank(add.id)) {
+        // 空 id 显式拦截（否则 includes 匹配永真）
+        decisions.push({ id, source: c.authority, kind: 'addition', title: add.title || '(untitled)', rationale: 'empty item id — rejected (blank id would match-all downstream)', verdict: 'rejected' })
+        return
+      }</code></pre>
+  </div>
+
+  <p>
+    冲突按<strong>无序对</strong>去重：<code>stableConflictKey</code> 先排序再哈希，保证
+    <code>(A,B)</code> 与 <code>(B,A)</code> 同 key（<code>packages/core/src/agent/council/plan.ts:110-120</code>）——
+    冲突是无向的，谁先谁后不该产生两条冲突（<code>packages/core/test/agent/council-plan.test.ts:31</code>）。
+  </p>
+
+  <h3>4.4 否决：可被辩论化解，不可被主控绕过</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/plan.ts:224-226</span>
+    <pre><code>export function unresolvedBlockingConflicts(agg: CouncilAggregate): CouncilConflict[] {
+  return agg.conflicts.filter((c) => c.severity === 'blocking' &amp;&amp; c.status !== 'resolved')
+}</code></pre>
+  </div>
+
+  <p>
+    <code>open</code> 与 <code>persisted</code> 都是硬拦——<strong>只有 <code>resolved</code> 放行</strong>。
+    化解的唯一途径是 r2 中某席位对这条 <code>conflictKey</code> 显式让步/修订；「坚持」与「未表态」一样拦。
+    下游把守点是编译工具：有未化解否决时<strong>一条任务都不建</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/tools.ts:364-371</span>
+    <pre><code>      if (verdict.vetoes.length > 0) {
+        return {
+          kind: 'error',
+          message: `council_compile_plan: 裁决含 ${verdict.vetoes.length} 条未化解否决（方案未通过），不可编译为任务：${verdict.vetoes
+            .map((v) => v.itemId ?? v.key)
+            .join(', ')}。先传 maxRounds:2 复议，或修订方案后重新召集。`,
+        }
+      }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong><code>vetoes</code> 非空 ⟹ 没有任何任务被创建</strong>（不是「建了再删」）。
+      可证伪：<code>spec/council.md</code> 的 Testing 判据写着「有未化解否决 → error 且<strong>一条任务都不建</strong>」，
+      对应 <code>packages/core/src/agent/council/tools.ts:364-371</code> 的提前 return——它在循环建任务之前。
+      语义是「可被辩论化解的否决」，<strong>但不是主控拍板能绕过的</strong>（<code>spec/council.md:118</code>）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：让 Lead 在否决后自己拍板继续，就把「约束席位」降级成建议箱——
+    它存在的前提正是「意见只是意见、Lead 可以选择性无视」是问题（<code>spec/council.md</code> 的 Problem Statement 四条）。
+    另一条替代是自动重试或自动编译，本仓库明确否掉：编译是<strong>独立动作</strong>，
+    因为 <code>convene_council</code> 是<strong>评审</strong>工具，不该偷偷改任务板；且一次议会可能给出多条 accepted，
+    Lead 常只想先做其中几条。
+  </p>
+
+  <h3>4.5 法定人数 fail loud，席位超时先止损</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/plan.ts:234-237</span>
+    <pre><code>export function checkQuorum(validSeats: number, totalSeats: number): boolean {
+  if (totalSeats &lt;= 0) return false
+  return validSeats >= Math.ceil((totalSeats * 2) / 3)
+}</code></pre>
+  </div>
+
+  <p>
+    有效席位低于 ⌈2/3⌉ → 编排函数直接抛 <code>COUNCIL_QUORUM_NOT_MET</code>，并在错误信息里点名每个失败席位的
+    <code>kind</code>（<code>packages/core/src/agent/council/tools.ts:182-188</code>）。
+    失败分三类且可区分：<code>seat_error</code>（席位抛错）/ <code>malformed_json</code>（产出不可解析）/
+    <code>timeout</code>（等待超时）。
+  </p>
+
+  <p>
+    超时处置有个关键顺序——<strong>先叫停，再抛</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/council/tools.ts:606-616</span>
+    <pre><code>  const waited = await service.waitForMember(memberName, timeoutMs)
+  if (waited.status === 'completed') return waited.reply ?? ''
+  if (waited.status === 'running') {
+    // 超时：先叫停（止损），再抛——顺序重要，叫停失败也不能吞掉超时事实
+    try {
+      service.interruptMember({ caller: LEAD_NAME, name: memberName })
+    } catch {
+      // 已不在跑（刚好跑完）→ 不重要，超时结论照旧
+    }
+    throw new SeatTimeoutError(memberName, timeoutMs)
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>席位超时后它<strong>不再</strong>处于运行态</strong>（被 <code>interruptMember</code> 叫停），
+      而其余席位的产出<strong>不丢</strong>（各自 <code>try/catch</code> 隔离失败，只按有效人次计法定人数）。
+      可证伪：超时席位记 <code>SeatFailure{kind:'timeout'}</code> 且 <code>verdict.failures</code> 含它、
+      <code>seats</code> 里其余席位产出照旧——判据见 <code>spec/council.md</code> Testing 段「超时护栏」四条。
+      席位等待上限缺省 300 000ms、上限 3 600 000ms（<code>packages/core/src/agent/council/tools.ts:109-110</code>）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：只放开等待而不叫停，LLM 照样在烧钱（席位跑的是<strong>完整会话</strong>——
+    实测单个成员连续工作 24 分钟、213 次工具调用，<code>TODO.md:690</code>）；
+    而把解析失败的席位当「弃权」悄悄扣掉，则「没意见」与「没解析出来」不可区分——
+    这正是 <code>checkQuorum</code> 注释里点名要防的（<code>spec/council.md</code> 决策 8）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：自动重试超时席位，含义上等于「它已经跑完一轮预算还没回来，再给一轮」——
+    那等于没有预算。要复议由调用方显式传 <code>maxRounds:2</code> 或走 <code>council_reconvene</code>；
+    而复议<strong>只认 <code>failed</code></strong>：<code>interrupted</code> 是「被叫停」不是「干不成」，
+    复议它等于对超时抱怨（<code>packages/core/src/agent/council/tools.ts:299-308</code>）。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 420" role="img" aria-labelledby="fig-council-t">
+      <title id="fig-council-t">议会流水线：r1 各席位并行盲出 → 纯函数聚合 → 有冲突且有轮数时扇 r2 交叉质询 → 三值裁决 → 显式编译为任务</title>
+
+      <rect class="svg-box" x="16" y="40" width="180" height="80" rx="8"></rect>
+      <text class="svg-title" x="28" y="68">r1 并行盲出</text>
+      <text class="svg-sub" x="28" y="88">看不到彼此</text>
+      <text class="svg-sub svg-mono" x="28" y="108">SeatContribution</text>
+
+      <rect class="svg-box" x="228" y="40" width="180" height="80" rx="8"></rect>
+      <text class="svg-title" x="240" y="68">aggregateCouncil</text>
+      <text class="svg-sub" x="240" y="88">纯函数·冲突三来源</text>
+      <text class="svg-sub svg-mono" x="240" y="108">council/plan.ts:135</text>
+
+      <rect class="svg-box" x="440" y="40" width="180" height="80" rx="8"></rect>
+      <text class="svg-title" x="452" y="68">有冲突？</text>
+      <text class="svg-sub svg-mono" x="452" y="88">shouldConveneRound2</text>
+      <text class="svg-sub svg-mono" x="452" y="108">council/plan.ts:255</text>
+
+      <rect class="svg-band" x="652" y="40" width="172" height="80" rx="8"></rect>
+      <text class="svg-title" x="664" y="68">r2 交叉质询</text>
+      <text class="svg-sub svg-mono" x="664" y="88">concede | hold</text>
+      <text class="svg-sub" x="664" y="108">能看到彼此 r1 摘要</text>
+
+      <rect class="svg-box" x="228" y="220" width="180" height="88" rx="8"></rect>
+      <text class="svg-title" x="240" y="248">只追加注记</text>
+      <text class="svg-sub" x="240" y="268">不改写原条目</text>
+      <text class="svg-sub svg-mono" x="240" y="288">council/plan.ts:308</text>
+
+      <rect class="svg-box" x="440" y="220" width="180" height="88" rx="8"></rect>
+      <text class="svg-title" x="452" y="248">verdict（三值）</text>
+      <text class="svg-sub svg-mono" x="452" y="268">accepted|rejected</text>
+      <text class="svg-sub" x="452" y="288">|deferred（无 merged）</text>
+
+      <rect class="svg-box" x="652" y="220" width="172" height="88" rx="8"></rect>
+      <text class="svg-title" x="664" y="248">编译为任务</text>
+      <text class="svg-sub svg-mono" x="664" y="268">council_compile_plan</text>
+      <text class="svg-sub" x="664" y="288">vetoes 非空 → 拒</text>
+
+      <path class="arrow" d="M196 80 L228 80"></path>
+      <path class="arrow-head" d="M228 80 L218 75 L218 85 Z"></path>
+      <path class="arrow" d="M408 80 L440 80"></path>
+      <path class="arrow-head" d="M440 80 L430 75 L430 85 Z"></path>
+      <path class="arrow" d="M620 80 L652 80"></path>
+      <path class="arrow-head" d="M652 80 L642 75 L642 85 Z"></path>
+      <path class="cross" d="M738 120 L738 190 L208 190 L208 264 L228 264"></path>
+      <path class="arrow" d="M530 120 L530 220"></path>
+      <path class="arrow-head" d="M530 220 L525 210 L535 210 Z"></path>
+      <path class="arrow" d="M408 264 L440 264"></path>
+      <path class="arrow-head" d="M440 264 L430 259 L430 269 Z"></path>
+      <path class="arrow" d="M620 264 L652 264"></path>
+      <path class="arrow-head" d="M652 264 L642 259 L642 269 Z"></path>
+
+      <text class="svg-note" x="540" y="168">无冲突</text>
+      <text class="svg-note" x="300" y="182">有冲突 且 maxRounds≥2</text>
+      <text class="svg-note" x="16" y="352">冲突三来源：addition id 碰撞 · high 风险 vs 推荐备选 · blocking challenge（council/plan.ts:135-231）</text>
+      <text class="svg-note" x="16" y="378">席位超时 → 先 interrupt 止损，再按 timeout 失败留痕（council/tools.ts:606-615）</text>
+      <text class="svg-note" x="16" y="404">裁决从会话日志读；不为已记录的事实再造 council/* 事件（spec/council.md 决策 12）</text>
+    </svg>
+    <figcaption>
+      议会是一条固定流水线：r1 并行盲出 → <strong>纯函数</strong>聚合 → 只在「有冲突且轮数允许」时扇 r2 →
+      三值裁决 → 显式编译。<code>runCouncil</code> 被召集与复议共用，两条路径只差「草案与轮数缺省」
+      （<code>packages/core/src/agent/council/tools.ts:135</code> 起）。虚线是 r2 的回路：
+      <code>resolveConflictsWithRebuttals</code> 只往冲突上<strong>追加</strong>化解注记，从不重写原条目。
+    </figcaption>
+  </figure>
+
+
+  <h2 id="workflow">§5 声明式编排：workflow DAG</h2>
+
+  <p>
+    team 解决「多个成员持续协作」，council 解决「一个方案该不该做」。第三类问题是<strong>一批独立子任务的确定性执行</strong>：
+    串行 subagent 慢，让 LLM 自己协调依赖又不可重放。workflow 的答案是纯数据 DAG + 确定性调度器。
+  </p>
+
+  <h3>5.1 编排结构是纯数据，不是脚本</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/workflow/orchestrator.ts:8-12</span>
+    <pre><code>/** 声明式 DAG：nodes + dependsOn（nodeId -> 依赖的 nodeId 列表，blockedBy 语义）。 */
+export interface WorkflowSpec {
+  nodes: WorkflowNode[]
+  dependsOn: Record&lt;string, string[]>
+}</code></pre>
+  </div>
+
+  <p>
+    校验是纯函数 <code>validateWorkflow</code>：node id 唯一、<code>dependsOn</code> 引用存在、<strong>无环</strong>、node 数上限。
+    无环判定用拓扑排序计数——遍历完所有节点后计数不等就是有环：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/workflow/orchestrator.ts:53-64</span>
+    <pre><code>  const queue = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
+  let count = 0
+  while (queue.length > 0) {
+    const id = queue.shift()!
+    count += 1
+    for (const d of dependents.get(id) ?? []) {
+      const ni = (indegree.get(d) ?? 1) - 1
+      indegree.set(d, ni)
+      if (ni === 0) queue.push(d)
+    }
+  }
+  if (count !== spec.nodes.length) return { ok: false, error: 'workflow: 依赖图存在环' }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>环一定在校验期被拒，调度器永不进死循环</strong>：<code>validateWorkflow</code> 返回 <code>ok:false</code> 时
+      <code>runWorkflow</code> 第一句就 throw（<code>packages/core/src/agent/workflow/orchestrator.ts:77-78</code>）。
+      可证伪：<code>packages/core/test/agent/workflow-orchestrator.test.ts:23</code>（环 → error，fail loud 不静默）、
+      <code>:28</code>（node 数超限 → error）、<code>:105</code>（<code>maxConcurrency &lt; 1</code> → 抛错）。
+    </p>
+  </div>
+
+  <h3>5.2 失败传播：级联合成 skipped，绝不静默丢弃</h3>
+
+  <p>
+    一个 node 失败，依赖它的 node <strong>不执行</strong>，而是被级联标成 <code>skipped</code>——
+    并且这个标记会顺着依赖边一路传下去：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/workflow/orchestrator.ts:88-95</span>
+    <pre><code>  const results: WorkflowResults = {}
+  const skipped = new Set&lt;string>()
+  const markSkipped = (id: string): void => {
+    if (results[id] || skipped.has(id)) return
+    skipped.add(id)
+    results[id] = { status: 'skipped', result: '上游 node 失败，跳过' }
+    for (const d of dependents.get(id) ?? []) markSkipped(d)
+  }</code></pre>
+  </div>
+
+  <p>
+    除级联外还有一道兜底：循环结束后任何仍没有结果的 node 被标 <code>skipped</code> / <code>'未调度'</code>
+    （<code>packages/core/src/agent/workflow/orchestrator.ts:134-137</code>）——防脏输入，而不是让它悄悄消失。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>返回的 <code>results</code> 覆盖 <code>spec.nodes</code> 里的每一个 node</strong>——成功、失败、跳过三者必居其一，
+      不存在「没有结果」的 node。<code>skipped</code> 是可区分状态（不是 <code>failed</code>）：判据在
+      <code>packages/core/test/agent/workflow-orchestrator.test.ts:64</code>（依赖失败 → 下游级联 skipped，不 execute）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：静默丢弃（下游既不执行也不记录）会让 <code>workflow/end</code> 里少几个 node——
+    回放时无法区分「没跑」与「跑了但没记」，执行轨迹失去可重放性。
+  </p>
+
+  <h3>5.3 两道硬闸：node 数 fatal，并发数软节流</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/workflow/orchestrator.ts:23-25</span>
+    <pre><code>/** 硬闸（codex 三重硬闸启示）：node 数上限 + 波内并发上限，超限 fail loud（对齐 dsh「编排错误 fatal」）。 */
+export const WORKFLOW_MAX_NODES = 100
+export const WORKFLOW_MAX_CONCURRENCY = 8</code></pre>
+  </div>
+
+  <p>
+    但两个闸的<strong>行为不同</strong>：node 数超限是 <code>validateWorkflow</code> 返回错误（fatal，见 §5.1）；
+    并发上限是<strong>软节流</strong>——超出的一波排队，不报错。判据在调度循环的 while 条件
+    <code>running.size &lt; maxConcurrency &amp;&amp; ready.length &gt; 0</code>（<code>packages/core/src/agent/workflow/orchestrator.ts:100-105</code>）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：spec 明确否掉了三条替代（<code>spec/workflow.md:11</code>）——
+    「模型写 JS」（dsh workflow 的做法）是命令式；硬编码状态机违反「声明式编排」；LLM 隐式决策不可重放。
+    workflow 的 node 执行本身复用 <code>subagent</code>：每个 node 落 <code>subagent/start</code> +
+    <code>subagent/report</code>，<code>subagentId</code> 用 <code>${workflowId}/${nodeId}</code> 规范名寻址关联
+    （<code>packages/core/src/agent/tools/workflow.ts:106-118</code>）——不另造一套 node 事件契约。
+  </p>
+
+  <h2 id="ext">§6 对外能力两端：MCP 与 LSP</h2>
+
+  <p>
+    前面都是「内部怎么协作」。这一节讲两个<strong>接缝</strong>：与外部 agent 交换工具能力（MCP，双向），
+    以及与语言服务器交换代码理解（LSP，只进不出）。两者共同的约束是：<strong>不能绕过既有的策略与真相层</strong>。
+  </p>
+
+  <h3>6.1 MCP 出站：把外部工具接进来</h3>
+
+  <p>
+    客户端把 MCP server 声明的每个工具包成 daluo 的 <code>Tool</code>，名字带命名空间，错误转成
+    <code>{kind:'error'}</code> 交回模型决策：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/mcp/tools.ts:45-51</span>
+    <pre><code>export function mcpTool(client: McpRpcClient, decl: McpToolDecl, serverName?: string): Tool {
+  const name = serverName ? `mcp__${serverName}__${decl.name}` : decl.name
+  return {
+    name,
+    readOnly: false,
+    description:
+      decl.description ?? `调用 MCP 服务器工具 ${decl.name}（参数 schema 见 parameters）。`,</code></pre>
+  </div>
+
+  <p>
+    连接是<strong>进程常驻</strong>的（open 一次复用），握手 <code>initialize</code> → <code>notifications/initialized</code>
+    （<code>packages/core/src/mcp/client.ts:105-114</code>），请求按 id 配对并带超时（缺省 15 000ms，
+    <code>packages/core/src/mcp/client.ts:148-152</code>）。装配失败<strong>不杀全</strong>：
+    坏 item / 连接失败 → warn + 跳过该 server，零成功则特性关
+    （<code>packages/core/src/mcp/assembly.ts:25-45</code>）。开关是 <code>DALUO_MCP_SERVERS</code> 环境变量——
+    缺省/空/坏 JSON/非数组一律 <code>undefined</code>（<code>packages/core/src/mcp/env.ts:28-36</code>）。
+  </p>
+
+  <h3>6.2 MCP 入站：把自己暴露出去，缺省只读收窄</h3>
+
+  <p>
+    反向那一半是 <code>daluo mcp</code>：一个 stdio server，让编辑器或别的 harness 直接消费 daluo 的工具。
+    暴露面<strong>从实际装配面派生</strong>（不另列清单），缺省只暴露 <code>readOnly</code> 工具：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/mcp/server.ts:74-80</span>
+    <pre><code>/**
+ * 暴露面（唯一真源）：装配面 ∩ 收窄规则。`tools/call` 也用它做白名单——
+ * **不在暴露面里的工具一律拒**（边界是这份清单，不是「模型会不会去调」）。
+ */
+export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[] {
+  return tools.filter((t) => (readOnlyOnly ? t.readOnly : true))
+}</code></pre>
+  </div>
+
+  <p>
+    白名单在 <code>tools/call</code> 里是<strong>先于执行器</strong>的硬边界：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/mcp/server.ts:132-137</span>
+    <pre><code>      const name = typeof params.name === 'string' ? params.name : ''
+      if (name === '') return errorOf(msg.id, -32602, 'tools/call 缺 name')
+      // ★ 白名单：不在暴露面里的一律拒（含装配面里存在但被收窄掉的工具）
+      if (!exposedTools(opts.tools, opts.readOnlyOnly).some((t) => t.name === name)) {
+        return errorOf(msg.id, -32602, `工具未暴露：${name}`)
+      }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>被收窄掉的工具，其执行器一次都不会被调用</strong>——拒绝发生在执行器之前，且测试直接断言
+      <code>expect(caller).not.toHaveBeenCalled()</code>（<code>packages/core/test/mcp/server.test.ts:84-91</code>，
+      用例名原话：「白名单是边界，不是『模型不会去调』」）。
+    </p>
+  </div>
+
+  <p>
+    <strong>失败模式</strong>：若边界靠「模型不会去调」维持，外部 agent 一句 <code>bash</code> 就能在用户机器上
+    跑 <code>rm -rf /</code>——而缺省收窄意味着它拿不到这个工具（同上用例构造的正是这条请求）。
+    另一条同样致命的失败在采样层：<code>web_fetch</code> 原被标 <code>readOnly: true</code>，而契约写明
+    「只读 = 无外部世界副作用（<strong>不写网络</strong>）」——后果是 read-only profile 下自动放行任意 URL 请求，
+    且默认只读暴露面会把它透给外部 agent（<code>spec/mcp-server.md</code> 末节记了这次修正，改为 <code>false</code>）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：两处都有更自然的替代且都被否掉。
+    ①「另列一份 MCP 工具清单」——会出现「MCP 声称有 X、agent 拿不到 X」的谎报，且两处维护必然漂移
+    （审计已证实发生过：CLI <code>assembleTools</code> 与 <code>server.ts</code> 各写一份）；
+    ②「<code>tools/call</code> 直接 <code>tool.run()</code>」——会绕过 policy、文件门、结果预算，
+    而 spec 的取舍是「暴露出去的调用<strong>绕不过策略</strong>」，故必须走同一条 dispatch
+    （<code>spec/mcp-server.md</code> 决策 2）。
+  </p>
+
+  <h3>6.3 stdio 主循环：请求排队，通知不排队</h3>
+
+  <p>
+    这是 MCP server 侧最反直觉的一条。第一版是「读到一条就 <code>await</code> 一条」——读循环会卡在在飞的长任务上：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/mcp/server.ts:207-214</span>
+    <pre><code>      }
+      const method = (parsed as { method?: unknown }).method
+      // 通知：不排队（排在一个跑几分钟的任务后面 = 取消形同虚设）
+      if (typeof method === 'string' &amp;&amp; method.startsWith('notifications/')) {
+        await handleMcpMessage(opts, parsed, {
+          onCancelled: (requestId, reason) => {
+            const target = inflight.get(requestId)
+            if (target === undefined) return</code></pre>
+  </div>
+
+  <p>
+    请求走串行队列（<code>enqueue</code>，保序且保 <code>readSet</code>/<code>fileState</code> 不被并发交错），
+    通知<strong>不入队</strong>、当场处理。取消的实现是给每个在飞请求登记一个 <code>AbortController</code>，
+    <code>notifications/cancelled</code> 到达即 <code>target.abort(reason)</code>
+    （<code>packages/core/src/mcp/server.ts:213-220</code>）。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>在飞长任务能被 <code>notifications/cancelled</code> 中止。</strong>
+      可证伪且有变异验证：把通知也塞进串行队列（即退化成第一版）→「在飞长任务能被取消」用例<strong>超时红</strong>
+      （<code>packages/core/test/mcp/server.test.ts:170</code>，spec 记录 5s timeout）。
+      这证明该用例钉的正是「通知不被长任务挡住」这条性质，不是摆设。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：串行处理一切最简单、也最容易写出「取消收不到」的 bug——
+    而 <code>run_agent</code> 这类工具可能跑几分钟，用户按了停止却还在烧 token、改文件。
+    另一条硬约束是 <strong>stdout 只写 JSON</strong>（噪音一律 stderr）：这是 claudecode <code>structuredIO</code>
+    的教训（<code>spec/mcp-server.md</code> 决策 6）。
+  </p>
+
+  <h3>6.4 LSP：单 manager、两消费者</h3>
+
+  <p>
+    LSP 接缝的问题很具体：同一份 config 会被两个消费者用——<code>lsp</code> 工具（符号 / 定义 / 引用 / hover）
+    与 write/edit 的<strong>后置诊断</strong>。若各自 <code>new LspServerManager</code>，同一份 config 会 spawn 两个 server 进程。
+    修法是把 manager 收敛成一个，两消费者共享：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/lsp/manager.ts:169-180</span>
+    <pre><code>export function createLspAssembly(
+  configs: readonly LspServerConfig[],
+  opts?: DiagnosticsProbeOptions,
+): LspAssembly | undefined {
+  if (!configs || configs.length === 0) return undefined
+  const manager = new LspServerManager(configs)
+  return {
+    tool: createLspToolFromManager(manager),
+    probe: createDiagnosticsProbeFromManager(manager, opts),
+    close: () => manager.close(),
+  }
+}</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>同一份 config 在一次会话里只 spawn 一个 server 进程。</strong>
+      可证伪：<code>packages/core/test/lsp/manager.test.ts:27</code> 让 demo server 自己记录 spawn 次数，
+      断言「lsp 工具 + probe 共用一个进程」；<code>:55</code> 断言 <code>close</code> 后进程退出（无孤儿）。
+      <code>configs</code> 为空 → <code>undefined</code>（特性关，零回归）。
+    </p>
+  </div>
+
+  <p>
+    懒连接本身也是并发安全的——<code>ensure()</code> 用 <code>opening</code> promise 去重，失败复位可重试
+    （<code>packages/core/src/lsp/manager.ts:43-59</code>）。这条在源码注释里被标为「抽离时顺带修的现有竞态」：
+    原实现并发首开会双 spawn。
+  </p>
+
+  <p>
+    后置诊断的语义是<strong>尽力而为，绝不 fail edit</strong>：probe 内部 <code>pickStrict</code> 只认扩展名命中的 config
+    （不兜底 spawn），任何失败都返回空串：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/lsp/diagnostics.ts:92-101</span>
+    <pre><code>  const timeoutMs = opts?.timeoutMs ?? 2500
+  return async (path: string): Promise&lt;string> => {
+    try {
+      const d = await manager.probeDiagnostics(path, timeoutMs)
+      if (!d) return ''
+      return formatDiagnosticsBlock(path, d.diagnostics, opts)
+    } catch {
+      return ''
+    }
+  }</code></pre>
+  </div>
+
+  <p>
+    诊断文本并入该次 <code>tool/result.output</code>（不是动态附件注入）——于是它自动随
+    <code>fold → to-llm</code> 以 tool role 透传下轮 request，「agent 为何二次 edit」的依据可重放，
+    且<strong>不新增 SessionEvent</strong>（契约零改动，<code>spec/c3-lsp.md</code> 演进节）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：为诊断新造一个事件类型最「干净」，但它是 <code>tool/result</code> 的内容而非
+    新事实——造新事件等于把同一件事记两遍（重复真相）；而动态附件注入会让诊断<strong>不进日志</strong>，
+    下轮模型看不看得见取决于内存态，与「会话真相＝事件日志」直接冲突。
+    开关同样是环境变量：<code>DALUO_LSP_SERVERS</code>，<strong>宽松解析</strong>——坏值 → 特性关（<code>packages/core/src/lsp/env.ts:16-22</code>），
+    与 <code>loadLlmConfig</code> 的 fail-loud 恰好相反，因为 LSP 是可选能力、缺省没有它也得能跑。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 400" role="img" aria-labelledby="fig-ext-t">
+      <title id="fig-ext-t">对外能力两端：MCP 出站把外部工具接进 daluo 的 dispatch，MCP 入站把装配面按只读收窄后暴露；LSP 是单 manager 两消费者</title>
+
+      <rect class="svg-box" x="16" y="32" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="28" y="60">外部 MCP server</text>
+      <text class="svg-sub svg-mono" x="28" y="80">DALUO_MCP_SERVERS</text>
+      <text class="svg-sub" x="28" y="98">stdio / http</text>
+
+      <rect class="svg-box" x="248" y="32" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="260" y="60">mcpTool 包装</text>
+      <text class="svg-sub svg-mono" x="260" y="80">mcp__&lt;server&gt;__&lt;tool&gt;</text>
+      <text class="svg-sub" x="260" y="98">错误 → {kind:'error'}</text>
+
+      <rect class="svg-truth" x="248" y="168" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="260" y="196">同一条 dispatch</text>
+      <text class="svg-sub" x="260" y="216">policy · 文件门 · 结果预算</text>
+      <text class="svg-sub" x="260" y="234">绕不过</text>
+
+      <rect class="svg-box" x="480" y="32" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="492" y="60">daluo mcp（入站）</text>
+      <text class="svg-sub svg-mono" x="492" y="80">exposedTools(tools)</text>
+      <text class="svg-sub" x="492" y="98">缺省只读收窄</text>
+
+      <rect class="svg-box" x="712" y="32" width="112" height="76" rx="8"></rect>
+      <text class="svg-title" x="724" y="60">外部</text>
+      <text class="svg-title" x="724" y="80">harness</text>
+      <text class="svg-sub" x="724" y="98">编辑器</text>
+
+      <rect class="svg-box" x="480" y="168" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="492" y="196">工具未暴露 → 拒</text>
+      <text class="svg-sub svg-mono" x="492" y="216">-32602</text>
+      <text class="svg-sub" x="492" y="234">执行器不被调用</text>
+
+      <rect class="svg-box" x="248" y="292" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="260" y="320">DALUO_LSP_SERVERS</text>
+      <text class="svg-sub" x="260" y="340">宽松解析 · 坏值即关</text>
+      <text class="svg-sub svg-mono" x="260" y="358">lsp/env.ts:16-22</text>
+
+      <rect class="svg-band" x="480" y="292" width="200" height="76" rx="8"></rect>
+      <text class="svg-title" x="492" y="320">单 manager</text>
+      <text class="svg-sub" x="492" y="340">lsp 工具 + 后置诊断</text>
+      <text class="svg-sub svg-mono" x="492" y="358">lsp/manager.ts:169-180</text>
+
+      <rect class="svg-box" x="712" y="292" width="112" height="76" rx="8"></rect>
+      <text class="svg-title" x="724" y="320">一个</text>
+      <text class="svg-title" x="724" y="340">server</text>
+      <text class="svg-sub" x="724" y="358">进程</text>
+
+      <path class="arrow" d="M216 70 L248 70"></path>
+      <path class="arrow-head" d="M248 70 L238 65 L238 75 Z"></path>
+      <path class="arrow" d="M348 108 L348 168"></path>
+      <path class="arrow-head" d="M348 168 L343 158 L353 158 Z"></path>
+      <path class="arrow" d="M446 206 L470 206 L470 88 L480 88"></path>
+      <path class="arrow-head" d="M480 88 L470 83 L470 93 Z"></path>
+      <path class="arrow" d="M680 70 L712 70"></path>
+      <path class="arrow-head" d="M712 70 L702 65 L702 75 Z"></path>
+      <path class="cross" d="M580 108 L580 168"></path>
+      <path class="arrow" d="M348 292 L348 244"></path>
+      <path class="arrow-head" d="M348 244 L343 254 L353 254 Z"></path>
+      <path class="arrow" d="M448 330 L480 330"></path>
+      <path class="arrow-head" d="M480 330 L470 325 L470 335 Z"></path>
+      <path class="arrow" d="M680 330 L712 330"></path>
+      <path class="arrow-head" d="M712 330 L702 325 L702 335 Z"></path>
+
+      <text class="svg-note" x="16" y="392">出站绕不过策略（同一条 dispatch）；入站是白名单边界；LSP 单 manager 防双 spawn</text>
+    </svg>
+    <figcaption>
+      两条外部能力路径共用一条纪律：<strong>边界写在代码里，不写在「对方会守规矩」的假设里</strong>。
+      MCP 出站的调用必须走 agent 循环同一个 <code>executeCall</code>（否则绕过 policy）；
+      MCP 入站的 <code>tools/call</code> 先过白名单（否则收窄形同虚设）；LSP 的 manager 收敛成一个
+      （否则同 config 双 spawn）。虚线是「收窄掉的名字到这里就断了」——拒绝发生在执行器之前。
+    </figcaption>
+  </figure>
+
+  <h2 id="traps">§7 反直觉与易踩坑清单</h2>
+
+  <p>
+    下面八条都是<strong>本仓库实际踩过</strong>的（带锚点），不是推演。每条的形态都一样：一个看起来无害的默认做法，
+    在一个特定条件下变成静默错误。
+  </p>
+
+  <ol class="traps">
+    <li>
+      <h4>① 只串行 <code>append</code> 不等于 CAS——校验在串行段外就是假的</h4>
+      <p>
+        最省事的并发修法是「让 <code>append</code> 排队」（<code>seq</code> 不撞了，看起来修好了）。
+        但 check-then-act 的<strong>校验</strong>仍在段外：两个并发变更读到同一份旧状态，于是 CAS 同 revision
+        <strong>双成功</strong>、建任务撞 id 静默丢数据。修法是整个「读-校验-写」进同一段。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:402-413</code>（为什么必须）、<code>TODO.md:707</code>（修法记录）</span>
+    </li>
+
+    <li>
+      <h4>② 串行段必须开重入口，否则自己把自己锁死</h4>
+      <p>
+        <code>spawnTeammate</code> 在段内 <code>await spawnPeer</code>，peer 内部会再调 <code>sendMessage</code>/<code>createTask</code>。
+        那些调用若重新排队，就排在<strong>正被自己占着</strong>的链后面——E2E 实测 5000ms 超时。
+        加 <code>inWrite</code> 让重入直接执行，语义上也对：它本就属于同一个原子段。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:415-422</code>、<code>TODO.md:708</code></span>
+    </li>
+
+    <li>
+      <h4>③ 全局共享的运行时目录，测试无权清理</h4>
+      <p>
+        真实事故：一个<strong>成员</strong>在执行审查时自己跑了 <code>npm test</code> → <code>team-e2e</code> 的
+        <code>afterEach</code> 执行 <code>rm -rf PEERS_DIR</code> → 删掉了它自己及同批成员正在写的会话文件 →
+        该成员会话从零重来（117 条历史全失，磁盘只剩 <code>seq 118+</code>）。修法是加 <code>setPeersDir()</code>
+        让测试隔离到自己的临时目录，测试不再 import/删除全局路径。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/peer.ts:24-37</code>（注释里写着「测试**不得** delete 它」）、<code>TODO.md:678-682</code></span>
+    </li>
+
+    <li>
+      <h4>④ 团队事件若自建一条 append 链，会和主会话撞 seq 并崩掉整个 run</h4>
+      <p>
+        事故现场：Root 日志 <code>seq=13</code> 被写<strong>两次</strong>（<code>goal/set</code> 与 <code>team/member</code>），
+        随后 <code>EventLog.append</code> 因「lastSeq=14，收到 16」<strong>崩掉整个 run</strong>。
+        根因是两条 promise chain 并发读同一个 <code>snapshot()</code> 各算各的 seq。修法是把 <code>TeamService</code>
+        的落盘委托给注入的同一个串行器（<code>appendEvent</code>）。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:466-474</code>、<code>packages/core/src/agent/runner.ts:494-495</code>、<code>TODO.md:670-675</code></span>
+    </li>
+
+    <li>
+      <h4>⑤ 发出去 ≠ 收到了：消息「已发送」是谎报</h4>
+      <p>
+        成员跑完后不在运行，但工具仍回「已发送」——消息<strong>永不被消费</strong>（死信）而调用方不知情。
+        定案是双事件：<code>team/message/queued</code>（durable 入队，先于任何投递尝试）+
+        <code>team/message/delivered</code>（目标<strong>真消费</strong>才写），<code>pending = queued − delivered</code>。
+        daluo 没有 mid-turn steer，故发表面<strong>恒为 <code>queued</code></strong>——宁可少报，不可谎报。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1026-1044</code>、<code>packages/core/src/session/fold.ts:285-299</code>、<code>spec/agent-team.md</code> 决策 27</span>
+    </li>
+
+    <li>
+      <h4>⑥ 名字可重用，但身份判据若也用名字就会串味</h4>
+      <p>
+        <code>released</code> 释放名字（同名可重建），于是同一名字在不同时期指向不同的人。投影层原来<strong>按名字</strong>建索引，
+        看到同名的 <code>released → provisioning</code> 判「墓碑复活」而整条拒收——结果 <code>spawn_teammate</code>
+        回报成功、花名册里却没有这个人（实测 <code>roster=[]</code>、2 条投影违规）。
+        修法是身份用 <code>mem-&lt;n&gt;</code>、名字退化为显示标签，收件箱按身份 id 过滤。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/session/fold.ts:218-236</code>、<code>packages/core/src/agent/team/service.ts:970-974</code>、<code>spec/agent-team.md:353-366</code></span>
+    </li>
+
+    <li>
+      <h4>⑦ 工具 id 不能用「长度 + 1」派生——墓碑与外部写入会让它回填旧号段</h4>
+      <p>
+        <code>tasks.length + 1</code> 看起来等价于「最大编号 + 1」，但只要日志里出现
+        <code>length ≠ max</code>（他方写入 / 跨版本日志 / 未来裁剪墓碑），派生出的 id 就会撞上已有号段：
+        <code>team/task</code> 被同 id 覆盖 → <strong>静默丢数据</strong>；<code>team/message</code> 被 fold 拒收 →
+        消息永久丢而服务仍报「已送出」。故改「已有 id 的<strong>最大编号</strong> + 1」（单调不回收），空间耗尽 fail loud。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1147-1165</code>、<code>TODO.md:917-918</code></span>
+    </li>
+
+    <li>
+      <h4>⑧ 「完成了」不能只是一句话：先交回执，再核验义务</h4>
+      <p>
+        任务完成原来只落一个 <code>status='completed'</code>——没有结论、没有证据、没有度量。
+        现在 <code>complete</code> 有两道门：必须有成功回执（否则 <code>TEAM_TASK_RESULT_REQUIRED</code>），
+        且每条 <code>obligations</code> 都要在证据里跑过且 <code>exitCode=0</code>（否则
+        <code>TEAM_TASK_OBLIGATION_UNMET</code>）。<strong>边界要写清</strong>：核验的是「声明 vs 证据」，
+        不保证证据没被伪造——服务不自己跑命令。
+      </p>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1500-1518</code>、<code>packages/core/test/agent/team-service.test.ts:1765</code>、<code>:1812</code></span>
+    </li>
+  </ol>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>边界条件补充</strong>（本页第 3 个坑的余波）：跨进程<strong>持久</strong>只对席位开口子——
+      席位会话落 <code>&lt;项目&gt;/.daluo/seats/&lt;authority&gt;.jsonl</code>，而临时成员仍在 <code>tmpdir</code> 且
+      <strong>按项目分桶</strong>（<code>sha1(realpath(项目目录))</code> 前 12 位 hex）。不分桶的后果已写进注释：
+      两个项目里各自的 <code>reviewer</code> 会读写同一份会话文件，B 项目能看到 A 项目的任务文本
+      （<code>packages/core/src/agent/team/peer.ts:68-95</code>）。跨进程 mailbox 仍在 Out of Scope（dsh 亦 process-local）。
+    </p>
+  </div>
+
+  <h2 id="decisions">§8 关键设计决策</h2>
+
+  <ol class="decisions">
+    <li class="decision">
+      <h4><span class="dn">01</span>成员身份用 <code>mem-&lt;n&gt;</code>，名字只是可重用标签</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          <code>released</code> 释放名字 → 同名在不同时期指向不同的人。身份判据若用名字，历史消息、收件箱、
+          唤醒全会失指。身份单调不回收 + 名字活跃期唯一，两种语义各归其位。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/team/service.ts:585-589</code>、<code>session/fold.ts:218-263</code>、<code>packages/core/test/session/team-schema.test.ts:45</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md</code> 决策 20</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">02</span>台账两套配额：临时成员与议会席位互不挤占</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          席位是「长期资源承诺」（常驻、可积累上下文），临时员工是「按需消耗」（用完散伙）。
+          合成一套会让常驻席位长期占着额度，把「反复组织临时小组」的主场景挤死。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/team/service.ts:45-51</code>、<code>:615-624</code>、<code>packages/core/test/agent/team-service.test.ts:1107</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md</code> 决策 0 与配额表</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">03</span>深度闸是结构性的：超限时工具不注册</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          运行期拒绝依赖模型把 <code>caller</code> 传对才触发；「工具不存在」对模型是硬事实。
+          peer 必须保留团队工具面，故旧的「子 run 不 enable」防线失效，必须换成显式深度控制。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/team/peer.ts:22</code>、<code>:123-124</code>、<code>agent/team/tools.ts:717-718</code>、<code>packages/core/test/agent/team-e2e.test.ts:197</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md</code> 决策 7</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">04</span>任务板变更收敛到一条写串行链（真 CAS）</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          并行工具调用让 check-then-act 读到同一份旧状态，后果是静默丢数据 / 双成功 / 上限被突破 / 造环死锁。
+          串行段只包短临界区，成员执行放段外——否则并行成员退化成逐个跑。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/team/service.ts:428-441</code>、<code>:596-600</code>、<code>packages/core/test/agent/team-service.test.ts:214</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md</code> 决策 12 与 Testing「任务 CAS」</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">05</span>投影层独立校验，违规「拒应用 + 记录」而非 throw</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          <code>current === foldSession(events)</code> 必须恒成立——对已落盘事件抛错会让磁盘/内存分叉。
+          校验只放 service 不够：service 不是唯一写入方（他方进程 / 手写日志 / 类型断言都能绕）。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/fold.ts:102-106</code>、<code>:315-334</code>、<code>packages/core/test/session/team-schema.test.ts:212-245</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-team.md</code> 决策 13</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">06</span>完成门：先交回执，再核验义务；边界说清「不保证没伪造」</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          「完成了」若只是一句话，就没有结论、没有度量、无从复查，复议（<code>council_reconvene</code>）
+          与义务核验都无从挂载。服务<strong>不</strong>自己跑命令（那要走 bash 的 policy/沙箱），只比对声明与证据。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/team/service.ts:1500-1518</code>、<code>packages/core/test/agent/team-service.test.ts:1765</code>、<code>:1812</code>、<code>:1823</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/council.md</code> 决策 13（含「诚实性边界」）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">07</span>议会裁决三值离散，否决只能靠辩论化解</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          verdict 只有 <code>accepted|rejected|deferred</code>，<strong>不存在 merged</strong>——A 与 B 的 detail
+          永远不会被拼成中间态。未化解的 blocking 是硬拦，编译期<strong>一条任务都不建</strong>；
+          但可被 r2 的显式让步/修订化解。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/council/plan.ts:69-70</code>、<code>:224-226</code>、<code>agent/council/tools.ts:364-371</code>、<code>packages/core/test/agent/council-plan.test.ts:195</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/council.md</code> 决策 6、7、12</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">08</span>r2 只在「有冲突且轮数允许」时扇出，缺省不扇</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          绝大多数方案没有真冲突，不该为此多跑一轮全员 LLM 调用。无冲突 → 零额外扇出，退化为单轮；
+          <code>maxRounds</code> 缺省 1（保守）。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/council/plan.ts:255-257</code>、<code>packages/core/test/agent/council-debate.test.ts:36</code>、<code>:40</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/council.md</code> 决策 5</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">09</span>席位超时先 interrupt 止损，法定人数按有效产出判</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          只放开等待而不叫停，LLM 照样在烧钱（席位跑完整会话）。而把解析失败当「弃权」悄悄扣分母，
+          就分不清「没意见」与「没解析出来」——故低于 ⌈2/3⌉ 直接抛错。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/council/tools.ts:109-110</code>、<code>:182-188</code>、<code>:606-617</code>、<code>agent/council/plan.ts:234-237</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/council.md</code> 决策 8、11</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">10</span>workflow 编排是纯数据 DAG，失败传播成 skipped</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          脚本式（模型写 JS）是命令式、硬编码状态机与 LLM 隐式决策都不可重放。纯数据 DAG 让调度器可单测；
+          失败必须显式传播（级联 skipped），绝不静默丢弃。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/workflow/orchestrator.ts:8-13</code>、<code>:88-95</code>、<code>:134-137</code>、<code>packages/core/test/agent/workflow-orchestrator.test.ts:64</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/workflow.md</code> 关键决策 1、2</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">11</span>MCP 暴露面 = 装配面 ∩ 只读收窄，白名单先于执行器</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          另列清单会产生「声称有 X、实际拿不到 X」的谎报且必然漂移；收窄若只靠描述文本，
+          外部 agent 一句 <code>bash</code> 就能在用户机器上执行。边界必须是代码里的白名单。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>mcp/server.ts:74-80</code>、<code>:133-137</code>、<code>packages/core/test/mcp/server.test.ts:84-91</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/mcp-server.md</code> 决策 1、3、4</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">12</span>LSP 单 manager 两消费者，诊断并入 tool/result</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          两个消费者各自 <code>new LspServerManager</code> 会让同 config 双 spawn；诊断若走动态附件注入就
+          <strong>不进日志</strong>，下轮模型看不看得见取决于内存态，与「会话真相＝事件日志」冲突。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>lsp/manager.ts:43-59</code>、<code>:169-180</code>、<code>lsp/diagnostics.ts:92-101</code>、<code>packages/core/test/lsp/manager.test.ts:27</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/c3-lsp.md</code> 演进节与演进 2「单 manager 收敛」</dd>
+      </dl>
+    </li>
+  </ol>
+
+  <h2 id="chapters">§9 章节导航</h2>
+
+  <p>
+    五章按「真相 → 循环 → 工具 → 治理 → 协作」的顺序下钻。本章（第五章）是最后一章，
+    读完可以顺着 pager 回到总览把四个机制串起来看。
+  </p>
+
+  <ul class="chapters">
+    <li>
+      <a href="01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+      <span class="desc">schema 与格式版本、append 的三道校验、torn tail 容忍边界、fold 的合并规则与 team 系校验。</span>
+    </li>
+    <li>
+      <a href="02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
+      <span class="desc">Step 接口与游标、护栏 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
+    </li>
+    <li>
+      <a href="03-tools-decision-points.html">第三章 · 工具与决策点</a>
+      <span class="desc">工具契约与注册表、有界并发与保序落盘、五个 waterfall 派发点、策略档位与确认通道。</span>
+    </li>
+    <li>
+      <a href="04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
+      <span class="desc">轮次与结果预算、上下文压缩事件、跨会话记忆、可丢弃派生索引的边界。</span>
+    </li>
+    <li>
+      <a href="05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
+      <span class="desc">本章（你正在读）：两套配额与成员身份、任务板 CAS 与完成门、议会三值裁决与否决、workflow 失败传播、MCP 双向与 LSP 接缝。</span>
+    </li>
+  </ul>
+
+  <nav class="pager" aria-label="翻页">
+    <ul>
+      <li><a href="04-governance.html">← 上一章 · 会话治理：预算、压缩、记忆、检索</a></li>
+      <li><a href="../index.html">下一章 · 总览：事件为真相、步骤为分支、护栏为底线 →</a></li>
+    </ul>
+  </nav>
+
+  <footer class="site-footer">
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
+    <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
+  </footer>
+
+</main>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,1293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第二章 · 主循环：Scheduler 与 steps — 大罗源码解读</title>
+<meta name="description" content="大罗（daluo）主循环深潜：Step 接口与 outcome 游标、护栏 step 的分工与阈值、MAX_STEPS 背板与业务闸的边界、装配期显式连线，附真实代码引用、踩坑清单与反直觉记录。">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<nav class="site-nav" aria-label="站内导航">
+  <span class="brand">大罗 · 源码解读</span>
+  <a href="../index.html">← 总览</a>
+  <a href="#cursor">游标</a>
+  <a href="#guards">护栏分工</a>
+  <a href="#backplane">背板边界</a>
+  <a href="#wire">装配连线</a>
+  <a href="#traps">坑</a>
+  <a href="#decisions">决策</a>
+  <a href="#chapters">章节</a>
+</nav>
+
+<div class="layout">
+
+<aside class="toc">
+  <h2>本页目录</h2>
+  <ol>
+    <li><a href="#cursor">§1 Step 与游标：主循环为什么不是 for</a></li>
+    <li><a href="#guards">§2 护栏 step 的分工（8 文件 / 9 step）</a></li>
+    <li><a href="#backplane">§3 背板与业务闸的边界</a></li>
+    <li><a href="#wire">§4 装配期显式连线</a></li>
+    <li><a href="#traps">§5 反直觉与易踩坑清单</a></li>
+    <li><a href="#edges">§6 边界条件与平台差异</a></li>
+    <li><a href="#decisions">§7 关键设计决策</a></li>
+    <li><a href="#chapters">§8 章节导航</a></li>
+  </ol>
+</aside>
+
+<main>
+
+  <h1>第二章 · 主循环：Scheduler 与 steps</h1>
+
+  <p class="lede">
+    这一章讲一件事：<strong>一次 agent 会话的「执行」是怎么被编排出来的</strong>。
+    答案不是一个大 <code>for</code> 循环里塞满 <code>if</code>，而是一个 outcome 驱动的步进调度器——
+    <strong>循环等于游标回归</strong>，<strong>分支等于一个具名 step 返回不同的 <code>outcome</code></strong>。
+    调度器只认 <code>{ id, run }</code> 这张接口，业务语义（护栏、去向、阈值）全部由 <code>agent/</code> 在<strong>装配期</strong>显式连线。
+    下面每个机制按<strong>不变量 / 判定条件（逐字代码）/ 失败模式 / 为什么不是另一种写法</strong>四件套写，引用全部可在本仓库核对。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，行号按本页写作时的
+      <code>packages/</code> 源码计。闸 <code>scripts/check-docs-site.ts</code> 会逐条验：文件必须存在、行号必须在文件长度内。
+      另有一条本页专属的坑：<strong>step 数组的顺序不参与执行</strong>——顺序只影响注册，去向由每条 <code>outcome.next</code> 决定。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
+      （<code>git -C . log</code> 报 <em>not a git repository</em>），故无法在本地核对这个 hash 是否存在、
+      更无法核对「该 commit 时代码就是这个样子」。凡涉及「本副本之外」的事实（该 commit、CI 运行结果、各章的并行产出进度），本页一律不当作已核实。
+    </p>
+  </div>
+
+  <h2 id="cursor">§1 Step 与游标：主循环为什么不是 for</h2>
+
+  <p>
+    调度器本体只有 38 行（<code>packages/core/src/session/scheduler/scheduler.ts:149-186</code>，全文 186 行）。
+    它由三个类型 + 一个类组成：<code>Step</code>（执行单元）、<code>StepOutcome</code>（step 之间<strong>唯一</strong>的通信通道）、
+    <code>RunResult</code>（结束时的可观测状态），以及 <code>Scheduler</code>（持有 <code>Map&lt;StepId, Step&gt;</code> 与初始游标）。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/scheduler.ts:119-130</span>
+    <pre><code>export interface StepOutcome {
+  /** 下一步 step id，或 'end' 结束。 */
+  next: StepId | 'end'
+  /** 可选：调试/审计用原因。 */
+  reason?: string
+}
+
+export interface Step {
+  id: StepId
+  /** run 里经 ctx 做决策点、经 log append 事件/读状态；返回 outcome 决定下一步。 */
+  run(ctx: StepContext, log: EventLog): Promise&lt;StepOutcome>
+}</code></pre>
+  </div>
+
+  <p>
+    <code>run</code> 拿两样东西：<code>ctx</code>（<code>StepContext</code>，决策点与装配运行态的承载体）和
+    <code>log</code>（<code>EventLog</code>）。它<strong>不返回业务结论</strong>，只返回「下一步去哪」。
+    这就是「背板不认业务」的机械保证：调度器能看到的全部信息，只有 <code>next: 'end' | StepId</code>。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>第 N+1 次被执行的 step，恒等于第 N 次 <code>step.run</code> 返回值里的 <code>outcome.next</code></strong>
+      （当它不等于 <code>'end'</code> 时）；调度器里没有任何第二条改游标的路径。
+      证伪它只需一条测试：<code>packages/core/test/session/scheduler/scheduler.test.ts:71</code> 让 step <code>a</code> 返回 <code>b</code>、
+      <code>b</code> 返回 <code>a</code>，断言执行序是 <code>[a, b, a]</code> 且 <code>result.steps === 3</code>——
+      若把 <code>current = outcome.next</code> 改成按数组下标推进，这条立刻转红。
+    </p>
+  </div>
+
+  <h3>1.1 判定条件：游标推进的全部代码</h3>
+
+  <p>
+    <code>run</code> 的循环体一共 12 行，其中 4 行是两处 fail-loud 的护栏，2 行推进游标：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/scheduler.ts:172-178</span>
+    <pre><code>    for (;;) {
+      count += 1
+      if (count > MAX_STEPS) {
+        throw new Error(`Scheduler: 超过 ${MAX_STEPS} 步仍未结束（疑似死循环）`)
+      }
+      const step = this.steps.get(current)
+      if (!step) {</code></pre>
+    <span class="code-src">packages/core/src/session/scheduler/scheduler.ts:179-184（续）</span>
+    <pre><code>        throw new Error(`Scheduler: outcome 指向未注册 step '${current}'`)
+      }
+      const outcome = await step.run(ctx, log)
+      if (outcome.next === 'end') return { endedAt: current, steps: count }
+      current = outcome.next
+    }</code></pre>
+  </div>
+
+  <p>
+    注意 <code>for (;;)</code> 这个写法：它<strong>没有递增条件、没有终止条件</strong>，唯一的出路是
+    <code>outcome.next === 'end'</code> 触发的 <code>return</code>，或两处 <code>throw</code>。
+    「循环」在 daluo 里不是控制流语法，而是<strong>某个 step 返回了一个指向早期 step 的 <code>next</code></strong>——
+    <code>spec/scheduler.md:25</code> 把它命名为<strong>游标回归（loop-as-cursor-return）</strong>，并明确写下 _Avoid_：「<code>for (let turn = 0; ; turn++)</code> 外层计数」。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 360" role="img" aria-labelledby="fig-cursor-t">
+      <title id="fig-cursor-t">游标推进：调度器取当前 step、执行、读 outcome.next，指向 step id 就转移游标，等于 end 就返回；两个 throw 出口只在调度器或装配坏了时开火</title>
+
+      <rect class="svg-box" x="16" y="24" width="200" height="60" rx="8"></rect>
+      <text class="svg-title" x="116" y="48" text-anchor="middle">① 取当前 step</text>
+      <text class="svg-sub svg-mono" x="28" y="66">steps.get(current)</text>
+
+      <rect class="svg-box" x="256" y="24" width="200" height="60" rx="8"></rect>
+      <text class="svg-title" x="356" y="48" text-anchor="middle">② 执行 step</text>
+      <text class="svg-sub svg-mono" x="268" y="66">scheduler.ts:181</text>
+
+      <rect class="svg-box" x="496" y="24" width="200" height="60" rx="8"></rect>
+      <text class="svg-title" x="596" y="48" text-anchor="middle">③ 读 outcome.next</text>
+      <text class="svg-sub svg-mono" x="508" y="66">scheduler.ts:181-183</text>
+
+      <rect class="svg-truth" x="496" y="150" width="200" height="64" rx="8"></rect>
+      <text class="svg-title" x="596" y="174" text-anchor="middle">next === 'end' ?</text>
+      <text class="svg-sub svg-mono" x="508" y="196">return { endedAt, steps }</text>
+
+      <rect class="svg-box" x="256" y="150" width="200" height="64" rx="8"></rect>
+      <text class="svg-title" x="356" y="174" text-anchor="middle">④ 游标转移</text>
+      <text class="svg-sub svg-mono" x="268" y="196">current = outcome.next</text>
+
+      <rect class="svg-box" x="16" y="150" width="200" height="64" rx="8"></rect>
+      <text class="svg-title" x="116" y="174" text-anchor="middle">背板开火</text>
+      <text class="svg-sub svg-mono" x="28" y="194">count &gt; MAX_STEPS</text>
+      <text class="svg-sub svg-mono" x="28" y="208">scheduler.ts:174-175</text>
+
+      <path class="arrow" d="M216 54 L256 54"></path>
+      <path class="arrow-head" d="M256 54 L246 49 L246 59 Z"></path>
+      <path class="arrow" d="M456 54 L496 54"></path>
+      <path class="arrow-head" d="M496 54 L486 49 L486 59 Z"></path>
+
+      <path class="arrow" d="M596 84 L596 110"></path>
+      <path class="arrow" d="M356 110 L596 110"></path>
+      <path class="arrow" d="M356 110 L356 150"></path>
+      <path class="arrow-head" d="M356 150 L351 140 L361 140 Z"></path>
+      <path class="arrow" d="M596 110 L596 150"></path>
+      <path class="arrow-head" d="M596 150 L591 140 L601 140 Z"></path>
+
+      <path class="arrow" d="M356 214 L356 250"></path>
+      <path class="arrow" d="M116 250 L356 250"></path>
+      <path class="arrow" d="M116 250 L116 84"></path>
+      <path class="arrow-head" d="M116 84 L111 94 L121 94 Z"></path>
+      <text class="svg-note" x="140" y="242">游标回归：回 ①</text>
+
+      <text class="svg-note" x="16" y="304">两个 throw 出口（超 5000 步 / outcome 指向未注册 step）都不是业务语义：它们只在「调度器或装配坏了」时开火。</text>
+      <text class="svg-note" x="16" y="330">唯一正常出口是 outcome.next === 'end'；每个 step 各按自己的判据返回它。</text>
+    </svg>
+    <figcaption>
+      游标推进：调度器每轮只做「取当前 step → run → 读 <code>next</code>」三件事，游标由数据驱动。
+      左侧那条回边是循环的本质——<strong>循环 = 游标回归</strong>（<code>spec/scheduler.md:25</code>），不需要 <code>for</code> 计数。
+    </figcaption>
+  </figure>
+
+  <h3>1.2 <code>end</code> 之外的出口</h3>
+
+  <p>
+    把整条装配链读一遍（<code>packages/core/src/agent/runner.ts:617-648</code>），出口一共三类，其中<strong>只有第一类是正常收尾</strong>：
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>一次 <code>Scheduler.run</code> 的出口盘点。前两类是 <code>outcome.next === 'end'</code>，第三类是异常路径。</caption>
+      <thead>
+        <tr><th>出口</th><th>形式</th><th>谁产生</th><th>含义</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>业务收尾</td>
+          <td><code>{ next: 'end', reason }</code></td>
+          <td>各护栏 step（<code>budget-turns</code>／<code>repeat-loop-abandoned</code>／<code>denial-loop-abandoned</code>／<code>plan-unconverged</code>／<code>compaction-failed</code>／<code>text-loop-abandoned</code>／<code>incomplete-abandoned</code>）与文本出口</td>
+          <td>「说清楚了为什么停」——runner 读 <code>ctx</code> 上的运行态生成 <code>stopReason</code> + 终止说明</td>
+        </tr>
+        <tr>
+          <td>回合结束</td>
+          <td><code>{ next: 'end', reason: 'turn-concluded' }</code></td>
+          <td><code>tool-dispatch</code>（批内命中 <code>concludesTurn</code> 工具且 <code>ctx.planOnly</code>）</td>
+          <td>成功收尾（交计划），产出由 runner 作 reply；<strong>不是</strong>异常停</td>
+        </tr>
+        <tr>
+          <td>背板异常</td>
+          <td><code>throw</code></td>
+          <td>调度器自身两处：超 <code>MAX_STEPS</code>、<code>outcome</code> 指向未注册 step</td>
+          <td>语义是「坏了」，不是「够了」；run 崩、调用方拿不到 <code>stopReason</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    另有两条<strong>长得像异常、其实是 <code>end</code></strong> 的出口，容易被误读：<code>request</code> step 在
+    <code>ctx.signal?.aborted</code> 时返回 <code>{ next: 'end', reason: 'aborted' }</code>
+    （<code>packages/core/src/agent/request-step.ts:267-268</code>），在 on/error 决策点被 plugin 吞掉时返回
+    <code>{ next: 'end', reason: 'error-handled' }</code>（<code>request-step.ts:278-280</code>）。两者都不落错误事件、不触发自愈。
+  </p>
+
+  <h3>1.3 失败模式</h3>
+
+  <p>
+    最危险的一种失败<strong>不是崩溃，是静默跳过</strong>。因为 <code>next</code> 是数据、数组顺序不参与执行，
+    少写一个 <code>next</code> 指向，整条链就从那个位置悄悄断掉。仓库把这条教训写进了装配注释：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/runner.ts:634-636</span>
+    <pre><code>        // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
+        // **next 必须显式指向 plan-guard**——链由 outcome 驱动而非数组顺序，不指就把它整条跳过
+        createDenialGuardStep({ fromSeq: runStartSeq, next: PLAN_GUARD_STEP_ID }),</code></pre>
+  </div>
+
+  <p>
+    第二类失败是<strong>去向指向了一个不存在的 id</strong>。这条被调度器变成显式失败：
+    <code>packages/core/test/session/scheduler/scheduler.test.ts:104</code> 断言 <code>run</code> 抛 <code>/未注册/</code>；
+    <code>:115</code> 断言构造时初始 step 缺失也抛；<code>:110</code> 断言重复注册同 id 抛 <code>/已注册/</code>。
+    第三类是<strong>死循环</strong>：一个 step 永远返回 <code>{ next: 'loop' }</code>，
+    由 <code>scheduler.test.ts:119</code> 覆盖——断言抛 <code>/死循环/</code>。
+  </p>
+
+  <h3>1.4 为什么不是另一种写法</h3>
+
+  <p>
+    最自然的替代做法就是前两代的做法：<strong>一个巨型 <code>for</code>／<code>while</code> + 无数 <code>if</code></strong>。
+    <code>spec/scheduler.md:9</code> 把代价写成了原话：
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <code>spec/scheduler.md:9</code>：「前两代的主循环是<strong>一个巨型 for/while + 无数 if 硬编码</strong>：overflow 恢复、textLoop 检测、compaction、fork 全用计数器和 if 塞在循环体里。结果：任何一个新分支都只能继续往 if 里塞，循环体无限膨胀（1297 行），分支间隐式耦合（计数器在循环顶部声明、在深处判断）」。
+    </p>
+  </div>
+
+  <p>
+    所以本仓库的选择不是「拆文件更好看」，而是<strong>把「分支」从控制流语法里搬出去</strong>：
+    分支 = 某个 step 在 <code>run</code> 里检测到条件、返回不同的 <code>outcome</code>。
+    这条原则被写成两条红线，一条在原则层、一条在禁忌层：
+    <code>CLAUDE.md:24</code>「执行用声明式编排：主循环是 steps[] 步进调度器，禁止硬编码 overflow/compaction/fork/textLoop 分支」；
+    <code>CLAUDE.md:54</code>「[红线] 禁止在 loop 里硬编码 overflow/compaction/fork/textLoop 分支——它们是 Step，不是 if」。
+  </p>
+
+  <p>
+    判据是可执行的（不是口号）：<code>spec/scheduler.md:166</code> 写明验证方式——
+    <strong>grep 调度器与主循环，不得出现 <code>overflow</code>/<code>textLoop</code>/<code>compaction</code>/<code>fork</code> 关键词</strong>；
+    step 内、以及 <code>request-step</code> 的 outcome 路由不算违规（检测逻辑本就该在 step 的 <code>run</code> 里）。
+    代价也写在同一句里：去向必须显式写，这正是 §1.3 那条失败模式的来源。
+  </p>
+
+  <ul class="extend">
+    <li>源码：<code>packages/core/src/session/scheduler/scheduler.ts</code>（186 行全文）；单测 <code>packages/core/test/session/scheduler/scheduler.test.ts</code>（9 例）。</li>
+    <li>spec：<code>spec/scheduler.md</code> 的 Solution 与 Testing Decisions 两节（游标回归、_Avoid_ 清单、seam 界定）。</li>
+  </ul>
+
+  <h2 id="guards">§2 护栏 step 的分工（8 个文件、9 个 step）</h2>
+
+  <p>
+    先把目录真的列出来。<code>packages/core/src/session/scheduler/steps/</code> 下是 <strong>8 个文件</strong>。
+    其中 7 个各导出一到两个 <code>Step</code> 工厂（合计 8 个 step），剩下的 <code>text-loop.ts</code>
+    只导出纯函数（<code>detectTextLoop</code> / <code>extractTextRuns</code>），<strong>不装配</strong>，由 <code>detect-text-loop</code> 调用。
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>目录实况（<code>ls packages/core/src/session/scheduler/steps/</code>）。第 3 列是 step id，第 4 列是它在 <code>runner.ts</code> 装配链里的连线位置。</caption>
+      <thead>
+        <tr><th>文件</th><th>导出的 step 工厂</th><th>step id</th><th>装配处</th><th>拦什么（一句话）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>overflow.ts</code></td><td><code>detectOverflowStep</code>（<code>:18</code>）</td><td><code>detect-overflow</code>（<code>:22</code>）</td><td><code>runner.ts:630</code></td><td>读 <code>ctx.overflow</code> 信号，决定要不要走压缩</td></tr>
+        <tr><td><code>overflow.ts</code></td><td><code>compactStep</code>（<code>:72</code>）</td><td><code>compact</code>（<code>:81</code>）</td><td><code>runner.ts:631</code></td><td>折叠历史后回归 request；压缩次数超限即优雅停</td></tr>
+        <tr><td><code>repeat-guard.ts</code></td><td><code>createRepeatGuardStep</code>（<code>:54</code>）</td><td><code>repeat-guard</code>（<code>:29</code>）</td><td><code>runner.ts:633</code></td><td>「无进展」的同工具重复调用（exact / class 两档）</td></tr>
+        <tr><td><code>denial-guard.ts</code></td><td><code>createDenialGuardStep</code>（<code>:38</code>）</td><td><code>denial-guard</code>（<code>:25</code>）</td><td><code>runner.ts:636</code></td><td>策略拒绝回环：连续跨档提醒、累计直接中止</td></tr>
+        <tr><td><code>plan-guard.ts</code></td><td><code>createPlanGuardStep</code>（<code>:97</code>）</td><td><code>plan-guard</code>（<code>:24</code>）</td><td><code>runner.ts:638</code></td><td>计划模式只探索不收敛：提醒 → kick → 止损</td></tr>
+        <tr><td><code>detect-text-loop.ts</code></td><td><code>detectTextLoopStep</code>（<code>:30</code>）</td><td><code>detect-text-loop</code>（<code>:19</code>）</td><td><code>runner.ts:642</code></td><td>当前用户回合内连续重复的 assistant 文本</td></tr>
+        <tr><td><code>recover-text-loop.ts</code></td><td><code>recoverTextLoopStep</code>（<code>:25</code>）</td><td><code>recover-text-loop</code>（<code>:14</code>）</td><td><code>runner.ts:643</code></td><td>换措辞纠正 + 游标回归；恢复次数超限即放弃自愈</td></tr>
+        <tr><td><code>completion-guard.ts</code></td><td><code>createCompletionGuardStep</code>（<code>:454</code>）</td><td><code>completion-guard</code>（<code>:42</code>）</td><td><code>runner.ts:645</code></td><td>六条完成度判据：不满足就把游标拨回 request</td></tr>
+        <tr><td><code>text-loop.ts</code></td><td><em>无（纯函数，非 step）</em></td><td><em>—</em></td><td><em>被 <code>detect-text-loop</code> 调用</em></td><td>检测算法本体：回合切分 + 尾部连续比较</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    目录外的第 9 个 step 是预算守门 <code>budget-guard</code>——它属于 agent 层，
+    装配在 <code>packages/core/src/agent/budget.ts:122</code>（id 常量在 <code>:91</code>）。
+    它与其余 step 的交互方式是<strong>约定一个 id 字符串</strong>——
+    <code>steps/denial-guard.ts:16</code>、<code>steps/repeat-guard.ts:22</code>、<code>steps/plan-guard.ts:21</code> 都
+    <code>import { BUDGET_GUARD_STEP_ID } from '../../../agent/budget.ts'</code>，把「放行后回哪里」写成常量引用而不是字面量。
+  </p>
+
+  <h3>2.1 分工图：每个 step 拦什么、把游标拨到哪</h3>
+
+  <figure>
+    <svg viewBox="0 0 840 620" role="img" aria-labelledby="fig-guards-t">
+      <title id="fig-guards-t">护栏链：预算守门在链首，request 与 tool-dispatch 之间插入 detect-overflow/compact，tool-dispatch 之后依次是 repeat-guard、denial-guard、plan-guard，文本出口一侧是 detect-text-loop、recover-text-loop、completion-guard；每一步标注触发条件与去向</title>
+
+      <text class="svg-layer" x="16" y="22">链首与循环主干</text>
+
+      <rect class="svg-truth" x="16" y="36" width="230" height="72" rx="8"></rect>
+      <text class="svg-title" x="30" y="58">budget-guard</text>
+      <text class="svg-sub svg-mono" x="30" y="76">agent/budget.ts:122</text>
+      <text class="svg-sub" x="30" y="94">超限（turns→tokens→time）→ end</text>
+
+      <rect class="svg-box" x="286" y="36" width="230" height="72" rx="8"></rect>
+      <text class="svg-title" x="300" y="58">request</text>
+      <text class="svg-sub svg-mono" x="300" y="76">agent/request-step.ts:42</text>
+      <text class="svg-sub" x="300" y="94">有 tool_calls → tool-dispatch</text>
+
+      <rect class="svg-box" x="556" y="36" width="268" height="72" rx="8"></rect>
+      <text class="svg-title" x="570" y="58">tool-dispatch</text>
+      <text class="svg-sub svg-mono" x="570" y="76">agent/tool-dispatch.ts:263</text>
+      <text class="svg-sub" x="570" y="94">批内 concludesTurn + planOnly → end</text>
+
+      <path class="arrow" d="M246 72 L286 72"></path>
+      <path class="arrow-head" d="M286 72 L276 67 L276 77 Z"></path>
+      <path class="arrow" d="M516 72 L556 72"></path>
+      <path class="arrow-head" d="M556 72 L546 67 L546 77 Z"></path>
+
+      <text class="svg-layer" x="16" y="152">溢出恢复（挂在 request 的报错出口）</text>
+
+      <rect class="svg-box" x="16" y="166" width="268" height="72" rx="8"></rect>
+      <text class="svg-title" x="30" y="188">detect-overflow</text>
+      <text class="svg-sub svg-mono" x="30" y="206">steps/overflow.ts:22</text>
+      <text class="svg-sub" x="30" y="224">ctx.overflow 未触发 → tool-dispatch</text>
+
+      <rect class="svg-box" x="324" y="166" width="268" height="72" rx="8"></rect>
+      <text class="svg-title" x="338" y="188">compact</text>
+      <text class="svg-sub svg-mono" x="338" y="206">steps/overflow.ts:81</text>
+      <text class="svg-sub" x="338" y="224">第 4 次（&gt;3）→ end 优雅停</text>
+
+      <path class="arrow" d="M284 202 L324 202"></path>
+      <path class="arrow-head" d="M324 202 L314 197 L314 207 Z"></path>
+
+      <text class="svg-layer" x="16" y="282">每批工具结果之后（tool-dispatch 的出口）</text>
+
+      <rect class="svg-box" x="16" y="296" width="256" height="76" rx="8"></rect>
+      <text class="svg-title" x="30" y="318">repeat-guard</text>
+      <text class="svg-sub svg-mono" x="30" y="336">steps/repeat-guard.ts:54</text>
+      <text class="svg-sub" x="30" y="354">exact ≥12 或 class ≥16/24 → end</text>
+
+      <rect class="svg-box" x="292" y="296" width="256" height="76" rx="8"></rect>
+      <text class="svg-title" x="306" y="318">denial-guard</text>
+      <text class="svg-sub svg-mono" x="306" y="336">steps/denial-guard.ts:38</text>
+      <text class="svg-sub" x="306" y="354">连续跨 3/5/8 提醒；累计 ≥20 → end</text>
+
+      <rect class="svg-box" x="568" y="296" width="256" height="76" rx="8"></rect>
+      <text class="svg-title" x="582" y="318">plan-guard</text>
+      <text class="svg-sub svg-mono" x="582" y="336">steps/plan-guard.ts:97</text>
+      <text class="svg-sub" x="582" y="354">8/14 提醒；16 kick；20 → end</text>
+
+      <path class="arrow" d="M272 334 L292 334"></path>
+      <path class="arrow-head" d="M292 334 L282 329 L282 339 Z"></path>
+      <path class="arrow" d="M548 334 L568 334"></path>
+      <path class="arrow-head" d="M568 334 L558 329 L558 339 Z"></path>
+
+      <text class="svg-layer" x="16" y="412">文本出口一侧（request 无 tool_calls 时）</text>
+
+      <rect class="svg-box" x="16" y="426" width="256" height="76" rx="8"></rect>
+      <text class="svg-title" x="30" y="448">detect-text-loop</text>
+      <text class="svg-sub svg-mono" x="30" y="466">steps/detect-text-loop.ts:30</text>
+      <text class="svg-sub" x="30" y="484">未命中 → completion-guard 或 end</text>
+
+      <rect class="svg-box" x="292" y="426" width="256" height="76" rx="8"></rect>
+      <text class="svg-title" x="306" y="448">recover-text-loop</text>
+      <text class="svg-sub svg-mono" x="306" y="466">steps/recover-text-loop.ts:25</text>
+      <text class="svg-sub" x="306" y="484">第 3 次（&gt;2）→ end 放弃自愈</text>
+
+      <rect class="svg-box" x="568" y="426" width="256" height="76" rx="8"></rect>
+      <text class="svg-title" x="582" y="448">completion-guard</text>
+      <text class="svg-sub svg-mono" x="582" y="466">steps/completion-guard.ts:454</text>
+      <text class="svg-sub" x="582" y="484">六条全清 → end；提醒 &gt;2 → end</text>
+
+      <path class="arrow" d="M272 464 L292 464"></path>
+      <path class="arrow-head" d="M292 464 L282 459 L282 469 Z"></path>
+      <path class="arrow" d="M548 464 L568 464"></path>
+      <path class="arrow-head" d="M568 464 L558 459 L558 469 Z"></path>
+
+      <path class="arrow" d="M400 238 L400 264 L144 264 L144 296"></path>
+      <path class="arrow-head" d="M144 296 L139 286 L149 286 Z"></path>
+      <path class="arrow" d="M420 296 L420 268 L180 268 L180 238"></path>
+      <path class="arrow-head" d="M180 238 L175 248 L185 248 Z"></path>
+
+      <path class="arrow" d="M144 372 L144 400 L144 426"></path>
+      <path class="arrow-head" d="M144 426 L139 416 L149 416 Z"></path>
+      <path class="arrow" d="M420 502 L420 536 L144 536 L144 502"></path>
+      <path class="arrow-head" d="M144 502 L139 512 L149 512 Z"></path>
+
+      <text class="svg-note" x="16" y="580">反馈边（游标回归）：repeat-guard → denial-guard → plan-guard 放行后回 budget-guard（链首）；</text>
+      <text class="svg-note" x="16" y="600">recover-text-loop 与 completion-guard 的纠正回 request。两条回路都不经过 for 计数。</text>
+    </svg>
+    <figcaption>
+      分工图：三组护栏各管一段——链首的预算、溢出恢复对、每批工具结果之后的「打转三闸」、以及文本出口一侧的「文本循环 + 完成契约」。
+      每个盒子的第三行写着触发条件与去向；坐标里的 <code>文件:行号</code> 都是该 step 的定义处，可在本仓库核对。
+      「离开链的位置由谁决定」这件事本图故意画成数据流而非数组下标：<strong>顺序不参与执行</strong>。
+    </figcaption>
+  </figure>
+
+  <h3>2.2 逐个说清「什么条件下把游标拨到哪」</h3>
+
+  <h4>① <code>budget-guard</code>：链首的预算守门（额度是业务闸，不是背板）</h4>
+
+  <p>
+    它<strong>无条件装配</strong>，但没配预算就直通——这是「链保持静态」的做法：链的形状不因入口是否传预算而变，
+    变的是 outcome。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/budget.ts:122-129</span>
+    <pre><code>export function createBudgetGuardStep(): Step {
+  return {
+    id: BUDGET_GUARD_STEP_ID,
+    async run(ctx: StepContext) {
+      const state = ctx.budgetState
+      if (!state) return { next: 'request' } // 无预算 → 直通（无条件装配，链保持静态）
+      const hit = budgetExceeded(state)
+      if (hit !== undefined) {</code></pre>
+    <span class="code-src">packages/core/src/agent/budget.ts:130-136（续）</span>
+    <pre><code>        state.stop = hit
+        return { next: 'end', reason: hit }
+      }
+      return { next: 'request' }
+    },
+  }
+}</code></pre>
+  </div>
+
+  <p>
+    <strong>不变量</strong>：超限时被记下的 <code>state.stop</code>（<code>budget.ts:130</code>）与 outcome 的 <code>reason</code>
+    是<strong>同一个值</strong>，所以 <code>RunOutput.stopReason</code> 与文本说明必定互相印证，不会出现「文本说轮次超了、程序说 token 超了」。
+    判据函数把三条额度按固定顺序判、取最先命中的一条（<code>budget.ts:101-103</code>：<code>maxTurns</code> → <code>maxTokens</code> → <code>maxDurationMs</code>），
+    注释写明理由是「确定性优先，便于测试与复现」（<code>budget.ts:96-98</code>）。
+  </p>
+
+  <p>
+    <strong>失败模式</strong>：如果把它挪到链尾（或让 <code>tool-dispatch</code> 直接回 <code>request</code>），
+    工具循环就再也不经过任何轮次检查——<code>spec/budget.md:64</code> 正是为此规定
+    「<code>tool-dispatch</code> 回归时<strong>回到它</strong>（而非直接回 <code>request</code>）」，链形状写作
+    <code>budget-guard → request → tool-dispatch → budget-guard</code>（<code>spec/budget.md:67</code>）。
+    产品入口的缺省额度是 <code>{ maxTurns: 200 }</code>（<code>budget.ts:51</code> 与 <code>:71</code> 的 <code>DEFAULT_SESSION_BUDGET</code>）；
+    库入口<strong>不设</strong>——<code>AgentRunner</code> 缺省无预算，嵌入方自决。
+  </p>
+
+  <h4>② <code>detect-overflow</code> 与 <code>compact</code>：一个文件里的「检测 + 恢复」对</h4>
+
+  <p>
+    这对 step 的分工是刻意的：<strong>检测只读信号、恢复只做动作</strong>。
+    <code>detect-overflow</code> 的全部逻辑就是看 <code>ctx.overflow?.triggered</code>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:23-28</span>
+    <pre><code>    run: async (ctx: StepContext, _log: EventLog): Promise&lt;StepOutcome> => {
+      if (ctx.overflow?.triggered === true) {
+        return { next: nextOnOverflow, reason: 'context-overflow' }
+      }
+      return { next: nextOnClear }
+    },</code></pre>
+  </div>
+
+  <p>
+    信号从哪来？来自 <code>request</code> step 的 <code>catch</code>——LLM 返回 context-length 类 400 时置 <code>ctx.overflow</code>
+    并把游标直接拨给 <code>detect-overflow</code>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/request-step.ts:273-276</span>
+    <pre><code>        if (isContextOverflowError(err)) {
+          ctx.overflow = { triggered: true }
+          return { next: 'detect-overflow', reason: 'context-overflow' }
+        }</code></pre>
+  </div>
+
+  <p>
+    注意这里<strong>绕开了 on/error 决策点</strong>（<code>request-step.ts:270-272</code> 的注释写明「内置自愈机制，plugin 不该拦」）——
+    这是「自愈优先于可插拔拦截」的一个刻意例外，值得记住。
+  </p>
+
+  <p>
+    <code>compact</code> 一侧也有两条闸：压缩次数与保留窗口。熔断的写法本身就是一段可读的设计说明：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:83-93</span>
+    <pre><code>      compacted += 1
+      if (compacted > maxCompactions) {
+        // 优雅停（不 throw）：把原因交给 runner → stopReason + 返回文本（spec/compaction.md 演进节）
+        ctx.compactionStop = { attempts: maxCompactions }
+        return { next: 'end', reason: 'compaction-failed' }
+      }
+      const fromBudget = ctx.compactBudget?.keepMessages ?? baseKeep
+      // 逐次减半。注：默认熔断 maxCompactions=2 时真实序列只有 [keep, keep/2]——minKeep 下限在
+      // maxCompactions>=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
+      // （消息数 &lt;= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m >> keep）无此问题，记录不特判。
+      const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)</code></pre>
+  </div>
+
+  <p>
+    <strong>不变量</strong>：<code>compact</code> <strong>永不抛异常</strong>——超限时把游标拨到 <code>end</code> 并把原因写进
+    <code>ctx.compactionStop</code>（<code>:86-87</code>），由 runner 转成 <code>stopReason: 'compaction-failed'</code>。
+    这条是<strong>改判出来的</strong>：原实现超限即 <code>throw</code>，理由写的是「<code>end</code> 会让 run 无回复静默成功，CLI 拿不到真相」
+    （<code>overflow.ts:65-67</code> 的原话复述）；该理由被后来确立的「优雅停 + <code>stopReason</code> + 说明写进返回文本」覆盖，
+    阈值同时从 2 抬到 3，对齐三家实读值（<code>overflow.ts:68-70</code>）。
+    <strong>失败模式</strong>：不改判的话，溢出恢复失败会成为全仓唯一一条「run 崩、调用方拿不到 <code>stopReason</code>」的收尾路径——
+    与 <code>budget</code>/<code>denial</code>/<code>repeat</code>/<code>plan</code> 四闸的形态不一致。
+  </p>
+
+  <h4>③ <code>repeat-guard</code>：两档判据，exact 优先</h4>
+
+  <p>
+    它读的是 <code>ctx.repeatTracker</code>（进程内运行态，per-run）：<code>tool-dispatch</code> 在<strong>执行前</strong>把本批 call
+    observe 进追踪器，<code>repeat-guard</code> 在<strong>每批结果之后</strong>看链长。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/repeat-guard.ts:62-73</span>
+    <pre><code>    async run(ctx, log: EventLog): Promise&lt;StepOutcome> {
+      const tracker = ctx.repeatTracker
+      if (!tracker) return { next }
+      // exact 优先：更具体、更可解释（两档同到时报 exact）
+      const exact = tracker.lastChain()
+      if (exact &amp;&amp; exact.count >= stopAt) {
+        ctx.repeatStop = { kind: 'exact', toolName: exact.toolName, count: exact.count, stopAt }
+        return { next: 'end', reason: 'repeat-loop-abandoned' }
+      }
+      const limit = goalActive(log) ? classStopAtGoal : classStopAt
+      const cls = tracker.lastClassChain()
+      if (cls &amp;&amp; cls.count >= limit) {</code></pre>
+  </div>
+
+  <p>
+    <strong>判定条件</strong>：exact 档 = 「同工具 + <strong>规范化同参数</strong>」连续达 <code>DEFAULT_REPEAT_STOP_THRESHOLD = 12</code>
+    （<code>packages/core/src/agent/repeat-reminder.ts:26</code>）；class 档 = 「同工具 + 同类参数」连续达
+    <code>DEFAULT_CLASS_STOP = 16</code>（<code>:40</code>），<strong>活跃目标</strong>下放宽到 <code>GOAL_CLASS_STOP = 24</code>（<code>:42</code>）。
+    放宽只看 class 档：<code>exact</code> 档完全相同参数连调 12 次，无论有没有目标都产生不了新信息。
+  </p>
+
+  <p>
+    <strong>「为什么不是另一种写法」</strong>：最自然的替代是「提醒就够了」（advisory）。
+    本仓库拒绝了这个做法，且理由是<strong>实测事故</strong>而不是推演——
+    mock LLM 永远回同一个 tool_call、工具集只有 1 个非只读 stub、<strong>无预算</strong>，
+    三条旧防线（repeat-reminder 只提醒／denial-guard 数的是策略拒绝／budget-guard 没装配就不生效）全都够不着，
+    最后 LLM 被调 250 次后撞上调度器背板<strong>抛异常</strong>。
+    事故回归用例是 <code>packages/core/test/agent/repeat-guard.test.ts:308</code>
+    「同一工具同参数永远重复 + 无预算 → 不抛异常，repeat-loop 优雅停（此前 250 次后 Scheduler 抛错）」。
+  </p>
+
+  <h4>④ <code>denial-guard</code>：累计先判，连续只用于提醒</h4>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/denial-guard.ts:49-58</span>
+    <pre><code>    async run(_ctx, log: EventLog): Promise&lt;StepOutcome> {
+      const counts = countDenials(log.snapshot().filter((e) => e.seq > fromSeq))
+      // 累计**先判**（与当前连续无关）：真跑里模型的典型形态是「撞一次 → 换个只读命令做对照 → 再撞」
+      // ——连续永远到不了 3，只有累计能看出「它一直在撞」（Run 5：17 次拒绝、最长连续 10，交替分布）
+      if (counts.total >= maxTotal) return { next: 'end', reason: 'denial-loop-abandoned' }
+      if (counts.consecutive &lt; minThreshold) {
+        nudgedAt = 0 // 不再打转 → 重置（下次打转重新提醒）
+        return { next }
+      }
+      const reached = thresholds.filter((t) => t &lt;= counts.consecutive).at(-1) ?? 0</code></pre>
+  </div>
+
+  <p>
+    <strong>不变量</strong>：<code>counts.total &gt;= maxTotal</code>（缺省 20，<code>agent/denial.ts:21</code>）时<strong>无条件</strong> <code>end</code>，
+    与当前连续值无关——所以「模型从不发文本、一路 tool-call」也能被停下来。
+    这条被 <code>packages/core/test/session/scheduler/denial-guard.test.ts:106</code> 直接覆盖
+    （「累计 ≥20 且模型<strong>从不发文本</strong>也能被停下来（这正是挪进循环的意义）」）。
+  </p>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：这个 step 原本<strong>不存在</strong>——检查挂在结束门（<code>completion-guard</code>）上，
+    且连续计数是尾部语义。真跑证据（<code>spec/policy.md:87-90</code>）说得很具体：
+    模型最长连续被拒 10 次、累计 17 次，却<strong>一次提醒都没发</strong>——因为它中途用只读命令做对照、
+    末尾又调了成功的 <code>declare_unverifiable</code>，到门口时连续已归零，而累计 17 还没到止损线。
+    结论：「只要模型最后收得住，熔断就永远沉默」，而它要拦的正是「正在打转」那一刻。
+    顺带一提，被否决的替代方案是「窗口峰值连续」——<code>spec/policy.md:102-103</code> 的否决理由：
+    检查挪进循环后 <strong>live 连续</strong>就是准确信号，峰值反而会把「早先撞过 3 次、之后恢复正常」的会话误报。
+  </p>
+
+  <h4>⑤ <code>plan-guard</code>：三段式压力（提醒 → kick → 止损）</h4>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/plan-guard.ts:121-128</span>
+    <pre><code>    async run(ctx, log: EventLog): Promise&lt;StepOutcome> {
+      if (log.state?.planMode !== true) {
+        nudgedTurn = -1 // 不在计划模式（或已 exit）→ 归零，再次进入重新计
+        kicked = false
+        return { next }
+      }
+      const turns = planTurnsSinceEnter(log.snapshot(), true)
+      if (turns >= planMaxTurns) {</code></pre>
+    <span class="code-src">packages/core/src/session/scheduler/steps/plan-guard.ts:129-135（续）</span>
+    <pre><code>        ctx.planStop = { turns, maxTurns: planMaxTurns }
+        return { next: 'end', reason: 'plan-unconverged' }
+      }
+      // kick 档（确定性）：到点收走探索工具一轮，逼模型产出（spec/plan-mode.md 演进节）
+      if (turns === kickAt &amp;&amp; !kicked) {
+        kicked = true
+        ctx.planKick = true</code></pre>
+  </div>
+
+  <p>
+    <strong>判据的输入完全从事件日志推导</strong>：<code>planTurnsSinceEnter</code>（<code>plan-guard.ts:64-77</code>）数的是
+    「最近一次 <code>plan/mode{active:true}</code> 之后的 <code>message/assistant</code> 条数」——
+    <strong>不新增任何状态</strong>，这与「一切状态由 fold 推导」的红线一致。
+    三档：<code>DEFAULT_PLAN_NUDGE_TURNS = [8, 14]</code> 各注入一条 <code>[system 纠正]</code>（<code>:27</code>）、
+    <code>DEFAULT_PLAN_KICK_TURNS = 16</code> 置 <code>ctx.planKick</code>（<code>:43</code>）、
+    <code>DEFAULT_PLAN_MAX_TURNS = 20</code> 优雅停（<code>:35</code>）。
+  </p>
+
+  <p>
+    kick 不是一个「额外提醒」，它<strong>改模型的可选动作集</strong>：<code>ctx.planKick</code> 被
+    <code>request</code> step 消费后只保留 <code>concludesTurn</code> 的工具（<code>request-step.ts:114-118</code>，消费即清，只 kick 一轮）。
+    为什么需要这一档，<code>plan-guard.ts:4-11</code> 的注释给了真跑复现：模型第 3 轮就自主 <code>enter_plan_mode</code>、
+    护栏也对（写类调用 0 次、命中 ground truth 5 个关键文件中的 4 个），但到 60 轮预算耗尽都没调 <code>exit_plan_mode</code>——
+    一份计划都没提交，60 轮 assistant 文本产出 <strong>0 段</strong>。
+    根因是同一条：所有「该收尾了」的压力都装在文本出口，而纯 tool-call 循环永远走不到文本出口。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <code>plan-guard</code> <strong>不替模型 <code>exit_plan_mode</code></strong>——到 <code>planMaxTurns</code> 它只是
+      优雅停并说明「<strong>没有产出计划</strong>」（<code>plan-guard.ts:55-57</code> 的终止说明原文）。
+      这条可以直接证伪：<code>packages/core/test/agent/plan-guard.test.ts:110</code> 与 <code>:137</code> 是一对——
+      前者（无限只读探索）断言 <code>plan-unconverged</code> + 两档提醒；后者（按时 <code>exit</code>）断言
+      <code>plan-submitted</code> + <strong>零提醒</strong>，即「零误伤」。
+    </p>
+  </div>
+
+  <h4>⑥ <code>detect-text-loop</code> 与 <code>recover-text-loop</code>：先划回合，再判重复</h4>
+
+  <p>
+    检测本体是纯函数，两行给出全部判据——「尾部 N 条归一化后全等」（<code>triggerCount</code> 缺省 3，
+    <code>detect-text-loop.ts:31</code>）。归一化是去首尾空白 + 折叠内部空白，防「只差空格/标点」的假循环漏报：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/text-loop.ts:35-41</span>
+    <pre><code>export function detectTextLoop(runs: readonly FoldedTextRun[], triggerCount: number): boolean {
+  if (triggerCount &lt; 2) return false
+  if (runs.length &lt; triggerCount) return false
+  const tail = runs.slice(-triggerCount)
+  const first = normalize(tail[0]!.text)
+  return tail.every((r) => normalize(r.text) === first)
+}</code></pre>
+  </div>
+
+  <p>
+    真正吃力的部分是「从哪些消息里取 <code>runs</code>」。<code>extractTextRuns</code>（<code>text-loop.ts:52-60</code>）
+    从<strong>最近一条非 <code>[system 纠正]</code> 的 user 消息之后</strong>开始取——
+    也就是说 <strong>harness 自己的纠正不开新回合</strong>，而真实用户消息是「重复许可」。
+    这条边界不是审美，是判据正确性：<code>packages/core/test/session/scheduler/text-loop.test.ts:64</code>
+    专门覆盖「用户把同一问题问两遍、答复逐字相同 → 只取当前回合，不误判循环」，
+    <code>:76</code> 反向覆盖「<code>[system 纠正]</code> 不算新回合 → 纠正链上的连续重复照样命中」。
+  </p>
+
+  <p>
+    <strong>失败模式</strong>：如果按「最近 N 条 assistant 文本」跨回合比较，会同时犯两个错——
+    误报合法重复（用户问两遍）与漏报真正要管的那个（纠正链上的重复）。
+    <strong>「为什么不是另一种写法」</strong>：textLoop 曾经是<strong>故意不装配</strong>的，
+    理由写在 <code>spec/scheduler.md:93-95</code>：v1 单轮生成即停，结构上无 ≥3 条连续文本源。
+    该前提被证伪——<code>completion-guard</code> 缺省开启且会把文本出口回归 request 并 append <code>[system 纠正]</code>
+    （每条链写在 <code>completion-guard.ts:513-523</code>），<strong>纠正循环本身就造出连续多段 assistant 文本</strong>。
+    装配形态因此变成「装在 request 的文本出口，未命中才交给完成契约」
+    （<code>spec/scheduler.md:121-122</code>）。
+  </p>
+
+  <h4>⑦ <code>completion-guard</code>：六条判据的合取，全清才放行</h4>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/completion-guard.ts:476-485</span>
+    <pre><code>      if (!conditions.denialLoop &amp;&amp; !conditions.goalActive &amp;&amp; !conditions.verificationMissing &amp;&amp; !conditions.declarationMissing &amp;&amp; !conditions.unverifiedClaimed &amp;&amp; !conditions.independentMissing) {
+        const goal = log.state.goal
+        const reason = goal === undefined
+          ? 'no-goal'
+          : log.state.planMode === true ? 'confirmed-planning' : `confirmed-${goal.status}`
+        return { next: 'end', reason }
+      }
+      // 拒绝回环：**提醒已由循环中的 denial-guard 发过**（它能看到「正在打转」那一刻），
+      // 这里不再重复提醒，直接如实止损（避免两处都提醒 → 一次打转发三条纠正）。
+      if (conditions.denialLoop) return { next: 'end', reason: 'denial-loop-abandoned' }</code></pre>
+  </div>
+
+  <p>
+    六条判据全部来自<strong>本轮事件窗口</strong>（<code>fromSeq</code> 之后的 <code>seq</code>，装配时传 <code>runStartSeq</code>；
+    <code>runner.ts:645</code>）——历史轮次的账不算到本轮。
+    命中任一条时它 append 一条 <code>[system 纠正]</code> 并把游标拨回 <code>request</code>；
+    提醒上限 <code>DEFAULT_COMPLETION_NUDGES = 2</code>（<code>completion-guard.ts:45</code>），超限如实收尾
+    （<code>:502-511</code>，reason 在 <code>verification-abandoned</code> / <code>incomplete-abandoned</code> / <code>denial-loop-abandoned</code> 之间三选一）。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>「说不清理由的 <code>end</code>」不存在</strong>：每条 <code>end</code> 都带一个可判别的 <code>reason</code>，
+      且 runner 端对收尾的四类原因有<strong>固定优先级</strong>：
+      <code>compactionStop ?? budgetStop ?? repeatStop ?? planStop ?? conclusion ?? incomplete</code>
+      （<code>packages/core/src/agent/runner.ts:733-734</code>）。
+      证伪它：拿一个既超预算又撞重复熔断的会话跑，<code>stopReason</code> 必须是「先声明」的那条而不是随机那条；
+      这套优先级在 <code>runner.ts:723</code> 与 <code>:725</code> 的注释里都点了理由（「它停不下来」类故障优先于「完成未确认」）。
+    </p>
+  </div>
+
+  <p>
+    这里还有一处容易被误读的设计：<code>denial-loop</code> 在 <code>completion-guard</code> 里<strong>不再提醒</strong>，
+    直接止损（<code>:483-485</code> 的注释：「提醒已由循环中的 <code>denial-guard</code> 发过……避免两处都提醒 → 一次打转发三条纠正」）。
+    也就是说：<strong>同一个信号只允许一个地方发火</strong>。这是两闸分工的判据，不是省代码。
+  </p>
+
+  <h2 id="backplane">§3 背板与业务闸的边界</h2>
+
+  <p>
+    「背板」指 <code>MAX_STEPS</code>——调度器自己那条防死循环的上限。它和上面全部护栏最大的差别是：
+    护栏说的是「<strong>跑够了</strong>」，背板说的是「<strong>坏了</strong>」。这条区分决定了它的取值必须远离任何业务阈值。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/scheduler.ts:139-147</span>
+    <pre><code>/**
+ * 调度护栏：防死循环的 step 上限（非业务逻辑，是 fail-loud 保护——语义是「调度器坏了」，不是「跑够了」）。
+ *
+ * **取值约束（不可退让）**：必须**远超任何业务闸**，否则背板会先于业务闸开火——那正是
+ * 2026-09-14 事故的形态：链 5 步/轮 × 缺失的缺省预算 200 轮 = 1000 步，背板恰好卡在业务上限上，
+ * 把「优雅停」变成「抛异常」。故定为 5000（5 步/轮 ≈ 1000 轮，留 5 倍余量）；
+ * 回归见 `test/agent/repeat-guard.test.ts`「产品缺省预算下打转也不崩」。
+ */
+const MAX_STEPS = 5000</code></pre>
+  </div>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>这是一个真实踩过的坑，且形态很反直觉</strong>：两条闸各自的取值都「看着合理」，
+      但它们<strong>相乘</strong>之后就撞上了——链 5 步/轮 × 缺省预算 200 轮 = 1000 步，而旧值恰好是 <code>1000</code>。
+      结果本该「预算优雅停」的会话变成「步数护栏抛异常」，产品崩、调用方拿不到 <code>stopReason</code>。
+      <code>spec/scheduler.md:80-81</code> 记的就是这条，并写明「把 <code>5000</code> 改回 <code>1000</code> 即转红」。
+    </p>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>任何业务闸都会先于背板开火</strong>。可证伪：<code>packages/core/test/agent/repeat-guard.test.ts:424</code>
+      用「两个工具交替、参数每次都不同」构造一场<strong>任何熔断都不该管</strong>的打转（于是只有预算能停它），
+      在 <code>DEFAULT_SESSION_BUDGET</code>（200 轮）下断言 <code>result.stopReason === 'budget-turns'</code>
+      且 LLM 调用次数恰好等于 <code>maxTurns</code>（该用例 <code>:438-439</code>）——若 <code>MAX_STEPS</code> 回到 1000，
+      这条用例拿到的是抛异常，立刻转红。
+    </p>
+  </div>
+
+  <p>
+    值得注意这个不变量在<strong>文档层被重复登记了三次</strong>，分别在 <code>spec/scheduler.md:167</code>（背板节）、
+    <code>spec/budget.md:140-141</code>（「步数护栏序：缺省预算（200 轮）下变参打转 → 优雅 <code>budget-turns</code>，
+    <strong>不得</strong>出现 Scheduler 步数护栏异常」）与 <code>spec/repeat-reminder.md:180-181</code>。
+    同一约束写三处是刻意的：它跨了三个模块，任何一处单方面调阈值都会破坏它。
+  </p>
+
+  <h3>3.1 谁拥有「停止的解释权」</h3>
+
+  <p>
+    背板抛异常意味着<strong>没有任何解释</strong>——调用方只拿到一个 <code>Error</code>；
+    业务闸则通过 <code>ctx</code> 上的运行态字段把解释交出去，由 <code>runner</code> 统一转成
+    <code>stopReason</code> + 写进返回文本的说明。少了这层交接，「优雅停」就退化成「静默成功」——
+    这正是当年把溢出熔断写成 <code>throw</code> 的那条理由（<code>steps/overflow.ts:65-67</code> 复述了它）。
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>业务闸 → <code>ctx</code> 运行态字段 → <code>stopReason</code>。四条闸形态完全一致，这正是把溢出熔断从 throw 改判过来的依据。</caption>
+      <thead>
+        <tr><th>闸（step）</th><th>写入 <code>ctx</code> 的字段</th><th>outcome.reason</th><th><code>RunOutput.stopReason</code></th><th>runner 读它的位置</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>budget-guard</code></td><td><code>budgetState.stop</code></td><td><code>budget-turns</code> / <code>-tokens</code> / <code>-time</code></td><td>同名</td><td><code>runner.ts:704</code></td></tr>
+        <tr><td><code>repeat-guard</code></td><td><code>ctx.repeatStop</code></td><td><code>repeat-loop-abandoned</code> / <code>repeat-class-abandoned</code></td><td><code>repeat-loop</code></td><td><code>runner.ts:720-721</code></td></tr>
+        <tr><td><code>plan-guard</code></td><td><code>ctx.planStop</code></td><td><code>plan-unconverged</code></td><td><code>plan-unconverged</code></td><td><code>runner.ts:723-724</code></td></tr>
+        <tr><td><code>compact</code></td><td><code>ctx.compactionStop</code></td><td><code>compaction-failed</code></td><td><code>compaction-failed</code></td><td><code>runner.ts:726-727</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    机制本身很简单：<code>stepCtx</code> 是<strong>一次 <code>scheduler.run</code> 内共享的对象</strong>
+    （在 <code>runner.ts:654</code> 构造、<code>:682</code> 传入 <code>scheduler.run(log, stepCtx)</code>），
+    step 把「我为什么停」写在它上面，run 返回后 runner 再读。这也是 <code>StepContext</code> 注释里
+    「ctx 是每次 <code>scheduler.run</code> 共享对象——本字段即该信号承载」那句话的落点
+    （<code>scheduler.ts:15-19</code>）。
+  </p>
+
+  <h2 id="wire">§4 装配期显式连线</h2>
+
+  <p>
+    调度器不认识任何一个护栏名字——它只持有 <code>Map&lt;StepId, Step&gt;</code>。
+    「链」是在 <code>agent/runner.ts</code> 里被<strong>构造</strong>出来的：一次 <code>new Scheduler([...steps], initial)</code>，
+    10 个或 11 个 step 实例按名注册，初始游标写成常量 <code>BUDGET_GUARD_STEP_ID</code>。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/runner.ts:617-627</span>
+    <pre><code>    const scheduler = new Scheduler(
+      [
+        createBudgetGuardStep(),
+        // 文本出口 → detect-text-loop（重复文本兜底）→ 未命中才进完成契约（completion-guard）。
+        // **为何 textLoop 要接**（2026-09-14 复核，spec/scheduler.md 演进节）：原「单轮生成即停、
+        // 无 ≥3 条连续文本源」的理由被 completion-guard 证伪——它缺省开启且会把文本出口回归
+        // request 并 append `[system 纠正]`（`completion-guard.ts:512-523`，默认 2 次），
+        // 纠正循环本身就造出连续多段 assistant 文本。此时模型若对每次纠正都回同一段文本，
+        // 纠正只是重复同一句话（同输入同输出），**没有别的信号打破它**——textLoop 补这一口。
+        createRequestStep({ textNext: DETECT_TEXT_LOOP_STEP_ID }),
+        // 出口指向 repeat-guard：**每批工具结果之后**先查「无进展重复」（真跑事故：同工具同参数</code></pre>
+    <span class="code-src">packages/core/src/agent/runner.ts:628-638（续）</span>
+    <pre><code>        // 永远重复 + 无预算 → 250 次后撞步数护栏抛错；spec/repeat-reminder.md 熔断节）
+        createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID }),
+        detectOverflowStep(),
+        compactStep(),
+        // 重复调用熔断：连续**完全相同**的调用达 12 次 → end（低于此仍只提醒，见 tool-dispatch 的 observe）
+        createRepeatGuardStep({ next: DENIAL_GUARD_STEP_ID }),
+        // 拒绝熔断（循环中）：连续 ≥3/5/8 各提醒一次，累计 ≥20 直接中止
+        // **next 必须显式指向 plan-guard**——链由 outcome 驱动而非数组顺序，不指就把它整条跳过
+        createDenialGuardStep({ fromSeq: runStartSeq, next: PLAN_GUARD_STEP_ID }),
+        // 计划模式收敛压力（spec/plan-mode.md 演进节）：8/14 提醒、20 轮未提交计划即停
+        createPlanGuardStep(),</code></pre>
+    <span class="code-src">packages/core/src/agent/runner.ts:639-648（续）</span>
+    <pre><code>        // textLoop 兜底（**无条件装配**——它不依赖完成契约，重复文本本身就该被打破）：
+        // 命中 → recover（换措辞纠正 + 游标回归 request，有界 2 次）；未命中 → 交给下一道闸。
+        // 未装完成契约时下一道就是 end，装配了则是 completion-guard（文本出口的既有去向）。
+        detectTextLoopStep({ nextOnMiss: completionGate ? COMPLETION_GUARD_STEP_ID : 'end' }),
+        recoverTextLoopStep(),
+        // 显式完成契约（spec/a2-plan-goal.md A2b/A2b-3）：活跃目标 / 未核验改动 / 本轮动过手未声明
+        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
+      ],
+      BUDGET_GUARD_STEP_ID,
+    )</code></pre>
+  </div>
+
+  <p>
+    三个要点：
+  </p>
+
+  <ul class="plain">
+    <li>
+      <strong>step 的「下一站」由装配方传参，而不是 step 自己写死。</strong>
+      <code>createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID })</code>、<code>createDenialGuardStep({ next: PLAN_GUARD_STEP_ID })</code>——
+      step 的配置项 <code>next</code> 是「放行后回哪」，缺省值只作为兜底
+      （<code>steps/denial-guard.ts:30-31</code>、<code>steps/repeat-guard.ts:32-33</code>、<code>steps/plan-guard.ts:91-92</code> 都写着「缺省回预算守门」）。
+    </li>
+    <li>
+      <strong>同一个 id 被两处引用时收敛成常量。</strong>
+      <code>DETECT_TEXT_LOOP_STEP_ID</code> / <code>RECOVER_TEXT_LOOP_STEP_ID</code> / <code>COMPLETION_GUARD_STEP_ID</code> 等都从 step 文件导出，
+      <code>runner.ts:14-29</code> 集中 import。<code>spec/scheduler.md:123</code> 的理由是「避免 runner 字面量与 step 定义各写一份而漂移」。
+    </li>
+    <li>
+      <strong>完成契约是<strong>条件装配</strong>的，而文本循环不是。</strong>
+      <code>completionGate</code>（<code>runner.ts:595</code>）为假时整条 <code>completion-guard</code> 不进链，
+      <code>detect-text-loop</code> 的 <code>nextOnMiss</code> 改指向 <code>'end'</code>；
+      但 <code>detect-text-loop</code> / <code>recover-text-loop</code> 本身<strong>无条件装配</strong>——
+      <code>runner.ts:639-641</code> 的注释写明理由：「重复文本本身就该被打破，与完成契约是否开启无关」。
+    </li>
+  </ul>
+
+  <h3>4.1 「背板不认业务」的三个可检查后果</h3>
+
+  <ol>
+    <li>
+      <strong>类型层面</strong>：<code>Scheduler</code> 的公开面只有 <code>constructor</code> / <code>register</code> / <code>run</code>
+      （<code>scheduler.ts:149-185</code>），文件里没有 import 任何业务模块——唯一的 import 是
+      <code>import type { EventLog } from '../event-log.ts'</code>（<code>scheduler.ts:6</code>），
+      连 <code>StepContext</code> 里那些 agent 层类型都是 <code>import(...)</code> 形式的<strong>类型延迟引用</strong>，不产生运行时依赖。
+    </li>
+    <li>
+      <strong>可测性层面</strong>：<code>scheduler.test.ts</code> 用一个 9 行的 <code>recordingStep</code> 辅助函数（<code>scheduler.test.ts:23-31</code>）
+      就能覆盖推进、注册校验、游标回归、背板四条机制，全程不需要真 EventLog
+      （<code>const log = {} as EventLog</code>，<code>scheduler.test.ts:36</code>）——
+      这正是 <code>spec/scheduler.md</code> Testing Decisions 里「只测 <code>Scheduler.run</code> 的推进 + step 的 run 返回」的 seam 界定。
+    </li>
+    <li>
+      <strong>组合层面</strong>：step 之间<strong>只通过 <code>ctx</code> 与事件日志</strong>共享状态。
+      例如 <code>request</code> 置 <code>ctx.overflow</code> → <code>detect-overflow</code> 读它；
+      <code>tool-dispatch</code> observe 进 <code>ctx.repeatTracker</code> → <code>repeat-guard</code> 读它。
+      没有任何一条链是「A 直接调用 B 的内部函数」。
+    </li>
+  </ol>
+
+  <figure>
+    <svg viewBox="0 0 840 430" role="img" aria-labelledby="fig-wire-t">
+      <title id="fig-wire-t">装配期连线：runner 在构造期把 step 实例与去向串成链，Scheduler 只看到 id 到 Step 的映射；两条数据通道是 ctx 与 EventLog</title>
+
+      <rect class="svg-band" x="16" y="28" width="220" height="150" rx="8"></rect>
+      <text class="svg-title" x="30" y="50">AgentRunner</text>
+      <text class="svg-sub svg-mono" x="30" y="68">agent/runner.ts:617</text>
+      <text class="svg-sub" x="30" y="90">new Scheduler(steps, initial)</text>
+      <text class="svg-sub" x="30" y="110">传 next：显式连线</text>
+      <text class="svg-sub" x="30" y="130">传 fromSeq：本轮窗口</text>
+      <text class="svg-sub" x="30" y="150">传 actionTools：非只读面</text>
+      <text class="svg-note" x="30" y="170">注释：runner 只装配，不做分支</text>
+
+      <rect class="svg-truth" x="306" y="28" width="220" height="150" rx="8"></rect>
+      <text class="svg-title" x="320" y="50">Scheduler</text>
+      <text class="svg-sub svg-mono" x="320" y="68">session/scheduler/scheduler.ts</text>
+      <text class="svg-sub" x="320" y="90">Map&lt;StepId, Step&gt;</text>
+      <text class="svg-sub svg-mono" x="320" y="110">initial: budget-guard</text>
+      <text class="svg-sub" x="320" y="130">run：取 step → run → 读 next</text>
+      <text class="svg-note" x="320" y="170">不认识任何一个护栏名字</text>
+
+      <rect class="svg-band" x="596" y="28" width="228" height="150" rx="8"></rect>
+      <text class="svg-title" x="610" y="50">steps/ 与 agent/ 的实例</text>
+      <text class="svg-sub svg-mono" x="610" y="68">steps/*.ts + budget.ts</text>
+      <text class="svg-sub" x="610" y="90">各自持有闭包计数：</text>
+      <text class="svg-sub svg-mono" x="610" y="110">nudgedAt · recoveries ·</text>
+      <text class="svg-sub svg-mono" x="610" y="128">compacted · nudges · kicked</text>
+      <text class="svg-note" x="610" y="170">每 run 新建实例 = per-run 熔断</text>
+
+      <path class="arrow" d="M236 78 L306 78"></path>
+      <path class="arrow-head" d="M306 78 L296 73 L296 83 Z"></path>
+      <path class="arrow" d="M526 78 L596 78"></path>
+      <path class="arrow-head" d="M596 78 L586 73 L586 83 Z"></path>
+
+      <rect class="svg-box" x="116" y="256" width="270" height="76" rx="8"></rect>
+      <text class="svg-title" x="130" y="278">通道一：ctx（StepContext）</text>
+      <text class="svg-sub svg-mono" x="130" y="296">overflow · repeatTracker</text>
+      <text class="svg-sub svg-mono" x="130" y="314">repeatStop · planStop · compactionStop</text>
+
+      <rect class="svg-box" x="460" y="256" width="270" height="76" rx="8"></rect>
+      <text class="svg-title" x="474" y="278">通道二：EventLog</text>
+      <text class="svg-sub svg-mono" x="474" y="296">append 事件 / 读 log.state</text>
+      <text class="svg-sub" x="474" y="314">纠正消息也落日志（不是内存态）</text>
+
+      <path class="arrow" d="M300 178 L300 214 L251 214 L251 256"></path>
+      <path class="arrow-head" d="M251 256 L246 246 L256 246 Z"></path>
+      <path class="arrow" d="M520 178 L520 214 L595 214 L595 256"></path>
+      <path class="arrow-head" d="M595 256 L590 246 L600 246 Z"></path>
+
+      <text class="svg-note" x="16" y="378">装配期决定的是一张「id → Step」的映射；运行期决定的只有 outcome.next。</text>
+      <text class="svg-note" x="16" y="402">step 之间不互相调用，全部共享状态都走上面两条通道。</text>
+    </svg>
+    <figcaption>
+      装配期连线：<code>runner</code> 在构造期决定「有哪些 step、每个 step 放行后去哪」，<code>Scheduler</code> 只负责按
+      <code>outcome.next</code> 推游标；<code>ctx</code> 与 <code>EventLog</code> 是 step 之间仅有的两条数据通道。
+      右侧那句「每 run 新建实例」来自源码里自己标注的边界（<code>steps/overflow.ts:77</code>）。
+    </figcaption>
+  </figure>
+
+  <p>
+    <strong>「为什么不是另一种写法」</strong>：最自然的替代是「step 自己 <code>return { next: 'request' }</code>」——
+    写死、少一层参数。本仓库不这样做，判据是<strong>装配链必须可被单点改写</strong>：
+    <code>spec/agent-runner.md:17</code> 把领域语言写成 _Avoid_：「runner 自己做逻辑分支（分支在 step/scheduler）；<strong>runner 只装配</strong>」；
+    而「去哪」恰恰是最需要在一处集中看到的东西。代价同样是显式：<code>runner.ts:635</code> 那条注释
+    （「next 必须显式指向 plan-guard——链由 outcome 驱动而非数组顺序，不指就把它整条跳过」）就是这笔代价的账单。
+  </p>
+
+  <h3>4.2 实例生命期：为什么熔断计数放在闭包里</h3>
+
+  <p>
+    护栏的计数器（<code>nudgedAt</code>、<code>recoveries</code>、<code>compacted</code>、<code>nudges</code>、<code>kicked</code>）
+    全都是<strong>工厂函数的闭包变量</strong>，不是模块级变量。<code>compactStep</code> 把这条约束写在代码旁边：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/overflow.ts:77-78</span>
+    <pre><code>  let compacted = 0 // 闭包计数挂在 step 实例：runner 每 run 新建 compactStep() → 等效 per-run 熔断；
+  // 若跨 Scheduler/run 复用同一 step 实例会累积（勿复用——每 run 新实例是惯例）。</code></pre>
+  </div>
+
+  <p>
+    <strong>不变量</strong>：每个 <code>new AgentRunner().run()</code> 得到一套<strong>全新</strong>的计数，
+    上一个 run 的打转历史不会让这一个 run 提前被熔断。
+    这条也能证伪：把 step 实例提到模块级常量（或塞进 <code>AgentRunner</code> 的字段）再跑两次，
+    第二次的 <code>compacted</code> 会从上次的值继续涨，溢出恢复阈值就被悄悄削掉。
+    同样地，<code>denial-guard</code> 另有 <code>fromSeq: runStartSeq</code>（<code>runner.ts:636</code>）把「数哪些拒绝」也按 run 切开了
+    （<code>denial-guard.ts:28-29</code>：「只算本轮（装配方按 run 边界切；缺省 0 = 全日志）」）。
+  </p>
+
+  <h2 id="traps">§5 反直觉与易踩坑清单</h2>
+
+  <p>
+    下面 6 条都来自本仓库真实踩过的坑——证据锚点全部给到 <code>spec</code> 的演进段、源码注释或带 <code>★</code> 的测试。
+  </p>
+
+  <ol class="traps">
+    <li>
+      <h4>① 两条闸的阈值都合理，相乘就撞车</h4>
+      <p>
+        <code>MAX_STEPS = 1000</code>（旧值）看着远超单次会话的步数，<code>maxTurns = 200</code> 也看着很宽松；
+        但「链 5 步/轮」把它们乘起来正好是 1000。背板于是先于业务闸开火，把优雅停变成抛异常。
+        <strong>教训是「跨模块的阈值必须按乘积核」，不是「把上限调大点」</strong>。
+      </p>
+      <span class="anchor">packages/core/src/session/scheduler/scheduler.ts:143-144 · spec/scheduler.md:77-79</span>
+    </li>
+    <li>
+      <h4>② 检查挂在「结束门」上 = 只要模型最后收得住，闸就永远沉默</h4>
+      <p>
+        <code>denial-guard</code> 原本不存在，拒绝回环只在 <code>completion-guard</code> 检查。
+        Run 5 的实测形态：最长连续被拒 10 次、累计 17 次，<strong>一次提醒都没发</strong>——
+        模型中途用只读命令做对照、末尾又调了成功的 <code>declare_unverifiable</code>，到门口连续已归零。
+        <strong>要拦「正在打转」，检查就必须在循环里，而不是在出口</strong>。
+      </p>
+      <span class="anchor">packages/core/src/session/scheduler/steps/denial-guard.ts:1-12 · spec/policy.md:87-90</span>
+    </li>
+    <li>
+      <h4>③ 纯 advisory 的熔断等于没有牙齿</h4>
+      <p>
+        repeat-reminder 只提醒不否决（对齐 dsh），模型不改就一路走到背板：实测 <code>llmCalls = 250</code> 后
+        <code>Scheduler: 超过 1000 步仍未结束</code> 抛异常。三条旧防线够不着的原因各不相同
+        （advisory／数的是策略拒绝／<code>budget-guard</code> 没装配就不生效），
+        所以 <code>repeat-guard</code> 是<strong>本仓对参考实现的偏离</strong>，且偏离理由是实测。
+      </p>
+      <span class="anchor">spec/repeat-reminder.md:3 · packages/core/test/agent/repeat-guard.test.ts:308</span>
+    </li>
+    <li>
+      <h4>④ class 档差点把正常探索当打转熔断</h4>
+      <p>
+        「同工具变参」最初被算作同类重复，于是「连续用同一<strong>只读</strong>工具读不同东西」会被拦。
+        真跑 trace：60 轮里 <strong>59 次 <code>grep</code></strong>（不同 pattern）、29 次 <code>read_file</code>，
+        class 最长连续 13 次（阈 12 提醒 / 16 熔断）——<strong>再多连 3 次 grep 就会被自己的闸停掉</strong>，
+        而它明明在稳步推进（ground truth 5 个关键文件命中 4 个）。
+        改判：class 档只对 <code>meta.shell === true</code> 的工具计数，非 shell 调用对 class 链透明；
+        exact 档不变（同一路径连读 12 次仍算「无新信息」）。
+      </p>
+      <span class="anchor">spec/repeat-reminder.md:99-121 · packages/core/src/agent/repeat-reminder.ts:38-42</span>
+    </li>
+    <li>
+      <h4>⑤ 取「命令首 token」会把包装前缀当成程序名</h4>
+      <p>
+        第二次真跑里，17 次 bash 有 <strong>16 次以 <code>cd &lt;绝对路径&gt; &amp;&amp; …</code> 开头</strong>
+        （不确定 cwd 时的自然写法）→ 首 token 全是 <code>cd</code> → <strong>16 连 <code>bash:cd</code> 被判同类打转直接熔断</strong>。
+        改用「跳过包装前缀后取 program」重放同样 17 条命令：最长同类连续降到 1，不误报；
+        而 <code>cd /x &amp;&amp; node test${i}.mjs</code> 这种真同类仍会累积到 <code>bash:node</code>。
+      </p>
+      <span class="anchor">spec/repeat-reminder.md:128-135</span>
+    </li>
+    <li>
+      <h4>⑥ 计划模式的「该收尾了」压力全在文本出口，而它永远走不到文本出口</h4>
+      <p>
+        真跑里模型第 3 轮就自主 <code>enter_plan_mode</code>、护栏全对（写类调用 0 次），
+        但到 60 轮预算耗尽都没 <code>exit_plan_mode</code>：<strong>一份计划都没提交，60 轮 assistant 文本 0 段</strong>。
+        这与「只调工具的 run，所有结束闸都够不着」是同一个根。
+        解法不是「提示词再写明白点」（<code>spec/plan-mode.md:119</code> 记了提示词层两轮无效），
+        而是<strong>改它的可选动作集</strong>——kick 轮收走探索工具，只留 <code>concludesTurn</code> 的工具。
+      </p>
+      <span class="anchor">packages/core/src/session/scheduler/steps/plan-guard.ts:4-11 · spec/plan-mode.md:153-164</span>
+    </li>
+  </ol>
+
+  <h2 id="edges">§6 边界条件与平台差异</h2>
+
+  <p>
+    以下几条在本副本中<strong>能从代码/注释读出结论</strong>，但没有在本机实跑（本副本无 <code>node_modules</code>，且本页只做「读源码 + 写文档」）。
+    凡我核不到运行时行为的，一律标「未核实」。
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>边界盘点。第三列是该边界「会不会留下痕迹」——凡影响会话真相的都落事件，凡只是运行态的都不落。</caption>
+      <thead>
+        <tr><th>边界</th><th>行为</th><th>痕迹</th><th>锚点</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>无预算（库入口缺省）</td>
+          <td><code>budget-guard</code> 直通 <code>request</code>；链形状不变</td>
+          <td>不落事件</td>
+          <td><code>agent/budget.ts:127</code></td>
+        </tr>
+        <tr>
+          <td>无 <code>ctx.repeatTracker</code></td>
+          <td><code>repeat-guard</code> 直通（<code>if (!tracker) return { next }</code>）</td>
+          <td>不落事件</td>
+          <td><code>steps/repeat-guard.ts:63-64</code></td>
+        </tr>
+        <tr>
+          <td>无 <code>sessionId</code></td>
+          <td>纠正消息<strong>不 append</strong>（守卫 <code>if (sessionId !== undefined)</code>），step 仍返回原 outcome</td>
+          <td>少了纠正行——这是刻意 fail-soft</td>
+          <td><code>steps/denial-guard.ts:61-71</code></td>
+        </tr>
+        <tr>
+          <td>外部 abort（<code>ctx.signal</code>）</td>
+          <td><code>request</code> 静默结束，<strong>不落错误事件、不走溢出/错误自愈</strong></td>
+          <td>无 <code>stopReason</code></td>
+          <td><code>agent/request-step.ts:266-268</code></td>
+        </tr>
+        <tr>
+          <td>极短会话 + 溢出（消息数 ≤ keep）</td>
+          <td>折叠后<strong>不缩反增</strong>一条摘要</td>
+          <td>落 <code>compaction/summary</code></td>
+          <td><code>steps/overflow.ts:90-92</code>（源码自记「记录不特判」）</td>
+        </tr>
+        <tr>
+          <td>非 shell 工具的变参连调</td>
+          <td>class 档透明（既不计数也不重置）；只由 exact 档与预算兜</td>
+          <td>不落事件</td>
+          <td><code>agent/repeat-reminder.ts:40-42</code> + <code>spec/repeat-reminder.md:116-121</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      <strong>平台差异</strong>：调度器与 8 个 step 文件里<strong>没有任何平台判断</strong>——
+      我对 <code>packages/core/src/session/scheduler/</code>、<code>agent/budget.ts</code>、<code>agent/tool-dispatch.ts</code> 搜过
+      <code>process.platform</code> / <code>process.env</code>，零命中；整条链上唯一一处平台读取在
+      <code>request-step.ts:106</code>（把 <code>platform</code> 写进 system prompt 的 env 块，与调度语义无关）。
+      但 <strong>Windows 下的实际行为我未核实</strong>：bash 工具的「程序名提取」（<code>classOf</code>）会受命令写法影响，
+      而本副本没有 <code>node_modules</code>、也没有真实 Windows 环境可跑；<code>spec/repeat-reminder.md:128-135</code>
+      记录的是 <code>cd &lt;abs&gt; &amp;&amp; …</code> 这种 POSIX 写法的修正，对 Windows 无陈述。
+      同样未核实的是「kick 轮在真实模型上是否 3/3 收敛」——<code>spec/plan-mode.md:170-171</code> 记了探针 8 的
+      「3/3 都调用了 <code>exit_plan_mode</code>」，但那是本副本之外的运行记录，我只引用、不当作自己验证过的结果。
+    </p>
+  </div>
+
+  <h2 id="decisions">§7 关键设计决策</h2>
+
+  <ol class="decisions">
+    <li class="decision">
+      <h4><span class="dn">1</span>主循环用 outcome 游标，而不是 for + if</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          前两代是「一个巨型 for/while + 无数 if 硬编码」，循环体膨胀到 1297 行、分支间隐式耦合
+          （计数器在循环顶部声明、在深处判断）。daluo 要的是主循环<strong>没有分支关键词</strong>，
+          一切执行分支是显式 Step：能组合、能独立测试、能被替换。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/scheduler.ts:172-183</code>、<code>packages/core/test/session/scheduler/scheduler.test.ts:71</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/scheduler.md</code>（Problem Statement / Solution / 领域语言的 _Avoid_）· <code>CLAUDE.md:24</code>、<code>:54</code></dd>
+      </dl>
+    </li>
+    <li class="decision">
+      <h4><span class="dn">2</span>护栏 step 的去向由装配方传参，缺省值只是兜底</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          调度器不认业务，链的形状必须在一处（<code>runner.ts</code>）能完整读到。
+          代价是「不指就跳过整条链」，所以每个 <code>next</code> 都有显式注释兜住这笔代价。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/runner.ts:617-648</code>、<code>runner.ts:634-636</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/agent-runner.md:17</code>（_Avoid_: runner 自己做逻辑分支）· <code>spec/budget.md:64</code></dd>
+      </dl>
+    </li>
+    <li class="decision">
+      <h4><span class="dn">3</span>背板必须远离业务闸（<code>MAX_STEPS</code> 1000 → 5000）</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          背板语义是「调度器坏了」，业务闸语义是「跑够了」。旧值 1000 恰好等于「5 步/轮 × 200 轮」，
+          两条语义在同一个数字上撞车，优雅停被顶成抛异常。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>session/scheduler/scheduler.ts:139-147</code>、<code>packages/core/test/agent/repeat-guard.test.ts:424</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/scheduler.md:75-81</code>、<code>spec/budget.md:140-141</code>、<code>spec/repeat-reminder.md:180-181</code></dd>
+      </dl>
+    </li>
+    <li class="decision">
+      <h4><span class="dn">4</span>熔断是「有界提醒 + 如实止损」，不是 fail-loud throw</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          抛异常会让调用方拿不到任何解释（没有 <code>stopReason</code>、没有终止说明）。
+          改成优雅停 + <code>ctx</code> 运行态字段后，四条闸形态统一，runner 侧按固定优先级合成 <code>stopReason</code>。
+          溢出熔断是 2026-09-14 从 throw 改判过来的最后一个例外。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>steps/overflow.ts:84-87</code>、<code>agent/runner.ts:733-742</code>、<code>packages/core/test/session/scheduler/overflow.test.ts:104</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/budget.md:51-60</code>（决策 2「超限是优雅停，不是 fail-loud」）· <code>spec/compaction.md:104-123</code></dd>
+      </dl>
+    </li>
+    <li class="decision">
+      <h4><span class="dn">5</span>检测「重复」必须划回合边界，不能只看最近 N 条</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          真实用户消息是「重复许可」（同一问题问两遍、答复逐字相同合法）；
+          harness 的 <code>[system 纠正]</code> 不开新回合（它正是用来打破循环的）。
+          不划边界会同时误报合法重复与漏报纠正链上的重复。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>steps/text-loop.ts:52-60</code>、<code>packages/core/test/session/scheduler/text-loop.test.ts:64</code>、<code>:76</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/scheduler.md:105-127</code>（§3.1 的三行判定表与装配形态）</dd>
+      </dl>
+    </li>
+    <li class="decision">
+      <h4><span class="dn">6</span>count 类状态放闭包、per-run 新建实例</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          熔断计数是「本次运行」的账，不是进程的账。放模块级会被跨 run 累积，
+          悄悄把恢复阈值削掉（<code>compacted</code> 从上次的值继续涨）。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>steps/overflow.ts:77-78</code>、<code>steps/recover-text-loop.ts:29</code>、<code>steps/completion-guard.ts:458</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/repeat-reminder.md:157</code>（熔断记录是进程内运行态、不落日志）</dd>
+      </dl>
+    </li>
+  </ol>
+
+  <h2 id="chapters">§8 章节导航</h2>
+
+  <p>
+    本章只覆盖主循环。往下的章各从一个面下钻；本次五章同批产出，故条目上不再有「待产出」标记。
+  </p>
+
+  <ul class="chapters">
+    <li>
+      <a href="01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+      <span class="desc">schema 与格式版本、append 的校验顺序、torn tail 容忍边界、fold 的合并规则、派生索引与压缩事件。</span>
+    </li>
+    <li>
+      <a href="02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
+      <span class="desc">本章（你正在读）：Step 接口与游标、9 个护栏 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
+    </li>
+    <li>
+      <a href="03-tools-decision-points.html">第三章 · 工具与决策点</a>
+      <span class="desc">工具契约与注册表、有界并发与保序落盘、waterfall 派发点、策略档位与确认通道。</span>
+    </li>
+    <li>
+      <a href="04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
+      <span class="desc">轮次与结果预算、上下文预算与压缩事件的完整事故复盘、跨会话记忆、可丢弃派生索引的边界。</span>
+    </li>
+    <li>
+      <a href="05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
+      <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
+    </li>
+  </ul>
+
+  <nav class="pager" aria-label="翻页">
+    <ul>
+      <li><a href="01-event-log-fold.html">← 上一章 · 真相层：事件日志与 fold</a></li>
+      <li><a href="03-tools-decision-points.html">下一章 · 工具与决策点 →</a></li>
+    </ul>
+  </nav>
+
+  <footer class="site-footer">
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
+    <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
+  </footer>
+
+</main>
+</div>
+
+</body>
+</html>

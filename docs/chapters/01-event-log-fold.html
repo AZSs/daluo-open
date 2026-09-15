@@ -137,7 +137,7 @@ const BaseEventSchema = z.object({
     <span class="code-src">packages/core/src/session/event-log.ts:80-89</span>
     <pre><code>    const parsed = SessionEvent.safeParse(event)
     if (!parsed.success) {
-      throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) =&gt; i.message).join('; ')}`)
+      throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
     }
     const lastSeq = this.events.length === 0 ? 0 : this.events[this.events.length - 1]!.seq
     if (event.seq !== lastSeq + 1) {
@@ -367,7 +367,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
   </p>
 
   <div class="code">
-    <span class="code-src">packages/core/src/session/fold.ts:161-170</span>
+    <span class="code-src">packages/core/src/session/fold.ts:161-171</span>
     <pre><code>    case 'session/created':
       state.sessionId = event.sessionId
       return state
@@ -377,7 +377,8 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
     case 'message/assistant':
       state.messages.push({ role: 'assistant', content: event.content })
       scanToolCalls(state, event.content)
-      return state</code></pre>
+      return state
+    case 'tool/result': {</code></pre>
   </div>
 
   <p>
@@ -386,15 +387,17 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
   </p>
 
   <div class="code">
-    <span class="code-src">packages/core/src/session/fold.ts:171-178</span>
-    <pre><code>    case 'tool/result': {
-      const target = state.toolCalls.get(event.toolCallId)
+    <span class="code-src">packages/core/src/session/fold.ts:172-181（续）</span>
+    <pre><code>      const target = state.toolCalls.get(event.toolCallId)
       if (!target) {
         throw new Error(`fold: tool/result 找不到对应 tool-call '${event.toolCallId}'`)
       }
       target.output = event.output
       return state
-    }</code></pre>
+    }
+    case 'assistant/delta':
+      // 增量事件是渲染过程态，不改变投影事实（spec fold.md 决策 5）。
+      return state</code></pre>
   </div>
 
   <p>
@@ -573,7 +576,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
     <span class="code-src">packages/core/src/session/storage/jsonl.ts:239-248</span>
     <pre><code>      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**才容忍——
       // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
-      if (tolerate &amp;&amp; i === lastContentIdx &amp;&amp; events.length &gt; 0) {
+      if (tolerate &amp;&amp; i === lastContentIdx &amp;&amp; events.length > 0) {
         opts.onTruncated?.({
           file,
           line: i + 1,
@@ -609,7 +612,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
     <span class="code-src">packages/core/src/session/event-log.ts:47-57</span>
     <pre><code>    let truncated: TornTailInfo | undefined
     const events = await loadEvents(file, {
-      onTruncated: (info) =&gt; {
+      onTruncated: (info) => {
         truncated = info
       },
     })
@@ -758,13 +761,13 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
 
   <div class="code">
     <span class="code-src">packages/core/src/search/derived-index.ts:84-95</span>
-    <pre><code>  async ensure(): Promise&lt;boolean&gt; {
+    <pre><code>  async ensure(): Promise&lt;boolean> {
     if (this.broken) return false
     if (this.db) return true
     if (this.opening) return this.opening
     this.opening = this.open().then(
-      () =&gt; true,
-      (e: unknown) =&gt; {
+      () => true,
+      (e: unknown) => {
         if (e instanceof DerivedIndexBoundaryError) throw e
         this.broken = true
         return false
@@ -785,7 +788,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
     if (appId !== 0 &amp;&amp; appId !== APPLICATION_ID) {
       throw new DerivedIndexBoundaryError(`derived index at "${this.file}" belongs to another application`)
     }
-    if (appId === 0 &amp;&amp; tables.length &gt; 0) {
+    if (appId === 0 &amp;&amp; tables.length > 0) {
       throw new DerivedIndexBoundaryError(`derived index at "${this.file}" is not an empty or recognized derived index`)
     }</code></pre>
   </div>
@@ -808,7 +811,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
     <span class="code-src">packages/core/src/search/derived-index.ts:162-166</span>
     <pre><code>      // 变化的源 → 先清后插**全部**文档（C2：绝不写子集）
       for (const e of entries) {
-        const prev = stale.find((s) =&gt; s.path === e.path)
+        const prev = stale.find((s) => s.path === e.path)
         if (prev?.fingerprint === e.fingerprint) continue
         db.prepare('DELETE FROM docs WHERE source = ?').run(e.path)</code></pre>
   </div>
@@ -928,12 +931,12 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
   <div class="code">
     <span class="code-src">packages/core/src/agent/request-step.ts:134-141</span>
     <pre><code>        // slice(1) 排除固定 system 前缀——预算只 judge 会话历史，不被系统指引长度误触发
-        let histChars = chatMessages.slice(1).reduce((s, m) =&gt; s + chatMessageChars(m), 0)
-        while (compacted &lt; 3 &amp;&amp; estTokens(histChars) &gt; threshold) {
+        let histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
+        while (compacted &lt; 3 &amp;&amp; estTokens(histChars) > threshold) {
           await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
           compacted += 1
           chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
-          histChars = chatMessages.slice(1).reduce((s, m) =&gt; s + chatMessageChars(m), 0)
+          histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
         }</code></pre>
   </div>
 
@@ -1196,7 +1199,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
   <h2 id="chapters">§9 章节导航</h2>
 
   <p>
-    本章只覆盖真相层。往下的四章各从一个面下钻；条目与总览页一致，未产出的仍标「编写中」。
+    本章只覆盖真相层。往下的四章各从一个面下钻；条目与总览页一致，**五章均已产出**，可逐章点开。
   </p>
 
   <ul class="chapters">
@@ -1206,22 +1209,18 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
     </li>
     <li>
       <a href="02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
-      <span class="upcoming">编写中</span>
       <span class="desc">Step 接口与游标、各 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
     </li>
     <li>
       <a href="03-tools-decision-points.html">第三章 · 工具与决策点</a>
-      <span class="upcoming">编写中</span>
       <span class="desc">工具契约与注册表、有界并发与保序落盘、waterfall 派发点、策略档位与确认通道。</span>
     </li>
     <li>
       <a href="04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
-      <span class="upcoming">编写中</span>
       <span class="desc">轮次与结果预算、上下文预算与压缩事件的完整事故复盘、跨会话记忆、可丢弃派生索引的边界。</span>
     </li>
     <li>
       <a href="05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
-      <span class="upcoming">编写中</span>
       <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
     </li>
   </ul>
@@ -1231,13 +1230,12 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
       <li><a href="../index.html">← 总览 · 事件为真相、步骤为分支、护栏为底线</a></li>
       <li>
         <a href="02-scheduler-steps.html">下一章 · 主循环：Scheduler 与 steps →</a>
-        <span class="upcoming">编写中</span>
       </li>
     </ul>
   </nav>
 
   <footer class="site-footer">
-    <p>本次解读基于 commit <code>82cdc53</code>（任务书指定；产出它的副本没有 <code>.git</code>，当时无法本地核对——<strong>该 hash 已在本仓库核对存在</strong>，故本页的引用/摘录可对着该版本复核）。</p>
+    <p>本次解读基于 commit <code>82cdc53</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
     <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
     <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
   </footer>

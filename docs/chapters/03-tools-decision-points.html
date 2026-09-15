@@ -1,0 +1,2384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第三章 · 工具与决策点 — 大罗源码解读</title>
+<meta name="description" content="大罗（daluo）工具面深潜：Tool 元数据契约、ToolRegistry 的装配与收窄、有界并发与保序落盘、五个 cordis waterfall 派发点、策略三档与 ask 通道的 fail-safe、拒绝熔断与重复熔断的分工，含真实代码引用、9 条踩坑清单与关键设计决策。">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<nav class="site-nav" aria-label="站内导航">
+  <span class="brand">大罗 · 源码解读</span>
+  <a href="../index.html">← 总览</a>
+  <a href="#contract">契约</a>
+  <a href="#registry">注册表</a>
+  <a href="#parallel">并发</a>
+  <a href="#points">决策点</a>
+  <a href="#policy">策略</a>
+  <a href="#traps">坑</a>
+  <a href="#decisions">决策</a>
+</nav>
+
+<div class="layout">
+
+<aside class="toc">
+  <h2>本页目录</h2>
+  <ol>
+    <li><a href="#contract">§1 工具契约：元数据而不按名猜</a></li>
+    <li><a href="#registry">§2 注册表：装配、收窄与白名单</a></li>
+    <li><a href="#parallel">§3 有界并发与保序落盘</a></li>
+    <li><a href="#points">§4 五个 waterfall 派发点</a></li>
+    <li><a href="#policy">§5 策略档位与确认通道</a></li>
+    <li><a href="#traps">§6 反直觉与易踩坑清单</a></li>
+    <li><a href="#edges">§7 边界条件与平台差异</a></li>
+    <li><a href="#decisions">§8 关键设计决策</a></li>
+    <li><a href="#chapters">§9 章节导航</a></li>
+  </ol>
+</aside>
+
+<main>
+
+  <h1>第三章 · 工具与决策点</h1>
+
+  <p class="lede">
+    这一章只讲一根轴的两端：工具<strong>能做什么</strong>（契约、注册表、执行链）与<strong>谁有权说停</strong>
+    （五个 waterfall 决策点、策略三档、确认通道、熔断）。读完你应该能回答：一次工具调用在什么条件下被改写、被拒、被并发、
+    被熔断，以及这些判断为什么不写成 <code>if</code> 链。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，
+      行号按写作时的 <code>packages/</code> 源码计；代码摘录是逐字原文（只把 <code>&lt;</code> <code>&gt;</code>
+      <code>&amp;</code> 转义成实体，行号在摘录紧跟的圆括号里）。
+      自检闸 <code>scripts/check-docs-site.ts</code> 会逐条验「文件存在、行号在长度内」——所以下面没有一条是编的。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
+      （<code>git log</code> 返回「not a git repository」），因此既无法本地确认该 hash 存在，也无法确认「产出它的那次真跑」。
+      凡涉及「本副本之外」的事实（该 commit、真跑时的模型行为），本页一律不当作已核实；正文引用的真跑数据都标注了
+      它们在 <code>spec/</code>、<code>TODO.md</code> 里的原始出处。
+    </p>
+  </div>
+
+  <h2 id="contract">§1 工具契约：元数据，而不按名猜</h2>
+
+  <p>
+    工具面由四个模块叠出来：<code>agent/tool.ts</code> 定义契约（属性 + 元数据 + 结果类型）、
+    <code>agent/tool-schema.ts</code> 把参数 schema 变成校验器、<code>agent/tool-registry.ts</code> 管
+    「名字 → 定义」的可见面、<code>agent/tool-dispatch.ts</code> 是<strong>唯一执行路径</strong>
+    （agent 循环与 MCP server 共用它）。本节只讲第一与第二个。
+  </p>
+
+  <h3>1.1 契约：三个必填与一串执行期元数据</h3>
+
+  <p>
+    一个工具必须声明 <code>name</code> / <code>description</code> / <code>parameters</code>（喂 LLM 的那份 JSON schema）
+    与 <code>readOnly</code>。其余字段全是<strong>执行期元数据</strong>：它们不进 LLM 的工具定义，只被 dispatch 层读。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool.ts:25-31</span>
+    <pre><code>  readOnly: boolean
+  /** path 参数须 cwd 白名单（路径逃逸/ask-paths/相对路径重写）。消费：policy 路径门。 */
+  pathScoped?: boolean
+  /** 文件状态门参与者 + dispatch 切片/后置诊断判别。消费：file-gate + tool-dispatch。 */
+  fileAccess?: ToolFileAccess
+  /** bash 命令工具（禁命令 + DSL + 逃逸检测 + sandbox 注入）。消费：policy bash 专支。 */
+  shell?: boolean</code></pre>
+  </div>
+
+  <p>
+    <code>fileAccess.op</code> 是文件门三态的唯一判据（下面 §1.3 与 §4 都会用到它）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool.ts:47-50</span>
+    <pre><code>/** 文件门操作语义（file-gate 三态：read 去重 / write·edit read-first + 防陈旧）。 */
+export interface ToolFileAccess {
+  op: 'read' | 'write' | 'edit'
+}</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      执行期的一切判别——policy 的 profile gate、文件门的去重与防陈旧、dispatch 的后置诊断——都<strong>只读
+      <code>meta</code> 字段，不读 <code>tool.name</code></strong>。因此把某个工具改名（连同
+      <code>agent/tools/names.ts</code> 里的常量一起改）不会让任何一道审查<strong>静默失效</strong>。
+      这条可被证伪：把 <code>read-file.ts</code> 的 <code>readOnly</code> 改成 <code>false</code>，
+      <code>read-only</code> 档下它会立刻从「自动放行」变成「降 ask」——行为跟着元数据走，而不是跟着名字走。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：参考项目本身<em>没有</em> <code>readOnly</code> 字段，权限靠「sandbox 模式 +
+    审批策略」分散在各处判断；本仓库在实读后把差别<strong>集中成显式元数据</strong>，理由写在
+    <code>spec/tool-registry.md:3</code>：「工具面随工具对齐变宽（6→13 个），dispatch 层开始<strong>按工具名 if 链退化</strong>
+    （policy 5 处 + file-gate 5 处 + tool-dispatch 4 处 + request-step 2 处 + runner 装配 3 处）」。
+    也就是说，这个字段不是为了好看，是为了把已经长出来的 if 链<strong>换掉</strong>。
+  </p>
+
+  <p>
+    元数据的消费点用一句话概括（每条都对应一段真实代码）：
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <caption>Tool 元数据字段与其真实消费点</caption>
+      <thead>
+        <tr><th>字段</th><th>消费方</th><th>锚点</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>readOnly</code>（必填）</td>
+          <td>policy 的只读放行门 + plan 模式只读护栏 + MCP 默认收窄</td>
+          <td><code>agent/policy.ts:161</code>、<code>mcp/server.ts:79</code></td>
+        </tr>
+        <tr>
+          <td><code>pathScoped</code></td>
+          <td>policy 路径门（cwd 白名单 / ask paths / 相对路径重写）</td>
+          <td><code>agent/policy.ts:249</code></td>
+        </tr>
+        <tr>
+          <td><code>fileAccess.op</code></td>
+          <td>文件门三态 + dispatch 切片与后置诊断判别</td>
+          <td><code>agent/tool-dispatch.ts:212</code>、<code>lsp/diagnostics.ts:22</code></td>
+        </tr>
+        <tr>
+          <td><code>shell</code></td>
+          <td>policy bash 专支 + 重复熔断的 class 档计数</td>
+          <td><code>agent/policy.ts:202</code>、<code>agent/tool-dispatch.ts:290-291</code></td>
+        </tr>
+        <tr>
+          <td><code>timeoutMs</code></td>
+          <td>dispatch 级截止（只包 <code>tool.run</code>）</td>
+          <td><code>agent/tool-dispatch.ts:120</code></td>
+        </tr>
+        <tr>
+          <td><code>concludesTurn</code></td>
+          <td>批内命中 → 出口走 <code>end</code>（回合结束）</td>
+          <td><code>agent/tool-dispatch.ts:336</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="muted">
+    （上表末行的行号指向<strong>元数据被读的那一行</strong>，不是字段声明行。读它的逻辑在
+    <code>executeCall</code> 与 <code>createToolDispatchStep</code> 里；两者的完整片段见 §4.3、§4.4。）
+  </p>
+
+  <h3>1.2 工具错误是结果，不是崩溃</h3>
+
+  <p>
+    契约里写死了一条语义：<code>run</code> 失败返回 <code>{kind:'error'}</code> 而<strong>不 throw</strong>
+    （<code>agent/tool.ts:3</code> 的注释原文：「工具错误是结果不是崩溃：run 失败返回 {kind:'error'} 而非 throw（回 LLM 决策）」）。
+    结果的类型只有两个分支：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool.ts:55-58</span>
+    <pre><code>/** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
+export type ToolOutcome =
+  | { kind: 'success'; output: unknown }
+  | { kind: 'error'; message: string }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      一批工具调用里<strong>任何一个失败，都不影响同批其它调用产出事件</strong>。
+      证伪方式是现成的：<code>packages/core/test/agent/parallel-tools.test.ts:91</code> 让两个
+      <code>read_file</code> 一个读不存在的文件、一个读正常文件，断言两个 <code>tool/result</code> 都落盘，
+      且 <code>error</code> 与 <code>ok</code> 并存。若 <code>run</code> 改成抛错，这一批会被
+      <code>Promise.all</code> 整体变成 reject——成功那条的结果<strong>连事件都不会有</strong>。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：让工具抛错、由 dispatch 兜住，看起来更「统一」，但它把
+    「工具失败」和「dispatch 自己坏了（未注册工具、参数校验失败、策略拒绝）」压成同一种异常；
+    而这两类在语义上不同——前者是<strong>世界给的答案</strong>（该回给 LLM 让它换方法），后者是
+    <strong>装配与策略的裁定</strong>（带固定前缀，供熔断计数识别，见 §5.5）。
+    dispatch 自己的错误也走 <code>kind:'error'</code>，但走的是另一条路径：未注册工具与参数校验失败都在
+    innermost 里被转成 error result，而不是抛（<code>agent/tool-dispatch.ts:231-237</code>）。
+  </p>
+
+  <h3>1.3 参数校验收敛到 dispatch：schema 是唯一来源</h3>
+
+  <p>
+    工具<strong>自己不做参数校验</strong>——它假设 <code>input</code> 已经过了 schema。
+    校验器由 <code>tool.parameters</code>（喂 LLM 的同一份 JSON schema）在运行时生成：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-schema.ts:29-38</span>
+    <pre><code>export function parametersToZod(parameters: Record&lt;string, unknown&gt;): z.ZodObject&lt;Record&lt;string, z.ZodType&gt;&gt; {
+  const properties = (parameters.properties ?? {}) as Record&lt;string, Record&lt;string, unknown&gt;&gt;
+  const required = (parameters.required ?? []) as string[]
+
+  const shape: Record&lt;string, z.ZodType> = {}
+  for (const [key, prop] of Object.entries(properties)) {
+    shape[key] = required.includes(key)
+      ? propertyToZod(prop)
+      : propertyToZod(prop).optional()
+  }</code></pre>
+  </div>
+
+  <p>
+    <code>read-file.ts</code> 的 <code>run</code> 开头就写着它对这件事的依赖：「path/offset/limit 基础类型已由 dispatch 层
+    schema 校验（tools.md 校验收敛）」（<code>packages/core/src/agent/tools/read-file.ts:44</code>）。
+    dispatch 侧的调用点在 execute 的 innermost 里（见 §4.3 的第二段摘录）。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>宽松是刻意的</strong>：<code>parametersToZod</code> 返回 <code>z.object(shape).passthrough()</code>
+      ——非 schema 键被<strong>保留</strong>。原因是装配层要往 input 里注入 LLM 看不到的字段（如
+      <code>sandbox</code>、<code>cwd</code>），原来的 <code>strip</code> 会把它们丢掉
+      （<code>agent/tool-schema.ts:39</code> 的注释：「宽松：passthrough 保留非 schema 键（装配注入字段如 sandbox，spec/sandbox.md）——原 strip 会丢」）。
+      所以「多余参数被拒」不是本仓库的语义；<strong>必填缺失与类型不符才会被拒</strong>
+      （用例：<code>test/agent/tool-schema.test.ts:9</code>）。
+    </p>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 840 470" role="img" aria-labelledby="fig-chain-t">
+      <title id="fig-chain-t">一次工具调用的执行链：取待执行 call、有界并发跑 executeCall 的五段、统一结果预算、append 串行、回 request</title>
+
+      <rect class="svg-box" x="16" y="26" width="240" height="64" rx="8"></rect>
+      <text class="svg-title" x="28" y="50">LLM 回一批 tool_call</text>
+      <text class="svg-sub svg-mono" x="28" y="70">pendingCalls = fold 中无 output</text>
+
+      <rect class="svg-truth" x="296" y="26" width="248" height="64" rx="8"></rect>
+      <text class="svg-title" x="308" y="50">executeCall：单一执行路径</text>
+      <text class="svg-sub" x="308" y="70">agent 循环与 MCP server 共用</text>
+
+      <rect class="svg-box" x="584" y="26" width="240" height="64" rx="8"></rect>
+      <text class="svg-title" x="596" y="50">批内并发上限 10</text>
+      <text class="svg-sub svg-mono" x="596" y="70">mapWithConcurrency 保序</text>
+
+      <path class="arrow" d="M256 58 L296 58"></path>
+      <path class="arrow-head" d="M296 58 L286 53 L286 63 Z"></path>
+      <path class="arrow" d="M544 58 L584 58"></path>
+      <path class="arrow-head" d="M584 58 L574 53 L574 63 Z"></path>
+
+      <path class="arrow" d="M380 90 L380 150"></path>
+      <path class="arrow-head" d="M380 150 L375 140 L385 140 Z"></path>
+      <text class="svg-note" x="396" y="126">executeCall 内部五段（①→⑤）</text>
+
+      <rect class="svg-box" x="32" y="150" width="136" height="84" rx="8"></rect>
+      <text class="svg-title" x="44" y="174">① pre-execute</text>
+      <text class="svg-sub" x="44" y="192">policy 挂这</text>
+      <text class="svg-sub" x="44" y="208">allow / deny</text>
+      <text class="svg-sub" x="44" y="224">ask / complete</text>
+
+      <rect class="svg-box" x="192" y="150" width="136" height="84" rx="8"></rect>
+      <text class="svg-title" x="204" y="174">② 文件门</text>
+      <text class="svg-sub svg-mono" x="204" y="192">meta.fileAccess</text>
+      <text class="svg-sub" x="204" y="208">read 去重 / 防陈旧</text>
+      <text class="svg-sub svg-mono" x="204" y="224">deny / dedupe</text>
+
+      <rect class="svg-band" x="352" y="150" width="136" height="84" rx="8"></rect>
+      <text class="svg-title" x="364" y="174">③ execute</text>
+      <text class="svg-sub" x="364" y="192">schema 校验</text>
+      <text class="svg-sub svg-mono" x="364" y="208">tool.run</text>
+      <text class="svg-sub" x="364" y="224">around 可拦</text>
+
+      <rect class="svg-box" x="512" y="150" width="136" height="84" rx="8"></rect>
+      <text class="svg-title" x="524" y="174">④ record</text>
+      <text class="svg-sub svg-mono" x="524" y="192">readSet.add</text>
+      <text class="svg-sub svg-mono" x="524" y="208">recordFileState</text>
+      <text class="svg-sub svg-mono" x="524" y="224">mtime / dirty</text>
+
+      <rect class="svg-box" x="672" y="150" width="136" height="84" rx="8"></rect>
+      <text class="svg-title" x="684" y="174">⑤ post-execute</text>
+      <text class="svg-sub" x="684" y="192">LSP 诊断</text>
+      <text class="svg-sub" x="684" y="208">accept / block</text>
+      <text class="svg-sub" x="684" y="224">可改 output</text>
+
+      <path class="arrow" d="M168 192 L192 192"></path>
+      <path class="arrow-head" d="M192 192 L182 187 L182 197 Z"></path>
+      <path class="arrow" d="M328 192 L352 192"></path>
+      <path class="arrow-head" d="M352 192 L342 187 L342 197 Z"></path>
+      <path class="arrow" d="M488 192 L512 192"></path>
+      <path class="arrow-head" d="M512 192 L502 187 L502 197 Z"></path>
+      <path class="arrow" d="M648 192 L672 192"></path>
+      <path class="arrow-head" d="M672 192 L662 187 L662 197 Z"></path>
+
+      <path class="arrow" d="M420 234 L420 264 L147 264 L147 292"></path>
+      <path class="arrow-head" d="M147 292 L142 282 L152 282 Z"></path>
+
+      <rect class="svg-box" x="16" y="292" width="262" height="64" rx="8"></rect>
+      <text class="svg-title" x="28" y="316">统一结果预算 budgetTurn</text>
+      <text class="svg-sub" x="28" y="336">A 级单结果 + B 级聚合</text>
+
+      <rect class="svg-box" x="326" y="292" width="222" height="64" rx="8"></rect>
+      <text class="svg-title" x="338" y="316">append 串行（seq 连续）</text>
+      <text class="svg-sub svg-mono" x="338" y="336">EventLog.append 校验 seq</text>
+
+      <rect class="svg-box" x="596" y="292" width="228" height="64" rx="8"></rect>
+      <text class="svg-title" x="608" y="316">回 request（游标回归）</text>
+      <text class="svg-sub svg-mono" x="608" y="336">next = repeat-guard</text>
+
+      <path class="arrow" d="M278 324 L326 324"></path>
+      <path class="arrow-head" d="M326 324 L316 319 L316 329 Z"></path>
+      <path class="arrow" d="M548 324 L596 324"></path>
+      <path class="arrow-head" d="M596 324 L586 319 L586 329 Z"></path>
+
+      <text class="svg-note" x="16" y="390">五个决策点：before/request · tools/pre-execute · tools/execute · tools/post-execute · on/error</text>
+      <text class="svg-note" x="16" y="412">决策点 = cordis 原生 waterfall；改值靠 return，next() 是继续链 / 短路的哨兵</text>
+    </svg>
+    <figcaption>
+      一次工具调用的全链路：批内取「无 output 的 call」→ 有界并发跑 <code>executeCall</code> 的五段
+      （①pre-execute ②文件门 ③execute ④record ⑤post-execute）→ 统一结果预算 → <strong>append 串行</strong> → 游标回
+      <code>request</code> 或 <code>end</code>。图的每个盒子都对应
+      <code>packages/core/src/agent/tool-dispatch.ts</code> 里的一段（行号见 §4.4 摘录）。
+    </figcaption>
+  </figure>
+
+  <h2 id="registry">§2 注册表：装配、收窄与白名单</h2>
+
+  <p>
+    工具面被<strong>四个地方</strong>动过手，它们各改一层，谁都不替谁做决定：契约（<code>tool.ts</code>）、
+    基线静态表（<code>tools/index.ts</code>）、宿主装配（<code>agent/assembly.ts</code>）、
+    本次 run 的可见面（<code>AgentRunner.run</code> 里的 <code>ToolRegistry</code>）。
+  </p>
+
+  <h3>2.1 三层各司其职</h3>
+
+  <p>
+    基线表是<strong>编译期</strong>的常量数组，声明「这个产品有哪些工具」，不让宿主手搓清单：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tools/index.ts:17-17</span>
+    <pre><code>export const daluoTools: Tool[] = [readFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, createWebFetchTool(), taskStopTool]</code></pre>
+  </div>
+
+  <p>
+    宿主装配把<strong>环境</strong>翻译成能力族（env 没配就自然不挂，零回归）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/assembly.ts:70-79</span>
+    <pre><code>  const tools: Tool[] = [
+    ...daluoTools,
+    ...(lsp ? [lsp.tool] : []),
+    ...(mcp?.tools ?? []),
+    ...(memory ? [rememberTool(memory), recallTool(memory)] : []),
+    // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
+    createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
+    // 代码结构图（spec/code-graph.md）：只读派生索引查询。始终注册——索引缺失时返回**可行动的错误**
+    // （告诉模型怎么建索引），而不是把工具藏起来（藏起来等于「结构性问题只能 grep」）
+    createRepoGraphTool(cwd),</code></pre>
+  </div>
+
+  <p>
+    第三层是<strong>每次 run 新建</strong>的注册表：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/runner.ts:351-353</span>
+    <pre><code>    // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
+    const registry = new ToolRegistry()
+    registry.registerMany(input.tools ?? [])</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>同一份装配面喂给所有入口</strong>：CLI（<code>run</code>/<code>chat</code>/<code>tui</code>）、
+      HTTP server、MCP server 拿到的工具集必须是 <code>assembleTools()</code> 的同一产物，三者都不许自己列清单。
+      这条被一条真实事故推着建立——<code>packages/server/src/server.ts</code> 曾手写一段
+      <code>buildTools()</code>，注释写着「对齐 CLI assembleTools」，实为<strong>靠人肉对齐</strong>，
+      结果缺三项：没有 LSP 工具、没有 MCP 工具、记忆只 restore <code>projects</code> 漏了 <code>global</code>
+      （<code>spec/tool-registry.md:128-131</code>）。可证伪它：把 server 的 <code>enableLsp</code> 关掉，
+      <code>packages/server/test/server-assembly.test.ts:107</code> 那条
+      「按 <code>DALUO_LSP_SERVERS</code> 挂 lsp 工具（此前 HTTP 侧完全没有——手写 buildTools 漏了）」
+      的用例转红。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最自然的做法是每个入口自己列一遍工具（毕竟它们对工具的取舍看起来不同）。
+    但本仓库的取舍是「同一个 daluo，两条入口」，差异应该由<strong>构造出来的那份装配</strong>表达，而不是由
+    「谁抄得仔细」承担。这条纪律在 <code>spec/tool-registry.md:126</code> 写成一句话：
+    「CLI（run/chat/tui）、HTTP server、MCP server 都要「同一份装配」——各写一份必然漂移，而它已经真实发生过」。
+  </p>
+
+  <h3>2.2 模型面白名单：元数据不过墙</h3>
+
+  <p>
+    注册表对外投影 LLM 工具定义时只投三个字段——名字、描述、参数 schema。元数据、<code>run</code>、
+    <code>maxResultSizeChars</code> 一律不喂模型：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-registry.ts:78-84</span>
+    <pre><code>  /** 模型面投影：仅 name/description/parameters（元数据/run/maxResultSizeChars 一律不过墙）。 */
+  schemas(): LlmToolDef[] {
+    return this.list().map((t) => ({
+      type: 'function',
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+    }))
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>模型永远看不到 <code>readOnly</code>/<code>shell</code>/<code>fileAccess</code>/<code>timeoutMs</code>
+      这类执行期元数据</strong>——也就是说，模型无法从工具定义里推断「哪条路会被策略拦」，
+      它只能从<strong>被拒的结果</strong>里学。证伪方式是用例里那条字段断言：
+      <code>packages/core/test/agent/tool-registry.test.ts:29</code> 注册一个塞满元数据的工具，
+      断言投影出来的 <code>function</code> 对象<strong>没有</strong> <code>readOnly</code> 属性。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：把这些字段塞进 <code>parameters</code> 让模型「知情配合」，看起来更友好，
+    但那等于让模型参与权限判断——而权限判断的事实来源必须是<strong>进程内运行态</strong>（读工具元数据），
+    不是模型自述。本仓库把元数据的消费方全部钉在 dispatch/policy 这一侧（见 §1.1 的表），
+    因此「模型说自己是只读」在本仓库不构成任何路径。
+  </p>
+
+  <h3>2.3 收窄：nearest-wins 与跨链相交</h3>
+
+  <p>
+    可见面是链式的：<code>ToolRegistry</code> 可带一个 <code>parent</code>，<code>get</code> 沿链
+    从近到远找，再<strong>整条祖先链</strong>过一遍 restriction：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-registry.ts:42-49</span>
+    <pre><code>  get(name: string): Tool | undefined {
+    let resolved: Tool | undefined
+    for (let l: ToolRegistry | undefined = this; l; l = l.parent) {
+      const local = l.tools.get(name)
+      if (local) {
+        resolved = local.tool
+        break
+      }</code></pre>
+    <span class="code-src">packages/core/src/agent/tool-registry.ts:50-56（续）</span>
+    <pre><code>    }
+    if (!resolved) return undefined
+    for (let l: ToolRegistry | undefined = this; l; l = l.parent) {
+      if (l.restriction &amp;&amp; !l.restriction(resolved)) return undefined
+    }
+    return resolved
+  }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>遮挡与过滤是两个方向的事，且都成立才算可见</strong>：近层同名注册<strong>遮挡</strong>远层
+      （nearest-wins）；而<strong>任何</strong>一层的 restriction 不放行，该工具在<strong>整条链上</strong>都不可见
+      ——所以子层能过滤掉「继承自父层的 <code>subagent</code>」。证据是用例
+      <code>packages/core/test/agent/tool-registry.test.ts:50</code>（子层覆盖父层同名）与 <code>:62</code>
+      （restrict 过滤本层可见性、父层未遮蔽工具仍可见）。失败模式很具体：若 restriction 只在「本层」生效，
+      子代理仍能调到父层注册的 <code>subagent</code>——递归与越权同时回来。
+    </p>
+  </div>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      <code>child()</code>（<code>tool-registry.ts:93</code>）与 <code>restrict()</code>（<code>:87</code>）
+      <strong>接口已就位并有单测，但生产路径未接线</strong>——<code>spec/tool-registry.md:93</code> 的原话是
+      「接口已就位并测试（restrict 跨链相交），<strong>生产未接线</strong>——预留批5 异步 subagent 再上」。
+      我核到 <code>packages/core/src/agent/runner.ts:364</code> 的注释与之一致（「registry.child()/restrict()
+      预留批5 异步 subagent 再接线」）。<strong>当前生产里真正的收窄走的是另外两条路</strong>：
+      验证者工具面用 <code>Array.filter</code> 收窄（<code>runner.ts:393</code>）、MCP 暴露面用
+      <code>exposedTools</code> 收窄（<code>mcp/server.ts:78</code>，见下节）。「<code>child/restrict</code>
+      已被生产使用」这个说法我未核实为真。
+    </p>
+  </div>
+
+  <h3>2.4 对外暴露面：只读收窄 + 白名单，两层都要</h3>
+
+  <p>
+    把 daluo 的工具面暴露给别人（<code>daluo mcp</code>）时，默认只投 <code>readOnly</code> 的工具：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/mcp/server.ts:74-80</span>
+    <pre><code>/**
+ * 暴露面（唯一真源）：装配面 ∩ 收窄规则。`tools/call` 也用它做白名单——
+ * **不在暴露面里的工具一律拒**（边界是这份清单，不是「模型会不会去调」）。
+ */
+export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[] {
+  return tools.filter((t) => (readOnlyOnly ? t.readOnly : true))
+}</code></pre>
+  </div>
+
+  <p>
+    收窄只是「不列出来」，不足以构成边界——所以 <code>tools/call</code> 还要按同一份清单<strong>再拒一次</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/mcp/server.ts:132-137</span>
+    <pre><code>      const name = typeof params.name === 'string' ? params.name : ''
+      if (name === '') return errorOf(msg.id, -32602, 'tools/call 缺 name')
+      // ★ 白名单：不在暴露面里的一律拒（含装配面里存在但被收窄掉的工具）
+      if (!exposedTools(opts.tools, opts.readOnlyOnly).some((t) => t.name === name)) {
+        return errorOf(msg.id, -32602, `工具未暴露：${name}`)
+      }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>被收窄掉的工具，调用请求在落到执行器之前就被拒（错误码 <code>-32602</code>），
+      执行器一次都不会被调到。</strong> 这条是可证伪的行为断言，用例在
+      <code>packages/cli/test/mcp-server.test.ts:131</code>（「未暴露的工具被边界拒（不是「模型不会去调」）」）
+      与 <code>:100</code>（只读收窄：列出的都 <code>readOnly</code>，写/执行类工具不在暴露面）。
+      失败模式是「靠模型自觉」：若不拒，外部 agent 只要拼一个 <code>names/</code> 里的名字，
+      就能在这台机器上跑 <code>bash</code>。
+    </p>
+  </div>
+
+  <p>
+    而<strong>执行</strong>也不另开一条路——外部调用与 agent 循环共用同一个 <code>executeCall</code>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/cli/src/mcp.ts:11-12</span>
+    <pre><code> * **执行走同一条 dispatch**：`executeCall` 是 agent 循环用的那一个（policy / 文件门 / 去重 /
+ * 结果预算全在链上），所以暴露出去的调用**绕不过策略**。</code></pre>
+  </div>
+
+  <p>
+    对应地，<code>readSet</code>/<code>fileState</code> 在 MCP 服务生命周期内共用一份
+    （<code>packages/cli/src/mcp.ts:51-52</code>），否则「先 read 再 write」的 read-first 门对外部客户端
+    <strong>永远不可能通过</strong>——每次调用都当新会话，就永远是首次读（<code>spec/mcp-server.md:26</code>）。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <code>readOnly</code> <strong>不是「无害」的近似，它是安全开关</strong>。本仓库真的标错过一次：
+      <code>web_fetch</code> 原标 <code>readOnly: true</code>，而契约写的是「只读 = 无外部世界副作用（不写文件/<strong>网络</strong>/进程）」。
+      真实后果有两个：<code>read-only</code> profile 下它被<strong>自动放行</strong>（数据可编码进 URL 外泄），
+      且 MCP 默认只读暴露面会把它透给外部 agent。修法与后果记在 <code>spec/mcp-server.md:48-50</code>，
+      代码里的告示牌在 <code>packages/core/src/agent/tools/web-fetch.ts:24-28</code>。
+    </p>
+  </div>
+
+  <h3>2.5 名字的单一来源与「无兼容承诺」的边界</h3>
+
+  <p>
+    工具名在源码里只允许有一个来源——<code>agent/tools/names.ts</code> 的常量：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tools/names.ts:1-7</span>
+    <pre><code>/**
+ * 工具名常量（单一来源，防改名静默失效）。
+ * 消费方（policy / tool-dispatch / request-step / runner 装配）不再手写字面量——
+ * 工具改名只改这里；谁硬编码 'read_file' 谁就在 toolName 变更时悄悄失效。
+ */
+export const READ_FILE = 'read_file'
+export const WRITE_FILE = 'write_file'</code></pre>
+  </div>
+
+  <p>
+    这条纪律不是「风格偏好」，它有一个被抓住的真实受害者：<code>guardian.ts</code> 里
+    <code>toolName === 'edit' || …</code> 这一句——工具一改名，<strong>高风险工具就不再被审查</strong>
+    （<code>spec/tool-registry.md:206</code>）。全仓当时有 97 处（12 处按名比较 + 85 处字符串文案），
+    现在由结构门 <code>packages/core/test/agent/tools/tool-names.test.ts:128</code> 守着。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>「同一个名字只能有一份定义」在两层各自成立</strong>：注册表层，同名再注册<strong>覆盖本层</strong>
+      已有项，且 <code>register</code> 返回的 disposer 只在「当前占位者仍是自己」时删除
+      （<code>tool-registry.ts:26-30</code>）——所以「注册 A、被 B 覆盖、再撤销 A」不会把 B 一起抹掉；
+      源码层，任何「按工具名比较」的位置不得出现字符串字面量（结构门判据 1）。失败模式分别是
+      「A 的清理把 B 拆了」与「改名后审查静默失效」。
+    </p>
+  </div>
+
+  <p>
+    <strong>「无兼容承诺」的边界</strong>要分清两个面：<em>工具名</em>在<strong>会话内部</strong>是稳定契约（常量 + 结构门）；
+    而 <code>@daluo/core</code> 的导出面另有一份纪律——策展入口<strong>显式列举、不许 <code>export *</code></strong>，
+    内部实现走 <code>@daluo/core/internal</code> 且
+    <strong>「无兼容承诺，随时可改名/消失」</strong>（<code>spec/sdk-surface.md:27</code>）。
+    <code>ToolRegistry</code> / <code>executeCall</code> / 五个派发器都在<strong>策展面</strong>上
+    （<code>packages/core/src/index.ts:67-68</code>、<code>:78</code>）——因为它们是「插件作者绕不过去的接缝」，
+    不是内部实现。这条判据写在 <code>index.ts:13-15</code> 的文件头里。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 430" role="img" aria-labelledby="fig-registry-t">
+      <title id="fig-registry-t">注册表的三层装配：编译期基线表 → 宿主装配 → per-run 注册表，以及两条收窄出口（模型面白名单与 MCP 只读收窄）</title>
+
+      <rect class="svg-box" x="16" y="26" width="252" height="76" rx="8"></rect>
+      <text class="svg-title" x="28" y="50">① daluoTools（编译期静态表）</text>
+      <text class="svg-sub svg-mono" x="28" y="70">agent/tools/index.ts:17</text>
+      <text class="svg-sub" x="28" y="88">声明「基线有哪些」</text>
+
+      <rect class="svg-box" x="294" y="26" width="252" height="76" rx="8"></rect>
+      <text class="svg-title" x="306" y="50">② assembleTools（宿主装配）</text>
+      <text class="svg-sub svg-mono" x="306" y="70">agent/assembly.ts:50</text>
+      <text class="svg-sub" x="306" y="88">env → LSP/MCP/记忆/检索</text>
+
+      <rect class="svg-truth" x="572" y="26" width="252" height="76" rx="8"></rect>
+      <text class="svg-title" x="584" y="50">③ ToolRegistry（per-run）</text>
+      <text class="svg-sub svg-mono" x="584" y="70">agent/runner.ts:352</text>
+      <text class="svg-sub" x="584" y="88">本次 run 的可见面</text>
+
+      <path class="arrow" d="M268 64 L294 64"></path>
+      <path class="arrow-head" d="M294 64 L284 59 L284 69 Z"></path>
+      <path class="arrow" d="M546 64 L572 64"></path>
+      <path class="arrow-head" d="M572 64 L562 59 L562 69 Z"></path>
+
+      <path class="arrow" d="M146 102 L146 158"></path>
+      <path class="arrow-head" d="M146 158 L141 148 L151 148 Z"></path>
+      <path class="arrow" d="M698 102 L698 158"></path>
+      <path class="arrow-head" d="M698 158 L693 148 L703 148 Z"></path>
+
+      <rect class="svg-box" x="16" y="158" width="300" height="88" rx="8"></rect>
+      <text class="svg-title" x="28" y="182">schemas()：模型面白名单</text>
+      <text class="svg-sub" x="28" y="202">只投 name / description / parameters</text>
+      <text class="svg-sub svg-mono" x="28" y="220">tool-registry.ts:79</text>
+      <text class="svg-sub" x="28" y="238">元数据与 run 一律不过墙</text>
+
+      <rect class="svg-box" x="548" y="158" width="276" height="88" rx="8"></rect>
+      <text class="svg-title" x="560" y="182">exposedTools：只读收窄</text>
+      <text class="svg-sub" x="560" y="202">readOnlyOnly=true → 只投 readOnly</text>
+      <text class="svg-sub svg-mono" x="560" y="220">mcp/server.ts:78</text>
+      <text class="svg-sub" x="560" y="238">放开要显式 --all-tools</text>
+
+      <rect class="svg-band" x="548" y="290" width="276" height="76" rx="8"></rect>
+      <text class="svg-title" x="560" y="314">tools/call 白名单（-32602）</text>
+      <text class="svg-sub" x="560" y="334">不在暴露面 → 拒，不落到执行器</text>
+      <text class="svg-sub svg-mono" x="560" y="352">mcp/server.ts:135</text>
+
+      <path class="arrow" d="M686 246 L686 290"></path>
+      <path class="arrow-head" d="M686 290 L681 280 L691 280 Z"></path>
+
+      <rect class="svg-box" x="16" y="290" width="300" height="76" rx="8"></rect>
+      <text class="svg-title" x="28" y="314">child() / restrict()（预留）</text>
+      <text class="svg-sub" x="28" y="334">跨祖先链相交；生产未接线</text>
+      <text class="svg-sub svg-mono" x="28" y="352">tool-registry.ts:87 / :93</text>
+
+      <text class="svg-note" x="440" y="376">真收窄的两条生产路径：</text>
+      <text class="svg-note" x="440" y="396">验证者工具面 filter（runner.ts:393）</text>
+      <text class="svg-note" x="440" y="416">MCP 暴露面 exposedTools</text>
+
+      <text class="svg-note" x="16" y="376">三层各自职责：声明基线 / 翻译环境 / 决定本次 run 的可见面</text>
+      <text class="svg-note" x="16" y="396">「同一份装配」是纪律：server 曾手写 buildTools，缺 LSP/MCP</text>
+      <text class="svg-note" x="16" y="416">与 global 记忆（spec/tool-registry.md:128）</text>
+    </svg>
+    <figcaption>
+      注册表的三层装配与两条收窄出口。注意左下角一格：<code>child()</code>/<code>restrict()</code> 已测试但
+      <strong>生产未接线</strong>，当前真收窄走的是右侧的 <code>exposedTools</code> 与
+      <code>runner.ts:393</code> 的那次 <code>filter</code>。
+    </figcaption>
+  </figure>
+
+  <h2 id="parallel">§3 有界并发与保序落盘</h2>
+
+  <p>
+    一批工具调用（LLM 一条 assistant 消息里带多个 <code>tool_calls</code>）的执行语义是两段：
+    <strong>执行并行 + append 串行</strong>。这两条的动机不同——前者是速度，后者是事件日志的硬约束。
+  </p>
+
+  <h3>3.1 为什么不能全并发，也不能全串行</h3>
+
+  <p>
+    结果必须按 <strong>calls 顺序</strong>回填，因为 append 要按 <code>seq</code> 连续写：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:316-317</span>
+    <pre><code>      // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
+      let seq = log.snapshot().length + 1</code></pre>
+  </div>
+
+  <p>
+    append 侧的校验是硬的——<code>seq</code> 只要不是「上一条 + 1」就抛（<code>session/event-log.ts:85</code>）。
+    所以「谁先跑完谁先写」这种自然实现会当场炸掉。
+  </p>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>一批 N 个 call 的 <code>tool/result</code>，其 <code>seq</code> 必然是一段连续整数，
+      且第 i 条对应 calls[i]</strong>（与谁先执行完无关）。证伪方式是用例里那条直接断言顺序与相邻性的：
+      <code>packages/core/test/agent/parallel-tools.test.ts:48</code>——两个 <code>read_file</code> 的
+      <code>tool/result</code> 一个 seq 相差 1，且按 <code>toolCallId</code> 查回的 output 分别是两个文件的内容。
+    </p>
+  </div>
+
+  <h3>3.2 有界：10 不是随手取的数</h3>
+
+  <p>
+    v1 是「全并发」：模型一次吐 30 个 <code>bash</code>/<code>edit</code>，就真同时起 30 个进程/写操作
+    （<code>spec/parallel-tools.md:78</code>）。现在的上限是：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:77-81</span>
+    <pre><code>/**
+ * 批内并发上限（spec/parallel-tools.md 演进节）：对齐 claudecode `CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY`(10)
+ * 与 dsh `DEFAULT_MAX_PARALLEL_TOOL_CALLS`(10)。防「模型一次吐 30 个 bash → 真起 30 个进程」。
+ */
+export const DEFAULT_MAX_PARALLEL_TOOLS = 10</code></pre>
+  </div>
+
+  <p>
+    并发池的实现要点是<strong>下标回填</strong>——limit 个 worker 抢着取下一个下标，结果写回
+    <code>results[i]</code>（而不是 push）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:92-99</span>
+    <pre><code>  if (!Number.isInteger(limit) || limit &lt; 1) {
+    throw new Error(`tool-dispatch: 非法并发上限 limit ${limit} —— 须为 ≥1 的整数`)
+  }
+  const results: R[] = new Array(items.length)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = cursor</code></pre>
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:100-107（续）</span>
+    <pre><code>      cursor += 1
+      const item = items[i]
+      if (i >= items.length || item === undefined) return
+      results[i] = await fn(item, i)
+    }
+  })
+  await Promise.all(workers)
+  return results</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>同时在飞的 <code>fn</code> 调用数恒 ≤ limit</strong>；且 <code>limit</code> 越界（<code>&lt;1</code>
+      / 非整数）在<strong>进入并发池之前就抛</strong>，不是静默取默认值。
+      两条都有直接用例：<code>packages/core/test/agent/tool-dispatch-limits.test.ts:126</code>（限制为 3、
+      8 个任务，峰值实测 = 3）与 <code>:144</code>（<code>limit=0</code> 与 <code>1.5</code> 都 reject）；
+      端到端那条在 <code>:151</code>（真 runner 路径，一批 12 个调用 → 峰值 ≤ 默认上限 10）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最自然的实现是「切片 + <code>Promise.all</code>」——
+    <code>for (const chunk of chunks(calls, limit)) results.push(...await Promise.all(chunk.map(fn)))</code>。
+    它同样能把峰值压到 limit，但结果顺序依赖「切片顺序」这个额外假设；而带下标的池子把顺序<strong>编进代码结构</strong>，
+    代价只是一次数组下标赋值（<code>spec/parallel-tools.md:88</code> 的原话：「用带下标的并发池（<code>mapWithConcurrency</code>）
+    而非「切片 + Promise.all」——结果数组按 calls 顺序回填」）。
+  </p>
+
+  <h3>3.3 不做读写分区：一条「有意的既有语义」</h3>
+
+  <p>
+    claudecode 是「只读并行 / 非只读串行」（<code>partitionToolCalls</code>）。本仓库<strong>复核后仍不做</strong>，
+    并且这不是遗漏——它有一条专门的用例断言并发写是<strong>刻意行为</strong>：
+    <code>packages/core/test/agent/tool-dispatch-diag.test.ts:144</code>
+    「同批两个 write（不同文件）→ probe 并发各调一次、各 output 含各自块、seq 连续」。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      把「只读并行 / 写串行」当成纯粹的加强，会顺手拿掉一条有意设计。
+      <code>spec/parallel-tools.md:71-72</code> 把判据写得很直白：「要改成串行，得先有「并发写真的出过事」的证据，
+      否则就是拿掉一条有意设计去换一条未经验证的保险——与「不做无证据的补丁」相冲」。
+      正确性底线在哪里也写明了：批内并发写的正确性由<strong>文件门的 <code>fileState</code>/dirty 机制</strong>承担
+      （见 §4.5），不靠调度顺序。
+    </p>
+  </div>
+
+  <p>
+    与之并列的另一条「半接线」状态：<code>Tool.isConcurrencySafe</code> 谓词至今<strong>预留未接线</strong>
+    ——它没有任何消费者（<code>agent/tool.ts:35</code> 的声明旁写着「预留：批 5/6 并发分组接线；本基不接线」），
+    <code>spec/parallel-tools.md:92</code> 也重申「上限只挂在 step（agent 循环路径）；MCP server 的
+    <code>tools/call</code> 是单发，不经此步，不受影响」。
+  </p>
+
+  <h3>3.4 单 call 的 dispatch 级截止：只包 <code>run</code></h3>
+
+  <p>
+    一批并发跑得再整齐，只要有一个工具<strong>永不返回</strong>，整批就永远不落盘。本仓库真有这种工具：
+    <code>read_file</code> 走 <code>fs/promises.readFile</code>，不接受 <code>AbortSignal</code>、链上无任何超时，
+    读到 FIFO 就永久挂住（探针与命令原文见 <code>spec/compat-guards.md:175-184</code>）。
+    修法只给<strong>声明了 <code>timeoutMs</code></strong> 的工具包一层：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:125-134</span>
+    <pre><code>  const timeoutMs = tool.timeoutMs
+  if (timeoutMs === undefined) return tool.run(input, signal)
+  const ctrl = new AbortController()
+  const forward = (): void => ctrl.abort(signal?.reason)
+  if (signal) {
+    if (signal.aborted) ctrl.abort(signal.reason)
+    else signal.addEventListener('abort', forward, { once: true })
+  }
+  let timer: ReturnType&lt;typeof setTimeout> | undefined
+  try {</code></pre>
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:135-144（续）</span>
+    <pre><code>    const deadline = new Promise&lt;ToolOutcome>((resolve) => {
+      timer = setTimeout(() => {
+        ctrl.abort(new Error(`工具 ${tool.name} 超时 ${timeoutMs}ms`))
+        resolve({
+          kind: 'error',
+          message: `tool-dispatch: ${tool.name} 执行超时（${timeoutMs}ms）——已停止等待（工具可能仍在后台运行）`,
+        })
+      }, timeoutMs)
+    })
+    return await Promise.race([tool.run(input, ctrl.signal), deadline])</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>声明了 <code>timeoutMs</code> 的工具，其调用必然在 <code>timeoutMs</code> 内以 error result 收口
+      ——即使那个 promise 永远不 resolve</strong>。证伪方式是用例里那个真的不返回的 stub：
+      <code>packages/core/test/agent/tool-dispatch-limits.test.ts:64</code>（「声明 timeoutMs 的工具不返回（模拟 FIFO 阻塞）→
+      到点返回 error result，不挂住 run」）。零回归的那一面也有用例：<code>:104</code>
+      （未声明 <code>timeoutMs</code> 的工具，慢也照常跑完）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么用 <code>race</code> 而不是只 abort</strong>：只 abort 的话，那次 <code>readFile</code>
+    因为不认信号，永远不会返回——dispatch 拿不到任何结果，还是挂住。<code>race</code> 让
+    <strong>dispatch 先返回</strong>，同时仍把 abort 传给工具，所以「响应信号的工具能被真正停掉」。
+    代价要如实说：不响应信号的工具会留一个悬空 promise，进程死才消失
+    （<code>agent/tool-dispatch.ts:116-117</code> 的注释：「诚实标注：杀不掉它，只是不再阻塞 run」）。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>超时只包 <code>run</code>，不包 policy 与 <code>askUser</code></strong>。这不是疏漏：
+      用户在权限确认上思考几分钟是正常的，不该被工具超时打断（<code>agent/tool-dispatch.ts:113</code>）。
+      若把整段 <code>executeCall</code> 都套上截止，<code>ask</code> 通道会变成「等你 30 秒，不然算拒」——
+      一个安全机制被自己的超时悄悄关掉。
+    </p>
+  </div>
+
+  <p>
+    <code>timeoutMs</code> 谁声明、谁不声明也是决策的一部分（<code>spec/tool-registry.md:70-72</code>）：
+    fs 类（<code>read_file</code>/<code>write_file</code>/<code>edit</code>/<code>multiedit</code>）与
+    <code>session_search</code> 声明——它们是<strong>唯一没有内部超时</strong>的一类；
+    <code>bash</code>（工具内 120–600s）、<code>grep</code>/<code>glob</code>（<code>execFile</code> 自带）、
+    <code>web_fetch</code>（30s）、LSP/MCP（各 15s）都<strong>不声明</strong>——重复声明只会在两处阈值打架。
+    <code>read_file</code> 的这一行就在它的定义里：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tools/read-file.ts:23-30</span>
+    <pre><code>  readOnly: true,
+  pathScoped: true,
+  fileAccess: { op: 'read' },
+  // dispatch 级截止（spec/tool-registry.md 演进）：fs 类工具链上没有任何内部超时——
+  // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。
+  timeoutMs: 30_000,
+  // dispatch 预算例外：read 永不落盘（上游 Read Infinity）；尺寸由工具语义护栏保证
+  maxResultSizeChars: Number.POSITIVE_INFINITY,</code></pre>
+  </div>
+
+  <h2 id="points">§4 五个 waterfall 派发点</h2>
+
+  <p>
+    决策点不是一个框架，是 <strong>cordis 的原生事件</strong>——本仓库只做了两件事：给五个事件名写类型
+    （<code>Events</code> augmentation）、给每次派发写一行薄封装。
+  </p>
+
+  <h3>4.1 五个点：名字、形态、默认行为</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:64-70</span>
+    <pre><code>declare module '@daluo/cordis' {
+  interface Events {
+    /** 请求发出前：listener (req, next) => 改值或 return；next() 走默认。 */
+    'before/request'(req: PendingRequest, next: () => PendingRequest): PendingRequest
+    /** 工具执行前（pre-execute）：listener 返回 PreExecuteOutcome；next() 走默认 allow。 */
+    'tools/pre-execute'(exec: ToolPreExecution, next: () => PreExecuteOutcome): PreExecuteOutcome
+    /** 工具执行（execute）：around-dispatch，innermost next 是 schema 校验 + tool.run。 */</code></pre>
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:71-77（续）</span>
+    <pre><code>    'tools/execute'(exec: ToolExecution, next: () => Promise&lt;ToolOutcome>): Promise&lt;ToolOutcome>
+    /** 工具执行后（post-execute）：listener 返回 PostExecuteOutcome（可 async——后置诊断需 await probe）；next() 走默认 accept。 */
+    'tools/post-execute'(result: ToolPostResult, next: () => Promise&lt;PostExecuteOutcome>): Promise&lt;PostExecuteOutcome>
+    /** 错误上抛前：listener (err, next) => ErrorDisposition 决定上抛/吞。 */
+    'on/error'(err: Error, next: () => ErrorDisposition): ErrorDisposition
+  }
+}</code></pre>
+  </div>
+
+  <p>
+    派发是<strong>一行</strong>——没有自研分发器、没有监听器注册表：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:80-90</span>
+    <pre><code>export function dispatchRequestPoint(ctx: Context, request: PendingRequest): PendingRequest {
+  return ctx.waterfall('before/request', request, () => request)
+}
+
+/** 派发 tools/pre-execute（默认 allow 放行原 input）。 */
+export function dispatchPreExecute(ctx: Context, exec: ToolPreExecution): PreExecuteOutcome {
+  return ctx.waterfall('tools/pre-execute', exec, () => ({ kind: 'allow', input: exec.input }))
+}
+
+/** 派发 tools/execute（innermost = schema 校验 + tool.run）。 */
+export function dispatchExecute(ctx: Context, exec: ToolExecution, next: () => Promise&lt;ToolOutcome>): Promise&lt;ToolOutcome> {</code></pre>
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:91-100（续）</span>
+    <pre><code>  return ctx.waterfall('tools/execute', exec, next)
+}
+
+/** 派发 tools/post-execute（默认 accept 原 output；可 async——后置诊断 await probe）。 */
+export function dispatchPostExecute(ctx: Context, result: ToolPostResult): Promise&lt;PostExecuteOutcome> {
+  return ctx.waterfall('tools/post-execute', result, () => Promise.resolve({ kind: 'accept', output: result.output }))
+}
+
+/** 派发 on/error 决策点（默认 propagate 原错误）。 */
+export function dispatchErrorPoint(ctx: Context, error: Error): ErrorDisposition {</code></pre>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <caption>五个决策点：谁挂、能改什么、无 listener 时怎样</caption>
+      <thead>
+        <tr><th>事件</th><th>形态</th><th>真实挂载方</th><th>无 listener 的默认</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>before/request</code></td>
+          <td>同步，可改 <code>messages</code>/<code>model</code></td>
+          <td>无内置消费者；装配方/测试用（<code>test/agent/runner.test.ts:108</code> 改 model）</td>
+          <td>原请求</td>
+        </tr>
+        <tr>
+          <td><code>tools/pre-execute</code></td>
+          <td>同步，返回四态判定</td>
+          <td><code>createPolicy</code>（CLI <code>cli-shared.ts:56</code>、server <code>server.ts:167</code>）</td>
+          <td><code>{allow, input}</code></td>
+        </tr>
+        <tr>
+          <td><code>tools/execute</code></td>
+          <td>async around</td>
+          <td>Guardian LLM 审查（<code>cli-shared.ts:234</code>、<code>server.ts:175</code>）</td>
+          <td>innermost = schema 校验 + <code>tool.run</code></td>
+        </tr>
+        <tr>
+          <td><code>tools/post-execute</code></td>
+          <td>async around</td>
+          <td>LSP 后置诊断（<code>lsp/diagnostics.ts:19</code>）</td>
+          <td><code>{accept, output}</code></td>
+        </tr>
+        <tr>
+          <td><code>on/error</code></td>
+          <td>同步，返回 propagate/handled</td>
+          <td>无内置消费者；plugin 可吞（<code>test/agent/error-hook.test.ts:32</code>）</td>
+          <td><code>{propagate, error}</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>改值靠 <code>return</code>，不靠 <code>next(值)</code></strong>。
+      cordis 的 waterfall 里 <code>next</code> 是「继续链 / 短路」的哨兵，<strong>不携带参数</strong>——
+      写成 <code>next(modified)</code> 会<strong>静默丢掉改值</strong>。
+      这条有实测依据（<code>spec/decision-points.md:22</code> 写明「实测」并在 <code>_Avoid_</code> 里点名这种写法），
+      对应用例是 <code>packages/core/test/hooks/decision-points.test.ts:22</code>
+      （listener <code>return</code> 改后的 req → dispatch 拿到改值）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最直觉的做法是自研一个「拦截链」（注册 listener 数组、按序调用、
+    约定用 <code>next(value)</code> 传值）。本仓库明确否掉了它，理由写在
+    <code>spec/decision-points.md:4</code> 的红线里：「<strong>不引入第二套 DI、不自实现分发器</strong>——
+    决策点 = cordis 原生事件（waterfall/bail），零自研」。
+    另一条边界同样重要：决策点是<strong>运行态</strong>，拦截结果<strong>不落事件日志</strong>
+    （<code>spec/decision-points.md:94</code>：「拦截是运行态，不落事件日志（决策点不是会话真相）」）——
+    所以它不会污染「会话真相 = 事件日志」这条主线。
+  </p>
+
+  <h3>4.2 <code>before/request</code>：改的是「发出去的那一份」</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/request-step.ts:231-232</span>
+    <pre><code>      const pending = { messages: chatMessages, model: llm.model }
+      const request = dispatchRequestPoint(decision, pending)</code></pre>
+  </div>
+
+  <p>
+    派发发生在「fold 态 → LLM 消息」映射完成之后、真正发请求之前；后续的
+    <code>llm.complete(request.messages, { model: request.model, … })</code> 用的是<strong>派发结果</strong>。
+    边界也清楚：<code>before/request</code> 只能改<strong>这一次请求</strong>的载荷，
+    改不了会话真相——事件是在响应回来后由 request-step 追加的，与拦截结果无关。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <code>before/request</code> 的 listener <strong>throw 会直接让 run 抛</strong>——它是「短路」的语义，
+      不是「拒绝这次请求」。用例把这条钉住了：<code>packages/core/test/hooks/decision-points.test.ts:38</code>
+      断言 <code>dispatchRequestPoint</code> 会抛 <code>/blocked/</code>。
+      想做「拦下但继续」的语义得换 <code>on/error</code>（返回 <code>handled</code>），别在这里 throw。
+    </p>
+  </div>
+
+  <h3>4.3 <code>tools/pre-execute</code> 与 <code>tools/execute</code>：判定的两半</h3>
+
+  <p>
+    pre-execute 的产物是<strong>四态</strong>判别联合——放行（可改 input）/ 拒 / 问用户 / 短路带结果：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:30-35</span>
+    <pre><code>/** pre-execute 结果：allow 放行（可改写 input）/ deny 拒 / ask 问用户（可带允许后 input）/ complete 短路带结果。 */
+export type PreExecuteOutcome =
+  | { kind: 'allow'; input: unknown }
+  | { kind: 'deny'; reason: string }
+  | { kind: 'ask'; question: string; input?: unknown }
+  | { kind: 'complete'; output: unknown }</code></pre>
+  </div>
+
+  <p>
+    dispatch 侧逐态处理。请注意 <code>deny</code> 与 <code>ask</code> 的拒绝<strong>用的是同一个前缀常量</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:187-198</span>
+    <pre><code>  // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
+  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, meta, mode: planMode ? 'plan' : 'normal' }
+  const pre = dispatchPreExecute(decision, preExec)
+  let input: unknown = call.input
+  if (pre.kind === 'deny') {
+    // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
+    return finish({ error: `${POLICY_DENY_PREFIX}${pre.reason}` })
+  }
+  if (pre.kind === 'ask') {
+    if (!askUser) {
+      // 前缀与 policy deny 同源（denial.ts）：**被拒就是被拒**——否则拒绝熔断数不到这一类
+      return finish({ error: `${POLICY_DENY_PREFIX}无交互通道，已拒绝——fail-safe（${pre.question}）` })</code></pre>
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:199-209（续）</span>
+    <pre><code>    }
+    const allow = await askUser(pre.question)
+    if (!allow) {
+      return finish({ error: `${POLICY_DENY_PREFIX}用户拒绝（${pre.question}）` })
+    }
+    input = pre.input ?? call.input // allow 后用 policy 注入的 input（含 cwd/sandbox）
+  } else if (pre.kind === 'allow') {
+    input = pre.input
+  } else if (pre.kind === 'complete') {
+    return finish(pre.output) // 短路带结果
+  }</code></pre>
+  </div>
+
+  <p>
+    <code>tools/execute</code> 是 <strong>around</strong> 形态——listener 拿到 <code>next</code>，
+    自己决定要不要放它过去；<code>next()</code> 的终点（innermost）就是「schema 校验 + 真跑工具」：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:229-239</span>
+    <pre><code>  const exec: ToolExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input, meta }
+  const outcome = await dispatchExecute(decision, exec, async (): Promise&lt;ToolOutcome> => {
+    const tool = tools.get(call.toolName)
+    if (!tool) return { kind: 'error', message: `tool-dispatch: 未注册工具 '${call.toolName}'` }
+    const parse = parametersToZod(tool.parameters).safeParse(input as Record&lt;string, unknown>)
+    if (!parse.success) {
+      const issues = parse.error.issues.map((i) => i.message).join('; ')
+      return { kind: 'error', message: `tool-dispatch: ${call.toolName} 参数校验失败：${issues}` }
+    }
+    return runToolWithDeadline(tool, parse.data as Record&lt;string, unknown>, signal)
+  })</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>未注册工具与参数校验失败都不会让工具被调到，而是变成 error result</strong>——
+      且这两条错误与「策略拒绝」不共享前缀，因此<strong>不会</strong>被计入拒绝熔断。
+      这一点有行为断言可用：<code>packages/core/test/hooks/decision-points.test.ts:93</code> 让 listener 直接
+      返回一个成功结果来「短路 innermost」，证明 listener 确实能换掉执行；反过来，
+      <code>packages/core/test/agent/denial.test.ts:40</code> 钉住「文案里提到『拒绝』但不是策略拒绝 → false」。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么 policy 挂 pre-execute，而 Guardian 挂 execute</strong>——这是两个点<strong>唯一不能互换</strong>的理由：
+    pre-execute 的 listener 是<strong>同步</strong>返回判定的（policy 是纯函数式判定：
+    「命中禁命令 → deny」），而 Guardian 要 <code>await</code> 一次 LLM 审查。
+    Guardian 的文件头就写着这句话（<code>packages/core/src/agent/guardian.ts:3-4</code>）：
+    「policy 的 pre-execute 是同步短路 listener，无法 await，故 Guardian 独立成 execute 层的外层 listener」。
+  </p>
+
+  <h3>4.4 <code>tools/post-execute</code>：结果出去之前还能被改</h3>
+
+  <p>
+    post-execute 是<strong>唯一能改「已经跑完的结果」</strong>的点，形态也是 around：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:54-57</span>
+    <pre><code>/** post-execute 结果：accept（可改写 output）/ block（变 error 反馈）。 */
+export type PostExecuteOutcome =
+  | { kind: 'accept'; output: unknown }
+  | { kind: 'block'; feedback: string }</code></pre>
+  </div>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tool-dispatch.ts:249-258</span>
+    <pre><code>  // 段5：post-execute waterfall（后置诊断等挂这，可 async）
+  const postResult: ToolPostResult = {
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    input,
+    output: outcome.kind === 'success' ? outcome.output : { error: outcome.message },
+    meta,
+  }
+  const post = await dispatchPostExecute(decision, postResult)
+  const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output</code></pre>
+  </div>
+
+  <p>
+    现在挂在这的唯一内置消费者是 LSP 后置诊断。它的逻辑值得逐行读——因为它演示了
+    「around listener 应该怎么写」：先 <code>await next()</code> 拿默认结果，再决定追不追加。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/lsp/diagnostics.ts:18-26</span>
+    <pre><code>export function applyPostExecuteDiag(decision: Context, probe: DiagnosticsProbeFn): void {
+  decision.on('tools/post-execute', async (result, next) => {
+    const outcome = await next()
+    if (outcome.kind !== 'accept') return outcome
+    const op = result.meta?.fileAccess?.op
+    if (op !== 'write' &amp;&amp; op !== 'edit') return outcome
+    const path = (result.input as Record&lt;string, unknown> | undefined)?.path
+    if (typeof path !== 'string') return outcome
+    if (typeof outcome.output !== 'string') return outcome</code></pre>
+    <span class="code-src">packages/core/src/lsp/diagnostics.ts:27-35（续）</span>
+    <pre><code>    try {
+      const block = await probe(path)
+      if (block) return { kind: 'accept', output: `${outcome.output}\n${block}` }
+    } catch {
+      // probe 异常 → 丢弃诊断块（编辑结果不受影响）
+    }
+    return outcome
+  })
+}</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>后置诊断<em>永不</em>让编辑失败</strong>：probe 抛异常被吞掉、空块不追加、
+      <code>block</code> 分支永不从这条 listener 出去。可证伪它有两条现成用例：
+      <code>packages/core/test/agent/tool-dispatch-diag.test.ts:80</code>（probe 返回空串 → output 仅「已写入」，不加塞）
+      与 <code>:101</code>（edit 失败 old_string not found → probe 根本不被调用，output 仍是 error）。
+      失败模式很具体：若 probe 异常向外冒，一次 LSP 抖动会把<strong>已经成功的写入</strong>变成 error result——
+      模型会去重试一个已完成的编辑。
+    </p>
+  </div>
+
+  <p>
+    它同时是「<code>meta.fileAccess.op</code> 驱动、不按工具名判断」的第三个例子
+    （前两个在 policy 与文件门）：<code>if (op !== 'write' &amp;&amp; op !== 'edit')</code>——
+    <code>multiedit</code> 之所以也被覆盖，是因为它自己声明了 <code>fileAccess.op: 'edit'</code>，
+    而不是因为这里加了一个工具名。
+  </p>
+
+  <h3>4.5 <code>on/error</code>：唯一能吞错误的点，且只覆盖 LLM 调用</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/request-step.ts:277-282</span>
+    <pre><code>        const disposition = dispatchErrorPoint(decision, err)
+        if (disposition.kind === 'handled') {
+          // plugin 吞错（已自处理）——本 request 无产物，结束本轮
+          return { next: 'end', reason: 'error-handled' }
+        }
+        throw err // propagate（默认）→ 上抛</code></pre>
+  </div>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <code>on/error</code> <strong>不覆盖工具错误</strong>，也不是所有 LLM 错误都会走到它——
+      它前面还有两道更早的分流（<code>request-step.ts:264-276</code>）：
+      ①外部 abort（<code>ctx.signal?.aborted</code>）→ 静默 <code>end</code>、<strong>不落错误事件、不通知任何 listener</strong>；
+      ②context-length 类 400 → 置 <code>ctx.overflow</code> 并路由到 <code>detect-overflow</code> step，
+      <strong>绕过 <code>on/error</code></strong>（源码注释：「绕开 on/error（内置自愈机制，plugin 不该拦）」）。
+      也就是说：想拦「溢出错误」的 plugin 在这里<strong>拦不到</strong>，这是有意的（自愈优先）。
+      工具错误更简单——它是 <code>kind:'error'</code> 的<strong>结果</strong>，压根不进这条路径（见 §1.2）。
+    </p>
+  </div>
+
+  <p>
+    默认行为是 propagate 原错误，listener 返回 <code>{kind:'handled'}</code> 即吞掉——
+    两种情况都有用例（<code>packages/core/test/hooks/decision-points.test.ts:124</code>、<code>:131</code>）。
+    <code>Dispatcher</code> 的返回值是<strong>判别联合</strong>而不是 <code>Error | undefined</code>：
+    <code>handled</code> 分支里<strong>没有</strong> <code>error</code> 字段，所以「吞了错却还想读它」在类型上就写不出来。
+  </p>
+
+  <figure>
+    <svg viewBox="0 0 840 480" role="img" aria-labelledby="fig-points-t">
+      <title id="fig-points-t">五个 waterfall 决策点的触发位置与默认行为：before/request 在发请求前，pre-execute/execute/post-execute 夹住工具执行，on/error 只覆盖 LLM 调用错误</title>
+
+      <rect class="svg-box" x="16" y="30" width="200" height="70" rx="8"></rect>
+      <text class="svg-title" x="28" y="54">request step</text>
+      <text class="svg-sub" x="28" y="72">fold 态 → LLM 消息</text>
+      <text class="svg-sub svg-mono" x="28" y="90">request-step.ts:231</text>
+
+      <rect class="svg-truth" x="256" y="30" width="216" height="70" rx="8"></rect>
+      <text class="svg-title" x="268" y="54">① before/request</text>
+      <text class="svg-sub" x="268" y="72">可改 messages / model</text>
+      <text class="svg-sub" x="268" y="90">throw = 短路整轮</text>
+
+      <rect class="svg-box" x="512" y="30" width="312" height="70" rx="8"></rect>
+      <text class="svg-title" x="524" y="54">llm.complete(request.messages)</text>
+      <text class="svg-sub" x="524" y="72">响应回来后 append assistant（真相）</text>
+      <text class="svg-sub" x="524" y="90">on/error 只在这一段生效</text>
+
+      <path class="arrow" d="M216 65 L256 65"></path>
+      <path class="arrow-head" d="M256 65 L246 60 L246 70 Z"></path>
+      <path class="arrow" d="M472 65 L512 65"></path>
+      <path class="arrow-head" d="M512 65 L502 60 L502 70 Z"></path>
+
+      <rect class="svg-box" x="16" y="150" width="200" height="70" rx="8"></rect>
+      <text class="svg-title" x="28" y="174">tool-dispatch step</text>
+      <text class="svg-sub" x="28" y="192">取待执行 call</text>
+      <text class="svg-sub svg-mono" x="28" y="210">tool-dispatch.ts:301</text>
+
+      <rect class="svg-truth" x="256" y="150" width="216" height="70" rx="8"></rect>
+      <text class="svg-title" x="268" y="174">② tools/pre-execute</text>
+      <text class="svg-sub" x="268" y="192">policy 挂这（同步）</text>
+      <text class="svg-sub svg-mono" x="268" y="210">allow/deny/ask/complete</text>
+
+      <rect class="svg-truth" x="512" y="150" width="312" height="70" rx="8"></rect>
+      <text class="svg-title" x="524" y="174">③ tools/execute（around）</text>
+      <text class="svg-sub" x="524" y="192">Guardian 审查挂这；innermost =</text>
+      <text class="svg-sub svg-mono" x="524" y="210">schema 校验 + tool.run + deadline</text>
+
+      <path class="arrow" d="M216 185 L256 185"></path>
+      <path class="arrow-head" d="M256 185 L246 180 L246 190 Z"></path>
+      <path class="arrow" d="M472 185 L512 185"></path>
+      <path class="arrow-head" d="M512 185 L502 180 L502 190 Z"></path>
+
+      <rect class="svg-box" x="216" y="270" width="180" height="70" rx="8"></rect>
+      <text class="svg-title" x="228" y="294">文件门（确定性）</text>
+      <text class="svg-sub svg-mono" x="228" y="312">meta.fileAccess.op</text>
+      <text class="svg-sub" x="228" y="330">夹在 ② 与 ③ 之间</text>
+
+      <rect class="svg-truth" x="450" y="270" width="216" height="70" rx="8"></rect>
+      <text class="svg-title" x="462" y="294">④ tools/post-execute</text>
+      <text class="svg-sub" x="462" y="312">LSP 诊断挂这（async）</text>
+      <text class="svg-sub" x="462" y="330">accept / block</text>
+
+      <rect class="svg-box" x="700" y="270" width="124" height="70" rx="8"></rect>
+      <text class="svg-title" x="712" y="294">append</text>
+      <text class="svg-sub svg-mono" x="712" y="312">seq 串行</text>
+      <text class="svg-sub" x="712" y="330">落日志</text>
+
+      <path class="arrow" d="M472 220 L472 244 L306 244 L306 270"></path>
+      <path class="arrow-head" d="M306 270 L301 260 L311 260 Z"></path>
+      <path class="arrow" d="M396 305 L450 305"></path>
+      <path class="arrow-head" d="M450 305 L440 300 L440 310 Z"></path>
+      <path class="arrow" d="M666 305 L700 305"></path>
+      <path class="arrow-head" d="M700 305 L690 300 L690 310 Z"></path>
+
+      <rect class="svg-band" x="16" y="376" width="230" height="70" rx="8"></rect>
+      <text class="svg-title" x="28" y="400">⑤ on/error</text>
+      <text class="svg-sub" x="28" y="418">默认 propagate 原错误</text>
+      <text class="svg-sub" x="28" y="436">handled → 结束本轮</text>
+
+      <text class="svg-note" x="266" y="400">溢出的 400 与外部 abort 都在它之前分流：</text>
+      <text class="svg-note" x="266" y="420">前者路由 detect-overflow，后者静默 end</text>
+      <text class="svg-note" x="266" y="440">—— 两者都不经 on/error（request-step.ts:264-276）</text>
+    </svg>
+    <figcaption>
+      五个决策点的触发位置。注意三处细节：文件门是<strong>确定性阶段</strong>、夹在 ② 与 ③ 之间（不是决策点）；
+      <code>tools/execute</code> 与 <code>tools/post-execute</code> 是 <em>around</em> 形态，listener 决定是否放
+      <code>next</code> 过去；<code>on/error</code> 只覆盖 LLM 调用那一段，且溢出与 abort 在它之前就已分流。
+    </figcaption>
+  </figure>
+
+  <h2 id="policy">§5 策略档位与确认通道</h2>
+
+  <p>
+    决策点只是「能挂」，真正决定放不放行的是挂在它上面的那个函数：
+    <code>agent/policy.ts</code> 的 <code>createPolicy()</code>。它是一个<strong>纯函数监听器</strong>
+    （输入 <code>ToolPreExecution</code> → 输出 <code>PreExecuteOutcome</code>），不碰工具实现，
+    也<strong>不落任何状态到事件日志</strong>。
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:70-70</span>
+    <pre><code>/** 策略监听器：tools/pre-execute 上返回 PreExecuteOutcome。 */</code></pre>
+  </div>
+
+  <h3>5.1 三态判定：deny 硬规则 → ask 规则 → profile gate</h3>
+
+  <p>
+    <code>createPolicy</code> 内部对每类工具走各自的判定序。路径类工具的顺序是：先<strong>逃逸检查</strong>
+    （多 path 任一逃逸即拒）：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:249-256</span>
+    <pre><code>    if (exec.meta?.pathScoped) {
+      const paths = extractPaths(input)
+      // 逃逸检查（多 path 任一逃逸 → 拒）
+      for (const path of paths) {
+        if (path &amp;&amp; !isWithinDir(config.cwd, path)) {
+          return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}` }
+        }
+      }</code></pre>
+  </div>
+
+  <p>
+    再是 ask 规则与 profile gate。注意放行时<strong>会把相对路径改写成 cwd 内的绝对路径</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:266-276</span>
+    <pre><code>      // 相对路径重写为 cwd 内绝对（仅单 path 工具；multiedit 多文件要求绝对路径，不重写）
+      const singlePath = typeof input.path === 'string' ? input.path : ''
+      if (singlePath &amp;&amp; !isAbsolute(singlePath)) {
+        return { kind: 'allow', input: { ...input, path: resolve(config.cwd, singlePath) } }
+      }
+      // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
+      if (exec.meta?.readOnly === false) {
+        if (!pathToolAutoApprove(getProfile(), false)) {
+          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）`, input }
+        }
+      }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>放行时改写的路径与白名单判定用的是同一个基准</strong>：判定看 <code>isWithinDir(config.cwd, path)</code>，
+      改写给 <code>resolve(config.cwd, singlePath)</code>——两者都锚在 <code>config.cwd</code>，
+      <strong>不是进程 cwd</strong>。因此「放过的东西」与「写进去的路径」不会分叉。
+      证伪它有一条针对性用例：<code>packages/core/test/agent/policy.test.ts:56</code>
+      （「相对路径放行时重写为 cwd 内绝对（与白名单判定一致）」）。
+      失败模式是 <code>config.cwd ≠ 进程 cwd</code> 时工具按进程 cwd 解析相对路径——
+      刚好绕过刚刚通过的白名单。
+    </p>
+  </div>
+
+  <p>
+    bash 分支的判定序更长（禁命令 → 逃逸 → 规则 DSL → ask 规则 → profile gate），
+    先看前两步：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:202-212</span>
+    <pre><code>    if (exec.meta?.shell) {
+      const command = typeof input.command === 'string' ? input.command : ''
+      for (const bad of forbidden) {
+        if (command.includes(bad)) {
+          return { kind: 'deny', reason: `bash 命令被策略禁止：${bad}` }
+        }
+      }
+      // 路径逃逸：解析 cd/pushd 目标与绝对路径程序，**resolve 后**比对 cwd（旧实现是
+      // `includes('cd /')` 子串——既拒了 cwd 内的合法绝对路径，又漏了 `cd ..`/`cd ~`/绝对路径参数；
+      // 见 spec/policy.md 与 bash-escape.ts 文件头）。判不了（变量/命令替换/`cd -`）→ ask，不静默放行。
+      const escape = inspectBashEscape(command, config.cwd)</code></pre>
+    <span class="code-src">packages/core/src/agent/policy.ts:213-223（续）</span>
+    <pre><code>      if (escape.kind === 'escape') {
+        return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
+      }
+      if (escape.kind === 'ambiguous') {
+        return { kind: 'ask', question: `bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, input: bashInput(input, config) }
+      }
+      // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）。
+      // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
+      const tokens = tokenizeCommand(command)
+      const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]
+      const rule = matchBashRules(rules, tokens)</code></pre>
+  </div>
+
+  <p>
+    然后是规则 DSL——默认危险规则<strong>恒生效</strong>，调用方自定义规则只能追加在后面：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:224-234（续）</span>
+    <pre><code>      if (rule) {
+        const program = tokens.ok ? tokens.tokens[0] : undefined
+        if (rule.action === 'deny') {
+          return { kind: 'deny', reason: `bash 规则禁止 ${rule.program}` }
+        }
+        if (rule.action === 'ask' || !bashAutoApprove(getProfile(), config, program)) {
+          // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
+          return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
+        }
+        return { kind: 'allow', input: bashInput(input, config) }
+      }</code></pre>
+    <span class="code-src">packages/core/src/agent/policy.ts:227-234（续）</span>
+    <pre><code>          return { kind: 'deny', reason: `bash 规则禁止 ${rule.program}` }
+        }
+        if (rule.action === 'ask' || !bashAutoApprove(getProfile(), config, program)) {
+          // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
+          return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
+        }
+        return { kind: 'allow', input: bashInput(input, config) }
+      }</code></pre>
+  </div>
+
+  <p>
+    最后是「规则没命中」的兜底：ask 子串规则，以及 profile gate：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:241-246</span>
+    <pre><code>      const program = tokens.ok ? tokens.tokens[0] : undefined
+      if (!bashAutoApprove(getProfile(), config, program)) {
+        return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
+      }
+      return { kind: 'allow', input: bashInput(input, config) }
+    }</code></pre>
+  </div>
+
+  <h3>5.2 三档 profile：决定「放行能不能自动」</h3>
+
+  <p>
+    档位不是「权限开关」而是<strong>自动放行的门槛</strong>。bash 的门：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:106-113</span>
+    <pre><code>/** bash 命令自动放行 gate：danger-full 全放；只读安全命令放；read-only 其余 ask；workspace 需 OS 沙箱激活。 */
+function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: string | undefined): boolean {
+  if (profile === 'danger-full') return true
+  if (program !== undefined &amp;&amp; SAFE_READONLY_PROGRAMS.has(program)) return true
+  if (profile === 'read-only') return false // 有副作用/非只读 → ask
+  // workspace：OS 沙箱**探针通过**才 auto（靠平台猜会假保护：装了 bwrap 但 userns 被禁时命令仍裸跑）
+  return config.enableBashSandbox === true &amp;&amp; hasActiveSandbox()
+}</code></pre>
+  </div>
+
+  <p>
+    文件写的门短得多，且只按 <code>readOnly</code> 元数据判——<strong>不区分写的是哪个工具</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:129-133</span>
+    <pre><code>/** 路径类工具放行 gate：danger-full 全自动；workspace/read-only 下只读工具自动、副作用文件写（write/edit/multiedit）降 ask。 */
+function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean {
+  if (profile === 'danger-full') return true
+  return readOnly === true
+}</code></pre>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <caption>三档 profile 的自动放行面（<code>spec/policy.md:132-136</code> 的原话 + 上面的两个 gate；文件写一列区分了绝对 / 相对路径，依据见紧随其后的陷阱）</caption>
+      <thead>
+        <tr><th>档位</th><th>只读工具</th><th>文件写（write/edit/multiedit）</th><th>副作用 bash</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>danger-full</code>（缺省）</td>
+          <td>自动</td>
+          <td>自动</td>
+          <td>规则放行即自动</td>
+        </tr>
+        <tr>
+          <td><code>workspace</code></td>
+          <td>自动</td>
+          <td>绝对路径降 ask；相对路径被重写分支提前 allow</td>
+          <td>OS 沙箱探针通过才自动，否则 ask</td>
+        </tr>
+        <tr>
+          <td><code>read-only</code></td>
+          <td>自动</td>
+          <td>绝对路径降 ask；相对路径同上</td>
+          <td>非只读安全命令一律 ask</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>只读工具在任何档位都自动放行；<em>绝对路径</em>的文件写在 workspace / read-only 下降 ask</strong>
+      ——原因是本仓库的沙箱<strong>只包 bash</strong>，文件写从不进沙箱，所以它没有任何 OS 保护可依赖
+      （<code>spec/policy.md:134</code>）。可证伪它有一组直接用例：
+      <code>packages/core/test/agent/policy.test.ts:258</code> 起的四条（workspace 下 write/edit/multiedit 都 ask、
+      read_file 自动），以及 <code>:286</code>（danger-full 下 write 自动）。
+      <strong>注意那组用例用的路径都是 <code>resolve(cwd, 'a.ts')</code>（绝对）</strong>——相对路径的行为不同，见下。
+    </p>
+  </div>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>相对路径的文件写会绕过 profile gate 提前 allow</strong>（本人在本副本实测，非推理）：
+      §5.1 那段代码里的<strong>相对路径重写</strong>分支（<code>agent/policy.ts:266-270</code>）在 readOnly 门之前
+      <code>return { kind: 'allow', … }</code>，于是它<strong>短路</strong>了后面
+      <code>if (exec.meta?.readOnly === false)</code> 的降 ask 判定（<code>:271-276</code>）。
+      实测（真 <code>createPolicy</code>，50 次重复稳定）：<code>{path:'rel.txt'}</code> 在 <code>workspace</code>
+      与 <code>read-only</code> 两档下都是 <code>allow</code>；<code>{path:'&lt;cwd&gt;/a.txt'}</code> 才是 <code>ask</code>；
+      <code>danger-full</code> 两者都 allow。把这条相对路径 write 灌进真 <code>executeCall</code>，
+      <code>askUser</code> <strong>一次都没被调</strong>、工具真收到重写后的绝对路径并执行。
+      但同时要看清<strong>它不是全面绕过</strong>：显式 <code>ask.paths</code> 判定在重写<strong>之前</strong>（<code>:258-264</code>），
+      所以 <code>.env</code> 这类命中规则的工具写<strong>照旧会 ask</strong>（实测 <code>{path:'.env'}</code> → ask）。
+      与 spec 对读：<code>spec/policy.md:134</code> 的原话是「文件写（write/edit/multiedit）在 workspace/read-only 下
+      <strong>恒降 ask</strong>」——按本条实测，这句在<strong>相对路径</strong>形态下不成立。
+      这是本页写作时发现的<strong>行为与 spec 的偏差</strong>，如实记档；本副本不能改 <code>packages/**</code>、也无法提交 issue，
+      故只记在这里。它不影响本页其它结论：工具描述要求 <code>path</code> 用绝对路径，生产的主流形态走的是 ask 那条路。
+    </p>
+  </div>
+
+  <p>
+    <code>workspace</code> 档的沙箱判据是<strong>探针</strong>而不是「平台是不是 darwin」——代码注释给了理由：
+    「靠平台猜会假保护：装了 bwrap 但 userns 被禁时命令仍裸跑」（<code>policy.ts:111</code>）。
+    而「请求了沙箱却不可用」这件事会<strong>写进 ask 的文案里</strong>，不是只写日志：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:116-126</span>
+    <pre><code> * 「已请求沙箱、但当前平台无可用后端」的说明（追加进 ask 文案；无此情况返回空串）。
+ *
+ * **为什么要写进决策文案而不是只写日志**：沙箱请求了却不可用时命令是**裸跑**的——
+ * 用户/模型在看到「批准后将以无约束方式执行」时做的决定，与看到「profile=workspace 非自动放行」
+ * 时做的决定不是同一个决定。缺口必须可见，才可能被决定（对齐本仓「不静默降级」）。
+ */
+function bareRunCaveat(config: PolicyConfig): string {
+  if (config.enableBashSandbox !== true) return ''
+  const availability = sandboxAvailability()
+  if (availability.backend !== 'none') return ''
+  return `（当前平台无可用 OS 沙箱：${availability.detail}；批准后将以**无约束**方式执行）`</code></pre>
+  </div>
+
+  <p class="muted">
+    （用例：<code>packages/core/test/agent/policy.test.ts:295</code> 断言 ask 文案含「无可用 OS 沙箱」与
+    「无约束」；<code>:304</code> 断言未请求沙箱时<strong>不</strong>加这条提示；<code>:312</code> 断言
+    danger-full 下仍是 allow——缺省档本就不受沙箱约束，不打扰。）
+  </p>
+
+  <h3>5.3 逃逸判定：一次「两个方向都错」的重写</h3>
+
+  <p>
+    <code>inspectBashEscape</code> 的判据是三值：<code>ok</code> / <code>escape</code> / <code>ambiguous</code>。
+    它的文件头把旧实现的错法写得很清楚：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/bash-escape.ts:5-9</span>
+    <pre><code> * **为什么必须换掉旧实现**（旧：`command.includes('cd /') || /^(?:sudo\s+)?\//`）：
+ * 真实会话日志（`npm run tool:usage`）里它 **6 次拒绝合法命令**——`cd /d/DesktopProjects/Nodejs &amp;&amp; ls`
+ * 是 cwd 内的绝对路径，被当成逃逸；而它名字里写的逃逸**基本没拦住**：`cd ..`、`cd ~`、
+ * `cat /etc/passwd`、`ls ../../../` 在默认 danger-full 档下全是 ALLOW（`cd /` 子串命中的只是
+ * 「cd + 斜杠」这一种写法）。也就是说这条规则**两个方向都错**——修它是纠错，不是放宽。</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>逃逸判定的三种答案各自对应一个动作，且 <code>ambiguous</code> 绝不静默放行</strong>：
+      <code>escape</code> → deny（拒因带解析后的目标与 cwd）；<code>ambiguous</code> → ask；
+      <code>ok</code> → 继续往后判。
+      证伪它有三条用例：<code>packages/core/test/agent/policy.test.ts:112</code>
+      （旧子串规则误拒的 cwd 内绝对路径，现在<strong>放行</strong>）、<code>:119</code>
+      （<code>cd ..</code> / <code>cd ~</code> 旧规则漏判的，现在<strong>拒</strong>）、
+      <code>:125</code>（变量/命令替换目标判不了 → ask）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：替代方案是把禁命令子串表加长。它便宜、看起来也「更安全」，
+    但两条证据都否掉了它——真实日志里 130 条命令的重放结果是
+    「<code>allow→deny</code> <strong>0 条</strong>」（没有引入新摩擦）而旧规则的摩擦是<strong>实打实的 6 次误拒</strong>
+    （<code>spec/policy.md:162-165</code>）。代价与收益的方向完全相反：
+    这份字符串分析<strong>不是安全边界，也不冒充</strong>，真边界是 OS 沙箱
+    （<code>bash-escape.ts:16-19</code> 明说残余：<code>bash -c "cd /tmp"</code>、<code>x=/tmp; cd $x</code>、
+    重定向写到外，都判不出来）。
+  </p>
+
+  <h3>5.4 危险规则：从「子串」到「程序 + 参数前缀」</h3>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:48-53</span>
+    <pre><code>export const DEFAULT_FORBIDDEN_RULES: readonly BashRule[] = [
+  // rm 递归强制删除：命中 rm -rf /、rm -rf --no-preserve-root /、rm -rf ~；放行 rm file、rm -f file
+  { program: 'rm', args: [['-rf', '-fr']], action: 'deny' },
+  // chmod 递归改权限：命中 chmod -R 777 /、chmod --recursive 777；放行 chmod 644 file
+  { program: 'chmod', args: [['-R', '-r', '--recursive']], action: 'deny' },
+]</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>任何「递归强制删除 / 递归改权限」都被拒，不论目标与后续参数</strong>；而
+      <code>rm file</code>、<code>rm -f file</code>、<code>chmod 644 file</code> 放行。
+      这是「子串表防不住参数重排」的修正：旧字面量 <code>rm -rf /</code> 拦不住
+      <code>rm -rf --no-preserve-root /</code>。用例把两侧都钉住了：
+      <code>packages/core/test/agent/policy.test.ts:146</code>（参数重排 → 拒）、<code>:151</code>（<code>rm -rf ~</code> → 拒）、
+      <code>:156</code>（<code>-fr</code> 变体 → 拒）、<code>:161</code> / <code>:166</code>（<code>rm file</code> / <code>rm -f file</code> → 放行）。
+    </p>
+  </div>
+
+  <p>
+    还有一类必须留字符串兜底——分词器对含元字符的命令<strong>故意不分词</strong>，
+    所以 program 规则表达不了它们：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/policy.ts:55-65</span>
+    <pre><code>/**
+ * 危险命令字符串兜底（子串匹配）——无空格重排空间 / 含元字符（DSL 分词不分词）的危险命令。
+ * createPolicy 未显式传 forbiddenCommands 时兜底；program 规则化不了的项留这。
+ */
+export const DEFAULT_FORBIDDEN = [
+  'mkfs', // mkfs.ext4 等变体（program 规则无法覆盖后缀变体）
+  'dd if=', // dd 前缀（BashRule.args 只精确匹配，无法表达前缀）
+  'shutdown',
+  'reboot',
+  ':(){:|:&amp;};:', // fork 炸弹（含元字符，DSL 不分词，须字符串兜底）
+]</code></pre>
+  </div>
+
+  <p>
+    <strong>「默认规则恒生效」的实现方式</strong>就是把它们拼在自定义规则前面——
+    <code>const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]</code>
+    （<code>policy.ts:222</code>），匹配是 token 前缀 <strong>first-match</strong>，
+    所以调用方<strong>没法用一条自定义 allow 覆盖默认 deny</strong>（用例
+    <code>packages/core/test/agent/policy.test.ts:191</code>：「自定义 bashRules 追加在默认规则后（deny 优先于自定义 allow）」）。
+  </p>
+
+  <h3>5.5 <code>ask</code> 三态与无交互通道的 fail-safe</h3>
+
+  <p>
+    ask 规则命中时策略返回 <code>{kind:'ask', question}</code>，dispatch 侧只有一条分岔——
+    <strong>有没有通道</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/hooks/decision-points.ts:30-35</span>
+    <pre><code>/** pre-execute 结果：allow 放行（可改写 input）/ deny 拒 / ask 问用户（可带允许后 input）/ complete 短路带结果。 */
+export type PreExecuteOutcome =
+  | { kind: 'allow'; input: unknown }
+  | { kind: 'deny'; reason: string }
+  | { kind: 'ask'; question: string; input?: unknown }
+  | { kind: 'complete'; output: unknown }</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>没有交互通道时，<code>ask</code> 一律按拒绝处理，并且这条拒绝计入拒绝熔断</strong>
+      （它用的前缀与 policy deny 同源：<code>POLICY_DENY_PREFIX</code>）。三种结果都不落「问过的痕迹」到事件日志——
+      模型只看到一条「权限拒绝：…」的结果。可用两条用例证伪：
+      <code>packages/core/test/agent/permission-ask.test.ts:100</code>
+      （不传 <code>askUser</code> → 文件<strong>没被写</strong>、结果含「无交互通道」）与
+      <code>packages/core/test/agent/denial.test.ts:115</code>
+      （无通道与用户拒绝这两条路径<strong>都</strong>被 <code>isDeniedToolResult</code> 认出来）。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么要 fail-safe 到拒绝而不是等到有人回答</strong>：<code>run</code> 与 <code>server</code>
+    是<strong>无交互</strong>入口（后者的 HTTP 权限通道到本文写作时仍未接）。若 ask 在无通道时静默放行，
+    那么同一份策略在 chat（有 tty）与 run（无 tty）下<strong>风险完全不同</strong>，
+    而策略文件只有一个。仓库把这条写成安全默认：「宁拒不放行——安全默认」
+    （<code>spec/c1-permission-ask.md:43</code>）。
+  </p>
+
+  <p>
+    通道本身在 CLI 侧的实现也遵守同一条纪律——<strong>没有 tty 就没有通道</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/cli/src/cli-shared.ts:79-90</span>
+    <pre><code>/**
+ * 终端确认通道（spec/agent-complete.md G4）：有 tty 才可用，无 tty 返回 undefined——
+ * 保持 fail-safe（无通道 → policy ask 拒绝、escalate 不暴露给模型）。
+ * 问答语义同 chat：y/yes 放行，空/n/no 拒，无法识别则重问；EOF/中断 → 拒（不炸）。
+ * readline 惰性创建：只在真要确认时占用 stdin（run 单发场景不需要常驻）。
+ */
+export function createConfirmChannel(opts: {
+  isTTY: boolean
+  /** 注入问答（测试）；缺省用真 readline。 */
+  question?: (prompt: string) => Promise&lt;string>
+}): ((question: string) => Promise&lt;boolean>) | undefined {
+  if (!opts.isTTY) return undefined</code></pre>
+  </div>
+
+  <p>
+    同一个门也管着权限<strong>升级</strong>：<code>escalate</code> 工具在无通道时直接报错，不静默提权：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/escalation.ts:45-52</span>
+    <pre><code>    async run(input) {
+      const to = input.to as PolicyProfile
+      if (to !== 'workspace' &amp;&amp; to !== 'danger-full') {
+        return { kind: 'error', message: `${ESCALATE}: to 须为 workspace 或 danger-full` }
+      }
+      if (!askUser) {
+        return { kind: 'error', message: `${ESCALATE}: 无交互通道，无法审批（fail-closed）` }
+      }</code></pre>
+  </div>
+
+  <p>
+    而且升级是<strong>单向</strong>的——只能升不能降，防止「先提到 danger-full，再悄悄降回假装安全」：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/escalation.ts:22-27</span>
+    <pre><code>  /** 提升（只能升不能降）；返回是否成功。 */
+  escalate(to: PolicyProfile): boolean {
+    if (PROFILE_ORDER[to] &lt;= PROFILE_ORDER[this.current]) return false
+    this.current = to
+    return true
+  }</code></pre>
+  </div>
+
+  <figure>
+    <svg viewBox="0 0 840 500" role="img" aria-labelledby="fig-policy-t">
+      <title id="fig-policy-t">策略判定路径：deny 硬规则 → 逃逸 → 规则 DSL → ask 规则 → profile gate；ask 命中后按有无交互通道分岔，无通道 fail-safe 拒绝</title>
+
+      <rect class="svg-box" x="16" y="26" width="220" height="66" rx="8"></rect>
+      <text class="svg-title" x="28" y="50">tools/pre-execute</text>
+      <text class="svg-sub" x="28" y="68">exec.meta 判别工具类</text>
+      <text class="svg-sub svg-mono" x="28" y="84">policy.ts:155</text>
+
+      <rect class="svg-box" x="280" y="26" width="240" height="66" rx="8"></rect>
+      <text class="svg-title" x="292" y="50">① deny 硬规则</text>
+      <text class="svg-sub" x="292" y="68">禁命令子串 / 程序规则 / 逃逸</text>
+      <text class="svg-sub svg-mono" x="292" y="84">policy.ts:204 / :222 / :212</text>
+
+      <rect class="svg-box" x="564" y="26" width="260" height="66" rx="8"></rect>
+      <text class="svg-title" x="576" y="50">② ask 规则</text>
+      <text class="svg-sub" x="576" y="68">ask.paths / ask.commands 命中</text>
+      <text class="svg-sub svg-mono" x="576" y="84">policy.ts:236 / :260</text>
+
+      <path class="arrow" d="M236 59 L280 59"></path>
+      <path class="arrow-head" d="M280 59 L270 54 L270 64 Z"></path>
+      <path class="arrow" d="M520 59 L564 59"></path>
+      <path class="arrow-head" d="M564 59 L554 54 L554 64 Z"></path>
+
+      <rect class="svg-box" x="280" y="136" width="240" height="66" rx="8"></rect>
+      <text class="svg-title" x="292" y="160">③ profile gate</text>
+      <text class="svg-sub" x="292" y="178">三档决定「能否自动」</text>
+      <text class="svg-sub svg-mono" x="292" y="194">policy.ts:107 / :130</text>
+
+      <rect class="svg-band" x="16" y="136" width="220" height="66" rx="8"></rect>
+      <text class="svg-title" x="28" y="160">allow（可改写 input）</text>
+      <text class="svg-sub" x="28" y="178">注入 cwd / sandbox</text>
+      <text class="svg-sub svg-mono" x="28" y="194">policy.ts:141-147</text>
+
+      <rect class="svg-box" x="564" y="136" width="260" height="66" rx="8"></rect>
+      <text class="svg-title" x="576" y="160">deny → error result</text>
+      <text class="svg-sub" x="576" y="178">前缀 = POLICY_DENY_PREFIX</text>
+      <text class="svg-sub svg-mono" x="576" y="194">tool-dispatch.ts:193</text>
+
+      <path class="arrow" d="M694 92 L694 136"></path>
+      <path class="arrow-head" d="M694 136 L689 126 L699 126 Z"></path>
+      <path class="arrow" d="M280 169 L236 169"></path>
+      <path class="arrow-head" d="M236 169 L246 164 L246 174 Z"></path>
+
+      <rect class="svg-truth" x="16" y="256" width="252" height="86" rx="8"></rect>
+      <text class="svg-title" x="28" y="280">ask 命中：有 askUser？</text>
+      <text class="svg-sub" x="28" y="300">有 → 问用户（y/n）</text>
+      <text class="svg-sub" x="28" y="318">无 → fail-safe 拒绝</text>
+      <text class="svg-sub svg-mono" x="28" y="336">tool-dispatch.ts:195-203</text>
+
+      <rect class="svg-box" x="316" y="256" width="240" height="86" rx="8"></rect>
+      <text class="svg-title" x="328" y="280">用户允许 → 继续执行</text>
+      <text class="svg-sub" x="328" y="300">用 policy 注入后的 input</text>
+      <text class="svg-sub" x="328" y="318">（含 cwd / sandbox）</text>
+      <text class="svg-sub svg-mono" x="328" y="336">tool-dispatch.ts:204</text>
+
+      <rect class="svg-box" x="604" y="256" width="220" height="86" rx="8"></rect>
+      <text class="svg-title" x="616" y="280">拒绝 / 无通道</text>
+      <text class="svg-sub" x="616" y="300">同样带权限拒绝前缀</text>
+      <text class="svg-sub" x="616" y="318">→ 计入拒绝熔断</text>
+      <text class="svg-sub svg-mono" x="616" y="336">denial.ts:16</text>
+
+      <path class="arrow" d="M268 292 L316 292"></path>
+      <path class="arrow-head" d="M316 292 L306 287 L306 297 Z"></path>
+      <path class="arrow" d="M556 292 L604 292"></path>
+      <path class="arrow-head" d="M604 292 L594 287 L594 297 Z"></path>
+      <path class="arrow" d="M142 202 L142 256"></path>
+      <path class="arrow-head" d="M142 256 L137 246 L147 246 Z"></path>
+
+      <rect class="svg-box" x="16" y="386" width="808" height="86" rx="8"></rect>
+      <text class="svg-title" x="28" y="410">拒绝熔断（denial-guard，循环中）</text>
+      <text class="svg-sub" x="28" y="430">连续跨 [3,5,8] 各提醒一次；累计 ≥20 直接中止（reason: denial-loop-abandoned）</text>
+      <text class="svg-sub" x="28" y="450">连续用尾部语义——中途成功过一次就归零；累计独立保留（尾部连续会漏掉「撞—停—撞」形态）</text>
+      <text class="svg-sub svg-mono" x="28" y="466">denial.ts:19 / :21 / :74 · steps/denial-guard.ts:53</text>
+    </svg>
+    <figcaption>
+      策略的判定路径与 <code>ask</code> 的两条出口。三处最容易看错的地方：①deny 优先于 ask
+      （同一条命令同时命中禁命令与 ask 规则时<strong>拒</strong>，不问）；②无交互通道是<strong>拒绝</strong>而不是挂起；
+      ③「无通道」与「用户拒绝」走的是<strong>同一个</strong> <code>POLICY_DENY_PREFIX</code>，因此都被熔断计数看见。
+    </figcaption>
+  </figure>
+
+  <h3>5.6 拒绝熔断：为什么必须挪进循环里</h3>
+
+  <p>
+    计数本身是纯函数——只看 <code>tool/result</code>，且<strong>连续用尾部语义</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/denial.ts:56-63</span>
+    <pre><code>export function countDenials(events: readonly SessionEvent[]): DenialCounts {
+  let consecutive = 0
+  let total = 0
+  let lastReason: string | undefined
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    if (isDeniedToolResult(event.output)) {
+      consecutive += 1</code></pre>
+    <span class="code-src">packages/core/src/agent/denial.ts:64-71（续）</span>
+    <pre><code>      total += 1
+      lastReason = reasonOf(event.output) ?? lastReason
+    } else {
+      consecutive = 0 // 有别的结果落地 → 不再「连续被拒」
+    }
+  }
+  return { consecutive, total, ...(lastReason === undefined ? {} : { lastReason }) }
+}</code></pre>
+  </div>
+
+  <p>
+    阈值取的是参照实现的值（<code>maxConsecutive 3</code> / <code>maxTotal 20</code>），
+    提醒档是 <code>[3,5,8]</code>；实际判定顺序里<strong>累计先判</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/session/scheduler/steps/denial-guard.ts:49-60</span>
+    <pre><code>    async run(_ctx, log: EventLog): Promise&lt;StepOutcome> {
+      const counts = countDenials(log.snapshot().filter((e) => e.seq > fromSeq))
+      // 累计**先判**（与当前连续无关）：真跑里模型的典型形态是「撞一次 → 换个只读命令做对照 → 再撞」
+      // ——连续永远到不了 3，只有累计能看出「它一直在撞」（Run 5：17 次拒绝、最长连续 10，交替分布）
+      if (counts.total >= maxTotal) return { next: 'end', reason: 'denial-loop-abandoned' }
+      if (counts.consecutive &lt; minThreshold) {
+        nudgedAt = 0 // 不再打转 → 重置（下次打转重新提醒）
+        return { next }
+      }
+      const reached = thresholds.filter((t) => t &lt;= counts.consecutive).at(-1) ?? 0
+      if (reached &lt;= nudgedAt) return { next } // 这一档已提醒过，不重复刷屏
+      nudgedAt = reached</code></pre>
+  </div>
+
+  <div class="callout callout--invariant">
+    <span class="label">不变量</span>
+    <p>
+      <strong>累计 ≥20 时直接「中止本次 run」，不需要模型配合收尾</strong>——即使它一句文本都不发、
+      一路只回 tool-call。这是「挪进循环」的全部意义，用例名就是这条断言：
+      <code>packages/core/test/session/scheduler/denial-guard.test.ts:106</code>
+      （「★ 累计 ≥20 且模型<strong>从不发文本</strong>也能被停下来（这正是挪进循环的意义）」）；
+      端到端那条在 <code>packages/core/test/agent/denial-loop-e2e.test.ts:145</code>。
+    </p>
+  </div>
+
+  <p>
+    <strong>为什么不是另一种写法</strong>：最初的实现放在<strong>结束门</strong>（completion-guard）里检查。
+    真跑数据把这条否掉了：Run 5 里模型最长连续被拒 <strong>10 次</strong>、累计 <strong>17 次</strong>，
+    却一次提醒都没发——因为它中途用只读命令做对照、末尾又调了成功的
+    <code>declare_unverifiable</code>，走到门口时<strong>连续已归零</strong>，而累计 17 &lt; 20。
+    结论写在 <code>steps/denial-guard.ts:7-9</code> 的文件头里：
+    「<strong>只要模型最后收得住，熔断就永远沉默</strong>，而它要拦的正是「正在打转」那一刻」。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      有人会想用「窗口<strong>峰值</strong>连续」来补救——代码与 spec 里都明确否了它：
+      「那是为「只在门口看」打的补丁；检查挪进循环后 <strong>live 连续</strong>就是准确信号，
+      峰值反而会把「早先撞过 3 次、之后恢复正常」的会话误报」
+      （<code>spec/policy.md:102-103</code>；同一条语义也写在 <code>steps/denial-guard.ts:10</code> 的文件头）。
+      <strong>判据要跟着观测点的位置走</strong>，而不是把旧观测点的补丁带到新位置。
+    </p>
+  </div>
+
+  <p>
+    最后是「拒绝」这件事的识别判据：它<strong>不靠文案里有没有「拒绝」二字</strong>，而是靠前缀常量：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/denial.ts:15-16</span>
+    <pre><code>
+/** deny 结果的渲染前缀（dispatch 写、这里读；唯一来源）。 */
+export const POLICY_DENY_PREFIX = '权限拒绝：'</code></pre>
+  </div>
+
+  <p>
+    这份「一处写、一处读」的耦合有一条<strong>行为级</strong>用例钉住——真跑 <code>executeCall</code> + 真 deny 策略，
+    断言落下来的结果能被认出来（<code>packages/core/test/agent/denial.test.ts:95</code>）。
+    失败模式是静默的：改了渲染文案，熔断就再也数不到拒绝，而<strong>所有测试都不会红</strong>——
+    除非像这条用例一样用行为去断言。
+  </p>
+
+  <p>
+    拒绝熔断不是唯一一道闸，它有一条明确的分工线——「同参数反复撞」与「同程序变参数」归
+    <code>repeat-guard</code> 的 exact 档（12 次）与 class 档（16 次）先停，累计 20 只是<strong>兜底</strong>；
+    「连程序都在换」时才轮到它（<code>spec/policy.md:105-111</code>）。
+    两条闸阈值重叠时<strong>先到者停</strong>，reason 告诉你哪条先到。
+  </p>
+
+  <h2 id="traps">§6 反直觉与易踩坑清单</h2>
+
+  <p>
+    下面 9 条都来自本仓库真实踩过或真跑证实的坑，每条给证据锚点。它们的共同形态是
+    「按直觉写会得到一个<strong>看起来对、实际静默失效</strong>的东西」。
+  </p>
+
+  <ol class="traps">
+
+    <li>
+      <h4><code>readOnly</code> 不是「大致无害」的标注，它是安全开关</h4>
+      <p>
+        <code>web_fetch</code> 曾经标 <code>readOnly: true</code>——「抓网页又不改本地文件，当然只读」。
+        但契约写的是<strong>无外部世界副作用（不写文件/网络/进程）</strong>，抓取 URL 恰恰是网络副作用。
+        真实后果有两个，且都不显眼：<code>read-only</code> 档下它被<strong>自动放行</strong>
+        （数据可编码进 URL 外泄），MCP 默认只读暴露面也会把它透给外部 agent。
+        它是做「对外暴露面清点」时才被发现的——也就是说，<strong>只测本地行为永远发现不了</strong>。
+      </p>
+      <span class="anchor">证据：<code>agent/tool.ts:19</code>（契约原话）；<code>agent/tools/web-fetch.ts:24-28</code>（修后的告示牌）；<code>spec/mcp-server.md:48-50</code>（后果与连带影响）；<code>agent/policy.ts:161</code>（plan 只读护栏读它）、<code>:272-277</code>（profile gate 读它）、<code>mcp/server.ts:79</code>（暴露面收窄读它）</span>
+    </li>
+
+    <li>
+      <h4>工具名硬编码的危险不在文案，在「改名后审查静默失效」</h4>
+      <p>
+        <code>guardian.ts</code> 里的 <code>toolName === 'edit' || …</code> 是最危险的一类：
+        工具一改名，<strong>高风险工具就不再被 LLM 审查</strong>，而没有任何测试会红。
+        全仓当时有 97 处（12 处按名比较 + 85 处字符串文案），其中「无歧义」子集才适合用字面量闸自动守——
+        <code>bash</code> 也是 shell 路径、<code>edit</code> 也是 fileAccess op，闸对这些<strong>必然误报</strong>。
+        诚实标注这个边界，比假装闸是完备的更重要。
+      </p>
+      <span class="anchor">证据：<code>spec/tool-registry.md:205-206</code>（97 处与最危险那处）；<code>:213-215</code>（为什么判据 2 只覆盖无歧义子集）；<code>test/agent/tools/tool-names.test.ts:128</code>（结构门）</span>
+    </li>
+
+    <li>
+      <h4>「拒绝」的识别靠前缀常量，不靠文案里有没有「拒绝」二字</h4>
+      <p>
+        熔断计数要认出「这条结果是被策略拒的」。最自然的做法是匹配文案关键词——一旦有人改措辞就<strong>静默失联</strong>，
+        而熔断失效不会让任何测试变红（它只是不再提醒）。本仓库的做法是
+        <code>POLICY_DENY_PREFIX</code> 单一来源（<code>tool-dispatch</code> 写、<code>denial</code> 读），
+        并且配一条<strong>行为级</strong>用例：真跑 <code>executeCall</code> + 真 deny 策略，断言结果能被认出来。
+        反面的钉子也在：文案里提到「拒绝」但不是策略拒绝 → 判 false。
+      </p>
+      <span class="anchor">证据：<code>agent/denial.ts:15-16</code>；<code>agent/tool-dispatch.ts:193</code>、<code>:198</code>、<code>:202</code>；<code>test/agent/denial.test.ts:95</code>、<code>:115</code>、<code>:40</code></span>
+    </li>
+
+    <li>
+      <h4>并发上限的用例若「自指被测常量」，改常量时用例跟着松</h4>
+      <p>
+        限制并发的那条用例最初断言的是 <code>DEFAULT_MAX_PARALLEL_TOOLS</code> 本身。
+        于是做变异验证时（把上限放大到 100）它<strong>照样绿</strong>——因为断言里没有独立的数。
+        修法是改成<strong>字面量断言</strong> + 另钉一条常量值。
+        这个坑的普适形态：<strong>用实现常量做的断言不构成约束</strong>，它在被测对象变化时自动跟随。
+      </p>
+      <span class="anchor">证据：<code>TODO.md:297</code>（原话与修法）；<code>test/agent/tool-dispatch-limits.test.ts:151</code>（改成字面量后的用例名就写着「≤ 默认上限 10」）</span>
+    </li>
+
+    <li>
+      <h4>行号引用与「真跑数据」是两类事实，别混着说</h4>
+      <p>
+        本页引用的 <code>文件:行号</code> 由自检闸逐条验（文件存在 + 行号在长度内）；
+        但真跑数据（例如「Run 5 里最长连续被拒 10 次」「130 条命令重放 <code>allow→deny</code> 0 条」）
+        <strong>没有任何工具能复验</strong>——它们只存在于 <code>spec/</code> 与 <code>TODO.md</code> 的记录里。
+        本页的处理是把这类数字<strong>连同它的记录出处一起给出</strong>，而不是当成自己核过的事实陈述。
+      </p>
+      <span class="anchor">证据：<code>spec/policy.md:88-91</code>（Run 5）；<code>spec/policy.md:162-165</code>（130 条重放）；<code>TODO.md:299</code>（真跑验收）</span>
+    </li>
+
+    <li>
+      <h4>逃逸判定改成子串「加长版」是错的方向：它两个方向都错过一次</h4>
+      <p>
+        旧实现 <code>command.includes('cd /') || /^(?:sudo\s+)?\//</code> 的实测表现是：
+        <strong>误拒</strong> cwd 内的合法绝对路径（真实日志里同一写法被拒 6 次，模型只好改用相对写法绕过），
+        <strong>同时</strong>漏掉了它名字里要拦的 <code>cd ..</code>、<code>cd ~</code>、<code>cat /etc/passwd</code>。
+        更值钱的是改判方法：拿 <strong>130 条真实命令</strong>做改前/改后重放，
+        要求 <code>allow→deny</code> 为 <strong>0</strong>（不引入新摩擦）——这是「修错」而不是「放宽」的证据。
+        而且改完仍要如实标「这不是安全边界，也不冒充」。
+      </p>
+      <span class="anchor">证据：<code>agent/bash-escape.ts:5-9</code>、<code>:16-19</code>（残余清单）；<code>test/agent/policy.test.ts:112</code>、<code>:119</code>、<code>:130</code>；<code>spec/policy.md:162-169</code></span>
+    </li>
+
+    <li>
+      <h4>超时解决了「拖死主循环」，没解决「拖住进程退出」</h4>
+      <p>
+        给 <code>read_file</code> 接上 <code>timeoutMs</code> 之后，真跑一次 FIFO 读返回了
+        <code>30022ms</code> 的 error result——主循环确实不再挂住。但那次探针进程
+        <strong>不显式 <code>process.exit</code> 就永不退出</strong>：悬空的 fs 读攥着事件循环。
+        由此才补出文件门里的「必须是普通文件」快速拒绝（三态都拒：读 FIFO 4s 不返回、写 FIFO 3s 不返回）。
+        教训：<strong>超时是一个「不再阻塞调用方」的补丁，不是一个「清理资源」的补丁</strong>。
+      </p>
+      <span class="anchor">证据：<code>TODO.md:301-305</code>；<code>agent/file-gate.ts:53-59</code>；<code>test/agent/file-gate.test.ts:146</code>、<code>:157</code>；<code>spec/compat-guards.md:182-184</code></span>
+    </li>
+
+    <li>
+      <h4>「同一装配」的漂移不是理论风险，是已经发生过的三次</h4>
+      <p>
+        <code>server</code> 曾手写一份 <code>buildTools()</code>，注释写着「对齐 CLI assembleTools」——
+        <strong>靠人肉对齐</strong>。结果是它缺 LSP 工具、缺 MCP 工具、记忆只 restore
+        <code>projects</code> 漏了 <code>global</code>（HTTP 下 recall 少一半）。
+        这类漂移的特点是：<strong>每一处缺项单独看都「不影响启动」</strong>，只有对照两份清单才看得出来。
+        修法不是「抄仔细点」，是把装配移进 core 让三处共用同一份。
+      </p>
+      <span class="anchor">证据：<code>spec/tool-registry.md:126-134</code>；<code>agent/assembly.ts:1-6</code>（文件头写明动机）；<code>packages/server/test/server-assembly.test.ts:107</code>（回归钉子）</span>
+    </li>
+
+    <li>
+      <h4>共享状态（<code>readSet</code>/<code>fileState</code>）的生命周期决定了门能不能过</h4>
+      <p>
+        文件门的 read-first 是「先 read 过才允许 write/edit」。在 MCP server 里，如果
+        <code>readSet</code> 每次调用都新建，<strong>外部客户端永远不可能通过这道门</strong>——
+        每次调用都当新会话，就永远是首次读。所以它必须在服务生命周期内共用一份
+        （<code>packages/cli/src/mcp.ts:51-52</code>）。
+        反方向的经验同样存在于 agent 侧：<code>readSet</code> 在<strong>单次 run</strong> 内跨轮共享、
+        <strong>跨 run 重新 read</strong>（<code>spec/edit-tool.md:60</code> 起的一节）。
+        门的判据没错，错的是状态被放在了错误的生命周期上。
+      </p>
+      <span class="anchor">证据：<code>spec/mcp-server.md:25</code>；<code>packages/cli/src/mcp.ts:51-52</code>；<code>packages/core/src/agent/file-gate.ts:100-104</code></span>
+    </li>
+
+  </ol>
+
+  <h2 id="edges">§7 边界条件与平台差异</h2>
+
+  <p>
+    这一节回答「在非理想环境下会怎样」。下面每一条都是本仓库真实处理过的边界；
+    没有把握的写法一律标未核实。
+  </p>
+
+  <h3>7.1 Windows：没有 OS 沙箱，且探针注入无效</h3>
+
+  <p>
+    平台 → 沙箱后端的映射是<strong>链</strong>，而 win32 是<strong>空链</strong>：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tools/sandbox.ts:35-37</span>
+    <pre><code>  darwin: ['seatbelt'],
+  linux: ['bwrap'],
+  win32: [],</code></pre>
+  </div>
+
+  <p>
+    后果有三层，每层都有记录：①<code>workspace</code> 档下 <code>bashAutoApprove</code> 的
+    <code>hasActiveSandbox()</code> 恒 false → 副作用命令<strong>永远降 ask</strong>（不会静默裸跑）；
+    ②文件写本来就按 profile 降 ask（沙箱只包 bash；<strong>相对路径是例外</strong>，见 §5.2 的实测记档）；③<code>plan</code> 模式回退到「只读安全命令白名单」这一严格判据
+    （<code>agent/policy.ts:188-194</code>）。而「Windows 无沙箱是<strong>平台约束，不是欠账</strong>」这句结论
+    来自一次实读核对（<code>spec/sandbox.md:97</code>）。
+  </p>
+
+  <div class="callout callout--trap">
+    <span class="label">陷阱</span>
+    <p>
+      <strong>在 win32 上「只注入探针」等于没注入</strong>：链路为空时选择后端的逻辑根本不问探针。
+      本仓库的回绿修复里，有 5 条 plan 只读用例就栽在这上面，修法是补一个<strong>测试专用的链注入接缝</strong>
+      <code>setSandboxChains()</code>，同时注入链与探针（<code>TODO.md:9-10</code>）。
+      同一次修复还暴露了另一类坑：路径比较写死 <code>'/'</code>（<code>TODO.md:6-8</code>）——
+      「路径比较必须平台无关」这条教训在一天里出现了 4 次。
+    </p>
+  </div>
+
+  <p>
+    与沙箱配套的两处 Windows 处理：①默认 shell 用 <code>bash.exe</code>，<strong>不降级到 <code>cmd.exe</code></strong>
+    ——因为本项目的工具与提示词全按 POSIX 命令语义，静默换成 cmd 会让语义悄悄漂移，找不到就如实报 ENOENT：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/tools/shell.ts:8-14</span>
+    <pre><code> * **平台差异**：POSIX（macOS/Linux）用 `/bin/bash`；Windows 用 PATH 里的 `bash.exe`
+ * （Git for Windows / MSYS 提供）。**不降级到 `cmd.exe`**——本项目工具与提示词全按 POSIX
+ * 命令语义（`sleep`/`echo`/管道/`/dev/zero`），静默换成 cmd 会让语义悄悄漂移；找不到
+ * `bash.exe` 时如实报 ENOENT，好过假装能跑。
+ */
+export function defaultShell(): string {
+  return process.platform === 'win32' ? 'bash.exe' : '/bin/bash'</code></pre>
+  </div>
+
+  <p>
+    ②Git Bash 的盘符路径要先归一再判内外——否则 <code>/d/x</code> 会被 Node 的 win32 语义解析成
+    「<当前盘>:\d\x」而判成 cwd 外：
+  </p>
+
+  <div class="code">
+    <span class="code-src">packages/core/src/agent/bash-escape.ts:189-193</span>
+    <pre><code>export function normalizeBashPath(target: string): string {
+  if (process.platform !== 'win32') return target
+  const m = /^\/([a-zA-Z])(\/.*)?$/.exec(target)
+  return m ? `${m[1]!.toUpperCase()}:${m[2] ?? '\\'}` : target
+}</code></pre>
+  </div>
+
+  <p>
+    平台门也开在测试上：FIFO 那组用例用 <code>describe.skipIf(process.platform === 'win32')</code>
+    （<code>test/agent/file-gate.test.ts:136</code>、<code>test/agent/tool-dispatch-limits.test.ts:42</code>）——
+    <code>mkfifo</code> 不是 Windows 命令。
+  </p>
+
+  <h3>7.2 无交互通道：fail-safe 而不是挂死</h3>
+
+  <p>
+    三条路径都遵守同一默认：<code>ask</code> 命中无通道 → 拒（§5.5）；<code>escalate</code> 无通道 →
+    报错不静默提权（<code>agent/escalation.ts:50-52</code>）；CLI 无 tty →
+    通道函数直接返回 <code>undefined</code>（<code>packages/cli/src/cli-shared.ts:90</code>）。
+    也就是说，同一个 <code>createPolicy</code> 在 chat（有 tty）与 run/server（无 tty）下行为不同，
+    而差异方向是<strong>更保守</strong>。
+  </p>
+
+  <h3>7.3 空链与特殊文件：文件门先于超时判</h3>
+
+  <p>
+    对<strong>已存在</strong>的路径，文件门要求它是普通文件；目录 / FIFO / 设备一律 deny
+    （<code>agent/file-gate.ts:87-89</code>，常量文案在 <code>:59</code>）。
+    「新文件」不受影响——<code>write</code> 仍可直接创建（<code>:101</code>）。
+    这是「快速拒绝」与「超时兜底」的分工：门负责已知形态，<code>timeoutMs</code> 只兜未知形态。
+  </p>
+
+  <h3>7.4 MCP 单发路径：不经并发上限，但也不免策略</h3>
+
+  <p>
+    <code>tools/call</code> 是<strong>单发</strong>，不走 <code>createToolDispatchStep</code>，
+    所以批并发上限对它不适用（<code>spec/parallel-tools.md:92</code>）；
+    但它<strong>仍然</strong>经过 <code>executeCall</code>（<code>packages/cli/src/mcp.ts:77</code>），
+    而 <code>executeCall</code> 里包含了 pre-execute / 文件门 / execute 三层——
+    「绕不过策略」这句话的落点就在这（<code>spec/mcp-server.md:19</code>）。
+    两者的差别只剩「谁并发」与「谁写 <code>tool/result</code> 事件」：MCP 侧不落 agent 的会话事件日志。
+  </p>
+
+  <h3>7.5 未核实的部分</h3>
+
+  <div class="callout callout--unverified">
+    <span class="label">未核实</span>
+    <p>
+      ①<strong>本副本没有 <code>.git</code></strong>（<code>git log</code> 报 not a git repository），
+      所以页脚 commit <code>3efdfa5</code> 与该 commit 时代码形态都未本地核对；
+      ②本页正文里引用的<strong>历史真跑数据</strong>（Run 5 的 10 次/17 次、130 条命令重放、1618 passed 等）
+      是转述 <code>spec/</code>/<code>TODO.md</code> 的记录，本轮<strong>没有重跑</strong>那些探针；
+      ③<code>node_modules</code> 是指向库外的符号链接，仓库根的 <code>vitest.config.ts</code> 因写
+      <code>node_modules/.vite-temp/</code> 报 <code>EPERM</code> 而无法启动——
+      故本轮用<strong>仓库外的一份临时 vitest 配置</strong>（<code>root</code> 指向本副本、显式列本页相关用例）
+      跑通了 19 个与本页直接相关的测试文件：<strong>155 passed / 0 failed</strong>
+      （含 <code>policy</code>/<code>tool-registry</code>/<code>decision-points</code>/<code>denial</code> 四组、
+      并行与并发上限、权限 ask、文件门、后置诊断、工具名结构门、<code>concludes-turn</code>、
+      <code>denial-loop-e2e</code>、<code>denial-guard</code>、<code>error-hook</code>、<code>runner</code>、<code>tool-loop</code>）。
+      <strong>仍未核实的</strong>：这套件不是 <code>npm run check</code> 全量（未跑 typecheck、未跑全仓测试、未跑冒烟）；
+      ④作为补偿，本轮用 <code>node</code> 直接 import 源码<strong>实跑了</strong>一组行为探针（不依赖 vitest）：
+      <code>mapWithConcurrency</code> 的保序与峰值、非法 limit 抛错、未注册工具与缺参数的 error result、
+      deny / ask 无通道 / 用户拒绝三条路径都能被 <code>isDeniedToolResult</code> 认出、
+      cwd 内绝对路径 allow 与 <code>cd ..</code> deny、递归删除规则 deny 而非递归 <code>rm</code> allow、
+      三档 profile 下绝对 / 相对路径文件写的差异（含 §5.2 那条偏差）。
+      这些是本页的<strong>一手实测</strong>，但它们验的是「我这一份源码 + 这一组输入」，不等于全套测试通过。
+      ⑤<code>child()</code>/<code>restrict()</code> 的<strong>生产接线状态</strong>以 spec 与源码注释为准
+      （均称未接线），未做运行时验证；⑥Linux <code>bwrap</code> 分支只有纯函数单测，
+      <code>spec/sandbox.md:3</code> 明说真实冒烟只在 macOS 跑过——本页不把它当作已验证的平台。
+    </p>
+  </div>
+
+  <h2 id="decisions">§8 关键设计决策</h2>
+
+  <p>
+    八条最能解释这套工具面形态的取舍。每张卡四栏：决策 / 为什么（含被否掉的替代）/ 证据（可核对的位置）/ 对应 spec。
+  </p>
+
+  <ol class="decisions">
+
+    <li class="decision">
+      <h4><span class="dn">01</span>执行期判别一律读元数据，不读工具名</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案是继续在各处 <code>if (toolName === …)</code>：那正是重构前的状态（policy 5 处 + file-gate 5 处 +
+          tool-dispatch 4 处 + request-step 2 处 + runner 装配 3 处）。它的失败模式不是难看，是
+          <strong>改名后静默失效</strong>——高风险工具不再被审查，且没有测试会红。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool.ts:25-31</code>（字段与其消费方注释）；<code>agent/policy.ts:202</code>、<code>:249</code>；<code>agent/tool-dispatch.ts:212</code>；<code>lsp/diagnostics.ts:22</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/tool-registry.md</code>（核心裁决 1、3）；<code>spec/tool-registry.md:198-215</code>（工具名单一来源）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">02</span>注册表是普通类，不是 cordis Service</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          直觉是「既然决策点走 cordis 事件，注册表也做成 Service 才统一」。但它是「工具名 → 定义」的<strong>状态表</strong>，
+          不是 DI 分发器；而且生命周期是 <strong>per-run 新建</strong>，与 cordis fiber 的生命周期错位。
+          决策点走事件（②）、注册表走普通类，是刻意的职责分离——防「DI 渗透成结构依赖」。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool-registry.ts:16-21</code>（<code>constructor(parent?)</code> + private Map）；<code>agent/runner.ts:352</code>（每次 run 新建）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/tool-registry.md:12</code>（核心裁决 2，逐字）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">03</span>模型面只投三个字段，元数据不过墙</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          把 <code>readOnly</code>/<code>timeoutMs</code> 塞给模型「让它配合」是常见做法，但那等于让模型参与权限判断。
+          本仓库把权限的事实来源钉在<strong>进程内运行态</strong>上，因此模型说自己是只读不构成任何路径。
+          另一个代价也是收益：工具定义体积与语义面都收窄了。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool-registry.ts:78-84</code>；<code>test/agent/tool-registry.test.ts:29</code>（字段断言）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/tool-registry.md:92</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">04</span>执行并行 + append 串行，不做读写分区</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案有两个方向都被否了：①「全串行」——慢，且没必要（工具彼此独立）；
+          ②「只读并行 / 非只读串行」（claudecode 形态）——本仓库复核后仍不做，因为批内并发写是
+          <strong>有意的既有语义</strong>，且有专门用例断言它；要改成串行，得先有「并发写真的出过事」的证据。
+          正确性底线交给文件门的 <code>fileState</code>/dirty，而不是调度顺序。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool-dispatch.ts:87-108</code>、<code>:316-317</code>；<code>test/agent/parallel-tools.test.ts:48</code>；<code>test/agent/tool-dispatch-diag.test.ts:144</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/parallel-tools.md:63-72</code>（Out of Scope 与理由）；<code>:86-92</code>（有界并发决策）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">05</span>批内并发设上限 10，且用下标回填保序</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          v1 全并发意味着「模型一次吐 30 个 bash → 真起 30 个进程」。上限取 10 是对齐上游三家的既有取值
+          （claudecode 10 / dsh 10 / sirius-base 4）。实现不用「切片 + <code>Promise.all</code>」而用带下标的池子，
+          因为后者把「结果按 calls 顺序」编进代码结构，而不是依赖切片顺序这个额外假设。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool-dispatch.ts:77-81</code>、<code>:92-107</code>；<code>test/agent/tool-dispatch-limits.test.ts:126</code>、<code>:151</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/parallel-tools.md:76-92</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">06</span>五个决策点是 cordis 原生事件，零自研分发器</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          自研拦截链（注册 listener 数组、约定改值方式）看起来更可控，但会引入第二套 DI，
+          且「改值靠 return 还是靠 <code>next(值)</code>」这类语义要自己发明并自己守。
+          用 cordis 原生 waterfall 的代价是必须遵守它的约定（<code>next</code> 不携带参数），
+          收益是零分发器代码 + 插件挂载自带生命周期。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>hooks/decision-points.ts:64-76</code>（类型）、<code>:80-101</code>（五行派发）；<code>test/hooks/decision-points.test.ts:22</code>、<code>:38</code>、<code>:93</code>、<code>:110</code>、<code>:124</code>、<code>:131</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/decision-points.md:4</code>（红线）、<code>:22</code>（改值靠 return，实测）、<code>:94</code>（不落日志）</dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">07</span>policy 挂 pre-execute，Guardian 挂 execute</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          两个点看起来都能「拦工具」，但形态不同：pre-execute 是<strong>同步</strong>返回判定的
+          （policy 是纯函数），execute 是 async around。Guardian 要 <code>await</code> 一次 LLM 审查，
+          放在同步点上做不到——所以它不是「另一个 policy」，而是执行层的外层 listener。
+          分开还有一个好处：policy 是同步短路 listener，不会因为审查 LLM 慢而拖住策略判定。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/guardian.ts:3-4</code>（理由原文）、<code>:88-90</code>（高风险才审查 + 断路器 fail-closed）；<code>agent/policy.ts:150-155</code>（同步监听器）</dd>
+        <dt>spec</dt>
+        <dd><code>spec/tool-registry.md:112</code>（批 E：三阶段 waterfall）；<code>spec/decision-points.md:97-105</code></dd>
+      </dl>
+    </li>
+
+    <li class="decision">
+      <h4><span class="dn">08</span><code>ask</code> 无通道即拒，且与 deny 同前缀</h4>
+      <dl class="dcols">
+        <dt>为什么</dt>
+        <dd>
+          替代方案是「无通道时保持 pending（等有人回答）」或「静默放行」。前者会让 run/server 卡死，
+          后者会让同一份策略在两条入口下风险完全不同。而「同前缀」这个细节是为了让熔断看得见这类拒绝——
+          否则「换个参数一路撞 ask」就成了熔断数不到的盲区。
+        </dd>
+        <dt>证据</dt>
+        <dd><code>agent/tool-dispatch.ts:195-203</code>；<code>agent/denial.ts:15-16</code>；<code>test/agent/permission-ask.test.ts:100</code>、<code>:107</code>；<code>test/agent/denial.test.ts:115</code></dd>
+        <dt>spec</dt>
+        <dd><code>spec/c1-permission-ask.md:43</code>（fail-safe deny 定义）、<code>:66</code>（自审发现的 input 丢失 bug）</dd>
+      </dl>
+    </li>
+
+  </ol>
+
+  <h2 id="chapters">§9 章节导航</h2>
+
+  <p>
+    本章只覆盖工具面与决策点。本次五章同批产出，故条目上不再有「待产出」标记。
+  </p>
+
+  <ul class="chapters">
+    <li>
+      <a href="01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a>
+      <span class="desc">schema 与格式版本、append 的校验顺序、torn tail 容忍边界、fold 的合并规则、派生索引与压缩事件。</span>
+    </li>
+    <li>
+      <a href="02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a>
+      <span class="desc">Step 接口与游标、各 step 的分工与去向、背板与业务闸的边界、装配期显式连线。</span>
+    </li>
+    <li>
+      <a href="03-tools-decision-points.html" aria-current="page">第三章 · 工具与决策点</a>
+      <span class="desc">本章（你正在读）：Tool 元数据契约、注册表装配与收窄、有界并发与保序落盘、五个 waterfall 派发点、策略三档与确认通道、拒绝熔断。</span>
+    </li>
+    <li>
+      <a href="04-governance.html">第四章 · 会话治理：预算、压缩、记忆、检索</a>
+      <span class="desc">轮次与结果预算、上下文预算与压缩事件的完整事故复盘、跨会话记忆、可丢弃派生索引的边界。</span>
+    </li>
+    <li>
+      <a href="05-collaboration-ext.html">第五章 · 协作与扩展：团队、议会、编排、MCP/LSP</a>
+      <span class="desc">团队任务板与 CAS、议会的结构化裁决与复议、声明式工作流 DAG、对外能力两端。</span>
+    </li>
+  </ul>
+
+  <nav class="pager" aria-label="翻页">
+    <ul>
+      <li><a href="02-scheduler-steps.html">← 上一章 · 主循环：Scheduler 与 steps</a></li>
+      <li><a href="04-governance.html">下一章 · 会话治理：预算、压缩、记忆、检索 →</a></li>
+    </ul>
+  </nav>
+
+  <footer class="site-footer">
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
+    <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
+  </footer>
+
+</main>
+</div>
+
+</body>
+</html>
