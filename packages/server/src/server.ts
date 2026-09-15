@@ -148,6 +148,30 @@ function sessionFiles(cwd: string): string[] {
   }
 }
 
+/**
+ * 落地页（spec/web-transport.md §3）：载体起来之后，`/auth` 的 302 需要一个落脚点。
+ * **只陈述事实**：这一版是 API 载体（对齐 dsh Web 端的第一步），前端还没做（里程碑 3）——
+ * 页面不摆「看起来有功能」的空壳（`CLAUDE.md:12` / `spec/roadmap.md:18` 两条铁律）。
+ */
+function landingHtml(cwd: string): string {
+  const esc = (s: string): string => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c)
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>daluo serve</title>
+<style>body{font:14px/1.6 ui-sans-serif,system-ui,sans-serif;max-width:44rem;margin:3rem auto;padding:0 1rem;color:#1f2328}
+code{background:#f3f4f6;padding:.1rem .3rem;border-radius:4px}h1{font-size:1.25rem}table{border-collapse:collapse}
+td,th{border:1px solid #d0d7de;padding:.25rem .6rem;text-align:left}th{background:#f6f8fa}</style></head>
+<body><h1>daluo serve：载体已就绪</h1>
+<p>本进程只监听 <strong>loopback</strong>，并已用 launch token 换到会话 cookie。当前工作区：<code>${esc(cwd)}</code></p>
+<table><tr><th>端点</th><th>说明</th></tr>
+<tr><td><code>GET /health</code></td><td>存活探针（免认证，但仍过信任围栏）</td></tr>
+<tr><td><code>POST /chat</code></td><td>跑一次 agent 会话 <code>{ prompt, sessionId?, logFile? }</code> → <code>{ reply, logFile }</code>（带 <code>logFile</code> 续跑）</td></tr>
+<tr><td><code>GET /sessions</code></td><td>会话文件列表（<code>cwd/.daluo/sessions</code>）</td></tr>
+<tr><td><code>GET /events</code>（下一步）</td><td>SSE 事件流：按 seq 重放 + 跟随追加（里程碑 1 的下一块）</td></tr></table>
+<p><strong>还没有 Web UI</strong>——前端是里程碑 3（<code>TODO.md</code> 的「对齐 dsh Web 端」）。这一版是<em>API 载体</em>，
+页面刻意不摆空壳：能用的都在上表里，别指望这里有个界面。</p>
+<p>试试：<code>curl -s -b "daluo_session=…" http://127.0.0.1:PORT/sessions</code></p></body></html>`
+}
+
 /** 常量时间比较两个 token（长度不同直接 false——长度不是秘密）。 */
 function sameToken(a: string, b: string): boolean {
   if (a.length !== b.length) return false
@@ -292,6 +316,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } finally {
           await decision.fiber.dispose()
         }
+      }
+
+      // 落地页：`/auth` 的 302 落在这里（此前落到 404 —— 启动链接撞死胡同）。
+      // **如实**：这一版只有 API 载体，前端在里程碑 3；页面不编造任何形态的 UI。
+      if (method === 'GET' && url.pathname === '/') {
+        return new Response(landingHtml(cwd), {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        })
       }
 
       // 会话文件列表

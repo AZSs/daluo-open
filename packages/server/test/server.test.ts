@@ -234,6 +234,19 @@ describe('传输载体：围栏与授权', () => {
     })
   })
 
+  it('★ 落地页 `GET /`：带 cookie → 200 HTML（如实说明「还没有 UI」）；不带 cookie → 401', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (af, base) => {
+      const ok = await af('/')
+      expect(ok.status).toBe(200)
+      expect(ok.headers.get('content-type')).toContain('text/html')
+      const html = await ok.text()
+      expect(html).toContain('/chat')
+      expect(html).toContain('还没有 Web UI') // 不摆空壳：如实标注前端在里程碑 3
+      expect((await fetch(`${base}/`)).status).toBe(401)
+    })
+  })
+
   it('★ 伪造 Host（rebinding）→ 403 —— 打在 seam 层（undici 不让设 host header）', async () => {
     const { llm } = mockLlm(['x'])
     const handle = createDaluoFetch({ llm, cwd: await tempDir() })
