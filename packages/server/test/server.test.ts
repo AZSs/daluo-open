@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -67,6 +67,10 @@ async function withServer(
       })
     await fn(af, base)
   } finally {
+    // 收尾显式关掉**存量**连接：`server.close()` 只停止接收新连接、不等已建立但空闲的 keep-alive 连接，
+    // SSE 用例留下的 socket 会让收尾干等。**注意**：这条不是那条 15s 的根因（当时的初判是错的，
+    // 真因是响应头没立刻 flush，见 `server.ts` 的 `flushHeaders`）——留着是为了收尾确定性。
+    server.closeAllConnections()
     await new Promise<void>((r) => server.close(() => r()))
   }
 }
@@ -452,12 +456,15 @@ describe('SSE /events', () => {
       const sessionsDir = join(dir, '.daluo', 'sessions')
       await mkdir(sessionsDir, { recursive: true })
       const logFile = join(sessionsDir, 's-big.jsonl')
-      const log = await EventLog.restore(logFile)
       const ts = new Date().toISOString()
-      await log.append({ sessionId: 'big', seq: 1, ts, type: 'session/created' })
+      // 直接写 JSONL（不是 300 次 EventLog.append）：本用例测的是**读侧限速**，
+      // 用 append 逐条 fsync 会把大半时间花在造数据上（实测 6.3s 里的大头）。
+      const lines = [JSON.stringify({ $daluoFormat: 1 }),
+        JSON.stringify({ sessionId: 'big', seq: 1, ts, type: 'session/created' })]
       for (let seq = 2; seq <= 300; seq += 1) {
-        await log.append({ sessionId: 'big', seq, ts, type: 'message/user', content: `m${seq}` })
+        lines.push(JSON.stringify({ sessionId: 'big', seq, ts, type: 'message/user', content: `m${seq}` }))
       }
+      await writeFile(logFile, lines.join('\n') + '\n')
       const started = Date.now()
       const res = await af('/events?session=s-big.jsonl&since=0')
       const frames = await readFrames(res, 300, 20_000)
@@ -500,14 +507,22 @@ describe('SSE /events', () => {
     })
   })
 
-  it('★ 客户端断开 → 服务端不再轮询（流结束、进程不悬挂）', async () => {
+  it('★ 客户端断开 → 服务端停止轮询且定时器归零（**真断连**，不是只停读）', async () => {
     const { llm } = mockLlm(['ok'])
     await withServer(llm, await tempDir(), async (af) => {
-      const res = await af('/events?session=never-created.jsonl')
+      const timeouts = (): number => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+      const before = timeouts()
+      const ac = new AbortController()
+      const res = await af('/events?session=never-created.jsonl', { signal: ac.signal })
       expect(res.status).toBe(200) // 文件不存在也在等（UI 常在会话创建前订阅）
-      const reader = res.body!.getReader()
-      await reader.cancel() // 模拟断开
-      // 断开后服务端应尽快退出 followSession；这里断言服务端仍健康（后续请求正常）
+      await new Promise((r) => setTimeout(r, 150))
+      expect(timeouts()).toBeGreaterThan(before) // 流活着：轮询 + 心跳在跑
+      // **真断连**：`reader.cancel()` 只是停止读、socket 还开着（服务端看不到断开），
+      // 于是 `server.close()` 会一直等这条连接——这正是本用例此前要 15 秒的原因，
+      // 而它当时只断言了 `/health` 200，所以**没抓到任何东西**。现在断言定时器回基线。
+      ac.abort()
+      await new Promise((r) => setTimeout(r, 300))
+      expect(timeouts()).toBeLessThanOrEqual(before)
       const health = await af('/health')
       expect(health.status).toBe(200)
     })
