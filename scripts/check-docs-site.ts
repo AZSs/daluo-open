@@ -235,6 +235,7 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
   checkBareAmpersand(html, rel)
   checkSourceCitations(html.replace(/<[^>]+>/g, ' '), rel)
   checkExcerptBodies(html, rel)
+  checkCodeEscaping(html, rel)
   svgs.forEach((svg, i) => {
     const label = `svg#${i + 1}`
     checkWellFormed(svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>')), rel, label)
@@ -414,7 +415,7 @@ function checkExcerptBodies(text: string, file: string): void {
   const blocks = text.matchAll(/<span class="code-src">([^<]*)<\/span>[\s\S]{0,400}?<pre><code>([\s\S]*?)<\/code><\/pre>/g)
   for (const m of blocks) {
     const cite = decodeEntities(m[1] ?? '').trim()
-    const parsed = /^([A-Za-z0-9_./-]+\.ts):(\d+)(?:\s*-\s*(\d+))?$/.exec(cite)
+    const parsed = /^([A-Za-z0-9_./-]+\.ts):(\d+)(?:\s*-\s*(\d+))?(?:\s*[（(][^）)]*[）)])?$/.exec(cite)
     if (!parsed) continue // 非「路径:行」形态的出处（如符号名）本闸不管
     const cited = parsed[1] ?? ''
     const from = Number(parsed[2])
@@ -455,6 +456,27 @@ function checkExcerptBodies(text: string, file: string): void {
     if (missing.length > 0) {
       report(`${cite} —— ${missing.length} 行在出处区间内找不到，例：${JSON.stringify(missing[0]!.slice(0, 60))}`)
     }
+  }
+}
+
+/**
+ * `<code>` 里的裸 `<`：浏览器把它当标签开始 → 那段文字在页面上**直接消失**。
+ *
+ * 真跑里撞到过：`Promise<string>` / `Promise<StepOutcome>` 写在 `<pre><code>` 里没转义，
+ * 四类老检查**全绿**（闸不做渲染），但人打开页面看到的是被吞掉一段的类型标注。
+ * 判据：每个 `<code>…</code>` 区间内出现 `<` + 字母/`/`/`!`/`?` 即为漏转义
+ * （这些区间里本就不该有标签；正文与代码块**都要查**——两处被吞字的效果一样）。
+ */
+function checkCodeEscaping(html: string, file: string): void {
+  for (const m of html.matchAll(/<code>([\s\S]*?)<\/code>/g)) {
+    const inner = m[1] ?? ''
+    const bad = /<[A-Za-z/!?]/.exec(inner)
+    if (!bad) continue
+    problems.push({
+      file,
+      kind: 'code 内漏转义',
+      detail: `出现裸 \`<\`（渲染时这段文字会消失）：${JSON.stringify(inner.slice(Math.max(0, bad.index - 40), bad.index + 40).replace(/\n/g, '\\n'))}`,
+    })
   }
 }
 
@@ -516,7 +538,19 @@ function selfTest(): void {
     }
     problems.length = mark
   }
-  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 必报')
+  // `<code>` 漏转义：转义正确不报；裸 `<` 必报（渲染时那段文字会消失）。正文与代码块都要查。
+  checkCodeEscaping('<pre><code>const p: Promise&lt;string&gt; = f()</code></pre>', 'self-test')
+  if (problems.length !== mark) {
+    console.error('闸自测失败：转义正确的 <code> 被误报 ——', problems.slice(mark).map((p) => p.detail).join(' / '))
+    process.exit(2)
+  }
+  checkCodeEscaping('<pre><code>const p: Promise<string> = f()</code></pre>', 'self-test')
+  if (!problems.slice(mark).some((p) => p.kind === 'code 内漏转义')) {
+    console.error('闸自测失败：`<code>` 里漏转义的裸 `<` 没被报出来（渲染会吞字，这闸是假的）')
+    process.exit(2)
+  }
+  problems.length = mark
+  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义 必报')
 }
 
 // ---------------------------------------------------------------- main
