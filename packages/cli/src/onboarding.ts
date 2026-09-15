@@ -109,7 +109,10 @@ export async function runConfigCommand(input: {
     const baseUrl = (await ask(`API 地址 [${existing.baseUrl ?? DEFAULTS.baseUrl}]: `)).trim() || existing.baseUrl || DEFAULTS.baseUrl
     const apiKey = (await ask(`API Key${existing.apiKey ? ' [已设置，回车保留]' : ''}: `)).trim() || existing.apiKey || ''
     const model = (await ask(`模型名 [${existing.model ?? DEFAULTS.model}]: `)).trim() || existing.model || DEFAULTS.model
-    await saveUserConfig(file, { baseUrl, apiKey, model })
+    // 模型上下文窗口：**客户自己声明**（2026-09-15 用户裁定）。窗口是提供商属性、随模型而变，
+    // 我们不替客户猜（猜小 → 每轮压缩的活锁；猜大 → 撞窗口 400）。留空 = 按保守兜底 128k 压缩。
+    const win = (await ask(`模型上下文窗口 tokens（可留空=按保守默认 128k；如 128000 / 1000000）${existing.contextWindowTokens ? ` [${existing.contextWindowTokens}]` : ''}: `)).trim() || existing.contextWindowTokens
+    await saveUserConfig(file, { baseUrl, apiKey, model, ...(win ? { contextWindowTokens: win } : {}) })
     write(`\n✓ 已保存到 ${file}\n\n`)
   } finally {
     close?.()

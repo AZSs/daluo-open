@@ -22,6 +22,8 @@ export interface UserConfig {
   baseUrl?: string
   apiKey?: string
   model?: string
+  /** 模型上下文窗口（token）——**模型/提供商属性**，随三键一起在「配置提供商」时声明（2026-09-15 用户裁定）。 */
+  contextWindowTokens?: string
   /**
    * 已信任的目录（绝对路径）。**存用户级、绝不存项目内**——放项目里等于让陌生仓库
    * 自己签发信任状，trust 防线归零（见 trust.ts）。
@@ -54,6 +56,7 @@ export async function loadUserConfig(file: string): Promise<UserConfig> {
     if (typeof rec.baseUrl === 'string' && rec.baseUrl) out.baseUrl = rec.baseUrl
     if (typeof rec.apiKey === 'string' && rec.apiKey) out.apiKey = rec.apiKey
     if (typeof rec.model === 'string' && rec.model) out.model = rec.model
+    if (typeof rec.contextWindowTokens === 'string' && rec.contextWindowTokens) out.contextWindowTokens = rec.contextWindowTokens
     if (Array.isArray(rec.trustedDirs)) {
       const dirs = rec.trustedDirs.filter((d): d is string => typeof d === 'string' && d.length > 0)
       if (dirs.length > 0) out.trustedDirs = dirs
@@ -71,6 +74,7 @@ export async function saveUserConfig(file: string, config: UserConfig): Promise<
   if (config.baseUrl) out.baseUrl = config.baseUrl
   if (config.apiKey) out.apiKey = config.apiKey
   if (config.model) out.model = config.model
+  if (config.contextWindowTokens) out.contextWindowTokens = config.contextWindowTokens
   if (config.trustedDirs && config.trustedDirs.length > 0) out.trustedDirs = config.trustedDirs
   writeFileSync(file, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 }) // 含密钥 → 仅属主可读
 }
@@ -101,6 +105,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   DALUO_LLM_MODEL?: string
   DALUO_LLM_MAX_RETRIES?: string
   DALUO_LLM_FALLBACK_MODELS?: string
+  /** 模型上下文窗口（token）——**模型/提供商属性**，由客户在配置 provider 时声明（2026-09-15 用户裁定）。 */
+  DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
 }> {
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const user = await loadUserConfig(configFilePath(configHome))
@@ -115,6 +121,7 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_MODEL?: string
     DALUO_LLM_MAX_RETRIES?: string
     DALUO_LLM_FALLBACK_MODELS?: string
+    DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
   } = {}
   const baseUrl = pick('DALUO_LLM_BASE_URL', user.baseUrl)
   const apiKey = pick('DALUO_LLM_API_KEY', user.apiKey)
@@ -122,7 +129,10 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   if (baseUrl) out.DALUO_LLM_BASE_URL = baseUrl
   if (apiKey) out.DALUO_LLM_API_KEY = apiKey
   if (model) out.DALUO_LLM_MODEL = model
-  // 可选旋钮只从 env/.env 取（用户配置不存它们）
+  // 窗口是 provider 属性，**与三键同链**（process.env > 用户配置 > 项目 .env）——它属于「配置提供商」这件事
+  const win = input.processEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS ?? user.contextWindowTokens ?? dotenv.DALUO_LLM_CONTEXT_WINDOW_TOKENS
+  if (win) out.DALUO_LLM_CONTEXT_WINDOW_TOKENS = win
+  // 其余可选旋钮只从 env/.env 取（用户配置不存它们）
   const retries = input.processEnv.DALUO_LLM_MAX_RETRIES ?? dotenv.DALUO_LLM_MAX_RETRIES
   const fallback = input.processEnv.DALUO_LLM_FALLBACK_MODELS ?? dotenv.DALUO_LLM_FALLBACK_MODELS
   if (retries) out.DALUO_LLM_MAX_RETRIES = retries

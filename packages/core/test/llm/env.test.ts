@@ -66,3 +66,19 @@ describe('loadLlmConfig', () => {
     }) // 空白 fallback → 无键
   })
 })
+
+describe('DALUO_LLM_CONTEXT_WINDOW_TOKENS（模型上下文窗口，客户在配置 provider 时声明）', () => {
+  const base = { DALUO_LLM_BASE_URL: 'https://x/v1', DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm' }
+  it('未声明 → 配置里没有该字段（保持 v1 三键契约，不塞默认值）', () => {
+    const c = loadLlmConfig(base)
+    expect('contextWindowTokens' in c).toBe(false)
+  })
+  it('声明 → 解析为 contextWindowTokens（数字）', () => {
+    expect(loadLlmConfig({ ...base, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }).contextWindowTokens).toBe(1_000_000)
+  })
+  it('★ 非法 → fail loud（不静默忽略）', () => {
+    expect(() => loadLlmConfig({ ...base, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '0' })).toThrow()
+    expect(() => loadLlmConfig({ ...base, DALUO_LLM_CONTEXT_WINDOW_TOKENS: 'abc' })).toThrow()
+  })
+})
+

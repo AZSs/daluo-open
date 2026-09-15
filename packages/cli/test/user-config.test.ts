@@ -143,3 +143,22 @@ describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () 
     })
   })
 })
+
+describe('上下文窗口走凭证同链（process.env > 用户配置 > 项目 .env）', () => {
+  it('★ 用户配置里声明的窗口被解析出来；process.env 可覆盖', async () => {
+    const configHome = await tempDir()
+    await saveUserConfig(configFilePath(configHome), {
+      baseUrl: 'https://u/v1', apiKey: 'ku', model: 'mu', contextWindowTokens: '1000000',
+    })
+    const cwd = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_LLM_CONTEXT_WINDOW_TOKENS=32000\n', 'utf8')
+    // 用户配置优先于项目 .env
+    const fromUser = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(fromUser.DALUO_LLM_CONTEXT_WINDOW_TOKENS).toBe('1000000')
+    // process.env 最高优先
+    const fromEnv = await resolveLlmEnv({
+      cwd, configHome, processEnv: { DALUO_LLM_CONTEXT_WINDOW_TOKENS: '2000000' },
+    })
+    expect(fromEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS).toBe('2000000')
+  })
+})
