@@ -205,6 +205,27 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
   - **E2E（mock LLM，真 AgentRunner）**：①敷衍「做完了」被拦 → 显式 `goal update completed` 才放行（4 次 LLM 调用，日志含 1 条纠正）；②始终不表态 → `stopReason='goal-incomplete'` + 回复含「完成未被确认」；③**改完代码不验证被拦 → 跑过 `npx vitest run` 才放行**；④**始终不验证 → `stopReason='verification-missing'` + 如实告知**；⑤**验证失败（非零退出）不算核验**；⑥无目标 → 1 次调用零纠正；⑦纯文档改动 → 2 次调用零提醒；⑧计划模式 → 不触发；⑨/⑩两个开关各自关闭。
   - **变异验证**：①关掉 goal 装配 → ①②转红（2 次调用）；②关掉 verify 装配 → ③④⑤转红，其余仍绿——证明测试锁的是机制而非路径字符串。
 
+#### 测量：同任务书连跑 3 次 —— nag **未复现**（判据全部成立）
+
+每次独立工作区（`/tmp/vrunA1..3`，避免互相覆盖），真 CLI + 真 provider，日志逐份归档到
+`.scratch/daluo-self-review/accept-logs/A-sample{1,2,3}.jsonl`，用**真实闸代码**复核
+（`.scratch/daluo-self-review/accept-logs/analyze-gate.mjs`——它就是为「别再靠读控制台猜」写的）：
+
+| 样本 | 最后一次非文档改动 seq | 最后一次匹配模式表的命令 | verify/verdict | 判据 | 收尾 nag |
+|---|---|---|---|---|---|
+| 1 | 9 | seq 47 `cd … && node check.mjs; echo "exit=$?"` | 28(verified) 31(reused) | 全 false | **无** |
+| 2 | 9 | seq 45 `cd … && echo "=== repeated runs …"`（内部含 check） | 20(verified) 23(reused) | 全 false | **无** |
+| 3 | 13 | seq 15 `node check.mjs; echo "exit=$?"` | 18(verified) 21(reused) | 全 false | **无** |
+
+连同先前那次重跑，**连续 4 次无 nag、判据全部成立**。合计 5 次真跑里只有最初那 1 次 nag，
+而它的日志已被我删掉、无法诊断（两个都说得通的解释：①模型在最后一次验证命令**之后**又改了文件——
+那 nag 是**对的**（改后未重新验证），只是严格；②别的未知原因）。
+
+**结论：不修。** 我把「① 永远无法满足」当成结论报出去是错的，且那条候选修法（②带真实执行时覆盖①）
+是基于这个错前提提的——**没有可复现的缺口就不动判据**（判据松紧是有代价的，不能凭一次无法复现的观察改）。
+候选规则留在上面「撤回」节里备查：**若将来再出现 nag，先归档日志再诊断**，确认是「改动后未重验」这类
+严格性误伤时，再考虑让它覆盖。
+
 ## Out of Scope
 
 - dsh goal 四包 / GoalService / round-driver / CAS / goal/changed 事件（过度）。
@@ -423,21 +444,25 @@ goal/set：active → **blocked**（模型最终置 blocked，且明确写「未
 即：**截断 → 如实降级 → 完成门不放行**，且模型没有硬凑 VERDICT、也没有去改产物刷绿。
 被截断的验证者只烧了 1 轮 / 5.9k prompt（对照 A 的完整验证 11 轮 / 94k）——上限确实按设计兜住了成本。
 
-#### 真跑顺带冒出来的一条**新**观察（不是本次改动引入的，未改）
+#### 一条**撤回**的观察（2026-09-15 同日）
 
-A 跑完了、独立验证也 `verified` 了，但收尾仍打「完成未被确认」：
+样本① 的真跑收尾打了「完成未被确认：改过文件但未检测到成功通过的可执行验证」，我据此在 spec/TODO 里断言
+「这个最小项目里没有 npm test/vitest/tsc 入口、`node check.mjs` 不在 `DEFAULT_VERIFY_PATTERNS` 里
+⇒ ① 永远无法满足」。**这条断言是错的**，用真实代码复核后撤回：
 
 ```
-（本轮结束时完成未被确认：改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build））
+$ node /tmp/diag-gate.mjs .scratch/daluo-self-review/accept-logs/A-dedup.jsonl   # 样本② 的留档日志
+isVerificationCommand("cd /private/tmp/vrun1 && node --version && node check.mjs") = true
+inspectVerification: {mutated:true, blocked:false, verifiedBy:"cd ... && node check.mjs"}
+independentVerificationPassed: true
+conditions: {verificationMissing:false, independentMissing:false, ...}   ← 全部 false，样本② 根本没 nag
 ```
 
-原因：完成契约是**两条独立判据**——①「跑过一条匹配 `DEFAULT_VERIFY_PATTERNS` 的验证命令」（A2b-2）、
-②「有独立验证通过」（A2b-5）。A 的独立验证者**真的跑了** `node ./check.mjs` 并据此判 verified，
-但模型自己跑的命令是 `node check.mjs`，**不在缺省模式表里**；而这个最小工作区里根本不存在
-`npm test` / `vitest` / `tsc` 这类入口 ⇒ ① 永远无法满足 ⇒ 该项目的会话**永远拿不到"确认完成"**。
+`check` **本来就在**模式表第三条（`(build|compile|make|check|verif\w*)`），`node check.mjs` 匹配；
+样本② 同任务书、同代码，收尾**无** nag（已确认完成）。所以：
 
-- 这是 A2b-2 的**启发式**与真实项目的错配，非本次改动引入；`RunInput.verifyPatterns` 已经允许嵌入方补模式，
-  但**产品 CLI 没有把它接到 env**（`daluo run` 只能吃缺省表）。
-- 候选修法（**未拍板**）：① 给 CLI 加 env 旋钮补模式（如 `DALUO_VERIFY_PATTERNS`）；
-  ② 当独立验证 `verified` 且其证据里含**实际命令**时，视为覆盖 ①（验证者本就被告知「自己跑真测试」）。
-  ②更省事但会动 A2b-2 的语义边界，需先想清「验证者没跑任何命令就说 verified」该怎么处理。**先记不动。**
+- **① 并非不可满足**，我原来的机制解释是编的（又一次「从单点观察推出机制并当成结论」）。
+- 样本① 那次 nag 的**真因未知**且**日志已被我删掉**（见下方记账教训）⇒ 无法诊断。
+- 故**不据此改动判据**。已按此待办做了测量（同日，见下）。
+
+## Out of Scope

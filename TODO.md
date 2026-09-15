@@ -73,11 +73,13 @@
     ① 同主张同主体两次 `verify_work` → `subagent/start` 只 1 个、第二条 verdict `reused: true`、主体指纹一致；
     ② `DALUO_VERIFY_MAX_TURNS=1` → verdict `inconclusive` + `stopReason=budget-turns` + 如实写明未跑完 +
     完成门不放行（goal 置 blocked，无「已确认完成」）。顺带标定：一次正常验证 **11 轮 / prompt 94k**（缺省 60 轮有余量）
-- [ ] **待定（真跑冒出来的新观察，非本次改动引入）**：完成契约两条判据中，「匹配 `DEFAULT_VERIFY_PATTERNS` 的验证命令」
-  在**没有测试框架的小项目**里永远无法满足 ⇒ 该会话永远拿不到"确认完成"（实测：独立验证已 `verified`，
-  收尾仍打「完成未被确认」，因为模型跑的是 `node check.mjs`、不在缺省模式表）。
-  候选：① CLI 加 env 补模式（`DALUO_VERIFY_PATTERNS`）② 独立验证 verified 且证据含实际命令时视为覆盖。
-  **未拍板**——②会动 A2b-2 的语义边界
+- [x] **已复核：那条「完成契约在小项目里不可满足」的观察是错的 → 撤诉，未改判据**（2026-09-15）
+  - 用真实闸代码复核留档日志：`check` **本来就在** `DEFAULT_VERIFY_PATTERNS`（第三条），`node check.mjs` 匹配，
+    样本② 判据全 false（根本没 nag）；随后同任务书**连跑 3 次**（独立工作区、日志归档
+    `.scratch/daluo-self-review/accept-logs/A-sample{1,2,3}.jsonl`，复核器 `analyze-gate.mjs`）——**全部无 nag**
+  - 即：5 次真跑只有最初 1 次 nag，且它的日志被我删了、无法诊断；**不基于无法复现的观察改判据**
+  - 我犯的错：从单点观察推出机制（「模式表里没有它」）并当成结论报出——本轮第二次（第一次是 verify_work
+    的「重复验证」）。教训与「先归档再清理」一起记在 spec
 - [x] **`request-step` 不再丢弃「工具调用轮」的 assistant 文本**（2026-09-15，用户裁定「没有需要兼容的才对」）
   —— 那一轮记 `[text（若有）, ...tool-call]`（契约没变，`content` 一直是 `ContentPart[]`）；
   `VERDICT:` 写在那轮现在能被 `verify_work` 看见（原先到不了工具）；「content 非空 + tool_calls」
