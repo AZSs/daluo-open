@@ -130,7 +130,8 @@
     ③体积上限按**字符**（40 万汉字 ≈1.2MB 通过）且超限 `req.destroy()` 掐连接 → 改**按字节** + 真 **413**
   - 变异记录（**本轮 4 条，都是 exit=1**）：Host 校验放行(2 例红)/验签放行(7 例)/适配器重新补 Host(1 例)/体积退回按字符(1 例)
   - 自审**确认成立**的：cookie 不可伪造且会过期（含 `1e999`/`Infinity`/`NaN` 边界）、launch token 不落盘不回显、只绑 loopback、seam 成立
-- [x] **M1-1b SSE 事件流** — `1ee4b60`：`GET /events?session=<file>&since=<seq>` → `text/event-stream`，
+- [x] **M1-1b SSE 事件流** — `1ee4b60`（实现）+ `03d034c`（第五轮自审三缺陷）+ `1a4452c`（响应头 flush 的真因）：
+      `GET /events?session=<file>&since=<seq>` → `text/event-stream`，
       先按 seq **重放**再**跟随追加**（帧 `id: <seq>` / `data: <单行 JSON>`；断线重连带 `Last-Event-ID` 回来续发，不重不漏）。
       **不做 WebSocket**：真相是 JSONL + 纯函数 fold，断线重连 = 重放。`spec/web-transport.md` §5 先行。
   - **四处必须写对的**：①路径门（`session` 是唯一由用户输入决定文件路径的参数）：`basename` + `isWithinDir` +
@@ -149,7 +150,8 @@
     软链 realpath / 读上限 / seam 取消 / **排空不依赖新字节** / **逐块 `toString`** / **接受门每帧都问**。
     （此前三次「变异没生效 → 全绿 → 假记录」是 shell 内联串被吃掉所致；两条教训写在 `spec/web-transport.md` §5 末。）
   - **引入压缩时必须排除 `text/event-stream`**（否则事件流被缓冲住不出）——留给将来的压缩块。
-- [x] **M1-2 workspace 实体（多工作区注册表）** — `d66583f`：`spec/workspace.md` 先行（决策 1–6 + 判据 1–10 + 变异表）
+- [x] **M1-2 workspace 实体（多工作区注册表）** — `d66583f`（实现）+ `fd45d28`（自审 fail 的修复）+ `d27550d`（复验残余）：
+      `spec/workspace.md` 先行（决策 1–6 + 判据 1–10 + 变异表）。**独立自审判决**：fail（范围很窄，10 条判据语义无反例）→ 修复后**复验 pass**
   - 现状（写作时实测）：`workspace` 只是 cwd（`packages/core/src/agent/request-step.ts:104`），无事件与投影
   - 形态：**第三种日志**（`~/.config/daluo/workspaces.jsonl`）——工作区跨项目共享，塞进某个会话日志等于拿一个会话
     当全局状态的宿主（会话没打开就没有列表）；写成 `workspaces.json` 则多一份「可被外部编辑的第二真相」。
@@ -217,6 +219,25 @@
   **现在不能加**——清单仍是 proposed，闸会把待拍板项判红；而本仓规矩是闸必须**能红**（塞违规样本必须变红），
   故只能在它改成 `accepted` 之后开。
 - 三个前提（范围 / 排序 / 权限降档）见 `spec/web-desktop.md` 的「待拍板」节；拍板后该 spec 改 `accepted`，本节顺序随之定稿。
+
+---
+
+## 工程：`npm run check` 提速（2026-09-15，用户指出「check 进度太慢」）
+
+- [x] **先量再改** — `1a4452c`：baseline ≈ 33s（vitest 25.7s / tsc 5s / erasable 0.24s / site 1.3s）。
+      墙钟由**最长文件**决定，两条长尾各独占一个 worker。
+- [x] **真缺陷（产品级）：SSE 响应头没立刻 flush** — 同 commit。Node 默认等第一次 write 才发响应头，
+      而 SSE 在「会话还没有任何事件」时会等到第一帧（最长一个心跳 15s）⇒ 浏览器 `onopen` 白等 15 秒
+      （「订阅一个空会话的页面像卡住了」）。修法 `res.flushHeaders()`；`server.test.ts` 18.6s → 2.7s。
+      **记一笔初判错误**：我先把 15s 归因于 keep-alive 收尾干等，改完发现没变——真因是响应头。
+- [x] **拆巨型测试文件** — `team-service.test.ts` 1879 行 / 164 用例 / 16.1s，文件内只能串行 ⇒ 独占 worker。
+      按用例数分三份（56+52+56，逐字搬运不改断言），fixture 抽 `team-harness.ts`（工厂 + 文件内注册 hook）。各自 ~3s 并行。
+- [x] **同源缺陷：背压等待没挂 abort** — 队列满时只由 `pull()` 唤醒，断连时没人解开 ⇒ 卡住 + 定时器/连接/fiber 泄漏。等待本身挂 abort 监听。
+- [x] **配置** — `tsc --incremental`（热 0.94s vs 冷 5s）+ vitest `maxWorkers: '100%'` + 我不再重复跑全量（钩子本来就跑）。
+- **结果**：33s → **23s**（连跑两次 24.85 / 22.96，全绿 1792 passed）。**到此为止**：剩下的墙钟是
+  「总用例时长 / 核数」（159s/12 ≈ 13s + 收集开销），再砍要动「哪些 E2E 进硬闸」——那是判据问题，不是提速问题。
+- [ ] **未做（留给以后，需要判据讨论）**：把「必须每次提交跑的」与「可并行/可夜间跑的」E2E 分开。
+      目前所有 E2E（含真 spawn 进程/LSP/多代理）都在硬闸里，这是 159s 的大头。
 
 ---
 
