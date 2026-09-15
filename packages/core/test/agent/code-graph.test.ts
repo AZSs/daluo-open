@@ -1,0 +1,139 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import {
+  buildCodeGraph,
+  fileHash,
+  queryFlow,
+  queryModule,
+  queryStats,
+  queryWhoImports,
+  type CodeGraphIndex,
+  type ParsedFile,
+} from '../../src/agent/code-graph.ts'
+
+/**
+ * 代码结构图（spec/code-graph.md）：**派生索引**（可丢弃、不当真相）+ 四个只读查询。
+ * 本文件只测**纯逻辑**（哈希 / 增量合并 / 四查询 / 自洽性）——TS 编译器抽取在 scripts 侧，另测。
+ */
+
+const fakeParse = (path: string): ParsedFile => ({
+  symbols: [{ name: path.split('/').pop()!.replace('.ts', ''), kind: 'function', line: 3 }],
+  imports: [],
+})
+
+describe('fileHash：内容指纹（增量失效的依据）', () => {
+  it('确定性 + 16 位十六进制 + 内容变则变', () => {
+    const a = fileHash('export const x = 1\n')
+    expect(a).toMatch(/^[0-9a-f]{16}$/)
+    expect(fileHash('export const x = 1\n')).toBe(a) // 同内容同指纹
+    expect(fileHash('export const x = 2\n')).not.toBe(a) // 变一位即不同
+  })
+})
+
+describe('buildCodeGraph：确定性 + content-hash 增量', () => {
+  const files = [
+    { path: 'src/a.ts', content: 'export function a() {}\n' },
+    { path: 'src/b.ts', content: 'export function b() {}\n' },
+  ]
+
+  it('★ 确定性：同输入两次构建，除 generatedAt 外深比较相等', () => {
+    const parse = vi.fn(fakeParse)
+    const i1 = buildCodeGraph({ root: '/r', files, parse, now: 'T1' }).index
+    const i2 = buildCodeGraph({ root: '/r', files, parse, now: 'T2' }).index
+    expect(i2).toEqual({ ...i1, generatedAt: 'T2' })
+  })
+
+  it('★ 增量：prev 里 hash 未变的文件**不重新解析**（假 parser 调用次数可判定）', () => {
+    const parse1 = vi.fn(fakeParse)
+    const first = buildCodeGraph({ root: '/r', files, parse: parse1, now: 'T1' })
+    expect(parse1).toHaveBeenCalledTimes(2)
+
+    // 只改 b.ts：应只解析 1 次（a.ts 复用）
+    const parse2 = vi.fn(fakeParse)
+    const second = buildCodeGraph({
+      root: '/r',
+      prev: first.index,
+      files: [{ path: 'src/a.ts', content: 'export function a() {}\n' }, { path: 'src/b.ts', content: 'export function b2() {}\n' }],
+      parse: parse2,
+      now: 'T2',
+    })
+    expect(parse2).toHaveBeenCalledTimes(1)
+    expect(parse2.mock.calls[0]?.[0]).toBe('src/b.ts')
+    expect(second.stats).toEqual({ total: 2, parsed: 1, reused: 1 })
+  })
+
+  it('★ 增删文件：新增被解析、移除的从索引消失（索引是快照，不是累积）', () => {
+    const first = buildCodeGraph({ root: '/r', files, parse: fakeParse, now: 'T1' })
+    const parse2 = vi.fn(fakeParse)
+    const second = buildCodeGraph({
+      root: '/r', prev: first.index, now: 'T2', parse: parse2,
+      files: [{ path: 'src/b.ts', content: 'export function b() {}\n' }, { path: 'src/c.ts', content: 'export function c() {}\n' }],
+    })
+    expect(Object.keys(second.index.files).sort()).toEqual(['src/b.ts', 'src/c.ts'])
+    expect(second.stats).toEqual({ total: 2, parsed: 1, reused: 1 }) // a 移除、c 新增、b 复用
+  })
+
+  it('★ 自洽性：import.resolved 指向不存在的文件 → 清掉并降为 ambiguous（不假装解析成功）', () => {
+    const parse = (path: string): ParsedFile => ({
+      symbols: [],
+      imports: path === 'src/a.ts'
+        ? [{ spec: './b', resolved: 'src/b.ts', kind: 'static', confidence: 'resolved' as const },
+           { spec: './ghost', resolved: 'src/ghost.ts', kind: 'static', confidence: 'resolved' as const }]
+        : [],
+    })
+    const { index } = buildCodeGraph({ root: '/r', files, parse, now: 'T1' })
+    const imports = index.files['src/a.ts']!.imports
+    expect(imports[0]).toMatchObject({ resolved: 'src/b.ts', confidence: 'resolved' })
+    expect(imports[1]!.resolved).toBeUndefined()
+    expect(imports[1]!.confidence).toBe('ambiguous')
+  })
+})
+
+describe('四查询（只读）', () => {
+  const index: CodeGraphIndex = {
+    version: 1, root: '/r', parser: 'tsc', generatedAt: 'T',
+    files: {
+      'packages/core/src/session/fold.ts': { hash: 'h1', lines: 300, symbols: [{ name: 'foldSession', kind: 'function', line: 42 }], imports: [{ spec: './event/schema.ts', resolved: 'packages/core/src/session/event/schema.ts', kind: 'static', confidence: 'resolved' }] },
+      'packages/core/src/session/event-log.ts': { hash: 'h2', lines: 120, symbols: [{ name: 'EventLog', kind: 'class', line: 20 }], imports: [{ spec: './fold.ts', resolved: 'packages/core/src/session/fold.ts', kind: 'static', confidence: 'resolved' }] },
+      'packages/core/src/agent/runner.ts': { hash: 'h3', lines: 800, symbols: [{ name: 'AgentRunner', kind: 'class', line: 301 }], imports: [{ spec: '../session/event-log.ts', resolved: 'packages/core/src/session/event-log.ts', kind: 'static', confidence: 'resolved' }] },
+    },
+  }
+
+  it('stats：文件/符号/边 + 按包分布（供「按模块分片」规划）', () => {
+    expect(queryStats(index)).toEqual({
+      files: 3, symbols: 3, edges: 3,
+      byPackage: { 'packages/core': 3 },
+    })
+  })
+
+  it('module：导出符号（文件:行）+ 内部依赖 + 行数', () => {
+    const m = queryModule(index, 'packages/core/src/session/fold.ts')
+    expect(m?.lines).toBe(300)
+    expect(m?.symbols).toEqual([{ name: 'foldSession', kind: 'function', line: 42 }])
+    expect(m?.deps).toEqual(['packages/core/src/session/event/schema.ts'])
+    expect(queryModule(index, 'nope.ts')).toBeUndefined()
+  })
+
+  it('who-imports：直接依赖它的仓内文件（影响面）', () => {
+    const users = queryWhoImports(index, 'packages/core/src/session/fold.ts')
+    expect(users.map((u) => u.path)).toEqual(['packages/core/src/session/event-log.ts'])
+    expect(users[0]!.spec).toBe('./fold.ts')
+  })
+
+  it('★ flow：从符号出发沿 import 边双向追踪，且有界（不因环而失控）', () => {
+    // fold.ts ↔ event-log.ts 互为 import（成环）——必须靠 maxNodes 兜住
+    const down = queryFlow(index, 'foldSession', { maxNodes: 10 })
+    expect(down.nodes[0]).toMatchObject({ path: 'packages/core/src/session/fold.ts', line: 42 })
+    expect(down.nodes.some((n) => n.path === 'packages/core/src/session/event-log.ts')).toBe(true)
+    expect(down.nodes.length).toBeLessThanOrEqual(10)
+    expect(down.truncated).toBe(false)
+
+    const tiny = queryFlow(index, 'foldSession', { maxNodes: 1 })
+    expect(tiny.nodes.length).toBe(1)
+    expect(tiny.truncated).toBe(true)
+  })
+
+  it('flow：符号不存在 → 空结果（不是抛错）', () => {
+    expect(queryFlow(index, 'noSuchSymbol').nodes).toEqual([])
+  })
+})

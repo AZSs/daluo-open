@@ -1,0 +1,115 @@
+# 代码结构图 CodeGraph — 派生索引 + `repo_graph` 查询工具
+
+> 状态：**accepted（契约先行；实现按本文件落地）**。本文件是「代码结构图」的**唯一裁定处**：
+> 索引 schema、失效口径、工具面、以及与「按模块产出」的接法，其他 spec/TODO 引用此处，不各自表述。
+> 边界遵循 `spec/derived-index.md`：**允许派生索引，但不得成为真相**。
+
+## Problem Statement
+
+**实测缺口（2026-09-15，本站自审跑两次真跑）**：
+
+1. **故障那次**（旧压缩预算）：`read_file` **158 次只涉 15 个文件（91% 重复读）**，200 轮跑满预算而**写文件 0 次**。
+2. **修好那次**：压缩 0 次、能写完，但 **169 轮里大头仍是 `grep/sed` 一条条拼 `file:line`**——
+   因为「读整个仓库 → 写一篇长文档」这条路只能靠**逐文件读 + 文本搜**重建结构关系。
+
+两件事都指向同一个缺失：**没有「模块 → 导出符号 → 依赖谁」这种可查的结构**。于是 agent 只能用文搜罗结构，
+代价同时体现在 token（工作集爆炸）与正确性（引用靠拼、易错——而闸验的正是引用真实性）。
+
+站点章节页**本来就按模块分**（`docs/chapters/01-event-log-fold` … `05-collaboration-ext`），
+所以「按模块产出」只差一件东西：**把模块边界与符号位置变成查表**。
+
+## 上游实证（六家实读，逐条给出处；拿来主义但先验证）
+
+| 项目 | 有代码图工具？ | 形态与关键出处（逐字引文另见下） |
+|---|---|---|
+| **Tianshu-harness** | **有——唯一仓内自研且完整** | `repo_graph` 三模式 `graph/impact/flow`（`src/tools/repo-graph.ts:14-42`）；web-tree-sitter → SQLite `.rivet/meridian.db`（`src/repo/meridian-db.ts:189`）；**按 content hash 增量失效**（`src/repo/meridian-parser.ts:84`、`src/repo/meridian-indexer.ts:180-185`）；配套 `repo_map`（纯目录树；`src/tools/repo-map.ts:144` 自述「看文件树用 repo_map；看结构关系（imports/calls、爆炸半径）用 repo_graph」） |
+| sirius | 仓内**无**，靠仓外 Codemap MCP | `AGENTS.md:186-202` 工具面 `find_symbol/get_symbol_detail/get_call_chain/get_dependencies/get_type_hierarchy/get_graph_stats/query_cypher`；配置 `.codemaker/mcps.json:3-8`（**被 gitignore**，二进制在仓外）；`.codemaker/codemap/meta.json:12` 有 `merkle_root`（增量）。`AGENTS.md:188` 甚至强制「always use codemap … instead of Grep/Read」 |
+| claudecode | 仅 `LSPTool` | `src/tools/LSPTool/LSPTool.ts:127`（9 操作，含 `incomingCalls/outgoingCalls`）；**位置驱动**——`workspaceSymbol` 的 query 写死空串（同文件 `:475`）；索引全委托插件提供的 LSP server（`src/services/lsp/config.ts:11`）；默认关（`src/tools.ts:224`）+ `shouldDefer` |
+| opencode | 仅 `LspTool` | `packages/opencode/src/tool/lsp.ts:11-37`（9 操作，`workspaceSymbol` **有** query 参数）；无自建索引（`src/lsp/lsp.ts` 只有进程池） |
+| sirius-base | 仅 4 操作 LSP + 文件级 embedding 检索 | `packages/sdk/src/lsp/tool.ts:35`（4 操作）；`src/tool/codesearch.ts:19`「embedding + cosine」、chunk = 整文件截断 2000 字符、无落盘无增量 |
+| **codex / dsh** | **完全没有** | codex 全仓 0 命中（只有 shell 跑 rg + 路径模糊搜索）；dsh 只有按光标位置的 `lsp`（`packages/lsp/tool-lsp/src/index.ts:110-118`）+ **会话** FTS5 索引（`packages/session-query/session-query-sqlite/src/schema.ts:1`）——索的不是代码 |
+
+**两个「像功能但不是」的陷阱（记档，防误判）**：claudecode 与 opencode 工作区里都有 `.codegraph/codegraph.db`
+（opencode 那个 160MB），但**源码零处引用** ⇒ 是外部 CodeGraph 工具落的数据，不是这两家的能力
+（真正的实现在仓外：`~/.local/codemap/codemap`、`~/.codemaker/pi-agent/extensions/codemap-mcp.ts`）。
+
+**拿来 / 不拿**：
+- **拿**：三模式语义（`graph`/`impact`/`flow`）；确定性 + **可丢弃** + **content-hash 增量**（与 `spec/derived-index.md` 完全一致）；
+  `repo_map`（目录树）与结构图**分工**；**置信度诚实标注**（Tianshu 给 calls 边标 `inferred`/`ambiguous`——它无类型解析，只能同名匹配）。
+- **不拿**：① tree-sitter/wasm——本仓是**单语言 TS**，且**仓里已在用真编译器 API**（`scripts/api-surface.ts:24,46,61,68`
+  `ts.createProgram` + `checker.getExportsOfModule`），比 tree-sitter 准（跟 tsconfig paths/跨包别名）且**不引新依赖**；
+  ② LSP 路线——位置驱动、要配 server，而我们要「按模块/符号直接取」。
+
+## 决策
+
+### 1. 分层：**索引器（dev/可选）与查询工具（core）分离**（对齐 Tianshu 的 indexer/tool 分层）
+
+**为什么必须分离**：抽符号要 `typescript`，而它在根 `package.json` 里是 **devDependency**
+（`dependencies` 为**空**——本仓刻意零运行时依赖）；若把索引器塞进 `packages/core`，等于给发布物加几十 MB 依赖。
+
+- **索引器**：`scripts/code-graph.ts`（CLI：`node scripts/code-graph.ts [--root=.] [--out=<路径>]`），
+  用 `typescript` 编译器 API 抽「导出符号 + import 边」，写 `.daluo/index/code-graph.json`。
+  在 `typescript` 不可用时**明确报错**（不静默降级，不做「正则假装 AST」）。
+- **查询工具**：`repo_graph`（`packages/core/src/agent/tools/repo-graph.ts`，运行时**零新依赖**）——
+  只读索引。索引缺失/陈旧 → 返回**可行动的错误**（含重建命令），而不是空结果。
+- **陈旧判定**：索引里记每个文件的 `hash`（内容 sha256 前 16 位）与 `lines`；工具只做**记录比对**，不做解析。
+
+### 2. 索引 schema（JSON，**可丢弃**）
+
+```
+{ version: 1, root: <绝对路径>, parser: 'tsc', generatedAt: <ISO>,
+  files: { "<repo 相对路径>": { hash, lines,
+    symbols: [{ name, kind, line }],            // kind: function|class|interface|type|const|enum|other
+    imports: [{ spec, resolved?, kind, confidence }]  // kind: static|dynamic|require; confidence: resolved|ambiguous
+  } } }
+```
+
+- 只收**导出**符号（agent 要「模块对外是什么」）；内部符号不进索引（体积与噪声）。
+- `resolved` 仅当能解析到仓内文件；外部包/无法解析 ⇒ 无 `resolved` 且 `confidence:'ambiguous'`。
+- **增量**：`hash` 未变的文件**直接复用**上一版条目（不重新解析）；整索引可删可重建，重建结果**逐字节等价**（除 `generatedAt`）。
+
+### 3. 工具面：`repo_graph`（四查询，按真用点取，不做全集）
+
+| query | 入参 | 出参 | 用点 |
+|---|---|---|---|
+| `stats` | — | 文件数 / 符号数 / 边数 / 按包分布 | 规划「按模块分片」 |
+| `module` | `path` | 该模块的导出符号（`file:line`）+ 内部依赖 + 行数 | 写章节页时取「这模块对外是什么」 |
+| `who-imports` | `path` | 直接依赖它的仓内文件（影响面） | 评估改动影响 / 引「谁在用它」 |
+| `flow` | `symbol` | 从符号出发沿 import 边可达的模块与符号（双向、有界） | 追一条链路（如 `foldSession → ?`） |
+
+- **只读工具**（`readOnly: true`，无 `pathScoped`/`fileAccess`）——它不碰文件系统以外的东西，也不改索引。
+- 输出**紧凑文本**（喂 LLM 用），每条引用都给 `文件:行号`，**闸可验**。
+
+### 4. 与「按模块产出」的接法（站点场景）
+
+章节页已按模块分好 ⇒ **每章 = 该模块的 `repo_graph { module }` 切片 + 只读该模块源码**：
+工作集小、可并行（`workflow` 是 DAG、`subagent` 已有）、**引用从「grep 拼」变成「查表」**。
+总览页退化为**地图**（用 `stats` + 各模块一行），不再需要读全仓。
+
+### 5. 红线合规
+
+派生索引**不当真相**、**不进事件日志**、**不进常驻上下文**（按需查询）——三处对齐 `spec/derived-index.md`
+与 CLAUDE.md 三原则①。索引文件落在 `.daluo/index/`（与派生索引既有落点一致）。
+
+## Testing 判据
+
+1. **确定性**：同一输入（同 root/同文件内容）→ 索引除 `generatedAt` 外**深比较相等**。
+2. **增量**：`prev` 中 `hash` 未变的文件**不被重新解析**（注入假 parser 计数即可判定）；变了的才解析。
+3. **四查询**：`stats`/`module`/`who-imports`/`flow` 各有用例；`flow` 有界（防环）。
+4. **诚实标注**：无法解析的 import ⇒ `confidence:'ambiguous'`，不许假装 resolved。
+5. **工具契约**：`readOnly: true`；索引缺失/陈旧 → `kind:'error'` 且文案含重建命令（不是空结果）。
+6. **真跑验收**：在**本仓自身**上建索引 → `repo_graph { module: 'packages/core/src/session/fold.ts' }`
+   给出的导出符号与 `file:line` **逐条回源码核对为真**；并用它产出一章（对照：此前靠 grep 拼）。
+
+## Out of Scope
+
+- **调用图精确解析**（需要类型推断/跨文件语义分析）：v1 只做 **import 边**；同文件内的符号引用可选记，跨文件调用标 `ambiguous`。
+- **多语言**：只做 TS（本仓单语言）；tree-sitter 方案明确不引（见「不拿」）。
+- **常驻注入上下文**（Tianshu 的 `codebase-index` 那种）：本仓已有动态 context 块机制，是否要注入留作独立决策。
+- **产品 CLI `daluo index`（把索引器随发布物交付）**：v1 索引器在仓内 `scripts/`（需根 `typescript` devDep）——
+  发布物形态另议（要么让 `typescript` 成为可选 peer，要么随包分发预建索引）。**这是缺口，不是遗漏**（记档）。
+- **符号级语义检索/embedding**（sirius `codesearch` / Tianshu `semantic_search`）：与结构图正交，另议。
+
+## 演进
+
+- 2026-09-15：本文件建立（六家调研 + 站内两次真跑的缺口证据 + 分层与 schema 决策）。
