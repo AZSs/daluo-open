@@ -173,3 +173,25 @@ export class LlmClient {
   **OpenAI 官方端点在流式下需要 `stream_options.include_usage` 才会回 usage**：若将来换 provider 后
   发现流式没账，读侧 `daluo usage` 会显示「N 轮无 usage 记录」（`requests` 与 `withUsage` 分开报正是为此），
   届时按现场证据再加——不提前猜。
+
+## 演进3：思考模式的 `reasoning_content` 未回传 → 上游 400（2026-09-15 真跑实测，**未修**）
+
+站点编排那次真跑里，第二次 `verify_work` 调用**启动即失败**，回包是 hub 的上游错误（原文）：
+
+```
+HTTP 400 {"error":{"type":"upstream_error","code":"upstream_error",
+ "message":"The `reasoning_content` in the thinking mode must be passed back to the API.",
+ "request_id":"req_8536a098e5425da2", ...}}
+```
+
+- **事实**：该 provider 在**思考模式**下要求把助手轮的 `reasoning_content` 回传到后续请求；
+  我们目前不回传（`to-llm.ts` 只映射 `role` / `content` / `tool_calls`）。
+- **未核实**：为什么**同一 run 里另外两次同路径调用是成功的**，只有这一次 400——
+  可能是「该轮 assistant 消息的 reasoning 非空」「provider 对多轮工具回环的分轮校验」或 hub 侧差异。
+  要定位必须先取到**失败请求体 vs 成功请求体**的对照；**在拿到对照之前不改契约**（见 `CLAUDE.md` 红线：
+  SessionEvent 契约是基座第一块石头，加字段要先改 spec + 测试）。
+- **方向（未拍板）**：① 助手轮保留并回传 `reasoning_content`（需在 `message/assistant` 上加**可选**字段）；
+  ② 对该 provider 关闭思考模式；③ 把「需回传 reasoning」做成 provider 配置项。
+- **顺带更正一处误记**：这次失败落进 `tool/result` 时 `output` 是**对象** `{error: "…"}`，我一开始当
+  「形态不一致」记下——查过是**既有设计**：`tool-dispatch.ts:254` 把非成功结果统一写成 `{error: message}`，
+  而 schema 里 `tool/result.output` 就是 `z.unknown()`（`session/event/schema.ts:85`）。不是异常，撤回该疑问。
