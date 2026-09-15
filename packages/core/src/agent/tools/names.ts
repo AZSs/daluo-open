@@ -30,6 +30,8 @@ export const WORKFLOW = 'workflow'
 export const SUBAGENT_STOP = 'subagent_stop'
 export const SUBAGENT_SEND = 'subagent_send'
 export const ESCALATE = 'escalate'
+/** 代码结构图查询（spec/code-graph.md）：派生索引的只读查询面。 */
+export const REPO_GRAPH = 'repo_graph'
 export const SKILL = 'skill'
 /** Agent Teams（spec/agent-team.md）：对等协作工具面（team/names.ts 就近定义，此处转出防散落）。 */
 export {
