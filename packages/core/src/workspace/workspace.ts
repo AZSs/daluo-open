@@ -8,8 +8,10 @@
  *
  * 契约独立于 SessionEvent 与 MemoryEvent（工作区语义与它们分离，两条契约防线不动）。
  *
- * **并发边界（如实说明）**：同进程内 append 串行化（promise chain）；**跨进程并发写同一注册表不做保证**
- * （两个进程各自算 seq 会撞号）——与会话日志今天同一边界（同一 logFile 由同一进程写）。
+ * **并发边界（如实说明，自审修正措辞）**：串行化是**按实例**的——同一 `file` 必须共享**同一个** `WorkspaceLog`
+ * 实例（`MemoryLog` 同款约定，见 `../memory/memory.ts` 的类注释）。两个实例各持一份 events 数组时，
+ * 各自算 seq 会撞号（自审实测：两实例各 append 一次，磁盘上两条都是 `seq:1`）。
+ * **跨进程**并发写同一注册表同样不做保证——与会话日志今天同一边界（同一 logFile 由同一进程写）。
  */
 import { randomBytes } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
@@ -18,6 +20,15 @@ import { basename } from 'node:path'
 import { z } from 'zod'
 import { appendEventLine, loadEventLines } from '../session/storage/log-io.ts'
 
+/**
+ * 公共骨架。
+ *
+ * **契约边界（自审发现后写死）**：schema 只管**结构**——这一行能不能解析成一个已知的工作区事件；
+ * **值合不合法（空 id / 空 root / 空 title / 空锚点）一律交给 fold 判**，因为 fold 的违规是
+ * 「拒应用 + 记 failures」而不是抛错。若把这些检查写在 schema 里，一条手写的 `title: ""` 会让
+ * `restore` 直接抛 `corrupt workspace log`——**整个注册表不可读**（磁盘有、内存没有），
+ * 正是决策 4 要避免的那个更严重的失败。
+ */
 const BaseSchema = {
   seq: z.number().int().positive(),
   ts: z.string(),
@@ -27,17 +38,17 @@ const BaseSchema = {
 const CreatedSchema = z.object({
   ...BaseSchema,
   type: z.literal('workspace/created'),
-  workspaceId: z.string().min(1),
-  root: z.string().min(1),
-  title: z.string().min(1),
+  workspaceId: z.string(),
+  root: z.string(),
+  title: z.string(),
 })
 
 /** 改名（title 非空且全局唯一——对齐 dsh "unique non-blank title"）。 */
 const RenamedSchema = z.object({
   ...BaseSchema,
   type: z.literal('workspace/renamed'),
-  workspaceId: z.string().min(1),
-  title: z.string().min(1),
+  workspaceId: z.string(),
+  title: z.string(),
 })
 
 /** 取消登记。**名字刻意不是 delete**：语义只是摘掉登记项，磁盘文件与会话一律不动（对齐 dsh 原文
@@ -45,15 +56,15 @@ const RenamedSchema = z.object({
 const UnregisteredSchema = z.object({
   ...BaseSchema,
   type: z.literal('workspace/unregistered'),
-  workspaceId: z.string().min(1),
+  workspaceId: z.string(),
 })
 
 /** 在显示顺序里移动（锚点语义，对齐 dsh insertBefore）：`before` 省略 = 移到末尾。 */
 const ReorderedSchema = z.object({
   ...BaseSchema,
   type: z.literal('workspace/reordered'),
-  workspaceId: z.string().min(1),
-  before: z.string().min(1).optional(),
+  workspaceId: z.string(),
+  before: z.string().optional(),
 })
 
 export const WorkspaceEvent = z.discriminatedUnion('type', [
@@ -108,6 +119,8 @@ function reject(state: WorkspaceRegistry, reason: string): WorkspaceRegistry {
 export function foldWorkspaceEvent(state: WorkspaceRegistry, event: WorkspaceEventType): WorkspaceRegistry {
   switch (event.type) {
     case 'workspace/created': {
+      if (event.workspaceId.trim() === '') return reject(state, 'workspace/created 的 workspaceId 为空')
+      if (event.root.trim() === '') return reject(state, 'workspace/created 的 root 为空')
       if (findWorkspaceById(state, event.workspaceId) !== undefined) {
         return reject(state, `workspace/created 的 workspaceId 已存在：${event.workspaceId}`)
       }
@@ -153,6 +166,7 @@ export function foldWorkspaceEvent(state: WorkspaceRegistry, event: WorkspaceEve
         state.workspaces = [...rest, entry] // 省略锚点 = 移到末尾
         return state
       }
+      if (event.before.trim() === '') return reject(state, 'workspace/reordered 的 before 为空')
       if (event.before === event.workspaceId) return reject(state, 'workspace/reordered 的 before 指向自己')
       const idx = rest.findIndex((w) => w.workspaceId === event.before)
       if (idx < 0) return reject(state, `workspace/reordered 的 before 锚点不存在或已注销：${event.before}`)
@@ -265,9 +279,8 @@ export class WorkspaceLog {
 
   rename(workspaceId: string, title: string): Promise<void> {
     const run = this.chain.then(async () => {
-      const trimmed = title.trim()
-      if (trimmed === '') throw new Error('WorkspaceLog: title 不能为空')
-      await this.append(this.nextEvent({ type: 'workspace/renamed', workspaceId, title: trimmed }))
+      // 不在这里判空：空 title 由 fold 拒（append 的试折叠会抛）——校验只有一份实现（自审指出过三处漂移）
+      await this.append(this.nextEvent({ type: 'workspace/renamed', workspaceId, title: title.trim() }))
     })
     this.chain = run.then(() => undefined, () => undefined)
     return run
@@ -293,9 +306,14 @@ export class WorkspaceLog {
     return run
   }
 
-  /** 补 seq/ts——`seq` 在 chain 内取，保证与落盘顺序一致且单调。 */
+  /**
+   * 补 seq/ts——`seq` 在 chain 内取，保证与落盘顺序一致且单调。
+   * 用**末条 seq + 1** 而不是 `events.length + 1`：日志若被外部写坏留了跳号（1,2,4），
+   * 后者会造出重复的 seq（自审实测：新事件 seq=4 与既有 4 撞号）。
+   */
   private nextEvent(body: DistributiveOmit<WorkspaceEventType, 'seq' | 'ts'>): WorkspaceEventType {
-    return { seq: this.events.length + 1, ts: new Date().toISOString(), ...body } as WorkspaceEventType
+    const last = this.events[this.events.length - 1]
+    return { seq: (last?.seq ?? 0) + 1, ts: new Date().toISOString(), ...body } as WorkspaceEventType
   }
 
   private async append(event: WorkspaceEventType): Promise<void> {

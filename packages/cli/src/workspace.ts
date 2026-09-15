@@ -132,9 +132,14 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
           io.err(`daluo workspace move: 找不到目标 ${ref}`)
           return 2
         }
+        if (options.get('before') === '') {
+          // `--before` 后面没跟值：**不能**静默当成「移到末尾」（spec：「锚点为空则拒」）
+          io.err('daluo workspace move: `--before` 缺值（要移到末尾就整个省略 --before）')
+          return 2
+        }
         const beforeRef = options.get('before')
         let before: string | undefined
-        if (beforeRef !== undefined && beforeRef !== '') {
+        if (beforeRef !== undefined) {
           const anchor = await resolveWorkspaceTarget(log, beforeRef)
           if (anchor === undefined) {
             io.err(`daluo workspace move: 找不到锚点 ${beforeRef}`)

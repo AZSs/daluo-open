@@ -159,7 +159,8 @@ export class MemoryLog {
       if (scrubbed === null) {
         throw new Error('MemoryLog: 内容几乎全是敏感信息（API key/密码/私钥），拒绝写入')
       }
-      const seq = this.events.length + 1
+      // 取**末条 seq + 1**而不是 length + 1：日志若被外部写坏留了跳号（1,2,4），后者会造出重复 seq
+      const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
       const ts = new Date().toISOString()
       const event = {
         seq,

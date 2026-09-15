@@ -90,6 +90,48 @@ describe('fold：投影与违规拒应用', () => {
   })
 })
 
+describe('自审发现的反例（回归样本，逐条固化）', () => {
+  it('★ 手写的空 title **不能**让整表不可读：restore 成功 + 记 failures（初版会抛 corrupt）', async () => {
+    const dir = await tempDir()
+    const file = logFileOf(dir)
+    await writeFile(file, JSON.stringify({ $daluoFormat: 1 }) + '\n' +
+      JSON.stringify({ seq: 1, ts: 't', type: 'workspace/created', workspaceId: 'w1', root: '/a', title: '' }) + '\n' +
+      JSON.stringify({ seq: 2, ts: 't', type: 'workspace/created', workspaceId: 'w2', root: '/b', title: '乙' }) + '\n')
+    const log = await WorkspaceLog.restore(file) // ← 初版在这里抛 corrupt workspace log（整表不可读）
+    expect(log.list().map((w) => w.workspaceId)).toEqual(['w2']) // 坏的被拒、好的照旧可用
+    expect(log.state.failures.join('\n')).toContain('title 为空')
+  })
+
+  it('★ 手写的空 workspaceId / 空 root / 空 before → 拒应用 + 记 failures', () => {
+    const ts = 't'
+    const state = foldWorkspaceRegistry([
+      { seq: 1, ts, type: 'workspace/created', workspaceId: '', root: '/a', title: '甲' },
+      { seq: 2, ts, type: 'workspace/created', workspaceId: 'w1', root: '', title: '乙' },
+      { seq: 3, ts, type: 'workspace/created', workspaceId: 'w2', root: '/b', title: '丙' },
+      { seq: 4, ts, type: 'workspace/reordered', workspaceId: 'w2', before: '' },
+    ])
+    expect(state.workspaces.map((w) => w.workspaceId)).toEqual(['w2'])
+    expect(state.failures.join('\n')).toContain('workspaceId 为空')
+    expect(state.failures.join('\n')).toContain('root 为空')
+    expect(state.failures.join('\n')).toContain('before 为空')
+  })
+
+  it('★ 日志被外部写坏留了 seq 跳号（1,2,4）→ 新事件取**末条 +1**，不撞号', async () => {
+    const dir = await tempDir()
+    const file = logFileOf(dir)
+    const ts = 't'
+    await writeFile(file, JSON.stringify({ $daluoFormat: 1 }) + '\n' +
+      JSON.stringify({ seq: 1, ts, type: 'workspace/created', workspaceId: 'w1', root: '/a', title: '甲' }) + '\n' +
+      JSON.stringify({ seq: 2, ts, type: 'workspace/created', workspaceId: 'w2', root: '/b', title: '乙' }) + '\n' +
+      JSON.stringify({ seq: 4, ts, type: 'workspace/created', workspaceId: 'w3', root: '/c', title: '丙' }) + '\n')
+    const log = await WorkspaceLog.restore(file)
+    await log.create({ root: await projectDir('d') })
+    const seqs = log.snapshot().map((e) => e.seq)
+    expect(seqs).toEqual([1, 2, 4, 5]) // 初版会给出 [1,2,4,4]（撞号）
+    expect(new Set(seqs).size).toBe(seqs.length)
+  })
+})
+
 describe('create：幂等 / realpath 判重 / 目录必须存在', () => {
   it('★ 幂等：同 root 第二次不写事件、id 相同、created=false', async () => {
     const dir = await tempDir()
