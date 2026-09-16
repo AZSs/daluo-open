@@ -822,7 +822,8 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
     `danger-full` → 抓到 example.com 真实内容。
   - **行为收紧（显式点出）**：`web_fetch` 在 read-only / workspace 档从 allow 变 ask；**缺省 danger-full 不受影响**。
 
-**页面侧那笔 = `3967763`**；**插件工具那笔 = `55a227d`**（均 spec 与实现同 commit）。
+**页面侧那笔 = `3967763`**；**插件工具那笔 = `55a227d`**；**profile 缺口那笔 = `da841ce`**
+（均 spec 与实现同 commit）。
 
 ## 已完成（commit 索引）
 
