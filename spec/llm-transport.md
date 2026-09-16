@@ -34,8 +34,14 @@
 **transport**：LLM 的网络通道，纯收发不落状态。
 _Avoid_: 把 sessionId/seq 知识塞进 transport（那是 EventLog/调度层的事）。
 
-**reasoning**：模型的思维链（deepseek 系返回 `reasoning_content`）。transport 返回它，但**不进事件日志**（非会话真相，仅显示/诊断用）。
-_Avoid_: 为 reasoning 改 SessionEvent 契约。
+**reasoning**：模型的思维链（deepseek 系返回 `reasoning_content`）。transport 返回它，**它本身不碰事件日志**
+（transport 只收发；落不落日志是上层的事）。
+
+> **决策 Q1 于 2026-09-16 改判**：原话是「不进事件日志，_Avoid_: 为 reasoning 改 SessionEvent 契约」。
+> 改判的唯一理由见本文件「演进3」：**provider 在思考模式下要求把 `reasoning_content` 回传**，而跨进程续跑
+> （`--resume`/重启后继续）时，日志是唯一能把它带回来的地方——纯内存方案在续跑那条路上必然失效。
+> 代价如实记：日志变大（一次推理几百到几千字符）；补偿是它**不混进模型正文**（`to-llm` 只把它映射成
+> **带工具调用的助手轮**的 `reasoning_content`）、**不参与检索**（`search` 只认 text 块）、**不占轨迹格**。
 
 ## Implementation Decisions
 
@@ -208,13 +214,13 @@ HTTP 400 {"error":{"type":"upstream_error","code":"upstream_error",
 带 `tool_calls` 的 assistant 消息（`to-llm.ts` 的纯函数 `attachReasoningToLastToolTurn`，在决策点之后挂——
 plugin 可能整段重写消息）。三条边界写清楚：
 
-- **不进日志**：决策 Q1 不变（reasoning 不是会话真相），所以它**只活在单次 run 的内存里**
-  （`createRequestStep` 每次 run 建一份）。`ChatMessage` 上的 `reasoning_content` 是**线协议字段**，
-  与会话事件契约无关。
-- **跨进程续跑拿不回来**（`--resume`/重启后继续那条路）：那种情况下这一层保护不在。要让续跑也安全，
-  得把 reasoning 落进日志（契约演进 + 日志体积）——**未拍板，别顺手做**。
-- **只在工具轮保留**：文本轮之后不会再发「带工具调用的助手轮」，留着只会在下一轮把它挂到更早的消息上
-  （provider 认的是它刚产出的那一轮）。
+- **落日志**（同日二次修订）：思维链作为 `message/assistant.content` 里的一个**新分片** `{type:'reasoning', text}`
+  （联合类型**扩大而非破坏**）——Q1 因此改判，理由与代价见上面那段引用。落日志让**续跑**也能回传，
+  也让 Web 端**刷新后仍能翻到**当时的思考。
+- **回传只挂给带工具调用的助手轮**：`to-llm` 从日志里取该消息自己的 reasoning 分片，只挂到有 `tool_calls` 的那条上
+  （provider 的要求就是那一条；纯文本轮挂上去没有依据，还白涨请求体）。`ChatMessage.reasoning_content` 仍是**线协议字段**。
+- **两条边界**：①**不混进正文**（`to-llm` 的 text 映射不看 reasoning 分片）；②**不参与检索**
+  （`search` 只认 `text` 块）、**不占轨迹格**（`trajectory` 显式跳过）。③**压缩会连带丢掉**（它随 messages 窗口一起走）。
 
 **顺带更正同时段的一处误判**：Web 端「Think 块」那次我记了「真模型下没观察到推理块」——那是**我提问太简单**
 （模型没进思考）+ 采样错过。用难一点的提问实测：**块出现、表头「思考中…」、73 字推理正文**

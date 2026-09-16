@@ -67,7 +67,7 @@ describe('AgentRunner.run', () => {
     await decision.fiber.dispose()
   })
 
-  it('reasoning 不进日志（assistant content 只有 text）', async () => {
+  it('reasoning 落日志但**不混进正文**（content = text 分片 + reasoning 分片）', async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify({
         choices: [{
@@ -86,8 +86,11 @@ describe('AgentRunner.run', () => {
 
     const log = await EventLog.restore(logFile)
     const assistant = log.snapshot().find((e) => e.type === 'message/assistant')
+    // **2026-09-16 契约改判**：思维链从「不进日志」改成「落日志」（provider 要求回传 + 续跑只能靠日志）。
+    // 但**正文里不能有它**：text 分片与 reasoning 分片是分开的两块（这条从前断言的是「只有 text 分片」）。
     expect(assistant?.type === 'message/assistant' ? assistant.content : []).toEqual([
       { type: 'text', text: '正文' },
+      { type: 'reasoning', text: '思维链' },
     ])
     await decision.fiber.dispose()
   })

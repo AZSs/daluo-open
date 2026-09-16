@@ -107,9 +107,10 @@ describe('思考模式：带工具调用的助手轮要把 reasoning_content 回
     expect(上一轮助手, '第二轮请求里应当有上一轮的 assistant 工具调用消息').toBeDefined()
     expect(上一轮助手!.reasoning_content, '思维链必须回传（上游明文要求）').toBe('用户要我看一个文件，先读它。')
     expect(规则被触发(), '上游规则一次都不该被触发').toBe(0)
-    // **思维链仍然不进日志**（决策 Q1 不变：它不是会话真相）
+    // **思维链落日志了**（2026-09-16 决策改判）：续跑时它是唯一能把 reasoning 带回来的地方
     const raw = await EventLogRaw(join(dir, 's.jsonl'))
-    expect(raw).not.toContain('用户要我看一个文件')
+    expect(raw).toContain('用户要我看一个文件')
+    expect(raw).toContain('"type":"reasoning"')
     await decision.fiber.dispose()
   }, 60_000)
 })
@@ -179,7 +180,47 @@ describe('挂载口径（纯函数）：只挂给**最后一条**带工具调用
     const 带工具轮 = 第三轮.filter((m) => m.role === 'assistant' && Array.isArray(m.tool_calls))
     expect(带工具轮.length).toBe(2)
     expect(带工具轮[1]!.reasoning_content, '最新那轮（第二轮）的想法').toBe('第二轮的想法')
-    expect(带工具轮[0]!.reasoning_content, '更早那轮不回传（我们本来也没存它）').toBeUndefined()
+    expect(带工具轮[0]!.reasoning_content, '更早那轮**也**回传它自己的（落日志后每条助手轮自带推理）').toBe('第一轮的想法')
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('★ 续跑（跨进程）：日志里已有的思维链，能在**新一次 run** 的第一个请求里被带回', async () => {
+    // 这一条是「决策改判」的全部理由：内存方案在续跑那条路上必然失效，
+    // 所以思维链必须落日志——**判据直接手写一份带思维链的日志**，再在它上面开一次新 run。
+    const dir = await tempDir()
+    process.env.HOME = join(dir, 'home')
+    const logFile = join(dir, 'resume.jsonl')
+    const 行 = [
+      JSON.stringify({ $daluoFormat: 1 }),
+      JSON.stringify({ sessionId: 'sr', seq: 1, ts: '2026-09-16T00:00:00.000Z', type: 'session/created' }),
+      JSON.stringify({ sessionId: 'sr', seq: 2, ts: '2026-09-16T00:00:01.000Z', type: 'message/user', content: '读一下 seed.txt' }),
+      JSON.stringify({
+        sessionId: 'sr', seq: 3, ts: '2026-09-16T00:00:02.000Z', type: 'message/assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'seed.txt' } },
+          { type: 'reasoning', text: '上一轮（上次进程）留下的推理' },
+        ],
+      }),
+      JSON.stringify({ sessionId: 'sr', seq: 4, ts: '2026-09-16T00:00:03.000Z', type: 'tool/result', toolCallId: 'c1', ok: true, output: '内容' }),
+    ]
+    await writeFile(logFile, 行.join('\n') + '\n')
+    const 请求体: WireMessage[][] = []
+    const impl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: WireMessage[] }
+      请求体.push(body.messages ?? [])
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好。' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const runner = new AgentRunner()
+    const decision = new Context()
+    await runner.run({
+      prompt: '继续', sessionId: 'sr', logFile, decision, tools: [readFileTool],
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, impl),
+    })
+    expect(请求体.length).toBeGreaterThanOrEqual(1)
+    const 首个 = 请求体[0]!
+    const 上轮 = 首个.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls))
+    expect(上轮, '历史里那条工具轮应当被带上').toBeDefined()
+    expect(上轮!.reasoning_content, '续跑时从**日志**里把它带回给 provider').toBe('上一轮（上次进程）留下的推理')
     await decision.fiber.dispose()
   }, 60_000)
 

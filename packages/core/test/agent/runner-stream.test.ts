@@ -40,7 +40,7 @@ function sseBody(chunks: string[], finish = 'stop'): ReadableStream<Uint8Array> 
 }
 
 describe('AgentRunner 流式路径（stream）', () => {
-  it('assistant 增量逐块外发（正文按 kind=text 拼接 = content）、**思维链到回调但不进日志**', async () => {
+  it('assistant 增量逐块外发（正文按 kind=text 拼接 = content）、**思维链到回调且落日志（独立分片）**', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const decision = new Context()
@@ -74,8 +74,16 @@ describe('AgentRunner 流式路径（stream）', () => {
       const text = assistant.content.filter((p) => p.type === 'text').map((p) => (p.type === 'text' ? p.text : '')).join('')
       expect(text).toBe(content)
     }
-    // 落盘里**一个 reasoning 都不许有**：它不是会话真相，只活在可丢的临时通道上
-    expect(JSON.stringify(log.snapshot())).not.toContain('先想一下')
+    // **2026-09-16 契约改判**：思维链要落日志（provider 要求回传，而续跑只能靠日志）。
+    // 这条从前断言的是「落盘里一个 reasoning 都不许有」，随契约翻面——但仍要断言它**没混进正文**。
+    const 落盘 = log.snapshot()
+    expect(JSON.stringify(落盘)).toContain('先想一下')
+    const 助手 = 落盘.find((e) => e.type === 'message/assistant')
+    if (助手?.type === 'message/assistant') {
+      const 正文 = 助手.content.filter((p) => p.type === 'text').map((p) => (p.type === 'text' ? p.text : '')).join('')
+      expect(正文, '正文里不许混进思维链').toBe(content)
+      expect(助手.content.some((p) => p.type === 'reasoning'), '思维链是独立分片').toBe(true)
+    }
     await decision.fiber.dispose()
   })
 })

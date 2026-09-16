@@ -375,8 +375,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("liveThink.querySelector('.think-head').textContent = '思考过程（已结束）'")
     expect(UI_JS).toContain('liveThinkBody.textContent += frame.reasoning')
     expect(UI_JS, '气泡收掉时要一起清（否则下次流式继承上一轮的思维链）').toContain('liveThink = null; liveThinkBody = null')
-    // 页面里不许出现「推理」的持久化痕迹（它不落日志：不许在历史渲染里出现 think 块）
-    expect(UI_JS).not.toContain("part.type === 'reasoning'")
+    // **决策改判（2026-09-16）**：思维链会落日志，所以**历史里也该画出来**（刷新后还在，点开可读）——
+    // 这一段从前断言的是「历史里不许有 reasoning」，随契约一起翻了。
+    expect(UI_JS, '历史渲染认 reasoning 分片').toContain("} else if (part.type === 'reasoning') {")
+    expect(UI_JS, '历史 Think 块默认收起（它是过程，不该盖过正文）').toContain("var head = el('button', 'think-head', '思考过程 ▸')")
+    expect(UI_JS).toContain('body.hidden = true')
+    expect(UI_JS, '回合结账时思维链跟着一起收').toContain('turnThink.push(think.node)')
   })
 
   it('★ 判据 16：输入队列面板——两档要分得清、运行中发送走队列而不是 /chat', async () => {

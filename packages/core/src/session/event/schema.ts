@@ -43,9 +43,25 @@ const ToolCallPartSchema = z.object({
   toolName: z.string(),
   input: z.unknown(),
 })
+/**
+ * 思维链分片（spec/llm-transport.md 演进3，2026-09-16 **决策改判**）。
+ *
+ * 原决策（Q1）是「reasoning 不进日志」；改判的理由只有一个：**provider 在思考模式下要求把
+ * `reasoning_content` 回传**，而跨进程续跑（`--resume`/重启后继续）时，日志是**唯一**能把它带回来的地方——
+ * 只放在内存里的方案在续跑那条路上必然失效。
+ *
+ * 代价如实记：日志会变大（一次推理几百到几千字符）。它**不是**模型的会话历史（`to-llm` 只把它映射成
+ * **带工具调用的助手轮**的 `reasoning_content`，绝不混进正文），也**不参与检索**（`search` 只认 `text` 块）。
+ */
+const ReasoningPartSchema = z.object({
+  type: z.literal('reasoning'),
+  text: z.string(),
+})
+
 export const ContentPartSchema = z.discriminatedUnion('type', [
   TextPartSchema,
   ToolCallPartSchema,
+  ReasoningPartSchema,
 ])
 
 /** 用户消息（内容为单条文本）。 */
@@ -659,6 +675,11 @@ export type CommandDone = z.infer<typeof CommandDoneSchema>
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {
   return part.type === 'text'
+}
+
+/** type guard：思维链内容块（回传给 provider 用；不进模型正文、不参与检索）。 */
+export function isReasoningPart(part: ContentPart): part is ContentPart & { type: 'reasoning'; text: string } {
+  return part.type === 'reasoning'
 }
 
 /** type guard：tool-call 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */

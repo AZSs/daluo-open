@@ -425,3 +425,23 @@ usage?: { promptTokens: number; completionTokens: number }   // 缺省 = provide
 
 **消费侧（避免「落盘即死字段」）**：`daluo usage [logFile]`（只读命令，无需 LLM 凭证）——
 列会话的请求数 / prompt / completion / 合计；`sumUsage` 同时是批阅与后续成本看板的原语。
+
+## 演进：`message/assistant` 新增 `reasoning` 分片（2026-09-16）
+
+按「契约演进法则」（联合**扩大**而非破坏）加了一个内容分片：
+
+```ts
+{ type: 'reasoning', text: string }   // 思维链（deepseek reasoning_content）
+```
+
+- **为什么**：provider 在思考模式下要求把 `reasoning_content` 回传，而**跨进程续跑**只能靠日志
+  （`spec/llm-transport.md` 演进3，同日两次修订：先做内存携带，再改判为落日志）。
+- **fold**：内容分片原样保留（fold 不看分片种类）——不变式 `current === foldSession(events)` 不变。
+- **不进模型正文**：`to-llm` 的 text 映射只认 `isTextPart`；reasoning 只用来给**带工具调用的助手轮**
+  填 `reasoning_content`（线协议字段）。
+- **不进检索**：`search` 只搜 `user` 文本与 assistant 的 `text` 块（判据 2 已钉住「工具输出不参与检索」，
+  这里补一条「思维链同样不参与」）。
+- **不占轨迹格**：`trajectory` 显式跳过（它是那一轮的推理，不是独立步骤）。
+- **会随压缩消失**：它和 messages 窗口一起被折叠掉（压缩后的老会话不再回传那些推理——与「老消息本来也不在窗口里」一致）。
+- 判据：schema 解析通过（含坏形状 fail loud）、fold 不变、`to-llm` 只挂给工具轮、**续跑能从日志带回**、
+  检索不含思维链、页面历史画成默认收起的块。
