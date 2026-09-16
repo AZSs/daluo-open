@@ -608,6 +608,34 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("card.card.setAttribute('data-kind', 类)")
   })
 
+  it('★ 判据 22：外观层——品牌/图标/空状态 hero，且**不含任何外部资源**（图标一律内联 SVG）', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 品牌 + 图标（内联 SVG）
+      expect(html).toContain('class="brand"')
+      expect(html).toContain('<svg viewBox="0 0 16 16"')
+      expect(html).toContain('id="theme-label"') // 主题按钮里现在有图标，文案得落在 span 上
+      // 空状态 hero：交代下一步 + 能做什么（对齐 dsh 的「空状态别只是空白」）
+      expect(js).toContain('function showHero(headline)')
+      expect(js).toContain("showHero('开一个新会话')")
+      expect(js).toContain("showHero('开始一个会话')")
+      expect(html).toContain('.hero')
+      expect(js).toContain("tips.appendChild(el('span', '', t))")
+      // **外观不许引入外部资源**（CSP 之外再加一道静态防线）：没有 <img>/背景图/远程字体
+      expect(html).not.toMatch(/<img\b/i)
+      expect(html).not.toMatch(/url\(\s*['"]?https?:/i)
+      expect(html).not.toMatch(/@import/i)
+      expect(html, '字体一律系统字体栈').not.toMatch(/fonts\.googleapis|@font-face/i)
+      // 圆角/间距仍走 token（外观一致性的落点，不是散落的魔法数）
+      expect(html).toContain('--radius:8px')
+      expect(html).toContain('border-radius:var(--radius)')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

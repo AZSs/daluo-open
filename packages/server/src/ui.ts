@@ -25,6 +25,16 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 .btn:hover{background:var(--soft)}
 .btn[disabled]{opacity:.45;cursor:default}
 .spacer{flex:1}
+.brand{display:flex;align-items:center;gap:.3rem;color:var(--accent)}
+.brand b{font-size:14px;letter-spacing:.02em;color:var(--fg)}
+header .btn svg{vertical-align:-2px;margin-right:.25rem}
+/* 空状态 hero：**不用背景图**（CSP 禁外部资源，内联大图又会把单文件撑爆）——用渐变 + 一句人话交代下一步 */
+.hero{display:flex;flex-direction:column;gap:.5rem;align-items:center;justify-content:center;flex:1;text-align:center;color:var(--muted);padding:2rem 1rem}
+.hero .hero-mark{width:3rem;height:3rem;border-radius:1rem;background:linear-gradient(135deg,var(--accent),transparent 70%);opacity:.16}
+.hero h2{margin:0;font-size:1.05rem;color:var(--fg);font-weight:600}
+.hero p{margin:0;font-size:13px;max-width:34rem;line-height:1.7}
+.hero .hero-tips{display:flex;gap:.4rem;flex-wrap:wrap;justify-content:center;margin-top:.3rem}
+.hero .hero-tips span{border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace}
 button.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace;color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 select.chip{cursor:pointer;max-width:16rem;font:12px ui-monospace,monospace;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.1rem .4rem}
@@ -230,11 +240,11 @@ body{background:var(--bg,#fff)}
 </style></head>
 <body>
 <header>
-  <b>daluo</b><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><select class="chip" id="model" title="会话内模型（下一个请求生效）"></select><span class="meta" id="title"></span>
+  <span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><select class="chip" id="model" title="会话内模型（下一个请求生效）"></select><span class="meta" id="title"></span>
   <span class="spacer"></span>
-  <button class="btn" id="theme" title="跟随系统 / 亮 / 暗">主题：系统</button>
-  <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel">文件</button>
-  <button class="btn" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog">设置</button>
+  <button class="btn" id="theme" title="跟随系统 / 亮 / 暗"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span id="theme-label">主题：系统</span></button>
+  <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>文件</button>
+  <button class="btn" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>设置</button>
   <button class="btn" id="mode" hidden>看轨迹</button>
   <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
@@ -1835,7 +1845,7 @@ export const UI_JS = `(function () {
   function applyTheme(pref) {
     var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    $('theme').textContent = '主题：' + (pref === 'system' ? '系统' : pref === 'dark' ? '暗' : '亮')
+    $('theme-label').textContent = '主题：' + (pref === 'system' ? '系统' : pref === 'dark' ? '暗' : '亮')
   }
   // 主题的真相是**设置**（跨浏览器同一份）；这个按钮只是面板里那三个分段的快捷方式
   applyTheme(prefs.theme)
@@ -1847,13 +1857,32 @@ export const UI_JS = `(function () {
    * 新会话：**不预建空文件**（空壳红线——CLAUDE.md:12）——只是把「当前选中」清掉，
    * 下一条消息照旧走 send() 那条路开新会话。
    */
+  /**
+   * 空状态 hero。**不用背景图**：CSP 禁外部资源，内联大图会把单文件撑爆——渐变 + 一句人话更诚实
+   * （对齐 dsh 的「空状态要交代下一步」这件事，不抄它的皮肤系统）。
+   */
+  function showHero(headline) {
+    var box = stream()
+    box.textContent = ''
+    var hero = el('div', 'hero')
+    hero.appendChild(el('div', 'hero-mark'))
+    hero.appendChild(el('h2', '', headline))
+    hero.appendChild(el('p', '', '在下面直接提问就开始：它会读文件、改代码、跑命令，过程实时出现在这里；跑着的时候还能打字排队或插话。'))
+    var tips = el('div', 'hero-tips')
+    ;['@ 引用工作区文件', '拖文件进来当附件', 'Enter 发送 / Shift+Enter 换行', '「文件」看只读文件树'].forEach(function (t) {
+      tips.appendChild(el('span', '', t))
+    })
+    hero.appendChild(tips)
+    box.appendChild(hero)
+  }
+
   function newSession() {
     if (es) { es.close(); es = null }
     current = null
     // 「新会话」= 我不想回到刚才那条了 ⇒ 连记忆也清掉（否则下次刷新又把它捞回来，与这一下矛盾）
     try { localStorage.removeItem('daluo.session') } catch (e) { /* 隐私模式等 */ }
     stream().textContent = ''
-    note('新会话：下一条消息会开一个新会话（现在没有选中任何日志）。')
+    showHero('开一个新会话')
     $('title').textContent = ''
     $('export').hidden = true; $('export').removeAttribute('href')
     $('mode').hidden = true
@@ -2045,6 +2074,7 @@ export const UI_JS = `(function () {
     })
   }
 
+  if ($('stream').querySelector('.msg') === null) showHero('开始一个会话')
   loadSessions()
   restoreSession()
 })()
