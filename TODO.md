@@ -309,7 +309,26 @@
   - **一处如实记的偶发（未复现，未改判据）**：全量并行下曾出现**一次**两条 `/answer` 断言拿到 409
     （隔离跑通过，此后全量两次都绿）。按纪律「单次观察不改判据」——断言仍是 200，
     只加了失败时把 409 **原文**带进断言消息的证据收集，下次出现即可定位。
-- [ ] **M2-13 会话日志导出 API** —— 判据：导出与 JSONL 真相逐字一致
+- [x] **M2-13 会话日志导出 API** — `8a1dcec`：`spec/session-export.md` 先行。
+      `GET /sessions/export?session=<文件名>` → **原样回吐文件字节**（`application/x-ndjson` +
+      `content-disposition: attachment; filename="<basename>"` + `content-length`）
+  - **唯一实现要点**：**字节搬运，不是「读进来再序列化」**——后者会丢**首行格式头**
+    （`{"$daluoFormat":1}` 不是事件，parse 时就被剥离）、改字段顺序/空白。判据 1 用 `Buffer.equals` 逐字节比对
+    （不是「看起来一样」）并单独断言格式头还在；**变异②（丢格式头）当场转红**证明这条断言有判别性。
+  - **与 dsh 的分歧（如实记）**：dsh 打 **ZIP**（`session-log-export/src/archive.ts` 的 `streamSessionLogZip`
+    + 压缩级别 + `flushLiveSessionLog`，路由 `/api/session.export`）。我们**不压缩**——压缩是传输关切，
+    会把「逐字一致」这条判据本身遮住；`flushLiveSessionLog` 也不需要（daluo 写入侧每条事件都 fsync，
+    不存在未落盘的缓冲）。两处分歧与理由都在 spec 里。
+  - 门与认证沿用既有：`session` 走**同一道路径门**（这是唯一回吐文件内容的端点）⇒ 越界 400 / 缺参 400 /
+    不存在 **404**（不静默回空体）/ 无 cookie 401。运行中导出可能撞上半行：**不做任何「修正」**，
+    导出的字节就是当时的真相，而读侧容忍 torn tail（`spec/jsonl-store.md`）⇒ 可**原样回灌**（判据 2 钉住）。
+  - **判据（真跑）**：服务端 E2E 4 条全绿——逐字节一致（含格式头）、导出→`restore` 事件序列等价、
+    门与认证四态、响应头（下载语义 + 正确 basename）。**变异 3/3 全红**：去掉门 / 丢格式头 / 不存在也 200。
+  - **活体验收（重建 + 重启后在真服务上）**：`curl .../sessions/export?session=s-live-ask.jsonl` →
+    `cmp` 与磁盘文件**逐字节一致**（3712 字节，头部三件齐全）；门四态活体探测 401/400/404 如期。
+  - **未做**：ZIP/压缩导出（压缩是外层）、多会话批量/附件打包、`daluo session export` CLI 子命令
+    （本地 `cp` 够用；HTTP 才是缺的那条）、导出审计（读操作不落日志——如实记：它不进会话真相）。
+    `npm run check` = 1944 passed / 7 skipped。
 
 ### 里程碑 3：UI 呈现（宿主面定稿后）
 
