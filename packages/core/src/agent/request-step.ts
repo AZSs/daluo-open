@@ -244,7 +244,7 @@ if (log.state.planMode) {
             ...(tools.length > 0 ? { tools } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onDelta: (d) => {
-              if (d.kind === 'text') ctx.onAssistantText?.(d.text)
+              ctx.onModelDelta?.({ kind: d.kind, text: d.text }) // 正文与思维链**同一条通道**（kind 在载荷里）
             },
           })
         } else {

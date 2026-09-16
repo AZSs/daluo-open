@@ -2,7 +2,7 @@
  * daluo TUI（B2）：入口——
  * `daluo tui "<prompt>"` = 一次性 headless（无 tty，供冒烟/自动化，纯行输出）；
  * `daluo tui` = 交互面板（官方 ink 渲染，react-reconciler；壳可依赖、核心自研）。
- * 流式统一走 AgentRunner stream（onAssistantText）→ screen 模型 applyStreamDelta/finishAssistant。
+ * 流式统一走 AgentRunner stream（onModelDelta）→ screen 模型 applyStreamDelta/finishAssistant。
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -101,7 +101,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
       sessionId: s.sessionId,
       logFile: s.logFile,
       ...runOpts(s),
-      onAssistantText: () => undefined,
+      onModelDelta: () => undefined,
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
@@ -138,7 +138,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     const signal = interrupt.beginTurn()
     try {
       const r = await s.runner.run({
-        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onAssistantText: onDelta, signal,
+        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onModelDelta: (d) => { if (d.kind === 'text') onDelta(d.text) }, signal,
         // 工具进度（G2）：接上 pushTool——此前该 API 零调用，TUI 工具行永远空
         onToolCall: (e) => onTool(`${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
         onToolResult: (e) => { if (!e.ok) onTool(`${e.toolName} 失败`) },

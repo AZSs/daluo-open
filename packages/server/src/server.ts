@@ -560,7 +560,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 页面显式发 stream:true；CLI 有自己的缺省（`--no-stream` 可关）。
             ...(streamed ? { stream: true } : {}),
             ...(chat.stream === true
-              ? { onAssistantText: (text: string) => broadcastLive(chatLogFile ?? '', { delta: text }) }
+              ? {
+                  // 正文与思维链同一条通道进来，**按 kind 分帧**：页面据此把「它在想什么」单独画一块。
+                  // 思维链仍**不落日志**（spec/llm-transport.md 决策 Q1）——它只活在这条可丢的临时通道上。
+                  onModelDelta: (d: { kind: 'text' | 'reasoning'; text: string }) =>
+                    broadcastLive(chatLogFile ?? '', d.kind === 'reasoning' ? { reasoning: d.text } : { delta: d.text }),
+                }
               : {}),
             onSessionLog: (sessionLog) => {
               runningChannel = createAskChannel(sessionLog, opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {})

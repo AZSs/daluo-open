@@ -159,6 +159,11 @@ button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-t
    边收边解析会让半截语法闪烁）；最终消息一到就**替换**它（增量是最终文本的前缀，叠加会重复） */
 .msg.streaming{opacity:.92;border-style:dashed}
 .msg.streaming .note{margin-bottom:.25rem}
+/* 思维链块（对齐 dsh 的 Think 步骤）：只出现在**进行中**的气泡里——它不落日志（spec/llm-transport.md 决策 Q1），
+   所以是「看着它在想」，不是「事后能翻」。弱化呈现：不该盖过正文。 */
+.think{margin:0 0 .35rem;border-left:2px solid var(--line);padding:.1rem .5rem;background:var(--soft);border-radius:0 6px 6px 0}
+.think .think-head{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.15rem}
+.think .think-body{font:12px/1.55 ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
    只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
 .tgroup{margin:.35rem 0}
@@ -227,6 +232,7 @@ export const UI_JS = `(function () {
   var current = null, es = null, seen = null, tools = null, askId = null
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
+  var liveThink = null, liveThinkBody = null // 气泡里的思维链块（只活在这条通道上：不落日志）
 
   /** 相对时间（对齐 dsh 侧栏的 27d / 29d / 1mo 那种读法）。 */
   function age(ms) {
@@ -733,19 +739,39 @@ export const UI_JS = `(function () {
     closeLive()
     closePicker() // 同上：跑起来了就把模态收掉，别压着正文
     liveEs = new EventSource('/live?session=' + encodeURIComponent(name))
+    /** 首次出现内容时才建气泡（思维链先到就先建——「它在想什么」比正文更早可见）。 */
+    function ensureBubble() {
+      if (liveBubble !== null) return
+      liveBubble = el('div', 'msg assistant streaming')
+      liveBubble.appendChild(el('div', 'note', '正在生成…'))
+      add(liveBubble)
+    }
     liveEs.onmessage = function (m) {
       var frame
       try { frame = JSON.parse(m.data) } catch (e) { return }
       if (current !== name) return
+      // 思维链（spec/llm-transport.md 决策 Q1：**只在这条临时通道上**，不落日志）——单独一块，标出来是「在想」。
+      if (typeof frame.reasoning === 'string') {
+        ensureBubble()
+        if (liveThink === null) {
+          liveThink = el('div', 'think streaming-think')
+          liveThink.appendChild(el('div', 'think-head', '思考中…'))
+          liveThinkBody = el('div', 'think-body')
+          liveThink.appendChild(liveThinkBody)
+          liveBubble.appendChild(liveThink)
+        }
+        liveThinkBody.textContent += frame.reasoning
+        if (atBottom()) scroll()
+        return
+      }
       if (typeof frame.delta === 'string') {
+        ensureBubble()
         if (liveBody === null) {
-          liveBubble = el('div', 'msg assistant streaming')
-          liveBubble.appendChild(el('div', 'note', '正在生成…'))
           liveBody = el('div', 'md')
           liveBubble.appendChild(liveBody)
-          add(liveBubble)
         }
         liveBody.textContent += frame.delta
+        if (liveThink !== null) liveThink.querySelector('.think-head').textContent = '思考过程（已结束）'
         if (atBottom()) scroll()
         return
       }
@@ -766,7 +792,7 @@ export const UI_JS = `(function () {
   /** 收掉「进行中」气泡（最终消息到达时调；它已经把文本渲染好了）。 */
   function dropLive() {
     if (liveTimer !== null) { clearTimeout(liveTimer); liveTimer = null }
-    if (liveBubble !== null) { liveBubble.remove(); liveBubble = null; liveBody = null }
+    if (liveBubble !== null) { liveBubble.remove(); liveBubble = null; liveBody = null; liveThink = null; liveThinkBody = null }
   }
 
   /* copy-core:start —— 纯函数区段（时间戳格式化 + 一条消息可复制的正文；判据拿这段源码跑真输入）。 */

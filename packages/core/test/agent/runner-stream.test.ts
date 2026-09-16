@@ -22,10 +22,12 @@ afterEach(async () => {
 })
 
 function sseBody(chunks: string[], finish = 'stop'): ReadableStream<Uint8Array> {
+  // reasoning 增量（deepseek reasoning_content）也按同一格式发——判据要验「到得了回调、但进不了日志」
   const enc = new TextEncoder()
   const lines: string[] = []
   for (const c of chunks) {
-    lines.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: c } }] })}\n\n`)
+    const first = chunks.indexOf(c) === 0
+    lines.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta: first ? { reasoning_content: '先想一下。', content: c } : { content: c } }] })}\n\n`)
   }
   lines.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finish }] })}\n\n`)
   lines.push('data: [DONE]\n\n')
@@ -38,7 +40,7 @@ function sseBody(chunks: string[], finish = 'stop'): ReadableStream<Uint8Array> 
 }
 
 describe('AgentRunner 流式路径（stream）', () => {
-  it('assistant 文本逐块外发（onAssistantText 拼接 = content），事件日志与非流式一致', async () => {
+  it('assistant 增量逐块外发（正文按 kind=text 拼接 = content）、**思维链到回调但不进日志**', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const decision = new Context()
@@ -49,16 +51,20 @@ describe('AgentRunner 流式路径（stream）', () => {
     const runner = new AgentRunner()
 
     let delta = ''
+    let think = ''
     const result = await runner.run({
       prompt: 'hi',
       sessionId: 's1', logFile, llm, decision,
       stream: true,
-      onAssistantText: (t) => {
-        delta += t
+      onModelDelta: (d) => {
+        if (d.kind === 'reasoning') think += d.text
+        else delta += d.text
       },
     })
 
-    expect(delta).toBe(content) // 增量实时外发且拼接正确
+    expect(delta).toBe(content) // 正文增量实时外发且拼接正确
+    // 思维链：**到得了回调**（页面的 Think 块靠它），但**不进日志**（spec/llm-transport.md 决策 Q1）
+    expect(think).toBe('先想一下。')
     expect(result.reply).toBe(content) // 聚合 reply 一致
     // 事件日志：assistant 文本一次落盘（聚合），不含分段碎片
     const log = await EventLog.restore(logFile)
@@ -68,6 +74,8 @@ describe('AgentRunner 流式路径（stream）', () => {
       const text = assistant.content.filter((p) => p.type === 'text').map((p) => (p.type === 'text' ? p.text : '')).join('')
       expect(text).toBe(content)
     }
+    // 落盘里**一个 reasoning 都不许有**：它不是会话真相，只活在可丢的临时通道上
+    expect(JSON.stringify(log.snapshot())).not.toContain('先想一下')
     await decision.fiber.dispose()
   })
 })

@@ -22,9 +22,12 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** 会**流式**回话的假 provider：SSE 逐块给 `delta.content`，最后 `[DONE]`。 */
-function streamingLlm(chunks: string[]): LlmClient {
-  const body = chunks.map((c) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: c } }] })}\n\n`).join('')
+/** 会**流式**回话的假 provider：SSE 逐块给 `delta.content`，最后 `[DONE]`。`reasoning` 给思维链增量。 */
+function streamingLlm(chunks: string[], reasoning = ''): LlmClient {
+  const body = (reasoning === ''
+    ? ''
+    : `data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning_content: reasoning, content: chunks[0] } }] })}\n\n`)
+  + (reasoning === '' ? chunks : chunks.slice(1)).map((c) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: c } }] })}\n\n`).join('')
     + `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', delta: {} }] })}\n\n`
     + 'data: [DONE]\n\n'
   const impl = (async () =>
@@ -107,6 +110,31 @@ describe('Web 端流式（spec/streaming.md 演进节）', () => {
       expect(deltasOf(textB).join(''), 'B 收到的与 A 相同（进程内广播给所有订阅者）').toBe(chunks.join(''))
       expect(textA).toContain('"done":true')
       expect(textA).toContain(': live') // 连上就有一帧注释（客户端不必等到第一段文字）
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 4：思维链经 `/live` 的 reasoning 帧外发，且**一个字节都不进日志**', async () => {
+    // 对齐 spec/llm-transport.md 决策 Q1：reasoning 是显示/诊断用的，**不是会话真相**，不为它改 SessionEvent。
+    // 所以它只能活在这条可丢的临时通道上——页面的「思考中…」块靠它，历史里翻不到（这是决策，不是缺陷）。
+    const root = await tempRoot()
+    const h = await startServer(root, streamingLlm(['第一段'], '先想一下：用户要我说话。'))
+    try {
+      const a = await fetch(`${h.base}/live?session=think.jsonl`, { headers: { cookie: h.cookie } })
+      const readA = readFrames(a, (t) => t.includes('"done":true'))
+      await fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: '说一句', logFile: 'think.jsonl', stream: true }),
+      })
+      const textA = await readA
+      expect(textA, '思维链要单独成帧（页面据此画「思考中…」块）').toContain('"reasoning":"先想一下：用户要我说话。"')
+      expect(textA).toContain('"delta":"第一段"') // 正文照旧
+      // 日志侧：思维链**一个字节都不许有**（正文明明在）
+      const raw = await readFile(join(root, '.daluo', 'sessions', 'think.jsonl'), 'utf8')
+      expect(raw).toContain('第一段')
+      expect(raw, 'reasoning 不落日志（决策 Q1）').not.toContain('先想一下')
+      expect(raw).not.toContain('reasoning')
     } finally {
       await h.close()
     }

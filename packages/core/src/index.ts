@@ -53,7 +53,7 @@ export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile,
 // AgentRunner 负责装配；将来若自建循环需要，从 internal 提上来即可（加法，不破坏）。
 export { AgentRunner } from './agent/runner.ts'
 export { assembleSystemPrompt } from './agent/system-prompt.ts'
-export type { RunInput, RunOutput, RunStopReason } from './agent/runner.ts'
+export type { ModelDelta, RunInput, RunOutput, RunStopReason } from './agent/runner.ts'
 // 运行预算（spec/budget.md）：嵌入方要能命名类型 + 复用产品缺省（主会话 maxTurns 200）与 env 覆盖。
 export { DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, DEFAULT_VERIFY_BUDGET, SESSION_MAX_TURNS_ENV, VERIFY_MAX_MINUTES_ENV, VERIFY_MAX_TURNS_ENV, sessionBudgetFromEnv, verifyBudgetFromEnv } from './agent/budget.ts'
 export type { RunBudget } from './agent/budget.ts'
