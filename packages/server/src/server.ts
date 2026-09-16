@@ -287,6 +287,26 @@ const MAX_PAGE_LIMIT = 1000
  * `lastActiveMs` 取 mtime——D5 的侧栏要显示「标题 + 相对时间」，而 dsh 的侧栏正是这两样。
  * **一条坏日志不中断整表**（同 `daluo ls` 的容错）：restore 失败的仍列出，只是没有标题。
  */
+/**
+ * 把**当前活动根**补进工作区登记表（幂等：`WorkspaceLog.create` 对同 root 不重复写）。
+ *
+ * 为什么需要：启动时用的根（`--cwd`/设置/cwd 决定的那个）**不一定会被登记**，
+ * 于是它只活在 `activeRoot` 里——用户一旦切到别的项目，菜单/侧栏里就再也找不到它了
+ * （实测：切换到 proj2 之后 `/workspaces` 只剩 proj2，回不去）。自动登记让「打开过的工作区」
+ * 与菜单一致，也让「切回去」永远可行。
+ */
+async function ensureActiveRootRegistered(root: string): Promise<void> {
+  try {
+    const real = await realpathOrUndefined(root)
+    if (real === undefined) return
+    const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+    if (findWorkspaceByRoot(log.state, real) !== undefined) return
+    await log.create({ root: real, title: projectNameOf(real) })
+  } catch {
+    // 登记失败不该拦住列工作区（它是便利，不是真相）：列表照旧
+  }
+}
+
 /** 侧栏一行：文件名（--resume 用）、显示名（用户起的或派生的）、最近活动、归档位。 */
 interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean }
 async function sessionSummaries(activeRoot: string): Promise<SessionSummary[]> {
@@ -1004,6 +1024,31 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           registered: real !== undefined && findWorkspaceByRoot(log.state, real) !== undefined,
         }, NOSNIFF)
       }
+      /**
+       * 已登记的工作区列表（spec/settings.md 决策 2/3）：**菜单式切换**的数据面（对齐 dsh 的 Workspaces 菜单）。
+       * 只回名字与根（回绝对路径是有意的：这是「选项目」，路径就是产品本身，同 `/fs-dirs`）。
+       */
+      if (method === 'GET' && url.pathname === '/workspaces') {
+        await ensureActiveRootRegistered(activeRoot)
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        const real = await realpathOrUndefined(activeRoot)
+        const 已登记 = log.state.workspaces.map((w) => ({ name: w.title, root: w.root }))
+        // **把活动根并进来**（启动时用 `cwd`/设置的那个根不一定会被登记）：菜单里否则连「当前」都不出现，
+        // 而它是用户最该看到的一项。列表语义 = 「可切换的根」= 已登记 ∪ 当前。
+        const 合并 = real === undefined || 已登记.some((w) => w.root === real)
+          ? 已登记
+          : [{ name: projectNameOf(activeRoot), root: real }, ...已登记] // 用**规范路径**（登记表里存的也是它，比较才一致）
+        return json(200, {
+          active: activeRoot,
+          workspaces: 合并.map((w) => ({
+            name: w.name,
+            root: w.root,
+            active: real !== undefined && w.root === real,
+            exists: existsSync(w.root), // 目录可能被删/被移走：菜单里如实标出来，别点了才发现
+          })),
+        }, NOSNIFF)
+      }
+
       // 浏览面（spec/settings.md 决策 2）：**只列目录**、限定在允许根内、空路径 = 第一个根（缺省 HOME）。
       // 本面按设计回吐绝对路径（选项目要的就是路径），与 `/files` 那条「绝不回绝对路径」的纪律不冲突。
       if (method === 'GET' && url.pathname === '/fs-dirs') {
@@ -1356,6 +1401,42 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
           },
         }, NOSNIFF)
+      }
+
+      /**
+       * 跨工作区分组列出会话（spec/settings.md 决策 6）：**只读**——别的根只列不写。
+       * 读不到（目录没了/没权限）**如实标出来**，不让一个坏根吞掉整张表；缺省排除归档（同单根口径）。
+       */
+      if (method === 'GET' && url.pathname === '/sessions' && url.searchParams.get('grouped') === '1') {
+        const includeArchived = url.searchParams.get('archived') === '1'
+        await ensureActiveRootRegistered(activeRoot)
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        const real = await realpathOrUndefined(activeRoot)
+        // **把活动根并进来**（同 `/workspaces`）：启动时用的根不一定被登记过，
+        // 不并的话侧栏里连「我正在这个项目里」那一组都不出现。
+        const 已登记 = log.state.workspaces
+        const 活动根条目 = { workspaceId: 'active', root: real ?? activeRoot, title: projectNameOf(activeRoot) }
+        const 根们 = real !== undefined && 已登记.some((w) => w.root === real)
+          ? 已登记
+          : [活动根条目, ...已登记]
+        const groups = await Promise.all(根们.map(async (w) => {
+          const active = real !== undefined && w.root === real
+          if (!existsSync(w.root)) return { name: w.title, root: w.root, active, exists: false, sessions: [] }
+          try {
+            const all = await sessionSummaries(w.root)
+            return {
+              name: w.title, root: w.root, active, exists: true,
+              sessions: all
+                .filter((r) => includeArchived || r.archived !== true)
+                .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
+            }
+          } catch (error) {
+            return { name: w.title, root: w.root, active, exists: true, sessions: [], error: error instanceof Error ? error.message : String(error) }
+          }
+        }))
+        // 活动工作区排最前（用户在看的是它）
+        groups.sort((a, b) => Number(b.active) - Number(a.active))
+        return json(200, { groups, active: activeRoot }, NOSNIFF)
       }
 
       // 会话文件列表（`?archived=1` 连同归档一起给——口径与 `daluo ls --archived` 同一条：

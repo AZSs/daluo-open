@@ -66,6 +66,16 @@ aside.collapsed #sessions,aside.collapsed .filter{display:none}
 button.new{display:block;width:100%;text-align:left;border:1px dashed var(--line);background:none;color:var(--accent);border-radius:6px;padding:.28rem .5rem;font-size:12px;cursor:pointer;margin:.1rem 0 .35rem}
 button.new:hover{background:var(--soft)}
 .wstitle{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 工作区菜单（对齐 dsh 的 Workspaces 菜单）：已登记的根一步切换；「浏览目录…」才是picker */
+.wsmenu{margin:.2rem 0 .4rem;border:1px solid var(--line);border-radius:8px;background:var(--bg,#fff);padding:.2rem;display:flex;flex-direction:column;gap:.1rem}
+.wsmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .4rem;border-radius:6px;display:flex;gap:.3rem;align-items:baseline}
+.wsmenu button:hover{background:var(--soft)}
+.wsmenu button .wsm-sub{font:10px ui-monospace,monospace;color:var(--muted);margin-left:auto}
+.wsmenu button[aria-current="true"]{color:var(--accent);font-weight:600}
+.wsmenu button.gone{color:var(--muted);text-decoration:line-through}
+.wsgroup-head{display:flex;align-items:baseline;gap:.35rem;padding:.25rem .35rem .1rem;font:11px ui-monospace,monospace;color:var(--muted)}
+.wsgroup-head .wscount{color:var(--muted)}
+.wsrow-ro{opacity:.72}
 .wscount{font-size:11px;color:var(--muted)}
 .filter{width:100%;padding:.3rem .5rem;border:1px solid var(--line);border-radius:6px;font-size:12px;background:var(--bg,#fff)}
 .sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
@@ -230,6 +240,7 @@ body{background:var(--bg,#fff)}
 </header>
 <main>
   <aside>
+    <div id="wsmenu" hidden></div>
     <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-expanded="true" title="点击收起/展开会话列表"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
     <button class="new" id="new-session">＋ 新会话</button>
     <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文" aria-label="筛选会话">
@@ -753,43 +764,118 @@ export const UI_JS = `(function () {
     })
   }
 
-  function loadSessions() {
-    return fetch('/sessions' + (showArchived ? '?archived=1' : '')).then(function (r) { return r.json() }).then(function (j) {
-      var box = $('sessions'); box.textContent = ''
-      var all = j.sessions || []
-      // 侧栏分组头：本服务只服务**一个工作区**（cwd），所以这里是「工作区 + 其下会话」的一级分组，
-      // 不是跨工作区浏览（那要服务端能读别的 root，另案）
-      var cwd = $('ws').title || ''
-      $('ws-title').textContent = cwd.split('/').filter(Boolean).pop() || cwd
-      var q = ($('filter').value || '').trim()
-      // 筛选同时匹配**标题与文件名**（用户记得的是标题，不一定记得 s-1789…）
-      var list = q ? all.filter(function (r) {
-        return (r.name + ' ' + (r.title || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0
-      }) : all
-      $('ws-count').textContent = q ? list.length + '/' + all.length : (all.length ? String(all.length) : '')
-      if (!list.length) {
-        box.appendChild(el('div', 'sesspath', all.length ? '（标题里没有匹配「' + q + '」的会话）' : '这个工作区还没有会话——在下面提问就会创建第一个'))
-        appendHits(box, q)
-        return
+  /**
+   * 侧栏：**按工作区分组**（对齐 dsh 的侧栏）。
+   *
+   * 服务端仍只**服务**一个根（工具/policy/写都在活动根下），但列表是**跨根只读**的：
+   * 别的根只列出来、点它 = **先切根再打开**（切完重载，靠刚做的「刷新记得住会话」回到那一条）。
+   * 别的根的行**不给行操作**（重命名/归档/删除都走活动根的路径门，给了也只会 400——不给假按钮）。
+   */
+  function renderGroup(rows, opts) {
+    var box = $('sessions')
+    var h = el('div', 'wsgroup-head')
+    h.appendChild(el('span', '', opts.name))
+    h.appendChild(el('span', 'wscount', rows.length ? String(rows.length) : ''))
+    if (opts.active !== true) h.appendChild(el('span', 'wscount', opts.exists === false ? '（目录不在了）' : '（只读：点会话切换过去）'))
+    box.appendChild(h)
+    if (rows.length === 0 && opts.active === true) box.appendChild(el('div', 'sesspath', '这个工作区还没有会话——在下面提问就会创建第一个'))
+    rows.forEach(function (row) {
+      var wrap = el('div', 'sessrow' + (row.name === current && opts.active === true ? ' active' : ''))
+      var b = el('button', 'sess' + (row.name === current && opts.active === true ? ' active' : ''))
+      if (row.title) titleOf[row.name] = row.title
+      b.title = row.name
+      var label = el('span', '', row.title || row.name)
+      b.appendChild(label)
+      if (row.archived === true) label.appendChild(el('span', 'badge-archived', '归档'))
+      if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
+      if (row.title) b.appendChild(el('span', 'fn', row.name))
+      b.onclick = function () {
+        if (opts.active === true) return subscribe(row.name)
+        // 别的根：**先记下要看哪条 → 切根 → 重载**（重载后 restoreSession 把它接回来）
+        rememberSession(row.name, opts.root) // 记的是**目标根**（切完重载要靠它把这条接回来）
+        switchWorkspaceTo(opts.root, row.name)
       }
-      list.forEach(function (row) {
-        var wrap = el('div', 'sessrow' + (row.name === current ? ' active' : ''))
-        var b = el('button', 'sess' + (row.name === current ? ' active' : ''))
-        if (row.title) titleOf[row.name] = row.title
-        b.title = row.name          // 文件名做 tooltip（daluo chat --resume 要用的就是它）
-        var label = el('span', '', row.title || row.name)   // 有标题优先显示标题（对齐 dsh 的侧栏）
-        b.appendChild(label)
-        if (row.archived === true) label.appendChild(el('span', 'badge-archived', '归档'))
-        if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
-        if (row.title) b.appendChild(el('span', 'fn', row.name))
-        b.onclick = function () { subscribe(row.name) }
+      wrap.appendChild(b)
+      if (opts.active === true) {
         var more = el('button', 'sessmore', '⋯')
         more.title = '会话操作（重命名 / 归档 / 删除）'
         more.setAttribute('aria-label', '会话操作：' + row.name)
         more.onclick = function (e) { e.stopPropagation(); openRowMenu(wrap, row) }
-        wrap.appendChild(b)
         wrap.appendChild(more)
-        box.appendChild(wrap)
+      } else {
+        wrap.className += ' wsrow-ro'
+      }
+      box.appendChild(wrap)
+    })
+  }
+
+  /** 切到别的工作区（点了别的根下的会话时用）：成功就重载（会话记忆负责回到那一条）。 */
+  /**
+   * 工作区菜单（对齐 dsh 的 Workspaces 菜单）：点头部项目名 → **已登记的根一步切换**，
+   * 最后一项才是「浏览目录…」（打开原有的 picker，用于登记新项目）。
+   * 为什么要有它：路径浏览适合「第一次选」，而「换回上次那个项目」是最常见的动作——那个不该翻目录树。
+   */
+  function toggleWorkspaceMenu() {
+    var box = $('wsmenu')
+    if (!box.hidden) { box.hidden = true; box.textContent = ''; return }
+    fetch('/workspaces').then(function (r) { return r.json() }).then(function (j) {
+      box.textContent = ''
+      ;(j.workspaces || []).forEach(function (w) {
+        var b = el('button', '', w.name || w.root)
+        b.setAttribute('aria-current', w.active === true ? 'true' : 'false')
+        if (w.exists === false) b.className = 'gone'
+        b.appendChild(el('span', 'wsm-sub', w.active === true ? '当前' : (w.exists === false ? '目录不在' : w.root.split('/').filter(Boolean).pop())))
+        b.onclick = function () { box.hidden = true; if (w.active !== true) switchWorkspaceTo(w.root) }
+        box.appendChild(b)
+      })
+      var 浏览 = el('button', '', '浏览目录…')
+      浏览.appendChild(el('span', 'wsm-sub', '登记新项目'))
+      浏览.onclick = function () {
+        box.hidden = true
+        $('picker').hidden = false
+        $('picker').removeAttribute('hidden')
+        loadPicker($('ws').title)
+      }
+      box.appendChild(浏览)
+      box.hidden = false
+    }).catch(function (e) { note('读不到工作区列表：' + e) })
+  }
+
+  function switchWorkspaceTo(root) {
+    fetch('/workspace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: root }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        if (!res.ok) return note('切不过去：' + (res.j.error || '未知错误'))
+        location.reload()
+      })
+      .catch(function (e) { note('切不过去：' + e) })
+  }
+
+  function loadSessions() {
+    // **按工作区分组列**（spec/settings.md 决策 6）：活动根可写可点、别的根只读、
+    // 点别的根的会话 = 先切根再打开（切完重载，靠会话记忆回到那一条）。
+    return fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '')).then(function (r) { return r.json() }).then(function (j) {
+      var box = $('sessions'); box.textContent = ''
+      var groups = j.groups || []
+      var active = null
+      groups.forEach(function (g) { if (g.active === true && active === null) active = g })
+      if (active === null) active = { name: $('ws').title || '', root: $('ws').title || '', active: true, exists: true, sessions: [] }
+      var cwd = active.root || ''
+      $('ws-title').textContent = (cwd.split('/').filter(Boolean).pop() || cwd)
+      var q = ($('filter').value || '').trim()
+      var 筛选 = function (rows) {
+        if (!q) return rows
+        return rows.filter(function (r) { return (r.name + ' ' + (r.title || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0 })
+      }
+      var 活动行 = 筛选(active.sessions || [])
+      $('ws-count').textContent = q ? 活动行.length + '/' + (active.sessions || []).length : ((active.sessions || []).length ? String(active.sessions.length) : '')
+      renderGroup(活动行, { name: active.name || cwd, root: cwd, active: true, exists: active.exists !== false })
+      if (q && 活动行.length === 0) box.appendChild(el('div', 'sesspath', '（标题里没有匹配「' + q + '」的会话）'))
+      appendHits(box, q)
+      // 其余工作区：只读列出（活动根排最前，服务端已排好）
+      groups.forEach(function (g) {
+        if (g === active) return
+        renderGroup(g.sessions || [], { name: g.name, root: g.root, active: false, exists: g.exists !== false })
       })
     })
   }
@@ -875,8 +961,10 @@ export const UI_JS = `(function () {
 
   function subscribe(name, jumpSeq) {
     current = name
-    // 记住「刚才在看哪个会话」（**视图态**，存这台浏览器；刷新/重开回到这里——见文件末尾的恢复逻辑）
-    try { localStorage.setItem('daluo.session', name) } catch (e) { /* 隐私模式等：记不住就算了，不影响用 */ }
+    // 记住「刚才在看哪个会话」（**视图态**，存这台浏览器；刷新/重开回到这里——见文件末尾的恢复逻辑）。
+    // **连根一起记**：文件名（s-<时间戳>.jsonl）在不同工作区里会重名，只记名字会串台
+    // ——活体验收逮到过：切回 daluo 后把**同名的**那条 daluo 会话接了回来。
+    rememberSession(name, $('ws').title)
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
@@ -1416,11 +1504,9 @@ export const UI_JS = `(function () {
     }).catch(function () { /* 取不到就保持启动时的显示 */ })
   }
 
-  $('ws').onclick = function () {
-    var last = $('picker').getAttribute('data-last-active')
-    $('picker').hidden = false
-    loadPicker(last !== '' && last !== $('ws').title ? last : $('ws').title)
-  }
+  // 点头部项目名 → **菜单**（已登记的根一步切换 + 「浏览目录…」）；不再直接弹目录浏览器——
+  // 「换回上次那个项目」是最常见的动作，不该每次都翻目录树。
+  $('ws').onclick = function () { toggleWorkspaceMenu() }
   $('picker-close').onclick = closePicker
   $('picker-choose').onclick = choosePicker
   // 点外面收起：**capture 阶段**，这样点到任何别处都能收（含被浮层压在下面的正文/输入框——
@@ -1914,13 +2000,25 @@ export const UI_JS = `(function () {
    * 恢复「刚才在看的会话」：刷新/重开页面回到原来那条。
    * 只在**列表里真的有它**时才订（会话可能已被删除/归档）——找不到就停在空态，不报错也不订一个不存在的。
    */
+  /** 记「刚才在看的会话」= 根 + 名（名字跨工作区会重名，必须连根一起记）。 */
+  function rememberSession(name, root) {
+    try { localStorage.setItem('daluo.session', JSON.stringify({ root: root, name: name })) } catch (e) { /* 隐私模式等：记不住就算了，不影响用 */ }
+  }
+
+  /**
+   * 恢复「刚才在看的会话」：刷新/重开回到原来那条。
+   * 三条约束：①**根要对上**（在 daluo 里刷新不该把 changxi 的同名会话捞出来）；
+   * ②**列表里真有它**（会话可能已被删除/归档）；③对不上/找不到就清掉记忆，安静停在空态——
+   * 绝不订一个不存在或不属于当前工作区的日志。
+   */
   function restoreSession() {
     var want = null
-    try { want = localStorage.getItem('daluo.session') } catch (e) { want = null }
-    if (!want) return
+    try { want = JSON.parse(localStorage.getItem('daluo.session') || 'null') } catch (e) { want = null }
+    if (want === null || typeof want.name !== 'string') return
     loadSessions().then(function () {
-      var 在列表里 = [...document.querySelectorAll('.sessrow button.sess')].some(function (b) { return b.title === want })
-      if (在列表里) subscribe(want)
+      var 根对上 = want.root === ($('ws').title || '')
+      var 在列表里 = [...document.querySelectorAll('.sessrow button.sess')].some(function (b) { return b.title === want.name })
+      if (根对上 && 在列表里) subscribe(want.name)
       else { try { localStorage.removeItem('daluo.session') } catch (e) { /* 同上 */ } }
     })
   }

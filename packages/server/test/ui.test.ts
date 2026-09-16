@@ -92,8 +92,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("'/answer'") // 审批应答（M2-12）
       expect(js).toContain("'/sessions/export?session='") // 导出（M2-13）
       expect(js).toContain("fetch('/chat'") // 发消息
-      // 列会话（带归档开关：缺省只要未归档的，`?archived=1` 连归档一起给）
-      expect(js).toContain("fetch('/sessions' + (showArchived ? '?archived=1' : ''))")
+      // 列会话（**按工作区分组** + 归档开关：缺省只要未归档的，`&archived=1` 连归档一起给）
+      expect(js).toContain("fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : ''))")
       // 审批条：ask/requested → 就地拍板（否则这一片就白接了 M2-12）
       expect(js).toContain("ev.type === 'ask/requested'")
       expect(js).toContain('showAsk')
@@ -494,11 +494,65 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("删除.textContent = '确认删除？（不可恢复）'")
       // 三个端点真的被调；归档开关真的改查询串
       for (const path of ['/sessions/rename', '/sessions/archive', '/sessions/delete']) expect(js).toContain(`'${path}'`)
-      expect(js).toContain("fetch('/sessions' + (showArchived ? '?archived=1' : ''))")
+      expect(js).toContain("fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : ''))")
       // 点外面 / Esc 收起菜单
       expect(js).toContain('function closeRowMenu')
     } finally {
       await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 20：工作区菜单式切换 + 侧栏按工作区分组（别的根只读，点它=先切根）', async () => {
+    const dir = await tempDir()
+    // **隔离 HOME**：工作区登记表在 `<HOME>/.config/daluo/` 下，不隔离就会读到**本机真实的**登记表，
+    // 于是「活动根排最前」这种断言会被别人的工作区搅乱（同日的教训：碰 HOME 的判据必须先隔离）。
+    const realHome = process.env.HOME
+    if (!join(dir, 'home').startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
+    process.env.HOME = join(dir, 'home')
+    const h = await startServer(dir)
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 菜单：骨架在 + 读已登记列表 + 「浏览目录…」才是 picker
+      expect(html).toContain('id="wsmenu"')
+      expect(js).toContain("fetch('/workspaces')")
+      expect(js).toContain('function toggleWorkspaceMenu')
+      expect(js).toContain("el('button', '', '浏览目录…')")
+      expect(js, '点头部项目名开菜单（不再直接弹目录浏览器）').toContain("$('ws').onclick = function () { toggleWorkspaceMenu() }")
+      // 分组：走 grouped 端点、活动组在 app、别的根只读且**不给行操作**、点别的根=先切根
+      expect(js).toContain("fetch('/sessions?grouped=1'")
+      expect(js).toContain('function renderGroup(rows, opts)')
+      expect(js).toContain('rememberSession(row.name, opts.root)')
+      expect(js).toContain('switchWorkspaceTo(opts.root, row.name)')
+      expect(js, '别的根不给行操作（给了也只会 400，那是假按钮）').toContain('if (opts.active === true) {')
+      // 端点真答。**顺序有讲究**：先问分组（此时登记表是空的）——这样「列出活动根」这件事
+      // 必须由**这一次请求自己**把活动根补登记上（否则切走之后菜单里就再也找不到它了）；
+      // 若先问 `/workspaces`，它的补登记会把这个洞盖住（变异②不红就是因为这个）。
+      const { realpath } = await import('node:fs/promises')
+      const 单组 = (await (await fetch(`${h.base}/sessions?grouped=1`, { headers: { cookie: h.cookie } })).json()) as { groups: { active: boolean; root: string; sessions: unknown[] }[] }
+      expect(单组.groups.length).toBe(1)
+      expect(单组.groups[0]!.active, '登记表空时也把活动根列出来（否则菜单/分组里连当前都没有）').toBe(true)
+      expect(await realpath(单组.groups[0]!.root)).toBe(await realpath(dir))
+      // **两个工作区**才让「排最前 / 只读列出」这两条承重：切到另一个根（顺带把它登记上）。
+      // 注意放在**假 HOME 之内**：切换目标要过「允许浏览的根」那道门（缺省 `[$HOME]`），
+      // 放到外面会被 400 拦下——那道门是对的，是判据自己站错了地方。
+      const 第二 = join(dir, 'home', 'proj2')
+      await mkdir(第二, { recursive: true })
+      const 切 = await fetch(`${h.base}/workspace`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify({ path: 第二 }) })
+      expect(切.status).toBe(200)
+      const 分组 = (await (await fetch(`${h.base}/sessions?grouped=1`, { headers: { cookie: h.cookie } })).json()) as { groups: { active: boolean; root: string; exists: boolean; sessions: unknown[] }[] }
+      expect(分组.groups.length, '两个根都要在列表里（跨根只读列出）').toBe(2)
+      expect(分组.groups[0]!.active, '活动工作区排最前（用户在看的是它）').toBe(true)
+      expect(await realpath(分组.groups[0]!.root)).toBe(await realpath(第二))
+      expect(分组.groups[1]!.active).toBe(false)
+      expect(await realpath(分组.groups[1]!.root), '另一个根也如实列出').toBe(await realpath(dir))
+      const 菜单2 = (await (await fetch(`${h.base}/workspaces`, { headers: { cookie: h.cookie } })).json()) as { active: string; workspaces: { root: string; active: boolean }[] }
+      expect(await realpath(菜单2.active), '报的就是活动根（macOS 上 /var 与 /private/var 是同一处，按规范路径比）').toBe(await realpath(第二))
+      expect(菜单2.workspaces.length, '菜单里两个根都在（一个是切换过去的）').toBe(2)
+      expect(菜单2.workspaces.filter((w) => w.active === true).length).toBe(1)
+    } finally {
+      await h.close()
+      process.env.HOME = realHome
     }
   }, 60_000)
 
@@ -507,14 +561,16 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     try {
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
       // 选中会话时记住；加载后恢复；「新会话」清掉记忆（那一按的意思就是不再回到它）
-      expect(js).toContain("localStorage.setItem('daluo.session', name)")
+      expect(js).toContain("function rememberSession(name, root)")
+      expect(js, '记忆连根一起记（文件名跨工作区会重名）').toContain("JSON.stringify({ root: root, name: name })")
       expect(js).toContain("localStorage.getItem('daluo.session')")
       expect(js).toContain("localStorage.removeItem('daluo.session')")
       expect(js).toContain('function restoreSession()')
       // **只在列表里真有它时才订**：会话可能已被删除/归档——那种情况下不许订一个不存在的日志，
       // 也不许报错（安静停在空态并把记忆清掉）
       expect(js).toContain('var 在列表里 = ')
-      expect(js).toContain('if (在列表里) subscribe(want)')
+      expect(js, '**根要对上**才恢复（在 daluo 里刷新不该把 changxi 的同名会话捞出来）').toContain("var 根对上 = want.root === ($('ws').title || '')")
+      expect(js).toContain('if (根对上 && 在列表里) subscribe(want.name)')
       // 视图态就该是视图态：存 localStorage，**不写进服务端设置**（那是用户的偏好，不是「这台机器看到哪」）
       const prefs = await (await fetch(`${h.base}/settings`, { headers: { cookie: h.cookie } })).json() as { values: Record<string, unknown> }
       expect(Object.keys(prefs.values)).not.toContain('session')
