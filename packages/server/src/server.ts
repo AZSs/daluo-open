@@ -20,6 +20,7 @@ import {
   AgentRunner, createPolicy,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
+  searchSessions,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
@@ -34,6 +35,7 @@ import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessi
 import { fileErrorStatus, listWorkspace, readWorkspaceText } from './files.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
+import type { SessionIndex } from '@daluo/core'
 
 import {
   DEFAULT_SESSION_TTL_MS,
@@ -150,6 +152,10 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
  */
 const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
 
+/** 会话检索：一页的缺省与上限（判据：超上限**拒绝**而不是静默截断——与文件读面同一条口径）。 */
+const DEFAULT_SEARCH_LIMIT = 20
+const MAX_SEARCH_LIMIT = 100
+
 /**
  * 读 body：**按字节**计量（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符但有 ~1.2MB）。
  * 超限**不掐连接**：继续 drain（丢弃）到请求结束，让调用方收到真正的 **413**——
@@ -263,7 +269,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
    */
   let toolsAssembly: Promise<ToolAssembly> | undefined
-  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }> {
+  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (opts.tools) return { tools: opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
       cwd,
@@ -276,6 +282,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       tools: assembly.tools,
       ...(assembly.memory ? { memory: assembly.memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
+      ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),
     }
   }
 
@@ -455,6 +462,27 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         return json(200, buildTrajectory(log.snapshot()))
+      }
+      // 会话全文检索（spec/session-search.md）：跨会话搜**正文**（user 文本 / assistant 文本块，不含工具输出）。
+      // 真相仍是会话日志；索引只是**可丢弃的派生**（spec/derived-index.md C1：删掉它召回不变，回落扫描）。
+      // 复用装配里那个索引句柄（`ToolAssembly.sessionIndex`）——不另开一个库句柄、不另同步一遍。
+      if (method === 'GET' && url.pathname === '/search') {
+        const query = (url.searchParams.get('q') ?? '').trim()
+        // 空查询**拒绝**（不是空结果）：空结果看起来像「搜过了、确实没有」
+        if (query === '') return json(400, { error: '缺 q（非空查询串）', code: 'bad-request' })
+        const rawLimit = url.searchParams.get('limit')
+        const limit = rawLimit === null ? DEFAULT_SEARCH_LIMIT : Number(rawLimit)
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
+          return json(400, { error: `limit 必须是 1..${MAX_SEARCH_LIMIT} 的整数`, code: 'bad-request' })
+        }
+        const { sessionIndex } = await buildTools()
+        const { hits, filesScanned, skipped } = await searchSessions({
+          dir: sessionsDirOf(cwd),
+          query,
+          limit,
+          ...(sessionIndex ? { index: sessionIndex } : {}),
+        })
+        return json(200, { hits, filesScanned, skipped }, NOSNIFF)
       }
       // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。
       // 候选是「辅助」：路径门与遍历纪律都在 refs.ts（起点复用 M2-3 那道门、子项不跟随软链）。

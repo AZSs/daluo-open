@@ -120,6 +120,15 @@ aside.files{width:22rem;border-right:0;border-left:1px solid var(--line);backgro
 .frow.dir>.fname{color:var(--accent)}
 .frow.other{cursor:default;opacity:.6}
 .fnote,.ferr{font-size:11px;color:var(--muted);padding:.2rem .45rem}
+/* 正文检索命中（spec/session-search.md 呈现侧）：与「标题匹配的会话」同屏但视觉上分开，
+   命中正文按 3 行截断——列表是用来「认出是哪一条」的，不是用来读完的。 */
+.hithead{font-size:11px;color:var(--muted);padding:.45rem .35rem .15rem;border-top:1px solid var(--line);margin-top:.35rem}
+button.hit{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg,#fff);border-radius:6px;padding:.3rem .45rem;margin:.15rem 0;cursor:pointer;font-size:12px;color:var(--fg)}
+button.hit:hover{background:var(--soft)}
+button.hit .hitsnip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}
+button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-top:.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes flashbg{from{background:var(--warnbg,#fff8c5)}to{background:transparent}}
+.flash{animation:flashbg 1.6s ease-out 1;border-radius:6px}
 .ferr{color:var(--danger)}
 #fview .fpath2{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.3rem;word-break:break-all}
 #fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 ui-monospace,monospace}
@@ -140,7 +149,7 @@ body{background:var(--bg,#fff)}
   <aside>
     <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-expanded="true" title="点击收起/展开会话列表"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
     <button class="new" id="new-session">＋ 新会话</button>
-    <input class="filter" id="filter" type="search" placeholder="筛选会话…" aria-label="筛选会话">
+    <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文" aria-label="筛选会话">
     <div id="sessions"></div>
   </aside>
   <section>
@@ -167,6 +176,7 @@ export const UI_JS = `(function () {
   'use strict'
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
+  var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
 
   /** 相对时间（对齐 dsh 侧栏的 27d / 29d / 1mo 那种读法）。 */
   function age(ms) {
@@ -192,6 +202,19 @@ export const UI_JS = `(function () {
   function atBottom() { var s = stream(); return s.scrollHeight - s.scrollTop - s.clientHeight < 60 }
   function scroll() { var s = stream(); s.scrollTop = s.scrollHeight }
   function add(node) { var was = atBottom(); stream().appendChild(node); if (was) scroll() }
+  /** 带 seq 的追加：检索命中靠它**滚到那一条**（pendingSeq 由 openHit 设置，命中一次即清）。 */
+  function addSeq(node, seq) {
+    node.setAttribute('data-seq', String(seq))
+    var was = atBottom()
+    stream().appendChild(node)
+    if (pendingSeq !== null && seq >= pendingSeq) {
+      pendingSeq = null
+      node.className += ' flash'
+      node.scrollIntoView({ block: 'center' })
+      return
+    }
+    if (was) scroll()
+  }
   function note(text) { add(el('div', 'note', text)) }
 
   /* md-core:start —— Markdown 子集：**纯函数、不碰 DOM**（判据直接拿发出去的这段源码跑真输入）。
@@ -512,6 +535,50 @@ export const UI_JS = `(function () {
       .catch(function (e) { note('轨迹取不到：' + e) })
   }
 
+  var searchHits = [], searchNote = '', searchTimer = null
+
+  /** 内容检索（spec/session-search.md）：一个框两件事——**标题/文件名**本地即时筛，
+      正文（user 文本 / assistant 文本块）走服务端检索。命中可点，点开跳到那一条。 */
+  function runSearch() {
+    var q = ($('filter').value || '').trim()
+    if (q === '') { searchHits = []; searchNote = ''; return loadSessions() }
+    fetch('/search?q=' + encodeURIComponent(q)).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      if (res.status !== 200) { searchHits = []; searchNote = '内容检索不可用：' + (res.j.error || res.status) }
+      else {
+        searchHits = res.j.hits || []
+        // 读数如实报：跳过（读不到）的会话要说出来，否则「没搜到」会被当成「确实没有」
+        searchNote = (res.j.skipped && res.j.skipped.length) ? (res.j.skipped.length + ' 个会话读不到，未参与检索') : ''
+      }
+      return loadSessions()
+    }).catch(function (e) { searchHits = []; searchNote = '内容检索失败：' + e; return loadSessions() })
+  }
+
+  function scheduleSearch() {
+    if (searchTimer !== null) clearTimeout(searchTimer)
+    searchTimer = setTimeout(function () { searchTimer = null; runSearch() }, 250)
+  }
+
+  /** 命中区：附在会话列表之后（标题匹配与会话列表同屏，正文命中往下排）。 */
+  function appendHits(box, q) {
+    if (q === '') return
+    if (searchNote !== '') box.appendChild(el('div', 'fnote', searchNote))
+    if (searchHits.length === 0) {
+      box.appendChild(el('div', 'sesspath', searchNote === '' ? '正文里没有匹配「' + q + '」的内容' : '（未检索到可用的正文命中）'))
+      return
+    }
+    box.appendChild(el('div', 'hithead', '正文命中 ' + searchHits.length + ' 条'))
+    searchHits.forEach(function (hit) {
+      var b = el('button', 'hit')
+      b.title = hit.file + ' 第 ' + hit.seq + ' 条'
+      b.appendChild(el('div', 'hitsnip', hit.snippet))
+      b.appendChild(el('div', 'hitmeta', hit.file + ' · 第 ' + hit.seq + ' 条 · ' + (hit.role === 'user' ? '用户' : '助手')))
+      b.onclick = function () { subscribe(hit.file, hit.seq) }
+      box.appendChild(b)
+    })
+  }
+
   function loadSessions() {
     return fetch('/sessions').then(function (r) { return r.json() }).then(function (j) {
       var box = $('sessions'); box.textContent = ''
@@ -527,7 +594,8 @@ export const UI_JS = `(function () {
       }) : all
       $('ws-count').textContent = q ? list.length + '/' + all.length : (all.length ? String(all.length) : '')
       if (!list.length) {
-        box.appendChild(el('div', 'sesspath', all.length ? '（没有匹配「' + q + '」的会话）' : '这个工作区还没有会话——在下面提问就会创建第一个'))
+        box.appendChild(el('div', 'sesspath', all.length ? '（标题里没有匹配「' + q + '」的会话）' : '这个工作区还没有会话——在下面提问就会创建第一个'))
+        appendHits(box, q)
         return
       }
       list.forEach(function (row) {
@@ -542,8 +610,9 @@ export const UI_JS = `(function () {
     })
   }
 
-  function subscribe(name) {
+  function subscribe(name, jumpSeq) {
     current = name
+    pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
     seen = new Set(); tools = new Map(); hideAsk()
@@ -599,7 +668,7 @@ export const UI_JS = `(function () {
   }
 
   function render(ev) {
-    if (ev.type === 'message/user') { var u = el('div', 'msg user'); u.appendChild(el('div', '', ev.content)); return add(u) }
+    if (ev.type === 'message/user') { var u = el('div', 'msg user'); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
     if (ev.type === 'message/assistant') {
       var block = el('div', 'msg assistant')
       ;(ev.content || []).forEach(function (part) {
@@ -615,7 +684,7 @@ export const UI_JS = `(function () {
         }
       })
       if (ev.usage) block.appendChild(el('div', 'usage', 'tokens: ' + (ev.usage.promptTokens || 0) + ' → ' + (ev.usage.completionTokens || 0)))
-      return add(block)
+      return addSeq(block, ev.seq)
     }
     if (ev.type === 'tool/result') {
       var text = outputText(ev.output)
@@ -633,7 +702,7 @@ export const UI_JS = `(function () {
     if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question)  // M2-12：就地拍板
     if (ev.type === 'ask/answered') return hideAsk()
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
-    add(el('div', 'meta', metaOf(ev)))
+    addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
 
   function metaOf(ev) {
@@ -923,7 +992,7 @@ export const UI_JS = `(function () {
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
   $('files-close').onclick = function () { setFiles(false) }
   if (localStorage.getItem('daluo.files') === '1') setFiles(true)
-  $('filter').oninput = loadSessions
+  $('filter').oninput = function () { loadSessions(); scheduleSearch() }
   $('new-session').onclick = newSession
   $('wsgroup').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
   $('wsgroup').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('wsgroup').click() } }

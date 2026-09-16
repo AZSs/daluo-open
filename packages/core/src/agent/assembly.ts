@@ -17,6 +17,7 @@ import { recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
 import { createLspAssembly } from '../lsp/manager.ts'
 import { parseLspServersEnv } from '../lsp/env.ts'
 import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
+import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
@@ -28,6 +29,12 @@ export interface ToolAssembly {
   memory?: MemoryStores
   /** write/edit 后置诊断 probe（未配 LSP → undefined）。 */
   probe?: DiagnosticsProbeFn
+  /**
+   * 会话检索索引（spec/derived-index.md 第一实例）；`DALUO_SEARCH_INDEX=off` 时为 undefined。
+   * **为什么把它露出来**：索引是**有状态派生件**（一个库句柄 + 同步状态），宿主面（如 server 的 `/search`）
+   * 该复用它，而不是各开一个句柄、各同步一遍。
+   */
+  sessionIndex?: SessionIndex
   /** 关全部外部资源（LSP server + MCP server + 检索索引；幂等）。 */
   close(): Promise<void>
 }
@@ -82,6 +89,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     tools,
     ...(memory ? { memory } : {}),
     ...(lsp ? { probe: lsp.probe } : {}),
+    ...(sessionIndex ? { sessionIndex } : {}),
     close: async () => {
       await lsp?.close()
       mcp?.close()
