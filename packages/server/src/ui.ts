@@ -33,8 +33,15 @@ header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.
 #title{font:12px ui-monospace,monospace}
 header b{font-size:1rem}
 main{flex:1;display:flex;min-height:0}
-aside{width:16rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem;background:var(--soft)}
-aside button.sess{display:block;width:100%;text-align:left;border:0;background:none;padding:.35rem .5rem;border-radius:6px;font:12px ui-monospace,monospace;cursor:pointer;color:var(--accent);overflow:hidden;text-overflow:ellipsis}
+aside{width:17rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem;background:var(--soft);display:flex;flex-direction:column;gap:.4rem}
+.wsgroup{display:flex;align-items:baseline;gap:.4rem;padding:.1rem .35rem;min-width:0}
+.wstitle{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wscount{font-size:11px;color:var(--muted)}
+.filter{width:100%;padding:.3rem .5rem;border:1px solid var(--line);border-radius:6px;font-size:12px;background:#fff}
+.sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
+aside button.sess{display:block;width:100%;text-align:left;border:0;background:none;padding:.35rem .5rem;border-radius:6px;font-size:13px;cursor:pointer;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
+aside button.sess .fn{display:block;font:11px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 aside button.sess:hover{background:#eaeef2}
 aside button.sess.active{background:#ddf4ff;font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -66,7 +73,11 @@ button:disabled{opacity:.5;cursor:default}
   <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
 <main>
-  <aside id="sessions"></aside>
+  <aside>
+    <div class="wsgroup"><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
+    <input class="filter" id="filter" type="search" placeholder="筛选会话…" aria-label="筛选会话">
+    <div id="sessions"></div>
+  </aside>
   <section>
     <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
@@ -85,6 +96,16 @@ export const UI_JS = `(function () {
   'use strict'
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
+
+  /** 相对时间（对齐 dsh 侧栏的 27d / 29d / 1mo 那种读法）。 */
+  function age(ms) {
+    var s = (Date.now() - ms) / 1000
+    if (s < 90) return '刚刚'
+    if (s < 3600) return Math.round(s / 60) + 'm'
+    if (s < 86400) return Math.round(s / 3600) + 'h'
+    if (s < 2592000) return Math.round(s / 86400) + 'd'
+    return Math.round(s / 2592000) + 'mo'
+  }
 
   function el(tag, cls, text) {
     var n = document.createElement(tag)
@@ -144,11 +165,28 @@ export const UI_JS = `(function () {
   function loadSessions() {
     return fetch('/sessions').then(function (r) { return r.json() }).then(function (j) {
       var box = $('sessions'); box.textContent = ''
-      var list = j.sessions || []
-      if (!list.length) { box.appendChild(el('div', 'meta', '还没有会话')); return }
-      list.slice().reverse().forEach(function (name) {
-        var b = el('button', 'sess' + (name === current ? ' active' : ''), name)
-        b.onclick = function () { subscribe(name) }
+      var all = j.sessions || []
+      // 侧栏分组头：本服务只服务**一个工作区**（cwd），所以这里是「工作区 + 其下会话」的一级分组，
+      // 不是跨工作区浏览（那要服务端能读别的 root，另案）
+      var cwd = $('ws').title || ''
+      $('ws-title').textContent = cwd.split('/').filter(Boolean).pop() || cwd
+      var q = ($('filter').value || '').trim()
+      // 筛选同时匹配**标题与文件名**（用户记得的是标题，不一定记得 s-1789…）
+      var list = q ? all.filter(function (r) {
+        return (r.name + ' ' + (r.title || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0
+      }) : all
+      $('ws-count').textContent = q ? list.length + '/' + all.length : (all.length ? String(all.length) : '')
+      if (!list.length) {
+        box.appendChild(el('div', 'sesspath', all.length ? '（没有匹配「' + q + '」的会话）' : '这个工作区还没有会话——在下面提问就会创建第一个'))
+        return
+      }
+      list.forEach(function (row) {
+        var b = el('button', 'sess' + (row.name === current ? ' active' : ''))
+        b.title = row.name          // 文件名做 tooltip（daluo chat --resume 要用的就是它）
+        b.appendChild(el('span', '', row.title || row.name))   // 有标题优先显示标题（对齐 dsh 的侧栏）
+        if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
+        if (row.title) b.appendChild(el('span', 'fn', row.name))
+        b.onclick = function () { subscribe(row.name) }
         box.appendChild(b)
       })
     })
@@ -261,7 +299,7 @@ export const UI_JS = `(function () {
     var prompt = $('prompt').value.trim()
     if (!prompt || $('send').disabled) return
     $('prompt').value = ''
-    $('send').disabled = true
+    sending = true; syncSend()
     // **先订阅再发**：会话文件此刻还不存在也没关系（服务端会等它出现），
     // 于是这一轮的读文件/改代码/跑命令能实时出现在右边，而不是等整轮跑完才「啪」地出现。
     var name = 's-' + Date.now() + '.jsonl'
@@ -275,11 +313,16 @@ export const UI_JS = `(function () {
         else note('本轮结束' + (res.j.reply ? '：' + short(res.j.reply, 200) : ''))
       })
       .catch(function (err) { note('请求失败：' + err) })
-      .then(function () { $('send').disabled = false; loadSessions() })
+      .then(function () { sending = false; syncSend(); loadSessions() })
   }
 
+  function syncSend() { $('send').disabled = sending || $('prompt').value.trim() === '' }
+  var sending = false
+  $('prompt').oninput = syncSend
+  syncSend()
   $('composer').onsubmit = send
   $('prompt').onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) send(e) }
+  $('filter').oninput = loadSessions
   $('mode').onclick = toggleMode
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }
