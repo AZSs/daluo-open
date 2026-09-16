@@ -24,8 +24,10 @@ select.chip{cursor:pointer;max-width:16rem;font:12px ui-monospace,monospace;colo
 select.chip:hover{color:var(--fg)}
 /* 项目选择器（spec/settings.md 决策 4）：模态 + 一层目录列表。选完 reload——最省状态、
    最不容易出现「界面说切了、底下没切」。 */
-.modal{position:fixed;inset:0;background:rgba(0,0,0,.32);display:flex;align-items:center;justify-content:center;z-index:20}
-.modal .box{width:32rem;max-width:92vw;max-height:76vh;display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+/* 项目选择器：**不是全屏模态**——它只是个目录导航列表。全屏遮罩会把正文和输入框全挡住，
+   用户点什么都穿不过去（实测：连点输入框都会被判「被遮挡」）。改成贴住头部的浮层 + 点外面收起。 */
+.modal{position:fixed;top:3rem;left:1rem;z-index:20;display:block;background:none}
+.modal .box{width:32rem;max-width:92vw;max-height:70vh;display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
 .modal .phead{border-bottom:1px solid var(--line);font-weight:600}
 .modal .pfoot{border-top:1px solid var(--line)}
@@ -982,7 +984,14 @@ export const UI_JS = `(function () {
   }
   $('picker-close').onclick = closePicker
   $('picker-choose').onclick = choosePicker
-  $('picker').onclick = function (e) { if (e.target === $('picker')) closePicker() }
+  // 点外面收起：**capture 阶段**，这样点到任何别处都能收（含被浮层压在下面的正文/输入框——
+  // 它们现在真的能点到了）。跳过「项目名」那颗按钮自己（否则点它开、同一拍又关）。
+  document.addEventListener('click', function (e) {
+    if ($('picker').hidden) return
+    const t = e.target
+    if (t === $('ws') || (t instanceof Node && $('picker').contains(t))) return
+    closePicker()
+  }, true)
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
   loadWorkspace()
   loadModels()
@@ -1058,7 +1067,8 @@ export const UI_JS = `(function () {
   }
 
   $('prompt').oninput = function () { syncSend(); scheduleRefs() }
-  $('prompt').onfocus = closePicker // 点输入框 = 要打字，不该被模态挡着
+  // 兜底：键盘 Tab 到输入框时也收起（鼠标点击**不需要**它——浮层不再盖住输入框了）
+  $('prompt').onfocus = closePicker
   $('prompt').onclick = scheduleRefs
   $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
   syncSend()
