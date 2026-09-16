@@ -20,6 +20,8 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 .spacer{flex:1}
 button.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace;color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
+select.chip{cursor:pointer;max-width:16rem;font:12px ui-monospace,monospace;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.1rem .4rem}
+select.chip:hover{color:var(--fg)}
 /* 项目选择器（spec/settings.md 决策 4）：模态 + 一层目录列表。选完 reload——最省状态、
    最不容易出现「界面说切了、底下没切」。 */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.32);display:flex;align-items:center;justify-content:center;z-index:20}
@@ -151,7 +153,7 @@ body{background:var(--bg,#fff)}
 </style></head>
 <body>
 <header>
-  <b>daluo</b><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><span class="meta" id="title"></span>
+  <b>daluo</b><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><select class="chip" id="model" title="会话内模型（下一个请求生效）"></select><span class="meta" id="title"></span>
   <span class="spacer"></span>
   <button class="btn" id="theme" title="跟随系统 / 亮 / 暗">主题：系统</button>
   <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel">文件</button>
@@ -645,6 +647,7 @@ export const UI_JS = `(function () {
     exp.hidden = false
     $('mode').hidden = false
     loadSessions()
+    loadModels() // 换会话 ⇒ 当前模型可能不同（每个会话各记各的）
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
     es.onmessage = function (m) {
       var ev
@@ -819,6 +822,48 @@ export const UI_JS = `(function () {
       .catch(function (e) { $('picker-note').textContent = '切不了：' + e })
   }
 
+  /**
+   * 模型下拉（spec/session-model.md 呈现侧）：目录来自 GET /models，切换走 POST /session-model。
+   * 三条呈现纪律：①**当前值永远在列表里**（否则会显示「当前模型不在可选列表」这种自相矛盾）；
+   * ②清单探不到时把 failure 说出来（页面要知道自己看的是**不完整**清单）；③没验过就说没验过
+   * （checked:false 一律如实回显，不假装验过）。
+   */
+  function loadModels() {
+    return fetch('/models' + (current ? '?session=' + encodeURIComponent(current) : ''))
+      .then(function (r) { return r.json() })
+      .then(function (j) {
+        var sel = $('model')
+        sel.textContent = ''
+        ;(j.models || []).forEach(function (m) {
+          var opt = document.createElement('option')
+          opt.value = m
+          opt.textContent = m
+          if (m === j.current) opt.selected = true
+          sel.appendChild(opt)
+        })
+        sel.title = '会话内模型：' + (j.current || '?') + '（来源：' +
+          (j.currentSource === 'session' ? '本会话' : j.currentSource === 'settings' ? '设置默认' : '启动配置') +
+          '）；切换对**下一个请求**生效' + (j.failure ? '——目录不完整：' + j.failure : '')
+      }).catch(function () { /* 取不到就留着空下拉，不编造 */ })
+  }
+
+  function switchModel(model) {
+    if (!model) return
+    var body = { model: model }
+    if (current) body.session = current
+    fetch('/session-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) return note('切模型失败：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）')
+        note('模型已切到 ' + res.j.model + '（' + (current ? '本会话' : '作为新会话的默认') + '；下一个请求生效）' +
+          (res.j.checked === true ? '' : '——**没验过**：目录取不到') +
+          (res.j.defaultSaved === false ? '；默认没存上（选择已在会话日志里）' : ''))
+      })
+      .catch(function (e) { note('切模型失败：' + e) })
+  }
+
+  $('model').onchange = function (e) { switchModel(e.target.value) }
+
   /** 头部项目名：显示**项目名**（tooltip 给全路径——列表筛选还要用 title 里的路径）。 */
   function loadWorkspace() {
     return fetch('/workspace').then(function (r) { return r.json() }).then(function (j) {
@@ -840,6 +885,7 @@ export const UI_JS = `(function () {
   $('picker').onclick = function (e) { if (e.target === $('picker')) closePicker() }
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
   loadWorkspace()
+  loadModels()
 
   function syncSend() { $('send').disabled = sending || $('prompt').value.trim() === '' }
   var sending = false
