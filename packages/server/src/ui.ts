@@ -92,6 +92,13 @@ button.new:hover{background:var(--soft)}
 aside button.sess{display:block;width:100%;text-align:left;border:0;background:none;padding:.35rem .5rem;border-radius:6px;font-size:13px;cursor:pointer;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 /* 会话行操作（对齐 dsh 的 Session actions）：悬停才出现「⋯」，点开一个小菜单；改名在行内做 */
+/* 状态点：6px 圆点 + 只有颜色是不够的（title/aria-label 给文字线索）；运行中做个缓慢呼吸，
+   prefers-reduced-motion 下不动（同本页其它动画的约定）。 */
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:0 0 auto;margin-right:.35rem}
+.dot.wait{background:var(--warn)}
+.dot.run{background:var(--accent);animation:dotpulse 1.6s ease-in-out infinite}
+@keyframes dotpulse{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion: reduce){.dot.run{animation:none}}
 .sessrow{position:relative;display:flex;align-items:center;gap:.15rem}
 .sessrow button.sess{min-width:0}
 .sessmore{border:0;background:none;color:var(--muted);cursor:pointer;font:14px ui-monospace,monospace;padding:0 .3rem;border-radius:6px;visibility:hidden}
@@ -970,6 +977,17 @@ export const UI_JS = `(function () {
    * 别的根只列出来、点它 = **先切根再打开**（切完重载，靠刚做的「刷新记得住会话」回到那一条）。
    * 别的根的行**不给行操作**（重命名/归档/删除都走活动根的路径门，给了也只会 400——不给假按钮）。
    */
+  /** 会话行状态点：等拍板（warn）> 运行中（accent）> 什么都不画。 */
+  function statusDot(row) {
+    var kind = row.waiting === true ? 'wait' : row.running === true ? 'run' : ''
+    if (kind === '') return null
+    var d = el('span', 'dot ' + kind)
+    var text = kind === 'wait' ? '在等你拍板' : '运行中'
+    d.setAttribute('aria-label', text)
+    d.title = text
+    return d
+  }
+
   function renderGroup(rows, opts) {
     var box = $('sessions')
     var h = el('div', 'wsgroup-head')
@@ -983,6 +1001,10 @@ export const UI_JS = `(function () {
       var b = el('button', 'sess' + (row.name === current && opts.active === true ? ' active' : ''))
       if (row.title) titleOf[row.name] = row.title
       b.title = row.name
+      // 状态点（spec/web-ui.md 决策 18）：**等你拍板 > 运行中**（要人介入的排前面，同 dsh 的优先级），
+      // 两者都没有就不画（不占位）。文字线索给读屏：aria-label 说清"在等你拍板"而不是只有颜色。
+      var dot = statusDot(row)
+      if (dot) b.appendChild(dot)
       var label = el('span', '', row.title || row.name)
       b.appendChild(label)
       if (row.archived === true) label.appendChild(el('span', 'badge-archived', '归档'))
@@ -1208,6 +1230,7 @@ export const UI_JS = `(function () {
    * （本注释在 template literal 里：**不能出现反引号**——它会提前闭合模板。这条踩过一次。）
    */
   function showAsk(id, question) {
+    loadSessions() // 侧栏那格"等你拍板"要及时亮（状态是从日志判的，重列即拿到）
     var session = current
     $('ask-q').textContent = '需要你拍板：' + question
     $('ask').className = 'on'
@@ -1223,7 +1246,7 @@ export const UI_JS = `(function () {
     }).catch(function () { askId = id })
     $('ask-allow').disabled = false; $('ask-deny').disabled = false
   }
-  function hideAsk() { askId = null; $('ask').className = '' }
+  function hideAsk() { askId = null; $('ask').className = ''; loadSessions() }
   function answer(allow) {
     if (!askId || !current) return
     var id = askId
@@ -2006,6 +2029,7 @@ export const UI_JS = `(function () {
   function setRunning(now) {
     if (isRunning === now) return
     isRunning = now
+    loadSessions() // 侧栏的"运行中"那格跟着变（服务端从进程内的运行态判，重列即拿到）
     $('stop').hidden = !now // 停止只在跑着时有意义（空闲时点它只会拿到 409）
     syncSend()
     loadQueue() // 跑起来/跑完了，待发列表都可能变

@@ -671,6 +671,23 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 32：会话行状态点（等你拍板 > 运行中 > 不画）', () => {
+    const html = uiHtml('', '')
+    expect(html).toContain('.dot{width:6px;height:6px')
+    expect(html).toContain('.dot.wait{background:var(--warn)}')
+    expect(html).toContain('.dot.run{background:var(--accent)')
+    expect(html, '运行中的呼吸要在 prefers-reduced-motion 下停').toContain('@media (prefers-reduced-motion: reduce){.dot.run{animation:none}}')
+    // 优先级：等拍板压过运行中（要人介入的排前面）；两者都没有 → 不画（不占位）
+    expect(UI_JS).toContain("var kind = row.waiting === true ? 'wait' : row.running === true ? 'run' : ''")
+    expect(UI_JS).toContain("if (kind === '') return null")
+    // **颜色之外要有文字线索**（读屏读得到，且鼠标悬停有说明）——只有颜色就是"看得见的人才知道"
+    expect(UI_JS).toContain("d.setAttribute('aria-label', text)")
+    expect(UI_JS).toContain("d.title = text")
+    // 接线：行里真的挂了、状态变化时会重列（否则点亮的格子不会灭）
+    expect(UI_JS).toContain('var dot = statusDot(row)')
+    expect(UI_JS).toContain('loadSessions() // 侧栏那格"等你拍板"要及时亮')
+  })
+
   it('★ 判据 31：GFM 表格（模型经常吐表格；此前原样显示竖线）', () => {
     const start = UI_JS.indexOf('/* md-core:start')
     const end = UI_JS.indexOf('/* md-core:end */')
