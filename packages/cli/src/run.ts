@@ -197,7 +197,7 @@ async function main() {
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
       // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）
-      ...(streaming ? { stream: true, onAssistantText: (t: string) => process.stdout.write(t) } : {}),
+      ...(streaming ? { stream: true, onModelDelta: (d) => { if (d.kind === 'text') process.stdout.write(d.text) } } : {}), // 思维链不刷 stdout（CLI 是行输出，混排会脏）
       onToolCall: (e) => console.error(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
       onToolResult: (e) => { if (!e.ok) console.error(`  ⚠ ${e.toolName} 失败`) },
       // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过

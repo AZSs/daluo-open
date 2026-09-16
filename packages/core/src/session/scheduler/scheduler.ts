@@ -53,10 +53,10 @@ export interface StepContext {
   memorySession?: { injected: Set<string>; used: number }
   /** 自适应 token 估算器（usage 自校准；chat 可共享同一单例跨 run 累积比值）。 */
   tokenEstimator?: import('../../session/token-estimator.ts').TokenEstimator
-  /** 流式请求（B2）：request 用 completeStream（逐块 + 聚合），文本增量经 onAssistantText 实时外发。 */
+  /** 流式请求（B2）：request 用 completeStream（逐块 + 聚合），增量（正文/思维链）经 onModelDelta 实时外发。 */
   useStream?: boolean
-  /** assistant 文本增量回调（流式渲染用，每 delta 文本段）。 */
-  onAssistantText?: (text: string) => void
+  /** assistant 增量回调（流式渲染用，每 delta 一段；kind 在载荷里）。 */
+  onModelDelta?: (delta: import('../../agent/runner.ts').ModelDelta) => void
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */

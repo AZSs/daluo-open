@@ -362,6 +362,20 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("seen = new Set(); tools = new Map(); turnCards = [];")
   })
 
+  it('★ 判据 15：进行中的气泡把思维链单独画一块（thinking 可见，但不假装能翻历史）', () => {
+    // 这一条是**接线判据**：思维链的渲染是 DOM 代码（不是纯函数），判据能钉的是「帧被分开处理了」+
+    // 「真的建了那一块」+「气泡收掉时一起清」。管线与契约由 core 的流式判据和
+    // `live.test.ts` 判据 4（思维链走 /live、**一个字节不进日志**）各自钉住。
+    expect(UI_JS).toContain("if (typeof frame.reasoning === 'string')")
+    expect(UI_JS).toContain("liveThink = el('div', 'think streaming-think')")
+    expect(UI_JS).toContain("el('div', 'think-head', '思考中…')")
+    expect(UI_JS).toContain("liveThink.querySelector('.think-head').textContent = '思考过程（已结束）'")
+    expect(UI_JS).toContain('liveThinkBody.textContent += frame.reasoning')
+    expect(UI_JS, '气泡收掉时要一起清（否则下次流式继承上一轮的思维链）').toContain('liveThink = null; liveThinkBody = null')
+    // 页面里不许出现「推理」的持久化痕迹（它不落日志：不许在历史渲染里出现 think 块）
+    expect(UI_JS).not.toContain("part.type === 'reasoning'")
+  })
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

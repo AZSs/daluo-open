@@ -83,7 +83,7 @@ const requestStep: Step = {
   },
 }
 ```
-- 从 fold 态（log.state）取 messages 喂 LLM；reasoning_content 丢弃（契约决策）。
+- 从 fold 态（log.state）取 messages 喂 LLM；reasoning_content 丢弃（契约决策）。**但流式下它会经 `onAssistantDelta({kind:'reasoning'})` 外发**（2026-09-16，spec/streaming.md 演进2）：丢弃说的是**日志**，不是显示。
 - **complete 带 model 覆盖**：transport 的 `LlmClient.complete(messages, { model })` 支持按请求覆盖 model + `LlmClient.model` getter（before/request 决策点改 model 生效）——transport 的向后兼容增强，见 spec/llm-transport.md。
 - 决策点 dispatch 失败/LLM 抛错 → step throw → scheduler 上抛 → **v1 runner 原样上抛**（测试④锁 run rejects）。on/error 决策点转错误输出是后续（RunOutput 当前无 error 通道）。
 

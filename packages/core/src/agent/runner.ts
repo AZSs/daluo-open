@@ -68,6 +68,18 @@ import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool
 /** 单次 run 内消费的 queued 回合上限（spec/input-queue.md 决策 2）：没有它，一个持续入队的宿主能让 run 永不返回。 */
 export const MAX_QUEUED_TURNS_PER_RUN = 16
 
+/**
+ * 流式增量：**模型这次吐出来的一段东西**——正文，或思维链（deepseek 系 `reasoning_content`）。
+ *
+ * 一个通道、kind 在载荷里：两条并行回调（text / reasoning）迟早漂移，而传输层本来就是这么分的
+ * （`LlmClient.completeStream` 的 `onDelta({kind, text})`）。**不叫 AssistantDelta**：那是日志里
+ * `assistant/delta` **事件**的名字（投影忽略、仅渲染消费），两个东西同名只会让人读错。
+ */
+export interface ModelDelta {
+  readonly kind: 'text' | 'reasoning'
+  readonly text: string
+}
+
 export interface RunInput {
   prompt: string
   sessionId: string
@@ -186,10 +198,16 @@ export interface RunInput {
   }
   /** 自适应 token 估算器（usage 自校准，压缩阈值用；chat 传共享单例跨 run 累积，缺省每 run 新建）。 */
   tokenEstimator?: import('../session/token-estimator.ts').TokenEstimator
-  /** 流式请求（B2）：request 用 completeStream，assistant 文本经 onAssistantText 实时外发渲染。 */
+  /**
+   * 流式请求（B2）：request 用 completeStream，增量（正文与**思维链**）经 onModelDelta 实时外发渲染。
+   *
+   * 思维链**只走这条通道、不进事件日志**（`spec/llm-transport.md` 决策 Q1：reasoning 不是会话真相，
+   * 仅供显示/诊断；不为它改 SessionEvent 契约）。所以它是「看着它在想」，不是「事后能翻」——
+   * 历史里没有它。判据把这条钉死：reasoning 增量到得了回调，且落盘的 message/assistant 里**没有**它。
+   */
   stream?: boolean
-  /** assistant 文本增量回调（流式渲染；配合 stream）。 */
-  onAssistantText?: (text: string) => void
+  /** assistant 增量回调（流式渲染；配合 stream）。正文与思维链**同一条通道**，kind 在载荷里。 */
+  onModelDelta?: (delta: ModelDelta) => void
   /**
    * 工具执行进度回调（spec/agent-complete.md G2）：工具真正执行前/后外发，
    * 供 CLI/TUI 显示「正在做什么」（此前一次 tool 循环屏幕静止数十秒）。
@@ -774,7 +792,7 @@ export class AgentRunner {
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
-      ...(input.stream ? { useStream: true, onAssistantText: input.onAssistantText } : {}),
+      ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       // 缺省即接**持久队列**的 steering 项（宿主零接线就有 mid-turn steer）；显式传入则覆盖

@@ -10,7 +10,7 @@ import { readFileTool } from '../../src/agent/tools/index.ts'
 
 /**
  * 工具执行进度可见（spec/agent-complete.md G2）：run 期间经 onToolCall/onToolResult
- * 外发工具执行事件——用户能看到 agent 在 grep 还是在跑测试（此前只有 onAssistantText）。
+ * 外发工具执行事件——用户能看到 agent 在 grep 还是在跑测试（此前只有 assistant 文本增量）。
  */
 
 const dirs: string[] = []

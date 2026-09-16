@@ -161,7 +161,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           ...(opts.env ? { env: opts.env } : {}),
           ...(opts.tokenEstimator ? { tokenEstimator: opts.tokenEstimator } : {}),
           ...(opts.stream
-            ? { stream: true, onAssistantText: opts.writeDelta ?? ((s: string) => write(s)) }
+            ? { stream: true, onModelDelta: (d) => { if (d.kind === 'text') (opts.writeDelta ?? ((s: string) => write(s)))(d.text) } }
             : {}),
           ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
         })
