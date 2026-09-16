@@ -32,6 +32,7 @@ import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, readWorkspaceText } from './files.ts'
+import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 
 import {
@@ -390,6 +391,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             enableTeam: true,
             toolResultsDir: toolResultsDirOf(cwd),
             compact,
+            // `@` 引用指引（spec/file-reference.md 决策 4）：**常驻**一段固定文本——
+            // 与上游同款（它按 agent 注册一次常驻），且**每次请求完全相同** ⇒ 对提示词缓存友好。
+            // 为什么不按「检测到 @ 才加」：那要在服务端再写一份提及语法，与客户端那套（光标语法）
+            // 必然漂移——两条不同的活（服务端只需知道「有没有像提及的东西」）不值得合成一份四不像。
+            extraSystem: REFERENCE_PROMPT,
             // 审批/提问通道（spec/ask-channel.md 决策 3）：**缺省接管**——问题落成事件（UI 经 /events 可见）
             // + 进程内等待者，`/answer` 应答即放行。`opts.askUser/askQuestion` 显式传入则覆盖（显式优先）。
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
@@ -449,6 +455,16 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         return json(200, buildTrajectory(log.snapshot()))
+      }
+      // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。
+      // 候选是「辅助」：路径门与遍历纪律都在 refs.ts（起点复用 M2-3 那道门、子项不跟随软链）。
+      if (method === 'GET' && url.pathname === '/refs') {
+        try {
+          return json(200, await listCandidates(cwd, url.searchParams.get('query') ?? ''), NOSNIFF)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
       }
       // 工作区文件读面（spec/web-files.md，M2-3）：右侧文件树的宿主能力。**只读**。
       // 路径一律相对工作区根，走 files.ts 那道五层路径门（相对路径 / 无 .. / isWithinDir / realpath 包含 /

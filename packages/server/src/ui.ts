@@ -93,7 +93,15 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask.stale button{display:none}
 #ask .q{flex:1;font-size:13px}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
-form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem}
+form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;position:relative}
+/* 引用补全弹层（spec/file-reference.md 决策 2）：贴在输入框**上方**（bottom:100%），不按像素猜高度
+   ——输入框会随内容/换行变高。 */
+.refs{position:absolute;bottom:100%;left:.6rem;right:.6rem;margin-bottom:.35rem;max-height:13rem;overflow:auto;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.13);z-index:5}
+.refrow{display:flex;gap:.5rem;align-items:baseline;padding:.28rem .55rem;cursor:pointer;font:12px ui-monospace,monospace}
+.refrow:hover,.refrow.sel{background:var(--soft)}
+.refrow .rkind{flex:none;color:var(--muted);font-size:11px}
+.refrow .rpath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refnote{font-size:11px;color:var(--muted);padding:.3rem .55rem}
 textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
@@ -138,7 +146,7 @@ body{background:var(--bg,#fff)}
   <section>
     <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
-    <form id="composer"><textarea id="prompt" placeholder="问点什么，或让它去改代码（Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="send">发送</button></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="send">发送</button></form>
   </section>
   <aside class="files" id="files-panel" hidden>
     <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
@@ -336,6 +344,30 @@ export const UI_JS = `(function () {
     return blocks
   }
   /* md-core:end */
+
+  /* ref-core:start —— 「@」提及的光标语法（纯函数，判据直接拿这段源码跑真输入）。
+     语义借自上游 dsh 的 grammar.ts（packages/context/file-reference），三条都要：
+     ① @ 必须出现在**行首或空白之后**——邮箱里的 @ 不是补全触发点（这是最容易写漏的一条）；
+     ② 路径含空格用 @"..." 引号形式，**未闭合的引号也能继续补全**；
+     ③ 目录选中后**把引号留着**（@"dir/），好继续往里补。 */
+  function activeAtToken(line, cursorCol) {
+    var before = String(line).slice(0, cursorCol)
+    var quoted = /(?:^|\\s)(@"([^"]*))$/.exec(before)
+    if (quoted) return { prefix: quoted[1], query: quoted[2], quoted: true }
+    var plain = /(?:^|\\s)(@([^\\s]*))$/.exec(before)
+    if (!plain) return undefined
+    return { prefix: plain[1], query: plain[2], quoted: false }
+  }
+
+  /** 候选 → 插入文本。语法表示不了（控制字符/引号）就返回 undefined——**不插入**，别写出一个读不回的提及。 */
+  function formatMention(cand, preserveQuote) {
+    var path = cand.kind === 'directory' ? cand.path + '/' : cand.path
+    if (/[\\u0000-\\u001f\\u007f-\\u009f"]/.test(path)) return undefined
+    var quoted = preserveQuote === true || /\\s/.test(path)
+    if (!quoted) return '@' + path
+    return cand.kind === 'directory' ? '@"' + path : '@"' + path + '"'
+  }
+  /* ref-core:end */
 
   /** 行内片段 → DOM。**一律 createElement / createTextNode**——这是本页唯一的注入面。 */
   function inlineInto(node, segs) {
@@ -642,10 +674,98 @@ export const UI_JS = `(function () {
 
   function syncSend() { $('send').disabled = sending || $('prompt').value.trim() === '' }
   var sending = false
-  $('prompt').oninput = syncSend
+
+  /**
+   * @ 引用补全（spec/file-reference.md 决策 2）。三条交互约定：
+   * ① 弹层开着时 **Enter 是「选中这一条」，不是「发送」**——否则用户刚打完 @path 一按回车就把半截路径发出去了；
+   * ② ↑↓ 在候选间移动，Esc 收起，Tab 也是选中；
+   * ③ 选中后**把光标放在插入文本之后**（继续打斜杠就往里走）。
+   * 查询走 120ms 合并：连打按键不该一个字符一次请求。
+   */
+  var refList = [], refIndex = -1, refToken = null, refTimer = null
+
+  function hideRefs() {
+    refList = []
+    refIndex = -1
+    refToken = null
+    $('refs').hidden = true
+    $('refs').textContent = ''
+  }
+
+  function renderRefs() {
+    var box = $('refs')
+    box.textContent = ''
+    if (refList.length === 0) return hideRefs()
+    box.hidden = false
+    refList.forEach(function (c, i) {
+      var row = el('div', 'refrow' + (i === refIndex ? ' sel' : ''))
+      row.appendChild(el('span', 'rkind', c.kind === 'directory' ? '目录' : '文件'))
+      row.appendChild(el('span', 'rpath', c.path + (c.kind === 'directory' ? '/' : '')))
+      row.onclick = function () { acceptRef(i) }
+      box.appendChild(row)
+    })
+  }
+
+  function acceptRef(i) {
+    if (refToken === null || i < 0 || i >= refList.length) return
+    var text = formatMention(refList[i], refToken.quoted)
+    if (text === undefined) return hideRefs() // 语法表示不了：宁可不插，也别写出一个读不回的提及
+    var ta = $('prompt')
+    var caret = ta.selectionStart === null ? ta.value.length : ta.selectionStart
+    var start = caret - refToken.prefix.length
+    ta.value = ta.value.slice(0, start) + text + ta.value.slice(caret)
+    var pos = start + text.length
+    ta.setSelectionRange(pos, pos)
+    hideRefs()
+    syncSend()
+  }
+
+  function queryRefs() {
+    var ta = $('prompt')
+    var caret = ta.selectionStart === null ? ta.value.length : ta.selectionStart
+    var line = ta.value.slice(0, caret).split(NL).pop() || ''
+    var token = activeAtToken(line, line.length)
+    if (!token) return hideRefs()
+    refToken = token
+    fetch('/refs?query=' + encodeURIComponent(token.query)).then(function (r) {
+      return r.json()
+    }).then(function (j) {
+      if (refToken !== token) return // 期间又变过（或者已经收起）：旧结果不许回填
+      refList = (j.candidates || []).slice()
+      refIndex = refList.length > 0 ? 0 : -1
+      renderRefs()
+    }).catch(function () { hideRefs() })
+  }
+
+  function scheduleRefs() {
+    if (refTimer !== null) clearTimeout(refTimer)
+    refTimer = setTimeout(function () { refTimer = null; queryRefs() }, 120)
+  }
+
+  $('prompt').oninput = function () { syncSend(); scheduleRefs() }
+  $('prompt').onclick = scheduleRefs
+  $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
   syncSend()
   $('composer').onsubmit = send
-  $('prompt').onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) send(e) }
+  $('prompt').onkeydown = function (e) {
+    var open = !$('refs').hidden && refList.length > 0
+    if (open && e.key === 'ArrowDown') {
+      e.preventDefault()
+      refIndex = (refIndex + 1) % refList.length
+      return renderRefs()
+    }
+    if (open && e.key === 'ArrowUp') {
+      e.preventDefault()
+      refIndex = (refIndex - 1 + refList.length) % refList.length
+      return renderRefs()
+    }
+    if (open && (e.key === 'Escape' || e.key === 'Tab' || e.key === 'Enter')) {
+      e.preventDefault()
+      if (e.key === 'Escape') return hideRefs()
+      return acceptRef(refIndex)
+    }
+    if (e.key === 'Enter' && !e.shiftKey) send(e)
+  }
   // 主题三态：跟随系统 / 亮 / 暗（偏好存 localStorage；写进用户配置是下一笔，不顺手造半截配置面）
   var THEMES = ['system', 'light', 'dark']
   function applyTheme(pref) {
