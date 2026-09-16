@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -199,6 +200,71 @@ describe('server HTTP 壳', () => {
       expect(again.sessions[0]!.title).toBe('帮我把登录页的报错修掉')
       expect(Buffer.compare(before, await readFile(file)), '列一次会话不许改日志一个字节').toBe(0)
       expect(before.toString('utf8'), '日志里不许出现 session/renamed（兜底不是第二条真相）').not.toContain('session/renamed')
+    })
+  })
+
+  it('★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写）', async () => {
+    // 单写者纪律：这几个端点都要先过「在跑吗」这道闸。去掉它，跑着改日志 = 两个写者。
+    const dir = await tempDir()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => { release = r })
+    const slow = (async () => {
+      await gate
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, slow)
+    await withServer(llm, dir, async (af) => {
+      const running = af(`/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: '跑一会儿', logFile: 'busy.jsonl' }) })
+      let isRunning = false
+      for (let i = 0; i < 60 && !isRunning; i++) {
+        await new Promise((r) => setTimeout(r, 50))
+        isRunning = ((await (await af(`/running?session=busy.jsonl`)).json()) as { running: boolean }).running === true
+      }
+      expect(isRunning, '先要真的在跑').toBe(true)
+      const op = (path: string, body: Record<string, unknown>): Promise<Response> =>
+        af(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      expect((await op('/sessions/rename', { session: 'busy.jsonl', title: 'x' })).status, '改名').toBe(409)
+      expect((await op('/sessions/archive', { session: 'busy.jsonl', archived: true })).status, '归档').toBe(409)
+      expect((await op('/sessions/delete', { session: 'busy.jsonl' })).status, '删除').toBe(409)
+      release()
+      await running
+    })
+  }, 60_000)
+
+  it('★ 会话行操作端点：改名 / 归档（缺省列表排除）/ 取回 / 删除（两步确认的第二步才真删）', async () => {
+    // spec/session-lifecycle.md 决策 4 + 演进：改名=用户起的名字（真相）、归档=从列表收起（文件不动）、
+    // 删除=**不可逆**（会话日志是唯一真相）——所以它必须是一个显式端点，而不是顺手能调用的东西。
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, dir, async (af, base) => {
+      await af(`/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: '第一句' }) })
+      const file = join(dir, '.daluo', 'sessions', ((await (await af(`/sessions`)).json()) as { sessions: { name: string }[] }).sessions[0]!.name)
+      const op = (path: string, body: Record<string, unknown>): Promise<Response> =>
+        af(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      // 改名：用户起的名字优先于派生（title 真相落日志）
+      expect((await op('/sessions/rename', { session: 's-nope.jsonl', title: 'x' })).status, '不存在的会话 → 404').toBe(404)
+      expect((await op('/sessions/rename', { session: '../x.jsonl', title: 'x' })).status, '路径门：越界 → 400').toBe(400)
+      const name = file.split('/').pop()!
+      expect((await op('/sessions/rename', { session: name, title: '  ' })).status, '空名字 → 400（core 单一校验来源）').toBe(400)
+      expect((await op('/sessions/rename', { session: name, title: '登录报错' })).status).toBe(200)
+      const list1 = (await (await af(`/sessions`)).json()) as { sessions: { name: string; title?: string }[] }
+      expect(list1.sessions[0]!.title).toBe('登录报错')
+      // 归档：缺省列表排除，`?archived=1` 连归档一起给（口径与 daluo ls --archived 同一条）
+      expect((await op('/sessions/archive', { session: name, archived: true })).status).toBe(200)
+      expect(((await (await af(`/sessions`)).json()) as { sessions: unknown[] }).sessions).toHaveLength(0)
+      const withArchived = (await (await af(`/sessions?archived=1`)).json()) as { sessions: { name: string; archived?: boolean }[] }
+      expect(withArchived.sessions).toHaveLength(1)
+      expect(withArchived.sessions[0]!.archived, '归档位如实带出来').toBe(true)
+      // 取回
+      expect((await op('/sessions/archive', { session: name, archived: false })).status).toBe(200)
+      expect(((await (await af(`/sessions`)).json()) as { sessions: unknown[] }).sessions).toHaveLength(1)
+      // 删除：不可逆，但端点如实执行；删完列表为空、文件真没了
+      expect((await op('/sessions/delete', { session: name })).status).toBe(200)
+      expect(((await (await af(`/sessions`)).json()) as { sessions: unknown[] }).sessions).toHaveLength(0)
+      expect(existsSync(file), '删除删的是**文件**（唯一真相）').toBe(false)
+      // 无 cookie → 401（与其余会话面同一条认证）
+      expect((await fetch(`${base}/sessions/delete`, { method: 'POST', body: '{}' })).status).toBe(401)
     })
   })
 

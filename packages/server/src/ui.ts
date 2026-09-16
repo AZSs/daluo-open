@@ -71,6 +71,18 @@ button.new:hover{background:var(--soft)}
 .sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
 aside button.sess{display:block;width:100%;text-align:left;border:0;background:none;padding:.35rem .5rem;border-radius:6px;font-size:13px;cursor:pointer;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
+/* 会话行操作（对齐 dsh 的 Session actions）：悬停才出现「⋯」，点开一个小菜单；改名在行内做 */
+.sessrow{position:relative;display:flex;align-items:center;gap:.15rem}
+.sessrow button.sess{min-width:0}
+.sessmore{border:0;background:none;color:var(--muted);cursor:pointer;font:14px ui-monospace,monospace;padding:0 .3rem;border-radius:6px;visibility:hidden}
+.sessrow:hover .sessmore,.sessrow.menuopen .sessmore{visibility:visible}
+.sessmore:hover{background:var(--hover,#eaeef2);color:var(--fg)}
+.sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.14);padding:.2rem;display:flex;flex-direction:column;min-width:8rem}
+.sessmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .45rem;border-radius:6px}
+.sessmenu button:hover{background:var(--soft)}
+.sessmenu button.danger{color:var(--danger,#cf222e)}
+.sessrow input.sessname{flex:1;min-width:0;font-size:13px;padding:.15rem .3rem;border:1px solid var(--accent);border-radius:6px;background:var(--bg,#fff);color:var(--fg)}
+.badge-archived{font:10px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 .3rem;margin-left:.3rem}
 aside button.sess .fn{display:block;font:11px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 aside button.sess:hover{background:var(--hover,#eaeef2)}
 aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
@@ -205,6 +217,7 @@ body{background:var(--bg,#fff)}
     <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-expanded="true" title="点击收起/展开会话列表"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
     <button class="new" id="new-session">＋ 新会话</button>
     <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文" aria-label="筛选会话">
+    <button class="btn" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false">显示归档</button>
     <div id="sessions"></div>
   </aside>
   <section>
@@ -241,6 +254,7 @@ export const UI_JS = `(function () {
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
   var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
+  var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
   var liveThink = null, liveThinkBody = null // 气泡里的思维链块（只活在这条通道上：不落日志）
@@ -650,7 +664,7 @@ export const UI_JS = `(function () {
   }
 
   function loadSessions() {
-    return fetch('/sessions').then(function (r) { return r.json() }).then(function (j) {
+    return fetch('/sessions' + (showArchived ? '?archived=1' : '')).then(function (r) { return r.json() }).then(function (j) {
       var box = $('sessions'); box.textContent = ''
       var all = j.sessions || []
       // 侧栏分组头：本服务只服务**一个工作区**（cwd），所以这里是「工作区 + 其下会话」的一级分组，
@@ -669,16 +683,104 @@ export const UI_JS = `(function () {
         return
       }
       list.forEach(function (row) {
+        var wrap = el('div', 'sessrow' + (row.name === current ? ' active' : ''))
         var b = el('button', 'sess' + (row.name === current ? ' active' : ''))
         if (row.title) titleOf[row.name] = row.title
         b.title = row.name          // 文件名做 tooltip（daluo chat --resume 要用的就是它）
-        b.appendChild(el('span', '', row.title || row.name))   // 有标题优先显示标题（对齐 dsh 的侧栏）
+        var label = el('span', '', row.title || row.name)   // 有标题优先显示标题（对齐 dsh 的侧栏）
+        b.appendChild(label)
+        if (row.archived === true) label.appendChild(el('span', 'badge-archived', '归档'))
         if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
         if (row.title) b.appendChild(el('span', 'fn', row.name))
         b.onclick = function () { subscribe(row.name) }
-        box.appendChild(b)
+        var more = el('button', 'sessmore', '⋯')
+        more.title = '会话操作（重命名 / 归档 / 删除）'
+        more.setAttribute('aria-label', '会话操作：' + row.name)
+        more.onclick = function (e) { e.stopPropagation(); openRowMenu(wrap, row) }
+        wrap.appendChild(b)
+        wrap.appendChild(more)
+        box.appendChild(wrap)
       })
     })
+  }
+
+  /** 当前打开的行菜单（同一时刻只开一个；点外面/Esc 收起）。 */
+  var openMenu = null
+  function closeRowMenu() {
+    if (openMenu === null) return
+    openMenu.node.remove()
+    openMenu.row.className = openMenu.row.className.replace(' menuopen', '')
+    openMenu = null
+  }
+  document.addEventListener('click', function () { closeRowMenu() })
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeRowMenu() })
+
+  /**
+   * 会话行操作菜单（对齐 dsh 的 Session actions）：重命名 / 归档（或取回）/ 删除。
+   * **删除是不可逆的**（会话日志是唯一真相）——所以它要**两步**：先「删除」把这一项换成「确认删除」，
+   * 再点才真发；两步之间点别处/按 Esc 就作废。
+   */
+  function openRowMenu(row, meta) {
+    closeRowMenu()
+    var menu = el('div', 'sessmenu')
+    var 改名 = el('button', '', '重命名')
+    改名.onclick = function (e) { e.stopPropagation(); closeRowMenu(); renameRow(row, meta) }
+    var 归档 = el('button', '', meta.archived === true ? '取回归档' : '归档')
+    归档.onclick = function (e) {
+      e.stopPropagation()
+      sessionOp(meta.name, meta.archived === true ? '/sessions/archive' : '/sessions/archive', { archived: meta.archived !== true })
+    }
+    var 删除 = el('button', 'danger', '删除')
+    删除.onclick = function (e) {
+      e.stopPropagation()
+      if (删除.getAttribute('data-armed') !== '1') {
+        删除.setAttribute('data-armed', '1')
+        删除.textContent = '确认删除？（不可恢复）'
+        return
+      }
+      sessionOp(meta.name, '/sessions/delete', {})
+    }
+    menu.appendChild(改名)
+    menu.appendChild(归档)
+    menu.appendChild(删除)
+    menu.onclick = function (e) { e.stopPropagation() } // 菜单内点击不触发「点外面收起」
+    row.classList.add('menuopen')
+    row.appendChild(menu)
+    openMenu = { node: menu, row: row }
+  }
+
+  /** 行内改名（不弹原生 prompt：它挡整页、样式不可控）。 */
+  function renameRow(row, meta) {
+    var input = el('input', 'sessname')
+    input.value = meta.title || meta.name
+    input.setAttribute('aria-label', '新名字')
+    var old = row.querySelector('button.sess')
+    old.replaceWith(input)
+    input.focus()
+    input.select()
+    var done = function (commit) {
+      var next = input.value.trim()
+      if (!commit || next === '' || next === (meta.title || meta.name)) return loadSessions()
+      sessionOp(meta.name, '/sessions/rename', { title: next })
+    }
+    input.onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); done(true) }
+      if (e.key === 'Escape') { e.preventDefault(); done(false) }
+    }
+    input.onblur = function () { done(false) } // 点到别处 = 放弃（改名要显式回车）
+  }
+
+  /** 一次会话操作：结果如实说，然后重列（以服务端为准，不做乐观更新）。 */
+  function sessionOp(name, path, payload) {
+    fetch(path, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session: name, ...payload }),
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) }).then(function (res) {
+      if (!res.ok) return note('操作失败：' + (res.j.error || '未知错误'))
+      if (path === '/sessions/rename') titleOf[name] = res.j.title
+      if (path === '/sessions/delete' && current === name) { current = null; $('title').textContent = '' }
+      loadSessions()
+    }).catch(function (e) { note('操作失败：' + e) })
   }
 
   function subscribe(name, jumpSeq) {
@@ -1596,6 +1698,12 @@ export const UI_JS = `(function () {
 
   $('froot').textContent = (($('ws').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
+  $('show-archived').onclick = function () {
+    showArchived = !showArchived
+    $('show-archived').setAttribute('aria-pressed', showArchived ? 'true' : 'false')
+    $('show-archived').textContent = showArchived ? '隐藏归档' : '显示归档'
+    loadSessions()
+  }
   $('files-close').onclick = function () { setFiles(false) }
   if (localStorage.getItem('daluo.files') === '1') setFiles(true)
   $('attach').onclick = function () { $('file-input').click() }
