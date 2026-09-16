@@ -149,6 +149,9 @@ fiber 卸载时注册项随 disposer 一起消失。**同一件事在两种生�
 | 跨层（同一进程） | 见判据 5 的用例：开关打开后同一进程的会话里 bash 的 `tool/result` 是
 `插件开关：拒绝 bash`，关掉则真跑出 `plugin-ui-probe` |
 
-**没做到的**：截图通道对这个 guest 又失败（`browser screenshot activity capture failed for guest`），
-所以活体这步是 **DOM 级**核验（读 `#plugin-rows` 内容、`aria-pressed` 与服务端值），**没有肉眼看过渲染**。
-如实记：外观/排版类的最终判断留给下一次能截图时（与 `spec/web-ui.md` 决策 10 那次同一缺口）。
+**肉眼核验（2026-09-16 补上，此前只有 DOM 级）**：截图通道先前对那几个 guest 反复失败，换到**自己新建的
+标签页**后正常。真画面确认两件：①插件行**与既有设置行同一套排版**（标签列对齐、同一套 seg 按钮、
+note 走灰字），没有溢出或错位；②点「开」那一下画面里「开」变高亮、「关」变灰，与 `aria-pressed`
+和服务端 `GET /plugin-ui` 的 `value: true` 三方一致。
+**遗留的一次失败如实记**：接管用户已有的标签页时截图超时（`surface preparation timed out`），
+那是通道/宿主的限制，与页面无关。
