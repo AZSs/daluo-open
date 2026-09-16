@@ -334,24 +334,26 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(end).toBeGreaterThan(start)
     const src = UI_JS.slice(start, end)
     expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
-    type Core = { turnSummary: (t: number, f: number) => string; shouldFold: (t: number, f: number, j: boolean) => boolean }
+    type Core = { turnSummary: (t: number, f: number) => string; shouldFold: (t: number, f: number, j: boolean, mode: string) => boolean }
     const core = new Function(`${src}\nreturn { turnSummary: turnSummary, shouldFold: shouldFold }`)() as Core
     expect(core.turnSummary(3, 0)).toBe('3 个工具调用')
     expect(core.turnSummary(3, 1), '失败要点名（否则折起来把炸过藏了）').toBe('3 个工具调用（含 1 个失败）')
     expect(core.turnSummary(0, 0)).toBe('')
     // 折的三条口径
-    expect(core.shouldFold(2, 0, false)).toBe(true)
-    expect(core.shouldFold(1, 0, false), '一个卡片本来就够紧凑，折了反而多一次点击').toBe(false)
-    expect(core.shouldFold(0, 0, false)).toBe(false)
-    expect(core.shouldFold(2, 1, false), '有失败不折（错误就该吵）').toBe(false)
-    expect(core.shouldFold(5, 0, true), '检索刚跳过来的那回合不折（折了等于没跳）').toBe(false)
+    expect(core.shouldFold(2, 0, false, 'fold')).toBe(true)
+    expect(core.shouldFold(1, 0, false, 'fold'), '一个卡片本来就够紧凑，折了反而多一次点击').toBe(false)
+    expect(core.shouldFold(0, 0, false, 'fold')).toBe(false)
+    expect(core.shouldFold(2, 1, false, 'fold'), '有失败不折（错误就该吵）').toBe(false)
+    expect(core.shouldFold(5, 0, true, 'fold'), '检索刚跳过来的那回合不折（折了等于没跳）').toBe(false)
+    // 设置里选了「全摊开」⇒ 连失败都不折（用户明确要看过程，这是他的选择）
+    expect(core.shouldFold(9, 3, true, 'expand')).toBe(false)
     // **变异对照**①：把 shouldFold 改成恒真 ⇒ 「一个也折 / 失败也折 / 跳转也折」三条必须同时红
     const always = src.replace(/return total >= 2 && failed === 0 && jumped !== true/, 'return true')
     expect(always, '变异必须真的改到源码').not.toBe(src)
     const lenient = new Function(`${always}\nreturn { turnSummary: turnSummary, shouldFold: shouldFold }`)() as Core
-    expect(lenient.shouldFold(1, 0, false)).toBe(true)
-    expect(lenient.shouldFold(2, 1, false)).toBe(true)
-    expect(lenient.shouldFold(5, 0, true)).toBe(true)
+    expect(lenient.shouldFold(1, 0, false, 'fold')).toBe(true)
+    expect(lenient.shouldFold(2, 1, false, 'fold')).toBe(true)
+    expect(lenient.shouldFold(5, 0, true, 'fold')).toBe(true)
     // **变异对照**②：摘要不再点名失败 ⇒ 失败信息丢
     const quiet = new Function(`${src.replace("(failed > 0 ? '（含 ' + failed + ' 个失败）' : '')", "''")}\nreturn { turnSummary: turnSummary }`)() as Core
     expect(quiet.turnSummary(3, 2)).toBe('3 个工具调用')
@@ -410,11 +412,59 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("fetch('/queue?session='")
       expect(js).toContain("fetch('/queue', {")
       for (const op of ['add', 'edit', 'remove', 'steer']) expect(js).toContain(`op: '${op}'`)
-      expect(js, '跑着的时候发送=入队（/chat 会 409）').toContain("if (isRunning) return enqueueFromComposer('queued')")
+      expect(js, '跑着的时候发送=入队（/chat 会 409），且走**当前档位的主动作**').toContain(
+        'if (isRunning) return enqueueFromComposer(busyActions(prefs.sendWhileBusy).main)',
+      )
       expect(js).toContain('queueLabel(item.placement)')
-      expect(js, '运行态决定发送键的文案').toContain("$('send').textContent = isRunning ? '排队' : '发送'")
+      expect(js, '运行态决定发送键的文案（跑着时显示当前档位的动作）').toContain(
+        "$('send').textContent = isRunning ? queueLabel(acts.main) : '发送'",
+      )
       expect(js, 'done 帧回落运行态').toContain('setRunning(false)')
       expect(js, '投递时刷新待发列表').toContain('if (ev.inboxId !== undefined) loadQueue()')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 18：设置面板——五项都挂真行为，越界值靠纯函数夹住', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 骨架：面板 + 三个分段控件 + 字号步进 + 只读权限档 + 配置文件路径
+      for (const id of ['settings-panel', 'set-theme', 'set-busy', 'set-process', 'font-dec', 'font-inc', 'set-profile', 'set-file', 'set-copy']) {
+        expect(html, `缺 ${id}`).toContain(`id="${id}"`)
+      }
+      // 字号步进是**纯函数区段**：夹在区间内、非数字回落缺省
+      const start = js.indexOf('/* pref-core:start')
+      const end = js.indexOf('/* pref-core:end */')
+      expect(js.indexOf('/* pref-core:start'), '标记必须恰好一处').toBe(js.lastIndexOf('/* pref-core:start'))
+      expect(start).toBeGreaterThan(0)
+      expect(end).toBeGreaterThan(start)
+      const src = js.slice(start, end)
+      expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
+      type Core = { stepFont: (c: unknown, d: number) => number; busyActions: (m: unknown) => { main: string; alt: string } }
+      const core = new Function(`${src}\nreturn { stepFont: stepFont, busyActions: busyActions }`)() as Core
+      expect(core.stepFont(14, 1)).toBe(15)
+      expect(core.stepFont(18, 1), '上界夹住').toBe(18)
+      expect(core.stepFont(12, -1), '下界夹住').toBe(12)
+      expect(core.stepFont('乱写', 1), '非数字回落缺省').toBe(15)
+      // **两档必须互补**（主键做一档、副键就做另一档；同一件事不该有两个按钮）
+      expect(core.busyActions('queued')).toEqual({ main: 'queued', alt: 'steering' })
+      expect(core.busyActions('steering')).toEqual({ main: 'steering', alt: 'queued' })
+      expect(core.busyActions('乱写'), '乱写回落不打断').toEqual({ main: 'queued', alt: 'steering' })
+      // 变异对照：两档不互补（主副同档）⇒ 上面的断言必须红
+      const same = src.replace("return { main: main, alt: main === 'queued' ? 'steering' : 'queued' }", 'return { main: main, alt: main }')
+      expect(same, '变异必须真的改到源码').not.toBe(src)
+      const bad = new Function(`${same}\nreturn { busyActions: busyActions }`)() as Core
+      expect(bad.busyActions('queued').alt).toBe(bad.busyActions('queued').main)
+      // 接线：四个键都真的 POST，字号只挂 #stream，面板收起纪律
+      expect(js).toContain("fetch('/settings')")
+      expect(js).toContain("fetch('/settings', { method: 'POST'")
+      for (const key of ['theme', 'fontSize', 'sendWhileBusy', 'processDisplay']) expect(js).toContain(`patch[key]`)
+      expect(js).toContain("setProperty('--chat-font'")
+      expect(html, '字号只影响对话内容').toContain('#stream{font-size:var(--chat-font,14px)}')
+      expect(js).toContain("if (!shouldFold(cards.length, failed, jumped, prefs.processDisplay)) return")
     } finally {
       await h.close()
     }

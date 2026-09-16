@@ -21,8 +21,16 @@ import {
   AgentRunner, createPolicy,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
+  clampFontSize,
+  normalizeProcessDisplay,
+  normalizeSendWhileBusy,
+  normalizeTheme,
   searchSessions,
   sessionTitleOf,
+  SETTING_UI_FONT_SIZE,
+  SETTING_UI_PROCESS_DISPLAY,
+  SETTING_UI_SEND_WHILE_BUSY,
+  SETTING_UI_THEME,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
@@ -1286,6 +1294,55 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           prevFrom,
           nextFrom,
         })
+      }
+
+      /**
+       * 用户设置（spec/settings.md 决策 5）：**只暴露白名单里的键**——设置文件里还有工作区根、
+       * 模型清单这类别的东西，网页没有理由读写它们（写错了就是把用户的项目配置改坏）。
+       * 未知键由 core 的 saveSettings 原样保留（**不是**网页来保）。
+       *
+       * `profile` 是**只读**回显：权限档由启动环境决定（`DALUO_PROFILE`），把「放宽自己权限」做成
+       * 网页可写的开关是个安全决定，不该顺手加进来（要加得单独拍板）。
+       */
+      if (method === 'GET' && url.pathname === '/settings') {
+        const file = globalSettingsFile()
+        const settings = await loadSettings(file)
+        return json(200, {
+          file,
+          profile: opts.profile ?? null,
+          values: {
+            theme: normalizeTheme(settings.values[SETTING_UI_THEME]),
+            fontSize: clampFontSize(settings.values[SETTING_UI_FONT_SIZE]),
+            sendWhileBusy: normalizeSendWhileBusy(settings.values[SETTING_UI_SEND_WHILE_BUSY]),
+            processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
+            modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
+          },
+        }, NOSNIFF)
+      }
+      if (method === 'POST' && url.pathname === '/settings') {
+        const raw = await request.text()
+        if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json(413, { error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` })
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+        const file = globalSettingsFile()
+        let settings = await loadSettings(file)
+        // 只认这四个键（**白名单**，不是「有什么写什么」）；值一律归一化，手改坏的值也能读回来
+        if ('theme' in patch) settings = setSetting(settings, SETTING_UI_THEME, normalizeTheme(patch.theme))
+        if ('fontSize' in patch) settings = setSetting(settings, SETTING_UI_FONT_SIZE, clampFontSize(patch.fontSize))
+        if ('sendWhileBusy' in patch) settings = setSetting(settings, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
+        if ('processDisplay' in patch) settings = setSetting(settings, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
+        await saveSettings(file, settings)
+        return json(200, {
+          file,
+          values: {
+            theme: normalizeTheme(settings.values[SETTING_UI_THEME]),
+            fontSize: clampFontSize(settings.values[SETTING_UI_FONT_SIZE]),
+            sendWhileBusy: normalizeSendWhileBusy(settings.values[SETTING_UI_SEND_WHILE_BUSY]),
+            processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
+            modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
+          },
+        }, NOSNIFF)
       }
 
       // 会话文件列表（`?archived=1` 连同归档一起给——口径与 `daluo ls --archived` 同一条：

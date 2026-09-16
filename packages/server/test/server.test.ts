@@ -232,6 +232,52 @@ describe('server HTTP 壳', () => {
     })
   }, 60_000)
 
+  it('★ /settings：只认白名单里的界面偏好；未知键与别人的键**原样保留**；值一律归一化', async () => {
+    // spec/settings.md 决策 5。两条纪律：①**白名单**（网页没理由去写工作区根/模型清单）；
+    // ②设置文件里还有别的键（甚至别的工具写的），保存时**不许抹掉**（core saveSettings 保证）。
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    // **隔离 HOME**：设置面板读写的是 `<HOME>/.config/daluo/settings.json`。2026-09-16 我漏了这一步，
+    // 这条判据直接写进了**用户真实的**配置文件、把里面的 workspace.activeRoot / models.default 冲掉了。
+    // 所以这里既隔离、又**断言隔离生效**（不是「我以为隔离了」——真实教训，见 memory）。
+    const realHome = process.env.HOME
+    const fakeHome = join(dir, 'home')
+    if (!fakeHome.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里（否则会写到真实配置）')
+    process.env.HOME = fakeHome
+    try {
+    await withServer(llm, dir, async (af) => {
+      const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
+      await mkdir(join(fakeHome, '.config', 'daluo'), { recursive: true })
+      // 预置：一个我们认识的键 + 一个顶层未知键 + 一个 values 里的陌生键
+      await writeFile(settingsFile, JSON.stringify({ version: 1, futureThing: { a: 1 }, values: { 'other.tool': 'keep-me' } }, null, 2))
+      const post = (body: Record<string, unknown>): Promise<Response> =>
+        af('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      // 缺省值：没写过也能读（全归一化到安全缺省）
+      const first = (await (await af('/settings')).json()) as { values: Record<string, unknown>; profile: string | null; file: string }
+      expect(first.values).toEqual({ theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null })
+      expect(first.file).toBe(settingsFile)
+      expect(first.profile, '权限档只读回显（本进程没设 → null）').toBe(null)
+      // 写：白名单里的键生效，且**越界值被归一化**（999 → 上限；乱写 theme → system）
+      const after = (await (await post({ theme: 'dark', fontSize: 999, sendWhileBusy: '乱写', processDisplay: 'expand' })).json()) as { values: Record<string, unknown> }
+      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null })
+      // 白名单之外的键**写了也不认**（不改文件）
+      await post({ activeWorkspaceRoot: '/tmp/evil', models: ['x'] })
+      const raw = JSON.parse(await readFile(settingsFile, 'utf8')) as { futureThing?: unknown; values: Record<string, unknown> }
+      expect(raw.futureThing, '顶层未知键原样保留').toEqual({ a: 1 })
+      expect(raw.values['other.tool'], 'values 里的陌生键也原样保留').toBe('keep-me')
+      expect(raw.values['activeWorkspaceRoot'], '白名单外的键写不进来').toBeUndefined()
+      expect(raw.values['models'], '白名单外的键写不进来').toBeUndefined()
+      // 落盘用**命名空间键**（接口回的是友好名——两者不同是有意的：文件里的键是稳定的契约）
+      expect(raw.values['ui.theme'], '写的是 ui.theme 这个命名空间键').toBe('dark')
+      expect(raw.values['ui.fontSize']).toBe(18)
+      // 无 cookie → 401
+      expect((await fetch(`${(await af('/settings')).url.replace(/\/settings$/, '')}/settings`)).status).toBe(401)
+    })
+    } finally {
+      process.env.HOME = realHome // 不留污染（同文件里别的判据也读 HOME）
+    }
+  })
+
   it('★ 会话行操作端点：改名 / 归档（缺省列表排除）/ 取回 / 删除（两步确认的第二步才真删）', async () => {
     // spec/session-lifecycle.md 决策 4 + 演进：改名=用户起的名字（真相）、归档=从列表收起（文件不动）、
     // 删除=**不可逆**（会话日志是唯一真相）——所以它必须是一个显式端点，而不是顺手能调用的东西。

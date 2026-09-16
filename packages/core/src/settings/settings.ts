@@ -22,6 +22,44 @@ export const SETTING_MODELS_KNOWN = 'models.known'
 /** 允许浏览/切换的根目录列表（缺省 `[$HOME]`；加宽要有理由，见 spec 决策 2）。 */
 export const SETTING_PICKER_ROOTS = 'workspace.pickerRoots'
 
+/* --- 界面偏好（spec/settings.md 决策 5）：**网页上真的会改行为**的那几条，才配一个控件 --- */
+
+/** 主题三态：`system` / `light` / `dark`。 */
+export const SETTING_UI_THEME = 'ui.theme'
+/** 对话区字号（**只影响对话内容**：侧栏/头部的密度是设计，不是偏好）。 */
+export const SETTING_UI_FONT_SIZE = 'ui.fontSize'
+/** 跑着的时候「发送」默认做什么：`queued`=排队（跑完接着做）/ `steering`=插话（下一次 request 前投进去）。 */
+export const SETTING_UI_SEND_WHILE_BUSY = 'ui.sendWhileBusy'
+/** 完成回合的过程怎么显示：`fold`=折成一行（缺省）/ `expand`=全摊开。 */
+export const SETTING_UI_PROCESS_DISPLAY = 'ui.processDisplay'
+
+/** 字号的可选区间（超出就夹住——手改坏一个 999 不该把页面搞崩）。 */
+export const UI_FONT_SIZE_MIN = 12
+export const UI_FONT_SIZE_MAX = 18
+export const UI_FONT_SIZE_DEFAULT = 14
+
+/** 把任意输入夹成合法字号；非数字 → 缺省。 */
+export function clampFontSize(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return UI_FONT_SIZE_DEFAULT
+  return Math.min(UI_FONT_SIZE_MAX, Math.max(UI_FONT_SIZE_MIN, Math.round(n)))
+}
+
+/** 主题三态的合法值（其余 → `system`）。 */
+export function normalizeTheme(value: unknown): 'system' | 'light' | 'dark' {
+  return value === 'light' || value === 'dark' ? value : 'system'
+}
+
+/** 「跑着时发送」的合法值（其余 → `queued`：**不打断**是安全缺省）。 */
+export function normalizeSendWhileBusy(value: unknown): 'queued' | 'steering' {
+  return value === 'steering' ? 'steering' : 'queued'
+}
+
+/** 过程显示档（其余 → `fold`）。 */
+export function normalizeProcessDisplay(value: unknown): 'fold' | 'expand' {
+  return value === 'expand' ? 'expand' : 'fold'
+}
+
 export interface SettingsFile {
   version: number
   values: Record<string, unknown>

@@ -191,6 +191,19 @@ button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-t
 .tgroup-head{display:flex;gap:.35rem;align-items:baseline;border:1px dashed var(--line);background:none;color:var(--muted);border-radius:6px;padding:.15rem .5rem;cursor:pointer;font:12px ui-monospace,monospace;width:100%;text-align:left}
 .tgroup-head:hover{background:var(--soft);color:var(--fg)}
 .tgroup-head .caret{color:var(--muted)}
+/* 设置面板：同 picker 的浮层形态（贴住头部、点外面收起、靠 hidden 开关——见顶部 [hidden] 守卫） */
+.setmodal .box{width:36rem}
+.setbody{display:flex;flex-direction:column;gap:.1rem;padding:.5rem .6rem .7rem;overflow:auto}
+.setrow{display:flex;gap:.6rem;align-items:baseline;padding:.32rem 0;border-bottom:1px solid var(--line)}
+.setrow:last-child{border-bottom:0}
+.setlabel{width:8.5rem;flex:none;color:var(--muted);font-size:12px}
+.setctl{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;min-width:0}
+.setctl b{font:12px ui-monospace,monospace}
+.setctl code{font:11px ui-monospace,monospace;color:var(--muted);word-break:break-all}
+button.seg{border:1px solid var(--line);background:var(--bg,#fff);color:var(--muted);border-radius:999px;padding:.1rem .55rem;font:12px ui-monospace,monospace;cursor:pointer}
+button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--active,#ddf4ff)}
+/* 对话字号只挂在这里：**只影响对话内容**（侧栏/头部的密度是设计，不是偏好） */
+#stream{font-size:var(--chat-font,14px)}
 /* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
    并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
 .msghead{display:flex;align-items:baseline;gap:.3rem;font:11px ui-monospace,monospace;color:var(--muted);margin:0 0 .25rem}
@@ -209,6 +222,7 @@ body{background:var(--bg,#fff)}
   <span class="spacer"></span>
   <button class="btn" id="theme" title="跟随系统 / 亮 / 暗">主题：系统</button>
   <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel">文件</button>
+  <button class="btn" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog">设置</button>
   <button class="btn" id="mode" hidden>看轨迹</button>
   <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
@@ -232,6 +246,35 @@ body{background:var(--bg,#fff)}
     <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
   </aside>
 </main>
+<div class="modal setmodal" id="settings-panel" hidden role="dialog" aria-label="设置">
+  <div class="box">
+    <div class="phead"><span>设置</span><span class="spacer"></span><button class="btn" id="settings-close" title="关闭">×</button></div>
+    <div class="setbody">
+      <div class="setrow"><span class="setlabel">主题</span>
+        <span class="setctl" id="set-theme"
+          ><button class="seg" data-v="system">跟随系统</button><button class="seg" data-v="light">亮</button><button class="seg" data-v="dark">暗</button></span>
+      </div>
+      <div class="setrow"><span class="setlabel">对话字号</span>
+        <span class="setctl"><button class="btn" id="font-dec" title="小一点">−</button><b id="font-val"></b><button class="btn" id="font-inc" title="大一点">＋</button>
+        <span class="fnote">只影响对话内容，不动侧栏与头部的密度</span></span>
+      </div>
+      <div class="setrow"><span class="setlabel">跑着时发送</span>
+        <span class="setctl" id="set-busy"
+          ><button class="seg" data-v="queued">排队</button><button class="seg" data-v="steering">插话</button></span>
+      </div>
+      <div class="setrow"><span class="setlabel">完成回合的过程</span>
+        <span class="setctl" id="set-process"
+          ><button class="seg" data-v="fold">折成一行</button><button class="seg" data-v="expand">全摊开</button></span>
+      </div>
+      <div class="setrow"><span class="setlabel">权限档</span>
+        <span class="setctl"><b id="set-profile"></b><span class="fnote">由启动环境决定（<code>DALUO_PROFILE</code>），网页里不给改——放宽自己的权限该是一次显式决定</span></span>
+      </div>
+      <div class="setrow"><span class="setlabel">配置文件</span>
+        <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button></span>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="modal" id="picker" hidden role="dialog" aria-label="选择项目目录">
   <div class="box">
     <div class="phead"><span>选择项目目录</span><span class="spacer"></span><button class="btn" id="picker-close" title="关闭">×</button></div>
@@ -255,6 +298,51 @@ export const UI_JS = `(function () {
   var current = null, es = null, seen = null, tools = null, askId = null
   var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
+  // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
+  // 偏好是**用户**的，不是某台浏览器的；这也是设置面板存在的意义）
+  var prefs = { theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold' }
+
+  /** 把一条偏好画到界面上（加载与修改后都走它——**一处生效**，不散落）。 */
+  function applyPrefs() {
+    applyTheme(prefs.theme)
+    document.documentElement.style.setProperty('--chat-font', prefs.fontSize + 'px')
+    $('font-val').textContent = String(prefs.fontSize)
+    setSeg('set-theme', prefs.theme)
+    setSeg('set-busy', prefs.sendWhileBusy)
+    setSeg('set-process', prefs.processDisplay)
+    syncSend() // 运行中发送的档位变了 ⇒ 主/副键的语义跟着变
+  }
+  function setSeg(id, value) {
+    var box = $(id)
+    ;[...box.querySelectorAll('button.seg')].forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-v') === value ? 'true' : 'false')
+    })
+  }
+  function loadPrefs() {
+    fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
+      prefs.theme = j.values.theme
+      prefs.fontSize = j.values.fontSize
+      prefs.sendWhileBusy = j.values.sendWhileBusy
+      prefs.processDisplay = j.values.processDisplay
+      $('set-profile').textContent = j.profile === null ? '（未设：按缺省）' : j.profile
+      $('set-file').textContent = j.file
+      applyPrefs()
+    }).catch(function () { /* 问不到就用缺省画 */ })
+  }
+  /** 改一条偏好：**先落服务端再画**（以服务端为准，不做乐观更新）。 */
+  function setPref(patch) {
+    fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        if (!res.ok) return note('设置没存上：' + (res.j.error || '未知错误'))
+        prefs.theme = res.j.values.theme
+        prefs.fontSize = res.j.values.fontSize
+        prefs.sendWhileBusy = res.j.values.sendWhileBusy
+        prefs.processDisplay = res.j.values.processDisplay
+        applyPrefs()
+      })
+      .catch(function (e) { note('设置没存上：' + e) })
+  }
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
   var liveThink = null, liveThinkBody = null // 气泡里的思维链块（只活在这条通道上：不落日志）
@@ -1006,7 +1094,8 @@ export const UI_JS = `(function () {
    * ② **有失败不折**（同工具卡「失败默认展开」的既有约定：错误就该吵）；
    * ③ **检索跳中的那回合不折**——刚跳过去就被折起来等于没跳。
    */
-  function shouldFold(total, failed, jumped) {
+  function shouldFold(total, failed, jumped, mode) {
+    if (mode === 'expand') return false // 设置里选了「全摊开」：连失败都不折（用户明确要看过程）
     return total >= 2 && failed === 0 && jumped !== true
   }
   /* fold-core:end */
@@ -1030,7 +1119,7 @@ export const UI_JS = `(function () {
       if (cards[i].node.getAttribute('data-state') === 'err') failed += 1
       if (lastJumpSeq !== null && cards[i].node.getAttribute('data-seq') === String(lastJumpSeq)) jumped = true
     }
-    if (!shouldFold(cards.length, failed, jumped)) return
+    if (!shouldFold(cards.length, failed, jumped, prefs.processDisplay)) return
     var row = el('div', 'tgroup')
     var head = el('button', 'tgroup-head')
     var caret = el('span', 'caret', '▸')
@@ -1161,7 +1250,7 @@ export const UI_JS = `(function () {
     var prompt = $('prompt').value.trim()
     if (!prompt || $('send').disabled) return
     // 跑着的时候发的话**进队列**（/chat 会 409：单写者，日志归跑着的那轮写）
-    if (isRunning) return enqueueFromComposer('queued')
+    if (isRunning) return enqueueFromComposer(busyActions(prefs.sendWhileBusy).main)
     $('prompt').value = ''
     sending = true; syncSend()
     // **先订阅再发**：会话文件此刻还不存在也没关系（服务端会等它出现），
@@ -1310,6 +1399,38 @@ export const UI_JS = `(function () {
     closePicker()
   }, true)
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
+  // ── 设置面板（spec/settings.md 决策 5）：每一项都挂着**真的会改行为**的实现
+  $('settings').onclick = function (e) {
+    e.stopPropagation()
+    closePicker() // 两个浮层不同时开
+    $('settings-panel').hidden = !$('settings-panel').hidden
+  }
+  $('settings-close').onclick = function () { $('settings-panel').hidden = true }
+  // 点外面收起（浮层不该压着页面；同 picker 的做法）
+  document.addEventListener('click', function (e) {
+    if ($('settings-panel').hidden) return
+    var t = e.target
+    if (t === $('settings') || (t instanceof Node && $('settings-panel').contains(t))) return
+    $('settings-panel').hidden = true
+  })
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('settings-panel').hidden) $('settings-panel').hidden = true })
+  var segClick = function (id, key) {
+    $(id).onclick = function (e) {
+      var v = e.target && e.target.getAttribute ? e.target.getAttribute('data-v') : null
+      if (v === null) return
+      var patch = {}
+      patch[key] = v
+      setPref(patch)
+    }
+  }
+  segClick('set-theme', 'theme')
+  segClick('set-busy', 'sendWhileBusy')
+  segClick('set-process', 'processDisplay')
+  $('font-dec').onclick = function () { setPref({ fontSize: stepFont(prefs.fontSize, -1) }) }
+  $('font-inc').onclick = function () { setPref({ fontSize: stepFont(prefs.fontSize, 1) }) }
+  $('set-copy').onclick = function () { copyText($('set-file').textContent, $('set-copy')) }
+  loadPrefs() // 打开页面就把偏好画上（字号/主题/两档默认值）
+
   loadWorkspace()
   loadModels()
 
@@ -1321,10 +1442,15 @@ export const UI_JS = `(function () {
   function syncSend() {
     // **不许把「正在跑」当禁用理由**（活体验收抓到的第三条）：跑着的时候这个键叫「排队」，
     // 它正是唯一能说话的入口——用 sending 去禁用等于把唯一的入口锁死。空输入才是没东西可发。
+    var acts = busyActions(prefs.sendWhileBusy)
     $('send').disabled = $('prompt').value.trim() === ''
-    $('send').textContent = isRunning ? '排队' : '发送'
-    $('send').title = isRunning ? '这一回合跑完接着做（不打断它）' : '发送（Enter）'
+    $('send').textContent = isRunning ? queueLabel(acts.main) : '发送'
+    $('send').title = isRunning
+      ? (acts.main === 'steering' ? '立刻改方向：下一次 request 前投进去（设置里改默认档）' : '这一回合跑完接着做，不打断它（设置里改默认档）')
+      : '发送（Enter）'
     $('interject').hidden = !isRunning
+    $('interject').textContent = queueLabel(acts.alt) // 副键给**另一档**：同一件事不该有两个按钮
+    $('interject').title = acts.alt === 'steering' ? '立刻改方向：下一次 request 前投进去' : '排到这一回合之后'
   }
   function setRunning(now) {
     if (isRunning === now) return
@@ -1406,6 +1532,26 @@ export const UI_JS = `(function () {
   $('prompt').onfocus = closePicker
   $('prompt').onclick = scheduleRefs
   $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
+  /* pref-core:start —— 纯函数区段（界面偏好的取值规则；判据拿这段源码跑真输入）。 */
+  /**
+   * 字号步进：**夹在区间内**（手改坏一个 999 或按到边界外，都不该把页面搞崩）。
+   * 非数字 → 缺省（与 core 的 clampFontSize 同口径，这里不重复实现「读数字」那半）。
+   */
+  function stepFont(current, delta) {
+    var n = Number(current)
+    if (!isFinite(n)) n = 14
+    var next = Math.round(n) + delta
+    if (next < 12) return 12
+    if (next > 18) return 18
+    return next
+  }
+  /** 跑着的时候，主键做哪一档、副键做哪一档（两者**必须互补**：同一件事不该有两个按钮）。 */
+  function busyActions(mode) {
+    var main = mode === 'steering' ? 'steering' : 'queued'
+    return { main: main, alt: main === 'queued' ? 'steering' : 'queued' }
+  }
+  /* pref-core:end */
+
   /* queue-core:start —— 纯函数区段（待发项的文案与投递档位；判据拿这段源码跑真输入）。 */
   /**
    * 两种投递档位（spec/input-queue.md）：
@@ -1503,7 +1649,7 @@ export const UI_JS = `(function () {
   }
 
   syncSend()
-  $('interject').onclick = function () { enqueueFromComposer('steering') }
+  $('interject').onclick = function () { enqueueFromComposer(busyActions(prefs.sendWhileBusy).alt) }
   $('composer').onsubmit = send
   /* ime-core:start —— 纯函数区段（判据拿发出去的这段源码跑真形状的按键事件）。 */
   /**
@@ -1550,12 +1696,11 @@ export const UI_JS = `(function () {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     $('theme').textContent = '主题：' + (pref === 'system' ? '系统' : pref === 'dark' ? '暗' : '亮')
   }
-  var themePref = localStorage.getItem('daluo.theme') || 'system'
-  applyTheme(themePref)
+  // 主题的真相是**设置**（跨浏览器同一份）；这个按钮只是面板里那三个分段的快捷方式
+  applyTheme(prefs.theme)
   $('theme').onclick = function () {
-    themePref = THEMES[(THEMES.indexOf(themePref) + 1) % THEMES.length]
-    localStorage.setItem('daluo.theme', themePref)
-    applyTheme(themePref)
+    var next = THEMES[(THEMES.indexOf(prefs.theme) + 1) % THEMES.length]
+    setPref({ theme: next }) // 存到设置里（跨浏览器同一份），不再只写这台浏览器的 localStorage
   }
   /**
    * 新会话：**不预建空文件**（空壳红线——CLAUDE.md:12）——只是把「当前选中」清掉，
