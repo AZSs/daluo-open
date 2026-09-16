@@ -91,4 +91,25 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       await h.close()
     }
   }, 60_000)
+
+  it('★ 回归样本（浏览器验收抓到的两条）：导出链接**不带死链**、审批条**先问在跑否**', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      // ① 未选会话时不得出现 `href="#"` 这种死链（spec 里明令不做的「灰按钮/占位」形态）
+      expect(html).not.toContain('href="#"')
+      expect(html).toContain('id="export" hidden')
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // ② 审批条要先问「这个会话在跑吗」——历史里的 ask 早已失效，弹一条注定 409 的条子是误导
+      expect(js).toContain("fetch('/running?session='")
+      expect(js).toContain("'on stale'") // 失效态的那个 class（历史 ask 不给按钮）
+      expect(html).toContain('#ask.stale button{display:none}') // 失效态样式在 HTML 的 <style> 里（把按钮藏了）
+      // ③ `/running` 这个端点真的在（源码里有接线，端点也要真答）
+      const res = await fetch(`${h.base}/running?session=..%2Fetc%2Fpasswd`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(400) // 同一道路径门
+      expect(((await (await fetch(`${h.base}/running?session=s-nope.jsonl`, { headers: { cookie: h.cookie } })).json()) as { running: boolean }).running).toBe(false)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 })
