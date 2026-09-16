@@ -24,6 +24,7 @@ import {
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { createAskChannel, type AskChannel } from '@daluo/core/internal'
+import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
@@ -90,6 +91,14 @@ export interface DaluoServerOptions {
   askQuestion?: AskQuestion
   /** ask 规则（spec/c1-permission-ask.md）：命中 → 走 askUser 确认。 */
   policyAsk?: { paths?: string[]; commands?: string[] }
+  /**
+   * 权限档位（spec/policy.md）：**不传 = danger-full（全放行）**——那样连 ask 都不会发生，
+   * 审批通道等于没有触发源。CLI 的 chat/run 读 `DALUO_PROFILE`；`daluo serve` 同源传进来
+   * （补这道接线之前，serve 侧只有 danger-full，M2-12 的通路在产品入口上不可达）。
+   */
+  profile?: PolicyProfile
+  /** 可变档位读取（会话级 escalation，spec/agent-complete.md G4）：与 CLI 同款。 */
+  getProfile?: () => PolicyProfile
   /** 等应答的上限（spec/ask-channel.md 决策 2；缺省 5 分钟）。到点即按拒绝收尾——测试用它收紧。 */
   askTimeoutMs?: number
   /** Guardian LLM 审查：缺省**开启**（对齐 CLI）；传 false 关闭；也可传自定义审查 llm。 */
@@ -316,6 +325,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           cwd,
           enableBashSandbox: true,
           ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
+          // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
+          ...(opts.profile ? { profile: opts.profile } : {}),
+          ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
         }))
         if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
         if (guardianLlm) decision.on('tools/execute', createGuardianListener(guardianLlm))

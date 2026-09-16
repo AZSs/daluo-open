@@ -12,7 +12,7 @@ import type { Server } from 'node:http'
 
 import { LlmClient, loadLlmConfig, sessionCompactBudget } from '@daluo/core'
 import { createDaluoServer, resolveServeHost } from '@daluo/server'
-import { loadDotEnv } from './cli-shared.ts'
+import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
 
 /** 缺省端口（与 b3-server 的 `DALUO_PORT` 约定一致）。 */
@@ -48,6 +48,8 @@ export interface StartServeInput {
   host: string
   /** 长会话压缩预算（spec/compaction.md「窗口改由客户声明」）：缺省由 server 侧兜底 128k。 */
   compact?: { contextWindowTokens: number; keepMessages: number }
+  /** 环境（供 `DALUO_PROFILE` 解析：档位与 chat/run 同源；缺省 {} = danger-full）。 */
+  env?: Record<string, string | undefined>
 }
 
 /**
@@ -66,7 +68,14 @@ export function serveCompactBudget(
 export async function startServeServer(
   input: StartServeInput,
 ): Promise<{ server: Server & { launchToken: string }; url: string; token: string }> {
-  const server = createDaluoServer({ llm: input.llm, cwd: input.cwd, ...(input.compact ? { compact: input.compact } : {}) })
+  // 档位与 CLI 的 chat/run **同一来源**（`DALUO_PROFILE`）：低档（workspace/read-only）下副作用动作会走
+  // ask ⇒ 审批通道才有触发源（guardian/审批 UI 都靠这条）。缺省 danger-full = 全放行（既有行为不变）。
+  const server = createDaluoServer({
+    llm: input.llm,
+    cwd: input.cwd,
+    profile: parseProfileEnv(input.env ?? {}),
+    ...(input.compact ? { compact: input.compact } : {}),
+  })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(input.port, input.host, () => {
@@ -126,7 +135,9 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线
   const compact = serveCompactBudget(merged)
 
-  const { server, url, token } = await startServeServer({ llm, cwd: input.cwd, port, host, compact })
+  // `env: merged` —— 档位（DALUO_PROFILE）与凭证同一条取值链（.env < process.env < 用户配置 < 显式），
+  // 与 chat/run 一致；少传它就到不了 policy，审批通道没有触发源（见 server 的 profile 选项注释）
+  const { server, url, token } = await startServeServer({ llm, cwd: input.cwd, port, host, compact, env: merged })
   for (const line of serveStartupLines({ url, token })) console.log(line)
 
   await new Promise<void>((resolve) => {

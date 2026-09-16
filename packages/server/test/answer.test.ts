@@ -94,6 +94,17 @@ async function readUntil(res: Response, needle: string, limit = 40): Promise<str
   return buf
 }
 
+/**
+ * 应答并断言被接受。**不放宽判据**（仍要求 200）——但失败时把 409 的**原文**带进断言消息：
+ * 这条路径曾出现一次未复现的偶发 409（全量并行下），没有证据就只能猜，故先把证据留下来。
+ */
+async function answerExpectOk(h: Harness, body: { session: string; id: string; allow?: boolean; answer?: string }): Promise<void> {
+  const res = await post(h, '/answer', body)
+  if (res.status === 200) return
+  const text = await res.text()
+  expect(res.status, `/answer 未被接受：${text}`).toBe(200)
+}
+
 describe('审批通道的服务端接管（spec/ask-channel.md 决策 3）', () => {
   it('★ /events 能看到 ask/requested；POST /answer 放行 → 动作**真的执行**', async () => {
     const dir = await tempDir()
@@ -108,8 +119,7 @@ describe('审批通道的服务端接管（spec/ask-channel.md 决策 3）', () 
       const frames = await readUntil(await fetch(`${h.base}/events?session=${session}&since=0`, { headers: { cookie: h.cookie } }), 'ask/requested')
       expect(frames).toContain('ask/requested')
 
-      const answered = await post(h, '/answer', { session, id: askId, allow: true })
-      expect(answered.status).toBe(200)
+      await answerExpectOk(h, { session, id: askId, allow: true })
 
       const reply = await chat
       expect(reply.status).toBe(200)
@@ -147,7 +157,7 @@ describe('审批通道的服务端接管（spec/ask-channel.md 决策 3）', () 
       const session = 's-dup.jsonl'
       const chat = post(h, '/chat', { prompt: '写 .env', logFile: session })
       const askId = await waitForAsk(join(dir, '.daluo', 'sessions', session))
-      expect((await post(h, '/answer', { session, id: askId, allow: true })).status).toBe(200)
+      await answerExpectOk(h, { session, id: askId, allow: true })
       expect((await post(h, '/answer', { session, id: askId, allow: false })).status).toBe(409)
       expect((await post(h, '/answer', { session: '../etc/passwd', id: askId })).status).toBe(400)
       expect((await post(h, '/answer', { session, id: 'ask-ghost' })).status).toBe(409)
