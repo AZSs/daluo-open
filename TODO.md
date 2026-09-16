@@ -791,6 +791,22 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
     **没做到的如实记**：截图通道对这个 guest 又失败，所以**没有肉眼看过渲染**（与决策 10 那次同一缺口）。
 
 **本笔 = `89aa302`**（`feat(plugin)`，spec 与实现同 commit；另 `8d3b75f` 是拍板记录那笔）。
+- [x] **插件贡献工具**（`spec/plugin-tools.md`，2026-09-16）——插件最实的那件能力：给 agent 加工具。
+  - core：`PluginToolRegistry`（cordis Service，同 `pluginUi` 口径）+ `toolProblem`（`readOnly` 必填照抄
+    `Tool` 契约）+ `mergeTools`（**撞名抛错**——policy 是按工具 meta 判定的，插件抢内置名等于把
+    「policy 看到的语义」与「实际执行的东西」分离）。
+  - 四个消费点全走 `mergeTools`（判定只有一份）：`SessionSetup.tools`（run/chat/tui 三入口改用）、
+    server `/chat`、mcp registry；结构门断言这几个载体都出现 `mergeTools(`。
+  - 判据 14 条（core 9 / server e2e 2 / 结构门 3）；**变异 3 条全红**（去掉撞名判定 / 去掉 readOnly 必填 /
+    注册表条目排到最后）。
+  - **真跑**（真 provider）：模型真调了插件工具——留档日志回放得出
+    `调用的工具 ["plugin_echo","goal"]`、`output "plugin-echo:你好"`、`present {"title":"插件回显：你好"}`，
+    即①工具进了模型候选面 ②dispatch 找得到 ③插件的 `present` 进了 `tool/result.present`（页面工具卡自动受益）。
+  - **顺带查实的既有安全缺口**（本片**不修**，见 `spec/plugin-tools.md`「待拍板」）：非 bash、非 `pathScoped`
+    的 `readOnly:false` 工具在**每一档 profile 都放行**（探针：read-only/workspace/danger-full 全 allow，
+    对照 `write_file` 在 read-only 是 ask）。`web_fetch` 注释说 2026-09-13 修过——**只修了 plan 模式与
+    MCP 暴露面**，档位这条路没修。建议扩 `pathToolAutoApprove` 那类判定；代价是改既有工具行为，故等拍板。
+
 **页面侧那笔 = `3967763`**（`feat(plugin)`，spec/plugin-ui.md 与实现同 commit）。
 
 ## 已完成（commit 索引）

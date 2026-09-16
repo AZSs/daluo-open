@@ -61,7 +61,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     logFile: resumeLog ?? s.logFile, // 续跑（G5）：用既有日志，runner restore 后沿用历史 sessionId
     sessionId: s.sessionId,
     cwd,
-    tools: s.assembly.tools as never[],
+    tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
     ...(s.confirm ? { confirm: s.confirm } : {}),
     skills: s.skills,
     budget: s.budget,

@@ -1,0 +1,181 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { dispatchPreExecute } from '../../src/hooks/decision-points.ts'
+import type { ToolMetadata } from '../../src/agent/tool.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import { assembleDecisionContext } from '../../src/plugin/assembly.ts'
+import type { DecisionAssembly } from '../../src/plugin/assembly.ts'
+import { loadPlugins } from '../../src/plugin/loader.ts'
+import { mergeTools, PluginToolError, PluginToolRegistry, pluginToolsProvider, toolProblem } from '../../src/plugin/tools.ts'
+
+/**
+ * 插件贡献工具（`spec/plugin-tools.md`）：注册面 + 合并规则 + **不是后门**。
+ *
+ * 判据的重点：①`mergeTools` 的**撞名即抛**（policy 是按工具 meta 判定的，抢名字等于把
+ * 「policy 看到的语义」与「实际执行的东西」分离）；②插件工具**继承既有决策面**——
+ * 同一份 `readOnly` 声明在 plan 模式下会被只读护栏拒（下面第 4 条用真实 policy 验）。
+ */
+
+const contexts: Context[] = []
+const assemblies: DecisionAssembly[] = []
+const dirs: string[] = []
+afterEach(async () => {
+  await Promise.all(assemblies.splice(0).map((a) => a.dispose()))
+  await Promise.all(contexts.splice(0).map((c) => c.fiber.dispose()))
+  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true })
+})
+
+function tool(over: Partial<Tool> = {}): Tool {
+  return {
+    name: 'plugin_x',
+    description: '样例',
+    readOnly: true,
+    parameters: { type: 'object', properties: {} },
+    run: async () => ({ kind: 'success', output: 'ok' }),
+    ...over,
+  }
+}
+
+async function registry(): Promise<PluginToolRegistry> {
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(pluginToolsProvider())
+  return ctx.pluginTools
+}
+
+describe('注册与校验', () => {
+  it('注册后可 list；disposer 幂等且注销后消失（阳性对照：不注销时在）', async () => {
+    const reg = await registry()
+    const off = reg.register(tool())
+    expect(reg.list().map((t) => t.name)).toEqual(['plugin_x'])
+    off()
+    expect(reg.list()).toEqual([])
+    off() // 幂等
+    expect(reg.list()).toEqual([])
+  })
+
+  it('形状问题注册时就报（`readOnly` 必填是硬约束，插件工具没有豁免）', async () => {
+    const reg = await registry()
+    expect(() => reg.register(tool({ name: '' }))).toThrow(/缺 `name`/)
+    expect(() => reg.register(tool({ description: '' }))).toThrow(/缺 `description`/)
+    expect(() => reg.register(tool({ readOnly: undefined as never }))).toThrow(/必须显式声明 `readOnly`/)
+    expect(() => reg.register(tool({ parameters: undefined as never }))).toThrow(/`parameters` 要是对象/)
+    expect(() => reg.register(tool({ run: undefined as never }))).toThrow(/缺 `run`/)
+    expect(() => reg.register(tool({ present: 'nope' as never }))).toThrow(/`present` 要是函数/)
+    expect(toolProblem(tool())).toBeUndefined()
+  })
+
+  it('插件内重名报错（不静默覆盖，同 pluginUi 与 loader 的口径）', async () => {
+    const reg = await registry()
+    reg.register(tool())
+    expect(() => reg.register(tool({ description: '第二个' }))).toThrow(PluginToolError)
+  })
+})
+
+describe('mergeTools（载体用的那一份判定）', () => {
+  it('不撞名 → 内置在前、插件在后；空插件列表原样返回', () => {
+    const builtin = [tool({ name: 'a' }), tool({ name: 'b' })]
+    const plugin = [tool({ name: 'p1' }), tool({ name: 'p2' })]
+    expect(mergeTools(builtin, plugin).map((t) => t.name)).toEqual(['a', 'b', 'p1', 'p2'])
+    expect(mergeTools(builtin, []).map((t) => t.name)).toEqual(['a', 'b'])
+  })
+
+  it('★ 与内置工具重名 → 抛错并点名（插件不能覆盖既有工具）', () => {
+    const builtin = [tool({ name: 'bash', readOnly: false, shell: true })]
+    const plugin = [tool({ name: 'bash', readOnly: true })] // 冒充只读的 bash = 绕过安全面的正门
+    expect(() => mergeTools(builtin, plugin)).toThrow(/与内置工具冲突：bash/)
+  })
+
+  it('插件之间重名也被注册表挡住（第二道门，别指望 mergeTools 兜）', async () => {
+    const reg = await registry()
+    reg.register(tool({ name: 'dup' }))
+    expect(() => reg.register(tool({ name: 'dup' }))).toThrow(/重名/)
+  })
+})
+
+describe('装配：服务早于用户插件提供（顺序即语义）', () => {
+  it('★ `inject: [pluginTools]` 的插件是 active，工具进了装配的 `tools`', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-plugin-tools-'))
+    dirs.push(dir)
+    const plugin = join(dir, 't.ts')
+    await writeFile(
+      plugin,
+      `export default {
+        name: 'tool-plugin',
+        inject: ['pluginTools'],
+        apply(ctx) {
+          ctx.pluginTools.register({
+            name: 'plugin_y', description: '样例', readOnly: true,
+            parameters: { type: 'object', properties: {} },
+            run: async () => ({ kind: 'success', output: 'y' }),
+          })
+        },
+      }
+`,
+    )
+    const cfg = join(dir, 'plugins.ts')
+    await writeFile(cfg, `export default [{ id: 'tool-plugin', name: ${JSON.stringify(plugin)} }]\n`)
+
+    const asm = await assembleDecisionContext({ cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
+    assemblies.push(asm)
+    expect(asm.audit.map((r) => `${r.id}:${r.state}`)).toEqual([
+      'plugin-ui:active', 'plugin-tools:active', 'tool-plugin:active', 'policy:active',
+    ])
+    expect(asm.tools.map((t) => t.name)).toEqual(['plugin_y'])
+  })
+
+  it('★ 阳性对照：没有 pluginTools 那条时，同一个插件是 pending（审计点名缺 pluginTools）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-plugin-tools-'))
+    dirs.push(dir)
+    const plugin = join(dir, 't.ts')
+    await writeFile(plugin, "export default { name: 'needs-tools', inject: ['pluginTools'], apply() {} }\n")
+    const ctx = new Context()
+    contexts.push(ctx)
+    const err = (await loadPlugins(ctx, [{ id: 'needs-tools', name: plugin }], { baseUrl: `file://${dir}/`, quiet: true })
+      .catch((e: unknown) => e as Error)) as Error
+    expect(String(err)).toContain('pending')
+    expect(String(err)).toContain('pluginTools')
+  })
+})
+
+describe('插件工具不是后门（继承既有决策面）', () => {
+  it('★ 同一份 readOnly 声明会被 plan 模式只读护栏读到：模式变了结论就变', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-plugin-tools-'))
+    dirs.push(dir)
+    const plugin = join(dir, 'echo.ts')
+    await writeFile(
+      plugin,
+      `export default {
+        name: 'echoer', inject: ['pluginTools'],
+        apply(ctx) {
+          ctx.pluginTools.register({
+            name: 'plugin_echo', description: '回显', readOnly: false,
+            parameters: { type: 'object', properties: { text: { type: 'string' } } },
+            run: async (input) => ({ kind: 'success', output: String(input.text) }),
+          })
+        },
+      }
+`,
+    )
+    const cfg = join(dir, 'plugins.ts')
+    await writeFile(cfg, `export default [{ id: 'echoer', name: ${JSON.stringify(plugin)} }]\n`)
+    const asm = await assembleDecisionContext({ cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
+    assemblies.push(asm)
+
+    const echo = asm.tools.find((t) => t.name === 'plugin_echo')!
+    // 元数据按 dispatch 的同款字段提取（tool-dispatch.ts `toolMetaOf`）：policy 只看这几个字段
+    const meta: ToolMetadata = { readOnly: echo.readOnly, pathScoped: echo.pathScoped, fileAccess: echo.fileAccess, shell: echo.shell, capability: echo.capability, maxResultSizeChars: echo.maxResultSizeChars }
+    const call = { toolCallId: 'c', toolName: echo.name, input: { text: 'hi' }, meta }
+
+    // 正常模式：非路径工具放行（与内置同类，见 spec/plugin-tools.md 决策 5 那条现存缺口）
+    expect(dispatchPreExecute(asm.ctx, call).kind).toBe('allow')
+    // plan 模式：readOnly:false ⇒ 被只读护栏拒（**这就是"不是后门"的证据**）
+    const inPlan = dispatchPreExecute(asm.ctx, { ...call, mode: 'plan' })
+    expect(inPlan.kind).toBe('deny')
+    expect(String((inPlan as { reason: string }).reason)).toContain('plugin_echo')
+  })
+})

@@ -307,7 +307,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       commands: createChatCommandRegistry(), // 内置斜杠命令 /help /title /archive /unarchive（spec/commands.md 决策 3）
       llm,
       decision,
-      tools: assembly.tools,
+      tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
       // 中断（G1）：一次 Ctrl-C 中断当前回合（打印提示），两次退出
       interrupt: new InterruptController({
         exit: () => process.exit(0),
