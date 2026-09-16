@@ -7,14 +7,14 @@
 import { escapeHtml } from './copy.ts'
 
 /** 页面骨架（样式与对 `/ui.js` 的引用；不放内联脚本，好让 CSP 收紧到 `script-src 'self'`）。 */
-export function uiHtml(cwd: string): string {
+export function uiHtml(cwd: string, themeCss = ''): string {
   return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>daluo</title>
 <style>
 :root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--radius:8px}
-.btn{border:1px solid var(--line);background:#fff;color:var(--accent);border-radius:var(--radius);padding:.18rem .7rem;font-size:12px;cursor:pointer;text-decoration:none}
+.btn{border:1px solid var(--line);background:var(--bg,#fff);color:var(--accent);border-radius:var(--radius);padding:.18rem .7rem;font-size:12px;cursor:pointer;text-decoration:none}
 .btn:hover{background:var(--soft)}
 .btn[disabled]{opacity:.45;cursor:default}
 .spacer{flex:1}
@@ -37,24 +37,24 @@ aside{width:17rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem
 .wsgroup{display:flex;align-items:baseline;gap:.4rem;padding:.1rem .35rem;min-width:0}
 .wstitle{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wscount{font-size:11px;color:var(--muted)}
-.filter{width:100%;padding:.3rem .5rem;border:1px solid var(--line);border-radius:6px;font-size:12px;background:#fff}
+.filter{width:100%;padding:.3rem .5rem;border:1px solid var(--line);border-radius:6px;font-size:12px;background:var(--bg,#fff)}
 .sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
 aside button.sess{display:block;width:100%;text-align:left;border:0;background:none;padding:.35rem .5rem;border-radius:6px;font-size:13px;cursor:pointer;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 aside button.sess .fn{display:block;font:11px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
-aside button.sess:hover{background:#eaeef2}
-aside button.sess.active{background:#ddf4ff;font-weight:600}
+aside button.sess:hover{background:var(--hover,#eaeef2)}
+aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
 #stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:.6rem}
 .msg{max-width:52rem;padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
-.msg.user{background:#ddf4ff;margin-left:auto}
+.msg.user{background:var(--user,#ddf4ff);margin-left:auto}
 .msg.assistant{background:var(--soft);border:1px solid var(--line)}
 .tool{margin:.4rem 0;border-left:3px solid var(--line);padding-left:.6rem}
 .tool-name{font:12px ui-monospace,monospace;color:var(--muted)}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px ui-monospace,monospace;max-height:14rem;white-space:pre-wrap}
 .usage,.meta,.note{font-size:12px;color:var(--muted)}
 .note{font-style:italic}
-#ask{border-top:1px solid var(--warn);background:#fff8c5;padding:.6rem;display:none;gap:.6rem;align-items:center}
+#ask{border-top:1px solid var(--warn);background:var(--warnbg,#fff8c5);padding:.6rem;display:none;gap:.6rem;align-items:center}
 #ask.on{display:flex}
 #ask.stale{border-top-color:var(--line);background:var(--soft)}
 #ask.stale button{display:none}
@@ -64,11 +64,15 @@ form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem}
 textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
+/* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
+:root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00}
+body{background:var(--bg,#fff)}
 </style></head>
 <body>
 <header>
   <b>daluo</b><span class="chip" id="ws" title="${escapeHtml(cwd)}">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
   <span class="spacer"></span>
+  <button class="btn" id="theme" title="跟随系统 / 亮 / 暗">主题：系统</button>
   <button class="btn" id="mode" hidden>看轨迹</button>
   <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
@@ -84,6 +88,7 @@ button:disabled{opacity:.5;cursor:default}
     <form id="composer"><textarea id="prompt" placeholder="问点什么，或让它去改代码（Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="send">发送</button></form>
   </section>
 </main>
+<style id="user-theme">${escapeHtml(themeCss)}</style>
 <script src="/ui.js"></script>
 </body></html>`
 }
@@ -322,6 +327,20 @@ export const UI_JS = `(function () {
   syncSend()
   $('composer').onsubmit = send
   $('prompt').onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) send(e) }
+  // 主题三态：跟随系统 / 亮 / 暗（偏好存 localStorage；写进用户配置是下一笔，不顺手造半截配置面）
+  var THEMES = ['system', 'light', 'dark']
+  function applyTheme(pref) {
+    var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    $('theme').textContent = '主题：' + (pref === 'system' ? '系统' : pref === 'dark' ? '暗' : '亮')
+  }
+  var themePref = localStorage.getItem('daluo.theme') || 'system'
+  applyTheme(themePref)
+  $('theme').onclick = function () {
+    themePref = THEMES[(THEMES.indexOf(themePref) + 1) % THEMES.length]
+    localStorage.setItem('daluo.theme', themePref)
+    applyTheme(themePref)
+  }
   $('filter').oninput = loadSessions
   $('mode').onclick = toggleMode
   $('ask-allow').onclick = function () { answer(true) }
