@@ -26,6 +26,8 @@ import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn }
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/internal'
 import { UI_JS, uiHtml } from './ui.ts'
+import { themeStyleTag } from './theme.ts'
+import { homedir } from 'node:os'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
@@ -408,7 +410,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       if (method === 'GET' && url.pathname === '/') {
         // 里程碑 3 的第一片（spec/web-ui.md）：占位页换成能用的页面。CSP 把「偷偷联网」变成不可能：
         // 脚本只允许同源（/ui.js）、连接只允许同源（/events /chat /sessions /answer）、无外部资源。
-        return new Response(uiHtml(cwd), {
+        // 主题接缝（spec/web-ui.md 决策 4）：用户 token 覆盖注入在页面自带样式**之后** ⇒ 用户优先
+        const theme = themeStyleTag(homedir())
+        return new Response(uiHtml(cwd, theme.css), {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
