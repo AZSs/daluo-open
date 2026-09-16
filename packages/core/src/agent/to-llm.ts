@@ -59,3 +59,27 @@ export function foldToLlmMessages(state: FoldedSession): ChatMessage[] {
   }
   return out
 }
+
+/**
+ * 把上一轮的思维链挂回**最后一条带工具调用的 assistant 消息**（spec/llm-transport.md 演进3）。
+ *
+ * 为什么是「最后一条带 tool_calls 的」：provider 要的是**它自己刚产出的那一轮**（思考模式下
+ * 「带工具调用的助手轮」必须把 `reasoning_content` 回传），而历史里更早的轮次没有思维链可回传
+ * （我们**不落日志**，决策 Q1）——它们也对不上「provider 只认它见过的推理」这件事。
+ * 纯函数、不改入参（判据直接喂真消息数组）。
+ */
+export function attachReasoningToLastToolTurn(
+  messages: readonly ChatMessage[],
+  reasoning: string | undefined,
+): readonly ChatMessage[] {
+  if (reasoning === undefined || reasoning === '') return messages
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i]
+    if (m !== undefined && m.role === 'assistant' && m.tool_calls !== undefined && m.tool_calls.length > 0) {
+      const out = messages.slice()
+      out[i] = { ...m, reasoning_content: reasoning }
+      return out
+    }
+  }
+  return messages
+}
