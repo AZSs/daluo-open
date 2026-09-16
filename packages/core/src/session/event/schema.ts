@@ -52,6 +52,12 @@ export const ContentPartSchema = z.discriminatedUnion('type', [
 export const MessageUserSchema = BaseEventSchema.extend({
   type: z.literal('message/user'),
   content: z.string(),
+  /**
+   * 投递回执（spec/input-queue.md 决策 1）：这条 user 消息来自哪条待发项（`inbox/queued` 的 id）。
+   * 它就是「**已投递**」这件事本身——`fold` 的 `pending = queued − removed − delivered` 据此收敛。
+   * 对齐 dsh 的 `rpcId`（客户端据此把本地提交回声退休），也与团队消息 queued/delivered 同构。
+   */
+  inboxId: z.string().optional(),
 })
 
 /**
@@ -464,8 +470,42 @@ export const CommandDoneSchema = BaseEventSchema.extend({
   }),
 })
 
+/**
+ * 输入队列（spec/input-queue.md）：用户**排给会话的话**，持久在日志里（不是进程内内存）。
+ * 四个事件对应 dsh 的 `QueueAction = edit | remove | steer`（`types.ts:153`）+ 一个改档事件（我们独有，见 spec 决策 1）。
+ */
+const InboxQueuedSchema = BaseEventSchema.extend({
+  type: z.literal('inbox/queued'),
+  id: z.string(),
+  content: z.string(),
+  /** `steering` = 下一轮 request 就带上（mid-turn steer）；`queued` = 这一轮跑完当下一回合的输入。 */
+  placement: z.enum(['queued', 'steering']),
+})
+
+const InboxEditedSchema = BaseEventSchema.extend({
+  type: z.literal('inbox/edited'),
+  id: z.string(),
+  content: z.string(),
+})
+
+const InboxRemovedSchema = BaseEventSchema.extend({
+  type: z.literal('inbox/removed'),
+  id: z.string(),
+})
+
+/** 改档（`queue ⇄ steering`）——dsh 只有单向 `{kind:'steer'}`，反向是我们补的（如实记在 spec）。 */
+const InboxRequeuedSchema = BaseEventSchema.extend({
+  type: z.literal('inbox/requeued'),
+  id: z.string(),
+  placement: z.enum(['queued', 'steering']),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
+  InboxQueuedSchema,
+  InboxEditedSchema,
+  InboxRemovedSchema,
+  InboxRequeuedSchema,
   MessageUserSchema,
   MessageAssistantSchema,
   AssistantDeltaSchema,
@@ -492,6 +532,10 @@ export const SessionEvent = z.discriminatedUnion('type', [
 
 export type SessionEvent = z.infer<typeof SessionEvent>
 export type SessionCreated = z.infer<typeof SessionCreatedSchema>
+export type InboxQueued = z.infer<typeof InboxQueuedSchema>
+export type InboxEdited = z.infer<typeof InboxEditedSchema>
+export type InboxRemoved = z.infer<typeof InboxRemovedSchema>
+export type InboxRequeued = z.infer<typeof InboxRequeuedSchema>
 export type MessageUser = z.infer<typeof MessageUserSchema>
 export type MessageAssistant = z.infer<typeof MessageAssistantSchema>
 export type ContentPart = z.infer<typeof ContentPartSchema>

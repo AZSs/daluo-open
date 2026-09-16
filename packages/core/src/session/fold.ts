@@ -10,6 +10,16 @@ import { isNormalizedWriteScope } from './team-write-scope.ts'
 export interface FoldedUserMessage {
   role: 'user'
   content: string
+  /** 该消息来自哪条待发项（spec/input-queue.md 的投递回执；只有经队列投递的才有）。 */
+  inboxId?: string
+}
+
+/** 输入队列项（spec/input-queue.md）：待发的一条用户输入。 */
+export interface InboxItem {
+  id: string
+  content: string
+  /** `steering` = 下一轮 request 就带上；`queued` = 这一轮跑完当下一回合的输入。 */
+  placement: 'queued' | 'steering'
 }
 
 /** 投影出的 assistant 消息（message/assistant 的投影形态，content 不含 result）。 */
@@ -91,6 +101,12 @@ export interface FoldedSession {
   archived: boolean
   /** fork 出生记录（随 `session/created` 一起来：源文件名 / 切割 seq / 源 sessionId）。 */
   forkedFrom?: { file: string; seq: number; sessionId: string }
+  /**
+   * 输入队列（spec/input-queue.md）：`pending = queued − removed − delivered`。
+   * 与团队消息同构（`FoldedTeam.delivered` 的注释即 pending = queued − delivered）——
+   * 投递回执就是那条带 `inboxId` 的 `message/user`。compaction 不触碰（它折叠的是消息窗口）。
+   */
+  inbox: { pending: InboxItem[]; failures: string[] }
   /** 团队协作态（team/* 重放；compaction 不触碰）。 */
   team: FoldedTeam
 }
@@ -102,6 +118,7 @@ export function emptySession(): FoldedSession {
     todos: [],
     planMode: false,
     archived: false,
+    inbox: { pending: [], failures: [] },
     team: { members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] },
   }
 }
@@ -109,6 +126,30 @@ export function emptySession(): FoldedSession {
 /** 拒绝应用一条 team 事件并记录违规（state 保持「最后一个合法状态」）。 */
 function rejectTeam(state: FoldedSession, reason: string): FoldedSession {
   state.team = { ...state.team, failures: [...state.team.failures, reason] }
+  return state
+}
+
+/** 拒绝应用一条 inbox 事件并记录违规（同 rejectTeam 的语义与理由）。 */
+function rejectInbox(state: FoldedSession, reason: string): FoldedSession {
+  state.inbox = { ...state.inbox, failures: [...state.inbox.failures, reason] }
+  return state
+}
+
+/**
+ * 对**待发项**做一次变换；id 不在 pending（未知 / 已投递 / 已移除）→ 拒应用 + 记录（不静默）。
+ * 与 rejectTeam 同款语义：已落盘的事件不能抛错（否则磁盘/内存分叉），故拒应用而非 throw。
+ */
+function updatePending(
+  state: FoldedSession,
+  id: string,
+  who: string,
+  map: (item: InboxItem) => InboxItem | undefined,
+): FoldedSession {
+  const idx = state.inbox.pending.findIndex((item) => item.id === id)
+  if (idx === -1) return rejectInbox(state, `${who} 指向不在待发队列里的 id：${id}`)
+  const next = map(state.inbox.pending[idx]!)
+  const rest = state.inbox.pending.filter((_, i) => i !== idx)
+  state.inbox = { ...state.inbox, pending: next === undefined ? rest : [...rest.slice(0, idx), next, ...rest.slice(idx)] }
   return state
 }
 
@@ -171,9 +212,45 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 复制中途失败的日志也仍说得出自己是 fork（旧设计把出生记录放末尾，中断后来源静默消失）。
       if (event.forkedFrom !== undefined) state.forkedFrom = event.forkedFrom
       return state
-    case 'message/user':
-      state.messages.push({ role: 'user', content: event.content })
+    case 'inbox/queued': {
+      if (event.id.trim() === '') return rejectInbox(state, 'inbox/queued 的 id 为空')
+      if (event.content.trim() === '') return rejectInbox(state, `inbox/queued 内容为空：${event.id}`)
+      if (state.inbox.pending.some((item) => item.id === event.id)) {
+        return rejectInbox(state, `inbox/queued 重复 id：${event.id}`)
+      }
+      state.inbox = {
+        ...state.inbox,
+        pending: [...state.inbox.pending, { id: event.id, content: event.content, placement: event.placement }],
+      }
       return state
+    }
+    case 'inbox/edited': {
+      if (event.content.trim() === '') return rejectInbox(state, `inbox/edited 内容为空：${event.id}`)
+      return updatePending(state, event.id, 'inbox/edited', (item) => ({ ...item, content: event.content }))
+    }
+    case 'inbox/requeued':
+      return updatePending(state, event.id, 'inbox/requeued', (item) => ({ ...item, placement: event.placement }))
+    case 'inbox/removed':
+      // 移出队列 = 从 pending 去掉（**不删历史**：事件还在日志里，审计仍看得到「排过又撤了」）。
+      return updatePending(state, event.id, 'inbox/removed', () => undefined)
+    case 'message/user': {
+      // 投递回执（spec/input-queue.md 决策 1）：带 inboxId 的 user 消息**就是**「已投递」这件事，
+      // 待发项据此从 pending 收敛（否则同一句话会被每轮 request 重复送上）。
+      let delivered: string | undefined
+      if (event.inboxId !== undefined) {
+        const idx = state.inbox.pending.findIndex((item) => item.id === event.inboxId)
+        if (idx === -1) {
+          // 回执指向不在 pending 的 id：拒应用（不把这条当回执），但消息本身照进 messages——
+          // 它是真实发生过的一句话，不该因为回执对不上就丢掉。
+          rejectInbox(state, `message/user 的 inboxId 不在待发队列里：${event.inboxId}`)
+        } else {
+          delivered = event.inboxId
+          state.inbox = { ...state.inbox, pending: state.inbox.pending.filter((_, i) => i !== idx) }
+        }
+      }
+      state.messages.push({ role: 'user', content: event.content, ...(delivered !== undefined ? { inboxId: delivered } : {}) })
+      return state
+    }
     case 'message/assistant':
       state.messages.push({ role: 'assistant', content: event.content })
       scanToolCalls(state, event.content)

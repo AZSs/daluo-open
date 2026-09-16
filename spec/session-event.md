@@ -224,6 +224,35 @@ const SessionCreatedSchema = BaseEventSchema.extend({
 - **加了字段也要老 fixture 仍绿**：`forkedFrom` 是 optional，不带它的 `session/created` 照样合法（零迁移）；
   加事件成员同理（union 变宽、既有成员不变）——这条由演进防线测试保证。
 
+## 演进加入：输入队列事件（inbox/*，spec/input-queue.md）
+
+用户排给会话的话**持久在日志里**（不是进程内内存）——`pending = queued − removed − delivered`，
+与团队消息的 queued/delivered 同构（`fold.ts` 的 `FoldedTeam.delivered` 注释即此口径）。
+
+```ts
+const InboxQueuedSchema = BaseEventSchema.extend({
+  type: z.literal('inbox/queued'),
+  id: z.string(),                                  // 空串是**值**问题，归 fold 判（schema 只管结构）
+  content: z.string(),
+  placement: z.enum(['queued', 'steering']),        // steering=下一轮 request 带上；queued=下一回合的输入
+})
+const InboxEditedSchema = BaseEventSchema.extend({ type: z.literal('inbox/edited'), id: z.string(), content: z.string() })
+const InboxRemovedSchema = BaseEventSchema.extend({ type: z.literal('inbox/removed'), id: z.string() })
+const InboxRequeuedSchema = BaseEventSchema.extend({
+  type: z.literal('inbox/requeued'), id: z.string(), placement: z.enum(['queued', 'steering']),
+})
+// message/user 同时加一个 optional 字段（**投递回执**）：
+//   inboxId?: string —— 这条 user 消息来自哪条待发项；它就是「已投递」这件事本身。
+```
+
+- 对应 dsh：`SessionPromptRequest.mode: 'queue' | 'steer'`、`SessionQueuedItem.placement`、
+  `QueueAction = edit | remove | steer`、`updateQueue`（`spec/input-queue.md` 决策 1 有逐条出处）。
+  **`inbox/requeued`（改档）是我们补的**：dsh 只有单向 `{kind:'steer'}`，反向没有——不假装对齐。
+- 违规（未知/已投递/已移除的 id、重复 id、空内容）在 fold 层**拒应用 + 记 `inbox.failures`**（不抛：
+  已落盘的事件抛错会造成磁盘/内存分叉，与 `FoldedTeam.failures` 同款）；写入侧的助手在**落盘前**先拒
+  （`packages/core/src/session/inbox.ts`）——两层，理由同 `spec/workspace.md` 决策 4。
+- **零迁移**：`inboxId` 是 optional、新事件是 union 新成员，老日志与新日志互不影响（演进防线测试覆盖）。
+
 ## 演进加入：compaction/summary 事件
 
 compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集原成员）。`spec/compaction.md` 定义：

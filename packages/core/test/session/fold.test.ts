@@ -366,11 +366,27 @@ describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）',
     expect(s.messages.length).toBeLessThan(3) // 确实折叠了
   })
 
+  it('inbox：pending = queued − removed − delivered；编辑取最新值；投递即收敛', () => {
+    const s = foldSession([
+      ev('session/created', {}),
+      ev('inbox/queued', { id: 'i1', content: '甲', placement: 'queued' }),
+      ev('inbox/queued', { id: 'i2', content: '乙', placement: 'steering' }),
+      ev('inbox/edited', { id: 'i1', content: '甲（改过）' }),
+      ev('inbox/requeued', { id: 'i2', placement: 'queued' }),
+      ev('inbox/removed', { id: 'i2' }),
+      ev('message/user', { content: '甲（改过）', inboxId: 'i1' }), // 投递
+    ])
+    expect(s.inbox.pending).toEqual([]) // i1 已投递、i2 已移除
+    expect(s.inbox.failures).toEqual([])
+    expect(s.messages).toEqual([{ role: 'user', content: '甲（改过）', inboxId: 'i1' }])
+  })
+
   it('空态：title/forkedFrom undefined、archived false', () => {
     const s = foldSession([])
     expect(s.title).toBeUndefined()
     expect(s.forkedFrom).toBeUndefined()
     expect(s.archived).toBe(false)
+    expect(s.inbox).toEqual({ pending: [], failures: [] })
   })
 })
 

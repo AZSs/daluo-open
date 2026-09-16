@@ -413,6 +413,28 @@ describe('SessionEvent 生命周期事件（演进加入）', () => {
     }).success).toBe(true)
   })
 
+  it('inbox 四事件合法 parse；placement 非枚举 / id 缺失 → fail loud', () => {
+    const b = { sessionId: 's1', seq: 2, ts: '2026-09-15T00:00:00.000Z' }
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/queued', id: 'i1', content: '排队', placement: 'queued' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/queued', id: 'i1', content: '插话', placement: 'steering' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/edited', id: 'i1', content: '改过' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/removed', id: 'i1' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/requeued', id: 'i1', placement: 'steering' }).success).toBe(true)
+    // placement 非枚举 / 缺失 → 结构不合法（schema 管结构）
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/queued', id: 'i1', content: 'x', placement: 'later' }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/queued', id: 'i1', content: 'x' }).success).toBe(false)
+    // id 缺失 → 结构不合法；**空串是值问题，归 fold 判**（spec/workspace.md 决策 4 的边界）
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/edited', content: 'x' }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...b, type: 'inbox/edited', id: '', content: 'x' }).success).toBe(true)
+  })
+
+  it('message/user 带 inboxId（投递回执）合法；不带也合法（零迁移）', () => {
+    const b = { sessionId: 's1', seq: 2, ts: '2026-09-15T00:00:00.000Z' }
+    expect(SessionEvent.safeParse({ ...b, type: 'message/user', content: 'hi', inboxId: 'i1' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...b, type: 'message/user', content: 'hi' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...b, type: 'message/user', content: 'hi', inboxId: 7 }).success).toBe(false)
+  })
+
   it('forkedFrom 缺字段 / seq 非正 → fail loud', () => {
     const created = (forkedFrom: unknown) => ({
       sessionId: 's-new', seq: 1, ts: '2026-09-15T00:00:00.000Z', type: 'session/created', forkedFrom,
