@@ -13,7 +13,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>daluo</title>
 <style>
-:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--radius:8px}
+:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--danger:#cf222e;--radius:8px}
 .btn{border:1px solid var(--line);background:var(--bg,#fff);color:var(--accent);border-radius:var(--radius);padding:.18rem .7rem;font-size:12px;cursor:pointer;text-decoration:none}
 .btn:hover{background:var(--soft)}
 .btn[disabled]{opacity:.45;cursor:default}
@@ -49,8 +49,36 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .msg{max-width:52rem;padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
 .msg.user{background:var(--user,#ddf4ff);margin-left:auto}
 .msg.assistant{background:var(--soft);border:1px solid var(--line)}
-.tool{margin:.4rem 0;border-left:3px solid var(--line);padding-left:.6rem}
-.tool-name{font:12px ui-monospace,monospace;color:var(--muted)}
+/* 对话区（对齐 dsh）：assistant 文本走 Markdown 子集；工具调用降级为**次要卡片**（一行摘要 + 可展开）。
+   工具是过程，不该淹掉答复——旧版把每次调用的入参 JSON 与输出全摊开，一眼看不到回答在哪。 */
+.md{white-space:pre-wrap;word-break:break-word}
+.md>*:first-child{margin-top:0}
+.md>*:last-child{margin-bottom:0}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:.7rem 0 .3rem;line-height:1.3}
+.md h1{font-size:1.3rem}
+.md h2{font-size:1.18rem}
+.md h3{font-size:1.06rem}
+.md h4,.md h5,.md h6{font-size:1rem}
+.md ul,.md ol{margin:.35rem 0;padding-left:1.5rem}
+.md li{margin:.12rem 0}
+.md blockquote{margin:.35rem 0;padding:.1rem .7rem;border-left:3px solid var(--line);color:var(--muted)}
+.md hr{border:0;border-top:1px solid var(--line);margin:.7rem 0}
+.md a{color:var(--accent)}
+.md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:.02rem .28rem;font:12px ui-monospace,monospace}
+.md .codeblock{margin:.45rem 0;border:1px solid var(--line);border-radius:6px;background:var(--soft);overflow:hidden}
+.md .code-lang{font:11px ui-monospace,monospace;color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
+.md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
+.md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 ui-monospace,monospace;white-space:pre}
+.tool{margin:.35rem 0;border:1px solid var(--line);border-left:3px solid var(--line);border-radius:6px;background:var(--bg,#fff);overflow:hidden}
+.tool-head{display:flex;gap:.45rem;align-items:baseline;padding:.25rem .55rem;cursor:pointer;font:12px ui-monospace,monospace;color:var(--muted)}
+.tool-head:hover{background:var(--soft)}
+.tool-head .caret{color:var(--muted)}
+.tool-head .tname{color:var(--fg);font-weight:600}
+.tool-head .tsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.tool[data-state="err"]{border-left-color:var(--danger)}
+.tool[data-state="err"] .tstat{color:var(--danger)}
+.tool-body{border-top:1px solid var(--line);padding:.35rem .55rem}
+.tool-body .lbl{font:11px ui-monospace,monospace;color:var(--muted);margin:.3rem 0 .1rem}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px ui-monospace,monospace;max-height:14rem;white-space:pre-wrap}
 .usage,.meta,.note{font-size:12px;color:var(--muted)}
 .note{font-style:italic}
@@ -65,7 +93,7 @@ textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--l
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
-:root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00}
+:root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00;--danger:#f85149}
 body{background:var(--bg,#fff)}
 </style></head>
 <body>
@@ -118,12 +146,267 @@ export const UI_JS = `(function () {
     if (text !== undefined) n.textContent = text   // 一律走 textContent：不拼 HTML 字符串（唯一的 XSS 面）
     return n
   }
+  /* tool-core:start —— 从这里到 tool-core:end 是**纯函数区段**（不碰 DOM、不读全局）：
+     判据把它整段切出来用 new Function 装好喂真输入——于是「页面上的行为」与
+     「判据断言的行为」是同一份字节，不可能漂移。（short 也在这段里，toolSummary 依赖它。） */
   function short(s, n) { s = String(s === null || s === undefined ? '' : s); return s.length > n ? s.slice(0, n) + '…' : s }
   function stream() { return $('stream') }
   function atBottom() { var s = stream(); return s.scrollHeight - s.scrollTop - s.clientHeight < 60 }
   function scroll() { var s = stream(); s.scrollTop = s.scrollHeight }
   function add(node) { var was = atBottom(); stream().appendChild(node); if (was) scroll() }
   function note(text) { add(el('div', 'note', text)) }
+
+  /* md-core:start —— Markdown 子集：**纯函数、不碰 DOM**（判据直接拿发出去的这段源码跑真输入）。
+     为什么不引 marked/remark：单文件 + 零外部请求 + 零构建是本页的硬约束（判据 1/3），
+     而我们只用得上一个子集。**无正则、无反斜杠**——本文件是 TS 模板字面量，
+     字面量里的反引号会**提前闭合模板**（本项目踩过两次），故反引号/换行一律 String.fromCharCode 拼。 */
+  var TICK = String.fromCharCode(96)
+  var FENCE = TICK + TICK + TICK
+  var NL = String.fromCharCode(10)
+  var SLASHES = '/' + '/'
+  var SPECIAL = TICK + '*['
+
+  /** 出站面收口：只认 http/https（javascript:/data: 一律退化成纯文本，内容不丢）。 */
+  function safeHref(u) {
+    var low = String(u).toLowerCase()
+    if (low.slice(0, 7) === 'http:' + SLASHES) return String(u)
+    if (low.slice(0, 8) === 'https:' + SLASHES) return String(u)
+    return null
+  }
+
+  /** 行内：代码 / 粗体 / 斜体 / 链接。**不支持嵌套**（够用，且行为当场可判）。 */
+  function mdInline(s) {
+    var out = [], i = 0, n = s.length
+    function push(t, v, href) {
+      if (v === '') return
+      if (t === 'text' && out.length && out[out.length - 1].t === 'text') { out[out.length - 1].v += v; return }
+      out.push(href ? { t: t, v: v, href: href } : { t: t, v: v })
+    }
+    while (i < n) {
+      var c = s.charAt(i)
+      if (c === TICK) {
+        var tickEnd = s.indexOf(TICK, i + 1)
+        if (tickEnd > i + 1) { push('code', s.slice(i + 1, tickEnd)); i = tickEnd + 1; continue }
+        push('text', c); i += 1; continue   // 落单的反引号当普通字符，不吃掉后面一整段
+      }
+      if (s.slice(i, i + 2) === '**') {
+        var boldEnd = s.indexOf('**', i + 2)
+        if (boldEnd > i + 2) { push('b', s.slice(i + 2, boldEnd)); i = boldEnd + 2; continue }
+      }
+      if (c === '*') {
+        var emEnd = s.indexOf('*', i + 1)
+        if (emEnd > i + 1) { push('i', s.slice(i + 1, emEnd)); i = emEnd + 1; continue }
+      }
+      if (c === '[') {
+        var labelEnd = s.indexOf('](', i + 1)
+        if (labelEnd > i) {
+          var urlEnd = s.indexOf(')', labelEnd + 2)
+          if (urlEnd > labelEnd + 2) {
+            var label = s.slice(i + 1, labelEnd)
+            var raw = s.slice(labelEnd + 2, urlEnd).split(' ')[0]
+            var href = safeHref(raw)
+            // 不安全的 scheme：**不留 href，但把目标原样写成文本**——既不给出站面，也不偷偷吞掉内容
+            if (href) push('a', label || href, href)
+            else push('text', label + (raw ? '（' + raw + '）' : ''))
+            i = urlEnd + 1
+            continue
+          }
+        }
+      }
+      var j = i + 1
+      while (j < n && SPECIAL.indexOf(s.charAt(j)) < 0) j += 1
+      push('text', s.slice(i, j))
+      i = j
+    }
+    return out
+  }
+
+  /** 无序列表项（返回标记长度；不是列表项返回 null）。 */
+  function listItem(t) {
+    var c = t.charAt(0)
+    if (t.length < 2 || (c !== '-' && c !== '*' && c !== '+')) return null
+    return t.charAt(1) === ' ' ? { len: 2 } : null
+  }
+
+  /** 有序列表项：数字 + 句点或右括号 + 空格（最多 9 位数字）。 */
+  function orderedItem(t) {
+    var d = 0
+    while (d < 9 && t.charAt(d) >= '0' && t.charAt(d) <= '9') d += 1
+    if (d === 0) return null
+    var s = t.charAt(d)
+    if (s !== '.' && s !== ')') return null
+    return t.charAt(d + 1) === ' ' ? { len: d + 2 } : null
+  }
+
+  /** 标题层级：1–6；不是标题返回 0（井号后必须有空格——「#hashtag」是正文）。 */
+  function headingLevel(t) {
+    var level = 0
+    while (level < 6 && t.charAt(level) === '#') level += 1
+    return level > 0 && t.charAt(level) === ' ' ? level : 0
+  }
+
+  /** 分隔线：整行只有同一种 - 或 * 或 _，且至少 3 个。 */
+  function isRule(t) {
+    var c = t.charAt(0)
+    if (t.length < 3 || (c !== '-' && c !== '*' && c !== '_')) return false
+    for (var k = 1; k < t.length; k += 1) if (t.charAt(k) !== c) return false
+    return true
+  }
+
+  /** 这一行是不是「块的开头」（段落到此为止）。**必须与上面的块判定同一套谓词**：
+       曾经这里单独写了个「以 # 开头就断」——于是没空格的 #hashtag 不算标题却在此断行，
+      游标不前进 ⇒ **死循环**（判据跑真输入时 V8 直接 OOM 抓到）。 */
+  function startsBlock(t) {
+    return t === '' || t.slice(0, 3) === FENCE || headingLevel(t) > 0 || t.charAt(0) === '>' ||
+      isRule(t) || listItem(t) !== null || orderedItem(t) !== null
+  }
+
+  /** 块级：围栏代码 / 标题 / 引用 / 列表 / 分隔线 / 段落。**未闭合的围栏吃到结尾**（不丢内容）。 */
+  function mdParse(text) {
+    var lines = String(text).split(String.fromCharCode(13)).join('').split(NL)
+    var blocks = [], i = 0
+    while (i < lines.length) {
+      var t = lines[i].trim()
+      if (t === '') { i += 1; continue }
+      if (t.slice(0, 3) === FENCE) {
+        var lang = t.slice(3).trim(), buf = []
+        i += 1
+        while (i < lines.length && lines[i].trim().slice(0, 3) !== FENCE) { buf.push(lines[i]); i += 1 }
+        if (i < lines.length) i += 1   // 吃掉闭合那行；没有闭合行就吃到结尾
+        blocks.push({ kind: 'code', lang: lang, text: buf.join(NL) })
+        continue
+      }
+      var level = headingLevel(t)
+      if (level > 0) { blocks.push({ kind: 'h', level: level, inline: mdInline(t.slice(level + 1)) }); i += 1; continue }
+      if (isRule(t)) { blocks.push({ kind: 'hr' }); i += 1; continue }
+      if (t.charAt(0) === '>') {
+        var quoted = []
+        while (i < lines.length && lines[i].trim().charAt(0) === '>') { quoted.push(lines[i].trim().slice(1).trim()); i += 1 }
+        blocks.push({ kind: 'quote', inline: mdInline(quoted.join(NL)) })
+        continue
+      }
+      var it = listItem(t), oi = it ? null : orderedItem(t)
+      if (it || oi) {
+        var items = []
+        while (i < lines.length) {
+          var lt = lines[i].trim(), li = listItem(lt), lo = li ? null : orderedItem(lt)
+          if (!li && !lo) break
+          items.push(mdInline(lt.slice((li || lo).len)))
+          i += 1
+        }
+        blocks.push({ kind: it ? 'ul' : 'ol', items: items })
+        continue
+      }
+      // 段落：首行无条件吃下（**保证 i 前进**，否则一行的形状判定与上面不一致就会原地打转）
+      var para = [lines[i]]
+      i += 1
+      while (i < lines.length && !startsBlock(lines[i].trim())) { para.push(lines[i]); i += 1 }
+      blocks.push({ kind: 'p', inline: mdInline(para.join(NL)) })
+    }
+    return blocks
+  }
+  /* md-core:end */
+
+  /** 行内片段 → DOM。**一律 createElement / createTextNode**——这是本页唯一的注入面。 */
+  function inlineInto(node, segs) {
+    segs.forEach(function (s) {
+      if (s.t === 'code') node.appendChild(el('code', '', s.v))
+      else if (s.t === 'b') node.appendChild(el('strong', '', s.v))
+      else if (s.t === 'i') node.appendChild(el('em', '', s.v))
+      else if (s.t === 'a') {
+        var a = el('a', '', s.v)
+        a.href = s.href
+        a.target = '_blank'
+        a.rel = 'noopener noreferrer'
+        node.appendChild(a)
+      } else node.appendChild(document.createTextNode(s.v))
+    })
+    return node
+  }
+
+  /** 块 → DOM。 */
+  function mdRender(container, blocks) {
+    blocks.forEach(function (b) {
+      if (b.kind === 'code') {
+        var box = el('div', 'codeblock')
+        if (b.lang) box.appendChild(el('div', 'code-lang', b.lang))
+        var pre = el('pre', 'code')
+        pre.appendChild(el('code', '', b.text))
+        box.appendChild(pre)
+        return container.appendChild(box)
+      }
+      if (b.kind === 'hr') return container.appendChild(el('hr'))
+      if (b.kind === 'h') return container.appendChild(inlineInto(el('h' + b.level), b.inline))
+      if (b.kind === 'quote') return container.appendChild(inlineInto(el('blockquote'), b.inline))
+      if (b.kind === 'ul' || b.kind === 'ol') {
+        var list = el(b.kind === 'ul' ? 'ul' : 'ol')
+        b.items.forEach(function (segs) { list.appendChild(inlineInto(el('li'), segs)) })
+        return container.appendChild(list)
+      }
+      container.appendChild(inlineInto(el('p'), b.inline))
+    })
+    return container
+  }
+
+  var SUM_KEYS = ['command', 'file_path', 'path', 'pattern', 'query', 'url', 'prompt', 'name']
+
+  function firstLine(s) {
+    var i = String(s).indexOf(NL)
+    return short(i < 0 ? s : String(s).slice(0, i), 140)
+  }
+
+  /** 一行摘要：优先取「人一眼能认出在干什么」的字段（命令/路径/模式），取不到才退化成 JSON
+      ——宁可丑，也不隐瞒参数（工具是白盒：这一行点开就是全部入参）。 */
+  function toolSummary(input) {
+    if (input === null || input === undefined) return ''
+    if (typeof input === 'string') return firstLine(input)
+    if (typeof input !== 'object') return String(input)
+    for (var k = 0; k < SUM_KEYS.length; k += 1) {
+      var v = input[SUM_KEYS[k]]
+      if (typeof v === 'string' && v !== '') return (SUM_KEYS[k] === 'command' ? '$ ' : '') + firstLine(v)
+    }
+    return short(JSON.stringify(input), 160)
+  }
+
+  /** 失败形态与 dispatch **同源**：output 为「只有 error 字段的对象」（tool-dispatch.ts 的两路产物）。 */
+  function isErrOutput(out) { return out !== null && typeof out === 'object' && typeof out.error === 'string' }
+
+  function outputText(out) {
+    if (typeof out === 'string') return out
+    if (out === null || out === undefined) return ''
+    return JSON.stringify(out, null, 2)
+  }
+  /* tool-core:end */
+
+  /** 工具调用卡：**一行摘要 + 可展开详情**（对齐 dsh 的次要呈现）。 */
+  function toolCard(part) {
+    var card = el('div', 'tool')
+    card.setAttribute('data-state', 'running')
+    var head = el('div', 'tool-head')
+    head.tabIndex = 0
+    var caret = el('span', 'caret', '▸')
+    head.appendChild(caret)
+    head.appendChild(el('span', 'tname', part.toolName))
+    head.appendChild(el('span', 'tsum', toolSummary(part.input)))
+    var stat = el('span', 'tstat', '…')
+    head.appendChild(stat)
+    var body = el('div', 'tool-body')
+    body.hidden = true
+    body.appendChild(el('div', 'lbl', '参数'))
+    body.appendChild(el('pre', '', short(outputText(part.input), 4000)))
+    body.appendChild(el('div', 'lbl', '结果'))
+    var out = el('pre', '')
+    body.appendChild(out)
+    card.appendChild(head)
+    card.appendChild(body)
+    function toggle() {
+      body.hidden = !body.hidden
+      caret.textContent = body.hidden ? '▸' : '▾'
+    }
+    head.onclick = toggle
+    head.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } }
+    return { card: card, out: out, stat: stat, body: body, caret: caret }
+  }
 
   var mode = 'events'   // events | trajectory
 
@@ -258,25 +541,31 @@ export const UI_JS = `(function () {
     if (ev.type === 'message/assistant') {
       var block = el('div', 'msg assistant')
       ;(ev.content || []).forEach(function (part) {
-        if (part.type === 'text') block.appendChild(el('div', '', part.text))
-        else if (part.type === 'tool-call') {
-          var card = el('div', 'tool')
-          card.appendChild(el('div', 'tool-name', part.toolName))
-          card.appendChild(el('pre', '', short(JSON.stringify(part.input), 1200)))
-          var out = el('pre', '', '…')
-          card.appendChild(out)
-          tools.set(part.toolCallId, out)
-          block.appendChild(card)
+        if (part.type === 'text') {
+          if (!part.text || part.text.trim() === '') return   // 纯工具轮没有文本：不留一个空气泡
+          var md = el('div', 'md')
+          mdRender(md, mdParse(part.text))
+          block.appendChild(md)
+        } else if (part.type === 'tool-call') {
+          var c = toolCard(part)
+          tools.set(part.toolCallId, c)
+          block.appendChild(c.card)
         }
       })
       if (ev.usage) block.appendChild(el('div', 'usage', 'tokens: ' + (ev.usage.promptTokens || 0) + ' → ' + (ev.usage.completionTokens || 0)))
       return add(block)
     }
     if (ev.type === 'tool/result') {
-      var text = typeof ev.output === 'string' ? ev.output : JSON.stringify(ev.output)
-      var target = tools.get(ev.toolCallId)
-      if (target) target.textContent = short(text, 4000)
-      else add(el('div', 'meta', 'tool/result: ' + short(text, 200)))
+      var text = outputText(ev.output)
+      var card = tools.get(ev.toolCallId)
+      // 重放从中间开始（或结果比调用先到）时配不到卡片：如实标出来，不静默丢内容
+      if (!card) return add(el('div', 'meta', '工具结果（未配到调用）：' + short(text, 240)))
+      var failed = isErrOutput(ev.output)
+      card.card.setAttribute('data-state', failed ? 'err' : 'ok')
+      card.stat.textContent = failed ? '✗' : '✓'
+      card.out.textContent = short(text, 6000)
+      // 失败**默认展开**：否则出错了还得让人先点一下才知道炸了（错误就该吵）
+      if (failed) { card.body.hidden = false; card.caret.textContent = '▾' }
       return
     }
     if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question)  // M2-12：就地拍板
