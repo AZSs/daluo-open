@@ -95,6 +95,16 @@ describe('会话全文检索（spec/session-search.md）', () => {
       }) + '\n')
       const toolOnly = await search(h, 'ZWQ')
       expect(toolOnly.body.hits ?? [], '工具输出不该被检索到').toEqual([])
+      // **思维链同样不参与检索**（spec/session-event.md 演进：reasoning 分片落日志了，但它不是正文）
+      const lines2 = (await readFile(file, 'utf8')).split('\n').filter((l) => l.trim() !== '')
+      const last2 = JSON.parse(lines2[lines2.length - 1]!) as { seq: number; sessionId: string }
+      await appendFile(file, JSON.stringify({
+        sessionId: last2.sessionId, seq: last2.seq + 1, ts: new Date().toISOString(),
+        type: 'message/assistant',
+        content: [{ type: 'text', text: '这是正文。' }, { type: 'reasoning', text: '思维链里的标记词KLX' }],
+      }) + '\n')
+      expect((await search(h, 'KLX')).body.hits ?? [], '思维链不该被检索到').toEqual([])
+      expect(((await search(h, '这是正文')).body.hits?.length ?? 0), '同一事件的正文本块照常搜得到').toBeGreaterThan(0)
       // 阳性对照：同一批日志里用户文本是搜得到的（证明不是「搜索整体失效」）
       expect((await search(h, '普通一句话')).body.hits?.length ?? 0).toBeGreaterThan(0)
     } finally {

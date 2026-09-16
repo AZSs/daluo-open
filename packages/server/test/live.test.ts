@@ -115,7 +115,7 @@ describe('Web 端流式（spec/streaming.md 演进节）', () => {
     }
   }, 60_000)
 
-  it('★ 判据 4：思维链经 `/live` 的 reasoning 帧外发，且**一个字节都不进日志**', async () => {
+  it('★ 判据 4：思维链经 `/live` 的 reasoning 帧外发，且**落日志**（2026-09-16 契约改判）', async () => {
     // 对齐 spec/llm-transport.md 决策 Q1：reasoning 是显示/诊断用的，**不是会话真相**，不为它改 SessionEvent。
     // 所以它只能活在这条可丢的临时通道上——页面的「思考中…」块靠它，历史里翻不到（这是决策，不是缺陷）。
     const root = await tempRoot()
@@ -130,11 +130,12 @@ describe('Web 端流式（spec/streaming.md 演进节）', () => {
       const textA = await readA
       expect(textA, '思维链要单独成帧（页面据此画「思考中…」块）').toContain('"reasoning":"先想一下：用户要我说话。"')
       expect(textA).toContain('"delta":"第一段"') // 正文照旧
-      // 日志侧：思维链**一个字节都不许有**（正文明明在）
+      // 日志侧：**决策改判（2026-09-16）后思维链要落日志**——续跑时它是唯一能把 reasoning 带回去的地方
+      // （这条从前断言的是「一个字节都不许有」，随契约一起翻了）
       const raw = await readFile(join(root, '.daluo', 'sessions', 'think.jsonl'), 'utf8')
       expect(raw).toContain('第一段')
-      expect(raw, 'reasoning 不落日志（决策 Q1）').not.toContain('先想一下')
-      expect(raw).not.toContain('reasoning')
+      expect(raw, 'reasoning 落日志（续跑靠它）').toContain('先想一下')
+      expect(raw).toContain('"type":"reasoning"')
     } finally {
       await h.close()
     }

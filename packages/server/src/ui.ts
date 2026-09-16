@@ -184,6 +184,8 @@ button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-t
    所以是「看着它在想」，不是「事后能翻」。弱化呈现：不该盖过正文。 */
 .think{margin:0 0 .35rem;border-left:2px solid var(--line);padding:.1rem .5rem;background:var(--soft);border-radius:0 6px 6px 0}
 .think .think-head{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.15rem}
+button.think-head{border:0;background:none;color:var(--muted);cursor:pointer;font:11px ui-monospace,monospace;padding:0;text-align:left}
+button.think-head:hover{color:var(--fg)}
 .think .think-body{font:12px/1.55 ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
    只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
@@ -876,7 +878,7 @@ export const UI_JS = `(function () {
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
-    seen = new Set(); tools = new Map(); turnCards = []; hideAsk() // 换会话：上一会话的半成品回合不能带过来
+    seen = new Set(); tools = new Map(); turnCards = []; turnThink = []; hideAsk() // 换会话：上一会话的半成品回合不能带过来
     isRunning = false; queueItems = []; renderQueue(); syncSend() // 队列与运行态都属于上一个会话
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     // 头部显示**人话名字**（/sessions 的派生标题），文件名退到 tooltip——它仍是 --resume 要用的东西
@@ -1067,6 +1069,25 @@ export const UI_JS = `(function () {
     say(legacy() ? '已复制' : '复制失败')
   }
 
+  /**
+   * 历史里的思维链块（默认收起）：与流式那块同款外观，只是数据来自日志（所以刷新后还在）。
+   * 收起的理由同工具卡：它是**过程**，不该盖过正文；想看点一下。
+   */
+  function thinkBlock(text) {
+    var node = el('div', 'think')
+    var head = el('button', 'think-head', '思考过程 ▸')
+    var body = el('div', 'think-body')
+    body.textContent = text
+    body.hidden = true
+    head.onclick = function () {
+      body.hidden = !body.hidden
+      head.textContent = body.hidden ? '思考过程 ▸' : '思考过程 ▾'
+    }
+    node.appendChild(head)
+    node.appendChild(body)
+    return { node: node, body: body }
+  }
+
   /** 消息头：时间 + 复制（没有任何正文的消息**不给复制按钮**——复制一个空串是假 affordance）。 */
   function messageHead(ev) {
     var head = el('div', 'msghead')
@@ -1102,6 +1123,7 @@ export const UI_JS = `(function () {
 
   /** 回合过程容器：本回合的工具卡（与其所在气泡），下一条 user 消息到来时结账。 */
   var turnCards = []
+  var turnThink = [] // 本回合的思维链块（跟着一起收，但不计进工具调用数）
   var lastJumpSeq = null // 最近一次检索跳转命中的 seq（折的时候要绕开它）
 
   /**
@@ -1110,7 +1132,9 @@ export const UI_JS = `(function () {
    */
   function sealTurn() {
     var cards = turnCards
+    var thinks = turnThink
     turnCards = []
+    turnThink = []
     if (cards.length === 0) return
     var failed = 0
     var jumped = false
@@ -1142,6 +1166,7 @@ export const UI_JS = `(function () {
       caret.textContent = show ? '▾' : '▸'
       for (var k = 0; k < cards.length; k += 1) cards[k].node.hidden = !show
       for (k = 0; k < shellBubbles.length; k += 1) shellBubbles[k].hidden = !show
+      for (k = 0; k < thinks.length; k += 1) thinks[k].hidden = !show // 过程一起收（含思维链）
     }
     row.setAttribute('data-open', '0')
     var firstBubble = cards[0].bubble
@@ -1160,6 +1185,12 @@ export const UI_JS = `(function () {
           var md = el('div', 'md')
           mdRender(md, mdParse(part.text))
           block.appendChild(md)
+        } else if (part.type === 'reasoning') {
+          // 思维链（spec/llm-transport.md 演进3 决策改判后**会落日志**）：默认收起的历史 Think 块。
+          // 它和工具卡一样属于「过程」——回合结账时一起收（但不计进「N 个工具调用」的数）
+          var think = thinkBlock(part.text)
+          block.appendChild(think.node)
+          turnThink.push(think.node)
         } else if (part.type === 'tool-call') {
           var c = toolCard(part)
           tools.set(part.toolCallId, c)

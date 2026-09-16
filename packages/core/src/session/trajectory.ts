@@ -158,11 +158,12 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       for (const part of event.content) {
         if (part.type === 'text') {
           step.cells.push(cellOf(event, 'assistant-text'))
-        } else {
+        } else if (part.type === 'tool-call') {
           const cell = cellOf(event, 'tool-call', part.toolCallId)
           step.cells.push(cell)
           callCells.set(part.toolCallId, cell)
         }
+        // 思维链分片**不占格**（spec/llm-transport.md 演进3）：它是那一轮的推理，不是独立步骤
       }
       continue
     }

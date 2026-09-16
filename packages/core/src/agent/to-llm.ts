@@ -6,7 +6,7 @@
  */
 import type { ChatMessage } from '../llm/client.ts'
 import type { FoldedSession } from '../session/fold.ts'
-import { isTextPart, isToolCallPart } from '../session/event/schema.ts'
+import { isReasoningPart, isTextPart, isToolCallPart, type ContentPart } from '../session/event/schema.ts'
 
 function jsonStringify(value: unknown): string {
   try {
@@ -36,15 +36,15 @@ export function foldToLlmMessages(state: FoldedSession): ChatMessage[] {
     }
 
     // assistant 消息要求调工具：content 为文本或 null，附 tool_calls；随后逐 call 补 tool role result
-    out.push({
-      role: 'assistant',
+    out.push(withReasoningPart({
+      role: 'assistant' as const,
       content: text || null,
       tool_calls: toolCalls.map((tc) => ({
         id: tc.toolCallId,
         type: 'function' as const,
         function: { name: tc.toolName, arguments: jsonStringify(tc.input) },
       })),
-    })
+    }, message.content))
     for (const tc of toolCalls) {
       const callState = state.toolCalls?.get(tc.toolCallId)
       // 有 result 才补 tool role；无 result（LLM 刚要求、未执行）只留 assistant tool_calls
@@ -82,4 +82,16 @@ export function attachReasoningToLastToolTurn(
     }
   }
   return messages
+}
+
+/**
+ * 把**这一条 assistant 事件自己的**思维链分片挂上去（spec/llm-transport.md 演进3）。
+ *
+ * 只有**带工具调用的助手轮**才挂：provider 要回传的是「思考模式下那轮工具调用」的推理；
+ * 纯文本轮挂上去没有依据（上游未要求），还会让请求体变大。
+ */
+function withReasoningPart<T extends ChatMessage>(message: T, parts: readonly ContentPart[]): T {
+  if (message.role !== 'assistant' || message.tool_calls === undefined || message.tool_calls.length === 0) return message
+  const reasoning = parts.filter(isReasoningPart).map((p) => p.text).join('')
+  return reasoning === '' ? message : ({ ...message, reasoning_content: reasoning } as T)
 }
