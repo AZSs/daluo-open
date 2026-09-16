@@ -502,6 +502,27 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 
+  it('★ 判据 19：刷新后回到刚才那个会话（视图态存这台浏览器，找不到就安静停在空态）', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 选中会话时记住；加载后恢复；「新会话」清掉记忆（那一按的意思就是不再回到它）
+      expect(js).toContain("localStorage.setItem('daluo.session', name)")
+      expect(js).toContain("localStorage.getItem('daluo.session')")
+      expect(js).toContain("localStorage.removeItem('daluo.session')")
+      expect(js).toContain('function restoreSession()')
+      // **只在列表里真有它时才订**：会话可能已被删除/归档——那种情况下不许订一个不存在的日志，
+      // 也不许报错（安静停在空态并把记忆清掉）
+      expect(js).toContain('var 在列表里 = ')
+      expect(js).toContain('if (在列表里) subscribe(want)')
+      // 视图态就该是视图态：存 localStorage，**不写进服务端设置**（那是用户的偏好，不是「这台机器看到哪」）
+      const prefs = await (await fetch(`${h.base}/settings`, { headers: { cookie: h.cookie } })).json() as { values: Record<string, unknown> }
+      expect(Object.keys(prefs.values)).not.toContain('session')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

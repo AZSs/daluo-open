@@ -113,7 +113,16 @@ async function main() {
   // 故放在凭证引导之后；host 钉死 loopback（resolveServeHost 只接受 loopback 值）。
   if (command === 'serve') {
     const { runServeCommand } = await import('./serve.ts')
-    await runServeCommand({ cwd: process.cwd(), env: process.env, argPort: args[1] })
+    // `--cwd <目录>` = **显式**指定工作区根（只有它才会覆盖设置里「上次选的项目」）；
+    // shell 的 cwd 仍传下去，但只用于就地取 `.env`/凭证。位置参数是**端口**（`daluo serve 8080`）。
+    const cwdIdx = args.indexOf('--cwd')
+    const workspaceRoot = cwdIdx >= 0 ? args[cwdIdx + 1] : undefined
+    if (cwdIdx >= 0 && (workspaceRoot === undefined || workspaceRoot.startsWith('--'))) {
+      console.error('daluo serve: `--cwd` 后面要给一个目录')
+      process.exitCode = 2
+      return
+    }
+    await runServeCommand({ cwd: process.cwd(), ...(workspaceRoot === undefined ? {} : { workspaceRoot }), env: process.env, argPort: args[1] === '--cwd' || args[1] === workspaceRoot ? undefined : args[1] })
     return
   }
 

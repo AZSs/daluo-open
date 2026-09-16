@@ -71,8 +71,8 @@ function emptySettings(): SettingsFile {
   return { version: SETTINGS_VERSION, values: {}, extra: {} }
 }
 
-/** 读设置。不存在/损坏/形状不对 → 空设置（**不抛**）。 */
-export async function loadSettings(file: string): Promise<SettingsFile> {
+/** 读设置（同步版）：构造期要**同步**决定 activeRoot 这类起点值时用。 */
+export function loadSettingsSync(file: string): SettingsFile {
   if (!existsSync(file)) return emptySettings()
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown
@@ -119,4 +119,9 @@ export function stringListSetting(settings: SettingsFile, key: string): string[]
   if (!Array.isArray(value)) return undefined
   const list = value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
   return list.length > 0 ? list : undefined
+}
+
+/** 读设置（异步壳，与 `loadSettingsSync` 同一实现——既有调用方都在 await 它）。 */
+export async function loadSettings(file: string): Promise<SettingsFile> {
+  return loadSettingsSync(file)
 }

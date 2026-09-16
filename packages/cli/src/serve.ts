@@ -43,7 +43,8 @@ export function serveStartupLines(info: { url: string; token: string }): string[
 
 export interface StartServeInput {
   llm: LlmClient
-  cwd: string
+  /** 显式工作区根（`--cwd`）；没给 → `undefined`，由服务端按设置/默认决定。 */
+  cwd?: string | undefined
   port: number
   host: string
   /** 长会话压缩预算（spec/compaction.md「窗口改由客户声明」）：缺省由 server 侧兜底 128k。 */
@@ -72,7 +73,7 @@ export async function startServeServer(
   // ask ⇒ 审批通道才有触发源（guardian/审批 UI 都靠这条）。缺省 danger-full = 全放行（既有行为不变）。
   const server = createDaluoServer({
     llm: input.llm,
-    cwd: input.cwd,
+    cwd: input.cwd, // = 工作区根（`--cwd` 显式给了才有；没给就交给服务端按设置/缺省决定）
     profile: parseProfileEnv(input.env ?? {}),
     ...(input.compact ? { compact: input.compact } : {}),
   })
@@ -107,7 +108,15 @@ export function stopServeServer(server: Server): Promise<void> {
 }
 
 export interface ServeCommandInput {
+  /** shell 的 cwd：**只**用来找 `.env` / 凭证这类「就地取材」的东西。 */
   cwd: string
+  /**
+   * 用户显式指定的工作区根（`--cwd <目录>`）；没给就 `undefined`——
+   * 由服务端按「设置里上次选的项目 → process.cwd()」决定（spec/settings.md 决策 3 的修订）。
+   * 为什么把两者分开：从前 `serve` 无条件把 shell cwd 当「显式目录」传下去，
+   * 于是那条「显式优先」的决策被 CLI 自己架空，用户在界面里选的项目重启就丢。
+   */
+  workspaceRoot?: string | undefined
   env: Record<string, string | undefined>
   /** 位置参数（`daluo serve 8080`）。 */
   argPort?: string | undefined
@@ -137,7 +146,7 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
 
   // `env: merged` —— 档位（DALUO_PROFILE）与凭证同一条取值链（.env < process.env < 用户配置 < 显式），
   // 与 chat/run 一致；少传它就到不了 policy，审批通道没有触发源（见 server 的 profile 选项注释）
-  const { server, url, token } = await startServeServer({ llm, cwd: input.cwd, port, host, compact, env: merged })
+  const { server, url, token } = await startServeServer({ llm, cwd: input.workspaceRoot, port, host, compact, env: merged })
   for (const line of serveStartupLines({ url, token })) console.log(line)
 
   await new Promise<void>((resolve) => {

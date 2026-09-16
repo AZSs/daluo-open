@@ -22,6 +22,7 @@ import {
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
   clampFontSize,
+  loadSettingsSync,
   normalizeProcessDisplay,
   normalizeSendWhileBusy,
   normalizeTheme,
@@ -336,10 +337,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   let runningChannel: AskChannel | undefined
   /**
    * **活动工作区根**：可被 `POST /workspace` 切换（spec/settings.md 决策 3）。
-   * 启动值 = `opts.cwd ?? process.cwd()`（**显式给的目录优先**；设置里的「上次项目」不做隐式接管——
-   * 那会让「在 A 目录起的服务」实际服务 B，属于惊吓不属于便利）。
+   *
+   * 启动值优先级（2026-09-16 修订）：**显式给的目录 > 设置里「上次选的项目」（目录真的在）> `process.cwd()`**。
+   * 原话是「显式给的目录优先，设置里的『上次项目』不做隐式接管」——那条理由依然成立，
+   * 但**当时被 CLI 架空了**：`daluo serve 3000` 无条件把 shell 的 cwd 当「显式目录」传进来，
+   * 于是用户在界面里选的项目**重启就丢**（设置记着 A、实际服务 B，这才是真惊吓）。
+   * 现在 `serve` 只在用户给了 `--cwd` 时才传目录；没给时按设置走。
    */
-  let activeRoot = opts.cwd ?? process.cwd()
+  const 记住的工作区 = ((): string | undefined => {
+    try {
+      const saved = stringSetting(loadSettingsSync(globalSettingsFile()), SETTING_ACTIVE_WORKSPACE_ROOT)
+      return saved !== undefined && existsSync(saved) ? saved : undefined
+    } catch {
+      return undefined // 设置坏了就当没记过（起点值不值得让服务起不来）
+    }
+  })()
+  let activeRoot = opts.cwd ?? 记住的工作区 ?? process.cwd()
   const runner = new AgentRunner()
   const enableMemory = opts.enableMemory ?? true
   const enableIndex = opts.enableSessionIndex ?? true
