@@ -147,6 +147,18 @@ export type { McpCallContext, McpToolCaller, McpToolServerOptions } from './mcp/
 export { connectMcpServer, mcpTool } from './mcp/tools.ts'
 export type { McpServerHandle } from './mcp/tools.ts'
 
+// ── 插件体系（宿主侧装载，spec/plugin-system.md） ──
+// **契约**：判据表里「插件形态的能力面」明确算对外契约——插件作者要的就是这几个符号
+// （条目形状、装载与落定审计、配置来源解析）。
+export { describeRow, entryProblem, loadPlugins, pluginFromExports, PluginLoadError, resolveEntrySpecifier } from './plugin/loader.ts'
+export type { LoadPluginsOptions, PluginAuditRow, PluginEntry } from './plugin/loader.ts'
+export { entriesFromFile, PLUGINS_ENV, PLUGINS_FILE_ENV, PLUGINS_FILE_NAME, resolvePluginConfig, USER_PLUGINS_FILE_NAME } from './plugin/config.ts'
+export type { ResolvePluginConfigInput, ResolvedPluginConfig } from './plugin/config.ts'
+export { afterEditDiagEntry, decisionEntries, guardianEntry, policyEntry } from './plugin/builtins.ts'
+export type { DecisionEntriesInput } from './plugin/builtins.ts'
+export { assembleDecisionContext, resolveDecisionEntries } from './plugin/assembly.ts'
+export type { DecisionAssembly, DecisionAssemblyInput } from './plugin/assembly.ts'
+
 // ── 网络安全工具（SSRF 安全网） ──
 // 安全相关的基础件，公开比让每个嵌入方各写一遍更安全。
 export { fetchPublicText } from './net/fetch.ts'

@@ -1,0 +1,93 @@
+/**
+ * 内置插件条目（`spec/plugin-system.md` 决策 6）：把**三入口各写一份**的决策点装配收成一份。
+ *
+ * 为什么值得单独成文件：装配漂移在本仓**真实发生过**——`assemblies.ts`（工具面）的头注记着
+ * server 的手写版缺 LSP/MCP 工具、不认 `DALUO_SEARCH_INDEX`、记忆漏 restore `global`。
+ * 决策点面当时没有等价物，于是同一件事写了三遍：
+ *
+ * | 入口 | 证据（收编前） |
+ * |---|---|
+ * | CLI/chat | `packages/cli/src/cli-shared.ts:55,203,243` |
+ * | HTTP server | `packages/server/src/server.ts:532,540,541,576` |
+ * | MCP | `packages/cli/src/mcp.ts:48` |
+ *
+ * 收编方式不是"再抽一个函数"，而是**让它们成为普通插件**——于是它们和用户插件走**同一条装载路径**、
+ * 同一份审计（谁没装起来看得见）、同一套 config 传参（`entry.config` 就是 `createPolicy` 的入参，
+ * 所以 server 多给 `ask`、CLI 多给 `getProfile` 这种事变成**配置差异**而不是**代码分叉**）。
+ */
+import type { Context } from '@daluo/cordis'
+import { createGuardianListener } from '../agent/guardian.ts'
+import { createPolicy, type PolicyConfig } from '../agent/policy.ts'
+import { applyPostExecuteDiag } from '../lsp/diagnostics.ts'
+import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
+import type { LlmClient } from '../llm/client.ts'
+import type { PluginEntry } from './loader.ts'
+
+/** 策略插件：`config` 即 `PolicyConfig`（挂在 `tools/pre-execute`）。 */
+export function policyEntry(config: PolicyConfig): PluginEntry {
+  return {
+    id: 'policy',
+    plugin: {
+      name: 'policy',
+      apply(ctx: Context, cfg: unknown) {
+        ctx.on('tools/pre-execute', createPolicy(cfg as PolicyConfig))
+      },
+    },
+    config,
+  }
+}
+
+/** Guardian 兜底审批插件（挂在 `tools/execute`），只在给了 llm 时才有意义。 */
+export function guardianEntry(llm: LlmClient): PluginEntry {
+  return {
+    id: 'guardian',
+    plugin: {
+      name: 'guardian',
+      apply(ctx: Context, cfg: unknown) {
+        ctx.on('tools/execute', createGuardianListener(cfg as LlmClient))
+      },
+    },
+    config: llm,
+  }
+}
+
+/** 后置诊断插件（挂在 `tools/post-execute`），只在 probe 可用（LSP 装配成功）时挂。 */
+export function afterEditDiagEntry(probe: DiagnosticsProbeFn): PluginEntry {
+  return {
+    id: 'after-edit-diag',
+    plugin: {
+      name: 'after-edit-diag',
+      apply(ctx: Context, cfg: unknown) {
+        applyPostExecuteDiag(ctx, cfg as DiagnosticsProbeFn)
+      },
+    },
+    config: probe,
+  }
+}
+
+export interface DecisionEntriesInput {
+  cwd: string
+  /** 传给自己 `createPolicy`（`enableBashSandbox` 缺省 true——真实会话默认带 OS 沙箱）。 */
+  policy?: Omit<PolicyConfig, 'cwd'>
+  /** 给了就挂 guardian（缺省不挂：没有 LLM 就没有兜底审批，硬挂等于空转）。 */
+  guardianLlm?: LlmClient
+  /** 给了就挂后置诊断（缺省不挂：LSP 未装配时没有 probe）。 */
+  afterEditDiag?: DiagnosticsProbeFn
+}
+
+/**
+ * 三个内置条目的相对顺序：policy → guardian → after-edit-diag（同事件内才有意义，见下）。
+ *
+ * **注意它排在哪不等于它先跑**（2026-09-16 真跑+实验纠正）：cordis 的 waterfall 是**短路**语义——
+ * listener 不调 `next()` 而直接 `return`，链就停在那里（`packages/cordis/src/events.ts:238-246`）。
+ * `createPolicy` 正是直接 return 的，所以**任何注册在它之后的 `tools/pre-execute` 监听器都收不到事件**。
+ * 因此装配顺序必须把**用户插件放在 policy 之前**（见 `assembly.ts` 的头注记），
+ * 这里只保证内置三条之间、以及同事件内的相对次序（guardian 挂 `tools/execute`、diag 挂
+ * `tools/post-execute`，与 policy 不同事件，位置无关）。
+ */
+export function decisionEntries(input: DecisionEntriesInput): PluginEntry[] {
+  const entries: PluginEntry[] = [policyEntry({ enableBashSandbox: true, ...input.policy, cwd: input.cwd })]
+  if (input.guardianLlm !== undefined) entries.push(guardianEntry(input.guardianLlm))
+  if (input.afterEditDiag !== undefined) entries.push(afterEditDiagEntry(input.afterEditDiag))
+  return entries
+}

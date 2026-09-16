@@ -18,7 +18,7 @@ import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
-  AgentRunner, createPolicy,
+  AgentRunner, assembleDecisionContext,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
   clampFontSize,
@@ -37,7 +37,7 @@ import {
 import { daluoDirOf } from '@daluo/core'
 import { LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, renameSession, requeueInput, setArchived } from '@daluo/core/internal'
 import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
-import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
+import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/internal'
 import { UI_JS, uiHtml } from './ui.ts'
@@ -391,6 +391,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
    */
   let toolsAssembly: Promise<ToolAssembly> | undefined
+  /** 插件汇报只打一次：`/chat` 每条请求都装配一次决策点（activeRoot 可变），重复 N 遍就是噪音。 */
+  let pluginsAnnounced = false
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (opts.tools) return { tools: opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
@@ -527,20 +529,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
 
       // 跑一次 agent 会话
       if (method === 'POST' && url.pathname === '/chat') {
-        const decision = new Context()
-        // 默认安全装配（同 CLI）：cwd 白名单 + bash 禁命令 + OS 沙箱注入
-        decision.on('tools/pre-execute', createPolicy({
-          cwd: activeRoot,
-          enableBashSandbox: true,
-          ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
-          // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
-          ...(opts.profile ? { profile: opts.profile } : {}),
-          ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
-        }))
-        if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
-        if (guardianLlm) decision.on('tools/execute', createGuardianListener(guardianLlm))
         let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
+        // 决策点 context 也声明在 try 外：装配在 try 内（要等 buildTools 给 probe），
+        // 而 finally 必须能 dispose 它（早退也要收）。
+        let decision: Context | undefined
         try {
           const raw = await request.text()
           // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
@@ -573,7 +566,25 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             return json(400, { error: error instanceof Error ? error.message : String(error) })
           }
           const { tools, memory, probe } = await buildTools()
-          if (!opts.afterEditDiag && probe) applyPostExecuteDiag(decision, probe)
+          // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——内置
+          // policy → guardian → after-edit-diag（顺序即安全语义）+ 用户插件（`daluo.plugins.ts`）。
+          // 放在这里而不是 handler 开头：后置诊断要等 buildTools 才知道 probe 有没有。
+          decision = (await assembleDecisionContext({
+            cwd: activeRoot,
+            env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
+            policy: {
+              ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
+              // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
+              ...(opts.profile ? { profile: opts.profile } : {}),
+              ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
+            },
+            ...(guardianLlm ? { guardianLlm } : {}),
+            ...((opts.afterEditDiag ?? probe) ? { afterEditDiag: opts.afterEditDiag ?? probe } : {}),
+            // 汇报只打一次：这条 handler 每条 /chat 都装配一次，同一条消息重复 N 遍就是噪音
+            ...(pluginsAnnounced ? { quiet: true } : {}),
+            report: (line) => process.stderr.write(`${line}\n`),
+          })).ctx
+          pluginsAnnounced = true
           const { model: chosenModel } = await modelFor(logFile)
           const result = await runner.run({
             prompt: chat.prompt,
@@ -637,7 +648,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             if (streamed) broadcastLive(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
           runningChannel = undefined
-          await decision.fiber.dispose()
+          if (decision !== undefined) await decision.fiber.dispose()
         }
       }
 

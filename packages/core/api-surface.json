@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 238,
+  "count": 264,
   "exports": [
     {
       "name": "AgentRunner",
@@ -125,6 +125,18 @@
       "kind": "value"
     },
     {
+      "name": "DecisionAssembly",
+      "kind": "type"
+    },
+    {
+      "name": "DecisionAssemblyInput",
+      "kind": "type"
+    },
+    {
+      "name": "DecisionEntriesInput",
+      "kind": "type"
+    },
+    {
       "name": "DerivedIndex",
       "kind": "both"
     },
@@ -214,6 +226,10 @@
     },
     {
       "name": "LoadOptions",
+      "kind": "type"
+    },
+    {
+      "name": "LoadPluginsOptions",
       "kind": "type"
     },
     {
@@ -349,6 +365,18 @@
       "kind": "value"
     },
     {
+      "name": "PLUGINS_ENV",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGINS_FILE_ENV",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGINS_FILE_NAME",
+      "kind": "value"
+    },
+    {
       "name": "PendingRequest",
       "kind": "type"
     },
@@ -359,6 +387,18 @@
     {
       "name": "PlanModeChoice",
       "kind": "type"
+    },
+    {
+      "name": "PluginAuditRow",
+      "kind": "type"
+    },
+    {
+      "name": "PluginEntry",
+      "kind": "type"
+    },
+    {
+      "name": "PluginLoadError",
+      "kind": "both"
     },
     {
       "name": "PolicyConfig",
@@ -386,6 +426,14 @@
     },
     {
       "name": "RequestStepConfig",
+      "kind": "type"
+    },
+    {
+      "name": "ResolvePluginConfigInput",
+      "kind": "type"
+    },
+    {
+      "name": "ResolvedPluginConfig",
       "kind": "type"
     },
     {
@@ -653,6 +701,10 @@
       "kind": "value"
     },
     {
+      "name": "USER_PLUGINS_FILE_NAME",
+      "kind": "value"
+    },
+    {
       "name": "UserAnswer",
       "kind": "type"
     },
@@ -687,6 +739,14 @@
     {
       "name": "WorkflowStart",
       "kind": "type"
+    },
+    {
+      "name": "afterEditDiagEntry",
+      "kind": "value"
+    },
+    {
+      "name": "assembleDecisionContext",
+      "kind": "value"
     },
     {
       "name": "assembleSystemPrompt",
@@ -749,6 +809,14 @@
       "kind": "value"
     },
     {
+      "name": "decisionEntries",
+      "kind": "value"
+    },
+    {
+      "name": "describeRow",
+      "kind": "value"
+    },
+    {
       "name": "dispatchErrorPoint",
       "kind": "value"
     },
@@ -774,6 +842,14 @@
     },
     {
       "name": "emptySession",
+      "kind": "value"
+    },
+    {
+      "name": "entriesFromFile",
+      "kind": "value"
+    },
+    {
+      "name": "entryProblem",
       "kind": "value"
     },
     {
@@ -821,6 +897,10 @@
       "kind": "value"
     },
     {
+      "name": "guardianEntry",
+      "kind": "value"
+    },
+    {
       "name": "handleMcpMessage",
       "kind": "value"
     },
@@ -846,6 +926,10 @@
     },
     {
       "name": "loadLlmConfig",
+      "kind": "value"
+    },
+    {
+      "name": "loadPlugins",
       "kind": "value"
     },
     {
@@ -901,7 +985,27 @@
       "kind": "value"
     },
     {
+      "name": "pluginFromExports",
+      "kind": "value"
+    },
+    {
+      "name": "policyEntry",
+      "kind": "value"
+    },
+    {
       "name": "projectMemoryFile",
+      "kind": "value"
+    },
+    {
+      "name": "resolveDecisionEntries",
+      "kind": "value"
+    },
+    {
+      "name": "resolveEntrySpecifier",
+      "kind": "value"
+    },
+    {
+      "name": "resolvePluginConfig",
       "kind": "value"
     },
     {

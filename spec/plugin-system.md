@@ -1,0 +1,235 @@
+# 插件体系（宿主侧）：从配置装插件，且**看得见谁没装起来**
+
+> 状态：**proposed（2026-09-16）**。用户 2026-09-16 拍板：**否掉「送第三方浏览器代码进页面」**，
+> 页面扩展走声明式 + 同源片段；同时**把宿主侧插件体系从 `spec/compat-sirius.md` 施工队列 7 的
+> 「② 排低」提上来先做**——它是那两条合法 UI 扩展路线的共同前置（原话：「行，听你的，记录一下好了，然后开始实现」）。
+> 三态口径与边界见 `spec/web-desktop.md` 三态登记 §③ 第 3 条。
+> **红线沿用 `spec/decision-points.md`**：插件 = **cordis 插件**，不引第二套 DI、不自实现分发器。
+
+## Problem Statement
+
+今天「加一块能力」只有一条路：**改 `packages/` 里的源码**。而且装配面已经**真实漂移过**：
+`packages/core/src/agent/assembly.ts` 的头注记着 server 的手写版缺 LSP/MCP 工具、不认 `DALUO_SEARCH_INDEX`、
+记忆只 restore `projects` 漏了 `global`。同源的决策点装配也是三份各写各的：
+
+| 入口 | 装配了什么 | 证据 |
+|---|---|---|
+| CLI/chat | `applyDefaultPolicy` + `applyGuardian` + `applyPostExecuteDiag` | `packages/cli/src/cli-shared.ts:194-207` |
+| HTTP server | **内联** `decision.on('tools/pre-execute', createPolicy({...}))` + 同两个 | `packages/server/src/server.ts:530-540` |
+| MCP | 只有 `applyDefaultPolicy` | `packages/cli/src/mcp.ts:47` |
+
+工具面有 `assembleTools`（唯一入口，防漂移），**决策点面没有**。这块要补两件事：①**配置驱动的装配**
+（不改源码就能加能力）②**一个入口同源**（三份变一份）。
+
+## Solution
+
+### 领域语言
+
+**插件（plugin）**：一个 cordis 插件——`apply(ctx)` 函数，或 `{ name, inject, apply }`。**不新造概念**：
+它的能力面就是 cordis 已有的（服务、`ctx.on` 决策点、fiber 生命周期与 disposer）。本仓已有的
+`applyDefaultPolicy`/`applyGuardian`/`applyPostExecuteDiag` 本身就是插件形状，只是被硬编码调用。
+_Avoid_: 插件描述符 DSL、插件注册表（cordis registry 已是）、`plugin.json`。
+
+**条目（entry）**：配置里的一行 `{ id, name|plugin, config?, disabled? }`——「要装哪个插件、给它什么参数」。
+与上游 `cordis-plugin-loader` 的 patch row **同形**（`id/name/config/disabled`），将来要加分层/补丁不用改形状。
+_Avoid_: 把 config 塞进 `name` 字符串（`"path?x=1"` 那种）。
+
+**落定审计（settlement audit）**：装配完成后逐条判定 `active / failed / pending` 并汇报。
+_Avoid_: 「进程起来了就算装上了」——见决策 5，cordis 的 PENDING 是静默的。
+
+### 决策 1：条目的 `name` **或** `plugin`，解析规则两条
+
+```ts
+export interface PluginEntry {
+  id: string                          // 必填：审计与报错都要能指名道姓（重复 = 报错，不静默覆盖）
+  name?: string                       // 从模块装载：'.'/'..' 开头 → 相对配置文件目录；否则包名
+  plugin?: Plugin                     // 已经在手：进程内工厂（内置条目与测试用）
+  config?: unknown                    // 交给 ctx.plugin(plugin, config)
+  disabled?: boolean                  // 留位不装（阳性对照：同一行打开就装）
+}
+```
+`name` 与 `plugin` **恰有其一**（都没有/都有 = 配置错，报错）。
+
+- **相对路径**：`new URL(name, baseUrl).href` → `import()`。`baseUrl` = 配置文件所在目录（
+  `DALUO_PLUGINS` 直接给的 spec 则以 cwd 为基准）——这样插件与配置的相对位置是稳定的，
+  不像上游那样必须靠 Node internals 才能从任意 `baseUrl` 解析裸名（`tree.ts:144-162` 的 `internal.import`）。
+- **绝对路径**：转 `file://` URL。**这条路是真跑补上的**：`import('/abs/x.ts')` 在 Node 里不是"绝对文件"，
+  它会被当**裸包名**去找包而失败——插件放在别的目录时这是最常见写法（真跑配置里就撞过）。
+- **包名**：`import(name)`，走 Node 自己的解析（从本包出发）。**边界（slice 1 如实记）**：仓库外的插件包
+  若不是本仓依赖，`import(name)` 解析不到 → 用相对路径。要支持"任意 npm 包当插件"得引入上游那套
+  Node internals 或自建 resolver，那是另一笔（见 Out of Scope）。
+
+### 决策 2：配置是 **TS 模块**，不是 YAML——且**不做 `!!js`**
+
+`daluo.plugins.ts`：`export default PluginEntry[]`（也接受 `{ entries: [...] }`）。
+发现顺序：`DALUO_PLUGINS_FILE` 指定的文件 > `<cwd>/daluo.plugins.ts` > `~/.config/daluo/plugins.ts`。
+另加 `DALUO_PLUGINS` env（逗号分隔 spec，等价于只带 `id`/`name` 的行）——与既有 `DALUO_MCP_SERVERS`/
+`DALUO_LSP_SERVERS` 同一习惯；env 行**追加在文件之后**，id 撞车按重复报错。
+
+**为什么不 YAML**（这是与上游最大的一处减法，逐条有据）：
+1. 上游 include 的 `.ts` 分支是**死代码**（`include/src/index.ts:27-33,240-265`：扩展名白名单只有
+   `.json/.yaml/.yml`，`await import()` 那个分支到不了），它的配置文件**只能是数据**，
+   结果配出 `!!js` 这种标签，靠 `new Function('ctx','expr','with (ctx) { return eval(expr) }')` 求值
+   （`loader/src/config/utils.ts:5-9`）。
+2. 在一个**握着 bash 与写文件权限**的进程里，「配置即代码执行」这条面我们不接受——配置是数据，代码是代码。
+   TS 配置模块同样是代码，但它是**显式的插件来源**（与 `name` 指向的模块同一性质，可审计、可 `--check-erasable`），
+   而 `!!js` 是**藏在数据里的**执行。
+3. 本仓「源码直跑」已是既定事实（`spec/tech-stack.md`，`.ts` 由 Node type-stripping 跑），
+   TS 配置不需要新依赖（YAML 要 `js-yaml`）、类型可查、无转义层。
+
+### 决策 3：装载循环 = 上游那 5 行；其余全是上游为**规模**付出的机器
+
+每条 entry：`import(name)`（或取 `plugin`）→ `unwrapExports` → `ctx.plugin(plugin, config)` → `await fiber.await()`。
+上游 loader+include 约 1300 行，是因为它是「**带热重载与写回的配置文件编辑器**」：
+`EntryTree`/`EntryGroup` 的树操作、`applyEntryPatches` 的分层补丁、HMR 的模块缓存手术、
+`$DSH_HOME` 与 bundle 双锚点解析——这些都服务于 268 个包、多套 surface 组合、以及一个能在线开关行的 Web 页面。
+我们 5 个包 + 一份配置，**不引这些**（逐项理由见 Out of Scope）。
+
+一处**必须保留**的上游细节：`unwrapExports`（`export default` / CJS interop / `__esModule` 分支）。
+漏了它，写 `export default function` 的插件会以「导入成功但 `ctx.plugin(undefined)`」的形式**静默失败**。
+
+### 决策 4：`id` 是**审计的身份**，重复即报错
+
+`id` 必填（上游可自动生成 8 位 hex）。理由：本仓的报错一律要能指名道姓（同 `spec/` 里
+「不静默、要如实说」的一贯口径）；生成 id 会让「配置里哪一行坏了」这句话失去主语。
+重复 `id` = 配置错误（fail-loud），不静默后写覆盖先写。
+
+### 决策 5：**落定审计**是这个能力的一半——因为 cordis 的 PENDING 是静默的
+
+cordis 的 fiber 在注入的服务缺席时停在 `PENDING`，而 `Fiber.await()` 的实现是
+「等到没有 inertia 就返回」⇒ **PENDING 的 fiber `await()` 立即返回、且不抛**。上游为此专门写了
+`assertEntriesActivated`（`packages/boot/app-boot/src/index.ts:722-755`），甚至因为上游 `FiberState`
+是 `const enum` 而不得不**硬编码数字镜像**；`spec/web-desktop.md` 三态登记也踩过同型的坑。
+我们的 fork 已把 `FiberState` 改成运行时对象（`packages/cordis/src/fiber.ts:148-156`）⇒ 直接 import 即可。
+
+审计输出三态（每条 entry 一行）：
+
+| 状态 | 判据 | 处理 |
+|---|---|---|
+| `active` | fiber 在且 act | 静默 |
+| `failed` | import 抛 / apply 抛 | **抛出**，消息带阶段与身份：`<id> (<name>)：<import\|apply> 失败：<原因>` |
+| `pending` | fiber 存在但未 act | **抛出**，并列出缺哪个服务：`entry <id> (<name>): pending (waiting for <svc>)` |
+
+**为什么 pending 也要抛**：把服务名写错的插件，今天会得到一个「进程照常起、什么都没做」的世界。
+**逐条装载、失败不中断、最后一次性抛**（与上游 `assertEntriesActivated` 同款取舍）：一次启动就能看到所有坏行，
+而不是修一条、重启一次——但**成功行的状态仍然记录**（`PluginLoadError.rows`），别因为别人坏就整份丢掉。
+**不做的**：不重试、不超时、不降级（上游也没有）——插件装载失败就是启动失败，早说早好。
+
+### 决策 6：三入口同源——把既有的三条硬编码装配收编成内置条目
+
+`packages/core/src/plugin/builtins.ts` 导出工厂（policy / guardian / after-edit-diag），
+三个入口从**同一份** `defaultDecisionEntries({...})` 装配，各自只给参数（cwd、llm、probe、profile）。
+判据：三个入口不再各自出现 `createPolicy` / `createGuardianListener` 的字面调用（结构门），
+且既有的 policy/guardian/diag 用例**行为不变**（它们是在测行为，不是测装配方式）。
+
+### 决策 7：插件**进得来**，就要**说得清自己是谁**
+
+审计通过时打一行 summary（`插件：3 active / 0 failed / 0 pending`）到 stderr（CLI 面）与日志。
+理由同决策 5：可观测性是这一半能力的目的；`DALUO_PLUGINS_QUIET=1` 可关（测试里用）。
+
+### 决策 8：装配顺序 = **语义**（waterfall 短路；真跑纠正过一次）
+
+cordis 的 `waterfall` 是**短路链**：listener 调 `next()` 才继续，**直接 `return` 就停链**
+（`packages/cordis/src/events.ts:238-246`：`next` 取下一个 listener，没有则走 innermost fallback；
+listener 的返回值就是链的结果）。而 `createPolicy` 正是**直接 return** 的。
+
+**所以顺序写死为：用户插件在前，内置条目在后**（`assembly.ts`）。理由与代价都实测过：
+
+- **反过来排（内置在前）会让用户插件静默失效**——2026-09-16 真跑：审计打印「guard 已装载」，
+  bash 却照常执行；最小实验把原因钉死：两个 pre-execute 监听器，先注册的那个直接 return 后
+  **被调用的 listener 只有 `["policy"]`**，第二个根本收不到事件。
+- **当前顺序下两条都成立**：用户插件想拦就拦（deny 短路，比策略更严）；想放行必须 `next()`，
+  链交给 policy ⇒ 逃逸/危险命令照旧被拒。
+
+**契约（要写给插件作者看的话）**：在 `tools/pre-execute` 上**放行请 `next()`，不要自己 `return allow`**
+——直接 return 会让 policy 收不到这次调用（等于替用户把策略关了）。
+判据把它钉住：`packages/core/test/plugin/composition.test.ts` 三条（用户插件 deny 生效 / 放行后 policy 仍收紧 /
+「注册在直接 return 的 listener 之后收不到事件」这条**已知语义**本身也断言一次）。
+
+## User Stories
+
+1. 作为使用者，我想在 `daluo.plugins.ts` 里加一行指向我自己的插件文件，就能让 `daluo chat` 多一条
+   `before/request` 拦截（比如强制某个模型），**不必碰 packages/ 里的源码**。
+2. 作为插件作者，我想写 `export default { name: 'x', inject: ['x-service'], apply(ctx) {...} }`，
+   在我注入的服务缺席时**启动就报错并告诉我缺哪个**，而不是进程起来后什么都不发生。
+3. 作为维护者，我想让 CLI / server / MCP 三个入口的决策点装配**同源**，以便再现「各处手写一份」的漂移
+   （它已经发生过一次，见 Problem Statement 表）。
+4. 作为维护者，我想在配置里写错一个路径时得到 `failed to import plugin entry policy (./nope.ts): …`，
+   而不是一个静默少了一块能力的进程。
+
+## Testing Decisions
+
+1. **真插件装载（happy path）**：fixture 插件目录（**在 `packages/` 之外**）里的 `.ts` 插件，
+   以相对路径进条目 → 断言它注册的服务/监听真的在（`ctx.get`/事件触发），且审计报告 `active`。
+   **阳性对照**：同一条目 `disabled: true` → 服务不在、审计报告 0 active。
+2. **失败三态各一条**：路径不存在（import 阶段）／`apply` 抛（apply 阶段）／`inject` 不满足（pending）。
+   断言：抛出**且消息含 entry id 与 name**；pending 那条还要含缺失的服务名。
+   **变异**：①去掉 `await fiber.await()` ⇒ apply 抛的那条不再报错（证明落定是承重的）；
+   ②pending 分支改成静默 ⇒ pending 用例转红。
+3. **`unwrapExports`**：`export default function` / `export default { apply }` / CJS
+   `module.exports = fn` 三种形状各一条。**变异**：去掉 default 解包 ⇒ `export default function` 那条转红。
+4. **`name` 解析两条路**：相对配置文件目录（配置在别处、插件在别处，证明基准是配置文件不是 cwd）；
+   包名（用本仓已有包，如 `@daluo/core` 的一个导出面）。**变异**：基准改成 `process.cwd()` ⇒ 相对路径那条转红。
+5. **配置来源与合并**：文件 + `DALUO_PLUGINS` env 追加；重复 `id` → 报错（不静默覆盖）；
+   `name` 与 `plugin` 都给/都不给 → 报错。
+6. **收编不改行为（决策 6）**：三个入口的决策点装配同源——结构门断言 `server.ts`/`mcp.ts`/`cli-shared.ts`
+   不再出现 `createPolicy`/`createGuardianListener` 的直接调用；既有 policy/guardian/after-edit-diag 用例全绿。
+7. **真跑（交付判据）**：`DALUO_PLUGINS_FILE=<配置>` 真起一次 CLI（真 provider），插件的
+   `tools/pre-execute` 拒绝**在会话日志里看得见**（日志是唯一真相）——不是"单元测试说它被调用了"，
+   更不是 stdout 自述。**并配反向真跑**：不设该 env 时同一提示词下该拒绝不出现（否则「生效」不可证伪）。
+   实测（2026-09-16）：带插件那轮 bash 的 `tool/result` 是 `{"error":"权限拒绝：plugin 拒了 bash"}`，
+   无插件那轮同一条 `tool/result` 是 `plugin-probe`（真跑了）。
+8. **结构门（决策 6）**：三个载体源码里**不得**再出现 `createPolicy(` / `createGuardianListener(` /
+   `applyPostExecuteDiag(` / `applyDefaultPolicy(`，且都必须出现 `assembleDecisionContext(`
+   （`packages/core/test/plugin/wiring.test.ts`，**自带阳性对照**：把一段手写挂载喂给检测器必须命中）。
+
+## Out of Scope（不做，附理由）
+
+1. **分层与补丁**（上游的 `applyEntryPatches` / `dsh.bundle.patch` / `--patch` / `$DSH_HOME/cordis.patch.yml`）：
+   服务于「多个 bundle 跨 surface 组合 + 仓库外插件按 id 覆盖上游行」。我们一份配置文件，改就是了。
+2. **热重载**（`cordis-plugin-hmr`、chokidar、模块缓存手术）：它要 Node internals（`--expose-internals`）、
+   且是给"改 harness 源码的人"的开发回路。**重启进程**是 v1 的答案（会话真相在 JSONL，重启不丢）。
+3. **组 / 隔离域**（`group: true`、`isolate`/`intercept` 的 realm）：服务于「按会话挂载不同的 agent 预设」。
+   需要时再加，形状已经兼容（entry 里加一个 `group` 即可）。
+4. **写回配置**（`Include.write` 的原子改文件 + EACCES 重试 + 串行队列）：那是「应用自己持久化行的开关」，
+   我们现在没有在线开关行的 UI。
+5. **Node internals 解析**（`internal/modules/esm/loader`、`node-addon-require-builtin`）：只为
+   「从任意 baseUrl 解析裸包名」与 HMR。**代价如实记**：仓库外的**包名**插件暂时装不了，用相对路径。
+6. **YAML 与 `!!js`**：见决策 2。
+7. **`scanRoster` / `dsh.configTrees`**：上游那是**打包期**（VFS 镜像）收集插件依赖闭包用的，
+   不是运行期发现——我们核实过它在运行期没有消费者，故不照抄这个形状。
+8. **页面侧插件面**（声明式 seam + 同源片段）：**下一步**，本笔只做宿主侧。
+   它要先把「插件如何声明自己的 UI 贡献」定下来（数据形状 + 内置渲染器），属于另一份 spec
+   （`spec/web-ui.md` 决策 10 的边界：不送第三方浏览器代码）。
+9. **工具贡献接缝**：`ToolRegistry` 是**普通类**（`spec/tool-registry.md:12`：不是 cordis Service，
+   per-run 新建、与 fiber 生命周期错位）——所以"插件注册工具"不是本笔顺带能给的，
+   它要在那层做个显式的注册服务，见「演进」。
+
+## 演进
+
+### 1. 落地（2026-09-16，本笔）
+
+- `packages/core/src/plugin/loader.ts`：条目形状与校验、`pluginFromExports`（default/CJS）、
+  `resolveEntrySpecifier`（相对/绝对/包名）、`loadPlugins`（逐条装载 + 落定审计 + 一次性抛）。
+- `packages/core/src/plugin/config.ts`：`daluo.plugins.ts`（cwd → `~/.config/daluo/plugins.ts`）
+  + `DALUO_PLUGINS` env 追加 + `DALUO_PLUGINS_FILE` 显式指定；TS 配置，无 YAML、无 `!!js`。
+- `packages/core/src/plugin/builtins.ts` + `assembly.ts`：三条内置条目 + **三入口唯一的装配入口**。
+- 三入口收编：`cli-shared.ts`（删 `applyDefaultPolicy`/`applyGuardian`）、`mcp.ts`、`server.ts`
+  全部改走 `assembleDecisionContext`；结构门接管「不许再手写一遍」。
+- 判据：26 条（loader 11 / config 6 / composition 3 / wiring 2 / CLI policy 4），
+  **变异 5 条全红**（去 `await` / pending 静默 / 无条件取 `.default` / 基准改 cwd / 手写挂载塞回 server），
+  每条还原后 md5 一致。
+
+### 2. 真跑（2026-09-16）
+
+配置在仓库外（`/tmp/daluo-plugin-realrun/plugins.ts`，绝对路径指向 `fixtures/plugins/tool-guard.ts`，
+`config: { deny: 'bash' }`）；同一提示词（"必须用 bash 执行 echo plugin-probe"）跑两次：
+
+| 轮 | 装配 | 日志里 bash 的 `tool/result` |
+|---|---|---|
+| A | 带插件（3 已装载） | `{"error":"权限拒绝：plugin 拒了 bash"}` |
+| B | 无插件（2 已装载） | `plugin-probe`（真跑了） |
+
+审计行也一并验到：`插件：policy 已装载` / `guardian 已装载` / `guard 已装载` / `插件：3 已装载 / 0 未就绪`。
+**第一轮真跑其实失败了**（插件装上了但 bash 照跑）——它暴露的正是决策 8 那个短路语义，
+所以那轮日志也归档在 `/tmp/daluo-plugin-realrun/archive/`，这次纠正不是推断出来的。

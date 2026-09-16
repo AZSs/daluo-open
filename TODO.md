@@ -410,8 +410,8 @@
     **派生发生在客户端**（`trajectory-snapshot-builder.ts` 的入参全是 `dsh-client-ui-conversation/client`
     的 `ConversationViewBuilder`/`RequestView`/`ToolCallBlock`）；`loadOlder()` 做分页。
   - **结论 1：不能照它的插件机制接**。那套（客户端插件 + Slot 组合 + `dsh.client` 声明）今天在我们这边
-    **不存在**——它落在 `spec/web-desktop.md` 三态登记的**「待拍板」第 1 条**（送第三方浏览器代码进页面；
-    建议否掉，理由与边界写在那节）。**注意**（2026-09-16 更正）：原来这里写的理由是「daluo 的扩展模型是
+    **不存在**——它落在 `spec/web-desktop.md` 三态登记的 **§③ 第 3 条**（送第三方浏览器代码进页面，2026-09-16 已拍板不做；
+    理由与边界写在那节）。**注意**（2026-09-16 更正）：原来这里写的理由是「daluo 的扩展模型是
     宿主侧技能+工具 ⇒ 硬对齐等于把 dsh 当基座（`CLAUDE.md:3`）」——前半句是**现状描述**不是决策，
     后半句更不成立（`packages/cordis` 本就是 dsh 的 fork）。**本片走宿主侧的真理由是它更好**（见结论 2）。
   - **结论 2：能力本身该接，且落点更好**。轨迹在 dsh 也只是**旁路派生投影（非第二真相）**——
@@ -423,7 +423,7 @@
   - **明确不接**：模型可读的 `session_trace`/`session_event_trace`（dsh 自己也**默认不发**）——
     它要另做决定（影响模型可见面与 token 预算），不该顺手接。
   - **① spec 已落（本笔）**：`spec/trajectory.md`——决策 1 派生在**宿主侧**（纯函数，不是浏览器 builder；
-    dsh 那套挂载机制属 `spec/web-desktop.md` 三态登记的「待拍板」第 1 条，**不是**"明确不做"）、
+    dsh 那套挂载机制属 `spec/web-desktop.md` 三态登记 §③ 第 3 条（2026-09-16 拍板不做这条路线），**不是**笼统的"明确不做"）、
     能一致的两半照搬（**旁路派生非第二真相**
     + **分页加载**，后者我们已有 `/page`）；决策 2 **不新增真相**（不进日志、纯函数、可丢弃可重算，
     与 `spec/derived-index.md` 同一条纪律）；决策 3 分组 `turn → step → cell` 且**每格只引用 seq**
@@ -672,7 +672,7 @@ Context / 事件（waterfall·bail）/ fiber 生命周期 / DI（`ctx.plugin`·`
 建议**否掉**（页面 CSP 是 `default-src 'none'; script-src 'self'`，而这页同时握着 bash 与工作区写权限；
 dsh 自己在收紧同一件事），**但否的是那条路线，不是「页面可扩展」**——声明式扩展
 （插件交 token / 字典 / 定义对象，内置渲染器画）与同源片段（每插件一个 `/plugin.js`）两条路都不破红线。
-**未拍板前，页面侧一律按「没有插件面」设计。**
+**页面侧一律按「不送第三方代码」设计**（2026-09-16 已拍板）——声明式数据 + 同源片段两条路。
 
 **本笔 = `687f7d1`**（`docs(spec)`，只动 spec/TODO 文本、无行为改动；`npm run check` 2090 passed / 7 skipped）。
 
@@ -741,6 +741,37 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
 ---
 
 > 规则（CLAUDE.md）：每完成一项立即勾选 + 对应 commit hash；test 全绿 + `tsc --noEmit` 0 错才允许勾选。
+
+## 插件体系（宿主侧，2026-09-16）——`spec/plugin-system.md`
+
+用户 2026-09-16 拍板两件：**否掉「送第三方浏览器代码进页面」**（页面扩展走声明式 + 同源片段），
+**宿主侧插件体系从 ② 排低提上来先做**（它是那两条合法路线的共同前置）。原话：「行，听你的，记录一下好了，然后开始实现」。
+
+- [x] **装载器 + 落定审计**（`packages/core/src/plugin/`）——条目形状 `{id, name|plugin, config?, disabled?}`；
+  `name` 三条路（`.`开头相对配置目录 / 绝对路径 / 包名）；`pluginFromExports` 解 default 与 CJS；
+  逐条装载、**失败不中断**、最后一次性抛（`PluginLoadError.rows` 保住成功行的状态）。
+  - **为什么落定审计是这一半能力**：cordis 的 `Fiber.await()` 对停在 PENDING 的 fiber「不抛也不等」
+    （`packages/cordis/src/fiber.ts`），于是服务名拼错的插件会让进程照常启动、什么都不做。
+    上游为此专门写了 `assertEntriesActivated`，还要因为 `FiberState` 是 const enum 而硬编码数字镜像——
+    我们的 fork 已把它改成运行时对象，直接 import 即可。
+  - 判据 11 条（含 pending 报缺失服务名、一次报所有坏行、disabled 阴性对照、汇报通道）。
+- [x] **配置来源**（`config.ts`）：`daluo.plugins.ts`（cwd → `~/.config/daluo/plugins.ts`）
+  + `DALUO_PLUGINS` env 追加 + `DALUO_PLUGINS_FILE` 显式指定。**TS 模块，不是 YAML**——
+  上游 include 的 `.ts` 分支是死代码，它的 `!!js` 靠 `new Function('ctx','expr','with (ctx) { return eval(expr) }')` 求值，
+  在握着 bash 与写文件权限的进程里等于「配置即代码执行」。判据 6 条（**HOME 隔离 + 断言隔离生效**）。
+- [x] **三入口收编**（决策 6）：`applyDefaultPolicy` / `applyGuardian` / 内联 `createPolicy` 三份 → 一份
+  `assembleDecisionContext`（内置 policy/guardian/after-edit-diag + 用户插件）。
+  结构门 `wiring.test.ts` 断言三个载体源码里不再出现手写挂载、都必须出现共用入口，**自带阳性对照**。
+- [x] **真跑验收 + 一条真缺陷**：同一提示词跑两轮，带插件那轮 bash 的 `tool/result` 是
+  `{"error":"权限拒绝：plugin 拒了 bash"}`，无插件那轮是 `plugin-probe`（证据从留档 JSONL 用真实
+  `loadEvents`/`isToolCallPart` 回放得出，不看 stdout 自述）。
+  - **第一轮真跑其实失败了**：审计打了「guard 已装载」，bash 却照跑。最小实验定性：
+    waterfall 是**短路**链，`createPolicy` 直接 return ⇒ **注册在它之后的 `tools/pre-execute` 监听器收不到事件**
+    （实验里被调用的 listener 只有 `["policy"]`）。修法 = **用户插件排在 policy 之前** +
+    把这条语义写成判据（`composition.test.ts` 三条，含「已知语义」那条钉子），见 spec 决策 8。
+- **变异**：5 条全红（去 `await fiber.await()` / pending 静默 / 无条件取 `.default` / 相对名基准改 cwd /
+  手写挂载塞回 server），每条还原后 md5 一致。
+- `npm run check` = 2113 passed / 7 skipped；公开面快照按流程 `npm run api:surface` 更新（26 处新增，写进提交说明）。
 
 ## 已完成（commit 索引）
 
