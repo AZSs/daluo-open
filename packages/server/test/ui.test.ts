@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
-import { UI_JS } from '../src/ui.ts'
+import { UI_JS, uiHtml } from '../src/ui.ts'
+import * as coreExports from '@daluo/core/internal'
 
 /**
  * Web UI 第一片（spec/web-ui.md）：页面与脚本真的发得出来、**真的接了那几个端点**、
@@ -317,11 +318,20 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     const leaky = load(naked).messageText({ type: 'message/assistant', content: [{ type: 'text', text: '正文' }, { type: 'tool-call', toolCallId: 't1' }] })
     expect(leaky).not.toBe('正文')
     // 接线：消息头真的被挂上、复制真的走剪贴板、失败真的说出来
-    expect(UI_JS).toContain("u.appendChild(messageHead(ev))")
-    expect(UI_JS).toContain('block.appendChild(messageHead(ev))')
+    expect(UI_JS).toContain('u.appendChild(messageHead(ev))')
+    expect(UI_JS).toContain('block.appendChild(messageHead(ev, ev.usage))')
     expect(UI_JS).toContain('navigator.clipboard.writeText(text)')
     expect(UI_JS).toContain("'复制失败'")
     expect(UI_JS).toContain("el('button', '', '复制')")
+    // **动作行在内容之后**（对齐 dsh：时间/动作在消息下方）。源码顺序即装配顺序——两条断言顺序相反，
+    // 谁把 head 挪回气泡顶部就会红。
+    const userContentAt = UI_JS.indexOf("u.appendChild(el('div', '', ev.content))")
+    const headAfterUser = UI_JS.indexOf('u.appendChild(messageHead(ev))')
+    expect(userContentAt, '用户消息的内容那行必须在').toBeGreaterThan(0)
+    expect(headAfterUser, '消息头必须排在内容之后').toBeGreaterThan(userContentAt)
+    // 用量并进同一行动作行，且**保留 .usage 这个类**（折回合的「空壳气泡」判定靠它找正文以外的内容）
+    expect(UI_JS).toContain("el('span', 'usage'")
+    expect(UI_JS).toContain('.md, .usage')
   })
 
   it('★ 判据 14：回合过程折叠的口径（最少两个才折、失败不折、跳转命中不折）', () => {
@@ -359,7 +369,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(quiet.turnSummary(3, 2)).toBe('3 个工具调用')
     // 接线：结账时机是「下一条 user 消息」（=只折已经过去的回合）、卡片进账、跳转要记 seq
     expect(UI_JS).toContain('function sealTurn()')
-    expect(UI_JS).toContain("if (ev.type === 'message/user') { sealTurn();")
+    expect(UI_JS).toContain("if (ev.type === 'message/user') {")
+    expect(UI_JS).toContain('sealTurn(); if (ev.inboxId !== undefined) loadQueue()')
     expect(UI_JS).toContain('turnCards.push({ node: c.card, bubble: block })')
     expect(UI_JS).toContain('lastJumpSeq = seq')
     expect(UI_JS).toContain("seen = new Set(); tools = new Map(); turnCards = [];")
@@ -606,6 +617,44 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 接线：结果到了就换成工具给的标题（并带上 kind）
     expect(UI_JS).toContain('if (card && ev.present !== undefined && ev.present.title)')
     expect(UI_JS).toContain("card.card.setAttribute('data-kind', 类)")
+  })
+
+  it('★ 判据 24：系统注入的用户消息**不画成人的气泡**（与 core 的前缀同源、判据钉住）', () => {
+    // 纯函数区段：判据拿发出去的那段源码跑真输入（前几片的同款做法）
+    const start = UI_JS.indexOf('/* sysline-core:start')
+    const end = UI_JS.indexOf('/* sysline-core:end */')
+    expect(UI_JS.indexOf('/* sysline-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* sysline-core:start'))
+    expect(start).toBeGreaterThan(0)
+    const src = UI_JS.slice(start, end)
+    type Core = { isSystemInjected: (t: unknown) => boolean; SYSTEM_PREFIX: string }
+    const core = new Function(`${src}\nreturn { isSystemInjected: isSystemInjected, SYSTEM_PREFIX: SYSTEM_PREFIX }`)() as Core
+    // 完成门那句就是真实样本（`completion-guard` 追加的）
+    expect(core.isSystemInjected('[system 纠正] 本轮执行了实际动作，却没有显式声明完成')).toBe(true)
+    // **阳性对照**：普通用户消息不能被判成注入（否则每个人说的话都被打成系统行）
+    expect(core.isSystemInjected('读一下 README.md 的前 5 行')).toBe(false)
+    // 边界（**宁可窄**）：前缀带空格，所以用户自己打的 `[system]` 不算注入——别把人打的方括号认成系统行
+    expect(core.isSystemInjected('[system]')).toBe(false)
+    expect(core.isSystemInjected('[system] 这是啥')).toBe(false)
+    expect(core.isSystemInjected('前面提到了 [system 纠正] 吗？')).toBe(false) // 中段出现不算
+    expect(core.isSystemInjected(undefined)).toBe(false)
+    // **与 core 同源**：页面是独立字符串、import 不了 core，所以这一份复制由判据钉住——
+    // core 那边改前缀（或页面自己改）都会让这条红。core 侧的单一来源是 CORRECTION_PREFIX。
+    expect(coreExports.CORRECTION_PREFIX).toBe('[system 纠正]')
+    expect(core.SYSTEM_PREFIX, '页面判定的前缀必须与 core 的 CORRECTION_PREFIX 同源').toBe(coreExports.CORRECTION_PREFIX.slice(0, '[system '.length))
+    expect(coreExports.CORRECTION_PREFIX.startsWith(core.SYSTEM_PREFIX), 'core 的前缀要以页面那个更宽的前缀开头').toBe(true)
+    // 接线与样式：分流真的接上、且这一行有自己的样子
+    expect(UI_JS).toContain('isSystemInjected(ev.content)')
+    expect(UI_JS).toContain("el('div', 'sysline')")
+    expect(uiHtml('', ''), '这一行要有自己的样子（左侧色条＋小字标签），CSS 在页面里而不是 UI_JS 里').toContain('.sysline{max-width:52rem;border-left')
+  })
+
+  it('★ 判据 25：assistant 正文**不装气泡**（文档式排版），而用户消息仍有气泡', () => {
+    const html = uiHtml('', '')
+    expect(html).toContain('.msg.assistant{background:none;border:0;padding:0}')
+    // 阳性对照：用户气泡必须**还在**（别把「去气泡」做成"所有消息都没背景"——那是另一种错）
+    expect(html).toMatch(/\.msg\.user\{background:var\(--user/)
+    // 流式那半截仍要有可辨的样式（它没有时间戳、没有过程卡片，全靠这一小块区分）
+    expect(html).toContain('.msg.streaming{')
   })
 
   it('★ 判据 23：插件行——页面**只画**，值读写都走 /plugin-ui（没有插件就不画那一块）', async () => {

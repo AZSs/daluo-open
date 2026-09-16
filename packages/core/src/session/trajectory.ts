@@ -50,8 +50,15 @@ export interface Trajectory {
   turns: TrajectoryTurn[]
 }
 
-/** harness 注入的纠正前缀（与 `text-loop.ts` 的 `CORRECTION_PREFIX` 同一条：它**不算用户开新回合**）。 */
-const CORRECTION_PREFIX = '[system 纠正]'
+/**
+ * harness 注入的纠正消息前缀（`completion-guard` 追加的那类）——**它不算用户开新回合**。
+ *
+ * **单一来源**（2026-09-16 收口）：此前 `text-loop.ts` 与本文各写一份同值常量（都是模块私有），
+ * 而网页侧（`packages/server/src/ui.ts`）又要按它把「系统注入」与人说的话分开——
+ * 三处各写一遍，改一处漏两处就是静默错渲染。现在本文导出、`text-loop.ts` 引用，
+ * 网页那一份由 `ui.test.ts` 判据 24 断言与它同源（页面是独立字符串，import 不了 core）。
+ */
+export const CORRECTION_PREFIX = '[system 纠正]'
 
 /** 元数据事件 → 格种类。表里没有的走兜底 `'event'`（不漏格）。 */
 const META_KINDS: Record<string, TrajectoryCellKind> = {

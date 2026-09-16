@@ -17,8 +17,8 @@ export interface FoldedTextRun {
   step: number
 }
 
-/** harness 注入的纠正消息前缀（与 recover-text-loop / completion-guard 同形）——它不开新回合。 */
-const CORRECTION_PREFIX = '[system 纠正]'
+// harness 注入的纠正消息前缀（它不开新回合）——**单一来源在 session/trajectory.ts**（同值常量曾有三处）。
+import { CORRECTION_PREFIX } from '../../trajectory.ts'
 
 function normalize(text: string): string {
   return text.trim().replace(/\s+/g, ' ')

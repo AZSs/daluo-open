@@ -110,7 +110,13 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 #stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:.6rem}
 .msg{max-width:52rem;padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
 .msg.user{background:var(--user,#ddf4ff);margin-left:auto}
-.msg.assistant{background:var(--soft);border:1px solid var(--line)}
+/* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
+   旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
+.msg.assistant{background:none;border:0;padding:0}
+/* 系统注入的用户消息（harness 自己追加的，如完成门的 [system 纠正]）：不是人说的话，别占用户气泡的位置 */
+.sysline{max-width:52rem;border-left:3px solid var(--line);padding:.15rem 0 .15rem .6rem}
+.sysline .syslabel{display:block;font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.15rem}
+.sysline .systext{display:block;color:var(--muted);white-space:pre-wrap;word-break:break-word}
 /* 对话区（对齐 dsh）：assistant 文本走 Markdown 子集；工具调用降级为**次要卡片**（一行摘要 + 可展开）。
    工具是过程，不该淹掉答复——旧版把每次调用的入参 JSON 与输出全摊开，一眼看不到回答在哪。 */
 .md{white-space:pre-wrap;word-break:break-word}
@@ -228,7 +234,7 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 #stream{font-size:var(--chat-font,14px)}
 /* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
    并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
-.msghead{display:flex;align-items:baseline;gap:.3rem;font:11px ui-monospace,monospace;color:var(--muted);margin:0 0 .25rem}
+.msghead{display:flex;align-items:baseline;gap:.3rem;font:11px ui-monospace,monospace;color:var(--muted);margin:.25rem 0 0}
 .msghead button{border:0;background:none;color:var(--muted);cursor:pointer;font:11px ui-monospace,monospace;padding:.05rem .3rem;border-radius:4px}
 .msghead button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 .ferr{color:var(--danger)}
@@ -1259,10 +1265,17 @@ export const UI_JS = `(function () {
     return { node: node, body: body }
   }
 
-  /** 消息头：时间 + 复制（没有任何正文的消息**不给复制按钮**——复制一个空串是假 affordance）。 */
-  function messageHead(ev) {
+  /**
+   * 动作行：时间 + 复制（+ 用量）。**挂在消息之后**（对齐 dsh：它的时间/动作在消息下方）。
+   * 没有任何正文的消息**不给复制按钮**——复制一个空串是假 affordance。
+   * 用量（tokens）并进同一行而不是另起一行：两条小字行会把消息和下一段之间撑开一道空档。
+   */
+  function messageHead(ev, usage) {
     var head = el('div', 'msghead')
     head.appendChild(el('span', '', stampOf(ev.ts, new Date())))
+    if (usage) {
+      head.appendChild(el('span', 'usage', (usage.promptTokens || 0) + ' → ' + (usage.completionTokens || 0) + ' tokens'))
+    }
     head.appendChild(el('span', 'spacer'))
     var text = messageText(ev)
     if (text.trim() !== '') {
@@ -1273,6 +1286,19 @@ export const UI_JS = `(function () {
     }
     return head
   }
+
+  /* sysline-core:start —— 纯函数区段：系统注入的用户消息与「人说的话」分开（判据拿这段源码跑真输入）。 */
+  /**
+   * 系统注入的前缀。**与 core 同源**（packages/core/src/session/trajectory.ts 的 CORRECTION_PREFIX，
+   * 完成门用的就是它）——页面是独立字符串、import 不了 core，所以这里是一处**有判据钉住的复制**：
+   * ui.test.ts 直接断言本常量与 core 导出的那个相等，谁改了而没改另一边就会红。
+   */
+  var SYSTEM_PREFIX = '[system '
+  /** 这条用户消息是 harness 自己追加的吗（完成门的 [system 纠正] 等）。 */
+  function isSystemInjected(text) {
+    return typeof text === 'string' && text.indexOf(SYSTEM_PREFIX) === 0
+  }
+  /* sysline-core:end */
 
   /* fold-core:start —— 纯函数区段（「一个回合的过程要不要折、折起来说什么」；判据拿这段源码跑真输入）。 */
   /** 摘要文案：工具调用数 + 失败数（**失败要点名**——否则折起来就把「炸过」藏了）。 */
@@ -1345,11 +1371,24 @@ export const UI_JS = `(function () {
   }
 
   function render(ev) {
-    if (ev.type === 'message/user') { sealTurn(); if (ev.inboxId !== undefined) loadQueue(); var u = el('div', 'msg user'); u.appendChild(messageHead(ev)); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
+    if (ev.type === 'message/user') {
+      sealTurn(); if (ev.inboxId !== undefined) loadQueue()
+      // 系统注入的（完成门纠正等）**不是人说的**：独立一行，不占用户气泡的位置、也不参与「用户消息」的视觉节奏
+      if (isSystemInjected(ev.content)) {
+        var sys = el('div', 'sysline')
+        sys.appendChild(el('span', 'syslabel', '系统注入'))
+        sys.appendChild(el('span', 'systext', ev.content))
+        sys.appendChild(messageHead(ev))
+        return addSeq(sys, ev.seq)
+      }
+      var u = el('div', 'msg user')
+      u.appendChild(el('div', '', ev.content))
+      u.appendChild(messageHead(ev))
+      return addSeq(u, ev.seq)
+    }
     if (ev.type === 'message/assistant') {
       dropLive() // **替换**：流式那半截是它的前缀，留着就重复了
       var block = el('div', 'msg assistant')
-      block.appendChild(messageHead(ev))
       ;(ev.content || []).forEach(function (part) {
         if (part.type === 'text') {
           if (!part.text || part.text.trim() === '') return   // 纯工具轮没有文本：不留一个空气泡
@@ -1369,7 +1408,8 @@ export const UI_JS = `(function () {
           turnCards.push({ node: c.card, bubble: block }) // 本回合结账时要折的东西
         }
       })
-      if (ev.usage) block.appendChild(el('div', 'usage', 'tokens: ' + (ev.usage.promptTokens || 0) + ' → ' + (ev.usage.completionTokens || 0)))
+      // 动作行在**内容之后**（时间/复制/用量）——见 messageHead 的注释
+      block.appendChild(messageHead(ev, ev.usage))
       return addSeq(block, ev.seq)
     }
     if (ev.type === 'tool/result') {
