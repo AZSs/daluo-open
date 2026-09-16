@@ -13,10 +13,24 @@ export function uiHtml(cwd: string): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>daluo</title>
 <style>
-:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700}
+:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--radius:8px}
+.btn{border:1px solid var(--line);background:#fff;color:var(--accent);border-radius:var(--radius);padding:.18rem .7rem;font-size:12px;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn[disabled]{opacity:.45;cursor:default}
+.spacer{flex:1}
+.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace;color:var(--muted)}
+.traj{font:12px/1.7 ui-monospace,monospace}
+.traj-turn{margin:.7rem 0 .2rem;font-weight:600}
+.traj-step{margin:.2rem 0 .2rem .9rem;color:var(--muted)}
+.traj-cell{display:flex;gap:.5rem;padding:.08rem 0 .08rem 1.1rem}
+.traj-kind{min-width:6.8rem;color:var(--fg)}
+.traj-seq{color:var(--muted)}
+.traj-ref{color:var(--accent)}
 *{box-sizing:border-box}
 body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 ui-sans-serif,system-ui,sans-serif;color:var(--fg)}
-header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.8rem;align-items:baseline;flex-wrap:wrap}
+header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:nowrap;min-width:0}
+#ws{max-width:26rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#title{font:12px ui-monospace,monospace}
 header b{font-size:1rem}
 main{flex:1;display:flex;min-height:0}
 aside{width:16rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem;background:var(--soft)}
@@ -41,16 +55,15 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem}
 textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
-header button{border:1px solid var(--line);background:none;border-radius:6px;padding:.15rem .6rem;font-size:12px;cursor:pointer;color:var(--accent)}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 </style></head>
 <body>
 <header>
-  <b>daluo</b><span class="meta" id="ws">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
-  <span style="flex:1"></span>
-  <button id="mode" hidden>看轨迹</button>
-  <a class="meta" id="export" hidden download>导出此会话</a>
+  <b>daluo</b><span class="chip" id="ws" title="${escapeHtml(cwd)}">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
+  <span class="spacer"></span>
+  <button class="btn" id="mode" hidden>看轨迹</button>
+  <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
 <main>
   <aside id="sessions"></aside>
@@ -93,17 +106,28 @@ export const UI_JS = `(function () {
   function renderTrajectory(t) {
     stream().textContent = ''
     if (!t.turns.length && !t.preamble.length) return note('这个会话还没有可显示的轨迹')
-    t.preamble.forEach(function (c) { add(el('div', 'meta', '· ' + c.kind + '  (seq ' + c.fromSeq + ')' + (c.ref ? '  ' + c.ref : ''))) })
+    var wrap = el('div', 'traj')
+    function cellRow(c) {
+      var row = el('div', 'traj-cell')
+      row.appendChild(el('span', 'traj-kind', c.kind))
+      row.appendChild(el('span', 'traj-seq', 'seq ' + c.fromSeq + (c.toSeq !== c.fromSeq ? '→' + c.toSeq : '')))
+      if (c.ref) row.appendChild(el('span', 'traj-ref', c.ref))
+      return row
+    }
+    t.preamble.forEach(function (c) { wrap.appendChild(cellRow(c)) })
     t.turns.forEach(function (turn, i) {
-      var h = el('div', 'meta', '回合 ' + (i + 1) + '  seq ' + turn.fromSeq + '-' + turn.toSeq)
-      h.style.fontWeight = '600'; h.style.marginTop = '.5rem'
-      add(h)
-      turn.cells.forEach(function (c) { add(el('div', 'meta', '  · ' + c.kind + '  (seq ' + c.fromSeq + (c.toSeq !== c.fromSeq ? '→' + c.toSeq : '') + ')' + (c.ref ? '  ' + c.ref : ''))) })
+      wrap.appendChild(el('div', 'traj-turn', '回合 ' + (i + 1) + '   seq ' + turn.fromSeq + '-' + turn.toSeq))
+      var head = el('div', 'traj-step')
+      head.appendChild(el('span', '', '（' + turn.cells.length + ' 个顺带格 · ' + turn.steps.length + ' 步）'))
+      wrap.appendChild(head)
+      turn.cells.forEach(function (c) { wrap.appendChild(cellRow(c)) })
       turn.steps.forEach(function (s, j) {
-        add(el('div', 'meta', '  步 ' + (j + 1) + '  seq ' + s.fromSeq + '-' + s.toSeq))
-        s.cells.forEach(function (c) { add(el('div', 'meta', '    · ' + c.kind + '  (seq ' + c.fromSeq + (c.toSeq !== c.fromSeq ? '→' + c.toSeq : '') + ')' + (c.ref ? '  ' + c.ref : ''))) })
+        wrap.appendChild(el('div', 'traj-step', '步 ' + (j + 1) + '   seq ' + s.fromSeq + '-' + s.toSeq))
+        s.cells.forEach(function (c) { wrap.appendChild(cellRow(c)) })
       })
     })
+    stream().appendChild(wrap)
+    scroll()
   }
 
   function toggleMode() {
