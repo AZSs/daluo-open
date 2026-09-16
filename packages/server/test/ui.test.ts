@@ -671,6 +671,48 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 29：回合导航条 + 回到最新浮标（刻度按**真实**用户消息数，浮标只在滚上去时出现）', () => {
+    const start = UI_JS.indexOf('/* rail-core:start')
+    const end = UI_JS.indexOf('/* rail-core:end */')
+    expect(UI_JS.indexOf('/* rail-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* rail-core:start'))
+    expect(start).toBeGreaterThan(0)
+    const src = UI_JS.slice(start, end)
+    type Core = { activeTurnIndex: (tops: number[], scrollTop: number) => number; shouldShowToBottom: (atBottom: boolean, overflow: boolean) => boolean }
+    const core = new Function(`${src}\nreturn { activeTurnIndex: activeTurnIndex, shouldShowToBottom: shouldShowToBottom }`)() as Core
+
+    // 没有回合就没有 active（返回 -1，调用方据此不给任何刻度上色）
+    expect(core.activeTurnIndex([], 0)).toBe(-1)
+    const tops = [0, 100, 200]
+    expect(core.activeTurnIndex(tops, 0)).toBe(0)
+    expect(core.activeTurnIndex(tops, 98), '还差 2px 没到 ⇒ 仍是上一格').toBe(0)
+    // 边界（**容差是刻意的**）：差 1px 之内算"到达了"——浏览器给的 rect 有子像素误差，
+    // 严格比较会让某几格永远点不亮（第一版判据就是把这个容差当成了 bug，写反了期望）。
+    expect(core.activeTurnIndex(tops, 99)).toBe(1)
+    expect(core.activeTurnIndex(tops, 99.6)).toBe(1)
+    expect(core.activeTurnIndex(tops, 100), '正好到第二轮的顶 ⇒ 第二格亮').toBe(1)
+    expect(core.activeTurnIndex(tops, 250), '滚到最后 ⇒ 最后一格亮（不是越界）').toBe(2)
+
+    // 浮标：没得滚不出现、已在底部不出现、滚上去了才出现
+    expect(core.shouldShowToBottom(true, true)).toBe(false)
+    expect(core.shouldShowToBottom(false, false)).toBe(false)
+    expect(core.shouldShowToBottom(false, true)).toBe(true)
+
+    // 接线：容器在（缺省 hidden）、样式在、按真实用户消息建刻度、滚动时更新、active 走 aria-current
+    const html = uiHtml('', '')
+    expect(html).toContain('id="rail"')
+    expect(html).toMatch(/id="rail"[^>]*hidden/)
+    expect(html).toContain('id="tobottom"')
+    expect(html).toMatch(/id="tobottom"[^>]*hidden/)
+    expect(html).toContain('.railmark{')
+    expect(html).toContain('.railmark[aria-current="true"]')
+    expect(html).toContain('.tobottom{')
+    // **按真实用户消息建刻度**（系统注入是 .sysline，不是 .msg.user——别把 harness 的话算成一"轮"）
+    expect(UI_JS).toContain("querySelectorAll('.msg.user')")
+    expect(UI_JS).toContain('buildRail()')
+    expect(UI_JS).toContain("addEventListener('scroll', updateRail)")
+    expect(UI_JS).toContain("m.setAttribute('aria-current', i === idx ? 'true' : 'false')")
+  })
+
   it('★ 判据 28：会话统计行——数据全从已收到的事件来（轮/步/tokens/缓存命中），空会话不画', () => {
     // 纯函数区段（判据拿发出去的那段源码跑真输入）
     const start = UI_JS.indexOf('/* stats-core:start')
