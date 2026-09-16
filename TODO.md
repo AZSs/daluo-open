@@ -248,7 +248,29 @@
 - [ ] **M2-8 附件上传与展示** —— 现状 `attachment` 零命中；判据：上传落盘 → 事件引用 → `read_file` 能读回
 - [ ] **M2-9 Agent 预设（创建时固定、可编辑/复制/删除）** —— 现状无；判据：预设生效 + 改了预设不影响已建会话
 - [ ] **M2-10 消息反馈事件 + goal 分操作 API 面** —— 反馈：本文件「结构化人工反馈事件」已有条目；goal：现为**单工具 operation**（`get/create/update`，`tools/goal.ts:24`），dsh 侧是 6 个 `@Remote`（get/edit/pause/resume/complete/clear，`packages/goal/goal/src/index.ts:276,328,351,363,390,432`）
-- [ ] **M2-11 输入队列与 mid-turn steer** —— 现状自陈没有（`packages/core/src/agent/team/service.ts:235`）；判据：运行中队列可编辑/删除 + steer **真改变下一轮请求**
+- [x] **M2-11 输入队列与 mid-turn steer** — `42283ff`（契约+fold+core 助手）+ `bb88778`（主链接线）+ `aeb584b`（CLI）：
+      `spec/input-queue.md` 先行（决策 1–3 + 判据 + Out of Scope）
+  - **先复核再动手的结论**：steer 的**接缝早就存在**——`RunInput.messageInbox` + `request-step.ts:57-67`
+    每轮 request 前取一条 append 成 user 消息（子代理已在用）。所以不是造 steer，而是补三处：
+    ①队列不持久（原来是进程内 `Map`）②只有 steer 一种档位 ③待发项不可改。
+  - 形态：四个事件 `inbox/queued|edited|removed|requeued` + `message/user.inboxId?`（**投递回执**——
+    那条 user 消息就是「已投递」本身，于是「投递了」与「说了什么」不可能不一致）；
+    `pending = queued − removed − delivered`，与团队消息 queued/delivered 同构。
+    对应 dsh：`SessionPromptRequest.mode: 'queue' | 'steer'`、`QueueAction = edit|remove|steer`；
+    **`inbox/requeued`（改档）是我方扩写**（dsh 只有单向 steer）——spec 里明确标注，不假装对齐。
+  - 两处接缝：**steering 缺省接持久队列**（宿主零接线就有 mid-turn steer；显式传入覆盖，子代理仍走 registry）；
+    **queued 项在 run 尾部递归开新回合**（递归 `run()` 而非同一 scheduler 续跑——本仓约定「用户介入即新 run → 链重置」）。
+    新增 `onSessionLog(log)`：`EventLog` 单写者，宿主另建实例 append 会撞 dev/ino/size 校验 ⇒
+    要运行中入队就必须拿同一个实例（这条也解释了「跨进程看不见外部写入」是必然而非偷懒）。
+  - **判据（真跑）**：E2E 5 条全绿——steering 项**出现在下一轮 request 里**（且第一轮没有）+ 回执落盘 + 不再待发；
+    queued 自动开新回合（reply 取最后一回合）；运行中**编辑/删除**生效（投递的是编辑后的内容、删的从未投递）；
+    `consumeQueue: false` 不消费；撞上限 `MAX_QUEUED_TURNS_PER_RUN=16` 时 reply **如实说明还剩几条**。
+  - **变异 8/8 全红**（断言式 + 还原核 md5 + 前后基线）：非空校验 / pending 不收敛 / placement 不分档 /
+    丢回执 / 去掉回合循环 / 去掉上限 / steering 不接队列 / request-step 丢回执。
+  - **未做（Out of Scope，spec 里逐条给理由）**：HTTP 端点（与 UI 批次同做）、`placement: 'context'`
+    （与记忆/动态上下文块重叠，硬做等于开第二个入口）、附件（依赖 M2-13）、队列的 UI（里程碑 3）、
+    **跨进程「运行中立刻可见」**（要它得先做并发写者/reload-merge，是另一个决定）。
+  - `npm run check` = 1930 passed / 7 skipped。
 - [ ] **M2-12 审批 / 提问通道 UI 化** —— 现状仅 CLI readline；判据：UI 接管；无通道仍 fail-safe deny（既有语义不破）
 - [ ] **M2-13 会话日志导出 API** —— 判据：导出与 JSONL 真相逐字一致
 
