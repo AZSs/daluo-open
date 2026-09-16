@@ -12,7 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
@@ -185,14 +185,37 @@ function sessionsDirOf(cwd: string): string {
 /** 分页单页上限（spec/web-transport.md §6）：有界——分页的意义就是传输窗口，不设限等于没分页。 */
 const MAX_PAGE_LIMIT = 1000
 
-function sessionFiles(cwd: string): string[] {
+/**
+ * 会话摘要（spec/web-ui.md 的侧栏）：`title` 取 `session/renamed` 的**投影**（不是另存一份）、
+ * `lastActiveMs` 取 mtime——D5 的侧栏要显示「标题 + 相对时间」，而 dsh 的侧栏正是这两样。
+ * **一条坏日志不中断整表**（同 `daluo ls` 的容错）：restore 失败的仍列出，只是没有标题。
+ */
+async function sessionSummaries(cwd: string): Promise<{ name: string; title?: string; lastActiveMs: number }[]> {
+  const dir = join(cwd, '.daluo', 'sessions')
+  let files: string[]
   try {
-    return readdirSync(join(cwd, '.daluo', 'sessions'))
-      .filter((f) => f.endsWith('.jsonl'))
-      .sort()
+    files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
   } catch {
     return []
   }
+  const rows = await Promise.all(files.map(async (name) => {
+    const file = join(dir, name)
+    let lastActiveMs = 0
+    try {
+      lastActiveMs = (await stat(file)).mtimeMs
+    } catch {
+      return undefined // stat 竞态（文件消失）→ 跳过
+    }
+    try {
+      const log = await EventLog.restore(file, { onTruncated: () => undefined })
+      return { name, ...(log.state.title !== undefined ? { title: log.state.title } : {}), lastActiveMs }
+    } catch {
+      return { name, lastActiveMs } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
+    }
+  }))
+  return rows
+    .filter((r): r is { name: string; title?: string; lastActiveMs: number } => r !== undefined)
+    .sort((a, b) => b.lastActiveMs - a.lastActiveMs) // 最近活动在前（UI 不再自己 reverse）
 }
 
 
@@ -635,7 +658,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
 
       // 会话文件列表
       if (method === 'GET' && url.pathname === '/sessions') {
-        return json(200, { sessions: sessionFiles(cwd) })
+        return json(200, { sessions: await sessionSummaries(cwd) })
       }
 
       // 会话日志导出（spec/session-export.md）：**原样回吐文件字节**——判据就是「与 JSONL 真相逐字一致」。

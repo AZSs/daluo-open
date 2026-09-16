@@ -171,9 +171,11 @@ describe('server HTTP 壳', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'p' }),
       })
       const res = await af(`/sessions`)
-      const body = (await res.json()) as { sessions: string[] }
+      // 2026-09-15 形状升级：带元信息的对象（侧栏要显示「标题 + 相对时间」，对齐 dsh 的侧栏）
+      const body = (await res.json()) as { sessions: { name: string; title?: string; lastActiveMs: number }[] }
       expect(body.sessions.length).toBe(1)
-      expect(body.sessions[0]).toMatch(/^s-\d+\.jsonl$/)
+      expect(body.sessions[0]!.name).toMatch(/^s-\d+\.jsonl$/)
+      expect(body.sessions[0]!.lastActiveMs).toBeGreaterThan(0)
       const nf = await af(`/nope`)
       expect(nf.status).toBe(404)
     })
