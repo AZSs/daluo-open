@@ -24,6 +24,7 @@ import {
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
+import { LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, requeueInput } from '@daluo/core/internal'
 import { isWithinDir } from '@daluo/core/internal'
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
@@ -368,6 +369,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 流式增量订阅（spec/streaming.md 演进节决策 1）：**进程内广播、可丢、不落日志**。
    * 订阅者用「返回 false = 我丢了这一帧」告诉广播方（队列满时丢），丢帧计数随 done 帧回报。
    */
+  /**
+   * **运行中的活日志**（按会话文件）：队列操作必须写进**这条**实例——
+   * runner 的缺省 `messageInbox` 读的是它在内存里的 fold 态（`nextPendingInput(log,'steering')`），
+   * 往磁盘上另开一份 EventLog 写，跑着的那轮**根本看不见**（本片判据 3 当场抓到这个缺口）。
+   * 先例：ask 通道也是用运行中的这条日志 append（`createAskChannel(sessionLog)`）。
+   */
+  const runningLogs = new Map<string, EventLog>()
   const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
   const liveDropped = new Map<string, number>()
 
@@ -556,6 +564,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               : {}),
             onSessionLog: (sessionLog) => {
               runningChannel = createAskChannel(sessionLog, opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {})
+              runningLogs.set(chatLogFile!, sessionLog)
               channels.set(chatLogFile!, runningChannel)
             },
             ...(memory
@@ -568,6 +577,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } finally {
           if (chatLogFile !== undefined) {
             channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
+            runningLogs.delete(chatLogFile)
             // done 帧：页面据此收掉「进行中」气泡（丢帧数如实回报——页面可提示「以最终消息为准」）
             const dropped = liveDropped.get(chatLogFile) ?? 0
             liveDropped.delete(chatLogFile)
@@ -685,6 +695,78 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 如实说清两种结局：非文本落盘了但**模型拿不到内容**（读面只回文本）
           ...(textLike ? {} : { note: '非文本（含 NUL 或非法 UTF-8）：已落盘，但读面只回文本——模型拿不到内容' }),
         }, NOSNIFF)
+      }
+      // 输入队列的宿主面（spec/input-queue.md 演进节）：与 CLI 的 `daluo queue` **同源**——
+      // 都是「restore 日志 → core 助手 append」，语义单一来源在 core（pending = queued − removed − delivered）。
+      if (method === 'GET' && url.pathname === '/queue') {
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}`, code: 'not-found' })
+        // 跑着就写/读**那条活日志**（缺省 messageInbox 读的是它的内存态）；否则从文件 restore
+        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+        // 直接读 fold 态（单一真相，页面不自己维护影子状态）
+        return json(200, { pending: pendingInputs(log) }, NOSNIFF)
+      }
+      if (method === 'POST' && url.pathname === '/queue') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as {
+          session?: unknown
+          op?: unknown
+          id?: unknown
+          content?: unknown
+          placement?: unknown
+        }
+        if (typeof req.session !== 'string' || req.session === '') {
+          return json(400, { error: '缺 session', code: 'bad-request' })
+        }
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        const content = typeof req.content === 'string' ? req.content : ''
+        const id = typeof req.id === 'string' ? req.id : ''
+        const placement = req.placement === 'steering' ? 'steering' : req.placement === 'queued' ? 'queued' : undefined
+        // 同上：**跑着的那一轮**要能看见这次入队（它读的是活日志的内存 fold 态）
+        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+        try {
+          if (req.op === 'add') {
+            const newId = await enqueueInput(log, { content, ...(placement === undefined ? {} : { placement }) })
+            return json(200, { id: newId, op: 'add', pending: pendingInputs(log) }, NOSNIFF)
+          }
+          if (req.op === 'edit') {
+            await editInput(log, id, content)
+            return json(200, { id, op: 'edit', pending: pendingInputs(log) }, NOSNIFF)
+          }
+          if (req.op === 'remove') {
+            await removeInput(log, id)
+            return json(200, { id, op: 'remove', pending: pendingInputs(log) }, NOSNIFF)
+          }
+          if (req.op === 'steer') {
+            await requeueInput(log, id, placement ?? 'steering')
+            return json(200, { id, op: 'steer', pending: pendingInputs(log) }, NOSNIFF)
+          }
+          return json(400, { error: `未知 op：${String(req.op)}（add / edit / remove / steer）`, code: 'bad-request' })
+        } catch (error) {
+          // core 的用户级错误（空内容 / 待发项不在队列里）如实转成 400——**不吞**
+          if (error instanceof LifecycleUserError) {
+            return json(400, { error: error.message, code: 'bad-request' })
+          }
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
       }
       // 流式增量的临时通道（spec/streaming.md 演进节）：**不是**日志通道——`/events` 是重放 + 跟随、
       // 靠 `id = seq` 保证「断线重连 = 重放」；增量是过程态，混进去会破坏那条性质。故这里**可丢**：
