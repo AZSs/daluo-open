@@ -1,0 +1,286 @@
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { WorkspaceLog, findWorkspaceByRoot } from '@daluo/core/internal'
+import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * 项目（工作区）选择与切换（spec/settings.md 决策 2/3）。判据的三条硬要求：
+ * ① **只列目录**（选项目只要目录；列文件等于把整棵目录树白送出去）；
+ * ② **越界拒**（与文件面同一套 realpath 包含判定）；
+ * ③ **选中即登记 + 记住 + 当场生效**——不能只看返回值，要读回注册表/设置文件，
+ *    并用 `/files` 证明「底下真的跟着切了」。
+ *
+ * 隔离手法：把 `process.env.HOME` 指到临时目录 ⇒ 选择器根、注册表、设置文件全在临时目录里，
+ * 测试**不碰真 HOME**（同 `theme.test.ts` 的做法）。
+ */
+
+const dirs: string[] = []
+const savedHome = process.env.HOME
+afterEach(async () => {
+  process.env.HOME = savedHome
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+async function tempHome(): Promise<string> {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'daluo-project-')))
+  dirs.push(dir)
+  process.env.HOME = dir
+  return dir
+}
+
+interface Handle { base: string; cookie: string; close: () => Promise<void> }
+async function startServer(cwd: string, llmDelayMs = 0): Promise<Handle> {
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () => {
+    if (llmDelayMs > 0) await new Promise((r) => setTimeout(r, llmDelayMs))
+    return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as unknown as typeof fetch)
+  const server = createDaluoServer({ llm, cwd, guardian: false })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const auth = await fetch(`${base}/auth`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+  })
+  const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+  return { base, cookie, close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) } }
+}
+
+async function get(h: Handle, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${h.base}${path}`, { headers: { cookie: h.cookie } })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+async function switchTo(h: Handle, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${h.base}/workspace`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify({ path }),
+  })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+describe('项目选择与切换（spec/settings.md 决策 2/3）', () => {
+  it('★ 判据 1：`/workspace` 报当前项目；`/fs-dirs` **只列目录**（文件一律不出现）', async () => {
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    await mkdir(projectA)
+    await mkdir(join(home, 'proj-b'))
+    await writeFile(join(home, 'stray.txt'), 'x') // 文件不该出现在选择器里
+    const h = await startServer(projectA)
+    try {
+      const ws = await get(h, '/workspace')
+      expect(ws.status).toBe(200)
+      expect(ws.body.root).toBe(projectA)
+      expect(ws.body.name).toBe('proj-a')
+      expect(ws.body.roots).toEqual([home]) // 允许根缺省 = HOME
+      expect(ws.body.registered).toBe(false) // 还没登记过
+
+      const listing = await get(h, '/fs-dirs')
+      expect(listing.status).toBe(200)
+      expect(listing.body.path).toBe(home)
+      const dirs = listing.body.dirs as { name: string; path: string }[]
+      // 排序规则：普通目录按名字，**点目录排最后（但仍列出）**——`.config` 是服务自己建的，
+      // 正好当这条规则的活样本：它必须在，但不能挤在前面
+      expect(dirs.map((d) => d.name)).toEqual(['proj-a', 'proj-b', '.config'])
+      expect(dirs.map((d) => d.path)).toEqual([projectA, join(home, 'proj-b'), join(home, '.config')])
+      expect(JSON.stringify(listing.body)).not.toContain('stray.txt') // **只列目录**
+      expect(listing.body.parent, '本层就是根 ⇒ 没有上一层').toBeUndefined()
+      expect(listing.body.truncated).toBe(false)
+      // 进子目录：有上一层，且上一层是 HOME
+      const inside = await get(h, `/fs-dirs?path=${encodeURIComponent(projectA)}`)
+      expect(inside.body.parent).toBe(home)
+      expect(inside.body.dirs).toEqual([])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 判据 2：越界/不存在/非目录各有其码（与文件面同一套包含判定）', async () => {
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    await mkdir(projectA)
+    const outside = await realpath(tmpdir())
+    const h = await startServer(projectA)
+    try {
+      const cases: [string, number, string][] = [
+        [`/fs-dirs?path=${encodeURIComponent(outside)}`, 400, 'outside-workspace'],
+        [`/fs-dirs?path=${encodeURIComponent(join(home, '..', '..'))}`, 400, 'outside-workspace'],
+        [`/fs-dirs?path=${encodeURIComponent(join(home, 'nope'))}`, 404, 'not-found'],
+        [`/fs-dirs?path=relative/dir`, 400, 'bad-request'],
+      ]
+      for (const [path, status, code] of cases) {
+        const res = await get(h, path)
+        expect(res.status, path).toBe(status)
+        expect(res.body.code, path).toBe(code)
+      }
+      // 文件不是目录
+      await writeFile(join(home, 'a.txt'), 'x')
+      const notDir = await get(h, `/fs-dirs?path=${encodeURIComponent(join(home, 'a.txt'))}`)
+      expect(notDir.status).toBe(400)
+      expect(notDir.body.code).toBe('not-directory')
+      // 无 cookie
+      expect((await fetch(`${h.base}/workspace`)).status).toBe(401)
+      expect((await fetch(`${h.base}/fs-dirs`)).status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 判据 3：选中即**登记 + 记住 + 当场生效**（读回注册表与设置文件，并用 /files 证明底下真切了）', async () => {
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    const projectB = join(home, 'proj-b')
+    await mkdir(projectA)
+    await mkdir(projectB)
+    await mkdir(join(projectB, 'marker-in-b')) // 切换后 /files 应该列得到它
+    const h = await startServer(projectA)
+    try {
+      const res = await switchTo(h, projectB)
+      expect(res.status).toBe(200)
+      expect(res.body.root).toBe(projectB)
+      expect(res.body.name).toBe('proj-b')
+      expect(res.body.registered).toBe(true)
+
+      // ② 记住：设置文件里真有它
+      const settings = JSON.parse(await readFile(join(home, '.config', 'daluo', 'settings.json'), 'utf8')) as { values: Record<string, unknown> }
+      expect(settings.values['workspace.activeRoot']).toBe(projectB)
+      // ① 登记：注册表文件里有，且**用 fold 读得回来**（不只是「文件里有这串字符」）
+      const registryFile = join(home, '.config', 'daluo', 'workspaces.jsonl')
+      expect(await readFile(registryFile, 'utf8')).toContain(projectB)
+      const log = await WorkspaceLog.restore(registryFile)
+      expect(findWorkspaceByRoot(log.state, projectB)?.root).toBe(projectB)
+      expect(findWorkspaceByRoot(log.state, projectA), '没选过的项目不该被登记').toBeUndefined()
+
+      // ③ 当场生效：文件面按新根列
+      const files = await get(h, '/files')
+      expect((files.body.entries as { name: string }[]).map((e) => e.name)).toEqual(['marker-in-b'])
+      const ws = await get(h, '/workspace')
+      expect(ws.body.registered).toBe(true)
+      expect(ws.body.lastActive).toBe(projectB)
+
+      // 切回去：两个项目都在注册表里，活动根跟着变
+      expect((await switchTo(h, projectA)).status).toBe(200)
+      expect((await get(h, '/workspace')).body.root).toBe(projectA)
+      expect((await get(h, '/files')).body.entries).toEqual([])
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 4：越界路径被拒，且**注册表与设置都不变**（失败不许留半截状态）', async () => {
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    await mkdir(projectA)
+    const h = await startServer(projectA)
+    try {
+      const settingsFile = join(home, '.config', 'daluo', 'settings.json')
+      const registryFile = join(home, '.config', 'daluo', 'workspaces.jsonl')
+      const settingsBefore = await readFile(settingsFile, 'utf8').catch(() => '(不存在)')
+      const registryBefore = await readFile(registryFile, 'utf8').catch(() => '(不存在)')
+      for (const bad of [await realpath(tmpdir()), join(home, 'nope'), 'relative']) {
+        const res = await switchTo(h, bad)
+        expect(res.status, bad).toBeGreaterThanOrEqual(400)
+      }
+      expect(await readFile(settingsFile, 'utf8').catch(() => '(不存在)')).toBe(settingsBefore)
+      expect(await readFile(registryFile, 'utf8').catch(() => '(不存在)')).toBe(registryBefore)
+      expect((await get(h, '/workspace')).body.root).toBe(projectA) // 活动根没变
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 判据 6：切根会**作废并重建**工具装配——新项目的派生索引在新根下生成（旧根不被写）', async () => {
+    // 为什么需要这条：`/files` `/search` 的**目录**都来自活动根本身，走不到装配里，
+    // 所以「文件面跟着切了」并不证明装配被作废。装配里真正按根建过的是**会话检索索引**
+    // （`resolveSessionIndex(cwd)`）——它的库文件落在**各自工作区**的 `.daluo/index/`。
+    // 不作废装配的话，新项目的内容会被写进**旧项目**的索引库，而新根下那个库文件根本不会出现。
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    const projectB = join(home, 'proj-b')
+    await mkdir(projectA)
+    await mkdir(projectB)
+    const h = await startServer(projectA)
+    try {
+      // A 里跑一轮并检索一次：A 的索引库该出现（装配按 A 建）
+      await fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: 'A 项目的标记词甲。', logFile: 'sa.jsonl' }),
+      })
+      await get(h, `/search?q=${encodeURIComponent('标记词甲')}`)
+      expect(existsSync(join(projectA, '.daluo', 'index', 'session.sqlite')), 'A 的索引库该存在').toBe(true)
+
+      // 切到 B 再跑一轮并检索：B 的索引库必须出现
+      expect((await switchTo(h, projectB)).status).toBe(200)
+      await fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: 'B 项目的标记词乙。', logFile: 'sb.jsonl' }),
+      })
+      const found = await get(h, `/search?q=${encodeURIComponent('标记词乙')}`)
+      expect((found.body.hits as unknown[]).length, '新项目里搜得到').toBeGreaterThan(0)
+      expect(existsSync(join(projectB, '.daluo', 'index', 'session.sqlite')), 'B 的索引库该出现（装配按新根重建）').toBe(true)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 5：有会话在跑时切项目 → **409 明拒**（不把它正在用的资源拆一半）', async () => {
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    const projectB = join(home, 'proj-b')
+    await mkdir(projectA)
+    await mkdir(projectB)
+    const h = await startServer(projectA, 700) // LLM 慢一点，好在中途发切换请求
+    try {
+      const chat = fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: '慢一点', logFile: 'sbusy.jsonl' }),
+      })
+      await new Promise((r) => setTimeout(r, 150)) // 让通道建起来
+      const busy = await switchTo(h, projectB)
+      expect(busy.status).toBe(409)
+      expect(busy.body.code).toBe('busy')
+      expect((await get(h, '/workspace')).body.root, '被拒就不该切').toBe(projectA)
+      await chat // 让那轮跑完，别留悬挂请求
+      // 跑完之后可以切（拒绝是「等它结束」，不是「永远不许」）
+      expect((await switchTo(h, projectB)).status).toBe(200)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+})
+
+describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => {
+  it('★ 判据 7：页面真接 `/fs-dirs` 与 `POST /workspace`，切完整页重载（而不是只改个显示）', async () => {
+    const home = await tempHome()
+    const projectA = join(home, 'proj-a')
+    await mkdir(projectA)
+    const h = await startServer(projectA)
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 头部项目名是**可点**的（按钮语义 + 弹层挂载点），不是死的 chip
+      expect(html).toContain('<button class="chip" id="ws"')
+      expect(html).toContain('aria-haspopup="dialog"')
+      expect(html).toContain('id="picker"')
+      expect(html).toContain('id="picker-choose"')
+      expect(html).toContain('id="picker-list"')
+      // 真接线：浏览走 /fs-dirs，切换走 POST /workspace
+      expect(js).toContain("fetch('/fs-dirs'")
+      expect(js).toContain("fetch('/workspace'")
+      expect(js).toContain('function loadPicker')
+      expect(js).toContain('function choosePicker')
+      // 切完**整页重载**——「界面说切了、底下没切」是最难查的一类问题，从设计上避免
+      expect(js).toContain('location.reload()')
+      expect(js).toContain('function loadWorkspace')
+      // 错误按服务端 code 显示（切不动时要说清是越界还是忙）
+      expect(js).toContain("res.j.code")
+      expect(() => new Function(js)).not.toThrow()
+    } finally {
+      await h.close()
+    }
+  })
+})

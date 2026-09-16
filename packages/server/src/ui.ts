@@ -18,7 +18,20 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 .btn:hover{background:var(--soft)}
 .btn[disabled]{opacity:.45;cursor:default}
 .spacer{flex:1}
-.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace;color:var(--muted)}
+button.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace;color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
+/* 项目选择器（spec/settings.md 决策 4）：模态 + 一层目录列表。选完 reload——最省状态、
+   最不容易出现「界面说切了、底下没切」。 */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.32);display:flex;align-items:center;justify-content:center;z-index:20}
+.modal .box{width:32rem;max-width:92vw;max-height:76vh;display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
+.modal .phead{border-bottom:1px solid var(--line);font-weight:600}
+.modal .pfoot{border-top:1px solid var(--line)}
+.modal .ppath{font:11px ui-monospace,monospace;color:var(--muted);padding:.3rem .6rem;word-break:break-all;border-bottom:1px solid var(--line)}
+.modal .plist{flex:1;overflow:auto;padding:.3rem}
+.modal .prow{display:block;width:100%;text-align:left;border:0;background:none;padding:.3rem .5rem;border-radius:6px;cursor:pointer;font:12px ui-monospace,monospace;color:var(--fg)}
+.modal .prow:hover{background:var(--soft)}
+.modal .prow.up{color:var(--accent)}
 .traj{font:12px/1.7 ui-monospace,monospace}
 .traj-turn{margin:.7rem 0 .2rem;font-weight:600}
 .traj-step{margin:.2rem 0 .2rem .9rem;color:var(--muted)}
@@ -138,7 +151,7 @@ body{background:var(--bg,#fff)}
 </style></head>
 <body>
 <header>
-  <b>daluo</b><span class="chip" id="ws" title="${escapeHtml(cwd)}">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
+  <b>daluo</b><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><span class="meta" id="title"></span>
   <span class="spacer"></span>
   <button class="btn" id="theme" title="跟随系统 / 亮 / 暗">主题：系统</button>
   <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel">文件</button>
@@ -163,6 +176,14 @@ body{background:var(--bg,#fff)}
     <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
   </aside>
 </main>
+<div class="modal" id="picker" hidden role="dialog" aria-label="选择项目目录">
+  <div class="box">
+    <div class="phead"><span>选择项目目录</span><span class="spacer"></span><button class="btn" id="picker-close" title="关闭">×</button></div>
+    <div class="ppath" id="picker-path"></div>
+    <div class="plist" id="picker-list"></div>
+    <div class="pfoot"><span class="fnote" id="picker-note"></span><span class="spacer"></span><button class="btn" id="picker-choose">选中此目录</button></div>
+  </div>
+</div>
 <style id="user-theme">${escapeHtml(themeCss)}</style>
 <script src="/ui.js"></script>
 </body></html>`
@@ -740,6 +761,85 @@ export const UI_JS = `(function () {
       .catch(function (err) { note('请求失败：' + err) })
       .then(function () { sending = false; syncSend(); loadSessions() })
   }
+
+  /**
+   * 项目（工作区）选择器（spec/settings.md 决策 4）：头部项目名可点 → 浏览一层目录 → 选中即登记 + 记住 + 当场切换。
+   * 三处呈现纪律：①**只列目录**（服务端也只回目录）；②切完整页 reload——最省状态，
+   * 也就最不容易出现「界面说切了、底下没切」；③错误按服务端 code 显示，不猜措辞。
+   */
+  var pickerPath = ''
+
+  function closePicker() { $('picker').hidden = true }
+
+  function renderPicker(j) {
+    pickerPath = j.path
+    $('picker-path').textContent = j.path
+    var list = $('picker-list')
+    list.textContent = ''
+    if (j.parent) {
+      var up = el('button', 'prow up', '↑ 上一层')
+      up.onclick = function () { loadPicker(j.parent) }
+      list.appendChild(up)
+    }
+    ;(j.dirs || []).forEach(function (d) {
+      var row = el('button', 'prow', d.name + '/')
+      row.onclick = function () { loadPicker(d.path) }
+      list.appendChild(row)
+    })
+    if (!j.dirs || j.dirs.length === 0) list.appendChild(el('div', 'fnote', '（这里没有子目录）'))
+    if (j.truncated === true) list.appendChild(el('div', 'fnote', '（目录太多，只显示了一部分）'))
+    $('picker-note').textContent = ''
+  }
+
+  function loadPicker(path) {
+    $('picker-note').textContent = '读取中…'
+    fetch('/fs-dirs' + (path ? '?path=' + encodeURIComponent(path) : '')).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      if (res.status !== 200) {
+        $('picker-note').textContent = '读不到：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）'
+        return
+      }
+      renderPicker(res.j)
+    }).catch(function (e) { $('picker-note').textContent = '读不到：' + e })
+  }
+
+  function choosePicker() {
+    if (pickerPath === '') return
+    $('picker-note').textContent = '切换中…'
+    fetch('/workspace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: pickerPath }) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) {
+          $('picker-note').textContent = '切不了：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）'
+          return
+        }
+        location.reload() // 换项目 = 换整个工作区：所有列表、文件树、检索面都跟着变
+      })
+      .catch(function (e) { $('picker-note').textContent = '切不了：' + e })
+  }
+
+  /** 头部项目名：显示**项目名**（tooltip 给全路径——列表筛选还要用 title 里的路径）。 */
+  function loadWorkspace() {
+    return fetch('/workspace').then(function (r) { return r.json() }).then(function (j) {
+      var chip = $('ws')
+      chip.title = j.root
+      chip.textContent = j.name + ' ▾'
+      chip.setAttribute('data-registered', j.registered ? '1' : '0')
+      $('picker').setAttribute('data-last-active', j.lastActive || '')
+    }).catch(function () { /* 取不到就保持启动时的显示 */ })
+  }
+
+  $('ws').onclick = function () {
+    var last = $('picker').getAttribute('data-last-active')
+    $('picker').hidden = false
+    loadPicker(last !== '' && last !== $('ws').title ? last : $('ws').title)
+  }
+  $('picker-close').onclick = closePicker
+  $('picker-choose').onclick = choosePicker
+  $('picker').onclick = function (e) { if (e.target === $('picker')) closePicker() }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
+  loadWorkspace()
 
   function syncSend() { $('send').disabled = sending || $('prompt').value.trim() === '' }
   var sending = false
