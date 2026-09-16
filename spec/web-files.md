@@ -67,6 +67,21 @@ reads as the whole page*）：
 `400 bad-request | outside-workspace | not-regular-file | not-directory`、`404 not-found`、
 `413 too-large`、`415 not-text`；无 cookie 仍是 `401`（沿用既有信任围栏）。响应 `{ error, code, path }`。
 
+### 决策 5：呈现侧——右侧文件面板**逐层懒展开**，错误与截断都**如实说**
+
+- **逐层懒展开**：点目录才请求它一层（`/files?path=…`），不预取整棵树——工作区可以有 `node_modules`。
+- **目录在前只是呈现排序**：API 保证的是**稳定的名字序**，`dirs first` 是调用方的事（上游也是这么划的：
+  *Presentation order is the caller's choice*）。判据里钉住了这个分工（API 侧断言的是纯名字序）。
+- **错误显示服务端给的 `code`**：UI 不猜措辞——否则「太大（413）」和「不是文本（415）」会显示成同一句话。
+  活体验收就用真二进制文件（`.DS_Store`）验过：显示 `…（not-text）`。
+- **截断与「还有更多」都要说出来**：目录 `truncated` → 「条目已截断：服务端只回了前 N 个」；
+  文本 `eof === false` → 「已到第 N 行，还有更多」+「载入更多行」按钮；`eof === true` → 「（文件末尾）」。
+- **不预建任何东西**（空壳红线的同一条）：打开面板只是列目录，不创建、不缓存到磁盘；面板开合偏好存
+  `localStorage`（与主题同理，写进用户配置是同一笔后续）。
+
+**如实记的缺口**：`truncated` 这条**只有判据覆盖、没有活体样例**——本工作区没有超过 2000 条的目录
+（pnpm 布局把真树放在别处），我不会为了凑一个截图往仓库里塞两千个文件。
+
 ## Testing Decisions
 
 1. **正路**：根目录列表含已知文件与子目录、`truncated:false`；读一个已知文件头 N 行，`text`/`lines`/`eof` 正确。
