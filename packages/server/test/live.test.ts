@@ -57,13 +57,20 @@ async function readFrames(res: Response, until: (all: string) => boolean, timeou
   const decoder = new TextDecoder()
   let all = ''
   const deadline = Date.now() + timeoutMs
+  // **pending 必须跨轮复用**：`Promise.race` 的超时只意味着「这一轮不再等」，**不等于这次读作废**——
+  // 让它悬空的话，读一旦完成数据就已经从流里取走、却被那个被丢弃的 promise 带走（静默丢帧）。
+  // 实战（2026-09-16）：满负载跑全量时这条判据约 50% 缺帧；服务端探针证明**每一帧都 enqueue 了**
+  // （两个订阅者各收全 4 帧），丢的正是这里。
+  let pending: Promise<Awaited<ReturnType<typeof reader.read>>> | null = null
   while (Date.now() < deadline) {
+    pending ??= reader.read()
     const timedOut = Symbol('t')
-    const next = await Promise.race([reader.read(), new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 200))])
+    const next = await Promise.race([pending, new Promise<typeof timedOut>((r) => setTimeout(() => r(timedOut), 200))])
     if (next === timedOut) {
       if (until(all)) break
       continue
     }
+    pending = null
     if (next.done === true) break
     if (next.value !== undefined) all += decoder.decode(next.value, { stream: true })
     if (until(all)) break
