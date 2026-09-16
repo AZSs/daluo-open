@@ -39,6 +39,14 @@ export interface AskChannel {
 export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {}): AskChannel {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS
   const waiters = new Map<string, (decision: AskDecision) => void>()
+  /**
+   * 已应答的 id → 决定。**为什么需要它**：`request()` 的顺序是
+   * `await log.append(ask/requested)` → 注册等待者，两步之间有一个窗口——
+   * 应答若落在这个窗口里（`settle` 已经把 `ask/answered` 写进日志、却没有等待者可唤醒），
+   * 等待者注册后就会一直等到超时，于是**日志说「用户批准了」、运行却按拒绝走**。
+   * 记下来，`request()` 注册等待者前先查一次即可（查完删掉，不留增长）。
+   */
+  const settled = new Map<string, AskDecision>()
 
   const base = (): { sessionId: string; seq: number; ts: string } => ({
     sessionId: requireSessionId(log, 'askChannel'),
@@ -48,13 +56,21 @@ export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {
 
   /** 落一条应答（真相）+ 唤醒等待者（若有）。**未知/已应答的 id 直接抛**——防同一条决定被重复沿用。 */
   async function settle(id: string, decision: AskDecision, reason: 'user' | 'timeout'): Promise<void> {
-    if (!log.state.asks.pending.some((ask) => ask.id === id)) {
-      throw new LifecycleUserError(`askChannel.answer: 待应答项 ${id} 不在队列里（未知 / 已应答）`)
+    // **已知窗口（2026-09-15 定位）**：`EventLog.append` 是**先落盘、后折叠**，而 `/events`（以及任何
+    // 读磁盘的观察者）在落盘那一刻就能看到 `ask/requested` ⇒ **比内存 fold 见到它更早**。
+    // UI 看到帧后「立刻」应答就会落进这个窗口。这里的**有界重试**让折叠跑完；
+    // 超出窗口仍不在 pending ⇒ 照旧按未知/已应答拒（**不把错 id 变成接受**）。
+    for (let i = 0; i < 20; i += 1) {
+      if (log.state.asks.pending.some((ask) => ask.id === id)) break
+      if (settled.has(id)) throw new LifecycleUserError(`askChannel.answer: 待应答项 ${id} 已应答过（一条决定只用一次）`)
+      if (i === 19) throw new LifecycleUserError(`askChannel.answer: 待应答项 ${id} 不在队列里（未知 / 已应答）`)
+      await new Promise((resolve) => setTimeout(resolve, 10))
     }
     await log.append({ ...base(), type: 'ask/answered', id, reason, ...decision })
     const wake = waiters.get(id)
     waiters.delete(id)
-    wake?.(decision)
+    if (wake === undefined) settled.set(id, decision) // 等待者还没注册：留给 request() 取
+    else wake(decision)
   }
 
   async function request(
@@ -73,13 +89,19 @@ export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {
       ...(question.multiSelect !== undefined ? { multiSelect: question.multiSelect } : {}),
       expiresAt,
     })
+    // 应答可能已在本函数 append 之后、注册等待者之前到达（见 settled 的注释）——先查一次
+    const early = settled.get(id)
+    if (early !== undefined) {
+      settled.delete(id)
+      return early
+    }
     return await new Promise<AskDecision>((resolve) => {
       const timer = setTimeout(() => {
         // 超时即按拒绝收尾（fail-safe）：**留下记录**，别让「没人答」变成无声的挂起
         waiters.delete(id)
         void settle(id, { allow: false, answer: '' }, 'timeout').then(
-          () => resolve({ allow: false, answer: '' }),
-          () => resolve({ allow: false, answer: '' }),
+          () => { settled.delete(id); resolve({ allow: false, answer: '' }) },
+          () => { settled.delete(id); resolve({ allow: false, answer: '' }) },
         )
       }, timeoutMs)
       waiters.set(id, (decision) => {
