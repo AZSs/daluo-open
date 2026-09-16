@@ -269,6 +269,27 @@
     证据优先于猜。**下一步该用真跑定位**（复现协议：全量跑 3 次 + 失败时 dump 该会话文件的 `ask/*` 事件序列）。
   - **为什么不当小事**：本仓自己的话——「闸因负载变红会逼人 `--no-verify`——比没有闸更糟」。
 
+- [ ] **轨迹（trajectory）接入** —— 用户 2026-09-16 提出「看是否可以用插件、与 dsh 方式一致」
+  - **dsh 的真实机制（逐条读源得来，不是印象）**：`packages/client/ui-trajectory` 自述
+    *Browser trajectory plugin contributing one entry to the conversation view*；挂载方式是
+    `ctx.slots.inject('conversation.view', { id: 'trajectory', order: 10, … })` +
+    `ctx.uiSession.provide({ hooks: ['trajectory'] })` + locale 注册；
+    **派生发生在客户端**（`trajectory-snapshot-builder.ts` 的入参全是 `dsh-client-ui-conversation/client`
+    的 `ConversationViewBuilder`/`RequestView`/`ToolCallBlock`）；`loadOlder()` 做分页。
+  - **结论 1：不能照它的插件机制接**。那套（客户端插件 + Slot 组合 + `dsh.client` 声明）正是
+    `spec/web-desktop.md` 的「**明确不做**」第 1 条，理由已在 spec 里写明：dsh 侧有 **67** 个包声明
+    `dsh.client`，而 daluo 的扩展模型是**宿主侧技能+工具**——硬对齐等于把 dsh 当基座（`CLAUDE.md:3` 禁止）。
+  - **结论 2：能力本身该接，且落点更好**。轨迹在 dsh 也只是**旁路派生投影（非第二真相）**——
+    这正是 daluo 的强项：真相是事件日志，派生物可丢弃可重算。所以 daluo 的形态是
+    **宿主侧派生投影**（可测、UI/CLI/MCP 共用），不是浏览器里的 builder。
+  - **已有 vs 缺**：分页面 `GET /page`（M1-4）✓、流式 `/events`（M1-1b）✓、事件日志=真相 ✓；
+    **缺的是「轨迹格」**：把事件按**轮次/步骤**分组（user → assistant 文本/工具调用/结果 → 压缩/审批/反馈/入队/子代理），
+    并给出每格的定位（seq/时间/用量）——即 dsh builder 的宿主侧等价物。
+  - **明确不接**：模型可读的 `session_trace`/`session_event_trace`（dsh 自己也**默认不发**）——
+    它要另做决定（影响模型可见面与 token 预算），不该顺手接。
+  - **下一步**：① `spec/trajectory.md`（派生投影的契约与判据：重算等价、可丢弃、不新增真相）；
+    ② 宿主侧投影实现 + 判据；③ 视图归 M3。**本条目只记结论与落点，尚未实现。**
+
 - [ ] **M2-10 消息反馈事件 + goal 分操作 API 面** —— 反馈：本文件「结构化人工反馈事件」已有条目；goal：现为**单工具 operation**（`get/create/update`，`tools/goal.ts:24`），dsh 侧是 6 个 `@Remote`（get/edit/pause/resume/complete/clear，`packages/goal/goal/src/index.ts:276,328,351,363,390,432`）
 - [x] **M2-11 输入队列与 mid-turn steer** — `42283ff`（契约+fold+core 助手）+ `bb88778`（主链接线）+ `aeb584b`（CLI）：
       `spec/input-queue.md` 先行（决策 1–3 + 判据 + Out of Scope）
@@ -650,7 +671,11 @@
   - **一次操作失误（记档）**：`git add -A` 曾把三次探针的**源快照**（12,299 文件 / 2.4M 行）吞进 commit——未推送时发现，已 `reset` 重做；并补 `.gitignore` 规则 `.scratch/**/src/` 防复发。三次 trace 单独入库（`.scratch/plan-probe-traces/`，已核验不含凭证值：`.env` 里的值 0 命中）
   - **残留（诚实记档）**：两次提醒模型都**没采纳**（仍不收敛）——guard 能把「无边界探索」变有界，但「何时该出计划」的引导不足，属提示词层（见待办）；class 信号仍比 Tianshu 弱一档（缺**错误类**维度——我们观测在执行前拿不到），若再出现第三次误报，正确处置是**把 class 降为只提醒**，而非继续加提取规则
 - [x] **dsh「轨迹」对照 + 是否上 Langfuse 的判断** — commit `a343efc`；`spec/compat-guards.md` §5（2 个只读子代理分查数据面/消费面）
-  - **dsh 有什么**：会话事件 50+ 类（含 `turn/start|end`、`step/start|end`、`assistant/attempt`、`request/header`、`llm/retry*`）；**usage 持久化在事件负载**（`TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`）；轨迹 UI 是**旁路派生投影**（turn→group→cell + 虚拟滚动），非第二真相；模型可读的 `session_trace`/`session_event_trace` 工具；**人工反馈**（👍/👎 + 分类 + 备注，log-only 不进模型历史）；SQLite 只读派生索引自述 *disposable*（与 daluo `spec/derived-index.md` **同构**）
+  - **dsh 有什么**：会话事件 50+ 类（含 `turn/start|end`、`step/start|end`、`assistant/attempt`、`request/header`、`llm/retry*`）；**usage 持久化在事件负载**（`TokenUsage{inputTokens,outputTokens,totalTokens?,cacheReadTokens?,cacheWriteTokens?}`）；轨迹 UI 是**旁路派生投影**（turn→group→cell + 虚拟滚动），非第二真相；模型可读的 `session_trace`/`session_event_trace` 工具；**人工反馈**（👍/👎 + 分类 + 备注，log-only 不进模型历史）；另有模型可读的会话查询工具
+（`session_trace`/`session_event_trace`）——**更正记法（2026-09-15 复核）**：这两个名字只出现在 dsh 的
+**快照与归档特性笔记**里（`.agents/notes/archived/feature/2026-07-24-model-facing-session-query-tools.zh.md`、
+`snapshots/session/session-query-spill/*`），隔壁那条笔记名就叫 **`session-search-not-shipped-default`**
+⇒ **默认不发**。原文此前写作「dsh 有该工具」缺了这个限定词。；SQLite 只读派生索引自述 *disposable*（与 daluo `spec/derived-index.md` **同构**）
   - **dsh 没有**：跨 run 聚合/看板/analytics、成本记账、回放、LLM 评测打分器；上报默认关但**该包内无脱敏**（反面教材）
   - **结论**：①**该抄 usage 持久化**（批阅/成本/跨 run 分析的共同前置，且**与接不接平台无关**——daluo 现在只在进程内用，`request-step.ts:222`）②该抄**结构化人工反馈事件**（让批阅结论落进会话真相）③**不必上 Langfuse**：逐 run 批阅用现有 JSONL 就够（本轮三次探针的批阅全是脚本读日志做的）；跨 run 聚合连 dsh 都没做，属「有真实诉求再说」，现在加是空壳 ④顺带取得一条对齐证据：SQLite「禁当真相、允许只读派生」的划线与业界一致
 
