@@ -14,6 +14,17 @@ export interface FoldedUserMessage {
   inboxId?: string
 }
 
+/** 待应答的审批/提问（spec/ask-channel.md）。 */
+export interface AskRequest {
+  id: string
+  kind: 'permission' | 'question'
+  question: string
+  options?: { label: string; description?: string }[]
+  multiSelect?: boolean
+  toolName?: string
+  expiresAt?: string
+}
+
 /** 输入队列项（spec/input-queue.md）：待发的一条用户输入。 */
 export interface InboxItem {
   id: string
@@ -107,6 +118,11 @@ export interface FoldedSession {
    * 投递回执就是那条带 `inboxId` 的 `message/user`。compaction 不触碰（它折叠的是消息窗口）。
    */
   inbox: { pending: InboxItem[]; failures: string[] }
+  /**
+   * 审批 / 提问（spec/ask-channel.md）：`pending = requested − answered`。
+   * 元数据（不进 messages）——「LLM 看不到提问过程」照旧（c1 决策 5）。
+   */
+  asks: { pending: AskRequest[]; failures: string[] }
   /** 团队协作态（team/* 重放；compaction 不触碰）。 */
   team: FoldedTeam
 }
@@ -119,6 +135,7 @@ export function emptySession(): FoldedSession {
     planMode: false,
     archived: false,
     inbox: { pending: [], failures: [] },
+    asks: { pending: [], failures: [] },
     team: { members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] },
   }
 }
@@ -126,6 +143,12 @@ export function emptySession(): FoldedSession {
 /** 拒绝应用一条 team 事件并记录违规（state 保持「最后一个合法状态」）。 */
 function rejectTeam(state: FoldedSession, reason: string): FoldedSession {
   state.team = { ...state.team, failures: [...state.team.failures, reason] }
+  return state
+}
+
+/** 拒绝应用一条 ask 事件并记录违规（同 rejectTeam 的语义与理由）。 */
+function rejectAsk(state: FoldedSession, reason: string): FoldedSession {
+  state.asks = { ...state.asks, failures: [...state.asks.failures, reason] }
   return state
 }
 
@@ -212,6 +235,33 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 复制中途失败的日志也仍说得出自己是 fork（旧设计把出生记录放末尾，中断后来源静默消失）。
       if (event.forkedFrom !== undefined) state.forkedFrom = event.forkedFrom
       return state
+    case 'ask/requested': {
+      if (event.id.trim() === '') return rejectAsk(state, 'ask/requested 的 id 为空')
+      if (event.question.trim() === '') return rejectAsk(state, `ask/requested 的问题为空：${event.id}`)
+      if (state.asks.pending.some((ask) => ask.id === event.id)) {
+        return rejectAsk(state, `ask/requested 重复 id：${event.id}`)
+      }
+      state.asks = {
+        ...state.asks,
+        pending: [...state.asks.pending, {
+          id: event.id,
+          kind: event.kind,
+          question: event.question,
+          ...(event.options !== undefined ? { options: event.options } : {}),
+          ...(event.multiSelect !== undefined ? { multiSelect: event.multiSelect } : {}),
+          ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+          ...(event.expiresAt !== undefined ? { expiresAt: event.expiresAt } : {}),
+        }],
+      }
+      return state
+    }
+    case 'ask/answered': {
+      // 应答只对**待应答**的项有效：未知/已应答的 id → 拒应用（防重复沿用同一条决定）
+      const idx = state.asks.pending.findIndex((ask) => ask.id === event.id)
+      if (idx === -1) return rejectAsk(state, `ask/answered 指向不在待应答里的 id：${event.id}`)
+      state.asks = { ...state.asks, pending: state.asks.pending.filter((_, i) => i !== idx) }
+      return state
+    }
     case 'inbox/queued': {
       if (event.id.trim() === '') return rejectInbox(state, 'inbox/queued 的 id 为空')
       if (event.content.trim() === '') return rejectInbox(state, `inbox/queued 内容为空：${event.id}`)
