@@ -137,15 +137,18 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .md .code-lang{font:11px ui-monospace,monospace;color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
 .md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 ui-monospace,monospace;white-space:pre}
-.tool{margin:.35rem 0;border:1px solid var(--line);border-left:3px solid var(--line);border-radius:6px;background:var(--bg,#fff);overflow:hidden}
-.tool-head{display:flex;gap:.45rem;align-items:baseline;padding:.25rem .55rem;cursor:pointer;font:12px ui-monospace,monospace;color:var(--muted)}
+/* 工具调用**只占一行**（对齐 dsh）：过程不该淹没答复——旧版每次都套一张带边框的卡 + 「参数」「结果」两个 pre，
+   一条长会话里答复被顶得看不见。现在：一行（caret + 工具名 + 人话标题 + 状态），点开才出参数与结果。
+   **没有框**是刻意的：有框的东西留给"这是内容"（代码块、审批条），过程用缩进与底线表示从属关系。 */
+.tool{margin:.1rem 0}
+.tool-head{display:flex;gap:.4rem;align-items:baseline;padding:.12rem .35rem;cursor:pointer;font:12px ui-monospace,monospace;color:var(--muted);border-radius:4px}
 .tool-head:hover{background:var(--soft)}
+.tool-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .tool-head .caret{color:var(--muted)}
 .tool-head .tname{color:var(--fg);font-weight:600}
 .tool-head .tsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
-.tool[data-state="err"]{border-left-color:var(--danger)}
-.tool[data-state="err"] .tstat{color:var(--danger)}
-.tool-body{border-top:1px solid var(--line);padding:.35rem .55rem}
+.tool[data-state="err"] .tname,.tool[data-state="err"] .tstat{color:var(--danger)}
+.tool-body{margin:.1rem 0 .45rem 1rem;border-left:2px solid var(--line);padding:.2rem 0 .2rem .6rem}
 .tool-body .lbl{font:11px ui-monospace,monospace;color:var(--muted);margin:.3rem 0 .1rem}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px ui-monospace,monospace;max-height:14rem;white-space:pre-wrap}
 .usage,.meta,.note{font-size:12px;color:var(--muted)}
