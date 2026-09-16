@@ -23,6 +23,8 @@ import {
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
+import { createAskChannel, type AskChannel } from '@daluo/core/internal'
+import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 
@@ -49,6 +51,19 @@ export interface ChatRequest {
   logFile?: string
 }
 
+/** `/answer` 的请求体（spec/ask-channel.md 决策 3）：对一条 `ask/requested` 作答。 */
+export interface AnswerRequest {
+  /** 会话文件名（与 `/events` 的 `session` 同一条路径门）。 */
+  session: string
+  /** 待应答项 id（从 `/events` 的 `ask/requested` 里取）。 */
+  id: string
+  /** kind=permission：是否放行。 */
+  allow?: boolean
+  /** kind=question：自由文本答案与选中的 label。 */
+  answer?: string
+  selected?: string[]
+}
+
 export interface DaluoServerOptions {
   llm: LlmClient
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
@@ -62,11 +77,21 @@ export interface DaluoServerOptions {
   afterEditDiag?: (path: string) => Promise<string>
   /**
    * 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny。
-   * 缺省不传 = fail-safe deny（HTTP 场景无交互通道，拒绝优于静默放行）。
+   * **缺省接管**（spec/ask-channel.md 决策 3）：内建通道把问题落成 `ask/requested` 事件
+   * （UI 经 `/events` 即可见）并等 `/answer`；显式传入则覆盖。
+   * **fail-safe 不破**：没有应答就是超时 → 按拒绝收尾（`reason:'timeout'`），绝不静默放行。
    */
   askUser?: (question: string) => Promise<boolean>
+  /**
+   * 结构化提问通道（`ask_user_question` 工具；spec/ask-user-question.md）。
+   * **本里程碑补上**——此前服务端完全不接它 ⇒ 模型在 HTTP 会话里问不了问题（工具不注册）。
+   * 缺省同 askUser（走内建通道）；显式传入覆盖。
+   */
+  askQuestion?: AskQuestion
   /** ask 规则（spec/c1-permission-ask.md）：命中 → 走 askUser 确认。 */
   policyAsk?: { paths?: string[]; commands?: string[] }
+  /** 等应答的上限（spec/ask-channel.md 决策 2；缺省 5 分钟）。到点即按拒绝收尾——测试用它收紧。 */
+  askTimeoutMs?: number
   /** Guardian LLM 审查：缺省**开启**（对齐 CLI）；传 false 关闭；也可传自定义审查 llm。 */
   guardian?: boolean | LlmClient
   /** 记忆存储根（缺省 cwd/.daluo；与 CLI 同约定，故 HTTP 与 CLI 共享同一份项目记忆）。 */
@@ -190,6 +215,13 @@ function sameToken(a: string, b: string): boolean {
 }
 
 export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
+  /**
+   * 每会话的运行中通道（spec/ask-channel.md 决策 3）：`/answer` 必须拿到**跑那个会话的通道**——
+   * 应答要写进同一个 `EventLog` 实例（单写者），而实例是 run 内部建的，故按 logFile 索引。
+   */
+  const channels = new Map<string, AskChannel>()
+  /** 当前这次 run 的通道（每次 /chat 一个；由 onSessionLog 在日志就绪时赋值）。 */
+  let runningChannel: AskChannel | undefined
   const cwd = opts.cwd ?? process.cwd()
   const runner = new AgentRunner()
   const enableMemory = opts.enableMemory ?? true
@@ -287,6 +319,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }))
         if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
         if (guardianLlm) decision.on('tools/execute', createGuardianListener(guardianLlm))
+        let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
         try {
           const raw = await request.text()
           // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
@@ -322,7 +355,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const result = await runner.run({
             prompt: chat.prompt,
             sessionId,
-            logFile,
+            logFile: (chatLogFile = logFile),
             llm: opts.llm,
             decision,
             tools,
@@ -333,7 +366,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             enableTeam: true,
             toolResultsDir: toolResultsDirOf(cwd),
             compact,
-            ...(opts.askUser ? { askUser: opts.askUser } : {}),
+            // 审批/提问通道（spec/ask-channel.md 决策 3）：**缺省接管**——问题落成事件（UI 经 /events 可见）
+            // + 进程内等待者，`/answer` 应答即放行。`opts.askUser/askQuestion` 显式传入则覆盖（显式优先）。
+            // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
+            askUser: opts.askUser ?? ((question: string) => runningChannel?.askUser(question) ?? Promise.resolve(false)),
+            askQuestion: opts.askQuestion ?? ((question) => runningChannel?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
+            onSessionLog: (sessionLog) => {
+              runningChannel = createAskChannel(sessionLog, opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {})
+              channels.set(chatLogFile!, runningChannel)
+            },
             ...(memory
               ? { autoRecall: { store: memory.projects, limit: 5 }, autoExtract: { store: memory.projects } }
               : {}),
@@ -342,6 +383,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
           return json(200, { reply: result.reply, logFile: basename(result.logFile) })
         } finally {
+          if (chatLogFile !== undefined) channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
+          runningChannel = undefined
           await decision.fiber.dispose()
         }
       }
@@ -357,6 +400,43 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
 
       // SSE 事件流（spec/web-transport.md §5）：先按 since 重放，再跟随追加。
       // session 与 /chat 的 logFile 是仅有的两个由**用户输入决定文件路径**的参数 ⇒ 都走 resolveSessionFile（越界 → 400）。
+      // 应答审批/提问（spec/ask-channel.md 决策 3）：UI 看到 `ask/requested` 后经它放行/作答。
+      if (method === 'POST' && url.pathname === '/answer') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as Partial<AnswerRequest>
+        if (typeof req.session !== 'string' || typeof req.id !== 'string') {
+          return json(400, { error: '缺 session / id' })
+        }
+        // 与 /events 的 `session`、/chat 的 `logFile` **同一条路径门**（用户可控文件名只有这三处）
+        let sessionFile: string
+        try {
+          sessionFile = resolveSessionFile(sessionsDirOf(cwd), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        const channel = channels.get(sessionFile)
+        if (channel === undefined) {
+          // 该会话没有在跑的通道（没跑 / 已结束 / 应答来晚了）——**不静默成功**
+          return json(409, { error: '该会话当前没有等待应答的通道（没在跑，或已结束）' })
+        }
+        try {
+          await channel.answer(req.id, {
+            ...(typeof req.allow === 'boolean' ? { allow: req.allow } : {}),
+            ...(typeof req.answer === 'string' ? { answer: req.answer } : {}),
+            ...(Array.isArray(req.selected) ? { selected: req.selected } : {}),
+          })
+        } catch (error) {
+          // 未知/已应答的 id：409（一条决定只用一次——重复沿用必须看得见地失败）
+          return json(409, { error: error instanceof Error ? error.message : String(error) })
+        }
+        return json(200, { ok: true })
+      }
       if (method === 'GET' && url.pathname === '/events') {
         const name = url.searchParams.get('session') ?? ''
         let file: string

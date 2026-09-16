@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { LlmClient } from '@daluo/core'
+import { EventLog, LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -263,7 +263,11 @@ describe('G8 装配补齐（不再降级）', () => {
     )
   })
 
-  it('无 askUser 通道 + 命中 ask 规则 → fail-safe deny（不放行）', async () => {
+  // 2026-09-15（M2-12）：服务端**缺省装内建审批通道**（spec/ask-channel.md 决策 3），
+  // 于是「无通道 → 立刻拒」变成「**没人答 → 超时按拒绝**」——**fail-safe 的结果不变（不放行）**，
+  // 变的是延迟（从瞬时变成有界等待）。本用例随之改成断言新语义：超时收紧到 300ms，
+  // 断言①文件没写 ②日志里留下 `reason:'timeout'` 的痕迹（可审计，而不是无声拒绝）。
+  it('命中 ask 规则 + 没人应答 → 超时按拒绝（fail-safe 不放行；延迟由 askTimeoutMs 界定）', async () => {
     const cwd = await tempDir()
     const envPath = join(cwd, '.env')
     const llm = mockLlm([
@@ -276,9 +280,13 @@ describe('G8 装配补齐（不再降级）', () => {
       async (base, af) => {
         await postChat(af, { prompt: '写 .env' })
         const written = await readFile(envPath, 'utf8').catch(() => undefined)
-        expect(written).toBeUndefined() // 无通道 → 拒（不静默放行）
+        expect(written).toBeUndefined() // 没人答 → 拒（不静默放行）
+        // 拒这件事本身留痕（M2-12 的落盘）：不是无声拒绝，审计看得到
+        const sessions = await readdir(join(cwd, '.daluo', 'sessions'))
+        const log = await EventLog.restore(join(cwd, '.daluo', 'sessions', sessions[0]!))
+        expect(log.snapshot().find((e) => e.type === 'ask/answered')).toMatchObject({ reason: 'timeout', allow: false })
       },
-      { policyAsk: { paths: ['.env'] } },
+      { policyAsk: { paths: ['.env'] }, askTimeoutMs: 300 },
     )
   })
 })
