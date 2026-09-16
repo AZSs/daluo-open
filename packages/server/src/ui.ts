@@ -145,6 +145,10 @@ button.hit .hitsnip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:
 button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-top:.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @keyframes flashbg{from{background:var(--warnbg,#fff8c5)}to{background:transparent}}
 .flash{animation:flashbg 1.6s ease-out 1;border-radius:6px}
+/* 进行中的流式气泡（spec/streaming.md 演进节决策 2）：**纯文本**（Markdown 只在最终消息上渲染——
+   边收边解析会让半截语法闪烁）；最终消息一到就**替换**它（增量是最终文本的前缀，叠加会重复） */
+.msg.streaming{opacity:.92;border-style:dashed}
+.msg.streaming .note{margin-bottom:.25rem}
 .ferr{color:var(--danger)}
 #fview .fpath2{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.3rem;word-break:break-all}
 #fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 ui-monospace,monospace}
@@ -201,6 +205,7 @@ export const UI_JS = `(function () {
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
+  var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
 
   /** 相对时间（对齐 dsh 侧栏的 27d / 29d / 1mo 那种读法）。 */
   function age(ms) {
@@ -658,6 +663,10 @@ export const UI_JS = `(function () {
       render(ev)
     }
     es.addEventListener('note', function (m) { note(m.data) })
+    // 进行中的流式：只有**真在跑**才订阅（空闲会话不必挂一条通道）
+    fetch('/running?session=' + encodeURIComponent(name)).then(function (r) { return r.json() }).then(function (j) {
+      if (j.running === true && current === name) openLive(name)
+    }).catch(function () { /* 问不到就不订 */ })
   }
 
   /**
@@ -692,9 +701,55 @@ export const UI_JS = `(function () {
       .catch(function (e) { note('应答失败：' + e) })
   }
 
+  /**
+   * 流式增量（spec/streaming.md 演进节）：走**临时通道** /live（进程内广播、可丢），
+   * 与日志通道 /events 分家——增量是过程态、不进日志（用户拍板过的既决）。
+   * 三条：①进行中是**纯文本**；②最终消息到达时**替换**（增量是它的前缀，叠加会重复）；
+   * ③ done 帧收尾（并留一个兜底定时器：最终消息因故没来时也不让半截气泡赖着）。
+   */
+  function openLive(name) {
+    closeLive()
+    liveEs = new EventSource('/live?session=' + encodeURIComponent(name))
+    liveEs.onmessage = function (m) {
+      var frame
+      try { frame = JSON.parse(m.data) } catch (e) { return }
+      if (current !== name) return
+      if (typeof frame.delta === 'string') {
+        if (liveBody === null) {
+          liveBubble = el('div', 'msg assistant streaming')
+          liveBubble.appendChild(el('div', 'note', '正在生成…'))
+          liveBody = el('div', 'md')
+          liveBubble.appendChild(liveBody)
+          add(liveBubble)
+        }
+        liveBody.textContent += frame.delta
+        if (atBottom()) scroll()
+        return
+      }
+      if (frame.done === true) {
+        closeLive()
+        if (frame.dropped > 0) note('流式有丢帧（' + frame.dropped + '）——最终文本以消息为准')
+        // 兜底：4 秒内最终消息没来（比如那轮失败了）也别让半截气泡赖着
+        liveTimer = setTimeout(function () { liveTimer = null; dropLive() }, 4000)
+      }
+    }
+    liveEs.onerror = function () { /* 增量可丢：断了就断，最终消息仍会经 /events 到达 */ }
+  }
+
+  function closeLive() {
+    if (liveEs !== null) { liveEs.close(); liveEs = null }
+  }
+
+  /** 收掉「进行中」气泡（最终消息到达时调；它已经把文本渲染好了）。 */
+  function dropLive() {
+    if (liveTimer !== null) { clearTimeout(liveTimer); liveTimer = null }
+    if (liveBubble !== null) { liveBubble.remove(); liveBubble = null; liveBody = null }
+  }
+
   function render(ev) {
     if (ev.type === 'message/user') { var u = el('div', 'msg user'); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
     if (ev.type === 'message/assistant') {
+      dropLive() // **替换**：流式那半截是它的前缀，留着就重复了
       var block = el('div', 'msg assistant')
       ;(ev.content || []).forEach(function (part) {
         if (part.type === 'text') {
@@ -793,9 +848,10 @@ export const UI_JS = `(function () {
     // 于是这一轮的读文件/改代码/跑命令能实时出现在右边，而不是等整轮跑完才「啪」地出现。
     var name = 's-' + Date.now() + '.jsonl'
     subscribe(name)
+    openLive(name) // 我们知道这就要开跑（不必等 /running，那里会有一拍延迟）
     note('已发送，等待第一帧…')
     fetch('/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: prompt, logFile: name, sessionId: name.replace(/\\.jsonl$/, '') }) })
+      body: JSON.stringify({ prompt: prompt, logFile: name, sessionId: name.replace(/\\.jsonl$/, '') , stream: true }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) {
         if (!res.ok) note('失败：' + (res.j.error || '见服务端输出'))
