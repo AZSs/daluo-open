@@ -671,6 +671,56 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 28：会话统计行——数据全从已收到的事件来（轮/步/tokens/缓存命中），空会话不画', () => {
+    // 纯函数区段（判据拿发出去的那段源码跑真输入）
+    const start = UI_JS.indexOf('/* stats-core:start')
+    const end = UI_JS.indexOf('/* stats-core:end */')
+    expect(UI_JS.indexOf('/* stats-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* stats-core:start'))
+    expect(start).toBeGreaterThan(0)
+    const src = UI_JS.slice(start, end)
+    type Core = {
+      statLine: (s: { turns: number; steps: number; promptTokens: number; completionTokens: number; cachedTokens: number | null }) => string
+      fmtTokens: (n: number) => string
+    }
+    const core = new Function(`${src}\nreturn { statLine: statLine, fmtTokens: fmtTokens }`)() as Core
+
+    // 空会话**不画**（没数据就别占地方——空壳红线）。
+    // 注意要挑一个"能分辨"的输入：全 0 时就算没那条守卫，parts 也是空的、输出同样为 ''（判据会假绿）。
+    // 所以这里用「有 tokens 但没有轮也没有步」（比如从中段跳进来的视图）——那种状态没有可描述的意义。
+    expect(core.statLine({ turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null })).toBe('')
+    expect(core.statLine({ turns: 0, steps: 0, promptTokens: 100, completionTokens: 50, cachedTokens: null })).toBe('')
+    // 完整一行（对齐 dsh 的 `1 turns 10 steps · 41 tok/s` `297K tok · Cache hit 87%` 那种语气）
+    expect(core.statLine({ turns: 3, steps: 12, promptTokens: 8000, completionTokens: 410, cachedTokens: 6960 })).toBe(
+      '3 轮 · 12 步 · 8.4K tokens · 缓存命中 87%',
+    )
+    // **缺项不占位**：provider 没回 cachedTokens ⇒ 不写命中率（不编）；只有轮没有步 ⇒ 不写「0 步」
+    expect(core.statLine({ turns: 1, steps: 0, promptTokens: 100, completionTokens: 20, cachedTokens: null })).toBe('1 轮 · 120 tokens')
+    // 人话 token 数三档 + 边界
+    expect(core.fmtTokens(999)).toBe('999')
+    expect(core.fmtTokens(1234)).toBe('1.2K')
+    expect(core.fmtTokens(12345)).toBe('12K')
+    expect(core.fmtTokens(2_000_000)).toBe('2.0M')
+    expect(core.fmtTokens(0)).toBe('0')
+    // **不做 tok/s 是刻意的**（日志里没有 per-request 时间戳，编不出诚实的速率）——
+    // 判据用**行为**而不是扫源码：注释里就写着 "tok/s" 这个词，扫子串会误伤解释（同类坑：早先那条
+    // 也栽在"注释里的 innerHTML"上）。这里给一个"最诱人算速率"的输入，断言输出里没有速率。
+    expect(
+      core.statLine({ turns: 5, steps: 20, promptTokens: 500_000, completionTokens: 20_000, cachedTokens: null }),
+      '编不出诚实的速率就别写速率',
+    ).not.toContain('tok/s')
+
+    // 接线：容器在（缺省 hidden）、三处累加都在、换会话清零、样式在
+    const html = uiHtml('', '')
+    expect(html).toContain('id="stats"')
+    expect(html).toMatch(/id="stats"[^>]*hidden/)
+    expect(html).toContain('.stats{border-top:1px solid var(--line)')
+    // 连**守卫**一起断（只断 `stats.turns += 1` 的话，去掉 isSystemInjected 判断也照样绿）
+    expect(UI_JS).toContain('if (!isSystemInjected(ev.content)) { stats.turns += 1; renderStats() }')
+    expect(UI_JS).toContain('stats.steps += 1')
+    expect(UI_JS).toContain('addUsage(ev.usage)')
+    expect(UI_JS).toContain('resetStats()')
+  })
+
   it('★ 判据 27：跑着的时候有「停止」按钮，且它真接 /interrupt', () => {
     const html = uiHtml('', '')
     expect(html, '停止按钮必须在（缺了就只能等或杀进程）').toContain('id="stop"')
