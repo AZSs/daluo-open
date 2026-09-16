@@ -55,6 +55,12 @@ async function main() {
   }
   // `daluo session`：会话生命周期 rename/fork/archive（spec/session-lifecycle.md）——同 workspace，
   // **本地状态管理，不需要 LLM 凭证**，放在引导之前。
+  // `daluo queue`：输入队列（spec/input-queue.md）——本地状态管理，同样不需要 LLM 凭证
+  if (command === 'queue') {
+    const { queueMain } = await import('./queue.ts')
+    await queueMain(args.slice(1))
+    return
+  }
   if (command === 'session') {
     const { sessionMain } = await import('./session.ts')
     await sessionMain(args.slice(1))
@@ -132,6 +138,7 @@ async function main() {
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
         '      daluo session <rename|fork|archive|unarchive>   会话生命周期（无需凭证）\n' +
         '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
+        '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +

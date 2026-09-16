@@ -81,7 +81,9 @@
 **CLI**：`daluo queue add <会话文件> <文本> [--steer]` / `daluo queue ls <会话文件>` /
 `daluo queue rm <会话文件> <itemId>` / `daluo queue steer <会话文件> <itemId>`。
 **它真的有用**（不是陪衬）：队列在日志里，所以**另一个进程**可以在会话跑着的时候入队/编辑/删除。
-> 状态：**本笔（commit 2）只做了 core 助手与主链接线，CLI 子命令留到下一笔**——如实记，不写成已完成。
+> 状态：**已实现**（commit 3：`packages/cli/src/queue.ts` + `daluo queue` 分发，无需 LLM 凭证，与 `daluo session` 同形态）。
+> 实际用途：队列在日志里 ⇒ **另一个进程**能在会话跑着时入队/编辑/删除；
+> 但运行中的进程**不会立刻看见**外部写入（单写者，见上）。
 
 **跨进程的边界（如实记）**：**运行中的会话不会看见另一个进程后写的入队事件**——
 `EventLog` 是单写者模型（append 前校验 `dev/ino/size`，外部改动即拒），没有 reload/merge 机制。
@@ -100,7 +102,7 @@
    **投递过的项不再出现在 pending**（`message/user.inboxId` 起回执作用）；`failures` 对非法流转（编辑已投递项等）拒应用 + 记录。
 3. **core 助手**：非空校验；对未知 id / 已投递 / 已移除的 edit·remove·requeue → fail loud（不静默）；
    `takePendingInput` FIFO 且**只取对应 placement**。
-> 状态：判据 1–4 已由本笔实现并全绿；**判据 5（CLI）待下一笔**。
+> 状态：判据 1–5 均已实现并全绿（1–2 core/fold/schema、3 助手、4 E2E、5 CLI）。
 
 4. **E2E 真跑（判据的核心）**：mock LLM + 真 `AgentRunner.run`（`packages/core/test/agent/inbox-e2e.test.ts`）：
    - **steer 真改变下一轮请求**：run 进行中（第一轮工具调用之后）入队一条 `steering`，
