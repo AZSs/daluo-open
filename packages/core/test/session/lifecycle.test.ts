@@ -1,4 +1,4 @@
-import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -39,6 +39,63 @@ async function seedSource(dir: string, name = 's-src.jsonl', id = 's-src'): Prom
   return log
 }
 
+/** 造一个带工具调用的源会话：created(1) / user(2) / assistant+tool-call(3) / tool-result(4) / assistant(5)。
+ * 自洽边界 = [1, 2, 4, 5]——seq 3 是「工具正在跑」，不是回合边界。 */
+async function seedWithTool(dir: string, name = 's-tool.jsonl', id = 's-tool'): Promise<EventLog> {
+  const log = await EventLog.restore(join(dir, name))
+  const ts = '2026-09-15T00:00:00.000Z'
+  const events: SessionEvent[] = [
+    { sessionId: id, seq: 1, ts, type: 'session/created' },
+    { sessionId: id, seq: 2, ts, type: 'message/user', content: '看一下文件' },
+    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }] },
+    { sessionId: id, seq: 4, ts, type: 'tool/result', toolCallId: 'c1', output: 'ok' },
+    { sessionId: id, seq: 5, ts, type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
+  ]
+  for (const event of events) await log.append(event)
+  return log
+}
+
+
+describe('forkSession：锚点必须在**回合边界**上（上游 "completed-turn prefix"，自审补）', () => {
+  it('★ --at 落在回合中间（工具调用还没结果）→ 拒，并列出最近的合法锚点', async () => {
+    const dir = await tempDir()
+    const source = await seedWithTool(dir)
+    await expect(forkSession({
+      sourceFile: source.file,
+      atSeq: 3, // ← assistant 里发起 c1、结果在 seq 4：这是「工具正在跑」
+      newFile: join(dir, 's-fork.jsonl'),
+    })).rejects.toThrow(/落在回合中间/)
+    // 可行动：错误里给出两侧最近的合法锚点（不是让调用方自己猜）
+    await expect(forkSession({
+      sourceFile: source.file, atSeq: 3, newFile: join(dir, 's-fork.jsonl'),
+    })).rejects.toThrow(/最近的合法锚点：2 \/ 4/)
+    // 拒的时候**没有留下半个文件**
+    await expect(readdir(dir)).resolves.not.toContain('s-fork.jsonl')
+  })
+
+  it('★ 同一源：锚点落在边界上（工具结果之后）→ 通过，且前缀里没有悬空调用', async () => {
+    const dir = await tempDir()
+    const source = await seedWithTool(dir)
+    const forked = await forkSession({ sourceFile: source.file, atSeq: 4, newFile: join(dir, 's-fork.jsonl') })
+    const calls = forked.state.toolCalls
+    expect([...calls.values()].every((c) => c.output !== undefined)).toBe(true) // 无悬空
+    expect(forked.state.messages).toEqual(foldSession(source.snapshot().filter((e) => e.seq <= 4)).messages)
+  })
+
+  it('★ 省略 --at（fork 整个会话）不被边界规则拦——忠实复制源自己的状态', async () => {
+    const dir = await tempDir()
+    const source = await seedWithTool(dir)
+    // 造一个**源自己停在半工具调用上**的日志（只留 created/user/带 tool-call 的 assistant 三条）
+    const cutFile = join(dir, 's-cut.jsonl')
+    const cut = await EventLog.restore(cutFile)
+    for (const event of source.snapshot().slice(0, 3)) await cut.append(event)
+    expect(cut.snapshot().at(-1)!.type).toBe('message/assistant') // 末条悬着 c1（没有结果）
+    expect(cut.snapshot()).toHaveLength(3)
+
+    const forked = await forkSession({ sourceFile: cutFile, newFile: join(dir, 'f.jsonl') })
+    expect(forked.snapshot()).toHaveLength(4) // 3 条源事件 + 1 条出生记录：不因末条悬空而拒
+  })
+})
 describe('renameSession', () => {
   it('append session/renamed；restore 重放后 title 在', async () => {
     const dir = await tempDir()
