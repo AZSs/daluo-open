@@ -14,6 +14,13 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 <title>daluo</title>
 <style>
 :root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--danger:#cf222e;--radius:8px}
+/* hidden 是页面里**唯一**的显示开关（元素靠 el.hidden 收起/展开，不切样式类）——但浏览器给
+   [hidden] 配的那条 display:none 在 **UA 样式**里，而级联中**作者样式永远赢过 UA 样式**
+   （与特异性无关）。于是任何一条带 display 的作者规则都会**静默废掉** hidden：实测中招两处——
+   .modal 上的 display:block 让项目选择器常驻、aside 上的 display:flex 让文件面板关不掉，
+   而 JS 那边 el.hidden = true 一路「成功」，看不出任何异常。这条守卫把开关钉成权威
+   （!important ⇒ 任何非 !important 的 display 一律让路），新增元素不会再踩同一个坑。 */
+[hidden]{display:none!important}
 .btn{border:1px solid var(--line);background:var(--bg,#fff);color:var(--accent);border-radius:var(--radius);padding:.18rem .7rem;font-size:12px;cursor:pointer;text-decoration:none}
 .btn:hover{background:var(--soft)}
 .btn[disabled]{opacity:.45;cursor:default}
@@ -22,11 +29,12 @@ button.chip{background:var(--soft);border:1px solid var(--line);border-radius:99
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 select.chip{cursor:pointer;max-width:16rem;font:12px ui-monospace,monospace;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.1rem .4rem}
 select.chip:hover{color:var(--fg)}
-/* 项目选择器（spec/settings.md 决策 4）：模态 + 一层目录列表。选完 reload——最省状态、
-   最不容易出现「界面说切了、底下没切」。 */
-/* 项目选择器：**不是全屏模态**——它只是个目录导航列表。全屏遮罩会把正文和输入框全挡住，
-   用户点什么都穿不过去（实测：连点输入框都会被判「被遮挡」）。改成贴住头部的浮层 + 点外面收起。 */
-.modal{position:fixed;top:3rem;left:1rem;z-index:20;display:block;background:none}
+/* 项目选择器（spec/settings.md 决策 4）：一层目录列表 + 选中即切换 reload——最省状态、
+   最不容易出现「界面说切了、底下没切」。
+   **不是全屏模态**：全屏遮罩会把正文和输入框全挡住，用户点什么都穿不过去
+   （实测：连点输入框都会被判「被遮挡」）。改成贴住头部的浮层 + 点外面收起。
+   收起靠 hidden 属性（见顶部那条 [hidden] 守卫——这里**不许**再写 display）。 */
+.modal{position:fixed;top:3rem;left:1rem;z-index:20;background:none}
 .modal .box{width:32rem;max-width:92vw;max-height:70vh;display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
 .modal .phead{border-bottom:1px solid var(--line);font-weight:600}
