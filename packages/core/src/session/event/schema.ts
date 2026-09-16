@@ -436,6 +436,18 @@ export const SessionRenamedSchema = BaseEventSchema.extend({
  * **单类型带布尔**（而非 archived/unarchived 两个 type）：unarchive 是同一状态位的翻转，
  * 对齐 `goal/set` 的 upsert 先例。归档不移动不改动文件——「显式取回」= 再 append 一条 false。
  */
+/**
+ * session/model-changed（演进加入，spec/session-model.md）：会话内模型切换。
+ * **为什么落日志**（与上游分歧，见 spec 决策 1）：dsh 只把它装在运行态 + 存为全局默认，
+ * 会话记录里查不到「这条回答是哪个模型产的」；而在这个产品里那是要能审计的事实。
+ * 元数据事件（同 session/renamed）：fold 投影 `state.model` 最新值、**不进 messages**、compaction 不触碰。
+ * 派生规则：**某条事件生效的模型 = 它之前最后一条 session/model-changed**。
+ */
+export const SessionModelChangedSchema = BaseEventSchema.extend({
+  type: z.literal('session/model-changed'),
+  model: z.string().min(1),
+})
+
 export const SessionArchivedSchema = BaseEventSchema.extend({
   type: z.literal('session/archived'),
   archived: z.boolean(),
@@ -597,6 +609,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TeamTaskUpdateSchema,
   TeamTaskResultEventSchema,
   SessionRenamedSchema,
+  SessionModelChangedSchema,
   SessionArchivedSchema,
   CommandRunSchema,
   CommandDoneSchema,
@@ -638,6 +651,7 @@ export type TaskEvidence = z.infer<typeof TaskEvidenceSchema>
 export type TeamTaskResult = z.infer<typeof TeamTaskResultSchema>
 export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 export type SessionRenamed = z.infer<typeof SessionRenamedSchema>
+export type SessionModelChanged = z.infer<typeof SessionModelChangedSchema>
 export type SessionArchived = z.infer<typeof SessionArchivedSchema>
 export type CommandRun = z.infer<typeof CommandRunSchema>
 export type CommandDone = z.infer<typeof CommandDoneSchema>

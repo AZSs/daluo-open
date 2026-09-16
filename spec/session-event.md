@@ -328,6 +328,25 @@ compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集�
 - 加成员不改 v1 五事件——**演进防线测试保证老 fixture 仍绿**（spec Testing ④）。
 - 新代码读老日志（无 compaction 事件）→ 正常；新日志读（含 compaction）→ fold 处理之（见 spec/fold.md + compaction.md）。
 
+## 演进加入：session/model-changed 事件（2026-09-16）
+
+会话内模型切换（`spec/session-model.md`，M2-7）——按契约演进法则加入（union **变宽**，既有成员不变）：
+
+```ts
+const SessionModelChangedSchema = BaseEventSchema.extend({
+  type: z.literal('session/model-changed'),
+  model: z.string().min(1),   // 非空：空模型名是用户错误，schema 层 fail loud（同 renamed 的 title）
+})
+```
+
+- **元数据事件**（同 `session/renamed`）：fold 投影 `state.model` 最新值、**不进 messages**、compaction 不触碰
+  ——「切换模型」不是对话内容，它是会话配置。
+- **派生规则**：某条事件生效的模型 = **它之前最后一条 `session/model-changed`**；没有就是配置默认值。
+- **与上游的分歧（如实记）**：dsh 的 `selectModel` 只做运行态 `selectForNextRequest` + 存全局默认，
+  **不往会话日志写**——在 dsh 里「这条回答是哪个模型产的」在会话记录里查不到。我们写，理由同 `@` 引用那次：
+  真相是日志，而「谁产出了这句话」是事实不是显示状态。
+- 老 fixture 仍绿（union 变宽，既有成员与字段一个没动）。
+
 ## 演进加入：command/run + command/done 事件（2026-09-15）
 
 宿主斜杠命令的生命周期（`spec/commands.md`，M2-1）——按契约演进法则加入：

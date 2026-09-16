@@ -55,6 +55,8 @@ import {
   stringSetting,
   SETTING_ACTIVE_WORKSPACE_ROOT,
   SETTING_PICKER_ROOTS,
+  SETTING_MODEL_DEFAULT,
+  SETTING_MODELS_KNOWN,
 } from '@daluo/core/internal'
 
 import {
@@ -316,6 +318,29 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 装配里捕获了旧根（policy 白名单、会话检索索引、结构图都按旧根建过），不换就等于
    * 「界面说切了、底下没切」。旧装配关掉；下一次请求按新根懒重建。
    */
+  /**
+   * 会话生效模型（spec/session-model.md 决策 4）：
+   * **会话日志里的 model-changed 最新值 ?? 设置 models.default ?? 客户端自带**。
+   * 会话日志是真相（切换落事件），设置只是「新会话的起点」。
+   */
+  async function modelFor(sessionFile: string | undefined): Promise<{ model: string; source: 'session' | 'settings' | 'client' }> {
+    if (sessionFile !== undefined && existsSync(sessionFile)) {
+      try {
+        // 容忍末行撕裂（会话可能正在写）——与 /trajectory 同口径
+        const log = await EventLog.restore(sessionFile, { onTruncated: () => undefined })
+        const model = log.state.model
+        if (model !== undefined && model.trim() !== '') return { model, source: 'session' }
+      } catch {
+        /* 读不回来就当没有：退回设置/客户端，不因为一条坏日志开不了会话 */
+      }
+    }
+    const settings = await loadSettings(globalSettingsFile())
+    const configured = stringSetting(settings, SETTING_MODEL_DEFAULT)
+    if (configured !== undefined) return { model: configured, source: 'settings' }
+    return { model: opts.llm.model, source: 'client' }
+  }
+
+  /** 会话内模型切换：**落日志**（真相）+ 存默认（新会话的起点）。 */
   async function switchRoot(next: string): Promise<void> {
     if (next === activeRoot) return
     activeRoot = next
@@ -428,11 +453,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
           const { tools, memory, probe } = await buildTools()
           if (!opts.afterEditDiag && probe) applyPostExecuteDiag(decision, probe)
+          const { model: chosenModel } = await modelFor(logFile)
           const result = await runner.run({
             prompt: chat.prompt,
             sessionId,
             logFile: (chatLogFile = logFile),
-            llm: opts.llm,
+            // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
+            // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
+            llm: chosenModel === opts.llm.model ? opts.llm : opts.llm.withModel(chosenModel),
             decision,
             tools,
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
@@ -527,6 +555,111 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           ...(sessionIndex ? { index: sessionIndex } : {}),
         })
         return json(200, { hits, filesScanned, skipped }, NOSNIFF)
+      }
+      // 会话内模型切换（spec/session-model.md）。目录探不到**不是** 500：回 {models, failure}——
+      // 页面据此知道自己看的是不完整清单（上游「isolated provider failures」在单 endpoint 下的对应物）。
+      if (method === 'GET' && url.pathname === '/models') {
+        const name = url.searchParams.get('session') ?? ''
+        let sessionFile: string | undefined
+        if (name !== '') {
+          try {
+            sessionFile = resolveSessionFile(sessionsDirOf(activeRoot), name)
+          } catch (error) {
+            return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+          }
+        }
+        const settings = await loadSettings(globalSettingsFile())
+        const known = stringListSetting(settings, SETTING_MODELS_KNOWN) ?? []
+        const { model: current, source } = await modelFor(sessionFile)
+        let providerModels: string[] = []
+        let failure: string | undefined
+        try {
+          providerModels = await opts.llm.listModels()
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error)
+        }
+        // 当前值/默认值/已知清单**永远在列表里**——否则 UI 会显示「当前模型不在可选列表」这种自相矛盾
+        const defaultModel = stringSetting(settings, SETTING_MODEL_DEFAULT) ?? opts.llm.model
+        const merged = [...new Set([...providerModels, ...known, current, defaultModel])].filter((m) => m.trim() !== '')
+        merged.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+        return json(200, {
+          current,
+          currentSource: source,
+          default: defaultModel,
+          models: merged,
+          providerCount: providerModels.length,
+          ...(failure === undefined ? {} : { failure }),
+        }, NOSNIFF)
+      }
+      if (method === 'POST' && url.pathname === '/session-model') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; model?: unknown }
+        if (typeof wanted.model !== 'string' || wanted.model.trim() === '') {
+          return json(400, { error: '缺 model（非空模型名）', code: 'bad-request' })
+        }
+        const model = wanted.model.trim()
+        let sessionFile: string | undefined
+        if (typeof wanted.session === 'string' && wanted.session !== '') {
+          try {
+            sessionFile = resolveSessionFile(sessionsDirOf(activeRoot), wanted.session)
+          } catch (error) {
+            return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+          }
+        }
+        // 校验口径（spec 决策 3）：**清单取到 = 验过**（要求成员资格）；取不到则接受，但如实回 checked:false
+        let providerModels: string[] | undefined
+        try {
+          providerModels = await opts.llm.listModels()
+        } catch {
+          providerModels = undefined
+        }
+        if (providerModels !== undefined && !providerModels.includes(model)) {
+          return json(400, { error: `清单里没有这个模型：${model}`, code: 'model-unavailable' })
+        }
+        // ① 落日志（真相）② 存默认（新会话起点）
+        let seq: number | undefined
+        if (sessionFile !== undefined) {
+          // 单写者：会话在跑时它的日志归 run 写，这里再写就是两个写者 ⇒ 明拒（spec 的如实记）
+          if (channels.has(sessionFile)) {
+            return json(409, { error: '该会话正在跑：等这一轮结束再切（切换是给下一个请求用的）', code: 'busy' })
+          }
+          if (!existsSync(sessionFile)) {
+            return json(404, { error: `会话文件不存在：${String(wanted.session)}`, code: 'not-found' })
+          }
+          try {
+            const log = await EventLog.restore(sessionFile, { onTruncated: () => undefined })
+            seq = log.snapshot().length + 1
+            await log.append({
+              sessionId: log.state.sessionId ?? String(wanted.session).replace(/\.jsonl$/u, ''),
+              seq,
+              ts: new Date().toISOString(),
+              type: 'session/model-changed',
+              model,
+            })
+          } catch (error) {
+            return json(500, { error: `写会话日志失败：${error instanceof Error ? error.message : String(error)}`, code: 'internal' })
+          }
+        }
+        let defaultSaved = true
+        try {
+          const settingsFile = globalSettingsFile()
+          await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_MODEL_DEFAULT, model))
+        } catch {
+          defaultSaved = false // 选择已落日志（真相在），默认没存上要如实说
+        }
+        return json(200, {
+          model,
+          checked: providerModels !== undefined,
+          session: typeof wanted.session === 'string' ? wanted.session : null,
+          ...(seq === undefined ? {} : { seq }),
+          defaultSaved,
+        }, NOSNIFF)
       }
       // 项目（工作区）选择与切换（spec/settings.md 决策 2/3）：让用户自己选目录，**选中即登记 + 记住 + 当场生效**。
       if (method === 'GET' && url.pathname === '/workspace') {

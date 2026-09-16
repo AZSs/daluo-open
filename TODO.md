@@ -316,7 +316,30 @@
     新建目录（写面，要走审批）、**每会话各自的 cwd**（改会话模型，另一个量级）、设置的 UI 面板（不铺空面板）。
 - [ ] **M2-5 设置体系（命名空间 + 持久化 + 只读/可写分层）** —— 现状只有 `daluo config` 写 `<configHome>/config.json`（`packages/cli/src/user-config.ts:45`）
 - [ ] **M2-6 凭证 API（只写不读：describe/set/unset）** —— 判据：**读不回值**（只回「是否已设 + 末尾提示」）
-- [ ] **M2-7 会话内模型切换 + 模型目录 + 推理档位** —— 现状只有 env；**已有同源先例**：team 成员的 `model` 字段（`packages/core/src/agent/team/tools.ts:214`，异构议事会）
+- [x] **M2-7 会话内模型切换 + 模型目录**（宿主面）—— `spec/session-model.md` 先行 + `spec/session-event.md` 演进节。
+  上游 dsh `packages/api/session-controller/src/commands.ts:133`（`selectModel`）+ `catalog.ts`（`buildModelCatalog`）
+  **逐字实读**后改写。机制用现成的 `LlmClient.withModel`（本来就是给团队异构议事会做的，`runner.ts:556` 是同源先例）。
+  - **契约演进**：新事件 `session/model-changed {model}`（`model` 非空，schema 层 fail loud）——元数据事件
+    （同 `session/renamed`）：fold 投影 `state.model` 最新值、**不进 messages**、compaction 不触碰。
+  - **一处与上游的分歧（写进 spec）**：dsh 的 `selectModel` 只做运行态 `selectForNextRequest` + 存全局默认，
+    **不往会话日志写**——在 dsh 里「这条回答是哪个模型产的」在会话记录里查不到。**我们写**，理由同 `@` 那次：
+    真相是日志，「谁产出了这句话」是事实不是显示状态。派生规则：**某条事件生效的模型 = 它之前最后一条
+    `session/model-changed`**。
+  - **目录 = provider 的 `/models`**（OpenAI 兼容）+ 兜底（设置 `models.known`、当前值、默认值；**当前值永远在列表里**，
+    否则 UI 会自相矛盾）。**探不到不是 500**：回 `{models, failure}`（上游「isolated provider failures」的对应物）。
+  - **校验口径**：清单取到 ⇒ 要求成员资格（不在里面 400 `model-unavailable`，这就是「验过」）；取不到 ⇒
+    接受任意非空名但如实回 `checked:false`（不假装验过）。
+  - **生效粒度 = 下一个请求**（上游同款）：`/chat` 开跑时按「会话日志的模型 ?? 设置默认 ?? 客户端自带」选客户端。
+  - **会话在跑时切换 → 409 明拒**（单写者：日志归 run 写；这条比上游严，如实记在 spec）。
+  - **判据 11 条 + 变异 5/5 全红**（切换不落事件 / `/chat` 不看会话模型 / 清单取不到当硬错 / 成员资格失效 /
+    fold 不投影）。最强的一条是**端到端**：切换后**真发出去的请求体**里 `model` 是新值（注入 fetch 捕获）。
+  - **活体**：真 provider 目录 124 个模型；把真会话切到同族 `deepseek-v4-pro` → 日志出现 `session/model-changed`
+    （seq 4）→ `/models?session=` 的 `current` 与**来源=session** 跟着最新一条 → 带新模型**真跑通一轮** → 切回 flash（seq 5/9）。
+    **如实记**：出站请求体那一条**只有判据能证**（用注入 fetch 捕获请求体），活体看不到出站请求。
+  - **未做**：推理档位与多 provider（上游有 `provider`/`reasoningEffort` 两维，我们是单 endpoint——加这两维
+    要么引多 provider 注册表，要么做不存在的旋钮）、切换时自动更新上下文窗口（`contextWindowTokens` 随三键声明，
+    我们不知道新模型的窗口，不猜）、目录缓存、每会话 fallback 链。
+- [ ] **M2-7b 模型切换的页面入口**（呈现）：头部显示当前模型 + 下拉选择（下一笔）
 - [ ] **M2-8 附件上传与展示** —— 现状 `attachment` 零命中；判据：上传落盘 → 事件引用 → `read_file` 能读回
 - [ ] **M2-9 Agent 预设（创建时固定、可编辑/复制/删除）** —— 现状无；判据：预设生效 + 改了预设不影响已建会话
 - [x] **已修：`answer.test.ts` 的偶发 409（真因＝落盘⇄折叠窗口）** — 2026-09-15（`19d9da1` 定位 + 本笔修）

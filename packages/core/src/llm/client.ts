@@ -210,6 +210,34 @@ export class LlmClient {
   }
 
   /**
+   * 列这个 endpoint 的模型（OpenAI 兼容 `GET {baseUrl}/models`）——会话内模型切换的目录来源
+   * （spec/session-model.md 决策 2）。复用同一份 baseUrl/apiKey/fetch/超时：**目录与调用走同一条路**，
+   * 不给 UI 单开一条网络面。
+   *
+   * 失败**抛**（由调用方转成目录里的 `failure` 字段，而不是把整个目录变成 500）：
+   * 上游同款态度——一个 provider 取不到，不该让别的（我们这里就是「当前值 + 已知清单」）也看不见。
+   */
+  async listModels(signal?: AbortSignal): Promise<string[]> {
+    const url = `${this.config.baseUrl.replace(/\/+$/, '')}/models`
+    const response = await this.doFetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${this.config.apiKey}` },
+      ...(signal ? { signal } : {}),
+    })
+    if (!response.ok) {
+      throw new Error(`列模型失败：HTTP ${response.status}（GET ${url}）`)
+    }
+    const body = (await response.json()) as unknown
+    const data = typeof body === 'object' && body !== null ? (body as { data?: unknown }).data : undefined
+    if (!Array.isArray(data)) throw new Error(`列模型失败：响应里没有 data 数组（GET ${url}）`)
+    const ids = data
+      .map((item) => (typeof item === 'object' && item !== null ? (item as { id?: unknown }).id : undefined))
+      .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+    if (ids.length === 0) throw new Error(`列模型失败：data 里没有可用的 id（GET ${url}）`)
+    return [...new Set(ids)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  }
+
+  /**
    * options.model 覆盖构造 model；options.tools 传工具声明（tool 循环，spec/tool-loop.md）。
    * 主模型 529/429 持续超限 → 逐模型 fallback 重发（capacity 判定，非 4xx 硬错）。
    */
