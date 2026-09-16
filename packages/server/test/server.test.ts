@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -178,6 +178,27 @@ describe('server HTTP 壳', () => {
       expect(body.sessions[0]!.lastActiveMs).toBeGreaterThan(0)
       const nf = await af(`/nope`)
       expect(nf.status).toBe(404)
+    })
+  })
+
+  it('★ /sessions 的标题兜底：没起过名的会话用**首条用户消息**派生——且派生**不落日志**', async () => {
+    // spec/session-lifecycle.md 演进「显示层兜底」：真相只有 session/renamed；兜底是读时派生的显示值。
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    await withServer(llm, dir, async (af) => {
+      await af(`/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: '帮我把登录页的报错修掉' }),
+      })
+      const first = (await (await af(`/sessions`)).json()) as { sessions: { name: string; title?: string }[] }
+      expect(first.sessions[0]!.title, '没起过名的会话也该有人话标题').toBe('帮我把登录页的报错修掉')
+      // **派生不落日志**：日志字节逐字节不变（不多出一个事件、不多一个 session/renamed）
+      const file = join(dir, '.daluo', 'sessions', first.sessions[0]!.name)
+      const before = await readFile(file)
+      const again = (await (await af(`/sessions`)).json()) as { sessions: { title?: string }[] }
+      expect(again.sessions[0]!.title).toBe('帮我把登录页的报错修掉')
+      expect(Buffer.compare(before, await readFile(file)), '列一次会话不许改日志一个字节').toBe(0)
+      expect(before.toString('utf8'), '日志里不许出现 session/renamed（兜底不是第二条真相）').not.toContain('session/renamed')
     })
   })
 

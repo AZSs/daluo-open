@@ -21,6 +21,7 @@ import {
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
   searchSessions,
+  sessionTitleOf,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
@@ -294,7 +295,10 @@ async function sessionSummaries(activeRoot: string): Promise<{ name: string; tit
     }
     try {
       const log = await EventLog.restore(file, { onTruncated: () => undefined })
-      return { name, ...(log.state.title !== undefined ? { title: log.state.title } : {}), lastActiveMs }
+      // 用户起的名字优先；没起过名就从**原始事件**里首条用户消息派生（读时派生、不落日志——
+      // spec/session-lifecycle.md 演进「显示层兜底」）。派生不出来才回落成文件名（前端用 name）。
+      const title = sessionTitleOf(log.state, log.snapshot())
+      return { name, ...(title === undefined ? {} : { title }), lastActiveMs }
     } catch {
       return { name, lastActiveMs } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
     }

@@ -110,3 +110,25 @@
 - 会话在 workspace 间移动（dsh 归 workspace-controller 管）。
 - 「从某条消息 fork」的 UI 选择器——`--at` 已是宿主语义，UI 是呈现层。
 - 输入队列与 mid-turn steer（M2-11）。
+
+## 演进：标题的**显示层兜底**（2026-09-16）
+
+决策 4 定了「显示名 = `session/renamed` 的投影，用户起的名字优先」——但**没有任何兜底**，于是从 Web 建的
+会话（没人敲过 `/title`）在侧栏里全是 `s-1789534717731.jsonl`。实测：`.daluo/sessions/` 下 16 个会话，
+`session/renamed` 命中 **0** 条。
+
+本片补兜底，口径照 dsh（`packages/session/session-title/src/normalize.ts` 的 `fallbackSessionTitle`）：
+
+- **读时派生，不落日志**：从日志里**首条 `message/user`** 派生一个标题（洗掉终端转义/控制/不可见方向符，
+  压空白取首行，字符与 UTF-8 字节双上限，**不切断码点**）。日志里**一个事件都不多**——判据断言
+  「列一次会话后日志字节逐字节不变，且不含 `session/renamed`」。删掉这段代码只是列表重回文件名。
+- **从原始事件取，不从 `fold.messages` 取**：`state.messages` 会被 compaction 重写成「[摘要] + 最近若干条」，
+  压缩过的老会话在那里已经没有首条用户消息了（判据专门钉这条）。
+- **洗空了就不造名字**（回溯 `undefined`，列表回落成文件名）——显示空串比显示文件名更不诚实。
+- **用户的名字永远优先**：有 `session/renamed` 就不用派生（core 单测钉住优先级）。
+- 服务端 `/sessions` 与 CLI `daluo ls` **同一口径**（`sessionTitleOf`），不许两套标题。
+- 页面上：侧栏显示名字、文件名退成第二行与 tooltip（`daluo chat --resume` 要用的仍是文件名），
+  头部也显示名字、文件名进 tooltip。
+
+**仍然不做**：自动**写入**标题（LLM 起名 / 落日志）。dsh 有那一层（可插拔 provider + provenance），
+但那要改契约（新事件 + 机器名与用户名的区分），属于单独一次拍板；本片只做到「列表不再只有文件名」。

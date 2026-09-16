@@ -6,7 +6,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { EventLog, isTextPart } from '@daluo/core'
+import { EventLog, isTextPart, sessionTitleOf } from '@daluo/core'
 import type { SessionMessage } from '@daluo/core'
 
 export interface SessionMeta {
@@ -69,7 +69,7 @@ export async function listSessions(
         events: log.snapshot().length,
         lastActiveMs,
         lastMessage: summarize(last),
-        title: log.state.title,
+        title: sessionTitleOf(log.state, log.snapshot()), // 同服务端口径：用户名字优先，否则首条用户消息派生
         archived: log.state.archived,
       }
     } catch {
