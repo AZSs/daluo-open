@@ -106,22 +106,16 @@ async function readUntil(res: Response, needle: string, limit = 40): Promise<str
 }
 
 /**
- * 应答并断言被接受。**不放宽判据**（仍要求 200）——但失败时把 409 的**原文**带进断言消息：
- * 这条路径曾出现一次未复现的偶发 409（全量并行下），没有证据就只能猜，故先把证据留下来。
+ * 应答并断言被接受（**一次**，不在这里补偿）。竞态已于 2026-09-15 在**产品侧**修掉：
+ * `askChannel.settle` 对「`append` 先落盘、后折叠」的窗口做有界重试；`request()` 另处理
+ * 「应答早于等待者注册」那一半。于是这条 E2E 成了真判据——**instantly 应答**（磁盘一出现就答，
+ * 正是 UI 的行为）必须被接受。失败时把 409 原文带进断言消息，便于定位。
  */
 async function answerExpectOk(h: Harness, body: { session: string; id: string; allow?: boolean; answer?: string }): Promise<void> {
-  // **已知竞态**（2026-09-15 定位）：`EventLog.append` 是**先落盘、后折叠**，而 `/events` 与用例轮询都读**磁盘**
-  // ⇒ 「磁盘上已有这条 ask」比「服务端内存 fold 里有它」早一个窗口。UI 看到帧后**立刻**应答就会吃到 409
-  // （负载越高窗口越宽，故只在全量并行下复现）。修法应是**端点在这个窗口内有界重试**（未做，记在 TODO）；
-  // 这里先按同一语义有界重试——**不掩盖**：只有「磁盘上仍 pending」才重试，收敛后仍非 200 即失败。
-  let last = ''
-  for (let i = 0; i < 40; i += 1) {
-    const res = await post(h, '/answer', body)
-    if (res.status === 200) return
-    last = `status=${res.status} body=${await res.text()}`
-    await new Promise((r) => setTimeout(r, 25))
-  }
-  expect.fail(`/answer 反复未被接受（40 次 ×25ms）：${last}`)
+  const res = await post(h, '/answer', body)
+  if (res.status === 200) return
+  const text = await res.text()
+  expect(res.status, `/answer 未被接受：${text}`).toBe(200)
 }
 
 describe('审批通道的服务端接管（spec/ask-channel.md 决策 3）', () => {

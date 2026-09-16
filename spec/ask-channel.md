@@ -53,6 +53,16 @@ createAskChannel(log, opts) → { askUser, askQuestion, ask(id, decision) }
 - `askUser(question)` / `askQuestion(q)`：append `ask/requested` → 等应答（**有界**，`timeoutMs` 缺省 5 分钟）
   → 等到即返回；**超时 → append `ask/answered{reason:'timeout'}` 并返回「拒绝」**（fail-safe 不破）。
 - `ask(id, decision)`：**宿主调**（HTTP 端点 / TUI / 测试）→ append `ask/answered` → 唤醒等待者。
+- **必须容忍「落盘 ⇄ 折叠」的窗口**（2026-09-15 定位并修）：`EventLog.append` 是**先落盘、后折叠**
+  （`appendEventLine` → `events.push` → `foldEvent`），而 `/events`（以及任何读磁盘的观察者）在**落盘那一刻**
+  就能看到 `ask/requested` ⇒ **比服务端内存 fold 见到它更早**。UI 看到帧后**立刻**应答就会落进这个窗口。
+  两个子窗口，各有一个机制：
+  1. **折叠尚未发生**：`settle` 对「本进程刚写入、尚未折叠」做**有界重试**（20×10ms）——
+     超出仍不在 pending 则照旧按未知/已应答拒。**不把错 id 变成接受**（有单元样本钉住：未知 id 仍被拒，
+     且确实走完了窗口才放弃）。
+  2. **应答早于等待者注册**（`request()` 是 `await append` → 注册等待者两步）：若应答落在两步之间，
+     等待者会一直等到超时 ⇒ **日志说「用户批准了」而运行按拒绝走**。故已应答的决定记一份，
+     `request()` 注册等待者前先查一次（用完即删，不留增长）。
 - **为什么等待者在进程内**：`EventLog` 是单写者（append 前校验 `dev/ino/size`，外部改动即拒）——
   应答必须由**持有同一实例**的那个进程写入。这正好匹配目标架构：`daluo serve` **同进程**既跑会话又服务 UI。
   跨进程应答（另一个终端去批）**不在本里程碑**（要它得先做并发写者/reload-merge，与 M2-11 同一条边界）。
@@ -94,6 +104,10 @@ createAskChannel(log, opts) → { askUser, askQuestion, ask(id, decision) }
 ① 去掉超时即拒（无界等待）→ 判据 2 超时用例红；② 应答不 append 事件 → 判据 1/3 红；
 ③ 重复应答不拒（幂等失效）→ 判据 3 的 409 红；④ 无通道时不 deny（fail-safe 破）→ 判据 2 回归红；
 ⑤ `/answer` 不走路径门 → 越界用例红。
+**竞态的验收方式（如实记）**：子窗口 1（落盘⇄折叠）**无法在单测里确定性复现**（要卡在 `append` 内部那段
+await 里），所以它的判据是**服务端 E2E 在重复真跑下的比例**：修前全量跑 **~2/3 次红**（那条 instant answer），
+修后**连跑 3 次全绿**（1953 passed × 3）。子窗口 2 由「已应答决定记一份」的机制处理，
+其可观测处同一批 E2E 覆盖。**不靠放宽断言**——E2E 仍是**单次**断言（一次应答必须被接受）。
 
 ## Out of Scope（本文不排，附理由）
 

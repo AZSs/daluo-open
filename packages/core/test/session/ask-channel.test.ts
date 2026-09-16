@@ -80,6 +80,15 @@ describe('askChannel：权限 ask（布尔）', () => {
     expect(again.state.asks.pending).toEqual([])
   })
 
+  it('★ 未知 id 应答仍被拒——**有界重试不把错 id 变成接受**（走完窗口才放弃）', async () => {
+    const channel = createAskChannel(await seedLog(await tempDir()))
+    const started = Date.now()
+    await expect(channel.answer('ask-unknown', { allow: true })).rejects.toThrow(/不在队列里/)
+    // 2026-09-15：`settle` 对「本进程刚写入、尚未折叠」的窗口做了 20×10ms 的有界重试。
+    // 这条断言钉住「重试是有的、且是有界的」——负载只会让它更长，不会更短。
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100)
+  })
+
   it('★ 未知/已应答的 id 应答 → 抛（防同一条决定被重复沿用）', async () => {
     const dir = await tempDir()
     const log = await seedLog(dir)
