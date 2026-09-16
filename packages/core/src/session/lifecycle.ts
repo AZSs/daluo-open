@@ -91,7 +91,12 @@ export function selfContainedBoundaries(events: readonly SessionEventType[]): nu
 export interface ForkSessionOptions {
   /** 源日志文件（完整路径）。 */
   sourceFile: string
-  /** fork 截断点（源 seq；缺省 = 源末条，即 fork 整个会话）。越界 fail loud。 */
+  /**
+   * fork 截断点（源 seq；缺省 = 源末条，即 fork 整个会话）。越界 fail loud。
+   * 显式给了就必须落在**回合边界**上（前缀内每个 tool-call 都有对应 `tool/result`）——
+   * 上游口径 "completed-turn prefix"（`types.ts:301`）；不合法时报错并列出两侧最近的合法锚点。
+   * 省略时不校验：fork 整个会话是**忠实复制**，源自己停在半工具调用上不是切割点的问题。
+   */
   atSeq?: number
   /** 新日志文件（完整路径；不得已存在——fork 不覆盖既有会话）。 */
   newFile: string
@@ -140,22 +145,29 @@ export async function forkSession(opts: ForkSessionOptions): Promise<EventLog> {
   if ((await fileIdentity(opts.newFile)) !== undefined) {
     throw new LifecycleUserError(`forkSession: 目标文件 "${opts.newFile}" 已存在（fork 不覆盖既有会话）`)
   }
-  // 新会话 id：主会话约定 `s-<ts>`（与 `s-<ts>.jsonl` 文件名同源——run.ts / makeNewSessionLogFile）。
-  const sessionId = `s-${Date.now()}`
-  // 前缀按源 seq 选（密度由 loadEvents 保证，seq<=atSeq 即前 atSeq 条）；逐事件重写 sessionId，
-  // 其余字段逐字不动（spread 保序保留全部专有字段）。
-  const prefix: SessionEventType[] = events
-    .filter((e) => e.seq <= atSeq)
-    .map((e) => ({ ...e, sessionId }))
-  // 出生记录：seq = 前缀末条 seq + 1（走新会话自己的 seq 链）。
-  const forked: SessionEventType = {
-    sessionId,
-    seq: atSeq + 1,
-    ts: opts.now ? opts.now() : new Date().toISOString(),
-    type: 'session/forked',
-    origin: { file: basename(opts.sourceFile), seq: atSeq, sessionId: first.sessionId },
+  // **身份 = 新文件名**（`s-<ts>.jsonl` → `s-<ts>`）：与主路径同一约定（`run.ts` 也是
+  // `sessionId: \`s-${Date.now()}\`` 配 `s-<ts>.jsonl`），于是「名字唯一 ⇒ 身份唯一」是一件事。
+  // 旧设计在这里另铸 `s-${Date.now()}`、CLI 又另走撞名避让 ⇒ 同一毫秒两次 fork 会得到**同一身份**。
+  const sessionId = basename(opts.newFile).replace(/\.jsonl$/, '')
+  if (sessionId === '') {
+    throw new LifecycleUserError(`forkSession: 目标文件名无法作为会话 id：${opts.newFile}`)
   }
-  await appendEvents(opts.newFile, [...prefix, forked])
+  // 出生记录 = 首事件（spec 决策 2）：新会话**从事件 1 起就自描述**，
+  // 于是复制中途失败留下的半截日志也仍说得出自己是 fork（旧设计把出生记录追加在末尾，中断后来源静默消失）。
+  const created: SessionEventType = {
+    sessionId,
+    seq: 1,
+    ts: opts.now ? opts.now() : new Date().toISOString(),
+    type: 'session/created',
+    forkedFrom: { file: basename(opts.sourceFile), seq: atSeq, sessionId: first.sessionId },
+  }
+  // 复制源 `[2..atSeq]`——**跳过源的 `session/created`**（那是源会话的身份声明，不是我们的），
+  // 逐事件只重写 `sessionId`。因跳过 1 条而重编号恰好与源逐条对齐（源 2..atSeq → 新 2..atSeq），
+  // 于是「除 sessionId 外逐字段一致」可以逐条对拍。
+  const copied: SessionEventType[] = events
+    .filter((event) => event.seq >= 2 && event.seq <= atSeq)
+    .map((event) => ({ ...event, sessionId }))
+  await appendEvents(opts.newFile, [created, ...copied])
   // restore 而非手工构造：读回即校验（seq 链 / schema / 重放），且带回文件身份供后续 append。
   return EventLog.restore(opts.newFile)
 }

@@ -93,7 +93,7 @@ describe('forkSession：锚点必须在**回合边界**上（上游 "completed-t
     expect(cut.snapshot()).toHaveLength(3)
 
     const forked = await forkSession({ sourceFile: cutFile, newFile: join(dir, 'f.jsonl') })
-    expect(forked.snapshot()).toHaveLength(4) // 3 条源事件 + 1 条出生记录：不因末条悬空而拒
+    expect(forked.snapshot()).toHaveLength(3) // 1 条出生记录 + 源 [2..3] 复制：不因源末条悬空而拒
   })
 })
 describe('renameSession', () => {
@@ -151,26 +151,26 @@ describe('forkSession（spec 决策 2 四判据）', () => {
 
     // ① snapshot()[0..seq-1] 与源同区间除 sessionId 外逐字段一致
     const forkEvents = forked.snapshot()
-    expect(forkEvents).toHaveLength(atSeq + 1) // 3 条前缀 + 1 条出生记录
-    const newId = forkEvents[0]!.sessionId
+    expect(forkEvents).toHaveLength(atSeq) // 1 条出生记录 + 源 [2..atSeq] 复制（跳过源自己的出生事件）
+    // ① 首事件是**我们自己的**出生记录（不是把源 session/created 改个 id 抄过来），
+    //    其余逐条与源**序号对齐**（跳过源 seq 1 后重编号恰好落在同一编号上），只差 sessionId。
+    const birth = forkEvents[0]!
+    expect(birth.type).toBe('session/created')
+    const newId = birth.sessionId
     expect(newId).not.toBe('s-src') // sessionId 是身份不是内容——必须重写
-    for (let i = 0; i < atSeq; i++) {
+    for (let i = 1; i < atSeq; i++) {
       expect({ ...source.snapshot()[i]!, sessionId: newId }).toEqual(forkEvents[i])
     }
+    expect(forkEvents[atSeq - 1]!.seq).toBe(atSeq) // 复制到切割点为止
 
     // ② 两边 fold 态 messages 在该前缀上等价（用户视角重放等价）
     const expectedMessages = foldSession(source.snapshot().filter((e) => e.seq <= atSeq)).messages
     expect(forked.state.messages).toEqual(expectedMessages)
 
-    // ③ session/forked 在位且带源文件名 / 源 seq / 源 sessionId
-    const birth = forkEvents.at(-1)!
-    expect(birth.type).toBe('session/forked')
-    if (birth.type === 'session/forked') {
-      expect(birth.origin).toEqual({ file: 's-src.jsonl', seq: atSeq, sessionId: 's-src' })
-      expect(birth.seq).toBe(atSeq + 1) // 新会话自己的 seq 链
-      expect(birth.sessionId).toBe(newId)
-    }
-    expect(forked.state.forkOrigin).toEqual({ file: 's-src.jsonl', seq: atSeq, sessionId: 's-src' })
+    // ③ 出生记录**随首事件**在位（首事件即自描述：复制中途失败也说得出来源）
+    expect(forked.state.forkedFrom).toEqual({ file: 's-src.jsonl', seq: atSeq, sessionId: 's-src' })
+    //    身份取自新文件名（与主路径同一约定）——不再另铸一份
+    expect(newId).toBe('s-fork')
   })
 
   it('★ ④ fork 之后向新会话 append 正常（不因 sessionId 被拒）', async () => {
@@ -193,7 +193,7 @@ describe('forkSession（spec 决策 2 四判据）', () => {
     const dir = await tempDir()
     const source = await seedSource(dir) // 5 条
     const forked = await forkSession({ sourceFile: source.file, newFile: join(dir, 's-fork.jsonl') })
-    expect(forked.snapshot()).toHaveLength(5 + 1) // 全前缀 + 出生记录
+    expect(forked.snapshot()).toHaveLength(5) // 1 条出生记录 + 源 [2..5]（源自己那条 created 不抄）
     expect(forked.state.messages).toHaveLength(4)
   })
 

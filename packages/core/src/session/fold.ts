@@ -89,8 +89,8 @@ export interface FoldedSession {
   title?: string
   /** 归档位（session/archived 最新值；缺省 false；compaction 不触碰）。 */
   archived: boolean
-  /** fork 出生记录（session/forked 的 origin：源文件名 / 截断 seq / 源 sessionId）。 */
-  forkOrigin?: { file: string; seq: number; sessionId: string }
+  /** fork 出生记录（随 `session/created` 一起来：源文件名 / 切割 seq / 源 sessionId）。 */
+  forkedFrom?: { file: string; seq: number; sessionId: string }
   /** 团队协作态（team/* 重放；compaction 不触碰）。 */
   team: FoldedTeam
 }
@@ -167,6 +167,9 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
   switch (event.type) {
     case 'session/created':
       state.sessionId = event.sessionId
+      // 出生记录随出生事件一起来（spec/session-lifecycle.md 决策 2）——首事件即自描述，
+      // 复制中途失败的日志也仍说得出自己是 fork（旧设计把出生记录放末尾，中断后来源静默消失）。
+      if (event.forkedFrom !== undefined) state.forkedFrom = event.forkedFrom
       return state
     case 'message/user':
       state.messages.push({ role: 'user', content: event.content })
@@ -228,11 +231,6 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 归档位（spec/session-lifecycle.md）：同一状态位的翻转（单类型带布尔，对齐 goal/set 的
       // upsert 先例）。归档不移动不改动文件——投影只反映位，缺省 false。
       state.archived = event.archived
-      return state
-    case 'session/forked':
-      // fork 出生记录（spec/session-lifecycle.md 决策 2）：只投影 forkOrigin 供审计/呈现，
-      // 不进 messages（它是元数据不是消息）。
-      state.forkOrigin = { file: event.origin.file, seq: event.origin.seq, sessionId: event.origin.sessionId }
       return state
     case 'command/run':
     case 'command/done':

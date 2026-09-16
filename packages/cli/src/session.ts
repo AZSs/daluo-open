@@ -84,7 +84,8 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
             return 2
           }
         }
-        // 新文件 s-<ts>.jsonl（同 run/chat 约定）；同毫秒撞名递增避让（fork 不覆盖既有会话）
+        // 新文件 s-<ts>.jsonl（同 run/chat 约定）。**文件名即身份**（core 的 forkSession 取 basename 当
+        // sessionId），故这里的「同毫秒撞名递增避让」同时保证了两件事：不覆盖既有会话、且身份不撞。
         let ts = Date.now()
         let newFile = makeNewSessionLogFile(io.cwd, ts)
         while (existsSync(newFile)) newFile = makeNewSessionLogFile(io.cwd, (ts += 1))
