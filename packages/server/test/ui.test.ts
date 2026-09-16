@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
+import { UI_JS } from '../src/ui.ts'
 
 /**
  * Web UI 第一片（spec/web-ui.md）：页面与脚本真的发得出来、**真的接了那几个端点**、
@@ -70,6 +71,13 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       // 审批条：ask/requested → 就地拍板（否则这一片就白接了 M2-12）
       expect(js).toContain("ev.type === 'ask/requested'")
       expect(js).toContain('showAsk')
+      // 对话区（spec/web-ui.md 决策 5）：assistant 文本真走 Markdown、工具真降级成卡片——
+      // 判据跑的是 UI_JS 那份字符串，这里证明**发出去的就是它**（否则那套判据测的是别的东西）
+      expect(js).toBe(UI_JS)
+      expect(js).toContain('mdRender(md, mdParse(part.text))')
+      expect(js).toContain('toolCard(part)')
+      expect(js).toContain("setAttribute('data-state', failed ? 'err' : 'ok')")
+      expect(js).toContain("card.body.hidden = false; card.caret.textContent = '▾'") // 失败默认展开
     } finally {
       await h.close()
     }
