@@ -232,6 +232,43 @@ describe('server HTTP 壳', () => {
     })
   }, 60_000)
 
+  it('★ 启动根优先级：显式目录 > 设置里「上次选的项目」（目录真在）> cwd', async () => {
+    // spec/settings.md 决策 3 修订（2026-09-16）：原话「显式给的目录优先，设置里的『上次项目』不做隐式接管」
+    // 依然成立——但**被 CLI 架空了**（serve 无条件把 shell cwd 当显式目录传），于是界面里选的项目重启就丢。
+    const dir = await tempDir()
+    const 另一个 = await tempDir()
+    const realHome = process.env.HOME
+    const fakeHome = join(dir, 'home')
+    if (!fakeHome.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
+    process.env.HOME = fakeHome
+    try {
+      await mkdir(join(fakeHome, '.config', 'daluo'), { recursive: true })
+      const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
+      const 起服务 = async (cwd: string | undefined): Promise<string> => {
+        const server = createDaluoServer({ llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () => new Response('{}')) as unknown as typeof fetch), ...(cwd === undefined ? {} : { cwd }), guardian: false })
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+        const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        const auth = await fetch(`${base}/auth`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }) })
+        const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+        const ws = (await (await fetch(`${base}/workspace`, { headers: { cookie } })).json()) as { root: string }
+        server.closeAllConnections()
+        await new Promise<void>((r) => server.close(() => r()))
+        return ws.root
+      }
+      // ① 设置里记着「上次选的项目」且目录真在 → 没给显式目录时用它
+      await writeFile(settingsFile, JSON.stringify({ version: 1, values: { 'workspace.activeRoot': await (await import('node:fs/promises')).realpath(另一个) } }))
+      expect(await 起服务(undefined), '没给显式目录 → 用设置里记住的那个').toBe(await (await import('node:fs/promises')).realpath(另一个))
+      // ② 显式给了目录 → **它赢**（那条老决策不变：在 A 起的服务不该偷偷服务 B）
+      const 显式 = await (await import('node:fs/promises')).realpath(dir)
+      expect(await 起服务(显式), '显式目录优先').toBe(显式)
+      // ③ 设置里记的目录**已经不在了** → 回落 process.cwd()（设置坏了/项目删了都不该让服务起不来）
+      await writeFile(settingsFile, JSON.stringify({ version: 1, values: { 'workspace.activeRoot': join(dir, '不存在的项目') } }))
+      expect(await 起服务(undefined)).toBe(await (await import('node:fs/promises')).realpath(process.cwd()))
+    } finally {
+      process.env.HOME = realHome
+    }
+  }, 60_000)
+
   it('★ /settings：只认白名单里的界面偏好；未知键与别人的键**原样保留**；值一律归一化', async () => {
     // spec/settings.md 决策 5。两条纪律：①**白名单**（网页没理由去写工作区根/模型清单）；
     // ②设置文件里还有别的键（甚至别的工具写的），保存时**不许抹掉**（core saveSettings 保证）。

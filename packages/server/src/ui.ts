@@ -875,6 +875,8 @@ export const UI_JS = `(function () {
 
   function subscribe(name, jumpSeq) {
     current = name
+    // 记住「刚才在看哪个会话」（**视图态**，存这台浏览器；刷新/重开回到这里——见文件末尾的恢复逻辑）
+    try { localStorage.setItem('daluo.session', name) } catch (e) { /* 隐私模式等：记不住就算了，不影响用 */ }
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
@@ -1740,6 +1742,8 @@ export const UI_JS = `(function () {
   function newSession() {
     if (es) { es.close(); es = null }
     current = null
+    // 「新会话」= 我不想回到刚才那条了 ⇒ 连记忆也清掉（否则下次刷新又把它捞回来，与这一下矛盾）
+    try { localStorage.removeItem('daluo.session') } catch (e) { /* 隐私模式等 */ }
     stream().textContent = ''
     note('新会话：下一条消息会开一个新会话（现在没有选中任何日志）。')
     $('title').textContent = ''
@@ -1906,6 +1910,22 @@ export const UI_JS = `(function () {
   $('mode').onclick = toggleMode
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }
+  /**
+   * 恢复「刚才在看的会话」：刷新/重开页面回到原来那条。
+   * 只在**列表里真的有它**时才订（会话可能已被删除/归档）——找不到就停在空态，不报错也不订一个不存在的。
+   */
+  function restoreSession() {
+    var want = null
+    try { want = localStorage.getItem('daluo.session') } catch (e) { want = null }
+    if (!want) return
+    loadSessions().then(function () {
+      var 在列表里 = [...document.querySelectorAll('.sessrow button.sess')].some(function (b) { return b.title === want })
+      if (在列表里) subscribe(want)
+      else { try { localStorage.removeItem('daluo.session') } catch (e) { /* 同上 */ } }
+    })
+  }
+
   loadSessions()
+  restoreSession()
 })()
 `
