@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import type { Step } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
-import { foldToLlmMessages } from './to-llm.ts'
+import { attachReasoningToLastToolTurn, foldToLlmMessages } from './to-llm.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
 import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
@@ -41,6 +41,15 @@ export interface RequestStepConfig {
 
 export function createRequestStep(config: RequestStepConfig = {}): Step {
   const textNext = config.textNext ?? 'end'
+  /**
+   * 上一轮（带工具调用那一轮）的思维链——**只活在这一轮 run 的内存里**（`createRequestStep` 每次 run 建一份）。
+   *
+   * 为什么需要（spec/llm-transport.md 演进3）：该 provider 在思考模式下明文要求
+   * 「The `reasoning_content` in the thinking mode must be passed back to the API.」，
+   * 不回传就吃 400。它**仍不进日志**（决策 Q1 不变：reasoning 不是会话真相）——
+   * 代价如实写在 spec 里：**跨进程续跑**时拿不回来，那种情况下这一层保护不在。
+   */
+  let carryReasoning: string | undefined
   return {
     id: 'request',
     run: async (ctx, log: EventLog) => {
@@ -231,7 +240,9 @@ if (log.state.planMode) {
       if (block) chatMessages = injectUserContext(chatMessages, block)
 
       const pending = { messages: chatMessages, model: llm.model }
-      const request = dispatchRequestPoint(decision, pending)
+      const dispatched = dispatchRequestPoint(decision, pending)
+      // 回传思维链**在决策点之后**做：plugin 可能整段重写消息，挂完再被换掉就白挂了
+      const request = { ...dispatched, messages: attachReasoningToLastToolTurn(dispatched.messages, carryReasoning) }
 
       // LLM 调用错误经 on/error 决策点（plugin 可拦/改/吞）——spec/scheduler.md §5 + decision-points
       let response
@@ -254,6 +265,9 @@ if (log.state.planMode) {
             ...(ctx.signal ? { signal: ctx.signal } : {}),
           })
         }
+        // 记住这一轮的思维链：**只在它要求调工具时才留**——文本轮之后不会再发「带工具调用的助手轮」，
+        // 留着只会在下一轮把它挂到一条更早的消息上（那是错的：provider 认的是它刚产出的那一轮）。
+        carryReasoning = response.tool_calls !== undefined && response.tool_calls.length > 0 ? response.reasoning : undefined
         // 预算：真实 usage 累计（spec/budget.md；与下面的估算器校准同源于 response.usage）
         if (ctx.budgetState && response.usage) {
           ctx.budgetState.tokens += response.usage.promptTokens + response.usage.completionTokens

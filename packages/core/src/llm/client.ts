@@ -13,7 +13,12 @@ import {
 /** LLM 消息（含 tool role——tool 循环用，spec/tool-loop.md）。 */
 export type ChatMessage =
   | { role: 'user' | 'system'; content: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: LlmToolCallWire[] }
+  /**
+   * 助手轮。`reasoning_content` 是**线协议字段**（不是我们会话日志里的东西）：
+   * 该 provider 在思考模式下明文要求把它回传（spec/llm-transport.md 演进3），
+   * 所以它由 request step 从**上一轮响应**里带回来（只活在单次 run 的内存里，见那里的注释）。
+   */
+  | { role: 'assistant'; content: string | null; tool_calls?: LlmToolCallWire[]; reasoning_content?: string }
   | { role: 'tool'; tool_call_id: string; content: string }
 
 /**

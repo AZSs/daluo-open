@@ -174,7 +174,7 @@ export class LlmClient {
   发现流式没账，读侧 `daluo usage` 会显示「N 轮无 usage 记录」（`requests` 与 `withUsage` 分开报正是为此），
   届时按现场证据再加——不提前猜。
 
-## 演进3：思考模式的 `reasoning_content` 未回传 → 上游 400（2026-09-15 真跑实测，**未修**）
+## 演进3：思考模式的 `reasoning_content` 未回传 → 上游 400（2026-09-15 真跑实测；**2026-09-16 已修**）
 
 站点编排那次真跑里，第二次 `verify_work` 调用**启动即失败**，回包是 hub 的上游错误（原文）：
 
@@ -192,6 +192,33 @@ HTTP 400 {"error":{"type":"upstream_error","code":"upstream_error",
   SessionEvent 契约是基座第一块石头，加字段要先改 spec + 测试）。
 - **方向（未拍板）**：① 助手轮保留并回传 `reasoning_content`（需在 `message/assistant` 上加**可选**字段）；
   ② 对该 provider 关闭思考模式；③ 把「需回传 reasoning」做成 provider 配置项。
+
+### 复核与修法（2026-09-16）
+
+**先取对照**（原案要求的）：用真实 provider 试了 **8 种请求形状**——单轮/两轮工具回环、结尾是 `tool` /
+追加 `user`、带正文的工具轮、`content` 为空串、流式、带与不带 `reasoning_content`——**全部成功，
+今天的路由复现不出来**。错误类型是 hub 的 `upstream_error`（上游校验），所以「只在那一次出现」
+最可能是**上游侧差异**，不是我们的请求形状。
+
+**既然复现不了，就不假装复现**：按 provider 的**错误原文**实现一个假 provider 当**回归样本**——
+它在「历史里最后一条带 `tool_calls` 的 assistant 缺 `reasoning_content`」时回 400 + 那句原文。
+当前代码下这个样本**红**（与事故同一失败模式），修完**绿**（`packages/core/test/agent/thinking-roundtrip.test.ts`）。
+
+**修法**：运行内保留上一轮（带工具调用那一轮）的 `reasoning_content`，构造下一个请求时把它挂回**最后一条**
+带 `tool_calls` 的 assistant 消息（`to-llm.ts` 的纯函数 `attachReasoningToLastToolTurn`，在决策点之后挂——
+plugin 可能整段重写消息）。三条边界写清楚：
+
+- **不进日志**：决策 Q1 不变（reasoning 不是会话真相），所以它**只活在单次 run 的内存里**
+  （`createRequestStep` 每次 run 建一份）。`ChatMessage` 上的 `reasoning_content` 是**线协议字段**，
+  与会话事件契约无关。
+- **跨进程续跑拿不回来**（`--resume`/重启后继续那条路）：那种情况下这一层保护不在。要让续跑也安全，
+  得把 reasoning 落进日志（契约演进 + 日志体积）——**未拍板，别顺手做**。
+- **只在工具轮保留**：文本轮之后不会再发「带工具调用的助手轮」，留着只会在下一轮把它挂到更早的消息上
+  （provider 认的是它刚产出的那一轮）。
+
+**顺带更正同时段的一处误判**：Web 端「Think 块」那次我记了「真模型下没观察到推理块」——那是**我提问太简单**
+（模型没进思考）+ 采样错过。用难一点的提问实测：**块出现、表头「思考中…」、73 字推理正文**
+（且服务端确实在广播 `{"reasoning":…}` 帧：一次采样收到 75 帧 / 205 字）。
 - **顺带更正一处误记**：这次失败落进 `tool/result` 时 `output` 是**对象** `{error: "…"}`，我一开始当
   「形态不一致」记下——查过是**既有设计**：`tool-dispatch.ts:254` 把非成功结果统一写成 `{error: message}`，
   而 schema 里 `tool/result.output` 就是 `z.unknown()`（`session/event/schema.ts:85`）。不是异常，撤回该疑问。
