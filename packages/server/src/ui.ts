@@ -709,6 +709,7 @@ export const UI_JS = `(function () {
    */
   function openLive(name) {
     closeLive()
+    closePicker() // 同上：跑起来了就把模态收掉，别压着正文
     liveEs = new EventSource('/live?session=' + encodeURIComponent(name))
     liveEs.onmessage = function (m) {
       var frame
@@ -840,6 +841,9 @@ export const UI_JS = `(function () {
 
   function send(e) {
     if (e) e.preventDefault()
+    // **全屏模态不该压着正在跑的页面**（用户实测反馈：选择项目目录那个弹窗一直开着，把流式正文挡住了）。
+    // 发送即收起：这一下之后页面要开始出东西了。
+    closePicker()
     var prompt = $('prompt').value.trim()
     if (!prompt || $('send').disabled) return
     $('prompt').value = ''
@@ -1054,6 +1058,7 @@ export const UI_JS = `(function () {
   }
 
   $('prompt').oninput = function () { syncSend(); scheduleRefs() }
+  $('prompt').onfocus = closePicker // 点输入框 = 要打字，不该被模态挡着
   $('prompt').onclick = scheduleRefs
   $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
   syncSend()

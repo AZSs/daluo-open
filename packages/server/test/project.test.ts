@@ -285,6 +285,13 @@ describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => 
       // 切完**整页重载**——「界面说切了、底下没切」是最难查的一类问题，从设计上避免
       expect(js).toContain('location.reload()')
       expect(js).toContain('function loadWorkspace')
+      // **全屏模态不许压着正在跑的页面**（用户实测反馈）：发送 / 流式开始 / 点输入框都收起它
+      expect(js).toContain('closePicker()') // 这三处都要有调用点
+      const sendAt = js.indexOf("function send(e) {")
+      expect(js.slice(sendAt, sendAt + 400), '发送时先收起选择器').toContain('closePicker()')
+      const liveAt = js.indexOf('function openLive(name) {')
+      expect(js.slice(liveAt, liveAt + 200), '流式开始时收起选择器').toContain('closePicker()')
+      expect(js, '点输入框也收起').toContain("$('prompt').onfocus = closePicker")
       // 错误按服务端 code 显示（切不动时要说清是越界还是忙）
       expect(js).toContain("res.j.code")
       expect(() => new Function(js)).not.toThrow()
