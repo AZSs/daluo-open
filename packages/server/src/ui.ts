@@ -118,6 +118,7 @@ form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;posit
 .refrow .rpath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .refnote{font-size:11px;color:var(--muted);padding:.3rem .55rem}
 textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
+textarea.drop{border-color:var(--accent);background:var(--soft)}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 /* 文件面板（spec/web-files.md 呈现侧）：左侧栏是会话，右侧栏是工作区文件——两个「列表」分柱，
@@ -170,7 +171,7 @@ body{background:var(--bg,#fff)}
   <section>
     <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="send">发送</button></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="primary" id="send">发送</button></form>
   </section>
   <aside class="files" id="files-panel" hidden>
     <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
@@ -743,6 +744,45 @@ export const UI_JS = `(function () {
     return ev.type
   }
 
+  /**
+   * 附件上传（spec/attachments.md）：落盘到工作区 .daluo/uploads/（专用收件箱：只加新文件、不覆盖），
+   * 成功后把路径**插成 @ 提及**（提及是纯文本，零契约变更）。
+   * 三条如实：①超上限时**给另一条路**（大文件直接放进工作区再 @ 引用），不只说「失败了」；
+   * ②非文本**明说模型拿不到内容**；③失败按服务端 code/措辞显示，不吞。
+   */
+  function insertAtCaret(text) {
+    var ta = $('prompt')
+    var caret = ta.selectionStart === null ? ta.value.length : ta.selectionStart
+    var prev = caret > 0 ? ta.value.charAt(caret - 1) : ''
+    // 用 NL（String.fromCharCode(10)）而不是转义写法：本文件是 TS 模板字面量里的字符串，
+    // 转义在这里会**变成真换行**把 JS 字符串截断（这个坑今天栽了第 8 次，所以改用 charCode 比较）
+    var need = prev !== '' && prev !== ' ' && prev !== NL ? ' ' : ''
+    ta.value = ta.value.slice(0, caret) + need + text + ' ' + ta.value.slice(caret)
+    var pos = caret + need.length + text.length + 1
+    ta.setSelectionRange(pos, pos)
+    syncSend()
+  }
+
+  function uploadFile(file) {
+    if (file.size === 0) return note('附件：' + file.name + ' 是空文件，跳过')
+    if (file.size > 1048576) {
+      return note('附件：' + file.name + ' 超过 1MB 上限（与请求体上限同源，不另开特例）——' +
+        '大文件请直接放进工作区，再用 @ 引用它（本机 cp 一次，没有中间层）')
+    }
+    note('上传中：' + file.name + ' …')
+    fetch('/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: file })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) {
+          return note('附件失败：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）')
+        }
+        insertAtCaret('@' + res.j.path)
+        note('已落盘 ' + res.j.path + '（' + res.j.bytes + ' 字节）并插入提及' +
+          (res.j.textLike === true ? '' : '——**非文本**：' + (res.j.note || '模型拿不到内容')))
+      })
+      .catch(function (e) { note('附件失败：' + e) })
+  }
+
   function send(e) {
     if (e) e.preventDefault()
     var prompt = $('prompt').value.trim()
@@ -1138,6 +1178,22 @@ export const UI_JS = `(function () {
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
   $('files-close').onclick = function () { setFiles(false) }
   if (localStorage.getItem('daluo.files') === '1') setFiles(true)
+  $('attach').onclick = function () { $('file-input').click() }
+  $('file-input').onchange = function (e) {
+    var files = Array.from(e.target.files || [])
+    files.forEach(uploadFile)
+    e.target.value = '' // 同一个文件连传两次也要能触发
+  }
+  // 拖进来：dragover 必须 preventDefault，否则浏览器会把它当导航（整页替换成那个文件）
+  $('prompt').ondragover = function (e) { e.preventDefault(); $('prompt').className = 'drop' }
+  $('prompt').ondragleave = function () { $('prompt').className = '' }
+  $('prompt').ondrop = function (e) {
+    e.preventDefault()
+    $('prompt').className = ''
+    var files = Array.from((e.dataTransfer && e.dataTransfer.files) || [])
+    if (files.length === 0) return
+    files.forEach(uploadFile)
+  }
   $('filter').oninput = function () { loadSessions(); scheduleSearch() }
   $('new-session').onclick = newSession
   $('wsgroup').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }

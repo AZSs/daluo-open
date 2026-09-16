@@ -12,7 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
@@ -23,6 +23,8 @@ import {
   searchSessions,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
+import { daluoDirOf } from '@daluo/core'
+import { isWithinDir } from '@daluo/core/internal'
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/internal'
@@ -174,22 +176,57 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
  */
 const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
 
+/**
+ * 附件收件箱（spec/attachments.md 决策 1/2）：`<工作区>/.daluo/uploads`。
+ * **上限不另开特例**——就是请求体上限：给上传开一个更大的口子等于在传输硬化上开洞，
+ * 而这个功能要的是「小文件收件箱」（1MB ≈ 25 万 token 文本）。超限如实告诉用户另一条路（直接 cp 进工作区）。
+ */
+const UPLOADS_SUBDIR = 'uploads'
+/** 重名后缀最多试这么多个（再冲突就明拒，不做无界循环）。 */
+const MAX_UPLOAD_SUFFIX = 100
+
+/** 上传文件名：**只取 basename** + 剥控制字符 + 长度上限；空/`.`/`..` → 用户错误。 */
+function safeUploadName(raw: string): string {
+  const flat = raw.replace(/\\/gu, '/')
+  const name = basename(flat).replace(/[\u0000-\u001f\u007f]/gu, '').trim()
+  if (name === '' || name === '.' || name === '..') {
+    throw new Error(`文件名不可用：${JSON.stringify(raw)}`)
+  }
+  return name.length > 120 ? name.slice(0, 120) : name
+}
+
+/** 按读面同一条规则判「是不是文本」：含 NUL 或非法 UTF-8 ⇒ 非文本（**不**据此拒绝，只是如实标）。 */
+function looksLikeText(bytes: Buffer): boolean {
+  if (bytes.includes(0)) return false
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** 会话检索：一页的缺省与上限（判据：超上限**拒绝**而不是静默截断——与文件读面同一条口径）。 */
 const DEFAULT_SEARCH_LIMIT = 20
 const MAX_SEARCH_LIMIT = 100
 
 /**
- * 读 body：**按字节**计量（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符但有 ~1.2MB）。
- * 超限**不掐连接**：继续 drain（丢弃）到请求结束，让调用方收到真正的 **413**——
+ * 读 body 的**字节**：二进制安全。
+ *
+ * **为什么需要它（真 bug 的教训）**：适配器原先把请求体 `toString('utf8')` 再交给 seam，
+ * 于是**非 UTF-8 的字节在路上就被改掉**（非法序列变成 U+FFFD）——附件上传的「逐字节原样存」这条判据
+ * 当场把它抓了出来（判据 5）。文本走法不变（`readCappedBody` 是它的薄包装）。
+ *
+ * 上限语义：**按字节**计量（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符但有 ~1.2MB）。
+ * 超限**不掐连接**：立刻定案（丢弃已收的），让调用方收到真正的 **413**——
  * 旧实现 `req.destroy()` 会让客户端只看到连接被拆（既非 413 也非 500，错误语义不诚实）。
  */
-function readCappedBody(req: IncomingMessage, limit: number): Promise<{ text: string; tooLarge: boolean }> {
+function readCappedBytes(req: IncomingMessage, limit: number): Promise<{ bytes: Buffer; tooLarge: boolean }> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let bytes = 0
-    let tooLarge = false
     let settled = false
-    const finish = (result: { text: string; tooLarge: boolean }): void => {
+    const finish = (result: { bytes: Buffer; tooLarge: boolean }): void => {
       if (settled) return
       settled = true
       resolve(result)
@@ -200,15 +237,22 @@ function readCappedBody(req: IncomingMessage, limit: number): Promise<{ text: st
         chunks.length = 0 // 丢弃已收的（不再持有大 body；内存上界 ≈ limit + 单 chunk）
         // **立刻定案**：不等 body drain 完（二次自审实测：等 drain 会让「声明 50MB 只发 2KB」的
         // 请求 2s 内拿不到任何响应，占住连接直到 Node 的 requestTimeout）。
-        finish({ text: '', tooLarge: true })
+        finish({ bytes: Buffer.alloc(0), tooLarge: true })
         return
       }
       chunks.push(chunk)
     })
-    req.on('end', () => finish({ text: Buffer.concat(chunks).toString('utf8'), tooLarge: false }))
+    req.on('end', () => finish({ bytes: Buffer.concat(chunks), tooLarge: false }))
     req.on('error', reject)
   })
 }
+
+/** 文本读法（`/chat` `/answer` 这些 JSON 体用）：字节 → UTF-8 字符串。 */
+async function readCappedBody(req: IncomingMessage, limit: number): Promise<{ text: string; tooLarge: boolean }> {
+  const { bytes, tooLarge } = await readCappedBytes(req, limit)
+  return { text: tooLarge ? '' : bytes.toString('utf8'), tooLarge }
+}
+
 
 function newLogFile(activeRoot: string, ts: number): string {
   const dir = join(activeRoot, '.daluo', 'sessions')
@@ -555,6 +599,56 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           ...(sessionIndex ? { index: sessionIndex } : {}),
         })
         return json(200, { hits, filesScanned, skipped }, NOSNIFF)
+      }
+      // 附件上传（spec/attachments.md）：**专用收件箱**——只往 `<工作区>/.daluo/uploads/` 加**新**文件、
+      // 永不覆盖（重名加后缀）、上限与请求体上限同源。写面被目录限定，故不逐次走审批（理由写进 spec 决策 3）。
+      if (method === 'POST' && url.pathname === '/upload') {
+        let uploadName: string
+        try {
+          uploadName = safeUploadName(url.searchParams.get('name') ?? '')
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' }, NOSNIFF)
+        }
+        // Web Request 的 arrayBuffer：载体无关（自定义载体照样能用），且**二进制安全**——
+        // 不走 request.text()（那会把非 UTF-8 的字节改掉，而"原样存"是这条能力的判据之一）
+        const bytes = Buffer.from(await request.arrayBuffer())
+        if (bytes.length === 0) return json(400, { error: '空文件（0 字节）不上传', code: 'bad-request' }, NOSNIFF)
+        if (bytes.length > MAX_BODY_BYTES) {
+          return json(413, {
+            error: `超过 ${MAX_BODY_BYTES} 字节上限（与请求体上限同源，不另开特例）：大文件请直接放进工作区再用 @ 引用`,
+            code: 'too-large',
+          }, NOSNIFF)
+        }
+        const dir = join(daluoDirOf(activeRoot), UPLOADS_SUBDIR)
+        mkdirSync(dir, { recursive: true })
+        // 永不覆盖：撞名就加后缀（做了两次防线：basename 已排除分隔符 + 这里的包含判定兜底）
+        let target = join(dir, uploadName)
+        let suffix = 0
+        while (existsSync(target)) {
+          if (suffix >= MAX_UPLOAD_SUFFIX) {
+            return json(409, { error: `同名文件太多（已到 ${MAX_UPLOAD_SUFFIX} 个后缀），换个名字再传`, code: 'busy' }, NOSNIFF)
+          }
+          suffix += 1
+          const dot = uploadName.lastIndexOf('.')
+          const stem = dot > 0 ? uploadName.slice(0, dot) : uploadName
+          const ext = dot > 0 ? uploadName.slice(dot) : ''
+          target = join(dir, `${stem}-${suffix}${ext}`)
+        }
+        const relative = `.daluo/${UPLOADS_SUBDIR}/${basename(target)}`
+        if (!isWithinDir(activeRoot, target)) {
+          return json(400, { error: '上传目标越界', code: 'outside-workspace' }, NOSNIFF)
+        }
+        // **原样落字节**（不是「读成字符串再写回去」——那会改掉非 UTF-8 的字节）
+        await writeFile(target, bytes)
+        const textLike = looksLikeText(bytes)
+        return json(200, {
+          name: basename(target),
+          path: relative,
+          bytes: bytes.length,
+          textLike,
+          // 如实说清两种结局：非文本落盘了但**模型拿不到内容**（读面只回文本）
+          ...(textLike ? {} : { note: '非文本（含 NUL 或非法 UTF-8）：已落盘，但读面只回文本——模型拿不到内容' }),
+        }, NOSNIFF)
       }
       // 会话内模型切换（spec/session-model.md）。目录探不到**不是** 500：回 {models, failure}——
       // 页面据此知道自己看的是不完整清单（上游「isolated provider failures」在单 endpoint 下的对应物）。
@@ -1050,7 +1144,8 @@ async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooL
     else if (Array.isArray(v)) headers[k] = v.join(', ')
   }
   const withBody = method !== 'GET' && method !== 'HEAD'
-  const read = withBody ? await readCappedBody(req, MAX_BODY_BYTES) : undefined
+  // **传字节不传字符串**：toString('utf8') 会把非 UTF-8 的字节改掉（附件上传判据抓到的真 bug）
+  const read = withBody ? await readCappedBytes(req, MAX_BODY_BYTES) : undefined
   const urlHost = headers.host ?? 'localhost' // 仅用于构造 URL；**不会**被当作 Host 传给围栏
   const ac = new AbortController()
   req.on('close', () => ac.abort())
@@ -1060,7 +1155,7 @@ async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooL
       method,
       headers,
       signal: ac.signal,
-      ...(read !== undefined && !read.tooLarge ? { body: read.text } : {}),
+      ...(read !== undefined && !read.tooLarge ? { body: read.bytes } : {}),
     }),
   }
 }
