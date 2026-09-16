@@ -773,6 +773,8 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
   手写挂载塞回 server），每条还原后 md5 一致。
 - `npm run check` = 2113 passed / 7 skipped；公开面快照按流程 `npm run api:surface` 更新（26 处新增，写进提交说明）。
 
+**本笔 = `89aa302`**（`feat(plugin)`，spec 与实现同 commit；另 `8d3b75f` 是拍板记录那笔）。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
