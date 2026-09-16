@@ -33,9 +33,29 @@ import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, readWorkspaceText } from './files.ts'
+import {
+  listChildDirs,
+  pickerRoots,
+  projectNameOf,
+  realpathOrUndefined,
+  resolvePickableDir,
+} from './project.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 import type { SessionIndex } from '@daluo/core'
+import {
+  WorkspaceLog,
+  findWorkspaceByRoot,
+  globalSettingsFile,
+  globalWorkspaceRegistryFile,
+  loadSettings,
+  saveSettings,
+  setSetting,
+  stringListSetting,
+  stringSetting,
+  SETTING_ACTIVE_WORKSPACE_ROOT,
+  SETTING_PICKER_ROOTS,
+} from '@daluo/core/internal'
 
 import {
   DEFAULT_SESSION_TTL_MS,
@@ -188,15 +208,15 @@ function readCappedBody(req: IncomingMessage, limit: number): Promise<{ text: st
   })
 }
 
-function newLogFile(cwd: string, ts: number): string {
-  const dir = join(cwd, '.daluo', 'sessions')
+function newLogFile(activeRoot: string, ts: number): string {
+  const dir = join(activeRoot, '.daluo', 'sessions')
   mkdirSync(dir, { recursive: true })
   return join(dir, `s-${ts}.jsonl`)
 }
 
 /** 会话目录（与 CLI 同约定：`cwd/.daluo/sessions`）。 */
-function sessionsDirOf(cwd: string): string {
-  return join(cwd, '.daluo', 'sessions')
+function sessionsDirOf(activeRoot: string): string {
+  return join(activeRoot, '.daluo', 'sessions')
 }
 
 /** 分页单页上限（spec/web-transport.md §6）：有界——分页的意义就是传输窗口，不设限等于没分页。 */
@@ -207,8 +227,8 @@ const MAX_PAGE_LIMIT = 1000
  * `lastActiveMs` 取 mtime——D5 的侧栏要显示「标题 + 相对时间」，而 dsh 的侧栏正是这两样。
  * **一条坏日志不中断整表**（同 `daluo ls` 的容错）：restore 失败的仍列出，只是没有标题。
  */
-async function sessionSummaries(cwd: string): Promise<{ name: string; title?: string; lastActiveMs: number }[]> {
-  const dir = join(cwd, '.daluo', 'sessions')
+async function sessionSummaries(activeRoot: string): Promise<{ name: string; title?: string; lastActiveMs: number }[]> {
+  const dir = join(activeRoot, '.daluo', 'sessions')
   let files: string[]
   try {
     files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
@@ -250,7 +270,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const channels = new Map<string, AskChannel>()
   /** 当前这次 run 的通道（每次 /chat 一个；由 onSessionLog 在日志就绪时赋值）。 */
   let runningChannel: AskChannel | undefined
-  const cwd = opts.cwd ?? process.cwd()
+  /**
+   * **活动工作区根**：可被 `POST /workspace` 切换（spec/settings.md 决策 3）。
+   * 启动值 = `opts.cwd ?? process.cwd()`（**显式给的目录优先**；设置里的「上次项目」不做隐式接管——
+   * 那会让「在 A 目录起的服务」实际服务 B，属于惊吓不属于便利）。
+   */
+  let activeRoot = opts.cwd ?? process.cwd()
   const runner = new AgentRunner()
   const enableMemory = opts.enableMemory ?? true
   const enableIndex = opts.enableSessionIndex ?? true
@@ -272,7 +297,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (opts.tools) return { tools: opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
-      cwd,
+      cwd: activeRoot,
       env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
       enableMemory,
       enableSessionIndex: enableIndex,
@@ -283,6 +308,25 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       ...(assembly.memory ? { memory: assembly.memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
       ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),
+    }
+  }
+
+  /**
+   * 切换活动工作区根（spec/settings.md 决策 3）：**作废并关闭缓存的工具装配**——
+   * 装配里捕获了旧根（policy 白名单、会话检索索引、结构图都按旧根建过），不换就等于
+   * 「界面说切了、底下没切」。旧装配关掉；下一次请求按新根懒重建。
+   */
+  async function switchRoot(next: string): Promise<void> {
+    if (next === activeRoot) return
+    activeRoot = next
+    const stale = toolsAssembly
+    toolsAssembly = undefined
+    if (stale !== undefined) {
+      try {
+        await (await stale).close()
+      } catch {
+        /* 关不掉不该拦住切换：新装配照样能建 */
+      }
     }
   }
 
@@ -342,7 +386,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const decision = new Context()
         // 默认安全装配（同 CLI）：cwd 白名单 + bash 禁命令 + OS 沙箱注入
         decision.on('tools/pre-execute', createPolicy({
-          cwd,
+          cwd: activeRoot,
           enableBashSandbox: true,
           ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
           // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
@@ -377,8 +421,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           let logFile: string
           try {
             logFile = chat.logFile !== undefined
-              ? resolveSessionFile(sessionsDirOf(cwd), chat.logFile)
-              : newLogFile(cwd, ts)
+              ? resolveSessionFile(sessionsDirOf(activeRoot), chat.logFile)
+              : newLogFile(activeRoot, ts)
           } catch (error) {
             return json(400, { error: error instanceof Error ? error.message : String(error) })
           }
@@ -396,7 +440,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             enableSubagent: true,
             enableWorkflow: true,
             enableTeam: true,
-            toolResultsDir: toolResultsDirOf(cwd),
+            toolResultsDir: toolResultsDirOf(activeRoot),
             compact,
             // `@` 引用指引（spec/file-reference.md 决策 4）：**常驻**一段固定文本——
             // 与上游同款（它按 agent 注册一次常驻），且**每次请求完全相同** ⇒ 对提示词缓存友好。
@@ -433,7 +477,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 脚本只允许同源（/ui.js）、连接只允许同源（/events /chat /sessions /answer）、无外部资源。
         // 主题接缝（spec/web-ui.md 决策 4）：用户 token 覆盖注入在页面自带样式**之后** ⇒ 用户优先
         const theme = themeStyleTag(homedir())
-        return new Response(uiHtml(cwd, theme.css), {
+        return new Response(uiHtml(activeRoot, theme.css), {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
@@ -447,7 +491,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
-          file = resolveSessionFile(sessionsDirOf(cwd), name)
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
@@ -477,18 +521,81 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         const { sessionIndex } = await buildTools()
         const { hits, filesScanned, skipped } = await searchSessions({
-          dir: sessionsDirOf(cwd),
+          dir: sessionsDirOf(activeRoot),
           query,
           limit,
           ...(sessionIndex ? { index: sessionIndex } : {}),
         })
         return json(200, { hits, filesScanned, skipped }, NOSNIFF)
       }
+      // 项目（工作区）选择与切换（spec/settings.md 决策 2/3）：让用户自己选目录，**选中即登记 + 记住 + 当场生效**。
+      if (method === 'GET' && url.pathname === '/workspace') {
+        const settings = await loadSettings(globalSettingsFile())
+        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
+        const real = await realpathOrUndefined(activeRoot)
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        return json(200, {
+          root: activeRoot,
+          name: projectNameOf(activeRoot),
+          roots,
+          lastActive: stringSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT) ?? null,
+          registered: real !== undefined && findWorkspaceByRoot(log.state, real) !== undefined,
+        }, NOSNIFF)
+      }
+      // 浏览面（spec/settings.md 决策 2）：**只列目录**、限定在允许根内、空路径 = 第一个根（缺省 HOME）。
+      // 本面按设计回吐绝对路径（选项目要的就是路径），与 `/files` 那条「绝不回绝对路径」的纪律不冲突。
+      if (method === 'GET' && url.pathname === '/fs-dirs') {
+        const settings = await loadSettings(globalSettingsFile())
+        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
+        try {
+          return json(200, await listChildDirs(roots, url.searchParams.get('path') ?? ''), NOSNIFF)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
+      }
+      if (method === 'POST' && url.pathname === '/workspace') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { path?: unknown }
+        if (typeof wanted.path !== 'string') return json(400, { error: '缺 path（要切换到的目录）', code: 'bad-request' })
+        // 有会话在跑就**明拒**：切根会关掉它正在用的外部资源（LSP/MCP/索引），
+        // 与其把它拆一半，不如让用户知道「等它结束再切」（上游那条「不近似」的同一种态度）
+        if (channels.size > 0) {
+          return json(409, { error: '有会话在跑：切项目会拆掉它正在用的资源，等它结束再切', code: 'busy' })
+        }
+        const settingsFile = globalSettingsFile()
+        const settings = await loadSettings(settingsFile)
+        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
+        let target: string
+        try {
+          target = await resolvePickableDir(roots, wanted.path)
+        } catch (error) {
+          const { status, body: errBody } = fileErrorStatus(error)
+          return json(status, errBody, NOSNIFF)
+        }
+        // 顺序有讲究：**先登记、再写设置、最后切换**——任何一步失败都不会留下「记住了但没登记」的半截状态
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        const created = await log.create({ root: target, title: projectNameOf(target) })
+        await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
+        await switchRoot(target)
+        return json(200, {
+          root: activeRoot,
+          name: projectNameOf(activeRoot),
+          workspaceId: created.workspaceId,
+          registered: true,
+        }, NOSNIFF)
+      }
       // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。
       // 候选是「辅助」：路径门与遍历纪律都在 refs.ts（起点复用 M2-3 那道门、子项不跟随软链）。
       if (method === 'GET' && url.pathname === '/refs') {
         try {
-          return json(200, await listCandidates(cwd, url.searchParams.get('query') ?? ''), NOSNIFF)
+          return json(200, await listCandidates(activeRoot, url.searchParams.get('query') ?? ''), NOSNIFF)
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
@@ -499,7 +606,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 先 lstat 再跟随并复核类型）。**与上游刻意不同的一处**：dsh 的 read 允许工作区外，我们连 read 也 confine。
       if (method === 'GET' && url.pathname === '/files') {
         try {
-          return json(200, await listWorkspace(cwd, url.searchParams.get('path') ?? ''), NOSNIFF)
+          return json(200, await listWorkspace(activeRoot, url.searchParams.get('path') ?? ''), NOSNIFF)
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
@@ -512,7 +619,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return value === null ? undefined : Number(value)
         }
         try {
-          const page = await readWorkspaceText(cwd, url.searchParams.get('path') ?? '', {
+          const page = await readWorkspaceText(activeRoot, url.searchParams.get('path') ?? '', {
             offset: num('offset'),
             limit: num('limit'),
           })
@@ -528,7 +635,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
-          file = resolveSessionFile(sessionsDirOf(cwd), name)
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
@@ -559,7 +666,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 与 /events 的 `session`、/chat 的 `logFile` **同一条路径门**（用户可控文件名只有这三处）
         let sessionFile: string
         try {
-          sessionFile = resolveSessionFile(sessionsDirOf(cwd), req.session)
+          sessionFile = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
@@ -584,7 +691,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
-          file = resolveSessionFile(sessionsDirOf(cwd), name)
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
@@ -683,7 +790,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
-          file = resolveSessionFile(sessionsDirOf(cwd), name)
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
@@ -742,7 +849,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
 
       // 会话文件列表
       if (method === 'GET' && url.pathname === '/sessions') {
-        return json(200, { sessions: await sessionSummaries(cwd) })
+        return json(200, { sessions: await sessionSummaries(activeRoot) })
       }
 
       // 会话日志导出（spec/session-export.md）：**原样回吐文件字节**——判据就是「与 JSONL 真相逐字一致」。
@@ -754,7 +861,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         let exportFile: string
         try {
           // **用户输入决定文件路径 ⇒ 必须走同一道门**（basename + isWithinDir + realpath 包含）
-          exportFile = resolveSessionFile(sessionsDirOf(cwd), name)
+          exportFile = resolveSessionFile(sessionsDirOf(activeRoot), name)
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }

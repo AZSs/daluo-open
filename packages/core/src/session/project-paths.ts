@@ -72,6 +72,17 @@ export function globalWorkspaceRegistryFile(): string {
 }
 
 /**
+ * 用户级设置文件路径（`~/.config/daluo/settings.json`，spec/settings.md 决策 1）。
+ * **与注册表同处**：这是「daluo 把用户级状态放哪」的单一来源。**与凭证配置分成两个文件**的理由是硬的：
+ * `user-config.ts` 的读写只认已知字段，混在一个文件里会被下一次 `daluo config` 保存静默抹掉。
+ */
+export function globalSettingsFile(): string {
+  const dir = join(homedir(), '.config', 'daluo')
+  mkdirSync(dir, { recursive: true })
+  return join(dir, 'settings.json')
+}
+
+/**
  * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
  * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
  */
