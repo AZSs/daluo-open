@@ -39,6 +39,15 @@
   （防串 session）——前缀带旧 id、后续带新 id 会被拒；而保持旧 id 则两份**活跃**日志共享同一身份，
   ls / 搜索索引 / 续跑的身份语义全部崩坏。`sessionId` 是身份不是内容。
 - `--at <seq>` 缺省 = 源末条（fork 整个会话）；越界（<1 或 >末条 seq）fail loud。
+- **锚点必须落在回合边界上**（2026-09-15 补齐：实现与本文原先都只校验了范围，漏了上游这句限定词）：
+  上游那个 verb 的 JSDoc 是 "Fork one cold-readable **completed-turn** prefix into a new Session"
+  （`.scratch/dsh-latest/packages/api/session-controller/src/types.ts:301`）。
+  落在「工具正在跑」的位置上（assistant 发了 tool-call、它的 `tool/result` 还没到）就是**半回合**——
+  fork 出来的会话会带一个没有结果的工具调用，用户视角是「从半句话接着走」。
+  - **判定**：`selfContainedBoundaries(events)` = 那些「前缀内每个 tool-call 都有对应 tool/result」的 seq。
+  - **只校验显式给的 `--at`**：省略 `--at` 是「fork 整个会话」，那是**忠实复制**，
+    源自己若停在半工具调用上，复制它不引入新问题（约束的对象是**切割点**，不是源日志的形状）。
+  - **不合法时列出两侧最近的合法锚点**（可行动，不让调用方猜），且**不留下半个目标文件**。
 - **落盘原子性与性能**：前缀**单次写入 + 单次 fsync**（走存储层批量 append；不逐条 append——
   那是每事件一次 fsync，3000 事件会话的 fork 会慢到不可用）。中断的后果是「一个没有 forked 事件的
   半截合法会话」（前缀重写后自洽、可 restore 可续跑），符合 append-only 纪律，不做回滚。
@@ -71,6 +80,9 @@
   **演进防线**（历史最小集 fixture）仍全绿。
 - fold：三个事件各自投影正确；不进 `messages`；compaction 后 `title`/`archived` 仍在。
 - fork（决策 2 的四条判据各一用例）：前缀等价（除 sessionId）、messages 等价、出生记录在位、后续 append 不拒。
+- fork 的**锚点边界**（2026-09-15 补，三条）：①`--at` 落在工具调用未收尾处 → 拒 + 错误里给出
+  「最近的合法锚点：2 / 4」+ 目标文件没被创建；②同一源锚点落在边界（结果之后）→ 通过且前缀无悬空调用；
+  ③省略 `--at` 而源**自己**停在半工具调用上 → 照常复制（不因源形状被拦）。
 - CLI E2E（真文件）：rename → restore 重放 title 在；archive 后 `ls` 不见、`ls --archived` 见、
   `unarchive` 后又见；fork 输出新文件名且 `--resume` 可续。
 - 空值纪律（对齐 workspace spec 自审 1e）：`session rename <file> ''` → exit 2，不静默。

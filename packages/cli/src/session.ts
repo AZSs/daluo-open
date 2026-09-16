@@ -17,6 +17,7 @@ export function sessionUsage(): string {
   return '用法: daluo session <子命令>\n' +
     '      daluo session rename <日志文件> <名字>       改名（名字须非空）\n' +
     '      daluo session fork <日志文件> [--at <seq>]   从某条消息分叉（省略 --at = fork 整个会话）\n' +
+    '                                   --at 必须落在**回合边界**（工具有结果的）处，否则报错并给出最近的合法锚点\n' +
     '      daluo session archive <日志文件>             归档（缺省从 ls 隐藏；文件不动）\n' +
     '      daluo session unarchive <日志文件>           取回归档（ls 重新可见）\n' +
     '\n寻址 = 日志文件 basename（与 --resume 同语义）\n'

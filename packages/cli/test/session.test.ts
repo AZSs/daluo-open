@@ -61,6 +61,23 @@ async function seed(h: Harness, name = 's-100.jsonl', id = 's-100'): Promise<str
   return name
 }
 
+/** 造一个**带工具调用**的会话：created(1)/user(2)/assistant+tool-call(3)/tool-result(4)/assistant(5)。
+ * 自洽边界 = [1,2,4,5]，seq 3 是「工具正在跑」——用来验「锚点必须在回合边界」。 */
+async function seedWithTool(h: Harness, name = 's-tool.jsonl', id = 's-tool'): Promise<string> {
+  const file = resolveResumeTarget(name, h.cwd)
+  const log = await EventLog.restore(file)
+  const ts = '2026-09-15T00:00:00.000Z'
+  const events = [
+    { sessionId: id, seq: 1, ts, type: 'session/created' },
+    { sessionId: id, seq: 2, ts, type: 'message/user', content: '看一下' },
+    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }] },
+    { sessionId: id, seq: 4, ts, type: 'tool/result', toolCallId: 'c1', output: 'ok' },
+    { sessionId: id, seq: 5, ts, type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
+  ] as const
+  for (const event of events) await log.append(event as never)
+  return name
+}
+
 describe('daluo session：真文件 E2E', () => {
   it('★ rename → restore 重放后 title 在', async () => {
     const h = await harness()
@@ -128,6 +145,16 @@ describe('daluo session：真文件 E2E', () => {
       type: 'message/user',
       content: 'fork 之后继续',
     })
+  })
+
+  it('★ --at 落在回合中间（工具还没拿到结果）→ exit 2，并给出最近的合法锚点', async () => {
+    const h = await harness()
+    const name = await seedWithTool(h)
+    expect(await h.run(['fork', name, '--at', '3'])).toBe(2)
+    expect(h.err.join('\n')).toContain('落在回合中间')
+    expect(h.err.join('\n')).toContain('最近的合法锚点：2 / 4') // 可行动，不让用户猜
+    h.err.length = 0
+    expect(await h.run(['fork', name, '--at', '4'])).toBe(0) // 边界处正常 fork
   })
 
   it('fork 缺省 = 整个会话；--at 越界（<1 或 >末条）→ exit 2 不静默', async () => {

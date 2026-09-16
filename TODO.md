@@ -190,6 +190,11 @@
     且带出生记录；`archive` → 缺省 `ls` 隐藏、`--archived` 可见、文件未动；`unarchive` 取回。
   - `npm run check` = **1864 passed / 21 skipped / 0 failed**（净增 42 条：schema/fold/jsonl/lifecycle + CLI E2E）。
     未做（Out of Scope）：HTTP 端点（与 M1-4 分页 API 同批）、跨 workspace 移动、fork 的 UI 选择器（`--at` 已是宿主语义）。
+  - **补齐（2026-09-15，拉取后复核）**：`--at` 原先**只校验范围**，不校验回合边界——上游那个 verb 的 JSDoc 是
+    "Fork one cold-readable **completed-turn** prefix"（`types.ts:301`），而实现与 spec 都没处理这个限定词。
+    现在：显式 `--at` 必须落在**自洽边界**（前缀内每个 tool-call 都有对应 tool/result）上，否则
+    fail loud + 列出两侧最近的合法锚点；省略 `--at`（fork 整个会话）不受该规则约束——它是忠实复制，
+    约束的对象是**切割点**。spec 决策 2 与判据同步改写（实现与文档一致）。变异：关掉校验 → 核心 + CLI 两条用例转红。
 - [x] **M1-4 会话分页与流式** —— `spec/web-transport.md` §6（M1-4）。SSE 跟随是 M1-1b 的 `/events`；
   本块补的是**分页读侧**：`GET /page?session=<文件名>&limit=<n>[&from=<seq>|&before=<seq>]`。
   - **后向游标用排他终点 `before`（窗口 `[max(1,before−limit), before)`）**：第一版后向游标写成

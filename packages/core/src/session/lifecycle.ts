@@ -63,6 +63,31 @@ export async function setArchived(log: EventLog, archived: boolean): Promise<voi
   })
 }
 
+/**
+ * 前缀的**自洽边界**：前缀里出现的每个 tool-call 都必须在该前缀内有对应的 `tool/result`。
+ * 返回全部自洽的 seq（升序）。缺省/full 前缀天然自洽（无悬空调用时每条 seq 都是边界）。
+ *
+ * **为什么要有这条**：`--at` 落在「工具正在跑」的位置上，fork 出来的会话会带一个**没有结果的
+ * 工具调用**——用户视角是「从半句话接着走」。上游那个 verb 的 JSDoc 明写
+ * "Fork one cold-readable **completed-turn** prefix into a new Session"
+ * （`.scratch/dsh-latest/packages/api/session-controller/src/types.ts:301`）。
+ */
+export function selfContainedBoundaries(events: readonly SessionEventType[]): number[] {
+  const boundaries: number[] = []
+  const open = new Set<string>()
+  for (const event of events) {
+    if (event.type === 'message/assistant') {
+      for (const part of event.content) {
+        if (part.type === 'tool-call') open.add(part.toolCallId)
+      }
+    } else if (event.type === 'tool/result') {
+      open.delete(event.toolCallId)
+    }
+    if (open.size === 0) boundaries.push(event.seq)
+  }
+  return boundaries
+}
+
 export interface ForkSessionOptions {
   /** 源日志文件（完整路径）。 */
   sourceFile: string
@@ -96,6 +121,21 @@ export async function forkSession(opts: ForkSessionOptions): Promise<EventLog> {
   const atSeq = opts.atSeq ?? lastSeq
   if (!Number.isInteger(atSeq) || atSeq < 1 || atSeq > lastSeq) {
     throw new LifecycleUserError(`forkSession: --at ${opts.atSeq} 越界（源日志 seq 范围 [1, ${lastSeq}]）`)
+  }
+  // **锚点必须落在回合边界上**（上游 "completed-turn prefix"）——但只校验**显式给的**锚点：
+  // 省略 atSeq 是「fork 整个会话」，那是忠实复制，源自己若停在半工具调用上，复制它不引入新问题；
+  // 「切割点」才是 completed-turn 约束的对象。不合法时**列出最近的合法锚点**（可行动，不让调用方猜）。
+  if (opts.atSeq !== undefined) {
+    const boundaries = selfContainedBoundaries(events)
+    if (!boundaries.includes(atSeq)) {
+      const before = [...boundaries].reverse().find((seq) => seq < atSeq)
+      const after = boundaries.find((seq) => seq > atSeq)
+      throw new LifecycleUserError(
+        `forkSession: --at ${atSeq} 落在回合中间（该处有工具调用尚未拿到结果）——锚点必须落在回合边界上` +
+          `（上游口径 "completed-turn prefix"）。最近的合法锚点：` +
+          `${before === undefined ? '前方无（只能从更早的边界起）' : before} / ${after === undefined ? '后方无（源到此为止）' : after}`,
+      )
+    }
   }
   if ((await fileIdentity(opts.newFile)) !== undefined) {
     throw new LifecycleUserError(`forkSession: 目标文件 "${opts.newFile}" 已存在（fork 不覆盖既有会话）`)
