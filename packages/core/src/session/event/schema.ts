@@ -500,8 +500,42 @@ const InboxRequeuedSchema = BaseEventSchema.extend({
   placement: z.enum(['queued', 'steering']),
 })
 
+/**
+ * 审批 / 提问（spec/ask-channel.md）：**权限 ask** 原先只有内存哨兵（`spec/c1-permission-ask.md` 决策 5），
+ * 「谁在什么时候批了哪次 write .env」无记录；结构化提问的问答本来就落盘（tool-call input / tool/result output）。
+ * 这里给两档一个**统一面**：UI 只订阅这一种事件就能弹审批/提问。
+ * **元数据**（不进 messages）：c1 决策 5 真正要保的「LLM 看不到提问过程」照旧成立。
+ */
+const AskRequestedSchema = BaseEventSchema.extend({
+  type: z.literal('ask/requested'),
+  id: z.string(),
+  kind: z.enum(['permission', 'question']),
+  question: z.string(),
+  /** 结构化提问的候选（kind=question 时有意义）。 */
+  options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+  multiSelect: z.boolean().optional(),
+  /** 触发它的工具名（呈现时用来标「批准什么」）。 */
+  toolName: z.string().optional(),
+  /** 等待截止（ISO）；超时即按拒绝收尾（fail-safe 不破）。 */
+  expiresAt: z.string().optional(),
+})
+
+const AskAnsweredSchema = BaseEventSchema.extend({
+  type: z.literal('ask/answered'),
+  id: z.string(),
+  /** kind=permission：是否放行。 */
+  allow: z.boolean().optional(),
+  /** kind=question：自由文本答案 + 选中的 label。 */
+  answer: z.string().optional(),
+  selected: z.array(z.string()).optional(),
+  /** 为什么结束：用户答 / 超时 / 没有通道（fail-safe deny）。 */
+  reason: z.enum(['user', 'timeout']).optional(),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
+  AskRequestedSchema,
+  AskAnsweredSchema,
   InboxQueuedSchema,
   InboxEditedSchema,
   InboxRemovedSchema,
@@ -532,6 +566,8 @@ export const SessionEvent = z.discriminatedUnion('type', [
 
 export type SessionEvent = z.infer<typeof SessionEvent>
 export type SessionCreated = z.infer<typeof SessionCreatedSchema>
+export type AskRequested = z.infer<typeof AskRequestedSchema>
+export type AskAnswered = z.infer<typeof AskAnsweredSchema>
 export type InboxQueued = z.infer<typeof InboxQueuedSchema>
 export type InboxEdited = z.infer<typeof InboxEditedSchema>
 export type InboxRemoved = z.infer<typeof InboxRemovedSchema>

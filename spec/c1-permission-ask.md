@@ -35,7 +35,13 @@ executeCall 现只认 isPolicyDenied。加：`isPolicyAsk(approved.input)` →
 
 ### 5. 与既有 deny 的关系
 
-ask 不替换 deny：禁命令/逃逸永远 deny（不问，机器规则说了算）；ask 只给「策略该问用户」的动作。放行/拒绝最终都经 tool/result 回 LLM 决策（LLM 看不到中间提问过程——同 policy 哨兵内存态，不进日志）。
+ask 不替换 deny：禁命令/逃逸永远 deny（不问，机器规则说了算）；ask 只给「策略该问用户」的动作。放行/拒绝最终都经 tool/result 回 LLM 决策。
+
+> **2026-09-15 修订（M2-12，`spec/ask-channel.md` 决策 1）**：本条原来还有一句「**不进日志**」——
+> 已改。原因有两条且都是实证的：①**审批是安全相关动作**（本 spec 的动机就是 agent 能 write/跑命令），
+> 内存哨兵一停就没了，「批了什么」无法复盘；②**UI 只能经日志取**（宿主与 UI 跨进程，`/events` 是既有的
+> 唯一会话视图通道）。修订后 LLM 仍然看不到提问过程（`ask/*` 是**元数据**事件，不进 `messages`，
+> 见 `spec/ask-channel.md` 决策 1）。**本 spec 的 fail-safe 判据不变**：无通道 → deny（且不写事件）。
 
 ## 领域语言
 

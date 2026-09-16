@@ -224,6 +224,37 @@ const SessionCreatedSchema = BaseEventSchema.extend({
 - **加了字段也要老 fixture 仍绿**：`forkedFrom` 是 optional，不带它的 `session/created` 照样合法（零迁移）；
   加事件成员同理（union 变宽、既有成员不变）——这条由演进防线测试保证。
 
+## 演进加入：审批/提问事件（ask/*，spec/ask-channel.md）
+
+**权限 ask** 原先只有内存哨兵（`spec/c1-permission-ask.md` 决策 5 的「不进日志」）——「谁在什么时候批了
+哪次 write .env」无记录，UI 也读不到。结构化提问的问答本来就落盘（tool-call input / tool/result output，
+见 `ask-user-question.ts` 头注）；本组事件给两档一个**统一面**，让 UI 只订阅一种形状（理由与那层重复写在
+`spec/ask-channel.md` 决策 1）。
+
+```ts
+const AskRequestedSchema = BaseEventSchema.extend({
+  type: z.literal('ask/requested'),
+  id: z.string(),
+  kind: z.enum(['permission', 'question']),
+  question: z.string(),
+  options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+  multiSelect: z.boolean().optional(),
+  toolName: z.string().optional(),          // 触发它的工具（呈现时标「批准什么」）
+  expiresAt: z.string().optional(),          // 超时即按拒绝收尾（fail-safe 不破）
+})
+const AskAnsweredSchema = BaseEventSchema.extend({
+  type: z.literal('ask/answered'),
+  id: z.string(),
+  allow: z.boolean().optional(),             // permission 档
+  answer: z.string().optional(), selected: z.array(z.string()).optional(), // question 档
+  reason: z.enum(['user', 'timeout']).optional(),
+})
+```
+
+- **元数据**（不进 `messages`）：c1 决策 5 真正要保的那条——**LLM 看不到中间提问过程**——照旧成立。
+- `fold` 投影 `asks.pending = requested − answered`；未知 id 的应答、重复 id 的请求、空问题 → 拒应用 + 记 `asks.failures`。
+- 应答只对**待应答**项有效（一条决定只用一次）：重复应答在 fold 层被拒、在通道层直接抛（HTTP 侧映射 409）。
+
 ## 演进加入：输入队列事件（inbox/*，spec/input-queue.md）
 
 用户排给会话的话**持久在日志里**（不是进程内内存）——`pending = queued − removed − delivered`，
