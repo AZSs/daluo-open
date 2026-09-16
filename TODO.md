@@ -239,7 +239,31 @@
     `/未知命令` → 提示且不落事件。（readline/promises 在 Windows 管道下有吞后续行的环境怪癖，
     真跑须逐行延迟喂入——与产品无关，chatLoop 的 ask 注入设计本就为此解耦。）
   - `npm run check` 全绿：typecheck 0 错、**1888 passed / 0 failed**（净增 19 条：core 13 + CLI 6）。
-- [ ] **M2-2 `@` 引用解析（文件/目录/会话/子代理）** —— 现状缺；判据：解析成结构化引用 + 越界拒绝（复用 policy 白名单）
+- [x] **M2-2 `@` 引用（文件/目录）** —— `spec/file-reference.md` 先行。上游 dsh 的
+  `packages/context/file-reference`（grammar/types/service）+ `file-reference-local/src/search.ts` **逐字实读**后改写。
+  **形态更正（这一条比实现值钱）**：TODO 原话写的是「解析成结构化引用」，实读上游后是另一回事——
+  `@path` 是**补全 + 留在提示词里的纯文本提及**，候选是 *path-only*（`{path, kind}`），**不注入文件内容**。
+  三条理由（写进 spec 决策 1）：①内容注入会让「这次读取」在日志里**不存在**，而模型自己 `read_file`
+  会落 `tool-call`/`tool/result` ⇒ 一条可审计一条不可审计；②注入的字节不受控；③要注入就得动
+  `SessionEvent` 契约，而我们**没有理由**动它。**代价如实说**：模型多跑一次工具调用，这是有意的。
+  - **零契约变更**：不改 schema/fold/index —— 真相仍然只是那条 `message/user`。
+  - **职责分工**：宿主给候选（`GET /refs?query=`，只回相对路径 + kind），客户端管光标
+    （`ref-core` 区段的 `activeAtToken`/`formatMention`，判据从发出去的 `/ui.js` 里切出来跑）。
+  - **借来的四条**：①排除目录表（含上游那条判断：**`lib` 特意不排除**——Ruby gem/npm 包把源码放那儿，
+    排掉会让 `@` 静默找不到）；②隐藏规则（点文件要显式打点）；③打分档位（名字精确 1000 > 前缀 900 >
+    包含 700 > 路径包含 500 > 子序列 300+，目录 +25）；④提示词常驻一段指引，含
+    「**不要在读过之前声称已经看过**」。
+  - **写第一版时踩到的真洞**：`query` 的目录前缀（`@src/deep/`）被直接拼成遍历起点、没过路径门 ⇒
+    `@软链名/` 能让 `readdir` 走出工作区（子项有 `isSymbolicLink` 兜着，**起点没有**）。
+    修法：复用 M2-3 的 `resolveWorkspacePath`（这正是「共用路径门」该有的样子）。
+  - **判据 10 条全绿**（宿主 5 + 语法 5）；**变异 6/6 全红**（排除表失效 / 隐藏规则恒真 / 起点不过门 /
+    打分拉平 / `@` 不再要求行首空白 / 目录不留开引号），还原后 md5 一致。
+  - **活体**：真仓 `/refs` 各 query 正确（`node_modules` 出现 0 次、`../` 回空、`.env` 显式打点才有）；
+    真浏览器打 `@packages/ser` 出候选 → **Enter 是「选中」不是「发送」**（磁盘上没有新会话 = 反证）→
+    选中后插入 `@"目录/` 留引号；发一条带提及的消息 → 日志 `message/user` **原样**留着提及 →
+    模型 `read_file packages/server/src/files.ts` → 答出该文件真实职责。
+  - **未做**：CLI/TUI 的 `@`（另一套编辑器语法）、**`@` 会话/子代理**（上游的 @ 只管路径；会话已有按文件名
+    寻址、子代理是运行时概念——硬塞要另立设计，不该借 `@` 这个壳）、跨工作区、引用即注入内容、结果缓存。
 - [x] **M2-3 工作区文件读 API（右侧文件树）** —— `spec/web-files.md` 先行（`GET /files` + `GET /file`）：
   上游 dsh `packages/api/workspace-files/src/index.ts` 的 `@Remote read/list` **逐字实读**后改写，借了三件机制：
   ①**先 lstat 路径本身再跟随**（`inspect`）、②**拒绝与截断分两种口径**（超页 413 **拒绝**，绝不静默截断——
