@@ -38,6 +38,31 @@ async function startServer(cwd: string): Promise<{ base: string; cookie: string;
   return { base, cookie, close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) } }
 }
 
+/** 判据 11 里那条守卫的**逐字**形状（阳性对照要按它替换成会翻盘的规则）。 */
+const GUARD = '[hidden]{display:none!important}'
+
+/**
+ * 判据 11 的检查器：从发出去的 HTML 里切出 `<style>`，看 `hidden` 会不会被作者样式翻盘。
+ *
+ * 完备性：`!important` 的作者声明 > 普通作者声明 > UA 声明。所以「守卫在 + 没有 `!important` 的
+ * 反向 display」两条就足以保证 `[hidden]` 赢——不需要（也不该）去枚举哪些选择器可能命中元素。
+ */
+function hiddenCssAudit(html: string): { guard: boolean; offenders: string[] } {
+  const open = html.indexOf('<style>')
+  const raw = open < 0 ? '' : html.slice(open + 7, html.indexOf('</style>', open))
+  // **必须剥注释再扫**：注释是惰性的，但注释里写着 display:block 会把规则切得乱七八糟
+  // （本仓 tool-names.test.ts 记过同一条教训：判据不跳过注释就会自己骗自己）。
+  const css = raw.replace(/\/\*[\s\S]*?\*\//g, '')
+  const rules = css.match(/[^{}]+\{[^{}]*\}/g) ?? []
+  return {
+    guard: /\[hidden\]\s*\{\s*display\s*:\s*none\s*!important/.test(css),
+    // 排除 `none` 自己的 `!important`（守卫那条），只抓「非 none 且 !important」的 display
+    offenders: rules
+      .filter((r) => /display\s*:\s*(?!none\s*[;!}])[^;}]*!important/.test(r))
+      .map((r) => r.split('{')[0]!.trim()),
+  }
+}
+
 describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   it('★ 判据 1：`/` 带 cookie → 200 + html + CSP；无 cookie → 401', async () => {
     const h = await startServer(await tempDir())
@@ -185,6 +210,36 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 阳性对照：这条断言必须**能红**（不是恒绿的摆设）
     expect(() => new Function(`${UI_JS}\nfunction (`)).toThrow()
   })
+
+  it('★ 判据 11：`hidden` 不被作者样式翻盘（弹窗/面板常驻那个坑）', async () => {
+    // 为什么单列一条：`[hidden]` 的 `display:none` 在 **UA 样式**里，级联中作者样式永远赢过 UA 样式
+    // （与特异性无关）——一条 `.modal{display:block}` 就能**静默废掉** `hidden`，`el.hidden = true`
+    // 一路「成功」而用户看见弹窗还在。实战 2026-09-16：项目选择器与文件面板双双常驻。
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const audit = hiddenCssAudit(html)
+      expect(audit.guard, '样式表里必须有 [hidden]{display:none!important} 守卫').toBe(true)
+      expect(audit.offenders, '不得有 !important 的 display 盖过守卫').toEqual([])
+      // 中招那两类元素：**初态必须在骨架里就带着 hidden**（不靠脚本事后补）
+      expect(html).toContain('id="picker" hidden')
+      expect(html).toContain('id="files-panel" hidden')
+      // 内联 `style.display` 是同一坑的另一条路（内联样式同样赢过 UA 规则）——一律不用
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      expect(js).not.toContain('style.display')
+      // 阳性对照①：把守卫换成一条真会翻盘的规则 ⇒ 检查器必须转红（不是恒绿的摆设）
+      const broken = html.replace(GUARD, '.modal{display:block!important}')
+      expect(hiddenCssAudit(broken).guard).toBe(false)
+      expect(hiddenCssAudit(broken).offenders.length).toBeGreaterThan(0)
+      // 阳性对照②：这次的真实形状——守卫还在、但多一条**不带** `!important` 的 display ⇒ 仍须绿
+      // （证明这条判据卡的是「谁赢」，不是「有没有出现过 display」）
+      const restored = html.replace('.modal{position:fixed', '.modal{display:block;position:fixed')
+      expect(restored).not.toBe(html) // 替换真的发生了（否则下面两条是空转）
+      expect(hiddenCssAudit(restored)).toEqual({ guard: true, offenders: [] })
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
