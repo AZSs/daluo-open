@@ -671,6 +671,25 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 34：会话行菜单里的「分支」（复制成新会话，源原样保留）', () => {
+    expect(UI_JS).toContain("el('button', '', '分支（复制成新会话）')")
+    expect(UI_JS).toContain("fetch('/sessions/fork'")
+    // 建成即**切过去**（分支的意义就是在新的那条上继续），并刷新列表让它显出来
+    expect(UI_JS).toContain('subscribe(res.j.session)')
+    expect(UI_JS).toContain("'已分支：' + res.j.session")
+    // 失败如实说（409 是"正在跑，等这轮结束"——那是可行动的信息，不能吞）
+    expect(UI_JS).toContain("note('分支没建成：' + (res.j.error")
+    // 菜单里的顺序：改名 → 分支 → 归档 → 删除（删除是不可逆的，永远在最后）
+    const addRename = UI_JS.indexOf('menu.appendChild(改名)')
+    const addFork = UI_JS.indexOf('menu.appendChild(分支)')
+    const addArchive = UI_JS.indexOf('menu.appendChild(归档)')
+    const addDelete = UI_JS.indexOf('menu.appendChild(删除)')
+    expect(addRename).toBeGreaterThan(0)
+    expect(addFork, '分支要排在归档之前').toBeGreaterThan(addRename)
+    expect(addArchive).toBeGreaterThan(addFork)
+    expect(addDelete, '删除永远最后（不可逆的排在最远）').toBeGreaterThan(addArchive)
+  })
+
   it('★ 判据 33：在**存量会话**里说话 = 续跑它（用户实测反馈的真 bug：此前会另开一个新会话）', () => {
     // 接线：发送时按"有没有当前会话"决定文件名——有就沿用，没有才新建
     expect(UI_JS).toContain('var isNew = current === null')

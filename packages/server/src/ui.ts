@@ -1137,7 +1137,24 @@ export const UI_JS = `(function () {
       }
       sessionOp(meta.name, '/sessions/delete', {})
     }
+    var 分支 = el('button', '', '分支（复制成新会话）')
+    分支.title = '复制这条会话到现在为止的全部内容，另开一条可以独立往下走的（源会话原样保留）'
+    分支.onclick = function (e) {
+      e.stopPropagation()
+      closeRowMenu()
+      fetch('/sessions/fork', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: meta.name }) })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+        .then(function (res) {
+          if (!res.ok) return note('分支没建成：' + (res.j.error || '未知错误'))
+          // 建成即**切过去**——分支的意义就是在新的那条上继续走；列表随后刷新把它显出来
+          subscribe(res.j.session)
+          loadSessions()
+          note('已分支：' + res.j.session + '（源会话原样保留）')
+        })
+        .catch(function (e) { note('分支没建成：' + e) })
+    }
     menu.appendChild(改名)
+    menu.appendChild(分支)
     menu.appendChild(归档)
     menu.appendChild(删除)
     menu.onclick = function (e) { e.stopPropagation() } // 菜单内点击不触发「点外面收起」

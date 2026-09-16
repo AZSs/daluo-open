@@ -35,7 +35,7 @@ import {
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
-import { LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, renameSession, requeueInput, setArchived } from '@daluo/core/internal'
+import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs, removeInput, renameSession, requeueInput, setArchived } from '@daluo/core/internal'
 import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
@@ -1600,6 +1600,41 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
           archivedHidden: includeArchived ? 0 : all.filter((r) => r.archived === true).length,
         })
+      }
+
+      /**
+       * 分支（fork，`spec/web-ui.md` 决策 20）：复制源前缀 + **重写 sessionId** + 落出生记录
+       * （core 的 `forkSession`，语义单一来源）。本片只做「fork 整个会话」——
+       * 从某条消息分叉（`--at`）要先把回合边界与"工具调用中途不许切"的语义摆到页面上，属下一笔。
+       *
+       * 跑着的不许 fork：它要读**完整前缀**，而且 `EventLog.restore` 会修末行撕裂（那是写）。
+       */
+      if (method === 'POST' && url.pathname === '/sessions/fork') {
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        const 外部分支写者 = runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningLogs.has(file) || channels.has(file) || 外部分支写者 !== undefined) {
+          const why = 外部分支写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部分支写者)
+          return json(409, { error: `${why}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
+        }
+        try {
+          // 新文件名与 run/chat 同约定（s-<ts>.jsonl），撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
+          const forked = await forkSession({ sourceFile: file, newFile: makeNewSessionLogFile(activeRoot, Date.now()) })
+          return json(200, { session: basename(forked.file), forkedFrom: req.session }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
       }
 
       /**
