@@ -1,0 +1,98 @@
+# 工作区文件读 API（M2-3）：右侧文件树的宿主面
+
+> 状态：**proposed（2026-09-16）**。这是 `spec/web-desktop.md` §7「工作区文件与预览」里**归属=宿主**的那一行
+> （右侧文件树 → 读文件 API）；预览/灯箱那些**呈现**项另行。上游证据：
+> `packages/api/workspace-files/src/index.ts`（`@Remote read/list`，dsh 侧 479 行）。
+> 机制**逐字实读过再改写**，不是照着函数名猜的；与本仓既有做法的差异写在决策 3。
+
+## Problem Statement
+
+Web 端要能「看这个工作区里有什么、点开一个文件看内容」。宿主目前**没有任何读文件的端点**：
+`/page` `/sessions` `/trajectory` `/sessions/export` 全部只认**会话日志**（唯一由用户输入决定路径的参数是
+`session`，走 `resolveSessionFile` 那道路径门）。文件树的前置能力缺这一件，UI 就没得接
+（`CLAUDE.md:12`/`spec/roadmap.md:18`：能力块不铺空壳）。
+
+## Solution
+
+### 决策 1：两个只读端点，**路径一律相对于服务的工作区根**（cwd）
+
+| 端点 | 参数 | 返回 |
+|---|---|---|
+| `GET /files?path=<相对路径，缺省空串=根>` | `path` | `{ path, entries: [{name, type, size?}], truncated }` |
+| `GET /file?path=<相对路径>` | `path`, `offset?`, `limit?` | `{ path, text, lines, offset, eof, bytes? }` |
+
+- **`entries` 只带名字与元数据，绝不带回绝对路径**（上游同款纪律：「the wire carries names and metadata
+  only」，`directoryEntry()` 里专门剥掉解析后的子目标）。原因：绝对路径会把「服务的工作区根」泄露给页面，
+  而它对页面**没有用处**（页面只用相对路径再请求）。
+- `type` 为 `file | directory | other`；**软链报它解析后的类型**（上游原话：symlink reports the type of its
+  destination，`file` 只是「列出来是这个」而**不是**「内容读得到」——`/file` 自己还会再判一次）。
+- `size` 只在**常规文件**且有 stat 时给出（对上上游的 `size?` 可选性）。
+
+### 决策 2：**拒绝与截断分两种口径，不许静默**
+
+这是上游最值得抄的一条判断（原话：*A page above this fails; it is not shortened, because a silently cut page
+reads as the whole page*）：
+
+- **一页文本超上限 ⇒ 拒绝**（`413 too-large`），**不截断**——不然「看着像整页」比报错更坏。
+- **目录条目超上限 ⇒ 截断但如实报 `truncated: true`**（列表的语义本来就是「一部分」，且截断事实可见）。
+- NUL 字节 ⇒ `415 not-text`；**非法 UTF-8 ⇒ 也 `415`**（用 `TextDecoder(fatal: true)`，**不是**静默替换成
+  U+FFFD——预览不该把内容改掉还装作读到了）。要**逐字节**真相的场景走原样回吐那条路（`spec/session-export.md`）。
+- 上限（模块常量、可被 env 覆盖留给以后，不造半截旋钮）：列表 `MAX_ENTRIES=2000`、一页 `MAX_LINES=5000`、
+  一页 `MAX_PAGE_BYTES=2MiB`、单次读块 `256KiB`。
+- **读页有界**：按 256KiB 块读、边读边数行与字节，**读到本页末尾就停**（后面不再读）——一个 10GB 的日志
+  不会因为「看一眼第 1 行」把内存吃掉，也不会让「一行 100MB」撑爆（字节数在累计时就卡）。
+
+### 决策 3：路径门 —— **与上游刻意不同：我们连 `read` 也 confine 到工作区根**
+
+上游的 `read` **明确允许工作区外的路径**（docstring：*files outside it are allowed*），只有 `list` 走
+`confine`（`fs.contains(root, target)` → 否则 `outside-workspace`）。它敢这么做是因为载体是**桌面应用**
+（本机用户自己拥有这台机器，agent 才是动作主体，边界交给 sandbox policy）。
+
+**我们不行**：这是一条 **cookie 就能到达的 HTTP 面**（`spec/web-transport.md` §1/§2 整节都在收这条）。
+`/file?path=/etc/passwd` 一旦可读，cookie 就成了唯一的一道墙——而本页的纪律恰恰是「不靠单一防线」
+（`session` 参数那条路也是这么收的）。故 **`/files` 与 `/file` 都 confine 到 cwd**，五道：
+
+1. **只收相对路径**：绝对路径（含盘符/UNC）直接 400——比「解析后比前缀」少一整类绕过
+   （这条是从 `resolveSessionFile` 的 `basename` 那道学的，同一个理由）。
+2. **拒 `..` 段与 NUL**（声明式、可枚举，不做「规范化后可能还在里面」的推理）。
+3. `join(cwd, rel)` 后过 `isWithinDir`（第二道，防将来放宽成允许子路径）。
+4. **解析后判包含**：文件存在则 `realpath` 必须落在 `realpath(cwd)` 之内 ⇒ 工作区里一个指向 `/etc` 的
+   软链读不到外面（与 `resolveSessionFile` 自审修过的那条同一个洞、同一道补丁）。
+5. **先 lstat 再跟随、跟随后再复核类型**（上游 `inspect`/`locateFile` 的两段式，原话是
+   *Gate on the path itself before anything follows it* + stat re-checks what lstat saw）：
+   路径本身不存在 → 404；解析后类型变了（file ⇄ dir 掉包）→ 400。列表要求 `directory`、读要求 `file`。
+
+### 决策 4：状态码与 `code` 分离（UI 能按 code 分支，不用猜中文）
+
+`400 bad-request | outside-workspace | not-regular-file | not-directory`、`404 not-found`、
+`413 too-large`、`415 not-text`；无 cookie 仍是 `401`（沿用既有信任围栏）。响应 `{ error, code, path }`。
+
+## Testing Decisions
+
+1. **正路**：根目录列表含已知文件与子目录、`truncated:false`；读一个已知文件头 N 行，`text`/`lines`/`eof` 正确。
+2. **越界一批（每条都要真发请求）**：`../../etc/passwd`、`/etc/passwd`、`a/../../b`、含 NUL 的路径、
+   **工作区内指向工作区外的软链**（`ln -s /etc/hosts cwd/link`）——全部 400 `outside-workspace`/`bad-request`，
+   且**响应体里不得出现**目标文件的内容或绝对路径。
+3. **有界**：造一个「一页超 `MAX_PAGE_BYTES`」的文件 → 413（**不是**截断）；造 3000 个条目 → `truncated:true`
+   且条目数 == `MAX_ENTRIES`；`limit` 请求超过 `MAX_LINES` → 400（上游同款：asking for more is refused）。
+4. **分页不重不漏**：按 `offset` 逐页读完一个多行文件，拼起来等于原文件全文（与 `/page` 的同款判据）。
+5. **非文本**：含 NUL 的文件 → 415；非法 UTF-8 字节序列 → 415（两条分别钉住，别合并成一条）。
+6. **类型掉包**：对目录发 `/file` → 400 `not-regular-file`；对文件发 `/files` → 400 `not-directory`；
+   不存在 → 404。
+7. **认证**：无 cookie → 401（两个端点各一条）。
+8. **变异**（每条退出码写进提交信息）：①去掉 realpath 那道包含判定 ⇒ 软链越界判据转红；
+   ②把「超页拒绝」改成静默截断 ⇒ 413 判据转红；③列表不报 `truncated` ⇒ 截断判据转红；
+   ④`limit` 不设上限 ⇒ 超限判据转红。
+
+## Out of Scope（本片不做，附理由）
+
+1. **写文件 / 建目录 / 重命名**：写面要走 policy 与审批通道（`spec/c1-permission-ask.md`），是另一片。
+   **只读是**这一片的边界——一个能写的 HTTP 面必须有对应的审批设计，不能顺手开。
+2. **文件监听（上游 `changes` 流）**：上游靠 instrumented fs 的观察流，我们的事件真相在会话日志里，
+   文件变动**不是**事件（`spec/session-event.md` 三原则①）。要做得先定「文件变更算不算真相」。
+3. **二进制/图片/PDF 预览**：上游另有 `readBytes`/`readAll`（base64 窗口 + 32MiB 全文件上限）。
+   本片只做**文本**；图片预览等有真实需求再加，且要先定「怎么把字节发给页面」。
+4. **目录选择器 / 换工作区根**：`spec/web-desktop.md` §7 另有两行（`directory-picker`、workspace 增删），
+   属于 M2-4 与 workspace 写面。
+5. **`@` 引用解析**（M2-2）：它要的是**结构化引用 + 越界拒绝**，与本片的读面共用路径门，
+   但产物不同（引用 vs 内容），另片做。

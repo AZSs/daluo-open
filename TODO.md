@@ -240,7 +240,22 @@
     真跑须逐行延迟喂入——与产品无关，chatLoop 的 ask 注入设计本就为此解耦。）
   - `npm run check` 全绿：typecheck 0 错、**1888 passed / 0 failed**（净增 19 条：core 13 + CLI 6）。
 - [ ] **M2-2 `@` 引用解析（文件/目录/会话/子代理）** —— 现状缺；判据：解析成结构化引用 + 越界拒绝（复用 policy 白名单）
-- [ ] **M2-3 工作区文件读 API（右侧文件树）** —— 现状缺；判据：只读、cwd 白名单、大目录有界（不整树灌爆）
+- [x] **M2-3 工作区文件读 API（右侧文件树）** —— `spec/web-files.md` 先行（`GET /files` + `GET /file`）：
+  上游 dsh `packages/api/workspace-files/src/index.ts` 的 `@Remote read/list` **逐字实读**后改写，借了三件机制：
+  ①**先 lstat 路径本身再跟随**（`inspect`）、②**拒绝与截断分两种口径**（超页 413 **拒绝**，绝不静默截断——
+  「看着像整页比报错更坏」；列表超限才截断且如实报 `truncated`）、③**线上只带名字与元数据、绝不带绝对路径**。
+  - **与上游刻意不同的一处（判断，写进 spec 决策 3）**：上游 `read` 明确允许工作区外（*files outside it are
+    allowed*，边界交给 sandbox policy——桌面端用户自己拥有这台机器）。**我们连 read 也 confine 到 cwd**：
+    这是一条 cookie 就能到达的 HTTP 面，`/file?path=/etc/passwd` 若可读，cookie 就成了唯一一道墙。
+    路径门五道：只收相对路径 / 拒 `..` 与 NUL / `isWithinDir` / **realpath 包含判定**（软链越界）/
+    先 lstat 再跟随并复核类型。
+  - **判据 8 条全绿**：列表只带元数据且响应无绝对路径、分页不重不漏（逐页拼起来==全文）、
+    越界 7 例全拒且不泄露内容、超页 413 不夹带半页、大目录截断报 `truncated`、NUL 与非法 UTF-8 **分别** 415、
+    类型掉包 400/404、无 cookie 401 + `nosniff`。**变异 4/4 全红**（去 realpath / 超页不拒 / 不报 truncated /
+    limit 不设限），还原后 md5 一致。
+  - **未做（留给后续，理由在 spec Out of Scope）**：写面（要走 policy 与审批）、文件监听（文件变动**不是**事件
+    真相）、二进制/图片预览、目录选择器、`@` 引用。
+- [ ] **M2-3b 右侧文件树面板**（呈现）：接 `/files` 逐层展开 + `/file` 文本预览（分页与截断如实标注）
 - [ ] **M2-4 目录选择 API** —— 现状缺；web 先做浏览器内浏览，native 留给桌面
 - [ ] **M2-5 设置体系（命名空间 + 持久化 + 只读/可写分层）** —— 现状只有 `daluo config` 写 `<configHome>/config.json`（`packages/cli/src/user-config.ts:45`）
 - [ ] **M2-6 凭证 API（只写不读：describe/set/unset）** —— 判据：**读不回值**（只回「是否已设 + 末尾提示」）
