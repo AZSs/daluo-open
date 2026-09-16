@@ -34,7 +34,12 @@ header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.
 header b{font-size:1rem}
 main{flex:1;display:flex;min-height:0}
 aside{width:17rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem;background:var(--soft);display:flex;flex-direction:column;gap:.4rem}
-.wsgroup{display:flex;align-items:baseline;gap:.4rem;padding:.1rem .35rem;min-width:0}
+.wsgroup{display:flex;align-items:baseline;gap:.4rem;padding:.1rem .35rem;min-width:0;cursor:pointer;border-radius:6px}
+.wsgroup:hover{background:var(--hover,#eaeef2)}
+.wsgroup .caret{color:var(--muted);font-size:11px}
+aside.collapsed #sessions,aside.collapsed .filter{display:none}
+button.new{display:block;width:100%;text-align:left;border:1px dashed var(--line);background:none;color:var(--accent);border-radius:6px;padding:.28rem .5rem;font-size:12px;cursor:pointer;margin:.1rem 0 .35rem}
+button.new:hover{background:var(--soft)}
 .wstitle{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wscount{font-size:11px;color:var(--muted)}
 .filter{width:100%;padding:.3rem .5rem;border:1px solid var(--line);border-radius:6px;font-size:12px;background:var(--bg,#fff)}
@@ -106,7 +111,8 @@ body{background:var(--bg,#fff)}
 </header>
 <main>
   <aside>
-    <div class="wsgroup"><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
+    <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-expanded="true" title="点击收起/展开会话列表"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
+    <button class="new" id="new-session">＋ 新会话</button>
     <input class="filter" id="filter" type="search" placeholder="筛选会话…" aria-label="筛选会话">
     <div id="sessions"></div>
   </aside>
@@ -630,7 +636,35 @@ export const UI_JS = `(function () {
     localStorage.setItem('daluo.theme', themePref)
     applyTheme(themePref)
   }
+  /**
+   * 新会话：**不预建空文件**（空壳红线——CLAUDE.md:12）——只是把「当前选中」清掉，
+   * 下一条消息照旧走 send() 那条路开新会话。
+   */
+  function newSession() {
+    if (es) { es.close(); es = null }
+    current = null
+    stream().textContent = ''
+    note('新会话：下一条消息会开一个新会话（现在没有选中任何日志）。')
+    $('title').textContent = ''
+    $('export').hidden = true; $('export').removeAttribute('href')
+    $('mode').hidden = true
+    hideAsk()
+    loadSessions()
+  }
+
+  /** 侧栏分组收起/展开（纯呈现；偏好存 localStorage，与主题同理）。 */
+  function setCollapsed(off) {
+    document.querySelector('aside').className = off ? 'collapsed' : ''
+    $('ws-caret').textContent = off ? '▸' : '▾'
+    $('wsgroup').setAttribute('aria-expanded', off ? 'false' : 'true')
+    localStorage.setItem('daluo.wsCollapsed', off ? '1' : '0')
+  }
+
   $('filter').oninput = loadSessions
+  $('new-session').onclick = newSession
+  $('wsgroup').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
+  $('wsgroup').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('wsgroup').click() } }
+  setCollapsed(localStorage.getItem('daluo.wsCollapsed') === '1')
   $('mode').onclick = toggleMode
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }

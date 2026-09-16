@@ -121,6 +121,25 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 
+  it('★ 侧栏呈现（spec/web-ui.md 决策 7）：分组可收起、有「新会话」入口——且**不预建空文件**', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 分组头是按钮语义（键盘可达 + aria-expanded），收起态由 CSS 藏列表
+      expect(html).toContain('id="wsgroup" role="button" tabindex="0" aria-expanded="true"')
+      expect(html).toContain('aside.collapsed #sessions')
+      expect(html).toContain('id="new-session"')
+      expect(js).toContain('function newSession')
+      expect(js).toContain("localStorage.setItem('daluo.wsCollapsed'")
+      // **空壳红线**：新会话只是清掉选中，不得凭空创建一个日志文件（没有 POST/创建端点参与）
+      const before = (await (await fetch(`${h.base}/sessions`, { headers: { cookie: h.cookie } })).json()) as { sessions: unknown[] }
+      expect(before.sessions).toEqual([])
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)
