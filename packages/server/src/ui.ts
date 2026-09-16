@@ -230,6 +230,7 @@ export const UI_JS = `(function () {
   'use strict'
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
+  var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
   var liveThink = null, liveThinkBody = null // 气泡里的思维链块（只活在这条通道上：不落日志）
@@ -657,6 +658,7 @@ export const UI_JS = `(function () {
       }
       list.forEach(function (row) {
         var b = el('button', 'sess' + (row.name === current ? ' active' : ''))
+        if (row.title) titleOf[row.name] = row.title
         b.title = row.name          // 文件名做 tooltip（daluo chat --resume 要用的就是它）
         b.appendChild(el('span', '', row.title || row.name))   // 有标题优先显示标题（对齐 dsh 的侧栏）
         if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
@@ -674,7 +676,9 @@ export const UI_JS = `(function () {
     stream().textContent = ''
     seen = new Set(); tools = new Map(); turnCards = []; hideAsk() // 换会话：上一会话的半成品回合不能带过来
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
-    $('title').textContent = name
+    // 头部显示**人话名字**（/sessions 的派生标题），文件名退到 tooltip——它仍是 --resume 要用的东西
+    $('title').textContent = titleOf[name] || name
+    $('title').title = name
     // M2-13：逐字节真相。**选中会话前不带 href、也不显示**——空壳/死链是 spec 明令不做的形态
     var exp = $('export')
     exp.href = '/sessions/export?session=' + encodeURIComponent(name)

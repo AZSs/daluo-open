@@ -23,6 +23,7 @@ export { Context, Service } from '@daluo/cordis'
 // 日志格式即对外契约。**类型全给**（读日志要能收窄联合），**schema 只给核心消息词汇**（只有构造 user/assistant/tool 消息才需要它；特性事件用 SessionEvent
 // 联合校验即可）。
 export { AssistantDeltaSchema, ContentPartSchema, MessageAssistantSchema, MessageUserSchema, SessionCreatedSchema, SessionEvent, ToolResultSchema, isTextPart, isToolCallPart } from './session/event/schema.ts'
+export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8, TITLE_MAX_BYTES, TITLE_MAX_CHARS } from './session/title.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
 // ── 会话读态（fold：事件 → 当前态） ──
