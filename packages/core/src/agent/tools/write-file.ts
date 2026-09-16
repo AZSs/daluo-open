@@ -6,6 +6,7 @@ import { READ_FILE, WRITE_FILE } from './names.ts'
 
 export const writeFileTool: Tool = {
   name: WRITE_FILE,
+  present: (input) => ({ title: `写文件：${String(input.path ?? input.file_path ?? '')}`, kind: 'file-write' }),
   readOnly: false,
   pathScoped: true,
   fileAccess: { op: 'write' },

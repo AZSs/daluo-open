@@ -10,6 +10,7 @@ import { applyEdits } from './edit-core.ts'
 
 export const editTool: Tool = {
   name: EDIT,
+  present: (input) => ({ title: `改文件：${String(input.path ?? input.file_path ?? '')}`, kind: 'file-edit' }),
   readOnly: false,
   pathScoped: true,
   fileAccess: { op: 'edit' },

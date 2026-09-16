@@ -445,3 +445,19 @@ usage?: { promptTokens: number; completionTokens: number }   // 缺省 = provide
 - **会随压缩消失**：它和 messages 窗口一起被折叠掉（压缩后的老会话不再回传那些推理——与「老消息本来也不在窗口里」一致）。
 - 判据：schema 解析通过（含坏形状 fail loud）、fold 不变、`to-llm` 只挂给工具轮、**续跑能从日志带回**、
   检索不含思维链、页面历史画成默认收起的块。
+
+## 演进：`tool/result` 新增可选 `present`（2026-09-16）
+
+```ts
+present?: { title: string; kind?: string }   // 工具自带的呈现元数据（人话标题 + 类别）
+```
+
+- **为什么要**：呈现层原来只能**从参数猜**一行摘要（`toolSummary`：取 command/file_path/pattern…），
+  而**工具自己**最清楚这一步在干什么。对齐 dsh 的 `{card,title,description}`——我们只借
+  「工具负责说清这一步是什么」这一半（不借它的客户端插件/专用视图体系，见 `spec/web-ui.md` 决策 4）。
+- **谁来填**：`Tool.present?(input) → {title, kind?}` 是**纯函数**（只看 input，不做 I/O、不读时间随机），
+  dispatch 执行后把结果写进这条事件。*纯*是硬要求：它要落日志，不纯就没法重放对齐。
+- **可选**：没声明 `present` 的工具照旧——呈现层回退到「从参数猜」，老行为不破。
+- **不喂 LLM**：同 `maxResultSizeChars`，是**执行旋钮**，不进 `parameters`/`description`（不花 token、不改模型行为）。
+- 判据：schema 收可选字段；dispatch 真把它落进事件（带/不带两遍对照）；呈现层优先用它、空标题回退、
+  `kind` 缺省不显示（变异：无视工具给的标题 ⇒ 判据红）。
