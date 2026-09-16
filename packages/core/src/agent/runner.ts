@@ -4,6 +4,7 @@
  */
 import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
+import { claimWriterLock } from '../session/writer-lock.ts'
 import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { randomUUID } from 'node:crypto'
@@ -376,7 +377,22 @@ export class AgentRunner {
    * run 一轮：logFile 自动 restore-or-create（restore 对不存在文件 = 空会话）。
    * 会话身份 = logFile；传同一路径即续跑（created 仅新会话 append，user 每轮 append，seq 续历史末尾）。
    */
+  /**
+   * 跑一次会话。**外层拿日志的写者锁**（spec/session-lifecycle.md 演进「跨进程写者」）：
+   * 这一轮期间对外宣告「我在写」，好让别的进程（CLI `daluo queue add` / 另一个 `serve`）
+   * **写之前就能看见**并如实拒绝——实测过写下去会把这轮的下一笔 append 撞死（既没效果又把 run 弄坏）。
+   * 为什么锁在**这一层**而不是更里面：递归续跑（queued 回合）复用同一个锁，不重复宣告。
+   */
   async run(input: RunInput): Promise<RunOutput> {
+    const release = claimWriterLock(input.logFile)
+    try {
+      return await this.runInner(input)
+    } finally {
+      release()
+    }
+  }
+
+  private async runInner(input: RunInput): Promise<RunOutput> {
     // 崩溃残行（G3）：末行 torn tail 容忍截断，经 input.onTruncated 告知（不静默丢）
     const log = await EventLog.restore(
       input.logFile,
@@ -884,7 +900,7 @@ export class AgentRunner {
       const queuedTurns = input.queuedTurns ?? 0
       const next = nextPendingInput(log, 'queued')
       if (next !== undefined && queuedTurns < MAX_QUEUED_TURNS_PER_RUN) {
-        return await this.run({ ...input, prompt: next.content, promptInboxId: next.id, queuedTurns: queuedTurns + 1 })
+        return await this.runInner({ ...input, prompt: next.content, promptInboxId: next.id, queuedTurns: queuedTurns + 1 })
       }
       if (next !== undefined) {
         // 撞上限：队列里还有货，且**如实说明为什么没继续**（不静默丢下待发项）

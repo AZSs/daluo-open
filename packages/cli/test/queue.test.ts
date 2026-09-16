@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog, pendingInputs } from '@daluo/core/internal'
+import { EventLog, claimWriterLock, liveWriterPid, pendingInputs } from '@daluo/core/internal'
 import { resolveResumeTarget } from '../src/args.ts'
 import { formatInboxItem, runQueueCommand, queueUsage } from '../src/queue.ts'
 
@@ -100,3 +100,44 @@ describe('daluo queue：真文件往返', () => {
     expect(formatInboxItem({ id: 'in-1', content: '短', placement: 'steering' })).toBe('in-1  [插话]  短')
   })
 })
+
+describe('跨进程写者（spec/session-lifecycle.md 演进）：有人在写就拒绝，而不是写下去把对方撞死', () => {
+  it('★ 会话正被另一个进程写 → add 如实拒绝（exit 2）、**日志没被动过**；写者走了就能加', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const file = resolve(resolveResolveTargetSafe(name, h.cwd))
+    // 模拟「另一个进程正在写这个会话」（真实现里由 AgentRunner 在 run 期间持锁）
+    const 释放 = claimWriterLock(file, process.pid)
+    try {
+      const 前 = await readFile(file, 'utf8')
+      const 码 = await h.run(['add', name, '排队一句'])
+      expect(码, '明确拒绝（用户级错误，exit 2）').toBe(2)
+      expect(h.err.join('\n'), '错误里要说清是谁在写').toContain(`pid ${process.pid}`)
+      expect(await readFile(file, 'utf8'), '**拒绝时不许动日志**（写下去会把跑着的那轮撞死）').toBe(前)
+    } finally {
+      释放()
+    }
+    // 写者走了 → 正常可加（阳性对照：不是「永远拒绝」）
+    expect(await h.run(['add', name, '写者走了之后'])).toBe(0)
+    expect((await readFile(file, 'utf8'))).toContain('写者走了之后')
+  })
+
+  it('★ 陈旧锁（进程已死）当没有，并顺手清掉——一次崩溃不该把会话永久锁死', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const file = resolve(resolveResolveTargetSafe(name, h.cwd))
+    await claimWriterLockFileDirect(file)
+    expect(liveWriterPid(file), '死 pid 的锁 = 没有写者').toBeUndefined()
+    expect(await h.run(['add', name, '照样能加'])).toBe(0)
+  })
+})
+
+function resolveResolveTargetSafe(name: string, cwd: string): string {
+  const target = resolveResumeTarget(name, cwd)
+  return target.startsWith('/') ? target : resolve(cwd, name)
+}
+
+async function claimWriterLockFileDirect(file: string): Promise<void> {
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(`${file}.writer`, JSON.stringify({ pid: 999999, startedAt: '2026-09-16T00:00:00.000Z' }))
+}

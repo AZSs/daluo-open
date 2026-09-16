@@ -9,7 +9,7 @@
  * 运行中的那个进程在下一次 request 前（steering）或本回合结束后（queued）就会取到。
  * （反过来：运行中的进程**不会**立刻看见外部写入——`EventLog` 是单写者，见 spec 决策 3 的边界。）
  */
-import { EventLog, LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, requeueInput, type InboxItem } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, requeueInput, liveWriterPid, writerBusyMessage, type InboxItem } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 
@@ -44,6 +44,13 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
     return 2
   }
   const file = resolveResumeTarget(target, io.cwd)
+  // **写者锁**（spec/session-lifecycle.md 演进「跨进程写者」）：有人在写就如实拒绝——
+  // 直接写下去的实测后果是「那条没人理 + 把对方这一轮撞死」，比拒绝坏得多。
+  const writer = liveWriterPid(file)
+  if (writer !== undefined) {
+    io.err(`daluo queue: ${writerBusyMessage(writer)}`)
+    return 2
+  }
   const log = await EventLog.restore(file)
   try {
     switch (sub) {
