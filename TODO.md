@@ -790,8 +790,8 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
     点「开」后页面 `aria-pressed` 与 `GET /plugin-ui` 两边一致（`value: true`）。
     **没做到的如实记**：截图通道对这个 guest 又失败，所以**没有肉眼看过渲染**（与决策 10 那次同一缺口）。
 
-**本笔 = `89aa302`**（`feat(plugin)`，spec 与实现同 commit；另 `8d3b75f` 是拍板记录那笔；
-页面侧那一笔的 hash 见下）。
+**本笔 = `89aa302`**（`feat(plugin)`，spec 与实现同 commit；另 `8d3b75f` 是拍板记录那笔）。
+**页面侧那笔 = `3967763`**（`feat(plugin)`，spec/plugin-ui.md 与实现同 commit）。
 
 ## 已完成（commit 索引）
 
