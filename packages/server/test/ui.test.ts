@@ -241,6 +241,41 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 
+  it('★ 判据 12：输入法组合中的按键不许被当成发送（中文用户的头号坑）', () => {
+    // 判据跑的是**发出去的那段字节**（UI_JS）切出的 `ime-core` 纯函数，喂真形状的按键事件。
+    // 为什么单列：这是**只有中文用户才天天碰到**的交互——打「你好」按回车选词会把消息直接发出去；
+    // 而它跟样式无关、Node 侧任何既有判据都看不见（对齐 dsh 的 input/editor/keymap.ts 三重判据）。
+    const start = UI_JS.indexOf('/* ime-core:start')
+    const end = UI_JS.indexOf('/* ime-core:end */')
+    expect(UI_JS.indexOf('/* ime-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* ime-core:start'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    expect(src.length, '切出来的必须是真源码（不是空串）').toBeGreaterThan(300)
+    const load = (code: string) => new Function(`${code}\nreturn enterAction`)() as (e: Record<string, unknown>, until: number, now: number) => string
+    const enter = load(src)
+    const ev = (o: Record<string, unknown> = {}) => ({ key: 'Enter', ...o })
+    // 三重判据各挡一类引擎：现代引擎、老引擎（无 isComposing 时发 keyCode 229）、Safari（收尾 keydown 在 compositionend 之后）
+    expect(enter(ev({ isComposing: true }), 0, 1000)).toBe('ime')
+    expect(enter(ev({ keyCode: 229 }), 0, 1000)).toBe('ime')
+    expect(enter(ev(), 1010, 1005), 'compositionend（时刻 1000）之后 10ms 窗口内仍属输入法').toBe('ime')
+    // 其余姿态：Shift+Enter 换行、非回车键、按住回车
+    expect(enter(ev({ shiftKey: true }), 0, 1000)).toBe('pass')
+    expect(enter({ key: 'a' }, 0, 1000)).toBe('pass')
+    expect(enter(ev({ repeat: true }), 0, 1000)).toBe('ignore')
+    // **阳性对照**：这条断言必须能红——普通回车（不组合、不在窗口内、没按住）**要**发出去
+    expect(enter(ev(), 0, 1000)).toBe('send')
+    expect(enter(ev(), 1000, 1000), '窗口边界：等于不加（不漏不误）').toBe('send')
+    // 变异对照：把三重判据那行删掉 ⇒ 组合中的回车必须变成 send（证明上面三条不是恒真）
+    const naked = src.replace(/if \(e\.isComposing[^\n]*\n/u, '')
+    expect(naked, '变异必须真的改到源码').not.toBe(src)
+    expect(load(naked)(ev({ isComposing: true }), 0, 1000)).toBe('send')
+    // **接线**：纯函数再对，没被 keydown 调也是白搭（这条是「真的接上了」的判据）
+    expect(UI_JS).toContain('var act = enterAction(e, composingUntil, Date.now())')
+    expect(UI_JS).toContain("$('prompt').oncompositionend = function () { composingUntil = Date.now() + 10 }")
+    expect(UI_JS).toContain("if (act === 'send') send(e)")
+  })
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

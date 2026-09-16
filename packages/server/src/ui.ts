@@ -1081,7 +1081,26 @@ export const UI_JS = `(function () {
   $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
   syncSend()
   $('composer').onsubmit = send
+  /* ime-core:start —— 纯函数区段（判据拿发出去的这段源码跑真形状的按键事件）。 */
+  /**
+   * 输入法保护（对齐 dsh 的 input/editor/keymap.ts 三重判据）：**组合中的按键属于输入法**，我们一个都不吃。
+   * 中文用户打「你好」按回车选词，此前会**直接把消息发出去**——中文产品的头号交互 bug。
+   * 三重判据各挡一类引擎：isComposing（现代引擎）、keyCode === 229（老引擎在没有 isComposing 时的信号）、
+   * 以及 compositionend 之后 10ms 的窗口（Safari 把收尾的那个 keydown 派发在 compositionend **之后**，
+   * 那一刻 isComposing 已是 false，只靠前两条会漏）。
+   */
+  function enterAction(e, composingUntil, now) {
+    if (e.isComposing === true || e.keyCode === 229 || now < composingUntil) return 'ime'
+    if (e.key !== 'Enter' || e.shiftKey === true) return 'pass' // Shift+Enter 换行、其它键都不归这里
+    if (e.repeat === true) return 'ignore' // 按住回车不许连发（↑↓ 不拦：按住扫候选是正常用法）
+    return 'send'
+  }
+  /* ime-core:end */
+  var composingUntil = 0
+  $('prompt').oncompositionend = function () { composingUntil = Date.now() + 10 }
   $('prompt').onkeydown = function (e) {
+    var act = enterAction(e, composingUntil, Date.now())
+    if (act === 'ime') return // 组合中：↑↓/Enter/Esc 全归输入法，候选菜单也不抢
     var open = !$('refs').hidden && refList.length > 0
     if (open && e.key === 'ArrowDown') {
       e.preventDefault()
@@ -1098,7 +1117,7 @@ export const UI_JS = `(function () {
       if (e.key === 'Escape') return hideRefs()
       return acceptRef(refIndex)
     }
-    if (e.key === 'Enter' && !e.shiftKey) send(e)
+    if (act === 'send') send(e)
   }
   // 主题三态：跟随系统 / 亮 / 暗（偏好存 localStorage；写进用户配置是下一笔，不顺手造半截配置面）
   var THEMES = ['system', 'light', 'dark']

@@ -128,6 +128,14 @@ dsh 的 `ui-theme` 是**客户端插件**：`ThemeTokens = Record<string,string>
     实战（2026-09-16）：项目选择器与文件面板**双双常驻**（`el.hidden = true` 一路「成功」无异常），
     用户截图问「这个弹窗为什么还在」，而我上一笔提交还以为改好了。
 
+12. **输入法组合中的按键不许被当成发送**（判据跑 `ime-core` 纯函数区段，配变异对照）。为什么单列：这是
+    **只有中文用户天天碰到**的交互——打「你好」按回车选词会**直接把消息发出去**；它跟样式无关、也和事件正文无关，
+    既有判据一条都看不见它。三重判据各挡一类引擎：`isComposing`（现代引擎）、`keyCode === 229`（老引擎在没有
+    `isComposing` 时的信号）、`compositionend` 之后 10ms 的窗口（**Safari 把收尾的那个 keydown 派发在
+    compositionend 之后**，那一刻 `isComposing` 已是 false，只靠前两条会漏）。另拦 `e.repeat`（按住回车不许连发），
+    但**不拦 ↑↓**（按住下键扫候选是正常用法）。实战（2026-09-16，对比 dsh 的
+    `packages/client/ui-conversation/src/client/input/editor/keymap.ts` 时发现）。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得引入客户端插件体系。
