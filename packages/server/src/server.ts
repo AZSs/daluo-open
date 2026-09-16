@@ -80,6 +80,8 @@ const MAX_BODY_BYTES = 1024 * 1024
 
 export interface ChatRequest {
   prompt: string
+  /** 流式（spec/streaming.md 演进节）：页面发 true，增量经 `/live` 出；缺省 false（不改既有 API 行为）。 */
+  stream?: boolean
   sessionId?: string
   logFile?: string
 }
@@ -363,6 +365,23 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 「界面说切了、底下没切」。旧装配关掉；下一次请求按新根懒重建。
    */
   /**
+   * 流式增量订阅（spec/streaming.md 演进节决策 1）：**进程内广播、可丢、不落日志**。
+   * 订阅者用「返回 false = 我丢了这一帧」告诉广播方（队列满时丢），丢帧计数随 done 帧回报。
+   */
+  const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
+  const liveDropped = new Map<string, number>()
+
+  /** 按会话广播一帧；无订阅者时**直接返回**（广播是旁路，绝不影响主流程）。 */
+  function broadcastLive(sessionFile: string, payload: Record<string, unknown>): void {
+    const subs = liveSubscribers.get(sessionFile)
+    if (subs === undefined || subs.size === 0) return
+    const frame = `data: ${JSON.stringify(payload)}\n\n`
+    for (const send of [...subs]) {
+      if (!send(frame)) liveDropped.set(sessionFile, (liveDropped.get(sessionFile) ?? 0) + 1)
+    }
+  }
+
+  /**
    * 会话生效模型（spec/session-model.md 决策 4）：
    * **会话日志里的 model-changed 最新值 ?? 设置 models.default ?? 客户端自带**。
    * 会话日志是真相（切换落事件），设置只是「新会话的起点」。
@@ -465,6 +484,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if (opts.afterEditDiag) applyPostExecuteDiag(decision, opts.afterEditDiag)
         if (guardianLlm) decision.on('tools/execute', createGuardianListener(guardianLlm))
         let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
+        let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
         try {
           const raw = await request.text()
           // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
@@ -482,6 +502,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           if (typeof chat.prompt !== 'string' || chat.prompt.trim() === '') {
             return json(400, { error: '缺 prompt（非空字符串）' })
           }
+          streamed = chat.stream === true
           const ts = Date.now()
           const sessionId = chat.sessionId ?? `s-${ts}`
           // logFile 门与 /events 的 session 同构（spec/b3-server.md）：用户可控的文件名必须走
@@ -524,6 +545,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
             askUser: opts.askUser ?? ((question: string) => runningChannel?.askUser(question) ?? Promise.resolve(false)),
             askQuestion: opts.askQuestion ?? ((question) => runningChannel?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
+            // 流式（spec/streaming.md 演进节）：**由入口选择**（`stream: true`），增量经临时通道 /live 出、
+            // **不落日志**（用户拍板过的既决：增量是渲染过程态）。
+            // **为什么不把缺省改成流式**（我第一版那么做了，被 5 条既有装配判据当场拦下）：缺省一变，
+            // 所有 API 调用方的行为跟着变（非 SSE 的 provider/桩会得到空回答）——那是替调用方做决定。
+            // 页面显式发 stream:true；CLI 有自己的缺省（`--no-stream` 可关）。
+            ...(streamed ? { stream: true } : {}),
+            ...(chat.stream === true
+              ? { onAssistantText: (text: string) => broadcastLive(chatLogFile ?? '', { delta: text }) }
+              : {}),
             onSessionLog: (sessionLog) => {
               runningChannel = createAskChannel(sessionLog, opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {})
               channels.set(chatLogFile!, runningChannel)
@@ -536,7 +566,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
           return json(200, { reply: result.reply, logFile: basename(result.logFile) })
         } finally {
-          if (chatLogFile !== undefined) channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
+          if (chatLogFile !== undefined) {
+            channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
+            // done 帧：页面据此收掉「进行中」气泡（丢帧数如实回报——页面可提示「以最终消息为准」）
+            const dropped = liveDropped.get(chatLogFile) ?? 0
+            liveDropped.delete(chatLogFile)
+            if (streamed) broadcastLive(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
+          }
           runningChannel = undefined
           await decision.fiber.dispose()
         }
@@ -649,6 +685,90 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 如实说清两种结局：非文本落盘了但**模型拿不到内容**（读面只回文本）
           ...(textLike ? {} : { note: '非文本（含 NUL 或非法 UTF-8）：已落盘，但读面只回文本——模型拿不到内容' }),
         }, NOSNIFF)
+      }
+      // 流式增量的临时通道（spec/streaming.md 演进节）：**不是**日志通道——`/events` 是重放 + 跟随、
+      // 靠 `id = seq` 保证「断线重连 = 重放」；增量是过程态，混进去会破坏那条性质。故这里**可丢**：
+      // 队列满就丢帧（丢的只是过程态，最终消息经 `/events` 到达、真相不受影响）。
+      if (method === 'GET' && url.pathname === '/live') {
+        const name = url.searchParams.get('session') ?? ''
+        if (name === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          // 与 /events 同一道路径门（用户可控文件名就那几处）
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        const encoder = new TextEncoder()
+        const queue: string[] = []
+        const MAX_LIVE_QUEUE = 1024
+        let closed = false
+        let target: ReadableStreamDefaultController<Uint8Array> | undefined
+        const flush = (): void => {
+          const c = target
+          if (c === undefined || closed) return
+          while (queue.length > 0 && (c.desiredSize ?? 1) > 0) {
+            try {
+              c.enqueue(encoder.encode(queue.shift()!))
+            } catch {
+              closed = true // 流已关/取消：停止投递（现实的收尾走 abort 那条路）
+              return
+            }
+          }
+        }
+        const send = (frame: string): boolean => {
+          if (closed) return false
+          if (queue.length >= MAX_LIVE_QUEUE) return false // **可丢**：满了就不收，计数由广播方记
+          queue.push(frame)
+          flush()
+          return true
+        }
+        const subscribers = liveSubscribers.get(file) ?? new Set<typeof send>()
+        subscribers.add(send)
+        liveSubscribers.set(file, subscribers)
+        const cleanup = (): void => {
+          closed = true
+          subscribers.delete(send)
+          if (subscribers.size === 0) liveSubscribers.delete(file)
+        }
+        // 心跳：探活 + 让「连上了」可见（一帧注释，客户端不必等到第一段文字）
+        const beat = setInterval(() => {
+          void send(HEARTBEAT_FRAME)
+        }, HEARTBEAT_MS)
+        const stop = (): void => {
+          cleanup()
+          clearInterval(beat)
+        }
+        // 客户端断开（适配器把 node 'close' 转成 request.signal）
+        request.signal.addEventListener('abort', () => {
+          stop()
+          try {
+            target?.close()
+          } catch {
+            /* 已经关了 */
+          }
+        }, { once: true })
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            target = controller
+            send(': live\n\n')
+          },
+          pull() {
+            flush()
+          },
+          // **消费者取消**（seam 的唯一取消方式）：不清心跳就是永久泄漏（/events 当初的同一课）
+          cancel() {
+            stop()
+          },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+          },
+        })
       }
       // 会话内模型切换（spec/session-model.md）。目录探不到**不是** 500：回 {models, failure}——
       // 页面据此知道自己看的是不完整清单（上游「isolated provider failures」在单 endpoint 下的对应物）。
