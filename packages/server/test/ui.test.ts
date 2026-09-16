@@ -344,11 +344,26 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(end).toBeGreaterThan(start)
     const src = UI_JS.slice(start, end)
     expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
-    type Core = { turnSummary: (t: number, f: number) => string; shouldFold: (t: number, f: number, j: boolean, mode: string) => boolean }
-    const core = new Function(`${src}\nreturn { turnSummary: turnSummary, shouldFold: shouldFold }`)() as Core
-    expect(core.turnSummary(3, 0)).toBe('3 个工具调用')
-    expect(core.turnSummary(3, 1), '失败要点名（否则折起来把炸过藏了）').toBe('3 个工具调用（含 1 个失败）')
-    expect(core.turnSummary(0, 0)).toBe('')
+    type Core = {
+      turnSummary: (t: number, f: number, m: number, ms: number) => string
+      fmtDuration: (ms: number) => string
+      shouldFold: (t: number, f: number, j: boolean, mode: string) => boolean
+    }
+    const core = new Function(`${src}\nreturn { turnSummary: turnSummary, fmtDuration: fmtDuration, shouldFold: shouldFold }`)() as Core
+    expect(core.turnSummary(3, 0, 0, 0)).toBe('3 个工具调用')
+    expect(core.turnSummary(3, 1, 0, 0), '失败要点名（否则折起来把炸过藏了）').toBe('3 个工具调用（含 1 个失败）')
+    // 补口径（对比清单第一梯队第 4 条，对齐 dsh 的「18 tool calls · 2 messages」）：消息数与用时
+    expect(core.turnSummary(3, 0, 2, 0), '要报这个回合产出多少条消息').toBe('3 个工具调用 · 2 条消息')
+    expect(core.turnSummary(3, 1, 2, 94000)).toBe('3 个工具调用 · 2 条消息（含 1 个失败） · 1m34s')
+    // **缺项不占位**：消息数为 0 不写「0 条消息」、用时太短不写「0s」（空话比没有更烦）
+    expect(core.turnSummary(3, 0, 0, 900)).toBe('3 个工具调用')
+    expect(core.turnSummary(0, 0, 5, 1000), '没有工具调用的回合不折，也就没有摘要').toBe('')
+    // 用时的人话（三档）
+    expect(core.fmtDuration(12000)).toBe('12s')
+    expect(core.fmtDuration(94000)).toBe('1m34s')
+    expect(core.fmtDuration(120000)).toBe('2m')
+    expect(core.fmtDuration(3_840_000)).toBe('1h4m')
+    expect(core.fmtDuration(0)).toBe('')
     // 折的三条口径
     expect(core.shouldFold(2, 0, false, 'fold')).toBe(true)
     expect(core.shouldFold(1, 0, false, 'fold'), '一个卡片本来就够紧凑，折了反而多一次点击').toBe(false)
@@ -365,13 +380,17 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(lenient.shouldFold(2, 1, false, 'fold')).toBe(true)
     expect(lenient.shouldFold(5, 0, true, 'fold')).toBe(true)
     // **变异对照**②：摘要不再点名失败 ⇒ 失败信息丢
-    const quiet = new Function(`${src.replace("(failed > 0 ? '（含 ' + failed + ' 个失败）' : '')", "''")}\nreturn { turnSummary: turnSummary }`)() as Core
-    expect(quiet.turnSummary(3, 2)).toBe('3 个工具调用')
+    const quietSrc = src.replace("if (failed > 0) text += '（含 ' + failed + ' 个失败）'", "/* 变异：不点名失败 */")
+    expect(quietSrc, '变异必须真的改到源码（否则这条对照是假的）').not.toBe(src)
+    const quiet = new Function(`${quietSrc}\nreturn { turnSummary: turnSummary }`)() as Core
+    expect(quiet.turnSummary(3, 2, 1, 94000), '去掉失败点名 ⇒ 摘要里再看不到炸过（消息数与用时不受影响）').toBe('3 个工具调用 · 1 条消息 · 1m34s')
     // 接线：结账时机是「下一条 user 消息」（=只折已经过去的回合）、卡片进账、跳转要记 seq
     expect(UI_JS).toContain('function sealTurn()')
     expect(UI_JS).toContain("if (ev.type === 'message/user') {")
     expect(UI_JS).toContain('sealTurn(); if (ev.inboxId !== undefined) loadQueue()')
     expect(UI_JS).toContain('turnCards.push({ node: c.card, bubble: block })')
+    expect(UI_JS).toContain('turnMsgs.push(block)') // 摘要的「N 条消息」靠它
+    expect(UI_JS).toContain('turnEnd = Date.parse(ev.ts)') // 用时靠它（每个事件都更新）
     expect(UI_JS).toContain('lastJumpSeq = seq')
     expect(UI_JS).toContain("seen = new Set(); tools = new Map(); turnCards = [];")
   })

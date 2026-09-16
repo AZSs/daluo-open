@@ -1043,7 +1043,7 @@ export const UI_JS = `(function () {
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
-    seen = new Set(); tools = new Map(); turnCards = []; turnThink = []; hideAsk() // 换会话：上一会话的半成品回合不能带过来
+    seen = new Set(); tools = new Map(); turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null; hideAsk() // 换会话：上一会话的半成品回合不能带过来
     isRunning = false; queueItems = []; renderQueue(); syncSend() // 队列与运行态都属于上一个会话
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     // 头部显示**人话名字**（/sessions 的派生标题），文件名退到 tooltip——它仍是 --resume 要用的东西
@@ -1304,10 +1304,32 @@ export const UI_JS = `(function () {
   /* sysline-core:end */
 
   /* fold-core:start —— 纯函数区段（「一个回合的过程要不要折、折起来说什么」；判据拿这段源码跑真输入）。 */
-  /** 摘要文案：工具调用数 + 失败数（**失败要点名**——否则折起来就把「炸过」藏了）。 */
-  function turnSummary(total, failed) {
+  /** 用时的人话：<1 分给秒，<1 小时给 3m12s，再长给 1h4m（对齐 dsh 的 Ran for 2m 34s 那种读法）。 */
+  function fmtDuration(ms) {
+    if (!(ms > 0)) return ''
+    // **不足一秒不报**（floor 而不是 round）：900ms 写成「1s」是把噪声当真话——这一行的用途是
+    // 「刚才那步为什么慢」，亚秒级的时间对那个问题没有信息量。
+    var sec = Math.floor(ms / 1000)
+    if (sec <= 0) return ''
+    if (sec < 60) return sec + 's'
+    var min = Math.floor(sec / 60)
+    if (min < 60) return min + 'm' + (sec % 60 === 0 ? '' : (sec % 60) + 's')
+    return Math.floor(min / 60) + 'h' + (min % 60 === 0 ? '' : (min % 60) + 'm')
+  }
+  /**
+   * 摘要文案：工具调用数 · 消息数 · 用时（**失败要点名**——否则折起来就把「炸过」藏了）。
+   * 为什么补消息数与用时：dsh 折起来是「18 tool calls · 2 messages」，只说「18 个工具调用」看不出
+   * 这回合产出多少（长回合里那个数才是"值得点开吗"的判断依据）；用时则是"刚才那步为什么慢"的线索。
+   * 缺项**不占位**（消息数为 0 就不写「0 条消息」——空话比没有更烦）。
+   */
+  function turnSummary(total, failed, messages, elapsedMs) {
     if (total <= 0) return ''
-    return total + ' 个工具调用' + (failed > 0 ? '（含 ' + failed + ' 个失败）' : '')
+    var text = total + ' 个工具调用'
+    if (messages > 0) text += ' · ' + messages + ' 条消息'
+    if (failed > 0) text += '（含 ' + failed + ' 个失败）'
+    var dur = fmtDuration(elapsedMs)
+    if (dur !== '') text += ' · ' + dur
+    return text
   }
   /**
    * 折的口径（三条，都是「宁可摊开」的保守选择）：
@@ -1324,6 +1346,8 @@ export const UI_JS = `(function () {
   /** 回合过程容器：本回合的工具卡（与其所在气泡），下一条 user 消息到来时结账。 */
   var turnCards = []
   var turnThink = [] // 本回合的思维链块（跟着一起收，但不计进工具调用数）
+  var turnMsgs = [] // 本回合的 assistant 消息（折起来的摘要要报「N 条消息」）
+  var turnStart = null, turnEnd = null // 回合起止（首个事件 → 最后一个事件），摘要里的用时靠它
   var lastJumpSeq = null // 最近一次检索跳转命中的 seq（折的时候要绕开它）
 
   /**
@@ -1333,8 +1357,14 @@ export const UI_JS = `(function () {
   function sealTurn() {
     var cards = turnCards
     var thinks = turnThink
+    var msgs = turnMsgs
+    var started = turnStart
+    var ended = turnEnd
     turnCards = []
     turnThink = []
+    turnMsgs = []
+    turnStart = null
+    turnEnd = null
     if (cards.length === 0) return
     var failed = 0
     var jumped = false
@@ -1348,7 +1378,7 @@ export const UI_JS = `(function () {
     var head = el('button', 'tgroup-head')
     var caret = el('span', 'caret', '▸')
     head.appendChild(caret)
-    head.appendChild(el('span', '', turnSummary(cards.length, failed)))
+    head.appendChild(el('span', '', turnSummary(cards.length, failed, msgs.length, started !== null && ended !== null ? ended - started : 0)))
     row.appendChild(head)
     var bubbles = []
     for (i = 0; i < cards.length; i += 1) {
@@ -1374,6 +1404,7 @@ export const UI_JS = `(function () {
   }
 
   function render(ev) {
+    if (ev.ts) turnEnd = Date.parse(ev.ts) // 每个事件都更新（用时 = 首事件 → 末事件）；解析不了就不动
     if (ev.type === 'message/user') {
       sealTurn(); if (ev.inboxId !== undefined) loadQueue()
       // 系统注入的（完成门纠正等）**不是人说的**：独立一行，不占用户气泡的位置、也不参与「用户消息」的视觉节奏
@@ -1384,6 +1415,7 @@ export const UI_JS = `(function () {
         sys.appendChild(messageHead(ev))
         return addSeq(sys, ev.seq)
       }
+      turnStart = ev.ts ? Date.parse(ev.ts) : null // 这个用户消息开一个新回合（用时从它算起）
       var u = el('div', 'msg user')
       u.appendChild(el('div', '', ev.content))
       u.appendChild(messageHead(ev))
@@ -1413,6 +1445,7 @@ export const UI_JS = `(function () {
       })
       // 动作行在**内容之后**（时间/复制/用量）——见 messageHead 的注释
       block.appendChild(messageHead(ev, ev.usage))
+      turnMsgs.push(block) // 摘要要报「N 条消息」
       return addSeq(block, ev.seq)
     }
     if (ev.type === 'tool/result') {
