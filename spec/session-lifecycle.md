@@ -16,15 +16,15 @@
 
 - workspace 需要第三种日志（`workspaces.jsonl`）是因为它**跨项目共享**；会话元数据属于会话本身，
   塞进全局注册表等于多一份「可被外部编辑的第二真相」。
-- 三个新事件（契约演进，只加 union 成员——`spec/session-event.md` 演进法则）：
+- 契约演进（`spec/session-event.md` 演进法则）：**两个新事件** + `session/created` 加一个 optional 字段。
 
-| 事件 | 字段 | 投影 |
+| 事件 / 字段 | 内容 | 投影 |
 |---|---|---|
 | `session/renamed` | `title`（非空） | `state.title`（最新值） |
 | `session/archived` | `archived: boolean` | `state.archived`（最新值；缺省 `false`） |
-| `session/forked` | `origin: { file, seq, sessionId }` | `state.forkOrigin` |
+| `session/created.forkedFrom` | `{ sessionId, file, seq }`（optional） | `state.forkedFrom`（**出生记录随出生事件一起来**，见决策 2） |
 
-- 三者都是**元数据事件**：不进 `messages`（fold 只改状态字段，与 planMode/goal 同类处理）；
+- 三者都是**元数据**：不进 `messages`（fold 只改状态字段，与 planMode/goal 同类处理）；
   **compaction 不触碰**（压缩折叠的是 messages 窗口，不碰这些状态位——同 goal/todos 的既有约定）。
 - `session/archived` 用单类型带布尔（而非 archived/unarchived 两个类型）：unarchive 是同一状态位的
   翻转，对齐 `goal/set` 的 upsert 先例。归档**不移动、不改动文件本身**——「显式取回」=
