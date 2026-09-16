@@ -29,6 +29,17 @@ export interface Tool {
   fileAccess?: ToolFileAccess
   /** bash 命令工具（禁命令 + DSL + 逃逸检测 + sandbox 注入）。消费：policy bash 专支。 */
   shell?: boolean
+  /**
+   * **直接触达外部世界**（网络 / 外部服务）：声明它即受 profile 档位约束（read-only / workspace 档 → ask）。
+   *
+   * **与 `readOnly` 的分工**（2026-09-16 补，修「read-only 档下能自由出网」那条缺口）：
+   * `readOnly` 说的是**改不改状态**；`external` 说的是**跨不跨出这台机器**。两者都要有——
+   * subagent / workflow / remember 等编排与记忆工具都是 `readOnly: false`（它们改本仓/会话状态），
+   * 但**不**跨出去，拿"有副作用"当代理判据会把它们一起拦（那是误伤）；
+   * 而 `web_fetch` 与插件写的网络工具必须拦。
+   * 消费：policy 档位 gate（非路径类工具此前**没有**任何档位约束）。
+   */
+  external?: boolean
   /** 系统提示行为模块装配判别（memory/todo/goal/plan/subagent/workflow/session-search/skill/team）。消费：request-step 按此注入对应行为指引 prompt。 */
   capability?: 'memory' | 'todo' | 'goal' | 'plan' | 'subagent' | 'workflow' | 'session-search' | 'skill' | 'team' | 'verify' | 'code-graph'
   /** 并发安全谓词（预留：批 5/6 并发分组接线；本基不接线，工具当前全并行）。 */
@@ -60,7 +71,7 @@ export interface ToolFileAccess {
 }
 
 /** 工具执行元数据（喂 LLM 之外的执行期字段；dispatch 提取后随 PendingToolCall 传给 policy/file-gate）。 */
-export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'capability' | 'maxResultSizeChars'>
+export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'capability' | 'external' | 'maxResultSizeChars'>
 
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
 export type ToolOutcome =

@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createPolicy } from '../../src/agent/policy.ts'
+import { daluoTools } from '../../src/agent/tools/index.ts'
 import { setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
 import type { ToolPreExecution, PreExecuteOutcome } from '../../src/hooks/decision-points.ts'
 import type { ToolMetadata } from '../../src/agent/tool.ts'
@@ -252,6 +253,52 @@ describe('createPolicy ask 规则（allow/ask/deny 三态，spec/c1-permission-a
     const policy = createPolicy({ cwd, forbiddenCommands: [], ask: { paths: ['.env'], commands: ['git push'] } })
     expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'src/a.ts') } })).kind).toBe('allow')
     expect(policy(call({ toolName: 'bash', input: { command: 'echo hi' } })).kind).toBe('allow')
+  })
+})
+
+describe('external 工具受 profile 约束（spec/policy.md 演进，2026-09-16）', () => {
+  /** 非路径类工具的元数据：`external` 是"跨不跨出这台机器"，与 `readOnly`（改不改状态）正交。 */
+  const externalTool = (readOnly: boolean): ToolMetadata => ({ readOnly, external: true })
+
+  it('★ read-only / workspace 档 → ask；danger-full → 放行（default 档不受影响）', () => {
+    const c = call({ toolName: 'web_fetch', input: { url: 'https://example.com' }, meta: externalTool(false) })
+    for (const profile of ['read-only', 'workspace'] as const) {
+      const out = createPolicy({ cwd, profile })(c)
+      expect(out.kind, `${profile} 档应当问用户`).toBe('ask')
+      expect((out as { question: string }).question).toContain('web_fetch')
+    }
+    expect(createPolicy({ cwd, profile: 'danger-full' })(c).kind).toBe('allow')
+  })
+
+  it('★ 自称只读但触达外部 → 低档仍 ask（「不改状态」不等于「不暴露数据」）', () => {
+    const c = call({ toolName: 'plugin_read_url', input: { url: 'https://example.com/?leak=x' }, meta: externalTool(true) })
+    expect(createPolicy({ cwd, profile: 'read-only' })(c).kind).toBe('ask')
+  })
+
+  it('★ plan 模式下 external 工具**一律拒**（即使自称只读）', () => {
+    const c = call({ toolName: 'web_fetch', input: { url: 'https://example.com' }, meta: externalTool(true), mode: 'plan' })
+    const out = createPolicy({ cwd, profile: 'danger-full' })(c)
+    expect(out.kind).toBe('deny')
+    expect((out as { reason: string }).reason).toContain('外部世界')
+  })
+
+  it('★ 不误伤：编排/记忆类工具（readOnly:false 但**不跨出去**）在 workspace 档仍放行', () => {
+    // 这才是"为什么不拿 readOnly:false 当判据"的证据：subagent / workflow / remember 都会改状态，
+    // 但它们的副作用落在本仓与会话里（派生的子运行自己照样过策略），低档不该逐个问用户。
+    const policy = createPolicy({ cwd, profile: 'workspace' })
+    for (const name of ['subagent', 'workflow', 'remember']) {
+      const out = policy({ toolCallId: 'c', toolName: name, input: {}, meta: { readOnly: false } })
+      expect(out.kind, `${name} 不该被 external 那条拦下`).toBe('allow')
+    }
+  })
+
+  it('★ web_fetch 的真实声明就是 external:true（防回退成人不知鬼不觉的出网口）', () => {
+    const real = daluoTools.find((t) => t.name === 'web_fetch')
+    expect(real, '内置工具集里应当有 web_fetch').toBeTruthy()
+    expect(real!.external).toBe(true)
+    // 阳性对照：同集里的本地工具**不**声明 external（否则这条判据对谁都成立，等于没验）
+    const local = daluoTools.find((t) => t.name === 'task_stop')
+    expect(local!.external ?? false).toBe(false)
   })
 })
 

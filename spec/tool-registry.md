@@ -261,3 +261,20 @@ present?: (input: Record<string, unknown>) => { title: string; kind?: string } |
   edit（`改文件：<path>`）、grep（`搜内容：<pattern>`）、glob（`找文件：<pattern>`）。
 - **呈现层怎么用**：工具卡的一行标题**优先用 present.title**，没给才回退到从参数猜；
   `kind` 作为 `data-kind` 挂上去（将来要按类别换视图时有落点，现在不铺）。判据见 `ui.test.ts` 判据 21。
+
+## 演进：`external`——「跨不跨出这台机器」（2026-09-16）
+
+`Tool` 多一个可选字段（**插件工具必填**，见 `spec/plugin-tools.md`）：
+
+```ts
+external?: boolean   // 本工具**直接**触达外部世界（网络/外部服务）——受 profile 档位约束
+```
+
+**为什么不是复用 `readOnly`**（这是本字段存在的全部理由）：两者是**正交**的两件事——
+`readOnly` 说「改不改状态」，`external` 说「跨不跨出这台机器」。daluo 的 `readOnly: false` 工具里，
+subagent / workflow / remember / verify 这些**编排与记忆**工具都不跨出去（它们的副作用落在本仓与会话里，
+而它们派生的子运行自己照样过策略）；拿「有副作用」当代理判据会把它们一起拦，那是误伤。
+实测口径见 `spec/policy.md` 演进（5 条判据，其中一条专门钉「不误伤」）。
+
+**首例**：`web_fetch`（唯一一个真出网的本地工具）。它原先的注释说 2026-09-13 修过「read-only 档能自由出网」——
+那次只覆盖了 plan 模式与 MCP 暴露面，**档位这条路当时没有约束**（非路径类工具谁都不管），本字段补上。

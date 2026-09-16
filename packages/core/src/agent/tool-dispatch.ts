@@ -70,6 +70,7 @@ function toolMetaOf(registered: import('./tool.ts').Tool | undefined): ToolMetad
     fileAccess: registered.fileAccess,
     shell: registered.shell,
     capability: registered.capability,
+    external: registered.external,
     maxResultSizeChars: registered.maxResultSizeChars,
   }
 }

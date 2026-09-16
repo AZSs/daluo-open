@@ -34,6 +34,7 @@ function tool(over: Partial<Tool> = {}): Tool {
     name: 'plugin_x',
     description: '样例',
     readOnly: true,
+    external: false,
     parameters: { type: 'object', properties: {} },
     run: async () => ({ kind: 'success', output: 'ok' }),
     ...over,
@@ -63,6 +64,7 @@ describe('注册与校验', () => {
     expect(() => reg.register(tool({ name: '' }))).toThrow(/缺 `name`/)
     expect(() => reg.register(tool({ description: '' }))).toThrow(/缺 `description`/)
     expect(() => reg.register(tool({ readOnly: undefined as never }))).toThrow(/必须显式声明 `readOnly`/)
+    expect(() => reg.register(tool({ external: undefined as never }))).toThrow(/必须显式声明 `external`/)
     expect(() => reg.register(tool({ parameters: undefined as never }))).toThrow(/`parameters` 要是对象/)
     expect(() => reg.register(tool({ run: undefined as never }))).toThrow(/缺 `run`/)
     expect(() => reg.register(tool({ present: 'nope' as never }))).toThrow(/`present` 要是函数/)
@@ -109,7 +111,7 @@ describe('装配：服务早于用户插件提供（顺序即语义）', () => {
         inject: ['pluginTools'],
         apply(ctx) {
           ctx.pluginTools.register({
-            name: 'plugin_y', description: '样例', readOnly: true,
+            name: 'plugin_y', description: '样例', readOnly: true, external: false,
             parameters: { type: 'object', properties: {} },
             run: async () => ({ kind: 'success', output: 'y' }),
           })
@@ -153,7 +155,7 @@ describe('插件工具不是后门（继承既有决策面）', () => {
         name: 'echoer', inject: ['pluginTools'],
         apply(ctx) {
           ctx.pluginTools.register({
-            name: 'plugin_echo', description: '回显', readOnly: false,
+            name: 'plugin_echo', description: '回显', readOnly: false, external: false,
             parameters: { type: 'object', properties: { text: { type: 'string' } } },
             run: async (input) => ({ kind: 'success', output: String(input.text) }),
           })
@@ -168,7 +170,7 @@ describe('插件工具不是后门（继承既有决策面）', () => {
 
     const echo = asm.tools.find((t) => t.name === 'plugin_echo')!
     // 元数据按 dispatch 的同款字段提取（tool-dispatch.ts `toolMetaOf`）：policy 只看这几个字段
-    const meta: ToolMetadata = { readOnly: echo.readOnly, pathScoped: echo.pathScoped, fileAccess: echo.fileAccess, shell: echo.shell, capability: echo.capability, maxResultSizeChars: echo.maxResultSizeChars }
+    const meta: ToolMetadata = { readOnly: echo.readOnly, pathScoped: echo.pathScoped, fileAccess: echo.fileAccess, shell: echo.shell, capability: echo.capability, external: echo.external, maxResultSizeChars: echo.maxResultSizeChars }
     const call = { toolCallId: 'c', toolName: echo.name, input: { text: 'hi' }, meta }
 
     // 正常模式：非路径工具放行（与内置同类，见 spec/plugin-tools.md 决策 5 那条现存缺口）
