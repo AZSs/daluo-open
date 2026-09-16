@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -139,6 +139,52 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       await h.close()
     }
   }, 60_000)
+
+  it('★ 文件面板（spec/web-files.md 呈现侧）：真接 `/files` 与 `/file`，错误显示服务端的 code', async () => {
+    const dir = await tempDir()
+    await mkdir(join(dir, 'packages'), { recursive: true })
+    await writeFile(join(dir, 'README.md'), '# 标题\n正文\n')
+    const h = await startServer(dir)
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 面板骨架是**真的**（有树容器与预览容器），不是占位
+      expect(html).toContain('id="files-panel"')
+      expect(html).toContain('id="ftree"')
+      expect(html).toContain('id="fview"')
+      expect(html).toContain('id="files-close"')
+      expect(html).toContain('aria-controls="files-panel"')
+      // 真接线（两个端点都要用上：树用 /files、预览用 /file）
+      expect(js).toContain("fetch('/files?path='")
+      expect(js).toContain("fetch('/file?path='")
+      expect(js).toContain('function loadDir')
+      expect(js).toContain('function openFile')
+      expect(js).toContain('载入更多行') // 分页不是一次拉完
+      // 错误按服务端给的 code 显示（UI 不猜措辞：太大/不是文本/越界不会显示成同一句）
+      expect(js).toContain("res.j.code")
+      // 截断要**说出来**
+      expect(js).toContain('条目已截断')
+      // 页面真能拿到数据（走一遍真请求，证明这两个端点与这个 cwd 对得上）
+      const list = (await (await fetch(`${h.base}/files`, { headers: { cookie: h.cookie } })).json()) as { entries: { name: string }[] }
+      // API 是**稳定的名字序**（目录在前是 UI 的呈现排序，不是 API 的承诺）——这里钉住的正是这个分工
+      expect(list.entries.map((e) => e.name)).toEqual(['README.md', 'packages'])
+      const page = (await (await fetch(`${h.base}/file?path=README.md`, { headers: { cookie: h.cookie } })).json()) as { text: string; eof: boolean }
+      expect(page.text).toBe('# 标题\n正文')
+      expect(page.eof).toBe(true)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 结构门：发出去的 `/ui.js` **必须先能解析**（它是字符串，编译器不管它）', () => {
+    // 为什么单列一条：UI_JS 是 TS 模板字面量里的**字符串**——编译期只检查外层 TS，不检查这段 JS，
+    // 而所有「必须包含某段源码」的判据都只看子串，**一个语法错误能让整页脚本静默失效却依然全绿**。
+    // 实战（2026-09-16）：面板代码里写了 '\n'，被模板煮成真换行、把字符串截断；判据全绿，
+    // 是浏览器里「点了没反应」才暴露的。
+    expect(() => new Function(UI_JS)).not.toThrow()
+    // 阳性对照：这条断言必须**能红**（不是恒绿的摆设）
+    expect(() => new Function(`${UI_JS}\nfunction (`)).toThrow()
+  })
 
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()

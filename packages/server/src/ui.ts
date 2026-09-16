@@ -97,6 +97,24 @@ form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem}
 textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
+/* 文件面板（spec/web-files.md 呈现侧）：左侧栏是会话，右侧栏是工作区文件——两个「列表」分柱，
+   免得挤在一列里分不清哪个是可点的会话。零外部依赖：逐层懒展开 + 文本预览分页。 */
+aside.files{width:22rem;border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+.fhead{display:flex;align-items:center;gap:.4rem;padding:.35rem .5rem;border-bottom:1px solid var(--line)}
+.fhead .ftitle{font-weight:600;font-size:13px}
+#ftree{overflow:auto;max-height:45%;padding:.3rem .2rem}
+#fview{flex:1;overflow:auto;border-top:1px solid var(--line);padding:.5rem;min-height:0}
+.frow{display:flex;gap:.35rem;align-items:baseline;padding:.12rem .35rem;border-radius:4px;cursor:pointer;font:12px ui-monospace,monospace;overflow:hidden}
+.frow:hover{background:var(--soft)}
+.frow .fcaret{width:.7rem;flex:none;color:var(--muted)}
+.frow .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow .fsize{margin-left:auto;flex:none;color:var(--muted);font-size:11px}
+.frow.dir>.fname{color:var(--accent)}
+.frow.other{cursor:default;opacity:.6}
+.fnote,.ferr{font-size:11px;color:var(--muted);padding:.2rem .45rem}
+.ferr{color:var(--danger)}
+#fview .fpath2{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.3rem;word-break:break-all}
+#fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 ui-monospace,monospace}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
 :root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00;--danger:#f85149}
 body{background:var(--bg,#fff)}
@@ -106,6 +124,7 @@ body{background:var(--bg,#fff)}
   <b>daluo</b><span class="chip" id="ws" title="${escapeHtml(cwd)}">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
   <span class="spacer"></span>
   <button class="btn" id="theme" title="跟随系统 / 亮 / 暗">主题：系统</button>
+  <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel">文件</button>
   <button class="btn" id="mode" hidden>看轨迹</button>
   <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
@@ -121,6 +140,11 @@ body{background:var(--bg,#fff)}
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <form id="composer"><textarea id="prompt" placeholder="问点什么，或让它去改代码（Enter 发送，Shift+Enter 换行）"></textarea><button class="primary" id="send">发送</button></form>
   </section>
+  <aside class="files" id="files-panel" hidden>
+    <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
+    <div id="ftree"></div>
+    <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
+  </aside>
 </main>
 <style id="user-theme">${escapeHtml(themeCss)}</style>
 <script src="/ui.js"></script>
@@ -660,6 +684,125 @@ export const UI_JS = `(function () {
     localStorage.setItem('daluo.wsCollapsed', off ? '1' : '0')
   }
 
+  /**
+   * 文件面板（spec/web-files.md 呈现侧）：**逐层懒展开**（不预取整树）+ 文本分页预览。
+   * 三条呈现纪律：
+   * ① 错误一律显示服务端给的 **code**（400/404/413/415 各有其码）——UI 不猜措辞，
+   *    否则「太大」和「不是文本」会显示成同一句话；
+   * ② 截断与有更多都**说出来**（目录截断、还有更多行、已到文件末尾），不装成看全了；
+   * ③ 目录在前只是**呈现排序**（API 只保证稳定的名字序，顺序是调用方的事——上游也是这么划的）。
+   */
+  var fileNext = 1, fileText = ''
+
+  function humanSize(n) {
+    if (n < 1024) return n + 'B'
+    if (n < 1048576) return Math.round(n / 1024) + 'KB'
+    return (n / 1048576).toFixed(1) + 'MB'
+  }
+
+  function loadDir(rel, box, depth) {
+    box.textContent = ''
+    box.appendChild(el('div', 'fnote', '读取中…'))
+    fetch('/files?path=' + encodeURIComponent(rel)).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      box.textContent = ''
+      if (res.status !== 200) return box.appendChild(el('div', 'ferr', '读不到目录：' + (res.j.error || res.status)))
+      var entries = (res.j.entries || []).slice()
+      entries.sort(function (a, b) {
+        var da = a.type === 'directory', db = b.type === 'directory'
+        if (da !== db) return da ? -1 : 1
+        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+      })
+      if (entries.length === 0) box.appendChild(el('div', 'fnote', '（空目录）'))
+      entries.forEach(function (e) {
+        var full = rel === '' ? e.name : rel + '/' + e.name
+        var row = el('div', 'frow')
+        row.style.paddingLeft = (0.35 + depth * 0.7) + 'rem'
+        if (e.type === 'directory') {
+          row.className = 'frow dir'
+          var caret = el('span', 'fcaret', '▸')
+          row.appendChild(caret)
+          row.appendChild(el('span', 'fname', e.name + '/'))
+          var kid = el('div', 'fchildren')
+          kid.hidden = true
+          box.appendChild(row)
+          box.appendChild(kid)
+          row.onclick = function () {
+            if (!kid.hidden) { kid.hidden = true; caret.textContent = '▸'; return }
+            kid.hidden = false
+            caret.textContent = '▾'
+            if (kid.getAttribute('data-loaded') !== '1') { kid.setAttribute('data-loaded', '1'); loadDir(full, kid, depth + 1) }
+          }
+          return
+        }
+        row.appendChild(el('span', 'fcaret', ''))
+        if (e.type === 'file') {
+          row.appendChild(el('span', 'fname', e.name))
+          if (typeof e.size === 'number') row.appendChild(el('span', 'fsize', humanSize(e.size)))
+          row.onclick = function () { openFile(full) }
+        } else {
+          row.className = 'frow other'
+          row.appendChild(el('span', 'fname', e.name))
+        }
+        box.appendChild(row)
+      })
+      if (res.j.truncated === true) {
+        box.appendChild(el('div', 'fnote', '（条目已截断：服务端只回了前 ' + entries.length + ' 个）'))
+      }
+    }).catch(function (e) { box.textContent = ''; box.appendChild(el('div', 'ferr', '读不到目录：' + e)) })
+  }
+
+  function openFile(rel) {
+    fileText = ''
+    fileNext = 1
+    var box = $('fview')
+    box.textContent = ''
+    box.appendChild(el('div', 'fpath2', rel))
+    var body = el('pre', 'ftext')
+    var more = el('button', 'btn', '载入更多行')
+    more.hidden = true
+    var status = el('div', 'fnote', '读取中…')
+    box.appendChild(body)
+    box.appendChild(more)
+    box.appendChild(status)
+    function load() {
+      fetch('/file?path=' + encodeURIComponent(rel) + '&offset=' + fileNext).then(function (r) {
+        return r.json().then(function (j) { return { status: r.status, j: j } })
+      }).then(function (res) {
+        if (res.status !== 200) {
+          more.hidden = true
+          status.className = 'ferr'
+          status.textContent = '读不到：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）'
+          return
+        }
+        var j = res.j
+        if (j.lines > 0) {
+          fileText += (fileText === '' ? '' : '\\n') + j.text
+          fileNext = j.offset + j.lines
+        }
+        body.textContent = fileText
+        more.hidden = j.eof === true || j.lines === 0
+        status.className = 'fnote'
+        status.textContent = (typeof j.bytes === 'number' ? humanSize(j.bytes) + ' · ' : '') +
+          (j.lines === 0 ? '没有更多行了' : '已到第 ' + (j.offset + j.lines - 1) + ' 行' + (j.eof === true ? '（文件末尾）' : '，还有更多'))
+      }).catch(function (e) { status.className = 'ferr'; status.textContent = '读不到：' + e })
+    }
+    more.onclick = load
+    load()
+  }
+
+  function setFiles(off) {
+    $('files-panel').hidden = !off
+    $('files').setAttribute('aria-expanded', off ? 'true' : 'false')
+    localStorage.setItem('daluo.files', off ? '1' : '0')
+    if (off && $('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
+  }
+
+  $('froot').textContent = (($('ws').title || '').split('/').filter(Boolean).pop()) || ''
+  $('files').onclick = function () { setFiles($('files-panel').hidden) }
+  $('files-close').onclick = function () { setFiles(false) }
+  if (localStorage.getItem('daluo.files') === '1') setFiles(true)
   $('filter').oninput = loadSessions
   $('new-session').onclick = newSession
   $('wsgroup').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
