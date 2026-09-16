@@ -160,6 +160,8 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask .q{flex:1;font-size:13px}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;position:relative}
+/* 会话统计：输入框下方一行小字（对齐 dsh 的位置与语气）。空会话不画（没数据就别占地方）。 */
+.stats{border-top:1px solid var(--line);padding:.3rem .6rem;font:11px ui-monospace,monospace;color:var(--muted);text-align:center}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
 .qpanel{border-top:1px solid var(--line);padding:.35rem .6rem;display:flex;flex-direction:column;gap:.25rem;background:var(--soft)}
 .qrow{display:flex;gap:.4rem;align-items:baseline;font:12px ui-monospace,monospace}
@@ -271,6 +273,8 @@ body{background:var(--bg,#fff)}
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <div class="qpanel" id="queue-panel" hidden></div>
     <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button><button class="primary" id="send">发送</button></form>
+    <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
+    <div class="stats" id="stats" hidden></div>
   </section>
   <aside class="files" id="files-panel" hidden>
     <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
@@ -1044,6 +1048,7 @@ export const UI_JS = `(function () {
     if (es) es.close()
     stream().textContent = ''
     seen = new Set(); tools = new Map(); turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null; hideAsk() // 换会话：上一会话的半成品回合不能带过来
+    resetStats() // 统计也是"这个会话"的，不能跨会话累积
     isRunning = false; queueItems = []; renderQueue(); syncSend() // 队列与运行态都属于上一个会话
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     // 头部显示**人话名字**（/sessions 的派生标题），文件名退到 tooltip——它仍是 --resume 要用的东西
@@ -1290,6 +1295,38 @@ export const UI_JS = `(function () {
     return head
   }
 
+  /* stats-core:start —— 纯函数区段：会话统计行（判据拿这段源码跑真输入）。 */
+  /** 人话 token 数（对齐 dsh 的 297K 那种读法；小于 1000 给原数）。 */
+  function fmtTokens(n) {
+    if (!(n > 0)) return '0'
+    if (n < 1000) return String(n)
+    if (n < 1000000) return (n / 1000).toFixed(n < 10000 ? 1 : 0) + 'K'
+    return (n / 1000000).toFixed(1) + 'M'
+  }
+  /**
+   * 统计行文案：轮 · 步 · tokens [· 缓存命中%]。
+   * **缺项不占位**、**空会话给空串**（不画空壳）：
+   * - 轮 = 真人说的话（系统注入不算——与轨迹投影同一口径）；
+   * - 步 = 工具结果的条数（一次调用算一步）；
+   * - 缓存命中率**只在 provider 回过 cachedTokens 时才写**（没拿到就不编）；
+   * - **不做 tok/s**：日志里没有 per-request 的时间戳，"速率"只能靠猜——
+   *   要么把整段对话的空闲时间算进去（低得离谱），要么凭空取数（那是假数字）。
+   *   要它得先让 request 事件带时间，属另一笔（spec/web-ui.md 决策 14 记了这条取舍）。
+   */
+  function statLine(s) {
+    if (s.turns <= 0 && s.steps <= 0) return ''
+    var parts = []
+    if (s.turns > 0) parts.push(s.turns + ' 轮')
+    if (s.steps > 0) parts.push(s.steps + ' 步')
+    var total = s.promptTokens + s.completionTokens
+    if (total > 0) parts.push(fmtTokens(total) + ' tokens')
+    if (s.cachedTokens !== null && s.promptTokens > 0) {
+      parts.push('缓存命中 ' + Math.round((s.cachedTokens / s.promptTokens) * 100) + '%')
+    }
+    return parts.join(' · ')
+  }
+  /* stats-core:end */
+
   /* sysline-core:start —— 纯函数区段：系统注入的用户消息与「人说的话」分开（判据拿这段源码跑真输入）。 */
   /**
    * 系统注入的前缀。**与 core 同源**（packages/core/src/session/trajectory.ts 的 CORRECTION_PREFIX，
@@ -1403,6 +1440,24 @@ export const UI_JS = `(function () {
     firstBubble.parentNode.insertBefore(row, firstBubble)
   }
 
+  /** 会话统计（决策 14）：换会话清零，之后随事件累加。 */
+  var stats = { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null }
+  function resetStats() {
+    stats = { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null }
+    renderStats()
+  }
+  function renderStats() {
+    var line = statLine(stats)
+    $('stats').textContent = line
+    $('stats').hidden = line === ''
+  }
+  function addUsage(usage) {
+    if (!usage) return
+    stats.promptTokens += usage.promptTokens || 0
+    stats.completionTokens += usage.completionTokens || 0
+    if (typeof usage.cachedTokens === 'number') stats.cachedTokens = (stats.cachedTokens || 0) + usage.cachedTokens
+  }
+
   function render(ev) {
     if (ev.ts) turnEnd = Date.parse(ev.ts) // 每个事件都更新（用时 = 首事件 → 末事件）；解析不了就不动
     if (ev.type === 'message/user') {
@@ -1416,6 +1471,7 @@ export const UI_JS = `(function () {
         return addSeq(sys, ev.seq)
       }
       turnStart = ev.ts ? Date.parse(ev.ts) : null // 这个用户消息开一个新回合（用时从它算起）
+      if (!isSystemInjected(ev.content)) { stats.turns += 1; renderStats() } // **真实**用户消息才算一轮
       var u = el('div', 'msg user')
       u.appendChild(el('div', '', ev.content))
       u.appendChild(messageHead(ev))
@@ -1445,10 +1501,12 @@ export const UI_JS = `(function () {
       })
       // 动作行在**内容之后**（时间/复制/用量）——见 messageHead 的注释
       block.appendChild(messageHead(ev, ev.usage))
+      addUsage(ev.usage); renderStats()
       turnMsgs.push(block) // 摘要要报「N 条消息」
       return addSeq(block, ev.seq)
     }
     if (ev.type === 'tool/result') {
+      stats.steps += 1; renderStats()
       var text = outputText(ev.output)
       var card = tools.get(ev.toolCallId)
       // 工具自己给的人话标题（spec/tool-registry.md 演进）：一到就用它替换「从参数猜」的那行
