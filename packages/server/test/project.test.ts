@@ -291,7 +291,11 @@ describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => 
       expect(js.slice(sendAt, sendAt + 400), '发送时先收起选择器').toContain('closePicker()')
       const liveAt = js.indexOf('function openLive(name) {')
       expect(js.slice(liveAt, liveAt + 200), '流式开始时收起选择器').toContain('closePicker()')
-      expect(js, '点输入框也收起').toContain("$('prompt').onfocus = closePicker")
+      expect(js, '键盘 focus 也收起（兜底）').toContain("$('prompt').onfocus = closePicker")
+      // **它不许是全屏模态**（用户实测：遮罩盖着正文与输入框，点什么都穿不过去）——浮层 + 点外面收起
+      expect(html, '项目选择器不得用全屏遮罩').not.toContain('.modal{position:fixed;inset:0')
+      expect(html).toContain('.modal{position:fixed;top:3rem;left:1rem')
+      expect(js, '点外面收起（capture）').toContain("}, true)")
       // 错误按服务端 code 显示（切不动时要说清是越界还是忙）
       expect(js).toContain("res.j.code")
       expect(() => new Function(js)).not.toThrow()
