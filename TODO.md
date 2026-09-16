@@ -297,7 +297,12 @@
     + **分页加载**，后者我们已有 `/page`）；决策 2 **不新增真相**（不进日志、纯函数、可丢弃可重算，
     与 `spec/derived-index.md` 同一条纪律）；决策 3 分组 `turn → step → cell` 且**每格只引用 seq**
     （不复制正文——复制就有两份可漂移的真相，UI 用 seq 与 `/page` 对账）。
-    **实现待做**：`session/trajectory.ts` 的 `buildTrajectory` + 判据 1–5 + 3 条变异；
+  - **② 实现已落（本笔）**：`session/trajectory.ts` 的 `buildTrajectory`（纯函数，turn → step → cell）——
+    step 只装「assistant 产物 + 工具往返」（工具调用格**延展到它的结果**），user 与元数据格归 turn，
+    首个真实 user 之前的事件进 `preamble`；未分类事件兜成 `event` 格（**不漏格**）。
+    判据 1–5 全绿（含「轨迹里不含事件正文」——**带阳性对照**：正文确实在输入里）。
+    **变异 3/3 全红**：纠正也开新回合 / 格带正文副本 / 工具格不延展到结果。
+    **实现中被用例抓出的真 bug**：初版把元数据路由进 step ⇒ 切片重建与全量不等价（判据 2 红），按口径修好。
     视图归 M3。
 
 - [ ] **M2-10 消息反馈事件 + goal 分操作 API 面** —— 反馈：本文件「结构化人工反馈事件」已有条目；goal：现为**单工具 operation**（`get/create/update`，`tools/goal.ts:24`），dsh 侧是 6 个 `@Remote`（get/edit/pause/resume/complete/clear，`packages/goal/goal/src/index.ts:276,328,351,363,390,432`）
