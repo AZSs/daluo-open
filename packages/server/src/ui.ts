@@ -1202,6 +1202,7 @@ export const UI_JS = `(function () {
     exp.hidden = false
     $('sesshead').hidden = false // 会话顶栏随"选中了一个会话"出现（标题/页签/导出都是这个会话的）
     syncTabs()
+    syncPlaceholder() // 提示语改成"接着说"（别让人以为这条会另开会话）
     loadSessions()
     loadModels() // 换会话 ⇒ 当前模型可能不同（每个会话各记各的）
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
@@ -1808,17 +1809,22 @@ export const UI_JS = `(function () {
     if (isRunning) return enqueueFromComposer(busyActions(prefs.sendWhileBusy).main)
     $('prompt').value = ''
     sending = true; syncSend()
-    // **先订阅再发**：会话文件此刻还不存在也没关系（服务端会等它出现），
+    // **在存量会话里说话 = 续跑它**（用户实测反馈的真 bug：此前无条件新建文件名，
+    // 于是在一个旧会话里提问会另起一个新会话——列表越点越多、上下文也不接）。
+    // 只有"没有当前会话"（空态）才开新会话。服务端续跑时会用日志自己的 sessionId
+    // （runner.ts 的 log.state.sessionId 优先于 input.sessionId），所以这里不必也不该编一个。
+    var isNew = current === null
+    var name = isNew ? 's-' + Date.now() + '.jsonl' : current
+    // **先订阅再发**：新建的会话文件此刻还不存在也没关系（服务端会等它出现），
     // 于是这一轮的读文件/改代码/跑命令能实时出现在右边，而不是等整轮跑完才「啪」地出现。
-    var name = 's-' + Date.now() + '.jsonl'
-    subscribe(name)
-    openLive(name) // 我们知道这就要开跑（不必等 /running，那里会有一拍延迟）
+    if (isNew) subscribe(name)
+    openLive(name) // 我们知道这就要开跑（不必等 /running，那里会有一拍延迟）；续跑时重开那条流
     // **同一拍就把运行态立起来**（活体验收抓到的：只靠 subscribe 里那次 /running 探测不够——
     // 它发生在 POST /chat **之前**，那一刻还没跑起来，于是按钮停在「发送」，再点就撞 409）
     setRunning(true)
     note('已发送，等待第一帧…')
     fetch('/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: prompt, logFile: name, sessionId: name.replace(/\\.jsonl$/, '') , stream: true }) })
+      body: JSON.stringify({ prompt: prompt, logFile: name, ...(isNew ? { sessionId: name.replace(/\\.jsonl$/, '') } : {}), stream: true }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) {
         if (!res.ok) note('失败：' + (res.j.error || '见服务端输出'))
@@ -2013,6 +2019,13 @@ export const UI_JS = `(function () {
    * 空闲 → 「发送」（POST /chat）；**跑着 → 「排队」**（POST /queue，默认 queued），旁边多一个「插话」（steering）。
    * 不给两个都做同一件事的按钮：措辞不同就必须行为不同，否则用户在赌。
    */
+  /** 输入框的提示语随处境变：空态说"提问就开始"，选了会话说"接着说"——别让人猜这条会发到哪。 */
+  function syncPlaceholder() {
+    $('prompt').placeholder = current === null
+      ? '问点什么——这句会开一个新会话（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）'
+      : '接着说（发到这个会话里；@ 引用工作区文件；Enter 发送，Shift+Enter 换行）'
+  }
+
   function syncSend() {
     // **不许把「正在跑」当禁用理由**（活体验收抓到的第三条）：跑着的时候这个键叫「排队」，
     // 它正是唯一能说话的入口——用 sending 去禁用等于把唯一的入口锁死。空输入才是没东西可发。
@@ -2311,6 +2324,7 @@ export const UI_JS = `(function () {
     $('title').textContent = ''
     $('export').hidden = true; $('export').removeAttribute('href')
     $('sesshead').hidden = true // 没选会话就没有会话顶栏（空态交给 hero）
+    syncPlaceholder()
     hideAsk()
     loadSessions()
   }
@@ -2499,6 +2513,7 @@ export const UI_JS = `(function () {
   }
 
   if ($('stream').querySelector('.msg') === null) showHero('开始一个会话')
+  syncPlaceholder() // 初始提示语按"有没有选中的会话"定（restoreSession 之后调用，见上）
   loadSessions()
   restoreSession()
 })()
