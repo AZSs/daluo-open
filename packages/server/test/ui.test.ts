@@ -376,6 +376,49 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).not.toContain("part.type === 'reasoning'")
   })
 
+  it('★ 判据 16：输入队列面板——两档要分得清、运行中发送走队列而不是 /chat', async () => {
+    // 判据跑发出去的 `queue-core` 纯函数区段（文案），加接线断言（面板/操作/运行态语义）。
+    const start = UI_JS.indexOf('/* queue-core:start')
+    const end = UI_JS.indexOf('/* queue-core:end */')
+    expect(UI_JS.indexOf('/* queue-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* queue-core:start'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
+    type Core = { queueLabel: (p: string) => string; queueRowText: (i: { placement: string; content: string }) => string }
+    const load = (code: string) => new Function(`${code}\nreturn { queueLabel: queueLabel, queueRowText: queueRowText }`)() as Core
+    const core = load(src)
+    // **两档必须分得清**：措辞含糊会让人以为「排队」也能立刻生效
+    expect(core.queueLabel('queued')).toBe('排队')
+    expect(core.queueLabel('steering')).toBe('插话')
+    expect(core.queueLabel('steering')).not.toBe(core.queueLabel('queued'))
+    expect(core.queueRowText({ placement: 'steering', content: '记得看第二行' })).toBe('插话：记得看第二行')
+    // **变异对照**：两档文案合并 ⇒ 上面那条「分得清」必须红
+    const merged = src.replace("return placement === 'steering' ? '插话' : '排队'", "return '排队'")
+    expect(merged, '变异必须真的改到源码').not.toBe(src)
+    const bad = load(merged)
+    expect(bad.queueLabel('steering')).toBe(bad.queueLabel('queued'))
+    // 接线：骨架（面板/插话键在 HTML 里）+ 四个操作 + 运行态语义（在 /ui.js 里）
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      expect(html).toContain('id="queue-panel"')
+      expect(html).toContain('id="interject"')
+      expect(js).toBe(UI_JS)
+      expect(js).toContain("fetch('/queue?session='")
+      expect(js).toContain("fetch('/queue', {")
+      for (const op of ['add', 'edit', 'remove', 'steer']) expect(js).toContain(`op: '${op}'`)
+      expect(js, '跑着的时候发送=入队（/chat 会 409）').toContain("if (isRunning) return enqueueFromComposer('queued')")
+      expect(js).toContain('queueLabel(item.placement)')
+      expect(js, '运行态决定发送键的文案').toContain("$('send').textContent = isRunning ? '排队' : '发送'")
+      expect(js, 'done 帧回落运行态').toContain('setRunning(false)')
+      expect(js, '投递时刷新待发列表').toContain('if (ev.inboxId !== undefined) loadQueue()')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

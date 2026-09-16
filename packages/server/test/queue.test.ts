@@ -165,34 +165,42 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
   }, 90_000)
 
   /**
-   * **缺口（如实记，2026-09-16）**：**跑着的时候**入队的那条**没有**被投递进对话。
+   * **判据 3b（确定性版）**：**跑着的时候**入队的那条，会被**下一次 request** 取走并投递进对话。
    *
-   * 已确证的部分：`inbox/queued` 真落了盘、`GET /queue` 立刻列得出（判据 1 全绿）——
-   * 也就是说「入队」这一步是好的，「跑着取到」这一步不成立。
+   * 旧的 3b 是 skip 的「缺口」，2026-09-16 用探针定位到**真因是测试时序**（不是产品缺陷）：
+   * 探针时间戳显示那轮 run 只剩**最后一次** request，测试的 `POST /queue` 落在那次拉取之后 21ms——
+   * 之后没有「下一次 request」来取它，所以它按契约老实留在待发列表里（**没丢**）。
    *
-   * 已排除/已试的：`/queue` 已改成**优先写运行中那条活日志**（`runningLogs`，与 ask 通道同一先例），
-   * 因为 runner 缺省的 `messageInbox` 读的是它在内存里的 fold 态（`nextPendingInput(log,'steering')`）——
-   * 往磁盘上另开一份写，跑着的那轮看不见。改完仍红，所以**原因还没定论**：要么 `runningLogs` 在写入那一刻
-   * 还没被填充，要么 request-step 的 inbox 拉取时机与我建模的不同。
-   *
-   * **不假绿**：这条留 skip，缺口记进 TODO，下一步用「在跑的那一轮里打印 `log.state.inbox.pending`」定位。
-   * 它与既有认知的冲突值得注意：CLI 的 `daluo queue add` 帮助文本承诺
-   * 「运行中的那个进程……就会取到」——若根因是「跨实例看不见」，那条承诺在 CLI 侧同样是假的。
+   * 新版把它做成**确定性的**：用带闸门的假 provider 把第一次 LLM 调用**卡住**，测试在「run 已经跑起来、
+   * 但下一轮 request 还没开始」这个窗口里入队，然后放行——于是「下一次 request 会取到」这条不变量
+   * 不再依赖任何 sleep 或时序碰运气。
    */
-  it.skip('★ 判据 3b（**缺口**：跑着的时候入队 → 尚未被投递；原因未定论，见上）', async () => {
+  it('★ 判据 3b：跑着的时候入队 → **下一次 request** 取到并投递（确定性：闸门卡住第一次调用）', async () => {
     const root = await tempRoot()
-    const llm = slowLlm([
-      { toolCalls: [{ id: 'call_ls', name: 'read_file', args: { path: 'seed.txt' } }] },
-      { content: '收到了。' },
-    ], 600)
-    const h = await startServer(root, llm)
+    let openGate: () => void = () => undefined
+    const gate = new Promise<void>((r) => { openGate = r })
+    let armed = false // 武装之后**第一次**调用被卡住（按序号卡会被 seed 那轮的第二次调用误伤）
+    const rsp = (body: Record<string, unknown>): Response =>
+      new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'tool_calls' in body ? 'tool_calls' : 'stop', message: { role: 'assistant', content: null, ...body } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const impl = (async () => {
+      if (armed) {
+        armed = false
+        await gate // **卡住**：此刻 run 在跑、但下一轮 request 还没开始
+        return rsp({ tool_calls: [{ id: 'call_read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'seed.txt' }) } }] })
+      }
+      return rsp({ content: '看到了。' })
+    }) as unknown as typeof fetch
+    const h = await startServer(root, new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, impl))
     try {
-      await writeFile(join(root, 'seed.txt'), '内容\n')
+      await writeFile(join(root, 'seed.txt'), '第一行\n第二行\n')
       await seedSession(h, 'q3.jsonl', '先看个文件')
+      armed = true // 接下来这次调用属于**正在跑的那轮**：把它卡住，好让入队发生在「下一轮 request 之前」
       const running = fetch(`${h.base}/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
         body: JSON.stringify({ prompt: '再看一次 seed.txt', logFile: 'q3.jsonl', sessionId: 'q3' }),
-      }).catch(() => undefined)
+      }).then(() => undefined)
+      // 等到 run 真的在跑（跑起来的判据是服务端认这条会话在跑，而不是「睡够多久」）
       let isRunning = false
       for (let i = 0; i < 60 && !isRunning; i++) {
         await new Promise((r) => setTimeout(r, 50))
@@ -204,10 +212,15 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
       const add = await queueOp(h, { session: 'q3.jsonl', op: 'add', content: '插一句：记得看第二行。', placement: 'steering' })
       expect(add.status).toBe(200)
       const inboxId = String(add.body.id)
+      expect((await listQueue(h, 'q3.jsonl')).map((p) => p.id), '投递前它就在待发列表里').toContain(inboxId)
+      openGate() // 放行 ⇒ 下一轮 request 开始 ⇒ 它该在那一轮的拉取里被取走
       await running
       const delivered = (await eventsOf(root, 'q3.jsonl')).filter((e) => e.type === 'message/user' && e.inboxId === inboxId)
       expect(delivered, '跑着入队的那条要真的进对话').toHaveLength(1)
+      expect(String(delivered[0]!.content)).toContain('记得看第二行')
+      expect((await listQueue(h, 'q3.jsonl')).map((p) => p.id), '投递后不再待发（回执与消息同一条事件）').not.toContain(inboxId)
     } finally {
+      openGate()
       await h.close()
     }
   }, 90_000)

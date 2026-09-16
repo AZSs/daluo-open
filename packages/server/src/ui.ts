@@ -119,6 +119,15 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask .q{flex:1;font-size:13px}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;position:relative}
+/* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
+.qpanel{border-top:1px solid var(--line);padding:.35rem .6rem;display:flex;flex-direction:column;gap:.25rem;background:var(--soft)}
+.qrow{display:flex;gap:.4rem;align-items:baseline;font:12px ui-monospace,monospace}
+.qrow .qkind{border:1px solid var(--line);border-radius:999px;padding:0 .4rem;color:var(--muted)}
+.qrow .qkind.steer{color:var(--accent);border-color:var(--accent)}
+.qrow .qtext{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qrow input{flex:1;min-width:0;font:12px ui-monospace,monospace;padding:.1rem .3rem;border:1px solid var(--line);border-radius:4px;background:var(--bg,#fff);color:var(--fg)}
+.qrow button{border:0;background:none;color:var(--muted);cursor:pointer;font:12px ui-monospace,monospace;padding:.05rem .3rem;border-radius:4px}
+.qrow button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 /* 引用补全弹层（spec/file-reference.md 决策 2）：贴在输入框**上方**（bottom:100%），不按像素猜高度
    ——输入框会随内容/换行变高。 */
 .refs{position:absolute;bottom:100%;left:.6rem;right:.6rem;margin-bottom:.35rem;max-height:13rem;overflow:auto;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.13);z-index:5}
@@ -201,7 +210,8 @@ body{background:var(--bg,#fff)}
   <section>
     <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="primary" id="send">发送</button></form>
+    <div class="qpanel" id="queue-panel" hidden></div>
+    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="primary" id="send">发送</button></form>
   </section>
   <aside class="files" id="files-panel" hidden>
     <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
@@ -234,6 +244,8 @@ export const UI_JS = `(function () {
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
   var liveThink = null, liveThinkBody = null // 气泡里的思维链块（只活在这条通道上：不落日志）
+  var queueItems = [] // 待发队列（/queue 的投影）
+  var isRunning = false // 当前会话在跑吗——运行中发送=入队，不是 /chat（那会 409）
 
   /** 相对时间（对齐 dsh 侧栏的 27d / 29d / 1mo 那种读法）。 */
   function age(ms) {
@@ -675,6 +687,7 @@ export const UI_JS = `(function () {
     if (es) es.close()
     stream().textContent = ''
     seen = new Set(); tools = new Map(); turnCards = []; hideAsk() // 换会话：上一会话的半成品回合不能带过来
+    isRunning = false; queueItems = []; renderQueue(); syncSend() // 队列与运行态都属于上一个会话
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     // 头部显示**人话名字**（/sessions 的派生标题），文件名退到 tooltip——它仍是 --resume 要用的东西
     $('title').textContent = titleOf[name] || name
@@ -697,8 +710,13 @@ export const UI_JS = `(function () {
     es.addEventListener('note', function (m) { note(m.data) })
     // 进行中的流式：只有**真在跑**才订阅（空闲会话不必挂一条通道）
     fetch('/running?session=' + encodeURIComponent(name)).then(function (r) { return r.json() }).then(function (j) {
-      if (j.running === true && current === name) openLive(name)
+      if (current !== name) return
+      // **探测只负责「发现有在跑」**：它可能比「即将开跑」那一拍更早发、更晚回，
+      // 拿它的 false 去否定刚立起来的运行态会把发送键打回「发送」（活体验收连抓两次的坑）。
+      // 运行态的**回落**只由「跑完了」这个事实负责：/live 的 done 帧、或 /chat 返回。
+      if (j.running === true) { setRunning(true); openLive(name) }
     }).catch(function () { /* 问不到就不订 */ })
+    loadQueue()
   }
 
   /**
@@ -781,6 +799,7 @@ export const UI_JS = `(function () {
       }
       if (frame.done === true) {
         closeLive()
+        setRunning(false) // 这一轮跑完：发送键从「排队」变回「发送」
         if (frame.dropped > 0) note('流式有丢帧（' + frame.dropped + '）——最终文本以消息为准')
         // 兜底：4 秒内最终消息没来（比如那轮失败了）也别让半截气泡赖着
         liveTimer = setTimeout(function () { liveTimer = null; dropLive() }, 4000)
@@ -939,7 +958,7 @@ export const UI_JS = `(function () {
   }
 
   function render(ev) {
-    if (ev.type === 'message/user') { sealTurn(); var u = el('div', 'msg user'); u.appendChild(messageHead(ev)); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
+    if (ev.type === 'message/user') { sealTurn(); if (ev.inboxId !== undefined) loadQueue(); var u = el('div', 'msg user'); u.appendChild(messageHead(ev)); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
     if (ev.type === 'message/assistant') {
       dropLive() // **替换**：流式那半截是它的前缀，留着就重复了
       var block = el('div', 'msg assistant')
@@ -1039,6 +1058,8 @@ export const UI_JS = `(function () {
     closePicker()
     var prompt = $('prompt').value.trim()
     if (!prompt || $('send').disabled) return
+    // 跑着的时候发的话**进队列**（/chat 会 409：单写者，日志归跑着的那轮写）
+    if (isRunning) return enqueueFromComposer('queued')
     $('prompt').value = ''
     sending = true; syncSend()
     // **先订阅再发**：会话文件此刻还不存在也没关系（服务端会等它出现），
@@ -1046,6 +1067,9 @@ export const UI_JS = `(function () {
     var name = 's-' + Date.now() + '.jsonl'
     subscribe(name)
     openLive(name) // 我们知道这就要开跑（不必等 /running，那里会有一拍延迟）
+    // **同一拍就把运行态立起来**（活体验收抓到的：只靠 subscribe 里那次 /running 探测不够——
+    // 它发生在 POST /chat **之前**，那一刻还没跑起来，于是按钮停在「发送」，再点就撞 409）
+    setRunning(true)
     note('已发送，等待第一帧…')
     fetch('/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: prompt, logFile: name, sessionId: name.replace(/\\.jsonl$/, '') , stream: true }) })
@@ -1055,7 +1079,7 @@ export const UI_JS = `(function () {
         else note('本轮结束' + (res.j.reply ? '：' + short(res.j.reply, 200) : ''))
       })
       .catch(function (err) { note('请求失败：' + err) })
-      .then(function () { sending = false; syncSend(); loadSessions() })
+      .then(function () { sending = false; setRunning(false); syncSend(); loadSessions() })
   }
 
   /**
@@ -1187,7 +1211,25 @@ export const UI_JS = `(function () {
   loadWorkspace()
   loadModels()
 
-  function syncSend() { $('send').disabled = sending || $('prompt').value.trim() === '' }
+  /**
+   * 发送键的语义随运行态变（对齐 dsh 的「运行中发送行为」）：
+   * 空闲 → 「发送」（POST /chat）；**跑着 → 「排队」**（POST /queue，默认 queued），旁边多一个「插话」（steering）。
+   * 不给两个都做同一件事的按钮：措辞不同就必须行为不同，否则用户在赌。
+   */
+  function syncSend() {
+    // **不许把「正在跑」当禁用理由**（活体验收抓到的第三条）：跑着的时候这个键叫「排队」，
+    // 它正是唯一能说话的入口——用 sending 去禁用等于把唯一的入口锁死。空输入才是没东西可发。
+    $('send').disabled = $('prompt').value.trim() === ''
+    $('send').textContent = isRunning ? '排队' : '发送'
+    $('send').title = isRunning ? '这一回合跑完接着做（不打断它）' : '发送（Enter）'
+    $('interject').hidden = !isRunning
+  }
+  function setRunning(now) {
+    if (isRunning === now) return
+    isRunning = now
+    syncSend()
+    loadQueue() // 跑起来/跑完了，待发列表都可能变
+  }
   var sending = false
 
   /**
@@ -1262,7 +1304,104 @@ export const UI_JS = `(function () {
   $('prompt').onfocus = closePicker
   $('prompt').onclick = scheduleRefs
   $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
+  /* queue-core:start —— 纯函数区段（待发项的文案与投递档位；判据拿这段源码跑真输入）。 */
+  /**
+   * 两种投递档位（spec/input-queue.md）：
+   *   queued   = **排队**：这一回合跑完，它作为新一轮接着做（不打断正在做的事）；
+   *   steering = **插话**：下一次 request 前就投进去（立刻改方向，正在做的事可能因此转向）。
+   * 页面上必须**分得清**这两件事——措辞含糊会让人以为排队也能立刻生效。
+   */
+  function queueLabel(placement) { return placement === 'steering' ? '插话' : '排队' }
+  /** 待发项的一行文案：档位 + 内容（空内容不该出现：core 会拒）。 */
+  function queueRowText(item) { return queueLabel(item.placement) + '：' + item.content }
+  /* queue-core:end */
+
+  /** 待发队列（GET /queue 是日志投影：单一真相，页面不维护影子状态）。 */
+  function loadQueue() {
+    if (current === null) { queueItems = []; renderQueue(); return }
+    var name = current
+    fetch('/queue?session=' + encodeURIComponent(name)).then(function (r) { return r.json() }).then(function (j) {
+      if (current !== name) return
+      queueItems = j.pending || []
+      renderQueue()
+    }).catch(function () { /* 问不到就不显示（队列是辅助面） */ })
+  }
+
+  function renderQueue() {
+    var box = $('queue-panel')
+    box.textContent = ''
+    if (queueItems.length === 0) { box.hidden = true; return }
+    box.hidden = false
+    queueItems.forEach(function (item) {
+      var row = el('div', 'qrow')
+      row.setAttribute('data-id', item.id)
+      row.appendChild(el('span', 'qkind' + (item.placement === 'steering' ? ' steer' : ''), queueLabel(item.placement)))
+      row.appendChild(el('span', 'qtext', item.content))
+      var 切档 = el('button', '', item.placement === 'steering' ? '改排队' : '改插话')
+      切档.title = '切到另一种投递方式'
+      切档.onclick = function () { queueOp({ op: 'steer', id: item.id, placement: item.placement === 'steering' ? 'queued' : 'steering' }) }
+      var 编辑 = el('button', '', '编辑')
+      编辑.onclick = function () { editRow(row, item) }
+      var 删除 = el('button', '', '删除')
+      删除.onclick = function () { queueOp({ op: 'remove', id: item.id }) }
+      row.appendChild(切档)
+      row.appendChild(编辑)
+      row.appendChild(删除)
+      box.appendChild(row)
+    })
+  }
+
+  /** 行内编辑（不弹 prompt：那是浏览器原生对话框，会挡住整页且样式不可控）。 */
+  function editRow(row, item) {
+    row.textContent = ''
+    row.appendChild(el('span', 'qkind', queueLabel(item.placement)))
+    var input = el('input', '')
+    input.value = item.content
+    row.appendChild(input)
+    var 存 = el('button', '', '存')
+    var 撤 = el('button', '', '撤')
+    row.appendChild(存)
+    row.appendChild(撤)
+    input.focus()
+    var 提交 = function () {
+      var text = input.value.trim()
+      if (text === '' || text === item.content) return renderQueue() // 没改/改空：不写日志（core 也会拒空内容）
+      queueOp({ op: 'edit', id: item.id, content: text })
+    }
+    存.onclick = 提交
+    撤.onclick = function () { renderQueue() }
+    input.onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); 提交() }
+      if (e.key === 'Escape') { e.preventDefault(); renderQueue() }
+    }
+  }
+
+  /** 一次队列操作：改完立刻重读待发列表（以服务端为准，不乐观更新）。 */
+  function queueOp(payload) {
+    if (current === null) return
+    var name = current
+    fetch('/queue', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session: name, ...payload }),
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) }).then(function (res) {
+      if (current !== name) return
+      if (!res.ok) return note('队列操作失败：' + (res.j.error || '未知错误'))
+      queueItems = res.j.pending || []
+      renderQueue()
+    }).catch(function (e) { note('队列操作失败：' + e) })
+  }
+
+  /** 跑着的时候发的话就进队列（否则 /chat 会 409）。默认**排队**；想立刻改方向就点「插话」。 */
+  function enqueueFromComposer(placement) {
+    var text = $('prompt').value.trim()
+    if (text === '') return
+    queueOp({ op: 'add', content: text, placement: placement })
+    $('prompt').value = ''
+    syncSend()
+  }
+
   syncSend()
+  $('interject').onclick = function () { enqueueFromComposer('steering') }
   $('composer').onsubmit = send
   /* ime-core:start —— 纯函数区段（判据拿发出去的这段源码跑真形状的按键事件）。 */
   /**
