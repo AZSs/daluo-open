@@ -292,8 +292,13 @@
     并给出每格的定位（seq/时间/用量）——即 dsh builder 的宿主侧等价物。
   - **明确不接**：模型可读的 `session_trace`/`session_event_trace`（dsh 自己也**默认不发**）——
     它要另做决定（影响模型可见面与 token 预算），不该顺手接。
-  - **下一步**：① `spec/trajectory.md`（派生投影的契约与判据：重算等价、可丢弃、不新增真相）；
-    ② 宿主侧投影实现 + 判据；③ 视图归 M3。**本条目只记结论与落点，尚未实现。**
+  - **① spec 已落（本笔）**：`spec/trajectory.md`——决策 1 派生在**宿主侧**（纯函数，不是浏览器 builder；
+    dsh 那套挂载机制是 `spec/web-desktop.md` 明确不做的第 1 条）、能一致的两半照搬（**旁路派生非第二真相**
+    + **分页加载**，后者我们已有 `/page`）；决策 2 **不新增真相**（不进日志、纯函数、可丢弃可重算，
+    与 `spec/derived-index.md` 同一条纪律）；决策 3 分组 `turn → step → cell` 且**每格只引用 seq**
+    （不复制正文——复制就有两份可漂移的真相，UI 用 seq 与 `/page` 对账）。
+    **实现待做**：`session/trajectory.ts` 的 `buildTrajectory` + 判据 1–5 + 3 条变异；
+    视图归 M3。
 
 - [ ] **M2-10 消息反馈事件 + goal 分操作 API 面** —— 反馈：本文件「结构化人工反馈事件」已有条目；goal：现为**单工具 operation**（`get/create/update`，`tools/goal.ts:24`），dsh 侧是 6 个 `@Remote`（get/edit/pause/resume/complete/clear，`packages/goal/goal/src/index.ts:276,328,351,363,390,432`）
 - [x] **M2-11 输入队列与 mid-turn steer** — `42283ff`（契约+fold+core 助手）+ `bb88778`（主链接线）+ `aeb584b`（CLI）：
