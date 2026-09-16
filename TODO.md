@@ -271,7 +271,32 @@
     （与记忆/动态上下文块重叠，硬做等于开第二个入口）、附件（依赖 M2-13）、队列的 UI（里程碑 3）、
     **跨进程「运行中立刻可见」**（要它得先做并发写者/reload-merge，是另一个决定）。
   - `npm run check` = 1930 passed / 7 skipped。
-- [ ] **M2-12 审批 / 提问通道 UI 化** —— 现状仅 CLI readline；判据：UI 接管；无通道仍 fail-safe deny（既有语义不破）
+- [x] **M2-12 审批 / 提问通道 UI 化** — `0c37f28`（契约+fold+通道）+ `c5fd688`（服务端接管）：
+      `spec/ask-channel.md` 先行。它填的是 **`spec/c1-permission-ask.md` 自己留的口子**：
+      决策 4 原文「server 的 HTTP permission 通道（sirius serve permission reply）**留后续**」
+  - **复核发现的边界（改了 spec 原稿）**：`ask-user-question.ts` 头注写着「**零新事件**：问题在 tool-call input、
+    回答在 tool/result.output，均可重放」——即**结构化提问本来就落盘**，真正没记录的只有**权限 ask**
+    （c1 决策 5 的内存哨兵）。两档都记 `ask/requested` 的理由是**统一面**（UI 只订阅一种形状），
+    代价是 question 档有两份——如实写在 spec 里。
+  - 形态：`ask/requested {id, kind, question, options?, multiSelect?, toolName?, expiresAt?}` +
+    `ask/answered {id, allow?, answer?, selected?, reason:'user'|'timeout'}`；fold 投影
+    `asks.pending = requested − answered`，违规拒应用 + 记 `asks.failures`。
+    通道 `session/ask-channel.ts`：`{askUser, askQuestion, answer, pending}`，**超时即按拒绝收尾并留痕**
+    （`reason:'timeout'`），`answer` 只对**待应答**项有效（未知/已应答 → 抛，HTTP 侧 409）。
+  - 服务端：`POST /answer`（`session` 走**与 `/events` 同一条路径门**；无 cookie 401；无通道/未知 id → 409）
+    + `/chat` **缺省装内建通道**（`onSessionLog` 时按 logFile 建并登记，run 结束删登记）+
+    **补上此前完全没有的 `askQuestion` 通道**（服务端不接它 ⇒ 模型在 HTTP 会话里问不了问题）。
+  - **c1 决策 5 的「不进日志」已修订**（安全相关动作要可审计 + UI 只能经日志取），
+    但它真正要保的那条不变：**LLM 看不到提问过程**（`ask/*` 是元数据，不进 messages）。
+  - **一条语义后果（既有用例抓出来的，正面处理）**：服务端缺省装通道后，「命中 ask → 立刻拒」变成
+    「没人答 → 超时后拒」——**fail-safe 结果不变（不放行）**，变的是延迟。既有用例已按新语义改写
+    （收紧到 300ms + 断言留痕）。`askTimeoutMs` 是显式旋钮。
+  - **判据（真跑）**：服务端 E2E 3 条——`/events` 读到 `ask/requested`（真读流）→ `/answer` 放行 → 文件**真写了**；
+    没人答 → 超时拒绝 + 没写 + 留痕；重复应答 409 / 越界 400 / 无 cookie 401。core 7 条（应答/超时/幂等/折叠）。
+  - **变异 7/7 全红**（两笔合计）：超时不落记录 / 应答不 append / 重复应答不拒 / fold 不收敛 /
+    `/answer` 不走路径门 / 通道表不登记 / 应答失败也回 200。
+  - **未做**：跨进程应答（单写者，与 M2-11 同一条边界）、`/chat` 改流式（形态变更另案）、审批 UI（M3）、
+    审批策略编辑面、审批历史视图。`npm run check` = 1940 passed / 7 skipped。
 - [ ] **M2-13 会话日志导出 API** —— 判据：导出与 JSONL 真相逐字一致
 
 ### 里程碑 3：UI 呈现（宿主面定稿后）
