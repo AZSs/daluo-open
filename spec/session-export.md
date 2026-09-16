@@ -1,0 +1,67 @@
+# 会话日志导出（`GET /sessions/export`）
+
+> 状态：**proposed（2026-09-15）**。`TODO.md`「对齐 dsh Web 端」里程碑 **M2-13**。
+> 判据（TODO 原文）：**导出与 JSONL 真相逐字一致**。
+
+## Problem Statement
+
+会话的唯一真相是 `.daluo/sessions/*.jsonl`，但没有任何**导出通路**：
+UI 要「导出这个会话」（dsh 的会话菜单里有它），用户要备份/带走，出问题时还要把日志交给别人看。
+命令行 `cat` 能凑合，但导出需要三件 `cat` 给不了的东西：**同一道路径门**（那是用户可控的文件名）、
+**认证**（HTTP 侧）、以及**一个可断言的「这就是真相」**。
+
+## Solution
+
+### 决策 1：导出**原样回吐文件字节**（不做「读进来再序列化」）
+
+`GET /sessions/export?session=<会话文件名>` → 200，body = 该文件的**字节原样**：
+`content-type: application/x-ndjson; charset=utf-8` + `content-disposition: attachment; filename="<basename>"` + `content-length`。
+
+**为什么必须是字节而不是重新序列化**（这是本里程碑唯一的实现要点）：把日志 parse 成事件数组再
+`JSON.stringify` 回去，看起来「内容一样」，实际会丢/改：首行格式头（`{"$daluoFormat":1}` 不是事件，
+parse 时就被剥离）、字段顺序、空白与转义形式。**判据是逐字一致，所以实现只能是字节搬运。**
+
+**与 dsh 的分歧（如实记）**：dsh 的导出是**打 ZIP**（`session-log-export/src/archive.ts` 的
+`streamSessionLogZip` + 压缩级别配置 + `flushLiveSessionLog` + `SESSION_LOG_FILENAME`，
+路由 `/api/session.export`）。我们**不做压缩**：压缩属于传输关切，而本里程碑的判据正是字节一致——
+套一层 ZIP 会把判据本身遮住。要压缩时它是**外层**（对导出结果再压），不是这一层的事。
+
+### 决策 2：门与认证沿用既有约定，不新开
+
+- **同一道路径门**：`session` 走 `resolveSessionFile`（basename + `isWithinDir` + realpath 后判包含）——
+  这是**唯一会回吐文件内容**的端点，门必须与 `/events`、`/chat`、`/answer` 完全一致（越界 → 400）。
+- 需要 cookie（围栏 + 会话 cookie），与其它端点相同。
+- 缺 `session` / 非 `.jsonl` / 含分隔符 → 400；文件不存在或不可读 → **404**（不静默回空体）。
+
+### 决策 3：运行中导出 = 可能撞上「正在写的尾行」，且这是**可接受且可验证**的
+
+daluo 的写入侧每条事件都 `fsync`（`log-io.ts` 的 `appendEventLine`），所以**不存在「未落盘」的缓冲**——
+dsh 需要 `flushLiveSessionLog` 是因为它的写入侧有缓冲；我们不需要。
+但**并发读**仍可能看到正在写入的那一行（半行）。这不影响正确性：
+
+- 导出的字节是**当时的真相**（不做补写、不做截断——任何「修正」都会破坏逐字一致）；
+- daluo 的读侧**容忍末行撕裂**（`spec/jsonl-store.md` 的 torn tail：`EventLog.restore` 会截掉残行并告知），
+  故导出的字节能**原样回灌**成一个合法会话——这条用判据 2 钉住。
+
+## Testing Decisions
+
+1. **字节一致（判据核心）**：真起服务跑一个会话 → `GET /sessions/export` → 与磁盘上的文件
+   **逐字节比较**（`Buffer.equals`，不是「看起来一样」）。这条会同时钉住「首行格式头没丢」。
+2. **回灌等价**：把导出的字节写成新文件 → `EventLog.restore` 成功且**事件序列与原文件一致**
+   （导出是可用真相，不是一段装饰性文本）。
+3. **门/认证**：越界 `session`（`../x.jsonl`、`sub/x.jsonl`、会话目录内指向目录外的软链）→ 400；
+   无 cookie → 401；缺 `session` → 400；不存在的文件 → 404。
+4. **响应头**：`content-disposition` 带**正确的 basename**（浏览器据此命名下载文件）、`content-type` 是 ndjson。
+
+**变异记录**（断言式：命中恰好 1 次 + 还原核 md5 + 前后基线）：
+① 去掉路径门（`session` 直用）→ 判据 3 红；② 改成「读快照再序列化」→ 判据 1 红（丢格式头）；
+③ 文件不存在也回 200 空体 → 判据 3 的 404 红。
+
+## Out of Scope（本文不排，附理由）
+
+1. **ZIP/压缩导出**：见决策 1（压缩是外层关切，且会遮住本里程碑的判据）。真需要时另立一项。
+2. **多会话批量导出 / 附件打包**：要设计打包格式与体积上限，与「单会话真相」是两件事。
+3. **CLI 子命令**（`daluo session export`）：本地场景 `cp` 就够了，HTTP 才是缺的那条路；
+   真要做也应是同一实现的薄壳（下一笔，若有人要）。
+4. **导出历史/审计**（谁导出了什么）：导出是读操作，不落日志——**如实记**：它不进会话真相
+   （若将来要审计，应是一个独立通道，不是塞进被导出的那份日志）。

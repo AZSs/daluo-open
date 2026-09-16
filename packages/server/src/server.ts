@@ -12,6 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { mkdirSync, readdirSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
@@ -612,6 +613,36 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 会话文件列表
       if (method === 'GET' && url.pathname === '/sessions') {
         return json(200, { sessions: sessionFiles(cwd) })
+      }
+
+      // 会话日志导出（spec/session-export.md）：**原样回吐文件字节**——判据就是「与 JSONL 真相逐字一致」。
+      // 刻意**不做**「读进来再序列化回去」：那会丢首行格式头、改变字段顺序/空白，看起来一样却不是真相。
+      // dsh 侧是打 ZIP（`session-log-export/src/archive.ts` 的 `streamSessionLogZip`）——我们**不做压缩**：
+      // 压缩属于传输关切，而本里程碑的判据恰恰是字节一致（分歧与理由写在 spec 里）。
+      if (method === 'GET' && url.pathname === '/sessions/export') {
+        const name = url.searchParams.get('session') ?? ''
+        let exportFile: string
+        try {
+          // **用户输入决定文件路径 ⇒ 必须走同一道门**（basename + isWithinDir + realpath 包含）
+          exportFile = resolveSessionFile(sessionsDirOf(cwd), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        let bytes: Buffer
+        try {
+          bytes = await readFile(exportFile)
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'content-type': 'application/x-ndjson; charset=utf-8',
+            // 浏览器有了它才会当下载而不是当页面渲染
+            'content-disposition': `attachment; filename="${basename(exportFile)}"`,
+            'content-length': String(bytes.byteLength),
+          },
+        })
       }
 
       return json(404, { error: `not found: ${method} ${url.pathname}` })
