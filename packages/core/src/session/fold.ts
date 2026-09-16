@@ -14,6 +14,16 @@ export interface FoldedUserMessage {
   inboxId?: string
 }
 
+/** 一条反馈（spec/message-feedback.md）。 */
+export interface FeedbackEntry {
+  id: string
+  kind: 'message' | 'session'
+  rating?: 'positive' | 'negative'
+  messageSeq?: number
+  category?: string
+  note?: string
+}
+
 /** 待应答的审批/提问（spec/ask-channel.md）。 */
 export interface AskRequest {
   id: string
@@ -123,6 +133,11 @@ export interface FoldedSession {
    * 元数据（不进 messages）——「LLM 看不到提问过程」照旧（c1 决策 5）。
    */
   asks: { pending: AskRequest[]; failures: string[] }
+  /**
+   * 消息/会话反馈（spec/message-feedback.md）：`entries = recorded − retracted`。
+   * 元数据（不进 messages）——「不进模型历史」照旧（这是 dsh 那句 does not start model work 的落法）。
+   */
+  feedback: { entries: FeedbackEntry[]; failures: string[] }
   /** 团队协作态（team/* 重放；compaction 不触碰）。 */
   team: FoldedTeam
 }
@@ -136,6 +151,7 @@ export function emptySession(): FoldedSession {
     archived: false,
     inbox: { pending: [], failures: [] },
     asks: { pending: [], failures: [] },
+    feedback: { entries: [], failures: [] },
     team: { members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] },
   }
 }
@@ -143,6 +159,12 @@ export function emptySession(): FoldedSession {
 /** 拒绝应用一条 team 事件并记录违规（state 保持「最后一个合法状态」）。 */
 function rejectTeam(state: FoldedSession, reason: string): FoldedSession {
   state.team = { ...state.team, failures: [...state.team.failures, reason] }
+  return state
+}
+
+/** 拒绝应用一条 feedback 事件并记录违规（同 rejectTeam 的语义与理由）。 */
+function rejectFeedback(state: FoldedSession, reason: string): FoldedSession {
+  state.feedback = { ...state.feedback, failures: [...state.feedback.failures, reason] }
   return state
 }
 
@@ -235,6 +257,38 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 复制中途失败的日志也仍说得出自己是 fork（旧设计把出生记录放末尾，中断后来源静默消失）。
       if (event.forkedFrom !== undefined) state.forkedFrom = event.forkedFrom
       return state
+    case 'feedback/recorded': {
+      if (event.id.trim() === '') return rejectFeedback(state, 'feedback/recorded 的 id 为空')
+      if (state.feedback.entries.some((entry) => entry.id === event.id)) {
+        return rejectFeedback(state, `feedback/recorded 重复 id：${event.id}`)
+      }
+      if (event.kind === 'message' && (event.messageSeq === undefined || event.rating === undefined)) {
+        return rejectFeedback(state, `feedback/recorded（message）缺 messageSeq 或 rating：${event.id}`)
+      }
+      if (event.kind === 'session' && (event.note ?? '').trim() === '' && (event.category ?? '').trim() === '') {
+        return rejectFeedback(state, `feedback/recorded（session）note 与 category 都为空：${event.id}`)
+      }
+      state.feedback = {
+        ...state.feedback,
+        entries: [...state.feedback.entries, {
+          id: event.id,
+          kind: event.kind,
+          ...(event.rating !== undefined ? { rating: event.rating } : {}),
+          ...(event.messageSeq !== undefined ? { messageSeq: event.messageSeq } : {}),
+          // 空白 note 按**未提供**处理（dsh 原文：blank text is recorded as absent）
+          ...((event.note ?? '').trim() !== '' ? { note: event.note!.trim() } : {}),
+          ...((event.category ?? '').trim() !== '' ? { category: event.category!.trim() } : {}),
+        }],
+      }
+      return state
+    }
+    case 'feedback/retracted': {
+      // 只标记「不再计入」——**不删历史**（dsh：earlier ratings and notes remain in the log）
+      const idx = state.feedback.entries.findIndex((entry) => entry.id === event.id)
+      if (idx === -1) return rejectFeedback(state, `feedback/retracted 指向不在反馈里的 id：${event.id}`)
+      state.feedback = { ...state.feedback, entries: state.feedback.entries.filter((_, i) => i !== idx) }
+      return state
+    }
     case 'ask/requested': {
       if (event.id.trim() === '') return rejectAsk(state, 'ask/requested 的 id 为空')
       if (event.question.trim() === '') return rejectAsk(state, `ask/requested 的问题为空：${event.id}`)

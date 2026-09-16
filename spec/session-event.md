@@ -255,6 +255,33 @@ const AskAnsweredSchema = BaseEventSchema.extend({
 - `fold` 投影 `asks.pending = requested − answered`；未知 id 的应答、重复 id 的请求、空问题 → 拒应用 + 记 `asks.failures`。
 - 应答只对**待应答**项有效（一条决定只用一次）：重复应答在 fold 层被拒、在通道层直接抛（HTTP 侧映射 409）。
 
+## 演进加入：反馈事件（feedback/*，spec/message-feedback.md）
+
+批阅结论落进会话真相。**元数据**（不进 `messages`）——这就是 dsh 那句的实现方式：
+"Recording appends one authoritative **log-only** event and **does not start model work**"
+（`feedback/command-feedback/src/index.ts:4-7`）。
+
+```ts
+const FeedbackRecordedSchema = BaseEventSchema.extend({
+  type: z.literal('feedback/recorded'),
+  id: z.string(),
+  kind: z.enum(['message', 'session']),        // message=某条消息（要 messageSeq+rating）；session=整会话（要 note/category）
+  rating: z.enum(['positive', 'negative']).optional(),   // 对齐 dsh MessageFeedbackRating
+  messageSeq: z.number().int().optional(),
+  category: z.string().optional(),
+  note: z.string().optional(),
+})
+const FeedbackRetractedSchema = BaseEventSchema.extend({ type: z.literal('feedback/retracted'), id: z.string() })
+```
+
+- 撤回是 **log-only**：只标记不再计入，**不删历史**（dsh `MessageFeedbackDelete` 原文：
+  *Log-only deletion; earlier ratings and notes remain in the log*）。
+- 空白 `note`/`category` 按**未提供**处理（dsh 原文：*blank text is recorded as absent*）——
+  **两层都做了这句归一化**（助手落盘前 + fold 投影），变异记录显示单层去掉不判红、两层一起去掉才红
+  （纵深防御，不是用例没钉住）。
+- `fold` 投影 `feedback.entries = recorded − retracted`；违规（重复 id、撤回未知 id、message 缺字段、
+  session 全空）拒应用 + 记 `feedback.failures`。
+
 ## 演进加入：输入队列事件（inbox/*，spec/input-queue.md）
 
 用户排给会话的话**持久在日志里**（不是进程内内存）——`pending = queued − removed − delivered`，
