@@ -20,6 +20,7 @@ import { fileHash } from './content-hash.ts'
 import { readFileSync } from 'node:fs'
 import { sumUsage } from '../session/usage.ts'
 import { createRequestStep } from './request-step.ts'
+import { nextPendingInput, type InboxMessage } from '../session/inbox.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import {
@@ -63,6 +64,9 @@ import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
 import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
 import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
+
+/** 单次 run 内消费的 queued 回合上限（spec/input-queue.md 决策 2）：没有它，一个持续入队的宿主能让 run 永不返回。 */
+export const MAX_QUEUED_TURNS_PER_RUN = 16
 
 export interface RunInput {
   prompt: string
@@ -205,8 +209,29 @@ export interface RunInput {
   skills?: SkillRegistry
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
-  /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。 */
-  messageInbox?: () => string | undefined
+  /**
+   * 运行中续写消息邮箱（spec/async-subagent.md + spec/input-queue.md 决策 2）：
+   * request step 每轮 request 前取一条，append 为 user 消息（中途改方向）。
+   * **缺省接持久队列**（`inbox/queued` 里 placement=steering 的待发项）——宿主不接也有 mid-turn steer；
+   * 显式传入则覆盖（子代理走的是进程内 registry，见 `subagent.ts`）。
+   */
+  messageInbox?: () => InboxMessage | undefined
+  /**
+   * 消费队列里的 `queued` 待发项（spec/input-queue.md 决策 2；缺省 true）：
+   * 这一轮跑完后把它们逐条当**新一回合**的输入（每条一个新 run——本仓既有约定「用户介入即新 run → 链重置」）。
+   * 置 false 可关掉（例如宿主想自己掌控回合边界）。
+   */
+  consumeQueue?: boolean
+  /** 队列投递的**内部**用法：本条 run 的初始 prompt 来自哪个待发项（落盘时带 `inboxId` 回执）。 */
+  promptInboxId?: string
+  /** 队列消费的**内部**计数（递归时累加，防一条队列把 run 拖成无限）。 */
+  queuedTurns?: number
+  /**
+   * 会话日志就绪回调（**宿主在运行中入队/查看的接缝**）：run 内部建/恢复 EventLog 后立即回调。
+   * 为什么要它：`EventLog` 是**单写者**（append 前校验 dev/ino/size，外部改动即拒），
+   * 宿主另建实例再 append 会撞上该校验——要 mid-turn steer 就必须拿到**同一个**实例。
+   */
+  onSessionLog?: (log: EventLog) => void
   /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store；llm 缺省复用 input.llm。 */
   autoExtract?: {
     store: MemoryLog
@@ -380,7 +405,11 @@ export class AgentRunner {
       ts: new Date().toISOString(),
       type: 'message/user',
       content: input.prompt,
+      // 本轮 prompt 若来自队列待发项，带回首执（spec/input-queue.md）——投递与内容同一条事件，不可能不一致
+      ...(input.promptInboxId !== undefined ? { inboxId: input.promptInboxId } : {}),
     })
+    // 宿主接缝：此刻 log 已就绪（同一实例），宿主可入队（mid-turn steer）或读取投影
+    input.onSessionLog?.(log)
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
@@ -399,7 +428,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => string | undefined }) =>
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined }) =>
       this.run({
         prompt,
         sessionId: sessionId ?? `sub-${randomUUID()}`,
@@ -748,7 +777,11 @@ export class AgentRunner {
       ...(input.stream ? { useStream: true, onAssistantText: input.onAssistantText } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
-      ...(input.messageInbox ? { messageInbox: input.messageInbox } : {}),
+      // 缺省即接**持久队列**的 steering 项（宿主零接线就有 mid-turn steer）；显式传入则覆盖
+      messageInbox: input.messageInbox ?? (() => {
+        const item = nextPendingInput(log, 'steering')
+        return item === undefined ? undefined : { content: item.content, inboxId: item.id }
+      }),
       ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
       ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
       // 技能目录（阶段一）：listing 走动态 context 块（不进静态 system）
@@ -823,8 +856,28 @@ export class AgentRunner {
     // 收尾时 reply 取**结束回合那个工具的产出**（计划文本）——不能只靠 assistant 文本：实测模型可能全程零文本
     const reply = conclusion ? conclusion.output : lastAssistantText(log)
     const usage = runUsage(log, runStartSeq)
+
+    // 队列里的 `queued` 项（spec/input-queue.md 决策 2）：这一轮跑完之后当**新一回合**的输入。
+    // 递归复用 run() 而不是在同一个 scheduler 里续跑——本仓既有约定是「**用户介入即新 run → 链重置**」
+    // （repeat tracker 与完成契约的窗口都是 per-run），而一条 queued 输入正是用户介入。
+    // 由此每回合各自计预算：等价于用户把那几句话逐条敲进来（spec 里如实写明这个语义）。
+    let queueNote = ''
+    if (input.consumeQueue !== false) {
+      const queuedTurns = input.queuedTurns ?? 0
+      const next = nextPendingInput(log, 'queued')
+      if (next !== undefined && queuedTurns < MAX_QUEUED_TURNS_PER_RUN) {
+        return await this.run({ ...input, prompt: next.content, promptInboxId: next.id, queuedTurns: queuedTurns + 1 })
+      }
+      if (next !== undefined) {
+        // 撞上限：队列里还有货，且**如实说明为什么没继续**（不静默丢下待发项）
+        const pending = log.state.inbox.pending.filter((item) => item.placement === 'queued').length
+        queueNote = `（输入队列还有 ${pending} 条未消费：单次 run 的 queued 回合上限 ${MAX_QUEUED_TURNS_PER_RUN} 已到；再次运行或 --resume 会继续）`
+      }
+    }
+
+    const body = notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply
     return {
-      reply: notice ? `${reply}${reply ? '\n\n' : ''}${notice}` : reply,
+      reply: queueNote ? `${body}${body ? '\n\n' : ''}${queueNote}` : body,
       logFile: input.logFile,
       ...(stopReason ? { stopReason } : {}),
       // turns 只在配了预算时才有口径（budgetState 由 input.budget 决定存在）——不编造

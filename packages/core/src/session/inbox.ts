@@ -17,6 +17,15 @@ import type { InboxItem } from './fold.ts'
 /** 待发项的去向：`steering` 下一轮 request 就带上；`queued` 这一轮跑完当下一回合的输入。 */
 export type InboxPlacement = 'queued' | 'steering'
 
+/**
+ * 运行中续写消息（`messageInbox` 的返回值）：`inboxId` 是**投递回执**——
+ * request-step 把它写进那条 `message/user`，折叠据此把待发项从 pending 收敛掉（否则每轮重复送上）。
+ */
+export interface InboxMessage {
+  content: string
+  inboxId?: string
+}
+
 /** 当前待发项（只读；直接读 fold 态——单一真相，不另存一份）。 */
 export function pendingInputs(log: EventLog): readonly InboxItem[] {
   return log.state.inbox.pending

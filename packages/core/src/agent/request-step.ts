@@ -64,7 +64,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           seq: log.snapshot().length + 1,
           ts: new Date().toISOString(),
           type: 'message/user',
-          content: inboxMsg,
+          content: inboxMsg.content,
+          // 投递回执（spec/input-queue.md）：带上它就等于「这条待发项已投递」——缺了会每轮重复送上
+          ...(inboxMsg.inboxId !== undefined ? { inboxId: inboxMsg.inboxId } : {}),
         })
       }
 
