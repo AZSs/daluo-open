@@ -310,8 +310,21 @@ async function ensureActiveRootRegistered(root: string): Promise<void> {
 }
 
 /** 侧栏一行：文件名（--resume 用）、显示名（用户起的或派生的）、最近活动、归档位。 */
-interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean }
-async function sessionSummaries(activeRoot: string): Promise<SessionSummary[]> {
+/**
+ * 会话行摘要（`spec/web-ui.md` 决策 18）。
+ *
+ * 两个状态字段的来源**刻意不同**：
+ * - `waiting`（在等你拍板）从**日志**判（`fold` 的 `asks.pending = requested − answered`）——
+ *   所以它对**任何根**都算得准，不需要进程里的状态；
+ * - `running`（正在跑）只有**本进程**知道（`runningAborts`）——只对活动根给，
+ *   别把"别的根没在跑"写成事实（那是"不知道"）。
+ * 两者都**缺项不写**（不是 false 占位——没这条信息就干脆没有这个键）。
+ */
+interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true }
+
+/** 进程内运行态（只有活动根问得出答案）。 */
+type SessionRunningOf = (file: string) => boolean
+async function sessionSummaries(activeRoot: string, runningOf?: SessionRunningOf): Promise<SessionSummary[]> {
   const dir = join(activeRoot, '.daluo', 'sessions')
   let files: string[]
   try {
@@ -332,7 +345,15 @@ async function sessionSummaries(activeRoot: string): Promise<SessionSummary[]> {
       // 用户起的名字优先；没起过名就从**原始事件**里首条用户消息派生（读时派生、不落日志——
       // spec/session-lifecycle.md 演进「显示层兜底」）。派生不出来才回落成文件名（前端用 name）。
       const title = sessionTitleOf(log.state, log.snapshot())
-      return { name, ...(title === undefined ? {} : { title }), lastActiveMs, archived: log.state.archived === true }
+      return {
+        name,
+        ...(title === undefined ? {} : { title }),
+        lastActiveMs,
+        archived: log.state.archived === true,
+        // 在等你拍板：**从日志判**（requested − answered），任何根都准
+        ...(log.state.asks.pending.length > 0 ? { waiting: true as const } : {}),
+        ...(runningOf !== undefined && runningOf(file) ? { running: true as const } : {}),
+      }
     } catch {
       return { name, lastActiveMs, archived: false } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
     }
@@ -439,6 +460,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 跨 run 复用会让下一次 run 一开始就是 aborted、直接空跑（那是"点了停止之后再也跑不动"）。
    */
   const runningAborts = new Map<string, AbortController>()
+  /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
+  const runningOf: SessionRunningOf = (file) => runningAborts.has(file)
   const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
   const liveDropped = new Map<string, number>()
 
@@ -1547,7 +1570,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const active = real !== undefined && w.root === real
           if (!existsSync(w.root)) return { name: w.title, root: w.root, active, exists: false, sessions: [] }
           try {
-            const all = await sessionSummaries(w.root)
+            // 只对**活动根**传运行态供给。注：这条守卫今天**不可观测**（runningOf 按完整路径查，
+            // 别的根的文件不可能命中），它是防御性的——若将来把键改成 basename，它能挡住
+            // 「拿甲根的状态说乙根的事」。**别把它当成有判据覆盖**（变异②就是绿的那条）。
+            const all = await sessionSummaries(w.root, active ? runningOf : undefined)
             return {
               name: w.title, root: w.root, active, exists: true,
               sessions: all
@@ -1567,7 +1593,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // **缺省排除归档**，否则「归档了还在列表里」看起来就是坏的）
       if (method === 'GET' && url.pathname === '/sessions') {
         const includeArchived = url.searchParams.get('archived') === '1'
-        const all = await sessionSummaries(activeRoot)
+        const all = await sessionSummaries(activeRoot, runningOf)
         return json(200, {
           sessions: all
             .filter((r) => includeArchived || r.archived !== true)
