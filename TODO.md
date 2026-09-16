@@ -297,6 +297,18 @@
     `/answer` 不走路径门 / 通道表不登记 / 应答失败也回 200。
   - **未做**：跨进程应答（单写者，与 M2-11 同一条边界）、`/chat` 改流式（形态变更另案）、审批 UI（M3）、
     审批策略编辑面、审批历史视图。`npm run check` = 1940 passed / 7 skipped。
+  - **补齐（2026-09-15 复核，`e5dab04`）——触发源**：`daluo serve` 既不传 `policyAsk`、**也不传 profile**
+    （chat/run 都读 `DALUO_PROFILE`），而 server 侧不传档位即 `danger-full` = 全放行 ⇒ **永远不会 ask**。
+    **审批通道等于装了个没有触发源的东西**（不是通道的 bug，是接线漏了）。现补：服务端收 `profile/getProfile`
+    并透传 `createPolicy`；`daluo serve` 按 `DALUO_PROFILE`（与 chat/run 同一取值链）传。缺省仍 danger-full ⇒ 行为不变。
+  - **活体验收（2026-09-15，用户问「有跑过验证吗」后补）**：`DALUO_PROFILE=read-only daluo serve` 真起服务 →
+    三处门活体探测（无 cookie 401 / 越界 400 / 没有在跑的会话 409，措辞如设计）→ 真跑一轮：
+    模型调 `bash` → **2 秒后 `ask/requested` 出现**（`profile=read-only 非自动放行：touch /tmp/…`）→
+    `POST /answer{allow:true}` 回 `{"ok":true}` → **副作用真的发生**（文件已建）→ 日志留下
+    `ask/answered {reason:'user', allow:true}`。痕迹留在 `.daluo/sessions/s-live-ask.jsonl`（本地，可复核）。
+  - **一处如实记的偶发（未复现，未改判据）**：全量并行下曾出现**一次**两条 `/answer` 断言拿到 409
+    （隔离跑通过，此后全量两次都绿）。按纪律「单次观察不改判据」——断言仍是 200，
+    只加了失败时把 409 **原文**带进断言消息的证据收集，下次出现即可定位。
 - [ ] **M2-13 会话日志导出 API** —— 判据：导出与 JSONL 真相逐字一致
 
 ### 里程碑 3：UI 呈现（宿主面定稿后）
