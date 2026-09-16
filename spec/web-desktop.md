@@ -160,10 +160,15 @@
    （`packages/bundle/web-app/src/startup.ts:74-75` 显式拒 `--host 0.0.0.0`，理由逐字是
    *it would expose remote code execution to the network*；loopback + 启动 token + 信任围栏同源）。
    **边界（写清楚，别被后人读成"页面不可扩展"）**：否掉的是**送第三方代码**这条路线，不是可扩展性——
-   声明式扩展（插件交 token / 字典 / 定义对象，内置渲染器画）与同源片段（每个插件一个 `/plugin.js`，
-   仍是 `script-src 'self'`）两条路都不破它，且 dsh 自己大量走前者
-   （`packages/client/ui-layout/src/client/index.ts:171-181` 的 `ThemePresenter` 就是纯 DOM 写 token 表，不经 React；
-   连它那条"不要打包器"的动态插件路也是把**纯 JS 文本**求值后挂进同款 slot）。
+   合法的两条是①**声明式扩展**（插件交 token / 字典 / 定义对象，内置渲染器画）②**宿主渲染的片段**
+   （服务端把插件的声明式数据渲成 HTML/节点再给页面）。
+   **更正（2026-09-16 自查）**：本节先前把「同源片段（每插件一个 `/plugin.js`）」也写成"不破红线"——**那句是错的**。
+   同源端点只是换了个**传输方式**：页面执行的仍是插件写的代码，`script-src 'self'` 拦得住"别的源"，拦不住
+   "同一个源里跑谁的代码"（这正是本节理由里说的那件事）。所以 `plugin.js` 那条**与 ③ 是同一件事**，不做。
+
+   **参照**：dsh 自己大量走的是声明式那一条——`packages/client/ui-layout/src/client/index.ts:171-181` 的
+   `ThemePresenter` 就是纯 DOM 写 token 表，不经 React；连它那条"不要打包器"的动态插件路，也是把
+   **纯 JS 文本** 求值后挂进同款 slot（对我们而言，那仍是第三方代码进页面）。
    **配套决定**：宿主侧插件体系（loader + 清单 + 装配）从 ② 排低**提上来先做**——它是上面两条合法路线的共同前置。
 
 ### ~~待拍板~~（2026-09-16 已拍板 → 见 §③ 第 3 条）
