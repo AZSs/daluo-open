@@ -18,7 +18,7 @@ import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
-  AgentRunner, assembleDecisionContext,
+  AgentRunner, assembleDecisionContext, mergeTools,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
   clampFontSize,
@@ -607,7 +607,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const { tools, memory, probe } = await buildTools()
           // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——页面侧注册表
           // → 用户插件 → 内置 policy/guardian/after-edit-diag（顺序即语义）。按根缓存，见决策点装配声明。
-          const decision = (await decisionFor(probe)).ctx
+          const plugins = await decisionFor(probe)
+          const decision = plugins.ctx
+          // 工具面 = 内置 + 插件（spec/plugin-tools.md 决策 4）：撞名抛错，不静默覆盖
+          const allTools = mergeTools(tools, plugins.tools)
           const { model: chosenModel } = await modelFor(logFile)
           const result = await runner.run({
             prompt: chat.prompt,
@@ -617,7 +620,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
             llm: chosenModel === opts.llm.model ? opts.llm : opts.llm.withModel(chosenModel),
             decision,
-            tools,
+            tools: allTools,
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
             planMode: opts.planMode ?? 'auto',
             enableSubagent: true,

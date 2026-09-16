@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
-  assembleDecisionContext, createLspAssembly, parseLspServersEnv,
+  assembleDecisionContext, createLspAssembly, mergeTools, parseLspServersEnv,
   daluoTools,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
@@ -98,6 +98,11 @@ export function createConfirmChannel(opts: {
 export interface SessionSetup {
   llm: LlmClient
   decision: Context
+  /**
+   * 本会话的工具表 = 内置 + **插件贡献的**（`spec/plugin-tools.md` 决策 4）。
+   * 调用方**一律用它**，别再用 `assembly.tools`——那只是内置那一半，漏了插件工具。
+   */
+  tools: readonly Tool[]
   profile: PolicyProfile
   /** 低档起步的运行时升级器（danger-full 时 undefined——无需升级）。 */
   escalation?: ProfileEscalation
@@ -197,6 +202,8 @@ export async function setupSession(input: {
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
   })
   const decision = plugins.ctx
+  // 工具面 = 内置 + 插件（`spec/plugin-tools.md` 决策 4）：撞名抛错（不静默覆盖，见 mergeTools）
+  const tools = mergeTools(assembly.tools, plugins.tools)
   // escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）
   if (esc && input.confirm) {
     assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
@@ -209,6 +216,7 @@ export async function setupSession(input: {
   return {
     llm,
     decision,
+    tools,
     profile,
     ...(esc ? { escalation: esc.escalation } : {}),
     getProfile,

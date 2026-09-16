@@ -16,7 +16,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { Context } from '@daluo/cordis'
-import { ToolRegistry, assembleDecisionContext, executeCall, serveMcpStdio } from '@daluo/core'
+import { ToolRegistry, assembleDecisionContext, executeCall, mergeTools, serveMcpStdio } from '@daluo/core'
 import type { ToolOutcome } from '@daluo/core'
 import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
 import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
@@ -46,13 +46,15 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const assembly = await assembleTools({ cwd: cmd.cwd, env: cmd.env, memory })
   // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/server **同一份**（MCP 无 LLM/无 LSP ⇒
   // 只出 policy 一条；用户插件在这里同样生效）。
-  const decision = (await assembleDecisionContext({
+  const plugins = await assembleDecisionContext({
     cwd: cmd.cwd,
     env: cmd.env,
     policy: { profile: parseProfileEnv(cmd.env) },
-  })).ctx
+  })
+  const decision = plugins.ctx
   const registry = new ToolRegistry()
-  registry.registerMany(assembly.tools)
+  // 内置 + 插件（spec/plugin-tools.md 决策 4）：撞名在 mergeTools 里抛错
+  registry.registerMany(mergeTools(assembly.tools, plugins.tools))
   // 服务生命周期内共用（见文件头：否则 read-first 门对外部客户端不可通过）
   const readSet = new Set<string>()
   const fileState = new Map<string, import('@daluo/core/internal').FileStamp>()

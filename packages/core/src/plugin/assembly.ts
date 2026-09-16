@@ -2,8 +2,8 @@
  * 决策点装配的**唯一入口**（`spec/plugin-system.md` 决策 6）：三个载体（CLI / HTTP server / MCP）
  * 都用它，于是「本进程的决策点面是什么」只有一个答案。
  *
- * 装配内容（按装载顺序）：**页面侧注册表**（`plugin-ui`，见 `ui.ts`）→ **用户插件**
- * （`daluo.plugins.ts` / `DALUO_PLUGINS`，见 `config.ts`）→ **内置条目**
+ * 装配内容（按装载顺序）：**两个注册表**（`plugin-ui` / `plugin-tools`，见 `ui.ts` / `tools.ts`）
+ * → **用户插件**（`daluo.plugins.ts` / `DALUO_PLUGINS`，见 `config.ts`）→ **内置条目**
  * （policy / guardian / after-edit-diag，见 `builtins.ts`），然后一次性装载并审计。
  *
  * **注册表必须第一个装**：插件用 `inject: ['pluginUi']` 拿它，而 cordis 的注入是「服务缺席就停在
@@ -30,6 +30,8 @@ import type { PolicyConfig } from '../agent/policy.ts'
 import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'
 import { decisionEntries } from './builtins.ts'
 import { pluginUiProvider, type PluginUiRegistry } from './ui.ts'
+import { pluginToolsProvider } from './tools.ts'
+import type { Tool } from '../agent/tool.ts'
 import { loadPlugins, type PluginAuditRow, type PluginEntry } from './loader.ts'
 
 export interface DecisionAssemblyInput {
@@ -54,6 +56,8 @@ export interface DecisionAssembly {
   ctx: Context
   /** 页面侧插件行注册表（`GET/POST /plugin-ui` 读它；见 `spec/plugin-ui.md`）。 */
   ui: PluginUiRegistry
+  /** 插件贡献的工具（载体用 `mergeTools(内置, 它)` 合并；见 `spec/plugin-tools.md`）。 */
+  tools: readonly Tool[]
   /** 实际装载的条目（内置在前 + 用户在后，按序）。 */
   entries: PluginEntry[]
   /** 用户插件配置来源（人话，空数组 = 没有配置文件）。 */
@@ -77,7 +81,8 @@ export async function resolveDecisionEntries(
   // 顺序：页面侧注册表 → 用户插件 → 内置。两段理由都在文件头：
   // ①注册表必须最早（inject 缺席 = 插件静默不做事）；②用户插件必须在 policy 之前（waterfall 短路）。
   const uiRow: PluginEntry = { id: 'plugin-ui', plugin: pluginUiProvider() }
-  return { entries: [uiRow, ...user.entries, ...builtin], baseUrl: user.baseUrl, sources: user.sources }
+  const toolsRow: PluginEntry = { id: 'plugin-tools', plugin: pluginToolsProvider() }
+  return { entries: [uiRow, toolsRow, ...user.entries, ...builtin], baseUrl: user.baseUrl, sources: user.sources }
 }
 
 /** 装好一个可直接交给 runner 的决策点 context（装配失败即抛，消息列出所有坏行）。 */
@@ -92,5 +97,6 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
   const audit = await loadPlugins(ctx, entries, options)
   // 注册表由 `plugin-ui` 那条 entry 在装载时提供（装完必在；不在就是装配坏了，让它炸而不是给个空表）
   const ui = ctx.pluginUi
-  return { ctx, entries, sources, audit, ui, dispose: () => ctx.fiber.dispose() }
+  const tools: readonly Tool[] = ctx.pluginTools.list()
+  return { ctx, entries, sources, audit, ui, tools, dispose: () => ctx.fiber.dispose() }
 }

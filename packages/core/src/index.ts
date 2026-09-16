@@ -160,6 +160,7 @@ export { assembleDecisionContext, resolveDecisionEntries } from './plugin/assemb
 export type { DecisionAssembly, DecisionAssemblyInput } from './plugin/assembly.ts'
 export { PLUGIN_UI_SERVICE, PluginUiNotFoundError, PluginUiRegistry, PluginUiValueError, rowProblem, normalizeValue, pluginUiProvider, PLUGIN_UI_TEXT_MAX } from './plugin/ui.ts'
 export type { PluginUiRow, PluginUiRowView } from './plugin/ui.ts'
+export { mergeTools, PLUGIN_TOOLS_SERVICE, PluginToolError, PluginToolRegistry, pluginToolsProvider, toolProblem } from './plugin/tools.ts'
 
 // ── 网络安全工具（SSRF 安全网） ──
 // 安全相关的基础件，公开比让每个嵌入方各写一遍更安全。
