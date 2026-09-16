@@ -8,6 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 
 /** tool 循环（spec/tool-loop.md）：mock LLM 先回 tool_calls → 工具执行 → 最终文本。 */
 
@@ -48,6 +49,48 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, fetchMock as unknown as typeof fetch)
   return { llm, fetchMock }
 }
+
+/** 工具自带呈现元数据（spec/tool-registry.md 演进）：dispatch 把 present(input) 写进 tool/result。 */
+describe('工具自带人话标题（present）', () => {
+  it('★ 工具声明的 present 落进 tool/result.present；没声明的不带这个字段（可选，不破老行为）', async () => {
+    const dir = await tempDir()
+    const 造工具 = (name: string, 带呈现: boolean): Tool =>
+      ({
+        name, description: '演示', readOnly: true,
+        parameters: { type: 'object', properties: { x: { type: 'string' } } },
+        ...(带呈现 ? { present: (input: Record<string, unknown>) => ({ title: `演示：${String(input.x ?? '')}`, kind: 'demo' }) } : {}),
+        run: async () => ({ ok: true, output: 'done' }),
+      }) as unknown as Tool
+    // 跑两遍：一遍带 present、一遍不带（对照），各自读回 tool/result
+    for (const 带呈现 of [true, false]) {
+      const 名 = 带呈现 ? 'present_tool' : 'plain_tool'
+      let call = 0
+      const llm = {
+        model: 'm',
+        complete: async () => {
+          call += 1
+          return call === 1
+            ? { content: '', finishReason: 'tool_calls', tool_calls: [{ id: `call_${名}`, name: 名, arguments: JSON.stringify({ x: '参数' }) }] }
+            : { content: '好了', finishReason: 'stop' }
+        },
+      } as unknown as Parameters<AgentRunner['run']>[0]['llm']
+      const decision = new Context()
+      const logFile = join(dir, `${名}.jsonl`)
+      await new AgentRunner().run({
+        prompt: '跑', sessionId: 名, logFile, llm, decision,
+        tools: [造工具(名, 带呈现)] as unknown as Parameters<AgentRunner['run']>[0]['tools'],
+      })
+      const log = await EventLog.restore(logFile)
+      const 结果 = log.snapshot().find((e) => e.type === 'tool/result')
+      expect(结果 !== undefined, `${名} 应当有 tool/result`).toBe(true)
+      if (结果 !== undefined && 结果.type === 'tool/result') {
+        if (带呈现) expect(结果.present, '声明了 present → 落进事件（呈现层优先用它）').toEqual({ title: '演示：参数', kind: 'demo' })
+        else expect(结果.present, '没声明 → 不带这个字段（可选字段，老行为不破）').toBeUndefined()
+      }
+      await decision.fiber.dispose()
+    }
+  }, 60_000)
+})
 
 describe('tool 循环', () => {
   it('LLM 要求读文件 → 工具执行 → tool/result 落日志 → 再 request 得最终文本', async () => {

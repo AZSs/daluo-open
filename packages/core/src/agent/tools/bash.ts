@@ -34,6 +34,8 @@ export const bashTool: Tool = {
   name: BASH,
   readOnly: false,
   shell: true,
+  // 人话标题：命令首行（脱敏交给呈现层，这里只说「要跑什么」）
+  present: (input) => ({ title: `运行命令：${String(input.command ?? '').split('\n')[0]!.slice(0, 80)}`, kind: 'shell' }),
   description: '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。',
   parameters: {
     type: 'object',

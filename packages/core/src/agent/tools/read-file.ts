@@ -22,6 +22,7 @@ export const readFileTool: Tool = {
   name: READ_FILE,
   readOnly: true,
   pathScoped: true,
+  present: (input) => ({ title: `读文件：${String(input.path ?? input.file_path ?? '')}`, kind: 'file-read' }),
   fileAccess: { op: 'read' },
   // dispatch 级截止（spec/tool-registry.md 演进）：fs 类工具链上没有任何内部超时——
   // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。

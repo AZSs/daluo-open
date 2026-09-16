@@ -317,6 +317,8 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       let seq = log.snapshot().length + 1
       for (let i = 0; i < executions.length; i++) {
         const { toolCallId } = executions[i]!
+        const 工具 = tools.get(calls[i]!.toolName)
+        const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
         await log.append({
           sessionId,
           seq,
@@ -324,6 +326,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           type: 'tool/result',
           toolCallId,
           output: outputs[i], // executeCall 已产原始产物 → budgetTurn 预算后的事件形态（full ≤ 限额 / stub / 省略）
+          ...(呈现 === undefined ? {} : { present: 呈现 }), // 工具自带的人话标题（呈现层优先用它）
         })
         seq += 1
       }

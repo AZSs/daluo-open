@@ -121,6 +121,11 @@ export const ToolResultSchema = BaseEventSchema.extend({
   type: z.literal('tool/result'),
   toolCallId: z.string(),
   output: z.unknown(),
+  /**
+   * 呈现元数据（spec/session-event.md 演进节 + tool-registry.md）：**工具自己**给出的人话标题
+   * （`present(input)` 的结果；纯函数 ⇒ 重放一致）。**可选**：没给就由呈现层从参数猜（老行为不破）。
+   */
+  present: z.object({ title: z.string(), kind: z.string().optional() }).optional(),
 })
 
 /** compaction/summary（演进加入，spec/session-event.md 演进节 + compaction.md）：折叠旧历史。 */

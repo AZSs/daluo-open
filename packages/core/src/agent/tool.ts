@@ -36,6 +36,16 @@ export interface Tool {
   /** dispatch 级超时兜底（已接线，见 spec/tool-registry.md 演进节）。 */
   timeoutMs?: number
   /**
+   * **呈现元数据**（spec/tool-registry.md 演进节「工具自带人话标题」）：
+   * 工具自己知道自己在干什么，比「让 UI 从参数里猜」准得多（对齐 dsh 的 `{card,title}`：
+   * 它的每类工具各有一套呈现，我们只借「工具负责说清这一步是什么」这一半）。
+   *
+   * 契约：**纯函数**（只看 input，不做 I/O、不读时间/随机），因为 dispatch 会把它写进
+   * `tool/result.present` 落日志——不纯的话重放就对不上了。**执行旋钮，不喂 LLM**
+   * （同 maxResultSizeChars：不进 parameters/description）。
+   */
+  present?: (input: Record<string, unknown>) => { title: string; kind?: string } | undefined
+  /**
    * **调用它即结束本回合**（run 收尾，spec/tool-registry.md 演进节）。
    * 命中它的批仍照常执行与落盘，但 dispatch 出口走 `end`；runner 取该工具**产出**作 reply。
    * 首例：`exit_plan_mode`（交计划 = 把活儿交出去，不该继续探索）。

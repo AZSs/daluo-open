@@ -657,7 +657,8 @@ export const UI_JS = `(function () {
     var caret = el('span', 'caret', '▸')
     head.appendChild(caret)
     head.appendChild(el('span', 'tname', part.toolName))
-    head.appendChild(el('span', 'tsum', toolSummary(part.input)))
+    var sumSpan = el('span', 'tsum', toolSummary(part.input)) // 先按参数猜；结果一到就换成工具给的标题
+    head.appendChild(sumSpan)
     var stat = el('span', 'tstat', '…')
     head.appendChild(stat)
     var body = el('div', 'tool-body')
@@ -675,7 +676,7 @@ export const UI_JS = `(function () {
     }
     head.onclick = toggle
     head.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } }
-    return { card: card, out: out, stat: stat, body: body, caret: caret }
+    return { card: card, stat: stat, out: out, body: body, caret: caret, sum: sumSpan, input: part.input }
   }
 
   var mode = 'events'   // events | trajectory
@@ -1100,6 +1101,21 @@ export const UI_JS = `(function () {
     if (liveBubble !== null) { liveBubble.remove(); liveBubble = null; liveBody = null; liveThink = null; liveThinkBody = null }
   }
 
+  /* present-core:start —— 纯函数区段（工具卡的一行标题从哪来；判据拿这段源码跑真输入）。 */
+  /**
+   * 工具卡的一行标题：**工具有话说就听工具的**（present.title，工具自己知道它在干什么），
+   * 没给才退回「从参数猜」（toolSummary）。对齐 dsh：它的工具各自带 card/title，呈现层只管画。
+   */
+  function cardTitle(present, input) {
+    if (present && typeof present.title === 'string' && present.title !== '') return present.title
+    return toolSummary(input)
+  }
+  /** 工具卡上的小标签（kind）：没有就不显示——不拿工具名冒充「类型」。 */
+  function cardKind(present) {
+    return present && typeof present.kind === 'string' && present.kind !== '' ? present.kind : ''
+  }
+  /* present-core:end */
+
   /* copy-core:start —— 纯函数区段（时间戳格式化 + 一条消息可复制的正文；判据拿这段源码跑真输入）。 */
   /**
    * 消息头的时间戳：今天只给 HH:MM，今年给 M/D HH:MM，跨年才带年份——**当天的时间戳不该被年份噪音淹没**。
@@ -1294,6 +1310,12 @@ export const UI_JS = `(function () {
     if (ev.type === 'tool/result') {
       var text = outputText(ev.output)
       var card = tools.get(ev.toolCallId)
+      // 工具自己给的人话标题（spec/tool-registry.md 演进）：一到就用它替换「从参数猜」的那行
+      if (card && ev.present !== undefined && ev.present.title) {
+        card.sum.textContent = cardTitle(ev.present, card.input)
+        var 类 = cardKind(ev.present)
+        if (类 !== '') card.card.setAttribute('data-kind', 类)
+      }
       // 重放从中间开始（或结果比调用先到）时配不到卡片：如实标出来，不静默丢内容
       if (!card) return add(el('div', 'meta', '工具结果（未配到调用）：' + short(text, 240)))
       var failed = isErrOutput(ev.output)

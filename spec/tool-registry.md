@@ -246,3 +246,18 @@ fileAccess op / team action）、`grep`/`glob`（也是命令行与 rg flag）�
 （`` `enter_plan_mode` ``）被当成模板串起始 → 误报 113 处；② 未处理**正则字面量**（`const DYNAMIC = /[$`]/`
 里的反引号）→ 状态污染；③ 判据 1 拿「字面量内容」去匹配位置模式 → 永远匹配不上（等于该判据不存在）。
 三处都靠「先让闸把违规清单打出来，再人工核对」发现。
+
+## 演进：`present`——工具自己的呈现元数据（2026-09-16）
+
+`Tool` 多一个**可选**字段：
+
+```ts
+present?: (input: Record<string, unknown>) => { title: string; kind?: string } | undefined
+```
+
+- **纯函数**（只看 input）：dispatch 会把结果写进 `tool/result.present` 落日志——不纯就没法重放对齐。
+- **执行旋钮，不喂 LLM**（同 `maxResultSizeChars`）：不进 `parameters`/`description`，不花 token、不改模型行为。
+- **首例**：bash（`运行命令：<首行>`）、read_file（`读文件：<path>`）、write_file（`写文件：<path>`）、
+  edit（`改文件：<path>`）、grep（`搜内容：<pattern>`）、glob（`找文件：<pattern>`）。
+- **呈现层怎么用**：工具卡的一行标题**优先用 present.title**，没给才回退到从参数猜；
+  `kind` 作为 `data-kind` 挂上去（将来要按类别换视图时有落点，现在不铺）。判据见 `ui.test.ts` 判据 21。

@@ -579,6 +579,35 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 
+  it('★ 判据 21：工具卡优先用**工具自带**的人话标题，没给才回退到「从参数猜」', () => {
+    const start = UI_JS.indexOf('/* present-core:start')
+    const end = UI_JS.indexOf('/* present-core:end */')
+    expect(UI_JS.indexOf('/* present-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* present-core:start'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    expect(src.length, '切出来的必须是真源码').toBeGreaterThan(400)
+    type Core = { cardTitle: (p: unknown, i: unknown) => string; cardKind: (p: unknown) => string }
+    // 借 tool-core 区段里的 toolSummary（同一份字节，判据不另写等价实现）
+    const toolCore = UI_JS.slice(UI_JS.indexOf('/* tool-core:start'), UI_JS.indexOf('/* tool-core:end */'))
+    const core = new Function(`${toolCore}\n${src}\nreturn { cardTitle: cardTitle, cardKind: cardKind }`)() as Core
+    const 参数 = { command: 'npm test' }
+    expect(core.cardTitle({ title: '运行命令：npm test', kind: 'shell' }, 参数), '工具有话说 → 听工具的').toBe('运行命令：npm test')
+    expect(core.cardTitle(undefined, 参数), '工具没给 → 回退到从参数猜（老行为）').toBe('$ npm test')
+    expect(core.cardTitle({ title: '' }, 参数), '空标题不算「有话说」').toBe('$ npm test')
+    expect(core.cardKind({ kind: 'shell' })).toBe('shell')
+    expect(core.cardKind(undefined)).toBe('')
+    expect(core.cardKind({ kind: '' }), '没有 kind 就不显示（不拿工具名冒充类型）').toBe('')
+    // **变异对照**：无视工具给的标题（一律自己猜）⇒ 第一条断言必须红
+    const 变异 = src.replace("if (present && typeof present.title === 'string' && present.title !== '') return present.title", '')
+    expect(变异, '变异必须真的改到源码').not.toBe(src)
+    const bad = new Function(`${toolCore}\n${变异}\nreturn { cardTitle: cardTitle }`)() as Core
+    expect(bad.cardTitle({ title: '运行命令：npm test' }, 参数)).toBe('$ npm test')
+    // 接线：结果到了就换成工具给的标题（并带上 kind）
+    expect(UI_JS).toContain('if (card && ev.present !== undefined && ev.present.title)')
+    expect(UI_JS).toContain("card.card.setAttribute('data-kind', 类)")
+  })
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

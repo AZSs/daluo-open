@@ -76,6 +76,7 @@ async function sortByMtimeNewest(matches: GrepMatch[]): Promise<GrepMatch[]> {
 
 export const grepTool: Tool = {
   name: GREP,
+  present: (input) => ({ title: `搜内容：${String(input.pattern ?? '')}`, kind: 'search' }),
   readOnly: true,
   // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
   maxResultSizeChars: 20_000,
@@ -146,6 +147,7 @@ export const grepTool: Tool = {
 
 export const globTool: Tool = {
   name: GLOB,
+  present: (input) => ({ title: `找文件：${String(input.pattern ?? '')}`, kind: 'search' }),
   readOnly: true,
   description:
     '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。可用 exclude 排除模式（如 **/*.md，可多项）。',
