@@ -31,6 +31,7 @@ import { homedir } from 'node:os'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
+import { fileErrorStatus, listWorkspace, readWorkspaceText } from './files.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 
 import {
@@ -140,6 +141,13 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
     headers: { 'content-type': 'application/json', ...headers },
   })
 }
+
+/**
+ * 文件读面的响应头：`nosniff` 是**必须**的，不是顺手加的——这条端点回吐的是**工作区里的文件内容**，
+ * 没有 nosniff 时一个内容像 HTML 的文件有被浏览器当文档解释的余地（存储型 XSS 的经典入口）。
+ * 回吐的是 JSON 且页面一律 textContent 渲染，但两道都要在（同一节课：不靠单一防线）。
+ */
+const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
 
 /**
  * 读 body：**按字节**计量（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符但有 ~1.2MB）。
@@ -441,6 +449,34 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         return json(200, buildTrajectory(log.snapshot()))
+      }
+      // 工作区文件读面（spec/web-files.md，M2-3）：右侧文件树的宿主能力。**只读**。
+      // 路径一律相对工作区根，走 files.ts 那道五层路径门（相对路径 / 无 .. / isWithinDir / realpath 包含 /
+      // 先 lstat 再跟随并复核类型）。**与上游刻意不同的一处**：dsh 的 read 允许工作区外，我们连 read 也 confine。
+      if (method === 'GET' && url.pathname === '/files') {
+        try {
+          return json(200, await listWorkspace(cwd, url.searchParams.get('path') ?? ''), NOSNIFF)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
+      }
+      if (method === 'GET' && url.pathname === '/file') {
+        // 缺省不传 ⇒ undefined；传了但非数字/越界 ⇒ NaN 落到 readWorkspaceText 判成 400（不在这里悄悄兜底）
+        const num = (name: string): number | undefined => {
+          const value = url.searchParams.get(name)
+          return value === null ? undefined : Number(value)
+        }
+        try {
+          const page = await readWorkspaceText(cwd, url.searchParams.get('path') ?? '', {
+            offset: num('offset'),
+            limit: num('limit'),
+          })
+          return json(200, page, NOSNIFF)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
       }
       // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
       // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。
