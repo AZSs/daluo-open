@@ -92,7 +92,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("'/answer'") // 审批应答（M2-12）
       expect(js).toContain("'/sessions/export?session='") // 导出（M2-13）
       expect(js).toContain("fetch('/chat'") // 发消息
-      expect(js).toContain("fetch('/sessions')") // 列会话
+      // 列会话（带归档开关：缺省只要未归档的，`?archived=1` 连归档一起给）
+      expect(js).toContain("fetch('/sessions' + (showArchived ? '?archived=1' : ''))")
       // 审批条：ask/requested → 就地拍板（否则这一片就白接了 M2-12）
       expect(js).toContain("ev.type === 'ask/requested'")
       expect(js).toContain('showAsk')
@@ -414,6 +415,34 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js, '运行态决定发送键的文案').toContain("$('send').textContent = isRunning ? '排队' : '发送'")
       expect(js, 'done 帧回落运行态').toContain('setRunning(false)')
       expect(js, '投递时刷新待发列表').toContain('if (ev.inboxId !== undefined) loadQueue()')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 17：会话行操作（悬停菜单 / 行内改名 / 归档开关 / 删除要两步）', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 骨架：归档开关在侧栏（带 aria-pressed），会话行操作由脚本生成
+      expect(html).toContain('id="show-archived"')
+      expect(html).toContain('aria-pressed="false"')
+      // 接线：悬停菜单 + 三项 + 行内改名
+      expect(js).toContain('function openRowMenu')
+      expect(js).toContain("el('button', 'sessmore', '⋯')")
+      expect(js).toContain("el('button', '', '重命名')")
+      expect(js).toContain("meta.archived === true ? '取回归档' : '归档'")
+      expect(js).toContain('function renameRow')
+      expect(js).toContain("el('input', 'sessname')")
+      // **删除要两步**：第一次点击只是「武装」，再点才发——不可逆的操作不许一击生效
+      expect(js).toContain("删除.getAttribute('data-armed') !== '1'")
+      expect(js).toContain("删除.textContent = '确认删除？（不可恢复）'")
+      // 三个端点真的被调；归档开关真的改查询串
+      for (const path of ['/sessions/rename', '/sessions/archive', '/sessions/delete']) expect(js).toContain(`'${path}'`)
+      expect(js).toContain("fetch('/sessions' + (showArchived ? '?archived=1' : ''))")
+      // 点外面 / Esc 收起菜单
+      expect(js).toContain('function closeRowMenu')
     } finally {
       await h.close()
     }

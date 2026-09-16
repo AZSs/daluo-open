@@ -12,6 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -25,7 +26,7 @@ import {
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
-import { LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, requeueInput } from '@daluo/core/internal'
+import { LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, renameSession, requeueInput, setArchived } from '@daluo/core/internal'
 import { isWithinDir } from '@daluo/core/internal'
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
@@ -277,7 +278,9 @@ const MAX_PAGE_LIMIT = 1000
  * `lastActiveMs` 取 mtime——D5 的侧栏要显示「标题 + 相对时间」，而 dsh 的侧栏正是这两样。
  * **一条坏日志不中断整表**（同 `daluo ls` 的容错）：restore 失败的仍列出，只是没有标题。
  */
-async function sessionSummaries(activeRoot: string): Promise<{ name: string; title?: string; lastActiveMs: number }[]> {
+/** 侧栏一行：文件名（--resume 用）、显示名（用户起的或派生的）、最近活动、归档位。 */
+interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean }
+async function sessionSummaries(activeRoot: string): Promise<SessionSummary[]> {
   const dir = join(activeRoot, '.daluo', 'sessions')
   let files: string[]
   try {
@@ -285,7 +288,7 @@ async function sessionSummaries(activeRoot: string): Promise<{ name: string; tit
   } catch {
     return []
   }
-  const rows = await Promise.all(files.map(async (name) => {
+  const rows: (SessionSummary | undefined)[] = await Promise.all(files.map(async (name): Promise<SessionSummary | undefined> => {
     const file = join(dir, name)
     let lastActiveMs = 0
     try {
@@ -298,13 +301,13 @@ async function sessionSummaries(activeRoot: string): Promise<{ name: string; tit
       // 用户起的名字优先；没起过名就从**原始事件**里首条用户消息派生（读时派生、不落日志——
       // spec/session-lifecycle.md 演进「显示层兜底」）。派生不出来才回落成文件名（前端用 name）。
       const title = sessionTitleOf(log.state, log.snapshot())
-      return { name, ...(title === undefined ? {} : { title }), lastActiveMs }
+      return { name, ...(title === undefined ? {} : { title }), lastActiveMs, archived: log.state.archived === true }
     } catch {
-      return { name, lastActiveMs } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
+      return { name, lastActiveMs, archived: false } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
     }
   }))
   return rows
-    .filter((r): r is { name: string; title?: string; lastActiveMs: number } => r !== undefined)
+    .filter((r): r is SessionSummary => r !== undefined)
     .sort((a, b) => b.lastActiveMs - a.lastActiveMs) // 最近活动在前（UI 不再自己 reverse）
 }
 
@@ -1285,9 +1288,62 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         })
       }
 
-      // 会话文件列表
+      // 会话文件列表（`?archived=1` 连同归档一起给——口径与 `daluo ls --archived` 同一条：
+      // **缺省排除归档**，否则「归档了还在列表里」看起来就是坏的）
       if (method === 'GET' && url.pathname === '/sessions') {
-        return json(200, { sessions: await sessionSummaries(activeRoot) })
+        const includeArchived = url.searchParams.get('archived') === '1'
+        const all = await sessionSummaries(activeRoot)
+        return json(200, {
+          sessions: all
+            .filter((r) => includeArchived || r.archived !== true)
+            .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
+          archivedHidden: includeArchived ? 0 : all.filter((r) => r.archived === true).length,
+        })
+      }
+
+      /**
+       * 会话行操作（对齐 dsh 的 Session actions）：改名 / 归档 / 取回 / 删除。
+       *
+       * 三条纪律：①**跑着的不许动**（409：日志归跑着的那轮写，改它等于两个写者）；
+       * ②已归档的会话**仍可改名**（归档只是从列表里收起来，不是封存）；
+       * ③**删除是不可逆的**（会话日志是唯一真相，删掉就没了）——页面上要两步确认，这里只管校验与执行。
+       */
+      if (method === 'POST' && (url.pathname === '/sessions/rename' || url.pathname === '/sessions/archive' || url.pathname === '/sessions/delete')) {
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; title?: unknown; archived?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        if (runningLogs.has(file) || channels.has(file)) {
+          return json(409, { error: '该会话正在跑：等这一轮结束再改它（日志归它写）', code: 'busy' })
+        }
+        try {
+          if (url.pathname === '/sessions/delete') {
+            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+          }
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          if (url.pathname === '/sessions/rename') {
+            if (typeof req.title !== 'string' || req.title.trim() === '') {
+              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+            }
+            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
+          }
+          const archived = req.archived === true
+          await setArchived(log, archived)
+          return json(200, { session: req.session, archived }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
       }
 
       // 会话日志导出（spec/session-export.md）：**原样回吐文件字节**——判据就是「与 JSONL 真相逐字一致」。
