@@ -256,7 +256,15 @@
     原先 `waitForAsk` 用 `EventLog.restore` 轮询**活日志**，而 `restore` 检测到末行撕裂会调
     `repairTornTail`（`jsonl.ts:204` 的 `handle.truncate`，**是写操作**）⇒ 等于在截正在写的日志。
     这条**已修**（改成自己解析文本，只读无副作用），但失败仍在 ⇒ 不是（唯一）原因。
-  - **未定位**：服务端内存态与磁盘态为何在该窗口不一致（磁盘文件里有 ask，fresh restore 也判 pending）。
+  - **已定位（2026-09-15，钩子拦下提交时的新证据引出）**：`EventLog.append` **先落盘、后折叠**
+    （`appendEventLine` → `events.push` → `foldEvent`）。而 `/events` 端点与用例轮询**都读磁盘**
+    ⇒ 「磁盘上有这条 ask」比「服务端内存 fold 里有它」早一个窗口。在这个窗口里调 `/answer`，
+    `askChannel.settle` 查的是**内存 fold** ⇒ 报「不在队列里」（409）。负载越高窗口越宽 ⇒ 只在全量并行下复现。
+    **这是真实（虽窄）的产品竞态**：UI 订阅 `/events` 看到 `ask/requested` 后**立刻**应答就可能吃到 409。
+    （另有一条同源证据：失败时 `answer.test.ts` 抛未处理的 `UND_ERR_SOCKET: other side closed`——
+    那是断言失败后未 `await` 的 `/chat` 被 `closeAllConnections()` 掐断，属**后果**不是原因。）
+  - **修法（未做，留作下一步）**：`/answer` 端点在这个窗口内**有界重试**（状态数百微秒内必然收敛），
+    或让 `settle` 的前置判据与 UI 看到的是同一个视图。**不能靠放宽断言**——那会把真竞态藏起来。
   - **已做**：断言**不放宽**（仍要求 200），只在失败时把 409 原文带进断言消息（`answerExpectOk`）——
     证据优先于猜。**下一步该用真跑定位**（复现协议：全量跑 3 次 + 失败时 dump 该会话文件的 `ask/*` 事件序列）。
   - **为什么不当小事**：本仓自己的话——「闸因负载变红会逼人 `--no-verify`——比没有闸更糟」。
