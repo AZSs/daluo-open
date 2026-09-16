@@ -61,10 +61,14 @@ describe('assembleDecisionContext（三入口共用的默认安全装配）', ()
     expect(out.kind).toBe('deny')
   })
 
-  it('条目面如实：policy 是第一条、没给 llm/probe 就不挂 guardian/diag、没有配置文件就没有用户插件', async () => {
+  it('条目面如实：注册表在最先、policy 随后、没给 llm/probe 就不挂 guardian/diag、没有配置文件就没有用户插件', async () => {
     const asm = await assemble()
-    expect(asm.entries.map((e) => e.id)).toEqual(['policy'])
-    expect(asm.audit).toEqual([{ id: 'policy', source: '(inline)', state: 'active' }])
+    // 顺序是语义：注册表最早（插件 inject 它）、policy 在用户插件之后（waterfall 短路，见 spec/plugin-system.md 决策 8）
+    expect(asm.entries.map((e) => e.id)).toEqual(['plugin-ui', 'policy'])
+    expect(asm.audit).toEqual([
+      { id: 'plugin-ui', source: '(inline)', state: 'active' },
+      { id: 'policy', source: '(inline)', state: 'active' },
+    ])
     expect(asm.sources).toEqual([]) // HOME 里没有 plugins.ts、/ws 里没有 daluo.plugins.ts
   })
 })

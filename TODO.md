@@ -773,7 +773,25 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
   手写挂载塞回 server），每条还原后 md5 一致。
 - `npm run check` = 2113 passed / 7 skipped；公开面快照按流程 `npm run api:surface` 更新（26 处新增，写进提交说明）。
 
-**本笔 = `89aa302`**（`feat(plugin)`，spec 与实现同 commit；另 `8d3b75f` 是拍板记录那笔）。
+- [x] **页面侧插件面**（`spec/plugin-ui.md`，2026-09-16）——插件交**数据 + 宿主侧行为**，内置渲染器画。
+  - core：`PluginUiRegistry`（**cordis Service，本仓第一次**——生命周期跟装配走，与 `ToolRegistry`
+    刻意不做 Service 的取舍相反，理由写进 spec 决策 2）+ `rowProblem`/`normalizeValue` 严格校验
+    （宿主不替插件猜值）+ `pluginUiProvider()`。
+  - 装配顺序定稿：**注册表 → 用户插件 → 内置**（注册表最早：`inject` 缺席的插件只会停在 PENDING 静默不做事；
+    用户插件在 policy 之前：waterfall 短路）。
+  - server：`GET/POST /plugin-ui`；**决策点装配改为按活动根缓存**（`decisionFor()`）——`/plugin-ui` 与 `/chat`
+    必须是**同一份**注册表，顺带去掉「每条 /chat 装配一次 + 打一遍审计」的噪音。
+  - 页面：`#plugin-rows`，复用既有 `.setrow/.setlabel/.setctl/.seg/.fnote`，全程 `textContent`；
+    认不出的 kind **如实说**；没有插件行整块 hidden。
+  - 样例 `fixtures/plugins/bash-guard-switch.ts`：一个**连着真行为**的开关（打开后 agent 的 bash 被拒）。
+  - 判据 14 条（core 8 + server 6，含**跨层**那条）+ 页面判据 23；**变异 3 条全红**
+    （去掉值校验 / 注册表排到最后 / 未知 id 当成功）。
+  - **活体**（判据 6 三步：重建 dist → 重启 serve → 活体核验）：DOM 级——面板里出现插件行，
+    点「开」后页面 `aria-pressed` 与 `GET /plugin-ui` 两边一致（`value: true`）。
+    **没做到的如实记**：截图通道对这个 guest 又失败，所以**没有肉眼看过渲染**（与决策 10 那次同一缺口）。
+
+**本笔 = `89aa302`**（`feat(plugin)`，spec 与实现同 commit；另 `8d3b75f` 是拍板记录那笔；
+页面侧那一笔的 hash 见下）。
 
 ## 已完成（commit 索引）
 
