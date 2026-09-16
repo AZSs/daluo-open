@@ -671,6 +671,57 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 35：语法高亮是**自写词法**（零外部依赖），认不出的语言不着色', () => {
+    const start = UI_JS.indexOf('/* hl-core:start')
+    const end = UI_JS.indexOf('/* hl-core:end */')
+    expect(UI_JS.indexOf('/* hl-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* hl-core:start'))
+    const src = UI_JS.slice(start, end)
+    type Tok = { t: string; v: string }
+    // 这个区段用到页面级的换行常量 `NL`（定义在 md-core，不在本区段内）——把它**喂进去**，
+    // 而不是在区段里另写一份（那样就成了两份真相，判据也就测不到真源码了）。
+    const core = new Function('NL', `${src}\nreturn { highlight: highlight, hlLangOf: hlLangOf }`)(String.fromCharCode(10)) as {
+      highlight: (t: string, lang: string) => Tok[][] | null
+      hlLangOf: (l: string) => string | null
+    }
+    const kinds = (line: Tok[]): string[] => line.map((x) => x.t)
+    const textOf = (line: Tok[]): string => line.map((x) => x.v).join('')
+
+    // ts：关键字 / 数字 / 注释 / 字符串四类都命中
+    const ts = core.highlight('const n = 42 // 说明\nconst s = "hi"', 'ts')!
+    expect(ts.length, '按行切').toBe(2)
+    expect(textOf(ts[0]!), '**不许吃掉字符**（着色是"换个画法"，不是重写内容）').toBe('const n = 42 // 说明')
+    // 相邻的 plain 会**合并**成一个 token（与 mdInline 同款）——断言带上值，把这层行为也钉住
+    expect(ts[0]!.map((x) => x.t + ':' + x.v)).toEqual(['kw:const', 'plain: n = ', 'num:42', 'plain: ', 'com:// 说明'])
+    expect(kinds(ts[1]!).filter((k) => k !== 'plain'), '字符串要着色').toContain('str')
+
+    // bash：`#` 是注释（不是 ts 的 `//`）——同一段文本换个语言结论就该变
+    expect(kinds(core.highlight('# 注释', 'bash')![0]!)).toEqual(['com'])
+    expect(kinds(core.highlight('# 注释', 'ts')![0]!), 'ts 里 # 不是注释').not.toEqual(['com'])
+
+    // 转义引号不许把字符串截断（只看前一个字符是不是反斜杠）
+    const esc = core.highlight('const s = "a\\"b"', 'ts')![0]!
+    expect(textOf(esc)).toBe('const s = "a\\"b"')
+    expect(esc.filter((x) => x.t === 'str').length, '转义引号仍属于同一个字符串 token').toBe(1)
+
+    // 语言别名归一 + **认不出返回 null**（阳性对照：不许假装会高亮）
+    expect(core.hlLangOf('TS')).toBe('ts')
+    expect(core.hlLangOf('py')).toBe('python')
+    expect(core.hlLangOf('yml')).toBe('yaml')
+    expect(core.hlLangOf('brainfuck')).toBe(null)
+    expect(core.highlight('SELECT 1', 'brainfuck')).toBe(null)
+    expect(core.highlight('SELECT 1', '')).toBe(null)
+
+    // 渲染侧：逐行建 span（用 textContent/createTextNode，不拼 HTML），且四类样式都在
+    expect(UI_JS).toContain("codeEl.appendChild(el('span', 'hl-' + tk.t, tk.v))")
+    // **渲染也要原样画**：上面那些断言只证明"词法没吃掉字符"，渲染里截断 token 一样会丢内容
+    // （变异"只画首字符"就是绿的那条）——所以这里断言它逐字画 `tk.v` 本体。
+    expect(UI_JS).toContain('createTextNode(tk.v)')
+    expect(UI_JS).toContain('var lines = highlight(b.text, b.lang) // 认不出的语言返回 null')
+    const html = uiHtml('', '')
+    for (const cls of ['.hl-kw{', '.hl-str{', '.hl-com{', '.hl-num{']) expect(html).toContain(cls)
+    expect(html, '暗色也要有一套高亮色').toContain('--hl-kw:#ff7b72')
+  })
+
   it('★ 判据 34：会话行菜单里的「分支」（复制成新会话，源原样保留）', () => {
     expect(UI_JS).toContain("el('button', '', '分支（复制成新会话）')")
     expect(UI_JS).toContain("fetch('/sessions/fork'")

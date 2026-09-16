@@ -13,7 +13,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>daluo</title>
 <style>
-:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--danger:#cf222e;--radius:8px}
+:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--danger:#cf222e;--radius:8px;--hl-kw:#cf222e;--hl-str:#0a3069;--hl-com:#6e7781;--hl-num:#0550ae}
 /* hidden 是页面里**唯一**的显示开关（元素靠 el.hidden 收起/展开，不切样式类）——但浏览器给
    [hidden] 配的那条 display:none 在 **UA 样式**里，而级联中**作者样式永远赢过 UA 样式**
    （与特异性无关）。于是任何一条带 display 的作者规则都会**静默废掉** hidden：实测中招两处——
@@ -167,6 +167,12 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .md .code-lang{font:11px ui-monospace,monospace;color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
 .md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 ui-monospace,monospace;white-space:pre}
+/* 语法高亮（spec/web-ui.md 决策 21）：**自写词法、零外部依赖**（CSP 只允许同源脚本，也不许引 CDN）。
+   四类够用：关键字 / 字符串 / 注释 / 数字；认不出的语言一律不着色（不假装会）。 */
+.hl-kw{color:var(--hl-kw)}
+.hl-str{color:var(--hl-str)}
+.hl-com{color:var(--hl-com);font-style:italic}
+.hl-num{color:var(--hl-num)}
 /* 工具调用**只占一行**（对齐 dsh）：过程不该淹没答复——旧版每次都套一张带边框的卡 + 「参数」「结果」两个 pre，
    一条长会话里答复被顶得看不见。现在：一行（caret + 工具名 + 人话标题 + 状态），点开才出参数与结果。
    **没有框**是刻意的：有框的东西留给"这是内容"（代码块、审批条），过程用缩进与底线表示从属关系。 */
@@ -276,7 +282,7 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 #fview .fpath2{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.3rem;word-break:break-all}
 #fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 ui-monospace,monospace}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
-:root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00;--danger:#f85149}
+:root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00;--danger:#f85149;--hl-kw:#ff7b72;--hl-str:#a5d6ff;--hl-com:#8b949e;--hl-num:#79c0ff}
 body{background:var(--bg,#fff)}
 </style></head>
 <body>
@@ -777,6 +783,99 @@ export const UI_JS = `(function () {
   /** 对齐 → class（**不用行内 style**：样式集中在样式表里，判据也只认一处）。 */
   function cellAlign(align) { return align === 'center' ? 'al-c' : align === 'right' ? 'al-r' : align === 'left' ? 'al-l' : '' }
 
+  /* hl-core:start —— 纯函数区段：自写词法高亮（判据拿这段源码跑真输入）。
+     **零外部依赖**：CSP 只允许同源脚本、页面不许引 CDN，所以不引 Prism/Shiki——
+     而一个"关键字/字符串/注释/数字"级的着色器本来就不需要 1.6MB 的语法包。
+     三条边界（都如实）：认不出的语言**不着色**；不做嵌套/模板串里的递归；**只对已落定的消息**跑
+     （流式那半截仍是纯文本——边流边重新着色既慢又会闪）。 */
+  var HL_LANGS = {
+    ts: { kw: ['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'import', 'from', 'export', 'default', 'new', 'class', 'extends', 'interface', 'type', 'enum', 'async', 'await', 'try', 'catch', 'finally', 'throw', 'typeof', 'instanceof', 'in', 'of', 'this', 'super', 'null', 'undefined', 'true', 'false', 'void', 'as', 'implements', 'readonly', 'public', 'private', 'protected'], line: '//', block: true, quote: 'both' },
+    json: { kw: ['true', 'false', 'null'], line: '', block: false, quote: 'both' },
+    bash: { kw: ['if', 'then', 'else', 'fi', 'for', 'in', 'do', 'done', 'while', 'case', 'esac', 'function', 'return', 'export', 'local', 'echo', 'cd', 'set', 'source', 'exit'], line: '#', block: false, quote: 'both' },
+    python: { kw: ['def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'import', 'from', 'as', 'try', 'except', 'finally', 'with', 'lambda', 'yield', 'async', 'await', 'in', 'not', 'and', 'or', 'is', 'None', 'True', 'False', 'pass', 'raise', 'global', 'nonlocal'], line: '#', block: false, quote: 'both' },
+    yaml: { kw: [], line: '#', block: false, quote: 'both' },
+  }
+  /** 语言标签归一：ts/tsx/js/jsx/jsx→ts、py→python、sh/shell/zsh→bash、yml→yaml；**认不出返回 null**。 */
+  function hlLangOf(lang) {
+    var l = String(lang || '').toLowerCase()
+    if (l === '') return null
+    if (l === 'ts' || l === 'tsx' || l === 'js' || l === 'jsx' || l === 'javascript' || l === 'typescript') return 'ts'
+    if (l === 'json' || l === 'jsonc') return 'json'
+    if (l === 'bash' || l === 'sh' || l === 'shell' || l === 'zsh') return 'bash'
+    if (l === 'py' || l === 'python') return 'python'
+    if (l === 'yaml' || l === 'yml') return 'yaml'
+    return null
+  }
+  var HL_ESCAPE = String.fromCharCode(92) // 反斜杠（模板字面量里不写字面反斜杠——会被当转义）
+  function hlIdentChar(c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$' || c === '-'
+  }
+  function hlDigit(c) { return c >= '0' && c <= '9' }
+  /**
+   * 一行 → token 数组（形如 {t, v}，t 取 plain/kw/str/com/num）。
+   * 逐字符扫描：**不用正则**——本文件是模板字面量，正则里的反斜杠会被当转义（见 md-core 的说明）。
+   */
+  function hlLine(line, spec) {
+    var out = [], i = 0, n = line.length
+    function push(t, v) {
+      if (v === '') return
+      if (t === 'plain' && out.length && out[out.length - 1].t === 'plain') { out[out.length - 1].v += v; return }
+      out.push({ t: t, v: v })
+    }
+    while (i < n) {
+      var c = line.charAt(i)
+      // 行注释：到行尾（它必然在本行内结束，所以放在最前面判最省事）
+      if (spec.line !== '' && line.slice(i, i + spec.line.length) === spec.line) { push('com', line.slice(i)); break }
+      // 块注释：只有 C 系有；单行内不闭合就吃到行尾（不跨行做状态机，宁少不错）
+      if (spec.block === true && line.slice(i, i + 2) === '/*') {
+        var close = line.indexOf('*/', i + 2)
+        var end = close < 0 ? n : close + 2
+        push('com', line.slice(i, end))
+        i = end
+        continue
+      }
+      // 字符串：单双引号各一档；**转义**只看前一个字符是不是反斜杠（不做完整转义表）
+      if (c === '"' || c === "'") {
+        var j = i + 1
+        while (j < n) {
+          if (line.charAt(j) === c && line.charAt(j - 1) !== HL_ESCAPE) break
+          j += 1
+        }
+        push('str', line.slice(i, Math.min(j + 1, n)))
+        i = Math.min(j + 1, n)
+        continue
+      }
+      // 数字：连续的 [0-9._x] 之类，够用（不校验合法性——那是 lint 的事，不是着色的）
+      if (hlDigit(c)) {
+        var k = i
+        while (k < n && (hlIdentChar(line.charAt(k)) || line.charAt(k) === '.')) k += 1
+        push('num', line.slice(i, k))
+        i = k
+        continue
+      }
+      // 标识符 → 关键字表命中就着色
+      if (hlIdentChar(c)) {
+        var m = i
+        while (m < n && hlIdentChar(line.charAt(m))) m += 1
+        var word = line.slice(i, m)
+        push(spec.kw.indexOf(word) >= 0 ? 'kw' : 'plain', word)
+        i = m
+        continue
+      }
+      push('plain', c)
+      i += 1
+    }
+    return out
+  }
+  /** 整段代码 → 每行的 token 数组；语言认不出则返回 null（调用方按纯文本画）。 */
+  function highlight(text, lang) {
+    var name = hlLangOf(lang)
+    if (name === null) return null
+    var spec = HL_LANGS[name]
+    return String(text).split(NL).map(function (line) { return hlLine(line, spec) })
+  }
+  /* hl-core:end */
+
   /** 块 → DOM。 */
   function mdRender(container, blocks) {
     blocks.forEach(function (b) {
@@ -784,7 +883,19 @@ export const UI_JS = `(function () {
         var box = el('div', 'codeblock')
         if (b.lang) box.appendChild(el('div', 'code-lang', b.lang))
         var pre = el('pre', 'code')
-        pre.appendChild(el('code', '', b.text))
+        var codeEl = el('code')
+        var lines = highlight(b.text, b.lang) // 认不出的语言返回 null ⇒ 按纯文本画（不假装会）
+        if (lines === null) codeEl.textContent = b.text
+        else {
+          lines.forEach(function (tokens, idx) {
+            if (idx > 0) codeEl.appendChild(document.createTextNode(NL))
+            tokens.forEach(function (tk) {
+              if (tk.t === 'plain') return codeEl.appendChild(document.createTextNode(tk.v))
+              codeEl.appendChild(el('span', 'hl-' + tk.t, tk.v))
+            })
+          })
+        }
+        pre.appendChild(codeEl)
         box.appendChild(pre)
         return container.appendChild(box)
       }
