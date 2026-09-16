@@ -807,7 +807,7 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
     对照 `write_file` 在 read-only 是 ask）。`web_fetch` 注释说 2026-09-13 修过——**只修了 plan 模式与
     MCP 暴露面**，档位这条路没修。建议扩 `pathToolAutoApprove` 那类判定；代价是改既有工具行为，故等拍板。
 
-**页面侧那笔 = `3967763`**（`feat(plugin)`，spec/plugin-ui.md 与实现同 commit）。
+**页面侧那笔 = `3967763`**；**插件工具那笔 = `55a227d`**（均 spec 与实现同 commit）。
 
 ## 已完成（commit 索引）
 
