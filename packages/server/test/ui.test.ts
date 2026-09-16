@@ -323,6 +323,45 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("el('button', '', '复制')")
   })
 
+  it('★ 判据 14：回合过程折叠的口径（最少两个才折、失败不折、跳转命中不折）', () => {
+    // 判据跑发出去的 `fold-core` 纯函数区段。三条口径都是「宁可摊开」的保守选择，
+    // **每一条都要能单独否决折叠**——否则折起来就会把「炸过」或「你刚跳过来的那一条」藏掉。
+    const start = UI_JS.indexOf('/* fold-core:start')
+    const end = UI_JS.indexOf('/* fold-core:end */')
+    expect(UI_JS.indexOf('/* fold-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* fold-core:start'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
+    type Core = { turnSummary: (t: number, f: number) => string; shouldFold: (t: number, f: number, j: boolean) => boolean }
+    const core = new Function(`${src}\nreturn { turnSummary: turnSummary, shouldFold: shouldFold }`)() as Core
+    expect(core.turnSummary(3, 0)).toBe('3 个工具调用')
+    expect(core.turnSummary(3, 1), '失败要点名（否则折起来把炸过藏了）').toBe('3 个工具调用（含 1 个失败）')
+    expect(core.turnSummary(0, 0)).toBe('')
+    // 折的三条口径
+    expect(core.shouldFold(2, 0, false)).toBe(true)
+    expect(core.shouldFold(1, 0, false), '一个卡片本来就够紧凑，折了反而多一次点击').toBe(false)
+    expect(core.shouldFold(0, 0, false)).toBe(false)
+    expect(core.shouldFold(2, 1, false), '有失败不折（错误就该吵）').toBe(false)
+    expect(core.shouldFold(5, 0, true), '检索刚跳过来的那回合不折（折了等于没跳）').toBe(false)
+    // **变异对照**①：把 shouldFold 改成恒真 ⇒ 「一个也折 / 失败也折 / 跳转也折」三条必须同时红
+    const always = src.replace(/return total >= 2 && failed === 0 && jumped !== true/, 'return true')
+    expect(always, '变异必须真的改到源码').not.toBe(src)
+    const lenient = new Function(`${always}\nreturn { turnSummary: turnSummary, shouldFold: shouldFold }`)() as Core
+    expect(lenient.shouldFold(1, 0, false)).toBe(true)
+    expect(lenient.shouldFold(2, 1, false)).toBe(true)
+    expect(lenient.shouldFold(5, 0, true)).toBe(true)
+    // **变异对照**②：摘要不再点名失败 ⇒ 失败信息丢
+    const quiet = new Function(`${src.replace("(failed > 0 ? '（含 ' + failed + ' 个失败）' : '')", "''")}\nreturn { turnSummary: turnSummary }`)() as Core
+    expect(quiet.turnSummary(3, 2)).toBe('3 个工具调用')
+    // 接线：结账时机是「下一条 user 消息」（=只折已经过去的回合）、卡片进账、跳转要记 seq
+    expect(UI_JS).toContain('function sealTurn()')
+    expect(UI_JS).toContain("if (ev.type === 'message/user') { sealTurn();")
+    expect(UI_JS).toContain('turnCards.push({ node: c.card, bubble: block })')
+    expect(UI_JS).toContain('lastJumpSeq = seq')
+    expect(UI_JS).toContain("seen = new Set(); tools = new Map(); turnCards = [];")
+  })
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

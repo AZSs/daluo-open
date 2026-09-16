@@ -159,6 +159,12 @@ button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-t
    边收边解析会让半截语法闪烁）；最终消息一到就**替换**它（增量是最终文本的前缀，叠加会重复） */
 .msg.streaming{opacity:.92;border-style:dashed}
 .msg.streaming .note{margin-bottom:.25rem}
+/* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
+   只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
+.tgroup{margin:.35rem 0}
+.tgroup-head{display:flex;gap:.35rem;align-items:baseline;border:1px dashed var(--line);background:none;color:var(--muted);border-radius:6px;padding:.15rem .5rem;cursor:pointer;font:12px ui-monospace,monospace;width:100%;text-align:left}
+.tgroup-head:hover{background:var(--soft);color:var(--fg)}
+.tgroup-head .caret{color:var(--muted)}
 /* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
    并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
 .msghead{display:flex;align-items:baseline;gap:.3rem;font:11px ui-monospace,monospace;color:var(--muted);margin:0 0 .25rem}
@@ -253,6 +259,7 @@ export const UI_JS = `(function () {
     stream().appendChild(node)
     if (pendingSeq !== null && seq >= pendingSeq) {
       pendingSeq = null
+      lastJumpSeq = seq // 折的时候要绕开它（刚跳过去就被折起来等于没跳）
       node.className += ' flash'
       node.scrollIntoView({ block: 'center' })
       return
@@ -659,7 +666,7 @@ export const UI_JS = `(function () {
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
-    seen = new Set(); tools = new Map(); hideAsk()
+    seen = new Set(); tools = new Map(); turnCards = []; hideAsk() // 换会话：上一会话的半成品回合不能带过来
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     $('title').textContent = name
     // M2-13：逐字节真相。**选中会话前不带 href、也不显示**——空壳/死链是 spec 明令不做的形态
@@ -836,8 +843,73 @@ export const UI_JS = `(function () {
     return head
   }
 
+  /* fold-core:start —— 纯函数区段（「一个回合的过程要不要折、折起来说什么」；判据拿这段源码跑真输入）。 */
+  /** 摘要文案：工具调用数 + 失败数（**失败要点名**——否则折起来就把「炸过」藏了）。 */
+  function turnSummary(total, failed) {
+    if (total <= 0) return ''
+    return total + ' 个工具调用' + (failed > 0 ? '（含 ' + failed + ' 个失败）' : '')
+  }
+  /**
+   * 折的口径（三条，都是「宁可摊开」的保守选择）：
+   * ① **至少两个**工具调用才折——一个卡片本来就够紧凑，折了反而多一次点击；
+   * ② **有失败不折**（同工具卡「失败默认展开」的既有约定：错误就该吵）；
+   * ③ **检索跳中的那回合不折**——刚跳过去就被折起来等于没跳。
+   */
+  function shouldFold(total, failed, jumped) {
+    return total >= 2 && failed === 0 && jumped !== true
+  }
+  /* fold-core:end */
+
+  /** 回合过程容器：本回合的工具卡（与其所在气泡），下一条 user 消息到来时结账。 */
+  var turnCards = []
+  var lastJumpSeq = null // 最近一次检索跳转命中的 seq（折的时候要绕开它）
+
+  /**
+   * 结账上一回合：把它的工具卡折进一行摘要（spec/web-ui.md 决策 9）。
+   * **只折已经过去的回合**——最近一回合保持摊开（刚看完的过程不必再点一次）。
+   */
+  function sealTurn() {
+    var cards = turnCards
+    turnCards = []
+    if (cards.length === 0) return
+    var failed = 0
+    var jumped = false
+    var i
+    for (i = 0; i < cards.length; i += 1) {
+      if (cards[i].node.getAttribute('data-state') === 'err') failed += 1
+      if (lastJumpSeq !== null && cards[i].node.getAttribute('data-seq') === String(lastJumpSeq)) jumped = true
+    }
+    if (!shouldFold(cards.length, failed, jumped)) return
+    var row = el('div', 'tgroup')
+    var head = el('button', 'tgroup-head')
+    var caret = el('span', 'caret', '▸')
+    head.appendChild(caret)
+    head.appendChild(el('span', '', turnSummary(cards.length, failed)))
+    row.appendChild(head)
+    var bubbles = []
+    for (i = 0; i < cards.length; i += 1) {
+      cards[i].node.hidden = true
+      if (bubbles.indexOf(cards[i].bubble) < 0) bubbles.push(cards[i].bubble)
+    }
+    // 只有卡片、没有正文的气泡（纯过程轮）跟着一起收——否则留下一堆空壳
+    var shellBubbles = []
+    for (i = 0; i < bubbles.length; i += 1) {
+      if (bubbles[i].querySelector('.md, .usage') === null) { bubbles[i].hidden = true; shellBubbles.push(bubbles[i]) }
+    }
+    head.onclick = function () {
+      var show = row.getAttribute('data-open') !== '1'
+      row.setAttribute('data-open', show ? '1' : '0')
+      caret.textContent = show ? '▾' : '▸'
+      for (var k = 0; k < cards.length; k += 1) cards[k].node.hidden = !show
+      for (k = 0; k < shellBubbles.length; k += 1) shellBubbles[k].hidden = !show
+    }
+    row.setAttribute('data-open', '0')
+    var firstBubble = cards[0].bubble
+    firstBubble.parentNode.insertBefore(row, firstBubble)
+  }
+
   function render(ev) {
-    if (ev.type === 'message/user') { var u = el('div', 'msg user'); u.appendChild(messageHead(ev)); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
+    if (ev.type === 'message/user') { sealTurn(); var u = el('div', 'msg user'); u.appendChild(messageHead(ev)); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
     if (ev.type === 'message/assistant') {
       dropLive() // **替换**：流式那半截是它的前缀，留着就重复了
       var block = el('div', 'msg assistant')
@@ -852,6 +924,7 @@ export const UI_JS = `(function () {
           var c = toolCard(part)
           tools.set(part.toolCallId, c)
           block.appendChild(c.card)
+          turnCards.push({ node: c.card, bubble: block }) // 本回合结账时要折的东西
         }
       })
       if (ev.usage) block.appendChild(el('div', 'usage', 'tokens: ' + (ev.usage.promptTokens || 0) + ' → ' + (ev.usage.completionTokens || 0)))
