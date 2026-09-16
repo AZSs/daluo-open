@@ -137,14 +137,63 @@
 | Trajectory 视图 + 记录检查器 | `packages/client/ui-trajectory/src/client/index.ts:77`（注入 `conversation.view`） | 缺 UI；有事件日志 + usage 投影 | **呈现** |
 | 消息赞/踩 + `/feedback` | `packages/feedback/message-feedback/src/index.ts:154`（`list`）；`packages/client/ui-message-feedback/src/client/index.ts:76`；`packages/feedback/command-feedback/src/index.ts:101`（`record`） | 缺；`TODO.md` 已有「结构化人工反馈事件」待办 | **宿主** + 呈现 |
 
-## 明确不做（附理由，避免以后再被当成遗漏）
+## 三态登记（2026-09-16 更正：不做 / 待拍板 / 排低 / 载体边界）
 
-1. **客户端插件体系**（cordis 客户端插件、Slot 组合、客户端模块引导图、combo URL、HMR）：服务于 dsh 那种 60+ 客户端插件规模与第三方客户端插件（实测 `grep -rl dsh.client packages/*/*/package.json` = **67** 个文件声明）。daluo 的扩展模型是**技能与工具，全在宿主侧**。硬对齐等于把 dsh 当基座——`CLAUDE.md:3` 禁止。
-2. **动态 Cordis 面板 + 插件管理窗口 + 插件清单**：依附第 1 条，没有对齐对象。
-3. **Typert 类型图 codegen**：dsh 需要它是因为 268 个包跨 host/client 两个面；daluo 只有 5 个包 + 一个策展 SDK 面（`packages/core/api-surface.json`）。手写 RPC 面即可。
-4. **Open In**：dsh 桌面端自己就禁用了（`apps/desktop-host/config/desktop.cordis.patch.yml:15-19`），根因是其宿主插件 `inject` 依赖 `webServer` 而桌面端无 Web 服务。
-5. **定时提醒（schedule）**：dsh 自己把该行缺省设成 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`）。有真实需求再做。
-6. **发布工程三件**（Apple 签名公证 / Windows EV+SafeNet / COS 更新托管）：不是功能，且需要证书与物理 token。桌面端若要交付，v1 先做 unsigned / `:dir` 产物 + 内测分发，公证链等有真实分发对象再做。
+> **为什么重写这一段**：这里原来把六件事一律写成「明确不做」，其中只有两件真是 ③。
+> 用户 2026-09-16 当场纠正（「这些没有说不做啊」「我们都引入了 Cordis，我们为什么不能做」），
+> 而 `spec/compat-sirius.md:9` 早就写着 **「不得把 ② 记成 ③（曾经记错，2026-09-11 已纠）」**——
+> 同一个坑的第二次。根因有三，都要防：
+> ①**把「现状描述」当成决策引用**（「扩展模型全在宿主侧」是当时的事实，不是决定）；
+> ②**把「上游自己也没用」当成「我们不做」**（Open In / schedule 是这类）；
+> ③**理由挂错**（拿 `CLAUDE.md:3` 禁基座去否「插件化本身」，而 `packages/cordis` 本就是 dsh 的 fork）。
+> **引用本节时必须连状态一起引**，别再单说「不做」。
+
+### ③ 明确不做（有设计理由，且理由今天仍成立）
+
+1. **Typert 类型图 codegen**：dsh 需要它是因为 268 个包跨 host/client 两个面；daluo 只有 5 个包 + 一个策展 SDK 面（`packages/core/api-surface.json`）。手写 RPC 面即可。
+2. **外部字体**：一律系统字体栈——省一次网络往返，也省掉隐私面；且页面 CSP `default-src 'none'` 下外部字体本来也加载不了（`spec/web-ui.md` 决策 10）。
+
+### 待拍板：送第三方浏览器代码进页面（**只有这一条**，未获授权，别当成已决）
+
+1. **送第三方浏览器代码进页面**——即 dsh 客户端插件体系里的那一半：`dsh.client` 声明 → `lib/client.js`
+   闭包注册（`window.__ModuleLoader__.load({id, factory})`）→ `/plugins/??…&rev=` combo URL →
+   客户端模块引导图 → HMR。
+   **代价**：本仓页面 CSP 是 `default-src 'none'; script-src 'self'`，而这个页面同时握着 bash 与工作区写权限；
+   放宽 `script-src` 等于把「谁能在这个页面上执行代码」交给每个装插件的人。dsh 自己在收紧同一件事
+   （`packages/bundle/web-app/src/startup.ts:74-75` 显式拒 `--host 0.0.0.0`，理由逐字是
+   *it would expose remote code execution to the network*；loopback + 启动 token + 信任围栏同源）。
+   **我的建议：否掉这一条**——但**否的是「送第三方代码」，不是「页面可扩展」**：
+   声明式扩展（插件交 token / 字典 / 定义对象，内置渲染器画）与同源片段（每个插件一个 `/plugin.js`，
+   仍是 `script-src 'self'`）两条路都不破它，且 dsh 自己大量走前者
+   （`packages/client/ui-layout/src/client/index.ts:171-181` 的 `ThemePresenter` 就是纯 DOM 写 token 表，不经 React；
+   连它那条"不要打包器"的动态插件路也是把**纯 JS 文本**求值后挂进同款 slot）。
+   **未拍板前，页面侧一律按「没有插件面」设计**（今天的现状本来如此）。
+
+### ② 排低（**不是不做**——触发条件写在括号里）
+
+1. **宿主侧插件体系**（loader + 插件清单 + 装配）。`spec/compat-sirius.md` 施工队列 7 已把 `plugin 体系`
+   列在「排低（不是不做）」那行。
+   **现状（2026-09-16 逐条核过）**：`packages/cordis` 是 `@deepseek-ai/cordis@4.0.2` 的 fork，有
+   Context / 事件（waterfall·bail）/ fiber 生命周期 / DI（`ctx.plugin`·`inject`）/ Service；
+   **但 loader 被主动删掉**（`spec/engineering-skeleton.md:9`：删 `cordis-plugin-loader` / `cordis-plugin-include`）。
+   今天没有任何「从配置树装配插件」的能力——工具装配是 `packages/core/src/agent/assembly.ts` 里直接 import + 按 env 挂。
+   所以 **「已引入 Cordis ⇒ 已经有插件体系」不成立**：有 DI，没有装配面、清单与发现。
+   （触发条件：完整 agent 达成，见 `spec/compat-sirius.md` 施工队列 7。）
+2. **页面侧插件面**（动态 Cordis 面板 / 插件管理窗口 / 插件清单 UI）：**依附上一条**——上一条落地后它才有挂载对象。
+   路线与边界见本节点「待拍板」第 1 条。**注意**：它原来的理由「daluo 的扩展模型是技能与工具，全在宿主侧」
+   是**现状描述**，不是决策——宿主侧插件面做起来之后这句话就过时。
+3. **定时提醒（schedule）**：dsh 自己把该行缺省设成 `disabled: true`
+   （`packages/bundle/web-app/cordis.patch.yml:306-308`）——但**「上游自己也没用」不等于「我们不做」**。
+   触发条件：有真实需求（`cron/schedule` 同在施工队列 7 的排低行）。
+4. **发布工程三件**（Apple 签名公证 / Windows EV+SafeNet / COS 更新托管）：不是功能，且需要证书与物理 token。
+   触发条件：有真实分发对象；在此之前桌面端交付走 unsigned / `:dir` 产物 + 内测分发。
+
+### 载体能力边界（**不是决策**，别当「不做」）
+
+1. **Open In**：浏览器无法启动本地程序 ⇒ **Web 载体上做不到**，桌面壳上才可能。
+   原文给的理由（dsh 桌面端自己没有 Web 服务，`apps/desktop-host/config/desktop.cordis.patch.yml:15-19`）
+   是**上游的成因**，与我们无关——拿它当「我们不做」的理由是错的。
+
 
 ## 边界决策（传输，2026-09-15 已核）
 
@@ -173,12 +222,19 @@ dsh 桌面端 = **Web 组合换载体**：profile 内置 bundle 就是 `['@deeps
 ## Out of Scope（本文不排）
 
 - 范围待拍板前不排实现顺序（见下节）。
-- 桌面端的发布工程（签名/公证/更新托管）——见「明确不做」第 6 条。
+- 桌面端的发布工程（签名/公证/更新托管）——见三态登记 §② 第 4 条（排低，触发条件=有真实分发对象）。
 - 与 dsh 规模对齐（268 包 / 22 万行客户端）——`CLAUDE.md:87` 明确判据是能运行，不是同量级。
 
 ## 待拍板（停下等授权）
 
-1. **范围**：全量对齐，还是采纳本文的「明确不做」6 条（排除插件生态、Open In、schedule、发布工程）？
+1. **范围**：是否接受「三态登记」的四类划分——③ 明确不做 2 条（Typert codegen、外部字体）、
+   ② 排低 4 条（宿主侧插件体系、页面侧插件面、schedule、发布工程）、载体边界 1 条（Open In）、
+   待拍板 1 条？**其中单独一条要你拍**：页面走不走「送第三方浏览器代码进页面」（dsh 客户端插件体系的那一半）。
+   我的建议是**否掉**，但否的是那条**路线**，不是「页面可扩展」——声明式扩展与同源片段两条路都不破红线
+   （见三态登记）。
+   **注（2026-09-16）**：本条原文写的是「采纳本文的『明确不做』6 条（排除插件生态、Open In、schedule、发布工程）」
+   ——那 6 条里只有 2 条真是 ③，其余是 ② 排低 / 载体边界 / 前提未决，用户当场纠正过（「这些没有说不做啊」），
+   故按三态重写。
 2. **排序**：是否接受「先宿主后 UI」，且第一步只做 workspace / 会话生命周期 / 流式分页三样？
 3. **权限降档**：daluo 的 escalation 是**只能升不能降**，而 dsh 的权限预设可切。UI 要「会话内切档」就必须先定是否允许降档。
 

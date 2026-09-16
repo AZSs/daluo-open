@@ -114,7 +114,9 @@
 **依据**：`spec/web-desktop.md`（proposed）的功能清单 + 本轮逐条实测（dsh 侧行数、daluo 侧零命中均已复核）。
 **核心判断**：UI 只是壳——**每一项是否成立取决于宿主面**（dsh 清单里每条的宿主依赖都是 `remote.*`）。
 所以里程碑 1 全是宿主事件/API，不是前端。
-**三个前提（按建议默认，若改判下面的顺序要重排）**：① 采纳「明确不做」6 条；② 先宿主后 UI；③ v1 不做权限降档。
+**三个前提（按建议默认，若改判下面的顺序要重排）**：① 采纳 `spec/web-desktop.md` **三态登记**的四类划分
+（**2026-09-16 更正**：原文写「采纳『明确不做』6 条」，而那 6 条里只有 2 条真是 ③——用户当场纠正过，
+见本文件「记账更正：dsh 对齐的『不做』三态」那节）；② 先宿主后 UI；③ v1 不做权限降档。
 
 ### 里程碑 1：地基（每项都要动 `SessionEvent` 契约 ⇒ **先落 spec** + 与实现同 commit 同步）——**全部完成（2026-09-15）**
 
@@ -407,9 +409,11 @@
     `ctx.uiSession.provide({ hooks: ['trajectory'] })` + locale 注册；
     **派生发生在客户端**（`trajectory-snapshot-builder.ts` 的入参全是 `dsh-client-ui-conversation/client`
     的 `ConversationViewBuilder`/`RequestView`/`ToolCallBlock`）；`loadOlder()` 做分页。
-  - **结论 1：不能照它的插件机制接**。那套（客户端插件 + Slot 组合 + `dsh.client` 声明）正是
-    `spec/web-desktop.md` 的「**明确不做**」第 1 条，理由已在 spec 里写明：dsh 侧有 **67** 个包声明
-    `dsh.client`，而 daluo 的扩展模型是**宿主侧技能+工具**——硬对齐等于把 dsh 当基座（`CLAUDE.md:3` 禁止）。
+  - **结论 1：不能照它的插件机制接**。那套（客户端插件 + Slot 组合 + `dsh.client` 声明）今天在我们这边
+    **不存在**——它落在 `spec/web-desktop.md` 三态登记的**「待拍板」第 1 条**（送第三方浏览器代码进页面；
+    建议否掉，理由与边界写在那节）。**注意**（2026-09-16 更正）：原来这里写的理由是「daluo 的扩展模型是
+    宿主侧技能+工具 ⇒ 硬对齐等于把 dsh 当基座（`CLAUDE.md:3`）」——前半句是**现状描述**不是决策，
+    后半句更不成立（`packages/cordis` 本就是 dsh 的 fork）。**本片走宿主侧的真理由是它更好**（见结论 2）。
   - **结论 2：能力本身该接，且落点更好**。轨迹在 dsh 也只是**旁路派生投影（非第二真相）**——
     这正是 daluo 的强项：真相是事件日志，派生物可丢弃可重算。所以 daluo 的形态是
     **宿主侧派生投影**（可测、UI/CLI/MCP 共用），不是浏览器里的 builder。
@@ -419,7 +423,8 @@
   - **明确不接**：模型可读的 `session_trace`/`session_event_trace`（dsh 自己也**默认不发**）——
     它要另做决定（影响模型可见面与 token 预算），不该顺手接。
   - **① spec 已落（本笔）**：`spec/trajectory.md`——决策 1 派生在**宿主侧**（纯函数，不是浏览器 builder；
-    dsh 那套挂载机制是 `spec/web-desktop.md` 明确不做的第 1 条）、能一致的两半照搬（**旁路派生非第二真相**
+    dsh 那套挂载机制属 `spec/web-desktop.md` 三态登记的「待拍板」第 1 条，**不是**"明确不做"）、
+    能一致的两半照搬（**旁路派生非第二真相**
     + **分页加载**，后者我们已有 `/page`）；决策 2 **不新增真相**（不进日志、纯函数、可丢弃可重算，
     与 `spec/derived-index.md` 同一条纪律）；决策 3 分组 `turn → step → cell` 且**每格只引用 seq**
     （不复制正文——复制就有两份可漂移的真相，UI 用 seq 与 `/page` 对账）。
@@ -594,7 +599,8 @@
 
 约 **4.2k 行**（`apps/desktop/src` 3,080 + `renderer` 352 + `apps/desktop-host` 809），其中真正另写只有**帧编解码约 400 行**
 （`host-protocol.ts` 215 + `wire.ts` 184）；桌面独有用户可见功能 6 项（插件管理窗口 / 启动页 / 错误恢复页 /
-自动更新 / 单实例锁 / 原生目录选择器）。发布工程按 spec「明确不做」第 6 条：v1 unsigned + 内测分发。
+自动更新 / 单实例锁 / 原生目录选择器）。发布工程按 spec 三态登记 §② 第 4 条（排低，触发条件=有真实分发对象）：
+v1 unsigned + 内测分发。
 
 ### 横切
 
@@ -637,6 +643,36 @@
   **现在不能加**——清单仍是 proposed，闸会把待拍板项判红；而本仓规矩是闸必须**能红**（塞违规样本必须变红），
   故只能在它改成 `accepted` 之后开。
 - 三个前提（范围 / 排序 / 权限降档）见 `spec/web-desktop.md` 的「待拍板」节；拍板后该 spec 改 `accepted`，本节顺序随之定稿。
+
+### 记账更正：dsh 对齐的「不做」三态（2026-09-16，用户当场纠正）
+
+**起因**：我给对比清单收尾时把 16 条东西一律说成「有意不做（spec 已记，别当缺口）」，用户纠正
+「这些没有说不做啊」，紧接着追问「我们都引入了 Cordis，我们为什么不能做」。回原文逐条复核：**只有 5 条站得住**。
+
+**根因三条**（都写进 `spec/web-desktop.md` 三态登记节，防第三次）：
+① 把**现状描述**当决策引用（「daluo 的扩展模型是技能与工具，全在宿主侧」是当时的事实，不是决定）；
+② 把**上游自己也没用**当成「我们不做」（Open In 的真因是 dsh 桌面端没有 Web 服务；schedule 是 dsh 自己 `disabled: true`）；
+③ **理由挂错**——拿 `CLAUDE.md:3` 禁基座去否「插件化」，而 `packages/cordis` 本就是 `@deepseek-ai/cordis@4.0.2` 的 fork。
+而 `spec/compat-sirius.md:9` 早就写着「**不得把 ② 记成 ③（曾经记错，2026-09-11 已纠）**」——同一个坑的第二次。
+
+**改了什么**：`spec/web-desktop.md` 的「明确不做」节重写成**三态登记**（③ 明确不做 / 待拍板 / ② 排低 / 载体能力边界），
+其「待拍板（停下等授权）」第 1 条的范围选项也按三态重写（原文那 6 条里只有 2 条真是 ③）；
+`spec/web-ui.md` 决策 4、决策 10、Out of Scope 1 三处指针与口径跟着改；`spec/trajectory.md` 与
+`spec/message-feedback.md` 的错理由改掉；本文件三处悬空引用（「明确不做」第 1/6 条）改指向新节。
+
+**顺带核清的一条事实（回答了「已引入 Cordis 为什么不能做」）**：`packages/cordis` 有
+Context / 事件（waterfall·bail）/ fiber 生命周期 / DI（`ctx.plugin`·`inject`）/ Service，**但 loader 被主动删掉**
+（`spec/engineering-skeleton.md:9` 删 `cordis-plugin-loader` / `cordis-plugin-include`）——今天没有任何
+「从配置树装配插件」的能力（工具装配是 `packages/core/src/agent/assembly.ts` 里直接 import + 按 env 挂）。
+**所以「有 Cordis」≠「有插件体系」**：有 DI，没有装配面、清单与发现。
+宿主侧插件体系在 `spec/compat-sirius.md` 施工队列 7 里是 **② 排低（不是不做）**，它是任何 UI 插件面的共同前置。
+
+**新增的待拍板项（真问题，不是记账）**：**「送第三方浏览器代码进页面」**（dsh 客户端插件体系的那一半：
+`dsh.client` 声明 → `lib/client.js` 闭包注册 → `/plugins/??…&rev=` combo URL → 客户端模块引导图 → HMR）。
+建议**否掉**（页面 CSP 是 `default-src 'none'; script-src 'self'`，而这页同时握着 bash 与工作区写权限；
+dsh 自己在收紧同一件事），**但否的是那条路线，不是「页面可扩展」**——声明式扩展
+（插件交 token / 字典 / 定义对象，内置渲染器画）与同源片段（每插件一个 `/plugin.js`）两条路都不破红线。
+**未拍板前，页面侧一律按「没有插件面」设计。**
 
 ---
 
@@ -1006,7 +1042,7 @@
 - [ ] **Web / 桌面端与 dsh 桌面版的功能对齐**（2026-09-15 用户目标：「dsh 桌面版有的功能，我们都有」）
   - 对齐清单已落 `spec/web-desktop.md`（**proposed，待拍板**）：逐条给 dsh 侧证据指针 + daluo 现状 + 归属（`呈现` / `宿主补能力` / `不做`）+ 完成判据；57 条带行号指针已机械复核（文件存在 + 行号不越界）
   - **核对结论**：dsh 桌面端 = Web 组合换载体（桌面 profile 内置 bundle 就是 `dsh-base` + `dsh-web-app`，桌面 patch 仅 34 行），桌面独有生产代码约 4.2k 行；而功能清单几乎每项都依赖宿主 `remote.*` ⇒  daluo 已能撑住 **12 组**（工具/审批/提问/plan-goal-todo/子代理/团队议会/技能/记忆/后台任务/用量/压缩/工作流），**缺 12 项宿主能力**（workspace 实体、会话 rename/fork/archive、输入队列与 steer、模型切换与目录、设置体系、凭证 API、附件、命令注册表、Agent 预设、消息反馈事件、i18n、流式与分页）
-  - **待拍板 3 项**：①范围（全量对齐 vs 采纳清单里的「明确不做」6 条）②排序（是否接受**先宿主后 UI**，第一步只做 workspace 生命周期 / 会话生命周期 / 流式分页）③权限是否允许降档（daluo escalation 现为**只能升不能降**，而 dsh 的权限预设可切）
+  - **待拍板 3 项**：①范围（全量对齐 vs `spec/web-desktop.md` **三态登记**的四类划分——**2026-09-16 更正**：原文写「采纳清单里的『明确不做』6 条」，那 6 条里只有 2 条真是 ③）②排序（是否接受**先宿主后 UI**，第一步只做 workspace 生命周期 / 会话生命周期 / 流式分页）③权限是否允许降档（daluo escalation 现为**只能升不能降**，而 dsh 的权限预设可切）
   - **边界已定**（2026-09-15 核对 dsh 源码）：开端口但**只绑 loopback**（`packages/bundle/web-app/src/startup.ts:74-75` 显式拒绝 `--host 0.0.0.0`，理由是会把 RCE 暴露到网络）+ 信任围栏（`packages/client/connection/src/api-request-trust.ts:1-16`）+ launch token 签名 Cookie（同目录 `browser-auth.ts:121`）+ SSE（非 WS 多路复用）+ **载体做成可替换 seam**
   - 连带缺口：`spec/b3-server.md:25` 只写了端口没写 host，而 `listen(port)` 不传 host 会绑全接口——实现 bin 时必须显式传 host
 
