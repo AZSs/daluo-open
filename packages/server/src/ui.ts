@@ -149,6 +149,13 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .md hr{border:0;border-top:1px solid var(--line);margin:.7rem 0}
 .md a{color:var(--accent)}
 .md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:.02rem .28rem;font:12px ui-monospace,monospace}
+/* GFM 表格（spec/web-ui.md 决策 17）：模型经常吐表格，此前原样显示竖线——那是"看内容"的天花板。
+   宽表格自己横向滚动（display:block + overflow），别把对话区撑宽。 */
+.md .mtable{border-collapse:collapse;margin:.5rem 0;font-size:13px;display:block;max-width:100%;overflow:auto}
+.md .mtable th,.md .mtable td{border:1px solid var(--line);padding:.25rem .5rem;text-align:left;vertical-align:top}
+.md .mtable th{background:var(--soft);font-weight:600}
+.md .mtable .al-c{text-align:center}
+.md .mtable .al-r{text-align:right}
 .md .codeblock{margin:.45rem 0;border:1px solid var(--line);border-radius:6px;background:var(--soft);overflow:hidden}
 .md .code-lang{font:11px ui-monospace,monospace;color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
@@ -618,6 +625,43 @@ export const UI_JS = `(function () {
   }
 
   /** 块级：围栏代码 / 标题 / 引用 / 列表 / 分隔线 / 段落。**未闭合的围栏吃到结尾**（不丢内容）。 */
+  /**
+   * 表格行 → 单元格数组（GFM 表格）。返回 null 表示"这行不像表格行"。
+   * **不支持转义竖线**（GFM 也没真正标准化它）——想吃竖线请用行内代码包起来，这是如实的边界。
+   */
+  function tableCells(line) {
+    var t = String(line).trim()
+    if (t.indexOf('|') < 0) return null
+    if (t.charAt(0) === '|') t = t.slice(1)
+    if (t.charAt(t.length - 1) === '|') t = t.slice(0, -1)
+    return t.split('|').map(function (c) { return c.trim() })
+  }
+  /**
+   * 分隔行判定（形如 | --- | :--: |）→ 每列对齐；不是分隔行返回 null。
+   * **手工判字符，不用正则**：本文件是模板字面量，字面量里的反斜杠会被当转义（见 md-core 开头的说明）。
+   */
+  function tableAligns(line) {
+    var cells = tableCells(line)
+    if (!cells || cells.length === 0) return null
+    var out = []
+    for (var k = 0; k < cells.length; k += 1) {
+      var c = cells[k]
+      var left = c.charAt(0) === ':'
+      var right = c.length > 1 && c.charAt(c.length - 1) === ':'
+      var body = c.slice(left ? 1 : 0, right ? c.length - 1 : c.length)
+      if (body.length < 1) return null
+      for (var m = 0; m < body.length; m += 1) { if (body.charAt(m) !== '-') return null }
+      out.push(left && right ? 'center' : right ? 'right' : left ? 'left' : '')
+    }
+    return out
+  }
+  /** 这一行是不是表格的开头（= 本行有竖线 **且下一行是分隔行**）——段落遇到它要断开。 */
+  function isTableStart(lines, idx) {
+    if (idx + 1 >= lines.length) return false
+    if (!tableCells(lines[idx])) return false
+    return tableAligns(lines[idx + 1]) !== null
+  }
+
   function mdParse(text) {
     var lines = String(text).split(String.fromCharCode(13)).join('').split(NL)
     var blocks = [], i = 0
@@ -653,10 +697,29 @@ export const UI_JS = `(function () {
         blocks.push({ kind: it ? 'ul' : 'ol', items: items })
         continue
       }
+      // 表格（GFM）：本行是表头、下一行是分隔行才算（只看竖线会把散文里的竖线当表格）
+      if (isTableStart(lines, i)) {
+        var aligns = tableAligns(lines[i + 1])
+        var headCells = tableCells(lines[i])
+        var head = [], k2
+        for (k2 = 0; k2 < aligns.length; k2 += 1) head.push(mdInline(headCells[k2] === undefined ? '' : headCells[k2]))
+        var body = []
+        i += 2
+        while (i < lines.length) {
+          var cells = tableCells(lines[i])
+          if (!cells) break
+          var row = []
+          for (k2 = 0; k2 < aligns.length; k2 += 1) row.push(mdInline(cells[k2] === undefined ? '' : cells[k2]))
+          body.push(row)
+          i += 1
+        }
+        blocks.push({ kind: 'table', head: head, align: aligns, rows: body })
+        continue
+      }
       // 段落：首行无条件吃下（**保证 i 前进**，否则一行的形状判定与上面不一致就会原地打转）
       var para = [lines[i]]
       i += 1
-      while (i < lines.length && !startsBlock(lines[i].trim())) { para.push(lines[i]); i += 1 }
+      while (i < lines.length && !startsBlock(lines[i].trim()) && !isTableStart(lines, i)) { para.push(lines[i]); i += 1 }
       blocks.push({ kind: 'p', inline: mdInline(para.join(NL)) })
     }
     return blocks
@@ -704,6 +767,9 @@ export const UI_JS = `(function () {
     return node
   }
 
+  /** 对齐 → class（**不用行内 style**：样式集中在样式表里，判据也只认一处）。 */
+  function cellAlign(align) { return align === 'center' ? 'al-c' : align === 'right' ? 'al-r' : align === 'left' ? 'al-l' : '' }
+
   /** 块 → DOM。 */
   function mdRender(container, blocks) {
     blocks.forEach(function (b) {
@@ -716,6 +782,22 @@ export const UI_JS = `(function () {
         return container.appendChild(box)
       }
       if (b.kind === 'hr') return container.appendChild(el('hr'))
+      if (b.kind === 'table') {
+        // 宽表格自己横向滚动（样式表里 .mtable 配了 overflow），别把整个对话区撑宽
+        var table = el('table', 'mtable')
+        var thead = el('thead'), hrow = el('tr')
+        b.head.forEach(function (segs, c) { hrow.appendChild(inlineInto(el('th', cellAlign(b.align[c])), segs)) })
+        thead.appendChild(hrow)
+        table.appendChild(thead)
+        var tbody = el('tbody')
+        b.rows.forEach(function (row) {
+          var tr = el('tr')
+          row.forEach(function (segs, c) { tr.appendChild(inlineInto(el('td', cellAlign(b.align[c])), segs)) })
+          tbody.appendChild(tr)
+        })
+        table.appendChild(tbody)
+        return container.appendChild(table)
+      }
       if (b.kind === 'h') return container.appendChild(inlineInto(el('h' + b.level), b.inline))
       if (b.kind === 'quote') return container.appendChild(inlineInto(el('blockquote'), b.inline))
       if (b.kind === 'ul' || b.kind === 'ol') {

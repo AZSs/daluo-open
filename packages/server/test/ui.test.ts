@@ -671,6 +671,53 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 31：GFM 表格（模型经常吐表格；此前原样显示竖线）', () => {
+    const start = UI_JS.indexOf('/* md-core:start')
+    const end = UI_JS.indexOf('/* md-core:end */')
+    expect(UI_JS.indexOf('/* md-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* md-core:start'))
+    const src = UI_JS.slice(start, end)
+    type Seg = { t: string; v: string }
+    type Block = { kind: string; head?: Seg[][]; align?: string[]; rows?: Seg[][][]; inline?: Seg[] }
+    const core = new Function(`${src}\nreturn { mdParse: mdParse }`)() as { mdParse: (t: string) => Block[] }
+    const text = (segs: Seg[]): string => segs.map((x) => x.v).join('')
+
+    // 基本形态 + 对齐（分隔行定义列数与对齐）
+    const t1 = core.mdParse('| 名字 | 数量 |\n| --- | ---: |\n| 甲 | 2 |')
+    expect(t1.length).toBe(1)
+    expect(t1[0]!.kind, '三段应当解析成**一个**表格块').toBe('table')
+    expect(t1[0]!.align).toEqual(['', 'right'])
+    expect(t1[0]!.head!.map(text)).toEqual(['名字', '数量'])
+    expect(t1[0]!.rows!.map((r) => r.map(text))).toEqual([['甲', '2']])
+
+    // 居中 / 左对齐
+    expect(core.mdParse('| a |\n| :--: |\n| 1 |')[0]!.align).toEqual(['center'])
+    expect(core.mdParse('| a |\n| :-- |\n| 1 |')[0]!.align).toEqual(['left'])
+
+    // 列数按**分隔行**对齐：多的截掉、少的补空（GFM 口径）
+    const ragged = core.mdParse('| a | b | c |\n| - | - |\n| 1 |')
+    expect(ragged[0]!.head!.length, '表头多出的列按分隔行截掉').toBe(2)
+    expect(ragged[0]!.rows![0]!.map(text), '缺的列补空').toEqual(['1', ''])
+
+    // 单元格里仍然走行内（粗体在前几十行里就有）
+    expect(core.mdParse('| **粗** |\n| - |')[0]!.head![0]!.some((x) => x.t === 'b'), '单元格内行内格式照常').toBe(true)
+
+    // **阳性对照**：散文里出现竖线（没有分隔行）**不是**表格——只看竖线就会把这类文本吃掉
+    const prose = core.mdParse('a | b 这种写法\n下一行也有 | 竖线')
+    expect(prose.length).toBe(1)
+    expect(prose[0]!.kind).toBe('p')
+    // 段落后面接表格：段落必须在这里断开（否则表格被吞进段落文本里）
+    const split = core.mdParse('上面是正文\n| a |\n| - |\n| 1 |')
+    expect(split.map((b) => b.kind)).toEqual(['p', 'table'])
+
+    // 渲染侧：真的建 table/th/td，且对齐走 class（不用行内 style）
+    expect(UI_JS).toContain("el('table', 'mtable')")
+    expect(UI_JS).toContain("el('th', cellAlign(b.align[c]))")
+    expect(UI_JS).toContain("el('td', cellAlign(b.align[c]))")
+    const html = uiHtml('', '')
+    expect(html).toContain('.md .mtable{border-collapse:collapse')
+    expect(html).toContain('.md .mtable .al-r{text-align:right}')
+  })
+
   it('★ 判据 30：会话顶栏与对话/轨迹页签（会话级控件从全局头部搬进会话自己的栏）', () => {
     const html = uiHtml('', '')
     const headBlock = html.slice(html.indexOf('<header>'), html.indexOf('</header>'))
