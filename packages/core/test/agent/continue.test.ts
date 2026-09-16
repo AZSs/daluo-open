@@ -109,4 +109,53 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     expect(log.state.messages.length).toBeLessThanOrEqual(3)
     await decision.fiber.dispose()
   })
+
+  it('★ 压缩摘要那一次 LLM 调用也接 signal：中断能打断它（不是「停不下来」）', async () => {
+    // 真跑查实过的一类缺陷：中断只贯通了主请求那条路，**收尾/旁路**的 LLM 调用没接 signal。
+    // 这条钉住压缩摘要那一处（`enableLlmSummary` 才走 LLM，缺省走规则摘要——所以必须显式开）。
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const runner = new AgentRunner()
+    const budget = { contextWindowTokens: 8, reserveOutputTokens: 0, bufferTokens: 0, keepMessages: 1 }
+    // 先**不压缩**地种出长历史（每轮正文写长一点）：这样下一轮才会真的超阈值触发压缩。
+    // （第一版用"每轮都压缩"当种子，结果历史被压得很短、第 4 轮根本不触发压缩——
+    //   判据于是卡在主请求上，绿得毫无意义。这条注释就是那次教训。）
+    const { llm: seed } = recordingLlm()
+    for (let i = 1; i <= 3; i++) await runner.run({ prompt: `第${i}轮问题` + '啊'.repeat(400), sessionId: 's1', logFile, llm: seed, decision })
+
+    let calls = 0
+    let markStarted: () => void = () => {}
+    const started = new Promise<void>((r) => { markStarted = r })
+    const controller = new AbortController()
+    let firstCallWasSummary = false
+    const fetchMock = vi.fn(async (_url: string, init?: { signal?: AbortSignal; body?: unknown }) => {
+      calls += 1
+      // **证明自己卡的是哪一次调用**：不证明的话，判据可能卡在主请求上（那条路本来就接 signal），
+      // 于是它对"摘要没接 signal"这个改动完全无感（第一版就是这样：改坏了也照样绿）。
+      const body = String(init?.body ?? '')
+      if (calls === 1) {
+        firstCallWasSummary = body.includes('你是会话压缩器')
+        markStarted()
+      }
+      await new Promise<void>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')))
+        setTimeout(() => _res(), 5_000)
+      })
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '摘要' } }] }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    const runP = runner.run({
+      prompt: '再来一轮', sessionId: 's1', logFile, llm, decision, signal: controller.signal,
+      compact: { ...budget, enableLlmSummary: true },
+    })
+    await started
+    controller.abort('user-interrupt')
+    const t0 = Date.now()
+    await runP
+    expect(Date.now() - t0, '摘要调用要能被中断打断（否则停在"正在压缩"上等满一次请求）').toBeLessThan(2_000)
+    expect(calls, '摘要确实发起过（这条测的是"发起后被打断"）').toBe(1)
+    expect(firstCallWasSummary, '这条判据必须**卡在压缩摘要**上——卡在主请求上就测不到本处改动').toBe(true)
+    await decision.fiber.dispose()
+  }, 30_000)
 })

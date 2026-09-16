@@ -830,12 +830,15 @@ export class AgentRunner {
 
     // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
     // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
-    if (input.autoExtract) {
+    // **已中断就跳过**（2026-09-16 真跑查实）：旁路增强不该在用户按下「停止」之后再花一次
+    // LLM 调用——既花 token，又把界面吊在"运行中"（服务端会等它跑完才回 /chat）。
+    if (input.autoExtract && input.signal?.aborted !== true) {
       try {
         const extracted = await extractMemories({
           llm: input.autoExtract.llm ?? input.llm,
           messages: log.state.messages,
           existingFacts: [...input.autoExtract.store.state.facts.values()],
+          ...(input.signal ? { signal: input.signal } : {}),
         })
         for (const m of extracted) {
           await input.autoExtract.store.remember({ key: m.key, content: m.content, memoryType: m.memoryType, confidence: m.confidence })
