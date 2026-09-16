@@ -598,6 +598,21 @@
 
 ### 横切
 
+- [x] **输入队列的宿主面**（`GET /queue` + `POST /queue` 四个 op：add/edit/remove/steer）——
+  `spec/input-queue.md` 追「演进」节。与 CLI 的 `daluo queue` **同源**（restore 日志 → core 助手 append，
+  语义单一来源在 core：`pending = queued − removed − delivered`）；`LifecycleUserError` → 400 如实转出。
+  - **判据 1（四态）/2（错误映射）/3a（开跑前入队 → 真投递，端到端）全绿。**
+  - ⚠️ **发现一个真缺口（判据 3b，如实 skip、不假绿）**：**跑着的时候入队**的那条**没有**被投递进对话。
+    已确证：`inbox/queued` 真落盘、`GET /queue` 立刻列得出（所以「入队」这步是好的，「跑着取到」不成立）。
+    已试：`/queue` 改成**优先写运行中那条活日志**（`runningLogs`，与 ask 通道同一先例）——runner 缺省的
+    `messageInbox` 读的是它**内存里的 fold 态**，往磁盘另开一份写跑着的那轮看不见；**改完仍红 ⇒ 原因未定论**。
+    下一步：在跑的那一轮里打印 `log.state.inbox.pending` 定位（要么 `runningLogs` 写入那刻还没填充，
+    要么 request-step 的拉取时机与我建模的不同）。
+    **注意**：这条若根因是「跨实例看不见」，那 CLI 的 `daluo queue add` 帮助文本承诺的
+    「运行中的那个进程……就会取到」在 CLI 侧**同样是假的**——值得一并复核。
+- [ ] **输入队列的页面面板**（呈现，下一笔）：跑着时发送键变「排队」+ 档位选择（下一回合 / 插进当前回合）、
+  待发项列表（编辑/删除/插话）、`inbox/*` 事件到达时刷新。
+  **建议先修掉上面那个 3b 缺口再上 UI**——否则面板在跑着的时候看着是坏的。
 - [ ] **清单定稿后加结构门**：`spec/web-desktop.md` 每条必须二选一（真跑通判据 / 标不做 + 理由）。
   **现在不能加**——清单仍是 proposed，闸会把待拍板项判红；而本仓规矩是闸必须**能红**（塞违规样本必须变红），
   故只能在它改成 `accepted` 之后开。
