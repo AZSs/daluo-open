@@ -171,13 +171,21 @@ describe('工作区文件读面（spec/web-files.md）', () => {
 
   it('★ 判据 5（截断口径）：大目录**截断但如实报** truncated', async () => {
     const dir = await tempDir()
-    for (let i = 0; i < MAX_ENTRIES + 5; i++) await writeFile(join(dir, `f${String(i).padStart(5, '0')}.txt`), '')
+    // 分批并发写：这条判据要吃 2005 个条目，串行写文件在整跑里要 14 秒（check 快慢是使用者直接感受）
+    const names = Array.from({ length: MAX_ENTRIES + 5 }, (_, i) => `f${String(i).padStart(5, '0')}.txt`)
+    for (let i = 0; i < names.length; i += 250) {
+      await Promise.all(names.slice(i, i + 250).map((n) => writeFile(join(dir, n), '')))
+    }
     const h = await startServer(dir)
     try {
       const res = await get(h, '/files')
       expect(res.status).toBe(200)
       expect(res.body.truncated).toBe(true)
       expect((res.body.entries as unknown[]).length).toBe(MAX_ENTRIES)
+      // 截断时给的是**排序后的前 N 个**（不是随机 N 个），UI 的「还有更多」才站得住
+      const entries = res.body.entries as { name: string }[]
+      expect(entries[0]!.name).toBe('f00000.txt')
+      expect(entries[MAX_ENTRIES - 1]!.name).toBe(names[MAX_ENTRIES - 1])
     } finally {
       await h.close()
     }
