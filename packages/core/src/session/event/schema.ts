@@ -11,9 +11,25 @@ const BaseEventSchema = z.object({
   ts: z.string().datetime(),
 })
 
-/** session 元数据起点（v1 骨架最小集）。 */
+/**
+ * session 元数据起点（v1 骨架最小集）。
+ *
+ * `forkedFrom`（演进加入，spec/session-lifecycle.md 决策 2）：本会话是**从哪一份会话的哪个 seq 分出来的**。
+ * **出生记录随出生事件一起来**（而不是像旧设计那样在末尾追加一条 `session/forked`）：
+ * ① 首事件即自描述，读日志不用读到末尾；② 复制中途失败留下的**半截日志也仍说得出自己是 fork**
+ * （旧设计中断后来源静默消失，那份日志看起来就是个原会话）；③ 不必把源会话的 `session/created`
+ * 改个 sessionId 抄过来——那是源的身份声明，不是新会话的。
+ */
 export const SessionCreatedSchema = BaseEventSchema.extend({
   type: z.literal('session/created'),
+  forkedFrom: z.object({
+    /** 源会话 sessionId（稳定身份；文件名只作人类可读的指路）。 */
+    sessionId: z.string(),
+    /** 源日志文件名（basename）——供 CLI/呈现直接指路。 */
+    file: z.string(),
+    /** 切割点：新会话继承了源的 `[1..seq]` 前缀（seq 必须落在**回合边界**上）。 */
+    seq: z.number().int().positive(),
+  }).optional(),
 })
 
 /** 内容块（两成员：text | tool-call；tool-result 不是成员，结果独立成事件）。 */
@@ -419,22 +435,6 @@ export const SessionArchivedSchema = BaseEventSchema.extend({
   archived: z.boolean(),
 })
 
-/**
- * session/forked（演进加入，spec/session-lifecycle.md）：fork 的出生记录。
- * `origin` 指向源会话前缀（文件名 / 截断 seq / 源 sessionId）——新会话「从哪来」可审计可重放；
- * 其 seq 走**新会话自己的 seq 链**（= 源 seq + 1）。
- */
-export const SessionForkedSchema = BaseEventSchema.extend({
-  type: z.literal('session/forked'),
-  origin: z.object({
-    /** 源日志文件名（basename）。 */
-    file: z.string(),
-    /** fork 截断点：新会话继承了源 `[1..seq]` 前缀。 */
-    seq: z.number().int().positive(),
-    /** 源会话 id（sessionId 是身份不是内容，前缀已重写为新 id，源 id 只留在这）。 */
-    sessionId: z.string(),
-  }),
-})
 
 /**
  * command/run（演进加入，spec/commands.md）：宿主斜杠命令开始执行——handler 调用**前** append。
@@ -486,7 +486,6 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TeamTaskResultEventSchema,
   SessionRenamedSchema,
   SessionArchivedSchema,
-  SessionForkedSchema,
   CommandRunSchema,
   CommandDoneSchema,
 ])
@@ -519,7 +518,6 @@ export type TeamTaskResult = z.infer<typeof TeamTaskResultSchema>
 export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 export type SessionRenamed = z.infer<typeof SessionRenamedSchema>
 export type SessionArchived = z.infer<typeof SessionArchivedSchema>
-export type SessionForked = z.infer<typeof SessionForkedSchema>
 export type CommandRun = z.infer<typeof CommandRunSchema>
 export type CommandDone = z.infer<typeof CommandDoneSchema>
 

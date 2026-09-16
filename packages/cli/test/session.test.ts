@@ -136,7 +136,8 @@ describe('daluo session：真文件 E2E', () => {
 
     // --resume 同款寻址可命中新文件
     const resumed = await EventLog.restore(resolveResumeTarget(newName!, h.cwd))
-    expect(resumed.state.forkOrigin).toEqual({ file: name, seq: 3, sessionId: 's-100' })
+    expect(resumed.state.forkedFrom).toEqual({ file: name, seq: 3, sessionId: 's-100' })
+    expect(resumed.state.sessionId).toBe(newName!.replace(/\.jsonl$/, '')) // 身份 = 文件名（同一件事）
     // 续写不被拒（seq 链从出生记录之后接着走）
     await resumed.append({
       sessionId: resumed.snapshot()[0]!.sessionId,
@@ -163,7 +164,7 @@ describe('daluo session：真文件 E2E', () => {
     expect(await h.run(['fork', name])).toBe(0)
     const whole = await EventLog.restore(resolveResumeTarget(
       h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!, h.cwd))
-    expect(whole.snapshot()).toHaveLength(6) // 5 条前缀 + 出生记录
+    expect(whole.snapshot()).toHaveLength(5) // 1 条出生记录 + 源 [2..5] 复制（源自己那条 created 不抄）
     expect(whole.state.messages).toHaveLength(4)
 
     expect(await h.run(['fork', name, '--at', '0'])).toBe(2)

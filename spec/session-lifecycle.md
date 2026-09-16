@@ -30,13 +30,25 @@
   翻转，对齐 `goal/set` 的 upsert 先例。归档**不移动、不改动文件本身**——「显式取回」=
   再 append 一条 `archived: false`（或直接 `--resume` 续跑，文件从未被锁）。
 
-### 决策 2：fork = 复制前缀 + **重写 sessionId** + 追加出生记录
+### 决策 2：fork = **出生记录作首事件** + 复制源 `[2..seq]` + 重写 sessionId
 
-- 新文件 `s-<ts>.jsonl`（同 CLI 约定）。复制源日志前缀 `[1..seq]`，**逐事件把 `sessionId` 重写为新会话 id**，
-  其余字段逐字不动；随后追加 `session/forked { origin: { file: 源文件名, seq, sessionId: 源 id } }`
-  （其 seq = 源 seq + 1，是新会话自己的 seq 链）。
+**（2026-09-15 重写。初版把出生记录 `session/forked` 追加在复制前缀**之后**、身份另铸 `s-${Date.now()}`；
+两处都不合理，逐条换掉——`unreleased-product-prefer-cleaner-design`：无外部旧数据时按耦合最低选。）**
+
+- 新日志 **seq 1 = 我们自己的 `session/created`**，带 `forkedFrom { sessionId, file, seq }`（源身份 / 源文件名 / 切割点）。
+  **出生记录随出生事件一起来**，理由三条：
+  1. **首事件即自描述**：读日志不用读到末尾才知道「我是从哪分出来的」。
+  2. **复制中途失败也仍是诚实的**：半截日志照样说得出自己是 fork（旧设计中断后来源静默消失，
+     那份日志看起来**就是一个原会话**——这是它最实质的毛病，不是口味）。
+  3. 不必把源的 `session/created` 改个 `sessionId` 抄过来——**那是源会话的身份声明**，不是新会话的。
+- **复制源 `[2..seq]`**（跳过源自己的 `session/created`），逐事件只重写 `sessionId`。
+  因跳过 1 条而重编号**恰好与源逐条对齐**（源 2..seq → 新 2..seq），于是「除 sessionId 外逐字段一致」
+  可以逐条对拍（判据 ①）。新日志总条数 = `seq`（旧设计是 `seq + 1`）。
+- **身份 = 新文件名**（`s-<ts>.jsonl` → `s-<ts>`）：与主路径**同一约定**（`run.ts` 也是
+  `sessionId: \`s-${Date.now()}\`` 配 `s-<ts>.jsonl`），于是「名字唯一 ⇒ 身份唯一」是同一件事。
+  旧设计在这里另铸一份 id、CLI 又另走撞名避让 ⇒ **同一毫秒两次 fork 会得到同一身份**（名字避开了、id 没避开）。
 - **为什么必须重写 sessionId（而不是逐字复制）**：`EventLog.append` 校验「sessionId 与首个事件一致」
-  （防串 session）——前缀带旧 id、后续带新 id 会被拒；而保持旧 id 则两份**活跃**日志共享同一身份，
+  （防串 session）——复制段带旧 id、后续带新 id 会被拒；而保持旧 id 则两份**活跃**日志共享同一身份，
   ls / 搜索索引 / 续跑的身份语义全部崩坏。`sessionId` 是身份不是内容。
 - `--at <seq>` 缺省 = 源末条（fork 整个会话）；越界（<1 或 >末条 seq）fail loud。
 - **锚点必须落在回合边界上**（2026-09-15 补齐：实现与本文原先都只校验了范围，漏了上游这句限定词）：
@@ -48,14 +60,16 @@
   - **只校验显式给的 `--at`**：省略 `--at` 是「fork 整个会话」，那是**忠实复制**，
     源自己若停在半工具调用上，复制它不引入新问题（约束的对象是**切割点**，不是源日志的形状）。
   - **不合法时列出两侧最近的合法锚点**（可行动，不让调用方猜），且**不留下半个目标文件**。
-- **落盘原子性与性能**：前缀**单次写入 + 单次 fsync**（走存储层批量 append；不逐条 append——
-  那是每事件一次 fsync，3000 事件会话的 fork 会慢到不可用）。中断的后果是「一个没有 forked 事件的
-  半截合法会话」（前缀重写后自洽、可 restore 可续跑），符合 append-only 纪律，不做回滚。
+- **落盘原子性与性能**：**单次写入 + 单次 fsync**（走存储层批量 append；不逐条 append——
+  那是每事件一次 fsync，3000 事件会话的 fork 会慢到不可用）。中断的后果是「一条出生记录 + 一段较短的前缀」
+  ——**知道自己是 fork、且知道自己不完整**（对比 `snapshot().length` 与 `forkedFrom.seq` 即可判），
+  符合 append-only 纪律，不做回滚。
 - **判据的精确口径**（TODO 原判据「逐事件一致」在本决策下的等价形式）：
-  ① fork 会话 `snapshot()[0..seq-1]` 与源会话同区间**除 `sessionId` 字段外逐字段一致**；
+  ① `snapshot()[1..seq-1]` 与源同区间**除 `sessionId` 外逐字段一致**（`seq` 因跳过源出生事件而正好对齐）；
   ② 两边 fold 态 `messages` 在该前缀上**等价**（用户视角重放等价）；
-  ③ `session/forked` 事件在位且带源文件名/源 seq/源 sessionId；
-  ④ fork 之后向新会话 append 正常（不因 sessionId 被拒）。
+  ③ **首事件**带 `forkedFrom { file, seq, sessionId }`（`fold` 态 `forkedFrom` 同步在位）；
+  ④ fork 之后向新会话 append 正常（不因 sessionId 被拒）；
+  ⑤ 新会话身份 = 新文件 basename（`s-<ts>.jsonl` → `s-<ts>`）。
 
 ### 决策 3：操作入口是 core 助手 + CLI 子命令，HTTP 端点推迟
 
@@ -78,8 +92,11 @@
 
 - schema：三个新事件的合法 fixture `parse` 通过；坏样本（空 `title`、`archived` 非布尔）fail loud；
   **演进防线**（历史最小集 fixture）仍全绿。
-- fold：三个事件各自投影正确；不进 `messages`；compaction 后 `title`/`archived` 仍在。
-- fork（决策 2 的四条判据各一用例）：前缀等价（除 sessionId）、messages 等价、出生记录在位、后续 append 不拒。
+- fold：`session/renamed` / `session/archived` 各自投影正确、不进 `messages`；
+  `session/created.forkedFrom` 投影到 `state.forkedFrom`；compaction 后 `title`/`archived`/`forkedFrom` 仍在。
+- schema：`forkedFrom` 缺字段 / `seq` 非正 → fail loud；**不带该字段的 `session/created` 照样合法**（零迁移）。
+- fork（决策 2 的五条判据各一用例）：前缀等价（除 sessionId，逐条对齐）、messages 等价、
+  **首事件**带出生记录、后续 append 不拒、身份 = 文件名。
 - fork 的**锚点边界**（2026-09-15 补，三条）：①`--at` 落在工具调用未收尾处 → 拒 + 错误里给出
   「最近的合法锚点：2 / 4」+ 目标文件没被创建；②同一源锚点落在边界（结果之后）→ 通过且前缀无悬空调用；
   ③省略 `--at` 而源**自己**停在半工具调用上 → 照常复制（不因源形状被拦）。

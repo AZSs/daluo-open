@@ -335,12 +335,11 @@ describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）',
     expect(s.archived).toBe(false) // 最新值（unarchive = 同一状态位翻转）
   })
 
-  it('session/forked 投影 state.forkOrigin（源文件名 / 截断 seq / 源 sessionId）', () => {
+  it('出生记录随 session/created 投影 state.forkedFrom（源文件名 / 切割 seq / 源 sessionId）', () => {
     const s = foldSession([
-      ev('session/created', {}),
-      ev('session/forked', { origin: { file: 's-1000.jsonl', seq: 5, sessionId: 's-old' } }),
+      ev('session/created', { forkedFrom: { file: 's-1000.jsonl', seq: 5, sessionId: 's-old' } }),
     ])
-    expect(s.forkOrigin).toEqual({ file: 's-1000.jsonl', seq: 5, sessionId: 's-old' })
+    expect(s.forkedFrom).toEqual({ file: 's-1000.jsonl', seq: 5, sessionId: 's-old' })
   })
 
   it('三个事件都是元数据：不进 messages（投影前后 messages 深比较相等）', () => {
@@ -349,7 +348,6 @@ describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）',
       ...facts,
       ev('session/renamed', { title: 't' }),
       ev('session/archived', { archived: true }),
-      ev('session/forked', { origin: { file: 'a.jsonl', seq: 1, sessionId: 's-old' } }),
     ])
     expect(withLifecycle.messages).toEqual(foldSession(facts).messages)
   })
@@ -368,10 +366,10 @@ describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）',
     expect(s.messages.length).toBeLessThan(3) // 确实折叠了
   })
 
-  it('空态：title/forkOrigin undefined、archived false', () => {
+  it('空态：title/forkedFrom undefined、archived false', () => {
     const s = foldSession([])
     expect(s.title).toBeUndefined()
-    expect(s.forkOrigin).toBeUndefined()
+    expect(s.forkedFrom).toBeUndefined()
     expect(s.archived).toBe(false)
   })
 })

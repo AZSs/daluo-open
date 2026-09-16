@@ -402,19 +402,24 @@ describe('SessionEvent 生命周期事件（演进加入）', () => {
     expect(SessionEvent.safeParse({ ...base, type: 'session/archived' }).success).toBe(false)
   })
 
-  it('session/forked 合法 parse（origin 带源文件名 / 源 seq / 源 sessionId）', () => {
+  it('session/created 带 forkedFrom 合法 parse（源文件名 / 切割 seq / 源 sessionId）', () => {
     expect(SessionEvent.safeParse({
-      ...base, type: 'session/forked',
-      origin: { file: 's-1000.jsonl', seq: 5, sessionId: 's-old' },
+      sessionId: 's-new', seq: 1, ts: '2026-09-15T00:00:00.000Z', type: 'session/created',
+      forkedFrom: { file: 's-1000.jsonl', seq: 5, sessionId: 's-old' },
+    }).success).toBe(true)
+    // 缺省（老日志/普通新会话）：不带该字段照样合法——零迁移
+    expect(SessionEvent.safeParse({
+      sessionId: 's-new', seq: 1, ts: '2026-09-15T00:00:00.000Z', type: 'session/created',
     }).success).toBe(true)
   })
 
-  it('session/forked origin 缺字段 / seq 非正 → fail loud', () => {
-    expect(SessionEvent.safeParse({ ...base, type: 'session/forked', origin: { seq: 5, sessionId: 's-old' } }).success).toBe(false)
-    expect(SessionEvent.safeParse({
-      ...base, type: 'session/forked', origin: { file: 'a.jsonl', seq: 0, sessionId: 's-old' },
-    }).success).toBe(false)
-    expect(SessionEvent.safeParse({ ...base, type: 'session/forked' }).success).toBe(false)
+  it('forkedFrom 缺字段 / seq 非正 → fail loud', () => {
+    const created = (forkedFrom: unknown) => ({
+      sessionId: 's-new', seq: 1, ts: '2026-09-15T00:00:00.000Z', type: 'session/created', forkedFrom,
+    })
+    expect(SessionEvent.safeParse(created({ seq: 5, sessionId: 's-old' })).success).toBe(false) // 缺 file
+    expect(SessionEvent.safeParse(created({ file: 'a.jsonl', seq: 0, sessionId: 's-old' })).success).toBe(false)
+    expect(SessionEvent.safeParse(created({ file: 'a.jsonl', seq: 1 })).success).toBe(false) // 缺 sessionId
   })
 })
 
