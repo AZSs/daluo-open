@@ -532,8 +532,33 @@ const AskAnsweredSchema = BaseEventSchema.extend({
   reason: z.enum(['user', 'timeout']).optional(),
 })
 
+/**
+ * 消息/会话反馈（spec/message-feedback.md）：批阅结论落进会话真相。
+ * **元数据**（不进 messages）——这正是 dsh 那句话的实现方式：「authoritative log-only event and
+ * **does not start model work**」（`feedback/command-feedback/src/index.ts:4-7`）。
+ */
+const FeedbackRecordedSchema = BaseEventSchema.extend({
+  type: z.literal('feedback/recorded'),
+  id: z.string(),
+  /** message = 针对某一条消息（要 messageSeq + rating）；session = 针对整会话（要 note 或 category）。 */
+  kind: z.enum(['message', 'session']),
+  rating: z.enum(['positive', 'negative']).optional(),
+  /** 指向 `message/user|assistant` 的 seq（kind=message 时必填——值校验在 fold/助手层）。 */
+  messageSeq: z.number().int().optional(),
+  category: z.string().optional(),
+  note: z.string().optional(),
+})
+
+/** 撤回（dsh `MessageFeedbackDelete` 原文：*Log-only deletion; earlier ratings and notes remain in the log*）。 */
+const FeedbackRetractedSchema = BaseEventSchema.extend({
+  type: z.literal('feedback/retracted'),
+  id: z.string(),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
+  FeedbackRecordedSchema,
+  FeedbackRetractedSchema,
   AskRequestedSchema,
   AskAnsweredSchema,
   InboxQueuedSchema,
@@ -566,6 +591,8 @@ export const SessionEvent = z.discriminatedUnion('type', [
 
 export type SessionEvent = z.infer<typeof SessionEvent>
 export type SessionCreated = z.infer<typeof SessionCreatedSchema>
+export type FeedbackRecorded = z.infer<typeof FeedbackRecordedSchema>
+export type FeedbackRetracted = z.infer<typeof FeedbackRetractedSchema>
 export type AskRequested = z.infer<typeof AskRequestedSchema>
 export type AskAnswered = z.infer<typeof AskAnsweredSchema>
 export type InboxQueued = z.infer<typeof InboxQueuedSchema>
