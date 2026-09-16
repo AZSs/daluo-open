@@ -76,6 +76,41 @@ async function seedWaiting(cwd: string, name: string): Promise<void> {
   await f.append(log, { type: 'ask/requested', id: 'ask-1', kind: 'permission', question: '要跑 rm 吗？' })
 }
 
+describe('存量会话里说话 = 续跑它（不另开会话）', () => {
+  it('★ 同一个 logFile 发两次：只**一个**会话文件、sessionId 不变、两条 user 消息都在里面', async () => {
+    // 这条不变量是用户实测反馈的 bug 的另一半：页面此前无条件新建文件名，于是在旧会话里提问会另开会话。
+    // 服务端这边本来就对（runner 用日志自己的 sessionId），但没有判据钉着——补上，别让它悄悄退化。
+    const root = await tempDir()
+    await mkdir(sessionsDirOf(root), { recursive: true })
+    const h = await startServer(root)
+    try {
+      const post = (prompt: string) => fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { cookie: h.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt, logFile: 'again.jsonl', stream: true }),
+      })
+      expect((await post('第一句')).status).toBe(200)
+      const file = join(sessionsDirOf(root), 'again.jsonl')
+      const afterFirst = (await EventLog.restore(file)).state.sessionId
+      expect(afterFirst, '第一次请求会给这个会话一个 id').toBeTruthy()
+      expect((await post('第二句')).status).toBe(200)
+
+      const all = await rows(h)
+      const same = all.filter((r) => r.name === 'again.jsonl')
+      expect(same.length, '两次发送只该有一个文件').toBe(1)
+      expect(all.filter((r) => r.name !== 'again.jsonl').length, '不该多出别的会话文件').toBe(0)
+
+      const log = await EventLog.restore(file)
+      const users = log.snapshot().filter((e) => e.type === 'message/user').map((e) => (e as { content?: string }).content)
+      expect(users).toEqual(['第一句', '第二句'])
+      expect(log.state.sessionId, '**第二次请求不该改写 sessionId**（续跑沿用日志自己那个）').toBe(afterFirst)
+      // 会话只被 create 一次（第二次是续跑，不该再写一个 session/created）
+      expect(log.snapshot().filter((e) => e.type === 'session/created').length).toBe(1)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+})
+
 describe('会话行状态', () => {
   it('★ 没有状态就不给键（缺项不占位：不写 waiting:false 这种假事实）', async () => {
     const root = await tempDir()

@@ -671,6 +671,30 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 33：在**存量会话**里说话 = 续跑它（用户实测反馈的真 bug：此前会另开一个新会话）', () => {
+    // 接线：发送时按"有没有当前会话"决定文件名——有就沿用，没有才新建
+    expect(UI_JS).toContain('var isNew = current === null')
+    expect(UI_JS).toContain("var name = isNew ? 's-' + Date.now() + '.jsonl' : current")
+    expect(UI_JS).toContain('if (isNew) subscribe(name)')
+    // **续跑时不该再编一个 sessionId**（服务端续跑会用日志自己那个；编了反而会让第一次的 id 被改写）。
+    // 这里按**位置取片段**而不是整串匹配：那一行里有正则的反斜杠，而 UI_JS 是模板煮过的一道字符串，
+    // 在判据里写它要再数一层转义（当天已经在两处栽过），位置断言既躲开转义又能说清"它挂在 isNew 里"。
+    const sidAt = UI_JS.indexOf('sessionId: name.replace(')
+    expect(sidAt, '续跑/新建那条路上的 sessionId 拼接必须在').toBeGreaterThan(0)
+    expect(UI_JS.slice(sidAt - 40, sidAt), '它必须挂在 isNew 条件里（续跑不编 id）').toContain('isNew ?')
+    // 阳性对照：空态仍然要新建（别把"续跑"做成"永远复用同一个文件"）
+    expect(UI_JS, '空态新建那条路必须还在').toContain("'s-' + Date.now() + '.jsonl'")
+    // 提示语随处境变：空态说"这句会开一个新会话"，选了会话说"接着说"
+    expect(UI_JS).toContain("'问点什么——这句会开一个新会话")
+    expect(UI_JS).toContain("'接着说（发到这个会话里")
+    // **连调用点一起断**：只断函数名的话，删掉某一处调用照样绿（当天第二次栽在这上面）
+    expect(UI_JS).toContain('syncPlaceholder() // 提示语改成"接着说"')
+    expect(UI_JS).toContain('syncPlaceholder() // 初始提示语按')
+    // 续跑也要**重开**实时流并断言它是无条件调用（`if (isNew) openLive(...)` 会让续跑看不到流式输出）
+    expect(UI_JS).toContain('\n    openLive(name) //')
+    expect(UI_JS, '续跑那条路不能被 isNew 挡住').not.toContain('if (isNew) openLive(')
+  })
+
   it('★ 判据 32：会话行状态点（等你拍板 > 运行中 > 不画）', () => {
     const html = uiHtml('', '')
     expect(html).toContain('.dot{width:6px;height:6px')
