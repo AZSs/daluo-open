@@ -1,0 +1,113 @@
+# 输入队列与 mid-turn steer（inbox）
+
+> 状态：**proposed（2026-09-15）**。`TODO.md`「对齐 dsh Web 端」里程碑 **M2-11**。
+> 现有资产（**先复核再动手**的结论）：mid-turn steer 的**接缝已经存在**——
+> `RunInput.messageInbox?: () => string | undefined`，`request-step.ts:57-67` 在**每轮 request 前**取一条，
+> append 成 `message/user`，于是本轮 request 就带着它发出去（注释原文「中途改方向/补充」），
+> 子代理与异步代理已在用（`async-agent.ts:93-98` 的进程内 registry）。
+> 所以本里程碑不是「造 steer」，而是把队列做成**持久的、可编辑的、会话级的**那一层。
+
+## Problem Statement
+
+三处缺口，都可证：
+
+1. **队列不持久**：现有的 inbox 是**进程内** registry（`asyncAgent.ts` 的 `Map<agentId, string[]>`）——
+   进程一停就没了，日志里查不到「用户排在队里的话」。会话的真相是 JSONL，队列是会话状态，不能活在内存里。
+2. **只有 steer 一种 placement**：现有 `() => string | undefined` 的语义是「下一轮 request 就带上」（= steer）。
+   dsh 有**三种**：`SessionQueuedItem.placement: 'queued' | 'steering' | 'context'`
+   （`.scratch/dsh-latest/packages/api/session-controller/src/types.ts:529`），
+   并且 prompt 提交时就分档：`SessionPromptRequest.mode: 'queue' | 'steer'`（同文件 `:311`）。
+   `queue` 的语义是「**这一轮结束后**再当下一轮的输入」，不是打断当前轮。
+3. **待发项不可改**：dsh 的 `QueueAction = {kind:'edit', content} | {kind:'remove'} | {kind:'steer'}`
+   （同文件 `:153`）作用在 `updateQueue` 上——「Mutate one still-pending queue occurrence on a live Agent」。
+   我们既没有 edit 也没有 remove。
+
+## Solution
+
+### 决策 1：队列是**日志里的事实**，不是内存结构
+
+新增三个事件 + `message/user` 加一个 optional 字段（`spec/session-event.md` 契约演进）：
+
+| 事件 / 字段 | 内容 | 说明 |
+|---|---|---|
+| `inbox/queued` | `id`、`content`、`placement: 'queued' \| 'steering'` | 入队（**接受**即落盘——UI 据此显示待发项） |
+| `inbox/edited` | `id`、`content` | 改内容（dsh `{kind:'edit'}`） |
+| `inbox/removed` | `id` | 移出队列（dsh `{kind:'remove'}`；**不删历史**，只是标记不再待发） |
+| `message/user.inboxId?` | 投递回执 | 该 user 消息来自哪条待发项——**投递即此事件**（对齐团队消息的 queued/delivered：`fold.ts:42-46` 的 `pending = queued − delivered`，也正是 dsh `rpcId` 的用途：客户端据此把本地回声退休） |
+
+`fold` 投影出 `inbox: { pending: InboxItem[] }`，`pending = queued − removed − delivered`，编辑取最新值。
+**placement 的变更**（`queue ⇄ steering`）就用 dsh 的第三个动作 `steer`：写一条 `inbox/edited`？
+不行——那是改内容。故 `inbox/queued` 的 `placement` 由**同 id 再写一条**表示改档：`inbox/requeued { id, placement }`。
+（如实记：这是我对 dsh 三动作的**扩写**——dsh 的 `{kind:'steer'}` 语义是「把这条提升为 steering」，
+但我们还需要反向（降回 queue），一个「改档」事件比两个方向的事件更省。多出来的这一个是**我们独有**的，
+不假装对齐。）
+
+### 决策 2：steer 复用**既有接缝**，队列的消费者就是 `messageInbox`
+
+- **不新造第二套**：`request-step` 已经每轮 request 前问一次 `ctx.messageInbox()`，
+  所以宿主只要接上「从**日志**里取一条 `steering` 待发项」即可——主会话与子代理同一条路。
+- **投递回执**：`messageInbox` 的返回类型从 `string | undefined` 改为
+  `{ content: string; inboxId?: string } | undefined`，让 request-step 在 append `message/user` 时带上 `inboxId`。
+  这是**内部接缝的签名变化**（唯一既有调用方是 `async-agent` registry，改成不带 id 即可）——不改就做不到
+  「投递后不再重复投递」（待发项会每轮重复送上）。
+- **placement 与投递时机**：
+  - `steering`：`messageInbox` 每轮取一条 → 本轮 request 立刻带上（**mid-turn steer**）。
+  - `queued`：**这一轮跑完之后**当新一回合的输入。实现放在 `AgentRunner.run` 内：
+    一个「回合循环」——`scheduler.run()` 返回后若还有 `queued` 待发项，投递一条并**重建 scheduler**
+    （新的 `fromSeq` 与新的 repeat tracker）继续跑，直到队列空或撞上限。
+    为什么重建 scheduler 而不是复用：`completion-guard` 的窗口是 `fromSeq`、`repeat-guard` 的 tracker 是 per-run
+    ——本仓自己的注释写着「**每 run 新 tracker（用户介入即新 run → 链重置）**」，而一条 queued 输入正是用户介入。
+    复用会把第一回合的窗口/计数带进第二回合（完成契约会被第一回合的声明「顺带满足」）。
+  - **上限**：同一 `run()` 内消费的 queued 回合数有上限（`MAX_QUEUED_TURNS_PER_RUN = 16`，超限即收尾并如实说明）
+    ——没有上限的话，一个持续入队的宿主能让 `run()` 永不返回。**每回合的预算照常累加**（同一 run 的 maxTurns）。
+
+### 决策 3：编辑/删除是**core 助手**（单一校验源），CLI 只是薄壳
+
+`packages/core/src/session/inbox.ts`：
+`enqueueInput(log, { content, placement })` / `editInput(log, id, content)` / `removeInput(log, id)` /
+`requeueInput(log, id, placement)` / `takePendingInput(log, placement)`（**取一条并投递**，带 `inboxId`）。
+校验全在这里：内容非空、id 未投递未移除（对已投递项 edit/remove → fail loud，不静默）；
+错误类型沿用 `LifecycleUserError`（CLI 映射 exit 2，与 `daluo session` 同款）。
+
+**CLI**：`daluo queue add <会话文件> <文本> [--steer]` / `daluo queue ls <会话文件>` /
+`daluo queue rm <会话文件> <itemId>` / `daluo queue steer <会话文件> <itemId>`。
+**它真的有用**（不是陪衬）：队列在日志里，所以**另一个进程**可以在会话跑着的时候入队/编辑/删除。
+
+**跨进程的边界（如实记）**：**运行中的会话不会看见另一个进程后写的入队事件**——
+`EventLog` 是单写者模型（append 前校验 `dev/ino/size`，外部改动即拒），没有 reload/merge 机制。
+所以：同进程宿主（HTTP server / TUI / 未来的 UI，它们持有同一个 `EventLog` 实例）**能** mid-turn steer；
+另一个进程的 CLI 入队会在**下一次 run**（`--resume`）时才被消费。
+这条边界来自既有设计（`spec/event-log.md` 的单写者纪律），本里程碑不动它，只把它写清楚。
+
+**归档/取消不丢队列**（对齐 dsh `cancel` 的 "without dropping its pending inbox"）：队列在日志里，
+中断/归档/改名都不触碰 `inbox/*` 事件——`cancel` 本来就只中止当前回合，无需新机制。
+
+## Testing Decisions
+
+1. **schema**：三个新事件 + `message/user.inboxId` 合法 parse；坏样本（空 content、placement 非枚举值、id 缺失）fail loud；
+   不带 `inboxId` 的 `message/user`、不带新事件的旧日志**仍合法**（零迁移，演进防线全绿）。
+2. **fold**：`pending` 的推导 = queued − removed − delivered；编辑取最新值；改档生效；
+   **投递过的项不再出现在 pending**（`message/user.inboxId` 起回执作用）；`failures` 对非法流转（编辑已投递项等）拒应用 + 记录。
+3. **core 助手**：非空校验；对未知 id / 已投递 / 已移除的 edit·remove·requeue → fail loud（不静默）；
+   `takePendingInput` FIFO 且**只取对应 placement**。
+4. **E2E 真跑（判据的核心）**：mock LLM + 真 `AgentRunner.run`：
+   - **steer 真改变下一轮请求**：run 进行中（第一轮工具调用之后）入队一条 `steering`，
+     断言**下一轮 request body 里含该文本**（不是只落盘）；
+   - **queued 是下一回合**：跑完当前回合后自动开新回合，且新回合的 request 含该文本、`inboxId` 在 `message/user` 上；
+   - **运行中可编辑/删除**：入队两条，编辑其中一条、删除另一条 → 断言最终只投递了编辑后的那条；
+   - **上限**：入队超过 `MAX_QUEUED_TURNS_PER_RUN` 条 → 收尾并如实说明（不无限跑）。
+5. **CLI E2E**：`queue add/ls/rm/steer` 真文件往返；`ls` 显示 id/content/placement；错参 → exit 2。
+
+**变异记录**（断言式：命中恰好 1 次 + 还原核 md5 + 前后基线）：
+① 去掉内容非空校验 → 判据 3 红；② `pending` 不减 delivered → 判据 2 红；
+③ `takePendingInput` 不分 placement → 判据 3 红；④ 去掉 queued 回合循环 → 判据 4 红；
+⑤ 投递不带 `inboxId` → 判据 2/4 红；⑥ 去掉 queued 回合上限 → 判据 4 的上限用例红。
+
+## Out of Scope（本文不排，附理由）
+
+1. **HTTP 端点**（`POST /queue` 等）：与 UI 批次一起做（M1-2/M1-3/M2-1 同款结论：单做只能得到半截 API）。
+2. **运行中跨进程可见**：见决策 3 的边界（要它就得先做「并发写者/reload-merge」，那是另一个决定）。
+3. **`placement: 'context'`**（dsh 的第三种：只进上下文、不成回合）：本里程碑不做——它与「记忆/动态上下文块」
+   那一层重叠（`spec/a4-memory.md` 的 autoRecall），硬做等于给同一个需求开第二个入口。**不假装对齐，明确不做**。
+4. **附件**（`PromptContentPart` 里的图片等）：依赖 M2-13 的附件通路。
+5. **队列的 UI**（待发气泡、拖拽排序）：里程碑 3。

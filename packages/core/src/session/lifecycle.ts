@@ -18,13 +18,16 @@ import type { SessionEvent as SessionEventType } from './event/schema.ts'
  */
 export class LifecycleUserError extends Error {}
 
-/** 事件的「下一个 seq」（seq 从 1 起单调 +1，长度即末条 seq——loadEvents 已保证密度）。 */
-function nextSeq(log: EventLog): number {
+/**
+ * 事件的「下一个 seq」（seq 从 1 起单调 +1，长度即末条 seq——loadEvents 已保证密度）。
+ * 导出供 inbox 助手复用（单一口径；各写一份必漂移）。
+ */
+export function nextSeq(log: EventLog): number {
   return log.snapshot().length + 1
 }
 
-/** 会话 sessionId（无 session/created 的空会话没有可操作的身份——fail loud）。 */
-function requireSessionId(log: EventLog, who: string): string {
+/** 会话 sessionId（无 session/created 的空会话没有可操作的身份——fail loud）。导出同 nextSeq。 */
+export function requireSessionId(log: EventLog, who: string): string {
   const sessionId = log.state.sessionId
   if (!sessionId) {
     throw new LifecycleUserError(`${who}: 日志无 sessionId（空会话没有${who === 'forkSession' ? '可 fork 的前缀' : '可操作的身份'}）`)
