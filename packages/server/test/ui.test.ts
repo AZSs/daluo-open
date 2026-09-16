@@ -1,0 +1,94 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * Web UI 第一片（spec/web-ui.md）：页面与脚本真的发得出来、**真的接了那几个端点**、
+ * 且**结构上不可能**偷偷联网或注入（零外部引用 / 零 innerHTML / CSP）。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-ui-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+async function startServer(cwd: string): Promise<{ base: string; cookie: string; close: () => Promise<void> }> {
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
+    new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
+  const server = createDaluoServer({ llm, cwd, guardian: false })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const auth = await fetch(`${base}/auth`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+  })
+  const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+  return { base, cookie, close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) } }
+}
+
+describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
+  it('★ 判据 1：`/` 带 cookie → 200 + html + CSP；无 cookie → 401', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      expect((await fetch(`${h.base}/`)).status).toBe(401)
+      const res = await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toContain('text/html')
+      const csp = res.headers.get('content-security-policy') ?? ''
+      expect(csp).toContain("script-src 'self'")
+      expect(csp).toContain("connect-src 'self'")
+      expect(csp).toContain("default-src 'none'")
+      expect(await res.text()).toContain('/ui.js')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 2：`/ui.js` 发得出来，且**真的接了**那三个端点（不是长得像 UI）', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const res = await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toContain('application/javascript')
+      const js = await res.text()
+      expect(js).toContain("new EventSource('/events?session=") // 实时流（M1-1b）
+      expect(js).toContain("'/answer'") // 审批应答（M2-12）
+      expect(js).toContain("'/sessions/export?session='") // 导出（M2-13）
+      expect(js).toContain("fetch('/chat'") // 发消息
+      expect(js).toContain("fetch('/sessions')") // 列会话
+      // 审批条：ask/requested → 就地拍板（否则这一片就白接了 M2-12）
+      expect(js).toContain("ev.type === 'ask/requested'")
+      expect(js).toContain('showAsk')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 3+4：**零外部引用**、**零 innerHTML**（结构门，不靠 CSP 兜）', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      for (const [what, text] of [['html', html], ['js', js]] as const) {
+        expect(text, `${what} 不得有外部地址`).not.toMatch(/https?:\/\//)
+        expect(text, `${what} 不得用 innerHTML`).not.toContain('innerHTML')
+      }
+      // 阳性对照：这断言不是「因为文里什么都没有」——正文里确实有可渲染内容
+      expect(html).toContain('daluo')
+      expect(js).toContain('createElement')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+})
