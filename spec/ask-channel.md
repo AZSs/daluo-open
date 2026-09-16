@@ -57,6 +57,12 @@ createAskChannel(log, opts) → { askUser, askQuestion, ask(id, decision) }
   应答必须由**持有同一实例**的那个进程写入。这正好匹配目标架构：`daluo serve` **同进程**既跑会话又服务 UI。
   跨进程应答（另一个终端去批）**不在本里程碑**（要它得先做并发写者/reload-merge，与 M2-11 同一条边界）。
 - **无 `expiresAt`/无宿主**：不装通道 ⇒ **fail-safe deny 照旧**（`spec/c1-permission-ask.md` 判据 3 不破）。
+- **一条必须如实记的语义后果**（2026-09-15，由既有用例抓出来）：服务器**缺省装通道**之后，
+  「命中 ask → 立刻拒」变成「**没人答 → 超时后拒**」——**fail-safe 的结果不变（不放行）**，
+  变的是**延迟**（从瞬时变成有界等待，默认 5 分钟）。这条在 `daluo serve`（人可能在浏览器前）是想要的，
+  但内嵌脚本场景会白等——故 `askTimeoutMs` 是显式旋钮（测试与脚本按需收紧）。
+  既有那条用例（`server-assembly.test.ts` 的「无 askUser 通道 → fail-safe deny」）已按新语义改写：
+  收紧到 300ms，断言「文件没写 + 日志里留下 `reason:'timeout'`」——**结果不变、留下痕迹**。
 
 ### 决策 3：服务器侧接管（`daluo serve` 内建通道）
 
