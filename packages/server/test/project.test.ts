@@ -238,8 +238,17 @@ describe('项目选择与切换（spec/settings.md 决策 2/3）', () => {
       const chat = fetch(`${h.base}/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
         body: JSON.stringify({ prompt: '慢一点', logFile: 'sbusy.jsonl' }),
-      })
-      await new Promise((r) => setTimeout(r, 150)) // 让通道建起来
+      }).catch(() => undefined)
+      // 等产品自己的信号（`/running` = channels.has），不用固定 sleep——并行负载下 sleep 会漂
+      let isRunning = false
+      for (let i = 0; i < 60 && !isRunning; i++) {
+        await new Promise((r) => setTimeout(r, 50))
+        const state = await fetch(`${h.base}/running?session=sbusy.jsonl`, { headers: { cookie: h.cookie } })
+          .then((r) => r.json() as Promise<{ running?: boolean }>)
+          .catch(() => ({ running: false }))
+        isRunning = state.running === true
+      }
+      expect(isRunning, '先要真的在跑').toBe(true)
       const busy = await switchTo(h, projectB)
       expect(busy.status).toBe(409)
       expect(busy.body.code).toBe('busy')

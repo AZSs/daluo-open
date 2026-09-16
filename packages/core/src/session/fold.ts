@@ -118,6 +118,8 @@ export interface FoldedSession {
   goal?: Goal
   /** 会话显示名（session/renamed 最新值；元数据，compaction 不触碰——同 goal/todos 既有约定）。 */
   title?: string
+  /** 会话内模型（session/model-changed 最新值；缺省 undefined = 用配置默认）。 */
+  model?: string
   /** 归档位（session/archived 最新值；缺省 false；compaction 不触碰）。 */
   archived: boolean
   /** fork 出生记录（随 `session/created` 一起来：源文件名 / 切割 seq / 源 sessionId）。 */
@@ -412,6 +414,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 显示名（spec/session-lifecycle.md）：最新值覆盖。元数据事件——不进 messages、
       // fold 自有字段、不被 compaction 触碰（同 goal/todos 的既有处理）。
       state.title = event.title
+      return state
+    case 'session/model-changed':
+      // 会话模型（spec/session-model.md 决策 1）：最新值覆盖。元数据事件——不进 messages、
+      // 不被 compaction 触碰（同 session/renamed/goal/todos 的既有处理）。
+      state.model = event.model
       return state
     case 'session/archived':
       // 归档位（spec/session-lifecycle.md）：同一状态位的翻转（单类型带布尔，对齐 goal/set 的
