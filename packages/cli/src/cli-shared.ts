@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
-  createPolicy, createLspAssembly, parseLspServersEnv,
+  assembleDecisionContext, createLspAssembly, parseLspServersEnv,
   daluoTools,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
@@ -15,9 +15,8 @@ import {
 } from '@daluo/core'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
-  applyPostExecuteDiag, createGuardianListener, createEscalationTool,
+  createEscalationTool,
   rememberTool, recallTool, createSessionSearchTool, ProfileEscalation,
-  type DiagnosticsProbeFn,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
@@ -44,21 +43,6 @@ export function loadDotEnv(file: string): Record<string, string> {
 export {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf,
-}
-
-/**
- * 默认安全装配（spec/policy.md + sandbox.md）：把权限策略挂上 tools/pre-execute 决策点——
- * cwd 白名单 + bash 禁命令（DEFAULT_FORBIDDEN）+ bash OS 沙箱注入（darwin sandbox-exec）。
- * 让真实 CLI/server 会话默认受保护（agent 的 bash 不是裸执行）。run/chat/server 建 decision 后调用。
- * opts.getProfile：escalation 可变 profile（低档起步，运行时升级）。
- */
-export function applyDefaultPolicy(decision: Context, cwd: string, opts?: { profile?: PolicyProfile; getProfile?: () => PolicyProfile }): void {
-  decision.on('tools/pre-execute', createPolicy({
-    cwd,
-    enableBashSandbox: true,
-    ...(opts?.profile ? { profile: opts.profile } : {}),
-    ...(opts?.getProfile ? { getProfile: opts.getProfile } : {}),
-  }))
 }
 
 /** 解析 DALUO_PROFILE env（缺省 danger-full；低档 = escalation 起步档）。 */
@@ -168,6 +152,11 @@ export async function setupSession(input: {
   confirm?: (question: string) => Promise<boolean>
   /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
   configHome?: string
+  /**
+   * 插件装载汇报通道（缺省写 stderr）。`spec/plugin-system.md` 决策 7：装了什么要看得见；
+   * 测试与"每条请求都装配一次"的载体可注入收集器/静默。
+   */
+  pluginReport?: (line: string) => void
 }): Promise<SessionSetup> {
   const cwd = input.cwd
   // 凭证优先级链（spec：首次体验批次2）：process.env > 用户配置 > 项目 .env。
@@ -191,16 +180,23 @@ export async function setupSession(input: {
   }
   const config = loadLlmConfig(env)
   const llm = new LlmClient(config)
-  const decision = new Context()
   const profile = parseProfileEnv(env)
   const esc = setupEscalation(profile)
   const getProfile = (): PolicyProfile => esc?.escalation.profile ?? profile
-  applyDefaultPolicy(decision, cwd, { profile, getProfile })
-  applyGuardian(decision, llm)
 
   const memory = await restoreMemoryStores(cwd)
   const assembly = await assembleTools({ cwd, env, memory })
-  if (assembly.probe) applyPostExecuteDiag(decision, assembly.probe)
+  // 决策点装配（spec/plugin-system.md 决策 6）：**三入口同源的一份**——内置三条
+  // （policy → guardian → after-edit-diag，顺序即安全语义）+ 用户插件（`daluo.plugins.ts`）。
+  // 触发顺序仍是「先建工具装配再建决策点」：后置诊断要等 buildTools 给出 probe。
+  const plugins = await assembleDecisionContext({
+    cwd, env,
+    policy: { profile, getProfile },
+    guardianLlm: llm,
+    ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
+    ...(input.pluginReport ? { report: input.pluginReport } : {}),
+  })
+  const decision = plugins.ctx
   // escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）
   if (esc && input.confirm) {
     assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
@@ -234,17 +230,6 @@ export async function setupSession(input: {
     planMode: parsePlanModeEnv(env),
   }
 }
-
-/**
- * Guardian LLM 审查装配（spec/guardian，对齐 codex guardian）：高风险工具（edit/write/multiedit/bash）
- * 执行前经只读 LLM 审查，三态 approve/deny/review + 断路器 fail-closed。挂在 tools/execute（async around）。
- */
-export function applyGuardian(decision: Context, llm: LlmClient): void {
-  decision.on('tools/execute', createGuardianListener(llm))
-}
-
-// 后置诊断装配（spec/c3-lsp.md 演进）：从 core re-export——cli 层无需自己实现 post-execute diag 逻辑。
-export { applyPostExecuteDiag }
 
 /**
  * 工具装配**已移入 core**（`@daluo/core` 的 `assembleTools`）——CLI / HTTP server / MCP server

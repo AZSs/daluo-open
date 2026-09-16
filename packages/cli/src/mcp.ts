@@ -16,9 +16,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { Context } from '@daluo/cordis'
-import { ToolRegistry, executeCall, serveMcpStdio } from '@daluo/core'
+import { ToolRegistry, assembleDecisionContext, executeCall, serveMcpStdio } from '@daluo/core'
 import type { ToolOutcome } from '@daluo/core'
-import { assembleTools, applyDefaultPolicy, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
+import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
 import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
 
 /** 版本单一来源：读本包 package.json（源码直跑与 bundle 产物都能对上）。 */
@@ -44,8 +44,13 @@ export interface McpCommandInput {
 export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const memory = await restoreMemoryStores(cmd.cwd)
   const assembly = await assembleTools({ cwd: cmd.cwd, env: cmd.env, memory })
-  const decision = new Context()
-  applyDefaultPolicy(decision, cmd.cwd, { profile: parseProfileEnv(cmd.env) })
+  // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/server **同一份**（MCP 无 LLM/无 LSP ⇒
+  // 只出 policy 一条；用户插件在这里同样生效）。
+  const decision = (await assembleDecisionContext({
+    cwd: cmd.cwd,
+    env: cmd.env,
+    policy: { profile: parseProfileEnv(cmd.env) },
+  })).ctx
   const registry = new ToolRegistry()
   registry.registerMany(assembly.tools)
   // 服务生命周期内共用（见文件头：否则 read-first 门对外部客户端不可通过）
