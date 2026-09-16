@@ -1,6 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { RUN_AGENT, createRunAgentTool, runAgentCompactBudget } from '../src/mcp-agent.ts'
 
@@ -13,6 +15,29 @@ import { RUN_AGENT, createRunAgentTool, runAgentCompactBudget } from '../src/mcp
  * ② `readOnly: false`（会改文件/跑命令）——默认只读收窄必须挡住它，只有 `--all-tools` 才暴露；
  * ③ **凭证惰性**：缺凭证时是「调用时报可读错误」，不是在服务启动时炸（纯工具服务不需要 key）。
  */
+
+/**
+ * 项目目录一律用临时目录。
+ *
+ * **此前的写法是个真 bug**：fixture 写成 `resolve('D:/tmp/proj-a')`——在 Windows 上那是绝对路径，
+ * 但在 macOS/Linux 上 `resolve` 把它并到**进程 cwd** 下 ⇒ 变成仓库里的相对路径 `./D:/tmp/proj-a`，
+ * 而 `createRunAgentTool` 会 mkdir 会话目录 ⇒ **每次跑测试都在工作目录里造出一棵 `D:/` 树**
+ * （2026-09-16 在仓库根发现被重建的 `D:` 才顺着查出来）。这里这些路径只是「某个 cwd」，
+ * 与 Windows 路径语义无关，所以正解是临时目录。
+ */
+const dirs: string[] = []
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+async function tempProject(name: string): Promise<string> {
+  const root = dirs.length > 0 ? dirs[0]! : await (async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-mcp-agent-'))
+    dirs.push(dir)
+    return dir
+  })()
+  return join(root, name)
+}
 
 const deps = (cwd: string, env: Record<string, string | undefined> = {}) => ({
   cwd,
@@ -41,10 +66,10 @@ describe('run_agent：入参边界与暴露语义', () => {
   })
 
   it('★ session_file 越界（项目外 / 路径穿越）一律拒——白名单先于凭证检查', async () => {
-    const cwd = resolve('D:/tmp/proj-a')
+    const cwd = await tempProject('proj-a')
     const tool = createRunAgentTool(deps(cwd)) // env 空：若白名单放行，报的会是「缺凭证」
     for (const bad of [
-      join(resolve('D:/tmp'), 'other', 's.jsonl'), // 项目外
+      join(dirname(cwd), 'other', 's.jsonl'), // 项目外
       join(cwd, '.daluo', 'sessions', '..', '..', 'evil.jsonl'), // 穿越
       join(cwd, 's.jsonl'), // 项目内但不在 sessions/
     ]) {
@@ -55,7 +80,7 @@ describe('run_agent：入参边界与暴露语义', () => {
   })
 
   it('session_file 合法（sessions/ 内）→ 过白名单，然后才是「缺 LLM 凭证」', async () => {
-    const cwd = resolve('D:/tmp/proj-b')
+    const cwd = await tempProject('proj-b')
     const tool = createRunAgentTool(deps(cwd))
     const out = await tool.run({ prompt: '干活', session_file: join(cwd, '.daluo', 'sessions', 's-1.jsonl') })
     expect(out).toMatchObject({ kind: 'error' })
@@ -63,7 +88,7 @@ describe('run_agent：入参边界与暴露语义', () => {
   })
 
   it('无 session_file → 不校验路径，同样走到凭证检查（惰性：服务启动不因缺 key 而失败）', async () => {
-    const tool = createRunAgentTool(deps(resolve('D:/tmp/proj-c')))
+    const tool = createRunAgentTool(deps(await tempProject('proj-c')))
     const out = await tool.run({ prompt: '干活' })
     expect(out).toMatchObject({ kind: 'error' })
     expect(out.kind === 'error' && out.message).toContain('DALUO_LLM_BASE_URL')
