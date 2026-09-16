@@ -403,6 +403,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 会话目标（spec/goal.md）：upsert 覆盖（唯一目标），fold 自有字段、不被 compaction 触碰。
       state.goal = { goalId: event.goalId, objective: event.objective, status: event.status, ...(event.criteria ? { criteria: event.criteria } : {}) }
       return state
+    case 'goal/cleared':
+      // 清空当前目标（spec/goal-ops.md 决策 3）：**墓碑留在日志里**，投影只是「不再有当前目标」。
+      // 与当前 goalId 不一致时不动（清错目标不该静悄悄生效）；写入侧由助手 fail loud。
+      if (state.goal?.goalId === event.goalId) state.goal = undefined
+      return state
     case 'session/renamed':
       // 显示名（spec/session-lifecycle.md）：最新值覆盖。元数据事件——不进 messages、
       // fold 自有字段、不被 compaction 触碰（同 goal/todos 的既有处理）。

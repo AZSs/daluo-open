@@ -537,6 +537,18 @@ const AskAnsweredSchema = BaseEventSchema.extend({
  * **元数据**（不进 messages）——这正是 dsh 那句话的实现方式：「authoritative log-only event and
  * **does not start model work**」（`feedback/command-feedback/src/index.ts:4-7`）。
  */
+/**
+ * 清空当前目标（spec/goal-ops.md 决策 3）：**留墓碑与历史**——对齐 dsh 的
+ * "Clear the current goal while **retaining a durable tombstone and history**"
+ * （`.scratch/dsh-latest/packages/goal/goal/src/index.ts:426` 的 `@Remote('clear')`）。
+ * upsert 的 `goal/set` 表达不了「不再有目标」，故另立一个事件。
+ */
+const GoalClearedSchema = BaseEventSchema.extend({
+  type: z.literal('goal/cleared'),
+  /** 被清掉的那个目标 id（防「清错了目标」——fold 只在与当前目标一致时生效）。 */
+  goalId: z.string(),
+})
+
 const FeedbackRecordedSchema = BaseEventSchema.extend({
   type: z.literal('feedback/recorded'),
   id: z.string(),
@@ -576,6 +588,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   TodoUpdateSchema,
   PlanModeSchema,
   GoalSetSchema,
+  GoalClearedSchema,
   WorkflowStartSchema,
   WorkflowEndSchema,
   TeamMemberCreateSchema,
@@ -613,6 +626,7 @@ export type TodoUpdate = z.infer<typeof TodoUpdateSchema>
 export type PlanMode = z.infer<typeof PlanModeSchema>
 export type Goal = z.infer<typeof GoalSchema>
 export type GoalSet = z.infer<typeof GoalSetSchema>
+export type GoalCleared = z.infer<typeof GoalClearedSchema>
 export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>
 export type WorkflowStart = z.infer<typeof WorkflowStartSchema>
 export type WorkflowEnd = z.infer<typeof WorkflowEndSchema>
