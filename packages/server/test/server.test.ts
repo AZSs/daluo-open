@@ -262,8 +262,8 @@ describe('传输载体：围栏与授权', () => {
       expect(ok.status).toBe(200)
       expect(ok.headers.get('content-type')).toContain('text/html')
       const html = await ok.text()
-      expect(html).toContain('/chat')
-      expect(html).toContain('还没有 Web UI') // 不摆空壳：如实标注前端在里程碑 3
+      expect(html).toContain('/ui.js') // 2026-09-15（M3 第一片）：`/` 的占位页已换成能用的 UI 页
+      expect(html).not.toContain('还没有 Web UI') // 占位页那一版如实标注过「前端在里程碑 3」——现在它来了
       expect((await fetch(`${base}/`)).status).toBe(401)
     })
   })
