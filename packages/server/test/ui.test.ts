@@ -608,6 +608,25 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("card.card.setAttribute('data-kind', 类)")
   })
 
+  it('★ 判据 23：插件行——页面**只画**，值读写都走 /plugin-ui（没有插件就不画那一块）', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = (await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text())
+      // 容器在，且缺省是 hidden（没有插件行时整块不出现——空的标题区也是空壳）
+      expect(html).toContain('id="plugin-rows"')
+      expect(html).toMatch(/id="plugin-rows"[^>]*hidden/)
+      const js = (await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text())
+      expect(js).toContain("fetch('/plugin-ui')") // 读
+      expect(js).toContain("'/plugin-ui', { method: 'POST'") // 写
+      expect(js).toContain('renderPluginRows')
+      expect(js).toContain('loadPluginRows') // 设置面板打开时现问
+      // 页面不认识的行**如实说**，不猜（本片只画两种形状）
+      expect(js).toContain('这个控件本页不认')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 判据 22：外观层——品牌/图标/空状态 hero，且**不含任何外部资源**（图标一律内联 SVG）', async () => {
     const h = await startServer(await tempDir())
     try {

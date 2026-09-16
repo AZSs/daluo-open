@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 264,
+  "count": 274,
   "exports": [
     {
       "name": "AgentRunner",
@@ -377,6 +377,14 @@
       "kind": "value"
     },
     {
+      "name": "PLUGIN_UI_SERVICE",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGIN_UI_TEXT_MAX",
+      "kind": "value"
+    },
+    {
       "name": "PendingRequest",
       "kind": "type"
     },
@@ -398,6 +406,26 @@
     },
     {
       "name": "PluginLoadError",
+      "kind": "both"
+    },
+    {
+      "name": "PluginUiNotFoundError",
+      "kind": "both"
+    },
+    {
+      "name": "PluginUiRegistry",
+      "kind": "both"
+    },
+    {
+      "name": "PluginUiRow",
+      "kind": "type"
+    },
+    {
+      "name": "PluginUiRowView",
+      "kind": "type"
+    },
+    {
+      "name": "PluginUiValueError",
       "kind": "both"
     },
     {
@@ -969,6 +997,10 @@
       "kind": "value"
     },
     {
+      "name": "normalizeValue",
+      "kind": "value"
+    },
+    {
       "name": "parseLspServersEnv",
       "kind": "value"
     },
@@ -986,6 +1018,10 @@
     },
     {
       "name": "pluginFromExports",
+      "kind": "value"
+    },
+    {
+      "name": "pluginUiProvider",
       "kind": "value"
     },
     {
@@ -1018,6 +1054,10 @@
     },
     {
       "name": "restoreMemoryStores",
+      "kind": "value"
+    },
+    {
+      "name": "rowProblem",
       "kind": "value"
     },
     {

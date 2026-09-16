@@ -158,6 +158,8 @@ export { afterEditDiagEntry, decisionEntries, guardianEntry, policyEntry } from 
 export type { DecisionEntriesInput } from './plugin/builtins.ts'
 export { assembleDecisionContext, resolveDecisionEntries } from './plugin/assembly.ts'
 export type { DecisionAssembly, DecisionAssemblyInput } from './plugin/assembly.ts'
+export { PLUGIN_UI_SERVICE, PluginUiNotFoundError, PluginUiRegistry, PluginUiValueError, rowProblem, normalizeValue, pluginUiProvider, PLUGIN_UI_TEXT_MAX } from './plugin/ui.ts'
+export type { PluginUiRow, PluginUiRowView } from './plugin/ui.ts'
 
 // ── 网络安全工具（SSRF 安全网） ──
 // 安全相关的基础件，公开比让每个嵌入方各写一遍更安全。

@@ -57,6 +57,8 @@ import {
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 import type { SessionIndex } from '@daluo/core'
+import type { DecisionAssembly } from '@daluo/core'
+import { PluginUiNotFoundError, PluginUiValueError } from '@daluo/core'
 import {
   WorkspaceLog,
   findWorkspaceByRoot,
@@ -391,8 +393,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
    */
   let toolsAssembly: Promise<ToolAssembly> | undefined
-  /** 插件汇报只打一次：`/chat` 每条请求都装配一次决策点（activeRoot 可变），重复 N 遍就是噪音。 */
-  let pluginsAnnounced = false
+  /**
+   * 决策点装配（含页面侧插件行注册表）**按活动根缓存**，而不是每条 `/chat` 建一份：
+   * ①`GET/POST /plugin-ui` 必须与 `/chat` 用的是**同一份**注册表——两份的话，页面改的开关
+   *   与 agent 实际吃的策略就是两个东西（白改）；②插件模块导入与审计汇报也只该发生一次。
+   */
+  let decisionAssembly: Promise<DecisionAssembly> | undefined
+  let decisionRoot: string | undefined
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (opts.tools) return { tools: opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
@@ -461,6 +468,28 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     return { model: opts.llm.model, source: 'client' }
   }
 
+  /**
+   * 取（或建）当前活动根的决策点装配。`probe` 是后置诊断的接缝——只有第一次建的时候才用得上；
+   * 根不变时后续请求拿到的是同一份（含同一个插件行注册表）。
+   */
+  async function decisionFor(probe: DiagnosticsProbeFn | undefined): Promise<DecisionAssembly> {
+    if (decisionAssembly !== undefined && decisionRoot === activeRoot) return decisionAssembly
+    decisionRoot = activeRoot
+    decisionAssembly = assembleDecisionContext({
+      cwd: activeRoot,
+      env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
+      policy: {
+        ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
+        // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
+        ...(opts.profile ? { profile: opts.profile } : {}),
+        ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
+      },
+      ...(guardianLlm ? { guardianLlm } : {}),
+      ...((opts.afterEditDiag ?? probe) ? { afterEditDiag: opts.afterEditDiag ?? probe } : {}),
+    })
+    return decisionAssembly
+  }
+
   /** 会话内模型切换：**落日志**（真相）+ 存默认（新会话的起点）。 */
   async function switchRoot(next: string): Promise<void> {
     if (next === activeRoot) return
@@ -472,6 +501,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         await (await stale).close()
       } catch {
         /* 关不掉不该拦住切换：新装配照样能建 */
+      }
+    }
+    // 决策点装配与根绑定（policy 的 cwd 白名单、插件行注册表都随根变），一起弃掉旧的
+    const staleDecision = decisionAssembly
+    decisionAssembly = undefined
+    decisionRoot = undefined
+    if (staleDecision !== undefined) {
+      try {
+        await (await staleDecision).dispose()
+      } catch {
+        /* 同上：关不掉不该拦住切换 */
       }
     }
   }
@@ -531,9 +571,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       if (method === 'POST' && url.pathname === '/chat') {
         let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
-        // 决策点 context 也声明在 try 外：装配在 try 内（要等 buildTools 给 probe），
-        // 而 finally 必须能 dispose 它（早退也要收）。
-        let decision: Context | undefined
+        // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
+        // 不再"每请求建一份、finally 收一份"——收了会把插件与服务一起收掉。
         try {
           const raw = await request.text()
           // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
@@ -566,25 +605,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             return json(400, { error: error instanceof Error ? error.message : String(error) })
           }
           const { tools, memory, probe } = await buildTools()
-          // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——内置
-          // policy → guardian → after-edit-diag（顺序即安全语义）+ 用户插件（`daluo.plugins.ts`）。
-          // 放在这里而不是 handler 开头：后置诊断要等 buildTools 才知道 probe 有没有。
-          decision = (await assembleDecisionContext({
-            cwd: activeRoot,
-            env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
-            policy: {
-              ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
-              // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
-              ...(opts.profile ? { profile: opts.profile } : {}),
-              ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
-            },
-            ...(guardianLlm ? { guardianLlm } : {}),
-            ...((opts.afterEditDiag ?? probe) ? { afterEditDiag: opts.afterEditDiag ?? probe } : {}),
-            // 汇报只打一次：这条 handler 每条 /chat 都装配一次，同一条消息重复 N 遍就是噪音
-            ...(pluginsAnnounced ? { quiet: true } : {}),
-            report: (line) => process.stderr.write(`${line}\n`),
-          })).ctx
-          pluginsAnnounced = true
+          // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——页面侧注册表
+          // → 用户插件 → 内置 policy/guardian/after-edit-diag（顺序即语义）。按根缓存，见决策点装配声明。
+          const decision = (await decisionFor(probe)).ctx
           const { model: chosenModel } = await modelFor(logFile)
           const result = await runner.run({
             prompt: chat.prompt,
@@ -648,7 +671,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             if (streamed) broadcastLive(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
           runningChannel = undefined
-          if (decision !== undefined) await decision.fiber.dispose()
+          // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），
+          // 按根缓存复用；收在此处会让第二个请求遇到一个已经死掉的 ctx。根切换时才弃旧的。
         }
       }
 
@@ -1412,6 +1436,46 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
           },
         }, NOSNIFF)
+      }
+
+      /**
+       * 页面侧插件行（`spec/plugin-ui.md`）：插件交数据 + 宿主侧行为，页面只画。
+       *
+       * **GET 现问 `get()`**：插件是值的唯一真相，宿主不缓存（缓存就有第二个真相）。
+       * 读不出来**如实 500**并说明哪一行——比给个空表安全（空表看起来像"没装插件"）。
+       */
+      if (method === 'GET' && url.pathname === '/plugin-ui') {
+        const { probe } = await buildTools() // 先建/复用工具装配：诊断 probe 决定了装配里有没有那一条
+        const asm = await decisionFor(probe)
+        try {
+          return json(200, { rows: asm.ui.list() }, NOSNIFF)
+        } catch (error) {
+          return json(500, { error: `插件行读不出来：${error instanceof Error ? error.message : String(error)}` })
+        }
+      }
+      /**
+       * 改一行的值：**服务端为准**（不做乐观更新，与 `POST /settings` 同口径）——
+       * 返回的是**插件给出的新值**，不是我们以为写进去的值。
+       */
+      if (method === 'POST' && url.pathname === '/plugin-ui') {
+        const raw = await request.text()
+        if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json(413, { error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` })
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+        if (typeof patch.id !== 'string' || patch.id === '') return json(400, { error: '缺 id', code: 'bad-request' })
+        if (!('value' in patch)) return json(400, { error: '缺 value', code: 'bad-request' })
+        const { probe } = await buildTools()
+        const asm = await decisionFor(probe)
+        try {
+          const value = await asm.ui.set(patch.id, patch.value)
+          return json(200, { id: patch.id, value }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof PluginUiNotFoundError) return json(404, { error: error.message })
+          if (error instanceof PluginUiValueError) return json(400, { error: error.message, code: 'bad-request' })
+          // 插件自己的 set 抛了：如实转出原因，不当成功（spec/plugin-ui.md 决策 5）
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
       }
 
       /**

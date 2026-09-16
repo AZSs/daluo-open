@@ -295,6 +295,9 @@ body{background:var(--bg,#fff)}
       <div class="setrow"><span class="setlabel">配置文件</span>
         <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button></span>
       </div>
+      <!-- 插件贡献的设置行（spec/plugin-ui.md）：数据由 /plugin-ui 给，怎么画由本页决定。
+           没有插件行时整块 hidden——空的标题区也是空壳。 -->
+      <div id="plugin-rows" hidden></div>
     </div>
   </div>
 </div>
@@ -365,6 +368,58 @@ export const UI_JS = `(function () {
         applyPrefs()
       })
       .catch(function (e) { note('设置没存上：' + e) })
+  }
+  /**
+   * 插件贡献的设置行（spec/plugin-ui.md）：插件交数据 + 宿主侧行为，**页面只画**——
+   * 这里没有任何插件送来的代码或 HTML（本页 CSP 是 script-src 'self'，且全程 textContent）。
+   */
+  function renderPluginRows(rows) {
+    var box = $('plugin-rows')
+    box.textContent = '' // 重画即清空（本页一律 textContent 建节点，不拼 HTML 串）
+    if (!rows || rows.length === 0) { box.hidden = true; return }
+    box.hidden = false
+    rows.forEach(function (row) {
+      var line = el('div', 'setrow')
+      line.appendChild(el('span', 'setlabel', row.label))
+      var ctl = el('span', 'setctl')
+      if (row.kind === 'toggle') {
+        ;[true, false].forEach(function (on) {
+          var b = el('button', 'seg', on ? '开' : '关')
+          b.setAttribute('aria-pressed', (row.value === true) === on ? 'true' : 'false')
+          b.onclick = function () { setPluginValue(row.id, on) }
+          ctl.appendChild(b)
+        })
+      } else if (row.kind === 'select') {
+        ;(row.options || []).forEach(function (opt) {
+          var b = el('button', 'seg', opt.label)
+          b.setAttribute('aria-pressed', row.value === opt.value ? 'true' : 'false')
+          b.onclick = function () { setPluginValue(row.id, opt.value) }
+          ctl.appendChild(b)
+        })
+      } else {
+        // 认不出的形状**如实说**，不猜（同「不铺空壳」：宁可显示"这个控件本页不认"）
+        ctl.appendChild(el('span', 'fnote', '这个控件本页不认：' + row.kind))
+      }
+      if (row.note) ctl.appendChild(el('span', 'fnote', row.note))
+      line.appendChild(ctl)
+      box.appendChild(line)
+    })
+  }
+  function loadPluginRows() {
+    fetch('/plugin-ui').then(function (r) { return r.json() }).then(function (j) {
+      renderPluginRows(j.rows)
+    }).catch(function () { /* 问不到就不画：插件行是可选能力，不该拦住设置面板的其余部分 */ })
+  }
+  /** 改一行的值：先落服务端再重画（服务端为准，不做乐观更新——同 setPref）。 */
+  function setPluginValue(id, value) {
+    fetch('/plugin-ui', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id, value: value }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        // 失败要如实显示，并**重拉真值**（乐观更新会留下一个和真相不符的界面）
+        if (!res.ok) note('插件设置没生效：' + (res.j.error || '未知错误'))
+        loadPluginRows()
+      })
+      .catch(function (e) { note('插件设置没生效：' + e); loadPluginRows() })
   }
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
@@ -1555,6 +1610,8 @@ export const UI_JS = `(function () {
     e.stopPropagation()
     closePicker() // 两个浮层不同时开
     $('settings-panel').hidden = !$('settings-panel').hidden
+    // 打开时现问插件行（spec/plugin-ui.md）：插件可能刚被改过配置，缓存一份只会给出过时的界面
+    if (!$('settings-panel').hidden) loadPluginRows()
   }
   $('settings-close').onclick = function () { $('settings-panel').hidden = true }
   // 点外面收起（浮层不该压着页面；同 picker 的做法）
