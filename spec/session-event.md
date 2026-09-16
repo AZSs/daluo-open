@@ -198,25 +198,31 @@ const SessionArchivedSchema = BaseEventSchema.extend({
   type: z.literal('session/archived'),
   archived: z.boolean(),               // 单类型带布尔（unarchive = 同一位翻转），对齐 goal/set upsert 先例
 })
-const SessionForkedSchema = BaseEventSchema.extend({
-  type: z.literal('session/forked'),
-  origin: z.object({                   // 出生记录：新会话「从哪来」可审计可重放
+// 出生记录**不另立事件**，而是挂在出生事件上（2026-09-15 重写；理由见 spec/session-lifecycle.md 决策 2）：
+// ① 首事件即自描述；② 复制中断的日志仍说得出自己是 fork（对比 length 与 seq 还能判出不完整）；
+// ③ 不必把源会话的 session/created 改个 id 抄过来——那是源的身份声明。
+const SessionCreatedSchema = BaseEventSchema.extend({
+  type: z.literal('session/created'),
+  forkedFrom: z.object({
+    sessionId: z.string(),             // 源会话 id（稳定身份；文件名只作人类可读的指路）
     file: z.string(),                  // 源日志文件名（basename）
-    seq: z.number().int().positive(),  // fork 截断点：新会话继承了源 [1..seq] 前缀
-    sessionId: z.string(),             // 源会话 id（sessionId 是身份不是内容，前缀已重写为新 id）
-  }),
+    seq: z.number().int().positive(),   // 切割点：新会话继承了源 [1..seq]（必须落在回合边界上）
+  }).optional(),                       // 缺省 = 普通新会话（零迁移）
 })
 ```
 
 - **为什么是会话自身日志的事件**（而非全局注册表）：会话元数据属于会话本身，塞进注册表等于
   多一份「可被外部编辑的第二真相」（workspace 需要第三种日志是因为它跨项目共享，会话不是）。
-- 三者都是**元数据事件**：fold 只投影状态字段（`state.title` / `state.archived` / `state.forkOrigin`，
+- 三者都是**元数据**：fold 只投影状态字段（`state.title` / `state.archived` / `state.forkedFrom`，
   最新值胜出），**不进 messages**、**compaction 不触碰**——同 planMode/goal 的既有处理。
+- `forkedFrom` 之所以是 `session/created` 的字段而不是独立事件：出生记录要与出生**原子**（见上）。
 - 归档**不移动、不改动文件**：「显式取回」= 再 append 一条 `archived: false`（文件从未被锁，
   `--resume` 续跑照常）。
-- `session/forked` 的 seq 走**新会话自己的链**（= 源截断 seq + 1）——前缀逐事件重写 sessionId
-  （`EventLog.append` 校验「sessionId 与首个事件一致」，且两份活跃日志不能共享身份），其余逐字不动。
-- 加成员不改既有事件——演进防线测试保证老 fixture 仍绿（union 变宽，既有成员不变）。
+- **fork 的写入形态**（细节在 `spec/session-lifecycle.md` 决策 2）：新日志 seq 1 = 带 `forkedFrom` 的
+  `session/created`，随后复制源 `[2..seq]` 并**逐事件只重写 `sessionId`**（`EventLog.append` 校验
+  「sessionId 与首个事件一致」，且两份活跃日志不能共享身份）——因跳过源的出生事件，重编号与源**逐条对齐**。
+- **加了字段也要老 fixture 仍绿**：`forkedFrom` 是 optional，不带它的 `session/created` 照样合法（零迁移）；
+  加事件成员同理（union 变宽、既有成员不变）——这条由演进防线测试保证。
 
 ## 演进加入：compaction/summary 事件
 
