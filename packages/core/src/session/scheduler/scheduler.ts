@@ -3,6 +3,7 @@
  * 三原则③的实现：主循环是 steps[] 步进调度器，outcome 驱动游标。
  * 调度器/主循环里不出现任何业务分支关键词（overflow/textLoop/compaction/fork）——它们是 step。
  */
+import type { InboxMessage } from '../inbox.ts'
 import type { EventLog } from '../event-log.ts'
 
 export type StepId = string
@@ -61,7 +62,7 @@ export interface StepContext {
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */
-  messageInbox?: () => string | undefined
+  messageInbox?: () => InboxMessage | undefined
   /**
    * 运行预算运行态（spec/budget.md）：turns/tokens 由 request step 累计，budget-guard step 检查。
    * 缺省不设 = 无预算（行为与加预算前一致）。

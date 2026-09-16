@@ -58,8 +58,17 @@
     为什么重建 scheduler 而不是复用：`completion-guard` 的窗口是 `fromSeq`、`repeat-guard` 的 tracker 是 per-run
     ——本仓自己的注释写着「**每 run 新 tracker（用户介入即新 run → 链重置）**」，而一条 queued 输入正是用户介入。
     复用会把第一回合的窗口/计数带进第二回合（完成契约会被第一回合的声明「顺带满足」）。
-  - **上限**：同一 `run()` 内消费的 queued 回合数有上限（`MAX_QUEUED_TURNS_PER_RUN = 16`，超限即收尾并如实说明）
-    ——没有上限的话，一个持续入队的宿主能让 `run()` 永不返回。**每回合的预算照常累加**（同一 run 的 maxTurns）。
+  - **上限**：同一 `run()` 内消费的 queued 回合数有上限（`MAX_QUEUED_TURNS_PER_RUN = 16`，超限即收尾并
+    **在 reply 里如实说明还剩几条**）——没有上限的话，一个持续入队的宿主能让 `run()` 永不返回。
+  - **预算语义（如实记，不美化）**：每条 queued 输入走**一个新的 run**（递归 `run()`），因此
+    **各自计一份预算**——它等价于「用户把那几句话逐条敲进来」。这是刻意的：本仓既有约定是
+    「用户介入即新 run → 链重置」（repeat tracker 与完成契约窗口都是 per-run），
+    一条 queued 输入正是用户介入。代价是「队列很长时能烧掉 N 份 maxTurns」，
+    上限 16 就是为此设的闸。
+- **宿主接缝 `onSessionLog(log)`**（本笔新增，决策 2 的必需件）：run 内部建好/恢复 `EventLog` 后立即回调。
+  为什么必须有：`EventLog` 是**单写者**（append 前校验 `dev/ino/size`，外部改动即拒），
+  宿主若另建实例再 append 会撞上该校验——要 mid-turn steer 就必须拿到**同一个**实例。
+  HTTP server / TUI / 未来的 UI 都按这条接（也解释了「跨进程看不见」那条边界不是懒：是单写者的必然）。
 
 ### 决策 3：编辑/删除是**core 助手**（单一校验源），CLI 只是薄壳
 
@@ -72,6 +81,7 @@
 **CLI**：`daluo queue add <会话文件> <文本> [--steer]` / `daluo queue ls <会话文件>` /
 `daluo queue rm <会话文件> <itemId>` / `daluo queue steer <会话文件> <itemId>`。
 **它真的有用**（不是陪衬）：队列在日志里，所以**另一个进程**可以在会话跑着的时候入队/编辑/删除。
+> 状态：**本笔（commit 2）只做了 core 助手与主链接线，CLI 子命令留到下一笔**——如实记，不写成已完成。
 
 **跨进程的边界（如实记）**：**运行中的会话不会看见另一个进程后写的入队事件**——
 `EventLog` 是单写者模型（append 前校验 `dev/ino/size`，外部改动即拒），没有 reload/merge 机制。
@@ -90,7 +100,9 @@
    **投递过的项不再出现在 pending**（`message/user.inboxId` 起回执作用）；`failures` 对非法流转（编辑已投递项等）拒应用 + 记录。
 3. **core 助手**：非空校验；对未知 id / 已投递 / 已移除的 edit·remove·requeue → fail loud（不静默）；
    `takePendingInput` FIFO 且**只取对应 placement**。
-4. **E2E 真跑（判据的核心）**：mock LLM + 真 `AgentRunner.run`：
+> 状态：判据 1–4 已由本笔实现并全绿；**判据 5（CLI）待下一笔**。
+
+4. **E2E 真跑（判据的核心）**：mock LLM + 真 `AgentRunner.run`（`packages/core/test/agent/inbox-e2e.test.ts`）：
    - **steer 真改变下一轮请求**：run 进行中（第一轮工具调用之后）入队一条 `steering`，
      断言**下一轮 request body 里含该文本**（不是只落盘）；
    - **queued 是下一回合**：跑完当前回合后自动开新回合，且新回合的 request 含该文本、`inboxId` 在 `message/user` 上；
@@ -98,10 +110,11 @@
    - **上限**：入队超过 `MAX_QUEUED_TURNS_PER_RUN` 条 → 收尾并如实说明（不无限跑）。
 5. **CLI E2E**：`queue add/ls/rm/steer` 真文件往返；`ls` 显示 id/content/placement；错参 → exit 2。
 
-**变异记录**（断言式：命中恰好 1 次 + 还原核 md5 + 前后基线）：
-① 去掉内容非空校验 → 判据 3 红；② `pending` 不减 delivered → 判据 2 红；
-③ `takePendingInput` 不分 placement → 判据 3 红；④ 去掉 queued 回合循环 → 判据 4 红；
-⑤ 投递不带 `inboxId` → 判据 2/4 红；⑥ 去掉 queued 回合上限 → 判据 4 的上限用例红。
+**变异记录**（断言式：命中恰好 1 次 + 还原核 md5 + 前后基线；**8 条全红**）：
+① 去掉入队的内容非空校验 → 红；② `pending` 不减 delivered（fold 不收敛）→ 红；
+③ `nextPendingInput` 不看 placement → 红；④ 投递不带 `inboxId` → 红；
+⑤ 去掉 queued 回合循环 → 红；⑥ 去掉 queued 回合上限 → 红；⑦ steering 缺省不再接持久队列 → 红；
+⑧ request-step 投递不带回执 → 红。（①–④ 属第一笔 core，⑤–⑧ 属第二笔主链接线。）
 
 ## Out of Scope（本文不排，附理由）
 

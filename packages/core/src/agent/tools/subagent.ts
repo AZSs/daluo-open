@@ -10,6 +10,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Tool } from '../tool.ts'
+import type { InboxMessage } from '../../session/inbox.ts'
 import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
@@ -23,7 +24,7 @@ export type EventBody = DistributiveOmit<SessionEvent, 'sessionId' | 'seq' | 'ts
 
 export interface SubagentDeps {
   /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => string | undefined }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -65,7 +66,19 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         asyncAgentRegistry().spawn(async (signal, logFile) => {
           try {
             // messageInbox：运行中续写——request step 每轮 request 前从 registry 取一条消息（中途改方向）
-            const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId, signal, messageInbox: () => asyncAgentRegistry().takeMessage(subagentId) })
+            const result = await deps.runSubagent({
+              prompt: task,
+              logFile,
+              tools,
+              sessionId: subagentId,
+              signal,
+              // registry 的队列是**进程内**的（子代理用；spec/input-queue.md 决策 3 的边界）——
+              // 包成 InboxMessage 是因为它没有持久回执（registry 取出即消费，不需要 inboxId）
+              messageInbox: () => {
+                const message = asyncAgentRegistry().takeMessage(subagentId)
+                return message === undefined ? undefined : { content: message }
+              },
+            })
             return { status: 'completed' as const, reply: result.reply }
           } catch (error) {
             return { status: 'failed' as const, reply: error instanceof Error ? error.message : String(error) }

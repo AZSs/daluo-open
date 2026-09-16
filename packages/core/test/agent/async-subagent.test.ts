@@ -184,7 +184,7 @@ describe('运行中续写 messageInbox（request step 每轮 request 前取消�
       const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
 
       // messageInbox：第一轮 undefined（无消息），第二轮 '改方向'（运行中投递）
-      const inbox: (string | undefined)[] = [undefined, '改方向']
+      const inbox: ({ content: string } | undefined)[] = [undefined, { content: '改方向' }]
       const runner = new AgentRunner()
       await runner.run({
         prompt: '读文件', sessionId: 's1', logFile, llm, decision,
