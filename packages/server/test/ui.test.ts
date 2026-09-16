@@ -112,4 +112,34 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       await h.close()
     }
   }, 60_000)
+
+  it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
+    const dir = await tempDir()
+    const h = await startServer(dir)
+    try {
+      // 造一个会话（跑一轮 mock LLM）——轨迹要有东西可派
+      const session = 's-traj.jsonl'
+      await fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: '说句话', logFile: session }),
+      })
+      const res = await fetch(`${h.base}/trajectory?session=${session}`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(200)
+      const t = (await res.json()) as { preamble: unknown[]; turns: { fromSeq: number; cells: { kind: string; fromSeq: number }[]; steps: unknown[] }[] }
+      expect(t.turns.length).toBe(1) // 一条真实 user 消息 ⇒ 一个回合
+      expect(t.turns[0]!.cells.map((c) => c.kind)).toContain('user')
+      // **每格只带指针**：投影里不得出现事件正文（那是第二真相的最后一道闸）
+      expect(JSON.stringify(t)).not.toContain('说句话')
+      // 门与认证：越界 400、无 cookie 401、不存在 404
+      expect((await fetch(`${h.base}/trajectory?session=..%2Fx.jsonl`, { headers: { cookie: h.cookie } })).status).toBe(400)
+      expect((await fetch(`${h.base}/trajectory?session=${session}`)).status).toBe(401)
+      expect((await fetch(`${h.base}/trajectory?session=s-nope.jsonl`, { headers: { cookie: h.cookie } })).status).toBe(404)
+      // 页面真的接了它
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      expect(js).toContain("fetch('/trajectory?session='")
+      expect(js).toContain('renderTrajectory')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 })

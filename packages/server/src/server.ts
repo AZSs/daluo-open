@@ -11,7 +11,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
-import { mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -24,7 +24,7 @@ import {
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import { createAskChannel, type AskChannel } from '@daluo/core/internal'
+import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/internal'
 import { UI_JS, uiHtml } from './ui.ts'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
@@ -392,6 +392,28 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
           },
         })
+      }
+      // 轨迹（spec/trajectory.md）：事件的**派生投影**（turn → step → cell），**每次重算**、不缓存
+      // （可丢弃可重算是它的纪律）；每格只带 seq 与标识指针，正文由 `/page` 按 seq 取。
+      if (method === 'GET' && url.pathname === '/trajectory') {
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(cwd), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // 快照读（与 `/sessions/export` 同口径）：文件不存在即 404——**不**照搬 `/events` 的「允许订阅尚未
+        // 创建的会话」（那是流，UI 会在会话创建前订阅；快照读拿一个空轨迹只会掩盖拼错的会话名）。
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}` })
+        let log: EventLog
+        try {
+          // 容忍末行撕裂（会话可能正在写）：轨迹是读侧派生，不该因为半行而整条不可用
+          log = await EventLog.restore(file, { onTruncated: () => undefined })
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        return json(200, buildTrajectory(log.snapshot()))
       }
       // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
       // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。

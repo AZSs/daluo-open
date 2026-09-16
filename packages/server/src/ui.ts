@@ -41,6 +41,7 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem}
 textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
+header button{border:1px solid var(--line);background:none;border-radius:6px;padding:.15rem .6rem;font-size:12px;cursor:pointer;color:var(--accent)}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 </style></head>
@@ -48,6 +49,7 @@ button:disabled{opacity:.5;cursor:default}
 <header>
   <b>daluo</b><span class="meta" id="ws">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
   <span style="flex:1"></span>
+  <button id="mode" hidden>看轨迹</button>
   <a class="meta" id="export" hidden download>导出此会话</a>
 </header>
 <main>
@@ -84,6 +86,37 @@ export const UI_JS = `(function () {
   function add(node) { var was = atBottom(); stream().appendChild(node); if (was) scroll() }
   function note(text) { add(el('div', 'note', text)) }
 
+  var mode = 'events'   // events | trajectory
+
+  /** 轨迹视图（spec/trajectory.md）：投影由服务端**重算**（可丢弃），这里只渲染。
+   *  每格只显示种类与 seq 区间——正文由事件流/分页取，两处不可能不一致。 */
+  function renderTrajectory(t) {
+    stream().textContent = ''
+    if (!t.turns.length && !t.preamble.length) return note('这个会话还没有可显示的轨迹')
+    t.preamble.forEach(function (c) { add(el('div', 'meta', '· ' + c.kind + '  (seq ' + c.fromSeq + ')' + (c.ref ? '  ' + c.ref : ''))) })
+    t.turns.forEach(function (turn, i) {
+      var h = el('div', 'meta', '回合 ' + (i + 1) + '  seq ' + turn.fromSeq + '-' + turn.toSeq)
+      h.style.fontWeight = '600'; h.style.marginTop = '.5rem'
+      add(h)
+      turn.cells.forEach(function (c) { add(el('div', 'meta', '  · ' + c.kind + '  (seq ' + c.fromSeq + (c.toSeq !== c.fromSeq ? '→' + c.toSeq : '') + ')' + (c.ref ? '  ' + c.ref : ''))) })
+      turn.steps.forEach(function (s, j) {
+        add(el('div', 'meta', '  步 ' + (j + 1) + '  seq ' + s.fromSeq + '-' + s.toSeq))
+        s.cells.forEach(function (c) { add(el('div', 'meta', '    · ' + c.kind + '  (seq ' + c.fromSeq + (c.toSeq !== c.fromSeq ? '→' + c.toSeq : '') + ')' + (c.ref ? '  ' + c.ref : ''))) })
+      })
+    })
+  }
+
+  function toggleMode() {
+    if (!current) return
+    mode = mode === 'events' ? 'trajectory' : 'events'
+    $('mode').textContent = mode === 'events' ? '看轨迹' : '看事件流'
+    if (mode === 'events') return subscribe(current)   // 回到事件流：重放（断线重连=重放，同一套）
+    fetch('/trajectory?session=' + encodeURIComponent(current))
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) { if (!res.ok) return note('轨迹取不到：' + (res.j.error || '')); renderTrajectory(res.j) })
+      .catch(function (e) { note('轨迹取不到：' + e) })
+  }
+
   function loadSessions() {
     return fetch('/sessions').then(function (r) { return r.json() }).then(function (j) {
       var box = $('sessions'); box.textContent = ''
@@ -108,6 +141,7 @@ export const UI_JS = `(function () {
     var exp = $('export')
     exp.href = '/sessions/export?session=' + encodeURIComponent(name)
     exp.hidden = false
+    $('mode').hidden = false
     loadSessions()
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
     es.onmessage = function (m) {
@@ -222,6 +256,7 @@ export const UI_JS = `(function () {
 
   $('composer').onsubmit = send
   $('prompt').onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) send(e) }
+  $('mode').onclick = toggleMode
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }
   loadSessions()
