@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { EventLog, LifecycleUserError, forkSession, makeNewSessionLogFile, renameSession, setArchived } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, setArchived, writerBusyMessage } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 
@@ -53,6 +53,11 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const file = resolveResumeTarget(target, io.cwd)
         if (!existsSync(file)) {
           io.err(`daluo session rename: 会话文件不存在：${file}（先 \`daluo ls\` 看文件名）`)
+          return 2
+        }
+        const 写者 = liveWriterPid(file)
+        if (写者 !== undefined) {
+          io.err(`daluo session rename: ${writerBusyMessage(写者)}`)
           return 2
         }
         await renameSession(await EventLog.restore(file), title) // 空 title 在 core 拒（单一校验来源）
@@ -105,6 +110,11 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const file = resolveResumeTarget(target, io.cwd)
         if (!existsSync(file)) {
           io.err(`daluo session ${sub}: 会话文件不存在：${file}（先 \`daluo ls\` 看文件名）`)
+          return 2
+        }
+        const 写者2 = liveWriterPid(file)
+        if (写者2 !== undefined) {
+          io.err(`daluo session ${sub}: ${writerBusyMessage(写者2)}`)
           return 2
         }
         await setArchived(await EventLog.restore(file), sub === 'archive')

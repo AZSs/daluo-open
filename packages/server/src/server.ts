@@ -35,7 +35,7 @@ import {
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
 import { LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, renameSession, requeueInput, setArchived } from '@daluo/core/internal'
-import { isWithinDir } from '@daluo/core/internal'
+import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
 import { applyPostExecuteDiag, createGuardianListener, type DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/internal'
@@ -1378,8 +1378,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        if (runningLogs.has(file) || channels.has(file)) {
-          return json(409, { error: '该会话正在跑：等这一轮结束再改它（日志归它写）', code: 'busy' })
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
+        const 外部队列写者 = runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
         }
         try {
           if (url.pathname === '/sessions/delete') {
