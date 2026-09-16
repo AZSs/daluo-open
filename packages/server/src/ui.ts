@@ -107,6 +107,12 @@ aside button.sess .fn{display:block;font:11px ui-monospace,monospace;color:var(-
 aside button.sess:hover{background:var(--hover,#eaeef2)}
 aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
+.sesshead{display:flex;align-items:center;gap:.5rem;padding:.35rem .6rem;border-bottom:1px solid var(--line);flex-wrap:nowrap}
+.tabs{display:flex;gap:.2rem}
+/* 页签用 aria-selected 表达"当前是哪一个"——**语义先于样式**（读屏与键盘同样能读到） */
+.tab{border:1px solid transparent;background:none;color:var(--muted);font:12px ui-sans-serif,system-ui;padding:.15rem .55rem;border-radius:6px;cursor:pointer}
+.tab:hover{background:var(--soft);color:var(--fg)}
+.tab[aria-selected="true"]{background:var(--soft);color:var(--fg);border-color:var(--line);font-weight:600}
 .streamwrap{position:relative;flex:1;display:flex;min-height:0}
 #stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:.6rem}
 /* 回合导航条（对齐 dsh 的 Turn rail）：右缘一格一轮的小刻度。**靠 DOM 现有结构**（真实用户消息 = 一轮），
@@ -261,13 +267,11 @@ body{background:var(--bg,#fff)}
 </style></head>
 <body>
 <header>
-  <span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><select class="chip" id="model" title="会话内模型（下一个请求生效）"></select><span class="meta" id="title"></span>
+  <span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><select class="chip" id="model" title="会话内模型（下一个请求生效）"></select>
   <span class="spacer"></span>
   <button class="btn" id="theme" title="跟随系统 / 亮 / 暗"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span id="theme-label">主题：系统</span></button>
   <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>文件</button>
   <button class="btn" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>设置</button>
-  <button class="btn" id="mode" hidden>看轨迹</button>
-  <a class="btn" id="export" hidden download>导出此会话</a>
 </header>
 <main>
   <aside>
@@ -279,6 +283,17 @@ body{background:var(--bg,#fff)}
     <div id="sessions"></div>
   </aside>
   <section>
+    <!-- 会话顶栏（spec/web-ui.md 决策 16）：标题 + 对话/轨迹 页签 + 导出。
+         没选会话时整块不出现（空态由 hero 承担，别留一条空栏）。 -->
+    <div class="sesshead" id="sesshead" hidden>
+      <div class="tabs" role="tablist" aria-label="会话视图">
+        <button class="tab" id="tab-chat" role="tab" aria-selected="true">对话</button>
+        <button class="tab" id="tab-traj" role="tab" aria-selected="false">轨迹</button>
+      </div>
+      <span class="meta" id="title"></span>
+      <span class="spacer"></span>
+      <a class="btn" id="export" hidden download>导出此会话</a>
+    </div>
     <div class="streamwrap">
       <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
       <!-- 回合导航条（spec/web-ui.md 决策 15）：一格一轮，点它跳过去；跑到哪一格自己居中。数据全从 DOM 取。 -->
@@ -805,11 +820,17 @@ export const UI_JS = `(function () {
     scroll()
   }
 
-  function toggleMode() {
-    if (!current) return
-    mode = mode === 'events' ? 'trajectory' : 'events'
-    $('mode').textContent = mode === 'events' ? '看轨迹' : '看事件流'
-    if (mode === 'events') return subscribe(current)   // 回到事件流：重放（断线重连=重放，同一套）
+  /** 页签同步：两个页签的 aria-selected 只说一件事——哪个是当前视图。 */
+  function syncTabs() {
+    $('tab-chat').setAttribute('aria-selected', mode === 'events' ? 'true' : 'false')
+    $('tab-traj').setAttribute('aria-selected', mode === 'trajectory' ? 'true' : 'false')
+  }
+  /** 切视图（对话 / 轨迹）：同一份事件真相的两个视图，不是两种数据源。 */
+  function setMode(next) {
+    if (!current || mode === next) return
+    mode = next
+    syncTabs()
+    if (mode === 'events') return subscribe(current)   // 回到对话：重放（断线重连=重放，同一套）
     fetch('/trajectory?session=' + encodeURIComponent(current))
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) { if (!res.ok) return note('轨迹取不到：' + (res.j.error || '')); renderTrajectory(res.j) })
@@ -1075,7 +1096,8 @@ export const UI_JS = `(function () {
     var exp = $('export')
     exp.href = '/sessions/export?session=' + encodeURIComponent(name)
     exp.hidden = false
-    $('mode').hidden = false
+    $('sesshead').hidden = false // 会话顶栏随"选中了一个会话"出现（标题/页签/导出都是这个会话的）
+    syncTabs()
     loadSessions()
     loadModels() // 换会话 ⇒ 当前模型可能不同（每个会话各记各的）
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
@@ -1842,6 +1864,8 @@ export const UI_JS = `(function () {
   }, true)
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
   // ── 设置面板（spec/settings.md 决策 5）：每一项都挂着**真的会改行为**的实现
+  $('tab-chat').onclick = function () { setMode('events') }
+  $('tab-traj').onclick = function () { setMode('trajectory') }
   $('stop').onclick = stopRun
   $('settings').onclick = function (e) {
     e.stopPropagation()
@@ -2180,7 +2204,7 @@ export const UI_JS = `(function () {
     showHero('开一个新会话')
     $('title').textContent = ''
     $('export').hidden = true; $('export').removeAttribute('href')
-    $('mode').hidden = true
+    $('sesshead').hidden = true // 没选会话就没有会话顶栏（空态交给 hero）
     hideAsk()
     loadSessions()
   }
@@ -2339,7 +2363,6 @@ export const UI_JS = `(function () {
   $('wsgroup').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
   $('wsgroup').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('wsgroup').click() } }
   setCollapsed(localStorage.getItem('daluo.wsCollapsed') === '1')
-  $('mode').onclick = toggleMode
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }
   /**

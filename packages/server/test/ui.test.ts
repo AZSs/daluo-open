@@ -671,6 +671,38 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 30：会话顶栏与对话/轨迹页签（会话级控件从全局头部搬进会话自己的栏）', () => {
+    const html = uiHtml('', '')
+    const headBlock = html.slice(html.indexOf('<header>'), html.indexOf('</header>'))
+    const sessBlock = html.slice(html.indexOf('class="sesshead"'), html.indexOf('</div>', html.indexOf('id="export"')))
+    // **搬走了**：全局头部不再有会话级控件（标题/页签/导出）——它只放全局的东西
+    expect(headBlock, '标题属于会话，不该在全局头部').not.toContain('id="title"')
+    expect(headBlock, '导出属于会话，不该在全局头部').not.toContain('id="export"')
+    expect(headBlock, '旧的"看轨迹"按钮该没了（页签取代它）').not.toContain('id="mode"')
+    // 全局头部**仍然**是全局的（阳性对照：别把该留的也搬走）
+    for (const keep of ['id="theme"', 'id="files"', 'id="settings"', 'id="ws"', 'id="model"']) {
+      expect(headBlock, `${keep} 是全局控件，该留在头部`).toContain(keep)
+    }
+    // **搬到了会话顶栏**：页签有 role、缺省 hidden、导出与标题都在这里面
+    expect(html).toContain('class="sesshead" id="sesshead" hidden')
+    expect(sessBlock, '页签容器要在会话顶栏里').toContain('role="tablist"')
+    expect(sessBlock).toContain('id="tab-chat" role="tab" aria-selected="true"')
+    expect(sessBlock).toContain('id="tab-traj" role="tab" aria-selected="false"')
+    expect(sessBlock).toContain('id="title"')
+    expect(sessBlock).toContain('id="export" hidden download')
+    expect(html).toContain('.tab[aria-selected="true"]{')
+
+    // 接线：两个页签各自真调 setMode、aria-selected 由 syncTabs 统一管、顶栏随选中会话显隐
+    expect(UI_JS).toContain("$('tab-chat').onclick = function () { setMode('events') }")
+    expect(UI_JS).toContain("$('tab-traj').onclick = function () { setMode('trajectory') }")
+    // **两个页签都要同步**：只断言其中一个的话，删掉另一个的同步照样绿（判据的洞，当天被变异抓出来）
+    expect(UI_JS).toContain("$('tab-chat').setAttribute('aria-selected', mode === 'events' ? 'true' : 'false')")
+    expect(UI_JS).toContain("$('tab-traj').setAttribute('aria-selected', mode === 'trajectory' ? 'true' : 'false')")
+    expect(UI_JS).toContain("$('sesshead').hidden = false")
+    expect(UI_JS).toContain("$('sesshead').hidden = true")
+    expect(UI_JS, '旧按钮的绑定要清干净').not.toContain("$('mode')")
+  })
+
   it('★ 判据 29：回合导航条 + 回到最新浮标（刻度按**真实**用户消息数，浮标只在滚上去时出现）', () => {
     const start = UI_JS.indexOf('/* rail-core:start')
     const end = UI_JS.indexOf('/* rail-core:end */')
