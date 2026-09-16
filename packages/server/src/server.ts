@@ -393,6 +393,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           },
         })
       }
+      // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
+      // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。
+      if (method === 'GET' && url.pathname === '/running') {
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(cwd), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        return json(200, { running: channels.has(file) })
+      }
       if (method === 'GET' && url.pathname === '/ui.js') {
         return new Response(UI_JS, {
           status: 200,

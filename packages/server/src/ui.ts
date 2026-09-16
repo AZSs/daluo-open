@@ -35,6 +35,8 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 .note{font-style:italic}
 #ask{border-top:1px solid var(--warn);background:#fff8c5;padding:.6rem;display:none;gap:.6rem;align-items:center}
 #ask.on{display:flex}
+#ask.stale{border-top-color:var(--line);background:var(--soft)}
+#ask.stale button{display:none}
 #ask .q{flex:1;font-size:13px}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem}
@@ -46,7 +48,7 @@ button:disabled{opacity:.5;cursor:default}
 <header>
   <b>daluo</b><span class="meta" id="ws">${escapeHtml(cwd)}</span><span class="meta" id="title"></span>
   <span style="flex:1"></span>
-  <a class="meta" id="export" href="#" download>导出此会话</a>
+  <a class="meta" id="export" hidden download>导出此会话</a>
 </header>
 <main>
   <aside id="sessions"></aside>
@@ -100,8 +102,12 @@ export const UI_JS = `(function () {
     if (es) es.close()
     stream().textContent = ''
     seen = new Set(); tools = new Map(); hideAsk()
+    $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     $('title').textContent = name
-    $('export').href = '/sessions/export?session=' + encodeURIComponent(name)  // M2-13：逐字节真相
+    // M2-13：逐字节真相。**选中会话前不带 href、也不显示**——空壳/死链是 spec 明令不做的形态
+    var exp = $('export')
+    exp.href = '/sessions/export?session=' + encodeURIComponent(name)
+    exp.hidden = false
     loadSessions()
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
     es.onmessage = function (m) {
@@ -114,7 +120,27 @@ export const UI_JS = `(function () {
     es.addEventListener('note', function (m) { note(m.data) })
   }
 
-  function showAsk(id, question) { askId = id; $('ask-q').textContent = '需要你拍板：' + question; $('ask').className = 'on' }
+  /**
+   * 审批条：**先确认这个会话此刻在跑**（问 /running），不在跑就只说明、不给按钮——
+   * 重放历史会话时，历史里的 ask/requested 早已失效，弹一条注定 409 的审批条是误导。
+   * （本注释在 template literal 里：**不能出现反引号**——它会提前闭合模板。这条踩过一次。）
+   */
+  function showAsk(id, question) {
+    var session = current
+    $('ask-q').textContent = '需要你拍板：' + question
+    $('ask').className = 'on'
+    $('ask-allow').disabled = true; $('ask-deny').disabled = true
+    fetch('/running?session=' + encodeURIComponent(session)).then(function (r) { return r.json() }).then(function (j) {
+      if (current !== session || askId !== id) return  // 期间换了会话/已收起
+      if (j.running === true) { askId = id; $('ask').className = 'on' }
+      else {
+        askId = null
+        $('ask-q').textContent = '（历史审批，已失效）' + question
+        $('ask').className = 'on stale'
+      }
+    }).catch(function () { askId = id })
+    $('ask-allow').disabled = false; $('ask-deny').disabled = false
+  }
   function hideAsk() { askId = null; $('ask').className = '' }
   function answer(allow) {
     if (!askId || !current) return
