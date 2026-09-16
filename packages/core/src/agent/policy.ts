@@ -158,6 +158,11 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     // plan 模式只读护栏（spec/plan-mode.md）：活跃时只放行只读工具 + 只读安全 bash 命令，
     // 其余有副作用工具 deny / 非只读 bash ask。**护栏非安全边界**（bash 重定向等残余，真边界是沙箱/OS 权限）。
     if (exec.mode === 'plan') {
+      // 触达外部世界的工具：plan 期间一律拒（**即使**它自称只读——「不改状态」不等于「不暴露数据」，
+      // 抓一个 URL 就能把数据编码进去带出来；plan 的性质是只读探索，外网访问不在其中）。
+      if (exec.meta?.external === true) {
+        return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 会直接访问外部世界，已拒绝` }
+      }
       if (exec.meta?.readOnly) return { kind: 'allow', input }
       if (exec.meta?.shell) {
         const command = typeof input.command === 'string' ? input.command : ''
@@ -243,6 +248,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
       }
       return { kind: 'allow', input: bashInput(input, config) }
+    }
+
+    // 触达外部世界的工具（`external`，spec/policy.md 演进）：受限档要问用户。
+    // **放在 readOnly 自动放行之前**——它自称只读也不代表不暴露数据（见 plan 分支同款理由）。
+    // 非路径、非 shell 的工具此前**没有任何档位约束**（走到函数末尾"非路径工具放行"），
+    // 于是 read-only 档下 web_fetch 与插件写的网络工具可以自由出网；这条补的就是那一档。
+    if (exec.meta?.external === true && getProfile() !== 'danger-full') {
+      return { kind: 'ask', question: `${exec.toolName} 会直接访问外部世界，需用户确认（profile=${getProfile()}）`, input: exec.input }
     }
 
     // 路径类工具（read/write/edit/lsp/multiedit）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate

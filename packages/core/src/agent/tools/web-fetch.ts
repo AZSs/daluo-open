@@ -26,6 +26,10 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
     // readOnly 工具自动放行 → 「只读档」实际允许向任意 URL 发请求（数据可编码进 URL 外泄），
     // 且 MCP 默认只读暴露面会把它透给外部 agent。2026-09-13 修（做 B2 时由暴露面清点暴露）。
     readOnly: false,
+    // **直接触达外部世界**：read-only / workspace 档下要用户点头（`spec/policy.md` 演进）。
+    // 上面那条注释说的"2026-09-13 修"只覆盖了 plan 模式与 MCP 暴露面——profile 档位这条路
+    // 当时没修（非路径工具当时没有任何档位约束），2026-09-16 补 `external` 才真正兜住。
+    external: true,
     description:
       '抓取指定 URL 的文本内容（http/https）。用于获取网页/文档/接口返回内容。SSRF 防护：私网/元数据/localhost 地址被拒。HTML 会尽力转纯文本。',
     parameters: {

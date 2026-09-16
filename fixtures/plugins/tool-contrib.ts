@@ -15,6 +15,7 @@ export default {
       name: 'plugin_echo',
       description: '把 text 原样回显（插件提供的工具样例，spec/plugin-tools.md）。',
       readOnly: false,
+      external: false, // 纯本地回显：**如实声明不出来**（否则它会在低档下被要求确认）
       parameters: {
         type: 'object',
         properties: { text: { type: 'string', description: '要回显的文本' } },

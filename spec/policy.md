@@ -171,3 +171,33 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
     改期望值就会红）、`policy.test.ts` 4 例（cwd 内绝对路径放行 / `cd ..`·`cd ~` 拒 / 变量目标 ask /
     拒因含目标与 cwd）；**变异验证**：让判定恒返回 ok → 26 条转红。
 - 路径工具并入 EDIT（read/write/edit 统一路径门 + read-only 降 ask）。
+
+## 演进：`external` 工具的档位 gate（2026-09-16）
+
+**缺口（先探针查实，再动手）**：档位约束此前只挂在两条支上——`bash`（`bashAutoApprove`）与
+`pathScoped` 工具（`pathToolAutoApprove`）；其余工具走到函数末尾的「非路径工具放行」，
+**不管 profile 是 read-only 还是 danger-full**。探针原样输出（`readOnly:false`、非路径、非 shell）：
+
+| profile | 结论 |
+|---|---|
+| read-only | `allow` |
+| workspace | `allow` |
+| danger-full | `allow` |
+| 对照 `write_file`（pathScoped）在 read-only | `ask` |
+
+即 `read-only` 档名不副实：`web_fetch`（以及后来的插件网络工具）可以自由出网。
+`web_fetch` 的注释称「2026-09-13 修」——实为只覆盖了 plan 模式与 MCP 只读暴露面。
+
+**修法（不拿 `readOnly:false` 当代理判据）**：新增显式声明 `Tool.external`（`spec/tool-registry.md` 演进），
+在 policy 的两处生效：
+
+1. **普通分支**（放在 `readOnly` 自动放行**之前**）：`external === true && profile !== 'danger-full'` → **ask**。
+   放在前面是刻意的——**自称只读也要问**：「不改状态」不等于「不暴露数据」（抓一个 URL 就能把数据编码进去带出来）。
+2. **plan 分支**：`external === true` → **deny**（即使自称只读）。plan 的性质是只读探索，外网访问不在其中。
+
+**为什么不做成「所有非路径副作用工具都 ask」**：那会把 subagent / workflow / remember / verify / send / stop
+一并拦下（实测清单：`readOnly:false` 且非路径非 shell 的共 9 个，只有 `web_fetch` 真出网）——
+用户没要多拦，工具语义也支持不拦。判据里专门留了一条**「不误伤」**钉住这件事。
+
+**行为收紧（如实点出）**：`web_fetch` 在 read-only / workspace 档下从 `allow` 变成 `ask`
+（这两档都是**显式**设置的；缺省 `danger-full` 不受影响）。

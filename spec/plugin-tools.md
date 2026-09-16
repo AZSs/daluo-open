@@ -96,6 +96,14 @@ plan 模式与 MCP 暴露面）。**本片不改 policy**：那是改既有工�
 4. **工具的 UI 呈现让插件自带渲染器**：那是页面侧路线（`spec/plugin-ui.md` 的 `kind` 扩值），另做。
 5. **插件工具的参数 schema 校验增强**（更严的 JSON Schema 支持）：沿用现有校验。
 
+## 已拍板（2026-09-16，用户「继续」＝同意按建议修）
+
+**已修**：`Tool.external` 显式声明 + policy 档位 gate（`spec/policy.md`、`spec/tool-registry.md` 演进）。
+修法**不是**「非路径副作用就 ask」——实测那会误伤 subagent / workflow / remember / verify / send / stop
+（9 个里只有 `web_fetch` 真出网）。**插件工具 `external` 必填**（同 `readOnly` 的理由，且更硬：
+第三方工具默认该被当成"会出网"，让作者显式说"我不出网"，而不是宿主替他假设）。
+行为收紧：`web_fetch` 在 read-only / workspace 档从 allow 变 ask（缺省 danger-full 不受影响）。
+
 ## 待拍板（停下等授权）
 
 1. **把 profile 档位 gate 扩到非路径副作用工具**：现状是只有 `bash`（`bashAutoApprove`）与
@@ -135,7 +143,7 @@ plugin_echo 结果条数: 1
 即三件都通了：①工具进了模型的候选面（它真调了）；②dispatch 找得到它（结果是插件的输出）；
 ③插件的 `present` 纯函数进了 `tool/result.present`（页面那套工具卡无需改一行就用了它）。
 
-### 3. 顺带查实的**既有安全缺口**（不在本片修，见「待拍板」）
+### 3. 顺带查实的**既有安全缺口**（2026-09-16 当天随后修掉，见本节末与 `spec/policy.md` 演进）
 
 决策 5 那条探针的原样输出（`packages/core/src/agent/policy.ts`，非路径工具 `readOnly:false`）：
 

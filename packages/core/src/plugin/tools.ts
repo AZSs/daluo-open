@@ -35,11 +35,14 @@ export class PluginToolError extends Error {
  * 形状校验：**照抄 `Tool` 契约的硬约束**，不给插件留例外。
  * `readOnly` 必须显式是布尔——那是「消除按工具名猜只读与否」的支点，插件工具若可省，
  * 那条纪律立刻破功（policy 会看到 `undefined` 走进"非路径工具放行"那条兜底）。
+ * `external` 同样必填，理由更硬：**第三方工具默认该被当成"会出网"**，让作者显式说"我不出网"，
+ * 而不是由宿主替他假设（假设错了就是静默放行）。
  */
 export function toolProblem(tool: Tool): string | undefined {
   if (typeof tool?.name !== 'string' || tool.name.trim() === '') return '插件工具缺 `name`'
   if (typeof tool.description !== 'string' || tool.description.trim() === '') return `插件工具 ${tool.name} 缺 \`description\``
   if (typeof tool.readOnly !== 'boolean') return `插件工具 ${tool.name} 必须显式声明 \`readOnly\`（true/false）`
+  if (typeof tool.external !== 'boolean') return `插件工具 ${tool.name} 必须显式声明 \`external\`（是否直接触达外部世界）`
   if (typeof tool.parameters !== 'object' || tool.parameters === null) return `插件工具 ${tool.name} 的 \`parameters\` 要是对象`
   if (typeof tool.run !== 'function') return `插件工具 ${tool.name} 缺 \`run\``
   if (tool.present !== undefined && typeof tool.present !== 'function') return `插件工具 ${tool.name} 的 \`present\` 要是函数`

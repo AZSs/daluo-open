@@ -807,6 +807,21 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
     对照 `write_file` 在 read-only 是 ask）。`web_fetch` 注释说 2026-09-13 修过——**只修了 plan 模式与
     MCP 暴露面**，档位这条路没修。建议扩 `pathToolAutoApprove` 那类判定；代价是改既有工具行为，故等拍板。
 
+- [x] **修 profile 档位缺口**（2026-09-16，用户「继续」＝同意按建议修）——`Tool.external` 显式声明 + 档位 gate。
+  - **先量准再动手**：`readOnly:false` 且非路径非 shell 的工具共 **9 个**，其中**只有 `web_fetch` 真出网**，
+    其余是编排/记忆类（subagent / workflow / verify / remember / send / stop）——**盲加"有副作用就 ask"
+    会误伤 7 个**，所以判据是显式声明而不是代理字段（`spec/tool-registry.md` 演进）。
+  - 两处生效：普通分支（放在 `readOnly` 自动放行**之前**——自称只读也要问，"不改状态"≠"不暴露数据"）
+    `external && profile !== danger-full` → **ask**；plan 分支 → **deny**。
+  - 插件工具 `external` **必填**（同 readOnly 的理由，且更硬：第三方默认该被当成"会出网"）。
+  - 判据 5 条（含**「不误伤」**那条：subagent/workflow/remember 在 workspace 档仍放行；含对真实
+    `web_fetch.external` 的断言防回退）；**变异 4 条全红**（去普通分支 gate / 去 plan 分支 deny /
+    插件不要求 external / web_fetch 回退成 false）。
+  - **真跑对照**（真 provider，同一提示词）：`DALUO_PROFILE=read-only` → `web_fetch` 与 bash curl 都被
+    fail-safe 拒绝，日志里拒绝理由逐字是 `web_fetch 会直接访问外部世界，需用户确认（profile=read-only）`；
+    `danger-full` → 抓到 example.com 真实内容。
+  - **行为收紧（显式点出）**：`web_fetch` 在 read-only / workspace 档从 allow 变 ask；**缺省 danger-full 不受影响**。
+
 **页面侧那笔 = `3967763`**；**插件工具那笔 = `55a227d`**（均 spec 与实现同 commit）。
 
 ## 已完成（commit 索引）
