@@ -270,7 +270,7 @@ body{background:var(--bg,#fff)}
     <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="primary" id="send">发送</button></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button><button class="primary" id="send">发送</button></form>
   </section>
   <aside class="files" id="files-panel" hidden>
     <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
@@ -1551,10 +1551,26 @@ export const UI_JS = `(function () {
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) {
         if (!res.ok) note('失败：' + (res.j.error || '见服务端输出'))
+        // 被中断的 run **正常返回、reply 为空**（core 探针可证：abort 不会抛）——不标一下
+        // 只会看到一个空回复，像"模型什么都没说"（所以服务端回了 interrupted）
+        else if (res.j.interrupted === true) note('已中断这一轮（本轮没有产出）')
         else note('本轮结束' + (res.j.reply ? '：' + short(res.j.reply, 200) : ''))
       })
       .catch(function (err) { note('请求失败：' + err) })
       .then(function () { sending = false; setRunning(false); syncSend(); loadSessions() })
+  }
+
+  /**
+   * 中断这一轮（spec/web-ui.md 决策 13）：POST /interrupt → 服务端 abort 那个 run。
+   * 失败**如实说**（409 = 其实没在跑：静默成功会让人以为停下了，等半天才发现还在跑）。
+   * 待发队列**不丢**：那些是 inbox/queued 事件，仍留在队列里，下次发送照常投递。
+   */
+  function stopRun() {
+    if (current === null) return
+    fetch('/interrupt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: current }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) { if (!res.ok) note('停止没生效：' + (res.j.error || '未知错误')) })
+      .catch(function (e) { note('停止没生效：' + e) })
   }
 
   /**
@@ -1682,6 +1698,7 @@ export const UI_JS = `(function () {
   }, true)
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
   // ── 设置面板（spec/settings.md 决策 5）：每一项都挂着**真的会改行为**的实现
+  $('stop').onclick = stopRun
   $('settings').onclick = function (e) {
     e.stopPropagation()
     closePicker() // 两个浮层不同时开
@@ -1739,6 +1756,7 @@ export const UI_JS = `(function () {
   function setRunning(now) {
     if (isRunning === now) return
     isRunning = now
+    $('stop').hidden = !now // 停止只在跑着时有意义（空闲时点它只会拿到 409）
     syncSend()
     loadQueue() // 跑起来/跑完了，待发列表都可能变
   }

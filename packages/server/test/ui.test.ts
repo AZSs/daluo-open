@@ -671,6 +671,20 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 27：跑着的时候有「停止」按钮，且它真接 /interrupt', () => {
+    const html = uiHtml('', '')
+    expect(html, '停止按钮必须在（缺了就只能等或杀进程）').toContain('id="stop"')
+    // **缺省是 hidden**：空闲时点它只会拿到 409——不给假 affordance
+    expect(html).toMatch(/id="stop"[^>]*hidden/)
+    expect(html).toContain('title="中断这一轮（待发队列不丢')
+    // 接线三条：跑起来才显示 / 真发 /interrupt / 失败如实说 / 被中断的 run 如实标注
+    expect(UI_JS).toContain("$('stop').hidden = !now")
+    expect(UI_JS).toContain("fetch('/interrupt'")
+    expect(UI_JS).toContain('停止没生效：')
+    expect(UI_JS).toContain("res.j.interrupted === true")
+    expect(UI_JS).toContain('已中断这一轮')
+  })
+
   it('★ 判据 24：系统注入的用户消息**不画成人的气泡**（与 core 的前缀同源、判据钉住）', () => {
     // 纯函数区段：判据拿发出去的那段源码跑真输入（前几片的同款做法）
     const start = UI_JS.indexOf('/* sysline-core:start')

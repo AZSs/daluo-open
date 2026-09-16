@@ -433,6 +433,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 先例：ask 通道也是用运行中的这条日志 append（`createAskChannel(sessionLog)`）。
    */
   const runningLogs = new Map<string, EventLog>()
+  /**
+   * 正在跑的 run 的中断控制器（键同 `runningLogs`/`channels`：会话文件）。
+   * **signal 每 run 换新**（同 CLI `InterruptController` 的契约）：AbortSignal 一旦 aborted 永不复位，
+   * 跨 run 复用会让下一次 run 一开始就是 aborted、直接空跑（那是"点了停止之后再也跑不动"）。
+   */
+  const runningAborts = new Map<string, AbortController>()
   const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
   const liveDropped = new Map<string, number>()
 
@@ -612,6 +618,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 工具面 = 内置 + 插件（spec/plugin-tools.md 决策 4）：撞名抛错，不静默覆盖
           const allTools = mergeTools(tools, plugins.tools)
           const { model: chosenModel } = await modelFor(logFile)
+          // 中断控制器（spec/web-ui.md 决策 13）：`POST /interrupt` 按会话文件找它；每 run 新对象
+          const abort = new AbortController()
+          chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
+          runningAborts.set(logFile, abort)
           const result = await runner.run({
             prompt: chat.prompt,
             sessionId,
@@ -619,6 +629,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
             // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
             llm: chosenModel === opts.llm.model ? opts.llm : opts.llm.withModel(chosenModel),
+            signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
             decision,
             tools: allTools,
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
@@ -663,7 +674,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           })
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
-          return json(200, { reply: result.reply, logFile: basename(result.logFile) })
+          // 被中断时**如实说**（探针可证：abort 不会抛，`runner.run` 正常返回、reply 为空——
+          // 不标一下的话页面只会看到一个空回复，像"模型什么都没说"）
+          return json(200, {
+            reply: result.reply,
+            logFile: basename(result.logFile),
+            ...(abort.signal.aborted ? { interrupted: true } : {}),
+          })
         } finally {
           if (chatLogFile !== undefined) {
             channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
@@ -674,6 +691,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             if (streamed) broadcastLive(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
           runningChannel = undefined
+          if (chatLogFile !== undefined) runningAborts.delete(chatLogFile) // 中断控制器随 run 结束一起下架
           // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），
           // 按根缓存复用；收在此处会让第二个请求遇到一个已经死掉的 ctx。根切换时才弃旧的。
         }
@@ -803,6 +821,34 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 直接读 fold 态（单一真相，页面不自己维护影子状态）
         return json(200, { pending: pendingInputs(log) }, NOSNIFF)
       }
+      /**
+       * 中断正在跑的 run（spec/web-ui.md 决策 13）：网页上的「停止」。
+       * 没在跑 → **409 如实说**（不静默成功：静默成功会让用户以为停下了）。
+       * 语义边界：停的是**这一次 run**（含它内部排队等待的回合）；**待发队列不丢**——那些项是
+       * `inbox/queued` 事件，留在队列里，下次发送时照常投递。
+       */
+      if (method === 'POST' && url.pathname === '/interrupt') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session' })
+        let sessionFile: string
+        try {
+          sessionFile = resolveSessionFile(sessionsDirOf(activeRoot), req.session) // 同 /events、/answer 的路径门
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        const abort = runningAborts.get(sessionFile)
+        if (abort === undefined) return json(409, { error: '该会话没在跑（没有可中断的回合）' })
+        abort.abort('user-interrupt')
+        return json(200, { ok: true }, NOSNIFF)
+      }
+
       if (method === 'POST' && url.pathname === '/queue') {
         const raw = await request.text()
         let body: unknown

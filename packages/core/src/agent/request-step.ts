@@ -133,7 +133,11 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         let summarize: (() => Promise<string>) | undefined
         if (budget.enableLlmSummary) {
           summarize = async () => {
-            const res = await llm.complete(buildSummaryMessages(historyToText(log.state.messages)))
+            // 压缩摘要也要能被中断打断（同 auto-memory：中途调用不该"停不下来"）
+            const res = await llm.complete(
+              buildSummaryMessages(historyToText(log.state.messages)),
+              ctx.signal ? { signal: ctx.signal } : {},
+            )
             return extractSummary(res.content)
           }
         }

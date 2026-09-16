@@ -90,13 +90,19 @@ function parseExtracted(text: string): ExtractedMemory[] {
   }
 }
 
-/** 从会话提取记忆（LLM 失败 → 抛错，由调用方静默捕获）。 */
+/**
+ * 从会话提取记忆（LLM 失败 → 抛错，由调用方静默捕获）。
+ *
+ * `signal`：**用户中断必须能停掉这一次调用**（2026-09-16 真跑查实）——它此前不接 signal，
+ * 于是「停止」之后还会再跑一次完整的 LLM 调用（既花 token，又把页面/终端吊在"运行中"）。
+ */
 export async function extractMemories(input: {
   llm: LlmClient
   messages: readonly SessionMessage[]
   existingFacts: readonly MemoryFact[]
+  signal?: AbortSignal
 }): Promise<ExtractedMemory[]> {
   const prompt = buildExtractPrompt(input.messages, input.existingFacts)
-  const res = await input.llm.complete([{ role: 'user', content: prompt }])
+  const res = await input.llm.complete([{ role: 'user', content: prompt }], input.signal ? { signal: input.signal } : {})
   return parseExtracted(res.content)
 }
