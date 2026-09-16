@@ -159,6 +159,11 @@ button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-t
    边收边解析会让半截语法闪烁）；最终消息一到就**替换**它（增量是最终文本的前缀，叠加会重复） */
 .msg.streaming{opacity:.92;border-style:dashed}
 .msg.streaming .note{margin-bottom:.25rem}
+/* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
+   并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
+.msghead{display:flex;align-items:baseline;gap:.3rem;font:11px ui-monospace,monospace;color:var(--muted);margin:0 0 .25rem}
+.msghead button{border:0;background:none;color:var(--muted);cursor:pointer;font:11px ui-monospace,monospace;padding:.05rem .3rem;border-radius:4px}
+.msghead button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 .ferr{color:var(--danger)}
 #fview .fpath2{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.3rem;word-break:break-all}
 #fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 ui-monospace,monospace}
@@ -757,11 +762,86 @@ export const UI_JS = `(function () {
     if (liveBubble !== null) { liveBubble.remove(); liveBubble = null; liveBody = null }
   }
 
+  /* copy-core:start —— 纯函数区段（时间戳格式化 + 一条消息可复制的正文；判据拿这段源码跑真输入）。 */
+  /**
+   * 消息头的时间戳：今天只给 HH:MM，今年给 M/D HH:MM，跨年才带年份——**当天的时间戳不该被年份噪音淹没**。
+   * now 由调用方传入（纯函数里不读 Date，判据才能喂固定值；否则判据会随运行时刻漂）。
+   */
+  function stampOf(iso, now) {
+    var d = new Date(iso)
+    if (isNaN(d.getTime())) return ''
+    var two = function (n) { return (n < 10 ? '0' : '') + n }
+    var hm = two(d.getHours()) + ':' + two(d.getMinutes())
+    var sameYear = d.getFullYear() === now.getFullYear()
+    var sameDay = sameYear && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+    if (sameDay) return hm
+    if (sameYear) return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm
+    return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate()
+  }
+  /**
+   * 一条消息**能复制的东西**：只有正文文本。工具调用的参数与输出是**过程内容**，各自有卡片，不混进正文。
+   * assistant 的多段文本按空行拼（与它在页面上被渲染成多块一致）。
+   */
+  function messageText(ev) {
+    if (ev.type === 'message/user') return String(ev.content === undefined || ev.content === null ? '' : ev.content)
+    var parts = []
+    var src = ev.content || []
+    for (var i = 0; i < src.length; i += 1) {
+      var p = src[i]
+      if (p.type === 'text' && p.text && p.text.trim() !== '') parts.push(p.text)
+    }
+    return parts.join(String.fromCharCode(10) + String.fromCharCode(10))
+  }
+  /* copy-core:end */
+
+  /** 复制到剪贴板：优先 Clipboard API（loopback 是安全上下文），被拒则退回选区法；**失败要说出来**（不静默）。 */
+  function copyText(text, btn) {
+    var say = function (label) {
+      var was = btn.textContent
+      btn.textContent = label
+      setTimeout(function () { btn.textContent = was }, 1200)
+    }
+    var legacy = function () {
+      var ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      document.body.appendChild(ta)
+      ta.select()
+      var ok = false
+      try { ok = document.execCommand('copy') } catch (err) { ok = false }
+      ta.remove()
+      return ok
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { say('已复制') }, function () { say(legacy() ? '已复制' : '复制失败') })
+      return
+    }
+    say(legacy() ? '已复制' : '复制失败')
+  }
+
+  /** 消息头：时间 + 复制（没有任何正文的消息**不给复制按钮**——复制一个空串是假 affordance）。 */
+  function messageHead(ev) {
+    var head = el('div', 'msghead')
+    head.appendChild(el('span', '', stampOf(ev.ts, new Date())))
+    head.appendChild(el('span', 'spacer'))
+    var text = messageText(ev)
+    if (text.trim() !== '') {
+      var btn = el('button', '', '复制')
+      btn.title = '复制这条消息的正文'
+      btn.onclick = function () { copyText(text, btn) }
+      head.appendChild(btn)
+    }
+    return head
+  }
+
   function render(ev) {
-    if (ev.type === 'message/user') { var u = el('div', 'msg user'); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
+    if (ev.type === 'message/user') { var u = el('div', 'msg user'); u.appendChild(messageHead(ev)); u.appendChild(el('div', '', ev.content)); return addSeq(u, ev.seq) }
     if (ev.type === 'message/assistant') {
       dropLive() // **替换**：流式那半截是它的前缀，留着就重复了
       var block = el('div', 'msg assistant')
+      block.appendChild(messageHead(ev))
       ;(ev.content || []).forEach(function (part) {
         if (part.type === 'text') {
           if (!part.text || part.text.trim() === '') return   // 纯工具轮没有文本：不留一个空气泡

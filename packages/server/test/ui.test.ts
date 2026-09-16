@@ -276,6 +276,53 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("if (act === 'send') send(e)")
   })
 
+  it('★ 判据 13：消息头有时间戳，复制只拿正文（不混工具参数）', () => {
+    // 判据跑的是发出去的 `copy-core` 纯函数区段。两条不变量：
+    // ① 时间戳按「今天/今年/跨年」三档退化（当天不该被年份噪音淹没）；
+    // ② **复制只拿正文**——工具参数混进剪贴板只会更看不懂（assistant 的多段文本按空行拼）。
+    const start = UI_JS.indexOf('/* copy-core:start')
+    const end = UI_JS.indexOf('/* copy-core:end */')
+    expect(UI_JS.indexOf('/* copy-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* copy-core:start'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    expect(src.length, '切出来的必须是真源码').toBeGreaterThan(400)
+    type Core = { stampOf: (iso: string, now: Date) => string; messageText: (ev: Record<string, unknown>) => string }
+    const load = (code: string) => new Function(`${code}\nreturn { stampOf: stampOf, messageText: messageText }`)() as Core
+    const core = load(src)
+    const now = new Date(2026, 8, 16, 15, 30, 0) // 本地时间固定，避免判据随运行时刻漂
+    const at = (y: number, m: number, d: number, h: number, min: number) => new Date(y, m - 1, d, h, min).toISOString()
+    expect(core.stampOf(at(2026, 9, 16, 9, 5), now)).toBe('09:05') // 今天：只有时分
+    expect(core.stampOf(at(2026, 8, 3, 8, 7), now)).toBe('8/3 08:07') // 今年：月/日 + 时分
+    expect(core.stampOf(at(2025, 12, 31, 23, 59), now)).toBe('2025/12/31') // 跨年才带年份
+    expect(core.stampOf('不是时间', now)).toBe('') // 坏时间戳不炸、留空
+    // 阳性对照：真时间戳必须给得出东西（否则上面几条可能是「恒空」蒙对的）
+    expect(core.stampOf(at(2026, 9, 16, 0, 0), now)).not.toBe('')
+    // 复制口径
+    expect(core.messageText({ type: 'message/user', content: '把这段拿走' })).toBe('把这段拿走')
+    expect(core.messageText({
+      type: 'message/assistant',
+      content: [
+        { type: 'text', text: '第一段' },
+        { type: 'tool-call', toolCallId: 't1', name: 'bash', arguments: { command: 'rm -rf /' } },
+        { type: 'text', text: '   ' }, // 纯空白不当一段
+        { type: 'text', text: '第二段' },
+      ],
+    })).toBe('第一段\n\n第二段')
+    expect(core.messageText({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 't1', name: 'bash' }] })).toBe('')
+    // **变异对照**：去掉「只要 text 部分」这半条 ⇒ 工具参数必须漏进正文（证明这个过滤是承重的）
+    const naked = src.replace("if (p.type === 'text' && p.text && p.text.trim() !== '') parts.push(p.text)", 'parts.push(String(p.text === undefined ? "" : p.text))')
+    expect(naked, '变异必须真的改到源码').not.toBe(src)
+    const leaky = load(naked).messageText({ type: 'message/assistant', content: [{ type: 'text', text: '正文' }, { type: 'tool-call', toolCallId: 't1' }] })
+    expect(leaky).not.toBe('正文')
+    // 接线：消息头真的被挂上、复制真的走剪贴板、失败真的说出来
+    expect(UI_JS).toContain("u.appendChild(messageHead(ev))")
+    expect(UI_JS).toContain('block.appendChild(messageHead(ev))')
+    expect(UI_JS).toContain('navigator.clipboard.writeText(text)')
+    expect(UI_JS).toContain("'复制失败'")
+    expect(UI_JS).toContain("el('button', '', '复制')")
+  })
+
   it('★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)

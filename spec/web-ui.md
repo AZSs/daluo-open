@@ -89,6 +89,19 @@ dsh 的 `ui-theme` 是**客户端插件**：`ThemeTokens = Record<string,string>
   **为什么强调**：最容易顺手写成「点一下建一个空日志」，那正是 `CLAUDE.md:12`/`spec/roadmap.md:18`
   禁的空壳（一个 `{}` 都还没有的会话文件会污染列表、搜索与导出）。判据里直接钉了「点完 `/sessions` 仍为空」。
 
+### 决策 8：消息级 affordance——**时间戳 + 复制正文**（对齐 dsh 的消息头）
+
+dsh 每条消息头是「时间 + Copy」（实测：`8/17 10:11` + Copy 按钮）。这一半**值得抄**，因为它补的是
+「看历史」的两个刚需：知道这句话什么时候说的、把这段拿走。落地口径：
+
+- **时间戳三档退化**：今天 `HH:MM`、今年 `M/D HH:MM`、跨年 `YYYY/M/D`——当天的时间戳不该被年份噪音淹没。
+  格式是**纯函数**（`stampOf(iso, now)`，now 由调用方传入），判据喂固定 now，否则判据会随运行时刻漂。
+- **复制只拿正文**：`messageText(ev)` 只取 `text` 分片；工具调用的参数与输出是**过程内容**（各自有卡片），
+  不混进剪贴板——复制出一坨 JSON 只会更看不懂。assistant 的多段文本按空行拼，与页面上的多块呈现一致。
+- **不给假 affordance**：没有正文的消息（纯工具轮）不渲染复制按钮。
+- **失败要说出来**：Clipboard API 被拒（或没有）时退回选区法，两者都失败则按钮显示「复制失败」——
+  静默失败会让人以为复制成功了。loopback 是安全上下文，正常情况下走 Clipboard API。
+
 ## Testing Decisions
 
 1. **真发页面**：`GET /` 带 cookie → 200 + `text/html` + CSP 头；无 cookie → 401。
@@ -135,6 +148,11 @@ dsh 的 `ui-theme` 是**客户端插件**：`ThemeTokens = Record<string,string>
     compositionend 之后**，那一刻 `isComposing` 已是 false，只靠前两条会漏）。另拦 `e.repeat`（按住回车不许连发），
     但**不拦 ↑↓**（按住下键扫候选是正常用法）。实战（2026-09-16，对比 dsh 的
     `packages/client/ui-conversation/src/client/input/editor/keymap.ts` 时发现）。
+
+13. **消息头（决策 8）**：判据跑 `copy-core` 纯函数区段——`stampOf` 三档各断言一次 + 坏时间戳留空 +
+    **阳性对照**（真时间戳必须给得出东西），`messageText` 断言「只取正文」（assistant 的 text 分片按空行拼、
+    纯工具轮给空串），并配**变异对照**（去掉「只要 text 分片」→ 工具参数必须漏进正文）。接线另断言：
+    两种消息都挂了消息头、复制走 Clipboard API、失败文案存在。
 
 ## Out of Scope（本片不做，附理由）
 
