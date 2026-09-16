@@ -107,7 +107,17 @@ aside button.sess .fn{display:block;font:11px ui-monospace,monospace;color:var(-
 aside button.sess:hover{background:var(--hover,#eaeef2)}
 aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
+.streamwrap{position:relative;flex:1;display:flex;min-height:0}
 #stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:.6rem}
+/* 回合导航条（对齐 dsh 的 Turn rail）：右缘一格一轮的小刻度。**靠 DOM 现有结构**（真实用户消息 = 一轮），
+   不新增端点、不新增真相。active 那格用强调色，高度也略大（颜色之外再给一个非颜色的线索）。 */
+.rail{position:absolute;right:1px;top:.5rem;bottom:.5rem;width:12px;display:flex;flex-direction:column;gap:3px;align-items:center;padding:2px 0;overflow:hidden}
+.railmark{width:8px;height:2px;border:0;padding:0;background:var(--line);border-radius:1px;cursor:pointer}
+.railmark:hover{background:var(--muted)}
+.railmark[aria-current="true"]{background:var(--accent);height:4px}
+/* 回到最新：滚上去之后才出现（没滚上去就不该占地方） */
+.tobottom{position:absolute;right:1.2rem;bottom:1rem;border:1px solid var(--line);background:var(--bg,#fff);color:var(--fg);border-radius:999px;padding:.2rem .7rem;font:12px ui-sans-serif,system-ui;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.tobottom:hover{background:var(--soft)}
 .msg{max-width:52rem;padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
 .msg.user{background:var(--user,#ddf4ff);margin-left:auto}
 /* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
@@ -269,7 +279,12 @@ body{background:var(--bg,#fff)}
     <div id="sessions"></div>
   </aside>
   <section>
-    <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
+    <div class="streamwrap">
+      <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
+      <!-- 回合导航条（spec/web-ui.md 决策 15）：一格一轮，点它跳过去；跑到哪一格自己居中。数据全从 DOM 取。 -->
+      <div class="rail" id="rail" hidden role="navigation" aria-label="回合导航"></div>
+      <button class="tobottom" id="tobottom" hidden>回到最新 ↓</button>
+    </div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <div class="qpanel" id="queue-panel" hidden></div>
     <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button><button class="primary" id="send">发送</button></form>
@@ -464,9 +479,11 @@ export const UI_JS = `(function () {
   function atBottom() { var s = stream(); return s.scrollHeight - s.scrollTop - s.clientHeight < 60 }
   function scroll() { var s = stream(); s.scrollTop = s.scrollHeight }
   function add(node) { var was = atBottom(); stream().appendChild(node); if (was) scroll() }
+
   /** 带 seq 的追加：检索命中靠它**滚到那一条**（pendingSeq 由 openHit 设置，命中一次即清）。 */
   function addSeq(node, seq) {
     node.setAttribute('data-seq', String(seq))
+    buildRail() // 回合数变了就重建刻度（数量没变是空转，见 buildRail）
     var was = atBottom()
     stream().appendChild(node)
     if (pendingSeq !== null && seq >= pendingSeq) {
@@ -1440,6 +1457,25 @@ export const UI_JS = `(function () {
     firstBubble.parentNode.insertBefore(row, firstBubble)
   }
 
+  /* rail-core:start —— 纯函数区段：回合导航条的两条判定（判据拿这段源码跑真输入）。 */
+  /**
+   * 当前"在哪一轮"：给每轮用户消息相对滚动容器的顶坐标，返回最后一条**已经滚到视口顶之上**的轮次下标。
+   * 空数组 → -1（没有回合就不该有 active）；滚到最顶 → 0；滚过最后一轮 → 最后一轮的下标。
+   * 为什么按"顶"而不是"可见"：刻度表示的是**读到这里了**，与 dsh 的"active mark 自居中"同一语义。
+   * 那个 +1 是给浏览器子像素取整留的余量（严格小于等于 scrollTop 在 0.4px 误差下会漏一格）。
+   */
+  function activeTurnIndex(tops, scrollTop) {
+    if (!tops || tops.length === 0) return -1
+    var i = 0
+    while (i + 1 < tops.length && tops[i + 1] <= scrollTop + 1) i += 1
+    return i
+  }
+  /** 回到底部那颗浮标要不要出现：**没得滚**（内容没溢出）或**已经在底部**都不出现。 */
+  function shouldShowToBottom(atBottomNow, hasOverflow) {
+    return hasOverflow === true && atBottomNow !== true
+  }
+  /* rail-core:end */
+
   /** 会话统计（决策 14）：换会话清零，之后随事件累加。 */
   var stats = { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null }
   function resetStats() {
@@ -1457,6 +1493,56 @@ export const UI_JS = `(function () {
     stats.completionTokens += usage.completionTokens || 0
     if (typeof usage.cachedTokens === 'number') stats.cachedTokens = (stats.cachedTokens || 0) + usage.cachedTokens
   }
+
+  /**
+   * 回合导航条（spec/web-ui.md 决策 15）：一格一轮（**真实**用户消息）。
+   * 刻度数变了才重建（每次事件都重建 DOM 是白费）；预览文案也从 DOM 取（用户那轮说了什么 + 第一段回答），
+   * 这样不必再问服务端要任何东西。
+   */
+  var railMarks = []
+  function turnNodes() { return [...stream().querySelectorAll('.msg.user')] }
+  function previewOf(node) {
+    var head = short(node.textContent.trim(), 60)
+    var sib = node.nextElementSibling
+    var reply = ''
+    while (sib && sib.classList.contains('msg') === false && sib.classList.contains('tgroup') === false) sib = sib.nextElementSibling
+    if (sib) { var md = sib.querySelector('.md'); if (md) reply = short(md.textContent.trim(), 40) }
+    return reply === '' ? head : head + ' — ' + reply
+  }
+  function buildRail() {
+    var nodes = turnNodes()
+    if (nodes.length === railMarks.length) return
+    var box = $('rail')
+    box.textContent = ''
+    railMarks = []
+    nodes.forEach(function (node, i) {
+      var b = el('button', 'railmark')
+      b.type = 'button'
+      b.title = previewOf(node)
+      b.setAttribute('aria-label', '跳到第 ' + (i + 1) + ' 轮：' + previewOf(node))
+      b.onclick = function () {
+        // 用**两边的 rect 差值**算目标位置：msg 的 offsetParent 不是 stream（它有 padding 且未定位），
+        // 直接读 offsetTop 会偏（这是修过的那类"看起来对、滚过去差半屏"的坑）
+        var delta = node.getBoundingClientRect().top - stream().getBoundingClientRect().top
+        stream().scrollTop += delta - 8
+      }
+      box.appendChild(b)
+      railMarks.push(b)
+    })
+    box.hidden = nodes.length === 0
+    updateRail()
+  }
+  function updateRail() {
+    if (railMarks.length === 0) return
+    var sr = stream().getBoundingClientRect()
+    var tops = turnNodes().map(function (n) { return n.getBoundingClientRect().top - sr.top + stream().scrollTop })
+    var idx = activeTurnIndex(tops, stream().scrollTop)
+    railMarks.forEach(function (m, i) { m.setAttribute('aria-current', i === idx ? 'true' : 'false') })
+    var hasOverflow = stream().scrollHeight - stream().clientHeight > 4
+    $('tobottom').hidden = !shouldShowToBottom(atBottom(), hasOverflow)
+  }
+  stream().addEventListener('scroll', updateRail)
+  $('tobottom').onclick = function () { scroll(); updateRail() }
 
   function render(ev) {
     if (ev.ts) turnEnd = Date.parse(ev.ts) // 每个事件都更新（用时 = 首事件 → 末事件）；解析不了就不动
