@@ -778,6 +778,41 @@ dsh 起在 `:3080` 后并排取源：`ui-sidebar-files/src/client/FilesBody.modu
 **仍未做**：**全量按名搜索**（dsh 是服务端扫盘，我们只过滤已展开层）；dsh 的 `.changed` 变更条与
 按语言区分的**图标字形**（我们只按类型着色，字形仍是同一个文档/文件夹）。
 
+### 决策 31：会话区收尾——消息间节奏 + 消息内排版 + 流式状态行（2026-09-17）
+
+片②当初点名了四项「未对齐」（@ 提及菜单 / 队列 dock / 流式状态行 / 消息间节奏），这一片做后两项。
+
+**① 消息间节奏**：dsh 的 `--dsh-chat-flow-gap: 8px`（`ChatView.module.css`，消息单元吃 `margin-top` 同值）
+——我们原来是 `.6rem`(9.6px)。容器内边距 16px 本来就一致。值虽小，但它是「看起来不齐」的来源之一。
+
+**② 消息内排版**（逐条对 `ui-primitives/src/markdown/MarkdownText.module.css`）：
+- `.md` 基础排版改走 **`markdown-base` token**（14px/24px+delta）——此前吃的是流区那档 22px 行高；
+- 段落 `margin:16px 0`；标题 **用排印 token**（`h1`=700 21px/30px + delta、`h2` 19/28、`h3` 18/26、`h4` 14/24）+
+  `margin:32px 0 16px`（h4 起 16px）——**这是最实质的一条**：标题从此跟着 `ui.fontSize` 偏好一起缩放
+  （dsh 排版稳的机制就在这），我们原来写的是 1.3rem/1.18rem 这类死值；
+- 列表 `16px 0` / 左缩进 18px（原 24px）、列表项之间 6px；引用 `16px 0 0` / 左缩进 14px；分隔线 32px（原 11.2px）；
+  代码块外边距 16px（原 7.2px）；行内代码 `0.875em`（原固定 12px）+ 左右 5px。
+
+**③ 流式状态行**（逐条对 `ui-chat/src/client/chat/ChatView.module.css` 的 `.turnStatus`/`.turnStatusClock`）：
+一条**渐变文字**（`deepseek-500 → deepseek-200 → deepseek-500`、250% 宽、`background-clip:text` + 透明字色、
+`1.8s linear` 无限把背景推过去）+ 一个**表格数字时钟**（`margin-left:8px`、13px、`label-caption`）。
+细节照抄：时钟**必须显式重设 `-webkit-text-fill-color`**（父级把它设透明了，不重设时钟就看不见）；
+`prefers-reduced-motion` 下 `background-position:0 0; background-size:100% 100%`（本页惯例，dsh 同款）。
+我们原来只有 `正在生成…` 一句静态文本；现在是状态行（动感线索）+ 时钟（这一轮跑了多久），气泡收起时停表。
+
+**真跑取证**（隔离 HOME 起 serve + 真 provider，走真 UI 发一句「写 5 行 TypeScript…」）：
+流式期间实测 `.statusline` = `height 26px / 14px / background-size 250% / background-clip:text /
+-webkit-text-fill-color:rgba(0,0,0,0) / animation statusshimmer 1.8s`，
+`.statusclock` = `13px / tabular-nums / -webkit-text-fill-color:rgb(129,133,140)`（复位生效）+ 文本 `1s`（在走表）。
+截图 `shots/14-daluo-streaming-status.png`（就是「正在生成 1s」那一帧）、`shots/15-daluo-chat-rhythm.png`。
+消息间 gap 活体实测 `8px` ✓、容器内边距 `16px` ✓。
+
+**判据**：`ui-dsh-metrics.test.ts` 的「片②续」块 3 条 + 变异 3 条（间隔改回 9.6px / 标题退回写死 rem / 时钟不复位
+`text-fill`）。`npm run check` = **2243 passed / 0 failed**。
+
+**仍未做（片②的点名项）**：**@ 提及菜单**与**队列 dock**——那两件是交互组件（候选列表键盘导航、
+排队/插话面板），属功能片，不在这次样式对齐里。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走

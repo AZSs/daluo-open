@@ -586,3 +586,75 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
     })
   })
 })
+
+describe('片②续：消息间节奏 + 消息内排版 + 流式状态行', () => {
+  it('★ 消息间节奏：gap 8px（dsh --dsh-chat-flow-gap）+ 容器内边距 16px', () => {
+    const stream = ruleOf('#stream')
+    expect(stream, 'dsh ChatView 的 flow gap').toContain('gap:8px')
+    expect(stream, '容器内边距 16px（dsh 同值）').toContain('padding:1rem')
+  })
+
+  it('★ 消息内排版逐条对 dsh 的 MarkdownText（段落 16 / 标题 32-16 / 列表 18+6 / 分隔线 32）', () => {
+    const md = ruleOf('.md')
+    expect(md, '基础排版走 markdown-base 那档（不是流区那档）').toContain('font:var(--daluo-font-markdown-base)')
+    expect(ruleOf('.md p')).toContain('margin:16px 0')
+    for (const h of [1, 2, 3]) {
+      expect(ruleOf(`.md h${h}`), `h${h} 用排印 token（会跟着字号偏好缩放）`).toContain(`font:var(--daluo-font-markdown-h${h})`)
+      expect(ruleOf(`.md h${h}`)).toContain('margin:32px 0 16px')
+    }
+    expect(ruleOf('.md h4')).toContain('margin:16px 0')
+    expect(ruleOf('.md h5,.md h6')).toContain('var(--daluo-font-markdown-base-strong)')
+    expect(ruleOf('.md ul,.md ol')).toContain('margin:16px 0')
+    expect(ruleOf('.md ul,.md ol')).toContain('padding-left:18px')
+    expect(ruleOf('.md li:not(:first-child)')).toContain('margin-top:6px')
+    expect(ruleOf('.md blockquote')).toContain('padding-left:14px')
+    expect(ruleOf('.md hr')).toContain('margin:32px 0')
+    expect(ruleOf('.md code')).toContain('font:var(--daluo-font-markdown-code)')
+    expect(ruleOf('.md code')).toContain('padding:0 5px')
+    expect(ruleOf('.md .codeblock')).toContain('margin:16px 0')
+  })
+
+  it('★ 流式状态行是 dsh 的渐变文字 + 表格数字时钟（含 reduced-motion 与 text-fill 复位）', () => {
+    const line = ruleOf('.statusline')
+    expect(line, 'dsh 的 250% 渐变与位置').toContain('background-size:250% 100%')
+    expect(line).toContain('background-position:100% 0')
+    expect(line, '文字用渐变填充 ⇒ 需要 clip 到文字并让字色透明').toContain('background-clip:text')
+    expect(line).toContain('-webkit-text-fill-color:transparent')
+    expect(line).toContain('animation:statusshimmer 1.8s linear infinite')
+    expect(line).toContain('height:calc(26px + var(--daluo-content-font-delta,0px))')
+    expect(css).toContain('@keyframes statusshimmer{to{background-position:0 0}}')
+    expect(css, 'reduced-motion 下不动（本页惯例）').toMatch(/@media \(prefers-reduced-motion: reduce\)\{\.statusline\{[^}]*animation:none\}\}/)
+    const clock = ruleOf('.statusclock')
+    expect(clock, '时钟必须显式复位 -webkit-text-fill-color，否则在渐变行里看不见').toContain('-webkit-text-fill-color:var(--daluo-alias-label-caption)')
+    expect(clock).toContain('font-variant-numeric:tabular-nums')
+    expect(clock).toContain('margin-left:8px')
+    // 接线：气泡建起来时插状态行、每秒走表、气泡收起时停表
+    expect(UI_JS).toContain("var line = el('div', 'statusline', '正在生成')")
+    expect(UI_JS).toContain("liveClockTimer = setInterval(function ()")
+    expect(UI_JS).toContain('function stopClock() { if (liveClockTimer !== null) { clearInterval(liveClockTimer); liveClockTimer = null } }')
+    expect(UI_JS, '停表必须接在气泡收起的路径上').toContain('stopClock()')
+  })
+
+  describe('变异对照', () => {
+    it('消息间隔改回 9.6px（.6rem）⇒ 节奏判据必须红', () => {
+      const mutated = css.replace('display:flex;flex-direction:column;gap:8px', 'display:flex;flex-direction:column;gap:.6rem')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '#stream')).toContain('gap:.6rem')
+      expect(ruleIn(css, '#stream')).toContain('gap:8px')
+    })
+
+    it('标题退回写死的 rem 字号（丢掉 token）⇒ 排版判据必须红', () => {
+      const mutated = css.replace('font:var(--daluo-font-markdown-h1);margin:32px 0 16px', 'font-size:1.3rem;margin:32px 0 16px')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.md h1')).not.toContain('markdown-h1')
+      expect(ruleIn(css, '.md h1')).toContain('markdown-h1')
+    })
+
+    it('时钟不复位 text-fill ⇒ 复位判据必须红', () => {
+      const mutated = css.replace('.statusclock{margin-left:8px;', '.statusclock{')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.statusclock')).not.toContain('margin-left:8px')
+      expect(ruleIn(css, '.statusclock')).toContain('-webkit-text-fill-color:var(--daluo-alias-label-caption)')
+    })
+  })
+})

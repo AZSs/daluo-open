@@ -1072,6 +1072,21 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
   判据 3 条 + 变异 3 条。**仍未做**：全量按名搜索（服务端扫盘）、dsh 的 `.changed` 变更条、
   按语言区分的**图标字形**（我们只着色，字形仍是文档/文件夹两个）。
 
+## 片②续：会话区收尾（2026-09-17，`hash 待回填`）
+
+片②当初点名四项未对齐，这一片做**流式状态行**与**消息间/消息内排版**（另两项 @ 提及菜单 / 队列 dock 是交互组件，另片）：
+
+- **消息间节奏**：`#stream` 的 gap 从 `.6rem`(9.6px) 改成 dsh 的 **8px**（`--dsh-chat-flow-gap`，活体实测 8px ✓）。
+- **消息内排版**（逐条对 `MarkdownText.module.css`）：`.md` 改走 **`markdown-base` token**（14/24px+delta，此前吃 22px 那档）；
+  段落 16px；**标题改用排印 token**（h1 21/30、h2 19/28、h3 18/26，全是 `calc(Npx + delta)`）⇒ 标题从此跟着
+  `ui.fontSize` 一起缩放（dsh 排版稳的机制）；列表 16px/缩进 18px、列表项间 6px；引用 16px/14px；
+  分隔线 32px（原 11.2）；代码块外边距 16px（原 7.2）；行内代码 `0.875em`（原死值 12px）。
+- **流式状态行**（逐条对 dsh `ChatView` 的 `.turnStatus`/`.turnStatusClock`）：渐变文字（deepseek-500→200→500、
+  250%、`background-clip:text` + 透明字色、`1.8s linear` 无限）+ **表格数字时钟**（13px、`label-caption`、
+  **必须复位 `-webkit-text-fill-color`** 否则在渐变行里看不见——dsh 那行也这么写）；reduced-motion 下不动；气泡收起时停表。
+- **真跑取证**：真 provider + 真 UI 发一句 → 流式期间实测状态行与时钟（`1s` 在走表），截图 `shots/14-*`、`shots/15-*`。
+- 判据 3 条 + 变异 3 条。**未做**：@ 提及菜单、队列 dock（交互组件）。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

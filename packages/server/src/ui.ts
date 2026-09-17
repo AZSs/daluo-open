@@ -810,7 +810,9 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .tab:hover{background:var(--soft);color:var(--fg)}
 .tab[aria-selected="true"]{background:var(--soft);color:var(--fg);border-color:var(--line);font-weight:600}
 .streamwrap{position:relative;flex:1;display:flex;min-height:0}
-#stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:.6rem}
+/* 消息间节奏：dsh '--dsh-chat-flow-gap: 8px'（ChatView.module.css，消息单元吃 margin-top 的同值），
+   容器内边距 16px（dsh 也是 16px）。改前是 .6rem=9.6px——值小，但它就是"看起来不齐"的来源之一。 */
+#stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:8px}
 /* 回合导航条（对齐 dsh 的 Turn rail）：右缘一格一轮的小刻度。**靠 DOM 现有结构**（真实用户消息 = 一轮），
    不新增端点、不新增真相。active 那格用强调色，高度也略大（颜色之外再给一个非颜色的线索）。 */
 .rail{position:absolute;right:1px;top:.5rem;bottom:.5rem;width:12px;display:flex;flex-direction:column;gap:3px;align-items:center;padding:2px 0;overflow:hidden}
@@ -833,20 +835,25 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .sysline .systext{display:block;color:var(--muted);white-space:pre-wrap;word-break:break-word}
 /* 对话区（对齐 dsh）：assistant 文本走 Markdown 子集；工具调用降级为**次要卡片**（一行摘要 + 可展开）。
    工具是过程，不该淹掉答复——旧版把每次调用的入参 JSON 与输出全摊开，一眼看不到回答在哪。 */
-.md{white-space:pre-wrap;word-break:break-word}
+/* 消息内排版（逐条对 dsh 'ui-primitives/src/markdown/MarkdownText.module.css' + 它的排印 token 表，2026-09-17）：
+   基础行高走 markdown-base（14px/24px+delta，**不是**流区那档 22px）；段落 16px；标题用 h1..h4 的 token
+   （所以标题会跟着 'ui.fontSize' 偏好一起缩放——dsh 排版稳的机制就在这儿）；列表 16px/左缩进 18px、
+   列表项之间 6px；引用 16px 0 0 / 左缩进 14px；分隔线 32px；行内代码 0.875em + 左右 5px。 */
+.md{font:var(--daluo-font-markdown-base);white-space:pre-wrap;word-break:break-word}
 .md>*:first-child{margin-top:0}
 .md>*:last-child{margin-bottom:0}
-.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:.7rem 0 .3rem;line-height:1.3}
-.md h1{font-size:1.3rem}
-.md h2{font-size:1.18rem}
-.md h3{font-size:1.06rem}
-.md h4,.md h5,.md h6{font-size:1rem}
-.md ul,.md ol{margin:.35rem 0;padding-left:1.5rem}
-.md li{margin:.12rem 0}
-.md blockquote{margin:.35rem 0;padding:.1rem .7rem;border-left:3px solid var(--line);color:var(--muted)}
-.md hr{border:0;border-top:1px solid var(--line);margin:.7rem 0}
-.md a{color:var(--accent)}
-.md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:.02rem .28rem;font:12px var(--daluo-font-family-code)}
+.md h1{font:var(--daluo-font-markdown-h1);margin:32px 0 16px}
+.md h2{font:var(--daluo-font-markdown-h2);margin:32px 0 16px}
+.md h3{font:var(--daluo-font-markdown-h3);margin:32px 0 16px}
+.md h4{font:var(--daluo-font-markdown-h4);margin:16px 0}
+.md h5,.md h6{font:var(--daluo-font-markdown-base-strong);margin:16px 0}
+.md p{margin:16px 0}
+.md ul,.md ol{margin:16px 0;padding-left:18px}
+.md li:not(:first-child){margin-top:6px}
+.md blockquote{margin:16px 0 0;padding-left:14px;border-left:3px solid var(--line);color:var(--muted)}
+.md hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+.md a{color:var(--accent);font-weight:500}
+.md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 5px;font:var(--daluo-font-markdown-code);font-size:.875em}
 /* GFM 表格（spec/web-ui.md 决策 17）：模型经常吐表格，此前原样显示竖线——那是"看内容"的天花板。
    宽表格自己横向滚动（display:block + overflow），别把对话区撑宽。 */
 .md .mtable{border-collapse:collapse;margin:.5rem 0;font-size:13px;display:block;max-width:100%;overflow:auto}
@@ -854,7 +861,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .md .mtable th{background:var(--soft);font-weight:600}
 .md .mtable .al-c{text-align:center}
 .md .mtable .al-r{text-align:right}
-.md .codeblock{margin:.45rem 0;border:1px solid var(--line);border-radius:6px;background:var(--soft);overflow:hidden}
+.md .codeblock{margin:16px 0;border:1px solid var(--line);border-radius:6px;background:var(--soft);overflow:hidden}
 .md .code-lang{font:11px var(--daluo-font-family-code);color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
 .md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 var(--daluo-font-family-code);white-space:pre}
@@ -993,6 +1000,15 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
 .think{margin:0 0 .35rem;border-left:2px solid var(--line);padding:.1rem .5rem;background:var(--soft);border-radius:0 6px 6px 0}
 .think .think-head{font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.15rem}
 button.think-head{border:0;background:none;color:var(--muted);cursor:pointer;font:11px var(--daluo-font-family-code);padding:0;text-align:left}
+/* 流式状态行（逐条对 dsh 'ui-chat/src/client/chat/ChatView.module.css' 的 .turnStatus/.turnStatusClock）：
+   一条**渐变文字**（deepseek-500 → deepseek-200 → deepseek-500，250% 宽，1.8s linear 无限把背景推过去 =
+   "还在写"的动感线索；文字本身用 background-clip:text + 透明色，所以它同时给了颜色与流动）。
+   时钟是表格数字、label-caption 色，**必须显式重设 -webkit-text-fill-color**（父级把它设成透明了，
+   不重设时钟就看不见——dsh 自己那行也是这么写的）。 */
+.statusline{display:inline-flex;align-items:center;height:calc(26px + var(--daluo-content-font-delta,0px));font-size:var(--daluo-content-font-size,14px);line-height:calc(22px + var(--daluo-content-font-delta,0px));background:linear-gradient(90deg,var(--daluo-static-deepseek-500) 0%,var(--daluo-static-deepseek-500) 40%,var(--daluo-static-deepseek-200) 50%,var(--daluo-static-deepseek-500) 60%,var(--daluo-static-deepseek-500) 100%);background-position:100% 0;background-size:250% 100%;background-clip:text;color:transparent;-webkit-background-clip:text;-webkit-text-fill-color:transparent;animation:statusshimmer 1.8s linear infinite}
+@keyframes statusshimmer{to{background-position:0 0}}
+@media (prefers-reduced-motion: reduce){.statusline{background-position:0 0;background-size:100% 100%;animation:none}}
+.statusclock{margin-left:8px;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));font-variant-numeric:tabular-nums;color:var(--daluo-alias-label-caption);-webkit-text-fill-color:var(--daluo-alias-label-caption)}
 button.think-head:hover{color:var(--fg)}
 .think .think-body{font:12px/1.55 var(--daluo-font-family-code);color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
@@ -2396,12 +2412,26 @@ export const UI_JS = `(function () {
     closePicker() // 同上：跑起来了就把模态收掉，别压着正文
     liveEs = new EventSource('/live?session=' + encodeURIComponent(name))
     /** 首次出现内容时才建气泡（思维链先到就先建——「它在想什么」比正文更早可见）。 */
+    /** 回合开始时刻（时钟从这一刻算起，与 dsh 的 turnStatusClock 同义：这一轮已经跑了多久）。 */
+    var liveStartedAt = 0
+    var liveClockTimer = null
     function ensureBubble() {
       if (liveBubble !== null) return
       liveBubble = el('div', 'msg assistant streaming')
-      liveBubble.appendChild(el('div', 'note', '正在生成…'))
+      // 流式状态行（dsh ChatView 的 turnStatus + turnStatusClock）：一条会流的渐变文字 + 表格数字时钟。
+      // 它是"还在写"的动感线索（与 .dot.run 的呼吸同族），回合结束随临时气泡一起消失。
+      liveStartedAt = Date.now()
+      var line = el('div', 'statusline', '正在生成')
+      var clock = el('span', 'statusclock', '0s')
+      line.appendChild(clock)
+      liveClockTimer = setInterval(function () {
+        var sec = Math.round((Date.now() - liveStartedAt) / 1000)
+        clock.textContent = sec < 60 ? sec + 's' : Math.floor(sec / 60) + 'm' + (sec % 60) + 's'
+      }, 1000)
+      liveBubble.appendChild(line)
       add(liveBubble)
     }
+    function stopClock() { if (liveClockTimer !== null) { clearInterval(liveClockTimer); liveClockTimer = null } }
     liveEs.onmessage = function (m) {
       var frame
       try { frame = JSON.parse(m.data) } catch (e) { return }
@@ -2449,6 +2479,7 @@ export const UI_JS = `(function () {
   /** 收掉「进行中」气泡（最终消息到达时调；它已经把文本渲染好了）。 */
   function dropLive() {
     if (liveTimer !== null) { clearTimeout(liveTimer); liveTimer = null }
+    stopClock()
     if (liveBubble !== null) { liveBubble.remove(); liveBubble = null; liveBody = null; liveThink = null; liveThinkBody = null }
   }
 
