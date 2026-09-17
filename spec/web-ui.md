@@ -931,6 +931,31 @@ placeholder** 里。我们原来是「品牌 + 标题 + 长段落 + 四颗提示
 + 2px 同色条、文件角钮 28×28 y=11、发送 34×34 同色、stats 26 高 13/20 同色。
 截图 `shots/{21-daluo-dark-session,22-dsh-dark-session}.png`。
 
+### 决策 36：文件图标的**字形层**——按语言的全彩方形图标 + 传统类型的标记（2026-09-17）
+
+决策 30 只对齐了**色档**（目录琥珀、代码 deepseek-500…），字形仍是「文档/文件夹」两个。
+这一片把 dsh 的整套字形搬齐（三张源表 + 一套文件形，`port-icons.mjs` 生成器机械提取，
+同 token 层的生成纪律）：
+
+- **48 种语言/配置的全彩方形图标**（dsh `code-file-icon-artwork.ts`：ts/rust/go/python…
+  连 package.json→node、Dockerfile→docker、.gitignore→git 这些**名字规则**都在）——
+  `CODE_ART` 冻结表 48 键，判据钉键数与「无脚本/事件属性」。
+- **分类四级优先级**同 dsh `classifyCodeFileType`：名字精确 → 前缀（`.env.`）→ 后缀
+  （`.component.ts`→angular）→ 扩展名；再传统（`readme`→markdown、`png`→image…）；兜底 other。
+  **flutter 的上下文规则不搬**（树视图没有工程文件快照，dart 就是 dart——如实记边界）。
+- **传统类型 = 文件形 + 白色类型标记**（code `</>`、markdown M、image 山+日、word W…），
+  文件身吃色档（决策 30 的 ft-*）；**other 无标记 + muted 折角**（dsh 同款）。
+- **渲染纪律的边界（如实记）**：本页「不拼 HTML 字符串」防的是**事件正文里的工具输出**；
+  语言图标的 artwork 是**静态冻结表**，喂 `DOMParser` 的只有它（判据钉 48 键 + 无 `<script`/
+  `on*=`），事件渲染路径照旧一个字符串都不拼。artwork 的实例 id 占位符按渲染计数替换
+  （dsh useId 同款——同类型多次渲染的渐变引用不失锚）。
+
+判据：metrics 翻面 2 条（fileTone 纯函数 → classifyIcon 四级分类的 19 个真输入；树行/搜索行/
+@ 菜单的 svgIcon 调用形式）+ 新增 2 条（冻结表完整性 48/28/107/49/3 + 渲染路线：20/28 双盒、
+白标记、other muted、零拼串不破）+ 变异翻面 1 条。`npm run check` = **2279 passed**。
+活体：`.ENV`→方形 env logo、`util.ts`→白 TS + `#007acc`、`main.rs`→Rust 齿轮色、
+`README.md`→28 盒 ft-markdown + 白 M 标记、目录→琥珀形。截图 `shots/26`。
+
 **如实记档的边界**：① dsh 头部还有「Open workspace in Finder / Choose an app / More actions」
 一组动作钮与描述文字（产品动作，我们没有等价物，不画假按钮）；② dsh 的 composer 有
 「Commands(/) 与 Access mode」两枚芯片（我们的 / 命令与权限档分别是输入语法与启动环境，不是会话内可切物）；
