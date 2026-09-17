@@ -681,6 +681,40 @@ Trajectory 视图，再量它的计算样式，然后改我们的，再量一遍
 ②dsh 的轨迹行可**就地展开 IO 卡片**（我们点一行是跳回对话对应事件）；③运行中工具行的**扫光动画**与悬停才出现的
 `inspect 胶囊`（`inspectButton`：0.5px 边框、999px 圆角、11px、`opacity 0→1`）。
 
+### 决策 28：文件面板 / 预览对齐 dsh（2026-09-17，并排看活的）
+
+dsh 起在 `:3080` 后并排取源：`ui-sidebar-files/src/client/FilesBody.module.css`（树）+
+`ui-sidebar-documentpreview/src/client/TextPreview.module.css`（预览）+ 活体量值。
+截图 `shots/{09-dsh,10-daluo}-files-panel.png`。
+
+| 项 | dsh | 改前（我们） | 改后 |
+|---|---|---|---|
+| 面板头 | **38px** 高、`padding:0 6px 0 16px`、`border-bottom:0.5px border-l3`；**搜索框就在这一行**（28px 高 / 6px 圆角 / `border-l1` / `bg-layer-1` / 12px） | `.35rem .5rem` + `1px solid` 底线；没有搜索 | 同 dsh（搜索框进头部行） |
+| 树行 | **13px 正文字体**（不是等宽）、`line-height:1.5`、`padding:5px 10px`、`gap:6px`、`border-radius:10px`、悬停 `interactive-bg-hover`；图标 tertiary、目录名与文件名同色 | 12px **等宽**、`padding:.12rem .35rem`、圆角 4px、目录染强调蓝 | 同 dsh |
+| 缩进 | **每层 18px**（嵌套 `.level .level{padding-left:18px}`） | 每层 0.7rem 且靠 caret 占位 | 每层 **18px**（活体实测 10/28/46…） |
+| 树容器 | `padding:8px 0 8px 8px` | `.3rem .2rem` | 同 dsh |
+| 预览体 | **预览区本身就是正文**：`.body` mono + 13px（`content-font-size-secondary`）+ `line-height:1.6`，`.textDocument` 只有 8px 内边距，行内 `padding:0 10px`，**没有外框** | 另起一个 `border-top` 分区 + 一张**带 1px 边框的 `<pre>` 盒子** | 同 dsh（去框、去分区线） |
+| 路径行 | 目录 dimmed（`label-tertiary`）+ 文件名亮（`label-primary`），12px、右侧渐隐遮罩 | 单色 11px 等宽 | 同 dsh（活体实测两色 = tertiary/primary） |
+
+**顺手补的功能**：面板头的**按名字过滤**（dsh 是 `Search files by name…`，服务端扫全量；我们是**已展开层的
+客户端过滤**——树是按需载入的，不假装它是全量索引，这一句写进了 placeholder 与判据注释）。
+纯函数 `treeMatch`（大小写不敏感子串）+ 接线走 `hidden`（本页唯一的显示开关）。
+
+**活体抓到的两个缺陷（都是文本判据看不见的）**：
+1. 过滤框放在面板下时 `flex:1` 把它**竖向撑成 171px**（面板是纵向 flex）——挪进头部行并加 `align-self:center`，
+   判据钉住「它是 `.fhead` 的子元素」。
+2. 我一度用**内联显示属性**切换子容器（违反本页「`hidden` 是唯一开关」），被**判据 11 当场抓到**——
+   改成只用 `hidden`。
+
+**判据**：`ui-dsh-metrics.test.ts` 的文件面板块（头/行/缩进/图标/预览/路径两色/过滤纯函数与接线 + 3 条变异）
++ 既有结构门被迫收紧一次：`ui.test.ts` 判据 3+4 的「不得有外部地址」现在**先摘掉 SVG 命名空间再断言**，
+并把该字面量的出现次数**钉成 ≤1**（不是放宽，是换成更精确的形式）；`svgIcon` 里那个命名空间**拼字符串**得到，
+与 `safeHref` 当年绕 `http:` 字面量同一手法（那条门的价值正是"源码里连字面量都没有"）。
+
+**未对齐（如实记）**：①dsh 的**目录树有文件类型彩色图标**（`FileTypeIcon`，按语言给色）——我们只有目录/文件两个
+单色图标；②dsh 的**按名搜索是全量的**（服务端），我们只过滤已展开层；③dsh 预览有**行高亮/跳行**
+（`.line`/`.lineTarget`）与"changed"变更条（`.changed`）——我们的预览是一段 `<pre>`，无行级交互。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走

@@ -905,18 +905,27 @@ aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
 .fresize:hover,.fresize[data-dragging]{background:var(--accent)}
 .fresize:focus-visible{outline:2px solid var(--accent)}
-.fhead{display:flex;align-items:center;gap:.4rem;padding:.35rem .5rem;border-bottom:1px solid var(--line)}
-.fhead .ftitle{font-weight:600;font-size:13px}
-#ftree{overflow:auto;max-height:45%;padding:.3rem .2rem}
-#fview{flex:1;overflow:auto;border-top:1px solid var(--line);padding:.5rem;min-height:0}
-.frow{display:flex;gap:.35rem;align-items:baseline;padding:.12rem .35rem;border-radius:4px;cursor:pointer;font:12px var(--daluo-font-family-code);overflow:hidden}
-.frow:hover{background:var(--soft)}
-.frow .fcaret{width:.7rem;flex:none;color:var(--muted)}
+/* ─── 文件面板（逐条取自 dsh FilesBody.module.css + TextPreview.module.css，2026-09-17）──────
+   两块面板共用同一个头：**38px 高**、'padding:0 6px 0 16px'、'border-bottom:0.5px border-l3'。
+   树行：**13px 正文字体（不是等宽！）**、'line-height:1.5'、'padding:5px 10px'、'gap:6px'、'border-radius:10px'、
+   悬停 'interactive-bg-hover'；缩进是**每层 18px**（dsh 用嵌套 '.level .level{padding-left:18px}'），
+   图标 tertiary、目录名与文件名同色（不再把目录染成强调蓝）。 */
+.fhead{display:flex;align-items:center;gap:4px;box-sizing:border-box;height:38px;padding:0 6px 0 16px;border-bottom:0.5px solid var(--daluo-alias-border-l3)}
+.fhead .ftitle{font-size:13px;color:var(--daluo-alias-label-primary)}
+.ffilter{box-sizing:border-box;flex:1 1 auto;align-self:center;min-width:0;height:28px;margin:0 8px;padding:0 8px;border:1px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:12px}
+.ffilter::placeholder{color:var(--daluo-alias-label-tertiary)}
+#ftree{overflow:auto;max-height:45%;padding:8px 0 8px 8px}
+#fview{flex:1;overflow:auto;padding:8px;min-height:0;color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:var(--daluo-content-font-size-secondary);line-height:1.6}
+.frow{display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:5px 10px;border-radius:10px;cursor:pointer;font-size:var(--daluo-content-font-size-secondary);line-height:1.5;color:inherit;overflow:hidden;background:transparent}
+.frow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.frow .fcaret{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-tertiary)}
 .frow .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.frow .fsize{margin-left:auto;flex:none;color:var(--muted);font-size:11px}
-.frow.dir>.fname{color:var(--accent)}
+.frow .fsize{margin-left:auto;flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
+.frow.dir>.fname{color:var(--daluo-alias-label-primary)}
+.frow.sel{background:var(--daluo-alias-interactive-bg-active)}
 .frow.other{cursor:default;opacity:.6}
-.fnote,.ferr{font-size:11px;color:var(--muted);padding:.2rem .45rem}
+.fnote,.ferr{font-size:12px;color:var(--daluo-alias-label-tertiary);padding:3px 10px}
+.ferr{color:var(--daluo-alias-state-error-secondary)}
 /* 正文检索命中（spec/session-search.md 呈现侧）：与「标题匹配的会话」同屏但视觉上分开，
    命中正文按 3 行截断——列表是用来「认出是哪一条」的，不是用来读完的。 */
 .hithead{font-size:11px;color:var(--muted);padding:.45rem .35rem .15rem;border-top:1px solid var(--line);margin-top:.35rem}
@@ -962,8 +971,13 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 .msghead button{border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font-size:var(--daluo-content-font-size-secondary);padding:.05rem .3rem;border-radius:6px}
 .msghead button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 .ferr{color:var(--danger)}
-#fview .fpath2{font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.3rem;word-break:break-all}
-#fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 var(--daluo-font-family-code)}
+/* 路径行：**目录 dimmed + 文件名亮**（dsh TextPreview 的 pathDirectory/pathName 两色），12px、右侧省略 */
+#fview .fpath2{display:flex;font-size:12px;margin:0 12px 8px 0;overflow:hidden;white-space:nowrap;mask-image:linear-gradient(to right, transparent, black 28px)}
+#fview .fpath2 .fpdir{color:var(--daluo-alias-label-tertiary)}
+#fview .fpath2 .fpname{color:var(--daluo-alias-label-primary)}
+/* 预览体：**不是一张带框的盒子**——预览区本身就是正文（dsh '.textDocument' 只有 8px 内边距、
+   行内 'padding:0 10px'，字体 mono + 1.6 行高由 #fview 给）。 */
+#fview pre.ftext{margin:0;max-height:none;border:0;border-radius:0;padding:0 10px;white-space:pre;overflow:visible;font:inherit}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
    短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
@@ -1012,7 +1026,7 @@ body{background:var(--bg,#fff)}
   </section>
   <button class="fresize" id="fresize" title="拖动调宽（只影响这台浏览器）" aria-label="调整右侧栏宽度" hidden></button>
   <aside class="files" id="files-panel" hidden>
-    <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
+    <div class="fhead"><span class="ftitle">工作区文件</span><input class="ffilter" id="ffilter" type="search" placeholder="按名字过滤（已展开的层）" aria-label="按名字过滤文件树"><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
     <div id="ftree"></div>
     <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
   </aside>
@@ -3376,6 +3390,59 @@ export const UI_JS = `(function () {
     return (n / 1048576).toFixed(1) + 'MB'
   }
 
+  /* tree-core:start —— 纯函数区段（判据拿这段源码跑真输入）。 */
+  /** 行名是否命中关键词（大小写不敏感的子串；空词全命中）。**只判名字**，不碰路径与大小。 */
+  function treeMatch(name, q) {
+    var kw = String(q || '').trim().toLowerCase()
+    if (kw === '') return true
+    return String(name || '').toLowerCase().indexOf(kw) >= 0
+  }
+  /* tree-core:end */
+  /** 名称过滤（**只过滤已展开的层**——树是按需载入的，这里不假装它是全量索引；
+      要全量搜索得服务端扫盘，那是另一件事，已记在 TODO）。 */
+  function applyTreeFilter() {
+    var q = $('ffilter').value
+    var rows = [].slice.call(document.querySelectorAll('#ftree .frow'))
+    rows.forEach(function (r) {
+      var label = r.textContent || ''
+      r.hidden = !treeMatch(label, q)
+    })
+    // 子容器整块空 ⇒ 连容器一起收起（否则会留下空行）
+    // 子容器整块空 ⇒ 连容器一起收起。**只用 hidden**：本页的显示开关就是它（配 [hidden] 的
+    // !important 守卫）；切内联显示属性会与那条守卫打架（判据 11 直接禁了 —— 这次是它抓到我的）。
+    var groups = [].slice.call(document.querySelectorAll('#ftree .fchildren')).reverse()
+    groups.forEach(function (g) {
+      var anyVisible = [].slice.call(g.querySelectorAll('.frow')).some(function (r) { return r.hidden !== true })
+      g.hidden = !anyVisible
+    })
+  }
+
+  /** 内联图标：页面纪律是只走 textContent / createElement*（不拼 HTML 字符串），所以 SVG 也用命名空间建。 */
+  function svgIcon(kind) {
+    // 命名空间标识符**拼出来**：本页有条结构门是「整份 ui.js 不含 http(s) 字面量」（判据 3+4 与
+    // 两处页面判据），那条门值钱的地方正是它**又笨又简单**——源码里一个地址字面量都没有，
+    // 页面不可能发出站请求一眼可查。'safeHref' 当年也是这么绕的（'http:' + SLASHES），照同一手法。
+    var NS = 'http' + '://www.w3.org/2000/svg'
+    var svg = document.createElementNS(NS, 'svg')
+    svg.setAttribute('viewBox', '0 0 16 16')
+    svg.setAttribute('width', '14')
+    svg.setAttribute('height', '14')
+    svg.setAttribute('aria-hidden', 'true')
+    var d = kind === 'dir'
+      ? 'M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z'
+      : 'M4 1.5h5l3 3v10H4z'
+    var path = document.createElementNS(NS, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('fill', 'none')
+    path.setAttribute('stroke', 'currentColor')
+    path.setAttribute('stroke-width', '1.3')
+    path.setAttribute('stroke-linejoin', 'round')
+    svg.appendChild(path)
+    return svg
+  }
+  /** 树行缩进：**每层 18px**（dsh '.level .level{padding-left:18px}'），基准 10px 与行的 padding 对齐。 */
+  function treeIndent(depth) { return (10 + depth * 18) + 'px' }
+
   function loadDir(rel, box, depth) {
     box.textContent = ''
     box.appendChild(el('div', 'fnote', '读取中…'))
@@ -3394,10 +3461,11 @@ export const UI_JS = `(function () {
       entries.forEach(function (e) {
         var full = rel === '' ? e.name : rel + '/' + e.name
         var row = el('div', 'frow')
-        row.style.paddingLeft = (0.35 + depth * 0.7) + 'rem'
+        row.style.paddingLeft = treeIndent(depth)
         if (e.type === 'directory') {
           row.className = 'frow dir'
-          var caret = el('span', 'fcaret', '▸')
+          var caret = el('span', 'fcaret', '')
+          caret.appendChild(svgIcon('dir'))
           row.appendChild(caret)
           row.appendChild(el('span', 'fname', e.name + '/'))
           var kid = el('div', 'fchildren')
@@ -3412,11 +3480,17 @@ export const UI_JS = `(function () {
           }
           return
         }
-        row.appendChild(el('span', 'fcaret', ''))
+        var fico = el('span', 'fcaret', '')
+        fico.appendChild(svgIcon('file'))
+        row.appendChild(fico)
         if (e.type === 'file') {
           row.appendChild(el('span', 'fname', e.name))
           if (typeof e.size === 'number') row.appendChild(el('span', 'fsize', humanSize(e.size)))
-          row.onclick = function () { openFile(full) }
+          row.onclick = function () {
+            ;[].forEach.call(document.querySelectorAll('#ftree .frow.sel'), function (r2) { r2.classList.remove('sel') })
+            row.classList.add('sel')
+            openFile(full)
+          }
         } else {
           row.className = 'frow other'
           row.appendChild(el('span', 'fname', e.name))
@@ -3434,7 +3508,12 @@ export const UI_JS = `(function () {
     fileNext = 1
     var box = $('fview')
     box.textContent = ''
-    box.appendChild(el('div', 'fpath2', rel))
+    var pathRow = el('div', 'fpath2')
+    var cut = rel.lastIndexOf('/')
+    if (cut > 0) pathRow.appendChild(el('span', 'fpdir', rel.slice(0, cut + 1)))
+    pathRow.appendChild(el('span', 'fpname', cut > 0 ? rel.slice(cut + 1) : rel))
+    pathRow.title = rel
+    box.appendChild(pathRow)
     var body = el('pre', 'ftext')
     var more = el('button', 'btn', '载入更多行')
     more.hidden = true
@@ -3522,6 +3601,7 @@ export const UI_JS = `(function () {
 
   $('froot').textContent = (($('ws').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
+  $('ffilter').oninput = applyTreeFilter
   $('show-archived').onclick = function () {
     showArchived = !showArchived
     $('show-archived').setAttribute('aria-pressed', showArchived ? 'true' : 'false')

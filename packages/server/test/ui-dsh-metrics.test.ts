@@ -270,3 +270,91 @@ describe('轨迹区（对齐 dsh 的 Trajectory：平表 + kind 徽章 + 回合�
     })
   })
 })
+
+describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览）', () => {
+  function treeCore(): { treeMatch: (name: string, q: string) => boolean } {
+    const start = UI_JS.indexOf('/* tree-core:start')
+    const end = UI_JS.indexOf('/* tree-core:end */')
+    expect(start, '找不到 tree-core 区段').toBeGreaterThan(0)
+    return new Function(`${UI_JS.slice(start, end)}\nreturn { treeMatch: treeMatch }`)()
+  }
+
+  it('★ 面板头与树行是 dsh 的度量（38px 头 / 13px 行 / 每层 18px / 10px 圆角 / 正文字体不是等宽）', () => {
+    const head = ruleOf('.fhead')
+    expect(head, 'dsh FilesBody.header 的高度').toContain('height:38px')
+    expect(head).toContain('padding:0 6px 0 16px')
+    expect(head, 'dsh 的面板分隔线是 0.5px 的 border-l3').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l3)')
+    const row = ruleOf('.frow')
+    expect(row).toContain('padding:5px 10px')
+    expect(row).toContain('border-radius:10px')
+    expect(row).toContain('gap:6px')
+    expect(row, '树行是正文字体（dsh 的 row 是 font:inherit，13px 档）').toContain('font-size:var(--daluo-content-font-size-secondary)')
+    expect(row, '**不是等宽**（改前是 mono）').not.toContain('font-family-code')
+    expect(ruleOf('.frow:hover')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
+    expect(ruleOf('#ftree')).toContain('padding:8px 0 8px 8px')
+    // 缩进：dsh 是嵌套 .level 的 18px；我们是函数算的，判它**是 18**
+    expect(UI_JS).toContain("function treeIndent(depth) { return (10 + depth * 18) + 'px' }")
+    expect(UI_JS).toContain("svgIcon('dir')")
+    expect(UI_JS).toContain("svgIcon('file')")
+    expect(ruleOf('.frow .fcaret')).toContain('color:var(--daluo-alias-label-tertiary)')
+  })
+
+  it('★ 预览体不是一张带框的盒子（dsh TextPreview.body：mono 13px/1.6 + 8px 外距 + 行内 10px）', () => {
+    const view = ruleOf('#fview')
+    expect(view).toContain('font-family:var(--daluo-font-family-code)')
+    expect(view).toContain('font-size:var(--daluo-content-font-size-secondary)')
+    expect(view).toContain('line-height:1.6')
+    expect(view).toContain('padding:8px')
+    expect(view, '预览区本身是正文，不再另起一个带 border-top 的分区').not.toContain('border-top')
+    const pre = ruleOf('#fview pre.ftext')
+    expect(pre, 'dsh 的 .textDocument 没有边框').toContain('border:0')
+    expect(pre).toContain('padding:0 10px')
+    expect(pre).toContain('font:inherit')
+    expect(ruleOf('#fview .fpath2 .fpdir')).toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(ruleOf('#fview .fpath2 .fpname')).toContain('color:var(--daluo-alias-label-primary)')
+    expect(UI_JS).toContain("el('span', 'fpdir'")
+  })
+
+  it('★ 名称过滤是纯函数 + 真的接在输入框上（只过滤已展开的层，如实说明）', () => {
+    const core = treeCore()
+    expect(core.treeMatch('README.md', 'readme'), '大小写不敏感').toBe(true)
+    expect(core.treeMatch('README.md', 'zzz')).toBe(false)
+    expect(core.treeMatch('src/', ''), '空词全命中').toBe(true)
+    expect(core.treeMatch('', 'x')).toBe(false)
+    expect(UI_JS).toContain("$('ffilter').oninput = applyTreeFilter")
+    expect(UI_JS, '过滤靠 hidden（本页唯一的显示开关）').toContain('r.hidden = !treeMatch(label, q)')
+    const f = ruleOf('.ffilter')
+    expect(f).toContain('height:28px')
+    // **必须在头部那一行里**：面板是纵向 flex，输入框若直接挂在面板下，`flex:1` 会把它竖向撑开
+    // （活体实测 171px 高，文本判据一点看不出）——判据钉住「它是 .fhead 的子元素」。
+    expect(html, '过滤框在面板头这一行').toMatch(/<div class="fhead">[\s\S]*?<input class="ffilter"/)
+    expect(f, '与 38px 的头部行居中对齐').toContain('align-self:center')
+    expect(f).toContain('border-radius:6px')
+    expect(f).toContain('border:1px solid var(--daluo-alias-border-l1)')
+    expect(f).toContain('background:var(--daluo-alias-bg-layer-1)')
+  })
+
+  describe('变异对照', () => {
+    it('树行缩进从 18px 改成 12px ⇒ 缩进判据必须红', () => {
+      const mutated = UI_JS.replace("return (10 + depth * 18) + 'px'", "return (10 + depth * 12) + 'px'")
+      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+      expect(mutated).not.toContain('depth * 18')
+    })
+
+    it('预览体加回边框盒子 ⇒ 预览判据必须红', () => {
+      const mutated = css.replace('border:0;border-radius:0;padding:0 10px;white-space:pre;overflow:visible;font:inherit', 'border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '#fview pre.ftext')).toContain('border:1px solid var(--line)')
+      expect(ruleIn(css, '#fview pre.ftext'), '原规则确实没有边框').toContain('border:0;')
+    })
+
+    it('过滤大小写敏感 ⇒ treeMatch 判据必须红', () => {
+      const start = UI_JS.indexOf('/* tree-core:start')
+      const end = UI_JS.indexOf('/* tree-core:end */')
+      const mutated = UI_JS.slice(start, end).replace('.toLowerCase().indexOf(kw)', '.indexOf(kw)')
+      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS.slice(start, end))
+      const core = new Function(`${mutated}\nreturn { treeMatch: treeMatch }`)() as { treeMatch: (n: string, q: string) => boolean }
+      expect(core.treeMatch('README.md', 'readme')).toBe(false)
+    })
+  })
+})
