@@ -32,11 +32,20 @@ export function uiHtml(cwd: string, themeCss = ''): string {
   --hover:var(--daluo-alias-interactive-bg-hover);
   --active:var(--daluo-alias-interactive-bg-active);
   --user:var(--daluo-specific-bubble);
-  --radius:8px;
   --hl-kw:var(--daluo-code-keyword);
   --hl-str:var(--daluo-code-string);
   --hl-com:var(--daluo-code-comment);
   --hl-num:var(--daluo-code-constant);
+}
+/* ─── 会话区度量（逐条取自 dsh，2026-09-17）─────────────────────────────────────
+   内容列宽：dsh 是 clamp(680px, 列宽*0.64, 920px)（ConversationRoot.module.css 的 --dsh-chat-content-width，
+   用户气泡栈再乘 0.702 且不超 82%）。我们没有它那层「会话列」容器，取流区的 64% 作等价；
+   两档字号来自 MessageItem/ChatView：正文 content-font-size（已有）+ 次要 content-font-size-secondary。 */
+:root{
+  --daluo-content-font-size-secondary:13px;
+  --daluo-content-font-delta-secondary:0px;
+  --daluo-chat-content-width:clamp(680px,64%,920px);
+  --daluo-composer-card-max-width:calc(var(--daluo-chat-content-width) + 32px);
 }
 /* ─── dsh 设计 token 层（**逐字移植**，2026-09-17）───────────────────────────────
    来源：dsh 仓 packages/client/ui-theme/src/styles/design-platform.css（亮 4-78 / 暗 80-154 /
@@ -389,6 +398,26 @@ export function uiHtml(cwd: string, themeCss = ''): string {
   :root{--daluo-corner-shape:superellipse(1.5)}
   *,*::before,*::after{corner-shape:var(--daluo-corner-shape)}
 }
+/* 高度/阴影/渐变（dsh gradient-shadow-text.css）：composer 卡片与浮层的分离靠「0.5px 描边 + 柔光」，
+   而不是粗阴影。派生档 dsh 是**逐元素**声明的（继承会把 body 上替换好的值传下去，组件就重绑不了描边色）——
+   我们没有重绑需求，但仍按它的形状声明在 ':root,:root *' 上，保持这份契约可复用。 */
+:root{
+  --daluo-shadow-lv1:0 2px 4px 0 rgba(0, 0, 0, 0.05);
+  --daluo-shadow-lv1-blur:0 4px 12px 0 rgba(0, 0, 0, 0.02);
+  --daluo-shadow-lv2:0 4px 12px 0 rgba(0, 0, 0, 0.02), 0 2px 8px 0 rgba(0, 0, 0, 0.04);
+  --daluo-shadow-lv3:0 0 1px 0 rgba(0, 0, 0, 0.2), 0 0 4px 0 rgba(0, 0, 0, 0.02), 0 12px 32px 0 rgba(0, 0, 0, 0.08);
+  --daluo-elevation-stroke-color:var(--daluo-alias-border-l4);
+  --daluo-mask-blur:blur(2px);
+}
+:root[data-theme="dark"]{
+
+}
+:root,:root *{
+  --daluo-elevation-stroke:0 0 0 0.5px var(--daluo-elevation-stroke-color);
+  --daluo-elevation-panel:var(--daluo-elevation-stroke), 0 3px 8px 0 rgba(0, 0, 0, 0.03), 0 0 16px 0 rgba(0, 0, 0, 0.02);
+  --daluo-elevation-prominent:var(--daluo-elevation-stroke), 0 3px 8px 0 rgba(0, 0, 0, 0.04), 0 0 20px 0 rgba(0, 0, 0, 0.05);
+  --daluo-elevation-soft:var(--daluo-elevation-stroke), 0 4px 16px 0 rgba(0, 0, 0, 0.03), 0 0 24px 0 rgba(0, 0, 0, 0.03);
+}
 /* 代码高亮调色板（dsh shiki.css —— shiki 的 css-variables 主题吐的就是这些变量）。
    前后景**刻意别名到 markdown 代码块 token**：高亮块与纯代码块的底色才不会两样。 */
 :root{
@@ -442,8 +471,11 @@ export function uiHtml(cwd: string, themeCss = ''): string {
    而 JS 那边 el.hidden = true 一路「成功」，看不出任何异常。这条守卫把开关钉成权威
    （!important ⇒ 任何非 !important 的 display 一律让路），新增元素不会再踩同一个坑。 */
 [hidden]{display:none!important}
-.btn{border:1px solid var(--line);background:var(--bg,#fff);color:var(--accent);border-radius:var(--radius);padding:.18rem .7rem;font-size:12px;cursor:pointer;text-decoration:none}
-.btn:hover{background:var(--soft)}
+/* 按钮语言（dsh ui-primitives/Button.module.css）：胶囊圆角、ghost/outline 档、主键用
+   alias-button-primary-fill（近黑/近白，**不是**强调蓝）+ label-primary-foreground 文字。 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;border:0.5px solid var(--daluo-alias-border-l3);background:transparent;color:var(--daluo-alias-label-primary);border-radius:14px;padding:0 10px;font-size:12px;line-height:18px;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.btn:active{background:var(--daluo-alias-interactive-bg-active)}
 .btn[disabled]{opacity:.45;cursor:default}
 .spacer{flex:1}
 .brand{display:flex;align-items:center;gap:.3rem;color:var(--accent)}
@@ -456,9 +488,9 @@ header .btn svg{vertical-align:-2px;margin-right:.25rem}
 .hero p{margin:0;font-size:13px;max-width:34rem;line-height:1.7}
 .hero .hero-tips{display:flex;gap:.4rem;flex-wrap:wrap;justify-content:center;margin-top:.3rem}
 .hero .hero-tips span{border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code)}
-button.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code);color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code);color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
-select.chip{cursor:pointer;max-width:16rem;font:12px var(--daluo-font-family-code);color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .4rem}
+select.chip{cursor:pointer;max-width:16rem;font:12px var(--daluo-font-family-code);color:var(--muted);background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .4rem}
 select.chip:hover{color:var(--fg)}
 /* 项目选择器（spec/settings.md 决策 4）：一层目录列表 + 选中即切换 reload——最省状态、
    最不容易出现「界面说切了、底下没切」。
@@ -556,8 +588,10 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 /* 回到最新：滚上去之后才出现（没滚上去就不该占地方） */
 .tobottom{corner-shape:round;position:absolute;right:1.2rem;bottom:1rem;border:1px solid var(--line);background:var(--bg,#fff);color:var(--fg);border-radius:999px;padding:.2rem .7rem;font:12px ui-sans-serif,system-ui;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}
 .tobottom:hover{background:var(--soft)}
-.msg{max-width:52rem;padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
-.msg.user{background:var(--user,#ddf4ff);margin-left:auto}
+.msg{max-width:var(--daluo-chat-content-width);padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
+/* 用户气泡（dsh MessageItem.bubble/.userStack）：22px 圆角、10/16 内边距、bubble 专用色、
+   行高 = 22px + delta；气泡栈宽 = min(内容列*0.702, 82%)。 */
+.msg.user{max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:22px;padding:10px 16px;line-height:calc(22px + var(--daluo-content-font-delta,0px));margin-left:auto}
 /* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
    旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
 .msg.assistant{background:none;border:0;padding:0}
@@ -620,7 +654,9 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask.stale button{display:none}
 #ask .q{flex:1;font-size:13px}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
-form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;position:relative}
+/* composer 卡片（dsh InputBar.card）：22px 圆角 + input-major 底 + elevation-soft（描边起头的柔光），
+   顶部 8px 内边距、行距 12px、宽度 = 内容列宽 + 32px。 */
+form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto 8px;padding:8px 0 0;border-radius:22px;background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}
 /* 会话统计：输入框下方一行小字（对齐 dsh 的位置与语气）。空会话不画（没数据就别占地方）。 */
 .stats{border-top:1px solid var(--line);padding:.3rem .6rem;font:11px var(--daluo-font-family-code);color:var(--muted);text-align:center}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
@@ -640,9 +676,15 @@ form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;posit
 .refrow .rkind{flex:none;color:var(--muted);font-size:11px}
 .refrow .rpath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .refnote{font-size:11px;color:var(--muted);padding:.3rem .55rem}
-textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px var(--daluo-font-family)}
+/* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
+   光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
+textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
+#composer .crow{display:flex;align-items:center;gap:12px;padding:2px 8px 6px}
 textarea.drop{border-color:var(--accent);background:var(--soft)}
-button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
+/* 主键（发送）：dsh Button 的 md 档（36px 高 / 14px 字 / 18px 圆角）+ primary 变体 */
+button.primary{display:inline-flex;align-items:center;justify-content:center;height:36px;background:var(--daluo-alias-button-primary-fill);color:var(--daluo-alias-label-primary-foreground);border:0;border-radius:18px;padding:0 14px;font-size:14px;line-height:22px;font-weight:500;cursor:pointer}
+button.primary:hover{background:var(--daluo-alias-button-primary-hover)}
+button.primary[disabled]{opacity:.45;cursor:default}
 button:disabled{opacity:.5;cursor:default}
 /* 文件面板（spec/web-files.md 呈现侧）：左侧栏是会话，右侧栏是工作区文件——两个「列表」分柱，
    免得挤在一列里分不清哪个是可点的会话。零外部依赖：逐层懒展开 + 文本预览分页。 */
@@ -705,8 +747,8 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 #stream{font-size:var(--daluo-content-font-size,14px);line-height:calc(22px + var(--daluo-content-font-delta,0px))}
 /* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
    并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
-.msghead{display:flex;align-items:baseline;gap:.3rem;font:11px var(--daluo-font-family-code);color:var(--muted);margin:.25rem 0 0}
-.msghead button{border:0;background:none;color:var(--muted);cursor:pointer;font:11px var(--daluo-font-family-code);padding:.05rem .3rem;border-radius:4px}
+.msghead{display:flex;align-items:baseline;gap:.3rem;font-size:var(--daluo-content-font-size-secondary);line-height:calc(18px + var(--daluo-content-font-delta-secondary));color:var(--daluo-alias-label-tertiary);margin:.25rem 0 0}
+.msghead button{border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font-size:var(--daluo-content-font-size-secondary);padding:.05rem .3rem;border-radius:6px}
 .msghead button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 .ferr{color:var(--danger)}
 #fview .fpath2{font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.3rem;word-break:break-all}
@@ -753,7 +795,7 @@ body{background:var(--bg,#fff)}
     </div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button><button class="primary" id="send">发送</button></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><span class="spacer"></span><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button><button class="primary" id="send">发送</button></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
@@ -2812,7 +2854,9 @@ export const UI_JS = `(function () {
     refTimer = setTimeout(function () { refTimer = null; queryRefs() }, 120)
   }
 
-  $('prompt').oninput = function () { syncSend(); scheduleRefs() }
+  $('prompt').oninput = function () { autoGrow(); syncSend(); scheduleRefs() }
+  // 输入区随内容长高（dsh 的输入区是自适应的）——上限由 CSS 的 max-height 兜
+  function autoGrow() { var t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 192) + 'px' }
   // 兜底：键盘 Tab 到输入框时也收起（鼠标点击**不需要**它——浮层不再盖住输入框了）
   $('prompt').onfocus = closePicker
   $('prompt').onclick = scheduleRefs

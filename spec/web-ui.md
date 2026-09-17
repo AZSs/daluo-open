@@ -602,6 +602,45 @@ dsh 自己有一条 spec 专治这个：*a superellipse deforms a circle into a 
 三个区块的度量对齐（消息行、输入栏、工具行、时间线、文本预览）是**接着的三片**，各自要按 dsh 对应模块的
 CSS 逐条取度量，见 `TODO.md`「对齐 dsh 外观层」一节——**没有一次做完**，别把它当已完成。
 
+### 决策 26：会话区 / 输入栏的**度量**对齐 dsh（2026-09-17）
+
+决策 25 换了调色语言，这一片换**形状与间距**——「像不像」是由这些数决定的，所以逐条从 dsh 的组件 CSS 取：
+
+| 我们 | dsh 出处 | 取到的值 |
+|---|---|---|
+| `--daluo-chat-content-width` | `ConversationRoot.module.css`（`--dsh-chat-content-width`） | `clamp(680px,64%,920px)`（dsh 是「列宽 ×0.64」，我们没有那层列容器 ⇒ 取流区的 64%，写在一处） |
+| `--daluo-composer-card-max-width` | 同上（`--dsh-composer-card-max-width`） | `calc(内容列宽 + 32px)` |
+| `.msg.user` 气泡 | `ui-chat/.../MessageItem.module.css` `.bubble` / `.userStack` | `border-radius:22px`、`padding:10px 16px`、底色 `specific-bubble`、行高 `calc(22px + delta)`、栈宽 `min(列宽×0.702, 82%)` |
+| `.msghead` 次要文本 | 同上 `.referenceSummary` | 13px（`content-font-size-secondary`）+ 行高 `calc(18px + delta-secondary)` + `label-tertiary` |
+| `form#composer` 卡片 | `ui-conversation/.../InputBar.module.css` `.card` / `.row` / `.input` | 22px 圆角、`specific-input-major` 底、`box-shadow: elevation-soft`、顶距 8px、行距 12px、按钮行 `padding:2px 8px 6px` |
+| 输入区 | 同上 `.input` | 无边框、`min-height:52px`、`padding:4px 8px 0 14px`、`caret-color: state-business-primary`、**高度随内容自增**（JS `autoGrow`，dsh 是 contenteditable 自适应） |
+| 按钮语言 `.btn` / `button.primary` | `ui-primitives/Button.module.css` `.button` / `.sm` / `.md` / `.primary` / `.outline` | 胶囊圆角（sm 14px / md 18px）、高度 28/36px、`.outline` 的 **0.5px** 描边、主键底色 `alias-button-primary-fill`（**近黑/近白，不是强调蓝**）+ `label-primary-foreground` |
+| `.chip` 底色 | `design-platform.css`（`specific-selector`） | 从 `--soft` 换成 `specific-selector` |
+
+**顺带取回的 elevation 表**（`gradient-shadow-text.css`，决策 25 漏了这份）：`--daluo-elevation-stroke/panel/prominent/soft`
+与 `--daluo-shadow-lv1/2/3`、`--daluo-mask-blur`——dsh 的分离靠**0.5px 描边 + 柔光**，不是粗阴影；
+派生档它**逐元素**声明（继承会把替换好的值传下去，组件就重绑不了描边色），我们照它的形状声明在 `:root,:root *`。
+生成器与快照同步扩展到这份表（`port-tokens.mjs`）。
+
+**判据**：新文件 `ui-dsh-metrics.test.ts`（10 条）——内容列宽、气泡（圆角/内边距/色位/行高/栈宽）、
+次要文本档、composer 卡片（圆角/底色/柔光/内距）、输入区（含**自适应接线**）、按钮语言（含「主键不是强调蓝」）、
+`.chip` 色位；**四条变异**（主键退回强调蓝 / 气泡退回 8px / 去掉 autoGrow 调用 / 卡片去掉柔光）各自证明判据有区分力。
+既有判据三条翻面：判据 22（「圆角走 `--radius`」→ **按角色分档**：14/18/22/6，并钉住 `--radius` 已退场）、
+判据 25（用户气泡断言的是**具体语义位** `specific-bubble` 而非任意 var）、token 判据的本地清单同步。
+**`--radius` 已删除**——它没有消费者了（dsh 的圆角是每角色一个字面量，不是单一 token）。
+
+**活体（亮/暗各一张 + 计算样式）**：`shots/{05-dark,06-light}-conversation.png`。计算样式实测（暗档）：
+用户气泡 `radius 22px / padding 10px 16px / bg rgb(44,44,46)`（= `specific-bubble` 暗档）、
+composer `radius 22px / padding 8px 0 0 / bg rgb(44,44,46)` + 阴影以 `0.5px` 描边起头、
+发送键 `radius 18px / h 36 / bg rgb(249,250,251)`（= `button-primary-fill` 暗档：近白）、
+头部按钮 `radius 14px / h 28`、输入区 `h 52 / padding 4px 8px 0 14px`、消息头 `13px`。
+
+**记账（这次栽得不轻，写下来）**：把生成的新 token 块灌回 `ui.ts` 时，我的替换区间 end 锚点选在了**文档中段**
+（`/* 暗色**不再需要…` 这条注释在原来的暗色块位置），于是一次替换**吃掉了两个锚点之间的全部组件样式**
+（`.btn`/`.modal`/侧栏/消息区……约 290 行）。发现方式是判据立刻红了一片（字体声明计数 0、整圆规则数 1）。
+补救：从 `git show HEAD:` 取回那段并**核对计数**（字体栈 37 处、`.msg{`/`form{`/`textarea{` 各 1 处）后重灌，
+再重做本片改动。教训：**替换区间的两个锚点必须都在同一段连贯区域内**，且改完立刻用计数自证没少吃东西。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走

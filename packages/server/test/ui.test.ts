@@ -1095,8 +1095,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   it('★ 判据 25：assistant 正文**不装气泡**（文档式排版），而用户消息仍有气泡', () => {
     const html = uiHtml('', '')
     expect(html).toContain('.msg.assistant{background:none;border:0;padding:0}')
-    // 阳性对照：用户气泡必须**还在**（别把「去气泡」做成"所有消息都没背景"——那是另一种错）
-    expect(html).toMatch(/\.msg\.user\{background:var\(--user/)
+    // 阳性对照：用户气泡必须**还在**（别把「去气泡」做成"所有消息都没背景"——那是另一种错）。
+    // 底色从 --user 短名换成 dsh 的 specific-bubble（2026-09-17 外观层第②片），判据跟着翻成更严的：
+    // 断言的是**具体那个语义位**，而不是任意一个 var()。
+    expect(html).toMatch(/\.msg\.user\{[^}]*background:var\(--daluo-specific-bubble\)/)
     // 流式那半截仍要有可辨的样式（它没有时间戳、没有过程卡片，全靠这一小块区分）
     expect(html).toContain('.msg.streaming{')
   })
@@ -1140,9 +1142,13 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(html).not.toMatch(/url\(\s*['"]?https?:/i)
       expect(html).not.toMatch(/@import/i)
       expect(html, '字体一律系统字体栈').not.toMatch(/fonts\.googleapis|@font-face/i)
-      // 圆角/间距仍走 token（外观一致性的落点，不是散落的魔法数）
-      expect(html).toContain('--radius:8px')
-      expect(html).toContain('border-radius:var(--radius)')
+      // 圆角按 dsh 的**分档**给（它每个角色一个值，不是单一 --radius）：按钮 14/18、
+      // 气泡与 composer 卡片 22、代码块 6。判据断言**具体角色的值**——比"有个 token"严，
+      // 也比"有个 8px"有意义（--radius 已随这轮删掉，它没有消费者了）。
+      for (const r of ['border-radius:14px', 'border-radius:18px', 'border-radius:22px', 'border-radius:6px']) {
+        expect(html, r).toContain(r)
+      }
+      expect(html, '单一 --radius 已退场（圆角按角色分档）').not.toContain('--radius:8px')
     } finally {
       await h.close()
     }

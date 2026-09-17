@@ -407,5 +407,22 @@
       "--daluo-code-punctuation": "#ced4da",
       "--daluo-code-link": "#74c0fc"
     }
+  },
+  "elevation": {
+    "light": {
+      "--daluo-shadow-lv1": "0 2px 4px 0 rgba(0, 0, 0, 0.05)",
+      "--daluo-shadow-lv1-blur": "0 4px 12px 0 rgba(0, 0, 0, 0.02)",
+      "--daluo-shadow-lv2": "0 4px 12px 0 rgba(0, 0, 0, 0.02), 0 2px 8px 0 rgba(0, 0, 0, 0.04)",
+      "--daluo-shadow-lv3": "0 0 1px 0 rgba(0, 0, 0, 0.2), 0 0 4px 0 rgba(0, 0, 0, 0.02), 0 12px 32px 0 rgba(0, 0, 0, 0.08)",
+      "--daluo-elevation-stroke-color": "var(--daluo-alias-border-l4)",
+      "--daluo-mask-blur": "blur(2px)"
+    },
+    "dark": {},
+    "perElement": {
+      "--daluo-elevation-stroke": "0 0 0 0.5px var(--daluo-elevation-stroke-color)",
+      "--daluo-elevation-panel": "var(--daluo-elevation-stroke), 0 3px 8px 0 rgba(0, 0, 0, 0.03), 0 0 16px 0 rgba(0, 0, 0, 0.02)",
+      "--daluo-elevation-prominent": "var(--daluo-elevation-stroke), 0 3px 8px 0 rgba(0, 0, 0, 0.04), 0 0 20px 0 rgba(0, 0, 0, 0.05)",
+      "--daluo-elevation-soft": "var(--daluo-elevation-stroke), 0 4px 16px 0 rgba(0, 0, 0, 0.03), 0 0 24px 0 rgba(0, 0, 0, 0.03)"
+    }
   }
 }

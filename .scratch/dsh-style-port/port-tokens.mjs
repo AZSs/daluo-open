@@ -25,6 +25,7 @@ export const SRC = {
   corner: join(DSH, 'corner-shape.css'),
   scrollbar: join(DSH, 'scrollbar.css'),
   shiki: join(DSH, 'shiki.css'),
+  elevation: join(DSH, 'gradient-shadow-text.css'),
 }
 
 /** 模板字面量纪律：ui.ts 的 CSS 在 TS 反引号模板里 ⇒ 注释里的反引号会把模板提前闭合（栽过 12 次）。 */
@@ -77,6 +78,27 @@ const base = readFileSync(SRC.base, 'utf8')
 const corner = readFileSync(SRC.corner, 'utf8')
 const scrollbar = readFileSync(SRC.scrollbar, 'utf8')
 const shiki = readFileSync(SRC.shiki, 'utf8')
+const elevation = readFileSync(SRC.elevation, 'utf8')
+
+/**
+ * 通用块扫描：返回 [{selector, decls}]（保序，剥注释）。
+ * 为什么不用上面那个 declsOf：这份表的选择器是 `body` / `body, body *` / `body[data-ds-dark-theme]`，
+ * 且**同一个 token 在不同块里各声明一次**（dsh 故意逐元素声明派生阴影，好让组件重绑描边色）——
+ * 按选择器取块在这里不够用。
+ */
+function blocksOf(css) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const out = []
+  for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) out.push({ selector: m[1].trim().replace(/\s+/g, ' '), decls: m[2] })
+  return out
+}
+const ELEV3 = /^--dsw-(elevation|shadow|mask)-/
+const elevTokens = (block) => {
+  const out = new Map()
+  for (const m of block.decls.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) if (ELEV3.test(m[1])) out.set(m[1], m[2].trim())
+  return out
+}
+const elevBlocks = blocksOf(elevation).map((b) => ({ selector: b.selector, tokens: elevTokens(b) })).filter((b) => b.tokens.size > 0)
 
 /** 只保留某一档（static/alias/specific）的 token。 */
 /** 快照里存的是**改后**的名字——它要跟 ui.ts 里的实际声明逐条对上。 */
@@ -102,7 +124,7 @@ const darkAll = declsOf(platform, 'body[data-ds-dark-theme] {')
 /** 整条声明改名（**键和值都要改**：alias 的值是 `var(--dsw-static-…)`，只改键会留下悬空引用）。 */
 const cssBlocks = (m) => [...m].map(([k, v]) => rename(`  ${k}:${v};`)).join('\n')
 
-const baseVars = [...declsOf(base, ':root {')].map(([k, v]) => `  ${k}:${v};`).join('\n')
+const baseVars = [...declsOf(base, ':root {')].map(([k, v]) => '  ' + k + ':' + v + ';').join('\n')
 const cornerVar = [...declsOf(corner, ':root {')][0]
 
 const snapshot = {
@@ -132,6 +154,11 @@ const snapshot = {
   cornerShape: cornerVar ? { name: rename(cornerVar[0]), value: cornerVar[1] } : null,
   scrollbar: renamedMap(new Map([...declsOf(scrollbar, 'body {')].filter(([k]) => k.startsWith('--dsh-scrollbar-')))),
   code: { light: renamedMap(declsOf(shiki, ':root {')), dark: renamedMap(declsOf(shiki, 'body[data-ds-dark-theme] {')) },
+  elevation: {
+    light: renamedMap(elevBlocks.find((b) => b.selector === 'body')?.tokens ?? new Map()),
+    dark: renamedMap(elevBlocks.find((b) => b.selector === 'body[data-ds-dark-theme]')?.tokens ?? new Map()),
+    perElement: renamedMap(elevBlocks.find((b) => b.selector === 'body, body *')?.tokens ?? new Map()),
+  },
 }
 
 if (process.argv.includes('--json')) {
@@ -169,17 +196,29 @@ ${cssBlocks(darkAll).split('\n').filter((l) => !l.includes('--daluo-static-')).j
   :root{--daluo-corner-shape:superellipse(1.5)}
   *,*::before,*::after{corner-shape:var(--daluo-corner-shape)}
 }
+/* 高度/阴影/渐变（dsh gradient-shadow-text.css）：composer 卡片与浮层的分离靠「0.5px 描边 + 柔光」，
+   而不是粗阴影。派生档 dsh 是**逐元素**声明的（继承会把 body 上替换好的值传下去，组件就重绑不了描边色）——
+   我们没有重绑需求，但仍按它的形状声明在 ':root,:root *' 上，保持这份契约可复用。 */
+:root{
+${rename(elevBlocks.filter((b) => b.selector === 'body').map((b) => [...b.tokens].map(([k, v]) => '  ' + k + ':' + v + ';').join('\n')).join('\n'))}
+}
+:root[data-theme="dark"]{
+${rename(elevBlocks.filter((b) => b.selector === 'body[data-ds-dark-theme]').map((b) => [...b.tokens].map(([k, v]) => '  ' + k + ':' + v + ';').join('\n')).join('\n'))}
+}
+:root,:root *{
+${rename(elevBlocks.filter((b) => b.selector === 'body, body *').map((b) => [...b.tokens].map(([k, v]) => '  ' + k + ':' + v + ';').join('\n')).join('\n'))}
+}
 /* 代码高亮调色板（dsh shiki.css —— shiki 的 css-variables 主题吐的就是这些变量）。
    前后景**刻意别名到 markdown 代码块 token**：高亮块与纯代码块的底色才不会两样。 */
 :root{
-${rename([...declsOf(shiki, ':root {')].map(([k, v]) => `  ${k}:${v};`).join('\n'))}
+${rename([...declsOf(shiki, ':root {')].map(([k, v]) => '  ' + k + ':' + v + ';').join('\n'))}
 }
 :root[data-theme="dark"]{
-${rename([...declsOf(shiki, 'body[data-ds-dark-theme] {')].map(([k, v]) => `  ${k}:${v};`).join('\n'))}
+${rename([...declsOf(shiki, 'body[data-ds-dark-theme] {')].map(([k, v]) => '  ' + k + ':' + v + ';').join('\n'))}
 }
 /* 滚动条皮肤（dsh scrollbar.css 唯一消费这四个 alias 的地方）：不铺它，暗色下就是系统亮色条。 */
 :root{
-${rename([...declsOf(scrollbar, 'body {')].filter(([k]) => k.startsWith('--dsh-scrollbar-')).map(([k, v]) => `  ${k}:${v};`).join('\n'))}
+${rename([...declsOf(scrollbar, 'body {')].filter(([k]) => k.startsWith('--dsh-scrollbar-')).map(([k, v]) => '  ' + k + ':' + v + ';').join('\n'))}
 }
 /* 两条路**互斥且门是承重的**（dsh 实测：非 auto 的 scrollbar-width/color 会让 Chromium/Safari
    丢弃该元素上所有 ::-webkit-scrollbar* 规则，**包括 thumb:hover**——而实现 hover 伪元素的引擎
