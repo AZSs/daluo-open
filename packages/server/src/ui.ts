@@ -731,13 +731,35 @@ select.chip:hover{color:var(--fg)}
 .trajbar.focus{opacity:1;outline:1px solid var(--daluo-alias-label-primary)}
 /* 焦点窗口之外的行淡出（dsh 'tr[data-timeline-focus='outside']{opacity:.24}'）：点导轨上的条=聚焦那一段 */
 .trajrow[data-focus="outside"]{opacity:.24}
-/* 行就地展开的 IO 卡片（与工具行的展开体同一条度量：0.5px 边框 / 12px 圆角 / code-block 底 / 12×16 内边距） */
-.trajdetail td{padding:0}
-.trajdetail .io{margin:4px 10px 10px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-alias-markdown-code-block);padding:12px 16px;white-space:pre-wrap;word-break:break-word;font:400 12px/18px var(--daluo-font-family-code)}
-.trajdetail .iohead{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:var(--daluo-alias-label-caption);font-size:11px}
-.trajdetail .iolabel{color:var(--daluo-alias-label-primary);font-weight:500}
+/* 就地展开的 IO 卡片**退场**（2026-09-17）：行内展开换成右侧详情面板（dsh 的 .details）——
+   同一件事不留两套交互；「→ 对话」那个动作挪进详情面板头部。 */
 .trajsearch{box-sizing:border-box;width:18rem;height:22px;padding:0 6px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:6px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:var(--daluo-font-xxs-12)}
-.trajscroll{flex:1;overflow:auto}
+/* ── 轨迹详情面板（逐条对 dsh 'ui-trajectory/src/client/TrajectoryTable.module.css' 的
+   .details/.detailsHeader/.detailTabs，2026-09-17）：点一行 ⇒ 右侧开一张详情面板（不是就地展开）。
+   面板 'clamp(320px,38%,440px)'、右侧至少给表留 280px、左缘 0.5px l2、bg-layer-1；
+   左缘一条 8px 拖拽条（'left:-4px'，可拖 320–720）；头部 42px（点 + 名 + 位置 + 关闭）；
+   页签行 34px（横向可滚、滚动条不画），选中走 business-primary 蓝字 + 2px 下划线。 */
+.trajsplit{position:relative;flex:1;display:flex;min-height:0}
+.trajdetails{position:relative;display:flex;flex:none;flex-direction:column;width:clamp(320px,38%,440px);max-width:calc(100% - 280px);min-width:0;min-height:0;border-left:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-alias-bg-layer-1)}
+.trajresize{position:absolute;z-index:6;top:0;bottom:0;left:-4px;width:8px;padding:0;border:0;background:transparent;cursor:col-resize;touch-action:none;user-select:none}
+.trajdhead{display:flex;flex:none;align-items:center;justify-content:space-between;box-sizing:border-box;height:42px;padding:0 8px 0 12px;border-bottom:0.5px solid var(--daluo-alias-border-l2)}
+.trajdtitle{display:flex;align-items:center;min-width:0;gap:8px;color:var(--daluo-alias-label-primary)}
+.trajddot{flex:none;width:5px;height:5px;border-radius:50%;corner-shape:round;background:var(--daluo-alias-label-secondary)}
+.trajdname{flex:none;font:500 12px/16px var(--daluo-font-family-code)}
+.trajdloc{min-width:0;overflow:hidden;color:var(--daluo-alias-label-tertiary);font:11px/16px var(--daluo-font-family-code);text-overflow:ellipsis;white-space:nowrap}
+.trajdclose{display:inline-flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;color:var(--daluo-alias-label-secondary);background:transparent;cursor:pointer;font-size:18px;line-height:18px}
+.trajdclose:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
+.trajdtabs{display:flex;flex:none;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:34px;padding:0 8px;overflow-x:auto;overflow-y:hidden;gap:1px;border-bottom:0.5px solid var(--daluo-alias-border-l2);overscroll-behavior-x:contain;scrollbar-width:none}
+.trajdtabs::-webkit-scrollbar{display:none}
+.trajdtab{position:relative;flex:none;padding:0 9px;border:0;color:var(--daluo-alias-label-tertiary);background:transparent;cursor:pointer;font:var(--daluo-font-xs-13)}
+.trajdtab:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
+.trajdtab[aria-selected="true"]{color:var(--daluo-alias-state-business-primary)}
+.trajdtab[aria-selected="true"]::after{content:'';position:absolute;right:9px;bottom:0;left:9px;height:2px;background:var(--daluo-alias-state-business-primary)}
+.trajdbody{flex:1;min-height:0;overflow:auto;padding:12px;color:var(--daluo-alias-label-secondary);font:var(--daluo-font-xs-13)}
+.trajdbody pre{margin:0;white-space:pre-wrap;word-break:break-word;font:400 12px/18px var(--daluo-font-family-code);color:var(--daluo-alias-label-primary)}
+.trajdbody .kv{display:flex;gap:8px;margin-bottom:6px}
+.trajdbody .kv .k{flex:none;color:var(--daluo-alias-label-tertiary)}
+.trajdbody .kv .v{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-primary)}.trajscroll{flex:1;overflow:auto}
 .trajtable{width:100%;border-spacing:0;table-layout:fixed;color:var(--daluo-alias-label-primary);background:var(--daluo-alias-bg-layer-1);font:var(--daluo-font-xxs-12)}
 .trajtable td{box-sizing:border-box;height:30px;padding:0 8px;overflow:hidden;border-bottom:0.5px solid var(--daluo-alias-border-l1);text-overflow:ellipsis;white-space:nowrap}
 /* 左列的 padding/overflow **必须**写成 '.trajtable .trajlab'（两级）：上面 '.trajtable td' 是
@@ -754,9 +776,7 @@ select.chip:hover{color:var(--fg)}
 .kindtag.kt-tool{color:var(--daluo-alias-state-warn-label);background:var(--daluo-alias-state-warn-tertiary)}
 .kindtag.kt-sub{color:color-mix(in srgb, var(--daluo-alias-state-warn-label) 62%, var(--daluo-alias-label-tertiary));background:color-mix(in srgb, var(--daluo-alias-state-warn-tertiary) 58%, var(--daluo-alias-bg-layer-1))}
 .kindtag.kt-sys{color:var(--daluo-alias-label-secondary);background:var(--daluo-alias-bg-module-platform)}
-.trajrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
-.trajrow[data-selected="true"]{background:var(--daluo-alias-interactive-bg-active)}
-*{box-sizing:border-box}
+.trajrow:hover{background:var(--daluo-alias-interactive-bg-hover)}*{box-sizing:border-box}
 body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
 main{flex:1;display:flex;min-height:0}
 /* ── 页面骨架（逐条对 dsh 'ui-layout/src/client/AppFrame.module.css' +
@@ -1316,6 +1336,7 @@ export const UI_JS = `(function () {
   'use strict'
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
+  var rawBySeq = {} // seq → 事件原文（详情面板的「原始内容」读它；换会话清空——同 seen 的生命周期）
   var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
@@ -2040,6 +2061,15 @@ export const UI_JS = `(function () {
    * 形状对齐 dsh 的 Trajectory（2026-09-17）：工具栏（计数 + 搜索）+ 一张平表（每行 = 一个事件：
    * 左侧 kind 徽章 + 单行截断的摘录），回合首行带分隔线与左上角 Turn 标签；点一行跳回对话对应事件。
    */
+  /** 格种类的显示名（dsh 的 cell kind 文案；表里的徽章是短标签，这里是详情面板头部的名字）。 */
+  function kindNameOf(kind) {
+    var names = {
+      'user': '用户', 'assistant-text': '助手', 'tool-call': '工具', 'compaction': '已压缩',
+      'ask': '审批', 'inbox': '入队', 'feedback': '反馈', 'goal': '目标', 'todo': '任务',
+      'subagent': '子代理', 'workflow': '工作流', 'team': '协作', 'event': '事件'
+    }
+    return names[kind] || kind
+  }
   function renderTrajectory(t) {
     stream().textContent = ''
     stream().classList.add('traj-mode')
@@ -2082,13 +2112,23 @@ export const UI_JS = `(function () {
     track.onclick = function (ev) { if (ev.target === track) setFocus(null) }
     plot.appendChild(track)
     pane.appendChild(plot)
+    var split = el('div', 'trajsplit')
     var scroll2 = el('div', 'trajscroll')
     var table = el('table', 'trajtable')
     var tbody = el('tbody', '')
     table.appendChild(tbody)
     scroll2.appendChild(table)
-    pane.appendChild(scroll2)
+    split.appendChild(scroll2)
+    pane.appendChild(split)
+    // 详情面板（点一行才出现；关掉就摘掉——不留一张空面板）
+    var details = null
+    function closeDetail() {
+      if (details !== null) { details.remove(); details = null }
+      selectedSeq = null
+      paint()
+    }
     var focus = null
+    var selectedSeq = null // 当前开着详情的那一行（关掉/换行都清）
     function setFocus(next) {
       focus = next
       paint()
@@ -2116,31 +2156,161 @@ export const UI_JS = `(function () {
         // 点一行 = **就地展开 IO 卡片**（对齐 dsh：它的轨迹行是就地看内容，不是跳走）。
         // 「回对话跳到那个事件」这个动作还在，挪进卡片的「→ 对话」按钮里。
         if (focus !== null && trajRows.indexOf(r) !== focus) tr.setAttribute('data-focus', 'outside')
-        tr.onclick = function () { toggleDetail(tr, r) }
+        if (selectedSeq === r.seq) tr.setAttribute('data-selected', 'true')
+        tr.onclick = function () { openDetail(r) }
         tbody.appendChild(tr)
       })
       if (!shown.length) tbody.appendChild(el('tr', 'trajrow', ''))
     }
-    /** 就地展开：在那一行下面插一行 IO 卡片（同工具行的展开体度量）；再点一次收起。 */
-    function toggleDetail(tr, r) {
-      var next = tr.nextSibling
-      if (next && next.className === 'trajdetail') { next.remove(); return }
-      var row = el('tr', 'trajdetail')
-      var td = el('td', '')
-      td.colSpan = 2
-      var card = el('div', 'io')
-      var head = el('div', 'iohead')
-      head.appendChild(el('span', 'kindtag ' + r.cls, r.badge))
-      head.appendChild(el('span', 'iolabel', 'seq ' + r.seq + (r.toSeq !== r.seq ? '→' + r.toSeq : '')))
-      if (r.ref) head.appendChild(el('span', '', 'ref ' + r.ref))
-      var jump = el('button', 'tool-inspect', '→ 对话')
-      jump.onclick = function (ev) { ev.stopPropagation(); subscribe(current, r.seq) }
-      head.appendChild(jump)
-      card.appendChild(head)
-      card.appendChild(el('div', '', r.label === '' ? '（这一行没有摘录）' : r.label))
-      td.appendChild(card)
-      row.appendChild(td)
-      tr.parentNode.insertBefore(row, tr.nextSibling)
+    /**
+     * 详情面板（dsh TrajectoryTable 的 '.details'）：点一行 ⇒ 右侧开一张面板，**不是**就地展开。
+     * 页签集由 'detailTabsOf' 按格类型给；每个页签的内容都从**事件的原文**来
+     * （'rawBySeq'：页面按 seq 留的那份——投影只带指针，正文在这里对账）。
+     */
+    function openDetail(r) {
+      if (details !== null && selectedSeq === r.seq) return closeDetail()
+      selectedSeq = r.seq
+      if (details !== null) details.remove()
+      details = el('div', 'trajdetails')
+      var bar = el('button', 'trajresize')
+      bar.type = 'button'
+      bar.setAttribute('aria-label', '拖动调宽')
+      setupDetailResize(bar, details)
+      details.appendChild(bar)
+      var head = el('div', 'trajdhead')
+      var title = el('div', 'trajdtitle')
+      title.appendChild(el('span', 'trajddot'))
+      title.appendChild(el('span', 'trajdname', kindNameOf(r.kind)))
+      title.appendChild(el('span', 'trajdloc', 'seq ' + r.seq + (r.toSeq !== r.seq ? '→' + r.toSeq : '') + (r.turn !== null ? ' · Turn ' + r.turn : '')))
+      head.appendChild(title)
+      var close = el('button', 'trajdclose', '×')
+      close.type = 'button'
+      close.title = '关闭详情'
+      close.setAttribute('aria-label', '关闭详情')
+      close.onclick = closeDetail
+      head.appendChild(close)
+      details.appendChild(head)
+      // 可用性从**事件原文**现算（同一个纯函数；「没有数据的页签不给」这条纪律由它兜着）
+      var tabs = detailTabsOf({
+        kind: r.kind,
+        text: r.label === undefined ? '' : r.label,
+        hasInput: findToolCall(r) !== null,
+        hasOutput: findToolResult(r) !== null
+      })
+      var tabsRow = el('div', 'trajdtabs')
+      tabsRow.setAttribute('role', 'tablist')
+      tabsRow.setAttribute('aria-label', '事件详情')
+      var body = el('div', 'trajdbody')
+      var active = tabs[0].id
+      function paintBody() {
+        tabsRow.textContent = ''
+        tabs.forEach(function (tb) {
+          var b = el('button', 'trajdtab', tb.label)
+          b.type = 'button'
+          b.setAttribute('role', 'tab')
+          b.setAttribute('aria-selected', tb.id === active ? 'true' : 'false')
+          b.onclick = function () { active = tb.id; paintBody() }
+          tabsRow.appendChild(b)
+        })
+        body.textContent = ''
+        fillDetail(body, r, active)
+      }
+      paintBody()
+      details.appendChild(tabsRow)
+      details.appendChild(body)
+      split.appendChild(details)
+      paint()
+    }
+    /** 详情内容：每个页签都从**事件原文**取（取不到就如实说，不编）。 */
+    function fillDetail(box, r, tab) {
+      var label = r.label === undefined ? '' : r.label // 行的正文在 label 里（投影的字段名）
+      var events = []
+      for (var i = r.seq; i <= (r.toSeq || r.seq); i += 1) if (rawBySeq[i] !== undefined) events.push(rawBySeq[i])
+      function kv(k, v) {
+        var row = el('div', 'kv')
+        row.appendChild(el('span', 'k', k))
+        row.appendChild(el('span', 'v', String(v)))
+        return row
+      }
+      if (tab === 'overview') {
+        box.appendChild(kv('类型', kindNameOf(r.kind)))
+        box.appendChild(kv('位置', 'seq ' + r.seq + (r.toSeq !== r.seq ? '→' + r.toSeq : '') + (r.turn !== null ? ' · Turn ' + r.turn : '')))
+        if (r.ref !== undefined) box.appendChild(kv('ref', r.ref))
+        if (label !== '') box.appendChild(el('pre', '', label))
+        else box.appendChild(el('pre', '', '（这一行没有摘录）'))
+        return
+      }
+      if (tab === 'rendered') {
+        var md = el('div', 'md')
+        mdRender(md, mdParse(label)) // 与对话区同一套 markdown 渲染（不另造一份）
+        box.appendChild(md)
+        return
+      }
+      if (tab === 'raw') {
+        if (events.length === 0) return box.appendChild(el('pre', '', '（拿不到这一行的事件原文：它可能在这次打开之前就流过——重新打开会话可补全）'))
+        events.forEach(function (ev) { box.appendChild(el('pre', '', JSON.stringify(ev, null, 2))) })
+        return
+      }
+      if (tab === 'input') {
+        var call = findToolCall(r)
+        if (call === null) return box.appendChild(el('pre', '', '（拿不到入参）'))
+        box.appendChild(el('pre', '', JSON.stringify(call.input === undefined ? {} : call.input, null, 2)))
+        return
+      }
+      if (tab === 'output') {
+        var res = findToolResult(r)
+        if (res === null) return box.appendChild(el('pre', '', '（拿不到结果）'))
+        var out = outputText(res.output)
+        box.appendChild(el('pre', '', typeof out === 'string' ? out : JSON.stringify(out, null, 2)))
+        if (res.isError === true) box.appendChild(kv('状态', '失败'))
+        return
+      }
+      if (tab === 'timing') {
+        var first = events.length > 0 ? events[0] : null
+        var last = events.length > 0 ? events[events.length - 1] : null
+        box.appendChild(kv('开始', first !== null && first.ts ? stampOf(first.ts, new Date()) : '未记录'))
+        box.appendChild(kv('结束', last !== null && last.ts ? stampOf(last.ts, new Date()) : '未记录'))
+        var ms = first !== null && last !== null && first.ts && last.ts ? Date.parse(last.ts) - Date.parse(first.ts) : 0
+        box.appendChild(kv('时长', ms > 0 ? fmtDuration(ms) : '不足 1 秒或未记录'))
+        return
+      }
+    }
+    /** 工具入参/输出都从**原始事件**里找（工具格可能延展到它的结果那一格）。 */
+    function findToolCall(r) {
+      for (var i = r.seq; i <= (r.toSeq || r.seq); i += 1) {
+        var ev = rawBySeq[i]
+        if (ev === undefined || ev.type !== 'message/assistant' || !Array.isArray(ev.content)) continue
+        for (var k = 0; k < ev.content.length; k += 1) {
+          var p2 = ev.content[k]
+          if (p2 && p2.type === 'tool-call' && p2.toolCallId === r.ref) return p2
+        }
+      }
+      return null
+    }
+    function findToolResult(r) {
+      for (var i = r.seq; i <= (r.toSeq || r.seq); i += 1) {
+        var ev = rawBySeq[i]
+        if (ev !== undefined && ev.type === 'tool/result' && ev.toolCallId === r.ref) return ev
+      }
+      return null
+    }
+    /** 左缘 8px 拖拽条：改的是这张面板的宽（夹在 dsh 的 320–720 里）。 */
+    function setupDetailResize(handle, panel) {
+      var 拖 = null
+      handle.onpointerdown = function (e) {
+        e.preventDefault()
+        handle.setAttribute('data-dragging', '1')
+        try { handle.setPointerCapture(e.pointerId) } catch (err) { /* 老引擎没有指针捕获 */ }
+        拖 = function (ev) {
+          var right = panel.getBoundingClientRect().right
+          var w = Math.min(720, Math.max(320, right - ev.clientX))
+          panel.style.width = w + 'px'
+        }
+      }
+      handle.onpointermove = function (e) { if (拖 !== null) 拖(e) }
+      var end = function () { 拖 = null; handle.removeAttribute('data-dragging'); panel.style.width = '' }
+      handle.onpointerup = end
+      handle.onpointercancel = end
     }
     box.oninput = paint
     paint()
@@ -2500,7 +2670,7 @@ export const UI_JS = `(function () {
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
-    seen = new Set(); tools = new Map(); turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null; hideAsk() // 换会话：上一会话的半成品回合不能带过来
+    seen = new Set(); tools = new Map(); rawBySeq = {}; turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null; hideAsk() // 换会话：上一会话的半成品回合不能带过来
     resetStats() // 统计也是"这个会话"的，不能跨会话累积
     isRunning = false; queueItems = []; renderQueue(); syncSend() // 队列与运行态都属于上一个会话
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
@@ -2523,6 +2693,7 @@ export const UI_JS = `(function () {
       try { ev = JSON.parse(m.data) } catch (e) { return }
       if (seen.has(ev.seq)) return
       seen.add(ev.seq)
+      rawBySeq[ev.seq] = ev
       render(ev)
       // 模型可能动了文件（改/写/删都是 tool）：预览开着的文件探一眼磁盘版本（决策 7 变更条）
       if (ev.type === 'tool-call' || ev.type === 'tool/result') scheduleVersionProbe()
@@ -2925,6 +3096,28 @@ export const UI_JS = `(function () {
     return parts.join('\u2002·\u2002')
   }
   /* todo-core:end */
+  /* trajdetail-core:start —— 纯函数区段：详情面板的页签集（判据拿这段源码跑真输入）。 */
+  /**
+   * 按格类型给页签集（逐条对 dsh 'detailTabs'，**只保留我们有数据能填的**）：
+   * - 工具往返：概述 / 参数（有入参才给）/ 结果（有输出才给）/ 计时；
+   * - 文本与元数据：概述 / 预览（有正文才给）/ 原始内容。
+   * **没有数据的页签一律不给**（dsh 有 Schema、来源、差异——我们的投影不带工具 schema、
+   * 不带注入来源，点了就是空壳，所以不给）。判据拿真输入跑这个函数。
+   */
+  function detailTabsOf(r) {
+    if (r.kind === 'tool-call') {
+      var tool = [{ id: 'overview', label: '概述' }]
+      if (r.hasInput === true) tool.push({ id: 'input', label: '参数' })
+      if (r.hasOutput === true) tool.push({ id: 'output', label: '结果' })
+      tool.push({ id: 'timing', label: '计时' })
+      return tool
+    }
+    var tabs = [{ id: 'overview', label: '概述' }]
+    if (r.text !== '') tabs.push({ id: 'rendered', label: '预览' })
+    tabs.push({ id: 'raw', label: '原始内容' })
+    return tabs
+  }
+  /* trajdetail-core:end */
   /* stats-core:start —— 纯函数区段：会话统计行（判据拿这段源码跑真输入）。 */
   /** 人话 token 数（对齐 dsh 的 297K 那种读法；小于 1000 给原数）。 */
   function fmtTokens(n) {

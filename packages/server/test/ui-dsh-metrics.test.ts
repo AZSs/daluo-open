@@ -462,21 +462,76 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
     expect(core.trajInFocus(3, 3)).toBe(true)
   })
 
-  it('★ 点一行**就地展开 IO 卡片**（dsh 的形状），「回对话」挪进卡片里的按钮', () => {
-    expect(UI_JS, '行点击不再直接跳走').not.toContain('tr.onclick = function () { subscribe(current, r.seq) }')
-    expect(UI_JS).toContain('tr.onclick = function () { toggleDetail(tr, r) }')
-    expect(UI_JS).toContain('function toggleDetail(tr, r)')
-    expect(UI_JS, '再点一次收起').toContain("if (next && next.className === 'trajdetail') { next.remove(); return }")
-    // 卡片度量与工具行展开体同一条（0.5px / 12px 圆角 / code-block 底 / 12×16）
-    const io = ruleOf('.trajdetail .io')
-    expect(io).toContain('border:0.5px solid var(--daluo-alias-border-l1)')
-    expect(io).toContain('border-radius:12px')
-    expect(io).toContain('background:var(--daluo-alias-markdown-code-block)')
-    expect(io).toContain('padding:12px 16px')
-    expect(io).toContain('font:400 12px/18px var(--daluo-font-family-code)')
-    // 跳转按钮：点击要 stopPropagation（否则会顺手把卡片收起），且真的调 subscribe
-    expect(UI_JS).toContain("jump.onclick = function (ev) { ev.stopPropagation(); subscribe(current, r.seq) }")
-    expect(UI_JS).toContain("el('button', 'tool-inspect', '→ 对话')")
+  it('★ 点一行 ⇒ 右侧开**详情面板**（2026-09-17 翻面：行内展开退场，改为 dsh 的 .details）', () => {
+    // 就地展开的 IO 卡片整块退场（同一件事不留两套交互）；点击改为开面板
+    expect(UI_JS, '行点击开面板').toContain('tr.onclick = function () { openDetail(r) }')
+    expect(UI_JS, '同一行再点一次收起').toContain('if (details !== null && selectedSeq === r.seq) return closeDetail()')
+    expect(UI_JS, '旧的就地展开整块退场').not.toContain('toggleDetail')
+    expect(css, '旧的 IO 卡片样式退场').not.toContain('.trajdetail .io')
+    const panel = ruleOf('.trajdetails')
+    expect(panel, 'dsh .details 的宽 clamp(320px,38%,440px)').toContain('width:clamp(320px,38%,440px)')
+    expect(panel, '右侧至少给表留 280px').toContain('max-width:calc(100% - 280px)')
+    expect(panel, '左缘 0.5px l2').toContain('border-left:0.5px solid var(--daluo-alias-border-l2)')
+    expect(panel, '面板自己的底').toContain('background:var(--daluo-alias-bg-layer-1)')
+    const handle = ruleOf('.trajresize')
+    expect(handle, '拖拽条 8px、骑在左缘（left:-4px）').toContain('left:-4px')
+    expect(handle).toContain('cursor:col-resize')
+    const head = ruleOf('.trajdhead')
+    expect(head, 'dsh .detailsHeader 的 42px').toContain('height:42px')
+    expect(head).toContain('padding:0 8px 0 12px')
+    expect(head).toContain('border-bottom:0.5px solid var(--daluo-alias-border-l2)')
+    const tabs = ruleOf('.trajdtabs')
+    expect(tabs, 'dsh .detailTabs 的 34px').toContain('height:34px')
+    expect(tabs, '滚动条不画（横向可滚）').toContain('scrollbar-width:none')
+    expect(ruleOf('.trajdtab'), '页签 13px 档位').toContain('font:var(--daluo-font-xs-13)')
+    expect(ruleOf('.trajdtab[aria-selected="true"]'), '选中走 business-primary').toContain('color:var(--daluo-alias-state-business-primary)')
+    expect(ruleOf('.trajdtab[aria-selected="true"]::after'), '2px 下划线').toContain('height:2px')
+    // 头部：点 + 名字 + 位置 + 关闭（关闭真的摘掉面板）
+    expect(UI_JS).toContain("title.appendChild(el('span', 'trajddot'))")
+    expect(UI_JS).toContain("el('span', 'trajdname', kindNameOf(r.kind))")
+    expect(UI_JS).toContain("close.onclick = closeDetail")
+    expect(UI_JS, '拖宽夹在 dsh 的 320–720').toContain('Math.min(720, Math.max(320, right - ev.clientX))')
+    // **页签集要用现算的可用性**：2026-09-17 我漏了这一处——行上没有 hasInput/hasOutput 字段，
+    // 于是工具行永远只有「概述/计时」（面板看着开了、其实少了两个页签，文本判据全绿）。
+    expect(UI_JS, '可用性从事件原文现算后再问 detailTabsOf').toContain('hasInput: findToolCall(r) !== null')
+  })
+
+  it('★ 详情页签集按格类型给，且**没有数据的页签不给**（dsh detailTabs 的裁剪版）', () => {
+    const start = UI_JS.indexOf('/* trajdetail-core:start')
+    const end = UI_JS.indexOf('/* trajdetail-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { detailTabsOf: detailTabsOf }`)() as {
+      detailTabsOf: (r: { kind: string; hasInput?: boolean; hasOutput?: boolean; text: string }) => { id: string; label: string }[]
+    }
+    const ids = (r: Parameters<typeof core.detailTabsOf>[0]) => core.detailTabsOf(r).map((t) => t.id)
+    // 工具往返：概述 / 参数 / 结果 / 计时（有入参出参才给对应页签）
+    expect(ids({ kind: 'tool-call', hasInput: true, hasOutput: true, text: '' })).toEqual(['overview', 'input', 'output', 'timing'])
+    expect(ids({ kind: 'tool-call', hasInput: true, hasOutput: false, text: '' }), '还没结果 ⇒ 不给「结果」空壳').toEqual(['overview', 'input', 'timing'])
+    expect(ids({ kind: 'tool-call', hasInput: false, hasOutput: false, text: '' })).toEqual(['overview', 'timing'])
+    // 文本与元数据：概述 / 预览（有正文才给）/ 原始内容
+    expect(ids({ kind: 'assistant-text', text: '正文' })).toEqual(['overview', 'rendered', 'raw'])
+    expect(ids({ kind: 'user', text: '你说了什么' })).toEqual(['overview', 'rendered', 'raw'])
+    expect(ids({ kind: 'todo', text: '' }), '没有正文 ⇒ 不给「预览」').toEqual(['overview', 'raw'])
+    expect(ids({ kind: 'event', text: 'x' })).toEqual(['overview', 'rendered', 'raw'])
+    // **边界**：dsh 还有 Schema / 来源 / 差异三个页签——我们的投影不带工具 schema、不带注入来源，
+    // 所以一律不给（点了就是空壳）；这条断言把边界钉在判据里，不是靠注释。
+    expect(ids({ kind: 'tool-call', hasInput: true, hasOutput: true, text: 'x' })).not.toContain('schema')
+    expect(ids({ kind: 'assistant-text', text: 'x' })).not.toContain('source')
+    expect(ids({ kind: 'compaction', text: 'x' })).not.toContain('diff')
+  })
+
+  it('★ 详情内容从**事件原文**来（投影只带指针），拿不到就如实说', () => {
+    expect(UI_JS, '页面按 seq 留原文（同 seen 的生命周期）').toContain('rawBySeq[ev.seq] = ev')
+    expect(UI_JS, '换会话清空').toContain('rawBySeq = {}')
+    expect(UI_JS, '原始内容 = 这一行的原文 JSON').toContain('JSON.stringify(ev, null, 2)')
+    expect(UI_JS, '拿不到就如实说（不装成看全了）').toContain('拿不到这一行的事件原文')
+    expect(UI_JS, '工具入参从原始事件里找（按 toolCallId 对账）').toContain("p2.type === 'tool-call' && p2.toolCallId === r.ref")
+    expect(UI_JS, '预览与对话区共用同一套 markdown 渲染').toContain('mdRender(md, mdParse(label))')
+    // **正文在 `label` 里**（投影的字段名就是 label）：我第一版写成 `r.text` ⇒ 预览页签渲染出
+    // `undefined`，而所有文本判据全绿（只有活体看得见）。
+    expect(UI_JS, '详情正文从 r.label 取').toContain("var label = r.label === undefined ? '' : r.label")
+    expect(UI_JS, '不许再出现想当然的 r.text').not.toContain('mdParse(r.text)')
+    expect(UI_JS, '计时如实报开始/结束/时长').toContain("kv('时长', ms > 0 ? fmtDuration(ms) : '不足 1 秒或未记录')")
   })
 
   it('★ 点导轨上的条 = 聚焦（其余行淡出 0.24），再点一次取消', () => {
