@@ -41,21 +41,43 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
     expect(ruleOf('.msg')).toContain('max-width:var(--daluo-chat-content-width)')
   })
 
-  it('★ 用户气泡：22px 圆角 / 10px 16px 内边距 / bubble 专用色 / 栈宽 min(列宽*0.702,82%)', () => {
-    const user = ruleOf('.msg.user')
-    expect(user, 'dsh MessageItem.bubble 的圆角').toContain('border-radius:22px')
-    expect(user).toContain('padding:10px 16px')
-    expect(user, '气泡底色走 specific-bubble（不是强调蓝）').toContain('background:var(--daluo-specific-bubble)')
-    expect(user).toContain('color:var(--daluo-alias-label-primary)')
-    expect(user, '行高与字号一起走').toContain('line-height:calc(22px + var(--daluo-content-font-delta,0px))')
-    expect(user, 'dsh MessageItem.userStack 的宽度约束').toContain('max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%)')
+  it('★ 用户消息 = 栈（气泡 + 动作行），逐条对 dsh MessageItem 的 .userStack/.bubble', () => {
+    // 2026-09-17 翻面：.msg.user 从「气泡本体」变成「栈」——气泡是栈里的 .ububble 一层，
+    // 动作行在气泡**外面**下方（旧版塞进气泡里，看着像正文的一部分）。
+    const stack = ruleOf('.msg.user')
+    expect(stack, 'dsh .userStack 的 flex column').toContain('flex-direction:column')
+    expect(stack, '右对齐').toContain('align-items:flex-end')
+    expect(stack, '栈内间距 8px').toContain('gap:8px')
+    expect(stack, 'dsh .userStack 的宽度约束').toContain('max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%)')
+    // 栈**不是**气泡：.msg 自带的内边距/圆角/底色必须在这里清掉（否则气泡皮裹在栈上，动作行也跟着进框）
+    expect(stack, '栈不带气泡皮').toContain('padding:0;border-radius:0;background:none')
+    const bubble = ruleOf('.msg.user .ububble')
+    expect(bubble, 'dsh .bubble 的圆角').toContain('border-radius:22px')
+    expect(bubble).toContain('padding:10px 16px')
+    expect(bubble, '气泡底色走 specific-bubble（不是强调蓝）').toContain('background:var(--daluo-specific-bubble)')
+    expect(bubble).toContain('color:var(--daluo-alias-label-primary)')
+    expect(bubble, '行高与字号一起走').toContain('line-height:calc(22px + var(--daluo-content-font-delta,0px))')
   })
 
-  it('★ 次要文本（消息头）：13px + 18px+delta-secondary + label-tertiary（dsh referenceSummary）', () => {
-    const head = ruleOf('.msghead')
-    expect(head).toContain('font-size:var(--daluo-content-font-size-secondary)')
-    expect(head).toContain('line-height:calc(18px + var(--daluo-content-font-delta-secondary))')
-    expect(head).toContain('color:var(--daluo-alias-label-tertiary)')
+  it('★ 动作行（逐条对 dsh MessageIconActions/TurnUsagePanel）：图标按钮 28px 圆 + 15px 字形，pill 带图标', () => {
+    // 2026-09-17 翻面：旧的 .msghead（文字按钮 + 12px 小字）退场，换成 dsh 的图标行。
+    const actions = ruleOf('.actions')
+    expect(actions, 'dsh .actions 的 gap:8px').toContain('gap:8px')
+    expect(actions, '行高 28px + delta').toContain('height:calc(28px + var(--daluo-content-font-delta,0px))')
+    const act = ruleOf('.actions .act')
+    expect(act, 'dsh .action 的 28px 圆').toContain('width:calc(28px + var(--daluo-content-font-delta,0px))')
+    expect(act).toContain('border-radius:28px')
+    expect(act, 'dsh 的 6px 内边距').toContain('padding:6px')
+    expect(act, 'tertiary 起、悬停 secondary').toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(ruleOf('.actions .act:hover')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
+    expect(ruleOf('.actions .act svg'), 'dsh 的 15px 字形').toContain('calc(15px + var(--daluo-content-font-delta,0px))')
+    const pill = ruleOf('.actions .pill')
+    expect(pill, 'dsh .trigger 的 6px 8px 内边距 + gap:4px').toContain('gap:4px')
+    expect(pill).toContain('padding:6px 8px')
+    expect(pill, 'tabular-nums 让两枚 pill 数字对齐').toContain('font-variant-numeric:tabular-nums')
+    expect(ruleOf('.actions .pill+.pill'), '相邻两枚读成一簇').toContain('margin-left:-6px')
+    expect(ruleOf('.actions .tstart'), '用户侧时间在图标之前 + 12px 右距').toContain('padding-right:12px')
+    expect(ruleOf('.actions .tend'), '助手侧时间在末尾').toContain('color:var(--daluo-alias-label-tertiary)')
     expect(css, '次要字号档要有值').toContain('--daluo-content-font-size-secondary:13px')
   })
 
@@ -874,14 +896,13 @@ describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions�
     expect(core.compactTokens(1500000)).toBe('1.5M')
     expect(core.compactTokens(0)).toBe('0')
     expect(core.compactTokens(-5)).toBe('0')
-    expect(UI_JS).toContain("head.appendChild(el('span', 'usage', '用量 ' + compactTokens(total) + ' tok'))")
-    expect(UI_JS).toContain("if (dur !== '') head.appendChild(el('span', 'usage', '耗时 ' + dur))")
+    // 2026-09-17 翻面：用量/用时不再写「用量/耗时」的文字，改 dsh 的带图标 pill（数据库/时钟）
+    expect(UI_JS, '用量 pill 的标签只有数字 + tok（词在图标里）').toContain("el('span', 'plabel', compactTokens(opts.tokens) + ' tok')")
+    expect(UI_JS, "用时 pill 的标签").toContain("el('span', 'plabel', '用时 ' + opts.duration)")
+    expect(UI_JS, '文字版已退场').not.toContain("'用量 ' + compactTokens(total)")
+    expect(UI_JS).not.toContain("'耗时 ' + dur")
     expect(UI_JS, '耗时用本回合起点算').toContain('var ms = turnStart !== null && ev.ts ? Date.parse(ev.ts) - turnStart : 0')
-    // 顺序：用量/耗时在前、时间在后（dsh 的时间在动作行末尾）
-    const usageAt = UI_JS.indexOf("'用量 ' + compactTokens(total)")
-    const stampAt = UI_JS.indexOf("head.appendChild(el('span', '', stampOf(ev.ts, new Date())))")
-    expect(usageAt).toBeGreaterThan(0)
-    expect(stampAt, '时间在用量之后').toBeGreaterThan(usageAt)
+    expect(UI_JS, '不足一秒不写（fmtDuration 对 <=0 返回空串）').toContain("if (!(ms > 0)) return ''")
   })
 
   describe('变异对照', () => {
@@ -1122,5 +1143,69 @@ return {
     expect(UI_JS, '目录有自己的形（28 盒）').toContain("GLYPH.folderMarkTransform")
     // 事件渲染路径仍然零 innerHTML（这条红线的原话防的是事件正文）
     expect(UI_JS).not.toContain('.innerHTML =')
+  })
+})
+
+describe('动作行 = 回合尾（dsh TurnTailNodeView，2026-09-17）', () => {
+  it('★ 一轮一行：新助手消息把上一行摘掉再挂到自己身上；用量是本轮累计、用时算到这一条', () => {
+    // dsh 的 tail 挂在**回合最后一条**消息上（data-turn-tail），不是每条助手消息各一行。
+    // 旧实现每条消息都挂 → 多步回合里"用量/耗时"重复出现，看着像每条消息各自的账。
+    expect(UI_JS, '先摘上一行（挂在旧消息上的那行）').toContain('if (turnTail !== null && turnTail.parentNode) turnTail.parentNode.removeChild(turnTail)')
+    expect(UI_JS, '挂到当前这条').toContain('block.appendChild(turnTail)')
+    expect(UI_JS, '回合用量累计').toContain('turnUsage.prompt += ev.usage.promptTokens || 0')
+    expect(UI_JS).toContain('turnUsage.completion += ev.usage.completionTokens || 0')
+    expect(UI_JS, '新用户消息开新回合 ⇒ 归零').toContain('turnUsage = { prompt: 0, completion: 0 }')
+    expect(UI_JS, '收尾时那行留在它最后挂着的消息上').toContain('turnTail = null // 本回合收尾')
+  })
+
+  it('★ 图标表（ui-icons 区段）：复制/对勾/分支/数据库/时钟五形，线条类走 1.25 描边', () => {
+    const start = UI_JS.indexOf('/* ui-icons:start')
+    const end = UI_JS.indexOf('/* ui-icons:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keys: Object.keys(UI_ICONS), icons: UI_ICONS }`)() as {
+      keys: string[]; icons: Record<string, { t?: string; d?: string; rule?: string }[]>
+    }
+    expect(core.keys.sort()).toEqual(['branch', 'check', 'clock', 'copy', 'database'])
+    // 逐形对 dsh 的 16 盒：数据库是 1 椭圆 + 2 path（三层圆筒），时钟是 1 圆 + 1 path
+    const icon = (name: string) => core.icons[name] ?? []
+    expect(icon('database').length).toBe(3)
+    expect(icon('database')[0]).toEqual({ t: 'ellipse', cx: 8, cy: 3.6, rx: 5.75, ry: 2.4 })
+    expect(icon('clock').length).toBe(2)
+    expect(icon('clock')[0]).toEqual({ t: 'circle', cx: 8, cy: 8, r: 6.375 })
+    // 分支与复制是 fillRule evenodd 的填充字形（dsh 里就带 rule）
+    expect(icon('branch')[0]?.rule).toBe('evenodd')
+    expect(icon('copy')[0]?.rule).toBe('evenodd')
+    expect(icon('check')[0]?.rule).toBeUndefined()
+    // 接线：画的是 UI_ICONS 里的形、线条类写 stroke 1.25（不是给填充字形描边）
+    expect(UI_JS).toContain("node.setAttribute('stroke-width', '1.25')")
+    expect(UI_JS).toContain("if (shape.t === 'ellipse' || shape.t === 'circle' || shape.stroke)")
+    expect(UI_JS, '不写文字标签：词在 tooltip/无障碍名里').toContain("b.setAttribute('aria-label', label)")
+  })
+
+  it('变异对照：动作行退回文字按钮 ⇒ 图标判据必须红', () => {
+    const mutated = css.replace('.actions .act{display:inline-flex', '.actions .act{font-size:13px;display:inline-flex')
+    expect(mutated, '变异必须真的改到源码').not.toBe(css)
+    expect(ruleIn(mutated, '.actions .act')).toContain('font-size:13px')
+  })
+})
+
+describe('动作行的降噪（dsh data-actions-reveal，2026-09-17）', () => {
+  it('★ 只有最新一回合常显：更早的动作行悬停/聚焦才现，触屏保底全显', () => {
+    // dsh 原文（MessageIconActions.module.css）：'Earlier user-authored flow rows and opted-in turn
+    // tails reveal the complete actions row on hover or focus-within'，且整段包在 @media (hover: hover) 里。
+    const at = css.indexOf('@media (hover: hover){')
+    expect(at, 'hover 门在').toBeGreaterThan(0)
+    const seg = css.slice(at, css.indexOf('}', css.indexOf('.msg.user:has(~ .msg.user):focus-within')) + 1)
+    expect(seg, '更早的回合尾悬停才现').toContain('.actions[data-reveal="hover"]{opacity:0')
+    expect(seg, '悬停/聚焦恢复').toContain('.msg:hover .actions[data-reveal="hover"]')
+    expect(seg, '更早的用户行同理（:has(~ .msg.user) 就是 dsh 的 :has(~ [data-chat-flow-kind=user])）').toContain('.msg.user:has(~ .msg.user) .actions{opacity:0')
+    // 接线：新回合开始时把上一回合那行降级
+    expect(UI_JS).toContain("if (turnTail !== null) turnTail.setAttribute('data-reveal', 'hover')")
+  })
+  it('变异对照：去掉 hover 门 ⇒ 悬停显现判据必须红', () => {
+    const mutated = css.replace('@media (hover: hover){', '@media (min-width: 0px){')
+    expect(mutated, '变异必须真的改到源码').not.toBe(css)
+    expect(css.indexOf('@media (hover: hover){'), '原规则确实有它').toBeGreaterThan(0)
+    expect(mutated).not.toContain('@media (hover: hover){')
   })
 })

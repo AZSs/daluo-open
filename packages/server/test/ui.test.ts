@@ -370,21 +370,20 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(naked, '变异必须真的改到源码').not.toBe(src)
     const leaky = load(naked).messageText({ type: 'message/assistant', content: [{ type: 'text', text: '正文' }, { type: 'tool-call', toolCallId: 't1' }] })
     expect(leaky).not.toBe('正文')
-    // 接线：消息头真的被挂上、复制真的走剪贴板、失败真的说出来
-    expect(UI_JS).toContain('u.appendChild(messageHead(ev))')
-    expect(UI_JS).toContain('block.appendChild(messageHead(ev, ev.usage))')
+    // 接线：动作行真的被挂上、复制真的走剪贴板、失败真的说出来（2026-09-17：文字按钮 → 图标按钮）
+    expect(UI_JS).toContain('u.appendChild(actionsRow({ user: true, ts: ev.ts, copy: messageText(ev) }))')
+    expect(UI_JS).toContain('block.appendChild(turnTail)')
     expect(UI_JS).toContain('navigator.clipboard.writeText(text)')
     expect(UI_JS).toContain("'复制失败'")
-    expect(UI_JS).toContain("el('button', '', '复制')")
+    expect(UI_JS, '复制是图标按钮（dsh .action），不是文字').toContain("iconButton('copy', '复制这条消息的正文'")
     // **动作行在内容之后**（对齐 dsh：时间/动作在消息下方）。源码顺序即装配顺序——两条断言顺序相反，
-    // 谁把 head 挪回气泡顶部就会红。
-    const userContentAt = UI_JS.indexOf("u.appendChild(el('div', '', ev.content))")
-    const headAfterUser = UI_JS.indexOf('u.appendChild(messageHead(ev))')
-    expect(userContentAt, '用户消息的内容那行必须在').toBeGreaterThan(0)
-    expect(headAfterUser, '消息头必须排在内容之后').toBeGreaterThan(userContentAt)
-    // 用量并进同一行动作行，且**保留 .usage 这个类**（折回合的「空壳气泡」判定靠它找正文以外的内容）
-    expect(UI_JS).toContain("el('span', 'usage'")
-    expect(UI_JS).toContain('.md, .usage')
+    // 谁把动作行挪回气泡顶部就会红。
+    const userContentAt = UI_JS.indexOf("u.appendChild(el('div', 'ububble', ev.content))")
+    const headAfterUser = UI_JS.indexOf('u.appendChild(actionsRow({ user: true')
+    expect(userContentAt, '用户消息的气泡那行必须在').toBeGreaterThan(0)
+    expect(headAfterUser, '动作行必须排在气泡之后').toBeGreaterThan(userContentAt)
+    // 折回合的「空壳气泡」判定改成找 .actions（动作行的类名换了，同一件事仍只有一处判据）
+    expect(UI_JS).toContain('.md, .actions')
   })
 
   it('★ 判据 14：回合过程折叠的口径（最少两个才折、失败不折、跳转命中不折）', () => {
@@ -407,15 +406,17 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(core.turnSummary(3, 1, 0, 0), '失败要点名（否则折起来把炸过藏了）').toBe('3 个工具调用（含 1 个失败）')
     // 补口径（对比清单第一梯队第 4 条，对齐 dsh 的「18 tool calls · 2 messages」）：消息数与用时
     expect(core.turnSummary(3, 0, 2, 0), '要报这个回合产出多少条消息').toBe('3 个工具调用 · 2 条消息')
-    expect(core.turnSummary(3, 1, 2, 94000)).toBe('3 个工具调用 · 2 条消息（含 1 个失败） · 1m34s')
+    // 用时单位走 dsh 中文 locale（'{minutes}分{seconds}秒'）——2026-09-17 随动作行一起改的
+    expect(core.turnSummary(3, 1, 2, 94000)).toBe('3 个工具调用 · 2 条消息（含 1 个失败） · 1分34秒')
     // **缺项不占位**：消息数为 0 不写「0 条消息」、用时太短不写「0s」（空话比没有更烦）
     expect(core.turnSummary(3, 0, 0, 900)).toBe('3 个工具调用')
     expect(core.turnSummary(0, 0, 5, 1000), '没有工具调用的回合不折，也就没有摘要').toBe('')
-    // 用时的人话（三档）
-    expect(core.fmtDuration(12000)).toBe('12s')
-    expect(core.fmtDuration(94000)).toBe('1m34s')
-    expect(core.fmtDuration(120000)).toBe('2m')
-    expect(core.fmtDuration(3_840_000)).toBe('1h4m')
+    // 用时的人话（三档，单位走 dsh 中文 locale：'{seconds}秒' / '{minutes}分{seconds}秒' / '{hours}小时…'；
+    // 秒一律两位补零——dsh 的 pad2，'1分05秒' 而不是 '1分5秒'）
+    expect(core.fmtDuration(12000)).toBe('12秒')
+    expect(core.fmtDuration(94000)).toBe('1分34秒')
+    expect(core.fmtDuration(120000)).toBe('2分00秒')
+    expect(core.fmtDuration(3_840_000)).toBe('1小时04分00秒')
     expect(core.fmtDuration(0)).toBe('')
     // 折的三条口径
     expect(core.shouldFold(2, 0, false, 'fold')).toBe(true)
@@ -436,7 +437,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     const quietSrc = src.replace("if (failed > 0) text += '（含 ' + failed + ' 个失败）'", "/* 变异：不点名失败 */")
     expect(quietSrc, '变异必须真的改到源码（否则这条对照是假的）').not.toBe(src)
     const quiet = new Function(`${quietSrc}\nreturn { turnSummary: turnSummary }`)() as Core
-    expect(quiet.turnSummary(3, 2, 1, 94000), '去掉失败点名 ⇒ 摘要里再看不到炸过（消息数与用时不受影响）').toBe('3 个工具调用 · 1 条消息 · 1m34s')
+    expect(quiet.turnSummary(3, 2, 1, 94000), '去掉失败点名 ⇒ 摘要里再看不到炸过（消息数与用时不受影响）').toBe('3 个工具调用 · 1 条消息 · 1分34秒')
     // 接线：结账时机是「下一条 user 消息」（=只折已经过去的回合）、卡片进账、跳转要记 seq
     expect(UI_JS).toContain('function sealTurn()')
     expect(UI_JS).toContain("if (ev.type === 'message/user') {")
@@ -801,10 +802,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 36：消息动作行里的「分支」——从这条分叉，失败照实转出（core 的锚点提示）', () => {
-    expect(UI_JS).toContain("var forkBtn = el('button', '', '分支')")
+    // 2026-09-17 翻面：分支是**图标按钮**（dsh .action），文字只留 tooltip
+    expect(UI_JS).toContain("iconButton('branch', '从这条消息分叉")
     // 只在**有当前会话**且有 seq 时才给（没有会话时"从这条分叉"没有意义）
-    expect(UI_JS).toContain('if (current !== null && typeof ev.seq === \'number\')')
-    expect(UI_JS).toContain("forkBtn.onclick = function () { forkAt(ev.seq, forkBtn) }")
+    expect(UI_JS).toContain('seq: current !== null && typeof ev.seq === \'number\' ? ev.seq : null')
+    expect(UI_JS).toContain('forkAt(opts.seq, e.currentTarget)')
     // **先问合法锚点再切**（消息自己的 seq 不一定能当锚点：它可能紧跟一次还没拿到结果的工具调用），
     // 且锚点判定只有一份（core 的 selfContainedBoundaries 经 /sessions/anchors 给出来，页面不重算）
     expect(UI_JS).toContain("fetch('/sessions/anchors?session='")
@@ -1165,7 +1167,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 阳性对照：用户气泡必须**还在**（别把「去气泡」做成"所有消息都没背景"——那是另一种错）。
     // 底色从 --user 短名换成 dsh 的 specific-bubble（2026-09-17 外观层第②片），判据跟着翻成更严的：
     // 断言的是**具体那个语义位**，而不是任意一个 var()。
-    expect(html).toMatch(/\.msg\.user\{[^}]*background:var\(--daluo-specific-bubble\)/)
+    expect(html).toMatch(/\.msg\.user \.ububble\{[^}]*background:var\(--daluo-specific-bubble\)/)
     // 流式那半截仍要有可辨的样式（它没有时间戳、没有过程卡片，全靠这一小块区分）
     expect(html).toContain('.msg.streaming{')
   })

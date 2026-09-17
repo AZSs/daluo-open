@@ -860,9 +860,12 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .tobottom{corner-shape:round;position:absolute;right:1.2rem;bottom:1rem;border:1px solid var(--line);background:var(--bg,#fff);color:var(--fg);border-radius:999px;padding:.2rem .7rem;font:12px ui-sans-serif,system-ui;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}
 .tobottom:hover{background:var(--soft)}
 .msg{max-width:var(--daluo-chat-content-width);padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
-/* 用户气泡（dsh MessageItem.bubble/.userStack）：22px 圆角、10/16 内边距、bubble 专用色、
-   行高 = 22px + delta；气泡栈宽 = min(内容列*0.702, 82%)。 */
-.msg.user{max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:22px;padding:10px 16px;line-height:calc(22px + var(--daluo-content-font-delta,0px));margin-left:auto}
+/* 用户消息 = **栈**（气泡 + 动作行），逐条对 dsh MessageItem 的 .userStack：flex column、
+   align-items:flex-end、gap 8px，气泡栈宽 = min(内容列*0.702, 82%)。
+   **动作行在气泡外面**（旧版把时间/复制塞进气泡里，看着像正文的一部分——dsh 是气泡下方独立一行）。 */
+.msg.user{display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);margin-left:auto;padding:0;border-radius:0;background:none}
+/* 气泡本体（dsh .bubble）：22px 圆角、10/16 内边距、bubble 专用色、行高 = 22px + delta */
+.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:22px;padding:10px 16px;line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
 /* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
    旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
 .msg.assistant{background:none;border:0;padding:0}
@@ -1127,11 +1130,31 @@ button.seg{border:1px solid var(--line);background:var(--bg,#fff);color:var(--mu
 button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--active,#ddf4ff)}
 /* 对话字号只挂在这里：**只影响对话内容**（侧栏/头部的密度是设计，不是偏好） */
 #stream{font-size:var(--daluo-content-font-size,14px);line-height:calc(22px + var(--daluo-content-font-delta,0px))}
-/* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
-   并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
-.msghead{display:flex;align-items:baseline;gap:.3rem;font-size:var(--daluo-content-font-size-secondary);line-height:calc(18px + var(--daluo-content-font-delta-secondary));color:var(--daluo-alias-label-tertiary);margin:.25rem 0 0}
-.msghead button{border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font-size:var(--daluo-content-font-size-secondary);padding:.05rem .3rem;border-radius:6px}
-.msghead button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
+/* ── 消息动作行（逐条对 dsh 'ui-chat/src/client/chat/MessageIconActions.module.css' +
+   'TurnUsagePanel.module.css'，2026-09-17）────────────────────────────────────────────
+   行：'gap:8px'、高 'calc(28px + delta)'。**动作一律是图标**（28px 圆、6px 内边距、15px 字形、
+   tertiary→secondary + interactive-bg-hover），不写字——文字留给了 tooltip 与无障碍名。
+   用量/用时是**带图标的 pill**（数据库/时钟 + 标签，'padding:6px 8px'、'gap:4px'、13px/tabular-nums、
+   相邻两枚 'margin-left:-6px' 读成一簇）；时间是纯文本（用户消息在图标**之前**，助手在**之后**）。 */
+.actions{display:flex;align-items:center;gap:8px;height:calc(28px + var(--daluo-content-font-delta,0px))}
+.actions .tstart{padding-right:12px;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);white-space:nowrap}
+.actions .tend{font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);white-space:nowrap}
+.actions .act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--daluo-content-font-delta,0px));height:calc(28px + var(--daluo-content-font-delta,0px));padding:6px;border:none;border-radius:28px;background:transparent;color:var(--daluo-alias-label-tertiary);cursor:pointer}
+.actions .act svg{width:calc(15px + var(--daluo-content-font-delta,0px));height:calc(15px + var(--daluo-content-font-delta,0px))}
+.actions .act:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-secondary)}
+.actions .pill{display:inline-flex;align-items:center;gap:4px;min-width:0;height:calc(28px + var(--daluo-content-font-delta,0px));padding:6px 8px;border:none;border-radius:28px;background:transparent;color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary,13px);font-variant-numeric:tabular-nums;line-height:calc(24px + var(--daluo-content-font-delta,0px));white-space:nowrap}
+.actions .pill svg{width:calc(15px + var(--daluo-content-font-delta,0px));height:calc(15px + var(--daluo-content-font-delta,0px));flex:none}
+.actions .pill+.pill{margin-left:-6px}
+.actions .plabel{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 只有**最新一回合**的动作行常显；更早的那些悬停/聚焦才现（dsh '[data-actions-reveal=hover]'：
+   长会话里每行都挂一串图标会淹掉正文）。opacity 而不是 display——布局不跳。
+   触屏（无 hover）保底全显，与 dsh 同一条 @media 门。 */
+@media (hover: hover){
+  .actions[data-reveal="hover"]{opacity:0;transition:opacity 80ms ease}
+  .msg:hover .actions[data-reveal="hover"],.msg:focus-within .actions[data-reveal="hover"]{opacity:1}
+  .msg.user:has(~ .msg.user) .actions{opacity:0;transition:opacity 80ms ease}
+  .msg.user:has(~ .msg.user):hover .actions,.msg.user:has(~ .msg.user):focus-within .actions{opacity:1}
+}
 .ferr{color:var(--danger)}
 /* 路径行：**目录 dimmed + 文件名亮**（dsh TextPreview 的 pathDirectory/pathName 两色），12px、右侧省略 */
 #fview .fpath2{display:flex;font-size:12px;margin:0 12px 8px 0;overflow:hidden;white-space:nowrap;mask-image:linear-gradient(to right, transparent, black 28px)}
@@ -2712,41 +2735,101 @@ export const UI_JS = `(function () {
     return { node: node, body: body }
   }
 
+  /* ui-icons:start —— 图标表（逐字取自 dsh 'ui-primitives/src/icons/index.tsx'，2026-09-17）。 */
   /**
-   * 动作行：时间 + 复制（+ 用量）。**挂在消息之后**（对齐 dsh：它的时间/动作在消息下方）。
-   * 没有任何正文的消息**不给复制按钮**——复制一个空串是假 affordance。
-   * 用量（tokens）并进同一行而不是另起一行：两条小字行会把消息和下一段之间撑开一道空档。
+   * 动作行的图标字形（16 盒；线条类 'stroke-width:1.25'、填充类 fill=currentColor）。
+   * 与文件类型图标同一个造法（createElementNS + 静态表），一次渲染一个实例。
    */
-  function messageHead(ev, usage) {
-    var head = el('div', 'msghead')
-    // 动作行（dsh 的 .actions 族：图标 + 'Usage N tok' + 'Ran for Xs' + 时间）——我们无图标，用文字：
-    // **用量**取 prompt+completion 的总数（紧凑读法），**耗时**用本回合起点到这条消息的时长
-    // （'fmtDuration' 对不足一秒返回空串 ⇒ 亚秒回合不写"1s"那种噪声）。
-    if (usage) {
-      var total = (usage.promptTokens || 0) + (usage.completionTokens || 0)
-      head.appendChild(el('span', 'usage', '用量 ' + compactTokens(total) + ' tok'))
-      var ms = turnStart !== null && ev.ts ? Date.parse(ev.ts) - turnStart : 0
-      var dur = fmtDuration(ms)
-      if (dur !== '') head.appendChild(el('span', 'usage', '耗时 ' + dur))
+  var UI_ICONS = {
+    copy: [{ d: 'M6.14929 4.02032C7.11197 4.02032 7.87983 4.02016 8.49597 4.07598C9.12128 4.13269 9.65792 4.25188 10.1415 4.53106C10.7202 4.8653 11.2008 5.3459 11.535 5.92462C11.8142 6.40818 11.9334 6.94481 11.9901 7.57012C12.0459 8.18625 12.0458 8.95419 12.0458 9.9168C12.0458 10.8795 12.0459 11.6473 11.9901 12.2635C11.9334 12.8888 11.8142 13.4254 11.535 13.909C11.2008 14.4877 10.7202 14.9683 10.1415 15.3025C9.65792 15.5817 9.12128 15.7009 8.49597 15.7576C7.87984 15.8134 7.11196 15.8133 6.14929 15.8133C5.18667 15.8133 4.41874 15.8134 3.80261 15.7576C3.1773 15.7009 2.64067 15.5817 2.1571 15.3025C1.5784 14.9683 1.09778 14.4877 0.76355 13.909C0.484366 13.4254 0.365184 12.8888 0.308472 12.2635C0.252649 11.6473 0.252808 10.8795 0.252808 9.9168C0.252808 8.95418 0.252664 8.18625 0.308472 7.57012C0.365184 6.94481 0.484366 6.40818 0.76355 5.92462C1.09777 5.34589 1.57839 4.86529 2.1571 4.53106C2.64067 4.25188 3.1773 4.13269 3.80261 4.07598C4.41874 4.02017 5.18666 4.02032 6.14929 4.02032ZM9.80164 0.367975C10.7638 0.367975 11.5314 0.36788 12.1473 0.423639C12.7726 0.480307 13.3093 0.598759 13.7928 0.877741C14.3717 1.21192 14.8521 1.69355 15.1864 2.27227C15.4655 2.75574 15.5857 3.29164 15.6425 3.9168C15.6983 4.53301 15.6971 5.3016 15.6971 6.26446V7.82989C15.6971 8.29264 15.6989 8.58993 15.6649 8.84844C15.4668 10.3525 14.401 11.5738 12.9833 11.9988V10.5467C13.6973 10.1903 14.2105 9.49662 14.3192 8.67169C14.3387 8.52347 14.3407 8.3358 14.3407 7.82989V6.26446C14.3407 5.27706 14.3398 4.58149 14.2909 4.04083C14.2428 3.50968 14.1526 3.19372 14.0126 2.95098C13.7974 2.57849 13.4876 2.26869 13.1151 2.05352C12.8724 1.91347 12.5564 1.82237 12.0253 1.77423C11.4847 1.72528 10.7888 1.7254 9.80164 1.7254H7.71472C6.7562 1.72558 5.92665 2.27697 5.52332 3.07891H4.07019C4.54221 1.51132 5.9932 0.368186 7.71472 0.367975H9.80164Z', rule: 'evenodd' }],
+    check: [{ d: 'M15.0498 3.92579L8.49512 12.3818C8.25774 12.6881 8.04517 12.9645 7.84668 13.1689C7.63957 13.3823 7.38732 13.5841 7.04492 13.6719C6.86373 13.7183 6.6757 13.7346 6.48926 13.7197C6.13666 13.6915 5.8528 13.5355 5.6123 13.3604C5.38201 13.1926 5.12573 12.9567 4.83984 12.6953L1.03125 9.21289L1.96875 8.1875L5.77734 11.6699C6.08684 11.9529 6.27773 12.1249 6.43066 12.2363C6.50183 12.2882 6.54699 12.3135 6.57324 12.3252C6.58525 12.3305 6.59269 12.3322 6.5957 12.333C6.59802 12.3336 6.59961 12.334 6.59961 12.334C6.63317 12.3367 6.66758 12.3335 6.7002 12.3252C6.7002 12.3252 6.70211 12.3251 6.7041 12.3242C6.70698 12.3229 6.71348 12.319 6.72461 12.3115C6.74849 12.2956 6.78843 12.2642 6.84961 12.2012C6.98138 12.0654 7.13957 11.8628 7.39648 11.5313L13.9502 3.07422L15.0498 3.92579Z' }],
+    branch: [{ d: 'M13.0762 1.37207C14.0846 1.37228 14.9021 2.19077 14.9023 3.19922C14.9022 4.20772 14.0847 5.02518 13.0762 5.02539C12.2967 5.02539 11.6325 4.53691 11.3701 3.84961H4.35547C4.79397 4.26458 5.15861 4.7644 5.41699 5.33496L7.10645 9.06738C7.88526 10.7875 9.55104 11.9228 11.4189 12.0371C11.7085 11.4109 12.3411 10.9756 13.0762 10.9756C14.0843 10.9759 14.9023 11.7936 14.9023 12.8018C14.9023 13.81 14.0843 14.6277 13.0762 14.6279C12.2534 14.6279 11.5574 14.0832 11.3291 13.335C8.9868 13.1879 6.89981 11.7612 5.92285 9.60352L4.23242 5.87109C3.67503 4.64033 2.44878 3.84961 1.09766 3.84961V2.54883C1.10665 2.54883 1.11601 2.54975 1.125 2.5498L11.3701 2.54883C11.6326 1.86151 12.2969 1.37207 13.0762 1.37207ZM13.0762 12.2764C12.7858 12.2764 12.5508 12.5114 12.5508 12.8018C12.5508 13.0921 12.7858 13.3281 13.0762 13.3281C13.3664 13.3279 13.6025 13.092 13.6025 12.8018C13.6025 12.5115 13.3664 12.2766 13.0762 12.2764ZM13.0762 2.67285C12.7855 2.67285 12.55 2.90861 12.5498 3.19922C12.5499 3.48987 12.7855 3.72559 13.0762 3.72559C13.3667 3.72538 13.6024 3.48975 13.6025 3.19922C13.6023 2.90874 13.3666 2.67306 13.0762 2.67285Z', rule: 'evenodd' }],
+    database: [
+      { t: 'ellipse', cx: 8, cy: 3.6, rx: 5.75, ry: 2.4 },
+      { d: 'M2.25 3.6V12.3A5.75 2.4 0 0 0 13.75 12.3V3.6' },
+      { d: 'M2.25 7.95A5.75 2.4 0 0 0 13.75 7.95' }
+    ],
+    clock: [
+      { t: 'circle', cx: 8, cy: 8, r: 6.375 },
+      { d: 'M8 4.4V8.3L10.7 9.85' }
+    ]
+  }
+  /* ui-icons:end */
+  /** 建一枚 16 盒图标（线条 'stroke'、填充 'fill' 都在表里；尺寸由 CSS 定，属性只是兜底）。 */
+  function uiIcon(name) {
+    var NS = 'http' + '://www.w3.org/2000/svg'
+    var svg = document.createElementNS(NS, 'svg')
+    svg.setAttribute('viewBox', '0 0 16 16')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('aria-hidden', 'true')
+    ;(UI_ICONS[name] || []).forEach(function (shape) {
+      var node
+      if (shape.t === 'ellipse') {
+        node = document.createElementNS(NS, 'ellipse')
+        node.setAttribute('cx', String(shape.cx)); node.setAttribute('cy', String(shape.cy))
+        node.setAttribute('rx', String(shape.rx)); node.setAttribute('ry', String(shape.ry))
+      } else if (shape.t === 'circle') {
+        node = document.createElementNS(NS, 'circle')
+        node.setAttribute('cx', String(shape.cx)); node.setAttribute('cy', String(shape.cy)); node.setAttribute('r', String(shape.r))
+      } else {
+        node = document.createElementNS(NS, 'path')
+        node.setAttribute('d', shape.d)
+      }
+      if (shape.rule) { node.setAttribute('fill-rule', shape.rule); node.setAttribute('clip-rule', shape.rule) }
+      // 线条类（数据库/时钟）走描边；其余是填充字形（dsh 同款分法）
+      if (shape.t === 'ellipse' || shape.t === 'circle' || shape.stroke) {
+        node.setAttribute('stroke', 'currentColor')
+        node.setAttribute('stroke-width', '1.25')
+      } else {
+        node.setAttribute('fill', 'currentColor')
+      }
+      svg.appendChild(node)
+    })
+    return svg
+  }
+  /** 图标按钮（dsh .action）：28px 圆、15px 字形、文字在 tooltip/无障碍名里。 */
+  function iconButton(name, label, onclick) {
+    var b = el('button', 'act')
+    b.type = 'button'
+    b.title = label
+    b.setAttribute('aria-label', label)
+    b.appendChild(uiIcon(name))
+    if (onclick) b.onclick = onclick
+    return b
+  }
+  /**
+   * 动作行（逐条对 dsh MessageIconActions + TurnUsagePanel）：
+   * **用户消息** = 时间在前 + 复制图标（dsh 用户侧只有复制；分支属于回合尾）。
+   * **回合尾** = 复制 + 分支 + 用量 pill + 用时 pill + 时间在末位（dsh 助手侧的顺序）。
+   * 用量/用时是带图标的 pill，标签里**不带「用量/耗时」的词**——图标已经说了是什么（dsh 同款）。
+   */
+  function actionsRow(opts) {
+    var row = el('div', 'actions')
+    if (opts.user) {
+      row.appendChild(el('span', 'tstart', stampOf(opts.ts, new Date())))
+      if (opts.copy !== '') row.appendChild(iconButton('copy', '复制这条消息的正文', function (e) { copyText(opts.copy, e.currentTarget) }))
+      return row
     }
-    head.appendChild(el('span', 'spacer'))
-    head.appendChild(el('span', '', stampOf(ev.ts, new Date())))
-    var text = messageText(ev)
-    if (text.trim() !== '') {
-      var btn = el('button', '', '复制')
-      btn.title = '复制这条消息的正文'
-      btn.onclick = function () { copyText(text, btn) }
-      head.appendChild(btn)
+    if (opts.copy !== '') row.appendChild(iconButton('copy', '复制这条消息的正文', function (e) { copyText(opts.copy, e.currentTarget) }))
+    if (opts.seq !== null) {
+      row.appendChild(iconButton('branch', '从这条消息分叉：把这条为止的全部内容复制成一条新会话（源会话原样保留）', function (e) { forkAt(opts.seq, e.currentTarget) }))
     }
-    // 「从这条分支」（spec/web-ui.md 决策 22）：复制**这条为止**的前缀另开一条会话。
-    // 锚点必须落在回合边界上（core 判；不合法时它会列出最近的合法锚点，这里照实转给用户）。
-    if (current !== null && typeof ev.seq === 'number') {
-      var forkBtn = el('button', '', '分支')
-      forkBtn.title = '从这条消息分叉：把这条为止的全部内容复制成一条新会话（源会话原样保留）'
-      forkBtn.onclick = function () { forkAt(ev.seq, forkBtn) }
-      head.appendChild(forkBtn)
+    if (opts.tokens > 0) {
+      var upill = el('span', 'pill')
+      upill.title = '本轮用量：' + opts.tokens + ' tokens（输入 ' + opts.prompt + ' + 输出 ' + opts.completion + '）'
+      upill.appendChild(uiIcon('database'))
+      upill.appendChild(el('span', 'plabel', compactTokens(opts.tokens) + ' tok'))
+      row.appendChild(upill)
     }
-    return head
+    if (opts.duration !== '') {
+      var tpill = el('span', 'pill')
+      tpill.title = '本轮用时'
+      tpill.appendChild(uiIcon('clock'))
+      tpill.appendChild(el('span', 'plabel', '用时 ' + opts.duration))
+      row.appendChild(tpill)
+    }
+    row.appendChild(el('span', 'tend', stampOf(opts.ts, new Date())))
+    return row
   }
 
   /**
@@ -2835,16 +2918,19 @@ export const UI_JS = `(function () {
 
   /* fold-core:start —— 纯函数区段（「一个回合的过程要不要折、折起来说什么」；判据拿这段源码跑真输入）。 */
   /** 用时的人话：<1 分给秒，<1 小时给 3m12s，再长给 1h4m（对齐 dsh 的 Ran for 2m 34s 那种读法）。 */
+  /** 两位补零（dsh 的 pad2：'1分05秒' 而不是 '1分5秒'）。 */
+  function pad2(n) { return (n < 10 ? '0' : '') + n }
   function fmtDuration(ms) {
     if (!(ms > 0)) return ''
-    // **不足一秒不报**（floor 而不是 round）：900ms 写成「1s」是把噪声当真话——这一行的用途是
+    // **不足一秒不报**（floor 而不是 round）：900ms 写成「1秒」是把噪声当真话——这一行的用途是
     // 「刚才那步为什么慢」，亚秒级的时间对那个问题没有信息量。
+    // 单位用 dsh 中文 locale 的写法（'{seconds}秒' / '{minutes}分{seconds}秒' / '{hours}小时…'）。
     var sec = Math.floor(ms / 1000)
     if (sec <= 0) return ''
-    if (sec < 60) return sec + 's'
+    if (sec < 60) return sec + '秒'
     var min = Math.floor(sec / 60)
-    if (min < 60) return min + 'm' + (sec % 60 === 0 ? '' : (sec % 60) + 's')
-    return Math.floor(min / 60) + 'h' + (min % 60 === 0 ? '' : (min % 60) + 'm')
+    if (min < 60) return min + '分' + pad2(sec % 60) + '秒'
+    return Math.floor(min / 60) + '小时' + pad2(min % 60) + '分' + pad2(sec % 60) + '秒'
   }
   /**
    * 摘要文案：工具调用数 · 消息数 · 用时（**失败要点名**——否则折起来就把「炸过」藏了）。
@@ -2878,6 +2964,8 @@ export const UI_JS = `(function () {
   var turnThink = [] // 本回合的思维链块（跟着一起收，但不计进工具调用数）
   var turnMsgs = [] // 本回合的 assistant 消息（折起来的摘要要报「N 条消息」）
   var turnStart = null, turnEnd = null // 回合起止（首个事件 → 最后一个事件），摘要里的用时靠它
+  var turnUsage = { prompt: 0, completion: 0 } // 本回合 token 累计（回合尾的用量 pill 读它）
+  var turnTail = null // 本回合动作行**当前挂在**的那条消息（回合尾语义：一行跟着最后一条走）
   var lastJumpSeq = null // 最近一次检索跳转命中的 seq（折的时候要绕开它）
 
   /**
@@ -2895,6 +2983,7 @@ export const UI_JS = `(function () {
     turnMsgs = []
     turnStart = null
     turnEnd = null
+    turnTail = null // 本回合收尾：那行留在它最后挂着的消息上（那是"这一轮"的账，不再动）
     if (cards.length === 0) return
     var failed = 0
     var jumped = false
@@ -2918,7 +3007,7 @@ export const UI_JS = `(function () {
     // 只有卡片、没有正文的气泡（纯过程轮）跟着一起收——否则留下一堆空壳
     var shellBubbles = []
     for (i = 0; i < bubbles.length; i += 1) {
-      if (bubbles[i].querySelector('.md, .usage') === null) { bubbles[i].hidden = true; shellBubbles.push(bubbles[i]) }
+      if (bubbles[i].querySelector('.md, .actions') === null) { bubbles[i].hidden = true; shellBubbles.push(bubbles[i]) }
     }
     head.onclick = function () {
       var show = row.getAttribute('data-open') !== '1'
@@ -3058,14 +3147,18 @@ export const UI_JS = `(function () {
         var sys = el('div', 'sysline')
         sys.appendChild(el('span', 'syslabel', '系统注入'))
         sys.appendChild(el('span', 'systext', ev.content))
-        sys.appendChild(messageHead(ev))
+        sys.appendChild(actionsRow({ user: true, ts: ev.ts, copy: messageText(ev) }))
         return addSeq(sys, ev.seq)
       }
+      // 上一回合的动作行降级为「悬停才显」（dsh data-actions-reveal='hover'：只有最新一回合常显）
+      if (turnTail !== null) turnTail.setAttribute('data-reveal', 'hover')
       turnStart = ev.ts ? Date.parse(ev.ts) : null // 这个用户消息开一个新回合（用时从它算起）
+      turnUsage = { prompt: 0, completion: 0 } // 回合用量从零起算（dsh 的 tail 是本轮总量）
+      turnTail = null // 上一个回合的动作行已经随它的消息留在历史里
       if (!isSystemInjected(ev.content)) { stats.turns += 1; renderStats() } // **真实**用户消息才算一轮
       var u = el('div', 'msg user')
-      u.appendChild(el('div', '', ev.content))
-      u.appendChild(messageHead(ev))
+      u.appendChild(el('div', 'ububble', ev.content)) // 气泡是栈里的一层（动作行在它外面）
+      u.appendChild(actionsRow({ user: true, ts: ev.ts, copy: messageText(ev) }))
       return addSeq(u, ev.seq)
     }
     if (ev.type === 'message/assistant') {
@@ -3090,8 +3183,20 @@ export const UI_JS = `(function () {
           turnCards.push({ node: c.card, bubble: block }) // 本回合结账时要折的东西
         }
       })
-      // 动作行在**内容之后**（时间/复制/用量）——见 messageHead 的注释
-      block.appendChild(messageHead(ev, ev.usage))
+      // 动作行属于**回合尾**（dsh 的 turn tail：一轮一行，跟着本回合最后一条消息走）——
+      // 上一条消息上那行先摘掉，再挂到这一条上；用量是**本轮累计**、用时是回合起点到这一条。
+      if (turnTail !== null && turnTail.parentNode) turnTail.parentNode.removeChild(turnTail)
+      if (ev.usage) {
+        turnUsage.prompt += ev.usage.promptTokens || 0
+        turnUsage.completion += ev.usage.completionTokens || 0
+      }
+      var total = turnUsage.prompt + turnUsage.completion
+      var ms = turnStart !== null && ev.ts ? Date.parse(ev.ts) - turnStart : 0
+      turnTail = actionsRow({
+        user: false, ts: ev.ts, copy: messageText(ev), seq: current !== null && typeof ev.seq === 'number' ? ev.seq : null,
+        tokens: total, prompt: turnUsage.prompt, completion: turnUsage.completion, duration: fmtDuration(ms)
+      })
+      block.appendChild(turnTail)
       addUsage(ev.usage); renderStats()
       turnMsgs.push(block) // 摘要要报「N 条消息」
       return addSeq(block, ev.seq)

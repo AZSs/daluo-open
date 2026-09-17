@@ -931,6 +931,40 @@ placeholder** 里。我们原来是「品牌 + 标题 + 长段落 + 四颗提示
 + 2px 同色条、文件角钮 28×28 y=11、发送 34×34 同色、stats 26 高 13/20 同色。
 截图 `shots/{21-daluo-dark-session,22-dsh-dark-session}.png`。
 
+### 决策 37：消息动作行 = **图标 + 回合尾**（用户口径：复制该是图标、别写「分支」、别显示用量文字）（2026-09-17）
+
+用户并排复查后的三条原话：①「你为什么要返回用量」②「复制不应该是个图标吗」③「也不需要展示分支这个词」。
+三处都指向同一件事：**我把 dsh 的图标行写成了文字行**，且把它挂在了每条消息上。逐条对
+`ui-chat/src/client/chat/MessageIconActions.module.css` + `TurnUsagePanel.module.css` + `TurnTailNodeView.tsx` 后：
+
+- **动作一律是图标**（28px 圆、`padding:6px`、15px 字形、tertiary → secondary + `interactive-bg-hover`）：
+  复制、分支（+ 对勾短暂替换表示已复制）；**文字只留 tooltip 与无障碍名**（`aria-label`）。
+  图标字形逐字取自 `ui-primitives/src/icons/index.tsx`（copy/branch/database/clock/check 的 path 原文），
+  与文件类型图标同一个造法（`createElementNS` + 静态表 `UI_ICONS`）。
+- **用量/用时是带图标的 pill**：数据库图标 + `18.2K tok`（标签里**没有「用量」这个词**——图标已经说了），
+  时钟图标 + `用时 1秒`（单位走 dsh **中文** locale：`{seconds}秒`/`{minutes}分{seconds}秒`，
+  秒两位补零；旧实现写的是 `1s`/`1m34s`）。相邻两枚 `margin-left:-6px` 读成一簇。
+- **动作行属于回合尾**（dsh 的 turn tail）：一轮**只有一行**，跟着本回合**最后一条**消息走——
+  新助手消息先把上一行摘掉再挂到自己身上；用量是**本轮累计**、用时算到这一条。
+  改前每条助手消息各挂一行 ⇒ 多步回合里「用量/耗时」重复出现，看着像每条消息各自的账。
+  真跑取证：一轮 4 条助手消息 ⇒ 行数 1，pill 显示本轮累计 `71.8K tok` + `用时 13秒`。
+- **用户消息侧只有复制**（dsh 用户侧不挂分支；分支是回合尾的事），时间是纯文本且在图标**之前**
+  （助手侧时间在**之后**）。用户消息从「气泡本体」改成**栈**（`.userStack`：气泡 `.ububble` + 动作行），
+  动作行在气泡**外面**下方——旧版塞进气泡里，看着像正文的一部分。
+- **降噪**：只有最新一回合的动作行常显，更早的悬停/聚焦才现（dsh `data-actions-reveal='hover'` 与
+  `:has(~ [data-chat-flow-kind=user])`；整段在 `@media (hover: hover)` 里，触屏保底全显）。
+
+判据：metrics 翻面 4 条（次要文本行 → 动作行度量、用户气泡 → 用户栈、用量文字 → pill、产物类名）
++ 新增 8 条（动作行度量 / 用户栈 / 回合尾语义 / 图标表逐形 / 降噪门 / 变异 2 条）+ ui.test 翻面 4 条
+（接线、分支图标、用时单位、`.md, .actions` 空壳判定）。`npm run check` = **2284 passed**。
+活体（暗色 1280×800）：用户行 = `13:11` + 复制图标（1 个 svg）；助手尾 = 复制/分支 + 两枚 pill + 时间
+（4 个 svg）；几何同 dsh：`act` 28×28/`padding:6px`/`radius:28px`、`pill` 28 高/`padding:6px 8px`、
+气泡 22px 圆角/`10px 16px`、**栈自身 padding 0 圆角 0**（气泡皮只裹气泡）。截图 `shots/27`。
+
+**记档边界**：dsh 该行里还有**好评/差评**两个图标（`ui-message-feedback` 插件，落在复制与分支之间）。
+我们的 core 已有 `feedback/recorded|retracted`（spec/message-feedback.md），但**没有 HTTP 端点与界面**——
+这一片不画那两个假按钮，另立一片把端点与 UI 一起做（记在 TODO）。
+
 ### 决策 36：文件图标的**字形层**——按语言的全彩方形图标 + 传统类型的标记（2026-09-17）
 
 决策 30 只对齐了**色档**（目录琥珀、代码 deepseek-500…），字形仍是「文档/文件夹」两个。
