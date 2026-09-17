@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 /**
- * 把 `packages/server/src/ui.ts` 里两处**模板字面量内部**的裸反引号机械换成单引号。
+ * ui.ts 的**模板体检**（两处模板字面量：`<style>…</style>` 与 `UI_JS`）：
+ * ①把模板内部的裸反引号机械换成单引号（提前闭合模板）；
+ * ②把**发出去的字符串导出来跑一次语法检查**——这是最有用的那一步：模板里写 `'\n'` 会被外层模板
+ *   煮成**真换行**、写 `\/` 会被煮成一个裸斜杠，两者都能让 `tsc` 全绿而页面静静坏掉
+ *   （2026-09-17 一天内：反引号 3 次、`\/` 1 次、`'\n'` 1 次）。
  *
  * 为什么存在这个脚本：`<style>…</style>` 与 `UI_JS` 都是 TS 模板字面量，写注释时顺手打的反引号
  * 会把模板**提前闭合**（`tsc` 报一堆莫名其妙的 TS1005/TS1443）。这个坑 2026-09-17 一天内栽了 **3 次**
@@ -48,6 +52,23 @@ const keep = new Set([jOpen, jClose])
 const first = clean(src, sOpen, sClose)
 const second = clean(first.out, jOpen + 1, jClose, keep)
 const total = first.changed + second.changed
+
+// ③ 体检：把导出的 UI_JS 落盘跑 node --check（模板转义错了这里必红）
+if (!process.argv.includes('--check')) {
+  try {
+    const mod = await import(new URL('../..', import.meta.url).href + '/packages/server/src/ui.ts')
+    const js = mod.UI_JS
+    const tmp = '/tmp/ui-js-template-check.js'
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(tmp, js)
+    const { execFileSync } = await import('node:child_process')
+    execFileSync(process.execPath, ['--check', tmp], { stdio: 'pipe' })
+    console.log('发出去的 UI_JS 语法检查：通过 ✓（' + js.split('\n').length + ' 行）')
+  } catch (e) {
+    console.log('发出去的 UI_JS 语法检查：失败 ✗ —— ' + String(e.stderr || e.message).split('\n').slice(0, 4).join(' / '))
+    process.exitCode = 1
+  }
+}
 
 if (process.argv.includes('--check')) {
   console.log(total === 0 ? '裸反引号：0 ✓' : `裸反引号：${total} 处 ✗（跑一次不带 --check 的即可修）`)

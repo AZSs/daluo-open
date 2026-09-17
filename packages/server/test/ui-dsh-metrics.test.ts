@@ -294,8 +294,13 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(ruleOf('#ftree')).toContain('padding:8px 0 8px 8px')
     // 缩进：dsh 是嵌套 .level 的 18px；我们是函数算的，判它**是 18**
     expect(UI_JS).toContain("function treeIndent(depth) { return (10 + depth * 18) + 'px' }")
-    expect(UI_JS).toContain("svgIcon('dir')")
-    expect(UI_JS).toContain("svgIcon('file')")
+    expect(UI_JS, '图标带**类型色档**（目录=琥珀，dsh FileTypeIcon）').toContain("svgIcon('dir', fileTone(e.name, true))")
+    // 图标必须在**独立一格**里：caret 的 textContent 会被切换（▸/▾），挂在它下面会被冲掉
+    // （活体实测：展开后的目录行没有图标了）
+    expect(UI_JS, '图标不能挂在 caret 下面').toContain("var icon = el('span', 'fficon', '')")
+    expect(UI_JS).toContain("var fico = el('span', 'fficon', '')")
+    expect(ruleOf('.frow .fficon')).toContain('display:inline-flex')
+    expect(UI_JS).toContain("svgIcon('file', fileTone(e.name, e.type === 'directory'))")
     expect(ruleOf('.frow .fcaret')).toContain('color:var(--daluo-alias-label-tertiary)')
   })
 
@@ -308,7 +313,8 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(view, '预览区本身是正文，不再另起一个带 border-top 的分区').not.toContain('border-top')
     const pre = ruleOf('#fview pre.ftext')
     expect(pre, 'dsh 的 .textDocument 没有边框').toContain('border:0')
-    expect(pre).toContain('padding:0 10px')
+    expect(pre, '行内缩进挪到每一行上（dsh 的 .line）').toContain('padding:0')
+    expect(ruleOf('#fview .fline')).toContain('padding:0 10px')
     expect(pre).toContain('font:inherit')
     expect(ruleOf('#fview .fpath2 .fpdir')).toContain('color:var(--daluo-alias-label-tertiary)')
     expect(ruleOf('#fview .fpath2 .fpname')).toContain('color:var(--daluo-alias-label-primary)')
@@ -342,7 +348,7 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     })
 
     it('预览体加回边框盒子 ⇒ 预览判据必须红', () => {
-      const mutated = css.replace('border:0;border-radius:0;padding:0 10px;white-space:pre;overflow:visible;font:inherit', 'border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto')
+      const mutated = css.replace('border:0;border-radius:0;padding:0;white-space:pre;overflow:visible;font:inherit', 'border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto')
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
       expect(ruleIn(mutated, '#fview pre.ftext')).toContain('border:1px solid var(--line)')
       expect(ruleIn(css, '#fview pre.ftext'), '原规则确实没有边框').toContain('border:0;')
@@ -485,6 +491,98 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
       // 判规则体（不是整份 CSS）：`opacity:.24` 这类短串在别处（注释/其它规则）也会出现
       expect(ruleIn(mutated, '.trajrow[data-focus="outside"]')).not.toContain('opacity')
       expect(ruleIn(css, '.trajrow[data-focus="outside"]'), '原规则确实有它').toContain('opacity:.24')
+    })
+  })
+})
+
+describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览定位行', () => {
+  function treeCore3(): {
+    fileTone: (name: string, isDir?: boolean) => string
+    pathOfInput: (input: unknown) => { path: string; line: number } | null
+    relToRoot: (p: string, root: string) => string
+  } {
+    const start = UI_JS.indexOf('/* tree-core:start')
+    const end = UI_JS.indexOf('/* tree-core:end */')
+    return new Function(`${UI_JS.slice(start, end)}\nreturn { fileTone: fileTone, pathOfInput: pathOfInput, relToRoot: relToRoot }`)()
+  }
+
+  it('★ 文件类型配色逐条对 dsh 的 FileTypeIcon（目录=**琥珀**、代码=deepseek-500、其余各档）', () => {
+    expect(ruleOf('.ft-dir'), 'dsh 的文件夹图标是琥珀色（不是灰的）').toContain('color:var(--daluo-static-amber-400)')
+    expect(ruleOf('.ft-code,.ft-html,.ft-markdown')).toContain('color:var(--daluo-static-deepseek-500)')
+    expect(ruleOf('.ft-excel')).toContain('color:var(--daluo-static-green-500)')
+    expect(ruleOf('.ft-image,.ft-video'), 'dsh 这张表里的紫是字面量').toContain('color:rgb(139, 118, 246)')
+    expect(ruleOf('.ft-pdf')).toContain('color:var(--daluo-static-red-600)')
+    expect(ruleOf('.ft-ppt')).toContain('color:var(--daluo-static-amber-500)')
+    expect(ruleOf('.ft-word')).toContain('color:var(--daluo-static-deepseek-450)')
+    expect(ruleOf('.ft-other'), '认不出的扩展名也有档（dsh 的 other）').toContain('color:var(--daluo-static-neutral-bluish-300)')
+    // 图标真的带上了色档（否则 CSS 白写）
+    expect(UI_JS).toContain("svgIcon('dir', fileTone(e.name, true))")
+    expect(UI_JS).toContain("svgIcon('file', fileTone(e.name, e.type === 'directory'))")
+  })
+
+  it('★ 类型判定是纯函数：扩展名大小写不敏感、无扩展名走 other、目录优先', () => {
+    const core = treeCore3()
+    expect(core.fileTone('a.ts')).toBe('ft-code')
+    expect(core.fileTone('README.MD'), '大小写不敏感').toBe('ft-markdown')
+    expect(core.fileTone('index.htm')).toBe('ft-html')
+    expect(core.fileTone('logo.svg')).toBe('ft-image')
+    expect(core.fileTone('book.xlsx')).toBe('ft-excel')
+    expect(core.fileTone('v.mp4')).toBe('ft-video')
+    expect(core.fileTone('paper.pdf')).toBe('ft-pdf')
+    expect(core.fileTone('deck.pptx')).toBe('ft-ppt')
+    expect(core.fileTone('memo.docx')).toBe('ft-word')
+    expect(core.fileTone('LICENSE'), '无扩展名 ≠ 代码').toBe('ft-other')
+    expect(core.fileTone('.env'), '点开头的文件名不当扩展名').toBe('ft-other')
+    expect(core.fileTone('anydir', true), '目录优先于名字').toBe('ft-dir')
+  })
+
+  it('★ 工具行的「看文件」：只认结构化入参，点了打开面板并定位到那一行', () => {
+    const core = treeCore3()
+    expect(core.pathOfInput({ path: '/w/a.ts', line: 12 })).toEqual({ path: '/w/a.ts', line: 12 })
+    expect(core.pathOfInput({ file_path: '/w/b.py' }), '没有行号 ⇒ 0（不假装知道）').toEqual({ path: '/w/b.py', line: 0 })
+    expect(core.pathOfInput({ command: 'cat /etc/passwd' }), '**不从正文猜路径**').toBe(null)
+    expect(core.pathOfInput({ path: '' })).toBe(null)
+    expect(core.pathOfInput(null)).toBe(null)
+    expect(core.pathOfInput({ path: 'x', offset: 3.7 }), '行号取整').toEqual({ path: 'x', line: 3 })
+    expect(core.relToRoot('/w/sub/a.ts', '/w')).toBe('sub/a.ts')
+    expect(core.relToRoot('/w', '/w')).toBe('')
+    expect(core.relToRoot('/elsewhere/a.ts', '/w'), '不在工作区内就原样交给服务端路径门去拒').toBe('/elsewhere/a.ts')
+    // 接线：按钮 + 打开面板 + 定位行
+    expect(UI_JS).toContain("el('button', 'tool-inspect', '看文件')")
+    expect(UI_JS).toContain("openFile(relToRoot(target.path, $('ws').title || ''), { line: target.line })")
+    // 预览逐行渲染 + 目标行高亮（dsh 的 .line/.lineTarget）
+    expect(ruleOf('#fview .fline')).toContain('padding:0 10px')
+    expect(ruleOf('#fview .fline.target')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
+    expect(UI_JS, '逐行画（否则没有"一行"可高亮）').toContain("el('span', 'fline' + (i + 1 === targetLine ? ' target' : ''), text + ")
+  })
+
+  describe('变异对照', () => {
+    it('目录色档改回灰（丢掉 dsh 的琥珀）⇒ 配色判据必须红', () => {
+      const mutated = css.replace('.ft-dir{color:var(--daluo-static-amber-400)}', '.ft-dir{color:var(--daluo-alias-label-tertiary)}')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.ft-dir')).toContain('label-tertiary')
+      expect(ruleIn(css, '.ft-dir')).toContain('amber-400')
+    })
+
+    it('pathOfInput 改成长度判断（无扩展名也算代码）⇒ 纯函数判据必须红', () => {
+      const start = UI_JS.indexOf('/* tree-core:start')
+      const end = UI_JS.indexOf('/* tree-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("return 'ft-other'", "return 'ft-code'")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { fileTone: fileTone }`)() as { fileTone: (n: string) => string }
+      expect(core.fileTone('LICENSE')).toBe('ft-code')
+    })
+
+    it('页面对话目标行时不再高亮 ⇒ 逐行判据必须红', () => {
+      const start = UI_JS.indexOf('/* tree-core:start')
+      const end = UI_JS.indexOf('/* tree-core:end */')
+      void start
+      void end
+      const mutated = UI_JS.replace("(i + 1 === targetLine ? ' target' : '')", "''")
+      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+      expect(mutated).not.toContain("i + 1 === targetLine")
+      expect(UI_JS).toContain("i + 1 === targetLine")
     })
   })
 })
