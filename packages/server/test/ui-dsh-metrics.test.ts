@@ -99,7 +99,8 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
     expect(ta).toContain('border:0')
     expect(ta, 'dsh InputBar.input 的 caret 色').toContain('caret-color:var(--daluo-alias-state-business-primary)')
     // 自适应：真的接在 input 上 + 真的按 scrollHeight 算（纯函数式断言不够——接线才算）
-    expect(UI_JS).toContain('$(\'prompt\').oninput = function () { autoGrow(); syncSend(); scheduleRefs() }')
+    // 2026-09-17 翻面：输入区又挂了命令菜单的 scheduleCmds（斜杠命令候选）
+    expect(UI_JS).toContain('$(\'prompt\').oninput = function () { autoGrow(); syncSend(); scheduleRefs(); scheduleCmds() }')
     expect(UI_JS).toContain('t.style.height = Math.min(t.scrollHeight, 192) + \'px\'')
   })
 
@@ -137,9 +138,11 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
     })
 
     it('输入区不再自适应（去掉 autoGrow 调用）⇒ 接线判据必须红', () => {
-      const mutated = UI_JS.replace("oninput = function () { autoGrow(); syncSend(); scheduleRefs() }", "oninput = function () { syncSend(); scheduleRefs() }")
+      const mutated = UI_JS.replace("oninput = function () { autoGrow(); syncSend(); scheduleRefs(); scheduleCmds() }", "oninput = function () { syncSend(); scheduleRefs(); scheduleCmds() }")
       expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
-      expect(mutated).not.toContain('autoGrow(); syncSend()')
+      // **按那一行判，别按全局子串**：`autoGrow(); syncSend()` 在别处也出现（runCommand 里就有一处）
+      // ⇒ 全局 not.toContain 会被无关代码撞绿（2026-09-17 加入命令菜单时当场撞上）。
+      expect(mutated).not.toContain('oninput = function () { autoGrow()')
     })
 
     it('composer 卡片去掉柔光 ⇒ 卡片判据必须红', () => {

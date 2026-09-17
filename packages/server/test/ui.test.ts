@@ -476,8 +476,14 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain('turnMsgs.push(block)') // 摘要的「N 条消息」靠它
     expect(UI_JS).toContain('turnEnd = Date.parse(ev.ts)') // 用时靠它（每个事件都更新）
     expect(UI_JS).toContain('lastJumpSeq = seq')
-    // 换会话要把「已见集合 / 卡片表 / 事件原文」一起清（原文那份是详情面板的「原始内容」用的）
-    expect(UI_JS).toContain("seen = new Set(); tools = new Map(); rawBySeq = {}; turnCards = [];")
+    // 换会话要把「已见集合 / 卡片表 / 事件原文」一起清（原文那份是详情面板的「原始内容」用的）。
+    // 2026-09-17 翻面：这几样连同统计/导航条/回到最新**收进了共用的 resetSessionView()**
+    //（原来散在 subscribe 里，于是「＋ 新会话」那条路漏了统计与按钮——用户实测），
+    // 所以这里断言**那段复位体**，而不是 subscribe 里某一行的原样。
+    const 复位 = UI_JS.slice(UI_JS.indexOf('function resetSessionView()'))
+    const 复位体 = 复位.slice(0, 复位.indexOf('\n  }'))
+    expect(复位体).toContain("seen = new Set(); tools = new Map(); rawBySeq = {}; cmdRows = {}")
+    expect(复位体).toContain('turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null')
   })
 
   it('★ 判据 15：进行中的气泡把思维链单独画一块（thinking 可见，但不假装能翻历史）', () => {
@@ -1703,3 +1709,87 @@ describe('侧栏：死工作区收拢 + 移除登记（2026-09-17 事故的呈�
 function uiJs(): string {
   return UI_JS
 }
+
+describe('斜杠命令的页面侧（spec/commands.md 决策 1 的 UI 批次）', () => {
+  const html = uiHtml('', '')
+
+  it('★ 命令行识别：行首 / + 名字形态才走命令；**路径不被误当命令**（真输入，不是字符串比对）', () => {
+    const start = UI_JS.indexOf('/* slash-core:start')
+    const end = UI_JS.indexOf('/* slash-core:end */')
+    expect(start, '取到纯函数区段').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { commandLineOf: commandLineOf, activeCmdName: activeCmdName }`)() as {
+      commandLineOf: (t: string) => { name: string; line: string } | null
+      activeCmdName: (l: string) => string | null
+    }
+    // 正例：命令 + 参数、光杆命令
+    expect(core.commandLineOf('/title 新名字')?.name).toBe('title')
+    expect(core.commandLineOf('/help')?.name).toBe('help')
+    expect(core.commandLineOf('/archive')).toMatchObject({ name: 'archive' })
+    // **反例（承重）：绝对路径不是命令**——名字规则是小写字母开头，大写字母天然排除
+    expect(core.commandLineOf('/Users/zhangzhi/Documents/x.md')).toBe(null)
+    expect(core.commandLineOf('/tmp/a.txt 读一下')).toBe(null)
+    // 不在行首都不是命令；中文/空也不是
+    expect(core.commandLineOf('你好 /help')).toBe(null)
+    expect(core.commandLineOf('/')).toBe(null)
+    expect(core.commandLineOf('/UPPER')).toBe(null)
+    // 菜单 token：只在「还在写名字」时给候选（出现空白 = 已在写参数 ⇒ 收起）
+    expect(core.activeCmdName('/ti')).toBe('ti')
+    expect(core.activeCmdName('/')).toBe('')
+    expect(core.activeCmdName('/title 新名')).toBe(null)
+    expect(core.activeCmdName('看 /ti')).toBe(null)
+    expect(core.activeCmdName('/Users'), '菜单 token 也要挡大写（否则 /Users 一路列出候选）').toBe(null)
+  })
+
+  it('★ 菜单与发送分流：候选来自 /commands、插入名字、发送时不发给模型', () => {
+    expect(html, '浮层与 @ 提及同族（同一个 .refs 壳）').toContain('<div class="refs" id="cmds" hidden></div>')
+    expect(html, '候选行两栏（名字走代码字体、说明贴右）').toContain('.refrow .cname{')
+    expect(html).toContain('.refrow .cdesc{')
+    expect(UI_JS, '候选集来自 GET /commands').toContain("fetch('/commands')")
+    expect(UI_JS, '**一次拉取后缓存**（命令集是装配期的，不随打字符抖动）').toContain('if (cmdAll !== null) return 画()')
+    expect(UI_JS, '插入的是命令名 + 一个空格（参数留给用户）').toContain("ta.value = '/' + cmdList[i].name + ' '")
+    expect(UI_JS, '发送分流：形态命中就走命令').toContain('if (cmd !== null) { hideCmds(); return runCommand(cmd.line) }')
+    expect(UI_JS, '命令走 POST /command（带当前会话文件名）').toContain("fetch('/command', { method: 'POST'")
+    // **结果从事件渲染**（不是发完就地插一行——那行刷新后就没了，而 run/done 与日志同寿）
+    expect(UI_JS, 'run 起一行（按 commandId 配对）').toContain('cmdRows[ev.commandId] = cmdText')
+    expect(UI_JS, 'done 把结果接到同一行').toContain("target.textContent += ' → ' + line")
+    expect(UI_JS, '配不到那一行时如实标出来（不静默丢内容）').toContain("'命令结果（未配到命令行）：' + line")
+    expect(UI_JS, '成功路径不再就地插行').not.toContain('appendSystemLine')
+    // **没有当前会话时不许瞎发**：命令是对当前会话做的事
+    expect(UI_JS, '没有当前会话就不发').toContain("if (current === null) { note('先开一个会话再用命令（命令是对当前会话做的事）'); return }")
+    // 键盘：与提及菜单同族（↑↓/Esc/Tab/Enter），且**谁开着归谁**（命令菜单优先）
+    expect(UI_JS, '菜单开着时键归它').toContain('if (cmdShown && cmdList.length > 0) {')
+    expect(UI_JS).toContain('if (e.key === \'Tab\' || e.key === \'Enter\') { e.preventDefault(); return acceptCmd(cmdIndex) }')
+  })
+})
+
+describe('会话视图复位（2026-09-17 用户实测：空态带着上一场的残留）', () => {
+  it('★ 复位只有一处，且换会话与「＋ 新会话」都走它（散着就一定会再漏）', () => {
+    // 用户实测：点「＋ 新会话」后空态上还挂着上一场的「回到最新 ↓」与统计行（2 轮 · 60 步 · 1.5M tok）
+    expect(UI_JS, '复位函数在').toContain('function resetSessionView()')
+    const start = UI_JS.indexOf('function resetSessionView()')
+    const body = UI_JS.slice(start, UI_JS.indexOf('\n  }', start))
+    // **按行判、排除注释**：第一版用裸子串，结果「变异成 // resetStats()」照样绿
+    //（注释里的那串字面量骗过了断言）——变异对照当场把这个洞抓出来。
+    const 有一行 = (needle: string): boolean =>
+      body.split('\n').some((line) => {
+        const t = line.trim()
+        return !t.startsWith('//') && !t.startsWith('*') && t.includes(needle)
+      })
+    for (const [what, needle] of [
+      ['统计清零', 'resetStats()'],
+      ['回合导航条', "$('rail').hidden = true"],
+      ['回到最新', "$('tobottom').hidden = true"],
+      ['任务面板', 'todoList = []; renderTodoDock()'],
+      ['待发队列', 'queueItems = []; renderQueue()'],
+      ['流式残影', 'dropLive()'],
+      ['命令/事件索引表', 'cmdRows = {}'],
+    ] as const) {
+      expect(有一行(needle), `复位要含 ${what}`).toBe(true)
+    }
+    const 换会话 = UI_JS.slice(UI_JS.indexOf('function subscribe(name, jumpSeq)'))
+    expect(换会话.slice(0, 1200), '换会话走复位').toContain('resetSessionView()')
+    const 新会话 = UI_JS.slice(UI_JS.indexOf('function newSession()'))
+    expect(新会话.slice(0, 900), '「＋ 新会话」也走复位').toContain('resetSessionView()')
+    expect(新会话.slice(0, 900), '新会话不许自己再手动清 stream').not.toContain("stream().textContent = ''")
+  })
+})
