@@ -209,6 +209,53 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 
+  it('★ 全量按名搜索（2026-09-17）：过滤框打字走 `/refs` 搜**整个工作区**（不只已展开层），点目录下钻、点文件开预览、截断如实说', async () => {
+    const dir = await tempDir()
+    // 深处且**未展开**的文件：旧「只过滤已展开层」在这里必然搜不到——这是本判据的分辨输入
+    await mkdir(join(dir, 'packages', 'deep', 'deeper'), { recursive: true })
+    await writeFile(join(dir, 'packages', 'deep', 'deeper', 'needle-in-haystack.ts'), '// x\n')
+    await writeFile(join(dir, 'README.md'), '# t\n')
+    const h = await startServer(dir)
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+      // 端点真答：目录一页没展开过，/refs 也能搜到深处的文件（决策 36 的核心）
+      const found = (await (await fetch(`${h.base}/refs?query=needle`, { headers: { cookie: h.cookie } })).json()) as {
+        candidates: { path: string; kind: string }[]
+        truncated: boolean
+      }
+      expect(found.candidates.map((c) => c.path)).toContain('packages/deep/deeper/needle-in-haystack.ts')
+      // 接线：过滤框 → 防抖 → /refs → 结果容器（树让位、空词还原）
+      expect(js).toContain("fetch('/refs?query=' + encodeURIComponent(q))")
+      expect(html, '搜索结果容器在面板骨架里').toContain('id="fsearch"')
+      expect(js).toContain("$('ftree').hidden = true")
+      expect(js).toContain("$('ftree').hidden = false")
+      // 行渲染是纯函数（search-core 区段，判据拿这段源码跑真输入）
+      const start = js.indexOf('/* search-core:start')
+      const end = js.indexOf('/* search-core:end */')
+      expect(start, '标记在').toBeGreaterThan(0)
+      const core = new Function(`${js.slice(start, end)}\nreturn { searchRowOf: searchRowOf }`)() as {
+        searchRowOf: (c: { path: string; kind: string }) => { name: string; dir: string; isDir: boolean; drill: string }
+      }
+      expect(core.searchRowOf({ path: 'packages/deep/a.ts', kind: 'file' })).toEqual({ name: 'a.ts', dir: 'packages/deep/', isDir: false, drill: '' })
+      expect(core.searchRowOf({ path: 'src', kind: 'directory' })).toEqual({ name: 'src', dir: '', isDir: true, drill: 'src/' })
+      // 点文件 → openFile（预览那条真路）；点目录 → 下钻（query 变成目录前缀）
+      expect(js).toContain('openFile(c.path)')
+      expect(js, '搜索结果的目录行带下钻词').toContain("drill: isDir ? candidate.path + '/' : ''")
+      // 查询带斜杠 = 点名看目录：走 /files 单层 + 片段过滤（dsh listDirectory 的语义），不是 /refs 递归子树
+      expect(js).toContain('if (slash >= 0) return browseDir(q.slice(0, slash), q.slice(slash + 1), seq, box)')
+      expect(js).toContain("fetch('/files?path=' + encodeURIComponent(dir)")
+      // 截断/零命中都要说出来（不装成看全了）
+      expect(js).toContain('没有命中')
+      expect(js).toContain('扫描已截断')
+      // placeholder 换口径：不再宣称「已展开的层」
+      expect(html).not.toContain('已展开的层')
+      expect(html).toContain('placeholder="搜整个工作区：文件名（@ 引用同款引擎）"')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 结构门：发出去的 `/ui.js` **必须先能解析**（它是字符串，编译器不管它）', () => {
     // 为什么单列一条：UI_JS 是 TS 模板字面量里的**字符串**——编译期只检查外层 TS，不检查这段 JS，
     // 而所有「必须包含某段源码」的判据都只看子串，**一个语法错误能让整页脚本静默失效却依然全绿**。

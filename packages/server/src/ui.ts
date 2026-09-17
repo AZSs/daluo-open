@@ -1042,6 +1042,14 @@ aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(
 .ffilter{box-sizing:border-box;flex:1 1 auto;align-self:center;min-width:0;height:28px;margin:0 8px;padding:0 8px;border:1px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:12px}
 .ffilter::placeholder{color:var(--daluo-alias-label-tertiary)}
 #ftree{overflow:auto;max-height:45%;padding:8px 0 8px 8px}
+/* 全量搜索结果容器（与 #ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
+   树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
+#fsearch{overflow:auto;max-height:45%;padding:8px 0 8px 8px}
+.fsrow{display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:5px 10px;border-radius:10px;font-size:13px;line-height:1.5;cursor:pointer}
+.fsrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.fsrow.sel{background:var(--daluo-alias-interactive-bg-active)}
+.fsrow .fname{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-primary)}
+.fsrow .fspath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-tertiary);font-size:12px}
 #fview{flex:1;overflow:auto;padding:8px;min-height:0;color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:var(--daluo-content-font-size-secondary);line-height:1.6}
 .frow{display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:5px 10px;border-radius:10px;cursor:pointer;font-size:var(--daluo-content-font-size-secondary);line-height:1.5;color:inherit;overflow:hidden;background:transparent}
 .frow:hover{background:var(--daluo-alias-interactive-bg-hover)}
@@ -1189,8 +1197,9 @@ body{background:var(--bg,#fff)}
   </section>
   <button class="fresize" id="fresize" title="拖动调宽（只影响这台浏览器）" aria-label="调整右侧栏宽度" hidden></button>
   <aside class="files" id="files-panel" hidden>
-    <div class="fhead"><span class="ftitle">工作区文件</span><input class="ffilter" id="ffilter" type="search" placeholder="按名字过滤（已展开的层）" aria-label="按名字过滤文件树"><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
+    <div class="fhead"><span class="ftitle">工作区文件</span><input class="ffilter" id="ffilter" type="search" placeholder="搜整个工作区：文件名（@ 引用同款引擎）" aria-label="按名字搜索整个工作区"><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
     <div id="ftree"></div>
+    <div id="fsearch" hidden></div>
     <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
   </aside>
 </main>
@@ -3833,30 +3842,129 @@ export const UI_JS = `(function () {
     // 正则当场失效——本页老坑；所以这里写 [/]+ 而不是转义形式）
     return rest.replace(/^[/]+/, '')
   }
-
-  /** 行名是否命中关键词（大小写不敏感的子串；空词全命中）。**只判名字**，不碰路径与大小。 */
-  function treeMatch(name, q) {
-    var kw = String(q || '').trim().toLowerCase()
-    if (kw === '') return true
-    return String(name || '').toLowerCase().indexOf(kw) >= 0
-  }
   /* tree-core:end */
-  /** 名称过滤（**只过滤已展开的层**——树是按需载入的，这里不假装它是全量索引；
-      要全量搜索得服务端扫盘，那是另一件事，已记在 TODO）。 */
-  function applyTreeFilter() {
-    var q = $('ffilter').value
-    var rows = [].slice.call(document.querySelectorAll('#ftree .frow'))
-    rows.forEach(function (r) {
-      var label = r.textContent || ''
-      r.hidden = !treeMatch(label, q)
+  /* search-core:start —— 纯函数区段：搜索行的拆解（判据拿这段源码跑真输入）。 */
+  /**
+   * 候选 → 行的四件套：名字、目录前缀（dim 呈现）、是否目录、下钻词（点目录时替换查询）。
+   * 候选来自 /refs（与 @ 引用同一引擎：BFS 扫盘 + 打分排序），路径已是相对工作区根的裸路径。
+   */
+  function searchRowOf(candidate) {
+    var path = String((candidate && candidate.path) || '')
+    var cut = path.lastIndexOf('/')
+    var isDir = !!(candidate && candidate.kind === 'directory')
+    return {
+      name: cut >= 0 ? path.slice(cut + 1) : path,
+      dir: cut >= 0 ? path.slice(0, cut + 1) : '',
+      isDir: isDir,
+      drill: isDir ? candidate.path + '/' : ''
+    }
+  }
+  /* search-core:end */
+  /**
+   * 全量按名搜索（spec/web-files.md 呈现侧，2026-09-17）：打字走 /refs 搜**整个工作区**
+   * （不只是已展开的层——旧实现只过滤已渲染的行，想找深处的文件必须先层层展开）。
+   * 四条纪律：①防抖 150ms（连打不该一个字符一次扫盘）；②**过期应答不画**（词变了/清空了，
+   * 迟到的旧结果别覆盖新状态——seq 单调递增）；③截断与零命中**说出来**（不装成看全了）；
+   * ④**查询带斜杠 = 点名看目录**，走 /files 单层列出 + 片段过滤（dsh listDirectory 的语义），
+   * 不用 /refs 递归扫子树——「浏览一个目录」和「模糊搜名」是两件事，各有各的端点。
+   * 空词回树：树的展开态还在（搜索容器与树是兄弟，不互相销毁）。
+   */
+  var searchTimer = null, searchSeq = 0
+  function scheduleSearch() {
+    if (searchTimer !== null) clearTimeout(searchTimer)
+    searchTimer = setTimeout(function () { searchTimer = null; runSearch() }, 150)
+  }
+  function runSearch() {
+    var q = ($('ffilter').value || '').trim()
+    if (q === '') {
+      searchSeq += 1
+      $('fsearch').hidden = true
+      $('fsearch').textContent = ''
+      $('ftree').hidden = false
+      return
+    }
+    var seq = ++searchSeq
+    var box = $('fsearch')
+    box.textContent = ''
+    box.appendChild(el('div', 'fnote', '搜索中…'))
+    $('ftree').hidden = true // 树让位（清空时还原——两个容器是兄弟，展开态不被销毁）
+    box.hidden = false
+    var slash = q.lastIndexOf('/')
+    if (slash >= 0) return browseDir(q.slice(0, slash), q.slice(slash + 1), seq, box)
+    fetch('/refs?query=' + encodeURIComponent(q)).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      if (seq !== searchSeq) return
+      box.textContent = ''
+      if (res.status !== 200) return box.appendChild(el('div', 'ferr', '搜不到：' + (res.j.error || res.status)))
+      var rows = (res.j.candidates || [])
+      if (rows.length === 0) box.appendChild(el('div', 'fnote', '没有命中'))
+      rows.forEach(function (c) {
+        var row = searchRowOf(c)
+        var line = el('div', 'fsrow')
+        var icon = el('span', 'fficon', '')
+        icon.appendChild(svgIcon(row.isDir ? 'dir' : 'file', fileTone(row.name, row.isDir)))
+        line.appendChild(icon)
+        line.appendChild(el('span', 'fname', row.name + (row.isDir ? '/' : '')))
+        if (row.dir !== '') line.appendChild(el('span', 'fspath', row.dir))
+        line.title = c.path
+        line.onclick = function () {
+          if (row.isDir) { $('ffilter').value = row.drill; runSearch(); return } // 下钻：查询变成目录前缀，服务端会做目录级实列
+          ;[].forEach.call(document.querySelectorAll('#ftree .frow.sel, #fsearch .fsrow.sel'), function (r2) { r2.classList.remove('sel') })
+          line.classList.add('sel')
+          openFile(c.path)
+        }
+        box.appendChild(line)
+      })
+      if (res.j.truncated === true) box.appendChild(el('div', 'fnote', '扫描已截断：工作区太大，结果不全'))
+    }).catch(function (e) {
+      if (seq !== searchSeq) return
+      box.textContent = ''
+      box.appendChild(el('div', 'ferr', '搜不到：' + e))
     })
-    // 子容器整块空 ⇒ 连容器一起收起（否则会留下空行）
-    // 子容器整块空 ⇒ 连容器一起收起。**只用 hidden**：本页的显示开关就是它（配 [hidden] 的
-    // !important 守卫）；切内联显示属性会与那条守卫打架（判据 11 直接禁了 —— 这次是它抓到我的）。
-    var groups = [].slice.call(document.querySelectorAll('#ftree .fchildren')).reverse()
-    groups.forEach(function (g) {
-      var anyVisible = [].slice.call(g.querySelectorAll('.frow')).some(function (r) { return r.hidden !== true })
-      g.hidden = !anyVisible
+  }
+  /** 目录级浏览（查询带斜杠时）：/files 单层列出 + 片段过滤（名字包含、大小写不敏感）。
+      点目录行继续下钻；目录在前、名字序——与树同一呈现排序。 */
+  function browseDir(dir, fragment, seq, box) {
+    fetch('/files?path=' + encodeURIComponent(dir)).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      if (seq !== searchSeq) return
+      box.textContent = ''
+      if (res.status !== 200) return box.appendChild(el('div', 'ferr', '列不了目录：' + (res.j.error || res.status)))
+      var kw = fragment.toLowerCase()
+      var entries = (res.j.entries || []).filter(function (e) {
+        return kw === '' || String(e.name || '').toLowerCase().indexOf(kw) >= 0
+      })
+      entries.sort(function (a, b) {
+        var da = a.type === 'directory', db = b.type === 'directory'
+        if (da !== db) return da ? -1 : 1
+        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+      })
+      if (entries.length === 0) box.appendChild(el('div', 'fnote', '没有命中'))
+      entries.forEach(function (e) {
+        var isDir = e.type === 'directory'
+        var full = dir === '' ? e.name : dir + '/' + e.name
+        var line = el('div', 'fsrow')
+        var icon = el('span', 'fficon', '')
+        icon.appendChild(svgIcon(isDir ? 'dir' : 'file', fileTone(e.name, isDir)))
+        line.appendChild(icon)
+        line.appendChild(el('span', 'fname', e.name + (isDir ? '/' : '')))
+        if (dir !== '') line.appendChild(el('span', 'fspath', dir + '/'))
+        line.title = full
+        line.onclick = function () {
+          if (isDir) { $('ffilter').value = full + '/'; runSearch(); return }
+          ;[].forEach.call(document.querySelectorAll('#ftree .frow.sel, #fsearch .fsrow.sel'), function (r2) { r2.classList.remove('sel') })
+          line.classList.add('sel')
+          openFile(full)
+        }
+        box.appendChild(line)
+      })
+      if (res.j.truncated === true) box.appendChild(el('div', 'fnote', '条目已截断：目录太大'))
+    }).catch(function (e) {
+      if (seq !== searchSeq) return
+      box.textContent = ''
+      box.appendChild(el('div', 'ferr', '列不了目录：' + e))
     })
   }
 
@@ -4060,7 +4168,7 @@ export const UI_JS = `(function () {
 
   $('froot').textContent = (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
-  $('ffilter').oninput = applyTreeFilter
+  $('ffilter').oninput = scheduleSearch
   $('show-archived').onclick = function () {
     showArchived = !showArchived
     $('show-archived').setAttribute('aria-pressed', showArchived ? 'true' : 'false')
