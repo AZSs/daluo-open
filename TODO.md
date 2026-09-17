@@ -1217,6 +1217,16 @@ gap36 / active `rgb(103,158,254)`+2px 条 / 发送 34 圆同色 / stats 13/20 �
 
 判据：server 2 + core 1 + UI 1；`npm run check` = **2305 passed**。截图 `shots/33`。
 
+## 提供方列表（多 provider）（2026-09-17）（`7485850`）
+
+- `config.json` 契约断代：扁平四键 → `{ providers:[{id,name,baseUrl,apiKey?,model?,contextWindowTokens?}],
+  activeProviderId, trustedDirs }`（未发布 ⇒ 不留兼容层）。
+- **一条规则**：解析用哪条 = `activeProvider()`；删当前那条时当前落到第一条。
+- 两个写入口语义分清：`POST /provider` = 列表 CRUD；`daluo config`/引导 = 改当前那条（不新增孤儿）。
+- 密钥照旧只写不读、不回填、显式清除、0600；部分更新只动那一条。
+
+判据：server 2 + CLI 1 + UI 1；`npm run check` = **2309 passed**。截图 `shots/34`。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
