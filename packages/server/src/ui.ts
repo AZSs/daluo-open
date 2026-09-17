@@ -691,6 +691,28 @@ select.chip:hover{color:var(--fg)}
    **不是全屏模态**：全屏遮罩会把正文和输入框全挡住，用户点什么都穿不过去
    （实测：连点输入框都会被判「被遮挡」）。改成贴住头部的浮层 + 点外面收起。
    收起靠 hidden 属性（见顶部那条 [hidden] 守卫——这里**不许**再写 display）。 */
+/* ── 设置面板（逐条对 dsh 设置模态框，2026-09-17）：**800×800 居中 + 左侧 188px 导航**。
+   遮罩带 backdrop 模糊；面板 radius 32px、bg-layer-2、elevation-prominent（描边起头的柔光）；
+   导航 22px 12px 0 内边距、条目 40px 高/12px 圆角（悬停/选中走 specific-sidebar-nav-item-*）；
+   右侧内容区的头 54px、关闭钮贴右。**只做我们真有内容的页**（通用设置/模型/插件）——
+   原型还有「智能体预设」，我们没有这个能力，不摆一页空壳。 */
+.setoverlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
+.setmask{position:absolute;inset:0;background:var(--daluo-alias-bg-mask-1);backdrop-filter:var(--daluo-mask-blur);-webkit-backdrop-filter:var(--daluo-mask-blur)}
+.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(100vh - 48px));max-width:calc(100vw - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent)}
+.setnav{flex:none;display:flex;flex-direction:column;gap:18px;width:188px;padding:22px 12px 0;box-sizing:border-box}
+.setnavtitle{padding:0 12px;font-size:16px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
+.setnavlist{display:flex;flex-direction:column;gap:4px}
+.navcell{display:flex;align-items:center;gap:8px;height:40px;padding:9px 16px 9px 12px;box-sizing:border-box;border:none;border-radius:12px;background:transparent;cursor:pointer;font-family:inherit;font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary);text-align:left}
+.navcell:hover{background:var(--daluo-specific-sidebar-nav-item-hover)}
+.navcell[aria-selected="true"]{background:var(--daluo-specific-sidebar-nav-item-active)}
+.navcell span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.setcontent{flex:1;min-width:0;display:flex;flex-direction:column}
+.setheader{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;height:54px;padding:14px 14px 8px 10px;box-sizing:border-box}
+.setpages{flex:1;min-height:0;overflow:auto;padding:0 24px 24px}
+.setpage{display:flex;flex-direction:column}
+.setpage[hidden]{display:none}
+.setpagetitle{font-size:14px;line-height:22px;font-weight:500;color:var(--daluo-alias-label-primary);margin:0 0 8px}
+.setpage .fnote{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .modal{position:fixed;top:3rem;left:1rem;z-index:20;background:none}
 .modal .box{width:32rem;max-width:92vw;max-height:70vh;display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
@@ -803,6 +825,10 @@ aside.collapsed .regionArea{display:none}
 .panelRow{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
 .panelRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 #sessions{flex:1;min-height:0;overflow-y:auto}
+/* 侧栏会话区**段头**（逐条对 dsh Sidebar 的 .sectionHeader/.sectionLabel）：一行「工作区」12px/18/500 tertiary
+   + 右侧一个添加入口（28px 圆图标钮）。**标签不是控件、＋是真动作**（打开目录选择器登记新项目根）。 */
+.wsSection{flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px 12px}
+.wsSectionLabel{font-size:12px;font-weight:500;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .wsgroup{display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;cursor:pointer}
 .wsgroup:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
@@ -1229,6 +1255,7 @@ body{background:var(--bg,#fff)}
     <div class="logoRow"><span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
     <button class="newSession" id="new-session">＋ 新会话</button>
     <div class="regionArea">
+      <div class="wsSection"><span class="wsSectionLabel">工作区</span><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
       <div id="wsmenu" hidden></div>
       <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
       <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文">
@@ -1277,10 +1304,22 @@ body{background:var(--bg,#fff)}
     <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
   </aside>
 </main>
-<div class="modal setmodal" id="settings-panel" hidden role="dialog" aria-label="设置">
-  <div class="box">
-    <div class="phead"><span>设置</span><span class="spacer"></span><button class="btn" id="settings-close" title="关闭">×</button></div>
-    <div class="setbody">
+<div class="setoverlay" id="settings-panel" hidden role="dialog" aria-modal="true" aria-label="设置">
+  <div class="setmask" id="settings-mask"></div>
+  <div class="setpanel">
+    <div class="setnav">
+      <div class="setnavtitle">设置</div>
+      <div class="setnavlist" role="tablist" aria-label="设置分栏">
+        <button class="navcell" id="setnav-general" role="tab" data-page="general" aria-selected="true" aria-controls="setpage-general"><span>通用设置</span></button>
+        <button class="navcell" id="setnav-models" role="tab" data-page="models" aria-selected="false" aria-controls="setpage-models"><span>模型</span></button>
+        <button class="navcell" id="setnav-plugins" role="tab" data-page="plugins" aria-selected="false" aria-controls="setpage-plugins"><span>插件</span></button>
+      </div>
+    </div>
+    <div class="setcontent">
+      <div class="setheader"><button class="iconButton" id="settings-close" title="关闭" aria-label="关闭设置">×</button></div>
+      <div class="setpages">
+        <!-- 通用设置：**网页里真的会改行为**的那几条（spec/settings.md 决策 5 的同一条纪律） -->
+        <div class="setpage" id="setpage-general" role="tabpanel" aria-labelledby="setnav-general">
       <div class="setrow"><span class="setlabel">主题</span>
         <span class="setctl" id="set-theme"
           ><button class="seg" data-v="system">跟随系统</button><button class="seg" data-v="light">亮</button><button class="seg" data-v="dark">暗</button></span>
@@ -1306,12 +1345,26 @@ body{background:var(--bg,#fff)}
       <div class="setrow"><span class="setlabel">权限档</span>
         <span class="setctl"><b id="set-profile"></b><span class="fnote">由启动环境决定（<code>DALUO_PROFILE</code>），网页里不给改——放宽自己的权限该是一次显式决定</span></span>
       </div>
-      <div class="setrow"><span class="setlabel">配置文件</span>
-        <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button></span>
       </div>
-      <!-- 插件贡献的设置行（spec/plugin-ui.md）：数据由 /plugin-ui 给，怎么画由本页决定。
-           没有插件行时整块 hidden——空的标题区也是空壳。 -->
-      <div id="plugin-rows" hidden></div>
+        <!-- 模型：清单与当前值都来自 /models（它自己就说清了「清单完不完整、验没验过」）；
+             密钥/提供方那些**归 CLI 与配置文件**，网页不摆编辑框（那是假能力）。 -->
+        <div class="setpage" id="setpage-models" role="tabpanel" aria-labelledby="setnav-models" hidden>
+          <div class="setpagetitle">模型</div>
+          <div class="setrow"><span class="setlabel">本会话当前</span><span class="setctl"><b id="set-model-current"></b></span></div>
+          <div class="setrow"><span class="setlabel">新会话默认</span><span class="setctl"><b id="set-model-default"></b></span></div>
+          <div class="setrow"><span class="setlabel">目录</span><span class="setctl"><span id="set-model-catalog" class="fnote"></span></span></div>
+          <div class="setrow"><span class="setlabel">配置文件</span>
+            <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button>
+            <span class="fnote">密钥与提供方在配置文件 / <code>daluo</code> 的引导流程里改——网页里不给编辑，避免多一处能写密钥的地方</span></span>
+          </div>
+        </div>
+        <!-- 插件：行由 /plugin-ui 给（spec/plugin-ui.md），没有插件行时如实说 -->
+        <div class="setpage" id="setpage-plugins" role="tabpanel" aria-labelledby="setnav-plugins" hidden>
+          <div class="setpagetitle">插件</div>
+          <div id="plugin-rows" hidden></div>
+          <div class="fnote" id="plugin-empty" hidden>这个装配里没有插件贡献设置行。</div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -1427,10 +1480,17 @@ export const UI_JS = `(function () {
       box.appendChild(line)
     })
   }
+  /** 插件页的空态：没有插件行时**如实说**（空的标题区也是空壳）。 */
+  function syncPluginEmpty() {
+    var box = $('plugin-rows')
+    if (box === null || $('plugin-empty') === null) return
+    $('plugin-empty').hidden = box.childNodes.length > 0
+  }
   function loadPluginRows() {
     fetch('/plugin-ui').then(function (r) { return r.json() }).then(function (j) {
       renderPluginRows(j.rows)
     }).catch(function () { /* 问不到就不画：插件行是可选能力，不该拦住设置面板的其余部分 */ })
+    syncPluginEmpty()
   }
   /** 改一行的值：先落服务端再重画（服务端为准，不做乐观更新——同 setPref）。 */
   function setPluginValue(id, value) {
@@ -3764,6 +3824,15 @@ export const UI_JS = `(function () {
 
   // 点侧栏工作区行 → **菜单**（已登记的根一步切换 + 「浏览目录…」）；不再直接弹目录浏览器——
   // 「换回上次那个项目」是最常见的动作，不该每次都翻目录树。
+  // 段头的 ＋ = 登记新项目根（与菜单里「浏览目录…」**同一条路**：打开 picker）
+  $('ws-add').onclick = function (e) {
+    e.stopPropagation()
+    $('wsmenu').hidden = true
+    $('wsgroup').setAttribute('aria-expanded', 'false')
+    $('picker').hidden = false
+    $('picker').removeAttribute('hidden')
+    loadPicker($('wsgroup').title)
+  }
   $('wsgroup').onclick = function () { toggleWorkspaceMenu() }
   $('wsgroup').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleWorkspaceMenu() } }
   $('picker-close').onclick = closePicker
@@ -3781,15 +3850,52 @@ export const UI_JS = `(function () {
   $('tab-chat').onclick = function () { setMode('events') }
   $('tab-traj').onclick = function () { setMode('trajectory') }
   $('stop').onclick = stopRun
+  /**
+   * 设置面板的导航（dsh 的左侧栏）：一次只显示一页，选中态走 aria-selected（语义先于样式）。
+   * 打开时现问两份数据：插件行（插件可能刚被改过配置，缓存只会给出过时界面）与模型页的字段。
+   */
+  var setPage = 'general'
+  function showSetPage(name) {
+    setPage = name
+    ;['general', 'models', 'plugins'].forEach(function (p2) {
+      $('setpage-' + p2).hidden = p2 !== name
+      $('setnav-' + p2).setAttribute('aria-selected', p2 === name ? 'true' : 'false')
+    })
+  }
+  ;['general', 'models', 'plugins'].forEach(function (p2) {
+    $('setnav-' + p2).onclick = function () { showSetPage(p2) }
+  })
+  $('settings-mask').onclick = function () { $('settings-panel').hidden = true }
+  /** 模型页：三个字段全部来自 /models 的**如实回显**（它自己说清单完不完整、验没验过）。 */
+  function loadModelPage() {
+    return fetch('/models' + (current ? '?session=' + encodeURIComponent(current) : ''))
+      .then(function (r) { return r.json() })
+      .then(function (j) {
+        $('set-model-current').textContent = (j.current || '?') + '（' + (j.currentSource === 'session' ? '本会话' : j.currentSource === 'settings' ? '设置默认' : '启动配置') + '）'
+        var def = j.default
+        $('set-model-default').textContent = def === undefined || def === null || def === '' ? '跟随启动配置' : String(def)
+        // 如实说清这个数是怎么来的：provider 回的那部分 + 设置里「已知模型」补的那部分
+        // （只有 provider 拿到时两者才相等——不能把合并数说成"provider 给了这么多"）。
+        var providerCount = typeof j.providerCount === 'number' ? j.providerCount : 0
+        var total = (j.models || []).length
+        // 「其余来自设置」只在**真有**来自设置的补项时才说（两者相等时那句是废话）
+        var extra = total > providerCount ? '，另有 ' + (total - providerCount) + ' 个来自设置里的「已知模型」' : ''
+        $('set-model-catalog').textContent = total + ' 个可选（provider 回了 ' + providerCount + ' 个' + extra + '）' +
+          (j.failure ? '——provider 目录取不到：' + j.failure : '')
+      }).catch(function () { $('set-model-catalog').textContent = '取不到模型目录' })
+  }
   $('settings').onclick = function (e) {
     e.stopPropagation()
     closePicker() // 两个浮层不同时开
     $('settings-panel').hidden = !$('settings-panel').hidden
-    // 打开时现问插件行（spec/plugin-ui.md）：插件可能刚被改过配置，缓存一份只会给出过时的界面
-    if (!$('settings-panel').hidden) loadPluginRows()
+    if (!$('settings-panel').hidden) {
+      showSetPage(setPage)
+      loadPluginRows() // spec/plugin-ui.md：打开时现问（缓存只会给出过时界面）
+      loadModelPage()
+    }
   }
   $('settings-close').onclick = function () { $('settings-panel').hidden = true }
-  // 点外面收起（浮层不该压着页面；同 picker 的做法）
+  // 遮罩点击收起（面板自己 stopPropagation 由上面的 mask 承担；这里兜 Esc 之外的点外行为）
   document.addEventListener('click', function (e) {
     if ($('settings-panel').hidden) return
     var t = e.target

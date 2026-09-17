@@ -1320,3 +1320,59 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
     expect(ruleIn(mutated, '.tododock')).not.toContain('specific-tip')
   })
 })
+
+describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sidebar，2026-09-17）', () => {
+  it('★ 设置面板：800×800 居中 + 188px 左导航 + 遮罩模糊（逐条对原型 SettingsModal.module.css）', () => {
+    const overlay = ruleOf('.setoverlay')
+    expect(overlay, '铺满 + 居中').toContain('position:fixed;inset:0')
+    expect(overlay).toContain('align-items:center;justify-content:center')
+    const mask = ruleOf('.setmask')
+    expect(mask, '遮罩有底与背景模糊').toContain('background:var(--daluo-alias-bg-mask-1)')
+    expect(mask).toContain('backdrop-filter:var(--daluo-mask-blur)')
+    const panel = ruleOf('.setpanel')
+    expect(panel, '800px 宽').toContain('width:800px')
+    expect(panel, '高 min(800px, 100vh-48px)').toContain('height:min(800px,calc(100vh - 48px))')
+    expect(panel, '32px 圆角').toContain('border-radius:32px')
+    expect(panel, 'layer-2 底 + prominent 柔光').toContain('background:var(--daluo-alias-bg-layer-2)')
+    expect(panel).toContain('box-shadow:var(--daluo-elevation-prominent)')
+    const nav = ruleOf('.setnav')
+    expect(nav, '188px 导航').toContain('width:188px')
+    expect(nav, '22px 12px 0 内边距').toContain('padding:22px 12px 0')
+    expect(ruleOf('.setnavtitle'), '标题 16/24/500').toContain('font-size:16px;line-height:24px;font-weight:500')
+    const cell = ruleOf('.navcell')
+    expect(cell, '条目 40px 高 / 12px 圆角').toContain('height:40px')
+    expect(cell).toContain('border-radius:12px')
+    expect(cell, '9px 16px 9px 12px 内边距').toContain('padding:9px 16px 9px 12px')
+    expect(css, '悬停/选中走 specific-sidebar-nav-item-*').toContain('.navcell:hover{background:var(--daluo-specific-sidebar-nav-item-hover)}')
+    expect(css).toContain('.navcell[aria-selected="true"]{background:var(--daluo-specific-sidebar-nav-item-active)}')
+    expect(ruleOf('.setheader'), '右侧内容头 54px').toContain('height:54px')
+    // 接线：三页一次性只有一页可见（hidden）、选中态走 aria-selected、打开时现问两份数据
+    expect(UI_JS).toContain('function showSetPage(name)')
+    expect(UI_JS).toContain("$('setpage-' + p2).hidden = p2 !== name")
+    expect(UI_JS).toContain("$('setnav-' + p2).setAttribute('aria-selected', p2 === name ? 'true' : 'false')")
+    expect(UI_JS, '模型页字段全部来自 /models 的如实回显').toContain('function loadModelPage()')
+    // 目录数**如实说清来源**：合并数 ≠ provider 给的数（我第一版写成「N 个可选 + 没验过」，
+    // 与「125 个可选」并列时自相矛盾；/models 本来就有 providerCount 这个字段）
+    expect(UI_JS).toContain("' 个可选（provider 回了 ' + providerCount + ' 个' + extra + '）'")
+    expect(UI_JS, '「其余来自设置」只在真有补项时才说').toContain("total > providerCount ? '，另有 '")
+    expect(UI_JS, '不拿 checked 当目录完整性的判据（那是 /session-model 的字段）').not.toContain("j.checked === true ? '（已验过）'")
+    expect(UI_JS, '打开时现问（不缓存过时界面）').toContain('loadPluginRows() // spec/plugin-ui.md：打开时现问')
+    // **边界**：原型还有「智能体预设」一页——我们没有这个能力，所以**不摆那一页**（空壳红线）。
+    // 判据钉住页数：不多不少三页（多出来一页就是空壳，少一页就是漏搬）。
+    const pages = [...html.matchAll(/id="setnav-([a-z]+)"/g)].map((m) => m[1])
+    expect(pages).toEqual(['general', 'models', 'plugins'])
+  })
+
+  it('★ 侧栏段头：「工作区」12/18/500 tertiary + 一个真动作（＋ = 登记新项目根）', () => {
+    const head = ruleOf('.wsSection')
+    expect(head, '原型 .sectionHeader 的 0 8px 6px 12px').toContain('padding:0 8px 6px 12px')
+    expect(head).toContain('justify-content:space-between')
+    expect(ruleOf('.wsSectionLabel'), '段标签 12/18/500 tertiary').toContain('font-size:12px;font-weight:500;line-height:18px')
+    expect(ruleOf('.wsSectionLabel')).toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(html).toContain('<span class="wsSectionLabel">工作区</span>')
+    // ＋ 是**真动作**（打开目录选择器登记新根），不是装饰
+    expect(html).toContain('id="ws-add"')
+    expect(UI_JS).toContain("$('ws-add').onclick = function (e)")
+    expect(UI_JS, '＋ 与菜单里「浏览目录…」同一条路').toContain("loadPicker($('wsgroup').title)")
+  })
+})
