@@ -860,6 +860,17 @@ aside.collapsed .regionArea{display:none}
 .wsmenu button .wsm-sub{font:10px var(--daluo-font-family-code);color:var(--muted);margin-left:auto}
 .wsmenu button[aria-current="true"]{color:var(--accent);font-weight:600}
 .wsmenu button.gone{color:var(--muted);text-decoration:line-through}
+/* 「目录不在了」的**收拢行**（2026-09-17）：一行、28px、计数如实；它是按钮（可展开/收起），
+   键盘也能到。**为什么必须有**：本机侧栏曾被 139 个死根铺满一屏（测试残留 + 挪走的项目）。 */
+.wsdead{display:block;width:100%;height:28px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:12px;line-height:28px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsdead:hover{background:var(--daluo-alias-interactive-bg-hover)}
+/* 工作区菜单的一行：条目 + **悬停才出现**的「移除登记」（不占位——同会话行的 ⋯）。
+   注意要写成 .wsmenu button.wsmdel（上面那条 .wsmenu button 更特指，光写 .wsmdel 压不过它）。 */
+.wsmenu .wsmrow{display:flex;align-items:center;gap:2px}
+.wsmenu .wsmrow>button:first-child{flex:1;min-width:0}
+.wsmenu button.wsmdel{flex:none;display:none;color:var(--daluo-alias-label-tertiary)}
+.wsmenu .wsmrow:hover button.wsmdel,.wsmenu .wsmrow:focus-within button.wsmdel{display:flex}
+.wsmenu button.wsmdel:hover{color:var(--daluo-alias-state-error-primary)}
 .wsgroup-head{display:flex;align-items:baseline;gap:.35rem;padding:.25rem .35rem .1rem;font:11px var(--daluo-font-family-code);color:var(--muted)}
 .wsgroup-head .wscount{color:var(--muted)}
 .wsrow-ro{opacity:.72}
@@ -1021,7 +1032,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .tool-body .lbl{font:11px var(--daluo-font-family-code);color:var(--daluo-alias-label-caption);margin:.3rem 0 .1rem}
 .tool-body pre{margin:4px 0 4px 4px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-alias-markdown-code-block);padding:12px 16px;max-height:150px;overflow:auto}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px var(--daluo-font-family-code);max-height:14rem;white-space:pre-wrap}
-.usage,.meta,.note{font-size:12px;color:var(--muted)}
+.meta,.note{font-size:12px;color:var(--muted)}
 .note{font-style:italic}
 #ask{border-top:1px solid var(--warn);background:var(--warnbg,#fff8c5);padding:.6rem;display:none;gap:.6rem;align-items:center}
 #ask.on{display:flex}
@@ -1100,7 +1111,6 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 提示只在**选中行**出现（dsh '.item.active .drillHint' 的机制）：平时不占视觉 */
 .refrow .rhint{display:none;padding:0 5px;border-radius:4px;background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-caption);font-size:11px;line-height:18px}
 .refrow.sel .rhint{display:inline-flex}
-.refnote{font-size:11px;color:var(--muted);padding:.3rem .55rem}
 /* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
    光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
 textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
@@ -1220,8 +1230,6 @@ button.think-head:hover{color:var(--fg)}
 .tgroup-head:hover{background:var(--soft);color:var(--fg)}
 .tgroup-head .caret{color:var(--muted)}
 /* 设置面板：同 picker 的浮层形态（贴住头部、点外面收起、靠 hidden 开关——见顶部 [hidden] 守卫） */
-.setmodal .box{width:36rem}
-.setbody{display:flex;flex-direction:column;gap:.1rem;padding:.5rem .6rem .7rem;overflow:auto}
 /* 设置行（逐字对**活体 dsh** 的 .row/.rowText/.title/.desc，2026-09-17 第三轮）：
    padding 16px 0、gap 8px、border-bottom 0.5px（最后一行的线去掉，同 dsh 那条
    「.section > [data-slot] > :last-child{border-bottom:none}」）；文字列 gap 4px + **右留 48px**（给控件让位）；
@@ -1315,7 +1323,7 @@ body{background:var(--bg,#fff)}
     <button class="newSession" id="new-session">＋ 新会话</button>
     <div class="regionArea">
       <div class="wsSection"><span class="wsSectionLabel">工作区</span><div class="wsSectionActions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
-      <div id="wsmenu" hidden></div>
+      <div id="wsmenu" class="wsmenu" hidden></div>
       <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="wslead"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span></span><span class="wscount" id="ws-count"></span></div>
       <div class="searchBox"><svg class="searchIcon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文"></div>
       <div id="sessions"></div>
@@ -2661,12 +2669,34 @@ export const UI_JS = `(function () {
     fetch('/workspaces').then(function (r) { return r.json() }).then(function (j) {
       box.textContent = ''
       ;(j.workspaces || []).forEach(function (w) {
+        var row = el('div', 'wsmrow')
         var b = el('button', '', w.name || w.root)
         b.setAttribute('aria-current', w.active === true ? 'true' : 'false')
         if (w.exists === false) b.className = 'gone'
         b.appendChild(el('span', 'wsm-sub', w.active === true ? '当前' : (w.exists === false ? '目录不在' : w.root.split('/').filter(Boolean).pop())))
         b.onclick = function () { box.hidden = true; if (w.active !== true) switchWorkspaceTo(w.root) }
-        box.appendChild(b)
+        row.appendChild(b)
+        // 「移除登记」：core 的 unregister 早就有（workspace/unregistered 墓碑），2026-09-17 接上来。
+        // **只对真登记项给**（活动根那条是合成的，id 是 'active'）；也不许注销当前工作区（服务端 409）。
+        if (w.workspaceId && w.workspaceId !== 'active' && w.active !== true) {
+          var x = el('button', 'wsmdel', '移除')
+          x.title = '移除这条工作区登记（目录里的会话文件不动，只是不再出现在菜单里）'
+          x.setAttribute('aria-label', '移除登记：' + (w.name || w.root))
+          x.onclick = function (e) {
+            e.stopPropagation()
+            fetch('/workspaces/unregister', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId: w.workspaceId }) })
+              .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+              .then(function (res) {
+                if (!res.ok) note('移除失败：' + (res.j.error || '未知错误'))
+                // 菜单**和侧栏列表**都要重画：只重画菜单的话，刚移除的那一组还挂在侧栏里
+                // （活体实测：删完 sdd 后侧栏仍写着「另有 1 个工作区目录不在了」）。
+                toggleWorkspaceMenu(); toggleWorkspaceMenu(); loadSessions()
+              })
+              .catch(function (err) { note('移除失败：' + err) })
+          }
+          row.appendChild(x)
+        }
+        box.appendChild(row)
       })
       var 浏览 = el('button', '', '浏览目录…')
       浏览.appendChild(el('span', 'wsm-sub', '登记新项目'))
@@ -2692,6 +2722,8 @@ export const UI_JS = `(function () {
       .catch(function (e) { note('切不过去：' + e) })
   }
 
+  /** 「目录不在了」那堆是否展开（**只存内存**：刷新回到收起——它是临时想看，不是偏好）。 */
+  var 死根展开 = false
   function loadSessions() {
     // **按工作区分组列**（spec/settings.md 决策 6）：活动根可写可点、别的根只读、
     // 点别的根的会话 = 先切根再打开（切完重载，靠会话记忆回到那一条）。
@@ -2713,11 +2745,26 @@ export const UI_JS = `(function () {
       renderGroup(活动行, { name: active.name || cwd, root: cwd, active: true, exists: active.exists !== false })
       if (q && 活动行.length === 0) box.appendChild(el('div', 'sesspath', '（标题里没有匹配「' + q + '」的会话）'))
       appendHits(box, q)
-      // 其余工作区：只读列出（活动根排最前，服务端已排好）
-      groups.forEach(function (g) {
-        if (g === active) return
-        renderGroup(g.sessions || [], { name: g.name, root: g.root, active: false, exists: g.exists !== false })
+      // 其余工作区：只读列出（活动根排最前，服务端已排好）。
+      // **「目录不在了」的根收成一行**（2026-09-17：本机侧栏被 139 个死根铺满一屏——测试残留 +
+      // 挪走的项目都会走到这里）。收拢不是删除：计数如实写出来，点一下展开，再点收起。
+      // 展开态**只存内存**（刷新回到收起）——它是「临时想看」的姿势，不是偏好，别写进设置。
+      var 死的 = groups.filter(function (g) { return g !== active && g.exists === false })
+      var 活的 = groups.filter(function (g) { return g !== active && g.exists !== false })
+      活的.forEach(function (g) {
+        renderGroup(g.sessions || [], { name: g.name, root: g.root, active: false, exists: true })
       })
+      if (死的.length > 0) {
+        var head = el('button', 'wsdead')
+        head.setAttribute('aria-expanded', 死根展开 ? 'true' : 'false')
+        head.textContent = (死根展开 ? '▾ ' : '▸ ') + '另有 ' + 死的.length + ' 个工作区目录不在了'
+        head.title = '这些根登记过、现在目录找不到了（挪走/删掉/测试残留）。点开会列出它们，也可以在工作区菜单里移除登记。'
+        head.onclick = function () { 死根展开 = !死根展开; loadSessions() }
+        box.appendChild(head)
+        if (死根展开) 死的.forEach(function (g) {
+          renderGroup(g.sessions || [], { name: g.name, root: g.root, active: false, exists: false })
+        })
+      }
     })
   }
 

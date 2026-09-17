@@ -1284,6 +1284,38 @@ dsh 那版是别的控件，照抄不了。
 **边界**：dsh 的「外观」用主题预览方块（183×83/圆角 20）、「语言」「权限」是 36px 圆角 18 的 selector——
 那是它那版控件的语言，我们这三行是自有两档/三档开关，用原型的分段/步进（同一套 token 与尺寸档）。
 
+## 工作区登记的卫生（2026-09-17，用户截图问「这么丑的吗」）（`<hash>`）
+
+**事故**：用户真实 `~/.config/daluo/workspaces.jsonl` 有 146 条登记、**143 条是 `daluo-status-*` 死根**
+（只有 2 条活的），侧栏被「（目录不在了）」铺满一屏。根因：**一个 GET 在写用户配置**——
+`GET /workspaces` / `GET /sessions?grouped=1` 会把活动根自动登记进注册表，而测试拿 `mkdtemp()` 起服务
+⇒ 每跑一次测试写一个死根进**用户真实配置**（143 次）。
+
+- **规则**：自动登记**只收非系统临时目录**（`shouldAutoRegister(root, tmpRoot)`，按路径段判不按子串）；
+  **显式登记照收**（`POST /workspace` 是用户显式挑的项目）。
+- **注销接上 HTTP**（core 的 `unregister` 早就有 = 已实现未接线）：`POST /workspaces/unregister`
+  按 `workspaceId`；当前工作区 409、未知 404、缺 id 400；`GET /workspaces` 现在回 `workspaceId`；
+  注销是**墓碑**（同 root 再登记得到新 id）。
+- **注入口扩到用户级目录**：`configHome` 从只覆盖凭证 → 覆盖 `settings`/`workspaces`
+  （`globalSettingsFile(dir)`/`globalWorkspaceRegistryFile(dir)` + 服务端统一 `configDir()`）。
+- **呈现侧**：侧栏把「目录不在了」的组**收成一行**（计数如实、点开可展、展开态只存内存）；
+  工作区菜单加**「移除登记」**（悬停才现、只给真登记项、当前那条不给）。
+- **清理**：用产品机制对 143 条测试残留逐条 `unregister`，`146 → 3` 条活跃；备份 `/tmp/workspaces.jsonl.bak-*`。
+
+判据：workspace 3 条（纯函数 + 两条真跑 + 注销端点）+ 页面 2 条 + **死样式门** 1 条；
+**变异 9/9 转红**（自动登记不挡临时目录 / 前缀判 / 不回 workspaceId / 409 摘掉 / 不收拢 /
+给活动项「移除」/ 移除后不刷侧栏 / 塞死样式 / 摘掉 `class="wsmenu"`）。`npm run check` = **2320 passed**。
+
+**这一片抓到两个「判据全绿、只有活体看得见」的 bug**：
+①**工作区菜单的 CSS 从来没接线**——`<div id="wsmenu">` 少了 `class="wsmenu"`，那一整套菜单样式
+（边框/底/圆角/行）一直是死代码（我加「移除」按钮时才发现样式没生效）；
+②**移除后侧栏不刷新**（只重画了菜单），刚删掉的那组还挂在列表里。
+两个都已修 + 各补判据；顺带删掉 4 条孤儿规则（`.refnote`/`.setmodal`/`.setbody`/`.usage`）并
+**新增「死样式门」**（每个类选择器必须有消费者；两处口径都是变异逼出来的：`$('wsmenu')` 是 **id** 引用
+不算类名消费者、`url(...)` 里的 `www.w3.org` 不是 `.w3`/`.org`）。
+
+截图 `shots/{44 干净侧栏,45 菜单移除}`。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

@@ -1606,3 +1606,60 @@ describe('好评/差评（dsh MessageFeedbackActions 的位置，2026-09-17）',
     expect(UI_JS).toContain("note('反馈没记上：'")
   })
 })
+
+/**
+ * **死样式门**（2026-09-17）：CSS 里的每个类选择器都必须有消费者——HTML 的 `class="…"`，
+ * 或 `UI_JS` 里**类名位置**的用法（`el('tag', …)` 的第二参 / `className=` / `classList.add` /
+ * `setAttribute('class', …)`，含 `'ft-' + kind` 这种前缀拼接），或 JS 里一个**不是 id 引用**的字面量。
+ *
+ * 为什么值得一道门：这一族 bug 判据全绿、**只有活体看得见**，今天一天抓到四处——
+ * ①工作区菜单 `<div id="wsmenu">` 少了 `class="wsmenu"` ⇒ 那一整套菜单样式从来没生效过
+ * （加了「移除」按钮才发现点不动样式）；②`.refnote`/`.setmodal`/`.setbody`/`.usage`
+ * 四条换了实现后留下的孤儿规则。静态判据对「有没有接线」是瞎的，这条把它变成可判。
+ *
+ * **两处都是变异逼出来的**（第一版两道都错）：
+ * · 第一版把「JS 里出现过这个名字」当消费者 ⇒ 摘掉 `class="wsmenu"` 后 **没红**
+ *   （`$('wsmenu')` 是 **id** 引用，不是类名 —— 它把门骗过了）；
+ * · 第一版没剥 `url(...)` ⇒ data-URI 里的 `www.w3.org` 被当成 `.w3`/`.org` 两个类名。
+ */
+describe('死样式门：CSS 类名必须有消费者', () => {
+  /** 取类选择器名（**先剥注释与 url(...)**：注释里的上游类名、data-URI 里的域名都不是候选）。 */
+  function classNames(): string[] {
+    const raw = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\([^)]*\)/g, '')
+    return [...new Set([...raw.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]!))]
+  }
+  function consumed(name: string): boolean {
+    if (new RegExp(`class="(?:[^"]*\\s)?${name}(?:\\s[^"]*)?"`).test(html)) return true
+    const head = name.split('-')[0]!
+    const 类名位置: RegExp[] = [
+      new RegExp(`el\\('[a-z0-9]+',\\s*[^)\\n]*\\b${name}\\b`),
+      new RegExp(`className\\s*(\\+?=)[^;\n]*\\b${name}\\b`),
+      new RegExp(`classList\\.(add|toggle)\\('[^']*\\b${name}\\b`),
+      new RegExp(`setAttribute\\('class',\\s*[^)\n]*\\b${name}\\b`),
+    ]
+    if (head !== name) {
+      类名位置.push(new RegExp(`el\\('[a-z0-9]+',\\s*[^)\\n]*'${head}-`))
+      类名位置.push(new RegExp(`className\\s*(\\+?=)[^;\n]*'${head}-`))
+      类名位置.push(new RegExp(`setAttribute\\('class',\\s*[^)\n]*'${head}-`))
+    }
+    if (类名位置.some((re) => re.test(UI_JS))) return true
+    // 兜底：JS 里有这个字面量，且**至少一处不是 id 引用**（$('x') / getElementById('x') 不算消费者）
+    const total = (UI_JS.match(new RegExp(`'${name}'`, 'g')) ?? []).length
+    if (total === 0) return false
+    const idRefs = (UI_JS.match(new RegExp(`\\$\\('${name}'\\)|getElementById\\('${name}'\\)`, 'g')) ?? []).length
+    return total > idRefs
+  }
+
+  it('★ 每个类选择器都被用上（三道阳性对照 + 反面样本）', () => {
+    const names = classNames()
+    expect(names.length, '门自己得先有输入').toBeGreaterThan(150)
+    const unused = names.filter((n) => !consumed(n))
+    expect(unused, `这些类没有消费者（死样式）：${unused.join(', ')}`).toEqual([])
+    // **阳性对照**：门不许把合法的动态/间接用法一起报出来（那会逼人加白名单，门就废了）
+    expect(consumed('ft-code'), "'ft-' + kind 前缀拼接").toBe(true)
+    expect(consumed('al-c'), '辅助函数返回的类名（cellAlign）').toBe(true)
+    expect(consumed('msg'), 'HTML 里的类').toBe(true)
+    // **反面样本**：真没人用的名字必须被判为没用（否则门恒真）
+    expect(consumed('zzz-never-used')).toBe(false)
+  })
+})

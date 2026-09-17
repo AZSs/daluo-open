@@ -66,8 +66,10 @@ export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
  * **为什么与全局记忆同处**：这是「daluo 把状态放哪」的单一来源；注册表要回答的正是「有哪些项目」，
  * 放进某个项目里会在最需要它的时候（还没打开任何项目）取不到。
  */
-export function globalWorkspaceRegistryFile(): string {
-  const dir = userConfigDir() // **唯一规则**（XDG 优先）——见 user-config.ts 的注释：两套规则已收掉
+export function globalWorkspaceRegistryFile(dir: string = userConfigDir()): string {
+  // `dir` 入参 = 服务端的 `configHome` 注入口（缺省仍是**唯一规则**：XDG 优先，见 user-config.ts）。
+  // 为什么要注入：测试起的服务一旦触发「自动登记活动根」，写的就是**用户真实的**这一份文件
+  // （2026-09-17 实测：本机攒了 143 个 `daluo-status-*` 死根，全是测试临时目录）。
   mkdirSync(dir, { recursive: true })
   return join(dir, 'workspaces.jsonl')
 }
@@ -77,8 +79,8 @@ export function globalWorkspaceRegistryFile(): string {
  * **与注册表同处**：这是「daluo 把用户级状态放哪」的单一来源。**与凭证配置分成两个文件**的理由是硬的：
  * `user-config.ts` 的读写只认已知字段，混在一个文件里会被下一次 `daluo config` 保存静默抹掉。
  */
-export function globalSettingsFile(): string {
-  const dir = userConfigDir() // **唯一规则**（同上）
+export function globalSettingsFile(dir: string = userConfigDir()): string {
+  // `dir` 理由同 `globalWorkspaceRegistryFile`：**用户级状态一个入口**，测试要能整套换根。
   mkdirSync(dir, { recursive: true })
   return join(dir, 'settings.json')
 }
