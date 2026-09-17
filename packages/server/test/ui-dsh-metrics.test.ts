@@ -299,13 +299,13 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(ruleOf('#ftree')).toContain('padding:8px 0 8px 8px')
     // 缩进：dsh 是嵌套 .level 的 18px；我们是函数算的，判它**是 18**
     expect(UI_JS).toContain("function treeIndent(depth) { return (10 + depth * 18) + 'px' }")
-    expect(UI_JS, '图标带**类型色档**（目录=琥珀，dsh FileTypeIcon）').toContain("svgIcon('dir', fileTone(e.name, true))")
+    expect(UI_JS, '目录图标（新签名：名字 + isDir，字形与色都在 svgIcon 里）').toContain('svgIcon(e.name, true)')
     // 图标必须在**独立一格**里：caret 的 textContent 会被切换（▸/▾），挂在它下面会被冲掉
     // （活体实测：展开后的目录行没有图标了）
     expect(UI_JS, '图标不能挂在 caret 下面').toContain("var icon = el('span', 'fficon', '')")
     expect(UI_JS).toContain("var fico = el('span', 'fficon', '')")
     expect(ruleOf('.frow .fficon')).toContain('display:inline-flex')
-    expect(UI_JS).toContain("svgIcon('file', fileTone(e.name, e.type === 'directory'))")
+    expect(UI_JS).toContain("svgIcon(e.name, e.type === 'directory')")
     expect(ruleOf('.frow .fcaret')).toContain('color:var(--daluo-alias-label-tertiary)')
   })
 
@@ -512,13 +512,18 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
 
 describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览定位行', () => {
   function treeCore3(): {
-    fileTone: (name: string, isDir?: boolean) => string
+    classifyIcon: (name: string, isDir?: boolean) => string
     pathOfInput: (input: unknown) => { path: string; line: number } | null
     relToRoot: (p: string, root: string) => string
   } {
-    const start = UI_JS.indexOf('/* tree-core:start')
-    const end = UI_JS.indexOf('/* tree-core:end */')
-    return new Function(`${UI_JS.slice(start, end)}\nreturn { fileTone: fileTone, pathOfInput: pathOfInput, relToRoot: relToRoot }`)()
+    // 分类函数用的表在 icons-core（48 语言 artwork + 四张分类表）——三个区段一起取
+    const iconsStart = UI_JS.indexOf('/* icons-core:start')
+    const iconsEnd = UI_JS.indexOf('/* icons-core:end */')
+    const start = UI_JS.indexOf('/* classify-core:start')
+    const end = UI_JS.indexOf('/* classify-core:end */')
+    const tradStart = UI_JS.indexOf('/* tree-core:start')
+    const tradEnd = UI_JS.indexOf('/* tree-core:end */')
+    return new Function(`${UI_JS.slice(iconsStart, iconsEnd)}\n${UI_JS.slice(start, end)}\n${UI_JS.slice(tradStart, tradEnd)}\nreturn { classifyIcon: classifyIcon, pathOfInput: pathOfInput, relToRoot: relToRoot }`)()
   }
 
   it('★ 文件类型配色逐条对 dsh 的 FileTypeIcon（目录=**琥珀**、代码=deepseek-500、其余各档）', () => {
@@ -531,24 +536,34 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
     expect(ruleOf('.ft-word')).toContain('color:var(--daluo-static-deepseek-450)')
     expect(ruleOf('.ft-other'), '认不出的扩展名也有档（dsh 的 other）').toContain('color:var(--daluo-static-neutral-bluish-300)')
     // 图标真的带上了色档（否则 CSS 白写）
-    expect(UI_JS).toContain("svgIcon('dir', fileTone(e.name, true))")
-    expect(UI_JS).toContain("svgIcon('file', fileTone(e.name, e.type === 'directory'))")
+    expect(UI_JS, '目录图标（新签名：名字 + isDir）').toContain('svgIcon(e.name, true)')
+    expect(UI_JS).toContain('svgIcon(e.name, e.type === \'directory\')')
   })
 
-  it('★ 类型判定是纯函数：扩展名大小写不敏感、无扩展名走 other、目录优先', () => {
+  it('★ 类型判定是纯函数（2026-09-17 翻面：classifyIcon 的按语言分类接管粗分档）', () => {
     const core = treeCore3()
-    expect(core.fileTone('a.ts')).toBe('ft-code')
-    expect(core.fileTone('README.MD'), '大小写不敏感').toBe('ft-markdown')
-    expect(core.fileTone('index.htm')).toBe('ft-html')
-    expect(core.fileTone('logo.svg')).toBe('ft-image')
-    expect(core.fileTone('book.xlsx')).toBe('ft-excel')
-    expect(core.fileTone('v.mp4')).toBe('ft-video')
-    expect(core.fileTone('paper.pdf')).toBe('ft-pdf')
-    expect(core.fileTone('deck.pptx')).toBe('ft-ppt')
-    expect(core.fileTone('memo.docx')).toBe('ft-word')
-    expect(core.fileTone('LICENSE'), '无扩展名 ≠ 代码').toBe('ft-other')
-    expect(core.fileTone('.env'), '点开头的文件名不当扩展名').toBe('ft-other')
-    expect(core.fileTone('anydir', true), '目录优先于名字').toBe('ft-dir')
+    // 语言档（dsh code-file-types 的四级优先级各验一条）
+    expect(core.classifyIcon('a.ts')).toBe('code:typescript')
+    expect(core.classifyIcon('app.tsx')).toBe('code:react')
+    expect(core.classifyIcon('package.json'), '名字精确规则').toBe('code:node')
+    expect(core.classifyIcon('Dockerfile'), '大小写不敏感 + 名字规则').toBe('code:docker')
+    expect(core.classifyIcon('.gitignore')).toBe('code:git')
+    expect(core.classifyIcon('.env.local'), '前缀规则').toBe('code:env')
+    expect(core.classifyIcon('tab.component.ts'), '后缀规则').toBe('code:angular')
+    expect(core.classifyIcon('main.rs')).toBe('code:rust')
+    // 传统档（dsh FileTypeIcon 的 EXTENSION_TYPES / NAME_TYPES）
+    expect(core.classifyIcon('README.MD'), '大小写不敏感').toBe('markdown')
+    expect(core.classifyIcon('index.htm')).toBe('html')
+    expect(core.classifyIcon('logo.svg')).toBe('image')
+    expect(core.classifyIcon('book.xlsx')).toBe('excel')
+    expect(core.classifyIcon('v.mp4')).toBe('video')
+    expect(core.classifyIcon('paper.pdf')).toBe('pdf')
+    expect(core.classifyIcon('deck.pptx')).toBe('ppt')
+    expect(core.classifyIcon('memo.docx')).toBe('word')
+    expect(core.classifyIcon('sheet.scss'), 'scss 是传统 code 档（不是语言图标）').toBe('code')
+    // 兜底与优先级
+    expect(core.classifyIcon('LICENSE'), '无扩展名 ≠ 代码').toBe('other')
+    expect(core.classifyIcon('anydir', true), '目录优先于名字').toBe('dir')
   })
 
   it('★ 工具行的「看文件」：只认结构化入参，点了打开面板并定位到那一行', () => {
@@ -579,14 +594,18 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
       expect(ruleIn(css, '.ft-dir')).toContain('amber-400')
     })
 
-    it('pathOfInput 改成长度判断（无扩展名也算代码）⇒ 纯函数判据必须红', () => {
-      const start = UI_JS.indexOf('/* tree-core:start')
-      const end = UI_JS.indexOf('/* tree-core:end */')
-      const src = UI_JS.slice(start, end)
-      const mutated = src.replace("return 'ft-other'", "return 'ft-code'")
+    it('兜底档改成 code（无扩展名也算代码）⇒ 纯函数判据必须红', () => {
+      const iconsStart = UI_JS.indexOf('/* icons-core:start')
+      const iconsEnd = UI_JS.indexOf('/* icons-core:end */')
+      const start = UI_JS.indexOf('/* classify-core:start')
+      const end = UI_JS.indexOf('/* classify-core:end */')
+      const tradStart = UI_JS.indexOf('/* tree-core:start')
+      const tradEnd = UI_JS.indexOf('/* tree-core:end */')
+      const src = UI_JS.slice(iconsStart, iconsEnd) + '\n' + UI_JS.slice(start, end) + '\n' + UI_JS.slice(tradStart, tradEnd)
+      const mutated = src.replace("return 'other'", "return 'code'")
       expect(mutated, '变异必须真的改到源码').not.toBe(src)
-      const core = new Function(`${mutated}\nreturn { fileTone: fileTone }`)() as { fileTone: (n: string) => string }
-      expect(core.fileTone('LICENSE')).toBe('ft-code')
+      const core = new Function(`${mutated}\nreturn { classifyIcon: classifyIcon }`)() as { classifyIcon: (n: string) => string }
+      expect(core.classifyIcon('LICENSE')).toBe('code')
     })
 
     it('页面对话目标行时不再高亮 ⇒ 逐行判据必须红', () => {
@@ -709,7 +728,7 @@ describe('片②续：@ 提及菜单（对齐 dsh ui-input-trigger/MenuView）',
     expect(ruleOf('.refrow .rhint'), '平时不显示（不占视觉）').toContain('display:none')
     expect(css).toContain('.refrow.sel .rhint{display:inline-flex}')
     expect(UI_JS).toContain("el('span', 'rhint', '↵ 插入')")
-    expect(UI_JS, '图标走文件类型配色（与文件树同一套）').toContain("svgIcon(c.kind === 'directory' ? 'dir' : 'file', fileTone(base, c.kind === 'directory'))")
+    expect(UI_JS, '图标走文件类型字形（与文件树同一套，2026-09-17 新签名）').toContain("svgIcon(c.path, c.kind === 'directory')")
     // 键盘导航早就有了（不是这一片加的）——判据钉住它仍在（别在改渲染时弄丢）
     expect(UI_JS).toContain('refIndex = (refIndex + 1) % refList.length')
     expect(UI_JS).toContain('refIndex = (refIndex - 1 + refList.length) % refList.length')
@@ -1040,5 +1059,68 @@ describe('变更条（dsh TextPreview 的 .changed/.action，2026-09-17）', () 
     const mutated = css.replace('background:var(--daluo-alias-bg-layer-2);border-bottom:0.5px solid var(--daluo-alias-border-l1)}\n.fchanged span:first-child', 'border-bottom:none}\n.fchanged span:first-child')
     expect(mutated, '变异必须真的改到源码').not.toBe(css)
     expect(ruleIn(mutated, '.fchanged')).not.toContain('border-bottom:0.5px')
+  })
+})
+
+describe('按语言的图标字形（dsh FileTypeIcon + CodeFileIcon 全套，2026-09-17）', () => {
+  function iconsCore(): {
+    artKeys: number; nameKeys: number; extKeys: number; tradExtKeys: number; tradNameKeys: number
+    artValues: string[]; glyphKeys: string[]; folder: string
+  } {
+    const start = UI_JS.indexOf('/* icons-core:start')
+    const end = UI_JS.indexOf('/* icons-core:end */')
+    return new Function(`${UI_JS.slice(start, end)}
+return {
+  artKeys: Object.keys(CODE_ART).length,
+  nameKeys: Object.keys(CODE_NAME).length,
+  extKeys: Object.keys(CODE_EXT).length,
+  tradExtKeys: Object.keys(TRAD_EXT).length,
+  tradNameKeys: Object.keys(TRAD_NAME).length,
+  artValues: Object.values(CODE_ART),
+  glyphKeys: Object.keys(GLYPH.marks),
+  folder: GLYPH.folder,
+}`)()
+  }
+
+  it('★ 冻结表完整性：CODE_ART 48 键、分类表 28/107/49/3；artwork 不含脚本与事件属性', () => {
+    const core = iconsCore()
+    expect(core.artKeys, '语言 logo（dsh CODE_FILE_TYPES 全集）').toBe(48)
+    expect(core.nameKeys).toBe(28)
+    expect(core.extKeys).toBe(107)
+    expect(core.tradExtKeys).toBe(49)
+    expect(core.tradNameKeys).toBe(3)
+    expect(core.glyphKeys.sort()).toEqual(['code', 'excel', 'html', 'image', 'markdown', 'pdf', 'ppt', 'video', 'word'])
+    expect(core.folder.length, '目录形不是空串').toBeGreaterThan(500)
+    // 喂 DOMParser 的只有这张冻结表：静态标记不许夹脚本/事件属性（dsh 包测同款检查）
+    for (const v of core.artValues) {
+      expect(v).not.toMatch(/<script/i)
+      expect(v).not.toMatch(/\son\w+=/)
+      expect(v).not.toContain('`')
+    }
+    // 抽查：不同语言的画真的不同（不是同一张图重彩色）——键是字典序稳定表
+    const ts = /'typescript': '((?:[^'\\]|\\.)*)'/.exec(UI_JS)
+    const rs = /'rust': '((?:[^'\\]|\\.)*)'/.exec(UI_JS)
+    expect(ts, 'typescript 键在冻结表里').not.toBeNull()
+    expect(rs, 'rust 键在冻结表里').not.toBeNull()
+    const typescript = ts?.[1] ?? ''
+    const rust = rs?.[1] ?? ''
+    expect(typescript.length).toBeGreaterThan(200)
+    expect(typescript).not.toBe(rust)
+  })
+
+  it('★ 渲染路线：语言 → 20 方形 logo（实例 id 按渲染计数换）、传统 → 28 文件形 + 白标记、other muted、零 innerHTML 不破', () => {
+    expect(UI_JS).toContain('function classifyIcon(name, isDir)')
+    expect(UI_JS, '语言档判定').toContain("kind.slice(0, 5) === 'code:'")
+    // DOMParser 只喂 CODE_ART（冻结表）；命名空间走拼接（外部地址结构门）
+    expect(UI_JS).toContain("new DOMParser().parseFromString('<svg xmlns=\"' + NS + '\" viewBox=\"0 0 20 20\">' + art + '</svg>', 'image/svg+xml')")
+    expect(UI_JS).toContain('String(CODE_ART[type] || \'\')')
+    expect(UI_JS, '实例 id 每渲染换新（dsh useId 同款）').toContain("'ci' + (++iconSeq)")
+    // 传统：文件身吃色档 + 白色标记；other 无标记 muted 折角
+    expect(UI_JS).toContain("svg.setAttribute('class', 'ft-' + kind)")
+    expect(UI_JS).toContain("'var(--daluo-static-neutral-00)'")
+    expect(UI_JS).toContain("'var(--daluo-static-neutral-400)'")
+    expect(UI_JS, '目录有自己的形（28 盒）').toContain("GLYPH.folderMarkTransform")
+    // 事件渲染路径仍然零 innerHTML（这条红线的原话防的是事件正文）
+    expect(UI_JS).not.toContain('.innerHTML =')
   })
 })
