@@ -925,11 +925,20 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .qrow button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 /* 引用补全弹层（spec/file-reference.md 决策 2）：贴在输入框**上方**（bottom:100%），不按像素猜高度
    ——输入框会随内容/换行变高。 */
-.refs{position:absolute;bottom:100%;left:.6rem;right:.6rem;margin-bottom:.35rem;max-height:13rem;overflow:auto;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.13);z-index:5}
-.refrow{display:flex;gap:.5rem;align-items:baseline;padding:.28rem .55rem;cursor:pointer;font:12px var(--daluo-font-family-code)}
-.refrow:hover,.refrow.sel{background:var(--soft)}
-.refrow .rkind{flex:none;color:var(--muted);font-size:11px}
-.refrow .rpath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* @ 提及菜单（逐条对 dsh 'ui-input-trigger/src/client/MenuView.module.css'，2026-09-17）：
+   容器 'bottom: calc(100% + 4px)'、左右贴齐输入卡片、'max-height:400px'、**4px 内边距**、圆角 **20px**、
+   底走 'specific-menu'、分离靠 'elevation-prominent'（描边起头的柔光，不是粗阴影）、**没有边框**；
+   行 'min-height:40px' / 'padding:8px 10px' / 'gap:8px' / 圆角 10px / **14px 正文字体**（改前是 12px 等宽），
+   选中行底色 'interactive-bg-hover'；图标 16px（我们用**文件类型配色**那套），路径靠右、dimmed、省略号。 */
+.refs{position:absolute;bottom:calc(100% + 4px);left:0;right:0;box-sizing:border-box;max-height:400px;overflow:auto;padding:4px;display:flex;flex-direction:column;background:var(--daluo-specific-menu);border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);z-index:5}
+.refrow{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;box-sizing:border-box;padding:8px 10px;border-radius:10px;background:transparent;cursor:pointer;font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary)}
+.refrow:hover,.refrow.sel{background:var(--daluo-alias-interactive-bg-hover)}
+.refrow .ricon{flex:none;display:inline-flex;align-items:center;width:16px;height:16px;color:var(--daluo-alias-label-tertiary)}
+.refrow .rname{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refrow .rpath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-tertiary)}
+/* 提示只在**选中行**出现（dsh '.item.active .drillHint' 的机制）：平时不占视觉 */
+.refrow .rhint{display:none;padding:0 5px;border-radius:4px;background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-caption);font-size:11px;line-height:18px}
+.refrow.sel .rhint{display:inline-flex}
 .refnote{font-size:11px;color:var(--muted);padding:.3rem .55rem}
 /* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
    光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
@@ -3300,8 +3309,13 @@ export const UI_JS = `(function () {
     box.hidden = false
     refList.forEach(function (c, i) {
       var row = el('div', 'refrow' + (i === refIndex ? ' sel' : ''))
-      row.appendChild(el('span', 'rkind', c.kind === 'directory' ? '目录' : '文件'))
-      row.appendChild(el('span', 'rpath', c.path + (c.kind === 'directory' ? '/' : '')))
+      var base = c.path.split('/').pop() || c.path
+      var icon = el('span', 'ricon', '')
+      icon.appendChild(svgIcon(c.kind === 'directory' ? 'dir' : 'file', fileTone(base, c.kind === 'directory')))
+      row.appendChild(icon)
+      row.appendChild(el('span', 'rname', base + (c.kind === 'directory' ? '/' : '')))
+      row.appendChild(el('span', 'rpath', c.path.split('/').slice(0, -1).join('/')))
+      row.appendChild(el('span', 'rhint', '↵ 插入'))
       row.onclick = function () { acceptRef(i) }
       box.appendChild(row)
     })
