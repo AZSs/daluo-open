@@ -1019,3 +1019,26 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
     })
   })
 })
+
+describe('变更条（dsh TextPreview 的 .changed/.action，2026-09-17）', () => {
+  it('★ announce 不 apply：一行提示条 + 右侧重载钮，样式逐条同 dsh', () => {
+    const bar = ruleOf('.fchanged')
+    expect(bar, 'flex 行 + gap 10').toContain('display:flex')
+    expect(bar).toContain('gap:10px')
+    expect(bar, '6px 10px 内边距').toContain('padding:6px 10px')
+    expect(bar, '12px secondary').toContain('font-size:12px')
+    expect(bar, 'layer-2 底').toContain('background:var(--daluo-alias-bg-layer-2)')
+    expect(bar, '底缘 0.5px l1').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l1)')
+    const act = ruleOf('.fchanged .action')
+    expect(act, '4px 10px 内边距').toContain('padding:4px 10px')
+    expect(act, '13px 次要档').toContain('font-size:var(--daluo-content-font-size-secondary,13px)')
+    expect(act, '6px 圆角 + 0.5px l2 描边').toContain('border:0.5px solid var(--daluo-alias-border-l2)')
+    expect(act).toContain('border-radius:6px')
+    expect(ruleOf('.fchanged .action:hover'), '悬停 layer-3').toContain('background:var(--daluo-alias-bg-layer-3)')
+  })
+  it('变异对照：提示条退回纯文本（去底缘与底色）⇒ 判据必须红', () => {
+    const mutated = css.replace('background:var(--daluo-alias-bg-layer-2);border-bottom:0.5px solid var(--daluo-alias-border-l1)}\n.fchanged span:first-child', 'border-bottom:none}\n.fchanged span:first-child')
+    expect(mutated, '变异必须真的改到源码').not.toBe(css)
+    expect(ruleIn(mutated, '.fchanged')).not.toContain('border-bottom:0.5px')
+  })
+})

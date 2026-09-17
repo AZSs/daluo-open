@@ -60,6 +60,12 @@ export interface FilePage {
   offset: number
   eof: boolean
   bytes?: number
+  /**
+   * 读到这份内容时文件的**版本**（mtimeMs）。预览端「变更条」的依据：再探一次
+   * （`statWorkspaceVersion`）对得上 ⇒ 磁盘上还是你看的那份；对不上 ⇒ 出条（dsh TextPreview
+   * 的 `.changed`）。announce 不 apply——读者手里那份不动，重不重载由他点。
+   */
+  version?: number
 }
 
 /** `realpath` 的可空包装（路径还不存在时不抛）。 */
@@ -231,7 +237,26 @@ export async function readWorkspaceText(
   }
   const text = lines.join('\n')
   if (text.includes('\0')) throw new FileApiError(415, 'not-text', `${rel} 含 NUL 字节（二进制）`)
-  return { path: rel, text, lines: lines.length, offset, eof, bytes: followed.size }
+  return { path: rel, text, lines: lines.length, offset, eof, bytes: followed.size, version: followed.mtimeMs }
+}
+
+/**
+ * 只探不读（stat-only）：给「变更条」用的轻量探针——预览着的文件在磁盘上还是不是打开时的那份。
+ * 同一道路径门（`resolveWorkspacePath`）与同一套错误码（404 / 400 not-regular-file），不带内容。
+ */
+export async function statWorkspaceVersion(root: string, rel: string): Promise<{ version: number; size: number }> {
+  if (rel.trim() === '') throw new FileApiError(400, 'bad-request', 'path 必填（相对工作区根的文件路径）')
+  const file = await resolveWorkspacePath(root, rel)
+  let link
+  try {
+    link = await lstat(file)
+  } catch {
+    throw new FileApiError(404, 'not-found', `没有这个文件：${rel}`)
+  }
+  if (!link.isFile() && !link.isSymbolicLink()) throw new FileApiError(400, 'not-regular-file', `${rel} 不是常规文件`)
+  const followed = await stat(file)
+  if (!followed.isFile()) throw new FileApiError(400, 'not-regular-file', `${rel} 解析后不是常规文件`)
+  return { version: followed.mtimeMs, size: followed.size }
 }
 
 /** 把 `FileApiError` 映射成响应；其它错误如实 500（不伪装成用户错误）。 */

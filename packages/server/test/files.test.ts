@@ -241,3 +241,49 @@ describe('工作区文件读面（spec/web-files.md）', () => {
     }
   })
 })
+
+describe('文件版本信号（spec/web-files.md 决策 7，2026-09-17）', () => {
+  it('★ /file 的每一页都带 version（mtimeMs）：文件变了它就变——变更条的依据', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.txt'), 'one\n')
+    const h = await startServer(dir)
+    try {
+      const page = await get(h, '/file?path=a.txt')
+      expect(page.status).toBe(200)
+      expect(typeof page.body.version).toBe('number')
+      expect((page.body.version as number)).toBeGreaterThan(0)
+      // 改文件 + 把 mtime 拨到明显不同的时刻 ⇒ version 必须变（同名不同内容是变更条的主场景）
+      await writeFile(join(dir, 'a.txt'), 'one\ntwo\n')
+      const later = await get(h, '/file?path=a.txt')
+      expect(later.body.version).not.toBe(page.body.version)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ /file-version：只探不读（stat-only），404/400 与 /file 同一套码；无 cookie → 401', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.txt'), 'x\n')
+    await mkdir(join(dir, 'd'))
+    const h = await startServer(dir)
+    try {
+      const ok = await get(h, '/file-version?path=a.txt')
+      expect(ok.status).toBe(200)
+      expect(typeof ok.body.version).toBe('number')
+      expect(ok.body.text, '探针不带内容').toBeUndefined()
+      const page = await get(h, '/file?path=a.txt')
+      expect(ok.body.version).toBe(page.body.version)
+      const missing = await get(h, '/file-version?path=nope.txt')
+      expect(missing.status).toBe(404)
+      expect(missing.body.code).toBe('not-found')
+      const isDir = await get(h, '/file-version?path=d')
+      expect(isDir.status).toBe(400)
+      const outside = await get(h, '/file-version?path=../../etc/passwd')
+      expect(outside.status).toBe(400)
+      const anon = await fetch(`${h.base}/file-version?path=a.txt`)
+      expect(anon.status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  })
+})

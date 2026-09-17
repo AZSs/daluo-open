@@ -1143,6 +1143,12 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 /* 逐行渲染（dsh TextPreview 的 .line/.lineTarget）：行内 10px 缩进在**每一行**上（不是整块），
    目标行（从工具行「看文件」跳过来时带的行号）给一层 interactive-bg-hover 底。 */
 #fview .fline{display:block;padding:0 10px}
+/* ── 变更条（逐条对 dsh 'ui-sidebar-documentpreview/src/client/TextPreview.module.css' 的
+   .changed / .action，2026-09-17）：announce 不 apply——读者手里那份不动，重不重载由他点。 */
+.fchanged{display:flex;flex:0 0 auto;gap:10px;align-items:center;margin:0;padding:6px 10px;color:var(--daluo-alias-label-secondary);font-size:12px;background:var(--daluo-alias-bg-layer-2);border-bottom:0.5px solid var(--daluo-alias-border-l1)}
+.fchanged span:first-child{flex:1;min-width:0}
+.fchanged .action{flex:none;padding:4px 10px;color:var(--daluo-alias-label-primary);font-size:var(--daluo-content-font-size-secondary,13px);white-space:normal;background:var(--daluo-alias-bg-layer-2);border:0.5px solid var(--daluo-alias-border-l2);border-radius:6px;cursor:pointer}
+.fchanged .action:hover{background:var(--daluo-alias-bg-layer-3)}
 #fview .fline.target{background:var(--daluo-alias-interactive-bg-hover)}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
@@ -2469,6 +2475,8 @@ export const UI_JS = `(function () {
       if (seen.has(ev.seq)) return
       seen.add(ev.seq)
       render(ev)
+      // 模型可能动了文件（改/写/删都是 tool）：预览开着的文件探一眼磁盘版本（决策 7 变更条）
+      if (ev.type === 'tool-call' || ev.type === 'tool/result') scheduleVersionProbe()
     }
     es.addEventListener('note', function (m) { note(m.data) })
     // 进行中的流式：只有**真在跑**才订阅（空闲会话不必挂一条通道）
@@ -4062,8 +4070,13 @@ export const UI_JS = `(function () {
   function openFile(rel, opts) {
     fileText = ''
     fileNext = 1
+    fileShown = rel // 变更探针盯着的就是它（决策 7）
+    fileVersion = 0
+    versionSeq += 1 // 在飞的探针作废：换预览对象了
     var box = $('fview')
     box.textContent = ''
+    var bar = changedBar() // 变更条常驻骨架（隐藏）：探针发现磁盘上换了内容/文件没了 ⇒ showChanged 画它
+    box.appendChild(bar)
     var pathRow = el('div', 'fpath2')
     var cut = rel.lastIndexOf('/')
     if (cut > 0) pathRow.appendChild(el('span', 'fpdir', rel.slice(0, cut + 1)))
@@ -4089,6 +4102,7 @@ export const UI_JS = `(function () {
           return
         }
         var j = res.j
+        if (typeof j.version === 'number') fileVersion = j.version // 打开这份内容时的磁盘版本（变更条的比对基准）
         if (j.lines > 0) {
           fileText += (fileText === '' ? '' : '\\n') + j.text
           fileNext = j.offset + j.lines
@@ -4112,6 +4126,63 @@ export const UI_JS = `(function () {
     }
     more.onclick = load
     load()
+  }
+
+  /* version-core:start —— 纯函数区段：变更探针的判定（判据拿这段源码跑真输入）。 */
+  /**
+   * 探针结果 → 变更条画不画、画哪种（对齐 dsh TextPreview 的 changed 条判定）：
+   * same=磁盘上还是打开时那份；changed=换了新内容；gone=文件不在了（删/改名）；
+   * unknown=探不到（**不吓人**——面板里那份仍是打开时读到的，探针失败不该谎报变更）。
+   */
+  function probeVerdict(status, version, loadedVersion) {
+    if (status === 404) return 'gone'
+    if (status !== 200 || typeof version !== 'number') return 'unknown'
+    if (typeof loadedVersion !== 'number' || loadedVersion <= 0) return 'unknown'
+    return version === loadedVersion ? 'same' : 'changed'
+  }
+  /* version-core:end */
+
+  /**
+   * 变更条（spec/web-files.md 决策 7，2026-09-17）：预览着的文件在磁盘上变了/没了 ⇒ 顶部出一条。
+   * **announce 不 apply**（dsh 原话：the reader keeps the text they are looking at）——
+   * 页面里那份不动，重不重载由用户点。触发信号是会话里的 tool 事件（模型改文件是主场景；
+   * 我们没有 fs 监听流——真相在会话日志里，文件变动不是事件，探针就是「事件→主动再看一眼」的桥）。
+   */
+  var fileShown = '', fileVersion = 0, versionTimer = null, versionSeq = 0
+  function changedBar() {
+    var bar = el('p', 'fchanged')
+    bar.id = 'fchanged'
+    bar.hidden = true
+    return bar
+  }
+  function showChanged(kind) {
+    var bar = $('fchanged')
+    if (bar === null) return
+    bar.textContent = ''
+    bar.appendChild(el('span', '', kind === 'gone' ? '文件不在了（可能被删或改名），下面还是你打开时的那份。' : '文件已更新，当前显示为旧内容。'))
+    var btn = el('button', 'action', '重新载入')
+    btn.type = 'button'
+    btn.onclick = function () { if (fileShown !== '') openFile(fileShown) }
+    bar.appendChild(btn)
+    bar.hidden = false
+  }
+  /** 防抖 800ms：一回合里 tool 事件成串来，探一次就够（面板没开/没在预览就不探）。 */
+  function scheduleVersionProbe() {
+    if ($('files-panel').hidden || fileShown === '') return
+    if (versionTimer !== null) clearTimeout(versionTimer)
+    versionTimer = setTimeout(function () { versionTimer = null; probeVersion() }, 800)
+  }
+  function probeVersion() {
+    if ($('files-panel').hidden || fileShown === '') return
+    var rel = fileShown
+    var seq = ++versionSeq
+    fetch('/file-version?path=' + encodeURIComponent(rel)).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      if (seq !== versionSeq || rel !== fileShown) return // 过期应答：换了预览对象，别画旧文件的条
+      var verdict = probeVerdict(res.status, res.j.version, fileVersion)
+      if (verdict === 'changed' || verdict === 'gone') showChanged(verdict)
+    }).catch(function () { /* 探不到就算了：预览的还是打开时那份（probeVerdict 的 unknown 档） */ })
   }
 
   /**
