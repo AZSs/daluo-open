@@ -246,9 +246,14 @@ describe('设计 token 层（dsh 逐字移植）', () => {
 
     it('变异：去掉一条配对 ⇒ 配对判据必须红（且只红这一条规则）', () => {
       const src = css
-      const mutated = src.replace('border-radius:999px;corner-shape:round;padding:.05rem .5rem', 'border-radius:999px;padding:.05rem .5rem')
+      // 锚点要**唯一**：原先写的是 `.hero .hero-tips span` 那条的后半截，而那条规则在 2026-09-17 的
+      // hero 对齐里被撤掉了 ⇒ 同样的片段现在只命中 `button.chip`（第一条 chip 规则）。改成显式打 chip。
+      const mutated = src.replace(
+        'button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round',
+        'button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px',
+      )
       expect(mutated, '变异必须真的改到源码').not.toBe(src)
-      expect(unpairedFullRound(mutated)).toEqual(['.hero .hero-tips span'])
+      expect(unpairedFullRound(mutated)).toEqual(['button.chip'])
     })
   })
 

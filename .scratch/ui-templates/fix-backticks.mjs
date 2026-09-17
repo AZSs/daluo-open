@@ -53,6 +53,25 @@ const first = clean(src, sOpen, sClose)
 const second = clean(first.out, jOpen + 1, jClose, keep)
 const total = first.changed + second.changed
 
+/**
+ * ③ 体检第二项：模板里**无效的转义序列**（`\s`/`\d`/`\w`/`\.`/`\/` 这类在模板字面量里会被煮成裸字符：
+ * `\s` → `s`、`\/` → `/`）。它们**不会**让 tsc 报错，却会让发出去的 JS 语义变了
+ * （2026-09-17：`shortTail` 的 `/\s+/` 变成 `/s+/`，判据当场红）。这里只在两处模板区间内扫。
+ */
+function invalidEscapes(text, from, to) {
+  const bad = []
+  // 单个反斜杠（前面不是反斜杠）+ 一个**非法**转义字符 ⇒ 会被模板煮成裸字符
+  // （`\\s` 这种双反斜杠是对的，不该报——第一版正则写反了，报了 6 处假阳性）
+  const re = /(?<!\\)\\(?![\\`$nrtbfv0'"xu])/g
+  for (const m of text.slice(from, to).matchAll(re)) {
+    const at = from + m.index
+    const ch = text[at + 1]
+    const line = text.slice(0, at).split('\n').length
+    bad.push(`第 ${line} 行 \\${ch}`)
+  }
+  return [...new Set(bad)]
+}
+
 // ③ 体检：把导出的 UI_JS 落盘跑 node --check（模板转义错了这里必红）
 if (!process.argv.includes('--check')) {
   try {
@@ -64,6 +83,14 @@ if (!process.argv.includes('--check')) {
     const { execFileSync } = await import('node:child_process')
     execFileSync(process.execPath, ['--check', tmp], { stdio: 'pipe' })
     console.log('发出去的 UI_JS 语法检查：通过 ✓（' + js.split('\n').length + ' 行）')
+    const bad = invalidEscapes(src, sOpen, sClose).concat(invalidEscapes(src, jOpen + 1, jClose))
+    if (bad.length > 0) {
+      console.log('模板里的无效转义：' + bad.length + ' 处 ✗ —— ' + bad.slice(0, 6).join(' / '))
+      console.log('  （模板字面量里 \\s 会被煮成 s：要发出 \\s 就得在源码里写 \\\\s）')
+      process.exitCode = 1
+    } else {
+      console.log('模板里的无效转义：0 ✓')
+    }
   } catch (e) {
     console.log('发出去的 UI_JS 语法检查：失败 ✗ —— ' + String(e.stderr || e.message).split('\n').slice(0, 4).join(' / '))
     process.exitCode = 1
