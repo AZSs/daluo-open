@@ -1013,7 +1013,7 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
     是透明底。可靠顺序是 **计算样式 → 受控对照条 → 肉眼看整页**。
   - **活体**：亮暗两版整页截图 + 头部胶囊 + 对照条（`.scratch/dsh-style-port/shots/`），
     计算样式 `--fg`=`alias-label-primary`、胶囊 `corner-shape:round`、8px 圆角 `superellipse(1.5)`。
-- [x] **② 会话区 / 输入栏的度量对齐**（`hash 待回填`）——逐条取自 dsh 组件 CSS：内容列宽（clamp 680/64%/920
+- [x] **② 会话区 / 输入栏的度量对齐**（`9d2a08c`）——逐条取自 dsh 组件 CSS：内容列宽（clamp 680/64%/920
   + 卡片 = 列宽+32）、用户气泡（22px 圆角 / 10×16 内边距 / `specific-bubble` / 行高 22px+delta / 栈宽 min(0.702,82%)）、
   次要文本档（13px + 18px+delta-secondary + `label-tertiary`）、composer **卡片**（22px 圆角 + `input-major` +
   `elevation-soft` + 顶距 8 + 行距 12）、输入区（无边框 / min-height 52 / caret 用 business 色 / **高度随内容自增**）、
