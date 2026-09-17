@@ -385,7 +385,7 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
   }, 60_000)
 
   it('★ 活跃目标下 class 档放宽：同工具变参 20 次不停（预算兜），无目标则 16 次就停', async () => {
-    // 无目标对照：20 次变参 → class 档 16 先到 → repeat-loop
+    // 无目标对照（也即**目标模式缺省关的普通会话**）：20 次变参 → class 档 16 先到 → repeat-loop
     const plain = await tempLogFile()
     const d1 = new Context()
     const r1 = await new AgentRunner().run({
@@ -416,6 +416,9 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
       prompt: '一直干', sessionId: 's2', logFile: goalLogFile, decision: d2, tools: [stubShell],
       llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
       budget: { maxTurns: 21 },
+      // 目标模式开：`goal` 工具才在（2026-09-16 起缺省关）。**放宽的前提是会话里真有活跃目标**——
+      // 现在目标只能由模型/用户建立（不再从 prompt 代建），所以对照与实验的差别就是「有没有建目标」。
+      requireGoalCompletion: true,
     })
     expect(r2.stopReason).toBe('budget-turns') // 20 次类重复没触发熔断（goal 放宽生效）
     await d2.fiber.dispose()

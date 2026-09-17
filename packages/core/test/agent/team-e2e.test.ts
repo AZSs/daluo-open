@@ -101,8 +101,8 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       llm,
       decision,
       enableTeam: true,
-      // 本用例测「共享 Root 日志」语义（派活/任务板/认领）；完成契约有自己的 E2E
-      // （goal-completion.test.ts）——Lead 派完成员也要显式声明完成，那是另一条判据，会改变调用数。
+      // 本用例测「共享 Root 日志」语义（派活/任务板/认领）；目标模式有自己的 E2E
+      // （goal-completion.test.ts）——Lead 派完成员也要显式表态完成，那是另一条判据，会改变调用数。
       requireGoalCompletion: false,
     })
 

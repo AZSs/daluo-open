@@ -362,6 +362,12 @@ body{background:var(--bg,#fff)}
         <span class="setctl" id="set-process"
           ><button class="seg" data-v="fold">折成一行</button><button class="seg" data-v="expand">全摊开</button></span>
       </div>
+      <div class="setrow"><span class="setlabel">目标模式</span>
+        <span class="setctl" id="set-goal"
+          ><button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button></span>
+        <span class="fnote">开了才有「目标」这一步：模型会为目标建条目，并在收尾时显式宣布完成/受阻。缺省关——
+          随便问一句或只探查仓库不该被催着表态（对齐 codex 的「只在明确要求时才建目标」）</span>
+      </div>
       <div class="setrow"><span class="setlabel">权限档</span>
         <span class="setctl"><b id="set-profile"></b><span class="fnote">由启动环境决定（<code>DALUO_PROFILE</code>），网页里不给改——放宽自己的权限该是一次显式决定</span></span>
       </div>
@@ -399,7 +405,7 @@ export const UI_JS = `(function () {
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
   // 偏好是**用户**的，不是某台浏览器的；这也是设置面板存在的意义）
-  var prefs = { theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold' }
+  var prefs = { theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold', goalMode: 'off' }
 
   /** 把一条偏好画到界面上（加载与修改后都走它——**一处生效**，不散落）。 */
   function applyPrefs() {
@@ -409,6 +415,7 @@ export const UI_JS = `(function () {
     setSeg('set-theme', prefs.theme)
     setSeg('set-busy', prefs.sendWhileBusy)
     setSeg('set-process', prefs.processDisplay)
+    setSeg('set-goal', prefs.goalMode)
     syncSend() // 运行中发送的档位变了 ⇒ 主/副键的语义跟着变
   }
   function setSeg(id, value) {
@@ -423,6 +430,7 @@ export const UI_JS = `(function () {
       prefs.fontSize = j.values.fontSize
       prefs.sendWhileBusy = j.values.sendWhileBusy
       prefs.processDisplay = j.values.processDisplay
+      prefs.goalMode = j.values.goalMode
       $('set-profile').textContent = j.profile === null ? '（未设：按缺省）' : j.profile
       $('set-file').textContent = j.file
       applyPrefs()
@@ -438,6 +446,7 @@ export const UI_JS = `(function () {
         prefs.fontSize = res.j.values.fontSize
         prefs.sendWhileBusy = res.j.values.sendWhileBusy
         prefs.processDisplay = res.j.values.processDisplay
+        prefs.goalMode = res.j.values.goalMode
         applyPrefs()
       })
       .catch(function (e) { note('设置没存上：' + e) })
@@ -2266,6 +2275,7 @@ export const UI_JS = `(function () {
   segClick('set-theme', 'theme')
   segClick('set-busy', 'sendWhileBusy')
   segClick('set-process', 'processDisplay')
+  segClick('set-goal', 'goalMode') // 目标模式（缺省关；开了才有「目标」这一步）
   $('font-dec').onclick = function () { setPref({ fontSize: stepFont(prefs.fontSize, -1) }) }
   $('font-inc').onclick = function () { setPref({ fontSize: stepFont(prefs.fontSize, 1) }) }
   $('set-copy').onclick = function () { copyText($('set-file').textContent, $('set-copy')) }

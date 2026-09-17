@@ -27,6 +27,8 @@ function parseResume(argv: string[]): string | undefined {
 
 export interface ChatLoopOptions {
   logFile: string
+  /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关，`DALUO_GOAL=1` 开。 */
+  requireGoalCompletion?: boolean
   /** 验证者预算（spec/a2-plan-goal.md A2b-6）：缺省 60 轮 / 10 分钟——它是阻塞式调用，上限=父级墙钟。 */
   verifyBudget?: import('@daluo/core').RunBudget
   /** 会话 id（新会话用 s-<ts>；续跑时 runner 自动用历史 sessionId，此值仅新会话生效）。 */
@@ -308,6 +310,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       llm,
       decision,
       tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
+      requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
       // 中断（G1）：一次 Ctrl-C 中断当前回合（打印提示），两次退出
       interrupt: new InterruptController({
         exit: () => process.exit(0),

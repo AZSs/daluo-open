@@ -10,7 +10,6 @@ import {
   activeGoal,
   claimsUnverified,
   createCompletionGuardStep,
-  declaredThisRun,
   describeUnconfirmed,
   goalUnconfirmed,
   inspectCompletion,
@@ -19,7 +18,6 @@ import {
   isVerificationCommand,
   ranVerificationCommand,
   unverifiableDeclarations,
-  runObjective,
   DEFAULT_COMPLETION_NUDGES,
   DEFAULT_VERIFY_PATTERNS,
   type VerificationTools,
@@ -209,7 +207,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 })
 
@@ -218,15 +216,17 @@ describe('inspectCompletion（两条契约合成）', () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, unverifiedClaimed: false, independentMissing: false })
   })
 
-  it('两条都不满足 → 同时报（改过文件 + 目标活跃）', async () => {
+  it('两条都不满足 → 同时报（改过文件 + 目标活跃）——**目标模式开着**才有 goalActive', async () => {
     const { log, a } = await makeLog()
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
-    expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false })
+    expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, goalMode: true, verification: TOOLS }))
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, unverifiedClaimed: false, independentMissing: false })
+    // **对照**：不传 goalMode（缺省关）⇒ 同一份日志里 goalActive 为 false（关掉就是不催表态）
+    expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }).goalActive).toBe(false)
   })
 })
 
@@ -257,7 +257,7 @@ describe('completion-guard step', () => {
   it('★ 活跃目标 → 回归 request + 纠正消息（点名目标与两种显式表态）', async () => {
     const { log, a } = await makeLog()
     await a.goal('active', '实现 divide')
-    const step = createCompletionGuardStep()
+    const step = createCompletionGuardStep({ goalMode: true }) // 目标模式**用户显式开启**（缺省关）
     expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'goal-incomplete-nudged-1' })
     const msg = corrections(log)[0]!
     expect(msg).toContain('实现 divide')
@@ -284,7 +284,7 @@ describe('completion-guard step', () => {
     const { log, a } = await makeLog()
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
-    const step = createCompletionGuardStep({ verification: TOOLS })
+    const step = createCompletionGuardStep({ verification: TOOLS, goalMode: true })
     expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'verification-missing-nudged-1' })
     const msg = corrections(log)[0]!
     expect(msg).toContain('status=completed')
@@ -314,7 +314,7 @@ describe('completion-guard step', () => {
   it('maxNudges=0 → 一次都不提醒（直接如实收尾）', async () => {
     const { log, a } = await makeLog()
     await a.goal('active')
-    const step = createCompletionGuardStep({ maxNudges: 0 })
+    const step = createCompletionGuardStep({ maxNudges: 0, goalMode: true })
     expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'incomplete-abandoned' })
     expect(corrections(log)).toHaveLength(0)
   })
@@ -322,20 +322,17 @@ describe('completion-guard step', () => {
   it('next 可配（默认 request）', async () => {
     const { log, a } = await makeLog()
     await a.goal('active')
-    expect(await createCompletionGuardStep({ next: 'custom' }).run({}, log)).toMatchObject({ next: 'custom' })
+    expect(await createCompletionGuardStep({ next: 'custom', goalMode: true }).run({}, log)).toMatchObject({ next: 'custom' })
   })
 })
 
-describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创建目标」绕过）', () => {
+describe('目标模式（**用户显式开启**，缺省关）：只在有活跃目标时要求表态', () => {
   const ACTIONS = ['edit', 'write_file', 'multiedit', 'bash', 'spawn_teammate']
 
-  it('actionsPerformed / declaredThisRun：按动作与终态事件判定，与模型是否 create goal 无关', async () => {
+  it('actionsPerformed：按动作判定（非只读工具调用即算「动过手」）', async () => {
     const { log, a } = await makeLog()
     await a.toolCall('c1', 'edit', { path: '/p/src/a.ts' })
     expect(actionsPerformed(log.snapshot(), ACTIONS)).toBe(true)
-    expect(declaredThisRun(log.snapshot())).toBe(false)
-    await a.goal('completed')
-    expect(declaredThisRun(log.snapshot())).toBe(true)
   })
 
   it('只读动作不算（read_file/grep 不触发声明要求）', async () => {
@@ -344,27 +341,34 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
     expect(actionsPerformed(log.snapshot(), ACTIONS)).toBe(false)
   })
 
-  it('runObjective：取本轮第一条非纠正 user 消息（截断 200）', async () => {
-    const { log, a } = await makeLog()
-    await a.user('把 divide 实现好')
-    await a.user('[system 纠正] 忽略我')
-    expect(runObjective(log.snapshot())).toBe('把 divide 实现好')
-    const { log: long, a: a2 } = await makeLog()
-    await a2.user('x'.repeat(300))
-    expect(runObjective(long.snapshot())).toHaveLength(201) // 200 + 省略号
-  })
-
-  it('★ 动过手但没声明完成（且无目标）→ harness 代建目标 + 提醒，而不是放行', async () => {
+  it('★ 动过手但没声明完成（且无目标）→ **放行、不代建**（缺省关；这正是用户要的行为）', async () => {
+    // 2026-09-16 改判：以前这里会 harness 代建目标 + 发纠正。三家上游实读都没有这种"动手即契约"
+    // （codex：create_goal only when explicitly requested / do not infer goals from ordinary tasks），
+    // 所以现在缺省放行。**注意**：这一条与"改过文件要验证"是两回事，后者仍然拦（见上面那组用例）。
     const { log, a } = await makeLog()
     await a.user('跑一下构建')
     await a.toolCall('c1', 'bash', { command: 'npm run build' })
     const step = createCompletionGuardStep({ actionTools: ACTIONS })
-    expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'completion-undeclared-nudged-1' })
-    // 目标由 harness 建立（客观来源是本轮 prompt，不是模型自觉）
-    expect(log.state.goal?.status).toBe('active')
-    expect(log.state.goal?.objective).toBe('跑一下构建')
-    expect(log.state.goal?.goalId).toMatch(/^g-auto-/)
-    expect(corrections(log)[0]).toContain('没有显式声明完成')
+    expect(await step.run({}, log)).toEqual({ next: 'end', reason: 'no-goal' })
+    expect(log.state.goal, '不再代建目标').toBeUndefined()
+    expect(corrections(log)).toHaveLength(0)
+  })
+
+  it('★ 目标模式关时，**日志里已有活跃目标也不催表态**（关掉就是关掉）', async () => {
+    const { log, a } = await makeLog()
+    await a.goal('active', '以前开目标模式时建的')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+      .toEqual({ next: 'end', reason: 'confirmed-active' })
+  })
+
+  it('★ 目标模式开但**模型没建目标**：也不代建（目标由模型/用户决定，不由 harness 推）', async () => {
+    const { log, a } = await makeLog()
+    await a.user('跑一下构建')
+    await a.toolCall('c1', 'bash', { command: 'npm run build' })
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS, goalMode: true }).run({}, log))
+      .toEqual({ next: 'end', reason: 'no-goal' })
+    expect(log.state.goal).toBeUndefined()
   })
 
   it('★ 本轮显式声明完成 → 放行（不再要求）', async () => {
@@ -372,7 +376,7 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
     await a.user('跑一下构建')
     await a.toolCall('c1', 'bash', { command: 'npm run build' })
     await a.goal('completed')
-    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS, goalMode: true }).run({}, log))
       .toEqual({ next: 'end', reason: 'confirmed-completed' })
   })
 
@@ -381,7 +385,7 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
     await a.user('跑一下构建')
     await a.toolCall('c1', 'bash', { command: 'npm run build' })
     await a.goal('blocked')
-    expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
+    expect(await createCompletionGuardStep({ actionTools: ACTIONS, goalMode: true }).run({}, log))
       .toEqual({ next: 'end', reason: 'confirmed-blocked' })
   })
 
@@ -402,12 +406,12 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
       .toEqual({ next: 'end', reason: 'no-goal' })
   })
 
-  it('已有活跃目标时不重复代建（沿用模型自己的目标与措辞）', async () => {
+  it('有活跃目标（模型自设）时：沿用它的措辞催表态，且**不会多出目标事件**（没有代建这回事）', async () => {
     const { log, a } = await makeLog()
     await a.user('跑一下构建')
     await a.goal('active', '模型自设的目标')
     await a.toolCall('c1', 'bash', { command: 'npm run build' })
-    const step = createCompletionGuardStep({ actionTools: ACTIONS })
+    const step = createCompletionGuardStep({ actionTools: ACTIONS, goalMode: true })
     expect(await step.run({}, log)).toEqual({ next: 'request', reason: 'goal-incomplete-nudged-1' })
     expect(log.state.goal?.objective).toBe('模型自设的目标')
     expect(log.snapshot().filter((e) => e.type === 'goal/set')).toHaveLength(1)
@@ -424,22 +428,16 @@ describe('动作 → 必须显式声明完成（A2b-3：契约不可被「不创
 describe('describeUnconfirmed（写进返回文本的说明）', () => {
   it('完成未被确认时点名原因与补救动作', () => {
     const goal: Goal = { goalId: 'g1', objective: '实现 divide', status: 'active' }
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, goal)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, unverifiedClaimed: false, independentMissing: false }, goal)
     expect(text).toContain('实现 divide')
     expect(text).toContain('status=completed')
     expect(text).toContain('完成未被确认')
   })
 
   it('只有验证缺失时也如实说明', () => {
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, declarationMissing: false, unverifiedClaimed: false, independentMissing: false }, undefined)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('未检测到')
     expect(text).toContain('验证')
-  })
-
-  it('动过手却未声明（目标由 harness 代建）也如实说明', () => {
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: false, independentMissing: false }, undefined)
-    expect(text).toContain('没有显式声明完成')
-    expect(text).toContain('harness 已代为建立目标')
   })
 })
 
@@ -482,7 +480,7 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(true)
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, declarationMissing: true, unverifiedClaimed: true, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, unverifiedClaimed: true, independentMissing: false })
   })
 
   it('文本自述未验证但**已跑过**成功验证 → 不触发（自述被证据覆盖）', async () => {
@@ -493,7 +491,6 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     await a.text('结论：留 A（早期版本未实测的部分已补测）')
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(false)
-    expect(c.declarationMissing).toBe(false)
   })
 
   it('没动过手（只读轮次）→ 不触发（不因一句话去打扰问答）', async () => {

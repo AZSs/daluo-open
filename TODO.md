@@ -939,6 +939,56 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
 
 **对比清单到此全部收尾**（第一梯队 4/4 + 第二梯队除两个受契约限制的之外全部；那两个见下）。
 
+## 用户实测反馈 2（2026-09-16）——目标模式不该是默认（`hash 待回填`）
+
+- [x] **普通输入就被套上目标模式**（用户原话：「为什么我直接输入会话，他走的就是 goal 模式，
+  这个不应该是手动开启或者通过 / 命令开启的吗」→「我建议你参考其他项目，我觉得目前实现是不对的，
+  应该是用户指定开启」）——成立。缺省装配下，随便一句输入就会在日志里出现
+  `goal/set {goalId: 'g-auto-…', status: active}`（harness 从本轮 prompt **代建**目标，A2b-3 的堵口），
+  紧接着 `[system 纠正] …显式声明完成`。用户没要求过任何目标语义。
+
+  **参考复核（逐字取源）**：codex `create_goal` 工具描述原文是 *"Create a goal **only when explicitly
+  requested** by the user or system/developer instructions; **do not infer goals from ordinary tasks**"*
+  （`codex-rs/ext/goal/src/spec.rs:40-46`）；dsh 的目标只由 `/goal` 或模型工具建立，进程内 `activation`
+  缺省 `disarmed`（`packages/goal/goal/src/index.ts:256-266`）；claudecode 根本没有 goal 对象。
+  **三家无一从 prompt 推断目标**——我们的代建在参考里找不到依据，方向也反了（把「要不要进入目标语义」
+  从用户手里拿走了）。
+
+  **修法（四件）**：①目标模式**缺省关**，三入口显式开启（网页 `ui.goalMode=on` / CLI-MCP `DALUO_GOAL=1` /
+  嵌入方 `RunInput.requireGoalCompletion: true`）；②删掉代建那条判据（`declarationMissing` + `g-auto-*`）；
+  ③两条保证**解耦**（`verifyGate` 缺省开、与目标模式无关；此前串在一条开关上，照旧翻面会把验证核验一起关掉）；
+  ④`goal` 工具**随模式下线**（不开模式就不注册、`GOAL_PROMPT` 也不注入——那条「开工前先 goal create」的
+  指引正是被套上目标的另一半原因）。
+
+  - **判据**：`goal-mode.test.ts`（新，3 条：缺省无 `goal` 工具 / 开了就有 / 缺省 bash 轮零 `goal/set`）
+    + `goal-completion.test.ts` 重写两处（「缺省只跑命令就收尾 → 零纠正、零目标事件」= 用户报的那件事；
+    「模式开着但**模型没建目标** → 不代建也不催」）+ `completion-guard.test.ts` 新增「模式关时日志里已有活跃目标也不催」。
+    全量 `npm run check` **2181 passed / 0 failed**（`api-surface` 快照随之 +4 导出：`GOAL_ENV`/`goalModeFromEnv`/
+    `normalizeGoalMode`/`SETTING_UI_GOAL_MODE`）。
+  - **变异 4/4 转红**：默认翻回开 / 恢复代建 / 目标判据无视模式 / 两块标志重新耦合（退出码见
+    `spec/a2-plan-goal.md` 演进7）。记账：变异脚本自己先栽过一次——**还原时没重置内存工作副本**，
+    M1 的变异残留叠到 M4 上跑出「M4 仍绿」的假结论；「仍绿先怀疑夹具，再怀疑判据」。
+  - **两处被动收紧（如实记）**：①嵌套运行（子代理/成员/验证者）**真的**继承验证核验——修前
+    `requireGoalCompletion:false` 把验证核验一起关了（与 spec 的承诺相反，是 `permission-ask.test.ts`
+    暴露出来的）；②repeat-guard 的 class 档放宽只在**真有活跃目标**时生效，而目标不再代建 ⇒ 普通会话
+    回到原阈值（16 次类重复）。另有两处测试的「制造往返的闸」从目标契约换成验证核验（假工具改取 `edit`
+    形状），否则一轮即停、预算闸压根不会被经过（**判据会静默失去区分力**）。
+  - **真跑取证（真 provider / 真 CLI，同一任务书跑两次）**：证据 `.scratch/goal-optin/`
+    （`task.md` / `accept.md` / `logs/{A-goal-off,B-goal-on}.jsonl`；判据用 `EventLog.restore` 回放，
+    不是 grep）。A 缺省：**22 事件 / 0 条 `goal/set` / `state.goal = null`**，唯一那条纠正说的是**独立验证**、
+    一个字没提目标；模型自己报告「我的工具列表里没有 `goal` 工具」。B `DALUO_GOAL=1`：**2 条 `goal/set`**
+    （模型自建 `g-mu4ul5yr`，`active` → `blocked`）、`g-auto-` 代建 0 条、0 条纠正。
+  - **日志入档前扫过凭据**（key 值 / `sk-` 模式 / hub 值命中数全 0）。
+  - **活体验收（设置面板那一行不是只有字符串判据）**：`HOME=/tmp/uihome` 起 serve（**先断言隔离生效**：
+    面板里显示的配置文件路径就是 `/tmp/uihome/.config/daluo/settings.json`），点「设置」看到
+    **目标模式 行缺省「关」选中**；点「开」→ 该段 `[pressed]`、隔离 HOME 的 settings.json 落
+    `"ui.goalMode": "on"`；再点「关」→ 落回 `off`（**拨动双向都验了**）。全程**用户真实
+    `~/.config/daluo/settings.json` 的 md5 前后一致**（这一条是隔离断言的硬证据）。有截图。
+  - **诚实边界**：关掉模式后普通会话没有 `goal` 工具（用户想「把这个记成目标」得先开模式或改用 todo）；
+    历史会话里已有的活跃目标不会消失，但只有开着模式的那一轮才会被要求表态；`/goal` 斜杠命令**排低、不是不做**
+    （入口清单里还没有它的位置）。spec：`spec/a2-plan-goal.md` 演进7 + A2b/A2b-3 翻面盖章、
+    `spec/settings.md` 决策 5（第六行）、`spec/goal.md` 决策 3/5、`spec/scheduler.md` 的 guard 描述。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

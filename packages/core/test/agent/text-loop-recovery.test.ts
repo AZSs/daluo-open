@@ -12,10 +12,13 @@ import type { Tool } from '../../src/agent/tool.ts'
 /**
  * textLoop 真实接入 E2E（spec/scheduler.md 演进「textLoop 接真实主链」）。
  *
- * **前置事实**（2026-09-14 实测）：`completion-guard` 缺省开启，会把文本出口回归 request 并
- * append `[system 纠正]`（`completion-guard.ts:512-523`），默认最多 2 次
+ * **前置事实**（2026-09-14 实测；2026-09-16 复核后改口径）：`completion-guard` 会把文本出口
+ * 回归 request 并 append `[system 纠正]`（`completion-guard.ts:512-523`），默认最多 2 次
  * （`completion-guard.ts:44`）——于是「单轮生成即停、结构上无 ≥3 条连续文本源」这条
  * 原「不必接 textLoop」的理由**不再成立**：纠正循环本身就会造出连续多段 assistant 文本。
+ * **制造这个循环的闸自 2026-09-16 起是「验证核验」**（改过非文档文件 → 没跑过成功的验证就纠正）；
+ * 目标模式已改判为**用户显式开启**（缺省关），故本用例用 `edit` 假工具来驱动循环，
+ * 而不是靠旧的「动过手必须声明完成」。
  *
  * **真实缺口**：模型对每次纠正都回**同一段文本**时，纠正循环只是在重复同一句话
  * （同样的输入 → 同样的输出），没有别的信号打破它，只能等 nudges 耗尽。
@@ -62,7 +65,13 @@ function llmWith(responses: { toolCalls?: LlmToolCall[]; content?: string }[]): 
 const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
   ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
 
-/** 假工具：非只读（触发「动作即须声明」），执行不落地（不需要真文件）。 */
+/**
+ * 假工具：非只读，执行不落地（不需要真文件）。
+ * 名字取 `edit`（**改动类工具名**）——这是刻意的：目标模式缺省关之后，能把文本出口一次次
+ * 顶回 request 的只剩**验证核验**（改过非文档文件 → 没跑过成功的验证就纠正，上限 2 次）。
+ * textLoop 要验的是「纠正循环造出连续多段 assistant 文本时能不能识别复读」，与是哪条契约
+ * 在制造这个循环无关；用 `edit` 才让这条链在缺省装配下真的转起来（用无名假工具会一轮即停）。
+ */
 function fakeTool(name: string): Tool {
   return {
     name,
@@ -90,9 +99,9 @@ describe('textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗
     // （`request-step.ts:266-269`），故第 ① 轮的 content 不进 runs（下面第 3 段才越阈值）。
     const SAME = '我已经把改动完成了，一切正常。'
     const { llm, fetchMock } = llmWith([
-      { toolCalls: [call('c1', 'stub_action', {})] }, // ① 动过手（非只读工具）→ tool-dispatch
-      { content: SAME }, // ② 纯文本、不表态 → runs=1，完成契约纠正 ①
-      { content: SAME }, // ③ runs=2，仍未声明完成 → 完成契约纠正 ②
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] }, // ① 动过手（非只读工具）→ tool-dispatch
+      { content: SAME }, // ② 纯文本、不表态 → runs=1，验证核验纠正 ①
+      { content: SAME }, // ③ runs=2，仍没跑验证 → 验证核验纠正 ②
       { content: SAME }, // ④ runs=3 → 越过阈值 → textLoop 命中 → 换措辞纠正
       { content: SAME }, // ⑤ 仍同 → 恢复 ②
       { content: SAME }, // ⑥ 仍同 → 恢复超限 → 如实收尾
@@ -104,7 +113,7 @@ describe('textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗
       logFile,
       llm,
       decision,
-      tools: [fakeTool('stub_action')],
+      tools: [fakeTool('edit')],
     })
 
     const log = await EventLog.restore(logFile)
@@ -114,7 +123,7 @@ describe('textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗
     expect(all.some((c) => c.includes('重复输出'))).toBe(true)
     // 有界：6 次 LLM 往返后由 recover 上限收束——若无上限，detect→recover→request 会无限回环
     expect(fetchMock.mock.calls.length).toBe(6)
-    // 完成契约同时也在发纠正（两条闸各司其职，不是互相顶替）
+    // 完成契约（这里是验证核验）同时也在发纠正（两条闸各司其职，不是互相顶替）
     expect(all.some((c) => !c.includes('重复输出'))).toBe(true)
     expect(result.reply).toContain(SAME)
     await decision.fiber.dispose()
@@ -124,7 +133,7 @@ describe('textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
-      { toolCalls: [call('c1', 'stub_action', {})], content: '先动手改一下（第 1 轮）。' },
+      { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })], content: '先动手改一下（第 1 轮）。' },
       { content: '改动完成，我看看结果（第 2 轮）。' },
       { content: '再确认一遍效果（第 3 轮）。' },
       { content: '最终结论：已经全部就绪（第 4 轮）。' },
@@ -136,7 +145,7 @@ describe('textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗
       logFile,
       llm,
       decision,
-      tools: [fakeTool('stub_action')],
+      tools: [fakeTool('edit')],
     })
 
     const log = await EventLog.restore(logFile)

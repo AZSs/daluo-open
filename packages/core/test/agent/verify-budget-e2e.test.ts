@@ -94,6 +94,7 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
       tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
       enableSubagent: true,
       requireGoalCompletion: false, // 与本用例主旨（验证者预算）正交，隔离掉完成契约的往返
+      requireVerifiedCompletion: false, // 上面那条只关目标模式（2026-09-16 拆开）——验证核验要单独关才是真隔离
       verifyBudget: { maxTurns: 1 }, // 一进第 2 轮就超限 → 走预算优雅停
     })
 
@@ -144,7 +145,8 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
       decision,
       tools: [fakeTool('edit', '已写入')],
       enableSubagent: true,
-      requireGoalCompletion: false,
+      requireGoalCompletion: false, // 只关目标模式；验证核验另行关掉（本用例要的是契约整体静默）
+      requireVerifiedCompletion: false,
     })
 
     const log = await EventLog.restore(logFile)
@@ -193,7 +195,8 @@ describe('去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner）',
       decision,
       tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
       enableSubagent: true,
-      requireGoalCompletion: false,
+      requireGoalCompletion: false, // 只关目标模式；验证核验另行关掉（本用例要的是契约整体静默）
+      requireVerifiedCompletion: false,
     })
 
     const log = await EventLog.restore(logFile)
@@ -237,7 +240,8 @@ describe('去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner）',
       decision,
       tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
       enableSubagent: true,
-      requireGoalCompletion: false,
+      requireGoalCompletion: false, // 只关目标模式；验证核验另行关掉（本用例要的是契约整体静默）
+      requireVerifiedCompletion: false,
       onToolCall: (e) => { seen.push(e.toolName) },
     })
     // 父级自己的调用 + **验证者**的 read_file 都在同一条进度流里（对齐 peer 的既有做法）

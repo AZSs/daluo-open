@@ -140,7 +140,8 @@ describe('planOnly 门：非「只要计划」时 exit 只结束计划阶段（�
       decision,
       tools: [stubAction],
       budget: { maxTurns: 10 },
-      // 完成契约与本用例主旨（planOnly 门）正交，隔离掉以免它的纠正往返干扰计数
+      // 目标模式与本用例主旨（planOnly 门）正交，关掉以免它的纠正往返干扰计数
+      // （`stub_action` 不是改动类工具名 → 缺省开着的验证核验本就不会出声）
       requireGoalCompletion: false,
       // 不传 planOnly
     })

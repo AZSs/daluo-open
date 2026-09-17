@@ -158,13 +158,12 @@ describe('G8 装配补齐（不再降级）', () => {
   it('记忆工具可用：remember 后能被 recall（跨请求持久）', async () => {
     const cwd = await tempDir()
     const llm = mockLlm([
-      // 第 1 次请求：remember
+      // 第 1 次请求：remember —— 一次收尾。
+      // **不再需要 goal update 那一轮**（2026-09-16 改判）：目标模式缺省关，且「动过手必须声明完成」
+      // 那条判据已随代建目标一起下线；remember 不是改动类工具 → 验证核验也不出声。
       { toolCalls: [{ id: 'c1', name: 'remember', args: { key: 'k1', content: '项目用 pnpm' } }] },
       { content: '记住了' },
-      // 完成契约（spec/a2-plan-goal.md A2b-2/3）：remember 是实际动作 → 必须显式声明完成，否则 run 追加提醒
-      { toolCalls: [{ id: 'c3', name: 'goal', args: { operation: 'update', status: 'completed' } }] },
-      { content: '记住了' },
-      // 第 2 次请求：recall（只读，无动作 → 不触发声明要求）
+      // 第 2 次请求：recall（只读，无动作）
       { toolCalls: [{ id: 'c2', name: 'recall', args: { query: 'pnpm' } }] },
       { content: 'pnpm 是包管理器' },
     ])

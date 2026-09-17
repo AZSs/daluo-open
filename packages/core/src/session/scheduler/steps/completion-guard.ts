@@ -316,16 +316,14 @@ export interface CompletionConditions {
   denialLoop: boolean
   /** 拒绝计数（提醒/说明文案要点名次数与最近一次原因）。 */
   denial: DenialCounts
-  /** 有活跃目标未显式表态。 */
+  /**
+   * 有活跃目标未显式表态。**仅当目标模式开**（`input.goalMode`）时才可能为真——
+   * 目标模式是**用户显式开启**的（spec/a2-plan-goal.md 演进：对齐 codex 的
+   * "do not infer goals from ordinary tasks"），缺省关。
+   */
   goalActive: boolean
   /** 改过非文档文件，但之后没有成功通过的验证命令。 */
   verificationMissing: boolean
-  /**
-   * 本轮**干了实际动作**（执行过非只读工具：改文件/跑命令/编排子代理等）却没有在本轮
-   * 显式声明完成——**判据来自 harness 观察到的动作，不来自模型是否主动 create goal**。
-   * 这是「契约不能被『不创建目标』绕过」的那一条。
-   */
-  declarationMissing: boolean
   /**
    * 交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑**（且有实际动作）。
    * 「我承认没验证」不再算免责——要么去跑一次，要么写明不可验证的原因（A2b-4）。
@@ -353,25 +351,6 @@ export function actionsPerformed(
   return false
 }
 
-/** 本轮是否显式声明了完成/受阻（`goal/set` 的终态，落在**本轮窗口内**才算）。 */
-export function declaredThisRun(events: readonly SessionEvent[]): boolean {
-  return events.some((e) => e.type === 'goal/set' && (e.status === 'completed' || e.status === 'blocked'))
-}
-
-/**
- * 本轮的任务描述（供 harness 自动立目标用）：窗口内第一条**非纠正** user 消息。
- * 截断到 200 字符——目标要能一眼看懂，不是把整段 prompt 塞进去。
- */
-export function runObjective(events: readonly SessionEvent[]): string {
-  for (const event of events) {
-    if (event.type !== 'message/user') continue
-    if (event.content.startsWith('[system 纠正]')) continue
-    const text = event.content.trim().replace(/\s+/g, ' ')
-    return text.length > 200 ? `${text.slice(0, 200)}…` : text
-  }
-  return '(未记录任务描述)'
-}
-
 /**
  * 判定「是否可以算完成」。`verification` 缺省 = 不做验证核验；`actionTools` 缺省 = 不判动作。
  * `events` 应是**本轮**事件（装配方按 run 边界切）。
@@ -380,6 +359,13 @@ export function inspectCompletion(input: {
   events: readonly SessionEvent[]
   goal: Goal | undefined
   planMode: boolean | undefined
+  /**
+   * 目标模式（**用户显式开启**，缺省关）：只有开的时候才要求"用 goal 表态"。
+   * 对齐上游实读（spec/a2-plan-goal.md 演进）：codex 的 create_goal 明写
+   * "only when explicitly requested… do not infer goals from ordinary tasks"；
+   * dsh 的 round-driver 也只在 goal `armed` 时才续跑。
+   */
+  goalMode?: boolean
   verification?: VerificationTools
   actionTools?: readonly string[]
   /** 「自述未验证」模式（缺省 `DEFAULT_UNVERIFIED_CLAIM_PATTERNS`）。 */
@@ -387,7 +373,8 @@ export function inspectCompletion(input: {
   /** 拒绝熔断阈值（缺省见 denial.ts；测试可收紧）。 */
   denialLimits?: { maxConsecutive?: number; maxTotal?: number }
 }): CompletionConditions {
-  const goalActive = goalUnconfirmed(input.goal, input.planMode)
+  // 目标模式没开 ⇒ 不要求"用 goal 表态"（缺省关；用户显式开，见 spec/a2-plan-goal.md 演进）
+  const goalActive = input.goalMode === true && goalUnconfirmed(input.goal, input.planMode)
   let verificationMissing = false
   let unverifiedClaimed = false
   if (input.verification !== undefined) {
@@ -410,14 +397,12 @@ export function inspectCompletion(input: {
     independentMissing = v.mutated && !v.blocked && !independentVerificationPassed(input.events, input.verification)
   }
   const denial = countDenials(input.events)
-  const declared = declaredThisRun(input.events)
   const actionPerformed = input.actionTools !== undefined && actionsPerformed(input.events, input.actionTools)
   return {
     denialLoop: denialLoopActive(denial, input.denialLimits ?? {}),
     denial,
     goalActive,
     verificationMissing,
-    declarationMissing: actionPerformed && !declared && input.planMode !== true,
     unverifiedClaimed,
     independentMissing,
   }
@@ -428,8 +413,6 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
   const parts: string[] = []
   if (conditions.goalActive && goal) {
     parts.push(`目标「${goal.objective}」仍为 active（若已完成用 goal update status=completed 显式声明，若受阻用 status=blocked 说明卡点）`)
-  } else if (conditions.declarationMissing) {
-    parts.push('本轮执行了实际动作却没有显式声明完成（harness 已代为建立目标——完成请 goal update status=completed，受阻请 status=blocked）')
   }
   if (conditions.verificationMissing) {
     parts.push('改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build）')
@@ -460,15 +443,15 @@ export interface CompletionGuardConfig {
   /** 拒绝熔断阈值（缺省连续 3 / 累计 20；见 denial.ts）。 */
   denialLimits?: { maxConsecutive?: number; maxTotal?: number }
   /**
+   * 目标模式（**用户显式开启**，缺省关）：开的时候才要求"有活跃目标必须显式表态"。
+   * 关掉时 `goalActive` 恒 false —— 普通问答/只读探查不再被套目标语义。
+   */
+  goalMode?: boolean
+  /**
    * 非只读工具名（装配方按 registry 的 readOnly 元数据注入）。
-   * 注入即启用「动作 → 必须显式声明完成」判据：**模型不 create goal 也绕不过契约**。
+   * 消费：**验证核验**（改过文件有没有成功的验证命令）与拒绝回环判定。
    */
   actionTools?: readonly string[]
-}
-
-/** harness 自动立目标时的 goalId（与 goal 工具的 g- 前缀区分开，便于审计来源）。 */
-function autoGoalId(): string {
-  return `g-auto-${Date.now().toString(36)}`
 }
 
 /**
@@ -486,6 +469,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
       events: windowOf(log),
       goal: log.state.goal,
       planMode: log.state.planMode,
+      ...(config.goalMode === true ? { goalMode: true } : {}),
       ...(config.verification ? { verification: config.verification } : {}),
       ...(config.actionTools ? { actionTools: config.actionTools } : {}),
       ...(config.denialLimits ? { denialLimits: config.denialLimits } : {}),
@@ -496,7 +480,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
     run: async (_ctx, log: EventLog): Promise<StepOutcome> => {
       const events = windowOf(log)
       const conditions = inspect(log)
-      if (!conditions.denialLoop && !conditions.goalActive && !conditions.verificationMissing && !conditions.declarationMissing && !conditions.unverifiedClaimed && !conditions.independentMissing) {
+      if (!conditions.denialLoop && !conditions.goalActive && !conditions.verificationMissing && !conditions.unverifiedClaimed && !conditions.independentMissing) {
         const goal = log.state.goal
         const reason = goal === undefined
           ? 'no-goal'
@@ -506,29 +490,13 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
       // 拒绝回环：**提醒已由循环中的 denial-guard 发过**（它能看到「正在打转」那一刻），
       // 这里不再重复提醒，直接如实止损（避免两处都提醒 → 一次打转发三条纠正）。
       if (conditions.denialLoop) return { next: 'end', reason: 'denial-loop-abandoned' }
-      // 本轮动了手却没有可表态的目标（模型从未 create，或旧目标已终态）→ harness 代为建立。
-      // 这是「不创建目标就绕过契约」的堵口：目标由 harness 从**已发生的动作**推出，不靠模型自觉。
-      if (conditions.declarationMissing && activeGoal(log.state.goal) === undefined) {
-        const sessionId = log.state.sessionId
-        if (sessionId) {
-          await log.append({
-            sessionId,
-            seq: log.snapshot().length + 1,
-            ts: new Date().toISOString(),
-            type: 'goal/set',
-            goalId: autoGoalId(),
-            objective: runObjective(events),
-            status: 'active',
-          })
-        }
-      }
       nudges += 1
       if (nudges > maxNudges) {
         // 提醒无效：如实结束（runner 据同一判据补 stopReason + 说明），不无限回环
         const verifyLike = conditions.independentMissing || conditions.verificationMissing || conditions.unverifiedClaimed
         const reason = primaryIssue(conditions) === 'denial-loop'
           ? 'denial-loop-abandoned' // 如实点名「不是干完了，是在撞拒绝」
-          : verifyLike && !conditions.goalActive && !conditions.declarationMissing
+          : verifyLike && !conditions.goalActive
             ? 'verification-abandoned'
             : 'incomplete-abandoned'
         return { next: 'end', reason }
@@ -555,7 +523,6 @@ function primaryIssue(conditions: CompletionConditions): string {
   if (conditions.independentMissing) return 'independent-verification-missing'
   if (conditions.verificationMissing) return 'verification-missing'
   if (conditions.unverifiedClaimed) return 'unverified-claimed'
-  if (conditions.declarationMissing && !conditions.goalActive) return 'completion-undeclared'
   return 'goal-incomplete'
 }
 
@@ -563,7 +530,6 @@ function primaryIssue(conditions: CompletionConditions): string {
 function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): string {
   const parts: string[] = []
   if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
-  else if (conditions.declarationMissing) parts.push('本轮执行了实际动作，却没有显式声明完成')
   if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
   if (conditions.independentMissing) parts.push('你改过文件，但只有**自验证**（跑过一条命令）而没有**独立验证**——模式匹配判断不了「这条测试是否覆盖了改动」')
   if (conditions.unverifiedClaimed) parts.push('你的回复自述了「未验证/未实测」，而本轮**一次成功通过的验证都没跑过**')
@@ -574,6 +540,6 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   if (conditions.verificationMissing || conditions.unverifiedClaimed) {
     actions.push(`先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 ${DECLARE_UNVERIFIABLE} 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**`)
   }
-  if (conditions.goalActive || conditions.declarationMissing) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
+  if (conditions.goalActive) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`
 }

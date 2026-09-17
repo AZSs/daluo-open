@@ -23,6 +23,7 @@ import {
   EventLog,
   clampFontSize,
   loadSettingsSync,
+  normalizeGoalMode,
   normalizeProcessDisplay,
   normalizeSessionOrder,
   normalizeSendWhileBusy,
@@ -30,6 +31,7 @@ import {
   searchSessions,
   sessionTitleOf,
   SETTING_UI_FONT_SIZE,
+  SETTING_UI_GOAL_MODE,
   SETTING_UI_PROCESS_DISPLAY,
   SETTING_UI_SESSION_ORDER,
   SETTING_UI_SEND_WHILE_BUSY,
@@ -65,6 +67,7 @@ import {
   WorkspaceLog,
   findWorkspaceByRoot,
   globalSettingsFile,
+  goalModeFromEnv,
   globalWorkspaceRegistryFile,
   loadSettings,
   saveSettings,
@@ -678,6 +681,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             tools: allTools,
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
             planMode: opts.planMode ?? 'auto',
+            // 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**——设置面板那行为准，
+            // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
+            requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile())).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
             enableWorkflow: true,
             enableTeam: true,
@@ -1501,6 +1507,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             fontSize: clampFontSize(settings.values[SETTING_UI_FONT_SIZE]),
             sendWhileBusy: normalizeSendWhileBusy(settings.values[SETTING_UI_SEND_WHILE_BUSY]),
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
+            goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
           },
         }, NOSNIFF)
@@ -1518,6 +1525,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if ('fontSize' in patch) settings = setSetting(settings, SETTING_UI_FONT_SIZE, clampFontSize(patch.fontSize))
         if ('sendWhileBusy' in patch) settings = setSetting(settings, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
         if ('processDisplay' in patch) settings = setSetting(settings, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
+        if ('goalMode' in patch) settings = setSetting(settings, SETTING_UI_GOAL_MODE, normalizeGoalMode(patch.goalMode))
         await saveSettings(file, settings)
         return json(200, {
           file,
@@ -1526,6 +1534,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             fontSize: clampFontSize(settings.values[SETTING_UI_FONT_SIZE]),
             sendWhileBusy: normalizeSendWhileBusy(settings.values[SETTING_UI_SEND_WHILE_BUSY]),
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
+            goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
           },
         }, NOSNIFF)

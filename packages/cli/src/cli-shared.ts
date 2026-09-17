@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
-  assembleDecisionContext, createLspAssembly, mergeTools, parseLspServersEnv,
+  assembleDecisionContext, createLspAssembly, goalModeFromEnv, mergeTools, parseLspServersEnv,
   daluoTools,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
@@ -98,6 +98,11 @@ export function createConfirmChannel(opts: {
 export interface SessionSetup {
   llm: LlmClient
   decision: Context
+  /**
+   * 目标模式（`spec/a2-plan-goal.md` 演进）：**用户显式开启**（`DALUO_GOAL=1`），缺省关。
+   * 开启后才有 `goal` 工具与"有活跃目标必须显式表态"那条契约。
+   */
+  goalMode: boolean
   /**
    * 本会话的工具表 = 内置 + **插件贡献的**（`spec/plugin-tools.md` 决策 4）。
    * 调用方**一律用它**，别再用 `assembly.tools`——那只是内置那一半，漏了插件工具。
@@ -204,6 +209,7 @@ export async function setupSession(input: {
   const decision = plugins.ctx
   // 工具面 = 内置 + 插件（`spec/plugin-tools.md` 决策 4）：撞名抛错（不静默覆盖，见 mergeTools）
   const tools = mergeTools(assembly.tools, plugins.tools)
+  const goalMode = goalModeFromEnv(env)
   // escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）
   if (esc && input.confirm) {
     assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
@@ -217,6 +223,7 @@ export async function setupSession(input: {
     llm,
     decision,
     tools,
+    goalMode,
     profile,
     ...(esc ? { escalation: esc.escalation } : {}),
     getProfile,

@@ -24,7 +24,7 @@ export { Context, Service } from '@daluo/cordis'
 // 联合校验即可）。
 export { AssistantDeltaSchema, ContentPartSchema, MessageAssistantSchema, MessageUserSchema, SessionCreatedSchema, SessionEvent, ToolResultSchema, isTextPart, isToolCallPart } from './session/event/schema.ts'
 export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8, TITLE_MAX_BYTES, TITLE_MAX_CHARS } from './session/title.ts'
-export { clampFontSize, loadSettingsSync, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, SETTING_UI_FONT_SIZE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN } from './settings/settings.ts'
+export { clampFontSize, loadSettingsSync, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN } from './settings/settings.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
 // ── 会话读态（fold：事件 → 当前态） ──
@@ -144,6 +144,7 @@ export { McpHttpClient } from './mcp/http.ts'
 export type { McpHttpConfig } from './mcp/http.ts'
 export { MCP_PROTOCOL_VERSION, exposedTools, handleMcpMessage, serveMcpStdio } from './mcp/server.ts'
 export type { McpCallContext, McpToolCaller, McpToolServerOptions } from './mcp/server.ts'
+export { GOAL_ENV, goalModeFromEnv } from './agent/goal-mode.ts'
 export { connectMcpServer, mcpTool } from './mcp/tools.ts'
 export type { McpServerHandle } from './mcp/tools.ts'
 
