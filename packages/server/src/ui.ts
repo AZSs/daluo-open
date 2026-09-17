@@ -1367,10 +1367,13 @@ body{background:var(--bg,#fff)}
             <span class="fnote">token 数。声明后压缩阈值按它算（不声明就用缺省）</span></span>
           </div>
           <div class="setrow"><span class="setlabel"></span>
-            <span class="setctl"><button class="btn" id="pv-save">保存连接</button><button class="btn" id="pv-clear" title="只清掉密钥，连接信息留着">清除密钥</button>
+            <span class="setctl"><button class="btn" id="pv-test">测试连接</button><button class="btn" id="pv-save">保存连接</button><button class="btn" id="pv-clear" title="只清掉密钥，连接信息留着">清除密钥</button></span>
+          </div>
+          <div class="setrow"><span class="setlabel"></span>
+            <span class="setctl"><span class="fnote" id="pv-testresult"></span>
             <span class="fnote" id="pv-note"></span></span>
           </div>
-          <div class="fnote" id="pv-priority">密钥只写不读：页面拿不到全量值（只显示配没配 + 尾四位）。优先级 <code>环境变量 &gt; 用户配置 &gt; 项目 .env</code>——环境变量里已设的键，网页改动对它们无效；改动在<strong>下次启动 serve</strong> 后生效。</div>
+          <div class="fnote" id="pv-priority">密钥只写不读：页面拿不到全量值（只显示配没配 + 尾四位）。优先级 <code>环境变量 &gt; 用户配置 &gt; 项目 .env</code>——环境变量里已设的键，网页改动对它们无效；保存后<strong>立刻生效</strong>（下一轮就用新连接，在跑的那一轮不打断）。</div>
           <div class="setpagetitle" style="margin-top:20px">模型</div>
           <div class="setrow"><span class="setlabel">本会话当前</span><span class="setctl"><b id="set-model-current"></b></span></div>
           <div class="setrow"><span class="setlabel">新会话默认</span>
@@ -3988,7 +3991,8 @@ export const UI_JS = `(function () {
         : j.userConfigEmpty === true
           ? (j.projectDotenv === true ? '当前连接来自**项目 .env**（用户配置是空的）——在这里填一份用户级配置，就会盖过它' : '用户配置是空的，当前连接来自启动参数或别处')
           : '当前连接来自**用户配置**（就是下面这几格）'
-      $('pv-note').textContent = src + '；改动在下次启动 serve 后生效'
+      // **保存即生效**（决策 43 的热替换）——不再写"下次启动"；只如实说清"改动会不会盖过当前连接"
+      $('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'
     }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
   }
   function saveProvider(body, okText) {
@@ -4001,9 +4005,31 @@ export const UI_JS = `(function () {
         $('pv-apikey').value = ''
         $('pv-apikey').placeholder = res.j.apiKeySet ? ('已配置（尾四位 ' + (res.j.apiKeyHint || '????') + '）——留空不改动') : '未配置'
         $('pv-keyhint').textContent = res.j.apiKeySet ? '已配置（尾四位 ' + (res.j.apiKeyHint || '????') + '）' : '未配置'
-        note(okText + '（下次启动 serve 生效）')
+        loadProviderForm() // 保存会热替换连接：重读一次，让「当前进程在用」跟着更新
+        note(okText + '（立刻生效：下一轮就用新连接）')
       })
       .catch(function (e) { note('没存上：' + e) })
+  }
+  /** 测连通（决策 43）：拿**表单里这份**真打一次 provider（密钥留空 = 用存着的那把）。 */
+  $('pv-test').onclick = function () {
+    var body = { baseUrl: $('pv-baseurl').value.trim() }
+    if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value
+    var out = $('pv-testresult')
+    out.textContent = '测试中…'
+    out.setAttribute('data-state', 'running')
+    fetch('/provider/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) {
+          out.setAttribute('data-state', 'fail')
+          return out.textContent = '测不了：' + (res.j.error || res.status)
+        }
+        out.setAttribute('data-state', res.j.ok === true ? 'ok' : 'fail')
+        out.textContent = res.j.ok === true
+          ? '通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'
+          : '不通：' + (res.j.error || '未知错误') + '（' + res.j.ms + 'ms）'
+      })
+      .catch(function (e) { out.setAttribute('data-state', 'fail'); out.textContent = '测不了：' + e })
   }
   $('pv-save').onclick = function () {
     var body = { baseUrl: $('pv-baseurl').value.trim(), contextWindowTokens: $('pv-window').value.trim() }

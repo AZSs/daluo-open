@@ -28,9 +28,20 @@ export interface UserConfig {
   trustedDirs?: string[]
 }
 
-/** 用户配置目录（`XDG_CONFIG_HOME` 或 `~/.config` + `daluo`，对齐其它 CLI 惯例）。 */
+/**
+ * **用户级状态目录的唯一规则**（`XDG_CONFIG_HOME` 或 `~/.config` + `daluo`，对齐其它 CLI 惯例）。
+ *
+ * 搬进 core 的同时**收掉了第二套规则**（2026-09-17 用户口径「只准有一个规则」）：此前
+ * `project-paths.ts` 的 `globalSettingsFile`/`globalWorkspaceRegistryFile` 直接写死
+ * `homedir()/.config/daluo`（**忽略 XDG**），而凭证这边honors XDG ⇒ 设了 XDG 的机器上
+ * 「设置」与「凭证」会落在两个目录里。现在三处（settings / workspaces / config）都走这一个函数。
+ *
+ * `processEnv` 是显式入参（测试要能注入）；不传时用 `process.env`——与 `homedir()` 同一性质
+ * （它同样从环境推），这也正是「库不读 env」那条纪律在这里的**唯一例外**：这两个路径是
+ * **daluo 自己的**用户级目录，让每个宿主各推一次恰恰会产生多套规则。
+ */
 export function userConfigDir(
-  processEnv: Record<string, string | undefined>,
+  processEnv: Record<string, string | undefined> = process.env,
   home = homedir(),
 ): string {
   const xdg = processEnv.XDG_CONFIG_HOME

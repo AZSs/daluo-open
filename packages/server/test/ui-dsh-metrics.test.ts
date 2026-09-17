@@ -1342,8 +1342,23 @@ describe('设置页能改模型与提供方（spec/web-ui.md 决策 42，2026-09
     expect(UI_JS).toContain("{ clearApiKey: true }")
   })
 
-  it('★ 如实提示：env 里已设的键 + 下次启动生效（不假装改完就换）', () => {
-    expect(UI_JS).toContain("$('pv-note').textContent = src + '；改动在下次启动 serve 后生效'")
+  it('★ 测连通按钮：拿表单里这份真打一次，结果如实显示（通/不通都显示与耗时）', () => {
+    expect(html).toContain('id="pv-test"')
+    expect(html).toContain('id="pv-testresult"')
+    expect(UI_JS).toContain("fetch('/provider/test', { method: 'POST'")
+    // 密钥留空 ⇒ 用存着的那把（页面本来就没有全量值）
+    expect(UI_JS).toContain("if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value")
+    // 通与不通都要给出**可判断**的信息（地址 + 模型数/错误原话 + 耗时）
+    expect(UI_JS).toContain("'通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'")
+    expect(UI_JS).toContain("'不通：' + (res.j.error || '未知错误')")
+    expect(UI_JS, '结果带上 data-state（样式与语义都能分支）').toContain("out.setAttribute('data-state', res.j.ok === true ? 'ok' : 'fail')")
+    expect(UI_JS, '测试中也说一声（大端点要几秒）').toContain("out.textContent = '测试中…'")
+  })
+
+  it('★ 如实提示：当前连接从哪来（env / 项目 .env / 用户配置三档按事实选一）', () => {
+    expect(UI_JS, '保存即生效（热替换）——不再写"下次启动"').toContain("$('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'")
+    expect(html, '静态文案也要一致（它是 fetch 回来之前的显示）').toContain('保存后<strong>立刻生效</strong>')
+    expect(html, '页面里不许再出现"下次启动生效"这种旧口径').not.toContain('下次启动 serve')
     expect(UI_JS, 'env 命中时点名是环境变量').toContain("'当前连接来自**环境变量**（' + env.join('、')")
     expect(UI_JS, '用户配置为空但项目有 .env 时如实说（"我改的这份 ≠ 现在跑的那份"）').toContain("'当前连接来自**项目 .env**（用户配置是空的）")
     expect(UI_JS, '把当前进程真在用的连接摆出来（否则用户改完没变化只能猜）').toContain("$('pv-running').textContent = (j.runningBaseUrl || '?')")

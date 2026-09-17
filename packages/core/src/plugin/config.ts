@@ -15,6 +15,8 @@
  */
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
+
+import { userConfigDir } from '../session/user-config.ts'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { pluginFromExports, type PluginEntry } from './loader.ts'
@@ -56,7 +58,8 @@ export async function resolvePluginConfig(input: ResolvePluginConfigInput): Prom
   } else {
     const candidates = [
       join(cwd, PLUGINS_FILE_NAME),
-      join(homeOf(input), '.config', 'daluo', USER_PLUGINS_FILE_NAME),
+      // **唯一规则**（XDG 优先）：见 session/user-config.ts 的 userConfigDir
+      join(userConfigDir(input.env, homeOf(input)), USER_PLUGINS_FILE_NAME),
     ]
     filePath = candidates.find((p) => existsSync(p))
   }

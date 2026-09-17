@@ -8,8 +8,9 @@
  * 本模块由 `packages/cli/src/cli-shared.ts` 转出以兼容既有调用方。
  */
 import { mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+
+import { userConfigDir } from './user-config.ts'
 
 import { MemoryLog } from '../memory/memory.ts'
 import type { MemoryStores } from '../agent/tools/memory.ts'
@@ -44,9 +45,9 @@ export function projectMemoryFile(cwd: string): string {
   return join(daluoDirOf(cwd), 'memory.jsonl')
 }
 
-/** 全局记忆文件路径（~/.config/daluo/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
+/** 全局记忆文件路径（<用户级目录>/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
 export function globalMemoryFile(): string {
-  const dir = join(homedir(), '.config', 'daluo')
+  const dir = userConfigDir() // **唯一规则**（同上）——此前它也是写死 homedir 的第二套
   mkdirSync(dir, { recursive: true })
   return join(dir, 'memory.jsonl')
 }
@@ -66,7 +67,7 @@ export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
  * 放进某个项目里会在最需要它的时候（还没打开任何项目）取不到。
  */
 export function globalWorkspaceRegistryFile(): string {
-  const dir = join(homedir(), '.config', 'daluo')
+  const dir = userConfigDir() // **唯一规则**（XDG 优先）——见 user-config.ts 的注释：两套规则已收掉
   mkdirSync(dir, { recursive: true })
   return join(dir, 'workspaces.jsonl')
 }
@@ -77,7 +78,7 @@ export function globalWorkspaceRegistryFile(): string {
  * `user-config.ts` 的读写只认已知字段，混在一个文件里会被下一次 `daluo config` 保存静默抹掉。
  */
 export function globalSettingsFile(): string {
-  const dir = join(homedir(), '.config', 'daluo')
+  const dir = userConfigDir() // **唯一规则**（同上）
   mkdirSync(dir, { recursive: true })
   return join(dir, 'settings.json')
 }

@@ -432,6 +432,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const enableMemory = opts.enableMemory ?? true
   const enableIndex = opts.enableSessionIndex ?? true
   const guardian = opts.guardian ?? true
+  /**
+   * **可变**的 llm 持有者（spec/web-ui.md 决策 43：设置页改完立刻生效）。
+   * 读它必须在**要用的时候**读（每次请求/每轮 run 开头），不能在建服务时抓一份存起来——
+   * 抓一份就等于"改动要重启"，那正是这条要修的。在跑的那一轮继续用旧客户端（会话是长事务）。
+   */
+  let llmRef = opts.llm
   const guardianLlm = guardian === false ? undefined : guardian === true ? opts.llm : guardian
   const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）
   const launchToken = opts.launchToken ?? newLaunchToken()
@@ -526,7 +532,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     const settings = await loadSettings(globalSettingsFile())
     const configured = stringSetting(settings, SETTING_MODEL_DEFAULT)
     if (configured !== undefined) return { model: configured, source: 'settings' }
-    return { model: opts.llm.model, source: 'client' }
+    return { model: llmRef.model, source: 'client' }
   }
 
   /**
@@ -683,7 +689,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             logFile: (chatLogFile = logFile),
             // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
             // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
-            llm: chosenModel === opts.llm.model ? opts.llm : opts.llm.withModel(chosenModel),
+            llm: chosenModel === llmRef.model ? llmRef : llmRef.withModel(chosenModel),
             signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
             decision,
             tools: allTools,
@@ -1065,12 +1071,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         let providerModels: string[] = []
         let failure: string | undefined
         try {
-          providerModels = await opts.llm.listModels()
+          providerModels = await llmRef.listModels()
         } catch (error) {
           failure = error instanceof Error ? error.message : String(error)
         }
         // 当前值/默认值/已知清单**永远在列表里**——否则 UI 会显示「当前模型不在可选列表」这种自相矛盾
-        const defaultModel = stringSetting(settings, SETTING_MODEL_DEFAULT) ?? opts.llm.model
+        const defaultModel = stringSetting(settings, SETTING_MODEL_DEFAULT) ?? llmRef.model
         const merged = [...new Set([...providerModels, ...known, current, defaultModel])].filter((m) => m.trim() !== '')
         merged.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
         return json(200, {
@@ -1106,7 +1112,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 校验口径（spec 决策 3）：**清单取到 = 验过**（要求成员资格）；取不到则接受，但如实回 checked:false
         let providerModels: string[] | undefined
         try {
-          providerModels = await opts.llm.listModels()
+          providerModels = await llmRef.listModels()
         } catch {
           providerModels = undefined
         }
@@ -1305,8 +1311,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           apiKeyHint: typeof user.apiKey === 'string' && user.apiKey.length > 4 ? user.apiKey.slice(-4) : '',
           configFile: cfgFile,
           // 跑着的这个进程实际在用什么（**与磁盘上那份可能不同**：env 优先、且装配发生在启动时）
-          runningModel: opts.llm.model,
-          runningBaseUrl: opts.llm.baseUrl, // 端点 URL 不是秘密（密钥才是）；不摆出来的话用户只能猜
+          runningModel: llmRef.model,
+          runningBaseUrl: llmRef.baseUrl, // 端点 URL 不是秘密（密钥才是）；不摆出来的话用户只能猜
           envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (process.env[k] ?? '') !== ''),
           // 磁盘上的用户配置是否为空 + 项目里有没有 .env——页面据此说清"当前连接到底从哪来"
           userConfigEmpty: user.baseUrl === undefined && user.apiKey === undefined,
@@ -1343,7 +1349,43 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if (req.clearApiKey === true) delete user.apiKey
         else if (typeof req.apiKey === 'string' && req.apiKey !== '') user.apiKey = req.apiKey
         await saveUserConfig(cfgFile, user)
-        return json(200, { ...view(user), restartRequired: true }, NOSNIFF)
+        // **热替换**（决策 43）：只换连接参数，传输层（fetch/超时/重试/退避/fallback）原样复用；
+        // 在跑的那一轮留着旧客户端（会话是长事务），**下一轮**用新的。
+        llmRef = llmRef.withConfig({
+          ...(user.baseUrl !== undefined ? { baseUrl: user.baseUrl } : {}),
+          ...(user.apiKey !== undefined ? { apiKey: user.apiKey } : {}),
+        })
+        return json(200, { ...view(user), restartRequired: false }, NOSNIFF)
+      }
+      // 测连通（决策 43）：拿**表单里那份**（或已存的）真打一次 `GET /models`——
+      // 「不试怎么知道能不能通」。密钥留空 ⇒ 用存着的那把（页面本来就没有全量值）。
+      if (method === 'POST' && url.pathname === '/provider/test') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { baseUrl?: unknown; apiKey?: unknown }
+        const saved = await loadUserConfig(configFilePath(opts.configHome ?? userConfigDir(process.env)))
+        const baseUrl = typeof req.baseUrl === 'string' && req.baseUrl.trim() !== '' ? req.baseUrl.trim() : (saved.baseUrl ?? llmRef.baseUrl)
+        const apiKey = typeof req.apiKey === 'string' && req.apiKey !== '' ? req.apiKey : (saved.apiKey ?? undefined)
+        if (!/^https?:\/\//.test(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
+        const probe = llmRef.withConfig({ baseUrl, ...(apiKey !== undefined ? { apiKey } : {}) })
+        const started = Date.now()
+        try {
+          const models = await probe.listModels()
+          return json(200, { ok: true, models: models.length, ms: Date.now() - started, baseUrl }, NOSNIFF)
+        } catch (error) {
+          // 失败如实转出 provider 的原话（这是「能不能通」的答案本身，不该被我们改写）
+          return json(200, {
+            ok: false,
+            ms: Date.now() - started,
+            baseUrl,
+            error: error instanceof Error ? error.message : String(error),
+          }, NOSNIFF)
+        }
       }
       // 消息/会话反馈（spec/message-feedback.md）：**薄壳**——校验与落盘都在 core
       // （`recordFeedback`/`retractFeedback`），这里只做「会话文件解析 + JSON 形状」。
