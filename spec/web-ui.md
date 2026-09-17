@@ -813,6 +813,26 @@ dsh 起在 `:3080` 后并排取源：`ui-sidebar-files/src/client/FilesBody.modu
 **仍未做（片②的点名项）**：**@ 提及菜单**与**队列 dock**——那两件是交互组件（候选列表键盘导航、
 排队/插话面板），属功能片，不在这次样式对齐里。
 
+### 决策 32：@ 提及菜单对齐 dsh 的 `MenuView`（2026-09-17）
+
+片②点名项里的第三件。取源 `ui-input-trigger/src/client/MenuView.module.css`。
+**先说清哪些早就有了**：候选列表本身、以及 **↑/↓ 移动 + Enter 采用**的键盘导航**早就实现**（`refIndex` 那套），
+这一片只做**形状**，并在判据里钉住"键盘导航仍在"（改渲染时最容易顺手弄丢）。
+
+| 项 | dsh | 改前（我们） | 改后 |
+|---|---|---|---|
+| 容器 | `bottom: calc(100% + 4px)`、左右贴齐输入卡片、`max-height:400px`、**4px 内边距**、圆角 **20px**、底 `specific-menu`、分离靠 `elevation-prominent`、**无边框** | `bottom:100%` + `.35rem` 外边距、左右各留 `.6rem`、圆角 8px、`1px` 边框 + 一条自写阴影 | 同 dsh（`border:0` —— 分离交给那道 0.5px 描边起头的柔光） |
+| 行 | `min-height:40px`、`padding:8px 10px`、`gap:8px`、圆角 10px、**14px/22px 正文字体**、选中 `interactive-bg-hover`；图标 16px tertiary；名字省略（≤40%）；描述靠右 dimmed | `.28rem .55rem`、圆角 0、**12px 等宽**、`目录/文件` 当左标签、路径当主文本 | 同 dsh：**图标（带文件类型配色）+ 名字 + 右对齐 dimmed 路径** |
+| 提示 | `.item.active .drillHint` —— **只在选中行出现** | 无 | `↵ 插入` 胶囊，只在选中行显示 |
+| 分组标题 | `.sectionTitle`/`.groupTitle`（12px）——它按**来源**分组（文件/命令/技能…） | 单一来源（工作区文件） | **不做**：单一来源加分组标题只是噪音（记档为有意差异，不是漏） |
+
+**活体实测**（`shots/16-daluo-mention-menu.png`）：菜单 `border-radius:20px` / `padding:4px` / `max-height:400px`、
+阴影 = `0 0 0 0.5px <描边色>, 0 3px 8px, 0 0 20px`（dsh 的 elevation-prominent 形状）、无边框；
+行 `h40` / `8px 10px` / 圆角 10px / `14px/22px`；20 条候选；选中行提示 `display:flex`、非选中 `display:none`；
+图标 `ft-dir`（与文件树同一套类型配色）。
+
+判据 3 条 + 变异 2 条（圆角退回 8px / 提示改成常显）；`npm run check` = **2248 passed / 0 failed**。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走

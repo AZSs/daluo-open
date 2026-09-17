@@ -1085,7 +1085,13 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
   250%、`background-clip:text` + 透明字色、`1.8s linear` 无限）+ **表格数字时钟**（13px、`label-caption`、
   **必须复位 `-webkit-text-fill-color`** 否则在渐变行里看不见——dsh 那行也这么写）；reduced-motion 下不动；气泡收起时停表。
 - **真跑取证**：真 provider + 真 UI 发一句 → 流式期间实测状态行与时钟（`1s` 在走表），截图 `shots/14-*`、`shots/15-*`。
-- 判据 3 条 + 变异 3 条。**未做**：@ 提及菜单、队列 dock（交互组件）。
+- 判据 3 条 + 变异 3 条。
+- [x] **@ 提及菜单对齐 dsh `MenuView`**（`hash 待回填`）——**键盘导航（↑/↓/Enter）早就有了**，这一片只做形状：
+  容器 `bottom:calc(100%+4px)` / 圆角 **20px** / **4px 内边距** / `specific-menu` 底 / `elevation-prominent`（无边框）；
+  行 `min-height:40px` / `8px 10px` / 圆角 10px / **14px 正文字体**（改前 12px 等宽）；行内改成
+  **图标（文件类型配色）+ 名字 + 右对齐 dimmed 路径**；**提示（`↵ 插入`）只在选中行出现**（dsh 的 `.drillHint` 机制）。
+  **不做分组标题**（dsh 按来源分组；我们单一来源，加了只是噪音——记档为有意差异）。判据 3 条 + 变异 2 条；
+  活体截图 `shots/16-*`。**未做**：队列 dock。
 
 ## 已完成（commit 索引）
 

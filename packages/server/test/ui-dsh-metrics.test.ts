@@ -658,3 +658,62 @@ describe('片②续：消息间节奏 + 消息内排版 + 流式状态行', () =
     })
   })
 })
+
+describe('片②续：@ 提及菜单（对齐 dsh ui-input-trigger/MenuView）', () => {
+  it('★ 容器：bottom calc(100%+4px) / 圆角 20px / 4px 内边距 / specific-menu / elevation-prominent', () => {
+    const menu = ruleOf('.refs')
+    expect(menu).toContain('bottom:calc(100% + 4px)')
+    expect(menu).toContain('left:0')
+    expect(menu).toContain('right:0')
+    expect(menu).toContain('max-height:400px')
+    expect(menu).toContain('padding:4px')
+    expect(menu, 'dsh 的 20px 圆角').toContain('border-radius:20px')
+    expect(menu).toContain('background:var(--daluo-specific-menu)')
+    expect(menu, '分离靠描边起头的柔光，不是粗阴影').toContain('box-shadow:var(--daluo-elevation-prominent)')
+    expect(menu, 'dsh 的菜单没有边框').toContain('border:0')
+    // corner-shape 配对：20px 不是整圆，不需要 round（但导轨那类 999/50% 必须配对）
+    expect(menu).not.toContain('border-radius:999px')
+  })
+
+  it('★ 行：40px 下限 / 8px 10px 内边距 / 圆角 10px / 14px 正文字体 / 选中 interactive-bg-hover', () => {
+    const row = ruleOf('.refrow')
+    expect(row).toContain('min-height:40px')
+    expect(row).toContain('padding:8px 10px')
+    expect(row).toContain('border-radius:10px')
+    expect(row, 'dsh 的行是 14px/22px 正文字体（改前是 12px 等宽）').toContain('font-size:14px')
+    expect(row).toContain('line-height:22px')
+    expect(row).not.toContain('font-family-code')
+    expect(ruleOf('.refrow:hover,.refrow.sel')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
+    expect(ruleOf('.refrow .ricon')).toContain('width:16px')
+    expect(ruleOf('.refrow .rname')).toContain('max-width:40%')
+    expect(ruleOf('.refrow .rpath')).toContain('text-align:right')
+    expect(ruleOf('.refrow .rpath')).toContain('color:var(--daluo-alias-label-tertiary)')
+  })
+
+  it('★ 提示只在选中行出现（dsh .item.active .drillHint 的机制）+ 图标带文件类型配色', () => {
+    expect(ruleOf('.refrow .rhint'), '平时不显示（不占视觉）').toContain('display:none')
+    expect(css).toContain('.refrow.sel .rhint{display:inline-flex}')
+    expect(UI_JS).toContain("el('span', 'rhint', '↵ 插入')")
+    expect(UI_JS, '图标走文件类型配色（与文件树同一套）').toContain("svgIcon(c.kind === 'directory' ? 'dir' : 'file', fileTone(base, c.kind === 'directory'))")
+    // 键盘导航早就有了（不是这一片加的）——判据钉住它仍在（别在改渲染时弄丢）
+    expect(UI_JS).toContain('refIndex = (refIndex + 1) % refList.length')
+    expect(UI_JS).toContain('refIndex = (refIndex - 1 + refList.length) % refList.length')
+    expect(UI_JS).toContain('return acceptRef(refIndex)')
+  })
+
+  describe('变异对照', () => {
+    it('菜单圆角退回 8px ⇒ 容器判据必须红', () => {
+      const mutated = css.replace('border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent)', 'border:1px solid var(--line);border-radius:8px')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.refs')).toContain('border-radius:8px')
+      expect(ruleIn(css, '.refs')).toContain('border-radius:20px')
+    })
+
+    it('提示改成常显 ⇒ 选中才显示的判据必须红', () => {
+      const mutated = css.replace('.refrow .rhint{display:none;', '.refrow .rhint{display:inline-flex;')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.refrow .rhint')).toContain('display:inline-flex')
+      expect(ruleIn(css, '.refrow .rhint')).toContain('display:none')
+    })
+  })
+})
