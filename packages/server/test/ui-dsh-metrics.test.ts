@@ -782,3 +782,123 @@ describe('片②续：队列 dock（对齐 dsh ui-conversation/queue/QueueDock�
     })
   })
 })
+
+describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions）', () => {
+  function usageCore(): { compactTokens: (n: number) => string } {
+    const start = UI_JS.indexOf('/* usage-core:start')
+    const end = UI_JS.indexOf('/* usage-core:end */')
+    return new Function(`${UI_JS.slice(start, end)}\nreturn { compactTokens: compactTokens }`)()
+  }
+
+  it('★ 推理行 = dsh ReasoningRow：折叠成 24px 一行 + 一行 13px 摘要 + chevron（不再是有边框的盒子）', () => {
+    const head = ruleOf('.think-head')
+    expect(head, 'dsh .root:not([data-expanded]) 的高度').toContain('height:calc(24px + var(--daluo-content-font-delta,0px))')
+    expect(head).toContain('font-size:var(--daluo-content-font-size,14px)')
+    expect(head).toContain('line-height:24px')
+    expect(head, 'dsh 的行色是 label-secondary').toContain('color:var(--daluo-alias-label-secondary)')
+    expect(head, '折叠态一眼能看出可展开').toContain('cursor:pointer')
+    expect(ruleOf('.think-head .think-summary')).toContain('font-size:var(--daluo-content-font-size-secondary)')
+    expect(ruleOf('.think-head .think-summary')).toContain('text-overflow:ellipsis')
+    expect(ruleOf('.think-head .think-summary')).toContain('text-align:right')
+    expect(ruleOf('.think-head .chevron')).toContain('color:var(--daluo-alias-label-secondary)')
+    // 展开体：dsh .thinkBody 的缩进与字号
+    const body = ruleOf('.think-body')
+    expect(body).toContain('padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px))')
+    expect(body).toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(body).toContain('line-height:calc(20px + var(--daluo-content-font-delta-secondary))')
+    expect(body).toContain('white-space:pre-wrap')
+    // 运行中扫光（dsh 同一条 300px / 2.6s）
+    expect(css).toContain('.think.streaming-think .think-head::after')
+    expect(ruleOf('.think.streaming-think .think-head::after')).toContain('width:300px')
+    expect(ruleOf('.think.streaming-think .think-head::after')).toContain('animation:toolsweep 2.6s ease-out infinite')
+    // **不再是有边框的盒子**（改前是 .think{margin:0 0 .35rem;border-left:2px ...;background:var(--soft)}）
+    expect(ruleOf('.think'), '推理行不该再自带边框/底色').toContain('margin:0')
+    expect(ruleOf('.think')).not.toContain('border-left')
+    expect(ruleOf('.think')).not.toContain('background:')
+  })
+
+  it('★ 折叠态摘要取**尾部**（dsh .summary[data-follow-end] 同义）+ 结束态换措辞并停扫光', () => {
+    const start = UI_JS.indexOf('/* think-core:start')
+    const end = UI_JS.indexOf('/* think-core:end */')
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
+    expect(core.shortTail('  多   空格\n换行  ')).toBe('多 空格 换行')
+    expect(core.shortTail('一二三四五', 3)).toBe('…三四五')
+    expect(core.shortTail('短', 60)).toBe('短')
+    expect(core.shortTail('', 10)).toBe('')
+    expect(UI_JS, '流式时摘要跟着尾部走').toContain('liveThinkSummary.textContent = shortTail(frame.reasoning)')
+    expect(UI_JS, '历史块的摘要也取尾部').toContain("head.appendChild(el('span', 'think-summary', shortTail(text)))")
+    expect(UI_JS).toContain("if (t) t.textContent = '思考了一会儿'")
+    expect(UI_JS).toContain("liveThink.classList.remove('streaming-think')")
+  })
+
+  it('★ 动作行：用量（紧凑读法）+ 耗时（不足一秒不写）+ 时间挪到末位（dsh 的 Usage/Ran for/时间 顺序）', () => {
+    const core = usageCore()
+    expect(core.compactTokens(950)).toBe('950')
+    expect(core.compactTokens(18200), 'dsh 写 18.2K').toBe('18.2K')
+    expect(core.compactTokens(1000)).toBe('1K')
+    expect(core.compactTokens(150000)).toBe('150K')
+    expect(core.compactTokens(1500000)).toBe('1.5M')
+    expect(core.compactTokens(0)).toBe('0')
+    expect(core.compactTokens(-5)).toBe('0')
+    expect(UI_JS).toContain("head.appendChild(el('span', 'usage', '用量 ' + compactTokens(total) + ' tok'))")
+    expect(UI_JS).toContain("if (dur !== '') head.appendChild(el('span', 'usage', '耗时 ' + dur))")
+    expect(UI_JS, '耗时用本回合起点算').toContain('var ms = turnStart !== null && ev.ts ? Date.parse(ev.ts) - turnStart : 0')
+    // 顺序：用量/耗时在前、时间在后（dsh 的时间在动作行末尾）
+    const usageAt = UI_JS.indexOf("'用量 ' + compactTokens(total)")
+    const stampAt = UI_JS.indexOf("head.appendChild(el('span', '', stampOf(ev.ts, new Date())))")
+    expect(usageAt).toBeGreaterThan(0)
+    expect(stampAt, '时间在用量之后').toBeGreaterThan(usageAt)
+  })
+
+  describe('变异对照', () => {
+    it('推理行退回带边框的盒子 ⇒ 形状判据必须红', () => {
+      const mutated = css.replace('.think{margin:0}', '.think{margin:0 0 .35rem;border-left:2px solid var(--line);background:var(--soft)}')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.think')).toContain('border-left')
+      expect(ruleIn(css, '.think')).not.toContain('border-left')
+    })
+
+    it('摘要改成取开头（丢掉 follow-end 语义）⇒ 摘要判据必须红', () => {
+      const start = UI_JS.indexOf('/* think-core:start')
+      const end = UI_JS.indexOf('/* think-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("return '…' + one.slice(one.length - limit)", "return one.slice(0, limit) + '…'")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
+      expect(core.shortTail('一二三四五', 3), '取开头 ⇒ 结尾丢了').toBe('一二三…')
+    })
+
+    it('compactTokens 改成始终写全数字 ⇒ 用量判据必须红', () => {
+      const start = UI_JS.indexOf('/* usage-core:start')
+      const end = UI_JS.indexOf('/* usage-core:end */')
+      // 变异按**行**改（不按含反斜杠的正则文本匹配：那条文本在字符串里再逃逸一层，很容易写歪——
+      // 我第一版就写成了单个反斜杠 ⇒ 运行时被吃成 '.' ⇒ 根本没替换，判据报的是"没改到源码"）
+      const src = UI_JS.slice(start, end)
+      const mutated = src
+        .split('\n')
+        .map((line) => (line.trim().startsWith('if (v < 100000) return') ? '    return String(v)' : line))
+        .join('\n')
+      expect(src, '原实现确实有那一档').toContain('if (v < 100000) return')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { compactTokens: compactTokens }`)() as { compactTokens: (n: number) => string }
+      expect(core.compactTokens(18200)).toBe('18200')
+    })
+  })
+})
+
+describe('片②续：跨函数的状态与清理函数必须在**共同作用域**（真跑抓到的 ReferenceError）', () => {
+  it('★ stopClock 在页面作用域（两格缩进），不在 subscribe 里——否则 dropLive 调用时抛错', () => {
+    // 真跑证据（2026-09-17）：它曾被写在 `subscribe()` 内、而 `dropLive()` 在外层调用 ⇒ 每次收起流式气泡
+    // 抛 `ReferenceError: stopClock is not defined`，**把助手消息的渲染整条打断**（重载后只剩用户消息、
+    // 日志里 3 条事件只画出 1 条）。这条判据钉住「声明在页面作用域」——比"存在"强：
+    // 缩进是作用域在这一页里的可见代理（页面级函数一律两格缩进）。
+    expect(UI_JS, 'stopClock 必须声明在页面作用域').toMatch(/^ {2}function stopClock\(\)/m)
+    expect(UI_JS, '不许再出现四格缩进的那份（subscribe 内）').not.toMatch(/^ {4}function stopClock\(\)/m)
+    expect(UI_JS, '时钟状态同理').toMatch(/^ {2}var liveStartedAt = 0, liveClockTimer = null$/m)
+    // 调用点就在 dropLive 里（同一作用域可见）
+    expect(UI_JS).toContain('stopClock()')
+    const declAt = UI_JS.indexOf('  function stopClock()')
+    const callAt = UI_JS.lastIndexOf('stopClock()')
+    expect(callAt, '调用在声明之后（同一作用域里读得通）').toBeGreaterThan(declAt)
+  })
+})

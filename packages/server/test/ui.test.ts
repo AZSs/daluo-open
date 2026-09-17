@@ -406,14 +406,19 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // `live.test.ts` 判据 4（思维链走 /live、**一个字节不进日志**）各自钉住。
     expect(UI_JS).toContain("if (typeof frame.reasoning === 'string')")
     expect(UI_JS).toContain("liveThink = el('div', 'think streaming-think')")
-    expect(UI_JS).toContain("el('div', 'think-head', '思考中…')")
-    expect(UI_JS).toContain("liveThink.querySelector('.think-head').textContent = '思考过程（已结束）'")
+    // 2026-09-17 翻面：推理行改成 dsh ReasoningRow 的形状（折叠成一行 + 一行摘要 + chevron），
+    // 标题不再是「think-head 的整段文本」而是它里面的 `.think-title` 一格。
+    expect(UI_JS).toContain("th.appendChild(el('span', 'think-title', '思考中…'))")
+    expect(UI_JS, '折叠态那一行摘要跟着尾部').toContain("liveThinkSummary.textContent = shortTail(frame.reasoning)")
+    expect(UI_JS, '结束态：标题改成完成措辞 + 停掉扫光（dsh 只在 running 时扫）').toContain("if (t) t.textContent = '思考了一会儿'")
+    expect(UI_JS).toContain("liveThink.classList.remove('streaming-think')")
     expect(UI_JS).toContain('liveThinkBody.textContent += frame.reasoning')
     expect(UI_JS, '气泡收掉时要一起清（否则下次流式继承上一轮的思维链）').toContain('liveThink = null; liveThinkBody = null')
     // **决策改判（2026-09-16）**：思维链会落日志，所以**历史里也该画出来**（刷新后还在，点开可读）——
     // 这一段从前断言的是「历史里不许有 reasoning」，随契约一起翻了。
     expect(UI_JS, '历史渲染认 reasoning 分片').toContain("} else if (part.type === 'reasoning') {")
-    expect(UI_JS, '历史 Think 块默认收起（它是过程，不该盖过正文）').toContain("var head = el('button', 'think-head', '思考过程 ▸')")
+    expect(UI_JS, '历史 Think 块默认收起（它是过程，不该盖过正文）').toContain('var head = el(\'button\', \'think-head\')')
+    expect(UI_JS, '历史块也是「标题 + 一行摘要 + chevron」的形状').toContain("head.appendChild(el('span', 'think-summary', shortTail(text)))")
     expect(UI_JS).toContain('body.hidden = true')
     expect(UI_JS, '回合结账时思维链跟着一起收').toContain('turnThink.push(think.node)')
   })
@@ -1143,7 +1148,13 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("showHero('开一个新会话')")
       expect(js).toContain("showHero('开始一个会话')")
       expect(html).toContain('.hero')
-      expect(js).toContain("tips.appendChild(el('span', '', t))")
+      // 2026-09-17 翻面（用户要求与 dsh 保持一致）：hero 从「长段落 + 四颗提示条」改成 dsh 的三件——
+      // 品牌 + 一句话 + **两个上下文 chip**（工作区/模型）。提示条与输入框 placeholder 是重复的，撤掉了。
+      expect(js, 'hero 里的提问入口').toContain("showHero('开一个新会话')")
+      expect(js).toContain("el('div', 'hero-chips')")
+      expect(js, '两个 chip 是入口，不另存状态').toContain("wsChip.onclick = function () { $('ws').click() }")
+      expect(js).toContain("mdChip.onclick = function () { $('model').focus() }")
+      expect(js, '旧的提示条已撤').not.toContain("tips.appendChild(el('span', '', t))")
       // **外观不许引入外部资源**（CSP 之外再加一道静态防线）：没有 <img>/背景图/远程字体
       expect(html).not.toMatch(/<img\b/i)
       expect(html).not.toMatch(/url\(\s*['"]?https?:/i)

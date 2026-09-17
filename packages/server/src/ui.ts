@@ -666,12 +666,11 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 .brand b{font-size:14px;letter-spacing:.02em;color:var(--fg)}
 header .btn svg{vertical-align:-2px;margin-right:.25rem}
 /* 空状态 hero：**不用背景图**（CSP 禁外部资源，内联大图又会把单文件撑爆）——用渐变 + 一句人话交代下一步 */
-.hero{display:flex;flex-direction:column;gap:.5rem;align-items:center;justify-content:center;flex:1;text-align:center;color:var(--muted);padding:2rem 1rem}
-.hero .hero-mark{width:3rem;height:3rem;border-radius:1rem;background:linear-gradient(135deg,var(--accent),transparent 70%);opacity:.16}
-.hero h2{margin:0;font-size:1.05rem;color:var(--fg);font-weight:600}
-.hero p{margin:0;font-size:13px;max-width:34rem;line-height:1.7}
-.hero .hero-tips{display:flex;gap:.4rem;flex-wrap:wrap;justify-content:center;margin-top:.3rem}
-.hero .hero-tips span{border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code)}
+/* 空态 hero（对齐 dsh 的三件：品牌 + 一句话 + 上下文 chip）。底是一层极浅径向渐变（纯 CSS，零请求）。 */
+.hero{display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;flex:1;text-align:center;color:var(--daluo-alias-label-secondary);padding:2rem 1rem;background:radial-gradient(60% 50% at 50% 42%,color-mix(in srgb,var(--daluo-alias-bg-module-platform) 55%,transparent),transparent 100%)}
+.hero .hero-mark{width:3rem;height:3rem;border-radius:1rem;background:linear-gradient(135deg,var(--daluo-alias-state-business-primary),transparent 70%);opacity:.16}
+.hero h2{margin:0;font-size:1.05rem;color:var(--daluo-alias-label-primary);font-weight:600}
+.hero .hero-chips{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
 button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code);color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 select.chip{cursor:pointer;max-width:16rem;font:12px var(--daluo-font-family-code);color:var(--muted);background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .4rem}
@@ -1020,11 +1019,17 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
    边收边解析会让半截语法闪烁）；最终消息一到就**替换**它（增量是最终文本的前缀，叠加会重复） */
 .msg.streaming{opacity:.92;border-style:dashed}
 .msg.streaming .note{margin-bottom:.25rem}
-/* 思维链块（对齐 dsh 的 Think 步骤）：只出现在**进行中**的气泡里——它不落日志（spec/llm-transport.md 决策 Q1），
-   所以是「看着它在想」，不是「事后能翻」。弱化呈现：不该盖过正文。 */
-.think{margin:0 0 .35rem;border-left:2px solid var(--line);padding:.1rem .5rem;background:var(--soft);border-radius:0 6px 6px 0}
-.think .think-head{font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.15rem}
-button.think-head{border:0;background:none;color:var(--muted);cursor:pointer;font:11px var(--daluo-font-family-code);padding:0;text-align:left}
+/* 推理行（逐条对 dsh 'ui-chat/src/client/chat/ReasoningRow.module.css'，2026-09-17）：
+   **默认折叠成一行 24px**（标题 + 一行 13px 摘要预览，右侧 chevron），展开才是 13px/20px 正文、
+   左缩进 'calc(22px + delta)'、色 'label-tertiary'。运行中整行一道 300px 扫光（2.6s ease-out，与工具行同族）。
+   改前我们是个带边框的软盒子 + 11px 等宽标题——形状与 dsh 完全不同。 */
+.think{margin:0}
+.think-head{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;height:calc(24px + var(--daluo-content-font-delta,0px));border:0;background:none;padding:0;text-align:left;color:var(--daluo-alias-label-secondary);font-size:var(--daluo-content-font-size,14px);line-height:24px;cursor:pointer;position:relative;overflow:hidden}
+.think-head .think-title{flex:none;font-weight:400}
+.think-head .think-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));color:var(--daluo-alias-label-tertiary)}
+.think-head .chevron{flex:none;color:var(--daluo-alias-label-secondary);font-size:11px}
+.think.streaming-think .think-head::after{content:'';position:absolute;top:0;bottom:0;left:0;width:300px;pointer-events:none;background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--daluo-alias-bg-base) 60%,transparent) 55%,transparent 100%);animation:toolsweep 2.6s ease-out infinite}
+.think-body{padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));white-space:pre-wrap;word-break:break-word}
 /* 流式状态行（逐条对 dsh 'ui-chat/src/client/chat/ChatView.module.css' 的 .turnStatus/.turnStatusClock）：
    一条**渐变文字**（deepseek-500 → deepseek-200 → deepseek-500，250% 宽，1.8s linear 无限把背景推过去 =
    "还在写"的动感线索；文字本身用 background-clip:text + 透明色，所以它同时给了颜色与流动）。
@@ -1292,6 +1297,15 @@ export const UI_JS = `(function () {
   }
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
+  /**
+   * 流式状态行的时钟（dsh 的 turnStatusClock）：**与 liveBubble/dropLive 同作用域**。
+   * 踩过的坑：它原来声明在 'subscribe()' 里，而 'dropLive()' 在外层调用 ⇒ 每次收起流式气泡都抛
+   * 'ReferenceError: stopClock is not defined'，**把助手消息的渲染整条打断**（重载后只剩用户消息）。
+   * 教训：跨函数用的状态/清理函数必须放在**共同作用域**；判据钉住它在页面作用域（两格缩进）。
+   */
+  var liveStartedAt = 0, liveClockTimer = null
+  function stopClock() { if (liveClockTimer !== null) { clearInterval(liveClockTimer); liveClockTimer = null } }
+  var liveThinkSummary = null // 推理行折叠态的「一行摘要」（dsh ReasoningRow 的 .summary）
   var liveThink = null, liveThinkBody = null // 气泡里的思维链块（只活在这条通道上：不落日志）
   var queueItems = [] // 待发队列（/queue 的投影）
   var isRunning = false // 当前会话在跑吗——运行中发送=入队，不是 /chat（那会 409）
@@ -2437,9 +2451,6 @@ export const UI_JS = `(function () {
     closePicker() // 同上：跑起来了就把模态收掉，别压着正文
     liveEs = new EventSource('/live?session=' + encodeURIComponent(name))
     /** 首次出现内容时才建气泡（思维链先到就先建——「它在想什么」比正文更早可见）。 */
-    /** 回合开始时刻（时钟从这一刻算起，与 dsh 的 turnStatusClock 同义：这一轮已经跑了多久）。 */
-    var liveStartedAt = 0
-    var liveClockTimer = null
     function ensureBubble() {
       if (liveBubble !== null) return
       liveBubble = el('div', 'msg assistant streaming')
@@ -2456,7 +2467,6 @@ export const UI_JS = `(function () {
       liveBubble.appendChild(line)
       add(liveBubble)
     }
-    function stopClock() { if (liveClockTimer !== null) { clearInterval(liveClockTimer); liveClockTimer = null } }
     liveEs.onmessage = function (m) {
       var frame
       try { frame = JSON.parse(m.data) } catch (e) { return }
@@ -2466,12 +2476,21 @@ export const UI_JS = `(function () {
         ensureBubble()
         if (liveThink === null) {
           liveThink = el('div', 'think streaming-think')
-          liveThink.appendChild(el('div', 'think-head', '思考中…'))
+          var th = el('button', 'think-head')
+          th.appendChild(el('span', 'think-title', '思考中…'))
+          liveThinkSummary = el('span', 'think-summary', '')
+          th.appendChild(liveThinkSummary)
+          th.appendChild(el('span', 'chevron', '›'))
+          th.onclick = function () { liveThinkBody.hidden = !liveThinkBody.hidden }
+          liveThink.appendChild(th)
           liveThinkBody = el('div', 'think-body')
+          liveThinkBody.hidden = true // 默认折叠（dsh 的 .root:not([data-expanded])）
           liveThink.appendChild(liveThinkBody)
           liveBubble.appendChild(liveThink)
         }
         liveThinkBody.textContent += frame.reasoning
+        // 折叠态那行摘要**跟着尾部**（dsh 的 .summary[data-follow-end]：流式时让人看到刚想到哪）
+        if (liveThinkSummary !== null) liveThinkSummary.textContent = shortTail(frame.reasoning)
         if (atBottom()) scroll()
         return
       }
@@ -2482,7 +2501,11 @@ export const UI_JS = `(function () {
           liveBubble.appendChild(liveBody)
         }
         liveBody.textContent += frame.delta
-        if (liveThink !== null) liveThink.querySelector('.think-head').textContent = '思考过程（已结束）'
+        if (liveThink !== null) {
+          var t = liveThink.querySelector('.think-title')
+          if (t) t.textContent = '思考了一会儿'
+          liveThink.classList.remove('streaming-think') // 结束就不扫光了（dsh 只在 data-state=running 时扫）
+        }
         if (atBottom()) scroll()
         return
       }
@@ -2588,13 +2611,18 @@ export const UI_JS = `(function () {
    */
   function thinkBlock(text) {
     var node = el('div', 'think')
-    var head = el('button', 'think-head', '思考过程 ▸')
+    var head = el('button', 'think-head')
+    head.appendChild(el('span', 'think-title', '思考了一会儿'))
+    // 折叠态的一行摘要：**取尾部**（dsh 的 .summary[data-follow-end] 同义）——想看到的是"最后想到哪"
+    head.appendChild(el('span', 'think-summary', shortTail(text)))
+    var chev = el('span', 'chevron', '›')
+    head.appendChild(chev)
     var body = el('div', 'think-body')
     body.textContent = text
     body.hidden = true
     head.onclick = function () {
       body.hidden = !body.hidden
-      head.textContent = body.hidden ? '思考过程 ▸' : '思考过程 ▾'
+      chev.textContent = body.hidden ? '›' : '⌄'
     }
     node.appendChild(head)
     node.appendChild(body)
@@ -2608,11 +2636,18 @@ export const UI_JS = `(function () {
    */
   function messageHead(ev, usage) {
     var head = el('div', 'msghead')
-    head.appendChild(el('span', '', stampOf(ev.ts, new Date())))
+    // 动作行（dsh 的 .actions 族：图标 + 'Usage N tok' + 'Ran for Xs' + 时间）——我们无图标，用文字：
+    // **用量**取 prompt+completion 的总数（紧凑读法），**耗时**用本回合起点到这条消息的时长
+    // （'fmtDuration' 对不足一秒返回空串 ⇒ 亚秒回合不写"1s"那种噪声）。
     if (usage) {
-      head.appendChild(el('span', 'usage', (usage.promptTokens || 0) + ' → ' + (usage.completionTokens || 0) + ' tokens'))
+      var total = (usage.promptTokens || 0) + (usage.completionTokens || 0)
+      head.appendChild(el('span', 'usage', '用量 ' + compactTokens(total) + ' tok'))
+      var ms = turnStart !== null && ev.ts ? Date.parse(ev.ts) - turnStart : 0
+      var dur = fmtDuration(ms)
+      if (dur !== '') head.appendChild(el('span', 'usage', '耗时 ' + dur))
     }
     head.appendChild(el('span', 'spacer'))
+    head.appendChild(el('span', '', stampOf(ev.ts, new Date())))
     var text = messageText(ev)
     if (text.trim() !== '') {
       var btn = el('button', '', '复制')
@@ -3380,6 +3415,35 @@ export const UI_JS = `(function () {
   $('prompt').onfocus = closePicker
   $('prompt').onclick = scheduleRefs
   $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
+  /* usage-core:start —— 纯函数区段（测量值的人话读法；判据拿这段源码跑真输入）。 */
+  /**
+   * token 数的紧凑读法：'18200 → 18.2K'、'950 → 950'、'1500000 → 1.5M'。
+   * 对齐 dsh 的动作行（它写 'Usage 18.2K tok'）——四位以上还写全数字会把这一行撑长，
+   * 而这一行是"扫一眼"用的，不是精确账面（精确值在统计行里）。
+   */
+  function compactTokens(n) {
+    var v = Number(n)
+    if (!isFinite(v) || v <= 0) return '0'
+    if (v < 1000) return String(Math.round(v))
+    if (v < 100000) return (v / 1000).toFixed(1).replace(/\\.0$/, '') + 'K'
+    if (v < 1000000) return Math.round(v / 1000) + 'K'
+    return (v / 1000000).toFixed(1).replace(/\\.0$/, '') + 'M'
+  }
+  /* usage-core:end */
+
+  /* think-core:start —— 纯函数区段（推理行折叠态的一行摘要；判据拿这段源码跑真输入）。 */
+  /**
+   * 推理文本 → 折叠态那一行摘要：**空白归一 + 取尾部**（dsh 的 '.summary[data-follow-end]' 同义——
+   * 想看到的是"最后想到哪"，不是开头）。超长从**前面**截，保留末尾。
+   */
+  function shortTail(text, max) {
+    var limit = typeof max === 'number' ? max : 60
+    var one = String(text || '').replace(/\\s+/g, ' ').trim()
+    if (one.length <= limit) return one
+    return '…' + one.slice(one.length - limit)
+  }
+  /* think-core:end */
+
   /* pref-core:start —— 纯函数区段（界面偏好的取值规则；判据拿这段源码跑真输入）。 */
   /**
    * 字号步进：**夹在区间内**（手改坏一个 999 或按到边界外，都不该把页面搞崩）。
@@ -3573,18 +3637,29 @@ export const UI_JS = `(function () {
    * 空状态 hero。**不用背景图**：CSP 禁外部资源，内联大图会把单文件撑爆——渐变 + 一句人话更诚实
    * （对齐 dsh 的「空状态要交代下一步」这件事，不抄它的皮肤系统）。
    */
+  /**
+   * 空状态 hero（对齐 dsh 的形状，2026-09-17）：**品牌 + 一句话 + 两个上下文 chip**（工作区 / 模型）。
+   * dsh 的 hero 也是这三件（wordmark + 「工作区 ▾」「模式 ▾」两个 chip），提示文字放在**输入框 placeholder**里
+   * ——我们原本的长段落 + 四颗提示条与 placeholder 是重复的（同一句话印两遍），撤掉。
+   * 两个 chip 是**入口**（点了就用头部那两个控件：工作区选择器 / 模型选择），不另存一份状态。
+   * **不铺背景图**：CSP 禁外部资源，内联大图会把单文件撑爆——底用一层极浅的径向渐变（纯 CSS，零请求）。
+   */
   function showHero(headline) {
     var box = stream()
     box.textContent = ''
     var hero = el('div', 'hero')
     hero.appendChild(el('div', 'hero-mark'))
     hero.appendChild(el('h2', '', headline))
-    hero.appendChild(el('p', '', '在下面直接提问就开始：它会读文件、改代码、跑命令，过程实时出现在这里；跑着的时候还能打字排队或插话。'))
-    var tips = el('div', 'hero-tips')
-    ;['@ 引用工作区文件', '拖文件进来当附件', 'Enter 发送 / Shift+Enter 换行', '「文件」看只读文件树'].forEach(function (t) {
-      tips.appendChild(el('span', '', t))
-    })
-    hero.appendChild(tips)
+    var chips = el('div', 'hero-chips')
+    var wsChip = el('button', 'chip', (($('ws').title || '').split('/').filter(Boolean).pop() || '工作区') + ' ▾')
+    wsChip.title = '切换工作区'
+    wsChip.onclick = function () { $('ws').click() }
+    chips.appendChild(wsChip)
+    var mdChip = el('button', 'chip', ($('model').value || '模型') + ' ▾')
+    mdChip.title = '切换本会话的模型'
+    mdChip.onclick = function () { $('model').focus() }
+    chips.appendChild(mdChip)
+    hero.appendChild(chips)
     box.appendChild(hero)
   }
 
@@ -3681,7 +3756,8 @@ export const UI_JS = `(function () {
     var r = String(root || '')
     if (r === '' || String(p).indexOf(r) !== 0) return String(p)
     var rest = String(p).slice(r.length)
-    // 去前导斜杠：用**字符类**写（'\/' 在模板字面量里会被煮成一个裸斜杠，正则当场失效——本页老坑）
+    // 去前导斜杠：用**字符类**写（正则里的「反斜杠 + 斜杠」在模板字面量里会被煮成一个裸斜杠，
+    // 正则当场失效——本页老坑；所以这里写 [/]+ 而不是转义形式）
     return rest.replace(/^[/]+/, '')
   }
 
