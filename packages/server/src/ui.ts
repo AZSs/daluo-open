@@ -955,7 +955,19 @@ aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(
 #fview{flex:1;overflow:auto;padding:8px;min-height:0;color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:var(--daluo-content-font-size-secondary);line-height:1.6}
 .frow{display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:5px 10px;border-radius:10px;cursor:pointer;font-size:var(--daluo-content-font-size-secondary);line-height:1.5;color:inherit;overflow:hidden;background:transparent}
 .frow:hover{background:var(--daluo-alias-interactive-bg-hover)}
-.frow .fcaret{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-tertiary)}
+/* 文件类型配色（dsh 'ui-primitives/src/FileTypeIcon.module.css' 的色值逐条搬）：
+   目录=**琥珀**、代码/HTML/Markdown=deepseek-500、表格=绿、图片/视频=紫（它写的是字面量）、
+   PDF=红、PPT=琥珀-500、Word=deepseek-450、其余=neutral-bluish-300。 */
+.frow .fcaret{flex:none;width:10px;display:inline-flex;justify-content:center;align-items:center;color:var(--daluo-alias-label-tertiary);font-size:10px}
+.frow .fficon{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-tertiary)}
+.ft-dir{color:var(--daluo-static-amber-400)}
+.ft-code,.ft-html,.ft-markdown{color:var(--daluo-static-deepseek-500)}
+.ft-excel{color:var(--daluo-static-green-500)}
+.ft-image,.ft-video{color:rgb(139, 118, 246)}
+.ft-pdf{color:var(--daluo-static-red-600)}
+.ft-ppt{color:var(--daluo-static-amber-500)}
+.ft-word{color:var(--daluo-static-deepseek-450)}
+.ft-other{color:var(--daluo-static-neutral-bluish-300)}
 .frow .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .frow .fsize{margin-left:auto;flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
 .frow.dir>.fname{color:var(--daluo-alias-label-primary)}
@@ -1014,7 +1026,11 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 #fview .fpath2 .fpname{color:var(--daluo-alias-label-primary)}
 /* 预览体：**不是一张带框的盒子**——预览区本身就是正文（dsh '.textDocument' 只有 8px 内边距、
    行内 'padding:0 10px'，字体 mono + 1.6 行高由 #fview 给）。 */
-#fview pre.ftext{margin:0;max-height:none;border:0;border-radius:0;padding:0 10px;white-space:pre;overflow:visible;font:inherit}
+#fview pre.ftext{margin:0;max-height:none;border:0;border-radius:0;padding:0;white-space:pre;overflow:visible;font:inherit}
+/* 逐行渲染（dsh TextPreview 的 .line/.lineTarget）：行内 10px 缩进在**每一行**上（不是整块），
+   目标行（从工具行「看文件」跳过来时带的行号）给一层 interactive-bg-hover 底。 */
+#fview .fline{display:block;padding:0 10px}
+#fview .fline.target{background:var(--daluo-alias-interactive-bg-hover)}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
    短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
@@ -1720,6 +1736,19 @@ export const UI_JS = `(function () {
     head.appendChild(sumSpan)
     var stat = el('span', 'tstat', '…')
     head.appendChild(stat)
+    // 入参里有路径 ⇒ 给一个「看文件」入口（dsh 的工具行把路径做成可点的 fileLink）。
+    // 它是**悬停才出现**的胶囊（同 .tool-inspect），不占常态视觉；点了打开文件面板并跳到那一行。
+    var target = pathOfInput(part.input)
+    if (target) {
+      var look = el('button', 'tool-inspect', '看文件')
+      look.onclick = function (ev) {
+        ev.stopPropagation()
+        setFiles(true)
+        if ($('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
+        openFile(relToRoot(target.path, $('ws').title || ''), { line: target.line })
+      }
+      head.appendChild(look)
+    }
     var body = el('div', 'tool-body')
     body.hidden = true
     body.appendChild(el('div', 'lbl', '参数'))
@@ -3523,6 +3552,63 @@ export const UI_JS = `(function () {
   }
 
   /* tree-core:start —— 纯函数区段（判据拿这段源码跑真输入）。 */
+  /**
+   * 文件类型 → 色档。两张表逐字取自 dsh：'FileTypeIcon.tsx' 的 EXTENSION_TYPES（分类）+
+   * 'FileTypeIcon.module.css' 的色值（**目录是琥珀色**——这点最容易被漏：dsh 的文件夹图标不是灰的）。
+   * 认不出的扩展名走 'other'（dsh 同样有 other 档，色 neutral-bluish-300）。
+   */
+  var FILE_TONES = {
+    code: 'scss sass less vue svelte astro bat cmd csv tsv ts tsx js jsx mjs cjs mts cts py rb go rs java kt kts c cc cpp cxx h hpp cs php swift m mm scala clj ex exs erl hs lua pl r sql sh bash zsh fish ps1 ini toml yaml yml json jsonc json5 xml graphql proto dockerfile makefile gradle',
+    html: 'html htm',
+    markdown: 'md mdx markdown',
+    image: 'png jpg jpeg gif svg webp avif bmp ico tif tiff heic heif',
+    video: 'mp4 mov m4v webm mkv avi mpg mpeg',
+    word: 'doc docx rtf odt pages',
+    excel: 'xls xlsx xlsm numbers',
+    ppt: 'ppt pptx key',
+    pdf: 'pdf'
+  }
+  function fileTone(name, isDir) {
+    if (isDir === true) return 'ft-dir'
+    var base = String(name || '').toLowerCase()
+    var dot = base.lastIndexOf('.')
+    var ext = dot > 0 ? base.slice(dot + 1) : base
+    for (var tone in FILE_TONES) {
+      if (FILE_TONES[tone].split(' ').indexOf(ext) >= 0) return 'ft-' + tone
+    }
+    return 'ft-other'
+  }
+
+  /**
+   * 工具入参 → 要看的文件（dsh 的工具行里有 'fileLink'：路径是可点的，点开就是预览）。
+   * 认的是**结构化字段**（不猜正文）：path / file_path / notebook_path + line / start_line / offset。
+   * 取不到就返回 null（那就没有这个 affordance，不假装有）。
+   */
+  function pathOfInput(input) {
+    var d = input && typeof input === 'object' ? input : {}
+    var p = null
+    var keys = ['path', 'file_path', 'notebook_path', 'filePath']
+    for (var i = 0; i < keys.length; i += 1) {
+      if (typeof d[keys[i]] === 'string' && d[keys[i]] !== '') { p = d[keys[i]]; break }
+    }
+    if (p === null) return null
+    var line = 0
+    var lineKeys = ['line', 'start_line', 'startLine', 'offset']
+    for (var j = 0; j < lineKeys.length; j += 1) {
+      var v = d[lineKeys[j]]
+      if (typeof v === 'number' && v > 0) { line = Math.floor(v); break }
+    }
+    return { path: p, line: line }
+  }
+  /** 绝对路径 → 工作区相对（预览端点收的是相对路径）。不在工作区内就原样返回，让服务端的路径门去拒。 */
+  function relToRoot(p, root) {
+    var r = String(root || '')
+    if (r === '' || String(p).indexOf(r) !== 0) return String(p)
+    var rest = String(p).slice(r.length)
+    // 去前导斜杠：用**字符类**写（'\/' 在模板字面量里会被煮成一个裸斜杠，正则当场失效——本页老坑）
+    return rest.replace(/^[/]+/, '')
+  }
+
   /** 行名是否命中关键词（大小写不敏感的子串；空词全命中）。**只判名字**，不碰路径与大小。 */
   function treeMatch(name, q) {
     var kw = String(q || '').trim().toLowerCase()
@@ -3550,7 +3636,7 @@ export const UI_JS = `(function () {
   }
 
   /** 内联图标：页面纪律是只走 textContent / createElement*（不拼 HTML 字符串），所以 SVG 也用命名空间建。 */
-  function svgIcon(kind) {
+  function svgIcon(kind, tone) {
     // 命名空间标识符**拼出来**：本页有条结构门是「整份 ui.js 不含 http(s) 字面量」（判据 3+4 与
     // 两处页面判据），那条门值钱的地方正是它**又笨又简单**——源码里一个地址字面量都没有，
     // 页面不可能发出站请求一眼可查。'safeHref' 当年也是这么绕的（'http:' + SLASHES），照同一手法。
@@ -3560,6 +3646,7 @@ export const UI_JS = `(function () {
     svg.setAttribute('width', '14')
     svg.setAttribute('height', '14')
     svg.setAttribute('aria-hidden', 'true')
+    if (tone) svg.setAttribute('class', tone)
     var d = kind === 'dir'
       ? 'M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z'
       : 'M4 1.5h5l3 3v10H4z'
@@ -3596,9 +3683,13 @@ export const UI_JS = `(function () {
         row.style.paddingLeft = treeIndent(depth)
         if (e.type === 'directory') {
           row.className = 'frow dir'
-          var caret = el('span', 'fcaret', '')
-          caret.appendChild(svgIcon('dir'))
+          var caret = el('span', 'fcaret', '▸')
+          // 图标**单独一格**：caret 的 textContent 会被切换（▸/▾），图标挂它下面会被一起冲掉
+          // （活体抓到的：展开后的目录行没有图标了）
+          var icon = el('span', 'fficon', '')
+          icon.appendChild(svgIcon('dir', fileTone(e.name, true)))
           row.appendChild(caret)
+          row.appendChild(icon)
           row.appendChild(el('span', 'fname', e.name + '/'))
           var kid = el('div', 'fchildren')
           kid.hidden = true
@@ -3612,8 +3703,8 @@ export const UI_JS = `(function () {
           }
           return
         }
-        var fico = el('span', 'fcaret', '')
-        fico.appendChild(svgIcon('file'))
+        var fico = el('span', 'fficon', '')
+        fico.appendChild(svgIcon('file', fileTone(e.name, e.type === 'directory')))
         row.appendChild(fico)
         if (e.type === 'file') {
           row.appendChild(el('span', 'fname', e.name))
@@ -3635,7 +3726,7 @@ export const UI_JS = `(function () {
     }).catch(function (e) { box.textContent = ''; box.appendChild(el('div', 'ferr', '读不到目录：' + e)) })
   }
 
-  function openFile(rel) {
+  function openFile(rel, opts) {
     fileText = ''
     fileNext = 1
     var box = $('fview')
@@ -3646,6 +3737,7 @@ export const UI_JS = `(function () {
     pathRow.appendChild(el('span', 'fpname', cut > 0 ? rel.slice(cut + 1) : rel))
     pathRow.title = rel
     box.appendChild(pathRow)
+    var targetLine = opts && typeof opts.line === 'number' && opts.line > 0 ? opts.line : 0
     var body = el('pre', 'ftext')
     var more = el('button', 'btn', '载入更多行')
     more.hidden = true
@@ -3668,7 +3760,17 @@ export const UI_JS = `(function () {
           fileText += (fileText === '' ? '' : '\\n') + j.text
           fileNext = j.offset + j.lines
         }
-        body.textContent = fileText
+        // 逐行画（dsh 的 .line 就是这个粒度）：这样才有一行可以高亮——目标行（跳过来时带的 line）
+        body.textContent = ''
+        var lines = fileText.split('\\n')
+        lines.forEach(function (text, i) {
+          var span = el('span', 'fline' + (i + 1 === targetLine ? ' target' : ''), text + '\\n')
+          body.appendChild(span)
+        })
+        if (targetLine > 0) {
+          var hit = body.querySelector('.fline.target')
+          if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' })
+        }
         more.hidden = j.eof === true || j.lines === 0
         status.className = 'fnote'
         status.textContent = (typeof j.bytes === 'number' ? humanSize(j.bytes) + ' · ' : '') +

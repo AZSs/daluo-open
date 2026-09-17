@@ -747,6 +747,37 @@ dsh 起在 `:3080` 后并排取源：`ui-sidebar-files/src/client/FilesBody.modu
 （`data-panning`、cursor: grabbing），我们只做点选单行；③dsh 的导轨左侧还有「更早历史」的渐变把手
 （`earlierHistory`，28px、指向分页加载）——我们已经有 `/page` 分页，但没把它接到导轨上。
 
+### 决策 30：文件类型配色 + 工具行的「看文件」→ 预览定位行（2026-09-17）
+
+决策 28 记的「未对齐三项」里，这两件是这一片做的（第三件「全量按名搜索」仍未做，见下）。
+
+**① 文件类型配色**（`ui-primitives/src/FileTypeIcon.tsx` + `FileTypeIcon.module.css` 取源）：
+- 类型表逐字搬它的 `EXTENSION_TYPES`（code / html / markdown / image / video / word / excel / ppt / pdf + `other` 兜底）；
+  色值逐条搬它的 CSS：**目录=琥珀 `amber-400`**、代码/HTML/Markdown=`deepseek-500`、表格=绿 `green-500`、
+  图片/视频=紫（**它写的是字面量** `rgb(139,118,246)`，我们也照写并注明）、PDF=红 `red-600`、
+  PPT=`amber-500`、Word=`deepseek-450`、认不出=`neutral-bluish-300`。
+- 判定是纯函数 `fileTone(name, isDir)`（大小写不敏感、无扩展名≠代码、目录优先）。
+- **活体抓到的缺陷**：展开目录时 `caret.textContent = '▸'/'▾'` 会把挂在 caret 下的 SVG **冲掉**——
+  展开后的目录行没有图标。修法：图标**单独一格**（`.fficon`），caret 只放箭头；判据钉住这条结构。
+
+**② 工具行的「看文件」→ 预览定位行**：dsh 的工具行把路径做成可点的 `fileLink`，点开就是预览（它那边还有
+`.lineTarget` 行高亮）。我们这块此前**没有入口**，`.lineTarget` 级别的能力也就无从谈起（不铺空壳）。
+这一片接上：
+- 纯函数 `pathOfInput(input)`：**只认结构化字段**（`path`/`file_path`/`notebook_path`/`filePath` +
+  `line`/`start_line`/`startOffset`），取不到返回 `null`——**不从正文猜路径**（`cat /etc/passwd` 那种不算）。
+- 纯函数 `relToRoot(path, root)`：绝对路径 → 工作区相对（不在工作区内原样交给服务端的路径门去拒）。
+- 工具行右上出现**悬停才可见的「看文件」胶囊**（同 `.tool-inspect` 的度量：0.5px 描边 + 999px 圆角 + 11px、
+  平时 opacity 0），点了打开文件面板 + 打开那个文件 + **若有行号就滚到并高亮那一行**。
+- 预览改成**逐行渲染**（`<span class="fline">`，行内 10px 缩进在每一行上——dsh 的 `.line` 就是这个粒度），
+  目标行给 `interactive-bg-hover` 底（dsh `.lineTarget` 逐字取色）。
+
+判据 3 条 + 变异 3 条（目录色档改回灰 / `fileTone` 兜底改成 code / 目标行不高亮）；`npm run check` = **2237 passed**；
+活体：目录 `rgb(247,173,49)`（amber-400）、`.DS_Store` → `ft-other`、展开后图标仍在（`pkgIcon: ft-dir` + caret `▾`）；
+截图 `shots/13-daluo-file-type-colors.png`。
+
+**仍未做**：**全量按名搜索**（dsh 是服务端扫盘，我们只过滤已展开层）；dsh 的 `.changed` 变更条与
+按语言区分的**图标字形**（我们只按类型着色，字形仍是同一个文档/文件夹）。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走
