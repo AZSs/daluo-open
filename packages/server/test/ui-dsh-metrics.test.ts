@@ -326,14 +326,21 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(UI_JS).toContain("el('span', 'fpdir'")
   })
 
-  it('★ 名称过滤是纯函数 + 真的接在输入框上（只过滤已展开的层，如实说明）', () => {
-    const core = treeCore()
-    expect(core.treeMatch('README.md', 'readme'), '大小写不敏感').toBe(true)
-    expect(core.treeMatch('README.md', 'zzz')).toBe(false)
-    expect(core.treeMatch('src/', ''), '空词全命中').toBe(true)
-    expect(core.treeMatch('', 'x')).toBe(false)
-    expect(UI_JS).toContain("$('ffilter').oninput = applyTreeFilter")
-    expect(UI_JS, '过滤靠 hidden（本页唯一的显示开关）').toContain('r.hidden = !treeMatch(label, q)')
+  it('★ 全量按名搜索接在输入框上（走 /refs 引擎，不再只过滤已展开层）', () => {
+    // 2026-09-17 翻面：treeMatch（客户端只过滤已渲染行）已随全量搜索退场——
+    // 打字走 /refs（BFS 扫盘 + 打分），空词回树。纯函数换成 searchRowOf（候选→行的拆解）。
+    const start = UI_JS.indexOf('/* search-core:start')
+    const end = UI_JS.indexOf('/* search-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { searchRowOf: searchRowOf }`)() as {
+      searchRowOf: (c: { path: string; kind: string }) => { name: string; dir: string; isDir: boolean; drill: string }
+    }
+    expect(core.searchRowOf({ path: 'a/b/c.ts', kind: 'file' })).toEqual({ name: 'c.ts', dir: 'a/b/', isDir: false, drill: '' })
+    expect(core.searchRowOf({ path: 'src', kind: 'directory' })).toEqual({ name: 'src', dir: '', isDir: true, drill: 'src/' })
+    expect(core.searchRowOf({ path: '', kind: 'file' })).toEqual({ name: '', dir: '', isDir: false, drill: '' })
+    expect(UI_JS).toContain("$('ffilter').oninput = scheduleSearch")
+    expect(UI_JS, '防抖 150ms（连打不该一个字符一次扫盘）').toContain('}, 150)')
+    expect(UI_JS, '过期应答不画（词变了/清空了，迟到的旧结果别覆盖新状态）').toContain('if (seq !== searchSeq) return')
     const f = ruleOf('.ffilter')
     expect(f).toContain('height:28px')
     // **必须在头部那一行里**：面板是纵向 flex，输入框若直接挂在面板下，`flex:1` 会把它竖向撑开
@@ -359,13 +366,16 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
       expect(ruleIn(css, '#fview pre.ftext'), '原规则确实没有边框').toContain('border:0;')
     })
 
-    it('过滤大小写敏感 ⇒ treeMatch 判据必须红', () => {
-      const start = UI_JS.indexOf('/* tree-core:start')
-      const end = UI_JS.indexOf('/* tree-core:end */')
-      const mutated = UI_JS.slice(start, end).replace('.toLowerCase().indexOf(kw)', '.indexOf(kw)')
-      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS.slice(start, end))
-      const core = new Function(`${mutated}\nreturn { treeMatch: treeMatch }`)() as { treeMatch: (n: string, q: string) => boolean }
-      expect(core.treeMatch('README.md', 'readme')).toBe(false)
+    it('搜索行拆解丢了目录段 ⇒ searchRowOf 判据必须红', () => {
+      const start = UI_JS.indexOf('/* search-core:start')
+      const end = UI_JS.indexOf('/* search-core:end */')
+      const original = UI_JS.slice(start, end)
+      const mutated = original.replace("dir: cut >= 0 ? path.slice(0, cut + 1) : ''", "dir: ''")
+      expect(mutated, '变异必须真的改到源码').not.toBe(original)
+      const core = new Function(`${mutated}\nreturn { searchRowOf: searchRowOf }`)() as {
+        searchRowOf: (c: { path: string; kind: string }) => { name: string; dir: string; isDir: boolean; drill: string }
+      }
+      expect(core.searchRowOf({ path: 'a/b/c.ts', kind: 'file' }).dir).toBe('')
     })
   })
 })
