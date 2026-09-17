@@ -1842,3 +1842,37 @@ describe('收起侧栏 = 折成 56px rail（2026-09-17 用户实测：收起后�
     expect(UI_JS, '收起是把 class 打进 aside（不是内联样式）').toContain("document.querySelector('aside').className = off ? 'collapsed' : ''")
   })
 })
+
+describe('上下文用量芯片（对齐清单第 3 项，2026-09-17）', () => {
+  const html = uiHtml('', '')
+
+  it('★ 百分比是纯函数：分子=最近一次请求、夹 0–100、取不到就给 null（不猜数）', () => {
+    const start = UI_JS.indexOf('/* ctx-core:start')
+    const end = UI_JS.indexOf('/* ctx-core:end */')
+    expect(start, '取到纯函数区段').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { ctxPercent: ctxPercent }`)() as { ctxPercent: (u: unknown, w: unknown) => number | null }
+    expect(core.ctxPercent(26800, 128000)).toBe(21)
+    expect(core.ctxPercent(128000, 128000)).toBe(100)
+    expect(core.ctxPercent(200000, 128000), '超了就封顶 100，不印 156%').toBe(100)
+    expect(core.ctxPercent(0, 128000)).toBe(0)
+    // **取不到就不猜**：窗口缺/为 0/非法、分子缺 → null（页面据此整枚不画）
+    for (const [u, w] of [[null, 128000], [26800, null], [26800, 0], [26800, ''], ['x', 128000], [26800, 'abc'], [-1, 128000]] as const) {
+      expect(core.ctxPercent(u, w), `(${String(u)},${String(w)}) 要给 null`).toBe(null)
+    }
+  })
+
+  it('★ 接线：窗口来自 GET /provider（不新增端点）、分子来自事件里的 usage、换会话清分子重取窗口', () => {
+    expect(html, '芯片在 composer 右侧、模型芯片之前（dsh 同位置）').toContain('<button class="ctxchip" id="ctxchip" hidden></button><select id="model"')
+    expect(html, '缺省不画（hidden）').toContain('.ctxchip{flex:none')
+    expect(UI_JS, '窗口走现成端点').toContain("fetch('/provider').then(function (r) { return r.json() }).then(function (j) {")
+    expect(UI_JS, '取活动提供方的窗口，缺了退回第一条').toContain('if (active === null && list.length > 0) active = list[0]')
+    expect(UI_JS, '窗口**取自活动提供方声明的那个值**（不是别处凑的）').toContain("var w = active === null ? '' : active.contextWindowTokens")
+    expect(UI_JS, '空字符串窗口 = 没声明 ⇒ null').toContain("ctxWindow = w === '' || w === undefined || w === null ? null : Number(w)")
+    expect(UI_JS, '分子取**最近一次请求**（不是累计）').toContain('if (typeof ev.usage.promptTokens === \'number\') { ctxUsed = ev.usage.promptTokens; renderCtx() }')
+    expect(UI_JS, '换会话清分子').toContain('ctxUsed = null; renderCtx()')
+    expect(UI_JS, '换会话重取窗口').toContain('loadContextWindow() // 窗口随提供方走：换会话重取（取不到就不画那枚芯片）')
+    expect(UI_JS, '首屏取一次').toContain('loadContextWindow() // 首屏就取一次窗口')
+    expect(UI_JS, '文案与 title 都说清是哪个数').toContain("chip.textContent = '上下文 ' + pct + '%'")
+    expect(UI_JS).toContain("chip.title = '最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)")
+  })
+})

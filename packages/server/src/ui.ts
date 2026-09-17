@@ -1064,6 +1064,11 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* ── 会话统计（逐条对 dsh 'ui-chat/src/client/chat/StatsPills.module.css'，2026-09-17）────
    卡片下方一行**两枚胶囊**（不是一条线）：13/20 tertiary、tabular-nums、圆角 24、'padding:1px 8px'，
    整行居中、宽 = 内容列（'max-width:var(--daluo-chat-content-width)'）、'padding:4px 32px 0'。 */
+/* 上下文用量芯片（dsh 的 "7% of context used" 位，2026-09-17）：**取不到就不画**——
+   分母是 provider 的 contextWindowTokens（GET /provider），分子是**最近一次请求的 prompt tokens**
+   （不是累计：累计是所有请求之和，拿它说"上下文占用"就是错的）。两者任一缺 → 整枚不画。 */
+.ctxchip{flex:none;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.ctxchip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
 .stats{display:flex;justify-content:center;gap:12px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;box-sizing:border-box;padding:4px 32px 0;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary)}
 .stats .pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;padding:1px 8px;border:none;border-radius:24px;background:transparent;color:var(--daluo-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
@@ -1379,7 +1384,7 @@ body{background:var(--bg,#fff)}
          它是 composer 上方的 dock 卡（与待发队列同一条节奏），不是流里的一条消息。 -->
     <div class="tododock" id="tododock" hidden aria-label="任务"></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><button class="ctxchip" id="ctxchip" hidden></button><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
@@ -1535,6 +1540,7 @@ export const UI_JS = `(function () {
       b.setAttribute('aria-pressed', b.getAttribute('data-v') === value ? 'true' : 'false')
     })
   }
+  loadContextWindow() // 首屏就取一次窗口（取不到就不画；失败也不拦页面）
   function loadPrefs() {
     fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
       prefs.theme = j.values.theme
@@ -2903,6 +2909,7 @@ export const UI_JS = `(function () {
     dropLive()
     hideAsk(); hideRefs(); hideCmds()
     resetStats()
+    ctxUsed = null; renderCtx() // 上下文用量属于"这个会话"：分子清零，窗口由 loadContextWindow 重取
     $('rail').hidden = true
     $('tobottom').hidden = true
   }
@@ -2931,6 +2938,7 @@ export const UI_JS = `(function () {
     syncPlaceholder() // 提示语改成"接着说"（别让人以为这条会另开会话）
     loadSessions()
     loadModels() // 换会话 ⇒ 当前模型可能不同（每个会话各记各的）
+    loadContextWindow() // 窗口随提供方走：换会话重取（取不到就不画那枚芯片）
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
     es.onmessage = function (m) {
       var ev
@@ -3657,6 +3665,32 @@ export const UI_JS = `(function () {
   /* rail-core:end */
 
   /** 会话统计（决策 14）：换会话清零，之后随事件累加。 */
+  /**
+   * 上下文用量（spec/web-ui.md 决策 48）：ctxUsed 是**最近一次请求**的 prompt tokens，
+   * ctxWindow 是 provider 声明的窗口（GET /provider，取不到就是 null ⇒ 不画）。
+   * 换会话要重取窗口（每个会话可能用不同模型/提供方）。
+   */
+  var ctxUsed = null, ctxWindow = null
+  function renderCtx() {
+    var chip = $('ctxchip')
+    var pct = ctxPercent(ctxUsed, ctxWindow)
+    if (pct === null) { chip.hidden = true; chip.textContent = ''; return }
+    chip.hidden = false
+    chip.textContent = '上下文 ' + pct + '%'
+    chip.title = '最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)
+  }
+  function loadContextWindow() {
+    return fetch('/provider').then(function (r) { return r.json() }).then(function (j) {
+      var list = j.providers || []
+      var active = null
+      for (var i = 0; i < list.length; i += 1) { if (list[i].id === j.activeProviderId) active = list[i] }
+      if (active === null && list.length > 0) active = list[0]
+      var w = active === null ? '' : active.contextWindowTokens
+      ctxWindow = w === '' || w === undefined || w === null ? null : Number(w)
+      renderCtx()
+    }).catch(function () { ctxWindow = null; renderCtx() })
+  }
+
   var stats = { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null }
   function resetStats() {
     stats = { turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null }
@@ -3844,6 +3878,8 @@ export const UI_JS = `(function () {
       if (ev.usage) {
         turnUsage.prompt += ev.usage.promptTokens || 0
         turnUsage.completion += ev.usage.completionTokens || 0
+        // 上下文用量 = **最近一次请求**的 prompt tokens（不是累计）——多个 assistant 事件时取最后一个
+        if (typeof ev.usage.promptTokens === 'number') { ctxUsed = ev.usage.promptTokens; renderCtx() }
       }
       var total = turnUsage.prompt + turnUsage.completion
       var ms = turnStart !== null && ev.ts ? Date.parse(ev.ts) - turnStart : 0
@@ -4602,6 +4638,20 @@ export const UI_JS = `(function () {
   $('prompt').onfocus = closePicker
   $('prompt').onclick = function () { scheduleRefs(); scheduleCmds() }
   $('prompt').onblur = function () { setTimeout(function () { hideRefs(); hideCmds() }, 150) } // 让候选行的 onclick 先跑
+  /* ctx-core:start —— 纯函数区段（上下文用量百分比；判据拿这段源码跑真输入）。 */
+  /**
+   * 上下文占用百分比：**分子是最近一次请求的 prompt tokens**（那才是"这次送出去的上下文有多大"），
+   * 分母是 provider 声明的窗口。取不到任一个 → null（**不画**，不猜一个数出来）。
+   * 夹在 0–100：窗口配小了（或模型实际送了更多）时如实封顶，别印 137%。
+   */
+  function ctxPercent(used, window) {
+    // **只吃数字**：Number(null) 是 0，拿 Number() 兜会把"没有窗口"变成"0% 占用"（判据当场抓到）
+    if (typeof used !== 'number' || typeof window !== 'number') return null
+    if (!isFinite(used) || !isFinite(window) || window <= 0 || used < 0) return null
+    return Math.min(100, Math.round((used / window) * 100))
+  }
+  /* ctx-core:end */
+
   /* usage-core:start —— 纯函数区段（测量值的人话读法；判据拿这段源码跑真输入）。 */
   /**
    * token 数的紧凑读法：'18200 → 18.2K'、'950 → 950'、'1500000 → 1.5M'。
