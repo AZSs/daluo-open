@@ -99,6 +99,10 @@ aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 .dot.run{background:var(--accent);animation:dotpulse 1.6s ease-in-out infinite}
 @keyframes dotpulse{0%,100%{opacity:1}50%{opacity:.45}}
 @media (prefers-reduced-motion: reduce){.dot.run{animation:none}}
+/* 拖拽排序（spec/web-ui.md 决策 23）：拖起来的那行淡出、落点那行显示一条插入线（上/下） */
+.sessrow[data-dragging]{opacity:.45}
+.sessrow[data-drop="above"]{box-shadow:inset 0 2px 0 var(--accent)}
+.sessrow[data-drop="below"]{box-shadow:inset 0 -2px 0 var(--accent)}
 .sessrow{position:relative;display:flex;align-items:center;gap:.15rem}
 .sessrow button.sess{min-width:0}
 .sessmore{border:0;background:none;color:var(--muted);cursor:pointer;font:14px ui-monospace,monospace;padding:0 .3rem;border-radius:6px;visibility:hidden}
@@ -1099,6 +1103,30 @@ export const UI_JS = `(function () {
     return d
   }
 
+  /** 拖拽排序的运行时状态（拖谁、现在落在哪一行）。 */
+  var dragName = null
+  /** 当前列表里的行名（按 DOM 顺序 = 服务端给的顺序）。 */
+  function 行名字们() {
+    return [...document.querySelectorAll('.sessrow')].map(function (r) {
+      var b = r.querySelector('button.sess')
+      return b ? b.title : ''
+    }).filter(function (n) { return n !== '' })
+  }
+  function clearDropHints() {
+    ;[...document.querySelectorAll('[data-drop]')].forEach(function (r) { r.removeAttribute('data-drop') })
+    ;[...document.querySelectorAll('[data-dragging]')].forEach(function (r) { r.removeAttribute('data-dragging') })
+  }
+  /** 保存顺序：**以服务端为准**（写成功才重列；失败如实说并重列回服务端的真顺序）。 */
+  function saveOrder(names) {
+    fetch('/sessions/order', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ names: names }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        if (!res.ok) note('顺序没存上：' + (res.j.error || '未知错误'))
+        loadSessions()
+      })
+      .catch(function (e) { note('顺序没存上：' + e); loadSessions() })
+  }
+
   function renderGroup(rows, opts) {
     var box = $('sessions')
     var h = el('div', 'wsgroup-head')
@@ -1129,6 +1157,36 @@ export const UI_JS = `(function () {
       }
       wrap.appendChild(b)
       if (opts.active === true) {
+        // 拖拽排序（spec/web-ui.md 决策 23）：**只有活动组能拖**（别的根是只读的，拖它没有落点）
+        wrap.draggable = true
+        wrap.ondragstart = function (e) {
+          dragName = row.name
+          wrap.setAttribute('data-dragging', '1')
+          if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', row.name) }
+        }
+        wrap.ondragend = function () { dragName = null; clearDropHints() }
+        wrap.ondragover = function (e) {
+          if (dragName === null || dragName === row.name) return
+          e.preventDefault() // 不 preventDefault 就不会触发 drop
+          var box = wrap.getBoundingClientRect()
+          clearDropHints()
+          wrap.setAttribute('data-drop', e.clientY < box.top + box.height / 2 ? 'above' : 'below')
+        }
+        wrap.ondrop = function (e) {
+          e.preventDefault()
+          if (dragName === null) return
+          var box = wrap.getBoundingClientRect()
+          var below = e.clientY >= box.top + box.height / 2
+          var names = 行名字们()
+          var from = names.indexOf(dragName)
+          var to = names.indexOf(row.name) + (below ? 1 : 0)
+          dragName = null
+          clearDropHints()
+          if (from < 0 || to < 0) return
+          // from < to 时，移除自己会让目标下标前移一位
+          if (from < to) to -= 1
+          saveOrder(reorderNames(names, from, to))
+        }
         var more = el('button', 'sessmore', '⋯')
         more.title = '会话操作（重命名 / 归档 / 删除）'
         more.setAttribute('aria-label', '会话操作：' + row.name)
@@ -1753,6 +1811,20 @@ export const UI_JS = `(function () {
     var firstBubble = cards[0].bubble
     firstBubble.parentNode.insertBefore(row, firstBubble)
   }
+
+  /* order-core:start —— 纯函数区段：拖拽排序的"移动一格"（判据拿这段源码跑真输入）。 */
+  /**
+   * 把 names[from] 挪到 to 位置，返回**新数组**（不改原数组——调用方要拿它发给服务端）。
+   * from/to 越界或相等时返回原样的副本（拖到自己身上就是没动，不该产生一次写）。
+   */
+  function reorderNames(names, from, to) {
+    var out = names.slice()
+    if (from < 0 || to < 0 || from >= out.length || to >= out.length || from === to) return out
+    var moved = out.splice(from, 1)[0]
+    out.splice(to, 0, moved)
+    return out
+  }
+  /* order-core:end */
 
   /* rail-core:start —— 纯函数区段：回合导航条的两条判定（判据拿这段源码跑真输入）。 */
   /**

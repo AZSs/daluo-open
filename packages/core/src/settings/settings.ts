@@ -32,6 +32,26 @@ export const SETTING_UI_FONT_SIZE = 'ui.fontSize'
 export const SETTING_UI_SEND_WHILE_BUSY = 'ui.sendWhileBusy'
 /** 完成回合的过程怎么显示：`fold`=折成一行（缺省）/ `expand`=全摊开。 */
 export const SETTING_UI_PROCESS_DISPLAY = 'ui.processDisplay'
+/**
+ * 会话列表的**手工顺序**（spec/web-ui.md 决策 23）：`{ [工作区根]: 会话文件名[] }`。
+ *
+ * 为什么存这里而不是另开文件：它就是一条**用户偏好**（跟主题/字号同类），而 settings.json 已经是
+ * "跨浏览器同一份偏好"的落点（`spec/settings.md`）。没排过的会话按 mtime 兜底，**不写进这份表**
+ * （表里只放用户真正动过的顺序——否则每次新会话都要回写一次）。
+ */
+export const SETTING_UI_SESSION_ORDER = 'ui.sessionOrder'
+
+/** 归一化：只留"根 → 非空字符串数组"的形状，坏值一律丢掉（手改坏的设置不该让页面崩）。 */
+export function normalizeSessionOrder(value: unknown): Record<string, string[]> {
+  if (typeof value !== 'object' || value === null) return {}
+  const out: Record<string, string[]> = {}
+  for (const [root, names] of Object.entries(value as Record<string, unknown>)) {
+    if (!Array.isArray(names)) continue
+    const list = names.filter((n): n is string => typeof n === 'string' && n !== '')
+    if (list.length > 0) out[root] = list
+  }
+  return out
+}
 
 /** 字号的可选区间（超出就夹住——手改坏一个 999 不该把页面搞崩）。 */
 export const UI_FONT_SIZE_MIN = 12
