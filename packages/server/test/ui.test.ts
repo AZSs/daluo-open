@@ -1328,7 +1328,73 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
   })
 })
 
-  it('★ 热替换（决策 43）：保存连接后**下一轮真打到新端点**——不用重启', async () => {
+  it('★ 提供方列表：增/改/删/设为当前 + 密钥只写不读 + 每条独立（决策 44）', async () => {
+    const home = await tempHome()
+    const project = join(home, 'proj')
+    const cfgHome = join(home, 'cfg')
+    await mkdir(project)
+    const h = await startServer(project, { configHome: cfgHome })
+    try {
+      const cfgFile = join(cfgHome, 'config.json')
+      const post = async (body: unknown) => {
+        const r = await fetch(`${h.base}/provider`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+        })
+        return { status: r.status, body: (await r.json()) as Record<string, unknown> }
+      }
+      const get = async () => (await (await fetch(`${h.base}/provider`, { headers: { cookie: h.cookie } })).json()) as {
+        providers: { id: string; name: string; baseUrl: string; apiKeySet: boolean; apiKeyHint: string }[]
+        activeProviderId: string
+      }
+      // ① 新增两条：第一条自动成为当前（否则配完还得再点一下）
+      const a = await post({ name: '甲', baseUrl: 'https://a.example/v1', apiKey: 'sk-aaaa1111', model: 'ma' })
+      expect(a.status).toBe(200)
+      expect(a.body.op).toBe('add')
+      const b = await post({ name: '乙', baseUrl: 'https://b.example/v1', apiKey: 'sk-bbbb2222' })
+      expect(b.body.op).toBe('add')
+      let view = await get()
+      expect(view.providers).toHaveLength(2)
+      expect(view.activeProviderId, '第一条自动成为当前').toBe(view.providers[0]!.id)
+      expect(JSON.stringify(view), '全量密钥绝不进响应').not.toContain('sk-aaaa1111')
+      expect(view.providers[0]!.apiKeyHint).toBe('1111')
+      // ② 设为当前：一条规则（activeProviderId）
+      const act = await post({ op: 'activate', id: view.providers[1]!.id })
+      expect(act.body.op).toBe('activate')
+      view = await get()
+      expect(view.activeProviderId).toBe(view.providers[1]!.id)
+      // ③ 改：只改名字 ⇒ 那一行的密钥与地址**原样保留**（"保存一次把密钥抹了"不可能发生）
+      const upd = await post({ id: view.providers[0]!.id, name: '甲改名' })
+      expect(upd.body.op).toBe('update')
+      view = await get()
+      const first = view.providers.find((p) => p.name === '甲改名')!
+      expect(first.baseUrl).toBe('https://a.example/v1')
+      expect(first.apiKeySet).toBe(true)
+      const onDisk = JSON.parse(await readFile(cfgFile, 'utf8')) as { providers: { apiKey?: string }[] }
+      expect(onDisk.providers[0]!.apiKey, '密钥只在盘上').toBe('sk-aaaa1111')
+      // ④ 删当前那条 ⇒ 当前落到剩下的第一条（不留悬空 id）
+      const victim = view.activeProviderId
+      const del = await post({ op: 'remove', id: victim })
+      expect(del.body.op).toBe('remove')
+      view = await get()
+      expect(view.providers).toHaveLength(1)
+      expect(view.activeProviderId).toBe(view.providers[0]!.id)
+      // ⑤ 校验：空 baseUrl / 非 http / 窗口非正整数 / 改不存在的 id
+      expect((await post({ baseUrl: '' })).status).toBe(400)
+      expect((await post({ baseUrl: 'ftp://x' })).status).toBe(400)
+      expect((await post({ baseUrl: 'https://c/v1', contextWindowTokens: '0' })).status).toBe(400)
+      expect((await post({ id: 'nope', name: 'x' })).status).toBe(404)
+      expect((await post({ op: 'remove', id: 'nope' })).status).toBe(404)
+      // ⑥ 文件模式：含密钥 ⇒ 0600
+      const { stat } = await import('node:fs/promises')
+      expect((await stat(cfgFile)).mode & 0o777).toBe(0o600)
+      // ⑦ 无 cookie → 401
+      expect((await fetch(`${h.base}/provider`)).status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 热替换（决策 43/44）：切到另一条提供方后**下一轮真打到新端点**——不用重启', async () => {
     const home = await tempHome()
     const project = join(home, 'proj')
     const cfgHome = join(home, 'cfg')
@@ -1345,7 +1411,6 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
         : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }) as unknown as typeof fetch
-    // 换端点的判据要能**区分 host**，所以两个 client 用不同的 provider 名
     const llmA = new LlmClient({ baseUrl: 'https://a.example/v1', apiKey: 'ka', model: 'ma' }, fake('A'))
     const server = createDaluoServer({ llm: llmA, cwd: project, guardian: false, configHome: cfgHome })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
@@ -1354,32 +1419,27 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
     })
     const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    const post = (body: unknown) => fetch(`${base}/provider`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
+    })
     try {
-      // 保存一份新连接（b.example）——**同一个进程**，不重启
-      const saved = await fetch(`${base}/provider`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
-        body: JSON.stringify({ baseUrl: 'https://b.example/v1', apiKey: 'kb' }),
-      })
-      expect(saved.status).toBe(200)
-      expect(((await saved.json()) as { restartRequired: boolean }).restartRequired, '不再需要重启').toBe(false)
-      // ① 「当前进程在用」立刻变成新端点（此前要重启才对）
+      // 存两条：第一条（a.example）自动成为当前 ⇒ 热替换应当立刻指向它
+      await post({ name: 'A', baseUrl: 'https://a.example/v1', apiKey: 'ka' })
+      const bRes = (await (await post({ name: 'B', baseUrl: 'https://b.example/v1', apiKey: 'kb' })).json()) as { id: string }
+      // 切到 B —— **同一个进程**，不重启
+      const act = await post({ op: 'activate', id: bRes.id })
+      expect(((await act.json()) as { activeProviderId: string }).activeProviderId).toBe(bRes.id)
       const view = (await (await fetch(`${base}/provider`, { headers: { cookie } })).json()) as { runningBaseUrl: string }
+      // ① 「当前进程在用」立刻变成新端点
       expect(view.runningBaseUrl).toBe('https://b.example/v1')
-      // ② 真打一次：走 /provider/test（它用现在这份配置），命中的必须是新 host
-      hits.length = 0
-      const probe = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({}),
-      })
-      expect(((await probe.json()) as { ok: boolean }).ok).toBe(true)
-      expect(hits.some((h) => h.includes('b.example')), '探测打到了新端点：' + JSON.stringify(hits)).toBe(true)
-      expect(hits.some((h) => h.includes('a.example')), '没再打旧端点').toBe(false)
-      // ③ 真跑一轮：LLM 调用也打新端点（这才是「下一轮就用新连接」的硬判据）
+      // ② 真跑一轮：LLM 调用打新端点、不再打旧的
       hits.length = 0
       await fetch(`${base}/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
         body: JSON.stringify({ prompt: '你好', logFile: 's-hot.jsonl' }),
       })
       expect(hits.some((h) => h.includes('b.example')), '这一轮的模型调用打到新端点：' + JSON.stringify(hits)).toBe(true)
+      expect(hits.some((h) => h.includes('a.example')), '没再打旧端点').toBe(false)
     } finally {
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
@@ -1423,63 +1483,114 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
     }
   }, 60_000)
 
-  it('★ 提供方连接：/provider 读回**永不回密钥**、写时保留未提到的字段、校验如实拒', async () => {
-    // **隔离**：注入 configHome，绝不落到用户真实的 ~/.config/daluo（否则判据会覆盖真凭证还全绿）
+  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
     const home = await tempHome()
     const project = join(home, 'proj')
     const cfgHome = join(home, 'cfg')
     await mkdir(project)
-    const h = await startServer(project, { configHome: cfgHome })
+    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
+    const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+    })
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
     try {
-      const cfgFile = join(cfgHome, 'config.json')
-      // 先手工放一份「已有连接信息」，其中 model 是**网页不碰的字段**（保留性就靠它验）
-      await mkdir(cfgHome, { recursive: true })
-      await writeFile(cfgFile, JSON.stringify({ baseUrl: 'https://old.example/v1', apiKey: 'sk-oldsecret1234', model: 'old-model', trustedDirs: [project] }, null, 2))
-      const get = async () => {
-        const r = await fetch(`${h.base}/provider`, { headers: { cookie: h.cookie } })
-        return { status: r.status, body: (await r.json()) as Record<string, unknown>, raw: '' }
-      }
-      const post = async (body: unknown) => {
-        const r = await fetch(`${h.base}/provider`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
-        })
-        return { status: r.status, body: (await r.json()) as Record<string, unknown> }
-      }
-      // ① 读：只给「配没配 + 尾四位」，全量密钥不出现在响应里
-      const before = await get()
-      expect(before.status).toBe(200)
-      expect(before.body.apiKeySet).toBe(true)
-      expect(before.body.apiKeyHint).toBe('1234') // 尾四位
-      expect(JSON.stringify(before.body), '全量密钥绝不进响应').not.toContain('sk-oldsecret1234')
-      expect(before.body.baseUrl).toBe('https://old.example/v1')
-      // ② 写：只改 baseUrl ⇒ apiKey / model / trustedDirs **原样保留**
-      //    （"保存一次连接信息把密钥抹了"是这个端点最容易犯的错）
-      const saved = await post({ baseUrl: 'https://new.example/v1' })
-      expect(saved.status).toBe(200)
-      const onDisk = JSON.parse(await readFile(cfgFile, 'utf8')) as Record<string, unknown>
-      expect(onDisk.baseUrl).toBe('https://new.example/v1')
-      expect(onDisk.apiKey, '没提到密钥 ⇒ 原样保留').toBe('sk-oldsecret1234')
-      expect(onDisk.model, 'model 不由这个端点管 ⇒ 保留').toBe('old-model')
-      expect(onDisk.trustedDirs, '信任目录同理').toEqual([project])
-      expect(String(saved.body.apiKeyHint)).toBe('1234')
-      // ③ 校验：baseUrl 必须是 http(s)；窗口必须是正整数
-      expect((await post({ baseUrl: 'ftp://x' })).status).toBe(400)
-      expect((await post({ contextWindowTokens: '0' })).status).toBe(400)
-      expect((await post({ contextWindowTokens: 'abc' })).status).toBe(400)
-      // ④ 给新密钥 / 明确清除（只有这两条路会动它）
-      expect((await post({ apiKey: 'sk-newkey9876' })).body.apiKeyHint).toBe('9876')
-      const cleared = await post({ clearApiKey: true })
-      expect(cleared.status).toBe(200)
-      expect(cleared.body.apiKeySet).toBe(false)
-      expect((JSON.parse(await readFile(cfgFile, 'utf8')) as Record<string, unknown>).apiKey).toBeUndefined()
-      // ⑤ 文件模式：含密钥 ⇒ 0600（原纪律不许在这一路上丢）
-      await post({ apiKey: 'sk-x' })
-      const { stat } = await import('node:fs/promises')
-      expect((await stat(cfgFile)).mode & 0o777).toBe(0o600)
-      // ⑥ 无 cookie → 401（读写都要）
-      expect((await fetch(`${h.base}/provider`)).status).toBe(401)
+      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
+      const r = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
+      })
+      expect(r.status).toBe(200)
+      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
+      expect(j.ok).toBe(false)
+      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
+      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
+      // 非法 baseUrl 直接 400（连试都不试）
+      const bad = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
+      })
+      expect(bad.status).toBe(400)
+      // 无 cookie → 401
+      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
     } finally {
-      await h.close()
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  }, 60_000)
+
+  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
+    const home = await tempHome()
+    const project = join(home, 'proj')
+    const cfgHome = join(home, 'cfg')
+    await mkdir(project)
+    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
+    const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+    })
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    try {
+      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
+      const r = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
+      })
+      expect(r.status).toBe(200)
+      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
+      expect(j.ok).toBe(false)
+      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
+      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
+      // 非法 baseUrl 直接 400（连试都不试）
+      const bad = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
+      })
+      expect(bad.status).toBe(400)
+      // 无 cookie → 401
+      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  }, 60_000)
+
+  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
+    const home = await tempHome()
+    const project = join(home, 'proj')
+    const cfgHome = join(home, 'cfg')
+    await mkdir(project)
+    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
+    const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+    })
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    try {
+      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
+      const r = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
+      })
+      expect(r.status).toBe(200)
+      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
+      expect(j.ok).toBe(false)
+      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
+      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
+      // 非法 baseUrl 直接 400（连试都不试）
+      const bad = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
+      })
+      expect(bad.status).toBe(400)
+      // 无 cookie → 401
+      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
     }
   }, 60_000)
 

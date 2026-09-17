@@ -46,7 +46,9 @@ describe('ensureCredentials（首次引导）', () => {
   it('三键已配（用户配置）→ 不打扰', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
-    await saveUserConfig(configFilePath(configHome), { baseUrl: 'b', apiKey: 'k', model: 'm' })
+    await saveUserConfig(configFilePath(configHome), {
+      providers: [{ id: 'p1', name: 'b', baseUrl: 'b', apiKey: 'k', model: 'm' }], activeProviderId: 'p1',
+    })
     const ask = vi.fn()
     const r = await ensureCredentials({ cwd, processEnv: {}, isTTY: true, ask: ask as never, configHome })
     expect(r.onboarded).toBe(false)
@@ -67,11 +69,9 @@ describe('ensureCredentials（首次引导）', () => {
     })
 
     expect(r.onboarded).toBe(true)
-    expect(await loadUserConfig(configFilePath(configHome))).toEqual({
-      baseUrl: 'https://api.example.com/v1',
-      apiKey: 'sk-abc',
-      model: 'my-model',
-    })
+    const cfg = await loadUserConfig(configFilePath(configHome))
+    expect(cfg.providers?.[0]).toMatchObject({ baseUrl: 'https://api.example.com/v1', apiKey: 'sk-abc', model: 'my-model' })
+    expect(cfg.activeProviderId, '引导写入的那条即为当前').toBe(cfg.providers?.[0]?.id)
     expect(out.join('')).toContain('已保存')
   })
 
@@ -87,9 +87,11 @@ describe('ensureCredentials（首次引导）', () => {
       ask: fakeAsk(['', 'sk-abc', '']),
     })
     const saved = await loadUserConfig(configFilePath(configHome))
-    expect(saved.baseUrl).toBe('https://api.deepseek.com/v1')
-    expect(saved.model).toBe('deepseek-chat')
-    expect(saved.apiKey).toBe('sk-abc')
+    const pv = saved.providers?.[0]
+    expect(pv?.baseUrl).toBe('https://api.deepseek.com/v1')
+    expect(pv?.model).toBe('deepseek-chat')
+    expect(pv?.apiKey).toBe('sk-abc')
+    expect(saved.activeProviderId, '引导写入的那条要设为当前').toBe(pv?.id)
   })
 
   it('没填 API Key → 不保存、不报错（可稍后再配）', async () => {
@@ -165,12 +167,9 @@ describe('ensureCredentials（首次引导）', () => {
       ask: fakeAsk(['https://x/v1', 'k', 'm']),
     })
     expect(r.onboarded).toBe(true)
-    expect(await loadUserConfig(file)).toEqual({
-      baseUrl: 'https://x/v1',
-      apiKey: 'k',
-      model: 'm',
-      trustedDirs: ['D:/proj/trusted'],
-    })
+    const cfgAfter = await loadUserConfig(file)
+    expect(cfgAfter.providers?.[0]).toMatchObject({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' })
+    expect(cfgAfter.trustedDirs, '先写入的信任目录不许被抹掉').toEqual(['D:/proj/trusted'])
   })
 })
 
@@ -178,7 +177,9 @@ describe('runConfigCommand（显式重配）', () => {
   it('已有值 → 回车保留', async () => {
     const configHome = await tempDir()
     const file = configFilePath(configHome)
-    await saveUserConfig(file, { baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' })
+    await saveUserConfig(file, {
+      providers: [{ id: 'p1', name: 'old', baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' }], activeProviderId: 'p1',
+    })
 
     const out: string[] = []
     await runConfigCommand({
@@ -187,13 +188,18 @@ describe('runConfigCommand（显式重配）', () => {
       write: (s) => out.push(s),
       ask: fakeAsk(['', '', '']),
     })
-    expect(await loadUserConfig(file)).toEqual({ baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' })
+    expect(await loadUserConfig(file)).toEqual({
+      providers: [{ id: 'p1', name: 'old', baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' }],
+      activeProviderId: 'p1',
+    })
   })
 
   it('输入新值 → 覆盖', async () => {
     const configHome = await tempDir()
     const file = configFilePath(configHome)
-    await saveUserConfig(file, { baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' })
+    await saveUserConfig(file, {
+      providers: [{ id: 'p1', name: 'old', baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' }], activeProviderId: 'p1',
+    })
 
     await runConfigCommand({
       processEnv: {},
@@ -201,7 +207,9 @@ describe('runConfigCommand（显式重配）', () => {
       write: () => undefined,
       ask: fakeAsk(['https://new/v1', 'k-new', 'm-new']),
     })
-    expect(await loadUserConfig(file)).toEqual({ baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new' })
+    const cfg2 = await loadUserConfig(file)
+    expect(cfg2.providers).toHaveLength(1)
+    expect(cfg2.providers?.[0]).toMatchObject({ baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new' })
   })
   it('★ 模型上下文窗口随 provider 一起配（第 4 问）；留空则不写该键', async () => {
     const configHome = await tempDir()
@@ -211,7 +219,8 @@ describe('runConfigCommand（显式重配）', () => {
       processEnv: {}, configHome, write: () => undefined,
       ask: fakeAsk(['https://new/v1', 'k-new', 'm-new', '1000000']),
     })
-    expect(await loadUserConfig(file)).toEqual({
+    const afterNew = await loadUserConfig(file)
+    expect(afterNew.providers?.[0]).toMatchObject({
       baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new', contextWindowTokens: '1000000',
     })
     // 回车保留现值（与三键同语义）
@@ -219,17 +228,38 @@ describe('runConfigCommand（显式重配）', () => {
       processEnv: {}, configHome, write: () => undefined,
       ask: fakeAsk(['', '', '', '']),
     })
-    expect((await loadUserConfig(file)).contextWindowTokens).toBe('1000000')
+    expect((await loadUserConfig(file)).providers?.[0]?.contextWindowTokens).toBe('1000000')
     // 全新配置 + 留空 → **不写该键**（交回保守兜底，而不是写个猜的值）
     const fresh = await tempDir()
     await runConfigCommand({
       processEnv: {}, configHome: fresh, write: () => undefined,
       ask: fakeAsk(['https://n/v1', 'kn', 'mn', '']),
     })
-    expect('contextWindowTokens' in (await loadUserConfig(configFilePath(fresh)))).toBe(false)
+    expect('contextWindowTokens' in ((await loadUserConfig(configFilePath(fresh))).providers?.[0] ?? {})).toBe(false)
   })
 
   // ★ 同 ensureCredentials：重配只动凭证字段，不抹既有 trustedDirs（读-合并-写，spec/onboarding.md 批次2）
+  it('★ 重配改的是**当前那条**（不新增孤儿条目，2026-09-17 收口）', async () => {
+    const configHome = await tempDir()
+    const file = configFilePath(configHome)
+    await saveUserConfig(file, {
+      providers: [
+        { id: 'p1', name: '甲', baseUrl: 'https://a/v1', apiKey: 'k1', model: 'm1' },
+        { id: 'p2', name: '乙', baseUrl: 'https://b/v1', apiKey: 'k2' },
+      ],
+      activeProviderId: 'p2',
+    })
+    await runConfigCommand({
+      processEnv: {}, configHome, write: () => undefined,
+      ask: fakeAsk(['https://b-new/v1', 'k2-new', 'm2-new']),
+    })
+    const cfg = await loadUserConfig(file)
+    expect(cfg.providers, '还是两条——改的是当前那条，不是新增').toHaveLength(2)
+    expect(cfg.activeProviderId, '当前仍是 p2').toBe('p2')
+    expect(cfg.providers?.find((p) => p.id === 'p2')).toMatchObject({ baseUrl: 'https://b-new/v1', apiKey: 'k2-new', model: 'm2-new' })
+    expect(cfg.providers?.find((p) => p.id === 'p1'), '另一条一根毫毛都不动').toMatchObject({ baseUrl: 'https://a/v1', apiKey: 'k1' })
+  })
+
   it('★ 重配保存时保留既有 trustedDirs', async () => {
     const configHome = await tempDir()
     const file = configFilePath(configHome)
@@ -241,11 +271,8 @@ describe('runConfigCommand（显式重配）', () => {
       write: () => undefined,
       ask: fakeAsk(['https://new/v1', 'k-new', 'm-new', '']),
     })
-    expect(await loadUserConfig(file)).toEqual({
-      baseUrl: 'https://new/v1',
-      apiKey: 'k-new',
-      model: 'm-new',
-      trustedDirs: ['D:/proj/trusted'],
-    })
+    const cfgT = await loadUserConfig(file)
+    expect(cfgT.providers?.[0]).toMatchObject({ baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new' })
+    expect(cfgT.trustedDirs).toEqual(['D:/proj/trusted'])
   })
 })

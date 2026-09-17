@@ -50,14 +50,14 @@ describe('loadUserConfig / saveUserConfig', () => {
 
   it('save → load 往返一致', async () => {
     const file = join(await tempDir(), 'config.json')
-    await saveUserConfig(file, { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' })
-    expect(await loadUserConfig(file)).toEqual({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' })
+    await saveUserConfig(file, { providers: [{ id: 'p1', name: 'x', baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }], activeProviderId: 'p1' })
+    expect(await loadUserConfig(file)).toEqual({ providers: [{ id: 'p1', name: 'x', baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }], activeProviderId: 'p1' })
   })
 
   it('save 自动建父目录', async () => {
     const file = join(await tempDir(), 'deep', 'nested', 'config.json')
-    await saveUserConfig(file, { apiKey: 'k' })
-    expect(await loadUserConfig(file)).toEqual({ apiKey: 'k' })
+    await saveUserConfig(file, { providers: [{ id: 'p1', name: 'x', baseUrl: 'https://x/v1', apiKey: 'k' }] })
+    expect((await loadUserConfig(file)).providers?.[0]?.apiKey).toBe('k')
   })
 
   it('文件损坏（非 JSON）→ 空对象（不炸，容忍手改坏）', async () => {
@@ -68,9 +68,10 @@ describe('loadUserConfig / saveUserConfig', () => {
 
   it('保存时不落空字段（保持文件干净）', async () => {
     const file = join(await tempDir(), 'config.json')
-    await saveUserConfig(file, { apiKey: 'k' })
+    await saveUserConfig(file, { providers: [{ id: 'p1', name: 'x', baseUrl: 'https://x/v1' }] })
     const raw = await readFile(file, 'utf8')
-    expect(raw).not.toContain('baseUrl')
+    expect(raw, '没设密钥就不写 apiKey 这个键').not.toContain('apiKey')
+    expect(raw).not.toContain('activeProviderId')
   })
 })
 
@@ -93,7 +94,7 @@ describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () 
   it('仅用户配置 → 采用（用户配过一次即长期有效）', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
-    await saveUserConfig(configFilePath(configHome), { baseUrl: 'https://cfg/v1', apiKey: 'k-cfg', model: 'm-cfg' })
+    await saveUserConfig(configFilePath(configHome), { providers: [{ id: 'p1', name: 'cfg', baseUrl: 'https://cfg/v1', apiKey: 'k-cfg', model: 'm-cfg' }], activeProviderId: 'p1' })
     const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
     expect(env).toMatchObject({ DALUO_LLM_BASE_URL: 'https://cfg/v1', DALUO_LLM_API_KEY: 'k-cfg' })
   })
@@ -113,7 +114,7 @@ describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () 
     const cwd = await tempDir()
     const configHome = await tempDir()
     await writeFile(join(cwd, '.env'), 'DALUO_LLM_API_KEY=k-dotenv\n', 'utf8')
-    await saveUserConfig(configFilePath(configHome), { apiKey: 'k-cfg' })
+    await saveUserConfig(configFilePath(configHome), { providers: [{ id: 'p1', name: 'cfg', baseUrl: 'https://cfg/v1', apiKey: 'k-cfg' }] })
     const env = await resolveLlmEnv({
       cwd,
       processEnv: { DALUO_LLM_API_KEY: 'k-env' },
@@ -126,7 +127,7 @@ describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () 
     const cwd = await tempDir()
     const configHome = await tempDir()
     await writeFile(join(cwd, '.env'), 'DALUO_LLM_API_KEY=k-dotenv\n', 'utf8')
-    await saveUserConfig(configFilePath(configHome), { apiKey: 'k-cfg' })
+    await saveUserConfig(configFilePath(configHome), { providers: [{ id: 'p1', name: 'cfg', baseUrl: 'https://cfg/v1', apiKey: 'k-cfg' }] })
     const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
     expect(env.DALUO_LLM_API_KEY).toBe('k-cfg')
   })
@@ -134,7 +135,7 @@ describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () 
   it('来源混合（如 env 给 key、配置给 base_url）→ 正确合并', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
-    await saveUserConfig(configFilePath(configHome), { baseUrl: 'https://cfg/v1', model: 'm-cfg' })
+    await saveUserConfig(configFilePath(configHome), { providers: [{ id: 'p1', name: 'cfg', baseUrl: 'https://cfg/v1', model: 'm-cfg' }] })
     const env = await resolveLlmEnv({ cwd, processEnv: { DALUO_LLM_API_KEY: 'k-env' }, configHome })
     expect(env).toMatchObject({
       DALUO_LLM_BASE_URL: 'https://cfg/v1',
@@ -148,7 +149,8 @@ describe('上下文窗口走凭证同链（process.env > 用户配置 > 项目 .
   it('★ 用户配置里声明的窗口被解析出来；process.env 可覆盖', async () => {
     const configHome = await tempDir()
     await saveUserConfig(configFilePath(configHome), {
-      baseUrl: 'https://u/v1', apiKey: 'ku', model: 'mu', contextWindowTokens: '1000000',
+      providers: [{ id: 'p1', name: 'u', baseUrl: 'https://u/v1', apiKey: 'ku', model: 'mu', contextWindowTokens: '1000000' }],
+      activeProviderId: 'p1',
     })
     const cwd = await tempDir()
     await writeFile(join(cwd, '.env'), 'DALUO_LLM_CONTEXT_WINDOW_TOKENS=32000\n', 'utf8')

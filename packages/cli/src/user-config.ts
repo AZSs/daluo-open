@@ -21,6 +21,9 @@ import { loadDotEnv } from './cli-shared.ts'
  * 调用点（onboarding/trust/cli-shared/serve）一处不动；下面是**解析面**（优先级链），它留在 cli。 */
 export {
   type UserConfig,
+  type ProviderEntry,
+  activeProvider,
+  providerNameOf,
   userConfigDir,
   configFilePath,
   loadUserConfig,
@@ -29,7 +32,7 @@ export {
 } from '@daluo/core/internal'
 
 // 本文件的 `resolveLlmEnv` 要用它们（re-export 不把名字带进本作用域）
-import { configFilePath, loadUserConfig, userConfigDir } from '@daluo/core/internal'
+import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '@daluo/core/internal'
 
 export interface ResolveLlmEnvInput {
   cwd: string
@@ -66,14 +69,16 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_FALLBACK_MODELS?: string
     DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
   } = {}
-  const baseUrl = pick('DALUO_LLM_BASE_URL', user.baseUrl)
-  const apiKey = pick('DALUO_LLM_API_KEY', user.apiKey)
-  const model = pick('DALUO_LLM_MODEL', user.model)
+  // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）
+  const provider = activeProvider(user)
+  const baseUrl = pick('DALUO_LLM_BASE_URL', provider?.baseUrl)
+  const apiKey = pick('DALUO_LLM_API_KEY', provider?.apiKey)
+  const model = pick('DALUO_LLM_MODEL', provider?.model)
   if (baseUrl) out.DALUO_LLM_BASE_URL = baseUrl
   if (apiKey) out.DALUO_LLM_API_KEY = apiKey
   if (model) out.DALUO_LLM_MODEL = model
   // 窗口是 provider 属性，**与三键同链**（process.env > 用户配置 > 项目 .env）——它属于「配置提供商」这件事
-  const win = input.processEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS ?? user.contextWindowTokens ?? dotenv.DALUO_LLM_CONTEXT_WINDOW_TOKENS
+  const win = input.processEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS ?? provider?.contextWindowTokens ?? dotenv.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (win) out.DALUO_LLM_CONTEXT_WINDOW_TOKENS = win
   // 其余可选旋钮只从 env/.env 取（用户配置不存它们）
   const retries = input.processEnv.DALUO_LLM_MAX_RETRIES ?? dotenv.DALUO_LLM_MAX_RETRIES

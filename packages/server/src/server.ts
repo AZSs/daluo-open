@@ -52,7 +52,7 @@ import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, readWorkspaceText, statWorkspaceVersion } from './files.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
-import { configFilePath, loadUserConfig, saveUserConfig, userConfigDir } from '@daluo/core/internal'
+import { activeProvider, configFilePath, loadUserConfig, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
 import {
   listChildDirs,
   pickerRoots,
@@ -438,6 +438,16 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 抓一份就等于"改动要重启"，那正是这条要修的。在跑的那一轮继续用旧客户端（会话是长事务）。
    */
   let llmRef = opts.llm
+
+  /**
+   * 把「当前提供方」热替换进持有者（决策 43/44）：只换连接参数，传输层原样复用；
+   * **在跑的那一轮继续用旧客户端**（会话是长事务）。没有可用条目 ⇒ 保持现状不动。
+   */
+  const applyActive = (id: string | undefined, list: readonly { id: string; baseUrl: string; apiKey?: string }[]): void => {
+    const p = list.find((x) => x.id === id) ?? list[0]
+    if (p === undefined) return
+    llmRef = llmRef.withConfig({ baseUrl: p.baseUrl, ...(p.apiKey !== undefined ? { apiKey: p.apiKey } : {}) })
+  }
   const guardianLlm = guardian === false ? undefined : guardian === true ? opts.llm : guardian
   const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）
   const launchToken = opts.launchToken ?? newLaunchToken()
@@ -1296,29 +1306,62 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       }
       // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
       // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。
-      // 提供方连接（spec/web-ui.md 决策 42）：读/写 `<configHome>/config.json` 的那几个字段。
-      // **密钥只写不读**：回给页面的永远只有「配没配 + 尾四位」，全量值绝不进响应、绝不进日志。
-      // 我们也**只有一个 endpoint**（spec/agent-team.md:171 明记不引多 provider 注册表），
-      // 所以这里是「一个提供方的连接信息」，不是 provider 列表——不摆一张假的多行列表。
-      if (url.pathname === '/provider') {
-        const cfgHome = opts.configHome ?? userConfigDir(process.env)
-        const cfgFile = configFilePath(cfgHome)
-        const view = (user: Awaited<ReturnType<typeof loadUserConfig>>) => ({
-          baseUrl: user.baseUrl ?? '',
-          model: user.model ?? '',
-          contextWindowTokens: user.contextWindowTokens ?? '',
-          apiKeySet: typeof user.apiKey === 'string' && user.apiKey !== '',
-          apiKeyHint: typeof user.apiKey === 'string' && user.apiKey.length > 4 ? user.apiKey.slice(-4) : '',
+      // 提供方**列表**（spec/web-ui.md 决策 42/44）：读/增/改/删/设为当前 + 测连通。
+      // 密钥只写不读：回给页面的永远只有「配没配 + 尾四位」，全量值绝不进响应、绝不进日志。
+      // **只有一条规则**：解析用哪个提供方 = `activeProvider()`（activeProviderId 指的那条，
+      // 缺省/悬空取第一条）——不做「哪个字段有值用哪个」的第二套推断。
+      if (url.pathname === '/provider' || url.pathname === '/provider/test') {
+        const cfgFile = configFilePath(opts.configHome ?? userConfigDir(process.env))
+        const masked = (user: Awaited<ReturnType<typeof loadUserConfig>>) => ({
+          providers: (user.providers ?? []).map((p) => ({
+            id: p.id,
+            name: p.name,
+            baseUrl: p.baseUrl,
+            model: p.model ?? '',
+            contextWindowTokens: p.contextWindowTokens ?? '',
+            apiKeySet: typeof p.apiKey === 'string' && p.apiKey !== '',
+            apiKeyHint: typeof p.apiKey === 'string' && p.apiKey.length > 4 ? p.apiKey.slice(-4) : '',
+          })),
+          activeProviderId: activeProvider(user)?.id ?? '',
           configFile: cfgFile,
-          // 跑着的这个进程实际在用什么（**与磁盘上那份可能不同**：env 优先、且装配发生在启动时）
+          // 跑着的这个进程实际在用什么（env 优先、且解析发生在启动/热替换时）
+          runningBaseUrl: llmRef.baseUrl,
           runningModel: llmRef.model,
-          runningBaseUrl: llmRef.baseUrl, // 端点 URL 不是秘密（密钥才是）；不摆出来的话用户只能猜
           envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (process.env[k] ?? '') !== ''),
-          // 磁盘上的用户配置是否为空 + 项目里有没有 .env——页面据此说清"当前连接到底从哪来"
-          userConfigEmpty: user.baseUrl === undefined && user.apiKey === undefined,
+          userConfigEmpty: (user.providers ?? []).length === 0,
           projectDotenv: existsSync(join(opts.cwd ?? process.cwd(), '.env')),
         })
-        if (method === 'GET') return json(200, view(await loadUserConfig(cfgFile)), NOSNIFF)
+        // 测连通：拿**表单里那份**（或指定/当前的条目）真打一次；密钥留空 ⇒ 用存着的那把
+        if (url.pathname === '/provider/test') {
+          if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'bad-request' })
+          const raw = await request.text()
+          let body: unknown
+          try {
+            body = JSON.parse(raw)
+          } catch {
+            return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+          }
+          const req = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown; baseUrl?: unknown; apiKey?: unknown }
+          const saved = await loadUserConfig(cfgFile)
+          const byId = typeof req.id === 'string' ? (saved.providers ?? []).find((p) => p.id === req.id) : undefined
+          const baseUrl = typeof req.baseUrl === 'string' && req.baseUrl.trim() !== ''
+            ? req.baseUrl.trim()
+            : (byId?.baseUrl ?? activeProvider(saved)?.baseUrl ?? llmRef.baseUrl)
+          const apiKey = typeof req.apiKey === 'string' && req.apiKey !== ''
+            ? req.apiKey
+            : (byId?.apiKey ?? activeProvider(saved)?.apiKey)
+          if (!/^https?:\/\//.test(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
+          const probe = llmRef.withConfig({ baseUrl, ...(apiKey !== undefined ? { apiKey } : {}) })
+          const started = Date.now()
+          try {
+            const models = await probe.listModels()
+            return json(200, { ok: true, models: models.length, ms: Date.now() - started, baseUrl }, NOSNIFF)
+          } catch (error) {
+            // 失败如实转出 provider 的原话（这是「能不能通」的答案本身）
+            return json(200, { ok: false, ms: Date.now() - started, baseUrl, error: error instanceof Error ? error.message : String(error) }, NOSNIFF)
+          }
+        }
+        if (method === 'GET') return json(200, masked(await loadUserConfig(cfgFile)), NOSNIFF)
         if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'bad-request' })
         const raw = await request.text()
         let body: unknown
@@ -1328,63 +1371,64 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         }
         const req = (typeof body === 'object' && body !== null ? body : {}) as {
-          baseUrl?: unknown; apiKey?: unknown; contextWindowTokens?: unknown; clearApiKey?: unknown
+          op?: unknown; id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown
+          model?: unknown; contextWindowTokens?: unknown; clearApiKey?: unknown
         }
         const user = await loadUserConfig(cfgFile)
-        // baseUrl：允许清空（空串 = 回到「没配」）；非空时必须是 http(s) URL（写进配置的东西要被真的用起来）
-        if (typeof req.baseUrl === 'string') {
-          const url2 = req.baseUrl.trim()
-          if (url2 === '') delete user.baseUrl
-          else if (!/^https?:\/\//.test(url2)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
-          else user.baseUrl = url2
-        }
-        // 上下文窗口：空串 = 不声明；非空必须是正整数
-        if (typeof req.contextWindowTokens === 'string') {
-          const win = req.contextWindowTokens.trim()
-          if (win === '') delete user.contextWindowTokens
-          else if (!/^[0-9]+$/.test(win) || Number(win) <= 0) return json(400, { error: '上下文窗口必须是正整数（token 数）', code: 'bad-request' })
-          else user.contextWindowTokens = win
-        }
-        // 密钥：**只在明确给了新值或明确要求清除时动它**（没提到就保持原样，避免「保存一次连接信息把密钥抹了」）
-        if (req.clearApiKey === true) delete user.apiKey
-        else if (typeof req.apiKey === 'string' && req.apiKey !== '') user.apiKey = req.apiKey
-        await saveUserConfig(cfgFile, user)
-        // **热替换**（决策 43）：只换连接参数，传输层（fetch/超时/重试/退避/fallback）原样复用；
-        // 在跑的那一轮留着旧客户端（会话是长事务），**下一轮**用新的。
-        llmRef = llmRef.withConfig({
-          ...(user.baseUrl !== undefined ? { baseUrl: user.baseUrl } : {}),
-          ...(user.apiKey !== undefined ? { apiKey: user.apiKey } : {}),
-        })
-        return json(200, { ...view(user), restartRequired: false }, NOSNIFF)
-      }
-      // 测连通（决策 43）：拿**表单里那份**（或已存的）真打一次 `GET /models`——
-      // 「不试怎么知道能不能通」。密钥留空 ⇒ 用存着的那把（页面本来就没有全量值）。
-      if (method === 'POST' && url.pathname === '/provider/test') {
-        const raw = await request.text()
-        let body: unknown
+        const list = [...(user.providers ?? [])]
+        const findAt = (id: unknown) => list.findIndex((p) => p.id === id)
+        const badUrl = (v: string) => v !== '' && !/^https?:\/\//.test(v)
+        const badWin = (v: string) => v !== '' && (!/^[0-9]+$/.test(v) || Number(v) <= 0)
         try {
-          body = JSON.parse(raw)
-        } catch {
-          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
-        }
-        const req = (typeof body === 'object' && body !== null ? body : {}) as { baseUrl?: unknown; apiKey?: unknown }
-        const saved = await loadUserConfig(configFilePath(opts.configHome ?? userConfigDir(process.env)))
-        const baseUrl = typeof req.baseUrl === 'string' && req.baseUrl.trim() !== '' ? req.baseUrl.trim() : (saved.baseUrl ?? llmRef.baseUrl)
-        const apiKey = typeof req.apiKey === 'string' && req.apiKey !== '' ? req.apiKey : (saved.apiKey ?? undefined)
-        if (!/^https?:\/\//.test(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
-        const probe = llmRef.withConfig({ baseUrl, ...(apiKey !== undefined ? { apiKey } : {}) })
-        const started = Date.now()
-        try {
-          const models = await probe.listModels()
-          return json(200, { ok: true, models: models.length, ms: Date.now() - started, baseUrl }, NOSNIFF)
-        } catch (error) {
-          // 失败如实转出 provider 的原话（这是「能不能通」的答案本身，不该被我们改写）
-          return json(200, {
-            ok: false,
-            ms: Date.now() - started,
+          if (req.op === 'remove') {
+            const at = findAt(req.id)
+            if (at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+            list.splice(at, 1)
+            // 删掉的正是当前那条 ⇒ 当前改成第一条（**一条规则**：不做"空 id 悬着"）
+            const nextActive = user.activeProviderId === req.id ? (list[0]?.id ?? undefined) : user.activeProviderId
+            await saveUserConfig(cfgFile, { ...user, providers: list, ...(nextActive !== undefined ? { activeProviderId: nextActive } : {}) })
+            if (user.activeProviderId === req.id) applyActive(nextActive, list)
+            return json(200, { op: 'remove', ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
+          }
+          if (req.op === 'activate') {
+            const at = findAt(req.id)
+            if (at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+            await saveUserConfig(cfgFile, { ...user, activeProviderId: list[at]!.id })
+            applyActive(list[at]!.id, list)
+            return json(200, { op: 'activate', ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
+          }
+          // 增/改：给了 id 就是改那条，没给就是新增
+          const at = req.id === undefined ? -1 : findAt(req.id)
+          if (req.id !== undefined && at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+          const prev = at >= 0 ? list[at]! : undefined
+          const baseUrl = typeof req.baseUrl === 'string' ? req.baseUrl.trim() : (prev?.baseUrl ?? '')
+          if (baseUrl === '') return json(400, { error: 'baseUrl 必填', code: 'bad-request' })
+          if (badUrl(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
+          const win = typeof req.contextWindowTokens === 'string' ? req.contextWindowTokens.trim() : (prev?.contextWindowTokens ?? '')
+          if (badWin(win)) return json(400, { error: '上下文窗口必须是正整数（token 数）', code: 'bad-request' })
+          const name = typeof req.name === 'string' && req.name.trim() !== '' ? req.name.trim() : (prev?.name ?? providerNameOf(baseUrl))
+          // 密钥：只有明确给新值或明确清除时才动它（没提到就保持——「保存一次把密钥抹了」不可能发生）
+          const apiKey = req.clearApiKey === true ? undefined
+            : typeof req.apiKey === 'string' && req.apiKey !== '' ? req.apiKey
+              : prev?.apiKey
+          const model = typeof req.model === 'string' ? req.model.trim() : (prev?.model ?? '')
+          const entry = {
+            id: prev?.id ?? `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
             baseUrl,
-            error: error instanceof Error ? error.message : String(error),
-          }, NOSNIFF)
+            ...(apiKey !== undefined ? { apiKey } : {}),
+            ...(model !== '' ? { model } : {}),
+            ...(win !== '' ? { contextWindowTokens: win } : {}),
+          }
+          if (at >= 0) list[at] = entry
+          else list.push(entry)
+          // 新增的第一条自动成为当前（否则新配完还得再点一下）
+          const activeId = user.activeProviderId ?? entry.id
+          await saveUserConfig(cfgFile, { ...user, providers: list, activeProviderId: activeId })
+          if (activeId === entry.id) applyActive(entry.id, list)
+          return json(200, { op: at >= 0 ? 'update' : 'add', id: entry.id, ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
       }
       // 消息/会话反馈（spec/message-feedback.md）：**薄壳**——校验与落盘都在 core
