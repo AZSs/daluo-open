@@ -1222,14 +1222,39 @@ button.think-head:hover{color:var(--fg)}
 /* 设置面板：同 picker 的浮层形态（贴住头部、点外面收起、靠 hidden 开关——见顶部 [hidden] 守卫） */
 .setmodal .box{width:36rem}
 .setbody{display:flex;flex-direction:column;gap:.1rem;padding:.5rem .6rem .7rem;overflow:auto}
-.setrow{display:flex;gap:.6rem;align-items:baseline;padding:.32rem 0;border-bottom:1px solid var(--line)}
+/* 设置行（逐字对**活体 dsh** 的 .row/.rowText/.title/.desc，2026-09-17 第三轮）：
+   padding 16px 0、gap 8px、border-bottom 0.5px（最后一行的线去掉，同 dsh 那条
+   「.section > [data-slot] > :last-child{border-bottom:none}」）；文字列 gap 4px + **右留 48px**（给控件让位）；
+   标题 **14/22 primary**、说明 **12/18 tertiary**。
+   改前：.setrow 是 padding .32rem 0 + **1px** 线，.setlabel 是 **8.5rem 宽的 12px muted 标签**，
+   说明（.fnote）挂在**控件那一侧**——三处都与上游对不上（上游说明在标题**下面**）。 */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px 0;border-bottom:0.5px solid var(--daluo-alias-border-l1)}
 .setrow:last-child{border-bottom:0}
-.setlabel{width:8.5rem;flex:none;color:var(--muted);font-size:12px}
-.setctl{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;min-width:0}
-.setctl b{font:12px var(--daluo-font-family-code)}
-.setctl code{font:11px var(--daluo-font-family-code);color:var(--muted);word-break:break-all}
-button.seg{border:1px solid var(--line);background:var(--bg,#fff);color:var(--muted);border-radius:999px;corner-shape:round;padding:.1rem .55rem;font:12px var(--daluo-font-family-code);cursor:pointer}
-button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--active,#ddf4ff)}
+/* 文字列**必须有下限**：.setctl 里的值是模型页那种长 URL 时，flex 会把没有下限的文字列压成
+   「上/下/文/窗/口」一字一列（活体实测，改前靠 .setlabel 的固定 8.5rem 挡着才没露）。
+   取 9rem = 标题最长那档仍能一行放下。控制侧 **不收缩 + 封顶 60%**：短值（danger-full 这类）保自然宽
+   不换行，长值到 60% 封顶后就地换行。三条路都试过（活体各抓一次）：不设下限 ⇒ 长值把文字列挤扁；
+   有下限但控制侧可收缩 ⇒ 短值被压成两行（danger-/full）；本式两处都对。 */
+.settext{flex:1 1 auto;min-width:9rem;display:flex;flex-direction:column;gap:4px;padding-right:48px}
+.setlabel{font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary)}
+.setdesc{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
+.setctl{flex:0 0 auto;display:flex;gap:.5rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;min-width:0;max-width:60%}
+.setctl b{font-size:13px;color:var(--daluo-alias-label-primary);overflow-wrap:anywhere}
+.setctl code{font:11px var(--daluo-font-family-code);color:var(--daluo-alias-label-tertiary);word-break:break-all}
+/* 分段控件（逐字对原型 SettingsRows.module.css 的 .segmented/.segment）：容器 3px 内边距 / 圆角 12 /
+   bg-module-platform / gap 2；段 28px 高、圆角 9、13px secondary；选中 elevated-fill + primary + 500 + shadow-lv1。
+   **改前是 1px 描边的 999px 药丸 + 12px 等宽字**——药丸语言是旧调色那套，与 dsh 的分段控件不是一回事。 */
+.segbox{display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--daluo-alias-bg-module-platform)}
+button.seg{height:28px;padding:0 14px;border:0;border-radius:9px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:22px;cursor:pointer}
+button.seg:hover{color:var(--daluo-alias-label-primary)}
+button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fill);color:var(--daluo-alias-label-primary);font-weight:500;box-shadow:var(--daluo-shadow-lv1)}
+/* 步进器（逐字对原型 .stepper/.stepBtn/.stepValue/.stepUnit）：32px 高 / 圆角 9 / bg-module-platform；
+   步按钮 32px 宽占满高、值居中 48px 起、单位 11px tertiary。 */
+.stepper{display:flex;align-items:center;height:32px;border-radius:9px;background:var(--daluo-alias-bg-module-platform)}
+.stepper button{width:32px;height:100%;border:0;border-radius:9px;background:transparent;color:var(--daluo-alias-label-secondary);font-size:16px;cursor:pointer}
+.stepper button:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.stepper .stepvalue{min-width:48px;text-align:center;font-size:13px;color:var(--daluo-alias-label-primary)}
+.stepper .stepunit{margin-left:2px;margin-right:6px;font-size:11px;color:var(--daluo-alias-label-tertiary)}
 /* 对话字号只挂在这里：**只影响对话内容**（侧栏/头部的密度是设计，不是偏好） */
 #stream{font-size:var(--daluo-content-font-size,14px);line-height:calc(22px + var(--daluo-content-font-delta,0px))}
 /* ── 消息动作行（逐条对 dsh 'ui-chat/src/client/chat/MessageIconActions.module.css' +
@@ -1353,30 +1378,28 @@ body{background:var(--bg,#fff)}
       <div class="setpages">
         <!-- 通用设置：**网页里真的会改行为**的那几条（spec/settings.md 决策 5 的同一条纪律） -->
         <div class="setpage" id="setpage-general" role="tabpanel" aria-labelledby="setnav-general">
-      <div class="setrow"><span class="setlabel">主题</span>
+      <div class="setrow"><div class="settext"><span class="setlabel">主题</span></div>
         <span class="setctl" id="set-theme"
-          ><button class="seg" data-v="system">跟随系统</button><button class="seg" data-v="light">亮</button><button class="seg" data-v="dark">暗</button></span>
+          ><span class="segbox"><button class="seg" data-v="system">跟随系统</button><button class="seg" data-v="light">亮</button><button class="seg" data-v="dark">暗</button></span></span>
       </div>
-      <div class="setrow"><span class="setlabel">对话字号</span>
-        <span class="setctl"><button class="btn" id="font-dec" title="小一点">−</button><b id="font-val"></b><button class="btn" id="font-inc" title="大一点">＋</button>
-        <span class="fnote">只影响对话内容，不动侧栏与头部的密度</span></span>
+      <div class="setrow"><div class="settext"><span class="setlabel">对话字号</span><span class="setdesc">只影响对话内容，不动侧栏与头部的密度</span></div>
+        <span class="setctl"><span class="stepper"><button id="font-dec" title="小一点" aria-label="小一点">−</button><span class="stepvalue" id="font-val"></span><span class="stepunit">px</span><button id="font-inc" title="大一点" aria-label="大一点">＋</button></span></span>
       </div>
-      <div class="setrow"><span class="setlabel">跑着时发送</span>
+      <div class="setrow"><div class="settext"><span class="setlabel">跑着时发送</span></div>
         <span class="setctl" id="set-busy"
-          ><button class="seg" data-v="queued">排队</button><button class="seg" data-v="steering">插话</button></span>
+          ><span class="segbox"><button class="seg" data-v="queued">排队</button><button class="seg" data-v="steering">插话</button></span></span>
       </div>
-      <div class="setrow"><span class="setlabel">完成回合的过程</span>
+      <div class="setrow"><div class="settext"><span class="setlabel">完成回合的过程</span></div>
         <span class="setctl" id="set-process"
-          ><button class="seg" data-v="fold">折成一行</button><button class="seg" data-v="expand">全摊开</button></span>
+          ><span class="segbox"><button class="seg" data-v="fold">折成一行</button><button class="seg" data-v="expand">全摊开</button></span></span>
       </div>
-      <div class="setrow"><span class="setlabel">目标模式</span>
+      <div class="setrow"><div class="settext"><span class="setlabel">目标模式</span><span class="setdesc">开了才有「目标」这一步：模型会为目标建条目，并在收尾时显式宣布完成/受阻。缺省关——
+          随便问一句或只探查仓库不该被催着表态（对齐 codex 的「只在明确要求时才建目标」）</span></div>
         <span class="setctl" id="set-goal"
-          ><button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button></span>
-        <span class="fnote">开了才有「目标」这一步：模型会为目标建条目，并在收尾时显式宣布完成/受阻。缺省关——
-          随便问一句或只探查仓库不该被催着表态（对齐 codex 的「只在明确要求时才建目标」）</span>
+          ><span class="segbox"><button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button></span></span>
       </div>
-      <div class="setrow"><span class="setlabel">权限档</span>
-        <span class="setctl"><b id="set-profile"></b><span class="fnote">由启动环境决定（<code>DALUO_PROFILE</code>），网页里不给改——放宽自己的权限该是一次显式决定</span></span>
+      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">由启动环境决定（<code>DALUO_PROFILE</code>），网页里不给改——放宽自己的权限该是一次显式决定</span></div>
+        <span class="setctl"><b id="set-profile"></b></span>
       </div>
       </div>
         <!-- 模型：清单与当前值都来自 /models（它自己就说清了「清单完不完整、验没验过」）；
