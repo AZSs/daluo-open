@@ -1315,3 +1315,49 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
     expect(UI_JS).toContain('if (seq !== versionSeq || rel !== fileShown) return')
   })
 })
+
+  it('★ 反馈端点：记/撤/读都走 core（薄壳），不合规 400、缺 session 400、无 cookie 401，不合规 400、缺 session 400、无 cookie 401', async () => {
+    const dir = await tempDir()
+    const h = await startServer(dir)
+    try {
+      // 造一个会话（跑一轮 mock LLM）
+      const session = 's-fb.jsonl'
+      await fetch(`${h.base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: '你好', logFile: session }),
+      })
+      const post = async (body: unknown) => {
+        const r = await fetch(`${h.base}/feedback`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+        })
+        return { status: r.status, body: (await r.json()) as Record<string, unknown> }
+      }
+      // 记一条好评
+      const rec = await post({ session, kind: 'message', messageSeq: 2, rating: 'positive' })
+      expect(rec.status).toBe(200)
+      expect(rec.body.op).toBe('record')
+      const entries = rec.body.entries as { id: string; messageSeq: number; rating: string }[]
+      expect(entries).toHaveLength(1)
+      expect(entries[0]).toMatchObject({ messageSeq: 2, rating: 'positive' })
+      // 读回来一致（真相在日志，页面只是持有它）
+      const got = await fetch(`${h.base}/feedback?session=${session}`, { headers: { cookie: h.cookie } })
+      const gotBody = (await got.json()) as { entries: unknown[] }
+      expect(gotBody.entries).toHaveLength(1)
+      // 撤回：只标记不再计入，不删历史
+      const ret = await post({ session, op: 'retract', id: entries[0]!.id })
+      expect(ret.status).toBe(200)
+      expect((ret.body.entries as unknown[])).toHaveLength(0)
+      // 不合规：缺 rating（core 的原话原样转出，400 不是 500）
+      const bad = await post({ session, kind: 'message', messageSeq: 2 })
+      expect(bad.status).toBe(400)
+      expect(String(bad.body.error)).toContain('rating')
+      // 缺 session / 会话不存在
+      expect((await post({ kind: 'message', messageSeq: 1, rating: 'positive' })).status).toBe(400)
+      expect((await post({ session: 'nope.jsonl', kind: 'message', messageSeq: 1, rating: 'positive' })).status).toBe(404)
+      // 无 cookie → 401
+      const anon = await fetch(`${h.base}/feedback?session=${session}`)
+      expect(anon.status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)

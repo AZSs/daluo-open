@@ -1213,14 +1213,14 @@ describe('动作行 = 回合尾（dsh TurnTailNodeView，2026-09-17）', () => {
     expect(UI_JS, '收尾时那行留在它最后挂着的消息上').toContain('turnTail = null // 本回合收尾')
   })
 
-  it('★ 图标表（ui-icons 区段）：复制/对勾/分支/数据库/时钟五形，线条类走 1.25 描边', () => {
+  it('★ 图标表（ui-icons 区段）：复制/对勾/分支/数据库/时钟 + 好评差评的描边实心，线条类走 1.25 描边', () => {
     const start = UI_JS.indexOf('/* ui-icons:start')
     const end = UI_JS.indexOf('/* ui-icons:end */')
     expect(start, '标记在').toBeGreaterThan(0)
     const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keys: Object.keys(UI_ICONS), icons: UI_ICONS }`)() as {
       keys: string[]; icons: Record<string, { t?: string; d?: string; rule?: string }[]>
     }
-    expect(core.keys.sort()).toEqual(['branch', 'check', 'clock', 'copy', 'database'])
+    expect(core.keys.sort()).toEqual(['branch', 'check', 'clock', 'copy', 'database', 'dislikeFill', 'dislikeOutline', 'likeFill', 'likeOutline'])
     // 逐形对 dsh 的 16 盒：数据库是 1 椭圆 + 2 path（三层圆筒），时钟是 1 圆 + 1 path
     const icon = (name: string) => core.icons[name] ?? []
     expect(icon('database').length).toBe(3)
@@ -1374,5 +1374,38 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(html).toContain('id="ws-add"')
     expect(UI_JS).toContain("$('ws-add').onclick = function (e)")
     expect(UI_JS, '＋ 与菜单里「浏览目录…」同一条路').toContain("loadPicker($('wsgroup').title)")
+  })
+})
+
+describe('好评/差评（dsh MessageFeedbackActions 的位置，2026-09-17）', () => {
+  it('★ 两个图标按钮插在复制与分支之间；实心=已记，再点同档=撤回', () => {
+    // 图标表里四条形（描边/实心各两条），逐字取自 dsh 的 IconLikeOutline16 / IconLikeFill16 / …
+    const start = UI_JS.indexOf('/* ui-icons:start')
+    const end = UI_JS.indexOf('/* ui-icons:end */')
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keys: Object.keys(UI_ICONS) }`)() as { keys: string[] }
+    for (const k of ['likeOutline', 'likeFill', 'dislikeOutline', 'dislikeFill']) {
+      expect(core.keys, `图标表要有 ${k}`).toContain(k)
+    }
+    // 位置：复制 →（好/差）→ 分支（dsh: "between copy and branch"）
+    const order = UI_JS.indexOf("iconButton('copy'")
+    const like = UI_JS.indexOf("iconButton(rating === 'positive'")
+    const branch = UI_JS.indexOf("iconButton('branch'")
+    expect(order).toBeGreaterThan(0)
+    expect(like, '反馈钮在复制之后').toBeGreaterThan(order)
+    expect(branch, '分支在反馈钮之后').toBeGreaterThan(like)
+    // 已记的那一档用**实心**，且带 data-active（dsh .action[data-active] 的"离开指针也看得见"）
+    expect(UI_JS).toContain("var on = mine !== null && mine.rating === rating")
+    expect(UI_JS).toContain("rating === 'positive' ? (on ? 'likeFill' : 'likeOutline')")
+    expect(UI_JS).toContain("if (on) b.setAttribute('data-active', '1')")
+    // 同档再点 = 撤回（op:'retract' + 那条的 id）；换一档 = 记新的
+    expect(UI_JS).toContain("mine !== null && mine.rating === rating")
+    expect(UI_JS).toContain("{ session: current, op: 'retract', id: mine.id }")
+    expect(UI_JS).toContain("{ session: current, kind: 'message', messageSeq: seq, rating: rating }")
+    // 状态**不自己推演**：每次都拿服务端回的整表刷新
+    expect(UI_JS).toContain('feedbackList = res.j.entries || []')
+    expect(UI_JS, '换会话清空并重新问').toContain('actors = []; feedbackList = []')
+    expect(UI_JS).toContain('loadFeedback().then(repaintActions)')
+    // 失败如实说
+    expect(UI_JS).toContain("note('反馈没记上：'")
   })
 })
