@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
 import { UI_JS, uiHtml } from '../src/ui.ts'
+import { BRAND_FAVICON_DARK, BRAND_FAVICON_LIGHT, BRAND_MARK_BOX, BRAND_MARK_PATH } from '../src/brand.ts'
 import * as coreExports from '@daluo/core/internal'
 
 /**
@@ -88,6 +89,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(csp).toContain("script-src 'self'")
       expect(csp).toContain("connect-src 'self'")
       expect(csp).toContain("default-src 'none'")
+      // favicon 是 data URI ⇒ 必须放行 img-src data:；但**不放 'self' / https: / 通配**，
+      // 「从网络取图」那条路照旧堵死（判据只认 data: 这一种 img 来源）。
+      expect(csp, 'favicon 的 data URI 需要 img-src data:').toContain('img-src data:')
+      expect(csp, 'img 来源只放 data:').toMatch(/img-src data:(;|$)/)
       expect(await res.text()).toContain('/ui.js')
     } finally {
       await h.close()
@@ -1238,6 +1243,23 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(html).toContain('class="brand"')
       expect(html).toContain('<svg viewBox="0 0 16 16"')
       expect(html, '头部主题钮撤了（改主题走设置面板的三段钮）').not.toContain('id="theme"')
+      // ── 品牌标记（大罗祥云，2026-09-17）────────────────────────────────────────
+      // 三处（侧栏 logo 行 / 空态 hero / favicon）**逐字同一份几何**，判据按同一段 path 数据钉住；
+      // 变体各写一份（甚至只改一个数）都会在这里红。
+      expect(html, '侧栏品牌标记（内联 SVG）').toContain('class="brandMark"')
+      expect(html, '标记是 32 格画板').toContain(`viewBox="0 0 ${BRAND_MARK_BOX} ${BRAND_MARK_BOX}"`)
+      expect(html, '侧栏标记与 brand.ts 同源').toContain(BRAND_MARK_PATH)
+      expect(js, 'hero 的标记与 brand.ts 同源（不是另画一份）').toContain(BRAND_MARK_PATH)
+      expect(html, '旧的圆脸占位标记已撤').not.toContain('M5 10.5c2-3.5')
+      expect(js, 'hero 里空渐变块已撤（那个 div 是壳，没有形）').not.toContain("el('div', 'hero-mark')")
+      // favicon：data URI（零请求）+ **自带暗档**（标签条颜色由浏览器定，不是页内 data-theme）
+      const iconHref = /<link rel="icon" href="([^"]+)">/.exec(html)?.[1] ?? ''
+      expect(iconHref, 'favicon 是内联 data URI').toMatch(/^data:image\/svg\+xml,/)
+      const iconSvg = decodeURIComponent(iconHref.replace('data:image/svg+xml,', ''))
+      expect(iconSvg, 'favicon 与另外两处同源').toContain(BRAND_MARK_PATH)
+      expect(iconSvg, 'favicon 自带暗档').toContain('@media (prefers-color-scheme:dark)')
+      expect(iconSvg, '亮档色').toContain(BRAND_FAVICON_LIGHT)
+      expect(iconSvg, '暗档色').toContain(BRAND_FAVICON_DARK)
       // 空状态 hero：交代下一步 + 能做什么（对齐 dsh 的「空状态别只是空白」）
       expect(js).toContain('function showHero(headline)')
       expect(js).toContain("showHero('开一个新会话')")

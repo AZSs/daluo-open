@@ -2399,6 +2399,22 @@ dsh 那版是别的控件，照抄不了。
 - [ ] **LLM 致命错误仍 exit 0**（同一场景暴露）：`run` 因 `LlmTimeoutError` 中止，进程退出码却是 0——
   脚本/CI 层面把「失败」看成「成功」。待定口径：致命错误（超时/认证/配置）应非 0 退出；先记不改。
 
+## 品牌标记（大罗祥云）（2026-09-17，用户口径「给项目的品牌图标优化一下…三十三重天外天，九霄云外有神仙」）
+
+- [x] **标记换成大罗祥云**：云头双卷 + 云尾 + 一点（`风` 自用户选定的一张位图**自动描摹**，
+  `packages/server/src/brand.ts` 一处 path；手法与血统见 `spec/web-ui.md` 决策 47）。
+- [x] **一处几何、三处消费**：侧栏 logo 行 20px / 空态 hero 48px / favicon data URI——
+  三处取数路径不同（服务端字符串 / 页内 createElementNS / 独立文档），判据钉「逐字同源」。
+- [x] **favicon 从无到有**：此前页面没有 `rel="icon"`（浏览器只有 404）。
+  现在内联 data URI，自带 `prefers-color-scheme` 暗档；CSP 相应放行 `img-src data:`（只放这一种）。
+- [x] **判据**：`packages/server/test/brand-mark.test.ts` **7 条** + `ui.test.ts` 判据 22 新增 6 条
+  + 判据 1 的 CSP 2 条；**变异 5/5 转红**（hero 退回空壳 / 去暗档 / 撤 img-src / path 塞反引号 / 只改 favicon 色）。
+- [x] **活体**：真 CLI `serve` + 隔离 HOME——侧栏 20px 亮暗两档取色、hero 48px、
+  favicon 解码成功且 CSP 零违规。截图 `.scratch/brand-mark/shots/`。
+- 记档边界：16px 下云卷的细缝是亚像素（读的是剪影不是细节）；没做 dsh 那种 PNG 兜底（Safari < 26）。
+- 过程教训（写下来防重蹈）：**中式纹样别手搓**——我先凭空画了 8 轮 20 个形全被否
+  （穹弧+点=信号图标、三瓣=天气云、双卷=眉毛、云上一点=「头+箍」），换「照实样描摹」一次成型。
+
 ## 开发纪律备忘
 
 - pre-commit 已强制：`husky`（.husky/pre-commit → `npm run check`）。

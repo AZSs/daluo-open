@@ -5,6 +5,7 @@
  * 事件正文里有工具输出与文件内容）；③**只显示已经真跑的东西**——本页每一样都在 spec 的表里点名端点。
  */
 import { escapeHtml } from './copy.ts'
+import { BRAND_MARK_BOX, BRAND_MARK_PATH, brandFaviconHref, brandMarkSvg } from './brand.ts'
 
 /** 模型下拉的箭头（逐字对 dsh InputBar `.select` 的 chevron data-uri）。命名空间走拼接——
  *  与页面 JS 里 `NS`（safeHref 同一手法）同一条「ui.js 不许出现 http(s) 字面量」的结构门。 */
@@ -16,6 +17,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 <html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>daluo</title>
+<link rel="icon" href="${brandFaviconHref()}">
 <style>
 /* ─── 旧短名 → dsh 语义位（**过渡层**，2026-09-17）────────────────────────────────
    本页 280 行组件样式此前直接写 Primer 色（--fg/--muted/--line/--soft/--accent…）。
@@ -672,7 +674,10 @@ header .btn svg{vertical-align:-2px;margin-right:.25rem}
 /* 空状态 hero：**不用背景图**（CSP 禁外部资源，内联大图又会把单文件撑爆）——用渐变 + 一句人话交代下一步 */
 /* 空态 hero（对齐 dsh 的三件：品牌 + 一句话 + 上下文 chip）。底是一层极浅径向渐变（纯 CSS，零请求）。 */
 .hero{display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;flex:1;text-align:center;color:var(--daluo-alias-label-secondary);padding:2rem 1rem;background:radial-gradient(60% 50% at 50% 42%,color-mix(in srgb,var(--daluo-alias-bg-module-platform) 55%,transparent),transparent 100%)}
-.hero .hero-mark{width:3rem;height:3rem;border-radius:1rem;background:linear-gradient(135deg,var(--daluo-alias-state-business-primary),transparent 70%);opacity:.16}
+/* 品牌标记（大罗）：页内一处色 = --daluo-alias-brand-primary（亮 #0f1115 / 暗 #f9fafb），
+   与 favicon 的两个色值同源；形状走 currentColor，不另配一套色。 */
+.brandMark{flex:none;display:block;color:var(--daluo-alias-brand-primary)}
+.hero .brandMark{width:3rem;height:3rem}
 .hero h2{margin:0;font-size:1.05rem;color:var(--daluo-alias-label-primary);font-weight:600}
 .hero .hero-chips{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
 /* ── 空态居中（对 dsh ConversationRoot 的 '[data-phase='hero'] .scrollBody{justify-content:center}'，
@@ -1319,7 +1324,7 @@ body{background:var(--bg,#fff)}
        会话树区（工作区菜单入口 / 搜索 / 树）→ 底部设置。全局 header 没了：模型去 composer、
        主题去设置、文件去会话头角部——控件跟着它的动作走，不挤一排。 -->
   <aside>
-    <div class="logoRow"><span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
+    <div class="logoRow"><span class="brand" title="大罗：三十三重天外天，九霄云外有神仙">${brandMarkSvg(20)}<b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
     <button class="newSession" id="new-session">＋ 新会话</button>
     <div class="regionArea">
       <div class="wsSection"><span class="wsSectionLabel">工作区</span><div class="wsSectionActions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
@@ -3207,6 +3212,26 @@ export const UI_JS = `(function () {
     })
     return svg
   }
+  /**
+   * 品牌标记（大罗）。几何**不是在这里写的**——由服务端 brand.ts 注入（侧栏 logo 行与 favicon 用的是
+   * 同一份 path，判据钉住三处逐字同源）。这里只负责按 createElementNS 建实例（本页不拼 HTML 字符串）。
+   */
+  var BRAND_MARK = { box: ${BRAND_MARK_BOX}, path: '${BRAND_MARK_PATH}' }
+  function brandMark(size) {
+    var NS = 'http' + '://www.w3.org/2000/svg'
+    var svg = document.createElementNS(NS, 'svg')
+    svg.setAttribute('class', 'brandMark')
+    svg.setAttribute('viewBox', '0 0 ' + BRAND_MARK.box + ' ' + BRAND_MARK.box)
+    svg.setAttribute('width', String(size))
+    svg.setAttribute('height', String(size))
+    svg.setAttribute('aria-hidden', 'true')
+    var p = document.createElementNS(NS, 'path')
+    p.setAttribute('d', BRAND_MARK.path)
+    p.setAttribute('fill', 'currentColor')
+    p.setAttribute('fill-rule', 'evenodd')
+    svg.appendChild(p)
+    return svg
+  }
   /** 图标按钮（dsh .action）：28px 圆、15px 字形、文字在 tooltip/无障碍名里。 */
   function iconButton(name, label, onclick) {
     var b = el('button', 'act')
@@ -4630,7 +4655,7 @@ export const UI_JS = `(function () {
     box.textContent = ''
     $('conv').setAttribute('data-hero', '1') // 空态：composer 与 hero 一起垂直居中（dsh hero 相位）
     var hero = el('div', 'hero')
-    hero.appendChild(el('div', 'hero-mark'))
+    hero.appendChild(brandMark(48))
     hero.appendChild(el('h2', '', headline))
     var chips = el('div', 'hero-chips')
     var wsChip = el('button', 'chip', (($('wsgroup').title || '').split('/').filter(Boolean).pop() || '工作区') + ' ▾')
