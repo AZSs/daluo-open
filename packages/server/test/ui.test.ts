@@ -158,10 +158,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      // 分组头是按钮语义（键盘可达 + aria-expanded），收起态由 CSS 藏列表
-      expect(html).toContain('id="wsgroup" role="button" tabindex="0" aria-expanded="true"')
-      expect(html).toContain('aside.collapsed #sessions')
-      expect(html).toContain('id="new-session"')
+      // 分组头是按钮语义（键盘可达 + aria），收起走 logo 行的专用钮（#collapse），不再由分组头兼职
+      expect(html).toContain('id="wsgroup" role="button" tabindex="0" aria-haspopup="menu"')
+      expect(html).toContain('id="collapse"')
+      expect(html).toContain('aside.collapsed .regionArea')
+      expect(html).toContain('class="newSession" id="new-session"')
       expect(js).toContain('function newSession')
       expect(js).toContain("localStorage.setItem('daluo.wsCollapsed'")
       // **空壳红线**：新会话只是清掉选中，不得凭空创建一个日志文件（没有 POST/创建端点参与）
@@ -460,8 +461,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
         'if (isRunning) return enqueueFromComposer(busyActions(prefs.sendWhileBusy).main)',
       )
       expect(js).toContain('queueLabel(item.placement)')
-      expect(js, '运行态决定发送键的文案（跑着时显示当前档位的动作）').toContain(
-        "$('send').textContent = isRunning ? queueLabel(acts.main) : '发送'",
+      expect(js, '运行态决定发送键的文案（跑着时显示当前档位的动作；钮是 34px 圆+白箭头，文案走标签）').toContain(
+        "$('send-label').textContent = isRunning ? queueLabel(acts.main) : ''",
       )
       expect(js, 'done 帧回落运行态').toContain('setRunning(false)')
       expect(js, '投递时刷新待发列表').toContain('if (ev.inboxId !== undefined) loadQueue()')
@@ -561,7 +562,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("fetch('/workspaces')")
       expect(js).toContain('function toggleWorkspaceMenu')
       expect(js).toContain("el('button', '', '浏览目录…')")
-      expect(js, '点头部项目名开菜单（不再直接弹目录浏览器）').toContain("$('ws').onclick = function () { toggleWorkspaceMenu() }")
+      expect(js, '点头部项目名开菜单（不再直接弹目录浏览器）').toContain("$('wsgroup').onclick = function () { toggleWorkspaceMenu() }")
       // 分组：走 grouped 端点、活动组在 app、别的根只读且**不给行操作**、点别的根=先切根
       expect(js).toContain("fetch('/sessions?grouped=1'")
       expect(js).toContain('function renderGroup(rows, opts)')
@@ -612,7 +613,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       // **只在列表里真有它时才订**：会话可能已被删除/归档——那种情况下不许订一个不存在的日志，
       // 也不许报错（安静停在空态并把记忆清掉）
       expect(js).toContain('var 在列表里 = ')
-      expect(js, '**根要对上**才恢复（在 daluo 里刷新不该把 changxi 的同名会话捞出来）').toContain("var 根对上 = want.root === ($('ws').title || '')")
+      expect(js, '**根要对上**才恢复（在 daluo 里刷新不该把 changxi 的同名会话捞出来）').toContain("var 根对上 = want.root === ($('wsgroup').title || '')")
       expect(js).toContain('if (根对上 && 在列表里) subscribe(want.name)')
       // 视图态就该是视图态：存 localStorage，**不写进服务端设置**（那是用户的偏好，不是「这台机器看到哪」）
       const prefs = await (await fetch(`${h.base}/settings`, { headers: { cookie: h.cookie } })).json() as { values: Record<string, unknown> }
@@ -939,24 +940,26 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
 
   it('★ 判据 30：会话顶栏与对话/轨迹页签（会话级控件从全局头部搬进会话自己的栏）', () => {
     const html = uiHtml('', '')
-    const headBlock = html.slice(html.indexOf('<header>'), html.indexOf('</header>'))
-    const sessBlock = html.slice(html.indexOf('class="sesshead"'), html.indexOf('</div>', html.indexOf('id="export"')))
-    // **搬走了**：全局头部不再有会话级控件（标题/页签/导出）——它只放全局的东西
-    expect(headBlock, '标题属于会话，不该在全局头部').not.toContain('id="title"')
-    expect(headBlock, '导出属于会话，不该在全局头部').not.toContain('id="export"')
-    expect(headBlock, '旧的"看轨迹"按钮该没了（页签取代它）').not.toContain('id="mode"')
-    // 全局头部**仍然**是全局的（阳性对照：别把该留的也搬走）
-    for (const keep of ['id="theme"', 'id="files"', 'id="settings"', 'id="ws"', 'id="model"']) {
-      expect(headBlock, `${keep} 是全局控件，该留在头部`).toContain(keep)
-    }
-    // **搬到了会话顶栏**：页签有 role、缺省 hidden、导出与标题都在这里面
+    // **全局头部整个没了**（2026-09-17 骨架对齐）：侧栏全高、会话头在中列——
+    // 标题/页签/导出/文件角钮都在会话自己的栏里，模型在 composer、设置在侧栏底、主题在设置面板
+    expect(html, '全局 header 不该再存在').not.toContain('<header>')
+    const sessBlock = html.slice(html.indexOf('class="sesshead"'), html.indexOf('</div>', html.indexOf('id="tab-traj"')))
     expect(html).toContain('class="sesshead" id="sesshead" hidden')
+    // **搬到了会话顶栏**：76px 双行——titleRow（标题簇+右侧动作）在上、页签行（dsh ConversationRoot）在下
+    expect(sessBlock, '标题行').toContain('class="titleRow"')
+    expect(sessBlock, '标题簇').toContain('class="titleCluster"')
+    expect(sessBlock, '右侧动作').toContain('class="headerUtilities"')
+    expect(sessBlock, '文件角钮跟进会话头（不再挂在全局条上）').toContain('id="files"')
     expect(sessBlock, '页签容器要在会话顶栏里').toContain('role="tablist"')
     expect(sessBlock).toContain('id="tab-chat" role="tab" aria-selected="true"')
     expect(sessBlock).toContain('id="tab-traj" role="tab" aria-selected="false"')
     expect(sessBlock).toContain('id="title"')
     expect(sessBlock).toContain('id="export" hidden download')
     expect(html).toContain('.tab[aria-selected="true"]{')
+    // 全局控件的新家（阳性对照：搬走≠消失）：设置在侧栏底、模型在 composer、主题只留设置面板的分段钮
+    expect(html, '设置在侧栏底部（dsh .footArea）').toContain('class="panelRow" id="settings"')
+    expect(html, '模型选择在 composer 行里（dsh .select）').toContain('id="model"')
+    expect(html, '头部主题快捷钮撤了（改主题走设置面板）').not.toContain('id="theme"')
 
     // 接线：两个页签各自真调 setMode、aria-selected 由 syncTabs 统一管、顶栏随选中会话显隐
     expect(UI_JS).toContain("$('tab-chat').onclick = function () { setMode('events') }")
@@ -1019,22 +1022,24 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(start).toBeGreaterThan(0)
     const src = UI_JS.slice(start, end)
     type Core = {
-      statLine: (s: { turns: number; steps: number; promptTokens: number; completionTokens: number; cachedTokens: number | null }) => string
+      statPills: (s: { turns: number; steps: number; promptTokens: number; completionTokens: number; cachedTokens: number | null }) => string[]
       fmtTokens: (n: number) => string
     }
-    const core = new Function(`${src}\nreturn { statLine: statLine, fmtTokens: fmtTokens }`)() as Core
+    const core = new Function(`${src}\nreturn { statPills: statPills, fmtTokens: fmtTokens }`)() as Core
 
     // 空会话**不画**（没数据就别占地方——空壳红线）。
-    // 注意要挑一个"能分辨"的输入：全 0 时就算没那条守卫，parts 也是空的、输出同样为 ''（判据会假绿）。
+    // 注意要挑一个"能分辨"的输入：全 0 时就算没那条守卫，pills 也是空的、输出同样是 []（判据会假绿）。
     // 所以这里用「有 tokens 但没有轮也没有步」（比如从中段跳进来的视图）——那种状态没有可描述的意义。
-    expect(core.statLine({ turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null })).toBe('')
-    expect(core.statLine({ turns: 0, steps: 0, promptTokens: 100, completionTokens: 50, cachedTokens: null })).toBe('')
-    // 完整一行（对齐 dsh 的 `1 turns 10 steps · 41 tok/s` `297K tok · Cache hit 87%` 那种语气）
-    expect(core.statLine({ turns: 3, steps: 12, promptTokens: 8000, completionTokens: 410, cachedTokens: 6960 })).toBe(
-      '3 轮 · 12 步 · 8.4K tokens · 缓存命中 87%',
-    )
+    expect(core.statPills({ turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null })).toEqual([])
+    expect(core.statPills({ turns: 0, steps: 0, promptTokens: 100, completionTokens: 50, cachedTokens: null })).toEqual([])
+    // 两枚胶囊（对齐 dsh StatsPills 的「1 turns 10 steps」「297K tok · Cache hit 87%」那种分法）：
+    // 左 = 轮/步，右 = tok + 缓存命中
+    expect(core.statPills({ turns: 3, steps: 12, promptTokens: 8000, completionTokens: 410, cachedTokens: 6960 })).toEqual([
+      '3 轮 · 12 步',
+      '8.4K tok · 缓存命中 87%',
+    ])
     // **缺项不占位**：provider 没回 cachedTokens ⇒ 不写命中率（不编）；只有轮没有步 ⇒ 不写「0 步」
-    expect(core.statLine({ turns: 1, steps: 0, promptTokens: 100, completionTokens: 20, cachedTokens: null })).toBe('1 轮 · 120 tokens')
+    expect(core.statPills({ turns: 1, steps: 0, promptTokens: 100, completionTokens: 20, cachedTokens: null })).toEqual(['1 轮', '120 tok'])
     // 人话 token 数三档 + 边界
     expect(core.fmtTokens(999)).toBe('999')
     expect(core.fmtTokens(1234)).toBe('1.2K')
@@ -1045,7 +1050,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 判据用**行为**而不是扫源码：注释里就写着 "tok/s" 这个词，扫子串会误伤解释（同类坑：早先那条
     // 也栽在"注释里的 innerHTML"上）。这里给一个"最诱人算速率"的输入，断言输出里没有速率。
     expect(
-      core.statLine({ turns: 5, steps: 20, promptTokens: 500_000, completionTokens: 20_000, cachedTokens: null }),
+      core.statPills({ turns: 5, steps: 20, promptTokens: 500_000, completionTokens: 20_000, cachedTokens: null }),
       '编不出诚实的速率就别写速率',
     ).not.toContain('tok/s')
 
@@ -1053,7 +1058,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     const html = uiHtml('', '')
     expect(html).toContain('id="stats"')
     expect(html).toMatch(/id="stats"[^>]*hidden/)
-    expect(html).toContain('.stats{border-top:1px solid var(--line)')
+    // 2026-09-17 翻面：一条线改成 dsh StatsPills 的两枚胶囊（13/20 tertiary、圆角 24、tabular-nums）
+    expect(html).toContain('.stats{display:flex;justify-content:center;gap:12px;')
+    expect(html).toContain('font-variant-numeric:tabular-nums')
+    expect(html, '胶囊是 .pill').toContain('.stats .pill{')
     // 连**守卫**一起断（只断 `stats.turns += 1` 的话，去掉 isSystemInjected 判断也照样绿）
     expect(UI_JS).toContain('if (!isSystemInjected(ev.content)) { stats.turns += 1; renderStats() }')
     expect(UI_JS).toContain('stats.steps += 1')
@@ -1139,10 +1147,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      // 品牌 + 图标（内联 SVG）
+      // 品牌 + 图标（内联 SVG）——品牌在侧栏 logo 行（dsh .logoRow），主题快捷钮已随全局 header 撤掉
+      expect(html).toContain('class="logoRow"')
       expect(html).toContain('class="brand"')
       expect(html).toContain('<svg viewBox="0 0 16 16"')
-      expect(html).toContain('id="theme-label"') // 主题按钮里现在有图标，文案得落在 span 上
+      expect(html, '头部主题钮撤了（改主题走设置面板的三段钮）').not.toContain('id="theme"')
       // 空状态 hero：交代下一步 + 能做什么（对齐 dsh 的「空状态别只是空白」）
       expect(js).toContain('function showHero(headline)')
       expect(js).toContain("showHero('开一个新会话')")
@@ -1152,7 +1161,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       // 品牌 + 一句话 + **两个上下文 chip**（工作区/模型）。提示条与输入框 placeholder 是重复的，撤掉了。
       expect(js, 'hero 里的提问入口').toContain("showHero('开一个新会话')")
       expect(js).toContain("el('div', 'hero-chips')")
-      expect(js, '两个 chip 是入口，不另存状态').toContain("wsChip.onclick = function () { $('ws').click() }")
+      expect(js, '两个 chip 是入口，不另存状态').toContain("wsChip.onclick = function () { toggleWorkspaceMenu() }")
       expect(js).toContain("mdChip.onclick = function () { $('model').focus() }")
       expect(js, '旧的提示条已撤').not.toContain("tips.appendChild(el('span', '', t))")
       // **外观不许引入外部资源**（CSP 之外再加一道静态防线）：没有 <img>/背景图/远程字体
@@ -1160,10 +1169,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(html).not.toMatch(/url\(\s*['"]?https?:/i)
       expect(html).not.toMatch(/@import/i)
       expect(html, '字体一律系统字体栈').not.toMatch(/fonts\.googleapis|@font-face/i)
-      // 圆角按 dsh 的**分档**给（它每个角色一个值，不是单一 --radius）：按钮 14/18、
-      // 气泡与 composer 卡片 22、代码块 6。判据断言**具体角色的值**——比"有个 token"严，
-      // 也比"有个 8px"有意义（--radius 已随这轮删掉，它没有消费者了）。
-      for (const r of ['border-radius:14px', 'border-radius:18px', 'border-radius:22px', 'border-radius:6px']) {
+      // 圆角按 dsh 的**分档**给（它每个角色一个值，不是单一 --radius）：普通按钮 14、
+      // 气泡与 composer 卡片 22、代码块 6、正圆控件（发送/附件/状态点）999、侧栏新会话条 12。
+      // 判据断言**具体角色的值**——比"有个 token"严，也比"有个 8px"有意义。
+      for (const r of ['border-radius:14px', 'border-radius:22px', 'border-radius:6px', 'border-radius:999px', 'border-radius:12px']) {
         expect(html, r).toContain(r)
       }
       expect(html, '单一 --radius 已退场（圆角按角色分档）').not.toContain('--radius:8px')

@@ -271,9 +271,9 @@ describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => 
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      // 头部项目名是**可点**的（按钮语义 + 弹层挂载点），不是死的 chip
-      expect(html).toContain('<button class="chip" id="ws"')
-      expect(html).toContain('aria-haspopup="dialog"')
+      // 侧栏工作区行是**可点**的（按钮语义 + 菜单挂载点），不是死的标签
+      expect(html).toContain('id="wsgroup" role="button" tabindex="0" aria-haspopup="menu"')
+      expect(html).toContain('id="wsmenu"')
       expect(html).toContain('id="picker"')
       expect(html).toContain('id="picker-choose"')
       expect(html).toContain('id="picker-list"')

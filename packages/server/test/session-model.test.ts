@@ -242,7 +242,7 @@ describe('会话内模型切换（spec/session-model.md）', () => {
 })
 
 describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
-  it('★ 判据 7：头部有模型下拉，真接 `/models` 与 `POST /session-model`，且如实回显 checked', async () => {
+  it('★ 判据 7：composer 行里有模型下拉（dsh .select 芯片皮），真接 `/models` 与 `POST /session-model`，且如实回显 checked', async () => {
     const home = await tempHome()
     const project = join(home, 'proj')
     await mkdir(project)
@@ -250,7 +250,8 @@ describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      expect(html).toContain('<select class="chip" id="model"')
+      expect(html).toContain('<select id="model"')
+      expect(html, '模型钮在 composer 按钮行里（不再挂全局头部）').toContain('<div class="trailing"><select id="model"')
       expect(js).toContain("fetch('/models'")
       expect(js).toContain("fetch('/session-model'")
       expect(js).toContain('function loadModels')

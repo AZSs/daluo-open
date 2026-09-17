@@ -88,18 +88,23 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
     expect(btn, 'dsh .outline 的 0.5px 描边').toContain('border:0.5px solid var(--daluo-alias-border-l3)')
     expect(btn).toContain('background:transparent')
     const primary = ruleOf('button.primary')
-    expect(primary, 'dsh .md 档').toContain('height:36px')
-    expect(primary, 'dsh .button 的 18px 圆角').toContain('border-radius:18px')
-    expect(primary, '主键用 button-primary-fill（近黑/近白）').toContain('background:var(--daluo-alias-button-primary-fill)')
-    expect(primary, '**不是**强调蓝').not.toContain('--accent')
-    expect(primary).toContain('color:var(--daluo-alias-label-primary-foreground)')
+    // 2026-09-17 翻面：发送键改对 dsh InputBar `.primary`（**34px 正圆**、info-fill、白箭头、
+    // translateY(-2px)）——它不是 Button 组件的 md/primary 档（那档是近黑胶囊，给的是别处的按钮）。
+    expect(primary, 'dsh InputBar .primary 的 34px 正圆').toContain('width:34px;height:34px')
+    expect(primary, '正圆 999px').toContain('border-radius:999px')
+    expect(primary, '发送键用 button-info-fill（dsh 的蓝色那对）').toContain('background:var(--daluo-alias-button-info-fill)')
+    expect(primary, '箭头静态白（不走前景 token）').toContain('color:#fff')
+    expect(primary, '行的 2px 下移还给发送钮').toContain('transform:translateY(-2px)')
+    const busy = ruleOf('button.primary.busy')
+    expect(busy, '跑着的时候文本标签放开宽度').toContain('width:auto')
   })
 
   describe('变异对照（每条都先证明「改到了源码」）', () => {
-    it('主键底色退回强调蓝 ⇒ 按钮语言判据必须红', () => {
-      const mutated = css.replace('background:var(--daluo-alias-button-primary-fill)', 'background:var(--accent)')
+    it('发送键底色退回近黑胶囊档 ⇒ 按钮语言判据必须红', () => {
+      const mutated = css.replace('background:var(--daluo-alias-button-info-fill)', 'background:var(--daluo-alias-button-primary-fill)')
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
-      expect(mutated).toContain('background:var(--accent)')
+      expect(mutated).toContain('background:var(--daluo-alias-button-primary-fill)')
+      expect(mutated).not.toContain('background:var(--daluo-alias-button-info-fill)')
     })
 
     it('气泡圆角退回 8px ⇒ 气泡判据必须红', () => {
@@ -549,7 +554,7 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
     expect(core.relToRoot('/elsewhere/a.ts', '/w'), '不在工作区内就原样交给服务端路径门去拒').toBe('/elsewhere/a.ts')
     // 接线：按钮 + 打开面板 + 定位行
     expect(UI_JS).toContain("el('button', 'tool-inspect', '看文件')")
-    expect(UI_JS).toContain("openFile(relToRoot(target.path, $('ws').title || ''), { line: target.line })")
+    expect(UI_JS).toContain("openFile(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })")
     // 预览逐行渲染 + 目标行高亮（dsh 的 .line/.lineTarget）
     expect(ruleOf('#fview .fline')).toContain('padding:0 10px')
     expect(ruleOf('#fview .fline.target')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
@@ -900,5 +905,107 @@ describe('片②续：跨函数的状态与清理函数必须在**共同作用�
     const declAt = UI_JS.indexOf('  function stopClock()')
     const callAt = UI_JS.lastIndexOf('stopClock()')
     expect(callAt, '调用在声明之后（同一作用域里读得通）').toBeGreaterThan(declAt)
+  })
+})
+
+describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot + StatsPills，2026-09-17）', () => {
+  it('★ 侧栏：全高 280px 列（sidebar-fill 底 + 0.5px l3 右缘），logo 行 60px、新会话条 38px/12px 圆角、设置行 36px', () => {
+    const aside = ruleOf('aside')
+    expect(aside, 'dsh .sidebarCol 的宽').toContain('width:280px')
+    expect(aside, '内边距 6/12（dsh .root）').toContain('padding:6px 12px')
+    expect(aside, '侧栏自己的底').toContain('background:var(--daluo-specific-sidebar-fill)')
+    expect(aside, '右缘 0.5px l3').toContain('border-right:0.5px solid var(--daluo-alias-border-l3)')
+    expect(aside, '列自己不滚（树区滚）').toContain('overflow:hidden')
+    const logo = ruleOf('.logoRow')
+    expect(logo, 'dsh .logoRow 的 60px').toContain('height:60px')
+    expect(logo, '8px 下距').toContain('margin-bottom:8px')
+    const ns = ruleOf('.newSession')
+    expect(ns, 'dsh .newSession 的 38px').toContain('height:38px')
+    expect(ns, '12px 圆角（方一点的角，不是胶囊）').toContain('border-radius:12px')
+    expect(ns, '0.5px l3 描边').toContain('border:0.5px solid var(--daluo-alias-border-l3)')
+    expect(ns, 'elevated-fill 底').toContain('background:var(--daluo-alias-button-elevated-fill)')
+    expect(ruleOf('.panelRow'), '设置行 36px/8px 圆角（dsh .panelRow）').toContain('min-height:36px')
+    expect(ruleOf('.regionArea'), '树区吃掉内边距让滚动条贴边').toContain('margin-right:-12px')
+  })
+
+  it('★ 会话头：76px 双行（titleRow 30px + 页签行 margin-top:10/gap:36/13px-500；选中蓝条压在分隔线上）', () => {
+    const head = ruleOf('.sesshead')
+    expect(head, 'dsh .header 的 76px').toContain('min-height:76px')
+    expect(head, 'dsh 的 10/28/0/20 内边距').toContain('padding:10px 28px 0 20px')
+    expect(head, '底缘 0.5px l3').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l3)')
+    expect(ruleOf('.titleRow'), '标题行 30px').toContain('min-height:30px')
+    const tabs = ruleOf('.tabs')
+    expect(tabs, 'dsh .tabs 的 gap:36px').toContain('gap:36px')
+    expect(tabs, 'margin-top:10px').toContain('margin-top:10px')
+    expect(tabs, 'padding-left:8px').toContain('padding-left:8px')
+    const tab = ruleOf('.tab')
+    expect(tab, '13px/16px/500（figma .Tab）').toContain('font-size:13px;line-height:16px;font-weight:500')
+    expect(tab, '9px 底距（2px 蓝条的空间）').toContain('padding:0 0 9px')
+    // 选中态：蓝字 + 2px 蓝条（bottom:-1px 压在头的分隔线上——z-index:1 盖过线）
+    expect(ruleOf('.tab[aria-selected="true"]')).toContain('color:var(--daluo-alias-state-business-primary)')
+    expect(ruleOf('.tab::after'), '2px 蓝条在基规则里（透明，选中才上色）').toContain('height:2px')
+    expect(ruleOf('.tab::after'), 'bottom:-1px 压过头部的分隔线').toContain('bottom:-1px')
+  })
+
+  it('★ composer 行与统计：左右分组（行 2/8/6）、模型原生 select 的芯片皮（chevron data-uri）、发送 34px 正圆、StatsPills 两枚', () => {
+    const row = ruleOf('#composer .crow')
+    expect(row, 'dsh .row 的 2px 8px 6px').toContain('padding:2px 8px 6px')
+    expect(row, '左右分组 space-between').toContain('justify-content:space-between')
+    expect(ruleOf('.crow .trailing'), '右组 margin-left:auto').toContain('margin-left:auto')
+    const add = ruleOf('.crow .add')
+    expect(add, 'dsh .add 的 28px 正圆').toContain('width:28px;height:28px')
+    expect(add, 'selector 底').toContain('background:var(--daluo-specific-selector)')
+    const sel = ruleOf('#model')
+    expect(sel, 'dsh .select 的 28px 高').toContain('height:28px')
+    expect(sel, '8px 圆角').toContain('border-radius:8px')
+    expect(sel, '13/20/500').toContain('font-size:13px;line-height:20px;font-weight:500')
+    expect(sel, '箭头是 data-uri（appearance:none 自己画）').toContain('background-image:')
+    expect(sel, '无描边（芯片，不是输入框）').toContain('border:none')
+    const stats = ruleOf('.stats')
+    expect(stats, '两枚胶囊居中、宽=内容列').toContain('max-width:var(--daluo-chat-content-width)')
+    expect(stats, 'dsh StatsPills 的 gap:12px').toContain('gap:12px')
+    expect(stats, '13/20 次要档').toContain('font-size:var(--daluo-content-font-size-secondary,13px)')
+    expect(ruleOf('.stats .pill'), '胶囊 24px 圆角 + tabular-nums').toContain('border-radius:24px')
+  })
+
+  it('★ 空态：没选会话时 composer 与 hero 一起垂直居中（dsh hero 相位），不是卡片钉在底部', () => {
+    expect(ruleOf('section[data-hero="1"]'), 'dsh [data-phase=hero] 的 justify-content:center').toContain('justify-content:center')
+    expect(ruleOf('section[data-hero="1"]'), '浮在中心上方一点（dsh .composerHero 的 32px）').toContain('padding-bottom:32px')
+    expect(ruleOf('section[data-hero="1"] .streamwrap'), '流区不再弹性占满').toContain('flex:0 0 auto')
+    // 接线：showHero 挂相、选会话摘相——没有这对手，空态居中就成了一句死 CSS
+    expect(UI_JS).toContain("$('conv').setAttribute('data-hero', '1')")
+    expect(UI_JS).toContain("$('conv').removeAttribute('data-hero')")
+  })
+
+  describe('变异对照（每条都先证明「改到了源码」）', () => {
+    it('侧栏退回 17rem 弹性内边距 ⇒ 骨架判据必须红', () => {
+      const mutated = css.replace('width:280px', 'width:17rem')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(mutated).not.toContain('width:280px')
+    })
+    it('会话头退回单行紧凑款 ⇒ 76px 判据必须红', () => {
+      const mutated = css.replace('min-height:76px;padding:10px 28px 0 20px', 'padding:.35rem .6rem')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(css, '原规则确实带这对值').toContain('min-height:76px;padding:10px 28px 0 20px')
+      expect(mutated).not.toContain('min-height:76px')
+    })
+    it('发送键退回文字胶囊（36px/18px 圆角）⇒ 34px 正圆判据必须红', () => {
+      const mutated = css.replace('width:34px;height:34px', 'height:36px').replace('border-radius:999px;corner-shape:round;background:var(--daluo-alias-button-info-fill)', 'border-radius:18px;background:var(--daluo-alias-button-primary-fill)')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(mutated).not.toContain('width:34px;height:34px')
+      expect(mutated).not.toContain('background:var(--daluo-alias-button-info-fill)')
+    })
+    it('页签 gap 从 36px 改回 4px ⇒ 页签判据必须红', () => {
+      const mutated = css.replace('.tabs{position:relative;z-index:1;display:flex;gap:36px', '.tabs{position:relative;z-index:1;display:flex;gap:4px')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      // 判规则体不判注释（注释里也写着 gap:36px——扫子串会误伤解释）
+      expect(ruleIn(mutated, '.tabs'), '规则体已不是 36px').not.toContain('gap:36px')
+      expect(ruleIn(mutated, '.tabs')).toContain('gap:4px')
+    })
+    it('空态居中改回顶部对齐 ⇒ hero 相位判据必须红', () => {
+      const mutated = css.replace('section[data-hero="1"]{justify-content:center', 'section[data-hero="1"]{justify-content:flex-start')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(mutated).not.toContain('section[data-hero="1"]{justify-content:center')
+    })
   })
 })

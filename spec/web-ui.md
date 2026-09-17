@@ -892,6 +892,50 @@ placeholder** 里。我们原来是「品牌 + 标题 + 长段落 + 四颗提示
 翻面 2 条旧判据（判据 15 的推理行、判据 22 的 hero）。`npm run check` = **2261 passed / 0 failed**。
 活体截图 `shots/{18-daluo-reasoning-and-usage,19-daluo-hero-chips,20-dsh-first-turn}.png`。
 
+### 决策 35：页面骨架对齐 dsh——全局 header 退场（2026-09-17）
+
+用户重启 dsh 后复查，「差距还是很大」。并排实测（同 viewport 1280×800、同暗色主题、计算样式为证）
+发现差距的**大头在页面骨架层**，不在组件层——组件层此前已逐片对齐：
+
+- **dsh 重启后是暗色**（`body bg rgb(21,21,23)`），我们 token 层两套齐全，同主题对量即可
+  （消息列宽 640 vs 680 的差不是差距：dsh 被用户拖过 `--dsh-chat-user-width:640px`，公式两边同构）。
+- **dsh：侧栏全高 280px + 中列（会话头 76px + 滚动区 + composer + 统计条）**；
+  我们改前是「顶一条 48px 全局 header（品牌/工作区/模型/主题/文件/设置挤一排）+ 下面再分栏」。
+
+这一片把骨架翻成 dsh 的形态（`ui-layout/AppFrame` + `ui-sidebar/SidebarRoot` +
+`ui-conversation/ConversationRoot` + `ui-chat/StatsPills` + `InputBar` 的按钮行）：
+
+1. **全局 header 删除**，控件跟着它的动作走：品牌 + 收起钮 → 侧栏 **logo 行**（60px，品牌 18px/600）；
+   新会话 → **38px 条**（12px 圆角、0.5px l3、elevated-fill）；设置 → 侧栏底 **36px 行**；
+   主题快捷钮撤掉（设置面板的三段钮是唯一入口）；**模型 → composer 行**（见 3）；**文件 → 会话头角部**（28px 圆钮）。
+2. **会话头 = dsh 的 76px 双行**：上 30px 标题行（标题簇 + 右侧动作 + `margin-left:20px`），
+   下页签行（`margin-top:10px`、`gap:36px`、`padding-left:8px`、13px/16px/500；**选中 business-primary
+   蓝字 + 2px 蓝条压在 0.5px 分隔线上**——`bottom:-1px`）。76px 不是随手数：与 dsh 右栏 tabStrip 38 + 头 38 取齐。
+3. **composer 按钮行 = dsh `.row` 的左右分组**：左 tools（**28px 正圆 + 钮**（附件，selector 底）、插话/停止），
+   右 trailing（**模型 select 的芯片皮**：`appearance:none` + data-uri 箭头、13/20/500、8px 圆角、无描边——
+   dsh 的模型选择本来就是原生 select，不是自绘菜单 + **34px 正圆发送**（info-fill、白箭头、
+   `translateY(-2px)`；跑着时文本标签替代箭头、`.busy` 放开宽度）。
+4. **统计条 = StatsPills 两枚胶囊**：`1 轮` + `13K tok · 缓存命中 16%`（13/20 tertiary、tabular-nums、
+   圆角 24、居中、宽=内容列）。`statLine` → `statPills`（返回数组），守卫不变（没轮没步不画）。
+5. **空态居中**：没选会话时 hero 与 composer **垂直居中**（`section[data-hero]`，dsh hero 相位），
+   `padding-bottom:32px` 浮在中心上方一点——不再是 hero 在左上、卡片钉在底部。
+
+外部地址结构门顺带收紧过一处：模型箭头的 data-uri 里 SVG 命名空间走 `'http' + '://…'` 拼接
+（`CHEVRON` 常量，与页面 JS 里 `NS` 同一手法），`ui.js` 里仍无 http(s) 字面量。
+
+判据：新增 4 条值级（侧栏/会话头/composer 行与统计/空态居中）+ 变异 5 条（280→17rem、76px→紧凑、
+34 圆→胶囊、gap 36→4、居中→顶对齐）；翻面 7 条旧判据（侧栏收起、队列文案、工作区菜单、判据 28/30/22
+等——**旧的 12 条红全部是「旧代码下变红」的变异证据**）。`npm run check` = **2270 passed / 0 failed**。
+活体实测（暗色、1280×800，与 dsh 并排同值）：侧栏 280×800 y=0 同底色、logo 行 60、新会话条 252×38 同底色
+`rgb(67,69,74)`、会话头 1000×76 / titleRow 952×30 y=10 / 页签 25 高 y=50 / gap 36 / active `rgb(103,158,254)`
++ 2px 同色条、文件角钮 28×28 y=11、发送 34×34 同色、stats 26 高 13/20 同色。
+截图 `shots/{21-daluo-dark-session,22-dsh-dark-session}.png`。
+
+**如实记档的边界**：① dsh 头部还有「Open workspace in Finder / Choose an app / More actions」
+一组动作钮与描述文字（产品动作，我们没有等价物，不画假按钮）；② dsh 的 composer 有
+「Commands(/) 与 Access mode」两枚芯片（我们的 / 命令与权限档分别是输入语法与启动环境，不是会话内可切物）；
+③ dsh 右栏是多标签 dock，我们的文件面板仍是单面板右挂（决策 24 的立场不变）。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走
