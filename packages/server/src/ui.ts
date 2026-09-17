@@ -3885,6 +3885,22 @@ export const UI_JS = `(function () {
       // 重放从中间开始（或 done 比 run 先到）时配不到那一行：如实标出来，不静默丢内容
       return addSeq(el('div', 'meta', '命令结果（未配到命令行）：' + line), ev.seq)
     }
+    // 反馈（好评/差评）**不画对话行**：它是**元数据事件**（spec/message-feedback.md：不进上下文、
+    // 不启动模型工作，只由 fold 投影成"这条消息的批阅结论"），呈现只在**那条消息动作行上的按钮**里
+    // （dsh 同款）。改前这里落到 metaOf ⇒ **每点一次好评，对话里就多一行**「反馈：positive」
+    // 与一行裸的 feedback/retracted（用户实测：点一次多一条）。轨迹视图仍列它们（那是全事件视图）。
+    // 状态**从事件同步**（不是只靠点它的那个页面）：多端/重放时按钮不会停在旧结论上。
+    if (ev.type === 'feedback/recorded') {
+      feedbackList = feedbackList.filter(function (e) { return e.id !== ev.id })
+      feedbackList.push({ id: ev.id, kind: ev.kind, messageSeq: ev.messageSeq, rating: ev.rating })
+      repaintActions()
+      return
+    }
+    if (ev.type === 'feedback/retracted') {
+      feedbackList = feedbackList.filter(function (e) { return e.id !== ev.id })
+      repaintActions()
+      return
+    }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
@@ -3899,7 +3915,6 @@ export const UI_JS = `(function () {
     if (ev.type === 'subagent/start') return '子代理起：' + (ev.description || '')
     if (ev.type === 'workflow/start') return 'workflow：' + (ev.name || '')
     if (ev.type === 'inbox/queued') return '入队（' + ev.placement + '）：' + short(ev.content, 120)
-    if (ev.type === 'feedback/recorded') return '反馈：' + (ev.rating || ev.category || '')
     return ev.type
   }
 

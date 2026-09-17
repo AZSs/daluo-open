@@ -1793,3 +1793,31 @@ describe('会话视图复位（2026-09-17 用户实测：空态带着上一场�
     expect(新会话.slice(0, 900), '新会话不许自己再手动清 stream').not.toContain("stream().textContent = ''")
   })
 })
+
+describe('反馈（好评/差评）只落在按钮上，不画对话行（2026-09-17 用户实测）', () => {
+  const html = uiHtml('', '')
+  it('★ 两种反馈事件都在 render 里 return（不进 meta 行），状态从事件同步，metaOf 不再有反馈分支', () => {
+    // 用户实测：点一次好评，对话里就多一行（「反馈：positive」+ 一行裸的 feedback/retracted）。
+    // 反馈是**元数据事件**（spec/message-feedback.md：不进上下文、不启动模型），呈现只在按钮上。
+    // **按分支切片判**（第一版按"往后 900 字符"判：两次变异都没红——那一段里两个分支的代码互相掩护）
+    const 起 = UI_JS.indexOf("if (ev.type === 'feedback/recorded')")
+    const 中 = UI_JS.indexOf("if (ev.type === 'feedback/retracted')")
+    const 尾 = UI_JS.indexOf("if (ev.type === 'session/created'", 中)
+    expect(起, 'render 里有 recorded 分支').toBeGreaterThan(0)
+    expect(中, 'render 里有 retracted 分支').toBeGreaterThan(起)
+    expect(尾, '两个分支都在兜底 addSeq 之前').toBeGreaterThan(中)
+    const recorded = UI_JS.slice(起, 中)
+    const retracted = UI_JS.slice(中, 尾)
+    expect(recorded, 'recorded 要**真的**把状态记进去（多端/重放不会停在旧结论）').toContain('feedbackList.push({ id: ev.id, kind: ev.kind, messageSeq: ev.messageSeq, rating: ev.rating })')
+    expect(recorded, 'recorded 先按 id 去重').toContain('feedbackList.filter(function (e) { return e.id !== ev.id })')
+    expect(recorded, 'recorded 更新后重画动作行').toContain('repaintActions()')
+    expect(recorded, 'recorded 到此为止（不落到 addSeq 那行）').toContain('return')
+    expect(retracted, 'retracted 按 id 摘除').toContain('feedbackList.filter(function (e) { return e.id !== ev.id })')
+    expect(retracted, 'retracted 也重画').toContain('repaintActions()')
+    expect(retracted, 'retracted 到此为止').toContain('return')
+    // **不许再画行**：metaOf 里的反馈分支已删（留着就会有人以为那是"该画的行"）
+    expect(UI_JS, 'metaOf 不再有反馈分支').not.toContain("return '反馈：' + (ev.rating")
+    // 落盘这件事本身不变（刷新后还在）——只是不再画成对话行
+    expect(html).not.toContain('.meta.feedback')
+  })
+})
