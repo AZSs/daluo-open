@@ -708,6 +708,10 @@ select.chip:hover{color:var(--fg)}
 .navcell span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .setcontent{flex:1;min-width:0;display:flex;flex-direction:column}
 .setheader{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;height:54px;padding:14px 14px 8px 10px;box-sizing:border-box}
+/* 设置页里的输入控件（与文件面板过滤框同一套语言：0.5px l1、6px 圆角、layer-1 底） */
+.setinput{box-sizing:border-box;width:22rem;max-width:100%;height:28px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:13px}
+.setinput::placeholder{color:var(--daluo-alias-label-tertiary)}
+.setselect{box-sizing:border-box;max-width:16rem;height:28px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:13px;cursor:pointer}
 .setpages{flex:1;min-height:0;overflow:auto;padding:0 24px 24px}
 .setpage{display:flex;flex-direction:column}
 .setpage[hidden]{display:none}
@@ -1349,13 +1353,34 @@ body{background:var(--bg,#fff)}
         <!-- 模型：清单与当前值都来自 /models（它自己就说清了「清单完不完整、验没验过」）；
              密钥/提供方那些**归 CLI 与配置文件**，网页不摆编辑框（那是假能力）。 -->
         <div class="setpage" id="setpage-models" role="tabpanel" aria-labelledby="setnav-models" hidden>
-          <div class="setpagetitle">模型</div>
+          <div class="setpagetitle">提供方连接</div>
+          <div class="setrow"><span class="setlabel">当前进程在用</span><span class="setctl"><b id="pv-running">读取中…</b></span></div>
+          <div class="setrow"><span class="setlabel">接口地址</span>
+            <span class="setctl"><input class="setinput" id="pv-baseurl" type="text" spellcheck="false" placeholder="OpenAI 兼容地址（通常以 /v1 结尾）" aria-label="接口地址"></span>
+          </div>
+          <div class="setrow"><span class="setlabel">API 密钥</span>
+            <span class="setctl"><input class="setinput" id="pv-apikey" type="password" spellcheck="false" autocomplete="off" aria-label="API 密钥">
+            <span class="fnote" id="pv-keyhint"></span></span>
+          </div>
+          <div class="setrow"><span class="setlabel">上下文窗口</span>
+            <span class="setctl"><input class="setinput" id="pv-window" type="text" inputmode="numeric" spellcheck="false" placeholder="128000" aria-label="上下文窗口（token）">
+            <span class="fnote">token 数。声明后压缩阈值按它算（不声明就用缺省）</span></span>
+          </div>
+          <div class="setrow"><span class="setlabel"></span>
+            <span class="setctl"><button class="btn" id="pv-save">保存连接</button><button class="btn" id="pv-clear" title="只清掉密钥，连接信息留着">清除密钥</button>
+            <span class="fnote" id="pv-note"></span></span>
+          </div>
+          <div class="fnote" id="pv-priority">密钥只写不读：页面拿不到全量值（只显示配没配 + 尾四位）。优先级 <code>环境变量 &gt; 用户配置 &gt; 项目 .env</code>——环境变量里已设的键，网页改动对它们无效；改动在<strong>下次启动 serve</strong> 后生效。</div>
+          <div class="setpagetitle" style="margin-top:20px">模型</div>
           <div class="setrow"><span class="setlabel">本会话当前</span><span class="setctl"><b id="set-model-current"></b></span></div>
-          <div class="setrow"><span class="setlabel">新会话默认</span><span class="setctl"><b id="set-model-default"></b></span></div>
-          <div class="setrow"><span class="setlabel">目录</span><span class="setctl"><span id="set-model-catalog" class="fnote"></span></span></div>
+          <div class="setrow"><span class="setlabel">新会话默认</span>
+            <span class="setctl"><select class="setselect" id="set-model-default" aria-label="新会话默认模型"></select><button class="btn" id="set-model-save">保存为默认</button>
+            <span class="fnote" id="set-model-savehint"></span></span>
+          </div>
+          <div class="setrow"><span class="setlabel">可用清单</span><span class="setctl"><span id="set-model-catalog" class="fnote"></span></span></div>
           <div class="setrow"><span class="setlabel">配置文件</span>
             <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button>
-            <span class="fnote">密钥与提供方在配置文件 / <code>daluo</code> 的引导流程里改——网页里不给编辑，避免多一处能写密钥的地方</span></span>
+            <span class="fnote">凭证与连接信息存这里（<code>mode 0600</code>）。密钥归 CLI 与这里两处可写，不另开第三处</span></span>
           </div>
         </div>
         <!-- 插件：行由 /plugin-ui 给（spec/plugin-ui.md），没有插件行时如实说 -->
@@ -3939,14 +3964,87 @@ export const UI_JS = `(function () {
     $('setnav-' + p2).onclick = function () { showSetPage(p2) }
   })
   $('settings-mask').onclick = function () { $('settings-panel').hidden = true }
+  /**
+   * 提供方连接（spec/web-ui.md 决策 42）：表单**只写不读密钥**——服务端回的永远只有
+   * 「配没配 + 尾四位」，输入框留空 = 不动它（不拿占位符假冒值）。
+   * 三条如实：①env 里已设的键，网页改动对它们无效（把**命中哪些键**直接列出来）；
+   * ②改动**下次启动 serve 生效**（LlmClient 在启动时装配，进程内不热重载）；
+   * ③只有一个 endpoint（不摆多 provider 列表）。
+   */
+  var providerState = null
+  function loadProviderForm() {
+    return fetch('/provider').then(function (r) { return r.json() }).then(function (j) {
+      providerState = j
+      $('pv-baseurl').value = j.baseUrl || ''
+      $('pv-window').value = j.contextWindowTokens || ''
+      $('pv-apikey').value = '' // **绝不回填**：输入框留空就是"不改"
+      $('pv-apikey').placeholder = j.apiKeySet ? ('已配置（尾四位 ' + (j.apiKeyHint || '????') + '）——留空不改动') : '未配置'
+      $('pv-keyhint').textContent = j.apiKeySet ? '已配置（尾四位 ' + (j.apiKeyHint || '????') + '）' : '未配置'
+      $('pv-running').textContent = (j.runningBaseUrl || '?') + ' · ' + (j.runningModel || '?')
+      // 「我改的这份 ≠ 现在跑的那份」要说清楚，否则用户改完没变化只能猜
+      var env = j.envOverride || []
+      var src = env.length > 0
+        ? '当前连接来自**环境变量**（' + env.join('、') + '）⇒ 网页改动对这几项无效（去掉 env 或改 env 才生效）'
+        : j.userConfigEmpty === true
+          ? (j.projectDotenv === true ? '当前连接来自**项目 .env**（用户配置是空的）——在这里填一份用户级配置，就会盖过它' : '用户配置是空的，当前连接来自启动参数或别处')
+          : '当前连接来自**用户配置**（就是下面这几格）'
+      $('pv-note').textContent = src + '；改动在下次启动 serve 后生效'
+    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
+  }
+  function saveProvider(body, okText) {
+    fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) return note('没存上：' + (res.j.error || res.status))
+        $('pv-baseurl').value = res.j.baseUrl || ''
+        $('pv-window').value = res.j.contextWindowTokens || ''
+        $('pv-apikey').value = ''
+        $('pv-apikey').placeholder = res.j.apiKeySet ? ('已配置（尾四位 ' + (res.j.apiKeyHint || '????') + '）——留空不改动') : '未配置'
+        $('pv-keyhint').textContent = res.j.apiKeySet ? '已配置（尾四位 ' + (res.j.apiKeyHint || '????') + '）' : '未配置'
+        note(okText + '（下次启动 serve 生效）')
+      })
+      .catch(function (e) { note('没存上：' + e) })
+  }
+  $('pv-save').onclick = function () {
+    var body = { baseUrl: $('pv-baseurl').value.trim(), contextWindowTokens: $('pv-window').value.trim() }
+    var key = $('pv-apikey').value
+    if (key !== '') body.apiKey = key // 留空 = 不动（避免"保存一次连接信息把密钥抹了"）
+    saveProvider(body, '连接已保存')
+  }
+  $('pv-clear').onclick = function () {
+    if (providerState !== null && providerState.apiKeySet !== true) return note('当前就没有配置密钥')
+    saveProvider({ clearApiKey: true }, '密钥已清除')
+  }
+  /** 新会话默认模型：写 settings 的 'models.default'（走现成的 POST /settings，不另开端点）。 */
+  $('set-model-save').onclick = function () {
+    var v = $('set-model-default').value
+    if (v === '') return note('先选一个模型')
+    fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ models: { default: v } }) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) return note('没存上：' + (res.j.error || res.status))
+        $('set-model-savehint').textContent = '已存：新会话默认 ' + v
+        note('新会话默认模型：' + v + '（这条立刻生效——新会话读的是设置）')
+      })
+      .catch(function (e) { note('没存上：' + e) })
+  }
   /** 模型页：三个字段全部来自 /models 的**如实回显**（它自己说清单完不完整、验没验过）。 */
   function loadModelPage() {
     return fetch('/models' + (current ? '?session=' + encodeURIComponent(current) : ''))
       .then(function (r) { return r.json() })
       .then(function (j) {
         $('set-model-current').textContent = (j.current || '?') + '（' + (j.currentSource === 'session' ? '本会话' : j.currentSource === 'settings' ? '设置默认' : '启动配置') + '）'
-        var def = j.default
-        $('set-model-default').textContent = def === undefined || def === null || def === '' ? '跟随启动配置' : String(def)
+        var def = j.default === undefined || j.default === null ? '' : String(j.default)
+        var sel = $('set-model-default')
+        sel.textContent = ''
+        ;(j.models || []).forEach(function (m) {
+          var opt = document.createElement('option')
+          opt.value = m
+          opt.textContent = m
+          if (m === def) opt.selected = true
+          sel.appendChild(opt)
+        })
+        $('set-model-savehint').textContent = def === '' ? '' : '当前默认 ' + def
         // 如实说清这个数是怎么来的：provider 回的那部分 + 设置里「已知模型」补的那部分
         // （只有 provider 拿到时两者才相等——不能把合并数说成"provider 给了这么多"）。
         var providerCount = typeof j.providerCount === 'number' ? j.providerCount : 0
@@ -3965,6 +4063,7 @@ export const UI_JS = `(function () {
       showSetPage(setPage)
       loadPluginRows() // spec/plugin-ui.md：打开时现问（缓存只会给出过时界面）
       loadModelPage()
+      loadProviderForm()
     }
   }
   $('settings-close').onclick = function () { $('settings-panel').hidden = true }

@@ -22,6 +22,7 @@ export * from './session/lifecycle.ts'
 export * from './session/commands.ts'
 export * from './session/token-estimator.ts'
 export * from './session/usage.ts'
+export * from './session/user-config.ts'
 export * from './session/title.ts'
 // 插件体系（spec/plugin-system.md）——收编后 cli/server 走的是策展入口那几个符号；
 // 这里整目录转出，保证「策展面 ⊆ 内部面」这条结构门（sdk-surface.test.ts）。
