@@ -671,6 +671,33 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 37：侧栏拖拽排序（移动一格是纯函数；只有活动组能拖；存的是用户动过的顺序）', () => {
+    const start = UI_JS.indexOf('/* order-core:start')
+    const end = UI_JS.indexOf('/* order-core:end */')
+    expect(UI_JS.indexOf('/* order-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* order-core:start'))
+    const src = UI_JS.slice(start, end)
+    const core = new Function(`${src}\nreturn { reorderNames: reorderNames }`)() as { reorderNames: (n: string[], f: number, t: number) => string[] }
+    const base = ['a', 'b', 'c', 'd']
+    expect(core.reorderNames(base, 0, 2), '往下拖：插到目标之后').toEqual(['b', 'c', 'a', 'd'])
+    expect(core.reorderNames(base, 3, 0), '往上拖：插到目标之前').toEqual(['d', 'a', 'b', 'c'])
+    expect(core.reorderNames(base, 1, 1), '拖到自己身上 = 没动（不该产生一次写）').toEqual(base)
+    expect(core.reorderNames(base, -1, 2)).toEqual(base)
+    expect(core.reorderNames(base, 0, 9)).toEqual(base)
+    expect(base, '**不许改原数组**（调用方要拿返回值发给服务端）').toEqual(['a', 'b', 'c', 'd'])
+
+    // 接线：只有活动组可拖、拖拽中有视觉提示、落下即存（以服务端为准：失败如实说并重列）
+    expect(UI_JS).toContain('wrap.draggable = true')
+    expect(UI_JS).toContain("wrap.setAttribute('data-drop', e.clientY < box.top + box.height / 2 ? 'above' : 'below')")
+    expect(UI_JS).toContain('saveOrder(reorderNames(names, from, to))')
+    expect(UI_JS).toContain("fetch('/sessions/order'")
+    expect(UI_JS).toContain("note('顺序没存上：'")
+    // from < to 时要补偿"移除自己让目标前移一位"（不补偿就会少挪一格——这种错很难在眼里看出来）
+    expect(UI_JS).toContain('if (from < to) to -= 1')
+    const html = uiHtml('', '')
+    expect(html).toContain('.sessrow[data-dragging]{opacity:.45}')
+    expect(html).toContain('.sessrow[data-drop="above"]{box-shadow:inset 0 2px 0 var(--accent)}')
+  })
+
   it('★ 判据 36：消息动作行里的「分支」——从这条分叉，失败照实转出（core 的锚点提示）', () => {
     expect(UI_JS).toContain("var forkBtn = el('button', '', '分支')")
     // 只在**有当前会话**且有 seq 时才给（没有会话时"从这条分叉"没有意义）

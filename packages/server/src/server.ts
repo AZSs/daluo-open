@@ -24,12 +24,14 @@ import {
   clampFontSize,
   loadSettingsSync,
   normalizeProcessDisplay,
+  normalizeSessionOrder,
   normalizeSendWhileBusy,
   normalizeTheme,
   searchSessions,
   sessionTitleOf,
   SETTING_UI_FONT_SIZE,
   SETTING_UI_PROCESS_DISPLAY,
+  SETTING_UI_SESSION_ORDER,
   SETTING_UI_SEND_WHILE_BUSY,
   SETTING_UI_THEME,
 } from '@daluo/core'
@@ -322,9 +324,19 @@ async function ensureActiveRootRegistered(root: string): Promise<void> {
  */
 interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true }
 
+/** 取某个根的手工顺序（设置里 `ui.sessionOrder` 的 [root]；没有就是空表 ⇒ 全按 mtime）。 */
+function orderOfRoot(settings: { values: Record<string, unknown> }, root: string): string[] {
+  return normalizeSessionOrder(settings.values[SETTING_UI_SESSION_ORDER])[root] ?? []
+}
+
 /** 进程内运行态（只有活动根问得出答案）。 */
 type SessionRunningOf = (file: string) => boolean
-async function sessionSummaries(activeRoot: string, runningOf?: SessionRunningOf): Promise<SessionSummary[]> {
+async function sessionSummaries(
+  activeRoot: string,
+  runningOf?: SessionRunningOf,
+  /** 用户手工排过的顺序（会话文件名数组，spec/web-ui.md 决策 23）：排过的按它、没排过的按 mtime 兜底。 */
+  order?: readonly string[],
+): Promise<SessionSummary[]> {
   const dir = join(activeRoot, '.daluo', 'sessions')
   let files: string[]
   try {
@@ -358,9 +370,18 @@ async function sessionSummaries(activeRoot: string, runningOf?: SessionRunningOf
       return { name, lastActiveMs, archived: false } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
     }
   }))
-  return rows
-    .filter((r): r is SessionSummary => r !== undefined)
-    .sort((a, b) => b.lastActiveMs - a.lastActiveMs) // 最近活动在前（UI 不再自己 reverse）
+  const ranked = rows.filter((r): r is SessionSummary => r !== undefined)
+  const 手工 = new Map<string, number>()
+  for (let i = 0; i < (order ?? []).length; i += 1) 手工.set((order ?? [])[i]!, i)
+  return ranked.sort((a, b) => {
+    // 手工排过的排在前面并按用户给的次序；表里没有的（新会话、别处建的）按 mtime 跟在后面
+    const ia = 手工.get(a.name)
+    const ib = 手工.get(b.name)
+    if (ia !== undefined && ib !== undefined) return ia - ib
+    if (ia !== undefined) return -1
+    if (ib !== undefined) return 1
+    return b.lastActiveMs - a.lastActiveMs // 最近活动在前（UI 不再自己 reverse）
+  })
 }
 
 
@@ -1573,7 +1594,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 只对**活动根**传运行态供给。注：这条守卫今天**不可观测**（runningOf 按完整路径查，
             // 别的根的文件不可能命中），它是防御性的——若将来把键改成 basename，它能挡住
             // 「拿甲根的状态说乙根的事」。**别把它当成有判据覆盖**（变异②就是绿的那条）。
-            const all = await sessionSummaries(w.root, active ? runningOf : undefined)
+            const all = await sessionSummaries(w.root, active ? runningOf : undefined, active ? orderOfRoot(await loadSettings(globalSettingsFile()), w.root) : undefined)
             return {
               name: w.title, root: w.root, active, exists: true,
               sessions: all
@@ -1593,13 +1614,36 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // **缺省排除归档**，否则「归档了还在列表里」看起来就是坏的）
       if (method === 'GET' && url.pathname === '/sessions') {
         const includeArchived = url.searchParams.get('archived') === '1'
-        const all = await sessionSummaries(activeRoot, runningOf)
+        const all = await sessionSummaries(activeRoot, runningOf, orderOfRoot(await loadSettings(globalSettingsFile()), activeRoot))
         return json(200, {
           sessions: all
             .filter((r) => includeArchived || r.archived !== true)
             .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
           archivedHidden: includeArchived ? 0 : all.filter((r) => r.archived === true).length,
         })
+      }
+
+      /**
+       * 会话列表的手工顺序（`spec/web-ui.md` 决策 23）：GET 给当前根的次序，POST 写一条。
+       *
+       * **写的是"用户动过的顺序"**：表里只放被拖动过的那些名字（其余按 mtime 兜底）——
+       * 否则每次新会话都得回写一次设置。表里多余的名字（会话被删了）不清理也不报错：
+       * 排序时按名字命中，命不中的自然被忽略。
+       */
+      if (url.pathname === '/sessions/order' && (method === 'GET' || method === 'POST')) {
+        const settingsFile = globalSettingsFile()
+        const stored = normalizeSessionOrder((await loadSettings(settingsFile)).values[SETTING_UI_SESSION_ORDER])
+        if (method === 'GET') return json(200, { order: stored[activeRoot] ?? [] }, NOSNIFF)
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const names = (typeof body === 'object' && body !== null ? (body as { names?: unknown }).names : undefined)
+        if (!Array.isArray(names) || names.some((n) => typeof n !== 'string' || n === '')) {
+          return json(400, { error: '缺 names（非空字符串数组）', code: 'bad-request' })
+        }
+        const next = { ...stored, [activeRoot]: names as string[] }
+        await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_UI_SESSION_ORDER, next))
+        return json(200, { order: names }, NOSNIFF)
       }
 
       /**
