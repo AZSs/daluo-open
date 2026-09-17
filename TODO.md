@@ -995,7 +995,7 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
 web 端前端代码看看呢」。根因不是差几个颜色：本页此前用的是 **GitHub Primer** 那套（`--fg:#1f2328`、
 `--line:#d0d7de`、`--accent:#0969da`）——得换掉调色语言本身。分四片做，**每片一个提交**：
 
-- [x] **① 设计 token 层（地基）**（`hash 待回填`）——dsh 的 `design-platform.css`（static 73 / alias 79 /
+- [x] **① 设计 token 层（地基）**（`58e060c`）——dsh 的 `design-platform.css`（static 73 / alias 79 /
   specific 11，亮暗各一份）+ `base.css`（两套字体栈、动效）+ `corner-shape.css`（超椭圆曲率）+
   `scrollbar.css` + `shiki.css`（代码调色板），**用脚本从上游源文件生成**（`.scratch/dsh-style-port/port-tokens.mjs`），
   只改前缀与选择器名 ⇒ 200+ 条值不可能抄错，以后同步只要重跑脚本 + 看快照 diff。
