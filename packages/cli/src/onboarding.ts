@@ -8,7 +8,8 @@
  */
 import { createInterface } from 'node:readline/promises'
 
-import { configFilePath, hasCredentials, loadUserConfig, saveUserConfig, userConfigDir } from './user-config.ts'
+import { activeProvider, configFilePath, hasCredentials, loadUserConfig, providerNameOf, saveUserConfig, userConfigDir } from './user-config.ts'
+import type { ProviderEntry, UserConfig } from './user-config.ts'
 
 export interface EnsureCredentialsInput {
   cwd: string
@@ -32,6 +33,37 @@ export interface EnsureCredentialsResult {
   saved?: { baseUrl: string; apiKey: string; model: string }
 }
 
+/**
+ * 写**当前提供方**（CLI 的两个入口都用它：引导与 `daluo config`）。
+ *
+ * **语义：改当前那条**（不是"按地址认条目、地址变了就新增"）——`daluo config` 的意图是
+ * 「把我在用的连接改成这样」，改完不该在列表里多出一条孤儿条目。列表的增删由网页那侧做
+ * （`POST /provider` 的 add/remove，那是**列表**该有的动作）。没有当前条目时才新建。
+ *
+ * 读-合并-写：`trustedDirs` 与**其它提供方**原样保留（只写凭证字段会把 `--trust` 先记的
+ * 信任目录抹掉——那是踩过的坑，spec/onboarding.md 批次2 记着）。
+ */
+function saveActiveProvider(
+  existing: UserConfig,
+  patch: { baseUrl: string; apiKey: string; model: string; contextWindowTokens?: string },
+): { config: UserConfig; id: string } {
+  const list = [...(existing.providers ?? [])]
+  const current = activeProvider(existing)
+  const at = current === undefined ? -1 : list.findIndex((p) => p.id === current.id)
+  const id = at >= 0 ? list[at]!.id : `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const entry: ProviderEntry = {
+    id,
+    name: at >= 0 ? list[at]!.name : providerNameOf(patch.baseUrl),
+    baseUrl: patch.baseUrl,
+    apiKey: patch.apiKey,
+    model: patch.model,
+    ...(patch.contextWindowTokens ? { contextWindowTokens: patch.contextWindowTokens } : {}),
+  }
+  if (at >= 0) list[at] = entry
+  else list.push(entry)
+  return { config: { ...existing, providers: list, activeProviderId: id }, id }
+}
+
 /** 常见 provider 的默认值（用户直接回车即用，降低首次门槛）。 */
 const DEFAULTS = {
   baseUrl: 'https://api.deepseek.com/v1',
@@ -48,10 +80,11 @@ export async function ensureCredentials(input: EnsureCredentialsInput): Promise<
   if (hasCredentials(merged)) return { onboarded: false }
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const existing = await loadUserConfig(configFilePath(configHome))
+  const cur = activeProvider(existing)
   if (hasCredentials({
-    DALUO_LLM_BASE_URL: merged.DALUO_LLM_BASE_URL ?? existing.baseUrl,
-    DALUO_LLM_API_KEY: merged.DALUO_LLM_API_KEY ?? existing.apiKey,
-    DALUO_LLM_MODEL: merged.DALUO_LLM_MODEL ?? existing.model,
+    DALUO_LLM_BASE_URL: merged.DALUO_LLM_BASE_URL ?? cur?.baseUrl,
+    DALUO_LLM_API_KEY: merged.DALUO_LLM_API_KEY ?? cur?.apiKey,
+    DALUO_LLM_MODEL: merged.DALUO_LLM_MODEL ?? cur?.model,
   })) return { onboarded: false }
 
   if (!input.isTTY) return { onboarded: false } // 非交互：交给 fail-loud，不挂起
@@ -76,7 +109,8 @@ export async function ensureCredentials(input: EnsureCredentialsInput): Promise<
     }
     // 读-合并-写（spec/onboarding.md 批次2）：全量带上 existing——只写三键会把 `--trust` 先记的
     // trustedDirs 抹掉（无凭证跑 `daluo run --trust` 即触发），下次同目录又弹信任确认（trust.ts 同款做法）
-    await saveUserConfig(configFilePath(configHome), { ...existing, baseUrl, apiKey, model })
+    const entry = saveActiveProvider(existing, { baseUrl, apiKey, model })
+    await saveUserConfig(configFilePath(configHome), entry.config)
     write(`\n✓ 已保存到 ${configFilePath(configHome)}\n\n`)
     return { onboarded: true, saved: { baseUrl, apiKey, model } }
   } catch {
@@ -107,15 +141,17 @@ export async function runConfigCommand(input: {
     close = () => rl.close()
   }
   try {
+    const cur = activeProvider(existing)
     write(`\n配置 LLM 凭证（回车保留现值；保存到 ${file}）\n\n`)
-    const baseUrl = (await ask(`API 地址 [${existing.baseUrl ?? DEFAULTS.baseUrl}]: `)).trim() || existing.baseUrl || DEFAULTS.baseUrl
-    const apiKey = (await ask(`API Key${existing.apiKey ? ' [已设置，回车保留]' : ''}: `)).trim() || existing.apiKey || ''
-    const model = (await ask(`模型名 [${existing.model ?? DEFAULTS.model}]: `)).trim() || existing.model || DEFAULTS.model
+    const baseUrl = (await ask(`API 地址 [${cur?.baseUrl ?? DEFAULTS.baseUrl}]: `)).trim() || cur?.baseUrl || DEFAULTS.baseUrl
+    const apiKey = (await ask(`API Key${cur?.apiKey ? ' [已设置，回车保留]' : ''}: `)).trim() || cur?.apiKey || ''
+    const model = (await ask(`模型名 [${cur?.model ?? DEFAULTS.model}]: `)).trim() || cur?.model || DEFAULTS.model
     // 模型上下文窗口：**客户自己声明**（2026-09-15 用户裁定）。窗口是提供商属性、随模型而变，
     // 我们不替客户猜（猜小 → 每轮压缩的活锁；猜大 → 撞窗口 400）。留空 = 按保守兜底 128k 压缩。
-    const win = (await ask(`模型上下文窗口 tokens（可留空=按保守默认 128k；如 128000 / 1000000）${existing.contextWindowTokens ? ` [${existing.contextWindowTokens}]` : ''}: `)).trim() || existing.contextWindowTokens
-    // 读-合并-写（同上）：重配只动凭证字段，不抹既有 trustedDirs（否则等价于清空信任状态）
-    await saveUserConfig(file, { ...existing, baseUrl, apiKey, model, ...(win ? { contextWindowTokens: win } : {}) })
+    const win = (await ask(`模型上下文窗口 tokens（可留空=按保守默认 128k；如 128000 / 1000000）${cur?.contextWindowTokens ? ` [${cur.contextWindowTokens}]` : ''}: `)).trim() || cur?.contextWindowTokens
+    // 读-合并-写（同上）：重配只动**当前提供方**那几个字段，不抹 trustedDirs、也不动别的提供方
+    const entry = saveActiveProvider(existing, { baseUrl, apiKey, model, ...(win ? { contextWindowTokens: win } : {}) })
+    await saveUserConfig(file, entry.config)
     write(`\n✓ 已保存到 ${file}\n\n`)
   } finally {
     close?.()

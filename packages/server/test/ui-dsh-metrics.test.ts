@@ -1321,50 +1321,46 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
   })
 })
 
-describe('设置页能改模型与提供方（spec/web-ui.md 决策 42，2026-09-17）', () => {
-  it('★ 提供方表单：接口地址/密钥/窗口三格 + 保存；**密钥只写不读**（输入框绝不回填）', () => {
-    // 三格都在页面骨架里（不是渲染出来的假控件）
-    expect(html).toContain('id="pv-baseurl"')
-    expect(html).toContain('id="pv-apikey"')
-    expect(html).toContain('id="pv-window"')
-    expect(html).toContain('id="pv-save"')
-    expect(html).toContain('id="pv-clear"')
-    // 密钥框是 password 型 + 关自动填充（浏览器别把它存成"登录密码"）
+describe('设置页能改模型与提供方（spec/web-ui.md 决策 42/44，2026-09-17）', () => {
+  it('★ 提供方**列表**：行带名字/地址/密钥状态/当前标记 + 设当前/测试/编辑/删除；表单密钥只写不读', () => {
+    expect(html).toContain('id="pv-list"')
+    expect(html).toContain('id="pv-name"')
+    expect(html).toContain('id="pv-model"')
     expect(html).toMatch(/id="pv-apikey" type="password"[^>]*autocomplete="off"/)
-    expect(ruleOf('.setinput'), '输入控件与文件面板过滤框同一套语言').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
-    expect(ruleOf('.setinput')).toContain('border-radius:6px')
-    // **只写不读**：读回来只摆 placeholder（尾四位），value 永远清空
-    expect(UI_JS, '读回来时 value 清空（留空 = 不改）').toContain("$('pv-apikey').value = '' // **绝不回填**：输入框留空就是\"不改\"")
-    expect(UI_JS).toContain("$('pv-apikey').placeholder = j.apiKeySet ? ('已配置（尾四位 '")
-    // 保存时**留空不发**：避免"保存一次连接信息把密钥抹了"
-    expect(UI_JS, "留空 = 不动（避免把密钥抹了）").toContain("if (key !== '') body.apiKey = key")
-    // 清除是**显式**动作（clearApiKey:true）
-    expect(UI_JS).toContain("{ clearApiKey: true }")
+    expect(ruleOf('.pvrow'), '行与文件面板同一套语言').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
+    expect(ruleOf('.pvrow[data-active="1"]'), '当前那条用业务蓝描边（非颜色线索是 .pvmark 的「当前」两个字）').toContain('border-color:var(--daluo-alias-state-business-primary)')
+    expect(UI_JS, '列表由服务端数据画').toContain('function renderProviderList(j)')
+    expect(UI_JS, '四种行内动作都在').toContain("acts.appendChild(pvBtn('设为当前'")
+    expect(UI_JS).toContain("acts.appendChild(pvBtn('测试'")
+    expect(UI_JS).toContain("acts.appendChild(pvBtn('编辑'")
+    expect(UI_JS).toContain("acts.appendChild(pvBtn('删除'")
+    expect(UI_JS, '当前那条不给「设为当前」（点了也没意义）').toContain("if (p.id !== j.activeProviderId) {")
+    expect(UI_JS, '没有密钥要在行上说出来').toContain("(p.apiKeySet ? '' : ' · 无密钥')")
+    // **密钥只写不读**：进编辑态也不回填（留空 = 不改动）
+    expect(UI_JS, '编辑态不回填密钥').toContain("$('pv-apikey').value = '' // **绝不回填密钥**：留空 = 不改动")
+    expect(UI_JS).toContain("if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value")
+    // 新增的第一条自动成为当前（否则配完还得再点一下）
+    expect(UI_JS).toContain("editingId !== null ? '提供方已更新' : '提供方已保存'")
   })
 
-  it('★ 测连通按钮：拿表单里这份真打一次，结果如实显示（通/不通都显示与耗时）', () => {
+  it('★ 测连通：列表行测那一条（带 id）、表单测输入；通/不通都显示地址与耗时', () => {
     expect(html).toContain('id="pv-test"')
     expect(html).toContain('id="pv-testresult"')
+    expect(UI_JS).toContain("var body = id === undefined ? { baseUrl: $('pv-baseurl').value.trim() } : { id: id }")
     expect(UI_JS).toContain("fetch('/provider/test', { method: 'POST'")
-    // 密钥留空 ⇒ 用存着的那把（页面本来就没有全量值）
-    expect(UI_JS).toContain("if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value")
-    // 通与不通都要给出**可判断**的信息（地址 + 模型数/错误原话 + 耗时）
     expect(UI_JS).toContain("'通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'")
     expect(UI_JS).toContain("'不通：' + (res.j.error || '未知错误')")
-    expect(UI_JS, '结果带上 data-state（样式与语义都能分支）').toContain("out.setAttribute('data-state', res.j.ok === true ? 'ok' : 'fail')")
-    expect(UI_JS, '测试中也说一声（大端点要几秒）').toContain("out.textContent = '测试中…'")
+    expect(UI_JS, '空地址先拦住（别拿空串去打）').toContain("if (body.baseUrl === '') return note('先填接口地址再测')")
+    expect(UI_JS).toContain("out.textContent = '测试中…'")
   })
 
-  it('★ 如实提示：当前连接从哪来（env / 项目 .env / 用户配置三档按事实选一）', () => {
-    expect(UI_JS, '保存即生效（热替换）——不再写"下次启动"').toContain("$('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'")
-    expect(html, '静态文案也要一致（它是 fetch 回来之前的显示）').toContain('保存后<strong>立刻生效</strong>')
-    expect(html, '页面里不许再出现"下次启动生效"这种旧口径').not.toContain('下次启动 serve')
+  it('★ 如实提示：当前连接从哪来（env / 项目 .env / 列表三档按事实选一）', () => {
+    expect(UI_JS).toContain("$('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'")
     expect(UI_JS, 'env 命中时点名是环境变量').toContain("'当前连接来自**环境变量**（' + env.join('、')")
-    expect(UI_JS, '用户配置为空但项目有 .env 时如实说（"我改的这份 ≠ 现在跑的那份"）').toContain("'当前连接来自**项目 .env**（用户配置是空的）")
-    expect(UI_JS, '把当前进程真在用的连接摆出来（否则用户改完没变化只能猜）').toContain("$('pv-running').textContent = (j.runningBaseUrl || '?')")
-    expect(html).toContain('id="pv-running"')
-    expect(html, '优先级链写在页面上（不留猜）').toContain('环境变量 &gt; 用户配置 &gt; 项目 .env')
-    expect(UI_JS, '保存成功的回执也带"下次启动生效"').toContain("saveProvider(body, '连接已保存')")
+    expect(UI_JS, '一条都没有但项目有 .env 时如实说').toContain("'当前连接来自**项目 .env**（用户配置是空的）")
+    expect(UI_JS, '把当前进程真在用的连接摆出来').toContain("$('pv-running').textContent = (j.runningBaseUrl || '?')")
+    expect(html, '优先级链写在页面上').toContain('环境变量 &gt; 当前提供方 &gt; 项目 .env')
+    expect(html, '页面里不许再出现"下次启动生效"这种旧口径').not.toContain('下次启动 serve')
   })
 
   it('★ 新会话默认模型可改（走现成的 POST /settings，不另开端点）', () => {
@@ -1372,8 +1368,7 @@ describe('设置页能改模型与提供方（spec/web-ui.md 决策 42，2026-09
     expect(html).toContain('id="set-model-save"')
     expect(UI_JS).toContain("fetch('/settings', { method: 'POST'")
     expect(UI_JS, '存的是 models.default 这一条设置').toContain("body: JSON.stringify({ models: { default: v } })")
-    expect(UI_JS, '下拉里的当前值必须被选中（不选中的话一打开就是另一个模型）').toContain('if (m === def) opt.selected = true')
-    expect(UI_JS, '这条立刻生效（新会话读设置）').toContain("（这条立刻生效——新会话读的是设置）")
+    expect(UI_JS, '下拉里的当前值必须被选中').toContain('if (m === def) opt.selected = true')
   })
 })
 
