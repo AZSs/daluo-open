@@ -1203,6 +1203,20 @@ gap36 / active `rgb(103,158,254)`+2px 条 / 发送 34 圆同色 / stats 13/20 �
 边界：多 provider 注册表不做（要动 `LlmConfig` 与装配，独立一片）；改动不热重载；
 用户级目录两套规则（settings/workspaces 走 `~/.config`、凭证走 `XDG_CONFIG_HOME`）**没顺手改**。
 
+## 测试连通 + 热加载 + 用户级目录一条规则（2026-09-17，用户口径三件）（`086c731`）
+
+- **测连通**（`POST /provider/test`）：拿表单里那份真打一次 `GET /models`，不通也回 200 并**转出
+  provider 的原话**。顺带修 core 缺陷：`listModels` 失败只报状态码、把响应体丢了
+  （而 401/404/429 的差别全在响应体里）。
+- **热加载**：`LlmClient.withConfig`（只换连接参数，复用传输层）+ server 侧 `llmRef` 可变持有者
+  （用时才读、保存后替换；在跑的那一轮不打断）。硬判据：假 provider 按 host 记账，
+  保存后真跑一轮**必须打到新 host**。
+- **用户级目录一条规则**：四条派生路径（settings/workspaces/memory/config）全经 `userConfigDir()`
+  （XDG 优先）；`skill` 用户根与 `plugin` 全局文件一并收掉。此前 settings 侧写死 `homedir()` 忽略 XDG，
+  与凭证分家。
+
+判据：server 2 + core 1 + UI 1；`npm run check` = **2305 passed**。截图 `shots/33`。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
