@@ -7,12 +7,46 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 
-import { createTodoWriteTool, renderTodos } from '../../src/agent/tools/todo.ts'
+import { createTodoWriteTool, renderTodos, todoPresentTitle } from '../../src/agent/tools/todo.ts'
 import type { Todo } from '../../src/session/event/schema.ts'
 
 /** todo_write 工具（spec/todo.md）：整表替换 append todo/update 事件 + 回显清单；非法载荷 error。 */
 
 const todo = (id: string, content: string, status: Todo['status']): Todo => ({ id, content, status })
+
+describe('todoPresentTitle（工具行的自述标题，spec/tool-registry.md 的 present 约定）', () => {
+  it('计数 + 进行中的那一条 + 并列的 +N；缺项不编', () => {
+    expect(todoPresentTitle({
+      todos: [
+        { id: '1', content: 'a', status: 'completed' },
+        { id: '2', content: 'b', status: 'in_progress' },
+        { id: '3', content: 'c', status: 'pending' },
+      ],
+    })).toEqual({ title: '更新任务清单：1/3 已完成 · b', kind: 'todo' })
+    // 并列进行中：第一条进正文，其余作 +N（dsh TodoRow 的 summarySuffix 同款：那是"几件事同时在跑"的线索）
+    expect(todoPresentTitle({
+      todos: [
+        { id: '1', content: 'a', status: 'in_progress' },
+        { id: '2', content: 'b', status: 'in_progress' },
+      ],
+    }).title).toBe('更新任务清单：0/2 已完成 · a +1')
+    // 没有进行中的 ⇒ 只有计数（不写 ' · '）
+    expect(todoPresentTitle({ todos: [{ id: '1', content: 'a', status: 'completed' }] }).title).toBe('更新任务清单：1/1 已完成')
+    // 空/坏入参：如实给 0/0，不抛（present 是呈现层，不该让一次渲染炸掉整条链）
+    expect(todoPresentTitle({ todos: [] }).title).toBe('更新任务清单：0/0 已完成')
+    expect(todoPresentTitle({}).title).toBe('更新任务清单：0/0 已完成')
+    expect(todoPresentTitle({ todos: 'nope' as unknown as unknown[] }).title).toBe('更新任务清单：0/0 已完成')
+    expect(todoPresentTitle({}).kind).toBe('todo')
+  })
+
+  it('present 挂在工具上，且**纯**（present 会落日志：不纯的话重放就对不上）', () => {
+    const tool = createTodoWriteTool(async () => { /* 不落盘：只验声明 */ })
+    expect(tool.present, '任务工具必须带 present（页面靠它给行标题）').toBeDefined()
+    const first = tool.present?.({ todos: [{ id: '1', content: 'x', status: 'pending' }] })
+    const second = tool.present?.({ todos: [{ id: '1', content: 'x', status: 'pending' }] })
+    expect(first).toEqual(second) // 同入参同出参（不读时钟/随机/外部状态）
+  })
+})
 
 describe('renderTodos（回显）', () => {
   it('三态标记 + 空清单', () => {

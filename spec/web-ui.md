@@ -965,6 +965,36 @@ placeholder** 里。我们原来是「品牌 + 标题 + 长段落 + 四颗提示
 我们的 core 已有 `feedback/recorded|retracted`（spec/message-feedback.md），但**没有 HTTP 端点与界面**——
 这一片不画那两个假按钮，另立一片把端点与 UI 一起做（记在 TODO）。
 
+### 决策 38：任务面板——`todo/update` 驱动 composer 上方的 dock 卡（2026-09-17）
+
+用户并排复查的第二个面板缺口（图 3：dsh 的「任务 3 已完成 · 1 进行中 · 4 待处理」折叠卡）。
+逐条对 `ui-conversation/src/client/skeleton/TodoPanel.module.css` + `ui-tool/.../todo-row.tsx`：
+
+- **卡片**：0.5px l1 描边 + 12px 圆角 + `specific-tip` 底；宽 = 输入卡宽 **- 32px**（dock 卡比输入卡窄一圈）；
+  `body` 是 `6px 12px` + `gap:8px`。头部一行：14 盒清单图标 + 「任务」13/24/500 +
+  进度计数 13/20 tertiary（`flex:1` 省略）+ 箭头。**缺省收起**（dsh `useState(true)`），
+  展开后列表 `max-height:180px` 自己滚、条目 13/20 secondary + `gap:10px`。
+- **进度计数**：`N 已完成 · M 进行中 · K 待处理`，**零的一项不写**；分隔符是 dsh 原文的
+  **U+2002 空格 + `·` + U+2002**（ASCII 空格连写会被 HTML 吃掉）。**空清单整块不画**
+  （dsh 原文 `if (todos.length === 0) return null`）。
+- **三种状态形**（14px 画在 16px 格里）：完成 = 绿实圈 + 对勾；进行中 = 蓝圈（dsh 用渐变缺口，我们用
+  同色圈）+ 1s 旋转（`prefers-reduced-motion` 下停）；待处理 = `stroke-dasharray:2.4 2.4` 虚线圈。
+- **事件驱动，不另立真相**：页面拿 `todo/update`（fold 的最新整表）→ 重画 dock，**并且不再往流里塞
+  一行 `todo ×N`**——工具行已经说过同一件事（重复的一行是我这版之前的噪声）。
+- **工具行的话术由工具自己给**：`todo_write` 的 `present` = `更新任务清单：{done}/{total} 已完成 ·
+  {进行中的那条} +N`（纯函数放 core，present 会落日志、不纯则重放对不上）。
+  **页面不认工具名**——结构门（`tool-names.test.ts`）抓了我第一版的 `TODO_TOOL_NAME = 'todo_write'`
+  硬编码；工具名单一来源是 `names.ts`，所以改成「工具声明标题、页面只画」。
+
+判据：core 侧 2 条（`todoPresentTitle` 五组真输入 + present 挂在工具上且纯）、UI 侧 3 条
+（dock 度量逐条同 dsh + 纯函数计数 + 变异 1 条）。`npm run check` = **2290 passed**。
+活体（真跑多步任务）：dock 出现、标题「任务」、计数 `1 进行中 · 2 待处理`、展开后 3 条带状态形；
+工具行摘要 `更新任务清单：0/3 已完成 · 列出工作区根目录`。截图 `shots/28`。
+
+**这一片抓到我自己的一个真 bug（判据全绿、只有活体看得见）**：改工具行那段时把
+`head.appendChild(sumSpan)` 弄丢了——节点建了没挂 ⇒ **所有工具行的摘要都不显示**，
+而所有文本判据仍然全绿。修完补了一条「摘要 span 必须真的 append」的判据。
+
 ### 决策 36：文件图标的**字形层**——按语言的全彩方形图标 + 传统类型的标记（2026-09-17）
 
 决策 30 只对齐了**色档**（目录琥珀、代码 deepseek-500…），字形仍是「文档/文件夹」两个。

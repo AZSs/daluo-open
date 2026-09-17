@@ -386,6 +386,19 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain('.md, .actions')
   })
 
+  it('★ 任务面板：todo/update 驱动 composer 上方的 dock 卡，且**不往流里塞重复的一行**', async () => {
+    const html = uiHtml('', '')
+    expect(html).toContain('class="tododock" id="tododock" hidden')
+    expect(UI_JS, '事件驱动（画完就 return：工具行已经说过同一件事，流里不再来一行 dup）').toContain(
+      "if (ev.type === 'todo/update') { todoList = (ev.todos || []).slice(); renderTodoDock(); return }",
+    )
+    // **页面里不许出现工具名**：工具名单一来源是 core 的 names.ts（结构门 package 级扫描拦的就是
+    // 这个——我第一版写 `TODO_TOOL_NAME = 'todo_write'` 当场被拦下）。行标题由**工具自己**的
+    // present 给（spec/tool-registry.md 的约定），页面只负责画。
+    expect(UI_JS, '页面不认工具名，只认事件与工具给的标题').not.toContain("'todo_write'")
+    expect(UI_JS, '标题来自事件的 present（工具自己声明）').toContain('card.sum.textContent = cardTitle(ev.present, card.input)')
+  })
+
   it('★ 判据 14：回合过程折叠的口径（最少两个才折、失败不折、跳转命中不折）', () => {
     // 判据跑发出去的 `fold-core` 纯函数区段。三条口径都是「宁可摊开」的保守选择，
     // **每一条都要能单独否决折叠**——否则折起来就会把「炸过」或「你刚跳过来的那一条」藏掉。
@@ -697,6 +710,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(bad.cardTitle({ title: '运行命令：npm test' }, 参数)).toBe('$ npm test')
     // 接线：结果到了就换成工具给的标题（并带上 kind）
     expect(UI_JS).toContain('if (card && ev.present !== undefined && ev.present.title)')
+    // **节点建了必须真的挂上**：2026-09-17 我改这段时把 `head.appendChild(sumSpan)` 弄丢过一次——
+    // 建了没挂 ⇒ 所有工具行的摘要都不显示，而所有文本判据仍然全绿（只有活体看得见）。
+    expect(UI_JS, '摘要 span 必须真的 append 到行头').toContain('head.appendChild(sumSpan)')
     expect(UI_JS).toContain("card.card.setAttribute('data-kind', 类)")
   })
 
