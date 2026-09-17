@@ -838,11 +838,18 @@ aside.collapsed .regionArea{display:none}
 .panelRow{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
 .panelRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 #sessions{flex:1;min-height:0;overflow-y:auto}
-/* 侧栏会话区**段头**（逐条对 dsh Sidebar 的 .sectionHeader/.sectionLabel）：一行「工作区」12px/18/500 tertiary
-   + 右侧一个添加入口（28px 圆图标钮）。**标签不是控件、＋是真动作**（打开目录选择器登记新项目根）。 */
-.wsSection{flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px 12px}
-.wsSectionLabel{font-size:12px;font-weight:500;line-height:18px;color:var(--daluo-alias-label-tertiary)}
-.wsgroup{display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;cursor:pointer}
+/* 侧栏会话区**段头**（逐字对 dsh ui-workspace WorkspaceBrowser.module.css 的 .sectionHeader/.sectionLabel，
+   2026-09-17 第三轮改判）：36px 一行、gap 4px、padding-left 4px、非 rail 下 margin 2px -4px 4px 0。
+   **标签自己没有字号**——上游 .sectionLabel 只给 line-height:20px（实测活体 dsh：14px/20px），
+   色走 tertiary；改前写的 12/18/500 是照原型抄的，与上游源文件对不上，本轮按源文件翻正。
+   右侧动作簇 gap 4px：归档开关 + ＋（都是 28px 圆图标钮）。**标签不是控件，两个钮都是真动作**。 */
+.wsSection{flex:none;display:flex;align-items:center;justify-content:space-between;gap:4px;height:36px;padding-left:4px;margin:2px -4px 4px 0;color:var(--daluo-alias-label-tertiary)}
+.wsSectionActions{flex:none;display:flex;align-items:center;gap:4px}
+.wsSectionLabel{flex:1;min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px;color:var(--daluo-alias-label-tertiary)}
+/* 工作区行（逐字对 dsh ui-workspace Rows.module.css 的 .projectRow）：**34px**（与 32px 的会话行不同高）、
+   圆角 8、0 8px 内边距、gap 6px、label-primary。 */
+.wsgroup{display:flex;align-items:center;justify-content:space-between;height:34px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;cursor:pointer}
+.wsgroup>.wslead{display:flex;align-items:center;gap:6px;min-width:0}
 .wsgroup:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
 .wstitle{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -857,14 +864,30 @@ aside.collapsed .regionArea{display:none}
 .wsgroup-head .wscount{color:var(--muted)}
 .wsrow-ro{opacity:.72}
 .wscount{font-size:11px;color:var(--muted)}
-.filter{width:100%;padding:.3rem .5rem;border:1px solid var(--line);border-radius:6px;font-size:12px;background:var(--bg,#fff)}
+/* 搜索框（逐字对原型 Sidebar.module.css 的 .searchBox/.searchInput + dsh 的 .searchInput 字号）：
+   32px 一条、圆角 8、0.5px l3 描边、elevated-fill 底、0 8px 内边距、gap 6px + 一枚 14px 放大镜；
+   输入本身**无边框无底色**（边框属于外框——两处都画会看到双线），13/18、placeholder tertiary。 */
+.searchBox{flex:none;display:flex;align-items:center;gap:6px;height:32px;margin:0 0 8px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;background:var(--daluo-alias-button-elevated-fill);color:var(--daluo-alias-label-tertiary)}
+.searchBox .searchIcon{flex:none}
+.filter{flex:1;min-width:0;width:100%;border:0;background:transparent;outline:none;font:inherit;font-size:13px;line-height:18px;color:var(--daluo-alias-label-primary)}
+.filter::placeholder{color:var(--daluo-alias-label-tertiary)}
 .sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
-aside button.sess{display:block;width:100%;text-align:left;border:0;background:none;padding:.35rem .5rem;border-radius:6px;font-size:13px;cursor:pointer;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
+/* 会话行（逐字对 dsh ui-workspace Rows.module.css 的 .sessionRow/.slot/.title/.time，2026-09-17 第三轮）：
+   32px **单行**、圆角 8、0 8px 内边距；状态槽 16×20；标题 14/20（0 6px 0 4px）；时间 12/20 tertiary 贴右。
+   **行里不显示文件名**——上游行内只有标题与时间（文件名留在 title 提示与行菜单里）。
+   选中态与悬停同底（上游 .sessionRow.selected 就是 interactive-bg-hover），不再另加粗。 */
+.sessrow{position:relative;display:flex;align-items:center;height:32px}
+aside button.sess{display:flex;align-items:center;width:100%;min-width:0;height:32px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:20px;text-align:left;cursor:pointer;overflow:hidden}
+aside button.sess:hover{background:var(--daluo-alias-interactive-bg-hover)}
+aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
+.sessrow .slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-right:4px;color:var(--daluo-alias-label-tertiary)}
+.sessrow .stitle{flex:1;min-width:0;margin-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sessrow .age{flex:none;font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 会话行操作（对齐 dsh 的 Session actions）：悬停才出现「⋯」，点开一个小菜单；改名在行内做 */
 /* 状态点：6px 圆点 + 只有颜色是不够的（title/aria-label 给文字线索）；运行中做个缓慢呼吸，
-   prefers-reduced-motion 下不动（同本页其它动画的约定）。 */
-.dot{width:6px;height:6px;border-radius:50%;corner-shape:round;display:inline-block;flex:0 0 auto;margin-right:.35rem}
+   prefers-reduced-motion 下不动（同本页其它动画的约定）。点画在行首 16px 的 .slot 里居中，
+   所以点自己**不再带外边距**（间距由槽给——两处都给会偏右 5.6px）。 */
+.dot{width:6px;height:6px;border-radius:50%;corner-shape:round;display:inline-block;flex:0 0 auto}
 .dot.wait{background:var(--warn)}
 .dot.run{background:var(--accent);animation:dotpulse 1.6s ease-in-out infinite}
 @keyframes dotpulse{0%,100%{opacity:1}50%{opacity:.45}}
@@ -873,20 +896,18 @@ aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 .sessrow[data-dragging]{opacity:.45}
 .sessrow[data-drop="above"]{box-shadow:inset 0 2px 0 var(--accent)}
 .sessrow[data-drop="below"]{box-shadow:inset 0 -2px 0 var(--accent)}
-.sessrow{position:relative;display:flex;align-items:center;gap:.15rem}
 .sessrow button.sess{min-width:0}
-.sessmore{border:0;background:none;color:var(--muted);cursor:pointer;font:14px var(--daluo-font-family-code);padding:0 .3rem;border-radius:6px;visibility:hidden}
-.sessrow:hover .sessmore,.sessrow.menuopen .sessmore{visibility:visible}
-.sessmore:hover{background:var(--hover,#eaeef2);color:var(--fg)}
+/* 行操作（dsh .rowActions）：**悬停才出现**。用 display:none 而不是 visibility——visibility 会让
+   ⋯ 一直占着 17px，时间被挤离右缘（实测行宽 239 vs 上游 256）。裸 16px 字形、tertiary。 */
+.sessmore{flex:none;display:none;align-items:center;justify-content:center;width:16px;height:20px;border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font:16px var(--daluo-font-family-code);padding:0}
+.sessrow:hover .sessmore,.sessrow.menuopen .sessmore,.sessrow:focus-within .sessmore{display:inline-flex}
+.sessmore:hover{color:var(--daluo-alias-label-primary)}
 .sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.14);padding:.2rem;display:flex;flex-direction:column;min-width:8rem}
 .sessmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .45rem;border-radius:6px}
 .sessmenu button:hover{background:var(--soft)}
 .sessmenu button.danger{color:var(--danger,#cf222e)}
 .sessrow input.sessname{flex:1;min-width:0;font-size:13px;padding:.15rem .3rem;border:1px solid var(--accent);border-radius:6px;background:var(--bg,#fff);color:var(--fg)}
 .badge-archived{font:10px var(--daluo-font-family-code);color:var(--muted);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:0 .3rem;margin-left:.3rem}
-aside button.sess .fn{display:block;font:11px var(--daluo-font-family-code);color:var(--muted);overflow:hidden;text-overflow:ellipsis}
-aside button.sess:hover{background:var(--hover,#eaeef2)}
-aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
 /* ── 会话头（逐条对 dsh 'ui-conversation/src/client/skeleton/ConversationRoot.module.css'，2026-09-17）──
    **76px 双行**：上 30px 标题行（标题簇 + 右侧动作，'padding:10px 28px 0 20px' 整体），
@@ -1268,11 +1289,10 @@ body{background:var(--bg,#fff)}
     <div class="logoRow"><span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
     <button class="newSession" id="new-session">＋ 新会话</button>
     <div class="regionArea">
-      <div class="wsSection"><span class="wsSectionLabel">工作区</span><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+      <div class="wsSection"><span class="wsSectionLabel">工作区</span><div class="wsSectionActions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
       <div id="wsmenu" hidden></div>
-      <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
-      <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文">
-      <button class="btn" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false">显示归档</button>
+      <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="wslead"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span></span><span class="wscount" id="ws-count"></span></div>
+      <div class="searchBox"><svg class="searchIcon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文"></div>
       <div id="sessions"></div>
     </div>
     <div class="footArea"><button class="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>设置</span></button></div>
@@ -2528,26 +2548,34 @@ export const UI_JS = `(function () {
 
   function renderGroup(rows, opts) {
     var box = $('sessions')
-    var h = el('div', 'wsgroup-head')
-    h.appendChild(el('span', '', opts.name))
-    h.appendChild(el('span', 'wscount', rows.length ? String(rows.length) : ''))
-    if (opts.active !== true) h.appendChild(el('span', 'wscount', opts.exists === false ? '（目录不在了）' : '（只读：点会话切换过去）'))
-    box.appendChild(h)
+    // **活动组不再画组头**（对齐 dsh 的树：工作区行本身就是它的头）：顶上那条 .wsgroup 已经写着
+    // 同一个名字与同一个计数 ⇒ 再画一遍就是同屏两行「daluo 40」（活体实测的重复）。
+    // 别的根（只读列出）仍有自己的组头——那时它们是**并列的另一个分组**，头是必要的。
+    if (opts.active !== true) {
+      var h = el('div', 'wsgroup-head')
+      h.appendChild(el('span', '', opts.name))
+      h.appendChild(el('span', 'wscount', rows.length ? String(rows.length) : ''))
+      h.appendChild(el('span', 'wscount', opts.exists === false ? '（目录不在了）' : '（只读：点会话切换过去）'))
+      box.appendChild(h)
+    }
     if (rows.length === 0 && opts.active === true) box.appendChild(el('div', 'sesspath', '这个工作区还没有会话——在下面提问就会创建第一个'))
     rows.forEach(function (row) {
       var wrap = el('div', 'sessrow' + (row.name === current && opts.active === true ? ' active' : ''))
       var b = el('button', 'sess' + (row.name === current && opts.active === true ? ' active' : ''))
       if (row.title) titleOf[row.name] = row.title
+      // 文件名只做提示（行里没有它——dsh 的行只有标题与时间）；行菜单里也还有它，故不放 aria-label
       b.title = row.name
+      // 状态槽（dsh .slot 16×20）：点画在**槽里**居中，槽本身也承载"没有点时"的对齐位置；
       // 状态点（spec/web-ui.md 决策 18）：**等你拍板 > 运行中**（要人介入的排前面，同 dsh 的优先级），
-      // 两者都没有就不画（不占位）。文字线索给读屏：aria-label 说清"在等你拍板"而不是只有颜色。
+      // 两者都没有就不画点（槽还是要占位，否则有无点的行标题会左右错开）。
+      var slot = el('span', 'slot')
       var dot = statusDot(row)
-      if (dot) b.appendChild(dot)
-      var label = el('span', '', row.title || row.name)
+      if (dot) slot.appendChild(dot)
+      b.appendChild(slot)
+      var label = el('span', 'stitle', row.title || row.name)
       b.appendChild(label)
       if (row.archived === true) label.appendChild(el('span', 'badge-archived', '归档'))
       if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
-      if (row.title) b.appendChild(el('span', 'fn', row.name))
       b.onclick = function () {
         if (opts.active === true) return subscribe(row.name)
         // 别的根：**先记下要看哪条 → 切根 → 重载**（重载后 restoreSession 把它接回来）
@@ -5347,8 +5375,11 @@ export const UI_JS = `(function () {
   $('ffilter').oninput = scheduleSearch
   $('show-archived').onclick = function () {
     showArchived = !showArchived
+    // 图标钮没有文字 ⇒ 状态的文字线索走 aria-label / title（判据钉住这一对），aria-pressed 仍表按压态。
+    var 标签 = showArchived ? '隐藏归档' : '显示归档'
     $('show-archived').setAttribute('aria-pressed', showArchived ? 'true' : 'false')
-    $('show-archived').textContent = showArchived ? '隐藏归档' : '显示归档'
+    $('show-archived').setAttribute('aria-label', 标签)
+    $('show-archived').title = 标签 + '（归档只是从列表里收起来，文件不动）'
     loadSessions()
   }
   $('files-close').onclick = function () { setFiles(false) }
