@@ -225,7 +225,12 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;pa
 button:disabled{opacity:.5;cursor:default}
 /* 文件面板（spec/web-files.md 呈现侧）：左侧栏是会话，右侧栏是工作区文件——两个「列表」分柱，
    免得挤在一列里分不清哪个是可点的会话。零外部依赖：逐层懒展开 + 文本预览分页。 */
-aside.files{width:22rem;border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+/* 右侧栏宽度走变量（spec/web-ui.md 决策 24）：拖拽条改它、并记在这台浏览器里。
+   **不做 dsh 那套 dock**（多标签/可拆分/可浮窗）——我们只有一个文件面板，为它搬一套 dock 引擎就是空壳。 */
+aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+.fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
+.fresize:hover,.fresize[data-dragging]{background:var(--accent)}
+.fresize:focus-visible{outline:2px solid var(--accent)}
 .fhead{display:flex;align-items:center;gap:.4rem;padding:.35rem .5rem;border-bottom:1px solid var(--line)}
 .fhead .ftitle{font-weight:600;font-size:13px}
 #ftree{overflow:auto;max-height:45%;padding:.3rem .2rem}
@@ -330,6 +335,7 @@ body{background:var(--bg,#fff)}
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
+  <button class="fresize" id="fresize" title="拖动调宽（只影响这台浏览器）" aria-label="调整右侧栏宽度" hidden></button>
   <aside class="files" id="files-panel" hidden>
     <div class="fhead"><span class="ftitle">工作区文件</span><span class="spacer"></span><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
     <div id="ftree"></div>
@@ -1812,6 +1818,19 @@ export const UI_JS = `(function () {
     firstBubble.parentNode.insertBefore(row, firstBubble)
   }
 
+  /* filesw-core:start —— 纯函数区段：右侧栏宽度的夹取（判据拿这段源码跑真输入）。 */
+  /**
+   * 把想要的宽度夹进可用区间（spec/web-ui.md 决策 24）：**太窄读不了、太宽把对话区挤没**。
+   * 上限取窗口宽度的 60%（而不是固定像素）：窄屏上固定上限会把正文压没。
+   */
+  function clampFilesWidth(px, winW) {
+    var min = 240
+    var max = Math.max(min, Math.round(winW * 0.6))
+    if (!(px > 0)) return min
+    return Math.min(Math.max(Math.round(px), min), max)
+  }
+  /* filesw-core:end */
+
   /* order-core:start —— 纯函数区段：拖拽排序的"移动一格"（判据拿这段源码跑真输入）。 */
   /**
    * 把 names[from] 挪到 to 位置，返回**新数组**（不改原数组——调用方要拿它发给服务端）。
@@ -2686,8 +2705,53 @@ export const UI_JS = `(function () {
     load()
   }
 
+  /**
+   * 右侧栏调宽（决策 24）：指针拖动改 CSS 变量，松手记在这台浏览器里。
+   * **为什么记 localStorage 而不是设置**：面板宽度是**这台浏览器的布局选择**（窗口大小、屏幕都不同），
+   * 与侧栏收起/文件面板开合同类——dsh 的布局宽度也一律不持久化。
+   */
+  function applyFilesWidth(px) {
+    document.documentElement.style.setProperty('--files-w', px + 'px')
+  }
+  function setupFilesResize() {
+    var bar = $('fresize')
+    var 拖 = null
+    bar.onpointerdown = function (e) {
+      e.preventDefault()
+      bar.setAttribute('data-dragging', '1')
+      try { bar.setPointerCapture(e.pointerId) } catch (err) { /* 老引擎没有指针捕获：用 window 事件兜底 */ }
+      拖 = function (ev) {
+        var panel = $('files-panel')
+        var box = panel.getBoundingClientRect()
+        // 面板在右边：想要的宽度 = 窗口右缘 - 指针位置
+        applyFilesWidth(clampFilesWidth(window.innerWidth - ev.clientX, window.innerWidth))
+        void box
+      }
+      拖(e)
+    }
+    bar.onpointermove = function (e) { if (拖 !== null) 拖(e) }
+    var 停 = function () {
+      if (拖 === null) return
+      拖 = null
+      bar.removeAttribute('data-dragging')
+      var px = getComputedStyle($('files-panel')).width
+      try { localStorage.setItem('daluo.filesW', String(parseInt(px, 10) || '')) } catch (e) { /* 隐私模式等：记不住就算了 */ }
+    }
+    bar.onpointerup = 停
+    bar.onpointercancel = 停
+    // 键盘也能调（可访问性：拖拽不是唯一入口）
+    bar.onkeydown = function (e) {
+      var cur = clampFilesWidth($('files-panel').getBoundingClientRect().width, window.innerWidth)
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      e.preventDefault()
+      applyFilesWidth(clampFilesWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))
+      try { localStorage.setItem('daluo.filesW', String(clampFilesWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))) } catch (err) { /* 同上 */ }
+    }
+  }
+
   function setFiles(off) {
     $('files-panel').hidden = !off
+    $('fresize').hidden = !off // 面板收起时拖拽条也不该留着（一条看不见的窄缝还能拖，是假的 affordance）
     $('files').setAttribute('aria-expanded', off ? 'true' : 'false')
     localStorage.setItem('daluo.files', off ? '1' : '0')
     if (off && $('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
@@ -2702,6 +2766,11 @@ export const UI_JS = `(function () {
     loadSessions()
   }
   $('files-close').onclick = function () { setFiles(false) }
+  setupFilesResize()
+  try {
+    var 存的宽 = parseInt(localStorage.getItem('daluo.filesW') || '', 10)
+    if (存的宽 > 0) applyFilesWidth(clampFilesWidth(存的宽, window.innerWidth))
+  } catch (e) { /* 隐私模式等 */ }
   if (localStorage.getItem('daluo.files') === '1') setFiles(true)
   $('attach').onclick = function () { $('file-input').click() }
   $('file-input').onchange = function (e) {

@@ -671,6 +671,32 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 38：右侧栏可拖宽（宽度夹取是纯函数；只记这台浏览器；键盘也能调）', () => {
+    const start = UI_JS.indexOf('/* filesw-core:start')
+    const end = UI_JS.indexOf('/* filesw-core:end */')
+    expect(UI_JS.indexOf('/* filesw-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* filesw-core:start'))
+    const src = UI_JS.slice(start, end)
+    const core = new Function(`${src}\nreturn { clampFilesWidth: clampFilesWidth }`)() as { clampFilesWidth: (px: number, w: number) => number }
+    expect(core.clampFilesWidth(600, 1600), '区间内原样').toBe(600)
+    expect(core.clampFilesWidth(10, 1600), '太窄夹到下限（读不了）').toBe(240)
+    expect(core.clampFilesWidth(1900, 1600), '太宽夹到窗口的 60%（别把对话区挤没）').toBe(960)
+    expect(core.clampFilesWidth(400, 600), '窄屏：上限跟着窗口走').toBe(360)
+    expect(core.clampFilesWidth(NaN, 1600), '坏值给下限而不是 NaN').toBe(240)
+
+    // 接线：宽度走 CSS 变量、拖拽条与面板同显隐、拖完记住、键盘也能调
+    const html = uiHtml('', '')
+    expect(html).toContain('aside.files{width:var(--files-w,22rem)')
+    expect(html).toContain('id="fresize"')
+    expect(html).toMatch(/id="fresize"[^>]*hidden/)
+    expect(html).toContain('.fresize{width:5px')
+    expect(html).toContain('cursor:col-resize')
+    expect(UI_JS).toContain("document.documentElement.style.setProperty('--files-w', px + 'px')")
+    expect(UI_JS).toContain("$('fresize').hidden = !off")
+    expect(UI_JS).toContain("localStorage.setItem('daluo.filesW'")
+    expect(UI_JS, '键盘也要能调（拖拽不是唯一入口）').toContain("e.key !== 'ArrowLeft' && e.key !== 'ArrowRight'")
+    expect(UI_JS).toContain('setupFilesResize()')
+  })
+
   it('★ 判据 37：侧栏拖拽排序（移动一格是纯函数；只有活动组能拖；存的是用户动过的顺序）', () => {
     const start = UI_JS.indexOf('/* order-core:start')
     const end = UI_JS.indexOf('/* order-core:end */')
