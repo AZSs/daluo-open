@@ -837,6 +837,19 @@ aside{flex:none;width:280px;display:flex;flex-direction:column;height:100%;paddi
 .newSession:hover{background:var(--daluo-alias-button-floating-hover)}
 /* 会话树区（dsh .regionArea）：吃掉侧栏内边距让滚动条贴边；收起态整块不画 */
 .regionArea{flex:1;min-height:0;display:flex;flex-direction:column;margin-left:-4px;margin-right:-12px;padding-left:4px;overflow:hidden}
+/* 收起 = **折成 56px rail**（dsh SidebarRoot.module.css 的 .collapsed 一族，2026-09-17 用户实测）：
+   列宽 56 = 36px 控件 + 2×10px 内边距；控件排 36×36、12px 竖节奏；字标与新会话文字退场。
+   **改前只藏了 .regionArea** ⇒ 侧栏仍是 280px 一条白板，用户原话「点击收起，但侧边栏还在」。
+   （dsh 收起时还会把品牌标记换成 hover 才现的展开钮；我们**保留那颗面板图标**——它是唯一的展开入口，
+   藏起来会让人找不到回来的路。这条差异是有意的。） */
+aside.collapsed{width:56px;padding:18px 10px 6px}
+aside.collapsed .logoRow{height:36px;padding:0;margin-bottom:12px;justify-content:flex-start}
+aside.collapsed .logoRow .brand b{display:none}
+aside.collapsed .iconButton{width:36px;height:36px;color:var(--daluo-alias-label-primary)}
+aside.collapsed .newSession{align-self:flex-start;width:36px;height:36px;padding:0;margin:0 0 12px;gap:0;border-color:transparent;background:transparent}
+aside.collapsed .newSession .nslabel{max-width:0;display:none}
+aside.collapsed .panelRow{width:36px;height:36px;padding:0;justify-content:center}
+aside.collapsed .panelRow>span{display:none}
 aside.collapsed .regionArea{display:none}
 /* 底部设置座（dsh .footArea/.settingsArea + .panelRow 行）：36px 行、8px 圆角、悬停底 */
 .footArea{flex:none;display:flex;flex-direction:column;margin-top:2px}
@@ -1328,7 +1341,7 @@ body{background:var(--bg,#fff)}
        主题去设置、文件去会话头角部——控件跟着它的动作走，不挤一排。 -->
   <aside>
     <div class="logoRow"><span class="brand" title="大罗：三十三重天外天，九霄云外有神仙">${brandMarkSvg(20)}<b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
-    <button class="newSession" id="new-session">＋ 新会话</button>
+    <button class="newSession" id="new-session">＋<span class="nslabel">新会话</span></button>
     <div class="regionArea">
       <div class="wsSection"><span class="wsSectionLabel">工作区</span><div class="wsSectionActions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
       <div id="wsmenu" class="wsmenu" hidden></div>

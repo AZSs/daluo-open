@@ -1821,3 +1821,24 @@ describe('反馈（好评/差评）只落在按钮上，不画对话行（2026-0
     expect(html).not.toContain('.meta.feedback')
   })
 })
+
+describe('收起侧栏 = 折成 56px rail（2026-09-17 用户实测：收起后侧栏还在）', () => {
+  const html = uiHtml('', '')
+  it('★ 收起要有列宽与控件尺寸（只藏会话区 = 一条 280px 白板，正是用户报的现象）', () => {
+    // 用户原话：「点击收起，但侧边栏还在，他应该折叠」——改前只藏了 .regionArea。
+    // 取源：dsh SidebarRoot.module.css 的 .collapsed 一族（rail 56 = 36 控件 + 2×10 内边距）。
+    expect(html, 'rail 列宽 56px').toContain('aside.collapsed{width:56px;padding:18px 10px 6px}')
+    expect(html, 'rail 里的控件 36×36').toContain('aside.collapsed .iconButton{width:36px;height:36px;color:var(--daluo-alias-label-primary)}')
+    expect(html, 'logo 行按 rail 重排（36px 高、12px 下距）').toContain('aside.collapsed .logoRow{height:36px;padding:0;margin-bottom:12px;justify-content:flex-start}')
+    expect(html, '字标退场（只留标记）').toContain('aside.collapsed .logoRow .brand b{display:none}')
+    expect(html, '新会话变方块钮（36×36、无边框）').toContain('aside.collapsed .newSession{align-self:flex-start;width:36px;height:36px;padding:0;margin:0 0 12px;gap:0;border-color:transparent;background:transparent}')
+    expect(html, '新会话的文字退场').toContain('aside.collapsed .newSession .nslabel{max-width:0;display:none}')
+    expect(html, '设置行也成方块').toContain('aside.collapsed .panelRow{width:36px;height:36px;padding:0;justify-content:center}')
+    expect(html, '设置文字退场').toContain('aside.collapsed .panelRow>span{display:none}')
+    // 标记：文字得包起来才藏得掉（裸文本没法只藏一半）
+    expect(html, '新会话的 ＋ 与文字分成两截').toContain('<button class="newSession" id="new-session">＋<span class="nslabel">新会话</span></button>')
+    // 会话区仍是「收起就不画」（这一条原来就有，别被 rail 改回去）
+    expect(html).toContain('aside.collapsed .regionArea{display:none}')
+    expect(UI_JS, '收起是把 class 打进 aside（不是内联样式）').toContain("document.querySelector('aside').className = off ? 'collapsed' : ''")
+  })
+})
