@@ -1187,6 +1187,22 @@ gap36 / active `rgb(103,158,254)`+2px 条 / 发送 34 圆同色 / stats 13/20 �
 工具行摘要节点建了没 append（所有摘要不显示）、详情面板没算 hasInput/hasOutput（工具行永远只两个页签）、
 详情正文写成 `r.text`（字段其实叫 `label`，预览渲染出 undefined）——都已修 + 各补判据。
 
+## 设置面板能设模型与提供方（2026-09-17，用户问「为什么不能设置模型和提供商」）（`c3323b3`）
+
+- **模型**：设置页原来把「新会话默认」写成只读回显（我做过头了）。现在可改（写 `models.default`，
+  走现成 `POST /settings`），且**立刻生效**。
+- **提供方**：`LlmConfig` 是单一 endpoint（不引多 provider 注册表），所以做的是**单体提供方的连接信息**
+  （接口地址 / API 密钥 / 上下文窗口 → `config.json`），不是原型那种 provider 列表（照抄会是假列表）。
+- **密钥只写不读**：响应只给「配没配 + 尾四位」；输入框绝不回填（留空 = 不改）；清除是显式按钮。
+- credential 存储搬进 core（server 依赖不到 cli），只搬存储面、解析面留 cli、cli 侧 re-export——
+  **调用点一处不动**；`DaluoServerOptions.configHome` 是给测试的注入口（不注入会写用户真实凭证）。
+- 顺带修一个真 bug：`writeFileSync` 的 `mode` 只在创建时生效 ⇒ 已存在的 0644 凭证文件重写后仍 0644
+  （「含密钥 ⇒ 0600」在重写路上失守）；改成写完显式 `chmod`。
+
+判据：端点 1 + UI 3；`npm run check` = **2300 passed**。截图 `shots/32`。
+边界：多 provider 注册表不做（要动 `LlmConfig` 与装配，独立一片）；改动不热重载；
+用户级目录两套规则（settings/workspaces 走 `~/.config`、凭证走 `XDG_CONFIG_HOME`）**没顺手改**。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
