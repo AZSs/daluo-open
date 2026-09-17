@@ -1328,6 +1328,101 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
   })
 })
 
+  it('★ 热替换（决策 43）：保存连接后**下一轮真打到新端点**——不用重启', async () => {
+    const home = await tempHome()
+    const project = join(home, 'proj')
+    const cfgHome = join(home, 'cfg')
+    await mkdir(project)
+    // 两个假 provider：谁被调用、请求打到哪个 host，都记下来（这就是「热替换生效」的判据）
+    const hits: string[] = []
+    const fake = (name: string) => (async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const parsed = new URL(url)
+      hits.push(name + ' ' + parsed.host + parsed.pathname)
+      // 桩要**按路径分派**：/models 是目录（`{data:[…]}`），其余是补全（choices）
+      const body = parsed.pathname.endsWith('/models')
+        ? { data: [{ id: 'ma' }, { id: 'mb' }] }
+        : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    // 换端点的判据要能**区分 host**，所以两个 client 用不同的 provider 名
+    const llmA = new LlmClient({ baseUrl: 'https://a.example/v1', apiKey: 'ka', model: 'ma' }, fake('A'))
+    const server = createDaluoServer({ llm: llmA, cwd: project, guardian: false, configHome: cfgHome })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+    })
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    try {
+      // 保存一份新连接（b.example）——**同一个进程**，不重启
+      const saved = await fetch(`${base}/provider`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+        body: JSON.stringify({ baseUrl: 'https://b.example/v1', apiKey: 'kb' }),
+      })
+      expect(saved.status).toBe(200)
+      expect(((await saved.json()) as { restartRequired: boolean }).restartRequired, '不再需要重启').toBe(false)
+      // ① 「当前进程在用」立刻变成新端点（此前要重启才对）
+      const view = (await (await fetch(`${base}/provider`, { headers: { cookie } })).json()) as { runningBaseUrl: string }
+      expect(view.runningBaseUrl).toBe('https://b.example/v1')
+      // ② 真打一次：走 /provider/test（它用现在这份配置），命中的必须是新 host
+      hits.length = 0
+      const probe = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({}),
+      })
+      expect(((await probe.json()) as { ok: boolean }).ok).toBe(true)
+      expect(hits.some((h) => h.includes('b.example')), '探测打到了新端点：' + JSON.stringify(hits)).toBe(true)
+      expect(hits.some((h) => h.includes('a.example')), '没再打旧端点').toBe(false)
+      // ③ 真跑一轮：LLM 调用也打新端点（这才是「下一轮就用新连接」的硬判据）
+      hits.length = 0
+      await fetch(`${base}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+        body: JSON.stringify({ prompt: '你好', logFile: 's-hot.jsonl' }),
+      })
+      expect(hits.some((h) => h.includes('b.example')), '这一轮的模型调用打到新端点：' + JSON.stringify(hits)).toBe(true)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  }, 60_000)
+
+  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
+    const home = await tempHome()
+    const project = join(home, 'proj')
+    const cfgHome = join(home, 'cfg')
+    await mkdir(project)
+    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
+    const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const auth = await fetch(`${base}/auth`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+    })
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    try {
+      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
+      const r = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
+      })
+      expect(r.status).toBe(200)
+      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
+      expect(j.ok).toBe(false)
+      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
+      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
+      // 非法 baseUrl 直接 400（连试都不试）
+      const bad = await fetch(`${base}/provider/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
+      })
+      expect(bad.status).toBe(400)
+      // 无 cookie → 401
+      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  }, 60_000)
+
   it('★ 提供方连接：/provider 读回**永不回密钥**、写时保留未提到的字段、校验如实拒', async () => {
     // **隔离**：注入 configHome，绝不落到用户真实的 ~/.config/daluo（否则判据会覆盖真凭证还全绿）
     const home = await tempHome()

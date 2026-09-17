@@ -12,6 +12,8 @@
  */
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+
+import { userConfigDir } from '../session/user-config.ts'
 import { join } from 'node:path'
 
 import type {
@@ -103,7 +105,8 @@ export class FileSystemSkillProvider implements SkillProvider {
 
   constructor(opts: FileSystemSkillProviderOptions) {
     const home = opts.home ?? homedir()
-    const configHome = opts.configHome ?? join(home, '.config', 'daluo')
+    // **唯一规则**（XDG 优先）：见 session/user-config.ts 的 userConfigDir——此前这里也写死 homedir
+    const configHome = opts.configHome ?? userConfigDir(undefined, home)
     this.roots = [
       { dir: join(opts.cwd, '.daluo', 'skills'), source: 'project' },
       { dir: join(configHome, 'skills'), source: 'user' },

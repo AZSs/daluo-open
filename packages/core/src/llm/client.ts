@@ -215,7 +215,18 @@ export class LlmClient {
    * 需要跨端点时由装配方传完整新 client）。
    */
   withModel(model: string): LlmClient {
-    return new LlmClient({ ...this.config, model }, this.doFetch, this.timeoutMs, {
+    return this.withConfig({ model })
+  }
+
+  /**
+   * 派生一个**只换连接参数**的客户端（baseUrl / apiKey / model）：其余全复用
+   * （doFetch、超时、重试、退避、fallback、流空闲上限）——**这是「设置页改完立刻生效」的落点**
+   * （spec/web-ui.md 决策 43）：换连接不该顺带把传输层参数换成另一套。
+   * @param patch - 要覆盖的连接字段（未给的保持原值）。
+   * @returns 新客户端；原实例不变（在跑的那一轮继续用它，会话是长事务）。
+   */
+  withConfig(patch: { baseUrl?: string; apiKey?: string; model?: string }): LlmClient {
+    return new LlmClient({ ...this.config, ...patch }, this.doFetch, this.timeoutMs, {
       maxRetries: this.maxRetries,
       baseDelayMs: this.baseDelayMs,
       fallbackModels: this.fallbackModels,
@@ -239,7 +250,16 @@ export class LlmClient {
       ...(signal ? { signal } : {}),
     })
     if (!response.ok) {
-      throw new Error(`列模型失败：HTTP ${response.status}（GET ${url}）`)
+      // **把 provider 的原话带上**（截断防爆）：401/404/429 的差别全在响应体里
+      // （`invalid api key` / `model not found` / 限流文案）——只报状态码等于让用户去猜，
+      // 而「设置页的测试连接」正是要回答「为什么不通」。
+      let detail = ''
+      try {
+        detail = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 300)
+      } catch {
+        /* 读不到就算了：状态码本身仍有信息 */
+      }
+      throw new Error(`列模型失败：HTTP ${response.status}（GET ${url}）${detail === '' ? '' : '：' + detail}`)
     }
     const body = (await response.json()) as unknown
     const data = typeof body === 'object' && body !== null ? (body as { data?: unknown }).data : undefined
