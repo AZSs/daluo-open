@@ -25,6 +25,7 @@ const SNAPSHOT = JSON.parse(
   alias: { light: Record<string, string>; dark: Record<string, string> }
   specific: { light: Record<string, string>; dark: Record<string, string> }
   code: { light: Record<string, string>; dark: Record<string, string> }
+  typography: { light: Record<string, string>; dark: Record<string, string> }
   elevation: { light: Record<string, string>; dark: Record<string, string>; perElement: Record<string, string> }
   vars: Record<string, string>
   cornerShape: { name: string; value: string }
@@ -112,6 +113,7 @@ describe('设计 token 层（dsh 逐字移植）', () => {
       SNAPSHOT.static, SNAPSHOT.alias, SNAPSHOT.specific, SNAPSHOT.code,
       { light: SNAPSHOT.vars }, { light: SNAPSHOT.scrollbar },
       { light: SNAPSHOT.elevation.light }, { light: SNAPSHOT.elevation.perElement },
+      { light: SNAPSHOT.typography.light },
       { light: { [SNAPSHOT.cornerShape.name]: SNAPSHOT.cornerShape.value } },
       { light: Object.fromEntries(LOCAL_TOKENS.map((k) => [k, ''])) },
     ]
@@ -172,6 +174,21 @@ describe('设计 token 层（dsh 逐字移植）', () => {
       expect(v, `${name} 必须是 var(--daluo-…) 而不是字面色`).toMatch(/^var\(--daluo-(alias|specific)-/)
     }
     expect(dark().has('--fg'), '暗色不该再单独覆盖短名（别名自己会翻）').toBe(false)
+  })
+
+  it('★ 排印：dsh 的 180 条 `--dsw-font-*` 逐条对上（标题/正文/代码，全是 calc(Npx + delta)）', () => {
+    expect(compare(light(), SNAPSHOT.typography.light)).toEqual([])
+    expect(Object.keys(SNAPSHOT.typography.light).length, 'dsh 的排印表条数').toBeGreaterThan(150)
+    // 语义：字号必须跟着对话字号偏好走（calc + delta），不是写死的 px —— 这是 dsh 排版稳的机制
+    expect(light().get('--daluo-font-markdown-h1')).toContain('calc(21px + var(--daluo-content-font-delta))')
+    expect(light().get('--daluo-font-xxs-12')).toBe('12px/18px var(--daluo-font-family)')
+    // 六档字号梯（xxs-12 … xl-24）+ 代码排印档都在；**没有** `--dsw-font-mono` 这条
+    // （dsh 自己在 TextPreview 里写成 `var(--dsw-font-mono, ui-monospace, monospace)` 的带回退形态 ⇒ 上游就没有它）
+    for (const k of ['--daluo-font-xxs-12', '--daluo-font-xs-13', '--daluo-font-s-14', '--daluo-font-m-18', '--daluo-font-l-20', '--daluo-font-xl-24']) {
+      expect(light().has(k), k).toBe(true)
+    }
+    expect(light().get('--daluo-font-markdown-code')).toContain('--daluo-font-family-code')
+    expect(Object.keys(SNAPSHOT.typography.light).some((k) => /mono/.test(k)), '上游没有 font-mono（它在组件里带回退）').toBe(false)
   })
 
   it('★ 阴影/描边（composer 卡片与浮层的分离靠它）：逐条对 dsh 的 elevation 表', () => {

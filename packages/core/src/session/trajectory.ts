@@ -25,6 +25,23 @@ export interface TrajectoryCell {
   toSeq: number
   /** 关联标识（toolCallId / 审批 id / 待发项 id / 反馈 id）——**指针**，用于把格与事件对上，不是正文。 */
   ref?: string
+  /**
+   * 这一行的**单行短摘要**（呈现用，`shortLabel` 归一：换行压空格 + 截断）。
+   * 为什么加它：对齐 dsh 的轨迹表——它的每行都带内容（`TrajectoryTable.module.css` 的 `td` 是
+   * `white-space:nowrap` + `text-overflow:ellipsis`），我们此前只有 kind/seq，行是空的，
+   * 「一眼看出这轮干了什么」这个用途落不了地。**它不是第二真相**：只是事件的摘录，
+   * 随投影一起丢弃/重算（决策 2），也不参与任何判定。
+   */
+  label?: string
+}
+
+/** 摘要长度上限（单行呈现；与 dsh 的 td 截断同口径——够看清是什么，不塞满一行）。 */
+export const TRAJECTORY_LABEL_MAX = 160
+
+/** 任意文本 → 单行摘要：空白（含换行/制表）压成单空格，超长截断补省略号。 */
+export function shortLabel(text: string, max: number = TRAJECTORY_LABEL_MAX): string {
+  const one = text.replace(/\s+/g, ' ').trim()
+  return one.length > max ? `${one.slice(0, Math.max(0, max - 1))}…` : one
 }
 
 /** 一步：一次 assistant 产物 + 它触发的工具往返（工具调用格会延展到它的结果）。 */
@@ -109,9 +126,33 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
   /** toolCallId → 它的工具调用格（把结果延展回同一格）。 */
   const callCells = new Map<string, TrajectoryCell>()
 
-  const cellOf = (event: SessionEvent, kind: TrajectoryCellKind, ref?: string): TrajectoryCell => ({
-    kind, fromSeq: event.seq, toSeq: event.seq, ...(ref !== undefined ? { ref } : {}),
+  const cellOf = (event: SessionEvent, kind: TrajectoryCellKind, ref?: string, label?: string): TrajectoryCell => ({
+    kind,
+    fromSeq: event.seq,
+    toSeq: event.seq,
+    ...(ref !== undefined ? { ref } : {}),
+    ...(label !== undefined && label !== '' ? { label } : {}),
   })
+
+  /**
+   * 事件 → 行摘要（**各 kind 取各自最能说明问题的那一小段**，逐条对着 dsh 的轨迹行形态）：
+   * 用户/助手取正文；工具调用取「工具名 + 入参 JSON」（dsh 的 TOOL 行就是 `bash {"command":…}`）；
+   * 元数据事件取它最显眼的一个字符串字段（objective/status/query…），取不到就退回事件类型本身。
+   */
+  const labelOfEvent = (event: SessionEvent): string | undefined => {
+    const e = event as unknown as Record<string, unknown>
+    if (event.type === 'message/user') return shortLabel(String(e.content ?? ''))
+    if (event.type === 'message/assistant') {
+      const parts = Array.isArray(e.content) ? (e.content as { type?: string; text?: string }[]) : []
+      const text = parts.filter((p) => p.type === 'text').map((p) => String(p.text ?? '')).join(' ')
+      return text.trim() === '' ? undefined : shortLabel(text)
+    }
+    for (const key of ['objective', 'content', 'query', 'text', 'reason', 'name', 'title', 'status', 'path', 'command']) {
+      const value = e[key]
+      if (typeof value === 'string' && value.trim() !== '') return shortLabel(value)
+    }
+    return event.type
+  }
 
   /** 进**当前步**：只给「assistant 产物」与「工具往返」用（见文件头的分组口径）。 */
   const addToStep = (cell: TrajectoryCell): void => {
@@ -136,12 +177,12 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
     // team 事件带 teamId 路由，但轨迹只关心「这一轮发生了什么」——归到 team 格即可（不按队伍过滤：
     // 过滤是 fold 的职责，轨迹是呈现，漏掉别的队伍的事件反而会让人看不见发生过什么）。
     if (event.type.startsWith('team/')) {
-      addToTurn(cellOf(event, 'team', refOf(event)))
+      addToTurn(cellOf(event, 'team', refOf(event), labelOfEvent(event)))
       continue
     }
     const meta = META_KINDS[event.type]
     if (meta !== undefined) {
-      addToTurn(cellOf(event, meta, refOf(event)))
+      addToTurn(cellOf(event, meta, refOf(event), labelOfEvent(event)))
       continue
     }
     if (event.type === 'message/user') {
@@ -152,7 +193,7 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
         turns.push(turn)
         step = undefined
       }
-      addToTurn(cellOf(event, 'user'))
+      addToTurn(cellOf(event, 'user', undefined, labelOfEvent(event)))
       continue
     }
     if (event.type === 'message/assistant') {
@@ -164,9 +205,9 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       turn.toSeq = event.seq
       for (const part of event.content) {
         if (part.type === 'text') {
-          step.cells.push(cellOf(event, 'assistant-text'))
+          step.cells.push(cellOf(event, 'assistant-text', undefined, shortLabel(part.text)))
         } else if (part.type === 'tool-call') {
-          const cell = cellOf(event, 'tool-call', part.toolCallId)
+          const cell = cellOf(event, 'tool-call', part.toolCallId, shortLabel(`${part.toolName} ${JSON.stringify(part.input ?? {})}`))
           step.cells.push(cell)
           callCells.set(part.toolCallId, cell)
         }
@@ -177,12 +218,12 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
     if (event.type === 'tool/result') {
       const cell = callCells.get(event.toolCallId)
       if (cell !== undefined) cell.toSeq = event.seq // 延展到结果：「含成败」而**不复制**结果正文
-      else addToStep(cellOf(event, 'tool-call', event.toolCallId)) // 无对应调用（不该发生）：仍然留格，不漏
+      else addToStep(cellOf(event, 'tool-call', event.toolCallId, event.toolCallId)) // 无对应调用（不该发生）：仍然留格，不漏
       if (step !== undefined) step.toSeq = event.seq
       else if (turn !== undefined) turn.toSeq = event.seq
       continue
     }
-    addToTurn(cellOf(event, 'event', refOf(event)))
+    addToTurn(cellOf(event, 'event', refOf(event), labelOfEvent(event)))
   }
   return { preamble, turns }
 }

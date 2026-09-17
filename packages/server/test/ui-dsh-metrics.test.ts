@@ -18,11 +18,18 @@ import { uiHtml, UI_JS } from '../src/ui.ts'
 const html = uiHtml('/tmp/ws', '')
 const css = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'))
 
-/** 取一条规则的声明体（选择器必须唯一命中）。 */
-function ruleOf(selector: string): string {
-  const at = css.indexOf(selector + '{')
+/**
+ * 取一条规则的声明体（选择器必须唯一命中）。
+ * **变异断言一律用它，不用「整份 CSS 不含某串」**——注释里也会出现同样的字面量
+ * （2026-09-17：`table-layout:fixed` 那条变异就是因为注释里写着它而永远「没生效」，第 3 次栽在这上面）。
+ */
+function ruleIn(source: string, selector: string): string {
+  const at = source.indexOf('\n' + selector + '{')
   if (at < 0) throw new Error(`找不到规则：${selector}`)
-  return css.slice(at + selector.length + 1, css.indexOf('}', at))
+  return source.slice(at + selector.length + 2, source.indexOf('}', at))
+}
+function ruleOf(selector: string): string {
+  return ruleIn(css, selector)
 }
 
 describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () => {
@@ -113,6 +120,153 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
       expect(ruleOf('form')).toContain('box-shadow:var(--daluo-elevation-soft)')
       expect(mutated).not.toContain('box-shadow:var(--daluo-elevation-soft);font-size')
+    })
+  })
+})
+describe('轨迹区（对齐 dsh 的 Trajectory：平表 + kind 徽章 + 回合分隔 + 计数/搜索）', () => {
+  /** 取 traj-core 纯函数区段（判据拿它跑真输入，与其它核心区段同一手法）。 */
+  function trajCore(): {
+    flatTrajRows: (t: unknown) => { kind: string; badge: string; cls: string; label: string; seq: number; toSeq: number; ref: string; turn: number | null; turnStart: boolean }[]
+    filterTrajRows: (rows: unknown[], q: string) => unknown[]
+    trajKind: (k: string) => [string, string]
+    trajCounts: (rows: unknown[]) => { turns: number; calls: number; rows: number }
+  } {
+    const start = UI_JS.indexOf('/* traj-core:start')
+    const end = UI_JS.indexOf('/* traj-core:end */')
+    expect(start, '找不到 traj-core 区段').toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    return new Function(`${src}\nreturn { flatTrajRows: flatTrajRows, filterTrajRows: filterTrajRows, trajKind: trajKind, trajCounts: trajCounts }`)()
+  }
+
+  const sample = {
+    preamble: [{ kind: 'event', fromSeq: 1, toSeq: 1, label: 'session/created' }],
+    turns: [
+      { fromSeq: 2, toSeq: 9, cells: [{ kind: 'user', fromSeq: 2, toSeq: 2, label: '改一下 README' }],
+        steps: [{ fromSeq: 3, toSeq: 9, cells: [
+          { kind: 'assistant-text', fromSeq: 3, toSeq: 3, label: '这就去改' },
+          { kind: 'tool-call', fromSeq: 4, toSeq: 9, ref: 'c1', label: 'edit {"path":"README.md"}' },
+        ] }] },
+      { fromSeq: 10, toSeq: 12, cells: [{ kind: 'user', fromSeq: 10, toSeq: 10, label: '再来一次' }], steps: [] },
+    ],
+  }
+
+  it('★ 表形状就是 dsh 的（fixed 布局 / 行高 30px / 0.5px 行线 / 单行截断 / xxs-12 字号）', () => {
+    expect(ruleOf('.trajtable')).toContain('table-layout:fixed')
+    expect(ruleOf('.trajtable')).toContain('border-spacing:0')
+    expect(ruleOf('.trajtable'), 'dsh 的 xxs-12 档').toContain('font:var(--daluo-font-xxs-12)')
+    const td = ruleOf('.trajtable td')
+    expect(td).toContain('height:30px')
+    expect(td).toContain('padding:0 8px')
+    expect(td, 'dsh 的行线是 0.5px 的 border-l1').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l1)')
+    expect(td).toContain('white-space:nowrap')
+    expect(td).toContain('text-overflow:ellipsis')
+    // 左列 122px、左边留 36px 给导轨与 Turn 标签（dsh `.table td` 的 `padding:0 4px 0 36px`）。
+    // **必须挂在两级选择器上**：`.trajtable td{padding:0 8px;overflow:hidden}` 是 0-1-1，
+    // 单类的 `.trajlab`（0-1-0）会被它压掉——活体实测过：CSS 写着 36px、计算值 8px、Turn 标签被裁。
+    // 文本判据抓不到这种「写得对但被压掉」，所以这条把**选择器形状**也钉住（等价于钉住"它真的生效"）。
+    const lab = ruleOf('.trajtable .trajlab')
+    expect(lab).toContain('width:122px')
+    expect(lab).toContain('padding-left:36px')
+    expect(lab).toContain('overflow:visible')
+    expect(css, '别再写单类的 .trajlab（会被 .trajtable td 压掉）').not.toContain('\n.trajlab{')
+    // 回合首行：2px 分隔线（dsh `tr[data-turn-start] td::before` 的 height:2px）
+    expect(css).toContain('.trajrow[data-turn-start="true"] .trajlab::before')
+    expect(ruleOf('.trajrow[data-turn-start="true"] .trajlab::before')).toContain('height:2px')
+  })
+
+  it('★ 徽章与 Turn 标签：10px/650/字距 .035em、高 19px、圆角 4px；Turn 标签 8px/10px code', () => {
+    const tag = ruleOf('.kindtag')
+    expect(tag).toContain('height:19px')
+    expect(tag).toContain('padding:0 5px')
+    expect(tag).toContain('border-radius:4px')
+    expect(tag).toContain('font-size:10px')
+    expect(tag).toContain('font-weight:650')
+    expect(tag).toContain('letter-spacing:.035em')
+    // 五档色位各自对到 dsh 的语义位（不是随手挑的颜色）
+    expect(ruleOf('.kindtag.kt-user')).toContain('background:var(--daluo-alias-state-business-tertiary)')
+    expect(ruleOf('.kindtag.kt-tool')).toContain('background:var(--daluo-alias-state-warn-tertiary)')
+    expect(ruleOf('.kindtag.kt-sys')).toContain('background:var(--daluo-alias-bg-module-platform)')
+    expect(ruleOf('.kindtag.kt-assistant')).toContain('color-mix(in srgb, var(--daluo-alias-brand-primary-new-colorprimary-new-color) 60%')
+    expect(ruleOf('.kindtag.kt-sub')).toContain('color-mix(in srgb, var(--daluo-alias-state-warn-label) 62%')
+    const turn = ruleOf('.turntag')
+    expect(turn).toContain('padding:1px 5px')
+    expect(turn).toContain('border-radius:0 0 2px')
+    expect(turn).toContain('font:8px/10px var(--daluo-font-family-code)')
+    expect(turn).toContain('font-variant-numeric:tabular-nums')
+    // 工具行用代码字体（dsh `tr[data-kind='tool'] .contentText` 就是 code 字体）
+    expect(ruleOf('.trajtext.mono')).toContain('font:400 12px/18px var(--daluo-font-family-code)')
+  })
+
+  it('★ 工具栏：计数 + 搜索框（dsh 的 Turns/Calls 计数器与 Search 同一位置）', () => {
+    const bar = ruleOf('.trajtool')
+    expect(bar).toContain('height:30px')
+    expect(bar).toContain('border-bottom:0.5px solid var(--daluo-alias-border-l2)')
+    expect(bar).toContain('background:var(--daluo-specific-sidebar-fill)')
+    expect(ruleOf('.trajsearch')).toContain('border:0.5px solid var(--daluo-alias-border-l3)')
+    expect(UI_JS).toContain("box.placeholder = '搜索轨迹（kind / 内容 / seq）'")
+    expect(UI_JS).toContain('box.oninput = paint')
+  })
+
+  it('★ 拍平与过滤是纯函数：顺序即发生序、turnStart 只标首行、过滤大小写不敏感', () => {
+    const core = trajCore()
+    const rows = core.flatTrajRows(sample)
+    expect(rows.map((r) => r.kind)).toEqual(['event', 'user', 'assistant-text', 'tool-call', 'user'])
+    expect(rows.map((r) => r.turnStart), '每个回合只有第一行标 turnStart').toEqual([false, true, false, false, true])
+    expect(rows.map((r) => r.seq)).toEqual([1, 2, 3, 4, 10])
+    expect(rows[3]!.cls, 'tool-call 走 kt-tool 档').toBe('kt-tool')
+    expect(core.trajCounts(rows)).toEqual({ turns: 2, calls: 1, rows: 5 })
+    // 过滤：空词全给；大小写不敏感；kind/badge/ref/seq 都能命中
+    expect(core.filterTrajRows(rows, '')).toHaveLength(5)
+    expect(core.filterTrajRows(rows, 'TOOL')).toHaveLength(1)
+    expect(core.filterTrajRows(rows, 'readme'), '扫的是整行 label：user 行与 tool 行都含 README').toHaveLength(2)
+    expect(core.filterTrajRows(rows, 'c1'), 'ref 也能搜').toHaveLength(1)
+    expect(core.filterTrajRows(rows, 'seq3'), 'seq 也能搜').toHaveLength(1)
+    expect(core.filterTrajRows(rows, '不存在')).toHaveLength(0)
+    // 未知 kind 也要有徽章（轨迹不许静默丢行）
+    expect(core.trajKind('future-event')).toEqual(['FUTURE-EVENT', 'kt-sys'])
+  })
+
+  describe('变异对照（每条都先证明「改到了源码」）', () => {
+    it('去掉 table-layout:fixed ⇒ 表形状判据必须红', () => {
+      const mutated = css.replace('width:100%;border-spacing:0;table-layout:fixed;color:var(--daluo-alias-label-primary)', 'width:100%;border-spacing:0;color:var(--daluo-alias-label-primary)')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.trajtable'), '改的是规则体，不是注释里的同名串').not.toContain('table-layout:fixed')
+      expect(ruleIn(css, '.trajtable'), '原规则确实有它').toContain('table-layout:fixed')
+    })
+
+    it('行高从 30px 改成 44px ⇒ 表形状判据必须红', () => {
+      const mutated = css.replace('height:30px;padding:0 8px;overflow:hidden;border-bottom:0.5px solid var(--daluo-alias-border-l1)', 'height:44px;padding:0 8px;overflow:hidden;border-bottom:0.5px solid var(--daluo-alias-border-l1)')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.trajtable td')).toContain('height:44px')
+      expect(ruleIn(css, '.trajtable td'), '原规则确实是 30px').toContain('height:30px')
+    })
+
+    it('徽章字号从 10px 改成 12px ⇒ 徽章判据必须红', () => {
+      const mutated = css.replace('height:19px;padding:0 5px;border:1px solid transparent;border-radius:4px;font-size:10px', 'height:19px;padding:0 5px;border:1px solid transparent;border-radius:4px;font-size:12px')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.kindtag')).toContain('font-size:12px')
+      expect(ruleIn(css, '.kindtag'), '原规则确实是 10px').toContain('font-size:10px')
+    })
+
+    it('turnStart 标到回合的每一行 ⇒ 拍平判据必须红', () => {
+      const start = UI_JS.indexOf('/* traj-core:start')
+      const end = UI_JS.indexOf('/* traj-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace('cells.forEach(function (c, ci) { rows.push(trajRow(c, ti + 1, ci === 0)) })', 'cells.forEach(function (c) { rows.push(trajRow(c, ti + 1, true)) })')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { flatTrajRows: flatTrajRows }`)() as { flatTrajRows: (t: unknown) => { turnStart: boolean }[] }
+      expect(core.flatTrajRows(sample).map((r) => r.turnStart)).toEqual([false, true, true, true, true])
+    })
+
+    it('过滤在空词时返回空 ⇒ 过滤判据必须红', () => {
+      const start = UI_JS.indexOf('/* traj-core:start')
+      const end = UI_JS.indexOf('/* traj-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("if (kw === '') return rows", "if (kw === '') return []")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { filterTrajRows: filterTrajRows }`)() as { filterTrajRows: (r: unknown[], q: string) => unknown[] }
+      expect(core.filterTrajRows([1, 2, 3], '')).toHaveLength(0)
     })
   })
 })

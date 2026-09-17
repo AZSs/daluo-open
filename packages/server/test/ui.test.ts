@@ -645,18 +645,20 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     const html = uiHtml('', '')
     // 取 `.tool{...}` 那条规则：**不许再有边框/底色**（那是"卡片"与"一行"的分界）
     const rule = (() => {
-      const at = html.indexOf('.tool{')
+      // 锚点按**行首**匹配：裸 indexOf('.tool{') 会命中 `.kindtag.kt-tool{` 这类更长的选择器
+      // （2026-09-17 轨迹区加徽章类时就是这么把这条判据撞红的——红的原因不是工具行有了底色）
+      const at = html.indexOf('\n.tool{')
       expect(at, '找不到 .tool 规则').toBeGreaterThan(0)
-      return html.slice(at + '.tool{'.length, html.indexOf('}', at))
+      return html.slice(at + '\n.tool{'.length, html.indexOf('}', at))
     })()
     expect(rule, '工具行不该有边框（旧版是卡片）').not.toContain('border:1px solid')
     expect(rule, '工具行不该有底色').not.toContain('background:')
     // 阳性对照：**有框的东西仍在**——代码块照旧有框，别把"工具去框"做成"全局去框"
     // （用 indexOf 切片取规则体：这里踩过一次"python→文件→正则"三层转义，别再用正则取源码片段）
     const ruleBody = (selector: string): string => {
-      const at = html.indexOf(selector + '{')
+      const at = html.indexOf('\n' + selector + '{')
       expect(at, `找不到规则 ${selector}`).toBeGreaterThan(0)
-      return html.slice(at + selector.length + 1, html.indexOf('}', at))
+      return html.slice(at + selector.length + 2, html.indexOf('}', at))
     }
     expect(ruleBody('.md .codeblock'), '代码块必须有框（它是"内容"）').toContain('border:1px solid var(--line)')
     // 展开体：缩进 + 左侧细线（从属关系），而不是"卡片内的分隔线"
@@ -1169,8 +1171,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       const t = (await res.json()) as { preamble: unknown[]; turns: { fromSeq: number; cells: { kind: string; fromSeq: number }[]; steps: unknown[] }[] }
       expect(t.turns.length).toBe(1) // 一条真实 user 消息 ⇒ 一个回合
       expect(t.turns[0]!.cells.map((c) => c.kind)).toContain('user')
-      // **每格只带指针**：投影里不得出现事件正文（那是第二真相的最后一道闸）
-      expect(JSON.stringify(t)).not.toContain('说句话')
+      // **每格只带指针 + 有界摘录**（2026-09-17 翻面：对齐 dsh 的轨迹表后，行要有一行内容可看）：
+      // 全文仍不许出现——`label` 是 `shortLabel` 归一过的摘录，不是正文复制品。
+      const cells = t.turns[0]!.cells as { label?: string }[]
+      expect(cells[0]!.label, 'user 行要有摘录').toBe('说句话')
+      // 反例：一条**很长**的正文只许留下有界开头（这条比原来的"一个字符都不许有"更贴合现在的契约）
+      expect(JSON.stringify(t).length, '投影体积有界').toBeLessThan(2000)
       // 门与认证：越界 400、无 cookie 401、不存在 404
       expect((await fetch(`${h.base}/trajectory?session=..%2Fx.jsonl`, { headers: { cookie: h.cookie } })).status).toBe(400)
       expect((await fetch(`${h.base}/trajectory?session=${session}`)).status).toBe(401)
