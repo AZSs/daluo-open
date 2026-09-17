@@ -715,6 +715,38 @@ dsh 起在 `:3080` 后并排取源：`ui-sidebar-files/src/client/FilesBody.modu
 单色图标；②dsh 的**按名搜索是全量的**（服务端），我们只过滤已展开层；③dsh 预览有**行高亮/跳行**
 （`.line`/`.lineTarget`）与"changed"变更条（`.changed`）——我们的预览是一段 `<pre>`，无行级交互。
 
+### 决策 29：轨迹区收尾三件——导轨 / 就地展开 / 扫光与检视胶囊（2026-09-17）
+
+决策 27 记了「未对齐三项」，这一片把三项都做了（dsh 仍在本机 `:3080`，仍是并排取源）：
+
+**① 导轨（timeline overview）**——`ui-trajectory/.../TrajectoryTimeline.module.css`（327 行）+ `timeline.ts`：
+- `.plot`：**50px 高**、`grid-template-columns:44px minmax(0,1fr)`、底 `bg-layer-2`；
+  左 44px 是泳道名（**输入 / 模型 / 工具**，10px、`label-caption`、右侧 0.5px 分隔，三项 top = 7 / 21 / 35px）。
+- 每根条：`8px` 高、`border-radius:1px`、`opacity:.78`、最小 2px 宽；泳道间距 **14px**（`top: lane*14px`）。
+- 泳道映射逐字借它的 `laneFor`：**工具=2 / 消息=1 / 其余=0**；色档借它的 `.span[data-timeline-span=…]`
+  （user=业务蓝、context=绿、message=紫、tool=琥珀、兜底=label-secondary 灰）。回合边界一条 0.5px 竖线。
+- **点一根条 = 聚焦那一行**，其余行淡出（`tr[data-timeline-focus='outside']{opacity:.24}`，逐字取值）；
+  再点一次或点轨道空白取消。活体：点第 31 根条 ⇒ 1 根高亮 + 69 行淡出 + 视图滚到它。
+
+**② 轨迹行就地展开 IO 卡片**——这是行为改动：原来「点一行 = 跳回对话」，现在**点一行 = 就地展开**
+（dsh 的形状：它的轨迹行本来就是就地看内容），卡片度量与工具行的展开体同一条
+（0.5px `border-l1` / 圆角 12px / `markdown-code-block` 底 / 12×16 内边距 / mono 12/18）；
+「回对话跳到那个事件」这个动作**没丢**，挪进卡片头部的「→ 对话」按钮（点击 `stopPropagation`，否则顺手收起卡片）。
+
+**③ 运行中工具行的扫光 + 悬停才出现的检视胶囊**——`ui-tool/.../ToolRow.module.css`：
+`root[data-state='running'] .row::after`（300px 宽的线性渐变、`2.6s ease-out` 无限循环；本页惯例：
+`prefers-reduced-motion` 下不动）；`inspectButton`（0.5px 描边 + 999px 圆角 + `corner-shape:round` +
+11px、平时 `opacity:0`，悬停/聚焦才 1）。那条胶囊现在也是上面「→ 对话」按钮的样式来源。
+
+**判据**：`ui-dsh-metrics.test.ts` 的「轨迹区续」块 5 条 + 变异 3 条（泳道映射改错 / 条宽不留缝 /
+聚焦不淡出）。`npm run check` = **2231 passed / 0 failed**。活体截图 `shots/{11,12}-daluo-trajectory-*.png`。
+
+**未对齐（如实记）**：①dsh 的导轨有**四种投影**（sequence / duration / time / actual，工具栏那个 `Duration`
+开关切的就是它）——**我们的投影里没有时间戳**（`TrajectoryCell` 只有 seq 范围），所以只有序投影，
+`Duration` 开关**不适用**（要做得先给投影加 `ts`，那是契约变更，另片）；②dsh 的聚焦窗口是**拖拽选一段**
+（`data-panning`、cursor: grabbing），我们只做点选单行；③dsh 的导轨左侧还有「更早历史」的渐变把手
+（`earlierHistory`，28px、指向分页加载）——我们已经有 `/page` 分页，但没把它接到导轨上。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走
