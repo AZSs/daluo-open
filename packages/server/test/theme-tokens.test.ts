@@ -25,6 +25,7 @@ const SNAPSHOT = JSON.parse(
   alias: { light: Record<string, string>; dark: Record<string, string> }
   specific: { light: Record<string, string>; dark: Record<string, string> }
   code: { light: Record<string, string>; dark: Record<string, string> }
+  elevation: { light: Record<string, string>; dark: Record<string, string>; perElement: Record<string, string> }
   vars: Record<string, string>
   cornerShape: { name: string; value: string }
   scrollbar: Record<string, string>
@@ -39,7 +40,11 @@ const norm = (v: string): string => v.replace(/\s+/g, ' ').trim()
 /** daluo 自己的名字（**不在 dsh 快照里**，各有专门判据）：过渡层短名 + 布局 token。 */
 const LOCAL_TOKENS = [
   '--fg', '--muted', '--line', '--soft', '--bg', '--accent', '--warn', '--warnbg', '--danger',
-  '--hover', '--active', '--user', '--radius', '--hl-kw', '--hl-str', '--hl-com', '--hl-num',
+  '--hover', '--active', '--user', '--hl-kw', '--hl-str', '--hl-com', '--hl-num',
+  // 会话区度量（dsh 的对应值写在各规则的注释里：内容列宽 = clamp(680px,列宽*0.64,920px) 的等价物，
+  // 两档字号来自 MessageItem/ChatView 的 content-font-size-secondary）
+  '--daluo-content-font-size-secondary', '--daluo-content-font-delta-secondary',
+  '--daluo-chat-content-width', '--daluo-composer-card-max-width',
 ]
 
 /** `@supports` 条件清单——**先剥注释**：注释里也会出现同样的字面量（我第一版就被自己的注释骗过）。 */
@@ -70,7 +75,9 @@ function tokensOf(source: string, selector: string): Map<string, string> {
   return out
 }
 
-const light = (): Map<string, string> => tokensOf(css, ':root')
+/** 亮档 = `:root{…}` ∪ `:root,:root *{…}`（dsh 把派生阴影**逐元素**声明，好让组件重绑描边色；
+    我们没有重绑需求，但仍按它的形状声明——所以解析时两块都要收）。 */
+const light = (): Map<string, string> => new Map([...tokensOf(css, ':root'), ...tokensOf(css, ':root,:root *')])
 const dark = (): Map<string, string> => tokensOf(css, ':root[data-theme="dark"]')
 
 /** 逐条比对：返回「快照里有、而页面不是这个值」的条目（空数组 = 完全一致）。 */
@@ -104,6 +111,7 @@ describe('设计 token 层（dsh 逐字移植）', () => {
     const known = [
       SNAPSHOT.static, SNAPSHOT.alias, SNAPSHOT.specific, SNAPSHOT.code,
       { light: SNAPSHOT.vars }, { light: SNAPSHOT.scrollbar },
+      { light: SNAPSHOT.elevation.light }, { light: SNAPSHOT.elevation.perElement },
       { light: { [SNAPSHOT.cornerShape.name]: SNAPSHOT.cornerShape.value } },
       { light: Object.fromEntries(LOCAL_TOKENS.map((k) => [k, ''])) },
     ]
@@ -164,6 +172,14 @@ describe('设计 token 层（dsh 逐字移植）', () => {
       expect(v, `${name} 必须是 var(--daluo-…) 而不是字面色`).toMatch(/^var\(--daluo-(alias|specific)-/)
     }
     expect(dark().has('--fg'), '暗色不该再单独覆盖短名（别名自己会翻）').toBe(false)
+  })
+
+  it('★ 阴影/描边（composer 卡片与浮层的分离靠它）：逐条对 dsh 的 elevation 表', () => {
+    expect(compare(light(), SNAPSHOT.elevation.light)).toEqual([])
+    expect(compare(light(), SNAPSHOT.elevation.perElement)).toEqual([])
+    // 语义：柔光阴影**必须**由 0.5px 描边起头（dsh 的设计：分离靠描边，不靠粗阴影）
+    expect(light().get('--daluo-elevation-soft')).toMatch(/^var\(--daluo-elevation-stroke\)/)
+    expect(light().get('--daluo-elevation-stroke')).toBe('0 0 0 0.5px var(--daluo-elevation-stroke-color)')
   })
 
   describe('圆角曲率与整圆形状的**配对**（判据取自 dsh 自己的 spec，不是我们发明的）', () => {

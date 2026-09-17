@@ -1013,9 +1013,19 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
     是透明底。可靠顺序是 **计算样式 → 受控对照条 → 肉眼看整页**。
   - **活体**：亮暗两版整页截图 + 头部胶囊 + 对照条（`.scratch/dsh-style-port/shots/`），
     计算样式 `--fg`=`alias-label-primary`、胶囊 `corner-shape:round`、8px 圆角 `superellipse(1.5)`。
-- [ ] **② 会话区对齐**：按 dsh `ui-chat/MessageItem.module.css`（348 行）、`ui-conversation/{ConversationRoot,InputBar,QueueDock}.module.css`
-  取度量——消息行（时间/动作行位置、间距、`--dsh-content-font-size` 与 `-secondary` 两档字号、气泡半径）、
-  输入栏（393 行：内边距、圆形发送键、@ 提及菜单）、队列 dock。**逐条取度量，不靠眼看**。
+- [x] **② 会话区 / 输入栏的度量对齐**（`hash 待回填`）——逐条取自 dsh 组件 CSS：内容列宽（clamp 680/64%/920
+  + 卡片 = 列宽+32）、用户气泡（22px 圆角 / 10×16 内边距 / `specific-bubble` / 行高 22px+delta / 栈宽 min(0.702,82%)）、
+  次要文本档（13px + 18px+delta-secondary + `label-tertiary`）、composer **卡片**（22px 圆角 + `input-major` +
+  `elevation-soft` + 顶距 8 + 行距 12）、输入区（无边框 / min-height 52 / caret 用 business 色 / **高度随内容自增**）、
+  **按钮语言**（胶囊 14/18px、`.outline` 的 0.5px 描边、主键 `button-primary-fill` 近黑近白**不是强调蓝**）、
+  `.chip` 走 `specific-selector`。顺带补上决策 25 漏的 **elevation 表**（描边起头的柔光 + shadow-lv1/2/3）。
+  判据 10 条（`ui-dsh-metrics.test.ts`，含 4 条变异对照）+ 3 条旧判据翻面（判据 22 从「圆角走 --radius」翻成
+  **按角色分档**并钉住 `--radius` 已退场、判据 25 断言具体语义位）。**`--radius` 已删**（无消费者）。
+  活体：`shots/{05-dark,06-light}-conversation.png` + 计算样式实测（气泡 22/10×16、卡片 22 + 0.5px 描边柔光、
+  发送键 18px/36px/近白、头部按钮 14px/28px、输入区 52px）。“
+- [ ] **② 会话区续（剩下的部分）**：@ 提及菜单与队列 dock（`QueueDock.module.css` 257 行）、
+  流式状态行的 dsh 形状（`ChatView.turnStatus`：高 26px+delta、渐变文字、时钟 13px `label-caption`）、
+  消息之间的垂直节奏（dsh 由它的 slot 结构决定，本轮没取到，**未对齐**）。
 - [ ] **③ 轨迹区对齐**：dsh `ui-trajectory/{TrajectoryTable,TrajectoryTimeline}.module.css`（1773 + 327 行）
   + `ui-tool/ToolRow.module.css`（357 行）——工具行的高度/分隔/状态图标、时间线的分组与缩进、
   表格式轨迹的列宽与对齐（我们的 `/trajectory` 是一张表）。
