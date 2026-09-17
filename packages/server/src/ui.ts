@@ -700,6 +700,32 @@ select.chip:hover{color:var(--fg)}
 #stream.traj-mode{padding:0;gap:0}
 .trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1)}
 .trajtool{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:30px;padding:0 8px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12)}
+/* 导轨（dsh TrajectoryTimeline.module.css）：**50px 高的三泳道缩略图**——左 44px 标签列
+   （输入/模型/工具，10px、label-caption、右侧 0.5px 分隔），右侧轨道里每条事件画一根 **8px 高、
+   圆角 1px、opacity .78** 的条，泳道间距 14px；回合边界一条 0.5px 竖线。
+   它的用途是"这段轨迹的分布一眼可见"（哪一段全是工具、哪一段是模型在写），不是装饰。 */
+.trajplot{position:relative;flex:none;display:grid;grid-template-columns:44px minmax(0,1fr);height:50px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);border-bottom:0.5px solid var(--daluo-alias-border-l2)}
+.trajlanes{position:relative;border-right:0.5px solid var(--daluo-alias-border-l1);color:var(--daluo-alias-label-caption);font-size:10px;line-height:1}
+.trajlanes span{position:absolute;right:3px;display:flex;align-items:center;justify-content:flex-end;height:8px;text-align:right}
+.trajlanes span:nth-child(1){top:7px}
+.trajlanes span:nth-child(2){top:21px}
+.trajlanes span:nth-child(3){top:35px}
+.trajtrack{position:relative;overflow:hidden;cursor:pointer}
+.trajturnline{position:absolute;top:0;bottom:0;width:0.5px;background:var(--daluo-alias-border-l2)}
+.trajbar{position:absolute;height:8px;min-width:2px;border-radius:1px;opacity:.78;background:var(--daluo-alias-label-secondary)}
+.trajbar.k0{background:var(--daluo-alias-label-secondary)}
+.trajbar.k1{background:var(--daluo-alias-state-business-primary)}
+.trajbar.k2{background:color-mix(in srgb, var(--daluo-alias-state-success-primary) 68%, var(--daluo-alias-label-secondary))}
+.trajbar.k3{background:color-mix(in srgb, var(--daluo-alias-brand-primary-new-colorprimary-new-color) 60%, var(--daluo-alias-state-error-secondary))}
+.trajbar.k4{background:var(--daluo-alias-state-warn-primary)}
+.trajbar.focus{opacity:1;outline:1px solid var(--daluo-alias-label-primary)}
+/* 焦点窗口之外的行淡出（dsh 'tr[data-timeline-focus='outside']{opacity:.24}'）：点导轨上的条=聚焦那一段 */
+.trajrow[data-focus="outside"]{opacity:.24}
+/* 行就地展开的 IO 卡片（与工具行的展开体同一条度量：0.5px 边框 / 12px 圆角 / code-block 底 / 12×16 内边距） */
+.trajdetail td{padding:0}
+.trajdetail .io{margin:4px 10px 10px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-alias-markdown-code-block);padding:12px 16px;white-space:pre-wrap;word-break:break-word;font:400 12px/18px var(--daluo-font-family-code)}
+.trajdetail .iohead{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:var(--daluo-alias-label-caption);font-size:11px}
+.trajdetail .iolabel{color:var(--daluo-alias-label-primary);font-weight:500}
 .trajsearch{box-sizing:border-box;width:18rem;height:22px;padding:0 6px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:6px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:var(--daluo-font-xxs-12)}
 .trajscroll{flex:1;overflow:auto}
 .trajtable{width:100%;border-spacing:0;table-layout:fixed;color:var(--daluo-alias-label-primary);background:var(--daluo-alias-bg-layer-1);font:var(--daluo-font-xxs-12)}
@@ -849,6 +875,17 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .tool-head .tname{color:var(--fg);font-weight:600}
 .tool-head .tsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .tool[data-state="err"] .tname,.tool[data-state="err"] .tstat{color:var(--danger)}
+/* 运行中的扫光（dsh ToolRow：'root[data-state='running'] .row::after' 一条 300px 宽的线性渐变扫过，
+   2.6s ease-out 无限循环）。它给的是"还在跑"的**动感线索**（颜色之外的第二条线索）；reduced-motion 下不动。 */
+.tool-head{position:relative;overflow:hidden}
+.tool[data-state="running"] .tool-head::after{content:'';position:absolute;top:0;bottom:0;left:0;width:300px;pointer-events:none;background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--daluo-alias-bg-base) 60%,transparent) 55%,transparent 100%);animation:toolsweep 2.6s ease-out infinite}
+@keyframes toolsweep{from{transform:translateX(-300px)}to{transform:translateX(100%)}}
+@media (prefers-reduced-motion: reduce){.tool[data-state="running"] .tool-head::after{display:none}}
+/* 悬停才出现的「检视」胶囊（dsh ToolRow.inspectButton：0.5px 描边 + 999px 圆角 + 11px，
+   平时 opacity:0，悬停/聚焦才 1 —— 它把「展开全部参数」这个动作留给需要的人，不占常态视觉）。 */
+.tool-inspect{display:inline-flex;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-secondary);font-size:11px;line-height:16px;opacity:0;cursor:pointer;transition:opacity 100ms ease}
+.tool:hover .tool-inspect,.tool-inspect:focus-visible{opacity:1}
+.tool-inspect:hover{background:var(--daluo-alias-interactive-bg-hover-solid);color:var(--daluo-alias-label-primary)}
 /* 展开体：dsh 的 'ioCard' + 'ioSection'（ui-tool/ToolRow.module.css）——**一张 IO 卡片**：
    0.5px 的 border-l1 边框、12px 圆角、底色走 markdown-code-block（与代码块同一底色），
    内边距 12/16、'max-height:150px' 每段自己滚；标签用 label-caption（它是"这段是什么"，不是内容）。
@@ -1743,6 +1780,41 @@ export const UI_JS = `(function () {
       return (r.label + ' ' + r.kind + ' ' + r.badge + ' ' + r.ref + ' seq' + r.seq).toLowerCase().indexOf(kw) >= 0
     })
   }
+  /**
+   * 泳道（dsh 'timeline.ts' 的 'laneFor'：工具=2 / 消息=1 / 其余=0）+ 颜色档。
+   * 色档取自 dsh 的 '.span[data-timeline-span=…]'：user=业务蓝、context=绿、message=紫、tool=琥珀、
+   * 兜底=label-secondary 灰。我们把"上下文/元数据"（goal/todo/压缩/审批/入队/反馈）归到绿那一档。
+   */
+  function trajLane(r) {
+    if (r.kind === 'tool-call' || r.kind === 'subagent' || r.kind === 'workflow' || r.kind === 'team') return 2
+    if (r.kind === 'assistant-text') return 1
+    return 0
+  }
+  function trajTone(r) {
+    if (r.kind === 'user') return 'k1'
+    if (r.kind === 'assistant-text') return 'k3'
+    if (r.kind === 'tool-call' || r.kind === 'subagent' || r.kind === 'workflow' || r.kind === 'team') return 'k4'
+    if (r.kind === 'event') return 'k0'
+    return 'k2'
+  }
+  /**
+   * 导轨数据：**按事件序**把每行投影成一根条（dsh 还有 duration/time 两种投影——我们的投影里没有时间戳，
+   * 所以只有序投影；工具栏上 dsh 那个 Duration 开关因此不适用，记在 spec 的未对齐里）。
+   * left/width 都是**百分比**（相对总行数），条与条之间留 1% 缝，所以连着的同类事件看起来是一串短条。
+   */
+  function trajRail(rows) {
+    var n = rows.length || 1
+    var step = 100 / n
+    var bars = rows.map(function (r, i) {
+      return { lane: trajLane(r), cls: trajTone(r), left: i * step, width: Math.max(step - 1, 0.4), index: i, seq: r.seq }
+    })
+    var boundaries = []
+    rows.forEach(function (r, i) { if (r.turnStart && i > 0) boundaries.push(i * step) })
+    return { lanes: ['输入', '模型', '工具'], bars: bars, boundaries: boundaries }
+  }
+  /** 聚焦：点导轨上的一根条 ⇒ 只有它的那一行在窗口内（其余行淡出）。null = 不过滤。 */
+  function trajInFocus(index, focus) { return focus === null || index === focus }
+
   /** 工具栏计数（dsh 的 Turns/Calls 计数器）：回合数与工具调用格数。 */
   function trajCounts(rows) {
     var turns = 0, calls = 0
@@ -1772,15 +1844,51 @@ export const UI_JS = `(function () {
     box.setAttribute('aria-label', '搜索轨迹')
     bar.appendChild(box)
     pane.appendChild(bar)
+    // 导轨（三泳道缩略图）：点一根条 = 聚焦那一行（其余淡出）+ 滚到它
+    var rail = trajRail(trajRows)
+    var plot = el('div', 'trajplot')
+    var laneBox = el('div', 'trajlanes')
+    rail.lanes.forEach(function (name) { laneBox.appendChild(el('span', '', name)) })
+    plot.appendChild(laneBox)
+    var track = el('div', 'trajtrack')
+    rail.boundaries.forEach(function (left) {
+      var line = el('div', 'trajturnline')
+      line.style.left = left + '%'
+      track.appendChild(line)
+    })
+    var bars = []
+    rail.bars.forEach(function (b) {
+      var bar = el('div', 'trajbar ' + b.cls)
+      bar.style.left = b.left + '%'
+      bar.style.width = b.width + '%'
+      bar.style.top = (7 + b.lane * 14) + 'px'
+      bar.title = 'seq ' + b.seq
+      bar.onclick = function () { setFocus(focus === b.index ? null : b.index) }
+      track.appendChild(bar)
+      bars.push(bar)
+    })
+    track.onclick = function (ev) { if (ev.target === track) setFocus(null) }
+    plot.appendChild(track)
+    pane.appendChild(plot)
     var scroll2 = el('div', 'trajscroll')
     var table = el('table', 'trajtable')
     var tbody = el('tbody', '')
     table.appendChild(tbody)
     scroll2.appendChild(table)
     pane.appendChild(scroll2)
+    var focus = null
+    function setFocus(next) {
+      focus = next
+      paint()
+      if (focus !== null) {
+        var target = tbody.children[focus]
+        if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center' })
+      }
+    }
     function paint() {
       tbody.textContent = ''
       var shown = filterTrajRows(trajRows, box.value)
+      bars.forEach(function (bar, i) { bar.classList.toggle('focus', focus === i) })
       shown.forEach(function (r) {
         var tr = el('tr', 'trajrow')
         if (r.turnStart) tr.setAttribute('data-turn-start', 'true')
@@ -1793,10 +1901,34 @@ export const UI_JS = `(function () {
         if (r.label === '') txt.textContent = '(seq ' + r.seq + (r.toSeq !== r.seq ? '→' + r.toSeq : '') + ')'
         txt.title = r.label
         tr.appendChild(txt)
-        tr.onclick = function () { subscribe(current, r.seq) }   // 点一行 → 回对话并跳到那个事件（dsh 的「聚焦」）
+        // 点一行 = **就地展开 IO 卡片**（对齐 dsh：它的轨迹行是就地看内容，不是跳走）。
+        // 「回对话跳到那个事件」这个动作还在，挪进卡片的「→ 对话」按钮里。
+        if (focus !== null && trajRows.indexOf(r) !== focus) tr.setAttribute('data-focus', 'outside')
+        tr.onclick = function () { toggleDetail(tr, r) }
         tbody.appendChild(tr)
       })
       if (!shown.length) tbody.appendChild(el('tr', 'trajrow', ''))
+    }
+    /** 就地展开：在那一行下面插一行 IO 卡片（同工具行的展开体度量）；再点一次收起。 */
+    function toggleDetail(tr, r) {
+      var next = tr.nextSibling
+      if (next && next.className === 'trajdetail') { next.remove(); return }
+      var row = el('tr', 'trajdetail')
+      var td = el('td', '')
+      td.colSpan = 2
+      var card = el('div', 'io')
+      var head = el('div', 'iohead')
+      head.appendChild(el('span', 'kindtag ' + r.cls, r.badge))
+      head.appendChild(el('span', 'iolabel', 'seq ' + r.seq + (r.toSeq !== r.seq ? '→' + r.toSeq : '')))
+      if (r.ref) head.appendChild(el('span', '', 'ref ' + r.ref))
+      var jump = el('button', 'tool-inspect', '→ 对话')
+      jump.onclick = function (ev) { ev.stopPropagation(); subscribe(current, r.seq) }
+      head.appendChild(jump)
+      card.appendChild(head)
+      card.appendChild(el('div', '', r.label === '' ? '（这一行没有摘录）' : r.label))
+      td.appendChild(card)
+      row.appendChild(td)
+      tr.parentNode.insertBefore(row, tr.nextSibling)
     }
     box.oninput = paint
     paint()

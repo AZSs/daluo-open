@@ -358,3 +358,133 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     })
   })
 })
+
+describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫光/检视胶囊', () => {
+  function trajCore2(): {
+    trajRail: (rows: unknown[]) => { lanes: string[]; bars: { lane: number; cls: string; left: number; width: number; index: number; seq: number }[]; boundaries: number[] }
+    trajLane: (r: unknown) => number
+    trajTone: (r: unknown) => string
+    trajInFocus: (index: number, focus: number | null) => boolean
+  } {
+    const start = UI_JS.indexOf('/* traj-core:start')
+    const end = UI_JS.indexOf('/* traj-core:end */')
+    return new Function(`${UI_JS.slice(start, end)}\nreturn { trajRail: trajRail, trajLane: trajLane, trajTone: trajTone, trajInFocus: trajInFocus }`)()
+  }
+  const row = (kind: string, seq: number, turnStart = false) => ({ kind, badge: kind.toUpperCase(), cls: 'kt-sys', label: kind, seq, toSeq: seq, ref: '', turn: 1, turnStart })
+
+  it('★ 导轨是 dsh 的三泳道（50px / 左 44px 标签 / 条 8px 圆角 1px / 泳道间距 14px）', () => {
+    const plot = ruleOf('.trajplot')
+    expect(plot, 'dsh .plot 的高度').toContain('height:50px')
+    expect(plot).toContain('grid-template-columns:44px minmax(0,1fr)')
+    expect(plot).toContain('background:var(--daluo-alias-bg-layer-2)')
+    expect(ruleOf('.trajlanes')).toContain('border-right:0.5px solid var(--daluo-alias-border-l1)')
+    const bar = ruleOf('.trajbar')
+    expect(bar).toContain('height:8px')
+    expect(bar).toContain('border-radius:1px')
+    expect(bar).toContain('opacity:.78')
+    expect(bar, '兜底色是 label-secondary（dsh .span 的默认）').toContain('background:var(--daluo-alias-label-secondary)')
+    // 泳道间距 14px（dsh 的 labels:nth-child 7/21/35 与 top: lane*14px）
+    expect(UI_JS).toContain("bar.style.top = (7 + b.lane * 14) + 'px'")
+    expect(css).toContain('.trajlanes span:nth-child(3){top:35px}')
+    // 回合边界线 0.5px
+    expect(ruleOf('.trajturnline')).toContain('width:0.5px')
+    expect(ruleOf('.trajturnline')).toContain('background:var(--daluo-alias-border-l2)')
+    // 色档对到 dsh 的语义位（user=业务蓝 / context=绿 / message=紫 / tool=琥珀）
+    expect(ruleOf('.trajbar.k1')).toContain('state-business-primary')
+    expect(ruleOf('.trajbar.k2')).toContain('state-success-primary')
+    expect(ruleOf('.trajbar.k3')).toContain('--daluo-alias-brand-primary-new-colorprimary-new-color')
+    expect(ruleOf('.trajbar.k4')).toContain('state-warn-primary')
+  })
+
+  it('★ 泳道/色档/条位是纯函数（dsh laneFor：工具=2 / 模型=1 / 其余=0）', () => {
+    const core = trajCore2()
+    expect(core.trajLane(row('tool-call', 1))).toBe(2)
+    expect(core.trajLane(row('subagent', 1))).toBe(2)
+    expect(core.trajLane(row('assistant-text', 1))).toBe(1)
+    expect(core.trajLane(row('user', 1))).toBe(0)
+    expect(core.trajTone(row('assistant-text', 1))).toBe('k3')
+    expect(core.trajTone(row('user', 1))).toBe('k1')
+    expect(core.trajTone(row('tool-call', 1))).toBe('k4')
+    expect(core.trajTone(row('compaction', 1)), '压缩这类算上下文（绿）').toBe('k2')
+    expect(core.trajTone(row('event', 1)), '兜底 event 走灰').toBe('k0')
+    const rail = core.trajRail([row('user', 1, true), row('assistant-text', 3), row('tool-call', 4), row('user', 5, true)])
+    expect(rail.lanes).toEqual(['输入', '模型', '工具'])
+    expect(rail.bars.map((b) => [b.index, b.lane, b.cls])).toEqual([[0, 0, 'k1'], [1, 1, 'k3'], [2, 2, 'k4'], [3, 0, 'k1']])
+    // 条位是百分比：n=4 ⇒ 步长 25、宽 24（留 1% 缝）
+    expect(rail.bars.map((b) => b.left)).toEqual([0, 25, 50, 75])
+    expect(rail.bars.every((b) => Math.abs(b.width - 24) < 1e-9)).toBe(true)
+    expect(rail.boundaries, '回合边界（除第一行）').toEqual([75])
+    expect(core.trajInFocus(2, null), '不聚焦时全在窗口内').toBe(true)
+    expect(core.trajInFocus(2, 3)).toBe(false)
+    expect(core.trajInFocus(3, 3)).toBe(true)
+  })
+
+  it('★ 点一行**就地展开 IO 卡片**（dsh 的形状），「回对话」挪进卡片里的按钮', () => {
+    expect(UI_JS, '行点击不再直接跳走').not.toContain('tr.onclick = function () { subscribe(current, r.seq) }')
+    expect(UI_JS).toContain('tr.onclick = function () { toggleDetail(tr, r) }')
+    expect(UI_JS).toContain('function toggleDetail(tr, r)')
+    expect(UI_JS, '再点一次收起').toContain("if (next && next.className === 'trajdetail') { next.remove(); return }")
+    // 卡片度量与工具行展开体同一条（0.5px / 12px 圆角 / code-block 底 / 12×16）
+    const io = ruleOf('.trajdetail .io')
+    expect(io).toContain('border:0.5px solid var(--daluo-alias-border-l1)')
+    expect(io).toContain('border-radius:12px')
+    expect(io).toContain('background:var(--daluo-alias-markdown-code-block)')
+    expect(io).toContain('padding:12px 16px')
+    expect(io).toContain('font:400 12px/18px var(--daluo-font-family-code)')
+    // 跳转按钮：点击要 stopPropagation（否则会顺手把卡片收起），且真的调 subscribe
+    expect(UI_JS).toContain("jump.onclick = function (ev) { ev.stopPropagation(); subscribe(current, r.seq) }")
+    expect(UI_JS).toContain("el('button', 'tool-inspect', '→ 对话')")
+  })
+
+  it('★ 点导轨上的条 = 聚焦（其余行淡出 0.24），再点一次取消', () => {
+    expect(UI_JS).toContain('bar.onclick = function () { setFocus(focus === b.index ? null : b.index) }')
+    expect(UI_JS).toContain("if (focus !== null && trajRows.indexOf(r) !== focus) tr.setAttribute('data-focus', 'outside')")
+    expect(ruleOf('.trajrow[data-focus="outside"]'), 'dsh 的 0.24').toContain('opacity:.24')
+    expect(ruleOf('.trajbar.focus')).toContain('opacity:1')
+    expect(UI_JS, '点轨道空白处取消聚焦').toContain('if (ev.target === track) setFocus(null)')
+  })
+
+  it('★ 运行中工具行的扫光 + 悬停才出现的检视胶囊（dsh ToolRow 的两条）', () => {
+    expect(css, 'dsh 的 2.6s ease-out 无限扫光').toContain('animation:toolsweep 2.6s ease-out infinite')
+    expect(css).toContain('@keyframes toolsweep')
+    expect(css, '宽度 300px 的渐变条（dsh 同值）').toContain('width:300px')
+    expect(css, 'reduced-motion 下不动').toMatch(/@media \(prefers-reduced-motion: reduce\)\{\.tool\[data-state="running"\] \.tool-head::after\{display:none\}\}/)
+    expect(UI_JS, '只在 running 态出现').toContain("card.setAttribute('data-state', 'running')")
+    const pill = ruleOf('.tool-inspect')
+    expect(pill).toContain('border:0.5px solid var(--daluo-alias-border-l3)')
+    expect(pill).toContain('border-radius:999px')
+    expect(pill, '整圆胶囊要配对曲率（否则被超椭圆削平）').toContain('corner-shape:round')
+    expect(pill).toContain('font-size:11px')
+    expect(pill, '平时不可见，悬停/聚焦才出现').toContain('opacity:0')
+    expect(css).toContain('.tool:hover .tool-inspect,.tool-inspect:focus-visible{opacity:1}')
+  })
+
+  describe('变异对照', () => {
+    it('泳道映射改错（工具不再归到 2）⇒ 泳道判据必须红', () => {
+      const start = UI_JS.indexOf('/* traj-core:start')
+      const end = UI_JS.indexOf('/* traj-core:end */')
+      const mutated = UI_JS.slice(start, end).replace("if (r.kind === 'tool-call' || r.kind === 'subagent' || r.kind === 'workflow' || r.kind === 'team') return 2", 'return 0')
+      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS.slice(start, end))
+      const core = new Function(`${mutated}\nreturn { trajLane: trajLane }`)() as { trajLane: (r: unknown) => number }
+      expect(core.trajLane(row('tool-call', 1))).toBe(0)
+    })
+
+    it('条宽不再留缝（width=step）⇒ 条位判据必须红', () => {
+      const start = UI_JS.indexOf('/* traj-core:start')
+      const end = UI_JS.indexOf('/* traj-core:end */')
+      const mutated = UI_JS.slice(start, end).replace('width: Math.max(step - 1, 0.4)', 'width: step')
+      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS.slice(start, end))
+      const core = new Function(`${mutated}\nreturn { trajRail: trajRail }`)() as { trajRail: (r: unknown[]) => { bars: { width: number }[] } }
+      const rail = core.trajRail([row('user', 1), row('user', 2)])
+      expect(rail.bars[0]!.width, '不留缝 ⇒ 50（原来 49）').toBe(50)
+    })
+
+    it('聚焦不再淡出窗口外的行 ⇒ 聚焦判据必须红', () => {
+      const mutated = css.replace('.trajrow[data-focus="outside"]{opacity:.24}', '.trajrow[data-focus="outside"]{}')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      // 判规则体（不是整份 CSS）：`opacity:.24` 这类短串在别处（注释/其它规则）也会出现
+      expect(ruleIn(mutated, '.trajrow[data-focus="outside"]')).not.toContain('opacity')
+      expect(ruleIn(css, '.trajrow[data-focus="outside"]'), '原规则确实有它').toContain('opacity:.24')
+    })
+  })
+})

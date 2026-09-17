@@ -1043,6 +1043,13 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
   ——这个坑今天一天栽了 3 次，其中一次我的手工清理把模板定界符也吃掉了）。
   **未对齐（如实记）**：①顶部 **timeline overview 导轨**（Input/Model/Tools 三泳道 + 可拖拽条带，是功能不是样式）；
   ②轨迹行**就地展开 IO 卡片**（我们现在点一行是跳回对话）；③运行中工具行的**扫光**与悬停才出现的 `inspect 胶囊`。
+- [x] **③续：上述三项已做**（`hash 待回填`）——导轨（50px 三泳道，条 8px/圆角 1px/opacity .78、泳道间距 14px、
+  色档与泳道映射逐字借 dsh 的 `laneFor`/`.span[...]`）+ **点条聚焦**（其余行淡出 `.24`）+ **轨迹行就地展开 IO 卡片**
+  （「回对话」挪进卡片头部的「→ 对话」按钮）+ 运行中工具行的**扫光**（2.6s ease-out，reduced-motion 下不动）
+  与悬停才出现的 `inspect 胶囊`。判据 5 条 + 变异 3 条；活体截图 `shots/{11,12}-*`。
+  **仍未对齐**：①导轨只有**序投影**（dsh 有 sequence/duration/time/actual 四种，工具栏 `Duration` 开关切它）
+  ——要做得先给 `TrajectoryCell` 加 `ts`（契约变更，另片）；②聚焦是**点选单行**（dsh 可拖拽选一段）；
+  ③导轨左侧「更早历史」渐变把手（dsh `earlierHistory`）没接上我们的 `/page` 分页。
 - [x] **④ 文件面板 / 预览对齐**（`571ea1b`）——并排看活的取源（`FilesBody.module.css` + `TextPreview.module.css`）：
   **面板头 38px**（`padding:0 6px 0 16px`、`border-bottom:0.5px border-l3`）+ **搜索框进头部行**（28px/6px 圆角）；
   **树行 13px 正文字体**（改前是 12px 等宽）、`padding:5px 10px`、`gap:6px`、`border-radius:10px`、悬停
