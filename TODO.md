@@ -1143,6 +1143,25 @@ gap36 / active `rgb(103,158,254)`+2px 条 / 发送 34 圆同色 / stats 13/20 �
 边界记档：dsh 头部动作钮组（Finder/Choose an app）、Commands(/) 与 Access mode 芯片、右栏多标签 dock
 ——无等价物不画假按钮（spec 决策 35）。
 
+## 「与 dsh 保持一致」· 服务端三件（2026-09-17，用户授权「开始继续吧」）
+
+- **① 全量按名搜索**（`f471062`）：文件面板过滤框从「过滤已展开层」升级为全工作区搜索——
+  复用 /refs 引擎（实测 7–19ms/次，不借索引缓存：每次真扫永不陈旧）；带斜杠查询 = 点名看目录
+  （/files 单层 + 片段过滤，dsh listDirectory 语义）；点目录下钻、点文件开预览；防抖 150ms +
+  过期应答不画；截断/零命说出来；搜索容器与树是兄弟（清空还原、展开态不销毁）。
+- **② .changed 变更条**（`4bd1659`）：预览着的文件在磁盘上变了就出条（announce 不 apply）。
+  /file 每页带 version（mtimeMs）+ 新探针端点 /file-version（stat-only）；触发信号是会话里的
+  tool 事件（我们没 fs 监听流——「tool 事件 → 主动再看一眼」就是那座桥）；探不到不出条
+  （unknown 档不谎报）；重载走 openFile 同一条真路。活体：真模型真改文件 → 出条（预览未动）
+  → 点重载 → 刷新、条消失。
+- **③ 按语言的图标字形**（`5364269`）：48 种语言全彩方形图标（CODE_ART 冻结表 + port-icons.mjs
+  生成器）+ 分类四级优先级（名字→前缀→后缀→扩展名→传统→other）+ 传统类型文件形/白色标记/other
+  muted；DOMParser 只喂冻结表（「不拼 HTML 字符串」的边界如实记在 spec 决策 36）。
+  活体：util.ts→白 TS+#007acc、main.rs→Rust 齿轮色、README.md→ft-markdown+白 M、目录→琥珀形。
+
+判据合计：新增 8 条 + 翻面 5 条 + 变异 4 条；`npm run check` 从 2271 → 2279 passed。
+截图 shots/{23,24,25,26}。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
