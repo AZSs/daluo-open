@@ -67,6 +67,9 @@ export * from './agent/tool.ts'
 export * from './agent/file-gate.ts'
 export * from './agent/tool-registry.ts'
 export * from './agent/tools/index.ts'
+// 工具名常量（`TODO_WRITE` 等）：页面侧有一处**有判据钉住的复制**（ui.ts 的 TODO_TOOL_NAME），
+// 判据要拿这里的原值比对，所以内部门要放它——同 CORRECTION_PREFIX 的先例。
+export * from './agent/tools/names.ts'
 export * from './agent/tools/edit-core.ts'
 export * from './agent/tools/multiedit.ts'
 export * from './agent/tools/session-search.ts'

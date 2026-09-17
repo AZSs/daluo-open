@@ -965,6 +965,28 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    列表 'max-height:180px' 自己滚；行 36px（'padding:4px 5px 4px 12px'、'gap:10px'、圆角 8px），
    行间分隔用 'inset 0 1px 0' 的阴影（不是 border——这样每行高度仍是精确的 36px）；
    行内操作**悬停才出现**（dsh 的 '.rowActions' 族：'display:none' → hover/focus 才 inline-flex）。 */
+/* ── 任务面板（逐条对 dsh 'ui-conversation/src/client/skeleton/TodoPanel.module.css'，2026-09-17）──
+   卡片'border:0.5px l1' + 'border-radius:12px' + 'specific-tip' 底，宽 = 输入卡宽 - 4×8px dock 内缩
+   （dock 卡比输入卡窄一圈）；'body' 是 '6px 12px' + 'gap:8px'。
+   头部一行：清单图标 + 「任务」13/24/500 + 进度计数 13/20 tertiary（flex:1 省略）+ 箭头（**缺省收起**）；
+   展开后列表 'gap:8px'、'max-height:180px' 自己滚，条目 13/20 secondary、形/字两列 ('gap:10px')。
+   三种状态形（14px 画在 16px 格里）：完成=绿实圈+对勾、进行中=蓝圈带渐变缺口+1s 旋转、待处理=虚线圈。 */
+.tododock{box-sizing:border-box;width:100%;max-width:calc(var(--daluo-composer-card-max-width) - 32px);margin:0 auto;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-specific-tip);overflow:hidden}
+.tododock .tdbody{display:flex;flex-direction:column;gap:8px;padding:6px 12px}
+.tododock .tdhead{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:none;background:transparent;text-align:left;cursor:pointer}
+.tododock .tdlead{display:grid;flex:none;place-items:center;color:var(--daluo-alias-label-tertiary)}
+.tododock .tdtitle{flex:none;font-size:13px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
+.tododock .tdprogress{flex:1 1 auto;min-width:0;overflow:hidden;font-size:13px;line-height:20px;color:var(--daluo-alias-label-tertiary);text-overflow:ellipsis;white-space:nowrap}
+.tododock .tdchev{display:grid;flex:none;place-items:center;color:var(--daluo-alias-label-tertiary)}
+.tododock .tdlist{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;max-height:180px;overflow-y:auto}
+.tododock .tditem{display:flex;align-items:center;gap:10px;min-width:0;font-size:13px;line-height:20px;color:var(--daluo-alias-label-secondary)}
+.tododock .tdglyph{display:grid;flex:none;place-items:center;width:16px;height:16px}
+.tododock .tditem[data-status="completed"] .tdglyph{color:var(--daluo-alias-state-success-primary)}
+.tododock .tditem[data-status="pending"] .tdglyph{color:var(--daluo-alias-label-caption)}
+.tododock .tditem[data-status="in_progress"] .tdglyph{color:var(--daluo-alias-state-business-primary);animation:tdspin 1s linear infinite}
+@keyframes tdspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.tododock .tditem[data-status="in_progress"] .tdglyph{animation:none}}
+.tododock .tdcontent{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qpanel{width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto -3px;padding:0 4px}
 .qdock{position:relative;width:100%;padding:2px 0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}
 .qdock::after{content:'';position:absolute;inset:0;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:none;border-radius:inherit;pointer-events:none}
@@ -1219,6 +1241,9 @@ body{background:var(--bg,#fff)}
       <button class="tobottom" id="tobottom" hidden>回到最新 ↓</button>
     </div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
+    <!-- 任务面板（spec/todo.md 呈现侧 + dsh TodoPanel）：todo/update 的最新整表——空清单不画。
+         它是 composer 上方的 dock 卡（与待发队列同一条节奏），不是流里的一条消息。 -->
+    <div class="tododock" id="tododock" hidden aria-label="任务"></div>
     <div class="qpanel" id="queue-panel" hidden></div>
     <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
@@ -1888,7 +1913,8 @@ export const UI_JS = `(function () {
     head.tabIndex = 0
     var caret = el('span', 'caret', '▸')
     head.appendChild(caret)
-    head.appendChild(el('span', 'tname', part.toolName))
+    var nameSpan = el('span', 'tname', part.toolName)
+    head.appendChild(nameSpan)
     var sumSpan = el('span', 'tsum', toolSummary(part.input)) // 先按参数猜；结果一到就换成工具给的标题
     head.appendChild(sumSpan)
     var stat = el('span', 'tstat', '…')
@@ -2754,15 +2780,29 @@ export const UI_JS = `(function () {
       { d: 'M8 4.4V8.3L10.7 9.85' }
     ]
   }
+  /** dsh 的另一套画板（14 盒：清单图标与上下箭头——TodoPanel 用的是这三个）。 */
+  var UI_ICONS_14 = {
+    checklist: [
+      { d: 'M13.3277 9.69629V10.976H7.28086V9.69629H13.3277Z' },
+      { d: 'M13.3277 2.97256V4.25225H7.28086V2.97256H13.3277Z' },
+      { d: 'M4.64512 10.336C4.64505 9.62755 4.07081 9.05322 3.3623 9.05322C2.65386 9.05329 2.07956 9.62759 2.07949 10.336C2.07949 11.0445 2.65382 11.6188 3.3623 11.6188C4.07085 11.6188 4.64512 11.0446 4.64512 10.336ZM5.92559 10.336C5.92559 11.7515 4.77777 12.8993 3.3623 12.8993C1.94689 12.8993 0.799805 11.7515 0.799805 10.336C0.799871 8.92066 1.94693 7.7736 3.3623 7.77354C4.77773 7.77354 5.92552 8.92062 5.92559 10.336Z' },
+      { d: 'M4.64531 3.6123C4.6453 2.90382 4.07098 2.32949 3.3625 2.32949C2.65403 2.32951 2.0797 2.90383 2.07969 3.6123C2.07969 4.32079 2.65402 4.8951 3.3625 4.89512C4.07099 4.89512 4.64531 4.3208 4.64531 3.6123ZM5.925 3.6123C5.925 5.02772 4.77792 6.1748 3.3625 6.1748C1.9471 6.17479 0.8 5.02771 0.8 3.6123C0.800013 2.19691 1.9471 1.04982 3.3625 1.0498C4.77791 1.0498 5.92499 2.1969 5.925 3.6123Z' }
+    ],
+    chevronUp: [{ d: 'M2.15137 8.5L2.57617 8.07617L5.30273 5.34863C5.55843 5.09294 5.78438 4.86618 5.98828 4.70215C6.20088 4.53117 6.44405 4.38244 6.75 4.33398C6.91565 4.30778 7.08435 4.30778 7.25 4.33398C7.55595 4.38244 7.79912 4.53117 8.01172 4.70215C8.21561 4.86618 8.44157 5.09294 8.69727 5.34863L11.4238 8.07617L11.8486 8.5L11 9.34863L10.5762 8.92383L7.84863 6.19727C7.57405 5.92269 7.40124 5.75152 7.25977 5.6377C7.12709 5.53096 7.07728 5.52187 7.0625 5.51953C7.02105 5.51297 6.97895 5.51297 6.9375 5.51953C6.92272 5.52187 6.87291 5.53096 6.74023 5.6377C6.59876 5.75152 6.42595 5.92268 6.15137 6.19727L3.42383 8.92383L3 9.34863L2.15137 8.5Z' }],
+    chevronDown: [{ d: 'M11.8486 5.5L11.4238 5.92383L8.69727 8.65137C8.44157 8.90706 8.21562 9.13382 8.01172 9.29785C7.79912 9.46883 7.55595 9.61756 7.25 9.66602C7.08435 9.69222 6.91565 9.69222 6.75 9.66602C6.44405 9.61756 6.20088 9.46883 5.98828 9.29785C5.78438 9.13382 5.55843 8.90706 5.30273 8.65137L2.57617 5.92383L2.15137 5.5L3 4.65137L3.42383 5.07617L6.15137 7.80273C6.42595 8.07732 6.59876 8.24849 6.74023 8.3623C6.87291 8.46904 6.92272 8.47813 6.9375 8.48047C6.97895 8.48703 7.02105 8.48703 7.0625 8.48047C7.07728 8.47813 7.12709 8.46904 7.25977 8.3623C7.40124 8.24849 7.57405 8.07732 7.84863 7.80273L10.5762 5.07617L11 4.65137L11.8486 5.5Z' }]
+  }
   /* ui-icons:end */
   /** 建一枚 16 盒图标（线条 'stroke'、填充 'fill' 都在表里；尺寸由 CSS 定，属性只是兜底）。 */
   function uiIcon(name) {
     var NS = 'http' + '://www.w3.org/2000/svg'
+    var shapes = UI_ICONS[name]
+    var box = 16
+    if (shapes === undefined) { shapes = UI_ICONS_14[name]; box = 14 }
     var svg = document.createElementNS(NS, 'svg')
-    svg.setAttribute('viewBox', '0 0 16 16')
+    svg.setAttribute('viewBox', '0 0 ' + box + ' ' + box)
     svg.setAttribute('fill', 'none')
     svg.setAttribute('aria-hidden', 'true')
-    ;(UI_ICONS[name] || []).forEach(function (shape) {
+    ;(shapes || []).forEach(function (shape) {
       var node
       if (shape.t === 'ellipse') {
         node = document.createElementNS(NS, 'ellipse')
@@ -2865,6 +2905,26 @@ export const UI_JS = `(function () {
       .catch(function (e) { btn.disabled = false; note('分支没建成：' + e) })
   }
 
+  /* todo-core:start —— 纯函数区段：任务清单的呈现（判据拿这段源码跑真输入）。 */
+  /**
+   * 进度计数（dsh TodoPanel 的 progressLabel + 中文 locale 'todo.progress.*'）：
+   * 'N 已完成 · M 进行中 · K 待处理'，**零的一项不写**（非空清单至少留一项）。
+   * 分隔符是 dsh 原文的 **U+2002 空格 + '·' + U+2002**（ASCII 空格连写会被 HTML 吃掉）。
+   */
+  function todoProgress(todos) {
+    var done = 0, active = 0
+    ;(todos || []).forEach(function (t) {
+      if (t && t.status === 'completed') done += 1
+      else if (t && t.status === 'in_progress') active += 1
+    })
+    var pending = (todos || []).length - done - active
+    var parts = []
+    if (done > 0) parts.push(done + ' 已完成')
+    if (active > 0) parts.push(active + ' 进行中')
+    if (pending > 0) parts.push(pending + ' 待处理')
+    return parts.join('\u2002·\u2002')
+  }
+  /* todo-core:end */
   /* stats-core:start —— 纯函数区段：会话统计行（判据拿这段源码跑真输入）。 */
   /** 人话 token 数（对齐 dsh 的 297K 那种读法；小于 1000 给原数）。 */
   function fmtTokens(n) {
@@ -3081,6 +3141,73 @@ export const UI_JS = `(function () {
     pills.forEach(function (text) { box.appendChild(el('span', 'pill', text)) })
     box.hidden = pills.length === 0
   }
+  /**
+   * 任务面板（dsh TodoPanel）：最新整表 → 一张 composer 上方的 dock 卡。
+   * **空清单不画**（dsh 原文 'if (todos.length === 0) return null'——没任务就不占地方）；
+   * 列表**缺省收起**（dsh 的 'useState(true)'：常见形态是"知道有几件事、正在做哪件"，不是逐条读）。
+   */
+  var todoList = [], todoOpen = false
+  var TD_GLYPHS = {
+    completed: { circle: true, dash: '', check: true },
+    in_progress: { circle: true, dash: '', check: false },
+    pending: { circle: true, dash: '2.4 2.4', check: false }
+  }
+  function todoGlyph(status) {
+    var NS = 'http' + '://www.w3.org/2000/svg'
+    var svg = document.createElementNS(NS, 'svg')
+    svg.setAttribute('viewBox', '0 0 14 14')
+    svg.setAttribute('width', '14')
+    svg.setAttribute('height', '14')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('aria-hidden', 'true')
+    var ring = document.createElementNS(NS, 'circle')
+    ring.setAttribute('cx', '7'); ring.setAttribute('cy', '7'); ring.setAttribute('r', '6.4')
+    ring.setAttribute('stroke', 'currentColor'); ring.setAttribute('stroke-width', '1.2')
+    if (status === 'pending') ring.setAttribute('stroke-dasharray', '2.4 2.4')
+    svg.appendChild(ring)
+    if (status === 'completed') {
+      var tick = document.createElementNS(NS, 'path')
+      tick.setAttribute('d', 'M10.9631 5.71411L7.70154 8.97571C7.48011 9.19714 7.27736 9.40099 7.09229 9.54993C6.89742 9.70669 6.66314 9.85279 6.3634 9.90027C6.2049 9.92534 6.04339 9.92534 5.88489 9.90027C5.58515 9.85279 5.35087 9.70669 5.15601 9.54993C4.97093 9.40099 4.76818 9.19714 4.54675 8.97571L3.03516 7.46411L3.96313 6.53613L5.47473 8.04773C5.7169 8.28989 5.86196 8.43389 5.97888 8.52795C6.08597 8.61409 6.10875 8.60701 6.08997 8.604C6.11259 8.60758 6.13571 8.60758 6.15833 8.604C6.13954 8.60701 6.16232 8.61409 6.26941 8.52795C6.38633 8.43389 6.53139 8.28989 6.77356 8.04773L10.0352 4.78613L10.9631 5.71411Z')
+      tick.setAttribute('fill', 'currentColor')
+      svg.appendChild(tick)
+    }
+    return svg
+  }
+  function renderTodoDock() {
+    var box = $('tododock')
+    box.textContent = ''
+    if (todoList.length === 0) { box.hidden = true; return }
+    box.hidden = false
+    var body = el('div', 'tdbody')
+    var head = el('button', 'tdhead')
+    head.type = 'button'
+    head.setAttribute('aria-expanded', todoOpen ? 'true' : 'false')
+    var lead = el('span', 'tdlead', '')
+    lead.appendChild(uiIcon('checklist'))
+    head.appendChild(lead)
+    head.appendChild(el('span', 'tdtitle', '任务'))
+    head.appendChild(el('span', 'tdprogress', todoProgress(todoList)))
+    var chev = el('span', 'tdchev', '')
+    chev.appendChild(uiIcon(todoOpen ? 'chevronDown' : 'chevronUp'))
+    head.appendChild(chev)
+    head.onclick = function () { todoOpen = !todoOpen; renderTodoDock() }
+    body.appendChild(head)
+    if (todoOpen) {
+      var list = el('ul', 'tdlist')
+      todoList.forEach(function (t) {
+        var li = el('li', 'tditem')
+        li.setAttribute('data-status', String(t.status || 'pending'))
+        var g = el('span', 'tdglyph', '')
+        g.appendChild(todoGlyph(String(t.status || 'pending')))
+        li.appendChild(g)
+        li.appendChild(el('span', 'tdcontent', String(t.content || '')))
+        list.appendChild(li)
+      })
+      body.appendChild(list)
+    }
+    box.appendChild(body)
+  }
+
   function addUsage(usage) {
     if (!usage) return
     stats.promptTokens += usage.promptTokens || 0
@@ -3223,12 +3350,13 @@ export const UI_JS = `(function () {
     }
     if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question)  // M2-12：就地拍板
     if (ev.type === 'ask/answered') return hideAsk()
+    if (ev.type === 'todo/update') { todoList = (ev.todos || []).slice(); renderTodoDock(); return }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
 
   function metaOf(ev) {
-    if (ev.type === 'todo/update') return 'todo ×' + ((ev.todos || []).length)
+    if (ev.type === 'todo/update') return '任务清单：' + ((ev.todos || []).length) + ' 项'
     if (ev.type === 'goal/set') return '目标：' + short(ev.objective, 120) + '（' + ev.status + '）'
     if (ev.type === 'goal/cleared') return '目标已清空'
     if (ev.type === 'plan/mode') return '计划模式：' + (ev.planMode ? '开' : '关')

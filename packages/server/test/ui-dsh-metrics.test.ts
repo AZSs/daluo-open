@@ -1209,3 +1209,59 @@ describe('动作行的降噪（dsh data-actions-reveal，2026-09-17）', () => {
     expect(mutated).not.toContain('@media (hover: hover){')
   })
 })
+
+describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
+  it('★ dock 卡的度量逐条同 dsh：0.5px l1 描边 / 12px 圆角 / specific-tip 底 / 窄一圈 / 6px 12px', () => {
+    const dock = ruleOf('.tododock')
+    expect(dock, 'dsh .root 的描边').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
+    expect(dock).toContain('border-radius:12px')
+    expect(dock, 'dsh 的 specific-tip 底（与菜单同一档）').toContain('background:var(--daluo-specific-tip)')
+    expect(dock, 'dock 卡比输入卡窄 4×8px').toContain('max-width:calc(var(--daluo-composer-card-max-width) - 32px)')
+    expect(ruleOf('.tododock .tdbody'), 'dsh .body 的 6px 12px + gap 8px').toContain('padding:6px 12px')
+    const head = ruleOf('.tododock .tdhead')
+    expect(head, 'dsh .header 的 gap:10px').toContain('gap:10px')
+    expect(head, '整行可点（没有自己的底/框）').toContain('background:transparent')
+    expect(ruleOf('.tododock .tdtitle'), '标题 13/24/500 primary').toContain('font-weight:500')
+    expect(ruleOf('.tododock .tdprogress'), '计数 13/20 tertiary，flex:1 省略').toContain('text-overflow:ellipsis')
+    expect(ruleOf('.tododock .tdlist'), '列表 180px 自己滚').toContain('max-height:180px')
+    expect(ruleOf('.tododock .tditem'), '条目 13/20 secondary + gap:10px').toContain('gap:10px')
+    expect(ruleOf('.tododock .tdglyph'), '形是 16px 格（14px 画在里面）').toContain('width:16px;height:16px')
+    // 三态色（dsh .glyphCompleted/.glyphPending/.glyphProgress）
+    expect(css).toContain('.tododock .tditem[data-status="completed"] .tdglyph{color:var(--daluo-alias-state-success-primary)')
+    expect(css).toContain('.tododock .tditem[data-status="pending"] .tdglyph{color:var(--daluo-alias-label-caption)')
+    expect(css).toContain('.tododock .tditem[data-status="in_progress"] .tdglyph{color:var(--daluo-alias-state-business-primary)')
+    expect(css, '进行中转（dsh todo-progress-spin 1s）').toContain('animation:tdspin 1s linear infinite')
+    expect(css, '减动效下停').toContain('@media (prefers-reduced-motion: reduce){.tododock .tditem[data-status="in_progress"] .tdglyph{animation:none}}')
+    // 接线：容器在、事件驱动、空清单不画、缺省收起
+    expect(html).toContain('class="tododock" id="tododock" hidden')
+    expect(UI_JS).toContain("if (ev.type === 'todo/update') { todoList = (ev.todos || []).slice(); renderTodoDock(); return }")
+    expect(UI_JS, '空清单不占地方（dsh 原文 if (todos.length === 0) return null）').toContain('if (todoList.length === 0) { box.hidden = true; return }')
+    expect(UI_JS, '缺省收起（dsh useState(true)）').toContain('var todoList = [], todoOpen = false')
+    expect(UI_JS).toContain("head.onclick = function () { todoOpen = !todoOpen; renderTodoDock() }")
+    expect(UI_JS, '工具栏图标（14 盒那套）').toContain("lead.appendChild(uiIcon('checklist'))")
+  })
+
+  it('★ 纯函数：进度计数（零项不写、U+2002 分隔）', () => {
+    const start = UI_JS.indexOf('/* todo-core:start')
+    const end = UI_JS.indexOf('/* todo-core:end */')
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { todoProgress: todoProgress }`)() as {
+      todoProgress: (t: { status: string }[]) => string
+    }
+    // 三态齐全：三段都用 U+2002 + '·' + U+2002 连（ASCII 空格连写会被 HTML 吃掉——dsh 原文）
+    expect(core.todoProgress([{ status: 'completed' }, { status: 'in_progress' }, { status: 'pending' }])).toBe('1 已完成\u2002·\u20021 进行中\u2002·\u20021 待处理')
+    // 零的一项不写（dsh progressLabel：a non-empty list keeps at least one）
+    expect(core.todoProgress([{ status: 'completed' }, { status: 'completed' }])).toBe('2 已完成')
+    expect(core.todoProgress([{ status: 'pending' }])).toBe('1 待处理')
+    expect(core.todoProgress([])).toBe('')
+    // 工具行的标题**由工具自己声明**（core 的 todoPresentTitle，present 会落日志所以必须是 core 的纯函数）——
+    // 页面不认工具名（结构门：工具名单一来源是 names.ts；我第一版硬编码当场被拦）
+    expect(UI_JS, '页面对工具名保持无感知').not.toContain("'todo_write'")
+    expect(UI_JS, '行标题走 present（工具给的话术）').toContain('card.sum.textContent = cardTitle(ev.present, card.input)')
+  })
+
+  it('变异对照：dock 卡去掉 specific-tip 底 ⇒ 度量判据必须红', () => {
+    const mutated = css.replace('border-radius:12px;background:var(--daluo-specific-tip);overflow:hidden}', 'border-radius:12px;overflow:hidden}')
+    expect(mutated, '变异必须真的改到源码').not.toBe(css)
+    expect(ruleIn(mutated, '.tododock')).not.toContain('specific-tip')
+  })
+})

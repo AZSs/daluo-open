@@ -19,6 +19,30 @@ export function renderTodos(todos: readonly Todo[]): string {
   return todos.map((t) => `${mark[t.status]} ${t.content}`).join('\n')
 }
 
+/**
+ * 工具行的自述标题（spec/tool-registry.md 的 `present` 约定：执行旋钮、不喂 LLM）：
+ * `更新任务清单：3/8 已完成 · 写图标库 +1`——进度计数与**正在进行的那一条**是这一行最有信息量的部分，
+ * 并列进行中的条数作 `+N` 追加（dsh TodoRow 的 summary 同款：`{done}/{total} 已完成 · {activeContent}`）。
+ * 纯函数（只看入参）：present 会落日志，不纯的话重放就对不上了。
+ */
+export function todoPresentTitle(input: Record<string, unknown>): { title: string; kind: string } {
+  const raw = Array.isArray(input.todos) ? input.todos : []
+  let done = 0
+  let activeContent: string | null = null
+  let activeExtra = 0
+  for (const item of raw) {
+    const t = item as { content?: unknown; status?: unknown }
+    if (t?.status === 'completed') done += 1
+    else if (t?.status === 'in_progress') {
+      if (activeContent === null) activeContent = String(t.content ?? '')
+      else activeExtra += 1
+    }
+  }
+  const head = `${done}/${raw.length} 已完成`
+  const text = activeContent === null ? head : `${head} · ${activeContent}${activeExtra > 0 ? ` +${activeExtra}` : ''}`
+  return { title: `更新任务清单：${text}`, kind: 'todo' }
+}
+
 /** 校验 todos 载荷（dispatch 已按 schema 校验 status enum；这里补 id/content 非空语义）。 */
 function normalizeTodos(input: unknown): { todos: Todo[] } | { error: string } {
   if (!Array.isArray(input)) return { error: `${TODO_WRITE}: todos 须为数组` }
@@ -65,6 +89,7 @@ export function createTodoWriteTool(annotateTodo: (todos: Todo[]) => Promise<voi
       required: ['todos'],
     },
     maxResultSizeChars: 10_000,
+    present: (input) => todoPresentTitle(input),
     async run(input) {
       const norm = normalizeTodos(input.todos)
       if ('error' in norm) return { kind: 'error', message: norm.error }
