@@ -1043,7 +1043,7 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
   ——这个坑今天一天栽了 3 次，其中一次我的手工清理把模板定界符也吃掉了）。
   **未对齐（如实记）**：①顶部 **timeline overview 导轨**（Input/Model/Tools 三泳道 + 可拖拽条带，是功能不是样式）；
   ②轨迹行**就地展开 IO 卡片**（我们现在点一行是跳回对话）；③运行中工具行的**扫光**与悬停才出现的 `inspect 胶囊`。
-- [x] **④ 文件面板 / 预览对齐**（`hash 待回填`）——并排看活的取源（`FilesBody.module.css` + `TextPreview.module.css`）：
+- [x] **④ 文件面板 / 预览对齐**（`571ea1b`）——并排看活的取源（`FilesBody.module.css` + `TextPreview.module.css`）：
   **面板头 38px**（`padding:0 6px 0 16px`、`border-bottom:0.5px border-l3`）+ **搜索框进头部行**（28px/6px 圆角）；
   **树行 13px 正文字体**（改前是 12px 等宽）、`padding:5px 10px`、`gap:6px`、`border-radius:10px`、悬停
   `interactive-bg-hover`、**每层 18px 缩进**（活体实测 10/28/46…）、目录/文件两个内联 SVG 图标（tertiary）、
