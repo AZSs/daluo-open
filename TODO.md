@@ -1227,6 +1227,39 @@ gap36 / active `rgb(103,158,254)`+2px 条 / 发送 34 圆同色 / stats 13/20 �
 
 判据：server 2 + CLI 1 + UI 1；`npm run check` = **2309 passed**。截图 `shots/34`。
 
+## 侧栏第三轮对齐（2026-09-17，用户口径「继续和 dsh 的 web 对比，做样式还原，可参考原型」）（`<hash>`）
+
+并排看活的（真实 dsh `:3080` + 用户自写的纯前端原型 `:5200`）逐块量，改侧栏——它此前是照**原型**抄的，
+与**上游源文件**对不上。**先排掉原型的一个坑**：它的暗色块把 `neutral-bluish-750/800/850/900` 覆盖成了
+浅色值（`specific-sidebar-fill` 在暗色下正是 `bluish-900`）⇒ **暗色下侧栏是白的**（实测像素 249,250,251）。
+dsh 的 static 色阶是主题无关的（我们的快照与判据都证实）⇒ **对比统一放亮色**，暗色仍以上游为准。
+
+- **会话行**（`Rows.module.css` `.sessionRow/.slot/.title/.time`）：32px 单行、圆角 8、`0 8px`；
+  槽 16×20（点居中，槽总在）、标题 14/20（`0 6px 0 4px`）、时间 12/20 tertiary 贴右
+  ——**行里去掉文件名那行**（改前 42px 两行；文件名进 `title` 提示与行菜单）；选中态 = 悬停态
+  （上游 `.selected` 就是 `interactive-bg-hover`，改前是 `--active` + 加粗）。
+- **「⋯」改 `display:none`**（上游 `.rowActions`）：改前 `visibility:hidden` 的 17px 一直占位，
+  时间被挤离右缘（实测行宽 239 vs 上游 256）；补 `:focus-within` 让键盘也能开菜单。
+- **组头去重**：顶上 `.wsgroup` 已写名字与计数，`#sessions` 又画一遍 ⇒ 同屏两行「daluo 40」
+  （活体实测）。改成**活动组不画组头**，别的根（只读并列分组）仍有头。
+- **段头翻面**：上游 `.sectionHeader` = 36px 一行 / gap 4px / `padding-left:4px` / `margin:2px -4px 4px 0`，
+  `.sectionLabel` **无 font-size**（只 `line-height:20px`）⇒ 继承 14px（活体 dsh 实测 14/20）。
+  改前照原型写的 `12/18/500` + `padding:0 8px 6px 12px` **对不上源文件**，按源文件翻正。
+- **「显示归档」**：整宽 `.btn` → 28px 圆图标钮进段头动作簇（与 dsh view-options 同位）；
+  图标钮无文字 ⇒ 状态线索走 `aria-label`/`title`（随开关翻），`aria-pressed` 不变。
+- **搜索框**：32px 一条（原型 `.searchBox` + dsh `.searchInput` 的 13/18）：0.5px `border-l3`、圆角 8、
+  `0 8px`、gap 6 + 14px 放大镜、`button-elevated-fill` 底；输入自己无边框无底色、placeholder 走 tertiary。
+
+判据：4 条值级（段头那条是翻面）+ **变异 6/6 转红**（行高 32→40 / 文件名装回去 / 段标签退回 12/18/500 /
+活动组又画组头 / 描边 0.5→1px / 「⋯」改回 `visibility`），跑完回滚并核 md5 一致。
+`npm run check` = **2312 passed**（+3）。活体同值：槽 x=20 / 标题 x=40（14/20）/ 时间 x=249（12/20 tertiary）、
+行 32px、`#show-archived` 28×28 圆、搜索框 32px 0.5px 描边、段头 36px、`.wsgroup` 34px、无 `.fn`。
+截图 `shots/{35 原型,36 改前,37 改后,39 三段并排}`、`shots/38`（活体 dsh 轨迹参照）。
+
+**顺带量出来的观察（未改，待拍板）**：`/sessions?grouped=1` 把**每个已登记的根**列成一组，
+当前配置里 ~137 个 `daluo-status-*` 残留根 ⇒ 侧栏底部堆 **139 个「（目录不在了）」组头**
+（滚动高度 4207px）。是列表策略问题不是样式：这些根该能删、或「不在了」的不该各占一行。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

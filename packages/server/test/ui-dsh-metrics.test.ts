@@ -1414,17 +1414,106 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(pages).toEqual(['general', 'models', 'plugins'])
   })
 
-  it('★ 侧栏段头：「工作区」12/18/500 tertiary + 一个真动作（＋ = 登记新项目根）', () => {
+  it('★ 侧栏段头：36px 一行、gap 4px、padding-left 4px + 两个真动作（归档开关 / ＋）', () => {
+    // 2026-09-17 第三轮翻面：改前断言的是原型的 12/18/500 + `padding:0 8px 6px 12px`，
+    // 而**上游源文件**（dsh ui-workspace WorkspaceBrowser.module.css）的 .sectionHeader/.sectionLabel 是
+    // 36px 一行、gap 4px、padding-left 4px、非 rail 下 margin 2px -4px 4px 0；.sectionLabel **没有任何
+    // font-size**（只给 line-height:20px）⇒ 继承侧栏的 14px（活体 dsh 实测 14px/20px 也证实）。
     const head = ruleOf('.wsSection')
-    expect(head, '原型 .sectionHeader 的 0 8px 6px 12px').toContain('padding:0 8px 6px 12px')
-    expect(head).toContain('justify-content:space-between')
-    expect(ruleOf('.wsSectionLabel'), '段标签 12/18/500 tertiary').toContain('font-size:12px;font-weight:500;line-height:18px')
-    expect(ruleOf('.wsSectionLabel')).toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(head, 'dsh .sectionHeader 的 36px 一行').toContain('height:36px')
+    expect(head, '动作簇与标题的间距').toContain('gap:4px')
+    expect(head, 'dsh .sectionHeader 的 padding-left').toContain('padding-left:4px')
+    expect(head, 'dsh 非 rail 下的外边距').toContain('margin:2px -4px 4px 0')
+    const label = ruleOf('.wsSectionLabel')
+    expect(label, '上游不给字号 ⇒ 不许再写 12/18/500').not.toContain('font-size')
+    expect(label, '上游 .sectionLabel 的 line-height:20px').toContain('line-height:20px')
+    expect(label).toContain('color:var(--daluo-alias-label-tertiary)')
     expect(html).toContain('<span class="wsSectionLabel">工作区</span>')
-    // ＋ 是**真动作**（打开目录选择器登记新根），不是装饰
+    // 两个都是**真动作**：＋ 打开目录选择器登记新根；归档开关翻查询串（不是装饰按钮）
     expect(html).toContain('id="ws-add"')
     expect(UI_JS).toContain("$('ws-add').onclick = function (e)")
     expect(UI_JS, '＋ 与菜单里「浏览目录…」同一条路').toContain("loadPicker($('wsgroup').title)")
+    expect(ruleOf('.wsSectionActions'), 'dsh .headerActions 的 gap 4px').toContain('gap:4px')
+    // 归档开关进了段头 ⇒ 它得是 28px 圆图标钮（iconButton），不再是整宽的 .btn
+    expect(html).toContain('<button class="iconButton" id="show-archived"')
+    expect(html).not.toContain('<button class="btn" id="show-archived"')
+    // 图标钮没有文字 ⇒ 状态线索必须落到 aria-label/title（两处都要跟着翻）
+    expect(UI_JS).toContain("var 标签 = showArchived ? '隐藏归档' : '显示归档'")
+    expect(UI_JS).toContain("$('show-archived').setAttribute('aria-label', 标签)")
+    expect(UI_JS).toContain("$('show-archived').title = 标签 + '（归档只是从列表里收起来，文件不动）'")
+    expect(UI_JS, '按下的状态仍走 aria-pressed').toContain("$('show-archived').setAttribute('aria-pressed', showArchived ? 'true' : 'false')")
+  })
+
+  it('★ 侧栏会话行：32px 单行 + 16px 状态槽 + 14/20 标题 + 12/20 贴右时间（dsh Rows.module.css）', () => {
+    // 取源：dsh `client/ui-workspace/src/client/rows/Rows.module.css`
+    //   .sessionRow{display:flex;align-items:center;gap:0;border-radius:8px;padding:0 8px} + .sessionRow{height:32px}
+    //   .slot{flex:none;width:16px;height:20px;inline-flex 居中}
+    //   .title{font-size:14px;line-height:20px;margin:0 6px 0 4px}   .time{flex:none;font-size:12px;line-height:20px;tertiary}
+    const row = ruleOf('.sessrow')
+    expect(row, 'dsh .sessionRow 的 32px 单行').toContain('height:32px')
+    const btn = ruleOf('aside button.sess')
+    expect(btn).toContain('height:32px')
+    expect(btn, 'dsh .sessionRow 的圆角与左右内边距').toContain('border-radius:8px')
+    expect(btn).toContain('padding:0 8px')
+    expect(btn, '行高与字号一起走（改前是 13px + 默认行高）').toContain('font-size:14px')
+    expect(btn).toContain('line-height:20px')
+    expect(ruleOf('.sessrow .slot'), 'dsh .slot 的 16×20').toContain('width:16px;height:20px')
+    expect(ruleOf('.sessrow .slot'), '点自己不再带外边距（间距由槽给）').toContain('margin-right:4px')
+    expect(ruleOf('.dot'), '点不占外距').not.toContain('margin-right')
+    expect(ruleOf('.sessrow .stitle')).toContain('text-overflow:ellipsis')
+    expect(ruleOf('.sessrow .stitle'), 'dsh .sessionRow .title 的 margin').toContain('margin-right:6px')
+    const age = ruleOf('.sessrow .age')
+    expect(age, 'dsh .time 的 12/20 tertiary').toContain('font-size:12px')
+    expect(age).toContain('line-height:20px')
+    expect(age).toContain('color:var(--daluo-alias-label-tertiary)')
+    // **行里没有文件名**：文件名进 title 提示与行菜单（改前每行下面挂一行 s-*.jsonl）
+    expect(css, '不再有文件名那行').not.toContain("aside button.sess .fn{")
+    expect(UI_JS).not.toContain("el('span', 'fn', row.name)")
+    expect(UI_JS, '文件名仍做提示').toContain('b.title = row.name')
+    // 选中态 = 悬停态（上游 .sessionRow.selected 就是 interactive-bg-hover，改前是 --active 底 + 加粗）
+    expect(css).toContain('aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}')
+    expect(css).not.toContain('aside button.sess.active{background:var(--active')
+    // 行操作：悬停才出现，且**不占位**（display:none——visibility 会把时间挤离右缘）
+    const more = ruleOf('.sessmore')
+    expect(more, 'dsh .rowActions 的 display:none').toContain('display:none')
+    expect(more).toContain('width:16px')
+    expect(css).toContain('.sessrow:hover .sessmore,.sessrow.menuopen .sessmore,.sessrow:focus-within .sessmore{display:inline-flex}')
+  })
+
+  it('★ 侧栏搜索框：32px 一条（0.5px 描边 / 8px 圆角 / 0 8px / 13px 无框输入）', () => {
+    // 取源：原型 Sidebar.module.css 的 .searchBox（32px / radius 8 / 0.5px l3 / elevated-fill / gap 6 / 0 8px）
+    //       + dsh WorkspaceBrowser.module.css 的 .searchInput{font-size:13px;line-height:18px;border:none;background:transparent}
+    const box = ruleOf('.searchBox')
+    expect(box, '32px 一条').toContain('height:32px')
+    expect(box, '0.5px 描边（不是 1px）').toContain('border:0.5px solid var(--daluo-alias-border-l3)')
+    expect(box).toContain('border-radius:8px')
+    expect(box, '左右 8px 内边距 + 图标与输入之间 6px').toContain('padding:0 8px')
+    expect(box).toContain('gap:6px')
+    expect(box, '底走 elevated-fill').toContain('background:var(--daluo-alias-button-elevated-fill)')
+    const input = ruleOf('.filter')
+    expect(input, '输入自己无边框（边框属于外框——两处都画会看到双线）').toContain('border:0')
+    expect(input).toContain('background:transparent')
+    expect(input, 'dsh .searchInput 的 13/18').toContain('font-size:13px')
+    expect(input).toContain('line-height:18px')
+    expect(input, 'placeholder 走 tertiary').toContain('color:var(--daluo-alias-label-primary)')
+    expect(css, 'placeholder 也得走 token（不能吃浏览器默认灰）').toContain('.filter::placeholder{color:var(--daluo-alias-label-tertiary)}')
+    expect(html, '框里有一枚放大镜').toContain('<svg class="searchIcon"')
+    expect(html, '输入在外框里（框与输入是父子，不是兄弟）').toContain('<div class="searchBox"><svg class="searchIcon"')
+    expect(html).toContain('<input class="filter" id="filter" type="search"')
+  })
+
+  it('★ 活动工作区不再画第二遍组头（顶上那条 .wsgroup 就是它的头）', () => {
+    // 活体实测到的重复：同屏两行「daluo 40」——一行是 .wsgroup（工作区行），一行是 #sessions 里的 .wsgroup-head。
+    // 修法：**活动组不画组头**；别的根（只读并列的分组）仍要头。
+    expect(UI_JS, '组头只在非活动组画').toContain("if (opts.active !== true) {\n      var h = el('div', 'wsgroup-head')")
+    // 工作区行自己带名字与计数（所以它的头不必再画一遍）
+    expect(html).toContain('<span class="wstitle" id="ws-title"></span>')
+    expect(html).toContain('<span class="wscount" id="ws-count"></span>')
+    // dsh .projectRow：34px（与会话行 32px 不同高）、圆角 8、0 8px、gap 6px
+    const ws = ruleOf('.wsgroup')
+    expect(ws, 'dsh .projectRow 的 34px').toContain('height:34px')
+    expect(ws).toContain('padding:0 8px')
+    expect(ws).toContain('border-radius:8px')
   })
 })
 
