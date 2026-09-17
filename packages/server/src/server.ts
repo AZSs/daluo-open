@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
-  AgentRunner, assembleDecisionContext, mergeTools,
+  AgentRunner, assembleDecisionContext, createBuiltinCommandRegistry, mergeTools,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
   EventLog,
   clampFontSize,
@@ -1317,6 +1317,50 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         await log.unregister(entry.workspaceId)
         return json(200, { workspaceId: entry.workspaceId, root: entry.root }, NOSNIFF)
+      }
+
+      /**
+       * 斜杠命令（`spec/commands.md` 决策 1 的 HTTP 面——**原文就写着「与 UI 批次同做」**）：
+       * 用户敲 `/title 新名` 这类**宿主动作**，页面不该把它发给模型（dsh 原文语义
+       * *without sending it to the model*）。
+       *
+       * 与 CLI 的差别只有「谁在调」：命令集是**同一份**（`createBuiltinCommandRegistry`，在 core），
+       * 事件语义（`command/run` + `command/done` 落盘、admission miss 不落事件、settle 不抛）
+       * 也全部由 core 的注册表保证——本面只做「解析会话文件 → 拿单写者的那个 log → 执行 → 回话」。
+       */
+      if (method === 'GET' && url.pathname === '/commands') {
+        return json(200, { commands: createBuiltinCommandRegistry().list().map((c) => ({ name: c.name, description: c.description })) }, NOSNIFF)
+      }
+      if (method === 'POST' && url.pathname === '/command') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { logFile?: unknown; line?: unknown }
+        if (typeof wanted.line !== 'string' || wanted.line.trim() === '') {
+          return json(400, { error: '缺 line（要执行的命令行，形如 /title 新名）', code: 'bad-request' })
+        }
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), typeof wanted.logFile === 'string' ? wanted.logFile : '')
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // **不预建空日志**（本仓红线：没有事件的会话文件会污染列表/搜索/导出）——
+        // 命令是「对已有会话做的事」，会话还不存在就该先在输入框里说话。
+        if (!existsSync(file)) return json(404, { error: '这个会话还没有日志（先发一条消息再敲命令）', code: 'not-found' })
+        // 跑着的会话：**写进同一个 EventLog 实例**（单写者，同 /answer 的口径）——
+        // 另开一份会让正在跑的那轮看不见这次改名/归档。
+        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+        const message = await createBuiltinCommandRegistry().execute(log, wanted.line)
+        if (message === undefined) {
+          // admission miss（名字没注册/形态不对）：core **不落任何事件**，这里如实回 400
+          return json(400, { error: `未知命令：${wanted.line.split(/\s+/)[0]}（GET /commands 看可用命令）`, code: 'unknown-command' })
+        }
+        return json(200, { ok: true, message }, NOSNIFF)
       }
 
       // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。

@@ -1,17 +1,17 @@
 /**
- * Web UI 的第一片（spec/web-ui.md）：把 `/` 的占位页换成**能用**的页面。
+ * Web UI 的第一片（spec/web-ui.md）：把 / 的占位页换成**能用**的页面。
  *
- * 三条纪律：①单文件 + 零构建 + **零外部请求**（CSP 兜住）；②渲染一律 `textContent`（零 innerHTML，
+ * 三条纪律：①单文件 + 零构建 + **零外部请求**（CSP 兜住）；②渲染一律 textContent（零 innerHTML，
  * 事件正文里有工具输出与文件内容）；③**只显示已经真跑的东西**——本页每一样都在 spec 的表里点名端点。
  */
 import { escapeHtml } from './copy.ts'
 import { BRAND_MARK_BOX, BRAND_MARK_PATH, brandFaviconHref, brandMarkSvg } from './brand.ts'
 
-/** 模型下拉的箭头（逐字对 dsh InputBar `.select` 的 chevron data-uri）。命名空间走拼接——
- *  与页面 JS 里 `NS`（safeHref 同一手法）同一条「ui.js 不许出现 http(s) 字面量」的结构门。 */
+/** 模型下拉的箭头（逐字对 dsh InputBar .select 的 chevron data-uri）。命名空间走拼接——
+ *  与页面 JS 里 NS（safeHref 同一手法）同一条「ui.js 不许出现 http(s) 字面量」的结构门。 */
 const CHEVRON = `url("data:image/svg+xml,%3Csvg xmlns='${'http' + '://www.w3.org/2000/svg'}' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`
 
-/** 页面骨架（样式与对 `/ui.js` 的引用；不放内联脚本，好让 CSP 收紧到 `script-src 'self'`）。 */
+/** 页面骨架（样式与对 /ui.js 的引用；不放内联脚本，好让 CSP 收紧到 script-src 'self'）。 */
 export function uiHtml(cwd: string, themeCss = ''): string {
   return `<!doctype html>
 <html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">
@@ -1116,6 +1116,9 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 提示只在**选中行**出现（dsh '.item.active .drillHint' 的机制）：平时不占视觉 */
 .refrow .rhint{display:none;padding:0 5px;border-radius:4px;background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-caption);font-size:11px;line-height:18px}
 .refrow.sel .rhint{display:inline-flex}
+/* 斜杠命令候选：名字走代码字体（它是要**敲**的东西），说明贴右、tertiary（dsh 的 MenuView 同款分栏） */
+.refrow .cname{flex:none;font:13px var(--daluo-font-family-code);color:var(--daluo-alias-label-primary)}
+.refrow .cdesc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-tertiary)}
 /* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
    光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
 textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
@@ -1363,7 +1366,7 @@ body{background:var(--bg,#fff)}
          它是 composer 上方的 dock 卡（与待发队列同一条节奏），不是流里的一条消息。 -->
     <div class="tododock" id="tododock" hidden aria-label="任务"></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
@@ -1491,6 +1494,7 @@ export const UI_JS = `(function () {
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
   var rawBySeq = {} // seq → 事件原文（详情面板的「原始内容」读它；换会话清空——同 seen 的生命周期）
+  var cmdRows = {} // commandId → 那一行正文节点（command/run 起、command/done 接；换会话清空）
   var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
@@ -2869,6 +2873,27 @@ export const UI_JS = `(function () {
     }).catch(function (e) { note('操作失败：' + e) })
   }
 
+  /**
+   * 一个会话的**视图态复位**：换会话与「＋ 新会话」回空态**共用这一处**。
+   *
+   * **为什么必须共用**（2026-09-17 用户实测）：点「＋ 新会话」后空态上还挂着**上一场**的
+   * 「回到最新 ↓」和统计行（2 轮 · 60 步 · 1.5M tok）。根因是复位逻辑散在两处、
+   * 新会话那条只清了三条（stream/title/export）——**散着就一定会再漏**，所以收成一个函数。
+   */
+  function resetSessionView() {
+    stream().textContent = ''
+    seen = new Set(); tools = new Map(); rawBySeq = {}; cmdRows = {}
+    turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null
+    actors = []; feedbackList = []
+    todoList = []; renderTodoDock()
+    isRunning = false; queueItems = []; renderQueue(); syncSend()
+    dropLive()
+    hideAsk(); hideRefs(); hideCmds()
+    resetStats()
+    $('rail').hidden = true
+    $('tobottom').hidden = true
+  }
+
   function subscribe(name, jumpSeq) {
     current = name
     // 记住「刚才在看哪个会话」（**视图态**，存这台浏览器；刷新/重开回到这里——见文件末尾的恢复逻辑）。
@@ -2877,12 +2902,8 @@ export const UI_JS = `(function () {
     rememberSession(name, $('wsgroup').title)
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
-    stream().textContent = ''
-    seen = new Set(); tools = new Map(); rawBySeq = {}; turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null; hideAsk() // 换会话：上一会话的半成品回合不能带过来
-    resetStats() // 统计也是"这个会话"的，不能跨会话累积
-    actors = []; feedbackList = [] // 动作行登记表与反馈表都属于"这个会话"（换会话重来）
+    resetSessionView() // 上一会话的半成品回合/统计/队列/导航条都不能带过来（与「＋ 新会话」共用这一处）
     loadFeedback().then(repaintActions) // 已有的批阅结论要如实显示（不自己推演，问服务端）
-    isRunning = false; queueItems = []; renderQueue(); syncSend() // 队列与运行态都属于上一个会话
     $('export').hidden = true; $('export').removeAttribute('href') // 换会话时先回到「没有可导出的」状态
     // 头部显示**人话名字**（/sessions 的派生标题），文件名退到 tooltip——它仍是 --resume 要用的东西
     $('title').textContent = titleOf[name] || name
@@ -3232,7 +3253,7 @@ export const UI_JS = `(function () {
     svg.appendChild(p)
     return svg
   }
-  /** 图标按钮（dsh .action）：28px 圆、15px 字形、文字在 tooltip/无障碍名里。 */
+  /** 图标按钮（dsh .action）：28px 圆、15px 字形，文字在 tooltip/无障碍名里。 */
   function iconButton(name, label, onclick) {
     var b = el('button', 'act')
     b.type = 'button'
@@ -3845,6 +3866,25 @@ export const UI_JS = `(function () {
     if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question)  // M2-12：就地拍板
     if (ev.type === 'ask/answered') return hideAsk()
     if (ev.type === 'todo/update') { todoList = (ev.todos || []).slice(); renderTodoDock(); return }
+    // 斜杠命令（spec/commands.md 决策 1 的呈现侧）：**从事件渲染**，不是"发完就地插一行"——
+    // 就地插的那行刷新后就没了（它不是派生自真相），而 run/done 两条事件是与日志同寿的。
+    // 配对按 commandId（同 tool call/result 的做法）：run 起一行、done 把结果接上去。
+    if (ev.type === 'command/run') {
+      var cmdRow = el('div', 'sysline')
+      cmdRow.appendChild(el('span', 'syslabel', '斜杠命令'))
+      var cmdText = el('span', 'systext', '/' + (ev.name || '') + (ev.args ? ' ' + ev.args : ''))
+      cmdRow.appendChild(cmdText)
+      cmdRows[ev.commandId] = cmdText
+      return addSeq(cmdRow, ev.seq)
+    }
+    if (ev.type === 'command/done') {
+      var target = cmdRows[ev.commandId]
+      var outcome = ev.outcome || {}
+      var line = outcome.message || (outcome.kind === 'error' ? '执行失败' : '完成')
+      if (target) { target.textContent += ' → ' + line; return addSeq(target.parentNode, ev.seq) }
+      // 重放从中间开始（或 done 比 run 先到）时配不到那一行：如实标出来，不静默丢内容
+      return addSeq(el('div', 'meta', '命令结果（未配到命令行）：' + line), ev.seq)
+    }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
@@ -3909,6 +3949,11 @@ export const UI_JS = `(function () {
     closePicker()
     var prompt = $('prompt').value.trim()
     if (!prompt || $('send').disabled) return
+    // 行首 / + 名字形态 = **宿主命令**，不发给模型（spec/commands.md 决策 1 的页面侧）。
+    // 形态不对的（如 /Users/zhangzhi 这种路径）照旧当普通消息——名字规则是**小写字母开头**，
+    // 大写字母天然被排除，不需要额外特判。
+    var cmd = commandLineOf(prompt)
+    if (cmd !== null) { hideCmds(); return runCommand(cmd.line) }
     // 跑着的时候发的话**进队列**（/chat 会 409：单写者，日志归跑着的那轮写）
     if (isRunning) return enqueueFromComposer(busyActions(prefs.sendWhileBusy).main)
     $('prompt').value = ''
@@ -4419,13 +4464,116 @@ export const UI_JS = `(function () {
     refTimer = setTimeout(function () { refTimer = null; queryRefs() }, 120)
   }
 
-  $('prompt').oninput = function () { autoGrow(); syncSend(); scheduleRefs() }
+  /* ── 斜杠命令菜单（spec/commands.md 决策 1 的页面侧，2026-09-17）──
+     与 @ 提及菜单**同族的浮层**（同一套 .refs/.refrow 尺寸与键盘约定），差别只有两处：
+     候选来自 GET /commands（**一次拉取后缓存**——命令集是装配期的东西，不会中途变），
+     插入的是**命令名**。dsh 的 composer 也是这个位置（Commands 按钮 + / 触发）。 */
+  var cmdAll = null, cmdList = [], cmdIndex = -1, cmdShown = false, cmdTimer = null
+
+  function hideCmds() {
+    cmdList = []
+    cmdIndex = -1
+    cmdShown = false
+    $('cmds').hidden = true
+    $('cmds').textContent = ''
+  }
+
+  function renderCmds() {
+    var box = $('cmds')
+    box.textContent = ''
+    if (cmdList.length === 0) return hideCmds()
+    cmdShown = true
+    box.hidden = false
+    cmdList.forEach(function (c, i) {
+      var row = el('div', 'refrow' + (i === cmdIndex ? ' sel' : ''))
+      row.appendChild(el('span', 'cname', '/' + c.name))
+      row.appendChild(el('span', 'cdesc', c.description || ''))
+      row.appendChild(el('span', 'rhint', '↵ 插入'))
+      row.onclick = function () { acceptCmd(i) }
+      box.appendChild(row)
+    })
+  }
+
+  /** 把候选里的第 i 条**插进输入框**（只插名字，参数由用户接着写——不替他决定参数）。 */
+  function acceptCmd(i) {
+    if (i < 0 || i >= cmdList.length) return hideCmds()
+    var ta = $('prompt')
+    ta.value = '/' + cmdList[i].name + ' '
+    var pos = ta.value.length
+    ta.setSelectionRange(pos, pos)
+    hideCmds()
+    ta.focus()
+    syncSend()
+  }
+
+  /* slash-core:start —— 纯函数区段（命令行的识别规则；判据拿这段源码跑真输入）。 */
+  /** 当前插入符所在的命令名 token（**行首 / + 名字形态**，出现空白就结束——那时在写参数，菜单该收）。
+      名字形态与 core 的注册表同一条规则（小写字母开头、只含小写字母/数字/连字符）：
+      于是 /Users/zhangzhi 这种**路径不会被当成命令**（大写字母不匹配）。 */
+  function activeCmdName(line) {
+    var m = /^\\/([a-z][a-z0-9-]*)?$/.exec(line)
+    return m ? (m[1] || '') : null
+  }
+
+  function queryCmds() {
+    var ta = $('prompt')
+    var caret = ta.selectionStart === null ? ta.value.length : ta.selectionStart
+    var line = ta.value.slice(0, caret).split(NL).pop() || ''
+    var q = activeCmdName(line)
+    if (q === null) return hideCmds()
+    var 画 = function () {
+      cmdList = cmdAll.filter(function (c) { return c.name.indexOf(q) === 0 })
+      cmdIndex = cmdList.length > 0 ? 0 : -1
+      renderCmds()
+    }
+    if (cmdAll !== null) return 画()
+    fetch('/commands').then(function (r) { return r.json() }).then(function (j) {
+      cmdAll = j.commands || []
+      画()
+    }).catch(function () { hideCmds() })
+  }
+
+  function scheduleCmds() {
+    if (cmdTimer !== null) clearTimeout(cmdTimer)
+    cmdTimer = setTimeout(function () { cmdTimer = null; queryCmds() }, 60)
+  }
+
+  /** 命令行形态（**与 core 的注册表同形**）：/name 后面可以跟参数；名字形态不对就不是命令。 */
+  function commandLineOf(text) {
+    var m = /^\\/([a-z][a-z0-9-]*)(\\s[\\s\\S]*)?$/.exec(text)
+    return m ? { name: m[1], line: text } : null
+  }
+
+  /* slash-core:end */
+
+  /**
+   * 执行一条斜杠命令：**不发给模型**（dsh 原文 without sending it to the model）。
+   * 走 POST /command（服务端按同一份 core 注册表执行、事件照 spec/commands.md 落盘）。
+   * 结果作为一行系统提示显示在对话里；改名/归档会改会话列表，故顺带重列一次。
+   */
+  function runCommand(line) {
+    if (current === null) { note('先开一个会话再用命令（命令是对当前会话做的事）'); return }
+    $('prompt').value = ''
+    autoGrow(); syncSend()
+    fetch('/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ logFile: current, line: line }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        // 成功时**不在这里插行**：结果由 command/run + command/done 两条事件渲染
+        //（页面此刻正订阅着当前会话，事件会随流到达；刷新后也还在）。
+        // 失败（400/404）没有事件，才用 note() 说一声。
+        if (!res.ok) { note('命令没跑成：' + (res.j.error || '未知错误')); return }
+        loadSessions() // 改名/归档会改会话列表（标题与分组）：重列一次
+      })
+      .catch(function (e) { note('命令没跑成：' + e) })
+  }
+
+  $('prompt').oninput = function () { autoGrow(); syncSend(); scheduleRefs(); scheduleCmds() }
   // 输入区随内容长高（dsh 的输入区是自适应的）——上限由 CSS 的 max-height 兜
   function autoGrow() { var t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 192) + 'px' }
   // 兜底：键盘 Tab 到输入框时也收起（鼠标点击**不需要**它——浮层不再盖住输入框了）
   $('prompt').onfocus = closePicker
-  $('prompt').onclick = scheduleRefs
-  $('prompt').onblur = function () { setTimeout(hideRefs, 150) } // 让候选行的 onclick 先跑
+  $('prompt').onclick = function () { scheduleRefs(); scheduleCmds() }
+  $('prompt').onblur = function () { setTimeout(function () { hideRefs(); hideCmds() }, 150) } // 让候选行的 onclick 先跑
   /* usage-core:start —— 纯函数区段（测量值的人话读法；判据拿这段源码跑真输入）。 */
   /**
    * token 数的紧凑读法：'18200 → 18.2K'、'950 → 950'、'1500000 → 1.5M'。
@@ -4609,6 +4757,13 @@ export const UI_JS = `(function () {
   $('prompt').onkeydown = function (e) {
     var act = enterAction(e, composingUntil, Date.now())
     if (act === 'ime') return // 组合中：↑↓/Enter/Esc 全归输入法，候选菜单也不抢
+    // 两个浮层同族：**谁开着，键就归谁**（命令菜单优先——它只可能在行首 / 时出现）
+    if (cmdShown && cmdList.length > 0) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); cmdIndex = (cmdIndex + 1) % cmdList.length; return renderCmds() }
+      if (e.key === 'ArrowUp') { e.preventDefault(); cmdIndex = (cmdIndex - 1 + cmdList.length) % cmdList.length; return renderCmds() }
+      if (e.key === 'Escape') { e.preventDefault(); return hideCmds() }
+      if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); return acceptCmd(cmdIndex) }
+    }
     var open = !$('refs').hidden && refList.length > 0
     if (open && e.key === 'ArrowDown') {
       e.preventDefault()
@@ -4675,7 +4830,7 @@ export const UI_JS = `(function () {
     current = null
     // 「新会话」= 我不想回到刚才那条了 ⇒ 连记忆也清掉（否则下次刷新又把它捞回来，与这一下矛盾）
     try { localStorage.removeItem('daluo.session') } catch (e) { /* 隐私模式等 */ }
-    stream().textContent = ''
+    resetSessionView() // **空态也是"会话视图"的一种**：统计/导航/回到最新都必须跟着清（用户实测的漏项）
     showHero('开一个新会话')
     $('title').textContent = ''
     $('export').hidden = true; $('export').removeAttribute('href')

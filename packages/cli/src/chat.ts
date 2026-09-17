@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, CommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
+  AgentRunner, CommandRegistry, createBuiltinCommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { renameSession, setArchived } from '@daluo/core/internal'
@@ -185,38 +185,9 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
  * 走 M1-3 的生命周期 core 助手（校验单一来源在 core，CLI 是薄壳）。
  */
 export function createChatCommandRegistry(): CommandRegistry {
-  const registry = new CommandRegistry()
-  registry.register({
-    name: 'help',
-    description: '列出可用命令',
-    handler: async (ctx) =>
-      ctx.registry.list().map((c) => `/${c.name} — ${c.description}`).join('\n'),
-  })
-  registry.register({
-    name: 'title',
-    description: '修改当前会话标题（/title 新名）',
-    handler: async (ctx) => {
-      await renameSession(ctx.log, ctx.args) // 空 title 是用户错误，core fail loud → done kind:error
-      return `已改名：${ctx.args}`
-    },
-  })
-  registry.register({
-    name: 'archive',
-    description: '归档当前会话',
-    handler: async (ctx) => {
-      await setArchived(ctx.log, true)
-      return '已归档（daluo ls 不再默认列出）'
-    },
-  })
-  registry.register({
-    name: 'unarchive',
-    description: '取消归档当前会话',
-    handler: async (ctx) => {
-      await setArchived(ctx.log, false)
-      return '已取消归档'
-    },
-  })
-  return registry
+  // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
+  // 两个入口各写一份必漂移。这里保留函数名 = CLI 的调用点与判据一字不动。
+  return createBuiltinCommandRegistry()
 }
 
 /** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null；ask.confirm 提供权限确认二次提问；ask.askQuestion 提供问答通道。 */

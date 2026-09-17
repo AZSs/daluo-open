@@ -38,6 +38,7 @@ export type { FoldedAssistantMessage, FoldedSession, FoldedTeam, FoldedUserMessa
 // 注册表是宿主能力面（CLI/未来 HTTP/UI 入口共用）；执行语义（两事件落盘、admission miss、
 // settle）单一来源在 core。内置命令集是产品决策，注册在各入口装配处（core 不内置）。
 export { CommandRegistry } from './session/commands.ts'
+export { createBuiltinCommandRegistry } from './session/builtin-commands.ts'
 export type { CommandContext, CommandDescriptor, CommandHandler, RegisterCommandOptions } from './session/commands.ts'
 
 export { EventLog } from './session/event-log.ts'
