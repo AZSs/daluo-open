@@ -989,6 +989,39 @@ dsh 自己在收紧同一件事），**但否的是那条路线，不是「页�
     （入口清单里还没有它的位置）。spec：`spec/a2-plan-goal.md` 演进7 + A2b/A2b-3 翻面盖章、
     `spec/settings.md` 决策 5（第六行）、`spec/goal.md` 决策 3/5、`spec/scheduler.md` 的 guard 描述。
 
+## 对齐 dsh 外观层（2026-09-17，用户反馈：样式/会话区/轨迹区/文件预览「差太远」）
+
+用户原话：「你这样式和，会话区，轨迹区，工作区的文件预览都和 dsh 差太远了吧，为啥你不能直接先拿他的
+web 端前端代码看看呢」。根因不是差几个颜色：本页此前用的是 **GitHub Primer** 那套（`--fg:#1f2328`、
+`--line:#d0d7de`、`--accent:#0969da`）——得换掉调色语言本身。分四片做，**每片一个提交**：
+
+- [x] **① 设计 token 层（地基）**（`hash 待回填`）——dsh 的 `design-platform.css`（static 73 / alias 79 /
+  specific 11，亮暗各一份）+ `base.css`（两套字体栈、动效）+ `corner-shape.css`（超椭圆曲率）+
+  `scrollbar.css` + `shiki.css`（代码调色板），**用脚本从上游源文件生成**（`.scratch/dsh-style-port/port-tokens.mjs`），
+  只改前缀与选择器名 ⇒ 200+ 条值不可能抄错，以后同步只要重跑脚本 + 看快照 diff。
+  - **过渡层**（旧的 12 个短名一律指向 alias，不许写字面色）⇒ 一次提交换掉整页配色；暗色不再需要单独覆盖短名。
+  - **顺带取回三件机制**：字体栈（code 栈刻意不带裸 monospace，dsh 注释说是 Windows 中文会掉 SimSun）；
+    **对话字号走 dsh 的机制**（`--daluo-content-font-size` + `delta`，行高 `calc(22px + delta)`
+    ——字号与行高一起走，不是比例行高）；滚动条皮肤 + 超椭圆曲率（两道 `@supports` 门，其中滚动条那道**承重**）。
+  - **判据 14 条**（`theme-tokens.test.ts`）：三层 token 逐条对快照（亮暗各 163 条）+ 反向「不许造 dsh 没有的 token」
+    + 字体栈与接线 + 圆角配对 + 两处 @supports 门（按剥注释后的条件清单判）+ 代码调色板 + 过渡层必须是别名；
+    **外部变异 6/6 转红**。两条旧判据随之翻面（18 判字号机制、35 判高亮别名）。
+  - **栽过一次（记档）**：超椭圆曲率把整圆形状改坏（6px 状态点成方块、胶囊两端被削平）。dsh 有一条 spec 专治它
+    （整圆半径必须在自己那条规则里配 `corner-shape: round`）——**连判据带它的判定函数一起借**，补齐 8 条规则。
+    **对照条实测**：未配对的点肉眼可见成方块、胶囊两端被削平（截图入 `.scratch/dsh-style-port/shots/04-*`）。
+  - **诚实边界**：我先用「放大截图」判过两处，其中一处（参数卡片深底）**是看错**——计算样式证明那块 `<pre>`
+    是透明底。可靠顺序是 **计算样式 → 受控对照条 → 肉眼看整页**。
+  - **活体**：亮暗两版整页截图 + 头部胶囊 + 对照条（`.scratch/dsh-style-port/shots/`），
+    计算样式 `--fg`=`alias-label-primary`、胶囊 `corner-shape:round`、8px 圆角 `superellipse(1.5)`。
+- [ ] **② 会话区对齐**：按 dsh `ui-chat/MessageItem.module.css`（348 行）、`ui-conversation/{ConversationRoot,InputBar,QueueDock}.module.css`
+  取度量——消息行（时间/动作行位置、间距、`--dsh-content-font-size` 与 `-secondary` 两档字号、气泡半径）、
+  输入栏（393 行：内边距、圆形发送键、@ 提及菜单）、队列 dock。**逐条取度量，不靠眼看**。
+- [ ] **③ 轨迹区对齐**：dsh `ui-trajectory/{TrajectoryTable,TrajectoryTimeline}.module.css`（1773 + 327 行）
+  + `ui-tool/ToolRow.module.css`（357 行）——工具行的高度/分隔/状态图标、时间线的分组与缩进、
+  表格式轨迹的列宽与对齐（我们的 `/trajectory` 是一张表）。
+- [ ] **④ 文件预览 / 工作区面板对齐**：dsh `ui-sidebar-documentpreview/TextPreview.module.css`（305 行）
+  + `ui-workspace/{WorkspaceBrowser,Rows}.module.css`（505 + 368 行）——行高/图标位/缩进/选中态/预览排版。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
