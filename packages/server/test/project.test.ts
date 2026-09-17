@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { WorkspaceLog, findWorkspaceByRoot } from '@daluo/core/internal'
+import { WorkspaceLog, findWorkspaceByRoot, globalSettingsFile, globalWorkspaceRegistryFile } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -54,6 +54,12 @@ async function startServer(cwd: string, llmDelayMs = 0): Promise<Handle> {
 
 async function get(h: Handle, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await fetch(`${h.base}${path}`, { headers: { cookie: h.cookie } })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+async function post(h: Handle, path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${h.base}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+  })
   return { status: res.status, body: (await res.json()) as Record<string, unknown> }
 }
 async function switchTo(h: Handle, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -299,6 +305,101 @@ describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => 
       // 错误按服务端 code 显示（切不动时要说清是越界还是忙）
       expect(js).toContain("res.j.code")
       expect(() => new Function(js)).not.toThrow()
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+/**
+ * 工作区登记的**卫生**（2026-09-17 事故：用户真实 `~/.config/daluo/workspaces.jsonl` 里攒了
+ * 143 个 `daluo-status-*` 死根，侧栏被「（目录不在了）」铺满一屏）。
+ *
+ * 根因两条，这一节各钉一条：
+ * ① **自动登记**（`GET /workspaces` / `GET /sessions?grouped=1` 会把活动根补进注册表）
+ *    连系统临时目录都收 ⇒ 测试拿 `mkdtemp()` 起的服务每跑一次就写一个死根进**真实配置**。
+ *    规则：**自动登记只收非临时目录**（显式选择照收——那是用户显式挑的项目）。
+ * ② 死根没有**移除入口** ⇒ 只能手改 jsonl。core 的 `unregister`（墓碑事件）早就有，这一片接上端点。
+ */
+describe('工作区登记的卫生（自动登记不收临时目录 + 能移除）', () => {
+  it('★ shouldAutoRegister：临时目录不收（含边界：/tmp 自己、同名前缀不误伤、非临时放行）', async () => {
+    const { shouldAutoRegister } = await import('../src/server.ts')
+    expect(shouldAutoRegister('/tmp/x', '/tmp')).toBe(false)
+    expect(shouldAutoRegister('/tmp', '/tmp')).toBe(false)
+    expect(shouldAutoRegister('/private/var/folders/zz/T/daluo-status-abc', '/private/var/folders/zz/T')).toBe(false)
+    // **不许按前缀子串判**：/tmpfoo 不在 /tmp 里（差一个分隔符就是另一个目录）
+    expect(shouldAutoRegister('/tmpfoo/x', '/tmp')).toBe(true)
+    expect(shouldAutoRegister('/home/me/proj', '/tmp')).toBe(true)
+    // tmpRoot 取不到（realpath 失败）→ 放行：这条是**防污染**的便利，不该反过来拦住功能
+    expect(shouldAutoRegister('/anywhere', undefined)).toBe(true)
+  })
+
+  it('★ 真跑：临时目录当 cwd ⇒ **不登记**进注册表（注册表仍是空的）', async () => {
+    const home = await tempHome()
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'daluo-ws-guard-')))
+    dirs.push(dir)
+    // 隔离断言（先证明隔离生效，再看行为）：用户级目录确实落在临时 HOME 里
+    expect(globalSettingsFile(), '隔离生效：设置落在临时 HOME').toContain(home)
+    const h = await startServer(dir)
+    try {
+      // 两条自动登记路径都走一遍
+      expect((await get(h, '/workspaces')).status).toBe(200)
+      expect((await get(h, '/sessions?grouped=1')).status).toBe(200)
+      const file = globalWorkspaceRegistryFile()
+      expect(existsSync(file), '注册表文件根本没被写').toBe(false)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 真跑：非临时目录当 cwd ⇒ 照旧自动登记（这条规则不许把功能一起关掉）', async () => {
+    await tempHome()
+    // 项目根**必须在系统临时目录之外**——临时 HOME 本身在 /tmp 下，拿它当项目根会被这条规则一起挡掉
+    // （第一版就是这么写的、当场红了）。用仓库根当项目：它不在 /tmp，而**写出来的注册表**仍落在
+    // 临时 HOME 里（配置面隔离，项目面不受影响）。
+    const proj = await realpath(process.cwd())
+    const h = await startServer(proj)
+    try {
+      expect((await get(h, '/workspaces')).status).toBe(200)
+      const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+      expect(findWorkspaceByRoot(log.state, await realpath(proj)), '非临时根照旧登记').toBeDefined()
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ /workspaces 回 workspaceId（菜单靠它认人）+ /workspaces/unregister 真注销', async () => {
+    await tempHome()
+    const home = process.env.HOME!
+    const a = join(home, 'projA')
+    const b = join(home, 'projB')
+    await mkdir(a, { recursive: true })
+    await mkdir(b, { recursive: true })
+    const h = await startServer(a)
+    try {
+      // 显式切到 B ⇒ B 被登记（显式选择**照收**，不受临时目录那条限制）
+      const sw = await switchTo(h, b)
+      expect(sw.status).toBe(200)
+      const ws = await get(h, '/workspaces')
+      const list = ws.body.workspaces as { name: string; root: string; workspaceId: string; active?: boolean }[]
+      expect(list.some((w) => w.workspaceId), '每条都带 workspaceId').toBe(true)
+      const 目标B = list.find((w) => w.root === (sw.body.root as string))!
+      expect(目标B.workspaceId).not.toBe('active')
+      // **当前工作区不许注销**（抹掉「我正在这儿」）
+      const busy = await post(h, '/workspaces/unregister', { workspaceId: 目标B.workspaceId })
+      expect(busy.status).toBe(409)
+      // 切回 A，再注销 B
+      expect((await switchTo(h, a)).status).toBe(200)
+      const ok = await post(h, '/workspaces/unregister', { workspaceId: 目标B.workspaceId })
+      expect(ok.status).toBe(200)
+      const after = (await get(h, '/workspaces')).body.workspaces as { workspaceId: string }[]
+      expect(after.some((w) => w.workspaceId === 目标B.workspaceId), '注销后不再出现在菜单里').toBe(false)
+      // 墓碑语义：登记表里进了 unregistered（不是删事件）
+      const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+      expect(log.state.unregistered.some((w) => w.workspaceId === 目标B.workspaceId)).toBe(true)
+      // 坏输入：缺 id / 不存在的 id
+      expect((await post(h, '/workspaces/unregister', {})).status).toBe(400)
+      expect((await post(h, '/workspaces/unregister', { workspaceId: 'w-nope' })).status).toBe(404)
     } finally {
       await h.close()
     }

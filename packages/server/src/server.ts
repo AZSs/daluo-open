@@ -14,7 +14,8 @@ import { Readable } from 'node:stream'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { join, basename } from 'node:path'
+import { join, basename, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
@@ -303,18 +304,39 @@ const MAX_PAGE_LIMIT = 1000
  * **一条坏日志不中断整表**（同 `daluo ls` 的容错）：restore 失败的仍列出，只是没有标题。
  */
 /**
+ * 自动登记只收**非系统临时目录**里的根。
+ *
+ * **这条规则是事故换来的**（2026-09-17）：本机真实 `~/.config/daluo/workspaces.jsonl` 里攒了
+ * **143 个 `daluo-status-*` 死根**，全是测试拿 `mkdtemp()` 起的服务 + `GET /sessions?grouped=1`
+ * 自动登记活动根攒出来的 —— 临时目录登进注册表**注定**变死根（目录随测试消失），
+ * 而它会把侧栏铺成一屏「（目录不在了）」。所以：**注册表只在工作区里收持久目录**，
+ * 临时根照旧能用（会话、切根都正常），只是**不留档**。
+ *
+ * 纯函数、显式入参（`tmpRoot` 由调用方 realpath 后传），判据直接喂两种输入。
+ */
+export function shouldAutoRegister(root: string, tmpRoot: string | undefined): boolean {
+  if (tmpRoot === undefined || tmpRoot === '') return true
+  const t = tmpRoot.endsWith(sep) ? tmpRoot : tmpRoot + sep
+  return !(root === tmpRoot || root.startsWith(t))
+}
+
+/**
  * 把**当前活动根**补进工作区登记表（幂等：`WorkspaceLog.create` 对同 root 不重复写）。
  *
  * 为什么需要：启动时用的根（`--cwd`/设置/cwd 决定的那个）**不一定会被登记**，
  * 于是它只活在 `activeRoot` 里——用户一旦切到别的项目，菜单/侧栏里就再也找不到它了
  * （实测：切换到 proj2 之后 `/workspaces` 只剩 proj2，回不去）。自动登记让「打开过的工作区」
  * 与菜单一致，也让「切回去」永远可行。
+ *
+ * `configDir` 是**注入口**（同 `DaluoServerOptions.configHome`）：测试不注入的话，这一句写的
+ * 就是用户真实的注册表——上面那条事故的机制正是它。
  */
-async function ensureActiveRootRegistered(root: string): Promise<void> {
+async function ensureActiveRootRegistered(root: string, configDir: string): Promise<void> {
   try {
     const real = await realpathOrUndefined(root)
     if (real === undefined) return
-    const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+    if (!shouldAutoRegister(real, await realpathOrUndefined(tmpdir()))) return
+    const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir))
     if (findWorkspaceByRoot(log.state, real) !== undefined) return
     await log.create({ root: real, title: projectNameOf(real) })
   } catch {
@@ -419,9 +441,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 于是用户在界面里选的项目**重启就丢**（设置记着 A、实际服务 B，这才是真惊吓）。
    * 现在 `serve` 只在用户给了 `--cwd` 时才传目录；没给时按设置走。
    */
+  /**
+   * 用户级目录的**唯一入口**（凭证 / 设置 / 工作区注册表都从它派生）。
+   * 注入口就是 `opts.configHome`——测试必须注入，否则这些写操作落的是**用户真实配置**
+   * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
+   */
+  const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
   const 记住的工作区 = ((): string | undefined => {
     try {
-      const saved = stringSetting(loadSettingsSync(globalSettingsFile()), SETTING_ACTIVE_WORKSPACE_ROOT)
+      const saved = stringSetting(loadSettingsSync(globalSettingsFile(configDir())), SETTING_ACTIVE_WORKSPACE_ROOT)
       return saved !== undefined && existsSync(saved) ? saved : undefined
     } catch {
       return undefined // 设置坏了就当没记过（起点值不值得让服务起不来）
@@ -539,7 +567,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         /* 读不回来就当没有：退回设置/客户端，不因为一条坏日志开不了会话 */
       }
     }
-    const settings = await loadSettings(globalSettingsFile())
+    const settings = await loadSettings(globalSettingsFile(configDir()))
     const configured = stringSetting(settings, SETTING_MODEL_DEFAULT)
     if (configured !== undefined) return { model: configured, source: 'settings' }
     return { model: llmRef.model, source: 'client' }
@@ -707,7 +735,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             planMode: opts.planMode ?? 'auto',
             // 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**——设置面板那行为准，
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
-            requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile())).values[SETTING_UI_GOAL_MODE]) === 'on',
+            requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
             enableWorkflow: true,
             enableTeam: true,
@@ -1075,7 +1103,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
           }
         }
-        const settings = await loadSettings(globalSettingsFile())
+        const settings = await loadSettings(globalSettingsFile(configDir()))
         const known = stringListSetting(settings, SETTING_MODELS_KNOWN) ?? []
         const { model: current, source } = await modelFor(sessionFile)
         let providerModels: string[] = []
@@ -1155,7 +1183,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         let defaultSaved = true
         try {
-          const settingsFile = globalSettingsFile()
+          const settingsFile = globalSettingsFile(configDir())
           await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_MODEL_DEFAULT, model))
         } catch {
           defaultSaved = false // 选择已落日志（真相在），默认没存上要如实说
@@ -1170,10 +1198,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       }
       // 项目（工作区）选择与切换（spec/settings.md 决策 2/3）：让用户自己选目录，**选中即登记 + 记住 + 当场生效**。
       if (method === 'GET' && url.pathname === '/workspace') {
-        const settings = await loadSettings(globalSettingsFile())
+        const settings = await loadSettings(globalSettingsFile(configDir()))
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
         const real = await realpathOrUndefined(activeRoot)
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         return json(200, {
           root: activeRoot,
           name: projectNameOf(activeRoot),
@@ -1187,18 +1215,21 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
        * 只回名字与根（回绝对路径是有意的：这是「选项目」，路径就是产品本身，同 `/fs-dirs`）。
        */
       if (method === 'GET' && url.pathname === '/workspaces') {
-        await ensureActiveRootRegistered(activeRoot)
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        await ensureActiveRootRegistered(activeRoot, configDir())
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         const real = await realpathOrUndefined(activeRoot)
-        const 已登记 = log.state.workspaces.map((w) => ({ name: w.title, root: w.root }))
+        // `workspaceId` **必须回**：菜单里「移除登记」要靠它（`workspace/unregistered` 按 id 认人）。
+        // 活动根合成的那个条目不是登记项（id 用 'active' 占位）⇒ 页面对它**不给**移除动作。
+        const 已登记 = log.state.workspaces.map((w) => ({ workspaceId: w.workspaceId, name: w.title, root: w.root }))
         // **把活动根并进来**（启动时用 `cwd`/设置的那个根不一定会被登记）：菜单里否则连「当前」都不出现，
         // 而它是用户最该看到的一项。列表语义 = 「可切换的根」= 已登记 ∪ 当前。
         const 合并 = real === undefined || 已登记.some((w) => w.root === real)
           ? 已登记
-          : [{ name: projectNameOf(activeRoot), root: real }, ...已登记] // 用**规范路径**（登记表里存的也是它，比较才一致）
+          : [{ workspaceId: 'active', name: projectNameOf(activeRoot), root: real }, ...已登记] // 用**规范路径**（登记表里存的也是它，比较才一致）
         return json(200, {
           active: activeRoot,
           workspaces: 合并.map((w) => ({
+            workspaceId: w.workspaceId,
             name: w.name,
             root: w.root,
             active: real !== undefined && w.root === real,
@@ -1210,7 +1241,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 浏览面（spec/settings.md 决策 2）：**只列目录**、限定在允许根内、空路径 = 第一个根（缺省 HOME）。
       // 本面按设计回吐绝对路径（选项目要的就是路径），与 `/files` 那条「绝不回绝对路径」的纪律不冲突。
       if (method === 'GET' && url.pathname === '/fs-dirs') {
-        const settings = await loadSettings(globalSettingsFile())
+        const settings = await loadSettings(globalSettingsFile(configDir()))
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
         try {
           return json(200, await listChildDirs(roots, url.searchParams.get('path') ?? ''), NOSNIFF)
@@ -1234,7 +1265,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if (channels.size > 0) {
           return json(409, { error: '有会话在跑：切项目会拆掉它正在用的资源，等它结束再切', code: 'busy' })
         }
-        const settingsFile = globalSettingsFile()
+        const settingsFile = globalSettingsFile(configDir())
         const settings = await loadSettings(settingsFile)
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
         let target: string
@@ -1245,7 +1276,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(status, errBody, NOSNIFF)
         }
         // 顺序有讲究：**先登记、再写设置、最后切换**——任何一步失败都不会留下「记住了但没登记」的半截状态
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         const created = await log.create({ root: target, title: projectNameOf(target) })
         await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
@@ -1256,6 +1287,36 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           registered: true,
         }, NOSNIFF)
       }
+      /**
+       * 注销一条工作区登记（core 的 `WorkspaceLog.unregister` 早就有，2026-09-17 接上面）。
+       * **为什么必须给这个入口**：删掉/搬走的目录会一直挂在菜单里（本次事故：143 个测试残留根），
+       * 没有移除入口的话用户只能去手改 `workspaces.jsonl`。注销是**墓碑**（`workspace/unregistered` 事件），
+       * 同 root 之后再登记会得到新 id——与 core 的口径一致，本面不另立语义。
+       * 活动根不许注销（那等于把「我正在这儿」抹掉；切到别处再注销）。
+       */
+      if (method === 'POST' && url.pathname === '/workspaces/unregister') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { workspaceId?: unknown }
+        if (typeof wanted.workspaceId !== 'string' || wanted.workspaceId === '') {
+          return json(400, { error: '缺 workspaceId（要注销的登记项，见 GET /workspaces）', code: 'bad-request' })
+        }
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const entry = log.state.workspaces.find((w) => w.workspaceId === wanted.workspaceId)
+        if (entry === undefined) return json(404, { error: '没有这条登记（可能已经注销过）', code: 'not-found' })
+        const real = await realpathOrUndefined(activeRoot)
+        if (real !== undefined && entry.root === real) {
+          return json(409, { error: '这是当前工作区：先切到别处再注销', code: 'busy' })
+        }
+        await log.unregister(entry.workspaceId)
+        return json(200, { workspaceId: entry.workspaceId, root: entry.root }, NOSNIFF)
+      }
+
       // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。
       // 候选是「辅助」：路径门与遍历纪律都在 refs.ts（起点复用 M2-3 那道门、子项不跟随软链）。
       if (method === 'GET' && url.pathname === '/refs') {
@@ -1702,7 +1763,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
        * 网页可写的开关是个安全决定，不该顺手加进来（要加得单独拍板）。
        */
       if (method === 'GET' && url.pathname === '/settings') {
-        const file = globalSettingsFile()
+        const file = globalSettingsFile(configDir())
         const settings = await loadSettings(file)
         return json(200, {
           file,
@@ -1723,7 +1784,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         let body: unknown
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
         const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
-        const file = globalSettingsFile()
+        const file = globalSettingsFile(configDir())
         let settings = await loadSettings(file)
         // 只认这四个键（**白名单**，不是「有什么写什么」）；值一律归一化，手改坏的值也能读回来
         if ('theme' in patch) settings = setSetting(settings, SETTING_UI_THEME, normalizeTheme(patch.theme))
@@ -1791,8 +1852,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
        */
       if (method === 'GET' && url.pathname === '/sessions' && url.searchParams.get('grouped') === '1') {
         const includeArchived = url.searchParams.get('archived') === '1'
-        await ensureActiveRootRegistered(activeRoot)
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile())
+        await ensureActiveRootRegistered(activeRoot, configDir())
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         const real = await realpathOrUndefined(activeRoot)
         // **把活动根并进来**（同 `/workspaces`）：启动时用的根不一定被登记过，
         // 不并的话侧栏里连「我正在这个项目里」那一组都不出现。
@@ -1808,7 +1869,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 只对**活动根**传运行态供给。注：这条守卫今天**不可观测**（runningOf 按完整路径查，
             // 别的根的文件不可能命中），它是防御性的——若将来把键改成 basename，它能挡住
             // 「拿甲根的状态说乙根的事」。**别把它当成有判据覆盖**（变异②就是绿的那条）。
-            const all = await sessionSummaries(w.root, active ? runningOf : undefined, active ? orderOfRoot(await loadSettings(globalSettingsFile()), w.root) : undefined)
+            const all = await sessionSummaries(w.root, active ? runningOf : undefined, active ? orderOfRoot(await loadSettings(globalSettingsFile(configDir())), w.root) : undefined)
             return {
               name: w.title, root: w.root, active, exists: true,
               sessions: all
@@ -1828,7 +1889,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // **缺省排除归档**，否则「归档了还在列表里」看起来就是坏的）
       if (method === 'GET' && url.pathname === '/sessions') {
         const includeArchived = url.searchParams.get('archived') === '1'
-        const all = await sessionSummaries(activeRoot, runningOf, orderOfRoot(await loadSettings(globalSettingsFile()), activeRoot))
+        const all = await sessionSummaries(activeRoot, runningOf, orderOfRoot(await loadSettings(globalSettingsFile(configDir())), activeRoot))
         return json(200, {
           sessions: all
             .filter((r) => includeArchived || r.archived !== true)
@@ -1845,7 +1906,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
        * 排序时按名字命中，命不中的自然被忽略。
        */
       if (url.pathname === '/sessions/order' && (method === 'GET' || method === 'POST')) {
-        const settingsFile = globalSettingsFile()
+        const settingsFile = globalSettingsFile(configDir())
         const stored = normalizeSessionOrder((await loadSettings(settingsFile)).values[SETTING_UI_SESSION_ORDER])
         if (method === 'GET') return json(200, { order: stored[activeRoot] ?? [] }, NOSNIFF)
         const raw = await request.text()

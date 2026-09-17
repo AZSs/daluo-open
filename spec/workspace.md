@@ -111,6 +111,32 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 `seq` 取**末条 +1**（不是 `events.length + 1`）：日志被外部写坏留了跳号（`1,2,4`）时，后者会造出重复 `seq`
 （自审实测）。这条同样是「外部写坏」边界上的防御，不是常态路径。
 
+### 决策 7：自动登记**只收非系统临时目录**；注销（`unregister`）接上 HTTP 面（2026-09-17）
+
+**事故**：用户真实 `~/.config/daluo/workspaces.jsonl` 里攒了 **147 行 / 146 条登记，其中 143 条是
+`daluo-status-*` 死根**（只有 2 条是活的：本项目 + changxi），侧栏被「（目录不在了）」铺满一屏
+（用户截图问「这么丑的吗」）。根因两条，各有一条修法：
+
+1. **一个 GET 在写用户配置**：`GET /workspaces` 与 `GET /sessions?grouped=1` 会调
+   `ensureActiveRootRegistered(activeRoot)` 把活动根补进注册表；而测试拿 `mkdtemp()` 的临时目录起服务
+   ⇒ **每跑一次测试就往用户真实注册表里写一个死根**（143 次）。临时目录登进去**注定**变死根（目录随测试消失）。
+   **规则**：自动登记只收**非系统临时目录**的根（`tmpdir()` 之内一律不收）；
+   **显式登记照收**（`POST /workspace` 是用户显式挑的项目——他要登记 /tmp 也是他的选择）。
+   纯函数 `shouldAutoRegister(root, tmpRoot)`：**按路径段判，不按前缀子串**（`/tmpfoo` 不在 `/tmp` 里）。
+2. **死根没有移除入口** ⇒ 只能手改 jsonl。core 的 `WorkspaceLog.unregister`（`workspace/unregistered` 墓碑）
+   早就存在，**属于「已实现未接线」**。接上 `POST /workspaces/unregister`：按 `workspaceId`；
+   当前工作区 409 明拒（那等于抹掉「我正在这儿」）；未知 id 404、缺 id 400；
+   `GET /workspaces` 现在**回 `workspaceId`**（菜单靠它认人；活动根那条是合成条目，id 是 `'active'`）。
+   **注销是墓碑不是删除**：同 root 之后再登记得到新 id（决策 1 的口径，本面不另立语义）。
+
+**配套（注入口扩到用户级目录）**：`DaluoServerOptions.configHome` 此前只覆盖凭证；
+现在 `globalSettingsFile(dir)` / `globalWorkspaceRegistryFile(dir)` 都收这个入参，
+服务端所有读写都走 `configDir()`（= `opts.configHome ?? userConfigDir(process.env)`）——
+**用户级状态一个入口**，测试要能整套换根（这也是判据能把"往哪写"钉死的前提）。
+
+**清理**（用产品自己的机制，不手改文件）：对 143 条 `daluo-status-*` 逐条 `unregister`（追加墓碑），
+`146 → 3` 条活跃登记；备份在 `/tmp/workspaces.jsonl.bak-*`。
+
 ## Testing 判据
 
 **单元（core）**

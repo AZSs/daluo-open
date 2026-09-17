@@ -625,8 +625,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // **隔离 HOME**：工作区登记表在 `<HOME>/.config/daluo/` 下，不隔离就会读到**本机真实的**登记表，
     // 于是「活动根排最前」这种断言会被别人的工作区搅乱（同日的教训：碰 HOME 的判据必须先隔离）。
     const realHome = process.env.HOME
-    if (!join(dir, 'home').startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
-    process.env.HOME = join(dir, 'home')
+    // 假 HOME **就设成项目根自己**：这样「允许浏览的根」= [dir]，`POST /workspace` 才能把当前这个根
+    // **显式登记**上（2026-09-17 翻面后要两个登记根，而自动登记已经不收临时目录了）。
+    // 设成 `dir/home` 时 dir 在允许根之外，显式登记会被那道门 400 拦下。
+    if (!dir.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
+    process.env.HOME = dir
     const h = await startServer(dir)
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
@@ -651,7 +654,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(单组.groups.length).toBe(1)
       expect(单组.groups[0]!.active, '登记表空时也把活动根列出来（否则菜单/分组里连当前都没有）').toBe(true)
       expect(await realpath(单组.groups[0]!.root)).toBe(await realpath(dir))
-      // **两个工作区**才让「排最前 / 只读列出」这两条承重：切到另一个根（顺带把它登记上）。
+      // **2026-09-17 翻面**：`dir` 在系统临时目录里 ⇒ **自动登记不收它**（这条规则是事故换来的：
+      // 本机真实注册表攒了 143 个测试临时根）。所以「列出活动根」这一半照旧成立（上面的断言），
+      // 但「切走之后它还留在菜单里」这一半对临时根**不再成立**——要两个登记根就得**显式**登记：
+      // 先显式登记自己那个根（POST /workspace 到活动根 = 登记 + 原地切换），再切到第二个。
+      const 自己 = await fetch(`${h.base}/workspace`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify({ path: dir }) })
+      expect(自己.status, '显式登记照收（不受临时目录那条限制——那是用户显式挑的项目）').toBe(200)
       // 注意放在**假 HOME 之内**：切换目标要过「允许浏览的根」那道门（缺省 `[$HOME]`），
       // 放到外面会被 400 拦下——那道门是对的，是判据自己站错了地方。
       const 第二 = join(dir, 'home', 'proj2')
@@ -666,7 +674,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(await realpath(分组.groups[1]!.root), '另一个根也如实列出').toBe(await realpath(dir))
       const 菜单2 = (await (await fetch(`${h.base}/workspaces`, { headers: { cookie: h.cookie } })).json()) as { active: string; workspaces: { root: string; active: boolean }[] }
       expect(await realpath(菜单2.active), '报的就是活动根（macOS 上 /var 与 /private/var 是同一处，按规范路径比）').toBe(await realpath(第二))
-      expect(菜单2.workspaces.length, '菜单里两个根都在（一个是切换过去的）').toBe(2)
+      expect(菜单2.workspaces.length, '菜单里两个根都在（两个都是显式登记的）').toBe(2)
       expect(菜单2.workspaces.filter((w) => w.active === true).length).toBe(1)
     } finally {
       await h.close()
@@ -1639,3 +1647,37 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
       await h.close()
     }
   }, 60_000)
+
+describe('侧栏：死工作区收拢 + 移除登记（2026-09-17 事故的呈现侧）', () => {
+  const html = uiHtml('', '')
+  const fs = require('node:fs') as typeof import('node:fs')
+  const js = fs.readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+
+  it('★ 「目录不在了」收成一行：计数如实、可展开收起、展开态只在内存（不写偏好）', () => {
+    expect(html).toContain('.wsdead{')
+    expect(uiJs(), '收拢行的文案带真实条数').toContain("'另有 ' + 死的.length + ' 个工作区目录不在了'")
+    expect(uiJs(), '它是按钮 ⇒ 要能展开（aria-expanded 跟着翻）').toContain("head.setAttribute('aria-expanded', 死根展开 ? 'true' : 'false')")
+    expect(uiJs(), '点一下展开/收起（重画列表）').toContain('head.onclick = function () { 死根展开 = !死根展开; loadSessions() }')
+    expect(uiJs(), '展开态是**页面作用域的变量**（刷新回收起 —— 它是临时想看，不是偏好）').toMatch(/var 死根展开 = false/)
+    expect(js, '不许把它写进 localStorage（那不是偏好）').not.toContain("localStorage.setItem('daluo.wsDead")
+    // 收拢只对 exists===false 的组；活着的组照旧照常列（阳性对照：别把活组也吞了）
+    expect(uiJs(), '分拣：死的收、活的照列').toContain('var 死的 = groups.filter(function (g) { return g !== active && g.exists === false })')
+    expect(uiJs()).toContain('活的.forEach(function (g) {')
+    expect(uiJs(), '展开后才逐个画').toContain('if (死根展开) 死的.forEach(function (g) {')
+  })
+
+  it('★ 工作区菜单能「移除登记」：只给真登记项、当前那条不给、走真端点', () => {
+    expect(uiJs(), '只对真登记项（活动根那条是合成的，id 是 active）').toContain("if (w.workspaceId && w.workspaceId !== 'active' && w.active !== true) {")
+    expect(uiJs(), '走真端点').toContain("fetch('/workspaces/unregister', { method: 'POST'")
+    expect(uiJs(), '删完重画菜单（否则还列着刚删掉的那条）').toContain('toggleWorkspaceMenu(); toggleWorkspaceMenu()')
+    expect(uiJs(), '**侧栏列表也要重画**（只重画菜单的话，刚移除的那一组还挂在侧栏里——活体实测）').toContain("toggleWorkspaceMenu(); toggleWorkspaceMenu(); loadSessions()")
+    expect(html, '悬停才出现（不占位）').toContain('.wsmenu .wsmrow:hover button.wsmdel')
+    expect(html, '选择器要压得过 .wsmenu button（那条更特指）').toContain('.wsmenu button.wsmdel{')
+    expect(uiJs(), '移除的是登记、不是目录（提示里说清）').toContain('目录里的会话文件不动')
+  })
+})
+
+/** 页面脚本（UI_JS）——判据里要看它的形状时用它，别再另读一份。 */
+function uiJs(): string {
+  return UI_JS
+}
