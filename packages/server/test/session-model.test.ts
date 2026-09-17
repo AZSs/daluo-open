@@ -251,7 +251,9 @@ describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
       expect(html).toContain('<select id="model"')
-      expect(html, '模型钮在 composer 按钮行里（不再挂全局头部）').toContain('<div class="trailing"><select id="model"')
+      // 2026-09-17 翻面：trailing 组里现在先放上下文用量芯片、再放模型钮 —— 按**意图**判
+      //（「在 composer 的按钮行里」），不按"紧邻"判（相邻关系会被旁边新增的东西顺走）。
+      expect(html, '模型钮在 composer 按钮行里（不再挂全局头部）').toMatch(/<div class="trailing">[^]*?<select id="model"/)
       expect(js).toContain("fetch('/models'")
       expect(js).toContain("fetch('/session-model'")
       expect(js).toContain('function loadModels')
