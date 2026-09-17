@@ -6,6 +6,10 @@
  */
 import { escapeHtml } from './copy.ts'
 
+/** 模型下拉的箭头（逐字对 dsh InputBar `.select` 的 chevron data-uri）。命名空间走拼接——
+ *  与页面 JS 里 `NS`（safeHref 同一手法）同一条「ui.js 不许出现 http(s) 字面量」的结构门。 */
+const CHEVRON = `url("data:image/svg+xml,%3Csvg xmlns='${'http' + '://www.w3.org/2000/svg'}' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`
+
 /** 页面骨架（样式与对 `/ui.js` 的引用；不放内联脚本，好让 CSP 收紧到 `script-src 'self'`）。 */
 export function uiHtml(cwd: string, themeCss = ''): string {
   return `<!doctype html>
@@ -671,6 +675,13 @@ header .btn svg{vertical-align:-2px;margin-right:.25rem}
 .hero .hero-mark{width:3rem;height:3rem;border-radius:1rem;background:linear-gradient(135deg,var(--daluo-alias-state-business-primary),transparent 70%);opacity:.16}
 .hero h2{margin:0;font-size:1.05rem;color:var(--daluo-alias-label-primary);font-weight:600}
 .hero .hero-chips{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+/* ── 空态居中（对 dsh ConversationRoot 的 '[data-phase='hero'] .scrollBody{justify-content:center}'，
+   2026-09-17）：没选会话时 composer 与 hero 一起**垂直居中**（不是 hero 在左上、卡片钉在底部）。
+   'padding-bottom:32px' 让整组浮在中心上方一点（dsh 的 .composerHero 同款）。 */
+section[data-hero="1"]{justify-content:center;gap:8px;padding-bottom:32px}
+section[data-hero="1"] .streamwrap{flex:0 0 auto}
+section[data-hero="1"] #stream{overflow:visible;padding:0}
+section[data-hero="1"] .hero{flex:none;padding:0 1rem}
 button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code);color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 select.chip{cursor:pointer;max-width:16rem;font:12px var(--daluo-font-family-code);color:var(--muted);background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .4rem}
@@ -747,19 +758,35 @@ select.chip:hover{color:var(--fg)}
 .trajrow[data-selected="true"]{background:var(--daluo-alias-interactive-bg-active)}
 *{box-sizing:border-box}
 body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
-header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:nowrap;min-width:0}
-#ws{max-width:26rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#title{font:12px var(--daluo-font-family-code)}
-header b{font-size:1rem}
 main{flex:1;display:flex;min-height:0}
-aside{width:17rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem;background:var(--soft);display:flex;flex-direction:column;gap:.4rem}
-.wsgroup{display:flex;align-items:baseline;gap:.4rem;padding:.1rem .35rem;min-width:0;cursor:pointer;border-radius:6px}
-.wsgroup:hover{background:var(--hover,#eaeef2)}
-.wsgroup .caret{color:var(--muted);font-size:11px}
-aside.collapsed #sessions,aside.collapsed .filter{display:none}
-button.new{display:block;width:100%;text-align:left;border:1px dashed var(--line);background:none;color:var(--accent);border-radius:6px;padding:.28rem .5rem;font-size:12px;cursor:pointer;margin:.1rem 0 .35rem}
-button.new:hover{background:var(--soft)}
-.wstitle{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ── 页面骨架（逐条对 dsh 'ui-layout/src/client/AppFrame.module.css' +
+   'ui-sidebar/src/client/SidebarRoot.module.css'，2026-09-17）─────────────────────
+   侧栏是**全高列**（280px、sidebar-fill 底、右缘 0.5px l3），中列自己管头部与滚动——
+   不是「顶一条全局头部、下面再分栏」。改前那条 48px 全局 header（品牌/工作区/模型/主题/文件/设置
+   挤一排）是页面骨架与 dsh 差距最大的一块：控件各归各位（品牌+收起→侧栏 logo 行、模型→composer、
+   设置→侧栏底、文件→会话头角部），头部不再存在。 */
+aside{flex:none;width:280px;display:flex;flex-direction:column;height:100%;padding:6px 12px;overflow:hidden;background:var(--daluo-specific-sidebar-fill);border-right:0.5px solid var(--daluo-alias-border-l3);color:var(--daluo-alias-label-primary);font-size:14px}
+/* logo 行（dsh .logoRow）：60px 高，品牌 18px/600/letter-spacing .04em 在左，收起钮 28px 圆在右 */
+.logoRow{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:60px;padding:8px 0 8px 4px;margin-bottom:8px;overflow:hidden}
+.logoRow .brand{flex:1;min-width:0;display:inline-flex;align-items:center;gap:8px;height:24px;font-size:18px;font-weight:600;line-height:24px;letter-spacing:.04em;color:var(--fg)}
+/* 圆图标钮（dsh .iconButton）：28px 正圆、透明底、悬停 interactive-bg-hover——会话头角部的文件钮同款 */
+.iconButton{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:none;border-radius:50%;corner-shape:round;padding:0;background:transparent;cursor:pointer;color:var(--daluo-alias-label-secondary)}
+.iconButton:hover{background:var(--daluo-alias-interactive-bg-hover)}
+/* 新会话条（dsh .newSession）：38px 高、12px 圆角、0.5px l3 描边、elevated-fill 底、14/22 500 */
+.newSession{flex:none;display:flex;align-items:center;justify-content:center;gap:6px;height:38px;padding:8px 16px;margin:0 2px 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:12px;background:var(--daluo-alias-button-elevated-fill);color:var(--daluo-alias-label-primary);font-size:14px;font-weight:500;line-height:22px;cursor:pointer;overflow:hidden}
+.newSession:hover{background:var(--daluo-alias-button-floating-hover)}
+/* 会话树区（dsh .regionArea）：吃掉侧栏内边距让滚动条贴边；收起态整块不画 */
+.regionArea{flex:1;min-height:0;display:flex;flex-direction:column;margin-left:-4px;margin-right:-12px;padding-left:4px;overflow:hidden}
+aside.collapsed .regionArea{display:none}
+/* 底部设置座（dsh .footArea/.settingsArea + .panelRow 行）：36px 行、8px 圆角、悬停底 */
+.footArea{flex:none;display:flex;flex-direction:column;margin-top:2px}
+.panelRow{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
+.panelRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+#sessions{flex:1;min-height:0;overflow-y:auto}
+.wsgroup{display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;cursor:pointer}
+.wsgroup:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
+.wstitle{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 工作区菜单（对齐 dsh 的 Workspaces 菜单）：已登记的根一步切换；「浏览目录…」才是picker */
 .wsmenu{margin:.2rem 0 .4rem;border:1px solid var(--line);border-radius:8px;background:var(--bg,#fff);padding:.2rem;display:flex;flex-direction:column;gap:.1rem}
 .wsmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .4rem;border-radius:6px;display:flex;gap:.3rem;align-items:baseline}
@@ -802,12 +829,23 @@ aside button.sess .fn{display:block;font:11px var(--daluo-font-family-code);colo
 aside button.sess:hover{background:var(--hover,#eaeef2)}
 aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
-.sesshead{display:flex;align-items:center;gap:.5rem;padding:.35rem .6rem;border-bottom:1px solid var(--line);flex-wrap:nowrap}
-.tabs{display:flex;gap:.2rem}
+/* ── 会话头（逐条对 dsh 'ui-conversation/src/client/skeleton/ConversationRoot.module.css'，2026-09-17）──
+   **76px 双行**：上 30px 标题行（标题簇 + 右侧动作，'padding:10px 28px 0 20px' 整体），
+   下页签行（'margin-top:10px'、'gap:36px'、'padding-left:8px'、13px/16px 500；
+   选中走 business-primary 蓝字 + 2px 蓝条压在 0.5px 分隔线上——'bottom:-1px' 让它盖住线）。
+   76px 不是随手的数：dsh 注释写明它与右栏 tabStrip 38px + 头 38px 的和取齐，两道线在列边相遇。 */
+.sesshead{flex:none;display:flex;flex-direction:column;box-sizing:border-box;min-height:76px;padding:10px 28px 0 20px;border-bottom:0.5px solid var(--daluo-alias-border-l3)}
+.titleRow{display:flex;align-items:center;min-height:30px}
+.titleCluster{display:flex;flex:1;align-items:center;gap:10px;min-width:0}
+/* 标题（dsh .crumbCurrent）：14/20、500、primary——不再是 12px 等宽的 .meta */
+#title{font-size:14px;line-height:20px;font-weight:500;color:var(--daluo-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.headerUtilities{display:flex;flex:none;align-items:center;gap:8px;margin-left:20px}
+.tabs{position:relative;z-index:1;display:flex;gap:36px;margin-top:10px;padding-left:8px}
 /* 页签用 aria-selected 表达"当前是哪一个"——**语义先于样式**（读屏与键盘同样能读到） */
-.tab{border:1px solid transparent;background:none;color:var(--muted);font:12px ui-sans-serif,system-ui;padding:.15rem .55rem;border-radius:6px;cursor:pointer}
-.tab:hover{background:var(--soft);color:var(--fg)}
-.tab[aria-selected="true"]{background:var(--soft);color:var(--fg);border-color:var(--line);font-weight:600}
+.tab{position:relative;padding:0 0 9px;border:none;background:transparent;color:var(--daluo-alias-label-tertiary);font-size:13px;line-height:16px;font-weight:500;cursor:pointer}
+.tab::after{content:'';position:absolute;right:0;bottom:-1px;left:0;height:2px;border-radius:2px;background:transparent}
+.tab[aria-selected="true"]{color:var(--daluo-alias-state-business-primary)}
+.tab[aria-selected="true"]::after{background:var(--daluo-alias-state-business-primary)}
 .streamwrap{position:relative;flex:1;display:flex;min-height:0}
 /* 消息间节奏：dsh '--dsh-chat-flow-gap: 8px'（ChatView.module.css，消息单元吃 margin-top 的同值），
    容器内边距 16px（dsh 也是 16px）。改前是 .6rem=9.6px——值小，但它就是"看起来不齐"的来源之一。 */
@@ -911,8 +949,11 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 /* composer 卡片（dsh InputBar.card）：22px 圆角 + input-major 底 + elevation-soft（描边起头的柔光），
    顶部 8px 内边距、行距 12px、宽度 = 内容列宽 + 32px。 */
 form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto 8px;padding:8px 0 0;border-radius:22px;background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}
-/* 会话统计：输入框下方一行小字（对齐 dsh 的位置与语气）。空会话不画（没数据就别占地方）。 */
-.stats{border-top:1px solid var(--line);padding:.3rem .6rem;font:11px var(--daluo-font-family-code);color:var(--muted);text-align:center}
+/* ── 会话统计（逐条对 dsh 'ui-chat/src/client/chat/StatsPills.module.css'，2026-09-17）────
+   卡片下方一行**两枚胶囊**（不是一条线）：13/20 tertiary、tabular-nums、圆角 24、'padding:1px 8px'，
+   整行居中、宽 = 内容列（'max-width:var(--daluo-chat-content-width)'）、'padding:4px 32px 0'。 */
+.stats{display:flex;justify-content:center;gap:12px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;box-sizing:border-box;padding:4px 32px 0;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary)}
+.stats .pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;padding:1px 8px;border:none;border-radius:24px;background:transparent;color:var(--daluo-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
 .qpanel{border-top:1px solid var(--line);padding:.35rem .6rem;display:flex;flex-direction:column;gap:.25rem;background:var(--soft)}
 /* 待发队列 dock（逐条对 dsh 'ui-conversation/src/client/queue/QueueDock.module.css'，2026-09-17）：
@@ -958,12 +999,30 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
    光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
 textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
-#composer .crow{display:flex;align-items:center;gap:12px;padding:2px 8px 6px}
+/* ── composer 按钮行（逐条对 dsh InputBar.module.css 的 .row/.tools/.trailing/.add/.select/.primary，2026-09-17）──
+   左右分组：左 = ＋圆钮（附件）与运行态动作；右 = 模型 + 发送。行本身 'padding:2px 8px 6px'、'gap:12px'。
+   附件 = dsh .add：28px 正圆、selector 底（不是文字钮）；模型 = dsh .select：**原生 select 的芯片皮**
+   （'appearance:none' + data-uri 箭头、13/20/500、8px 圆角、无描边、悬停才出底）；
+   发送 = dsh .primary：34px 正圆、button-info-fill、白箭头、'transform:translateY(-2px)'
+   （dsh 把行的 2px 下移还给发送钮——小芯片坐低一点、发送钮留在原位）。 */
+#composer .crow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:2px 8px 6px;min-width:0}
+.crow .tools,.crow .trailing{display:flex;align-items:center;min-width:0}
+.crow .tools{gap:12px}
+.crow .trailing{flex:none;margin-left:auto;gap:12px}
+.crow .add{display:grid;place-items:center;flex:none;width:28px;height:28px;border:none;border-radius:999px;corner-shape:round;background:var(--daluo-specific-selector);color:var(--daluo-alias-label-primary);cursor:pointer;padding:0}
+.crow .add:hover:not(:disabled){background:var(--daluo-alias-interactive-bg-hover-solid)}
+.crow .add:disabled{opacity:.5;cursor:default}
+#model{max-width:220px;height:28px;padding:0 20px 0 8px;border:none;border-radius:8px;outline:none;background-color:transparent;background-image:${CHEVRON};background-repeat:no-repeat;background-position:right 4px center;background-size:12px 12px;color:var(--daluo-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;appearance:none}
+#model:hover:not(:disabled){background-color:var(--daluo-alias-interactive-bg-hover)}
+#model:disabled{opacity:.5;cursor:default}
 textarea.drop{border-color:var(--accent);background:var(--soft)}
-/* 主键（发送）：dsh Button 的 md 档（36px 高 / 14px 字 / 18px 圆角）+ primary 变体 */
-button.primary{display:inline-flex;align-items:center;justify-content:center;height:36px;background:var(--daluo-alias-button-primary-fill);color:var(--daluo-alias-label-primary-foreground);border:0;border-radius:18px;padding:0 14px;font-size:14px;line-height:22px;font-weight:500;cursor:pointer}
-button.primary:hover{background:var(--daluo-alias-button-primary-hover)}
-button.primary[disabled]{opacity:.45;cursor:default}
+/* 主键（发送）：dsh InputBar .primary——34px 正圆、info-fill（不是 button-primary 那档 ink）、白箭头。
+   跑着的时候它变「排队/插话」：文本标签替代箭头、宽度放开（syncSend 挂 .busy）。 */
+button.primary{display:grid;place-items:center;flex:none;width:34px;height:34px;border:none;border-radius:999px;corner-shape:round;background:var(--daluo-alias-button-info-fill);color:#fff;cursor:pointer;transition:background-color 100ms ease;transform:translateY(-2px);padding:0;font:inherit}
+button.primary:hover:not(:disabled){background:var(--daluo-alias-button-info-hover)}
+button.primary[disabled]{opacity:.4;cursor:default}
+button.primary .plabel:empty{display:none}
+button.primary.busy{width:auto;min-width:34px;padding:0 12px}
 button:disabled{opacity:.5;cursor:default}
 /* 文件面板（spec/web-files.md 呈现侧）：左侧栏是会话，右侧栏是工作区文件——两个「列表」分柱，
    免得挤在一列里分不清哪个是可点的会话。零外部依赖：逐层懒展开 + 文本预览分页。 */
@@ -1083,33 +1142,38 @@ button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);b
 body{background:var(--bg,#fff)}
 </style></head>
 <body>
-<header>
-  <span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="chip" id="ws" title="${escapeHtml(cwd)}" aria-haspopup="dialog">${escapeHtml(cwd)}</button><select class="chip" id="model" title="会话内模型（下一个请求生效）"></select>
-  <span class="spacer"></span>
-  <button class="btn" id="theme" title="跟随系统 / 亮 / 暗"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span id="theme-label">主题：系统</span></button>
-  <button class="btn" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>文件</button>
-  <button class="btn" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>设置</button>
-</header>
 <main>
+  <!-- ── 侧栏（dsh SidebarRoot 形态，2026-09-17）：logo 行（品牌 + 收起）→ 新会话条 →
+       会话树区（工作区菜单入口 / 搜索 / 树）→ 底部设置。全局 header 没了：模型去 composer、
+       主题去设置、文件去会话头角部——控件跟着它的动作走，不挤一排。 -->
   <aside>
-    <div id="wsmenu" hidden></div>
-    <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-expanded="true" title="点击收起/展开会话列表"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
-    <button class="new" id="new-session">＋ 新会话</button>
-    <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文">
-    <button class="btn" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false">显示归档</button>
-    <div id="sessions"></div>
+    <div class="logoRow"><span class="brand" title="daluo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 10.5c2-3.5 4-3.5 6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
+    <button class="newSession" id="new-session">＋ 新会话</button>
+    <div class="regionArea">
+      <div id="wsmenu" hidden></div>
+      <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
+      <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文">
+      <button class="btn" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false">显示归档</button>
+      <div id="sessions"></div>
+    </div>
+    <div class="footArea"><button class="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>设置</span></button></div>
   </aside>
-  <section>
-    <!-- 会话顶栏（spec/web-ui.md 决策 16）：标题 + 对话/轨迹 页签 + 导出。
+  <section id="conv">
+    <!-- 会话头（spec/web-ui.md 决策 16 + dsh ConversationRoot 76px 双行形态，2026-09-17）：
+         标题行（标题 + 导出/文件角钮）在上，对话/轨迹页签（蓝条选中）在下。
          没选会话时整块不出现（空态由 hero 承担，别留一条空栏）。 -->
     <div class="sesshead" id="sesshead" hidden>
+      <div class="titleRow">
+        <div class="titleCluster"><span class="meta" id="title"></span></div>
+        <div class="headerUtilities">
+          <a class="btn" id="export" hidden download>导出此会话</a>
+          <button class="iconButton" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel" aria-label="工作区文件"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
       <div class="tabs" role="tablist" aria-label="会话视图">
         <button class="tab" id="tab-chat" role="tab" aria-selected="true">对话</button>
         <button class="tab" id="tab-traj" role="tab" aria-selected="false">轨迹</button>
       </div>
-      <span class="meta" id="title"></span>
-      <span class="spacer"></span>
-      <a class="btn" id="export" hidden download>导出此会话</a>
     </div>
     <div class="streamwrap">
       <div id="stream"><div class="note">左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。</div></div>
@@ -1119,7 +1183,7 @@ body{background:var(--bg,#fff)}
     </div>
     <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><button class="btn" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及">附件</button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><span class="spacer"></span><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button><button class="primary" id="send">发送</button></div></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
@@ -1800,7 +1864,7 @@ export const UI_JS = `(function () {
         ev.stopPropagation()
         setFiles(true)
         if ($('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
-        openFile(relToRoot(target.path, $('ws').title || ''), { line: target.line })
+        openFile(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })
       }
       head.appendChild(look)
     }
@@ -2203,7 +2267,7 @@ export const UI_JS = `(function () {
    */
   function toggleWorkspaceMenu() {
     var box = $('wsmenu')
-    if (!box.hidden) { box.hidden = true; box.textContent = ''; return }
+    if (!box.hidden) { box.hidden = true; box.textContent = ''; $('wsgroup').setAttribute('aria-expanded', 'false'); return }
     fetch('/workspaces').then(function (r) { return r.json() }).then(function (j) {
       box.textContent = ''
       ;(j.workspaces || []).forEach(function (w) {
@@ -2220,10 +2284,11 @@ export const UI_JS = `(function () {
         box.hidden = true
         $('picker').hidden = false
         $('picker').removeAttribute('hidden')
-        loadPicker($('ws').title)
+        loadPicker($('wsgroup').title)
       }
       box.appendChild(浏览)
       box.hidden = false
+      $('wsgroup').setAttribute('aria-expanded', 'true')
     }).catch(function (e) { note('读不到工作区列表：' + e) })
   }
 
@@ -2245,7 +2310,7 @@ export const UI_JS = `(function () {
       var groups = j.groups || []
       var active = null
       groups.forEach(function (g) { if (g.active === true && active === null) active = g })
-      if (active === null) active = { name: $('ws').title || '', root: $('ws').title || '', active: true, exists: true, sessions: [] }
+      if (active === null) active = { name: $('wsgroup').title || '', root: $('wsgroup').title || '', active: true, exists: true, sessions: [] }
       var cwd = active.root || ''
       $('ws-title').textContent = (cwd.split('/').filter(Boolean).pop() || cwd)
       var q = ($('filter').value || '').trim()
@@ -2367,7 +2432,7 @@ export const UI_JS = `(function () {
     // 记住「刚才在看哪个会话」（**视图态**，存这台浏览器；刷新/重开回到这里——见文件末尾的恢复逻辑）。
     // **连根一起记**：文件名（s-<时间戳>.jsonl）在不同工作区里会重名，只记名字会串台
     // ——活体验收逮到过：切回 daluo 后把**同名的**那条 daluo 会话接了回来。
-    rememberSession(name, $('ws').title)
+    rememberSession(name, $('wsgroup').title)
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     stream().textContent = ''
@@ -2383,6 +2448,7 @@ export const UI_JS = `(function () {
     exp.href = '/sessions/export?session=' + encodeURIComponent(name)
     exp.hidden = false
     $('sesshead').hidden = false // 会话顶栏随"选中了一个会话"出现（标题/页签/导出都是这个会话的）
+    $('conv').removeAttribute('data-hero') // 离开空态：composer 回到底部正常档
     syncTabs()
     syncPlaceholder() // 提示语改成"接着说"（别让人以为这条会另开会话）
     loadSessions()
@@ -2708,8 +2774,8 @@ export const UI_JS = `(function () {
     return (n / 1000000).toFixed(1) + 'M'
   }
   /**
-   * 统计行文案：轮 · 步 · tokens [· 缓存命中%]。
-   * **缺项不占位**、**空会话给空串**（不画空壳）：
+   * 统计胶囊（对齐 dsh StatsPills 的两枚）：左「n 轮 · m 步」、右「X tok · 缓存命中%」。
+   * **缺项不占位**、**空会话给空数组**（不画空壳）：
    * - 轮 = 真人说的话（系统注入不算——与轨迹投影同一口径）；
    * - 步 = 工具结果的条数（一次调用算一步）；
    * - 缓存命中率**只在 provider 回过 cachedTokens 时才写**（没拿到就不编）；
@@ -2717,17 +2783,23 @@ export const UI_JS = `(function () {
    *   要么把整段对话的空闲时间算进去（低得离谱），要么凭空取数（那是假数字）。
    *   要它得先让 request 事件带时间，属另一笔（spec/web-ui.md 决策 14 记了这条取舍）。
    */
-  function statLine(s) {
-    if (s.turns <= 0 && s.steps <= 0) return ''
-    var parts = []
-    if (s.turns > 0) parts.push(s.turns + ' 轮')
-    if (s.steps > 0) parts.push(s.steps + ' 步')
+  function statPills(s) {
+    // 没轮也没步（空会话/从中段跳进来的视图）就没有可描述的意义——整行不画（同旧 statLine 的守卫）
+    if (s.turns <= 0 && s.steps <= 0) return []
+    var pills = []
+    var left = []
+    if (s.turns > 0) left.push(s.turns + ' 轮')
+    if (s.steps > 0) left.push(s.steps + ' 步')
+    pills.push(left.join(' · '))
     var total = s.promptTokens + s.completionTokens
-    if (total > 0) parts.push(fmtTokens(total) + ' tokens')
-    if (s.cachedTokens !== null && s.promptTokens > 0) {
-      parts.push('缓存命中 ' + Math.round((s.cachedTokens / s.promptTokens) * 100) + '%')
+    if (total > 0) {
+      var right = fmtTokens(total) + ' tok'
+      if (s.cachedTokens !== null && s.promptTokens > 0) {
+        right += ' · 缓存命中 ' + Math.round((s.cachedTokens / s.promptTokens) * 100) + '%'
+      }
+      pills.push(right)
     }
-    return parts.join(' · ')
+    return pills
   }
   /* stats-core:end */
 
@@ -2897,9 +2969,11 @@ export const UI_JS = `(function () {
     renderStats()
   }
   function renderStats() {
-    var line = statLine(stats)
-    $('stats').textContent = line
-    $('stats').hidden = line === ''
+    var pills = statPills(stats)
+    var box = $('stats')
+    box.textContent = ''
+    pills.forEach(function (text) { box.appendChild(el('span', 'pill', text)) })
+    box.hidden = pills.length === 0
   }
   function addUsage(usage) {
     if (!usage) return
@@ -3235,28 +3309,28 @@ export const UI_JS = `(function () {
 
   $('model').onchange = function (e) { switchModel(e.target.value) }
 
-  /** 头部项目名：显示**项目名**（tooltip 给全路径——列表筛选还要用 title 里的路径）。 */
+  /** 侧栏工作区行：title 存**根路径**（列表筛选 / 文件面板 / 归位都要用），文本显示项目名。 */
   function loadWorkspace() {
     return fetch('/workspace').then(function (r) { return r.json() }).then(function (j) {
-      var chip = $('ws')
-      chip.title = j.root
-      chip.textContent = j.name + ' ▾'
-      chip.setAttribute('data-registered', j.registered ? '1' : '0')
+      $('wsgroup').title = j.root
+      $('ws-title').textContent = j.name
+      $('wsgroup').setAttribute('data-registered', j.registered ? '1' : '0')
       $('picker').setAttribute('data-last-active', j.lastActive || '')
     }).catch(function () { /* 取不到就保持启动时的显示 */ })
   }
 
-  // 点头部项目名 → **菜单**（已登记的根一步切换 + 「浏览目录…」）；不再直接弹目录浏览器——
+  // 点侧栏工作区行 → **菜单**（已登记的根一步切换 + 「浏览目录…」）；不再直接弹目录浏览器——
   // 「换回上次那个项目」是最常见的动作，不该每次都翻目录树。
-  $('ws').onclick = function () { toggleWorkspaceMenu() }
+  $('wsgroup').onclick = function () { toggleWorkspaceMenu() }
+  $('wsgroup').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleWorkspaceMenu() } }
   $('picker-close').onclick = closePicker
   $('picker-choose').onclick = choosePicker
   // 点外面收起：**capture 阶段**，这样点到任何别处都能收（含被浮层压在下面的正文/输入框——
-  // 它们现在真的能点到了）。跳过「项目名」那颗按钮自己（否则点它开、同一拍又关）。
+  // 它们现在真的能点到了）。picker 自己的内容不收（否则点「选中此目录」等于没点）。
   document.addEventListener('click', function (e) {
     if ($('picker').hidden) return
     const t = e.target
-    if (t === $('ws') || (t instanceof Node && $('picker').contains(t))) return
+    if (t instanceof Node && $('picker').contains(t)) return
     closePicker()
   }, true)
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('picker').hidden) closePicker() })
@@ -3316,15 +3390,17 @@ export const UI_JS = `(function () {
   function syncSend() {
     // **不许把「正在跑」当禁用理由**（活体验收抓到的第三条）：跑着的时候这个键叫「排队」，
     // 它正是唯一能说话的入口——用 sending 去禁用等于把唯一的入口锁死。空输入才是没东西可发。
+    // 钮是 dsh 那颗 34px 圆（白箭头）；跑着时文本标签替代箭头（.busy 放开宽度）。
     var acts = busyActions(prefs.sendWhileBusy)
     $('send').disabled = $('prompt').value.trim() === ''
-    $('send').textContent = isRunning ? queueLabel(acts.main) : '发送'
+    $('send-label').textContent = isRunning ? queueLabel(acts.main) : ''
+    $('send').classList.toggle('busy', isRunning)
     $('send').title = isRunning
       ? (acts.main === 'steering' ? '立刻改方向：下一次 request 前投进去（设置里改默认档）' : '这一回合跑完接着做，不打断它（设置里改默认档）')
       : '发送（Enter）'
     $('interject').hidden = !isRunning
     $('interject').textContent = queueLabel(acts.alt) // 副键给**另一档**：同一件事不该有两个按钮
-    $('interject').title = acts.alt === 'steering' ? '立刻改方向：下一次 request 前投进去' : '排到这一回合之后'
+    $('interject').title = acts.alt === 'steering' ? '立刻改方向：下一次 request 前就投进去' : '排到这一回合之后'
   }
   function setRunning(now) {
     if (isRunning === now) return
@@ -3617,18 +3693,13 @@ export const UI_JS = `(function () {
     if (act === 'send') send(e)
   }
   // 主题三态：跟随系统 / 亮 / 暗（偏好存 localStorage；写进用户配置是下一笔，不顺手造半截配置面）
-  var THEMES = ['system', 'light', 'dark']
+  // 快捷循环按钮已随全局 header 撤掉（2026-09-17 骨架对齐）：改主题走设置面板的三段钮。
   function applyTheme(pref) {
     var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    $('theme-label').textContent = '主题：' + (pref === 'system' ? '系统' : pref === 'dark' ? '暗' : '亮')
   }
-  // 主题的真相是**设置**（跨浏览器同一份）；这个按钮只是面板里那三个分段的快捷方式
+  // 主题的真相是**设置**（跨浏览器同一份）
   applyTheme(prefs.theme)
-  $('theme').onclick = function () {
-    var next = THEMES[(THEMES.indexOf(prefs.theme) + 1) % THEMES.length]
-    setPref({ theme: next }) // 存到设置里（跨浏览器同一份），不再只写这台浏览器的 localStorage
-  }
   /**
    * 新会话：**不预建空文件**（空壳红线——CLAUDE.md:12）——只是把「当前选中」清掉，
    * 下一条消息照旧走 send() 那条路开新会话。
@@ -3647,13 +3718,14 @@ export const UI_JS = `(function () {
   function showHero(headline) {
     var box = stream()
     box.textContent = ''
+    $('conv').setAttribute('data-hero', '1') // 空态：composer 与 hero 一起垂直居中（dsh hero 相位）
     var hero = el('div', 'hero')
     hero.appendChild(el('div', 'hero-mark'))
     hero.appendChild(el('h2', '', headline))
     var chips = el('div', 'hero-chips')
-    var wsChip = el('button', 'chip', (($('ws').title || '').split('/').filter(Boolean).pop() || '工作区') + ' ▾')
+    var wsChip = el('button', 'chip', (($('wsgroup').title || '').split('/').filter(Boolean).pop() || '工作区') + ' ▾')
     wsChip.title = '切换工作区'
-    wsChip.onclick = function () { $('ws').click() }
+    wsChip.onclick = function () { toggleWorkspaceMenu() }
     chips.appendChild(wsChip)
     var mdChip = el('button', 'chip', ($('model').value || '模型') + ' ▾')
     mdChip.title = '切换本会话的模型'
@@ -3678,11 +3750,12 @@ export const UI_JS = `(function () {
     loadSessions()
   }
 
-  /** 侧栏分组收起/展开（纯呈现；偏好存 localStorage，与主题同理）。 */
+  /** 侧栏收起/展开（纯呈现；偏好存 localStorage，与主题同理）。
+   *  钮挪到了 logo 行（dsh .iconButton 的位置）；wsgroup 现在管工作区菜单，不再兼职收起。 */
   function setCollapsed(off) {
     document.querySelector('aside').className = off ? 'collapsed' : ''
-    $('ws-caret').textContent = off ? '▸' : '▾'
-    $('wsgroup').setAttribute('aria-expanded', off ? 'false' : 'true')
+    $('collapse').setAttribute('aria-expanded', off ? 'false' : 'true')
+    $('collapse').title = off ? '展开侧栏' : '收起侧栏（再点展开）'
     localStorage.setItem('daluo.wsCollapsed', off ? '1' : '0')
   }
 
@@ -3985,7 +4058,7 @@ export const UI_JS = `(function () {
     if (off && $('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
   }
 
-  $('froot').textContent = (($('ws').title || '').split('/').filter(Boolean).pop()) || ''
+  $('froot').textContent = (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
   $('ffilter').oninput = applyTreeFilter
   $('show-archived').onclick = function () {
@@ -4019,8 +4092,7 @@ export const UI_JS = `(function () {
   }
   $('filter').oninput = function () { loadSessions(); scheduleSearch() }
   $('new-session').onclick = newSession
-  $('wsgroup').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
-  $('wsgroup').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('wsgroup').click() } }
+  $('collapse').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
   setCollapsed(localStorage.getItem('daluo.wsCollapsed') === '1')
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }
@@ -4044,7 +4116,7 @@ export const UI_JS = `(function () {
     try { want = JSON.parse(localStorage.getItem('daluo.session') || 'null') } catch (e) { want = null }
     if (want === null || typeof want.name !== 'string') return
     loadSessions().then(function () {
-      var 根对上 = want.root === ($('ws').title || '')
+      var 根对上 = want.root === ($('wsgroup').title || '')
       var 在列表里 = [...document.querySelectorAll('.sessrow button.sess')].some(function (b) { return b.title === want.name })
       if (根对上 && 在列表里) subscribe(want.name)
       else { try { localStorage.removeItem('daluo.session') } catch (e) { /* 同上 */ } }
