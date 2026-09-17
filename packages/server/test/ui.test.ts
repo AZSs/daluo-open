@@ -459,7 +459,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain('turnMsgs.push(block)') // 摘要的「N 条消息」靠它
     expect(UI_JS).toContain('turnEnd = Date.parse(ev.ts)') // 用时靠它（每个事件都更新）
     expect(UI_JS).toContain('lastJumpSeq = seq')
-    expect(UI_JS).toContain("seen = new Set(); tools = new Map(); turnCards = [];")
+    // 换会话要把「已见集合 / 卡片表 / 事件原文」一起清（原文那份是详情面板的「原始内容」用的）
+    expect(UI_JS).toContain("seen = new Set(); tools = new Map(); rawBySeq = {}; turnCards = [];")
   })
 
   it('★ 判据 15：进行中的气泡把思维链单独画一块（thinking 可见，但不假装能翻历史）', () => {
