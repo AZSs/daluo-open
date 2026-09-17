@@ -35,7 +35,7 @@ import {
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
-import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs, removeInput, renameSession, requeueInput, setArchived } from '@daluo/core/internal'
+import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs, removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived } from '@daluo/core/internal'
 import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
@@ -1603,6 +1603,31 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       }
 
       /**
+       * 合法分叉锚点（`spec/web-ui.md` 决策 22）：一串 seq，指"这里切下去前缀是自洽的"
+       * （前缀里每个 tool-call 都有对应 `tool/result`，同 core 的 `selfContainedBoundaries`）。
+       *
+       * **为什么让页面来问**：消息上的「分支」只知道那条消息自己的 seq，而它能切的前提是
+       * "此刻没有未闭合的工具调用"——页面自己判会变成第二套实现（本仓最忌讳的那种漂移），
+       * 让 core 算、页面用来挑**不超过它的最近锚点**，只有一份判定。
+       */
+      if (method === 'GET' && url.pathname === '/sessions/anchors') {
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}`, code: 'not-found' })
+        try {
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          return json(200, { anchors: selfContainedBoundaries(log.snapshot()) }, NOSNIFF)
+        } catch (error) {
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      }
+
+      /**
        * 分支（fork，`spec/web-ui.md` 决策 20）：复制源前缀 + **重写 sessionId** + 落出生记录
        * （core 的 `forkSession`，语义单一来源）。本片只做「fork 整个会话」——
        * 从某条消息分叉（`--at`）要先把回合边界与"工具调用中途不许切"的语义摆到页面上，属下一笔。
@@ -1613,8 +1638,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const raw = await request.text()
         let body: unknown
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
-        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; at?: unknown }
         if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        // `at` = 从这条消息分叉（源 seq）。**校验留给 core**：它比这里知道得多——越界要报范围、
+        // 锚点还得落在回合边界（前缀里每个 tool-call 都要有结果），不合法时它会**列出最近的合法锚点**，
+        // 那条消息是可行动的（页面照实转给用户，不吞）。
+        if (req.at !== undefined && (!Number.isInteger(req.at) || (req.at as number) < 1)) {
+          return json(400, { error: '`at` 须为正整数序号', code: 'bad-request' })
+        }
         let file: string
         try {
           file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
@@ -1629,8 +1660,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         try {
           // 新文件名与 run/chat 同约定（s-<ts>.jsonl），撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
-          const forked = await forkSession({ sourceFile: file, newFile: makeNewSessionLogFile(activeRoot, Date.now()) })
-          return json(200, { session: basename(forked.file), forkedFrom: req.session }, NOSNIFF)
+          const forked = await forkSession({
+            sourceFile: file,
+            newFile: makeNewSessionLogFile(activeRoot, Date.now()),
+            ...(req.at === undefined ? {} : { atSeq: req.at as number }),
+          })
+          return json(200, { session: basename(forked.file), forkedFrom: req.session, ...(req.at === undefined ? {} : { at: req.at }) }, NOSNIFF)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
