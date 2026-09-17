@@ -496,8 +496,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("fetch('/settings')")
       expect(js).toContain("fetch('/settings', { method: 'POST'")
       for (const key of ['theme', 'fontSize', 'sendWhileBusy', 'processDisplay']) expect(js).toContain(`patch[key]`)
-      expect(js).toContain("setProperty('--chat-font'")
-      expect(html, '字号只影响对话内容').toContain('#stream{font-size:var(--chat-font,14px)}')
+      // 字号走 dsh 的机制：**字号与行高一起走**（行高 = 22px + delta，非比例行高）
+      expect(js).toContain("setProperty('--daluo-content-font-size'")
+      expect(js, 'delta 必须一起写（否则行高不跟着字号走）').toContain("setProperty('--daluo-content-font-delta'")
+      expect(js).toContain('prefs.fontSize - 14')
+      expect(html, '字号只影响对话内容').toContain('#stream{font-size:var(--daluo-content-font-size,14px);line-height:calc(22px + var(--daluo-content-font-delta,0px))}')
       expect(js).toContain("if (!shouldFold(cards.length, failed, jumped, prefs.processDisplay)) return")
     } finally {
       await h.close()
@@ -807,7 +810,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain('var lines = highlight(b.text, b.lang) // 认不出的语言返回 null')
     const html = uiHtml('', '')
     for (const cls of ['.hl-kw{', '.hl-str{', '.hl-com{', '.hl-num{']) expect(html).toContain(cls)
-    expect(html, '暗色也要有一套高亮色').toContain('--hl-kw:#ff7b72')
+    // 高亮色**不再各写一套**：四类短名是**别名**，值来自 dsh shiki 调色板（--daluo-code-*），
+    // 而调色板自己亮暗各一套 ⇒ 暗色仍有自己的高亮色，只是不再重复写在两处。
+    expect(html, '短名必须是别名而不是字面色').toContain('--hl-kw:var(--daluo-code-keyword)')
+    expect(html).toContain('--hl-num:var(--daluo-code-constant)')
+    expect(html, '亮色高亮值').toContain('--daluo-code-keyword:#d6336c')
+    expect(html, '暗色高亮值（shiki 暗档）').toContain('--daluo-code-keyword:#faa2c1')
   })
 
   it('★ 判据 34：会话行菜单里的「分支」（复制成新会话，源原样保留）', () => {

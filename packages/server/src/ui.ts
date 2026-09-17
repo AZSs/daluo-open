@@ -13,7 +13,428 @@ export function uiHtml(cwd: string, themeCss = ''): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>daluo</title>
 <style>
-:root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--soft:#f6f8fa;--accent:#0969da;--warn:#9a6700;--danger:#cf222e;--radius:8px;--hl-kw:#cf222e;--hl-str:#0a3069;--hl-com:#6e7781;--hl-num:#0550ae}
+/* ─── 旧短名 → dsh 语义位（**过渡层**，2026-09-17）────────────────────────────────
+   本页 280 行组件样式此前直接写 Primer 色（--fg/--muted/--line/--soft/--accent…）。
+   这一层把旧名字重新指到 dsh 的 alias 上，于是**一次提交就把整页配色换成 dsh 的**
+   （不是每个组件各改一遍、也不是两套色并存）。语义位的选择逐条有据：
+   --soft 是侧栏/平台的底 = specific-sidebar-fill；--user 是用户气泡 = specific-bubble；
+   --hover/--active 是行悬停/选中 = alias-interactive-bg-hover/-active（dsh 侧栏行用的就是这两个）。 */
+:root{
+  --fg:var(--daluo-alias-label-primary);
+  --muted:var(--daluo-alias-label-secondary);
+  --line:var(--daluo-alias-border-l2);
+  --soft:var(--daluo-specific-sidebar-fill);
+  --bg:var(--daluo-alias-bg-base);
+  --accent:var(--daluo-alias-link);
+  --warn:var(--daluo-alias-state-warn-primary);
+  --warnbg:var(--daluo-alias-state-warn-tertiary);
+  --danger:var(--daluo-alias-state-error-primary);
+  --hover:var(--daluo-alias-interactive-bg-hover);
+  --active:var(--daluo-alias-interactive-bg-active);
+  --user:var(--daluo-specific-bubble);
+  --radius:8px;
+  --hl-kw:var(--daluo-code-keyword);
+  --hl-str:var(--daluo-code-string);
+  --hl-com:var(--daluo-code-comment);
+  --hl-num:var(--daluo-code-constant);
+}
+/* ─── dsh 设计 token 层（**逐字移植**，2026-09-17）───────────────────────────────
+   来源：dsh 仓 packages/client/ui-theme/src/styles/design-platform.css（亮 4-78 / 暗 80-154 /
+   alias+specific 亮 156-247 / 暗 249-340）、base.css（字体与动效）、corner-shape.css、scrollbar.css。
+   移植方式**不是手抄**：.scratch/dsh-style-port/port-tokens.mjs 读源文件生成，只做两件机械改名——
+   前缀 --dsw- → --daluo-（另含 dsh 自己的 --ds-/--dsh- 两个零散前缀），选择器 body → :root、
+   body[data-ds-dark-theme] → :root[data-theme="dark"]（与 daluo 既有主题接缝同一套选择器）。
+   三层结构照抄 dsh：static（色阶，只是颜色）/ alias（语义位，组件只该用这一层）/ specific（少数专用位）。
+   packages/server/tokens.dsh.json 是同一次生成的快照，ui.test.ts 逐条比对——漂移会被判据抓住。 */
+/* 字体与动效（dsh base.css）。代码字体栈**刻意不带裸 monospace 尾巴**——Windows 中文会掉到 SimSun。 */
+:root{--daluo-font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',  'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;--daluo-font-family-code:'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,  'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';--daluo-ease-in-out:cubic-bezier(0.4, 0, 0.2, 1);--daluo-transition-duration:0.2s;--daluo-transition-duration-fast:0.1s;--daluo-transition-duration-slow:0.3s;}
+/* 静态色阶 —— 亮暗仅 neutral-bluish-60 一个值不同（dsh 设计如此）。 */
+:root{
+  --daluo-static-amber-100:rgb(254, 245, 231);
+  --daluo-static-amber-400:rgb(247, 173, 49);
+  --daluo-static-amber-500:rgb(245, 158, 11);
+  --daluo-static-amber-600:rgb(221, 134, 41);
+  --daluo-static-amber-900:rgb(39, 36, 31);
+  --daluo-static-blue-100:rgb(219, 234, 254);
+  --daluo-static-blue-300:rgb(147, 197, 253);
+  --daluo-static-blue-400:rgb(96, 165, 250);
+  --daluo-static-blue-450:rgb(77, 147, 248);
+  --daluo-static-blue-500:rgb(59, 130, 246);
+  --daluo-static-blue-50:rgb(239, 246, 255);
+  --daluo-static-blue-50p:rgb(234, 243, 255);
+  --daluo-static-blue-600:rgb(37, 99, 235);
+  --daluo-static-blue-75:rgb(229, 240, 255);
+  --daluo-static-blue-800:rgb(30, 64, 175);
+  --daluo-static-blue-900:rgb(14, 48, 116);
+  --daluo-static-blue-950:rgb(23, 37, 84);
+  --daluo-static-deepseek-100:rgb(228, 237, 253);
+  --daluo-static-deepseek-200:rgb(211, 226, 255);
+  --daluo-static-deepseek-300:rgb(183, 200, 254);
+  --daluo-static-deepseek-400:rgb(103, 158, 254);
+  --daluo-static-deepseek-450:rgb(86, 134, 254);
+  --daluo-static-deepseek-500:rgb(65, 118, 230);
+  --daluo-static-deepseek-50:rgb(237, 243, 254);
+  --daluo-static-deepseek-600:rgb(72, 104, 178);
+  --daluo-static-deepseek-700-delete:rgb(47, 76, 143);
+  --daluo-static-deepseek-800:rgb(52, 65, 91);
+  --daluo-static-deepseek-900:rgb(40, 49, 66);
+  --daluo-static-green-100:rgb(230, 250, 237);
+  --daluo-static-green-400:rgb(78, 209, 126);
+  --daluo-static-green-500:rgb(34, 197, 94);
+  --daluo-static-green-900:rgb(35, 60, 44);
+  --daluo-static-neutral-00:rgb(255, 255, 255);
+  --daluo-static-neutral-1000:rgb(0, 0, 0);
+  --daluo-static-neutral-100:rgb(245, 245, 245);
+  --daluo-static-neutral-150:rgb(237, 237, 237);
+  --daluo-static-neutral-200:rgb(229, 229, 229);
+  --daluo-static-neutral-250:rgb(220, 220, 220);
+  --daluo-static-neutral-300:rgb(212, 212, 212);
+  --daluo-static-neutral-400:rgb(162, 164, 166);
+  --daluo-static-neutral-500:rgb(127, 130, 135);
+  --daluo-static-neutral-50:rgb(250, 250, 250);
+  --daluo-static-neutral-550:rgb(101, 103, 107);
+  --daluo-static-neutral-600:rgb(84, 85, 87);
+  --daluo-static-neutral-700:rgb(60, 60, 61);
+  --daluo-static-neutral-800:rgb(41, 41, 41);
+  --daluo-static-neutral-850:rgb(33, 33, 35);
+  --daluo-static-neutral-900:rgb(15, 15, 15);
+  --daluo-static-neutral-bluish-00:rgb(255, 255, 255);
+  --daluo-static-neutral-bluish-1000:rgb(15, 17, 21);
+  --daluo-static-neutral-bluish-100:rgb(235, 238, 242);
+  --daluo-static-neutral-bluish-150:rgb(233, 236, 242);
+  --daluo-static-neutral-bluish-200:rgb(225, 229, 238);
+  --daluo-static-neutral-bluish-300:rgb(207, 211, 214);
+  --daluo-static-neutral-bluish-400:rgb(173, 178, 184);
+  --daluo-static-neutral-bluish-500:rgb(151, 157, 166);
+  --daluo-static-neutral-bluish-50:rgb(249, 250, 251);
+  --daluo-static-neutral-bluish-600:rgb(129, 133, 140);
+  --daluo-static-neutral-bluish-60:rgb(245, 246, 247);
+  --daluo-static-neutral-bluish-700:rgb(97, 102, 107);
+  --daluo-static-neutral-bluish-750:rgb(67, 69, 74);
+  --daluo-static-neutral-bluish-75:rgb(241, 243, 245);
+  --daluo-static-neutral-bluish-800:rgb(53, 54, 56);
+  --daluo-static-neutral-bluish-850:rgb(44, 44, 46);
+  --daluo-static-neutral-bluish-875:rgb(35, 35, 36);
+  --daluo-static-neutral-bluish-900:rgb(27, 27, 28);
+  --daluo-static-neutral-bluish-950:rgb(21, 21, 23);
+  --daluo-static-red-100:rgb(254, 226, 226);
+  --daluo-static-red-400:rgb(242, 90, 90);
+  --daluo-static-red-500:rgb(239, 68, 68);
+  --daluo-static-red-50:rgb(254, 242, 242);
+  --daluo-static-red-600:rgb(236, 19, 19);
+  --daluo-static-red-900:rgb(87, 12, 12);
+  --daluo-alias-bg-base:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-bg-layer-1:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-bg-layer-2:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-bg-layer-3:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-bg-module-platform:var(--daluo-static-neutral-bluish-60);
+  --daluo-alias-bg-multi-select:var(--daluo-static-neutral-bluish-60);
+  --daluo-alias-bg-overlay:var(--daluo-static-neutral-bluish-150);
+  --daluo-alias-brand-primary-invert:var(--daluo-static-neutral-bluish-1000);
+  --daluo-alias-brand-primary:var(--daluo-static-neutral-bluish-1000);
+  --daluo-alias-brand-text:var(--daluo-static-neutral-bluish-1000);
+  --daluo-alias-button-contrast-fill:var(--daluo-static-neutral-bluish-700);
+  --daluo-alias-button-elevated-fill:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-button-floating-fill:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-button-floating-hover:var(--daluo-static-neutral-bluish-75);
+  --daluo-alias-button-ghost-active-border:var(--daluo-static-neutral-bluish-500);
+  --daluo-alias-button-ghost-active-fill:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-button-ghost-active-hover:var(--daluo-static-neutral-bluish-150);
+  --daluo-alias-button-info-fill:var(--daluo-static-deepseek-500);
+  --daluo-alias-button-info-hover:var(--daluo-static-deepseek-400);
+  --daluo-alias-button-primary-dimmed:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-button-primary-hover:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-interactive-bg-hover-solid:var(--daluo-static-neutral-bluish-75);
+  --daluo-alias-label-caption:var(--daluo-static-neutral-bluish-400);
+  --daluo-alias-label-dimmed:var(--daluo-static-neutral-bluish-200);
+  --daluo-alias-label-primary-bluish:var(--daluo-static-blue-900);
+  --daluo-alias-label-primary-dimmed:var(--daluo-static-neutral-bluish-950);
+  --daluo-alias-label-primary-foreground:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-label-primary-inverted:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-label-primary:var(--daluo-static-neutral-bluish-1000);
+  --daluo-alias-label-secondary:var(--daluo-static-neutral-bluish-700);
+  --daluo-alias-label-tertiary:var(--daluo-static-neutral-bluish-600);
+  --daluo-alias-link:var(--daluo-static-deepseek-500);
+  --daluo-alias-markdown-citation:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-markdown-code-block-banner:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-markdown-code-block:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-markdown-code-segment-selected:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-markdown-code-segment-unselected:var(--daluo-static-neutral-bluish-75);
+  --daluo-alias-markdown-inline-code:var(--daluo-static-neutral-50);
+  --daluo-alias-markdown-placeholder:var(--daluo-static-neutral-bluish-60);
+  --daluo-alias-markdown-tag:var(--daluo-static-neutral-bluish-75);
+  --daluo-alias-scrollbar-bg-l1:var(--daluo-static-neutral-200);
+  --daluo-alias-scrollbar-bg-l2:var(--daluo-static-neutral-200);
+  --daluo-alias-scrollbar-hover-l1:var(--daluo-static-neutral-300);
+  --daluo-alias-scrollbar-hover-l2:var(--daluo-static-neutral-300);
+  --daluo-alias-state-business-primary:var(--daluo-static-deepseek-500);
+  --daluo-alias-state-business-tertiary:var(--daluo-static-deepseek-100);
+  --daluo-alias-state-error-primary:var(--daluo-static-red-600);
+  --daluo-alias-state-error-secondary:var(--daluo-static-red-400);
+  --daluo-alias-state-success-primary:var(--daluo-static-green-500);
+  --daluo-alias-state-success-secondary:var(--daluo-static-green-400);
+  --daluo-alias-state-success-tertiary:var(--daluo-static-green-100);
+  --daluo-alias-state-warn-label:var(--daluo-static-amber-600);
+  --daluo-alias-state-warn-primary:var(--daluo-static-amber-500);
+  --daluo-alias-state-warn-secondary:var(--daluo-static-amber-400);
+  --daluo-alias-state-warn-tertiary:var(--daluo-static-amber-100);
+  --daluo-alias-toast-bg:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-tooltip-bg:var(--daluo-static-neutral-bluish-850);
+  --daluo-specific-bubble-highlight:var(--daluo-static-deepseek-200);
+  --daluo-specific-bubble:var(--daluo-static-deepseek-50);
+  --daluo-specific-input-major:var(--daluo-static-neutral-bluish-00);
+  --daluo-specific-login-input:var(--daluo-static-neutral-bluish-50);
+  --daluo-specific-selector:var(--daluo-static-neutral-bluish-60);
+  --daluo-specific-sidebar-fill:var(--daluo-static-neutral-bluish-50);
+  --daluo-specific-sidebar-nav-item-active-accent:var(--daluo-static-deepseek-100);
+  --daluo-specific-sidebar-nav-item-active:var(--daluo-static-neutral-bluish-100);
+  --daluo-specific-sidebar-nav-item-hover:var(--daluo-static-neutral-bluish-75);
+  --daluo-specific-tip:var(--daluo-static-neutral-bluish-60);
+}
+:root[data-theme="dark"]{
+  --daluo-static-amber-100:rgb(254, 245, 231);
+  --daluo-static-amber-400:rgb(247, 173, 49);
+  --daluo-static-amber-500:rgb(245, 158, 11);
+  --daluo-static-amber-600:rgb(221, 134, 41);
+  --daluo-static-amber-900:rgb(39, 36, 31);
+  --daluo-static-blue-100:rgb(219, 234, 254);
+  --daluo-static-blue-300:rgb(147, 197, 253);
+  --daluo-static-blue-400:rgb(96, 165, 250);
+  --daluo-static-blue-450:rgb(77, 147, 248);
+  --daluo-static-blue-500:rgb(59, 130, 246);
+  --daluo-static-blue-50:rgb(239, 246, 255);
+  --daluo-static-blue-50p:rgb(234, 243, 255);
+  --daluo-static-blue-600:rgb(37, 99, 235);
+  --daluo-static-blue-75:rgb(229, 240, 255);
+  --daluo-static-blue-800:rgb(30, 64, 175);
+  --daluo-static-blue-900:rgb(14, 48, 116);
+  --daluo-static-blue-950:rgb(23, 37, 84);
+  --daluo-static-deepseek-100:rgb(228, 237, 253);
+  --daluo-static-deepseek-200:rgb(211, 226, 255);
+  --daluo-static-deepseek-300:rgb(183, 200, 254);
+  --daluo-static-deepseek-400:rgb(103, 158, 254);
+  --daluo-static-deepseek-450:rgb(86, 134, 254);
+  --daluo-static-deepseek-500:rgb(65, 118, 230);
+  --daluo-static-deepseek-50:rgb(237, 243, 254);
+  --daluo-static-deepseek-600:rgb(72, 104, 178);
+  --daluo-static-deepseek-700-delete:rgb(47, 76, 143);
+  --daluo-static-deepseek-800:rgb(52, 65, 91);
+  --daluo-static-deepseek-900:rgb(40, 49, 66);
+  --daluo-static-green-100:rgb(230, 250, 237);
+  --daluo-static-green-400:rgb(78, 209, 126);
+  --daluo-static-green-500:rgb(34, 197, 94);
+  --daluo-static-green-900:rgb(35, 60, 44);
+  --daluo-static-neutral-00:rgb(255, 255, 255);
+  --daluo-static-neutral-1000:rgb(0, 0, 0);
+  --daluo-static-neutral-100:rgb(245, 245, 245);
+  --daluo-static-neutral-150:rgb(237, 237, 237);
+  --daluo-static-neutral-200:rgb(229, 229, 229);
+  --daluo-static-neutral-250:rgb(220, 220, 220);
+  --daluo-static-neutral-300:rgb(212, 212, 212);
+  --daluo-static-neutral-400:rgb(162, 164, 166);
+  --daluo-static-neutral-500:rgb(127, 130, 135);
+  --daluo-static-neutral-50:rgb(250, 250, 250);
+  --daluo-static-neutral-550:rgb(101, 103, 107);
+  --daluo-static-neutral-600:rgb(84, 85, 87);
+  --daluo-static-neutral-700:rgb(60, 60, 61);
+  --daluo-static-neutral-800:rgb(41, 41, 41);
+  --daluo-static-neutral-850:rgb(33, 33, 35);
+  --daluo-static-neutral-900:rgb(15, 15, 15);
+  --daluo-static-neutral-bluish-00:rgb(255, 255, 255);
+  --daluo-static-neutral-bluish-1000:rgb(15, 17, 21);
+  --daluo-static-neutral-bluish-100:rgb(235, 238, 242);
+  --daluo-static-neutral-bluish-150:rgb(233, 236, 242);
+  --daluo-static-neutral-bluish-200:rgb(225, 229, 238);
+  --daluo-static-neutral-bluish-300:rgb(207, 211, 214);
+  --daluo-static-neutral-bluish-400:rgb(173, 178, 184);
+  --daluo-static-neutral-bluish-500:rgb(151, 157, 166);
+  --daluo-static-neutral-bluish-50:rgb(249, 250, 251);
+  --daluo-static-neutral-bluish-600:rgb(129, 133, 140);
+  --daluo-static-neutral-bluish-60:rgb(249, 250, 251);
+  --daluo-static-neutral-bluish-700:rgb(97, 102, 107);
+  --daluo-static-neutral-bluish-750:rgb(67, 69, 74);
+  --daluo-static-neutral-bluish-75:rgb(241, 243, 245);
+  --daluo-static-neutral-bluish-800:rgb(53, 54, 56);
+  --daluo-static-neutral-bluish-850:rgb(44, 44, 46);
+  --daluo-static-neutral-bluish-875:rgb(35, 35, 36);
+  --daluo-static-neutral-bluish-900:rgb(27, 27, 28);
+  --daluo-static-neutral-bluish-950:rgb(21, 21, 23);
+  --daluo-static-red-100:rgb(254, 226, 226);
+  --daluo-static-red-400:rgb(242, 90, 90);
+  --daluo-static-red-500:rgb(239, 68, 68);
+  --daluo-static-red-50:rgb(254, 242, 242);
+  --daluo-static-red-600:rgb(236, 19, 19);
+  --daluo-static-red-900:rgb(87, 12, 12);
+  --daluo-alias-bg-base:var(--daluo-static-neutral-bluish-950);
+  --daluo-alias-bg-layer-1:var(--daluo-static-neutral-bluish-875);
+  --daluo-alias-bg-layer-2:var(--daluo-static-neutral-bluish-850);
+  --daluo-alias-bg-layer-3:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-bg-module-platform:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-bg-multi-select:var(--daluo-static-neutral-850);
+  --daluo-alias-bg-overlay:var(--daluo-static-neutral-bluish-700);
+  --daluo-alias-brand-primary-invert:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-brand-primary-new-colorprimary-new-color:var(--daluo-static-deepseek-450);
+  --daluo-alias-brand-primary:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-brand-text:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-button-contrast-fill:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-button-elevated-fill:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-button-floating-fill:var(--daluo-static-neutral-bluish-850);
+  --daluo-alias-button-floating-hover:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-button-ghost-active-border:var(--daluo-static-neutral-bluish-600);
+  --daluo-alias-button-ghost-active-fill:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-button-ghost-active-hover:var(--daluo-static-neutral-bluish-700);
+  --daluo-alias-button-info-fill:var(--daluo-static-deepseek-400);
+  --daluo-alias-button-info-hover:var(--daluo-static-deepseek-500);
+  --daluo-alias-button-primary-dimmed:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-button-primary-hover:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-interactive-bg-hover-solid:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-label-caption:var(--daluo-static-neutral-bluish-600);
+  --daluo-alias-label-dimmed:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-label-primary-bluish:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-label-primary-dimmed:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-label-primary-foreground:var(--daluo-static-neutral-bluish-1000);
+  --daluo-alias-label-primary-inverted:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-label-primary:var(--daluo-static-neutral-bluish-50);
+  --daluo-alias-label-secondary:var(--daluo-static-neutral-bluish-300);
+  --daluo-alias-label-tertiary:var(--daluo-static-neutral-bluish-400);
+  --daluo-alias-link:var(--daluo-static-deepseek-400);
+  --daluo-alias-markdown-citation:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-markdown-code-block-banner:var(--daluo-static-neutral-bluish-850);
+  --daluo-alias-markdown-code-block:var(--daluo-static-neutral-bluish-900);
+  --daluo-alias-markdown-code-segment-selected:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-markdown-code-segment-unselected:var(--daluo-static-neutral-bluish-900);
+  --daluo-alias-markdown-inline-code:var(--daluo-static-neutral-800);
+  --daluo-alias-markdown-placeholder:var(--daluo-static-neutral-bluish-850);
+  --daluo-alias-markdown-tag:var(--daluo-static-neutral-bluish-850);
+  --daluo-alias-scrollbar-bg-l1:var(--daluo-static-neutral-700);
+  --daluo-alias-scrollbar-bg-l2:var(--daluo-static-neutral-600);
+  --daluo-alias-scrollbar-hover-l1:var(--daluo-static-neutral-600);
+  --daluo-alias-scrollbar-hover-l2:var(--daluo-static-neutral-550);
+  --daluo-alias-state-business-primary:var(--daluo-static-deepseek-400);
+  --daluo-alias-state-business-tertiary:var(--daluo-static-deepseek-800);
+  --daluo-alias-state-error-primary:var(--daluo-static-red-400);
+  --daluo-alias-state-error-secondary:var(--daluo-static-red-400);
+  --daluo-alias-state-success-primary:var(--daluo-static-green-500);
+  --daluo-alias-state-success-secondary:var(--daluo-static-green-400);
+  --daluo-alias-state-success-tertiary:var(--daluo-static-green-900);
+  --daluo-alias-state-warn-label:var(--daluo-static-amber-600);
+  --daluo-alias-state-warn-primary:var(--daluo-static-amber-500);
+  --daluo-alias-state-warn-secondary:var(--daluo-static-amber-400);
+  --daluo-alias-state-warn-tertiary:var(--daluo-static-amber-900);
+  --daluo-alias-toast-bg:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-tooltip-bg:var(--daluo-static-neutral-bluish-750);
+  --daluo-specific-bubble-highlight:var(--daluo-static-neutral-bluish-750);
+  --daluo-specific-bubble:var(--daluo-static-neutral-bluish-850);
+  --daluo-specific-input-major:var(--daluo-static-neutral-bluish-850);
+  --daluo-specific-login-input:var(--daluo-static-neutral-bluish-900);
+  --daluo-specific-selector:var(--daluo-static-neutral-bluish-800);
+  --daluo-specific-sidebar-fill:var(--daluo-static-neutral-bluish-900);
+  --daluo-specific-sidebar-nav-item-active-accent:var(--daluo-static-neutral-bluish-800);
+  --daluo-specific-sidebar-nav-item-active:var(--daluo-static-neutral-bluish-750);
+  --daluo-specific-sidebar-nav-item-hover:var(--daluo-static-neutral-bluish-850);
+  --daluo-specific-tip:var(--daluo-static-neutral-bluish-800);
+}
+/* 语义别名 + 专用位（组件只消费这一层；值可以是 var()，也可以是字面 rgba）。 */
+:root{
+  --daluo-alias-bg-mask-1:rgba(0, 0, 0, 0.24);
+  --daluo-alias-bg-mask-2:rgba(0, 0, 0, 0.12);
+  --daluo-alias-bg-mask-3:rgba(0, 0, 0, 0.48);
+  --daluo-alias-bg-mask-photo:rgba(0, 0, 0, 0.88);
+  --daluo-alias-bg-mask-drop:rgba(255, 255, 255, 0.7);
+  --daluo-alias-bg-skeleton:rgba(0, 0, 0, 0.04);
+  --daluo-alias-border-inverted2:rgba(0, 0, 0, 0);
+  --daluo-alias-border-inverted:rgba(0, 0, 0, 0);
+  --daluo-alias-border-l1:rgba(0, 0, 0, 0.04);
+  --daluo-alias-border-l2-darkmode-thin:rgba(0, 0, 0, 0.1);
+  --daluo-alias-border-l2:rgba(0, 0, 0, 0.1);
+  --daluo-alias-border-l3:rgba(0, 0, 0, 0.12);
+  --daluo-alias-border-l4:rgba(0, 0, 0, 0.16);
+  --daluo-alias-brand-primary-new-colorprimary-new-color:rgb(65, 118, 230);
+  --daluo-alias-button-primary-fill:var(--daluo-alias-brand-primary);
+  --daluo-alias-button-tool-bar-fill-invisible:rgba(31, 31, 31, 0.36);
+  --daluo-alias-button-tool-bar-fill:rgba(84, 85, 87, 0.5);
+  --daluo-alias-button-tool-bar-hover:rgba(84, 85, 87, 0.6);
+  --daluo-alias-interactive-bg-active:rgba(38, 49, 72, 0.1);
+  --daluo-alias-interactive-bg-hover-accent:rgba(38, 49, 72, 0.14);
+  --daluo-alias-interactive-bg-hover-danger:rgba(236, 19, 19, 0.05);
+  --daluo-alias-interactive-bg-hover:rgba(38, 49, 72, 0.06);
+  --daluo-specific-menu:var(--daluo-alias-bg-layer-3);
+}
+:root[data-theme="dark"]{
+  --daluo-alias-bg-mask-1:rgba(0, 0, 0, 0.5);
+  --daluo-alias-bg-mask-2:rgba(0, 0, 0, 0.2);
+  --daluo-alias-bg-mask-3:rgba(0, 0, 0, 0.48);
+  --daluo-alias-bg-mask-photo:rgba(0, 0, 0, 0.88);
+  --daluo-alias-bg-mask-drop:rgba(39, 39, 48, 0.7);
+  --daluo-alias-bg-skeleton:rgba(255, 255, 255, 0.08);
+  --daluo-alias-border-inverted2:rgba(255, 255, 255, 0.08);
+  --daluo-alias-border-inverted:rgba(255, 255, 255, 0.06);
+  --daluo-alias-border-l1:rgba(255, 255, 255, 0.06);
+  --daluo-alias-border-l2-darkmode-thin:rgba(255, 255, 255, 0.06);
+  --daluo-alias-border-l2:rgba(255, 255, 255, 0.12);
+  --daluo-alias-border-l3:rgba(255, 255, 255, 0.16);
+  --daluo-alias-border-l4:rgba(255, 255, 255, 0.2);
+  --daluo-alias-button-primary-fill:var(--daluo-alias-brand-primary);
+  --daluo-alias-button-tool-bar-fill-invisible:rgba(31, 31, 31, 0.36);
+  --daluo-alias-button-tool-bar-fill:rgba(84, 85, 87, 0.5);
+  --daluo-alias-button-tool-bar-hover:rgba(84, 85, 87, 0.6);
+  --daluo-alias-interactive-bg-active:rgba(255, 255, 255, 0.14);
+  --daluo-alias-interactive-bg-hover-accent:rgba(255, 255, 255, 0.24);
+  --daluo-alias-interactive-bg-hover-danger:rgba(242, 90, 90, 0.15);
+  --daluo-alias-interactive-bg-hover:rgba(255, 255, 255, 0.08);
+  --daluo-specific-menu:var(--daluo-alias-bg-layer-3);
+}
+/* 圆角曲率：圆 → 超椭圆(1.5)（介于圆弧与 squircle 之间）。引擎不支持时 token 与规则都不存在 ⇒ 退回圆角。 */
+@supports (corner-shape: superellipse(1.5)){
+  :root{--daluo-corner-shape:superellipse(1.5)}
+  *,*::before,*::after{corner-shape:var(--daluo-corner-shape)}
+}
+/* 代码高亮调色板（dsh shiki.css —— shiki 的 css-variables 主题吐的就是这些变量）。
+   前后景**刻意别名到 markdown 代码块 token**：高亮块与纯代码块的底色才不会两样。 */
+:root{
+  --daluo-code-fg:var(--daluo-alias-label-primary);
+  --daluo-code-bg:var(--daluo-alias-markdown-code-block);
+  --daluo-code-constant:#1c7ed6;
+  --daluo-code-string:#2f9e44;
+  --daluo-code-comment:#868e96;
+  --daluo-code-keyword:#d6336c;
+  --daluo-code-parameter:#e8590c;
+  --daluo-code-function:#6741d9;
+  --daluo-code-string-expression:#2b8a3e;
+  --daluo-code-punctuation:#495057;
+  --daluo-code-link:#1971c2;
+}
+:root[data-theme="dark"]{
+  --daluo-code-constant:#4dabf7;
+  --daluo-code-string:#69db7c;
+  --daluo-code-comment:#adb5bd;
+  --daluo-code-keyword:#faa2c1;
+  --daluo-code-parameter:#ffa94d;
+  --daluo-code-function:#b197fc;
+  --daluo-code-string-expression:#8ce99a;
+  --daluo-code-punctuation:#ced4da;
+  --daluo-code-link:#74c0fc;
+}
+/* 滚动条皮肤（dsh scrollbar.css 唯一消费这四个 alias 的地方）：不铺它，暗色下就是系统亮色条。 */
+:root{
+  --daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l1);
+  --daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l1);
+  --daluo-scrollbar-thumb-border:0px;
+  --daluo-scrollbar-track-margin:0px;
+  --daluo-scrollbar-width:8px;
+}
+/* 两条路**互斥且门是承重的**（dsh 实测：非 auto 的 scrollbar-width/color 会让 Chromium/Safari
+   丢弃该元素上所有 ::-webkit-scrollbar* 规则，**包括 thumb:hover**——而实现 hover 伪元素的引擎
+   恰恰就是被标准属性噤声的那些）。故这里用 @supports not selector(::-webkit-scrollbar) 门住标准路，
+   只让没实现该伪元素的引擎（Firefox）走它。 */
+@supports not selector(::-webkit-scrollbar){
+  body,body *{scrollbar-width:thin;scrollbar-color:var(--daluo-scrollbar-thumb) transparent}
+}
+::-webkit-scrollbar{width:var(--daluo-scrollbar-width);height:var(--daluo-scrollbar-width)}
+::-webkit-scrollbar-track{margin-block:var(--daluo-scrollbar-track-margin);background:transparent}
+::-webkit-scrollbar-thumb{border:var(--daluo-scrollbar-thumb-border) solid transparent;border-radius:999px;corner-shape:round;background:var(--daluo-scrollbar-thumb);background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background-color:var(--daluo-scrollbar-thumb-hover)}
+::-webkit-scrollbar-corner{background:transparent}
 /* hidden 是页面里**唯一**的显示开关（元素靠 el.hidden 收起/展开，不切样式类）——但浏览器给
    [hidden] 配的那条 display:none 在 **UA 样式**里，而级联中**作者样式永远赢过 UA 样式**
    （与特异性无关）。于是任何一条带 display 的作者规则都会**静默废掉** hidden：实测中招两处——
@@ -34,10 +455,10 @@ header .btn svg{vertical-align:-2px;margin-right:.25rem}
 .hero h2{margin:0;font-size:1.05rem;color:var(--fg);font-weight:600}
 .hero p{margin:0;font-size:13px;max-width:34rem;line-height:1.7}
 .hero .hero-tips{display:flex;gap:.4rem;flex-wrap:wrap;justify-content:center;margin-top:.3rem}
-.hero .hero-tips span{border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace}
-button.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font:12px ui-monospace,monospace;color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero .hero-tips span{border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code)}
+button.chip{background:var(--soft);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code);color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
-select.chip{cursor:pointer;max-width:16rem;font:12px ui-monospace,monospace;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:.1rem .4rem}
+select.chip{cursor:pointer;max-width:16rem;font:12px var(--daluo-font-family-code);color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .4rem}
 select.chip:hover{color:var(--fg)}
 /* 项目选择器（spec/settings.md 决策 4）：一层目录列表 + 选中即切换 reload——最省状态、
    最不容易出现「界面说切了、底下没切」。
@@ -49,12 +470,12 @@ select.chip:hover{color:var(--fg)}
 .modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
 .modal .phead{border-bottom:1px solid var(--line);font-weight:600}
 .modal .pfoot{border-top:1px solid var(--line)}
-.modal .ppath{font:11px ui-monospace,monospace;color:var(--muted);padding:.3rem .6rem;word-break:break-all;border-bottom:1px solid var(--line)}
+.modal .ppath{font:11px var(--daluo-font-family-code);color:var(--muted);padding:.3rem .6rem;word-break:break-all;border-bottom:1px solid var(--line)}
 .modal .plist{flex:1;overflow:auto;padding:.3rem}
-.modal .prow{display:block;width:100%;text-align:left;border:0;background:none;padding:.3rem .5rem;border-radius:6px;cursor:pointer;font:12px ui-monospace,monospace;color:var(--fg)}
+.modal .prow{display:block;width:100%;text-align:left;border:0;background:none;padding:.3rem .5rem;border-radius:6px;cursor:pointer;font:12px var(--daluo-font-family-code);color:var(--fg)}
 .modal .prow:hover{background:var(--soft)}
 .modal .prow.up{color:var(--accent)}
-.traj{font:12px/1.7 ui-monospace,monospace}
+.traj{font:12px/1.7 var(--daluo-font-family-code)}
 .traj-turn{margin:.7rem 0 .2rem;font-weight:600}
 .traj-step{margin:.2rem 0 .2rem .9rem;color:var(--muted)}
 .traj-cell{display:flex;gap:.5rem;padding:.08rem 0 .08rem 1.1rem}
@@ -62,10 +483,10 @@ select.chip:hover{color:var(--fg)}
 .traj-seq{color:var(--muted)}
 .traj-ref{color:var(--accent)}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 ui-sans-serif,system-ui,sans-serif;color:var(--fg)}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
 header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:nowrap;min-width:0}
 #ws{max-width:26rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#title{font:12px ui-monospace,monospace}
+#title{font:12px var(--daluo-font-family-code)}
 header b{font-size:1rem}
 main{flex:1;display:flex;min-height:0}
 aside{width:17rem;border-right:1px solid var(--line);overflow:auto;padding:.5rem;background:var(--soft);display:flex;flex-direction:column;gap:.4rem}
@@ -80,10 +501,10 @@ button.new:hover{background:var(--soft)}
 .wsmenu{margin:.2rem 0 .4rem;border:1px solid var(--line);border-radius:8px;background:var(--bg,#fff);padding:.2rem;display:flex;flex-direction:column;gap:.1rem}
 .wsmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .4rem;border-radius:6px;display:flex;gap:.3rem;align-items:baseline}
 .wsmenu button:hover{background:var(--soft)}
-.wsmenu button .wsm-sub{font:10px ui-monospace,monospace;color:var(--muted);margin-left:auto}
+.wsmenu button .wsm-sub{font:10px var(--daluo-font-family-code);color:var(--muted);margin-left:auto}
 .wsmenu button[aria-current="true"]{color:var(--accent);font-weight:600}
 .wsmenu button.gone{color:var(--muted);text-decoration:line-through}
-.wsgroup-head{display:flex;align-items:baseline;gap:.35rem;padding:.25rem .35rem .1rem;font:11px ui-monospace,monospace;color:var(--muted)}
+.wsgroup-head{display:flex;align-items:baseline;gap:.35rem;padding:.25rem .35rem .1rem;font:11px var(--daluo-font-family-code);color:var(--muted)}
 .wsgroup-head .wscount{color:var(--muted)}
 .wsrow-ro{opacity:.72}
 .wscount{font-size:11px;color:var(--muted)}
@@ -94,7 +515,7 @@ aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 /* 会话行操作（对齐 dsh 的 Session actions）：悬停才出现「⋯」，点开一个小菜单；改名在行内做 */
 /* 状态点：6px 圆点 + 只有颜色是不够的（title/aria-label 给文字线索）；运行中做个缓慢呼吸，
    prefers-reduced-motion 下不动（同本页其它动画的约定）。 */
-.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:0 0 auto;margin-right:.35rem}
+.dot{width:6px;height:6px;border-radius:50%;corner-shape:round;display:inline-block;flex:0 0 auto;margin-right:.35rem}
 .dot.wait{background:var(--warn)}
 .dot.run{background:var(--accent);animation:dotpulse 1.6s ease-in-out infinite}
 @keyframes dotpulse{0%,100%{opacity:1}50%{opacity:.45}}
@@ -105,7 +526,7 @@ aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 .sessrow[data-drop="below"]{box-shadow:inset 0 -2px 0 var(--accent)}
 .sessrow{position:relative;display:flex;align-items:center;gap:.15rem}
 .sessrow button.sess{min-width:0}
-.sessmore{border:0;background:none;color:var(--muted);cursor:pointer;font:14px ui-monospace,monospace;padding:0 .3rem;border-radius:6px;visibility:hidden}
+.sessmore{border:0;background:none;color:var(--muted);cursor:pointer;font:14px var(--daluo-font-family-code);padding:0 .3rem;border-radius:6px;visibility:hidden}
 .sessrow:hover .sessmore,.sessrow.menuopen .sessmore{visibility:visible}
 .sessmore:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 .sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.14);padding:.2rem;display:flex;flex-direction:column;min-width:8rem}
@@ -113,8 +534,8 @@ aside button.sess .age{font-size:11px;color:var(--muted);margin-left:.35rem}
 .sessmenu button:hover{background:var(--soft)}
 .sessmenu button.danger{color:var(--danger,#cf222e)}
 .sessrow input.sessname{flex:1;min-width:0;font-size:13px;padding:.15rem .3rem;border:1px solid var(--accent);border-radius:6px;background:var(--bg,#fff);color:var(--fg)}
-.badge-archived{font:10px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 .3rem;margin-left:.3rem}
-aside button.sess .fn{display:block;font:11px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.badge-archived{font:10px var(--daluo-font-family-code);color:var(--muted);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:0 .3rem;margin-left:.3rem}
+aside button.sess .fn{display:block;font:11px var(--daluo-font-family-code);color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 aside button.sess:hover{background:var(--hover,#eaeef2)}
 aside button.sess.active{background:var(--active,#ddf4ff);font-weight:600}
 section{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -133,7 +554,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .railmark:hover{background:var(--muted)}
 .railmark[aria-current="true"]{background:var(--accent);height:4px}
 /* 回到最新：滚上去之后才出现（没滚上去就不该占地方） */
-.tobottom{position:absolute;right:1.2rem;bottom:1rem;border:1px solid var(--line);background:var(--bg,#fff);color:var(--fg);border-radius:999px;padding:.2rem .7rem;font:12px ui-sans-serif,system-ui;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.tobottom{corner-shape:round;position:absolute;right:1.2rem;bottom:1rem;border:1px solid var(--line);background:var(--bg,#fff);color:var(--fg);border-radius:999px;padding:.2rem .7rem;font:12px ui-sans-serif,system-ui;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}
 .tobottom:hover{background:var(--soft)}
 .msg{max-width:52rem;padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
 .msg.user{background:var(--user,#ddf4ff);margin-left:auto}
@@ -142,7 +563,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .msg.assistant{background:none;border:0;padding:0}
 /* 系统注入的用户消息（harness 自己追加的，如完成门的 [system 纠正]）：不是人说的话，别占用户气泡的位置 */
 .sysline{max-width:52rem;border-left:3px solid var(--line);padding:.15rem 0 .15rem .6rem}
-.sysline .syslabel{display:block;font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.15rem}
+.sysline .syslabel{display:block;font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.15rem}
 .sysline .systext{display:block;color:var(--muted);white-space:pre-wrap;word-break:break-word}
 /* 对话区（对齐 dsh）：assistant 文本走 Markdown 子集；工具调用降级为**次要卡片**（一行摘要 + 可展开）。
    工具是过程，不该淹掉答复——旧版把每次调用的入参 JSON 与输出全摊开，一眼看不到回答在哪。 */
@@ -159,7 +580,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .md blockquote{margin:.35rem 0;padding:.1rem .7rem;border-left:3px solid var(--line);color:var(--muted)}
 .md hr{border:0;border-top:1px solid var(--line);margin:.7rem 0}
 .md a{color:var(--accent)}
-.md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:.02rem .28rem;font:12px ui-monospace,monospace}
+.md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:.02rem .28rem;font:12px var(--daluo-font-family-code)}
 /* GFM 表格（spec/web-ui.md 决策 17）：模型经常吐表格，此前原样显示竖线——那是"看内容"的天花板。
    宽表格自己横向滚动（display:block + overflow），别把对话区撑宽。 */
 .md .mtable{border-collapse:collapse;margin:.5rem 0;font-size:13px;display:block;max-width:100%;overflow:auto}
@@ -168,9 +589,9 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .md .mtable .al-c{text-align:center}
 .md .mtable .al-r{text-align:right}
 .md .codeblock{margin:.45rem 0;border:1px solid var(--line);border-radius:6px;background:var(--soft);overflow:hidden}
-.md .code-lang{font:11px ui-monospace,monospace;color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
+.md .code-lang{font:11px var(--daluo-font-family-code);color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
-.md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 ui-monospace,monospace;white-space:pre}
+.md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 var(--daluo-font-family-code);white-space:pre}
 /* 语法高亮（spec/web-ui.md 决策 21）：**自写词法、零外部依赖**（CSP 只允许同源脚本，也不许引 CDN）。
    四类够用：关键字 / 字符串 / 注释 / 数字；认不出的语言一律不着色（不假装会）。 */
 .hl-kw{color:var(--hl-kw)}
@@ -181,7 +602,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
    一条长会话里答复被顶得看不见。现在：一行（caret + 工具名 + 人话标题 + 状态），点开才出参数与结果。
    **没有框**是刻意的：有框的东西留给"这是内容"（代码块、审批条），过程用缩进与底线表示从属关系。 */
 .tool{margin:.1rem 0}
-.tool-head{display:flex;gap:.4rem;align-items:baseline;padding:.12rem .35rem;cursor:pointer;font:12px ui-monospace,monospace;color:var(--muted);border-radius:4px}
+.tool-head{display:flex;gap:.4rem;align-items:baseline;padding:.12rem .35rem;cursor:pointer;font:12px var(--daluo-font-family-code);color:var(--muted);border-radius:4px}
 .tool-head:hover{background:var(--soft)}
 .tool-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .tool-head .caret{color:var(--muted)}
@@ -189,8 +610,8 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .tool-head .tsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .tool[data-state="err"] .tname,.tool[data-state="err"] .tstat{color:var(--danger)}
 .tool-body{margin:.1rem 0 .45rem 1rem;border-left:2px solid var(--line);padding:.2rem 0 .2rem .6rem}
-.tool-body .lbl{font:11px ui-monospace,monospace;color:var(--muted);margin:.3rem 0 .1rem}
-pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px ui-monospace,monospace;max-height:14rem;white-space:pre-wrap}
+.tool-body .lbl{font:11px var(--daluo-font-family-code);color:var(--muted);margin:.3rem 0 .1rem}
+pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px var(--daluo-font-family-code);max-height:14rem;white-space:pre-wrap}
 .usage,.meta,.note{font-size:12px;color:var(--muted)}
 .note{font-style:italic}
 #ask{border-top:1px solid var(--warn);background:var(--warnbg,#fff8c5);padding:.6rem;display:none;gap:.6rem;align-items:center}
@@ -201,25 +622,25 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 form{border-top:1px solid var(--line);padding:.6rem;display:flex;gap:.5rem;position:relative}
 /* 会话统计：输入框下方一行小字（对齐 dsh 的位置与语气）。空会话不画（没数据就别占地方）。 */
-.stats{border-top:1px solid var(--line);padding:.3rem .6rem;font:11px ui-monospace,monospace;color:var(--muted);text-align:center}
+.stats{border-top:1px solid var(--line);padding:.3rem .6rem;font:11px var(--daluo-font-family-code);color:var(--muted);text-align:center}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
 .qpanel{border-top:1px solid var(--line);padding:.35rem .6rem;display:flex;flex-direction:column;gap:.25rem;background:var(--soft)}
-.qrow{display:flex;gap:.4rem;align-items:baseline;font:12px ui-monospace,monospace}
-.qrow .qkind{border:1px solid var(--line);border-radius:999px;padding:0 .4rem;color:var(--muted)}
+.qrow{display:flex;gap:.4rem;align-items:baseline;font:12px var(--daluo-font-family-code)}
+.qrow .qkind{border:1px solid var(--line);corner-shape:round;border-radius:999px;padding:0 .4rem;color:var(--muted)}
 .qrow .qkind.steer{color:var(--accent);border-color:var(--accent)}
 .qrow .qtext{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qrow input{flex:1;min-width:0;font:12px ui-monospace,monospace;padding:.1rem .3rem;border:1px solid var(--line);border-radius:4px;background:var(--bg,#fff);color:var(--fg)}
-.qrow button{border:0;background:none;color:var(--muted);cursor:pointer;font:12px ui-monospace,monospace;padding:.05rem .3rem;border-radius:4px}
+.qrow input{flex:1;min-width:0;font:12px var(--daluo-font-family-code);padding:.1rem .3rem;border:1px solid var(--line);border-radius:4px;background:var(--bg,#fff);color:var(--fg)}
+.qrow button{border:0;background:none;color:var(--muted);cursor:pointer;font:12px var(--daluo-font-family-code);padding:.05rem .3rem;border-radius:4px}
 .qrow button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 /* 引用补全弹层（spec/file-reference.md 决策 2）：贴在输入框**上方**（bottom:100%），不按像素猜高度
    ——输入框会随内容/换行变高。 */
 .refs{position:absolute;bottom:100%;left:.6rem;right:.6rem;margin-bottom:.35rem;max-height:13rem;overflow:auto;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.13);z-index:5}
-.refrow{display:flex;gap:.5rem;align-items:baseline;padding:.28rem .55rem;cursor:pointer;font:12px ui-monospace,monospace}
+.refrow{display:flex;gap:.5rem;align-items:baseline;padding:.28rem .55rem;cursor:pointer;font:12px var(--daluo-font-family-code)}
 .refrow:hover,.refrow.sel{background:var(--soft)}
 .refrow .rkind{flex:none;color:var(--muted);font-size:11px}
 .refrow .rpath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .refnote{font-size:11px;color:var(--muted);padding:.3rem .55rem}
-textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px ui-sans-serif,system-ui,sans-serif}
+textarea{flex:1;resize:none;height:4.5rem;padding:.5rem;border:1px solid var(--line);border-radius:8px;font:14px var(--daluo-font-family)}
 textarea.drop{border-color:var(--accent);background:var(--soft)}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 1rem;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
@@ -235,7 +656,7 @@ aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(
 .fhead .ftitle{font-weight:600;font-size:13px}
 #ftree{overflow:auto;max-height:45%;padding:.3rem .2rem}
 #fview{flex:1;overflow:auto;border-top:1px solid var(--line);padding:.5rem;min-height:0}
-.frow{display:flex;gap:.35rem;align-items:baseline;padding:.12rem .35rem;border-radius:4px;cursor:pointer;font:12px ui-monospace,monospace;overflow:hidden}
+.frow{display:flex;gap:.35rem;align-items:baseline;padding:.12rem .35rem;border-radius:4px;cursor:pointer;font:12px var(--daluo-font-family-code);overflow:hidden}
 .frow:hover{background:var(--soft)}
 .frow .fcaret{width:.7rem;flex:none;color:var(--muted)}
 .frow .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -249,7 +670,7 @@ aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(
 button.hit{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg,#fff);border-radius:6px;padding:.3rem .45rem;margin:.15rem 0;cursor:pointer;font-size:12px;color:var(--fg)}
 button.hit:hover{background:var(--soft)}
 button.hit .hitsnip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}
-button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-top:.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);margin-top:.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @keyframes flashbg{from{background:var(--warnbg,#fff8c5)}to{background:transparent}}
 .flash{animation:flashbg 1.6s ease-out 1;border-radius:6px}
 /* 进行中的流式气泡（spec/streaming.md 演进节决策 2）：**纯文本**（Markdown 只在最终消息上渲染——
@@ -259,14 +680,14 @@ button.hit .hitmeta{font:11px ui-monospace,monospace;color:var(--muted);margin-t
 /* 思维链块（对齐 dsh 的 Think 步骤）：只出现在**进行中**的气泡里——它不落日志（spec/llm-transport.md 决策 Q1），
    所以是「看着它在想」，不是「事后能翻」。弱化呈现：不该盖过正文。 */
 .think{margin:0 0 .35rem;border-left:2px solid var(--line);padding:.1rem .5rem;background:var(--soft);border-radius:0 6px 6px 0}
-.think .think-head{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.15rem}
-button.think-head{border:0;background:none;color:var(--muted);cursor:pointer;font:11px ui-monospace,monospace;padding:0;text-align:left}
+.think .think-head{font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.15rem}
+button.think-head{border:0;background:none;color:var(--muted);cursor:pointer;font:11px var(--daluo-font-family-code);padding:0;text-align:left}
 button.think-head:hover{color:var(--fg)}
-.think .think-body{font:12px/1.55 ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
+.think .think-body{font:12px/1.55 var(--daluo-font-family-code);color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
    只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
 .tgroup{margin:.35rem 0}
-.tgroup-head{display:flex;gap:.35rem;align-items:baseline;border:1px dashed var(--line);background:none;color:var(--muted);border-radius:6px;padding:.15rem .5rem;cursor:pointer;font:12px ui-monospace,monospace;width:100%;text-align:left}
+.tgroup-head{display:flex;gap:.35rem;align-items:baseline;border:1px dashed var(--line);background:none;color:var(--muted);border-radius:6px;padding:.15rem .5rem;cursor:pointer;font:12px var(--daluo-font-family-code);width:100%;text-align:left}
 .tgroup-head:hover{background:var(--soft);color:var(--fg)}
 .tgroup-head .caret{color:var(--muted)}
 /* 设置面板：同 picker 的浮层形态（贴住头部、点外面收起、靠 hidden 开关——见顶部 [hidden] 守卫） */
@@ -276,22 +697,23 @@ button.think-head:hover{color:var(--fg)}
 .setrow:last-child{border-bottom:0}
 .setlabel{width:8.5rem;flex:none;color:var(--muted);font-size:12px}
 .setctl{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;min-width:0}
-.setctl b{font:12px ui-monospace,monospace}
-.setctl code{font:11px ui-monospace,monospace;color:var(--muted);word-break:break-all}
-button.seg{border:1px solid var(--line);background:var(--bg,#fff);color:var(--muted);border-radius:999px;padding:.1rem .55rem;font:12px ui-monospace,monospace;cursor:pointer}
+.setctl b{font:12px var(--daluo-font-family-code)}
+.setctl code{font:11px var(--daluo-font-family-code);color:var(--muted);word-break:break-all}
+button.seg{border:1px solid var(--line);background:var(--bg,#fff);color:var(--muted);border-radius:999px;corner-shape:round;padding:.1rem .55rem;font:12px var(--daluo-font-family-code);cursor:pointer}
 button.seg[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--active,#ddf4ff)}
 /* 对话字号只挂在这里：**只影响对话内容**（侧栏/头部的密度是设计，不是偏好） */
-#stream{font-size:var(--chat-font,14px)}
+#stream{font-size:var(--daluo-content-font-size,14px);line-height:calc(22px + var(--daluo-content-font-delta,0px))}
 /* 消息头（时间 + 复制）：对齐 dsh 的消息级 affordance——每条消息都能一眼看到「什么时候说的」，
    并把**正文**一键拿走（判据 13）。只复制正文、不混工具参数：复制出来一坨 JSON 只会更看不懂。 */
-.msghead{display:flex;align-items:baseline;gap:.3rem;font:11px ui-monospace,monospace;color:var(--muted);margin:.25rem 0 0}
-.msghead button{border:0;background:none;color:var(--muted);cursor:pointer;font:11px ui-monospace,monospace;padding:.05rem .3rem;border-radius:4px}
+.msghead{display:flex;align-items:baseline;gap:.3rem;font:11px var(--daluo-font-family-code);color:var(--muted);margin:.25rem 0 0}
+.msghead button{border:0;background:none;color:var(--muted);cursor:pointer;font:11px var(--daluo-font-family-code);padding:.05rem .3rem;border-radius:4px}
 .msghead button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
 .ferr{color:var(--danger)}
-#fview .fpath2{font:11px ui-monospace,monospace;color:var(--muted);margin-bottom:.3rem;word-break:break-all}
-#fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 ui-monospace,monospace}
+#fview .fpath2{font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.3rem;word-break:break-all}
+#fview pre.ftext{margin:0 0 .4rem;max-height:none;border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto;font:12px/1.5 var(--daluo-font-family-code)}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
-:root[data-theme="dark"]{--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--soft:#161b22;--accent:#58a6ff;--bg:#0d1117;--hover:#21262d;--active:#1f6feb33;--user:#1f6feb33;--warnbg:#3d2c00;--danger:#f85149;--hl-kw:#ff7b72;--hl-str:#a5d6ff;--hl-com:#8b949e;--hl-num:#79c0ff}
+/* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
+   短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
 body{background:var(--bg,#fff)}
 </style></head>
 <body>
@@ -307,7 +729,7 @@ body{background:var(--bg,#fff)}
     <div id="wsmenu" hidden></div>
     <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-expanded="true" title="点击收起/展开会话列表"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span><span class="wscount" id="ws-count"></span></div>
     <button class="new" id="new-session">＋ 新会话</button>
-    <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文" aria-label="筛选会话">
+    <input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文">
     <button class="btn" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false">显示归档</button>
     <div id="sessions"></div>
   </aside>
@@ -410,7 +832,11 @@ export const UI_JS = `(function () {
   /** 把一条偏好画到界面上（加载与修改后都走它——**一处生效**，不散落）。 */
   function applyPrefs() {
     applyTheme(prefs.theme)
-    document.documentElement.style.setProperty('--chat-font', prefs.fontSize + 'px')
+    // 对话字号（dsh 的机制）：**字号与行高一起走**——行高是 calc(22px + delta)，不是比例行高。
+    // 比例行高在字号变大时把行距也放大，中文长段落会散开；dsh 用「基线 22px + 同一个 delta」
+    // 保持行盒紧凑。故这里同时写两个变量，delta = 当前字号 − 14。
+    document.documentElement.style.setProperty('--daluo-content-font-size', prefs.fontSize + 'px')
+    document.documentElement.style.setProperty('--daluo-content-font-delta', (prefs.fontSize - 14) + 'px')
     $('font-val').textContent = String(prefs.fontSize)
     setSeg('set-theme', prefs.theme)
     setSeg('set-busy', prefs.sendWhileBusy)

@@ -541,6 +541,67 @@ dsh 的右侧栏是一套 **dock**：多标签、可拆分（split tree）、可
 **活体**：真页面拖动条 → 352px（缺省 22rem）变成 497px 并写进 `daluo.filesW`；按 → 键回到 465px
 （每次 32px）；截图里能看到拖宽后的面板。
 
+### 决策 25：设计 token 层——**dsh 逐字移植**（2026-09-17）
+
+用户实测反馈：「你这样式和，会话区，轨迹区，工作区的文件预览都和 dsh 差太远了吧，为啥你不能直接先拿他的
+web 端前端代码看看呢」。根因不是差几个颜色：本页此前用的是 **GitHub Primer** 那一套（`--fg:#1f2328`、
+`--line:#d0d7de`、`--accent:#0969da`）——**换一层皮解决不了，得换掉调色语言本身**。
+
+**取源与移植方式（不是手抄）**：dsh 的外观层在 `packages/client/ui-theme/src/styles/`：
+`design-platform.css`（340 行：static 色阶 73 / alias 语义位 79 / specific 专用位 11，亮暗各一份）、
+`base.css`（两套字体栈 + 动效）、`corner-shape.css`（超椭圆曲率）、`scrollbar.css`、`shiki.css`（代码调色板）。
+本仓的 `.scratch/dsh-style-port/port-tokens.mjs` **读 dsh 源文件生成**我们的 token 块与
+`packages/server/tokens.dsh.json` 快照，只做两件机械改名：前缀 `--dsw-`/`--ds-`/`--dsh-`/`--shiki-`
+→ `--daluo-*`，选择器 `body` → `:root`、`body[data-ds-dark-theme]` → `:root[data-theme="dark"]`
+（与既有主题接缝同一套选择器）。**这样 200+ 条值不可能被抄错**，而且以后跟新版 dsh 同步只要重跑脚本 + 看快照 diff。
+
+**三层结构与过渡层**（照抄 dsh 的分层，加一层我们自己的）：
+
+| 层 | 谁写 | 谁读 |
+|---|---|---|
+| `--daluo-static-*` | dsh（色阶，只是颜色） | alias |
+| `--daluo-alias-*` | dsh（语义位：label/bg/border/state/interactive…） | 组件样式 **只该用这一层** |
+| `--daluo-specific-*` | dsh（少数专用位：bubble/sidebar-fill/…） | 少数专用处 |
+| `--fg/--muted/--line/--soft/--bg/--accent/--warn/--danger/--hover/--active/--user` | **我们**（过渡层） | 既有 280 行组件样式 |
+
+过渡层是这次能「一次提交换掉整页配色」的关键：旧短名一律指向 alias（`--soft` → `specific-sidebar-fill`、
+`--user` → `specific-bubble`、`--hover/--active` → `alias-interactive-bg-hover/-active`），
+**不许写字面色**（判据钉住）——否则换肤能力会从这一层漏掉。暗色**不再需要单独覆盖短名**：
+token 自己带 `:root[data-theme="dark"]` 块，别名跟着翻。
+
+**顺带取回的三件机制**：
+1. **字体栈**（dsh `base.css`）：页面用 dsh 的 sans 栈，代码用它的 code 栈——**刻意不带裸 `monospace` 尾巴**
+   （dsh 注释：Windows 中文会掉到 SimSun）。本页 39 处字体声明全部改走这两个变量（判据：页面里不该再有裸 `ui-monospace`）。
+2. **对话字号走 dsh 的机制**：`--daluo-content-font-size` + `--daluo-content-font-delta`，
+   行高 `calc(22px + delta)`——**字号与行高一起走**，而不是比例行高（比例行高在字号变大时把行距也放大，
+   中文长段落会散开）。落点在 `ui.fontSize` 偏好已有的那条写入处。
+3. **滚动条皮肤 + 超椭圆曲率**：前者不铺则暗色下是系统亮色条；后者是 dsh 的辨识度来源之一。
+   两条都有 `@supports` 门，其中**滚动条那道门是承重的**（dsh 实测：非 auto 的 `scrollbar-width/color`
+   会让 Chromium 丢弃该元素上所有 `::-webkit-scrollbar*` 规则，包括 `thumb:hover`）——故标准路只在
+   「没实现该伪元素」的引擎（Firefox）上生效，判据按**条件清单**（剥注释后）判，不按子串。
+
+**栽过一次（记档）**：超椭圆曲率一上来就**把整圆形状改坏了**——6px 状态点被揉成方块、胶囊两端被削平。
+dsh 自己有一条 spec 专治这个：*a superellipse deforms a circle into a squircle … and squares off capsule ends*，
+要求**每条整圆半径（50%/100%/≥99px）在自己那条规则里配对 `corner-shape: round`**。我们逐字借了这条判据
+（含它的 `isFullRound` 判定函数），补齐 8 条规则。**对照条实测**：同一尺寸下「不配对」的 6px 点肉眼可见成方块、
+90×24 胶囊两端被削平；配对后是真圆与真胶囊。
+
+判据：`packages/server/test/theme-tokens.test.ts`（14 条）——三层 token **逐条对快照**（亮暗各 163 条）、
+反向「不许造 dsh 没有的 token」、字体栈与接线、圆角配对、两处 `@supports` 门、代码调色板、
+过渡层必须是别名；**外部变异 6/6 转红**（改错一条 alias / 去掉滚动条门 / 短名写成字面色 /
+字体栈加回裸 monospace / 一处字体声明退回裸名 / 自己造 token）。
+既有两条判据随之翻面（更严）：判据 18 从「写 `--chat-font`」改成「字号与 delta 一起写」；
+判据 35 从「暗色另写一套 `--hl-kw`」改成「短名必须是别名 + 亮暗两套 shiki 值都在」。
+
+**活体取证**（真 CLI + 真 provider 起的 serve，`HOME` 隔离）：计算样式 `--fg` = `--daluo-alias-label-primary`
+= `rgb(15,17,21)`、`body` 背景 = `alias-bg-base` (#fff)、用户气泡 = `specific-bubble` (deepseek-50)、
+`#ws` 胶囊 `corner-shape: round`（999px）而 `.btn` 8px 圆角保持 `superellipse(1.5)`；
+亮暗两版截图与「配对 vs 未配对」对照条见 `.scratch/dsh-style-port/`。
+
+**这一片的边界（诚实记）**：本决策只做**token 层 + 三件机制**。用户点名的**会话区 / 轨迹区 / 文件预览**
+三个区块的度量对齐（消息行、输入栏、工具行、时间线、文本预览）是**接着的三片**，各自要按 dsh 对应模块的
+CSS 逐条取度量，见 `TODO.md`「对齐 dsh 外观层」一节——**没有一次做完**，别把它当已完成。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走
