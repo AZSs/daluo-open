@@ -833,6 +833,27 @@ dsh 起在 `:3080` 后并排取源：`ui-sidebar-files/src/client/FilesBody.modu
 
 判据 3 条 + 变异 2 条（圆角退回 8px / 提示改成常显）；`npm run check` = **2248 passed / 0 failed**。
 
+### 决策 33：待发队列 dock 对齐 dsh 的 `QueueDock`（2026-09-17）
+
+片②点名项的最后一件。取源 `ui-conversation/src/client/queue/QueueDock.module.css`。
+
+| 项 | dsh | 改前（我们） | 改后 |
+|---|---|---|---|
+| 面板 | `.panel`：`padding:2px 0`、**`border-radius:12px 12px 0 0`**、底 `specific-tip`、`::after` 一圈 0.5px 描边**不带下边** | 一个普通方块容器 | 同 dsh——**只圆上两角 + 顶/侧描边**，所以它看着是嵌在输入卡片下沿的一道 dock |
+| 头部 | `.header`：**36px**、`padding:4px 12px`、`gap:10px`、计数 13px/24px weight 500、右侧 14px 折叠箭头 | **没有头部**（列表直接铺） | 同 dsh，且箭头**真的可收起**（`queueHidden` 只存内存——视图态，与"侧栏收起"同类，不落设置） |
+| 列表 | `.list`：`max-height:180px` 自己滚 | 无上限 | 同 dsh |
+| 行 | `.row`：**36px**、`padding:4px 5px 4px 12px`、`gap:10px`、圆角 8px；行间分隔用 **`inset 0 1px 0` 阴影**（不是 border——这样每行高度仍是精确 36px） | `12px 等宽`、`baseline` 对齐、无固定行高 | 同 dsh（字号改用输入卡片的正文档 14px） |
+| 行内操作 | `.rowActions` 族：**悬停/聚焦才出现** | 三个按钮常显 | 同 dsh（`display:none` → `:hover`/`:focus-within` 才 inline-flex）——功能一个没少（切档/编辑/删除都在） |
+| 附件 chip | `.file`：24px 高、`0.5px border-l1`、圆角 6px、底 `bg-base` | 无（我们不入队附件） | **不做**（我们没有"附件随队列项"这条数据，铺个空壳没意义——记档） |
+
+**活体**（`shots/17-daluo-queue-dock.png`）：用产品自己的 `POST /queue` 入队两条（一条 queued、一条 steering），
+重载页面让 `loadQueue` 自然跑；实测 dock `border-radius:12px 12px 0 0`、`padding:2px 0`、底 `specific-tip`、
+高 112px（36 头 + 2×36 行）；头 36px / `4px 12px` / 计数 `待发 2 条` / 箭头 `▾`；行 36px / `4px 5px 4px 12px` / 圆角 8px；
+行间 `inset 0 1px 0 rgba(255,255,255,.06)`；行内操作 `display:none`（悬停才出现）。**验完把测试项清掉了**
+（走产品自己的 `remove` 操作，不手改日志；日志里留下 add→remove 的事件对，符合"事件日志是唯一真相"）。
+
+判据 3 条 + 变异 3 条（面板改四角圆 / 行间分隔换成 border / 行内操作常显）；`npm run check` = **2254 passed / 0 failed**。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走
