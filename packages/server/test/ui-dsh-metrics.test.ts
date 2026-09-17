@@ -717,3 +717,68 @@ describe('片②续：@ 提及菜单（对齐 dsh ui-input-trigger/MenuView）',
     })
   })
 })
+
+describe('片②续：队列 dock（对齐 dsh ui-conversation/queue/QueueDock）', () => {
+  it('★ 面板只圆上两角 + 顶/侧 0.5px 描边（不带下边）⇒ 嵌在输入卡片下沿的 dock', () => {
+    const dock = ruleOf('.qdock')
+    expect(dock, 'dsh 的 12px 12px 0 0').toContain('border-radius:12px 12px 0 0')
+    expect(dock).toContain('padding:2px 0')
+    expect(dock).toContain('background:var(--daluo-specific-tip)')
+    const after = ruleOf('.qdock::after')
+    expect(after).toContain('border:0.5px solid var(--daluo-alias-border-l1)')
+    expect(after, '下边不描边（它贴着输入卡片）').toContain('border-bottom:none')
+  })
+
+  it('★ 头部 36px（计数 13px/24px + 14px 折叠箭头）且**真的可收起**', () => {
+    const head = ruleOf('.qhead')
+    expect(head).toContain('height:36px')
+    expect(head).toContain('padding:4px 12px')
+    expect(head).toContain('gap:10px')
+    expect(ruleOf('.qhead .qcount')).toContain('font-size:13px')
+    expect(ruleOf('.qhead .qcount')).toContain('font-weight:500')
+    expect(ruleOf('.qhead .qcount')).toContain('line-height:24px')
+    expect(ruleOf('.qhead .qchev')).toContain('width:14px')
+    // 接线：点头部切折叠态并重渲染（不是只有一个箭头装饰）
+    expect(UI_JS).toContain("head.onclick = function () { queueHidden = !queueHidden; renderQueue() }")
+    expect(UI_JS).toContain("'待发 ' + queueItems.length + ' 条'")
+    expect(UI_JS, '收起时不建列表').toContain('if (!queueHidden) {')
+  })
+
+  it('★ 行 36px + 行间用 inset 阴影分隔 + 行内操作悬停才出现', () => {
+    const row = ruleOf('.qrow')
+    expect(row).toContain('height:36px')
+    expect(row).toContain('padding:4px 5px 4px 12px')
+    expect(row).toContain('gap:10px')
+    expect(row).toContain('border-radius:8px')
+    expect(ruleOf('.qrow+.qrow'), '分隔用 inset 阴影（border 会改变行高）').toContain('box-shadow:inset 0 1px 0 var(--daluo-alias-border-l1)')
+    expect(ruleOf('.qlist')).toContain('max-height:180px')
+    expect(ruleOf('.qlist')).toContain('overflow-y:auto')
+    expect(ruleOf('.qrow .qact')).toContain('display:none')
+    expect(css).toContain('.qrow:hover .qact,.qrow:focus-within .qact{display:inline-flex}')
+    // 三个操作仍都在（别在改形状时弄丢功能）
+    for (const label of ["'改排队'", "'改插话'", "'编辑'", "'删除'"]) expect(UI_JS).toContain(label)
+  })
+
+  describe('变异对照', () => {
+    it('面板改成四角圆 ⇒ dock 判据必须红', () => {
+      const mutated = css.replace('border-radius:12px 12px 0 0', 'border-radius:12px')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.qdock')).toContain('border-radius:12px')
+      expect(ruleIn(css, '.qdock')).toContain('12px 12px 0 0')
+    })
+
+    it('行间分隔换成 border-bottom ⇒ 行高判据必须红', () => {
+      const mutated = css.replace('.qrow+.qrow{box-shadow:inset 0 1px 0 var(--daluo-alias-border-l1)}', '.qrow+.qrow{border-top:1px solid var(--daluo-alias-border-l1)}')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.qrow+.qrow')).toContain('border-top')
+      expect(ruleIn(css, '.qrow+.qrow')).toContain('box-shadow')
+    })
+
+    it('行内操作常显 ⇒ 悬停才出现的判据必须红', () => {
+      const mutated = css.replace('.qrow .qact{flex:none;display:none;', '.qrow .qact{flex:none;display:inline-flex;')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.qrow .qact')).toContain('display:inline-flex')
+      expect(ruleIn(css, '.qrow .qact')).toContain('display:none')
+    })
+  })
+})

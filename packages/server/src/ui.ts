@@ -916,13 +916,29 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .stats{border-top:1px solid var(--line);padding:.3rem .6rem;font:11px var(--daluo-font-family-code);color:var(--muted);text-align:center}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
 .qpanel{border-top:1px solid var(--line);padding:.35rem .6rem;display:flex;flex-direction:column;gap:.25rem;background:var(--soft)}
-.qrow{display:flex;gap:.4rem;align-items:baseline;font:12px var(--daluo-font-family-code)}
-.qrow .qkind{border:1px solid var(--line);corner-shape:round;border-radius:999px;padding:0 .4rem;color:var(--muted)}
-.qrow .qkind.steer{color:var(--accent);border-color:var(--accent)}
+/* 待发队列 dock（逐条对 dsh 'ui-conversation/src/client/queue/QueueDock.module.css'，2026-09-17）：
+   面板**只圆上两角**（'12px 12px 0 0'）+ 顶/侧 0.5px 描边**不带下边** ⇒ 看着是嵌在输入卡片下沿的一道 dock；
+   底走 'specific-tip'。头部 36px（'padding:4px 12px'、计数 13px/24px、右侧 14px 折叠箭头，**可收起**）；
+   列表 'max-height:180px' 自己滚；行 36px（'padding:4px 5px 4px 12px'、'gap:10px'、圆角 8px），
+   行间分隔用 'inset 0 1px 0' 的阴影（不是 border——这样每行高度仍是精确的 36px）；
+   行内操作**悬停才出现**（dsh 的 '.rowActions' 族：'display:none' → hover/focus 才 inline-flex）。 */
+.qpanel{width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto -3px;padding:0 4px}
+.qdock{position:relative;width:100%;padding:2px 0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}
+.qdock::after{content:'';position:absolute;inset:0;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:none;border-radius:inherit;pointer-events:none}
+.qhead{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;height:36px;padding:4px 12px;border:0;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);text-align:left;cursor:pointer}
+.qhead .qcount{flex:1;min-width:0;font-size:13px;font-weight:500;line-height:24px}
+.qhead .qchev{flex:none;width:14px;height:14px;color:var(--daluo-alias-label-tertiary)}
+.qlist{max-height:180px;overflow-y:auto;margin:0;padding:0}
+.qrow{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;height:36px;padding:4px 5px 4px 12px;border-radius:8px;font-size:var(--daluo-content-font-size,14px)}
+.qrow+.qrow{box-shadow:inset 0 1px 0 var(--daluo-alias-border-l1)}
+.qrow .qkind{flex:none;padding:0 5px;border-radius:4px;background:var(--daluo-alias-bg-module-platform);color:var(--daluo-alias-label-secondary);font-size:11px;line-height:18px}
+.qrow .qkind.steer{background:var(--daluo-alias-state-business-tertiary);color:var(--daluo-alias-state-business-primary)}
 .qrow .qtext{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qrow input{flex:1;min-width:0;font:12px var(--daluo-font-family-code);padding:.1rem .3rem;border:1px solid var(--line);border-radius:4px;background:var(--bg,#fff);color:var(--fg)}
-.qrow button{border:0;background:none;color:var(--muted);cursor:pointer;font:12px var(--daluo-font-family-code);padding:.05rem .3rem;border-radius:4px}
-.qrow button:hover{background:var(--hover,#eaeef2);color:var(--fg)}
+.qrow input{flex:1;min-width:0;font:inherit;padding:2px 6px;border:1px solid var(--daluo-alias-border-l2);border-radius:6px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary)}
+.qrow .qact{flex:none;display:none;align-items:center;gap:4px}
+.qrow:hover .qact,.qrow:focus-within .qact{display:inline-flex}
+.qrow button{border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font-size:12px;padding:2px 6px;border-radius:6px}
+.qrow button:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
 /* 引用补全弹层（spec/file-reference.md 决策 2）：贴在输入框**上方**（bottom:100%），不按像素猜高度
    ——输入框会随内容/换行变高。 */
 /* @ 提及菜单（逐条对 dsh 'ui-input-trigger/src/client/MenuView.module.css'，2026-09-17）：
@@ -3397,6 +3413,7 @@ export const UI_JS = `(function () {
   /* queue-core:end */
 
   /** 待发队列（GET /queue 是日志投影：单一真相，页面不维护影子状态）。 */
+  var queueHidden = false // 队列 dock 的折叠态（视图态，不落设置——与"侧栏收起"同类）
   function loadQueue() {
     if (current === null) { queueItems = []; renderQueue(); return }
     var name = current
@@ -3412,23 +3429,37 @@ export const UI_JS = `(function () {
     box.textContent = ''
     if (queueItems.length === 0) { box.hidden = true; return }
     box.hidden = false
-    queueItems.forEach(function (item) {
-      var row = el('div', 'qrow')
-      row.setAttribute('data-id', item.id)
-      row.appendChild(el('span', 'qkind' + (item.placement === 'steering' ? ' steer' : ''), queueLabel(item.placement)))
-      row.appendChild(el('span', 'qtext', item.content))
-      var 切档 = el('button', '', item.placement === 'steering' ? '改排队' : '改插话')
-      切档.title = '切到另一种投递方式'
-      切档.onclick = function () { queueOp({ op: 'steer', id: item.id, placement: item.placement === 'steering' ? 'queued' : 'steering' }) }
-      var 编辑 = el('button', '', '编辑')
-      编辑.onclick = function () { editRow(row, item) }
-      var 删除 = el('button', '', '删除')
-      删除.onclick = function () { queueOp({ op: 'remove', id: item.id }) }
-      row.appendChild(切档)
-      row.appendChild(编辑)
-      row.appendChild(删除)
-      box.appendChild(row)
-    })
+    var dock = el('div', 'qdock')
+    // 头部：计数 + 折叠箭头（dsh 的 .header：36px、13px/24px 计数、14px chevron）
+    var head = el('button', 'qhead')
+    head.appendChild(el('span', 'qcount', '待发 ' + queueItems.length + ' 条'))
+    head.appendChild(el('span', 'qchev', queueHidden ? '▸' : '▾'))
+    head.onclick = function () { queueHidden = !queueHidden; renderQueue() }
+    dock.appendChild(head)
+    if (!queueHidden) {
+      var list = el('div', 'qlist')
+      queueItems.forEach(function (item) {
+        var row = el('div', 'qrow')
+        row.setAttribute('data-id', item.id)
+        row.appendChild(el('span', 'qkind' + (item.placement === 'steering' ? ' steer' : ''), queueLabel(item.placement)))
+        row.appendChild(el('span', 'qtext', item.content))
+        var actions = el('span', 'qact')
+        var 切档 = el('button', '', item.placement === 'steering' ? '改排队' : '改插话')
+        切档.title = '切到另一种投递方式'
+        切档.onclick = function () { queueOp({ op: 'steer', id: item.id, placement: item.placement === 'steering' ? 'queued' : 'steering' }) }
+        var 编辑 = el('button', '', '编辑')
+        编辑.onclick = function () { editRow(row, item) }
+        var 删除 = el('button', '', '删除')
+        删除.onclick = function () { queueOp({ op: 'remove', id: item.id }) }
+        actions.appendChild(切档)
+        actions.appendChild(编辑)
+        actions.appendChild(删除)
+        row.appendChild(actions)
+        list.appendChild(row)
+      })
+      dock.appendChild(list)
+    }
+    box.appendChild(dock)
   }
 
   /** 行内编辑（不弹 prompt：那是浏览器原生对话框，会挡住整页且样式不可控）。 */
