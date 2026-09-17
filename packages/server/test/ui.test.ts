@@ -671,6 +671,28 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 36：消息动作行里的「分支」——从这条分叉，失败照实转出（core 的锚点提示）', () => {
+    expect(UI_JS).toContain("var forkBtn = el('button', '', '分支')")
+    // 只在**有当前会话**且有 seq 时才给（没有会话时"从这条分叉"没有意义）
+    expect(UI_JS).toContain('if (current !== null && typeof ev.seq === \'number\')')
+    expect(UI_JS).toContain("forkBtn.onclick = function () { forkAt(ev.seq, forkBtn) }")
+    // **先问合法锚点再切**（消息自己的 seq 不一定能当锚点：它可能紧跟一次还没拿到结果的工具调用），
+    // 且锚点判定只有一份（core 的 selfContainedBoundaries 经 /sessions/anchors 给出来，页面不重算）
+    expect(UI_JS).toContain("fetch('/sessions/anchors?session='")
+    expect(UI_JS).toContain('a <= seq')
+    expect(UI_JS).toContain('body: JSON.stringify({ session: session, at: anchor })')
+    // 实际切的位置与用户点的那条不一致时**如实说**（悄悄换位置会让人以为切在自己点的地方）
+    expect(UI_JS).toContain('实际切在第 ')
+    // 前面没有可切的位置也要如实说（不装作成功）
+    expect(UI_JS).toContain("note('这条之前还没有可切的位置")
+    // 建成即切过去 + 失败如实说（core 的报错里带最近的合法锚点，是可行动信息，不许吞）
+    expect(UI_JS).toContain("note('这条分不了：' + (out.j.error")
+    expect(UI_JS).toContain('subscribe(res.j.session)')
+    // 防连点：请求在飞时禁用那颗按钮
+    expect(UI_JS).toContain('btn.disabled = true')
+    expect(UI_JS).toContain('btn.disabled = false')
+  })
+
   it('★ 判据 35：语法高亮是**自写词法**（零外部依赖），认不出的语言不着色', () => {
     const start = UI_JS.indexOf('/* hl-core:start')
     const end = UI_JS.indexOf('/* hl-core:end */')

@@ -1565,7 +1565,48 @@ export const UI_JS = `(function () {
       btn.onclick = function () { copyText(text, btn) }
       head.appendChild(btn)
     }
+    // 「从这条分支」（spec/web-ui.md 决策 22）：复制**这条为止**的前缀另开一条会话。
+    // 锚点必须落在回合边界上（core 判；不合法时它会列出最近的合法锚点，这里照实转给用户）。
+    if (current !== null && typeof ev.seq === 'number') {
+      var forkBtn = el('button', '', '分支')
+      forkBtn.title = '从这条消息分叉：把这条为止的全部内容复制成一条新会话（源会话原样保留）'
+      forkBtn.onclick = function () { forkAt(ev.seq, forkBtn) }
+      head.appendChild(forkBtn)
+    }
     return head
+  }
+
+  /**
+   * 从某条消息分叉（决策 22）。**先问合法锚点再切**，取"不超过这条的最近锚点"——
+   * 那条消息自己不一定能当锚点（它可能紧跟在一次还没拿到结果的工具调用之后）。
+   *
+   * 判据**只有一份**：锚点由 core 的 selfContainedBoundaries 算、经 /sessions/anchors 给出来；
+   * 页面不自己重算（那就成了第二套实现）。锚点与点的那条**不一致时如实说出来**——
+   * 悄悄换个位置切，用户会以为切在自己点的地方。
+   */
+  function forkAt(seq, btn) {
+    if (current === null) return
+    btn.disabled = true
+    var session = current
+    fetch('/sessions/anchors?session=' + encodeURIComponent(session))
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.j.error || '取不到可切的位置')
+        var usable = (res.j.anchors || []).filter(function (a) { return a <= seq })
+        if (usable.length === 0) { btn.disabled = false; return note('这条之前还没有可切的位置（会话开头切不出来）') }
+        var anchor = usable[usable.length - 1]
+        return fetch('/sessions/fork', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: session, at: anchor }) })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j, anchor: anchor } }) })
+          .then(function (out) {
+            btn.disabled = false
+            if (!out.ok) return note('这条分不了：' + (out.j.error || '未知错误'))
+            subscribe(out.j.session)
+            loadSessions()
+            var 说明 = out.anchor === seq ? '' : '（这条紧跟在没跑完的工具调用后面，实际切在第 ' + out.anchor + ' 条事件）'
+            note('已从这里分支：' + out.j.session + 说明)
+          })
+      })
+      .catch(function (e) { btn.disabled = false; note('分支没建成：' + e) })
   }
 
   /* stats-core:start —— 纯函数区段：会话统计行（判据拿这段源码跑真输入）。 */

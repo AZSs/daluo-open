@@ -111,6 +111,86 @@ describe('POST /sessions/fork', () => {
     }
   }, 60_000)
 
+  it('★ 带 `at` 分叉：只复制到那条为止；锚点落在回合中间时**报错并给出最近的合法锚点**', async () => {
+    const root = await tempDir()
+    await mkdir(sessionsDirOf(root), { recursive: true })
+    await seedTwoTurns(root, 'src.jsonl') // created#1, user#2, assistant#3, user#4, assistant#5
+    const h = await startServer(root)
+    try {
+      // 到 seq 3 为止（第一轮结束）——合法的回合边界
+      const res = await fork(h, { session: 'src.jsonl', at: 3 })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { session: string; at: number }
+      expect(body.at).toBe(3)
+      const partial = await EventLog.restore(join(sessionsDirOf(root), body.session))
+      expect(partial.snapshot().length, '出生记录 + 源 [2..3]').toBe(3)
+      expect(partial.state.messages.filter((m) => m.role === 'user').length, '只该有第一轮').toBe(1)
+      expect(partial.state.messages.filter((m) => m.role === 'assistant').length).toBe(1)
+      expect(partial.state.forkedFrom!.seq, '出生记录要写清切在哪').toBe(3)
+
+      // 越界 → 400 且说清范围
+      const out = await fork(h, { session: 'src.jsonl', at: 99 })
+      expect(out.status).toBe(400)
+      expect(String(((await out.json()) as { error: string }).error)).toContain('越界')
+      // `at` 不是正整数 → 400
+      // 形状不对走**端点自己的**校验（报错文本与 core 的"越界"不同——状态码两条路都是 400，分不开，
+      // 所以这里断文本；变异"去掉形状校验"就是绿的那条，靠它区分）
+      const zero = await fork(h, { session: 'src.jsonl', at: 0 })
+      expect(zero.status).toBe(400)
+      expect(String(((await zero.json()) as { error: string }).error)).toContain('正整数')
+      const half = await fork(h, { session: 'src.jsonl', at: 1.5 })
+      expect(half.status).toBe(400)
+      expect(String(((await half.json()) as { error: string }).error)).toContain('正整数')
+      // 非法锚点（回合中间）→ 400，且**带上最近的合法锚点**（可行动）
+      const seeded = await EventLog.create(join(sessionsDirOf(root), 'mid.jsonl'))
+      let seq = 0
+      const push = (ev: Record<string, unknown>) => { seq += 1; return seeded.append({ sessionId: 'mid', seq, ts: new Date().toISOString(), ...ev } as never) }
+      await push({ type: 'session/created' })
+      await push({ type: 'message/user', content: '问' })
+      await push({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 't1', toolName: 'bash', input: {} }] })
+      await push({ type: 'message/user', content: '插一句话' }) // 工具还没结果 ⇒ 这里不是合法锚点
+      const mid = await fork(h, { session: 'mid.jsonl', at: 4 })
+      expect(mid.status).toBe(400)
+      const msg = String(((await mid.json()) as { error: string }).error)
+      expect(msg, '要说清为什么不行').toContain('回合')
+      expect(msg, '要列出最近的合法锚点（可行动，不让用户猜）').toMatch(/最近的合法锚点：/)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ GET /sessions/anchors：锚点来自 core 的判定（工具调用没闭合的那些 seq 不算锚点）', async () => {
+    const root = await tempDir()
+    await mkdir(sessionsDirOf(root), { recursive: true })
+    // 造一个"工具调用还没拿到结果"的日志：它中间的 seq 不能当锚点
+    const log = await EventLog.create(join(sessionsDirOf(root), 'mid.jsonl'))
+    let seq = 0
+    const push = (ev: Record<string, unknown>) => { seq += 1; return log.append({ sessionId: 'mid', seq, ts: new Date().toISOString(), ...ev } as never) }
+    await push({ type: 'session/created' })
+    await push({ type: 'message/user', content: '问' })
+    await push({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 't1', toolName: 'bash', input: {} }] })
+    await push({ type: 'message/user', content: '工具还没回结果' })
+    await push({ type: 'tool/result', toolCallId: 't1', output: 'ok' })
+    const h = await startServer(root)
+    try {
+      const res = await fetch(`${h.base}/sessions/anchors?session=mid.jsonl`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(200)
+      const { anchors } = (await res.json()) as { anchors: number[] }
+      // 前两条是锚点（没有未闭合调用）；第 3、4 条**不是**（工具调用开着）；第 5 条又回到锚点
+      expect(anchors).toContain(1)
+      expect(anchors).toContain(2)
+      expect(anchors, '工具调用开着的那一刻不能当锚点').not.toContain(3)
+      expect(anchors).not.toContain(4)
+      expect(anchors, '工具结果落地之后又可以是锚点').toContain(5)
+      // 门与错误如实
+      expect((await fetch(`${h.base}/sessions/anchors?session=nope.jsonl`, { headers: { cookie: h.cookie } })).status).toBe(404)
+      expect((await fetch(`${h.base}/sessions/anchors?session=..%2Fescape.jsonl`, { headers: { cookie: h.cookie } })).status).toBe(400)
+      expect((await fetch(`${h.base}/sessions/anchors?session=mid.jsonl`)).status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('源正在跑 → 409（它要读完整前缀）；空会话 → 400 如实说', async () => {
     const root = await tempDir()
     await mkdir(sessionsDirOf(root), { recursive: true })
