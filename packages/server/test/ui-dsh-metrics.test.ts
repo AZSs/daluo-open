@@ -1502,6 +1502,63 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(html).toContain('<input class="filter" id="filter" type="search"')
   })
 
+  it('★ 设置行：16px 0 + 0.5px 分隔线 + 标题 14/22 + **说明在标题下面**（活体 dsh .row/.rowText/.title/.desc）', () => {
+    // 取源：**活体 dsh**（`:3080` 打开设置量出来的）：.row{padding:16px 0;gap:8px;border-bottom:0.5px}、
+    //       .rowText{flex column;gap:4px;padding-right:48px}、.title{14px/22px}、.desc{12px/18px;tertiary}。
+    const row = ruleOf('.setrow')
+    expect(row, 'dsh .row 的 16px 0').toContain('padding:16px 0')
+    expect(row, '改前是 1px 线（上游 0.5px）').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l1)')
+    expect(row).toContain('justify-content:space-between')
+    const text = ruleOf('.settext')
+    expect(text, 'dsh .rowText 的列布局').toContain('flex-direction:column')
+    expect(text).toContain('gap:4px')
+    expect(text, 'dsh .rowText 右留 48px 给控件让位').toContain('padding-right:48px')
+    expect(ruleOf('.setlabel'), 'dsh .title 的 14/22').toContain('font-size:14px')
+    expect(ruleOf('.setlabel')).toContain('line-height:22px')
+    expect(ruleOf('.setlabel'), '改前是 8.5rem 宽的 12px muted 标签').not.toContain('width:8.5rem')
+    expect(ruleOf('.setdesc'), 'dsh .desc 的 12/18 tertiary').toContain('font-size:12px')
+    expect(ruleOf('.setdesc')).toContain('line-height:18px')
+    expect(ruleOf('.setdesc')).toContain('color:var(--daluo-alias-label-tertiary)')
+    // **说明在标题下面**（改前和控件挤在一侧）：三处有说明的行都得是 settext 里带 setdesc
+    for (const 标题 of ['对话字号', '目标模式', '权限档']) {
+      const at = html.indexOf(`<span class="setlabel">${标题}</span>`)
+      expect(at, `${标题} 行在`).toBeGreaterThan(0)
+      expect(html.slice(at, at + 160), `${标题} 的说明跟在标题后面（同一列）`).toContain('<span class="setdesc">')
+    }
+    // 分段控件（原型 .segmented/.segment）：容器 3px / 圆角 12 / bg-module-platform / gap 2
+    const box = ruleOf('.segbox')
+    expect(box).toContain('padding:3px')
+    expect(box).toContain('border-radius:12px')
+    expect(box).toContain('background:var(--daluo-alias-bg-module-platform)')
+    expect(box).toContain('gap:2px')
+    const seg = ruleOf('button.seg')
+    expect(seg, '段 28px 高').toContain('height:28px')
+    expect(seg).toContain('border-radius:9px')
+    expect(seg, '药丸语言退场（改前 1px 描边 + 999px 圆角 + 12px 等宽字）').not.toContain('border:1px')
+    expect(seg).not.toContain('border-radius:999px')
+    expect(ruleOf('button.seg[aria-pressed="true"]'), '选中走 elevated-fill').toContain('background:var(--daluo-alias-button-elevated-fill)')
+    expect(ruleOf('button.seg[aria-pressed="true"]')).toContain('box-shadow:var(--daluo-shadow-lv1)')
+    expect(ruleOf('.setctl b'), '长值自己换行（不许把标题挤扁）').toContain('overflow-wrap:anywhere')
+    // **文字列的下限**：活体抓到过——`.setctl` 里放模型页那种长 URL 时，没有下限的 flex 文字列
+    // 会被压成「上/下/文/窗/口」一字一列（改前靠 `.setlabel` 的固定 8.5rem 挡着才没露）。
+    const textRule = ruleOf('.settext')
+    expect(textRule, '文字列要有最小宽度').toMatch(/min-width:\d/)
+    expect(textRule, '文字列吃剩余空间（同 dsh：文字列 flex、控制侧 flex:none）').toContain('flex:1 1 auto')
+    expect(ruleOf('.setctl'), '控制侧要能换行（长值就地折，不撑破行）').toContain('flex-wrap:wrap')
+    expect(ruleOf('.setctl')).toContain('min-width:0')
+    expect(ruleOf(".setctl"), "控制侧封顶 60%（否则短值也被压到换行）").toContain("max-width:60%")
+    expect(ruleOf(".setctl"), "控制侧不收缩（可收缩会把短值压成两行）").toContain("flex:0 0 auto")
+    // 步进器（原型 .stepper/.stepBtn/.stepValue/.stepUnit）
+    expect(ruleOf('.stepper')).toContain('height:32px')
+    expect(ruleOf('.stepper')).toContain('background:var(--daluo-alias-bg-module-platform)')
+    expect(ruleOf('.stepper .stepvalue')).toContain('min-width:48px')
+    expect(ruleOf('.stepper .stepunit'), '单位 11px tertiary').toContain('font-size:11px')
+    expect(html).toContain('<span class="stepper">')
+    // 接线没断：值仍写进 #font-val、分段仍走 setSeg（换皮不许动行为）
+    expect(UI_JS).toContain("$('font-val').textContent = String(prefs.fontSize)")
+    expect(UI_JS).toContain("setSeg('set-theme', prefs.theme)")
+  })
+
   it('★ 活动工作区不再画第二遍组头（顶上那条 .wsgroup 就是它的头）', () => {
     // 活体实测到的重复：同屏两行「daluo 40」——一行是 .wsgroup（工作区行），一行是 #sessions 里的 .wsgroup-head。
     // 修法：**活动组不画组头**；别的根（只读并列的分组）仍要头。

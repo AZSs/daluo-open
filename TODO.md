@@ -1260,6 +1260,30 @@ dsh 的 static 色阶是主题无关的（我们的快照与判据都证实）�
 当前配置里 ~137 个 `daluo-status-*` 残留根 ⇒ 侧栏底部堆 **139 个「（目录不在了）」组头**
 （滚动高度 4207px）。是列表策略问题不是样式：这些根该能删、或「不在了」的不该各占一行。
 
+## 设置面板行与控件对齐（2026-09-17，同一轮并排比对的第二片）（`<hash>`）
+
+取源分两段：**行解剖按活体 dsh**（`:3080` 现量的 `.row/.rowText/.title/.desc`），**控件按原型**
+（`SettingsRows.module.css` 的分段/步进）——我们这几行（跑着时发送 / 完成回合的过程 / 目标模式）
+dsh 那版是别的控件，照抄不了。
+
+- **行**：`padding:16px 0`、`gap:8px`、**0.5px** 线（最后一行去线，同 dsh 那条 `:last-child{border-bottom:none}`）；
+  文字列 `column / gap 4px / padding-right 48px`；标题 **14/22 primary**、说明 **12/18 tertiary**。
+  改前：`padding:.32rem 0` + **1px** 线 + **8.5rem 宽的 12px muted 标签**，说明还挂在**控件那一侧**。
+- **分段控件**：容器 3px / 圆角 12 / `bg-module-platform` / gap 2；段 28px / 圆角 9 / 13px；
+  选中 `elevated-fill` + primary + 500 + `shadow-lv1`（改前是 1px 描边 999px 药丸 + 12px 等宽字）。
+- **步进器**：32px / 圆角 9 / `bg-module-platform`，值 `min-width:48px` 居中、单位 11px tertiary。
+
+**活体抓到两次（判据看不见的布局缺陷，同一处结构改了三版）**：①文字列没下限 ⇒ 模型页那串 URL 把标签
+压成「上/下/文/窗/口」一字一列（改前靠固定 8.5rem 标签列挡着，从没露过）；②有下限但控制侧可收缩 ⇒
+短值被压成两行（`danger-`/`full`）。**定稿** `.settext{flex:1 1 auto;min-width:9rem}` +
+`.setctl{flex:0 0 auto;max-width:60%}`：短值不换行、长值在 60% 内折行、标签不被挤扁。
+
+判据 1 条值级 + **变异 10/10 转红**；`npm run check` = **2313 passed**（+1）。
+活体：行 16px 0 + 0.5px 线、标题 14/22、说明 12/18、分段容器 3px/圆角 12、选中段 28px 白底、
+步进器 32px、`danger-full` 单行、长 URL 60% 内折行。截图 `shots/{40,41,42,43}`。
+**边界**：dsh 的「外观」用主题预览方块（183×83/圆角 20）、「语言」「权限」是 36px 圆角 18 的 selector——
+那是它那版控件的语言，我们这三行是自有两档/三档开关，用原型的分段/步进（同一套 token 与尺寸档）。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
