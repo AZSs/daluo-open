@@ -1262,3 +1262,37 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 })
+
+describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
+  it('★ 探针判定是纯函数：same/changed/gone/unknown 四档，探不到不谎报', () => {
+    const start = UI_JS.indexOf('/* version-core:start')
+    const end = UI_JS.indexOf('/* version-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { probeVerdict: probeVerdict }`)() as {
+      probeVerdict: (status: number, version: unknown, loaded: unknown) => string
+    }
+    expect(core.probeVerdict(200, 5, 5)).toBe('same')
+    expect(core.probeVerdict(200, 6, 5)).toBe('changed')
+    expect(core.probeVerdict(404, undefined, 5)).toBe('gone')
+    expect(core.probeVerdict(500, 5, 5), '探针失败 ≠ 文件变更（不吓人）').toBe('unknown')
+    expect(core.probeVerdict(200, undefined, 5), '版本没拿到 ≠ 变更').toBe('unknown')
+    expect(core.probeVerdict(200, 5, undefined), '没记到打开时的版本 ⇒ 不比对（首帧没回 version 时不出条）').toBe('unknown')
+  })
+
+  it('★ 接线：/file 记版本、tool 事件触发探针、/file-version 比对出条（dsh 文案）、重载钮走 openFile', () => {
+    // 打开预览时记版本（比对基准）
+    expect(UI_JS).toContain('if (typeof j.version === \'number\') fileVersion = j.version')
+    // 触发信号：会话里的 tool 事件（模型改文件是主场景——我们没有 fs 监听流，探针就是那座桥）
+    expect(UI_JS).toContain("ev.type === 'tool-call' || ev.type === 'tool/result'")
+    expect(UI_JS).toContain('scheduleVersionProbe()')
+    expect(UI_JS).toContain("fetch('/file-version?path='")
+    // 出条与重载（dsh TextPreview 的文案语义；announce 不 apply）
+    expect(UI_JS).toContain('文件已更新，当前显示为旧内容。')
+    expect(UI_JS).toContain('文件不在了（可能被删或改名），下面还是你打开时的那份。')
+    expect(UI_JS).toContain('重新载入')
+    expect(UI_JS).toContain('openFile(fileShown)')
+    // 换预览对象 ⇒ 在飞探针作废（过期应答不画旧文件的条）
+    expect(UI_JS).toContain('versionSeq += 1 // 在飞的探针作废：换预览对象了')
+    expect(UI_JS).toContain('if (seq !== versionSeq || rel !== fileShown) return')
+  })
+})

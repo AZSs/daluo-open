@@ -104,6 +104,28 @@ reads as the whole page*）：
 活体：搜 `needle`（树零展开）命中 `packages/deep/deeper/needle-in-haystack.ts`；搜 `deep` 点目录
 `packages/deep` → **单层**只列 `deeper`；再钻一层点文件 → 预览正文正确。截图 `shots/{23,24}`。
 
+### 决策 7：变更条——预览着的文件在磁盘上变了就**出条**，announce 不 apply（2026-09-17）
+
+对齐 dsh `TextPreview` 的 `.changed`（原话：*Announced, not applied: the reader keeps the text
+they are looking at*）。我们的**诚实适配**在于触发信号：dsh 靠 instrumented fs 的观察流
+（决策已记：我们的真相在会话日志里，文件变动不是事件），所以探针的桥是「**会话里的 tool 事件**
+→ 主动再看一眼磁盘」——模型改文件正是这个功能的主场景。
+
+- **`/file` 的每一页带 `version`**（读这份内容时的 mtimeMs）——比对基准。
+- **新端点 `/file-version`**（stat-only）：同一道路径门、同一套错误码（404 / 400），不带内容。
+- **页面**：tool 事件（`tool-call` / `tool/result`）后防抖 800ms 探一次（一回合成串来，探一次就够）；
+  面板没开/没在预览就不探。版本对不上 ⇒ 顶部出条「文件已更新，当前显示为旧内容。」+「重新载入」
+  （dsh 文案）；404 ⇒ 「文件不在了（可能被删或改名）…」；探不到 ⇒ **不出条**（probeVerdict 的
+  unknown 档——探针失败不该谎报变更）。重载钮走 `openFile` 同一条真路；换预览对象 ⇒ 在飞探针作废。
+- **样式逐条对 dsh**：提示条 flex / gap 10 / `6px 10px` / 12px secondary / layer-2 底 / 底缘 0.5px l1；
+  重载钮 `4px 10px` / 13px 次要档 / 6px 圆角 / 0.5px l2 描边 / 悬停 layer-3。
+
+判据：files.test 新增 2 条（/file 带 version 且改文件后必变；/file-version 的 200/404/400/401 与
+探针不带内容）；ui.test 新增 2 条（probeVerdict 纯函数四档 + 全部接线与 dsh 文案）；metrics 新增
+1 条 + 变异 1 条（提示条退回纯文本 ⇒ 红）。`npm run check` = 2277 passed。
+活体（真模型真改文件）：预览 `hello/world` → 模型改成 `changed-bar-test` → tool 事件后 800ms 出条
+（预览正文未动）→ 点重载 → 正文刷新、条消失。截图 `shots/25`。
+
 ## Testing Decisions
 
 1. **正路**：根目录列表含已知文件与子目录、`truncated:false`；读一个已知文件头 N 行，`text`/`lines`/`eof` 正确。

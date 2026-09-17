@@ -50,7 +50,7 @@ import { homedir } from 'node:os'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
-import { fileErrorStatus, listWorkspace, readWorkspaceText } from './files.ts'
+import { fileErrorStatus, listWorkspace, readWorkspaceText, statWorkspaceVersion } from './files.ts'
 import {
   listChildDirs,
   pickerRoots,
@@ -1265,6 +1265,16 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             limit: num('limit'),
           })
           return json(200, page, NOSNIFF)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
+      }
+      // 版本探针（spec/web-files.md 决策 7，stat-only）：预览端「变更条」的再探——
+      // 不带内容、同一道路径门与同一套错误码（页面据此分辨「文件不在了」与「还是那份」）。
+      if (method === 'GET' && url.pathname === '/file-version') {
+        try {
+          return json(200, await statWorkspaceVersion(activeRoot, url.searchParams.get('path') ?? ''), NOSNIFF)
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
