@@ -60,9 +60,12 @@ async function runWithAsk(opts: { dir: string; askUser?: (q: string) => Promise<
   const reply = await new AgentRunner().run({
     prompt: '写 .env', sessionId: 's', logFile,
     llm, decision, tools: [writeFileTool], askUser,
-    // 本用例只测权限 ask 通道；完成契约（动过手须声明、改文件须验证）有自己的 E2E
-    // （goal-completion.test.ts）——否则提醒轮次会把这里的两次响应序列耗光。
+    // 本用例只测权限 ask 通道；完成契约有自己的 E2E（goal-completion.test.ts）——否则提醒
+    // 轮次会把这里的两次响应序列耗光。**两块标志都要给**（2026-09-16 拆开）：
+    // `requireVerifiedCompletion: false` 关验证核验（写 .env 属「改过非文档文件」，缺省会纠正），
+    // `requireGoalCompletion: false` 关目标模式（它本就缺省关，这里写明是刻意的）。
     requireGoalCompletion: false,
+    requireVerifiedCompletion: false,
   })
   await decision.fiber.dispose()
   let envWritten = false

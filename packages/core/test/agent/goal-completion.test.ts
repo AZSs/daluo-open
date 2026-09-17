@@ -92,7 +92,7 @@ describe('显式完成契约 E2E（goal 活跃期文本出口不算完成）', (
       { content: '完成：divide 已实现（验证：node test.mjs 3 passed 0 failed）' },
     ])
     const decision = new Context()
-    const result = await new AgentRunner().run({
+    const result = await new AgentRunner().run({ requireGoalCompletion: true,
       prompt: '让 test.mjs 全过', sessionId: 's1', logFile, llm, decision,
     })
 
@@ -118,7 +118,7 @@ describe('显式完成契约 E2E（goal 活跃期文本出口不算完成）', (
       { content: '就这样' },
     ])
     const decision = new Context()
-    const result = await new AgentRunner().run({
+    const result = await new AgentRunner().run({ requireGoalCompletion: true,
       prompt: '让 test.mjs 全过', sessionId: 's1', logFile, llm, decision,
     })
 
@@ -186,65 +186,68 @@ describe('显式完成契约 E2E（goal 活跃期文本出口不算完成）', (
   })
 })
 
-describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不靠模型自觉）', () => {
+describe('验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开）', () => {
   const editAndBash = (): Tool[] => [fakeTool('edit', '已写入'), fakeTool('bash', '3 passed 0 failed')]
 
-  it('★ 改完不验证就宣布完成 → 被拦下；补跑验证 + 显式声明才放行', async () => {
+  it('★ 改完不验证就宣布完成 → 被拦下；跑验证 + 独立验证才放行（**不需要目标**）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
-      { content: '改好了' }, // 未验证、未声明 → 应被拦
+      { content: '改好了' }, // 未验证 → 应被拦
       { toolCalls: [call('c2', 'bash', { command: 'npx vitest run' })] },
       // A2b-5：改过文件还要**独立验证**（verify_work → verified）；验证者是自己一个会话
       { toolCalls: [call('c3', 'verify_work', { claim: 'a.ts 的改动已实现且 npx vitest run 全绿' })] },
       { content: 'VERDICT: verified 证据：独立跑过测试 → 全绿' },
-      { toolCalls: [call('c4', 'goal', { operation: 'update', status: 'completed' })] },
       { content: '完成：a.ts 已改，验证通过（3 passed 0 failed）+ 独立验证 verified' },
     ])
     const decision = new Context()
+    // **不传 requireGoalCompletion**：验证核验与目标模式无关，缺省就该生效（这是本次解耦的判据）
     const result = await new AgentRunner().run({
       prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
       enableSubagent: true, // CLI 缺省：verify_work 随 subagent 能力注册（A2b-5 的门只在有手段时才开）
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(7) // 改动 / 敷衍 / 验证 / 独立验证 / 验证者判定 / 声明 / 汇报
-    expect(result.stopReason).toBeUndefined() // 验证 + 独立验证 + 声明都齐 → 正常结束
+    expect(result.stopReason).toBeUndefined() // 验证 + 独立验证都齐 → 正常结束
     expect(result.reply).toBe('完成：a.ts 已改，验证通过（3 passed 0 failed）+ 独立验证 verified')
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(1)
     const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
     const text = msg?.type === 'message/user' ? msg.content : ''
     expect(text).toContain('验证')
-    expect(text).toContain('显式声明完成')
+    // **不该出现目标口径的措辞**：目标模式没开，纠正里不该催"显式声明完成"
+    expect(text, '目标模式关时不该催表态').not.toContain('显式声明完成')
+    expect(log.snapshot().filter((e) => e.type === 'goal/set'), '也不该冒出目标事件').toEqual([])
     await decision.fiber.dispose()
   })
 
-  it('★ 验证过了但没声明完成 → 仍被拦（harness 代建目标，不许悄悄收尾）', async () => {
+  it('★ 目标模式开 + 模型**自己建了目标** + 验证都过但没表态 → 仍被拦（契约只对活跃目标生效）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
+      // 目标由**模型**建（不是 harness 从 prompt 代建）；这才是目标模式该有的入口
+      { toolCalls: [call('c0', 'goal', { operation: 'create', objective: '把 a.ts 改一下' })] },
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { toolCalls: [call('c2', 'bash', { command: 'npm test' })] },
-      { content: '都绿了，收工' }, // 只是自验证、且没声明 → 被拦（独立验证缺失 + 声明缺失）
+      { content: '都绿了，收工' }, // 目标还 active 且没表态 → 被拦
       { toolCalls: [call('c3', 'verify_work', { claim: 'a.ts 已改并 npm test 全绿' })] },
       { content: 'VERDICT: verified 证据：独立跑过测试 → 全绿' },
       { toolCalls: [call('c4', 'goal', { operation: 'update', status: 'completed' })] },
       { content: '完成：a.ts 已改并验证（含独立验证 verified）' },
     ])
     const decision = new Context()
-    const result = await new AgentRunner().run({
+    const result = await new AgentRunner().run({ requireGoalCompletion: true,
       prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision, tools: editAndBash(),
       enableSubagent: true, // CLI 缺省：verify_work 随 subagent 能力注册（A2b-5 的门只在有手段时才开）
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(7)
-    expect(result.stopReason).toBeUndefined()
+    expect(fetchMock.mock.calls.length, '脚本要被跑到最后一句').toBeGreaterThanOrEqual(8)
+    expect(result.stopReason).toBeUndefined() // 表态之后才放行
     expect(result.reply).toBe('完成：a.ts 已改并验证（含独立验证 verified）')
     const log = await EventLog.restore(logFile)
-    // 目标由 harness 从本轮 prompt 代建（模型没 create goal，契约照样生效）
     expect(log.state.goal).toMatchObject({ status: 'completed', objective: '把 a.ts 改一下' })
-    expect(log.state.goal?.goalId).toMatch(/^g-auto-/)
+    // **模型自建**：不再有 g-auto- 前缀那种 harness 代建
+    expect(log.state.goal?.goalId).not.toMatch(/^g-auto-/)
     expect(correctionCount(log)).toBe(1)
     await decision.fiber.dispose()
   })
@@ -272,14 +275,12 @@ describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不
     await decision.fiber.dispose()
   })
 
-  it('纯文档改动 → 不要求可执行验证（但仍要声明完成）', async () => {
+  it('纯文档改动 → 不要求可执行验证，也不催表态（缺省：一次收尾）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'write_file', { path: '/p/README.md', content: '# hi' })] },
       { content: '文档写好了' },
-      { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
-      { content: '完成：README 已补' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
@@ -287,13 +288,12 @@ describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不
       tools: [fakeTool('write_file', '已写入'), fakeTool('bash', 'ok')],
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(2) // 改动 + 一句收尾，**零纠正**
     expect(result.stopReason).toBeUndefined()
+    expect(result.reply).toBe('文档写好了')
     const log = await EventLog.restore(logFile)
-    const msg = log.snapshot().find((e) => e.type === 'message/user' && e.content.startsWith('[system 纠正]'))
-    const text = msg?.type === 'message/user' ? msg.content : ''
-    expect(text).toContain('显式声明完成')
-    expect(text).not.toContain('可执行验证') // 文档改动不要求跑验证
+    // 文档改动不要求跑验证；缺省也没有目标那一步 → 压根不该出现纠正
+    expect(correctionCount(log)).toBe(0)
     await decision.fiber.dispose()
   })
 
@@ -320,17 +320,18 @@ describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不
     await decision.fiber.dispose()
   })
 
-  it('requireVerifiedCompletion:false → 只关验证核验，声明契约仍在', async () => {
+  it('requireVerifiedCompletion:false → 只关验证核验；目标模式开时表态仍要（两条闸相互独立）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm } = llmWith([
+      { toolCalls: [call('c0', 'goal', { operation: 'create', objective: '把 a.ts 改一下' })] },
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { content: '改好了' },
       { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
       { content: '完成：改好了（未跑验证）' },
     ])
     const decision = new Context()
-    const result = await new AgentRunner().run({
+    const result = await new AgentRunner().run({ requireGoalCompletion: true,
       prompt: '把 a.ts 改一下', sessionId: 's1', logFile, llm, decision,
       tools: editAndBash(), requireVerifiedCompletion: false,
     })
@@ -345,51 +346,49 @@ describe('验证核验 + 动过手必须声明（A2b-2/A2b-3：harness 判，不
   })
 })
 
-describe('动作 → 必须显式声明完成（A2b-3：不创建目标也绕不过契约）', () => {
+describe('目标模式缺省关（用户显式开启才有「目标」这一步；不代建、不催表态）', () => {
   const bashOnly = (): Tool[] => [fakeTool('bash', 'main.go:12 ok')]
 
-  it('★ 只跑命令不声明完成 → harness 代建目标 + 拦下；声明后才放行', async () => {
+  it('★ 缺省：只跑命令就收尾 → 正常结束、零纠正、零目标事件（用户实测反馈的那件事）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'bash', { command: 'npm run build' })] },
-      { content: '构建输出看过了，没问题' }, // 动过手却没声明 → 被拦
-      { toolCalls: [call('c2', 'goal', { operation: 'update', status: 'completed' })] },
-      { content: '完成：构建通过' },
+      { content: '构建输出看过了，没问题' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
       prompt: '看下构建有没有问题', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(2) // 动过手也不追问
     expect(result.stopReason).toBeUndefined()
+    expect(result.reply).toBe('构建输出看过了，没问题')
     const log = await EventLog.restore(logFile)
-    expect(log.state.goal).toMatchObject({ status: 'completed', objective: '看下构建有没有问题' })
-    expect(log.state.goal?.goalId).toMatch(/^g-auto-/)
-    expect(correctionCount(log)).toBe(1)
+    expect(correctionCount(log)).toBe(0)
+    expect(log.snapshot().filter((e) => e.type === 'goal/set'), '不该冒出目标事件').toEqual([])
+    expect(log.state.goal).toBeUndefined()
     await decision.fiber.dispose()
   })
 
-  it('★ 始终不声明 → 有界提醒后如实收尾（goal-incomplete）', async () => {
+  it('★ 开了目标模式但**模型没建目标** → 不代建、也不催（目标不是 harness 从 prompt 猜的）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
       { toolCalls: [call('c1', 'bash', { command: 'git log --oneline -3' })] },
       { content: '看完了' },
-      { content: '真看完了' },
-      { content: '就这样' },
     ])
     const decision = new Context()
-    const result = await new AgentRunner().run({
+    // 开了目标模式：工具在（可建目标），但**没建** → 没有活跃目标可表态，故不拦
+    const result = await new AgentRunner().run({ requireGoalCompletion: true,
       prompt: '看下最近的提交', sessionId: 's1', logFile, llm, decision, tools: bashOnly(),
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(4)
-    expect(result.stopReason).toBe('goal-incomplete')
-    expect(result.reply).toContain('完成未被确认')
+    expect(fetchMock).toHaveBeenCalledTimes(2) // 一句就放行
+    expect(result.stopReason).toBeUndefined()
     const log = await EventLog.restore(logFile)
-    expect(log.state.goal?.status).toBe('active') // 代建的目标没被完成
+    expect(log.state.goal, '不许代建').toBeUndefined()
+    expect(correctionCount(log)).toBe(0)
     await decision.fiber.dispose()
   })
 
@@ -407,27 +406,6 @@ describe('动作 → 必须显式声明完成（A2b-3：不创建目标也绕不
     })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(result.stopReason).toBeUndefined()
-    const log = await EventLog.restore(logFile)
-    expect(correctionCount(log)).toBe(0)
-    await decision.fiber.dispose()
-  })
-
-  it('requireGoalCompletion:false → 整条契约关闭（动过手也不要求声明）', async () => {
-    const dir = await tempDir()
-    const logFile = join(dir, 's.jsonl')
-    const { llm, fetchMock } = llmWith([
-      { toolCalls: [call('c1', 'bash', { command: 'git status' })] },
-      { content: '看完了' },
-    ])
-    const decision = new Context()
-    const result = await new AgentRunner().run({
-      prompt: '看下状态', sessionId: 's1', logFile, llm, decision,
-      tools: bashOnly(), requireGoalCompletion: false,
-    })
-
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(result.reply).toBe('看完了')
     expect(result.stopReason).toBeUndefined()
     const log = await EventLog.restore(logFile)
     expect(correctionCount(log)).toBe(0)

@@ -76,7 +76,8 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **为什么用 goal 不用 todo**：todo 是有序步骤清单（可重排/可放弃，无会话级终态动作）；goal 的 `completed`/`blocked` 才是「完成」这一显式声明（见 `spec/goal.md` 语义边界）。
 - **为什么排除计划模式**：规划期本就还没进入执行，此时要求标记完成是错的——对齐 dsh goal 的 `activation` 语义（未 armed 的 goal 不驱动续跑）。
 - **零打扰边界**：无目标（问答/闲聊）不设契约——不产生任何额外 LLM 往返（E2E 锁死：1 次调用）。
-- **可关**：`RunInput.requireGoalCompletion: false`（**缺省开启**）——嵌入方自管完成语义时用。
+- ~~**可关**：`RunInput.requireGoalCompletion: false`（**缺省开启**）~~ —— **2026-09-16 改判：目标模式缺省关，只由用户显式开启**
+  （网页设置 `ui.goalMode=on` / CLI-MCP `DALUO_GOAL=1` / 嵌入方 `RunInput.requireGoalCompletion: true`）。见「演进7」。
 
 **参考实读**（禁止胡扯）：
 
@@ -110,7 +111,9 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 - **后台 bash 不算**（`run_in_background` 立即返回，没有结果可言）。
 - **本轮边界**（`fromSeq`）：只核验本轮事件，不把历史轮次的账算到本轮（上一轮改完没验证，不会在本轮追问）。
 - **零打扰**：只读轮次、纯文档改动、显式 blocked 都不触发（E2E 锁死：2 次调用 / 0 条提醒）。
-- **可关**：`RunInput.requireVerifiedCompletion: false`（缺省开启）。
+- **可关**：`RunInput.requireVerifiedCompletion: false`（缺省开启）——**与目标模式相互独立**（2026-09-16 拆开）：
+  `requireGoalCompletion: false` 只关目标那一条，验证核验要单独关。此前两者串在一条开关上（关目标模式=关验证核验），
+  目标模式翻成缺省关之后若还串着，就等于**顺手把验证核验也关掉了**——那是两条性质不同的保证，不该一起升降。
 
 **参考实读**（同样是「harness 不够完善」的证据，不是照抄对象）：dsh 的完成门禁是**权威**门禁（`authority.ts:111-118`）——只查「谁在什么轮次声明完成」，不查「你验证了吗」；claudecode 把验证做成**特性开关 + 提示词契约**（`tools/AgentTool/built-in/verificationAgent.ts:134-151` 的独立验证子代理，`constants/prompts.ts:211,391-394` 的 "verify it actually works"，特征 `VERIFICATION_AGENT` 未开则不生效）。两家都**没有**内置的「没验证就不许结束」硬闸——daluo 补齐它。
 
@@ -120,6 +123,11 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 #### A2b-3 结论变更（2026-09-13）——契约不能再被「不创建目标」绕过（用户决策）
 
+> **本节结论已于 2026-09-16 翻面（见「演进7」）**：这里为「不创建目标也绕不过契约」做的堵口是
+> **harness 从本轮 prompt 代建目标**（`g-auto-*`）。用户真跑后判定方向错了——普通会话一句输入就被套上
+> 目标模式（代建 + 催表态）。改判为：**目标模式由用户显式开启、harness 不再代建、`goal` 工具随模式下线**。
+> 下面保留当时的决策原文（可审计），生效口径以「演进7」为准。
+
 **为什么再改**：A2b-1 的目标契约以 `state.goal` 存在为前提——**模型只要不调 `goal create`，就不需要显式声明完成**。这等于把「要不要被约束」交给了被约束者：声明与否靠的是模型自觉。用户判定不可接受（「任何行为都不能只靠模型自觉性」）。
 
 **修法**：`completion-guard` 增加第三条判据 `declarationMissing`，判据来源是 **harness 观察到的动作**，不是模型的自我声明：
@@ -128,12 +136,17 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 |---|---|
 | 动作 | 本轮**调用过非只读工具**（工具自身的 `readOnly` 元数据，装配方从 registry 注入 `actionTools`）——改文件、跑命令、派子代理/成员、写记忆…… 只读（read_file/grep/glob/recall/lsp）不算 |
 | 声明 | 本轮窗口内出现 `goal/set` 且 `status ∈ {completed, blocked}`（**本轮**表态才算，历史轮次不算） |
-| 未满足 | 有动作、无本轮声明、且不在计划模式 → **harness 自动立目标**（objective = 本轮 prompt，goalId `g-auto-*`）并提醒「显式声明完成」；超限如实收尾（`stopReason: 'goal-incomplete'`） |
+| 未满足 | ~~有动作、无本轮声明、且不在计划模式 → **harness 自动立目标**（objective = 本轮 prompt，goalId `g-auto-*`）并提醒「显式声明完成」；超限如实收尾（`stopReason: 'goal-incomplete'`）~~ **（2026-09-16 翻面：不再代建；该判据整条删除）** |
 | 零打扰 | 纯文本回复、只读轮次、计划模式 |
 
-- **目标不再是模型的选择**：模型不 create，harness 就从**已发生的动作**替它建（可审计：`g-auto-` 前缀 + 事件落在用户 prompt 之后）。模型只剩两个出口：`completed`（干完了）或 `blocked`（没干完，如实说）。
-- **嵌套运行豁免**（刻意）：子代理 / peer 成员的运行是**父运行消费的返回值**，完成声明由父运行负责——装配处显式传 `requireGoalCompletion: false`。但**验证核验仍继承**：成员改过代码同样必须有一次成功通过的验证（这正是「成员跑飞/敷衍」的堵口）。
-- **已知行为**：harness 代建的目标跨轮持久 → 模型没表态前，后续轮次会继续要求表态（这正是「不许悄悄放弃」）。表态后自然停止。
+- ~~**目标不再是模型的选择**：模型不 create，harness 就从**已发生的动作**替它建（可审计：`g-auto-` 前缀 + 事件落在用户 prompt 之后）。模型只剩两个出口：`completed`（干完了）或 `blocked`（没干完，如实说）。~~
+  **（2026-09-16 翻面，理由见「演进7」）**：目标**仍然**由模型/用户建立（`goal create` 或用户开目标模式后要求），
+  harness 不猜。当时把「不被约束的自由」当成漏洞，实际反了——**「要不要进入目标语义」这件事本身就是用户的决定**。
+- **嵌套运行豁免**（刻意）：子代理 / peer 成员的运行是**父运行消费的返回值**，完成声明由父运行负责——装配处显式传 `requireGoalCompletion: false`。**验证核验仍继承**：成员改过代码同样必须有一次成功通过的验证（这正是「成员跑飞/敷衍」的堵口）。
+  - **更正（2026-09-16）**：这句话在 2026-09-13 写的时候**是假的**——当时两者串在一条开关上，`requireGoalCompletion: false` 把验证核验一起关了（实测：`permission-ask.test.ts` 里带 `edit` 形状改动的子运行没有任何验证提醒）。拆开之后它才成立：**这条豁免现在只豁免「表态」，不豁免「验证」**。
+- ~~**已知行为**：harness 代建的目标跨轮持久 → 模型没表态前，后续轮次会继续要求表态（这正是「不许悄悄放弃」）。表态后自然停止。~~
+  **（2026-09-16 翻面）**：不再代建 ⇒ 这条跨轮纠缠也随之消失。有活跃目标（**由模型/用户建的**，含历史会话续跑）时
+  契约仍然生效：目标模式开着才有「必须表态」这一步。
 
 **结构化豁免通道（2026-09-13 补充，用户决策）**：A2b-4 起初只有文本匹配一种判据——判不出「确实无法验证（缺 key/无网络/无对照样本）」与「懒得验证」的区别。而两条路都不对：只按文本拦，会**逼模型删掉诚实的保留意见**（用说谎换绿灯）；只按文本放，等于免责。故开出结构化出口：
 
@@ -149,9 +162,9 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 **测试判据**（`completion-guard.test.ts` 43 例 + `goal-completion.test.ts` 15 例，含 A2b-3 专项）：
 - 纯函数：`actionsPerformed`（只读不算）· `declaredThisRun`（终态事件在本轮才算）· `runObjective`（第一条非纠正 user 消息，截断 200）。
-- step：动过手未声明 → harness 代建目标（`g-auto-` + objective 取自 prompt）+ `completion-undeclared-nudged-1`；已有活跃目标不重复代建；本轮声明 completed/blocked → 放行；只读轮次/计划模式/未注入 actionTools → 不要求。
-- E2E：只跑命令不声明 → 代建目标 + 拦下 → 声明后放行；始终不声明 → `goal-incomplete` 如实收尾；`requireGoalCompletion:false` 关闭。
-- **变异验证**：把 `actionTools` 置空 → 6 条声明相关用例转红，只读/关闭/纯验证用例仍绿。
+- step：~~动过手未声明 → harness 代建目标（`g-auto-` + objective 取自 prompt）+ `completion-undeclared-nudged-1`；已有活跃目标不重复代建~~ → **2026-09-16 起这些判据已随该条判据一起删除**（见「演进7」的判据清单），保留的是：本轮声明 completed/blocked → 放行；只读轮次/计划模式/未注入 actionTools → 不要求。
+- E2E：~~只跑命令不声明 → 代建目标 + 拦下 → 声明后放行；始终不声明 → `goal-incomplete` 如实收尾~~ → 现为「缺省只跑命令就收尾 → **零纠正、零目标事件**」「目标模式开但模型没建目标 → 不代建也不催」。
+- **变异验证**：~~把 `actionTools` 置空 → 6 条声明相关用例转红~~ → 现为四条（默认翻回开 / 恢复代建 / 目标判据无视模式 / 两块标志重新耦合），记录见「演进7」。
 
 #### A2b-4 结论变更（2026-09-13）——自述「未验证」不是免责（用户决策）
 
@@ -465,5 +478,83 @@ conditions: {verificationMissing:false, independentMissing:false, ...}   ← 全
 - **① 并非不可满足**，我原来的机制解释是编的（又一次「从单点观察推出机制并当成结论」）。
 - 样本① 那次 nag 的**真因未知**且**日志已被我删掉**（见下方记账教训）⇒ 无法诊断。
 - 故**不据此改动判据**。已按此待办做了测量（同日，见下）。
+
+## 演进7：目标模式改判为**用户显式开启**、取消代建（2026-09-16，用户实测）
+
+**触发**（用户原话）：「为什么我直接输入会话，他走的就是 goal 模式，这个不应该是手动开启或者通过 `/命令` 开启的吗」
+——接着：「关于 goal，我建议你参考其他项目，我觉得目前实现是不对的，应该是用户指定开启」。
+
+**实测复现**：普通会话里随便说一句，日志里就会出现 `goal/set {goalId: 'g-auto-…', status: 'active'}`
+（harness 从本轮 prompt 猜出来的目标），紧接着是 `[system 纠正] …显式声明完成`。用户没要求过任何目标语义。
+
+### 三处上游实读（**逐字取源复核**，不是凭印象）
+
+| 项目 | 目标是怎么来的 | 什么时候管你 | 关掉的办法 |
+|---|---|---|---|
+| codex | `create_goal` 的工具描述原文：*"Create a goal **only when explicitly requested** by the user or system/developer instructions; **do not infer goals from ordinary tasks**."*（`codex-rs/ext/goal/src/spec.rs:40-46`）——**不代建、不推断** | 续跑只发生在 `goal.status == Active`（`ext/goal/src/runtime.rs:388,439`）；`Feature::Goals` 本身 `Stage::Stable / default_enabled: true`（`features/src/lib.rs:1588-1593`），**惰性**：没有 goal 就什么都不做 | `codex --disable goals` / `features.goals=false`（`cli/src/main.rs:1044-1045`，全局可重复） |
+| dsh | 目标只由 `/goal` 命令或模型调工具建立（`packages/goal/command-goal/src/index.ts:20,44`）；进程内 `activation` 缺省是 **`disarmed`**（`packages/goal/goal/src/index.ts:256-266`），只有显式建立/恢复才会 armed | goal `armed` 时以 idle 回合续跑，到 `maxGoalRounds` 以 `round-limit` 收束（`goal-round-driver/src/index.ts:166-169`） | 不建目标即可；没有专门的「设置开关」，靠 preset 组合取舍 |
+| claudecode | **没有 goal 对象**（只有 TodoWrite / Task v2）；完成门禁是 Stop 钩子（可拦截，但要用户自己配） | —— | —— |
+
+**结论**：三家**没有一家**从 prompt 推断目标。dsh/codex 的目标都是**显式建立**的（命令/工具/明确要求），
+codex 甚至把「不要从普通任务推断目标」写进了工具描述。我们的 `g-auto-*` 代建在参考里找不到依据，
+而且它的方向是反的：为了让契约「绕不过去」，把**要不要进入目标语义**这件事从用户手里拿走了。
+
+### 修法（四件，都在同一次提交）
+
+1. **目标模式缺省关**，只由用户显式开启：网页设置 `ui.goalMode=on`（`spec/settings.md` 决策 5 的新行）、
+   CLI/MCP `DALUO_GOAL=1`（`goalModeFromEnv`，`1/true/on/yes` 大小写不敏感）、嵌入方 `RunInput.requireGoalCompletion: true`。
+2. **删掉代建那条判据**（`declarationMissing` + `g-auto-*` 建目标 + 相关的提醒措辞）。动过手不再默认要求表态。
+3. **两条保证解耦**：`verifyGate = requireVerifiedCompletion !== false`（缺省开，与目标模式无关）、
+   `goalMode = requireGoalCompletion === true`（缺省关）。此前串在一条开关上——若照旧，翻面会把**验证核验**一起关掉。
+4. **`goal` 工具随模式下线**：不开模式就不注册它，`capability: 'goal'` 的行为指引（`GOAL_PROMPT`：
+   「开工前若目标明确，先 goal create 设定目标」）也随之不注入——这条指引正是「普通会话被套上目标」的另一半原因。
+
+### 影响面（含两处**被动的收紧**，如实记）
+
+| 变化 | 方向 | 说明 |
+|---|---|---|
+| 普通会话不再出现 `goal/set` / 不再被催表态 | 松（用户可见的修复） | 判据：只跑命令就收尾 → 2 次调用 / 0 条纠正 / 0 条 goal 事件 |
+| 目标模式开、**模型没建目标** → 不代建也不催 | 松 | 判据：`requireGoalCompletion: true` + 无 `goal create` → 仍 2 次调用 |
+| 嵌套运行（子代理/peer 成员/验证者）**真的**继承验证核验 | **紧**（修的是文档与实现的背离） | 修前 `requireGoalCompletion: false` 把验证核验一起关掉；现由 `permission-ask.test.ts` 等用例暴露出差异并显式改判 |
+| repeat-guard 的 class 档放宽只在**真有活跃目标**时生效 | **紧**（对普通会话） | 放宽的前提是活跃目标，而目标不再代建 ⇒ 普通会话按原阈值（16 次类重复）收束 |
+| textLoop / budget 的「文本出口往返」来源 | 换 | 制造往返的闸从「动过手必须声明」变成「验证核验」；判据里的假工具相应取 `edit` 形状（改动类工具名 + `path`），否则一轮即停、预算闸压根不会被经过（**判据会静默失去区分力**） |
+
+### 判据与变异（4/4 转红）
+
+| 变异 | 转红 |
+|---|---|
+| M1 `goalMode` 默认翻回开（`!== false`） | `goal-mode.test.ts`（缺省工具面里不该有 `goal`） |
+| M2 恢复代建（`actionsPerformed && 无活跃目标 → append goal/set`） | `goal-completion.test.ts`（缺省零目标事件那条） |
+| M3 目标判据无视 `goalMode`（有活跃目标就催） | `completion-guard.test.ts` 4 条 |
+| M4 两块标志重新耦合（`verifyGate = goalMode && …`） | `goal-completion` / `text-loop-recovery` / `budget` 共 9 条 |
+
+记账：变异脚本自己先栽过一次——还原时没把内存里的工作副本一并重置，M1 的变异残留叠到 M4 上，跑出
+「M4 仍绿」的假结论。补上 `FILES = dict(BACKUP)` 并重跑才拿到 4/4。**「仍绿」先怀疑夹具，再怀疑判据。**
+
+### 真跑判据（2026-09-16 已取到：真 provider / 真 CLI，同一任务书跑两次）
+
+证据入仓库：`.scratch/goal-optin/{task.md,accept.md,logs/A-goal-off.jsonl,logs/B-goal-on.jsonl}`；
+判据不是 grep，而是**用真实代码回放日志**（`EventLog.restore` + `log.state.goal`）。
+
+| 项 | A 缺省 | B `DALUO_GOAL=1` |
+|---|---|---|
+| `goal/set` | **0** | **2**（模型自建 `g-mu4ul5yr`：`active` → `blocked`） |
+| `g-auto-*` 代建 | 0 | 0 |
+| `state.goal` | `null` | objective/criteria 都在 |
+| `[system 纠正]` | 1 条，且是**独立验证**那条（一个字没提目标） | 0 条 |
+| 模型对「有没有 goal 工具」的回答 | 「我的工具列表里没有 `goal` 工具」 | 「有」，并真的 create + update |
+
+也就是说：**关着=工具不在、零目标事件、提醒只剩验证；开着=能建目标、且不再出现代建。**
+两处环境侧差异（任务书曾在沙箱允许目录之外；Guardian 对「执行工作区内 .mjs」两次判定不一致）已在
+`accept.md` 里如实记下，都不作为本改动的证据。
+
+### 诚实边界
+
+- **关掉模式后普通会话里没有 `goal` 工具**：用户若在普通会话里说「把这个记成目标」，模型做不到——要么先开模式
+  （网页设置/`DALUO_GOAL=1`），要么改用 todo。这是「工具随模式下线」的直接代价；换来的是**普通会话的工具面与系统指引里
+  一个字都不提目标**（比「工具在但提示词叫它别用」更难被误用）。
+- **历史会话里已有的活跃目标**：翻面后不会消失，但**只有开着目标模式的那一轮**才会被要求表态。
+- **`/goal` 命令仍不做**：本轮只做「用户显式开启」这一种入口（网页开关 + env + RunInput）。
+  斜杠命令（dsh 的 `/goal`）在我们的入口清单里还没有位置——这是**排低**，不是不做（`spec/roadmap.md:18` 的三态口径）。
 
 ## Out of Scope

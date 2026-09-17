@@ -447,6 +447,19 @@ export class AgentRunner {
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
+    /**
+     * 显式完成契约（spec/a2-plan-goal.md 演进，2026-09-16 改判）：拆成**两条独立的**，
+     * 因为它们的性质不同（上游实读：codex 的 goal 只在"明确要求"时才有、dsh 的续跑只在 goal armed 时才有）：
+     *
+     * - **目标模式**（`goalMode`）：有活跃目标就必须显式表态；**用户显式开启**，缺省关。
+     *   关掉时连 `goal` 工具都不注册（它的行为指引随工具一起下线）——普通问答与只读探查不再被套目标语义。
+     * - **验证核验**（`verifyGate`）：改过非文档文件就要有成功通过的验证命令；缺省开、与目标模式解耦。
+     *   这条与 goal 无关（它判的是"改动有没有被证明"，不是"有没有表态"），关掉目标模式不该把它一起关掉。
+     */
+    const goalMode = input.requireGoalCompletion === true
+    const verifyGate = input.requireVerifiedCompletion !== false
+    const completionGate = goalMode || verifyGate
+
     const registry = new ToolRegistry()
     registry.registerMany(input.tools ?? [])
     // `task_list`（唯一查询入口）的来源：bash 始终可用；子代理/成员随后按开关补上
@@ -703,8 +716,10 @@ export class AgentRunner {
     // plan 模式工具对（spec/plan-mode.md）：append plan/mode 事件（无条件，基础能力）。
     registry.register(createEnterPlanModeTool(async (e) => { await annotator(e) }))
     registry.register(createExitPlanModeTool(async (e) => { await annotator(e) }))
-    // goal 工具（spec/goal.md）：append goal/set 事件 + 读当前 goal（无条件）。
-    registry.register(createGoalTool(async (e) => { await annotator(e) }, () => log.state.goal))
+    // goal 工具（spec/goal.md）：append goal/set 事件 + 读当前 goal。
+    // **只在目标模式开时注册**（spec/a2-plan-goal.md 演进）：不注册 ⇒ 模型无从建立目标，
+    // 它的行为指引（capability: 'goal'）也随之不注入——与 codex 的 `--disable goals` 同构。
+    if (goalMode) registry.register(createGoalTool(async (e) => { await annotator(e) }, () => log.state.goal))
     // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts）：
     // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
     const readSet = new Set<string>()
@@ -730,9 +745,6 @@ export class AgentRunner {
     // compact（真 compactSession）→ 回归 request 重发。detect-overflow/compact 无条件装配（韧性默认，
     // 无 compactBudget 也自愈——compactSession 用默认 keep 即可）。分支是 step 非 if。
     // 预算守门在链首（tool-dispatch 回归也回它）——超限走向 end；无预算时直通（spec/budget.md）。
-    // 显式完成契约（A2b）缺省开启：有活跃目标 → 须显式表态；改过代码 → 须有成功的可执行验证。
-    const completionGate = input.requireGoalCompletion !== false
-    const verifyGate = completionGate && input.requireVerifiedCompletion !== false
     // 验证核验的工具面（session 层的 step 不认识 agent 层工具名——装配方注入；单一来源 names.ts）
     const verificationTools: VerificationTools | undefined = verifyGate
       ? {
@@ -785,7 +797,15 @@ export class AgentRunner {
         detectTextLoopStep({ nextOnMiss: completionGate ? COMPLETION_GUARD_STEP_ID : 'end' }),
         recoverTextLoopStep({ next: BUDGET_GUARD_STEP_ID }),
         // 显式完成契约（spec/a2-plan-goal.md A2b/A2b-3）：活跃目标 / 未核验改动 / 本轮动过手未声明
-        ...(completionGate ? [createCompletionGuardStep({ fromSeq: runStartSeq, next: BUDGET_GUARD_STEP_ID, actionTools, ...(verificationTools ? { verification: verificationTools } : {}) })] : []),
+        ...(completionGate
+          ? [createCompletionGuardStep({
+              fromSeq: runStartSeq,
+              next: BUDGET_GUARD_STEP_ID,
+              actionTools,
+              goalMode,
+              ...(verificationTools ? { verification: verificationTools } : {}),
+            })]
+          : []),
       ],
       BUDGET_GUARD_STEP_ID,
     )
@@ -857,6 +877,7 @@ export class AgentRunner {
           events: log.snapshot().filter((e) => e.seq > runStartSeq),
           goal: log.state.goal,
           planMode: log.state.planMode,
+          goalMode,
           actionTools,
           ...(verificationTools ? { verification: verificationTools } : {}),
         })
@@ -865,7 +886,7 @@ export class AgentRunner {
     const denialStop: RunStopReason | undefined = conditions?.denialLoop === true ? 'denial-loop' : undefined
     const incompleteStop: RunStopReason | undefined = denialStop ?? (conditions !== undefined && (conditions.verificationMissing || conditions.unverifiedClaimed || conditions.independentMissing)
       ? 'verification-missing'
-      : conditions !== undefined && (conditions.goalActive || conditions.declarationMissing) ? 'goal-incomplete' : undefined)
+      : conditions !== undefined && conditions.goalActive ? 'goal-incomplete' : undefined)
     // 重复熔断（无进展）优先于「完成未确认」：同 denial-loop，它描述的是「它停不下来」这个更具体的故障。
     const repeatStop: RepeatStop | undefined = stepCtx.repeatStop
     const repeatStopReason: RunStopReason | undefined = repeatStop ? 'repeat-loop' : undefined

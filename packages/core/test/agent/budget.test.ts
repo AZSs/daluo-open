@@ -211,9 +211,14 @@ describe('runner 集成（真循环 + 预算）', () => {
     await decision.fiber.dispose()
   })
 
-  /** 非只读 stub：让「动了手却没声明完成」判据成立（completion-guard 因此走 nudge 而非放行）。 */
+  /**
+   * 非只读 stub，名字取 `edit`（改动类工具名）：让**验证核验**这条闸走 nudge 而非放行。
+   * 目标模式自 2026-09-16 起缺省关（用户显式开启），能把文本出口一次次顶回 request 的缺省闸
+   * 只剩验证核验——所以这里的 stub 必须是「改过非文档文件」的形状（名字 + `path` 入参），
+   * 否则一轮即停、预算闸压根没机会被经过（那样这两条判据会静默失去区分力）。
+   */
   const stampTool: Tool = {
-    name: 'stamp',
+    name: 'edit',
     readOnly: false,
     description: 'stamp',
     parameters: { type: 'object', properties: {}, required: [] },
@@ -221,6 +226,7 @@ describe('runner 集成（真循环 + 预算）', () => {
       return { kind: 'success', output: 'ok' }
     },
   }
+  const STAMP_ARGS = JSON.stringify({ path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })
 
   it('★ 文本出口回归也过预算闸：completion-guard nudge 后先经 budget-guard，不发第 3 次请求', async () => {
     const logFile = await tempLogFile()
@@ -228,7 +234,7 @@ describe('runner 集成（真循环 + 预算）', () => {
     let n = 0
     const fetchMock = vi.fn(async () => {
       n += 1
-      // 第 1 轮调非只读工具（触发完成契约「动了手未声明」），第 2 轮纯文本出口 → completion-guard nudge
+      // 第 1 轮调改动类工具（触发验证核验「改过文件还没验证」），第 2 轮纯文本出口 → completion-guard nudge
       const loop = n === 1
       return new Response(JSON.stringify({
         choices: [{
@@ -237,7 +243,7 @@ describe('runner 集成（真循环 + 预算）', () => {
           message: {
             role: 'assistant',
             content: loop ? '第 1 轮' : '我说完了',
-            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'stamp', arguments: '{}' } }] } : {}),
+            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'edit', arguments: STAMP_ARGS } }] } : {}),
           },
         }],
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -265,7 +271,7 @@ describe('runner 集成（真循环 + 预算）', () => {
     let n = 0
     const fetchMock = vi.fn(async () => {
       n += 1
-      // 第 1 轮工具（成立完成契约），其后每轮逐字相同文本 → 纠正打转 → 第 3 条起 detect 命中 → recover
+      // 第 1 轮改动类工具（成立验证核验），其后每轮逐字相同文本 → 纠正打转 → 第 3 条起 detect 命中 → recover
       const loop = n === 1
       return new Response(JSON.stringify({
         choices: [{
@@ -274,7 +280,7 @@ describe('runner 集成（真循环 + 预算）', () => {
           message: {
             role: 'assistant',
             content: loop ? '第 1 轮' : '一样的回答',
-            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'stamp', arguments: '{}' } }] } : {}),
+            ...(loop ? { tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'edit', arguments: STAMP_ARGS } }] } : {}),
           },
         }],
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })

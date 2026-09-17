@@ -133,7 +133,11 @@ describe('plan 模式只读约束（policy）', () => {
       { toolCalls: [call('c4', 'write_file', { path: join(dir, 'b.ts'), content: 'x' })] },
       { content: '收到' },
     ])
-    await new AgentRunner().run({ prompt: '计划', sessionId: 's1', logFile, llm, decision, tools: [writeFileTool] })
+    // `goal` 工具随**目标模式**注册（2026-09-16 起缺省关）——本条判的是 plan 模式对它的放行，
+    // 所以要把模式开上；否则工具压根不在工具面里，报的是「未知工具」而不是「只读护栏放行」。
+    await new AgentRunner().run({
+      prompt: '计划', sessionId: 's1', logFile, llm, decision, tools: [writeFileTool], requireGoalCompletion: true,
+    })
     const log = await EventLog.restore(logFile)
     const g = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c2')
     const t = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c3')
@@ -161,10 +165,11 @@ describe('plan/goal 跨轮持久化（真 AgentRunner）', () => {
       },
       { content: '计划中' },
     ])
-    await runner.run({ prompt: '规划', sessionId: 's1', logFile, llm: t1, decision })
+    // 两回合都开目标模式：`goal` 工具随模式注册（缺省关），且跨轮持久化要同一模式的会话才可比
+    await runner.run({ prompt: '规划', sessionId: 's1', logFile, llm: t1, decision, requireGoalCompletion: true })
 
     const t2 = llmWith([{ content: '继续' }])
-    await runner.run({ prompt: '继续', sessionId: 's1', logFile, llm: t2, decision })
+    await runner.run({ prompt: '继续', sessionId: 's1', logFile, llm: t2, decision, requireGoalCompletion: true })
 
     const log = await EventLog.restore(logFile)
     expect(log.state.planMode).toBe(true)

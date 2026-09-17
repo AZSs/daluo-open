@@ -291,12 +291,16 @@ describe('server HTTP 壳', () => {
         af('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       // 缺省值：没写过也能读（全归一化到安全缺省）
       const first = (await (await af('/settings')).json()) as { values: Record<string, unknown>; profile: string | null; file: string }
-      expect(first.values).toEqual({ theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null })
+      expect(first.values).toEqual({ theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null, goalMode: 'off' })
       expect(first.file).toBe(settingsFile)
       expect(first.profile, '权限档只读回显（本进程没设 → null）').toBe(null)
       // 写：白名单里的键生效，且**越界值被归一化**（999 → 上限；乱写 theme → system）
       const after = (await (await post({ theme: 'dark', fontSize: 999, sendWhileBusy: '乱写', processDisplay: 'expand' })).json()) as { values: Record<string, unknown> }
-      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null })
+      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null, goalMode: 'off' })
+      // 目标模式是**用户显式开启**的开关（2026-09-16 改判为缺省关）：白名单里要有它，
+      // 且只有 'on' 才算开——乱写任何别的值都归一化回 'off'（不能靠一个手滑的字符串把闸打开）
+      expect(((await (await post({ goalMode: 'on' })).json()) as { values: Record<string, unknown> }).values['goalMode']).toBe('on')
+      expect(((await (await post({ goalMode: 'yes please' })).json()) as { values: Record<string, unknown> }).values['goalMode']).toBe('off')
       // 白名单之外的键**写了也不认**（不改文件）
       await post({ activeWorkspaceRoot: '/tmp/evil', models: ['x'] })
       const raw = JSON.parse(await readFile(settingsFile, 'utf8')) as { futureThing?: unknown; values: Record<string, unknown> }
@@ -307,6 +311,7 @@ describe('server HTTP 壳', () => {
       // 落盘用**命名空间键**（接口回的是友好名——两者不同是有意的：文件里的键是稳定的契约）
       expect(raw.values['ui.theme'], '写的是 ui.theme 这个命名空间键').toBe('dark')
       expect(raw.values['ui.fontSize']).toBe(18)
+      expect(raw.values['ui.goalMode'], '落到命名空间键 ui.goalMode').toBe('off')
       // 无 cookie → 401
       expect((await fetch(`${(await af('/settings')).url.replace(/\/settings$/, '')}/settings`)).status).toBe(401)
     })

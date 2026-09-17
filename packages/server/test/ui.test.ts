@@ -671,6 +671,19 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(html).toContain('.tool-head:focus-visible{outline:2px solid var(--accent)')
   })
 
+  it('★ 判据 39：设置面板的「目标模式」（缺省关，开了才有目标那一步）', () => {
+    const html = uiHtml('', '')
+    expect(html).toContain('id="set-goal"')
+    expect(html, '两档且缺省高亮"关"').toContain('<button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button>')
+    expect(html, '说明要写清缺省与理由').toContain('缺省关')
+    // 接线：读取/应用/写入三处都带上它（漏一处就会"改了没反应"或"刷新回旧值"）
+    expect(UI_JS).toContain("goalMode: 'off' }")
+    expect(UI_JS).toContain("setSeg('set-goal', prefs.goalMode)")
+    expect(UI_JS).toContain('prefs.goalMode = j.values.goalMode')
+    expect(UI_JS).toContain('prefs.goalMode = res.j.values.goalMode')
+    expect(UI_JS).toContain("segClick('set-goal', 'goalMode')")
+  })
+
   it('★ 判据 38：右侧栏可拖宽（宽度夹取是纯函数；只记这台浏览器；键盘也能调）', () => {
     const start = UI_JS.indexOf('/* filesw-core:start')
     const end = UI_JS.indexOf('/* filesw-core:end */')

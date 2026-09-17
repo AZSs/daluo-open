@@ -97,7 +97,7 @@
 ## 决策 5：**设置面板**——每一项背后都有真行为（2026-09-16）
 
 dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Center / Pet / Usage Statistics…）。
-对我们有意义的是**「这一项改了会真的改行为」**——不铺空壳（`spec/roadmap.md:18`）。所以本片只开五行为：
+对我们有意义的是**「这一项改了会真的改行为」**——不铺空壳（`spec/roadmap.md:18`）。所以本片只开六行为：
 
 | 面板项 | 键（落盘） | 真的会怎样 |
 |---|---|---|
@@ -105,12 +105,15 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
 | 对话字号（12–18） | `ui.fontSize` | 只改 `#stream` 的 `--chat-font`；**不动侧栏与头部的密度**（那是设计，不是偏好） |
 | 跑着时发送（排队/插话） | `ui.sendWhileBusy` | 决定「发送键」的运行中语义；另一个档位挂在旁边的副键上（两档互补） |
 | 完成回合的过程（折成一行/全摊开） | `ui.processDisplay` | 决定 `shouldFold` 的第一条：`expand` ⇒ 连失败都不折 |
+| 目标模式（关/开） | `ui.goalMode` | 决定这一轮有没有「目标」这一步：开了才有 `goal` 工具与 `GOAL_PROMPT`，且活跃目标下必须显式表态才算完成；**缺省关**——普通问答与只读探查不该被催着表态（`spec/a2-plan-goal.md` 演进7） |
 
-- **接口只认白名单**：`GET/POST /settings` 只读写这四个键 + 只读回显 `models.default`。
+- **接口只认白名单**：`GET/POST /settings` 只读写这五个键 + 只读回显 `models.default`。
   设置文件里还有工作区根、模型清单这类东西，网页没有理由去写它们（写错=把用户的项目配置改坏）；
   白名单之外的键**写了也不认**。落盘用**命名空间键**（`ui.theme`），接口用友好名——两者的映射只在服务端一处。
 - **值一律归一化**：越界字号夹到区间、三态乱写回落安全缺省（主题→`system`、跑着时发送→`queued`**不打断**、
   过程→`fold`）。手改坏一份设置不该让页面崩。
+- **两档开关只认字面 `on`**（`ui.goalMode`）：别的字符串一律归一化回 `off`——**一个手滑的字符串不该把闸打开**。
+  它与 `DALUO_GOAL=1`（CLI/MCP 侧）、`RunInput.requireGoalCompletion`（嵌入方）是同一个开关的三种入口。
 - **未知键原样保留**：由 core 的 `saveSettings` 保证（顶层未知键与 `values` 里的陌生键都留着），
   判据直接断言「别人的键还在」。
 - **权限档只读回显**：`profile` 由**启动环境**（`DALUO_PROFILE`）决定。把「放宽自己的权限」做成网页可写的

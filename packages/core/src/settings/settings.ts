@@ -40,6 +40,19 @@ export const SETTING_UI_PROCESS_DISPLAY = 'ui.processDisplay'
  * （表里只放用户真正动过的顺序——否则每次新会话都要回写一次）。
  */
 export const SETTING_UI_SESSION_ORDER = 'ui.sessionOrder'
+/**
+ * 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**、缺省 `off`。
+ *
+ * 这是 2026-09-16 的改判——以前是"缺省开 + 动手即契约 + harness 代建目标"，
+ * 三家上游实读都没有那种形态（codex：`create_goal` only when explicitly requested /
+ * do not infer goals from ordinary tasks；dsh 的续跑只在 goal armed 时；claudecode 根本没有 goal 对象）。
+ */
+export const SETTING_UI_GOAL_MODE = 'ui.goalMode'
+
+/** 归一化：只认 'on'/'off'，其余（含 undefined）一律 'off'——**缺省关**。 */
+export function normalizeGoalMode(value: unknown): 'on' | 'off' {
+  return value === 'on' ? 'on' : 'off'
+}
 
 /** 归一化：只留"根 → 非空字符串数组"的形状，坏值一律丢掉（手改坏的设置不该让页面崩）。 */
 export function normalizeSessionOrder(value: unknown): Record<string, string[]> {

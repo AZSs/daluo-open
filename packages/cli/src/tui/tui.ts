@@ -18,6 +18,8 @@ import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
 interface Session {
+  /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
+  requireGoalCompletion?: boolean
   runner: AgentRunner
   llm: LlmClient
   decision: Context
@@ -62,6 +64,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     sessionId: s.sessionId,
     cwd,
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
+    requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
     ...(s.confirm ? { confirm: s.confirm } : {}),
     skills: s.skills,
     budget: s.budget,
