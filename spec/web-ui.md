@@ -1050,6 +1050,29 @@ Turn 3」、页签 `概述 参数 结果 计时`（参数页签显示 `{"path":"
 模型页 `125 个可选（provider 回了 125 个）`、插件页空态如实显示、侧栏「工作区」+ ＋ 在。
 截图 `shots/30`。
 
+### 决策 41：好评/差评——接上 core 已有的 feedback 事件（2026-09-17）
+
+dsh 的动作行在复制与分支之间有**两个图标按钮**（`ui-message-feedback` 插件）。我们的 core
+**早就有**这套契约（`spec/message-feedback.md`：`feedback/recorded` / `feedback/retracted`、
+`recordFeedback` / `retractFeedback`、fold 投影成 `entries`），缺的只是**端点与界面**——
+所以这一片做的是**实功能**，不是摆两个假按钮：
+
+- **端点 `/feedback`**（薄壳，同 `/queue` 的形状）：`GET ?session=` 回 fold 的当前 `entries`；
+  `POST` 记（`{kind:'message', messageSeq, rating}`）或撤（`{op:'retract', id}`）。
+  校验与落盘**全在 core**（`recordFeedback` 抛 `LifecycleUserError` ⇒ 这里如实转 400 + 原话，
+  不是 500）；跑着的那一轮要能看见这次反馈（读活日志的内存 fold 态，同 `/queue`）。
+- **界面**：复制 → **好评/差评** → 分支（dsh 的位置：*between copy and branch*），图标逐字取自
+  `IconLikeOutline16/Fill16`、`IconDislikeOutline16/Fill16`；**已记的那一档用实心** + `data-active`
+  （dsh `.action[data-active]`：离开指针也看得见）。**同一档再点 = 撤回**（dsh 的
+  `MessageFeedbackDelete` 语义：只标记不再计入、不删历史），换一档 = 记新的（旧条目留在日志里）。
+- **状态不自己推演**：每次记/撤都拿服务端回的**整表**刷新并重画那一行（图标要换实心/描边）；
+  换会话清空并重新问一次（已有的批阅结论要如实显示）。
+
+判据：UI 侧 1 条（位置在复制与分支之间 + 实心/`data-active` + 同档撤回 + 整表刷新 + 失败如实说）
++ 端点侧 1 条（记/读/撤全链 + 不合规 400 带 core 原话 + 缺 session 400 + 会话不存在 404 + 无 cookie 401）。
+`npm run check` = **2296 passed**。活体（真点）：点「好评」⇒ 图标变实心、按钮名变「取消好评」、
+日志落 `feedback/recorded`（`messageSeq: 51`）；再点 ⇒ 落 `feedback/retracted`、状态回到未记。
+
 ### 决策 36：文件图标的**字形层**——按语言的全彩方形图标 + 传统类型的标记（2026-09-17）
 
 决策 30 只对齐了**色档**（目录琥珀、代码 deepseek-500…），字形仍是「文档/文件夹」两个。

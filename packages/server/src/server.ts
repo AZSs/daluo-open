@@ -51,6 +51,7 @@ import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, readWorkspaceText, statWorkspaceVersion } from './files.ts'
+import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import {
   listChildDirs,
   pickerRoots,
@@ -1282,6 +1283,52 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       }
       // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
       // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。
+      // 消息/会话反馈（spec/message-feedback.md）：**薄壳**——校验与落盘都在 core
+      // （`recordFeedback`/`retractFeedback`），这里只做「会话文件解析 + JSON 形状」。
+      // 它落的是 `feedback/recorded|retracted` 元数据事件：**不启动模型工作**、不进上下文。
+      if (url.pathname === '/feedback') {
+        const name = method === 'GET' ? (url.searchParams.get('session') ?? '') : ''
+        let body: unknown = {}
+        let sessionName = name
+        if (method === 'POST') {
+          const raw = await request.text()
+          try {
+            body = JSON.parse(raw)
+          } catch {
+            return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+          }
+          sessionName = String((body as { session?: unknown }).session ?? '')
+        }
+        if (sessionName === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), sessionName)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${sessionName}`, code: 'not-found' })
+        // 跑着的那一轮要能看见这次反馈（它读的是活日志的内存 fold 态）——同 /queue 的口径
+        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+        if (method === 'GET') return json(200, { entries: feedbackEntries(log) }, NOSNIFF)
+        const req = body as { op?: unknown; kind?: unknown; rating?: unknown; messageSeq?: unknown; category?: unknown; note?: unknown; id?: unknown }
+        try {
+          if (req.op === 'retract') {
+            await retractFeedback(log, String(req.id ?? ''))
+            return json(200, { op: 'retract', entries: feedbackEntries(log) }, NOSNIFF)
+          }
+          const id = await recordFeedback(log, {
+            kind: req.kind === 'session' ? 'session' : 'message',
+            ...(req.rating === 'positive' || req.rating === 'negative' ? { rating: req.rating } : {}),
+            ...(typeof req.messageSeq === 'number' ? { messageSeq: req.messageSeq } : {}),
+            ...(typeof req.category === 'string' ? { category: req.category } : {}),
+            ...(typeof req.note === 'string' ? { note: req.note } : {}),
+          })
+          return json(200, { op: 'record', id, entries: feedbackEntries(log) }, NOSNIFF)
+        } catch (error) {
+          // 不合规一律 400 + core 的原话（LifecycleUserError 是用户错误，不是 500）
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+      }
       if (method === 'GET' && url.pathname === '/running') {
         const name = url.searchParams.get('session') ?? ''
         let file: string
