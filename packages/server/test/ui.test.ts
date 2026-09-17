@@ -116,7 +116,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
       for (const [what, text] of [['html', html], ['js', js]] as const) {
-        expect(text, `${what} 不得有外部地址`).not.toMatch(/https?:\/\//)
+        // SVG 命名空间是**常量标识符**（不是可抓取的地址），但它是唯一允许出现的一个 http(s) 字面量——
+        // 所以判据收紧成「先把它摘掉，剩下的必须一个 http(s) 都没有」，而不是放松成 /http.*不查/。
+        // 2026-09-17 加文件树图标（createElementNS）时撞上这条，选择了钉住计数而不是放宽。
+        const withoutSvgNs = text.split('http://www.w3.org/2000/svg').join('')
+        expect(text.match(/http:\/\/www\.w3\.org\/2000\/svg/g)?.length ?? 0, `${what}：SVG 命名空间字面量出现次数`).toBeLessThanOrEqual(1)
+        expect(withoutSvgNs, `${what} 不得有外部地址`).not.toMatch(/https?:\/\//)
         expect(text, `${what} 不得用 innerHTML`).not.toContain('innerHTML')
       }
       // 阳性对照：这断言不是「因为文里什么都没有」——正文里确实有可渲染内容

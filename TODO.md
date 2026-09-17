@@ -1043,8 +1043,19 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
   ——这个坑今天一天栽了 3 次，其中一次我的手工清理把模板定界符也吃掉了）。
   **未对齐（如实记）**：①顶部 **timeline overview 导轨**（Input/Model/Tools 三泳道 + 可拖拽条带，是功能不是样式）；
   ②轨迹行**就地展开 IO 卡片**（我们现在点一行是跳回对话）；③运行中工具行的**扫光**与悬停才出现的 `inspect 胶囊`。
-- [ ] **④ 文件预览 / 工作区面板对齐**：dsh `ui-sidebar-documentpreview/TextPreview.module.css`（305 行）
-  + `ui-workspace/{WorkspaceBrowser,Rows}.module.css`（505 + 368 行）——行高/图标位/缩进/选中态/预览排版。
+- [x] **④ 文件面板 / 预览对齐**（`hash 待回填`）——并排看活的取源（`FilesBody.module.css` + `TextPreview.module.css`）：
+  **面板头 38px**（`padding:0 6px 0 16px`、`border-bottom:0.5px border-l3`）+ **搜索框进头部行**（28px/6px 圆角）；
+  **树行 13px 正文字体**（改前是 12px 等宽）、`padding:5px 10px`、`gap:6px`、`border-radius:10px`、悬停
+  `interactive-bg-hover`、**每层 18px 缩进**（活体实测 10/28/46…）、目录/文件两个内联 SVG 图标（tertiary）、
+  目录名不再染强调蓝；**预览区本身就是正文**（mono 13px/1.6 + 8px 外距 + 行内 10px，**去掉那个带框的 `<pre>` 盒子**
+  与分区线）；**路径行两色**（目录 dimmed + 文件名亮）。
+  顺手补**按名字过滤**（纯函数 `treeMatch` + 接线走 `hidden`；只过滤已展开层，placeholder 里就写明）。
+  **活体抓到两处文本判据看不见的缺陷**：过滤框在纵向 flex 里被 `flex:1` 竖向撑成 171px（挪进头部行 + 判据钉位置）；
+  我一度用内联显示属性切换子容器 ⇒ **被判据 11 当场抓到**（改成只用 `hidden`）。
+  既有结构门被迫收紧一次：判据 3+4 的「不得有外部地址」改成「先摘掉 SVG 命名空间再断言 + 该字面量出现次数 ≤1」。
+  判据 3 条 + 变异 3 条；并排截图 `shots/{09-dsh,10-daluo}-files-panel.png`。
+  **未对齐（如实记）**：①dsh 有**按语言的彩色文件图标**（`FileTypeIcon`），我们只有两个单色图标；
+  ②dsh 的按名搜索是**全量**（服务端扫），我们只过滤已展开层；③dsh 预览有**行高亮/跳行**与 changed 变更条，我们没有。
 
 ## 已完成（commit 索引）
 
