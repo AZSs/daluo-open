@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildTrajectory } from '../../src/session/trajectory.ts'
+import { buildTrajectory, shortLabel, TRAJECTORY_LABEL_MAX } from '../../src/session/trajectory.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /**
@@ -96,14 +96,43 @@ describe('轨迹：判据 3（分组正确性）', () => {
 })
 
 describe('轨迹：判据 4（不新增真相）与判据 5（空/缺数据）', () => {
-  it('★ 轨迹里**不含任何事件正文**——只有 seq 与标识指针', () => {
-    const json = JSON.stringify(buildTrajectory(sampleSession()))
-    for (const leaked of ['改一下 README', '先读一下', '文件内容', '改好了', '压缩了', '插一句', '放行吗', '未来事件']) {
-      expect(json).not.toContain(leaked)
+  it('★ 轨迹只带**有界单行摘录**，不带正文（2026-09-17 翻面：加入 `label` 后的新口径）', () => {
+    // 原口径是「轨迹里一个正文字符都不许有」。对齐 dsh 的轨迹表后改判：每行要有一行内容可看
+    // （dsh 的 `td` 是 nowrap + ellipsis），所以投影**允许**带 `shortLabel` 归一过的**摘录**。
+    // 新口径不是放宽而是换判据——四条一起断，任一条失守都红：
+    // ① 摘录有长度上限；② 没有换行/连续空白（单行呈现的前提）；③ **正文尾部不进摘录**（截断是真的）；
+    // ④ 除了摘录，其他字段仍只有 seq/kind/ref（没有把整个事件塞进来）。
+    const long = `第一句在很前面。${'中'.repeat(300)}这是正文的最后一句，它绝不该出现在摘录里。`
+    const traj = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: long }),
+      ev(3, { type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'echo 1' } }] }),
+    ])
+    const cells = [traj.turns[0]!.cells[0]!, traj.turns[0]!.steps[0]!.cells[0]!]
+    for (const c of cells) {
+      expect(c.label, '每行都要有摘录').toBeDefined()
+      expect(c.label!.length, '① 长度上限').toBeLessThanOrEqual(TRAJECTORY_LABEL_MAX)
+      expect(c.label!, '② 单行：不许有换行/连续空白').not.toMatch(/\s\s|\n/)
+      // ④ 字段集合被钉住：只允许 seq 范围 + kind + ref + 摘录，别的一律不许（没把整个事件塞进来）
+      const keys = Object.keys(c).sort()
+      expect(keys.every((k) => ['fromSeq', 'toSeq', 'kind', 'ref', 'label'].includes(k)), `未知字段：${keys.join(',')}`).toBe(true)
     }
-    // 反向对照（阳性对照）：正文确实在**输入**里 —— 否则上面的断言可能只是「输入里根本没有」
-    const input = JSON.stringify(sampleSession())
-    expect(input).toContain('改一下 README')
+    expect(Object.keys(cells[0]!).sort(), 'user 格没有 ref').toEqual(['fromSeq', 'kind', 'label', 'toSeq'])
+    expect(Object.keys(cells[1]!).sort(), '工具格带 ref（指针）').toEqual(['fromSeq', 'kind', 'label', 'ref', 'toSeq'])
+    expect(cells[0]!.label, '③ 正文尾部不进摘录').not.toContain('最后一句')
+    expect(cells[0]!.label, '③ 摘录开头就是正文开头').toContain('第一句在很前面')
+    // 反向对照（阳性对照）：正文确实在**输入**里 —— 否则上面可能是「输入里根本没有」
+    expect(JSON.stringify([ev(2, { type: 'message/user', content: long })])).toContain('最后一句')
+    // 工具调用的摘录形态照 dsh 的 TOOL 行（工具名 + 入参 JSON）
+    expect(cells[1]!.label).toBe('bash {"command":"echo 1"}')
+  })
+
+  it('★ shortLabel：空白归一 + 截断补省略号（纯函数，边界都断）', () => {
+    expect(shortLabel('  多   空格\n换行\t制表  ')).toBe('多 空格 换行 制表')
+    expect(shortLabel('abcdef', 4)).toBe('abc…')
+    expect(shortLabel('abcd', 4), '正好等长不截断').toBe('abcd')
+    expect(shortLabel('', 4)).toBe('')
+    expect(shortLabel('x'.repeat(1000)).length).toBe(TRAJECTORY_LABEL_MAX)
   })
 
   it('空数组 → 空轨迹；只有 session/created → 无回合（不造空回合）', () => {

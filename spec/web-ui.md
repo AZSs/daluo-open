@@ -641,6 +641,46 @@ composer `radius 22px / padding 8px 0 0 / bg rgb(44,44,46)` + 阴影以 `0.5px` 
 补救：从 `git show HEAD:` 取回那段并**核对计数**（字体栈 37 处、`.msg{`/`form{`/`textarea{` 各 1 处）后重灌，
 再重做本片改动。教训：**替换区间的两个锚点必须都在同一段连贯区域内**，且改完立刻用计数自证没少吃东西。
 
+### 决策 27：轨迹区对齐 dsh 的 **Trajectory**（2026-09-17，这次是**并排看活的**）
+
+用户把 dsh 起在本机（`:3080`）后，这一片不再靠"读源码猜形状"——而是**并排比对**：同一视口下先看 dsh 的
+Trajectory 视图，再量它的计算样式，然后改我们的，再量一遍对上。截图入
+`.scratch/dsh-style-port/shots/{07-dsh-trajectory,08-daluo-trajectory}.png`。
+
+**dsh 的轨迹是什么形状**（活体 + `ui-trajectory/src/client/TrajectoryTable.module.css` 逐条取源）：
+
+| 维度 | dsh 的值 | 我们改前 | 改后 |
+|---|---|---|---|
+| 整体 | **一张平表**（`table-layout:fixed`、`border-spacing:0`、12px 表字号走它的 `xxs-12` 档） | 三层缩进的树（回合→步→格），等宽字体 | 平表，行高 30px、单行截断 |
+| 每行 | 左列 122px（`padding:0 4px 0 36px`）+ 右侧单行内容，行线 **0.5px** `border-l1` | `display:flex` 的散列 span | 同 dsh；36px 留给 Turn 标签 |
+| 行首标签 | **kind 徽章**：高 19px、`padding:0 5px`、圆角 4px、10px/650/字距 .035em；五档色位（user=业务蓝、assistant=紫、tool=琥珀、子工具=淡琥珀、其余=平台灰） | 无徽章（只有 kind 文本） | 五档徽章（色位全部取自 dsh 的语义位/`color-mix` 配方） |
+| 回合分隔 | 回合首行一条 2px 分隔线 + 左上角 `Turn N` 小标签（8px/10px **代码字体**、`border-radius:0 0 2px`、tabular-nums） | `回合 N` 一行大标题 | 同 dsh |
+| 工具栏 | `Duration / Turns / Calls` + 搜索框（高 30px、`border-l2` 下边线、`sidebar-fill` 底） | 无 | 计数（回合/行/工具调用）+ 搜索框（纯函数过滤，大小写不敏感、扫 label/kind/ref/seq） |
+| 工具行 | 内容用**代码字体**喂 JSON（`tr[data-kind='tool'] .contentText`） | 等宽但整表统一 | `.trajtext.mono` 只给 tool-call 行 |
+| 展开体 | **IO 卡片**（`ioCard`/`ioSection`）：0.5px `border-l1`、圆角 12px、底色 `markdown-code-block`、内边距 12×16、每段 `max-height:150px` | 透明的 `<pre>` + 左侧竖线 | 同 dsh（竖线保留表示从属） |
+
+**契约变更（同批落地）**：投影每格新增 `label?`——**有界的单行摘录**（`shortLabel`：空白归一 + 160 字截断）。
+为什么必须加：dsh 的轨迹行**每行都有内容**，我们此前只有 kind/seq，行是空的，"一眼看出这轮干了什么"落不了地。
+这不是"新增真相"：只是事件的摘录，随投影丢弃/重算，也不参与任何判定——
+**判据 4 因此翻面**（原口径「一个正文字符都不许有」→ 新口径四条一起断：长度上限 / 无换行 / **正文尾部不进摘录** /
+字段集合被钉住）。`/trajectory`（页面判据 31）同步翻面：`label` 必须是摘录，且投影体积有界。
+另：**排印 token 一并取回**（`--dsw-font-*` 180 条，标题/正文/代码全是 `calc(Npx + delta)`；表字号就走它的 `xxs-12`），
+填掉决策 25 漏掉的第二份表。
+
+**判据**：`ui-dsh-metrics.test.ts` 的轨迹块（表形状 / 徽章与 Turn 标签 / 工具栏 / 拍平与过滤纯函数 / IO 卡片）
++ `trajectory.test.ts` 的摘录口径 + 页面判据 31；**变异 5 条**（去掉 `table-layout:fixed` / 行高改 44px /
+徽章字号改 12px / turnStart 标到每行 / 过滤空词返回空）各证判据有区分力。
+
+**活体抓到的真缺陷（文本判据看不见的那种）**：`.trajlab` 的 `padding-left:36px` 被 `.trajtable td{padding:0 8px}`
+**按特异性压掉**（0-1-1 > 0-1-0）——CSS 里写着 36px、计算值是 8px、Turn 标签被 `overflow:hidden` 裁掉。
+修法：写成 `.trajtable .trajlab`（两级），并把**选择器形状**也钉进判据（文本判据只能证明"写得对"，
+证明不了"真的生效"）。**顺序**：计算样式 → 受控对照条 → 整页截图。
+
+**剩下的（如实记，未对齐）**：①dsh 顶部还有一条 **timeline overview 导轨**（Input/Model/Tools 三条泳道 +
+可拖拽的彩色条带 = 轨迹的缩略图，`region "Trajectory timeline"`），这是**功能**不是样式，另片；
+②dsh 的轨迹行可**就地展开 IO 卡片**（我们点一行是跳回对话对应事件）；③运行中工具行的**扫光动画**与悬停才出现的
+`inspect 胶囊`（`inspectButton`：0.5px 边框、999px 圆角、11px、`opacity 0→1`）。
+
 ## Out of Scope（本片不做，附理由）
 
 1. **纯前端工程化**（打包、类型、组件库）：本片是「最小可用」；真需要时另立，且不得走

@@ -39,6 +39,8 @@ const rename = (s) =>
     .replace(/--shiki-background/g, '--daluo-code-bg')
     .replace(/--dsw-/g, '--daluo-')
     .replace(/--dsh-scrollbar-/g, '--daluo-scrollbar-')
+    // 运行时字号变量（dsh 由它的 theme-presenter 写在 body 上；我们由页面 JS 写在 :root 上，名字对齐）
+    .replace(/--dsh-content-font-/g, '--daluo-content-font-')
     .replace(/--ds-font-family-code/g, '--daluo-font-family-code')
     .replace(/--ds-ease-in-out/g, '--daluo-ease-in-out')
     .replace(/--ds-transition-duration/g, '--daluo-transition-duration')
@@ -93,12 +95,18 @@ function blocksOf(css) {
   return out
 }
 const ELEV3 = /^--dsw-(elevation|shadow|mask)-/
+const FONT3 = /^--dsw-font-/
 const elevTokens = (block) => {
   const out = new Map()
   for (const m of block.decls.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) if (ELEV3.test(m[1])) out.set(m[1], m[2].trim())
   return out
 }
 const elevBlocks = blocksOf(elevation).map((b) => ({ selector: b.selector, tokens: elevTokens(b) })).filter((b) => b.tokens.size > 0)
+/** 排印 token（`--dsw-font-markdown-h1` 这种 `size/line-height family` 简写 + 拆开的各分量）。 */
+const fontBlocks = blocksOf(elevation).map((b) => ({
+  selector: b.selector,
+  tokens: new Map([...b.decls.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].filter((m) => FONT3.test(m[1])).map((m) => [m[1], m[2].trim()])),
+})).filter((b) => b.tokens.size > 0)
 
 /** 只保留某一档（static/alias/specific）的 token。 */
 /** 快照里存的是**改后**的名字——它要跟 ui.ts 里的实际声明逐条对上。 */
@@ -154,6 +162,10 @@ const snapshot = {
   cornerShape: cornerVar ? { name: rename(cornerVar[0]), value: cornerVar[1] } : null,
   scrollbar: renamedMap(new Map([...declsOf(scrollbar, 'body {')].filter(([k]) => k.startsWith('--dsh-scrollbar-')))),
   code: { light: renamedMap(declsOf(shiki, ':root {')), dark: renamedMap(declsOf(shiki, 'body[data-ds-dark-theme] {')) },
+  typography: {
+    light: renamedMap(fontBlocks.find((b) => b.selector === 'body')?.tokens ?? new Map()),
+    dark: renamedMap(fontBlocks.find((b) => b.selector === 'body[data-ds-dark-theme]')?.tokens ?? new Map()),
+  },
   elevation: {
     light: renamedMap(elevBlocks.find((b) => b.selector === 'body')?.tokens ?? new Map()),
     dark: renamedMap(elevBlocks.find((b) => b.selector === 'body[data-ds-dark-theme]')?.tokens ?? new Map()),
@@ -195,6 +207,11 @@ ${cssBlocks(darkAll).split('\n').filter((l) => !l.includes('--daluo-static-')).j
 @supports (corner-shape: superellipse(1.5)){
   :root{--daluo-corner-shape:superellipse(1.5)}
   *,*::before,*::after{corner-shape:var(--daluo-corner-shape)}
+}
+/* 排印 token（同一份表）：dsh 的 markdown 标题/正文/代码字号行高**全是** 'calc(Npx + delta)' 的简写，
+   所以对话字号偏好一动，标题与正文一起缩放（这正是它排版稳的原因）。我们照抄，组件按角色取。 */
+:root{
+${rename([...fontBlocks.filter((b) => b.selector === 'body').flatMap((b) => [...b.tokens])].map((kv) => '  ' + kv[0] + ':' + kv[1] + ';').join('\n'))}
 }
 /* 高度/阴影/渐变（dsh gradient-shadow-text.css）：composer 卡片与浮层的分离靠「0.5px 描边 + 柔光」，
    而不是粗阴影。派生档 dsh 是**逐元素**声明的（继承会把 body 上替换好的值传下去，组件就重绑不了描边色）——

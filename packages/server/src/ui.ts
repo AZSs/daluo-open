@@ -398,6 +398,190 @@ export function uiHtml(cwd: string, themeCss = ''): string {
   :root{--daluo-corner-shape:superellipse(1.5)}
   *,*::before,*::after{corner-shape:var(--daluo-corner-shape)}
 }
+/* 排印 token（同一份表）：dsh 的 markdown 标题/正文/代码字号行高**全是** 'calc(Npx + delta)' 的简写，
+   所以对话字号偏好一动，标题与正文一起缩放（这正是它排版稳的原因）。我们照抄，组件按角色取。 */
+:root{
+  --daluo-font-markdown-h1:700 calc(21px + var(--daluo-content-font-delta)) / calc(30px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-h1-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-h1-font-weight:700;
+  --daluo-font-markdown-h1-line-height:calc(30px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h1-font-size:calc(21px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h1-font-style:normal;
+  --daluo-font-markdown-h2:700 calc(19px + var(--daluo-content-font-delta)) / calc(28px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-h2-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-h2-font-weight:700;
+  --daluo-font-markdown-h2-line-height:calc(28px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h2-font-size:calc(19px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h2-font-style:normal;
+  --daluo-font-markdown-h3:700 calc(18px + var(--daluo-content-font-delta)) / calc(26px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-h3-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-h3-font-weight:700;
+  --daluo-font-markdown-h3-line-height:calc(26px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h3-font-size:calc(18px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h3-font-style:normal;
+  --daluo-font-markdown-h4:600 var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-h4-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-h4-font-weight:600;
+  --daluo-font-markdown-h4-line-height:calc(24px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-h4-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-h4-font-style:normal;
+  --daluo-font-markdown-base:var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-base-font-weight:400;
+  --daluo-font-markdown-base-line-height:calc(24px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-base-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-font-style:normal;
+  --daluo-font-markdown-base-strong:600 var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-strong-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-base-strong-font-weight:600;
+  --daluo-font-markdown-base-strong-line-height:calc(24px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-base-strong-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-strong-font-style:normal;
+  --daluo-font-markdown-base-italic:italic var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-italic-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-base-italic-font-weight:400;
+  --daluo-font-markdown-base-italic-line-height:calc(24px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-base-italic-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-italic-font-style:italic;
+  --daluo-font-markdown-base-strong-italic:italic 600 var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-strong-italic-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-base-strong-italic-font-weight:600;
+  --daluo-font-markdown-base-strong-italic-line-height:calc(24px + var(--daluo-content-font-delta));
+  --daluo-font-markdown-base-strong-italic-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-strong-italic-font-style:italic;
+  --daluo-font-markdown-table:var(--daluo-content-font-size-secondary, 13px)/calc(22px + var(--daluo-content-font-delta-secondary, 0px)) var(--daluo-font-family);
+  --daluo-font-markdown-table-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-table-font-weight:400;
+  --daluo-font-markdown-table-line-height:calc(22px + var(--daluo-content-font-delta-secondary, 0px));
+  --daluo-font-markdown-table-font-size:var(--daluo-content-font-size-secondary, 13px);
+  --daluo-font-markdown-table-font-style:normal;
+  --daluo-font-markdown-table-head:500 var(--daluo-content-font-size-secondary, 13px)/calc(22px + var(--daluo-content-font-delta-secondary, 0px)) var(--daluo-font-family);
+  --daluo-font-markdown-table-head-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-table-head-font-weight:500;
+  --daluo-font-markdown-table-head-line-height:calc(22px + var(--daluo-content-font-delta-secondary, 0px));
+  --daluo-font-markdown-table-head-font-size:var(--daluo-content-font-size-secondary, 13px);
+  --daluo-font-markdown-table-head-font-style:normal;
+  --daluo-font-markdown-small:12px/20px var(--daluo-font-family);
+  --daluo-font-markdown-small-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-small-font-weight:400;
+  --daluo-font-markdown-small-line-height:20px;
+  --daluo-font-markdown-small-font-size:12px;
+  --daluo-font-markdown-small-font-style:normal;
+  --daluo-font-markdown-small-strong:600 12px/20px var(--daluo-font-family);
+  --daluo-font-markdown-small-strong-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-small-strong-font-weight:600;
+  --daluo-font-markdown-small-strong-line-height:20px;
+  --daluo-font-markdown-small-strong-font-size:12px;
+  --daluo-font-markdown-small-strong-font-style:normal;
+  --daluo-font-markdown-small-italic:italic 12px/20px var(--daluo-font-family);
+  --daluo-font-markdown-small-italic-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-small-italic-font-weight:400;
+  --daluo-font-markdown-small-italic-line-height:20px;
+  --daluo-font-markdown-small-italic-font-size:12px;
+  --daluo-font-markdown-small-italic-font-style:italic;
+  --daluo-font-markdown-small-strong-italic:italic 600 12px/20px var(--daluo-font-family);
+  --daluo-font-markdown-small-strong-italic-font-family:var(--daluo-font-family);
+  --daluo-font-markdown-small-strong-italic-font-weight:600;
+  --daluo-font-markdown-small-strong-italic-line-height:20px;
+  --daluo-font-markdown-small-strong-italic-font-size:12px;
+  --daluo-font-markdown-small-strong-italic-font-style:italic;
+  --daluo-font-markdown-code:12px/19px var(--daluo-font-family-code);
+  --daluo-font-markdown-code-font-family:var(--daluo-font-family-code);
+  --daluo-font-markdown-code-font-weight:400;
+  --daluo-font-markdown-code-line-height:19px;
+  --daluo-font-markdown-code-font-size:12px;
+  --daluo-font-markdown-code-font-style:normal;
+  --daluo-font-markdown-code-block:11px/19px var(--daluo-font-family-code);
+  --daluo-font-markdown-code-block-font-family:var(--daluo-font-family-code);
+  --daluo-font-markdown-code-block-font-weight:400;
+  --daluo-font-markdown-code-block-line-height:19px;
+  --daluo-font-markdown-code-block-font-size:11px;
+  --daluo-font-markdown-code-block-font-style:normal;
+  --daluo-font-markdown-code-block-small:11px/16px var(--daluo-font-family-code);
+  --daluo-font-markdown-code-block-small-font-family:var(--daluo-font-family-code);
+  --daluo-font-markdown-code-block-small-font-weight:400;
+  --daluo-font-markdown-code-block-small-line-height:16px;
+  --daluo-font-markdown-code-block-small-font-size:11px;
+  --daluo-font-markdown-code-block-small-font-style:normal;
+  --daluo-font-xl-24:600 24px/32px var(--daluo-font-family);
+  --daluo-font-xl-24-font-family:var(--daluo-font-family);
+  --daluo-font-xl-24-font-weight:600;
+  --daluo-font-xl-24-line-height:32px;
+  --daluo-font-xl-24-font-size:24px;
+  --daluo-font-xl-24-font-style:normal;
+  --daluo-font-l-20:500 20px/28px var(--daluo-font-family);
+  --daluo-font-l-20-font-family:var(--daluo-font-family);
+  --daluo-font-l-20-font-weight:500;
+  --daluo-font-l-20-line-height:28px;
+  --daluo-font-l-20-font-size:20px;
+  --daluo-font-l-20-font-style:normal;
+  --daluo-font-m-18:500 16px/28px var(--daluo-font-family);
+  --daluo-font-m-18-font-family:var(--daluo-font-family);
+  --daluo-font-m-18-font-weight:500;
+  --daluo-font-m-18-line-height:28px;
+  --daluo-font-m-18-font-size:16px;
+  --daluo-font-m-18-font-style:normal;
+  --daluo-font-base-16:16px/24px var(--daluo-font-family);
+  --daluo-font-base-16-font-family:var(--daluo-font-family);
+  --daluo-font-base-16-font-weight:400;
+  --daluo-font-base-16-line-height:24px;
+  --daluo-font-base-16-font-size:16px;
+  --daluo-font-base-16-font-style:normal;
+  --daluo-font-base-strong-16:500 16px/24px var(--daluo-font-family);
+  --daluo-font-base-strong-16-font-family:var(--daluo-font-family);
+  --daluo-font-base-strong-16-font-weight:500;
+  --daluo-font-base-strong-16-line-height:24px;
+  --daluo-font-base-strong-16-font-size:16px;
+  --daluo-font-base-strong-16-font-style:normal;
+  --daluo-font-s-14:14px/22px var(--daluo-font-family);
+  --daluo-font-s-14-font-family:var(--daluo-font-family);
+  --daluo-font-s-14-font-weight:400;
+  --daluo-font-s-14-line-height:22px;
+  --daluo-font-s-14-font-size:14px;
+  --daluo-font-s-14-font-style:normal;
+  --daluo-font-s-strong-14:500 14px/22px var(--daluo-font-family);
+  --daluo-font-s-strong-14-font-family:var(--daluo-font-family);
+  --daluo-font-s-strong-14-font-weight:500;
+  --daluo-font-s-strong-14-line-height:22px;
+  --daluo-font-s-strong-14-font-size:14px;
+  --daluo-font-s-strong-14-font-style:normal;
+  --daluo-font-xs-13:13px/20px var(--daluo-font-family);
+  --daluo-font-xs-13-font-family:var(--daluo-font-family);
+  --daluo-font-xs-13-font-weight:400;
+  --daluo-font-xs-13-line-height:20px;
+  --daluo-font-xs-13-font-size:13px;
+  --daluo-font-xs-13-font-style:normal;
+  --daluo-font-xs-strong-13:500 13px/20px var(--daluo-font-family);
+  --daluo-font-xs-strong-13-font-family:var(--daluo-font-family);
+  --daluo-font-xs-strong-13-font-weight:500;
+  --daluo-font-xs-strong-13-line-height:20px;
+  --daluo-font-xs-strong-13-font-size:13px;
+  --daluo-font-xs-strong-13-font-style:normal;
+  --daluo-font-xxs-12:12px/18px var(--daluo-font-family);
+  --daluo-font-xxs-12-font-family:var(--daluo-font-family);
+  --daluo-font-xxs-12-font-weight:400;
+  --daluo-font-xxs-12-line-height:18px;
+  --daluo-font-xxs-12-font-size:12px;
+  --daluo-font-xxs-12-font-style:normal;
+  --daluo-font-xxs-strong-12:500 12px/18px var(--daluo-font-family);
+  --daluo-font-xxs-strong-12-font-family:var(--daluo-font-family);
+  --daluo-font-xxs-strong-12-font-weight:500;
+  --daluo-font-xxs-strong-12-line-height:18px;
+  --daluo-font-xxs-strong-12-font-size:12px;
+  --daluo-font-xxs-strong-12-font-style:normal;
+  --daluo-font-xxxs-11:11px/14px var(--daluo-font-family);
+  --daluo-font-xxxs-11-font-family:var(--daluo-font-family);
+  --daluo-font-xxxs-11-font-weight:400;
+  --daluo-font-xxxs-11-line-height:14px;
+  --daluo-font-xxxs-11-font-size:11px;
+  --daluo-font-xxxs-11-font-style:normal;
+  --daluo-font-xxxs-strong-11:500 11px/14px var(--daluo-font-family);
+  --daluo-font-xxxs-strong-11-font-family:var(--daluo-font-family);
+  --daluo-font-xxxs-strong-11-font-weight:500;
+  --daluo-font-xxxs-strong-11-line-height:14px;
+  --daluo-font-xxxs-strong-11-font-size:11px;
+  --daluo-font-xxxs-strong-11-font-style:normal;
+}
 /* 高度/阴影/渐变（dsh gradient-shadow-text.css）：composer 卡片与浮层的分离靠「0.5px 描边 + 柔光」，
    而不是粗阴影。派生档 dsh 是**逐元素**声明的（继承会把 body 上替换好的值传下去，组件就重绑不了描边色）——
    我们没有重绑需求，但仍按它的形状声明在 ':root,:root *' 上，保持这份契约可复用。 */
@@ -507,13 +691,35 @@ select.chip:hover{color:var(--fg)}
 .modal .prow{display:block;width:100%;text-align:left;border:0;background:none;padding:.3rem .5rem;border-radius:6px;cursor:pointer;font:12px var(--daluo-font-family-code);color:var(--fg)}
 .modal .prow:hover{background:var(--soft)}
 .modal .prow.up{color:var(--accent)}
-.traj{font:12px/1.7 var(--daluo-font-family-code)}
-.traj-turn{margin:.7rem 0 .2rem;font-weight:600}
-.traj-step{margin:.2rem 0 .2rem .9rem;color:var(--muted)}
-.traj-cell{display:flex;gap:.5rem;padding:.08rem 0 .08rem 1.1rem}
-.traj-kind{min-width:6.8rem;color:var(--fg)}
-.traj-seq{color:var(--muted)}
-.traj-ref{color:var(--accent)}
+/* ─── 轨迹区（逐条取自 dsh 'ui-trajectory/src/client/TrajectoryTable.module.css'，2026-09-17）───
+   dsh 的轨迹是**一张平表**：'table-layout:fixed' + 'border-spacing:0'、行高 **30px**、
+   左列 122px（'padding:0 4px 0 36px'——36px 留给导轨与 Turn 标签）、右边内容单行截断、
+   行间 **0.5px** 'border-l1'、回合首行一条 2px 分隔线 + 左上角 Turn 标签（8px/10px code、'border-radius:0 0 2px'）、
+   表格字体走它排印表的 'xxs-12' 档、kind 徽章 10px/650/字距 .035em、高 19px、'padding:0 5px'、圆角 4px。
+   原来的三层缩进树（回合→步→格）没有一处数据支撑它比平表更好看/更好用——同一份投影，改成平表。 */
+#stream.traj-mode{padding:0;gap:0}
+.trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1)}
+.trajtool{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:30px;padding:0 8px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12)}
+.trajsearch{box-sizing:border-box;width:18rem;height:22px;padding:0 6px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:6px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:var(--daluo-font-xxs-12)}
+.trajscroll{flex:1;overflow:auto}
+.trajtable{width:100%;border-spacing:0;table-layout:fixed;color:var(--daluo-alias-label-primary);background:var(--daluo-alias-bg-layer-1);font:var(--daluo-font-xxs-12)}
+.trajtable td{box-sizing:border-box;height:30px;padding:0 8px;overflow:hidden;border-bottom:0.5px solid var(--daluo-alias-border-l1);text-overflow:ellipsis;white-space:nowrap}
+/* 左列的 padding/overflow **必须**写成 '.trajtable .trajlab'（两级）：上面 '.trajtable td' 是
+   'padding:0 8px;overflow:hidden'，特异性 0-1-1 压得过单类的 '.trajlab'（0-1-0）——实测就是这样：
+   CSS 里写着 36px，计算值是 8px，Turn 标签还被裁掉。文本判据看不出这种「写得对但被压掉」。 */
+.trajtable .trajlab{position:relative;width:122px;overflow:visible;padding-left:36px}
+.trajtext{color:var(--daluo-alias-label-secondary);cursor:pointer}
+.trajtext.mono{font:400 12px/18px var(--daluo-font-family-code)}
+.trajrow[data-turn-start="true"] .trajlab::before{content:'';position:absolute;z-index:1;top:0;left:0;right:0;height:2px;background:var(--daluo-alias-border-l1);transform:translateY(-50%)}
+.turntag{position:absolute;z-index:3;top:0;left:0;box-sizing:border-box;padding:1px 5px;border-radius:0 0 2px;color:var(--daluo-alias-label-tertiary);background:var(--daluo-alias-bg-module-platform);font:8px/10px var(--daluo-font-family-code);font-variant-numeric:tabular-nums;white-space:nowrap}
+.kindtag{display:inline-flex;align-items:center;box-sizing:border-box;height:19px;padding:0 5px;border:1px solid transparent;border-radius:4px;font-size:10px;line-height:16px;font-weight:650;letter-spacing:.035em;user-select:none}
+.kindtag.kt-user{color:var(--daluo-alias-state-business-primary);background:var(--daluo-alias-state-business-tertiary)}
+.kindtag.kt-assistant{color:color-mix(in srgb, var(--daluo-alias-brand-primary-new-colorprimary-new-color) 60%, var(--daluo-alias-state-error-secondary));background:color-mix(in srgb, color-mix(in srgb, var(--daluo-alias-brand-primary-new-colorprimary-new-color) 55%, var(--daluo-alias-state-error-secondary)) 15%, var(--daluo-alias-bg-layer-1))}
+.kindtag.kt-tool{color:var(--daluo-alias-state-warn-label);background:var(--daluo-alias-state-warn-tertiary)}
+.kindtag.kt-sub{color:color-mix(in srgb, var(--daluo-alias-state-warn-label) 62%, var(--daluo-alias-label-tertiary));background:color-mix(in srgb, var(--daluo-alias-state-warn-tertiary) 58%, var(--daluo-alias-bg-layer-1))}
+.kindtag.kt-sys{color:var(--daluo-alias-label-secondary);background:var(--daluo-alias-bg-module-platform)}
+.trajrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.trajrow[data-selected="true"]{background:var(--daluo-alias-interactive-bg-active)}
 *{box-sizing:border-box}
 body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
 header{padding:.6rem 1rem;border-bottom:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:nowrap;min-width:0}
@@ -643,8 +849,13 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .tool-head .tname{color:var(--fg);font-weight:600}
 .tool-head .tsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .tool[data-state="err"] .tname,.tool[data-state="err"] .tstat{color:var(--danger)}
+/* 展开体：dsh 的 'ioCard' + 'ioSection'（ui-tool/ToolRow.module.css）——**一张 IO 卡片**：
+   0.5px 的 border-l1 边框、12px 圆角、底色走 markdown-code-block（与代码块同一底色），
+   内边距 12/16、'max-height:150px' 每段自己滚；标签用 label-caption（它是"这段是什么"，不是内容）。
+   与左侧那条 2px 竖线并存：竖线表示**从属关系**（dsh 的工具行也缩进），卡片表示"这是内容"。 */
 .tool-body{margin:.1rem 0 .45rem 1rem;border-left:2px solid var(--line);padding:.2rem 0 .2rem .6rem}
-.tool-body .lbl{font:11px var(--daluo-font-family-code);color:var(--muted);margin:.3rem 0 .1rem}
+.tool-body .lbl{font:11px var(--daluo-font-family-code);color:var(--daluo-alias-label-caption);margin:.3rem 0 .1rem}
+.tool-body pre{margin:4px 0 4px 4px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-alias-markdown-code-block);padding:12px 16px;max-height:150px;overflow:auto}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px var(--daluo-font-family-code);max-height:14rem;white-space:pre-wrap}
 .usage,.meta,.note{font-size:12px;color:var(--muted)}
 .note{font-style:italic}
@@ -1480,30 +1691,102 @@ export const UI_JS = `(function () {
 
   /** 轨迹视图（spec/trajectory.md）：投影由服务端**重算**（可丢弃），这里只渲染。
    *  每格只显示种类与 seq 区间——正文由事件流/分页取，两处不可能不一致。 */
+  /* traj-core:start —— 纯函数区段（判据拿这段源码跑真输入）。
+     轨迹**呈现**的两件纯逻辑：拍平成 dsh 那样的行、按关键词过滤。
+     为什么拍平：dsh 的轨迹是**一张表**（TrajectoryTable.module.css：table-layout:fixed、行高 30px、
+     每行一格一标签），而我们原来是三层缩进的树（回合→步→格）——同一份投影，形状差得最远的就是这里。 */
+  var TRAJ_KIND = {
+    'user': ['USER', 'kt-user'], 'assistant-text': ['ASSISTANT', 'kt-assistant'], 'tool-call': ['TOOL', 'kt-tool'],
+    'subagent': ['SUBAGENT', 'kt-sub'], 'workflow': ['WORKFLOW', 'kt-sub'], 'team': ['TEAM', 'kt-sub'],
+    'compaction': ['COMPACTION', 'kt-sys'], 'ask': ['ASK', 'kt-sys'], 'inbox': ['INBOX', 'kt-sys'],
+    'feedback': ['FEEDBACK', 'kt-sys'], 'goal': ['GOAL', 'kt-sys'], 'todo': ['TODO', 'kt-sys'], 'event': ['EVENT', 'kt-sys']
+  }
+  /** kind → [徽章文字, 样式档]（认不出的 kind 也要有徽章——轨迹不许静默丢行）。 */
+  function trajKind(kind) { return TRAJ_KIND[kind] || [String(kind).toUpperCase(), 'kt-sys'] }
+  /**
+   * 投影 → 平铺的行（preamble + 每回合[回合首行的 cells 与各 step 的 cells]，顺序即发生序）。
+   * turnStart 只标在回合的**第一行**上（dsh 的 data-turn-start：那条 2px 分隔线与左上角 Turn 标签）。
+   */
+  function flatTrajRows(t) {
+    var rows = []
+    ;(t.preamble || []).forEach(function (c) { rows.push(trajRow(c, null, false)) })
+    ;(t.turns || []).forEach(function (turn, ti) {
+      var cells = turn.cells.concat((turn.steps || []).reduce(function (acc, st) { return acc.concat(st.cells) }, []))
+      cells.forEach(function (c, ci) { rows.push(trajRow(c, ti + 1, ci === 0)) })
+    })
+    return rows
+  }
+  function trajRow(c, turn, turnStart) {
+    var k = trajKind(c.kind)
+    return { kind: c.kind, badge: k[0], cls: k[1], label: c.label || '', seq: c.fromSeq, toSeq: c.toSeq,
+             ref: c.ref || '', turn: turn, turnStart: turnStart }
+  }
+  /** 关键词过滤（大小写不敏感；空词返回全部）。**只看呈现字段**，不碰正文。 */
+  function filterTrajRows(rows, q) {
+    var kw = String(q || '').trim().toLowerCase()
+    if (kw === '') return rows
+    return rows.filter(function (r) {
+      return (r.label + ' ' + r.kind + ' ' + r.badge + ' ' + r.ref + ' seq' + r.seq).toLowerCase().indexOf(kw) >= 0
+    })
+  }
+  /** 工具栏计数（dsh 的 Turns/Calls 计数器）：回合数与工具调用格数。 */
+  function trajCounts(rows) {
+    var turns = 0, calls = 0
+    rows.forEach(function (r) { if (r.turnStart) turns += 1; if (r.kind === 'tool-call') calls += 1 })
+    return { turns: turns, calls: calls, rows: rows.length }
+  }
+  /* traj-core:end */
+  var trajRows = []
+  /**
+   * 轨迹视图（spec/trajectory.md）：投影由服务端**重算**（可丢弃），这里只渲染。
+   * 形状对齐 dsh 的 Trajectory（2026-09-17）：工具栏（计数 + 搜索）+ 一张平表（每行 = 一个事件：
+   * 左侧 kind 徽章 + 单行截断的摘录），回合首行带分隔线与左上角 Turn 标签；点一行跳回对话对应事件。
+   */
   function renderTrajectory(t) {
     stream().textContent = ''
+    stream().classList.add('traj-mode')
     if (!t.turns.length && !t.preamble.length) return note('这个会话还没有可显示的轨迹')
-    var wrap = el('div', 'traj')
-    function cellRow(c) {
-      var row = el('div', 'traj-cell')
-      row.appendChild(el('span', 'traj-kind', c.kind))
-      row.appendChild(el('span', 'traj-seq', 'seq ' + c.fromSeq + (c.toSeq !== c.fromSeq ? '→' + c.toSeq : '')))
-      if (c.ref) row.appendChild(el('span', 'traj-ref', c.ref))
-      return row
-    }
-    t.preamble.forEach(function (c) { wrap.appendChild(cellRow(c)) })
-    t.turns.forEach(function (turn, i) {
-      wrap.appendChild(el('div', 'traj-turn', '回合 ' + (i + 1) + '   seq ' + turn.fromSeq + '-' + turn.toSeq))
-      var head = el('div', 'traj-step')
-      head.appendChild(el('span', '', '（' + turn.cells.length + ' 个顺带格 · ' + turn.steps.length + ' 步）'))
-      wrap.appendChild(head)
-      turn.cells.forEach(function (c) { wrap.appendChild(cellRow(c)) })
-      turn.steps.forEach(function (s, j) {
-        wrap.appendChild(el('div', 'traj-step', '步 ' + (j + 1) + '   seq ' + s.fromSeq + '-' + s.toSeq))
-        s.cells.forEach(function (c) { wrap.appendChild(cellRow(c)) })
+    trajRows = flatTrajRows(t)
+    var pane = el('div', 'trajpane')
+    var counts = trajCounts(trajRows)
+    var bar = el('div', 'trajtool')
+    bar.appendChild(el('span', 'trajstat', counts.turns + ' 回合 · ' + counts.rows + ' 行 · ' + counts.calls + ' 次工具调用'))
+    bar.appendChild(el('span', 'spacer'))
+    var box = el('input', 'trajsearch')
+    box.type = 'search'
+    box.placeholder = '搜索轨迹（kind / 内容 / seq）'
+    box.setAttribute('aria-label', '搜索轨迹')
+    bar.appendChild(box)
+    pane.appendChild(bar)
+    var scroll2 = el('div', 'trajscroll')
+    var table = el('table', 'trajtable')
+    var tbody = el('tbody', '')
+    table.appendChild(tbody)
+    scroll2.appendChild(table)
+    pane.appendChild(scroll2)
+    function paint() {
+      tbody.textContent = ''
+      var shown = filterTrajRows(trajRows, box.value)
+      shown.forEach(function (r) {
+        var tr = el('tr', 'trajrow')
+        if (r.turnStart) tr.setAttribute('data-turn-start', 'true')
+        var lab = el('td', 'trajlab')
+        if (r.turnStart && r.turn !== null) lab.appendChild(el('span', 'turntag', 'Turn ' + r.turn))
+        lab.appendChild(el('span', 'kindtag ' + r.cls, r.badge))
+        tr.appendChild(lab)
+        var txt = el('td', 'trajtext' + (r.kind === 'tool-call' ? ' mono' : ''))
+        txt.textContent = r.label
+        if (r.label === '') txt.textContent = '(seq ' + r.seq + (r.toSeq !== r.seq ? '→' + r.toSeq : '') + ')'
+        txt.title = r.label
+        tr.appendChild(txt)
+        tr.onclick = function () { subscribe(current, r.seq) }   // 点一行 → 回对话并跳到那个事件（dsh 的「聚焦」）
+        tbody.appendChild(tr)
       })
-    })
-    stream().appendChild(wrap)
+      if (!shown.length) tbody.appendChild(el('tr', 'trajrow', ''))
+    }
+    box.oninput = paint
+    paint()
+    stream().appendChild(pane)
     scroll()
   }
 
@@ -1517,7 +1800,7 @@ export const UI_JS = `(function () {
     if (!current || mode === next) return
     mode = next
     syncTabs()
-    if (mode === 'events') return subscribe(current)   // 回到对话：重放（断线重连=重放，同一套）
+    if (mode === 'events') { stream().classList.remove('traj-mode'); return subscribe(current) }   // 回到对话：重放（断线重连=重放，同一套）
     fetch('/trajectory?session=' + encodeURIComponent(current))
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) { if (!res.ok) return note('轨迹取不到：' + (res.j.error || '')); renderTrajectory(res.j) })

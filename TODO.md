@@ -1026,9 +1026,23 @@ web 端前端代码看看呢」。根因不是差几个颜色：本页此前用�
 - [ ] **② 会话区续（剩下的部分）**：@ 提及菜单与队列 dock（`QueueDock.module.css` 257 行）、
   流式状态行的 dsh 形状（`ChatView.turnStatus`：高 26px+delta、渐变文字、时钟 13px `label-caption`）、
   消息之间的垂直节奏（dsh 由它的 slot 结构决定，本轮没取到，**未对齐**）。
-- [ ] **③ 轨迹区对齐**：dsh `ui-trajectory/{TrajectoryTable,TrajectoryTimeline}.module.css`（1773 + 327 行）
-  + `ui-tool/ToolRow.module.css`（357 行）——工具行的高度/分隔/状态图标、时间线的分组与缩进、
-  表格式轨迹的列宽与对齐（我们的 `/trajectory` 是一张表）。
+- [x] **③ 轨迹区对齐**（`hash 待回填`）——**这次是并排看活的**（用户把 dsh 起在 `:3080`）：
+  同一视口先看 dsh 的 Trajectory、量它的计算样式，再改我们、再量一遍。形状从「三层缩进树」改成
+  **一张平表**（`table-layout:fixed`、行高 30px、单行截断、0.5px 行线、表字号走 dsh 的 `xxs-12` 档）+
+  **kind 徽章**（19px/10px/650/字距 .035em、圆角 4px、五档色位全取自 dsh 的语义位）+ **回合分隔线 +
+  左上角 Turn 标签**（8px/10px 代码字体、`border-radius:0 0 2px`）+ **工具栏**（回合/行/工具调用计数 +
+  搜索框，纯函数过滤）+ **工具行内容走代码字体** + **展开体 IO 卡片**（0.5px 边框 / 12px 圆角 /
+  `markdown-code-block` 底 / 12×16 内边距 / 150px 上限）。
+  **契约变更**：投影每格新增 `label?`（`shortLabel`：空白归一 + 160 字截断的有界单行摘录）——
+  判据 4 与页面判据 31 **翻面**（新口径四条：长度上限 / 无换行 / 正文尾部不进摘录 / 字段集合被钉住）。
+  **排印 token 一并取回**（`--dsw-font-*` 180 条，全是 `calc(Npx + delta)`，填掉决策 25 漏的第二份表）。
+  **变异 5 条**全红；并排截图 `shots/{07-dsh,08-daluo}-trajectory.png`。
+  **活体抓到文本判据看不见的缺陷**：`.trajlab` 的 36px 左内边距被 `.trajtable td` 按特异性压掉
+  （计算值 8px、Turn 标签被裁）⇒ 改两级选择器，并把**选择器形状**钉进判据。
+  **顺手做了个工具**：`.scratch/ui-templates/fix-backticks.mjs`（改完 `ui.ts` 立刻跑，机械修模板内裸反引号
+  ——这个坑今天一天栽了 3 次，其中一次我的手工清理把模板定界符也吃掉了）。
+  **未对齐（如实记）**：①顶部 **timeline overview 导轨**（Input/Model/Tools 三泳道 + 可拖拽条带，是功能不是样式）；
+  ②轨迹行**就地展开 IO 卡片**（我们现在点一行是跳回对话）；③运行中工具行的**扫光**与悬停才出现的 `inspect 胶囊`。
 - [ ] **④ 文件预览 / 工作区面板对齐**：dsh `ui-sidebar-documentpreview/TextPreview.module.css`（305 行）
   + `ui-workspace/{WorkspaceBrowser,Rows}.module.css`（505 + 368 行）——行高/图标位/缩进/选中态/预览排版。
 
