@@ -1321,6 +1321,47 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
   })
 })
 
+describe('设置页能改模型与提供方（spec/web-ui.md 决策 42，2026-09-17）', () => {
+  it('★ 提供方表单：接口地址/密钥/窗口三格 + 保存；**密钥只写不读**（输入框绝不回填）', () => {
+    // 三格都在页面骨架里（不是渲染出来的假控件）
+    expect(html).toContain('id="pv-baseurl"')
+    expect(html).toContain('id="pv-apikey"')
+    expect(html).toContain('id="pv-window"')
+    expect(html).toContain('id="pv-save"')
+    expect(html).toContain('id="pv-clear"')
+    // 密钥框是 password 型 + 关自动填充（浏览器别把它存成"登录密码"）
+    expect(html).toMatch(/id="pv-apikey" type="password"[^>]*autocomplete="off"/)
+    expect(ruleOf('.setinput'), '输入控件与文件面板过滤框同一套语言').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
+    expect(ruleOf('.setinput')).toContain('border-radius:6px')
+    // **只写不读**：读回来只摆 placeholder（尾四位），value 永远清空
+    expect(UI_JS, '读回来时 value 清空（留空 = 不改）').toContain("$('pv-apikey').value = '' // **绝不回填**：输入框留空就是\"不改\"")
+    expect(UI_JS).toContain("$('pv-apikey').placeholder = j.apiKeySet ? ('已配置（尾四位 '")
+    // 保存时**留空不发**：避免"保存一次连接信息把密钥抹了"
+    expect(UI_JS, "留空 = 不动（避免把密钥抹了）").toContain("if (key !== '') body.apiKey = key")
+    // 清除是**显式**动作（clearApiKey:true）
+    expect(UI_JS).toContain("{ clearApiKey: true }")
+  })
+
+  it('★ 如实提示：env 里已设的键 + 下次启动生效（不假装改完就换）', () => {
+    expect(UI_JS).toContain("$('pv-note').textContent = src + '；改动在下次启动 serve 后生效'")
+    expect(UI_JS, 'env 命中时点名是环境变量').toContain("'当前连接来自**环境变量**（' + env.join('、')")
+    expect(UI_JS, '用户配置为空但项目有 .env 时如实说（"我改的这份 ≠ 现在跑的那份"）').toContain("'当前连接来自**项目 .env**（用户配置是空的）")
+    expect(UI_JS, '把当前进程真在用的连接摆出来（否则用户改完没变化只能猜）').toContain("$('pv-running').textContent = (j.runningBaseUrl || '?')")
+    expect(html).toContain('id="pv-running"')
+    expect(html, '优先级链写在页面上（不留猜）').toContain('环境变量 &gt; 用户配置 &gt; 项目 .env')
+    expect(UI_JS, '保存成功的回执也带"下次启动生效"').toContain("saveProvider(body, '连接已保存')")
+  })
+
+  it('★ 新会话默认模型可改（走现成的 POST /settings，不另开端点）', () => {
+    expect(html).toContain('id="set-model-default"')
+    expect(html).toContain('id="set-model-save"')
+    expect(UI_JS).toContain("fetch('/settings', { method: 'POST'")
+    expect(UI_JS, '存的是 models.default 这一条设置').toContain("body: JSON.stringify({ models: { default: v } })")
+    expect(UI_JS, '下拉里的当前值必须被选中（不选中的话一打开就是另一个模型）').toContain('if (m === def) opt.selected = true')
+    expect(UI_JS, '这条立刻生效（新会话读设置）').toContain("（这条立刻生效——新会话读的是设置）")
+  })
+})
+
 describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sidebar，2026-09-17）', () => {
   it('★ 设置面板：800×800 居中 + 188px 左导航 + 遮罩模糊（逐条对原型 SettingsModal.module.css）', () => {
     const overlay = ruleOf('.setoverlay')

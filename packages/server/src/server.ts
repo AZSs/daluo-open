@@ -52,6 +52,7 @@ import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, readWorkspaceText, statWorkspaceVersion } from './files.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
+import { configFilePath, loadUserConfig, saveUserConfig, userConfigDir } from '@daluo/core/internal'
 import {
   listChildDirs,
   pickerRoots,
@@ -123,6 +124,12 @@ export interface DaluoServerOptions {
   llm: LlmClient
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
   cwd?: string
+  /**
+   * 用户级配置目录（`<configHome>/config.json` 放着凭证；缺省按 XDG 规则推）。
+   * **测试必须注入这个**：不注入时会落到 `$HOME/.config/daluo` = **用户真实的凭证文件**
+   * （判据会把它覆盖掉，而且全程全绿——同 `ResolveLlmEnvInput.configHome` 的先例）。
+   */
+  configHome?: string
   /** 工具集（缺省 daluoTools + 记忆 + session_search，对齐 CLI assembleTools）。 */
   tools?: readonly Tool[]
   /**
@@ -1283,6 +1290,61 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       }
       // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
       // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。
+      // 提供方连接（spec/web-ui.md 决策 42）：读/写 `<configHome>/config.json` 的那几个字段。
+      // **密钥只写不读**：回给页面的永远只有「配没配 + 尾四位」，全量值绝不进响应、绝不进日志。
+      // 我们也**只有一个 endpoint**（spec/agent-team.md:171 明记不引多 provider 注册表），
+      // 所以这里是「一个提供方的连接信息」，不是 provider 列表——不摆一张假的多行列表。
+      if (url.pathname === '/provider') {
+        const cfgHome = opts.configHome ?? userConfigDir(process.env)
+        const cfgFile = configFilePath(cfgHome)
+        const view = (user: Awaited<ReturnType<typeof loadUserConfig>>) => ({
+          baseUrl: user.baseUrl ?? '',
+          model: user.model ?? '',
+          contextWindowTokens: user.contextWindowTokens ?? '',
+          apiKeySet: typeof user.apiKey === 'string' && user.apiKey !== '',
+          apiKeyHint: typeof user.apiKey === 'string' && user.apiKey.length > 4 ? user.apiKey.slice(-4) : '',
+          configFile: cfgFile,
+          // 跑着的这个进程实际在用什么（**与磁盘上那份可能不同**：env 优先、且装配发生在启动时）
+          runningModel: opts.llm.model,
+          runningBaseUrl: opts.llm.baseUrl, // 端点 URL 不是秘密（密钥才是）；不摆出来的话用户只能猜
+          envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (process.env[k] ?? '') !== ''),
+          // 磁盘上的用户配置是否为空 + 项目里有没有 .env——页面据此说清"当前连接到底从哪来"
+          userConfigEmpty: user.baseUrl === undefined && user.apiKey === undefined,
+          projectDotenv: existsSync(join(opts.cwd ?? process.cwd(), '.env')),
+        })
+        if (method === 'GET') return json(200, view(await loadUserConfig(cfgFile)), NOSNIFF)
+        if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'bad-request' })
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as {
+          baseUrl?: unknown; apiKey?: unknown; contextWindowTokens?: unknown; clearApiKey?: unknown
+        }
+        const user = await loadUserConfig(cfgFile)
+        // baseUrl：允许清空（空串 = 回到「没配」）；非空时必须是 http(s) URL（写进配置的东西要被真的用起来）
+        if (typeof req.baseUrl === 'string') {
+          const url2 = req.baseUrl.trim()
+          if (url2 === '') delete user.baseUrl
+          else if (!/^https?:\/\//.test(url2)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
+          else user.baseUrl = url2
+        }
+        // 上下文窗口：空串 = 不声明；非空必须是正整数
+        if (typeof req.contextWindowTokens === 'string') {
+          const win = req.contextWindowTokens.trim()
+          if (win === '') delete user.contextWindowTokens
+          else if (!/^[0-9]+$/.test(win) || Number(win) <= 0) return json(400, { error: '上下文窗口必须是正整数（token 数）', code: 'bad-request' })
+          else user.contextWindowTokens = win
+        }
+        // 密钥：**只在明确给了新值或明确要求清除时动它**（没提到就保持原样，避免「保存一次连接信息把密钥抹了」）
+        if (req.clearApiKey === true) delete user.apiKey
+        else if (typeof req.apiKey === 'string' && req.apiKey !== '') user.apiKey = req.apiKey
+        await saveUserConfig(cfgFile, user)
+        return json(200, { ...view(user), restartRequired: true }, NOSNIFF)
+      }
       // 消息/会话反馈（spec/message-feedback.md）：**薄壳**——校验与落盘都在 core
       // （`recordFeedback`/`retractFeedback`），这里只做「会话文件解析 + JSON 形状」。
       // 它落的是 `feedback/recorded|retracted` 元数据事件：**不启动模型工作**、不进上下文。

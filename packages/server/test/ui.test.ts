@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -23,13 +23,25 @@ async function tempDir(): Promise<string> {
 afterEach(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
+  await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true })))
+  homes.length = 0
 })
 
-async function startServer(cwd: string): Promise<{ base: string; cookie: string; close: () => Promise<void> }> {
+const homes: string[] = []
+/** 隔离的用户目录（注入 configHome 用）。**为什么必须有**：/provider 写的是用户级凭证文件。 */
+async function tempHome(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-ui-home-'))
+  homes.push(dir)
+  return dir
+}
+async function startServer(
+  cwd: string,
+  extra: { configHome?: string } = {},
+): Promise<{ base: string; cookie: string; close: () => Promise<void> }> {
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
     new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
       { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
-  const server = createDaluoServer({ llm, cwd, guardian: false })
+  const server = createDaluoServer({ llm, cwd, guardian: false, ...extra })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const auth = await fetch(`${base}/auth`, {
@@ -1315,6 +1327,66 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
     expect(UI_JS).toContain('if (seq !== versionSeq || rel !== fileShown) return')
   })
 })
+
+  it('★ 提供方连接：/provider 读回**永不回密钥**、写时保留未提到的字段、校验如实拒', async () => {
+    // **隔离**：注入 configHome，绝不落到用户真实的 ~/.config/daluo（否则判据会覆盖真凭证还全绿）
+    const home = await tempHome()
+    const project = join(home, 'proj')
+    const cfgHome = join(home, 'cfg')
+    await mkdir(project)
+    const h = await startServer(project, { configHome: cfgHome })
+    try {
+      const cfgFile = join(cfgHome, 'config.json')
+      // 先手工放一份「已有连接信息」，其中 model 是**网页不碰的字段**（保留性就靠它验）
+      await mkdir(cfgHome, { recursive: true })
+      await writeFile(cfgFile, JSON.stringify({ baseUrl: 'https://old.example/v1', apiKey: 'sk-oldsecret1234', model: 'old-model', trustedDirs: [project] }, null, 2))
+      const get = async () => {
+        const r = await fetch(`${h.base}/provider`, { headers: { cookie: h.cookie } })
+        return { status: r.status, body: (await r.json()) as Record<string, unknown>, raw: '' }
+      }
+      const post = async (body: unknown) => {
+        const r = await fetch(`${h.base}/provider`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+        })
+        return { status: r.status, body: (await r.json()) as Record<string, unknown> }
+      }
+      // ① 读：只给「配没配 + 尾四位」，全量密钥不出现在响应里
+      const before = await get()
+      expect(before.status).toBe(200)
+      expect(before.body.apiKeySet).toBe(true)
+      expect(before.body.apiKeyHint).toBe('1234') // 尾四位
+      expect(JSON.stringify(before.body), '全量密钥绝不进响应').not.toContain('sk-oldsecret1234')
+      expect(before.body.baseUrl).toBe('https://old.example/v1')
+      // ② 写：只改 baseUrl ⇒ apiKey / model / trustedDirs **原样保留**
+      //    （"保存一次连接信息把密钥抹了"是这个端点最容易犯的错）
+      const saved = await post({ baseUrl: 'https://new.example/v1' })
+      expect(saved.status).toBe(200)
+      const onDisk = JSON.parse(await readFile(cfgFile, 'utf8')) as Record<string, unknown>
+      expect(onDisk.baseUrl).toBe('https://new.example/v1')
+      expect(onDisk.apiKey, '没提到密钥 ⇒ 原样保留').toBe('sk-oldsecret1234')
+      expect(onDisk.model, 'model 不由这个端点管 ⇒ 保留').toBe('old-model')
+      expect(onDisk.trustedDirs, '信任目录同理').toEqual([project])
+      expect(String(saved.body.apiKeyHint)).toBe('1234')
+      // ③ 校验：baseUrl 必须是 http(s)；窗口必须是正整数
+      expect((await post({ baseUrl: 'ftp://x' })).status).toBe(400)
+      expect((await post({ contextWindowTokens: '0' })).status).toBe(400)
+      expect((await post({ contextWindowTokens: 'abc' })).status).toBe(400)
+      // ④ 给新密钥 / 明确清除（只有这两条路会动它）
+      expect((await post({ apiKey: 'sk-newkey9876' })).body.apiKeyHint).toBe('9876')
+      const cleared = await post({ clearApiKey: true })
+      expect(cleared.status).toBe(200)
+      expect(cleared.body.apiKeySet).toBe(false)
+      expect((JSON.parse(await readFile(cfgFile, 'utf8')) as Record<string, unknown>).apiKey).toBeUndefined()
+      // ⑤ 文件模式：含密钥 ⇒ 0600（原纪律不许在这一路上丢）
+      await post({ apiKey: 'sk-x' })
+      const { stat } = await import('node:fs/promises')
+      expect((await stat(cfgFile)).mode & 0o777).toBe(0o600)
+      // ⑥ 无 cookie → 401（读写都要）
+      expect((await fetch(`${h.base}/provider`)).status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 
   it('★ 反馈端点：记/撤/读都走 core（薄壳），不合规 400、缺 session 400、无 cookie 401，不合规 400、缺 session 400、无 cookie 401', async () => {
     const dir = await tempDir()

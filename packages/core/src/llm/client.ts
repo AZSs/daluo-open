@@ -176,6 +176,15 @@ export class LlmClient {
     return this.config.model
   }
 
+  /**
+   * 构造时的接口地址（**只读**，给「设置页显示当前进程在用哪个连接」用）。
+   * 端点 URL 不是秘密（密钥才是）；设置页要能如实告诉用户「你改的这份**不是**现在跑的那份」——
+   * 少了它，用户改完 config.json 却发现行为没变，只能猜。
+   */
+  get baseUrl(): string {
+    return this.config.baseUrl
+  }
+
   constructor(
     config: LlmConfig,
     doFetch: typeof fetch = fetch,

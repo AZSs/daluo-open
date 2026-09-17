@@ -17,76 +17,19 @@ import { dirname, join } from 'node:path'
 
 import { loadDotEnv } from './cli-shared.ts'
 
-/** 用户配置内容。 */
-export interface UserConfig {
-  baseUrl?: string
-  apiKey?: string
-  model?: string
-  /** 模型上下文窗口（token）——**模型/提供商属性**，随三键一起在「配置提供商」时声明（2026-09-15 用户裁定）。 */
-  contextWindowTokens?: string
-  /**
-   * 已信任的目录（绝对路径）。**存用户级、绝不存项目内**——放项目里等于让陌生仓库
-   * 自己签发信任状，trust 防线归零（见 trust.ts）。
-   */
-  trustedDirs?: string[]
-}
+/** 凭证的存储面已搬到 core（server 要用：spec/web-ui.md 决策 42）——这里只 re-export，
+ * 调用点（onboarding/trust/cli-shared/serve）一处不动；下面是**解析面**（优先级链），它留在 cli。 */
+export {
+  type UserConfig,
+  userConfigDir,
+  configFilePath,
+  loadUserConfig,
+  saveUserConfig,
+  hasCredentials,
+} from '@daluo/core/internal'
 
-/** 用户配置目录（`XDG_CONFIG_HOME` 或 `~/.config` + `daluo`，对齐其它 CLI 惯例）。 */
-export function userConfigDir(
-  processEnv: Record<string, string | undefined>,
-  home = homedir(),
-): string {
-  const xdg = processEnv.XDG_CONFIG_HOME
-  return join(xdg && xdg.trim() !== '' ? xdg : join(home, '.config'), 'daluo')
-}
-
-/** 用户配置文件绝对路径。 */
-export function configFilePath(configHome: string): string {
-  return join(configHome, 'config.json')
-}
-
-/** 读用户配置。不存在/损坏 → 空对象（**不抛**——手改坏一份配置不该让 CLI 完全不可用）。 */
-export async function loadUserConfig(file: string): Promise<UserConfig> {
-  if (!existsSync(file)) return {}
-  try {
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown
-    if (typeof raw !== 'object' || raw === null) return {}
-    const rec = raw as Record<string, unknown>
-    const out: UserConfig = {}
-    if (typeof rec.baseUrl === 'string' && rec.baseUrl) out.baseUrl = rec.baseUrl
-    if (typeof rec.apiKey === 'string' && rec.apiKey) out.apiKey = rec.apiKey
-    if (typeof rec.model === 'string' && rec.model) out.model = rec.model
-    if (typeof rec.contextWindowTokens === 'string' && rec.contextWindowTokens) out.contextWindowTokens = rec.contextWindowTokens
-    if (Array.isArray(rec.trustedDirs)) {
-      const dirs = rec.trustedDirs.filter((d): d is string => typeof d === 'string' && d.length > 0)
-      if (dirs.length > 0) out.trustedDirs = dirs
-    }
-    return out
-  } catch {
-    return {}
-  }
-}
-
-/** 写用户配置（覆盖）。空字段不落盘（保持文件干净、便于人工查看）。自动建父目录。 */
-export async function saveUserConfig(file: string, config: UserConfig): Promise<void> {
-  mkdirSync(dirname(file), { recursive: true })
-  const out: Record<string, string | string[]> = {}
-  if (config.baseUrl) out.baseUrl = config.baseUrl
-  if (config.apiKey) out.apiKey = config.apiKey
-  if (config.model) out.model = config.model
-  if (config.contextWindowTokens) out.contextWindowTokens = config.contextWindowTokens
-  if (config.trustedDirs && config.trustedDirs.length > 0) out.trustedDirs = config.trustedDirs
-  writeFileSync(file, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 }) // 含密钥 → 仅属主可读
-}
-
-/** 三键是否齐备（**首次运行判定**与引导跳过都据此）。 */
-export function hasCredentials(env: {
-  DALUO_LLM_BASE_URL?: string | undefined
-  DALUO_LLM_API_KEY?: string | undefined
-  DALUO_LLM_MODEL?: string | undefined
-}): boolean {
-  return Boolean(env.DALUO_LLM_BASE_URL && env.DALUO_LLM_API_KEY && env.DALUO_LLM_MODEL)
-}
+// 本文件的 `resolveLlmEnv` 要用它们（re-export 不把名字带进本作用域）
+import { configFilePath, loadUserConfig, userConfigDir } from '@daluo/core/internal'
 
 export interface ResolveLlmEnvInput {
   cwd: string
