@@ -1394,7 +1394,7 @@ dsh 那版是别的控件，照抄不了。
   （58,464/128,000）；本项目实例（连接来自 .env、无 provider）⇒ 取不到就不画（两态都对）。截图 `shots/47`。
 - **记档（未改）**：手改 config.json 把窗口写成**数字**会被静默丢掉（schema 要字符串）。
 
-## System prompt 开关（对齐清单第 4 项，2026-09-17）（`<hash>`）
+## System prompt 开关（对齐清单第 4 项，2026-09-17）（`ca1aeb6`）
 
 - **内容不重算，落事件**：新增契约成员 `prompt/system`——`request-step` 装配完就把那份 `systemContent`
   记一笔（**与发给模型的逐字相等**，判据拿 mock LLM 收到的 system 比）。服务端重算是第二真相
