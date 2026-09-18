@@ -103,7 +103,9 @@ describe('server HTTP 壳', () => {
       // 会话落 .daluo/sessions（同 CLI 约定）
       const log = await EventLog.restore(join(dir, '.daluo', 'sessions', body.logFile))
       expect(log.state.sessionId).toBe('srv_1')
-      expect(log.snapshot().map((e) => e.type)).toEqual(['session/created', 'message/user', 'message/assistant'])
+      // 2026-09-17 翻面：契约多了 prompt/system（这一轮真发出去的 system，spec/web-ui.md 决策 49）。
+      // **顺序**：user 先落（runner 写用户消息），request step 装配时再记 system。
+      expect(log.snapshot().map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'message/assistant'])
     })
   })
 
