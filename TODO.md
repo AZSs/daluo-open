@@ -1481,6 +1481,17 @@ dsh 那版是别的控件，照抄不了。
 - 活体：真会话 89 行 ⇒ 序 / 时长（max **31.6%**）/ 时间（全 **0.4%**）/ 实际（max **2.31%**）四态互不相同。
   截图 `shots/{50,51}`。
 
+## 用户实测：输入区的黄框（2026-09-18）（`<hash>`）
+
+用户问「选中为什么有黄框」。**先量后改**：焦点在 `TEXTAREA#prompt`，计算样式 `outline: auto 1px rgb(229, 151, 0)`
+——浏览器的**原生焦点环**（我的 textarea 规则里根本没写 `outline`），卡片自己 `border: 0px none`。
+
+- 照 dsh 去掉（它的 `.input` 就是 `outline:none`）；**但不照抄它"去掉后不给焦点线索"**——本页约定焦点要看得见，
+  补一条 `#composer:focus-within{… 0 0 0 0.5px label-tertiary}`（token 化细边）。偏离有意，理由写进 CSS 注释。
+- 判据 1 条（含反面「别用 outline 画焦点」）+ **变异 2/2 转红**。
+- 活体：聚焦前 `activeElement=BODY` → 聚焦后 `TEXTAREA#prompt` 且 `:focus-within=true`、输入区 `outline:none 0px`、
+  卡片阴影确实变了（尾部 `rgb(173,178,184) 0 0 0 0.5px`）。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

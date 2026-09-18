@@ -1172,7 +1172,15 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .refrow .cdesc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-tertiary)}
 /* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
    光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
-textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
+/* 输入区：**没有原生焦点环**（dsh .input 同款 outline:none）。
+   为什么必须显式写：浏览器的 outline:auto 在这个环境下解析成 **1px 琥珀色**（实测
+   auto 1px rgb(229, 151, 0) —— 用户当场问「选中为什么有黄框」），与全页的焦点语言（token 化的
+   :focus-visible 环）不是一回事。焦点线索改由**卡片边缘**承担（下面那条 :focus-within）。 */
+textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;outline:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
+/* 焦点在输入区里 ⇒ 卡片边缘跟上（0.5px 的 label-tertiary；键盘/鼠标都看得见，也不是那道原生亮框）。
+   这条是**对 dsh 的一处有意偏离**：它 outline:none 之后就不再给焦点线索（只有光标），
+   而本页全页的约定是"焦点要看得见"（.act/.tool-head/.fresize 都有 :focus-visible 环）。 */
+#composer:focus-within{box-shadow:var(--daluo-elevation-soft), 0 0 0 0.5px var(--daluo-alias-label-tertiary)}
 /* ── composer 按钮行（逐条对 dsh InputBar.module.css 的 .row/.tools/.trailing/.add/.select/.primary，2026-09-17）──
    左右分组：左 = ＋圆钮（附件）与运行态动作；右 = 模型 + 发送。行本身 'padding:2px 8px 6px'、'gap:12px'。
    附件 = dsh .add：28px 正圆、selector 底（不是文字钮）；模型 = dsh .select：**原生 select 的芯片皮**

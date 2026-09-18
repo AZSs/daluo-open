@@ -1497,6 +1497,21 @@ renameRow 那份按键块，导致"变异没红"其实是**变异打错了目标
 活体：点 `⋯` ⇒ 菜单四项、落点在屏内（1027,45,192×106）；点「重命名」⇒ 标题变成**预填当前标题的输入框并聚焦**
 ⇒ Esc 取消、标题原样；点「分支」⇒ 页面自己报「已分支：…（源会话原样保留）」并切过去。
 
+### 决策 54：输入区**不要原生焦点环**，焦点改由卡片边缘承担（2026-09-18 用户实测）
+
+用户当场问：「选中为什么有黄框」。**先量后改**：焦点在 `TEXTAREA#prompt` 上，它的计算样式是
+`outline: auto 1px rgb(229, 151, 0)`——浏览器的**原生焦点环**（`outline:auto` 在这个环境解析成琥珀色），
+而我们的 `textarea` 规则里**没有写 `outline`**，所以它一直画着；卡片自己没有边框（`0px none`）。
+
+- **照 dsh 去掉它**：dsh 的 `.input` 就是 `outline:none`（InputBar.module.css:178）。
+- **但不照抄它"去掉之后就没有焦点线索"**：本页全页的约定是"焦点要看得见"（`.act`/`.tool-head`/`.fresize`
+  都有 `:focus-visible` 环），所以补一条 `#composer:focus-within{box-shadow: …0 0 0 0.5px label-tertiary}`——
+  token 化的细边，键盘与鼠标都看得见，也不是那道原生亮框。**这条偏离是有意的**，理由写在 CSS 注释里。
+
+判据：页面 1 条（`textarea` 有 `outline:none` + 卡片 :focus-within 那条在 + **反面**「别用 outline 画焦点」）
++ **变异 2/2 转红**。活体：聚焦前 `activeElement=BODY`、聚焦后 `TEXTAREA#prompt` 且 `:focus-within=true`，
+输入区 `outline: none 0px`、卡片阴影**确实变了**（尾部 `rgb(173,178,184) 0px 0px 0px 0.5px`）。
+
 ### 未对齐清单（2026-09-17 全量登记，按三态）
 
 用户口径：「没被记成『不做』的、还没对齐的，**全部列进 spec 和 TODO 并实现**」。

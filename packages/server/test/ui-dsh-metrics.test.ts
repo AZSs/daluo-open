@@ -1748,3 +1748,16 @@ describe('导轨投影：序 / 时长 / 时间 / 实际（dsh timeline.ts 的 2�
     expect(UI_JS, '导轨用当前投影').toContain('var rail = trajRail(trajRows, trajMode)')
   })
 })
+
+describe('输入区的焦点表达（用户实测：选中为什么有黄框）', () => {
+  it('★ 没有原生焦点环（Chrome 的 outline:auto 在实测里解析成 1px 琥珀色）；焦点改由卡片边缘承担', () => {
+    // 实测（活体）：焦点在 TEXTAREA#prompt 上，`outline: auto 1px rgb(229, 151, 0)` —— 用户当场问「为什么有黄框」。
+    // dsh 的 `.input` 是 `outline:none`，我们照它；但 dsh 之后就**没有焦点线索**了，本页的约定是"焦点要看得见"，
+    // 所以补一条卡片边缘（有意偏离，理由写在 CSS 注释里）。
+    const ta = ruleOf('textarea')
+    expect(ta, '去掉原生焦点环（dsh .input 同款）').toContain('outline:none')
+    expect(css, '焦点线索由卡片边缘承担').toContain('#composer:focus-within{box-shadow:var(--daluo-elevation-soft), 0 0 0 0.5px var(--daluo-alias-label-tertiary)}')
+    // 反面：不许在输入区上用 outline 画焦点（那正是被去掉的那道环换了个名字）
+    expect(ta, '别用 outline 画焦点').not.toMatch(/outline:\s*(1|2)px/)
+  })
+})
