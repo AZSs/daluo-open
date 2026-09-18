@@ -136,6 +136,20 @@ export const CompactionSummarySchema = BaseEventSchema.extend({
   shadowedToolCallIds: z.array(z.string()),
 })
 
+/**
+ * prompt/system（演进加入，spec/web-ui.md 决策 49）：**这一轮真正发出去的那份 system 提示词**。
+ *
+ * 为什么要落事件：页面要显示的就该是**真的那一份**。服务端"按同样输入再算一遍"是第二真相——
+ * 工具在场情况、模型、plan 开关任何一处不同就会漂（而用户看到的正是它）。dsh 也是这么做的
+ * （它的轨迹里每轮一条 `SYSTEM Initial System Prompt`）。
+ * **只在内容与上一条不同时记**（同一次 run 里工具集/模型一般不变，逐轮记会把日志灌成几 KB×N）。
+ * 不进 messages 投影（它不是对话内容，fold 里 no-op）。
+ */
+export const PromptSystemSchema = BaseEventSchema.extend({
+  type: z.literal('prompt/system'),
+  content: z.string(),
+})
+
 /** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */
 export const SubagentStartSchema = BaseEventSchema.extend({
   type: z.literal('subagent/start'),
@@ -615,6 +629,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   AssistantDeltaSchema,
   ToolResultSchema,
   CompactionSummarySchema,
+  PromptSystemSchema,
   SubagentStartSchema,
   SubagentReportSchema,
   VerifyVerdictSchema,

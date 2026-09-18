@@ -1067,6 +1067,15 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 上下文用量芯片（dsh 的 "7% of context used" 位，2026-09-17）：**取不到就不画**——
    分母是 provider 的 contextWindowTokens（GET /provider），分子是**最近一次请求的 prompt tokens**
    （不是累计：累计是所有请求之和，拿它说"上下文占用"就是错的）。两者任一缺 → 整枚不画。 */
+/* System prompt 开关（决策 49）：对话顶部一行——折叠态一行字 + 元信息，展开是等宽全文（可滚）。
+   位置与形态对齐 dsh 的 "System prompt"（它在会话顶部，不在设置里）。 */
+.sysprompt{max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto 8px;box-sizing:border-box}
+.sphead{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:2px 0;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
+.sphead:hover{color:var(--daluo-alias-label-primary)}
+.spcaret{flex:none;color:var(--daluo-alias-label-tertiary)}
+.splabel{flex:none}
+.spmeta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-tertiary);font-size:12px}
+.spbody{margin:6px 0 0;padding:10px 12px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--daluo-alias-markdown-code-block);border-radius:12px;font:12px/1.6 var(--daluo-font-family-code);color:var(--daluo-alias-label-primary)}
 .ctxchip{flex:none;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .ctxchip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
 .stats{display:flex;justify-content:center;gap:12px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;box-sizing:border-box;padding:4px 32px 0;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary)}
@@ -2907,6 +2916,7 @@ export const UI_JS = `(function () {
     todoList = []; renderTodoDock()
     isRunning = false; queueItems = []; renderQueue(); syncSend()
     dropLive()
+    sysPrompt = null; sysOpen = false; renderSysPrompt() // system 开关：换会话重来（内容由事件重放填）
     hideAsk(); hideRefs(); hideCmds()
     resetStats()
     ctxUsed = null; renderCtx() // 上下文用量属于"这个会话"：分子清零，窗口由 loadContextWindow 重取
@@ -3950,6 +3960,12 @@ export const UI_JS = `(function () {
       repaintActions()
       return
     }
+    // system 提示词（决策 49）：**不画对话行**（它不是对话内容），只喂顶部那个开关。
+    if (ev.type === 'prompt/system') {
+      sysPrompt = typeof ev.content === 'string' ? ev.content : null
+      renderSysPrompt()
+      return
+    }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
@@ -4568,6 +4584,33 @@ export const UI_JS = `(function () {
     hideCmds()
     ta.focus()
     syncSend()
+  }
+
+  /**
+   * System prompt 开关（spec/web-ui.md 决策 49）：内容**从事件来**（prompt/system，那就是这一轮真发出去的
+   * 那一份），不是服务端重算的第二真相。位置对齐 dsh：对话**顶部**一行，折叠态只一行字，点开看全文。
+   * 展开态**只存内存**（换会话回到收起）——它是"此刻想看"，不是偏好。
+   */
+  var sysPrompt = null, sysOpen = false
+  function renderSysPrompt() {
+    var stream = $('stream')
+    var box = $('sysprompt')
+    if (box === null) {
+      box = el('div', 'sysprompt')
+      box.id = 'sysprompt'
+      stream.insertBefore(box, stream.firstChild) // 顶部（换会话重建流时被清掉，事件重放时再插回来）
+    }
+    if (sysPrompt === null) { box.hidden = true; box.textContent = ''; return }
+    box.hidden = false
+    box.textContent = ''
+    var head = el('button', 'sphead')
+    head.setAttribute('aria-expanded', sysOpen ? 'true' : 'false')
+    head.appendChild(el('span', 'spcaret', sysOpen ? '▾' : '▸'))
+    head.appendChild(el('span', 'splabel', 'System prompt'))
+    head.appendChild(el('span', 'spmeta', '这一轮真的发出去的那一份 · ' + sysPrompt.length + ' 字符'))
+    head.onclick = function () { sysOpen = !sysOpen; renderSysPrompt() }
+    box.appendChild(head)
+    if (sysOpen) box.appendChild(el('pre', 'spbody', sysPrompt))
   }
 
   /* slash-core:start —— 纯函数区段（命令行的识别规则；判据拿这段源码跑真输入）。 */

@@ -46,8 +46,9 @@ describe('AgentRunner.run', () => {
 
     const log = await EventLog.restore(logFile)
     const snapshot = log.snapshot()
-    expect(snapshot.map((e) => e.type)).toEqual(['session/created', 'message/user', 'message/assistant'])
-    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3])
+    // 2026-09-17 翻面：多一条 prompt/system（决策 49：这一轮真发出去的 system）
+    expect(snapshot.map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'message/assistant'])
+    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3, 4]) // 多一条 prompt/system（决策 49）后 seq 仍连续
     await decision.fiber.dispose()
   })
 

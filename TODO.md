@@ -1394,6 +1394,20 @@ dsh 那版是别的控件，照抄不了。
   （58,464/128,000）；本项目实例（连接来自 .env、无 provider）⇒ 取不到就不画（两态都对）。截图 `shots/47`。
 - **记档（未改）**：手改 config.json 把窗口写成**数字**会被静默丢掉（schema 要字符串）。
 
+## System prompt 开关（对齐清单第 4 项，2026-09-17）（`<hash>`）
+
+- **内容不重算，落事件**：新增契约成员 `prompt/system`——`request-step` 装配完就把那份 `systemContent`
+  记一笔（**与发给模型的逐字相等**，判据拿 mock LLM 收到的 system 比）。服务端重算是第二真相
+  （工具在场/模型/plan 开关任一处不同就漂）。dsh 同样把 `SYSTEM Initial System Prompt` 记进轨迹。
+- **只在变化时记**（同配置连跑两轮仍一条；换模型多一条）；**不进 messages**（fold no-op）。
+- 页面：对话顶部一行（折叠态一行字 + 「这一轮真的发出去的那一份 · N 字符」，点开等宽全文），
+  **不画对话行**，换会话复位。
+- 判据：schema + fold + 真跑 2 条 + 页面 1 条；**变异 9/9 转红**。**翻面 6 处**（既有的事件序列/seq 断言
+  改成显式列出新成员；顺序 `created → user → prompt/system → assistant`）。另有一条我写的断言被 tsc
+  判恒真（messages 只有 user/assistant 两种角色）已删。
+- 活体：真跑一句 ⇒ 事件序列带 `prompt/system`、7,480 字符、开头 `你是 daluo（大罗）编程 agent…`；
+  页面顶部折叠一行、点开同一份全文。截图 `shots/{48,49}`。`npm run check` = 2343 passed。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

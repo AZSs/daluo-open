@@ -514,6 +514,12 @@ describe('SessionEvent.command（演进加入）', () => {
     expect(SessionEvent.safeParse({ ...base, type: 'command/done' }).success).toBe(false)
   })
 
+  it('prompt/system：content 必填（缺了 fail loud）——它就是这一轮真发出去的 system', () => {
+    expect(SessionEvent.safeParse({ ...base, type: 'prompt/system', content: '你是 daluo。' }).success).toBe(true)
+    expect(SessionEvent.safeParse({ ...base, type: 'prompt/system' }).success).toBe(false)
+    expect(SessionEvent.safeParse({ ...base, type: 'prompt/system', content: 42 }).success).toBe(false)
+  })
+
   it('演进防线：加 command 两事件后 v1 历史 fixture 仍绿', () => {
     // historicalFixtures 已在上方全量验证；这里确认 union 变宽不破坏 v1 parse
     const v1 = { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' }

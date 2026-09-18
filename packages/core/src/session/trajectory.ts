@@ -91,6 +91,7 @@ const META_KINDS: Record<string, TrajectoryCellKind> = {
   'goal/set': 'goal',
   'goal/cleared': 'goal',
   'todo/update': 'todo',
+  'prompt/system': 'event', // 这一轮真发出去的 system（决策 49）：**不 skip**——它是那次跑的真实一部分
   'subagent/start': 'subagent',
   'subagent/report': 'subagent',
   'workflow/start': 'workflow',

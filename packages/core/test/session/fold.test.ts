@@ -404,6 +404,16 @@ describe('foldSession command 投影（spec/commands.md 演进：log-only，宿�
     expect(withCommands.messages).toEqual(foldSession(facts).messages)
   })
 
+  it('prompt/system 是 no-op（system 不进 messages：它是元数据，页面从事件里取来显示）', () => {
+    const facts = [ev('session/created', {}), ev('message/user', { content: 'hi' })]
+    const before = foldSession(facts)
+    const after = foldSession([...facts, ev('prompt/system', { content: '你是 daluo。' })])
+    expect(after).toEqual(before) // 整个投影状态深比较不变
+    // （"system 角色不进 messages" 这件事由**类型**保证：fold 的 messages 只有 user/assistant 两种角色
+    //   —— 我原先写了一句 `m.role === 'system'` 的断言，tsc 直接报"两种类型无重叠"，
+    //   说明那条断言是恒真的噪音。删掉它，深比较才是真判据。）
+  })
+
   it('error 结局 + 无 args 的 run 同样是 no-op（两事件任何形态都不动投影状态）', () => {
     const facts = [ev('session/created', {}), ev('message/user', { content: 'hi' })]
     const before = foldSession(facts)
