@@ -1,0 +1,605 @@
+/**
+ * 行式终端会话（spec/web-terminal.md）：**一个持久的 shell 进程** + 有界输出 + 就绪判定。
+ * 对齐 dsh `packages/terminal/terminal-bash`（它的第一版就是「line-oriented first release」）。
+ *
+ * **与上游的差异（都是刻意的，记在 spec 里；每条都有实测依据）**：
+ * ① **不用 node-pty、也不要 PTY**：我们没有原生依赖，先试过用 `script(1)` 借一个 PTY，
+ *    但**实测不通**——macOS 的 BSD `script` 在管道 stdio 下直接退出：
+ *    `script: tcgetattr/ioctl: Operation not supported on socket`（它要把自己 stdin 的终端属性
+ *    复制到新 pty，而我们的 stdin 是管道）。而同一次实测里 `bash -i` 直连管道**是通的**：
+ *    `echo hi` 的 stdout、提示符（交互式 bash 把 PS1 打给 stderr）、以及提示符标记全都在。
+ *    ⇒ 形态定为**管道 + `bash -i`**（dsh 自己第一版就是 line-oriented；TUI/回显不在契约里）。
+ * ② **不做屏幕仿真**（上游用 @xterm/headless 维护屏状态）：我们只要**行**——净化后按行存，
+ *    `read` 给的是行页；光标寻址/TUI 程序不在契约里（上游也把 TUI 留在后面）。
+ * ③ **没有回显**：tty 驱动才有行回显，管道没有 ⇒ 用户在面板里敲的那一行由**页面自己**画成
+ *    「输入行」（画的是真发出去的字节，不是编的输出）。
+ * ④ **提示符标记 + 行缓冲**逐字保留：受控 bash 每次提示符前吐 `ESC ] 133;D; BEL`，
+ *    就绪判定靠**看见标记**（`stdin_read`），不靠猜。
+ * ⑤ `exactProbeAfterMs` / `handoffGraceMs` 两个上游旋钮**没有移植**——它们服务的是「精确探屏」
+ *    与「浮窗交接」，我们没有屏也没有浮窗，照搬就是没有消费者的死配置。
+ * ⑥ `rows`/`cols` 没有 PTY 可设：改成导出的 `COLUMNS`/`LINES`（advisory，程序愿意读就读）。
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+
+import { CONTROLLED_PROMPT, PROMPT_MARKER_PREFIX, SENTINEL_MARKER_PREFIX, TerminalSanitizer } from './sanitize.ts'
+
+/** 缺省值逐条对 dsh `terminal-bash/src/config.ts` 的 schema default（只列我们真用的）。 */
+export const TERMINAL_DEFAULTS = {
+  /** PTY 行数（上游同值）。 */
+  rows: 40,
+  /** PTY 列数（上游同值）。 */
+  cols: 160,
+  /** 回滚行数上限（上游 10_000）。 */
+  scrollbackLines: 10_000,
+  /** 回滚字节上限（上游 4MiB）。 */
+  scrollbackMaxBytes: 4 * 1024 * 1024,
+  /** 单次 read 最多回多少字节（上游 256KiB）。 */
+  maxReadBytes: 256 * 1024,
+  /** 空闲检查的轮询间隔（上游 50ms）。 */
+  pollIntervalMs: 50,
+  /** 输出停多久算「命令跑完了」（上游 3s）。 */
+  idleSilenceMs: 3_000,
+  /** 一次 send 等就绪的绝对上限（上游 30s）。 */
+  timeoutMs: 30_000,
+  /** 关闭时的宽限（上游 3s；超时再 SIGKILL）。 */
+  disposeGraceMs: 3_000,
+} as const
+
+/** 一次交互式 send 为什么把控制权还回来（上游同名联合）。 */
+export type TerminalWaitReason = 'stdin_read' | 'inferred_idle' | 'timeout' | 'session_exit'
+
+/** 允许发给前台进程组的信号（上游同名联合，成员一致）。 */
+export type TerminalSignal = 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGTSTP' | 'SIGHUP'
+
+/** 顶层进程状态（与某一次 send 的等待原因无关）。 */
+export type TerminalSessionStatus =
+  | { kind: 'running' }
+  | { kind: 'exited'; exitCode: number | null; signal: string | null }
+
+/** 有界回滚页（`offset`/`lineBegin`/`lineEnd` 都是**相对最新行的偏移**）。 */
+export interface TerminalReadResult {
+  /** 保留文本，按发生序。 */
+  text: string
+  /** 当前保留的总行数。 */
+  totalLines: number
+  /** 本页第一行的（含）最新相对偏移。 */
+  lineBegin: number
+  /** 本页之后的（不含）最新相对偏移。 */
+  lineEnd: number
+  /** 更旧的输出被丢过，或本页触到了上限。 */
+  truncated: boolean
+}
+
+/** 一次 send 落定时的结果。 */
+export interface TerminalSendResult {
+  /** 落定时还剩下的有界输出。 */
+  viewport: string
+  /** 为什么返回（不代表任意子进程都退出了）。 */
+  waitReason: TerminalWaitReason
+  /** 落定时观察到的顶层状态。 */
+  sessionStatus: TerminalSessionStatus
+  /** 操作或回滚缓冲里丢过内容。 */
+  truncated: boolean
+}
+
+/** 进行中的一次 send（一个会话同时只允许一次）。 */
+export interface TerminalSendOperation {
+  /** 就绪/超时/取消/顶层退出后落定。 */
+  done: Promise<TerminalSendResult>
+  /** 取走上一次调用之后新产生的输出。 */
+  readOutput(): { delta: string; truncated: boolean }
+  /** 请求 SIGINT；操作已落定则返回 false。 */
+  cancel(): boolean
+}
+
+/** 启动规格（纯函数产物：判据直接比对这几项）。 */
+export interface TerminalLaunchSpec {
+  command: string
+  args: string[]
+  /** **恒为 false**：我们不要 PTY（见文件头①的实测：macOS `script` 在管道下起不来）。
+   *  留着这个字段是为了让「我们明知可以借 PTY 而选择不借」在判据里是显式的。 */
+  pty: boolean
+}
+
+/**
+ * 启动规格（纯函数）：**管道直连 `bash -i`**，不借 PTY。
+ * 实测依据（2026-09-18，本机 macOS）：`/usr/bin/script -q /dev/null bash -c '…exec bash -i'`
+ * 在 `stdio: pipe` 下立刻退出 —— `script: tcgetattr/ioctl: Operation not supported on socket`；
+ * 而 `bash --noprofile --norc -i` 直连管道时，命令输出、提示符（stderr）、提示符标记（`ESC ] 133;D;`）
+ * 一个不少。没有 PTY 就没有行回显与 TUI——这两件都不在行式契约里（页面自己画输入行）。
+ */
+export function terminalLaunchSpec(input: { shell: string; shellArgs: string[] }): TerminalLaunchSpec {
+  return { command: input.shell, args: input.shellArgs, pty: false }
+}
+
+/**
+ * 受控环境（纯函数）：把提示符与标记注入 bash。
+ * `PROMPT_COMMAND` 在**每次打印提示符之前**跑 ⇒ 标记先到、提示符后到，与上游那枚
+ * `133;D;` 的语义一致（iTerm2 的 prompt-end 标记）。
+ * `TERM=dumb` 是我们加的：行式渲染器会把颜色/光标序列全摘掉，让程序照屏宽排版反而是白费。
+ */
+export function controlledTerminalEnv(input: {
+  base: Record<string, string | undefined>
+  prompt?: string
+  rows?: number
+  cols?: number
+  extra?: Record<string, string>
+}): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(input.base)) {
+    if (typeof value === 'string') env[key] = value
+  }
+  env.PS1 = input.prompt ?? CONTROLLED_PROMPT
+  env.PROMPT_COMMAND = `printf '\\033]${PROMPT_MARKER_PREFIX}\\007'`
+  env.TERM = 'dumb'
+  // 没有 PTY 可以设行列：导出这两个（愿意读的程序读得到；bash 的提示符折行不看它，如实记档）
+  env.COLUMNS = String(input.rows === undefined ? TERMINAL_DEFAULTS.cols : input.cols ?? TERMINAL_DEFAULTS.cols)
+  env.LINES = String(input.rows ?? TERMINAL_DEFAULTS.rows)
+  for (const [key, value] of Object.entries(input.extra ?? {})) env[key] = value
+  return env
+}
+
+/** 会话选项（缺省见 {@link TERMINAL_DEFAULTS}）。 */
+export interface TerminalSessionOptions {
+  /** 会话 id（调用方给：日志与页面上都用它）。 */
+  id: string
+  /** shell 可执行文件（缺省按平台解析，见 cli 的 defaultShell）。 */
+  shell: string
+  /** shell 参数（缺省 `--noprofile --norc -i`，上游同款）。 */
+  shellArgs?: string[]
+  /** 起始工作目录。 */
+  cwd?: string
+  /** 额外环境变量。 */
+  env?: Record<string, string>
+  rows?: number
+  cols?: number
+  scrollbackLines?: number
+  scrollbackMaxBytes?: number
+  maxReadBytes?: number
+  pollIntervalMs?: number
+  idleSilenceMs?: number
+  timeoutMs?: number
+  disposeGraceMs?: number
+}
+
+/** dsh 的 bash 参数（`DEFAULT_BASH_ARGS`）：不读 profile/rc，提示符完全由我们给。 */
+export const TERMINAL_SHELL_ARGS = ['--noprofile', '--norc', '-i']
+
+/** 启动头一条命令：关 job control（组信号才打得到前台命令）+ 合并 stderr 到 stdout（顺序才有保证）。 */
+export const STARTUP_PROLOGUE = 'set +m; exec 2>&1\n'
+
+/**
+ * 哨兵命令：`send` 送完用户的字之后再送它，**它跑完 = 用户的命令跑完**。
+ * 为什么不能只认提示符（实测踩了两次）：交互式 bash 会把我们写进去的那一行**回显在提示符那一行里**
+ * （`daluo> echo hi`），于是「看见提示符」在文本上分不出「上一条命令的提示符」还是「这一条的」——
+ * 上一条的提示符会把这一次 send 提前判成就绪（表现：viewports 里下一半输出还没到）。
+ * 哨兵是**我们自己写的**、每次 send 恰好一枚 ⇒ 不靠猜。
+ * 边界如实记：送 stdin 型交互程序（`cat` 之类）时，这行会被那个程序当输入吃掉——行式契约里不含交互程序。
+ */
+export const SEND_SENTINEL = `printf '\\033]${SENTINEL_MARKER_PREFIX}\\007'\n`
+
+/** 解析后的会话参数（缺省已填）。 */
+interface ResolvedTerminalOptions {
+  id: string
+  shell: string
+  shellArgs: string[]
+  cwd?: string
+  env: Record<string, string>
+  rows: number
+  cols: number
+  scrollbackLines: number
+  scrollbackMaxBytes: number
+  maxReadBytes: number
+  pollIntervalMs: number
+  idleSilenceMs: number
+  timeoutMs: number
+  disposeGraceMs: number
+}
+
+/** 有界文本缓冲：超行数或超字节就从**前面**丢（保最新），并记下「丢过」。 */
+class BoundedText {
+  private text = ''
+  private dropped = false
+  private readonly maxLines: number
+  private readonly maxBytes: number
+
+  constructor(maxLines: number, maxBytes: number) {
+    this.maxLines = maxLines
+    this.maxBytes = maxBytes
+  }
+
+  append(chunk: string): void {
+    this.text += chunk
+    const overflow = Buffer.byteLength(this.text) - this.maxBytes
+    if (overflow > 0) {
+      // 从头砍掉「超出」那么多字节（按码点走：别把代理对劈成半个字符）
+      let removed = 0
+      let cut = 0
+      while (cut < this.text.length && removed < overflow) {
+        const code = this.text.codePointAt(cut) ?? 0
+        removed += Buffer.byteLength(String.fromCodePoint(code))
+        cut += code > 0xffff ? 2 : 1
+      }
+      this.text = this.text.slice(cut)
+      this.dropped = true
+    }
+    const lines = this.text.split('\n')
+    if (lines.length > this.maxLines) {
+      this.text = lines.slice(lines.length - this.maxLines).join('\n')
+      this.dropped = true
+    }
+  }
+
+  value(): string {
+    return this.text
+  }
+
+  truncated(): boolean {
+    return this.dropped
+  }
+}
+
+/**
+ * 一个持久的行式终端会话。
+ * 生命周期：`create()`（spawn + 等到就绪，启动输出就是 `motd`）→ `write`/`send`/`signal`/`read`
+ * → `dispose()`（关 stdin、SIGTERM 进程组、宽限后 SIGKILL）。
+ */
+export class TerminalSession {
+  readonly id: string
+  /** 启动输出（就绪那一刻为止的有界文本）——面板打开终端时先铺这一段。 */
+  motd = ''
+  private readonly options: ResolvedTerminalOptions
+  private readonly sanitizer: TerminalSanitizer
+  private readonly buffer: BoundedText
+  private readonly listeners = new Set<(chunk: { text: string; prompt: boolean }) => void>()
+  private child: ChildProcess | null = null
+  private state: TerminalSessionStatus = { kind: 'running' }
+  private closed = false
+  private lastOutputAt = 0
+  /** 哨兵见过几枚（send 的就绪判定就认它）。 */
+  private sentinelSeq = 0
+  private active: { settle: (reason: TerminalWaitReason) => void } | null = null
+  private idleTimer: ReturnType<typeof setInterval> | null = null
+  private exited: Promise<void> | null = null
+
+  constructor(options: TerminalSessionOptions) {
+    this.id = options.id
+    this.options = {
+      id: options.id,
+      shell: options.shell,
+      shellArgs: options.shellArgs ?? TERMINAL_SHELL_ARGS,
+      rows: options.rows ?? TERMINAL_DEFAULTS.rows,
+      cols: options.cols ?? TERMINAL_DEFAULTS.cols,
+      scrollbackLines: options.scrollbackLines ?? TERMINAL_DEFAULTS.scrollbackLines,
+      scrollbackMaxBytes: options.scrollbackMaxBytes ?? TERMINAL_DEFAULTS.scrollbackMaxBytes,
+      maxReadBytes: options.maxReadBytes ?? TERMINAL_DEFAULTS.maxReadBytes,
+      pollIntervalMs: options.pollIntervalMs ?? TERMINAL_DEFAULTS.pollIntervalMs,
+      idleSilenceMs: options.idleSilenceMs ?? TERMINAL_DEFAULTS.idleSilenceMs,
+      timeoutMs: options.timeoutMs ?? TERMINAL_DEFAULTS.timeoutMs,
+      disposeGraceMs: options.disposeGraceMs ?? TERMINAL_DEFAULTS.disposeGraceMs,
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      env: options.env ?? {},
+    }
+    this.sanitizer = new TerminalSanitizer(this.options.maxReadBytes)
+    this.buffer = new BoundedText(this.options.scrollbackLines, this.options.scrollbackMaxBytes)
+  }
+
+  /** 起进程 + 等到就绪（或超时/退出）→ 返回会话（`motd` 已就位）。 */
+  static async create(options: TerminalSessionOptions): Promise<TerminalSession> {
+    const session = new TerminalSession(options)
+    session.start()
+    await session.awaitReady()
+    // `set +m` 那次写也会带一个提示符标记：**先把它消化掉**再交出会话，
+    // 否则它会在下一条命令之前到达，把那次 send 提前判成「就绪」（实测踩到过）。
+    await session.quiesce(STARTUP_PROLOGUE)
+    session.motd = session.buffer.value()
+    return session
+  }
+
+  /**
+   * 写一条自己的命令并等它回到提示符（状态清零用；不抛，超时就按空闲算）。
+   * 目前只有启动头那条 {@link STARTUP_PROLOGUE} 走这里，两件事都有实测依据：
+   * ① `set +m` **关掉 job control**：交互式 bash 即使没有 tty 也会给前台命令另开一个进程组
+   *    （`ps` 里 `sleep 30` 的 PGID 就是它自己）⇒ `kill(-shellPid, SIGINT)` **够不着**它
+   *    （探针里 sleep 照样跑满 30s）。关掉之后前台命令留在 shell 的组里，组信号一击即中、
+   *    shell 本身还活着（实测：中断后下一条命令照常出输出）。代价如实记：没有 fg/bg 作业控制。
+   * ② `exec 2>&1` **把两个通道并成一个**：提示符/标记走 stderr、命令输出走 stdout，那是两条管道，
+   *    **到达顺序无保证**（实测 6 次里红 1 次：标记先到、line-10 还没到 ⇒ 就绪判定提前结）。
+   *    真终端本来也只有一条流，合并之后顺序由内核那条管道保证（实测：标记稳在全部输出之后）。
+   * **只准写一次**：这条命令也会留下一个提示符标记，所以必须等它回到提示符（quiesce）——
+   * 写两次就会多留一个标记在飞，把下一次 send 提前判成就绪（这个 flake 实测 6 次红 1 次，就是它）。
+   */
+  private async quiesce(command: string): Promise<void> {
+    if (this.state.kind !== 'running') return
+    const marker = new Promise<void>((resolve) => {
+      this.markerWait = resolve
+    })
+    const idle = new Promise<void>((resolve) => {
+      setTimeout(resolve, this.options.idleSilenceMs)
+    })
+    this.write(command)
+    const bounded = new Promise<void>((resolve) => {
+      setTimeout(resolve, this.options.timeoutMs)
+    })
+    await Promise.race([marker, idle, bounded])
+    this.markerWait = null
+  }
+
+  private start(): void {
+    const spec = terminalLaunchSpec({ shell: this.options.shell, shellArgs: this.options.shellArgs })
+    const child = spawn(spec.command, spec.args, {
+      ...(this.options.cwd === undefined ? {} : { cwd: this.options.cwd }),
+      env: controlledTerminalEnv({ base: process.env, rows: this.options.rows, cols: this.options.cols, extra: this.options.env }),
+      detached: true, // 独立进程组：SIGINT 能打到前台命令（含它的子进程）
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.child = child
+    this.lastOutputAt = Date.now()
+    const feed = (data: Buffer): void => this.ingest(data.toString())
+    child.stdout?.on('data', feed)
+    child.stderr?.on('data', feed)
+    child.on('error', (err) => {
+      // spawn 失败（ENOENT 等）只发 error 不发 close——必须在这里落定，否则 wait 永远等下去
+      this.append(`\n[终端启动失败] ${err.message}\n`)
+      this.state = { kind: 'exited', exitCode: null, signal: null }
+      this.settle('session_exit')
+    })
+    this.exited = new Promise<void>((resolve) => {
+      child.on('close', (code, signal) => {
+        this.append(this.sanitizer.flush())
+        this.state = { kind: 'exited', exitCode: code, signal: signal === null ? null : String(signal) }
+        this.stopIdleTimer()
+        this.settle('session_exit')
+        this.closed = true
+        resolve()
+      })
+    })
+    this.idleTimer = setInterval(() => {
+      if (this.state.kind !== 'running') return
+      if (Date.now() - this.lastOutputAt >= this.options.idleSilenceMs) this.settle('inferred_idle')
+    }, this.options.pollIntervalMs)
+    // 定时器不该把进程吊住（会话是长事务；dispose 会显式清）
+    if (typeof this.idleTimer.unref === 'function') this.idleTimer.unref()
+  }
+
+  /** 一块 PTY 输出：净化 → 进缓冲 → 通知监听者 → 标记到了就落定 send。 */
+  private ingest(raw: string): void {
+    const chunk = this.sanitizer.push(raw)
+    if (chunk.text !== '') {
+      this.append(chunk.text)
+      this.lastOutputAt = Date.now()
+      for (const listener of this.listeners) listener({ text: chunk.text, prompt: false })
+    }
+    if (chunk.prompt) {
+      // 标记本身不进正文（净化器已吃掉）；**可打印的提示符是紧跟着的那段文本**，随上面的 text 一起进缓冲，
+      // 所以这里不再补画一个（补了就重复一行）。
+      this.lastOutputAt = Date.now()
+      for (const listener of this.listeners) listener({ text: '', prompt: true })
+      const waiting = this.markerWait
+      if (waiting !== null) {
+        this.markerWait = null
+        waiting()
+      }
+      const awaiting = this.sentinelWait
+      if (awaiting !== null) {
+        this.sentinelWait = null
+        awaiting()
+      }
+    }
+    if (chunk.sentinel === true) {
+      this.sentinelSeq += 1
+      const awaiting = this.sentinelWait
+      if (awaiting !== null) {
+        this.sentinelWait = null
+        awaiting()
+      }
+    }
+  }
+
+  private append(text: string): void {
+    if (text === '') return
+    this.buffer.append(text)
+  }
+
+  /** 等到首屏就绪（标记 / 空闲 / 超时）；**不抛**——退出的会话由 status() 如实报，面板要看得到失败。 */
+  private async awaitReady(): Promise<void> {
+    await this.waitForReadiness()
+  }
+
+  /**
+   * 等就绪。两种口径：
+   * · `sentinelAt === undefined`（首屏）：看见**提示符标记**就算到了；
+   * · `sentinelAt = 某个序号`（一次 send）：等**哨兵**（我们那条命令跑完的确定信号）。
+   * 静默命令也走哨兵 ⇒ 不必等 idleSilenceMs；哨兵丢了/没跑（stdin 被程序吃了）才落到
+   * `inferred_idle`（输出停了）或 `timeout`（绝对上限）——上游那两档语义照旧。
+   */
+  private waitForReadiness(timeoutMs?: number, sentinelAt?: number): Promise<TerminalWaitReason> {
+    return new Promise<TerminalWaitReason>((resolve) => {
+      let settled = false
+      const finish = (reason: TerminalWaitReason): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        this.active = null
+        this.markerWait = null
+        this.sentinelWait = null
+        resolve(reason)
+      }
+      const timer = setTimeout(() => {
+        finish(this.state.kind === 'running' ? 'timeout' : 'session_exit')
+      }, timeoutMs ?? this.options.timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      this.active = { settle: finish }
+      if (sentinelAt === undefined) {
+        this.markerWait = () => finish('stdin_read')
+        return
+      }
+      if (this.sentinelSeq > sentinelAt) {
+        // 哨兵已经到了（同一 tick 里回来，比如命令瞬间跑完）
+        finish('stdin_read')
+        return
+      }
+      this.sentinelWait = () => finish('stdin_read')
+    })
+  }
+
+  private settle(reason: TerminalWaitReason): void {
+    const active = this.active
+    if (active === null) return
+    active.settle(reason)
+  }
+
+  /** 落定前的两个观察点：一个标记到了、一块输出到了——send 的就绪判定要**两个一起看**。 */
+  private markerWait: (() => void) | null = null
+  private sentinelWait: (() => void) | null = null
+
+  private stopIdleTimer(): void {
+    if (this.idleTimer !== null) clearInterval(this.idleTimer)
+    this.idleTimer = null
+  }
+
+  /** 订阅输出（返回退订函数）。面板走这条（不关心就绪，来一块画一块）。 */
+  onOutput(listener: (chunk: { text: string; prompt: boolean }) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** 直接写 stdin（**不等就绪**：用户敲命令、按 Ctrl-C 走这条）。 */
+  write(text: string): void {
+    if (this.closed || this.child?.stdin === null || this.child === null) return
+    this.child.stdin.write(text)
+  }
+
+  /**
+   * 发一行（或一段）过去并**等就绪**——模型工具走这条。
+   * 就绪 = 看见提示符标记（`stdin_read`）｜输出停了（`inferred_idle`）｜绝对超时（`timeout`）｜进程退出（`session_exit`）。
+   */
+  send(text: string, options: { submit?: boolean; timeoutMs?: number } = {}): TerminalSendOperation {
+    const submit = options.submit !== false
+    const limit = Buffer.byteLength(text) <= this.options.maxReadBytes
+    let delta = ''
+    let deltaTruncated = !limit
+    const sentinelAt = this.sentinelSeq
+    const wait = this.waitForReadiness(options.timeoutMs, submit ? sentinelAt : undefined)
+    this.write(submit ? `${text}\n` : text)
+    // 哨兵紧跟着写：它排在用户命令之后执行（同一个 shell、同一条 stdin）
+    if (submit) this.write(SEND_SENTINEL)
+    const unsubscribe = this.onOutput((chunk) => {
+      delta += chunk.text
+      if (Buffer.byteLength(delta) > this.options.maxReadBytes) {
+        delta = delta.slice(-this.options.maxReadBytes)
+        deltaTruncated = true
+      }
+    })
+    return {
+      done: wait.then((reason) => {
+        unsubscribe()
+        const viewport = this.buffer.value()
+        return {
+          viewport,
+          waitReason: reason,
+          sessionStatus: this.state,
+          truncated: deltaTruncated || this.buffer.truncated(),
+        }
+      }),
+      readOutput: () => {
+        const out = { delta, truncated: deltaTruncated }
+        delta = ''
+        return out
+      },
+      cancel: () => {
+        if (this.closed) return false
+        return this.signal('SIGINT')
+      },
+    }
+  }
+
+  /**
+   * 等 shell 回到提示符（**中断之后必须先等它**）。
+   * 实测：SIGINT 到达后交互式 bash 会**丢掉已经缓冲的输入行**（真终端里 Ctrl-C 就是丢掉半截命令），
+   * 所以紧接着写下去的那一条可能根本没被执行——表现就是「中断后发的那条命令没有输出」。
+   * 面板/工具的用法：中断 → 等这里返回 → 再写。
+   */
+  waitForPrompt(timeoutMs?: number): Promise<TerminalWaitReason> {
+    return this.waitForReadiness(timeoutMs)
+  }
+
+  /** 有界回滚页：`offset` 从最新一行往回数，`count` 是行数。 */
+  read(request: { offset?: number; count?: number } = {}): TerminalReadResult {
+    const lines = this.buffer.value().split('\n')
+    const total = lines.length
+    const offset = Math.max(0, Math.floor(request.offset ?? 0))
+    const count = Math.max(0, Math.floor(request.count ?? 200))
+    const to = Math.max(0, total - offset)
+    const from = Math.max(0, to - count)
+    // 单页字节上限：从前往后砍到进界（保最新那段）
+    let page = lines.slice(from, to)
+    let clipped = false
+    while (page.length > 0 && Buffer.byteLength(page.join('\n')) > this.options.maxReadBytes) {
+      page = page.slice(1)
+      clipped = true
+    }
+    return {
+      text: page.join('\n'),
+      totalLines: total,
+      lineBegin: offset,
+      lineEnd: offset + page.length,
+      truncated: clipped || this.buffer.truncated(),
+    }
+  }
+
+  /** 给顶层进程组发信号（前台命令收得到：我们 spawn 时开了独立进程组）。 */
+  signal(signal: TerminalSignal): boolean {
+    const child = this.child
+    if (child === null || this.closed || typeof child.pid !== 'number') return false
+    try {
+      process.kill(-child.pid, signal) // 负 pid = 整个进程组
+      return true
+    } catch {
+      try {
+        return child.kill(signal)
+      } catch {
+        return false
+      }
+    }
+  }
+
+  status(): TerminalSessionStatus {
+    return this.state
+  }
+
+  /** 关掉这个会话：落定在飞的 send、关 stdin、SIGTERM 进程组、宽限后 SIGKILL。 */
+  async dispose(): Promise<void> {
+    this.settle('session_exit')
+    this.stopIdleTimer()
+    const child = this.child
+    if (child === null || this.closed) return
+    try {
+      child.stdin?.end()
+    } catch {
+      /* stdin 可能已关 */
+    }
+    this.signal('SIGTERM')
+    const exited = this.exited
+    if (exited === null) return
+    const graceful = await Promise.race([
+      exited.then(() => true),
+      new Promise<false>((resolve) => {
+        const timer = setTimeout(() => resolve(false), this.options.disposeGraceMs)
+        if (typeof timer.unref === 'function') timer.unref()
+      }),
+    ])
+    if (graceful) return
+    this.signal('SIGKILL')
+    // SIGKILL 之后再给一段宽限就放手：**卡住的子进程不许把调用方吊住**（dispose 会出现在服务关闭路径上）。
+    await Promise.race([
+      exited,
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, this.options.disposeGraceMs)
+        if (typeof timer.unref === 'function') timer.unref()
+      }),
+    ])
+  }
+}
