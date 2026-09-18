@@ -2425,3 +2425,63 @@ describe('真 PTY：按键转发（一个键 → 一个/一串字节）', () => 
     })
   })
 })
+
+/**
+ * 终端的**输入面**：按应用开的模式编码（spec/web-terminal.md「真 PTY」第三层）。
+ * 三项都是真终端与 TUI 的约定：**DECCKM**（方向键方言）、**括号粘贴**（换行不当提交）、
+ * **鼠标上报**（SGR 编码；应用没开就交给浏览器做选区/滚动）。
+ */
+describe('终端输入面：模式决定编码（DECCKM / 括号粘贴 / 鼠标上报）', () => {
+  it('★ 方向键按 DECCKM 换方言；paste 按 ?2004 包起来；鼠标按档位发（纯函数跑真输入）', () => {
+    const start = UI_JS.indexOf('/* keys-core:start')
+    const end = UI_JS.indexOf('/* keys-core:end */')
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keyBytes: keyBytes, mouseReport: mouseReport, pasteBytes: pasteBytes, cursorKeyBytes: cursorKeyBytes }`)() as {
+      keyBytes: (e: unknown) => string | null
+      mouseReport: (i: unknown) => string | null
+      pasteBytes: (t: string, b: boolean) => string
+      cursorKeyBytes: (k: string, app: boolean) => string | null
+    }
+    // ① DECCKM：同一颗方向键两种方言（vim/htop 认 ESC O A）
+    expect(core.keyBytes({ key: 'ArrowUp', ctrlKey: false, metaKey: false, altKey: false })).toBe('\u001b[A')
+    expect(core.keyBytes({ key: 'ArrowUp', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true })).toBe('\u001bOA')
+    expect(core.keyBytes({ key: 'End', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true })).toBe('\u001bOF')
+    expect(core.keyBytes({ key: 'a', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true }), '普通字符不受模式影响').toBe('a')
+    // ② 括号粘贴
+    expect(core.pasteBytes('a\nb', false)).toBe('a\nb')
+    expect(core.pasteBytes('a\nb', true)).toBe('\u001b[200~a\nb\u001b[201~')
+    // ③ 鼠标：坐标从 1 开始；按下 M、松开 m；滚轮 64/65；形态随档位收窄
+    expect(core.mouseReport({ mode: 'vt200', kind: 'down', button: 0, col: 3, row: 4 })).toBe('\u001b[<0;3;4M')
+    expect(core.mouseReport({ mode: 'vt200', kind: 'up', button: 2, col: 3, row: 4 })).toBe('\u001b[<2;3;4m')
+    expect(core.mouseReport({ mode: 'vt200', kind: 'wheelUp', button: 0, col: 1, row: 1 })).toBe('\u001b[<64;1;1M')
+    expect(core.mouseReport({ mode: 'vt200', kind: 'wheelDown', button: 0, col: 1, row: 1 })).toBe('\u001b[<65;1;1M')
+    expect(core.mouseReport({ mode: 'vt200', kind: 'down', button: 0, col: 1, row: 1, shift: true, ctrl: true }), '修饰位：shift 4 / alt 8 / ctrl 16').toBe('\u001b[<20;1;1M')
+    expect(core.mouseReport({ mode: 'vt200', kind: 'move', button: 0, col: 1, row: 1, pressed: true }), 'vt200 不发移动').toBeNull()
+    expect(core.mouseReport({ mode: 'drag', kind: 'move', button: 0, col: 2, row: 2, pressed: true }), 'drag 按下时才发移动（+32）').toBe('\u001b[<32;2;2M')
+    expect(core.mouseReport({ mode: 'drag', kind: 'move', button: 0, col: 2, row: 2, pressed: false })).toBeNull()
+    expect(core.mouseReport({ mode: 'any', kind: 'move', button: 0, col: 2, row: 2, pressed: false }), 'any 连没按也发（没按着 = 3，不是 0）').toBe('\u001b[<35;2;2M')
+    expect(core.mouseReport({ mode: 'x10', kind: 'up', button: 0, col: 1, row: 1 }), 'x10 只按下').toBeNull()
+    expect(core.mouseReport({ mode: 'none', kind: 'down', button: 0, col: 1, row: 1 }), '**没开就交给浏览器**（选区/滚动）').toBeNull()
+  })
+
+  it('★ 接线：模式来自屏幕快照；鼠标只在开上报时发；粘贴读括号粘贴档', () => {
+    expect(UI_JS, '模式跟格子一起给（一次轮询拿全）').toContain('made.modes = view.modes || null')
+    expect(UI_JS, '按键转发带上 DECCKM').toContain('applicationCursorKeys: made.modes !== null && made.modes.applicationCursorKeys === true')
+    expect(UI_JS, '粘贴读括号粘贴档').toContain('pasteBytes(text, made.modes !== null && made.modes.bracketedPaste === true)')
+    expect(UI_JS, '鼠标事件挂在正文区上').toContain("out.addEventListener('mousedown'")
+    expect(UI_JS, '滚轮要能 preventDefault（否则页面跟着滚）').toContain("{ passive: false }")
+    expect(UI_JS, 'PTY 档才接鼠标').toContain('wireTerminalMouse(made)')
+  })
+
+  describe('变异对照', () => {
+    it('DECCKM 被忽略（方向键永远 ESC [）⇒ 判据必须红', () => {
+      const start = UI_JS.indexOf('/* keys-core:start')
+      const end = UI_JS.indexOf('/* keys-core:end */')
+      const src = UI_JS.slice(start, end)
+      // 锚点**不碰转义**（`\x1b` 在模板体里是双反斜杠，写进判据容易对不上）：只改三元条件
+      const mutated = src.replace("applicationCursorKeys === true ? 'O' : '['", "false ? 'O' : '['")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { keyBytes: keyBytes }`)() as { keyBytes: (e: unknown) => string | null }
+      expect(core.keyBytes({ key: 'ArrowUp', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true })).toBe('\u001b[A')
+    })
+  })
+})
