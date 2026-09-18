@@ -198,12 +198,16 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      // 面板骨架是**真的**（有树容器与预览容器），不是占位
-      expect(html).toContain('id="files-panel"')
-      expect(html).toContain('id="ftree"')
-      expect(html).toContain('id="fview"')
-      expect(html).toContain('id="files-close"')
-      expect(html).toContain('aria-controls="files-panel"')
+      // dock 骨架是**真的**：标签条（role=tablist）+ 页容器 + 三类页的模板（页由模板克隆）
+      expect(html).toContain('id="rightdock"')
+      expect(html).toContain('id="dockstrip"')
+      expect(html).toContain('role="tablist"')
+      expect(html).toContain('aria-controls="rightdock"')
+      expect(html).toContain('id="tpl-files"')
+      expect(html).toContain('id="tpl-preview"')
+      expect(html).toContain('id="tpl-guide"')
+      expect(html, '树容器在文件页模板里（页是克隆出来的，不再有全局 id）').toMatch(/id="tpl-files"[\s\S]*?class="ftree"/)
+      expect(html, '预览容器在预览页模板里').toMatch(/id="tpl-preview"[\s\S]*?class="fview"/)
       // 真接线（两个端点都要用上：树用 /files、预览用 /file）
       expect(js).toContain("fetch('/files?path='")
       expect(js).toContain("fetch('/file?path='")
@@ -244,9 +248,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(found.candidates.map((c) => c.path)).toContain('packages/deep/deeper/needle-in-haystack.ts')
       // 接线：过滤框 → 防抖 → /refs → 结果容器（树让位、空词还原）
       expect(js).toContain("fetch('/refs?query=' + encodeURIComponent(q))")
-      expect(html, '搜索结果容器在面板骨架里').toContain('id="fsearch"')
-      expect(js).toContain("$('ftree').hidden = true")
-      expect(js).toContain("$('ftree').hidden = false")
+      expect(html, '搜索结果容器在文件页模板里（与树同一个盒位）').toMatch(/id="tpl-files"[\s\S]*?class="fsearch"/)
+      expect(js).toContain('ctx.tree.hidden = true')
+      expect(js).toContain('ctx.tree.hidden = false')
       // 行渲染是纯函数（search-core 区段，判据拿这段源码跑真输入）
       const start = js.indexOf('/* search-core:start')
       const end = js.indexOf('/* search-core:end */')
@@ -256,11 +260,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       }
       expect(core.searchRowOf({ path: 'packages/deep/a.ts', kind: 'file' })).toEqual({ name: 'a.ts', dir: 'packages/deep/', isDir: false, drill: '' })
       expect(core.searchRowOf({ path: 'src', kind: 'directory' })).toEqual({ name: 'src', dir: '', isDir: true, drill: 'src/' })
-      // 点文件 → openFile（预览那条真路）；点目录 → 下钻（query 变成目录前缀）
-      expect(js).toContain('openFile(c.path)')
+      // 点文件 → openPreview（按地址开预览标签那条真路）；点目录 → 下钻（query 变成目录前缀）
+      expect(js).toContain('openPreview(c.path)')
       expect(js, '搜索结果的目录行带下钻词').toContain("drill: isDir ? candidate.path + '/' : ''")
       // 查询带斜杠 = 点名看目录：走 /files 单层 + 片段过滤（dsh listDirectory 的语义），不是 /refs 递归子树
-      expect(js).toContain('if (slash >= 0) return browseDir(q.slice(0, slash), q.slice(slash + 1), seq, box)')
+      expect(js).toContain('if (slash >= 0) return browseDir(q.slice(0, slash), q.slice(slash + 1), seq, box, ctx)')
       expect(js).toContain("fetch('/files?path=' + encodeURIComponent(dir)")
       // 截断/零命中都要说出来（不装成看全了）
       expect(js).toContain('没有命中')
@@ -295,7 +299,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(audit.offenders, '不得有 !important 的 display 盖过守卫').toEqual([])
       // 中招那两类元素：**初态必须在骨架里就带着 hidden**（不靠脚本事后补）
       expect(html).toContain('id="picker" hidden')
-      expect(html).toContain('id="files-panel" hidden')
+      expect(html).toContain('id="rightdock" hidden')
       // 内联 `style.display` 是同一坑的另一条路（内联样式同样赢过 UA 规则）——一律不用
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
       expect(js).not.toContain('style.display')
@@ -797,29 +801,29 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 38：右侧栏可拖宽（宽度夹取是纯函数；只记这台浏览器；键盘也能调）', () => {
-    const start = UI_JS.indexOf('/* filesw-core:start')
-    const end = UI_JS.indexOf('/* filesw-core:end */')
-    expect(UI_JS.indexOf('/* filesw-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* filesw-core:start'))
+    const start = UI_JS.indexOf('/* dockw-core:start')
+    const end = UI_JS.indexOf('/* dockw-core:end */')
+    expect(UI_JS.indexOf('/* dockw-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* dockw-core:start'))
     const src = UI_JS.slice(start, end)
-    const core = new Function(`${src}\nreturn { clampFilesWidth: clampFilesWidth }`)() as { clampFilesWidth: (px: number, w: number) => number }
-    expect(core.clampFilesWidth(600, 1600), '区间内原样').toBe(600)
-    expect(core.clampFilesWidth(10, 1600), '太窄夹到下限（读不了）').toBe(240)
-    expect(core.clampFilesWidth(1900, 1600), '太宽夹到窗口的 60%（别把对话区挤没）').toBe(960)
-    expect(core.clampFilesWidth(400, 600), '窄屏：上限跟着窗口走').toBe(360)
-    expect(core.clampFilesWidth(NaN, 1600), '坏值给下限而不是 NaN').toBe(240)
+    const core = new Function(`${src}\nreturn { clampDockWidth: clampDockWidth }`)() as { clampDockWidth: (px: number, w: number) => number }
+    expect(core.clampDockWidth(600, 1600), '区间内原样').toBe(600)
+    expect(core.clampDockWidth(10, 1600), '太窄夹到下限（读不了）').toBe(240)
+    expect(core.clampDockWidth(1900, 1600), '太宽夹到窗口的 60%（别把对话区挤没）').toBe(960)
+    expect(core.clampDockWidth(400, 600), '窄屏：上限跟着窗口走').toBe(360)
+    expect(core.clampDockWidth(NaN, 1600), '坏值给下限而不是 NaN').toBe(240)
 
     // 接线：宽度走 CSS 变量、拖拽条与面板同显隐、拖完记住、键盘也能调
     const html = uiHtml('', '')
-    expect(html).toContain('aside.files{width:var(--files-w,22rem)')
+    expect(html).toContain('aside.rightdock{display:flex;flex-direction:column;width:var(--dock-w,22rem)')
     expect(html).toContain('id="fresize"')
     expect(html).toMatch(/id="fresize"[^>]*hidden/)
     expect(html).toContain('.fresize{width:5px')
     expect(html).toContain('cursor:col-resize')
-    expect(UI_JS).toContain("document.documentElement.style.setProperty('--files-w', px + 'px')")
-    expect(UI_JS).toContain("$('fresize').hidden = !off")
-    expect(UI_JS).toContain("localStorage.setItem('daluo.filesW'")
+    expect(UI_JS).toContain("document.documentElement.style.setProperty('--dock-w', px + 'px')")
+    expect(UI_JS, '收起时（或全屏时）拖拽条不留——看不见还能拖的窄缝是假 affordance').toContain("$('fresize').hidden = !off || dockFull")
+    expect(UI_JS).toContain("localStorage.setItem('daluo.dockW'")
     expect(UI_JS, '键盘也要能调（拖拽不是唯一入口）').toContain("e.key !== 'ArrowLeft' && e.key !== 'ArrowRight'")
-    expect(UI_JS).toContain('setupFilesResize()')
+    expect(UI_JS).toContain('setupDockResize()')
   })
 
   it('★ 判据 37：侧栏拖拽排序（移动一格是纯函数；只有活动组能拖；存的是用户动过的顺序）', () => {
@@ -1350,7 +1354,7 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
 
   it('★ 接线：/file 记版本、tool 事件触发探针、/file-version 比对出条（dsh 文案）、重载钮走 openFile', () => {
     // 打开预览时记版本（比对基准）
-    expect(UI_JS).toContain('if (typeof j.version === \'number\') fileVersion = j.version')
+    expect(UI_JS).toContain('if (typeof j.version === \'number\') ctx.version = j.version')
     // 触发信号：会话里的 tool 事件（模型改文件是主场景——我们没有 fs 监听流，探针就是那座桥）
     expect(UI_JS).toContain("ev.type === 'tool-call' || ev.type === 'tool/result'")
     expect(UI_JS).toContain('scheduleVersionProbe()')
@@ -1359,10 +1363,10 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
     expect(UI_JS).toContain('文件已更新，当前显示为旧内容。')
     expect(UI_JS).toContain('文件不在了（可能被删或改名），下面还是你打开时的那份。')
     expect(UI_JS).toContain('重新载入')
-    expect(UI_JS).toContain('openFile(fileShown)')
+    expect(UI_JS).toContain('openFile(ctx.path, ctx)')
     // 换预览对象 ⇒ 在飞探针作废（过期应答不画旧文件的条）
-    expect(UI_JS).toContain('versionSeq += 1 // 在飞的探针作废：换预览对象了')
-    expect(UI_JS).toContain('if (seq !== versionSeq || rel !== fileShown) return')
+    expect(UI_JS).toContain('ctx.seq += 1 // 在飞的探针作废：换预览对象了')
+    expect(UI_JS).toContain('if (seq !== ctx.seq || rel !== ctx.path) return')
   })
 })
 

@@ -321,7 +321,7 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(row, '树行是正文字体（dsh 的 row 是 font:inherit，13px 档）').toContain('font-size:var(--daluo-content-font-size-secondary)')
     expect(row, '**不是等宽**（改前是 mono）').not.toContain('font-family-code')
     expect(ruleOf('.frow:hover')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
-    expect(ruleOf('#ftree')).toContain('padding:8px 0 8px 8px')
+    expect(ruleOf('.ftree'), '树占满整页：预览已是自己一枚标签，树不再留 45% 陪它').toContain('flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px')
     // 缩进：dsh 是嵌套 .level 的 18px；我们是函数算的，判它**是 18**
     expect(UI_JS).toContain("function treeIndent(depth) { return (10 + depth * 18) + 'px' }")
     expect(UI_JS, '目录图标（新签名：名字 + isDir，字形与色都在 svgIcon 里）').toContain('svgIcon(e.name, true)')
@@ -332,22 +332,26 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(ruleOf('.frow .fficon')).toContain('display:inline-flex')
     expect(UI_JS).toContain("svgIcon(e.name, e.type === 'directory')")
     expect(ruleOf('.frow .fcaret')).toContain('color:var(--daluo-alias-label-tertiary)')
+    // 页头的标题与根名不被搜索框挤折行（活体截图抓到「工作区文 / 件」两行）
+    expect(ruleOf('.fhead .ftitle')).toContain('flex:none;white-space:nowrap')
+    expect(ruleOf('.fhead .fnote')).toContain('flex:none;white-space:nowrap')
+    expect(ruleOf('.ffilter'), '让位的是搜索框').toContain('min-width:0')
   })
 
   it('★ 预览体不是一张带框的盒子（dsh TextPreview.body：mono 13px/1.6 + 8px 外距 + 行内 10px）', () => {
-    const view = ruleOf('#fview')
+    const view = ruleOf('.fview')
     expect(view).toContain('font-family:var(--daluo-font-family-code)')
     expect(view).toContain('font-size:var(--daluo-content-font-size-secondary)')
     expect(view).toContain('line-height:1.6')
     expect(view).toContain('padding:8px')
     expect(view, '预览区本身是正文，不再另起一个带 border-top 的分区').not.toContain('border-top')
-    const pre = ruleOf('#fview pre.ftext')
+    const pre = ruleOf('.fview pre.ftext')
     expect(pre, 'dsh 的 .textDocument 没有边框').toContain('border:0')
     expect(pre, '行内缩进挪到每一行上（dsh 的 .line）').toContain('padding:0')
-    expect(ruleOf('#fview .fline')).toContain('padding:0 10px')
+    expect(ruleOf('.fview .fline')).toContain('padding:0 10px')
     expect(pre).toContain('font:inherit')
-    expect(ruleOf('#fview .fpath2 .fpdir')).toContain('color:var(--daluo-alias-label-tertiary)')
-    expect(ruleOf('#fview .fpath2 .fpname')).toContain('color:var(--daluo-alias-label-primary)')
+    expect(ruleOf('.fview .fpath2 .fpdir')).toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(ruleOf('.fview .fpath2 .fpname')).toContain('color:var(--daluo-alias-label-primary)')
     expect(UI_JS).toContain("el('span', 'fpdir'")
   })
 
@@ -363,9 +367,9 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(core.searchRowOf({ path: 'a/b/c.ts', kind: 'file' })).toEqual({ name: 'c.ts', dir: 'a/b/', isDir: false, drill: '' })
     expect(core.searchRowOf({ path: 'src', kind: 'directory' })).toEqual({ name: 'src', dir: '', isDir: true, drill: 'src/' })
     expect(core.searchRowOf({ path: '', kind: 'file' })).toEqual({ name: '', dir: '', isDir: false, drill: '' })
-    expect(UI_JS).toContain("$('ffilter').oninput = scheduleSearch")
+    expect(UI_JS, '过滤框按页接线（一页一份，不再是全局 id）').toContain('made.filter.oninput = function () { scheduleFileSearch(made) }')
     expect(UI_JS, '防抖 150ms（连打不该一个字符一次扫盘）').toContain('}, 150)')
-    expect(UI_JS, '过期应答不画（词变了/清空了，迟到的旧结果别覆盖新状态）').toContain('if (seq !== searchSeq) return')
+    expect(UI_JS, '过期应答不画（词变了/清空了，迟到的旧结果别覆盖新状态）').toContain('if (seq !== fileSeq) return')
     const f = ruleOf('.ffilter')
     expect(f).toContain('height:28px')
     // **必须在头部那一行里**：面板是纵向 flex，输入框若直接挂在面板下，`flex:1` 会把它竖向撑开
@@ -387,8 +391,8 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     it('预览体加回边框盒子 ⇒ 预览判据必须红', () => {
       const mutated = css.replace('border:0;border-radius:0;padding:0;white-space:pre;overflow:visible;font:inherit', 'border:1px solid var(--line);border-radius:6px;padding:.45rem;white-space:pre;overflow:auto')
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
-      expect(ruleIn(mutated, '#fview pre.ftext')).toContain('border:1px solid var(--line)')
-      expect(ruleIn(css, '#fview pre.ftext'), '原规则确实没有边框').toContain('border:0;')
+      expect(ruleIn(mutated, '.fview pre.ftext')).toContain('border:1px solid var(--line)')
+      expect(ruleIn(css, '.fview pre.ftext'), '原规则确实没有边框').toContain('border:0;')
     })
 
     it('搜索行拆解丢了目录段 ⇒ searchRowOf 判据必须红', () => {
@@ -659,10 +663,10 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
     expect(core.relToRoot('/elsewhere/a.ts', '/w'), '不在工作区内就原样交给服务端路径门去拒').toBe('/elsewhere/a.ts')
     // 接线：按钮 + 打开面板 + 定位行
     expect(UI_JS).toContain("el('button', 'tool-inspect', '看文件')")
-    expect(UI_JS).toContain("openFile(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })")
+    expect(UI_JS, '走 openPreview：按地址开一枚预览标签（同路径已开则聚焦那一枚）').toContain("openPreview(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })")
     // 预览逐行渲染 + 目标行高亮（dsh 的 .line/.lineTarget）
-    expect(ruleOf('#fview .fline')).toContain('padding:0 10px')
-    expect(ruleOf('#fview .fline.target')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
+    expect(ruleOf('.fview .fline')).toContain('padding:0 10px')
+    expect(ruleOf('.fview .fline.target')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
     expect(UI_JS, '逐行画（否则没有"一行"可高亮）').toContain("el('span', 'fline' + (i + 1 === targetLine ? ' target' : ''), text + ")
   })
 
@@ -1759,5 +1763,242 @@ describe('输入区的焦点表达（用户实测：选中为什么有黄框）'
     expect(css, '焦点线索由卡片边缘承担').toContain('#composer:focus-within{box-shadow:var(--daluo-elevation-soft), 0 0 0 0.5px var(--daluo-alias-label-tertiary)}')
     // 反面：不许在输入区上用 outline 画焦点（那正是被去掉的那道环换了个名字）
     expect(ta, '别用 outline 画焦点').not.toMatch(/outline:\s*(1|2)px/)
+  })
+})
+
+/**
+ * 右栏 dock（对齐清单第 9 项，2026-09-18；对齐 dsh `ui-dockkit` + `ui-sidebar-right`）。
+ *
+ * 取源逐条：
+ * · `ui-dockkit/src/components/dockkit.module.css` —— `.tabStrip` / `.stripTabs` / `.slot` / `.tab` /
+ *   `.tabActive` / `.tabQuiet` / `.tabClose` / `.addTab` / `.stripChrome`
+ * · `ui-sidebar-right/src/client/stores.ts` —— `canCloseTab` 的不可关规则；`closeTab` 关到最后一枚就收起
+ * · `ui-sidebar-right/src/client/contract/slots.ts` —— 页类型去重（Pages always deduplicate…）、
+ *   资源按地址 reveal（openResource 的 revealIfOpened）
+ * · `ui-sidebar-right/src/client/tabs/guide/{GuideBody.tsx,GuideBody.module.css}` —— 引导页：罗盘 56、
+ *   胶囊 380×56（圆角 24、0.5px border-l4）、至多四条（MAX_DESCRIBED_ENTRIES=4）带描述
+ *
+ * **盒子差异必须写明**：dsh 是 content-box，`.tabStrip{height:28px;padding:10px 6px 0 10px}` ⇒ 总高 38px；
+ * 我们全站 `*{box-sizing:border-box}` ⇒ 同一个不变量写成 `height:38px`。判据钉的是 **38 / 28 这组数**。
+ */
+describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sidebar-right）', () => {
+  it('★ 标签条 = 38px 一行（10px 顶隙 + 28px 胶囊带）；槽 10px、槽心 0.5px 竖线', () => {
+    const strip = ruleOf('.docktabs')
+    expect(strip, 'dsh .tabStrip 的盒（border-box 下就是 38 = 10 + 28）').toContain('height:38px')
+    expect(strip).toContain('padding:10px 6px 0 10px')
+    expect(strip).toContain('gap:4px')
+    expect(strip).toContain('align-items:center')
+    const slot = ruleOf('.dockslot')
+    expect(slot).toContain('width:10px')
+    expect(slot).toContain('height:28px')
+    const line = ruleIn(css, '.dockslot::before')
+    expect(line, 'dsh .slot::before 的 0.5px 竖线').toContain('width:0.5px')
+    expect(line).toContain('height:14px')
+    expect(line).toContain('background:var(--daluo-alias-border-l4)')
+    // 当前胶囊两侧的竖线消失（dsh：一块胶囊躺在裸标签之间）
+    const beside = ruleIn(css, '.docktab.cur+.dockslot::before,.dockslot:has(+.docktab.cur)::before')
+    expect(beside).toContain('background:transparent')
+  })
+
+  it('★ 胶囊：28px 高 / 圆角 12 / padding 0 10px / 13px 二级墨 / 80–170px；当前是唯一填色块', () => {
+    const chip = ruleOf('.docktab')
+    expect(chip).toContain('height:28px')
+    expect(chip).toContain('border-radius:12px')
+    expect(chip).toContain('padding:0 10px')
+    expect(chip, '胶囊宽度不因悬停变化 ⇒ 80px 下限').toContain('min-width:80px')
+    expect(chip, '上限 170px（标题超了渐隐，不换行）').toContain('max-width:170px')
+    expect(chip).toContain('font-size:13px')
+    expect(chip).toContain('color:var(--daluo-alias-label-secondary)')
+    const cur = ruleOf('.docktab.cur')
+    expect(cur, 'dsh .tabActive 的 tag 填充').toContain('background:var(--daluo-alias-markdown-tag)')
+    expect(cur).toContain('color:var(--daluo-alias-label-primary)')
+    // 标题超宽尾 16px 渐隐（dsh TabTitle 的 data-dockkit-tab-clipped）
+    const clip = ruleIn(css, '.docktabtitle[data-clipped]')
+    expect(clip).toContain('mask-image')
+    expect(UI_JS, '是否渐隐量的是真宽度（布局后跑）').toContain('if (n.scrollWidth > n.clientWidth) n.setAttribute(\'data-clipped\', \'\')')
+  })
+
+  it('★ 关闭钮不在流里（20px 圆、悬停或当前才现）；唯一不可关的标签是「标签」不是「选择」', () => {
+    const x = ruleOf('.dockx')
+    expect(x, 'dsh .tabClose：绝对定位在胶囊尾部 4px').toContain('position:absolute')
+    expect(x).toContain('top:4px')
+    expect(x).toContain('right:4px')
+    expect(x).toContain('width:20px')
+    expect(x).toContain('height:20px')
+    expect(x, '常态不显示').toContain('opacity:0')
+    expect(x, '隐藏即不可点（否则按到尾部 20px 会误关）').toContain('pointer-events:none')
+    const shown = ruleIn(css, '.docktab:hover .dockx,.docktab:focus-within .dockx,.docktab.cur .dockx')
+    expect(shown).toContain('opacity:1')
+    expect(shown).toContain('pointer-events:auto')
+    // 安静档（dsh .tabQuiet）：无胶囊、无悬停底、标题不给关闭钮让位
+    expect(ruleOf('.docktab.quiet,.docktab.quiet:hover')).toContain('background:transparent')
+    expect(ruleOf('.docktab.quiet .docktabtitle')).toContain('mask-image:none')
+  })
+
+  it('★ 引导页：罗盘 56 + 入口胶囊 380×56（圆角 24 / 0.5px border-l4）+ 至多四条带描述', () => {
+    const guide = ruleOf('.guide')
+    expect(guide).toContain('gap:14px')
+    expect(guide).toContain('align-items:center')
+    expect(guide).toContain('justify-content:center')
+    expect(guide).toContain('min-height:100%')
+    expect(guide).toContain('padding:0 24px')
+    expect(ruleOf('.guide::after'), 'dsh 的空档：短引导也要往上抬 10%').toContain('flex:0 1 10%')
+    const hero = ruleOf('.guidehero')
+    expect(hero).toContain('margin-bottom:16px')
+    expect(hero, 'dsh .hero 的纯灰静态档（蓝调在这个尺寸上会偏色）').toContain('color:var(--daluo-static-neutral-200)')
+    const entry = ruleOf('.guideentry')
+    expect(entry).toContain('width:380px')
+    expect(entry).toContain('max-width:100%')
+    expect(entry).toContain('min-height:56px')
+    expect(entry).toContain('padding:14px 20px')
+    expect(entry).toContain('border-radius:24px')
+    expect(entry).toContain('border:0.5px solid var(--daluo-alias-border-l4)')
+    expect(entry).toContain('background:var(--daluo-alias-bg-layer-1)')
+    expect(ruleOf('.guidetitle')).toContain('font-size:15px')
+    expect(ruleOf('.guidetext')).toContain('gap:3px')
+    expect(ruleOf('.guidedesc')).toContain('color:var(--daluo-alias-label-caption)')
+    // 结构：罗盘 56 + 图标尺寸随描述档切换（dsh：size = 有描述 ? 26 : 22）
+    expect(UI_JS).toContain('compassGlyph(56)')
+    expect(UI_JS).toContain('var size = described ? 26 : 22')
+  })
+
+  it('★ 标签表规则跑真输入：页类型去重 / 资源按地址 reveal / 引导单独留着不可关 / 关到最后一枚收起', () => {
+    const start = UI_JS.indexOf('/* dock-core:start')
+    const end = UI_JS.indexOf('/* dock-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    expect(UI_JS.indexOf('/* dock-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* dock-core:start'))
+    const src = UI_JS.slice(start, end)
+    const core = new Function(`${src}\nreturn { dockIndexOf: dockIndexOf, dockOpen: dockOpen, dockInsertAt: dockInsertAt, dockCanClose: dockCanClose, dockClose: dockClose, dockNeighbor: dockNeighbor, dockReplace: dockReplace, guideShowsDesc: guideShowsDesc, GUIDE_KIND: GUIDE_KIND }`)() as {
+      dockIndexOf: (t: { kind: string; address: string }[], kind: string, address: string) => number
+      dockOpen: (t: unknown[], tab: unknown) => unknown[]
+      dockInsertAt: (t: unknown[], i: number, tab: unknown) => unknown[]
+      dockCanClose: (t: { id: string; kind: string }[], id: string) => boolean
+      dockClose: (t: { id: string; kind: string }[], id: string, cur: string) => { tabs: { id: string }[]; cur: string; collapse: boolean }
+      dockNeighbor: (t: { id: string }[], id: string, step: number) => string
+      dockReplace: (t: unknown[], id: string, tab: unknown) => unknown[]
+      guideShowsDesc: (n: number) => boolean
+    }
+    const guide = { id: 'g', kind: 'guide', address: '', title: '引导' }
+    const files = { id: 'f', kind: 'files', address: '', title: '工作区文件' }
+    const aTs = { id: 'p1', kind: 'preview', address: 'a.ts', title: 'a.ts' }
+    const bTs = { id: 'p2', kind: 'preview', address: 'b.ts', title: 'b.ts' }
+
+    // ① 页类型去重：同一类型再开一次 = **同一张表**（调用方只会去聚焦它）
+    const one = [files]
+    expect(core.dockOpen(one, { id: 'x', kind: 'files', address: '', title: 'x' })).toBe(one)
+    expect(core.dockIndexOf(one, 'files', '')).toBe(0)
+    // ② 资源按地址 reveal：同路径不开第二份，不同路径才加一枚
+    expect(core.dockOpen([aTs], { id: 'y', kind: 'preview', address: 'a.ts', title: 'a.ts' })).toHaveLength(1)
+    expect(core.dockOpen([aTs], { id: 'y', kind: 'preview', address: 'b.ts', title: 'b.ts' })).toHaveLength(2)
+    // ③ 引导页单独留着时不可关（它是这栏的兜底页）；旁边还有别人时就能关
+    expect(core.dockCanClose([guide], 'g'), '单独留着 ⇒ 关不掉').toBe(false)
+    expect(core.dockCanClose([guide, files], 'g'), '还有别的页 ⇒ 能关').toBe(true)
+    expect(core.dockCanClose([files], 'f'), '不可关的规则只点名引导页').toBe(true)
+    expect(core.dockCanClose([guide], '不存在')).toBe(false)
+    // ④ 关当前标签：焦点落到右邻；没有右邻就左邻；不是当前的那枚被关则焦点不动
+    const three = [files, aTs, bTs]
+    expect(core.dockClose(three, 'p1', 'p1')).toEqual({ tabs: [files, bTs], cur: 'p2', collapse: false })
+    expect(core.dockClose(three, 'p2', 'p2')).toEqual({ tabs: [files, aTs], cur: 'p1', collapse: false })
+    expect(core.dockClose(three, 'f', 'p1'), '关的不是当前那枚').toEqual({ tabs: [aTs, bTs], cur: 'p1', collapse: false })
+    // ⑤ 关到最后一枚 ⇒ 收起（空栏不留：dsh 的 closeTab 同义）
+    expect(core.dockClose([files], 'f', 'f')).toEqual({ tabs: [], cur: '', collapse: true })
+    expect(core.dockClose(three, '不存在', 'p1')).toEqual({ tabs: three, cur: 'p1', collapse: false })
+    // 键盘：到头上绕回另一头
+    expect(core.dockNeighbor(three, 'p2', 1)).toBe('f')
+    expect(core.dockNeighbor(three, 'f', -1)).toBe('p2')
+    // 引导页那道门：新页**占引导那一格**，引导同时走（dsh 的 replaceTab：opens in this tab's place and
+    // closes this tab in the same step）——只插不删会让两枚并存（活体抓到过）
+    expect(core.dockReplace([guide, files], 'g', aTs)).toEqual([aTs, files])
+    expect(core.dockReplace([files, guide], 'g', aTs), '占的是引导那一格（不是表尾）').toEqual([files, aTs])
+    expect(core.dockReplace([files], '不存在', aTs), '没这枚就当普通插入').toEqual([files, aTs])
+    expect(core.dockInsertAt([files, bTs], 0, aTs)).toEqual([aTs, files, bTs])
+    expect(core.dockInsertAt([files], 9, aTs), '越界夹进表尾').toEqual([files, aTs])
+    // 至多四条带描述（dsh MAX_DESCRIBED_ENTRIES = 4）
+    expect(core.guideShowsDesc(1)).toBe(true)
+    expect(core.guideShowsDesc(4)).toBe(true)
+    expect(core.guideShowsDesc(5)).toBe(false)
+  })
+
+  it('★ 接线：三类页模板 + 注册表驱动 + 引导是「门」（占它的位置开）+ ＋ 菜单与全屏', () => {
+    // 页模板：一类一份（页是克隆出来的，页内一律 class ⇒ 不会撞 id）
+    expect(html).toContain('<template id="tpl-files">')
+    expect(html).toContain('<template id="tpl-preview">')
+    expect(html).toContain('<template id="tpl-guide">')
+    expect(UI_JS, '克隆模板').toContain('document.importNode($(id).content, true)')
+    // 注册表驱动（加一个类型 = 加一条，不动引擎）
+    expect(UI_JS).toContain('var DOCK_KINDS = [')
+    expect(UI_JS).toContain("{ kind: 'preview', kindTitle: '文本预览', desc: '', page: false, make: makePreviewPage }")
+    expect(UI_JS, '引导页的门 = 不认地址 + 带描述 + 不是引导自己').toContain("return KINDS.filter(function (k) { return k.page && k.desc !== '' && k.kind !== GUIDE_KIND })".replace('KINDS', 'DOCK_KINDS'))
+    // 引导是门：点它 = 在**引导那一格**开那个类型
+    expect(UI_JS).toContain("openDockTab(k.kind, '', k.kindTitle, { replace: tab.id })")
+    // 资源按地址开预览（点树行/搜索结果/看文件都走它）
+    expect(UI_JS).toContain("var tab = openDockTab('preview', rel, rel.slice(rel.lastIndexOf('/') + 1))")
+    // 预览内容**只有一个加载点**（openPreview → openFile）：两处都拉一次会让正文画两遍（活体抓到过）
+    expect(UI_JS).toContain('openFile(rel, dockPages[tab.id], opts)')
+    expect(UI_JS, 'makePreviewPage 只搭骨架，不拉内容').not.toContain('openFile(tab.address, made)')
+    // 收起/全屏/＋ 三个控制钮（dsh 的 .stripChrome）
+    expect(UI_JS, '空栏展开要种兜底页（条件写成 !off 的话第一次展开是空白栏——活体抓到过）').toContain('if (off && dockTabs.length === 0) seedDock()')
+    expect(UI_JS).toContain("$('dock-collapse').onclick = function () { setDock(false) }")
+    expect(UI_JS).toContain("$('dock-full').onclick = function () { setDockFull(!dockFull) }")
+    expect(UI_JS, '全屏 = 推走对话区，左栏留着（dsh 的 push 模式）').toContain("document.documentElement.style.setProperty('--dock-w', 'calc(100vw - 56px)')")
+    expect(UI_JS).toContain("$('dock-add').onclick = function (e) { e.stopPropagation(); openDockMenu() }")
+    expect(UI_JS, '＋ 菜单是类型表').toContain('function renderDockMenu()')
+    // ＋ 菜单落点：视口坐标 + 右缘夹取（纯函数，真输入）
+    const mStart = UI_JS.indexOf('/* dock-menu-core:start')
+    const mEnd = UI_JS.indexOf('/* dock-menu-core:end */')
+    const mCore = new Function(`${UI_JS.slice(mStart, mEnd)}\nreturn { dockMenuPos: dockMenuPos }`)() as {
+      dockMenuPos: (r: { left: number; bottom: number }, w: number, vw: number) => { left: number; top: number }
+    }
+    expect(mCore.dockMenuPos({ left: 100, bottom: 30 }, 180, 1600)).toEqual({ left: 100, top: 36 })
+    expect(mCore.dockMenuPos({ left: 1500, bottom: 30 }, 180, 1600), '右边越界就贴右缘').toEqual({ left: 1412, top: 36 })
+    expect(mCore.dockMenuPos({ left: -20, bottom: 30 }, 180, 1600), '左越界贴 0').toEqual({ left: 0, top: 36 })
+    expect(ruleOf('.dockmenu'), '菜单是 fixed（坐标就是视口坐标）').toContain('position:fixed')
+    // 键盘：标签之间走 + 关（不能只有鼠标一条路）
+    expect(UI_JS).toContain("focusDockTab(dockNeighbor(dockTabs, tab.id, e.key === 'ArrowRight' ? 1 : -1))")
+    expect(UI_JS).toContain("if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeDockTab(tab.id) }")
+    expect(UI_JS, '当前标签是 roving tabindex 的那一个').toContain("chip.setAttribute('tabindex', cur ? '0' : '-1')")
+    expect(UI_JS, 'role=tab + aria-selected').toContain("chip.setAttribute('role', 'tab')")
+  })
+
+  describe('变异对照', () => {
+    it('关闭规则被放宽（引导页单独留着也能关）⇒ 规则判据必须红', () => {
+      const start = UI_JS.indexOf('/* dock-core:start')
+      const end = UI_JS.indexOf('/* dock-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("return !(tabs[at].kind === GUIDE_KIND && tabs.length === 1)", 'return true')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { dockCanClose: dockCanClose }`)() as { dockCanClose: (t: { id: string; kind: string }[], id: string) => boolean }
+      expect(core.dockCanClose([{ id: 'g', kind: 'guide' }], 'g'), '变异后引导页能关了 ⇒ 原判据会红').toBe(true)
+    })
+
+    it('reveal 语义被去掉（同地址也开第二份）⇒ 去重判据必须红', () => {
+      const start = UI_JS.indexOf('/* dock-core:start')
+      const end = UI_JS.indexOf('/* dock-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("if (address === '' || tabs[i].address === address) return i", "if (address === '' && tabs[i].address === '') return i")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { dockOpen: dockOpen }`)() as { dockOpen: (t: unknown[], tab: unknown) => unknown[] }
+      expect(core.dockOpen([{ id: 'p1', kind: 'preview', address: 'a.ts' }], { id: 'p2', kind: 'preview', address: 'a.ts' })).toHaveLength(2)
+    })
+
+    it('占位开退回「只插不删」⇒ 引导让位的判据必须红', () => {
+      const start = UI_JS.indexOf('/* dock-core:start')
+      const end = UI_JS.indexOf('/* dock-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace('    return tabs.slice(0, at).concat([tab], tabs.slice(at + 1))', '    return tabs.slice(0, at).concat([tab], tabs.slice(at))')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { dockReplace: dockReplace }`)() as { dockReplace: (t: unknown[], id: string, tab: unknown) => unknown[] }
+      const g = { id: 'g', kind: 'guide', address: '' }
+      const f = { id: 'f', kind: 'files', address: '' }
+      const p = { id: 'p', kind: 'preview', address: 'a.ts' }
+      expect(core.dockReplace([g, f], 'g', p), '变异后引导不让位 ⇒ 原判据会红').toHaveLength(3)
+    })
+
+    it('标签条按 content-box 抄成 28px ⇒ 38/28 这组数的判据必须红', () => {
+      const mutated = css.replace('.docktabs{display:flex;flex:none;gap:4px;align-items:center;height:38px;', '.docktabs{display:flex;flex:none;gap:4px;align-items:center;height:28px;')
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.docktabs')).toContain('height:28px')
+      expect(ruleOf('.docktabs'), '原规则是 38（border-box 下的同一组数）').toContain('height:38px')
+    })
   })
 })
