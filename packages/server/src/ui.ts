@@ -749,7 +749,11 @@ select.chip:hover{color:var(--fg)}
    原来的三层缩进树（回合→步→格）没有一处数据支撑它比平表更好看/更好用——同一份投影，改成平表。 */
 #stream.traj-mode{padding:0;gap:0}
 .trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1)}
-.trajtool{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:30px;padding:0 8px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12)}
+/* 轨迹工具栏：**一行、不折**（用户实测：窄列下四个投影按钮里的字各自换行成两行）。
+   两处一起：①所有子元素 nowrap；②搜索框可缩（flex 基准 18rem、下限 6rem），统计文字可省略。 */
+.trajtool{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;box-sizing:border-box;height:30px;padding:0 8px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12);white-space:nowrap}
+.trajtool .trajstat{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.trajtool .segbox,.trajtool .seg{flex:none;white-space:nowrap}
 /* 导轨（dsh TrajectoryTimeline.module.css）：**50px 高的三泳道缩略图**——左 44px 标签列
    （输入/模型/工具，10px、label-caption、右侧 0.5px 分隔），右侧轨道里每条事件画一根 **8px 高、
    圆角 1px、opacity .78** 的条，泳道间距 14px；回合边界一条 0.5px 竖线。
@@ -773,7 +777,7 @@ select.chip:hover{color:var(--fg)}
 .trajrow[data-focus="outside"]{opacity:.24}
 /* 就地展开的 IO 卡片**退场**（2026-09-17）：行内展开换成右侧详情面板（dsh 的 .details）——
    同一件事不留两套交互；「→ 对话」那个动作挪进详情面板头部。 */
-.trajsearch{box-sizing:border-box;width:18rem;height:22px;padding:0 6px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:6px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:var(--daluo-font-xxs-12)}
+.trajsearch{box-sizing:border-box;flex:0 1 18rem;min-width:6rem;height:22px;padding:0 6px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:6px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:var(--daluo-font-xxs-12)}
 /* ── 轨迹详情面板（逐条对 dsh 'ui-trajectory/src/client/TrajectoryTable.module.css' 的
    .details/.detailsHeader/.detailTabs，2026-09-17）：点一行 ⇒ 右侧开一张详情面板（不是就地展开）。
    面板 'clamp(320px,38%,440px)'、右侧至少给表留 280px、左缘 0.5px l2、bg-layer-1；
@@ -851,6 +855,9 @@ aside.collapsed .newSession .nslabel{max-width:0;display:none}
 aside.collapsed .panelRow{width:36px;height:36px;padding:0;justify-content:center}
 aside.collapsed .panelRow>span{display:none}
 aside.collapsed .regionArea{display:none}
+/* 「新会话」的加号**进圈**（dsh 的按钮是一枚圈里的字形 + 文字；我们原先是裸 ＋，并排看少一层结构）。 */
+.nsicon{display:grid;flex:none;place-items:center;width:20px;height:20px;border:1px solid var(--daluo-alias-border-l3);border-radius:50%;corner-shape:round;color:var(--daluo-alias-label-secondary)}
+
 /* 底部设置座（dsh .footArea/.settingsArea + .panelRow 行）：36px 行、8px 圆角、悬停底 */
 .footArea{flex:none;display:flex;flex-direction:column;margin-top:2px}
 .panelRow{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
@@ -1514,7 +1521,7 @@ body{background:var(--bg,#fff)}
        主题去设置、文件去会话头角部——控件跟着它的动作走，不挤一排。 -->
   <aside>
     <div class="logoRow"><span class="brand" title="大罗：三十三重天外天，九霄云外有神仙">${brandMarkSvg(20)}<b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
-    <button class="newSession" id="new-session">＋<span class="nslabel">新会话</span></button>
+    <button class="newSession" id="new-session"><span class="nsicon"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="nslabel">新会话</span></button>
     <div class="regionArea">
       <div class="wsSection"><span class="wsSectionLabel">工作区</span><div class="wsSectionActions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
       <div id="wsmenu" class="wsmenu" hidden></div>
@@ -1881,15 +1888,22 @@ export const UI_JS = `(function () {
   var queueItems = [] // 待发队列（/queue 的投影）
   var isRunning = false // 当前会话在跑吗——运行中发送=入队，不是 /chat（那会 409）
 
-  /** 相对时间（对齐 dsh 侧栏的 27d / 29d / 1mo 那种读法）。 */
+  /* age-core:start —— 纯函数区段：相对时间的六档（判据拿这段源码跑真输入）。 */
+  /**
+   * 相对时间（**逐字对 dsh ui-reference/src/client/locales.ts 的 time.* 六档**）：
+   * 刚刚 / {n}分钟 / {n}小时 / {n}天 / {n}个月 / {n}年。
+   * 改前我们写的是 4h / 1d / 2d（拉丁短单位）——与 dsh 并排看是两套读法（用户指出样式不像）。
+   */
   function age(ms) {
     var s = (Date.now() - ms) / 1000
     if (s < 90) return '刚刚'
-    if (s < 3600) return Math.round(s / 60) + 'm'
-    if (s < 86400) return Math.round(s / 3600) + 'h'
-    if (s < 2592000) return Math.round(s / 86400) + 'd'
-    return Math.round(s / 2592000) + 'mo'
+    if (s < 3600) return Math.round(s / 60) + '分钟'
+    if (s < 86400) return Math.round(s / 3600) + '小时'
+    if (s < 2592000) return Math.round(s / 86400) + '天'
+    if (s < 31536000) return Math.round(s / 2592000) + '个月'
+    return Math.round(s / 31536000) + '年'
   }
+  /* age-core:end */
 
   function el(tag, cls, text) {
     var n = document.createElement(tag)
@@ -5611,6 +5625,25 @@ export const UI_JS = `(function () {
   function tplPage(id) {
     return document.importNode($(id).content, true).firstElementChild
   }
+  /**
+   * **类型字形**（对齐 dsh：每个标签类型自带一枚图标，芯片与引导页都用它）。
+   * 改前我们的引导页给每个类型都画了同一张彩色文件夹（终端的卡片上也是文件夹——一眼假）。
+   */
+  function dockKindGlyph(kind, size) {
+    if (kind === 'terminal') {
+      return mkSvg('<rect x="1.6" y="2.4" width="12.8" height="11.2" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.4 6.4l2 1.8-2 1.8M8.6 10.4h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>', size, '0 0 16 16')
+    }
+    if (kind === 'git' || kind === 'diff') {
+      return mkSvg('<circle cx="4.6" cy="3.6" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.6" cy="12.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11.4" cy="8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.6 5.3v5.4M6.3 9.6c2.6 0 3.4-1.6 3.4-1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>', size, '0 0 16 16')
+    }
+    if (kind === 'guide') return compassGlyph(size)
+    // 文件与预览：上游是「彩色文件夹」（files 类型的芯片标题就是它）
+    var folder = svgIcon('', true)
+    folder.setAttribute('width', String(size))
+    folder.setAttribute('height', String(size))
+    return folder
+  }
+
   /** 小 SVG 工厂（与 svgIcon 同路：DOMParser 建，不拼 HTML 字符串）。 */
   function mkSvg(inner, size, viewBox) {
     var NS = 'http' + '://www.w3.org/2000/svg'
@@ -5704,6 +5737,10 @@ export const UI_JS = `(function () {
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeDockTab(tab.id) }
     }
     var title = el('span', 'docktabtitle')
+    // **芯片标题带类型字形**（dsh ui-sidebar-files/src/client/FilesTitle.tsx：folder 图标 + 标签；
+    // 上游那条 .tabTitle 的 5px 间距就是给这个字形留的位）。改前我们的芯片是纯文字。
+    var glyph = dockKindGlyph(tab.kind, 16)
+    if (glyph !== null) title.appendChild(glyph)
     title.appendChild(el('span', '', tab.title))
     chip.appendChild(title)
     if (closable) {
@@ -5720,7 +5757,8 @@ export const UI_JS = `(function () {
       量的是**真宽度**，所以要在布局之后跑；收起状态下量不到就不标（展开时会再跑一次）。 */
   function paintChipClips() {
     ;[].forEach.call(document.querySelectorAll('#dockstrip .docktabtitle'), function (n) {
-      if (n.scrollWidth > n.clientWidth) n.setAttribute('data-clipped', '')
+      // dsh TabTitle 的 markClipped 容差：**超出一个整像素**才算被裁（亚像素宽度不算）
+      if (n.scrollWidth > n.clientWidth + 1) n.setAttribute('data-clipped', '')
       else n.removeAttribute('data-clipped')
     })
   }
@@ -6273,11 +6311,8 @@ export const UI_JS = `(function () {
       btn.type = 'button'
       btn.setAttribute('data-kind', k.kind)
       var icon = el('span', 'guideicon')
-      var glyph = svgIcon('', true) // 类型自己的那张彩色文件夹
       var size = described ? 26 : 22 // 带描述时图标大一档（dsh：size={description === undefined ? 22 : 26}）
-      glyph.setAttribute('width', String(size))
-      glyph.setAttribute('height', String(size))
-      icon.appendChild(glyph)
+      icon.appendChild(dockKindGlyph(k.kind, size)) // **类型自己的字形**（不是一律文件夹）
       btn.appendChild(icon)
       var text = el('span', 'guidetext')
       text.appendChild(el('span', 'guidetitle', k.kindTitle))
