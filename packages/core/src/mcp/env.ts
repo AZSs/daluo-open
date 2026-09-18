@@ -3,7 +3,9 @@
  * 与 lsp/env.ts 的「整段放弃」**有意识区分**：多 server 语义下一条坏不应杀全——逐条校验，
  * 坏项进 issues（产品 helper warn 跳过），好项保留。env 缺省/坏 JSON/非数组 → undefined（特性关）。
  * item：{ name(必填, ^[A-Za-z0-9_-]{1,32}$), transport?('stdio'|'http', 缺省 stdio),
- *         stdio→command(必填); http→url(必填 http(s)); headers?, timeoutMs? }。未知键忽略。
+ *         stdio→command(必填); http→url(必填 http(s)); headers?, timeoutMs?, effects? }。未知键忽略。
+ * `effects`（副作用档，spec/mcp-client.md 演进节）：`none|local|world`，**缺省 world（fail-closed）**——
+ * 没声明能力的 server 按「可能动世界」处理；非法值进 issues（与其他字段同一处置）。
  */
 import type { McpServerConfig } from './client.ts'
 import type { McpHttpConfig } from './http.ts'
@@ -63,7 +65,19 @@ export function parseMcpServersEnv(
     if (hasCommand && hasUrl) return pushIssue('command 与 url 同时提供（须二选一）')
     if (hasUrl && transport !== 'http') return pushIssue('给 url 但 transport 非 http')
     if (hasCommand && transport !== 'stdio') return pushIssue('给 command 但 transport 非 stdio')
-    const common = { serverName: name } as { serverName: string; timeoutMs?: number }
+    // 副作用档：缺省 world（见 McpToolEffects）；给了非法值就按坏项处置（不静默当缺省）
+    let effects: 'none' | 'local' | 'world' | undefined
+    if (it.effects !== undefined) {
+      if (it.effects !== 'none' && it.effects !== 'local' && it.effects !== 'world') {
+        return pushIssue(`effects 未知（none|local|world）：${String(it.effects)}`)
+      }
+      effects = it.effects
+    }
+    const common = { serverName: name, ...(effects === undefined ? {} : { effects }) } as {
+      serverName: string
+      effects?: 'none' | 'local' | 'world'
+      timeoutMs?: number
+    }
     if (typeof it.timeoutMs === 'number' && Number.isFinite(it.timeoutMs) && it.timeoutMs > 0) {
       common.timeoutMs = it.timeoutMs
     }

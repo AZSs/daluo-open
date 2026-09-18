@@ -6,7 +6,7 @@
  * 错误语义：协议/调用 error → {kind:'error',message}（回 LLM 决策）。
  */
 import type { Tool } from '../agent/tool.ts'
-import { McpStdioClient, type McpRpcClient, type McpServerConfig, type McpToolDecl } from './client.ts'
+import { McpStdioClient, type McpRpcClient, type McpServerConfig, type McpToolDecl, type McpToolEffects } from './client.ts'
 import { McpHttpClient, type McpHttpConfig } from './http.ts'
 
 export interface McpServerHandle {
@@ -31,7 +31,7 @@ export async function connectMcpServer(
   }
   // 命名空间只在显式 serverName 时生效（mcp__<serverName>__<tool>）——
   // 缺省单 server 连接保 raw 名（C2 兼容）；产品多 server 装配由 env 的 name 传 serverName。
-  const tools = decls.map((decl) => mcpTool(client, decl, config.serverName))
+  const tools = decls.map((decl) => mcpTool(client, decl, config.serverName, config.effects))
   return {
     tools,
     close: () => client.close(),
@@ -42,11 +42,15 @@ export async function connectMcpServer(
  * 单工具包装。name = serverName ? `mcp__<serverName>__<decl.name>` : decl.name。
  * description 用 raw decl.name（LLM 已从 function name 见 mcp__x__y，避免描述重复超长名）。
  */
-export function mcpTool(client: McpRpcClient, decl: McpToolDecl, serverName?: string): Tool {
+export function mcpTool(client: McpRpcClient, decl: McpToolDecl, serverName?: string, effects?: McpToolEffects): Tool {
   const name = serverName ? `mcp__${serverName}__${decl.name}` : decl.name
+  // 不透明能力的唯一可信来源是装配方的声明：**缺省按 world（fail-closed）**，见 McpToolEffects。
+  const declared: McpToolEffects = effects ?? 'world'
   return {
     name,
-    readOnly: false,
+    readOnly: declared === 'none',
+    // world ⇒ 受 profile 档位约束（受限档 ask、plan deny）——与 web_fetch 同一条门
+    ...(declared === 'world' ? { external: true } : {}),
     description:
       decl.description ?? `调用 MCP 服务器工具 ${decl.name}（参数 schema 见 parameters）。`,
     parameters: (decl.inputSchema as Record<string, unknown> | undefined) ?? {

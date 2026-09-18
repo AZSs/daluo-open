@@ -2998,3 +2998,16 @@ dsh 上次就栽在快照旧了（computer use 那件事）。
   参数面无 push）。`npm run check` = **2484 passed / 7 skipped**。
 - **活体**（真 `daluo run`）：提交 `944300f` 只含 `mine-a.txt`；同会话写的 `mine-b.txt` 留在工作区；
   用户自己的 `user-own.txt` **仍是未跟踪**；提交它被拒且拒话里带真实归属清单。
+
+## ② 落地：MCP 的 per-server 副作用档（桌面控制的门）——2026-09-18
+
+用户「推送，继续」后按建议顺序做的第一件。落 `spec/mcp-client.md` 演进节 + 决策 6 后面的那条改判。
+
+- **缺口**：MCP 工具此前**完全不受 policy 档位约束**（Out of Scope 的理由是「副作用在远端」）——
+  但 **computer use 的副作用就在本机**，那条理由不成立。
+- **修法**：`DALUO_MCP_SERVERS` 每条可写 `effects: none|local|world`；工具层只把它映射成
+  **既有的** `readOnly`/`external` 两个字段，门还是 policy 那一条（不新开判定）。
+  **缺省 `world`（fail-closed）**：不透明能力没声明就按「可能动世界」；非法值进 issues。
+- 判据 5 条（env 2 + mcp 3，含**真 createPolicy 三档 × plan 组合**与变异对照）。
+  `npm run check` = **2489 passed / 7 skipped**。
+- **仍未做**：MCP 工具的可见性档（我们只有 allow/ask/deny）；桌面控制的原生 provider。

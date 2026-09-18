@@ -44,7 +44,9 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
 - OAuth/PKCE 流程（RFC8414 需真 IdP——config 静态 headers/Bearer 覆盖 v1，401 给清晰错不崩）。
 - tools/list 的 schema 复杂类型完整映射（array/enum/嵌套 object 超集 v1 未映射——inputSchema 子集被 parametersToZod 宽松兼容）；server→client 主动 request；notifications（无 id POST）v1 不做；旧版 HTTP+SSE（GET /sse + POST /messages，已被 streamable-http 取代）。
 - daluo Tool 的 `maxResultSizeChars`：MCP 大结果走 dispatch 结果预算默认（50k）落盘 stub，无需 server 声明。
-- 远端 MCP 工具副作用不过 OS 沙箱 **也不经权限 ask/deny gate**（policy 只管 bash/文件路径工具；MCP 工具调用原样放行）——副作用发生在远端 server，信任完全由**装配方承担**（用户显式配该 server 即意图信任）；后续可做 per-server 信任档。
+- ~~远端 MCP 工具副作用不过 OS 沙箱 **也不经权限 ask/deny gate** …后续可做 per-server 信任档。~~
+  **2026-09-18 补上了那个「后续」**：per-server **副作用档** `effects: none|local|world`（见演进节）。
+  留着的边界：仍**不过 OS 沙箱**（MCP 的副作用发生在我们管不到的进程里，沙箱是 spawn 面的东西）。
 
 ## 演进：remote Streamable HTTP + 产品多 server 装配（2026-09-09）
 
@@ -107,3 +109,28 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
 **决定本片先做哪一件**：只做**「非文本块不静默」**（决策 6 的改判，已落地 + 判据 + 变异）——
 它不依赖上面任何未决项、是所有路线的共同前置（无论走 MCP 还是原生 SDK、无论模型看不看得到图，
 **丢了不说**都是错的）。其余四件按决策顺序留给用户拍板（见 `TODO.md` 同一片）。
+
+## 演进：per-server 副作用档 `effects`——桌面控制的那扇门（2026-09-18）
+
+> 起因：computer use 那一轮的取源里冒出一条安全事实——**MCP 工具此前完全不受 policy 档位约束**
+> （上面那条 Out of Scope 的理由是「副作用发生在远端 server」）。而 computer use 的副作用
+> **就在本机**（驱动桌面、点你的窗口），那条旧理由直接不成立。用户拍板「按建议做」的顺序里这是第一件。
+
+- **声明面**：`DALUO_MCP_SERVERS` 的每条 server 可写 `effects`：
+  - `none` = 纯查询 ⇒ 工具映射成 `readOnly: true`（受限档不被打扰）；
+  - `local` = 只在本机改东西 ⇒ 与内建写类工具同待遇（**不过** `external` 门）；
+  - `world` = 跨出这台机器，或**驱动本机桌面** ⇒ 工具映射成 `external: true` ⇒ **复用 policy 已有的
+    那条 external 门**：受限档（read-only/workspace）**ask**、plan 模式 **deny**。
+- **缺省 `world`（fail-closed）**：MCP 工具是**不透明能力**（参数面与行为都归 server），
+  所以唯一可信来源是装配方的声明；**没声明就按「可能动世界」处理**。
+  反过来（缺省不问）会让「配了一个桌面控制 server」在受限档里**悄悄全权可用**——正是这条门要防的。
+  本仓缺省档是 `danger-full`，所以缺省行为对多数用法不变；**受限档会多出一次 ask**，那是要的。
+- **非法 `effects` 值按坏项处置**（进 issues、跳过该 server），不静默当缺省——同其他字段的处置。
+- **不新开判定**：只在 `mcpTool` 里把声明映射成 `readOnly`/`external` 两个**既有**字段，
+  门本身还是 policy 那一条（判据里用真 `createPolicy` 走一遍三档 × plan 的组合）。
+- **判据**（`env.test.ts` 2 条 + `mcp.test.ts` 3 条）：三种值透传 / 缺省不带字段 / 非法值进 issues；
+  映射四例（缺省=world、world、local、none）；**真过 policy**：world 在 workspace/read-only ask、
+  danger-full allow、plan deny，local/none 不受该门；**变异对照**（把 `external` 抹掉 ⇒ 受限档从
+  ask 变 allow，即修复前那副样子）。
+- **仍未做**（②，触发条件）：MCP 工具的**可见性**档（dsh/codex 都有「某档才挂某工具」的可见性门，
+  我们只有 allow/ask/deny）；以及把桌面控制接上原生 provider（见 computer use 演进节）。

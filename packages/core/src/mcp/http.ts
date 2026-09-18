@@ -6,7 +6,7 @@
  * fetch 注入（对齐 LlmClient.doFetch 先例，测试注入用）。每请求独立 POST + AbortController 超时。
  * 实现 McpRpcClient（与 McpStdioClient 同 seam）。
  */
-import { artifactSpec, mcpTextOfResult, type McpContentBlock, type McpRpcClient, type McpToolDecl } from './client.ts'
+import { artifactSpec, mcpTextOfResult, type McpContentBlock, type McpRpcClient, type McpToolDecl, type McpToolEffects } from './client.ts'
 
 export interface McpHttpConfig {
   /** 非文本内容块（截图）的落盘目录（缺省不落盘，只注明）。语义同 stdio 配置。 */
@@ -15,6 +15,8 @@ export interface McpHttpConfig {
   imageMaxCount?: number
   /** 单次调用落盘图片合计字节上限（缺省见 blocks.ts）。 */
   imageMaxBytes?: number
+  /** 副作用档（缺省 `world`，见 client.ts 的 McpToolEffects）。 */
+  effects?: McpToolEffects
   transport: 'http'
   /** streamable-http endpoint（POST 全 JSON-RPC）。 */
   url: string

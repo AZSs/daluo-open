@@ -31,7 +31,25 @@ export interface McpServerConfig {
   imageMaxCount?: number
   /** 单次调用落盘图片合计字节上限（缺省见 blocks.ts）。 */
   imageMaxBytes?: number
+  /** 副作用档（缺省 `world`，见 McpToolEffects）。 */
+  effects?: McpToolEffects
 }
+
+/**
+ * 这个 MCP server 的**副作用档**（spec/mcp-client.md 演进节「per-server 信任档」）。
+ *
+ * MCP 工具对我们是**不透明能力**（参数面/行为都归 server），所以「它会不会动世界」只能由
+ * **装配方声明**——这就是那个声明。三种：
+ * - `none`：纯查询（只读）⇒ 按 `readOnly: true` 走（受限档不被打扰）；
+ * - `local`：只在本机改东西（本地索引/笔记类）⇒ 与内建写类工具同待遇（不受 `external` 门）；
+ * - `world`：跨出这台机器，或**驱动本机桌面**（computer use 就属于这类）⇒ 按 `external` 走：
+ *   受限档（read-only/workspace）**ask**，plan 模式 **deny**。
+ *
+ * **缺省是 `world`（fail-closed）**：没声明能力的 server 按「可能动世界」处理——
+ * 反过来（缺省不问）会让「配了一个桌面控制 server」在受限档里**悄悄全权可用**，
+ * 而那正是这条门要防的。危险档（本仓缺省档）行为不变。
+ */
+export type McpToolEffects = 'none' | 'local' | 'world'
 
 export interface McpToolDecl {
   name: string
