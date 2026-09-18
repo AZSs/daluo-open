@@ -323,15 +323,39 @@ describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => 
  */
 describe('工作区登记的卫生（自动登记不收临时目录 + 能移除）', () => {
   it('★ shouldAutoRegister：临时目录不收（含边界：/tmp 自己、同名前缀不误伤、非临时放行）', async () => {
-    const { shouldAutoRegister } = await import('../src/server.ts')
-    expect(shouldAutoRegister('/tmp/x', '/tmp')).toBe(false)
-    expect(shouldAutoRegister('/tmp', '/tmp')).toBe(false)
-    expect(shouldAutoRegister('/private/var/folders/zz/T/daluo-status-abc', '/private/var/folders/zz/T')).toBe(false)
+    const { shouldAutoRegister, tempRoots } = await import('../src/server.ts')
+    // 入参是**一组**临时根（`$TMPDIR` 与 `/tmp` 是两个不同的目录，见 tempRoots 的注释）
+    expect(shouldAutoRegister('/tmp/x', ['/tmp'])).toBe(false)
+    expect(shouldAutoRegister('/tmp', ['/tmp'])).toBe(false)
+    expect(shouldAutoRegister('/private/var/folders/zz/T/daluo-status-abc', ['/private/var/folders/zz/T'])).toBe(false)
+    // **2026-09-18 的缺口**：`$TMPDIR` 之下要拦，`/tmp` 之下也要拦（macOS 上这是两个目录）
+    expect(shouldAutoRegister('/private/tmp/daluo-dock-ws', ['/private/var/folders/zz/T', '/private/tmp']), '两个临时根都得拦').toBe(false)
     // **不许按前缀子串判**：/tmpfoo 不在 /tmp 里（差一个分隔符就是另一个目录）
-    expect(shouldAutoRegister('/tmpfoo/x', '/tmp')).toBe(true)
-    expect(shouldAutoRegister('/home/me/proj', '/tmp')).toBe(true)
-    // tmpRoot 取不到（realpath 失败）→ 放行：这条是**防污染**的便利，不该反过来拦住功能
+    expect(shouldAutoRegister('/tmpfoo/x', ['/tmp'])).toBe(true)
+    expect(shouldAutoRegister('/home/me/proj', ['/tmp'])).toBe(true)
+    // tmpRoots 取不到（realpath 失败）→ 放行：这条是**防污染**的便利，不该反过来拦住功能
     expect(shouldAutoRegister('/anywhere', undefined)).toBe(true)
+    // 真取一遍：本机真实临时目录里必须**同时**有 $TMPDIR 与 /tmp（否则上面那条只是喂进去的假形状）
+    const real = await tempRoots()
+    expect(real, 'tempRoots 必须真取到目录（空数组 = 整条规则静默失效）').not.toHaveLength(0)
+    expect(real.some((r) => r === '/private/tmp' || r === '/tmp'), 'macOS 的 /tmp（realpath 后 /private/tmp）必须在内').toBe(true)
+  })
+
+  it('★ 真跑：/tmp 下的 cwd ⇒ **不登记**（2026-09-18 补：事故样本只用过 mkdtemp/$TMPDIR，这里补上 /tmp 这个形状）', async () => {
+    const home = await tempHome()
+    // 关键：**绕开 tmpdir()**，直接在 /tmp 下建根（macOS 上它与 $TMPDIR 不是一个目录）
+    const dir = await realpath(await mkdtemp('/tmp/daluo-ws-guard-tmp-'))
+    dirs.push(dir)
+    expect(globalSettingsFile(), '隔离生效：设置落在临时 HOME').toContain(home)
+    const h = await startServer(dir)
+    try {
+      expect((await get(h, '/workspaces')).status).toBe(200)
+      expect((await get(h, '/sessions?grouped=1')).status).toBe(200)
+      const file = globalWorkspaceRegistryFile()
+      expect(existsSync(file), '/tmp 下的根被写进注册表了——正是本机实测攒下 4 条死根的那条路径').toBe(false)
+    } finally {
+      await h.close()
+    }
   })
 
   it('★ 真跑：临时目录当 cwd ⇒ **不登记**进注册表（注册表仍是空的）', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { SessionEvent } from '@daluo/core'
 import { uiHtml, UI_JS } from '../src/ui.ts'
 
 /**
@@ -2515,5 +2516,76 @@ describe('终端输入面：模式决定编码（DECCKM / 括号粘贴 / 鼠标�
       const core = new Function(`${mutated}\nreturn { keyBytes: keyBytes }`)() as { keyBytes: (e: unknown) => string | null }
       expect(core.keyBytes({ key: 'ArrowUp', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true })).toBe('\u001b[A')
     })
+  })
+})
+
+/**
+ * 会话头的**模式指示**（2026-09-18）：dsh 那枚「标准模式」是**智能体预设的名字**（ui-agent-preset），
+ * 我们没有 preset 实体（③明确不做，触发条件=真引入 preset）⇒ **不画假芯片**；
+ * 这里给的是我们真有的那个模式：**计划模式**（来自日志里最后一条 `plan/mode`，单一来源）。
+ *
+ * **判据为什么是回放而不是字符串匹配**（2026-09-18 当天踩到的坑，记下来）：
+ * 第一版判据只断言「源码里有那几行」（`.toContain("planModeOn = ev.planMode === true")`）——
+ * 全绿，但那段代码同时**挂在 `policy/profile` 分支里面**（永远进不去）+ **读的字段名是错的**
+ * （契约是 `{ active }`，不是 `planMode`）。于是芯片永远不亮、`metaOf` 永远报「关」，而 139 条判据全绿。
+ * 现在改成：**用 core 自己的 `SessionEvent` 解析出真事件对象**，喂进 UI 切出来的纯函数，断言显示态。
+ * 字段名一旦对不上（改回 `planMode`、或上游把 `active` 改名），这里立刻红。
+ */
+describe('会话头：计划模式指示（真状态，不是 dsh 那枚预设名芯片）', () => {
+  it('★ 判据 13：用 core 的 SessionEvent 真事件回放——开着亮、关掉灭、last-wins、无关事件不动', () => {
+    const start = UI_JS.indexOf('/* plan-chip-core:start')
+    expect(UI_JS.indexOf('/* plan-chip-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* plan-chip-core:start'))
+    const end = UI_JS.indexOf('/* plan-chip-core:end */')
+    expect(end).toBeGreaterThan(start)
+    const src = UI_JS.slice(start, end)
+    expect(src.length, '切出来的必须是真源码（不是空串）').toBeGreaterThan(200)
+    const load = (code: string) => new Function(`${code}\nreturn planChipNext`)() as (prev: boolean, ev: unknown) => boolean
+    const next = load(src)
+
+    // 事件从 **core 的契约**造（不是手写对象）：`active` 一旦改名，这里构造就失败 ⇒ 红
+    const evOf = (o: Record<string, unknown>) => SessionEvent.parse({
+      sessionId: 's1', seq: 1, ts: '2026-09-18T00:00:00.000Z', type: 'plan/mode', ...o,
+    })
+    const on = evOf({ active: true })
+    const off = evOf({ active: false })
+    expect((on as { active?: unknown }).active, '自检：真解析出的字段就叫 active').toBe(true)
+
+    expect(next(false, on), '进计划模式 ⇒ 亮').toBe(true)
+    expect(next(true, off), '交出计划（退出）⇒ 灭').toBe(false)
+    expect(next(true, { type: 'todo/update', todos: [] }), '无关事件不改显示态（last-wins，只有 plan/mode 说了算）').toBe(true)
+    expect(next(false, undefined), '没有事件时不亮').toBe(false)
+    // **阳性对照**：这条断言必须能红——真事件开着时若结果还是 false，说明在读别的字段
+    expect(next(false, on)).not.toBe(false)
+
+    // 变异对照：把字段读回今天踩过的那个错名字 ⇒ 必须红（证明这段判据真的看得见字段名）
+    const mutated = src.replace('ev.active === true', 'ev.planMode === true')
+    expect(mutated, '变异锚点必须命中（锚点会随重构静默失配）').not.toBe(src)
+    const wrong = load(mutated)
+    expect(wrong(false, on), '读错字段 ⇒ 真事件也点不亮（这正是修复前 139 条判据全绿的状态）').toBe(false)
+  })
+
+  it('★ 显示态接到真芯片上：走 hidden、换会话复位；它是**指示**不是按钮', () => {
+    expect(html, '骨架里带着 hidden（初态不显示）').toMatch(/id="planchip"[^>]*hidden/)
+    expect(UI_JS, '只按状态显示').toContain("$('planchip').hidden = planModeOn !== true")
+    expect(UI_JS, '换会话复位（上一场的开着/关着不能带过来）').toContain('planModeOn = false; renderPlanChip()')
+    // 分支归属：plan/mode 必须**自己一条分支**——今天那版嵌在 policy/profile 里，是永远进不去的死代码
+    expect(UI_JS, '分支归属：plan/mode 自己一条分支（嵌在别的分支里就是永远进不去的死代码）')
+      .toMatch(/if \(ev\.type === 'plan\/mode'\) \{\n\s+planModeOn = planChipNext\(planModeOn, ev\)/)
+    // **不是按钮**：骨架里是 span（没有 onclick、没有 aria-haspopup）——真状态纯指示，假 affordance 不做
+    expect(html).toMatch(/<span class="branchchip planchip" id="planchip"/)
+    expect(UI_JS, '没有给它挂点击').not.toContain("$('planchip').onclick")
+    const chip = ruleOf('.planchip')
+    expect(chip, '光标是默认（不是可点的样子）').toContain('cursor:default')
+    expect(chip, '底色走 warn 档的淡色（受限模式的提示）').toContain('var(--daluo-alias-state-warn-primary)')
+    // **要有可见文字**（2026-09-18 活体抓到）：第一版只有 title、正文是空串 ⇒ 用户看到的是一个
+    // **没有标签的橙色色块**。上面那些判据（含 `.toContain('计划模式')`）全绿——因为 title 里有这三个字。
+    // 判据必须落在**可见文本节点**上：开标签到闭标签之间那一段不能是空的。
+    // 取法用正则（`[^>]*` 走属性、`[^<]*` 取正文）——**别按键切**：`</span>` 的那个 `>` 在末尾，
+    // 按 '>' 切出来的段是「计划模式</span」这种没闭合的串（2026-09-18 我自己先踩了一次）。
+    const label = (html.match(/id="planchip"[^>]*>([^<]*)</)?.[1] ?? '').trim()
+    expect(label, '芯片正文必须是可见的字（空正文 = 无标签色块）').toBe('计划模式')
+    // 说明文案不许点名工具（工具名单一来源是 names.ts，硬编码会被 tool-names 结构门拦下）
+    const title = html.slice(html.indexOf('id="planchip"')).slice(0, 200)
+    expect(title, '不点名工具、也不假装网页里能切这个档').not.toContain('exit_plan_mode')
   })
 })

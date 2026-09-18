@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -144,5 +144,53 @@ describe('serveCompactBudget：客户声明的上下文窗口接线（spec/compa
   it('★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（与 run/chat/mcp 同一条 env 约定）', () => {
     expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' }))
       .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12 })
+  })
+})
+
+/**
+ * 计划模式档的接线（2026-09-18 补）：`DALUO_PLAN_MODE` 必须真的到达会话。
+ *
+ * **为什么单列一条**：此前 serve 只传了 `profile`、没传 `planMode` ⇒ server 落回 `?? 'auto'`，
+ * 「五入口同源接线」在 serve 这一口等于没有（env 不认、网页里也没开关 ⇒ 用户选不到这个档）。
+ * 判据**不走字符串匹配、也不只测一个纯函数**：真起服务 → 真 POST /chat → 读**会话日志**里有没有
+ * `plan/mode {active:true}`。字符串匹配看不见「值传下去但没生效」这类断线（判据全绿、行为是死的）。
+ */
+describe('DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true}', () => {
+  it('★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）', async () => {
+    const cwd = await tempDir()
+    // logFile 只能是**会话目录里的文件名**（服务端三道门：basename / 目录内 / 真 .jsonl），
+    // 传绝对路径会 400 —— 所以读的时候自己拼 `<cwd>/.daluo/sessions/<名字>`。
+    const run = async (env: Record<string, string | undefined>, name: string): Promise<string[]> => {
+      const { server, url, token } = await startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1', env })
+      try {
+        const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual' })
+        const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+        const res = await fetch(`${url}/chat`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+          body: JSON.stringify({ prompt: '只回一个字：好', logFile: name }),
+        })
+        expect(res.status, `POST /chat 应 2xx（得到 ${res.status}）`).toBeLessThan(300)
+        await res.text() // 等这条流结束 = 一轮跑完（append 带 fsync，读得到）
+        return (await readFile(join(cwd, '.daluo', 'sessions', name), 'utf8')).split('\n').filter((l) => l.trim() !== '')
+      } finally {
+        await stopServeServer(server)
+      }
+    }
+
+    const withPlan = await run({ DALUO_PLAN_MODE: 'always' }, 'plan-on.jsonl')
+    const types = withPlan.map((l) => JSON.parse(l).type as string)
+    expect(types, '自检：真跑出了事件（否则下面的断言是空集上恒真）').toContain('message/user')
+    expect(types, 'always ⇒ 进计划模式（plan/mode 落进日志，跨轮/重放一致）').toContain('plan/mode')
+    expect(JSON.parse(withPlan[types.indexOf('plan/mode')]!).active, '而且是**活跃**那条').toBe(true)
+
+    // 阳性对照：不设这个 env 时不落 plan/mode（否则上面那条可能只是「每轮都落」的恒真）
+    const without = await run({}, 'plan-off.jsonl')
+    expect(without.map((l) => JSON.parse(l).type as string), '缺省 auto + 这条琐碎 prompt ⇒ 不进计划模式').not.toContain('plan/mode')
+  }, 60_000)
+
+  it('★ 非法值 fail loud（静默兜底会让「我明明设了 off」变成查不出的悬案）', async () => {
+    const cwd = await tempDir()
+    await expect(startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1', env: { DALUO_PLAN_MODE: 'yes' } }))
+      .rejects.toThrow(/DALUO_PLAN_MODE/)
   })
 })
