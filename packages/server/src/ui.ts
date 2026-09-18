@@ -1071,6 +1071,11 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    位置与形态对齐 dsh 的 "System prompt"（它在会话顶部，不在设置里）。 */
 /* 「用其他应用打开」的候选菜单：与工作区菜单同皮（白底/0.5px 描边/8px 圆角），
    贴着那颗钮往下弹。**只在有清单时才出现那颗钮**（非 macOS 清单为空 ⇒ 整条动作不摆）。 */
+/* 会话头「更多」菜单：与侧栏行菜单同皮，按定位祖先（headerUtilities）落点 */
+.sessmenu.headmenu{position:absolute;z-index:13;min-width:12rem;right:auto;top:auto}
+/* 标题行内改名：**长得像标题**（不是显眼的输入框）——改名是一次就地编辑，不是表单 */
+.titlerename{font:inherit;color:var(--daluo-alias-label-primary);background:var(--daluo-alias-bg-module-platform);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;padding:2px 8px;min-width:12rem;outline:none}
+.titlerename:focus{border-color:var(--daluo-alias-label-secondary)}
 .appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
 .appmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
 .appmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
@@ -1398,6 +1403,8 @@ body{background:var(--bg,#fff)}
           <button class="iconButton" id="reveal" title="在文件管理器里显示这个工作区" aria-label="显示工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.8 4.2h4.4l1.2 1.6h6.8v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.2h6.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
           <button class="iconButton" id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.8" y="3" width="9" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.6 6.4L14 9.8l-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="appmenu" id="appmenu" role="menu" hidden></div>
+          <button class="iconButton" id="more" title="更多会话操作（重命名 / 分支 / 归档 / 删除）" aria-haspopup="menu" aria-expanded="false" aria-label="更多会话操作"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.6" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.4" cy="8" r="1.2" fill="currentColor"/></svg></button>
+          <div class="sessmenu headmenu" id="headmenu" role="menu" hidden></div>
           <button class="iconButton" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel" aria-label="工作区文件"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
@@ -2856,19 +2863,26 @@ export const UI_JS = `(function () {
    * **删除是不可逆的**（会话日志是唯一真相）——所以它要**两步**：先「删除」把这一项换成「确认删除」，
    * 再点才真发；两步之间点别处/按 Esc 就作废。
    */
-  function openRowMenu(row, meta) {
-    closeRowMenu()
-    var menu = el('div', 'sessmenu')
+  /**
+   * 会话级动作按钮组（**两处共用**：侧栏行菜单与会话头 ⋯，spec/web-ui.md 决策 52）。
+   *
+   * 为什么要抽出来：dsh 这两处**都有**（行悬停菜单 = rename/fork/reveal/archive；会话头 = Finder/Open in/More），
+   * 我们不照抄它的项，但必须**共用同一份动作构造**——两处各写一遍，改一处漏一处就会漂
+   * （本仓同族教训：lifecycle 校验散在入口会漂、菜单与侧栏列表只重画一处会不一致）。
+   * onRename 由调用方决定「在哪儿改名」：侧栏是行内输入框，会话头是标题行内输入框。
+   */
+  function sessionMenuButtons(meta, onRename) {
     var 改名 = el('button', '', '重命名')
-    改名.onclick = function (e) { e.stopPropagation(); closeRowMenu(); renameRow(row, meta) }
+    改名.onclick = function (e) { e.stopPropagation(); closeRowMenu(); onRename() }
     var 归档 = el('button', '', meta.archived === true ? '取回归档' : '归档')
     归档.onclick = function (e) {
       e.stopPropagation()
-      sessionOp(meta.name, meta.archived === true ? '/sessions/archive' : '/sessions/archive', { archived: meta.archived !== true })
+      sessionOp(meta.name, '/sessions/archive', { archived: meta.archived !== true })
     }
     var 删除 = el('button', 'danger', '删除')
     删除.onclick = function (e) {
       e.stopPropagation()
+      // **不可逆的操作要两步**（第一次点击只是「武装」，再点才发）
       if (删除.getAttribute('data-armed') !== '1') {
         删除.setAttribute('data-armed', '1')
         删除.textContent = '确认删除？（不可恢复）'
@@ -2892,10 +2906,13 @@ export const UI_JS = `(function () {
         })
         .catch(function (e) { note('分支没建成：' + e) })
     }
-    menu.appendChild(改名)
-    menu.appendChild(分支)
-    menu.appendChild(归档)
-    menu.appendChild(删除)
+    return [改名, 分支, 归档, 删除]
+  }
+
+  function openRowMenu(row, meta) {
+    closeRowMenu()
+    var menu = el('div', 'sessmenu')
+    sessionMenuButtons(meta, function () { renameRow(row, meta) }).forEach(function (b) { menu.appendChild(b) })
     menu.onclick = function (e) { e.stopPropagation() } // 菜单内点击不触发「点外面收起」
     row.classList.add('menuopen')
     row.appendChild(menu)
@@ -4708,6 +4725,66 @@ export const UI_JS = `(function () {
     })
   }
 
+  /**
+   * 会话头的「更多」菜单（spec/web-ui.md 决策 52）：把**已有的**会话级动作收到一处
+   *（重命名 / 分支 / 归档 / 删除）——不是新能力，dsh 也是侧栏行菜单与会话头 More 两处并存。
+   * 动作按钮**与侧栏行菜单共用** sessionMenuButtons（改一处不会漏另一处）；
+   * 改名落在标题行（跟侧栏那处落在行内输入框同一个思路：不弹原生 prompt）。
+   * 位置走 menuOffset（相对定位祖先）——第一版用视口坐标把菜单甩到屏幕外过。
+   */
+  function openHeaderMenu() {
+    var box = $('headmenu')
+    if (!box.hidden) { box.hidden = true; $('more').setAttribute('aria-expanded', 'false'); return }
+    if (current === null) return
+    var row = 当前行的按钮()
+    var meta = { name: current, title: titleOf[current], archived: row !== null && row.querySelector('.badge-archived') !== null }
+    box.textContent = ''
+    sessionMenuButtons(meta, renameTitle).forEach(function (b) { box.appendChild(b) })
+    var off = menuOffset($('more').getBoundingClientRect(), $('more').parentNode.getBoundingClientRect(), 200)
+    box.style.left = off.left + 'px'
+    box.style.top = off.top + 'px'
+    box.hidden = false
+    $('more').setAttribute('aria-expanded', 'true')
+  }
+
+  /** 当前会话在侧栏那一行的按钮（拿它的 archived 标记；拿不到就是 null——不编状态）。 */
+  function 当前行的按钮() {
+    var rows = document.querySelectorAll('.sessrow button.sess')
+    for (var i = 0; i < rows.length; i += 1) { if (rows[i].title === current) return rows[i] }
+    return null
+  }
+
+  /** 标题行内改名（与侧栏行内改名同一套：Enter 提交 / Esc 取消 / 失焦提交）。 */
+  function renameTitle() {
+    if (current === null) return
+    var host = $('title')
+    var input = el('input', 'titlerename')
+    input.value = titleOf[current] || current
+    input.setAttribute('aria-label', '新会话标题')
+    host.replaceWith(input)
+    input.focus()
+    input.select()
+    var done = function (commit) {
+      var next = input.value.trim()
+      input.replaceWith(host)
+      if (!commit || next === '' || next === (titleOf[current] || current)) return
+      fetch('/sessions/rename', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: current, title: next }) })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+        .then(function (res) {
+          if (!res.ok) return note('改名失败：' + (res.j.error || '未知错误'))
+          titleOf[current] = res.j.title
+          $('title').textContent = res.j.title
+          loadSessions()
+        })
+        .catch(function (e) { note('改名失败：' + e) })
+    }
+    input.onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); done(true) }
+      if (e.key === 'Escape') { e.preventDefault(); done(false) }
+    }
+    input.onblur = function () { done(true) }
+  }
+
   /* menu-pos-core:start —— 纯函数区段（浮动菜单的落点；判据拿这段源码跑真数字）。 */
   /**
    * 浮动菜单的落点：**相对定位祖先**（left/top 的参照物是它，不是视口）。
@@ -5852,9 +5929,14 @@ export const UI_JS = `(function () {
 
   $('froot').textContent = (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
+  $('more').onclick = function (e) { e.stopPropagation(); openHeaderMenu() }
   $('reveal').onclick = function () { openExternal({ target: 'finder' }) }
   $('openwith').onclick = function (e) { e.stopPropagation(); toggleAppMenu() }
   document.addEventListener('click', function (e) {
+    var hm = $('headmenu')
+    if (!hm.hidden && !(e.target instanceof Node && (hm.contains(e.target) || $('more').contains(e.target)))) {
+      hm.hidden = true; $('more').setAttribute('aria-expanded', 'false')
+    }
     var box = $('appmenu')
     if (box.hidden) return
     var t = e.target
