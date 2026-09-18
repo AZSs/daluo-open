@@ -2021,3 +2021,53 @@ describe('会话头「更多」菜单（对齐清单第 7 项，2026-09-18）', 
     expect(UI_JS).toContain('var off = menuOffset($(\'more\').getBoundingClientRect()')
   })
 })
+
+describe('权限档芯片（对齐清单第 2 项，2026-09-18）', () => {
+  const html = uiHtml('', '')
+
+  it('★ 芯片在 composer 左侧；取值链「会话事件 ?? 启动缺省」；用户双向切、下一次请求生效', () => {
+    expect(html, '芯片在 composer 的 tools 组里（dsh Access mode 位）').toContain('<div class="tools"><button class="accesschip" id="accesschip" hidden></button>')
+    expect(html, '缺省不画（不知道档位就不假装）').toContain('.accesschip{flex:none;')
+    // **按函数体判**：`var eff = …` 这个字面量在 renderAccess / renderAccessMenu 里各有一份，
+    // 用全局 toContain 会被另一处骗过（把芯片那处的会话档优先级改掉，全局断言照样绿——变异当场证明）。
+    const raAt = UI_JS.indexOf('function renderAccess()')
+    const raBody = UI_JS.slice(raAt, UI_JS.indexOf('\n  }', raAt))
+    expect(raBody, '会话事件优先，否则落在启动缺省档').toContain('var eff = accessProfile === null ? envProfile : accessProfile')
+    expect(UI_JS, '启动缺省档来自 /settings').toContain("envProfile = typeof j.profile === 'string' ? j.profile : null")
+    expect(UI_JS, '两个都叫不出就不画').toContain("if (eff === null) { chip.hidden = true; chip.textContent = ''; return }")
+    // 事件回放收集（不画对话行——元数据只喂芯片）
+    const at = UI_JS.indexOf("if (ev.type === 'policy/profile')")
+    expect(at).toBeGreaterThan(0)
+    const evBranch = UI_JS.slice(at, at + 260)
+    expect(evBranch, '分支里直接 return（不落到 addSeq）').toContain('return')
+    // **真的把事件里的档位记下来**（第一版只断言了"那个分支有 return"，把赋值改成 null 也不红——变异证明）
+    expect(evBranch, '记下事件里的档位').toContain("accessProfile = typeof ev.profile === 'string' ? ev.profile : null")
+    // 三项菜单 + 当前档标记 + 那句口径（双向 / 只能申请往高 / 下一次请求生效）
+    expect(UI_JS, '三项').toContain("var order = ['read-only', 'workspace', 'danger-full']")
+    expect(UI_JS, '当前档有标记').toContain("b.setAttribute('aria-current', p === eff ? 'true' : 'false')")
+    expect(UI_JS, '说清用户可双向、模型只能往高').toContain('用户可双向切；模型自己只能申请往高切（需你批准）')
+    expect(UI_JS, '说清生效时机（HTML 里不能留 markdown 星号）').toContain('切完下一次请求生效。')
+    // **向上开的落点是纯函数**（fixed ⇒ 视口坐标）：第一版给这个菜单设 bottom，
+    // 而它的定位祖先是页面顶部那行 ⇒ 菜单被摆到视口上方（实测 y=-171，整块看不见）。
+    const upAt = UI_JS.indexOf('/* menu-pos-core:start')
+    const upEnd = UI_JS.indexOf('/* menu-pos-core:end */')
+    const pos = new Function(`${UI_JS.slice(upAt, upEnd)}\nreturn { menuOffsetUp: menuOffsetUp }`)() as {
+      menuOffsetUp: (b: { left: number; top: number }, h: number, w: number) => { left: number; bottom: number; width: number }
+    }
+    // 芯片在 (400, 743)、视口高 800 ⇒ 菜单左缘贴芯片左缘、底边在芯片上方 6px
+    expect(pos.menuOffsetUp({ left: 400, top: 743 }, 800, 208)).toEqual({ left: 400, bottom: 63, width: 208 })
+    expect(UI_JS, '点一项就落事件').toContain("fetch('/session-profile', { method: 'POST'")
+    expect(UI_JS, '失败如实说').toContain("note('切档失败：' + (res.j.error || '未知错误'))")
+    // 没有当前会话时不假装能切（档位是会话级的）
+    expect(UI_JS, '没会话就说清').toContain("note('先选一个会话再切权限档（档位是会话级的）')")
+    // 换会话复位（事件重放会填回来）
+    expect(UI_JS, '复位里清掉').toContain("accessProfile = null; accessOpen = false; $('accessmenu').hidden = true; renderAccess()")
+    // 点外面收起
+    expect(UI_JS).toContain("am.hidden = true; accessOpen = false; renderAccess()")
+    // 设置页那行文案**翻面**：原来写「网页里不给改」——现在会话内可以切
+    expect(html, '设置页不再说"不给改"').not.toContain('网页里不给改')
+    // 标签仍是两字「权限档」（设置面板行标签的判据钉的是这个），限定词进说明里
+    expect(html, '说明里点出这是启动缺省那一档').toContain('<strong>启动缺省</strong>那一档')
+    expect(html, '并指向 composer 的芯片').toContain('会话内可以在 composer 的芯片上切')
+  })
+})

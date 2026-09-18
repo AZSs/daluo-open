@@ -219,6 +219,22 @@ export const PlanModeSchema = BaseEventSchema.extend({
   active: z.boolean(),
 })
 
+/**
+ * policy/profile（演进加入，spec/policy.md 决策 9）：**会话内**的权限档（read-only / workspace / danger-full）。
+ *
+ * 为什么要落事件（同 plan/mode 的理由）：跨回合必须进日志——ctx 每 run 重建即丢。
+ * **两个写者、一条规则**：用户（composer 上的芯片）**可双向**切；agent 的 escalate 工具
+ * （用户审批后）**只能往高**切。两者写的是**同一个事件** ⇒ 只有一份真相，
+ * 而"只能升"这条约束留在工具那一侧（不是两个字段各记一份）。
+ * 生效时机：**下一次请求**（与「会话内模型」同款——在跑的那一轮不打断）。
+ */
+export const PolicyProfileSchema = BaseEventSchema.extend({
+  type: z.literal('policy/profile'),
+  profile: z.enum(['read-only', 'workspace', 'danger-full']),
+  /** 谁改的（审计用；缺省 'user'——老日志/CLI 内部改动不必标注）。 */
+  by: z.enum(['user', 'agent']).optional(),
+})
+
 /** 会话目标（goal/set 的载荷）。status 三态：active/completed/blocked。 */
 export const GoalSchema = z.object({
   goalId: z.string(),
@@ -629,6 +645,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   AssistantDeltaSchema,
   ToolResultSchema,
   CompactionSummarySchema,
+  PolicyProfileSchema,
   PromptSystemSchema,
   SubagentStartSchema,
   SubagentReportSchema,

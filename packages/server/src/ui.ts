@@ -1086,6 +1086,15 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .splabel{flex:none}
 .spmeta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-tertiary);font-size:12px}
 .spbody{margin:6px 0 0;padding:10px 12px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--daluo-alias-markdown-code-block);border-radius:12px;font:12px/1.6 var(--daluo-font-family-code);color:var(--daluo-alias-label-primary)}
+/* 权限档芯片（dsh 的 Access mode 位，spec/policy.md 决策 9）：**可双向切**的是用户，
+   模型自己的升级申请仍只能往高（那条约束在工具侧）。文案只有两个字 + 当前档，点开是三项菜单。 */
+.accesschip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:14px;background:var(--daluo-alias-bg-module-platform);color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
+.accesschip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
+.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.accessmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
+.accessmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.accessmenu button[aria-current="true"]{color:var(--daluo-alias-link);font-weight:500}
+.accessmenu .amnote{padding:4px 8px 2px;font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .ctxchip{flex:none;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .ctxchip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
 .stats{display:flex;justify-content:center;gap:12px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;box-sizing:border-box;padding:4px 32px 0;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary)}
@@ -1403,6 +1412,7 @@ body{background:var(--bg,#fff)}
           <button class="iconButton" id="reveal" title="在文件管理器里显示这个工作区" aria-label="显示工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.8 4.2h4.4l1.2 1.6h6.8v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.2h6.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
           <button class="iconButton" id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.8" y="3" width="9" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.6 6.4L14 9.8l-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="appmenu" id="appmenu" role="menu" hidden></div>
+          <div class="accessmenu" id="accessmenu" role="menu" hidden></div>
           <button class="iconButton" id="more" title="更多会话操作（重命名 / 分支 / 归档 / 删除）" aria-haspopup="menu" aria-expanded="false" aria-label="更多会话操作"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.6" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.4" cy="8" r="1.2" fill="currentColor"/></svg></button>
           <div class="sessmenu headmenu" id="headmenu" role="menu" hidden></div>
           <button class="iconButton" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel" aria-label="工作区文件"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
@@ -1424,7 +1434,7 @@ body{background:var(--bg,#fff)}
          它是 composer 上方的 dock 卡（与待发队列同一条节奏），不是流里的一条消息。 -->
     <div class="tododock" id="tododock" hidden aria-label="任务"></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><button class="ctxchip" id="ctxchip" hidden></button><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="accesschip" id="accesschip" hidden></button><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><button class="ctxchip" id="ctxchip" hidden></button><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
@@ -1472,7 +1482,7 @@ body{background:var(--bg,#fff)}
         <span class="setctl" id="set-goal"
           ><span class="segbox"><button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button></span></span>
       </div>
-      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">由启动环境决定（<code>DALUO_PROFILE</code>），网页里不给改——放宽自己的权限该是一次显式决定</span></div>
+      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">这是<strong>启动缺省</strong>那一档（<code>DALUO_PROFILE</code>）。会话内可以在 composer 的芯片上切——<strong>用户可双向切</strong>（收紧与放宽都是你的显式决定，下一次请求生效），而模型自己只能申请往高切、要你批准</span></div>
         <span class="setctl"><b id="set-profile"></b></span>
       </div>
       </div>
@@ -2969,6 +2979,7 @@ export const UI_JS = `(function () {
     isRunning = false; queueItems = []; renderQueue(); syncSend()
     dropLive()
     sysPrompt = null; sysOpen = false; renderSysPrompt() // system 开关：换会话重来（内容由事件重放填）
+    accessProfile = null; accessOpen = false; $('accessmenu').hidden = true; renderAccess() // 权限档同属「这个会话」
     hideAsk(); hideRefs(); hideCmds()
     resetStats()
     ctxUsed = null; renderCtx() // 上下文用量属于"这个会话"：分子清零，窗口由 loadContextWindow 重取
@@ -4039,6 +4050,12 @@ export const UI_JS = `(function () {
       renderSysPrompt()
       return
     }
+    // 会话内权限档（决策 9）：**不画对话行**（元数据），只喂 composer 上那枚芯片（fold 同款 last-wins）。
+    if (ev.type === 'policy/profile') {
+      accessProfile = typeof ev.profile === 'string' ? ev.profile : null
+      renderAccess()
+      return
+    }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
@@ -4785,6 +4802,77 @@ export const UI_JS = `(function () {
     input.onblur = function () { done(true) }
   }
 
+  /**
+   * 权限档芯片（spec/policy.md 决策 9）：**用户可双向切**（收紧是用户的显式决定；放宽也是——
+   * 同行三家都是用户可切），模型自己的**升级申请只能往高**（约束在工具侧，不在这一层）。落事件 ⇒ 跨回合、
+   * 刷新后还在；**下一次请求生效**（在跑的那轮不打断——与「会话内模型」同一句口径）。
+   *
+   * 取值链：**会话事件（fold 回放） ?? 启动环境那一档**（/settings 的 profile）。
+   * 两个都说清：叫不出启动档就不画芯片（不假装知道"缺省是什么"）。
+   */
+  var accessProfile = null, envProfile = null, accessOpen = false
+  var PROFILE_LABEL = { 'read-only': '只读', workspace: '工作区', 'danger-full': '完全权限' }
+  function renderAccess() {
+    var chip = $('accesschip')
+    var eff = accessProfile === null ? envProfile : accessProfile
+    if (eff === null) { chip.hidden = true; chip.textContent = ''; return }
+    chip.hidden = false
+    chip.textContent = PROFILE_LABEL[eff] || eff
+    chip.title = '权限档：' + eff + (accessProfile === null ? '（启动环境）' : '（这个会话改过）') + ' · 点一下切档（下一次请求生效）'
+    chip.setAttribute('aria-label', '权限档，当前：' + (PROFILE_LABEL[eff] || eff))
+    chip.setAttribute('aria-expanded', accessOpen ? 'true' : 'false')
+  }
+  function renderAccessMenu() {
+    var box = $('accessmenu')
+    box.textContent = ''
+    var eff = accessProfile === null ? envProfile : accessProfile
+    var order = ['read-only', 'workspace', 'danger-full']
+    order.forEach(function (p) {
+      var b = el('button', '', PROFILE_LABEL[p] + '（' + p + '）')
+      b.setAttribute('role', 'menuitem')
+      b.setAttribute('aria-current', p === eff ? 'true' : 'false')
+      b.onclick = function () { setAccessProfile(p) }
+      box.appendChild(b)
+    })
+    var note = el('div', 'amnote', '用户可双向切；模型自己只能申请往高切（需你批准）。切完下一次请求生效。')
+    box.appendChild(note)
+  }
+  function toggleAccessMenu() {
+    var box = $('accessmenu')
+    if (!box.hidden) { box.hidden = true; accessOpen = false; renderAccess(); return }
+    if (current === null) { note('先选一个会话再切权限档（档位是会话级的）'); return }
+    renderAccessMenu()
+    var off = menuOffsetUp($('accesschip').getBoundingClientRect(), window.innerHeight, 208)
+    box.style.left = off.left + 'px'
+    box.style.bottom = off.bottom + 'px'
+    box.style.top = 'auto'
+    box.hidden = false
+    accessOpen = true
+    renderAccess()
+  }
+  function setAccessProfile(profile) {
+    var box = $('accessmenu')
+    box.hidden = true
+    accessOpen = false
+    renderAccess()
+    if (current === null) return
+    fetch('/session-profile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: current, profile: profile }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) {
+        if (!res.ok) return note('切档失败：' + (res.j.error || '未知错误'))
+        accessProfile = res.j.profile
+        renderAccess()
+        note('权限档已切成 ' + PROFILE_LABEL[res.j.profile] + '（下一次请求生效）')
+      })
+      .catch(function (e) { note('切档失败：' + e) })
+  }
+  function loadEnvProfile() {
+    return fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
+      envProfile = typeof j.profile === 'string' ? j.profile : null
+      renderAccess()
+    }).catch(function () { envProfile = null; renderAccess() })
+  }
+
   /* menu-pos-core:start —— 纯函数区段（浮动菜单的落点；判据拿这段源码跑真数字）。 */
   /**
    * 浮动菜单的落点：**相对定位祖先**（left/top 的参照物是它，不是视口）。
@@ -4796,6 +4884,15 @@ export const UI_JS = `(function () {
   function menuOffset(btnRect, hostRect, menuWidth) {
     var left = Math.round(btnRect.right - hostRect.left - menuWidth)
     return { left: Math.max(0, left), top: Math.round(btnRect.bottom - hostRect.top + 6) }
+  }
+  /**
+   * **向上开**的菜单落点（composer 上的芯片：菜单得开在它上方，否则会盖住输入框）。
+   * 用 position:fixed ⇒ 坐标就是**视口坐标**，跟父级是不是定位上下文无关。
+   * 这条是踩出来的：第一版给这个菜单设 bottom，而它的定位祖先是**页面顶部那行**（headerUtilities），
+   * 于是菜单被摆到视口上方（实测 rect y = -171，整块看不见）。
+   */
+  function menuOffsetUp(btnRect, viewportHeight, menuWidth) {
+    return { left: Math.max(0, Math.round(btnRect.left)), bottom: Math.round(viewportHeight - btnRect.top + 6), width: menuWidth }
   }
   /* menu-pos-core:end */
 
@@ -5930,9 +6027,15 @@ export const UI_JS = `(function () {
   $('froot').textContent = (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
   $('more').onclick = function (e) { e.stopPropagation(); openHeaderMenu() }
+  $('accesschip').onclick = function (e) { e.stopPropagation(); toggleAccessMenu() }
+  loadEnvProfile() // 启动环境那一档（/settings 的 profile）：会话没改过时芯片显示它
   $('reveal').onclick = function () { openExternal({ target: 'finder' }) }
   $('openwith').onclick = function (e) { e.stopPropagation(); toggleAppMenu() }
   document.addEventListener('click', function (e) {
+    var am = $('accessmenu')
+    if (!am.hidden && !(e.target instanceof Node && (am.contains(e.target) || $('accesschip').contains(e.target)))) {
+      am.hidden = true; accessOpen = false; renderAccess()
+    }
     var hm = $('headmenu')
     if (!hm.hidden && !(e.target instanceof Node && (hm.contains(e.target) || $('more').contains(e.target)))) {
       hm.hidden = true; $('more').setAttribute('aria-expanded', 'false')
