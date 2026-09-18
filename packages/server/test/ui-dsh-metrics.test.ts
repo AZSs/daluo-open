@@ -2120,3 +2120,73 @@ describe('终端面板：终端面的 token 与两条呈现规则', () => {
     })
   })
 })
+
+/**
+ * 变更面板 + 改动页 + 分支芯片（spec/web-git.md）。
+ *
+ * 这一片的**宿主面**（git 事实）在 `packages/core/test/git/facts.test.ts` 与
+ * `packages/server/test/git.test.ts` 里验；这里验**呈现侧**：两条纯函数规则、注册表接线、配色 token。
+ */
+describe('变更面板与改动页（spec/web-git.md）', () => {
+  it('★ 变更行的语义档与 diff 行的角色（纯函数跑真输入）', () => {
+    const start = UI_JS.indexOf('/* git-core:start')
+    const end = UI_JS.indexOf('/* git-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { gitRowState: gitRowState, diffLineRole: diffLineRole }`)() as {
+      gitRowState: (f: { path: string; index: string; worktree: string }) => string
+      diffLineRole: (line: string) => string
+    }
+    expect(core.gitRowState({ path: 'a', index: ' ', worktree: 'M' })).toBe('changed')
+    expect(core.gitRowState({ path: 'a', index: 'A', worktree: ' ' })).toBe('added')
+    expect(core.gitRowState({ path: 'a', index: '?', worktree: '?' })).toBe('added')
+    expect(core.gitRowState({ path: 'a', index: ' ', worktree: 'D' })).toBe('removed')
+    expect(core.gitRowState({ path: 'a', index: 'U', worktree: 'U' }), '冲突单独一档（红）').toBe('conflict')
+    expect(core.gitRowState({ path: 'a', index: 'U', worktree: 'M' }), '一侧 U 就算冲突').toBe('conflict')
+    // diff 行：真 diff 的行都用得上
+    expect(core.diffLineRole('+added')).toBe('add')
+    expect(core.diffLineRole('-gone')).toBe('del')
+    expect(core.diffLineRole('@@ -1 +1,2 @@')).toBe('hunk')
+    expect(core.diffLineRole('diff --git a/a.txt b/a.txt')).toBe('meta')
+    expect(core.diffLineRole('index 7898192..422c2b7 100644')).toBe('meta')
+    expect(core.diffLineRole('--- a/a.txt')).toBe('meta')
+    expect(core.diffLineRole('+++ b/a.txt')).toBe('meta')
+    expect(core.diffLineRole('new file mode 100644')).toBe('meta')
+    expect(core.diffLineRole(' context')).toBe('context')
+  })
+
+  it('★ 接线：注册表两条（变更/改动）+ 端点 + 分支芯片不画假面', () => {
+    expect(UI_JS).toContain("{ kind: 'git', kindTitle: '变更', desc: '看这个工作区的 git 变更', page: true, make: makeGitPage }")
+    expect(UI_JS).toContain("{ kind: 'diff', kindTitle: '改动', desc: '', page: false, make: makeDiffPage }")
+    expect(html).toContain('<template id="tpl-git">')
+    expect(html).toContain('<template id="tpl-diff">')
+    expect(UI_JS, '事实从端点来').toContain("fetch('/git')")
+    expect(UI_JS, 'diff 从端点来').toContain("fetch('/git/diff?path=' + encodeURIComponent(tab.address))")
+    expect(UI_JS, '点一行开改动页（按地址 reveal）').toContain('row.onclick = function () { openDiff(String(file.path)) }')
+    expect(UI_JS, '不是仓库：如实说一句').toContain("made.branch.textContent = '不是 git 仓库'")
+    expect(UI_JS, '截断如实说').toContain("变更太多：只列了前 ")
+    expect(UI_JS, '分支芯片：点它开变更页').toContain("$('branchchip').onclick = function () { openDockTab('git', '', '变更') }")
+    expect(UI_JS, '不是仓库不画芯片（假芯片是明令禁止的）').toContain('chip.hidden = true; return')
+  })
+
+  describe('变异对照', () => {
+    it('未跟踪不再算「新增」⇒ 语义档判据必须红', () => {
+      const start = UI_JS.indexOf('/* git-core:start')
+      const end = UI_JS.indexOf('/* git-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("if (code === '?') return 'added'", "if (code === '?') return 'changed'")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { gitRowState: gitRowState }`)() as { gitRowState: (f: { path: string; index: string; worktree: string }) => string }
+      expect(core.gitRowState({ path: 'a', index: '?', worktree: '?' })).toBe('changed')
+    })
+
+    it('diff 的 +++/--- 被当成增删行 ⇒ 角色判据必须红', () => {
+      const start = UI_JS.indexOf('/* git-core:start')
+      const end = UI_JS.indexOf('/* git-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("    if (line.slice(0, 4) === '+++ ' || line.slice(0, 4) === '--- ') return 'meta'\n", '')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { diffLineRole: diffLineRole }`)() as { diffLineRole: (line: string) => string }
+      expect(core.diffLineRole('+++ b/a.txt'), '变异后文件头被当成新增行 ⇒ 原判据会红').toBe('add')
+    })
+  })
+})

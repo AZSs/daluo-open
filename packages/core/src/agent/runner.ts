@@ -59,6 +59,7 @@ import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
+import { formatGitStatus, readGitFacts } from '../git/facts.ts'
 import { CONVENE_COUNCIL } from './council/names.ts'
 import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
@@ -728,9 +729,17 @@ export class AgentRunner {
     // 显式 env.date 优先（测试/调用方覆盖）；新会话缺 created（不可能——上方已 append）则回退今天。
     const created = log.snapshot().find((e) => e.type === 'session/created')
     const date = input.env?.date ?? (created ? created.ts.slice(0, 10) : new Date().toISOString().slice(0, 10))
+    // git 事实的**生产者**（spec/web-git.md）：这条接缝一直是「声明了、没人填」——`request-step` 会把
+    // `isGit` 与那行状态推进动态 context 块，但 CLI/server 谁都没算过它 ⇒ 模型从来没收到过 git 上下文。
+    // 这里按 cwd 现读一次（只读、有界、有超时；不是仓库就返回空串 ⇒ 与「没接」一样安静）。
+    // 显式传入的 `env.gitStatus` 仍然优先（测试/调用方覆盖不被现读盖掉）。
+    let gitStatus = input.env?.gitStatus
+    if (gitStatus === undefined && typeof input.env?.cwd === 'string' && input.env.cwd !== '') {
+      gitStatus = formatGitStatus(await readGitFacts(input.env.cwd))
+    }
     const workspace =
-      input.env?.cwd || input.env?.gitStatus
-        ? { cwd: input.env?.cwd, gitStatus: input.env?.gitStatus }
+      input.env?.cwd !== undefined || (gitStatus !== undefined && gitStatus !== '')
+        ? { cwd: input.env?.cwd, ...(gitStatus === undefined || gitStatus === '' ? {} : { gitStatus }) }
         : undefined
     // 返回全量——去重（filter injected）与 limit 都在 request-step 做（先 filter 后 slice，防 top-N 全命中不回填）
     const autoRecall = input.autoRecall
