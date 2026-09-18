@@ -379,8 +379,13 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // **阳性对照**：这条断言必须能红——普通回车（不组合、不在窗口内、没按住）**要**发出去
     expect(enter(ev(), 0, 1000)).toBe('send')
     expect(enter(ev(), 1000, 1000), '窗口边界：等于不加（不漏不误）').toBe('send')
-    // 变异对照：把三重判据那行删掉 ⇒ 组合中的回车必须变成 send（证明上面三条不是恒真）
-    const naked = src.replace(/if \(e\.isComposing[^\n]*\n/u, '')
+    // 变异对照：把三重判据那行**改成恒假** ⇒ 组合中的回车必须变成 send（证明上面三条不是恒真）。
+    // 锚点跟着实现走：2026-09-18 把这条规则抽成 `isComposingKey`（composer 与终端共用一份），
+    // 旧锚点当场失配 ⇒ 判据自己报了「变异没真的改到源码」（这正是那条断言存在的意义）。
+    const naked = src.replace(
+      'return e.isComposing === true || e.keyCode === 229 || now < composingUntil',
+      'return false',
+    )
     expect(naked, '变异必须真的改到源码').not.toBe(src)
     expect(load(naked)(ev({ isComposing: true }), 0, 1000)).toBe('send')
     // **接线**：纯函数再对，没被 keydown 调也是白搭（这条是「真的接上了」的判据）

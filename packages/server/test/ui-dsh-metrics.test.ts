@@ -2472,7 +2472,39 @@ describe('终端输入面：模式决定编码（DECCKM / 括号粘贴 / 鼠标�
     expect(UI_JS, 'PTY 档才接鼠标').toContain('wireTerminalMouse(made)')
   })
 
+  it('★ 输入法：组合中的键一个字节都不发；**提交的文本走 compositionend 转发**（中文那条路）', () => {
+    // 中文用户打「你好」时 keydown 是 Process/229（组合中）⇒ 转发出去会变成拼音字母；
+    // 而提交后的文本只从 compositionend 出来 ⇒ **不听它就一个字都进不去**（此前终端正是这样）。
+    const start = UI_JS.indexOf('/* ime-core:start')
+    const end = UI_JS.indexOf('/* ime-core:end */')
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { isComposingKey: isComposingKey }`)() as {
+      isComposingKey: (e: unknown, until: number, now: number) => boolean
+    }
+    const 组合中 = { isComposing: true, keyCode: 229, key: 'Process' }
+    expect(core.isComposingKey(组合中, 0, 1000), '现代引擎：isComposing').toBe(true)
+    expect(core.isComposingKey({ isComposing: false, keyCode: 229, key: 'Enter' }, 0, 1000), '老引擎：229').toBe(true)
+    expect(core.isComposingKey({ isComposing: false, keyCode: 13, key: 'Enter' }, 1010, 1005), 'Safari：收尾窗口内也算组合').toBe(true)
+    expect(core.isComposingKey({ isComposing: false, keyCode: 13, key: 'Enter' }, 1010, 1020), '出了窗口就放行').toBe(false)
+    expect(core.isComposingKey({ isComposing: false, keyCode: 65, key: 'a' }, 0, 1000), '普通字母不算组合').toBe(false)
+    // 接线：终端按键先过守卫；compositionend 把提交文本转发过去
+    expect(UI_JS, '终端按键先问输入法').toContain('if (isComposingKey(e, made.composingUntil, Date.now())) return')
+    expect(UI_JS, 'composer 与终端**共用同一份**判据（不各写一份）').toContain('function isComposingKey(e, composingUntil, now)')
+    expect(UI_JS, '提交的文本转发').toContain("made.input.oncompositionend = function (e) {")
+    expect(UI_JS, '转发用 termSendKeys（与按键同一条路）').toContain('termSendKeys(made, text)')
+    expect(UI_JS, '组合起点也记窗口（Safari 的收尾键在其后）').toContain('made.input.oncompositionstart = function () { made.composingUntil = Date.now() + 10 }')
+  })
+
   describe('变异对照', () => {
+    it('输入法守卫被拿掉（组合中的键也转发）⇒ 判据必须红', () => {
+      const start = UI_JS.indexOf('/* ime-core:start')
+      const end = UI_JS.indexOf('/* ime-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("return e.isComposing === true || e.keyCode === 229 || now < composingUntil", 'return false')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { isComposingKey: isComposingKey }`)() as { isComposingKey: (e: unknown, u: number, n: number) => boolean }
+      expect(core.isComposingKey({ isComposing: true, keyCode: 229, key: 'Process' }, 0, 1000)).toBe(false)
+    })
+
     it('DECCKM 被忽略（方向键永远 ESC [）⇒ 判据必须红', () => {
       const start = UI_JS.indexOf('/* keys-core:start')
       const end = UI_JS.indexOf('/* keys-core:end */')
