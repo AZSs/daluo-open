@@ -139,8 +139,12 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
       }
     }
     await walk(root)
-    expect(hits.sort(), '沙箱缝隙只许这两条（新增一条 = 新执行面，必须同时接上围栏）').toEqual([
+    // 名单 = 「谁**真的**把围栏接上了」。新增一条 <b>不是禁止</b>，而是要求它确实包了沙箱
+    // （git-commit 就是后来加的第三个：它把 git 自己包进 sandboxLaunch 的 inner）。
+    // 真正要拦的是「新执行面**没**接围栏」——Tianshu 的 `git.ts` 正是那样漏的。
+    expect(hits.sort(), '沙箱缝隙的消费者名单（每条都必须真的应用围栏）').toEqual([
       'agent/tools/bash.ts',
+      'agent/tools/git-commit.ts',
       'terminal/session.ts',
     ])
     // 模型侧终端工具**自己不 spawn**：它只经 registry → session（同一缝隙）；直接 spawn 就是第二条路

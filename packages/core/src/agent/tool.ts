@@ -30,6 +30,13 @@ export interface Tool {
   /** bash 命令工具（禁命令 + DSL + 逃逸检测 + sandbox 注入）。消费：policy bash 专支。 */
   shell?: boolean
   /**
+   * **只许动「本会话自己写出来的文件」**（spec/web-git.md 演进节）：dispatch 会把从**事件日志**推导出的
+   * 归属清单注入进 `input.sessionWrittenPaths`（Tianshu 的 `ownedFiles` 同款形状）。消费：提交工具。
+   * 为什么要走注入而不是工具自己查：会话/日志不在工具手里（工具只有 input），
+   * 而 tool-dispatch 那一步**同时握着 log 与 call**——那是唯一不需要新状态的地方。
+   */
+  ownershipScoped?: true
+  /**
    * **交互式 shell 会话工具**（终端：open/send/read/signal/close，spec/policy.md 演进节）。
    *
    * 与 `shell` 的区别是**没有 `command` 字符串可判**（会话是长事务、输入是流）：所以它的门只看
@@ -80,7 +87,7 @@ export interface ToolFileAccess {
 }
 
 /** 工具执行元数据（喂 LLM 之外的执行期字段；dispatch 提取后随 PendingToolCall 传给 policy/file-gate）。 */
-export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'interactiveShell' | 'capability' | 'external' | 'maxResultSizeChars'>
+export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'interactiveShell' | 'ownershipScoped' | 'capability' | 'external' | 'maxResultSizeChars'>
 
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
 export type ToolOutcome =

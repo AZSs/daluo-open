@@ -23,6 +23,7 @@ import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createTerminalTool } from './tools/terminal.ts'
+import { createGitCommitTool } from './tools/git-commit.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
 import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 
@@ -90,6 +91,8 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     // 终端工具（spec/policy.md 演进节）：常驻交互式 shell。**cwd 在这里注入**（同 session-search 的做法）；
     // 权限与围栏不在这里判——policy 注入 `sandbox`/`shellTier`，工具只按注入的那份执行（见该文件头）。
     createTerminalTool({ cwd }),
+    // 提交工具（spec/web-git.md 演进节）：按会话归属收窄的**唯一** git 写动作（没有 push）
+    createGitCommitTool({ cwd }),
     // 代码结构图（spec/code-graph.md）：只读派生索引查询。始终注册——索引缺失时返回**可行动的错误**
     // （告诉模型怎么建索引），而不是把工具藏起来（藏起来等于「结构性问题只能 grep」）
     createRepoGraphTool(cwd),
