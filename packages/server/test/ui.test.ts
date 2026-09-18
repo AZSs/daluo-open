@@ -936,15 +936,17 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain("'已分支：' + res.j.session")
     // 失败如实说（409 是"正在跑，等这轮结束"——那是可行动的信息，不能吞）
     expect(UI_JS).toContain("note('分支没建成：' + (res.j.error")
-    // 菜单里的顺序：改名 → 分支 → 归档 → 删除（删除是不可逆的，永远在最后）
-    const addRename = UI_JS.indexOf('menu.appendChild(改名)')
-    const addFork = UI_JS.indexOf('menu.appendChild(分支)')
-    const addArchive = UI_JS.indexOf('menu.appendChild(归档)')
-    const addDelete = UI_JS.indexOf('menu.appendChild(删除)')
-    expect(addRename).toBeGreaterThan(0)
-    expect(addFork, '分支要排在归档之前').toBeGreaterThan(addRename)
-    expect(addArchive).toBeGreaterThan(addFork)
-    expect(addDelete, '删除永远最后（不可逆的排在最远）').toBeGreaterThan(addArchive)
+    // **2026-09-18 翻面**：动作按钮从两个菜单里各写一遍，收进了共用的 `sessionMenuButtons`
+    //（会话头 ⋯ 也要用同一份；各写一遍必漂）。所以顺序与接线改在**构造器内**判：
+    // 构造器返回的顺序数组就是菜单顺序，删掉一处 append 也会在这里露出来。
+    const at = UI_JS.indexOf('function sessionMenuButtons(meta, onRename)')
+    expect(at, '共用构造器在').toBeGreaterThan(0)
+    const builder = UI_JS.slice(at, UI_JS.indexOf('\n  }', at))
+    const order = (builder.match(/return \[(.*)\]/) ?? [])[1] ?? ''
+    expect(order.replace(/\s/g, ''), '顺序：改名 → 分支 → 归档 → 删除（删除不可逆，永远最后）').toBe('改名,分支,归档,删除')
+    // 两处菜单都按这个顺序渲染（不再各写一份 append 序列）
+    expect(UI_JS, '侧栏行菜单按它渲染').toContain('.forEach(function (b) { menu.appendChild(b) })')
+    expect(UI_JS, '会话头菜单按它渲染').toContain('.forEach(function (b) { box.appendChild(b) })')
   })
 
   it('★ 判据 33：在**存量会话**里说话 = 续跑它（用户实测反馈的真 bug：此前会另开一个新会话）', () => {
@@ -1973,5 +1975,49 @@ describe('动作行反馈 + 任务面板 dock（2026-09-18 用户实测）', () 
     expect(dock, '不带下边描边').toContain('border-bottom:0')
     expect(dock, '塞到输入卡下面 3px（上游 tuck 3px under the input card）').toContain('margin:0 auto -3px')
     expect(dock, '改前的四角全圆要绝迹').not.toContain('border-radius:12px;')
+  })
+})
+
+describe('会话头「更多」菜单（对齐清单第 7 项，2026-09-18）', () => {
+  const html = uiHtml('', '')
+
+  it('★ ⋯ 在会话头；动作与侧栏行菜单**共用同一个构造器**；改名落在标题行内、不弹原生 prompt', () => {
+    expect(html, '会话头有 ⋯ 钮').toContain('id="more" title="更多会话操作（重命名 / 分支 / 归档 / 删除）"')
+    expect(html, '菜单容器在').toContain('<div class="sessmenu headmenu" id="headmenu" role="menu" hidden></div>')
+    expect(UI_JS, '点 ⋯ 开菜单').toContain("$('more').onclick = function (e) { e.stopPropagation(); openHeaderMenu() }")
+    // **共用构造器**：两处都调 sessionMenuButtons（各写一遍必漂）
+    const calls = (UI_JS.match(/sessionMenuButtons\(/g) ?? []).length
+    expect(calls, '定义 1 处 + 调用 2 处').toBe(3)
+    expect(UI_JS, '侧栏行菜单走它').toContain('sessionMenuButtons(meta, function () { renameRow(row, meta) })')
+    expect(UI_JS, '会话头菜单走它').toContain('sessionMenuButtons(meta, renameTitle).forEach')
+    // 四项动作就在那个构造器里（会话头不另立一套）
+    const at = UI_JS.indexOf('function sessionMenuButtons(meta, onRename)')
+    const body = UI_JS.slice(at, UI_JS.indexOf('\n  }', at))
+    for (const label of ["'重命名'", "'分支（复制成新会话）'", "'归档'", "'删除'"]) {
+      expect(body, `构造器含 ${label}`).toContain(label)
+    }
+    // 删除仍是两步（不可逆不许一击生效）——抽出来后这条也在构造器里
+    expect(body, '删除要两步').toContain("删除.getAttribute('data-armed') !== '1'")
+    // 改名落标题行、Enter 提交 / Esc 取消 / 失焦提交（与侧栏行内改名同款；**不弹原生 prompt**）。
+    // **断言要收进 renameTitle 的函数体**：那几个字面量在侧栏的 renameRow 里也有一份，
+    // 用全局 toContain 会被另一处骗过（把这里的 Esc 改成"一律提交"，全局断言照样绿——变异当场证明）。
+    const rnAt = UI_JS.indexOf('function renameTitle()')
+    expect(rnAt, '标题行内改名在').toBeGreaterThan(0)
+    // 切片终点用**已知的下一段标记**（别用「第一个 \n  }」——函数体里有嵌套块，
+    // 那个朴素切法会切到中间，判据就变成在看半截代码）
+    const rnEnd = UI_JS.indexOf('/* menu-pos-core:start', rnAt)
+    expect(rnEnd, 'renameTitle 后面紧跟落点区段').toBeGreaterThan(rnAt)
+    const renameBody = UI_JS.slice(rnAt, rnEnd)
+    expect(renameBody, '换成输入框再换回来').toContain('host.replaceWith(input)')
+    expect(renameBody, 'Enter 提交').toContain("if (e.key === 'Enter') { e.preventDefault(); done(true) }")
+    expect(renameBody, 'Esc 取消').toContain("if (e.key === 'Escape') { e.preventDefault(); done(false) }")
+    expect(renameBody, '失焦即提交').toContain('input.onblur = function () { done(true) }')
+    expect(renameBody, '提交走 /sessions/rename').toContain("fetch('/sessions/rename'")
+    expect(UI_JS, '不许用原生 prompt（样式不可控、还挡整页）').not.toContain('window.prompt(')
+    expect(html, '标题输入长得像标题').toContain('.titlerename{font:inherit;')
+    // 点外面收起（与另外两个浮层同款）
+    expect(UI_JS, '点外面收起').toContain("hm.hidden = true; $('more').setAttribute('aria-expanded', 'false')")
+    // 落点仍走那个纯函数（相对定位祖先）
+    expect(UI_JS).toContain('var off = menuOffset($(\'more\').getBoundingClientRect()')
   })
 })
