@@ -62,13 +62,22 @@ function filePaths(input: unknown): { path: string; slice?: ReadSlice }[] {
 }
 
 /** 从工具提取执行元数据（供 pre/post-execute 判别）。 */
-function toolMetaOf(registered: import('./tool.ts').Tool | undefined): ToolMetadata | undefined {
+/**
+ * 工具声明 → 执行元数据（**policy 读的就是这里的字段**）。
+ *
+ * **导出给判据**：这是「声明 → meta → policy 分支」那条链的接缝。2026-09-18 活体抓到它漏了一个字段
+ * （`interactiveShell` 没进这份清单 ⇒ 终端工具在真跑里**门根本没生效**、沙箱也没注入，
+ * 而当时的判据是**手造 meta** 喂 policy 的，所以全绿——手造形状看不见接线）。
+ * 判据：`message-shape` 那类「全绿 ≠ 形状被覆盖」的同族，见 `terminal-tool.test.ts` 的接线判据。
+ */
+export function toolMetaOf(registered: import('./tool.ts').Tool | undefined): ToolMetadata | undefined {
   if (!registered) return undefined
   return {
     readOnly: registered.readOnly,
     pathScoped: registered.pathScoped,
     fileAccess: registered.fileAccess,
     shell: registered.shell,
+    interactiveShell: registered.interactiveShell,
     capability: registered.capability,
     external: registered.external,
     maxResultSizeChars: registered.maxResultSizeChars,

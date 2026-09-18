@@ -235,3 +235,51 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 
 **顺带一条结构门拦下的**：页面里我写了 `escalate`（工具名）当注释 ⇒ `tool-names.test.ts` 的
 「无歧义工具名不得作字面量」当场红。**门是对的**（页面本就不该认工具名），改文案而不是放宽门。
+
+## 演进：交互式 shell（终端工具）与 bash **共用一扇门**（2026-09-18）
+
+> 起因：用户口径「模型可用的终端工具：挂哪个权限档，以及**必须与 bash 共用 policy/沙箱门**」。
+> 三家实读见 `TODO.md`（codex 把 PTY 收进**同一个 `ToolOrchestrator`**；dsh 的 `terminal-bash` 明写
+> *under the shared sandbox policy*，且受限档拿不到后端时 **spawn 前就失败**、会话生命周期内**钉住模式**；
+> **Tianshu 的 `git.ts` 是反例**——第二个 spawn 面零沙箱）。
+
+**门的形状（本仓的落地）**：
+
+1. **档位判定复用同一个函数**：新工具声明 `Tool.interactiveShell`，policy 里那条分支调的是
+   `bashAutoApprove(profile, config, undefined)`——**与 bash 支同一个函数**（抄一份必然漂移）。
+   交互式会话**没有 `command` 字符串可判**（长事务 + 输入是流），所以禁命令/逃逸/DSL/只读白名单那几步
+   在它身上本来就不适用；它只继承档位与沙箱这两件。
+2. **plan 模式与 bash 支 ③ 同一条处置**：有 OS 后端 ⇒ 放行但把沙箱切**只读档**；没有 ⇒ 问用户（带裸跑告警）。
+3. **沙箱走同一条 spawn 缝隙**：`sandboxLaunch` 新增 `inner`（缺省行为一字不改），终端把
+   `(shell, rc 参数)` 作为 inner 包进去——`seatbelt: /usr/bin/sandbox-exec -f profile <shell> …`。
+   结构门判据把 `sandboxLaunch` 的**调用点集合**钉成 `{bash.ts, terminal/session.ts}` 两个：
+   新增一条就是新增一个执行面，必须同时接围栏（Tianshu `git.ts` 正是漏在这）。
+4. **会话钉档**：policy 每次调用注入 `shellTier`，工具把它与**开档时**那一份比——**窄了就拒发**
+   （dsh：*a terminal opened with wider access cannot survive a downgrade*）。变宽照常可用。
+   要换档就 `close` 再 `open`。
+5. **围栏如实报**：结果里写实际 enforcement（`seatbelt`/`bwrap`/`none`），并把两种「没有围栏」分开说
+   ——①当前档位没要求（危险档 / 关掉了开关）②要求了但平台无后端（裸跑）。**不许混成一句。**
+6. **归属是构造性的**：终端工具持**私有 registry**，只能看/操作自己开的会话——
+   模型够不到用户在网页面板里开的那个终端（不靠检查，靠拿不到）。
+
+**判据（8 条 + 4 变异）**：逐组合对账（3 profile × plan × 后端可用性 = 12 组合，终端与 bash 的
+allow/ask/deny 与注入的沙箱必须一致，外加阳性对照「结果得有多种形态」）；`inner` 包装；
+结构门（沙箱调用点集合）；真 PTY 的 open/send/read/list/close + 钉档；围栏落到进程上；归属栅栏；
+**接线判据**（声明 → `toolMetaOf` → policy）。
+
+**活体抓了两次，都是判据看不见的那一类**：
+
+- **第一次（重）**：真跑里终端**没有围栏**——`toolMetaOf` 是**显式字段清单**，漏了 `interactiveShell`
+  ⇒ policy 那条分支根本没进，判定落到「非路径工具放行」。而当时的对账判据是**手造 meta** 喂 policy 的
+  ⇒ 全绿。修后同一条活体：`（OS 围栏：seatbelt）`。**手造形状看不见接线**（同
+  `green-suite-may-not-cover-the-shape`）。
+- **第二次（轻）**：`status=[object Object]`（`sessionStatus` 是对象不是字符串）——活体一眼看见；
+  已修成 `status=running`，并把它记进这条判据的由来。
+
+**活体（真 `daluo run`，非 mock）**：危险档 → 模型自己 open/send/close，返回
+`（OS 围栏：seatbelt）` 与 `status=running`，命令输出 `终端门-OK`；只读档 → `terminal open` 被拒，
+原话 `权限拒绝：无交互通道，已拒绝——fail-safe（终端会话需用户确认（profile=read-only 非自动放行）：…）`，
+且模型**没有改用 bash 绕过去**。
+
+**仍未做（②，触发条件）**：后台 send + `job` 集成（dsh 有 `run_in_background`；我们的 bash 已有后台档）、
+终端工具的系统提示指引段（插件层贡献不了 capability 指引，见 `spec/mcp-client.md` 演进节同一缺口）。

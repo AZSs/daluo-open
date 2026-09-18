@@ -20,6 +20,7 @@
  * ⑥ `rows`/`cols` 没有 PTY 可设：改成导出的 `COLUMNS`/`LINES`（advisory，程序愿意读就读）。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { sandboxLaunch } from '../agent/tools/sandbox.ts'
 
 import { PTY_TERM_NAME, loadPty, ptyShellArgs, type PtyProcess } from './pty.ts'
 import { TerminalScreen, type ScreenView } from './screen.ts'
@@ -159,6 +160,14 @@ export interface TerminalSessionOptions {
   cwd?: string
   /** 额外环境变量。 */
   env?: Record<string, string>
+  /**
+   * **把整条交互式 shell 包进 OS 沙箱**（spec/policy.md 演进节「交互式 shell 与 bash 共用门」）。
+   * 由**调用方先解出策略**再传进来（模型侧终端工具拿 policy 注入的那份 `sandbox`；网页面板不传 =
+   * 用户自己的 shell，行为与从前一致——门是给**模型**的副作用装的，不是给用户的手装的）。
+   * 给定即走 {@link sandboxLaunch} 的 `inner` 包装：**与 bash 同一个 spawn 缝隙**，不另开一条路。
+   * 无可用后端时 `sandboxLaunch` 返回 `kind:'none'`（裸跑）——调用方**必须把这一点报出来**，别静默。
+   */
+  sandbox?: { workspace: string; readOnly?: boolean }
   rows?: number
   cols?: number
   scrollbackLines?: number
@@ -183,6 +192,7 @@ export const SEND_SENTINEL = `printf '\\033]${SENTINEL_MARKER_PREFIX}\\007'\n`
 /** 解析后的会话参数（缺省已填）。 */
 interface ResolvedTerminalOptions {
   id: string
+  sandbox?: { workspace: string; readOnly?: boolean }
   shell?: string
   shellArgs?: string[]
   cwd?: string
@@ -265,6 +275,10 @@ export class TerminalSession {
   private launch: ShellLaunch | null = null
   /** 真 PTY 的那条路（拿不到 node-pty 时为 null ⇒ 管道档，能力如实少三项）。 */
   private pty: PtyProcess | null = null
+  /** 沙箱 profile 临时文件（seatbelt）——dispose 时清掉（同 bash 工具的处置）。 */
+  private sandboxProfilePath: string | undefined
+  /** 本次会话实际拿到的围栏（`none` = 裸跑）：**要如实报出去**，不许静默。 */
+  private sandboxKind: 'seatbelt' | 'bwrap' | 'none' = 'none'
   /** **屏幕模型**（只有 PTY 档有）：光标寻址/备用屏/局部重画都由它解，面板读它的快照。 */
   private screen: TerminalScreen | null = null
   private dialect: ShellDialect = 'bash'
@@ -281,6 +295,7 @@ export class TerminalSession {
     this.id = options.id
     this.options = {
       id: options.id,
+      ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
       ...(options.shell === undefined ? {} : { shell: options.shell }),
       ...(options.shellArgs === undefined ? {} : { shellArgs: options.shellArgs }),
       rows: options.rows ?? TERMINAL_DEFAULTS.rows,
@@ -353,7 +368,22 @@ export class TerminalSession {
       for (const [key, value] of Object.entries({ ...controlledTerminalEnv({ base: process.env, rows: this.options.rows, cols: this.options.cols, extra: this.options.env }), ...launch.env })) {
         if (typeof value === 'string') env[key] = value
       }
-      this.pty = ptyModule.spawn(launch.shell, ptyShellArgs(launch.dialect, launch.rcFile ?? ''), {
+      // **围栏与 bash 同一条缝隙**：要走沙箱就把 (shell, rc 参数) 作为 inner 包进 sandboxLaunch，
+      // 拿到的是「怎么起这个进程」的最终 argv（seatbelt: sandbox-exec -f profile <shell> …）。
+      // 不传 sandbox（网页面板）⇒ 原样起他自己的 shell，一行行为都不变。
+      let spawnCommand = launch.shell
+      let spawnArgs = ptyShellArgs(launch.dialect, launch.rcFile ?? '')
+      if (this.options.sandbox !== undefined && this.options.sandbox.workspace !== '') {
+        const wrapped = await sandboxLaunch(this.options.sandbox.workspace, {
+          readOnly: this.options.sandbox.readOnly === true,
+          inner: { command: launch.shell, args: spawnArgs },
+        })
+        this.sandboxKind = wrapped.kind
+        this.sandboxProfilePath = wrapped.profilePath
+        spawnCommand = wrapped.command
+        spawnArgs = wrapped.args
+      }
+      this.pty = ptyModule.spawn(spawnCommand, spawnArgs, {
         name: PTY_TERM_NAME,
         cols: this.options.cols,
         rows: this.options.rows,
@@ -701,8 +731,19 @@ export class TerminalSession {
     return this.screen === null ? null : this.screen.view()
   }
 
+  /** 本次会话实际拿到的围栏（`none` = 裸跑）。**调用方要把它报给模型/用户**，不许静默当「有围栏」。 */
+  sandboxEnforcement(): 'seatbelt' | 'bwrap' | 'none' {
+    return this.sandboxKind
+  }
+
   /** 关掉这个会话：落定在飞的 send、关 stdin、SIGTERM 进程组、宽限后 SIGKILL。 */
   async dispose(): Promise<void> {
+    if (this.sandboxProfilePath !== undefined) {
+      const path = this.sandboxProfilePath
+      this.sandboxProfilePath = undefined
+      // 与 bash 工具同一处置：临时 profile 用完即删（best-effort，删不掉不影响关会话）
+      await import('node:fs/promises').then(({ unlink }) => unlink(path).catch(() => undefined)).catch(() => undefined)
+    }
     this.settle('session_exit')
     this.stopIdleTimer()
     this.screen?.dispose()

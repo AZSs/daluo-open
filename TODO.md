@@ -2956,3 +2956,28 @@ dsh 上次就栽在快照旧了（computer use 那件事）。
 **关于我们（结论，待拍板）**：甲 = 把围栏挪到 spawn 缝隙（bash 与终端共用一处），终端会话钉模式 + 受限档 fail loud，
 审批也与 bash 同处（比 dsh 严、同 codex），并加一条「**不许有第二条 spawn 路径**」的判据；
 乙 = 变更页**不加写按钮**，写路径做成模型侧按归属收窄的提交工具（敏感文件硬门 + 无归属即拒），**push 不做**。
+
+## 甲落地：模型可用的终端工具（与 bash 共用门）——2026-09-18
+
+用户拍板「按建议做吧」后开工（建议来自三家实读，见上面那条）。落 `spec/policy.md` 演进节。
+
+- **工具**：`terminal`（`core/src/agent/tools/terminal.ts`）——`open/send/read/signal/close/list`，
+  常驻会话（cwd/环境变量/子进程跨调用保活）；有界工作仍归 `bash`（工具描述里就这么写）。
+  单次结果上限 32KB；信号只放 `SIGINT/SIGTERM/SIGTSTP/SIGHUP`。
+- **门（三件，全部与 bash 同源）**：①档位调 `bashAutoApprove(profile, config, undefined)`（**同一个函数**）；
+  ②沙箱走 `sandboxLaunch` 的 `inner`（同一条 spawn 缝隙，新增 `inner` 不改 bash 的缺省行为）；
+  ③plan 模式与 bash 支 ③ 同一条处置（有后端 ⇒ 只读档沙箱放行）。
+- **会话钉档**：policy 注入 `shellTier`，窄了就拒发（dsh 那条「宽档开的会话不能活过降档」）；
+  **围栏如实报**且两种「没有围栏」分开说（档位没要求 / 平台无后端）。
+- **归属**：工具持私有 registry ⇒ 模型够不到用户在网页面板开的会话（构造性，不靠检查）。
+- 判据 8 条 + 4 变异（对账 / `inner` 包装 / 结构门 / 真 PTY 全流程 / 围栏落进程 / 归属 / 接线 / 宽窄序）。
+  `npm run check` = **2477 passed / 7 skipped**。
+- **活体抓到的两次**（判据当时都绿，记档）：
+  - `toolMetaOf` 是显式字段清单、**漏了 `interactiveShell`** ⇒ 真跑里门根本没生效、终端裸跑
+    （活体原话「本次没有 OS 围栏」）。我的对账判据是**手造 meta**，看不见这条接线。修后活体：
+    `（OS 围栏：seatbelt）`；并补了一条**接线判据**（声明 → `toolMetaOf`，变异去掉字段即红）。
+  - `status=[object Object]`（`sessionStatus` 是对象）：修成 `status=running`。
+- **活体**（真 `daluo run`，非 mock）：危险档 → 模型自己 open/send/close、`OS 围栏：seatbelt`、
+  输出 `终端门-OK`；只读档 → `terminal open` 被政策拒（`无交互通道，已拒绝——fail-safe（…profile=read-only…）`），
+  且**没有改用 bash 绕**。
+- **仍未做**（②）：后台 send + `job` 集成（dsh 有 `run_in_background`）、终端指引段（插件层贡献不了能力指引）。

@@ -19,6 +19,12 @@ export interface TerminalOpenOptions {
   shellArgs?: string[]
   /** 额外环境变量。 */
   env?: Record<string, string>
+  /**
+   * 把整条交互式 shell 包进 OS 沙箱（spec/policy.md 演进节）。**由调用方先解出策略**——
+   * 模型侧终端工具从 policy 注入的 `sandbox` 拿；网页面板不传 = 用户自己的 shell（行为不变）。
+   * 判据抓到过一次「传了但没生效」：registry 忘了转发它，会话照旧裸跑而结果里还写着「已按档位处理」。
+   */
+  sandbox?: { workspace: string; readOnly?: boolean }
 }
 
 /** 一个会话的对外快照（面板与判据都只看这个，不碰会话内部）。 */
@@ -43,6 +49,7 @@ export class TerminalRegistry {
       ...(options.shellArgs === undefined ? {} : { shellArgs: options.shellArgs }),
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
     })
     this.sessions.set(id, session)
     return session
