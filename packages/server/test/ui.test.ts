@@ -824,21 +824,34 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(core.clampDockWidth(600, 1600), '区间内原样').toBe(600)
     expect(core.clampDockWidth(10, 1600), '太窄夹到下限（读不了）').toBe(240)
     expect(core.clampDockWidth(1900, 1600), '太宽夹到窗口的 60%（别把对话区挤没）').toBe(960)
-    expect(core.clampDockWidth(400, 600), '窄屏：上限跟着窗口走').toBe(360)
-    expect(core.clampDockWidth(NaN, 1600), '坏值给下限而不是 NaN').toBe(240)
+    // 语义在 2026-09-18 变严：上限取「窗口 60%」与「可用 − 对话列底线」的**更小者**。
+    // 600px 窗口、左栏按 0 算：min(360, 600−320=280) = 280（真实左栏 280 时形态会直接判成占满）
+    expect(core.clampDockWidth(400, 600), '窄屏：上限跟着窗口走，且给对话列留底线').toBe(280)
+    // 坏值/没存过 ⇒ 落到**缺省宽度**（352 = 22rem，与 CSS 的 var(--dock-w,22rem) 同值），不是 NaN 也不是下限
+    expect(core.clampDockWidth(NaN, 1600), '坏值给缺省而不是 NaN').toBe(352)
+    expect(core.clampDockWidth(0, 1600), '没存过（0）同样给缺省').toBe(352)
 
     // 接线：宽度走 CSS 变量、拖拽条与面板同显隐、拖完记住、键盘也能调
     const html = uiHtml('', '')
-    expect(html).toContain('aside.rightdock{display:flex;flex-direction:column;width:var(--dock-w,22rem)')
+    expect(html, '右栏：宽度走变量 + 有「可用 − 对话列底线」的上限').toContain(
+      'aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem)',
+    )
     expect(html).toContain('id="fresize"')
     expect(html).toMatch(/id="fresize"[^>]*hidden/)
     expect(html).toContain('.fresize{width:5px')
     expect(html).toContain('cursor:col-resize')
     expect(UI_JS).toContain("document.documentElement.style.setProperty('--dock-w', px + 'px')")
-    expect(UI_JS, '收起时（或全屏时）拖拽条不留——看不见还能拖的窄缝是假 affordance').toContain("$('fresize').hidden = !off || dockFull")
+    expect(UI_JS, '收起时（或占满时）拖拽条不留——看不见还能拖的窄缝是假 affordance').toContain("$('fresize').hidden = $('rightdock').hidden || full")
     expect(UI_JS).toContain("localStorage.setItem('daluo.dockW'")
     expect(UI_JS, '键盘也要能调（拖拽不是唯一入口）').toContain("e.key !== 'ArrowLeft' && e.key !== 'ArrowRight'")
     expect(UI_JS).toContain('setupDockResize()')
+    // **形态只有一处算**（载入/改窗/收展左栏/切全屏/收起展开/拖完都走 applyDockLayout）——散着必漂移
+    expect(UI_JS).toContain('function applyDockLayout()')
+    expect(UI_JS, '改窗重算（浏览器放大 ⇒ CSS 视口变窄）').toContain("window.addEventListener('resize', function () { applyDockLayout() })")
+    expect(UI_JS, '收展左栏 ⇒ 可用宽度跟着变').toContain("if (typeof applyDockLayout === 'function') applyDockLayout()")
+    expect(UI_JS, '载入第一次就定形态').toContain('applyDockLayout() // 形态（并排/占满）与宽度一起定一次')
+    expect(UI_JS, '全屏宽度减的是**当前左栏宽**（写死 56 那版左栏展开时必然溢出）').toContain("'calc(100vw - var(--rail-w, 280px))'")
+    expect(UI_JS, '窗口装不下两个列时全屏钮收起来（没有可选形态）').toContain("$('dock-full').hidden = 装不下两个")
   })
 
   it('★ 判据 37：侧栏拖拽排序（移动一格是纯函数；只有活动组能拖；存的是用户动过的顺序）', () => {
@@ -1848,7 +1861,8 @@ describe('收起侧栏 = 折成 56px rail（2026-09-17 用户实测：收起后�
   it('★ 收起要有列宽与控件尺寸（只藏会话区 = 一条 280px 白板，正是用户报的现象）', () => {
     // 用户原话：「点击收起，但侧边栏还在，他应该折叠」——改前只藏了 .regionArea。
     // 取源：dsh SidebarRoot.module.css 的 .collapsed 一族（rail 56 = 36 控件 + 2×10 内边距）。
-    expect(html, 'rail 列宽 56px').toContain('aside.collapsed{width:56px;padding:18px 10px 6px}')
+    // 2026-09-18：宽度走变量（右栏要按「窗口 − 左栏」算可用宽度）⇒ 收起档改的是 --rail-w
+    expect(html, 'rail 列宽 56px（走变量）').toContain('aside.collapsed{--rail-w:56px;width:var(--rail-w);padding:18px 10px 6px}')
     expect(html, 'rail 里的控件 36×36').toContain('aside.collapsed .iconButton{width:36px;height:36px;color:var(--daluo-alias-label-primary)}')
     expect(html, 'logo 行按 rail 重排（36px 高、12px 下距）').toContain('aside.collapsed .logoRow{height:36px;padding:0;margin-bottom:12px;justify-content:flex-start}')
     expect(html, '字标退场（只留标记）').toContain('aside.collapsed .logoRow .brand b{display:none}')

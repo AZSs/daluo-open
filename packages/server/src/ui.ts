@@ -818,14 +818,14 @@ select.chip:hover{color:var(--fg)}
 .kindtag.kt-sys{color:var(--daluo-alias-label-secondary);background:var(--daluo-alias-bg-module-platform)}
 .trajrow:hover{background:var(--daluo-alias-interactive-bg-hover)}*{box-sizing:border-box}
 body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
-main{flex:1;display:flex;min-height:0}
+main{flex:1;display:flex;min-height:0;overflow:hidden}
 /* ── 页面骨架（逐条对 dsh 'ui-layout/src/client/AppFrame.module.css' +
    'ui-sidebar/src/client/SidebarRoot.module.css'，2026-09-17）─────────────────────
    侧栏是**全高列**（280px、sidebar-fill 底、右缘 0.5px l3），中列自己管头部与滚动——
    不是「顶一条全局头部、下面再分栏」。改前那条 48px 全局 header（品牌/工作区/模型/主题/文件/设置
    挤一排）是页面骨架与 dsh 差距最大的一块：控件各归各位（品牌+收起→侧栏 logo 行、模型→composer、
    设置→侧栏底、文件→会话头角部），头部不再存在。 */
-aside{flex:none;width:280px;display:flex;flex-direction:column;height:100%;padding:6px 12px;overflow:hidden;background:var(--daluo-specific-sidebar-fill);border-right:0.5px solid var(--daluo-alias-border-l3);color:var(--daluo-alias-label-primary);font-size:14px}
+aside{--rail-w:280px;flex:none;width:var(--rail-w);display:flex;flex-direction:column;height:100%;padding:6px 12px;overflow:hidden;background:var(--daluo-specific-sidebar-fill);border-right:0.5px solid var(--daluo-alias-border-l3);color:var(--daluo-alias-label-primary);font-size:14px}
 /* logo 行（dsh .logoRow）：60px 高，品牌 18px/600/letter-spacing .04em 在左，收起钮 28px 圆在右 */
 .logoRow{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:60px;padding:8px 0 8px 4px;margin-bottom:8px;overflow:hidden}
 .logoRow .brand{flex:1;min-width:0;display:inline-flex;align-items:center;gap:8px;height:24px;font-size:18px;font-weight:600;line-height:24px;letter-spacing:.04em;color:var(--fg)}
@@ -842,7 +842,7 @@ aside{flex:none;width:280px;display:flex;flex-direction:column;height:100%;paddi
    **改前只藏了 .regionArea** ⇒ 侧栏仍是 280px 一条白板，用户原话「点击收起，但侧边栏还在」。
    （dsh 收起时还会把品牌标记换成 hover 才现的展开钮；我们**保留那颗面板图标**——它是唯一的展开入口，
    藏起来会让人找不到回来的路。这条差异是有意的。） */
-aside.collapsed{width:56px;padding:18px 10px 6px}
+aside.collapsed{--rail-w:56px;width:var(--rail-w);padding:18px 10px 6px}
 aside.collapsed .logoRow{height:36px;padding:0;margin-bottom:12px;justify-content:flex-start}
 aside.collapsed .logoRow .brand b{display:none}
 aside.collapsed .iconButton{width:36px;height:36px;color:var(--daluo-alias-label-primary)}
@@ -937,7 +937,10 @@ aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
 .sessmenu button.danger{color:var(--danger,#cf222e)}
 .sessrow input.sessname{flex:1;min-width:0;font-size:13px;padding:.15rem .3rem;border:1px solid var(--accent);border-radius:6px;background:var(--bg,#fff);color:var(--fg)}
 .badge-archived{font:10px var(--daluo-font-family-code);color:var(--muted);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:0 .3rem;margin-left:.3rem}
-section{flex:1;display:flex;flex-direction:column;min-width:0}
+/* 对话列**不许被挤破**：里面那些东西有最小宽度（composer 的 clamp(680px,…)、轨迹表），
+   列宽被压到它们以下时它们会**画到右栏上**（用户实测的截图）。裁剪一层，让它自己收着。
+   右栏那边同时有上限（--dock-chat-floor）：两处一起才既不溢出也不重叠。 */
+section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 /* ── 会话头（逐条对 dsh 'ui-conversation/src/client/skeleton/ConversationRoot.module.css'，2026-09-17）──
    **76px 双行**：上 30px 标题行（标题簇 + 右侧动作，'padding:10px 28px 0 20px' 整体），
    下页签行（'margin-top:10px'、'gap:36px'、'padding-left:8px'、13px/16px 500；
@@ -1220,7 +1223,9 @@ button:disabled{opacity:.5;cursor:default}
    两胶囊之间是 **10px 的槽**、槽心一道 0.5px border-l4 竖线；**当前胶囊是唯一填色块**（markdown-tag），
    且紧邻它的两个槽的竖线消失——这行因此读起来是「一块胶囊躺在裸标签之间」。
    关闭钮**不在流里**（绝对定位在胶囊尾部一个 20px 圆），悬停/聚焦/当前才现 ⇒ 胶囊宽度不因悬停变化。 */
-aside.rightdock{display:flex;flex-direction:column;width:var(--dock-w,22rem);border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(100vw - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+/* 全屏档（dsh 的 push 模式）：对话列被推出去 ⇒ 上限那条要让开（宽度由 --dock-w 自己算） */
+aside.rightdock.full{max-width:none}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
 .fresize:hover,.fresize[data-dragging]{background:var(--accent)}
 .fresize:focus-visible{outline:2px solid var(--accent)}
@@ -3895,15 +3900,37 @@ export const UI_JS = `(function () {
   }
 
   /* dockw-core:start —— 纯函数区段：右侧栏宽度的夹取（判据拿这段源码跑真输入）。 */
+  /** 右栏能窄到多少（再窄读不了）。 */
+  var DOCK_MIN_WIDTH = 240
+  /** 对话列的底线（右栏再宽也不许把它压到这以下；与 CSS 的 --dock-chat-floor 同值）。 */
+  var DOCK_CHAT_FLOOR = 320
+  /** 没存过宽度时的缺省（22rem，与 CSS 的 var(--dock-w,22rem) 同值）。 */
+  var DOCK_DEFAULT_WIDTH = 352
   /**
-   * 把想要的宽度夹进可用区间（spec/web-ui.md 决策 24）：**太窄读不了、太宽把对话区挤没**。
-   * 上限取窗口宽度的 60%（而不是固定像素）：窄屏上固定上限会把正文压没。
+   * 右栏**展示形态**（spec/web-ui.md 决策 24 + 用户实测）：
+   * · docked：窗口装得下「左栏 + 右栏 + 对话列底线」⇒ 并排，宽度夹进 [240, min(窗口 60%, 可用 − 底线)]；
+   * · fullscreen：装不下 ⇒ **占满**（dsh 的 autoFullscreen 同义），对话列被推出去。
+   * 为什么要第三条路：只夹宽度的话，620px 窗口 + 280 左栏只剩 20px 给右栏——那条缝不算面板，
+   * 而"都并排塞进来"必然让某一列被压破（用户实测：对话列 0 宽，它里面的东西画到右栏上）。
    */
-  function clampDockWidth(px, winW) {
-    var min = 240
-    var max = Math.max(min, Math.round(winW * 0.6))
-    if (!(px > 0)) return min
-    return Math.min(Math.max(Math.round(px), min), max)
+  function dockPresentation(winW, railW, wantedPx) {
+    var rail = typeof railW === 'number' && railW > 0 ? railW : 0
+    var avail = Math.round(winW - rail)
+    if (avail < DOCK_MIN_WIDTH + DOCK_CHAT_FLOOR) return { mode: 'fullscreen', width: Math.max(DOCK_MIN_WIDTH, avail) }
+    var byFloor = avail - DOCK_CHAT_FLOOR
+    var max = Math.max(DOCK_MIN_WIDTH, Math.min(Math.round(winW * 0.6), byFloor))
+    var want = wantedPx > 0 ? Math.round(wantedPx) : DOCK_DEFAULT_WIDTH
+    return { mode: 'docked', width: Math.min(Math.max(want, DOCK_MIN_WIDTH), max) }
+  }
+  /** 只问宽度（拖拽/键盘用；形态由 applyDockLayout 统一决定）。 */
+  function clampDockWidth(px, winW, railW) {
+    return dockPresentation(winW, railW, px).width
+  }
+  /** 左栏此刻占多宽（收起 56 / 展开 280，与 CSS 的 --rail-w 同源）。 */
+  function railWidthNow() {
+    var aside = document.querySelector('aside')
+    if (aside === null) return 280
+    return Math.round(aside.getBoundingClientRect().width)
   }
   /* dockw-core:end */
 
@@ -5433,6 +5460,8 @@ export const UI_JS = `(function () {
     $('collapse').setAttribute('aria-expanded', off ? 'false' : 'true')
     $('collapse').title = off ? '展开侧栏' : '收起侧栏（再点展开）'
     localStorage.setItem('daluo.wsCollapsed', off ? '1' : '0')
+    // 左栏宽变了 ⇒ 右栏的可用宽度跟着变（两列相加不许超过窗口；形态可能从并排翻到占满）
+    if (typeof applyDockLayout === 'function') applyDockLayout()
   }
 
   /* ═══ 右侧栏 dock（spec/web-ui.md 决策 24 于 2026-09-18 翻面）════════════════════════════════
@@ -5684,11 +5713,12 @@ export const UI_JS = `(function () {
     // 空栏展开要种兜底页——条件写成 !off 的话，第一次展开就是一片空白（活体抓到：标签条空、页容器空）。
     if (off && dockTabs.length === 0) seedDock()
     $('rightdock').hidden = !off
-    $('fresize').hidden = !off || dockFull // 收起时（或全屏时）不留一条看不见还能拖的窄缝 = 假 affordance
     $('files').setAttribute('aria-expanded', off ? 'true' : 'false')
     localStorage.setItem('daluo.dock', off ? '1' : '0')
     // 两个方向都重画：收起时也把过期标签从 DOM 里清掉（关到最后一枚那一下，标签条里还挂着旧 chip）
     applyDockCur()
+    // 拖拽条/全屏钮的可见性**不在这里定**（形态归 applyDockLayout 一处算，散着必漂移）
+    applyDockLayout()
     if (off) requestAnimationFrame(paintChipClips)
   }
   /**
@@ -5697,17 +5727,35 @@ export const UI_JS = `(function () {
    */
   function setDockFull(off) {
     dockFull = off
-    if (off) {
-      dockW = document.documentElement.style.getPropertyValue('--dock-w') || ''
-      document.documentElement.style.setProperty('--dock-w', 'calc(100vw - 56px)')
-    } else {
-      document.documentElement.style.setProperty('--dock-w', dockW)
-    }
-    $('dock-full').setAttribute('aria-pressed', off ? 'true' : 'false')
-    $('dock-full').title = off ? '退出占满' : '右栏占满窗口'
-    $('dock-full').setAttribute('aria-label', off ? '退出占满' : '右栏占满窗口')
-    $('fresize').hidden = $('rightdock').hidden || off
     localStorage.setItem('daluo.dockFull', off ? '1' : '0')
+    applyDockLayout()
+  }
+  /**
+   * **形态只有这一处算**（载入 / 改窗 / 收展左栏 / 切全屏 / 拖完 / 键盘调完都走它）——
+   * 散在多处必然漂移（本页的「会话视图复位只有一处」那条教训）。
+   * 三件事一起定：--dock-w、.full 类、全屏按钮与拖拽条的可见性。
+   */
+  function applyDockLayout() {
+    var rail = railWidthNow()
+    var 存的宽 = 0
+    try { 存的宽 = parseInt(localStorage.getItem('daluo.dockW') || '', 10) || 0 } catch (e) { /* 隐私模式 */ }
+    var pres = dockPresentation(window.innerWidth, rail, 存的宽)
+    var 装不下两个 = pres.mode === 'fullscreen'
+    var full = dockFull || 装不下两个
+    $('rightdock').className = full ? 'rightdock full' : 'rightdock'
+    if (full) {
+      // 减的是**当前左栏宽**（--rail-w：展开 280 / 收起 56）——写死 56 的那版在左栏展开时必然溢出整行，
+      // 对话列被挤到 0 宽、它的内容（composer 最小宽 680px）直接画到右栏上（用户实测的截图）。
+      document.documentElement.style.setProperty('--dock-w', 'calc(100vw - var(--rail-w, 280px))')
+    } else {
+      applyDockWidth(pres.width)
+    }
+    // 窗口装不下两个列时**没有可选形态**：全屏钮收起来（留着它只能点出一个没变化的结果）
+    $('dock-full').hidden = 装不下两个
+    $('dock-full').setAttribute('aria-pressed', full ? 'true' : 'false')
+    $('dock-full').title = full ? '退出占满' : '右栏占满窗口'
+    $('dock-full').setAttribute('aria-label', full ? '退出占满' : '右栏占满窗口')
+    $('fresize').hidden = $('rightdock').hidden || full
   }
   function renderDockMenu() {
     var box = $('dockmenu')
@@ -6686,7 +6734,7 @@ export const UI_JS = `(function () {
       try { bar.setPointerCapture(e.pointerId) } catch (err) { /* 老引擎没有指针捕获：用 window 事件兜底 */ }
       拖 = function (ev) {
         // 面板在右边：想要的宽度 = 窗口右缘 - 指针位置
-        applyDockWidth(clampDockWidth(window.innerWidth - ev.clientX, window.innerWidth))
+        applyDockWidth(clampDockWidth(window.innerWidth - ev.clientX, window.innerWidth, railWidthNow()))
       }
       拖(e)
     }
@@ -6697,16 +6745,18 @@ export const UI_JS = `(function () {
       bar.removeAttribute('data-dragging')
       var px = getComputedStyle($('rightdock')).width
       try { localStorage.setItem('daluo.dockW', String(parseInt(px, 10) || '')) } catch (e) { /* 隐私模式等：记不住就算了 */ }
+      applyDockLayout() // 拖完按新宽度重算形态（窗口很窄时可能正好翻到占满）
     }
     bar.onpointerup = 停
     bar.onpointercancel = 停
     // 键盘也能调（可访问性：拖拽不是唯一入口）
     bar.onkeydown = function (e) {
-      var cur = clampDockWidth($('rightdock').getBoundingClientRect().width, window.innerWidth)
+      var cur = clampDockWidth($('rightdock').getBoundingClientRect().width, window.innerWidth, railWidthNow())
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.preventDefault()
-      applyDockWidth(clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))
-      try { localStorage.setItem('daluo.dockW', String(clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))) } catch (err) { /* 同上 */ }
+      var 下一档 = clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth, railWidthNow())
+      applyDockWidth(下一档)
+      try { localStorage.setItem('daluo.dockW', String(下一档)) } catch (err) { /* 同上 */ }
     }
   }
 
@@ -6750,11 +6800,12 @@ export const UI_JS = `(function () {
   }
   setupDockResize()
   try {
-    var 存的宽 = parseInt(localStorage.getItem('daluo.dockW') || '', 10)
-    if (存的宽 > 0) applyDockWidth(clampDockWidth(存的宽, window.innerWidth))
+    // 窗口变小/浏览器放大 ⇒ 视口变窄：重算形态（否则整行溢出、对话列被挤到 0——用户实测的截图）
+    window.addEventListener('resize', function () { applyDockLayout() })
   } catch (e) { /* 隐私模式等 */ }
   if (localStorage.getItem('daluo.dock') === '1') setDock(true)
   if (localStorage.getItem('daluo.dockFull') === '1') setDockFull(true)
+  applyDockLayout() // 形态（并排/占满）与宽度一起定一次（窗口很窄时首屏就该是占满）
   $('attach').onclick = function () { $('file-input').click() }
   $('file-input').onchange = function (e) {
     var files = Array.from(e.target.files || [])
