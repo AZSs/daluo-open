@@ -6245,6 +6245,7 @@ export const UI_JS = `(function () {
   /** 一屏 → DOM：每行一个 .trow（按段上色，行尾补齐到 cols——TUI 的对齐靠它），光标画成一块。 */
   function renderScreen(made, view) {
     var out = made.out
+    made.modes = view.modes || null
     if (out.classList.contains('tscreen') !== true) out.className = 'tout tscreen'
     out.textContent = ''
     var rows = view.lines || []
@@ -6286,6 +6287,39 @@ export const UI_JS = `(function () {
       out.appendChild(row)
     }
     out.scrollTop = out.scrollHeight
+  }
+
+  /**
+   * 鼠标：应用开了上报档（?1000/?1002/?1003）就把事件编成 SGR 序列送过去（htop/tmux 里点标签靠它）；
+   * **没开就什么都不做**——交给浏览器做选区与滚动（真终端也是这个分工）。
+   * 坐标是**格坐标**（按正文区的等宽格算，与 syncTerminalSize 同一套估算）。
+   */
+  function wireTerminalMouse(made) {
+    var out = made.out
+    var 格 = function (e) {
+      var r = out.getBoundingClientRect()
+      var cs = getComputedStyle(out)
+      var 字号 = parseFloat(cs.fontSize) || 12
+      var 行高 = parseFloat(cs.lineHeight) || 20
+      return {
+        col: Math.floor((e.clientX - r.left - 8) / (字号 * 0.6)) + 1,
+        row: Math.floor((e.clientY - r.top - 6 + out.scrollTop) / 行高) + 1,
+        修饰: { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey },
+      }
+    }
+    var 发 = function (e, kind, button) {
+      if (made.pty !== true || made.termId === '') return false
+      var g = 格(e)
+      var seq = mouseReport({ mode: made.modes === null ? 'none' : made.modes.mouseTracking, kind: kind, button: button, col: g.col, row: g.row, pressed: made.pressed, shift: g.修饰.shift, alt: g.修饰.alt, ctrl: g.修饰.ctrl })
+      if (seq === null) return false
+      e.preventDefault()
+      termSendKeys(made, seq)
+      return true
+    }
+    out.addEventListener('mousedown', function (e) { made.pressed = true; 发(e, 'down', e.button) })
+    out.addEventListener('mouseup', function (e) { 发(e, 'up', e.button); made.pressed = false })
+    out.addEventListener('mousemove', function (e) { 发(e, 'move', e.button) })
+    out.addEventListener('wheel', function (e) { if (发(e, e.deltaY < 0 ? 'wheelUp' : 'wheelDown', 0)) e.preventDefault() }, { passive: false })
   }
 
   /**
@@ -6618,10 +6652,60 @@ export const UI_JS = `(function () {
       if (key.length === 1 && key >= 'a' && key <= 'z') return String.fromCharCode(key.charCodeAt(0) - 96)
       return null
     }
-    var base = plainKeyBytes(String(e.key || ''))
+    var key = String(e.key || '')
+    var base = cursorKeyBytes(key, e.applicationCursorKeys === true)
+    if (base === null) base = plainKeyBytes(key)
     if (base === null) return null
     // Alt-<键> = **ESC 前缀**（真终端如此：Alt-← 送的是 ESC ESC [ D，不是 ESC [ D）
     return e.altKey === true ? '\x1b' + base : base
+  }
+  /** 光标键的两个方言：应用光标键模式（DECCKM）下是 ESC O x（vim/htop 认这个）。 */
+  var CURSOR_KEYS = {
+    ArrowUp: ['A', '[A'],
+    ArrowDown: ['B', '[B'],
+    ArrowRight: ['C', '[C'],
+    ArrowLeft: ['D', '[D'],
+    Home: ['H', '[H'],
+    End: ['F', '[F'],
+  }
+  /** 方向键/Home/End 按 DECCKM 编码（其余键与模式无关）。 */
+  function cursorKeyBytes(key, applicationCursorKeys) {
+    var pair = CURSOR_KEYS[key]
+    if (pair === undefined) return null
+    return '\x1b' + (applicationCursorKeys === true ? 'O' : '[') + pair[0]
+  }
+  /** 粘贴：应用要括号粘贴就用 ESC[200~ … ESC[201~ 包起来（否则应用把里面的换行当「提交」）。 */
+  function pasteBytes(text, bracketed) {
+    if (bracketed !== true) return text
+    return '\x1b[200~' + text + '\x1b[201~'
+  }
+  /**
+   * 鼠标上报（SGR 编码 ESC[<b;x;yM 按下 / m 松开；滚轮是 64/65）。x 与 y 是**从 1 开始**的格坐标。
+   * kind：down/up/move/wheelUp/wheelDown；mode 决定哪些事件该发（x10 只按下、vt200 按下+松开、
+   * drag 加拖动、any 连移动都发）；none 返回 null（交给浏览器做选区/滚动）。
+   */
+  function mouseReport(input) {
+    var mode = input.mode
+    if (mode === 'none' || mode === undefined || mode === null) return null
+    var kind = input.kind
+    if (mode === 'x10' && kind !== 'down') return null
+    if (mode === 'vt200' && kind === 'move') return null
+    if (mode === 'drag' && kind === 'move' && input.pressed !== true) return null
+    var b = 0
+    if (kind === 'wheelUp') b = 64
+    else if (kind === 'wheelDown') b = 65
+    else if (kind === 'down' || kind === 'up' || kind === 'move') {
+      // **松开也带按钮号**（SGR 编码里小写 m 的那一位说的是「哪一个键松开了」）；
+      // **移动且没按着**时用 3 = 「没有键」（xterm 的约定，不是 0）
+       if (input.button === 1) b = 1
+      else if (input.button === 2) b = 2
+      if (kind === 'move') b = input.pressed === true ? b + 32 : 35
+    }
+    if (input.shift === true) b += 4
+    if (input.alt === true) b += 8
+    if (input.ctrl === true) b += 16
+    var 松 = kind === 'up' ? 'm' : 'M'
+    return '\x1b[<' + b + ';' + Math.max(1, Math.round(input.col)) + ';' + Math.max(1, Math.round(input.row)) + 松
   }
   /** 不带修饰键的单键映射（null = 不接管）。 */
   function plainKeyBytes(key) {
@@ -6673,6 +6757,7 @@ export const UI_JS = `(function () {
       input: page.querySelector('.tline'),
       termId: '', es: null, dead: false, history: [], at: 0,
       buf: '', live: null, busy: false, pty: false, sizing: '', pending: '', flushTimer: null, screenTimer: null,
+      modes: null, pressed: false,
     }
     page.querySelector('.tclear').onclick = function () { made.out.textContent = ''; made.buf = ''; made.live = null } // 只清页面
     page.querySelector('.tsig').onclick = function () { termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' }) }
@@ -6703,7 +6788,7 @@ export const UI_JS = `(function () {
     made.input.onkeydown = function (e) {
       if (made.dead || made.termId === '') return
       if (made.pty === true) {
-        var bytes = keyBytes(e)
+        var bytes = keyBytes({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, applicationCursorKeys: made.modes !== null && made.modes.applicationCursorKeys === true })
         if (bytes === null) return
         e.preventDefault()
         made.input.value = '' // 输入框只是**按键的落点**：一行不留，回显看正文
@@ -6722,7 +6807,7 @@ export const UI_JS = `(function () {
       var text = e.clipboardData === null || e.clipboardData === undefined ? '' : e.clipboardData.getData('text')
       if (text === '') return
       e.preventDefault()
-      termSendKeys(made, text)
+      termSendKeys(made, pasteBytes(text, made.modes !== null && made.modes.bracketedPaste === true))
       if (made.flushTimer !== null && made.flushTimer !== undefined) { clearTimeout(made.flushTimer); made.flushTimer = null }
       var 批 = made.pending || ''
       made.pending = ''
@@ -6835,6 +6920,7 @@ export const UI_JS = `(function () {
       if (made.pty === true) {
         made.input.placeholder = '直接敲（方向键 / Tab / Ctrl-C 都通）'
         syncTerminalSize(made)
+        wireTerminalMouse(made) // 鼠标上报（应用开了才发，没开就交给浏览器）
         startScreenPoll(made) // **屏幕档**：按格子渲染（TUI / 行编辑都靠它）
       }
       // **正文只由增量流那一份给**（首帧是整段回滚）：两处都画会把启动输出画两遍（活体踩到过）。

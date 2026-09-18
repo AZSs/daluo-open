@@ -27,6 +27,12 @@ export type XtermTerminalCtor = new (options: {
 /** xterm Terminal 的最小面（只声明我们真用的）。 */
 export interface XtermTerminalLike {
   write(data: string): void
+  /** 模式位（xterm 的 `IModes`：只声明我们真用的三件）。 */
+  modes?: {
+    mouseTrackingMode?: string
+    applicationCursorKeysMode?: boolean
+    bracketedPasteMode?: boolean
+  }
   resize(cols: number, rows: number): void
   dispose(): void
   buffer: {
@@ -100,6 +106,16 @@ export interface ScreenSpan {
 /** 一行（按段）。 */
 export type ScreenLineView = ScreenSpan[]
 
+/** 终端**输入模式**（页面据此编码按键/粘贴/鼠标——真终端就是这么协商的）。 */
+export interface ScreenModes {
+  /** 鼠标上报档（`none` = 应用没要，交给浏览器做选区/滚动）。 */
+  mouseTracking: 'none' | 'x10' | 'vt200' | 'drag' | 'any'
+  /** 应用光标键模式（DECCKM：方向键发 `ESC O A` 而不是 `ESC [ A`——vim/htop 靠它）。 */
+  applicationCursorKeys: boolean
+  /** 括号粘贴（`ESC[?2004`：粘贴要用 `ESC[200~ … ESC[201~` 包起来，否则应用会把换行当「提交」）。 */
+  bracketedPaste: boolean
+}
+
 /** 一屏：行列、光标、每行的段。 */
 export interface ScreenView {
   cols: number
@@ -107,6 +123,8 @@ export interface ScreenView {
   cursorX: number
   cursorY: number
   lines: ScreenLineView[]
+  /** 输入模式（与格子一起给：页面一次轮询就拿到「画什么」与「怎么发键」）。 */
+  modes: ScreenModes
 }
 
 /** xterm 的取色模式常量（它没导出，值来自其 API 文档：位掩码 0x1000000/0x2000000）。 */
@@ -209,6 +227,19 @@ export class TerminalScreen {
       cursorX: buffer.cursorX,
       cursorY: buffer.cursorY,
       lines,
+      modes: this.modes(),
+    }
+  }
+
+  /** 此刻的输入模式（应用开的那些 DEC 私有模式）。 */
+  modes(): ScreenModes {
+    const raw = this.term.modes ?? {}
+    const tracking = String(raw.mouseTrackingMode ?? 'none')
+    const 合法 = tracking === 'x10' || tracking === 'vt200' || tracking === 'drag' || tracking === 'any' ? tracking : 'none'
+    return {
+      mouseTracking: 合法,
+      applicationCursorKeys: raw.applicationCursorKeysMode === true,
+      bracketedPaste: raw.bracketedPasteMode === true,
     }
   }
 
