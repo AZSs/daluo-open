@@ -113,12 +113,18 @@ describe('轨迹：判据 4（不新增真相）与判据 5（空/缺数据）',
       expect(c.label, '每行都要有摘录').toBeDefined()
       expect(c.label!.length, '① 长度上限').toBeLessThanOrEqual(TRAJECTORY_LABEL_MAX)
       expect(c.label!, '② 单行：不许有换行/连续空白').not.toMatch(/\s\s|\n/)
-      // ④ 字段集合被钉住：只允许 seq 范围 + kind + ref + 摘录，别的一律不许（没把整个事件塞进来）
+      // ④ 字段集合被钉住：只允许 seq 范围 + kind + ref + 摘录 **+ 两个标量**（`ts`/`durationMs`），
+      // 别的一律不许（没把整个事件塞进来）。
+      // **2026-09-18 翻面**：新增 `ts`/`durationMs`（导轨的时长/时间/实际投影要它们，spec/web-ui.md 决策 53）——
+      // 它们是**标量指针/实测值**（一个时间戳、一个毫秒数），不是事件正文；下面那条"正文键不许出现"把它钉死。
       const keys = Object.keys(c).sort()
-      expect(keys.every((k) => ['fromSeq', 'toSeq', 'kind', 'ref', 'label'].includes(k)), `未知字段：${keys.join(',')}`).toBe(true)
+      expect(keys.every((k) => ['fromSeq', 'toSeq', 'kind', 'ref', 'label', 'ts', 'durationMs'].includes(k)), `未知字段：${keys.join(',')}`).toBe(true)
+      for (const 正文键 of ['content', 'input', 'output', 'summary', 'text', 'todos', 'objective']) {
+        expect(keys, `不许把事件的 ${正文键} 塞进格`).not.toContain(正文键)
+      }
     }
-    expect(Object.keys(cells[0]!).sort(), 'user 格没有 ref').toEqual(['fromSeq', 'kind', 'label', 'toSeq'])
-    expect(Object.keys(cells[1]!).sort(), '工具格带 ref（指针）').toEqual(['fromSeq', 'kind', 'label', 'ref', 'toSeq'])
+    expect(Object.keys(cells[0]!).sort(), 'user 格没有 ref').toEqual(['fromSeq', 'kind', 'label', 'toSeq', 'ts'])
+    expect(Object.keys(cells[1]!).sort(), '工具格带 ref（指针）').toEqual(['fromSeq', 'kind', 'label', 'ref', 'toSeq', 'ts'])
     expect(cells[0]!.label, '③ 正文尾部不进摘录').not.toContain('最后一句')
     expect(cells[0]!.label, '③ 摘录开头就是正文开头').toContain('第一句在很前面')
     // 反向对照（阳性对照）：正文确实在**输入**里 —— 否则上面可能是「输入里根本没有」
@@ -151,5 +157,44 @@ describe('轨迹：判据 4（不新增真相）与判据 5（空/缺数据）',
     expect(t.preamble.map((c) => c.kind)).toEqual(['goal'])
     expect(t.turns).toHaveLength(1)
     expect(t.turns[0]!.fromSeq).toBe(3)
+  })
+})
+
+describe('轨迹格的时间戳与实测时长（spec/web-ui.md 决策 53）', () => {
+  it('★ 每格带起点事件的 ts；工具格时长 = 调用→结果；助手格 = 上一条事件→它', () => {
+    const ev = (seq: number, ts: string, type: string, extra: Record<string, unknown> = {}): never =>
+      ({ sessionId: 's1', seq, ts, type, ...extra }) as never
+    const p = buildTrajectory([
+      ev(1, '2026-09-18T10:00:00.000Z', 'session/created'),
+      ev(2, '2026-09-18T10:00:01.000Z', 'message/user', { content: '读个文件' }),
+      ev(3, '2026-09-18T10:00:02.000Z', 'prompt/system', { content: '你是…' }),
+      ev(4, '2026-09-18T10:00:05.000Z', 'message/assistant', {
+        content: [
+          { type: 'text', text: '我先读一下' },
+          { type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: '/x' } },
+        ],
+      }),
+      // 工具往返：调用 10:00:05 → 结果 10:00:07 ⇒ 2000ms
+      ev(5, '2026-09-18T10:00:07.000Z', 'tool/result', { toolCallId: 'c1', output: { kind: 'success', output: 'x' } }),
+      ev(6, '2026-09-18T10:00:09.000Z', 'message/assistant', { content: [{ type: 'text', text: '读完了' }] }),
+    ])
+    const cells = [...p.preamble, ...p.turns.flatMap((t) => [...t.cells, ...t.steps.flatMap((s) => s.cells)])]
+    const byLabel = (t: string) => cells.find((c) => (c.label ?? '').includes(t))!
+    // 每格都有 ts（逐字来自事件）
+    expect(byLabel('读个文件').ts).toBe('2026-09-18T10:00:01.000Z')
+    // 工具格：调用 → 结果 = 2000ms
+    expect(byLabel('read_file').durationMs, '工具格时长 = 调用→结果').toBe(2000)
+    // 助手格（带工具调用那条）：上一条事件 = prompt/system(10:00:02) → 10:00:05 = 3000ms
+    expect(byLabel('我先读一下').durationMs, '助手格 = 上一条事件→它').toBe(3000)
+    // 收尾那条助手格：上一条事件是 tool/result(10:00:07) → 10:00:09 = 2000ms
+    expect(byLabel('读完了').durationMs).toBe(2000)
+    // **测不到就不给**（时间戳缺失/逆序）——不许编一个 0 出来冒充"测到了"
+    const bad = buildTrajectory([
+      ev(1, '2026-09-18T10:00:00.000Z', 'session/created'),
+      ev(2, '2026-09-18T10:00:01.000Z', 'message/user', { content: 'hi' }),
+      ev(3, '2026-09-18T09:59:00.000Z', 'message/assistant', { content: [{ type: 'text', text: '早于上一条' }] }),
+    ])
+    const badCells = [...bad.preamble, ...bad.turns.flatMap((t) => [...t.cells, ...t.steps.flatMap((s) => s.cells)])]
+    expect(badCells.find((c) => (c.label ?? '').includes('早于上一条'))!.durationMs, '逆序不给时长').toBeUndefined()
   })
 })

@@ -1673,3 +1673,78 @@ describe('死样式门：CSS 类名必须有消费者', () => {
     expect(consumed('zzz-never-used')).toBe(false)
   })
 })
+
+/**
+ * 导轨的四种投影（对齐清单第 8 项，spec/web-ui.md 决策 53）。
+ *
+ * 取源：dsh `ui-trajectory/src/client/timeline.ts` 的 `deriveTrajectoryTimeline` / `deriveTimedTimeline`
+ * ——**2×2**：`actualDuration`（条宽按记录时长还是零宽标记）× `compressIdle`（空档压不压缩）：
+ *   sequence = 等宽、无空档；time = 真实时间上的**标记**（空档留着）；duration = 时长占比（**空档压缩掉**）；
+ *   actual = 真实时间上的**实际时长**（空档留着 + 有宽度）。
+ */
+describe('导轨投影：序 / 时长 / 时间 / 实际（dsh timeline.ts 的 2×2）', () => {
+  const railOf = (): ((rows: unknown[], mode: string) => { bars: { left: number; width: number; index: number }[]; mode: string }) => {
+    const start = UI_JS.indexOf('/* traj-core:start')
+    const end = UI_JS.indexOf('/* traj-core:end */')
+    expect(start, '取到轨迹纯函数区段').toBeGreaterThan(0)
+    return new Function(`${UI_JS.slice(start, end)}\nreturn { trajRail: trajRail, trajHasTime: trajHasTime }`)() as never
+  }
+
+  it('★ 四态各自的形状（含空档：duration 压、actual/time 留）', () => {
+    const core = railOf() as unknown as {
+      trajRail: (rows: unknown[], mode: string) => { bars: { left: number; width: number; index: number }[]; mode: string }
+      trajHasTime: (rows: unknown[]) => boolean
+    }
+    // 三行：t=0 起 1000ms、随后**空档 3000ms**、t=4000 起 1000ms。最后一行没有时间戳（该被时间轴排除）。
+    const row = (i: number, startMs: number | null, durMs: number | null, kind: string): unknown => ({
+      kind, badge: 'X', cls: 'k1', label: 'l' + i, seq: i + 1, toSeq: i + 1, ref: '', turn: 1, turnStart: i === 0,
+      ts: startMs === null ? '' : new Date(Date.UTC(2026, 8, 18, 10, 0, 0) + startMs).toISOString(),
+      durationMs: durMs,
+    })
+    const rows = [row(0, 0, 1000, 'user'), row(1, 4000, 1000, 'tool-call'), row(2, null, null, 'event')]
+
+    // ① 序：等宽、每行一格、**含没有时间戳的那行**（不漏格）
+    const seq = core.trajRail(rows, 'sequence')
+    expect(seq.mode).toBe('sequence')
+    expect(seq.bars).toHaveLength(3)
+    expect(seq.bars.map((b) => Math.round(b.width))).toEqual([32, 32, 32])
+    expect(seq.bars.map((b) => Math.round(b.left))).toEqual([0, 33, 67])
+
+    // ② 时间：真实时间轴、**标记**（宽 = 最小宽）。
+    // **域只由 span 自己决定**（上游 `end = Math.max(...spans.map(s => s.end))`，而 time 模式下 `end = start`）
+    // ⇒ 最后一行落在 100%，**空档体现为"两根条之间的距离"**，尾部空档不进域（我第一版按 5000 算 80%，是错的）。
+    const time = core.trajRail(rows, 'time')
+    expect(time.mode).toBe('time')
+    expect(time.bars, '没有时间戳的行不进时间轴').toHaveLength(2)
+    expect(Math.round(time.bars[1]!.left), '域 = [0, 4000] ⇒ 第二根在末端').toBe(100)
+    expect(time.bars[1]!.width, 'time 是标记 ⇒ 最小宽').toBeLessThan(1)
+
+    // ③ 时长：**空档压缩** ⇒ 第二行紧接第一行（2000 总时长里占 1000/2000 = 50%）
+    const dur = core.trajRail(rows, 'duration')
+    expect(dur.mode).toBe('duration')
+    expect(Math.round(dur.bars[0]!.left)).toBe(0)
+    expect(Math.round(dur.bars[0]!.width), '第一行占 1000/2000').toBe(50)
+    expect(Math.round(dur.bars[1]!.left), '空档被压缩掉：紧接第一行').toBe(50)
+    expect(Math.round(dur.bars[1]!.width)).toBe(50)
+
+    // ④ 实际：真实时间轴 + 按记录时长的宽度 ⇒ 起点同样在 80%，但条**有宽度**（1000/5000 = 20%）
+    const act = core.trajRail(rows, 'actual')
+    expect(act.mode).toBe('actual')
+    expect(Math.round(act.bars[1]!.left)).toBe(80)
+    expect(Math.round(act.bars[1]!.width), 'actual 有宽度').toBe(20)
+
+    // ⑤ 一行时间都没有 ⇒ 时间轴不存在（空条），且 trajHasTime 为假（工具栏据此不摆开关）
+    const noTime = [row(0, null, null, 'user')]
+    expect(core.trajHasTime(noTime)).toBe(false)
+    expect(core.trajRail(noTime, 'time').bars).toEqual([])
+    expect(core.trajHasTime(rows)).toBe(true)
+  })
+
+  it('★ 接线：开关只在有时间时出现；四态按钮；切投影重画（不重新问服务端）', () => {
+    expect(UI_JS, '开关按 trajHasTime 决定摆不摆').toContain('if (trajHasTime(trajRows)) {')
+    expect(UI_JS, '四态按钮').toContain("[['sequence', '序'], ['duration', '时长'], ['time', '时间'], ['actual', '实际']]")
+    expect(UI_JS, '当前态走 aria-pressed').toContain("b.setAttribute('aria-pressed', trajMode === pair[0] ? 'true' : 'false')")
+    expect(UI_JS, '切了用同一份数据重画').toContain('trajMode = pair[0]; renderTrajectory(trajSrc)')
+    expect(UI_JS, '导轨用当前投影').toContain('var rail = trajRail(trajRows, trajMode)')
+  })
+})

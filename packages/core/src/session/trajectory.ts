@@ -33,6 +33,21 @@ export interface TrajectoryCell {
    * 随投影一起丢弃/重算（决策 2），也不参与任何判定。
    */
   label?: string
+  /**
+   * 这一格**起点事件的时间戳**（ISO，逐字来自事件，不另取时钟）。
+   * 为什么加它：导轨的**时长/时间/实际**三种投影都要时间（spec/web-ui.md 决策 53），
+   * 而此前投影里一个时间字段都没有 ⇒ 只能画序投影（dsh 有四种：sequence/duration/time/actual）。
+   * 缺 ts（老事件/解析不了）的行**不进**时间轴（dsh 的 `cellRange` 返回 null 时同样跳过），
+   * 但序投影照旧包含它们（不漏格那条纪律不变）。
+   */
+  ts?: string
+  /**
+   * 这一格的**实测时长**（ms）。**只在测得到时给**：
+   * · 工具格 = `tool/call` → `tool/result` 的时间差；
+   * · 助手格 = 上一条事件 → 这条 assistant 的墙钟跨度（那就是这次请求的耗时）。
+   * 测不到就不给（前端把它们画成最小宽度的标记，而不是编一个时长）。
+   */
+  durationMs?: number
 }
 
 /** 摘要长度上限（单行呈现；与 dsh 的 td 截断同口径——够看清是什么，不塞满一行）。 */
@@ -133,7 +148,16 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
     toSeq: event.seq,
     ...(ref !== undefined ? { ref } : {}),
     ...(label !== undefined && label !== '' ? { label } : {}),
+    ...(typeof event.ts === 'string' && event.ts !== '' ? { ts: event.ts } : {}),
   })
+  /** 上一条**带 ts** 的事件（算助手格墙钟跨度用；解析不了的跳过）。 */
+  let prevTs: string | undefined
+  const msBetween = (from: string | undefined, to: string | undefined): number | undefined => {
+    if (from === undefined || to === undefined) return undefined
+    const a = Date.parse(from), b = Date.parse(to)
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return undefined
+    return b - a
+  }
 
   /**
    * 事件 → 行摘要（**各 kind 取各自最能说明问题的那一小段**，逐条对着 dsh 的轨迹行形态）：
@@ -174,6 +198,11 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
   }
 
   for (const event of events) {
+    // **prevTs 只在这一个地方前进**（2026-09-18：第一版散在几个分支里，而元数据事件走的是
+    // `META_KINDS` 那条 `continue` ⇒ 它们的 ts 没进链，助手格的墙钟跨度就算不出来）。
+    // 放在 skip 判定**之前**：被 skip 的事件也是日志里真实的一条（会话创建、流式分片都有 ts）。
+    const 上一条ts = prevTs
+    if (typeof event.ts === 'string' && event.ts !== '') prevTs = event.ts
     if (SKIP_TYPES.has(event.type)) continue
     // team 事件带 teamId 路由，但轨迹只关心「这一轮发生了什么」——归到 team 格即可（不按队伍过滤：
     // 过滤是 fold 的职责，轨迹是呈现，漏掉别的队伍的事件反而会让人看不见发生过什么）。
@@ -206,7 +235,11 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       turn.toSeq = event.seq
       for (const part of event.content) {
         if (part.type === 'text') {
-          step.cells.push(cellOf(event, 'assistant-text', undefined, shortLabel(part.text)))
+          const cell = cellOf(event, 'assistant-text', undefined, shortLabel(part.text))
+          // 助手格的墙钟跨度 = 上一条事件 → 这条 assistant（**那就是这次请求的耗时**；测不到不给）
+          const ms = msBetween(上一条ts, event.ts)
+          if (ms !== undefined) cell.durationMs = ms
+          step.cells.push(cell)
         } else if (part.type === 'tool-call') {
           const cell = cellOf(event, 'tool-call', part.toolCallId, shortLabel(`${part.toolName} ${JSON.stringify(part.input ?? {})}`))
           step.cells.push(cell)
@@ -218,7 +251,12 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
     }
     if (event.type === 'tool/result') {
       const cell = callCells.get(event.toolCallId)
-      if (cell !== undefined) cell.toSeq = event.seq // 延展到结果：「含成败」而**不复制**结果正文
+      if (cell !== undefined) {
+        cell.toSeq = event.seq // 延展到结果：「含成败」而**不复制**结果正文
+        // 工具格的**实测时长** = 调用 → 结果（导轨的时长投影要它；测不到就不给）
+        const ms = msBetween(cell.ts, event.ts)
+        if (ms !== undefined) cell.durationMs = ms
+      }
       else addToStep(cellOf(event, 'tool-call', event.toolCallId, event.toolCallId)) // 无对应调用（不该发生）：仍然留格，不漏
       if (step !== undefined) step.toSeq = event.seq
       else if (turn !== undefined) turn.toSeq = event.seq

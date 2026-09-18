@@ -2247,8 +2247,11 @@ export const UI_JS = `(function () {
   }
   function trajRow(c, turn, turnStart) {
     var k = trajKind(c.kind)
+    // ts/durationMs 逐字来自投影（服务端算的实测值，见 spec/web-ui.md 决策 53）；
+    // 缺就**不给**——导轨的时间投影据此把这一行排除在外，而不是编一个位置出来。
     return { kind: c.kind, badge: k[0], cls: k[1], label: c.label || '', seq: c.fromSeq, toSeq: c.toSeq,
-             ref: c.ref || '', turn: turn, turnStart: turnStart }
+             ref: c.ref || '', turn: turn, turnStart: turnStart,
+             ts: typeof c.ts === 'string' ? c.ts : '', durationMs: typeof c.durationMs === 'number' ? c.durationMs : null }
   }
   /** 关键词过滤（大小写不敏感；空词返回全部）。**只看呈现字段**，不碰正文。 */
   function filterTrajRows(rows, q) {
@@ -2280,15 +2283,61 @@ export const UI_JS = `(function () {
    * 所以只有序投影；工具栏上 dsh 那个 Duration 开关因此不适用，记在 spec 的未对齐里）。
    * left/width 都是**百分比**（相对总行数），条与条之间留 1% 缝，所以连着的同类事件看起来是一串短条。
    */
-  function trajRail(rows) {
-    var n = rows.length || 1
-    var step = 100 / n
-    var bars = rows.map(function (r, i) {
-      return { lane: trajLane(r), cls: trajTone(r), left: i * step, width: Math.max(step - 1, 0.4), index: i, seq: r.seq }
+  function trajRail(rows, mode) {
+    var m = mode === 'duration' || mode === 'time' || mode === 'actual' ? mode : 'sequence'
+    var bars = [], boundaries = []
+    if (m === 'sequence') {
+      // 序投影：等宽、无空档（每行一格）——dsh 的 spans = [i, i+1)。
+      var n = rows.length || 1
+      var step = 100 / n
+      bars = rows.map(function (r, i) {
+        return { lane: trajLane(r), cls: trajTone(r), left: i * step, width: Math.max(step - 1, 0.4), index: i, seq: r.seq }
+      })
+      rows.forEach(function (r, i) { if (r.turnStart && i > 0) boundaries.push(i * step) })
+      return { lanes: ['输入', '模型', '工具'], bars: bars, boundaries: boundaries, mode: m }
+    }
+    // 时间三态（dsh 的 deriveTimedTimeline）：
+    //   · time    = 真实时间轴上的**标记**（条宽归零 → 最小宽，空档如实留着）
+    //   · duration= 只按**记录时长**排（把空档**压缩掉**）⇒ 看清"谁占了多少干活时间"
+    //   · actual  = 真实时间轴 + 按记录时长的**宽度**（空档留着）⇒ 看清"实际发生在什么时候、各花多久"
+    var timed = rows.map(function (r, i) {
+      var t = Date.parse(r.ts)
+      if (!r.ts || !isFinite(t)) return null
+      var d = typeof r.durationMs === 'number' && r.durationMs >= 0 ? r.durationMs : 0
+      return { row: r, i: i, start: t, end: t + d, lane: trajLane(r), cls: trajTone(r), seq: r.seq }
+    }).filter(function (x) { return x !== null })
+    if (timed.length === 0) return { lanes: ['输入', '模型', '工具'], bars: [], boundaries: [], mode: m } // 没有时间就没有时间轴（不编）
+    var compress = m === 'duration'          // 只有 duration 压缩空档（dsh 的 compressIdle）
+    var widthByDuration = m !== 'time'       // time 是标记，条宽归零
+    var sorted = timed.slice().sort(function (a, b) { return a.start - b.start || a.end - b.end })
+    var removed = 0, coveredUntil = null
+    sorted.forEach(function (sp) {
+      if (compress && coveredUntil !== null && sp.start > coveredUntil) removed += sp.start - coveredUntil
+      sp.offset = removed
+      coveredUntil = coveredUntil === null ? sp.end : Math.max(coveredUntil, sp.end)
     })
-    var boundaries = []
-    rows.forEach(function (r, i) { if (r.turnStart && i > 0) boundaries.push(i * step) })
-    return { lanes: ['输入', '模型', '工具'], bars: bars, boundaries: boundaries }
+    var min = Math.min.apply(null, timed.map(function (x) { return x.start - x.offset }))
+    var max = Math.max.apply(null, timed.map(function (x) { return (widthByDuration ? x.end : x.start) - x.offset }))
+    var span = Math.max(max - min, 1)
+    var pct = function (v) { return ((v - min) / span) * 100 }
+    bars = timed.map(function (x) {
+      var left = pct(x.start - x.offset)
+      var right = widthByDuration ? pct(x.end - x.offset) : left
+      return { lane: x.lane, cls: x.cls, left: left, width: Math.max(right - left, 0.4), index: x.i, seq: x.seq }
+    })
+    rows.forEach(function (r, i) {
+      if (!r.turnStart || i === 0) return
+      var t = Date.parse(r.ts)
+      if (!r.ts || !isFinite(t)) return
+      var hit = timed.filter(function (x) { return x.i === i })[0]
+      if (hit !== undefined) boundaries.push(pct((hit.start - hit.offset)))
+    })
+    return { lanes: ['输入', '模型', '工具'], bars: bars, boundaries: boundaries, mode: m }
+  }
+  /** 有没有任何一行带时间戳（没有 ⇒ 时间三种投影不可用，工具栏那颗开关就不摆——不摆假选择）。 */
+  function trajHasTime(rows) {
+    for (var i = 0; i < rows.length; i += 1) { if (rows[i].ts && isFinite(Date.parse(rows[i].ts))) return true }
+    return false
   }
   /** 聚焦：点导轨上的一根条 ⇒ 只有它的那一行在窗口内（其余行淡出）。null = 不过滤。 */
   function trajInFocus(index, focus) { return focus === null || index === focus }
@@ -2301,6 +2350,10 @@ export const UI_JS = `(function () {
   }
   /* traj-core:end */
   var trajRows = []
+  /** 当前导轨投影（dsh 的 TrajectoryTimelineMode；缺省序投影）。**只存内存**——它是"此刻想看"，不是偏好。 */
+  var trajMode = 'sequence'
+  /** 最近一次投影原文（切投影要重画整块，得知道数据从哪来）。 */
+  var trajSrc = null
   /**
    * 轨迹视图（spec/trajectory.md）：投影由服务端**重算**（可丢弃），这里只渲染。
    * 形状对齐 dsh 的 Trajectory（2026-09-17）：工具栏（计数 + 搜索）+ 一张平表（每行 = 一个事件：
@@ -2320,6 +2373,7 @@ export const UI_JS = `(function () {
     stream().classList.add('traj-mode')
     if (!t.turns.length && !t.preamble.length) return note('这个会话还没有可显示的轨迹')
     trajRows = flatTrajRows(t)
+    trajSrc = t // 切投影要整块重画（数据只有这一份，别问两遍服务端）
     var pane = el('div', 'trajpane')
     var counts = trajCounts(trajRows)
     var bar = el('div', 'trajtool')
@@ -2330,9 +2384,24 @@ export const UI_JS = `(function () {
     box.placeholder = '搜索轨迹（kind / 内容 / seq）'
     box.setAttribute('aria-label', '搜索轨迹')
     bar.appendChild(box)
+    // 投影开关（dsh 的 TrajectoryToolbar）：序 / 时长 / 时间 / 实际。
+    // **没有一行带时间戳就不摆**（那三种时间投影画不出来——不摆假选择，与全页同一条约定）。
+    if (trajHasTime(trajRows)) {
+      var seg = el('span', 'segbox trajmode')
+      seg.setAttribute('role', 'group')
+      seg.setAttribute('aria-label', '导轨投影')
+      ;[['sequence', '序'], ['duration', '时长'], ['time', '时间'], ['actual', '实际']].forEach(function (pair) {
+        var b = el('button', 'seg', pair[1])
+        b.setAttribute('data-mode', pair[0])
+        b.setAttribute('aria-pressed', trajMode === pair[0] ? 'true' : 'false')
+        b.onclick = function () { trajMode = pair[0]; renderTrajectory(trajSrc) }
+        seg.appendChild(b)
+      })
+      bar.appendChild(seg)
+    }
     pane.appendChild(bar)
     // 导轨（三泳道缩略图）：点一根条 = 聚焦那一行（其余淡出）+ 滚到它
-    var rail = trajRail(trajRows)
+    var rail = trajRail(trajRows, trajMode)
     var plot = el('div', 'trajplot')
     var laneBox = el('div', 'trajlanes')
     rail.lanes.forEach(function (name) { laneBox.appendChild(el('span', '', name)) })
