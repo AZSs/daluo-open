@@ -9,6 +9,7 @@ import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
 import { POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
+import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
@@ -78,6 +79,7 @@ export function toolMetaOf(registered: import('./tool.ts').Tool | undefined): To
     fileAccess: registered.fileAccess,
     shell: registered.shell,
     interactiveShell: registered.interactiveShell,
+    ownershipScoped: registered.ownershipScoped,
     capability: registered.capability,
     external: registered.external,
     maxResultSizeChars: registered.maxResultSizeChars,
@@ -176,6 +178,8 @@ export async function executeCall(
   askUser?: (question: string) => Promise<boolean>,
   planMode = false,
   signal?: AbortSignal,
+  /** 会话归属（本会话写过的文件）：只对声明了 `ownershipScoped` 的工具注入，见 Tool.ownershipScoped。 */
+  sessionWrittenPaths?: readonly string[],
   progress?: {
     onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
     onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
@@ -195,9 +199,14 @@ export async function executeCall(
   }
 
   // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
-  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, meta, mode: planMode ? 'plan' : 'normal' }
+  // **归属注入**（spec/web-git.md 演进节）：声明了 ownershipScoped 的工具拿到「本会话写过的文件」清单——
+  // 它是从事件日志推导的（不是新状态），权限判定与执行都看这一份。
+  const callInput = registered?.ownershipScoped === true
+    ? { ...(call.input as Record<string, unknown>), sessionWrittenPaths: [...(sessionWrittenPaths ?? [])] }
+    : call.input
+  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: callInput, meta, mode: planMode ? 'plan' : 'normal' }
   const pre = dispatchPreExecute(decision, preExec)
-  let input: unknown = call.input
+  let input: unknown = callInput
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
     return finish({ error: `${POLICY_DENY_PREFIX}${pre.reason}` })
@@ -211,7 +220,7 @@ export async function executeCall(
     if (!allow) {
       return finish({ error: `${POLICY_DENY_PREFIX}用户拒绝（${pre.question}）` })
     }
-    input = pre.input ?? call.input // allow 后用 policy 注入的 input（含 cwd/sandbox）
+    input = pre.input ?? callInput // allow 后用 policy 注入的 input（含 cwd/sandbox）
   } else if (pre.kind === 'allow') {
     input = pre.input
   } else if (pre.kind === 'complete') {
@@ -308,8 +317,10 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       // readSet/fileState 跨轮（read-first + 文件门，ctx 装配）
       const readSet = ctx.readSet ?? new Set<string>()
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
+      // 会话归属：**从事件日志推导**（纯函数；跨 run 一致，不引入第二份状态），本批算一次
+      const ownedPaths = sessionWrittenPaths(log.snapshot())
       const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
-        executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, {
+        executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
         }),

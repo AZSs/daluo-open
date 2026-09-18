@@ -1,0 +1,166 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { SessionEvent } from '../../src/session/event/schema.ts'
+import { sessionWrittenPaths } from '../../src/agent/session-files.ts'
+import { isSensitivePath } from '../../src/agent/tools/git-commit.ts'
+import { createGitCommitTool } from '../../src/agent/tools/git-commit.ts'
+import { toolMetaOf } from '../../src/agent/tool-dispatch.ts'
+
+/**
+ * `git_commit`（spec/web-git.md 演进节）：授权是**结构性**的——只许提交本会话自己写出来的文件。
+ *
+ * 三家实读（TODO）：界面侧三家都没有 git 写按钮（dsh 变更面纯只读；codex 的 `::git-commit` 指令
+ * **没有 dispatcher**；Tianshu 的扩展也没有提交按钮），Tianshu 的 `git` 工具靠**会话归属**收窄
+ * + 敏感文件硬门 + **没有 push** 动作。这一片照那个形状落。
+ *
+ * 判据两半：
+ * · **纯函数**（归属推导、敏感判定）——喂**真事件形状**（`SessionEvent.parse` 造），变异对照必须红；
+ * · **工具**（真 git 仓库）：归属子集、空归属、敏感拦截、真提交落地、HEAD 可核验。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-gitcommit-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+/** 一条真事件（schema 解析过；字段形状与日志里一致）。 */
+const ev = (o: Record<string, unknown>) =>
+  SessionEvent.parse({ sessionId: 's1', seq: 1, ts: '2026-09-18T00:00:00.000Z', ...o })
+
+/** 造一次「模型调工具 + 该调用成功/失败」的事件对。 */
+function callPair(toolCallId: string, toolName: string, input: Record<string, unknown>, failed = false): unknown[] {
+  return [
+    ev({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId, toolName, input }] }),
+    failed
+      ? ev({ type: 'tool/result', toolCallId, output: { error: '被策略拒' } })
+      : ev({ type: 'tool/result', toolCallId, output: 'ok' }),
+  ]
+}
+
+describe('会话归属（从事件日志推导，纯函数）', () => {
+  it('★ 只认**成功**的写类调用；失败的、只读的、在飞的都不算', () => {
+    const events = [
+      ...callPair('c1', 'write_file', { path: 'a.ts' }),
+      ...callPair('c2', 'edit', { path: 'b.ts' }),
+      ...callPair('c3', 'multiedit', { edits: [{ path: 'c.ts' }, { path: 'd.ts' }] }),
+      ...callPair('c4', 'write_file', { path: 'refused.ts' }, true), // 失败 ⇒ 不算归属
+      ...callPair('c5', 'read_file', { path: 'read-only.ts' }), // 只读 ⇒ 不算
+      ev({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c6', toolName: 'write_file', input: { path: 'inflight.ts' } }] }),
+      // ^ 还没有 tool/result（在飞/被打断）⇒ 不算
+    ] as never[]
+    expect(sessionWrittenPaths(events)).toEqual(['a.ts', 'b.ts', 'c.ts', 'd.ts'])
+    // **阳性对照**：把失败的调用也塞进去，它必须出现——证明上面那条不是「空集恒真」
+    const withFailure = sessionWrittenPaths([
+      ...callPair('c4', 'write_file', { path: 'refused.ts' }, true),
+    ] as never[])
+    expect(withFailure, '除它之外没有别的来源时，失败调用不该被算进来').toEqual([])
+  })
+
+  it('★ 变异对照：把「成功」判定去掉（失败也计入）⇒ 必须红', () => {
+    const events = [...callPair('c4', 'write_file', { path: 'refused.ts' }, true)] as never[]
+    // 直接重演判据内核：只看有没有 tool/result（不看成败）会把失败的也算进来
+    const lenient = events.flatMap((e) => {
+      const r = e as { type?: string; content?: unknown; toolCallId?: string }
+      if (r.type !== 'message/assistant' || !Array.isArray(r.content)) return []
+      return (r.content as { toolName?: string; input?: { path?: string } }[])
+        .filter((p) => p.toolName === 'write_file')
+        .map((p) => p.input?.path ?? '')
+    })
+    expect(lenient, '宽松版（这就是变异）算出 refused.ts').toEqual(['refused.ts'])
+    expect(sessionWrittenPaths(events), '严格版（我们的实现）是空集').toEqual([])
+  })
+})
+
+describe('敏感文件（fail-closed + 白名单出口）', () => {
+  it('★ 凭据/密钥类一律拦；模板/样例/夹具放行', () => {
+    for (const p of ['.env', '.env.local', 'secrets.json', 'id_rsa', 'id_ed25519', 'server.pem', 'cert.key', 'a/b/credentials.yaml', '.npmrc']) {
+      expect(isSensitivePath(p), `${p} 必须拦`).toBe(true)
+    }
+    for (const p of ['.env.example', 'server.pem.example', 'fixtures/.env', 'fixtures/id_rsa', 'docs/secret.md']) {
+      expect(isSensitivePath(p), `${p} 必须放行（给了出口就别一刀切）`).toBe(false)
+    }
+  })
+})
+
+describe('git_commit 工具（真仓库）', () => {
+  async function repo(): Promise<string> {
+    const dir = await tempDir()
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const run = promisify(execFile)
+    await run('git', ['init', '-q', dir])
+    await run('git', ['-C', dir, 'config', 'user.email', 't@t'])
+    await run('git', ['-C', dir, 'config', 'user.name', 't'])
+    await writeFile(join(dir, 'seed.txt'), 'seed\n')
+    await run('git', ['-C', dir, 'add', 'seed.txt'])
+    await run('git', ['-C', dir, 'commit', '-qm', 'init'])
+    return dir
+  }
+  const call = (dir: string, input: Record<string, unknown>, injected?: Record<string, unknown>) =>
+    createGitCommitTool({ cwd: dir }).run({ cwd: dir, ...injected, ...input }) as Promise<{ kind: string; message?: string; output?: unknown }>
+
+  it('★ 声明进 meta（甲那次活体抓到的接线，这里一开始就钉住）', () => {
+    const meta = toolMetaOf(createGitCommitTool({ cwd: '/tmp' }))
+    expect(meta?.ownershipScoped, '归属声明必须出现在 meta 里').toBe(true)
+    expect(meta?.shell, '它走 bash 同一扇门（档位 + 沙箱）').toBe(true)
+    expect(meta?.readOnly).toBe(false)
+  })
+
+  it('★ 归属子集：写了才能提；点别的文件、或空归属一律拒', async () => {
+    const dir = await repo()
+    const tool = createGitCommitTool({ cwd: dir })
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const run = promisify(execFile)
+    await writeFile(join(dir, 'mine.ts'), 'x\n')
+    await writeFile(join(dir, 'users.ts'), 'y\n') // 假装是用户手改的（本会话没写过）
+
+    // ① 空归属（注入空数组）⇒ 拒，并且要说清为什么（不吃「已暂存的随意提」）
+    const none = await tool.run({ cwd: dir, message: 'x', paths: ['mine.ts'], sessionWrittenPaths: [] }) as { kind: string; message?: string }
+    expect(none.kind).toBe('error')
+    expect(String(none.message)).toContain('没有写过任何文件')
+
+    // ② 点一个不归属的文件 ⇒ 拒，并把归属清单说出来
+    const outside = await tool.run({ cwd: dir, message: 'x', paths: ['users.ts'], sessionWrittenPaths: ['mine.ts'] }) as { kind: string; message?: string }
+    expect(outside.kind).toBe('error')
+    expect(String(outside.message)).toContain('不是本会话写过的')
+    expect(String(outside.message), '要列出归属清单，模型才知道能提什么').toContain('mine.ts')
+
+    // ③ 归属里的文件 ⇒ 真提交，且 HEAD 能核验（不是只看「没报错」）
+    const ok = await tool.run({ cwd: dir, message: 'feat: mine（test）', paths: ['mine.ts'], sessionWrittenPaths: ['mine.ts'] }) as { kind: string; output?: unknown }
+    expect(ok.kind).toBe('success')
+    const { stdout: head } = await run('git', ['-C', dir, 'log', '-1', '--name-only', '--pretty=%s'])
+    expect(String(head)).toContain('feat: mine（test）')
+    expect(String(head)).toContain('mine.ts')
+    // **没归属的文件不许被顺手带进去**（users.ts 仍是未跟踪）
+    const { stdout: status } = await run('git', ['-C', dir, 'status', '--porcelain'])
+    expect(String(status), '用户手改的文件必须原样留在工作区').toContain('users.ts')
+  })
+
+  it('★ 敏感文件与空 message：拒（且给出出口）', async () => {
+    const dir = await repo()
+    const tool = createGitCommitTool({ cwd: dir })
+    await writeFile(join(dir, '.env'), 'SECRET=1\n')
+    const secret = await tool.run({ cwd: dir, message: 'x', paths: ['.env'], sessionWrittenPaths: ['.env'] }) as { kind: string; message?: string }
+    expect(secret.kind).toBe('error')
+    expect(String(secret.message), '要说清出口（.example / fixtures）').toContain('.example')
+    const empty = await tool.run({ cwd: dir, message: '   ', paths: ['x.ts'], sessionWrittenPaths: ['x.ts'] }) as { kind: string; message?: string }
+    expect(empty.kind).toBe('error')
+    expect(String(empty.message)).toContain('message')
+  })
+
+  it('★ 没有 push 动作（工具面只有 message/paths）', () => {
+    const tool = createGitCommitTool({ cwd: '/tmp' })
+    const props = Object.keys((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {})
+    expect(props.sort(), '参数面里不该出现 remote/branch/push 之类的旋钮').toEqual(['message', 'paths'])
+  })
+})

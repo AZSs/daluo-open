@@ -2981,3 +2981,20 @@ dsh 上次就栽在快照旧了（computer use 那件事）。
   输出 `终端门-OK`；只读档 → `terminal open` 被政策拒（`无交互通道，已拒绝——fail-safe（…profile=read-only…）`），
   且**没有改用 bash 绕**。
 - **仍未做**（②）：后台 send + `job` 集成（dsh 有 `run_in_background`）、终端指引段（插件层贡献不了能力指引）。
+
+## 乙落地：按会话归属收窄的提交工具（变更页保持只读）——2026-09-18
+
+用户「按建议做吧」的第二件（建议来自三家实读）。落 `spec/web-git.md` 演进节。
+
+- **决定**：变更页**不加写按钮**（三家都没有）；写路径 = 模型侧 `git_commit`；**push 不做**。
+- **授权是结构性的**：只许提交**本会话写过的文件**（`sessionWrittenPaths` 从事件日志推导，
+  Tianshu `ownedFiles` 同款）；`paths` 必须显式点名且是归属子集；归属为空 ⇒ 拒（不给「已暂存的随便提」）。
+  注入点在 **tool-dispatch**（同时握着 log 与 call，唯一不需要新状态的地方），声明 `ownershipScoped`。
+- **敏感文件 fail-closed** + 白名单出口（`.example`/`fixtures/`）；**两步提交**（`add` + `commit --only`）
+  ——单步 `commit -- <新文件>` 会 `pathspec did not match`（判据当场复现）。
+- **门与 bash 同源**：声明 `shell: true`（档位 + 沙箱注入），执行走 `sandboxLaunch` 的 `inner`
+  ⇒ 沙箱消费者结构门名单更新为三条（bash / terminal / git-commit，每条都真的接上围栏）。
+- 判据 7 条 + 3 变异（归属推导含失败/只读/在飞四类、敏感判定、声明进 meta、四类拒绝、真仓库真提交、
+  参数面无 push）。`npm run check` = **2484 passed / 7 skipped**。
+- **活体**（真 `daluo run`）：提交 `944300f` 只含 `mine-a.txt`；同会话写的 `mine-b.txt` 留在工作区；
+  用户自己的 `user-own.txt` **仍是未跟踪**；提交它被拒且拒话里带真实归属清单。
