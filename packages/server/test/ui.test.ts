@@ -1940,3 +1940,38 @@ describe('宿主动作：显示工作区 / 用其他应用打开（对齐清单�
     expect(pos.menuOffset({ right: 1216, bottom: 39 }, { left: 0, top: 0 }, 200)).toEqual({ left: 1016, top: 45 })
   })
 })
+
+describe('动作行反馈 + 任务面板 dock（2026-09-18 用户实测）', () => {
+  const html = uiHtml('', '')
+
+  it('★ 复制反馈不许吃掉图标；图标钮有按下/键盘焦点反馈；任务面板是"嵌住"的形状', () => {
+    // ① 复制那一下：改前 btn.textContent = '已复制' 把 SVG 冲掉，还原时 was 是空串 ⇒ 图标与文字一起消失
+    expect(UI_JS, '图标钮里有一格反馈文字位').toContain("var say = el('span', 'actsay')")
+    expect(UI_JS, '反馈切的是那一格（不碰 textContent）').toContain("var tag = btn.querySelector('.actsay')")
+    // **图标的显隐必须走 CSS**：SVGElement 没有 hidden 的 IDL 属性 ⇒ `svg.hidden = true` 只挂了个
+    // 无害的 JS 属性、图标照画（活体实测：反馈态里图标与「已复制」并排显示）。所以断言 CSS 规则 + 反面。
+    expect(html, '反馈态由 CSS 收起图标').toContain('.actions .act.saying svg{display:none}')
+    // 反面判据要**抓得住任何形态**：第一版只禁 `icon.hidden = true` 这个拼法，
+    // 换成 `btn.querySelector('svg').hidden = true` 就漏了（变异当场证明）。
+    expect(UI_JS, '不许再用 svg.hidden 那条无效路径').not.toMatch(/(icon|querySelector\('svg'\))\.hidden\s*=/)
+    expect(UI_JS, '复位徽标一起摘').toContain("btn.classList.remove('saying')")
+    // 反面：不许再出现"把图标钮的文字内容整个换掉"那种写法
+    expect(UI_JS, "旧的 btn.textContent = label 写法要绝迹").not.toContain('btn.textContent = label\n      setTimeout')
+    // ② 三态反馈：悬停本来就有，按下与键盘焦点是这次补的
+    expect(html, '按下有反馈').toContain('.actions .act:active{background:var(--daluo-alias-interactive-bg-active)')
+    expect(html, '键盘焦点有环').toContain('.actions .act:focus-visible{outline:2px solid var(--daluo-alias-label-secondary)')
+    expect(html, '反馈态从圆钮变药丸（放得下"已复制"）').toContain('.actions .act.saying{width:auto;')
+    // ③ 任务面板：逐字对 dsh QueueDock 的 .dock/.panel ——只圆上两角、不带下边、负 3px 塞到卡下
+    const cssText = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'))
+    const rule = (sel: string): string => {
+      const at = cssText.indexOf('\n' + sel + '{')
+      expect(at, `找得到规则 ${sel}`).toBeGreaterThan(0)
+      return cssText.slice(at + sel.length + 2, cssText.indexOf('}', at))
+    }
+    const dock = rule('.tododock')
+    expect(dock, '只圆上两角').toContain('border-radius:12px 12px 0 0')
+    expect(dock, '不带下边描边').toContain('border-bottom:0')
+    expect(dock, '塞到输入卡下面 3px（上游 tuck 3px under the input card）').toContain('margin:0 auto -3px')
+    expect(dock, '改前的四角全圆要绝迹').not.toContain('border-radius:12px;')
+  })
+})

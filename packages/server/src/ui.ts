@@ -1099,7 +1099,12 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    头部一行：清单图标 + 「任务」13/24/500 + 进度计数 13/20 tertiary（flex:1 省略）+ 箭头（**缺省收起**）；
    展开后列表 'gap:8px'、'max-height:180px' 自己滚，条目 13/20 secondary、形/字两列 ('gap:10px')。
    三种状态形（14px 画在 16px 格里）：完成=绿实圈+对勾、进行中=蓝圈带渐变缺口+1s 旋转、待处理=虚线圈。 */
-.tododock{box-sizing:border-box;width:100%;max-width:calc(var(--daluo-composer-card-max-width) - 32px);margin:0 auto;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-specific-tip);overflow:hidden}
+/* 任务面板：**嵌在输入卡上方的一块**（逐字对 dsh QueueDock.module.css 的 .dock/.panel，2026-09-18）：
+   只圆上两角（12px 12px 0 0）、**不带下边描边**、margin-bottom:-3px 塞到输入卡下面
+   ——上游注释原文 tuck 3px under the input card (square bottom), reading as one attached surface。
+   改前是四角全圆的独立浮卡 + 整圈描边 ⇒ 被更宽的输入卡吞掉下半截，看着就是"半张卡卡在那儿"
+   （用户实测「这里的样式很违和」）。待发队列早就是这个形状，这一条是它俩没对齐。 */
+.tododock{box-sizing:border-box;width:100%;max-width:calc(var(--daluo-composer-card-max-width) - 32px);margin:0 auto -3px;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}
 .tododock .tdbody{display:flex;flex-direction:column;gap:8px;padding:6px 12px}
 .tododock .tdhead{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:none;background:transparent;text-align:left;cursor:pointer}
 .tododock .tdlead{display:grid;flex:none;place-items:center;color:var(--daluo-alias-label-tertiary)}
@@ -1316,7 +1321,18 @@ button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fil
 .actions .tend{font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);white-space:nowrap}
 .actions .act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--daluo-content-font-delta,0px));height:calc(28px + var(--daluo-content-font-delta,0px));padding:6px;border:none;border-radius:28px;background:transparent;color:var(--daluo-alias-label-tertiary);cursor:pointer}
 .actions .act svg{width:calc(15px + var(--daluo-content-font-delta,0px));height:calc(15px + var(--daluo-content-font-delta,0px))}
+/* 反馈态（「已复制」）：临时从 28px 圆钮变成能放下三个字的小药丸——**不撑破动作行**，
+   宽度随文字走（不加 transition：一闪而过的东西不该有动画尾巴）。 */
+.actions .act.saying{width:auto;min-width:calc(28px + var(--daluo-content-font-delta,0px));padding:0 8px}
+/* 反馈态把图标收起来（**必须走 CSS**：SVGElement 没有 hidden 的 IDL 属性，svg.hidden = true 不生效） */
+.actions .act.saying svg{display:none}
+.actions .act .actsay{font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));white-space:nowrap}
+/* 悬停/按下/键盘焦点**三态都要有反馈**（2026-09-18 用户实测「点击没有反馈」——
+   原来只有 :hover，鼠标点下去、键盘 Tab 过去都一样没动静）。按下走 interactive-bg-active，
+   焦点环用 label-secondary（与全页焦点环同一档）。 */
 .actions .act:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-secondary)}
+.actions .act:active{background:var(--daluo-alias-interactive-bg-active);color:var(--daluo-alias-label-primary)}
+.actions .act:focus-visible{outline:2px solid var(--daluo-alias-label-secondary);outline-offset:2px}
 .actions .pill{display:inline-flex;align-items:center;gap:4px;min-width:0;height:calc(28px + var(--daluo-content-font-delta,0px));padding:6px 8px;border:none;border-radius:28px;background:transparent;color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary,13px);font-variant-numeric:tabular-nums;line-height:calc(24px + var(--daluo-content-font-delta,0px));white-space:nowrap}
 .actions .pill svg{width:calc(15px + var(--daluo-content-font-delta,0px));height:calc(15px + var(--daluo-content-font-delta,0px));flex:none}
 .actions .pill+.pill{margin-left:-6px}
@@ -3164,10 +3180,25 @@ export const UI_JS = `(function () {
 
   /** 复制到剪贴板：优先 Clipboard API（loopback 是安全上下文），被拒则退回选区法；**失败要说出来**（不静默）。 */
   function copyText(text, btn) {
+    /**
+     * 一闪而过的文字反馈：**藏在图标钮里的那格文字位**，切过去再切回来。
+     * **不许动 textContent**——图标钮的内容是 SVG，textContent = 已复制 会把它冲掉，
+     * 而"还原"拿到的是空串 ⇒ 图标消失（用户实测的现象）。图标留在原位，只是临时 hidden。
+     */
     var say = function (label) {
-      var was = btn.textContent
-      btn.textContent = label
-      setTimeout(function () { btn.textContent = was }, 1200)
+      var tag = btn.querySelector('.actsay')
+      if (tag === null) { btn.textContent = label; return } // 老形态（纯文字钮）：照旧
+      tag.textContent = label
+      tag.hidden = false
+      // **图标的显隐走 CSS 类，不碰 svg.hidden**：hidden 是 HTMLElement 的 IDL 属性，
+      // SVGElement 上没有 ⇒ svg.hidden = true 只是挂了个无害的 JS 属性，**图标照样画**
+      //（活体实测：反馈态里图标与「已复制」并排显示）。.act.saying svg{display:none} 才是真的收起来。
+      btn.classList.add('saying')
+      setTimeout(function () {
+        tag.hidden = true
+        tag.textContent = ''
+        btn.classList.remove('saying')
+      }, 1200)
     }
     var legacy = function () {
       var ta = document.createElement('textarea')
@@ -3310,6 +3341,12 @@ export const UI_JS = `(function () {
     b.title = label
     b.setAttribute('aria-label', label)
     b.appendChild(uiIcon(name))
+    // **反馈用的文字位**（缺省不占地方）：复制那一下要给「已复制」的反馈，但**不能吃掉图标**——
+    // 改前是 btn.textContent = label，它把 SVG 冲掉，而还原时 was 本来就是空串 ⇒
+    // 1.2 秒后图标和文字**一起消失**（用户实测）。现在切的是这个 span，图标只是临时 hidden。
+    var say = el('span', 'actsay')
+    say.hidden = true
+    b.appendChild(say)
     if (onclick) b.onclick = onclick
     return b
   }
