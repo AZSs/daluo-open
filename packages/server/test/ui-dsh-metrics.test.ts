@@ -2360,3 +2360,68 @@ describe('真终端：ANSI 上色 / 活行 / 光标（用户口径「要这种�
     expect(css, '减少动效时不闪').toContain('@media (prefers-reduced-motion: reduce){.tcursor{animation:none}}')
   })
 })
+
+/**
+ * 真 PTY 的呈现侧（spec/web-terminal.md「真 PTY」那一片）：**按键转发**。
+ * 宿主面（PTY 加载、isatty、行列）在 `packages/core/test/terminal/session.test.ts` 里验；
+ * 这里验「一个键 → 该写什么字节」这条纯函数与接线。
+ */
+describe('真 PTY：按键转发（一个键 → 一个/一串字节）', () => {
+  it('★ 按键 → 字节：可见字符/回车/退格/方向键/Tab/Ctrl 字母（纯函数跑真按键形状）', () => {
+    const start = UI_JS.indexOf('/* keys-core:start')
+    const end = UI_JS.indexOf('/* keys-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keyBytes: keyBytes }`)() as { keyBytes: (e: unknown) => string | null }
+    const k = (key: string, mods: Record<string, boolean> = {}): string | null =>
+      core.keyBytes({ key, ctrlKey: false, metaKey: false, altKey: false, ...mods })
+    expect(k('a')).toBe('a')
+    expect(k('中'), '可见字符照原样（CJK 由 IME 那层给）').toBe('中')
+    // 期望值写**真字符**：UI_JS 里那条 `return '\\r'` 在模板里被煮成真 CR，JS 解出来就是 CR 本身
+    // ——这正是终端行规程要的（`\r` 的转义写法只是为了读起来清楚）。
+    expect(k('Enter'), '回车是 CR（终端行规程只认 CR）').toBe('\r')
+    expect(k('Backspace')).toBe('\x7f')
+    expect(k('Tab')).toBe('\t')
+    expect(k('Escape')).toBe('\x1b')
+    expect(k('ArrowUp')).toBe('\x1b[A')
+    expect(k('ArrowLeft')).toBe('\x1b[D')
+    expect(k('Delete')).toBe('\x1b[3~')
+    expect(k('c', { ctrlKey: true }), 'Ctrl-C = ETX（行规程翻成前台作业的 SIGINT——vim 也靠它）').toBe('\x03')
+    expect(k('a', { ctrlKey: true }), 'Ctrl-A 行首').toBe('\x01')
+    expect(k('e', { ctrlKey: true })).toBe('\x05')
+    expect(k('u', { ctrlKey: true })).toBe('\x15')
+    expect(k('l', { ctrlKey: true }), 'Ctrl-L 清屏').toBe('\x0c')
+    expect(k('ArrowUp', { altKey: true }), 'Alt-<键> = ESC 前缀（Alt-↑ 是 ESC ESC [ A，不是 ESC [ A）').toBe('\x1b\x1b[A')
+    expect(k('a', { altKey: true }), 'Alt-字母同理').toBe('\x1ba')
+    // **不接管**的：浏览器/系统快捷键（否则会把复制粘贴、切换标签页吃掉）
+    expect(k('c', { metaKey: true }), 'Cmd-C 交给浏览器').toBeNull()
+    expect(k('Control')).toBeNull()
+    expect(k('F5')).toBeNull()
+  })
+
+  it('★ 接线：PTY 档走按键转发（页面不再自己画那一行）；管道档保留整行 + 页面历史', () => {
+    expect(UI_JS, 'pty 标记来自服务端').toContain('made.pty = res.j.pty === true')
+    expect(UI_JS, '按键转发走 raw（一个字节都不加）').toContain("termPost('/terminal/send', { id: made.termId, text: 批, raw: true })")
+    expect(UI_JS, '按键**小批量合并**（12ms 一批）：一个键一个 POST 会被连接池并行发出去、字符交错')
+      .toContain('function termSendKeys(made, bytes)')
+    expect(UI_JS, '合并的节奏').toContain('}, 12)')
+    expect(UI_JS, 'PTY 档输入框只当按键落点，一行不留（回显看正文）').toContain("made.input.value = '' // 输入框只是**按键的落点**")
+    expect(UI_JS, '粘贴整段原样写进去').toContain("e.clipboardData.getData('text')")
+    expect(UI_JS, 'PTY 档回车也走按键转发（form 不再自己发）').toContain('if (made.pty === true) return // PTY 档：回车也走按键转发')
+    expect(UI_JS, '管道档的页面历史还在').toContain("if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return")
+    expect(UI_JS, '管道档的状态行说清能力（无行编辑）').toContain('（管道档：无行编辑）')
+    expect(UI_JS, '尺寸协商只在 PTY 档').toContain("if (made.pty !== true || made.termId === '') return")
+    expect(UI_JS, '尺寸报给 PTY').toContain("termPost('/terminal/resize', { id: made.termId, cols: cols, rows: rows })")
+  })
+
+  describe('变异对照', () => {
+    it('Ctrl-C 不再送 ETX ⇒ 按键判据必须红', () => {
+      const start = UI_JS.indexOf('/* keys-core:start')
+      const end = UI_JS.indexOf('/* keys-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("if (key.length === 1 && key >= 'a' && key <= 'z') return String.fromCharCode(key.charCodeAt(0) - 96)", 'return null')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { keyBytes: keyBytes }`)() as { keyBytes: (e: unknown) => string | null }
+      expect(core.keyBytes({ key: 'c', ctrlKey: true, metaKey: false, altKey: false }), '变异后 Ctrl-C 不送字节 ⇒ 原判据会红').toBeNull()
+    })
+  })
+})

@@ -21,6 +21,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
+import { PTY_TERM_NAME } from './pty.ts'
 import { PROMPT_MARKER_PREFIX } from './sanitize.ts'
 
 /** 支持的方言（就绪标记的挂法不同）。 */
@@ -35,28 +36,30 @@ export interface ShellLaunch {
   env: Record<string, string>
   /** 临时 rc 目录（会话收尾时删）。 */
   rcDir?: string
+  /** 那个 rc 文件（PTY 模式要用它拼 shell 参数）。 */
+  rcFile?: string
 }
 
 /** 就绪标记的 shell 片段（与 sanitize 的前缀同源，两处一起改）。 */
-export function markerSnippet(dialect: ShellDialect): string {
+export function markerSnippet(dialect: ShellDialect, pty = false): string {
   const printf = `printf '\\033]${PROMPT_MARKER_PREFIX}\\007'`
   if (dialect === 'zsh') {
     return [
       '# daluo：每次提示符之前吐一个 OSC 标记（就绪判定靠它；与 sanitize 的前缀同源）',
       // **每一轮提示符前都重关一次 job control**：只在 rc 里关不够——实测（zsh/bash 都一样）
       // 交互式 shell 会在提示符周期里把它弄回来，前台命令就又自己开一个进程组，组信号打不到它。
-      '__daluo_mark() { unsetopt monitor 2>/dev/null; ' + printf + '; }',
+      '__daluo_mark() { ' + (pty ? '' : 'unsetopt monitor 2>/dev/null; ') + printf + '; }',
       'precmd_functions+=(__daluo_mark)',
       '# 关掉 zsh 那套「输出结尾标记」（`%` + CR），行式渲染器不需要它',
       'unsetopt prompt_sp prompt_cr 2>/dev/null',
-      'unsetopt monitor 2>/dev/null',
+      ...(pty ? [] : ['unsetopt monitor 2>/dev/null']),
     ].join('\n')
   }
   return [
-    // **每一轮提示符前都重关一次 job control**（同 zsh 那条的理由：只在 rc 里关不够，
-    // 交互式 shell 会在提示符周期里把 monitor 弄回来，前台命令于是自己开进程组、组信号打不到它）。
-    // 用户自己的 PROMPT_COMMAND 放在我们后面跑，不覆盖。
-    'PROMPT_COMMAND="set +m; ' + printf + ';${PROMPT_COMMAND:-}"',
+    // **管道那条路**要每一轮提示符前重关一次 job control（只在 rc 里关不够，交互式 shell 会把 monitor
+    // 弄回来 ⇒ 前台命令自己开进程组 ⇒ 组信号打不到它）。**PTY 那条路不关**——真 tty 上 job control
+    // 正是我们要的（Ctrl-C 打前台作业、fg/bg 可用）。用户自己的 PROMPT_COMMAND 放在我们后面跑，不覆盖。
+    'PROMPT_COMMAND="' + (pty ? '' : 'set +m; ') + printf + ';${PROMPT_COMMAND:-}"',
   ].join('\n')
 }
 
@@ -66,15 +69,16 @@ export function markerSnippet(dialect: ShellDialect): string {
  * ② 挂我们的就绪标记；
  * ③ `exec 2>&1` 合并两条流（真终端只有一条流）。
  */
-export function rcContent(input: { dialect: ShellDialect; home: string }): string {
+export function rcContent(input: { dialect: ShellDialect; home: string; pty?: boolean }): string {
   const 用户rc = input.dialect === 'zsh' ? join(input.home, '.zshrc') : join(input.home, '.bashrc')
   return [
     `# daluo 终端会话的启动 rc（临时文件；会话收尾即删）`,
     `# ① 先把你自己的 rc 原样加载进来（提示符/别名/主题都是你的）`,
     `[ -f "${用户rc}" ] && . "${用户rc}"`,
-    markerSnippet(input.dialect),
-    `# ③ 两条流并成一条（真终端就只有一条）`,
-    'exec 2>&1',
+    markerSnippet(input.dialect, input.pty === true),
+    // ③ 只有**管道**那条路要合并两条流（管道里 stdout/stderr 是两条，顺序无保证）；
+    //    PTY 本来就只有一条流，再 exec 一次是多余的。
+    ...(input.pty === true ? [] : ['# ③ 两条流并成一条（管道里 stdout/stderr 是两条）', 'exec 2>&1']),
     '',
   ].join('\n')
 }
@@ -92,6 +96,8 @@ export async function prepareShellLaunch(input: {
   shellArgs?: string[]
   /** 判据注入：直接用这个目录（不建临时目录、也不删）。 */
   rcDir?: string
+  /** 走真 PTY（rc 里就不要再合并两条流、也不要关 job control）。 */
+  pty?: boolean
 }): Promise<ShellLaunch> {
   const platform = input.platform ?? process.platform
   const 声明 = (input.shell ?? (typeof input.env.SHELL === 'string' ? input.env.SHELL : '')).replace(/\/+$/, '')
@@ -109,7 +115,7 @@ export async function prepareShellLaunch(input: {
   const home = input.env.HOME ?? homedir()
   const rcDir = input.rcDir ?? (await mkdtemp(join(tmpdir(), 'daluo-term-rc-')))
   const rcFile = join(rcDir, dialect === 'zsh' ? '.zshrc' : 'rc')
-  await writeFile(rcFile, rcContent({ dialect, home }), 'utf8')
+  await writeFile(rcFile, rcContent({ dialect, home, pty: input.pty === true }), 'utf8')
   const env: Record<string, string> = {
     // **把宿主的 TERM 透传**（颜色/主题靠它；之前我们写死 TERM=dumb，提示符与程序输出都不会上色）
     TERM: input.env.TERM !== undefined && input.env.TERM !== '' && input.env.TERM !== 'dumb' ? input.env.TERM : 'xterm-256color',
@@ -117,12 +123,14 @@ export async function prepareShellLaunch(input: {
     BASH_SILENCE_DEPRECATION_WARNING: '1',
   }
   if (dialect === 'zsh') env.ZDOTDIR = rcDir
+  if (input.pty === true) env.TERM = PTY_TERM_NAME
   return {
     shell,
     args: input.shellArgs ?? (dialect === 'zsh' ? ['-i'] : ['--rcfile', rcFile, '--noprofile', '-i']),
     dialect,
     env,
     rcDir,
+    rcFile,
   }
 }
 

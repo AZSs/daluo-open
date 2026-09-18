@@ -291,8 +291,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 所以扫的是**未求值的源码**（不是求值后的 UI_JS：那里 `\n` 正是我们要的样子）——
     // 模板体里要写字面量转义，源码必须写两个反斜杠。扫描范围含 CSS/HTML 段（同一族模板）。
     const source = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
-    const singleEscapes = source.match(/(?<!\\)\\[nrt]/g) ?? []
-    expect(singleEscapes, `源码里的模板体不许有单反斜杠转义（要写 '\\\\n'）：${singleEscapes.join(' ')}`).toEqual([])
+    // **覆盖面**：只收「煮出来是**行终止符**」的那几种——`\n \r \t`（tab 也算：模板里它会变成真 tab，
+    // 落在字符串里无害，但落在注释/正则里就把行搅了）与 `\x0a/\x0d`。**其余 `\xNN`\uNNNN 不收**：
+    // 煮成的是那个真字符，而「本意就是要那个字符」的写法（例如 join 用的 \u2002 分隔符）是正当的
+    // ——收进来只会逼人给合法写法让路（第一版就误报了 ui.ts 里那条 join）。
+    const singleEscapes = source.match(/(?<!\\)\\[nrt]|(?<!\\)\\x0[adAD]/g) ?? []
+    expect(singleEscapes, `源码里的模板体不许有单反斜杠转义（要写 '\\\\n' / '\\\\x1b'）：${singleEscapes.join(' ')}`).toEqual([])
     // 阳性对照：一个反斜杠必须报，两个反斜杠不报（不是恒绿的摆设）。
     // String.raw 才能拿到「真·一个反斜杠」——普通字面量里它已经被本文件这一层煮掉了。
     const oneBackslash = String.raw`var a = '\n'`
@@ -300,6 +304,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(oneBackslash.length, '对照输入确实是一个反斜杠 + n').toBe(12)
     expect((oneBackslash.match(/(?<!\\)\\[nrt]/g) ?? []).length, '检查器对「一个反斜杠」必须报').toBe(1)
     expect(twoBackslashes.match(/(?<!\\)\\[nrt]/g) ?? [], '两个反斜杠是正确写法，不报').toEqual([])
+    expect((String.raw`'\x0a'`.match(/(?<!\\)\\x0[adAD]/g) ?? []).length, 'x0a/x0d（煮出来是换行）必须报').toBe(1)
+    expect(String.raw`join(u2002 分隔符)`.match(/(?<!\\)\\[nrt]|(?<!\\)\\x0[adAD]/g) ?? [], '其余写法不报（那一族不收）').toEqual([])
   })
 
   it('★ 结构门：**过程诊断不进会话流**（`note()` 只许报结果/失败，不许报进度）', () => {

@@ -1847,7 +1847,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         const session = await terminals.open({ cwd })
         const pid = session.pid()
-        return json(201, { id: session.id, motd: session.motd, status: session.status(), pid: pid ?? null })
+        // `pty` 如实报：页面据此决定「按键转发」（真 tty：行编辑/历史/Tab 由 shell 的 readline 做，
+        // 回显也由 PTY 给）还是「整行写」（管道档：没有回显，页面自己画那一行）。
+        return json(201, { id: session.id, motd: session.motd, status: session.status(), pid: pid ?? null, pty: session.usesPty })
+      }
+      // 一屏快照（**屏幕模型**：格子 + 光标）。面板按它渲染——真 PTY 上 TUI 与行编辑都只有这一份真相。
+      // 管道档返回 501：那时没有屏幕（面板走行式渲染，它自己知道）。
+      if (method === 'GET' && url.pathname === '/terminal/screen') {
+        const session = terminals.get(url.searchParams.get('id') ?? '')
+        if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
+        const view = session.screenView()
+        if (view === null) return json(501, { error: '这个会话没有屏幕（管道档）', code: 'no-screen' })
+        return json(200, view, NOSNIFF)
       }
       if (method === 'GET' && url.pathname === '/terminal/read') {
         const session = terminals.get(url.searchParams.get('id') ?? '')
@@ -1947,9 +1958,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if (Buffer.byteLength(body.text) > TERMINAL_WRITE_MAX_BYTES) {
           return json(413, { error: `一次最多写 ${TERMINAL_WRITE_MAX_BYTES} 字节`, code: 'too-large' })
         }
-        // 面板那条路**不等就绪**：写进去就返回，输出走 /terminal/events（用户敲键不该被等）
-        session.write(body.submit === false ? body.text : `${body.text}\n`)
+        // 面板那条路**不等就绪**：写进去就返回，输出走 /terminal/events（用户敲键不该被等）。
+        // `raw: true` = **按键转发**（一个字节都不加/不改）：真 PTY 上方向键、Tab、Ctrl-C 都靠它。
+        const raw = body.raw === true
+        session.write(raw || body.submit === false ? body.text : `${body.text}\n`)
         return json(202, { ok: true })
+      }
+      if (method === 'POST' && url.pathname === '/terminal/resize') {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const session = typeof body.id === 'string' ? terminals.get(body.id) : undefined
+        if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
+        const cols = typeof body.cols === 'number' ? body.cols : 0
+        const rows = typeof body.rows === 'number' ? body.rows : 0
+        if (cols <= 0 || rows <= 0) return json(400, { error: '缺 cols/rows', code: 'bad-request' })
+        session.resize(cols, rows)
+        return json(200, { ok: true, pty: session.usesPty })
       }
       if (method === 'POST' && url.pathname === '/terminal/signal') {
         const body = await readJsonObject(request)

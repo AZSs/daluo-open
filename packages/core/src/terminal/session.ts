@@ -21,6 +21,8 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 
+import { PTY_TERM_NAME, loadPty, ptyShellArgs, type PtyProcess } from './pty.ts'
+import { TerminalScreen, type ScreenView } from './screen.ts'
 import { cleanupShellLaunch, markerSnippet, prepareShellLaunch, type ShellDialect, type ShellLaunch } from './rc.ts'
 import { CONTROLLED_PROMPT, PROMPT_MARKER_PREFIX, SENTINEL_MARKER_PREFIX, TerminalSanitizer } from './sanitize.ts'
 
@@ -261,6 +263,10 @@ export class TerminalSession {
   private child: ChildProcess | null = null
   /** 这次的启动规格（收尾时删临时 rc 目录）。 */
   private launch: ShellLaunch | null = null
+  /** 真 PTY 的那条路（拿不到 node-pty 时为 null ⇒ 管道档，能力如实少三项）。 */
+  private pty: PtyProcess | null = null
+  /** **屏幕模型**（只有 PTY 档有）：光标寻址/备用屏/局部重画都由它解，面板读它的快照。 */
+  private screen: TerminalScreen | null = null
   private dialect: ShellDialect = 'bash'
   private state: TerminalSessionStatus = { kind: 'running' }
   private closed = false
@@ -330,13 +336,52 @@ export class TerminalSession {
     // **用他自己的 shell + 拼出来的 rc**（spec/web-terminal.md「真终端」）：提示符/别名/主题都是他的，
     // 我们只在他的 rc 之后挂钩子（就绪标记、关 job control、合并两条流）——**一条命令都不注入**
     // （注入命令会多一个提示符，首屏就两个，用户贴回来过）。
+    const ptyModule = loadPty()
     const launch: ShellLaunch = await prepareShellLaunch({
       env: { ...process.env, ...this.options.env },
       ...(this.options.shell === undefined ? {} : { shell: this.options.shell }),
       ...(this.options.shellArgs === undefined ? {} : { shellArgs: this.options.shellArgs }),
+      pty: ptyModule !== null,
     })
     this.launch = launch
     this.dialect = launch.dialect
+    if (ptyModule !== null) {
+      // **真 PTY**（spec/web-terminal.md 的「真 PTY」那一片）：isatty 类程序自己上色、
+      // shell 的 readline 做行编辑/历史/Tab、job control 是真的（Ctrl-C 打前台作业）、
+      // 行列是真的（SIGWINCH 也能传下去）。拿不到 node-pty 就落到下面的管道档。
+      const env: Record<string, string> = {}
+      for (const [key, value] of Object.entries({ ...controlledTerminalEnv({ base: process.env, rows: this.options.rows, cols: this.options.cols, extra: this.options.env }), ...launch.env })) {
+        if (typeof value === 'string') env[key] = value
+      }
+      this.pty = ptyModule.spawn(launch.shell, ptyShellArgs(launch.dialect, launch.rcFile ?? ''), {
+        name: PTY_TERM_NAME,
+        cols: this.options.cols,
+        rows: this.options.rows,
+        ...(this.options.cwd === undefined ? {} : { cwd: this.options.cwd }),
+        env,
+      })
+      this.lastOutputAt = Date.now()
+      // 屏幕模型**惰性建**（xterm 是惰性 import 的：没开终端会话的进程不该背它的句柄）
+      this.screen = await TerminalScreen.create({ cols: this.options.cols, rows: this.options.rows })
+      this.pty.onData((data) => {
+        // 两条消费者共用一个流：**屏幕模型**（面板按格子渲染）与**净化器**（就绪标记/回滚/模型那侧）。
+        this.screen?.write(String(data))
+        this.ingest(String(data))
+      })
+      this.exited = new Promise<void>((resolve) => {
+        this.pty!.onExit(({ exitCode }) => {
+          this.append(this.sanitizer.flush())
+          this.state = { kind: 'exited', exitCode, signal: null }
+          this.stopIdleTimer()
+          this.settle('session_exit')
+          this.closed = true
+          for (const listener of this.exitListeners) listener(this.state)
+          resolve()
+        })
+      })
+      this.startIdleTimer()
+      return
+    }
     const spec = terminalLaunchSpec({ shell: launch.shell, shellArgs: launch.args })
     const child = spawn(spec.command, spec.args, {
       ...(this.options.cwd === undefined ? {} : { cwd: this.options.cwd }),
@@ -366,12 +411,7 @@ export class TerminalSession {
         resolve()
       })
     })
-    this.idleTimer = setInterval(() => {
-      if (this.state.kind !== 'running') return
-      if (Date.now() - this.lastOutputAt >= this.options.idleSilenceMs) this.settle('inferred_idle')
-    }, this.options.pollIntervalMs)
-    // 定时器不该把进程吊住（会话是长事务；dispose 会显式清）
-    if (typeof this.idleTimer.unref === 'function') this.idleTimer.unref()
+    this.startIdleTimer()
   }
 
   /** 一块 PTY 输出：净化 → 进缓冲 → 通知监听者 → 标记到了就落定 send。 */
@@ -469,6 +509,16 @@ export class TerminalSession {
   private markerWait: (() => void) | null = null
   private sentinelWait: (() => void) | null = null
 
+  /** 空闲判定（两条路共用）：超过 idleSilenceMs 没有新输出就按「安静」落定在飞的等待。 */
+  private startIdleTimer(): void {
+    this.idleTimer = setInterval(() => {
+      if (this.state.kind !== 'running') return
+      if (Date.now() - this.lastOutputAt >= this.options.idleSilenceMs) this.settle('inferred_idle')
+    }, this.options.pollIntervalMs)
+    // 定时器不该把进程吊住（会话是长事务；dispose 会显式清）
+    if (typeof this.idleTimer.unref === 'function') this.idleTimer.unref()
+  }
+
   private stopIdleTimer(): void {
     if (this.idleTimer !== null) clearInterval(this.idleTimer)
     this.idleTimer = null
@@ -495,7 +545,12 @@ export class TerminalSession {
 
   /** 直接写 stdin（**不等就绪**：用户敲命令、按 Ctrl-C 走这条）。 */
   write(text: string): void {
-    if (this.closed || this.child?.stdin === null || this.child === null) return
+    if (this.closed) return
+    if (this.pty !== null) {
+      this.pty.write(text)
+      return
+    }
+    if (this.child?.stdin === null || this.child === null) return
     this.child.stdin.write(text)
   }
 
@@ -579,6 +634,24 @@ export class TerminalSession {
 
   /** 给顶层进程组发信号（前台命令收得到：我们 spawn 时开了独立进程组）。 */
   signal(signal: TerminalSignal): boolean {
+    if (this.pty !== null && !this.closed) {
+      // PTY：**写 ETX 就是 Ctrl-C**（行规程把它翻成给前台作业组的 SIGINT——这正是真终端的行为，
+      // 也让 TUI 程序（vim 等）收得到）。别的信号仍走进程组。
+      if (signal === 'SIGINT') {
+        try {
+          this.pty.write('\x03')
+          return true
+        } catch {
+          return false
+        }
+      }
+      try {
+        this.pty.kill(signal)
+        return true
+      } catch {
+        return false
+      }
+    }
     const child = this.child
     if (child === null || this.closed || typeof child.pid !== 'number') return false
     try {
@@ -599,14 +672,59 @@ export class TerminalSession {
 
   /** 顶层进程号（拿不到就是 undefined：spawn 失败或已回收）。 */
   pid(): number | undefined {
-    const pid = this.child?.pid
+    const pid = this.pty !== null ? this.pty.pid : this.child?.pid
     return typeof pid === 'number' ? pid : undefined
+  }
+
+  /** 这次会话跑在真 PTY 上吗（面板/判据据此说清能力：行编辑、isatty 上色、job control 都在不在）。 */
+  get usesPty(): boolean {
+    return this.pty !== null
+  }
+
+  /** 改终端尺寸（真 PTY 才有效；行式管道没有尺寸这回事）。屏幕模型跟着改（TUI 据此重排）。 */
+  resize(cols: number, rows: number): void {
+    if (this.pty === null) return
+    try {
+      this.pty.resize(Math.max(20, Math.floor(cols)), Math.max(5, Math.floor(rows)))
+    } catch {
+      /* 进程没了就算了 */
+    }
+    try {
+      this.screen?.resize(cols, rows)
+    } catch {
+      /* 同上 */
+    }
+  }
+
+  /** 此刻的一屏（屏幕模型；管道档返回 null——那时面板走行式渲染）。 */
+  screenView(): ScreenView | null {
+    return this.screen === null ? null : this.screen.view()
   }
 
   /** 关掉这个会话：落定在飞的 send、关 stdin、SIGTERM 进程组、宽限后 SIGKILL。 */
   async dispose(): Promise<void> {
     this.settle('session_exit')
     this.stopIdleTimer()
+    this.screen?.dispose()
+    this.screen = null
+    if (this.pty !== null) {
+      // PTY：先写一次 ETX/exit，再 kill 整棵（node-pty 的 kill 会带走子进程树）
+      try {
+        this.pty.kill()
+      } catch {
+        /* 已经没了 */
+      }
+      const exitedPty = this.exited
+      if (exitedPty === null) return
+      await Promise.race([
+        exitedPty,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, this.options.disposeGraceMs)
+          if (typeof timer.unref === 'function') timer.unref()
+        }),
+      ])
+      return
+    }
     const child = this.child
     if (child === null || this.closed) return
     try {
