@@ -4,6 +4,7 @@ import {
   CONTROLLED_PROMPT,
   PROMPT_MARKER_PREFIX,
 } from '../../src/terminal/sanitize.ts'
+import { loadPty } from '../../src/terminal/pty.ts'
 import { rcContent } from '../../src/terminal/rc.ts'
 import {
   TERMINAL_DEFAULTS,
@@ -56,6 +57,43 @@ describe('终端启动规格与受控环境（纯函数）', () => {
     expect(spec.args).toEqual(['--rcfile', '/tmp/rc', '--noprofile', '-i'])
     expect(spec.pty, '明知可以借 PTY 而选择不借：行式契约不要 TUI（真 PTY 要原生依赖）').toBe(false)
     expect(Object.keys(spec).sort()).toEqual(['args', 'command', 'pty'])
+  })
+
+  it('★ 真 PTY：会话在 PTY 上跑（isatty=yes、真行列、job control 是真的）；rc 里不再要那两套 hack', async () => {
+    const pty = loadPty()
+    if (pty === null) return // 没装 node-pty（CI 干净容器）：这条跳过，管道档另有用例
+    const t = await session({ shell: '/bin/zsh', env: { SHELL: '/bin/zsh' }, cols: 100, rows: 24 })
+    try {
+      expect(t.usesPty, '真 PTY 起来了').toBe(true)
+      // 用 `stty size`（ioctl 的权威读数）而不是 `tput cols`（走 terminfo，TERM 不同会不一样）。
+      // **等输出真的到**：PTY 上「回显」是行规程立刻给的、命令输出稍后才来，而这份配置 idleSilenceMs
+      // 只有 300ms ⇒ 只看一次 send 的落定会读到「只有回显、还没输出」那一瞬（真跑 3 次红 1 次，抓到过）。
+      // 末尾加一句哨兵：等**它**出现就说明前面的都跑完了（比直接等 '24 100' 稳——负载高时起 shell + 读 rc
+      // 可能好几秒）。**哨兵要拆开写**（`尺寸"完"`）：整行会被 PTY 回显，回显里若已含哨兵，
+      // 等待会**在命令跑之前**立刻返回（判据骗自己——第一版就是这么写的，全量跑时红得莫名其妙）。
+      t.write('[[ -t 1 ]] && echo isatty=yes || echo isatty=no; stty size; echo 尺寸"完"\n')
+      await waitFor(() => t.read({ count: 200 }).text.includes('尺寸完'), 20_000)
+      const 屏 = t.read({ count: 200 }).text
+      expect(屏, '**isatty 类程序自己上色/开交互**的前提就是这一条').toContain('isatty=yes')
+      expect(屏, `行列是真的（PTY 协商：rows cols）；实际：${JSON.stringify(屏.slice(-160))}`).toContain('24 100')
+    } finally {
+      await t.dispose()
+    }
+    // rc：PTY 档**不合并两条流、不关 job control**（真 tty 本来就对）；管道档两件都要
+    const ptyRc = rcContent({ dialect: 'bash', home: '/h', pty: true })
+    expect(ptyRc, 'PTY 只有一条流').not.toContain('exec 2>&1')
+    expect(ptyRc, 'PTY 上 job control 要留着（Ctrl-C 打前台作业、fg/bg 可用）').not.toContain('set +m')
+    const pipeRc = rcContent({ dialect: 'bash', home: '/h' })
+    expect(pipeRc).toContain('exec 2>&1')
+    expect(pipeRc).toContain('set +m')
+    expect(rcContent({ dialect: 'zsh', home: '/h', pty: true }), 'zsh 同理').not.toContain('unsetopt monitor')
+  })
+
+  it('★ loadPty 不抛：没有 node-pty 就是 null（降级到管道，能力如实少三项）', () => {
+    // 这一层是**可选依赖**的接缝：装了用真 PTY，没装/平台没预编译/被脚本审批拦掉 —— 都只值一个 null。
+    expect(() => loadPty()).not.toThrow()
+    const loaded = loadPty()
+    if (loaded !== null) expect(typeof loaded.spawn).toBe('function')
   })
 
   it('★ rc 拼装：**先 source 他自己的 rc**，再挂就绪标记，最后合并两条流（一条命令都不注入）', () => {

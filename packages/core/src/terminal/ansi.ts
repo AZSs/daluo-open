@@ -62,7 +62,7 @@ const BASIC_RGB: readonly string[] = [
 ]
 
 /** 256 色里 16–231 的 6×6×6 立方 + 232–255 的灰阶（xterm 的标准算法）。 */
-function xterm256(index: number): string {
+export function xterm256(index: number): string {
   if (index < 16) return BASIC_RGB[index] ?? '255,255,255'
   if (index < 232) {
     const n = index - 16
@@ -77,7 +77,7 @@ function xterm256(index: number): string {
 }
 
 /** rgb 三元组 → 前景/背景用的值（先查 token 表，查不到才字面 rgb；三元组统一写成 `r, g, b` 便于读）。 */
-function colorValue(triple: string): string {
+export function colorValue(triple: string): string {
   const token = TOKEN_BY_BASIC[triple]
   if (token !== undefined) return token
   return `rgb(${triple.split(',').join(', ')})`

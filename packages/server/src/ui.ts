@@ -1340,6 +1340,10 @@ aside.rightdock.full{max-width:none}
 /* 终端正文的行与光标（spec/web-terminal.md 的「真终端」那一片）：
    已完结的行是一个 .tdone，**没换行的那一行**是活行 .tline-live（进度条靠回车原地重画，必须重画它）；
    光标是一个半角宽的方块 + 闪烁（prefers-reduced-motion 下不闪）。 */
+.tout.tscreen{padding:6px 8px;white-space:pre}
+.trow{display:block;white-space:pre}
+.tcur{background:var(--daluo-alias-label-primary);color:var(--daluo-alias-bg-base);animation:tblink 1.1s steps(1,end) infinite}
+@media (prefers-reduced-motion: reduce){.tcur{animation:none}}
 .tdone{display:inline}
 .tline-live{display:inline;white-space:pre-wrap}
 .tcursor{display:inline-block;width:0.5em;height:1.05em;margin:0 1px;vertical-align:text-bottom;background:var(--daluo-alias-label-primary);animation:tblink 1.1s steps(1,end) infinite}
@@ -6200,6 +6204,108 @@ export const UI_JS = `(function () {
     }).catch(function () { chip.hidden = true })
   }
 
+  /**
+   * 按键转发要**小批量合并**（12ms 一批）：一个键一个 POST 会被连接池并行发出去 ⇒ **字符交错**
+   * （活体实测：敲 echo hi 出来的是 hiecho hi 那种交错）。合并之后顺序天然保持，请求也少一个数量级；
+   * 粘贴直接 flush（整段一次写完）。**这是真终端的做法**：输入按事件批处理，不逐个往返。
+   */
+  function termSendKeys(made, bytes) {
+    if (bytes === '') return
+    made.pending = (made.pending || '') + bytes
+    if (made.flushTimer !== null && made.flushTimer !== undefined) return
+    made.flushTimer = setTimeout(function () {
+      made.flushTimer = null
+      var 批 = made.pending || ''
+      made.pending = ''
+      if (批 === '') return
+      termPost('/terminal/send', { id: made.termId, text: 批, raw: true })
+    }, 12)
+  }
+
+  /**
+   * **屏幕档**（真 PTY）：轮询 /terminal/screen 拿一屏格子（行列 + 光标 + 每行按段），照它重画。
+   * 为什么不用增量：屏幕快照**幂等**——丢一帧下一帧就补上，不需要「回滚/重放」那套；
+   * 120ms 一次的本地 GET 比推流省一整套协议（真嫌热再说，别先造）。
+   * 管道档没有屏幕（服务端 501）⇒ 退回行式渲染。
+   */
+  function startScreenPoll(made) {
+    if (made.screenTimer !== null) clearInterval(made.screenTimer)
+    made.screenTimer = setInterval(function () {
+      if (made.out.hidden || made.dead) return
+      fetch('/terminal/screen?id=' + encodeURIComponent(made.termId)).then(function (r) {
+        if (r.status !== 200) return null
+        return r.json()
+      }).then(function (view) {
+        if (view === null || view === undefined) return
+        renderScreen(made, view)
+      }).catch(function () { /* 单帧丢了下一帧补上 */ })
+    }, 120)
+  }
+
+  /** 一屏 → DOM：每行一个 .trow（按段上色，行尾补齐到 cols——TUI 的对齐靠它），光标画成一块。 */
+  function renderScreen(made, view) {
+    var out = made.out
+    if (out.classList.contains('tscreen') !== true) out.className = 'tout tscreen'
+    out.textContent = ''
+    var rows = view.lines || []
+    for (var y = 0; y < rows.length; y += 1) {
+      var row = el('div', 'trow')
+      var 行文本 = 0
+      var spans = rows[y] || []
+      for (var i = 0; i < spans.length; i += 1) {
+        var span = spans[i]
+        var node = termSpanEl(span)
+        if (y === view.cursorY) {
+          // 光标落在这一行：把它切成「光标前 / 光标格 / 光标后」三块，中间那块加 .tcur
+          var 前 = view.cursorX - 行文本
+          if (前 > 0 && 前 < span.text.length) {
+            node.textContent = span.text.slice(0, 前)
+            var 中 = termSpanEl({ text: span.text.slice(前, 前 + 1), style: span.style })
+            中.className = 'tcur'
+            var 后 = termSpanEl({ text: span.text.slice(前 + 1), style: span.style })
+            row.appendChild(node); row.appendChild(中); row.appendChild(后)
+            行文本 += span.text.length
+            continue
+          }
+          if (前 <= 0 && 行文本 + span.text.length > view.cursorX) {
+            var 偏 = view.cursorX - 行文本
+            node.textContent = span.text.slice(0, 偏)
+            var 中2 = termSpanEl({ text: span.text.slice(偏, 偏 + 1), style: span.style })
+            中2.className = 'tcur'
+            var 后2 = termSpanEl({ text: span.text.slice(偏 + 1), style: span.style })
+            row.appendChild(node); row.appendChild(中2); row.appendChild(后2)
+            行文本 += span.text.length
+            continue
+          }
+        }
+        行文本 += span.text.length
+        row.appendChild(node)
+      }
+      if (y === view.cursorY && 行文本 <= view.cursorX) row.appendChild(el('span', 'tcur', ' '))
+      row.appendChild(document.createTextNode(NL))
+      out.appendChild(row)
+    }
+    out.scrollTop = out.scrollHeight
+  }
+
+  /**
+   * 把正文区量到的行列报给 PTY（**只在 PTY 档**）：TUI 程序与 shell 的换行都看这个数。
+   * 列数按等宽字符宽度估——估偏一点只是排版偏一点，与真终端的行为一致（估不准就用不了）。
+   */
+  function syncTerminalSize(made) {
+    if (made.pty !== true || made.termId === '') return
+    var out = made.out
+    var cs = getComputedStyle(out)
+    var 字号 = parseFloat(cs.fontSize) || 12
+    var 行高 = parseFloat(cs.lineHeight) || 20
+    var cols = Math.max(20, Math.floor((out.clientWidth - 24) / (字号 * 0.6)))
+    var rows = Math.max(5, Math.floor((out.clientHeight - 20) / 行高))
+    var key = cols + 'x' + rows
+    if (made.sizing === key) return
+    made.sizing = key
+    termPost('/terminal/resize', { id: made.termId, cols: cols, rows: rows })
+  }
+
   /** 打开一个文件的改动页（按地址 reveal）。 */
   function openDiff(rel) {
     var tab = openDockTab('diff', rel, rel.slice(rel.lastIndexOf('/') + 1))
@@ -6494,6 +6600,49 @@ export const UI_JS = `(function () {
   }
   /* ansi-core:end */
 
+  /* keys-core:start —— 纯函数区段：按键 → 送进 PTY 的字节（判据拿真按键形状跑）。 */
+  /**
+   * 一个按键 → 该往 PTY 写的字节；null = 这个键不接管（交给浏览器/IME）。
+   * 覆盖终端里最常用的：可见字符、回车、退格、方向键、Home/End/Delete/Tab/翻页，
+   * 以及 **Ctrl 字母**（Ctrl-C 中断、Ctrl-A/E 行首行尾、Ctrl-U/K 删到行首尾、Ctrl-W 删词、Ctrl-L 清屏、Ctrl-D 结束输入）。
+   * 不认的组合返回 null——别把浏览器的快捷键吃掉。
+   */
+  function keyBytes(e) {
+    // **Cmd（meta）一概不接管**：macOS 上它是应用修饰键——Cmd-C/Cmd-V/Cmd-A 是复制/粘贴/全选，
+    // 送进 PTY 会变成 ETX 之类（判据当场抓到这个：Cmd-C 被映射成 Ctrl-C）。
+    // Windows/Linux 的复制粘贴走 Ctrl-Shift-C/V，不冲突。
+    if (e.metaKey === true) return null
+    if (e.ctrlKey === true) {
+      if (e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift') return null
+      var key = String(e.key || '').toLowerCase()
+      if (key.length === 1 && key >= 'a' && key <= 'z') return String.fromCharCode(key.charCodeAt(0) - 96)
+      return null
+    }
+    var base = plainKeyBytes(String(e.key || ''))
+    if (base === null) return null
+    // Alt-<键> = **ESC 前缀**（真终端如此：Alt-← 送的是 ESC ESC [ D，不是 ESC [ D）
+    return e.altKey === true ? '\x1b' + base : base
+  }
+  /** 不带修饰键的单键映射（null = 不接管）。 */
+  function plainKeyBytes(key) {
+    if (key === 'Enter') return '\\r'
+    if (key === 'Backspace') return '\x7f'
+    if (key === 'Tab') return '\\t'
+    if (key === 'Escape') return '\x1b'
+    if (key === 'ArrowUp') return '\x1b[A'
+    if (key === 'ArrowDown') return '\x1b[B'
+    if (key === 'ArrowRight') return '\x1b[C'
+    if (key === 'ArrowLeft') return '\x1b[D'
+    if (key === 'Home') return '\x1b[H'
+    if (key === 'End') return '\x1b[F'
+    if (key === 'Delete') return '\x1b[3~'
+    if (key === 'PageUp') return '\x1b[5~'
+    if (key === 'PageDown') return '\x1b[6~'
+    if (key.length === 1) return key
+    return null
+  }
+  /* keys-core:end */
+
   /* term-core:start —— 纯函数区段：终端页的两条呈现规则（判据拿这段源码跑真输入）。 */
   /** 输出文本的**页面侧**上限：超了从前面丢（服务端的回滚还在，重开这页读得回来）。 */
   var TERM_PAGE_MAX_CHARS = 200 * 1024
@@ -6523,13 +6672,14 @@ export const UI_JS = `(function () {
       status: page.querySelector('.tstatus'),
       input: page.querySelector('.tline'),
       termId: '', es: null, dead: false, history: [], at: 0,
-      buf: '', live: null, busy: false,
+      buf: '', live: null, busy: false, pty: false, sizing: '', pending: '', flushTimer: null, screenTimer: null,
     }
     page.querySelector('.tclear').onclick = function () { made.out.textContent = ''; made.buf = ''; made.live = null } // 只清页面
     page.querySelector('.tsig').onclick = function () { termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' }) }
     page.querySelector('.trestart').onclick = function () { startTerminal(made, true) }
     page.querySelector('.tform').onsubmit = function (e) {
       e.preventDefault()
+      if (made.pty === true) return // PTY 档：回车也走按键转发（上面那支 onkeydown）
       var text = made.input.value
       if (text === '' || made.dead || made.termId === '') return
       made.history.push(text)
@@ -6544,15 +6694,43 @@ export const UI_JS = `(function () {
       made.busy = false
     }
     // 历史（本页的、只活在这一页里）：与 dsh 的终端面板同一条最小可用线
+    /**
+     * 输入区两种档（POST /terminal 回的 pty 决定）：
+     * · **真 PTY**：**按键转发**——一个键一个字节送过去，行编辑/历史/Tab 补全/Ctrl-C 全由 shell 的
+     *   readline 与行规程做，**回显也由 PTY 给**（页面不再自己画那一行，否则会画两遍）；
+     * · 管道档：整行写进去 + 页面自己画那一行 + ↑↓ 用页面自己的历史（没有 readline）。
+     */
     made.input.onkeydown = function (e) {
+      if (made.dead || made.termId === '') return
+      if (made.pty === true) {
+        var bytes = keyBytes(e)
+        if (bytes === null) return
+        e.preventDefault()
+        made.input.value = '' // 输入框只是**按键的落点**：一行不留，回显看正文
+        termSendKeys(made, bytes)
+        return
+      }
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
       if (made.history.length === 0) return
       e.preventDefault()
       made.at = e.key === 'ArrowUp' ? Math.max(0, made.at - 1) : Math.min(made.history.length, made.at + 1)
       made.input.value = made.at >= made.history.length ? '' : made.history[made.at]
     }
+    // 粘贴：整段原样写进去（终端里 Ctrl-V/右键粘贴就是这个语义）
+    made.input.addEventListener('paste', function (e) {
+      if (made.pty !== true || made.dead || made.termId === '') return
+      var text = e.clipboardData === null || e.clipboardData === undefined ? '' : e.clipboardData.getData('text')
+      if (text === '') return
+      e.preventDefault()
+      termSendKeys(made, text)
+      if (made.flushTimer !== null && made.flushTimer !== undefined) { clearTimeout(made.flushTimer); made.flushTimer = null }
+      var 批 = made.pending || ''
+      made.pending = ''
+      if (批 !== '') termPost('/terminal/send', { id: made.termId, text: 批, raw: true })
+    })
     // 关这枚标签 = 收掉这个 shell（不留在后台）
     made.dispose = function () {
+      if (made.screenTimer !== null) clearInterval(made.screenTimer)
       if (made.es !== null) made.es.close()
       if (made.termId !== '') termPost('/terminal/close', { id: made.termId })
     }
@@ -6652,7 +6830,13 @@ export const UI_JS = `(function () {
         return
       }
       made.termId = res.j.id
-      made.status.textContent = '会话 ' + res.j.id + (typeof res.j.pid === 'number' ? ' · pid ' + res.j.pid : '')
+      made.pty = res.j.pty === true
+      made.status.textContent = '会话 ' + res.j.id + (typeof res.j.pid === 'number' ? ' · pid ' + res.j.pid : '') + (made.pty === true ? '' : '（管道档：无行编辑）')
+      if (made.pty === true) {
+        made.input.placeholder = '直接敲（方向键 / Tab / Ctrl-C 都通）'
+        syncTerminalSize(made)
+        startScreenPoll(made) // **屏幕档**：按格子渲染（TUI / 行编辑都靠它）
+      }
       // **正文只由增量流那一份给**（首帧是整段回滚）：两处都画会把启动输出画两遍（活体踩到过）。
       if (res.j.status && res.j.status.kind === 'exited') { termMarkDead(made, res.j.status); return }
       var es = new EventSource('/terminal/events?id=' + encodeURIComponent(made.termId))
