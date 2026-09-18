@@ -868,7 +868,21 @@ aside.collapsed .regionArea{display:none}
    **标签自己没有字号**——上游 .sectionLabel 只给 line-height:20px（实测活体 dsh：14px/20px），
    色走 tertiary；改前写的 12/18/500 是照原型抄的，与上游源文件对不上，本轮按源文件翻正。
    右侧动作簇 gap 4px：归档开关 + ＋（都是 28px 圆图标钮）。**标签不是控件，两个钮都是真动作**。 */
-.wsSection{flex:none;display:flex;align-items:center;justify-content:space-between;gap:4px;height:36px;padding-left:4px;margin:2px -4px 4px 0;color:var(--daluo-alias-label-tertiary)}
+/* 段头（dsh WorkspaceBrowser.module.css 的 .sectionHeader/.sectionLabel/.searchSlot/.headerActions）：
+   **36px 一行**、右对齐、gap 4、圆角 12、tertiary 墨；标签最多占 45%。
+   **搜索默认收成一枚 28px 图标**，点了原地展开成输入框——展开时标签与动作簇各自收成 0 宽（180ms 缓动），
+   于是「搜索占满这一行」而不是另起一行（这正是 dsh 的形态；我们原来是常显一整行搜索框）。 */
+.wsSection{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:4px;height:36px;padding-left:4px;margin:2px -4px 4px 0;border-radius:12px;overflow:hidden;color:var(--daluo-alias-label-tertiary)}
+.wsSection .wsSectionLabel{transition:max-width 180ms ease-in-out,opacity 120ms ease-in-out,visibility 0s linear}
+.wsSection.open .wsSectionLabel{max-width:0;opacity:0;visibility:hidden;transition-delay:0s,0s,180ms}
+.wsSection .wsSectionActions{transition:max-width 180ms ease-in-out,opacity 120ms ease-in-out,visibility 0s linear}
+.wsSection.open .wsSectionActions{max-width:0;opacity:0;visibility:hidden;pointer-events:none;transition-delay:0s,0s,180ms}
+/* 搜索槽：收起时就是那枚 28px 图标（输入框 0 宽），展开时吃掉整行 */
+.searchSlot{flex:1;display:flex;align-items:center;margin-left:auto;min-width:0;padding-left:0}
+.wsSection .searchSlot{max-width:28px;transition:max-width 180ms ease-in-out}
+.wsSection.open .searchSlot{max-width:100%}
+.wsSection .searchSlot .filter{width:0;min-width:0;opacity:0;visibility:hidden;transition:opacity 120ms ease-in-out}
+.wsSection.open .searchSlot .filter{width:100%;opacity:1;visibility:visible}
 .wsSectionActions{flex:none;display:flex;align-items:center;gap:4px}
 .wsSectionLabel{flex:1;min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 工作区行（逐字对 dsh ui-workspace Rows.module.css 的 .projectRow）：**34px**（与 32px 的会话行不同高）、
@@ -896,15 +910,16 @@ aside.collapsed .regionArea{display:none}
 .wsmenu button.wsmdel{flex:none;display:none;color:var(--daluo-alias-label-tertiary)}
 .wsmenu .wsmrow:hover button.wsmdel,.wsmenu .wsmrow:focus-within button.wsmdel{display:flex}
 .wsmenu button.wsmdel:hover{color:var(--daluo-alias-state-error-primary)}
-.wsgroup-head{display:flex;align-items:baseline;gap:.35rem;padding:.25rem .35rem .1rem;font:11px var(--daluo-font-family-code);color:var(--muted)}
-.wsgroup-head .wscount{color:var(--muted)}
+/* 别的根 = 项目行（dsh .projectRow：34px、圆角 8、0 8px、gap 6、悬停 interactive-bg-hover） */
+.wsrootrow{display:flex;align-items:center;gap:6px;width:100%;min-width:0;height:34px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
+.wsrootrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.wsrootrow .wsrglyph{flex:none;display:inline-flex;align-items:center}
+.wsrootrow .wsrname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsrow-ro{opacity:.72}
 .wscount{font-size:11px;color:var(--muted)}
 /* 搜索框（逐字对原型 Sidebar.module.css 的 .searchBox/.searchInput + dsh 的 .searchInput 字号）：
    32px 一条、圆角 8、0.5px l3 描边、elevated-fill 底、0 8px 内边距、gap 6px + 一枚 14px 放大镜；
    输入本身**无边框无底色**（边框属于外框——两处都画会看到双线），13/18、placeholder tertiary。 */
-.searchBox{flex:none;display:flex;align-items:center;gap:6px;height:32px;margin:0 0 8px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;background:var(--daluo-alias-button-elevated-fill);color:var(--daluo-alias-label-tertiary)}
-.searchBox .searchIcon{flex:none}
 .filter{flex:1;min-width:0;width:100%;border:0;background:transparent;outline:none;font:inherit;font-size:13px;line-height:18px;color:var(--daluo-alias-label-primary)}
 .filter::placeholder{color:var(--daluo-alias-label-tertiary)}
 .sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
@@ -1532,10 +1547,9 @@ body{background:var(--bg,#fff)}
     <div class="logoRow"><span class="brand" title="大罗：三十三重天外天，九霄云外有神仙">${brandMarkSvg(20)}<b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
     <button class="newSession" id="new-session"><span class="nsicon"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="nslabel">新会话</span></button>
     <div class="regionArea">
-      <div class="wsSection"><span class="wsSectionLabel">工作区</span><div class="wsSectionActions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
+      <div class="wsSection" id="sessions-head"><span class="wsSectionLabel" id="wslabel">工作区</span><div class="searchSlot" id="wsslot"><button class="iconButton" id="ws-search" title="搜索会话（标题 / 正文）" aria-label="搜索会话" aria-expanded="false"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文"></div><div class="wsSectionActions" id="wsactions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
       <div id="wsmenu" class="wsmenu" hidden></div>
       <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="wslead"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span></span><span class="wscount" id="ws-count"></span></div>
-      <div class="searchBox"><svg class="searchIcon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文"></div>
       <div id="sessions"></div>
     </div>
     <div class="footArea"><button class="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>设置</span></button></div>
@@ -2940,10 +2954,18 @@ export const UI_JS = `(function () {
     // 同一个名字与同一个计数 ⇒ 再画一遍就是同屏两行「daluo 40」（活体实测的重复）。
     // 别的根（只读列出）仍有自己的组头——那时它们是**并列的另一个分组**，头是必要的。
     if (opts.active !== true) {
-      var h = el('div', 'wsgroup-head')
-      h.appendChild(el('span', '', opts.name))
+      // 别的根 = **正经的项目行**（对齐 dsh 的 .projectRow：文件夹字形 + 名字 + 计数，点它就是切过去）。
+      // 改前这里是一行 11px 等宽的注解，末尾写着「只读」的口径——而 dsh 的工作区浏览器里**点根就是切根**；
+      // 现在点它真的切，所以那句只读说明也一并退场（目录不在了才如实加一句）。
+      var h = el('button', 'wsrootrow')
+      h.type = 'button'
+      h.appendChild(el('span', 'wsrglyph', ''))
+      h.lastChild.appendChild(dockKindGlyph('files', 14))
+      h.appendChild(el('span', 'wsrname', opts.name))
       h.appendChild(el('span', 'wscount', rows.length ? String(rows.length) : ''))
-      h.appendChild(el('span', 'wscount', opts.exists === false ? '（目录不在了）' : '（只读：点会话切换过去）'))
+      if (opts.exists === false) h.appendChild(el('span', 'wscount', '（目录不在了）'))
+      h.title = '切到这个工作区：' + opts.name
+      h.onclick = function () { switchWorkspaceTo(opts.root) }
       box.appendChild(h)
     }
     if (rows.length === 0 && opts.active === true) box.appendChild(el('div', 'sesspath', '这个工作区还没有会话——在下面提问就会创建第一个'))
@@ -7493,6 +7515,28 @@ export const UI_JS = `(function () {
     if (t instanceof Node && (box.contains(t) || $('openwith').contains(t))) return
     box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false')
   })
+  /**
+   * 段头的搜索：**默认收起**（就是一列里那枚图标），点了原地展开成输入框（标签与动作簇收成 0 宽）。
+   * 收起条件：按 Esc，或者失焦且没输入（dsh 的 searchSlot 也是「空着就收回去」——常显一整行是另一套形态）。
+   */
+  function setWsSearchOpen(open) {
+    $('sessions-head').className = 'wsSection' + (open ? ' open' : '')
+    $('ws-search').setAttribute('aria-expanded', open ? 'true' : 'false')
+    $('ws-search').setAttribute('aria-label', open ? '收起搜索' : '搜索会话')
+    if (open) $('filter').focus()
+  }
+  $('ws-search').onclick = function () {
+    setWsSearchOpen(!$('sessions-head').classList.contains('open'))
+  }
+  $('filter').onkeydown = function (e) {
+    if (e.key !== 'Escape') return
+    $('filter').value = ''
+    $('filter').dispatchEvent(new Event('input', { bubbles: true }))
+    setWsSearchOpen(false)
+  }
+  $('filter').onblur = function () {
+    if (($('filter').value || '') === '') setWsSearchOpen(false)
+  }
   $('show-archived').onclick = function () {
     showArchived = !showArchived
     // 图标钮没有文字 ⇒ 状态的文字线索走 aria-label / title（判据钉住这一对），aria-pressed 仍表按压态。

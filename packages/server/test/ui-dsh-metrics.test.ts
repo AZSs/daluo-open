@@ -1445,7 +1445,24 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(label, '上游不给字号 ⇒ 不许再写 12/18/500').not.toContain('font-size')
     expect(label, '上游 .sectionLabel 的 line-height:20px').toContain('line-height:20px')
     expect(label).toContain('color:var(--daluo-alias-label-tertiary)')
-    expect(html).toContain('<span class="wsSectionLabel">工作区</span>')
+    expect(html, '2026-09-18 起段头带 id（开合 class 打它身上）').toContain('class="wsSection" id="sessions-head"')
+    expect(html).toContain('<span class="wsSectionLabel" id="wslabel">工作区</span>')
+    // **搜索收在头里**（dsh 的 .searchSlot：收起就是一枚 28px 图标、展开吃掉整行；
+    // 展开时标签与动作簇各自收成 0 宽 + visibility:hidden——隐藏必须不可点，否则是个隐藏按钮）
+    const slot = ruleOf('.searchSlot')
+    expect(slot, 'dsh .searchSlot：flex:1 + margin-left:auto').toContain('margin-left:auto')
+    expect(ruleOf('.wsSection .searchSlot'), '收起时只有一枚图标宽').toContain('max-width:28px')
+    expect(ruleOf('.wsSection.open .searchSlot'), '展开时吃掉整行').toContain('max-width:100%')
+    const hiddenLabel = ruleIn(css, '.wsSection.open .wsSectionLabel')
+    expect(hiddenLabel, '展开时标签收成 0 宽 + 不可见').toContain('max-width:0')
+    expect(hiddenLabel).toContain('visibility:hidden')
+    const hiddenActions = ruleIn(css, '.wsSection.open .wsSectionActions')
+    expect(hiddenActions, '动作簇同理').toContain('max-width:0')
+    expect(hiddenActions, '**收起时不可点**（隐藏的按钮不该还接事件）').toContain('pointer-events:none')
+    expect(ruleOf('.wsSection .searchSlot .filter'), '收起时输入框 0 宽且不可见').toContain('width:0')
+    expect(UI_JS, '图标是真按钮：开合打 aria-expanded').toContain("$('ws-search').setAttribute('aria-expanded', open ? 'true' : 'false')")
+    expect(UI_JS, 'Esc 收起并清空').toContain("if (e.key !== 'Escape') return")
+    expect(UI_JS, '失焦且空着就收回去（常显一整行是另一套形态）').toContain("if (($('filter').value || '') === '') setWsSearchOpen(false)")
     // 两个都是**真动作**：＋ 打开目录选择器登记新根；归档开关翻查询串（不是装饰按钮）
     expect(html).toContain('id="ws-add"')
     expect(UI_JS).toContain("$('ws-add').onclick = function (e)")
@@ -1500,13 +1517,12 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
   it('★ 侧栏搜索框：32px 一条（0.5px 描边 / 8px 圆角 / 0 8px / 13px 无框输入）', () => {
     // 取源：原型 Sidebar.module.css 的 .searchBox（32px / radius 8 / 0.5px l3 / elevated-fill / gap 6 / 0 8px）
     //       + dsh WorkspaceBrowser.module.css 的 .searchInput{font-size:13px;line-height:18px;border:none;background:transparent}
-    const box = ruleOf('.searchBox')
-    expect(box, '32px 一条').toContain('height:32px')
-    expect(box, '0.5px 描边（不是 1px）').toContain('border:0.5px solid var(--daluo-alias-border-l3)')
-    expect(box).toContain('border-radius:8px')
-    expect(box, '左右 8px 内边距 + 图标与输入之间 6px').toContain('padding:0 8px')
-    expect(box).toContain('gap:6px')
-    expect(box, '底走 elevated-fill').toContain('background:var(--daluo-alias-button-elevated-fill)')
+    // **2026-09-18 翻面**：搜索不再常显一整行（那是原型那套 .searchBox 的形态），
+    // 收进段头当一枚 28px 图标、点了原地展开（dsh .searchSlot）。所以这里判的是「同一枚输入框 + 收展状态」。
+    const input0 = ruleOf('.filter')
+    expect(input0, 'dsh .searchInput 的字号/行高照旧').toContain('font-size:13px')
+    expect(input0).toContain('line-height:18px')
+    expect(input0, '输入自己无边框无底色').toContain('border:0')
     const input = ruleOf('.filter')
     expect(input, '输入自己无边框（边框属于外框——两处都画会看到双线）').toContain('border:0')
     expect(input).toContain('background:transparent')
@@ -1514,8 +1530,9 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(input).toContain('line-height:18px')
     expect(input, 'placeholder 走 tertiary').toContain('color:var(--daluo-alias-label-primary)')
     expect(css, 'placeholder 也得走 token（不能吃浏览器默认灰）').toContain('.filter::placeholder{color:var(--daluo-alias-label-tertiary)}')
-    expect(html, '框里有一枚放大镜').toContain('<svg class="searchIcon"')
-    expect(html, '输入在外框里（框与输入是父子，不是兄弟）').toContain('<div class="searchBox"><svg class="searchIcon"')
+    expect(html, '展开后那个槽里有真放大镜按钮').toContain('id="ws-search"')
+    expect(html, '输入就在同一个槽里（点开即用，不另起一行）').toContain('<div class="searchSlot" id="wsslot">')
+    expect(html, '常显的整行搜索框已退场').not.toContain('class="searchBox"')
     expect(html).toContain('<input class="filter" id="filter" type="search"')
   })
 
@@ -1579,7 +1596,17 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
   it('★ 活动工作区不再画第二遍组头（顶上那条 .wsgroup 就是它的头）', () => {
     // 活体实测到的重复：同屏两行「daluo 40」——一行是 .wsgroup（工作区行），一行是 #sessions 里的 .wsgroup-head。
     // 修法：**活动组不画组头**；别的根（只读并列的分组）仍要头。
-    expect(UI_JS, '组头只在非活动组画').toContain("if (opts.active !== true) {\n      var h = el('div', 'wsgroup-head')")
+    // 2026-09-18 翻面：别的根不再是一行 11px 注解 + 「（只读：点会话切换过去）」，
+    // 而是**正经的项目行**（dsh .projectRow：文件夹字形 + 名字 + 计数），**点它就是切根**。
+    expect(UI_JS, '别的根画成项目行').toContain("var h = el('button', 'wsrootrow')")
+    expect(UI_JS, '点它就是切过去（不再是「只读」的口径）').toContain('h.onclick = function () { switchWorkspaceTo(opts.root) }')
+    expect(UI_JS, '「只读」那句已退场').not.toContain('只读：点会话切换过去')
+    const row = ruleOf('.wsrootrow')
+    expect(row, 'dsh .projectRow 的 34px/圆角 8/0 8px/gap 6').toContain('height:34px')
+    expect(row).toContain('border-radius:8px')
+    expect(row).toContain('padding:0 8px')
+    expect(row).toContain('gap:6px')
+    expect(ruleOf('.wsrootrow:hover')).toContain('background:var(--daluo-alias-interactive-bg-hover)')
     // 工作区行自己带名字与计数（所以它的头不必再画一遍）
     expect(html).toContain('<span class="wstitle" id="ws-title"></span>')
     expect(html).toContain('<span class="wscount" id="ws-count"></span>')

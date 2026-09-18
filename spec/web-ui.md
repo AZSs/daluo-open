@@ -1589,6 +1589,30 @@ dsh 的轨迹导轨有四种投影（`ui-trajectory/src/client/timeline.ts` 的 
 **活体**：按下发送 350ms 后流里有一个 `.statusline`、**没有任何过程文字**；回合结束后 `note` 行为空、
 临时气泡消失。
 
+### 决策 59：侧栏「工作区」段头与项目行（对齐 dsh `ui-workspace` 的侧栏主体，2026-09-18）
+
+dsh 的 `ui-workspace` 填 `sidebar.workspaces`（**整个侧栏主体就是工作区浏览器**）。我们这一段已经逐字对齐过
+`.sectionHeader/.sectionLabel`（36px / gap 4 / padding-left 4 / 标签最多 45% / 非 rail 的 margin），
+这一片补上剩下两处**形态差**：
+
+1. **搜索收进段头**（dsh 的 `.searchSlot`）：改前我们是一条**常显**的 32px 搜索框（原型那套 `.searchBox`）；
+   dsh 是**一枚 28px 图标**，点了原地展开成输入框（`.searchSlotExpanded{max-width:100%}`），
+   同时标签（`.sectionLabelHidden`）与动作簇（`.headerActionsHidden`）各自收成 0 宽 +
+   `visibility:hidden`（**隐藏必须不可点**——`pointer-events:none` 也一起给）。收起条件是「Esc」或
+   「失焦且空着」。光标进输入框、展开时 aria-expanded=true。
+2. **别的根 = 项目行**（dsh 的 `.projectRow`：34px / 圆角 8 / 0 8px / gap 6 / 悬停 interactive-bg-hover，
+   文件夹字形 + 名字 + 计数）：改前它是一行 11px 等宽注解 + 末尾那句「只读」——那是「我们只让你看」的口径，
+   而工作区浏览器里**点根就是切根**。现在点它真的切（`switchWorkspaceTo`），那句「只读」退场；
+   「（目录不在了）」这类**事实**仍如实留着。
+
+**判据**：metrics 三条翻面加严（段头带 id + 搜索槽四个数 + 标签/动作簇的隐藏态含 `pointer-events:none` +
+输入框收起态；搜索框那条改成「同一枚输入框 + 收展状态」；项目行那条改成 34px/圆角 8/0 8px/gap 6 +
+点它切根 + 「只读」字面量必须消失）；**死样式门当场抓到** `.searchBox`/`.searchIcon`/`.wsgroup-head`
+三条随形态退场后无消费者，已删。
+
+**活体**：段头 36px、搜索图标 28×28、点开输入框 232px 吃掉整行（标签与动作簇宽 0、焦点进输入框、
+aria-expanded=true）、Esc 后回到 4px + `visibility:hidden`；三个项目行、侧栏里已无「只读」字样。截图 `shots/60`。
+
 ### 决策 55：右栏 dock——标签条 + 面板注册表（对齐清单第 9 项，2026-09-18）
 
 用户口径：「对齐 dsh，他有啥咱就有啥，**包括但不限于终端**」——这同时解除了决策 24 的触发条件
