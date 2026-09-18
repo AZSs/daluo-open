@@ -5480,10 +5480,18 @@ export const UI_JS = `(function () {
    * 那一刻 isComposing 已是 false，只靠前两条会漏）。
    */
   function enterAction(e, composingUntil, now) {
-    if (e.isComposing === true || e.keyCode === 229 || now < composingUntil) return 'ime'
+    if (isComposingKey(e, composingUntil, now)) return 'ime'
     if (e.key !== 'Enter' || e.shiftKey === true) return 'pass' // Shift+Enter 换行、其它键都不归这里
     if (e.repeat === true) return 'ignore' // 按住回车不许连发（↑↓ 不拦：按住扫候选是正常用法）
     return 'send'
+  }
+  /**
+   * 这一下按键是不是**输入法组合中**（三重判据；终端输入与 composer 共用同一份规则）。
+   * 终端那边尤其要紧：组合中若把键转发给 PTY，中文会打成拼音字母；而组合完成的文本走
+   * 组合完成的文本走 compositionend（**不转发就一个字都进不去**——此前终端根本没有那条路）。
+   */
+  function isComposingKey(e, composingUntil, now) {
+    return e.isComposing === true || e.keyCode === 229 || now < composingUntil
   }
   /* ime-core:end */
   var composingUntil = 0
@@ -6757,7 +6765,7 @@ export const UI_JS = `(function () {
       input: page.querySelector('.tline'),
       termId: '', es: null, dead: false, history: [], at: 0,
       buf: '', live: null, busy: false, pty: false, sizing: '', pending: '', flushTimer: null, screenTimer: null,
-      modes: null, pressed: false,
+      modes: null, pressed: false, composingUntil: 0,
     }
     page.querySelector('.tclear').onclick = function () { made.out.textContent = ''; made.buf = ''; made.live = null } // 只清页面
     page.querySelector('.tsig').onclick = function () { termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' }) }
@@ -6788,6 +6796,9 @@ export const UI_JS = `(function () {
     made.input.onkeydown = function (e) {
       if (made.dead || made.termId === '') return
       if (made.pty === true) {
+        // **组合中的按键一个字节都不发**（那是输入法的）：中文打「你好」时 keydown 是 Process/229，
+        // 转发出去会变成拼音字母（提交的文本另走 compositionend，见下）。
+        if (isComposingKey(e, made.composingUntil, Date.now())) return
         var bytes = keyBytes({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, applicationCursorKeys: made.modes !== null && made.modes.applicationCursorKeys === true })
         if (bytes === null) return
         e.preventDefault()
@@ -6801,6 +6812,23 @@ export const UI_JS = `(function () {
       made.at = e.key === 'ArrowUp' ? Math.max(0, made.at - 1) : Math.min(made.history.length, made.at + 1)
       made.input.value = made.at >= made.history.length ? '' : made.history[made.at]
     }
+    /**
+     * **输入法提交**：中文走的是这条路（keydown 全被组合吃掉）——把 compositionend 给的文本原样转发。
+     * 组合中显示在输入框里的候选文本由输入法自己管（我们不清空，免得把候选窗揭掉）。
+     */
+    made.input.oncompositionend = function (e) {
+      made.composingUntil = Date.now() + 10
+      if (made.pty !== true || made.dead || made.termId === '') return
+      var text = e.data === undefined || e.data === null || e.data === '' ? made.input.value || '' : e.data
+      if (text === '') return
+      made.input.value = ''
+      termSendKeys(made, text)
+      if (made.flushTimer !== null && made.flushTimer !== undefined) { clearTimeout(made.flushTimer); made.flushTimer = null }
+      var 批 = made.pending || ''
+      made.pending = ''
+      if (批 !== '') termPost('/terminal/send', { id: made.termId, text: 批, raw: true })
+    }
+    made.input.oncompositionstart = function () { made.composingUntil = Date.now() + 10 }
     // 粘贴：整段原样写进去（终端里 Ctrl-V/右键粘贴就是这个语义）
     made.input.addEventListener('paste', function (e) {
       if (made.pty !== true || made.dead || made.termId === '') return
