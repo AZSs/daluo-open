@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -285,6 +286,20 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(() => new Function(UI_JS)).not.toThrow()
     // 阳性对照：这条断言必须**能红**（不是恒绿的摆设）
     expect(() => new Function(`${UI_JS}\nfunction (`)).toThrow()
+    // **同一族的第二个坑**（2026-09-18 又栽一次）：TS 源码里写 `'\n'`，模板字面量会把它**煮成真换行**
+    // ⇒ 页面脚本里字符串当场截断（`'` 开、真换行、`'` 闭），症状同样是「整页静默失效」而判据全绿。
+    // 所以扫的是**未求值的源码**（不是求值后的 UI_JS：那里 `\n` 正是我们要的样子）——
+    // 模板体里要写字面量转义，源码必须写两个反斜杠。扫描范围含 CSS/HTML 段（同一族模板）。
+    const source = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+    const singleEscapes = source.match(/(?<!\\)\\[nrt]/g) ?? []
+    expect(singleEscapes, `源码里的模板体不许有单反斜杠转义（要写 '\\\\n'）：${singleEscapes.join(' ')}`).toEqual([])
+    // 阳性对照：一个反斜杠必须报，两个反斜杠不报（不是恒绿的摆设）。
+    // String.raw 才能拿到「真·一个反斜杠」——普通字面量里它已经被本文件这一层煮掉了。
+    const oneBackslash = String.raw`var a = '\n'`
+    const twoBackslashes = String.raw`var a = '\\n'`
+    expect(oneBackslash.length, '对照输入确实是一个反斜杠 + n').toBe(12)
+    expect((oneBackslash.match(/(?<!\\)\\[nrt]/g) ?? []).length, '检查器对「一个反斜杠」必须报').toBe(1)
+    expect(twoBackslashes.match(/(?<!\\)\\[nrt]/g) ?? [], '两个反斜杠是正确写法，不报').toEqual([])
   })
 
   it('★ 判据 11：`hidden` 不被作者样式翻盘（弹窗/面板常驻那个坑）', async () => {
