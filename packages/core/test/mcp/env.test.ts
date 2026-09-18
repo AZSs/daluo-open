@@ -73,3 +73,30 @@ describe('parseMcpServersEnv', () => {
     expect(out.issues.some((i) => i.reason.includes('url 非法'))).toBe(true)
   })
 })
+
+/**
+ * `effects`（副作用档，spec/mcp-client.md 演进节「per-server 信任档」，2026-09-18）：
+ * MCP 工具是**不透明能力**，所以「会不会动世界」只能由装配方声明；**没声明就按 world 处理**
+ * （fail-closed）——否则「配了个桌面控制 server」在受限档里会悄悄全权可用。
+ */
+describe('parseMcpServersEnv：effects（副作用档）', () => {
+  it('★ 三种值都透传；缺省**不带**该字段（由工具层补 world）', () => {
+    const parsed = parseMcpServersEnv({
+      DALUO_MCP_SERVERS: JSON.stringify([
+        { name: 'q', command: 'x', effects: 'none' },
+        { name: 'l', command: 'x', effects: 'local' },
+        { name: 'w', command: 'x', effects: 'world' },
+        { name: 'd', command: 'x' },
+      ]),
+    })
+    expect(parsed?.issues).toEqual([])
+    expect(parsed?.servers.map((s) => (s as { effects?: string }).effects)).toEqual(['none', 'local', 'world', undefined])
+  })
+
+  it('★ 非法值按坏项处置（不静默当缺省）', () => {
+    const parsed = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([{ name: 'a', command: 'x', effects: 'desktop' }]) })
+    expect(parsed?.servers).toEqual([])
+    expect(parsed?.issues[0]?.reason).toContain('effects')
+    expect(parsed?.issues[0]?.reason, '错里要给出合法值').toContain('none|local|world')
+  })
+})

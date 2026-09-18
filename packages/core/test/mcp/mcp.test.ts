@@ -10,6 +10,8 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { connectMcpServer, mcpTool } from '../../src/mcp/tools.ts'
+import { createPolicy } from '../../src/agent/policy.ts'
+import { toolMetaOf } from '../../src/agent/tool-dispatch.ts'
 import { McpStdioClient } from '../../src/mcp/client.ts'
 import type { McpToolDecl } from '../../src/mcp/client.ts'
 
@@ -295,5 +297,57 @@ describe('MCP 非文本内容块：不静默丢、说明里点名、图片落盘
     } finally {
       h.close()
     }
+  })
+})
+
+/**
+ * 副作用档 → 工具声明 → **档位门**（spec/mcp-client.md 演进节，2026-09-18）。
+ *
+ * 这一片补的是「桌面控制的权限门」：MCP 工具此前**完全不受 policy 档位约束**（spec 里写着有意，
+ * 理由是「副作用发生在远端」）——但 computer use 的副作用**就在本机**，那条旧理由不成立。
+ * 现在装配方按 server 声明 `effects`，工具层映射成 `readOnly`/`external`，
+ * **policy 那条既有的 external 门照常生效**（受限档 ask、plan deny）——不新开一套判定。
+ */
+describe('MCP 工具的副作用档：缺省 fail-closed + 与 external 门同源', () => {
+  const decl = { name: 'open_app', description: '驱动本机桌面', inputSchema: { type: 'object', properties: {} } }
+  const stub = { open: async () => {}, listTools: async () => [], callTool: async () => ({ content: '', isError: false }), close: () => {} }
+
+  it('★ 映射：none→只读、local→本地写（不过 external 门）、world→external', () => {
+    expect(mcpTool(stub, decl).external, '**缺省 = world**（fail-closed）：不声明就当它会动世界').toBe(true)
+    expect(mcpTool(stub, decl).readOnly).toBe(false)
+    expect(mcpTool(stub, decl, 'srv', 'world').external).toBe(true)
+    expect(mcpTool(stub, decl, 'srv', 'local').external, 'local：只在本机改东西，与内建写类工具同待遇').toBeUndefined()
+    expect(mcpTool(stub, decl, 'srv', 'local').readOnly).toBe(false)
+    expect(mcpTool(stub, decl, 'srv', 'none').readOnly, 'none：纯查询 ⇒ 只读（受限档不被打扰）').toBe(true)
+    expect(mcpTool(stub, decl, 'srv', 'none').external).toBeUndefined()
+  })
+
+  it('★ 真过一遍 policy：world 在受限档 ask、plan deny；local/none 不受这门', () => {
+    const decide = (effects?: 'none' | 'local' | 'world', profile: 'read-only' | 'workspace' | 'danger-full' = 'workspace', plan = false) => {
+      const tool = mcpTool(stub, decl, 'srv', effects)
+      const policy = createPolicy({ cwd: '/tmp/ws', profile, forbiddenCommands: [] })
+      return (policy({ toolCallId: 'c1', toolName: tool.name, input: {}, meta: toolMetaOf(tool), ...(plan ? { mode: 'plan' as const } : {}) }) as { kind: string }).kind
+    }
+    // world（含缺省）：受限档要问、plan 直接拒
+    expect(decide('world', 'workspace')).toBe('ask')
+    expect(decide(undefined, 'workspace'), '缺省即 world：不声明的 server 一样受限').toBe('ask')
+    expect(decide('world', 'read-only')).toBe('ask')
+    expect(decide('world', 'danger-full'), '危险档照旧不动（本仓缺省档）').toBe('allow')
+    expect(decide('world', 'danger-full', true), 'plan 模式：external 一律拒').toBe('deny')
+    // local / none：不受 external 门（与内建本地工具同待遇）
+    expect(decide('local', 'workspace')).toBe('allow')
+    expect(decide('none', 'workspace')).toBe('allow')
+    expect(decide('none', 'read-only'), 'none 声明成只读 ⇒ 受限档自动放行').toBe('allow')
+  })
+
+  it('★ 变异对照：映射里去掉 external（= 修复前的「MCP 不过门」）⇒ 必须红', () => {
+    // 用「声明表」直接对照：同一份 input/meta 形状，只把 external 抹掉（模拟修复前的映射）
+    const policy = createPolicy({ cwd: '/tmp/ws', profile: 'workspace', forbiddenCommands: [] })
+    const metaOf = (external: boolean) => ({ readOnly: false, ...(external ? { external: true } : {}) })
+    const kind = (external: boolean) => (policy({ toolCallId: 'c1', toolName: 'mcp__srv__open_app', input: {}, meta: metaOf(external) as never }) as { kind: string }).kind
+    const tool = mcpTool(stub, decl, 'srv', 'world')
+    expect(tool.external, '真声明里有 external').toBe(true)
+    expect(kind(true), '有 external ⇒ 受限档 ask').toBe('ask')
+    expect(kind(false), '去掉 external ⇒ 放行（这正是修复前那副样子）').toBe('allow')
   })
 })
