@@ -23,7 +23,16 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
 3. **工具名 = server 声明的 name**（两 server 同名冲突由装配方避免/将来 namespace `mcp__<server>__<tool>`）。parameters 直接用 MCP `inputSchema`（我们 dispatch 的 parametersToZod 兼容 JSON-schema 子集）。
 4. 错误语义对齐 daluo：协议错/子进程退出/超时 → 对应工具 `{kind:'error',message}` 回 LLM；连接失败 fail loud（装配期就应暴露）。
 5. 生命周期：`open()` 一次复用（进程常驻）；会话结束 `close()` kill。未 open 自动 open（首次 call 前）。
-6. 结果：`content` 仅取 `type:'text'` 拼接（image/其它 → 忽略并注明）；`isError:true` → error result。
+6. 结果：`content` 取 `type:'text'` 拼接；**非文本块点名不静默**（image → 落盘 + 说明行，
+   audio/resource/未知 → 点名类型与条数）；`isError:true` → error result。
+   ~~（image/其它 → 忽略并注明）~~ —— **2026-09-18 改判并落地**：那句「忽略并注明」从 C2 起只是承诺，
+   实现里只有 `filter(type==='text')`，**一个字节都不说地丢掉**；「只有图的调用」回给模型四个字
+   `(无输出)`。这在 **computer use**（见下「演进：computer use」）这类「主要产出就是截图」的 server 上
+   等于工具全瞎。现落在 `core/src/mcp/blocks.ts`（`describeBlocks` + 落盘），由装配方给
+   `artifactDir`（`<cwd>/.daluo/tool-results/mcp-images`，在 cwd 内 ⇒ policy 路径门放行、`.daluo/` 已 gitignore）；
+   上限「每次 4 张 / 合计 8MB」是**本仓的选择**（一次截图 0.3~3MB、一轮会连拍很多张，不设会把工作区写爆），
+   超限**照样点名**并说清原因。**如实记边界**：模型这一版**看不到图**（图像分片未接，见演进节），
+   说明行里如实写着「本版本不把图给模型看」——**不许写成「见截图」**（那是把没给的东西说成给了）。
 
 ## Testing Decisions
 - **真 stdio 真跑**：测试里写一个内联 demo MCP server（`node` 子进程，处理 initialize/tools/list/tools/call：echo/add），spawn 真实进程验证——非 mock。
@@ -51,3 +60,50 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
 ## Further Notes
 - 产品装配命名 `mcp__<server>__<tool>` 已落地（serverName 缺省保 raw）；`.env` 里 DALUO_MCP_SERVERS 需单行 JSON（loadDotEnv 逐行匹配）。
 - 引用：MCP spec（stdio transport / streamable-http transport / initialize / tools）。
+
+## 演进：computer use——上游的形状与我们缺的件（2026-09-18，取源复核）
+
+> 起因：用户问「dsh 是不是支持了 computerUse，我们也支持一下吧」。**先复核再动手**：
+> 手上的 `.scratch/dsh-latest` 快照（9-10）里**没有**这个功能（`computer_use`/`computer-use` 零命中），
+> `git fetch --depth 1` 拉到 **9-17 的 0.1.6-alpha.2（`ddefc45f`）** 后命中 78 个文件——
+> **功能是 9-10 到 9-17 之间加的**，快照旧了。以下是逐字读上游的结论（不是推演）。
+
+**上游的形状：不自己实现桌面控制，只做「能力接缝 + 挂一个驱动」。**
+
+- 能力包 `packages/computer-use/computer-use`：一个 `ctx.computerUse.register(name)` ——
+  **只占一个提供方位**，重复注册（哪怕是同名）直接失败；它**没有任何桌面操作方法、没有公共动作类型、
+  没有模型可切的 selector**。工具与指引**全归提供方**（决策记录
+  `.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.md`）。
+- 两个提供方（都 experimental、都不缺省开）：`cua-driver-mcp`（**已安装的 `cua-driver` 可执行文件**
+  经 MCP 接，工具名 `mcp__cua-driver-mcp__*`）与 `cua-driver-native`（把 npm 上的
+  `@trycua/cua-driver` **原生 SDK** 装进宿主进程内跑）。
+- 截图门槛写得很直白：**「截图还需要附件存储 + 一条声明支持图像输入的模型路由」**；
+  给不了的时候（模型不支持图 / 音频 / 内嵌资源）**回一条清楚的诊断，而不是什么都不说**。
+- 他们的系统提示词里有**一段很实的 computer-use 指引**（先发现 app/window、动作前取新快照、
+  `element_token` 会被新快照作废、优先后台投递、**拒绝不许自动改前台重试**、动作后必须用新状态核验结果、
+  取消不保证回滚）。**这段指引是能力的一部分**（我们的插件层目前贡献不了指引，见下）。
+
+**我们这侧的实测（`@trycua/cua-driver@0.28.2` 装到 `/tmp` 里真跑，只做发现）**：
+
+- npm 上**只有原生 SDK**（`CuaDriver.create()` 进程内；`listToolsJson()` 给 JSON 工具目录，
+  `callTool(name, argsJson)` 是泛化调用面，`getDesktopState`/`listWindows`/`click`/`hotkey` 等 39 个方法；
+  另导出 `openMcpDriverChannel`、`currentMacOsPermissionStatus`、`requestMacOsPermissions`）。
+  **没有 `bin`/CLI** ⇒ 上游那条「MCP 接已安装的可执行文件」在我们这儿要用户**另外装 Rust CLI**（不在 npm 上）；
+  而原生路我们只差「把 `listToolsJson()` 包成 `Tool[]`」这一层。
+- 本机权限探测（只读，**没有请求**）：`currentMacOsPermissionStatus()` = `{accessibility:false, screenRecording:false}`
+  ⇒ **这台机器还没给这两个系统权限**。问权限会弹系统对话框、截图/输入会碰用户桌面，
+  所以**这两件我一律停下等用户明确授权**（只做了「加载 SDK + 读权限状态」，没建会话、没截图、没输入）。
+
+**我们缺的件（带指针）**：
+
+| 缺什么 | 现状 | 影响 |
+|---|---|---|
+| 图像分片进模型 | `ChatMessage.content` 只有 string（`llm/client.ts:14`）、`ContentPart` 三型无 image（`session/event/schema.ts:61`）、工具结果一律 `JSON.stringify`（`agent/to-llm.ts:55`） | **模型看不到截图** ⇒ 本片只做到「图落盘 + 说明」，看不到真正的 computer use |
+| 附件存储 | 只有文本溢出目录 `.daluo/tool-results/*.txt` | 图片只能落旁边（本片做法） |
+| 权限门 | MCP 工具**不受** policy 档位约束（`spec/mcp-client.md` 自己写着「有意」——理由当时是「副作用在远端」） | computer use 的副作用**就在本机**，那条旧理由不成立 ⇒ **桌面控制现在是无闸的** |
+| 指引通道 | 插件无法贡献新 capability 指引（`agent/tool.ts:44` 是封闭联合，`system-prompt.ts` 查表） | 上游那段「先取快照/后台投递/拒绝不许前台重试」的指引我们没地方放 |
+| 唯一提供方 | 现有 `pluginTools`/`pluginUi` 是「多重名报错」，不是「能力位唯一」 | 两个 driver 同时挂会打架（上游正是为此立的接缝） |
+
+**决定本片先做哪一件**：只做**「非文本块不静默」**（决策 6 的改判，已落地 + 判据 + 变异）——
+它不依赖上面任何未决项、是所有路线的共同前置（无论走 MCP 还是原生 SDK、无论模型看不看得到图，
+**丢了不说**都是错的）。其余四件按决策顺序留给用户拍板（见 `TODO.md` 同一片）。

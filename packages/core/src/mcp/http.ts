@@ -6,9 +6,15 @@
  * fetch 注入（对齐 LlmClient.doFetch 先例，测试注入用）。每请求独立 POST + AbortController 超时。
  * 实现 McpRpcClient（与 McpStdioClient 同 seam）。
  */
-import { mcpTextOfResult, type McpRpcClient, type McpToolDecl } from './client.ts'
+import { artifactSpec, mcpTextOfResult, type McpContentBlock, type McpRpcClient, type McpToolDecl } from './client.ts'
 
 export interface McpHttpConfig {
+  /** 非文本内容块（截图）的落盘目录（缺省不落盘，只注明）。语义同 stdio 配置。 */
+  artifactDir?: string
+  /** 单次调用落盘图片数上限（缺省见 blocks.ts）。 */
+  imageMaxCount?: number
+  /** 单次调用落盘图片合计字节上限（缺省见 blocks.ts）。 */
+  imageMaxBytes?: number
   transport: 'http'
   /** streamable-http endpoint（POST 全 JSON-RPC）。 */
   url: string
@@ -90,7 +96,7 @@ export class McpHttpClient implements McpRpcClient {
   async callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
     if (!this.opened) await this.open()
     const ex = await this.exchange(this.nextId++, 'tools/call', { name, arguments: args })
-    return mcpTextOfResult(ex.result as { content?: { type?: string; text?: string }[]; isError?: boolean } | null, name)
+    return mcpTextOfResult(ex.result as { content?: McpContentBlock[]; isError?: boolean } | null, name, artifactSpec(this.cfg, name))
   }
 
   /** 关连接（标记 closed；在飞请求靠各自 AbortController 由超时/取消终止）。 */

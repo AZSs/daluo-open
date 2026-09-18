@@ -5,6 +5,8 @@
  * 协议错/子进程退出/超时 → 结构化 error（工具 {kind:'error'} 回 LLM）。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { describeBlocks, type McpBlockArtifacts, type McpContentBlock } from './blocks.ts'
+export type { McpBlockArtifacts, McpContentBlock } from './blocks.ts'
 
 /** MCP stdio server 启动配置。 */
 export interface McpServerConfig {
@@ -20,6 +22,15 @@ export interface McpServerConfig {
   timeoutMs?: number
   /** stderr/协议调试日志（缺省静默）。 */
   log?: (line: string) => void
+  /**
+   * 非文本内容块（截图）的落盘目录（缺省不落盘，只注明）。
+   * 由装配方给（`<cwd>/.daluo/tool-results/mcp-images`）——它是**产物**目录，不是配置。
+   */
+  artifactDir?: string
+  /** 单次调用落盘图片数上限（缺省见 blocks.ts）。 */
+  imageMaxCount?: number
+  /** 单次调用落盘图片合计字节上限（缺省见 blocks.ts）。 */
+  imageMaxBytes?: number
 }
 
 export interface McpToolDecl {
@@ -39,18 +50,35 @@ export interface McpRpcClient {
   close(): void
 }
 
-/** MCP 工具结果文本化（content 只取 text 块；isError 透传）——stdio/http 共用纯函数。 */
+/**
+ * 这次调用的落盘设置（两张 transport 共用；base 带时间戳 ⇒ 同一个 server 的多次截图不互相覆盖）。
+ * 不配 `artifactDir` 就只注明不落盘（题面入口没给可写目录时也不许静默）。
+ */
+export function artifactSpec(cfg: { artifactDir?: string; imageMaxCount?: number; imageMaxBytes?: number; serverName?: string }, toolName: string): McpBlockArtifacts {
+  return {
+    dir: cfg.artifactDir,
+    base: `${cfg.serverName ?? 'mcp'}-${toolName}-${Date.now()}`,
+    maxCount: cfg.imageMaxCount,
+    maxBytes: cfg.imageMaxBytes,
+  }
+}
+
+/** MCP 工具结果文本化（text 块拼接 + **非文本块点名**，见 blocks.ts；isError 透传）——stdio/http 共用纯函数。 */
 export function mcpTextOfResult(
-  res: { content?: { type?: string; text?: string }[]; isError?: boolean } | null,
+  res: { content?: McpContentBlock[]; isError?: boolean } | null,
   toolName: string,
+  artifacts?: McpBlockArtifacts,
 ): { content: string; isError: boolean } {
-  const text = (res?.content ?? [])
+  const blocks = res?.content ?? []
+  const text = blocks
     .filter((c) => c.type === 'text' && c.text !== undefined)
     .map((c) => c.text)
     .join('\n')
+  // 非文本块：说清类型/体积/落没落盘（**别静默丢**——只有图的 server 会因此变成「无输出」）
+  const parts = [text, ...describeBlocks(blocks, artifacts)].filter((s) => s !== '')
   const isError = res?.isError === true
-  if (isError && !text) return { content: `MCP 工具 ${toolName} 返回 error（无文本）`, isError: true }
-  return { content: text || '(无输出)', isError }
+  if (isError && parts.length === 0) return { content: `MCP 工具 ${toolName} 返回 error（无文本）`, isError: true }
+  return { content: parts.join('\n') || '(无输出)', isError }
 }
 
 interface JsonRpcMessage {
@@ -126,10 +154,10 @@ export class McpStdioClient implements McpRpcClient {
   async callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
     if (!this.opened) await this.open()
     const res = (await this.request('tools/call', { name, arguments: args })) as {
-      content?: { type?: string; text?: string }[]
+      content?: McpContentBlock[]
       isError?: boolean
     } | null
-    return mcpTextOfResult(res, name)
+    return mcpTextOfResult(res, name, artifactSpec(this.cfg, name))
   }
 
   /** 关连接（kill 子进程）。 */
