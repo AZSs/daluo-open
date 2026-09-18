@@ -6208,6 +6208,10 @@ export const UI_JS = `(function () {
       made.history.push(text)
       made.at = made.history.length
       made.input.value = ''
+      // **页面自己画「你敲的那一行」**：管道没有 tty 回显（实测：echo aaa 只回输出行，
+      // 输入行不进流），所以正文里原本看不到敲的是什么。它落点正好在 shell 已打出的提示符之后
+      // （提示符没有换行）⇒ 读起来与真终端一致。重连时快照会覆盖掉本地这段（如实：那是服务端那份真相）。
+      termAppend(made, text + NL)
       termPost('/terminal/send', { id: made.termId, text: text })
     }
     // 历史（本页的、只活在这一页里）：与 dsh 的终端面板同一条最小可用线

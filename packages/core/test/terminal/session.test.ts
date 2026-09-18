@@ -116,6 +116,24 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 bash -i）', ()
     }
   })
 
+  it('★ 首屏是**一个**干净的提示符：没有重复提示符、没有 macOS 的弃用提示（用户贴回来的那三行）', async () => {
+    // 用户原话就是把这两行贴回来的：
+    //   The default interactive shell is now zsh. …  daluo> daluo>
+    // 两条来源不同：弃用提示是 macOS bash 3.2 自己吐的（用 BASH_SILENCE_DEPRECATION_WARNING 关掉，
+    // 实测关得掉）；重复的提示符是**我们启动注入那条命令**带来的（收成一个，留一个等着输入）。
+    // 连开 3 次：这条曾经时灵时不灵（标记与提示符正文是两次写，不等就会漏）。
+    for (let i = 0; i < 3; i += 1) {
+      const t = await session()
+      try {
+        expect(t.motd, '不许出现弃用提示').not.toContain('default interactive shell')
+        expect(t.motd, '不许出现连着的两个提示符').not.toContain(`${CONTROLLED_PROMPT.trim()} ${CONTROLLED_PROMPT.trim()}`)
+        expect(t.motd.trim(), '首屏就是一个提示符').toBe(CONTROLLED_PROMPT.trim())
+      } finally {
+        await t.dispose()
+      }
+    }
+  })
+
   it('★ 静默命令（没有输出）也由哨兵判就绪：不必等 idle 那一档', async () => {
     // idleSilenceMs 故意设得很大：要是靠「输出停了」判，这条会等满 5s
     const t = await session({ idleSilenceMs: 5_000 })
