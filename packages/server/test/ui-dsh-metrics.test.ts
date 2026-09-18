@@ -2093,6 +2093,7 @@ describe('终端面板：终端面的 token 与两条呈现规则', () => {
     expect(UI_JS, '增量走 SSE（与 /events /live 同族）').toContain("new EventSource('/terminal/events?id=' + encodeURIComponent(made.termId))")
     expect(UI_JS, '首帧快照整段覆盖（重连幂等，不叠两份）').toContain("made.out.textContent = String(frame.text || '')")
     expect(UI_JS, '写回去').toContain("termPost('/terminal/send', { id: made.termId, text: text })")
+    expect(UI_JS, '管道没有回显 ⇒ 页面自己画那一行（落点就在 shell 的提示符之后）').toContain('termAppend(made, text + NL)')
     expect(UI_JS, '中断').toContain("termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' })")
     expect(UI_JS, '清屏**只清这一页**').toContain("page.querySelector('.tclear').onclick = function () { made.out.textContent = '' }")
     expect(UI_JS, '关这枚标签 = 收掉那个 shell（不留孤儿）').toContain("if (made.termId !== '') termPost('/terminal/close', { id: made.termId })")

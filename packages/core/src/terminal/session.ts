@@ -132,6 +132,10 @@ export function controlledTerminalEnv(input: {
   env.PS1 = input.prompt ?? CONTROLLED_PROMPT
   env.PROMPT_COMMAND = `printf '\\033]${PROMPT_MARKER_PREFIX}\\007'`
   env.TERM = 'dumb'
+  // macOS 自带的 bash 3.2 每次交互启动都往 stderr 吐三行「The default interactive shell is now zsh…」
+  // ——用户在面板里看到的第一屏就是它（原话把这三行贴回来了）。**实测**：设上这个变量，三行整个不出现
+  // （stderr 只剩提示符）。关它是为了「面板打开就是干净的提示符」，不是掩掉错误：真错误照常出来。
+  env.BASH_SILENCE_DEPRECATION_WARNING = '1'
   // 没有 PTY 可以设行列：导出这两个（愿意读的程序读得到；bash 的提示符折行不看它，如实记档）
   env.COLUMNS = String(input.rows === undefined ? TERMINAL_DEFAULTS.cols : input.cols ?? TERMINAL_DEFAULTS.cols)
   env.LINES = String(input.rows ?? TERMINAL_DEFAULTS.rows)
@@ -234,6 +238,11 @@ class BoundedText {
     return this.text
   }
 
+  /** 截到指定的正文（启动残影用；比原文本长就忽略——防调用方写坏）。 */
+  reset(text: string): void {
+    if (text.length <= this.text.length) this.text = text
+  }
+
   truncated(): boolean {
     return this.dropped
   }
@@ -293,8 +302,32 @@ export class TerminalSession {
     // `set +m` 那次写也会带一个提示符标记：**先把它消化掉**再交出会话，
     // 否则它会在下一条命令之前到达，把那次 send 提前判成「就绪」（实测踩到过）。
     await session.quiesce(STARTUP_PROLOGUE)
+    // 那条注入命令也会打印一个提示符 ⇒ 面板首屏会出现「daluo> daluo>」（用户把这两行贴回来过：
+    // 看着像坏掉的终端）。收成**一个**（首屏就该是一个等着输入的提示符），别的输出一律留着。
+    await session.trimDuplicatePrompts()
     session.motd = session.buffer.value()
     return session
+  }
+
+  /**
+   * 收掉启动注入留下的**重复提示符**，只留一个。
+   *
+   * 为什么是「留一个」而不是「全清」：首屏该是**一个等着输入的提示符**（真终端的样子）。
+   * 启动这条管道让它出现两次（第一次是 shell 自己的、第二次是注入命令的），用户把这两行贴回来过。
+   * 为什么先等一拍：标记（PROMPT_COMMAND 的 printf）与提示符正文（PS1）是**两次写**，
+   * 标记到了、正文可能还在路上——不等就会像第一版那样时灵时不灵（实测 3 次里 2 次没收到）。
+   * **只裁「连着重复的提示符」**：注入命令若吐了错误，错误行挡在中间，判定不成立，一个字都不吃。
+   */
+  private async trimDuplicatePrompts(): Promise<void> {
+    const p = CONTROLLED_PROMPT.replace(/\s+$/, '') // 判定用：不带尾空格的提示符
+    const deadline = Date.now() + 300
+    while (Date.now() < deadline) {
+      if (this.buffer.value().replace(/\s+$/, '').endsWith(p)) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    const tail = this.buffer.value().replace(/\s+$/, '')
+    // 「p p」连着两次 ⇒ 留一个（把尾空格补回来，与 shell 自己的形态一致）
+    if (tail.endsWith(`${p} ${p}`)) this.buffer.reset(`${tail.slice(0, tail.length - p.length - 1)} `)
   }
 
   /**
