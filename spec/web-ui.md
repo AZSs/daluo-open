@@ -1449,6 +1449,31 @@ dsh 的会话头有 `Open workspace in Finder` 与 `Choose an app to open in`。
 **记档**：这次活体验收在 Finder 里打开了一个窗口（`changxi`）——那是这个功能本身的行为，我没有关它
 （关「所有 Finder 窗口」会影响用户自己开的窗口，不能顺手）。
 
+### 决策 51：动作行反馈 + 任务面板的形状（2026-09-18 用户实测）
+
+用户原话：「点击复制图标后，图标处会出现『已复制』，然后图标和文字一起消失，文字这些图标的点击没有反馈。
+这里的样式很违和」。三件事，三处根因：
+
+1. **复制反馈把图标吃掉了**：`copyText` 的反馈写的是 `btn.textContent = label`——图标钮的内容是 SVG，
+   这一句把 SVG **冲掉**；而"还原"取的 `was = btn.textContent` 本来就是**空串** ⇒ 1.2 秒后按钮空了
+   （图标与文字一起消失）。修法：`iconButton` 里放一格隐藏的 `.actsay` 文字位，反馈切那一格 +
+   `.act.saying` 类，1.2 秒后复位。
+2. **图标只有 hover 反馈**：补 `:active`（按下走 `interactive-bg-active`）与 `:focus-visible`（焦点环）——
+   鼠标点下去、键盘 Tab 过去都该有动静。
+3. **任务面板是"半张浮卡"**：`.tododock` 用了四角全圆 + 整圈描边，而被更宽的输入卡吞掉下半截。
+   逐字对 dsh **真挂载**的那个 dock（`QueueDock.module.css` 的 `.dock/.panel`）：
+   `border-radius:12px 12px 0 0`（只圆上两角）、**不带下边描边**、`margin-bottom:-3px`
+   ——上游注释原文 *Cancel the stack gap after this item and tuck 3px under the input card (square bottom),
+   reading as one attached surface*。我们的**待发队列**早就是这个形状，任务面板没跟上（同一族的漂移）。
+
+**顺带记一条 SVG 的坑**（这一步是活体抓的）：`svg.hidden = true` **不生效**——`hidden` 是 HTMLElement 的
+IDL 属性，SVGElement 上没有它，赋值只是挂了个无害的 JS 属性、图标照样画（实测反馈态里图标与「已复制」并排）。
+所以图标的显隐**走 CSS 类**（`.act.saying svg{display:none}`），判据也只认 CSS 规则 + 反面「不许出现
+任何 `svg.hidden =` 的写法」。
+
+判据：页面 1 条（含三处断言与两条反面）+ **变异 7/7 转红**。活体：点复制 ⇒ 反馈态是只有「已复制」的小药丸
+（`svg display:none`、宽 55px）；1.8 秒后 **图标回来**、宽度回 28px 圆钮（改前是永久消失）。
+
 ### 未对齐清单（2026-09-17 全量登记，按三态）
 
 用户口径：「没被记成『不做』的、还没对齐的，**全部列进 spec 和 TODO 并实现**」。

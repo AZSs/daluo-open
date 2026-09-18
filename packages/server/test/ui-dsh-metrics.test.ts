@@ -1272,7 +1272,12 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
   it('★ dock 卡的度量逐条同 dsh：0.5px l1 描边 / 12px 圆角 / specific-tip 底 / 窄一圈 / 6px 12px', () => {
     const dock = ruleOf('.tododock')
     expect(dock, 'dsh .root 的描边').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
-    expect(dock).toContain('border-radius:12px')
+    // 2026-09-18 翻面：形状从「四角全圆的独立浮卡」改成 dsh **真挂载**那个 dock 的形状
+    //（QueueDock.module.css .panel：只圆上两角、方底塞进输入卡）——原断言里的 border-radius:12px
+    // 恰好是旧形状的子串，留在这儿会把"改回浮卡"判成合规。
+    expect(dock, '只圆上两角（dsh .panel）').toContain('border-radius:12px 12px 0 0')
+    expect(dock, '方底塞进输入卡：不带下边描边 + 负 3px').toContain('border-bottom:0')
+    expect(dock).toContain('margin:0 auto -3px')
     expect(dock, 'dsh 的 specific-tip 底（与菜单同一档）').toContain('background:var(--daluo-specific-tip)')
     expect(dock, 'dock 卡比输入卡窄 4×8px').toContain('max-width:calc(var(--daluo-composer-card-max-width) - 32px)')
     expect(ruleOf('.tododock .tdbody'), 'dsh .body 的 6px 12px + gap 8px').toContain('padding:6px 12px')
@@ -1318,7 +1323,9 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
   })
 
   it('变异对照：dock 卡去掉 specific-tip 底 ⇒ 度量判据必须红', () => {
-    const mutated = css.replace('border-radius:12px;background:var(--daluo-specific-tip);overflow:hidden}', 'border-radius:12px;overflow:hidden}')
+    // 锚点跟着形状一起翻（2026-09-18）：旧锚点在新形状下**失配**，「必须真的改到源码」那条守卫
+    // 当场把它拦了下来（这正是那条守卫存在的理由）。
+    const mutated = css.replace('border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}', 'border-radius:12px 12px 0 0;overflow:hidden}')
     expect(mutated, '变异必须真的改到源码').not.toBe(css)
     expect(ruleIn(mutated, '.tododock')).not.toContain('specific-tip')
   })
