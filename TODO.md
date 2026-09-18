@@ -2787,3 +2787,26 @@ dsh 的 `ui-workspace` 填 `sidebar.workspaces`（整个侧栏主体就是工作
 - 活体：段头 36px、图标 28×28、展开吃掉整行（焦点进输入框、aria-expanded=true）、Esc 收起；三个项目行、
   侧栏无「只读」字样（`shots/60`）。
 - `npm run check` = 2442；决策记在 `spec/web-ui.md` 决策 59。
+
+## 真 PTY + 屏幕仿真（用户口径「那就做真的」，2026-09-18）（`f125aba`）
+
+上一片留了三件做不到：`isatty` 类程序自己关色、行编辑、TUI。这一片全落掉。
+
+- **真 PTY**（`node-pty`）：`terminal/pty.ts` 是可选依赖的接缝——装不上/被 npm 脚本审批拦掉
+  （**实测**：那会漏掉给 `spawn-helper` 补 +x，症状 `posix_spawnp failed`）就自己补执行位，
+  仍不行**返回 null 降级回管道**（能力如实少三项）。PTY 档实测 `isatty=yes`、`stty size` = 参数一致、
+  `git status --short` 自带色、job control 是真的。
+- **rc 分档**：PTY 档不 `exec 2>&1`（pty 只有一条流）、不 `set +m`（真 tty 上 job control 正是要的）。
+- **屏幕仿真**（`@xterm/headless`）：`terminal/screen.ts` 喂成一屏格子（行列/光标/每格样式），面板按格子渲染。
+  **为什么行式不够**（活体）：行编辑器**局部重画** + TUI 全套光标寻址/备用屏 ⇒ 按行重放只剩尾巴
+  （敲 `git status --short` 显示成 `-short`）。
+  **两个坑**：①只 `import` 它就留活动句柄（而 SSE 那条子进程判据要求事件循环清空）⇒ **惰性加载**；
+  ②CJS 互操作：`await import` 只保证给 `default`，只看命名导出会**静默 null** ⇒ 面板一直说「管道档」（活体踩到）。
+- **按键转发**：一个键一个字节（含 Ctrl 字母，Ctrl-C = ETX）；回显由 PTY 给；粘贴整段原样写；
+  **Cmd 一概不接管**（判据抓到我把它映射成 ETX）；**12ms 小批量合并**（一个键一 POST 会因连接池并行而
+  字符交错：活体敲 `echo hi` 出来 `hiecho hi`）。
+- **快照取法**：`GET /terminal/screen` 轮询（幂等，丢帧自愈）+ `POST /terminal/resize` 协商行列。
+- **判据自身的坑**（记档）：哨兵出现在**回显**里 ⇒ 等待在命令跑之前返回（`echo 尺寸"完"` 拆开写）。
+- 判据：core `screen` 7 条 + `session` 3 条 + 页面 2 条 + 变异 1 条。活体：`git status` 带色 /
+  `Ctrl-A` 插字显示完整一行 / **`vim` 全屏渲染并 `:wq` 落盘**（`shots/61`）。`npm run check` = 2454。
+- **仍未做**：鼠标（选区/点击/滚轮）、图片协议、IME 候选窗、OSC 8（前两件要真终端前端那一套）。
