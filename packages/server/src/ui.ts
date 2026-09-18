@@ -1079,6 +1079,9 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
 .appmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
 .appmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
+/* ＋ 菜单（dock 那张类型表）：贴按钮下方开、视口坐标（.appmenu 默认是相对定位祖先，这里得 fixed）。 */
+.dockmenu{position:fixed;z-index:13}
+.dockmenu button.on{color:var(--accent)}
 .sysprompt{max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto 8px;box-sizing:border-box}
 .sphead{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:2px 0;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
 .sphead:hover{color:var(--daluo-alias-label-primary)}
@@ -1206,33 +1209,85 @@ button.primary[disabled]{opacity:.4;cursor:default}
 button.primary .plabel:empty{display:none}
 button.primary.busy{width:auto;min-width:34px;padding:0 12px}
 button:disabled{opacity:.5;cursor:default}
-/* 文件面板（spec/web-files.md 呈现侧）：左侧栏是会话，右侧栏是工作区文件——两个「列表」分柱，
-   免得挤在一列里分不清哪个是可点的会话。零外部依赖：逐层懒展开 + 文本预览分页。 */
-/* 右侧栏宽度走变量（spec/web-ui.md 决策 24）：拖拽条改它、并记在这台浏览器里。
-   **不做 dsh 那套 dock**（多标签/可拆分/可浮窗）——我们只有一个文件面板，为它搬一套 dock 引擎就是空壳。 */
-aside.files{width:var(--files-w,22rem);border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+/* ─── 右侧栏 = dock（spec/web-ui.md 决策 24 于 2026-09-18 翻面；对齐 dsh ui-dockkit）────────────
+   结构：**标签条 + 正文**，正文按当前标签换（一标签一页，页随标签活着）。标签类型由注册表给
+   （文件 / 文本预览 / 引导 / 终端）——这正是当初「只有一个面板，搬 dock 是空壳」的触发条件解除之处。
+   仍未做：dsh 的多面板拆分树、浮窗、拖拽放置（spec/web-ui.md 的三态表里记着理由）。
+   **标签条逐条对 dockkit.module.css 的 .tabStrip/.stripTabs/.slot/.tab/.tabActive/.addTab**：
+   一行 **38px = 顶部 10px 空隙 + 28px 胶囊带**（dsh 是 content-box，写 'height:28px;padding-top:10px'；
+   我们全站 border-box ⇒ 这里写 'height:38px'——**不变量是 38/28 这组数**，不是字面写法）；
+   胶囊 28px 高、圆角 12px、'padding:0 10px'、13px 二级墨、**最小 80px / 最大 170px**；
+   两胶囊之间是 **10px 的槽**、槽心一道 0.5px border-l4 竖线；**当前胶囊是唯一填色块**（markdown-tag），
+   且紧邻它的两个槽的竖线消失——这行因此读起来是「一块胶囊躺在裸标签之间」。
+   关闭钮**不在流里**（绝对定位在胶囊尾部一个 20px 圆），悬停/聚焦/当前才现 ⇒ 胶囊宽度不因悬停变化。 */
+aside.rightdock{display:flex;flex-direction:column;width:var(--dock-w,22rem);border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
 .fresize:hover,.fresize[data-dragging]{background:var(--accent)}
 .fresize:focus-visible{outline:2px solid var(--accent)}
-/* ─── 文件面板（逐条取自 dsh FilesBody.module.css + TextPreview.module.css，2026-09-17）──────
-   两块面板共用同一个头：**38px 高**、'padding:0 6px 0 16px'、'border-bottom:0.5px border-l3'。
+.docktabs{display:flex;flex:none;gap:4px;align-items:center;height:38px;padding:10px 6px 0 10px}
+.dockstrip{display:flex;flex:0 1 auto;align-items:center;min-width:0;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;scrollbar-width:none;touch-action:none}
+.dockstrip::-webkit-scrollbar{display:none}
+/* 吃掉剩余宽度、且第一个让位：宽度不够先牺牲标签盒，绝不挤掉后面的控制钮（dsh 的 .stripFill 同义） */
+.dockfill{flex:1 1 0;min-width:0}
+.dockslot{display:flex;flex:none;align-items:center;justify-content:center;width:10px;height:28px}
+.dockslot::before{content:'';width:0.5px;height:14px;background:var(--daluo-alias-border-l4)}
+.docktab.cur+.dockslot::before,.dockslot:has(+.docktab.cur)::before{background:transparent}
+.docktab{position:relative;display:flex;flex:0 1 auto;align-items:center;min-width:80px;max-width:170px;height:28px;padding:0 10px;border:0;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);font-family:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;touch-action:none;user-select:none}
+.docktab:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.docktab.cur{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-markdown-tag)}
+.docktabtitle{display:flex;flex:1 1 auto;gap:5px;align-items:center;min-width:0;overflow:hidden;line-height:1.4}
+.docktabtitle[data-clipped]{mask-image:linear-gradient(to right,black calc(100% - 16px),transparent)}
+.docktab:not(.quiet):hover .docktabtitle,.docktab:not(.quiet):focus-within .docktabtitle,.docktab.cur .docktabtitle{mask-image:linear-gradient(to right,black calc(100% - 30px),transparent calc(100% - 14px))}
+.dockx{position:absolute;top:4px;right:4px;display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:none;border-radius:20px;background:transparent;color:var(--daluo-alias-label-tertiary);line-height:1;cursor:pointer;opacity:0;pointer-events:none}
+.docktab:hover .dockx,.docktab:focus-within .dockx,.docktab.cur .dockx{opacity:1;pointer-events:auto}
+.dockx:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
+/* 唯一且不可关的那个标签（引导页单独留着时）**是一个标签、不是一个选择**：无胶囊、无悬停底、
+   标题也不给关闭钮让位（dsh 的 .tabQuiet 同义）。 */
+.docktab.quiet,.docktab.quiet:hover{color:var(--daluo-alias-label-primary);background:transparent;cursor:default}
+.docktab.quiet .docktabtitle{mask-image:none}
+.dockadd{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:none;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);line-height:1;cursor:pointer}
+.dockadd:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
+.dockchrome{display:flex;flex:none;gap:8px;align-items:center;height:28px;margin-left:4px}
+.dockpages{display:flex;flex:1;min-height:0}
+.dockpage{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+/* ─── 文件页 + 预览页（逐条取自 dsh FilesBody.module.css + TextPreview.module.css，2026-09-17）──
+   页头 **38px 高**、'padding:0 6px 0 16px'、'border-bottom:0.5px border-l3'。
    树行：**13px 正文字体（不是等宽！）**、'line-height:1.5'、'padding:5px 10px'、'gap:6px'、'border-radius:10px'、
    悬停 'interactive-bg-hover'；缩进是**每层 18px**（dsh 用嵌套 '.level .level{padding-left:18px}'），
-   图标 tertiary、目录名与文件名同色（不再把目录染成强调蓝）。 */
+   图标 tertiary、目录名与文件名同色（不再把目录染成强调蓝）。
+   **树与预览现在是两个页**（dsh 也是两个标签类型，点文件开一个预览标签），所以树占满整页，
+   不再像以前那样给自己留 45% 去陪预览。 */
 .fhead{display:flex;align-items:center;gap:4px;box-sizing:border-box;height:38px;padding:0 6px 0 16px;border-bottom:0.5px solid var(--daluo-alias-border-l3)}
-.fhead .ftitle{font-size:13px;color:var(--daluo-alias-label-primary)}
+/* 标题与根名**不参与挤**（flex:none + nowrap）：让位的是中间那个可伸的搜索框。
+   活体实测（352px 宽的面板）：不写这两条时标题被压成两行「工作区文 / 件」、根名被压成「daluo-dock- / ws」——
+   文本判据看不见这种折行（它是布局算出来的），只有截图看得见。 */
+.fhead .ftitle{flex:none;white-space:nowrap;font-size:13px;color:var(--daluo-alias-label-primary)}
+.fhead .fnote{flex:none;white-space:nowrap}
 .ffilter{box-sizing:border-box;flex:1 1 auto;align-self:center;min-width:0;height:28px;margin:0 8px;padding:0 8px;border:1px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:12px}
 .ffilter::placeholder{color:var(--daluo-alias-label-tertiary)}
-#ftree{overflow:auto;max-height:45%;padding:8px 0 8px 8px}
-/* 全量搜索结果容器（与 #ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
+.ftree{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
+/* 全量搜索结果容器（与 .ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
-#fsearch{overflow:auto;max-height:45%;padding:8px 0 8px 8px}
+.fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
+/* ─── 引导页（逐条对 dsh GuideBody.module.css）：一枚灰罗盘 + 注册表里每个类型一枚入口胶囊，
+   居中、无标题（像浏览器起始页，门摆在那儿不用配一句话）。点一枚 = 在引导标签的位置打开那个类型
+   （dsh 的 replaceTab：引导是**门**，不是常驻页）。 */
+.guide{display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;box-sizing:border-box;min-height:100%;padding:0 24px}
+.guide::after{content:'';flex:0 1 10%}
+.guidehero{display:flex;margin-bottom:16px;color:var(--daluo-static-neutral-200)}
+:root[data-theme="dark"] .guidehero{color:var(--daluo-static-neutral-700)}
+.guideentry{display:flex;gap:14px;align-items:center;box-sizing:border-box;width:380px;max-width:100%;min-height:56px;padding:14px 20px;color:var(--daluo-alias-label-primary);font:inherit;text-align:left;background:var(--daluo-alias-bg-layer-1);border:0.5px solid var(--daluo-alias-border-l4);border-radius:24px;cursor:pointer}
+.guideentry:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.guideicon{display:flex;flex:none;align-items:center;justify-content:center;width:26px;height:26px;color:var(--daluo-alias-label-secondary)}
+.guidetext{display:flex;flex-direction:column;gap:3px;min-width:0}
+.guidetitle{overflow:hidden;font-size:15px;line-height:1.4;white-space:nowrap;text-overflow:ellipsis}
+.guidedesc{overflow:hidden;color:var(--daluo-alias-label-caption);font-size:13px;line-height:1.4;white-space:nowrap;text-overflow:ellipsis}
 .fsrow{display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:5px 10px;border-radius:10px;font-size:13px;line-height:1.5;cursor:pointer}
 .fsrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .fsrow.sel{background:var(--daluo-alias-interactive-bg-active)}
 .fsrow .fname{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-primary)}
 .fsrow .fspath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-tertiary);font-size:12px}
-#fview{flex:1;overflow:auto;padding:8px;min-height:0;color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:var(--daluo-content-font-size-secondary);line-height:1.6}
+.fview{flex:1;overflow:auto;padding:8px;min-height:0;color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:var(--daluo-content-font-size-secondary);line-height:1.6}
 .frow{display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:5px 10px;border-radius:10px;cursor:pointer;font-size:var(--daluo-content-font-size-secondary);line-height:1.5;color:inherit;overflow:hidden;background:transparent}
 .frow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 /* 文件类型配色（dsh 'ui-primitives/src/FileTypeIcon.module.css' 的色值逐条搬）：
@@ -1370,22 +1425,22 @@ button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fil
 }
 .ferr{color:var(--danger)}
 /* 路径行：**目录 dimmed + 文件名亮**（dsh TextPreview 的 pathDirectory/pathName 两色），12px、右侧省略 */
-#fview .fpath2{display:flex;font-size:12px;margin:0 12px 8px 0;overflow:hidden;white-space:nowrap;mask-image:linear-gradient(to right, transparent, black 28px)}
-#fview .fpath2 .fpdir{color:var(--daluo-alias-label-tertiary)}
-#fview .fpath2 .fpname{color:var(--daluo-alias-label-primary)}
+.fview .fpath2{display:flex;font-size:12px;margin:0 12px 8px 0;overflow:hidden;white-space:nowrap;mask-image:linear-gradient(to right, transparent, black 28px)}
+.fview .fpath2 .fpdir{color:var(--daluo-alias-label-tertiary)}
+.fview .fpath2 .fpname{color:var(--daluo-alias-label-primary)}
 /* 预览体：**不是一张带框的盒子**——预览区本身就是正文（dsh '.textDocument' 只有 8px 内边距、
-   行内 'padding:0 10px'，字体 mono + 1.6 行高由 #fview 给）。 */
-#fview pre.ftext{margin:0;max-height:none;border:0;border-radius:0;padding:0;white-space:pre;overflow:visible;font:inherit}
+   行内 'padding:0 10px'，字体 mono + 1.6 行高由 .fview 给）。 */
+.fview pre.ftext{margin:0;max-height:none;border:0;border-radius:0;padding:0;white-space:pre;overflow:visible;font:inherit}
 /* 逐行渲染（dsh TextPreview 的 .line/.lineTarget）：行内 10px 缩进在**每一行**上（不是整块），
    目标行（从工具行「看文件」跳过来时带的行号）给一层 interactive-bg-hover 底。 */
-#fview .fline{display:block;padding:0 10px}
+.fview .fline{display:block;padding:0 10px}
 /* ── 变更条（逐条对 dsh 'ui-sidebar-documentpreview/src/client/TextPreview.module.css' 的
    .changed / .action，2026-09-17）：announce 不 apply——读者手里那份不动，重不重载由他点。 */
 .fchanged{display:flex;flex:0 0 auto;gap:10px;align-items:center;margin:0;padding:6px 10px;color:var(--daluo-alias-label-secondary);font-size:12px;background:var(--daluo-alias-bg-layer-2);border-bottom:0.5px solid var(--daluo-alias-border-l1)}
 .fchanged span:first-child{flex:1;min-width:0}
 .fchanged .action{flex:none;padding:4px 10px;color:var(--daluo-alias-label-primary);font-size:var(--daluo-content-font-size-secondary,13px);white-space:normal;background:var(--daluo-alias-bg-layer-2);border:0.5px solid var(--daluo-alias-border-l2);border-radius:6px;cursor:pointer}
 .fchanged .action:hover{background:var(--daluo-alias-bg-layer-3)}
-#fview .fline.target{background:var(--daluo-alias-interactive-bg-hover)}
+.fview .fline.target{background:var(--daluo-alias-interactive-bg-hover)}
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
    短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
@@ -1423,7 +1478,7 @@ body{background:var(--bg,#fff)}
           <div class="accessmenu" id="accessmenu" role="menu" hidden></div>
           <button class="iconButton" id="more" title="更多会话操作（重命名 / 分支 / 归档 / 删除）" aria-haspopup="menu" aria-expanded="false" aria-label="更多会话操作"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.6" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.4" cy="8" r="1.2" fill="currentColor"/></svg></button>
           <div class="sessmenu headmenu" id="headmenu" role="menu" hidden></div>
-          <button class="iconButton" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel" aria-label="工作区文件"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+          <button class="iconButton" id="files" title="右侧栏（文件 / 预览 / 终端）" aria-expanded="false" aria-controls="rightdock" aria-label="右侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
       <div class="tabs" role="tablist" aria-label="会话视图">
@@ -1447,13 +1502,41 @@ body{background:var(--bg,#fff)}
     <div class="stats" id="stats" hidden></div>
   </section>
   <button class="fresize" id="fresize" title="拖动调宽（只影响这台浏览器）" aria-label="调整右侧栏宽度" hidden></button>
-  <aside class="files" id="files-panel" hidden>
-    <div class="fhead"><span class="ftitle">工作区文件</span><input class="ffilter" id="ffilter" type="search" placeholder="搜整个工作区：文件名（@ 引用同款引擎）" aria-label="按名字搜索整个工作区"><span class="fnote" id="froot"></span><button class="btn" id="files-close" title="收起">×</button></div>
-    <div id="ftree"></div>
-    <div id="fsearch" hidden></div>
-    <div id="fview"><div class="fnote">点上面的文件看内容（只读）。预览按行分页，超大文件会分页载入。</div></div>
+  <!-- 右侧栏 dock（spec/web-ui.md 决策 24 翻面）：**标签条 + 页容器**。页是 JS 按下面的模板克隆的，
+       一个标签一份页——滚动位置、已展开的树、已搜的词都留在自己那一页里，切标签不重画。
+       dsh 的标签类型由插件注册（文件 / 文档预览 / 引导）；我们的注册表见 JS 的 dockKinds。 -->
+  <aside class="rightdock" id="rightdock" hidden aria-label="右侧栏">
+    <div class="docktabs">
+      <div class="dockstrip" id="dockstrip" role="tablist" aria-label="面板"></div>
+      <div class="dockfill"></div>
+      <div class="dockchrome">
+        <button class="dockadd" id="dock-add" title="打开一个面板" aria-label="打开一个面板" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+        <button class="iconButton" id="dock-full" title="右栏占满窗口" aria-label="右栏占满窗口" aria-pressed="false"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M6 2H2v4M10 2h4v4M6 14H2v-4M10 14h4v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="iconButton" id="dock-collapse" title="收起右栏" aria-label="收起右栏"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 2.6v10.8" stroke="currentColor" stroke-width="1.4"/></svg></button>
+      </div>
+    </div>
+    <div class="appmenu dockmenu" id="dockmenu" role="menu" hidden></div>
+    <div class="dockpages" id="dockpages"></div>
   </aside>
 </main>
+<!-- 面板页模板：克隆即用（同一段 HTML 长在几个标签里也不会撞 id——页内元素一律 class）。 -->
+<template id="tpl-files">
+  <div class="dockpage" data-kind="files">
+    <div class="fhead"><span class="ftitle">工作区文件</span><input class="ffilter" type="search" placeholder="搜整个工作区：文件名（@ 引用同款引擎）" aria-label="按名字搜索整个工作区"><span class="fnote froot"></span></div>
+    <div class="ftree"></div>
+    <div class="fsearch" hidden></div>
+  </div>
+</template>
+<template id="tpl-preview">
+  <div class="dockpage" data-kind="preview">
+    <div class="fview"></div>
+  </div>
+</template>
+<template id="tpl-guide">
+  <div class="dockpage" data-kind="guide">
+    <div class="guide" data-guide></div>
+  </div>
+</template>
 <div class="setoverlay" id="settings-panel" hidden role="dialog" aria-modal="true" aria-label="设置">
   <div class="setmask" id="settings-mask"></div>
   <div class="setpanel">
@@ -2200,9 +2283,7 @@ export const UI_JS = `(function () {
       var look = el('button', 'tool-inspect', '看文件')
       look.onclick = function (ev) {
         ev.stopPropagation()
-        setFiles(true)
-        if ($('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
-        openFile(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })
+        openPreview(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })
       }
       head.appendChild(look)
     }
@@ -3789,18 +3870,18 @@ export const UI_JS = `(function () {
     firstBubble.parentNode.insertBefore(row, firstBubble)
   }
 
-  /* filesw-core:start —— 纯函数区段：右侧栏宽度的夹取（判据拿这段源码跑真输入）。 */
+  /* dockw-core:start —— 纯函数区段：右侧栏宽度的夹取（判据拿这段源码跑真输入）。 */
   /**
    * 把想要的宽度夹进可用区间（spec/web-ui.md 决策 24）：**太窄读不了、太宽把对话区挤没**。
    * 上限取窗口宽度的 60%（而不是固定像素）：窄屏上固定上限会把正文压没。
    */
-  function clampFilesWidth(px, winW) {
+  function clampDockWidth(px, winW) {
     var min = 240
     var max = Math.max(min, Math.round(winW * 0.6))
     if (!(px > 0)) return min
     return Math.min(Math.max(Math.round(px), min), max)
   }
-  /* filesw-core:end */
+  /* dockw-core:end */
 
   /* order-core:start —— 纯函数区段：拖拽排序的"移动一格"（判据拿这段源码跑真输入）。 */
   /**
@@ -5330,15 +5411,379 @@ export const UI_JS = `(function () {
     localStorage.setItem('daluo.wsCollapsed', off ? '1' : '0')
   }
 
+  /* ═══ 右侧栏 dock（spec/web-ui.md 决策 24 于 2026-09-18 翻面）════════════════════════════════
+     逐条对齐 dsh：ui-dockkit 的标签条/胶囊/槽/关闭钮 + ui-sidebar-right 的标签表规则。
+     我们只落「单页多标签」这一层；dsh 的多面板拆分树、浮窗、拖拽放置仍未做（spec 的三态表记着）。
+     页由下面的模板克隆：**一个标签一份页**——滚动、展开态、搜索词都留在自己那页里，切标签不重画。 */
+
+  /* dock-core:start —— 纯函数区段（标签表的增删查规则；判据拿这段源码跑真输入）。
+     四条规则逐字来自 dsh（ui-sidebar-right/src/client/stores.ts、contract/slots.ts）：
+     ① 页类型**去重**：契约原话 'Pages always deduplicate within the target pane'
+        —— 不认地址的类型（文件/终端/引导）在一栏里只此一份；
+     ② 资源**按地址 reveal**：openResource 的 revealIfOpened 默认为真
+        —— 同一个路径的预览标签已开就聚焦它，不开第二份；
+     ③ **引导页单独留着时不可关**：canCloseTab 原文
+        '!(tab.kind === GUIDE_KIND && soleDockedTab(surface.layout, tabId))' —— 它是这栏的兜底页；
+     ④ **关掉最后一个标签 = 收起这一栏**：closeTab 的推进里，最后一枚被关就同时收起（空栏不留）。 */
+  var GUIDE_KIND = 'guide'
+  function dockIndexOfId(tabs, id) {
+    for (var i = 0; i < tabs.length; i += 1) if (tabs[i].id === id) return i
+    return -1
+  }
+  /** 同一枚标签的下标：地址为空 = 页类型，只比类型（规则①）。 */
+  function dockIndexOf(tabs, kind, address) {
+    for (var i = 0; i < tabs.length; i += 1) {
+      if (tabs[i].kind !== kind) continue
+      if (address === '' || tabs[i].address === address) return i
+    }
+    return -1
+  }
+  /** 开一枚 → 新表（同一枚返回原表：调用方只需聚焦它）。 */
+  function dockOpen(tabs, tab) {
+    if (dockIndexOf(tabs, tab.kind, tab.address) >= 0) return tabs
+    return tabs.concat([tab])
+  }
+  /** 插到第 index 位（越界夹进表内）。 */
+  function dockInsertAt(tabs, index, tab) {
+    var at = Math.max(0, Math.min(index, tabs.length))
+    return tabs.slice(0, at).concat([tab], tabs.slice(at))
+  }
+  /** 占某枚的位置开（引导页那道门：dsh 的 replaceTab『opens in this tab's place … and closes this tab
+      in the same step』）——**新页进来、被占的那枚同时走**，不是两枚并存。
+      被占的那枚不在表里就当普通插入（append）。 */
+  function dockReplace(tabs, id, tab) {
+    var at = dockIndexOfId(tabs, id)
+    if (at < 0) return dockOpen(tabs, tab)
+    return tabs.slice(0, at).concat([tab], tabs.slice(at + 1))
+  }
+  function dockCanClose(tabs, id) {
+    var at = dockIndexOfId(tabs, id)
+    if (at < 0) return false
+    return !(tabs[at].kind === GUIDE_KIND && tabs.length === 1)
+  }
+  /** 关一枚 → { tabs, cur, collapse }：关掉的是当前标签则焦点落到**右邻**（没有就左邻）；表空了就收起这栏。 */
+  function dockClose(tabs, id, cur) {
+    var at = dockIndexOfId(tabs, id)
+    if (at < 0) return { tabs: tabs, cur: cur, collapse: false }
+    var rest = tabs.slice(0, at).concat(tabs.slice(at + 1))
+    var next = cur
+    if (cur === id) next = rest.length === 0 ? '' : (rest[at] || rest[rest.length - 1]).id
+    return { tabs: rest, cur: next, collapse: rest.length === 0 }
+  }
+  /** 键盘在标签之间走：到头上绕回另一头（roving tabindex 那一套的移动规则）。 */
+  function dockNeighbor(tabs, id, step) {
+    var at = dockIndexOfId(tabs, id)
+    if (at < 0 || tabs.length === 0) return id
+    return tabs[(at + step + tabs.length) % tabs.length].id
+  }
+  /** 引导页的胶囊要不要带描述：**至多四条时带**（dsh GuideBody 的 MAX_DESCRIBED_ENTRIES = 4：
+      门多了就精简成一行标题，免得引导页自己变成一份清单）。 */
+  function guideShowsDesc(count) { return count <= 4 }
+  /* dock-core:end */
+
+  /* dock-menu-core:start —— ＋ 菜单落点（视口坐标：菜单是 position:fixed，与父级是不是定位上下文无关）：
+     按钮下方 6px、左缘对齐按钮左缘；右边越界就贴右缘。 */
+  function dockMenuPos(btnRect, menuWidth, viewportWidth) {
+    var left = Math.min(Math.round(btnRect.left), Math.max(0, viewportWidth - menuWidth - 8))
+    return { left: Math.max(0, left), top: Math.round(btnRect.bottom + 6) }
+  }
+  /* dock-menu-core:end */
+
+  /** 页模板 → 一个页元素（同一段 HTML 长在几个标签里也不撞 id：页内一律 class）。 */
+  function tplPage(id) {
+    return document.importNode($(id).content, true).firstElementChild
+  }
+  /** 小 SVG 工厂（与 svgIcon 同路：DOMParser 建，不拼 HTML 字符串）。 */
+  function mkSvg(inner, size, viewBox) {
+    var NS = 'http' + '://www.w3.org/2000/svg'
+    var doc = new DOMParser().parseFromString('<svg xmlns="' + NS + '" viewBox="' + viewBox + '">' + inner + '</svg>', 'image/svg+xml')
+    var svg = doc.documentElement.cloneNode(true)
+    svg.setAttribute('width', String(size))
+    svg.setAttribute('height', String(size))
+    svg.setAttribute('aria-hidden', 'true')
+    return svg
+  }
+  /** 引导页那枚罗盘（逐字对 dsh GuideTitle.tsx 的 CompassGlyph：一个 6 半径圆 + 一枚四角针）。 */
+  function compassGlyph(size) {
+    return mkSvg('<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M 10.9 5.1 L 9.1 9.1 L 5.1 10.9 L 6.9 6.9 Z" fill="currentColor"/>', size, '0 0 16 16')
+  }
   /**
-   * 文件面板（spec/web-files.md 呈现侧）：**逐层懒展开**（不预取整树）+ 文本分页预览。
+   * 面板类型注册表（对齐 dsh 的 tab-registry：类型自带标题、引导页那道门、以及怎么造一页）。
+   * page=true = **不认地址** ⇒ 一栏只此一份、可以在引导页摆门；
+   * preview 是**资源**：地址就是文件路径 ⇒ 每个路径一枚标签（reveal 语义见 dockOpen 的规则②）。
+   */
+  var DOCK_KINDS = [
+    { kind: 'files', kindTitle: '工作区文件', desc: '浏览会话工作区的文件', page: true, make: makeFilesPage },
+    { kind: 'preview', kindTitle: '文本预览', desc: '', page: false, make: makePreviewPage },
+    { kind: GUIDE_KIND, kindTitle: '引导', desc: '', page: true, make: makeGuidePage },
+  ]
+  function dockKindOf(kind) {
+    for (var i = 0; i < DOCK_KINDS.length; i += 1) if (DOCK_KINDS[i].kind === kind) return DOCK_KINDS[i]
+    return null
+  }
+  /** 引导页的门 = 注册表里不认地址、带描述、且不是引导自己的那些类型（dsh 随包只有文件类型摆门）。 */
+  function dockGuideEntries() {
+    return DOCK_KINDS.filter(function (k) { return k.page && k.desc !== '' && k.kind !== GUIDE_KIND })
+  }
+  function workspaceName() {
+    return (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
+  }
+
+  var dockTabs = [], dockCur = '', dockSeq = 0, dockPages = {}
+  var dockFull = false, dockW = ''
+
+  function mountDockPage(tab) {
+    var made = dockKindOf(tab.kind).make(tab)
+    dockPages[tab.id] = made
+    $('dockpages').appendChild(made.page)
+    return made
+  }
+  function dropDockPage(id) {
+    var made = dockPages[id]
+    if (made === undefined) return
+    if (typeof made.dispose === 'function') made.dispose()
+    if (made.page.parentNode !== null) made.page.parentNode.removeChild(made.page)
+    delete dockPages[id]
+  }
+  function applyDockCur() {
+    for (var i = 0; i < dockTabs.length; i += 1) {
+      var made = dockPages[dockTabs[i].id]
+      if (made !== undefined) made.page.hidden = dockTabs[i].id !== dockCur
+    }
+    renderDockTabs()
+  }
+  function renderDockTabs() {
+    var strip = $('dockstrip')
+    strip.textContent = ''
+    for (var i = 0; i < dockTabs.length; i += 1) {
+      if (i > 0) strip.appendChild(el('div', 'dockslot'))
+      strip.appendChild(dockChip(dockTabs[i]))
+    }
+    paintChipClips()
+  }
+  function dockChip(tab) {
+    var cur = tab.id === dockCur
+    var closable = dockCanClose(dockTabs, tab.id)
+    var chip = el('div', 'docktab')
+    if (cur) chip.className += ' cur'
+    if (!closable) chip.className += ' quiet'
+    chip.setAttribute('role', 'tab')
+    chip.setAttribute('aria-selected', cur ? 'true' : 'false')
+    chip.setAttribute('tabindex', cur ? '0' : '-1')
+    var kind = dockKindOf(tab.kind)
+    chip.title = tab.address === '' ? kind.kindTitle : tab.address
+    chip.onclick = function () { focusDockTab(tab.id) }
+    chip.onkeydown = function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); focusDockTab(tab.id); return }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        focusDockTab(dockNeighbor(dockTabs, tab.id, e.key === 'ArrowRight' ? 1 : -1))
+        return
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeDockTab(tab.id) }
+    }
+    var title = el('span', 'docktabtitle')
+    title.appendChild(el('span', '', tab.title))
+    chip.appendChild(title)
+    if (closable) {
+      var x = el('button', 'dockx')
+      x.type = 'button'
+      x.setAttribute('aria-label', '关闭 ' + tab.title)
+      x.appendChild(mkSvg('<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/>', 14, '0 0 16 16'))
+      x.onclick = function (e) { e.stopPropagation(); closeDockTab(tab.id) }
+      chip.appendChild(x)
+    }
+    return chip
+  }
+  /** 标题超过胶囊宽度就在尾部 16px 渐隐（dsh TabTitle 设 data-dockkit-tab-clipped）——
+      量的是**真宽度**，所以要在布局之后跑；收起状态下量不到就不标（展开时会再跑一次）。 */
+  function paintChipClips() {
+    ;[].forEach.call(document.querySelectorAll('#dockstrip .docktabtitle'), function (n) {
+      if (n.scrollWidth > n.clientWidth) n.setAttribute('data-clipped', '')
+      else n.removeAttribute('data-clipped')
+    })
+  }
+  function focusDockTab(id) {
+    if (dockIndexOfId(dockTabs, id) < 0) return
+    dockCur = id
+    applyDockCur()
+  }
+  /** 开一个面板（页类型去重 / 资源按地址 reveal）——返回这枚标签。opts.replace = 占某枚的位置开（引导那道门）。 */
+  function openDockTab(kind, address, title, opts) {
+    var o = opts || {}
+    var at = dockIndexOf(dockTabs, kind, address)
+    var tab
+    if (at >= 0) {
+      tab = dockTabs[at]
+    } else {
+      dockSeq += 1
+      tab = { id: 'd' + dockSeq, kind: kind, address: address, title: title }
+      if (typeof o.replace === 'string') {
+        if (dockIndexOfId(dockTabs, o.replace) >= 0) dropDockPage(o.replace)
+        dockTabs = dockReplace(dockTabs, o.replace, tab)
+      } else {
+        dockTabs = dockOpen(dockTabs, tab)
+      }
+      mountDockPage(tab)
+    }
+    dockCur = tab.id
+    if ($('rightdock').hidden) setDock(true)
+    applyDockCur()
+    requestAnimationFrame(paintChipClips)
+    return tab
+  }
+  function closeDockTab(id) {
+    if (!dockCanClose(dockTabs, id)) return
+    var r = dockClose(dockTabs, id, dockCur)
+    dropDockPage(id)
+    dockTabs = r.tabs
+    dockCur = r.cur
+    if (r.collapse) { setDock(false); return } // 最后一枚被关 ⇒ 这栏收起（dsh 同义）
+    applyDockCur()
+  }
+  /** 展开时若空就种兜底页（dsh：the reopened column reseeds the then-current default page）。 */
+  function seedDock() {
+    var at = dockIndexOf(dockTabs, GUIDE_KIND, '')
+    var tab
+    if (at >= 0) tab = dockTabs[at]
+    else {
+      dockSeq += 1
+      tab = { id: 'd' + dockSeq, kind: GUIDE_KIND, address: '', title: '引导' }
+      dockTabs = dockOpen(dockTabs, tab)
+      mountDockPage(tab)
+    }
+    if (dockCur === '') dockCur = tab.id
+  }
+  function setDock(off) {
+    // 参数沿用旧 setFiles 的口径：**off = 这栏看得见**（所以下一行 hidden = !off）。
+    // 空栏展开要种兜底页——条件写成 !off 的话，第一次展开就是一片空白（活体抓到：标签条空、页容器空）。
+    if (off && dockTabs.length === 0) seedDock()
+    $('rightdock').hidden = !off
+    $('fresize').hidden = !off || dockFull // 收起时（或全屏时）不留一条看不见还能拖的窄缝 = 假 affordance
+    $('files').setAttribute('aria-expanded', off ? 'true' : 'false')
+    localStorage.setItem('daluo.dock', off ? '1' : '0')
+    // 两个方向都重画：收起时也把过期标签从 DOM 里清掉（关到最后一枚那一下，标签条里还挂着旧 chip）
+    applyDockCur()
+    if (off) requestAnimationFrame(paintChipClips)
+  }
+  /**
+   * 右栏占满窗口（dsh 的 dock 模式 'push'）：**推走对话区**而不是盖住它——左栏（会话列表）留着不动。
+   * 宽度记在这台浏览器里（布局选择：窗口大小不同的机器不该互相改对方的宽度）。
+   */
+  function setDockFull(off) {
+    dockFull = off
+    if (off) {
+      dockW = document.documentElement.style.getPropertyValue('--dock-w') || ''
+      document.documentElement.style.setProperty('--dock-w', 'calc(100vw - 56px)')
+    } else {
+      document.documentElement.style.setProperty('--dock-w', dockW)
+    }
+    $('dock-full').setAttribute('aria-pressed', off ? 'true' : 'false')
+    $('dock-full').title = off ? '退出占满' : '右栏占满窗口'
+    $('dock-full').setAttribute('aria-label', off ? '退出占满' : '右栏占满窗口')
+    $('fresize').hidden = $('rightdock').hidden || off
+    localStorage.setItem('daluo.dockFull', off ? '1' : '0')
+  }
+  function renderDockMenu() {
+    var box = $('dockmenu')
+    box.textContent = ''
+    var entries = DOCK_KINDS.filter(function (k) { return k.page })
+    entries.forEach(function (k) {
+      var b = el('button', '', k.kindTitle)
+      b.type = 'button'
+      b.setAttribute('role', 'menuitem')
+      // 类型的门已在栏里、或它已经被开过 ⇒ 不再重复开（去重规则在 openDockTab 里兜底，这里只是不摆空门）
+      var open = dockIndexOf(dockTabs, k.kind, '') >= 0
+      if (open) b.className = 'on'
+      b.onclick = function () {
+        box.hidden = true
+        $('dock-add').setAttribute('aria-expanded', 'false')
+        if (!open) openDockTab(k.kind, '', k.kindTitle)
+        else focusDockTab(dockTabs[dockIndexOf(dockTabs, k.kind, '')].id)
+      }
+      box.appendChild(b)
+    })
+  }
+  function openDockMenu() {
+    var box = $('dockmenu')
+    if (!box.hidden) { box.hidden = true; $('dock-add').setAttribute('aria-expanded', 'false'); return }
+    renderDockMenu()
+    var btn = $('dock-add').getBoundingClientRect()
+    box.style.width = '180px'
+    var pos = dockMenuPos(btn, 180, window.innerWidth)
+    box.style.left = pos.left + 'px'
+    box.style.top = pos.top + 'px'
+    box.hidden = false
+    $('dock-add').setAttribute('aria-expanded', 'true')
+  }
+
+  /**
+   * 文件页（spec/web-files.md 呈现侧）：**逐层懒展开**（不预取整树）+ 全量搜名。
    * 三条呈现纪律：
    * ① 错误一律显示服务端给的 **code**（400/404/413/415 各有其码）——UI 不猜措辞，
    *    否则「太大」和「不是文本」会显示成同一句话；
    * ② 截断与有更多都**说出来**（目录截断、还有更多行、已到文件末尾），不装成看全了；
    * ③ 目录在前只是**呈现排序**（API 只保证稳定的名字序，顺序是调用方的事——上游也是这么划的）。
+   * 树行、搜索行都挂在自己的页上：元素从 ctx 来，不再按 id 取（同一段 HTML 会有多份页）。
    */
-  var fileNext = 1, fileText = ''
+  function makeFilesPage(tab) {
+    var page = tplPage('tpl-files')
+    var made = {
+      tab: tab, page: page,
+      tree: page.querySelector('.ftree'),
+      search: page.querySelector('.fsearch'),
+      filter: page.querySelector('.ffilter'),
+      root: page.querySelector('.froot'),
+    }
+    made.root.textContent = workspaceName()
+    made.filter.oninput = function () { scheduleFileSearch(made) }
+    loadDir('', made.tree, 0) // 首次开就铺一层（懒展开：只这一层）
+    return made
+  }
+  /**
+   * 预览页（spec/web-files.md 决策 7）：**一枚标签一页一份状态**——地址、读到第几行、已读文本、
+   * 打开时那份的磁盘版本、在飞探针的序号，全在 ctx 上（以前是四个模块级变量，只够一个预览对象）。
+   * **这里只搭骨架、不拉内容**：加载的唯一入口是 openPreview → openFile。
+   * （两个地方都拉一次的话，两份响应都往同一份 ctx.text 上追加 ⇒ 正文画两遍——活体抓到过。）
+   */
+  function makePreviewPage(tab) {
+    var page = tplPage('tpl-preview')
+    var made = { tab: tab, page: page, view: page.querySelector('.fview'), path: '', text: '', next: 1, version: 0, seq: 0, bar: null }
+    made.bar = changedBar() // 变更条常驻骨架（隐藏）
+    made.bar.hidden = true
+    made.view.appendChild(made.bar)
+    return made
+  }
+  /** 引导页（逐条对 dsh GuideBody）：一枚灰罗盘 + 注册表里每个类型一枚入口胶囊，居中、无标题。 */
+  function makeGuidePage(tab) {
+    var page = tplPage('tpl-guide')
+    var box = page.querySelector('.guide')
+    var hero = el('span', 'guidehero')
+    hero.appendChild(compassGlyph(56)) // dsh 的 hero 就是 56px 那枚
+    box.appendChild(hero)
+    var entries = dockGuideEntries()
+    var described = guideShowsDesc(entries.length)
+    entries.forEach(function (k) {
+      var btn = el('button', 'guideentry')
+      btn.type = 'button'
+      btn.setAttribute('data-kind', k.kind)
+      var icon = el('span', 'guideicon')
+      var glyph = svgIcon('', true) // 类型自己的那张彩色文件夹
+      var size = described ? 26 : 22 // 带描述时图标大一档（dsh：size={description === undefined ? 22 : 26}）
+      glyph.setAttribute('width', String(size))
+      glyph.setAttribute('height', String(size))
+      icon.appendChild(glyph)
+      btn.appendChild(icon)
+      var text = el('span', 'guidetext')
+      text.appendChild(el('span', 'guidetitle', k.kindTitle))
+      if (described) text.appendChild(el('span', 'guidedesc', k.desc))
+      btn.appendChild(text)
+      btn.onclick = function () { openDockTab(k.kind, '', k.kindTitle, { replace: tab.id }) }
+      box.appendChild(btn)
+    })
+    return { tab: tab, page: page, box: box }
+  }
+
 
   function humanSize(n) {
     if (n < 1024) return n + 'B'
@@ -5665,32 +6110,32 @@ export const UI_JS = `(function () {
    * 不用 /refs 递归扫子树——「浏览一个目录」和「模糊搜名」是两件事，各有各的端点。
    * 空词回树：树的展开态还在（搜索容器与树是兄弟，不互相销毁）。
    */
-  var searchTimer = null, searchSeq = 0
-  function scheduleSearch() {
-    if (searchTimer !== null) clearTimeout(searchTimer)
-    searchTimer = setTimeout(function () { searchTimer = null; runSearch() }, 150)
+  var fileTimer = null, fileSeq = 0
+  function scheduleFileSearch(ctx) {
+    if (fileTimer !== null) clearTimeout(fileTimer)
+    fileTimer = setTimeout(function () { fileTimer = null; runFileSearch(ctx) }, 150)
   }
-  function runSearch() {
-    var q = ($('ffilter').value || '').trim()
+  function runFileSearch(ctx) {
+    var q = (ctx.filter.value || '').trim()
     if (q === '') {
-      searchSeq += 1
-      $('fsearch').hidden = true
-      $('fsearch').textContent = ''
-      $('ftree').hidden = false
+      fileSeq += 1
+      ctx.search.hidden = true
+      ctx.search.textContent = ''
+      ctx.tree.hidden = false
       return
     }
-    var seq = ++searchSeq
-    var box = $('fsearch')
+    var seq = ++fileSeq
+    var box = ctx.search
     box.textContent = ''
     box.appendChild(el('div', 'fnote', '搜索中…'))
-    $('ftree').hidden = true // 树让位（清空时还原——两个容器是兄弟，展开态不被销毁）
+    ctx.tree.hidden = true // 树让位（清空时还原——两个容器是兄弟，展开态不被销毁）
     box.hidden = false
     var slash = q.lastIndexOf('/')
-    if (slash >= 0) return browseDir(q.slice(0, slash), q.slice(slash + 1), seq, box)
+    if (slash >= 0) return browseDir(q.slice(0, slash), q.slice(slash + 1), seq, box, ctx)
     fetch('/refs?query=' + encodeURIComponent(q)).then(function (r) {
       return r.json().then(function (j) { return { status: r.status, j: j } })
     }).then(function (res) {
-      if (seq !== searchSeq) return
+      if (seq !== fileSeq) return
       box.textContent = ''
       if (res.status !== 200) return box.appendChild(el('div', 'ferr', '搜不到：' + (res.j.error || res.status)))
       var rows = (res.j.candidates || [])
@@ -5705,27 +6150,27 @@ export const UI_JS = `(function () {
         if (row.dir !== '') line.appendChild(el('span', 'fspath', row.dir))
         line.title = c.path
         line.onclick = function () {
-          if (row.isDir) { $('ffilter').value = row.drill; runSearch(); return } // 下钻：查询变成目录前缀，服务端会做目录级实列
-          ;[].forEach.call(document.querySelectorAll('#ftree .frow.sel, #fsearch .fsrow.sel'), function (r2) { r2.classList.remove('sel') })
+          if (row.isDir) { ctx.filter.value = row.drill; runFileSearch(ctx); return } // 下钻：查询变成目录前缀，服务端会做目录级实列
+          clearSel(ctx.page)
           line.classList.add('sel')
-          openFile(c.path)
+          openPreview(c.path)
         }
         box.appendChild(line)
       })
       if (res.j.truncated === true) box.appendChild(el('div', 'fnote', '扫描已截断：工作区太大，结果不全'))
     }).catch(function (e) {
-      if (seq !== searchSeq) return
+      if (seq !== fileSeq) return
       box.textContent = ''
       box.appendChild(el('div', 'ferr', '搜不到：' + e))
     })
   }
   /** 目录级浏览（查询带斜杠时）：/files 单层列出 + 片段过滤（名字包含、大小写不敏感）。
       点目录行继续下钻；目录在前、名字序——与树同一呈现排序。 */
-  function browseDir(dir, fragment, seq, box) {
+  function browseDir(dir, fragment, seq, box, ctx) {
     fetch('/files?path=' + encodeURIComponent(dir)).then(function (r) {
       return r.json().then(function (j) { return { status: r.status, j: j } })
     }).then(function (res) {
-      if (seq !== searchSeq) return
+      if (seq !== fileSeq) return
       box.textContent = ''
       if (res.status !== 200) return box.appendChild(el('div', 'ferr', '列不了目录：' + (res.j.error || res.status)))
       var kw = fragment.toLowerCase()
@@ -5749,16 +6194,16 @@ export const UI_JS = `(function () {
         if (dir !== '') line.appendChild(el('span', 'fspath', dir + '/'))
         line.title = full
         line.onclick = function () {
-          if (isDir) { $('ffilter').value = full + '/'; runSearch(); return }
-          ;[].forEach.call(document.querySelectorAll('#ftree .frow.sel, #fsearch .fsrow.sel'), function (r2) { r2.classList.remove('sel') })
+          if (isDir) { ctx.filter.value = full + '/'; runFileSearch(ctx); return }
+          clearSel(ctx.page)
           line.classList.add('sel')
-          openFile(full)
+          openPreview(full)
         }
         box.appendChild(line)
       })
       if (res.j.truncated === true) box.appendChild(el('div', 'fnote', '条目已截断：目录太大'))
     }).catch(function (e) {
-      if (seq !== searchSeq) return
+      if (seq !== fileSeq) return
       box.textContent = ''
       box.appendChild(el('div', 'ferr', '列不了目录：' + e))
     })
@@ -5915,9 +6360,9 @@ export const UI_JS = `(function () {
           row.appendChild(el('span', 'fname', e.name))
           if (typeof e.size === 'number') row.appendChild(el('span', 'fsize', humanSize(e.size)))
           row.onclick = function () {
-            ;[].forEach.call(document.querySelectorAll('#ftree .frow.sel'), function (r2) { r2.classList.remove('sel') })
+            clearSel(row.closest('.dockpage'))
             row.classList.add('sel')
-            openFile(full)
+            openPreview(full)
           }
         } else {
           row.className = 'frow other'
@@ -5931,15 +6376,31 @@ export const UI_JS = `(function () {
     }).catch(function (e) { box.textContent = ''; box.appendChild(el('div', 'ferr', '读不到目录：' + e)) })
   }
 
-  function openFile(rel, opts) {
-    fileText = ''
-    fileNext = 1
-    fileShown = rel // 变更探针盯着的就是它（决策 7）
-    fileVersion = 0
-    versionSeq += 1 // 在飞的探针作废：换预览对象了
-    var box = $('fview')
+  /** 清掉某一页里所有选中行（页内的选中是**页内**的事：同一段模板会有多份页）。 */
+  function clearSel(page) {
+    if (page === null) return
+    ;[].forEach.call(page.querySelectorAll('.frow.sel, .fsrow.sel'), function (r) { r.classList.remove('sel') })
+  }
+  /**
+   * 打开一个文件 = **按地址开一枚预览标签**（对齐 dsh openResource 的 revealIfOpened：
+   * 同一个路径已经开着就聚焦那一枚，不开第二份）。点树行、点搜索结果、@ 提及的「看文件」都走这里。
+   */
+  function openPreview(rel, opts) {
+    var tab = openDockTab('preview', rel, rel.slice(rel.lastIndexOf('/') + 1))
+    openFile(rel, dockPages[tab.id], opts)
+    return tab
+  }
+
+  function openFile(rel, ctx, opts) {
+    ctx.text = ''
+    ctx.next = 1
+    ctx.path = rel // 变更探针盯着的就是它（决策 7）
+    ctx.version = 0
+    ctx.seq += 1 // 在飞的探针作废：换预览对象了
+    var box = ctx.view
     box.textContent = ''
     var bar = changedBar() // 变更条常驻骨架（隐藏）：探针发现磁盘上换了内容/文件没了 ⇒ showChanged 画它
+    ctx.bar = bar
     box.appendChild(bar)
     var pathRow = el('div', 'fpath2')
     var cut = rel.lastIndexOf('/')
@@ -5956,7 +6417,7 @@ export const UI_JS = `(function () {
     box.appendChild(more)
     box.appendChild(status)
     function load() {
-      fetch('/file?path=' + encodeURIComponent(rel) + '&offset=' + fileNext).then(function (r) {
+      fetch('/file?path=' + encodeURIComponent(rel) + '&offset=' + ctx.next).then(function (r) {
         return r.json().then(function (j) { return { status: r.status, j: j } })
       }).then(function (res) {
         if (res.status !== 200) {
@@ -5966,14 +6427,14 @@ export const UI_JS = `(function () {
           return
         }
         var j = res.j
-        if (typeof j.version === 'number') fileVersion = j.version // 打开这份内容时的磁盘版本（变更条的比对基准）
+        if (typeof j.version === 'number') ctx.version = j.version // 打开这份内容时的磁盘版本（变更条的比对基准）
         if (j.lines > 0) {
-          fileText += (fileText === '' ? '' : '\\n') + j.text
-          fileNext = j.offset + j.lines
+          ctx.text += (ctx.text === '' ? '' : '\\n') + j.text
+          ctx.next = j.offset + j.lines
         }
         // 逐行画（dsh 的 .line 就是这个粒度）：这样才有一行可以高亮——目标行（跳过来时带的 line）
         body.textContent = ''
-        var lines = fileText.split('\\n')
+        var lines = ctx.text.split('\\n')
         lines.forEach(function (text, i) {
           var span = el('span', 'fline' + (i + 1 === targetLine ? ' target' : ''), text + '\\n')
           body.appendChild(span)
@@ -6012,40 +6473,45 @@ export const UI_JS = `(function () {
    * 页面里那份不动，重不重载由用户点。触发信号是会话里的 tool 事件（模型改文件是主场景；
    * 我们没有 fs 监听流——真相在会话日志里，文件变动不是事件，探针就是「事件→主动再看一眼」的桥）。
    */
-  var fileShown = '', fileVersion = 0, versionTimer = null, versionSeq = 0
+  var versionTimer = null
   function changedBar() {
-    var bar = el('p', 'fchanged')
-    bar.id = 'fchanged'
-    bar.hidden = true
-    return bar
+    return el('p', 'fchanged')
   }
-  function showChanged(kind) {
-    var bar = $('fchanged')
-    if (bar === null) return
+  /** 当前页若是预览页就返回它的 ctx（探针只盯**看得见**的那一份：它是在向读者报「你正看的东西变了」）。 */
+  function activePreviewCtx() {
+    if ($('rightdock').hidden || dockCur === '') return null
+    var made = dockPages[dockCur]
+    if (made === undefined || made.tab.kind !== 'preview') return null
+    return made
+  }
+  function showChanged(ctx, kind) {
+    var bar = ctx.bar
+    if (bar === null || bar === undefined) return
     bar.textContent = ''
     bar.appendChild(el('span', '', kind === 'gone' ? '文件不在了（可能被删或改名），下面还是你打开时的那份。' : '文件已更新，当前显示为旧内容。'))
     var btn = el('button', 'action', '重新载入')
     btn.type = 'button'
-    btn.onclick = function () { if (fileShown !== '') openFile(fileShown) }
+    btn.onclick = function () { if (ctx.path !== '') openFile(ctx.path, ctx) }
     bar.appendChild(btn)
     bar.hidden = false
   }
-  /** 防抖 800ms：一回合里 tool 事件成串来，探一次就够（面板没开/没在预览就不探）。 */
+  /** 防抖 800ms：一回合里 tool 事件成串来，探一次就够（栏没收起/当前页不是预览就不探）。 */
   function scheduleVersionProbe() {
-    if ($('files-panel').hidden || fileShown === '') return
+    if (activePreviewCtx() === null) return
     if (versionTimer !== null) clearTimeout(versionTimer)
     versionTimer = setTimeout(function () { versionTimer = null; probeVersion() }, 800)
   }
   function probeVersion() {
-    if ($('files-panel').hidden || fileShown === '') return
-    var rel = fileShown
-    var seq = ++versionSeq
+    var ctx = activePreviewCtx()
+    if (ctx === null || ctx.path === '') return
+    var rel = ctx.path
+    var seq = ++ctx.seq
     fetch('/file-version?path=' + encodeURIComponent(rel)).then(function (r) {
       return r.json().then(function (j) { return { status: r.status, j: j } })
     }).then(function (res) {
-      if (seq !== versionSeq || rel !== fileShown) return // 过期应答：换了预览对象，别画旧文件的条
-      var verdict = probeVerdict(res.status, res.j.version, fileVersion)
-      if (verdict === 'changed' || verdict === 'gone') showChanged(verdict)
+      if (seq !== ctx.seq || rel !== ctx.path) return // 过期应答：换了预览对象，别画旧文件的条
+      var verdict = probeVerdict(res.status, res.j.version, ctx.version)
+      if (verdict === 'changed' || verdict === 'gone') showChanged(ctx, verdict)
     }).catch(function () { /* 探不到就算了：预览的还是打开时那份（probeVerdict 的 unknown 档） */ })
   }
 
@@ -6054,10 +6520,10 @@ export const UI_JS = `(function () {
    * **为什么记 localStorage 而不是设置**：面板宽度是**这台浏览器的布局选择**（窗口大小、屏幕都不同），
    * 与侧栏收起/文件面板开合同类——dsh 的布局宽度也一律不持久化。
    */
-  function applyFilesWidth(px) {
-    document.documentElement.style.setProperty('--files-w', px + 'px')
+  function applyDockWidth(px) {
+    document.documentElement.style.setProperty('--dock-w', px + 'px')
   }
-  function setupFilesResize() {
+  function setupDockResize() {
     var bar = $('fresize')
     var 拖 = null
     bar.onpointerdown = function (e) {
@@ -6065,11 +6531,8 @@ export const UI_JS = `(function () {
       bar.setAttribute('data-dragging', '1')
       try { bar.setPointerCapture(e.pointerId) } catch (err) { /* 老引擎没有指针捕获：用 window 事件兜底 */ }
       拖 = function (ev) {
-        var panel = $('files-panel')
-        var box = panel.getBoundingClientRect()
         // 面板在右边：想要的宽度 = 窗口右缘 - 指针位置
-        applyFilesWidth(clampFilesWidth(window.innerWidth - ev.clientX, window.innerWidth))
-        void box
+        applyDockWidth(clampDockWidth(window.innerWidth - ev.clientX, window.innerWidth))
       }
       拖(e)
     }
@@ -6078,31 +6541,26 @@ export const UI_JS = `(function () {
       if (拖 === null) return
       拖 = null
       bar.removeAttribute('data-dragging')
-      var px = getComputedStyle($('files-panel')).width
-      try { localStorage.setItem('daluo.filesW', String(parseInt(px, 10) || '')) } catch (e) { /* 隐私模式等：记不住就算了 */ }
+      var px = getComputedStyle($('rightdock')).width
+      try { localStorage.setItem('daluo.dockW', String(parseInt(px, 10) || '')) } catch (e) { /* 隐私模式等：记不住就算了 */ }
     }
     bar.onpointerup = 停
     bar.onpointercancel = 停
     // 键盘也能调（可访问性：拖拽不是唯一入口）
     bar.onkeydown = function (e) {
-      var cur = clampFilesWidth($('files-panel').getBoundingClientRect().width, window.innerWidth)
+      var cur = clampDockWidth($('rightdock').getBoundingClientRect().width, window.innerWidth)
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.preventDefault()
-      applyFilesWidth(clampFilesWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))
-      try { localStorage.setItem('daluo.filesW', String(clampFilesWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))) } catch (err) { /* 同上 */ }
+      applyDockWidth(clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))
+      try { localStorage.setItem('daluo.dockW', String(clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth))) } catch (err) { /* 同上 */ }
     }
   }
 
-  function setFiles(off) {
-    $('files-panel').hidden = !off
-    $('fresize').hidden = !off // 面板收起时拖拽条也不该留着（一条看不见的窄缝还能拖，是假的 affordance）
-    $('files').setAttribute('aria-expanded', off ? 'true' : 'false')
-    localStorage.setItem('daluo.files', off ? '1' : '0')
-    if (off && $('ftree').childNodes.length === 0) loadDir('', $('ftree'), 0)
-  }
-
-  $('froot').textContent = (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
-  $('files').onclick = function () { setFiles($('files-panel').hidden) }
+  /* 右栏 dock 的开关与三个控制钮（dsh 的 .stripChrome：＋ / 全屏 / 收起）。 */
+  $('files').onclick = function () { setDock($('rightdock').hidden) }
+  $('dock-collapse').onclick = function () { setDock(false) }
+  $('dock-full').onclick = function () { setDockFull(!dockFull) }
+  $('dock-add').onclick = function (e) { e.stopPropagation(); openDockMenu() }
   $('more').onclick = function (e) { e.stopPropagation(); openHeaderMenu() }
   $('accesschip').onclick = function (e) { e.stopPropagation(); toggleAccessMenu() }
   loadEnvProfile() // 启动环境那一档（/settings 的 profile）：会话没改过时芯片显示它
@@ -6117,13 +6575,16 @@ export const UI_JS = `(function () {
     if (!hm.hidden && !(e.target instanceof Node && (hm.contains(e.target) || $('more').contains(e.target)))) {
       hm.hidden = true; $('more').setAttribute('aria-expanded', 'false')
     }
+    var dm = $('dockmenu')
+    if (!dm.hidden && !(e.target instanceof Node && (dm.contains(e.target) || $('dock-add').contains(e.target)))) {
+      dm.hidden = true; $('dock-add').setAttribute('aria-expanded', 'false')
+    }
     var box = $('appmenu')
     if (box.hidden) return
     var t = e.target
     if (t instanceof Node && (box.contains(t) || $('openwith').contains(t))) return
     box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false')
   })
-  $('ffilter').oninput = scheduleSearch
   $('show-archived').onclick = function () {
     showArchived = !showArchived
     // 图标钮没有文字 ⇒ 状态的文字线索走 aria-label / title（判据钉住这一对），aria-pressed 仍表按压态。
@@ -6133,13 +6594,13 @@ export const UI_JS = `(function () {
     $('show-archived').title = 标签 + '（归档只是从列表里收起来，文件不动）'
     loadSessions()
   }
-  $('files-close').onclick = function () { setFiles(false) }
-  setupFilesResize()
+  setupDockResize()
   try {
-    var 存的宽 = parseInt(localStorage.getItem('daluo.filesW') || '', 10)
-    if (存的宽 > 0) applyFilesWidth(clampFilesWidth(存的宽, window.innerWidth))
+    var 存的宽 = parseInt(localStorage.getItem('daluo.dockW') || '', 10)
+    if (存的宽 > 0) applyDockWidth(clampDockWidth(存的宽, window.innerWidth))
   } catch (e) { /* 隐私模式等 */ }
-  if (localStorage.getItem('daluo.files') === '1') setFiles(true)
+  if (localStorage.getItem('daluo.dock') === '1') setDock(true)
+  if (localStorage.getItem('daluo.dockFull') === '1') setDockFull(true)
   $('attach').onclick = function () { $('file-input').click() }
   $('file-input').onchange = function (e) {
     var files = Array.from(e.target.files || [])
