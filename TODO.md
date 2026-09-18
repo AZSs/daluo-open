@@ -2774,3 +2774,16 @@ ZCode 那一栏是它自己的产品形态 ⇒ 这一片不是「对齐 dsh」�
 - **诊断出一条测试自己的坑**：发中断信号前必须等 `sleep` 真的 fork 出来（看到 `echo` 的输出不算），
   否则信号打在 shell 上、sleep 照常跑满 ⇒ 表现成「中断没反应」。
 - **仍然做不到**（要真 PTY）：TUI、行编辑、`isatty` 类程序自己关色（活体里 `git status --short` 不带色）。
+
+## 侧栏段头搜索收进头里 + 别的根改成项目行（对齐 dsh ui-workspace，2026-09-18）（`528ccd0`）
+
+dsh 的 `ui-workspace` 填 `sidebar.workspaces`（整个侧栏主体就是工作区浏览器）。这一片补两处形态差：
+
+- **搜索收进段头**（dsh `.searchSlot`）：一枚 28px 图标 → 点了原地展开成输入框（吃掉整行），标签与动作簇
+  各收成 0 宽 + `visibility:hidden` + `pointer-events:none`；Esc 或失焦且空着收回。改前是常显一整行（原型那套）。
+- **别的根 = 项目行**（dsh `.projectRow` 34px/圆角 8/0 8px/gap 6 + 文件夹字形 + 名字 + 计数）：点它就是
+  **切根**（原来是一行 11px 注解 + 「只读」说明——那是另一个口径）；「目录不在了」这种事实仍留着。
+- 判据：metrics 三条翻面加严 + **死样式门抓到** `.searchBox`/`.searchIcon`/`.wsgroup-head` 三条随形态退场（已删）。
+- 活体：段头 36px、图标 28×28、展开吃掉整行（焦点进输入框、aria-expanded=true）、Esc 收起；三个项目行、
+  侧栏无「只读」字样（`shots/60`）。
+- `npm run check` = 2442；决策记在 `spec/web-ui.md` 决策 59。
