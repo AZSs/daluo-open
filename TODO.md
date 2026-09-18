@@ -2886,3 +2886,40 @@ dsh 的 `ui-workspace` 填 `sidebar.workspaces`（整个侧栏主体就是工作
 - 判据：`ui-dsh-metrics` 2 条（回放 + 接线，含 2 条变异）+ `serve` 2 条（真跑 + fail loud，
   变异：删掉接线即红）+ `project` 2 条（纯函数 + 真跑 `/tmp` 根，变异：`tempRoots` 去掉 `/tmp` 即红）。
   `npm run check` = **2464 passed / 7 skipped**（另 1 文件按平台跳过）。
+
+## computer use：上游已支持（0.1.6-alpha.2），我们补了共同前置那件（2026-09-18）
+
+**取源复核先说清**：手上那份 `.scratch/dsh-latest` 快照是 **9-10** 的，里面**没有** computer use
+（`computer_use`/`computer-use` 零命中）——功能是 9-10 到 9-17 之间加的；`git fetch --depth 1`
+拉到 **9-17 的 `ddefc45f`（0.1.6-alpha.2）** 才看见（78 个文件命中）。**快照旧了，不是「上游没做」。**
+
+- **上游形状**（`docs/subsystems/computer-use.md` + 决策记录 2026-09-12）：不是自己实现桌面控制，
+  而是「**能力接缝 + 挂一个驱动**」——`ctx.computerUse.register(name)` **只占一个提供方位**（重复注册即失败），
+  接缝里**没有**任何桌面操作方法/动作类型/selector（工具与指引全归提供方）。两个提供方都 experimental、
+  都不缺省开：`cua-driver-mcp`（**已安装的可执行文件**经 MCP）与 `cua-driver-native`（npm 原生 SDK 进程内）。
+  截图门槛写得很直白：**「截图还需要附件存储 + 一条声明支持图像输入的模型路由」**，给不了就**回一条诊断**。
+- **本机实测**（`@trycua/cua-driver@0.28.2` 装到 `/tmp` 只做发现）：npm 上**只有原生 SDK**——
+  `listToolsJson()`（JSON 工具目录）+ `callTool(name, argsJson)`（泛化调用）+ 39 个 typed 方法
+  （`getDesktopState`/`listWindows`/`click`/`hotkey`…），**没有 bin/CLI** ⇒ 上游那条 MCP 路要用户
+  **另装 Rust CLI**（不在 npm）；原生路我们只差「把 `listToolsJson()` 包成 `Tool[]`」一层。
+  权限探测（只读、**没有请求**）：`{accessibility:false, screenRecording:false}` ⇒ **本机两个系统权限都没给**。
+  问权限会弹系统框、截图/输入会碰用户桌面 ⇒ **这两件停下等用户授权**（本轮没建会话、没截图、没输入）。
+- **本片落地的一件（共同前置）**：`spec/mcp-client.md` 决策 6 那句「image/其它 → **忽略并注明**」
+  从 C2 起只是**承诺**，实现里只有 `filter(type==='text')` ⇒ 截图/音频/资源块**一个字节都不说地丢掉**，
+  「只有图的调用」回给模型四个字 `(无输出)`（computer use 这类 server 上等于工具全瞎）。
+  现落 `core/src/mcp/blocks.ts`：image → **落盘**（`<cwd>/.daluo/tool-results/mcp-images`，cwd 内 ⇒ policy 放行、
+  `.daluo/` 已 gitignore）+ 说明行（类型/体积/路径，并**如实写「本版本不把图给模型看」**，不许写成「见截图」）；
+  audio/resource/未知 → 点名类型与条数；上限「4 张 / 8MB（每次调用）」是**本仓的选择**，超限照样点名并说清原因。
+- 判据 5 条（真 spawn 假 MCP server，形状取自上游结果契约：text+image / 只有图 / audio+resource / 空 / 超限）：
+  其中最硬的一条是**落盘字节与 server 发的 base64 md5 一致 + PNG 魔数**（不是「打印了个路径」就算过）；
+  另有「不许退化成 `(无输出)`」与「没目录时不许凭空写文件」。**变异**：退回只取 text ⇒ 三条红（正是修复前那副样子）。
+  `npm run check` = **2469 passed / 7 skipped**。
+- **留给用户拍板的四件**（我没动，见 `spec/mcp-client.md` 演进节的表）：
+  ① **图像分片进模型**（`ChatMessage` 只有 string / 无 attachment store）——不接这层，模型就看不到截图，
+     只能靠 AX 树与 element token 文本操作；
+  ② **权限门**：MCP 工具现在**完全不受 policy 档位约束**（那条「有意」的理由是「副作用在远端」，
+     而 computer use 的副作用**就在本机**）⇒ 桌面控制目前无闸；
+  ③ **指引通道**（上游那段「先取快照 / 优先后台投递 / 拒绝不许自动前台重试 / 动作后必须核验」是能力的一部分，
+     我们的插件层贡献不了新 capability 指引）；
+  ④ **原生 vs MCP**（原生 = 加 `@trycua/cua-driver` 原生依赖 + provider，门槛最低；MCP = 要另装 CLI）
+     以及**唯一提供方**那条接缝。

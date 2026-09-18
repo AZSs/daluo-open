@@ -22,8 +22,18 @@ export interface McpAssemblyHandle {
  * 坏 item/连接失败 → warn + 跳过该 server，**不杀全**（多 server 语义）；
  * 零成功/未配置 → undefined（特性关）。生命周期归调用方（会话级/单发）。
  */
+export interface McpAssemblyOptions {
+  /**
+   * 非文本内容块（截图）落盘目录。装配方传 `<cwd>/.daluo/tool-results/mcp-images`——
+   * **在 cwd 内**（policy 的路径门放行 ⇒ agent 自己能读到、用户也能在图里打开），
+   * 且 `.daluo/` 已被 gitignore（产物不进库）。
+   */
+  artifactDir?: string | undefined
+}
+
 export async function mcpAssemblyFromEnv(
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+  opts?: McpAssemblyOptions,
 ): Promise<McpAssemblyHandle | undefined> {
   const parsed = parseMcpServersEnv(env)
   if (!parsed) {
@@ -38,7 +48,7 @@ export async function mcpAssemblyFromEnv(
   const results = await Promise.all(
     parsed.servers.map(async (cfg: McpEnvServer) => {
       try {
-        return { cfg, handle: await connectMcpServer(cfg) }
+        return { cfg, handle: await connectMcpServer({ ...cfg, ...(opts?.artifactDir === undefined ? {} : { artifactDir: opts.artifactDir }) }) }
       } catch (err) {
         console.warn(`DALUO_MCP_SERVERS server '${cfg.serverName}' 连接失败：${err instanceof Error ? err.message : String(err)}（跳过该 server）`)
         return { cfg, handle: undefined }

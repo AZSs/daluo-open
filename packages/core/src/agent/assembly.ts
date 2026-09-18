@@ -11,6 +11,8 @@
  * 未配 env → 对应能力不挂（零回归）。生命周期归调用方（run 单发 finally close、chat/tui 会话级、
  * MCP server 退出时 close）。
  */
+import { join } from 'node:path'
+
 import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
 import { recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
@@ -21,7 +23,7 @@ import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
-import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf } from '../session/project-paths.ts'
+import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 
 export interface ToolAssembly {
   tools: Tool[]
@@ -69,7 +71,10 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   const lsp = lspConfigs && lspConfigs.length > 0 ? createLspAssembly(lspConfigs) : undefined
 
   // MCP 多 server（spec/mcp-client.md 演进）
-  const mcp = (input.enableMcp ?? true) ? await mcpAssemblyFromEnv(env) : undefined
+  // 截图这类非文本块的落盘目录：`<cwd>/.daluo/tool-results/mcp-images`（spec/mcp-client.md 决策 6 演进）
+  const mcp = (input.enableMcp ?? true)
+    ? await mcpAssemblyFromEnv(env, { artifactDir: join(toolResultsDirOf(cwd), 'mcp-images') })
+    : undefined
 
   // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
   const sessionIndex = (input.enableSessionIndex ?? true) ? resolveSessionIndex(cwd, env) : undefined
