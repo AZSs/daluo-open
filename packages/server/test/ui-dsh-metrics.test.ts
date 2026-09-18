@@ -1835,7 +1835,10 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     // 标题超宽尾 16px 渐隐（dsh TabTitle 的 data-dockkit-tab-clipped）
     const clip = ruleIn(css, '.docktabtitle[data-clipped]')
     expect(clip).toContain('mask-image')
-    expect(UI_JS, '是否渐隐量的是真宽度（布局后跑）').toContain('if (n.scrollWidth > n.clientWidth) n.setAttribute(\'data-clipped\', \'\')')
+    // 是否渐隐量的是真宽度（布局后跑）；容差**一个整像素**与上游 TabTitle 的 markClipped 同款
+    expect(UI_JS, '渐隐判定量真宽度 + 1px 容差').toContain('if (n.scrollWidth > n.clientWidth + 1) n.setAttribute(\'data-clipped\', \'\')')
+    expect(UI_JS, '芯片标题带类型字形（上游 FilesTitle 就是 folder 图标 + 标签）').toContain('var glyph = dockKindGlyph(tab.kind, 16)')
+    expect(UI_JS, '每个类型各自的字形（不是一律文件夹）').toContain("if (kind === 'terminal')")
   })
 
   it('★ 关闭钮不在流里（20px 圆、悬停或当前才现）；唯一不可关的标签是「标签」不是「选择」', () => {
@@ -2240,5 +2243,40 @@ describe('后台任务浮层（spec/web-jobs.md）', () => {
       const core = new Function(`${mutated}\nreturn { taskStatusLabel: taskStatusLabel }`)() as { taskStatusLabel: (s: string) => string }
       expect(core.taskStatusLabel('running'), '变异后运行中的行没有词 ⇒ 原判据会红').toBe('')
     })
+  })
+})
+
+/**
+ * 与 dsh 并排看出来的几处样式差（2026-09-18，用户给的真 dsh 截图当对照物）。
+ * 取源：`ui-reference/src/client/locales.ts` 的 time.* 六档、`ui-sidebar-files/src/client/FilesTitle.tsx`
+ * 的「图标 + 标签」芯片标题、`ui-dockkit` 的 TabTitle 裁剪容差。
+ */
+describe('与 dsh 并排的样式差（时间读法 / 芯片字形）', () => {
+  it('★ 相对时间是中文阶梯：刚刚 / N分钟 / N小时 / N天 / N个月 / N年（改前是 4h / 1d）', () => {
+    const start = UI_JS.indexOf('/* age-core:start')
+    const end = UI_JS.indexOf('/* age-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { age: age }`)() as { age: (ms: number) => string }
+    const now = Date.now()
+    const ago = (ms: number): string => core.age(now - ms)
+    expect(ago(30_000), '不到一分半：刚刚').toBe('刚刚')
+    expect(ago(8 * 60_000)).toBe('8分钟')
+    expect(ago(5 * 3600_000)).toBe('5小时')
+    expect(ago(2 * 86400_000)).toBe('2天')
+    expect(ago(70 * 86400_000)).toBe('2个月')
+    expect(ago(400 * 86400_000)).toBe('1年')
+    // 反面：不许再出现拉丁短单位（那正是「并排看不像」的地方）
+    for (const v of ['8分钟', '5小时', '2天', '2个月', '1年']) {
+      expect(v, '中文档位里不许混进 h/d/mo').not.toMatch(/[hd]|mo/)
+    }
+  })
+
+  it('★ 芯片标题带类型字形；每个类型各自的图（不是一律文件夹）', () => {
+    expect(UI_JS).toContain('var glyph = dockKindGlyph(tab.kind, 16)')
+    expect(UI_JS, '终端有自己的字形').toContain("if (kind === 'terminal')")
+    expect(UI_JS, '变更/改动有自己的字形').toContain("if (kind === 'git' || kind === 'diff')")
+    expect(UI_JS, '引导页那枚罗盘').toContain("if (kind === 'guide') return compassGlyph(size)")
+    // 引导卡：三张卡各自 26px 图标（活体量的：71px 高 × 3）
+    expect(UI_JS).toContain('icon.appendChild(dockKindGlyph(k.kind, size))')
   })
 })

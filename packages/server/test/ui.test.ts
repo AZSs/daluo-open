@@ -1871,7 +1871,10 @@ describe('收起侧栏 = 折成 56px rail（2026-09-17 用户实测：收起后�
     expect(html, '设置行也成方块').toContain('aside.collapsed .panelRow{width:36px;height:36px;padding:0;justify-content:center}')
     expect(html, '设置文字退场').toContain('aside.collapsed .panelRow>span{display:none}')
     // 标记：文字得包起来才藏得掉（裸文本没法只藏一半）
-    expect(html, '新会话的 ＋ 与文字分成两截').toContain('<button class="newSession" id="new-session">＋<span class="nslabel">新会话</span></button>')
+    // 2026-09-18 翻面：＋ 进了一枚 20px 的圈（对齐 dsh 的按钮形态），文字仍在同一个 span 里可整体退场
+    expect(html, '新会话：圈里的 ＋ + 文字（两截各自可退场）').toContain('class="nsicon"')
+    expect(html).toContain('<span class="nslabel">新会话</span>')
+    expect(html, '圈 20px 见方 + 圆').toContain('.nsicon{display:grid;flex:none;place-items:center;width:20px;height:20px;border:1px solid var(--daluo-alias-border-l3);border-radius:50%')
     // 会话区仍是「收起就不画」（这一条原来就有，别被 rail 改回去）
     expect(html).toContain('aside.collapsed .regionArea{display:none}')
     expect(UI_JS, '收起是把 class 打进 aside（不是内联样式）').toContain("document.querySelector('aside').className = off ? 'collapsed' : ''")
