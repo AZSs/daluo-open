@@ -128,7 +128,8 @@ describe('tool 循环', () => {
     // 日志含 created/user/assistant(tool-call)/tool/result/assistant(text)
     const log = await EventLog.restore(logFile)
     const types = log.snapshot().map((e) => e.type)
-    expect(types).toEqual(['session/created', 'message/user', 'message/assistant', 'tool/result', 'message/assistant'])
+    // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
+    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'message/assistant', 'tool/result', 'message/assistant'])
     // fold 态 toolCalls 有结果
     expect(log.state.toolCalls.get('call_1')?.output).toBe('SECRET_CONTENT')
     await decision.fiber.dispose()

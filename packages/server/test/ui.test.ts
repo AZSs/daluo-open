@@ -1876,3 +1876,26 @@ describe('上下文用量芯片（对齐清单第 3 项，2026-09-17）', () => 
     expect(UI_JS).toContain("chip.title = '最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)")
   })
 })
+
+describe('System prompt 开关（对齐清单第 4 项，2026-09-17）', () => {
+  const html = uiHtml('', '')
+
+  it('★ 内容从事件来（不是重算）、对话顶部一行、折叠态一行字、不画对话行', () => {
+    expect(UI_JS, '状态与渲染函数在').toContain('function renderSysPrompt()')
+    expect(UI_JS, '内容取事件的 content（**这一轮真的发出去的那一份**）').toContain("sysPrompt = typeof ev.content === 'string' ? ev.content : null")
+    expect(UI_JS, '插在对话**顶部**（dsh 的位置）').toContain('stream.insertBefore(box, stream.firstChild)')
+    expect(UI_JS, '折叠态一行 + aria-expanded').toContain("head.setAttribute('aria-expanded', sysOpen ? 'true' : 'false')")
+    expect(UI_JS, '展开才画全文').toContain("if (sysOpen) box.appendChild(el('pre', 'spbody', sysPrompt))")
+    expect(UI_JS, '元信息如实说来源与长度').toContain("'这一轮真的发出去的那一份 · ' + sysPrompt.length + ' 字符'")
+    // **不画对话行**（与反馈同一课）：它是元数据，只在那个开关里呈现
+    const at = UI_JS.indexOf("if (ev.type === 'prompt/system')")
+    expect(at).toBeGreaterThan(0)
+    expect(UI_JS.slice(at, at + 260), '分支里直接 return（不落到 addSeq 那行）').toContain('return')
+    // 换会话复位（开关收起、内容清空；内容由事件重放填回）
+    expect(UI_JS, '复位里清掉').toContain('sysPrompt = null; sysOpen = false; renderSysPrompt()')
+    // 样式：顶部一行 + 展开的等宽全文
+    expect(html).toContain('.sysprompt{max-width:var(--daluo-chat-content-width)')
+    expect(html).toContain('.spbody{margin:6px 0 0;padding:10px 12px;max-height:420px')
+    expect(html, '正文走等宽字体').toContain('font:12px/1.6 var(--daluo-font-family-code)')
+  })
+})

@@ -110,6 +110,20 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           model: llm.model,
         },
       })
+      // 把**这一轮真正发出去的 system** 记一笔（spec/web-ui.md 决策 49）：
+      // 页面要显示的就该是真的那一份，而不是服务端"按同样输入再算一遍"（那是第二真相，会漂）。
+      // **与上一条不同才记**：同一次 run 里工具集/模型一般不变，逐轮记会把日志灌成几 KB × N 轮。
+      const 上一条 = (() => {
+        const evs = log.snapshot()
+        for (let i = evs.length - 1; i >= 0; i -= 1) {
+          const e = evs[i] as { type?: string; content?: string }
+          if (e.type === 'prompt/system') return typeof e.content === 'string' ? e.content : undefined
+        }
+        return undefined
+      })()
+      if (上一条 !== systemContent) {
+        await log.append({ sessionId, seq: log.snapshot().length + 1, ts: new Date().toISOString(), type: 'prompt/system', content: systemContent })
+      }
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       let tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       // kick 轮（spec/plan-mode.md 演进节）：**收走探索工具**——只留 concludesTurn 的工具（exit_plan_mode），

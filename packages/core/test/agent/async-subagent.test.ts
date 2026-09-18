@@ -155,7 +155,8 @@ describe('stop 真 abort 的底层链路（signal 贯穿 AgentRunner → request
       expect(result.reply).toBe('')
       const log = await (await import('../../src/session/event-log.ts')).EventLog.restore(logFile)
       const types = log.snapshot().map((e) => e.type)
-      expect(types).toEqual(['session/created', 'message/user'])
+      // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）；**没有错误事件**这条没变
+      expect(types).toEqual(['session/created', 'message/user', 'prompt/system'])
       await decision.fiber.dispose()
     } finally {
       await rm(dir, { recursive: true, force: true })

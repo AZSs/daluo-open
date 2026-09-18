@@ -162,7 +162,8 @@ describe('AgentRunner enableSubagent E2E', () => {
     const log = await EventLog.restore(logFile)
     const types = log.snapshot().map((e) => e.type)
     expect(types).toEqual([
-      'session/created', 'message/user', 'message/assistant',
+      // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
+      'session/created', 'message/user', 'prompt/system', 'message/assistant',
       'subagent/start', 'subagent/report', 'tool/result', 'message/assistant',
     ])
     const start = log.snapshot().find((e) => e.type === 'subagent/start')

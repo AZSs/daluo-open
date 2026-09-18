@@ -384,6 +384,10 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       for (const id of event.shadowedToolCallIds) state.toolCalls.delete(id)
       return state
     }
+    case 'prompt/system':
+      // 这一轮真正发出去的 system（spec/web-ui.md 决策 49）：**元数据，不进 messages 投影**——
+      // 它不是对话内容，页面从事件里取它显示（页面的那个开关）。
+      return state
     case 'subagent/start':
     case 'subagent/report':
     case 'verify/verdict':

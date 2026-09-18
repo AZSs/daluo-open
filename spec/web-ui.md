@@ -1379,6 +1379,33 @@ dsh 的 composer 右侧有一枚 `7% of context used`。我们照样做，**但�
 **静默丢掉**（schema 要字符串）。页面侧永远写字符串，所以正路不受影响；但"手改配置写错类型不吭声"
 值得单独一笔（fail-soft 的代价）。
 
+### 决策 49：System prompt 开关——**显示真发出去的那一份**（对齐清单第 4 项，2026-09-17）
+
+dsh 的对话顶部有一枚 `System prompt`。照做，但**内容从哪来**是这一片唯一要紧的选择：
+
+- **不做服务端重算**：按"同样输入再算一遍"得到的是**第二真相**——工具在场情况、模型、
+  plan 开关、extraSystem 任一处不同就会漂，而用户看的正是它。**改为落事件** `prompt/system`
+  （新增契约成员）：`request-step` 装配完就把 `systemContent` 记一笔——**那就是发给模型的那一份，逐字相等**
+  （判据直接比对 mock LLM 收到的 system 与事件里的 content）。dsh 也是这么做的（它的轨迹每轮一条
+  `SYSTEM Initial System Prompt`）。
+- **只在变化时记**：同一次 run 里工具集/模型一般不变，逐轮记会把日志灌成 `几 KB × N 轮`。
+  实现 = 与日志里最后一条 `prompt/system` 比内容（同进程跨 run 也生效；换模型 ⇒ env.model 变了 ⇒ 再记一条）。
+- **不进 messages**（fold no-op）：它不是对话内容，页面从事件里取来显示。
+- 页面：对话**顶部**一行（dsh 的位置）——折叠态一行字 + 元信息（`这一轮真的发出去的那一份 · N 字符`），
+  点开是等宽全文（可滚 420px 上限）；**不画对话行**（同反馈那一课）；换会话复位（内容由重放填回）。
+
+判据：schema（content 必填）+ fold（no-op）+ **真跑两条**（记的就是发出去的那份 / 只在变化时记）
++ 页面 1 条；**变异 9/9 转红**（逐轮记 / 干脆不记 / 记空串 / fold 塞进 messages / schema 不要求 content /
+开关不取事件 / 插到底部 / 展开态不折叠 / 换会话复位）。
+**翻面 6 处**：既有判据有六条断言「事件类型序列 / seq 连续」，契约多一个成员就得跟着改——全部改成
+**显式列出 `prompt/system`**（顺序是 `created → user → prompt/system → assistant`：user 由 runner 先落，
+system 在 request step 装配时记），而不是过滤掉它。另有一条我写的断言被 **tsc** 判为恒真
+（`messages` 的类型只有 user/assistant 两种角色，`m.role === 'system'` 无重叠）——删掉，深比较才是真判据。
+
+`npm run check` = **2343 passed**。活体：真跑一句（新会话 `s-1789692647108`）⇒ 事件序列
+`created → user → prompt/system → assistant`，记下 7,480 字符、开头就是真装配出来的
+`你是 daluo（大罗）编程 agent…`；页面顶部出现折叠态一行，点开是同一份全文。截图 `shots/{48,49}`。
+
 ### 未对齐清单（2026-09-17 全量登记，按三态）
 
 用户口径：「没被记成『不做』的、还没对齐的，**全部列进 spec 和 TODO 并实现**」。
