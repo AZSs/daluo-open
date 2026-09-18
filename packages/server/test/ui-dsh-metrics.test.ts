@@ -2091,11 +2091,14 @@ describe('终端面板：终端面的 token 与两条呈现规则', () => {
     expect(html).toContain('<template id="tpl-terminal">')
     expect(UI_JS, '开会话').toContain("termPost('/terminal', {})")
     expect(UI_JS, '增量走 SSE（与 /events /live 同族）').toContain("new EventSource('/terminal/events?id=' + encodeURIComponent(made.termId))")
-    expect(UI_JS, '首帧快照整段覆盖（重连幂等，不叠两份）').toContain("made.out.textContent = String(frame.text || '')")
+    expect(UI_JS, '首帧快照整段覆盖（重连幂等）：清空后**走同一条绘制路**重画（直接赋值会把 ANSI 当文本画出来）').toContain(
+      "made.out.textContent = ''\n          made.buf = ''\n          made.live = null\n          termAppend(made, String(frame.text || ''))",
+    )
     expect(UI_JS, '写回去').toContain("termPost('/terminal/send', { id: made.termId, text: text })")
+    expect(UI_JS, '跑起来时光标先收掉（光标在输入行那一侧）').toContain('made.busy = true')
     expect(UI_JS, '管道没有回显 ⇒ 页面自己画那一行（落点就在 shell 的提示符之后）').toContain('termAppend(made, text + NL)')
     expect(UI_JS, '中断').toContain("termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' })")
-    expect(UI_JS, '清屏**只清这一页**').toContain("page.querySelector('.tclear').onclick = function () { made.out.textContent = '' }")
+    expect(UI_JS, '清屏**只清这一页**（连活行与缓冲一起复位）').toContain("page.querySelector('.tclear').onclick = function () { made.out.textContent = ''; made.buf = ''; made.live = null }")
     expect(UI_JS, '关这枚标签 = 收掉那个 shell（不留孤儿）').toContain("if (made.termId !== '') termPost('/terminal/close', { id: made.termId })")
     expect(UI_JS, '退出立刻画出来：输入禁用 + 重启钮').toContain("made.page.querySelector('.trestart').hidden = false")
     expect(UI_JS).toContain("made.input.disabled = true")
@@ -2279,5 +2282,54 @@ describe('与 dsh 并排的样式差（时间读法 / 芯片字形）', () => {
     expect(UI_JS, '引导页那枚罗盘').toContain("if (kind === 'guide') return compassGlyph(size)")
     // 引导卡：三张卡各自 26px 图标（活体量的：71px 高 × 3）
     expect(UI_JS).toContain('icon.appendChild(dockKindGlyph(k.kind, size))')
+  })
+})
+
+/**
+ * 真终端（spec/web-terminal.md 的「真终端」那一片；用户口径「终端要这种真实的哦」）。
+ *
+ * 三件：**颜色**（core 的 `terminal/ansi.ts` 逐段解出样式，页面按段上色）、
+ * **活行**（没换行的那一行要重画，进度条靠它）、**光标块**（不在跑命令时画）。
+ * 这一段是**生成区段**（`.scratch/dsh-style-port/port-ansi.mjs`）：源在 core，页面用内联副本，
+ * 判据第一条就钉「两边一致」——改 core 忘了重跑生成器，这条必红。
+ */
+describe('真终端：ANSI 上色 / 活行 / 光标（用户口径「要这种真实的」）', () => {
+  it('★ 生成区段与 core 源一致（用当前 core 剥类型后的产物逐字比对）', async () => {
+    const { execFileSync } = await import('node:child_process')
+    expect(() => execFileSync('node', ['.scratch/dsh-style-port/port-ansi.mjs', '--check'], { stdio: 'pipe' }), '生成区段漂了：跑一次生成器').not.toThrow()
+  })
+
+  it('★ 内联副本与 core 行为一致（同一批真字节，两边逐段相等）', async () => {
+    const coreAnsi = await import('../../core/src/terminal/ansi.ts')
+    const start = UI_JS.indexOf('/* ansi-core:start')
+    const end = UI_JS.indexOf('/* ansi-core:end */')
+    expect(start, '生成区段在').toBeGreaterThan(0)
+    const inline = new Function(`${UI_JS.slice(start, end)}\nreturn { ansiLines: ansiLines, hasSgr: hasSgr }`)() as {
+      ansiLines: (t: string) => unknown
+      hasSgr: (t: string) => boolean
+    }
+    const 真输入 = [
+      '\u001b[31mred\u001b[0m plain',
+      '50%\r100%',
+      '\u001b[38;5;196m256 色\u001b[0m',
+      'a\bX\u001b[K',
+      '\u001b[1;4m粗体下划线\u001b[22m\u001b[24m',
+      '中文宽字符\bY',
+    ]
+    for (const input of 真输入) {
+      expect(inline.ansiLines(input), `两边对同一条输入必须同解：${JSON.stringify(input)}`).toEqual(coreAnsi.ansiLines(input))
+      expect(inline.hasSgr(input)).toBe(coreAnsi.hasSgr(input))
+    }
+  })
+
+  it('★ 接线：按段上色 + 活行重画 + 空闲光标；段样式落到元素上', () => {
+    expect(UI_JS, '画的是段而不是整串文本').toContain('spans.forEach(function (span) { wrap.appendChild(termSpanEl(span)) })')
+    expect(UI_JS, '活行（没换行的那一行）单独一个元素，来料只重画它').toContain('function termRedrawLive(made)')
+    expect(UI_JS, '整行按 ANSI 解出来的行切（换行边界在流里）').toContain('made.buf.slice(0, cut).split(NL).forEach')
+    expect(UI_JS, '颜色落到元素上').toContain('node.style.color = style.fg')
+    expect(UI_JS, '背景/粗体/暗淡/斜体/下划线/删除线/隐藏都要认').toContain("node.style.visibility = 'hidden'")
+    expect(UI_JS, '空闲才画光标（跑命令时不画）').toContain("if (made.busy !== true) made.live.appendChild(el('span', 'tcursor', ' '))")
+    expect(ruleOf('.tcursor'), '光标是方块 + 闪烁').toContain('animation:tblink')
+    expect(css, '减少动效时不闪').toContain('@media (prefers-reduced-motion: reduce){.tcursor{animation:none}}')
   })
 })

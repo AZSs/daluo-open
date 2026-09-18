@@ -21,6 +21,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 
+import { cleanupShellLaunch, markerSnippet, prepareShellLaunch, type ShellDialect, type ShellLaunch } from './rc.ts'
 import { CONTROLLED_PROMPT, PROMPT_MARKER_PREFIX, SENTINEL_MARKER_PREFIX, TerminalSanitizer } from './sanitize.ts'
 
 /** 缺省值逐条对 dsh `terminal-bash/src/config.ts` 的 schema default（只列我们真用的）。 */
@@ -102,11 +103,11 @@ export interface TerminalLaunchSpec {
 }
 
 /**
- * 启动规格（纯函数）：**管道直连 `bash -i`**，不借 PTY。
+ * 启动规格（纯函数）：**管道直连你自己的 shell**，不借 PTY。
  * 实测依据（2026-09-18，本机 macOS）：`/usr/bin/script -q /dev/null bash -c '…exec bash -i'`
  * 在 `stdio: pipe` 下立刻退出 —— `script: tcgetattr/ioctl: Operation not supported on socket`；
- * 而 `bash --noprofile --norc -i` 直连管道时，命令输出、提示符（stderr）、提示符标记（`ESC ] 133;D;`）
- * 一个不少。没有 PTY 就没有行回显与 TUI——这两件都不在行式契约里（页面自己画输入行）。
+ * 而 `bash -i` 直连管道时，命令输出、提示符（stderr）、提示符标记（`ESC ] 133;D;`）一个不少。
+ * 没有 PTY 就没有 TUI 与行编辑——那两件要真 PTY（原生依赖），见 spec 的「仍未做」。
  */
 export function terminalLaunchSpec(input: { shell: string; shellArgs: string[] }): TerminalLaunchSpec {
   return { command: input.shell, args: input.shellArgs, pty: false }
@@ -118,9 +119,14 @@ export function terminalLaunchSpec(input: { shell: string; shellArgs: string[] }
  * `133;D;` 的语义一致（iTerm2 的 prompt-end 标记）。
  * `TERM=dumb` 是我们加的：行式渲染器会把颜色/光标序列全摘掉，让程序照屏宽排版反而是白费。
  */
+/**
+ * 进程环境（宿主 env + 额外变量 + 行列）。
+ * **不再设 PS1/PROMPT_COMMAND/TERM**（2026-09-18「真终端」那一片）：提示符与就绪标记归
+ * prepareShellLaunch 拼的 rc 管，TERM 走宿主透传——在这条路上再设一次就会跟用户的主题打架。
+ * 行列仍以 COLUMNS/LINES 导出（没有 PTY，只能 advisory）。
+ */
 export function controlledTerminalEnv(input: {
   base: Record<string, string | undefined>
-  prompt?: string
   rows?: number
   cols?: number
   extra?: Record<string, string>
@@ -129,13 +135,6 @@ export function controlledTerminalEnv(input: {
   for (const [key, value] of Object.entries(input.base)) {
     if (typeof value === 'string') env[key] = value
   }
-  env.PS1 = input.prompt ?? CONTROLLED_PROMPT
-  env.PROMPT_COMMAND = `printf '\\033]${PROMPT_MARKER_PREFIX}\\007'`
-  env.TERM = 'dumb'
-  // macOS 自带的 bash 3.2 每次交互启动都往 stderr 吐三行「The default interactive shell is now zsh…」
-  // ——用户在面板里看到的第一屏就是它（原话把这三行贴回来了）。**实测**：设上这个变量，三行整个不出现
-  // （stderr 只剩提示符）。关它是为了「面板打开就是干净的提示符」，不是掩掉错误：真错误照常出来。
-  env.BASH_SILENCE_DEPRECATION_WARNING = '1'
   // 没有 PTY 可以设行列：导出这两个（愿意读的程序读得到；bash 的提示符折行不看它，如实记档）
   env.COLUMNS = String(input.rows === undefined ? TERMINAL_DEFAULTS.cols : input.cols ?? TERMINAL_DEFAULTS.cols)
   env.LINES = String(input.rows ?? TERMINAL_DEFAULTS.rows)
@@ -147,9 +146,12 @@ export function controlledTerminalEnv(input: {
 export interface TerminalSessionOptions {
   /** 会话 id（调用方给：日志与页面上都用它）。 */
   id: string
-  /** shell 可执行文件（缺省按平台解析，见 cli 的 defaultShell）。 */
-  shell: string
-  /** shell 参数（缺省 `--noprofile --norc -i`，上游同款）。 */
+  /**
+   * **显式指定 shell**（缺省用它自己的 `$SHELL`——面板是给用户用的，要他的提示符/主题）。
+   * 传了就按方言走（认 basename：zsh/bash）；判据也靠它注入受控 shell。
+   */
+  shell?: string
+  /** shell 参数（**缺省由启动规格给**：bash 走 rcfile 那套、zsh 走 `-i`）。 */
   shellArgs?: string[]
   /** 起始工作目录。 */
   cwd?: string
@@ -166,12 +168,6 @@ export interface TerminalSessionOptions {
   disposeGraceMs?: number
 }
 
-/** dsh 的 bash 参数（`DEFAULT_BASH_ARGS`）：不读 profile/rc，提示符完全由我们给。 */
-export const TERMINAL_SHELL_ARGS = ['--noprofile', '--norc', '-i']
-
-/** 启动头一条命令：关 job control（组信号才打得到前台命令）+ 合并 stderr 到 stdout（顺序才有保证）。 */
-export const STARTUP_PROLOGUE = 'set +m; exec 2>&1\n'
-
 /**
  * 哨兵命令：`send` 送完用户的字之后再送它，**它跑完 = 用户的命令跑完**。
  * 为什么不能只认提示符（实测踩了两次）：交互式 bash 会把我们写进去的那一行**回显在提示符那一行里**
@@ -185,8 +181,8 @@ export const SEND_SENTINEL = `printf '\\033]${SENTINEL_MARKER_PREFIX}\\007'\n`
 /** 解析后的会话参数（缺省已填）。 */
 interface ResolvedTerminalOptions {
   id: string
-  shell: string
-  shellArgs: string[]
+  shell?: string
+  shellArgs?: string[]
   cwd?: string
   env: Record<string, string>
   rows: number
@@ -263,6 +259,9 @@ export class TerminalSession {
   private readonly listeners = new Set<(chunk: { text: string; prompt: boolean }) => void>()
   private readonly exitListeners = new Set<(status: TerminalSessionStatus) => void>()
   private child: ChildProcess | null = null
+  /** 这次的启动规格（收尾时删临时 rc 目录）。 */
+  private launch: ShellLaunch | null = null
+  private dialect: ShellDialect = 'bash'
   private state: TerminalSessionStatus = { kind: 'running' }
   private closed = false
   private lastOutputAt = 0
@@ -276,8 +275,8 @@ export class TerminalSession {
     this.id = options.id
     this.options = {
       id: options.id,
-      shell: options.shell,
-      shellArgs: options.shellArgs ?? TERMINAL_SHELL_ARGS,
+      ...(options.shell === undefined ? {} : { shell: options.shell }),
+      ...(options.shellArgs === undefined ? {} : { shellArgs: options.shellArgs }),
       rows: options.rows ?? TERMINAL_DEFAULTS.rows,
       cols: options.cols ?? TERMINAL_DEFAULTS.cols,
       scrollbackLines: options.scrollbackLines ?? TERMINAL_DEFAULTS.scrollbackLines,
@@ -297,73 +296,51 @@ export class TerminalSession {
   /** 起进程 + 等到就绪（或超时/退出）→ 返回会话（`motd` 已就位）。 */
   static async create(options: TerminalSessionOptions): Promise<TerminalSession> {
     const session = new TerminalSession(options)
-    session.start()
+    await session.start()
     await session.awaitReady()
-    // `set +m` 那次写也会带一个提示符标记：**先把它消化掉**再交出会话，
-    // 否则它会在下一条命令之前到达，把那次 send 提前判成「就绪」（实测踩到过）。
-    await session.quiesce(STARTUP_PROLOGUE)
-    // 那条注入命令也会打印一个提示符 ⇒ 面板首屏会出现「daluo> daluo>」（用户把这两行贴回来过：
-    // 看着像坏掉的终端）。收成**一个**（首屏就该是一个等着输入的提示符），别的输出一律留着。
+    // 首屏：**他自己的提示符**（颜色/主题都在），不做任何注入 ⇒ 不会有第二个提示符。
+    // 仍留一道「连着两个相同提示符就收一个」的兜底（他自己的 rc 里若自己也打一次提示符）。
     await session.trimDuplicatePrompts()
     session.motd = session.buffer.value()
     return session
   }
 
   /**
-   * 收掉启动注入留下的**重复提示符**，只留一个。
-   *
-   * 为什么是「留一个」而不是「全清」：首屏该是**一个等着输入的提示符**（真终端的样子）。
-   * 启动这条管道让它出现两次（第一次是 shell 自己的、第二次是注入命令的），用户把这两行贴回来过。
-   * 为什么先等一拍：标记（PROMPT_COMMAND 的 printf）与提示符正文（PS1）是**两次写**，
-   * 标记到了、正文可能还在路上——不等就会像第一版那样时灵时不灵（实测 3 次里 2 次没收到）。
-   * **只裁「连着重复的提示符」**：注入命令若吐了错误，错误行挡在中间，判定不成立，一个字都不吃。
+   * 收掉**连着重复的提示符行**，只留一个。
+   * 为什么留一个而不是全清：首屏该是「一个等着输入的行」。判定只在「最后两个非空行一模一样」时成立
+   * ——他自己的 rc 若打了两行相同提示符也收一个；若中间有别的内容（错误/欢迎语），一个字都不吃。
    */
   private async trimDuplicatePrompts(): Promise<void> {
-    const p = CONTROLLED_PROMPT.replace(/\s+$/, '') // 判定用：不带尾空格的提示符
     const deadline = Date.now() + 300
     while (Date.now() < deadline) {
-      if (this.buffer.value().replace(/\s+$/, '').endsWith(p)) break
+      if (this.buffer.value().trimEnd().length > 0) break
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
-    const tail = this.buffer.value().replace(/\s+$/, '')
-    // 「p p」连着两次 ⇒ 留一个（把尾空格补回来，与 shell 自己的形态一致）
-    if (tail.endsWith(`${p} ${p}`)) this.buffer.reset(`${tail.slice(0, tail.length - p.length - 1)} `)
+    const lines = this.buffer.value().split('\n')
+    let last = lines.length - 1
+    while (last >= 0 && lines[last]!.trim() === '') last -= 1
+    if (last < 1) return
+    if (lines[last]!.trim() !== lines[last - 1]!.trim()) return
+    lines.splice(last, 1)
+    this.buffer.reset(lines.join('\n'))
   }
 
-  /**
-   * 写一条自己的命令并等它回到提示符（状态清零用；不抛，超时就按空闲算）。
-   * 目前只有启动头那条 {@link STARTUP_PROLOGUE} 走这里，两件事都有实测依据：
-   * ① `set +m` **关掉 job control**：交互式 bash 即使没有 tty 也会给前台命令另开一个进程组
-   *    （`ps` 里 `sleep 30` 的 PGID 就是它自己）⇒ `kill(-shellPid, SIGINT)` **够不着**它
-   *    （探针里 sleep 照样跑满 30s）。关掉之后前台命令留在 shell 的组里，组信号一击即中、
-   *    shell 本身还活着（实测：中断后下一条命令照常出输出）。代价如实记：没有 fg/bg 作业控制。
-   * ② `exec 2>&1` **把两个通道并成一个**：提示符/标记走 stderr、命令输出走 stdout，那是两条管道，
-   *    **到达顺序无保证**（实测 6 次里红 1 次：标记先到、line-10 还没到 ⇒ 就绪判定提前结）。
-   *    真终端本来也只有一条流，合并之后顺序由内核那条管道保证（实测：标记稳在全部输出之后）。
-   * **只准写一次**：这条命令也会留下一个提示符标记，所以必须等它回到提示符（quiesce）——
-   * 写两次就会多留一个标记在飞，把下一次 send 提前判成就绪（这个 flake 实测 6 次红 1 次，就是它）。
-   */
-  private async quiesce(command: string): Promise<void> {
-    if (this.state.kind !== 'running') return
-    const marker = new Promise<void>((resolve) => {
-      this.markerWait = resolve
-    })
-    const idle = new Promise<void>((resolve) => {
-      setTimeout(resolve, this.options.idleSilenceMs)
-    })
-    this.write(command)
-    const bounded = new Promise<void>((resolve) => {
-      setTimeout(resolve, this.options.timeoutMs)
-    })
-    await Promise.race([marker, idle, bounded])
-    this.markerWait = null
-  }
 
-  private start(): void {
-    const spec = terminalLaunchSpec({ shell: this.options.shell, shellArgs: this.options.shellArgs })
+  private async start(): Promise<void> {
+    // **用他自己的 shell + 拼出来的 rc**（spec/web-terminal.md「真终端」）：提示符/别名/主题都是他的，
+    // 我们只在他的 rc 之后挂钩子（就绪标记、关 job control、合并两条流）——**一条命令都不注入**
+    // （注入命令会多一个提示符，首屏就两个，用户贴回来过）。
+    const launch: ShellLaunch = await prepareShellLaunch({
+      env: { ...process.env, ...this.options.env },
+      ...(this.options.shell === undefined ? {} : { shell: this.options.shell }),
+      ...(this.options.shellArgs === undefined ? {} : { shellArgs: this.options.shellArgs }),
+    })
+    this.launch = launch
+    this.dialect = launch.dialect
+    const spec = terminalLaunchSpec({ shell: launch.shell, shellArgs: launch.args })
     const child = spawn(spec.command, spec.args, {
       ...(this.options.cwd === undefined ? {} : { cwd: this.options.cwd }),
-      env: controlledTerminalEnv({ base: process.env, rows: this.options.rows, cols: this.options.cols, extra: this.options.env }),
+      env: { ...controlledTerminalEnv({ base: process.env, rows: this.options.rows, cols: this.options.cols, extra: this.options.env }), ...launch.env },
       detached: true, // 独立进程组：SIGINT 能打到前台命令（含它的子进程）
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -451,6 +428,10 @@ export class TerminalSession {
   private waitForReadiness(timeoutMs?: number, sentinelAt?: number): Promise<TerminalWaitReason> {
     return new Promise<TerminalWaitReason>((resolve) => {
       let settled = false
+      // **从这一刻起算「安静」**：空闲那一档量的是「等的时候还有没有新输出」。
+      // 不重置就会拿上一次输出的年龄去判——`waitForPrompt()`（中断之后等提示符）当场踩到：
+      // 上一条命令的输出早就超过 idleSilenceMs 了，于是空闲档**抢在提示符标记之前**把等待结掉。
+      this.lastOutputAt = Date.now()
       const finish = (reason: TerminalWaitReason): void => {
         if (settled) return
         settled = true

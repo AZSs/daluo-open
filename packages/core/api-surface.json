@@ -2,11 +2,23 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 314,
+  "count": 324,
   "exports": [
     {
       "name": "AgentRunner",
       "kind": "both"
+    },
+    {
+      "name": "AnsiLine",
+      "kind": "type"
+    },
+    {
+      "name": "AnsiSpan",
+      "kind": "type"
+    },
+    {
+      "name": "AnsiStyle",
+      "kind": "type"
     },
     {
       "name": "AskQuestion",
@@ -601,6 +613,14 @@
       "kind": "type"
     },
     {
+      "name": "ShellDialect",
+      "kind": "type"
+    },
+    {
+      "name": "ShellLaunch",
+      "kind": "type"
+    },
+    {
       "name": "SkillCandidate",
       "kind": "type"
     },
@@ -654,10 +674,6 @@
     },
     {
       "name": "TERMINAL_DEFAULTS",
-      "kind": "value"
-    },
-    {
-      "name": "TERMINAL_SHELL_ARGS",
       "kind": "value"
     },
     {
@@ -873,6 +889,10 @@
       "kind": "value"
     },
     {
+      "name": "ansiLines",
+      "kind": "value"
+    },
+    {
       "name": "assembleDecisionContext",
       "kind": "value"
     },
@@ -894,6 +914,10 @@
     },
     {
       "name": "cleanTitleText",
+      "kind": "value"
+    },
+    {
+      "name": "cleanupShellLaunch",
       "kind": "value"
     },
     {
@@ -1049,6 +1073,10 @@
       "kind": "value"
     },
     {
+      "name": "hasSgr",
+      "kind": "value"
+    },
+    {
       "name": "htmlToText",
       "kind": "value"
     },
@@ -1082,6 +1110,10 @@
     },
     {
       "name": "makeNewSessionLogFile",
+      "kind": "value"
+    },
+    {
+      "name": "markerSnippet",
       "kind": "value"
     },
     {
@@ -1165,7 +1197,15 @@
       "kind": "value"
     },
     {
+      "name": "prepareShellLaunch",
+      "kind": "value"
+    },
+    {
       "name": "projectMemoryFile",
+      "kind": "value"
+    },
+    {
+      "name": "rcContent",
       "kind": "value"
     },
     {
