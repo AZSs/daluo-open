@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -75,6 +75,38 @@ async function withServer(
     await new Promise<void>((r) => server.close(() => r()))
   }
 }
+
+/**
+ * 会话文件名的唯一性（2026-09-18 由 `assembly-race` 用例当场抓到）：
+ * 两个并发 `/chat` 都没给 `logFile` ⇒ 派生名按毫秒算 ⇒ 同一毫秒的两次**撞名**、
+ * 两个会话共用一份日志，后写的撞上 EventLog 单写者校验（500「已被外部改动」）。
+ *
+ * **判据必须是确定性的**：并发那条是碰运气（我拿两条变异验过——把修复改回去，8 次里有时全绿），
+ * 所以这里直接验 `newLogFile` 的语义：**同一毫秒连续调用必须给不同名字**。
+ */
+describe('newLogFile：同毫秒不许撞名', () => {
+  it('★ 连续三次同 ts ⇒ 三个不同的名字（进程内占号，不靠 existsSync）', async () => {
+    const { newLogFile } = await import('../src/server.ts')
+    const dir = await tempDir()
+    const ts = 1_700_000_000_000
+    const names = [newLogFile(dir, ts), newLogFile(dir, ts), newLogFile(dir, ts)].map((p) => basename(p))
+    expect(new Set(names).size, `三次调用拿到重复名字：${names.join(', ')}`).toBe(3)
+    expect(names[0]).toBe(`s-${ts}.jsonl`)
+    expect(names[1]).toBe(`s-${ts}-2.jsonl`)
+    expect(names[2]).toBe(`s-${ts}-3.jsonl`)
+    // 不同毫秒各归各的（不互相挤后缀）
+    expect(basename(newLogFile(dir, ts + 1))).toBe(`s-${ts + 1}.jsonl`)
+  })
+
+  it('★ 磁盘上已存在同名 ⇒ 跳过它（跨进程也不重号）', async () => {
+    const { newLogFile } = await import('../src/server.ts')
+    const dir = await tempDir()
+    const ts = 1_700_000_000_999
+    await mkdir(join(dir, '.daluo', 'sessions'), { recursive: true })
+    await writeFile(join(dir, '.daluo', 'sessions', `s-${ts}.jsonl`), '')
+    expect(basename(newLogFile(dir, ts))).toBe(`s-${ts}-2.jsonl`)
+  })
+})
 
 describe('server HTTP 壳', () => {
   it('GET /health → 200 ok', async () => {

@@ -1406,6 +1406,49 @@ system 在 request step 装配时记），而不是过滤掉它。另有一条�
 `created → user → prompt/system → assistant`，记下 7,480 字符、开头就是真装配出来的
 `你是 daluo（大罗）编程 agent…`；页面顶部出现折叠态一行，点开是同一份全文。截图 `shots/{48,49}`。
 
+### 决策 50：宿主动作——「在文件管理器里显示工作区」+「用其他应用打开」（对齐清单第 5/6 项，2026-09-18）
+
+dsh 的会话头有 `Open workspace in Finder` 与 `Choose an app to open in`。我们是浏览器页面 + **本机服务**，
+所以这两件事由**服务端**做（载体不同、能力相同）。**逐字实读** dsh `packages/host/open-in-app/src/resolver.ts`，
+借它三条纪律 + 一条解耦：
+
+1. **detached + `stdio:'ignore'` + `unref`**：子进程活得比本进程久，不占管道。
+2. **环境擦洗**：`SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i`（**逐字借**）与 `DALUO_*` 一律不传
+   ——子进程拿到的是「用户自己点一下会拿到的东西」，不是这个进程的凭证。
+3. **argv 传参、永不过 shell**；应用名**只认 `GET /apps` 枚举过的那份清单**
+   （`open -a` 的参数不来自用户字符串 ⇒ 没有注入面；`X; rm -rf /` 这种名字直接 400）。
+4. **启动成功与进程退出解耦**（上游注释原文的理由：kitty / JetBrains 这类启动器会占前台直到窗口关掉）：
+   watch 窗口内还活着 = 成功（unref、不杀）；窗口内非 0 退出 / ENOENT = 失败并**把启动器原话带回去**。
+
+**面很窄是有意的**：`POST /open-external` 只对**活动工作区根**动作——**路径不来自请求体**
+（判据专门塞了一个 `path:/etc` 进去，断言被无视）；平台做不到 ⇒ **501 如实说**（不假装成功）；
+`GET /apps` 非 macOS 回空 + `supported:false`（不假装有清单）。
+`platform` 做成可注入的宿主事实——上游也是这么写的（`OpenInAppInternals.platform`：
+*Injectable platform facts for deterministic tests*），判据才能在一个平台上验到 linux 的 `xdg-open` 与 501 分支。
+
+判据：`open-external` 8 条（擦洗 / argv 元字符 / 清单枚举 / 解耦三态 / 路径不来自请求体 / 平台分支 /
+启动失败带原话）+ 页面 1 条 + 落点纯函数 2 组真数字；**变异 10/10 转红**。
+活体：点「显示工作区」⇒ Finder 里出现 **`changxi`**（正是当时的活动根）的窗口；
+点「用其他应用打开」⇒ 候选 98 条（Activity Monitor / AirPort Utility / Apifox…）。
+
+**这一片被活体抓出两个真 bug（都已修 + 补判据）**：
+① **那颗钮永远出不来**：`loadApps()` 的首屏调用写在文件前段，而 `var appList = null` 声明在后段的
+   `function loadApps` 旁边——`var` 只提升声明不提升赋值 ⇒ 首屏那刻它是 `undefined`，
+   而守卫写的是 `!== null`（为真）⇒ 直接 `return`，fetch 根本没发（探针证实）。
+   **同族教训**：`stopClock` 那次也是顺序问题。判据按「声明位置 < 调用位置」钉住。
+② **候选菜单渲染到屏幕外**：拿 `getBoundingClientRect()` 的**视口**坐标去设 `left/top`，
+   而 `left/top` 的参照物是**定位祖先** ⇒ 98 条候选整块跑到可视区右边。改成纯函数 `menuOffset()`
+   并配真数字判据。
+
+**顺带修一条产品级真竞态**（`assembly-race` 用例当场抓到）：`POST /chat` 不带 `logFile` 时文件名按
+`Date.now()` 派生 ⇒ **同一毫秒的两个请求撞名**、两个会话共用一份日志，后写的撞上 EventLog 单写者校验
+（500「已被外部改动」）。修法：`newLogFile` **进程内先占号**（`reservedLogNames`）+ 磁盘 `existsSync` 兜底，
+名字被占就往下找 `-2`、`-3`。**判据必须是确定性的**——那条并发用例是碰运气（8 次里红 1–2 次），
+所以另加两条直接验 `newLogFile` 语义的用例（同 ts 连调三次给三个名字 / 磁盘已存在就跳过）。
+
+**记档**：这次活体验收在 Finder 里打开了一个窗口（`changxi`）——那是这个功能本身的行为，我没有关它
+（关「所有 Finder 窗口」会影响用户自己开的窗口，不能顺手）。
+
 ### 未对齐清单（2026-09-17 全量登记，按三态）
 
 用户口径：「没被记成『不做』的、还没对齐的，**全部列进 spec 和 TODO 并实现**」。
