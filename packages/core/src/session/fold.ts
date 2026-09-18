@@ -120,6 +120,11 @@ export interface FoldedSession {
   title?: string
   /** 会话内模型（session/model-changed 最新值；缺省 undefined = 用配置默认）。 */
   model?: string
+  /**
+   * 会话内**权限档**（policy/profile 最新值；缺省 undefined = 用启动环境那一档）。
+   * 两个写者（用户芯片 / agent 的 escalate）写同一个事件；"只能升"约束在工具那一侧。
+   */
+  profile?: 'read-only' | 'workspace' | 'danger-full'
   /** 归档位（session/archived 最新值；缺省 false；compaction 不触碰）。 */
   archived: boolean
   /** fork 出生记录（随 `session/created` 一起来：源文件名 / 切割 seq / 源 sessionId）。 */
@@ -400,6 +405,12 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 关键：compaction 会 toolCalls.delete + messages 替换，但 todos 是 fold 自有字段、不被触碰——
       // 故「从 tool-call input 反推 todo」在压缩后会丢，只有这里的显式投影字段跨压缩存活。
       state.todos = event.todos
+      return state
+    case 'policy/profile':
+      // 会话内权限档（spec/policy.md 决策 9）：跨回合状态，fold 自有字段、不被 compaction 触碰。
+      // **last wins**：用户可双向切、agent 的 escalate 只能往高（那条约束在工具侧），
+      // 但两者写的是同一个事件 ⇒ 这里只认最后一条，不在这里做"只能升"的判断（那会是第二套规则）。
+      state.profile = event.profile
       return state
     case 'plan/mode':
       // 计划模式开关（spec/plan-mode.md）：跨回合状态，fold 自有字段、不被 compaction 触碰。

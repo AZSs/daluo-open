@@ -173,6 +173,9 @@ export interface DaluoServerOptions {
    * 权限档位（spec/policy.md）：**不传 = danger-full（全放行）**——那样连 ask 都不会发生，
    * 审批通道等于没有触发源。CLI 的 chat/run 读 `DALUO_PROFILE`；`daluo serve` 同源传进来
    * （补这道接线之前，serve 侧只有 danger-full，M2-12 的通路在产品入口上不可达）。
+   *
+   * **2026-09-18 起它是"缺省档"**：会话内可以切（`POST /session-profile` 落 `policy/profile` 事件，
+   * 用户双向、agent 的 escalate 只升）——会话有那个事件时以事件为准，没有才落到这一档。
    */
   profile?: PolicyProfile
   /** 可变档位读取（会话级 escalation，spec/agent-complete.md G4）：与 CLI 同款。 */
@@ -484,6 +487,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
+  /**
+   * **当前生效的会话权限档**（`undefined` = 用 `opts.profile` 那一档）。
+   * 每次 `/chat` 开头按**这个请求的会话日志**刷新（fold 的 `profile`）——
+   * 于是"谁在跑"决定用哪一档，而不是进程里某个全局状态（与 `llmRef` 同款的用时才读）。
+   * **边界如实说**：并发跑两个不同档的会话时它是"最后开跑的那个"（web 面一次跑一条，CLI 各自进程）。
+   */
+  let effectiveProfile: PolicyProfile | undefined
+
   /** 宿主平台（可注入：判据要能验到别的平台分支，同上游 `OpenInAppInternals.platform`）。 */
   const hostPlatform = (): NodeJS.Platform => opts.platform ?? process.platform
   const 记住的工作区 = ((): string | undefined => {
@@ -626,6 +637,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
         // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
         ...(opts.profile ? { profile: opts.profile } : {}),
+        // **用时才读**（`getProfile` 是闭包，policy 每次判权限都调它）：会话内切的档立刻在这一轮之后生效
+        //（在跑的那一轮不打断——它的档在 /chat 开头已经定下）。没有会话档就落到启动环境那一档。
+        getProfile: () => effectiveProfile ?? opts.profile ?? 'danger-full',
         ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
       },
       ...(guardianLlm ? { guardianLlm } : {}),
@@ -747,6 +761,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               : newLogFile(activeRoot, ts)
           } catch (error) {
             return json(400, { error: error instanceof Error ? error.message : String(error) })
+          }
+          // 会话内权限档（spec/policy.md 决策 9）：**按这个请求的日志**取（fold 的 profile），
+          // 没有就落回启动环境那一档。放在这里是因为"谁在跑决定用哪档"，
+          // 而不是进程里某个全局状态（与 llmRef 同款的用时才读）。
+          try {
+            effectiveProfile = (await EventLog.restore(logFile, { onTruncated: () => undefined })).state.profile
+          } catch {
+            effectiveProfile = undefined // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
           }
           const { tools, memory, probe } = await buildTools()
           // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——页面侧注册表
@@ -1458,6 +1480,42 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         return json(200, { ok: true, command: spec.command, args: spec.args }, NOSNIFF)
       }
 
+      /**
+       * 会话内切权限档（spec/policy.md 决策 9）：用户在 composer 的芯片上切，**可双向**
+       *（放宽与收紧都是用户的显式决定——同行三家都是用户可切；agent 的 escalate 仍只能往高）。
+       * 落 `policy/profile` 事件 ⇒ 跨回合、可重放、刷新后还在。**下一次请求生效**（在跑的那轮不打断）。
+       */
+      if (method === 'POST' && url.pathname === '/session-profile') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; profile?: unknown }
+        if (wanted.profile !== 'read-only' && wanted.profile !== 'workspace' && wanted.profile !== 'danger-full') {
+          return json(400, { error: "profile 只能是 read-only / workspace / danger-full", code: 'bad-request' })
+        }
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), typeof wanted.session === 'string' ? wanted.session : '')
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        if (!existsSync(file)) return json(404, { error: '这个会话还没有日志（先发一条消息再切档）', code: 'not-found' })
+        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+        const sessionId = log.state.sessionId
+        if (sessionId === undefined) return json(409, { error: '会话还没有身份（缺 session/created）', code: 'conflict' })
+        await log.append({
+          sessionId, seq: log.snapshot().length + 1, ts: new Date().toISOString(),
+          type: 'policy/profile', profile: wanted.profile, by: 'user',
+        })
+        // 生效档跟着更新（下一次 /chat 会再按日志确认一次——这里只是让"当前这轮之后"立刻对）
+        effectiveProfile = wanted.profile
+        return json(200, { ok: true, profile: wanted.profile, appliesTo: 'next-request' }, NOSNIFF)
+      }
+
       // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。
       // 候选是「辅助」：路径门与遍历纪律都在 refs.ts（起点复用 M2-3 那道门、子项不跟随软链）。
       if (method === 'GET' && url.pathname === '/refs') {
@@ -1908,6 +1966,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const settings = await loadSettings(file)
         return json(200, {
           file,
+          // 启动环境那一档（**缺省档**：会话没有 policy/profile 事件时用它）。
+          // 会话内可以切（POST /session-profile）——文案与判据在页面侧说清"缺省 vs 会话内"。
           profile: opts.profile ?? null,
           values: {
             theme: normalizeTheme(settings.values[SETTING_UI_THEME]),
