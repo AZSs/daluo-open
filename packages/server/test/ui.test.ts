@@ -302,6 +302,22 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(twoBackslashes.match(/(?<!\\)\\[nrt]/g) ?? [], '两个反斜杠是正确写法，不报').toEqual([])
   })
 
+  it('★ 结构门：**过程诊断不进会话流**（`note()` 只许报结果/失败，不许报进度）', () => {
+    // 用户实测（截图）问「为啥要展示这个」：流里挂着「已发送，等待第一帧…」与「本轮结束：<回复前 200 字>」。
+    // 两条都是我铺流式时留下的过程诊断——一条不消失、直接赖在正文里，另一条把回复又抄了一遍。
+    // 规则：`note()` 是**给读者看的结果与失败**（「已落盘…」「失败：…」「已中断这一轮」），
+    // 进度感的东西走**会消失**的那条（临时气泡里的 .statusline），不进流。
+    const notes = [...UI_JS.matchAll(/note\('([^']*)'/g)].map((m) => m[1]!)
+    expect(notes.length, '门自己得先有输入（这条门读的是真调用点）').toBeGreaterThan(20)
+    const 进度词 = /等待|上传中|本轮结束|已发送|进行中|正在|处理中/
+    const 违规 = notes.filter((n) => 进度词.test(n))
+    expect(违规, `这些 note 是过程诊断（该走会消失的状态行）：${违规.join(' | ')}`).toEqual([])
+    // 阳性对照：把那条真出现过的诊断喂给同一个判据，必须命中
+    expect(进度词.test('已发送，等待第一帧…'), '检查器对真诊断必须报').toBe(true)
+    expect(进度词.test('已落盘 a.txt（12 字节）并插入提及'), '结果类不许误报').toBe(false)
+    expect(进度词.test('失败：见服务端输出'), '失败类不许误报').toBe(false)
+  })
+
   it('★ 判据 11：`hidden` 不被作者样式翻盘（弹窗/面板常驻那个坑）', async () => {
     // 为什么单列一条：`[hidden]` 的 `display:none` 在 **UA 样式**里，级联中作者样式永远赢过 UA 样式
     // （与特异性无关）——一条 `.modal{display:block}` 就能**静默废掉** `hidden`，`el.hidden = true`
