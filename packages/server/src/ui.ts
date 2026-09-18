@@ -3335,6 +3335,28 @@ export const UI_JS = `(function () {
   }
 
   /**
+   * 建那条**临时**流式气泡（含「正在生成 + 时钟」状态行）。首次出现内容时建，也**在按下发送那一刻**
+   * 就建——按下到第一帧之间那段空档总得有个「在跑」的线索，而线索必须是**会消失的**那一种
+   * （早先这里往会话流里塞过一行 note「已发送，等待第一帧…」：它不会消失、显示完还赖在那儿，
+   * 用户当场问「为啥要展示这个」）。回合结束随临时气泡一起消失（done 帧 / 兜底定时器）。
+   */
+  function ensureLiveBubble() {
+    if (liveBubble !== null) return
+    liveBubble = el('div', 'msg assistant streaming')
+    // 流式状态行（dsh ChatView 的 turnStatus + turnStatusClock）：一条会流的渐变文字 + 表格数字时钟。
+    liveStartedAt = Date.now()
+    var line = el('div', 'statusline', '正在生成')
+    var clock = el('span', 'statusclock', '0s')
+    line.appendChild(clock)
+    liveClockTimer = setInterval(function () {
+      var sec = Math.round((Date.now() - liveStartedAt) / 1000)
+      clock.textContent = sec < 60 ? sec + 's' : Math.floor(sec / 60) + 'm' + (sec % 60) + 's'
+    }, 1000)
+    liveBubble.appendChild(line)
+    add(liveBubble)
+  }
+
+  /**
    * 流式增量（spec/streaming.md 演进节）：走**临时通道** /live（进程内广播、可丢），
    * 与日志通道 /events 分家——增量是过程态、不进日志（用户拍板过的既决）。
    * 三条：①进行中是**纯文本**；②最终消息到达时**替换**（增量是它的前缀，叠加会重复）；
@@ -3344,30 +3366,13 @@ export const UI_JS = `(function () {
     closeLive()
     closePicker() // 同上：跑起来了就把模态收掉，别压着正文
     liveEs = new EventSource('/live?session=' + encodeURIComponent(name))
-    /** 首次出现内容时才建气泡（思维链先到就先建——「它在想什么」比正文更早可见）。 */
-    function ensureBubble() {
-      if (liveBubble !== null) return
-      liveBubble = el('div', 'msg assistant streaming')
-      // 流式状态行（dsh ChatView 的 turnStatus + turnStatusClock）：一条会流的渐变文字 + 表格数字时钟。
-      // 它是"还在写"的动感线索（与 .dot.run 的呼吸同族），回合结束随临时气泡一起消失。
-      liveStartedAt = Date.now()
-      var line = el('div', 'statusline', '正在生成')
-      var clock = el('span', 'statusclock', '0s')
-      line.appendChild(clock)
-      liveClockTimer = setInterval(function () {
-        var sec = Math.round((Date.now() - liveStartedAt) / 1000)
-        clock.textContent = sec < 60 ? sec + 's' : Math.floor(sec / 60) + 'm' + (sec % 60) + 's'
-      }, 1000)
-      liveBubble.appendChild(line)
-      add(liveBubble)
-    }
     liveEs.onmessage = function (m) {
       var frame
       try { frame = JSON.parse(m.data) } catch (e) { return }
       if (current !== name) return
       // 思维链（spec/llm-transport.md 决策 Q1：**只在这条临时通道上**，不落日志）——单独一块，标出来是「在想」。
       if (typeof frame.reasoning === 'string') {
-        ensureBubble()
+        ensureLiveBubble()
         if (liveThink === null) {
           liveThink = el('div', 'think streaming-think')
           var th = el('button', 'think-head')
@@ -3389,7 +3394,7 @@ export const UI_JS = `(function () {
         return
       }
       if (typeof frame.delta === 'string') {
-        ensureBubble()
+        ensureLiveBubble()
         if (liveBody === null) {
           liveBody = el('div', 'md')
           liveBubble.appendChild(liveBody)
@@ -4386,7 +4391,6 @@ export const UI_JS = `(function () {
       return note('附件：' + file.name + ' 超过 1MB 上限（与请求体上限同源，不另开特例）——' +
         '大文件请直接放进工作区，再用 @ 引用它（本机 cp 一次，没有中间层）')
     }
-    note('上传中：' + file.name + ' …')
     fetch('/upload?name=' + encodeURIComponent(file.name), { method: 'POST', body: file })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
       .then(function (res) {
@@ -4429,7 +4433,9 @@ export const UI_JS = `(function () {
     // **同一拍就把运行态立起来**（活体验收抓到的：只靠 subscribe 里那次 /running 探测不够——
     // 它发生在 POST /chat **之前**，那一刻还没跑起来，于是按钮停在「发送」，再点就撞 409）
     setRunning(true)
-    note('已发送，等待第一帧…')
+    // 按下到第一帧之间的空档：建那条**临时**状态行（回合结束会消失），
+    // **不往会话流里写过程文字**——那种行不会消失、还赖在那儿（用户问过「为啥要展示这个」）。
+    ensureLiveBubble()
     fetch('/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: prompt, logFile: name, ...(isNew ? { sessionId: name.replace(/\\.jsonl$/, '') } : {}), stream: true }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
@@ -4438,7 +4444,8 @@ export const UI_JS = `(function () {
         // 被中断的 run **正常返回、reply 为空**（core 探针可证：abort 不会抛）——不标一下
         // 只会看到一个空回复，像"模型什么都没说"（所以服务端回了 interrupted）
         else if (res.j.interrupted === true) note('已中断这一轮（本轮没有产出）')
-        else note('本轮结束' + (res.j.reply ? '：' + short(res.j.reply, 200) : ''))
+        // 正常结束：**什么都不写**。回复本身就在流里（临时气泡已替换成最终消息），
+        // 再抄一行「本轮结束：<回复前 200 字>」是纯噪声（用户问过「为啥要展示这个」）。
       })
       .catch(function (err) { note('请求失败：' + err) })
       .then(function () { sending = false; setRunning(false); syncSend(); loadSessions() })
