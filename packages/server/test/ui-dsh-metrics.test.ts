@@ -1023,7 +1023,9 @@ describe('片②续：跨函数的状态与清理函数必须在**共同作用�
 describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot + StatsPills，2026-09-17）', () => {
   it('★ 侧栏：全高 280px 列（sidebar-fill 底 + 0.5px l3 右缘），logo 行 60px、新会话条 38px/12px 圆角、设置行 36px', () => {
     const aside = ruleOf('aside')
-    expect(aside, 'dsh .sidebarCol 的宽').toContain('width:280px')
+    // 2026-09-18 起宽度走变量（--rail-w）：右栏要按「窗口 − 左栏」算可用宽度，所以左栏宽必须是可读的事实
+    expect(aside, 'dsh .sidebarCol 的宽（走变量，收起档 56px）').toContain('--rail-w:280px')
+    expect(aside).toContain('width:var(--rail-w)')
     expect(aside, '内边距 6/12（dsh .root）').toContain('padding:6px 12px')
     expect(aside, '侧栏自己的底').toContain('background:var(--daluo-specific-sidebar-fill)')
     expect(aside, '右缘 0.5px l3').toContain('border-right:0.5px solid var(--daluo-alias-border-l3)')
@@ -1091,9 +1093,10 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
 
   describe('变异对照（每条都先证明「改到了源码」）', () => {
     it('侧栏退回 17rem 弹性内边距 ⇒ 骨架判据必须红', () => {
-      const mutated = css.replace('width:280px', 'width:17rem')
+      const mutated = css.replace('--rail-w:280px', '--rail-w:17rem')
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
-      expect(mutated).not.toContain('width:280px')
+      expect(mutated).not.toContain('--rail-w:280px')
+      expect(ruleIn(mutated, 'aside'), '变异后宽度变量确实变了 ⇒ 骨架判据会红').toContain('--rail-w:17rem')
     })
     it('会话头退回单行紧凑款 ⇒ 76px 判据必须红', () => {
       const mutated = css.replace('min-height:76px;padding:10px 28px 0 20px', 'padding:.35rem .6rem')
@@ -1782,6 +1785,23 @@ describe('输入区的焦点表达（用户实测：选中为什么有黄框）'
  * 我们全站 `*{box-sizing:border-box}` ⇒ 同一个不变量写成 `height:38px`。判据钉的是 **38 / 28 这组数**。
  */
 describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sidebar-right）', () => {
+  it('★ 两列不许互相挤破：对话列裁剪 + 右栏有上限（左栏宽走变量）', () => {
+    // 用户实测（2026-09-18，620px 视口）：对话列被挤到 0 宽，它里面那些有最小宽度的东西
+    // （composer 的 clamp(680px,…)、轨迹表）**画到了右栏上**，整页还多了横向滚动。
+    // 两处一起才既不溢出也不重叠：右栏有「可用 − 对话列底线」的上限，对话列自己收着溢出的内容。
+    expect(ruleOf('section'), '对话列裁剪（内容不许画到自己列外面）').toContain('overflow:hidden')
+    expect(ruleOf('section')).toContain('min-width:0')
+    const dock = ruleOf('aside.rightdock')
+    expect(dock, '上限 = 窗口 − 左栏 − 对话列底线').toContain('max-width:calc(100vw - var(--rail-w, 280px) - var(--dock-chat-floor))')
+    expect(dock).toContain('min-width:0')
+    expect(ruleOf('aside'), '左栏宽走变量（右栏要按它算可用宽度）').toContain('--rail-w:280px')
+    expect(ruleOf('aside.collapsed'), '收起时 56px').toContain('--rail-w:56px')
+    expect(ruleOf('aside.rightdock.full'), '占满档把上限让开').toContain('max-width:none')
+    expect(ruleOf('main'), '整页不许横向滚动（那是布局被撑破的信号）').toContain('overflow:hidden')
+    expect(UI_JS, '对话列底线与 CSS 同值').toContain('var DOCK_CHAT_FLOOR = 320')
+    expect(UI_JS, '下限与 CSS 的 240 同值').toContain('var DOCK_MIN_WIDTH = 240')
+  })
+
   it('★ 标签条 = 38px 一行（10px 顶隙 + 28px 胶囊带）；槽 10px、槽心 0.5px 竖线', () => {
     const strip = ruleOf('.docktabs')
     expect(strip, 'dsh .tabStrip 的盒（border-box 下就是 38 = 10 + 28）').toContain('height:38px')
@@ -1940,7 +1960,9 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     expect(UI_JS, '空栏展开要种兜底页（条件写成 !off 的话第一次展开是空白栏——活体抓到过）').toContain('if (off && dockTabs.length === 0) seedDock()')
     expect(UI_JS).toContain("$('dock-collapse').onclick = function () { setDock(false) }")
     expect(UI_JS).toContain("$('dock-full').onclick = function () { setDockFull(!dockFull) }")
-    expect(UI_JS, '全屏 = 推走对话区，左栏留着（dsh 的 push 模式）').toContain("document.documentElement.style.setProperty('--dock-w', 'calc(100vw - 56px)')")
+    expect(UI_JS, '全屏 = 推走对话区，左栏留着（dsh 的 push 模式；宽度减的是当前左栏宽）').toContain(
+      "document.documentElement.style.setProperty('--dock-w', 'calc(100vw - var(--rail-w, 280px))')",
+    )
     expect(UI_JS).toContain("$('dock-add').onclick = function (e) { e.stopPropagation(); openDockMenu() }")
     expect(UI_JS, '＋ 菜单是类型表').toContain('function renderDockMenu()')
     // ＋ 菜单落点：视口坐标 + 右缘夹取（纯函数，真输入）
@@ -1961,6 +1983,21 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
   })
 
   describe('变异对照', () => {
+    it('把「装不下两个列」的判定去掉（对话列底线归零）⇒ 形态判据必须红', () => {
+      const start = UI_JS.indexOf('/* dockw-core:start')
+      const end = UI_JS.indexOf('/* dockw-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace('var DOCK_CHAT_FLOOR = 320', 'var DOCK_CHAT_FLOOR = 0')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { dockPresentation: dockPresentation }`)() as {
+        dockPresentation: (w: number, rail: number, px: number) => { mode: string; width: number }
+      }
+      expect(
+        core.dockPresentation(620, 280, 352),
+        '底线归零后 620px 也会「并排」——对话列被挤到 0，正是用户截图里那一幕（原判据会红）',
+      ).toEqual({ mode: 'docked', width: 340 })
+    })
+
     it('关闭规则被放宽（引导页单独留着也能关）⇒ 规则判据必须红', () => {
       const start = UI_JS.indexOf('/* dock-core:start')
       const end = UI_JS.indexOf('/* dock-core:end */')
