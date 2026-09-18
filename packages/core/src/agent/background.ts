@@ -19,6 +19,8 @@ export type BackgroundTaskStatus = 'running' | 'completed' | 'stopped' | 'error'
 
 export interface BackgroundTask {
   taskId: string
+  /** 起它的时候跑的那条命令（**原样**，不脱敏不截断——页面/工具都要据此认出「这是哪件事」）。 */
+  command: string
   status: BackgroundTaskStatus
   /** 累积的 stdout/stderr（有界，超限截断尾部）。 */
   output: string
@@ -45,7 +47,7 @@ export class BackgroundRegistry {
   spawn(command: string, opts: { cwd?: string; launch?: BackgroundLaunch } = {}): { taskId: string } {
     this.seq += 1
     const taskId = `task-${this.seq}`
-    const task: BackgroundTask = { taskId, status: 'running', output: '', startedAt: new Date().toISOString() }
+    const task: BackgroundTask = { taskId, command, status: 'running', output: '', startedAt: new Date().toISOString() }
     this.tasks.set(taskId, task)
 
     const launch = opts.launch

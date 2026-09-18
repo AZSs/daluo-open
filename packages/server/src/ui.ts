@@ -1274,6 +1274,16 @@ aside.rightdock.full{max-width:none}
 /* 全量搜索结果容器（与 .ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
 .fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
+/* 后台任务浮层（spec/web-jobs.md）：与 appmenu 同皮；一行 = 命令 + 状态 + 用时（+ 运行中的停止钮）。 */
+.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(100vw - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.taskrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer}
+.taskrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.taskrow .tcmd{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--daluo-font-family-code);font-size:12px;color:var(--daluo-alias-label-primary)}
+.taskrow .tmeta{flex:none;font-size:12px;color:var(--daluo-alias-label-tertiary)}
+.taskrow[data-state="running"] .tmeta{color:var(--daluo-alias-state-business-primary)}
+.taskrow[data-state="error"] .tmeta{color:var(--daluo-alias-state-error-primary)}
+.taskout{margin:0 8px 6px;padding:8px 10px;max-height:12rem;overflow:auto;border-radius:8px;background:var(--daluo-alias-markdown-code-block);font-family:var(--daluo-font-family-code);font-size:12px;line-height:20px;white-space:pre-wrap;word-break:break-word;color:var(--daluo-alias-label-secondary)}
+
 /* 分支芯片（会话头，spec/web-git.md 的「① 顶部那条」缺口）：与 ctxchip 同皮，
    分支名长了省略（芯片不该把标题挤走）。**不是 git 仓库时不画**（假芯片是明令禁止的）。 */
 .branchchip{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer}
@@ -1524,6 +1534,8 @@ body{background:var(--bg,#fff)}
         <div class="headerUtilities">
           <a class="btn" id="export" hidden download>导出此会话</a>
           <button class="branchchip" id="branchchip" title="当前分支（点开看变更）" hidden></button>
+          <button class="branchchip" id="tasks" title="后台任务（这个服务进程里的）" aria-haspopup="menu" aria-expanded="false" hidden></button>
+          <div class="taskmenu" id="taskmenu" role="menu" hidden></div>
           <button class="iconButton" id="reveal" title="在文件管理器里显示这个工作区" aria-label="显示工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.8 4.2h4.4l1.2 1.6h6.8v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.2h6.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
           <button class="iconButton" id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.8" y="3" width="9" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.6 6.4L14 9.8l-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="appmenu" id="appmenu" role="menu" hidden></div>
@@ -3227,6 +3239,7 @@ export const UI_JS = `(function () {
     // ——活体验收逮到过：切回 daluo 后把**同名的**那条 daluo 会话接了回来。
     rememberSession(name, $('wsgroup').title)
     loadBranchChip() // 分支芯片跟着「这个会话的根」走（换根 ⇒ 换分支）
+    loadTasks() // 任务按钮跟着会话头出现（没有任务时它自己不显）
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     resetSessionView() // 上一会话的半成品回合/统计/队列/导航条都不能带过来（与「＋ 新会话」共用这一处）
@@ -3255,7 +3268,12 @@ export const UI_JS = `(function () {
       rawBySeq[ev.seq] = ev
       render(ev)
       // 模型可能动了文件（改/写/删都是 tool）：预览开着的文件探一眼磁盘版本（决策 7 变更条）
-      if (ev.type === 'tool-call' || ev.type === 'tool/result') scheduleVersionProbe()
+      if (ev.type === 'tool-call' || ev.type === 'tool/result') {
+        scheduleVersionProbe()
+        // 后台任务按钮：起活/收活都跟这一拍（否则要等用户点一下浮层才知道有任务——活体抓到过：
+        // 服务端已经有 task-1 在跑，页面上那枚按钮还是「任务 0」且藏着）
+        scheduleTaskRefresh()
+      }
     }
     es.addEventListener('note', function (m) { note(m.data) })
     // 进行中的流式：只有**真在跑**才订阅（空闲会话不必挂一条通道）
@@ -5876,6 +5894,97 @@ export const UI_JS = `(function () {
     made.view.appendChild(made.bar)
     return made
   }
+  /**
+   * 后台任务浮层（spec/web-jobs.md；对齐 dsh ui-jobs 的「会话头一个动作」形态）。
+   * 三条：①**没有任务时按钮不出现**（不画空按钮）；②点一行**展开它的输出尾巴**（服务端只给 4KB）；
+   * ③运行中的行给「停止」——停的是那个进程组（服务端 POST /task-stop）。
+   * **如实记边界**：注册表是进程级的，这里列的是「这个服务进程里的任务」，不是「这个会话的」
+   * ——记录里没有归属那一栏，不假装有（本机单用户单工作区下差别很小）。
+   */
+  var taskTimer = null
+  function loadTasks() {
+    return fetch('/tasks').then(function (r) { return r.json() }).then(function (j) {
+      renderTasks((j && j.tasks) || [])
+      return (j && j.tasks) || []
+    }).catch(function () { renderTasks([]); return [] })
+  }
+  function renderTasks(tasks) {
+    var box = $('taskmenu')
+    var btn = $('tasks')
+    box.textContent = ''
+    btn.hidden = tasks.length === 0
+    btn.textContent = '任务 ' + tasks.length
+    btn.title = '后台任务（这个服务进程里的 ' + tasks.length + ' 个）'
+    if (tasks.length === 0) return
+    tasks.forEach(function (task) {
+      var row = el('div', 'taskrow')
+      row.setAttribute('data-state', String(task.status))
+      row.appendChild(el('span', 'tcmd', String(task.command || task.taskId)))
+      row.appendChild(el('span', 'tmeta', taskStatusLabel(task.status) + ' · ' + taskElapsed(task.startedAt, Date.now())))
+      if (task.status === 'running') {
+        var stop = el('button', 'btn', '停止')
+        stop.type = 'button'
+        stop.onclick = function (e) {
+          e.stopPropagation()
+          fetch('/task-stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: task.taskId }) })
+            .then(function () { return loadTasks() })
+        }
+        row.appendChild(stop)
+      }
+      var out = null
+      row.onclick = function () {
+        if (out !== null) { out.parentNode.removeChild(out); out = null; return }
+        out = el('pre', 'taskout', String(task.outputTail || '（还没有输出）') + (task.truncated === true ? '\\n（输出超限，只留了最新的部分）' : ''))
+        row.parentNode.insertBefore(out, row.nextSibling)
+      }
+      box.appendChild(row)
+    })
+  }
+  function openTaskMenu() {
+    var box = $('taskmenu')
+    if (!box.hidden) { box.hidden = true; $('tasks').setAttribute('aria-expanded', 'false'); stopTaskPoll(); return }
+    var rect = $('tasks').getBoundingClientRect()
+    box.style.left = Math.max(8, Math.round(rect.left)) + 'px'
+    box.style.top = Math.round(rect.bottom + 6) + 'px'
+    box.hidden = false
+    $('tasks').setAttribute('aria-expanded', 'true')
+    loadTasks()
+    stopTaskPoll()
+    taskTimer = setInterval(function () { loadTasks() }, 3000) // 开着的时候自更新（状态会变）
+  }
+  /** 防抖 800ms：一回合里 tool 事件成串来，刷一次就够（与变更探针同一条节奏）。 */
+  var taskRefreshTimer = null
+  function scheduleTaskRefresh() {
+    if (taskRefreshTimer !== null) clearTimeout(taskRefreshTimer)
+    taskRefreshTimer = setTimeout(function () { taskRefreshTimer = null; loadTasks() }, 800)
+  }
+  function stopTaskPoll() {
+    if (taskTimer !== null) { clearInterval(taskTimer); taskTimer = null }
+  }
+
+  /* jobs-core:start —— 纯函数区段：后台任务的行文案（判据拿这段源码跑真输入）。 */
+  /**
+   * 状态 → 词（与工具层「任务清单」那支的统一词表同口径：bash 那侧叫 stopped，页面也说「已停止」）。
+   * **认不出的状态也回一个词**（「未知」）——页面不许把行画成空白。
+   */
+  function taskStatusLabel(status) {
+    if (status === 'running') return '运行中'
+    if (status === 'completed') return '已完成'
+    if (status === 'stopped') return '已停止'
+    if (status === 'error') return '失败'
+    return '未知'
+  }
+  /** 起跑到现在多久（人话：秒/分/时）；时间是坏值时给空串（不画 NaN）。 */
+  function taskElapsed(startedAt, nowMs) {
+    var start = Date.parse(String(startedAt))
+    if (!isFinite(start)) return ''
+    var s = Math.max(0, Math.round((nowMs - start) / 1000))
+    if (s < 60) return s + 's'
+    if (s < 3600) return Math.round(s / 60) + 'm'
+    return Math.round(s / 3600) + 'h'
+  }
+  /* jobs-core:end */
+
   /* git-core:start —— 纯函数区段：变更行的两件呈现规则（判据拿这段源码跑真输入）。 */
   /** 变更行 → 语义档（配色靠它）：新增/删除/冲突各自一档，其余走默认墨色。 */
   function gitRowState(file) {
@@ -6956,6 +7065,7 @@ export const UI_JS = `(function () {
 
   /* 右栏 dock 的开关与三个控制钮（dsh 的 .stripChrome：＋ / 全屏 / 收起）。 */
   $('branchchip').onclick = function () { openDockTab('git', '', '变更') }
+  $('tasks').onclick = function (e) { e.stopPropagation(); openTaskMenu() }
   $('files').onclick = function () { setDock($('rightdock').hidden) }
   $('dock-collapse').onclick = function () { setDock(false) }
   $('dock-full').onclick = function () { setDockFull(!dockFull) }

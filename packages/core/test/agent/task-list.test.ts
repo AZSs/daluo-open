@@ -16,7 +16,7 @@ import type { MemberRunStatus } from '../../src/agent/team/service.ts'
  * ④ 用错时给**可行动**的提示（形如 bash:task-1 / subagent:agent-2 / member:reviewer）。
  */
 const bg = (taskId: string, status: BackgroundTaskStatus, output = ''): BackgroundTask =>
-  ({ taskId, status, output, startedAt: '2026-09-13T00:00:00.000Z' })
+  ({ taskId, command: `echo ${taskId}`, status, output, startedAt: '2026-09-13T00:00:00.000Z' })
 const ag = (agentId: string, status: AsyncAgentStatus, reply?: string): AsyncAgentTask =>
   ({ agentId, status, logFile: '/tmp/x.jsonl', ...(reply === undefined ? {} : { reply }) })
 const mem = (name: string, status: MemberRunStatus, reply?: string): { name: string; status: MemberRunStatus; reply?: string } =>

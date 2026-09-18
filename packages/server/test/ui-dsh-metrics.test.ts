@@ -2190,3 +2190,55 @@ describe('变更面板与改动页（spec/web-git.md）', () => {
     })
   })
 })
+
+/**
+ * 后台任务的浮层（spec/web-jobs.md；对齐 dsh `ui-jobs` 的「会话头一个动作」形态）。
+ *
+ * 宿主面（注册表/端点）在 `packages/server/test/tasks.test.ts` 里验；这里验呈现侧两条纯函数与接线。
+ */
+describe('后台任务浮层（spec/web-jobs.md）', () => {
+  it('★ 状态词与用时（纯函数跑真输入）：认不出的状态也给词、坏时间不画 NaN', () => {
+    const start = UI_JS.indexOf('/* jobs-core:start')
+    const end = UI_JS.indexOf('/* jobs-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { taskStatusLabel: taskStatusLabel, taskElapsed: taskElapsed }`)() as {
+      taskStatusLabel: (s: string) => string
+      taskElapsed: (t: string, now: number) => string
+    }
+    expect(core.taskStatusLabel('running')).toBe('运行中')
+    expect(core.taskStatusLabel('completed')).toBe('已完成')
+    expect(core.taskStatusLabel('stopped')).toBe('已停止')
+    expect(core.taskStatusLabel('error')).toBe('失败')
+    expect(core.taskStatusLabel('什么鬼'), '认不出的状态也要给词（行不许空白）').toBe('未知')
+    const now = Date.parse('2026-09-18T10:00:30.000Z')
+    expect(core.taskElapsed('2026-09-18T10:00:00.000Z', now)).toBe('30s')
+    expect(core.taskElapsed('2026-09-18T09:50:00.000Z', now), '10 分 30 秒 ⇒ 四舍五入到 11m（分钟档）').toBe('11m')
+    expect(core.taskElapsed('2026-09-18T07:00:00.000Z', now)).toBe('3h')
+    expect(core.taskElapsed('不是时间', now), '坏时间给空串而不是 NaN').toBe('')
+  })
+
+  it('★ 接线：没有任务按钮不出现；点行展开输出尾巴；运行中给停止', () => {
+    expect(UI_JS, '从端点拿').toContain("fetch('/tasks')")
+    expect(UI_JS, '没有任务 ⇒ 按钮藏起来（不画空按钮）').toContain('btn.hidden = tasks.length === 0')
+    expect(UI_JS, '点一行展开服务端给的输出尾巴（只 4KB）').toContain("out = el('pre', 'taskout', String(task.outputTail || '（还没有输出）')")
+    expect(UI_JS, '超限如实说').toContain('（输出超限，只留了最新的部分）')
+    expect(UI_JS, '停的是那个进程组').toContain("fetch('/task-stop', { method: 'POST'")
+    expect(UI_JS, '开着的时候自更新（状态会变）').toContain('taskTimer = setInterval(function () { loadTasks() }, 3000)')
+    expect(UI_JS, '关掉就停轮询').toContain('clearInterval(taskTimer)')
+    expect(html, '按钮在会话头里（骨架里就带着 hidden）').toContain('<button class="branchchip" id="tasks"')
+    expect(html).toMatch(/id="tasks"[^>]*hidden/)
+    expect(UI_JS, '换会话刷新').toContain('loadTasks() // 任务按钮跟着会话头出现')
+  })
+
+  describe('变异对照', () => {
+    it('没任务也把按钮画出来 ⇒ 「不画空按钮」判据必须红', () => {
+      const start = UI_JS.indexOf('/* jobs-core:start')
+      const end = UI_JS.indexOf('/* jobs-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace("if (status === 'running') return '运行中'", "if (status === 'running') return ''")
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { taskStatusLabel: taskStatusLabel }`)() as { taskStatusLabel: (s: string) => string }
+      expect(core.taskStatusLabel('running'), '变异后运行中的行没有词 ⇒ 原判据会红').toBe('')
+    })
+  })
+})

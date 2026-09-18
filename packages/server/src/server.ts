@@ -55,6 +55,7 @@ import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
+import { backgroundRegistry } from '@daluo/core/internal'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import { activeProvider, configFilePath, loadUserConfig, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
 import {
@@ -227,6 +228,8 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
 /** 一次往终端写多少字节的上限（面板粘贴的上限；超了 413——别把 shell 的输入缓冲灌爆）。 */
 const TERMINAL_WRITE_MAX_BYTES = 64 * 1024
+/** 后台任务输出给页面的尾巴长度（面板看进展，不是搬运 256KB）。 */
+const TASK_OUTPUT_TAIL_CHARS = 4 * 1024
 /** SSE 首帧给多少行回滚（够把「重开这页」画全，又不至于一次灌太多）。 */
 const TERMINAL_SNAPSHOT_LINES = 2000
 /** 允许发给终端的信号（与 core 的 `TerminalSignal` 同集合；不认的一律 400）。 */
@@ -686,6 +689,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     const method = request.method
+    /** 读一个 JSON 对象体（空体 = `{}`；非对象/坏 JSON = null ⇒ 400）。多个 POST 端点共用。 */
+    const readJsonObject = async (req: Request): Promise<Record<string, unknown> | null> => {
+      const raw = await req.text()
+      if (raw.trim() === '') return {}
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
+      } catch {
+        return null
+      }
+    }
     try {
       // 关一：信任围栏（每个请求都过；spec/web-transport.md §2）
       const trust = evaluateTrust({
@@ -1579,6 +1593,35 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 密钥只写不读：回给页面的永远只有「配没配 + 尾四位」，全量值绝不进响应、绝不进日志。
       // **只有一条规则**：解析用哪个提供方 = `activeProvider()`（activeProviderId 指的那条，
       // 缺省/悬空取第一条）——不做「哪个字段有值用哪个」的第二套推断。
+      // ── 后台任务（spec/web-jobs.md）：进程内运行态的面 ────────────────────────────────────────
+      // 对齐 dsh `ui-jobs`（会话头一个动作列出后台任务）。**如实记边界**：注册表是**进程级**的，
+      // 我们的记录里没有「哪个会话起的」这一栏 ⇒ 这里给的是「这个服务进程里的后台任务」，
+      // 不是「这个会话的」。本机单用户单工作区的用法下这条差别很小，但不假装有归属。
+      if (method === 'GET' && url.pathname === '/tasks') {
+        const tasks = backgroundRegistry().list().map((task) => {
+          const tail = task.output.length > TASK_OUTPUT_TAIL_CHARS ? task.output.slice(-TASK_OUTPUT_TAIL_CHARS) : task.output
+          return {
+            taskId: task.taskId,
+            command: task.command,
+            status: task.status,
+            startedAt: task.startedAt,
+            ...(task.exitCode === undefined ? {} : { exitCode: task.exitCode }),
+            ...(task.truncated === true ? { truncated: true } : {}),
+            // 输出只给尾巴（**有界**：面板是「看进展」，不是把 256KB 搬上页面）
+            outputTail: tail,
+            outputBytes: Buffer.byteLength(task.output),
+          }
+        })
+        return json(200, { tasks }, NOSNIFF)
+      }
+      if (method === 'POST' && url.pathname === '/task-stop') {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const taskId = typeof body.taskId === 'string' ? body.taskId : ''
+        if (taskId === '') return json(400, { error: '缺 taskId', code: 'bad-request' })
+        return json(200, backgroundRegistry().stop(taskId))
+      }
+
       // ── 工作区 git 事实（spec/web-git.md）：**只读派生** ──────────────────────────────────────
       // 跑的是真 git（argv 直传、有超时、有界），事实来自 git 自己——不落盘、不缓存、不进事件日志。
       // 不是仓库不是错误：`{ isRepo: false }`，页面据此不画 git 面。
@@ -1773,18 +1816,6 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           status: 200,
           headers: { 'content-type': 'application/javascript; charset=utf-8', 'content-security-policy': "default-src 'none'" },
         })
-      }
-
-      /** 读一个 JSON 对象体（空体 = `{}`；非对象/坏 JSON = null ⇒ 400）。终端这几个端点共用。 */
-      const readJsonObject = async (req: Request): Promise<Record<string, unknown> | null> => {
-        const raw = await req.text()
-        if (raw.trim() === '') return {}
-        try {
-          const parsed: unknown = JSON.parse(raw)
-          return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
-        } catch {
-          return null
-        }
       }
 
       // ── 终端（spec/web-terminal.md）：用户面板用的持久行式 shell ──────────────────────────────
