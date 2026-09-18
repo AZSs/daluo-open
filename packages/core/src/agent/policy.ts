@@ -164,6 +164,18 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 会直接访问外部世界，已拒绝` }
       }
       if (exec.meta?.readOnly) return { kind: 'allow', input }
+      /**
+       * 交互式 shell 会话（终端工具）：plan 期间**与 bash 支 ③ 同一条处置**——
+       * 有 OS 后端 ⇒ 放行但把沙箱切**只读档**（写被 OS 拒、读照跑）；没有 ⇒ 问用户（带裸跑告警）。
+       * 它没有命令字符串可做 ①禁命令/②逃逸/④安全程序 那几步（会话是长事务、输入是流），
+       * 故这里**只做那一条与 bash 共用的处置**，不另立一套判据。
+       */
+      if (exec.meta?.interactiveShell === true) {
+        if (hasActiveSandbox()) {
+          return { kind: 'allow', input: { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true }, shellTier: 'read-only' } }
+        }
+        return { kind: 'ask', question: `plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, input: bashInput(input, config) }
+      }
       if (exec.meta?.shell) {
         const command = typeof input.command === 'string' ? input.command : ''
         // ① 禁命令兜底（与普通路径同源）：fork 炸弹这类**非写**型危险在只读档里也拦得住
@@ -248,6 +260,36 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
       }
       return { kind: 'allow', input: bashInput(input, config) }
+    }
+
+    /**
+     * **交互式 shell 会话**（终端工具，spec/policy.md 演进节）：与 bash **同一扇门**。
+     *
+     * 为什么不能直接走上面那条 `shell` 支：那条要判 `input.command`（禁命令子串/逃逸/DSL），而
+     * 交互会话**没有命令字符串可判**（长事务 + 输入是流）。所以这里只做 bash 也做的那两件：
+     * ①档位（`bashAutoApprove` 传 program=undefined —— 没有程序名可谈「只读安全命令」）
+     * ②沙箱规格（与 `bashInput` 同款：workspace + 可选只读档）。
+     * **判据有一条逐组合对账**：同 (profile, plan, 后端可用性) 下三者必须与 bash 一致——
+     * 抄一份逻辑就必然漂移，所以这里调的是**同一个函数**。
+     * 另外注入 `shellTier`：会话开着时**不许被降档**（dsh：a terminal opened with wider access
+     * cannot survive a downgrade）——工具拿它跟开档时那份比，窄了就拒发。
+     */
+    if (exec.meta?.interactiveShell === true) {
+      const profile = getProfile()
+      // 档位判定复用 bash 的**同一个函数**（program=undefined：没有程序名可谈「只读安全命令」）。
+      // 抄一份逻辑必然漂移，所以这里不复制那份条件。
+      if (!bashAutoApprove(profile, config, undefined)) {
+        return {
+          kind: 'ask',
+          question: `终端会话需用户确认（profile=${profile} 非自动放行）：shell 能写文件，而交互式会话没法逐条命令判${bareRunCaveat(config)}`,
+          input: bashInput(input, config),
+        }
+      }
+      // 沙箱规格与 `bashInput` 同款（同一处构造）：workspace 档自动放行时它必在（上面的判定保证）。
+      return {
+        kind: 'allow',
+        input: { ...input, cwd: config.cwd, ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}), shellTier: profile },
+      }
     }
 
     // 触达外部世界的工具（`external`，spec/policy.md 演进）：受限档要问用户。

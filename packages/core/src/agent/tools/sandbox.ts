@@ -198,6 +198,12 @@ export function hasActiveSandbox(): boolean {
  */
 export interface SandboxOptions {
   readOnly?: boolean
+  /**
+   * 被包住的命令（缺省 = 各分支原来的那个：seatbelt/bwrap 是 `/bin/bash`、无后端平台是 `defaultShell()`）。
+   * 终端会话用它把自己的 shell + rc 参数包进沙箱——**同一个 spawn 缝隙**，不另开一条路
+   * （spec/policy.md 演进节「交互式 shell 与 bash 共用门」）。
+   */
+  inner?: { command: string; args: string[] }
 }
 
 /**
@@ -283,18 +289,19 @@ export async function sandboxLaunch(
   opts: SandboxOptions = {},
 ): Promise<{ kind: SandboxKind; command: string; args: string[]; profilePath?: string }> {
   const kind = platformSandboxKind()
+  const innerArgs = opts.inner?.args ?? []
   if (kind === 'seatbelt') {
     const { writeFile } = await import('node:fs/promises')
     const profilePath = sandboxProfilePath(workspace)
     await writeFile(profilePath, buildSandboxProfile(workspace, opts), 'utf8')
-    return { kind, command: '/usr/bin/sandbox-exec', args: ['-f', profilePath, '/bin/bash'], profilePath }
+    return { kind, command: '/usr/bin/sandbox-exec', args: ['-f', profilePath, opts.inner?.command ?? '/bin/bash', ...innerArgs], profilePath }
   }
   if (kind === 'bwrap') {
-    return { kind, command: 'bwrap', args: [...buildBwrapProfileArgs(workspace, opts), '/bin/bash'] }
+    return { kind, command: 'bwrap', args: [...buildBwrapProfileArgs(workspace, opts), opts.inner?.command ?? '/bin/bash', ...innerArgs] }
   }
   // 无 OS 沙箱平台（含 Windows）→ 回落到**平台默认 shell**（与 bash 工具同一解析）。
   // 这里曾硬编码 `/bin/bash`：Windows 上该路径不存在 → spawn ENOENT；而 CLI 默认
   // `enableBashSandbox: true` 会走这条分支，于是产品在 Windows 上**每一条 bash 都失败**
   // （2026-09-13 真跑 daluo 分析两个仓库时暴露：连 `echo hello` 都 ENOENT）。
-  return { kind, command: defaultShell(), args: [] }
+  return { kind, command: opts.inner?.command ?? defaultShell(), args: innerArgs }
 }

@@ -30,6 +30,15 @@ export interface Tool {
   /** bash 命令工具（禁命令 + DSL + 逃逸检测 + sandbox 注入）。消费：policy bash 专支。 */
   shell?: boolean
   /**
+   * **交互式 shell 会话工具**（终端：open/send/read/signal/close，spec/policy.md 演进节）。
+   *
+   * 与 `shell` 的区别是**没有 `command` 字符串可判**（会话是长事务、输入是流）：所以它的门只看
+   * **档位 + 沙箱**，且**复用 bash 的同一批判定函数**（`bashAutoApprove` / 沙箱规格构造）——
+   * 判据里有一条**逐组合对账**：同 profile/plan/后端下，它与 bash 的 allow/ask/deny 必须一致。
+   * 消费：policy 的交互式 shell 支（注入 `sandbox` + `shellTier`，后者供会话**钉档**比较）。
+   */
+  interactiveShell?: boolean
+  /**
    * **直接触达外部世界**（网络 / 外部服务）：声明它即受 profile 档位约束（read-only / workspace 档 → ask）。
    *
    * **与 `readOnly` 的分工**（2026-09-16 补，修「read-only 档下能自由出网」那条缺口）：
@@ -71,7 +80,7 @@ export interface ToolFileAccess {
 }
 
 /** 工具执行元数据（喂 LLM 之外的执行期字段；dispatch 提取后随 PendingToolCall 传给 policy/file-gate）。 */
-export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'capability' | 'external' | 'maxResultSizeChars'>
+export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'interactiveShell' | 'capability' | 'external' | 'maxResultSizeChars'>
 
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
 export type ToolOutcome =
