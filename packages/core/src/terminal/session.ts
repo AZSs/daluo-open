@@ -252,6 +252,7 @@ export class TerminalSession {
   private readonly sanitizer: TerminalSanitizer
   private readonly buffer: BoundedText
   private readonly listeners = new Set<(chunk: { text: string; prompt: boolean }) => void>()
+  private readonly exitListeners = new Set<(status: TerminalSessionStatus) => void>()
   private child: ChildProcess | null = null
   private state: TerminalSessionStatus = { kind: 'running' }
   private closed = false
@@ -351,6 +352,7 @@ export class TerminalSession {
         this.stopIdleTimer()
         this.settle('session_exit')
         this.closed = true
+        for (const listener of this.exitListeners) listener(this.state)
         resolve()
       })
     })
@@ -466,6 +468,17 @@ export class TerminalSession {
     }
   }
 
+  /**
+   * 订阅退出（进程收工时通知一次；返回退订函数）。
+   * 面板靠它把「已退出 + 重启钮」立刻画出来——不必等下一次心跳或下一次写才发现在写空气。
+   */
+  onExit(listener: (status: TerminalSessionStatus) => void): () => void {
+    this.exitListeners.add(listener)
+    return () => {
+      this.exitListeners.delete(listener)
+    }
+  }
+
   /** 直接写 stdin（**不等就绪**：用户敲命令、按 Ctrl-C 走这条）。 */
   write(text: string): void {
     if (this.closed || this.child?.stdin === null || this.child === null) return
@@ -568,6 +581,12 @@ export class TerminalSession {
 
   status(): TerminalSessionStatus {
     return this.state
+  }
+
+  /** 顶层进程号（拿不到就是 undefined：spawn 失败或已回收）。 */
+  pid(): number | undefined {
+    const pid = this.child?.pid
+    return typeof pid === 'number' ? pid : undefined
   }
 
   /** 关掉这个会话：落定在飞的 send、关 stdin、SIGTERM 进程组、宽限后 SIGKILL。 */

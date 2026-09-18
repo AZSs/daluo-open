@@ -2002,3 +2002,84 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     })
   })
 })
+
+/**
+ * 终端面板（spec/web-terminal.md；对齐 dsh `ui-primitives/TerminalBlock` 的终端面 token）。
+ *
+ * 取源：dsh 的 `.block` 把终端面的三件定死——**圆角 12px、行高 22px、底 markdown-code-block**，
+ * 字体走 embedder 的代码字体（`--dsl-terminal-font`）。输入行照本页输入区那条约定：
+ * **焦点线索走边框，不画原生焦点环**（`textarea{outline:none}` 那条同源）。
+ */
+describe('终端面板：终端面的 token 与两条呈现规则', () => {
+  it('★ 输出面是代码块的形状（圆角 12 / 行高 22 / markdown-code-block / 代码字体）', () => {
+    const out = ruleOf('.tout')
+    expect(out, 'dsh --dsl-terminal-radius = 12px').toContain('border-radius:12px')
+    expect(out, 'dsh --dsl-terminal-line-height = 22px').toContain('line-height:22px')
+    expect(out, 'dsh 的终端底就是代码块那一个 token').toContain('background:var(--daluo-alias-markdown-code-block)')
+    expect(out).toContain('font-family:var(--daluo-font-family-code)')
+    expect(out, '长行要能换行看全（行式渲染器没有横向滚动条）').toContain('white-space:pre-wrap')
+    expect(out).toContain('overflow:auto')
+    const line = ruleOf('.tline')
+    expect(line, '输入行是代码字体').toContain('font-family:var(--daluo-font-family-code)')
+    expect(ruleOf('.tline:focus'), '焦点线索走边框（本页输入区那条约定）').toContain('outline:none')
+    expect(ruleOf('.tline:focus')).toContain('border-color:var(--daluo-alias-label-tertiary)')
+  })
+
+  it('★ 两条呈现规则跑真输入：钉底判定 / 页面侧上限', () => {
+    const start = UI_JS.indexOf('/* term-core:start')
+    const end = UI_JS.indexOf('/* term-core:end */')
+    expect(start, '标记在').toBeGreaterThan(0)
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { termPinned: termPinned, termTrimLength: termTrimLength, TERM_PAGE_MAX_CHARS: TERM_PAGE_MAX_CHARS }`)() as {
+      termPinned: (top: number, client: number, scroll: number) => boolean
+      termTrimLength: (text: string, max: number) => number
+      TERM_PAGE_MAX_CHARS: number
+    }
+    // 钉底：差 8px 内算「在底部」（用户往上翻了就别抢他的滚动位置）
+    expect(core.termPinned(700, 100, 800)).toBe(true)
+    expect(core.termPinned(693, 100, 800), '差 7px：还算在底部').toBe(true)
+    expect(core.termPinned(600, 100, 800), '往上翻了 100px：不抢').toBe(false)
+    // 页面侧上限：超了从头丢，没超就是 0
+    expect(core.termTrimLength('abc', 10)).toBe(0)
+    expect(core.termTrimLength('abcdef', 4)).toBe(2)
+    expect(core.TERM_PAGE_MAX_CHARS, '上限是两三百 KB 量级（服务端的回滚才是真相）').toBeGreaterThan(64 * 1024)
+  })
+
+  it('★ 接线：注册表里多一条就把门、＋ 菜单、页模板全都接上了', () => {
+    expect(UI_JS, '终端是不认地址的页类型 + 带描述 ⇒ 引导页自动多一道门').toContain(
+      "{ kind: 'terminal', kindTitle: '终端', desc: '在这个工作区里跑命令', page: true, make: makeTerminalPage }",
+    )
+    expect(html).toContain('<template id="tpl-terminal">')
+    expect(UI_JS, '开会话').toContain("termPost('/terminal', {})")
+    expect(UI_JS, '增量走 SSE（与 /events /live 同族）').toContain("new EventSource('/terminal/events?id=' + encodeURIComponent(made.termId))")
+    expect(UI_JS, '首帧快照整段覆盖（重连幂等，不叠两份）').toContain("made.out.textContent = String(frame.text || '')")
+    expect(UI_JS, '写回去').toContain("termPost('/terminal/send', { id: made.termId, text: text })")
+    expect(UI_JS, '中断').toContain("termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' })")
+    expect(UI_JS, '清屏**只清这一页**').toContain("page.querySelector('.tclear').onclick = function () { made.out.textContent = '' }")
+    expect(UI_JS, '关这枚标签 = 收掉那个 shell（不留孤儿）').toContain("if (made.termId !== '') termPost('/terminal/close', { id: made.termId })")
+    expect(UI_JS, '退出立刻画出来：输入禁用 + 重启钮').toContain("made.page.querySelector('.trestart').hidden = false")
+    expect(UI_JS).toContain("made.input.disabled = true")
+    expect(UI_JS, '↑↓ 翻历史').toContain("if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return")
+  })
+
+  describe('变异对照', () => {
+    it('钉底阈值放宽到「永远算在底部」⇒ 钉底判据必须红', () => {
+      const start = UI_JS.indexOf('/* term-core:start')
+      const end = UI_JS.indexOf('/* term-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace('return scrollTop + clientHeight >= scrollHeight - 8', 'return true')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { termPinned: termPinned }`)() as { termPinned: (a: number, b: number, c: number) => boolean }
+      expect(core.termPinned(600, 100, 800), '变异后往上翻也算钉底 ⇒ 原判据会红').toBe(true)
+    })
+
+    it('页面侧上限被去掉（trim 恒返回 0）⇒ 上限判据必须红', () => {
+      const start = UI_JS.indexOf('/* term-core:start')
+      const end = UI_JS.indexOf('/* term-core:end */')
+      const src = UI_JS.slice(start, end)
+      const mutated = src.replace('return text.length <= max ? 0 : text.length - max', 'return 0')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { termTrimLength: termTrimLength }`)() as { termTrimLength: (t: string, m: number) => number }
+      expect(core.termTrimLength('abcdef', 4)).toBe(0)
+    })
+  })
+})

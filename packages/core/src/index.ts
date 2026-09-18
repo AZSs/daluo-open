@@ -27,6 +27,14 @@ export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8
 export { clampFontSize, loadSettingsSync, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN } from './settings/settings.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
+// ── 终端（spec/web-terminal.md） ──
+// 宿主能力面：一个持久的行式 shell 会话（面板按它订增量/发命令；模型那一侧的工具将来同一份）。
+// 会话机制与注册表分两层（对齐 dsh terminal/terminal-bash 的分法），快照类型给消费者看状态。
+export { TerminalRegistry } from './terminal/registry.ts'
+export { TERMINAL_DEFAULTS, TERMINAL_SHELL_ARGS, TerminalSession, controlledTerminalEnv, terminalLaunchSpec } from './terminal/session.ts'
+export type { TerminalLaunchSpec, TerminalReadResult, TerminalSendOperation, TerminalSendResult, TerminalSessionOptions, TerminalSessionStatus, TerminalSignal, TerminalWaitReason } from './terminal/session.ts'
+export type { TerminalOpenOptions, TerminalSnapshot } from './terminal/registry.ts'
+
 // ── 会话读态（fold：事件 → 当前态） ──
 // 封装的唯一读法；fold 的返回类型必须一起给，否则拿到的值没法标注类型。
 export { emptySession, foldEvent, foldSession } from './session/fold.ts'

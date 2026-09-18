@@ -50,10 +50,11 @@ import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/
 import { UI_JS, uiHtml } from './ui.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
+import { TerminalRegistry, type TerminalSignal } from '@daluo/core'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
-import { fileErrorStatus, listWorkspace, readWorkspaceText, statWorkspaceVersion } from './files.ts'
+import { fileErrorStatus, listWorkspace, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import { activeProvider, configFilePath, loadUserConfig, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
 import {
@@ -224,6 +225,12 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
  * 回吐的是 JSON 且页面一律 textContent 渲染，但两道都要在（同一节课：不靠单一防线）。
  */
 const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
+/** 一次往终端写多少字节的上限（面板粘贴的上限；超了 413——别把 shell 的输入缓冲灌爆）。 */
+const TERMINAL_WRITE_MAX_BYTES = 64 * 1024
+/** SSE 首帧给多少行回滚（够把「重开这页」画全，又不至于一次灌太多）。 */
+const TERMINAL_SNAPSHOT_LINES = 2000
+/** 允许发给终端的信号（与 core 的 `TerminalSignal` 同集合；不认的一律 400）。 */
+const TERMINAL_SIGNALS: readonly TerminalSignal[] = ['SIGINT', 'SIGTERM', 'SIGKILL', 'SIGTSTP', 'SIGHUP']
 
 /**
  * 附件收件箱（spec/attachments.md 决策 1/2）：`<工作区>/.daluo/uploads`。
@@ -589,6 +596,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
   const runningOf: SessionRunningOf = (file) => runningAborts.has(file)
   const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
+  /** 终端会话表（spec/web-terminal.md）：一个浏览器面板一枚持久 shell；服务关闭时全部收掉。 */
+  const terminals = new TerminalRegistry()
   const liveDropped = new Map<string, number>()
 
   /** 按会话广播一帧；无订阅者时**直接返回**（广播是旁路，绝不影响主流程）。 */
@@ -1754,6 +1763,169 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         })
       }
 
+      /** 读一个 JSON 对象体（空体 = `{}`；非对象/坏 JSON = null ⇒ 400）。终端这几个端点共用。 */
+      const readJsonObject = async (req: Request): Promise<Record<string, unknown> | null> => {
+        const raw = await req.text()
+        if (raw.trim() === '') return {}
+        try {
+          const parsed: unknown = JSON.parse(raw)
+          return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
+        } catch {
+          return null
+        }
+      }
+
+      // ── 终端（spec/web-terminal.md）：用户面板用的持久行式 shell ──────────────────────────────
+      // 分工与上游一致：id/归属/收尾在注册表（core 的 TerminalRegistry），端点只做 HTTP 那一层。
+      // **安全边界如实记**：这条面上的命令是**用户自己敲的**（等于他自己的 shell），所以不走模型那侧的
+      // policy/沙箱；让模型也能驱动终端是另一片的事（那时必须进同一道 policy 门，spec 里记着）。
+      // cwd 仍钉在工作区内（与 /files 同一道路径门）——要去别处由用户自己的 shell 去 cd。
+      if (method === 'GET' && url.pathname === '/terminals') {
+        return json(200, { terminals: terminals.list() })
+      }
+      if (method === 'POST' && url.pathname === '/terminal') {
+        const raw = await request.text()
+        let body: Record<string, unknown> = {}
+        if (raw !== '') {
+          try {
+            body = JSON.parse(raw) as Record<string, unknown>
+          } catch {
+            return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+          }
+        }
+        let cwd = activeRoot
+        if (typeof body.cwd === 'string' && body.cwd !== '') {
+          try {
+            cwd = await resolveWorkspacePath(activeRoot, body.cwd)
+          } catch (error) {
+            const { status, body: problem } = fileErrorStatus(error)
+            return json(status, problem, NOSNIFF)
+          }
+        }
+        const session = await terminals.open({ cwd })
+        const pid = session.pid()
+        return json(201, { id: session.id, motd: session.motd, status: session.status(), pid: pid ?? null })
+      }
+      if (method === 'GET' && url.pathname === '/terminal/read') {
+        const session = terminals.get(url.searchParams.get('id') ?? '')
+        if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
+        const num = (name: string): number | undefined => {
+          const value = url.searchParams.get(name)
+          return value === null ? undefined : Number(value)
+        }
+        return json(200, session.read({ offset: num('offset'), count: num('count') }), NOSNIFF)
+      }
+      // 增量流：先给启动那一段（motd），再跟着 shell 一块一块吐（净化过的文本）。
+      // 与 /live 同一套骨架（队列 + 心跳 + abort 收尾）——这里没有「可丢」语义：终端输出丢了就真丢了，
+      // 所以队列满了返回 false 由心跳那条路如实报（页面会看到 status 帧说「丢过」）。
+      if (method === 'GET' && url.pathname === '/terminal/events') {
+        const session = terminals.get(url.searchParams.get('id') ?? '')
+        if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
+        const encoder = new TextEncoder()
+        const queue: string[] = []
+        const MAX_QUEUE = 1024
+        let closed = false
+        let target: ReadableStreamDefaultController<Uint8Array> | undefined
+        const flush = (): void => {
+          const c = target
+          if (c === undefined || closed) return
+          while (queue.length > 0 && (c.desiredSize ?? 1) > 0) {
+            try {
+              c.enqueue(encoder.encode(queue.shift()!))
+            } catch {
+              closed = true
+              return
+            }
+          }
+        }
+        const push = (frame: string): void => {
+          if (closed) return
+          if (queue.length >= MAX_QUEUE) queue.shift() // 满则丢最旧：终端顺序不能乱，宁可丢头
+          queue.push(frame)
+          flush()
+        }
+        const frame = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`
+        // 首帧是**整段回滚**（不是只有 motd）：页面据此把这块画成服务端那份真相——
+        // 于是「重连/重开这页」也是幂等的（同一份文本覆盖，不会把启动输出画两遍；这个坑活体踩到过）。
+        push(frame({ kind: 'snapshot', text: session.read({ count: TERMINAL_SNAPSHOT_LINES }).text, status: session.status() }))
+        const off = session.onOutput((chunk) => {
+          push(frame({ kind: 'chunk', text: chunk.text, prompt: chunk.prompt }))
+        })
+        // 退出**立刻**发一帧（不等心跳）：面板要在这一刻把「已退出 + 重启」画出来
+        const offExit = session.onExit((status) => {
+          push(frame({ kind: 'status', status }))
+          stop()
+        })
+        const beat = setInterval(() => {
+          const status = session.status()
+          push(frame({ kind: 'status', status }))
+          if (status.kind === 'exited') stop()
+        }, HEARTBEAT_MS)
+        const stop = (): void => {
+          if (closed) return
+          closed = true
+          off()
+          offExit()
+          clearInterval(beat)
+          try {
+            target?.close()
+          } catch {
+            /* 已经关了 */
+          }
+        }
+        request.signal.addEventListener('abort', stop, { once: true })
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            target = controller
+            flush()
+          },
+          pull() {
+            flush()
+          },
+          cancel() {
+            stop()
+          },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+          },
+        })
+      }
+      if (method === 'POST' && url.pathname === '/terminal/send') {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const session = typeof body.id === 'string' ? terminals.get(body.id) : undefined
+        if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
+        if (typeof body.text !== 'string' || body.text === '') return json(400, { error: '缺 text', code: 'bad-request' })
+        if (Buffer.byteLength(body.text) > TERMINAL_WRITE_MAX_BYTES) {
+          return json(413, { error: `一次最多写 ${TERMINAL_WRITE_MAX_BYTES} 字节`, code: 'too-large' })
+        }
+        // 面板那条路**不等就绪**：写进去就返回，输出走 /terminal/events（用户敲键不该被等）
+        session.write(body.submit === false ? body.text : `${body.text}\n`)
+        return json(202, { ok: true })
+      }
+      if (method === 'POST' && url.pathname === '/terminal/signal') {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const session = typeof body.id === 'string' ? terminals.get(body.id) : undefined
+        if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
+        const signal = body.signal
+        if (typeof signal !== 'string' || !TERMINAL_SIGNALS.includes(signal as TerminalSignal)) {
+          return json(400, { error: `不认的信号：${String(signal)}`, code: 'bad-request' })
+        }
+        return json(200, { delivered: session.signal(signal as TerminalSignal) })
+      }
+      if (method === 'POST' && url.pathname === '/terminal/close') {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const id = typeof body.id === 'string' ? body.id : ''
+        return json(200, { closed: await terminals.close(id) })
+      }
+
       // SSE 事件流（spec/web-transport.md §5）：先按 since 重放，再跟随追加。
       // session 与 /chat 的 logFile 是仅有的两个由**用户输入决定文件路径**的参数 ⇒ 都走 resolveSessionFile（越界 → 400）。
       // 应答审批/提问（spec/ask-channel.md 决策 3）：UI 看到 `ask/requested` 后经它放行/作答。
@@ -2285,6 +2457,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       const assembly = await toolsAssembly?.catch(() => undefined)
       await assembly?.close()
+      // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；
+      // 上游 terminal 服务的 dispose 同理是 awaited 收尾）。注册表在这个闭包里，所以收在这里。
+      await terminals.closeAll()
     },
   }
 }
@@ -2372,6 +2547,6 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
       }
     })()
   })
-  server.on('close', () => { void handle.close() })
+  server.on('close', () => { void handle.close() }) // 终端同在这条路上（见 createDaluoFetch 的 close）
   return Object.assign(server, { launchToken: handle.launchToken })
 }

@@ -1269,6 +1269,21 @@ aside.rightdock{display:flex;flex-direction:column;width:var(--dock-w,22rem);bor
 /* 全量搜索结果容器（与 .ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
 .fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
+/* ─── 终端页（spec/web-terminal.md）────────────────────────────────────────────────────────
+   输出是一块代码面：**圆角 12px、行高 22px、底色 markdown-code-block、代码字体**——这三个数
+   逐条对 dsh 'ui-primitives/src/TerminalBlock.module.css' 的 --dsl-terminal-* 三件
+   （它自己也把这三件当终端面的定义）。输入行照本页输入区那条约定：**焦点线索走边框，不画原生焦点环**。 */
+.termwrap{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px;padding:8px}
+.thead{display:flex;align-items:center;gap:6px;flex:none;font-size:12px;color:var(--daluo-alias-label-tertiary)}
+.thead .ftitle{font-size:13px;color:var(--daluo-alias-label-primary)}
+.thead .tstatus{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tout{flex:1;min-height:0;overflow:auto;margin:0;padding:10px 12px;border-radius:12px;background:var(--daluo-alias-markdown-code-block);color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:12px;line-height:22px;white-space:pre-wrap;word-break:break-word}
+.tform{display:flex;align-items:center;gap:6px;flex:none}
+.tprompt{flex:none;color:var(--daluo-alias-label-tertiary);font-family:var(--daluo-font-family-code);font-size:13px}
+.tline{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--daluo-alias-border-l1);border-radius:10px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:13px}
+.tline:focus{outline:none;border-color:var(--daluo-alias-label-tertiary)}
+.tline:disabled{opacity:.5}
+
 /* ─── 引导页（逐条对 dsh GuideBody.module.css）：一枚灰罗盘 + 注册表里每个类型一枚入口胶囊，
    居中、无标题（像浏览器起始页，门摆在那儿不用配一句话）。点一枚 = 在引导标签的位置打开那个类型
    （dsh 的 replaceTab：引导是**门**，不是常驻页）。 */
@@ -1530,6 +1545,15 @@ body{background:var(--bg,#fff)}
 <template id="tpl-preview">
   <div class="dockpage" data-kind="preview">
     <div class="fview"></div>
+  </div>
+</template>
+<template id="tpl-terminal">
+  <div class="dockpage" data-kind="terminal">
+    <div class="termwrap">
+      <div class="thead"><span class="ftitle">终端</span><span class="tstatus">连接中…</span><button class="btn trestart" hidden>重启</button><button class="btn tclear" title="只清这一页的显示；服务端回滚还在，重开这页能读回来">清屏</button><button class="btn tsig" title="给前台命令发 SIGINT">中断</button></div>
+      <div class="tout" role="log" aria-live="polite"></div>
+      <form class="tform"><span class="tprompt">$</span><input class="tline" type="text" placeholder="敲命令，Enter 执行（↑ ↓ 翻历史）" aria-label="终端输入"></form>
+    </div>
   </div>
 </template>
 <template id="tpl-guide">
@@ -5515,6 +5539,7 @@ export const UI_JS = `(function () {
   var DOCK_KINDS = [
     { kind: 'files', kindTitle: '工作区文件', desc: '浏览会话工作区的文件', page: true, make: makeFilesPage },
     { kind: 'preview', kindTitle: '文本预览', desc: '', page: false, make: makePreviewPage },
+    { kind: 'terminal', kindTitle: '终端', desc: '在这个工作区里跑命令', page: true, make: makeTerminalPage },
     { kind: GUIDE_KIND, kindTitle: '引导', desc: '', page: true, make: makeGuidePage },
   ]
   function dockKindOf(kind) {
@@ -5754,6 +5779,135 @@ export const UI_JS = `(function () {
     made.view.appendChild(made.bar)
     return made
   }
+  /* term-core:start —— 纯函数区段：终端页的两条呈现规则（判据拿这段源码跑真输入）。 */
+  /** 输出文本的**页面侧**上限：超了从前面丢（服务端的回滚还在，重开这页读得回来）。 */
+  var TERM_PAGE_MAX_CHARS = 200 * 1024
+  /** 追加之后要不要把视图钉到底：**用户往上翻了就别抢他的滚动**（差 8px 内才算"在底部"）。 */
+  function termPinned(scrollTop, clientHeight, scrollHeight) {
+    return scrollTop + clientHeight >= scrollHeight - 8
+  }
+  /** 超出上限时该丢多少字符（从头丢到进界；没超就是 0）。 */
+  function termTrimLength(text, max) {
+    return text.length <= max ? 0 : text.length - max
+  }
+  /* term-core:end */
+
+  /**
+   * 终端页（spec/web-terminal.md）：服务端一枚**持久行式 shell**（core 的 TerminalRegistry），
+   * 页面只做三件事：铺 motd、跟着增量画、把输入行写回去。四条纪律：
+   * ① **退出立刻画出来**（status 帧到就把输入行禁掉、给重启钮）——不让人对着死终端敲空气；
+   * ② **清屏只清这一页**（服务端回滚不动：真相在那边，重开这页读得回来）；
+   * ③ 关掉这枚标签 = **关掉那个 shell**（长驻进程不留在后台当孤儿）；
+   * ④ 增量是 SSE（/terminal/events，与 /events /live 同族）：断线由浏览器自己重连。
+   */
+  function makeTerminalPage(tab) {
+    var page = tplPage('tpl-terminal')
+    var made = {
+      tab: tab, page: page,
+      out: page.querySelector('.tout'),
+      status: page.querySelector('.tstatus'),
+      input: page.querySelector('.tline'),
+      termId: '', es: null, dead: false, history: [], at: 0,
+    }
+    page.querySelector('.tclear').onclick = function () { made.out.textContent = '' } // 只清页面
+    page.querySelector('.tsig').onclick = function () { termPost('/terminal/signal', { id: made.termId, signal: 'SIGINT' }) }
+    page.querySelector('.trestart').onclick = function () { startTerminal(made, true) }
+    page.querySelector('.tform').onsubmit = function (e) {
+      e.preventDefault()
+      var text = made.input.value
+      if (text === '' || made.dead || made.termId === '') return
+      made.history.push(text)
+      made.at = made.history.length
+      made.input.value = ''
+      termPost('/terminal/send', { id: made.termId, text: text })
+    }
+    // 历史（本页的、只活在这一页里）：与 dsh 的终端面板同一条最小可用线
+    made.input.onkeydown = function (e) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+      if (made.history.length === 0) return
+      e.preventDefault()
+      made.at = e.key === 'ArrowUp' ? Math.max(0, made.at - 1) : Math.min(made.history.length, made.at + 1)
+      made.input.value = made.at >= made.history.length ? '' : made.history[made.at]
+    }
+    // 关这枚标签 = 收掉这个 shell（不留在后台）
+    made.dispose = function () {
+      if (made.es !== null) made.es.close()
+      if (made.termId !== '') termPost('/terminal/close', { id: made.termId })
+    }
+    startTerminal(made, false)
+    return made
+  }
+
+  function termAppend(made, text) {
+    if (text === '') return
+    var out = made.out
+    var pinned = termPinned(out.scrollTop, out.clientHeight, out.scrollHeight)
+    out.appendChild(document.createTextNode(text))
+    var drop = termTrimLength(out.textContent || '', TERM_PAGE_MAX_CHARS)
+    if (drop > 0) out.textContent = (out.textContent || '').slice(drop)
+    if (pinned) out.scrollTop = out.scrollHeight
+  }
+
+  function termPost(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .catch(function () { return { status: 0, j: {} } })
+  }
+
+  function termMarkDead(made, status) {
+    made.dead = true
+    made.input.disabled = true
+    made.page.querySelector('.trestart').hidden = false
+    // 退出的会话**顺手从服务端表里清掉**：进程已经没了，只剩一份不会再长的回滚；
+    // 不清的话每「退出一次 + 重启一次」都在表里留一条（页面上的正文不受影响）。
+    if (made.termId !== '') { termPost('/terminal/close', { id: made.termId }); made.termId = '' }
+    made.status.textContent = status && status.kind === 'exited'
+      ? '已退出（' + (status.exitCode === null || status.exitCode === undefined ? '信号 ' + String(status.signal) : 'exit ' + status.exitCode) + '）'
+      : '已退出'
+  }
+
+  /** 开一枚新会话（首次进这页 / 死了之后重启）：拿 motd → 铺上 → 订增量。 */
+  function startTerminal(made, restart) {
+    if (made.es !== null) { made.es.close(); made.es = null }
+    // 重启 = 新会话：正文由首帧快照整段覆盖（旧那一段自然退场），所以这里不往页面上补任何标记
+    if (restart) made.out.textContent = ''
+    made.dead = false
+    made.input.disabled = false
+    made.page.querySelector('.trestart').hidden = true
+    made.status.textContent = '连接中…'
+    termPost('/terminal', {}).then(function (res) {
+      if (res.status !== 201) {
+        made.status.textContent = '开不起来（' + (res.j.error || res.status) + '）'
+        termMarkDead(made, null)
+        return
+      }
+      made.termId = res.j.id
+      made.status.textContent = '会话 ' + res.j.id + (typeof res.j.pid === 'number' ? ' · pid ' + res.j.pid : '')
+      // **正文只由增量流那一份给**（首帧是整段回滚）：两处都画会把启动输出画两遍（活体踩到过）。
+      if (res.j.status && res.j.status.kind === 'exited') { termMarkDead(made, res.j.status); return }
+      var es = new EventSource('/terminal/events?id=' + encodeURIComponent(made.termId))
+      made.es = es
+      es.onmessage = function (ev) {
+        var frame = null
+        try { frame = JSON.parse(ev.data) } catch (e) { return }
+        if (frame === null) return
+        if (frame.kind === 'chunk') termAppend(made, String(frame.text || ''))
+        // 快照：**整段覆盖**（服务端那份是真相）——重连/重开这页都幂等，不会叠出两份
+        if (frame.kind === 'snapshot') {
+          made.out.textContent = String(frame.text || '')
+          made.out.scrollTop = made.out.scrollHeight
+        }
+        if (frame.kind === 'status' && frame.status && frame.status.kind === 'exited') {
+          termMarkDead(made, frame.status)
+          es.close()
+          made.es = null
+        }
+      }
+      es.onerror = function () { /* 增量可丢：断了浏览器会自己重连（回滚仍在服务端） */ }
+    })
+    made.input.focus()
+  }
+
   /** 引导页（逐条对 dsh GuideBody）：一枚灰罗盘 + 注册表里每个类型一枚入口胶囊，居中、无标题。 */
   function makeGuidePage(tab) {
     var page = tplPage('tpl-guide')
