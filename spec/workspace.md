@@ -122,7 +122,15 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
    ⇒ **每跑一次测试就往用户真实注册表里写一个死根**（143 次）。临时目录登进去**注定**变死根（目录随测试消失）。
    **规则**：自动登记只收**非系统临时目录**的根（`tmpdir()` 之内一律不收）；
    **显式登记照收**（`POST /workspace` 是用户显式挑的项目——他要登记 /tmp 也是他的选择）。
-   纯函数 `shouldAutoRegister(root, tmpRoot)`：**按路径段判，不按前缀子串**（`/tmpfoo` 不在 `/tmp` 里）。
+   纯函数 `shouldAutoRegister(root, tmpRoots)`：**按路径段判，不按前缀子串**（`/tmpfoo` 不在 `/tmp` 里）。
+
+   **2026-09-18 补**：临时根是**一组**，不是 `tmpdir()` 一个——macOS 上 `/tmp` 是**另一个目录**
+   （realpath 后 `/private/tmp`），只认 `$TMPDIR` 时 `daluo serve --cwd /tmp/x` 这种自起的临时工作区
+   照样进注册表（本机实测又攒了 4 条：`/private/tmp/daluo-{dock,git,planchip,nochip}-ws`，已按事件日志
+   逐条剔除，295 → 291）。**老判据为什么绿**：事故当年的样本恰好是 `mkdtemp()`（走 `$TMPDIR`）——
+   同一个规则的**另一半形状从来没有样本**。现在 `tempRoots()` = `realpath([tmpdir(), '/tmp'])`
+   （`/var/tmp` **不收**：按 FHS 它跨重启保留，不属于「注定变死根」那一类），
+   并补了一条**绕开 `tmpdir()`** 的真跑判据（详见 `spec/web-ui.md` 决策 61）。
 2. **死根没有移除入口** ⇒ 只能手改 jsonl。core 的 `WorkspaceLog.unregister`（`workspace/unregistered` 墓碑）
    早就存在，**属于「已实现未接线」**。接上 `POST /workspaces/unregister`：按 `workspaceId`；
    当前工作区 409 明拒（那等于抹掉「我正在这儿」）；未知 id 404、缺 id 400；

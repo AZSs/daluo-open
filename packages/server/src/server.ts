@@ -362,12 +362,37 @@ const MAX_PAGE_LIMIT = 1000
  * 而它会把侧栏铺成一屏「（目录不在了）」。所以：**注册表只在工作区里收持久目录**，
  * 临时根照旧能用（会话、切根都正常），只是**不留档**。
  *
- * 纯函数、显式入参（`tmpRoot` 由调用方 realpath 后传），判据直接喂两种输入。
+ * 纯函数、显式入参（`tmpRoots` 由调用方 realpath 后传），判据直接喂两种输入。
+ *
+ * **2026-09-18 补**：入参从「一个 tmpRoot」改成**一组**，因为 `$TMPDIR` 与 `/tmp` 是**两个不同的目录**
+ * （macOS 上 `tmpdir()` 给 `/var/folders/…/T`，而 `/tmp` 是 `/private/tmp`）。只认前者时，
+ * `daluo serve --cwd /tmp/x` 这种自己起的临时工作区照样进注册表——**本机实测又攒了 4 条**
+ * （`/private/tmp/daluo-{dock,git,planchip,nochip}-ws`，全是我活体验证的脚手架目录）。
+ * 事故当年的样本恰好是 `mkdtemp()`（走 `$TMPDIR`），所以判据一直绿：**样本只覆盖了半个形状**。
  */
-export function shouldAutoRegister(root: string, tmpRoot: string | undefined): boolean {
-  if (tmpRoot === undefined || tmpRoot === '') return true
-  const t = tmpRoot.endsWith(sep) ? tmpRoot : tmpRoot + sep
-  return !(root === tmpRoot || root.startsWith(t))
+export function shouldAutoRegister(root: string, tmpRoots: readonly string[] | undefined): boolean {
+  if (tmpRoots === undefined || tmpRoots.length === 0) return true
+  return !tmpRoots.some((t) => {
+    if (t === '') return false
+    const withSep = t.endsWith(sep) ? t : t + sep
+    return root === t || root.startsWith(withSep)
+  })
+}
+
+/**
+ * 系统临时目录（**复数**）：`$TMPDIR`（`tmpdir()` 的口径，测试的 `mkdtemp()` 落在这里）
+ * **加上** `/tmp` —— 后者在 macOS 上是另一个目录（realpath 后 `/private/tmp`），
+ * 自起的临时工作区（`--cwd /tmp/...`）都落在那里。
+ *
+ * `/var/tmp` **不收进来**：按 FHS 它跨重启保留，不属于「注定变死根」的那一类。
+ */
+export async function tempRoots(): Promise<string[]> {
+  const out: string[] = []
+  for (const p of [tmpdir(), '/tmp']) {
+    const real = await realpathOrUndefined(p)
+    if (real !== undefined && !out.includes(real)) out.push(real)
+  }
+  return out
 }
 
 /**
@@ -385,7 +410,7 @@ async function ensureActiveRootRegistered(root: string, configDir: string): Prom
   try {
     const real = await realpathOrUndefined(root)
     if (real === undefined) return
-    if (!shouldAutoRegister(real, await realpathOrUndefined(tmpdir()))) return
+    if (!shouldAutoRegister(real, await tempRoots())) return
     const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir))
     if (findWorkspaceByRoot(log.state, real) !== undefined) return
     await log.create({ root: real, title: projectNameOf(real) })

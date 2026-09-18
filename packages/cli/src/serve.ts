@@ -10,7 +10,7 @@
  */
 import type { Server } from 'node:http'
 
-import { LlmClient, loadLlmConfig, sessionCompactBudget } from '@daluo/core'
+import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget } from '@daluo/core'
 import { createDaluoServer, resolveServeHost } from '@daluo/server'
 import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
@@ -49,7 +49,7 @@ export interface StartServeInput {
   host: string
   /** 长会话压缩预算（spec/compaction.md「窗口改由客户声明」）：缺省由 server 侧兜底 128k。 */
   compact?: { contextWindowTokens: number; keepMessages: number }
-  /** 环境（供 `DALUO_PROFILE` 解析：档位与 chat/run 同源；缺省 {} = danger-full）。 */
+  /** 环境（供 `DALUO_PROFILE` 权限档 / `DALUO_PLAN_MODE` 计划模式档解析：与 chat/run 同源；缺省 danger-full + auto）。 */
   env?: Record<string, string | undefined>
 }
 
@@ -69,12 +69,19 @@ export function serveCompactBudget(
 export async function startServeServer(
   input: StartServeInput,
 ): Promise<{ server: Server & { launchToken: string }; url: string; token: string }> {
-  // 档位与 CLI 的 chat/run **同一来源**（`DALUO_PROFILE`）：低档（workspace/read-only）下副作用动作会走
-  // ask ⇒ 审批通道才有触发源（guardian/审批 UI 都靠这条）。缺省 danger-full = 全放行（既有行为不变）。
+  // 档位与 CLI 的 chat/run **同一来源**：`DALUO_PROFILE`（权限档）+ `DALUO_PLAN_MODE`（计划模式档）。
+  // 低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道才有触发源（guardian/审批 UI 都靠这条）。
+  // 缺省 danger-full / auto = 全放行 + 不自动进计划模式（既有行为不变）。
+  //
+  // **计划模式档是 2026-09-18 补的**（此前只传了 profile）：不给 `planMode` ⇒ server 落回 `?? 'auto'`，
+  // 于是「五入口同源接线」（spec/plan-mode.md 演进节）在 serve 这一口上等于没有——网页里没有开关、
+  // env 也不认，用户**选不到**这个档（`DALUO_PROFILE` 认、它不认，同一类档位两套待遇）。
+  // 触发条件是会话头那枚计划模式芯片：一枚显示「你选不到的状态」的芯片，要么永远不亮、要么是假的。
   const server = createDaluoServer({
     llm: input.llm,
     cwd: input.cwd, // = 工作区根（`--cwd` 显式给了才有；没给就交给服务端按设置/缺省决定）
     profile: parseProfileEnv(input.env ?? {}),
+    planMode: parsePlanModeEnv(input.env ?? {}),
     ...(input.compact ? { compact: input.compact } : {}),
   })
   await new Promise<void>((resolve, reject) => {

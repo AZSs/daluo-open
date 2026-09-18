@@ -1310,6 +1310,9 @@ aside.rightdock.full{max-width:none}
    分支名长了省略（芯片不该把标题挤走）。**不是 git 仓库时不画**（假芯片是明令禁止的）。 */
 .branchchip{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer}
 .branchchip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
+/* 计划模式指示：**不是按钮**（真状态、纯指示——退出由模型交出计划后自己走，网页里不切这个档），
+   所以没有悬停底、光标也是默认；底色用 warn 档的淡色（它是一条「现在处于受限模式」的提示，不是普通元信息）。 */
+.planchip{flex:none;padding:0 8px;border-radius:6px;background:color-mix(in srgb,var(--daluo-alias-state-warn-primary) 14%,transparent);color:var(--daluo-alias-state-warn-primary);cursor:default}
 
 /* ─── 变更页 + 改动页（spec/web-git.md）──────────────────────────────────────────────────────
    列表一行 = 「状态 + 路径 + 计数」，点开进改动页（unified diff，按行的角色上色）。
@@ -1569,6 +1572,7 @@ body{background:var(--bg,#fff)}
           <a class="btn" id="export" hidden download>导出此会话</a>
           <button class="branchchip" id="branchchip" title="当前分支（点开看变更）" hidden></button>
           <button class="branchchip" id="tasks" title="后台任务（这个服务进程里的）" aria-haspopup="menu" aria-expanded="false" hidden></button>
+          <span class="branchchip planchip" id="planchip" title="计划模式开着：只读探索、先出计划（模型交出计划后自己关；这个档由会话启动决定，网页里不切）" hidden>计划模式</span>
           <div class="taskmenu" id="taskmenu" role="menu" hidden></div>
           <button class="iconButton" id="reveal" title="在文件管理器里显示这个工作区" aria-label="显示工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.8 4.2h4.4l1.2 1.6h6.8v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.2h6.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
           <button class="iconButton" id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.8" y="3" width="9" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.6 6.4L14 9.8l-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -3274,6 +3278,7 @@ export const UI_JS = `(function () {
     dropLive()
     sysPrompt = null; sysOpen = false; renderSysPrompt() // system 开关：换会话重来（内容由事件重放填）
     accessProfile = null; accessOpen = false; $('accessmenu').hidden = true; renderAccess() // 权限档同属「这个会话」
+    planModeOn = false; renderPlanChip() // 计划模式指示同理（上一场的开着/关着不能带过来）
     hideAsk(); hideRefs(); hideCmds()
     resetStats()
     ctxUsed = null; renderCtx() // 上下文用量属于"这个会话"：分子清零，窗口由 loadContextWindow 重取
@@ -4384,15 +4389,48 @@ export const UI_JS = `(function () {
       renderAccess()
       return
     }
+    // 计划模式（spec/plan-mode.md）：**不画对话行**（元数据，同 policy/profile 的理由），只喂会话头那枚芯片。
+    // 派生走 planChipNext（下面 core 段）——**按事件契约的字段名 active**，不是按「看起来该叫什么」猜。
+    if (ev.type === 'plan/mode') {
+      planModeOn = planChipNext(planModeOn, ev)
+      renderPlanChip()
+      return
+    }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
+  }
+
+  /* plan-chip-core:start */
+  /**
+   * 会话头的「计划模式」显示态：**只认日志里最后一条 plan/mode**——fold 的 state.planMode 是同一条规则
+   * （last-wins，见 session/fold.ts 的 case 'plan/mode'），这里不另立真相。
+   *
+   * **字段名从事件契约来**：PlanModeSchema 是 { type, active }，**不是** planMode/on/state。
+   * 2026-09-18 第一版写成 ev.planMode ⇒ 恒为 undefined ⇒ 芯片永远不亮、metaOf 永远报「关」——
+   * 而当时的判据是**字符串匹配**（源码里确实写着那几行），全绿。所以这一段的判据必须**回放真事件形状**。
+   */
+  function planChipNext(prev, ev) {
+    if (!ev || ev.type !== 'plan/mode') return prev === true
+    return ev.active === true
+  }
+  /* plan-chip-core:end */
+
+  /**
+   * 会话头的「计划模式」指示：**真状态**，来自日志里最后一条 plan/mode（单一来源，不另立真相）。
+   *
+   * **为什么不是 dsh 那枚「标准模式」芯片**：上游那枚是**智能体预设的名字**（ui-agent-preset：
+   * 'standard' 预设就叫「标准模式」）——我们没有 preset 实体（记在 ③明确不做，触发条件=真引入 preset），
+   * 画一枚「标准模式」就是**假芯片**。这里给的是我们真有的那个模式：计划模式（开着才出现，纯指示不假装能点）。
+   */
+  function renderPlanChip() {
+    $('planchip').hidden = planModeOn !== true
   }
 
   function metaOf(ev) {
     if (ev.type === 'todo/update') return '任务清单：' + ((ev.todos || []).length) + ' 项'
     if (ev.type === 'goal/set') return '目标：' + short(ev.objective, 120) + '（' + ev.status + '）'
     if (ev.type === 'goal/cleared') return '目标已清空'
-    if (ev.type === 'plan/mode') return '计划模式：' + (ev.planMode ? '开' : '关')
+    if (ev.type === 'plan/mode') return '计划模式：' + (ev.active ? '开' : '关')
     if (ev.type === 'compaction/summary') return '上下文压缩（长会话自愈）'
     if (ev.type === 'verify/verdict') return '独立验证：' + ev.verdict
     if (ev.type === 'subagent/start') return '子代理起：' + (ev.description || '')
@@ -5140,7 +5178,7 @@ export const UI_JS = `(function () {
    * 取值链：**会话事件（fold 回放） ?? 启动环境那一档**（/settings 的 profile）。
    * 两个都说清：叫不出启动档就不画芯片（不假装知道"缺省是什么"）。
    */
-  var accessProfile = null, envProfile = null, accessOpen = false
+  var accessProfile = null, envProfile = null, accessOpen = false, planModeOn = false
   var PROFILE_LABEL = { 'read-only': '只读', workspace: '工作区', 'danger-full': '完全权限' }
   function renderAccess() {
     var chip = $('accesschip')

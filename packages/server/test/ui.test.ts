@@ -2101,7 +2101,10 @@ describe('权限档芯片（对齐清单第 2 项，2026-09-18）', () => {
     // 事件回放收集（不画对话行——元数据只喂芯片）
     const at = UI_JS.indexOf("if (ev.type === 'policy/profile')")
     expect(at).toBeGreaterThan(0)
-    const evBranch = UI_JS.slice(at, at + 260)
+    // **按分支边界切**（不是固定 260 字符窗口）：窗口式切片会被「同一个分支里多加几行」挤爆，
+    // 报的是「分支里没有 return」这种看似严重的假红（2026-09-18 加计划模式指示时当场踩到）。
+    const branchEnd = UI_JS.indexOf('\n      }', at)
+    const evBranch = UI_JS.slice(at, branchEnd > at ? branchEnd : at + 400)
     expect(evBranch, '分支里直接 return（不落到 addSeq）').toContain('return')
     // **真的把事件里的档位记下来**（第一版只断言了"那个分支有 return"，把赋值改成 null 也不红——变异证明）
     expect(evBranch, '记下事件里的档位').toContain("accessProfile = typeof ev.profile === 'string' ? ev.profile : null")

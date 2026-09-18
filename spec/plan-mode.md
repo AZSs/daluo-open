@@ -281,6 +281,12 @@ auto-plan 顺带把这类任务变成「先出计划、再实现」。
 与 `--no-plan`（= off）按次覆盖。阈值与判据**是本仓的选择**（Tianshu 的 `full` 判据依赖它的
 task-contract/分支/深度层信号，我们没有那套输入），故按我们的输入定义，并标注**待真跑校准**。
 
+**接线范围（2026-09-18 修）**：这条 env 由 `run`/`tui`/`chat`（经 `setupSession`）与 `mcp` 四个入口同源取；
+`serve` 此前**没接**（只传了 `DALUO_PROFILE`，`planMode` 落回 server 的 `?? 'auto'`）——
+于是「入口同源」这句在 web 这一口上等于没有：**网页里没有开关、env 也不认**（同一类档位两套待遇）。
+已补 `planMode: parsePlanModeEnv(env)`；判据是**真跑**（真起服务 → 真 `POST /chat` → 读会话日志里有没有
+`plan/mode{active:true}`；不设该 env 时不许有 = 阳性对照）。
+
 **`planOnly` 与 `concludesTurn` 的关系（本轮细化）**：`exit_plan_mode` 是否**结束整个 run** 取决于
 「用户是不是只要计划」——
 - `--plan`（`planOnly: true`）→ 结束 run，reply = 计划，`stopReason: 'plan-submitted'`（用户只要计划）；
