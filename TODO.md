@@ -2923,3 +2923,36 @@ dsh 的 `ui-workspace` 填 `sidebar.workspaces`（整个侧栏主体就是工作
      我们的插件层贡献不了新 capability 指引）；
   ④ **原生 vs MCP**（原生 = 加 `@trycua/cua-driver` 原生依赖 + provider，门槛最低；MCP = 要另装 CLI）
      以及**唯一提供方**那条接缝。
+
+## 上游取源：终端工具挂哪档 + git 写动作授权从哪来（2026-09-18，三家实读）
+
+**取源纪律**：三份本地取码**先各拉最新**（dsh `ddefc45f` 9-17、codex `7498521d28` 9-18、Tianshu `69b03814` 9-18）——
+dsh 上次就栽在快照旧了（computer use 那件事）。
+
+### 甲：模型可用的终端工具——三家怎么挂门
+
+| 项目 | 模型能执行命令的面 | 沙箱 | 审批/权限 | 共用吗 |
+|---|---|---|---|---|
+| **codex** | `exec_command` + `write_stdin`（PTY 会话）、`apply_patch`（**已无独立 shell 工具**，旧名作 serde alias） | Seatbelt `/usr/bin/sandbox-exec`、基策略 `(deny default)`、网络信息不足**fail closed** | **同一个 `ToolOrchestrator`**：approval → select sandbox → attempt → 拒绝后按策略升档重试（缓存免二次问） | **共用一处**。模块注释逐字：「Uses the shared ToolOrchestrator to handle approval, sandbox selection, and retry semantics… **keeps policy logic and user interaction centralized**」。`write_stdin` 不重建进程故不跑 orchestrator，但有单列 retained-permissions review 门 |
+| **dsh** | `bash`（一次/常驻 `tool-bash-persistent`）+ **六个终端工具** `terminal_open/send/read/signal/close/list` | 沙箱在**执行器/后端**层（`ctx.sandbox`「shared sandbox policy」）；`terminal-bash` 要求 sandbox+policy 服务，**受限档缺 provider ⇒ spawn 前就失败**；会话**生命周期内钉住模式**，降档被拒（「a terminal opened with wider access cannot survive a downgrade」） | **工具层**拥有 approval（`bash-sandbox` 注释逐字：「**tool owns approval** and passes a complete per-call policy」；bash 依赖 `dsh-user-approval`）；**六个终端工具没有审批**（依赖里既无 approval 也无 policy） | 沙箱**结构上共用**；审批**不共用** |
+| **Tianshu** | 只有 `bash`（**无终端工具**）；另有专门的 `git` 工具 | 沙箱只包在 `bash.ts`（`wrapSandboxCommand`，注释「Default-OFF」）；**`git.ts` 零沙箱命中** ⇒ 这条路绕过围栏 | allow/deny 规则 + bash 前缀白/黑名单 + 破坏性命令**前置闸**（首次拦、原样重复=显式坚持则放行） | **不共用**——非 bash 执行面正是漏的那个 |
+
+⇒ **可迁移的三条**：①围栏挂在**执行器/spawn 缝隙**（不是逐工具自律），才谈得上「共用」；
+②受限档**拿不到沙箱后端要 fail loud**，不许静默无围栏地跑；③**终端会话钉住模式 + 开着时拒绝降档**
+（否则「开一个宽档会话再降档」就能绕过）。**Tianshu 的 `git.ts` 是活的反例**：同仓里第二个 spawn 面漏了围栏。
+
+### 乙：变更页的写动作（提交/推送）——三家的授权来源
+
+| 项目 | 界面上的 git 写动作 | 模型侧写路径 | 授权从哪来 |
+|---|---|---|---|
+| **codex** | **没有**：TUI 只解析 `::git-stage/commit/push/create-pr` 指令并**把它从可见文本里剥掉**，唯一被消费的是 `CreateBranch` 的 cwd（同步状态栏分支名）；app-server 只有只读 `gitDiffToRemote` | 模型自己跑 `git commit`（走统一门）；PR 走 `gh pr create` 或 codex_apps 连接器 `create_pull_request`（**独立 MCP/app-tool 审批问句**：`Allow {connector} to create a pull request?`） | 通用 approval + **系统提示软规则**：逐字「Do not `git commit` your changes or create new git branches unless explicitly requested」；on-request 模板只把 `git reset` 点名。**没有 ADR 解释为什么**（我按关键词找过，找不到） |
+| **dsh** | **没有**：变更面 `ui-deliverables` 是**纯只读**（改动卡片 + 审阅 tab 的 unified/side-by-side + 预览 + 原生打开）；模型侧「交付」是 `present` 工具（**声明文件**，不碰 git） | 全仓 `git_commit`/`git_push`/`create_pull_request` **零命中**（命中的 `git commit` 全是他们自己开发流程的文档） | 不在 git 层：写文件走文件工具/bash 的沙箱与守卫 |
+| **Tianshu** | **没有**（VS Code 扩展里也没有提交按钮） | **专门的 `git` 工具**（CORE 档，恒可见）：`status/diff_summary/commit/log/log_graph/stash/stash_pop`——**没有 push 动作** | **结构性授权**（不是提示、不是弹窗）：commit 只能暂存**会话归属的文件**；没有归属且无已暂存 ⇒ 拒绝并指引走 `deliver_task(commit=true)`；另两道硬门：**凭据/密钥文件 fail-closed 拦截**、任务标签与改动文件数审计（`auditCommitTagScope`） |
+
+⇒ **三家一致的部分**：**界面不写 git**（一个按钮都没有）；写动作要么走通用执行门 + 提示软规则（codex），
+要么做成**按归属收窄**的专用工具 + 硬门（Tianshu 最实）。**push 三家都没有专用工具**
+（codex 留给 shell/gh 走审批，Tianshu 的 git 工具压根没有 push）。
+
+**关于我们（结论，待拍板）**：甲 = 把围栏挪到 spawn 缝隙（bash 与终端共用一处），终端会话钉模式 + 受限档 fail loud，
+审批也与 bash 同处（比 dsh 严、同 codex），并加一条「**不许有第二条 spawn 路径**」的判据；
+乙 = 变更页**不加写按钮**，写路径做成模型侧按归属收窄的提交工具（敏感文件硬门 + 无归属即拒），**push 不做**。
