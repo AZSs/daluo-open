@@ -1408,6 +1408,23 @@ dsh 那版是别的控件，照抄不了。
 - 活体：真跑一句 ⇒ 事件序列带 `prompt/system`、7,480 字符、开头 `你是 daluo（大罗）编程 agent…`；
   页面顶部折叠一行、点开同一份全文。截图 `shots/{48,49}`。`npm run check` = 2343 passed。
 
+## 宿主动作：显示工作区 / 用其他应用打开（对齐清单第 5/6 项，2026-09-18）（`<hash>`）
+
+- 服务端执行（我们是浏览器 + 本机服务：载体不同、能力相同）。**逐字实读** dsh `host/open-in-app/resolver.ts`，
+  借三条纪律 + 一条解耦：detached+`stdio:'ignore'`+unref；环境擦洗
+  （`/KEY|PASSWORD|SECRET|TOKEN/i` + `DALUO_*` 不传）；argv 不过 shell 且**应用名只认 `GET /apps` 的清单**；
+  **启动成功与退出解耦**（窗口内还活着=成功；早期非 0 退出/ENOENT=失败并**带启动器原话**）。
+- 面窄是有意的：只对**活动根**动作（**路径不来自请求体**）、平台做不到 **501 如实说**、非 macOS 的
+  `/apps` 回空 + `supported:false`。`platform` 可注入（上游 `OpenInAppInternals.platform` 同款）。
+- 判据：`open-external` 8 + 页面 1 + 落点纯函数 2 组；**变异 10/10 转红**。
+  活体：点「显示工作区」⇒ Finder 出现 **changxi**（活动根）窗口；「用其他应用打开」⇒ 候选 98 条。
+- **活体抓到两个真 bug（已修+补判据）**：①那颗钮永远出不来（`var` 提升导致首屏 `loadApps()`
+  在 `undefined !== null` 上直接 return，fetch 没发；声明必须早于调用）；②候选菜单用视口坐标设给
+  定位祖先 ⇒ 整块渲染到屏幕外（改成纯函数 `menuOffset` + 真数字判据）。
+- **顺带修产品级真竞态**：`POST /chat` 无 `logFile` 时按毫秒派生名 ⇒ 同毫秒两请求撞名共用日志 ⇒
+  撞单写者校验 500。`newLogFile` 改成**进程内先占号** + 磁盘兜底（`-2`/`-3`）。并发判据靠不住
+  （8 次红 1–2 次），另加两条**确定性**用例直接验语义。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

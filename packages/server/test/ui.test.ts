@@ -1899,3 +1899,44 @@ describe('System prompt 开关（对齐清单第 4 项，2026-09-17）', () => {
     expect(html, '正文走等宽字体').toContain('font:12px/1.6 var(--daluo-font-family-code)')
   })
 })
+
+describe('宿主动作：显示工作区 / 用其他应用打开（对齐清单第 5/6 项，2026-09-17）', () => {
+  const html = uiHtml('', '')
+
+  it('★ 两颗钮在会话头；应用清单为空就不摆那颗钮（非 macOS 不假装有清单）', () => {
+    expect(html, '会话头有「显示工作区」钮').toContain('id="reveal"')
+    expect(html, '以及「用其他应用打开」钮（缺省 hidden）').toContain('id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden')
+    expect(html, '候选菜单的容器').toContain('<div class="appmenu" id="appmenu" role="menu" hidden></div>')
+    expect(UI_JS, '显示工作区 = POST /open-external target=finder').toContain("$('reveal').onclick = function () { openExternal({ target: 'finder' }) }")
+    expect(UI_JS, '用其他应用打开 = target=app + 名字取自清单').toContain("openExternal({ target: 'app', app: name })")
+    expect(UI_JS, '清单来自 GET /apps 且**一次拉取后缓存**').toContain("if (appList !== null) return Promise.resolve(appList)")
+    expect(UI_JS, '清单为空 ⇒ 那颗钮不摆（不摆假按钮）').toContain("$('openwith').hidden = appList.length === 0")
+    expect(UI_JS, '失败如实说（启动器原话由服务端带回）').toContain("note('打开失败：' + (res.j.error || '未知错误'))")
+    // **首屏就得问清单**：那颗钮的显隐由清单决定，而它缺省 hidden——只在自己被点时再问，就永远点不到
+    //（活体验收当场抓到：openwith 一直是 hidden ⇒ 那颗钮根本出不来）。
+    expect(UI_JS, '首屏拉清单（不是等它自己被点）').toContain('loadApps()\n  function loadPrefs()')
+    expect(UI_JS, '非空清单 ⇒ 让那颗钮出来').toContain("$('openwith').hidden = appList.length === 0")
+    // **声明必须先于首屏调用**：`var` 不提升赋值 ⇒ 声明在后时首屏那刻是 undefined，
+    // 而守卫写的是 `!== null` ⇒ 首屏那次直接 return，那颗钮永远出不来（活体抓到的坑）。
+    const declAt = UI_JS.indexOf('var appList = null')
+    const callAt = UI_JS.indexOf('loadApps()\n  function loadPrefs()')
+    expect(declAt, '有声明').toBeGreaterThan(0)
+    expect(callAt, '有首屏调用').toBeGreaterThan(0)
+    expect(declAt, '声明要在首屏调用**之前**').toBeLessThan(callAt)
+    expect(UI_JS, '点外面收起菜单').toContain("box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false')")
+    expect(html, '菜单贴着那颗钮弹（headerUtilities 是定位上下文）').toContain('.headerUtilities{position:relative;')
+    expect(html, '菜单同皮（白底/描边/圆角）').toContain('.appmenu{position:absolute;z-index:12;')
+    // **落点相对定位祖先**（不是视口）：第一版拿 getBoundingClientRect 的视口坐标去设 left/top，
+    // 菜单整块被推到屏幕外（活体实测：候选渲染了 98 条却看不见）。真数字判据：
+    const start = UI_JS.indexOf('/* menu-pos-core:start')
+    const end = UI_JS.indexOf('/* menu-pos-core:end */')
+    expect(start, '取到落点纯函数').toBeGreaterThan(0)
+    const pos = new Function(`${UI_JS.slice(start, end)}\nreturn { menuOffset: menuOffset }`)() as {
+      menuOffset: (b: { right: number; bottom: number }, h: { left: number; top: number }, w: number) => { left: number; top: number }
+    }
+    // 钮在视口 x=1202（祖先左缘 1120）⇒ left 必须是相对祖先的 1202+14-1120-200 = -104 ⇒ 夹到 0
+    expect(pos.menuOffset({ right: 1216, bottom: 39 }, { left: 1120, top: 12 }, 200)).toEqual({ left: 0, top: 33 })
+    // 祖先就在视口原点时，两者等价（对照组：说明差别只在"参照物"）
+    expect(pos.menuOffset({ right: 1216, bottom: 39 }, { left: 0, top: 0 }, 200)).toEqual({ left: 1016, top: 45 })
+  })
+})

@@ -71,8 +71,16 @@ describe('toolsAssembly 懒初始化竞态', () => {
           headers: { 'Content-Type': 'application/json', cookie },
           body: JSON.stringify({ prompt: `p${i}`, sessionId: `race_${i}` }),
         })))
-      for (const res of pair) expect(res.status).toBe(200) // 都成功（不只是第一个）
+      // 失败时把**响应正文**带出来（只报 500 看不出是哪条竞态）
+      for (const res of pair) {
+        if (res.status !== 200) throw new Error(`/chat → ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      }
       expect(probe.assembleCalls).toBe(1) // ★ 只装配一次；旧实现在这里计数为 2
+      // **顺带钉住一条真竞态**（2026-09-18 这个用例当场抓到）：两个并发 /chat 都没给 logFile，
+      // 派生名按毫秒算 ⇒ 同一毫秒的两次会**撞名**、两个会话共用一份日志，
+      // 后写的那份撞上 EventLog 单写者校验（500「已被外部改动」）。
+      const files = await Promise.all(pair.map(async (res) => ((await res.json()) as { logFile: string }).logFile))
+      expect(new Set(files).size, '同一毫秒的两个请求必须拿到**不同**的会话文件').toBe(2)
     } finally {
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))

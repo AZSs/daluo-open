@@ -16,6 +16,8 @@ import { rm } from 'node:fs/promises'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, basename, sep } from 'node:path'
 import { tmpdir } from 'node:os'
+
+import { applicationRoots, launchDetached, launchSpecFor, listApplications } from './open-external.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
@@ -138,6 +140,20 @@ export interface DaluoServerOptions {
    * createLspAssembly(configs).probe 生成后传入。生命周期归调用方（建议 server 'close' 时关）。
    */
   afterEditDiag?: (path: string) => Promise<string>
+  /**
+   * 宿主动作「打开工作区 / 用别的应用打开」的**执行口**（spec/web-ui.md 决策 50）。
+   * 缺省 = `launchDetached`（真的 detached 起子进程）。**判据必须注入**这个——
+   * 否则跑测试会真的弹出 Finder / 打开应用（同 `configHome` 那条先例）。
+   */
+  openExternal?: (spec: { command: string; args: string[] }) => Promise<void>
+  /** 应用清单的根（macOS 三处；判据注入临时目录，避免依赖这台机器装了什么）。 */
+  appRoots?: readonly string[]
+  /**
+   * 宿主平台（缺省 `process.platform`）。**上游也是可注入的事实**
+   * （dsh `OpenInAppInternals.platform`：*Injectable platform facts for deterministic tests*）——
+   * 判据要能在一个平台上验到另外两条分支（linux 的 xdg-open、不支持的平台 501）。
+   */
+  platform?: NodeJS.Platform
   /**
    * 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny。
    * **缺省接管**（spec/ask-channel.md 决策 3）：内建通道把问题落成 `ask/requested` 事件
@@ -284,11 +300,32 @@ async function readCappedBody(req: IncomingMessage, limit: number): Promise<{ te
 }
 
 
-function newLogFile(activeRoot: string, ts: number): string {
+/**
+ * 新会话的文件名（`s-<毫秒>.jsonl`）。
+ *
+ * **同一毫秒的两次调用不许撞名**（2026-09-18 由 `assembly-race` 用例当场抓到）：
+ * 两个并发 `/chat` 都只给了 `sessionId` ⇒ 派生名相同 ⇒ **两个会话共用一份日志文件**，
+ * 后写的那个撞上 EventLog 的单写者校验（`已被外部改动`）→ 500。当时的报错正文是：
+ * `EventLog: 日志文件 "…/s-1789693423942.jsonl" 已被外部改动（预期 … size=214，实际 …）`。
+ * 修法：名字被占用就往下找一个空的（`-2`、`-3`…）——**派生名要唯一**，不能让两个会话共用一份真相。
+ */
+export function newLogFile(activeRoot: string, ts: number): string {
   const dir = join(activeRoot, '.daluo', 'sessions')
   mkdirSync(dir, { recursive: true })
-  return join(dir, `s-${ts}.jsonl`)
+  // **先占号再返回**：`existsSync` 拦不住同一进程内两个"在飞"的请求（都还没落盘，两边都看见"不存在"）。
+  // 8 次真跑里仍有 1 次撞上（实测），所以内存里也要有一份"已经发出去的名字"。
+  // 代价如实说：这个集合随**本进程新建的会话数**增长（每项一个短路径字符串）；进程重启即清空，
+  // 而磁盘上的同名文件仍由 `existsSync` 挡住 ⇒ 不会重号。
+  let name = `s-${ts}.jsonl`
+  for (let i = 2; reservedLogNames.has(join(dir, name)) || existsSync(join(dir, name)); i += 1) {
+    name = `s-${ts}-${i}.jsonl`
+  }
+  reservedLogNames.add(join(dir, name))
+  return join(dir, name)
 }
+
+/** 本进程已经发出去的会话文件名（`newLogFile` 的去重依据，见它的注释）。 */
+const reservedLogNames = new Set<string>()
 
 /** 会话目录（与 CLI 同约定：`cwd/.daluo/sessions`）。 */
 function sessionsDirOf(activeRoot: string): string {
@@ -447,6 +484,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
+  /** 宿主平台（可注入：判据要能验到别的平台分支，同上游 `OpenInAppInternals.platform`）。 */
+  const hostPlatform = (): NodeJS.Platform => opts.platform ?? process.platform
   const 记住的工作区 = ((): string | undefined => {
     try {
       const saved = stringSetting(loadSettingsSync(globalSettingsFile(configDir())), SETTING_ACTIVE_WORKSPACE_ROOT)
@@ -1361,6 +1400,62 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(400, { error: `未知命令：${wanted.line.split(/\s+/)[0]}（GET /commands 看可用命令）`, code: 'unknown-command' })
         }
         return json(200, { ok: true, message }, NOSNIFF)
+      }
+
+      /**
+       * 已安装应用清单（spec/web-ui.md 决策 50）：给「用别的应用打开」列候选。
+       * **只枚举、不执行**；非 macOS 如实回空 + `supported:false`（不假装有清单）。
+       */
+      if (method === 'GET' && url.pathname === '/apps') {
+        const roots = opts.appRoots ?? applicationRoots(hostPlatform())
+        const apps = roots.length === 0 ? [] : await listApplications(roots)
+        return json(200, { platform: hostPlatform(), supported: roots.length > 0, roots, apps }, NOSNIFF)
+      }
+
+      /**
+       * 宿主动作：在文件管理器里显示工作区 / 用某个应用打开工作区（决策 50）。
+       *
+       * 面很窄是**有意的**：只对**活动工作区根**动作，路径不来自请求体（没有"打开任意路径"这个口）；
+       * `app` 必须是 `/apps` 枚举过的那份清单里的名字（argv 传参、不过 shell ⇒ 没有注入面）。
+       * 平台做不到 ⇒ **501 如实说**；启动器早期失败 ⇒ 500 + **它的原话**（吞掉就只剩"点了没反应"）。
+       */
+      if (method === 'POST' && url.pathname === '/open-external') {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { target?: unknown; app?: unknown }
+        if (wanted.target !== 'finder' && wanted.target !== 'app') {
+          return json(400, { error: "target 只能是 'finder' 或 'app'", code: 'bad-request' })
+        }
+        let target: { kind: 'finder' } | { kind: 'app'; app: string }
+        if (wanted.target === 'finder') {
+          target = { kind: 'finder' }
+        } else {
+          if (typeof wanted.app !== 'string' || wanted.app.trim() === '') {
+            return json(400, { error: 'target=app 时缺 app（应用名，取自 GET /apps）', code: 'bad-request' })
+          }
+          const roots = opts.appRoots ?? applicationRoots(hostPlatform())
+          const known = roots.length === 0 ? [] : await listApplications(roots)
+          // **只认清单里的名字**：`open -a` 的参数不来自用户字符串（这条是安全边界，不是体验问题）
+          if (!known.includes(wanted.app)) {
+            return json(400, { error: `不认识这个应用：${wanted.app}（GET /apps 看清单）`, code: 'unknown-app' })
+          }
+          target = { kind: 'app', app: wanted.app }
+        }
+        const spec = launchSpecFor(hostPlatform(), target, activeRoot)
+        if (spec === null) {
+          return json(501, { error: `这个平台（${hostPlatform()}）上做不到「打开工作区」`, code: 'unsupported' })
+        }
+        try {
+          await (opts.openExternal ?? ((s2) => launchDetached(s2)))(spec)
+        } catch (error) {
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'launch-failed' })
+        }
+        return json(200, { ok: true, command: spec.command, args: spec.args }, NOSNIFF)
       }
 
       // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。

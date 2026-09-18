@@ -948,7 +948,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0}
 .titleCluster{display:flex;flex:1;align-items:center;gap:10px;min-width:0}
 /* 标题（dsh .crumbCurrent）：14/20、500、primary——不再是 12px 等宽的 .meta */
 #title{font-size:14px;line-height:20px;font-weight:500;color:var(--daluo-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.headerUtilities{display:flex;flex:none;align-items:center;gap:8px;margin-left:20px}
+.headerUtilities{position:relative;display:flex;flex:none;align-items:center;gap:8px;margin-left:20px}
 .tabs{position:relative;z-index:1;display:flex;gap:36px;margin-top:10px;padding-left:8px}
 /* 页签用 aria-selected 表达"当前是哪一个"——**语义先于样式**（读屏与键盘同样能读到） */
 .tab{position:relative;padding:0 0 9px;border:none;background:transparent;color:var(--daluo-alias-label-tertiary);font-size:13px;line-height:16px;font-weight:500;cursor:pointer}
@@ -1069,6 +1069,11 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    （不是累计：累计是所有请求之和，拿它说"上下文占用"就是错的）。两者任一缺 → 整枚不画。 */
 /* System prompt 开关（决策 49）：对话顶部一行——折叠态一行字 + 元信息，展开是等宽全文（可滚）。
    位置与形态对齐 dsh 的 "System prompt"（它在会话顶部，不在设置里）。 */
+/* 「用其他应用打开」的候选菜单：与工作区菜单同皮（白底/0.5px 描边/8px 圆角），
+   贴着那颗钮往下弹。**只在有清单时才出现那颗钮**（非 macOS 清单为空 ⇒ 整条动作不摆）。 */
+.appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.appmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
+.appmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .sysprompt{max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto 8px;box-sizing:border-box}
 .sphead{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:2px 0;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
 .sphead:hover{color:var(--daluo-alias-label-primary)}
@@ -1374,6 +1379,9 @@ body{background:var(--bg,#fff)}
         <div class="titleCluster"><span class="meta" id="title"></span></div>
         <div class="headerUtilities">
           <a class="btn" id="export" hidden download>导出此会话</a>
+          <button class="iconButton" id="reveal" title="在文件管理器里显示这个工作区" aria-label="显示工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.8 4.2h4.4l1.2 1.6h6.8v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.2h6.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+          <button class="iconButton" id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.8" y="3" width="9" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.6 6.4L14 9.8l-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="appmenu" id="appmenu" role="menu" hidden></div>
           <button class="iconButton" id="files" title="工作区文件（只读）" aria-expanded="false" aria-controls="files-panel" aria-label="工作区文件"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 4.5h4l1.2 1.5h7.8v6.5h-13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
@@ -1522,6 +1530,14 @@ export const UI_JS = `(function () {
   var current = null, es = null, seen = null, tools = null, askId = null
   var rawBySeq = {} // seq → 事件原文（详情面板的「原始内容」读它；换会话清空——同 seen 的生命周期）
   var cmdRows = {} // commandId → 那一行正文节点（command/run 起、command/done 接；换会话清空）
+  /**
+   * 应用清单（spec/web-ui.md 决策 50）：null = 还没问过；[] = 清单为空（那颗钮就不摆）。
+   * **声明必须在顶部**（与 cmdRows 这些一起）：下面 loadApps() 的**首屏调用**在文件后段的
+   * function loadApps 之前就执行——var 只是提升声明、不提升赋值，于是那时它是 undefined，
+   * 而守卫写的是 !== null（为真）⇒ 首屏那次直接 return，那颗钮**永远出不来**
+   * （活体验收抓到：点了没反应、探针显示 fetch 根本没发）。**同族教训**：stopClock 那次也是顺序。
+   */
+  var appList = null
   var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
@@ -1550,6 +1566,9 @@ export const UI_JS = `(function () {
     })
   }
   loadContextWindow() // 首屏就取一次窗口（取不到就不画；失败也不拦页面）
+  // **首屏就要问一次应用清单**：那颗钮的显隐由清单决定，而它是 hidden 的——只在点它时再问，
+  // 它就永远点不到（活体验收当场抓到这个死循环）。清单为空（非 macOS / 没装应用）⇒ 继续不摆。
+  loadApps()
   function loadPrefs() {
     fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
       prefs.theme = j.values.theme
@@ -4613,6 +4632,59 @@ export const UI_JS = `(function () {
     if (sysOpen) box.appendChild(el('pre', 'spbody', sysPrompt))
   }
 
+  /**
+   * 宿主动作（spec/web-ui.md 决策 50）：「在文件管理器里显示工作区」与「用其他应用打开」。
+   * 服务端只对**活动工作区根**动作（路径不来自请求体），应用名只认 GET /apps 枚举的清单——
+   * 页面这边就两件事：把动作发出去、把失败**如实说**（启动器原话由服务端带回）。
+   */
+  function openExternal(body) {
+    return fetch('/open-external', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (res) { if (!res.ok) note('打开失败：' + (res.j.error || '未知错误')); return res.ok })
+      .catch(function (e) { note('打开失败：' + e); return false })
+  }
+  function loadApps() {
+    if (appList !== null) return Promise.resolve(appList)
+    return fetch('/apps').then(function (r) { return r.json() }).then(function (j) {
+      appList = j.apps || []
+      $('openwith').hidden = appList.length === 0 // 清单为空（非 macOS 或没装应用）⇒ 不摆那颗钮
+      return appList
+    }).catch(function () { appList = []; $('openwith').hidden = true; return appList })
+  }
+  function toggleAppMenu() {
+    var box = $('appmenu')
+    if (!box.hidden) { box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false'); return }
+    loadApps().then(function (apps) {
+      box.textContent = ''
+      apps.slice(0, 200).forEach(function (name) {
+        var b = el('button', '', name)
+        b.setAttribute('role', 'menuitem')
+        b.onclick = function () { box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false'); openExternal({ target: 'app', app: name }) }
+        box.appendChild(b)
+      })
+      // 落点走纯函数（相对**定位祖先**；第一版用视口坐标，菜单整块跑到屏幕外）
+      var off = menuOffset($('openwith').getBoundingClientRect(), $('openwith').parentNode.getBoundingClientRect(), 200)
+      box.style.left = off.left + 'px'
+      box.style.top = off.top + 'px'
+      box.hidden = false
+      $('openwith').setAttribute('aria-expanded', 'true')
+    })
+  }
+
+  /* menu-pos-core:start —— 纯函数区段（浮动菜单的落点；判据拿这段源码跑真数字）。 */
+  /**
+   * 浮动菜单的落点：**相对定位祖先**（left/top 的参照物是它，不是视口）。
+   *
+   * 第一版直接拿 getBoundingClientRect() 的视口坐标去设 left/top ⇒ 菜单被推到屏幕外
+   * （活体实测：98 条候选渲染出来了，但整块在可视区右边看不见）。判据用真数字钉住这个坐标差。
+   * 贴右对齐（菜单右缘对着钮右缘）、下方 6px；不许出左边（left >= 0）。
+   */
+  function menuOffset(btnRect, hostRect, menuWidth) {
+    var left = Math.round(btnRect.right - hostRect.left - menuWidth)
+    return { left: Math.max(0, left), top: Math.round(btnRect.bottom - hostRect.top + 6) }
+  }
+  /* menu-pos-core:end */
+
   /* slash-core:start —— 纯函数区段（命令行的识别规则；判据拿这段源码跑真输入）。 */
   /** 当前插入符所在的命令名 token（**行首 / + 名字形态**，出现空白就结束——那时在写参数，菜单该收）。
       名字形态与 core 的注册表同一条规则（小写字母开头、只含小写字母/数字/连字符）：
@@ -5743,6 +5815,15 @@ export const UI_JS = `(function () {
 
   $('froot').textContent = (($('wsgroup').title || '').split('/').filter(Boolean).pop()) || ''
   $('files').onclick = function () { setFiles($('files-panel').hidden) }
+  $('reveal').onclick = function () { openExternal({ target: 'finder' }) }
+  $('openwith').onclick = function (e) { e.stopPropagation(); toggleAppMenu() }
+  document.addEventListener('click', function (e) {
+    var box = $('appmenu')
+    if (box.hidden) return
+    var t = e.target
+    if (t instanceof Node && (box.contains(t) || $('openwith').contains(t))) return
+    box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false')
+  })
   $('ffilter').oninput = scheduleSearch
   $('show-archived').onclick = function () {
     showArchived = !showArchived
