@@ -50,7 +50,7 @@ import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/
 import { UI_JS, uiHtml } from './ui.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
-import { TerminalRegistry, type TerminalSignal } from '@daluo/core'
+import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from '@daluo/core'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
@@ -1579,6 +1579,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 密钥只写不读：回给页面的永远只有「配没配 + 尾四位」，全量值绝不进响应、绝不进日志。
       // **只有一条规则**：解析用哪个提供方 = `activeProvider()`（activeProviderId 指的那条，
       // 缺省/悬空取第一条）——不做「哪个字段有值用哪个」的第二套推断。
+      // ── 工作区 git 事实（spec/web-git.md）：**只读派生** ──────────────────────────────────────
+      // 跑的是真 git（argv 直传、有超时、有界），事实来自 git 自己——不落盘、不缓存、不进事件日志。
+      // 不是仓库不是错误：`{ isRepo: false }`，页面据此不画 git 面。
+      if (method === 'GET' && url.pathname === '/git') {
+        return json(200, await readGitFacts(activeRoot), NOSNIFF)
+      }
+      if (method === 'GET' && url.pathname === '/git/diff') {
+        const rel = url.searchParams.get('path') ?? ''
+        if (rel === '') return json(400, { error: '缺 path', code: 'bad-request' })
+        const result = await readGitDiff(activeRoot, rel)
+        return json(200, { path: rel, ...result }, NOSNIFF)
+      }
       if (url.pathname === '/provider' || url.pathname === '/provider/test') {
         const cfgFile = configFilePath(opts.configHome ?? userConfigDir(process.env))
         const masked = (user: Awaited<ReturnType<typeof loadUserConfig>>) => ({

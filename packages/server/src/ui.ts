@@ -1274,6 +1274,37 @@ aside.rightdock.full{max-width:none}
 /* 全量搜索结果容器（与 .ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
 .fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
+/* 分支芯片（会话头，spec/web-git.md 的「① 顶部那条」缺口）：与 ctxchip 同皮，
+   分支名长了省略（芯片不该把标题挤走）。**不是 git 仓库时不画**（假芯片是明令禁止的）。 */
+.branchchip{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer}
+.branchchip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
+
+/* ─── 变更页 + 改动页（spec/web-git.md）──────────────────────────────────────────────────────
+   列表一行 = 「状态 + 路径 + 计数」，点开进改动页（unified diff，按行的角色上色）。
+   配色用现成的语义 token：新增走 success、删除走 error、hunk 头走二级墨、文件头走 caption——
+   **不自己造色**（与文件类型图标那条同规矩）。 */
+.gitwrap{display:flex;flex-direction:column;flex:1;min-height:0}
+.ghead{display:flex;align-items:center;gap:6px;box-sizing:border-box;height:38px;padding:0 8px 0 16px;border-bottom:0.5px solid var(--daluo-alias-border-l3)}
+.ghead .gbranch{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--daluo-alias-label-primary)}
+.ghead .gtrack{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--daluo-alias-label-tertiary)}
+.gchanges{flex:1;min-height:0;overflow:auto;padding:8px}
+.grow{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;padding:5px 10px;border:0;border-radius:10px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer}
+.grow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.grow .gstat{flex:none;width:3.2rem;color:var(--daluo-alias-label-tertiary);font-size:12px}
+.grow .gpath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grow[data-state="added"] .gstat{color:var(--daluo-alias-state-success-primary)}
+.grow[data-state="removed"] .gstat{color:var(--daluo-alias-state-error-primary)}
+.grow[data-state="conflict"] .gstat{color:var(--daluo-alias-state-error-primary)}
+.dhead{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:38px;padding:0 16px;border-bottom:0.5px solid var(--daluo-alias-border-l3);font-size:13px}
+.dhead .dpath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-primary)}
+.dhead .dstat{flex:none;color:var(--daluo-alias-label-tertiary);font-size:12px}
+.dbody{flex:1;min-height:0;overflow:auto;margin:0;padding:8px 0;background:var(--daluo-alias-markdown-code-block);font-family:var(--daluo-font-family-code);font-size:12px;line-height:20px;white-space:pre-wrap;word-break:break-word}
+.dline{display:block;padding:0 10px}
+.dline[data-role="add"]{color:var(--daluo-alias-state-success-primary)}
+.dline[data-role="del"]{color:var(--daluo-alias-state-error-primary)}
+.dline[data-role="hunk"]{color:var(--daluo-alias-state-business-primary)}
+.dline[data-role="meta"]{color:var(--daluo-alias-label-caption)}
+
 /* ─── 终端页（spec/web-terminal.md）────────────────────────────────────────────────────────
    输出是一块代码面：**圆角 12px、行高 22px、底色 markdown-code-block、代码字体**——这三个数
    逐条对 dsh 'ui-primitives/src/TerminalBlock.module.css' 的 --dsl-terminal-* 三件
@@ -1492,6 +1523,7 @@ body{background:var(--bg,#fff)}
         <div class="titleCluster"><span class="meta" id="title"></span></div>
         <div class="headerUtilities">
           <a class="btn" id="export" hidden download>导出此会话</a>
+          <button class="branchchip" id="branchchip" title="当前分支（点开看变更）" hidden></button>
           <button class="iconButton" id="reveal" title="在文件管理器里显示这个工作区" aria-label="显示工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.8 4.2h4.4l1.2 1.6h6.8v6.2H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.6 9.2h6.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
           <button class="iconButton" id="openwith" title="用其他应用打开这个工作区" aria-expanded="false" aria-haspopup="menu" aria-label="用其他应用打开" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.8" y="3" width="9" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.6 6.4L14 9.8l-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="appmenu" id="appmenu" role="menu" hidden></div>
@@ -1550,6 +1582,20 @@ body{background:var(--bg,#fff)}
 <template id="tpl-preview">
   <div class="dockpage" data-kind="preview">
     <div class="fview"></div>
+  </div>
+</template>
+<template id="tpl-git">
+  <div class="dockpage" data-kind="git">
+    <div class="gitwrap">
+      <div class="ghead"><span class="gbranch">…</span><span class="gtrack"></span><button class="btn grefresh" title="重新读一次 git 状态">刷新</button></div>
+      <div class="gchanges" role="list"></div>
+    </div>
+  </div>
+</template>
+<template id="tpl-diff">
+  <div class="dockpage" data-kind="diff">
+    <div class="dhead"><span class="dpath"></span><span class="dstat"></span></div>
+    <pre class="dbody"></pre>
   </div>
 </template>
 <template id="tpl-terminal">
@@ -3180,6 +3226,7 @@ export const UI_JS = `(function () {
     // **连根一起记**：文件名（s-<时间戳>.jsonl）在不同工作区里会重名，只记名字会串台
     // ——活体验收逮到过：切回 daluo 后把**同名的**那条 daluo 会话接了回来。
     rememberSession(name, $('wsgroup').title)
+    loadBranchChip() // 分支芯片跟着「这个会话的根」走（换根 ⇒ 换分支）
     pendingSeq = jumpSeq === undefined ? null : jumpSeq
     if (es) es.close()
     resetSessionView() // 上一会话的半成品回合/统计/队列/导航条都不能带过来（与「＋ 新会话」共用这一处）
@@ -5569,6 +5616,8 @@ export const UI_JS = `(function () {
     { kind: 'files', kindTitle: '工作区文件', desc: '浏览会话工作区的文件', page: true, make: makeFilesPage },
     { kind: 'preview', kindTitle: '文本预览', desc: '', page: false, make: makePreviewPage },
     { kind: 'terminal', kindTitle: '终端', desc: '在这个工作区里跑命令', page: true, make: makeTerminalPage },
+    { kind: 'git', kindTitle: '变更', desc: '看这个工作区的 git 变更', page: true, make: makeGitPage },
+    { kind: 'diff', kindTitle: '改动', desc: '', page: false, make: makeDiffPage },
     { kind: GUIDE_KIND, kindTitle: '引导', desc: '', page: true, make: makeGuidePage },
   ]
   function dockKindOf(kind) {
@@ -5827,6 +5876,151 @@ export const UI_JS = `(function () {
     made.view.appendChild(made.bar)
     return made
   }
+  /* git-core:start —— 纯函数区段：变更行的两件呈现规则（判据拿这段源码跑真输入）。 */
+  /** 变更行 → 语义档（配色靠它）：新增/删除/冲突各自一档，其余走默认墨色。 */
+  function gitRowState(file) {
+    var code = file.worktree !== ' ' && file.worktree !== undefined ? file.worktree : file.index
+    if (code === 'U' || file.index === 'U' || file.worktree === 'U') return 'conflict'
+    if (code === '?') return 'added'
+    if (code === 'A') return 'added'
+    if (code === 'D') return 'removed'
+    return 'changed'
+  }
+  /** unified diff 的每一行 → 角色（上色用）：加号开头是新增、减号是删除、@@ 是段头、文件头是 meta、其余上下文。 */
+  function diffLineRole(line) {
+    if (line.slice(0, 3) === '@@ ') return 'hunk'
+    if (line.slice(0, 4) === '+++ ' || line.slice(0, 4) === '--- ') return 'meta'
+    if (line.slice(0, 5) === 'diff ' || line.slice(0, 6) === 'index ') return 'meta'
+    if (line.slice(0, 5) === 'new f' || line.slice(0, 8) === 'deleted ') return 'meta'
+    if (line.slice(0, 1) === '+') return 'add'
+    if (line.slice(0, 1) === '-') return 'del'
+    return 'context'
+  }
+  /* git-core:end */
+
+  /**
+   * 变更页（spec/web-git.md）：**只读派生**——分支/上游/领先落后 + 变更清单，点一行开改动页。
+   * 不是仓库时如实说一句（不画假面板，也不当错误）；有变更条数上限截断时**说出来**。
+   */
+  function makeGitPage(tab) {
+    var page = tplPage('tpl-git')
+    var made = {
+      tab: tab, page: page,
+      branch: page.querySelector('.gbranch'),
+      track: page.querySelector('.gtrack'),
+      list: page.querySelector('.gchanges'),
+    }
+    page.querySelector('.grefresh').onclick = function () { loadGit(made) }
+    made.reload = function () { loadGit(made) }
+    loadGit(made)
+    return made
+  }
+
+  function loadGit(made) {
+    made.branch.textContent = '读取中…'
+    made.track.textContent = ''
+    made.list.textContent = ''
+    fetch('/git').then(function (r) { return r.json() }).then(function (facts) {
+      if (facts === null || typeof facts !== 'object') return
+      if (facts.isRepo !== true) {
+        made.branch.textContent = '不是 git 仓库'
+        made.list.appendChild(el('div', 'fnote', '这个工作区里没有 .git——变更面板没什么可看的。'))
+        return
+      }
+      made.branch.textContent = String(facts.branch || '(未知)') + (facts.detached === true ? '（detached）' : '')
+      var 跟踪 = []
+      if (facts.upstream !== undefined) 跟踪.push(String(facts.upstream))
+      if (typeof facts.ahead === 'number' || typeof facts.behind === 'number') {
+        跟踪.push('↑' + String(facts.ahead || 0) + ' ↓' + String(facts.behind || 0))
+      }
+      made.track.textContent = 跟踪.join(' · ')
+      var files = facts.changed || []
+      if (files.length === 0) {
+        made.list.appendChild(el('div', 'fnote', '工作区干净：没有未提交的改动。'))
+        return
+      }
+      files.forEach(function (file) {
+        var row = el('button', 'grow')
+        row.type = 'button'
+        row.setAttribute('data-state', gitRowState(file))
+        row.appendChild(el('span', 'gstat', STATUS_LABEL[gitRowState(file)] || '变更'))
+        row.appendChild(el('span', 'gpath', String(file.path)))
+        row.title = String(file.path) + (file.orig === undefined ? '' : '（原 ' + file.orig + '）')
+        row.onclick = function () { openDiff(String(file.path)) }
+        made.list.appendChild(row)
+      })
+      if (facts.truncated === true) made.list.appendChild(el('div', 'fnote', '变更太多：只列了前 ' + String(files.length) + ' 条'))
+      if (typeof facts.error === 'string' && facts.error !== '') made.list.appendChild(el('div', 'ferr', 'git 读不全：' + facts.error))
+    }).catch(function (e) {
+      made.branch.textContent = '读不到'
+      made.list.appendChild(el('div', 'ferr', '读不到 git 状态：' + e))
+    })
+  }
+
+  /** 状态档 → 中文（与核心的 statusLabel 同口径；这里只做呈现，判据钉住两份一一对应）。 */
+  var STATUS_LABEL = { added: '新增', removed: '删除', conflict: '冲突', changed: '已改' }
+
+  /**
+   * 改动页：一个文件的 unified diff（GET /git/diff）。**按地址开**（同一路径 reveal 同一枚），
+   * 与预览页同一套资源语义。截断如实报（diff 很大时只给前一段）。
+   */
+  function makeDiffPage(tab) {
+    var page = tplPage('tpl-diff')
+    var made = { tab: tab, page: page, path: page.querySelector('.dpath'), stat: page.querySelector('.dstat'), body: page.querySelector('.dbody') }
+    made.path.textContent = tab.address
+    made.stat.textContent = '读取中…'
+    fetch('/git/diff?path=' + encodeURIComponent(tab.address)).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      made.body.textContent = ''
+      if (res.status !== 200) {
+        made.stat.textContent = ''
+        made.body.appendChild(el('span', 'dline', '读不到：' + (res.j.error || res.status)))
+        return
+      }
+      var diff = String(res.j.diff || '')
+      if (diff === '') {
+        made.stat.textContent = '没有差异'
+        made.body.appendChild(el('span', 'dline', '（这个文件此刻没有可显示的改动——可能已提交，或它是二进制）'))
+        return
+      }
+      var lines = diff.split(NL)
+      var 加 = 0, 减 = 0
+      lines.forEach(function (line) {
+        var role = diffLineRole(line)
+        if (role === 'add') 加 += 1
+        if (role === 'del') 减 += 1
+        var span = el('span', 'dline', line + NL)
+        span.setAttribute('data-role', role)
+        made.body.appendChild(span)
+      })
+      made.stat.textContent = '+' + 加 + ' −' + 减 + (res.j.truncated === true ? '（已截断）' : '')
+    }).catch(function (e) {
+      made.stat.textContent = ''
+      made.body.textContent = '读不到：' + e
+    })
+    return made
+  }
+
+  /**
+   * 会话头那枚分支芯片（spec/web-git.md）：**只在是 git 仓库时出现**，点它开变更页。
+   * 每次切会话/切工作区读一次（工作区是「会话的根」，换了根分支就换了）。
+   */
+  function loadBranchChip() {
+    var chip = $('branchchip')
+    fetch('/git').then(function (r) { return r.json() }).then(function (facts) {
+      if (facts === null || typeof facts !== 'object' || facts.isRepo !== true) { chip.hidden = true; return }
+      chip.textContent = '⎇ ' + String(facts.branch || '(未知)') + (facts.detached === true ? '（detached）' : '')
+      chip.hidden = false
+    }).catch(function () { chip.hidden = true })
+  }
+
+  /** 打开一个文件的改动页（按地址 reveal）。 */
+  function openDiff(rel) {
+    var tab = openDockTab('diff', rel, rel.slice(rel.lastIndexOf('/') + 1))
+    return tab
+  }
+
   /* term-core:start —— 纯函数区段：终端页的两条呈现规则（判据拿这段源码跑真输入）。 */
   /** 输出文本的**页面侧**上限：超了从前面丢（服务端的回滚还在，重开这页读得回来）。 */
   var TERM_PAGE_MAX_CHARS = 200 * 1024
@@ -6761,6 +6955,7 @@ export const UI_JS = `(function () {
   }
 
   /* 右栏 dock 的开关与三个控制钮（dsh 的 .stripChrome：＋ / 全屏 / 收起）。 */
+  $('branchchip').onclick = function () { openDockTab('git', '', '变更') }
   $('files').onclick = function () { setDock($('rightdock').hidden) }
   $('dock-collapse').onclick = function () { setDock(false) }
   $('dock-full').onclick = function () { setDockFull(!dockFull) }

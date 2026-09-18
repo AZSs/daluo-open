@@ -27,6 +27,12 @@ export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8
 export { clampFontSize, loadSettingsSync, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN } from './settings/settings.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
+// ── 工作区 git 事实（spec/web-git.md） ──
+// 只读派生：分支/上游/领先落后/变更清单 + 单文件 diff。页面的「变更」面板用它，
+// 系统提示词那一行（env.gitStatus）也用它的格式化产物——一处算、两处用。
+export { GIT_DIFF_MAX_BYTES, GIT_MAX_FILES, GIT_TIMEOUT_MS, formatGitStatus, parsePorcelainZ, readGitDiff, readGitFacts, safeGitPath, statusLabel } from './git/facts.ts'
+export type { GitChangedFile, GitFacts } from './git/facts.ts'
+
 // ── 终端（spec/web-terminal.md） ──
 // 宿主能力面：一个持久的行式 shell 会话（面板按它订增量/发命令；模型那一侧的工具将来同一份）。
 // 会话机制与注册表分两层（对齐 dsh terminal/terminal-bash 的分法），快照类型给消费者看状态。
