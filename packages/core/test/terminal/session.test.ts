@@ -155,7 +155,9 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 bash -i）', ()
       // `echo starting` 先给我们一个**看得见的**信号：看见它 = 这一行已经跑到 sleep 了
       t.write('echo starting; sleep 30\n')
       await waitFor(() => t.read().text.includes('starting'))
-      await new Promise((resolve) => setTimeout(resolve, 300)) // 让 sleep 真的起来（它自己不出声）
+      // 让 sleep 真的起来（它自己不出声，只能等）：**等足**——机器负载高时 bash 读到这行、fork 出 sleep
+      // 可能不止几十毫秒，早了会让信号打空（真跑时见过一次：全量检查里这一条偶发红）。
+      await new Promise((resolve) => setTimeout(resolve, 800))
       expect(t.signal('SIGINT'), '信号送出去了').toBe(true)
       // **中断之后先等它回到提示符**：实测 bash 收到 SIGINT 会丢掉已缓冲的输入行（真终端里 Ctrl-C 同义），
       // 不等就写下去，那一条可能被一起丢掉（表现：中断后那条命令没有输出）。
