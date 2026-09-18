@@ -1,0 +1,108 @@
+# web-terminal：右栏终端面板（行式 shell）
+
+> 状态：**accepted（已实现，2026-09-18）**。用户口径：「对齐 dsh，他有啥咱就有啥，**包括但不限于终端**」——
+> 这句话同时解除了 `spec/web-ui.md` 决策 24 那个「不做 dock 引擎」的触发条件（有第二个面板）。
+> 参考实现：dsh `packages/terminal/{terminal,terminal-bash,tool-terminal}`（**服务 + 后端 + 模型工具**三层）。
+
+## Problem Statement
+
+右栏只有「看」的能力（文件树 / 文本预览），没有「跑」的能力：想在工作区里敲一条命令，得切到系统终端
+（还得自己 `cd`）。dsh 的终端是宿主服务（持久 PTY 会话）+ 模型工具（`terminal_open/send/read`）两层；
+用户点名要终端 ⇒ 本片落**服务层 + 用户面板**，模型那一层单独排（见文末「仍未做」）。
+
+## 关键决策
+
+1. **行式契约，不做终端仿真**（上游原话：*Full terminal emulation is deliberately deferred; ordinary
+   line output and the private prompt marker are the supported contract*）。我们存的是**行**：净化后的文本
+   进有界回滚，`read` 给行页。TUI 程序（vim/htop）、光标寻址、鼠标都不在契约里。
+2. **不要 PTY**（**实测定的**，不是省事）：先按上游思路用 `script(1)` 借一个 PTY，但 macOS 的 BSD
+   `script` 在 `stdio: pipe` 下当场退出 —— `script: tcgetattr/ioctl: Operation not supported on socket`
+   （它要把自己 stdin 的终端属性复制到新 pty，而我们的 stdin 是管道）。同一次实测里
+   `bash --noprofile --norc -i` **直连管道是通的**：命令输出、提示符（交互式 bash 把 PS1 打给 stderr）、
+   提示符标记一个不少 ⇒ 形态定为管道直连。代价如实记：**没有行回显**（tty 驱动才有；bash 自己会回显它
+   读到的整行，所以正文里照样看得到命令）、**没有 TUI**、`rows/cols` 只能当 `COLUMNS/LINES` 导出
+   （advisory）。
+3. **净化器逐字移植** dsh `terminal-bash/src/sanitize.ts`：CSI/OSC/双字节转义摘掉、**跨块承接**（一个
+   序列可能横跨两个数据块）、CR/CRLF 归一、超界丢弃、退出时 flush。`PROMPT_MARKER_PREFIX = '133;D;'`
+   与 `CONTROLLED_PROMPT = 'daluo> '` 同源（iTerm2 的 prompt-end 标记，bash 的 `PROMPT_COMMAND` 每次
+   提示符前吐它）。
+4. **启动头一条命令 `set +m; exec 2>&1`**（两件都有实测依据）：
+   - `set +m` 关掉 job control —— 交互式 bash 即使没有 tty 也会给前台命令**另开进程组**
+     （`ps` 里 `sleep 30` 的 PGID 就是它自己），于是 `kill(-shellPid, SIGINT)` 够不着它（探针里 sleep
+     照样跑满 30s）；关掉之后前台命令留在 shell 的组里，组信号一击即中、shell 自己还活着。代价：没有
+     fg/bg 作业控制（中断是必需项，作业控制不是）。
+   - `exec 2>&1` 把两个通道并成一个 —— 提示符/标记走 stderr、命令输出走 stdout，那是**两条管道**，
+     到达顺序无保证（实测 6 次里红 1 次：标记先到、`line-10` 还没到 ⇒ 就绪判定提前结）。真终端本来
+     也只有一条流，合并之后顺序由内核那条管道保证。
+5. **就绪判定认「哨兵」，不认提示符**：交互式 bash 会把我们写进去的那一行**回显在提示符那一行里**
+   （`daluo> echo hi`），所以「看见提示符」在文本上分不出「上一条命令的提示符」还是「这一条的」——
+   上一条的提示符会把这一次 send 提前判成就绪（实测：viewports 里下一半输出还没到）。于是
+   `send()` 送完用户的字之后再送一条只打印 `ESC ] 133;S; BEL` 的命令：**它跑完 = 用户的命令跑完**。
+   边界如实记：送 stdin 型交互程序（`cat` 之类）时这行会被那个程序当输入吃掉——行式契约里不含交互程序。
+6. **中断之后要先等它回到提示符**（`waitForPrompt()`）：实测 bash 收到 SIGINT 会**丢掉已经缓冲的输入行**
+   （真终端里 Ctrl-C 就是丢掉半截命令），不等就写下去，那一条可能被一起丢掉。面板/工具的用法是
+   中断 → 等回到提示符 → 再写。
+7. **面板这一层**（`spec/web-ui.md` 决策 55 的第三类面板）：
+   - 开：`POST /terminal`（cwd 走 `/files` **同一道五层路径门**：只收工作区内的相对路径）；
+   - 增量：`GET /terminal/events`（SSE，与 `/events` `/live` 同族）——**首帧是整段回滚快照**，
+     于是「重连/重开这页」幂等（正文**只由这一份给**：POST 回的 motd 不再画，两处都画会画两遍——
+     活体踩到过）；
+   - 写：`POST /terminal/send`（面板**不等就绪**：用户敲键不该被等）；读回滚：`GET /terminal/read`；
+   - 信号：`POST /terminal/signal`（只认 `SIGINT|SIGTERM|SIGKILL|SIGTSTP|SIGHUP`，别的一律 400）；
+     关：`POST /terminal/close`；表：`GET /terminals`。
+   - 页面四条纪律：**退出立刻画出来**（状态帧到就禁用输入、给重启钮，不让人对着死终端敲空气）｜
+     **清屏只清这一页**（服务端回滚是真相，重开这页读得回来）｜**关这枚标签 = 收掉那个 shell**
+     （长驻进程不留孤儿）｜**退出的会话顺手从表里清掉**（进程没了，只剩一份不会再长的回滚）。
+8. **安全边界（如实记）**：这条面上的命令是**用户自己敲的**（等于他自己的 shell），所以**不走**模型那侧的
+   policy/沙箱；服务仍钉在 loopback + cookie 围栏内。让模型也能驱动终端是**另一片**的事，且**必须先解决
+   policy 门**（模型侧终端必须与 `bash` 工具同一道门，否则就是「换个工具绕过 profile 档位」——那类缺口
+   `spec/policy.md` 已经记过一次）。
+9. **收尾**：`TerminalRegistry`（core）管 id 与生命周期；服务 `close()` 时 `closeAll()`——
+   **判据用真 pid 探活**（`process.kill(pid, 0)` 必须 ESRCH）：只看注册表看不见孤儿 shell。
+10. **上游没移植的两个旋钮**：`exactProbeAfterMs`（精确探屏）与 `handoffGraceMs`（浮窗交接）——
+    我们没有屏也没有浮窗，照搬就是没有消费者的死配置。
+
+## 契约影响
+
+- **core 公开面 +16**（`TerminalRegistry` / `TerminalSession` / `terminalLaunchSpec` / `controlledTerminalEnv`
+  / `TERMINAL_DEFAULTS` / `TERMINAL_SHELL_ARGS` + 类型）——宿主能力面，服务与将来的模型工具共用；
+  `internal.ts` 同步登记（策展面 ⊆ 内部面的结构门）。
+- 会话事件 schema / fold **不动**（终端不是会话真相的一部分：它没有事件）。
+
+## Testing 判据
+
+- `packages/core/test/terminal/sanitize.test.ts` 7 条：CSI 摘除、**跨块承接**（半截序列不吐成文本）、
+  OSC 两种终止符、提示符标记（吃掉标记 + `promptTail`）、行归一（CRLF/裸 CR/BEL）、超界有界、flush。
+- `packages/core/test/terminal/session.test.ts` 10 条（真进程）：启动规格（**不借 PTY**）、受控环境
+  （PS1/`PROMPT_COMMAND`/`TERM=dumb`/`COLUMNS`）、缺省值与上游同值、就绪=标记（`stdin_read`）、
+  **静默命令也由哨兵判就绪**（idle 设 5s 也不等它）、**上一条命令的提示符不会把这次 send 提前结掉**
+  （竞态回归样本）、用户那条路 `write`+`onOutput`（含退订）、SIGINT 打得到前台命令、回滚分页、
+  dispose 关进程组。**连续跑 10 次全绿**（此前 flake 1/6→1/3，根因两处：prologue 写了两遍、提示符文本
+  被当成命令输出）。
+- `packages/server/test/terminal.test.ts` 5 条（端点）：真 shell 读回输出、增量多帧 + 退出 status 帧、
+  信号清单与真中断、边界（cwd 越界 / 未知 id / 缺 text / 写太大）、**收尾不留孤儿**（真 pid 探活）。
+- `packages/server/test/ui-dsh-metrics.test.ts` 5 条（面板）：终端面 token（圆角 12 / 行高 22 /
+  markdown-code-block / 代码字体 / 输入行焦点走边框）、两条呈现规则跑真输入（钉底 8px、页面侧上限）、
+  接线（注册表一条就把门/＋菜单/页模板接上、SSE 首帧快照覆盖、清屏只清页面、关标签收会话）+ 变异 2 条。
+- `ui.test.ts` 结构门加一条：**UI_JS 模板体里不许有单反斜杠转义**（`'\n'` 会被模板煮成真换行 ⇒
+  页面脚本字符串截断、整页静默失效；与反引号同族坑，2026-09-18 又栽一次），带阳性对照（一个反斜杠必须报、
+  两个不报）。
+
+## 活体验收（2026-09-18，隔离工作区 + 真页面）
+
+引导页两道门（工作区文件 / 终端）→ 点「终端」门（占引导那一格开）→ 状态行 `会话 term-1 · pid 60194` →
+敲 `git status --short | head -3; echo 完成` → 真输出（`fatal: not a git repository` + `完成`）→
+`sleep 30` 后点中断 → 下一条命令照常出输出 → `exit` ⇒ 状态画成「已退出（exit 0）」+ 输入禁用 + 重启钮 →
+重启 ⇒ 新会话（新 pid）→ 清屏只清页面（服务端回滚仍在）→ 关这枚标签 ⇒ `/terminals` 里那条消失。
+度量实测：圆角 12px、行高 22px、底色 `rgb(27,27,28)`（暗档 markdown-code-block）、代码字体。截图 `shots/53`。
+
+## 仍未做（**②排低，不是不做**）
+
+1. **模型侧的终端工具**（对齐 dsh `tool-terminal`：`open/send/read` 三个操作 + 就绪等待）：
+   core 的 `TerminalSession.send()` 已经把就绪判定（哨兵 / inferred_idle / timeout / session_exit）
+   和 `readOutput()` 增量做完了，接工具是**薄薄一层**；卡点不在实现而在**门**——模型侧终端必须与 `bash`
+   工具同一道 policy/沙箱门（否则「换个工具绕过 profile 档位」）。**触发条件：轮到模型面那一片时**，
+   且先定「终端在那个档位下算不算命令执行」。
+2. **PTY 语义**（回显、TUI、`fg/bg` 作业控制）：要真 PTY 就得引原生依赖（node-pty）或换平台可用的
+   借道方式；现在没有真实需求（行式看输出已经够），**触发条件：有 TUI 类需求**。
+3. **面板侧的窗口尺寸协商**（`SIGWINCH` / 改 PTY 行列）：没有 PTY，无从谈起；随第 2 条一起。
