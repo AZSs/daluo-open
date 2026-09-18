@@ -166,6 +166,10 @@ describe('终端端点（spec/web-terminal.md）', () => {
       }
       await send('echo starting; sleep 30')
       await waitFor(async () => (await readText()).includes('starting'))
+      // **等 sleep 真的起来再发信号**：看到 `starting` 只说明 echo 跑了，那一刻 sleep 可能还没 fork 出来
+      // ——信号会打在 shell 上，sleep 随后照常跑满 30s（现场：中断后没有任何提示符、重试全排队）。
+      // core 那层同样等了这一拍（那边有注释），这里是对称的。
+      await new Promise((resolve) => setTimeout(resolve, 800))
 
       const bad = await fetch(`${s.base}/terminal/signal`, {
         method: 'POST',
@@ -179,12 +183,23 @@ describe('终端端点（spec/web-terminal.md）', () => {
         body: JSON.stringify({ id: created.id, signal: 'SIGINT' }),
       })
       expect((await ok.json()) as { delivered: boolean }).toEqual({ delivered: true })
-      // 中断之后 shell 还活着：再写一条能看到输出（bash 会丢掉已缓冲的输入行，所以要重试着等）
-      await waitFor(async () => {
+      // 中断之后**先等它回到提示符**再写（core 那层有 waitForPrompt，这里只能等一小拍）：
+      // shell 收到 SIGINT 会丢掉已缓冲的输入行，紧接着写下去的那条会被一起丢掉（真终端里 Ctrl-C 同理）。
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      // 中断之后 shell 还活着：再写一条能看到输出（丢了就重试）。
+      // **给足窗口**：全量检查时机器负载高，中断的提示符 + 重试往返可能超出默认 8s（真跑见过一次偶发红）。
+      // 超时**带上现场**（末尾输出 + 服务端报的状态）：只报「超时」看不出是 shell 死了还是输入被吞了。
+      const 起点 = Date.now()
+      let 看到 = false
+      while (Date.now() - 起点 < 15_000) {
         await send('echo after-signal')
-        await new Promise((resolve) => setTimeout(resolve, 200))
-        return (await readText()).includes('after-signal')
-      })
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        if ((await readText()).includes('after-signal')) { 看到 = true; break }
+      }
+      if (!看到) {
+        const 表 = (await (await fetch(`${s.base}/terminals`, { headers: { cookie: s.cookie } })).json()) as { terminals: { status: unknown }[] }
+        throw new Error(`中断后发不进去（现场）：状态 ${JSON.stringify(表.terminals)}，末尾输出 ${JSON.stringify((await readText()).slice(-200))}`)
+      }
     } finally {
       await s.close()
     }

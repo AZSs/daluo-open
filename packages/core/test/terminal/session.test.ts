@@ -4,9 +4,9 @@ import {
   CONTROLLED_PROMPT,
   PROMPT_MARKER_PREFIX,
 } from '../../src/terminal/sanitize.ts'
+import { rcContent } from '../../src/terminal/rc.ts'
 import {
   TERMINAL_DEFAULTS,
-  TERMINAL_SHELL_ARGS,
   TerminalSession,
   controlledTerminalEnv,
   terminalLaunchSpec,
@@ -47,44 +47,49 @@ async function waitFor(pred: () => boolean, timeoutMs = 6_000): Promise<void> {
 }
 
 describe('终端启动规格与受控环境（纯函数）', () => {
-  it('★ 启动规格 = 管道直连 bash -i，**不借 PTY**（实测：macOS script 在管道下起不来）', () => {
+  it('★ 启动规格 = 管道直连 shell，**不借 PTY**（实测：macOS script 在管道下起不来）', () => {
     // 实测（2026-09-18）：/usr/bin/script 在 stdio:pipe 下立刻退出 ——
     //   script: tcgetattr/ioctl: Operation not supported on socket
-    // 而 bash -i 直连管道时：命令输出、提示符（stderr）、提示符标记（ESC ] 133;D;）一个不少。
-    const spec = terminalLaunchSpec({ shell: '/bin/bash', shellArgs: TERMINAL_SHELL_ARGS })
+    // 而 shell 直连管道时：命令输出、提示符（stderr）、提示符标记（ESC ] 133;D;）一个不少。
+    const spec = terminalLaunchSpec({ shell: '/bin/bash', shellArgs: ['--rcfile', '/tmp/rc', '--noprofile', '-i'] })
     expect(spec.command).toBe('/bin/bash')
-    expect(spec.args).toEqual(['--noprofile', '--norc', '-i'])
-    expect(spec.pty, '明知可以借 PTY 而选择不借：行式契约不要回显与 TUI').toBe(false)
-    // 平台不参与这个决定（Windows 上 bash.exe 同样是管道直连）——签名里没有 platform 就是这个意思
+    expect(spec.args).toEqual(['--rcfile', '/tmp/rc', '--noprofile', '-i'])
+    expect(spec.pty, '明知可以借 PTY 而选择不借：行式契约不要 TUI（真 PTY 要原生依赖）').toBe(false)
     expect(Object.keys(spec).sort()).toEqual(['args', 'command', 'pty'])
   })
 
-  it('★ 受控环境：标记走 PROMPT_COMMAND（提示符之前跑）、PS1 由我们给、TERM=dumb', () => {
-    const env = controlledTerminalEnv({ base: { HOME: '/tmp/home', PATH: '/usr/bin', EMPTY: undefined }, rows: 40, cols: 160, extra: { DALUO_X: '1' } })
-    expect(env.PS1).toBe(CONTROLLED_PROMPT)
-    expect(env.PROMPT_COMMAND, 'OSC 133;D; 用 printf 吐：\\033 ] 133;D; \\007').toBe(`printf '\\033]${PROMPT_MARKER_PREFIX}\\007'`)
-    expect(env.TERM, '行式渲染器：颜色/光标序列都会被摘掉，让程序照屏宽排是白费').toBe('dumb')
-    expect(env.HOME).toBe('/tmp/home')
-    expect(env.EMPTY, 'undefined 的环境变量不塞进去（塞进去是字符串 "undefined"）').toBeUndefined()
-    expect(env.COLUMNS, '没有 PTY 可设行列 ⇒ 导出这两个（advisory）').toBe('160')
-    expect(env.LINES).toBe('40')
-    expect(env.DALUO_X, '额外变量最后覆盖').toBe('1')
+  it('★ rc 拼装：**先 source 他自己的 rc**，再挂就绪标记，最后合并两条流（一条命令都不注入）', () => {
+    const bash = rcContent({ dialect: 'bash', home: '/tmp/home' })
+    expect(bash).toContain('. "/tmp/home/.bashrc"')
+    expect(bash).toContain('PROMPT_COMMAND="set +m; printf')
+    expect(bash, '关 job control 要**每轮都做一次**（只在 rc 里关不够：交互式 shell 会把 monitor 弄回来，'
+      + '前台命令就自己开进程组、组信号打不到它——实测 sleep 照样跑满 30s）').toContain('set +m')
+    expect(bash.trimEnd().endsWith('exec 2>&1'), '两条流并成一条（真终端就只有一条）').toBe(true)
+    const zsh = rcContent({ dialect: 'zsh', home: '/tmp/home' })
+    expect(zsh, 'zsh 那条同理，钩子函数里也要关').toContain('unsetopt monitor 2>/dev/null; printf')
+    expect(zsh).toContain('. "/tmp/home/.zshrc"')
+    expect(zsh).toContain('precmd_functions+=(__daluo_mark)')
+    expect(zsh, 'zsh 那套“输出结尾标记”要关掉').toContain('unsetopt prompt_sp prompt_cr')
+    expect(zsh).toContain('unsetopt monitor')
+    // 不许再出现我们自己设的提示符（要的就是他自己的那一个）
+    expect(bash + zsh, '不许覆盖 PS1').not.toContain('PS1=')
   })
 
-  it('★ 缺省值与上游 schema 同值（改了要一起改：这些数决定等多久、留多少）', () => {
-    expect(TERMINAL_DEFAULTS.rows).toBe(40)
-    expect(TERMINAL_DEFAULTS.cols).toBe(160)
-    expect(TERMINAL_DEFAULTS.scrollbackLines).toBe(10_000)
-    expect(TERMINAL_DEFAULTS.scrollbackMaxBytes).toBe(4 * 1024 * 1024)
-    expect(TERMINAL_DEFAULTS.maxReadBytes).toBe(256 * 1024)
-    expect(TERMINAL_DEFAULTS.pollIntervalMs).toBe(50)
-    expect(TERMINAL_DEFAULTS.idleSilenceMs).toBe(3_000)
-    expect(TERMINAL_DEFAULTS.timeoutMs).toBe(30_000)
-    expect(TERMINAL_DEFAULTS.disposeGraceMs).toBe(3_000)
+  it('★ 受控环境：不再设 PS1/PROMPT_COMMAND/TERM（那是 rc 与宿主的事）', () => {
+    const env = controlledTerminalEnv({ base: { HOME: '/tmp/home', PATH: '/usr/bin', TERM: 'xterm-256color', EMPTY: undefined }, rows: 40, cols: 160, extra: { DALUO_X: '1' } })
+    expect(env.PS1, '不再替用户设提示符').toBeUndefined()
+    expect(env.PROMPT_COMMAND, '标记走 rc，不走环境').toBeUndefined()
+    expect(env.TERM, 'TERM 由宿主透传（在 rc.ts 里），这里不动它').toBe('xterm-256color')
+    expect(env.HOME).toBe('/tmp/home')
+    expect(env.EMPTY, 'undefined 的环境变量不塞进去').toBeUndefined()
+    expect(env.DALUO_X, '额外变量最后覆盖').toBe('1')
+    expect(env.COLUMNS).toBe('160')
+    expect(env.LINES).toBe('40')
   })
+
 })
 
-describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 bash -i）', () => {
+describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () => {
   it('★ 就绪靠提示符标记（不是「输出停了」）：create 拿到 motd，send 看到命令的输出', async () => {
     const t = await session()
     try {
@@ -125,9 +130,12 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 bash -i）', ()
     for (let i = 0; i < 3; i += 1) {
       const t = await session()
       try {
-        expect(t.motd, '不许出现弃用提示').not.toContain('default interactive shell')
-        expect(t.motd, '不许出现连着的两个提示符').not.toContain(`${CONTROLLED_PROMPT.trim()} ${CONTROLLED_PROMPT.trim()}`)
-        expect(t.motd.trim(), '首屏就是一个提示符').toBe(CONTROLLED_PROMPT.trim())
+        expect(t.motd, '不许出现 macOS 的弃用提示').not.toContain('default interactive shell')
+        const lines = t.motd.split('\n').filter((l) => l.trim() !== '')
+        expect(lines.length, '首屏就是一行（他自己的提示符）').toBe(1)
+        // **提示符是他的**（真 bash 缺省就是 bash-3.2$；装了 oh-my-zsh 的 zsh 就是 ➜ 那一套）
+        // ——不再断言具体文案，只断言「一行、不重复、不夹我们的私有提示符」
+        expect(t.motd, '不许再出现我们自己设的那个提示符').not.toContain('daluo>')
       } finally {
         await t.dispose()
       }

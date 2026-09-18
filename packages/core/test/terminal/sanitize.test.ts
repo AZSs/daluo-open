@@ -17,19 +17,21 @@ import {
 /** 我们那枚提示符标记（受控 bash 在每次提示符前吐的 OSC）——判据里按真实字节拼。 */
 const MARKER = `\u001b]${PROMPT_MARKER_PREFIX}\u0007`
 
-describe('TerminalSanitizer：摘掉控制序列、留下可打印文本', () => {
-  it('★ 颜色/清行等 CSI 全摘掉（终端会吐 \x1b[31m 这种，页面里不能出现）', () => {
+describe('TerminalSanitizer：摘掉渲染层不认识的控制序列，留下颜色与可打印文本', () => {
+  it('★ 2026-09-18 翻面：**颜色与擦行留下**（页面要按段上色），光标寻址/清屏照旧摘掉', () => {
+    // 用户口径「终端要这种真实的哦」：上色与 `ESC[K` 是渲染层认识的（ansi.ts 逐行重放），
+    // 光标寻址（`ESC[2K`/`ESC[1G` 这类要屏幕模型才有意义）与双字节转义族仍要摘掉。
     const s = new TerminalSanitizer(64 * 1024)
-    expect(s.push('\u001b[31mred\u001b[0m').text).toBe('red')
-    expect(s.push('\u001b[2K\u001b[1Gprogress').text).toBe('progress')
-    // 双字节转义族（保存/恢复光标）也要吃掉
-    expect(s.push('a\u001b7b\u001b8c').text).toBe('abc')
+    expect(s.push('\u001b[31mred\u001b[0m').text, 'SGR 原样留下（含复位码）').toBe('\u001b[31mred\u001b[0m')
+    expect(s.push('\u001b[K').text, '擦到行尾也留下').toBe('\u001b[K')
+    expect(s.push('\u001b[2K\u001b[1Gprogress').text, '擦整行留下、光标定位（要屏幕模型）摘掉').toBe('\u001b[2Kprogress')
+    expect(s.push('a\u001b7b\u001b8c').text, '双字节转义族也摘').toBe('abc')
   })
 
   it('★ 被切断的序列要**跨块接着吞**（块边界与序列边界无关）', () => {
     const s = new TerminalSanitizer(64 * 1024)
     expect(s.push('\u001b[3').text, '半截 CSI 不许当文本吐出来').toBe('')
-    expect(s.push('1mred').text).toBe('red')
+    expect(s.push('1mred').text, '拼上之后**整条**出来（一个字节都不少）').toBe('\u001b[31mred')
     // OSC 断在中间：连 BEL 都还没到
     const s2 = new TerminalSanitizer(64 * 1024)
     expect(s2.push('\u001b]0;my tit').text).toBe('')
@@ -37,7 +39,7 @@ describe('TerminalSanitizer：摘掉控制序列、留下可打印文本', () =>
     // 块尾一个孤零零的 ESC：留到下一块再判
     const s3 = new TerminalSanitizer(64 * 1024)
     expect(s3.push('x\u001b').text).toBe('x')
-    expect(s3.push('[31my').text).toBe('y')
+    expect(s3.push('[31my').text, '拼上之后整条 SGR 出来').toBe('\u001b[31my')
   })
 
   it('★ OSC 两种终止符（BEL 与 ST）都认', () => {
@@ -63,12 +65,16 @@ describe('TerminalSanitizer：摘掉控制序列、留下可打印文本', () =>
     expect(again.promptTail).toBe(CONTROLLED_PROMPT)
   })
 
-  it('★ 行归一：CRLF / 裸 CR 都算换行、BEL 丢掉；块尾的裸 CR 要等下一块确认', () => {
-    expect(normalizeTerminalText('a\r\nb\rc\u0007')).toBe('a\nb\nc')
+  it('★ 行归一：**CRLF 算换行、裸 CR 留着**（行内重画）、BEL 丢掉；块尾的 CR 要等下一块确认', () => {
+    // 翻面（2026-09-18）：裸 CR 不再变成换行——渲染层要拿它做「回行首重画」（进度条的命根子）。
+    // 模型那一侧的行式契约另有其人（工具结果），这里只服务页面。
+    expect(normalizeTerminalText('a\r\nb\rc\u0007')).toBe('a\nb\rc')
     const s = new TerminalSanitizer(64 * 1024)
-    // 进度条式输出：\r 覆盖同一行 ⇒ 我们按「一行一次」呈现
-    expect(s.push('50%\r').text).toBe('50%')
-    expect(s.push('100%').text, 'CRLF 的一半不能被当成两次换行').toBe('\n100%')
+    expect(s.push('50%\r').text, '块尾的 CR 先不判（可能是 CRLF 的一半）').toBe('50%')
+    expect(s.push('100%').text, '下一块不是换行 ⇒ 那个 CR 是行内重画，原样留下').toBe('\r100%')
+    const s2 = new TerminalSanitizer(64 * 1024)
+    s2.push('50%\r')
+    expect(s2.push('\nnext').text, '下一块是换行 ⇒ 这个 CR 是 CRLF 的一半，合成一个换行').toBe('\nnext')
   })
 
   it('★ 超长未结束的序列是有界的（不能无限攒）', () => {
@@ -78,7 +84,7 @@ describe('TerminalSanitizer：摘掉控制序列、留下可打印文本', () =>
     expect(s.push(`still-dropped\u0007after-bound`).text).toBe('after-bound')
   })
 
-  it('★ flush：退出时只冲「还没吐出去的」，半截转义丢掉、块尾的裸 CR 补一个换行', () => {
+  it('★ flush：退出时只冲「还没吐出去的」，半截转义丢掉、挂着的 CR 原样吐出（不凭空补行）', () => {
     const s = new TerminalSanitizer(64 * 1024)
     expect(s.push('last words').text, '可打印的部分当场就出去了').toBe('last words')
     expect(s.flush(), '没有挂着的，退出时不补').toBe('')
@@ -87,7 +93,7 @@ describe('TerminalSanitizer：摘掉控制序列、留下可打印文本', () =>
     expect(s2.flush(), '半截转义丢掉，不当文本冲出来').toBe('')
     const s3 = new TerminalSanitizer(64 * 1024)
     expect(s3.push('no newline yet\r').text, '块尾裸 CR 先不吐（可能是 CRLF 的一半）').toBe('no newline yet')
-    expect(s3.flush(), '进程退出了就补上这个换行').toBe('\n')
+    expect(s3.flush(), '进程退出了就把挂着的 CR 吐出来——它是行内语义，**不补换行**（补了凭空多一行）').toBe('\r')
   })
 })
 

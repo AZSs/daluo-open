@@ -1,7 +1,11 @@
 /**
- * 终端输出净化器（spec/web-terminal.md）：**逐字移植** dsh
- * `packages/terminal/terminal-bash/src/sanitize.ts`——去掉 CSI/OSC/双字节转义，保留被切断的序列
- * （一个转义序列可能横跨两个数据块，扔了半截会污染下一次输出），并把 CR/CRLF 归一成行。
+ * 终端输出净化器（spec/web-terminal.md）：移植 dsh `packages/terminal/terminal-bash/src/sanitize.ts`
+ * 的**跨块承接**骨架，但**只摘掉渲染层不认识的**控制序列。
+ *
+ * **2026-09-18 起的口径（用户：「终端要这种真实的哦」）**：颜色（SGR，`ESC[…m`）与行内光标语义
+ * （`\r` 回行首、`ESC[…K` 擦行）**原样留下**，交给 `terminal/ansi.ts` 逐行重放；
+ * 只摘 OSC（窗口标题/超链接）、其它 CSI（光标寻址/清屏）、双字节转义族——那些在没有屏幕模型的
+ * 行式渲染里没有意义。**跨块承接照旧**（半截序列横跨两个数据块，扔了半截会污染下一次输出）。
  *
  * **为什么要有这一层**（上游原话照搬）：*Full terminal emulation is deliberately deferred; ordinary
  * line output and the private prompt marker are the supported contract* —— 我们不做终端仿真
@@ -41,11 +45,12 @@ export interface SanitizedChunk {
 }
 
 /**
- * 终端文本归一：CRLF 与裸 CR 都算换行、去掉 BEL。
- * 上游同名函数逐字（`replaceAll('\r\n','\n')` → `replaceAll('\r','\n')` → 去 `\x07`）。
+ * 终端文本归一：**CRLF 算换行，单独的 CR 不算**（它是行内回行首重画——进度条的命根子），去掉 BEL。
+ * 上游把裸 CR 也归一成换行（它那条路是给模型读的行式契约）；我们这一层要喂给逐行重放的渲染器，
+ * 所以只吃掉真换行。**两处的差别是有意的**：模型读的是「一行一行」，页面看的是「一屏」。
  */
 export function normalizeTerminalText(text: string): string {
-  return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\x07', '')
+  return text.replaceAll('\r\n', '\n').replaceAll('\x07', '')
 }
 
 /**
@@ -122,7 +127,7 @@ export class TerminalSanitizer {
         continue
       }
       if (kind === '[') {
-        // CSI：中间字节 0x20-0x3f，终止字节 0x40-0x7e
+        // CSI：参数/中间字节 0x20-0x3f，终止字节 0x40-0x7e
         let end = escape + 2
         while (end < this.pending.length) {
           const code = this.pending.charCodeAt(end)
@@ -133,6 +138,9 @@ export class TerminalSanitizer {
           index = escape
           break
         }
+        const final = this.pending[end]!
+        // **上色与擦行留下**（`m` = SGR 颜色/属性、`K` = 擦到行尾）：逐行重放要用它们
+        if (final === 'm' || final === 'K') appendText(this.pending.slice(escape, end + 1))
         index = end + 1
         continue
       }
@@ -158,11 +166,14 @@ export class TerminalSanitizer {
     this.trackingPromptTail = false
     const normalized = this.normalizeText(text)
     if (!this.trailingCarriageReturn) return normalized
+    // 进程退出时把挂着的那个 CR 吐出来（它是行内语义，**不补换行**——补了就凭空多一行）
     this.trailingCarriageReturn = false
-    return `${normalized}\n`
+    return `${normalized}\r`
   }
 
   private normalizeText(text: string): string {
+    // 块尾的 CR 仍要等下一块：它可能是 CRLF 的一半（真换行）还是单独的 CR（行内重画），
+    // 只有看见下一个字符才知道——留给下一块拼起来再判。
     let complete = this.trailingCarriageReturn ? `\r${text}` : text
     this.trailingCarriageReturn = false
     if (complete.endsWith('\r')) {

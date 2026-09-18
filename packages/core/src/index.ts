@@ -37,9 +37,13 @@ export type { GitChangedFile, GitFacts } from './git/facts.ts'
 // 宿主能力面：一个持久的行式 shell 会话（面板按它订增量/发命令；模型那一侧的工具将来同一份）。
 // 会话机制与注册表分两层（对齐 dsh terminal/terminal-bash 的分法），快照类型给消费者看状态。
 export { TerminalRegistry } from './terminal/registry.ts'
-export { TERMINAL_DEFAULTS, TERMINAL_SHELL_ARGS, TerminalSession, controlledTerminalEnv, terminalLaunchSpec } from './terminal/session.ts'
+export { TERMINAL_DEFAULTS, TerminalSession, controlledTerminalEnv, terminalLaunchSpec } from './terminal/session.ts'
+export { ansiLines, hasSgr } from './terminal/ansi.ts'
+export { cleanupShellLaunch, markerSnippet, prepareShellLaunch, rcContent } from './terminal/rc.ts'
 export type { TerminalLaunchSpec, TerminalReadResult, TerminalSendOperation, TerminalSendResult, TerminalSessionOptions, TerminalSessionStatus, TerminalSignal, TerminalWaitReason } from './terminal/session.ts'
 export type { TerminalOpenOptions, TerminalSnapshot } from './terminal/registry.ts'
+export type { AnsiLine, AnsiSpan, AnsiStyle } from './terminal/ansi.ts'
+export type { ShellDialect, ShellLaunch } from './terminal/rc.ts'
 
 // ── 会话读态（fold：事件 → 当前态） ──
 // 封装的唯一读法；fold 的返回类型必须一起给，否则拿到的值没法标注类型。

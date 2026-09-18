@@ -9,7 +9,7 @@
  */
 import { defaultShell } from '../agent/tools/shell.ts'
 
-import { TERMINAL_SHELL_ARGS, TerminalSession, type TerminalSessionStatus } from './session.ts'
+import { TerminalSession, type TerminalSessionStatus } from './session.ts'
 
 /** 开一个终端会话要什么（缺省 shell 与参数按本仓约定补）。 */
 export interface TerminalOpenOptions {
@@ -39,8 +39,8 @@ export class TerminalRegistry {
     const id = `term-${this.seq}`
     const session = await TerminalSession.create({
       id,
-      shell: options.shell ?? defaultShell(),
-      shellArgs: options.shellArgs ?? TERMINAL_SHELL_ARGS,
+      ...(options.shell === undefined ? {} : { shell: options.shell }),
+      ...(options.shellArgs === undefined ? {} : { shellArgs: options.shellArgs }),
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.env === undefined ? {} : { env: options.env }),
     })
