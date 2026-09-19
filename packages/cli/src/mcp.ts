@@ -49,12 +49,14 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const plugins = await assembleDecisionContext({
     cwd: cmd.cwd,
     env: cmd.env,
+    // R24：内置工具表交进来，合并（内置 + 插件）在 core 里做一次
+    builtinTools: assembly.tools,
     policy: { profile: parseProfileEnv(cmd.env) },
   })
   const decision = plugins.ctx
   const registry = new ToolRegistry()
-  // 内置 + 插件（spec/plugin-tools.md 决策 4）：撞名在 mergeTools 里抛错
-  registry.registerMany(mergeTools(assembly.tools, plugins.tools))
+  // 工具面：**已经是内置 + 插件的合并结果**（R24；撞名判定只有一份，见 mergeTools）
+  registry.registerMany(plugins.tools)
   // 服务生命周期内共用（见文件头：否则 read-first 门对外部客户端不可通过）
   const readSet = new Set<string>()
   const fileState = new Map<string, import('@daluo/core/internal').FileStamp>()

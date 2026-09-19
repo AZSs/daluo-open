@@ -95,6 +95,13 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(csp, 'favicon 的 data URI 需要 img-src data:').toContain('img-src data:')
       expect(csp, 'img 来源只放 data:').toMatch(/img-src data:(;|$)/)
       expect(await res.text()).toContain('/ui.js')
+      // **不许缓存**（2026-09-18 决策 62 的现场产物）：单文件 UI 的 URL 没有版本指纹，
+      // 缺 cache-control 时浏览器按启发式缓存 ⇒「重装/重启后刷新还是旧界面」。踩到的那次：
+      // 新构建 + 新进程，页面里仍是旧 CSS（读不到 `--ui-scale`）。脚本同一条（否则页面新、脚本旧）。
+      expect(res.headers.get('cache-control'), '/ 不许被缓存').toBe('no-store')
+      const js = await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })
+      expect(js.status).toBe(200)
+      expect(js.headers.get('cache-control'), '/ui.js 不许被缓存').toBe('no-store')
     } finally {
       await h.close()
     }
@@ -180,7 +187,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(html).toContain('id="wsgroup" role="button" tabindex="0" aria-haspopup="menu"')
       expect(html).toContain('id="collapse"')
       expect(html).toContain('aside.collapsed .regionArea')
-      expect(html).toContain('class="newSession" id="new-session"')
+      // 2026-09-19 决策 63 翻面：那条 38px 的「新会话」大按钮换成**顶部动作列**（三行并列动作）。
+      // 「新会话」仍是第一行动作，id 与处理函数不动——换的是形态，不是入口。
+      expect(html, '顶部动作列').toContain('class="navList"')
+      expect(html, '新建会话是其中一行（id 不变）').toContain('class="navRow" id="new-session"')
       expect(js).toContain('function newSession')
       expect(js).toContain("localStorage.setItem('daluo.wsCollapsed'")
       // **空壳红线**：新会话只是清掉选中，不得凭空创建一个日志文件（没有 POST/创建端点参与）
@@ -322,6 +332,30 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(进度词.test('已发送，等待第一帧…'), '检查器对真诊断必须报').toBe(true)
     expect(进度词.test('已落盘 a.txt（12 字节）并插入提及'), '结果类不许误报').toBe(false)
     expect(进度词.test('失败：见服务端输出'), '失败类不许误报').toBe(false)
+  })
+
+  it('★ 回执要落在**用户正看着的那个面**上（设置里点保存，回执不许跑进会话流）', () => {
+    // 用户实测截图（2026-09-19）：在设置面板里保存提供方，回执「提供方已保存（立刻生效…）」
+    // 出现在**面板背后的主页面**（hero 与 composer 之间）；关掉面板它还挂着，
+    // 因为改前 `note()` 无条件 `add()` 到 `#stream` —— 设置里的动作跟「这一轮对话」没关系，
+    // 它的回执没理由进聊天记录（那条纪律原本只钉了**措辞**，没钉**落点**，于是漏了这个洞）。
+    // 取源与上一条同款：**未求值的源码**（markup 与 CSS 都在同一个模板里）。
+    const source = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+    expect(source, '面板里有回执槽').toContain('id="setnote" role="status" aria-live="polite"')
+    expect(source, '回执槽是面板内的一条横幅').toContain('.setnote{flex:none;margin:0 24px 10px;padding:8px 12px')
+    // **断言限定在 `note()` 的函数体里**（第一版写成全文 toContain，结果是**假绿**：
+    // `if (!$('settings-panel').hidden) {` 这句在「设置按钮的开关逻辑」里也有一份，
+    // 把 note() 里那半整个删掉、判据照样绿——变异当场证明。范围不限定就是这种下场。）
+    const 体起 = UI_JS.indexOf('function note(text) {')
+    const 体止 = UI_JS.indexOf('\n  }', 体起)
+    expect(体起, 'note() 只该有一处').toBe(UI_JS.lastIndexOf('function note(text) {'))
+    const 体 = UI_JS.slice(体起, 体止)
+    expect(体, '面板开着 ⇒ 写面板，不进流').toContain("if (!$('settings-panel').hidden) {")
+    expect(体, '写的是面板里那个槽').toContain("var box = $('setnote')")
+    expect(体, '面板里那条是**会消失**的（操作确认，不是留档正文）').toContain("setNoteTimer = null; $('setnote').hidden = true }, 6000)")
+    // 阴性对照：不在面板里时回执照旧进流（别把这条修成「所有回执都进面板」）——同一函数体里的兜底那条
+    expect(体, '不在面板里时仍进流').toContain("add(el('div', 'note', text))")
+    expect(UI_JS, '打开面板先清掉上一次的回执（别把上次那句读成这次也成了）').toContain("$('setnote').hidden = true\n    if (setNoteTimer !== null) { clearTimeout(setNoteTimer); setNoteTimer = null }")
   })
 
   it('★ 判据 11：`hidden` 不被作者样式翻盘（弹窗/面板常驻那个坑）', async () => {
@@ -682,11 +716,13 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // **隔离 HOME**：工作区登记表在 `<HOME>/.config/daluo/` 下，不隔离就会读到**本机真实的**登记表，
     // 于是「活动根排最前」这种断言会被别人的工作区搅乱（同日的教训：碰 HOME 的判据必须先隔离）。
     const realHome = process.env.HOME
+    const realUserProfile = process.env.USERPROFILE
     // 假 HOME **就设成项目根自己**：这样「允许浏览的根」= [dir]，`POST /workspace` 才能把当前这个根
     // **显式登记**上（2026-09-17 翻面后要两个登记根，而自动登记已经不收临时目录了）。
     // 设成 `dir/home` 时 dir 在允许根之外，显式登记会被那道门 400 拦下。
     if (!dir.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
     process.env.HOME = dir
+    process.env.USERPROFILE = dir
     const h = await startServer(dir)
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
@@ -736,6 +772,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     } finally {
       await h.close()
       process.env.HOME = realHome
+      process.env.USERPROFILE = realUserProfile
     }
   }, 60_000)
 
@@ -874,10 +911,14 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS).toContain('setupDockResize()')
     // **形态只有一处算**（载入/改窗/收展左栏/切全屏/收起展开/拖完都走 applyDockLayout）——散着必漂移
     expect(UI_JS).toContain('function applyDockLayout()')
-    expect(UI_JS, '改窗重算（浏览器放大 ⇒ CSS 视口变窄）').toContain("window.addEventListener('resize', function () { applyDockLayout() })")
+    expect(UI_JS, '改窗重算（浏览器放大 ⇒ CSS 视口变窄）').toContain("window.addEventListener('resize', function () { applyUiScale(); applyDockLayout() })")
+    // **顺序是承重的**（决策 62）：形态按布局空间的窗口宽判，而缩放决定那个宽度 ⇒ 先缩放再算形态
+    expect(UI_JS, '改窗时先重算缩放，再算形态').toContain('applyUiScale(); applyDockLayout()')
     expect(UI_JS, '收展左栏 ⇒ 可用宽度跟着变').toContain("if (typeof applyDockLayout === 'function') applyDockLayout()")
     expect(UI_JS, '载入第一次就定形态').toContain('applyDockLayout() // 形态（并排/占满）与宽度一起定一次')
-    expect(UI_JS, '全屏宽度减的是**当前左栏宽**（写死 56 那版左栏展开时必然溢出）').toContain("'calc(100vw - var(--rail-w, 280px))'")
+    // 2026-09-18 决策 62 翻面：视口宽从裸 `100vw` 改成 `--ui-vw`（= 100vw ÷ 缩放）。
+    // 裸 100vw 会被 root zoom 再乘一次（实测 150% 下 100vw = 3840、窗口才 2560）⇒ 整页横向溢出。
+    expect(UI_JS, '全屏宽度减的是**当前左栏宽**（写死 56 那版左栏展开时必然溢出）').toContain("'calc(var(--ui-vw) - var(--rail-w, 280px))'")
     expect(UI_JS, '窗口装不下两个列时全屏钮收起来（没有可选形态）').toContain("$('dock-full').hidden = 装不下两个")
   })
 
@@ -1481,9 +1522,12 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
       expect((await post({ baseUrl: 'https://c/v1', contextWindowTokens: '0' })).status).toBe(400)
       expect((await post({ id: 'nope', name: 'x' })).status).toBe(404)
       expect((await post({ op: 'remove', id: 'nope' })).status).toBe(404)
-      // ⑥ 文件模式：含密钥 ⇒ 0600
-      const { stat } = await import('node:fs/promises')
-      expect((await stat(cfgFile)).mode & 0o777).toBe(0o600)
+      // ⑥ 文件模式：含密钥 ⇒ 0600。**Windows 没有 POSIX 权限位**（stat 恒回 0o666 那一族）
+      // ——这条只在支持权限位的平台上成立（2026-09-19 如实记：本机 Windows 上必红）
+      if (process.platform !== 'win32') {
+        const { stat } = await import('node:fs/promises')
+        expect((await stat(cfgFile)).mode & 0o777).toBe(0o600)
+      }
       // ⑦ 无 cookie → 401
       expect((await fetch(`${h.base}/provider`)).status).toBe(401)
     } finally {
@@ -1893,17 +1937,21 @@ describe('收起侧栏 = 折成 56px rail（2026-09-17 用户实测：收起后�
     expect(html, 'rail 里的控件 36×36').toContain('aside.collapsed .iconButton{width:36px;height:36px;color:var(--daluo-alias-label-primary)}')
     expect(html, 'logo 行按 rail 重排（36px 高、12px 下距）').toContain('aside.collapsed .logoRow{height:36px;padding:0;margin-bottom:12px;justify-content:flex-start}')
     expect(html, '字标退场（只留标记）').toContain('aside.collapsed .logoRow .brand b{display:none}')
-    expect(html, '新会话变方块钮（36×36、无边框）').toContain('aside.collapsed .newSession{align-self:flex-start;width:36px;height:36px;padding:0;margin:0 0 12px;gap:0;border-color:transparent;background:transparent}')
-    expect(html, '新会话的文字退场').toContain('aside.collapsed .newSession .nslabel{max-width:0;display:none}')
+    expect(html, '动作行变方块钮（36×36）').toContain('aside.collapsed .navRow{align-self:flex-start;width:36px;height:36px;padding:0;justify-content:center;gap:0}')
+    expect(html, '标签与快捷键提示一起退场').toContain('aside.collapsed .navRow .navlabel,aside.collapsed .navRow .navkey{max-width:0;display:none}')
     expect(html, '设置行也成方块').toContain('aside.collapsed .panelRow{width:36px;height:36px;padding:0;justify-content:center}')
     expect(html, '设置文字退场').toContain('aside.collapsed .panelRow>span{display:none}')
     // 标记：文字得包起来才藏得掉（裸文本没法只藏一半）
     // 2026-09-18 翻面：＋ 进了一枚 20px 的圈（对齐 dsh 的按钮形态），文字仍在同一个 span 里可整体退场
-    expect(html, '新会话：圈里的 ＋ + 文字（两截各自可退场）').toContain('class="nsicon"')
-    expect(html).toContain('<span class="nslabel">新会话</span>')
-    expect(html, '圈 20px 见方 + 圆').toContain('.nsicon{display:grid;flex:none;place-items:center;width:20px;height:20px;border:1px solid var(--daluo-alias-border-l3);border-radius:50%')
-    // 会话区仍是「收起就不画」（这一条原来就有，别被 rail 改回去）
-    expect(html).toContain('aside.collapsed .regionArea{display:none}')
+    // 2026-09-19 决策 63 翻面：大按钮 → 顶部动作列。rail 里三行各自成 36×36 方块、标签与快捷键退场
+    // （原先那对 .newSession/.nslabel 断言被这一对取代；判据钉的还是同一件事：**收起后只剩图标方块**）。
+    expect(html, '动作行变方块钮（36×36）').toContain('aside.collapsed .navRow{align-self:flex-start;width:36px;height:36px;padding:0;justify-content:center;gap:0}')
+    expect(html, '标签与快捷键提示一起退场').toContain('aside.collapsed .navRow .navlabel,aside.collapsed .navRow .navkey{max-width:0;display:none}')
+    expect(html, '字形撑满方块').toContain('aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-primary)}')
+    expect(html, '字形 + 标签是两截（各自可退场）').toContain('class="navglyph"')
+    expect(html).toContain('<span class="navlabel">新建会话</span>')
+    // 会话区与任务段仍是「收起就不画」（这两条原来就有，别被 rail 改回去）
+    expect(html).toContain('aside.collapsed .regionArea,aside.collapsed .taskArea{display:none}')
     expect(UI_JS, '收起是把 class 打进 aside（不是内联样式）').toContain("document.querySelector('aside').className = off ? 'collapsed' : ''")
   })
 })
@@ -1927,7 +1975,8 @@ describe('上下文用量芯片（对齐清单第 3 项，2026-09-17）', () => 
   })
 
   it('★ 接线：窗口来自 GET /provider（不新增端点）、分子来自事件里的 usage、换会话清分子重取窗口', () => {
-    expect(html, '芯片在 composer 右侧、模型芯片之前（dsh 同位置）').toContain('<button class="ctxchip" id="ctxchip" hidden></button><select id="model"')
+    // 2026-09-19 翻面：模型座位从原生 <select> 换成自绘按钮（决策 64 的样式翻面），相邻关系跟着换
+    expect(html, '芯片在 composer 右侧、模型座位之前（dsh 同位置）').toContain('<button class="ctxchip" id="ctxchip" hidden></button><button class="modelseat" id="model"')
     expect(html, '缺省不画（hidden）').toContain('.ctxchip{flex:none')
     expect(UI_JS, '窗口走现成端点').toContain("fetch('/provider').then(function (r) { return r.json() }).then(function (j) {")
     expect(UI_JS, '取活动提供方的窗口，缺了退回第一条').toContain('if (active === null && list.length > 0) active = list[0]')
@@ -2080,8 +2129,8 @@ describe('会话头「更多」菜单（对齐清单第 7 项，2026-09-18）', 
     expect(html, '标题输入长得像标题').toContain('.titlerename{font:inherit;')
     // 点外面收起（与另外两个浮层同款）
     expect(UI_JS, '点外面收起').toContain("hm.hidden = true; $('more').setAttribute('aria-expanded', 'false')")
-    // 落点仍走那个纯函数（相对定位祖先）
-    expect(UI_JS).toContain('var off = menuOffset($(\'more\').getBoundingClientRect()')
+    // 落点仍走那个纯函数（相对定位祖先）；2026-09-18 决策 62：两个矩形先除回布局空间
+    expect(UI_JS).toContain("var off = menuOffset(toLayoutRect($('more').getBoundingClientRect())")
   })
 })
 

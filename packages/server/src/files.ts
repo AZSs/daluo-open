@@ -16,6 +16,7 @@ import { lstat, open, realpath, readdir, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 
 import { isWithinDir } from '@daluo/core/internal'
+import type { ErrorCode } from './error-codes.ts'
 
 /** 列表条目上限：超了**截断并报** `truncated`（列表的语义本来就是「一部分」）。 */
 export const MAX_ENTRIES = 2000
@@ -31,8 +32,13 @@ export class FileApiError extends Error {
   // 显式字段而不是构造参数属性：本仓开了 `erasableSyntaxOnly`（Node 原生直跑 .ts 的前提），
   // 参数属性是 TS 专有语法、**擦不掉**（`npm run check:erasable` 与 tsc 都会拦）。
   readonly status: number
-  readonly code: string
-  constructor(status: number, code: string, message: string) {
+  /**
+   * R3（spec/web-errors.md）：类型是**词表**而不是 `string`——写错一个码由**编译器**拦，
+   * 不必等运行时 `withErrorCode` 抛。这条是补的：第一版只把码写进词表，于是 `files.ts` 里
+   * `not-text` / `not-directory` / `not-regular-file` 三个码**在词表外**，端点当场变 500（全量跑逮到的）。
+   */
+  readonly code: ErrorCode
+  constructor(status: number, code: ErrorCode, message: string) {
     super(message)
     this.status = status
     this.code = code
@@ -202,7 +208,7 @@ export async function readWorkspaceText(
         if (lineNumber >= offset) {
           pageBytes += Buffer.byteLength(segment, 'utf8')
           if (pageBytes > MAX_PAGE_BYTES) {
-            throw new FileApiError(413, 'too-large', `第 ${offset}-${last} 行超过 ${MAX_PAGE_BYTES} 字节上限（要更小的窗口请缩小 limit）`)
+            throw new FileApiError(413, 'payload-too-large', `第 ${offset}-${last} 行超过 ${MAX_PAGE_BYTES} 字节上限（要更小的窗口请缩小 limit）`)
           }
           current += segment
         }
@@ -260,7 +266,7 @@ export async function statWorkspaceVersion(root: string, rel: string): Promise<{
 }
 
 /** 把 `FileApiError` 映射成响应；其它错误如实 500（不伪装成用户错误）。 */
-export function fileErrorStatus(error: unknown): { status: number; body: { error: string; code: string } } {
+export function fileErrorStatus(error: unknown): { status: number; body: { error: string; code: ErrorCode } } {
   if (error instanceof FileApiError) {
     return { status: error.status, body: { error: error.message, code: error.code } }
   }

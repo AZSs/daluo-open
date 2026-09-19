@@ -46,6 +46,9 @@ const LOCAL_TOKENS = [
   // 两档字号来自 MessageItem/ChatView 的 content-font-size-secondary）
   '--daluo-content-font-size-secondary', '--daluo-content-font-delta-secondary',
   '--daluo-chat-content-width', '--daluo-composer-card-max-width',
+  // 界面缩放（spec/web-ui.md 决策 62）：整页 scaling 的三件套——dsh 没有这一层（它是桌面壳窗口，
+  // 尺寸由窗口管），所以是 daluo 自己的名字；判据在 ui-dsh-metrics.test.ts 的缩放那节。
+  '--ui-scale', '--ui-vw', '--ui-vh',
 ]
 
 /** `@supports` 条件清单——**先剥注释**：注释里也会出现同样的字面量（我第一版就被自己的注释骗过）。 */

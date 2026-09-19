@@ -3,9 +3,21 @@
  * 挂载在 tools/execute 决策点（async around，能 await LLM 审查）；policy 的 pre-execute 是同步短路 listener，
  * 无法 await，故 Guardian 独立成 execute 层的外层 listener。
  */
+import { z } from 'zod'
+
 import type { LlmClient } from '../llm/client.ts'
+import { parseStructured } from '../llm/structured.ts'
 import type { ToolOutcome } from './tool.ts'
 import { BASH, EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
+
+/**
+ * 审查结论的 schema：**枚举闭死**——认不出的 outcome 在 `safeParse` 就被挡下（走 review），
+ * 而不是像改前那样落到 `approve`。
+ */
+const GUARDIAN_VERDICT = z.object({
+  outcome: z.enum(['approve', 'deny', 'review']),
+  reason: z.string().optional(),
+})
 
 export type GuardianAssessment =
   | { outcome: 'approve'; reasoning: string }
@@ -70,11 +82,27 @@ function reviewPrompt(toolName: string, input: unknown): string {
 /** 审查（LLM 失败抛错，由调用方走断路器 fail-closed）。 */
 export async function guardianReview(llm: LlmClient, toolName: string, input: unknown): Promise<GuardianAssessment> {
   const res = await llm.complete([{ role: 'user', content: reviewPrompt(toolName, input) }])
-  const text = res.content.replace(/```json?/g, '').replace(/```/g, '').trim()
-  const parsed = JSON.parse(text) as { outcome?: string; reason?: string }
-  const reason = typeof parsed.reason === 'string' ? parsed.reason : ''
-  if (parsed.outcome === 'deny') return { outcome: 'deny', reason: reason || '高风险' }
-  if (parsed.outcome === 'review') return { outcome: 'review', reasoning: reason || '需 review' }
+  /**
+   * **判定走 schema**（R12；spec/llm-structured.md 决策 6）。改前这里是：
+   *
+   * ```ts
+   * const parsed = JSON.parse(text) as { outcome?: string; reason?: string }
+   * if (parsed.outcome === 'deny') …  if (parsed.outcome === 'review') …
+   * return approve          // ← 其余一切（拼错的 / 大小写不同的 / 缺字段的）都当"放行"
+   * ```
+   *
+   * 于是 `{"outcome":"DENY"}`、`{"result":"deny"}`、`{"foo":1}` 全部**静默 approve**——
+   * 安全闸上的 fail-open，与本仓「绝不静默放行」那条纪律冲突。
+   *
+   * 现在三态分明：模型**没答上来**（调用抛错）⇒ 调用方 fail-closed **deny**（维持现状，不改）；
+   * 模型答了但**形状不对** ⇒ **review**（"看不懂"交给人——既不报成"明显危险"（那会让审计说谎），
+   * 也绝不放行）。
+   */
+  const 解 = parseStructured(res.content, GUARDIAN_VERDICT)
+  if (!解.ok) return { outcome: 'review', reasoning: `审查结论不可用（${解.原因}），请人工确认` }
+  const { outcome, reason } = 解.value
+  if (outcome === 'deny') return { outcome: 'deny', reason: reason || '高风险' }
+  if (outcome === 'review') return { outcome: 'review', reasoning: reason || '需 review' }
   return { outcome: 'approve', reasoning: reason || '安全' }
 }
 

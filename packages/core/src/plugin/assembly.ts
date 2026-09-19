@@ -30,13 +30,23 @@ import type { PolicyConfig } from '../agent/policy.ts'
 import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'
 import { decisionEntries } from './builtins.ts'
 import { pluginUiProvider, type PluginUiRegistry } from './ui.ts'
-import { pluginToolsProvider } from './tools.ts'
+import { mergeTools, pluginToolsProvider } from './tools.ts'
 import type { Tool } from '../agent/tool.ts'
 import { loadPlugins, type PluginAuditRow, type PluginEntry } from './loader.ts'
 
 export interface DecisionAssemblyInput {
   cwd: string
   env: Record<string, string | undefined>
+  /**
+   * **内置工具表**（R24；spec/plugin-tools.md 决策 4'）：由 `assembleTools` 产出，**必填**。
+   *
+   * 为什么必填：合并（内置 + 插件、撞名抛错）以前是**三个载体各做一次**的事——「再加一个 carrier
+   * 就再漏一次」正是 `spec/plugin-system.md` 要消除的 drift（而"自我拼表就会漏掉撞名判定"= 插件
+   * 工具悄悄覆盖内置工具，那是绕过安全面的正门）。现在合并在本函数内做，载体拿到的
+   * `plugins.tools` **已经是合并结果**；把它做成必填 ⇒ **编译器**替我们挡住"忘了传内置"，
+   * 不靠自觉，也不靠谁再审一遍文档。
+   */
+  builtinTools: readonly Tool[]
   /** 传给 policy 插件的配置（cwd 由本函数补；`enableBashSandbox` 缺省 true，见 builtins）。 */
   policy?: Omit<PolicyConfig, 'cwd'>
   /** 给了就挂 guardian（CLI/server 有 LLM 时给；MCP 不给）。 */
@@ -56,7 +66,10 @@ export interface DecisionAssembly {
   ctx: Context
   /** 页面侧插件行注册表（`GET/POST /plugin-ui` 读它；见 `spec/plugin-ui.md`）。 */
   ui: PluginUiRegistry
-  /** 插件贡献的工具（载体用 `mergeTools(内置, 它)` 合并；见 `spec/plugin-tools.md`）。 */
+  /**
+   * **工具面（内置 + 插件，已合并）**——载体直接用它，**不必也不许**自己再拼一遍
+   * （R24；`spec/plugin-tools.md` 决策 4'）。合并只在本函数里做一次，撞名照旧抛错。
+   */
   tools: readonly Tool[]
   /** 实际装载的条目（内置在前 + 用户在后，按序）。 */
   entries: PluginEntry[]
@@ -97,6 +110,7 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
   const audit = await loadPlugins(ctx, entries, options)
   // 注册表由 `plugin-ui` 那条 entry 在装载时提供（装完必在；不在就是装配坏了，让它炸而不是给个空表）
   const ui = ctx.pluginUi
-  const tools: readonly Tool[] = ctx.pluginTools.list()
+  // **合并只有这一处**（R24；决策 4'）：内置 + 插件，撞名抛错。载体直接拿 `tools` 用。
+  const tools: readonly Tool[] = mergeTools(input.builtinTools, ctx.pluginTools.list())
   return { ctx, entries, sources, audit, ui, tools, dispose: () => ctx.fiber.dispose() }
 }

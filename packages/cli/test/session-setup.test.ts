@@ -68,7 +68,11 @@ describe('setupSession 装配（G4 防再犯）', () => {
       confirm: async () => true,
     })
     expect(s.escalation).toBeDefined() // 低档才需要升级能力
-    expect(s.assembly.tools.map((t) => t.name)).toContain('escalate')
+        // **钉真正交给 runner 的那份**（chat.ts/run.ts 用的是 `s.tools`）：此前这里断言的是
+    // `s.assembly.tools`，而那个工具被 push 在合并**之后** ⇒ 只有 assembly 那份有它、交出去的没有，
+    // 判据因此一直绿着（R24 顺带修的那处既有缺陷）。
+    expect(s.tools.map((t) => t.name)).toContain('escalate')
+    expect(s.assembly.tools.map((t) => t.name), '两份都要有（R24 后 assembly 那份也是合并结果）').toContain('escalate')
     await s.assembly.close()
     await s.decision.fiber.dispose()
   })
@@ -77,7 +81,7 @@ describe('setupSession 装配（G4 防再犯）', () => {
     const cwd = await tempDir()
     const s = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'read-only' }, sessionId: 's1' })
     expect(s.escalation).toBeDefined()
-    expect(s.assembly.tools.map((t) => t.name)).not.toContain('escalate')
+    expect(s.tools.map((t) => t.name)).not.toContain('escalate')
     await s.assembly.close()
     await s.decision.fiber.dispose()
   })
@@ -91,7 +95,7 @@ describe('setupSession 装配（G4 防再犯）', () => {
       confirm: async () => true,
     })
     expect(s.escalation).toBeUndefined()
-    expect(s.assembly.tools.map((t) => t.name)).not.toContain('escalate')
+    expect(s.tools.map((t) => t.name)).not.toContain('escalate')
     await s.assembly.close()
     await s.decision.fiber.dispose()
   })

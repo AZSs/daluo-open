@@ -18,8 +18,11 @@ import { createDaluoServer } from '../src/server.ts'
  */
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -28,6 +31,7 @@ async function tempHome(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-cmd-'))
   dirs.push(dir)
   process.env.HOME = dir // 隔离：设置/注册表都落在这里（同 project.test.ts 的手法）
+  process.env.USERPROFILE = dir // 隔离：设置/注册表都落在这里（同 project.test.ts 的手法）
   return dir
 }
 

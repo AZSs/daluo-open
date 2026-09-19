@@ -50,3 +50,40 @@ describe('seatbelt profile（回归，darwin 真跑由 bash sandbox 集成覆盖
     expect(p).toContain('(deny network*)')
   })
 })
+
+/**
+ * R16（spec/skills-portability.md）：技能目录在沙箱里要**挂得进来**（bwrap 只绑工作区 ⇒
+ * 外面的一切在命名空间里不存在），且只能**只读**——这是"只加读、不加写"的沙箱那一半。
+ */
+describe('readOnlyRoots：只读挂进来，写不了（R16）', () => {
+  const 技能根 = '/repo/skills'
+
+  it('★ bwrap：技能根是 `--ro-bind`（只读），绝不是 `--bind`（可写）', () => {
+    const args = buildBwrapProfileArgs('/ws', { readOnlyRoots: [技能根] })
+    const i = args.indexOf(技能根)
+    expect(i, '技能根要出现在参数里（否则命名空间里根本看不见它）').toBeGreaterThan(-1)
+    expect(args[i - 1], '只读绑定').toBe('--ro-bind')
+    // 反方向：任何形态的可写绑定都不许出现
+    for (let k = 0; k < args.length - 1; k += 1) {
+      if (args[k] === '--bind' && args[k + 1] === 技能根) throw new Error('技能根被可写绑定了')
+    }
+  })
+
+  it('★ bwrap：不给根时参数与改动前**逐字相同**', () => {
+    expect(buildBwrapProfileArgs('/ws')).toEqual(buildBwrapProfileArgs('/ws', { readOnlyRoots: [] }))
+    expect(buildBwrapProfileArgs('/ws')).toEqual(buildBwrapProfileArgs('/ws', {}))
+  })
+
+  it('★ seatbelt：技能根的写 deny 必须排在 allow workspace **之后**（SBPL 后写覆盖，反了就白 deny）', () => {
+    const p = buildSandboxProfile('/ws', { readOnlyRoots: [技能根] })
+    const allowIdx = p.indexOf('(allow file-write* (subpath "/ws"))')
+    const denyIdx = p.indexOf(`(deny file-write* (subpath "${技能根}"))`)
+    expect(denyIdx, '要有这条 deny').toBeGreaterThan(-1)
+    expect(denyIdx, '**顺序**：它必须在 allow workspace 之后').toBeGreaterThan(allowIdx)
+    expect(p.indexOf('(deny network*)'), '禁网仍在最后（没被 deny 挤到前面）').toBeGreaterThan(denyIdx)
+  })
+
+  it('★ seatbelt：不给根时 profile 与改动前逐字相同', () => {
+    expect(buildSandboxProfile('/ws')).toBe(buildSandboxProfile('/ws', { readOnlyRoots: [] }))
+  })
+})

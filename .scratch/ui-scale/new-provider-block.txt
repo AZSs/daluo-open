@@ -1,0 +1,461 @@
+  /**
+   * 模型设置页（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）：左 = 提供方列表，右 = 选中那条的详情卡。
+   *
+   * **密钥仍然只写不读**（决策 42 那条纪律不变）：服务端回的永远只有「配没配 + 尾四位」，
+   * 输入框留空 = 不动它。眼睛钮只切换**你自己刚输入的那串**的可见性——它不会把服务端没给的密钥变出来。
+   *
+   * **草稿态**（`pvDraft`）：右栏所有编辑都先落在草稿上，点「保存」才整条发上去。
+   * 模型行的增/删/改/排序/开关都在草稿上做——因为它们最终是同一次 `POST /provider`（整表替换），
+   * 中途各存各的会留下一堆半截状态（而这正是本仓反复吃亏的那类"看起来对、其实只存了一半"）。
+   */
+  var providerState = null
+  /** 左栏选中的那条 id；null = 新增态（草稿还没有 id）。 */
+  var pvSelectedId = null
+  /** 右栏草稿：`{ id?, name, baseUrl, apiKey(只在用户真打了字时才有), enabled, models[] }`。 */
+  var pvDraft = null
+  /** 每条提供方的**上次测试结果**（内存；刷新页面即失）——状态点只如实画这里有的东西。 */
+  var pvStatus = {}
+  /** 正在内联编辑的模型行（下标）；-1 = 没有。 */
+  var pvEditModelAt = -1
+
+  /** 空白草稿（新增态）。 */
+  function pvBlankDraft() {
+    return { name: '', baseUrl: '', apiKey: '', enabled: true, models: [], apiKeySet: false, apiKeyHint: '' }
+  }
+  /** 一条已存提供方 → 草稿（**密钥字段留空**：留空 = 不改动，绝不回填）。 */
+  function pvDraftOf(p) {
+    return {
+      id: p.id,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      apiKey: '',
+      enabled: p.enabled !== false,
+      models: (p.models || []).map(function (m) {
+        return { name: m.name, contextWindowTokens: m.contextWindowTokens || '', enabled: m.enabled !== false }
+      }),
+      apiKeySet: p.apiKeySet === true,
+      apiKeyHint: p.apiKeyHint || '',
+      model: p.model || '',
+      contextWindowTokens: p.contextWindowTokens || '',
+    }
+  }
+  /** 窗口数字 → 徽章（1M / 128K / 8000）。**只做展示**：真值原样在草稿里。 */
+  function windowBadge(tokens) {
+    var n = Number(tokens)
+    if (!isFinite(n) || n <= 0) return ''
+    if (n >= 1000000 && n % 100000 === 0) return (n / 1000000) + 'M'
+    if (n >= 1000 && n % 1000 === 0) return (n / 1000) + 'K'
+    return String(n)
+  }
+  function pvEl(tag, cls, text) {
+    var node = el(tag, cls, text)
+    return node
+  }
+  /** 图标钮（详情卡里的行内动作：排序/编辑/删除/眼睛）。 */
+  function pvIcon(label, svg, onclick) {
+    var b = el('button', 'iconButton')
+    b.type = 'button'
+    b.title = label
+    b.setAttribute('aria-label', label)
+    b.innerHTML = ''
+    b.appendChild(mkSvg(svg, 14, '0 0 16 16'))
+    b.onclick = onclick
+    return b
+  }
+  /** 开关（`role="switch"`）：语义先行，样式只是外衣。 */
+  function pvSwitch(on, label, onToggle) {
+    var b = el('button', 'pvswitch')
+    b.type = 'button'
+    b.setAttribute('role', 'switch')
+    b.setAttribute('aria-checked', on ? 'true' : 'false')
+    b.setAttribute('aria-label', label)
+    b.title = label
+    b.onclick = onToggle
+    return b
+  }
+
+  /**
+   * 左栏：提供方列表（名字 + 状态点 + 「当前」标记）。
+   * 空态如实说「还没有提供方」（不画空框）；新增态那条只在草稿存在时出现（否则列表里凭空多一行）。
+   */
+  function renderProviderList(j) {
+    var box = $('pv-list')
+    box.textContent = ''
+    var list = j.providers || []
+    list.forEach(function (p) {
+      var b = el('button', 'pvsideitem')
+      b.type = 'button'
+      b.setAttribute('role', 'option')
+      b.setAttribute('aria-selected', p.id === pvSelectedId ? 'true' : 'false')
+      var g = el('span', 'pvsiglyph')
+      g.appendChild(dockKindGlyph('files', 14))
+      b.appendChild(g)
+      var name = el('span', 'pvsidename', p.name)
+      b.appendChild(name)
+      if (p.id === j.activeProviderId) name.appendChild(el('span', 'pvmark', '当前'))
+      var dot = el('span', 'pvdot')
+      dot.setAttribute('data-state', pvStatus[p.id] || 'unknown')
+      dot.title = pvStatus[p.id] === 'ok' ? '上次测试：通' : pvStatus[p.id] === 'fail' ? '上次测试：不通' : pvStatus[p.id] === 'running' ? '正在测试…' : '还没测过（点「测试连接」）'
+      b.appendChild(dot)
+      b.onclick = function () { pvSelect(p.id) }
+      box.appendChild(b)
+    })
+    if (pvDraft !== null && pvDraft.id === undefined) {
+      var b2 = el('button', 'pvsideitem')
+      b2.type = 'button'
+      b2.setAttribute('role', 'option')
+      b2.setAttribute('aria-selected', 'true')
+      var g2 = el('span', 'pvsiglyph')
+      g2.appendChild(dockKindGlyph('files', 14))
+      b2.appendChild(g2)
+      b2.appendChild(el('span', 'pvsidename', pvDraft.name || '新提供方'))
+      b2.appendChild(el('span', 'pvbadge', '未保存'))
+      box.appendChild(b2)
+    }
+    if (list.length === 0 && (pvDraft === null || pvDraft.id !== undefined)) {
+      box.appendChild(el('div', 'pvempty', '还没有提供方——点右上「＋ 添加供应商」。'))
+    }
+  }
+
+  /** 右栏：详情卡（按草稿画）。**整卡重画**——一处生效，不散落十几个 input 的同步逻辑。 */
+  function renderProviderDetail() {
+    var box = $('pv-detail')
+    box.textContent = ''
+    if (pvDraft === null) {
+      box.appendChild(el('div', 'pvempty', '左边选一个提供方，或点右上「＋ 添加供应商」新建一个。'))
+      return
+    }
+    var d = pvDraft
+    var card = el('div', 'pvcard')
+
+    // 头：字形 + 名字 + 启用开关
+    var head = el('div', 'pvcardhead')
+    var hg = el('span', 'pvcardglyph')
+    hg.appendChild(dockKindGlyph('files', 18))
+    head.appendChild(hg)
+    head.appendChild(el('span', 'pvcardname', d.name || '新提供方'))
+    head.appendChild(pvSwitch(d.enabled, '启用这个提供方（关掉的不能被设为当前）', function () {
+      d.enabled = !d.enabled
+      renderProviderDetail()
+    }))
+    card.appendChild(head)
+
+    // 名称
+    var fName = el('div', 'pvfield')
+    fName.appendChild(el('span', 'pvlabel', '名称'))
+    var nameRow = el('div', 'pvinputrow')
+    var nameInput = el('input', 'pvinput')
+    nameInput.type = 'text'
+    nameInput.spellcheck = false
+    nameInput.placeholder = '留空用地址的 host'
+    nameInput.setAttribute('aria-label', '提供方名称')
+    nameInput.value = d.name
+    nameInput.oninput = function () { d.name = nameInput.value; pvSyncTitle() }
+    nameRow.appendChild(nameInput)
+    fName.appendChild(nameRow)
+    card.appendChild(fName)
+
+    // Base URL
+    var fUrl = el('div', 'pvfield')
+    fUrl.appendChild(el('span', 'pvlabel', '接口地址（Base URL）'))
+    var urlRow = el('div', 'pvinputrow')
+    var urlInput = el('input', 'pvinput')
+    urlInput.type = 'text'
+    urlInput.spellcheck = false
+    urlInput.placeholder = 'OpenAI 兼容地址（通常以 /v1 结尾）'
+    urlInput.setAttribute('aria-label', '接口地址 Base URL')
+    urlInput.value = d.baseUrl
+    urlInput.oninput = function () { d.baseUrl = urlInput.value }
+    urlRow.appendChild(urlInput)
+    fUrl.appendChild(urlRow)
+    card.appendChild(fUrl)
+
+    // 接口格式：**只读事实**（不是下拉）——传输层目前只有 OpenAI 兼容一种。
+    // 参考图里这里是一个「Anthropic Messages」下拉；daluo 没有那套协议，摆一个选了不生效的下拉
+    // 就是假入口（本仓当天的红线）。所以如实写成事实行 + 一句说明，等真加了第二种格式再换成下拉。
+    var fFmt = el('div', 'pvfield')
+    fFmt.appendChild(el('span', 'pvlabel', '接口格式'))
+    var fmt = el('div', 'pvreadonly', 'OpenAI 兼容（chat/completions）')
+    fmt.title = '传输层目前只实现了这一种。Anthropic Messages（/v1/messages）等格式还没做——所以这里不给可选项'
+    fFmt.appendChild(fmt)
+    fFmt.appendChild(el('div', 'fnote', '只实现了一种格式，所以这里是一个事实而不是选项：Anthropic Messages 等还没做（见 TODO）。'))
+    card.appendChild(fFmt)
+
+    // API 密钥（眼睛只切换**你输入的那串**的可见性）
+    var fKey = el('div', 'pvfield')
+    fKey.appendChild(el('span', 'pvlabel', 'API 密钥'))
+    var keyRow = el('div', 'pvinputrow')
+    var keyInput = el('input', 'pvinput')
+    keyInput.type = 'password'
+    keyInput.spellcheck = false
+    keyInput.autocomplete = 'off'
+    keyInput.setAttribute('aria-label', 'API 密钥')
+    keyInput.value = d.apiKey
+    keyInput.placeholder = d.apiKeySet ? ('已配置（尾四位 ' + (d.apiKeyHint || '????') + '）——留空不改动') : '还没配'
+    keyInput.oninput = function () { d.apiKey = keyInput.value }
+    keyRow.appendChild(keyInput)
+    var eye = pvIcon('显示 / 隐藏这串密钥（只作用于你刚输入的内容）',
+      '<path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+      function () {
+        keyInput.type = keyInput.type === 'password' ? 'text' : 'password'
+      })
+    keyRow.appendChild(eye)
+    fKey.appendChild(keyRow)
+    fKey.appendChild(el('div', 'fnote', d.apiKeySet ? '已配置（尾四位 ' + (d.apiKeyHint || '????') + '）——留空就是不改动' : '还没配密钥'))
+    card.appendChild(fKey)
+
+    // 模型列表
+    var mhead = el('div', 'pvmodelshead')
+    mhead.appendChild(el('span', 'pvlabel', '模型列表'))
+    var addModel = el('button', 'btn', '＋ 添加模型')
+    addModel.type = 'button'
+    addModel.onclick = function () {
+      d.models.push({ name: '', contextWindowTokens: '', enabled: true })
+      pvEditModelAt = d.models.length - 1
+      renderProviderDetail()
+    }
+    mhead.appendChild(addModel)
+    card.appendChild(mhead)
+
+    var listBox = el('div', 'pvmodel')
+    if (d.models.length === 0) listBox.appendChild(el('div', 'pvmempty', '还没有模型——点「＋ 添加模型」手抄一个（本地端点常常没有 /models 目录）'))
+    d.models.forEach(function (m, i) {
+      listBox.appendChild(pvModelRow(m, i))
+    })
+    card.appendChild(listBox)
+
+    // 底部动作
+    var foot = el('div', 'pvcardfoot')
+    var test = el('button', 'btn', '测试连接')
+    test.type = 'button'
+    test.onclick = function () { pvTest(pvDraft.id, test) }
+    foot.appendChild(test)
+    if (d.id !== undefined) {
+      var isActive = providerState !== null && providerState.activeProviderId === d.id
+      var act = el('button', 'btn', isActive ? '当前在用' : '设为当前')
+      act.type = 'button'
+      act.disabled = isActive
+      act.onclick = function () { pvPost({ op: 'activate', id: d.id }, '已切到「' + d.name + '」') }
+      foot.appendChild(act)
+      var del = el('button', 'btn', '删除')
+      del.type = 'button'
+      del.onclick = function () {
+        if (del.getAttribute('data-armed') !== '1') { del.setAttribute('data-armed', '1'); del.textContent = '确认删除？'; return }
+        pvPost({ op: 'remove', id: d.id }, '已删除「' + d.name + '」')
+      }
+      foot.appendChild(del)
+    }
+    var save = el('button', 'btn', '保存')
+    save.type = 'button'
+    save.onclick = function () { pvSave() }
+    foot.appendChild(save)
+    var cancel = el('button', 'btn', '取消')
+    cancel.type = 'button'
+    cancel.onclick = function () { pvSelect(pvSelectedId) }
+    foot.appendChild(cancel)
+    foot.appendChild(el('span', 'pvfootnote', '保存后立刻生效：下一轮就用新连接，在跑的那一轮不打断'))
+    card.appendChild(foot)
+
+    // 测试结果（挂在卡片底部；行内小字）
+    var res = el('div', 'fnote')
+    res.id = 'pv-testresult'
+    card.appendChild(res)
+
+    box.appendChild(card)
+  }
+
+  /** 名字/启用态变了要同步左栏那行与卡片标题（不整卡重画——重画会把正在打字的输入框焦点弄丢）。 */
+  function pvSyncTitle() {
+    var title = $('pv-detail').querySelector('.pvcardname')
+    if (title !== null) title.textContent = pvDraft.name || '新提供方'
+    renderProviderList(providerState || { providers: [] })
+  }
+
+  /** 模型列表的一行（内联编辑：点铅笔就地变成两个输入框）。 */
+  function pvModelRow(m, i) {
+    var editing = pvEditModelAt === i
+    var row = el('div', 'pvmodelrow')
+    if (editing) {
+      var nameIn = el('input', 'pvinput')
+      nameIn.type = 'text'
+      nameIn.spellcheck = false
+      nameIn.placeholder = '模型名（如 deepseek-v4-flash）'
+      nameIn.setAttribute('aria-label', '模型名')
+      nameIn.value = m.name
+      nameIn.oninput = function () { m.name = nameIn.value }
+      row.appendChild(nameIn)
+      var winIn = el('input', 'pvinput')
+      winIn.type = 'text'
+      winIn.inputMode = 'numeric'
+      winIn.style.flex = '0 0 120px'
+      winIn.placeholder = '窗口 token'
+      winIn.setAttribute('aria-label', '上下文窗口（token）')
+      winIn.value = m.contextWindowTokens || ''
+      winIn.oninput = function () { m.contextWindowTokens = winIn.value }
+      row.appendChild(winIn)
+      row.appendChild(pvIcon('保存这一行', '<path d="M3.4 8.6l3 3 6.2-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+        if (m.name.trim() === '') { note('模型名不能为空'); return }
+        m.name = m.name.trim()
+        pvEditModelAt = -1
+        renderProviderDetail()
+      }))
+      row.appendChild(pvIcon('取消这一行', '<path d="M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>', function () {
+        pvEditModelAt = -1
+        renderProviderDetail()
+      }))
+      return row
+    }
+    row.appendChild(el('span', 'pvmname', m.name || '（未命名）'))
+    var badge = windowBadge(m.contextWindowTokens)
+    if (badge !== '') {
+      var b = el('span', 'pvbadge', badge)
+      b.title = '声明的上下文窗口：' + m.contextWindowTokens + ' token（会话用这个模型时按它算压缩阈值）'
+      row.appendChild(b)
+    } else {
+      row.appendChild(el('span', 'pvbadge', '窗口未声明'))
+    }
+    if (m.enabled === false) row.setAttribute('data-off', '1')
+    var acts = el('div', 'pvmodelacts')
+    acts.appendChild(pvIcon('上移（选择器里的顺序）', '<path d="M8 12.6V3.8M4.4 7.4L8 3.8l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+      if (i === 0) return
+      var t = pvDraft.models[i - 1]
+      pvDraft.models[i - 1] = m
+      pvDraft.models[i] = t
+      if (pvEditModelAt === i) pvEditModelAt = i - 1
+      renderProviderDetail()
+    }))
+    acts.appendChild(pvIcon('下移', '<path d="M8 3.4v8.8M4.4 8.6L8 12.2l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+      if (i >= pvDraft.models.length - 1) return
+      var t = pvDraft.models[i + 1]
+      pvDraft.models[i + 1] = m
+      pvDraft.models[i] = t
+      if (pvEditModelAt === i) pvEditModelAt = i + 1
+      renderProviderDetail()
+    }))
+    acts.appendChild(pvIcon('编辑', '<path d="M11.2 2.8l2 2-7 7-2.6.6.6-2.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>', function () {
+      pvEditModelAt = i
+      renderProviderDetail()
+    }))
+    acts.appendChild(pvIcon('删除', '<path d="M3.6 5.2h8.8M6.4 5.2V3.8h3.2v1.4M5 5.2l.6 7.4h4.8l.6-7.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+      pvDraft.models.splice(i, 1)
+      if (pvEditModelAt === i) pvEditModelAt = -1
+      renderProviderDetail()
+    }))
+    row.appendChild(acts)
+    row.appendChild(pvSwitch(m.enabled !== false, '这个模型进不进选择器', function () {
+      m.enabled = m.enabled === false
+      renderProviderDetail()
+    }))
+    return row
+  }
+
+  /** 选中一条（或 null = 新增态）并重画两栏。 */
+  function pvSelect(id) {
+    pvSelectedId = id
+    pvEditModelAt = -1
+    if (id === null) {
+      pvDraft = pvBlankDraft()
+    } else {
+      var p = ((providerState && providerState.providers) || []).find(function (x) { return x.id === id })
+      pvDraft = p === undefined ? pvBlankDraft() : pvDraftOf(p)
+      if (p === undefined) pvSelectedId = null
+    }
+    renderProviderList(providerState || { providers: [] })
+    renderProviderDetail()
+  }
+
+  /** 读列表 + 摆事实：当前进程在用哪条、当前连接从哪来（env / 项目 .env / 列表）。 */
+  function loadProviderForm() {
+    return fetch('/provider').then(function (r) { return r.json() }).then(function (j) {
+      providerState = j
+      $('pv-running').textContent = (j.runningBaseUrl || '?') + ' · ' + (j.runningModel || '?')
+      var env = j.envOverride || []
+      var src = env.length > 0
+        ? '当前连接来自环境变量（' + env.join('、') + '）⇒ 网页改动对这几项无效'
+        : (j.providers || []).length === 0
+          ? (j.projectDotenv === true ? '当前连接来自项目 .env（用户配置是空的）——在这里存一条提供方，就会盖过它' : '还没有提供方，当前连接来自启动参数或别处')
+          : '当前用列表里标着「当前」的那条'
+      $('pv-note').textContent = src + '。优先级：环境变量 > 当前提供方 > 项目 .env；密钥只写不读（只显示配没配 + 尾四位）。'
+      // 选中态：没选就选当前那条（用户打开这一页十有八九是要看它）；列表空了就进新增态
+      var 有当前 = (j.providers || []).some(function (p) { return p.id === pvSelectedId })
+      var 新增中 = pvDraft !== null && pvDraft.id === undefined
+      if (!有当前 && !新增中) pvSelect((j.providers || []).length > 0 ? (j.activeProviderId || j.providers[0].id) : null)
+      else { renderProviderList(j); if (pvDraft !== null && pvDraft.id !== undefined) pvSelect(pvDraft.id) }
+      loadModelPage() // 清单变了，选择器的可选集也跟着变
+    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
+  }
+  function pvPost(body, okText) {
+    return fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) { note('没存上：' + (res.j.error || res.status)); return false }
+        return loadProviderForm().then(function () { note(okText + '（立刻生效：下一轮就用新连接）'); return true })
+      })
+      .catch(function (e) { note('没存上：' + e); return false })
+  }
+  /** 保存草稿：整条发上去（模型清单**整表替换**——增删改排序开关最终都是这一件事）。 */
+  function pvSave() {
+    if (pvDraft === null) return
+    var body = {
+      name: (pvDraft.name || '').trim(),
+      baseUrl: (pvDraft.baseUrl || '').trim(),
+      enabled: pvDraft.enabled !== false,
+      models: pvDraft.models.map(function (m) {
+        return {
+          name: m.name,
+          ...(m.contextWindowTokens !== '' ? { contextWindowTokens: String(m.contextWindowTokens) } : {}),
+          ...(m.enabled === false ? { enabled: false } : {}),
+        }
+      }),
+    }
+    if (body.baseUrl === '') return note('接口地址必填')
+    if (pvDraft.id !== undefined) body.id = pvDraft.id
+    if (pvDraft.apiKey !== '') body.apiKey = pvDraft.apiKey // 留空 = 不动（不把密钥抹了）
+    body.model = pvDraft.model || ''
+    // 提供方级窗口仍照旧发（草稿里没编辑它，但服务端要求「给了才动」的形状一致）
+    if (pvDraft.contextWindowTokens !== undefined) body.contextWindowTokens = pvDraft.contextWindowTokens
+    pvPost(body, pvDraft.id !== undefined ? '提供方已更新' : '提供方已保存')
+  }
+  /** 测连通：真打一次 /models。状态点跟着这次结果走（没测过就是灰的——不假装知道）。 */
+  function pvTest(id, btn) {
+    var out = $('pv-testresult')
+    var 目标 = id
+    if (目标 === undefined) {
+      if ((pvDraft.baseUrl || '').trim() === '') { note('先填接口地址再测'); return }
+      目标 = undefined
+    }
+    if (id !== undefined && id !== null) {
+      pvStatus[id] = 'running'
+      renderProviderList(providerState || { providers: [] })
+    }
+    if (out !== null) { out.textContent = '测试中…'; out.setAttribute('data-state', 'running') }
+    if (btn !== undefined) btn.disabled = true
+    var body = id === undefined || id === null
+      ? { baseUrl: (pvDraft.baseUrl || '').trim(), ...(pvDraft.apiKey !== '' ? { apiKey: pvDraft.apiKey } : {}) }
+      : { id: id }
+    fetch('/provider/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (btn !== undefined) btn.disabled = false
+        var ok = res.status === 200 && res.j.ok === true
+        if (id !== undefined && id !== null) { pvStatus[id] = ok ? 'ok' : 'fail'; renderProviderList(providerState || { providers: [] }) }
+        var text = res.status !== 200
+          ? '测不了：' + (res.j.error || res.status)
+          : ok
+            ? '通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'
+            : '不通：' + (res.j.error || '未知错误') + '（' + res.j.ms + 'ms）'
+        var out2 = $('pv-testresult')
+        if (out2 !== null) { out2.textContent = text; out2.setAttribute('data-state', ok ? 'ok' : 'fail') }
+        note(ok ? '测试通：' + (res.j.baseUrl || '') : '测试不通：' + (res.j.error || ''))
+      })
+      .catch(function (e) {
+        if (btn !== undefined) btn.disabled = false
+        var out3 = $('pv-testresult')
+        if (out3 !== null) { out3.textContent = '测不了：' + e; out3.setAttribute('data-state', 'fail') }
+      })
+  }
+  $('pv-add').onclick = function () { pvSelect(null) }
+  $('pv-refresh').onclick = function () {
+    pvStatus = {} // 刷新 = 重读事实：上次那些测试结论不该跟着留（它们是对旧配置测的）
+    loadProviderForm()
+  }

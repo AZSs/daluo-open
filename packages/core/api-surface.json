@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 324,
+  "count": 354,
   "exports": [
     {
       "name": "AgentRunner",
@@ -66,6 +66,10 @@
     },
     {
       "name": "CompactionSummary",
+      "kind": "type"
+    },
+    {
+      "name": "CompleteStructuredOptions",
       "kind": "type"
     },
     {
@@ -249,6 +253,10 @@
       "kind": "type"
     },
     {
+      "name": "LlmStructuredError",
+      "kind": "both"
+    },
+    {
       "name": "LlmToolCall",
       "kind": "type"
     },
@@ -275,6 +283,18 @@
     {
       "name": "LspServerConfig",
       "kind": "type"
+    },
+    {
+      "name": "MAX_LABELS",
+      "kind": "value"
+    },
+    {
+      "name": "MAX_LABEL_KEY_CHARS",
+      "kind": "value"
+    },
+    {
+      "name": "MAX_LABEL_VALUE_CHARS",
+      "kind": "value"
     },
     {
       "name": "MCP_PROTOCOL_VERSION",
@@ -425,6 +445,10 @@
       "kind": "value"
     },
     {
+      "name": "ParseResult",
+      "kind": "type"
+    },
+    {
       "name": "PendingRequest",
       "kind": "type"
     },
@@ -513,11 +537,23 @@
       "kind": "type"
     },
     {
+      "name": "ResolvedSubagentRole",
+      "kind": "type"
+    },
+    {
       "name": "RetrieveResult",
       "kind": "type"
     },
     {
       "name": "RunBudget",
+      "kind": "type"
+    },
+    {
+      "name": "RunFilter",
+      "kind": "type"
+    },
+    {
+      "name": "RunHandle",
       "kind": "type"
     },
     {
@@ -529,7 +565,19 @@
       "kind": "type"
     },
     {
+      "name": "RunRecord",
+      "kind": "type"
+    },
+    {
+      "name": "RunRegistry",
+      "kind": "both"
+    },
+    {
       "name": "RunResult",
+      "kind": "type"
+    },
+    {
+      "name": "RunStatus",
       "kind": "type"
     },
     {
@@ -565,6 +613,10 @@
       "kind": "value"
     },
     {
+      "name": "SETTING_UI_SCALE",
+      "kind": "value"
+    },
+    {
       "name": "SETTING_UI_SEND_WHILE_BUSY",
       "kind": "value"
     },
@@ -574,6 +626,10 @@
     },
     {
       "name": "SETTING_UI_THEME",
+      "kind": "value"
+    },
+    {
+      "name": "SKILL_ROOTS_ENV",
       "kind": "value"
     },
     {
@@ -599,6 +655,14 @@
     {
       "name": "SessionIndex",
       "kind": "both"
+    },
+    {
+      "name": "SessionLabelError",
+      "kind": "both"
+    },
+    {
+      "name": "SessionLabelMap",
+      "kind": "type"
     },
     {
       "name": "SessionMessage",
@@ -645,7 +709,15 @@
       "kind": "both"
     },
     {
+      "name": "SkillRoot",
+      "kind": "type"
+    },
+    {
       "name": "SkillSource",
+      "kind": "type"
+    },
+    {
+      "name": "StartRunInput",
       "kind": "type"
     },
     {
@@ -666,6 +738,10 @@
     },
     {
       "name": "SubagentReport",
+      "kind": "type"
+    },
+    {
+      "name": "SubagentRole",
       "kind": "type"
     },
     {
@@ -845,6 +921,10 @@
       "kind": "value"
     },
     {
+      "name": "UI_SCALE_STEPS",
+      "kind": "value"
+    },
+    {
       "name": "USER_PLUGINS_FILE_NAME",
       "kind": "value"
     },
@@ -909,6 +989,10 @@
       "kind": "value"
     },
     {
+      "name": "assertLabelsOk",
+      "kind": "value"
+    },
+    {
       "name": "clampFontSize",
       "kind": "value"
     },
@@ -921,7 +1005,15 @@
       "kind": "value"
     },
     {
+      "name": "compactBudgetForModel",
+      "kind": "value"
+    },
+    {
       "name": "compactSession",
+      "kind": "value"
+    },
+    {
+      "name": "completeStructured",
       "kind": "value"
     },
     {
@@ -1093,6 +1185,10 @@
       "kind": "value"
     },
     {
+      "name": "labelsOf",
+      "kind": "value"
+    },
+    {
       "name": "loadEvents",
       "kind": "value"
     },
@@ -1157,6 +1253,10 @@
       "kind": "value"
     },
     {
+      "name": "normalizeUiScale",
+      "kind": "value"
+    },
+    {
       "name": "normalizeValue",
       "kind": "value"
     },
@@ -1178,6 +1278,10 @@
     },
     {
       "name": "parseSkillMd",
+      "kind": "value"
+    },
+    {
+      "name": "parseStructured",
       "kind": "value"
     },
     {
@@ -1237,6 +1341,10 @@
       "kind": "value"
     },
     {
+      "name": "resolveSubagentRoles",
+      "kind": "value"
+    },
+    {
       "name": "restoreMemoryStores",
       "kind": "value"
     },
@@ -1277,7 +1385,19 @@
       "kind": "value"
     },
     {
+      "name": "setLabels",
+      "kind": "value"
+    },
+    {
+      "name": "skillRootsFromEnv",
+      "kind": "value"
+    },
+    {
       "name": "statusLabel",
+      "kind": "value"
+    },
+    {
+      "name": "stripJsonFence",
       "kind": "value"
     },
     {

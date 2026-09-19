@@ -38,8 +38,28 @@ export class LlmTimeoutError extends Error {
   }
 }
 
+/**
+ * **上游把错误放在 200 的流里**（spec/llm-transport.md 演进节）。
+ *
+ * 为什么单开一类：这类失败**不是 HTTP 错误**（状态码是 200），`LlmHttpError` 的 status 无从填；
+ * 也不能算「可重试的网络错」——它多半是「这个模型不支持 / 参数不对」这种**重试无用**的事。
+ * 真实事故（2026-09-19）：本地 codemaker 对不支持的模型回 `200` + `data: {"error":{…}}`，
+ * 而流式解析只看 `choices[].delta` ⇒ 累出空文本 ⇒ 会话里落一条**空 assistant 消息**、
+ * 页面白屏无提示（用户问「回复呢」）。所以它必须 **fail loud 且不重试**。
+ */
+export class LlmStreamError extends Error {
+  readonly code: string | undefined
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = 'LlmStreamError'
+    this.code = code
+  }
+}
+
 export function isRetryableError(err: unknown): boolean {
   if (err instanceof LlmTimeoutError) return false // 超时主动 abort，不重试
+  if (err instanceof LlmStreamError) return false // 流内错误帧：重试无用（模型不支持/参数不对），别空转
   if (isAbortError(err)) return false // 用户/外部 abort，不重试
   if (err instanceof LlmHttpError) return isRetryableStatus(err.status)
   // 其余网络错误（连接重置/ECONNRESET/TypeError）→ 视为可重试（对齐上游 APIConnectionError）

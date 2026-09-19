@@ -24,10 +24,29 @@ describe('guardianReview（三态）', () => {
       .toEqual({ outcome: 'review', reasoning: '不确定' })
   })
 
-  it('缺 outcome → 默认 approve；markdown 代码块包裹仍解析', async () => {
+  it('markdown 代码块包裹仍解析（合法结论照收）', async () => {
     expect(await guardianReview(mockLlm('```json\n{"outcome":"deny","reason":"危险"}\n```'), 'bash', {}))
       .toEqual({ outcome: 'deny', reason: '危险' })
-    expect(await guardianReview(mockLlm('{}'), 'bash', {})).toEqual({ outcome: 'approve', reasoning: '安全' })
+  })
+
+  /**
+   * **这条判据改了，而且是往严的方向改**（R12；spec/llm-structured.md 决策 6）。
+   *
+   * 原断言是「缺 outcome → 默认 `approve`」——它**正好钉着一个安全闸上的 fail-open**：
+   * 改前的实现是"不是 deny、不是 review 就 approve"，于是 `{}`、`{"outcome":"DENY"}`（大小写不同）、
+   * `{"result":"deny"}`（错字段名）**全部静默放行**，与本仓「绝不静默放行」那条纪律冲突。
+   *
+   * 现在：模型**没答上来**（调用抛错）⇒ 调用方 fail-closed deny（不变）；答了但**形状不对** ⇒
+   * **review**（"看不懂"交给人——不报成"明显危险"（那会让审计记录说谎），也绝不放行）。
+   */
+  it('★ 形状不对的结论一律 `review`（**不再 default approve**）：缺字段 / 枚举外 / 错字段名', async () => {
+    for (const 坏 of ['{}', '{"outcome":"DENY"}', '{"result":"deny"}', '{"outcome":"approve-ish"}', '{"foo":1}']) {
+      const r = await guardianReview(mockLlm(坏), 'bash', {})
+      expect(r.outcome, `${坏} 不许 approve`).not.toBe('approve')
+      expect(r.outcome, `${坏} 应走 review（交给人）`).toBe('review')
+    }
+    // 合法三态照旧
+    expect(await guardianReview(mockLlm('{"outcome":"approve"}'), 'bash', {})).toEqual({ outcome: 'approve', reasoning: '安全' })
   })
 })
 

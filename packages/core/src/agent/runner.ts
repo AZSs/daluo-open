@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
-import { BUDGET_GUARD_STEP_ID, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
 import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
@@ -34,7 +34,7 @@ import {
 } from '../session/scheduler/steps/completion-guard.ts'
 import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/scheduler/steps/detect-text-loop.ts'
 import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loop.ts'
-import { createSubagentTool, type EventBody } from './tools/subagent.ts'
+import { createSubagentTool, resolveSubagentRoles, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
 import { createTaskListTool } from './tools/task-list.ts'
@@ -118,9 +118,15 @@ export interface RunInput {
   planOnly?: boolean
   /**
    * 运行预算（spec/budget.md）：轮次/token/时长上限，超限**优雅停**并把原因写进返回文本。
-   * 缺省不设 = 无限制（行为与加预算前一致）。团队装配给成员传预算（防成员跑飞）。
+   *
+   * **缺省 = `DEFAULT_SESSION_BUDGET`（R13，2026-09-19 翻面）**：此前缺省是"不设预算 = 无界"，
+   * 而"忘了配"的代价是无界烧钱（只剩下 Scheduler 那条 5000 步护栏——**那是护栏不是预算**）。
+   * 翻成默认有预算之后，嵌入方忘配时最坏是 200 轮，不再是无界。
+   *
+   * **要无界就显式写 `'none'`**：把"无界"从一个省略即可得到的默认，变成一个必须写出来的决定。
+   * 三个取值：`'default'`（= `DEFAULT_SESSION_BUDGET`）/ 具体预算对象 / `'none'`。
    */
-  budget?: RunBudget
+  budget?: RunBudget | 'default' | 'none'
   /**
    * 团队配置覆盖（spec/agent-team.md 约束表）：装配方调成员配额/成员预算等
    * （如 `{ memberBudget: { maxTurns: 50 } }`）。缺省用 TEAM_DEFAULTS。
@@ -131,6 +137,13 @@ export interface RunInput {
    * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
    */
   enableSubagent?: boolean
+  /**
+   * **具名角色**（R9；spec/subagent-roles.md）：主代理**只能按名选**角色，角色的 persona / 工具白名单 /
+   * model 由装配方固定，模型改不了。缺省不声明 ⇒ 现状逐字不变（`tools` 子集那条老路仍在）。
+   *
+   * 白名单里的名字必须在 `tools`（装配目录）里真的存在，否则**装配期抛**（不静默少给一个工具）。
+   */
+  subagentRoles?: readonly import('./tools/subagent.ts').SubagentRole[]
   /**
    * 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排。默认 false——
    * 子代理 run（workflow 内部 node 发起）不设此位 → 子代理无 workflow 工具 → 单层防递归（同 subagent 防线）。
@@ -476,7 +489,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined }) =>
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string }) =>
       this.run({
         prompt,
         sessionId: sessionId ?? `sub-${randomUUID()}`,
@@ -486,9 +499,13 @@ export class AgentRunner {
         // 嵌套运行不适用「完成声明」契约：子代理的产出是被父运行消费的返回值，不是会话轮次的完成。
         // 但**验证核验仍继承**（子代理改过代码同样必须有一次成功通过的验证）。
         requireGoalCompletion: false,
-        llm: input.llm,
+        // R9：角色声明的 model 在这里换成别的客户端（同议事会席位的先例——同模型自审等于没审）；
+        // 角色没声明 model 就继承主代理那一个（`roleModel` 缺省 undefined ⇒ 逐字等价于改动前）。
+        llm: roleModel !== undefined ? input.llm.withModel(roleModel) : input.llm,
         decision: input.decision,
         tools,
+        // R9：角色的 persona 进子 run 的附加系统指令（分层与顺序是 R18 的事，本片不碰）
+        ...(extraSystem !== undefined ? { extraSystem } : {}),
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
         // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）
@@ -498,7 +515,12 @@ export class AgentRunner {
         ...(messageInbox ? { messageInbox } : {}),
       })
     if (input.enableSubagent) {
-      registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
+      // R9：角色白名单在这里解析成**真的工具集**（`registry.child()` + `restrict()`，跨链相交见
+      // spec/subagent-roles.md 决策 4）；名字不在装配目录里 ⇒ 此刻抛（fail loud，不静默少给）。
+      // 目录取 `input.tools` 而不是整张 `registry`：注册表里有 subagent/workflow 这些工厂工具，
+      // 下发它们会破掉单层防递归（决策 5）。
+      const roles = input.subagentRoles !== undefined ? resolveSubagentRoles({ roles: input.subagentRoles, registry, catalog: input.tools ?? [] }) : undefined
+      registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent, ...(roles !== undefined ? { roles } : {}) }))
       // 异步子代理配套（spec/async-subagent.md）：query/stop/send 与 subagent 同装配（producer 存在才注册，防死工具）。
       registry.register(subagentStopTool)
       registry.register(createSendMessageTool(runSubagent))
@@ -818,9 +840,18 @@ export class AgentRunner {
       ],
       BUDGET_GUARD_STEP_ID,
     )
-    // 预算运行态（进程内，per-run）：turns/tokens 由 request step 累计，guard 检查
-    const budgetState: BudgetState | undefined = input.budget
-      ? { limits: input.budget, turns: 0, tokens: 0, startedAt: Date.now() }
+    /**
+     * 预算运行态（进程内，per-run）：turns/tokens 由 request step 累计，guard 检查。
+     *
+     * **缺省不再是无界**（R13）：`undefined` / `'default'` ⇒ `DEFAULT_SESSION_BUDGET`；
+     * 只有显式 `'none'` 才是无界。注意**子代理/验证者不在这里**——它们各自传
+     * `DEFAULT_SUBAGENT_BUDGET` / `DEFAULT_VERIFY_BUDGET`（本来就都有预算），这条改的是
+     * "嵌入方直接调 run 却忘了配"那条路。
+     */
+    const 预算上限: RunBudget | undefined =
+      input.budget === 'none' ? undefined : input.budget === undefined || input.budget === 'default' ? DEFAULT_SESSION_BUDGET : input.budget
+    const budgetState: BudgetState | undefined = 预算上限
+      ? { limits: 预算上限, turns: 0, tokens: 0, startedAt: Date.now() }
       : undefined
     // 步骤运行 ctx 提到变量：熔断守卫经它回写 `repeatStop`（run 后读来生成终止说明）。
     const stepCtx: StepContext = {

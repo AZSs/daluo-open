@@ -16,8 +16,11 @@ import { createDaluoServer } from '../src/server.ts'
 
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -50,6 +53,7 @@ async function tempRoot(): Promise<string> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'daluo-live-')))
   dirs.push(dir)
   process.env.HOME = join(dir, 'home')
+  process.env.USERPROFILE = join(dir, 'home')
   await mkdir(process.env.HOME, { recursive: true })
   return dir
 }

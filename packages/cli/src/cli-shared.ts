@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline/promises'
 import {
   assembleDecisionContext, createLspAssembly, goalModeFromEnv, mergeTools, parseLspServersEnv,
   daluoTools,
-  LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider,
+  LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider, skillRootsFromEnv,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
@@ -196,29 +196,49 @@ export async function setupSession(input: {
 
   const memory = await restoreMemoryStores(cwd)
   const assembly = await assembleTools({ cwd, env, memory })
+  // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
+  const 技能根 = skillRootsFromEnv(env)
+  /**
+   * escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）。
+   *
+   * **必须在合并之前加进来**（R24 顺带修的一处既有缺陷）：它原先 `push` 在
+   * `const tools = [...plugins.tools]` **之后**，而 `mergeTools` 是**拷贝**一份——
+   * 于是那个工具只存在于 `assembly.tools`，**真正交给 runner 的 `tools` 里从来没有它**
+   * （模型因此永远看不到升级能力）。既有判据断言的是 `s.assembly.tools`（钉错了对象）所以一直绿着；
+   * 现在判据钉 `s.tools`（真正交出去的那份）。
+   */
+  if (esc && input.confirm) {
+    assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
+  }
   // 决策点装配（spec/plugin-system.md 决策 6）：**三入口同源的一份**——内置三条
   // （policy → guardian → after-edit-diag，顺序即安全语义）+ 用户插件（`daluo.plugins.ts`）。
   // 触发顺序仍是「先建工具装配再建决策点」：后置诊断要等 buildTools 给出 probe。
-  const plugins = await assembleDecisionContext({
-    cwd, env,
-    policy: { profile, getProfile },
+  const plugins = await assembleDecisionContext({    cwd, env,
+    // R24：内置工具表交进来，**合并（内置 + 插件）在 core 里做一次**——载体不再自己 mergeTools
+    builtinTools: assembly.tools,
+    // **技能目录自动进只读白名单**（R16，spec/skills-portability.md）：技能根与策略根是同一份事实，
+    // 分两处写必然漂 ⇒ 这里并入（`DALUO_SKILL_ROOTS` 配一次就够，脚本跑得到）。
+    policy: { profile, getProfile, ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}) },
     guardianLlm: llm,
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
   })
   const decision = plugins.ctx
-  // 工具面 = 内置 + 插件（`spec/plugin-tools.md` 决策 4）：撞名抛错（不静默覆盖，见 mergeTools）
-  const tools = mergeTools(assembly.tools, plugins.tools)
+  // 工具面：**已经是内置（含 escalate）+ 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
+  const tools = [...plugins.tools]
   const goalMode = goalModeFromEnv(env)
-  // escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）
-  if (esc && input.confirm) {
-    assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
-  }
   const ts = Date.now()
-  // 技能注册表（spec/skill.md）：文件系统 provider（.daluo/skills 自有优先 + 兼容 .claude/skills）。
+  // 技能注册表（spec/skill.md + spec/skills-portability.md 的 R15）：文件系统 provider
+  // （**附加根优先** + `.daluo/skills` + 兼容 `.claude/skills`）。
   // 分层：将来加 MCP/打包来源只需 registerProvider，工具与 runner 均不必改。
+  //
+  // `DALUO_SKILL_ROOTS`（路径分隔符分隔）让"技能随我的代码仓走"**不写代码就能生效**——
+  // 与 `DALUO_PLUGINS` / `DALUO_PLUGINS_FILE` 同款先例；产品自己装配 server 时走
+  // `skillRoots` / `skills` 选项（同一份语义，见 spec）。
   const skills = new SkillRegistry()
-  skills.registerProvider(new FileSystemSkillProvider({ cwd }))
+  skills.registerProvider(
+    new FileSystemSkillProvider({ cwd, ...(技能根.length > 0 ? { extraRoots: 技能根 } : {}) }),
+  )
   return {
     llm,
     decision,

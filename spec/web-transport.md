@@ -144,6 +144,74 @@ GET /page?session=<会话文件名>&limit=<n>[&from=<seq>]
   event prefix*——与 daluo 存储层的 seq 单调硬校验同源）。daluo 取舍：**事件半开窗口**而非消息对齐——
   daluo 的投影唯一来源是 `foldSession`（客户端 import 同一份纯函数），事件窗口更通用（工具卡片等直接消费事件）；
   `from` 越界返回**空页 + total**（客户端可算回窗口）而非报错——打开会话的入口页不该被竞态（会话正在被追加）打断。
+
+### 7. 请求体上限：全局缺省 + **路由级覆盖**（R4）
+
+> 来源：外部产品需求清单 `docs/daluo-base-requirements.md` 的 **R4**。用户口径（2026-09-19）：
+> 「**要求去除硬编码，不采取兼容模式**」「可进行破坏性变更，但**需要文档记录**」。
+
+清单原话：「我要什么：图片上传 5MB、归档 zip。**现在做不到**：全局硬编码
+`MAX_BODY_BYTES = 1 MiB`（`server.ts:131`）。**建议形态**：路由级或全局可配。」
+
+**实测（改前）**：常量在 `server.ts` 顶部，**四个消费者各查各的**——`/chat`（`server.ts:1070`）、
+`/settings`（`:3213`）、`/plugin-ui`（`:3269`）、上传（`:1365`），外加 node:http 适配器在**读 body 之前**
+再卡一刀（`:3791` → `:3823` 的 413）。四处 + 一处 = "同一个数写了五遍"。
+
+**优先级（一条链，不做宽容匹配）**：
+
+```
+RouteDef.maxBodyBytes  >  DaluoServerOptions.maxBodyBytes  >  DEFAULT_MAX_BODY_BYTES（1 MiB，与改动前逐字相同）
+```
+
+- **配置错误在装配期炸**（与 `public + roles` 同款 fail loud）：不是**正整数**就抛——
+  `0` / 负数 / 小数 / `NaN` / `Infinity` 都是"写了但不成立"的声明。路由级在**建表时**校验，全局在**装配时**校验。
+- **默认值不变** ⇒ 不写配置的装配方行为**逐字不变**（这是本片唯一的"向后兼容"，且它是"本来就这样"，
+  不是新增的兼容层）。
+
+**为什么必须在适配器那一层也能配**：body 是在**派发（含路由匹配）之前**读进来的，所以适配器必须能
+自己问出"这条 (方法, 路径) 的上限"——否则路由级配置形同虚设（请求在进到处理器之前就被 1 MiB 掐了）。
+做法：`handle.maxBodyBytesFor(method, pathname)` 用**同一张路由表**（`endpointRoutes.match`）回答，
+**不复制匹配逻辑**（复制必然漂移，且路由优先级规则会分叉）。
+
+**为什么处理器里还要查一遍**：适配器那一刀只管 Node HTTP 这条载体，而 `createDaluoFetch` 是
+**载体无关 seam**（判据与别的载体直接调它）。所以处理器侧那道要用**同一个解析出来的上限**
+（`RouteCtx.maxBodyBytes`），而不是各自引用常量——否则两条路会给出两个答案（"同一条请求在
+seam 上过得去、在 HTTP 上被掐"是最难查的一类不一致）。
+
+**为什么不做"全局调大"**：`spec/attachments.md` 决策 1 的原话是「给上传开一个更大的口子等于在传输硬化上开洞」。
+所以放大必须**逐条路由显式声明**：产品在自己的 `/records/:id/upload` 上写 `maxBodyBytes: 5 * 1024 * 1024`，
+基座那 60+ 条路由**不受影响**。全局 `DaluoServerOptions.maxBodyBytes` 是给"整个部署都该更宽/更严"用的
+（如内网归档服务），不是给单条上传用的。
+
+**为什么不做"流式上传/分片"**：那要改的是"body 怎么进内存"（`readCappedBytes` 把整个 body 收进 Buffer），
+是另一个量级的事（背压、临时文件、超时）。本片只把**上限**从硬编码变成声明——
+把两件事混在一起做，等于两件都没做透。留给将来（真要传 GB 级归档时再开）。
+
+破坏性变更（逐条）：`MAX_BODY_BYTES` 改名 `DEFAULT_MAX_BODY_BYTES` 且语义降级为"最后兜底"；
+`RouteCtx` 增 `maxBodyBytes`（既有处理器不读它，零改动）；`RouteDef` 增 `maxBodyBytes?`（可选）；
+`DaluoFetchHandle` 增 `maxBodyBytesFor`。
+
+**判据与验证**（`packages/server/test/body-limit.test.ts`，7 条，全部实红过）：
+
+- **纯函数 3 条**：优先级三级（`DEFAULT_MAX_BODY_BYTES` 就是 1 MiB，与改动前同值）；
+  非法值五连（0 / 负数 / 1.5 / `NaN` / `Infinity`）在路由级与全局级都抛；
+  路由级坏值在**建表时**抛（`createRouteTable`，不等第一个请求）。
+- **真 HTTP / seam 4 条**：①全局调小到 2 KiB ⇒ `/chat` 在**适配器那层**就 413，没超的正常跑；
+  ②**路由级覆盖**——注入 `POST /records/:id/upload` 声明 4 MiB ⇒ **2 MiB 的 body 真的到得了处理器**
+  （断言收到的字节数 = 2 MiB，不是被截断的）+ `ctx.maxBodyBytes` 就是 4 MiB，而同一进程里没声明的
+  `/chat` 仍在 1 MiB 被掐；③**同一份上限**——seam 直调（不过适配器）也按全局那个数拦，且
+  `handle.maxBodyBytesFor('POST','/chat')` 报的就是这个数；④全局坏值**装配期**炸。
+- **变异 9 处，全部真红**（`.scratch/r4/mutate-r4.mjs`；还原后逐字节一致、基线退出码 0；
+  脚本还检"红得不对"——收集期崩不算真红）：优先级颠倒 / 非法值不炸 / 建表不校验 /
+  适配器仍用兜底常量 / `maxBodyBytesFor` 不查表 / 处理器各写常量 / `RouteCtx` 不带上限 /
+  适配器取 pathname 带 query / 全局坏值不在装配期炸。
+
+**变异暴露的两处判据缺口（都是真缺口，不是无效变异——已补判据，不是记一句了事）**：
+
+1. **⑧ 适配器取 `req.url` 原文（带 query）**：第一版判据的上传请求没带 query，于是"匹配不上、退回兜底值"
+   这条真缺陷**测不出来**。补法：判据改成 `POST /records/42/upload?name=z.bin`（带 query 仍要命中级上限）。
+2. **⑨ 全局坏值不在装配期炸**：第一版只测了纯函数 `resolveMaxBodyBytes(undefined, 坏值)`，
+   没测**装配路径**上那一行。补法：加一条"起 seam 时给 `maxBodyBytes: 0` ⇒ 抛"。
   「dsh 是参考不是基座」（`CLAUDE.md:3`），不追求 wire 形态一致。
 - **判据**：大会话（数千事件）任意 `limit` 下两条翻页链拼接 = 全量事件（不重不漏）；
   缺省形态 = 末尾 `limit` 条；分页取全量后 `foldSession` 的 messages 与 `EventLog.restore` 态**逐字一致**

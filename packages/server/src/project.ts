@@ -51,6 +51,25 @@ function withinRoots(roots: readonly string[], real: string): boolean {
 }
 
 /**
+ * **可切换**的根 = 允许浏览的根 ∪ **已登记的工作区根**（spec/settings.md 决策 2 的修订）。
+ *
+ * 为什么登记过的根不受 `pickerRoots` 约束：菜单里的工作区列表来自**注册表**（`GET /workspaces`），
+ * 而切换要过 `pickerRoots`（缺省 `[$HOME]`）——两者不是同一个集合，于是「登记过的项目在 D 盘」
+ * 这种情形下，菜单里明明摆着它、点了却拒（用户实测 2026-09-19 的截图：切不过去：
+ * 路径在允许浏览的根之外：D:\DesktopProjects\Nodejs\daluo）。**那是假 affordance**——
+ * 摆一个点不动的入口比不摆更坏。而且这条路本来就是通的：CLI/`serve --cwd` 早就能以它当根启动，
+ * 只有 UI 回不去，等于「切走就再也切不回来」。
+ *
+ * 边界：**浏览**（`/fs-dirs`，往外看点进去）仍只认 `pickerRoots`——「回到用过的项目」与
+ * 「拿 cookie 就能枚举整个文件系统」是两件事，后者那条安全理由一个字没变。
+ */
+export function switchableRoots(roots: readonly string[], registered: readonly string[]): string[] {
+  const out = [...roots]
+  for (const root of registered) if (!out.includes(root)) out.push(root)
+  return out
+}
+
+/**
  * 把用户给的路径解析成「允许根之内的真实目录」，越界/不存在/非目录 → `FileApiError`。
  * 空路径 = 第一个允许根（缺省 HOME）——与上游 `list(undefined)` 列 home 同款。
  */

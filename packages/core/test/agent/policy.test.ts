@@ -62,6 +62,58 @@ describe('createPolicy cwd 白名单', () => {
   })
 })
 
+/**
+ * R16（spec/skills-portability.md）：`readOnlyRoots` = 额外只读可及根（技能目录）。
+ * **本片最要紧的一条是"同一个路径，读放行、写仍拒"**——只加读，不加写。
+ */
+describe('createPolicy readOnlyRoots（只加读，不加写）', () => {
+  const 技能根 = '/repo/skills'
+  const 技能内 = resolve(技能根, 'wave', 'fetch.sh')
+
+  it('★ 同一个路径：只读工具**放行**，写工具**仍然拒**', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], readOnlyRoots: [技能根] })
+    expect(policy(call({ toolName: 'read_file', input: { path: 技能内 } })).kind, '读：认白名单').not.toBe('deny')
+    expect(policy(call({ toolName: 'lsp', input: { path: 技能内 } })).kind, 'lsp 也是只读工具').not.toBe('deny')
+    // 写工具**不看** readOnlyRoots（否则等于给技能目录开了个写口子）
+    expect(policy(call({ toolName: 'write_file', input: { path: 技能内, content: 'x' } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'edit', input: { path: 技能内 } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'multiedit', input: { path: 技能内 } })).kind).toBe('deny')
+  })
+
+  it('★ 不配 `readOnlyRoots` 时与改动前**逐字相同**（技能目录同样越界拒）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    expect(policy(call({ toolName: 'read_file', input: { path: 技能内 } })).kind).toBe('deny')
+  })
+
+  it('★ 白名单只覆盖它自己：别处越界照旧拒（不是"配了就哪都能读"）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], readOnlyRoots: [技能根] })
+    expect(policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '../sibling') } })).kind).toBe('deny')
+    // 前缀相近但不是一个目录（`/repo/skills-x`）也不在里面
+    expect(policy(call({ toolName: 'read_file', input: { path: '/repo/skills-x/a' } })).kind).toBe('deny')
+  })
+
+  it('★ 拒绝时的说明会点出"只读白名单里也没有它"（排障要能自证）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], readOnlyRoots: [技能根] })
+    const out = policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' } }))
+    expect(out.kind === 'deny' ? out.reason : '').toMatch(/只读白名单/)
+  })
+
+  it('★ **bash 也要认白名单**（技能自带的脚本要用 bash 跑起来，这是 R16 的原话）', () => {
+    // 这条钉的是"策略把 readOnlyRoots **交给了** bash 逃逸判"——只测 inspectBashEscape 是测不到的
+    // （那个函数本来就支持，缺的是策略那处调用；变异 R16② 就是靠这条红的）
+    const policy = createPolicy({ cwd, forbiddenCommands: [], readOnlyRoots: [技能根] })
+    const 命中 = policy(call({ toolName: 'bash', input: { command: `${技能内} --date 2026-09-19` } }))
+    expect(命中.kind, '不在 cwd 但白名单认它 ⇒ 不当成逃逸').not.toBe('deny')
+    // 对照：不给白名单 ⇒ 同一个命令判逃逸（证明上面那条不是"bash 一律放行"）
+    const 裸 = createPolicy({ cwd, forbiddenCommands: [] })
+    const 拒 = 裸(call({ toolName: 'bash', input: { command: `${技能内} --date 2026-09-19` } }))
+    expect(拒.kind, '没配白名单就拒').toBe('deny')
+    // 白名单之外照旧拒
+    expect(policy(call({ toolName: 'bash', input: { command: 'cd /etc && ls' } })).kind).toBe('deny')
+  })
+})
+
 describe('createPolicy lsp 路径门（spec/c3-lsp.md 演进）', () => {
   it('lsp 查 cwd 内文件 → 放行', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })

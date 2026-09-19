@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -22,8 +22,11 @@ import { createDaluoServer } from '../src/server.ts'
 
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -32,6 +35,13 @@ async function tempHome(): Promise<string> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'daluo-project-')))
   dirs.push(dir)
   process.env.HOME = dir
+  process.env.USERPROFILE = dir
+  // **断言隔离生效**（不是「我以为隔离了」）。2026-09-19 之前这里只设 HOME，而 Windows 上
+  // `os.homedir()` 读的是 **USERPROFILE**（不读 HOME）⇒ 这层隔离在本机等于没做：判据写的是用户
+  // **真实**的 settings.json / workspaces.jsonl（用户的侧栏据此攒了 3 条死根 + 活动根变成 Temp，
+  // 而 `pickerRoots` 缺省又是真实 HOME ⇒ 切不回 D 盘的项目，用户实测截图报的就是这个链条）。
+  // 这条断言把「隔离到底生效没有」变成会红的判据——它就是当初能提前抓住这件事的那道闸。
+  if (!homedir().startsWith(tmpdir())) throw new Error(`临时 HOME 未生效：homedir()=${homedir()}，tmpdir()=${tmpdir()}`)
   return dir
 }
 
@@ -156,7 +166,10 @@ describe('项目选择与切换（spec/settings.md 决策 2/3）', () => {
       expect(settings.values['workspace.activeRoot']).toBe(projectB)
       // ① 登记：注册表文件里有，且**用 fold 读得回来**（不只是「文件里有这串字符」）
       const registryFile = join(home, '.config', 'daluo', 'workspaces.jsonl')
-      expect(await readFile(registryFile, 'utf8')).toContain(projectB)
+      // 原始串要比对**转义后**的形状：事件日志是 JSON，Windows 的反斜杠会被写成 `\\`
+      // （2026-09-19：隔离修好后才走到这一行，才发现这条断言只在正斜杠平台上成立）
+      expect(await readFile(registryFile, 'utf8'), '登记事件里带着它（按 JSON 转义后比对）')
+        .toContain(JSON.stringify(projectB).slice(1, -1))
       const log = await WorkspaceLog.restore(registryFile)
       expect(findWorkspaceByRoot(log.state, projectB)?.root).toBe(projectB)
       expect(findWorkspaceByRoot(log.state, projectA), '没选过的项目不该被登记').toBeUndefined()
@@ -390,6 +403,59 @@ describe('工作区登记的卫生（自动登记不收临时目录 + 能移除�
     } finally {
       await h.close()
     }
+  })
+
+  it('★ 判据 8：**登记过的工作区一律可切**，即便它在 pickerRoots 之外（假 affordance 那条）', async () => {
+    // 用户实测（2026-09-19 截图）：菜单里摆着 `daluo`（D:\DesktopProjects\Nodejs\daluo），点它却提示
+    // 「切不过去：路径在允许浏览的根之外」——因为菜单来自**注册表**、而切换要过 **pickerRoots**（缺省 [$HOME]），
+    // 两个集合不是一回事。摆一个点不动的入口比不摆更坏。
+    const home = await tempHome()
+    const 盘内 = join(home, 'proj-in-home')
+    await mkdir(盘内, { recursive: true })
+    // 盘外：把允许根**明确设成** home（缺省也是它），再用一个 home 之外的目录当「已登记的工作区」
+    const 盘外 = await realpath(await mkdtemp(join(tmpdir(), 'daluo-outside-')))
+    dirs.push(盘外)
+    await mkdir(join(盘外, 'marker'), { recursive: true })
+    const configHome = join(home, '.config', 'daluo')
+    await mkdir(configHome, { recursive: true })
+    // 预置：① 允许根只有 home；② 注册表里已经有「盘外」这条登记（历史遗留/别的入口登记的）
+    await writeFile(join(configHome, 'settings.json'), JSON.stringify({
+      version: 1, values: { 'workspace.pickerRoots': [home] },
+    }))
+    const log = await WorkspaceLog.restore(join(configHome, 'workspaces.jsonl'))
+    await log.create({ root: 盘外, title: 'outside' })
+
+    const h = await startServer(盘内)
+    try {
+      // 阴性对照先跑：**没登记**的越界目录照旧拒（这条修的是「登记过的」，不是把围栏拆了）
+      const 别处 = await realpath(await mkdtemp(join(tmpdir(), 'daluo-elsewhere-')))
+      dirs.push(别处)
+      const 拒 = await switchTo(h, 别处)
+      expect(拒.status, '没登记过 + 在允许根之外 ⇒ 仍拒').toBe(400)
+      expect(String(拒.body.error)).toContain('允许浏览的根之外')
+
+      // 正面：登记过的那条**必须切得过去**（就是用户点菜单的那一下）
+      const 过 = await switchTo(h, 盘外)
+      expect(过.status, '登记过 ⇒ 可切（菜单里就摆着它）').toBe(200)
+      expect(过.body.root).toBe(盘外)
+      expect((await get(h, '/workspace')).body.root).toBe(盘外)
+      // 而且切过去之后文件面真的跟着走了（不是只改了个显示）
+      const files = await get(h, '/files')
+      expect((files.body.entries as { name: string }[]).map((e) => e.name)).toEqual(['marker'])
+      // 顺手再验：**浏览**仍只认 pickerRoots（回到用过的项目 ≠ 拿 cookie 枚举整个盘）
+      const browse = await get(h, `/fs-dirs?path=${encodeURIComponent(别处)}`)
+      expect(browse.status, '/fs-dirs 不因这条放宽').toBe(400)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 判据 8 的纯函数部分：`switchableRoots` = 浏览根 ∪ 登记根（顺序稳定、去重）', async () => {
+    const { switchableRoots } = await import('../src/project.ts')
+    expect(switchableRoots(['/home/u'], ['/data/proj'])).toEqual(['/home/u', '/data/proj'])
+    expect(switchableRoots(['/home/u'], []), '没登记过就是原样').toEqual(['/home/u'])
+    expect(switchableRoots(['/home/u'], ['/home/u']), '同一个根不重复').toEqual(['/home/u'])
+    expect(switchableRoots([], ['/data/proj']), '浏览根为空也仍可切登记过的').toEqual(['/data/proj'])
   })
 
   it('★ /workspaces 回 workspaceId（菜单靠它认人）+ /workspaces/unregister 真注销', async () => {

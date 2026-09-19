@@ -14,8 +14,11 @@ import { createDaluoServer } from '../src/server.ts'
 
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -61,6 +64,7 @@ async function tempRoot(): Promise<string> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'daluo-queue-')))
   dirs.push(dir)
   process.env.HOME = join(dir, 'home')
+  process.env.USERPROFILE = join(dir, 'home')
   await mkdir(process.env.HOME, { recursive: true })
   return dir
 }
@@ -180,12 +184,14 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
     let openGate: () => void = () => undefined
     const gate = new Promise<void>((r) => { openGate = r })
     let armed = false // 武装之后**第一次**调用被卡住（按序号卡会被 seed 那轮的第二次调用误伤）
+    let 已进第一轮 = false // 闸门真的卡住了 ⇒ run 已进入它的第一轮 request（**这才是"在半路"的真信号**）
     const rsp = (body: Record<string, unknown>): Response =>
       new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'tool_calls' in body ? 'tool_calls' : 'stop', message: { role: 'assistant', content: null, ...body } }] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } })
     const impl = (async () => {
       if (armed) {
         armed = false
+        已进第一轮 = true
         await gate // **卡住**：此刻 run 在跑、但下一轮 request 还没开始
         return rsp({ tool_calls: [{ id: 'call_read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'seed.txt' }) } }] })
       }
@@ -200,15 +206,12 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
         body: JSON.stringify({ prompt: '再看一次 seed.txt', logFile: 'q3.jsonl', sessionId: 'q3' }),
       }).then(() => undefined)
-      // 等到 run 真的在跑（跑起来的判据是服务端认这条会话在跑，而不是「睡够多久」）
-      let isRunning = false
-      for (let i = 0; i < 60 && !isRunning; i++) {
-        await new Promise((r) => setTimeout(r, 50))
-        const st = await fetch(`${h.base}/running?session=q3.jsonl`, { headers: { cookie: h.cookie } })
-          .then((r) => r.json() as Promise<{ running?: boolean }>).catch(() => ({ running: false }))
-        isRunning = st.running === true
-      }
-      expect(isRunning, '先要真的在跑').toBe(true)
+      // 等到 run **真的在半路**：闸门卡住的就是它的第一轮 request。
+      // **不再拿 `/running` 当代理**——那个信号（R10 起是注册表口径）在 run 刚登记时就为真，
+      // 于是入队会落在 runner 还没把日志打开的窗口里，与本条要验的"下一轮 request 之前"不是同一件事
+      // （全量并行时就是这么红的；一起跑 4 个文件反而不红）。桩被调用才是本条真正想等的条件。
+      for (let i = 0; i < 400 && !已进第一轮; i++) await new Promise((r) => setTimeout(r, 10))
+      expect(已进第一轮, 'run 已进第一轮 request（闸门卡住的就是它）').toBe(true)
       const add = await queueOp(h, { session: 'q3.jsonl', op: 'add', content: '插一句：记得看第二行。', placement: 'steering' })
       expect(add.status).toBe(200)
       const inboxId = String(add.body.id)

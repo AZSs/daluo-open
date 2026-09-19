@@ -150,7 +150,7 @@ describe('工作区文件读面（spec/web-files.md）', () => {
     try {
       const huge = await get(h, '/file?path=huge.txt')
       expect(huge.status).toBe(413)
-      expect(huge.body.code).toBe('too-large')
+      expect(huge.body.code, 'R3：413 的码统一成 payload-too-large（旧名 too-large 已废）').toBe('payload-too-large')
       expect(huge.body.text, '拒绝时不得夹带半页内容').toBeUndefined()
       // 同一文件用小窗口能读（上限是「一页」的，不是「文件」的）
       const small = await get(h, '/file?path=huge.txt&limit=1')

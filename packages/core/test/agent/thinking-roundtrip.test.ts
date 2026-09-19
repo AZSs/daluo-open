@@ -22,6 +22,8 @@ import { readFileTool } from '../../src/agent/tools/index.ts'
  */
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-think-'))
   dirs.push(dir)
@@ -29,6 +31,7 @@ async function tempDir(): Promise<string> {
 }
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -87,6 +90,7 @@ describe('思考模式：带工具调用的助手轮要把 reasoning_content 回
   it('★ 工具回环的第二轮请求里，上一轮 assistant 带着 reasoning_content（否则上游按规则 400）', async () => {
     const dir = await tempDir()
     process.env.HOME = join(dir, 'home')
+    process.env.USERPROFILE = join(dir, 'home')
     await writeFile(join(dir, 'seed.txt'), '内容\n')
     const { llm, 请求体, 规则被触发 } = 思考型Provider()
     const runner = new AgentRunner()
@@ -143,6 +147,7 @@ describe('挂载口径（纯函数）：只挂给**最后一条**带工具调用
   it('★ 两轮工具回环：每一轮回传的都是**最新那一轮**的思维链（不是最早的）', async () => {
     const dir = await tempDir()
     process.env.HOME = join(dir, 'home')
+    process.env.USERPROFILE = join(dir, 'home')
     await writeFile(join(dir, 'seed.txt'), '内容\n')
     const 请求体: WireMessage[][] = []
     let call = 0
@@ -189,6 +194,7 @@ describe('挂载口径（纯函数）：只挂给**最后一条**带工具调用
     // 所以思维链必须落日志——**判据直接手写一份带思维链的日志**，再在它上面开一次新 run。
     const dir = await tempDir()
     process.env.HOME = join(dir, 'home')
+    process.env.USERPROFILE = join(dir, 'home')
     const logFile = join(dir, 'resume.jsonl')
     const 行 = [
       JSON.stringify({ $daluoFormat: 1 }),

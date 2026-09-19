@@ -228,3 +228,49 @@ plugin 可能整段重写消息）。三条边界写清楚：
 - **顺带更正一处误记**：这次失败落进 `tool/result` 时 `output` 是**对象** `{error: "…"}`，我一开始当
   「形态不一致」记下——查过是**既有设计**：`tool-dispatch.ts:254` 把非成功结果统一写成 `{error: message}`，
   而 schema 里 `tool/result.output` 就是 `z.unknown()`（`session/event/schema.ts:85`）。不是异常，撤回该疑问。
+
+## 演进：**上游把错误放在 200 的流里**（2026-09-19 用户实测「回复呢」驱动）
+
+**现场**：本地 codemaker（`http://127.0.0.1:15721`）对不支持的模型回 **HTTP 200**，错误藏在 SSE 帧里：
+
+```
+data: {"error":{"code":"upstream_http_error","message":"{…model is not supported…}"}}
+```
+
+改前流式解析只看 `choices[].delta` 与 `usage`，`error` 帧**不命中任何分支** ⇒ 文本停在空串
+⇒ `finishStream` 正常返回 ⇒ 会话里落一条 `content:[{type:'text',text:''}]` 的 assistant 消息
+⇒ 页面白屏、**无任何报错**（用户问「回复呢」）。同一端点**非流式**那条路会回真 400、错误如实报出——
+所以这是**流式独有的**静默失败。
+
+**两处修**（都在 `packages/core/src/llm/client.ts`，只动流式）：
+
+1. **识别流内错误帧**：`streamErrorOf(chunk)` 认两种形状（`{error:{code,message}}` 与 `{error:"…"}`），
+   命中即抛 `LlmStreamError`（新类，`retry.ts`）——带上游原话与 `code`，且**明确不可重试**
+   （「模型不支持」这种事实重试无用，别空转）。
+2. **兜底：一个有效帧都没收到 ⇒ 不当作「模型什么都没说」**：文本、思维链、工具调用、`finish_reason`、
+   `usage` **五样全空**才算「什么都没收到」，抛错。这条覆盖**其它没被认出的异常形状**
+   （网关的 `{"detail":…}`、`{"status":"error"}`…）——它们同样会一路静默到空回复。
+   阴性对照：只回思维链、没有正文是**合法**的，照常返回。
+
+**改前/改后对照**（真 codemaker，同一个不支持的模型）：改前 `{"reply":""}` + 日志落空 assistant；
+改后 `{"error":"LLM 流内错误：{…Model is 「 deepseek-chat 」…}"}`，**日志里不再有空 assistant**。
+
+**判据**（`packages/core/test/llm/streaming.test.ts` 新增 5 条）：200 + `{error:{code,message}}` ⇒ 抛
+`LlmStreamError` 且带原话与 code、且不可重试；字符串形状的 `error` 也认；空流兜底抛错；
+阴性对照（只有思维链 ⇒ 照常返回）；`streamErrorOf` 四形状 + 五个阴性样本。
+**变异（各 exit=1）**：①`streamErrorOf` 改成恒 `null` ⇒ 2 条红；②兜底条件改成 `if (false)` ⇒ 1 条红。
+
+### 同片多修的两处（都是被既有判据逼出来的）
+
+1. **`stream:true` 被忽略 ⇒ 退回按非流式解析**：有的网关不认 `stream`，照样回 200 + 普通 JSON。
+   改前一律当 SSE 读 ⇒ 无帧 ⇒ 静默空回复（本仓的假 provider 就长这样，而那条判据只断言 200、
+   不查内容，所以一直"绿"——是「全空就抛错」那条兜底把它照出来的）。
+   现在头说是 SSE 就增量读、头没说就**先看体像不像 SSE**（有没有 `data:` 行）：像就**用同一个解析器**
+   吃整段、不像才按 JSON 解析。**第一版只认头**，把一批「没设 SSE 头、体却是 SSE」的桩全判成非 SSE，
+   4 条既有判据当场翻红——所以判据落在「体」上。
+   两条入口共用**同一份帧处理**（抽了 `吃`），不复制第二份（复制出来的必然漂移）。
+2. **idle watchdog 必须是权威**：`reader.cancel()` 会把挂起中的 `read()` 以 `{done:true}` 解掉，
+   于是 `Promise.race([read, idle])` 有时让「流正常结束」赢过超时——那条路改前**静默返回空**
+   （判据"侥幸绿"），被兜底照出来后现形。现在用旗子钉死：超时触发后即使 read 先落地也抛 `LlmTimeoutError`。
+   **同片修正的一处桩**：那条 idle 判据原本手搓 `{ok,status,body}` 假 Response（**没有 `headers`**），
+   读 `content-type` 当场崩——桩要模仿它替代的那个 API，不能只补今天恰好用到的字段。

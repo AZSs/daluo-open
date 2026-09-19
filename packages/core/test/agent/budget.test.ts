@@ -124,9 +124,16 @@ afterEach(async () => {
   dirs.length = 0
 })
 
+/** 一次就收工的 LLM（不调工具、直接给文本）——用来量"这次运行到底有没有预算"，不跑循环。 */
+function oneShotLlm(): LlmClient {
+  const fetchMock = vi.fn(async () =>
+    new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+}
+
 /** 每次都要求调工具的 LLM（逼出工具循环）；toolCalls 有 id 递增以免与历史撞。 */
-function loopingLlm(): LlmClient {
-  let n = 0
+function loopingLlm(): LlmClient {  let n = 0
   const fetchMock = vi.fn(async () => {
     n += 1
     return new Response(JSON.stringify({
@@ -178,7 +185,12 @@ describe('runner 集成（真循环 + 预算）', () => {
     await decision.fiber.dispose()
   })
 
-  it('无预算 → 不截断、无 stopReason（行为与加预算前一致）', async () => {
+  /**
+   * **改名 + 加断言（R13，2026-09-19）**：这条原名「无预算 → 不截断、无 stopReason（行为与加预算前一致）」。
+   * 现在**缺省有预算**（`DEFAULT_SESSION_BUDGET`）⇒ 它不被截断的原因变了：是**3 轮就自然结束**、
+   * 够不着 200 轮，而不再是"没有预算"。名字与断言都跟着改，免得日后有人看着旧名字以为默认还是无界。
+   */
+  it('自然结束的循环不受预算影响（3 轮就完，够不着默认的 200 轮）；**缺省确有预算**（`turns` 有口径）', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     // 第 3 次起改回文本 → 自然结束（证明「循环不是被预算截断的」）
@@ -208,7 +220,34 @@ describe('runner 集成（真循环 + 预算）', () => {
     })
     expect(result.stopReason).toBeUndefined()
     expect(result.reply).toBe('干完了')
+    // `turns` **只在有预算时才有口径**（runner 返回处那句注释）⇒ 它能证明"缺省确实带上了预算"
+    expect(result.turns, '缺省不再是"无预算"').toBe(3)
     await decision.fiber.dispose()
+  })
+
+  /**
+   * R13：`budget` 三个取值的分界。**判据用 `turns` 有没有口径来分辨**——它是"这次运行到底有没有预算"
+   * 的可观测投影（runner 只在 `budgetState` 存在时才回它），所以不必真跑到 200 轮。
+   */
+  it("★ R13：`budget` 不给 / 'default' ⇒ 有预算；只有显式 'none' 才是无界", async () => {
+    const 跑一次 = async (budget?: 'default' | 'none') => {
+      const logFile = await tempLogFile()
+      const decision = new Context()
+      const result = await new AgentRunner().run({
+        prompt: '一句话',
+        sessionId: 's1',
+        logFile,
+        llm: oneShotLlm(),
+        decision,
+        tools: [],
+        ...(budget === undefined ? {} : { budget }),
+      })
+      await decision.fiber.dispose()
+      return result
+    }
+    expect((await 跑一次()).turns, '不写 budget ⇒ 带上默认预算（"忘了配"不再无界）').toBeDefined()
+    expect((await 跑一次('default')).turns, "写 'default' ⇒ 同上").toBeDefined()
+    expect((await 跑一次('none')).turns, "只有显式 'none' 才无界（`turns` 没口径）").toBeUndefined()
   })
 
   /**

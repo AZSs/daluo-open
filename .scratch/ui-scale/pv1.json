@@ -1,0 +1,1 @@
+{"name":"本地 codemaker","baseUrl":"http://127.0.0.1:15721","models":[{"name":"deepseek-flash","contextWindowTokens":"1000000"},{"name":"glm-5.3","contextWindowTokens":"128000"}]}

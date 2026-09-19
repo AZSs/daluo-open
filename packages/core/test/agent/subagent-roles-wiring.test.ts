@@ -1,0 +1,143 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import { SUBAGENTS_DIR } from '../../src/agent/async-agent.ts'
+import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+import type { SubagentRole } from '../../src/agent/tools/subagent.ts'
+
+/**
+ * 具名角色子代理（R9；spec/subagent-roles.md）——**装配层（runner）E2E**。
+ *
+ * 钉的是**真正被消费的那份数据**：①子代理发给模型的 `tools` 清单（= 角色的白名单）；
+ * ②子代理的系统提示里有 persona；③角色声明的 model 真的换了；④白名单外的工具在子代理里**真的调不动**。
+ * 「解析函数返回了什么」不算证据（本仓栽过：`escalate` 只进了 assembly.tools 而没进交出去的 tools）。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-roles-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+const 假工具 = (name: string): Tool => ({
+  name,
+  description: `${name} 工具`,
+  parameters: { type: 'object', properties: {} },
+  readOnly: true,
+  run: async () => ({ kind: 'success', output: `${name}-ok` }),
+})
+
+/** 预置响应序列 + **捕获每次请求体**（请求体里才有被消费的 tools / model / messages）。 */
+function 捕获Llm(responses: { content?: string | null; toolCalls?: LlmToolCall[] }[]) {
+  let n = 0
+  const 请求: { model?: string; tools?: { function?: { name?: string } }[]; messages?: { role?: string; content?: unknown }[] }[] = []
+  const fetchMock = vi.fn(async (_url: string, init?: { body?: unknown }) => {
+    if (typeof init?.body === 'string') 请求.push(JSON.parse(init.body))
+    const r = responses[Math.min(n, responses.length - 1)]!
+    n += 1
+    return new Response(JSON.stringify({
+      choices: [{
+        index: 0,
+        finish_reason: r.toolCalls ? 'tool_calls' : 'stop',
+        message: {
+          role: 'assistant',
+          content: r.content ?? null,
+          ...(r.toolCalls
+            ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) }
+            : {}),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'main-model' }, fetchMock as unknown as typeof fetch)
+  return { llm, 请求 }
+}
+
+const 角色: readonly SubagentRole[] = [
+  { name: 'log-forensics', persona: '你是日志取证者，只读日志，不写任何文件', tools: ['read_file'], model: 'forensics-model' },
+]
+
+/** 主代理派一个具名角色子代理；子代理先试图调白名单外的 write_file（应失败），再回报。 */
+async function 跑一轮(dir: string, roles: readonly SubagentRole[]) {
+  const { llm, 请求 } = 捕获Llm([
+    { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
+    { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: 'x.txt', content: 'y' }) }] },
+    { content: '我只读，不改文件' },
+    { content: '汇总完成' },
+  ])
+  const logFile = join(dir, 'main.jsonl')
+  const runner = new AgentRunner()
+  const result = await runner.run({
+    prompt: '派日志取证角色',
+    sessionId: 'main_1',
+    logFile,
+    llm,
+    decision: new Context(),
+    tools: [假工具('read_file'), 假工具('write_file'), 假工具('grep')], // 装配目录（三个都在）
+    enableSubagent: true,
+    subagentRoles: roles,
+    requireGoalCompletion: false,
+  })
+  return { result, 请求, logFile }
+}
+
+describe('R9 装配层：角色真的约束了子代理', () => {
+  it('★ 子代理发给模型的工具清单 = **角色白名单**（write_file/grep 都不在），persona 进系统提示，model 换成角色的', async () => {
+    const dir = await tempDir()
+    const { result, 请求, logFile } = await 跑一轮(dir, 角色)
+    expect(result.reply).toBe('汇总完成')
+
+    // 子代理那次请求：**第 2 次**（主 1 → 子 1 → 子 2 → 主 2）
+    const 子请求 = 请求[1]!
+    const 子工具名 = 子请求.tools?.map((t) => t.function?.name) ?? []
+    expect(子工具名, '角色白名单里的那个在').toContain('read_file')
+    expect(子工具名, '白名单外的**目录**工具一个都不给（write_file 是最要紧的那个）').not.toContain('write_file')
+    expect(子工具名, 'grep 不在白名单 ⇒ 也不给').not.toContain('grep')
+    // 基座脚手架（todo/plan/task_list/declare_unverifiable）**不受角色控制**——它们是"跑一个 agent"的
+    // 最小面，不是产品的可下发能力（spec/subagent-roles.md 决策 8）。这里**显式断言它们在**：
+    // 是文档化的行为，不是碰巧（写下来才叫边界，没写下来就是漏洞）。
+    expect(子工具名, '脚手架仍在（角色管的是装配目录）').toContain('task_list')
+    expect(子请求.model, '角色声明的 model 真的换了').toBe('forensics-model')
+    const 系统 = JSON.stringify(子请求.messages ?? [])
+    expect(系统, 'persona 进了子代理这次请求（extraSystem 走 contextNote，进的是随请求带的上下文）').toContain('你是日志取证者')
+    expect(JSON.stringify(请求[0]!.messages ?? []), '主代理那次**没有**角色 persona').not.toContain('你是日志取证者')
+    // 主代理那一次**不受影响**（还是主模型 + 装配目录里的三个都在）
+    expect(请求[0]!.model).toBe('main-model')
+    const 主工具名 = 请求[0]!.tools?.map((t) => t.function?.name) ?? []
+    for (const n of ['grep', 'read_file', 'write_file']) expect(主工具名, `主代理该有 ${n}`).toContain(n)
+
+    // ★ 白名单外的工具在子代理里**真的调不动**（不是"清单里没有"而已）
+    const 主log = await EventLog.restore(logFile)
+    const start = 主log.snapshot().find((e) => e.type === 'subagent/start')
+    const subId = (start as { subagentId: string }).subagentId
+    const 子log = await EventLog.restore(join(SUBAGENTS_DIR, `${subId}.jsonl`))
+    const 工具结果 = 子log.snapshot().filter((e) => e.type === 'tool/result').map((e) => JSON.stringify(e)).join('\n')
+    expect(工具结果, 'write_file 在子代理里是未注册工具').toContain('未注册工具')
+    expect(工具结果).toContain('write_file')
+  })
+
+  it('★ 角色没声明 model ⇒ 继承主代理的模型（决策：model 是可选的差异化，不是必填）', async () => {
+    const dir = await tempDir()
+    const { 请求 } = await 跑一轮(dir, [{ name: 'log-forensics', persona: '只读', tools: ['read_file'] }])
+    expect(请求[1]!.model, '没声明就继承').toBe('main-model')
+    const 名 = 请求[1]!.tools?.map((t) => t.function?.name) ?? []
+    expect(名).toContain('read_file')
+    expect(名, '白名单外的目录工具仍被挡（与 model 缺省无关）').not.toContain('write_file')
+  })
+
+  it('★ 装配期 fail loud：角色白名单里有目录里没有的工具 ⇒ 整轮起不来（不是悄悄少给）', async () => {
+    const dir = await tempDir()
+    await expect(跑一轮(dir, [{ name: 'x', persona: 'p', tools: ['不存在的工具'] }])).rejects.toThrow(/不存在的工具/)
+  })
+})

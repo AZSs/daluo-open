@@ -22,7 +22,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
   AgentRunner, assembleDecisionContext, createBuiltinCommandRegistry, mergeTools,
-  assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET,
+  assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET, compactBudgetForModel,
   EventLog,
   clampFontSize,
   loadSettingsSync,
@@ -31,18 +31,44 @@ import {
   normalizeSessionOrder,
   normalizeSendWhileBusy,
   normalizeTheme,
+  normalizeUiScale,
   searchSessions,
   sessionTitleOf,
   SETTING_UI_FONT_SIZE,
   SETTING_UI_GOAL_MODE,
   SETTING_UI_PROCESS_DISPLAY,
+  SETTING_UI_SCALE,
   SETTING_UI_SESSION_ORDER,
   SETTING_UI_SEND_WHILE_BUSY,
   SETTING_UI_THEME,
+  FileSystemSkillProvider,
+  RunRegistry,
+  SessionLabelError,
+  assertLabelsOk,
+  labelsOf,
+  setLabels,
+  SkillRegistry,
+  type RunHandle,
+  type SkillRoot,
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
 import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs, removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived } from '@daluo/core/internal'
+import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
+// R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
+export { DEFAULT_ERROR_CODE, ERROR_CODES, isErrorCode, withErrorCode, type ErrorCode } from './error-codes.ts'
+import { withErrorCode } from './error-codes.ts'
+import {
+  DEFAULT_STATIC_AUTH,
+  DEFAULT_STATIC_CACHE_CONTROL,
+  DEFAULT_STATIC_CSP,
+  MAX_STATIC_BYTES,
+  matchStaticMount,
+  mimeOf,
+  readStaticFile,
+  resolveStaticTarget,
+  type StaticMount,
+} from './static.ts'
 import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
@@ -57,13 +83,14 @@ import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessi
 import { fileErrorStatus, listWorkspace, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
 import { backgroundRegistry } from '@daluo/core/internal'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
-import { activeProvider, configFilePath, loadUserConfig, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
+import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
 import {
   listChildDirs,
   pickerRoots,
   projectNameOf,
   realpathOrUndefined,
   resolvePickableDir,
+  switchableRoots,
 } from './project.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
@@ -93,16 +120,23 @@ import {
   evaluateTrust,
   newLaunchToken,
   parseCookies,
+  sameToken,
   signSession,
   verifySession,
 } from './trust.ts'
+import { decideAuth, defaultVerifier, type Principal, type RequestVerifier, type Verified } from './auth.ts'
 
 // 传输原语作为**包面**导出：CLI 的 `daluo serve` 要 `resolveServeHost`、嵌入方要自己挂载体时
 // 要 `evaluateTrust`/cookie 原语——它们是 spec/web-transport.md 的公开判据，不是内部细节。
 export * from './trust.ts'
 
-/** 请求体上限（本机服务的硬化：防一个本机进程用超大 body 把内存吃满）。 */
-const MAX_BODY_BYTES = 1024 * 1024
+/**
+ * 请求体上限（本机服务的硬化：防一个本机进程用超大 body 把内存吃满）。
+ * **R4 起不再是本文件的常量**——它成了三级优先级的**末级兜底**
+ * （路由 `maxBodyBytes` > 装配方 `DaluoServerOptions.maxBodyBytes` > `DEFAULT_MAX_BODY_BYTES`），
+ * 解析在 `routes.ts` 的 `resolveMaxBodyBytes`（纯函数），消费方只有两个：
+ * node:http 适配器（读 body **之前**问 `handle.maxBodyBytesFor`）与处理器（`ctx.maxBodyBytes`）。
+ */
 
 export interface ChatRequest {
   prompt: string
@@ -110,6 +144,16 @@ export interface ChatRequest {
   stream?: boolean
   sessionId?: string
   logFile?: string
+  /**
+   * **这次 run 的关联标签**（R14；spec/run-registry.md「R14」节）：产品在"记录 42"这个按钮上触发 run，
+   * 当下就知道它属于哪条业务实体，随请求给出最直接（清单 R14 那句 `RunInput.metadata`）。
+   *
+   * - 与**会话标签**（R25 的 `session/labels`）**共用一套词汇与上限**（`assertLabelsOk`：32/64/256），
+   *   形状不合法回 400；**不新开第二套"run 专属元数据"概念**（同一 notion 的两个存放点）。
+   * - **不给**（`undefined`）⇒ 快照开跑那一刻的会话标签（会话本身就是信封，R25）；
+   *   **给空对象**（`{}`）⇒ 显式清空、**不继承**——两种"空"必须分得开，否则产品没法起一条与实体无关的 run。
+   */
+  meta?: Record<string, string>
 }
 
 /** `/answer` 的请求体（spec/ask-channel.md 决策 3）：对一条 `ask/requested` 作答。 */
@@ -202,6 +246,86 @@ export interface DaluoServerOptions {
   launchToken?: string
   /** 会话 cookie 有效期（缺省 12h）。 */
   sessionTtlMs?: number
+  /**
+   * **静态资源挂载**（spec/web-static.md；R2）。装配方声明「哪个 URL 前缀对应磁盘上哪个目录」，
+   * 基座负责按 URL 取文件、管 MIME 与 CSP、跑 SPA fallback。缺省空数组 = 一个静态面都不开。
+   *
+   * 谁占 `/` 由这份数组决定（产品 SPA 想要 `/` 就挂 `/`）——基座不替装配方做路径归属的优先级魔法；
+   * 内建 UI 那条 `/` 是**路由表里的端点**，要让位得由装配方自己从表里去掉（本片不动那条默认行为）。
+   */
+  staticMounts?: readonly StaticMount[]
+  /**
+   * 是否注册**内建 UI** 那两条端点（`GET /` 与 `GET /ui.js`）；缺省 `true`。
+   *
+   * **这是「谁占 `/` 由装配方定」的开关**（R2 的附带要求）：产品的 SPA 要占根，就传 `false`——
+   * 那两条从路由表里摘掉，`/` 归静态挂载。做成显式开关而不是"看见挂了 `/` 就自动让位"，
+   * 是因为静默让位会让「内建 UI 突然不见了」变成一件要靠猜的事。
+   */
+  ui?: boolean
+  /**
+   * **装配方注入的路由**（R1 的核心承诺；spec/web-routing.md 破坏性变更第 3 条）。
+   *
+   * 没有这个口子的话，R1 只把**基座内部**那 58 条分支改成了声明式——**产品仍然加不了一个端点**，
+   * 还得自己写 fetch wrapper 包在基座前面（那正是 R1 存在的理由）。
+   *
+   * **与内建同形时注入的赢**（同名同方法、或同具体度）：装配方是"最后说话的人"，
+   * 而"把内建那条换掉"是合法需求（产品的 `/settings` 不该被基座的接住）。顺序写死在建表前，
+   * 且 `handle.routes` 能看到真实匹配顺序——覆盖是**可见的**，不是静默的。
+   */
+  routes?: readonly RouteDef[]
+  /**
+   * **请求体上限的全局缺省**（R4；`spec/web-transport.md` §7）。缺省 = `DEFAULT_MAX_BODY_BYTES`
+   * （1 MiB，与改动前逐字相同 ⇒ 不配它行为**逐字不变**）。
+   *
+   * 优先级：**路由 `RouteDef.maxBodyBytes` > 这个 > 内建缺省**。
+   * 两类用途分清楚：①"整个部署都该更宽/更严"（内网归档服务）用这个；②"**某一条上传**要 5MB"用路由级
+   * ——`spec/attachments.md` 决策 1 说过「给上传开一个更大的口子等于在传输硬化上开洞」，
+   * 所以单条上传的放大必须落在那条路由的声明上，不是把全局撑大。
+   * 不是正整数 ⇒ **装配期抛**（fail loud）。
+   */
+  maxBodyBytes?: number
+  /**
+   * **具名角色子代理**（R9；`spec/subagent-roles.md`）：产品声明它的角色（persona + 工具白名单 +
+   * 可选 model），HTTP 会话里模型**只能按名选**，改不了角色的内容。
+   *
+   * - **缺省不声明 = 现状逐字不变**（模型仍可用 `subagent` 的 `tools` 参数自己限定子代理工具面）。
+   * - 白名单里的名字必须在这个装配方的工具集里存在，否则**该轮装配就抛**（fail loud，
+   *   不是"悄悄少给一个工具"）——所以这条选项写错会在第一次请求就报出来。
+   */
+  subagentRoles?: readonly import('@daluo/core').SubagentRole[]
+  /**
+   * **技能接缝（R15）**：`runner.run` 早就收 `input.skills`，但**服务端此前一个技能都不传**
+   * （这条路全文没有 `skills` 这个词）⇒ HTTP 会话里 `skillCandidates = []`、**技能工具压根不注册**。
+   * 两个口子，语义如下（spec/skills-portability.md）：
+   * - `skillRoots`：便利缝——额外发现根，**排在四个默认根之前**（产品仓里的技能同名时优先）。
+   * - `skills`：整条接管（来源不止文件系统时：远程/打包/MCP）。
+   * 两个都给 ⇒ **`skills` 赢**，并且装配期 warn 一句（不静默）。
+   * **缺省什么都不传 = 现状**（HTTP 会话依然没有技能）——不去偷偷扫用户的 home：
+   * 那会让"会话里突然冒出一堆技能"变成没人能解释的事。
+   */
+  skills?: SkillRegistry
+  skillRoots?: readonly SkillRoot[]
+  /**
+   * **额外只读可及根（R16）**：这些目录里的文件**读得到**（含 bash 把其中的脚本当程序跑），
+   * **但写仍然拒**。装配时会自动并入 `skillRoots` 的目录——技能根与策略根是同一份事实，
+   * 分两处写必然漂（spec/skills-portability.md）。
+   */
+  readOnlyRoots?: readonly string[]
+  /**
+   * **认证通道（R6 后半；spec/auth-principal.md）**：给定请求回「你是谁 + 走哪条通道」，
+   * 认不出回 `undefined`（抛异常也按认不出处理 ⇒ 401，不是 500）。
+   *
+   * 缺省 = 本机 launch token 那个验证器（cookie 走签名+有效期、bearer 走常量时间比较），
+   * 身份是 `{ id: 'local', roles: ['owner'] }`——**与 R1/R6 落的现状逐字等价**。
+   * 产品接自己的 OIDC/JWT 会话就传这个：路由上声明的四档与 `roles` 会照常作用在它认出来的身份上。
+   */
+  verifier?: RequestVerifier
+  /**
+   * 内建 UI 页面的 CSP（缺省 = `DEFAULT_STATIC_CSP`，与本次改动前的字面量**逐字相同**）。
+   * R2 要的「可配 CSP」对基座自己的页面同样成立——否则产品想放宽 `img-src https:` 还得改基座源码。
+   * 注意 `/ui.js` **不跟着放宽**：它对 JS 响应本来就基本无效，留着严格那一版没成本。
+   */
+  uiCsp?: string
 }
 
 /** 载体 seam 的句柄（spec/web-transport.md §4）。 */
@@ -209,12 +333,41 @@ export interface DaluoFetchHandle {
   fetch(request: Request): Promise<Response>
   /** 本进程 launch token：bin 打印给本机用户；测试据它走一次 `/auth`。 */
   launchToken: string
+  /**
+   * **真实匹配顺序的只读视图**（内建 + 装配方注入，按优先级排好）——诊断/自审用。
+   * R1 的核心承诺是"加端点不必改核心文件"，这一项是它的**可自审性**：装配方能看到自己那条
+   * 有没有被谁挡住、覆盖有没有生效。
+   */
+  routes: readonly RouteDef[]
+  /**
+   * **run 注册表**（R10）：装配方直接查/验它——诊断、自测、"这条记录的任务在跑吗/结果怎样"。
+   * 与 HTTP 的 `/runs` 是**同一份事实**（端点只是它的一个只读投影）。
+   */
+  runs: RunRegistry
+  /**
+   * **这条 (方法, 路径) 的请求体上限**（R4；`spec/web-transport.md` §7）。
+   *
+   * 为什么要有它：body 是在**派发（含路由匹配）之前**读进来的，所以 node:http 适配器必须能自己问出
+   * "这条请求的上限是多少"，否则路由级 `maxBodyBytes` 形同虚设（请求在进到处理器之前就被兜底值掐了）。
+   * 它走的是**同一张路由表**（`endpointRoutes.match`）——不复制匹配逻辑，就不会有第二条匹配规则。
+   */
+  maxBodyBytesFor(method: string, pathname: string): number
   /** 释放长连接资源（LSP/MCP/派生索引）——与 server.close 同源，可单独调。 */
   close(): Promise<void>
 }
 
+/**
+ * **JSON 响应的唯一漏斗**（R3；spec/web-errors.md）：`status >= 400` 时经 `withErrorCode` 补 `code`
+ * ——能由状态码推出的（400/401/403/404/405/409/413/415/500/501）不必每条手写，于是**不会漂移**
+ * （改前实测：202 处错误响应里 36 处没有 code）。要更具体的码就在 payload 里显式写（`busy` 之于 409）。
+ *
+ * 抛出的三种情形（码不在词表 / 状态码没缺省码又没给 / 体不是对象）都会落进派发层的 `try`
+ * ⇒ 最坏是一条带 `code: 'internal'` 的 500，而不是空 body。
+ *
+ * 注入路由（`RouteDef.run` 返回的 `Response`）**不经过这里**——产品自己的信封是它自己的事（决策 1）。
+ */
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify(withErrorCode(status, body)), {
     status,
     headers: { 'content-type': 'application/json', ...headers },
   })
@@ -430,7 +583,7 @@ async function ensureActiveRootRegistered(root: string, configDir: string): Prom
  *   别把"别的根没在跑"写成事实（那是"不知道"）。
  * 两者都**缺项不写**（不是 false 占位——没这条信息就干脆没有这个键）。
  */
-interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true }
+interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>> }
 
 /** 取某个根的手工顺序（设置里 `ui.sessionOrder` 的 [root]；没有就是空表 ⇒ 全按 mtime）。 */
 function orderOfRoot(settings: { values: Record<string, unknown> }, root: string): string[] {
@@ -470,6 +623,7 @@ async function sessionSummaries(
         ...(title === undefined ? {} : { title }),
         lastActiveMs,
         archived: log.state.archived === true,
+        ...(Object.keys(labelsOf(log.snapshot())).length > 0 ? { labels: labelsOf(log.snapshot()) } : {}),
         // 在等你拍板：**从日志判**（requested − answered），任何根都准
         ...(log.state.asks.pending.length > 0 ? { waiting: true as const } : {}),
         ...(runningOf !== undefined && runningOf(file) ? { running: true as const } : {}),
@@ -493,11 +647,7 @@ async function sessionSummaries(
 }
 
 
-/** 常量时间比较两个 token（长度不同直接 false——长度不是秘密）。 */
-function sameToken(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
-}
+/** 常量时间比较两个 token —— 已提到 `trust.ts`（`auth.ts` 的默认验证器也要用），此处保留导入方引用。 */
 
 export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   /**
@@ -561,6 +711,21 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     if (p === undefined) return
     llmRef = llmRef.withConfig({ baseUrl: p.baseUrl, ...(p.apiKey !== undefined ? { apiKey: p.apiKey } : {}) })
   }
+  /**
+   * 用户配置里当前那条提供方（**带 `models` 清单**）——每模型窗口要用它（决策 64）。
+   *
+   * **为什么现读而不是缓存**：装配时读一次的文件很小（几 KB），相对一次 LLM 调用可以忽略；
+   * 换来的是**不会有过期缓存**（用户在界面改完清单，下一次请求就该按新窗口算——
+   * 「改完立刻生效」是与 `llmRef` 同一条纪律，而缓存最容易在这里失守）。
+   * 读不到就当没有（窗口回落到 `compact`）：配置坏了不该让 run 起不来。
+   */
+  const activeProviderCfg = async (): Promise<ReturnType<typeof activeProvider>> => {
+    try {
+      return activeProvider(await loadUserConfig(configFilePath(opts.configHome ?? userConfigDir(process.env))))
+    } catch {
+      return undefined
+    }
+  }
   const guardianLlm = guardian === false ? undefined : guardian === true ? opts.llm : guardian
   const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）
   const launchToken = opts.launchToken ?? newLaunchToken()
@@ -616,13 +781,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    */
   const runningLogs = new Map<string, EventLog>()
   /**
-   * 正在跑的 run 的中断控制器（键同 `runningLogs`/`channels`：会话文件）。
-   * **signal 每 run 换新**（同 CLI `InterruptController` 的契约）：AbortSignal 一旦 aborted 永不复位，
-   * 跨 run 复用会让下一次 run 一开始就是 aborted、直接空跑（那是"点了停止之后再也跑不动"）。
+   * **run 注册表**（R10；spec/run-registry.md）：此前这里是两个**内部 Map**——`runningAborts`
+   * （中断控制器）与 `channels`（应答通道），外部拿不到；`GET /running` 只答「这个会话在不在跑」一个布尔；
+   * `/interrupt` 与它还是**两张表各查各的**。现在统一投影自注册表：
+   * `/runs`、`/runs/:id`、`POST /runs/:id/cancel`，以及既有的 `/running`、`/interrupt`、
+   * 会话摘要里的 `running` 位——**一份事实，多处只读**。
+   *
+   * **每实例一个**（不是进程单例）：一个进程里两个 server（测试里遍地都是）不该互相看见对方的 run。
+   * `handle.runs` 把它暴露给装配方（诊断/自审/直接查）。
    */
-  const runningAborts = new Map<string, AbortController>()
+  const runs = new RunRegistry()
   /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
-  const runningOf: SessionRunningOf = (file) => runningAborts.has(file)
+  const runningOf: SessionRunningOf = (file) => runs.list({ status: 'running' }).some((r) => r.logFile === file)
   const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
   /** 终端会话表（spec/web-terminal.md）：一个浏览器面板一枚持久 shell；服务关闭时全部收掉。 */
   const terminals = new TerminalRegistry()
@@ -661,14 +831,69 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   }
 
   /**
+   * 逐提供方探目录，回**分组的**模型目录（spec/session-model.md 演进节，对齐 dsh 的 `buildModelCatalog`）。
+   *
+   * **为什么要分组、为什么要隔离失败**（2026-09-19 用户实测驱动）：
+   * 改前 `/models` 只探**当前那一条**连接、把结果摊成一张平表；某条探不通时整张表就只剩「当前模型」一项
+   * ——用户看到的是一个**只有一项的下拉**，完全分不清是「坏了」还是「只有这一个」。
+   * dsh 的做法是逐 provider 建、**单个 provider 的失败被隔离**（原话：*successful non-empty provider
+   * groups and isolated provider failures*）。这里照做：每组带自己的 `failure`，
+   * **一条探不通不影响别家的清单**；当前在用的那组标 `active` 并排最前。
+   */
+  async function modelCatalog(
+    user: Awaited<ReturnType<typeof loadUserConfig>>,
+    known: readonly string[],
+  ): Promise<{ groups: { id: string; name: string; baseUrl: string; active: boolean; models: { name: string; contextWindowTokens: string }[]; declaredCount: number; probedCount: number; failure?: string }[] }> {
+    const 用的 = activeProvider(user)
+    // 候选 = 用户配置里**启用**的提供方；一条都没有就退化成「当前连接」单组（与改前行为一致）
+    const 候选 = (user.providers ?? []).filter((p) => p.enabled !== false)
+    const 条目 = 候选.length > 0
+      ? 候选.map((p) => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, apiKey: p.apiKey, models: p.models ?? [], active: p.id === 用的?.id }))
+      : [{ id: 'running', name: providerNameOf(llmRef.baseUrl), baseUrl: llmRef.baseUrl, apiKey: undefined, models: [] as { name: string; enabled?: boolean; contextWindowTokens?: string }[], active: true }]
+    const groups = await Promise.all(条目.map(async (g) => {
+      let 探到的: string[] = []
+      let failure: string | undefined
+      try {
+        // 用**那一条自己的**连接参数探（withConfig 只换连接，复用 fetch/超时/重试）
+        探到的 = await llmRef.withConfig({ baseUrl: g.baseUrl, ...(g.apiKey !== undefined ? { apiKey: g.apiKey } : {}) }).listModels()
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error)
+      }
+      const 声明 = g.models.filter((m) => m.enabled !== false).map((m) => m.name)
+      // 声明序在前（用户自己排的），探到的其余按字典序——**不打乱用户的顺序**（决策 64）
+      const rest = [...new Set([...探到的, ...known])].filter((m) => !声明.includes(m)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      return {
+        id: g.id,
+        name: g.name,
+        baseUrl: g.baseUrl,
+        active: g.active,
+        // 声明的带窗口（UI 画徽章），探到的没有窗口信息 ⇒ 空串
+        models: [
+          ...g.models.filter((m) => m.enabled !== false).map((m) => ({ name: m.name, contextWindowTokens: m.contextWindowTokens ?? '' })),
+          ...rest.map((name) => ({ name, contextWindowTokens: '' })),
+        ],
+        declaredCount: 声明.length,
+        probedCount: 探到的.length,
+        ...(failure === undefined ? {} : { failure }),
+      }
+    }))
+    // 当前在用的那组排最前（用户看的就是它）
+    groups.sort((a, b) => Number(b.active) - Number(a.active))
+    return { groups }
+  }
+
+  /**
    * 取（或建）当前活动根的决策点装配。`probe` 是后置诊断的接缝——只有第一次建的时候才用得上；
    * 根不变时后续请求拿到的是同一份（含同一个插件行注册表）。
    */
-  async function decisionFor(probe: DiagnosticsProbeFn | undefined): Promise<DecisionAssembly> {
+  async function decisionFor(probe: DiagnosticsProbeFn | undefined, builtinTools: readonly Tool[]): Promise<DecisionAssembly> {
     if (decisionAssembly !== undefined && decisionRoot === activeRoot) return decisionAssembly
     decisionRoot = activeRoot
     decisionAssembly = assembleDecisionContext({
       cwd: activeRoot,
+      // R24：内置工具表交进来——合并（内置 + 插件）在 core 里做一次，载体不再自己 mergeTools。
+      // 与"按根缓存"不冲突：内置工具是装配级常量，换根时这份缓存一起换。
+      builtinTools,
       env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
       policy: {
         ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
@@ -678,6 +903,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         //（在跑的那一轮不打断——它的档在 /chat 开头已经定下）。没有会话档就落到启动环境那一档。
         getProfile: () => effectiveProfile ?? opts.profile ?? 'danger-full',
         ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
+        // **技能目录自动进只读白名单**（R16）：技能根与策略根是同一份事实——分两处写必然漂，
+        // 所以在这里并入，产品只写一次 `skillRoots`。显式给的 `readOnlyRoots` 与技能根合并（去重）。
+        ...(只读可及根().length > 0 ? { readOnlyRoots: 只读可及根() } : {}),
       },
       ...(guardianLlm ? { guardianLlm } : {}),
       ...((opts.afterEditDiag ?? probe) ? { afterEditDiag: opts.afterEditDiag ?? probe } : {}),
@@ -711,38 +939,124 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     }
   }
 
-  const handle = async (request: Request): Promise<Response> => {
-    const url = new URL(request.url)
-    const method = request.method
-    /** 读一个 JSON 对象体（空体 = `{}`；非对象/坏 JSON = null ⇒ 400）。多个 POST 端点共用。 */
-    const readJsonObject = async (req: Request): Promise<Record<string, unknown> | null> => {
-      const raw = await req.text()
-      if (raw.trim() === '') return {}
-      try {
-        const parsed: unknown = JSON.parse(raw)
-        return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
-      } catch {
-        return null
-      }
-    }
+  /** 读一个 JSON 对象体（空体 = `{}`；非对象/坏 JSON = null ⇒ 400）。多个 POST 端点共用。 */
+  const readJsonObject = async (req: Request): Promise<Record<string, unknown> | null> => {
+    const raw = await req.text()
+    if (raw.trim() === '') return {}
     try {
-      // 关一：信任围栏（每个请求都过；spec/web-transport.md §2）
-      const trust = evaluateTrust({
-        // 只用 header，**不从 URL 兜底**（2026-09-15 独立自审证伪的旧实现：兜底会把「缺 Host」
-        // 变成 loopback 而永远放行——spec §2「缺 Host 直接拒」曾因此不可达）。
-        // 载体约定：调用方必须给出 authority（HTTP 适配器传 Host header；自定义载体自行决定）。
-        host: request.headers.get('host') ?? undefined,
-        origin: request.headers.get('origin') ?? undefined,
-        secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
-      })
-      if (!trust.ok) return json(trust.status, { error: trust.reason })
+      const parsed: unknown = JSON.parse(raw)
+      return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }
+  /** 静态挂载（spec/web-static.md）：缺省一个都不开；装配方传进来。 */
+  const staticMounts: readonly StaticMount[] = opts.staticMounts ?? []
+  /** 内建 UI 是否注册（缺省开；`ui: false` = 把 `/` 让给产品的 SPA）。 */
+  const uiEnabled = opts.ui !== false
+  /**
+   * **认证通道**（R5 + R6 后半）：缺省 = 本机 launch token 那个验证器（与现状逐字等价）。
+   * 装配方传自己的就整条换掉——四档声明与 `roles` 照常作用在它认出来的身份上。
+   */
+  const verifier: RequestVerifier = opts.verifier ?? defaultVerifier({ launchToken, now: () => Date.now() })
+  /** 内建 UI 页面的 CSP：缺省与本次改动前的字面量逐字相同（`DEFAULT_STATIC_CSP`）。 */
+  const uiCsp = opts.uiCsp ?? DEFAULT_STATIC_CSP
 
-      // 存活探针（免认证，但仍过围栏；只回答 {ok:true}）
-      if (method === 'GET' && url.pathname === '/health') return json(200, { ok: true })
+  /**
+   * **只读可及根（R16）**：显式 `readOnlyRoots` + `skillRoots` 的目录，去重。
+   * 技能根自动并进来是需求原话「技能目录自动进入可读/可执行白名单」——产品配一次就够。
+   */
+  const 只读可及根 = (): string[] => [
+    ...new Set([...(opts.readOnlyRoots ?? []), ...(opts.skillRoots ?? []).map((r) => r.dir)]),
+  ]
 
-      // 关二：用 launch token 换会话 cookie（唯一免认证的端点）
-      // 两种入口：POST { token }（程序调）与 GET /auth?token=…（**浏览器启动链接**，种 cookie 后跳回首页）
-      if (url.pathname === '/auth' && (method === 'POST' || method === 'GET')) {
+  /**
+   * **技能注册表（R15）**：`skills` 整条接管优先；否则由 `skillRoots` 建一个文件系统 provider。
+   * 缺省（都不给）⇒ `undefined`，run 里不传 `skills` ⇒ 与改动前逐字相同。
+   *
+   * **"两个都给了"在装配期就 warn**（不放在 buildSkills 里）：那是**配置错误**，要在一启动就看得见，
+   * 而不是等第一次会话才在日志里冒出来。
+   */
+  if (opts.skills !== undefined && (opts.skillRoots?.length ?? 0) > 0) {
+    console.warn('[daluo] skills 与 skillRoots 同时给了：用 skills（整条接管优先于加根）')
+  }
+  const buildSkills = (): SkillRegistry | undefined => {
+    if (opts.skills !== undefined) return opts.skills
+    if ((opts.skillRoots?.length ?? 0) === 0) return undefined
+    const 注册表 = new SkillRegistry()
+    // 每 run 新建：根要跟着**当前工作区**走（见 /chat 那处的注释）。configHome 注入进 provider，
+    // 否则测试会去扫**用户真实**的 `<home>/.config/daluo/skills`（同 configDir 那条先例）。
+    注册表.registerProvider(
+      new FileSystemSkillProvider({
+        cwd: activeRoot,
+        ...(opts.configHome !== undefined ? { configHome: opts.configHome } : {}),
+        extraRoots: opts.skillRoots,
+      }),
+    )
+    return 注册表
+  }
+
+  /**
+   * **静态响应**（spec/web-static.md）：解析 → 读 → 带头回。四种结果各自的码是**分档**的：
+   * `400` = 客户端给的路径形状不对（畸形编码 / `..` / 反斜杠 / 冒号，可自查）；
+   * `404` = 门过了但没这个文件（**含"软链指向外面"**——不告诉探测者这里有个指向外面的软链）；
+   * `413` = 文件超过静态上限；`500` = 挂载本身配坏了（相对路径 / 目录不存在）——那是运维要看的，
+   * 不该伪装成用户的 404。
+   *
+   * 两个头是**必须**的：`nosniff`（不给浏览器"按内容猜类型"的余地）与 `content-security-policy`
+   * （缺省与内建 UI 逐字相同，装配方按挂载覆盖）。404 的正文**不含磁盘路径**（只回 URL），
+   * 与文件读面同一条纪律：别把服务器目录结构告诉调用方。
+   */
+  const serveStatic = async (mount: StaticMount, subPath: string, method: string, pathname: string): Promise<Response> => {
+    const 解 = await resolveStaticTarget(mount, subPath)
+    if (!解.ok) {
+      if (解.status === 500) return json(500, { error: 解.原因, code: 'internal' })
+      if (解.status === 400) return json(400, { error: `静态路径不合法：${解.原因}`, code: 'bad-request' })
+      return json(404, { error: `not found: ${method} ${pathname}`, code: 'not-found' })
+    }
+    const 读 = await readStaticFile(解.hit.file, mount.maxBytes)
+    if (!读.ok) {
+      if (读.原因 === 'too-large') {
+        const 上限 = mount.maxBytes ?? MAX_STATIC_BYTES
+        return json(413, { error: `文件超过静态上限 ${上限} 字节`, code: 'payload-too-large' })
+      }
+      return json(404, { error: `not found: ${method} ${pathname}`, code: 'not-found' })
+    }
+    return new Response(method === 'HEAD' ? null : 读.bytes, {
+      status: 200,
+      headers: {
+        'content-type': mimeOf(解.hit.file),
+        'content-security-policy': mount.csp ?? DEFAULT_STATIC_CSP,
+        'cache-control': mount.cacheControl ?? DEFAULT_STATIC_CACHE_CONTROL,
+        'x-content-type-options': 'nosniff',
+        'content-length': String(读.bytes.byteLength),
+      },
+    })
+  }
+  /**
+   * **端点表**（spec/web-routing.md；R1 声明式路由 + R6 路由级 auth）。
+   *
+   * 迁移策略（用户口径「**去除硬编码、不采取兼容模式**」）：把原来的 `if (method === … && url.pathname === …)`
+   * **逐组搬进这张表，搬完即删那一组的 if**——同一端点任何时刻只有一条路。表尾那段"尚未迁移"的
+   * if 链会逐组缩短直到归零（两道结构闸钉住：`url.pathname ===` 计数归零 + 本表条数 = 迁移前分支数）。
+   *
+   * 处理器体**逐字保留**（含它们闭包到的变量——本表建在 `createDaluoFetch` 里，与原来的 if 同一个作用域），
+   * 只把 `url`/`method` 换成从 `ctx` 取——改体是另一件事，混在一起没法审。
+   */
+  const 端点定义: RouteDef[] = [
+    {
+      method: 'GET',
+      path: '/health',
+      auth: 'public', // 存活探针：免认证，但仍过信任围栏（围栏在派发之前）
+      run: () => json(200, { ok: true }),
+    },
+    {
+      // `/auth` 一个路径两种方法（POST {token} 程序调 / GET ?token= 浏览器启动链接）⇒ `ANY` + 体内分流
+      method: 'ANY',
+      path: '/auth',
+      auth: 'public', // 换 cookie 的入口本身当然要免认证
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         let token: unknown
         if (method === 'GET') {
           token = url.searchParams.get('token') ?? undefined
@@ -765,26 +1079,29 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return new Response(null, { status: 302, headers: { location: '/', ...setCookie } })
         }
         return json(200, { ok: true }, setCookie)
-      }
-
-      // 其余端点一律要求有效会话 cookie
-      const cookies = parseCookies(request.headers.get('cookie') ?? undefined)
-      if (!verifySession(launchToken, cookies[SESSION_COOKIE], Date.now())) {
-        return json(401, { error: '未授权：先 POST /auth { token }（token 见启动行）换 cookie' })
-      }
-
-      // 跑一次 agent 会话
-      if (method === 'POST' && url.pathname === '/chat') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/chat',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
+        // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
+        let 本run: RunHandle | undefined
         // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
         // 不再"每请求建一份、finally 收一份"——收了会把插件与服务一起收掉。
         try {
           const raw = await request.text()
           // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
           // seam 路径曾因此放行 ~3–4MB）。适配器侧同口径，两处 413 文案一致。
-          if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
-            return json(413, { error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` })
+          if (Buffer.byteLength(raw, 'utf8') > ctx.maxBodyBytes) {
+            return json(413, { error: `请求体超过 ${ctx.maxBodyBytes} 字节上限（R4：这条路由的上限）` })
           }
           let body: unknown
           try {
@@ -795,6 +1112,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const chat = (typeof body === 'object' && body !== null ? body : {}) as Partial<ChatRequest>
           if (typeof chat.prompt !== 'string' || chat.prompt.trim() === '') {
             return json(400, { error: '缺 prompt（非空字符串）' })
+          }
+          // R14：`meta` 的形状与会话标签**同一套口径**（决策 5）——先给人话，再交给 `assertLabelsOk` 的
+          // 上限（32 条 / 键 64 / 值 256）。**不做宽容转换**：值不是字符串就 400，不 `String(v)` 吞下去。
+          if (chat.meta !== undefined) {
+            if (typeof chat.meta !== 'object' || chat.meta === null || Array.isArray(chat.meta)) {
+              return json(400, { error: 'meta 要是对象（字符串字典）', code: 'bad-request' })
+            }
+            for (const [k, v] of Object.entries(chat.meta)) {
+              if (typeof v !== 'string') return json(400, { error: `meta 值必须是字符串：${k}`, code: 'bad-request' })
+            }
+            try {
+              assertLabelsOk(chat.meta)
+            } catch (error) {
+              if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
+              throw error
+            }
           }
           streamed = chat.stream === true
           const ts = Date.now()
@@ -813,23 +1146,55 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 会话内权限档（spec/policy.md 决策 9）：**按这个请求的日志**取（fold 的 profile），
           // 没有就落回启动环境那一档。放在这里是因为"谁在跑决定用哪档"，
           // 而不是进程里某个全局状态（与 llmRef 同款的用时才读）。
+          // R14：顺手在这一趟里取**开跑那一刻的会话标签**（`labelsOf` 是独立投影，不碰 fold）——
+          // run 的 meta 缺省快照它。多读一次日志只为取标签是不必要的 IO，两者共用这一次 restore。
+          let 会话标签: Readonly<Record<string, string>> = {}
           try {
-            effectiveProfile = (await EventLog.restore(logFile, { onTruncated: () => undefined })).state.profile
+            const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
+            effectiveProfile = 恢复.state.profile
+            会话标签 = labelsOf(恢复.snapshot())
           } catch {
             effectiveProfile = undefined // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
           }
           const { tools, memory, probe } = await buildTools()
+          /**
+           * **技能（R15）**：每 run 建一次，因为发现根要跟着**当前工作区**（`activeRoot`）走——
+           * provider 的根在构造时就定死（`fs-provider.ts` 的构造函数），装配时建一次的话，
+           * 用户切了工作区技能还留在旧根上（那是"技能忽然没更新"最难查的一类）。
+           * 构造只是记几个字符串 + 一个空 Map，不碰 IO；真正的扫描在 `list()`（懒）。
+           */
+          const runSkills = buildSkills()
           // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——页面侧注册表
           // → 用户插件 → 内置 policy/guardian/after-edit-diag（顺序即语义）。按根缓存，见决策点装配声明。
-          const plugins = await decisionFor(probe)
+          const plugins = await decisionFor(probe, tools)
           const decision = plugins.ctx
-          // 工具面 = 内置 + 插件（spec/plugin-tools.md 决策 4）：撞名抛错，不静默覆盖
-          const allTools = mergeTools(tools, plugins.tools)
+          // 工具面：**已经是内置 + 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
+          const allTools = plugins.tools
           const { model: chosenModel } = await modelFor(logFile)
-          // 中断控制器（spec/web-ui.md 决策 13）：`POST /interrupt` 按会话文件找它；每 run 新对象
-          const abort = new AbortController()
+          /**
+           * **每模型窗口真的驱动压缩**（spec/web-ui.md 决策 64）：这里是「知道会话最后用哪个模型」的
+           * 唯一一处（`chosenModel`），窗口又是模型属性——所以这一轮的压缩预算在这里按它算。
+           *
+           * 改前：`compact` 在**服务进程装配时**算一次就定死了（`serveCompactBudget`），于是两个后果——
+           * ①界面里改窗口要重启才生效；②同一端点下 1M 与 128k 两个模型共用提供方那一个数
+           * （按 128k 压一个 1M 窗口的模型 = 每轮白压；反过来 = 撞 400）。两条都在这行之后不成立。
+           */
+          const 本run预算 = compactBudgetForModel(await activeProviderCfg(), chosenModel, compact, process.env)
+          // 中断控制器（spec/web-ui.md 决策 13）：**signal 每 run 换新**（AbortSignal 一旦 aborted
+          // 永不复位，跨 run 复用会让下一次 run 一开始就 aborted、直接空跑——那是"点了停止之后再也跑不动"）。
+          // R10：登记进 run 注册表 —— 中断器由它持有，`/interrupt`、`/runs/:id/cancel` 都从同一处取。
+          // R14：关联标签。**显式 `meta` 优先**（产品为这一次 run 命名），缺省才快照会话标签；
+          // 两者都空时**不写这个字段**（与"显式 `{}`"分得开：后者是产品说了"这条 run 与实体无关"）。
+          const runMeta: Readonly<Record<string, string>> | undefined =
+            chat.meta !== undefined ? chat.meta : Object.keys(会话标签).length > 0 ? 会话标签 : undefined
+          本run = runs.start({
+            sessionId,
+            logFile,
+            ...(ctx.principal !== undefined ? { principalId: ctx.principal.id } : {}),
+            ...(runMeta !== undefined ? { meta: runMeta } : {}),
+          })
+          const abort = 本run.abort
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
-          runningAborts.set(logFile, abort)
           const result = await runner.run({
             prompt: chat.prompt,
             sessionId,
@@ -840,16 +1205,23 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
             decision,
             tools: allTools,
+            // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
+            ...(runSkills === undefined ? {} : { skills: runSkills }),
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
             planMode: opts.planMode ?? 'auto',
             // 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**——设置面板那行为准，
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
             requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
+            // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
+            // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
+            // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
+            ...(opts.subagentRoles !== undefined ? { subagentRoles: opts.subagentRoles } : {}),
             enableWorkflow: true,
             enableTeam: true,
             toolResultsDir: toolResultsDirOf(activeRoot),
-            compact,
+            // 按**本次会话用的那个模型**算出来的预算（决策 64；没声明就回落到装配时那份）
+            compact: 本run预算,
             // `@` 引用指引（spec/file-reference.md 决策 4）：**常驻**一段固定文本——
             // 与上游同款（它按 agent 注册一次常驻），且**每次请求完全相同** ⇒ 对提示词缓存友好。
             // 为什么不按「检测到 @ 才加」：那要在服务端再写一份提及语法，与客户端那套（光标语法）
@@ -892,6 +1264,20 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             logFile: basename(result.logFile),
             ...(abort.signal.aborted ? { interrupted: true } : {}),
           })
+        } catch (error) {
+          // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
+          // 若这里一律标 failed，那个 run 的终止原因就永远显示"出错"（`finish` 幂等，finally 里
+          // 那条 `cancelled` 也救不回来）。所以先看信号，再按错误收尾。
+          if (本run !== undefined) {
+            runs.finish(
+              本run.id,
+              本run.abort.signal.aborted
+                ? { status: 'cancelled' }
+                : { status: 'failed', error: error instanceof Error ? error.message : String(error) },
+            )
+          }
+          throw error
+          throw error
         } finally {
           if (chatLogFile !== undefined) {
             channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
@@ -902,15 +1288,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             if (streamed) broadcastLive(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
           runningChannel = undefined
-          if (chatLogFile !== undefined) runningAborts.delete(chatLogFile) // 中断控制器随 run 结束一起下架
+          // R10：正常/被取消的收尾（取消不特殊，它只是另一个终止原因）
+          if (本run !== undefined) runs.finish(本run.id, { status: 本run.abort.signal.aborted ? 'cancelled' : 'done' })
           // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），
           // 按根缓存复用；收在此处会让第二个请求遇到一个已经死掉的 ctx。根切换时才弃旧的。
         }
-      }
-
-      // 落地页：`/auth` 的 302 落在这里（此前落到 404 —— 启动链接撞死胡同）。
-      // **如实**：这一版只有 API 载体，前端在里程碑 3；页面不编造任何形态的 UI。
-      if (method === 'GET' && url.pathname === '/') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         // 里程碑 3 的第一片（spec/web-ui.md）：占位页换成能用的页面。CSP 把「偷偷联网」变成不可能：
         // 脚本只允许同源（/ui.js）、连接只允许同源（/events /chat /sessions /answer）、无外部资源。
         // `img-src data:` 只有一处用途：**favicon 的 data URI**（零请求、不新开端点）；
@@ -921,13 +1314,25 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
-            'content-security-policy': "default-src 'none'; img-src data:; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+            // R2：CSP 从硬编码字面量改成**可覆盖的基座缺省**（`options.uiCsp`；缺省值与本改动前逐字相同）
+            'content-security-policy': uiCsp,
+            // **不许缓存**（2026-09-18 实测踩到）：这一版是单文件 UI，URL 里没有任何版本指纹——
+            // 没有 cache-control 时浏览器按启发式缓存，于是「重装/重启 daluo 后刷新页面还是旧界面」。
+            // 本人现场踩到：新构建 + 新服务进程，页面里仍是旧 CSS（`--ui-scale` 读不到）。
+            'cache-control': 'no-store',
           },
         })
-      }
-      // 轨迹（spec/trajectory.md）：事件的**派生投影**（turn → step → cell），**每次重算**、不缓存
-      // （可丢弃可重算是它的纪律）；每格只带 seq 与标识指针，正文由 `/page` 按 seq 取。
-      if (method === 'GET' && url.pathname === '/trajectory') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/trajectory',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
@@ -946,11 +1351,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         return json(200, buildTrajectory(log.snapshot()))
-      }
-      // 会话全文检索（spec/session-search.md）：跨会话搜**正文**（user 文本 / assistant 文本块，不含工具输出）。
-      // 真相仍是会话日志；索引只是**可丢弃的派生**（spec/derived-index.md C1：删掉它召回不变，回落扫描）。
-      // 复用装配里那个索引句柄（`ToolAssembly.sessionIndex`）——不另开一个库句柄、不另同步一遍。
-      if (method === 'GET' && url.pathname === '/search') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/search',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const query = (url.searchParams.get('q') ?? '').trim()
         // 空查询**拒绝**（不是空结果）：空结果看起来像「搜过了、确实没有」
         if (query === '') return json(400, { error: '缺 q（非空查询串）', code: 'bad-request' })
@@ -967,10 +1378,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           ...(sessionIndex ? { index: sessionIndex } : {}),
         })
         return json(200, { hits, filesScanned, skipped }, NOSNIFF)
-      }
-      // 附件上传（spec/attachments.md）：**专用收件箱**——只往 `<工作区>/.daluo/uploads/` 加**新**文件、
-      // 永不覆盖（重名加后缀）、上限与请求体上限同源。写面被目录限定，故不逐次走审批（理由写进 spec 决策 3）。
-      if (method === 'POST' && url.pathname === '/upload') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/upload',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         let uploadName: string
         try {
           uploadName = safeUploadName(url.searchParams.get('name') ?? '')
@@ -981,10 +1399,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 不走 request.text()（那会把非 UTF-8 的字节改掉，而"原样存"是这条能力的判据之一）
         const bytes = Buffer.from(await request.arrayBuffer())
         if (bytes.length === 0) return json(400, { error: '空文件（0 字节）不上传', code: 'bad-request' }, NOSNIFF)
-        if (bytes.length > MAX_BODY_BYTES) {
+        if (bytes.length > ctx.maxBodyBytes) {
           return json(413, {
-            error: `超过 ${MAX_BODY_BYTES} 字节上限（与请求体上限同源，不另开特例）：大文件请直接放进工作区再用 @ 引用`,
-            code: 'too-large',
+            error: `超过 ${ctx.maxBodyBytes} 字节上限（与请求体上限同源，不另开特例）：大文件请直接放进工作区再用 @ 引用`,
+            code: 'payload-too-large',
           }, NOSNIFF)
         }
         const dir = join(daluoDirOf(activeRoot), UPLOADS_SUBDIR)
@@ -1017,10 +1435,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 如实说清两种结局：非文本落盘了但**模型拿不到内容**（读面只回文本）
           ...(textLike ? {} : { note: '非文本（含 NUL 或非法 UTF-8）：已落盘，但读面只回文本——模型拿不到内容' }),
         }, NOSNIFF)
-      }
-      // 输入队列的宿主面（spec/input-queue.md 演进节）：与 CLI 的 `daluo queue` **同源**——
-      // 都是「restore 日志 → core 助手 append」，语义单一来源在 core（pending = queued − removed − delivered）。
-      if (method === 'GET' && url.pathname === '/queue') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/queue',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
@@ -1033,14 +1458,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
         // 直接读 fold 态（单一真相，页面不自己维护影子状态）
         return json(200, { pending: pendingInputs(log) }, NOSNIFF)
-      }
-      /**
-       * 中断正在跑的 run（spec/web-ui.md 决策 13）：网页上的「停止」。
-       * 没在跑 → **409 如实说**（不静默成功：静默成功会让用户以为停下了）。
-       * 语义边界：停的是**这一次 run**（含它内部排队等待的回合）；**待发队列不丢**——那些项是
-       * `inbox/queued` 事件，留在队列里，下次发送时照常投递。
-       */
-      if (method === 'POST' && url.pathname === '/interrupt') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/interrupt',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1056,13 +1484,20 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
-        const abort = runningAborts.get(sessionFile)
-        if (abort === undefined) return json(409, { error: '该会话没在跑（没有可中断的回合）' })
-        abort.abort('user-interrupt')
+        const 取消 = runs.cancelByLogFile(sessionFile)
+        if (!取消.cancelled) return json(409, { error: '该会话没在跑（没有可中断的回合）' })
         return json(200, { ok: true }, NOSNIFF)
-      }
-
-      if (method === 'POST' && url.pathname === '/queue') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/queue',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1117,11 +1552,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
-      }
-      // 流式增量的临时通道（spec/streaming.md 演进节）：**不是**日志通道——`/events` 是重放 + 跟随、
-      // 靠 `id = seq` 保证「断线重连 = 重放」；增量是过程态，混进去会破坏那条性质。故这里**可丢**：
-      // 队列满就丢帧（丢的只是过程态，最终消息经 `/events` 到达、真相不受影响）。
-      if (method === 'GET' && url.pathname === '/live') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/live',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         if (name === '') return json(400, { error: '缺 session', code: 'bad-request' })
         let file: string
@@ -1201,10 +1642,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             connection: 'keep-alive',
           },
         })
-      }
-      // 会话内模型切换（spec/session-model.md）。目录探不到**不是** 500：回 {models, failure}——
-      // 页面据此知道自己看的是不完整清单（上游「isolated provider failures」在单 endpoint 下的对应物）。
-      if (method === 'GET' && url.pathname === '/models') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/models',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let sessionFile: string | undefined
         if (name !== '') {
@@ -1217,27 +1665,44 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const settings = await loadSettings(globalSettingsFile(configDir()))
         const known = stringListSetting(settings, SETTING_MODELS_KNOWN) ?? []
         const { model: current, source } = await modelFor(sessionFile)
-        let providerModels: string[] = []
-        let failure: string | undefined
-        try {
-          providerModels = await llmRef.listModels()
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error)
-        }
-        // 当前值/默认值/已知清单**永远在列表里**——否则 UI 会显示「当前模型不在可选列表」这种自相矛盾
         const defaultModel = stringSetting(settings, SETTING_MODEL_DEFAULT) ?? llmRef.model
-        const merged = [...new Set([...providerModels, ...known, current, defaultModel])].filter((m) => m.trim() !== '')
-        merged.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+        const 用户配置 = await loadUserConfig(configFilePath(opts.configHome ?? userConfigDir(process.env)))
+        // 分组目录（每条提供方各自探、失败互相隔离）——**这是本端点的主产物**
+        const { groups } = await modelCatalog(用户配置, known)
+        const 当前组 = groups.find((g) => g.active)
+        // 平表（`models`）仍回：给「当前值/默认值永远在列表里」这条老纪律用（会话日志里的模型可能
+        // 早就不在任何一家的目录里了——那时它仍必须能显示出来，否则 UI 自相矛盾）
+        const flat = [...new Set([
+          ...(当前组?.models.map((m) => m.name) ?? []),
+          ...groups.flatMap((g) => g.models.map((m) => m.name)),
+          current, defaultModel,
+        ])].filter((m) => m.trim() !== '')
+        // 组里的 models 已经滤掉关掉的了 ⇒ declared 不再重复带 enabled（少一个没用字段）
+        const 声明 = (当前组?.models ?? []).map((m) => ({ name: m.name, contextWindowTokens: m.contextWindowTokens }))
         return json(200, {
           current,
           currentSource: source,
           default: defaultModel,
-          models: merged,
-          providerCount: providerModels.length,
-          ...(failure === undefined ? {} : { failure }),
+          models: flat,
+          /** 分组目录（按提供方）：`{id,name,baseUrl,active,models[],failure?}`——UI 据此画分组选择器。 */
+          groups,
+          /** 当前那条的声明清单（带窗口）——选择器画徽章用，不必再问一次 /provider。 */
+          declared: 声明,
+          providerCount: 当前组?.probedCount ?? 0,
+          /** 当前那条的失败（**只有它失败才写**；别家的失败在各组的 failure 里）——老字段，保持兼容。 */
+          ...(当前组?.failure === undefined ? {} : { failure: 当前组.failure }),
         }, NOSNIFF)
-      }
-      if (method === 'POST' && url.pathname === '/session-model') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/session-model',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1245,7 +1710,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch {
           return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         }
-        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; model?: unknown }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; model?: unknown; provider?: unknown }
         if (typeof wanted.model !== 'string' || wanted.model.trim() === '') {
           return json(400, { error: '缺 model（非空模型名）', code: 'bad-request' })
         }
@@ -1258,21 +1723,53 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
           }
         }
-        // 校验口径（spec 决策 3）：**清单取到 = 验过**（要求成员资格）；取不到则接受，但如实回 checked:false
+        /**
+         * **换提供方**（spec/session-model.md 演进节，2026-09-19 用户实测驱动）：
+         * 提供方与模型是**一次选择的两半**（对齐 dsh 的 `ModelSelection { provider, model }`）——
+         * 「先切提供方、再切模型」那两步在界面上不存在。给了 `provider` 就顺带把它设为当前
+         * （写 `activeProviderId` + 热替换连接），与 `POST /provider {op:'activate'}` 同一条路。
+         */
+        const 用户配置 = await loadUserConfig(configFilePath(opts.configHome ?? userConfigDir(process.env)))
+        if (typeof wanted.provider === 'string' && wanted.provider !== '') {
+          const 目标 = (用户配置.providers ?? []).find((p) => p.id === wanted.provider)
+          if (目标 === undefined) return json(404, { error: '没有这个提供方', code: 'not-found' })
+          if (目标.enabled === false) return json(409, { error: '这个提供方已关闭：先打开它，或切到别的提供方', code: 'disabled' })
+          if (activeProvider(用户配置)?.id !== 目标.id) {
+            const cfgFile = configFilePath(opts.configHome ?? userConfigDir(process.env))
+            await saveUserConfig(cfgFile, { ...用户配置, activeProviderId: 目标.id })
+            applyActive(目标.id, 用户配置.providers ?? [])
+          }
+        }
+        /**
+         * 成员资格：**advisory（只作参考），不再硬拒**（spec/session-model.md 演进节）。
+         *
+         * 改前的口径是「清单取到 = 验过 ⇒ 不在里面就 400 `model-unavailable`」。它把用户卡死过：
+         * 目录探不到时列表只剩一项（用户根本没得选），而目录探到了也不代表不能试——
+         * dsh 那条注释说得更准：*catalog membership is advisory, so a route serving a model
+         * it stopped advertising is missing from the groups yet perfectly usable*。
+         *
+         * 现在：**选择一律记下**，只如实回报「在不在目录里」（`found`）；真正的把关交给**下一次请求**——
+         * 上游不支持会当场报错（流内错误帧那条已经会 fail loud），不再在选的时候替用户猜。
+         */
         let providerModels: string[] | undefined
         try {
           providerModels = await llmRef.listModels()
         } catch {
           providerModels = undefined
         }
-        if (providerModels !== undefined && !providerModels.includes(model)) {
-          return json(400, { error: `清单里没有这个模型：${model}`, code: 'model-unavailable' })
-        }
+        // `found` = 这个模型**在不在**目录里（含用户手抄的声明清单）——**只如实回报，不据此拒绝**
+        // （理由见上面那段：成员资格是 advisory；改前拿它硬拒，把「目录探不到时唯一能选的那一项」
+        //  也一起拒掉了，用户看到的就是「切不了」）。
+        const 声明 = (activeProvider(用户配置)?.models ?? [])
+          .filter((m) => m.enabled !== false).map((m) => m.name)
+        const found = providerModels === undefined ? null : providerModels.includes(model) || 声明.includes(model)
         // ① 落日志（真相）② 存默认（新会话起点）
         let seq: number | undefined
         if (sessionFile !== undefined) {
-          // 单写者：会话在跑时它的日志归 run 写，这里再写就是两个写者 ⇒ 明拒（spec 的如实记）
-          if (channels.has(sessionFile)) {
+          // 单写者：会话在跑时它的日志归 run 写，这里再写就是两个写者 ⇒ 明拒（spec 的如实记）。
+          // **用注册表判**（R10）：它比 `channels`/`runningLogs` 更早置位（后者要等 `onSessionLog`），
+          // 否则"刚 /chat 就改名"这段窗口拦不住——而 `/running` 已经是注册表口径，两边必须同一份事实。
+          if (runningOf(sessionFile) || channels.has(sessionFile)) {
             return json(409, { error: '该会话正在跑：等这一轮结束再切（切换是给下一个请求用的）', code: 'busy' })
           }
           if (!existsSync(sessionFile)) {
@@ -1302,13 +1799,24 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         return json(200, {
           model,
           checked: providerModels !== undefined,
+          /** **在不在目录里**：true/false = 目录取到了、这就是答案；null = 目录取不到，不知道（**不猜**）。 */
+          found,
+          ...(typeof wanted.provider === 'string' && wanted.provider !== '' ? { provider: wanted.provider } : {}),
           session: typeof wanted.session === 'string' ? wanted.session : null,
           ...(seq === undefined ? {} : { seq }),
           defaultSaved,
         }, NOSNIFF)
-      }
-      // 项目（工作区）选择与切换（spec/settings.md 决策 2/3）：让用户自己选目录，**选中即登记 + 记住 + 当场生效**。
-      if (method === 'GET' && url.pathname === '/workspace') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/workspace',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const settings = await loadSettings(globalSettingsFile(configDir()))
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
         const real = await realpathOrUndefined(activeRoot)
@@ -1320,12 +1828,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           lastActive: stringSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT) ?? null,
           registered: real !== undefined && findWorkspaceByRoot(log.state, real) !== undefined,
         }, NOSNIFF)
-      }
-      /**
-       * 已登记的工作区列表（spec/settings.md 决策 2/3）：**菜单式切换**的数据面（对齐 dsh 的 Workspaces 菜单）。
-       * 只回名字与根（回绝对路径是有意的：这是「选项目」，路径就是产品本身，同 `/fs-dirs`）。
-       */
-      if (method === 'GET' && url.pathname === '/workspaces') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/workspaces',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         await ensureActiveRootRegistered(activeRoot, configDir())
         const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         const real = await realpathOrUndefined(activeRoot)
@@ -1347,11 +1860,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             exists: existsSync(w.root), // 目录可能被删/被移走：菜单里如实标出来，别点了才发现
           })),
         }, NOSNIFF)
-      }
-
-      // 浏览面（spec/settings.md 决策 2）：**只列目录**、限定在允许根内、空路径 = 第一个根（缺省 HOME）。
-      // 本面按设计回吐绝对路径（选项目要的就是路径），与 `/files` 那条「绝不回绝对路径」的纪律不冲突。
-      if (method === 'GET' && url.pathname === '/fs-dirs') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/fs-dirs',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const settings = await loadSettings(globalSettingsFile(configDir()))
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
         try {
@@ -1360,8 +1879,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
         }
-      }
-      if (method === 'POST' && url.pathname === '/workspace') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/workspace',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1372,22 +1900,28 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const wanted = (typeof body === 'object' && body !== null ? body : {}) as { path?: unknown }
         if (typeof wanted.path !== 'string') return json(400, { error: '缺 path（要切换到的目录）', code: 'bad-request' })
         // 有会话在跑就**明拒**：切根会关掉它正在用的外部资源（LSP/MCP/索引），
-        // 与其把它拆一半，不如让用户知道「等它结束再切」（上游那条「不近似」的同一种态度）
-        if (channels.size > 0) {
+        // 与其把它拆一半，不如让用户知道「等它结束再切」（上游那条「不近似」的同一种态度）。
+        // **判据含注册表**（R10）：`channels` 要等 `onSessionLog` 才置位，只认它就有"刚 /chat 就切项目"
+        // 这段窗口——而 `/running` 已经是注册表口径，两边必须同一份事实。
+        if (channels.size > 0 || runs.list({ status: 'running' }).length > 0) {
           return json(409, { error: '有会话在跑：切项目会拆掉它正在用的资源，等它结束再切', code: 'busy' })
         }
         const settingsFile = globalSettingsFile(configDir())
         const settings = await loadSettings(settingsFile)
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
+        // 登记过的工作区**一律可切**（菜单里摆着的就必须能点——见 `switchableRoots` 的由来；
+        // 浏览仍只认 pickerRoots）。注意注册表要在这里**再读一次**（下面登记时也会读），
+        // 因为「可切集合」依赖它，读一次就够。
+        const registry = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         let target: string
         try {
-          target = await resolvePickableDir(roots, wanted.path)
+          target = await resolvePickableDir(switchableRoots(roots, registry.state.workspaces.map((w) => w.root)), wanted.path)
         } catch (error) {
           const { status, body: errBody } = fileErrorStatus(error)
           return json(status, errBody, NOSNIFF)
         }
         // 顺序有讲究：**先登记、再写设置、最后切换**——任何一步失败都不会留下「记住了但没登记」的半截状态
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const log = registry
         const created = await log.create({ root: target, title: projectNameOf(target) })
         await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
@@ -1397,15 +1931,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           workspaceId: created.workspaceId,
           registered: true,
         }, NOSNIFF)
-      }
-      /**
-       * 注销一条工作区登记（core 的 `WorkspaceLog.unregister` 早就有，2026-09-17 接上面）。
-       * **为什么必须给这个入口**：删掉/搬走的目录会一直挂在菜单里（本次事故：143 个测试残留根），
-       * 没有移除入口的话用户只能去手改 `workspaces.jsonl`。注销是**墓碑**（`workspace/unregistered` 事件），
-       * 同 root 之后再登记会得到新 id——与 core 的口径一致，本面不另立语义。
-       * 活动根不许注销（那等于把「我正在这儿」抹掉；切到别处再注销）。
-       */
-      if (method === 'POST' && url.pathname === '/workspaces/unregister') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/workspaces/unregister',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1426,21 +1962,29 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         await log.unregister(entry.workspaceId)
         return json(200, { workspaceId: entry.workspaceId, root: entry.root }, NOSNIFF)
-      }
-
-      /**
-       * 斜杠命令（`spec/commands.md` 决策 1 的 HTTP 面——**原文就写着「与 UI 批次同做」**）：
-       * 用户敲 `/title 新名` 这类**宿主动作**，页面不该把它发给模型（dsh 原文语义
-       * *without sending it to the model*）。
-       *
-       * 与 CLI 的差别只有「谁在调」：命令集是**同一份**（`createBuiltinCommandRegistry`，在 core），
-       * 事件语义（`command/run` + `command/done` 落盘、admission miss 不落事件、settle 不抛）
-       * 也全部由 core 的注册表保证——本面只做「解析会话文件 → 拿单写者的那个 log → 执行 → 回话」。
-       */
-      if (method === 'GET' && url.pathname === '/commands') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/commands',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         return json(200, { commands: createBuiltinCommandRegistry().list().map((c) => ({ name: c.name, description: c.description })) }, NOSNIFF)
-      }
-      if (method === 'POST' && url.pathname === '/command') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/command',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1470,26 +2014,31 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(400, { error: `未知命令：${wanted.line.split(/\s+/)[0]}（GET /commands 看可用命令）`, code: 'unknown-command' })
         }
         return json(200, { ok: true, message }, NOSNIFF)
-      }
-
-      /**
-       * 已安装应用清单（spec/web-ui.md 决策 50）：给「用别的应用打开」列候选。
-       * **只枚举、不执行**；非 macOS 如实回空 + `supported:false`（不假装有清单）。
-       */
-      if (method === 'GET' && url.pathname === '/apps') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/apps',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const roots = opts.appRoots ?? applicationRoots(hostPlatform())
         const apps = roots.length === 0 ? [] : await listApplications(roots)
         return json(200, { platform: hostPlatform(), supported: roots.length > 0, roots, apps }, NOSNIFF)
-      }
-
-      /**
-       * 宿主动作：在文件管理器里显示工作区 / 用某个应用打开工作区（决策 50）。
-       *
-       * 面很窄是**有意的**：只对**活动工作区根**动作，路径不来自请求体（没有"打开任意路径"这个口）；
-       * `app` 必须是 `/apps` 枚举过的那份清单里的名字（argv 传参、不过 shell ⇒ 没有注入面）。
-       * 平台做不到 ⇒ **501 如实说**；启动器早期失败 ⇒ 500 + **它的原话**（吞掉就只剩"点了没反应"）。
-       */
-      if (method === 'POST' && url.pathname === '/open-external') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/open-external',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1526,14 +2075,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'launch-failed' })
         }
         return json(200, { ok: true, command: spec.command, args: spec.args }, NOSNIFF)
-      }
-
-      /**
-       * 会话内切权限档（spec/policy.md 决策 9）：用户在 composer 的芯片上切，**可双向**
-       *（放宽与收紧都是用户的显式决定——同行三家都是用户可切；agent 的 escalate 仍只能往高）。
-       * 落 `policy/profile` 事件 ⇒ 跨回合、可重放、刷新后还在。**下一次请求生效**（在跑的那轮不打断）。
-       */
-      if (method === 'POST' && url.pathname === '/session-profile') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/session-profile',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -1562,30 +2114,51 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 生效档跟着更新（下一次 /chat 会再按日志确认一次——这里只是让"当前这轮之后"立刻对）
         effectiveProfile = wanted.profile
         return json(200, { ok: true, profile: wanted.profile, appliesTo: 'next-request' }, NOSNIFF)
-      }
-
-      // `@` 引用候选（spec/file-reference.md，M2-2）：补全用，**只回相对路径 + 类型**，不回内容。
-      // 候选是「辅助」：路径门与遍历纪律都在 refs.ts（起点复用 M2-3 那道门、子项不跟随软链）。
-      if (method === 'GET' && url.pathname === '/refs') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/refs',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         try {
           return json(200, await listCandidates(activeRoot, url.searchParams.get('query') ?? ''), NOSNIFF)
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
         }
-      }
-      // 工作区文件读面（spec/web-files.md，M2-3）：右侧文件树的宿主能力。**只读**。
-      // 路径一律相对工作区根，走 files.ts 那道五层路径门（相对路径 / 无 .. / isWithinDir / realpath 包含 /
-      // 先 lstat 再跟随并复核类型）。**与上游刻意不同的一处**：dsh 的 read 允许工作区外，我们连 read 也 confine。
-      if (method === 'GET' && url.pathname === '/files') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/files',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         try {
           return json(200, await listWorkspace(activeRoot, url.searchParams.get('path') ?? ''), NOSNIFF)
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
         }
-      }
-      if (method === 'GET' && url.pathname === '/file') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/file',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         // 缺省不传 ⇒ undefined；传了但非数字/越界 ⇒ NaN 落到 readWorkspaceText 判成 400（不在这里悄悄兜底）
         const num = (name: string): number | undefined => {
           const value = url.searchParams.get(name)
@@ -1601,28 +2174,34 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
         }
-      }
-      // 版本探针（spec/web-files.md 决策 7，stat-only）：预览端「变更条」的再探——
-      // 不带内容、同一道路径门与同一套错误码（页面据此分辨「文件不在了」与「还是那份」）。
-      if (method === 'GET' && url.pathname === '/file-version') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/file-version',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         try {
           return json(200, await statWorkspaceVersion(activeRoot, url.searchParams.get('path') ?? ''), NOSNIFF)
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
         }
-      }
-      // 这个会话此刻**在跑吗**（spec/web-ui.md）：审批条据此决定给不给按钮——
-      // 历史里的 `ask/requested` 早已失效，弹一条注定 409 的条子会误导。
-      // 提供方**列表**（spec/web-ui.md 决策 42/44）：读/增/改/删/设为当前 + 测连通。
-      // 密钥只写不读：回给页面的永远只有「配没配 + 尾四位」，全量值绝不进响应、绝不进日志。
-      // **只有一条规则**：解析用哪个提供方 = `activeProvider()`（activeProviderId 指的那条，
-      // 缺省/悬空取第一条）——不做「哪个字段有值用哪个」的第二套推断。
-      // ── 后台任务（spec/web-jobs.md）：进程内运行态的面 ────────────────────────────────────────
-      // 对齐 dsh `ui-jobs`（会话头一个动作列出后台任务）。**如实记边界**：注册表是**进程级**的，
-      // 我们的记录里没有「哪个会话起的」这一栏 ⇒ 这里给的是「这个服务进程里的后台任务」，
-      // 不是「这个会话的」。本机单用户单工作区的用法下这条差别很小，但不假装有归属。
-      if (method === 'GET' && url.pathname === '/tasks') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/tasks',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const tasks = backgroundRegistry().list().map((task) => {
           const tail = task.output.length > TASK_OUTPUT_TAIL_CHARS ? task.output.slice(-TASK_OUTPUT_TAIL_CHARS) : task.output
           return {
@@ -1638,28 +2217,60 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
         })
         return json(200, { tasks }, NOSNIFF)
-      }
-      if (method === 'POST' && url.pathname === '/task-stop') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/task-stop',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const body = await readJsonObject(request)
         if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         const taskId = typeof body.taskId === 'string' ? body.taskId : ''
         if (taskId === '') return json(400, { error: '缺 taskId', code: 'bad-request' })
         return json(200, backgroundRegistry().stop(taskId))
-      }
-
-      // ── 工作区 git 事实（spec/web-git.md）：**只读派生** ──────────────────────────────────────
-      // 跑的是真 git（argv 直传、有超时、有界），事实来自 git 自己——不落盘、不缓存、不进事件日志。
-      // 不是仓库不是错误：`{ isRepo: false }`，页面据此不画 git 面。
-      if (method === 'GET' && url.pathname === '/git') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/git',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         return json(200, await readGitFacts(activeRoot), NOSNIFF)
-      }
-      if (method === 'GET' && url.pathname === '/git/diff') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/git/diff',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const rel = url.searchParams.get('path') ?? ''
         if (rel === '') return json(400, { error: '缺 path', code: 'bad-request' })
         const result = await readGitDiff(activeRoot, rel)
         return json(200, { path: rel, ...result }, NOSNIFF)
-      }
-      if (url.pathname === '/provider' || url.pathname === '/provider/test') {
+      },
+    },
+    {
+      method: 'ANY',
+      path: '/provider',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const cfgFile = configFilePath(opts.configHome ?? userConfigDir(process.env))
         const masked = (user: Awaited<ReturnType<typeof loadUserConfig>>) => ({
           providers: (user.providers ?? []).map((p) => ({
@@ -1668,6 +2279,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             baseUrl: p.baseUrl,
             model: p.model ?? '',
             contextWindowTokens: p.contextWindowTokens ?? '',
+            // 模型清单（决策 64）：**密钥以外全给**——界面上要就地编辑/排序/开关，遮了就没法编辑
+            models: (p.models ?? []).map((m) => ({
+              name: m.name,
+              contextWindowTokens: m.contextWindowTokens ?? '',
+              enabled: m.enabled !== false,
+            })),
+            enabled: p.enabled !== false,
             apiKeySet: typeof p.apiKey === 'string' && p.apiKey !== '',
             apiKeyHint: typeof p.apiKey === 'string' && p.apiKey.length > 4 ? p.apiKey.slice(-4) : '',
           })),
@@ -1682,7 +2300,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         })
         // 测连通：拿**表单里那份**（或指定/当前的条目）真打一次；密钥留空 ⇒ 用存着的那把
         if (url.pathname === '/provider/test') {
-          if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'bad-request' })
+          if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'method-not-allowed' })
           const raw = await request.text()
           let body: unknown
           try {
@@ -1711,7 +2329,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
         }
         if (method === 'GET') return json(200, masked(await loadUserConfig(cfgFile)), NOSNIFF)
-        if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'bad-request' })
+        if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'method-not-allowed' })
         const raw = await request.text()
         let body: unknown
         try {
@@ -1722,6 +2340,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const req = (typeof body === 'object' && body !== null ? body : {}) as {
           op?: unknown; id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown
           model?: unknown; contextWindowTokens?: unknown; clearApiKey?: unknown
+          models?: unknown; enabled?: unknown
         }
         const user = await loadUserConfig(cfgFile)
         const list = [...(user.providers ?? [])]
@@ -1742,6 +2361,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           if (req.op === 'activate') {
             const at = findAt(req.id)
             if (at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+            // 关掉的提供方不能被设为当前（决策 64）：开关一关就该真的挡住，否则那个开关只是装饰。
+            // 语义与「不许注销当前工作区」同款：**先切到别处再关**，不给「切过去再自动开回来」的魔法。
+            if (list[at]!.enabled === false) {
+              return json(409, { error: '这个提供方已关闭：先打开它，或切到别的提供方', code: 'disabled' })
+            }
             await saveUserConfig(cfgFile, { ...user, activeProviderId: list[at]!.id })
             applyActive(list[at]!.id, list)
             return json(200, { op: 'activate', ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
@@ -1761,6 +2385,16 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             : typeof req.apiKey === 'string' && req.apiKey !== '' ? req.apiKey
               : prev?.apiKey
           const model = typeof req.model === 'string' ? req.model.trim() : (prev?.model ?? '')
+          // 模型清单（决策 64）：**整表替换**（增/删/改/排序/开关都是同一件事——页面把新的整表发上来）。
+          // 服务端只归一化与校验：没有 `models` 键 = 不动它（老客户端/只改地址的调用不该把清单抹了）。
+          const models = 'models' in req ? normalizeProviderModels(req.models) : (prev?.models ?? [])
+          // 关闭档（决策 64）：只有明确给 false 才关（缺省保持——`enabled: undefined` 不是「关」）
+          const enabled = req.enabled === false ? false : (req.enabled === true ? undefined : prev?.enabled)
+          // **正在用的那条不许关**（与 activate 那条守卫成对）：关掉当前提供方之后，
+          // 「当前是谁」就没有诚实的答案了（回落第一条 = 悄悄替用户改了连接）。先切到别处再关。
+          if (enabled === false && prev !== undefined && (user.activeProviderId ?? list[0]?.id) === prev.id) {
+            return json(409, { error: '这是当前在用的提供方：先切到别处再关', code: 'busy' })
+          }
           const entry = {
             id: prev?.id ?? `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             name,
@@ -1768,6 +2402,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             ...(apiKey !== undefined ? { apiKey } : {}),
             ...(model !== '' ? { model } : {}),
             ...(win !== '' ? { contextWindowTokens: win } : {}),
+            ...(models.length > 0 ? { models } : {}),
+            ...(enabled === false ? { enabled: false } : {}),
           }
           if (at >= 0) list[at] = entry
           else list.push(entry)
@@ -1779,11 +2415,172 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
-      }
-      // 消息/会话反馈（spec/message-feedback.md）：**薄壳**——校验与落盘都在 core
-      // （`recordFeedback`/`retractFeedback`），这里只做「会话文件解析 + JSON 形状」。
-      // 它落的是 `feedback/recorded|retracted` 元数据事件：**不启动模型工作**、不进上下文。
-      if (url.pathname === '/feedback') {
+      },
+    },
+    {
+      method: 'ANY',
+      path: '/provider/test',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const cfgFile = configFilePath(opts.configHome ?? userConfigDir(process.env))
+        const masked = (user: Awaited<ReturnType<typeof loadUserConfig>>) => ({
+          providers: (user.providers ?? []).map((p) => ({
+            id: p.id,
+            name: p.name,
+            baseUrl: p.baseUrl,
+            model: p.model ?? '',
+            contextWindowTokens: p.contextWindowTokens ?? '',
+            // 模型清单（决策 64）：**密钥以外全给**——界面上要就地编辑/排序/开关，遮了就没法编辑
+            models: (p.models ?? []).map((m) => ({
+              name: m.name,
+              contextWindowTokens: m.contextWindowTokens ?? '',
+              enabled: m.enabled !== false,
+            })),
+            enabled: p.enabled !== false,
+            apiKeySet: typeof p.apiKey === 'string' && p.apiKey !== '',
+            apiKeyHint: typeof p.apiKey === 'string' && p.apiKey.length > 4 ? p.apiKey.slice(-4) : '',
+          })),
+          activeProviderId: activeProvider(user)?.id ?? '',
+          configFile: cfgFile,
+          // 跑着的这个进程实际在用什么（env 优先、且解析发生在启动/热替换时）
+          runningBaseUrl: llmRef.baseUrl,
+          runningModel: llmRef.model,
+          envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (process.env[k] ?? '') !== ''),
+          userConfigEmpty: (user.providers ?? []).length === 0,
+          projectDotenv: existsSync(join(opts.cwd ?? process.cwd(), '.env')),
+        })
+        // 测连通：拿**表单里那份**（或指定/当前的条目）真打一次；密钥留空 ⇒ 用存着的那把
+        if (url.pathname === '/provider/test') {
+          if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'method-not-allowed' })
+          const raw = await request.text()
+          let body: unknown
+          try {
+            body = JSON.parse(raw)
+          } catch {
+            return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+          }
+          const req = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown; baseUrl?: unknown; apiKey?: unknown }
+          const saved = await loadUserConfig(cfgFile)
+          const byId = typeof req.id === 'string' ? (saved.providers ?? []).find((p) => p.id === req.id) : undefined
+          const baseUrl = typeof req.baseUrl === 'string' && req.baseUrl.trim() !== ''
+            ? req.baseUrl.trim()
+            : (byId?.baseUrl ?? activeProvider(saved)?.baseUrl ?? llmRef.baseUrl)
+          const apiKey = typeof req.apiKey === 'string' && req.apiKey !== ''
+            ? req.apiKey
+            : (byId?.apiKey ?? activeProvider(saved)?.apiKey)
+          if (!/^https?:\/\//.test(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
+          const probe = llmRef.withConfig({ baseUrl, ...(apiKey !== undefined ? { apiKey } : {}) })
+          const started = Date.now()
+          try {
+            const models = await probe.listModels()
+            return json(200, { ok: true, models: models.length, ms: Date.now() - started, baseUrl }, NOSNIFF)
+          } catch (error) {
+            // 失败如实转出 provider 的原话（这是「能不能通」的答案本身）
+            return json(200, { ok: false, ms: Date.now() - started, baseUrl, error: error instanceof Error ? error.message : String(error) }, NOSNIFF)
+          }
+        }
+        if (method === 'GET') return json(200, masked(await loadUserConfig(cfgFile)), NOSNIFF)
+        if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'method-not-allowed' })
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as {
+          op?: unknown; id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown
+          model?: unknown; contextWindowTokens?: unknown; clearApiKey?: unknown
+          models?: unknown; enabled?: unknown
+        }
+        const user = await loadUserConfig(cfgFile)
+        const list = [...(user.providers ?? [])]
+        const findAt = (id: unknown) => list.findIndex((p) => p.id === id)
+        const badUrl = (v: string) => v !== '' && !/^https?:\/\//.test(v)
+        const badWin = (v: string) => v !== '' && (!/^[0-9]+$/.test(v) || Number(v) <= 0)
+        try {
+          if (req.op === 'remove') {
+            const at = findAt(req.id)
+            if (at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+            list.splice(at, 1)
+            // 删掉的正是当前那条 ⇒ 当前改成第一条（**一条规则**：不做"空 id 悬着"）
+            const nextActive = user.activeProviderId === req.id ? (list[0]?.id ?? undefined) : user.activeProviderId
+            await saveUserConfig(cfgFile, { ...user, providers: list, ...(nextActive !== undefined ? { activeProviderId: nextActive } : {}) })
+            if (user.activeProviderId === req.id) applyActive(nextActive, list)
+            return json(200, { op: 'remove', ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
+          }
+          if (req.op === 'activate') {
+            const at = findAt(req.id)
+            if (at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+            // 关掉的提供方不能被设为当前（决策 64）：开关一关就该真的挡住，否则那个开关只是装饰。
+            // 语义与「不许注销当前工作区」同款：**先切到别处再关**，不给「切过去再自动开回来」的魔法。
+            if (list[at]!.enabled === false) {
+              return json(409, { error: '这个提供方已关闭：先打开它，或切到别的提供方', code: 'disabled' })
+            }
+            await saveUserConfig(cfgFile, { ...user, activeProviderId: list[at]!.id })
+            applyActive(list[at]!.id, list)
+            return json(200, { op: 'activate', ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
+          }
+          // 增/改：给了 id 就是改那条，没给就是新增
+          const at = req.id === undefined ? -1 : findAt(req.id)
+          if (req.id !== undefined && at < 0) return json(404, { error: '没有这个提供方', code: 'not-found' })
+          const prev = at >= 0 ? list[at]! : undefined
+          const baseUrl = typeof req.baseUrl === 'string' ? req.baseUrl.trim() : (prev?.baseUrl ?? '')
+          if (baseUrl === '') return json(400, { error: 'baseUrl 必填', code: 'bad-request' })
+          if (badUrl(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
+          const win = typeof req.contextWindowTokens === 'string' ? req.contextWindowTokens.trim() : (prev?.contextWindowTokens ?? '')
+          if (badWin(win)) return json(400, { error: '上下文窗口必须是正整数（token 数）', code: 'bad-request' })
+          const name = typeof req.name === 'string' && req.name.trim() !== '' ? req.name.trim() : (prev?.name ?? providerNameOf(baseUrl))
+          // 密钥：只有明确给新值或明确清除时才动它（没提到就保持——「保存一次把密钥抹了」不可能发生）
+          const apiKey = req.clearApiKey === true ? undefined
+            : typeof req.apiKey === 'string' && req.apiKey !== '' ? req.apiKey
+              : prev?.apiKey
+          const model = typeof req.model === 'string' ? req.model.trim() : (prev?.model ?? '')
+          // 模型清单（决策 64）：**整表替换**（增/删/改/排序/开关都是同一件事——页面把新的整表发上来）。
+          // 服务端只归一化与校验：没有 `models` 键 = 不动它（老客户端/只改地址的调用不该把清单抹了）。
+          const models = 'models' in req ? normalizeProviderModels(req.models) : (prev?.models ?? [])
+          // 关闭档（决策 64）：只有明确给 false 才关（缺省保持——`enabled: undefined` 不是「关」）
+          const enabled = req.enabled === false ? false : (req.enabled === true ? undefined : prev?.enabled)
+          // **正在用的那条不许关**（与 activate 那条守卫成对）：关掉当前提供方之后，
+          // 「当前是谁」就没有诚实的答案了（回落第一条 = 悄悄替用户改了连接）。先切到别处再关。
+          if (enabled === false && prev !== undefined && (user.activeProviderId ?? list[0]?.id) === prev.id) {
+            return json(409, { error: '这是当前在用的提供方：先切到别处再关', code: 'busy' })
+          }
+          const entry = {
+            id: prev?.id ?? `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            baseUrl,
+            ...(apiKey !== undefined ? { apiKey } : {}),
+            ...(model !== '' ? { model } : {}),
+            ...(win !== '' ? { contextWindowTokens: win } : {}),
+            ...(models.length > 0 ? { models } : {}),
+            ...(enabled === false ? { enabled: false } : {}),
+          }
+          if (at >= 0) list[at] = entry
+          else list.push(entry)
+          // 新增的第一条自动成为当前（否则新配完还得再点一下）
+          const activeId = user.activeProviderId ?? entry.id
+          await saveUserConfig(cfgFile, { ...user, providers: list, activeProviderId: activeId })
+          if (activeId === entry.id) applyActive(entry.id, list)
+          return json(200, { op: at >= 0 ? 'update' : 'add', id: entry.id, ...masked(await loadUserConfig(cfgFile)) }, NOSNIFF)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+      },
+    },
+    {
+      method: 'ANY',
+      path: '/feedback',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = method === 'GET' ? (url.searchParams.get('session') ?? '') : ''
         let body: unknown = {}
         let sessionName = name
@@ -1825,8 +2622,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 不合规一律 400 + core 的原话（LifecycleUserError 是用户错误，不是 500）
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
-      }
-      if (method === 'GET' && url.pathname === '/running') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/running',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
@@ -1834,24 +2640,133 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
-        return json(200, { running: channels.has(file) })
-      }
-      if (method === 'GET' && url.pathname === '/ui.js') {
+        // 与改动前同口径：按**解析后的日志文件**判（`runningOf` 就是干这个的），而不是按会话名
+        return json(200, { running: runningOf(file) })
+      },
+    },
+    /**
+     * **run 注册表**（R10；spec/run-registry.md）：三条端点把"哪个 run 在跑、谁启的、什么时候起的、
+     * 结果怎样、能不能取消"从**只有服务端内部知道**变成可查询的基座能力。
+     *
+     * 与 `/running` 的分工：`/running` 是**按会话**的一个布尔（页面用它画"进行中"），
+     * 这三条是**按 run** 的全量视图（产品用它做"这条记录的任务在跑吗/进度/结果"）。
+     * 进度与结果**仍从会话日志读**（日志是唯一真相）——注册表只提供身份与状态，不复制正文。
+     */
+    {
+      method: 'GET',
+      path: '/runs',
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url } = ctx
+        const session = url.searchParams.get('session')
+        // `?file=`：**日志文件名**（`s-123.jsonl`）。与 `?session=`（会话 **id**）分开两个参数是**有意**的——
+        // 仓里这两样东西在别处都叫 `session`（`/running?session=` 要的是文件名！），同名不同义最容易咬人。
+        // 不做"两个都试试"的宽容匹配。
+        const file = url.searchParams.get('file')
+        const status = url.searchParams.get('status')
+        // `?mine=1`：**只回我启的**（R5 principal 的落点——本机那条路恒为 'local'，
+        // 产品接了自己的 verifier 之后"我启的 run"才真的有区分度）
+        const mine = url.searchParams.get('mine') === '1'
+        // R14：**按标签查 run**（`?meta=k=v`，可重复，**全部满足**）。`k=v` 按**第一个** `=` 切分——
+        // 值里允许 `=`（URL / base64 填充常带），键里不允许（键是产品自己起的短名字，限制它不痛）。
+        // **不做宽容匹配**：没有 `=` / 键为空 / **同一个键给两个值**一律 400。最后一条尤其要紧——
+        // 若按"后一个赢"，`?meta=record=42&meta=record=43` 这种拼错会**静默**变成另一个查询（不报错）。
+        const metaQuery: Record<string, string> = {}
+        for (const pair of url.searchParams.getAll('meta')) {
+          const i = pair.indexOf('=')
+          if (i <= 0) return json(400, { error: `meta 要写成 k=v（收到 ${JSON.stringify(pair)}）`, code: 'bad-request' })
+          const k = pair.slice(0, i)
+          if (Object.prototype.hasOwnProperty.call(metaQuery, k)) {
+            return json(400, { error: `meta 的同一个键给了两个值：${k}`, code: 'bad-request' })
+          }
+          metaQuery[k] = pair.slice(i + 1)
+        }
+        // 查询也走同一套上限（决策 5）：33 对标签的查询与 33 条标签的写入是同一个越界，都该 fail loud。
+        if (Object.keys(metaQuery).length > 0) {
+          try {
+            assertLabelsOk(metaQuery)
+          } catch (error) {
+            if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
+            throw error
+          }
+        }
+        const 合法状态 = ['running', 'done', 'failed', 'cancelled'] as const
+        if (status !== null && !(合法状态 as readonly string[]).includes(status)) {
+          return json(400, { error: `status 只能是 ${合法状态.join(' / ')}`, code: 'bad-request' })
+        }
+        const list = runs.list({
+          ...(session !== null && session !== '' ? { sessionId: session } : {}),
+          ...(file !== null && file !== '' ? { logFile: file } : {}),
+          ...(status !== null ? { status: status as (typeof 合法状态)[number] } : {}),
+          ...(mine ? { principalId: ctx.principal?.id ?? 'local' } : {}),
+          ...(Object.keys(metaQuery).length > 0 ? { meta: metaQuery } : {}),
+        })
+        return json(200, { runs: list, running: list.filter((r) => r.status === 'running').length }, NOSNIFF)
+      },
+    },
+    {
+      method: 'GET',
+      path: '/runs/:id',
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { params, method, url } = ctx
+        const run = runs.get(params.id ?? '')
+        if (run === undefined) return json(404, { error: `没有这个 run：${params.id}`, code: 'not-found' })
+        return json(200, { run }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/runs/:id/cancel',
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { params, method, url } = ctx
+        const run = runs.get(params.id ?? '')
+        if (run === undefined) return json(404, { error: `没有这个 run：${params.id}`, code: 'not-found' })
+        // **幂等**：没在跑就回 `cancelled:false` + 当前状态（"取消失败"与"本来就没跑"是两件事，
+        // 但对调用方的含义相同：现在没有在跑的东西了）——不报错，也不假装成功
+        const 结果 = runs.cancel(params.id ?? '')
+        return json(200, { cancelled: 结果.cancelled, run: runs.get(params.id ?? '') }, NOSNIFF)
+      },
+    },
+    {
+      method: 'GET',
+      path: '/ui.js',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         return new Response(UI_JS, {
           status: 200,
-          headers: { 'content-type': 'application/javascript; charset=utf-8', 'content-security-policy': "default-src 'none'" },
+          // 与 `/` 同一条：URL 无版本指纹 ⇒ 不许缓存（否则页面是新的、脚本还是旧的，接线整片落空）
+          // CSP 这里**不跟着 `uiCsp` 放宽**：它对 JS 响应本来就基本无效，留着严格那一版没成本（spec 决策 8）
+          headers: { 'content-type': 'application/javascript; charset=utf-8', 'content-security-policy': "default-src 'none'", 'cache-control': 'no-store' },
         })
-      }
-
-      // ── 终端（spec/web-terminal.md）：用户面板用的持久行式 shell ──────────────────────────────
-      // 分工与上游一致：id/归属/收尾在注册表（core 的 TerminalRegistry），端点只做 HTTP 那一层。
-      // **安全边界如实记**：这条面上的命令是**用户自己敲的**（等于他自己的 shell），所以不走模型那侧的
-      // policy/沙箱；让模型也能驱动终端是另一片的事（那时必须进同一道 policy 门，spec 里记着）。
-      // cwd 仍钉在工作区内（与 /files 同一道路径门）——要去别处由用户自己的 shell 去 cd。
-      if (method === 'GET' && url.pathname === '/terminals') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/terminals',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         return json(200, { terminals: terminals.list() })
-      }
-      if (method === 'POST' && url.pathname === '/terminal') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/terminal',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: Record<string, unknown> = {}
         if (raw !== '') {
@@ -1875,17 +2790,33 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // `pty` 如实报：页面据此决定「按键转发」（真 tty：行编辑/历史/Tab 由 shell 的 readline 做，
         // 回显也由 PTY 给）还是「整行写」（管道档：没有回显，页面自己画那一行）。
         return json(201, { id: session.id, motd: session.motd, status: session.status(), pid: pid ?? null, pty: session.usesPty })
-      }
-      // 一屏快照（**屏幕模型**：格子 + 光标）。面板按它渲染——真 PTY 上 TUI 与行编辑都只有这一份真相。
-      // 管道档返回 501：那时没有屏幕（面板走行式渲染，它自己知道）。
-      if (method === 'GET' && url.pathname === '/terminal/screen') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/terminal/screen',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const session = terminals.get(url.searchParams.get('id') ?? '')
         if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
         const view = session.screenView()
         if (view === null) return json(501, { error: '这个会话没有屏幕（管道档）', code: 'no-screen' })
         return json(200, view, NOSNIFF)
-      }
-      if (method === 'GET' && url.pathname === '/terminal/read') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/terminal/read',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const session = terminals.get(url.searchParams.get('id') ?? '')
         if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
         const num = (name: string): number | undefined => {
@@ -1893,11 +2824,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return value === null ? undefined : Number(value)
         }
         return json(200, session.read({ offset: num('offset'), count: num('count') }), NOSNIFF)
-      }
-      // 增量流：先给启动那一段（motd），再跟着 shell 一块一块吐（净化过的文本）。
-      // 与 /live 同一套骨架（队列 + 心跳 + abort 收尾）——这里没有「可丢」语义：终端输出丢了就真丢了，
-      // 所以队列满了返回 false 由心跳那条路如实报（页面会看到 status 帧说「丢过」）。
-      if (method === 'GET' && url.pathname === '/terminal/events') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/terminal/events',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const session = terminals.get(url.searchParams.get('id') ?? '')
         if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
         const encoder = new TextEncoder()
@@ -1973,23 +2910,41 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             connection: 'keep-alive',
           },
         })
-      }
-      if (method === 'POST' && url.pathname === '/terminal/send') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/terminal/send',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const body = await readJsonObject(request)
         if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         const session = typeof body.id === 'string' ? terminals.get(body.id) : undefined
         if (session === undefined) return json(404, { error: '没有这个终端会话', code: 'not-found' })
         if (typeof body.text !== 'string' || body.text === '') return json(400, { error: '缺 text', code: 'bad-request' })
         if (Buffer.byteLength(body.text) > TERMINAL_WRITE_MAX_BYTES) {
-          return json(413, { error: `一次最多写 ${TERMINAL_WRITE_MAX_BYTES} 字节`, code: 'too-large' })
+          return json(413, { error: `一次最多写 ${TERMINAL_WRITE_MAX_BYTES} 字节`, code: 'payload-too-large' })
         }
         // 面板那条路**不等就绪**：写进去就返回，输出走 /terminal/events（用户敲键不该被等）。
         // `raw: true` = **按键转发**（一个字节都不加/不改）：真 PTY 上方向键、Tab、Ctrl-C 都靠它。
         const raw = body.raw === true
         session.write(raw || body.submit === false ? body.text : `${body.text}\n`)
         return json(202, { ok: true })
-      }
-      if (method === 'POST' && url.pathname === '/terminal/resize') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/terminal/resize',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const body = await readJsonObject(request)
         if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         const session = typeof body.id === 'string' ? terminals.get(body.id) : undefined
@@ -1999,8 +2954,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if (cols <= 0 || rows <= 0) return json(400, { error: '缺 cols/rows', code: 'bad-request' })
         session.resize(cols, rows)
         return json(200, { ok: true, pty: session.usesPty })
-      }
-      if (method === 'POST' && url.pathname === '/terminal/signal') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/terminal/signal',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const body = await readJsonObject(request)
         if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         const session = typeof body.id === 'string' ? terminals.get(body.id) : undefined
@@ -2010,18 +2974,32 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(400, { error: `不认的信号：${String(signal)}`, code: 'bad-request' })
         }
         return json(200, { delivered: session.signal(signal as TerminalSignal) })
-      }
-      if (method === 'POST' && url.pathname === '/terminal/close') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/terminal/close',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const body = await readJsonObject(request)
         if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         const id = typeof body.id === 'string' ? body.id : ''
         return json(200, { closed: await terminals.close(id) })
-      }
-
-      // SSE 事件流（spec/web-transport.md §5）：先按 since 重放，再跟随追加。
-      // session 与 /chat 的 logFile 是仅有的两个由**用户输入决定文件路径**的参数 ⇒ 都走 resolveSessionFile（越界 → 400）。
-      // 应答审批/提问（spec/ask-channel.md 决策 3）：UI 看到 `ask/requested` 后经它放行/作答。
-      if (method === 'POST' && url.pathname === '/answer') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/answer',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try {
@@ -2056,8 +3034,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(409, { error: error instanceof Error ? error.message : String(error) })
         }
         return json(200, { ok: true })
-      }
-      if (method === 'GET' && url.pathname === '/events') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/events',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
@@ -2151,12 +3138,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             'x-accel-buffering': 'no',
           },
         })
-      }
-
-      // 只读分页（spec/web-transport.md §6，M1-4）：SSE 解决「边跑边看」；这里解决「打开大会话
-      // 先拿最新一页、向上滚再拿更早的」——**传输窗口**问题。session 同走 resolveSessionFile
-      // （与 /events、/chat 的 logFile 一起，仅有的用户可控路径参数）。
-      if (method === 'GET' && url.pathname === '/page') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/page',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
@@ -2215,17 +3207,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           prevFrom,
           nextFrom,
         })
-      }
-
-      /**
-       * 用户设置（spec/settings.md 决策 5）：**只暴露白名单里的键**——设置文件里还有工作区根、
-       * 模型清单这类别的东西，网页没有理由读写它们（写错了就是把用户的项目配置改坏）。
-       * 未知键由 core 的 saveSettings 原样保留（**不是**网页来保）。
-       *
-       * `profile` 是**只读**回显：权限档由启动环境决定（`DALUO_PROFILE`），把「放宽自己权限」做成
-       * 网页可写的开关是个安全决定，不该顺手加进来（要加得单独拍板）。
-       */
-      if (method === 'GET' && url.pathname === '/settings') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/settings',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const file = globalSettingsFile(configDir())
         const settings = await loadSettings(file)
         return json(200, {
@@ -2236,24 +3228,35 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           values: {
             theme: normalizeTheme(settings.values[SETTING_UI_THEME]),
             fontSize: clampFontSize(settings.values[SETTING_UI_FONT_SIZE]),
+            scale: normalizeUiScale(settings.values[SETTING_UI_SCALE]),
             sendWhileBusy: normalizeSendWhileBusy(settings.values[SETTING_UI_SEND_WHILE_BUSY]),
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
             goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
           },
         }, NOSNIFF)
-      }
-      if (method === 'POST' && url.pathname === '/settings') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/settings',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
-        if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json(413, { error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` })
+        if (Buffer.byteLength(raw, 'utf8') > ctx.maxBodyBytes) return json(413, { error: `请求体超过 ${ctx.maxBodyBytes} 字节上限（R4：这条路由的上限）` })
         let body: unknown
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
         const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
         const file = globalSettingsFile(configDir())
         let settings = await loadSettings(file)
-        // 只认这四个键（**白名单**，不是「有什么写什么」）；值一律归一化，手改坏的值也能读回来
+        // 只认这几个键（**白名单**，不是「有什么写什么」）；值一律归一化，手改坏的值也能读回来
         if ('theme' in patch) settings = setSetting(settings, SETTING_UI_THEME, normalizeTheme(patch.theme))
         if ('fontSize' in patch) settings = setSetting(settings, SETTING_UI_FONT_SIZE, clampFontSize(patch.fontSize))
+        if ('scale' in patch) settings = setSetting(settings, SETTING_UI_SCALE, normalizeUiScale(patch.scale))
         if ('sendWhileBusy' in patch) settings = setSetting(settings, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
         if ('processDisplay' in patch) settings = setSetting(settings, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
         if ('goalMode' in patch) settings = setSetting(settings, SETTING_UI_GOAL_MODE, normalizeGoalMode(patch.goalMode))
@@ -2263,43 +3266,51 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           values: {
             theme: normalizeTheme(settings.values[SETTING_UI_THEME]),
             fontSize: clampFontSize(settings.values[SETTING_UI_FONT_SIZE]),
+            scale: normalizeUiScale(settings.values[SETTING_UI_SCALE]),
             sendWhileBusy: normalizeSendWhileBusy(settings.values[SETTING_UI_SEND_WHILE_BUSY]),
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
             goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
           },
         }, NOSNIFF)
-      }
-
-      /**
-       * 页面侧插件行（`spec/plugin-ui.md`）：插件交数据 + 宿主侧行为，页面只画。
-       *
-       * **GET 现问 `get()`**：插件是值的唯一真相，宿主不缓存（缓存就有第二个真相）。
-       * 读不出来**如实 500**并说明哪一行——比给个空表安全（空表看起来像"没装插件"）。
-       */
-      if (method === 'GET' && url.pathname === '/plugin-ui') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/plugin-ui',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const { probe } = await buildTools() // 先建/复用工具装配：诊断 probe 决定了装配里有没有那一条
-        const asm = await decisionFor(probe)
+        const asm = await decisionFor(probe, (await buildTools()).tools)
         try {
           return json(200, { rows: asm.ui.list() }, NOSNIFF)
         } catch (error) {
           return json(500, { error: `插件行读不出来：${error instanceof Error ? error.message : String(error)}` })
         }
-      }
-      /**
-       * 改一行的值：**服务端为准**（不做乐观更新，与 `POST /settings` 同口径）——
-       * 返回的是**插件给出的新值**，不是我们以为写进去的值。
-       */
-      if (method === 'POST' && url.pathname === '/plugin-ui') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/plugin-ui',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
-        if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json(413, { error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` })
+        if (Buffer.byteLength(raw, 'utf8') > ctx.maxBodyBytes) return json(413, { error: `请求体超过 ${ctx.maxBodyBytes} 字节上限（R4：这条路由的上限）` })
         let body: unknown
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
         const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
         if (typeof patch.id !== 'string' || patch.id === '') return json(400, { error: '缺 id', code: 'bad-request' })
         if (!('value' in patch)) return json(400, { error: '缺 value', code: 'bad-request' })
         const { probe } = await buildTools()
-        const asm = await decisionFor(probe)
+        const asm = await decisionFor(probe, (await buildTools()).tools)
         try {
           const value = await asm.ui.set(patch.id, patch.value)
           return json(200, { id: patch.id, value }, NOSNIFF)
@@ -2309,13 +3320,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           // 插件自己的 set 抛了：如实转出原因，不当成功（spec/plugin-ui.md 决策 5）
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
-      }
-
-      /**
-       * 跨工作区分组列出会话（spec/settings.md 决策 6）：**只读**——别的根只列不写。
-       * 读不到（目录没了/没权限）**如实标出来**，不让一个坏根吞掉整张表；缺省排除归档（同单根口径）。
-       */
-      if (method === 'GET' && url.pathname === '/sessions' && url.searchParams.get('grouped') === '1') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/sessions',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+    if (url.searchParams.get('grouped') === '1') {
         const includeArchived = url.searchParams.get('archived') === '1'
         await ensureActiveRootRegistered(activeRoot, configDir())
         const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
@@ -2348,11 +3364,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 活动工作区排最前（用户在看的是它）
         groups.sort((a, b) => Number(b.active) - Number(a.active))
         return json(200, { groups, active: activeRoot }, NOSNIFF)
-      }
-
-      // 会话文件列表（`?archived=1` 连同归档一起给——口径与 `daluo ls --archived` 同一条：
-      // **缺省排除归档**，否则「归档了还在列表里」看起来就是坏的）
-      if (method === 'GET' && url.pathname === '/sessions') {
+    }
         const includeArchived = url.searchParams.get('archived') === '1'
         const all = await sessionSummaries(activeRoot, runningOf, orderOfRoot(await loadSettings(globalSettingsFile(configDir())), activeRoot))
         return json(200, {
@@ -2361,16 +3373,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
           archivedHidden: includeArchived ? 0 : all.filter((r) => r.archived === true).length,
         })
-      }
-
-      /**
-       * 会话列表的手工顺序（`spec/web-ui.md` 决策 23）：GET 给当前根的次序，POST 写一条。
-       *
-       * **写的是"用户动过的顺序"**：表里只放被拖动过的那些名字（其余按 mtime 兜底）——
-       * 否则每次新会话都得回写一次设置。表里多余的名字（会话被删了）不清理也不报错：
-       * 排序时按名字命中，命不中的自然被忽略。
-       */
-      if (url.pathname === '/sessions/order' && (method === 'GET' || method === 'POST')) {
+      },
+    },
+    {
+      method: 'ANY',
+      path: '/sessions/order',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const settingsFile = globalSettingsFile(configDir())
         const stored = normalizeSessionOrder((await loadSettings(settingsFile)).values[SETTING_UI_SESSION_ORDER])
         if (method === 'GET') return json(200, { order: stored[activeRoot] ?? [] }, NOSNIFF)
@@ -2384,17 +3397,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const next = { ...stored, [activeRoot]: names as string[] }
         await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_UI_SESSION_ORDER, next))
         return json(200, { order: names }, NOSNIFF)
-      }
-
-      /**
-       * 合法分叉锚点（`spec/web-ui.md` 决策 22）：一串 seq，指"这里切下去前缀是自洽的"
-       * （前缀里每个 tool-call 都有对应 `tool/result`，同 core 的 `selfContainedBoundaries`）。
-       *
-       * **为什么让页面来问**：消息上的「分支」只知道那条消息自己的 seq，而它能切的前提是
-       * "此刻没有未闭合的工具调用"——页面自己判会变成第二套实现（本仓最忌讳的那种漂移），
-       * 让 core 算、页面用来挑**不超过它的最近锚点**，只有一份判定。
-       */
-      if (method === 'GET' && url.pathname === '/sessions/anchors') {
+      },
+    },
+    {
+      method: 'GET',
+      path: '/sessions/anchors',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let file: string
         try {
@@ -2409,16 +3422,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch (error) {
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
-      }
-
-      /**
-       * 分支（fork，`spec/web-ui.md` 决策 20）：复制源前缀 + **重写 sessionId** + 落出生记录
-       * （core 的 `forkSession`，语义单一来源）。本片只做「fork 整个会话」——
-       * 从某条消息分叉（`--at`）要先把回合边界与"工具调用中途不许切"的语义摆到页面上，属下一笔。
-       *
-       * 跑着的不许 fork：它要读**完整前缀**，而且 `EventLog.restore` 会修末行撕裂（那是写）。
-       */
-      if (method === 'POST' && url.pathname === '/sessions/fork') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/fork',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
@@ -2437,8 +3451,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        const 外部分支写者 = runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningLogs.has(file) || channels.has(file) || 外部分支写者 !== undefined) {
+        const 外部分支写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部分支写者 !== undefined) {
           const why = 外部分支写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部分支写者)
           return json(409, { error: `${why}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
         }
@@ -2454,16 +3468,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
-      }
-
-      /**
-       * 会话行操作（对齐 dsh 的 Session actions）：改名 / 归档 / 取回 / 删除。
-       *
-       * 三条纪律：①**跑着的不许动**（409：日志归跑着的那轮写，改它等于两个写者）；
-       * ②已归档的会话**仍可改名**（归档只是从列表里收起来，不是封存）；
-       * ③**删除是不可逆的**（会话日志是唯一真相，删掉就没了）——页面上要两步确认，这里只管校验与执行。
-       */
-      if (method === 'POST' && (url.pathname === '/sessions/rename' || url.pathname === '/sessions/archive' || url.pathname === '/sessions/delete')) {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/rename',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
@@ -2477,8 +3492,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
         // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
-        const 外部队列写者 = runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
           const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
           return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
         }
@@ -2502,13 +3517,163 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
-      }
-
-      // 会话日志导出（spec/session-export.md）：**原样回吐文件字节**——判据就是「与 JSONL 真相逐字一致」。
-      // 刻意**不做**「读进来再序列化回去」：那会丢首行格式头、改变字段顺序/空白，看起来一样却不是真相。
-      // dsh 侧是打 ZIP（`session-log-export/src/archive.ts` 的 `streamSessionLogZip`）——我们**不做压缩**：
-      // 压缩属于传输关切，而本里程碑的判据恰恰是字节一致（分歧与理由写在 spec 里）。
-      if (method === 'GET' && url.pathname === '/sessions/export') {
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/archive',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; title?: unknown; archived?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          if (url.pathname === '/sessions/delete') {
+            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+          }
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          if (url.pathname === '/sessions/rename') {
+            if (typeof req.title !== 'string' || req.title.trim() === '') {
+              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+            }
+            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
+          }
+          const archived = req.archived === true
+          await setArchived(log, archived)
+          return json(200, { session: req.session, archived }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    /**
+     * **会话标签**（R25 决策；spec/session-events.md）：给"这次 run 关联哪个业务实体"这类**关联标识**
+     * 一个去处，而**不给事件词表开注册口子**。写进日志（`session/labels` 事件，走唯一真相那条路），
+     * 但 `fold` 对它显式 no-op ⇒ **不进决策链**；读它走 `/sessions` 返回里的 `labels`（独立投影）。
+     *
+     * 三道闸与 `/sessions/archive` 同款（凡写日志的端点都该有）：400 形状不对 / 404 没这个会话 /
+     * 409 正在跑（日志归那一轮写）。
+     */
+    {
+      method: 'POST',
+      path: '/sessions/labels',
+      auth: 'any',
+      run: async (request) => {
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; labels?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        if (typeof req.labels !== 'object' || req.labels === null || Array.isArray(req.labels)) {
+          return json(400, { error: 'labels 要是对象（字符串字典；{} 表示清空）', code: 'bad-request' })
+        }
+        const labels: Record<string, string> = {}
+        for (const [k, v] of Object.entries(req.labels as Record<string, unknown>)) {
+          if (typeof v !== 'string') return json(400, { error: `标签值必须是字符串：${k}`, code: 'bad-request' })
+          labels[k] = v
+        }
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          await setLabels(log, labels)
+          return json(200, { session: req.session, labels }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/delete',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; title?: unknown; archived?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          if (url.pathname === '/sessions/delete') {
+            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+          }
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          if (url.pathname === '/sessions/rename') {
+            if (typeof req.title !== 'string' || req.title.trim() === '') {
+              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+            }
+            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
+          }
+          const archived = req.archived === true
+          await setArchived(log, archived)
+          return json(200, { session: req.session, archived }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: '/sessions/export',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
         const name = url.searchParams.get('session') ?? ''
         let exportFile: string
         try {
@@ -2532,9 +3697,110 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             'content-length': String(bytes.byteLength),
           },
         })
-      }
+      },
+    },
+  ]
 
-      return json(404, { error: `not found: ${method} ${url.pathname}` })
+  /**
+   * **内建 UI 的两条端点**（`GET /`、`GET /ui.js`）：`opts.ui === false` 时整组从表里摘掉，
+   * 把 `/` 让给装配方的 SPA（R2「谁占 `/` 由装配方定」）。
+   * 用**摘表**而不是"派发时特判跳过"：后者等于那两条还占着路径（只是拒绝服务），
+   * 而这里要的是**让位**——路径真正回到静态挂载手里。
+   */
+  const 内建UI路径 = ['/', '/ui.js'] as const
+  /** 装配方注入的在**前**：同具体度时先登记的先赢（`sort` 稳定）⇒ 产品能显式覆盖内建那条。 */
+  const endpointRoutes = createRouteTable([
+    ...(opts.routes ?? []),
+    ...(uiEnabled ? 端点定义 : 端点定义.filter((r) => !内建UI路径.includes(r.path as (typeof 内建UI路径)[number]))),
+  ])
+
+  /**
+   * **请求体上限**（R4）：`resolveMaxBodyBytes` 是唯一解析点，两个消费方都走它——
+   * 适配器（读 body 前，经 `handle.maxBodyBytesFor`）与处理器（`ctx.maxBodyBytes`）。
+   * 这一行同时是**全局值的装配期校验**（不是正整数就抛，不等第一个请求）。
+   */
+  const maxBodyBytesFor = (method: string, pathname: string): number =>
+    resolveMaxBodyBytes(endpointRoutes.match(method, pathname)?.route.maxBodyBytes, opts.maxBodyBytes)
+  void resolveMaxBodyBytes(undefined, opts.maxBodyBytes) // 装配期 fail loud（值本身不缓存：路由级可能覆盖它）
+
+  const handle = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url)
+    const method = request.method
+    try {
+      // 关一：信任围栏（每个请求都过；spec/web-transport.md §2）
+      const trust = evaluateTrust({
+        // 只用 header，**不从 URL 兜底**（2026-09-15 独立自审证伪的旧实现：兜底会把「缺 Host」
+        // 变成 loopback 而永远放行——spec §2「缺 Host 直接拒」曾因此不可达）。
+        // 载体约定：调用方必须给出 authority（HTTP 适配器传 Host header；自定义载体自行决定）。
+        host: request.headers.get('host') ?? undefined,
+        origin: request.headers.get('origin') ?? undefined,
+        secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
+      })
+      if (!trust.ok) return json(trust.status, { error: trust.reason })
+
+      /**
+       * **授权先于"这个路径存不存在"**（spec/web-routing.md；R6 四档 auth）。
+       *
+       * 顺序是有意的，而且**判据钉着它**（`server.test.ts`「未授权优先于 404（不泄漏有哪些路径）」）：
+       * 先查表再验授权的话，未带凭证的探测者拿到的 401/404 之差就暴露了「哪些路径存在」。
+       * 所以：①命中且 `public` ⇒ 直接跑；②其余（含**表里没有的路径**）先验凭证，不过就 401；
+       * ③验过了再看表：命中就跑、没命中才 404。
+       *
+       * 四档语义（`public | cookie | bearer | any`）：cookie = 本机 launch token 换来的那枚；
+       * bearer = `Authorization: Bearer <launchToken>`（API 调用方）；`any` = 任一有效即可。
+       * **"是谁"与"够不够权限"由 `auth.ts` 判**（R5 + R6 后半，spec/auth-principal.md）：
+       * 验证器可插拔（`opts.verifier`，缺省 = 本机 launch token 那个，与 R1 落的现状逐字等价），
+       * 判定是纯函数 `decideAuth`（没身份 ⇒ 401；有身份但缺角色 ⇒ 403）。
+       * 表里没有的路径要求 **`any`**（两条通道任一有效即可）：反泄漏只需要"**没有**有效凭证 ⇒ 401"，
+       * 而既然 58 条端点都已认 Bearer，miss 分支只认 cookie 的话，拿**有效 Bearer** 的 API 调用方
+       * 查错了路径会收到 401 + 一句"去换 cookie"，把"路径不存在"报成"没授权"——两条通道对
+       * 同一个不存在的路径应当同样回 404（活体实测过这个不一致）。
+       *
+       * **静态挂载插在这条链的末尾（spec/web-static.md 决策 1/2）**：先表后静态（API 优先——反过来的话
+       * 挂在 `/` 的产品 SPA 会把 `/sessions` 全吃掉，页面正常而 API 全 404，是最难查的一类故障），
+       * 且**凭证仍先于"路径存不存在"**（未授权探测者拿不到 200/401 之差去枚举文件是否存在）。
+       */
+      const 命中 = endpointRoutes.match(method, url.pathname)
+      // 静态只认 GET/HEAD：其余方法对静态路径就是"没有这条路"（与表同口径——不造 405）
+      const 静态 =
+        命中 === null && (method === 'GET' || method === 'HEAD') ? matchStaticMount(staticMounts, url.pathname) : undefined
+      // 免认证只有两种声明：表里那条路由写了 `public`，或静态挂载写了 `public`（**不默认 public**）
+      const 免认证 = 命中 !== null ? 命中.route.auth === 'public' : 静态?.mount.auth === 'public'
+      let 身份: Principal | undefined
+      if (!免认证) {
+        // 走到这里两个来源都不可能是 `public`（那是上面那条分支）——断言给 TS 看，不是兜底
+        const 需要: 'cookie' | 'bearer' | 'any' =
+          命中 !== null
+            ? (命中.route.auth as 'cookie' | 'bearer' | 'any')
+            : ((静态?.mount.auth ?? DEFAULT_STATIC_AUTH) as 'cookie' | 'bearer' | 'any')
+        // **验证器抛异常按"没认出来"处理**（spec/auth-principal.md 决策 4）：跑在请求路径上的东西
+        // 抛出去会把「伪造凭证」变成 500，而 500 比 401 多告诉攻击者一件事。
+        let 认过: Verified | undefined
+        try {
+          认过 = await verifier(request)
+        } catch {
+          认过 = undefined
+        }
+        const 判 = decideAuth({ auth: 需要, roles: 命中?.route.roles, verified: 认过 })
+        if (!判.ok) return json(判.status, { error: 判.reason, code: 判.status === 403 ? 'forbidden' : 'unauthorized' })
+        身份 = 判.principal
+      }
+      // R4：把**解析好的**上限一并交给处理器（处理器别再引用常量——适配器问的是同一个函数）
+      if (命中 !== null) {
+        return await 命中.route.run(request, {
+          params: 命中.params,
+          url,
+          method,
+          maxBodyBytes: resolveMaxBodyBytes(命中.route.maxBodyBytes, opts.maxBodyBytes),
+          ...(身份 === undefined ? {} : { principal: 身份 }),
+        })
+      }
+      if (静态 !== undefined) return await serveStatic(静态.mount, 静态.subPath, method, url.pathname)
+
+      // 表里没有这个 (方法, 路径) —— **404 是表说了算**（不是"没被任何 if 接住"）。
+      // 如实写清方法+路径，便于调用方自查（拼错路径/用错方法都会走到这里）。
+      return json(404, { error: `not found: ${method} ${url.pathname}`, code: 'not-found' })
+
     } catch (error) {
       return json(500, { error: error instanceof Error ? error.message : String(error) })
     }
@@ -2543,6 +3809,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   return {
     fetch: handle,
     launchToken,
+    // 真实匹配顺序的只读视图（内建 + 注入，已按优先级排好）：装配方能自审"我那条有没有被挡住"
+    routes: endpointRoutes.list(),
+    // R10：装配方直接查/验注册表（诊断、测试断言、产品自己做进度面板）
+    runs,
+    // R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）
+    maxBodyBytesFor,
     close: async () => {
       // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接，不释放会在 Windows 上
       // 锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；POSIX 因允许 unlink 打开中的文件而掩盖）。
@@ -2559,9 +3831,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
 /**
  * IncomingMessage → Fetch `Request`（node:http 适配器的上半）+ 体积是否超限。
  *
+ * `maxBodyBytes`（R4）：**调用方先问 `handle.maxBodyBytesFor(method, pathname)` 再传进来**——
+ * body 是在派发（含路由匹配）之前读的，所以"上限"必须在这一层就能确定，否则路由级的
+ * `maxBodyBytes` 形同虚设。
+ *
  * `signal`：客户端断开时中止——`/events` 靠它停止轮询（否则断连后 watcher 一直转）。
  */
-async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooLarge: boolean }> {
+async function toRequest(req: IncomingMessage, maxBodyBytes: number): Promise<{ request: Request; tooLarge: boolean }> {
   // **不替客户端补 Host**：HTTP/1.0 可以不带 Host，但那种请求没有浏览器参与、
   // 也不该被当作本机同源页面——让围栏去拒（见 evaluateTrust 的「缺 Host → 403」）。
   // URL 需要一个 host 才能构造，故用占位；header 保持 Node 给的原文（可能没有）。
@@ -2573,7 +3849,7 @@ async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooL
   }
   const withBody = method !== 'GET' && method !== 'HEAD'
   // **传字节不传字符串**：toString('utf8') 会把非 UTF-8 的字节改掉（附件上传判据抓到的真 bug）
-  const read = withBody ? await readCappedBytes(req, MAX_BODY_BYTES) : undefined
+  const read = withBody ? await readCappedBytes(req, maxBodyBytes) : undefined
   const urlHost = headers.host ?? 'localhost' // 仅用于构造 URL；**不会**被当作 Host 传给围栏
   const ac = new AbortController()
   req.on('close', () => ac.abort())
@@ -2589,22 +3865,35 @@ async function toRequest(req: IncomingMessage): Promise<{ request: Request; tooL
 }
 
 /**
+ * 从 `req.url`（原始 path+query，可能是 `undefined`）取 pathname。
+ * 与派发层的 `new URL(request.url).pathname` **同口径**（host 与 pathname 无关，故占位即可）——
+ * R4 要拿它去问"这条路径的上限"，两边不一致就会出现"匹配得到却按别的上限读"。
+ */
+function urlPathnameOf(rawUrl: string | undefined): string {
+  return new URL(rawUrl ?? '/', 'http://localhost').pathname
+}
+
+/**
  * node:http 适配器（下半）：本仓既有调用方与测试都经它。返回值带 `launchToken`，
  * 便于 bin 打印、测试走一次 `/auth`（不是「关掉认证」的开关——认证永远在）。
  */
-export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string } {
+export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; routes: readonly RouteDef[]; runs: RunRegistry } {
   const handle = createDaluoFetch(opts)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       try {
-        const { request, tooLarge } = await toRequest(req)
+        // R4：**读 body 之前**先问这条 (方法, 路径) 的上限——用与派发**同一张表**解析，
+        // 于是路由级 `maxBodyBytes` 在适配器这一层就生效（否则请求在进处理器之前就被兜底值掐了）。
+        const 本次上限 = handle.maxBodyBytesFor(req.method ?? 'GET', urlPathnameOf(req.url))
+        const { request, tooLarge } = await toRequest(req, 本次上限)
         if (tooLarge) {
           // 立刻回 413 + **把剩余 body drain 掉（丢弃）**：不掐连接——`req.destroy()` 会让客户端
           // 只看到 RST 而读不到我们的 413（二次自审实测），而「等 drain 完再回」又会让慢 body 干等。
           // drain 不占内存（数据直接丢），连接在后端读完 body 后仍可复用。
           req.resume()
           res.writeHead(413, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ error: `请求体超过 ${MAX_BODY_BYTES} 字节上限` }))
+          // R3：这条在 `json()` 之前就返回了（体还没读完，派发层还没进场），形状必须与别处**逐字同源**
+          res.end(JSON.stringify(withErrorCode(413, { error: `请求体超过 ${本次上限} 字节上限` })))
           return
         }
         const response = await handle.fetch(request)
@@ -2640,5 +3929,5 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
     })()
   })
   server.on('close', () => { void handle.close() }) // 终端同在这条路上（见 createDaluoFetch 的 close）
-  return Object.assign(server, { launchToken: handle.launchToken })
+  return Object.assign(server, { launchToken: handle.launchToken, routes: handle.routes, runs: handle.runs })
 }

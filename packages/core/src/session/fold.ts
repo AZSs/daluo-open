@@ -447,6 +447,15 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // to the model*），与 session/renamed 同类；事件的用途是审计与重放（用户何时敲了
       // 什么命令、结果如何），投影消费它没有任何场景——不做「投影成 state.commands」。
       return state
+    case 'session/labels':
+      // **标签（R25 决策；spec/session-events.md）：显式 no-op**——同样 log-only，但多一条理由：
+      // 标签是"这条会话/这次 run 关联哪个业务实体"的**关联标识**。一旦进 fold 态，它会顺着
+      // `state` 流进决策链（policy / 提示词 / 压缩都读 fold 态），领域事实就悄悄参与了基座判定
+      // ——那正是 R19 划的边界。读标签走 `labelsOf()`（**独立投影**，不碰 fold）。
+      //
+      // **显式列在这里而不是落进 `default`**：`default` 是"契约演进越界"的 fail loud 分支，
+      // 拿它当 no-op 会让"新事件没被处理"与"故意不处理"长得一模一样。
+      return state
     case 'workflow/start':
     case 'workflow/end':
       // workflow 编排（spec/workflow.md）：只记日志可审计、不投影主 messages（对齐 subagent）。

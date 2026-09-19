@@ -20,6 +20,11 @@ const END = '/* ansi-core:end */'
 export function generatedBlock() {
   const raw = readFileSync(SRC, 'utf8')
   const js = stripTypeScriptTypes(raw, { mode: 'strip' })
+    // **先把行尾统一成 LF**：本机检出（autocrlf）的 ansi.ts 是 CRLF，`stripTypeScriptTypes` 会把 CR 留着，
+    // 于是「空行」成了 `'  \r'`（缩进 + 回车）而不是 `''`，生成区段便与文件里的空行对不上。
+    // 这步必须在下面 split('\n') **之前**——缩进与空行判断都依赖它。
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     // 去掉 export 关键字（UI_JS 里是同一个函数作用域）
     .replace(/^export /gm, '')
     .trimEnd()
@@ -39,7 +44,15 @@ const ui = readFileSync(TARGET, 'utf8')
 const from = ui.indexOf(START)
 const to = ui.indexOf(END)
 if (from < 0 || to < 0) throw new Error('ui.ts 里没有 ansi-core 标记')
-const next = ui.slice(0, from) + generatedBlock().slice(2) + ui.slice(to + END.length)
+/**
+ * **按目标文件的行尾风格落盘**：`stripTypeScriptTypes` 只回 LF，而 Windows 检出（`core.autocrlf=true`）
+ * 的 ui.ts 是 CRLF。不做这步的话两件事都会坏：①比对**只看行尾就报漂移**（于是本机恒红、
+ * 而 Linux/CI 绿——假红把真漂移淹掉）；②生成器一旦真跑，会把 LF 行灌进 CRLF 文件，把 ui.ts 变成混合行尾。
+ * 行尾归一化**只用于拼接**：内容（剥类型后的正文）仍是逐字节比，改 core 照样红。
+ */
+const EOL = ui.includes('\r\n') ? '\r\n' : '\n'
+const 块 = generatedBlock().slice(2).replace(/\r?\n/g, EOL)
+const next = ui.slice(0, from) + 块 + ui.slice(to + END.length)
 if (process.argv.includes('--check')) {
   if (next !== ui) {
     console.error('❌ 生成区段与 core 源不一致——跑 node .scratch/dsh-style-port/port-ansi.mjs')

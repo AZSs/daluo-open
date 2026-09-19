@@ -15,8 +15,11 @@ import { createDaluoServer } from '../src/server.ts'
 
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -62,6 +65,7 @@ async function tempHome(): Promise<string> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'daluo-model-')))
   dirs.push(dir)
   process.env.HOME = dir
+  process.env.USERPROFILE = dir
   return dir
 }
 
@@ -166,7 +170,13 @@ describe('会话内模型切换（spec/session-model.md）', () => {
     }
   })
 
-  it('★ 判据 3（拒绝口径）：清单里有才算「验过」；空名、越界会话、无 cookie 各拒各的', async () => {
+  it('★ 判据 3（**翻面**：成员资格改 advisory）：目录里没有也**允许切**，只如实回报 found', async () => {
+    // 2026-09-19 翻面（用户实测「切不了模型」驱动，对齐 dsh 的 *catalog membership is advisory*）：
+    // 改前是「不在清单里 ⇒ 400 model-unavailable」的**硬拒**。它把用户卡死过：
+    // 目录探不到时列表只剩「当前模型」一项，而那一项**也不在**探到的清单里（探不到就只有空清单）
+    // ⇒ 连唯一能选的那一项都切不动；dsh 那条注释说得更准——一个停止广告某模型的 route **仍然完全可用**。
+    // 现在：选择一律记下，`found` 如实回报（true/false/null=不知道），真正的把关交给**下一次请求**
+    // （上游不认会当场报错——流内错误帧那条已经 fail loud）。
     const home = await tempHome()
     const project = join(home, 'proj')
     await mkdir(project)
@@ -174,15 +184,21 @@ describe('会话内模型切换（spec/session-model.md）', () => {
     try {
       await chat(h, 'sm.jsonl')
       const notInList = await selectModel(h, { session: 'sm.jsonl', model: '不在清单里' })
-      expect(notInList.status).toBe(400)
-      expect(notInList.body.code).toBe('model-unavailable')
+      expect(notInList.status, '目录里没有 ⇒ 仍允许（advisory）').toBe(200)
+      expect(notInList.body.found, '但要如实说「不在目录里」').toBe(false)
+      expect(notInList.body.model).toBe('不在清单里')
+      // 且它**真的落进了会话日志**（真相在日志里，不在拒绝里）
+      const raw = await readFile(join(project, '.daluo', 'sessions', 'sm.jsonl'), 'utf8')
+      expect(raw).toContain('不在清单里')
+      // 目录里有的那一条 ⇒ found:true（同样是回报，不是放行条件）
+      const inList = await selectModel(h, { session: 'sm.jsonl', model: 'model-a' })
+      expect(inList.status).toBe(200)
+      expect(inList.body.found).toBe(true)
+      // 其余口径不变：空名 / 越界会话 / 无 cookie 各拒各的
       expect((await selectModel(h, { model: '   ' })).status).toBe(400)
       expect((await selectModel(h, { model: 'model-a', session: '../evil.jsonl' })).status).toBe(400)
       expect((await fetch(`${h.base}/models`)).status).toBe(401)
       expect((await fetch(`${h.base}/session-model`, { method: 'POST', body: '{}' })).status).toBe(401)
-      // 被拒之后日志里不该多出任何东西
-      const raw = await readFile(join(project, '.daluo', 'sessions', 'sm.jsonl'), 'utf8')
-      expect(raw).not.toContain('model-changed')
     } finally {
       await h.close()
     }
@@ -242,7 +258,7 @@ describe('会话内模型切换（spec/session-model.md）', () => {
 })
 
 describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
-  it('★ 判据 7：composer 行里有模型下拉（dsh .select 芯片皮），真接 `/models` 与 `POST /session-model`，且如实回显 checked', async () => {
+  it('★ 判据 7：composer 行里有**模型座位**（自绘按钮 + 菜单），真接 `/models` 与 `POST /session-model`，且如实回显', async () => {
     const home = await tempHome()
     const project = join(home, 'proj')
     await mkdir(project)
@@ -250,10 +266,12 @@ describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      expect(html).toContain('<select id="model"')
-      // 2026-09-17 翻面：trailing 组里现在先放上下文用量芯片、再放模型钮 —— 按**意图**判
-      //（「在 composer 的按钮行里」），不按"紧邻"判（相邻关系会被旁边新增的东西顺走）。
-      expect(html, '模型钮在 composer 按钮行里（不再挂全局头部）').toMatch(/<div class="trailing">[^]*?<select id="model"/)
+      // 2026-09-19 翻面：原生 `<select>` → 自绘座位 + 浮动面板（用户实测「样式不行」：
+      // 210 个模型的原生下拉是一长条系统平列表）。这条判据钉的**意图**不变：
+      // 座位在 composer 的按钮行里、真接两个端点、切换的话如实说清。
+      expect(html).toContain('<button class="modelseat" id="model"')
+      expect(html).toContain('class="modelmenu" id="modelmenu"')
+      expect(html, '模型座位在 composer 按钮行里（不再挂全局头部）').toMatch(/<div class="trailing">[^]*?<button class="modelseat" id="model"/)
       expect(js).toContain("fetch('/models'")
       expect(js).toContain("fetch('/session-model'")
       expect(js).toContain('function loadModels')

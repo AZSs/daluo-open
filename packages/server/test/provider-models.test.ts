@@ -1,0 +1,276 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { configFilePath, saveUserConfig } from '@daluo/core/internal'
+import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * 模型设置页的服务端面（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）。
+ *
+ * 参考图里最有分量的是模型行那个 `1M` 徽章——本文件钉的就是它**有真效果**：
+ * 同一提供方下两个模型声明不同窗口，会话切到哪个就用哪个算压缩阈值。
+ * 改前提供方级那**一个**窗口在进程装配时定死，两个模型只能共用一个数（猜小 = 每轮白压、猜大 = 撞 400）。
+ *
+ * 另外两条纪律来自本仓已栽过的坑：①**密钥只写不读**（改前改后都只回尾四位）；
+ * ②**关掉的不能被设为当前**（开关一关就该真挡住，否则那开关是装饰）。
+ */
+
+const dirs: string[] = []
+const savedHome = process.env.HOME
+const savedUserProfile = process.env.USERPROFILE
+afterEach(async () => {
+  process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-pv64-'))
+  dirs.push(dir)
+  return dir
+}
+
+interface Handle { base: string; cookie: string; close: () => Promise<void> }
+async function startServer(cwd: string, configHome: string): Promise<Handle> {
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
+    new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
+  const server = createDaluoServer({ llm, cwd, guardian: false, configHome })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const auth = await fetch(`${base}/auth`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
+  })
+  const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+  return { base, cookie, close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) } }
+}
+async function provider(h: Handle, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${h.base}/provider`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+describe('模型清单：读得回、密钥只写不读', () => {
+  it('★ `models` 与 `enabled` 全量回给页面（密钥之外没有秘密——界面要就地编辑它们）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await saveUserConfig(configFilePath(join(home, '.config', 'daluo')), {
+      providers: [{
+        id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:15721', apiKey: 'sk-secret-abcd',
+        models: [
+          { name: 'deepseek-flash', contextWindowTokens: '1000000' },
+          { name: 'glm-5.3', contextWindowTokens: '128000', enabled: false },
+        ],
+      }],
+      activeProviderId: 'p1',
+    })
+    const h = await startServer(dir, join(home, '.config', 'daluo'))
+    try {
+      const res = await provider(h)
+      expect(res.status).toBe(200)
+      const p = (res.body.providers as Record<string, unknown>[])[0]!
+      expect(p['models'], '清单原样回（含顺序）').toEqual([
+        { name: 'deepseek-flash', contextWindowTokens: '1000000', enabled: true },
+        { name: 'glm-5.3', contextWindowTokens: '128000', enabled: false },
+      ])
+      expect(p['enabled'], '提供方级开关也回').toBe(true)
+      // **密钥只写不读**：全量值一个字都不许出现在响应里
+      const 全文 = JSON.stringify(res.body)
+      expect(全文, '不许回全量密钥').not.toContain('sk-secret-abcd')
+      expect(p['apiKeySet']).toBe(true)
+      expect(p['apiKeyHint'], '只给尾四位').toBe('abcd')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 写入：整表替换（增删改排序开关都是同一次 POST）；没给 `models` 就不动它', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    const h = await startServer(dir, cfg)
+    try {
+      const 建 = await provider(h, { name: '本地', baseUrl: 'http://127.0.0.1:15721', models: [{ name: 'a', contextWindowTokens: '8000' }] })
+      expect(建.status).toBe(200)
+      const id = (建.body.providers as { id: string }[])[0]!.id
+
+      // 整表替换：加一条、关掉一条、换顺序
+      await provider(h, { id, baseUrl: 'http://127.0.0.1:15721', models: [
+        { name: 'b', contextWindowTokens: '200000' },
+        { name: 'a', contextWindowTokens: '8000', enabled: false },
+      ] })
+      const 读 = await provider(h)
+      expect((读.body.providers as Record<string, unknown>[])[0]!['models']).toEqual([
+        { name: 'b', contextWindowTokens: '200000', enabled: true },
+        { name: 'a', contextWindowTokens: '8000', enabled: false },
+      ])
+      // 只改名字（不带 models 键）⇒ 清单**不许被清空**
+      await provider(h, { id, name: '改个名', baseUrl: 'http://127.0.0.1:15721' })
+      const 再读 = await provider(h)
+      expect((再读.body.providers as Record<string, unknown>[])[0]!['models'], '没给 models ⇒ 不动').toHaveLength(2)
+      // 坏窗口被丢掉（不是报错、也不是原样存进去）。回给页面的是**统一形状**（缺窗口给空串）
+      await provider(h, { id, baseUrl: 'http://127.0.0.1:15721', models: [{ name: 'c', contextWindowTokens: 'abc' }] })
+      const 三读 = await provider(h)
+      expect((三读.body.providers as Record<string, unknown>[])[0]!['models']).toEqual([
+        { name: 'c', contextWindowTokens: '', enabled: true },
+      ])
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+describe('提供方开关：关掉的不许被设为当前，当前那条不许被关', () => {
+  it('★ activate 一条已关闭的 ⇒ 409（开关要真挡住，否则只是装饰）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    const h = await startServer(dir, cfg)
+    try {
+      await provider(h, { name: 'A', baseUrl: 'https://a/v1' })
+      const 两条 = await provider(h, { name: 'B', baseUrl: 'https://b/v1' })
+      const list = 两条.body.providers as { id: string; name: string }[]
+      const B = list.find((p) => p.name === 'B')!
+      // 关掉 B
+      expect((await provider(h, { id: B.id, baseUrl: 'https://b/v1', enabled: false })).status).toBe(200)
+      const 试切 = await provider(h, { op: 'activate', id: B.id })
+      expect(试切.status, '关掉的不能设为当前').toBe(409)
+      expect(String(试切.body.error)).toContain('已关闭')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 关掉**当前那条** ⇒ 409（不然「当前是谁」就没有诚实的答案了）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    const h = await startServer(dir, cfg)
+    try {
+      const 建 = await provider(h, { name: 'A', baseUrl: 'https://a/v1' })
+      const id = (建.body.providers as { id: string }[])[0]!.id
+      const 关 = await provider(h, { id, baseUrl: 'https://a/v1', enabled: false })
+      expect(关.status, '当前在用的那条不许关').toBe(409)
+      expect(String(关.body.error)).toContain('先切到别处再关')
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+describe('每模型窗口真的驱动压缩（本片最承重的一条）', () => {
+  it('★ 同一提供方下两个模型声明不同窗口 ⇒ /models 回各自那条（含 declared 清单）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    await saveUserConfig(configFilePath(cfg), {
+      providers: [{
+        id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:15721',
+        models: [
+          { name: 'glm-5.3', contextWindowTokens: '1000000' },
+          { name: 'deepseek-flash', contextWindowTokens: '128000' },
+          { name: 'secret-model', contextWindowTokens: '64000', enabled: false },
+        ],
+      }],
+      activeProviderId: 'p1',
+    })
+    const h = await startServer(dir, cfg)
+    try {
+      const res = await fetch(`${h.base}/models`, { headers: { cookie: h.cookie } })
+      // 2026-09-19 翻面：目录改成**按提供方分组**（`groups`），`declared` 也随之变成「**启用**的那些
+      // （带窗口）」——关掉的不该出现在那份给选择器画徽章的清单里（组里的 `models` 也已经滤掉了它）。
+      const j = (await res.json()) as {
+        models: string[]
+        declared: { name: string; contextWindowTokens: string }[]
+        groups: { id: string; active: boolean; models: { name: string; contextWindowTokens: string }[] }[]
+      }
+      expect(j.groups, '一条提供方 = 一组').toHaveLength(1)
+      expect(j.groups[0]!.active).toBe(true)
+      expect(j.groups[0]!.models.map((m) => m.name), '关掉的不进组').toEqual(['glm-5.3', 'deepseek-flash'])
+      expect(j.groups[0]!.models[0]!.contextWindowTokens, '窗口跟着模型走（1M 徽章的来源）').toBe('1000000')
+      // declared 与「当前那组**启用**的模型」同源（选择器画徽章用它，不必再问一次 /provider）
+      expect(j.declared).toEqual([
+        { name: 'glm-5.3', contextWindowTokens: '1000000' },
+        { name: 'deepseek-flash', contextWindowTokens: '128000' },
+      ])
+      expect(j.models).toContain('glm-5.3')
+      expect(j.models).toContain('deepseek-flash')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ `compactBudgetForModel`：按会话当前模型取窗口（真输入跑纯函数）', async () => {
+    // 这条是「1M 徽章有真效果」的全部依据。之前的写法只断言了 `windowTokensForModel`
+    // （取窗口那一半）——那**证明不了预算真的按它算**，等于把一半接线留在判据之外。
+    // 现在把「取窗口 → 算预算」整条链收进 core 的一个纯函数，判据直接拿真输入跑它。
+    const { compactBudgetForModel } = await import('@daluo/core')
+    const provider = {
+      contextWindowTokens: '9999', // 提供方级：**不该赢**
+      models: [
+        { name: 'big', contextWindowTokens: '1000000' },
+        { name: 'off', contextWindowTokens: '500', enabled: false },
+      ],
+    }
+    const fallback = { contextWindowTokens: 128_000, keepMessages: 8 }
+    expect(compactBudgetForModel(provider, 'big', fallback).contextWindowTokens, '模型级赢').toBe(1_000_000)
+    expect(compactBudgetForModel(provider, '没说过的模型', fallback).contextWindowTokens, '落到提供方级').toBe(9999)
+    expect(compactBudgetForModel(provider, 'off', fallback).contextWindowTokens, '关掉的模型不算数').toBe(9999)
+    expect(compactBudgetForModel(provider, 'big', fallback).keepMessages, '没设 env 时保留窗口数不变').toBe(8)
+    expect(compactBudgetForModel(undefined, 'big', fallback), '没有提供方 ⇒ 原样回落').toEqual(fallback)
+    expect(compactBudgetForModel({ contextWindowTokens: '乱写' }, 'm', fallback), '坏值回落（不抛、不猜）').toEqual(fallback)
+    expect(compactBudgetForModel({ contextWindowTokens: '0' }, 'm', fallback), '0 也不认').toEqual(fallback)
+    // env 能覆盖保留窗口数（那条链照旧走 sessionCompactBudget）
+    expect(compactBudgetForModel(provider, 'big', fallback, { DALUO_SESSION_KEEP_MESSAGES: '12' }).keepMessages).toBe(12)
+  })
+
+  it('★ 接线：run 装配处用**它**算预算（不是装配时那份常量）', async () => {
+    // 纯函数对了，还得真的接在跑的那条路上——否则「模型级窗口」只是个算得出来却没人用的数。
+    const src = await readFile(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8')
+    expect(src, '按模型算预算').toContain('compactBudgetForModel(await activeProviderCfg(), chosenModel, compact, process.env)')
+    // 且这个结果**真的喂给了 runner**（改前是那个装配期常量 compact）
+    expect(src, '喂给 runner 的是按模型算出来的那份').toContain('compact: 本run预算,')
+    expect(src, '会话当前模型就在同一处解析（两行之内）').toMatch(/const \{ model: chosenModel \} = await modelFor\(logFile\)[\s\S]{0,600}compactBudgetForModel/)
+  })
+
+  it('★ 落盘：模型级与提供方级各存各的（互不覆盖）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    await saveUserConfig(configFilePath(cfg), {
+      providers: [{
+        id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:15721',
+        contextWindowTokens: '9999',
+        models: [{ name: 'big', contextWindowTokens: '1000000' }],
+      }],
+      activeProviderId: 'p1',
+    })
+    const h = await startServer(dir, cfg)
+    try {
+      const 原文 = JSON.parse(await readFile(configFilePath(cfg), 'utf8')) as { providers: { contextWindowTokens: string; models: { contextWindowTokens: string }[] }[] }
+      expect(原文.providers[0]!.contextWindowTokens).toBe('9999')
+      expect(原文.providers[0]!.models[0]!.contextWindowTokens).toBe('1000000')
+      // 真起服务读回的窗口归属（与 run 装配处用的是同一对函数）
+      const { loadUserConfig, activeProvider, windowTokensForModel } = await import('@daluo/core/internal')
+      const user = await loadUserConfig(configFilePath(cfg))
+      expect(windowTokensForModel(activeProvider(user), 'big')).toBe('1000000')
+      expect(windowTokensForModel(activeProvider(user), '别的模型'), '没命中模型级 → 提供方级').toBe('9999')
+    } finally {
+      await h.close()
+    }
+  })
+})
