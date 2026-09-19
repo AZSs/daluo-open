@@ -252,7 +252,7 @@ describe('终端端点（spec/web-terminal.md）', () => {
         body: JSON.stringify({ id: created.id, text: 'x'.repeat(70 * 1024) }),
       })
       expect(tooBig.status, '一次最多 64KiB').toBe(413)
-      expect(((await tooBig.json()) as { code: string }).code).toBe('too-large')
+      expect(((await tooBig.json()) as { code: string }).code, 'R3：同上').toBe('payload-too-large')
       await s.close()
     } catch (error) {
       await s.close()

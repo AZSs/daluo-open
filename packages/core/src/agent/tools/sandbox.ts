@@ -199,6 +199,12 @@ export function hasActiveSandbox(): boolean {
 export interface SandboxOptions {
   readOnly?: boolean
   /**
+   * **额外只读可及根**（R16，spec/skills-portability.md）：技能目录。bwrap 用 `--ro-bind`
+   * （**只读**，不是 `--bind`）挂进来；seatbelt 补 `deny file-write*`——顺序要紧，
+   * 见 `buildSandboxProfile` 里那条实测教训（后写覆盖）。
+   */
+  readOnlyRoots?: readonly string[]
+  /**
    * 被包住的命令（缺省 = 各分支原来的那个：seatbelt/bwrap 是 `/bin/bash`、无后端平台是 `defaultShell()`）。
    * 终端会话用它把自己的 shell + rc 参数包进沙箱——**同一个 spawn 缝隙**，不另开一条路
    * （spec/policy.md 演进节「交互式 shell 与 bash 共用门」）。
@@ -252,7 +258,7 @@ ${devWrites}
 (deny file-write* (subpath "/etc"))
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/var"))
-(allow file-write* (subpath "${workspace}"))
+(allow file-write* (subpath "${workspace}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${root}"))`).join('')}
 (deny network*)`
 }
 
@@ -276,6 +282,12 @@ export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = 
     '--ro-bind', '/lib64', '/lib64',
     // 只读档（spec/sandbox.md 演进节）：workspace 用 --ro-bind ⇒ 全树只读（bwrap 白名单式天然成立）
     ...(opts.readOnly === true ? ['--ro-bind', workspace, workspace] : ['--bind', workspace, workspace]),
+    /**
+     * R16：额外只读根（技能目录）**必须挂进来**——bwrap 是白名单式，只绑了工作区 ⇒
+     * 技能目录在命名空间里根本不存在，脚本连读都读不到（这是 R16 在 Linux 上的真障碍）。
+     * 用 `--ro-bind` 而不是 `--bind`：这些根只给读。
+     */
+    ...(opts.readOnlyRoots ?? []).flatMap((root) => ['--ro-bind', root, root]),
     '--chdir', workspace,
   ]
 }

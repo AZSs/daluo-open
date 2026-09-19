@@ -31,7 +31,7 @@ afterEach(async () => {
 async function assemble(): Promise<DecisionAssembly> {
   const home = await mkdtemp(join(tmpdir(), 'daluo-cli-plugins-'))
   homes.push(home)
-  const asm = await assembleDecisionContext({ cwd: '/ws', env: {}, home, quiet: true })
+  const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: {}, home, quiet: true })
   assemblies.push(asm)
   return asm
 }

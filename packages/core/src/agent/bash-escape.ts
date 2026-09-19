@@ -193,12 +193,18 @@ export function normalizeBashPath(target: string): string {
 }
 
 /**
- * 判定一条 bash 命令是否（静态可辨地）跑到 cwd 外。
+ * 判定一条 bash 命令是否（静态可辨地）跑到允许的根之外。
  *
  * 只对「看得懂的写法」下结论：cd/pushd 的目标、以及程序本身是绝对路径的情形；
  * 其余一律 ok（残余见文件头——不假装完备）。
+ *
+ * `allowedRoots`（R16）：额外的**只读可及根**（技能目录），与 `cwd` 并列被认。缺省不传 =
+ * 只有 `cwd` ⇒ 与改动前逐字等价。注意这里只管"能不能碰到"，**写不写得了由沙箱与写工具的判定管**
+ * （spec/skills-portability.md：只加读，不加写）。
  */
-export function inspectBashEscape(command: string, cwd: string): BashEscapeVerdict {
+export function inspectBashEscape(command: string, cwd: string, allowedRoots?: readonly string[]): BashEscapeVerdict {
+  const 根 = allowedRoots !== undefined && allowedRoots.length > 0 ? [cwd, ...allowedRoots] : [cwd]
+  const 在内 = (target: string): boolean => 根.some((r) => isWithinDir(r, target))
   for (const rawSegment of splitSegments(command)) {
     // 剥掉子 shell 括号与首尾空白：`(cd /tmp` / `find .)`
     // 括号数配对时**不剥**——`cd $(pwd)` 的 `)` 属于命令替换，剥了会让说明文字变成 `$(pwd`
@@ -227,7 +233,7 @@ export function inspectBashEscape(command: string, cwd: string): BashEscapeVerdi
       const target = normalizeBashPath(rawTarget)
       // 绝对路径或含 `..` 才可能跑出去（纯相对名必在 cwd 内）；判准由 resolve 后比对给出
       if (isAbsolute(target) || target.split(/[/\\]/).includes('..')) {
-        if (!isWithinDir(cwd, target)) {
+        if (!在内(target)) {
           return { kind: 'escape', detail: `${program} 目标在 cwd 外：${rawTarget}（解析为 ${resolve(cwd, target)}）` }
         }
       }
@@ -237,7 +243,7 @@ export function inspectBashEscape(command: string, cwd: string): BashEscapeVerdi
     // 程序本身写在 cwd 外的绝对路径：`/tmp/x.sh`（旧实现只拦「命令以 / 开头」，同理但不完整）
     const programPath = normalizeBashPath(program)
     if (isAbsolute(programPath) || programPath.startsWith('~')) {
-      if (!isWithinDir(cwd, programPath)) {
+      if (!在内(programPath)) {
         return { kind: 'escape', detail: `程序在 cwd 外：${program}（解析为 ${resolve(cwd, programPath)}）` }
       }
     }

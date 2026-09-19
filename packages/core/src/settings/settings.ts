@@ -54,6 +54,26 @@ export function normalizeGoalMode(value: unknown): 'on' | 'off' {
   return value === 'on' ? 'on' : 'off'
 }
 
+/**
+ * 界面缩放（spec/web-ui.md 决策 62）：`'auto'` = 按「窗口 vs 设计参照视口」的比例推断；数字 = 用户钉死。
+ *
+ * 为什么默认只能「自动 + 有限档位」：本页的 px 值是逐字对着 dsh 的 1280×800 视口比过的（不能重写），
+ * 于是在 2560×1440 上整页只有一半视觉尺寸（用户实测 2026-09-18：「整体多小」）。而显示器物理尺寸与
+ * 观看距离浏览器问不到（同分辨率的 27 吋与 15 吋笔电 DPR 都是 1），所以自动档只能是**保守推断**；
+ * 给用户钉死的选项就是几档——没有「1.37 倍」这种只在截图里存在过的档。
+ */
+export const SETTING_UI_SCALE = 'ui.scale'
+/** 用户可选的缩放档（1 = 100%）。自动档只会落到 1 / 1.5 / 2（见页面侧 `resolveUiScale`）。 */
+export const UI_SCALE_STEPS = [1, 1.25, 1.5, 2] as const
+
+/** 归一化缩放偏好：只认 `'auto'` 与档位内的数字，其余一律 `'auto'`（手改坏一个 99 不该把页面放大 99 倍）。 */
+export function normalizeUiScale(value: unknown): 'auto' | number {
+  if (value === 'auto') return 'auto'
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return 'auto'
+  return (UI_SCALE_STEPS as readonly number[]).includes(n) ? n : 'auto'
+}
+
 /** 归一化：只留"根 → 非空字符串数组"的形状，坏值一律丢掉（手改坏的设置不该让页面崩）。 */
 export function normalizeSessionOrder(value: unknown): Record<string, string[]> {
   if (typeof value !== 'object' || value === null) return {}

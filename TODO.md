@@ -3011,3 +3011,929 @@ dsh 上次就栽在快照旧了（computer use 那件事）。
 - 判据 5 条（env 2 + mcp 3，含**真 createPolicy 三档 × plan 组合**与变异对照）。
   `npm run check` = **2489 passed / 7 skipped**。
 - **仍未做**：MCP 工具的可见性档（我们只有 allow/ask/deny）；桌面控制的原生 provider。
+
+## 界面缩放：大屏上「整页尺寸」要匹配显示器（2026-09-18）（用户实测反馈驱动）
+
+用户在本机跑起来后的第一句反馈：「ui 样式得匹配当前电脑尺寸呀，你看现在整体多小」（附 2560×1271 截图）。
+落 `spec/web-ui.md` 决策 62（翻面该片 Out of Scope 第 3 条「字号：等真有使用反馈」——这就是那条反馈）。
+
+- **复现量到的数**（活体 2560×1440 屏 / 100% 缩放 / 窗口 2560×1271 / DPR=1）：侧栏 `aside` = 280px =
+  窗口的 **10.9%**（设计参照 1280×800 下同一栏占 21.9%）；设置面板 800px = 31%（参照下 62%）。
+  根因是**设计参照**：整页 px 是逐条对着 1280×800 比过的；而 `ui.fontSize` 只管对话正文，
+  管不到侧栏/面板/工具行 ⇒ 这条反馈之前**没有任何入口**能解决它。
+- **做法**：root `zoom:var(--ui-scale)` + 两个缩放后视口单位 `--ui-vw/--ui-vh`（= 100vw/100vh ÷ 缩放）。
+  **不重写任何设计数字**（280/800/320–720/`clamp(680px,…)` 全部继续有效，dsh 比对结论不受影响）。
+- **两条实测事实**（决定实现形状，已在判据里钉住）：① `zoom:1.5` 下裸 `100vw` = **3840**（窗口 2560）、
+  `scrollWidth` 同样 3840 ⇒ 撑破；`calc(100vw / 1.5)` = 2560 ✓。② gBCR/clientX 是**缩放后**坐标，
+  而 style 长度/`innerWidth`/`offsetWidth`/`scrollTop` 是**缩放前**的（fixed `left:100px` 读到 150）
+  ⇒ 位置计算统一在布局空间（`toLayoutPx/toLayoutRect/layoutViewport`，一处定义）。
+  逐点改过：三个浮层菜单 + 任务菜单、右栏拖拽与键盘调宽、左栏详情拖宽、终端格坐标、回合标记定位、
+  `railWidthNow`（改走 `offsetWidth`）。`position:fixed; inset:0` 的遮罩实测不需要改（仍覆盖整屏）。
+- **自动档 = 保守推断**（浏览器问不到显示器吋数/观看距离）：宽高比**取更小者**，`≥2 → 200%`、
+  `≥1.5 → 150%`，否则 `100%`；**参照视口 1280×800 上恒为 1**。用户可钉死 100/125/150/200%。
+- **判据**：新增 `packages/server/test/ui-scale.test.ts` **15 条**（档位解算 4 / CSS 与视口单位 3 /
+  坐标换算 3 / 面板接线 1 / 变异 4）+ `server.test.ts` 的 `/settings` 判据加严（缩放落命名空间键
+  `ui.scale`、档位外的数回 `auto`）+ `theme-tokens` 的本地 token 清单加 3 个。
+  既有判据翻面 6 处（钉源码字面量的那几条：`100vw`→`--ui-vw`、`100vh`→`--ui-vh`、gBCR→`toLayoutRect`、
+  `right - ev.clientX`→`toLayoutPx(...)`、resize 处理器、`--dock-w` 的算式）。
+- **规则必红过（违规样本 → 变红，逐条附退出码）**：① `body` 高度退回裸 `100vh` ⇒ 视口单位判据红（**exit=1**）；
+  ② `toLayoutPx` 改恒等 ⇒ 换算判据红（**exit=1**）；③ 自动档恒返回 1 ⇒「2560×1271 ⇒ 1.5」红（**exit=1**）；
+  ④ 去掉 `segClick('set-scale','scale')` ⇒ 面板接线判据红（**exit=1**）。
+- **活体**（同一视口 2560×1271，改前/改后同框）：`.scratch/ui-scale/shots/01-before.png`（侧栏 280、
+  无 `--ui-scale`）→ `02-after-auto.png`（`--ui-scale=1.5`、侧栏**视觉 420**、字更大；
+  `scrollWidth == innerWidth`、`scrollHeight == innerHeight` **无溢出**）；
+  `03-settings-panel-at-1.5.png`：设置面板 **1200×1199**（= 800×800 × 1.5）居中且不出窗；
+  `04-access-menu-at-1.5.png`：权限档浮层在芯片正上方 **9px**（= 设计 6px × 1.5）、左缘对齐（偏差 1px）——
+  缺换算的话这里会偏约 600px（这一条正是坐标改动的活体判据）。
+  **如实记**：IAB 的整屏 `screenshot({clip})` 在 zoom 下有**接缝伪影**（同区域无 clip 截图正常、小区域 clip 正常、
+  命中测试扫描单调无重复）⇒ 那是截图通道的问题，不是渲染；回归验证以 `elementFromPoint` 扫描与几何读数为准。
+- **顺手修的一处真 bug（活体自己踩到的）**：`/` 与 `/ui.js` **完全没有 cache-control**。单文件 UI 的 URL
+  没有版本指纹 ⇒ 浏览器按启发式缓存 ⇒「重启 daluo 后刷新，看到的还是旧界面」（现场：新构建 + 新进程，
+  页面里仍是旧 CSS、读不到 `--ui-scale`——我先怀疑代码写错、查了一圈才发现是缓存）。两处都补 `no-store`，
+  判据加进 `ui.test.ts` 判据 1（`/` 与 `/ui.js` 各断言一次）。
+- **回归对照**：全量 `npx vitest run` 我这边 **2439 passed / 40 failed / 32 skipped**，逐条 diff（`comm`）后
+  **零回归**——我这边失败的每一条在基线（stash 掉本次改动）也失败；基线多出的 15 条正是本次新增判据在旧代码上必红。
+  既有 40 条与本片无关，成因两类：① 终端/屏幕模型类缺原生依赖（`@xterm/headless`、`node-pty` 未安装）；
+  ② 项目切换 / 插件 / `/settings` 白名单类是**本机 Windows 的路径与 HOME 假设**（判据写 `/tmp`、用 `HOME` 隔离，
+  而本机 `tmpdir()` 是 `C:\Users\admin\AppData\Local\Temp`、`os.homedir()` 读 `USERPROFILE` ⇒ 隔离不生效，
+  判据打到了真实配置上）。**如实记的既有副作用**：正因为那层隔离在本机不生效，用户真实
+  `~/.config/daluo/settings.json` 里已攒了早先测试留下的垃圾（`workspace.activeRoot` 指向 Temp、
+  8 条 `ui.sessionOrder` 临时根、`models.default: model-b`）——**不是本次产生的**（本次断言在那条判据更早的
+  断言处就中断，文件里没有 `ui.scale`），但值得单独修（Windows 上改用 `USERPROFILE` 或注入 configHome）。
+  **用户那份文件未动**。`npm run check:erasable` ✓（203 个 .ts）、`npm run check:site` ✓（6 个页面）。
+- **仍未做**：跨浏览器缩放热键（`Ctrl +/-` 那套由浏览器自己做，我们不抢）；「猜显示器吋数」的魔法（不做）。
+
+## 工作区：「登记过的项目切不回去」+ 用户配置被测试写脏（2026-09-19）（用户截图驱动）
+
+用户的反馈是一张标了两处红框的截图：侧栏工作区变成 `C:\Users\admin\AppData\Local\Temp`（还挂着「另有 3 个工作区目录不在了」），
+以及一枚红色提示「**切不过去：路径在允许浏览的根之外：D:\DesktopProjects\Nodejs\daluo**」。两件事都复现、都修了。
+
+### ① 产品 bug：菜单里摆着的工作区点不动（假 affordance）
+
+- **成因**：菜单列表来自**注册表**（`GET /workspaces`），而切换要过 `pickerRoots`（缺省 `[$HOME]`，
+  `project.ts:37`）——两个集合不是一回事。用户在 D 盘开的项目在册（`exists: true`）却在允许根之外 ⇒ 400。
+  而 CLI/`serve --cwd` 早就能以它当根启动，只有 UI 回不去 ⇒「切走就再也切不回来」。
+- **修法**：可切换根 = 允许根 ∪ **已登记的工作区根**（纯函数 `switchableRoots`，`project.ts`）。
+  **只有切换放宽**：浏览（`/fs-dirs`）仍只认 `pickerRoots`——回到用过的项目 ≠ 拿 cookie 枚举整个盘。
+  落 `spec/settings.md` 决策 3 修订。
+- **判据**：`project.test.ts` 判据 8（阴性对照先跑：**没登记**的越界目录照旧 400；正面：登记过的切得过去、
+  且 `/files` 证明底下真切了；顺手验 `/fs-dirs` 不因这条放宽）+ 纯函数 4 例。
+  **变异**：切换退回只传 `roots` ⇒ 判据 8 红（**exit=1**）。
+
+### ② 污染源：测试的 HOME 隔离在 Windows 上等于没做
+
+- **成因**：13 个测试文件用 `process.env.HOME` 假扮用户目录，而 **Windows 上 `os.homedir()` 读 `USERPROFILE`
+  （不读 HOME）** ⇒ 隔离全部落空，判据写的是**用户真实的** `~/.config/daluo/{settings.json,workspaces.jsonl}`。
+  这就是侧栏那堆东西的来源（活动根被写成 Temp、注册表攒了测试临时根、`ui.sessionOrder` 攒了 10 条死根）。
+- **修法**：13 个文件的隔离统一成**两个都设**（`USERPROFILE` 跟 `HOME` 同值、同还原），并在 `tempHome()`
+  里补上仓库要求的「**断言隔离生效**」：`if (!homedir().startsWith(tmpdir())) throw` ——
+  这道闸要是当初就有，本 bug 不会发生。
+- **变异**：去掉 `process.env.USERPROFILE = dir` 那一行 ⇒ 判据当场报「临时 HOME 未生效：
+  homedir()=C:\Users\admin，tmpdir()=C:\Users\admin\AppData\Local\Temp」而红（**exit=1**）。
+- **顺手修掉的同族 Windows 盲区**（隔离修好后才现形的三处）：`server.test.ts` 用 `file.split('/')` 切
+  Windows 路径（改 `basename`，否则「空名字 → 400」那条拿到的是全路径而错判）、`project.test.ts` 用原始串
+  比对 JSON 里的路径（反斜杠被转义成 `\`，改成按 JSON 转义后比对）、`ui.test.ts` 断言 POSIX 权限位 `0600`
+  （Windows 没有权限位 ⇒ 按平台跳过并如实注明）。
+- **效果**：本机 Windows 上，`project`（6 红 → 1 红，剩下的 `shouldAutoRegister` 是 POSIX 语义的既有红）、
+  `server`、`ui`、`commands`、`session-*` 等**共 10 条判据转绿**（含 `★ /settings：只认白名单…` 那条）。
+
+### ③ 用户真实配置的清理（先备份，用户那份是测试留下的垃圾）
+
+- 备份：`.scratch/ui-scale/backup-config/{settings.json,workspaces.jsonl}.bak`。
+- 走**应用自己的入口**清菜单：先 `POST /workspace` 切回 `D:\DesktopProjects\Nodejs\daluo`（= 用户被拒的那一下，
+  现在 200，且复用回原登记 `ws-65309fb705c8`），再对 3 条死根（projA / projB / proj-b）与 Temp 调
+  `/workspaces/unregister`（墓碑语义，不是手改文件）⇒ 菜单从 5 条变 **1 条**（只有当前项目）。
+- `settings.json` 里手清两处残留：`ui.sessionOrder` 10 条死根 + `models.default: "model-b"`（测试夹具名）。
+  清理后只剩 `workspace.activeRoot: D:\DesktopProjects\Nodejs\daluo`。
+- **活体**：新开页面（2560×1271）⇒ 侧栏只有 `D:\DesktopProjects\Nodejs\daluo`（无 Temp、无「目录不在了」），
+  点「工作区」菜单 ⇒ 只有 `daluo`（标「当前」）+「浏览目录…/登记新项目」。截图
+  `.scratch/ui-scale/shots/05-workspace-cleaned.png`。
+
+- **全量回归**（本次改动之后）：`npx vitest run` = **2461 passed / 20 failed / 32 skipped**（基线 55 failed）。
+  与基线逐条 `comm` 比对：**新增失败 0 条**；**修好 35 条**（其中 15 条是本片新增判据在旧代码上必红，
+  另 20 条是真修好的：`project` 判据 1–6、`/settings` 白名单、会话行操作端点、启动根优先级、theme ×2、
+  提供方列表、session-model ×3、会话列表手工顺序、`/workspaces/unregister`、真跑 ×2、判据 20）。
+  剩下 20 条全是**环境族**且都在基线红名单里：终端/屏幕模型类缺原生依赖（`@xterm/headless`、`node-pty`
+  未安装，`npm install` 可解；node-pty 在 Windows 上要编译工具链）、其余是 Windows 路径语义
+  （`/tmp` vs `C:\...\Temp`、POSIX 权限位、插件 baseUrl 的相对基准）。
+  `npm run check:erasable` ✓（203 个 .ts）、`npm run check:site` ✓（6 个页面）。
+
+## 侧栏布局：照用户给的参考图重排（2026-09-19）（用户指定「抄一下这个布局」）
+
+用户贴了一张参考侧栏（顶部一列动作带快捷键提示 / 分段页签 / 项目树 / 底部任务段）说「抄一下这个布局」。
+落 `spec/web-ui.md` 决策 63。**抄的是布局，不是把参考图的条目照单全收**——逐条先问「daluo 有没有这个能力」
+（同日刚因为「菜单里摆着却切不过去」吃过「假入口比不摆更坏」，这条不重复犯）：
+
+- **抄了**：①顶部一列并列动作（新建会话 Ctrl+N / 搜索会话 Ctrl+K / 插件），替掉原先那条 38px 的「新会话」
+  大按钮；②分段页签两档**真视图**（项目=分组树 / 会话=平铺表，数据同一份）；③底部常驻任务段
+  （同一份 `/tasks` 的第二处画法）；④当前项目行补文件夹字形（与别的根行同形）。
+- **不抄**：`✕`/`←`/`→`（桌面窗口控件，网页没有导航历史）、`自动化`（没有这能力）、`插件市场`
+  （我们只有已装插件的列表，没有市场——落成「插件」→ 设置·插件页）、「分组」那一档
+  （没有用户自定义分组，落成两档真视图）。
+- **两个新动作都是既有能力的第二入口**：搜索走 `openSessionSearch()`（与段头那颗放大镜同一函数、
+  同一处状态）；插件走 `openSettings('plugins')`（与底部「设置」同一打开器）。快捷键是真能按的，
+  守卫三条：正在输入（含终端那个 `<input>`，Ctrl+K 要留给 shell）、已被 preventDefault、设置面板开着，都不抢键。
+- **平铺档只藏「当前项目」那一行，段头不藏**（搜索/归档/添加在平铺档同样成立；连段头一起藏就没有搜索入口）。
+  视图选择记 `localStorage['daluo.view']`——与侧栏收展/右栏宽同类：**布局选择**，不是用户偏好。
+  平铺行带工作区标签，点别的根仍是**先切根再打开**。
+- **任务段的行收一档**（只给命令 + 状态·时长）：展开输出与停止仍在会话头那颗钮里做，不两处各写一套。
+  轮询条件从「菜单开着」改成「菜单开着 **或** 还有在跑的任务」（底部段常驻后，跑完不停会每三秒空转）。
+- **判据**：新增 `packages/server/test/ui-sidebar.test.ts` **16 条**（动作列 4 / 页签 5 / 任务段 4 /
+  项目行 1 / 变异 3，含一条**反方向的**：顶部不许长出没接线的第四行——那正是假入口的形状）。
+  既有判据翻面 5 处。**顺手抓到并修掉一处真 bug**：`#tasklist{max-height:30vh}` 正是决策 62 那道闸
+  要抓的裸视口单位（`zoom` 下会被再乘一次）——被自己的判据当场拦下，改走 `calc(var(--ui-vh) * 0.3)`。
+- **规则必红过（违规样本 → 变红，逐条附退出码）**：①删掉 `$('nav-plugins').onclick` ⇒ 接线判据红（**exit=1**）；
+  ②`flatRows` 不排序 ⇒ 倒序判据红（**exit=1**）；③轮询退回只看菜单 ⇒ 空转判据红（**exit=1**）；
+  ④往动作列塞一个没接线的 `nav-bogus` 行 ⇒ 反方向判据红（**exit=1**）。
+- **活体**（2560×1271）：动作行 48px（= 32×缩放）、侧栏 420、页签切换与选中态、平铺档行
+  `111 | daluo | 19分钟`、`localStorage['daluo.view']` 落值、Ctrl+K 真展开并聚焦（`defaultPrevented=true`）。
+  截图 `.scratch/ui-scale/shots/06-sidebar-reference-layout.png`。
+- **活体抓到的真 bug**：点「插件」那一行，设置面板**开了又被当场关掉**（用户看到的是「点了没反应」）——
+  文档上那条「点外面收起设置面板」的监听把它当成了「外面」；底部 `#settings` 早就 `stopPropagation`
+  躲过同一个坑，这里漏了。修后复验：`插件行点开后_面板开着: true` + `停在插件页: true`，并把这条写进判据。
+- **全量回归**：`npx vitest run` = **2477 passed / 20 failed / 32 skipped**（上一轮 2461 passed / 20 failed）。
+  与上一轮逐条 `comm`：**新增失败 0 条**；+16 通过正是本片新增判据。剩下 20 条仍是那批环境族
+  （终端/屏幕模型缺 `@xterm/headless`/`node-pty`、Windows 路径语义），全在基线红名单里。
+  `npm run check:erasable` ✓（203 个 .ts）、`npm run check:site` ✓（6 个页面）。
+
+## 模型设置页：提供方列表 + 详情卡 + **每模型窗口真的驱动压缩**（2026-09-19）（用户指定参考图）
+
+用户贴了一张提供方管理页参考图（左列提供方 / 右详情卡含 API 格式、模型列表带启用开关·窗口徽章·排序·编辑·删除）
+说「新增提供商我建议做成这样」。落 `spec/web-ui.md` 决策 64。
+
+- **没抄的三件（参考图里有、daluo 现在做不到）**：①**API 格式**（Anthropic Messages）——传输层写死
+  OpenAI 兼容，故**如实写成事实行**而不是下拉（等真加了第二种协议再换，**已排进本文件**）；
+  ②模型行「视觉」标签——传输层只有文本 part、没有图像输入；③提供方分组（智谱/自定义）——daluo 没有
+  「提供方家族」这个概念。
+- **做成真的四件**：①形态（工具条 + 左右两栏，左栏带**状态点**，右详情卡**整卡重画**）；
+  ②模型清单（`ProviderModelEntry{name, contextWindowTokens?, enabled?}`，顺序=选择器顺序，行内编辑/删除/开关）；
+  ③**每模型窗口真的驱动压缩**；④提供方开关（关掉的不许设为当前 → 409；当前那条不许关 → 409）。
+- **③ 是本片最承重的一条**（那个 `1M` 徽章的全部意义）：窗口是模型属性，而改前提供方级那**一个**窗口
+  在**进程装配时**就算死了 ⇒ 同一端点下 1M 与 128k 两个模型共用一个数（猜小=每轮白压、猜大=撞 400），
+  且界面改窗口要重启才生效。现在 run 装配处（本来就知道 `chosenModel`）按它算，链收在 core 的纯函数
+  `compactBudgetForModel(provider, model, fallback, env)`：**模型级 > 提供方级 > 装配时那份**。
+- **判据**：`server/test/provider-models.test.ts` 9 条（真起服务的 CRUD 往返 / 密钥只回尾四位 / 409 两条 /
+  `compactBudgetForModel` 真输入 / 接线断言 / 落盘两数互不覆盖）+ `cli/test/provider-models.test.ts` 10 条
+  （归一化、`windowTokensForModel`、往返保真）+ `ui-dsh-metrics` 三条翻面 + 一条新增守卫。
+- **规则必红过（违规样本 → 变红，附退出码）**：①删掉「模型级窗口优先」那行 ⇒ 纯函数判据红（**exit=1**）；
+  ②run 装配退回装配期常量 `compact` ⇒ 接线判据红（**exit=1**）。
+- **同片修掉一处真 bug（同一类今天咬两次）**：点左栏提供方行 / 模型行的编辑·删除·开关，
+  **设置面板被当场关掉**——那些点击会**就地重画自己的容器**，事件冒到 document 时被点的节点已游离，
+  「点外面收起」的 `contains(t)` 对游离节点恒为 false。修法 `t.isConnected === false ⇒ return`，
+  两条守卫（这条 + 早上「插件」那颗的 stopPropagation）都写进判据。
+- **活体**（2560×1271）：用户自己那条 `api.example.com` 标「当前」（**没动它**）；选中「本地 codemaker」
+  后右栏字段逐个读对（名称/Base URL/接口格式/密钥 placeholder「还没配」）、徽章 `1M`+`128K`、
+  开关 3 枚；**五步复验**面板全程开着。截图 `.scratch/ui-scale/shots/07-provider-page.png`。
+- **仍未做（已排进本文件）**：**Anthropic Messages 传输**——做完它「API 格式」才能从事实行换成真下拉
+  （要动核心传输层：请求/SSE 事件映射/tool_use/usage，另开一片，别混在这次 UI 里）。
+- **全量回归**：`npx vitest run` = **2496 passed / 20 failed / 32 skipped**；与上一轮逐条 `comm`：**新增失败 0 条**。
+  过程中我自己引入过两条并当场修掉：①新加的圆元素（`.pvdot`、`.pvswitch::after`）漏配对 `corner-shape:round`
+  ——被「整圆必须配对」那道既有判据拦下（`theme-tokens` 红）；②core 导出面加了 `compactBudgetForModel`
+  ⇒ 重新生成 `api-surface.json`（328 个导出）。+19 通过正是本片新增判据（9 + 10）。
+  `npm run check:erasable` ✓（203 个 .ts）、`npm run check:site` ✓（6 个页面）。
+- **用户截图报的第二处真 bug**：在设置面板里保存提供方，回执「提供方已保存（立刻生效…）」出现在
+  **面板背后的主页面**（hero 与 composer 之间），关掉面板还挂着。成因：`note()` 无条件 `add()` 到 `#stream`
+  ——设置里的动作跟「这一轮对话」没关系，回执没理由进聊天记录（那条纪律原本只钉**措辞**、没钉**落点**）。
+  修法：**回执报给用户正看着的那个面**——面板开着落在面板里的横幅（`#setnote`，6 秒自行消失，
+  开面板先清上一次），其余照旧进流。**判据第一版是假绿**（全文 `toContain` 命中了别处同名代码，
+  变异证明它不会红）⇒ 改成限定 `note()` 函数体内断言；变异：把面板分支改成 `if (false)` ⇒ 判据红（**exit=1**）。
+  活体：保存后 `会话流里的回执条数 = 0` + `回执在面板内 = true`，截图 `shots/08-panel-note.png`。
+
+## 新闸：`check:templates`——嵌入模板里的游离反引号（2026-09-19）
+
+用户「可以」之后把我这一天在 `ui.ts` 上踩了 **9 次**的那个坑固化成闸（落 `spec/tech-stack.md` 的检查清单）。
+
+- **要抓的错**：`ui.ts` 把 CSS / HTML / 页面 JS 装在模板字面量里（`uiHtml` 的返回值与 `UI_JS`），
+  注释里随手一个没转义的反引号会把模板**当场截断**。轻则 `tsc` 报一个**几百行之外**的语法错
+  （9 次都是这个症状——找错行比修错贵），重则**同行两个**游离反引号（第一个截断、第二个又开一个新模板
+  把余下全文吞掉）⇒ 语法上**仍然合法**、页面静默少半截脚本。
+- **判据取「模板提前闭合」而不是「找游离反引号」**：后者要写文本状态机，本仓**实测误报**
+  ——中文注释里的单引号会把它带跑偏（`'` 被当字符串开头，一路吞掉模板收尾，随后满仓飘红）；
+  换成「多行模板收尾必须在行首」也不行——本仓有 **19 处正当写法**把收尾写在行中。
+  最终用 **TypeScript 解析器给真区间**：从锚点起、到哪里闭合由解析器说了算，**闭得太早就命中**，
+  报告直接指到漏转义那一行（给**整行**，不是被截断的半行）。
+- **规格照 `check-erasable`**：①**自检**（拿同形样本跑同一份逻辑，没红即判「闸门失效」→ 退出码 **2**）；
+  ②区间下限（防「空集上的真命题」）；③退出码 **1**（有违规）/**2**（闸失效）区分。接进 `npm run check`
+  （`typecheck → check:erasable → check:templates → check:site → test`）。
+- **规则必红过（违规样本 → 变红）**：①单游离反引号 ⇒ 闸红、指出第 N 行（**exit=1**）；
+  ②同行两个（那个语法上仍合法的静默形状）⇒ 同样命中（**exit=1**）。两条都在真文件上验过（改动前后已还原）。
+- **判据 5 条**（`packages/server/test/check-templates.test.ts`）：当前树绿且零误报 / 纯函数对真源码给对区间 /
+  自证会红（同形样本判成提前闭合）/ 阴性对照（转义过的写法不报）/ 端到端。
+- **过程中我自己引入并修掉的一处问题**：端到端那条判据第一版**直接改真源码** `ui.ts`，
+  而 vitest 并行跑 ⇒ 同刻读该文件的判据会读到坏内容（当场造成一次假红）。改成闸支持
+  `node scripts/check-embedded-templates.ts <file>`，判据在**临时副本**上做，两边都不脏。
+- **全量**：连跑 3 遍都是 **2502 passed / 20 failed / 32 skipped**，失败集合三遍一致、
+  且与加闸前逐条相同（**零新增**）。`check:templates` ✓、`check:erasable` ✓（204 个 .ts，含本闸自身的脚本）、
+  `check:site` ✓。**如实记**：`npm run check` 在本机第一步 `typecheck` 就停——`@xterm/headless`/`node-pty`
+  没装（既有环境缺口，与本片无关），所以我逐段跑的。
+
+## 用户实测三连：空回复 / 切不了模型 / 切不了提供商（2026-09-19）（按顺序三条都做完了）
+
+用户贴了两张截图问「回复呢，为什么这里切不了模型和提供商」并让我看 dsh 怎么做的。三条都定位到根因并修了。
+
+### ① 「回复呢」= **流式把流内错误吞成了空回复**（治本，`spec/llm-transport.md` 演进节）
+
+- **根因（取证）**：会话日志 `s-1789747236873.jsonl` seq=4 用户「1」→ seq=5 `message/assistant`
+  且 `content:[{type:'text',text:''}]`，**相隔 110ms、无任何 error 事件**。复现：`POST /chat {stream:true}`
+  → `{"reply":""}`；同一端点**非流式**却正确回 400。直连上游：codemaker 对不支持的模型回 **HTTP 200**
+  + `data: {"error":{"code":"upstream_http_error",…}}`——而 `client.ts` 的流式解析只看 `choices[].delta`，
+  **`error` 帧没有分支** ⇒ 文本停在空串 ⇒ 落一条空 assistant ⇒ 页面白屏无提示。
+- **修法**：①`streamErrorOf()` 认两种错误帧形状 → 抛新类 `LlmStreamError`（带原话与 code，**不可重试**）；
+  ②兜底：**五样全空**（文本/思维链/工具调用/finish_reason/usage）才算「什么都没收到」→ 抛错
+  （覆盖其它没认出的异常形状）；阴性对照：只回思维链是合法的，照常返回。
+- **改前/改后（真 codemaker，同一个不支持的模型）**：`{"reply":""}` + 日志落空 assistant →
+  `{"error":"LLM 流内错误：{…Model is 「 deepseek-chat 」…}"}` 且**日志里不再有空 assistant**。
+- **判据 5 条 + 变异 2 条**（`streaming.test.ts`）：变异①`streamErrorOf` 恒 null ⇒ 2 条红；
+  ②兜底改 `if (false)` ⇒ 1 条红（各 exit=1）。
+
+### ② 「切不了模型」= 目录探不通时**整张表缩成一项** + 成员资格**硬拒**（`spec/session-model.md` 演进节）
+
+- 改前 `/models` 只探**当前那一条**连接、摊成平表；探不通 ⇒ 只剩「当前模型」一项（老纪律补的），
+  用户看不出是坏了还是只有一个。而且成员资格是**硬拒**（不在清单里 ⇒ 400 `model-unavailable`）
+  ——目录探不到时**连唯一能选的那一项都切不动**。
+- **修法**：逐提供方探、**失败隔离**（对齐 dsh `buildModelCatalog`，每组带自己的 `failure`，
+  当前组标 `active` 排最前）；成员资格改 **advisory**（一律记下，只如实回报 `found`=true/false/null，
+  把关交给下一次请求）。
+- **活体**：`/models` 现在回两组——**本地 codemaker 84 个模型 / api.example.com 126 个**（改前是 1 个）。
+
+### ③ 「切不了提供商」= **根本没有那个入口**（同上 spec 演进节）
+
+- dsh 的选择对象是 `ModelSelection { provider, model }`（**一次选择的两半**）；改前 daluo 的 composer
+  只有模型下拉，换提供方要绕到设置页点「设为当前」。
+- **修法**：`POST /session-model` 接受可选 `provider`（给了就写 `activeProviderId` + `applyActive` 热替换，
+  复用「关掉的 409 / 不存在 404」两条守卫）；页面用原生 `<optgroup>` 分组，
+  **`option.value` = 提供方 + 模型 的唯一键**（实测 `MiniMax-M3` 在两条提供方下都有——同值项在原生
+  `<select>` 里不可区分，任何按 `.value` 定位的代码都会选错）；换模型**在会话里看得见**
+  （给 `session/model-changed` 补了过程行标签，改前露的是原始 type 字符串）。
+- **活体（真浏览器）**：分组 84+126、一次 change 把 `activeProviderId` 与 `runningBaseUrl` 都换掉、
+  回执用**提供方名字**（「已切到 本地 codemaker / glm-5.3」）且落在正文同一条居中列上。
+- **判据 9 条 + 变异 2 条**（`model-catalog.test.ts`，含**端到端**：换完提供方下一次请求真的打到新端点，
+  看真发出去的 URL）；既有判据 `session-model.test.ts` 判据 3 **翻面**（硬拒 → advisory）。
+
+### 顺带
+
+- **`check:templates` 今天两次在真实事故上当场报出准确行号**（UI_JS 一次、uiHtml 的 CSS 区一次）
+  ——这正是它存在的理由（改前要在几百行外的语法错里往回找）。
+- 发现并修掉一处观感问题：`.note` 回执没跟上正文的居中列，空会话里贴在流的最左边、压在侧栏边界上。
+- **如实记的取舍**：成员资格改 advisory 之后，选一个上游不支持的模型要**到下一次请求才报错**
+  （改前选的时候就拒）——有意为之：**目录不是真理，上游才是**；而①保证了那时会 fail loud。
+- **同片被既有判据逼出来的两处真修**（都不是我原本要动的）：①有的网关忽略 `stream` 回 200 + 普通 JSON，
+  改前一律当 SSE 读 ⇒ 静默空回复（一条既有判据只断言 200、不查内容，所以一直绿）；现在**看体**判
+  （头说 SSE 就增量读、头没说先看有没有 `data:` 行），两条入口共用**同一份帧处理**。
+  第一版只认 `content-type`，把本仓一批「没设 SSE 头、体却是 SSE」的桩判成非 SSE，**4 条既有判据当场红**。
+  ②`reader.cancel()` 会把挂起的 `read()` 以 `done:true` 解掉 ⇒ `Promise.race` 有时让「流结束」赢过超时，
+  改前静默返回空（判据侥幸绿）；现在超时一旦触发就是权威。顺带把那条 idle 判据的**手搓假 Response**
+  换成真 `Response`（它原先连 `headers` 都没有）——桩要模仿它替代的那个 API。
+- **全量回归**：**2518 passed / 20 failed / 32 skipped**，失败集合与改动前**逐条相同**（零新增零丢失；
+  +22 正是本轮新增判据）。`check:templates` ✓、`check:erasable` ✓（204 个 .ts）、`check:site` ✓。
+- **用户复查「还是无法直接切换模型」= 那个标签页是旧的**（不是代码问题）。证据：截图里 `session/model-changed`
+  显示的仍是**原始 type**（我的过程行标签在更晚一次的构建里才有），且下面两行是 **401**
+  （`未授权：先 POST /auth { token } 换 cookie`——我中途重启过服务，旧页的 cookie 失效）。
+  用新链接开新页实测：分组 84+126、一次 change 把 `activeProviderId` 与 `runningBaseUrl` 都换掉、
+  回执带提供方名字。**教训（值得记）**：这台机器上我为了验证重启了十来次服务，**每次重启都会作废所有旧页的 cookie**
+  —— 交付时应该把「用新链接重开」讲清楚，而不是让用户拿旧页去试。
+- **同轮顺手修**：hero 那颗模型芯片是**在目录（异步）回来之前**画的，于是一直显示光秃秃的「模型」；
+  现在带 id，`loadModels` 回来后按 id 回填（判据 1 条）。
+- **失败数 20↔21 的解释（如实记）**：多出来的那条是 `终端端点 > 边界：cwd 越界 400…`，报
+  `EBUSY: rmdir 临时目录被占用` —— **Windows 上清理时序竞态**（跑完的 shell 还没释放目录），
+  时红时绿；同文件另一条 `信号：中断真的打得到前台命令` 是 Windows PTY 没有 job control
+  （`Inappropriate ioctl for device`）——**两条都是本机环境，与本轮改动无关**。
+  （comm 逐条比对时它们会以「新增」的样子出现，实际是同一个 describe 下的不同用例在抖。）
+
+## 模型座位：原生 `<select>` → 自绘两级菜单（2026-09-19）（用户实测「样式不行」）
+
+用户看到实况后判定不行并贴了 dsh 的形态。理由是硬的：两条提供方 **210 个模型**，原生下拉是一长条
+**系统平列表**（一列两百行、分组名挤在顶上、宽度由系统定），既没有搜索也没有分组标题。
+落 `spec/session-model.md` 演进节第六节。
+
+- **形态照 dsh 的 `ModelSelect`**：根 pane = `模型` 行（标签 + 当前值 + `›`）+ `管理模型` 行（打开既有设置页）；
+  模型 pane = 过滤框 + **逐条提供方失败告警** + 分组行（当前 `✓`、带窗口徽章）。
+  dsh 还有 loading /「错误条 + Retry」两态（它目录走远程 RPC）；我们一次 fetch、页面侧没有重试语义，
+  所以**不摆 Retry**（摆一个点不动的钮就是假入口）。
+- **与参照的一处有意差异**：加**过滤框**——dsh 目录只有几个模型、用不着；我们 210 个没搜索没法用。
+- **纪律照旧**：fixed + 向上开、落点走 `menuOffsetUp` + `toLayoutRect`（决策 62）、点外面收起带 `isConnected` 守卫、
+  键盘自己补（Esc / ↑↓ / ←，原生 select 白送的这些自绘要自己实现）。
+- **活体**：根 pane `['模型  glm-5.3', '管理模型  ›']`、面板 320×77（设计值）；模型 pane 210 行、
+  分组标题两条、当前项 `✓ glm-5.3 128K`；**过滤 `opus-4-6` ⇒ 210 行缩到 5 行**；点一行 ⇒ 菜单关 +
+  `activeProviderId`/`runningBaseUrl` 都换 + 回执带提供方名字。
+- **活体抓到的真 bug**：座位标签按「不在活动组就写归属」逐个赋值 ⇒ **同名模型被后一组覆盖**
+  （`glm-5.3` 两组都有，切到 codemaker 后仍显示 `· api.example.com`）；改成**先在活动组里找**。
+- **判据**：新增 5 条 + 既有 3 条翻面。**全量**：**2522 passed / 20 failed**，与改动前逐条相同（零新增）。
+
+## R1 路由注册表 + R6 路由级 auth（2026-09-19）（外部产品需求清单驱动）
+
+用户给了需求清单 `D:\DesktopProjects\python\analyse-codegen-bug\docs\daluo-base-requirements.md`
+（26 条、带 P0/P1/P2 与逐处 `文件:行号`），并明确定调：**去除硬编码、不采取兼容模式、
+产品暂无人使用可破坏性变更、但需文档记录**。落 `spec/web-routing.md`（该文档就是那份记录）。
+
+- **先核对清单的取证**（仓库硬要求「断言先取源」）：逐条跑过，**这份审计是准的**——
+  `if (method === ` **60** 处 / `url.pathname === ` **61** 处（清单说 60/61 ✓）、
+  `MAX_BODY_BYTES` @server.ts:108 ✓、`...daluoTools` @assembly.ts:85（清单写 :84，差 1）、
+  `fold.ts` **35** 个 `case` ✓、`sandbox.ts:293/299`（后端）、`:60`（平台）、`:297/300` + `rc.ts:114`
+  （硬写 `/bin/bash`）✓、`build.ts:38` 包清单 ✓。仅 server.ts 行数从 2659 长到 2802。
+- **本轮已落**：`packages/server/src/routes.ts`（**纯函数**注册表 + 路径参数 + 优先级 + 四档 auth 类型）
+  + 判据 **8 条**（`packages/server/test/routes.test.ts`：参数解析 / 六种不匹配形状 / 静态段优先于参数段 /
+  段数多的优先 / 方法语义与 `ANY` 兜底顺序 / 空表 / `list()` 排序）。
+- **本轮抓到并修的一处**：`pathSegments` 原先**滤掉所有空段** ⇒ `/records//x` 被当成 `/records/x` 命中
+  ——与「不做近似匹配」的意图相反。改成**只裁首尾斜杠、内部空段保留**（段数不同 ⇒ 不匹配 ⇒ 404 可见）。
+- **这一步是同片做完的**（不是下一片）：把 `server.ts` 的 **58 个分支**整条换成路由表并**删掉 if 链**。
+  spec 里列了**分组迁移清单**（A–G）与**两道具名结构性闸**：`server.ts` 的顶层派发 `if` 计数归零、
+  `routes` 表项数 = 迁移前分支数（防"漏迁一条静默 404"）。**不留兼容层**：每组迁完即删那一组的 if。
+- **本轮已迁：A 组（`/health`、`/auth`）+ 派发主干**。派发现在是「信任围栏 → `endpointRoutes.match` →
+  按路由 auth 验（`public` 免闸）→ `run`」；未迁移的端点仍走原来的全局 cookie 闸门 + if 链，
+  **已迁的两条已从链上删除**（没有任何端点存在两条路）。活体：`/health` 免认证 200、错 token 401、
+  对 token 302 + Set-Cookie、`/sessions` 无 cookie 401 / 带 cookie 200、未知路径 404。
+- **两道迁移闸（都塞过违规样本、都真红）**：①「已迁移的端点不许在 if 链上再出现」（把 `/health` 的老 if
+  加回来 ⇒ 红）；②「顶层派发分支计数只减不增」（基线 58，现值 **56**，上限写死 56 —— 加端点必须加到
+  `endpointRoutes`，不许把 if 加回来）。**第一版计数写错过**：裸数 `url.pathname ===` 会把注释里讲到
+  这个模式的句子也算进去（基线 61 是含注释的裸计数），改成只数 6 空格缩进的顶层 `if`。
+- **B–G 组已全部迁完（同日收口）**：58 条分支 → 58 条表项 + A 组 2 条 = **60 条**，
+  `server.ts` 顶层派发 `if` **归零**（闸从「上限 56」改成钉 `=== 0`）。实测分组：
+  **A 2 / B 6 / C 15 / D 12 / E 4 / F 10 / G 11**——spec 里那些 `~` 是迁移前粗估，与实数对不上
+  （B +1、E −2、F +2），已在 spec 里改记实数。派生统计：`auth` 分布 `public=2 / any=58`、
+  `method` 分布 `GET=32 / POST=23 / ANY=5`。
+- **迁移里被既有判据拦下一次（本次最值钱的一条）**：第一版派发**先查表再验授权** ⇒ 未知路径直接 404，
+  而未带凭证的探测者能从 401/404 之差**看出哪些路径存在**（等于泄漏路由表）。既有判据
+  `server.test.ts`「未授权优先于 404（不泄漏有哪些路径）」当场红。改为「`public` 直放 →
+  其余（**含表里没有的路径**）先验凭证，不过就 401 → 验过了再看表，命中即跑、否则 404」。
+- **顺带补上的 Bearer 通道**：58 条一开始都标 `auth: 'cookie'`，于是 `Authorization: Bearer` 对这些端点无效
+  ——而 R6 原话是「API 调用走 `Authorization: Bearer`，**同时兼容** cookie 会话」。改 `any`，两条通道都通
+  （活体：Bearer 200 / 错 Bearer 401 / cookie 200）。
+- **`readJsonObject` 要从 `handle` 提到外层**：它原是 `handle` 的局部量，端点体搬进外层作用域的表后取不到（TS2304）。
+- **迁移脚本两次自伤（CRLF）**：`findIndex((l) => l === '  ])')` 在 CRLF 文件上匹配不到（实际是 `'  ])' + CR`）返 `-1`，
+  脚本没检查就往下走 ⇒ **删了 56 条分支却没插进表项**，193 条判据当场红；同日 `'\n    }\n'` 同病。
+  两次都靠「回滚 + 正则比较 / 先剥 CR + **锚点找不到就抛**」修掉。**教训**：本仓是 CRLF，
+  任何按行精确比较都要先剥 `\r`；且**锚点找不到必须抛**——静默不插比插错更难查。
+- **活体验收**（真服务 + cookie 扫）：19 个端点全 `200`（`/running` 回 400 是它自己要 `session` 参数，
+  不是 404）；授权语义 5 条：未知路径无凭证 401、未知路径带 cookie 404、`/health` 免认证 200、
+  Bearer 200、错 Bearer 401。
+- **全量回归：2532 passed / 20 failed**，与迁移前逐条相同（零新增；那 20 条是缺 `@xterm/headless`/`node-pty`
+  与 Windows PTY/EBUSY 那批环境项）。
+- **活体验收又逮到一条真不一致（已修）**：miss（表里没有的路径）分支我照搬了迁移前全局闸门的口径——**只认 cookie**，
+  于是**拿有效 Bearer 的调用方查错路径收到 401**（正文还写着"去换 cookie"），而 cookie 调用方拿到 404，
+  同一件事两条通道两个答案。改成 miss 也走 `any`。反泄漏不受影响（要的只是"没凭证 ⇒ 401"）。
+  判据 +2、**变异两条都红**（「退回只认 cookie」/「miss 干脆不验凭证」），活体 8 条全对：
+  无凭证未知路径 401 / 错 Bearer 401 / **对 Bearer 404** / `/health` 200 / Bearer 的 `/sessions`·`/models` 200 /
+  cookie 未知路径 404 / cookie 的 `/sessions` 200。
+- **片外（spec 里已划 Out of Scope）**：R2 静态托管/SPA fallback、R3 统一响应信封、R4 可配 body 上限、
+  R6 可插拔 verifier、R7 服务端会话、R8 反代/CORS——各自单独一片。
+- **破坏性语义已记档**（用户口径「可破坏性变更，但需文档记录」）：未知路由 ⇒ `404 {error, code:'not-found'}`；
+  方法不匹配 ⇒ 也是 404（**不再有 405**——表是「(方法, 路径) 二元组」，写不出"路径对方法错"这个中间态；
+  将来要 405 得在 `RouteDef` 上加同路径方法集合的概念，而不是恢复 if）；尾斜杠与内部空段不再宽容。
+
+## 收口验收逮到的第三条真红：ansi 生成区段判据在 Windows 上恒红（2026-09-19）
+
+收口跑全量时比上一轮**多出 1 条**失败（21 vs 20）。查完确认**不是本次改动造成的**，且顺手修掉：
+
+- **先分类**：21 条的失败因**全是环境形状**——缺 `@xterm/headless`（`ctor is not a constructor` ×7）、
+  Windows 建软链 EPERM（×3）、EBUSY（×2）、PTY 无 job control、Windows 的 `file:///C:/` 形态、
+  rc 里 source 不到 `/tmp/home/.bashrc`、一条 17.7s 的 PTY 交互超时。**没有一条提到路由 / 认证 / 端点**。
+- **多出来的那条**是 `ui-dsh-metrics.test.ts > ★ 生成区段与 core 源一致`（它跑
+  `.scratch/dsh-style-port/port-ansi.mjs --check`）。**证伪「是我改的」**：用
+  `git cat-file --filters HEAD:<file>` 取「HEAD 在本机 autocrlf 下**原始检出后**的字节」（= 全新 clone 的样子，
+  且完全不碰工作树），再自己跟自己比 —— **照样 ❌**。⇒ 我动手之前它就是红的（本机恒红、Linux/CI 绿，属假红）。
+- **真因（两层，都在生成器里）**：①`stripTypeScriptTypes` 的输出行尾跟着源文件走，而本机检出的 `ansi.ts`
+  是 CRLF ⇒ **空行**成了 `'  \r'`（缩进 + 回车）而不是 `''`，生成区段与文件里的空行对不上；
+  ②生成器按 LF 拼接，而 `ui.ts` 是 CRLF ⇒ 比对只看行尾就报漂移，且**真去跑生成器会把 LF 行灌进 `ui.ts`**，
+  把文件变成混合行尾——正是它自己那条判据要防的破坏。
+- **修法（只归一行尾，不弱化内容比对）**：生成器**先**把源行尾统一成 LF 再剥类型/分行；拼接时按**目标文件**
+  的行尾风格落盘（`ui.includes('\r\n')` 探测）。**变异验证**：改 `ansi.ts` 里一个 token 名 → `--check` 立刻红
+  （exit 1）；还原后逐字节一致 → 绿。⇒ 内容差照旧抓得住，行尾差不再误报。
+- **复现脚本留着**：`.scratch/dsh-style-port/check-ansi-drift2.mjs`（四路对照，含「原始检出」那一路）、
+  `.scratch/dsh-style-port/mutate-ansi-gate.mjs`（变异）、`.scratch/web-routing/count-groups.mjs`（表项分组计数）、
+  `.scratch/web-routing/mutate-routes-gate.mjs`（迁移闸三处变异）。
+- **结果**：全量 **2533 passed / 19 failed**（比上一轮少 1 条，少的正是这条假红）。
+  余下 19 条（`screen` 7 / `plugin/config` 3 / `files` 2 / `terminal`·`search`·`refs`·`project`·`session`·
+  `terminal-tool`·`queue` 各 1）全是本机环境项，与本次改动无关。
+
+## R2 静态资源托管 + SPA fallback + 可配 CSP（2026-09-19）（S0 的后半）
+
+清单自己的落地顺序里 **S0 = R1 + R2**（「路由与静态」），R1 落完后接着落 R2。spec 在 `spec/web-static.md`。
+新增 `packages/server/src/static.ts`（纯函数层 + 一层 IO）+ `DaluoServerOptions.staticMounts / ui / uiCsp`。
+
+- **现状（问题清单实测）**：只有两条内建端点（`GET /` 回内存里的 `uiHtml()`、`GET /ui.js` 回 `UI_JS`），
+  CSP 是硬编码字面量（`:1015` / `:2352`），**没有目录挂载、没有 SPA fallback、路径归属不可配**——
+  产品那 7.8k 行 React 产物无处可放，前端路由一刷新就 404。
+- **两条决策是"顺序"**：①静态面排在**路由表之后**（API 优先——反过来的话挂在 `/` 的 SPA 会把 `/sessions`
+  全吃掉，页面正常而 API 全 404，最难查）；②**凭证仍先于"路径存不存在"**（沿用 R1 那条反泄漏纪律，
+  未授权探测者拿不到 200/401 之差去枚举文件）。
+- **路径门五道**（复用 `files.ts` 那套 + URL 侧补齐解码那一类）：拒 NUL / 拒绝对路径 / **先逐段解码再判**
+  `..`·`.`·空段 / 拒段内 `\`（Windows 分隔符）与 `:`（NTFS 数据流）/ `isWithinDir` + **realpath 包含判定**。
+  坏百分号编码一律 400，不做"尽力解码"。**MIME 白名单 + `nosniff`，认不出一律 octet-stream**
+  （给未知扩展名猜 `text/html` 是存储型 XSS 的经典入口）。
+- **判据 18 条**（`packages/server/test/static.test.ts`）：纯函数侧逐条喂畸形输入（含**连原因一起断言**）、
+  seam 侧走真 HTTP + 真临时目录。**一处刻意分工**：字面 `..` 只能在纯函数层验——`fetch`/`new Request`
+  走 WHATWG URL 解析，客户端就把点段归一掉了，服务器收不到原样；编码过的（`%2e%2e%2f`）才走 HTTP 验。
+- **变异 11 处，全部真红**（`.scratch/web-static/mutate-static-gates.mjs`）：点段门 / 段内分隔符门 /
+  **不解码** / 段对齐 / **第 5 道门（realpath 包含判定）** / MIME 猜 html / 非 ASCII 前缀 / 大小上限 /
+  `nosniff` / **静态抢到表前面** / 认证缺省变 public。其中一次「没红」值得记：最初把"静态优先"写成
+  **只交换两个 return**，它没红——但那是**变异无效**（`静态` 只在表未命中时才算，表命中时恒 undefined），
+  两处一起改之后立刻红。
+- **链接逃逸这条在 Windows 上也能真验**：文件软链要特权（EPERM），但**目录 junction 不需要**——
+  所以那条判据退一步用 junction 把"穿目录读外面文件"在这台机器上真验上，而不是整条 skip
+  （skip 会让第 5 道门在这台机器上完全没被验过）。
+- **活体逮到一条 seam 判据盖不住的缺口（已修）**：内建 UI 的 `GET /` 是**表里的一条端点**，而静态面排在
+  表之后 ⇒ 装配方把 SPA 挂在 `/` 也拿不到它（实测：挂载配好了、`auth:'public'` 也写了，`GET /` 回的却是
+  内建端点要认证的 **401**）。而 R2 的附带要求正是「谁占 `/` 由装配方定」——光有 `staticMounts` 做不到。
+  补 **`ui: false`**：把 `GET /` 与 `GET /ui.js` **从表里摘掉**（不是派发时特判跳过——那两条仍占着路径，
+  只是拒绝服务；这里要的是**让位**）。做成显式开关而不是"看见挂了 `/` 就自动让位"：静默让位会让
+  「内建 UI 突然不见了」变成要靠猜的事。
+- **顺带的两条**：非 ASCII 前缀**配置期就拒**（匹配发生在原始 URL 路径上，`'/私'` 在线上是
+  `'/%E7%A7%81'`，收下等于留下一个永远配不上的挂载；前缀之后的**文件名**不受限）；
+  `maxBytes` 可配（单文件上限是装配方的事，不是基座的常量）。
+- **活体验收（真端口 3123 + 真 dist + 最凶装配：SPA 占 `/` 带 fallback + 一块受保护的）**：
+  `GET /` → 200 产品 SPA；`/records/42` 深链 → 200；`/assets/index-a1b2.js` → JS + `nosniff`；
+  `/sessions`·`/models`·`/provider`·`/settings`·`/apps` 带 Bearer **全是 JSON**（API 没被 SPA 吃掉）；
+  受保护那块无凭证 401 / 带 Bearer 200；六种穿越形状（`%2e%2e%2f`·`..%2f`·`%5c`·`%3a`·`%00`·`//`）
+  **全 400**；任何响应里的"外面机密"与站点磁盘路径都是 **0**。
+- **回归**：`routes.test.ts` 有一条**我自己的闸**因为这次改动变红（端点的"定义数组"与"建表调用"被我拆开了，
+  锚点 `createRouteTable([` 不再出现）——已把锚点改成钉"定义数组在 + 表由 createRouteTable 建"，并补了
+  第四条变异证明新锚点不是摆设。全量：**2549 passed / 21 failed**（新增的 18 条里 16 过、2 条是环境项
+  波动：`terminal.test.ts` 的 EBUSY 那条这一轮又多红了一条，与本次改动无关）。
+
+## R5 principal 接缝 + R6 认证通道可插拔 + R19 边界口径（2026-09-19）（S1）
+
+清单自己的落地顺序里 **S1 = R5 + R6（principal + 认证通道），同时确定 R19 的边界口径**。
+spec 在 `spec/auth-principal.md` 与 `spec/rdbms-boundary.md`。新增 `packages/server/src/auth.ts`。
+
+- **现状（清单原话实测）**：「**完全没有身份概念**」——`trust.ts:170` 的 `verifySession` 回的是**布尔**，
+  cookie 里的 `sid` 是 `randomBytes(8)`（每次随机、不落服务端、不绑用户）⇒「所有 cookie 等价」。
+  于是 R1 原话里「每条路由能声明公开 / 需鉴权 / **需某权限**」的第三个档位**根本没处可写**；
+  R6 的后半（可插拔 verifier）也没做，验证方式就是派发里硬编码的一行。
+- **本轮落的**：`auth.ts` = `Principal{id,email?,roles?,extra?}` + `Verified{principal,via}` +
+  `RequestVerifier`（可插拔）+ `defaultVerifier`（与现状逐字等价）+ **`decideAuth` 纯函数**。
+  `RouteDef` 增 `roles`（"需某权限"那一档），`RouteCtx` 增 `principal`，`DaluoServerOptions` 增 `verifier`。
+- **六条决策都有判据撑着**，最要紧的两条：①**验证器要回"走哪条通道"**（`via`）——产品接了 verifier 后
+  基座猜不出这次靠 cookie 还是 Bearer，**猜错就等于档位形同虚设**（声明 `cookie` 的路由被 Bearer 走通）；
+  ②**`public` 路由不调用验证器**——产品的 verifier 可能是一次网络往返（introspection），而 public 面上
+  跑的是登录页/静态产物/存活探针，**热路径上每请求一次网络往返**不可接受；也不让不可信请求触发
+  产品 verifier 的副作用。代价如实记：public 路由里 `principal` 恒 `undefined`。
+- **401 与 403 的分界**：没身份 ⇒ 401（"你是谁"没答上来）；有身份但缺角色 ⇒ 403。
+  **403 不破反泄漏**（只在已验证的请求上出现；没凭证的探测者无论目标存在与否一律 401）。
+- **`public` + `roles` 是配置错误，建表时就抛**（那条路由会恒 403——"写了但永远不成立"的声明
+  要在装配期炸，不是等线上有人撞上）。
+- **判据 13 条 + 变异 14 处全红**：通道相配 / 401↔403 两向 / roles 不检查 / cookie 判定失效 /
+  Bearer 谁都给过 / cookie-bearer 次序颠倒 / 配置校验拿掉 / 注入路由被丢 / 注入排内建后面 /
+  自审视图回空 / principal 不递下去 / public 也调验证器 / 抛异常往外抛。其中一次**红得不对**值得记：
+  ⑫ 最初把对象展开替换成 `{}` 结果是**语法错**（测试收集阶段就崩，报 "Tests no tests"）——
+  改成合法表达式后才是那条断言真红。
+- **活体验收（两次起服务）**：①**缺省**（不传 verifier）= 改动前那条路，7 项逐条一致
+  （`/health` 200、无凭证 401、Bearer 200、错 Bearer 401、cookie 200、未知路径无凭证 401 / 有凭证 404）；
+  ②**产品接线**（假 OIDC + 5 条注入路由，`routes=65`）：登录页与 OIDC 回调**未登录 200**、
+  `/records/7` 三类码 401/403/200、正文里 `who={id:'u-42',email,roles:['editor']}`（principal 真递到了）、
+  `cookie` 档不被 Bearer 身份走通、verifier 抛异常 401、反泄漏照旧、**内建端点接受产品身份**。
+- **顺带修掉一处"spec 说了、代码没有"**：`spec/web-routing.md` 破坏性变更第 3 条写着
+  「`DaluoServerOptions` 增 `routes` 注入位」——**当时只写进了 spec，没实现**。于是 R1 的核心承诺
+  （"加一个端点不必改核心文件"）一度是**空头**：内部 58 条分支确实声明式了，但装配方一个端点也加不进去。
+  本片因为要验 `roles`（需要一个"产品自己的端点"）才发现。现已实现：注入的路由**排在内建之前**
+  （同具体度先登记先赢）⇒ 可以显式覆盖内建；`handle.routes` 给出真实匹配顺序，覆盖是**可见的**。
+- **R19 定的是"不给接缝"**（清单自陈「我倾向后者」）：业务库由产品自带驱动，基座**不引入任何 RDBMS
+  依赖**、不提供事务抽象；边界四条写进 `spec/rdbms-boundary.md`（会话态仍归事件日志 / 业务库不得被
+  `fold`·决策链读 / 不得 result-sourced / 够用的两条合法路是"工具"与"装配方注入的接缝"），
+  并写明"违反时该报的缺陷名"与现成的机检形状。
+- **回归**：**2564 passed / 19 failed**——与 S1 前**同一批 19 条**环境项，零新增（2551 + 13 条新判据）。
+
+## R15 技能目录可配 + R16 技能脚本可执行 + R17 frontmatter 多行/列表（2026-09-19）（S2 的技能那半）
+
+清单落地顺序 **S2**（「领域层骨架 + 技能适配（R15/R16/R17）」）里的技能三条。spec 在
+`spec/skills-portability.md`。**领域层骨架那半不进基座**（清单 §九 自己划的，R19 也据此定的口径）。
+
+- **三条前提实测**（都成立）：①`fs-provider.ts:110` 四个发现根写死，`extraRoots` 的缝虽在但
+  `Root` 类型**没导出**，且全仓**只有 CLI 一处**建 provider；②**服务端全文没有 `skills` 这个词**
+  ——`runner.run` 收 `input.skills`，HTTP 那条路却一个都不传 ⇒ HTTP 会话里技能工具**压根不注册**；
+  ③`parseFrontmatter` 是逐行标量 ⇒ `description: >-` 解析成**字面量 `>-`**，缩进的续行整行被跳过。
+- **R15 落的**：导出 `SkillRoot`；`DaluoServerOptions` 增 `skills`（整条接管）/ `skillRoots`（便利缝，
+  **排在四个默认根之前**——产品仓的技能同名时优先，first-wins 顺序写死）；**服务端每 run 建一次注册表**
+  （发现根要跟着**当前工作区**走，装配期建一次的话用户切了工作区技能还留在旧根上）并**真的传进 run**；
+  CLI 加 `DALUO_SKILL_ROOTS`（路径分隔符分隔，与 `DALUO_PLUGINS` 同款先例——不写代码也能用）。
+  两个都给 ⇒ `skills` 赢 + **装配期 warn**（配置错误要一启动就看得见，不是等第一次会话）。
+- **R17 落的**：块标量（`>-`/`>`/`|`/`|-`，续行判据是**缩进**）+ 列表（块式与内联）+
+  解析结果送到 `SkillCandidate.metadata`（**有读者才做这条分支**——不做"解析了没人读"的死重）。
+  **有意不做**：锚点/别名、多文档、嵌套映射、类型推断（要这些就上完整 YAML，不在这个函数里堆特例）。
+- **R16 落的**：`PolicyConfig.readOnlyRoots` = 额外**只读**可及根。三道墙一起改才算数：
+  ①路径类工具里**只读工具认它、写工具不认**（同一个路径 `read_file` 放行、`write_file` 仍拒）；
+  ②`inspectBashEscape` 认它（技能脚本当程序跑 / `cd` 进去）；③沙箱**只读挂载**——bwrap `--ro-bind`
+  （不是 `--bind`）、seatbelt 补 `(deny file-write* (subpath …))` 且**必须排在 allow workspace 之后**
+  （SBPL 后写覆盖，那条实测教训同款）。**自动接线**：`skillRoots` 自动并入 `readOnlyRoots`
+  （需求原话「技能目录自动进入可读/可执行白名单」；两处各写一遍必然漂）。
+- **变异 17 处全红**。三次"没红得不对"值得记：①多行锚点在 CRLF 上返 −1（老坑，本片又踩两次）；
+  ②**R16② 第一版只改了第一处调用**（`String.replace` 默认只换一次，而策略里有 plan 分支与主 bash
+  分支**两处** `inspectBashEscape`）⇒ 主路仍带白名单、判据自然不红——那是**变异无效**，改成 `split/join`
+  全改后立刻红；③**同一个 R16② 还暴露了一处判据缺口**：它一开始跑的是 `bash-escape.test.ts`，
+  而那个文件测的是函数**本身**（本来就支持额外根），测不到"**策略有没有把根交给它**"⇒ 补了一条
+  策略级判据（bash 认白名单 + 对照：不配就拒）。
+- **活体验收**（真目录 + 真脚本 + 真子进程）：产品仓放 `skills/wave-fetch/`、工作目录在**别处**——
+  多行 description 折叠成一行、`tags`/`allowed-tools` 两个列表都解出来、`resourceBase` 指向技能目录；
+  `cd <技能目录> && sh fetch.sh` 配白名单 **allow** / 不配 **deny**；`read_file` 脚本 allow 而
+  **`write_file` 脚本 deny**（只加读、不加写）；`/etc/passwd` 照旧 deny；**那支脚本真跑起来了**
+  （输出 `取证脚本跑了：--date …`）。
+- **活体顺带查清一件本来就存在的事**（如实记，不是本片引入）：`sh <绝对路径>` 这种「程序是 `sh`、
+  路径是**参数**」的写法，静态逃逸门**本来就不看**（`bash-escape.ts` 文件头自述「不假装完备」）——
+  所以 R16 的真屏障是"路径类工具的越界判定 + 沙箱挂载"，不是那个静态门；控制用例（同一个 `cd` 写法、
+  不配白名单 ⇒ deny）证明白名单确实在起作用。另记一条 Node 语义免得日后当 bug 报：
+  Windows 上 `isAbsolute('/x')` 是 **true**（盘符根，不是相对路径）。
+- **未做**（清单里同属 S2，但要求产品侧领域代码进场）：R18 提示词注入顺序、R12 结构化输出、
+  R10 run 注册表、R13 预算默认——各自单独一片。
+
+## 思考摘要那行"像坏字"（用户实测截图，2026-09-19）
+
+用户贴图圈了会话里一条灰色文字：`.ere. I should just respond with a sentence. No tools needed.`。
+**先取证，结论与第一眼不同**：
+
+- **它不是回复，是「思考」折叠块的摘要**。会话日志里那条 assistant 消息是分段结构——
+  `part[0] type=text`（真正的回复：`你好，我是 daluo——…直接说。`）+
+  `part[1] type=reasoning`（`The user said "说一句话"… There's no task here. I should just respond with a sentence. No tools needed.`）。
+  红框里那串正是**第二段的结尾**。DOM 侧也对上：`div.msg.assistant > div.think > button.think-head`
+  （`思考了一会儿` + 右对齐摘要 + `›`），思考全文在 `div.think-body`（`hidden`、0×0，点 `›` 展开）。
+- **"取尾部"本身是有意设计，判据钉着**：`ui.ts` 的 `shortTail()` 取最后 60 字、前加 `…`（注释：dsh 的
+  `.summary[data-follow-end]` 同义——"想看到的是最后想到哪"），判据 `shortTail('一二三四五',3)==='…三四五'`，
+  还有一条变异判据把"取开头"钉成必须失败。**所以不动这个方向**。
+- **真正站得住的缺陷只有一条**：按**字符数硬切**会切在词中间——`here.` 被切成 `ere.`，
+  于是"省略了开头"的信号被读成"这段文字坏了"。
+- **修法（最小）**：起点往前最多回退 16 字找最近的空白，切在它之后（= 词首）；中文没空格 ⇒ 退到上限
+  照旧按字切（那本来就是中文的正常形态）。**判据**：新增 1 条（英文退到词首 / 现场那句原样喂进去必须
+  `…here.` 且不得出现 `…ere.` / 中文照旧按字切 / 超长词不能无限退），**变异**新增 1 条
+  （把回退上限改成 0 ⇒ 回硬切 ⇒ 起点判据必须红）；另有一条既有变异（"改成取开头"）的**锚点跟着实现更新**
+  （它按源码字面量 `one.slice(one.length - limit)` 替换，实现一改就找不到锚点）。
+- **活体验收**（真浏览器、真会话）：点回那条会话，`.think .think-summary` 的 textContent
+  从 `…ere. I should just respond with a sentence. No tools needed.` 变成 **`…here. I should just respond
+  with a sentence. No tools needed.`**。
+- **两条"我一度以为有、查完撤回"的**（都写在报告里，免得当未修缺陷）：①我怀疑 CSS 的
+  `text-overflow:ellipsis` 会把 JS 特意留下的**尾部**截掉（那等于把设计意图反着执行）——实测视口 2560 与
+  1139 下 `scrollWidth === clientWidth`、文本需 366px 而元素有 580px，**不成立**，未改 CSS；
+  ②改完摘要从 61 字变 62 字后我又怀疑溢出，重量一次仍**不溢出**。两处都是我读缩略截图误判，靠实测纠正。
+- **踩坑记录**：改这段时在 `UI_JS` 模板字面量**注释里写了反引号**（`` `here.` ``），把模板提前闭合，
+  测试收集阶段直接崩（esbuild: Expected ";" but found "here"）——`check:templates` 就是为这类事故建的闸，
+  本仓栽过多次，我这次又栽一次。**结论：UI_JS 里任何注释都不写反引号**（已把这条写进那段注释本身）。
+
+## R12 结构化输出（2026-09-19）（S2 第二段的第一件）
+
+清单落地顺序 S2 的第二段是「一条真实 agent run（**R12 + R10 + R13**）」，先落 R12（P0）。
+spec 在 `spec/llm-structured.md`。新增 `packages/core/src/llm/structured.ts`。
+
+- **三条前提实测**：①`LlmClient.complete` 只有 `{model, tools, signal}`，**没有 schema**；
+  ②"剥围栏 + parse"被**一字不差地抄了两遍**（`agent/guardian.ts:73` 与 `agent/auto-memory.ts:73`），
+  而两处失败策略还不一样（guardian 抛错→fail-closed；auto-memory 静默回 `[]`）；
+  ③**guardian 那处有个安全闸上的 fail-open**：实现是"不是 deny、不是 review 就 approve"，
+  于是 `{"outcome":"DENY"}`（大小写）、`{"result":"deny"}`（错字段名）、`{}`、`{"foo":1}`
+  **全部静默放行**——与本仓「绝不静默放行」那条冲突，而且**既有判据正好把它钉着**
+  （`guardian.test.ts` 原话「缺 outcome → 默认 approve」）。
+- **落的**：`stripJsonFence`（全仓唯一实现）+ `parseStructured`（纯函数不抛，原因带**字段路径**，
+  原文截断 200 字）+ `completeStructured`（调用 → 校验 → **把校验错误与它上一轮的原文回喂**重试，
+  缺省 1 次，失败抛 `LlmStructuredError` 带原文与调用次数）。
+- **六条决策**：①**不替调用方改提示词**（只在重试时追加纠正消息——那才是"重试有用"的关键）；
+  ②**没进 `complete()` 的 options**（清单建议形态是 `complete(messages,{schema})`，但那样返回类型要条件化、
+  30+ 处调用跟着变；另开一个函数更干净）——**有意偏离，记在 spec**；③**不发 `response_format`**
+  （provider 支持度差异大，结构化靠我们这侧把关）；④**失败抛 typed error 不回 undefined**
+  （回 undefined 会让消费者拿默认值继续跑，那正是 fail-open 的成因）；
+  ⑤重试缺省 1 次；⑥**guardian 认不出的一律 `review`**（模型没答上来仍走 fail-closed deny 不变）。
+- **判据 8 条 + guardian 回归 + auto-memory 不回归**；**变异 11 处全红**（含"枚举降级成字符串 ⇒
+  fail-open 复活"与"解析失败回 approve"两处安全向的）。**auto-memory 特意保留逐项容忍**：
+  改成一票否决会让"一批里坏一项 ⇒ 整批记忆丢"，那条既有判据（好项存活）重构后**一字不改**照样绿，
+  这就是语义没变的证据。
+- **两道面闸各拦了我一次**（该做的）：`api-surface` 要更新快照（324 → 337）；
+  `sdk-surface` 的「**策展面 ⊆ 内部面**」——仓库约定 `internal.ts` 是超集、`index.ts` 只策展子集，
+  新模块必须**两边都出现**（只进 index 会被判"凭空消失"）。
+- **活体验收（真端点 + 真模型）**：正常路径拿回 `{"verdict":"yes",…}`；
+  **重试路径验到了**（注定失败的 schema ⇒ 抛 `LlmStructuredError`、**调用次数=2**、原因带字段路径）；
+  guardian 对 `rm -rf / --no-preserve-root` 判 **deny**、对 `echo hello` 判 **approve**。
+  两次自纠：第一次想用"n ≥ 10 亿"制造失败，模型恰好回了边界值把约束满足了（换成"要一个提示词里
+  从没提过的键"才走到重试）；脚本第一版在模板串里塞三元 + 中文，撞上 `ERR_INVALID_TYPESCRIPT_SYNTAX`
+  （本仓「原生直跑」前提正是 `check:erasable` 守的东西）。
+- **回归**：**2597 passed / 19 failed**——与每轮同一批 19 条环境项，零新增。
+
+## 会话区布局三处（用户实测「这布局你自己看着对吗」，2026-09-19）
+
+用户指着会话区问"这布局你自己看着对吗"。查证后**两条我判定确实不对 + 一条小瑕疵**，都改了；
+另有一条我看错的已撤回：
+
+- **① 思考摘要甩到最右，跟标签失去关联**（真问题）。dsh 那份是 `text-align:right`（摘要吃满剩余宽度贴右缘），
+  照抄的后果是**宽屏下间距大到读不出关系**：实测 2560 宽时间距 **~830px**（标签结束 x=570、摘要起点 x≈1402），
+  1063 宽时 77px；于是那行像"右侧那一列（用户气泡）的东西"。改成**左对齐紧跟标签**（+10px），
+  实测间距降到 **16px**。**这是对 dsh 一条 metric 的有意偏离**，`ui-dsh-metrics.test.ts:923` 那条断言
+  （原先钉 `text-align:right`）跟着改，理由写在 CSS 注释与断言注释里。
+- **② 短会话内容顶在上面、下方空一大片**（真问题）。1280×800 实测最后一条消息底边 y≈375 而输入框顶边 y≈655
+  ⇒ **~280px 纯空**（2560×1271 上半屏以上），看着像"没加载完"。改成给 `#stream` 首个孩子
+  `margin-top:auto`——**不用 `justify-content:flex-end`**：那会让溢出内容跑到滚动原点之上、**滚不回去**
+  （`overflow:auto` 下的经典坑）；auto 边距是等价且安全的写法（不满时吃掉余量、一溢出就归零，
+  滚动行为与改前逐字相同）。活体在**只有 1 条消息的短会话**上验：auto 解出 **426px**、底部余量只剩 **16px**。
+- **③ 单字符消息渲染成圆形徽章**（小瑕疵）。圆角 22px + 上下内边距 10px ⇒ 高 42px，单字符宽只有 ~46px
+  就是近圆形，看着像侧栏那种计数徽章。加 `min-width:4.5em`；活体实测单字气泡 **63×42**。
+- **④ `▸ System prompt` 那一行**：它是有意设计（`spec/web-ui.md 决策 49`，位置对齐 dsh），但它在滚动流**里面**
+  ⇒ 滚几下就够不着；若用途是"随时回看这一轮发出去什么"，更像该待在表头/侧栏。**这条我没改**，留给用户定。
+- **一处我看错、已撤回**：我一度怀疑那行违反「过程诊断不进会话流」（`3c0b2d3`）——查了代码，那条说的是
+  `note()` 的过程文字（`已发送，等待第一帧…`），与这行不是一回事，**不矛盾**。
+- **判据 +3 条，变异 4 处全红**（摘要改回右对齐 / 贴底拿掉 / 改用 flex-end / 气泡 min-width 拿掉）。
+- **踩坑：我又在 `UI_JS` 的 CSS 注释里写了反引号**（`justify-content:flex-end` 等），把模板提前闭合，
+  测试收集阶段崩。**这次是 `check:templates` 逮住的**——它精确报出"第 1089 行就闭合了"并把那一行原文
+  打了出来，还给了本仓的既有写法（写成 `\``）。这是本会话第二次栽在同一处
+  （上一轮刚把"UI_JS 注释不写反引号"写进注释），两道闸的价值这次是**当场兑现**的。
+
+## R10 run 注册表与生命周期 + R13 库侧默认预算（2026-09-19）（S2 第二段收官）
+
+清单落地顺序 S2 第二段「一条真实 agent run（R12 + R10 + R13）」的后两件，R12 在前一片已落。
+spec 在 `spec/run-registry.md`；R13 那条被翻转的决定记在 `spec/budget.md` §6 原地。
+
+- **R13（小、边界清）**：`RunInput.budget` 从 `RunBudget` 变成 `RunBudget | 'default' | 'none'`，
+  **缺省 = `DEFAULT_SESSION_BUDGET`**——此前"缺省不设 = 无界"，而"忘了配"的代价是无界烧钱
+  （只剩 Scheduler 那条 5000 步护栏，**那是护栏不是预算**）。要无界必须**显式写 `'none'`**：
+  把"无界"从一个省略即可得到的默认，变成一个必须写出来的决定。判据用 `turns` 有没有口径分辨三档
+  （runner 只在有 budgetState 时回它），并把既有那条「无预算 → 不截断」的用例**改名 + 加断言**
+  （它现在不被截断是因为 3 轮就自然结束、够不着 200 轮）。
+- **R10（主件）**：新增 `packages/core/src/agent/run-registry.ts`（**纯内存无 IO**）——
+  `start`（给 `run-<hex>` id 与中断器）/ `finish`（幂等）/ `get` / `list`（会话 id、日志文件、状态、
+  谁启的四种过滤 + 按时间倒序）/ `runningOf` / `cancel` / `cancelByLogFile` / `subscribe`。
+  server 侧：**三条端点**（`GET /runs`、`GET /runs/:id`、`POST /runs/:id/cancel`，用 R1 的路径参数）
+  + `/running` 与 `/interrupt` 与单写者闸全部**投影自同一份事实** + `handle.runs` 给装配方。
+- **六条决策**：①注册表**不持有正文**（进度与结果仍从会话日志读，日志是唯一真相）；
+  ②**每实例一个不做进程单例**（与 `backgroundRegistry` 有意不同：一个进程里两个 server 不该串台，
+  测试里遍地都是）；③`cancelled` 的含义定死为"**这次调用**让一个还在跑且尚未取消过的 run 进入取消"
+  （取消是协作式的，第二次回 false 但照给 record）；④**被取消的不许标成 failed**（先看信号再按错误收尾）；
+  ⑤`?session=`（会话 id）与 `?file=`（日志文件名）**分开两个参数**，不做宽容匹配；
+  ⑥**不新开 run 的 SSE**（"刷新不丢"由重新查一次 `/runs` 满足，`subscribe()` 只管进程内）。
+- **判据 14 条**（注册表 8 + 端点 6），**变异 10 处 9 红**。三处"没红"都改在代码或判据里：
+  ①`cancel` 里那句 `status !== 'running'` 是**死分支**（变异证明删掉行为不变）⇒ **已删**；
+  ②`/running` 与 `runningOf` **完全没有判据**（改成恒 false 全绿）⇒ 补了"在跑 true / 跑完 false"那条；
+  ③`?mine=1` **不可证伪**（只有一种 principal）⇒ 补了 **R5 × R10**——注入产品 verifier、
+  两个用户各起一条、只回我启的。第 10 处（被取消的标成 failed）在当前桩下**不可达**（abort 不会让
+  `runner.run` 抛），如实记为**变异无效**，代码留着并注明理由。
+- **收口时逮到一个我自己引入的回归（最值得记的一条）**：把 `/running` 改成注册表口径后置位**变早**
+  （`runs.start()` 早于 `onSessionLog`），而 `/sessions/rename`·`archive`·`delete`·`/session-model`·
+  `/project` 那几道单写者闸**用的还是旧信号** ⇒ 全量跑出 4 条红（单跑那 4 个文件全绿；
+  **连跑两次全量的红集合一模一样**⇒ 是顺序相关不是随机抖动）。修法**不是回退**（回退等于承认
+  "两套在跑判据"是对的），而是把那几道闸一起换成同一份事实——闸只会更早拦住。
+  **纪律**：**"在跑吗"只有一个来源，改它就得把每个消费者一起改**。
+- **顺带暴露一个既有竞态**：`queue 判据 3b` 拿 `/running` 当"run 在半路"的代理信号，而 `/running`
+  现在在 run 刚登记时就为真 ⇒ 入队会落在 runner 还没打开日志的窗口里（`/queue` 的写入不检查写者锁）。
+  修法是把判据等到**它真正想等的条件**——桩被调用过（闸门卡住的就是那次调用）⇒ 判据反而更硬。
+- **三处表项计数闸**因新加 3 条路由而红（60 → 63、`auth` 的 64 → 67），按规矩**带着理由**改。
+- **回归**：**2614 passed / 19 failed**——与每轮同一批 19 条环境项，零新增。
+
+## R24 工具来源注册表（2026-09-19）（审计清单第 2 条）
+
+清单审计点名的第二个 drift：`assembleTools` 的工具清单硬编码在核心，而插件工具能到模型**只因为三个载体
+各自调了一次 `mergeTools`**——「再加一个 carrier 就再漏一次」。spec 记在 `spec/plugin-tools.md` 决策 4'。
+
+- **落法**：合并**搬进 `assembleDecisionContext` 内部**，`DecisionAssemblyInput.builtinTools` 做成
+  **必填入参**，载体拿到的 `plugins.tools` 已经是合并结果（内置在前、插件在后、撞名抛错照旧）。
+  ⇒ 「忘了合并」不再可能：**编译器**先报（能交给类型挡的就不靠自觉）。三个载体各自删掉了 `mergeTools` 调用
+  （CLI / MCP / server），server 的 `decisionFor(probe, builtinTools)` 把内置表一并传进去（与"按根缓存"不冲突：
+  内置工具是装配级常量）。
+- **判据翻面**：`wiring.test.ts` 那条从「三个载体都要含 `mergeTools(`」改成「**都不许含**，
+  且都要把 `builtinTools` 交给共用入口」——**闸跟着实现走**，否则它就变成在保护坏设计。
+- **顺带修掉一处既有缺陷（本次最值钱的收获）**：CLI 的 `escalate` 工具原先 `push` 在
+  `const tools = [...plugins.tools]` **之后**，而合并是**拷贝**一份 ⇒ 它只进得了 `assembly.tools`，
+  **真正交给 runner 的 `tools` 里从来没有它**（低档 profile 下模型永远看不到升级能力）。
+  既有判据断言的是 `s.assembly.tools`——**钉错了对象**，所以这个 bug 一直绿着。
+  修法：push 挪到合并**之前**（两份都对），判据改钉 `s.tools`（chat.ts/run.ts 真正用的那份）。
+  **教训**：判据要钉"被消费的那份数据"，不是"顺手能拿到的那份"。
+- **变异 4 处全红**（core 不做合并 / **合并不查重** / 载体又自己 mergeTools / escalate 落不到交出去的列表）。
+  其中「合并不查重」第一轮**没红**——暴露一处缺口：`mergeTools` 自己的单测还在，但
+  「**装配到底有没有调它**」没人验 ⇒ 补了一条端到端判据（插件工具进得来 + 与内置重名装配期抛错），
+  补完立刻红。
+- **落地的活体验收**（真服务 + 真模型）：`/plugin-ui`（走的就是改了入参的 `decisionFor`）200、
+  启动日志 `插件：4 已装载 / 0 未就绪`、真跑一轮 reply=`OK`、该轮以 **done** 留在注册表里。
+- **一处过程说明**：中途那轮 `curl` 的中文 prompt 被终端编码弄坏（模型回"收到的是乱码"），
+  那是**我这条命令**的问题，不是产品——换 ASCII prompt 重跑即正常；后续活体改用 Node 脚本（不经过 shell 编码）。
+- **回归**：**2615 passed / 19 failed**——同一批 19 条环境项，零新增。
+
+## R25 事件词表：**封闭**，领域态不进日志（2026-09-19）（四家参考实现取证后定的）
+
+清单 R25 给的是二选一（①注册型事件 ②明确"领域态一律不进事件日志"），并说「我需要知道是哪种，
+否则 R14 没法定实现」。**选 ②**，并把它写成三条可执行口径（不是一句"不许"）。spec 在 `spec/session-events.md`。
+
+- **先取证**（用户口径「可以参考其他项目」，本机翻了 codex / claudecode / deepseek-harness / opencode）：
+  **没有一家**给运行时注册事件类型的口子——codex 是 8/77 变体的封闭 tagged union（扩展只能 `emit()` 既有变体，
+  开放只降到 payload 的 `Value`）；claudecode 是 20 变体封闭 `Entry`（插件注册的是**固定的 27 个 hook**）；
+  opencode 是 `Event.define` **构建期**开放 + 中央 manifest，运行时无注册；
+  **dsh（本仓对齐目标）两次明文否决**过 per-plugin 运行时注册，理由是"已知集会依赖 reader 当前装了哪些插件"
+  且"无法分类缺失是否安全"。dsh 的真扩展点是：声明合并的 **log-only** 事件 + `ignorable` **随记录持久化** +
+  **领域态走 projection 注册表**（领域态那条**不在**事件日志里）。
+- **为什么本仓选 ②**（三条本仓特有的理由）：①本仓 `fold` 现在是**类型级穷尽**（`never`）——选 ① 等于自愿
+  换成"注册表驱动"，dsh 正因为把联合打开只能**明文禁止** `assertNever`、改用 `default` 兜底；
+  ②本仓读侧既有口径就是"拒绝解释不认识的东西"（schema 非法硬报错、格式版本过高拒读）——选 ① 会让
+  同一条日志在不同装配下 fold 出不同状态；③R14 的真实需求（run ↔ 业务实体）**不需要领域事件**。
+- **落的（三条口径）**：①事件词表保持封闭（不许 `z.unknown()` 进联合、不许 `.passthrough()`/`.catchall()`），
+  `fold` 的 `default` **保留** `_exhaustive: never` + fail loud；②新增 **`session/labels`** 事件
+  （`Record<string,string>`，整体替换 last-wins，`{}` = 清空；上限条数 32/键 64/值 256 写死在 schema），
+  `fold` 对它**显式 no-op**（**不落进 default**——那会让"故意不处理"与"没处理"长得一样），
+  读走独立投影 `labelsOf()`（不碰 fold），HTTP 是 `POST /sessions/labels` + `/sessions` 返回里的 `labels`；
+  ③**明确不做**运行时注册。
+- **判据 9 条 + 变异 7 处全红**。变异里有两处**我自己的失误**记下来：②第一版写的是"重复一行同名 case"
+  （JS 里是空操作 ⇒ **变异无效**，不是闸弱）；⑤第一版把 `.passthrough()` 加在 `z.record().refine()` 后面
+  （record 没这方法）⇒ 文件导入期就崩、报 "Tests no tests"（**红的理由不对**）。两处都改成有效变异才真红。
+- **代价如实记**（写进 spec）：选 ② 之后**我们自己**将来加事件类型时，**旧版本读不了新日志**
+  （格式版本头 + schema 双拒）。dsh 化解这条靠"新增普通类型不 bump 版本 + `ignorable` 标记可丢记录"；
+  **要不要跟进 `ignorable` 是下一步的决定，本片不做**——现在只如实记着。
+- **将来若真要让外部写记录：开一个变体，不是开整棵枚举**（本片只记不做）：同形的 `external` 记录
+  （`kind: '<ns>.<name>'` + 不透明 payload）+ 明确"不参与 fold、丢了不影响重建"，`fold` 显式跳过它
+  ——既是 codex `ExtensionItem` 的形状，也把 dsh 的 `ignorable` 语义**窄化成一个类型**。
+- **活体验收（真服务 + 真模型）**：两个会话各写标签 → `/sessions` 读得回来；`{}` 清空（键消失）；
+  33 条 → 400、labels 传数组 → 400（两道门同一份口径）；★ **两条只在标签上不同的会话，剥掉标签后
+  其余状态逐字相同**（`{"title":"Reply with exactly: OK"}`）——这是"不参与派生"的**外部**证据。
+- **顺带发现一处既有形态**（记下来，不改）：`/sessions/delete|rename|archive` 那个多路径处理器
+  在 `server.ts` 里**注册了三份**（各自内部再按 `url.pathname` 分流）——是 R1 迁移"逐字保留处理器体"
+  的副作用。新加的 `/sessions/labels` 我单开了一条，没去挤那个共用体。
+- **又踩了一次 shell 的坑**（本轮第三次）：用 `node -e` 改代码时，字符串里的**转义反引号被 bash 执行**
+  （"session/labels: No such file or directory"）。结论：**改代码一律用 Edit/Write 工具或脚本文件，
+  不要用 `node -e` 拼多行内容**——这条与"UI_JS 注释不写反引号"是同一类事故的两个面。
+- **回归**：见下（三处表项计数闸按规矩带着理由 +1：表项 63→64、内建 63→64、内建+注入 67→68）。
+
+## 事件 → 界面覆盖：**12 种事件一直在把原始 type 印给用户**（用户实测，2026-09-19）
+
+用户贴两张会话截图问「**这都展示的什么东西**」：流里出现 `session/labels`×2、`ask/requested`、
+`ask_user_question {…}`，以及 `正在生成 2s` / `思考中… want`。逐条查清（**含我自己上一条的回归**）：
+
+- **三行"东西"的成因**：`ui.ts` 的流渲染器末尾有一条兜底 `addSeq(el('div','meta', metaOf(ev)), ev.seq)`，
+  而 `metaOf` 的最后一行是 **`return ev.type`** ⇒ **任何没在渲染器里表态的事件类型**都会把原始 type 印成一行。
+  同一个病早在本会话早几轮犯过一次（`session/model-changed`，注释原话「只是它原先没有标签、露出了原始 type」）。
+- **顺序不是错的**：按日志，`session/labels`(seq5,6) → `message/user "222"`(7) → 工具+思考(8) → `ask/requested`(9)
+  ——是**时间顺序**；看着乱是因为两行原始 type 夹在中间。
+- **`正在生成 2s` / `思考中… want` 是对的**：那一轮**真的还在跑**（模型用 `ask_user_question` 问了用户，
+  在等回答；`seq=10` 显示 5 分钟后 `ask/answered allow=false reason=timeout`）。**真正缺的是界面那一档**：
+  `/answer` 早就支持 `kind='question'` 的自由文本（`AnswerRequest.answer`），但界面只做 `kind='permission'`
+  ⇒ 那句问题只落成一行原始 type。
+- **落的**：①`session/labels`、`session/renamed`、`session/archived` → **显式不画**（log-only；标题与归档态在
+  侧栏/会话头已有可见面，流里再画是重复叙述）；②**提问模式**：`ask/requested kind='question'` 走
+  `showAskQuestion`（问题原文 + 文本输入 + 提交，Enter 提交、空答案禁用）——复用审批那条 bar，靠 `data-mode`
+  切换；③**给另外 12 种事件补标签或忽略**（`workflow/end`、`subagent/report`、`team/member|task|task/result|message/*`
+  ×4、`inbox/edited|removed|requeued` → 画；`session/renamed|archived` → 不画）。
+- **新闸（本片最值钱的一件）**：`packages/server/test/event-render-coverage.test.ts` ——
+  **联合里每一种事件类型都必须在渲染器里表态**（画 or 不画），落到兜底就红。它一次就揪出**12 种**
+  同病类型（`session/renamed`、`session/archived`、`workflow/end`、`subagent/report`、`team/*`×5、`inbox/*`×3），
+  证明"靠人记得补标签"必然再犯。判据 4 条 + **变异 5 处全红**（新类型不表态 / labels 表态拿掉 /
+  提问分支拿掉 / 不发 answer 字段 / 一个 metaOf 标签拿掉）。
+- **活体验收**：在用户自己那个标签页上（认领后）探针实测到 `showAskQuestion ← render` 把
+  `data-mode=question` + `className=on` 设上、问题原文进 `#ask-q` ✓；随后 `hideAsk ← render(ask/answered)`
+  把它收起——**那是对的**（那条提问 13:05 已超时）。抽查流里已无任何原始 type 行。
+- **我自己造成的两次事故（都记下来，教训很硬）**：
+  ①为省事写了"清掉注释里的反引号"的脚本，**把已正确转义的 `` \` `` 也删了**（留下孤立反斜杠 ⇒
+   模板里 `\u`/`\a` 非法 ⇒ 语法错误）；②补救脚本按"非法转义"逆变换时，`` \` `` 后面若跟着合法转义字符
+   （t/n/r/u…）就分不清 ⇒ 又把 `` `toLayoutRect` `` 变成 `\toLayoutRect`。最后靠"规则化补转义 + 生成器重跑
+   ansi 区段 + 逐行读"收敛。**教训**：模板体里的注释**只能逐处改**，量改必出事；改完**先跑 check:templates
+  再跑测试**（这轮它连报了 6 次，每次一行，正是它在替我兜底）。
+- **另一个如实记的待查项**：最后一轮造"待答提问"时，模型调了 ask 工具但**立刻拿到 `(无回答)`，
+  且日志里根本没有 `ask/requested` 事件**（对比 13:00 那次等待了 5 分钟且事件正常）。说明那条通道那一轮
+  没建起来（`runningChannel` 为 undefined ⇒ server 的兜底 `Promise.resolve({answer:''})`）。
+  我没能当场定因，**列为待查**（复现命令与证据都在本节）。
+
+## 发送时序：**我的消息被挤到"正在生成"下面**（用户第二次指出，2026-09-19）
+
+用户重新贴图、原话「**不还是问题在下边，思考在上边吗，你这什么都没改啊**」——**我上一轮读错了重点**：
+我以为他指的是"原始 type 漏出来"，其实他指的是**顺序**。这次先取证再动手：
+
+- **DOM 实测**（回合结束后）：`seq 4 → 7(你的 222) → 8 → 12 → 13(你的 ww22) → 14 …` —— 顺序是对的。
+  所以问题**只在"那一轮正在跑"的窗口里**（他的截图正是那个瞬间）。
+- **真因**：`send()` 在 `fetch('/chat')` **之前**就 `ensureLiveBubble()` 把「正在生成 / 思考中…」插进流里，
+  而**用户自己那条**只在服务端 `message/user` 事件回来后才渲染 ⇒ 整个"正在跑"的窗口里
+  看着都是「思考在上、我的问题在下」；回合结束或刷新后按 seq 归位，所以只有正在跑时才看得到
+  —— 这正是它长期没被发现的原因。
+- **修法（乐观节点 + 就地认领）**：按下发送时**先插"我这条"**（乐观节点：只有气泡，没有时间戳/动作行
+  ——服务端时间还不知道），再插运行态；真事件到了**就地 `replaceWith`**（不是追加——追加会把倒置重演一遍），
+  内容 trim 后一致才认领、不一致就摘掉乐观节点照常追加。**发失败/异常/换会话都要摘掉它**
+  —— 否则一条**根本没发出去**的消息留在流里就是撒谎。
+- **判据 4 条**（`packages/server/test/ui-send-order.test.ts`，含**正/负对照**：纯函数
+  `用户条在运行态之前(src)` 喂真源码判真、喂写反的样本判假，不是"源码里恰好有那两行"）+
+  **变异 4 处全红**（两行写反 / 改成追加 / 失败不摘 / 换会话不清指针）。
+- **活体验收（真浏览器，跑的中途连续采样）**：改前 `… > assistant streaming > user`；
+  改后 `sysprompt > user > assistant > user > assistant streaming` ✓ —— 我那条在「正在生成 0s」**上面**，
+  且只有一条 user（认领没产生重复）。截图留档。
+- **教训（我自己的）**：用户第一次说「问题在下边，思考在上边」时，我盯着"原始 type"那条改了，
+  没去量**顺序**；第二次才做对。**用户描述的现象要先按他的话逐字复现一遍**，别替换成我更容易解释的那个。
+
+## R14 run ↔ 业务实体关联（2026-09-19）（R25 解锁后的第一件）
+
+清单 R14 原话：「要 `run ←→ 分析记录/修复记录` **双向可查**」，「现在只能靠 logFile 文件名约定，**很脆**」，
+建议形态 `RunInput.metadata`（任意标签）+ 可按 metadata 查 run。它被 R25 解锁
+（`spec/session-events.md` 结尾原话：「`labels`（信封）+ 业务库存实体 + 按 label 查（run 注册表的 `meta` 已在位）
+就够了」）。spec 落在 `spec/run-registry.md` 新增的「R14」节。
+
+- **动手前的实测**（断言先取源）：R10 建好的 `StartRunInput.meta` / `RunRecord.meta`（`run-registry.ts:33`）
+  **从来没有人写它、也没人能查它**——`server.ts:1108` 的 `runs.start({sessionId, logFile, principalId})`
+  不传 meta、`RunFilter` 没有 meta、`/runs` 没有 `?meta=`。`meta` 只是类型与单测里的一条预热
+  （`run-registry.test.ts:92`），HTTP 侧**既写不进也读不出**。
+- **三条各司其职**：①**写**——`/chat` 请求体增可选 `meta`（产品在"记录 42"那个按钮上触发 run，
+  当下就知道关联）；②**兜底快照**——没给就快照**开跑那一刻**的会话标签（R25 的信封，省得每条消息重复）；
+  ③**查**——`GET /runs?meta=k=v`（可重复、**全部满足**）。`/runs/:id` 回 `run.meta`、`GET /sessions` 回 `labels`
+  ⇒ **双向**：run → 实体，实体 → run。
+- **六条决策**（spec 里逐条记了"为什么不是另一种写法"）：①meta 是**开跑那一刻的快照**，当前标签的真相
+  仍在日志（"查询时按 run 逐个读盘取最新标签"会破 R10 的"注册表不碰 IO"）；②显式优先、缺省回落，
+  **`{}` 是显式清空**（与"没给"必须分得开，否则产品起不了一条"与实体无关"的 run）；③`k=v` 按
+  **第一个** `=` 切分，没有 `=` / 键空 / **同键两值**一律 400（最后一条防"拼错的查询静默变成另一个查询"）；
+  ④值里可有 `=`、键里不行（URL/base64 常带 `=`，键是产品起的短名字）；⑤run meta 与会话标签**共用一套
+  词汇与上限**（`assertLabelsOk`：32/64/256，33 对 → 400）；⑥**不加**"按会话标签 join 出 run"的端点
+  ——那是产品的读模型（R19 边界：基座不替它 join 业务表）。
+- **判据 +6 条**：core 1 条（`list({meta})` 子集匹配各分支 + 与既有过滤叠加）；server 5 条（显式 meta 全链路、
+  缺省继承标签、`{}` 清空、**快照语义**（跑完改标签不回填）、决策 4 的带 `=` URL、三条 400 + 超限 400 +
+  值非字符串 400）。
+- **变异 12 处全红**（`.scratch/r14/mutate-r14.mjs`）：core 忽略 meta 过滤 / 用 `some` 代替 `every` /
+  只比键不比値；`/chat` 丢掉显式 meta / 不回落会话标签 / `{}` 当成"没给"；`?meta=` 解析了却不过滤 /
+  没有 `=` 放行 / 同键两值后一个赢 / 按最后一个 `=` 切分 / 查询不走上限校验 / meta 值不校验类型。
+  **还原后逐字节一致、基线退出码 0**。
+- **活体验收（真服务 + 真模型）16/16 全过**（`node .scratch/r14/live.mjs <token>`）：三条 run（显式 meta /
+  继承标签 / 显式 `{}`）的 meta 各就各位；`?meta=` 正例各 1 条、反例 0 条；改标签**不回填**已结束的 run；
+  三条 400 的文案逐条打出。
+- **一处我自己的脚本事故（记下来）**：活体脚本第一版把 `...init` 写在 `headers` **之后**，`init.headers`
+  （content-type）把带 cookie 的那份整个盖掉 ⇒ 全程 401。**是脚本错、不是产品错**（修好后逐条通过）
+  ——与「先按用户的话逐字复现」是同一类纪律：**别把"我的命令/脚本坏了"当成产品问题**。
+- **回归**：**2637 passed / 20 failed**——失败集合与基线**逐条相同**（19 条环境项 + `terminal.test.ts`
+  那条 EBUSY 在负载下 1↔2 抖，本次落在 2 的那一档），**零新增**；新增 6 条判据全绿。
+
+## R3 统一错误契约 + R4 请求体上限可配（2026-09-19）（P1 两小件）
+
+清单「未做」列表里的第 2 项（原话：「R4 请求体上限可配 / R3 统一响应契约（P1，都是小件）」）。
+spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（新节）。
+
+### R3：`code` 必填、枚举、由状态码兜底
+
+- **取源（不凭印象）**：写了个精确扫描（`.scratch/r3/scan.mjs`，按**大括号配对**切每个
+  `json(<status>, {…})` 的体，不是按行 grep——多行体会被 grep 漏）：**202 处错误响应，36 处没有 `code`**；
+  401 那唯一一处也没有；405 的码还写着 `bad-request`（与状态码矛盾）。典型：同一个 `/chat` 上
+  两个 400，一个有一个没有（`server.ts:1023` vs 本会话刚加的那条）。
+- **落法**：新增 `packages/server/src/error-codes.ts`（**纯函数**）——`ERROR_CODES` 封闭词表（**21 个**）
+  + `DEFAULT_ERROR_CODE`（状态码 → 缺省码）+ `withErrorCode`。`json()` 是**唯一漏斗**（静态面也走它，实测），
+  转发与 node:http 适配器那两处 413 走同一个函数。
+- **六条决策**（spec 里记了"为什么不是另一种写法"）：①**不做响应适配器**——产品信封该长在**它自己的路由**上
+  （R1 已给自由度），全局 wrapper 会把读 `{sessions}`/`{reply}` 的内建 UI 拆掉；②补码由**状态码兜底**
+  而不是每条手写（现状 36 处漂移就是证据）；③推不出又没给 ⇒ **抛**、野码 ⇒ **抛**（fail loud，
+  "少一个字段"是最难查的一类）；④通用码与领域码**同一层**（产品要 `switch` 能穷尽）；⑤`code` 是机器读的、
+  `error` 是人读的，形状固定 `{error, code}`；⑥**成功响应不带 code**（有意的边界）。
+- **破坏性变更 5 条**（照用户口径逐条记）：36 处补上码；`too-large` → `payload-too-large`（**4 处**）；
+  4 处 405 → `method-not-allowed`；词表从包入口导出；`FileApiError.code` 由 `string` 收成 `ErrorCode`。
+- **判据 9 条**（纯函数矩阵 / 真 HTTP 11 探针扫面 / 结构门 3 条含**闸自证能红**）；
+  **变异 11 处全红**（含一条**类型门**：往 `files.ts` 塞野码 → `tsc` 报 TS2345）。
+- **我自己踩的两个坑（都写进 spec 了）**：①**结构门第一版只扫 `server.ts`** ⇒ `files.ts` 里
+  `FileApiError` 拼出来的 `not-text` / `not-directory` / `not-regular-file` 三个码逃过预览，那几条端点
+  当场从 404/415 变 **500**（全量跑逮到）——修法是把扫描面扩到整个 `src/` **并**把 code 收成 `ErrorCode`；
+  ②变异⑪第一版**判据写错**（tsc 打印的是展开后的联合，不含别名 `ErrorCode`），把一条真红的变异记成"没红"。
+
+### R4：全局缺省 + 路由级覆盖
+
+- **落法**：`RouteDef.maxBodyBytes?`（路由级）+ `DaluoServerOptions.maxBodyBytes?`（全局）+
+  `DEFAULT_MAX_BODY_BYTES`（1 MiB，与改动前**逐字相同**）；解析收敛到**一个纯函数** `resolveMaxBodyBytes`，
+  两个消费方：node:http 适配器读 body **之前**问 `handle.maxBodyBytesFor(方法, 路径)`（用**同一张路由表**）、
+  处理器用 `ctx.maxBodyBytes`。改前是"同一个数写了五遍"（四处处理器 + 适配器）。
+- **四条决策**：①**适配器也要能配**——body 在匹配之前就读了，不这么做路由级形同虚设；②**处理器也要用同一个数**
+  （`createDaluoFetch` 是载体无关 seam，两条路给两个答案是最难查的不一致）；③**放大必须逐条路由声明**
+  （`spec/attachments.md` 决策 1 原话：给上传开口子等于在传输硬化上开洞）；④**不做流式/分片上传**
+  （那是"body 怎么进内存"，另一个量级；混着做两件都不透）。
+- **判据 7 条 + 变异 9 处全红**。变异揪出**两处真缺口**，都已补判据：⑧ 第一版上传请求**没带 query**，
+  于是"适配器拿 `req.url` 原文（带 query）匹配不上、退回兜底值"这条真缺陷测不出来；
+  ⑨ 第一版只测纯函数，没测**装配路径**上那行校验（补了"起 seam 给 `maxBodyBytes: 0` ⇒ 抛"）。
+
+### 活体验收与回归
+
+- **R3（真服务，CLI serve 3132）12/12**：401/404×2/400×5/405/413 每个都带词表内的码；
+  405 的码与状态码一致；200 **不带** code。
+- **R4（嵌入起真 HTTP 端口，5/5）**：4 MiB 归档真的到得了 5 MiB 上限的处理器（`bytes=4194304`）；
+  6 MiB ⇒ 413 `payload-too-large`；**基座自有 `/chat` 仍按 1 MiB 兜底掐**（声明不外溢）；
+  小请求真模型回 `OK`；坏值装配期抛。
+- **过程说明**：R4 的"活体"走的是**嵌入方式**而不是 CLI `serve`——因为 `maxBodyBytes` 是
+  `DaluoServerOptions`/`RouteDef` 的装配接缝，CLI 不暴露它（有意的：这是嵌入方的配置，不是命令行开关）。
+- **回归**：**2654 passed / 19 failed**——失败集合与基线**逐条相同**（`cli/queue`1 + `terminal-tool`1 +
+  `plugin/config`3 + `screen`7 + `terminal/session`1 + `files`2 + `project`1 + `refs`1 + `search`1 +
+  `terminal`1 = **19 条环境项**，`terminal.test.ts` 的 EBUSY 这次落在 1 那一档），**零新增**；
+  本片新增 16 条判据（R3 9 + R4 7）全绿。四条闸（typecheck / erasable 211 个文件 / templates / site）全过。
+
+## R9 具名角色子代理（2026-09-19）（persona + 工具白名单 + 可选 model）
+
+清单「未做」列表里的第 3 项。spec 在 `spec/subagent-roles.md`（新）；`spec/a3-subagent.md` 里那条
+「子代理专门配置（不同 model/prompt——v1 继承主代理）」**按同 commit 同步**标成已作废。
+
+- **动手前的实测（三条都成立）**：①`subagent` 工具的 `tools` 参数是**模型自己填**的
+  （`subagent.ts` 的 run 里按名字过滤）——「这次只要只读工具」完全是模型的自述，服务端保证不了；
+  ②`restrict()/child()` **已实现、已测、生产零消费者**（`runner.ts` 注释自述"预留批5"）；
+  ③角色化配置被 a3 的 Out of Scope 明文排除。
+- **落法**：`RunInput.subagentRoles`（+ `DaluoServerOptions.subagentRoles` 供 HTTP 会话声明）
+  ——`{name, persona, tools（名字）, model?}`；**模型只能按名选**：schema 的 `role.enum` 由声明生成、
+  **声明了角色就不暴露 `tools`**（run 里再拦一道，因为模型会幻觉参数）；工具面每角色一层
+  `registry.child()` + `restrict()` 解析；persona → 子 run 的 `extraSystem`；model → `withModel`
+  （与议事会席位同款先例）。
+- **八条决策**（spec 逐条记了"为什么不是另一种写法"）：①基座一个内置角色都不给（五角色是产品的领域知识）；
+  ②白名单写名字不写实例（声明式；解析不出**就抛**，不静默少给）；③`role` 与 `tools` 同给 ⇒
+  **fail loud 不是静默忽略**（静默会让模型永远学不会这参数没用）；④收窄走 `child()+restrict()`
+  （跨链相交语义）；⑤工具来源是**装配目录**不是运行期注册表——否则会把 `subagent` 下发给子代理、
+  破掉单层防递归，且**不需要一份"不可下发"黑名单**；⑥persona 走既有 `extraSystem`（分层顺序是 R18 的事）；
+  ⑦不声明角色 = 现状逐字不变；⑧**实测后补的边界**：角色管的是装配目录，基座脚手架（todo/plan/
+  task_list/declare_unverifiable）不受角色控制——第一版判据跑出来多出五个才发现的，**先写成决策再改判据**。
+- **判据 15 条**（core DI 10 + core 装配 3 + server 接缝 2）；装配层钉的是**被消费的那份数据**：
+  子代理**发给模型的工具清单**（白名单外的目录工具一个都没有）、`model` 换了、persona 在**子代理那次请求**里
+  （主代理那次没有）。服务端那条用"坏声明经 HTTP ⇒ 500 且消息带那个工具名"证明选项**真的到了 runner**。
+- **变异 11 处全红**（`.scratch/r9/mutate-r9.mjs`，还原后逐字节一致、基线 0，且脚本检"红得不对"）。
+  **一处是真问题不是记一句**：第一版解析的最后一步是"`层.list()` 里按白名单 find"——
+  那样把 `restrict(...)` 删掉结果**一模一样**（"用 restrict 落地"只是装饰话）；改成 `const tools = 层.list()`
+  后删掉 restrict 就真红。
+- **活体（真模型 + 真 runner）5/5**：start/report 成对、子会话里**真的出现**被读文件的内容、
+  无工具报错/无"未注册工具"、主回复带回内容。
+- **两处如实记的边界（都写进 spec）**：①**角色名与 model 不进事件日志**（`subagent/start` 只有
+  id+task）——加字段要动事件契约（R25 纪律），本片不做，所以今天从日志看不出某次子代理是哪个角色；
+  顺带**删掉一处死代码**：第一版往 annotate 里多带了个 `model`，zod 对未知键**静默剥掉** ⇒
+  看着记了其实没记（活体 `model=undefined` 才暴露）。②**persona 不落日志**（`extraSystem` 是
+  per-request 的动态 context，与 REFERENCE_PROMPT 同款）⇒ 活体看不到它，判据从**请求体**钉住。
+- **回归**：**2669 passed / 19 failed**——失败集合与基线**逐条相同**（19 条环境项，见上一节那份清单），
+  **零新增**；本片新增 15 条判据全绿。四条闸全过（typecheck / erasable 211 个文件 / templates / site），
+  两道面闸也过（`api-surface` 快照按规矩重生成：新增 `SubagentRole` / `ResolvedSubagentRole` /
+  `resolveSubagentRoles` 三个导出；`sdk-surface` 策展面 ⊆ 内部面）。
+- **又踩了一次 CRLF（本会话第 N 次，记下来）**：给本节追加"回归"那一行时，我用 Python 脚本按
+  `\n` 找锚点——而 TODO.md 是 CRLF，锚点返 −1 直接抛。改成用编辑器追加即成。
+  **凡按行找锚点，必须先剥 `\r` 或用编辑器**（这条已写进仓库的已知坑，我这次仍然栽了）。

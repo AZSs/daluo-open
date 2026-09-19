@@ -42,10 +42,13 @@ describe('决策点装配同源（结构门）', () => {
     }
   })
 
-  it('★ 三个载体的工具表都经 mergeTools（不自己拼，撞名判定只有一份）', async () => {
+  it('★ 三个载体**都不许自己 mergeTools**，且都把内置工具表交给共用入口（R24 起方向翻面）', async () => {
     for (const rel of TOOL_CARRIERS) {
       const source = await readFile(join(ROOT, rel), 'utf8')
-      expect(source, `${rel} 没有走 mergeTools`).toContain('mergeTools(')
+      // 反向断言：合并只有一处（在 `assembleDecisionContext` 内）。载体再自己拼一遍 =
+      // 又长出"加一个 carrier 就再漏一次"那类 drift
+      expect(source, `${rel} 又在自己 mergeTools（合并只该在 assembleDecisionContext 里做一次）`).not.toContain('mergeTools(')
+      expect(source, `${rel} 没把内置工具表交给共用入口`).toContain('builtinTools')
     }
   })
 

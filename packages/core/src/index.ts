@@ -24,7 +24,7 @@ export { Context, Service } from '@daluo/cordis'
 // 联合校验即可）。
 export { AssistantDeltaSchema, ContentPartSchema, MessageAssistantSchema, MessageUserSchema, SessionCreatedSchema, SessionEvent, ToolResultSchema, isTextPart, isToolCallPart } from './session/event/schema.ts'
 export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8, TITLE_MAX_BYTES, TITLE_MAX_CHARS } from './session/title.ts'
-export { clampFontSize, loadSettingsSync, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN } from './settings/settings.ts'
+export { clampFontSize, loadSettingsSync, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, normalizeUiScale, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SCALE, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS } from './settings/settings.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
 // ── 工作区 git 事实（spec/web-git.md） ──
@@ -75,16 +75,31 @@ export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile,
 export { AgentRunner } from './agent/runner.ts'
 export { assembleSystemPrompt } from './agent/system-prompt.ts'
 export type { ModelDelta, RunInput, RunOutput, RunStopReason } from './agent/runner.ts'
+// R9 具名角色子代理（spec/subagent-roles.md）：装配方声明角色，模型只能按名选
+export { resolveSubagentRoles } from './agent/tools/subagent.ts'
+export type { ResolvedSubagentRole, SubagentRole } from './agent/tools/subagent.ts'
 // 运行预算（spec/budget.md）：嵌入方要能命名类型 + 复用产品缺省（主会话 maxTurns 200）与 env 覆盖。
 export { DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, DEFAULT_VERIFY_BUDGET, SESSION_MAX_TURNS_ENV, VERIFY_MAX_MINUTES_ENV, VERIFY_MAX_TURNS_ENV, sessionBudgetFromEnv, verifyBudgetFromEnv } from './agent/budget.ts'
 export type { RunBudget } from './agent/budget.ts'
 // 计划模式档（spec/plan-mode.md 演进节）：产品入口要能命名它 + 复用 env 解析。
 export { PLAN_MODE_ENV, parsePlanModeEnv } from './agent/auto-plan.ts'
 export type { PlanModeChoice } from './agent/auto-plan.ts'
+export { SessionLabelError, assertLabelsOk, labelsOf, setLabels } from './session/labels.ts'
+export type { SessionLabelMap } from './session/labels.ts'
+export { MAX_LABELS, MAX_LABEL_KEY_CHARS, MAX_LABEL_VALUE_CHARS } from './session/event/schema.ts'
+export { RunRegistry } from './agent/run-registry.ts'
+export type { RunFilter, RunHandle, RunRecord, RunStatus, StartRunInput } from './agent/run-registry.ts'
 export { LlmClient } from './llm/client.ts'
 export type { ChatMessage, LlmClientRetryOpts, LlmResponse, LlmToolCall, LlmToolCallWire, LlmToolDef } from './llm/client.ts'
 export { loadLlmConfig } from './llm/env.ts'
 export type { LlmConfig } from './llm/env.ts'
+/**
+ * 结构化输出（R12；spec/llm-structured.md）：**产品最常用的那一件**——给模型一个 schema 拿回合法 JSON。
+ * `completeStructured`（调用 + 校验 + 回喂重试）、`parseStructured`（纯函数，不抛）、
+ * `stripJsonFence`（全仓唯一的围栏剥离）。失败抛 `LlmStructuredError`（带原文与字段路径）。
+ */
+export { LlmStructuredError, completeStructured, parseStructured, stripJsonFence } from './llm/structured.ts'
+export type { CompleteStructuredOptions, ParseResult } from './llm/structured.ts'
 
 // ── 工具契约 ──
 // 注册自己的工具、看装配面、按装配面派生（MCP server 就是这么派生的）。
@@ -119,7 +134,7 @@ export type { CompletionGuardConfig, VerificationInspection, VerificationTools }
 // 长会话是嵌入方绕不开的账；压缩入口与阈值口径公开，内部排序/摘要细节不公开。
 export { compactSession } from './session/compaction.ts'
 export type { CompactOptions } from './session/compaction.ts'
-export { DEFAULT_CONTEXT_WINDOW_TOKENS, SESSION_COMPACT_BUDGET, SESSION_KEEP_MESSAGES_ENV, sessionCompactBudget, contextThresholdTokens, estimateTokens } from './session/context-budget.ts'
+export { DEFAULT_CONTEXT_WINDOW_TOKENS, SESSION_COMPACT_BUDGET, SESSION_KEEP_MESSAGES_ENV, sessionCompactBudget, compactBudgetForModel, contextThresholdTokens, estimateTokens } from './session/context-budget.ts'
 export type { ContextBudget } from './session/context-budget.ts'
 export { TokenEstimator } from './session/token-estimator.ts'
 
@@ -131,8 +146,8 @@ export type { MemoryEventType, MemoryFact, MemoryInvalidationReason, MemorySourc
 
 // ── 技能 ──
 // 技能供给方是插件形态（自带 provider 注册进 registry）。
-export { FileSystemSkillProvider, parseSkillMd } from './skill/fs-provider.ts'
-export type { FileSystemSkillProviderOptions } from './skill/fs-provider.ts'
+export { FileSystemSkillProvider, parseSkillMd, skillRootsFromEnv, SKILL_ROOTS_ENV } from './skill/fs-provider.ts'
+export type { FileSystemSkillProviderOptions, SkillRoot } from './skill/fs-provider.ts'
 export type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderObservation, SkillSource } from './skill/provider.ts'
 export { SkillRegistry } from './skill/registry.ts'
 

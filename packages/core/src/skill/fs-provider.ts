@@ -14,7 +14,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 
 import { userConfigDir } from '../session/user-config.ts'
-import { join } from 'node:path'
+import { join, delimiter, isAbsolute } from 'node:path'
 
 import type {
   SkillCandidate,
@@ -44,42 +44,153 @@ function firstLine(body: string): string {
   return ''
 }
 
+/** frontmatter 的值：标量是字符串、列表是字符串数组（R17）。 */
+export type FrontmatterValue = string | readonly string[]
+
+/** 块标量头：`>` / `>-` / `|` / `|-`（`+` 保留结尾换行的写法不收——用不到就不猜）。 */
+const BLOCK_SCALAR_RE = /^([>|])(-?)$/
+
+/** 内联列表 `[a, b]`——**只在整值形如 `[...]` 时**才当列表（不猜半个方括号）。 */
+function parseInlineList(v: string): readonly string[] | undefined {
+  const t = v.trim()
+  if (!t.startsWith('[') || !t.endsWith(']')) return undefined
+  const 内 = t.slice(1, -1).trim()
+  if (内 === '') return []
+  return 内.split(',').map((x) => unquote(x))
+}
+
 /**
- * 极简 frontmatter 解析：逐行 `key: value`，切**第一个**冒号
+ * 极简 frontmatter 解析（R17 扩了块标量与列表）：逐行 `key: value`，切**第一个**冒号
  * （description 常含冒号，如「触发场景：(1) ...」，不能按最后一个切）；未知 key 忽略。
+ *
+ * **支持的写法**（其余按标量走，不猜）：
+ * - 标量：`key: 值`（可加引号）
+ * - 折叠块：`key: >-` / `> `，续行（**比 key 行更缩进**的非空行）拼成一行，换行变空格；
+ *   尾随 `-` = 去掉结尾换行
+ * - 字面块：`key: |` / `|-`，续行**保留换行**；尾随 `-` 同上
+ * - 块式列表：`key:` 后面跟若干 `  - 项`
+ * - 内联列表：`key: [a, b]`
+ *
+ * **不做**（有意收紧，spec「有意收紧」那条）：锚点/别名（`&`/`*`）、多文档（`---`）、嵌套映射、
+ * 类型推断（`true`/`123` 仍是字符串）。要这些就上完整 YAML 解析器，而不是在这里堆特例。
  */
-function parseFrontmatter(text: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const line of text.split('\n')) {
+export function parseFrontmatter(text: string): Record<string, FrontmatterValue> {
+  const out: Record<string, FrontmatterValue> = {}
+  const lines = text.split('\n')
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!
     const t = line.trim()
     if (!t || t.startsWith('#')) continue
-    const i = t.indexOf(':')
-    if (i <= 0) continue
-    out[t.slice(0, i).trim()] = unquote(t.slice(i + 1))
+    const c = t.indexOf(':')
+    if (c <= 0) continue
+    const key = t.slice(0, c).trim()
+    const 值原文 = t.slice(c + 1)
+    const 缩进 = line.length - line.trimStart().length
+
+    // ① 块标量：`>-` / `|` / `|-` / `>`
+    const 块 = BLOCK_SCALAR_RE.exec(值原文.trim())
+    if (块 !== null) {
+      const 折叠 = 块[1] === '>'
+      const 去尾 = 块[2] === '-'
+      const 段: string[] = []
+      while (i + 1 < lines.length) {
+        const 续 = lines[i + 1]!
+        if (续.trim() === '') {
+          // 空行：块内的空行是有意义的（字面块里就是空行），但**后面若没有更缩进的行就该收尾**
+          const 下条 = lines.slice(i + 2).find((l) => l.trim() !== '')
+          if (下条 === undefined) break
+          const 下缩进 = 下条.length - 下条.trimStart().length
+          if (下缩进 <= 缩进) break
+          段.push('')
+          i += 1
+          continue
+        }
+        const 续缩进 = 续.length - 续.trimStart().length
+        if (续缩进 <= 缩进) break
+        段.push(续.trim())
+        i += 1
+      }
+      const 正文 = 段.join(折叠 ? ' ' : '\n')
+      out[key] = 去尾 ? 正文 : 正文 + '\n'
+      continue
+    }
+
+    // ② 内联列表：`[a, b]`
+    const 内联 = parseInlineList(值原文)
+    if (内联 !== undefined) {
+      out[key] = 内联
+      continue
+    }
+
+    // ③ 块式列表：值那一行是空的，后面跟 `- 项`
+    if (值原文.trim() === '') {
+      const 项: string[] = []
+      while (i + 1 < lines.length) {
+        const 续 = lines[i + 1]!
+        const 续t = 续.trim()
+        if (续t === '') break
+        if (!续t.startsWith('-')) break
+        const 续缩进 = 续.length - 续.trimStart().length
+        if (续缩进 <= 缩进) break
+        项.push(unquote(续t.slice(1)))
+        i += 1
+      }
+      if (项.length > 0) {
+        out[key] = 项
+        continue
+      }
+    }
+
+    // ④ 标量（老行为）
+    out[key] = unquote(值原文)
   }
   return out
 }
 
-/** 解析 SKILL.md 内容 → name/description/body。全空 → undefined。 */
+/** 取标量值（`name`/`description` 这类确定是标量的键用；列表或缺失回 undefined）。 */
+function scalarOf(fm: Record<string, FrontmatterValue>, key: string): string | undefined {
+  const v = fm[key]
+  return typeof v === 'string' ? v : undefined
+}
+
+/** 解析 SKILL.md 内容 → name/description/body + frontmatter 原样（R17）。全空 → undefined。 */
 export function parseSkillMd(
   content: string,
   dirName: string,
-): { name: string; description: string; body: string } | undefined {
+): { name: string; description: string; body: string; metadata: Record<string, FrontmatterValue> } | undefined {
   if (!content.trim()) return undefined
   const m = FRONTMATTER_RE.exec(content)
   const fm = m?.[1] !== undefined ? parseFrontmatter(m[1]) : {}
   const body = (m ? content.slice(m[0].length) : content).trim()
   if (!body && Object.keys(fm).length === 0) return undefined
-  const name = fm.name?.trim() || dirName
+  const name = scalarOf(fm, 'name')?.trim() || dirName
   // description 回退链：frontmatter → 正文首行 → name（保证 listing 有条目，不因小疏漏丢技能）
-  const description = fm.description?.trim() || firstLine(body) || name
-  return { name, description, body }
+  const description = scalarOf(fm, 'description')?.trim() || firstLine(body) || name
+  return { name, description, body, metadata: fm }
 }
 
 /** 一个发现根：目录 + 来源标签。顺序即优先级（先者胜）。 */
-interface Root {
+export interface SkillRoot {
   dir: string
   source: string
+}
+
+/** 额外技能根的环境变量名（R15；与 `DALUO_PLUGINS` / `DALUO_PLUGINS_FILE` 同款先例）。 */
+export const SKILL_ROOTS_ENV = 'DALUO_SKILL_ROOTS'
+
+/**
+ * 从环境读额外技能根（R15）：**路径分隔符**（POSIX `:`、Windows `;`）分隔的目录列表。
+ * 空段与非绝对路径一律丢弃（相对路径的基准会随 cwd 漂，不是可配项该有的样子）；
+ * 目录**存不存在不在这里判**（装配期不做 IO；扫描时不存在就是没有技能）。
+ */
+export function skillRootsFromEnv(env: Record<string, string | undefined>): SkillRoot[] {
+  const raw = env[SKILL_ROOTS_ENV]
+  if (raw === undefined || raw.trim() === '') return []
+  return raw
+    .split(delimiter)
+    .map((s) => s.trim())
+    .filter((s) => s !== '' && isAbsolute(s))
+    .map((dir) => ({ dir, source: 'env' }))
 }
 
 export interface FileSystemSkillProviderOptions {
@@ -89,8 +200,11 @@ export interface FileSystemSkillProviderOptions {
   configHome?: string
   /** 用户主目录（缺省 `os.homedir()`）。 */
   home?: string
-  /** 附加发现根（更高优先级之前/之后由调用方决定，走 `extraRoots`）。 */
-  extraRoots?: readonly Root[]
+  /**
+   * 附加发现根（R15）。**排在四个默认根之前**——产品的 `skills/` 是"我的核心资产"，
+   * 同名技能该由它说了算；first-wins 的语义要能被人一眼看出，所以顺序是定死的，不是"并进去看谁先扫到"。
+   */
+  extraRoots?: readonly SkillRoot[]
 }
 
 /**
@@ -99,7 +213,7 @@ export interface FileSystemSkillProviderOptions {
  */
 export class FileSystemSkillProvider implements SkillProvider {
   readonly name = 'filesystem'
-  private readonly roots: Root[]
+  private readonly roots: SkillRoot[]
   /** 候选定位缓存：name → SKILL.md 路径（`get()` 据此读正文）。 */
   private readonly paths = new Map<string, { mdPath: string; dir: string }>()
 
@@ -108,11 +222,12 @@ export class FileSystemSkillProvider implements SkillProvider {
     // **唯一规则**（XDG 优先）：见 session/user-config.ts 的 userConfigDir——此前这里也写死 homedir
     const configHome = opts.configHome ?? userConfigDir(undefined, home)
     this.roots = [
+      // R15：附加根**排在最前**（先者胜 ⇒ 产品仓里的技能覆盖同名默认技能）
+      ...(opts.extraRoots ?? []),
       { dir: join(opts.cwd, '.daluo', 'skills'), source: 'project' },
       { dir: join(configHome, 'skills'), source: 'user' },
       { dir: join(opts.cwd, '.claude', 'skills'), source: 'claude-project' },
       { dir: join(home, '.claude', 'skills'), source: 'claude-user' },
-      ...(opts.extraRoots ?? []),
     ]
   }
 
@@ -142,6 +257,8 @@ export class FileSystemSkillProvider implements SkillProvider {
           provider: this.name,
           source: root.source,
           resourceBase: dir,
+          // R17：frontmatter 原样带上（列表与块标量都在这里）——解析列表这条分支的**读者**
+          metadata: parsed.metadata,
         })
       }
     }

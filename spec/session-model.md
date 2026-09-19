@@ -91,3 +91,111 @@
 3. **每会话的 fallback 链 / 温度等采样参数**：同上，等有真实需求再定口径。
 4. **模型目录的缓存与后台刷新**：上游每次 `modelCatalog()` 现取（provider 清单在其本地注册表里）；
    我们现取一次网络请求。真觉得慢再加缓存（先把语义钉住）。
+
+## 演进：模型目录**按提供方分组**、选择**一体**、成员资格改 **advisory**（2026-09-19，用户实测驱动）
+
+用户实测三个现象：「回复呢」（空回复）、「为什么这里切不了模型」、「切不了提供商」，并让我去看 dsh
+（`D:\DesktopProjects\Nodejs\deepseek-harness`）怎么做的。三处都改了，其中两处是**翻面**。
+
+### 一、决策 2 修订：目录**逐提供方探**，失败互相隔离
+
+**改前**：`/models` 只探**当前那一条**连接、把结果摊成一张平表。某条探不通 ⇒ 整张表只剩
+「当前模型」一项（那条老纪律「当前值永远在列表里」把它补上）⇒ 用户看到一个**只有一项的下拉**，
+分不清是「坏了」还是「只有这一个」。这正是用户问「为什么这里切不了模型」的场景。
+
+**改后**（对齐 dsh `packages/api/session-controller/src/catalog.ts` 的 `buildModelCatalog`）：
+逐条提供方探（`llmRef.withConfig({baseUrl, apiKey}).listModels()`），**单个 provider 的失败被隔离**
+——dsh 原话 *successful non-empty provider groups and isolated provider failures*。
+响应里每组带自己的 `failure`，当前在用的那组标 `active` 并排最前：
+
+```
+groups: [{ id, name, baseUrl, active, models: [{name, contextWindowTokens}], declaredCount, probedCount, failure? }]
+```
+
+平表 `models` **仍然回**（老纪律：会话日志里记着的模型可能早不在任何目录里，它必须还能显示出来）。
+
+### 二、决策 3 **翻面**：成员资格从「硬拒」改成 **advisory**
+
+**改前**：「清单取到 = 验过 ⇒ 不在里面就 400 `model-unavailable`」。它把用户卡死过：目录探不到时
+列表只剩一项，而那一项**也不在**探到的清单里 ⇒ 连唯一能选的那一项都切不动。
+
+**改后**：选择**一律记下**，只如实回报 `found`（`true`/`false`/`null`=目录取不到、**不猜**）；
+真正的把关交给**下一次请求**——上游不认会当场报错（见 `llm-transport.md` 的流内错误帧那条，fail loud）。
+依据是 dsh 那条注释：*catalog membership is advisory, so a route serving a model it stopped advertising
+is missing from the groups yet perfectly usable*。**代价如实记**：选一个上游不支持的模型现在会被记下来、
+要到下一次请求才报错（改前是选的时候就拒）——这是有意的取舍：**目录不是真理，上游才是**。
+
+### 三、新增：`{provider, model}` 是**一次选择的两半**（改前没有提供方入口）
+
+dsh 的选择对象是 `ModelSelection { provider, model, reasoningEffort? }`（`packages/core/agent/src/model-selection.ts:17-24`）
+——**提供方与模型一起选**，列表按 provider 分组。改前 daluo 的 composer 里**只有模型下拉**，
+换提供方只能绕到设置页点「设为当前」（用户问「切不了提供商」）。
+
+现在 `POST /session-model` 接受可选的 `provider`：给了就**顺带换提供方**（写 `activeProviderId` +
+`applyActive` 热替换连接，与 `POST /provider {op:'activate'}` 同一条路），并复用它的两条守卫
+（关掉的 → 409；不存在 → 404）。页面上是原生 `<optgroup>` 分组的下拉，
+**`option.value` 是「提供方 + 模型」的唯一键**——同一个模型名可以出现在多条提供方下（实测 `MiniMax-M3`
+两条都有），同值项在原生 `<select>` 里不可区分，任何按 `.value` 定位的代码都会选错那一条。
+
+**换模型在会话里看得见**：事件仍是元数据（决策 1 的 `session/model-changed`，不进 messages），
+但页面给了它一个**过程行标签**（`模型已切到 <model>`）。改前它露出的是原始 type 字符串。
+dsh 为此专门补一条 user 消息（`modelSwitchNotice`）；我们靠已有的元数据事件 + 标签达到同一个读者价值，
+不新增事件类型。
+
+### 四、Out of Scope #2 **翻面**：每模型窗口**已经**驱动压缩
+
+原文写着「切换模型时窗口要不要跟着改是另一个判断……本片不猜」。2026-09-19 做了（`web-ui.md` 决策 64）：
+`ProviderModelEntry.contextWindowTokens` + core 的 `compactBudgetForModel(provider, model, fallback, env)`，
+链是**模型级 > 提供方级 > 装配时那份**，在 run 装配处（唯一知道 `chosenModel` 的地方）算。
+
+### 五、仍未做
+
+- **目录缓存/后台刷新**（Out of Scope #4 仍然成立）：现在是**每次 `/models` 逐条并行探**——
+  两条提供方实测各 ~0.3s，可接受；但提供方一多会线性变贵。dsh 有 `ModelCatalogDirectory`
+  （共享 in-flight + `idle/loading/ready/error` 生命周期 + generation 失效），真觉得慢就照它加一层。
+- **`reasoningEffort` 作为选择的第三半**：dsh 有（且模型元数据里报 `efforts` 与 `defaultEffort`）；
+  daluo 的传输层没有这个档，不摆空下拉。
+
+### 判据与变异
+
+`packages/server/test/model-catalog.test.ts`（9 条）：分组与失败隔离（甲探不通、乙照样有目录）、
+当前组排最前且带 `active`、平表仍含两家模型、`{provider,model}` 一体切换（活跃提供方换掉 + 落日志 + 持久化）、
+**端到端**（换完提供方下一次请求真的打到新端点，看真发出去的 URL）、关掉的 409 / 不存在 404、
+页面侧（optgroup 分组、唯一键、三样一起交、`found` 三态如实回报、过程行标签）。
+`session-model.test.ts` 判据 3 **翻面**（advisory）。
+**变异（规则必红过，各 2 条判据红、exit=1）**：①探测失败的 catch 改成 `throw`（失败不再隔离）；
+②换提供方时不 `applyActive`（只改配置不改连接）。
+
+### 六、呈现侧翻面：模型座位从**原生 `<select>`** 改成**自绘两级菜单**（2026-09-19，用户实测「样式不行」）
+
+改前的做法是原生 `<select>` + `<optgroup>`（我当时选它的理由写着「零新控件、键盘/读屏天然可用」）。
+用户看到实况后判定不行，并贴了 dsh 的形态作参照——理由是硬的：**两条提供方的目录加起来 210 个模型**，
+原生下拉就是一长条**系统平列表**（一列两百行、分组名挤在顶上、宽度由系统定），既没有搜索也没有分组标题。
+
+现在照 dsh 的 `ModelSelect`（`packages/client/ui-model-selection/src/client/ModelSelect.tsx:300-330`）做：
+
+| 层 | 内容 |
+|---|---|
+| **根 pane** | `模型` 行（标签 + **当前值** + `›`）→ 下钻进模型列表；`管理模型` 行 → 打开**既有**的设置·模型页（不是新能力） |
+| **模型 pane** | 过滤框 + 逐条提供方的**失败告警**（`<provider> 目录取不到：<原话>`）+ 按提供方分组的行（当前那条 `✓`、带窗口徽章） |
+
+dsh 的模型 pane 还有 `loading` 与「错误条 + Retry」两态（它的目录是远程 RPC）；daluo 的 `/models`
+是一次 fetch、页面侧没有重试语义，所以只保留**失败告警行**，不摆 Retry（摆一个点不动的钮就是假入口）。
+
+**与参照的一处有意差异**：加了**过滤框**。dsh 的目录只有几个模型、用不着搜索；我们 210 个没有搜索没法用。
+
+**纪律照旧**：面板 `position:fixed` 且**向上开**（composer 在底部），落点走 `menuOffsetUp` 且坐标先过
+`toLayoutRect`（决策 62 的两套坐标）；点外面收起带 `isConnected` 守卫（重画过的点击节点会游离——
+这个坑当天咬过两次）；键盘自己补上（原生 `<select>` 白送的 Esc/↑↓/Enter，自绘要自己实现）。
+
+**座位标签的一条真 bug（活体抓到的）**：`glm-5.3` 在**两条提供方下都有**，而标签原先按「不在活动组就写它属于哪家」
+逐个赋值 ⇒ **后一组覆盖前一组**，切到 codemaker 之后标签还写着 `· api.example.com`。
+现在**先在活动组里找**：命中就不带后缀，只有它不在活动组目录里时才写归属。
+
+**判据**：`model-catalog.test.ts` 新增 5 条（座位是按钮不是 select / 根 pane 两行 + 模型 pane 四件 /
+键盘四键 / 标签归属先在活动组里找 / 落点走布局空间 + 点外收起守卫）；既有 3 条**翻面**
+（判据 7 的「模型下拉」、骨架度量里 `#model` 的 select 皮 → `.modelseat` 的按钮皮、用量芯片的相邻关系）。
+**活体**（2560×1271）：根 pane 读数 `['模型  glm-5.3', '管理模型  ›']`、面板 320×77（设计值）；
+模型 pane 有搜索框、分组标题 `本地 codemaker（当前）` / `api.example.com`、210 行、当前项 `✓ glm-5.3 128K`；
+**过滤 `opus-4-6` ⇒ 210 行缩到 5 行**；点一行 ⇒ 菜单自动关、`activeProviderId` 与 `runningBaseUrl` 都换、
+回执「已切到 本地 codemaker / glm-5.3」。

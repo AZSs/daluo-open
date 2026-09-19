@@ -504,6 +504,36 @@ export const SessionArchivedSchema = BaseEventSchema.extend({
   archived: z.boolean(),
 })
 
+/** 标签条数上限（够表达"关联哪个实体/哪个批次"，又不至于让日志被当成 KV 库）。 */
+export const MAX_LABELS = 32
+/** 键长上限。 */
+export const MAX_LABEL_KEY_CHARS = 64
+/** 值长上限。 */
+export const MAX_LABEL_VALUE_CHARS = 256
+
+/**
+ * **标签**（R25 决策；spec/session-events.md）：把"这次 run 关联哪个业务实体"这类**关联标识**挂进日志的
+ * **唯一口子**。刻意**不是**领域事件——它是 daluo 自己的、闭集里的一个类型，载荷只是字符串字典，
+ * **不参与派生**（fold 显式 no-op，见 `fold.ts`），读它走 `labelsOf()` 那条**独立投影**。
+ *
+ * **为什么是这个形状**（四家参考实现都指向同一侧：codex / claudecode / dsh / opencode 全都**没有**
+ * 运行时注册事件类型的口子，dsh 还两次明文否决过）：
+ * - 领域态不进事件日志 ⇒ 不必给它开"注册类型 + 注册投影"的机制；
+ * - 但"关联"这件事得有个去处 ⇒ 给它一个**同形的、受限的**记录，而不是开放整棵枚举
+ *   （dsh 的原话：注册会让"已知集"依赖 reader 当前装了哪些插件；本仓的 `fold` 也因此保住了
+ *   `never` 穷尽检查——dsh 只能改用 `default` 兜底并在文档里禁止 `assertNever`）。
+ * - 上限**写死在这里**而不是"随便塞"：标签会随日志长期留存，无界字段等于给日志开后门。
+ *
+ * **约定（判据钉着）**：标签**不得**参与任何派生——两个只在标签上不同的日志，fold 出来的态必须逐字相同。
+ */
+export const SessionLabelsSchema = BaseEventSchema.extend({
+  type: z.literal('session/labels'),
+  /** 关联标签（如 `{ record: 'ZHBD-0001' }`）。**整体替换**（last-wins）；空对象 = 清空。 */
+  labels: z
+    .record(z.string().max(MAX_LABEL_KEY_CHARS), z.string().max(MAX_LABEL_VALUE_CHARS))
+    .refine((l) => Object.keys(l).length <= MAX_LABELS, { message: `标签最多 ${MAX_LABELS} 条` }),
+})
+
 
 /**
  * command/run（演进加入，spec/commands.md）：宿主斜杠命令开始执行——handler 调用**前** append。
@@ -664,6 +694,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   SessionRenamedSchema,
   SessionModelChangedSchema,
   SessionArchivedSchema,
+  SessionLabelsSchema,
   CommandRunSchema,
   CommandDoneSchema,
 ])
@@ -706,6 +737,7 @@ export type TeamTaskUpdate = z.infer<typeof TeamTaskUpdateSchema>
 export type SessionRenamed = z.infer<typeof SessionRenamedSchema>
 export type SessionModelChanged = z.infer<typeof SessionModelChangedSchema>
 export type SessionArchived = z.infer<typeof SessionArchivedSchema>
+export type SessionLabels = z.infer<typeof SessionLabelsSchema>
 export type CommandRun = z.infer<typeof CommandRunSchema>
 export type CommandDone = z.infer<typeof CommandDoneSchema>
 

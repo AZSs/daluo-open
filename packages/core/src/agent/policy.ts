@@ -38,6 +38,18 @@ export interface PolicyConfig {
     paths?: string[]
     commands?: string[]
   }
+  /**
+   * **额外只读可及根**（R16；spec/skills-portability.md）：这些目录里的文件**读得到**
+   * （含 bash 把其中的脚本当程序跑），**写仍然拒**。
+   *
+   * 为什么需要它：技能随产品的代码仓走（`<repo>/skills`，git 管理），而**工作目录在别处**
+   * ——技能目录自动进这个白名单，模型才能跑技能自带的取证脚本。
+   *
+   * **只加读，不加写**：`read_file`/`lsp` 这类只读工具的越界判定放行这些根，
+   * `write`/`edit`/`multiedit` **不看它**（写仍限 `cwd`）；沙箱侧也是只读绑定。
+   * 与 `skillRoots` 是同一份事实——装配时自动并入，产品不必写两遍（分两处写必然漂）。
+   */
+  readOnlyRoots?: readonly string[]
 }
 
 /**
@@ -184,7 +196,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
         // ② 逃逸门**接回 plan 分支**（此前 plan 分支绕过它）。它自身按段判（splitSegments），
         //    故 `ls A; cd /etc && x` 里的 `cd /etc` 照样被拦。
-        const escape = inspectBashEscape(command, config.cwd)
+        const escape = inspectBashEscape(command, config.cwd, config.readOnlyRoots)
         if (escape.kind === 'escape') {
           return { kind: 'deny', reason: `plan 模式只读：bash ${escape.detail}（cwd=${config.cwd}）` }
         }
@@ -226,7 +238,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 路径逃逸：解析 cd/pushd 目标与绝对路径程序，**resolve 后**比对 cwd（旧实现是
       // `includes('cd /')` 子串——既拒了 cwd 内的合法绝对路径，又漏了 `cd ..`/`cd ~`/绝对路径参数；
       // 见 spec/policy.md 与 bash-escape.ts 文件头）。判不了（变量/命令替换/`cd -`）→ ask，不静默放行。
-      const escape = inspectBashEscape(command, config.cwd)
+      const escape = inspectBashEscape(command, config.cwd, config.readOnlyRoots)
       if (escape.kind === 'escape') {
         return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
       }
@@ -303,10 +315,17 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     // 路径类工具（read/write/edit/lsp/multiedit）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
     if (exec.meta?.pathScoped) {
       const paths = extractPaths(input)
+      /**
+       * **可及根**（R16）：只读工具多认 `readOnlyRoots`（技能目录），**写工具只看 `cwd`**。
+       * 这条分界就是"只加读、不加写"的落点——同一个路径，`read_file` 放行、`write` 仍拒。
+       */
+      const 只读工具 = exec.meta?.readOnly === true
+      const 可及根 = 只读工具 ? [config.cwd, ...(config.readOnlyRoots ?? [])] : [config.cwd]
       // 逃逸检查（多 path 任一逃逸 → 拒）
       for (const path of paths) {
-        if (path && !isWithinDir(config.cwd, path)) {
-          return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}` }
+        if (path && !可及根.some((根) => isWithinDir(根, path))) {
+          const 说明 = 只读工具 && (config.readOnlyRoots?.length ?? 0) > 0 ? '（只读白名单里也没有它）' : ''
+          return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}${说明}` }
         }
       }
       // ask paths 命中（任一命中 → ask）

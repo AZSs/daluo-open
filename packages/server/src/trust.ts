@@ -186,3 +186,13 @@ export function verifySession(secret: string, cookie: string | undefined, nowMs:
 export function newLaunchToken(): string {
   return randomBytes(32).toString('hex')
 }
+
+/**
+ * 常量时间比较两个 token（长度不同直接 false——长度不是秘密）。
+ * 放在这里而不是 `server.ts`：它是**传输原语**，`auth.ts` 的默认验证器与 `/auth` 端点都要用，
+ * 而 `@daluo/server` 的包面本来就导出这一层（嵌入方自己挂载体时用得着）。
+ */
+export function sameToken(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+}

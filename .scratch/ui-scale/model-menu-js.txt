@@ -1,0 +1,199 @@
+  /**
+   * **模型座位 + 自绘菜单**（spec/session-model.md 呈现侧；2026-09-19 用户实测「样式不行」后翻面）。
+   *
+   * **为什么不用原生 `<select>`**：两条提供方的目录加起来 **210 个模型**，原生下拉就是一长条系统平列表
+   * ——没有分组标题、没有搜索、宽度由系统定（用户截图：一列两百行、分组名挤在顶上）。dsh 的
+   * `ModelSelect` 是**自绘两级菜单**：根 pane 是「标签 + 当前值 + ›」的行（模型 / 推理档），
+   * 点进去是分组列表；加载中/加载错各有位置（错误条 + Retry），**逐条提供方探不通也各有一行告警**。
+   * 这里照那个形态做，并加一个**过滤框**——dsh 的目录只有几个模型、用不着；我们 210 个没有搜索没法用
+   * （这条差异是有意的，写进 spec）。
+   *
+   * 纪律不变：面板 `position:fixed` 且**向上开**（composer 在底部），落点走 `menuOffsetUp` 且坐标先过
+   * `toLayoutRect`（决策 62 的两套坐标）；模型那一层就带着 `{提供方, 模型}` 两半——**一次点击把两半一起交**。
+   */
+  /** 最近一次 `/models` 的分组（菜单与座位标签都从它画）。 */
+  var modelGroups = []
+  var modelMenuPane = 'root'
+  var modelMenuQuery = ''
+  /** 当前生效的模型名（座位标签 / 菜单打勾都用它，**不靠 DOM 反解**）。 */
+  var currentModelName = ''
+
+  /** 座位上的标签：当前模型（带窗口徽章）+ 提供方名——只显示模型名的话，跨组同名时分不清是哪家的。 */
+  function paintModelSeat(j) {
+    currentModelName = (j && j.current) || ''
+    var 徽章 = ''
+    var 提供方 = ''
+    ;(modelGroups || []).forEach(function (g) {
+      ;(g.models || []).forEach(function (m) {
+        if (m.name !== currentModelName) return
+        徽章 = m.contextWindowTokens ? windowBadge(m.contextWindowTokens) : ''
+        提供方 = g.active ? '' : g.name
+      })
+    })
+    $('model-label').textContent = (currentModelName || '模型') + (徽章 ? '（' + 徽章 + '）' : '') + (提供方 ? ' · ' + 提供方 : '')
+    var 芯片 = $('hero-model-chip')
+    if (芯片 !== null) 芯片.textContent = (currentModelName || '模型') + ' ▾'
+  }
+
+  /** 一行的构造（`role=menuitem`；根 pane 的行是「标签 + 值 + ›」，模型行是「✓ + 名字 + 徽章」）。 */
+  function mmRow(label, opts) {
+    var b = el('button', opts.cls || 'mmrow')
+    b.type = 'button'
+    b.setAttribute('role', 'menuitem')
+    if (opts.title) b.title = opts.title
+    if (opts.leading) b.appendChild(el('span', opts.leadingCls || 'mmcheck', opts.leading))
+    b.appendChild(el('span', opts.labelCls || 'mmname', label))
+    if (opts.badge) b.appendChild(el('span', 'mmbadge', opts.badge))
+    if (opts.trailing) b.appendChild(el('span', opts.trailingCls || 'mmchev', opts.trailing))
+    b.onclick = opts.onclick
+    return b
+  }
+
+  /** 画菜单（整块重画——一处生效；只有两个 pane，状态极小）。 */
+  function renderModelMenu() {
+    var box = $('modelmenu')
+    box.textContent = ''
+    if (modelMenuPane === 'root') {
+      box.appendChild(mmRow('模型', {
+        cls: 'mmcell', labelCls: 'mmlabel', trailingCls: 'mmvalue', trailing: $('model-label').textContent,
+        onclick: function () { modelMenuPane = 'models'; modelMenuQuery = ''; renderModelMenu(); focusFirstMenuItem() },
+      }))
+      // 「管理模型」= 打开设置里那一页（用户参考图里的入口）——**不是新能力**，就是既有的设置页
+      box.appendChild(mmRow('管理模型', {
+        cls: 'mmcell', labelCls: 'mmlabel', trailing: '›', trailingCls: 'mmchev',
+        title: '打开设置里的模型页（提供方 / 密钥 / 模型清单）',
+        onclick: function () { closeModelMenu(); openSettings('models') },
+      }))
+      return
+    }
+    var 搜 = document.createElement('input')
+    搜.className = 'mmsearch'
+    搜.type = 'search'
+    搜.placeholder = '过滤模型名…'
+    搜.setAttribute('aria-label', '过滤模型名')
+    搜.value = modelMenuQuery
+    搜.oninput = function () { modelMenuQuery = 搜.value; renderModelMenu(); 回到搜索框() }
+    box.appendChild(搜)
+
+    var q = modelMenuQuery.trim().toLowerCase()
+    var list = el('div', 'mmlist')
+    var 命中数 = 0
+    ;(modelGroups || []).forEach(function (g) {
+      // 逐条提供方的失败**如实摆在这儿**（dsh 的 warning 行同款）：哪条探不到、原话是什么
+      if (g.failure) {
+        var w = el('div', 'mmwarn')
+        w.appendChild(el('span', '', g.name + ' 目录取不到：' + g.failure))
+        list.appendChild(w)
+      }
+      var 命中 = (g.models || []).filter(function (m) { return q === '' || m.name.toLowerCase().indexOf(q) >= 0 })
+      if (命中.length === 0 && q !== '') return
+      var head = el('div', 'mmhead')
+      head.appendChild(el('span', 'mmpv', g.name + (g.active ? '（当前）' : '')))
+      list.appendChild(head)
+      命中.forEach(function (m) {
+        命中数 += 1
+        list.appendChild(mmRow(m.name, {
+          badge: m.contextWindowTokens ? windowBadge(m.contextWindowTokens) : '',
+          leading: g.active && m.name === currentModelName ? '✓' : '',
+          title: g.name + ' / ' + m.name,
+          onclick: function () { closeModelMenu(); switchModel(g.id, g.name, m.name) },
+        }))
+      })
+    })
+    if (命中数 === 0) {
+      list.appendChild(el('div', 'mmempty', q === '' ? '还没有可选模型——去「管理模型」里加一条' : '没有匹配「' + modelMenuQuery + '」的模型'))
+    }
+    box.appendChild(list)
+  }
+
+  /** 让第一枚菜单项拿到焦点（进 pane 之后要）。 */
+  function focusFirstMenuItem() {
+    var 第一 = $('modelmenu').querySelector('button[role="menuitem"]')
+    if (第一 !== null) 第一.focus()
+  }
+  /** 打字过滤后把焦点还给搜索框（否则每敲一个字焦点就丢）。 */
+  function 回到搜索框() {
+    var 框 = $('modelmenu').querySelector('.mmsearch')
+    if (框 !== null) { 框.focus(); 框.setSelectionRange(框.value.length, 框.value.length) }
+  }
+  /** ↑/↓ 在菜单项之间走（原生 `<select>` 给的键盘习惯，自绘要自己补上）。 */
+  function moveMenuItem(delta) {
+    var 项 = [...$('modelmenu').querySelectorAll('button[role="menuitem"]')]
+    if (项.length === 0) return
+    var at = 项.indexOf(document.activeElement)
+    var 下 = at < 0 ? (delta > 0 ? 0 : 项.length - 1) : (at + delta + 项.length) % 项.length
+    项[下].focus()
+  }
+  $('modelmenu').onkeydown = function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); closeModelMenu(); $('model').focus(); return }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveMenuItem(e.key === 'ArrowDown' ? 1 : -1); return }
+    if (e.key === 'ArrowLeft' && modelMenuPane === 'models') {
+      e.preventDefault(); modelMenuPane = 'root'; renderModelMenu(); focusFirstMenuItem()
+    }
+  }
+  function closeModelMenu() {
+    var box = $('modelmenu')
+    if (box.hidden) return
+    box.hidden = true
+    modelMenuPane = 'root'
+    modelMenuQuery = ''
+    $('model').setAttribute('aria-expanded', 'false')
+  }
+  function openModelMenu() {
+    var box = $('modelmenu')
+    if (!box.hidden) { closeModelMenu(); return }
+    modelMenuPane = 'root'
+    modelMenuQuery = ''
+    renderModelMenu()
+    // fixed 且向上开：按钮矩形与视口高都在**布局空间**（决策 62）；宽度与面板 CSS 同值（320）
+    var off = menuOffsetUp(toLayoutRect($('model').getBoundingClientRect()), layoutViewport().h, 320)
+    box.style.left = off.left + 'px'
+    box.style.bottom = off.bottom + 'px'
+    box.style.top = 'auto'
+    box.hidden = false
+    $('model').setAttribute('aria-expanded', 'true')
+    focusFirstMenuItem()
+  }
+  $('model').onclick = function (e) { e.stopPropagation(); openModelMenu() }
+  // 点外面收起（`isConnected` 那道守卫的理由见设置面板那条注释：重画过的点击节点会游离）
+  document.addEventListener('click', function (e) {
+    if ($('modelmenu').hidden) return
+    var t = e.target
+    if (t instanceof Node && ($('model').contains(t) || $('modelmenu').contains(t))) return
+    if (t instanceof Node && !t.isConnected) return
+    closeModelMenu()
+  })
+
+  function loadModels() {
+    return fetch('/models' + (current ? '?session=' + encodeURIComponent(current) : ''))
+      .then(function (r) { return r.json() })
+      .then(function (j) {
+        modelGroups = j.groups || []
+        paintModelSeat(j)
+        if (!$('modelmenu').hidden) renderModelMenu() // 开着就跟着刷新（切完提供方目录整份变了）
+      }).catch(function () { /* 取不到就留着旧标签，不编造 */ })
+  }
+
+  function switchModel(provider, providerName, model) {
+    if (!model) return
+    var body = { model: model }
+    if (provider) body.provider = provider // 给了提供方就一次把两半都切了（同一次选择）
+    if (current) body.session = current
+    fetch('/session-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) return note('切模型失败：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）')
+        // **如实回报「在不在目录里」，但不据此拒绝**：false = 目录里没有它（仍已切，下一次请求上游会明确报错）；
+        // null = 目录取不到、不知道（**不猜**）。改前这里是 400 硬拒——用户看到的就是「切不了」。
+        var 补 = res.j.found === false
+          ? '——目录里没有它：仍已切好，但下一次请求若上游不认会当场报错'
+          : res.j.found === null
+            ? '——目录取不到，**没验过**'
+            : ''
+        note('已切到 ' + (res.j.provider ? (providerName || res.j.provider) + ' / ' : '') + res.j.model +
+          '（' + (current ? '本会话' : '作为新会话的默认') + '；下一个请求生效）' + 补 +
+          (res.j.defaultSaved === false ? '；默认没存上（选择已在会话日志里）' : ''))
+        loadModels()
+      })
+      .catch(function (e) { note('切模型失败：' + e) })
+  }

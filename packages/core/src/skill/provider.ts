@@ -25,6 +25,12 @@ export interface SkillCandidate {
   source: SkillSource
   /** 附带资源的基准目录——正文里相对路径的落点（模型据此读脚本/模板）。 */
   resourceBase?: string
+  /**
+   * frontmatter 的原样内容（R17）：标量是 `string`、列表是 `string[]`，块标量已折叠成一行/多行。
+   * 有它是为了让"解析列表"这件事**有读者**——产品/工具层可以按它过滤或展示
+   * （`spec/skills-portability.md` 的自律：不做没有读者的解析分支）。
+   */
+  metadata?: Readonly<Record<string, string | readonly string[]>>
 }
 
 /** 技能定义（阶段二：加载后的完整正文）。 */

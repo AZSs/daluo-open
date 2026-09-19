@@ -37,7 +37,9 @@ async function tempDir(): Promise<string> {
 async function isolateHome(): Promise<string> {
   const home = await tempDir()
   savedEnv.set('HOME', process.env.HOME)
+  savedEnv.set('USERPROFILE', process.env.USERPROFILE)
   process.env.HOME = home
+  process.env.USERPROFILE = home
   if (!process.env.HOME.startsWith(tmpdir())) throw new Error(`HOME 未隔离：${process.env.HOME}`)
   return home
 }

@@ -122,12 +122,58 @@ describe('装配：服务早于用户插件提供（顺序即语义）', () => {
     const cfg = join(dir, 'plugins.ts')
     await writeFile(cfg, `export default [{ id: 'tool-plugin', name: ${JSON.stringify(plugin)} }]\n`)
 
-    const asm = await assembleDecisionContext({ cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
+    const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
     assemblies.push(asm)
     expect(asm.audit.map((r) => `${r.id}:${r.state}`)).toEqual([
       'plugin-ui:active', 'plugin-tools:active', 'tool-plugin:active', 'policy:active',
     ])
     expect(asm.tools.map((t) => t.name)).toEqual(['plugin_y'])
+  })
+
+  /**
+   * **合并确实发生了，且撞名照旧拦得住**（R24 起合并搬进装配内部）。
+   *
+   * 这条是**变异逼出来的**：把 `assembleDecisionContext` 里那句 `mergeTools(...)` 换成朴素展开
+   * （不查重）时，其余判据全绿——因为 `mergeTools` 自己的单测还在，而"**装配到底调没调它**"没人验。
+   * 两条断言各钉一头：插件工具**进得来**、与内置重名**抛得出去**。
+   */
+  it('★ 端到端：插件工具进装配的 `tools`；与**内置**重名 ⇒ 装配期抛错（合并只有一处，也只在那一处判）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-plugin-merge-'))
+    dirs.push(dir)
+    const 写插件 = async (name: string, toolName: string): Promise<string> => {
+      const plugin = join(dir, `${name}.ts`)
+      await writeFile(
+        plugin,
+        `export default {
+          name: '${name}',
+          inject: ['pluginTools'],
+          apply(ctx) {
+            ctx.pluginTools.register({
+              name: '${toolName}', description: '样例', readOnly: true, external: false,
+              parameters: { type: 'object', properties: {} },
+              run: async () => ({ kind: 'success', output: 'x' }),
+            })
+          },
+        }
+`,
+      )
+      return plugin
+    }
+    const 内置: Tool[] = [{ ...tool({ name: 'bash' }), readOnly: false, external: false }]
+
+    // ① 不撞名：内置在前、插件在后
+    const cfgOk = join(dir, 'ok.ts')
+    await writeFile(cfgOk, `export default [{ id: 'p-ok', name: ${JSON.stringify(await 写插件('p-ok', 'plugin_x'))} }]\n`)
+    const ok = await assembleDecisionContext({ builtinTools: 内置, cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfgOk }, home: dir, quiet: true })
+    assemblies.push(ok)
+    expect(ok.tools.map((t) => t.name), '内置 + 插件，内置在前').toEqual(['bash', 'plugin_x'])
+
+    // ② 与内置重名（`bash`）：装配期就要炸——插件不能覆盖内置的语义（那是绕过安全面的正门）
+    const cfgBad = join(dir, 'bad.ts')
+    await writeFile(cfgBad, `export default [{ id: 'p-bad', name: ${JSON.stringify(await 写插件('p-bad', 'bash'))} }]\n`)
+    await expect(
+      assembleDecisionContext({ builtinTools: 内置, cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfgBad }, home: dir, quiet: true }),
+    ).rejects.toThrow(/与内置工具冲突：bash/)
   })
 
   it('★ 阳性对照：没有 pluginTools 那条时，同一个插件是 pending（审计点名缺 pluginTools）', async () => {
@@ -165,7 +211,7 @@ describe('插件工具不是后门（继承既有决策面）', () => {
     )
     const cfg = join(dir, 'plugins.ts')
     await writeFile(cfg, `export default [{ id: 'echoer', name: ${JSON.stringify(plugin)} }]\n`)
-    const asm = await assembleDecisionContext({ cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
+    const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
     assemblies.push(asm)
 
     const echo = asm.tools.find((t) => t.name === 'plugin_echo')!

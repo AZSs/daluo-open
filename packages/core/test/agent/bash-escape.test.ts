@@ -214,3 +214,30 @@ describe('isWithinDir 符号链接前缀（macOS /var → /private/var 类）', 
     expect(isWithinDir(cwd, resolve('/home/user/other/file.txt'))).toBe(false)
   })
 })
+
+/**
+ * R16（spec/skills-portability.md）：技能目录是**额外的只读可及根**——
+ * 技能自带的脚本要能当程序跑（`/repo/skills/x/fetch.sh`），而它显然不在工作目录里。
+ */
+describe('inspectBashEscape：额外只读可及根（R16）', () => {
+  const 技能根 = '/repo/skills'
+  const 脚本 = '/repo/skills/wave/fetch.sh'
+
+  it('★ 不给白名单：技能目录外的脚本照旧判逃逸（= 改动前的行为）', () => {
+    expect(inspectBashEscape(`${脚本} --date 2026-09-19`, cwd).kind).toBe('escape')
+    expect(inspectBashEscape(`cd ${技能根} && ls`, cwd).kind).toBe('escape')
+  })
+
+  it('★ 给了白名单：脚本当程序跑、cd 进去都认（含带参数）', () => {
+    expect(inspectBashEscape(`${脚本} --date 2026-09-19`, cwd, [技能根]).kind).toBe('ok')
+    expect(inspectBashEscape(`cd ${技能根} && ls`, cwd, [技能根]).kind).toBe('ok')
+    expect(inspectBashEscape(`bash ${脚本}`, cwd, [技能根]).kind).toBe('ok')
+  })
+
+  it('★ 白名单**只**覆盖它自己：别处照旧逃逸（不是"开了白名单就哪都能去"）', () => {
+    expect(inspectBashEscape('cd /etc && ls', cwd, [技能根]).kind).toBe('escape')
+    expect(inspectBashEscape('/tmp/evil.sh', cwd, [技能根]).kind).toBe('escape')
+    // 前缀相近但不是它（`/repo/skills-x`）
+    expect(inspectBashEscape('cd /repo/skills-x && ls', cwd, [技能根]).kind).toBe('escape')
+  })
+})

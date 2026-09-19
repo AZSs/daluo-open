@@ -53,6 +53,27 @@ export function uiHtml(cwd: string, themeCss = ''): string {
   --daluo-chat-content-width:clamp(680px,64%,920px);
   --daluo-composer-card-max-width:calc(var(--daluo-chat-content-width) + 32px);
 }
+/* ─── 界面缩放（spec/web-ui.md 决策 62，2026-09-18）──────────────────────────────
+   问题：本页每个 px 都是对着 dsh 的 **1280×800** 视口逐条比过的（那些数字不能重写），
+   于是在 2560×1440 上整页只有一半视觉尺寸——侧栏 280px 只占窗口 10.9%（用户实测「整体多小」）。
+
+   做法：**root 缩放**。\`zoom\` 把整页（字号、内边距、0.5px 线）一起放大，一个设计数字都不动——
+   这是选它而不选「把 px 全改成 rem」的理由：rem 化会推翻 8000 行里逐字验过的 dsh 值。
+
+   两个**必须**记住的实测事实（2026-09-18，活体在 2560×1271 视口上量的）：
+   ① 裸 \`100vw/100vh\` 会被 zoom 再乘一次 ⇒ \`zoom:1.5\` 时 \`100vw\` = **3840**（窗口才 2560）、
+      \`documentElement.scrollWidth\` 也跟着 3840 ⇒ 整页横向溢出。所以要视口尺寸的地方**一律**
+      走下面的 \`--ui-vw/--ui-vh\`（= 100vw ÷ 缩放，实测 = 2560 ✓）。
+   ② 根元素的布局视口变成 \`innerWidth/缩放\`（\`body\` 实测 clientWidth 1699 = 2548/1.5）——
+      这也正是「100vw 撑破」的同一件事的另一面。 */
+:root{
+  /* 当前缩放（页面 JS 的 applyUiScale 是**唯一**写它的地方：'auto' 档按窗口算）。 */
+  --ui-scale:1;
+  /* 缩放后的视口单位（布局空间的整屏宽/高）——视口尺寸一律走这两个。 */
+  --ui-vw:calc(100vw / var(--ui-scale));
+  --ui-vh:calc(100vh / var(--ui-scale));
+  zoom:var(--ui-scale);
+}
 /* ─── dsh 设计 token 层（**逐字移植**，2026-09-17）───────────────────────────────
    来源：dsh 仓 packages/client/ui-theme/src/styles/design-platform.css（亮 4-78 / 暗 80-154 /
    alias+specific 亮 156-247 / 暗 249-340）、base.css（字体与动效）、corner-shape.css、scrollbar.css。
@@ -703,7 +724,7 @@ select.chip:hover{color:var(--fg)}
    原型还有「智能体预设」，我们没有这个能力，不摆一页空壳。 */
 .setoverlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
 .setmask{position:absolute;inset:0;background:var(--daluo-alias-bg-mask-1);backdrop-filter:var(--daluo-mask-blur);-webkit-backdrop-filter:var(--daluo-mask-blur)}
-.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(100vh - 48px));max-width:calc(100vw - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent)}
+.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(var(--ui-vh) - 48px));max-width:calc(var(--ui-vw) - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent)}
 .setnav{flex:none;display:flex;flex-direction:column;gap:18px;width:188px;padding:22px 12px 0;box-sizing:border-box}
 .setnavtitle{padding:0 12px;font-size:16px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
 .setnavlist{display:flex;flex-direction:column;gap:4px}
@@ -714,25 +735,76 @@ select.chip:hover{color:var(--fg)}
 .setcontent{flex:1;min-width:0;display:flex;flex-direction:column}
 .setheader{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;height:54px;padding:14px 14px 8px 10px;box-sizing:border-box}
 /* 设置页里的输入控件（与文件面板过滤框同一套语言：0.5px l1、6px 圆角、layer-1 底） */
-/* 提供方列表（行与文件面板同一套语言：10px 圆角、悬停底；当前那条带一个标记） */
+/* 提供方列表容器（行样式见下面的 .pvsideitem——决策 64 把「一行带按钮」换成了「左栏可选行」） */
 .pvlist{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px}
-.pvrow{display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:8px 10px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:10px;background:var(--daluo-alias-bg-layer-1)}
-.pvrow[data-active="1"]{border-color:var(--daluo-alias-state-business-primary)}
-.pvrow .pvname{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--daluo-alias-label-primary)}
-.pvrow .pvurl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--daluo-font-xxs-12);color:var(--daluo-alias-label-tertiary)}
-.pvrow .pvmark{flex:none;padding:0 5px;border-radius:4px;background:var(--daluo-alias-state-business-tertiary);color:var(--daluo-alias-state-business-primary);font-size:11px;line-height:18px}
-.pvrow .pvacts{flex:none;display:flex;gap:4px}
 .pvempty{padding:8px 10px;font-size:12px;color:var(--daluo-alias-label-tertiary)}
-.setinput{box-sizing:border-box;width:22rem;max-width:100%;height:28px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:13px}
-.setinput::placeholder{color:var(--daluo-alias-label-tertiary)}
+/* ─── 模型设置页（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）─────────────────────────
+   形态：**上面一条工具条**（标题/说明 + 刷新 + 添加供应商）+ **左右两栏**（左 = 提供方列表、
+   右 = 选中那条的详情卡）。与参考图同一套结构；配色沿用本页已有的 token，不新引色。 */
+.pvtoolbar{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:0 0 14px}
+.pvtoolbar .pvtitle{font:var(--daluo-font-l-20);font-weight:600;color:var(--daluo-alias-label-primary);margin:0 0 4px}
+.pvtoolbar .pvsub{margin:0;font-size:13px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
+.pvtoolbar .pvactions{flex:none;display:flex;align-items:center;gap:8px}
+.pvsplits{display:flex;gap:20px;align-items:flex-start;min-height:0}
+/* 左栏：提供方列表（参考图里是一张卡里一列，当前那条高亮 + 状态点） */
+.pvside{flex:none;width:240px;display:flex;flex-direction:column;gap:2px}
+.pvsidegroup{padding:6px 10px;font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
+.pvsideitem{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:38px;padding:0 10px;border:none;border-radius:9px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.pvsideitem:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.pvsideitem[aria-selected="true"]{background:var(--daluo-alias-interactive-bg-active)}
+.pvsideitem .pvsiglyph{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-secondary)}
+.pvsideitem .pvsidename{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 状态点（**如实**：只有测过才有颜色，没测过是中性的灰——不拿"看起来通"糊弄）
+   绿 = 上一次测试通了；红 = 上次测不通；灰 = 还没测过。 */
+.pvdot{flex:none;width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--daluo-alias-label-tertiary)}
+.pvdot[data-state="ok"]{background:var(--daluo-alias-state-success-primary)}
+.pvdot[data-state="fail"]{background:var(--daluo-alias-state-error-primary)}
+.pvdot[data-state="running"]{background:var(--daluo-alias-state-warn-primary)}
+/* 右栏：详情卡 */
+.pvdetail{flex:1;min-width:0}
+.pvcard{box-sizing:border-box;padding:18px 20px 20px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:14px;background:var(--daluo-alias-bg-layer-1)}
+.pvcardhead{display:flex;align-items:center;gap:10px;margin:0 0 18px}
+.pvcardhead .pvcardglyph{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-secondary)}
+.pvcardhead .pvcardname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;font-weight:600;color:var(--daluo-alias-label-primary)}
+.pvfield{display:flex;flex-direction:column;gap:6px;margin:0 0 16px}
+.pvfield .pvlabel{font-size:13px;line-height:20px;color:var(--daluo-alias-label-secondary)}
+.pvfield .pvinputrow{display:flex;align-items:center;gap:6px}
+.pvinput{box-sizing:border-box;flex:1;min-width:0;height:34px;padding:0 10px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:8px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font-size:13px}
+.pvinput::placeholder{color:var(--daluo-alias-label-tertiary)}
+/* 「接口格式」：**只读事实**（不是下拉）——传输层目前只有 OpenAI 兼容一种，见决策 64 的如实记 */
+.pvreadonly{display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:34px;padding:0 10px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:8px;background:var(--daluo-alias-bg-layer-2);color:var(--daluo-alias-label-secondary);font-size:13px}
+/* 模型列表：段头（标题 + 添加模型）+ 行 */
+.pvmodelshead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 8px}
+.pvmodelshead .pvlabel{font-size:13px;color:var(--daluo-alias-label-secondary)}
+.pvmodel{border:0.5px solid var(--daluo-alias-border-l1);border-radius:10px;overflow:hidden}
+.pvmodelrow{display:flex;align-items:center;gap:8px;box-sizing:border-box;padding:9px 10px;border-bottom:0.5px solid var(--daluo-alias-border-l1)}
+.pvmodelrow:last-child{border-bottom:none}
+.pvmodelrow .pvmname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--daluo-alias-label-primary)}
+/* 窗口徽章（1M / 128K）——**它不是装饰**：声明的窗口真的驱动压缩阈值（决策 64） */
+.pvbadge{flex:none;padding:0 6px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:5px;font-size:11px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
+.pvbadge[data-tone="off"]{opacity:.55}
+.pvmodelacts{flex:none;display:flex;align-items:center;gap:2px;color:var(--daluo-alias-label-tertiary)}
+.pvmempty{padding:10px;font-size:12px;color:var(--daluo-alias-label-tertiary)}
+/* 开关（对齐参考图的轨道+圆钮）：\`role="switch"\` 语义先行，样式只是外衣 */
+.pvswitch{position:relative;flex:none;width:34px;height:20px;border:none;border-radius:10px;background:var(--daluo-alias-interactive-bg-active);cursor:pointer;padding:0}
+.pvswitch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--daluo-alias-bg-base);transition:transform .16s ease}
+.pvswitch[aria-checked="true"]{background:var(--daluo-alias-state-success-primary)}
+.pvswitch[aria-checked="true"]::after{transform:translateX(14px)}
+.pvcardfoot{display:flex;align-items:center;gap:8px;margin:20px 0 0}
+.pvcardfoot .pvfootnote{flex:1;min-width:0;font-size:12px;color:var(--daluo-alias-label-tertiary);text-align:right}
+/* 设置页里的输入控件在 .pvinput（决策 64 把提供方表单换成左右两栏后，旧的 .setinput 没有消费者了） */
 .setselect{box-sizing:border-box;max-width:16rem;height:28px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:13px;cursor:pointer}
 .setpages{flex:1;min-height:0;overflow:auto;padding:0 24px 24px}
+/* 面板内的回执（决策 64）：一条会消失的横幅，落在**用户正操作的那个面**上。
+   它不占位（[hidden] 时零高），所以没回执时面板看起来没有任何多余的东西。 */
+.setnote{flex:none;margin:0 24px 10px;padding:8px 12px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:8px;background:var(--daluo-alias-bg-layer-2);color:var(--daluo-alias-label-secondary);font-size:13px;line-height:20px}
+.setnote[hidden]{display:none}
 .setpage{display:flex;flex-direction:column}
 .setpage[hidden]{display:none}
 .setpagetitle{font-size:14px;line-height:22px;font-weight:500;color:var(--daluo-alias-label-primary);margin:0 0 8px}
 .setpage .fnote{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .modal{position:fixed;top:3rem;left:1rem;z-index:20;background:none}
-.modal .box{width:32rem;max-width:92vw;max-height:70vh;display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.modal .box{width:32rem;max-width:calc(var(--ui-vw) * 0.92);max-height:calc(var(--ui-vh) * 0.7);display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
 .modal .phead{border-bottom:1px solid var(--line);font-weight:600}
 .modal .pfoot{border-top:1px solid var(--line)}
@@ -821,7 +893,7 @@ select.chip:hover{color:var(--fg)}
 .kindtag.kt-sub{color:color-mix(in srgb, var(--daluo-alias-state-warn-label) 62%, var(--daluo-alias-label-tertiary));background:color-mix(in srgb, var(--daluo-alias-state-warn-tertiary) 58%, var(--daluo-alias-bg-layer-1))}
 .kindtag.kt-sys{color:var(--daluo-alias-label-secondary);background:var(--daluo-alias-bg-module-platform)}
 .trajrow:hover{background:var(--daluo-alias-interactive-bg-hover)}*{box-sizing:border-box}
-body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
+body{margin:0;height:var(--ui-vh);display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
 main{flex:1;display:flex;min-height:0;overflow:hidden}
 /* ── 页面骨架（逐条对 dsh 'ui-layout/src/client/AppFrame.module.css' +
    'ui-sidebar/src/client/SidebarRoot.module.css'，2026-09-17）─────────────────────
@@ -836,9 +908,32 @@ aside{--rail-w:280px;flex:none;width:var(--rail-w);display:flex;flex-direction:c
 /* 圆图标钮（dsh .iconButton）：28px 正圆、透明底、悬停 interactive-bg-hover——会话头角部的文件钮同款 */
 .iconButton{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:none;border-radius:50%;corner-shape:round;padding:0;background:transparent;cursor:pointer;color:var(--daluo-alias-label-secondary)}
 .iconButton:hover{background:var(--daluo-alias-interactive-bg-hover)}
-/* 新会话条（dsh .newSession）：38px 高、12px 圆角、0.5px l3 描边、elevated-fill 底、14/22 500 */
-.newSession{flex:none;display:flex;align-items:center;justify-content:center;gap:6px;height:38px;padding:8px 16px;margin:0 2px 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:12px;background:var(--daluo-alias-button-elevated-fill);color:var(--daluo-alias-label-primary);font-size:14px;font-weight:500;line-height:22px;cursor:pointer;overflow:hidden}
-.newSession:hover{background:var(--daluo-alias-button-floating-hover)}
+/* 顶部动作列（spec/web-ui.md 决策 63，2026-09-19 用户指定参考图的形态）：
+   一行 = 16px 字形 + 标签 + 右贴快捷键提示（32px 行、8px 圆角、悬停 interactive-bg-hover）。
+   **为什么换掉原先那条 38px 的「新会话」大按钮**：参考图里顶部是一列**并列的动作**，不是一个主按钮；
+   daluo 真有的动作有三个（新建/搜索/插件）——大按钮只装得下第一个。 */
+.navList{flex:none;display:flex;flex-direction:column;gap:2px;margin:0 2px 10px}
+.navRow{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
+.navRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.navglyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--daluo-alias-label-secondary)}
+.navlabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 快捷键提示（12/20 tertiary、贴右）：它是**真的按得动**的键（Ctrl+N / Ctrl+K 见快捷键接线），
+   不是装饰——写在这里是为了让人知道那个键存在。 */
+.navkey{flex:none;font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
+/* 视图页签（对齐参考图的「分组 | 项目」分段控件）：30px 槽 + 26px 选中片、圆角 9，
+   底槽走 interactive-bg-hover、选中片浮上来（layer-2）——与设置面板 .segbox 同一套语言。 */
+.viewTabs{flex:none;display:flex;align-items:center;gap:2px;height:30px;padding:2px;margin:0 0 6px;border-radius:9px;background:var(--daluo-alias-interactive-bg-hover)}
+.viewTab{flex:1;min-width:0;height:26px;border:none;border-radius:7px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewTab[aria-selected="true"]{background:var(--daluo-alias-bg-layer-2);color:var(--daluo-alias-label-primary);font-weight:500}
+/* 底部任务段（参考图的「任务」段）：数据是**已有**的 GET /tasks，此前只在会话头那颗钮的菜单里。
+   36px 段头 + 行复用会话头菜单的 .taskrow/.tcmd/.tmeta 一族（同一份数据两处画，样式共用一套）。 */
+.taskArea{flex:none;display:flex;flex-direction:column;margin-top:6px;padding-top:4px;border-top:0.5px solid var(--daluo-alias-border-l3)}
+.taskHead{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;color:var(--daluo-alias-label-tertiary);font-size:13px;line-height:20px}
+.taskHead .taskTitle{flex:1;min-width:0}
+.taskHead .taskCount{flex:none;font-size:11px}
+#tasklist{display:flex;flex-direction:column;max-height:calc(var(--ui-vh) * 0.3);overflow-y:auto}
+/* 空态：一行如实说（不画空框、不留空高度） */
+.taskEmpty{height:28px;padding:0 8px;color:var(--daluo-alias-label-tertiary);font-size:12px;line-height:28px}
 /* 会话树区（dsh .regionArea）：吃掉侧栏内边距让滚动条贴边；收起态整块不画 */
 .regionArea{flex:1;min-height:0;display:flex;flex-direction:column;margin-left:-4px;margin-right:-12px;padding-left:4px;overflow:hidden}
 /* 收起 = **折成 56px rail**（dsh SidebarRoot.module.css 的 .collapsed 一族，2026-09-17 用户实测）：
@@ -850,14 +945,14 @@ aside.collapsed{--rail-w:56px;width:var(--rail-w);padding:18px 10px 6px}
 aside.collapsed .logoRow{height:36px;padding:0;margin-bottom:12px;justify-content:flex-start}
 aside.collapsed .logoRow .brand b{display:none}
 aside.collapsed .iconButton{width:36px;height:36px;color:var(--daluo-alias-label-primary)}
-aside.collapsed .newSession{align-self:flex-start;width:36px;height:36px;padding:0;margin:0 0 12px;gap:0;border-color:transparent;background:transparent}
-aside.collapsed .newSession .nslabel{max-width:0;display:none}
+aside.collapsed .navList{margin:0 0 12px}
+aside.collapsed .navRow{align-self:flex-start;width:36px;height:36px;padding:0;justify-content:center;gap:0}
+aside.collapsed .navRow .navlabel,aside.collapsed .navRow .navkey{max-width:0;display:none}
 aside.collapsed .panelRow{width:36px;height:36px;padding:0;justify-content:center}
 aside.collapsed .panelRow>span{display:none}
-aside.collapsed .regionArea{display:none}
-/* 「新会话」的加号**进圈**（dsh 的按钮是一枚圈里的字形 + 文字；我们原先是裸 ＋，并排看少一层结构）。 */
-.nsicon{display:grid;flex:none;place-items:center;width:20px;height:20px;border:1px solid var(--daluo-alias-border-l3);border-radius:50%;corner-shape:round;color:var(--daluo-alias-label-secondary)}
-
+aside.collapsed .regionArea,aside.collapsed .taskArea{display:none}
+/* 收起时那三枚字形要撑满 36px 方块（图标自身 16px，悬停就是整块底色） */
+aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-primary)}
 /* 底部设置座（dsh .footArea/.settingsArea + .panelRow 行）：36px 行、8px 圆角、悬停底 */
 .footArea{flex:none;display:flex;flex-direction:column;margin-top:2px}
 .panelRow{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
@@ -889,6 +984,8 @@ aside.collapsed .regionArea{display:none}
    圆角 8、0 8px 内边距、gap 6px、label-primary。 */
 .wsgroup{display:flex;align-items:center;justify-content:space-between;height:34px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;cursor:pointer}
 .wsgroup>.wslead{display:flex;align-items:center;gap:6px;min-width:0}
+/* 当前项目行那枚文件夹字形（决策 63：与别的根的行同一个字形）。\`.wslead\` 是 flex，字形不许被压扁。 */
+.wsgroup .wsrglyph{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-secondary)}
 .wsgroup:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
 .wstitle{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -934,6 +1031,8 @@ aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
 .sessrow .slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-right:4px;color:var(--daluo-alias-label-tertiary)}
 .sessrow .stitle{flex:1;min-width:0;margin-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sessrow .age{flex:none;font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
+/* 平铺视图行里的**工作区标签**（决策 63）：不分组就得说清这条是哪儿的；它排在标题与时间之间，可截断。 */
+.sessrow .sws{flex:none;max-width:38%;margin-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 会话行操作（对齐 dsh 的 Session actions）：悬停才出现「⋯」，点开一个小菜单；改名在行内做 */
 /* 状态点：6px 圆点 + 只有颜色是不够的（title/aria-label 给文字线索）；运行中做个缓慢呼吸，
    prefers-reduced-motion 下不动（同本页其它动画的约定）。点画在行首 16px 的 .slot 里居中，
@@ -984,6 +1083,13 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 /* 消息间节奏：dsh '--dsh-chat-flow-gap: 8px'（ChatView.module.css，消息单元吃 margin-top 的同值），
    容器内边距 16px（dsh 也是 16px）。改前是 .6rem=9.6px——值小，但它就是"看起来不齐"的来源之一。 */
 #stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:8px}
+/* 短会话**贴着输入框往上长**（2026-09-19，用户实测"这布局你自己看着对吗"）：改前内容顶在上面、
+   下方空出一大片（1280×800 实测最后一条消息底边 y≈375 而输入框顶边 y≈655 ⇒ ~280px 纯空；
+   2560×1271 上半屏以上），短会话看着像"没加载完"。
+   **为什么不是 \`justify-content:flex-end\`**：那会让溢出的内容跑到滚动原点之上、**滚不回去**
+   （\`overflow:auto\` 下的经典坑）。给首个孩子 \`margin-top:auto\` 是等价且安全的写法——
+   内容不满时那片 auto 吃掉余量把它压到底；内容一溢出，auto 归零，滚动行为与改前逐字相同。 */
+#stream > :first-child{margin-top:auto}
 /* 回合导航条（对齐 dsh 的 Turn rail）：右缘一格一轮的小刻度。**靠 DOM 现有结构**（真实用户消息 = 一轮），
    不新增端点、不新增真相。active 那格用强调色，高度也略大（颜色之外再给一个非颜色的线索）。 */
 .rail{position:absolute;right:1px;top:.5rem;bottom:.5rem;width:12px;display:flex;flex-direction:column;gap:3px;align-items:center;padding:2px 0;overflow:hidden}
@@ -998,8 +1104,11 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    align-items:flex-end、gap 8px，气泡栈宽 = min(内容列*0.702, 82%)。
    **动作行在气泡外面**（旧版把时间/复制塞进气泡里，看着像正文的一部分——dsh 是气泡下方独立一行）。 */
 .msg.user{display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);margin-left:auto;padding:0;border-radius:0;background:none}
-/* 气泡本体（dsh .bubble）：22px 圆角、10/16 内边距、bubble 专用色、行高 = 22px + delta */
-.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:22px;padding:10px 16px;line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
+/* 气泡本体（dsh .bubble）：22px 圆角、10/16 内边距、bubble 专用色、行高 = 22px + delta
+   **min-width（2026-09-19）**：圆角 22px + 上下内边距 10px ⇒ 气泡高度 42px；单字符消息（如"1"）
+   宽度只有 ~46px 就成了**近圆形**，看着像侧栏那种计数徽章、不像一条消息。给个下限让它保持横长比例；
+   长消息完全不受影响（下限只在内容更窄时起作用）。 */
+.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:22px;padding:10px 16px;min-width:4.5em;line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
 /* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
    旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
 .msg.assistant{background:none;border:0;padding:0}
@@ -1076,12 +1185,21 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .tool-body pre{margin:4px 0 4px 4px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-alias-markdown-code-block);padding:12px 16px;max-height:150px;overflow:auto}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px var(--daluo-font-family-code);max-height:14rem;white-space:pre-wrap}
 .meta,.note{font-size:12px;color:var(--muted)}
-.note{font-style:italic}
+/* 回执行：**与正文同一条居中列**（\`#stream\` 是 flex column，内容列宽由 \`.msg\` 自己夹；
+   回执不跟上就贴在流的最左边——空会话里那一条压在侧栏边界上，看着像跑出去的碎字。
+   2026-09-19 活体：换模型那条回执就是这么飘着的）。 */
+.note{font-style:italic;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;padding:0 .75rem;box-sizing:border-box}
 #ask{border-top:1px solid var(--warn);background:var(--warnbg,#fff8c5);padding:.6rem;display:none;gap:.6rem;align-items:center}
 #ask.on{display:flex}
 #ask.stale{border-top-color:var(--line);background:var(--soft)}
 #ask.stale button{display:none}
 #ask .q{flex:1;font-size:13px}
+/* 提问模式（kind='question'）：审批那两个按钮**换成**一个文本输入 + 提交。
+   靠 data-mode 切换而不是各自一套 DOM——同一条 bar、同一份"等你拍板"的语义。 */
+#ask[data-mode="question"] #ask-allow,#ask[data-mode="question"] #ask-deny{display:none}
+#ask #ask-text{flex:1;min-width:8rem;border:1px solid var(--line);border-radius:6px;padding:.25rem .5rem;font:inherit}
+#ask[data-mode="question"] #ask-q{flex:0 0 auto;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ask button:disabled{opacity:.5;cursor:default}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
 /* composer 卡片（dsh InputBar.card）：22px 圆角 + input-major 底 + elevation-soft（描边起头的柔光），
    顶部 8px 内边距、行距 12px、宽度 = 内容列宽 + 32px。 */
@@ -1222,7 +1340,39 @@ textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:bord
 .crow .add{display:grid;place-items:center;flex:none;width:28px;height:28px;border:none;border-radius:999px;corner-shape:round;background:var(--daluo-specific-selector);color:var(--daluo-alias-label-primary);cursor:pointer;padding:0}
 .crow .add:hover:not(:disabled){background:var(--daluo-alias-interactive-bg-hover-solid)}
 .crow .add:disabled{opacity:.5;cursor:default}
-#model{max-width:220px;height:28px;padding:0 20px 0 8px;border:none;border-radius:8px;outline:none;background-color:transparent;background-image:${CHEVRON};background-repeat:no-repeat;background-position:right 4px center;background-size:12px 12px;color:var(--daluo-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;appearance:none}
+/* 模型座位（自绘，2026-09-19 用户实测「样式不行」驱动）：原生 <select> 在 200+ 项时是一长条
+   系统平列表——没有分组标题、没有搜索、宽度也由系统定。改成按钮 + 浮动面板，形态对齐 dsh 的
+   ModelSelect（根 pane 是「标签 + 当前值 + ›」的行，模型 pane 是分组列表），并加一个**过滤框**
+   （dsh 的目录只有几个模型、用不着；我们两条提供方就 210 个，没有搜索没法用）。 */
+.modelseat{display:inline-flex;align-items:center;gap:2px;max-width:260px;height:28px;padding:0 6px 0 8px;border:none;border-radius:8px;background-color:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;overflow:hidden}
+.modelseat:hover:not(:disabled){background-color:var(--daluo-alias-interactive-bg-hover)}
+.modelseat:disabled{opacity:.5;cursor:default}
+.modelseat .mslabel{overflow:hidden;text-overflow:ellipsis}
+.modelseat .mscaret{flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
+/* 面板：fixed + 向上开（与权限档芯片同一个 .menu 语言）。宽度钉住，别让长模型名把面板拉宽。 */
+.modelmenu{position:fixed;z-index:14;display:flex;flex-direction:column;width:320px;max-height:min(420px,calc(var(--ui-vh) * 0.6));padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:10px;box-shadow:var(--daluo-elevation-prominent);overflow:hidden}
+.modelmenu[hidden]{display:none}
+/* 根 pane 的行（dsh .cell）：标签左、当前值右、再一枚 › */
+.mmcell{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.mmcell:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.mmcell .mmlabel{flex:none;color:var(--daluo-alias-label-secondary)}
+.mmcell .mmvalue{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-primary)}
+.mmcell .mmchev{flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
+/* 模型 pane：搜索 + 分组 + 行 */
+.mmsearch{flex:none;margin:2px 2px 4px;padding:5px 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:7px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;outline:none}
+.mmsearch::placeholder{color:var(--daluo-alias-label-tertiary)}
+.mmlist{flex:1;min-height:0;overflow-y:auto}
+.mmhead{display:flex;align-items:center;gap:6px;padding:6px 8px 2px;color:var(--daluo-alias-label-tertiary);font-size:11px;line-height:16px}
+.mmhead .mmpv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mmrow{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.mmrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.mmrow .mmname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mmrow .mmbadge{flex:none;padding:0 5px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:5px;font-size:11px;line-height:17px;color:var(--daluo-alias-label-tertiary)}
+.mmrow .mmcheck{flex:none;width:12px;color:var(--daluo-alias-link)}
+.mmempty{padding:8px;color:var(--daluo-alias-label-tertiary);font-size:12px}
+/* 逐条提供方的失败如实摆在这儿（dsh 的 warning 行同款）——一行说清哪条探不到、原话是什么 */
+.mmwarn{display:flex;gap:6px;margin:2px 2px 4px;padding:6px 8px;border-radius:7px;background:var(--daluo-alias-state-warn-tertiary);color:var(--daluo-alias-state-warn-primary);font-size:12px;line-height:17px}
+.mmwarn span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #model:hover:not(:disabled){background-color:var(--daluo-alias-interactive-bg-hover)}
 #model:disabled{opacity:.5;cursor:default}
 textarea.drop{border-color:var(--accent);background:var(--soft)}
@@ -1245,7 +1395,7 @@ button:disabled{opacity:.5;cursor:default}
    两胶囊之间是 **10px 的槽**、槽心一道 0.5px border-l4 竖线；**当前胶囊是唯一填色块**（markdown-tag），
    且紧邻它的两个槽的竖线消失——这行因此读起来是「一块胶囊躺在裸标签之间」。
    关闭钮**不在流里**（绝对定位在胶囊尾部一个 20px 圆），悬停/聚焦/当前才现 ⇒ 胶囊宽度不因悬停变化。 */
-aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(100vw - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
 /* 全屏档（dsh 的 push 模式）：对话列被推出去 ⇒ 上限那条要让开（宽度由 --dock-w 自己算） */
 aside.rightdock.full{max-width:none}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
@@ -1297,7 +1447,7 @@ aside.rightdock.full{max-width:none}
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
 .fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
 /* 后台任务浮层（spec/web-jobs.md）：与 appmenu 同皮；一行 = 命令 + 状态 + 用时（+ 运行中的停止钮）。 */
-.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(100vw - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(var(--ui-vw) - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
 .taskrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer}
 .taskrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .taskrow .tcmd{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--daluo-font-family-code);font-size:12px;color:var(--daluo-alias-label-primary)}
@@ -1425,11 +1575,18 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
 /* 推理行（逐条对 dsh 'ui-chat/src/client/chat/ReasoningRow.module.css'，2026-09-17）：
    **默认折叠成一行 24px**（标题 + 一行 13px 摘要预览，右侧 chevron），展开才是 13px/20px 正文、
    左缩进 'calc(22px + delta)'、色 'label-tertiary'。运行中整行一道 300px 扫光（2.6s ease-out，与工具行同族）。
-   改前我们是个带边框的软盒子 + 11px 等宽标题——形状与 dsh 完全不同。 */
+   改前我们是个带边框的软盒子 + 11px 等宽标题——形状与 dsh 完全不同。
+
+   **摘要改左对齐（2026-09-19，用户实测"这布局你自己看着对吗"）**：dsh 那份是 \`text-align:right\`
+   （摘要吃满剩余宽度、贴右缘）。照抄之后，**宽屏下标签与摘要的间距会大到失去关联**——实测
+   2560 宽时间距 ~830px（标签结束 x=570、摘要文字起点 x≈1402），1063 宽时 77px；
+   于是那行读起来像"右侧那一列的东西"（而右侧正好是用户气泡），不像"这句在思考"。
+   改成左对齐紧跟标签（+10px 间距）。**这是对 dsh 那一条 metric 的有意偏离**，
+   \`ui-dsh-metrics.test.ts\` 里那条断言跟着改（原先钉 \`text-align:right\`），理由记在这里。 */
 .think{margin:0}
 .think-head{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;height:calc(24px + var(--daluo-content-font-delta,0px));border:0;background:none;padding:0;text-align:left;color:var(--daluo-alias-label-secondary);font-size:var(--daluo-content-font-size,14px);line-height:24px;cursor:pointer;position:relative;overflow:hidden}
 .think-head .think-title{flex:none;font-weight:400}
-.think-head .think-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));color:var(--daluo-alias-label-tertiary)}
+.think-head .think-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;padding-left:10px;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));color:var(--daluo-alias-label-tertiary)}
 .think-head .chevron{flex:none;color:var(--daluo-alias-label-secondary);font-size:11px}
 .think.streaming-think .think-head::after{content:'';position:absolute;top:0;bottom:0;left:0;width:300px;pointer-events:none;background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--daluo-alias-bg-base) 60%,transparent) 55%,transparent 100%);animation:toolsweep 2.6s ease-out infinite}
 .think-body{padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));white-space:pre-wrap;word-break:break-word}
@@ -1552,13 +1709,26 @@ body{background:var(--bg,#fff)}
        主题去设置、文件去会话头角部——控件跟着它的动作走，不挤一排。 -->
   <aside>
     <div class="logoRow"><span class="brand" title="大罗：三十三重天外天，九霄云外有神仙">${brandMarkSvg(20)}<b>daluo</b></span><button class="iconButton" id="collapse" title="收起侧栏（再点展开）" aria-expanded="false" aria-label="收起侧栏"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
-    <button class="newSession" id="new-session"><span class="nsicon"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="nslabel">新会话</span></button>
+    <!-- 顶部动作列（spec/web-ui.md 决策 63，2026-09-19 用户指定参考图的形态）：
+         一行 = 字形 + 标签 + 右贴快捷键提示。**只摆 daluo 真有的动作**——参考图里的「自动化」「插件市场」
+         以及 ✕/←/→ 在 daluo 没有对应能力，一律不摆（摆一个点不动的入口比不摆更坏）。 -->
+    <div class="navList">
+      <button class="navRow" id="new-session"><span class="navglyph"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3.4v9.2M3.4 8h9.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><span class="navlabel">新建会话</span><span class="navkey">Ctrl+N</span></button>
+      <button class="navRow" id="nav-search"><span class="navglyph"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><span class="navlabel">搜索会话</span><span class="navkey">Ctrl+K</span></button>
+      <button class="navRow" id="nav-plugins"><span class="navglyph"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M6.4 2.4h3.2v1.4a1.2 1.2 0 0 0 2.4 0V2.4h2.1v3.4h-1.5a1.2 1.2 0 0 0 0 2.4h1.5v5.2H9.5v-1.5a1.2 1.2 0 0 0-2.4 0v1.5H2.3V8.2h1.5a1.2 1.2 0 0 0 0-2.4H2.3V2.4h4.1z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg></span><span class="navlabel">插件</span></button>
+    </div>
     <div class="regionArea">
-      <div class="wsSection" id="sessions-head"><span class="wsSectionLabel" id="wslabel">工作区</span><div class="searchSlot" id="wsslot"><button class="iconButton" id="ws-search" title="搜索会话（标题 / 正文）" aria-label="搜索会话" aria-expanded="false"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文"></div><div class="wsSectionActions" id="wsactions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
+      <!-- 视图页签（对齐参考图的「分组 | 项目」分段控件）：两档都是**真视图**，数据同一份（/sessions?grouped=1），
+           不新增服务端能力——「项目」= 按工作区分组的树；「会话」= 把各组的会话平铺成一张按最近活动排的表。 -->
+      <div class="viewTabs" id="viewtabs" role="tablist" aria-label="会话视图"><button class="viewTab" role="tab" data-view="projects" aria-selected="true">项目</button><button class="viewTab" role="tab" data-view="sessions" aria-selected="false">会话</button></div>
+      <div class="wsSection" id="sessions-head"><span class="wsSectionLabel" id="wslabel">项目</span><div class="searchSlot" id="wsslot"><button class="iconButton" id="ws-search" title="搜索会话（标题 / 正文）" aria-label="搜索会话" aria-expanded="false"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><input class="filter" id="filter" type="search" placeholder="搜索会话（标题 / 正文）…" aria-label="搜索会话：标题与正文"></div><div class="wsSectionActions" id="wsactions"><button class="iconButton" id="show-archived" title="显示已归档的会话（归档只是从列表里收起来，文件不动）" aria-pressed="false" aria-label="显示归档"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.4 6.2v5.4c0 .7.5 1.2 1.2 1.2h6.8c.7 0 1.2-.5 1.2-1.2V6.2M6.4 8.8h3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button><button class="iconButton" id="ws-add" title="添加工作区（选一个目录登记进来）" aria-label="添加工作区"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div></div>
       <div id="wsmenu" class="wsmenu" hidden></div>
-      <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="wslead"><span class="caret" id="ws-caret">▾</span><span class="wstitle" id="ws-title"></span></span><span class="wscount" id="ws-count"></span></div>
+      <div class="wsgroup" id="wsgroup" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(cwd)}"><span class="wslead"><span class="caret" id="ws-caret">▾</span><span class="wsrglyph" id="ws-glyph"></span><span class="wstitle" id="ws-title"></span></span><span class="wscount" id="ws-count"></span></div>
       <div id="sessions"></div>
     </div>
+    <!-- 底部任务段（对齐参考图的「任务」段）：数据是**已有**的 GET /tasks（此前只在会话头那颗钮的菜单里），
+         侧栏常驻一段。空态如实写「还没有任务」，不画空框。 -->
+    <div class="taskArea" id="taskarea"><div class="taskHead"><span class="taskTitle">任务</span><span class="taskCount" id="task-head-count"></span></div><div id="tasklist"></div></div>
     <div class="footArea"><button class="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>设置</span></button></div>
   </aside>
   <section id="conv">
@@ -1594,12 +1764,12 @@ body{background:var(--bg,#fff)}
       <div class="rail" id="rail" hidden role="navigation" aria-label="回合导航"></div>
       <button class="tobottom" id="tobottom" hidden>回到最新 ↓</button>
     </div>
-    <div id="ask"><span class="q" id="ask-q"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
+    <div id="ask"><span class="q" id="ask-q"></span><input id="ask-text" type="text" placeholder="回答它的问题（Enter 提交）" hidden><button id="ask-send" hidden>提交</button><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <!-- 任务面板（spec/todo.md 呈现侧 + dsh TodoPanel）：todo/update 的最新整表——空清单不画。
          它是 composer 上方的 dock 卡（与待发队列同一条节奏），不是流里的一条消息。 -->
     <div class="tododock" id="tododock" hidden aria-label="任务"></div>
     <div class="qpanel" id="queue-panel" hidden></div>
-    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="accesschip" id="accesschip" hidden></button><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><button class="ctxchip" id="ctxchip" hidden></button><select id="model" title="会话内模型（下一个请求生效）"></select><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
+    <form id="composer"><div class="refs" id="refs" hidden></div><div class="refs" id="cmds" hidden></div><textarea id="prompt" placeholder="问点什么，或让它去改代码（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）"></textarea><input type="file" id="file-input" multiple hidden><div class="crow"><div class="tools"><button class="accesschip" id="accesschip" hidden></button><button class="add" id="attach" title="附件（拖进来也行）：落盘到工作区 .daluo/uploads/，随后插入 @ 提及" aria-label="附件"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><button class="btn" id="interject" title="立刻改方向：下一次 request 前就投进去" hidden>插话</button><button class="btn" id="stop" title="中断这一轮（待发队列不丢：那些排队项还在，下次发送照常投递）" hidden>停止</button></div><div class="trailing"><button class="ctxchip" id="ctxchip" hidden></button><button class="modelseat" id="model" aria-haspopup="menu" aria-expanded="false" title="会话内模型与提供方（下一个请求生效）"><span class="mslabel" id="model-label">模型</span><span class="mscaret">▾</span></button><div class="modelmenu" id="modelmenu" role="menu" hidden></div><button class="primary" id="send" aria-label="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="plabel" id="send-label"></span></button></div></div></form>
     <!-- 会话统计（spec/web-ui.md 决策 14）：数据**全在页面已收到的事件里**，不新增端点 -->
     <div class="stats" id="stats" hidden></div>
   </section>
@@ -1675,6 +1845,10 @@ body{background:var(--bg,#fff)}
     </div>
     <div class="setcontent">
       <div class="setheader"><button class="iconButton" id="settings-close" title="关闭" aria-label="关闭设置">×</button></div>
+      <!-- 面板内的回执（决策 64 顺手修的真 bug）：在设置里点保存，回执要落在**面板里**。
+           改前 note() 无条件写进会话流 —— 于是「提供方已保存」出现在**面板背后的对话里**，
+           关掉面板它还挂在 hero 上方（用户实测截图）。谁在前台，回执就报给谁。 -->
+      <div class="setnote" id="setnote" role="status" aria-live="polite" hidden></div>
       <div class="setpages">
         <!-- 通用设置：**网页里真的会改行为**的那几条（spec/settings.md 决策 5 的同一条纪律） -->
         <div class="setpage" id="setpage-general" role="tabpanel" aria-labelledby="setnav-general">
@@ -1684,6 +1858,11 @@ body{background:var(--bg,#fff)}
       </div>
       <div class="setrow"><div class="settext"><span class="setlabel">对话字号</span><span class="setdesc">只影响对话内容，不动侧栏与头部的密度</span></div>
         <span class="setctl"><span class="stepper"><button id="font-dec" title="小一点" aria-label="小一点">−</button><span class="stepvalue" id="font-val"></span><span class="stepunit">px</span><button id="font-inc" title="大一点" aria-label="大一点">＋</button></span></span>
+      </div>
+      <div class="setrow"><div class="settext"><span class="setlabel">界面缩放</span><span class="setdesc">整页一起放大（字号、间距、面板宽）——大屏上按设计尺寸画会显得小。自动档只在窗口明显大于设计参照
+          （1280×800）时放大：≥1.5 倍取 150%，≥2 倍取 200%，否则 100%</span></div>
+        <span class="setctl" id="set-scale"
+          ><span class="segbox"><button class="seg" data-v="auto">自动</button><button class="seg" data-v="1">100%</button><button class="seg" data-v="1.25">125%</button><button class="seg" data-v="1.5">150%</button><button class="seg" data-v="2">200%</button></span></span>
       </div>
       <div class="setrow"><div class="settext"><span class="setlabel">跑着时发送</span></div>
         <span class="setctl" id="set-busy"
@@ -1705,36 +1884,28 @@ body{background:var(--bg,#fff)}
         <!-- 模型：清单与当前值都来自 /models（它自己就说清了「清单完不完整、验没验过」）；
              密钥/提供方那些**归 CLI 与配置文件**，网页不摆编辑框（那是假能力）。 -->
         <div class="setpage" id="setpage-models" role="tabpanel" aria-labelledby="setnav-models" hidden>
-          <div class="setpagetitle">提供方</div>
-          <div class="setrow"><span class="setlabel">当前进程在用</span><span class="setctl"><b id="pv-running">读取中…</b></span></div>
-          <div id="pv-list" class="pvlist"></div>
-          <div class="fnote" id="pv-note"></div>
-          <div class="setpagetitle" style="margin-top:20px" id="pv-formtitle">新增提供方</div>
-          <div class="setrow"><span class="setlabel">名称</span>
-            <span class="setctl"><input class="setinput" id="pv-name" type="text" spellcheck="false" placeholder="留空用地址的 host" aria-label="提供方名称"></span>
+          <div class="pvtoolbar">
+            <div>
+              <p class="pvtitle">模型设置</p>
+              <p class="pvsub">管理自定义模型供应商，配置后可在聊天时选择使用。</p>
+            </div>
+            <div class="pvactions">
+              <button class="btn" id="pv-refresh" title="重读提供方列表（配置可能被别处改过）">刷新</button>
+              <button class="btn" id="pv-add" title="新增一个提供方">＋ 添加供应商</button>
+            </div>
           </div>
-          <div class="setrow"><span class="setlabel">接口地址</span>
-            <span class="setctl"><input class="setinput" id="pv-baseurl" type="text" spellcheck="false" placeholder="OpenAI 兼容地址（通常以 /v1 结尾）" aria-label="接口地址"></span>
+          <div class="setsub">当前进程在用：<b id="pv-running">读取中…</b></div>
+          <div class="pvside-note fnote" id="pv-note"></div>
+          <div class="pvsplits">
+            <div class="pvside">
+              <div class="pvsidegroup">提供方</div>
+              <div id="pv-list" class="pvlist"></div>
+            </div>
+            <div class="pvdetail" id="pv-detail"></div>
           </div>
-          <div class="setrow"><span class="setlabel">API 密钥</span>
-            <span class="setctl"><input class="setinput" id="pv-apikey" type="password" spellcheck="false" autocomplete="off" aria-label="API 密钥">
-            <span class="fnote" id="pv-keyhint"></span></span>
-          </div>
-          <div class="setrow"><span class="setlabel">默认模型</span>
-            <span class="setctl"><input class="setinput" id="pv-model" type="text" spellcheck="false" placeholder="可留空" aria-label="该提供方的默认模型"></span>
-          </div>
-          <div class="setrow"><span class="setlabel">上下文窗口</span>
-            <span class="setctl"><input class="setinput" id="pv-window" type="text" inputmode="numeric" spellcheck="false" placeholder="128000" aria-label="上下文窗口（token）">
-            <span class="fnote">token 数。声明后压缩阈值按它算（不声明就用缺省）</span></span>
-          </div>
-          <div class="setrow"><span class="setlabel"></span>
-            <span class="setctl"><button class="btn" id="pv-test">测试连接</button><button class="btn" id="pv-save">保存</button><button class="btn" id="pv-cancel" hidden>取消编辑</button></span>
-          </div>
-          <div class="setrow"><span class="setlabel"></span>
-            <span class="setctl"><span class="fnote" id="pv-testresult"></span></span>
-          </div>
-          <div class="fnote" id="pv-priority">密钥只写不读：页面拿不到全量值（只显示配没配 + 尾四位）。优先级 <code>环境变量 &gt; 当前提供方 &gt; 项目 .env</code>——环境变量里已设的键，网页改动对它们无效；保存后<strong>立刻生效</strong>（下一轮就用新连接，在跑的那一轮不打断）。</div>
-          <div class="setpagetitle" style="margin-top:20px">模型</div>
+          <!-- 模型（新会话默认 / 可用清单）——与提供方清单分开：那两件是「会话用哪个」的事，
+               与「提供方怎么连」不同层（参考图里也在另一处）。 -->
+          <div class="pvmodelshead" style="margin-top:22px"><span class="pvlabel">会话用的模型</span></div>
           <div class="setrow"><span class="setlabel">本会话当前</span><span class="setctl"><b id="set-model-current"></b></span></div>
           <div class="setrow"><span class="setlabel">新会话默认</span>
             <span class="setctl"><select class="setselect" id="set-model-default" aria-label="新会话默认模型"></select><button class="btn" id="set-model-save">保存为默认</button>
@@ -1791,7 +1962,66 @@ export const UI_JS = `(function () {
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
   // 偏好是**用户**的，不是某台浏览器的；这也是设置面板存在的意义）
-  var prefs = { theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold', goalMode: 'off' }
+  var prefs = { theme: 'system', fontSize: 14, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'fold', goalMode: 'off' }
+
+  /* ui-scale-core:start —— 纯函数区段（缩放档位的解算；判据拿这段源码跑真输入）。
+     为什么需要它：整页的 px 是逐字对着 dsh 的 1280×800 验过的，于是窗口比参照大得多时整页显得小
+     （2026-09-18 用户实测「整体多小」）。缩放档必须**只有一处算**——散着必然漂移。 */
+  /** 设计参照视口：dsh 并排比对时用的窗口（spec/web-ui.md 决策 57/62 的同一组数）。 */
+  var UI_SCALE_REF_W = 1280
+  var UI_SCALE_REF_H = 800
+  /** 自动档会落到的档位（比手动档少一档 1.25：自动是**保守推断**，不猜中间值）。 */
+  var UI_SCALE_AUTO_STEPS = [1, 1.5, 2]
+  /** 归一化偏好值：'auto' 或档位内数字，其余 → 'auto'（与服务端 core 的 normalizeUiScale 同口径）。 */
+  function normalizeUiScale(v) {
+    if (v === 'auto') return 'auto'
+    var n = Number(v)
+    if (!isFinite(n)) return 'auto'
+    for (var i = 0; i < UI_SCALE_AUTO_STEPS.length; i += 1) if (UI_SCALE_AUTO_STEPS[i] === n) return n
+    if (n === 1.25) return n
+    return 'auto'
+  }
+  /**
+   * 解算真正生效的缩放（**纯函数**：偏好 + 窗口尺寸 → 倍率）。
+   *
+   * 自动档只取「宽高比里**更小**的那个」——只看宽会让 2560×800 这种又宽又扁的窗口放大到装不下
+   * （竖向溢出）。参照视口是 1280×800，所以 2560×1271 ⇒ min(2, 1.59) = 1.59 ⇒ 1.5；
+   * 1280×800 及更小 ⇒ 1（**参照视口上行为与改前逐字一致**，既有 dsh 比对结论不受影响）。
+   */
+  function resolveUiScale(pref, winW, winH) {
+    var p = normalizeUiScale(pref)
+    if (p !== 'auto') return p
+    var ratio = Math.min(winW / UI_SCALE_REF_W, winH / UI_SCALE_REF_H)
+    var pick = 1
+    for (var i = 0; i < UI_SCALE_AUTO_STEPS.length; i += 1) if (ratio >= UI_SCALE_AUTO_STEPS[i]) pick = UI_SCALE_AUTO_STEPS[i]
+    return pick
+  }
+  /* ui-scale-core:end */
+
+  /**
+   * 当前生效的缩放（**页面里唯一一处算它**：applyUiScale 写，其余只读）。
+   * 为什么要有这个变量而不是每次都读 CSS 变量：下面那些把 gBCR 坐标除回来的地方每帧都在跑。
+   */
+  var uiScale = 1
+  /** 布局空间的视口尺寸（= 缩放后**能放东西**的宽高；style 长度与 innerWidth/offsetWidth 都在这一套里）。 */
+  function layoutViewport() {
+    return { w: window.innerWidth / uiScale, h: window.innerHeight / uiScale }
+  }
+  /**
+   * gBCR / clientX / clientY 是**缩放后**的坐标（实测：\`zoom:1.5\` 下 fixed 的 \`left:100px\` 读到 x=150），
+   * 而 style 里的长度、\`innerWidth\`、\`offsetWidth\`、\`scrollTop\` 全是**缩放前**的。
+   * ⇒ 凡是把视觉坐标喂回 style、或与布局尺寸混算的地方，先过这一道。
+   */
+  function toLayoutPx(px) { return px / uiScale }
+  /** 同一个换算的矩形版（菜单落点要 left/top/right/bottom 四个边）。 */
+  function toLayoutRect(r) {
+    return { left: toLayoutPx(r.left), top: toLayoutPx(r.top), right: toLayoutPx(r.right), bottom: toLayoutPx(r.bottom) }
+  }
+  /** 解算 + 落到 CSS 变量（自动档跟着窗口变 ⇒ resize 时也要调）。 */
+  function applyUiScale() {
+    uiScale = resolveUiScale(prefs.scale, window.innerWidth, window.innerHeight)
+    document.documentElement.style.setProperty('--ui-scale', String(uiScale))
+  }
 
   /** 把一条偏好画到界面上（加载与修改后都走它——**一处生效**，不散落）。 */
   function applyPrefs() {
@@ -1802,6 +2032,9 @@ export const UI_JS = `(function () {
     document.documentElement.style.setProperty('--daluo-content-font-size', prefs.fontSize + 'px')
     document.documentElement.style.setProperty('--daluo-content-font-delta', (prefs.fontSize - 14) + 'px')
     $('font-val').textContent = String(prefs.fontSize)
+    // 界面缩放（决策 62）：**在字号之后**——缩放是整页的坐标系，改它会连带影响所有布局读数
+    applyUiScale()
+    setSeg('set-scale', String(prefs.scale))
     setSeg('set-theme', prefs.theme)
     setSeg('set-busy', prefs.sendWhileBusy)
     setSeg('set-process', prefs.processDisplay)
@@ -1822,6 +2055,7 @@ export const UI_JS = `(function () {
     fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
       prefs.theme = j.values.theme
       prefs.fontSize = j.values.fontSize
+      prefs.scale = j.values.scale
       prefs.sendWhileBusy = j.values.sendWhileBusy
       prefs.processDisplay = j.values.processDisplay
       prefs.goalMode = j.values.goalMode
@@ -1838,6 +2072,7 @@ export const UI_JS = `(function () {
         if (!res.ok) return note('设置没存上：' + (res.j.error || '未知错误'))
         prefs.theme = res.j.values.theme
         prefs.fontSize = res.j.values.fontSize
+        prefs.scale = res.j.values.scale
         prefs.sendWhileBusy = res.j.values.sendWhileBusy
         prefs.processDisplay = res.j.values.processDisplay
         prefs.goalMode = res.j.values.goalMode
@@ -1907,6 +2142,19 @@ export const UI_JS = `(function () {
   var pendingSeq = null // 检索命中要跳到的 seq（重放到那一条时滚过去并高亮）
   var liveEs = null, liveBubble = null, liveBody = null, liveTimer = null // 流式进行中气泡（spec/streaming.md 演进节）
   /**
+   * **乐观的"我发的那条"**（用户实测：顺序看着反了）。
+   *
+   * 成因：send() 在 POST 之前就 ensureLiveBubble() 把「正在生成 / 思考中…」插进流里，而**用户自己那条
+   * 消息只在服务端事件回来后才渲染** ⇒ 那一整轮里看着都是「思考在上、我的问题在下」；回合结束或刷新后
+   * 按 seq 归位，所以只在"正在跑"那段时间可见（用户截图抓到的就是这个窗口）。
+   *
+   * 修法：按下发送时**先插我这条**（乐观节点，没有时间戳/动作行——服务端时间还不知道），再插运行态；
+   * 真事件到了就**就地认领**它（内容一致 ⇒ 用真节点替换它，位置不变；不一致 ⇒ 摘掉乐观节点、照常追加）。
+   * 失败/换会话要清掉它——否则一条**根本没发出去**的消息会留在流里（那是撒谎）。
+   */
+  var pendingUser = null
+  var pendingUserText = ''
+  /**
    * 流式状态行的时钟（dsh 的 turnStatusClock）：**与 liveBubble/dropLive 同作用域**。
    * 踩过的坑：它原来声明在 'subscribe()' 里，而 'dropLive()' 在外层调用 ⇒ 每次收起流式气泡都抛
    * 'ReferenceError: stopClock is not defined'，**把助手消息的渲染整条打断**（重载后只剩用户消息）。
@@ -1966,7 +2214,30 @@ export const UI_JS = `(function () {
     }
     if (was) scroll()
   }
-  function note(text) { add(el('div', 'note', text)) }
+  /**
+   * 回执（结果 / 失败）：**报给用户正看着的那个面**。
+   *
+   * 规则来自两处实测：①结构门（判据在 \`ui.test.ts\`）——回执只许报**结果与失败**，
+   * 进度感的东西走会消失的状态行，不进会话流；②2026-09-19 用户截图——在设置面板里点保存，
+   * 回执却写进了**面板背后的对话流**（关掉面板它还挂在 hero 上方）。
+   * 成因是这里无条件 \`add()\` 到 \`#stream\`：设置里的动作与「这一轮对话」没有关系，
+   * 它的回执没理由进聊天记录。
+   *
+   * 所以：**设置面板开着 ⇒ 落在面板里**（一条会自己消失的横幅，\`#setnote\`），其余照旧进流。
+   */
+  var setNoteTimer = null
+  function note(text) {
+    if (!$('settings-panel').hidden) {
+      var box = $('setnote')
+      box.textContent = text
+      box.hidden = false
+      if (setNoteTimer !== null) clearTimeout(setNoteTimer)
+      // 会消失：面板里的回执是**一次操作的确认**，不是需要留档的正文（留在那儿反而像卡住了）
+      setNoteTimer = setTimeout(function () { setNoteTimer = null; $('setnote').hidden = true }, 6000)
+      return
+    }
+    add(el('div', 'note', text))
+  }
 
   /* md-core:start —— Markdown 子集：**纯函数、不碰 DOM**（判据直接拿发出去的这段源码跑真输入）。
      为什么不引 marked/remark：单文件 + 零外部请求 + 零构建是本页的硬约束（判据 1/3），
@@ -2838,7 +3109,8 @@ export const UI_JS = `(function () {
         try { handle.setPointerCapture(e.pointerId) } catch (err) { /* 老引擎没有指针捕获 */ }
         拖 = function (ev) {
           var right = panel.getBoundingClientRect().right
-          var w = Math.min(720, Math.max(320, right - ev.clientX))
+          // 差值本身是**缩放后**的（两个 gBCR 相减），而面板宽是布局空间的数 ⇒ 除回来（决策 62）
+          var w = Math.min(720, Math.max(320, toLayoutPx(right - ev.clientX)))
           panel.style.width = w + 'px'
         }
       }
@@ -3111,12 +3383,101 @@ export const UI_JS = `(function () {
 
   /** 「目录不在了」那堆是否展开（**只存内存**：刷新回到收起——它是临时想看，不是偏好）。 */
   var 死根展开 = false
+  /**
+   * 会话视图（spec/web-ui.md 决策 63）：\`projects\` = 按工作区分组的树（缺省）/ \`sessions\` = 平铺一张表。
+   *
+   * **为什么记在这台浏览器**（localStorage，与侧栏收展/右栏宽同类）：它是**布局选择**——
+   * 同一份数据换个看法，与屏幕/窗口大小相关，不是「用户的偏好」那种该跟着账号走的东西。
+   * 两档都是真视图：数据同一份（\`/sessions?grouped=1\`），平铺只是把它拉直并按最近活动排序。
+   */
+  var 会话视图 = (function () {
+    try { return localStorage.getItem('daluo.view') === 'sessions' ? 'sessions' : 'projects' } catch (e) { return 'projects' }
+  })()
+  /** 把视图选择画到界面上（载入与切换都走它——一处生效，不散落）。 */
+  function applyView() {
+    ;['projects', 'sessions'].forEach(function (v) {
+      var b = $('viewtabs').querySelector('button[data-view="' + v + '"]')
+      if (b !== null) b.setAttribute('aria-selected', v === 会话视图 ? 'true' : 'false')
+    })
+    // 段头（搜索/归档/添加）**两档都在**：平铺表里这三个动作同样成立（搜的就是同一批会话）。
+    // 只有那行「当前项目」在平铺档里没有意义（那一档不分项目）——藏它，不藏整条段头。
+    $('wslabel').textContent = 会话视图 === 'projects' ? '项目' : '会话'
+    $('wsgroup').hidden = 会话视图 !== 'projects'
+  }
+  function setView(name) {
+    if (name !== 'projects' && name !== 'sessions') return
+    会话视图 = name
+    try { localStorage.setItem('daluo.view', name) } catch (e) { /* 隐私模式等：记不住就算了 */ }
+    applyView()
+    loadSessions()
+  }
+  ;['projects', 'sessions'].forEach(function (v) {
+    var b = $('viewtabs').querySelector('button[data-view="' + v + '"]')
+    if (b !== null) b.onclick = function () { setView(v) }
+  })
+
+  /* sidebar-view-core:start —— 纯函数区段（平铺视图的行序；判据拿这段源码跑真输入）。 */
+  /**
+   * 平铺视图的行：跨工作区拉直，**按最近活动倒序**（没有 \`lastActiveMs\` 的排最后——坏值不该乱插队，
+   * 用 \`|| 0\` 兜住而不是让 \`undefined\` 参与比较）。行里带上它属于哪个根，点它才能「先切根再打开」。
+   */
+  function flatRows(groups) {
+    var out = []
+    ;(groups || []).forEach(function (g) {
+      ;(g.sessions || []).forEach(function (row) {
+        out.push({ row: row, root: g.root, wsname: g.name || '', active: g.active === true, exists: g.exists !== false })
+      })
+    })
+    return out.sort(function (a, b) { return (b.row.lastActiveMs || 0) - (a.row.lastActiveMs || 0) })
+  }
+  /* sidebar-view-core:end */
+
+  /** 平铺视图的一行（同一份数据拉直；行里多一枚**工作区名**——不分组就得说清它是哪儿的）。 */
+  function renderFlat(box, groups, q) {
+    var all = flatRows(groups)
+    if (all.length === 0) { box.appendChild(el('div', 'sesspath', '还没有会话——在下面提问就会创建第一个')); return }
+    var 命中 = q === '' ? all : all.filter(function (e) {
+      return (e.row.name + ' ' + (e.row.title || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0
+    })
+    if (命中.length === 0) { box.appendChild(el('div', 'sesspath', '（标题里没有匹配「' + q + '」的会话）')); return }
+    命中.forEach(function (e) {
+      var row = e.row
+      var wrap = el('div', 'sessrow' + (row.name === current && e.active ? ' active' : ''))
+      var b = el('button', 'sess' + (row.name === current && e.active ? ' active' : ''))
+      if (row.title) titleOf[row.name] = row.title
+      b.title = row.name
+      var slot = el('span', 'slot')
+      var dot = statusDot(row)
+      if (dot) slot.appendChild(dot)
+      b.appendChild(slot)
+      var label = el('span', 'stitle', row.title || row.name)
+      b.appendChild(label)
+      if (row.archived === true) label.appendChild(el('span', 'badge-archived', '归档'))
+      b.appendChild(el('span', 'sws', e.wsname + (e.exists ? '' : '（目录不在了）')))
+      if (row.lastActiveMs) b.appendChild(el('span', 'age', age(row.lastActiveMs)))
+      b.onclick = function () {
+        if (e.active) return subscribe(row.name)
+        rememberSession(row.name, e.root)
+        switchWorkspaceTo(e.root, row.name)
+      }
+      wrap.appendChild(b)
+      wrap.className += ' wsrow-ro'
+      box.appendChild(wrap)
+    })
+  }
+
   function loadSessions() {
     // **按工作区分组列**（spec/settings.md 决策 6）：活动根可写可点、别的根只读、
     // 点别的根的会话 = 先切根再打开（切完重载，靠会话记忆回到那一条）。
     return fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '')).then(function (r) { return r.json() }).then(function (j) {
       var box = $('sessions'); box.textContent = ''
       var groups = j.groups || []
+      // 平铺视图（决策 63）：同一份数据拉直，不画分组头；搜索/正文命中两条路照旧走。
+      if (会话视图 === 'sessions') {
+        renderFlat(box, groups, ($('filter').value || '').trim())
+        appendHits(box, ($('filter').value || '').trim())
+        return
+      }
       var active = null
       groups.forEach(function (g) { if (g.active === true && active === null) active = g })
       if (active === null) active = { name: $('wsgroup').title || '', root: $('wsgroup').title || '', active: true, exists: true, sessions: [] }
@@ -3270,6 +3631,9 @@ export const UI_JS = `(function () {
    */
   function resetSessionView() {
     stream().textContent = ''
+    // 乐观用户节点属于**上一个会话的那一次发送**（流已清空，指针也必须清——否则它指向一个已摘掉的节点，
+    // 下一次 message/user 事件会去 replaceWith 一个不在 DOM 里的锚）
+    pendingUser = null; pendingUserText = ''
     seen = new Set(); tools = new Map(); rawBySeq = {}; cmdRows = {}
     turnCards = []; turnThink = []; turnMsgs = []; turnStart = null; turnEnd = null
     actors = []; feedbackList = []
@@ -3363,13 +3727,46 @@ export const UI_JS = `(function () {
     }).catch(function () { askId = id })
     $('ask-allow').disabled = false; $('ask-deny').disabled = false
   }
-  function hideAsk() { askId = null; $('ask').className = ''; loadSessions() }
+  function hideAsk() { askId = null; $('ask').className = ''; $('ask').setAttribute('data-mode', ''); loadSessions() }
+  /**
+   * **提问模式**（模型的提问工具，kind='question'）：与审批共用那条 bar，只是多一个文本输入。
+   * （这段注释在 UI_JS 模板字面量里：**不写反引号**，会提前闭合模板；也**不写工具的字面名**
+   * ——工具名单一来源是 names.ts，那条结构门会把注释里写死的也算违规。）
+   * 与审批的三点不同，都有理由：
+   * ①输入是**自由文本**（协议就是 answer: string），不是 allow/deny；
+   * ②**不做"历史失效"那段 stale 覆盖**（审批那段的理由是被中断的审批必须看得见地失效）——问题不同：
+   *   它是模型的话，过期了照样该看得到，只是不能再答（提交按钮禁用即可）；
+   * ③提交**要求非空**（空字符串等于没回答，模型只会再问一次）。
+   */
+  function showAskQuestion(id, question) {
+    askId = id
+    $('ask').setAttribute('data-mode', 'question')
+    $('ask-q').textContent = question || '（模型提问）'
+    $('ask-text').value = ''
+    $('ask-send').disabled = true
+    $('ask').className = 'on'
+    loadSessions()
+    // 焦点给输入框：提问的下一步就是打字，不该再让人点一下
+    try { $('ask-text').focus() } catch (e) { void e }
+  }
   function answer(allow) {
     if (!askId || !current) return
     var id = askId
     hideAsk()
     fetch('/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ session: current, id: id, allow: allow }) })
+      .then(function (r) { if (!r.ok) return r.json().then(function (j) { note('应答未被接受：' + (j.error || r.status)) }) })
+      .catch(function (e) { note('应答失败：' + e) })
+  }
+  /** 提问模式的提交：{ session, id, answer }（协议在 /answer 早就支持，见 AnswerRequest 的 answer?）。 */
+  function answerText() {
+    if (!askId || !current) return
+    var text = ($('ask-text').value || '').trim()
+    if (text === '') return  // 空答案等于没答（按钮也该是禁用的，这里是第二道）
+    var id = askId
+    hideAsk()
+    fetch('/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session: current, id: id, answer: text }) })
       .then(function (r) { if (!r.ok) return r.json().then(function (j) { note('应答未被接受：' + (j.error || r.status)) }) })
       .catch(function (e) { note('应答失败：' + e) })
   }
@@ -4050,11 +4447,13 @@ export const UI_JS = `(function () {
   function clampDockWidth(px, winW, railW) {
     return dockPresentation(winW, railW, px).width
   }
-  /** 左栏此刻占多宽（收起 56 / 展开 280，与 CSS 的 --rail-w 同源）。 */
+  /** 左栏此刻占多宽（收起 56 / 展开 280，与 CSS 的 --rail-w 同源）。
+   *  用 offsetWidth 而不是 gBCR：**gBCR 是缩放后的坐标**（决策 62），而这里的宽度要跟
+   *  \`--dock-w\`、\`window.innerWidth\` 这些**布局空间**的数一起算。 */
   function railWidthNow() {
     var aside = document.querySelector('aside')
     if (aside === null) return 280
-    return Math.round(aside.getBoundingClientRect().width)
+    return Math.round(aside.offsetWidth)
   }
   /* dockw-core:end */
 
@@ -4232,8 +4631,9 @@ export const UI_JS = `(function () {
       b.setAttribute('aria-label', '跳到第 ' + (i + 1) + ' 轮：' + previewOf(node))
       b.onclick = function () {
         // 用**两边的 rect 差值**算目标位置：msg 的 offsetParent 不是 stream（它有 padding 且未定位），
-        // 直接读 offsetTop 会偏（这是修过的那类"看起来对、滚过去差半屏"的坑）
-        var delta = node.getBoundingClientRect().top - stream().getBoundingClientRect().top
+        // 直接读 offsetTop 会偏（这是修过的那类"看起来对、滚过去差半屏"的坑）。
+        // 差值要除回布局空间：scrollTop 是缩放前的（gBCR 是缩放后的，决策 62）。
+        var delta = toLayoutPx(node.getBoundingClientRect().top - stream().getBoundingClientRect().top)
         stream().scrollTop += delta - 8
       }
       box.appendChild(b)
@@ -4245,7 +4645,8 @@ export const UI_JS = `(function () {
   function updateRail() {
     if (railMarks.length === 0) return
     var sr = stream().getBoundingClientRect()
-    var tops = turnNodes().map(function (n) { return n.getBoundingClientRect().top - sr.top + stream().scrollTop })
+    // 标记位置与 scrollTop 必须同一套坐标（scrollTop 是布局空间的，gBCR 差值要除回来，决策 62）
+    var tops = turnNodes().map(function (n) { return toLayoutPx(n.getBoundingClientRect().top - sr.top) + stream().scrollTop })
     var idx = activeTurnIndex(tops, stream().scrollTop)
     railMarks.forEach(function (m, i) { m.setAttribute('aria-current', i === idx ? 'true' : 'false') })
     var hasOverflow = stream().scrollHeight - stream().clientHeight > 4
@@ -4275,6 +4676,20 @@ export const UI_JS = `(function () {
       var u = el('div', 'msg user')
       u.appendChild(el('div', 'ububble', ev.content)) // 气泡是栈里的一层（动作行在它外面）
       u.appendChild(actionsRow({ user: true, ts: ev.ts, copy: messageText(ev) }))
+      // **认领乐观节点**（send 时插的那条）：就地替换 ⇒ 顺序不被打乱（见 pendingUser 的注释）。
+      // 内容不一致（服务端改了文案/这条不是那一轮）⇒ 乐观那条是假的，摘掉它，事件照常追加。
+      if (pendingUser !== null) {
+        var 锚 = pendingUser
+        pendingUser = null
+        if (String(ev.content === undefined || ev.content === null ? '' : ev.content).trim() === pendingUserText.trim()) {
+          u.setAttribute('data-seq', String(ev.seq))
+          锚.replaceWith(u)
+          buildRail()
+          if (atBottom()) scroll()
+          return
+        }
+        锚.remove()
+      }
       return addSeq(u, ev.seq)
     }
     if (ev.type === 'message/assistant') {
@@ -4340,6 +4755,10 @@ export const UI_JS = `(function () {
       return
     }
     if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question)  // M2-12：就地拍板
+    // **模型提问**（提问工具，kind='question'）：协议早就通了（/answer 收 answer 自由文本），
+    // 只是界面这一档一直没做 ⇒ 那句话落进下面的兜底，**显示成一行原始 type ask/requested**
+    // （用户实测报的就是这个：「这都展示的什么东西」）。补上：问题原文 + 文本输入 + 提交。
+    if (ev.type === 'ask/requested' && ev.kind === 'question') return showAskQuestion(ev.id, ev.question)
     if (ev.type === 'ask/answered') return hideAsk()
     if (ev.type === 'todo/update') { todoList = (ev.todos || []).slice(); renderTodoDock(); return }
     // 斜杠命令（spec/commands.md 决策 1 的呈现侧）：**从事件渲染**，不是"发完就地插一行"——
@@ -4397,6 +4816,18 @@ export const UI_JS = `(function () {
       return
     }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
+    /**
+     * **log-only 事件不画行**（R25；spec/session-events.md）：session/labels 是"关联标识"，
+     * fold 对它 no-op、界面也不该画——它一度漏进这条兜底、**显示成一行原始 type session/labels**
+     * （用户实测报的）。凡新加事件类型，先在这里或上面显式表态：
+     * **画**（给 metaOf 一个标签）还是**不画**（列进这一行）——两者都不做就落到下面那行兜底，
+     * 把内部 type 印给用户看。event-render-coverage.test.ts 用判据钉住"每种类型都必须表过态"。
+     *
+     * session/renamed 与 session/archived 也列在这里（同日覆盖门逼出来的）：这两个事实**别处已经有
+     * 可见面**——改后的标题在侧栏与会话头、归档态在侧栏——流里再画一行只是重复叙述。
+     * （与 session/model-changed 不同：换模型在别处**没有**可见面，所以那条要画。）
+     */
+    if (ev.type === 'session/labels' || ev.type === 'session/renamed' || ev.type === 'session/archived') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
 
@@ -4432,11 +4863,36 @@ export const UI_JS = `(function () {
     if (ev.type === 'goal/cleared') return '目标已清空'
     if (ev.type === 'plan/mode') return '计划模式：' + (ev.active ? '开' : '关')
     if (ev.type === 'compaction/summary') return '上下文压缩（长会话自愈）'
+    // 换模型/提供方**在会话里看得见**（2026-09-19）：事件是元数据（不进 messages），但读者需要知道
+    // 「从哪之后换的」——dsh 为此专门补一条 user 消息；我们给同一个事实一个**过程行标签**就够了
+    // （本页本来就把元数据事件画成过程行，只是它原先没有标签、露出了原始 type）。
+    if (ev.type === 'session/model-changed') return '模型已切到 ' + ev.model
     if (ev.type === 'verify/verdict') return '独立验证：' + ev.verdict
     if (ev.type === 'subagent/start') return '子代理起：' + (ev.description || '')
     if (ev.type === 'workflow/start') return 'workflow：' + (ev.name || '')
     if (ev.type === 'inbox/queued') return '入队（' + ev.placement + '）：' + short(ev.content, 120)
+    // 入队队列的另三个动作（2026-09-19，覆盖门逼出来的）：兄弟事件 inbox/queued 早就画了，
+    // 这三个却一直落到兜底印原始 type。它们都是**用户可见的队列动作**，该画。
+    if (ev.type === 'inbox/edited') return '入队项已改：' + short(ev.content, 120)
+    if (ev.type === 'inbox/removed') return '入队项已移除：' + short(ev.content, 120)
+    if (ev.type === 'inbox/requeued') return '重新入队：' + short(ev.content, 120)
+    // 子代理与 workflow（同上：subagent/start、workflow/start 早就画了，收尾那两条没有——不对称）
+    if (ev.type === 'subagent/report') return '子代理报告：' + short(ev.task, 120)
+    if (ev.type === 'workflow/end') return 'workflow 结束：' + (ev.workflowId || '')
+    // 智能体团队（spec/agent-team.md）：成员/任务/消息都是协作真相，读者要看得到。
+    // 一行过程行的粒度：只给"谁/什么/状态"，不在这里铺卡片（要细节点开会话日志）。
+    if (ev.type === 'team/member') return '团队成员：' + ((ev.member && ev.member.name) || '')
+    if (ev.type === 'team/task') return '团队任务：' + ((ev.task && ev.task.subject) || '') + (ev.task && ev.task.status ? '（' + ev.task.status + '）' : '')
+    if (ev.type === 'team/task/result') return '团队任务结果：' + short(ev.result && ev.result.summary, 120)
+    if (ev.type === 'team/message/queued') return '团队消息（排队）：' + 谁发给谁(ev) + short(ev.message && ev.message.content, 100)
+    if (ev.type === 'team/message/delivered') return '团队消息：' + 谁发给谁(ev) + short(ev.message && ev.message.content, 100)
     return ev.type
+  }
+  /** 团队消息的"谁→谁"（名字是可复用显示标签，id 才是身份——这里给人看，用名字）。 */
+  function 谁发给谁(ev) {
+    var m = ev.message || {}
+    if (!m.senderName || !m.targetName) return ''
+    return m.senderName + '→' + m.targetName + '：'
   }
 
   /**
@@ -4508,19 +4964,28 @@ export const UI_JS = `(function () {
     setRunning(true)
     // 按下到第一帧之间的空档：建那条**临时**状态行（回合结束会消失），
     // **不往会话流里写过程文字**——那种行不会消失、还赖在那儿（用户问过「为啥要展示这个」）。
+    //
+    // **顺序：先插"我这条"，再插运行态**（用户实测：反了就是「思考在上、我的问题在下」）。
+    // 乐观节点只到"我是谁说的"这一层——时间戳/动作行留给真事件（那时才知道服务端时间）。
+    var 乐观 = el('div', 'msg user')
+    乐观.appendChild(el('div', 'ububble', prompt))
+    add(乐观)
+    pendingUser = 乐观
+    pendingUserText = prompt
     ensureLiveBubble()
     fetch('/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: prompt, logFile: name, ...(isNew ? { sessionId: name.replace(/\\.jsonl$/, '') } : {}), stream: true }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) {
-        if (!res.ok) note('失败：' + (res.j.error || '见服务端输出'))
+        // **发送失败 ⇒ 把乐观那条摘掉**：它根本没出去，留在流里就是撒谎（"我发过了"）。
+        if (!res.ok) { if (pendingUser !== null) { pendingUser.remove(); pendingUser = null } note('失败：' + (res.j.error || '见服务端输出')) }
         // 被中断的 run **正常返回、reply 为空**（core 探针可证：abort 不会抛）——不标一下
         // 只会看到一个空回复，像"模型什么都没说"（所以服务端回了 interrupted）
         else if (res.j.interrupted === true) note('已中断这一轮（本轮没有产出）')
         // 正常结束：**什么都不写**。回复本身就在流里（临时气泡已替换成最终消息），
         // 再抄一行「本轮结束：<回复前 200 字>」是纯噪声（用户问过「为啥要展示这个」）。
       })
-      .catch(function (err) { note('请求失败：' + err) })
+      .catch(function (err) { if (pendingUser !== null) { pendingUser.remove(); pendingUser = null } note('请求失败：' + err) })
       .then(function () { sending = false; setRunning(false); syncSend(); loadSessions() })
   }
 
@@ -4594,47 +5059,212 @@ export const UI_JS = `(function () {
       .catch(function (e) { $('picker-note').textContent = '切不了：' + e })
   }
 
-  /**
-   * 模型下拉（spec/session-model.md 呈现侧）：目录来自 GET /models，切换走 POST /session-model。
-   * 三条呈现纪律：①**当前值永远在列表里**（否则会显示「当前模型不在可选列表」这种自相矛盾）；
-   * ②清单探不到时把 failure 说出来（页面要知道自己看的是**不完整**清单）；③没验过就说没验过
-   * （checked:false 一律如实回显，不假装验过）。
+
+    /**
+   * **模型座位 + 自绘菜单**（spec/session-model.md 呈现侧；2026-09-19 用户实测「样式不行」后翻面）。
+   *
+   * **为什么不用原生 \`<select>\`**：两条提供方的目录加起来 **210 个模型**，原生下拉就是一长条系统平列表
+   * ——没有分组标题、没有搜索、宽度由系统定（用户截图：一列两百行、分组名挤在顶上）。dsh 的
+   * \`ModelSelect\` 是**自绘两级菜单**：根 pane 是「标签 + 当前值 + ›」的行（模型 / 推理档），
+   * 点进去是分组列表；加载中/加载错各有位置（错误条 + Retry），**逐条提供方探不通也各有一行告警**。
+   * 这里照那个形态做，并加一个**过滤框**——dsh 的目录只有几个模型、用不着；我们 210 个没有搜索没法用
+   * （这条差异是有意的，写进 spec）。
+   *
+   * 纪律不变：面板 \`position:fixed\` 且**向上开**（composer 在底部），落点走 \`menuOffsetUp\` 且坐标先过
+   * \`toLayoutRect\`（决策 62 的两套坐标）；模型那一层就带着 \`{提供方, 模型}\` 两半——**一次点击把两半一起交**。
    */
+  /** 最近一次 \`/models\` 的分组（菜单与座位标签都从它画）。 */
+  var modelGroups = []
+  var modelMenuPane = 'root'
+  var modelMenuQuery = ''
+  /** 当前生效的模型名（座位标签 / 菜单打勾都用它，**不靠 DOM 反解**）。 */
+  var currentModelName = ''
+
+  /** 座位上的标签：当前模型（带窗口徽章）+ 提供方名——只显示模型名的话，跨组同名时分不清是哪家的。 */
+  function paintModelSeat(j) {
+    currentModelName = (j && j.current) || ''
+    var 徽章 = ''
+    // **模型名可以同时出现在多条提供方下**（实测 MiniMax-M3 / glm-5.3 都是）——所以「在哪一家」不能靠
+    // 逐个赋值（后一组会把前一组覆盖）：**先在活动组里找**，找到就不带后缀；只有它不在活动组目录里时，
+    // 才把「它属于哪家」写出来（会话日志里记着的旧模型可能就是这样）。
+    var 在活动组 = false
+    var 别家 = ''
+    ;(modelGroups || []).forEach(function (g) {
+      ;(g.models || []).forEach(function (m) {
+        if (m.name !== currentModelName) return
+        徽章 = m.contextWindowTokens ? windowBadge(m.contextWindowTokens) : ''
+        if (g.active) 在活动组 = true
+        else if (别家 === '') 别家 = g.name
+      })
+    })
+    var 提供方 = 在活动组 ? '' : 别家
+    $('model-label').textContent = (currentModelName || '模型') + (徽章 ? '（' + 徽章 + '）' : '') + (提供方 ? ' · ' + 提供方 : '')
+    var 芯片 = $('hero-model-chip')
+    if (芯片 !== null) 芯片.textContent = (currentModelName || '模型') + ' ▾'
+  }
+
+  /** 一行的构造（\`role=menuitem\`；根 pane 的行是「标签 + 值 + ›」，模型行是「✓ + 名字 + 徽章」）。 */
+  function mmRow(label, opts) {
+    var b = el('button', opts.cls || 'mmrow')
+    b.type = 'button'
+    b.setAttribute('role', 'menuitem')
+    if (opts.title) b.title = opts.title
+    if (opts.leading) b.appendChild(el('span', opts.leadingCls || 'mmcheck', opts.leading))
+    b.appendChild(el('span', opts.labelCls || 'mmname', label))
+    if (opts.badge) b.appendChild(el('span', 'mmbadge', opts.badge))
+    if (opts.trailing) b.appendChild(el('span', opts.trailingCls || 'mmchev', opts.trailing))
+    b.onclick = opts.onclick
+    return b
+  }
+
+  /** 画菜单（整块重画——一处生效；只有两个 pane，状态极小）。 */
+  function renderModelMenu() {
+    var box = $('modelmenu')
+    box.textContent = ''
+    if (modelMenuPane === 'root') {
+      box.appendChild(mmRow('模型', {
+        cls: 'mmcell', labelCls: 'mmlabel', trailingCls: 'mmvalue', trailing: $('model-label').textContent,
+        onclick: function () { modelMenuPane = 'models'; modelMenuQuery = ''; renderModelMenu(); focusFirstMenuItem() },
+      }))
+      // 「管理模型」= 打开设置里那一页（用户参考图里的入口）——**不是新能力**，就是既有的设置页
+      box.appendChild(mmRow('管理模型', {
+        cls: 'mmcell', labelCls: 'mmlabel', trailing: '›', trailingCls: 'mmchev',
+        title: '打开设置里的模型页（提供方 / 密钥 / 模型清单）',
+        onclick: function () { closeModelMenu(); openSettings('models') },
+      }))
+      return
+    }
+    var 搜 = document.createElement('input')
+    搜.className = 'mmsearch'
+    搜.type = 'search'
+    搜.placeholder = '过滤模型名…'
+    搜.setAttribute('aria-label', '过滤模型名')
+    搜.value = modelMenuQuery
+    搜.oninput = function () { modelMenuQuery = 搜.value; renderModelMenu(); 回到搜索框() }
+    box.appendChild(搜)
+
+    var q = modelMenuQuery.trim().toLowerCase()
+    var list = el('div', 'mmlist')
+    var 命中数 = 0
+    ;(modelGroups || []).forEach(function (g) {
+      // 逐条提供方的失败**如实摆在这儿**（dsh 的 warning 行同款）：哪条探不到、原话是什么
+      if (g.failure) {
+        var w = el('div', 'mmwarn')
+        w.appendChild(el('span', '', g.name + ' 目录取不到：' + g.failure))
+        list.appendChild(w)
+      }
+      var 命中 = (g.models || []).filter(function (m) { return q === '' || m.name.toLowerCase().indexOf(q) >= 0 })
+      if (命中.length === 0 && q !== '') return
+      var head = el('div', 'mmhead')
+      head.appendChild(el('span', 'mmpv', g.name + (g.active ? '（当前）' : '')))
+      list.appendChild(head)
+      命中.forEach(function (m) {
+        命中数 += 1
+        list.appendChild(mmRow(m.name, {
+          badge: m.contextWindowTokens ? windowBadge(m.contextWindowTokens) : '',
+          leading: g.active && m.name === currentModelName ? '✓' : '',
+          title: g.name + ' / ' + m.name,
+          onclick: function () { closeModelMenu(); switchModel(g.id, g.name, m.name) },
+        }))
+      })
+    })
+    if (命中数 === 0) {
+      list.appendChild(el('div', 'mmempty', q === '' ? '还没有可选模型——去「管理模型」里加一条' : '没有匹配「' + modelMenuQuery + '」的模型'))
+    }
+    box.appendChild(list)
+  }
+
+  /** 让第一枚菜单项拿到焦点（进 pane 之后要）。 */
+  function focusFirstMenuItem() {
+    var 第一 = $('modelmenu').querySelector('button[role="menuitem"]')
+    if (第一 !== null) 第一.focus()
+  }
+  /** 打字过滤后把焦点还给搜索框（否则每敲一个字焦点就丢）。 */
+  function 回到搜索框() {
+    var 框 = $('modelmenu').querySelector('.mmsearch')
+    if (框 !== null) { 框.focus(); 框.setSelectionRange(框.value.length, 框.value.length) }
+  }
+  /** ↑/↓ 在菜单项之间走（原生 \`<select>\` 给的键盘习惯，自绘要自己补上）。 */
+  function moveMenuItem(delta) {
+    var 项 = [...$('modelmenu').querySelectorAll('button[role="menuitem"]')]
+    if (项.length === 0) return
+    var at = 项.indexOf(document.activeElement)
+    var 下 = at < 0 ? (delta > 0 ? 0 : 项.length - 1) : (at + delta + 项.length) % 项.length
+    项[下].focus()
+  }
+  $('modelmenu').onkeydown = function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); closeModelMenu(); $('model').focus(); return }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveMenuItem(e.key === 'ArrowDown' ? 1 : -1); return }
+    if (e.key === 'ArrowLeft' && modelMenuPane === 'models') {
+      e.preventDefault(); modelMenuPane = 'root'; renderModelMenu(); focusFirstMenuItem()
+    }
+  }
+  function closeModelMenu() {
+    var box = $('modelmenu')
+    if (box.hidden) return
+    box.hidden = true
+    modelMenuPane = 'root'
+    modelMenuQuery = ''
+    $('model').setAttribute('aria-expanded', 'false')
+  }
+  function openModelMenu() {
+    var box = $('modelmenu')
+    if (!box.hidden) { closeModelMenu(); return }
+    modelMenuPane = 'root'
+    modelMenuQuery = ''
+    renderModelMenu()
+    // fixed 且向上开：按钮矩形与视口高都在**布局空间**（决策 62）；宽度与面板 CSS 同值（320）
+    var off = menuOffsetUp(toLayoutRect($('model').getBoundingClientRect()), layoutViewport().h, 320)
+    box.style.left = off.left + 'px'
+    box.style.bottom = off.bottom + 'px'
+    box.style.top = 'auto'
+    box.hidden = false
+    $('model').setAttribute('aria-expanded', 'true')
+    focusFirstMenuItem()
+  }
+  $('model').onclick = function (e) { e.stopPropagation(); openModelMenu() }
+  // 点外面收起（\`isConnected\` 那道守卫的理由见设置面板那条注释：重画过的点击节点会游离）
+  document.addEventListener('click', function (e) {
+    if ($('modelmenu').hidden) return
+    var t = e.target
+    if (t instanceof Node && ($('model').contains(t) || $('modelmenu').contains(t))) return
+    if (t instanceof Node && !t.isConnected) return
+    closeModelMenu()
+  })
+
   function loadModels() {
     return fetch('/models' + (current ? '?session=' + encodeURIComponent(current) : ''))
       .then(function (r) { return r.json() })
       .then(function (j) {
-        var sel = $('model')
-        sel.textContent = ''
-        ;(j.models || []).forEach(function (m) {
-          var opt = document.createElement('option')
-          opt.value = m
-          opt.textContent = m
-          if (m === j.current) opt.selected = true
-          sel.appendChild(opt)
-        })
-        sel.title = '会话内模型：' + (j.current || '?') + '（来源：' +
-          (j.currentSource === 'session' ? '本会话' : j.currentSource === 'settings' ? '设置默认' : '启动配置') +
-          '）；切换对**下一个请求**生效' + (j.failure ? '——目录不完整：' + j.failure : '')
-      }).catch(function () { /* 取不到就留着空下拉，不编造 */ })
+        modelGroups = j.groups || []
+        paintModelSeat(j)
+        if (!$('modelmenu').hidden) renderModelMenu() // 开着就跟着刷新（切完提供方目录整份变了）
+      }).catch(function () { /* 取不到就留着旧标签，不编造 */ })
   }
 
-  function switchModel(model) {
+  function switchModel(provider, providerName, model) {
     if (!model) return
     var body = { model: model }
+    if (provider) body.provider = provider // 给了提供方就一次把两半都切了（同一次选择）
     if (current) body.session = current
     fetch('/session-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
       .then(function (res) {
         if (res.status !== 200) return note('切模型失败：' + (res.j.error || res.status) + '（' + (res.j.code || ('HTTP ' + res.status)) + '）')
-        note('模型已切到 ' + res.j.model + '（' + (current ? '本会话' : '作为新会话的默认') + '；下一个请求生效）' +
-          (res.j.checked === true ? '' : '——**没验过**：目录取不到') +
+        // **如实回报「在不在目录里」，但不据此拒绝**：false = 目录里没有它（仍已切，下一次请求上游会明确报错）；
+        // null = 目录取不到、不知道（**不猜**）。改前这里是 400 硬拒——用户看到的就是「切不了」。
+        var 补 = res.j.found === false
+          ? '——目录里没有它：仍已切好，但下一次请求若上游不认会当场报错'
+          : res.j.found === null
+            ? '——目录取不到，**没验过**'
+            : ''
+        note('已切到 ' + (res.j.provider ? (providerName || res.j.provider) + ' / ' : '') + res.j.model +
+          '（' + (current ? '本会话' : '作为新会话的默认') + '；下一个请求生效）' + 补 +
           (res.j.defaultSaved === false ? '；默认没存上（选择已在会话日志里）' : ''))
+        loadModels()
       })
       .catch(function (e) { note('切模型失败：' + e) })
   }
-
-  $('model').onchange = function (e) { switchModel(e.target.value) }
 
   /** 侧栏工作区行：title 存**根路径**（列表筛选 / 文件面板 / 归位都要用），文本显示项目名。 */
   function loadWorkspace() {
@@ -4690,127 +5320,465 @@ export const UI_JS = `(function () {
     $('setnav-' + p2).onclick = function () { showSetPage(p2) }
   })
   $('settings-mask').onclick = function () { $('settings-panel').hidden = true }
-  /**
-   * 提供方连接（spec/web-ui.md 决策 42）：表单**只写不读密钥**——服务端回的永远只有
-   * 「配没配 + 尾四位」，输入框留空 = 不动它（不拿占位符假冒值）。
-   * 三条如实：①env 里已设的键，网页改动对它们无效（把**命中哪些键**直接列出来）；
-   * ②改动**下次启动 serve 生效**（LlmClient 在启动时装配，进程内不热重载）；
-   * ③只有一个 endpoint（不摆多 provider 列表）。
+    /**
+   * 模型设置页（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）：左 = 提供方列表，右 = 选中那条的详情卡。
+   *
+   * **密钥仍然只写不读**（决策 42 那条纪律不变）：服务端回的永远只有「配没配 + 尾四位」，
+   * 输入框留空 = 不动它。眼睛钮只切换**你自己刚输入的那串**的可见性——它不会把服务端没给的密钥变出来。
+   *
+   * **草稿态**（\`pvDraft\`）：右栏所有编辑都先落在草稿上，点「保存」才整条发上去。
+   * 模型行的增/删/改/排序/开关都在草稿上做——因为它们最终是同一次 \`POST /provider\`（整表替换），
+   * 中途各存各的会留下一堆半截状态（而这正是本仓反复吃亏的那类"看起来对、其实只存了一半"）。
    */
   var providerState = null
-  var editingId = null // 正在编辑哪一条（null = 新增）
-  /** 把一条（或空=新增）填进表单：**密钥永不回填**（留空就是"不改动"）。 */
-  function pvFillInputs(p) {
-    $('pv-name').value = p ? p.name : ''
-    $('pv-baseurl').value = p ? p.baseUrl : ''
-    $('pv-model').value = p ? p.model : ''
-    $('pv-window').value = p ? p.contextWindowTokens : ''
-    $('pv-apikey').value = '' // **绝不回填密钥**：留空 = 不改动
-    $('pv-apikey').placeholder = p && p.apiKeySet ? ('已配置（尾四位 ' + (p.apiKeyHint || '????') + '）——留空不改动') : '未配置'
-    $('pv-keyhint').textContent = p && p.apiKeySet ? '已配置（尾四位 ' + (p.apiKeyHint || '????') + '）' : (p ? '未配置' : '')
-    $('pv-formtitle').textContent = p ? '编辑「' + p.name + '」' : '新增提供方'
-    $('pv-cancel').hidden = p === null
+  /** 左栏选中的那条 id；null = 新增态（草稿还没有 id）。 */
+  var pvSelectedId = null
+  /** 右栏草稿：\`{ id?, name, baseUrl, apiKey(只在用户真打了字时才有), enabled, models[] }\`。 */
+  var pvDraft = null
+  /** 每条提供方的**上次测试结果**（内存；刷新页面即失）——状态点只如实画这里有的东西。 */
+  var pvStatus = {}
+  /** 正在内联编辑的模型行（下标）；-1 = 没有。 */
+  var pvEditModelAt = -1
+
+  /** 空白草稿（新增态）。 */
+  function pvBlankDraft() {
+    return { name: '', baseUrl: '', apiKey: '', enabled: true, models: [], apiKeySet: false, apiKeyHint: '' }
   }
-  function pvBtn(label, onclick) {
-    var b = el('button', 'btn', label)
+  /** 一条已存提供方 → 草稿（**密钥字段留空**：留空 = 不改动，绝不回填）。 */
+  function pvDraftOf(p) {
+    return {
+      id: p.id,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      apiKey: '',
+      enabled: p.enabled !== false,
+      models: (p.models || []).map(function (m) {
+        return { name: m.name, contextWindowTokens: m.contextWindowTokens || '', enabled: m.enabled !== false }
+      }),
+      apiKeySet: p.apiKeySet === true,
+      apiKeyHint: p.apiKeyHint || '',
+      model: p.model || '',
+      contextWindowTokens: p.contextWindowTokens || '',
+    }
+  }
+  /** 窗口数字 → 徽章（1M / 128K / 8000）。**只做展示**：真值原样在草稿里。 */
+  function windowBadge(tokens) {
+    var n = Number(tokens)
+    if (!isFinite(n) || n <= 0) return ''
+    if (n >= 1000000 && n % 100000 === 0) return (n / 1000000) + 'M'
+    if (n >= 1000 && n % 1000 === 0) return (n / 1000) + 'K'
+    return String(n)
+  }
+  function pvEl(tag, cls, text) {
+    var node = el(tag, cls, text)
+    return node
+  }
+  /** 图标钮（详情卡里的行内动作：排序/编辑/删除/眼睛）。**本页红线**：一律 createElement + textContent。 */
+  function pvIcon(label, svg, onclick) {
+    var b = el('button', 'iconButton')
     b.type = 'button'
+    b.title = label
+    b.setAttribute('aria-label', label)
+    b.appendChild(mkSvg(svg, 14, '0 0 16 16'))
     b.onclick = onclick
     return b
   }
-  /** 列表：名字 + 地址（+ 密钥状态 + 默认模型）+ 「当前」标记 + 行内动作。 */
+  /** 开关（\`role="switch"\`）：语义先行，样式只是外衣。 */
+  function pvSwitch(on, label, onToggle) {
+    var b = el('button', 'pvswitch')
+    b.type = 'button'
+    b.setAttribute('role', 'switch')
+    b.setAttribute('aria-checked', on ? 'true' : 'false')
+    b.setAttribute('aria-label', label)
+    b.title = label
+    b.onclick = onToggle
+    return b
+  }
+
+  /**
+   * 左栏：提供方列表（名字 + 状态点 + 「当前」标记）。
+   * 空态如实说「还没有提供方」（不画空框）；新增态那条只在草稿存在时出现（否则列表里凭空多一行）。
+   */
   function renderProviderList(j) {
     var box = $('pv-list')
     box.textContent = ''
     var list = j.providers || []
-    if (list.length === 0) {
-      box.appendChild(el('div', 'pvempty', '还没有提供方——填下面这几格，保存即成为当前。'))
+    list.forEach(function (p) {
+      var b = el('button', 'pvsideitem')
+      b.type = 'button'
+      b.setAttribute('role', 'option')
+      b.setAttribute('aria-selected', p.id === pvSelectedId ? 'true' : 'false')
+      var g = el('span', 'pvsiglyph')
+      g.appendChild(dockKindGlyph('files', 14))
+      b.appendChild(g)
+      var name = el('span', 'pvsidename', p.name)
+      b.appendChild(name)
+      if (p.id === j.activeProviderId) name.appendChild(el('span', 'pvmark', '当前'))
+      var dot = el('span', 'pvdot')
+      dot.setAttribute('data-state', pvStatus[p.id] || 'unknown')
+      dot.title = pvStatus[p.id] === 'ok' ? '上次测试：通' : pvStatus[p.id] === 'fail' ? '上次测试：不通' : pvStatus[p.id] === 'running' ? '正在测试…' : '还没测过（点「测试连接」）'
+      b.appendChild(dot)
+      b.onclick = function () { pvSelect(p.id) }
+      box.appendChild(b)
+    })
+    if (pvDraft !== null && pvDraft.id === undefined) {
+      var b2 = el('button', 'pvsideitem')
+      b2.type = 'button'
+      b2.setAttribute('role', 'option')
+      b2.setAttribute('aria-selected', 'true')
+      var g2 = el('span', 'pvsiglyph')
+      g2.appendChild(dockKindGlyph('files', 14))
+      b2.appendChild(g2)
+      b2.appendChild(el('span', 'pvsidename', pvDraft.name || '新提供方'))
+      b2.appendChild(el('span', 'pvbadge', '未保存'))
+      box.appendChild(b2)
+    }
+    if (list.length === 0 && (pvDraft === null || pvDraft.id !== undefined)) {
+      box.appendChild(el('div', 'pvempty', '还没有提供方——点右上「＋ 添加供应商」。'))
+    }
+  }
+
+  /** 右栏：详情卡（按草稿画）。**整卡重画**——一处生效，不散落十几个 input 的同步逻辑。 */
+  function renderProviderDetail() {
+    var box = $('pv-detail')
+    box.textContent = ''
+    if (pvDraft === null) {
+      box.appendChild(el('div', 'pvempty', '左边选一个提供方，或点右上「＋ 添加供应商」新建一个。'))
       return
     }
-    list.forEach(function (p) {
-      var row = el('div', 'pvrow')
-      if (p.id === j.activeProviderId) row.setAttribute('data-active', '1')
-      row.appendChild(el('span', 'pvname', p.name))
-      row.appendChild(el('span', 'pvurl', p.baseUrl + (p.apiKeySet ? '' : ' · 无密钥') + (p.model ? ' · ' + p.model : '')))
-      if (p.id === j.activeProviderId) row.appendChild(el('span', 'pvmark', '当前'))
-      var acts = el('div', 'pvacts')
-      if (p.id !== j.activeProviderId) {
-        acts.appendChild(pvBtn('设为当前', function () { pvPost({ op: 'activate', id: p.id }, '已切到「' + p.name + '」') }))
-      }
-      acts.appendChild(pvBtn('测试', function () { pvTest(p.id) }))
-      acts.appendChild(pvBtn('编辑', function () { editingId = p.id; pvFillInputs(p); $('pv-baseurl').focus() }))
-      acts.appendChild(pvBtn('删除', function () { pvPost({ op: 'remove', id: p.id }, '已删除「' + p.name + '」') }))
-      row.appendChild(acts)
-      box.appendChild(row)
+    var d = pvDraft
+    var card = el('div', 'pvcard')
+
+    // 头：字形 + 名字 + 启用开关
+    var head = el('div', 'pvcardhead')
+    var hg = el('span', 'pvcardglyph')
+    hg.appendChild(dockKindGlyph('files', 18))
+    head.appendChild(hg)
+    head.appendChild(el('span', 'pvcardname', d.name || '新提供方'))
+    head.appendChild(pvSwitch(d.enabled, '启用这个提供方（关掉的不能被设为当前）', function () {
+      d.enabled = !d.enabled
+      renderProviderDetail()
+    }))
+    card.appendChild(head)
+
+    // 名称
+    var fName = el('div', 'pvfield')
+    fName.appendChild(el('span', 'pvlabel', '名称'))
+    var nameRow = el('div', 'pvinputrow')
+    var nameInput = el('input', 'pvinput')
+    nameInput.type = 'text'
+    nameInput.spellcheck = false
+    nameInput.placeholder = '留空用地址的 host'
+    nameInput.setAttribute('aria-label', '提供方名称')
+    nameInput.value = d.name
+    nameInput.oninput = function () { d.name = nameInput.value; pvSyncTitle() }
+    nameRow.appendChild(nameInput)
+    fName.appendChild(nameRow)
+    card.appendChild(fName)
+
+    // Base URL
+    var fUrl = el('div', 'pvfield')
+    fUrl.appendChild(el('span', 'pvlabel', '接口地址（Base URL）'))
+    var urlRow = el('div', 'pvinputrow')
+    var urlInput = el('input', 'pvinput')
+    urlInput.type = 'text'
+    urlInput.spellcheck = false
+    urlInput.placeholder = 'OpenAI 兼容地址（通常以 /v1 结尾）'
+    urlInput.setAttribute('aria-label', '接口地址 Base URL')
+    urlInput.value = d.baseUrl
+    urlInput.oninput = function () { d.baseUrl = urlInput.value }
+    urlRow.appendChild(urlInput)
+    fUrl.appendChild(urlRow)
+    card.appendChild(fUrl)
+
+    // 接口格式：**只读事实**（不是下拉）——传输层目前只有 OpenAI 兼容一种。
+    // 参考图里这里是一个「Anthropic Messages」下拉；daluo 没有那套协议，摆一个选了不生效的下拉
+    // 就是假入口（本仓当天的红线）。所以如实写成事实行 + 一句说明，等真加了第二种格式再换成下拉。
+    var fFmt = el('div', 'pvfield')
+    fFmt.appendChild(el('span', 'pvlabel', '接口格式'))
+    var fmt = el('div', 'pvreadonly', 'OpenAI 兼容（chat/completions）')
+    fmt.title = '传输层目前只实现了这一种。Anthropic Messages（/v1/messages）等格式还没做——所以这里不给可选项'
+    fFmt.appendChild(fmt)
+    fFmt.appendChild(el('div', 'fnote', '只实现了一种格式，所以这里是一个事实而不是选项：Anthropic Messages 等还没做（见 TODO）。'))
+    card.appendChild(fFmt)
+
+    // API 密钥（眼睛只切换**你输入的那串**的可见性）
+    var fKey = el('div', 'pvfield')
+    fKey.appendChild(el('span', 'pvlabel', 'API 密钥'))
+    var keyRow = el('div', 'pvinputrow')
+    var keyInput = el('input', 'pvinput')
+    keyInput.type = 'password'
+    keyInput.spellcheck = false
+    keyInput.autocomplete = 'off'
+    keyInput.setAttribute('aria-label', 'API 密钥')
+    keyInput.value = d.apiKey
+    keyInput.placeholder = d.apiKeySet ? ('已配置（尾四位 ' + (d.apiKeyHint || '????') + '）——留空不改动') : '还没配'
+    keyInput.oninput = function () { d.apiKey = keyInput.value }
+    keyRow.appendChild(keyInput)
+    var eye = pvIcon('显示 / 隐藏这串密钥（只作用于你刚输入的内容）',
+      '<path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+      function () {
+        keyInput.type = keyInput.type === 'password' ? 'text' : 'password'
+      })
+    keyRow.appendChild(eye)
+    fKey.appendChild(keyRow)
+    fKey.appendChild(el('div', 'fnote', d.apiKeySet ? '已配置（尾四位 ' + (d.apiKeyHint || '????') + '）——留空就是不改动' : '还没配密钥'))
+    card.appendChild(fKey)
+
+    // 模型列表
+    var mhead = el('div', 'pvmodelshead')
+    mhead.appendChild(el('span', 'pvlabel', '模型列表'))
+    var addModel = el('button', 'btn', '＋ 添加模型')
+    addModel.type = 'button'
+    addModel.onclick = function () {
+      d.models.push({ name: '', contextWindowTokens: '', enabled: true })
+      pvEditModelAt = d.models.length - 1
+      renderProviderDetail()
+    }
+    mhead.appendChild(addModel)
+    card.appendChild(mhead)
+
+    var listBox = el('div', 'pvmodel')
+    if (d.models.length === 0) listBox.appendChild(el('div', 'pvmempty', '还没有模型——点「＋ 添加模型」手抄一个（本地端点常常没有 /models 目录）'))
+    d.models.forEach(function (m, i) {
+      listBox.appendChild(pvModelRow(m, i))
     })
+    card.appendChild(listBox)
+
+    // 底部动作
+    var foot = el('div', 'pvcardfoot')
+    var test = el('button', 'btn', '测试连接')
+    test.type = 'button'
+    test.onclick = function () { pvTest(pvDraft.id, test) }
+    foot.appendChild(test)
+    if (d.id !== undefined) {
+      var isActive = providerState !== null && providerState.activeProviderId === d.id
+      var act = el('button', 'btn', isActive ? '当前在用' : '设为当前')
+      act.type = 'button'
+      act.disabled = isActive
+      act.onclick = function () { pvPost({ op: 'activate', id: d.id }, '已切到「' + d.name + '」') }
+      foot.appendChild(act)
+      var del = el('button', 'btn', '删除')
+      del.type = 'button'
+      del.onclick = function () {
+        if (del.getAttribute('data-armed') !== '1') { del.setAttribute('data-armed', '1'); del.textContent = '确认删除？'; return }
+        pvPost({ op: 'remove', id: d.id }, '已删除「' + d.name + '」')
+      }
+      foot.appendChild(del)
+    }
+    var save = el('button', 'btn', '保存')
+    save.type = 'button'
+    save.onclick = function () { pvSave() }
+    foot.appendChild(save)
+    var cancel = el('button', 'btn', '取消')
+    cancel.type = 'button'
+    cancel.onclick = function () { pvSelect(pvSelectedId) }
+    foot.appendChild(cancel)
+    foot.appendChild(el('span', 'pvfootnote', '保存后立刻生效：下一轮就用新连接，在跑的那一轮不打断'))
+    card.appendChild(foot)
+
+    // 测试结果（挂在卡片底部；行内小字）
+    var res = el('div', 'fnote')
+    res.id = 'pv-testresult'
+    card.appendChild(res)
+
+    box.appendChild(card)
   }
+
+  /** 名字/启用态变了要同步左栏那行与卡片标题（不整卡重画——重画会把正在打字的输入框焦点弄丢）。 */
+  function pvSyncTitle() {
+    var title = $('pv-detail').querySelector('.pvcardname')
+    if (title !== null) title.textContent = pvDraft.name || '新提供方'
+    renderProviderList(providerState || { providers: [] })
+  }
+
+  /** 模型列表的一行（内联编辑：点铅笔就地变成两个输入框）。 */
+  function pvModelRow(m, i) {
+    var editing = pvEditModelAt === i
+    var row = el('div', 'pvmodelrow')
+    if (editing) {
+      var nameIn = el('input', 'pvinput')
+      nameIn.type = 'text'
+      nameIn.spellcheck = false
+      nameIn.placeholder = '模型名（如 deepseek-v4-flash）'
+      nameIn.setAttribute('aria-label', '模型名')
+      nameIn.value = m.name
+      nameIn.oninput = function () { m.name = nameIn.value }
+      row.appendChild(nameIn)
+      var winIn = el('input', 'pvinput')
+      winIn.type = 'text'
+      winIn.inputMode = 'numeric'
+      winIn.style.flex = '0 0 120px'
+      winIn.placeholder = '窗口 token'
+      winIn.setAttribute('aria-label', '上下文窗口（token）')
+      winIn.value = m.contextWindowTokens || ''
+      winIn.oninput = function () { m.contextWindowTokens = winIn.value }
+      row.appendChild(winIn)
+      row.appendChild(pvIcon('保存这一行', '<path d="M3.4 8.6l3 3 6.2-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+        if (m.name.trim() === '') { note('模型名不能为空'); return }
+        m.name = m.name.trim()
+        pvEditModelAt = -1
+        renderProviderDetail()
+      }))
+      row.appendChild(pvIcon('取消这一行', '<path d="M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>', function () {
+        pvEditModelAt = -1
+        renderProviderDetail()
+      }))
+      return row
+    }
+    row.appendChild(el('span', 'pvmname', m.name || '（未命名）'))
+    var badge = windowBadge(m.contextWindowTokens)
+    if (badge !== '') {
+      var b = el('span', 'pvbadge', badge)
+      b.title = '声明的上下文窗口：' + m.contextWindowTokens + ' token（会话用这个模型时按它算压缩阈值）'
+      row.appendChild(b)
+    } else {
+      row.appendChild(el('span', 'pvbadge', '窗口未声明'))
+    }
+    if (m.enabled === false) row.setAttribute('data-off', '1')
+    var acts = el('div', 'pvmodelacts')
+    acts.appendChild(pvIcon('上移（选择器里的顺序）', '<path d="M8 12.6V3.8M4.4 7.4L8 3.8l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+      if (i === 0) return
+      var t = pvDraft.models[i - 1]
+      pvDraft.models[i - 1] = m
+      pvDraft.models[i] = t
+      if (pvEditModelAt === i) pvEditModelAt = i - 1
+      renderProviderDetail()
+    }))
+    acts.appendChild(pvIcon('下移', '<path d="M8 3.4v8.8M4.4 8.6L8 12.2l3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+      if (i >= pvDraft.models.length - 1) return
+      var t = pvDraft.models[i + 1]
+      pvDraft.models[i + 1] = m
+      pvDraft.models[i] = t
+      if (pvEditModelAt === i) pvEditModelAt = i + 1
+      renderProviderDetail()
+    }))
+    acts.appendChild(pvIcon('编辑', '<path d="M11.2 2.8l2 2-7 7-2.6.6.6-2.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>', function () {
+      pvEditModelAt = i
+      renderProviderDetail()
+    }))
+    acts.appendChild(pvIcon('删除', '<path d="M3.6 5.2h8.8M6.4 5.2V3.8h3.2v1.4M5 5.2l.6 7.4h4.8l.6-7.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>', function () {
+      pvDraft.models.splice(i, 1)
+      if (pvEditModelAt === i) pvEditModelAt = -1
+      renderProviderDetail()
+    }))
+    row.appendChild(acts)
+    row.appendChild(pvSwitch(m.enabled !== false, '这个模型进不进选择器', function () {
+      m.enabled = m.enabled === false
+      renderProviderDetail()
+    }))
+    return row
+  }
+
+  /** 选中一条（或 null = 新增态）并重画两栏。 */
+  function pvSelect(id) {
+    pvSelectedId = id
+    pvEditModelAt = -1
+    if (id === null) {
+      pvDraft = pvBlankDraft()
+    } else {
+      var p = ((providerState && providerState.providers) || []).find(function (x) { return x.id === id })
+      pvDraft = p === undefined ? pvBlankDraft() : pvDraftOf(p)
+      if (p === undefined) pvSelectedId = null
+    }
+    renderProviderList(providerState || { providers: [] })
+    renderProviderDetail()
+  }
+
   /** 读列表 + 摆事实：当前进程在用哪条、当前连接从哪来（env / 项目 .env / 列表）。 */
   function loadProviderForm() {
     return fetch('/provider').then(function (r) { return r.json() }).then(function (j) {
       providerState = j
       $('pv-running').textContent = (j.runningBaseUrl || '?') + ' · ' + (j.runningModel || '?')
-      renderProviderList(j)
       var env = j.envOverride || []
       var src = env.length > 0
-        ? '当前连接来自**环境变量**（' + env.join('、') + '）⇒ 网页改动对这几项无效（去掉 env 或改 env 才生效）'
+        ? '当前连接来自环境变量（' + env.join('、') + '）⇒ 网页改动对这几项无效'
         : (j.providers || []).length === 0
-          ? (j.projectDotenv === true ? '当前连接来自**项目 .env**（用户配置是空的）——在这里存一条提供方，就会盖过它' : '还没有提供方，当前连接来自启动参数或别处')
+          ? (j.projectDotenv === true ? '当前连接来自项目 .env（用户配置是空的）——在这里存一条提供方，就会盖过它' : '还没有提供方，当前连接来自启动参数或别处')
           : '当前用列表里标着「当前」的那条'
-      $('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'
-      if (editingId !== null) {
-        var cur = (j.providers || []).find(function (p) { return p.id === editingId })
-        if (cur === undefined) { editingId = null; pvFillInputs(null) } // 编辑中被删掉了：回到新增态
-        else pvFillInputs(cur)
-      }
+      $('pv-note').textContent = src + '。优先级：环境变量 > 当前提供方 > 项目 .env；密钥只写不读（只显示配没配 + 尾四位）。'
+      // 选中态：没选就选当前那条（用户打开这一页十有八九是要看它）；列表空了就进新增态
+      var 有当前 = (j.providers || []).some(function (p) { return p.id === pvSelectedId })
+      var 新增中 = pvDraft !== null && pvDraft.id === undefined
+      if (!有当前 && !新增中) pvSelect((j.providers || []).length > 0 ? (j.activeProviderId || j.providers[0].id) : null)
+      else { renderProviderList(j); if (pvDraft !== null && pvDraft.id !== undefined) pvSelect(pvDraft.id) }
+      loadModelPage() // 清单变了，选择器的可选集也跟着变
     }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
   }
   function pvPost(body, okText) {
-    fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    return fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
       .then(function (res) {
-        if (res.status !== 200) return note('没存上：' + (res.j.error || res.status))
-        editingId = null
-        pvFillInputs(null)
-        loadProviderForm() // 保存会热替换连接：重读一次，让「当前进程在用」跟着更新
-        note(okText + '（立刻生效：下一轮就用新连接）')
+        if (res.status !== 200) { note('没存上：' + (res.j.error || res.status)); return false }
+        return loadProviderForm().then(function () { note(okText + '（立刻生效：下一轮就用新连接）'); return true })
       })
-      .catch(function (e) { note('没存上：' + e) })
+      .catch(function (e) { note('没存上：' + e); return false })
   }
-  /** 测连通：列表行测那一条（带 id），表单测当前输入（密钥留空 = 用存着的那把）。 */
-  function pvTest(id) {
-    var body = id === undefined ? { baseUrl: $('pv-baseurl').value.trim() } : { id: id }
-    if (id === undefined) {
-      if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value
-      if (body.baseUrl === '') return note('先填接口地址再测')
+  /** 保存草稿：整条发上去（模型清单**整表替换**——增删改排序开关最终都是这一件事）。 */
+  function pvSave() {
+    if (pvDraft === null) return
+    var body = {
+      name: (pvDraft.name || '').trim(),
+      baseUrl: (pvDraft.baseUrl || '').trim(),
+      enabled: pvDraft.enabled !== false,
+      models: pvDraft.models.map(function (m) {
+        return {
+          name: m.name,
+          ...(m.contextWindowTokens !== '' ? { contextWindowTokens: String(m.contextWindowTokens) } : {}),
+          ...(m.enabled === false ? { enabled: false } : {}),
+        }
+      }),
     }
+    if (body.baseUrl === '') return note('接口地址必填')
+    if (pvDraft.id !== undefined) body.id = pvDraft.id
+    if (pvDraft.apiKey !== '') body.apiKey = pvDraft.apiKey // 留空 = 不动（不把密钥抹了）
+    body.model = pvDraft.model || ''
+    // 提供方级窗口仍照旧发（草稿里没编辑它，但服务端要求「给了才动」的形状一致）
+    if (pvDraft.contextWindowTokens !== undefined) body.contextWindowTokens = pvDraft.contextWindowTokens
+    pvPost(body, pvDraft.id !== undefined ? '提供方已更新' : '提供方已保存')
+  }
+  /** 测连通：真打一次 /models。状态点跟着这次结果走（没测过就是灰的——不假装知道）。 */
+  function pvTest(id, btn) {
     var out = $('pv-testresult')
-    out.textContent = '测试中…'
-    out.setAttribute('data-state', 'running')
+    var 目标 = id
+    if (目标 === undefined) {
+      if ((pvDraft.baseUrl || '').trim() === '') { note('先填接口地址再测'); return }
+      目标 = undefined
+    }
+    if (id !== undefined && id !== null) {
+      pvStatus[id] = 'running'
+      renderProviderList(providerState || { providers: [] })
+    }
+    if (out !== null) { out.textContent = '测试中…'; out.setAttribute('data-state', 'running') }
+    if (btn !== undefined) btn.disabled = true
+    var body = id === undefined || id === null
+      ? { baseUrl: (pvDraft.baseUrl || '').trim(), ...(pvDraft.apiKey !== '' ? { apiKey: pvDraft.apiKey } : {}) }
+      : { id: id }
     fetch('/provider/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
       .then(function (res) {
-        if (res.status !== 200) {
-          out.setAttribute('data-state', 'fail')
-          return out.textContent = '测不了：' + (res.j.error || res.status)
-        }
-        out.setAttribute('data-state', res.j.ok === true ? 'ok' : 'fail')
-        out.textContent = res.j.ok === true
-          ? '通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'
-          : '不通：' + (res.j.error || '未知错误') + '（' + res.j.ms + 'ms）'
+        if (btn !== undefined) btn.disabled = false
+        var ok = res.status === 200 && res.j.ok === true
+        if (id !== undefined && id !== null) { pvStatus[id] = ok ? 'ok' : 'fail'; renderProviderList(providerState || { providers: [] }) }
+        var text = res.status !== 200
+          ? '测不了：' + (res.j.error || res.status)
+          : ok
+            ? '通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'
+            : '不通：' + (res.j.error || '未知错误') + '（' + res.j.ms + 'ms）'
+        var out2 = $('pv-testresult')
+        if (out2 !== null) { out2.textContent = text; out2.setAttribute('data-state', ok ? 'ok' : 'fail') }
+        note(ok ? '测试通：' + (res.j.baseUrl || '') : '测试不通：' + (res.j.error || ''))
       })
-      .catch(function (e) { out.setAttribute('data-state', 'fail'); out.textContent = '测不了：' + e })
+      .catch(function (e) {
+        if (btn !== undefined) btn.disabled = false
+        var out3 = $('pv-testresult')
+        if (out3 !== null) { out3.textContent = '测不了：' + e; out3.setAttribute('data-state', 'fail') }
+      })
   }
-  $('pv-test').onclick = function () { pvTest(undefined) }
-  $('pv-cancel').onclick = function () { editingId = null; pvFillInputs(null) }
-  $('pv-save').onclick = function () {
-    var body = {
-      name: $('pv-name').value.trim(),
-      baseUrl: $('pv-baseurl').value.trim(),
-      model: $('pv-model').value.trim(),
-      contextWindowTokens: $('pv-window').value.trim(),
-    }
-    if (editingId !== null) body.id = editingId
-    if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value // 留空 = 不动（不把密钥抹了）
-    pvPost(body, editingId !== null ? '提供方已更新' : '提供方已保存')
+  $('pv-add').onclick = function () { pvSelect(null) }
+  $('pv-refresh').onclick = function () {
+    pvStatus = {} // 刷新 = 重读事实：上次那些测试结论不该跟着留（它们是对旧配置测的）
+    loadProviderForm()
   }
   /** 新会话默认模型：写 settings 的 'models.default'（走现成的 POST /settings，不另开端点）。 */
   $('set-model-save').onclick = function () {
@@ -4852,23 +5820,38 @@ export const UI_JS = `(function () {
           (j.failure ? '——provider 目录取不到：' + j.failure : '')
       }).catch(function () { $('set-model-catalog').textContent = '取不到模型目录' })
   }
+  /**
+   * 打开设置面板并停在某一页（底部「设置」与顶部动作行的「插件」走**同一条路**——两处各写一份必然漂）。
+   * 打开时现问两份数据：插件行（插件可能刚被改过配置，缓存只会给出过时界面）与模型页的字段。
+   */
+  function openSettings(name) {
+    closePicker() // 两个浮层不同时开
+    $('settings-panel').hidden = false
+    // 上次那枚回执不带进这一次（它说的是上一次的操作——留着会被读成「刚才那次也成了」）
+    $('setnote').hidden = true
+    if (setNoteTimer !== null) { clearTimeout(setNoteTimer); setNoteTimer = null }
+    showSetPage(name)
+    loadPluginRows() // spec/plugin-ui.md：打开时现问（缓存只会给出过时界面）
+    loadModelPage()
+    loadProviderForm()
+  }
   $('settings').onclick = function (e) {
     e.stopPropagation()
-    closePicker() // 两个浮层不同时开
-    $('settings-panel').hidden = !$('settings-panel').hidden
-    if (!$('settings-panel').hidden) {
-      showSetPage(setPage)
-      loadPluginRows() // spec/plugin-ui.md：打开时现问（缓存只会给出过时界面）
-      loadModelPage()
-      loadProviderForm()
-    }
+    if (!$('settings-panel').hidden) { $('settings-panel').hidden = true; return }
+    openSettings(setPage)
   }
   $('settings-close').onclick = function () { $('settings-panel').hidden = true }
   // 遮罩点击收起（面板自己 stopPropagation 由上面的 mask 承担；这里兜 Esc 之外的点外行为）
   document.addEventListener('click', function (e) {
     if ($('settings-panel').hidden) return
     var t = e.target
+    // **\`isConnected\` 那道判断是承重的**（2026-09-19 活体抓到的真 bug，第二次栽在同一类上）：
+    // 有些点击会**就地重画自己的容器**（左栏选提供方、模型行的编辑/删除/开关都走整卡重画），
+    // 于是事件冒到这里时被点的那个节点**已经从 DOM 上摘下来了** —— 游离节点当然不在面板里，
+    // \`contains(t)\` 返回 false，面板当场被当成「点了外面」关掉（用户看到的是「点一下就没了」）。
+    // 判定改成：**它是不是「本来就在面板里」**（\`t.isConnected === false\` ⇒ 是刚才被重画摘掉的）。
     if (t === $('settings') || (t instanceof Node && $('settings-panel').contains(t))) return
+    if (t instanceof Node && !t.isConnected) return
     $('settings-panel').hidden = true
   })
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('settings-panel').hidden) $('settings-panel').hidden = true })
@@ -4882,6 +5865,7 @@ export const UI_JS = `(function () {
     }
   }
   segClick('set-theme', 'theme')
+  segClick('set-scale', 'scale') // 界面缩放（决策 62；自动档按窗口算，其余钉死）
   segClick('set-busy', 'sendWhileBusy')
   segClick('set-process', 'processDisplay')
   segClick('set-goal', 'goalMode') // 目标模式（缺省关；开了才有「目标」这一步）
@@ -5101,8 +6085,9 @@ export const UI_JS = `(function () {
         b.onclick = function () { box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false'); openExternal({ target: 'app', app: name }) }
         box.appendChild(b)
       })
-      // 落点走纯函数（相对**定位祖先**；第一版用视口坐标，菜单整块跑到屏幕外）
-      var off = menuOffset($('openwith').getBoundingClientRect(), $('openwith').parentNode.getBoundingClientRect(), 200)
+      // 落点走纯函数（相对**定位祖先**；第一版用视口坐标，菜单整块跑到屏幕外）。
+      // 两个 rect 都先除回布局空间（决策 62）：menuOffset 的偏移量会直接写进 style。
+      var off = menuOffset(toLayoutRect($('openwith').getBoundingClientRect()), toLayoutRect($('openwith').parentNode.getBoundingClientRect()), 200)
       box.style.left = off.left + 'px'
       box.style.top = off.top + 'px'
       box.hidden = false
@@ -5125,7 +6110,8 @@ export const UI_JS = `(function () {
     var meta = { name: current, title: titleOf[current], archived: row !== null && row.querySelector('.badge-archived') !== null }
     box.textContent = ''
     sessionMenuButtons(meta, renameTitle).forEach(function (b) { box.appendChild(b) })
-    var off = menuOffset($('more').getBoundingClientRect(), $('more').parentNode.getBoundingClientRect(), 200)
+    // 同上：偏移量写进 style ⇒ 输入先除回布局空间
+    var off = menuOffset(toLayoutRect($('more').getBoundingClientRect()), toLayoutRect($('more').parentNode.getBoundingClientRect()), 200)
     box.style.left = off.left + 'px'
     box.style.top = off.top + 'px'
     box.hidden = false
@@ -5210,7 +6196,8 @@ export const UI_JS = `(function () {
     if (!box.hidden) { box.hidden = true; accessOpen = false; renderAccess(); return }
     if (current === null) { note('先选一个会话再切权限档（档位是会话级的）'); return }
     renderAccessMenu()
-    var off = menuOffsetUp($('accesschip').getBoundingClientRect(), window.innerHeight, 208)
+    // 这个菜单是 position:fixed 且向上开：按钮矩形与**视口高**都得在布局空间（决策 62）
+    var off = menuOffsetUp(toLayoutRect($('accesschip').getBoundingClientRect()), layoutViewport().h, 208)
     box.style.left = off.left + 'px'
     box.style.bottom = off.bottom + 'px'
     box.style.top = 'auto'
@@ -5366,12 +6353,23 @@ export const UI_JS = `(function () {
   /**
    * 推理文本 → 折叠态那一行摘要：**空白归一 + 取尾部**（dsh 的 '.summary[data-follow-end]' 同义——
    * 想看到的是"最后想到哪"，不是开头）。超长从**前面**截，保留末尾。
+   *
+   * **起点对齐到词边界**（2026-09-19 用户实测：那行读起来像坏字）：按字符数硬切会切在词中间——
+   * 英文里 here. 被切成 ere.，于是「省略了开头」的信号被读成「这段文字坏了」。往前最多回退 16 字
+   * 找最近的空白，切在它**之后**（= 词首）。中文没有空格 ⇒ 退到上限就照旧按字硬切，
+   * 那本来就是中文的正常形态，不是残缺。
+   * （这段注释在 UI_JS 模板字面量里：**别写反引号**，会把模板提前闭合——仓里栽过多次，闸是 check:templates）
    */
   function shortTail(text, max) {
     var limit = typeof max === 'number' ? max : 60
     var one = String(text || '').replace(/\\s+/g, ' ').trim()
     if (one.length <= limit) return one
-    return '…' + one.slice(one.length - limit)
+    var cut = one.length - limit
+    var start = cut
+    for (var i = 1; i <= 16 && cut - i > 0; i++) {
+      if (/\\s/.test(one.charAt(cut - i))) { start = cut - i + 1; break }
+    }
+    return '…' + one.slice(start)
   }
   /* think-core:end */
 
@@ -5597,7 +6595,13 @@ export const UI_JS = `(function () {
     wsChip.title = '切换工作区'
     wsChip.onclick = function () { toggleWorkspaceMenu() }
     chips.appendChild(wsChip)
-    var mdChip = el('button', 'chip', ($('model').value || '模型') + ' ▾')
+    // 模型芯片读的是**选中那条 \`option\` 上的模型名**（不是 \`.value\`）——\`value\` 现在是
+    // 「提供方 + 模型」的唯一键（跨组重名也能区分，见 \`loadModels\` 的注释），直接显示它是给用户看脏东西
+    // 模型芯片显示**当前模型名**（ 由 loadModels 的 paintModelSeat 维护，不靠 DOM 反解）
+    var mdChip = el('button', 'chip', (currentModelName || '模型') + ' ▾')
+    // 目录是**异步**加载的：芯片画好那一刻下拉可能还空着（于是只显示「模型」），
+    // 而英雄区**不会**因为目录回来而重画 ⇒ \`loadModels\` 回来后按 id 把它补上。
+    mdChip.id = 'hero-model-chip'
     mdChip.title = '切换本会话的模型'
     mdChip.onclick = function () { $('model').focus() }
     chips.appendChild(mdChip)
@@ -5932,14 +6936,17 @@ export const UI_JS = `(function () {
     var rail = railWidthNow()
     var 存的宽 = 0
     try { 存的宽 = parseInt(localStorage.getItem('daluo.dockW') || '', 10) || 0 } catch (e) { /* 隐私模式 */ }
-    var pres = dockPresentation(window.innerWidth, rail, 存的宽)
+    // 形态按**布局空间的窗口宽**判：缩放后能放东西的宽度是 innerWidth/缩放（决策 62）——
+    // 拿 innerWidth 直接判会在缩放 150% 的窗口上当成没缩放，把两列硬塞进只有 2/3 的地方。
+    var pres = dockPresentation(layoutViewport().w, rail, 存的宽)
     var 装不下两个 = pres.mode === 'fullscreen'
     var full = dockFull || 装不下两个
     $('rightdock').className = full ? 'rightdock full' : 'rightdock'
     if (full) {
       // 减的是**当前左栏宽**（--rail-w：展开 280 / 收起 56）——写死 56 的那版在左栏展开时必然溢出整行，
       // 对话列被挤到 0 宽、它的内容（composer 最小宽 680px）直接画到右栏上（用户实测的截图）。
-      document.documentElement.style.setProperty('--dock-w', 'calc(100vw - var(--rail-w, 280px))')
+      // 视口宽走 --ui-vw（= 100vw ÷ 缩放）：裸 100vw 会被 zoom 再乘一次 ⇒ 溢出（决策 62 的实测 ①）。
+      document.documentElement.style.setProperty('--dock-w', 'calc(var(--ui-vw) - var(--rail-w, 280px))')
     } else {
       applyDockWidth(pres.width)
     }
@@ -5974,9 +6981,10 @@ export const UI_JS = `(function () {
     var box = $('dockmenu')
     if (!box.hidden) { box.hidden = true; $('dock-add').setAttribute('aria-expanded', 'false'); return }
     renderDockMenu()
-    var btn = $('dock-add').getBoundingClientRect()
+    // 菜单是 fixed：按钮矩形与视口宽都要在布局空间（决策 62）
+    var btn = toLayoutRect($('dock-add').getBoundingClientRect())
     box.style.width = '180px'
-    var pos = dockMenuPos(btn, 180, window.innerWidth)
+    var pos = dockMenuPos(btn, 180, layoutViewport().w)
     box.style.left = pos.left + 'px'
     box.style.top = pos.top + 'px'
     box.hidden = false
@@ -6028,6 +7036,8 @@ export const UI_JS = `(function () {
    * ——记录里没有归属那一栏，不假装有（本机单用户单工作区下差别很小）。
    */
   var taskTimer = null
+  /** 最近一次 /tasks 的结果（底部段与菜单共用一份；轮询判定要读它，不能只看菜单开没开）。 */
+  var lastTasks = []
   function loadTasks() {
     return fetch('/tasks').then(function (r) { return r.json() }).then(function (j) {
       renderTasks((j && j.tasks) || [])
@@ -6035,12 +7045,16 @@ export const UI_JS = `(function () {
     }).catch(function () { renderTasks([]); return [] })
   }
   function renderTasks(tasks) {
+    lastTasks = tasks
     var box = $('taskmenu')
     var btn = $('tasks')
     box.textContent = ''
     btn.hidden = tasks.length === 0
     btn.textContent = '任务 ' + tasks.length
     btn.title = '后台任务（这个服务进程里的 ' + tasks.length + ' 个）'
+    // 侧栏底部那段是**同一份数据的第二处画法**（决策 63）——一处空转两处都空，一起画。
+    renderTaskSection(tasks)
+    syncTaskPoll()
     if (tasks.length === 0) return
     tasks.forEach(function (task) {
       var row = el('div', 'taskrow')
@@ -6066,17 +7080,43 @@ export const UI_JS = `(function () {
       box.appendChild(row)
     })
   }
+  /**
+   * 侧栏底部的任务段（spec/web-ui.md 决策 63，对齐参考图的「任务」段）。
+   * 行比菜单里**收一档**：只给「命令 + 状态·时长」——展开输出、停止这些动作用户去会话头那颗钮里做，
+   * 底部这段是「一眼看见有没有在跑」，不是把整个面板搬过来（重复两套完整的行操作必然漂）。
+   */
+  function renderTaskSection(tasks) {
+    var box = $('tasklist')
+    box.textContent = ''
+    $('task-head-count').textContent = tasks.length === 0 ? '' : String(tasks.length)
+    if (tasks.length === 0) { box.appendChild(el('div', 'taskEmpty', '还没有任务')); return }
+    tasks.forEach(function (task) {
+      var row = el('div', 'taskrow')
+      row.setAttribute('data-state', String(task.status))
+      row.appendChild(el('span', 'tcmd', String(task.command || task.taskId)))
+      row.appendChild(el('span', 'tmeta', taskStatusLabel(task.status) + ' · ' + taskElapsed(task.startedAt, Date.now())))
+      box.appendChild(row)
+    })
+  }
+  /**
+   * 轮询只在**有人看的时候**转：菜单开着，或底部段里还有在跑的任务。
+   * 为什么把两处并成一条判定：先前只有「菜单开着」一个条件——现在底部段常驻，跑完不停会一直每 3 秒空转。
+   */
+  function syncTaskPoll() {
+    var 需要 = !$('taskmenu').hidden || lastTasks.some(function (t) { return t.status === 'running' })
+    if (需要 && taskTimer === null) taskTimer = setInterval(function () { loadTasks() }, 3000)
+    if (!需要) stopTaskPoll()
+  }
   function openTaskMenu() {
     var box = $('taskmenu')
-    if (!box.hidden) { box.hidden = true; $('tasks').setAttribute('aria-expanded', 'false'); stopTaskPoll(); return }
-    var rect = $('tasks').getBoundingClientRect()
+    if (!box.hidden) { box.hidden = true; $('tasks').setAttribute('aria-expanded', 'false'); syncTaskPoll(); return }
+    // 菜单是 fixed：落点写进 style ⇒ 矩形先除回布局空间（决策 62）
+    var rect = toLayoutRect($('tasks').getBoundingClientRect())
     box.style.left = Math.max(8, Math.round(rect.left)) + 'px'
     box.style.top = Math.round(rect.bottom + 6) + 'px'
     box.hidden = false
     $('tasks').setAttribute('aria-expanded', 'true')
-    loadTasks()
-    stopTaskPoll()
-    taskTimer = setInterval(function () { loadTasks() }, 3000) // 开着的时候自更新（状态会变）
+    loadTasks() // 画完会经 syncTaskPoll 开轮询（菜单开着就是要看）
   }
   /** 防抖 800ms：一回合里 tool 事件成串来，刷一次就够（与变更探针同一条节奏）。 */
   var taskRefreshTimer = null
@@ -6347,9 +7387,11 @@ export const UI_JS = `(function () {
       var cs = getComputedStyle(out)
       var 字号 = parseFloat(cs.fontSize) || 12
       var 行高 = parseFloat(cs.lineHeight) || 20
+      // 格坐标：指针是**缩放后**的坐标，而字号/行高/scrollTop 是布局空间的 ⇒ 差值先除回来（决策 62），
+      // 否则 150% 下点第 3 格会被算成第 4 格（列号差 1.5 倍，htop 里就是点错标签）。
       return {
-        col: Math.floor((e.clientX - r.left - 8) / (字号 * 0.6)) + 1,
-        row: Math.floor((e.clientY - r.top - 6 + out.scrollTop) / 行高) + 1,
+        col: Math.floor((toLayoutPx(e.clientX - r.left) - 8) / (字号 * 0.6)) + 1,
+        row: Math.floor((toLayoutPx(e.clientY - r.top) - 6 + out.scrollTop) / 行高) + 1,
         修饰: { shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey },
       }
     }
@@ -7793,8 +8835,11 @@ export const UI_JS = `(function () {
       bar.setAttribute('data-dragging', '1')
       try { bar.setPointerCapture(e.pointerId) } catch (err) { /* 老引擎没有指针捕获：用 window 事件兜底 */ }
       拖 = function (ev) {
-        // 面板在右边：想要的宽度 = 窗口右缘 - 指针位置
-        applyDockWidth(clampDockWidth(window.innerWidth - ev.clientX, window.innerWidth, railWidthNow()))
+        // 面板在右边：想要的宽度 = 窗口右缘 - 指针位置。
+        // 两个数都得先在**布局空间**里（window.innerWidth 是布局的，ev.clientX 是缩放后的 ⇒ 过 toLayoutPx）——
+        // 不换算的话 150% 下拖到指针处会差 1.5 倍（面板宽度瞬间跳一截）。
+        var vw = layoutViewport().w
+        applyDockWidth(clampDockWidth(vw - toLayoutPx(ev.clientX), vw, railWidthNow()))
       }
       拖(e)
     }
@@ -7803,18 +8848,21 @@ export const UI_JS = `(function () {
       if (拖 === null) return
       拖 = null
       bar.removeAttribute('data-dragging')
-      var px = getComputedStyle($('rightdock')).width
-      try { localStorage.setItem('daluo.dockW', String(parseInt(px, 10) || '')) } catch (e) { /* 隐私模式等：记不住就算了 */ }
+      // 记的是**布局空间**的宽度（offsetWidth），不是 computed style：宽度要跟 --dock-w 同一套坐标。
+      var px = $('rightdock').offsetWidth
+      try { localStorage.setItem('daluo.dockW', String(px)) } catch (e) { /* 隐私模式等：记不住就算了 */ }
       applyDockLayout() // 拖完按新宽度重算形态（窗口很窄时可能正好翻到占满）
     }
     bar.onpointerup = 停
     bar.onpointercancel = 停
     // 键盘也能调（可访问性：拖拽不是唯一入口）
     bar.onkeydown = function (e) {
-      var cur = clampDockWidth($('rightdock').getBoundingClientRect().width, window.innerWidth, railWidthNow())
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.preventDefault()
-      var 下一档 = clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), window.innerWidth, railWidthNow())
+      // 当前宽度与步长都在布局空间（offsetWidth 是缩放前的；gBCR 会带缩放）
+      var vw = layoutViewport().w
+      var cur = clampDockWidth($('rightdock').offsetWidth, vw, railWidthNow())
+      var 下一档 = clampDockWidth(cur + (e.key === 'ArrowLeft' ? 32 : -32), vw, railWidthNow())
       applyDockWidth(下一档)
       try { localStorage.setItem('daluo.dockW', String(下一档)) } catch (err) { /* 同上 */ }
     }
@@ -7861,6 +8909,8 @@ export const UI_JS = `(function () {
     $('ws-search').setAttribute('aria-label', open ? '收起搜索' : '搜索会话')
     if (open) $('filter').focus()
   }
+  /** 会话搜索的唯一入口（顶部动作行 Ctrl+K 与段头那枚放大镜都走它——同一个动作只有一处状态）。 */
+  function openSessionSearch() { setWsSearchOpen(true) }
   $('ws-search').onclick = function () {
     setWsSearchOpen(!$('sessions-head').classList.contains('open'))
   }
@@ -7884,8 +8934,10 @@ export const UI_JS = `(function () {
   }
   setupDockResize()
   try {
-    // 窗口变小/浏览器放大 ⇒ 视口变窄：重算形态（否则整行溢出、对话列被挤到 0——用户实测的截图）
-    window.addEventListener('resize', function () { applyDockLayout() })
+    // 窗口变小/浏览器放大 ⇒ 视口变窄：重算形态（否则整行溢出、对话列被挤到 0——用户实测的截图）。
+    // 缩放也一起重算（自动档跟着窗口走，决策 62），且**必须先于** applyDockLayout：
+    // 形态是按布局空间的窗口宽判的，缩放换了那个宽度就换了。
+    window.addEventListener('resize', function () { applyUiScale(); applyDockLayout() })
   } catch (e) { /* 隐私模式等 */ }
   if (localStorage.getItem('daluo.dock') === '1') setDock(true)
   if (localStorage.getItem('daluo.dockFull') === '1') setDockFull(true)
@@ -7908,10 +8960,40 @@ export const UI_JS = `(function () {
   }
   $('filter').oninput = function () { loadSessions(); scheduleSearch() }
   $('new-session').onclick = newSession
+  /**
+   * 顶部动作列的两个新动作（决策 63）——**都是既有能力的第二个入口**，不新开状态：
+   * · 搜索会话 = 展开段头那颗搜索并聚焦（顶部那行与段头那枚放大镜是同一个动作、同一处状态）；
+   * · 插件 = 打开设置面板并停在插件页（\`openSettings\` 与底部「设置」走同一条路）。
+   */
+  $('nav-search').onclick = function () { openSessionSearch() }
+  // **必须 stopPropagation**：文档上那条「点外面收起设置面板」的监听会把这个点击当成「外面」，
+  // 于是面板刚开就被它关掉（活体验收抓到的：读数「设置面板开着: false」，用户看到的是「点了没反应」）。
+  // 底部那颗 \`#settings\` 早就在做同一件事——这里是同一个坑的第二次。
+  $('nav-plugins').onclick = function (e) { e.stopPropagation(); openSettings('plugins') }
+  /**
+   * 全局快捷键（对齐参考图里提示的 Ctrl+N / Ctrl+K）：只在**没在输入**时抢键——
+   * 输入框/文本域/可编辑区里那些键属于输入法与用户，终端那个 \`<input>\` 也在这道门内（Ctrl+K 要留给 shell）。
+   * 另两道：已被 preventDefault 的不抢（别人先认领了）；设置面板开着时不抢（那时是在改设置）。
+   */
+  document.addEventListener('keydown', function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return
+    var t = e.target
+    if (t instanceof Element && t.closest('input, textarea, select, [contenteditable="true"]') !== null) return
+    if (!$('settings-panel').hidden) return
+    var k = String(e.key || '').toLowerCase()
+    if (k === 'n') { e.preventDefault(); newSession() }
+    else if (k === 'k') { e.preventDefault(); openSessionSearch() }
+  })
   $('collapse').onclick = function () { setCollapsed(document.querySelector('aside').className !== 'collapsed') }
   setCollapsed(localStorage.getItem('daluo.wsCollapsed') === '1')
   $('ask-allow').onclick = function () { answer(true) }
   $('ask-deny').onclick = function () { answer(false) }
+  // 提问模式（kind='question'）：提交按钮 + **Enter 提交**；输入为空时按钮禁用（空答案等于没答）
+  $('ask-send').onclick = function () { answerText() }
+  $('ask-text').oninput = function () { $('ask-send').disabled = ($('ask-text').value || '').trim() === '' }
+  $('ask-text').onkeydown = function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); answerText() }
+  }
   /**
    * 恢复「刚才在看的会话」：刷新/重开页面回到原来那条。
    * 只在**列表里真的有它**时才订（会话可能已被删除/归档）——找不到就停在空态，不报错也不订一个不存在的。
@@ -7941,6 +9023,11 @@ export const UI_JS = `(function () {
 
   if ($('stream').querySelector('.msg') === null) showHero('开始一个会话')
   syncPlaceholder() // 初始提示语按"有没有选中的会话"定（restoreSession 之后调用，见上）
+  // 首屏三件（决策 63）：①当前项目行那枚文件夹字形（与别的根的行同一个字形）；
+  // ②视图页签的选中态与「项目」行显隐；③底部任务段（此前只在会话头那颗钮的菜单里画）。
+  $('ws-glyph').appendChild(dockKindGlyph('files', 14))
+  applyView()
+  loadTasks()
   loadSessions()
   restoreSession()
 })()

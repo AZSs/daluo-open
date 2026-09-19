@@ -105,3 +105,36 @@ export function contextThresholdTokens(budget: ContextBudget): number {
   const effective = Math.max(window - reserve, 0)
   return Math.max(effective - buffer, 0)
 }
+
+/**
+ * 按**会话当前用的那个模型**算这一轮的压缩预算（spec/web-ui.md 决策 64）。
+ *
+ * 链：**模型级窗口 > 提供方级窗口 > 装配时那份**（`fallback`）。声明缺失/非法一律回落到下一级——
+ * 不在这里抛（配置坏一条不该让会话开不起来），也不在这里猜（猜一个窗口正是 2026-09-15 那条裁定否掉的）。
+ *
+ * **为什么抽成独立纯函数**：`server.ts` 的 run 装配处要它，而「按模型取窗口」这件事
+ * 必须能被判据拿真输入跑（真配置 → 真模型名 → 真预算），不能只靠「源码里写了那一行」。
+ */
+export function compactBudgetForModel(
+  provider: { contextWindowTokens?: string; models?: readonly { name: string; contextWindowTokens?: string; enabled?: boolean }[] } | undefined,
+  model: string | undefined,
+  fallback: ContextBudget & { keepMessages: number },
+  env: Record<string, string | undefined> = {},
+): ContextBudget & { keepMessages: number } {
+  const name = (model ?? '').trim()
+  let 声明: string | undefined
+  if (provider !== undefined) {
+    if (name !== '') {
+      const hit = (provider.models ?? []).find((m) => m.name === name && m.enabled !== false)
+      if (hit?.contextWindowTokens !== undefined) 声明 = hit.contextWindowTokens
+    }
+    if (声明 === undefined) 声明 = provider.contextWindowTokens
+  }
+  const n = 声明 === undefined ? Number.NaN : Number(声明)
+  if (!Number.isFinite(n) || n <= 0) return fallback
+  const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
+  const keepMessages = keepRaw === undefined || keepRaw === ''
+    ? fallback.keepMessages
+    : sessionCompactBudget(n, env).keepMessages
+  return { contextWindowTokens: n, keepMessages }
+}

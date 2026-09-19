@@ -98,7 +98,8 @@ if (input.enableSubagent) {
 - **嵌套子代理**（子代理再派子代理——v1 单层：enableSubagent 默认 false，子代理工具集无 subagent）。
 - 子代理并行上限/编排（主代理自主调几个——LLM 决定，不强制）。
 - 子代理共享内存/共享状态（独立 session 隔离）。
-- 子代理专门配置（不同 model/prompt——v1 继承主代理）。
+- 子代理专门配置（不同 model/prompt）——**已作废（2026-09-19，R9）**：见 `spec/subagent-roles.md`
+  （具名角色：persona + 工具白名单 + 可选 model；装配方声明，模型只能按名选，不能改内容）。
 - 子代理会话目录的清理/归档策略（v1 持久在 OS tmpdir 的 `SUBAGENTS_DIR`，进程死即灭由 OS 清理；CLI 级归档/按龄清理后续）。
 
 ## Further Notes

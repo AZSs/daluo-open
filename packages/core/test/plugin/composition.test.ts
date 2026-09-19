@@ -49,6 +49,7 @@ async function assembleWithGuard(deny: string): Promise<DecisionAssembly> {
   await writeFile(configFile, `export default [{ id: 'guard', name: ${JSON.stringify(plugin)}, config: { deny: ${JSON.stringify(deny)} } }]\n`)
 
   const asm = await assembleDecisionContext({
+    builtinTools: [],
     cwd: '/ws',
     env: { DALUO_PLUGINS_FILE: configFile },
     home: dir,

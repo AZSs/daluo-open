@@ -132,3 +132,99 @@ describe('LlmClient.completeStream', () => {
     ])
   })
 })
+
+/**
+ * 流内错误帧（spec/llm-transport.md 演进节，2026-09-19 用户实测驱动）。
+ *
+ * **为什么单列一组**：有的上游拿 **HTTP 200** 回错误——错误藏在 SSE 的 `data:` 帧里。
+ * 改前流式解析只看 `choices[].delta`，`error` 帧不命中任何分支 ⇒ 文本停在空串 ⇒
+ * 这一轮"正常"结束、会话里落一条**空 assistant 消息**、页面**白屏无提示**
+ * （用户原话：「回复呢」）。根因是本地 codemaker 对不支持的模型回这个形状：
+ *   `data: {"error":{"code":"upstream_http_error","message":"{\"error\":{…model is not supported…}}"}}`
+ */
+describe('LlmClient.completeStream：流内错误帧必须报出来', () => {
+  it('★ 200 + `{error:{code,message}}` 帧 ⇒ 抛 LlmStreamError（带上游原话与 code）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([
+      { error: { code: 'upstream_http_error', message: 'model is not supported, please check model code in payload' } },
+    ])) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+    await expect(client.completeStream([{ role: 'user', content: 'hi' }]))
+      .rejects.toThrow(/model is not supported/)
+    // 分类：**不重试**（模型不支持这种事实重试无用，别空转）
+    const { isRetryableError, LlmStreamError } = await import('../../src/llm/retry.ts')
+    await client.completeStream([{ role: 'user', content: 'hi' }]).catch((e: unknown) => {
+      expect(e).toBeInstanceOf(LlmStreamError)
+      expect((e as InstanceType<typeof LlmStreamError>).code).toBe('upstream_http_error')
+      expect(isRetryableError(e), '流内错误不重试').toBe(false)
+    })
+  })
+
+  it('★ 字符串形状的 error 也认（`{error:"…"}`）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([{ error: 'rate limited' }])) as unknown as typeof fetch
+    await expect(new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }]))
+      .rejects.toThrow(/rate limited/)
+  })
+
+  it('★ 兜底：流读完了但一个有效帧都没有 ⇒ 抛错（不许当成「模型什么都没说」）', async () => {
+    // 上游给了个我们不认识的形状（没 error、没 choices）——改前会静默产出一条空回复
+    const fetchMock = vi.fn(async () => new Response(
+      'data: {"detail":"There was an error parsing the body"}\n\ndata: [DONE]\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    )) as unknown as typeof fetch
+    await expect(new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }]))
+      .rejects.toThrow(/一个有效帧都没收到/)
+  })
+
+  it('★ 阴性对照：只有思维链、没有正文 ⇒ **照常返回**（那是合法的，不触发兜底）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([
+      reasoningChunk('想了一下'),
+      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+    ])) as unknown as typeof fetch
+    const r = await new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }])
+    expect(r.content).toBe('')
+    expect(r.reasoning).toBe('想了一下')
+    expect(r.finishReason).toBe('stop')
+  })
+
+  it('★ `streamErrorOf` 纯函数：四种形状各归各位', async () => {
+    const { streamErrorOf } = await import('../../src/llm/client.ts')
+    expect(streamErrorOf({ error: { code: 'c1', message: 'm1' } })).toEqual({ code: 'c1', message: 'm1' })
+    expect(streamErrorOf({ error: { type: 't1', message: 'm2' } }), 'type 当 code 用').toEqual({ code: 't1', message: 'm2' })
+    expect(streamErrorOf({ error: 'plain' })).toEqual({ code: undefined, message: 'plain' })
+    expect(streamErrorOf({ error: { foo: 1 } }), '没 message 就如实 JSON').toEqual({ code: undefined, message: '{"foo":1}' })
+    // 阴性：正常分片不许被误判成错误
+    expect(streamErrorOf({ choices: [{ delta: { content: 'hi' } }] })).toBeNull()
+    expect(streamErrorOf({ error: null })).toBeNull()
+    expect(streamErrorOf({ error: undefined })).toBeNull()
+    expect(streamErrorOf(null)).toBeNull()
+    expect(streamErrorOf('nope')).toBeNull()
+  })
+})
+
+/**
+ * `stream:true` 被忽略 ⇒ 按非流式解析（2026-09-19，被一条既有判据逼出来的）。
+ * 有的上游/网关不认 `stream`，照样回 200 + 普通 JSON。改前一律当 SSE 读 ⇒ 一个帧都没有 ⇒ 静默空回复。
+ */
+describe('LlmClient.completeStream：上游忽略 stream 时退回非流式解析', () => {
+  it('★ 200 + application/json（不是 SSE）⇒ 照常拿到正文与思维链，且增量回调照发', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好', reasoning_content: '想了一下' } }],
+      usage: { prompt_tokens: 3, completion_tokens: 1 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch
+    const deltas: { kind: string; text: string }[] = []
+    const r = await new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }], { onDelta: (d) => deltas.push(d) })
+    expect(r.content).toBe('好')
+    expect(r.reasoning).toBe('想了一下')
+    expect(r.finishReason).toBe('stop')
+    expect(r.usage?.promptTokens).toBe(3)
+    expect(deltas, '增量还是要发（页面靠它渲染）').toEqual([{ kind: 'text', text: '好' }, { kind: 'reasoning', text: '想了一下' }])
+  })
+
+  it('★ 非 SSE 且没有 choices ⇒ 抛错（不静默产空回复）', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ detail: 'nope' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch
+    await expect(new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }]))
+      .rejects.toThrow(/非 SSE/)
+  })
+})

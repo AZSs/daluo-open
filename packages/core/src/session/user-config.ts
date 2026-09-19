@@ -15,6 +15,21 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /**
+ * 一个模型条目（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）。
+ *
+ * **为什么要有它**：提供方级的那**一个** `contextWindowTokens` 装不下「同一端点下 1M 与 128k 两个模型」——
+ * 而窗口是**模型属性**（2026-09-15 用户裁定），压缩阈值该按会话当前用的那个模型算。
+ * 判据：同一提供方下两个模型声明不同窗口，会话切到哪个就用哪个（`server.ts` 的 run 装配处）。
+ */
+export interface ProviderModelEntry {
+  name: string
+  /** 该模型的上下文窗口（token）。声明后**优先于提供方级那个**（会话用的模型决定压缩阈值）。 */
+  contextWindowTokens?: string
+  /** `false` = 不进选择器（配置留着、随时开回来）。缺省视作开。 */
+  enabled?: boolean
+}
+
+/**
  * 一个提供方（**多提供方**，2026-09-17 用户口径「设置面板要能设置提供商」+ 原型那张提供方列表）。
  * 每个条目自带连接信息与可选的模型/窗口——所以「换提供方」= 换 `activeProviderId`，
  * 不是每次重填一遍地址与密钥（那正是单条目形态的痛点）。
@@ -27,8 +42,13 @@ export interface ProviderEntry {
   apiKey?: string
   /** 这个提供方的默认模型（可选）；会话内切换仍走 `POST /session-model`。 */
   model?: string
-  /** 上下文窗口（token）——**提供方属性**（2026-09-15 用户裁定），随条目一起声明。 */
+  /** 上下文窗口（token）——**提供方属性**（2026-09-15 用户裁定），随条目一起声明。
+   *  **每模型窗口**（`models[].contextWindowTokens`）更具体，命中时以那条为准。 */
   contextWindowTokens?: string
+  /** 模型清单（**顺序 = 选择器里的顺序**，用户在界面上排的）。 */
+  models?: ProviderModelEntry[]
+  /** `false` = 这个提供方不能被设为当前（配置留着）。缺省视作开。 */
+  enabled?: boolean
 }
 
 /** 用户配置内容（凭证部分：**提供方列表 + 当前用哪个**）。 */
@@ -53,6 +73,48 @@ export function providerNameOf(baseUrl: string): string {
   } catch {
     return baseUrl
   }
+}
+
+/**
+ * 模型清单归一化（spec/web-ui.md 决策 64）：只留「有名字」的条目；窗口只留正整数（坏值丢掉而不是报错）；
+ * 同名去重（后者覆盖前者——手改重复一行不该在选择器里出现两次）。顺序**原样保留**（那是用户排的）。
+ */
+export function normalizeProviderModels(raw: unknown): ProviderModelEntry[] {
+  if (!Array.isArray(raw)) return []
+  const out: ProviderModelEntry[] = []
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue
+    const m = item as Record<string, unknown>
+    const name = typeof m.name === 'string' ? m.name.trim() : ''
+    if (name === '') continue
+    const win = typeof m.contextWindowTokens === 'string' ? m.contextWindowTokens.trim() : String(m.contextWindowTokens ?? '').trim()
+    const 合法窗口 = /^[0-9]+$/.test(win) && Number(win) > 0 ? win : ''
+    const entry: ProviderModelEntry = { name }
+    if (合法窗口 !== '') entry.contextWindowTokens = 合法窗口
+    if (m.enabled === false) entry.enabled = false
+    const at = out.findIndex((e) => e.name === name)
+    if (at >= 0) out[at] = entry
+    else out.push(entry)
+  }
+  return out
+}
+
+/**
+ * 某个模型该用多大的窗口（spec/web-ui.md 决策 64）：**模型级 > 提供方级 > undefined**。
+ *
+ * undefined = 「没有声明」——由 `sessionCompactBudget` 落到缺省（128k）。
+ * **为什么模型级优先**：窗口是模型属性，同一端点下 1M 与 128k 两个模型必须各按各的算
+ * （替客户猜一个会在一半的组合上错，这正是 2026-09-15 那条裁定的原话）。
+ * 只认**启用**的条目：关掉的模型不该还能凭它改阈值。
+ */
+export function windowTokensForModel(provider: ProviderEntry | undefined, model: string | undefined): string | undefined {
+  if (provider === undefined) return undefined
+  const name = (model ?? '').trim()
+  if (name !== '') {
+    const hit = (provider.models ?? []).find((m) => m.name === name && m.enabled !== false)
+    if (hit?.contextWindowTokens !== undefined) return hit.contextWindowTokens
+  }
+  return provider.contextWindowTokens
 }
 
 /** 当前提供方（**唯一规则**：activeProviderId 指的那条；缺省/悬空时取第一条）。 */
@@ -109,6 +171,10 @@ export async function loadUserConfig(file: string): Promise<UserConfig> {
           ...(typeof p.apiKey === 'string' && p.apiKey !== '' ? { apiKey: p.apiKey } : {}),
           ...(typeof p.model === 'string' && p.model !== '' ? { model: p.model } : {}),
           ...(typeof p.contextWindowTokens === 'string' && p.contextWindowTokens !== '' ? { contextWindowTokens: p.contextWindowTokens } : {}),
+          // 模型清单（决策 64）：**逐条归一化**——手改坏一条不该让整份配置读不出来，
+          // 缺 name 的条目丢掉（没有名字的模型列不出来也选不了），坏窗口丢掉（不是数据，是噪声）。
+          ...(normalizeProviderModels(p.models).length > 0 ? { models: normalizeProviderModels(p.models) } : {}),
+          ...(p.enabled === false ? { enabled: false } : {}),
         })
       }
       if (list.length > 0) out.providers = list

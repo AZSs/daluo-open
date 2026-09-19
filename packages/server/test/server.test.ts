@@ -272,9 +272,11 @@ describe('server HTTP 壳', () => {
     const dir = await tempDir()
     const 另一个 = await tempDir()
     const realHome = process.env.HOME
+    const realUserProfile = process.env.USERPROFILE
     const fakeHome = join(dir, 'home')
     if (!fakeHome.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
     process.env.HOME = fakeHome
+    process.env.USERPROFILE = fakeHome
     try {
       await mkdir(join(fakeHome, '.config', 'daluo'), { recursive: true })
       const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
@@ -300,6 +302,7 @@ describe('server HTTP 壳', () => {
       expect(await 起服务(undefined)).toBe(await (await import('node:fs/promises')).realpath(process.cwd()))
     } finally {
       process.env.HOME = realHome
+      process.env.USERPROFILE = realUserProfile
     }
   }, 60_000)
 
@@ -312,9 +315,11 @@ describe('server HTTP 壳', () => {
     // 这条判据直接写进了**用户真实的**配置文件、把里面的 workspace.activeRoot / models.default 冲掉了。
     // 所以这里既隔离、又**断言隔离生效**（不是「我以为隔离了」——真实教训，见 memory）。
     const realHome = process.env.HOME
+    const realUserProfile = process.env.USERPROFILE
     const fakeHome = join(dir, 'home')
     if (!fakeHome.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里（否则会写到真实配置）')
     process.env.HOME = fakeHome
+    process.env.USERPROFILE = fakeHome
     try {
     await withServer(llm, dir, async (af) => {
       const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
@@ -325,12 +330,19 @@ describe('server HTTP 壳', () => {
         af('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       // 缺省值：没写过也能读（全归一化到安全缺省）
       const first = (await (await af('/settings')).json()) as { values: Record<string, unknown>; profile: string | null; file: string }
-      expect(first.values).toEqual({ theme: 'system', fontSize: 14, sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null, goalMode: 'off' })
+      expect(first.values).toEqual({ theme: 'system', fontSize: 14, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null, goalMode: 'off' })
       expect(first.file).toBe(settingsFile)
       expect(first.profile, '权限档只读回显（本进程没设 → null）').toBe(null)
       // 写：白名单里的键生效，且**越界值被归一化**（999 → 上限；乱写 theme → system）
       const after = (await (await post({ theme: 'dark', fontSize: 999, sendWhileBusy: '乱写', processDisplay: 'expand' })).json()) as { values: Record<string, unknown> }
-      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null, goalMode: 'off' })
+      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null, goalMode: 'off' })
+      // 界面缩放（spec/web-ui.md 决策 62）：白名单里要有它，且**只认档位内的数**——
+      // 乱写 3 或 0.5 一律回 'auto'（一个手滑的值能把整页放大 3 倍/缩到一半）
+      expect(((await (await post({ scale: 1.5 })).json()) as { values: Record<string, unknown> }).values['scale']).toBe(1.5)
+      expect(((await (await post({ scale: 1.25 })).json()) as { values: Record<string, unknown> }).values['scale']).toBe(1.25)
+      expect(((await (await post({ scale: 'auto' })).json()) as { values: Record<string, unknown> }).values['scale']).toBe('auto')
+      expect(((await (await post({ scale: 3 })).json()) as { values: Record<string, unknown> }).values['scale'], '档位外的数 → auto').toBe('auto')
+      expect(((await (await post({ scale: 0.5 })).json()) as { values: Record<string, unknown> }).values['scale'], '档位外的数 → auto').toBe('auto')
       // 目标模式是**用户显式开启**的开关（2026-09-16 改判为缺省关）：白名单里要有它，
       // 且只有 'on' 才算开——乱写任何别的值都归一化回 'off'（不能靠一个手滑的字符串把闸打开）
       expect(((await (await post({ goalMode: 'on' })).json()) as { values: Record<string, unknown> }).values['goalMode']).toBe('on')
@@ -345,12 +357,14 @@ describe('server HTTP 壳', () => {
       // 落盘用**命名空间键**（接口回的是友好名——两者不同是有意的：文件里的键是稳定的契约）
       expect(raw.values['ui.theme'], '写的是 ui.theme 这个命名空间键').toBe('dark')
       expect(raw.values['ui.fontSize']).toBe(18)
+      expect(raw.values['ui.scale'], '落到命名空间键 ui.scale').toBe('auto')
       expect(raw.values['ui.goalMode'], '落到命名空间键 ui.goalMode').toBe('off')
       // 无 cookie → 401
       expect((await fetch(`${(await af('/settings')).url.replace(/\/settings$/, '')}/settings`)).status).toBe(401)
     })
     } finally {
       process.env.HOME = realHome // 不留污染（同文件里别的判据也读 HOME）
+      process.env.USERPROFILE = realUserProfile // Windows 上 homedir() 只认它（只还原 HOME 会把它留在临时目录）
     }
   })
 
@@ -367,7 +381,9 @@ describe('server HTTP 壳', () => {
       // 改名：用户起的名字优先于派生（title 真相落日志）
       expect((await op('/sessions/rename', { session: 's-nope.jsonl', title: 'x' })).status, '不存在的会话 → 404').toBe(404)
       expect((await op('/sessions/rename', { session: '../x.jsonl', title: 'x' })).status, '路径门：越界 → 400').toBe(400)
-      const name = file.split('/').pop()!
+      // 取文件名要用 basename：Windows 的 join 产出反斜杠，`split('/')` 切不动它
+      // （2026-09-19：隔离修好后才走到这一行，暴露成「空名字那条拿到了全路径」）
+      const name = basename(file)
       expect((await op('/sessions/rename', { session: name, title: '  ' })).status, '空名字 → 400（core 单一校验来源）').toBe(400)
       expect((await op('/sessions/rename', { session: name, title: '登录报错' })).status).toBe(200)
       const list1 = (await (await af(`/sessions`)).json()) as { sessions: { name: string; title?: string }[] }
@@ -522,6 +538,19 @@ describe('传输载体：围栏与授权', () => {
       expect((await sessions.json()) as { sessions: string[] }).toMatchObject({ sessions: [] })
       const nf = await handle.fetch(new Request('http://127.0.0.1/nope', { headers: { ...H, cookie } }))
       expect(nf.status).toBe(404)
+      // ★ **两条通道同口径**：未知路径 + 有效 Bearer 也回 404（不是 401）。
+      // 58 条端点都认 Bearer，miss 分支若只认 cookie，拿有效 Bearer 的 API 调用方查错路径会收到
+      // 401 + 一句"去换 cookie"，把"路径不存在"报成"没授权"（活体实测到的这个不一致）。
+      const nfBearer = await handle.fetch(new Request('http://127.0.0.1/nope', {
+        headers: { ...H, authorization: `Bearer ${handle.launchToken}` },
+      }))
+      expect(nfBearer.status, '有效 Bearer + 未知路径 ⇒ 404（两条通道同口径）').toBe(404)
+      // 反泄漏仍然成立：**无效** Bearer + 未知路径 ⇒ 401（不是 404）
+      // （头值只能是 ByteString，所以这里用 ASCII——中文塞进 header 会在构造 Request 时就抛）
+      const nfBadBearer = await handle.fetch(new Request('http://127.0.0.1/nope', {
+        headers: { ...H, authorization: 'Bearer not-the-token' },
+      }))
+      expect(nfBadBearer.status, '无效 Bearer + 未知路径 ⇒ 401（不泄漏路径存在性）').toBe(401)
     } finally {
       await handle.close()
     }

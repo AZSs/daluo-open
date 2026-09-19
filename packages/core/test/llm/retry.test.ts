@@ -174,11 +174,18 @@ describe('模型 fallback（capacity 529/429 逐模型重发）', () => {
 
 describe('流式 idle watchdog', () => {
   it('无 chunk 超过 streamIdleTimeoutMs → LlmTimeoutError（cancel 流，不可重试）', async () => {
-    // 自制只读 body：read 永不 resolve，验证 idle watchdog 触发并 cancel 底层 reader
+    // 自制只读 body：read 永不 resolve，验证 idle watchdog 触发并 cancel 底层 reader。
+    // **必须是真 `Response`**（2026-09-19）：改前这里是手搓对象 `{ok,status,body}`——**没有 `headers`**。
+    // 而 `completeStream` 现在要先看 `content-type` 判「上游有没有忽略 stream」，读 headers 当场崩。
+    // 教训（本仓同族）：**桩要模仿它替代的那个 API**，不能只补今天恰好用到的那几个字段。
     const cancel = vi.fn(async () => undefined)
-    const reader = { read: vi.fn(() => new Promise<never>(() => {})), cancel }
-    const body = { getReader: () => reader }
-    const fakeResponse = { ok: true, status: 200, body: body as unknown as ReadableStream<Uint8Array> }
+    // `pull` 永不 resolve ⇒ `read()` 一直悬着（**不能用空 `start`**：那种流会立刻关闭，
+    // 于是走的是「流读完但没帧」那条兜底，而不是 idle watchdog——第一版就这么写错的）
+    const body = new ReadableStream<Uint8Array>({
+      pull: () => new Promise<never>(() => {}),
+      cancel,
+    })
+    const fakeResponse = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
     const fetchMock = vi.fn(async () => fakeResponse) as unknown as typeof fetch
     const client = new LlmClient(config, fetchMock, 120_000, { maxRetries: 0, streamIdleTimeoutMs: 30 })
     await expect(client.completeStream([{ role: 'user', content: 'x' }])).rejects.toThrow(/idle/)

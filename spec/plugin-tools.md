@@ -38,11 +38,26 @@
 那是绕过安全面的正门。所以合并时撞名**一律抛错**，消息点名两个来源（内置 vs 插件），
 让作者改名（想覆盖内置能力应当走配置/开关，不是抢名字）。
 
-### 决策 4：合并发生在**载体**，逻辑在 `mergeTools()` 一处
+### 决策 4（R24 起为 **4'**）：合并发生在**装配内部**，载体不许自己拼
 
-`mergeTools(builtin, plugin): Tool[]` 是纯函数（core）：内置在前、插件在后、撞名抛错。
-三个载体各调一次（CLI 在 `setupSession` 的产物里、server 在 `/chat` 里、MCP 在注册 registry 前）——
-**调用点分散但判定只有一份**（与「工具装配唯一入口」同一条纪律：漂移在本仓真实发生过）。
+`mergeTools(builtin, plugin): Tool[]` 仍是纯函数（core）：内置在前、插件在后、撞名抛错。
+**但"谁来调它"变了**：
+
+- **改前**（本决策的原话）：三个载体各调一次（CLI 在 `setupSession` 的产物里、server 在 `/chat` 里、
+  MCP 在注册 registry 前）——「调用点分散但判定只有一份」。需求清单 **R24** 点名的正是这个形态的代价：
+  **「再加一个 carrier 就再漏一次」**（自己拼表就会漏掉撞名判定 ⇒ 插件工具悄悄覆盖内置工具，
+  那是绕过安全面的正门）。
+- **现在**：合并搬进 `assembleDecisionContext` **内部**，`DecisionAssemblyInput.builtinTools` 是
+  **必填入参**，载体拿到的 `plugins.tools` **已经是合并结果**。⇒ 「忘了合并」不再可能：
+  忘了传内置工具表**编译器先报**（本仓一贯口径：能交给类型挡的就不靠自觉）。
+- **判据跟着翻面**：`packages/core/test/plugin/wiring.test.ts` 那条从「三个载体都要含 `mergeTools(`」
+  改成「**都不许含** `mergeTools(`，且都要把 `builtinTools` 交给共用入口」。
+- **顺带修掉一处既有缺陷**（落地 R24 时逮到）：CLI 的 `escalate` 工具原先 `push` 在
+  `const tools = [...plugins.tools]` **之后**，而 `mergeTools` 是**拷贝**一份 ⇒ 它只进得了
+  `assembly.tools`，**真正交给 runner 的 `tools` 里从来没有它**（低档 profile 下模型永远看不到升级能力）。
+  既有判据断言的是 `s.assembly.tools`（**钉错了对象**）所以一直绿着——现在判据钉 `s.tools`
+  （真正交出去的那份），且升级工具的 push 挪到合并**之前**（两份都对）。
+  **教训**：判据要钉"被消费的那份数据"，不是"顺手能拿到的那份"。
 
 ### 决策 5：插件工具**继承既有的决策点面**，不是后门
 

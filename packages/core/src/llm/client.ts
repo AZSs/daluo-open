@@ -6,7 +6,7 @@
  */
 import type { LlmConfig } from './env.ts'
 import {
-  isRetryableError, LlmHttpError, LlmTimeoutError, withRetry,
+  isRetryableError, LlmHttpError, LlmStreamError, LlmTimeoutError, withRetry,
   type WithRetryOptions,
 } from './retry.ts'
 
@@ -129,6 +129,29 @@ interface RawStreamChunk {
     finish_reason?: string
   }[]
   usage?: { prompt_tokens?: number; completion_tokens?: number }
+  /**
+   * **上游把错误塞在 200 的流里**（实测：本地 codemaker 对不支持的模型就回这个形状）。
+   * 有的网关给对象（`{code, message}`），有的给字符串——两种都认，见 `streamErrorOf`。
+   */
+  error?: unknown
+}
+
+/**
+ * 从一个流式分片里认出「流内错误」（spec/llm-transport.md 演进节）。
+ * 兼容两种形状：`{error:{code,message}}` 与 `{error:"…"}`。返回 null = 这一片正常。
+ *
+ * 抽成**导出纯函数**是为了判据能直接喂真形状（同 `parseUsage` 的做法）。
+ */
+export function streamErrorOf(chunk: unknown): { code: string | undefined; message: string } | null {
+  if (typeof chunk !== 'object' || chunk === null) return null
+  const err = (chunk as { error?: unknown }).error
+  if (err === undefined || err === null) return null
+  if (typeof err === 'string') return { code: undefined, message: err }
+  if (typeof err !== 'object') return { code: undefined, message: String(err) }
+  const rec = err as { code?: unknown; message?: unknown; type?: unknown }
+  const code = typeof rec.code === 'string' ? rec.code : typeof rec.type === 'string' ? rec.type : undefined
+  const message = typeof rec.message === 'string' ? rec.message : JSON.stringify(err)
+  return { code, message }
 }
 
 /** 默认请求超时（只盖首字节；流式正文另由 idle watchdog 兜）。可被 env `DALUO_LLM_TIMEOUT_MS` 覆盖。 */
@@ -332,6 +355,48 @@ export class LlmClient {
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: true })
     if (!response.body) throw new Error('LLM streaming: response has no body')
+    /**
+     * **`stream:true` 被忽略 ⇒ 按非流式解析**（2026-09-19，被一条既有判据逼出来的）。
+     *
+     * 有的上游/网关不认 `stream`，照样回 **200 + 普通 JSON**（不是 SSE）。改前这里一律当 SSE 读：
+     * 没有 `data:` 行 ⇒ 一个帧都没有 ⇒ 文本停在空串 ⇒ **静默空回复**。
+     * 本仓的假 provider 就长这样，而那条判据此前一直是绿的（它只断言 200，不查回复内容）——
+     * 是「全空就抛错」那条兜底把它照出来的。**真实世界同样存在**（网关不实现流式），
+     * 所以正确的处置不是报错，而是**退回按非流式解析**：用户照样拿到回复。
+     *
+     * **判据看的是「体」而不是只看 `content-type`**：第一版只认头，结果把一批**没设 SSE 头、
+     * 体却是 SSE** 的桩（本仓好几处这么写）全判成了非 SSE，4 条既有判据当场翻红。
+     * 所以：头说是 SSE ⇒ 走下面的增量读；头没说 ⇒ 先把体读出来**看它像不像 SSE**（有 `data:` 行），
+     * 像就按 SSE 批量解析、不像才按 JSON 解析。三条路都不猜、不丢内容。
+     */
+    const ctype = response.headers.get('content-type') ?? ''
+    /** 头没说 SSE 但**体像 SSE**时，体已经在这一步读完了（下面用同一个解析器吃它）。 */
+    let 预读 = ''
+    if (!ctype.includes('text/event-stream')) {
+      const text = await response.text()
+      const 像SSE = /(^|\n)\s*data:/.test(text)
+      if (!像SSE) {
+        const raw = JSON.parse(text) as RawChatCompletion
+        const message = raw.choices?.[0]?.message
+        if (!message) throw new LlmStreamError('LLM streaming: 上游返回了非 SSE、且没有 choices[0].message 的响应')
+        const toolCalls = (message.tool_calls ?? [])
+          .filter((tc) => tc.id !== undefined && tc.function?.name !== undefined)
+          .map((tc) => ({ id: tc.id!, type: 'function' as const, name: tc.function!.name!, arguments: tc.function?.arguments ?? '' }))
+        const content = message.content ?? ''
+        // 增量回调照发一次（页面靠它渲染；非流式下就是「一次性一帧」）
+        if (content !== '') options.onDelta?.({ kind: 'text', text: content })
+        if (message.reasoning_content) options.onDelta?.({ kind: 'reasoning', text: message.reasoning_content })
+        return {
+          content,
+          ...(message.reasoning_content ? { reasoning: message.reasoning_content } : {}),
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          finishReason: raw.choices?.[0]?.finish_reason ?? '',
+          ...(parseUsage(raw.usage) ? { usage: parseUsage(raw.usage)! } : {}),
+        }
+      }
+      // 体像 SSE ⇒ 记下来，**走下面同一个解析器**（体已被 text() 读完，不能再取 reader）
+      预读 = text
+    }
 
     let content = ''
     let reasoning = ''
@@ -340,28 +405,39 @@ export class LlmClient {
     // tool_calls 流式聚合：按 index 关联（首块带 id/name，arguments 跨块拼接）
     const toolCallsAcc = new Map<number, { id: string; type: string; name: string; arguments: string }>()
     const onDelta = options.onDelta
-    const reader = response.body.getReader()
+    // **预读过了就不能再取 reader**（`response.text()` 已经把 body 锁住——第一版把这一句写在上面，
+    // 于是「头不是 SSE 但体是 SSE」那条路当场抛 `Invalid state: ReadableStream is locked`）。
+    // 两条路互斥：预读有内容 ⇒ 只吃预读；否则才从流里逐块读。
+    const reader = 预读 === '' ? response.body.getReader() : null
     const decoder = new TextDecoder()
     let buffer = ''
-    for (;;) {
-      const { done, value } = await this.nextChunk(reader)
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
+    /** 收尾（[DONE] 与「流读完」两条路共用）。 */
+    const 收尾 = (): LlmResponse => this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
+    /**
+     * **吃一段 SSE 文本**（真流式的每个 chunk、以及「头没说 SSE 但体是 SSE」时的整段体，
+     * 都走这一个函数）——抽出来是因为「再写第二份」必然与第一份漂移，而这里每一条分支
+     * 都对应一次真实事故（流内错误帧、tool_calls 跨块拼接、usage 末块累计、[DONE] 收尾）。
+     */
+    const 吃 = (text: string): boolean => {
+      buffer += text
       let idx: number
       while ((idx = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, idx).trim()
         buffer = buffer.slice(idx + 1)
         if (!line.startsWith('data:')) continue
         const data = line.slice('data:'.length).trim()
-        if (data === '[DONE]') {
-          return this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
-        }
+        if (data === '[DONE]') return true
         let chunk: RawStreamChunk | null
         try {
           chunk = JSON.parse(data) as RawStreamChunk | null
         } catch {
           continue // 坏行忽略，不断流（流式是过程态，非真相）
         }
+        // **流内错误必须报出来**（spec/llm-transport.md 演进节）：有的上游拿 200 回错误
+        // （本地 codemaker 对不支持的模型就是这样）。不认这一帧的话，下面所有分支都不命中，
+        // 文本停在空串 ⇒ 一轮"成功"结束、会话里落一条空 assistant、页面白屏无提示。
+        const 流错误 = streamErrorOf(chunk)
+        if (流错误 !== null) throw new LlmStreamError(`LLM 流内错误：${流错误.message}`, 流错误.code)
         const choice = chunk?.choices?.[0]
         const delta = choice?.delta
         if (delta?.content) {
@@ -387,23 +463,45 @@ export class LlmClient {
         const parsed = parseUsage(chunk?.usage)
         if (parsed) usage = parsed
       }
+      return false
     }
-    return this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
+    // 头没说 SSE 但体像 SSE：体已经在上面读完了，**用同一个解析器吃它**（不复制第二份解析）
+    if (预读 !== '') {
+      吃(预读)
+      return 收尾()
+    }
+    for (;;) {
+      const { done, value } = await this.nextChunk(reader!)
+      if (done) break
+      if (吃(decoder.decode(value, { stream: true }))) return 收尾()
+    }
+    return 收尾()
   }
 
-  /** 流式读下一个 chunk（idle watchdog：超 streamIdleMs 无数据 → cancel 流 + LlmTimeoutError）。 */
+  /**
+   * 流式读下一个 chunk（idle watchdog：超 streamIdleMs 无数据 → cancel 流 + LlmTimeoutError）。
+   *
+   * **超时一旦触发就是权威**（2026-09-19 修，被一条既有判据逼出来的）：`reader.cancel()` 会把
+   * **挂起中的 `read()` 以 `{done:true}` 解掉**，于是 `Promise.race` 有时让「流正常结束」赢过超时
+   * ——那条路改前是**静默返回空**（于是判据"侥幸绿"），加了「全空就抛错」的兜底才现形。
+   * 现在用 `超时` 旗子把它钉死：超时之后即使 read 先落地，也照样抛 LlmTimeoutError。
+   */
   private async nextChunk(
     reader: ReadableStreamDefaultReader<Uint8Array>,
   ): Promise<{ done: boolean; value?: Uint8Array }> {
     let timer: ReturnType<typeof setTimeout> | undefined
+    let 超时 = false
     const idle = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
+        超时 = true
         void reader.cancel().catch(() => {})
         reject(new LlmTimeoutError(`LLM streaming: idle 超过 ${this.streamIdleMs}ms 无数据（watchdog）`))
       }, this.streamIdleMs)
     })
     try {
-      return await Promise.race([reader.read(), idle])
+      const r = await Promise.race([reader.read(), idle])
+      if (超时) throw new LlmTimeoutError(`LLM streaming: idle 超过 ${this.streamIdleMs}ms 无数据（watchdog）`)
+      return r
     } finally {
       if (timer) clearTimeout(timer)
     }
@@ -422,6 +520,19 @@ export class LlmClient {
       .map((tc) => ({ id: tc.id, type: 'function' as const, name: tc.name, arguments: tc.arguments }))
     if (r.finishReason === 'tool_calls' && toolCalls.length === 0) {
       throw new Error('LLM streaming: finish_reason=tool_calls 但流式无 tool_calls delta（上游异常）')
+    }
+    /**
+     * **一个有效帧都没收到 ⇒ 不当作「模型什么都没说」**（spec/llm-transport.md 演进节）。
+     *
+     * 为什么需要这条兜底：错误并不总是以 `{error:…}` 的形状出现（那一种上面已经单独报了）。
+     * 剩下那些没被认出的异常形状（网关的 `{"detail":…}`、`{"status":"error"}`…）在解析循环里
+     * 全都不命中任何分支 —— 于是「流读完了、什么都没拿到」会被当成一次**正常的空回答**，
+     * 落一条空 assistant 消息。这条把它翻成 fail loud：文本、思维链、工具调用、finish_reason、usage
+     * **五样全空**才算「什么都没收到」；只要上游给了其中任一样，就按正常完成走（例如只回思维链是合法的）。
+     */
+    if (r.content === '' && r.reasoning === '' && toolCalls.length === 0
+      && r.finishReason === '' && r.usage === undefined) {
+      throw new LlmStreamError('LLM streaming: 流已结束但一个有效帧都没收到（上游返回了无法识别的形状？）')
     }
     return {
       content: r.content,

@@ -498,7 +498,9 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
     expect(UI_JS).toContain("title.appendChild(el('span', 'trajddot'))")
     expect(UI_JS).toContain("el('span', 'trajdname', kindNameOf(r.kind))")
     expect(UI_JS).toContain("close.onclick = closeDetail")
-    expect(UI_JS, '拖宽夹在 dsh 的 320–720').toContain('Math.min(720, Math.max(320, right - ev.clientX))')
+    // 2026-09-18 决策 62：夹取区间仍是 dsh 的 320–720（**设计数字不动**），但差值先除回布局空间
+    // （gBCR 是缩放后的坐标；不除的话 150% 下面板宽度按指针算会差 1.5 倍）
+    expect(UI_JS, '拖宽夹在 dsh 的 320–720').toContain('Math.min(720, Math.max(320, toLayoutPx(right - ev.clientX)))')
     // **页签集要用现算的可用性**：2026-09-17 我漏了这一处——行上没有 hasInput/hasOutput 字段，
     // 于是工具行永远只有「概述/计时」（面板看着开了、其实少了两个页签，文本判据全绿）。
     expect(UI_JS, '可用性从事件原文现算后再问 detailTabsOf').toContain('hasInput: findToolCall(r) !== null')
@@ -713,6 +715,23 @@ describe('片②续：消息间节奏 + 消息内排版 + 流式状态行', () =
     expect(stream, '容器内边距 16px（dsh 同值）').toContain('padding:1rem')
   })
 
+  /**
+   * 短会话贴底（2026-09-19，用户实测"这布局你自己看着对吗"）：内容顶在上面时下方空一大片
+   * （1280×800 实测 ~280px、2560×1271 上半屏以上），看着像没加载完。
+   */
+  it('★ 短会话**贴着输入框往上长**：`#stream` 首个孩子吃 `margin-top:auto`（不用 justify-content:flex-end）', () => {
+    expect(ruleOf('#stream > :first-child'), '短会话把余量吃掉、内容压到底部').toContain('margin-top:auto')
+    expect(ruleOf('#stream'), '**不是** flex-end：那会让溢出内容滚不回去').not.toContain('justify-content:flex-end')
+  })
+
+  /**
+   * 单字符消息不像徽章（2026-09-19）：圆角 22px + 上下内边距 10px ⇒ 高 42px；
+   * 单字符宽度只有 ~46px 就成了近圆形，看着像计数徽章。
+   */
+  it('★ 气泡有 min-width（单字符消息不许渲染成圆形徽章）', () => {
+    expect(ruleOf('.msg.user .ububble')).toContain('min-width:')
+  })
+
   it('★ 消息内排版逐条对 dsh 的 MarkdownText（段落 16 / 标题 32-16 / 列表 18+6 / 分隔线 32）', () => {
     const md = ruleOf('.md')
     expect(md, '基础排版走 markdown-base 那档（不是流区那档）').toContain('font:var(--daluo-font-markdown-base)')
@@ -918,7 +937,10 @@ describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions�
     expect(head, '折叠态一眼能看出可展开').toContain('cursor:pointer')
     expect(ruleOf('.think-head .think-summary')).toContain('font-size:var(--daluo-content-font-size-secondary)')
     expect(ruleOf('.think-head .think-summary')).toContain('text-overflow:ellipsis')
-    expect(ruleOf('.think-head .think-summary')).toContain('text-align:right')
+    // **改过一次**（2026-09-19，用户实测"这布局你自己看着对吗"）：原先这里钉的是 dsh 的 `text-align:right`。
+    // 照抄之后宽屏下标签与摘要的间距大到失去关联（实测 2560 宽 ⇒ ~830px；1063 宽 ⇒ 77px），
+    // 那行读起来像右侧那一列（用户气泡）的东西。改成左对齐紧跟标签 —— **对 dsh 那条 metric 的有意偏离**。
+    expect(ruleOf('.think-head .think-summary'), '摘要紧跟标签（不是甩到最右）').toContain('text-align:left')
     expect(ruleOf('.think-head .chevron')).toContain('color:var(--daluo-alias-label-secondary)')
     // 展开体：dsh .thinkBody 的缩进与字号
     const body = ruleOf('.think-body')
@@ -948,6 +970,29 @@ describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions�
     expect(UI_JS, '历史块的摘要也取尾部').toContain("head.appendChild(el('span', 'think-summary', shortTail(text)))")
     expect(UI_JS).toContain("if (t) t.textContent = '思考了一会儿'")
     expect(UI_JS).toContain("liveThink.classList.remove('streaming-think')")
+  })
+
+  /**
+   * 起点对齐词边界（2026-09-19 用户实测驱动）：按字符数硬切会切在词中间——英文里 `here.` 被切成
+   * `ere.`，那行读起来像**坏字**（"省略了开头"的信号被读成"文字坏了"）。三条边界都要钉住：
+   * 英文退到词首、中文（无空格）照旧按字切、超长词退无可退时也照旧按字切（**不能无限退**）。
+   */
+  it('★ 摘要起点对齐**词边界**（英文退到词首；中文与超长词仍按字切，不无限退）', () => {
+    const start = UI_JS.indexOf('/* think-core:start')
+    const end = UI_JS.indexOf('/* think-core:end */')
+    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
+    // 硬切会落在 "delta" 中间（`…elta epsilon`）；退到词首 ⇒ 从 delta 起
+    expect(core.shortTail('alpha beta gamma delta epsilon', 12), '退到词首').toBe('…delta epsilon')
+    // 用户现场那句的真实形态：原样喂进去，起点必须是 `here.` 而不是 `ere.`
+    const 现场 =
+      'The user said "说一句话" (say a sentence) and then "1". This is just a simple request to say something. There\'s no task here. I should just respond with a sentence. No tools needed.'
+    const 摘要 = core.shortTail(现场)
+    expect(摘要.startsWith('…here.'), `起点该是词首，实际 ${JSON.stringify(摘要)}`).toBe(true)
+    expect(摘要, '绝不留下被切坏的残词').not.toContain('…ere.')
+    // 中文没空格 ⇒ 照旧按字切（那本来就是中文的正常形态，不是残缺）
+    expect(core.shortTail('一二三四五六七八九十', 4)).toBe('…七八九十')
+    // 超长词（16 字内没有空白）⇒ 也照旧按字切（**不能无限往后退**，否则摘要长度失控）
+    expect(core.shortTail('x'.repeat(40) + ' ' + 'y'.repeat(30), 10)).toBe('…' + 'y'.repeat(10))
   })
 
   it('★ 动作行：用量（紧凑读法）+ 耗时（不足一秒不写）+ 时间挪到末位（dsh 的 Usage/Ran for/时间 顺序）', () => {
@@ -980,10 +1025,22 @@ describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions�
       const start = UI_JS.indexOf('/* think-core:start')
       const end = UI_JS.indexOf('/* think-core:end */')
       const src = UI_JS.slice(start, end)
-      const mutated = src.replace("return '…' + one.slice(one.length - limit)", "return one.slice(0, limit) + '…'")
+      // 锚点跟着实现走（2026-09-19 加了词边界回退，返回行从 `one.slice(one.length - limit)` 变成 `one.slice(start)`）
+      const mutated = src.replace("return '…' + one.slice(start)", "return one.slice(0, limit) + '…'")
       expect(mutated, '变异必须真的改到源码').not.toBe(src)
       const core = new Function(`${mutated}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
       expect(core.shortTail('一二三四五', 3), '取开头 ⇒ 结尾丢了').toBe('一二三…')
+    })
+
+    it('词边界回退被拿掉（回到硬切）⇒ 起点判据必须红', () => {
+      const start = UI_JS.indexOf('/* think-core:start')
+      const end = UI_JS.indexOf('/* think-core:end */')
+      const src = UI_JS.slice(start, end)
+      // 把回退上限改成 0：循环一次都不进 ⇒ 等价于原来的硬切
+      const mutated = src.replace('for (var i = 1; i <= 16 && cut - i > 0; i++) {', 'for (var i = 1; i <= 0 && cut - i > 0; i++) {')
+      expect(mutated, '变异必须真的改到源码').not.toBe(src)
+      const core = new Function(`${mutated}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
+      expect(core.shortTail('alpha beta gamma delta epsilon', 12), '硬切 ⇒ 落在 delta 中间').toBe('…elta epsilon')
     })
 
     it('compactTokens 改成始终写全数字 ⇒ 用量判据必须红', () => {
@@ -1034,11 +1091,15 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
     const logo = ruleOf('.logoRow')
     expect(logo, 'dsh .logoRow 的 60px').toContain('height:60px')
     expect(logo, '8px 下距').toContain('margin-bottom:8px')
-    const ns = ruleOf('.newSession')
-    expect(ns, 'dsh .newSession 的 38px').toContain('height:38px')
-    expect(ns, '12px 圆角（方一点的角，不是胶囊）').toContain('border-radius:12px')
-    expect(ns, '0.5px l3 描边').toContain('border:0.5px solid var(--daluo-alias-border-l3)')
-    expect(ns, 'elevated-fill 底').toContain('background:var(--daluo-alias-button-elevated-fill)')
+    // 2026-09-19 决策 63 翻面：那条 dsh 的 38px「新会话」大按钮换成顶部**动作列**（用户指定参考图）。
+    // 判据换成动作列自己的度量（32px 行 + 16px 字形槽 + 8px 圆角），dsh 的取值不再适用于这一层。
+    const nav = ruleOf('.navRow')
+    expect(nav, '动作行 32px（比 36px 的设置行紧一档：这里是并列动作，不是落座）').toContain('height:32px')
+    expect(nav, '8px 圆角 + 8px 内边距').toContain('border-radius:8px')
+    expect(ruleOf('.navglyph'), '字形槽 16px 见方').toContain('width:16px;height:16px')
+    expect(ruleOf('.navkey'), '快捷键提示 12px 三级墨').toContain('font-size:12px')
+    expect(ruleOf('.viewTabs'), '页签槽 30px / 圆角 9').toContain('height:30px')
+    expect(ruleOf('.viewTab[aria-selected="true"]'), '选中片浮上来（layer-2）').toContain('background:var(--daluo-alias-bg-layer-2)')
     expect(ruleOf('.panelRow'), '设置行 36px/8px 圆角（dsh .panelRow）').toContain('min-height:36px')
     expect(ruleOf('.regionArea'), '树区吃掉内边距让滚动条贴边').toContain('margin-right:-12px')
   })
@@ -1062,7 +1123,7 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
     expect(ruleOf('.tab::after'), 'bottom:-1px 压过头部的分隔线').toContain('bottom:-1px')
   })
 
-  it('★ composer 行与统计：左右分组（行 2/8/6）、模型原生 select 的芯片皮（chevron data-uri）、发送 34px 正圆、StatsPills 两枚', () => {
+  it('★ composer 行与统计：左右分组（行 2/8/6）、模型座位 .modelseat 的芯片皮（28px/8px 圆角/13-20-500）、发送 34px 正圆、StatsPills 两枚', () => {
     const row = ruleOf('#composer .crow')
     expect(row, 'dsh .row 的 2px 8px 6px').toContain('padding:2px 8px 6px')
     expect(row, '左右分组 space-between').toContain('justify-content:space-between')
@@ -1070,12 +1131,16 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
     const add = ruleOf('.crow .add')
     expect(add, 'dsh .add 的 28px 正圆').toContain('width:28px;height:28px')
     expect(add, 'selector 底').toContain('background:var(--daluo-specific-selector)')
-    const sel = ruleOf('#model')
-    expect(sel, 'dsh .select 的 28px 高').toContain('height:28px')
-    expect(sel, '8px 圆角').toContain('border-radius:8px')
-    expect(sel, '13/20/500').toContain('font-size:13px;line-height:20px;font-weight:500')
-    expect(sel, '箭头是 data-uri（appearance:none 自己画）').toContain('background-image:')
-    expect(sel, '无描边（芯片，不是输入框）').toContain('border:none')
+    // 2026-09-19 翻面：模型座位从**原生 `<select>` 改成自绘按钮 + 浮动菜单**（用户实测「样式不行」：
+    // 210 个模型的原生下拉是一长条系统平列表）。度量口径随之从 `#model` 的 select 皮换成
+    // `.modelseat` 的按钮皮——**同一套 dsh 数值**（28px 高 / 8px 圆角 / 13-20-500 / 无描边），
+    // 只是不再有 `appearance:none` 与 chevron data-uri（自绘用一枚 ▾ 文本，不再是背景图）。
+    const seat = ruleOf('.modelseat')
+    expect(seat, 'dsh .select 的 28px 高').toContain('height:28px')
+    expect(seat, '8px 圆角').toContain('border-radius:8px')
+    expect(seat, '13/20/500').toContain('font-size:13px;line-height:20px;font-weight:500')
+    expect(seat, '无描边（芯片，不是输入框）').toContain('border:none')
+    expect(ruleOf('.modelseat .mscaret'), '▾ 是文本（自绘，不再靠 chevron 背景图）').toContain('font-size:11px')
     const stats = ruleOf('.stats')
     expect(stats, '两枚胶囊居中、宽=内容列').toContain('max-width:var(--daluo-chat-content-width)')
     expect(stats, 'dsh StatsPills 的 gap:12px').toContain('gap:12px')
@@ -1340,45 +1405,56 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
 })
 
 describe('设置页能改模型与提供方（spec/web-ui.md 决策 42/44，2026-09-17）', () => {
-  it('★ 提供方**列表**：行带名字/地址/密钥状态/当前标记 + 设当前/测试/编辑/删除；表单密钥只写不读', () => {
+  // 2026-09-19 决策 64 翻面：这三条原先钉的是「一行带按钮的平铺列表 + 下面一张表单」。
+  // 用户指定参考图之后，形态换成**左栏选提供方 + 右栏详情卡**（id 与纪律不变，钉的源码形状换了）。
+  it('★ 提供方：左栏可选列表 + 右栏详情卡；密钥只写不读（决策 64 翻面）', () => {
     expect(html).toContain('id="pv-list"')
-    expect(html).toContain('id="pv-name"')
-    expect(html).toContain('id="pv-model"')
-    expect(html).toMatch(/id="pv-apikey" type="password"[^>]*autocomplete="off"/)
-    expect(ruleOf('.pvrow'), '行与文件面板同一套语言').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
-    expect(ruleOf('.pvrow[data-active="1"]'), '当前那条用业务蓝描边（非颜色线索是 .pvmark 的「当前」两个字）').toContain('border-color:var(--daluo-alias-state-business-primary)')
+    expect(html, '右栏详情卡容器').toContain('id="pv-detail"')
+    expect(html, '工具条：刷新 + 添加供应商').toContain('id="pv-add"')
+    expect(html).toContain('id="pv-refresh"')
+    expect(ruleOf('.pvsideitem'), '左栏一行：38px、圆角 9、悬停底').toContain('height:38px')
+    expect(ruleOf('.pvsideitem[aria-selected="true"]'), '选中态').toContain('background:var(--daluo-alias-interactive-bg-active)')
+    // 状态点：**只有测过才有颜色**（没测过是灰的——不假装知道）
+    expect(ruleOf('.pvdot')).toContain('background:var(--daluo-alias-label-tertiary)')
+    expect(ruleOf('.pvdot[data-state="ok"]')).toContain('--daluo-alias-state-success-primary')
+    expect(ruleOf('.pvdot[data-state="fail"]')).toContain('--daluo-alias-state-error-primary')
     expect(UI_JS, '列表由服务端数据画').toContain('function renderProviderList(j)')
-    expect(UI_JS, '四种行内动作都在').toContain("acts.appendChild(pvBtn('设为当前'")
-    expect(UI_JS).toContain("acts.appendChild(pvBtn('测试'")
-    expect(UI_JS).toContain("acts.appendChild(pvBtn('编辑'")
-    expect(UI_JS).toContain("acts.appendChild(pvBtn('删除'")
-    expect(UI_JS, '当前那条不给「设为当前」（点了也没意义）').toContain("if (p.id !== j.activeProviderId) {")
-    expect(UI_JS, '没有密钥要在行上说出来').toContain("(p.apiKeySet ? '' : ' · 无密钥')")
-    // **密钥只写不读**：进编辑态也不回填（留空 = 不改动）
-    expect(UI_JS, '编辑态不回填密钥').toContain("$('pv-apikey').value = '' // **绝不回填密钥**：留空 = 不改动")
-    expect(UI_JS).toContain("if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value")
-    // 新增的第一条自动成为当前（否则配完还得再点一下）
-    expect(UI_JS).toContain("editingId !== null ? '提供方已更新' : '提供方已保存'")
+    expect(UI_JS, '详情卡整卡重画（一处生效）').toContain('function renderProviderDetail()')
+    expect(UI_JS, '没测过的点如实标 unknown').toContain("dot.setAttribute('data-state', pvStatus[p.id] || 'unknown')")
+    // **密钥只写不读**：字段留空 = 不改动（草稿初始值恒为空串，不回填）
+    expect(UI_JS, '草稿不回填密钥').toContain("apiKey: '',")
+    expect(UI_JS, '密钥要在卡上说出来历').toContain("d.apiKeySet ? '已配置（尾四位 '")
+    expect(UI_JS, '只有真打了字才发密钥').toContain("if (pvDraft.apiKey !== '') body.apiKey = pvDraft.apiKey")
   })
 
-  it('★ 测连通：列表行测那一条（带 id）、表单测输入；通/不通都显示地址与耗时', () => {
-    expect(html).toContain('id="pv-test"')
-    expect(html).toContain('id="pv-testresult"')
-    expect(UI_JS).toContain("var body = id === undefined ? { baseUrl: $('pv-baseurl').value.trim() } : { id: id }")
+  it('★ 测连通：带 id 测那一条、新增态测输入；通/不通都显示地址与耗时', () => {
+    // 结果槽现在是**卡片的一部分**（卡片整卡重画，所以它由 JS 建而不是写死在 HTML 里）
+    expect(UI_JS).toContain("res.id = 'pv-testresult'")
+    expect(UI_JS, '两种口径都在（行测 id / 草稿测输入）').toContain(": { id: id }")
+    expect(UI_JS).toContain("baseUrl: (pvDraft.baseUrl || '').trim()")
     expect(UI_JS).toContain("fetch('/provider/test', { method: 'POST'")
     expect(UI_JS).toContain("'通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'")
     expect(UI_JS).toContain("'不通：' + (res.j.error || '未知错误')")
-    expect(UI_JS, '空地址先拦住（别拿空串去打）').toContain("if (body.baseUrl === '') return note('先填接口地址再测')")
-    expect(UI_JS).toContain("out.textContent = '测试中…'")
+    expect(UI_JS, '空地址先拦住（别拿空串去打）').toContain("note('先填接口地址再测')")
+    expect(UI_JS, '结果写回卡片底部那个槽').toContain("out.textContent = '测试中…'")
   })
 
-  it('★ 如实提示：当前连接从哪来（env / 项目 .env / 列表三档按事实选一）', () => {
-    expect(UI_JS).toContain("$('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'")
-    expect(UI_JS, 'env 命中时点名是环境变量').toContain("'当前连接来自**环境变量**（' + env.join('、')")
-    expect(UI_JS, '一条都没有但项目有 .env 时如实说').toContain("'当前连接来自**项目 .env**（用户配置是空的）")
+  it('★ 如实提示：当前连接从哪来 + 优先级链（三档按事实选一）', () => {
+    expect(UI_JS, 'env 命中时点名是环境变量').toContain("'当前连接来自环境变量（' + env.join('、')")
+    expect(UI_JS, '一条都没有但项目有 .env 时如实说').toContain("'当前连接来自项目 .env（用户配置是空的）")
     expect(UI_JS, '把当前进程真在用的连接摆出来').toContain("$('pv-running').textContent = (j.runningBaseUrl || '?')")
-    expect(html, '优先级链写在页面上').toContain('环境变量 &gt; 当前提供方 &gt; 项目 .env')
+    expect(UI_JS, '优先级链与「密钥只写不读」写在提示里').toContain('优先级：环境变量 > 当前提供方 > 项目 .env；密钥只写不读')
     expect(html, '页面里不许再出现"下次启动生效"这种旧口径').not.toContain('下次启动 serve')
+  })
+
+  it('★ 点外收起：**自绘自己的点击**不许把面板关掉（同一类 bug 咬过两次）', () => {
+    // 两次现场：①顶部动作列的「插件」——它的 onClick 会打开面板，而文档上那条「点外面收起」
+    // 把它当成了外面（所以那处要 stopPropagation）；
+    // ②模型设置页的左栏行/模型行按钮——它们**就地重画自己的容器**，事件冒到 document 时被点的
+    // 节点已经游离，`contains(t)` 对游离节点恒为 false ⇒ 面板当场被关。
+    // 两条守卫都要在：能 stopPropagation 的停冒泡；重画的靠 `isConnected` 兜。
+    expect(UI_JS, '重画自己的点击：游离节点不算「外面」').toContain('if (t instanceof Node && !t.isConnected) return')
+    expect(UI_JS, '会开面板的那颗钮要停冒泡').toContain("$('nav-plugins').onclick = function (e) { e.stopPropagation(); openSettings('plugins') }")
   })
 
   it('★ 新会话默认模型可改（走现成的 POST /settings，不另开端点）', () => {
@@ -1400,7 +1476,9 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(mask).toContain('backdrop-filter:var(--daluo-mask-blur)')
     const panel = ruleOf('.setpanel')
     expect(panel, '800px 宽').toContain('width:800px')
-    expect(panel, '高 min(800px, 100vh-48px)').toContain('height:min(800px,calc(100vh - 48px))')
+    // 2026-09-18 决策 62 翻面：高仍是 min(800px, 视口高−48px) 的形状，但视口高走 --ui-vh
+    // （裸 100vh 会被 root zoom 再乘一次 ⇒ 缩放后弹窗比窗口还高）
+    expect(panel, '高 min(800px, 视口高-48px)').toContain('height:min(800px,calc(var(--ui-vh) - 48px))')
     expect(panel, '32px 圆角').toContain('border-radius:32px')
     expect(panel, 'layer-2 底 + prominent 柔光').toContain('background:var(--daluo-alias-bg-layer-2)')
     expect(panel).toContain('box-shadow:var(--daluo-elevation-prominent)')
@@ -1447,7 +1525,9 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(label, '上游 .sectionLabel 的 line-height:20px').toContain('line-height:20px')
     expect(label).toContain('color:var(--daluo-alias-label-tertiary)')
     expect(html, '2026-09-18 起段头带 id（开合 class 打它身上）').toContain('class="wsSection" id="sessions-head"')
-    expect(html).toContain('<span class="wsSectionLabel" id="wslabel">工作区</span>')
+    // 2026-09-19 决策 63 翻面：段头标签从「工作区」改成「项目」（对齐参考图的用词，与页签同一套），
+    // 且它**跟着视图变**（项目档写「项目」、平铺档写「会话」）——标签由 applyView 一处写。
+    expect(html).toContain('<span class="wsSectionLabel" id="wslabel">项目</span>')
     // **搜索收在头里**（dsh 的 .searchSlot：收起就是一枚 28px 图标、展开吃掉整行；
     // 展开时标签与动作簇各自收成 0 宽 + visibility:hidden——隐藏必须不可点，否则是个隐藏按钮）
     const slot = ruleOf('.searchSlot')
@@ -1820,7 +1900,8 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     expect(ruleOf('section'), '对话列裁剪（内容不许画到自己列外面）').toContain('overflow:hidden')
     expect(ruleOf('section')).toContain('min-width:0')
     const dock = ruleOf('aside.rightdock')
-    expect(dock, '上限 = 窗口 − 左栏 − 对话列底线').toContain('max-width:calc(100vw - var(--rail-w, 280px) - var(--dock-chat-floor))')
+    // 2026-09-18 决策 62 翻面：上限的算式不变，视口宽走 --ui-vw（裸 100vw 会被 root zoom 再乘一次）
+    expect(dock, '上限 = 窗口 − 左栏 − 对话列底线').toContain('max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor))')
     expect(dock).toContain('min-width:0')
     expect(ruleOf('aside'), '左栏宽走变量（右栏要按它算可用宽度）').toContain('--rail-w:280px')
     expect(ruleOf('aside.collapsed'), '收起时 56px').toContain('--rail-w:56px')
@@ -1992,7 +2073,7 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     expect(UI_JS).toContain("$('dock-collapse').onclick = function () { setDock(false) }")
     expect(UI_JS).toContain("$('dock-full').onclick = function () { setDockFull(!dockFull) }")
     expect(UI_JS, '全屏 = 推走对话区，左栏留着（dsh 的 push 模式；宽度减的是当前左栏宽）').toContain(
-      "document.documentElement.style.setProperty('--dock-w', 'calc(100vw - var(--rail-w, 280px))')",
+      "document.documentElement.style.setProperty('--dock-w', 'calc(var(--ui-vw) - var(--rail-w, 280px))')",
     )
     expect(UI_JS).toContain("$('dock-add').onclick = function (e) { e.stopPropagation(); openDockMenu() }")
     expect(UI_JS, '＋ 菜单是类型表').toContain('function renderDockMenu()')

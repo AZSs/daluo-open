@@ -1,0 +1,122 @@
+/**
+   * 提供方连接（spec/web-ui.md 决策 42）：表单**只写不读密钥**——服务端回的永远只有
+   * 「配没配 + 尾四位」，输入框留空 = 不动它（不拿占位符假冒值）。
+   * 三条如实：①env 里已设的键，网页改动对它们无效（把**命中哪些键**直接列出来）；
+   * ②改动**下次启动 serve 生效**（LlmClient 在启动时装配，进程内不热重载）；
+   * ③只有一个 endpoint（不摆多 provider 列表）。
+   */
+  var providerState = null
+  var editingId = null // 正在编辑哪一条（null = 新增）
+  /** 把一条（或空=新增）填进表单：**密钥永不回填**（留空就是"不改动"）。 */
+  function pvFillInputs(p) {
+    $('pv-name').value = p ? p.name : ''
+    $('pv-baseurl').value = p ? p.baseUrl : ''
+    $('pv-model').value = p ? p.model : ''
+    $('pv-window').value = p ? p.contextWindowTokens : ''
+    $('pv-apikey').value = '' // **绝不回填密钥**：留空 = 不改动
+    $('pv-apikey').placeholder = p && p.apiKeySet ? ('已配置（尾四位 ' + (p.apiKeyHint || '????') + '）——留空不改动') : '未配置'
+    $('pv-keyhint').textContent = p && p.apiKeySet ? '已配置（尾四位 ' + (p.apiKeyHint || '????') + '）' : (p ? '未配置' : '')
+    $('pv-formtitle').textContent = p ? '编辑「' + p.name + '」' : '新增提供方'
+    $('pv-cancel').hidden = p === null
+  }
+  function pvBtn(label, onclick) {
+    var b = el('button', 'btn', label)
+    b.type = 'button'
+    b.onclick = onclick
+    return b
+  }
+  /** 列表：名字 + 地址（+ 密钥状态 + 默认模型）+ 「当前」标记 + 行内动作。 */
+  function renderProviderList(j) {
+    var box = $('pv-list')
+    box.textContent = ''
+    var list = j.providers || []
+    if (list.length === 0) {
+      box.appendChild(el('div', 'pvempty', '还没有提供方——填下面这几格，保存即成为当前。'))
+      return
+    }
+    list.forEach(function (p) {
+      var row = el('div', 'pvrow')
+      if (p.id === j.activeProviderId) row.setAttribute('data-active', '1')
+      row.appendChild(el('span', 'pvname', p.name))
+      row.appendChild(el('span', 'pvurl', p.baseUrl + (p.apiKeySet ? '' : ' · 无密钥') + (p.model ? ' · ' + p.model : '')))
+      if (p.id === j.activeProviderId) row.appendChild(el('span', 'pvmark', '当前'))
+      var acts = el('div', 'pvacts')
+      if (p.id !== j.activeProviderId) {
+        acts.appendChild(pvBtn('设为当前', function () { pvPost({ op: 'activate', id: p.id }, '已切到「' + p.name + '」') }))
+      }
+      acts.appendChild(pvBtn('测试', function () { pvTest(p.id) }))
+      acts.appendChild(pvBtn('编辑', function () { editingId = p.id; pvFillInputs(p); $('pv-baseurl').focus() }))
+      acts.appendChild(pvBtn('删除', function () { pvPost({ op: 'remove', id: p.id }, '已删除「' + p.name + '」') }))
+      row.appendChild(acts)
+      box.appendChild(row)
+    })
+  }
+  /** 读列表 + 摆事实：当前进程在用哪条、当前连接从哪来（env / 项目 .env / 列表）。 */
+  function loadProviderForm() {
+    return fetch('/provider').then(function (r) { return r.json() }).then(function (j) {
+      providerState = j
+      $('pv-running').textContent = (j.runningBaseUrl || '?') + ' · ' + (j.runningModel || '?')
+      renderProviderList(j)
+      var env = j.envOverride || []
+      var src = env.length > 0
+        ? '当前连接来自**环境变量**（' + env.join('、') + '）⇒ 网页改动对这几项无效（去掉 env 或改 env 才生效）'
+        : (j.providers || []).length === 0
+          ? (j.projectDotenv === true ? '当前连接来自**项目 .env**（用户配置是空的）——在这里存一条提供方，就会盖过它' : '还没有提供方，当前连接来自启动参数或别处')
+          : '当前用列表里标着「当前」的那条'
+      $('pv-note').textContent = src + '；保存后**立刻生效**（下一轮就用新连接，在跑的那一轮不打断）'
+      if (editingId !== null) {
+        var cur = (j.providers || []).find(function (p) { return p.id === editingId })
+        if (cur === undefined) { editingId = null; pvFillInputs(null) } // 编辑中被删掉了：回到新增态
+        else pvFillInputs(cur)
+      }
+    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
+  }
+  function pvPost(body, okText) {
+    fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) return note('没存上：' + (res.j.error || res.status))
+        editingId = null
+        pvFillInputs(null)
+        loadProviderForm() // 保存会热替换连接：重读一次，让「当前进程在用」跟着更新
+        note(okText + '（立刻生效：下一轮就用新连接）')
+      })
+      .catch(function (e) { note('没存上：' + e) })
+  }
+  /** 测连通：列表行测那一条（带 id），表单测当前输入（密钥留空 = 用存着的那把）。 */
+  function pvTest(id) {
+    var body = id === undefined ? { baseUrl: $('pv-baseurl').value.trim() } : { id: id }
+    if (id === undefined) {
+      if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value
+      if (body.baseUrl === '') return note('先填接口地址再测')
+    }
+    var out = $('pv-testresult')
+    out.textContent = '测试中…'
+    out.setAttribute('data-state', 'running')
+    fetch('/provider/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+      .then(function (res) {
+        if (res.status !== 200) {
+          out.setAttribute('data-state', 'fail')
+          return out.textContent = '测不了：' + (res.j.error || res.status)
+        }
+        out.setAttribute('data-state', res.j.ok === true ? 'ok' : 'fail')
+        out.textContent = res.j.ok === true
+          ? '通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'
+          : '不通：' + (res.j.error || '未知错误') + '（' + res.j.ms + 'ms）'
+      })
+      .catch(function (e) { out.setAttribute('data-state', 'fail'); out.textContent = '测不了：' + e })
+  }
+  $('pv-test').onclick = function () { pvTest(undefined) }
+  $('pv-cancel').onclick = function () { editingId = null; pvFillInputs(null) }
+  $('pv-save').onclick = function () {
+    var body = {
+      name: $('pv-name').value.trim(),
+      baseUrl: $('pv-baseurl').value.trim(),
+      model: $('pv-model').value.trim(),
+      contextWindowTokens: $('pv-window').value.trim(),
+    }
+    if (editingId !== null) body.id = editingId
+    if ($('pv-apikey').value !== '') body.apiKey = $('pv-apikey').value // 留空 = 不动（不把密钥抹了）
+    pvPost(body, editingId !== null ? '提供方已更新' : '提供方已保存')
+  }

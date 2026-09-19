@@ -27,6 +27,8 @@ interface BashSandboxInput {
     workspace?: string
     /** 只读档（spec/sandbox.md 演进节）：plan 模式用——写全拒、读不限。 */
     readOnly?: boolean
+    /** 额外**只读**可及根（R16，spec/skills-portability.md）：技能目录——只读绑进沙箱，脚本跑得到、写不了。 */
+    readOnlyRoots?: readonly string[]
   }
 }
 
@@ -55,11 +57,14 @@ export const bashTool: Tool = {
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
     const sandboxWs = (input as unknown as BashSandboxInput).sandbox?.workspace
     const sandboxReadOnly = (input as unknown as BashSandboxInput).sandbox?.readOnly === true
+    // R16：技能目录在沙箱里必须**挂得进来**（bwrap 只绑工作区 ⇒ 外面的一切在命名空间里不存在），
+    // 且只能是只读挂载——见 sandbox.ts 的 ro-bind / deny 那两处
+    const sandboxRoots = (input as unknown as BashSandboxInput).sandbox?.readOnlyRoots
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
 
     // 后台运行（spec/bash-background.md）：spawn 非阻塞，立即返回 taskId——进程内运行态 registry 豁免进日志。
     if (input.run_in_background === true) {
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly }) : undefined
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : undefined
       const { taskId } = backgroundRegistry().spawn(command, {
         ...(cwd ? { cwd } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
@@ -70,7 +75,7 @@ export const bashTool: Tool = {
     let profilePath: string | undefined
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
       profilePath = launch.profilePath
       const execArgs = [...launch.args, '-c', command]
       const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {

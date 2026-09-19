@@ -16,6 +16,8 @@ import { parseTheme, themeFileOf, themeStyleTag } from '../src/theme.ts'
 
 const dirs: string[] = []
 const savedHome = process.env.HOME
+/** Windows 上 `os.homedir()` 读 **USERPROFILE**（不读 HOME）——只设 HOME 的隔离在本机等于没做（2026-09-19 实测：/tmp 全落空）。 */
+const savedUserProfile = process.env.USERPROFILE
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-theme-'))
   dirs.push(dir)
@@ -23,6 +25,7 @@ async function tempDir(): Promise<string> {
 }
 afterEach(async () => {
   process.env.HOME = savedHome
+  process.env.USERPROFILE = savedUserProfile
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -90,6 +93,7 @@ describe('theme：真的注入到页面（真起服务）', () => {
       expect(before).not.toContain('--fg: #ff0000') // 没主题文件时不得凭空多出 token
       await writeTheme(home, '--fg: #ff0000;')
       process.env.HOME = home // homedir() 读 HOME（POSIX）——服务端每次请求重算，故不用重启
+      process.env.USERPROFILE = home // homedir() 读 HOME（POSIX）——服务端每次请求重算，故不用重启
       const after = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
       expect(after).toContain('--fg: #ff0000')
       expect(after).toContain('id="user-theme"') // 用户 token 注入在自带样式之后（用户优先）
@@ -103,6 +107,7 @@ describe('theme：真的注入到页面（真起服务）', () => {
     const home = await tempDir()
     await writeTheme(home, '--evil: </style><script>alert(1)</script>;\n--ok: #00ff00;')
     process.env.HOME = home
+    process.env.USERPROFILE = home
     const h = await startServer(await tempDir())
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()

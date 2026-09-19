@@ -83,7 +83,7 @@ daluo config                      配置 LLM 凭证
 ## 开发
 
 ```bash
-npm run check          # typecheck + 可擦除语法检查 + 全量测试
+npm run check          # typecheck + 可擦除语法 + 嵌入模板反引号 + 文档站 + 全量测试
 npm test               # 仅测试
 npm run build          # 构建 CLI
 npm run verify:install # 验证发布包真装真跑

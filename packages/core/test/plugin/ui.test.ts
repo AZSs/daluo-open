@@ -147,7 +147,7 @@ describe('装配顺序：注册表必须早于用户插件', () => {
     const cfg = join(dir, 'plugins.ts')
     await writeFile(cfg, `export default [{ id: 'row-plugin', name: ${JSON.stringify(plugin)} }]\n`)
 
-    const asm = await assembleDecisionContext({ cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
+    const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
     assemblies.push(asm)
     expect(asm.audit.map((r) => `${r.id}:${r.state}`)).toEqual(['plugin-ui:active', 'plugin-tools:active', 'row-plugin:active', 'policy:active'])
     expect(asm.ui.list()).toEqual([{ id: 'row-plugin-switch', label: '插件行', kind: 'toggle', value: true }])

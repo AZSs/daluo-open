@@ -3,7 +3,10 @@
  * 复用 run 的 llm（非 forked agent）；输入「会话文本 + 提取判据 + 现有记忆（防重复）」，输出结构化记忆 JSON。
  * LLM 失败/解析失败 → 返回 []（调用方静默，不阻断主循环）。
  */
+import { z } from 'zod'
+
 import type { LlmClient } from '../llm/client.ts'
+import { parseStructured } from '../llm/structured.ts'
 import type { SessionMessage } from '../session/fold.ts'
 import type { MemoryFact, MemoryType } from '../memory/memory.ts'
 import { MEMORY_TYPES } from '../memory/memory.ts'
@@ -66,28 +69,41 @@ function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: 
   ].join('\n')
 }
 
-/** 解析 LLM 输出为记忆列表（失败/非法 → []，静默）。 */
+/**
+ * 单条记忆的 schema（R12）：**逐项**校验，坏项丢、好项留——这是本函数原有的语义
+ * （注释原话「非法 memoryType 过滤（LLM 错）」），所以**不能**改用 `z.array(ITEM)`：
+ * zod 的数组校验是一票否决，一项坏会导致整批记忆全丢（那是行为倒退）。
+ *
+ * `confidence` 用 `.catch(0.5)`：改前的写法是"越界就取 0.5"，`.catch` 恰好表达同一件事
+ * （越界不丢这条，退回缺省）——比"越界即否决整项"更符合原意。
+ */
+const MEMORY_ITEM = z.object({
+  key: z.string().trim().min(1),
+  content: z.string().trim().min(1),
+  memoryType: z.enum(MEMORY_TYPES).optional(),
+  confidence: z.number().min(0).max(1).catch(0.5).optional(),
+})
+
+/**
+ * 解析 LLM 输出为记忆列表（失败/非法 → []，**静默**——要不要吞掉是调用方的事，
+ * 所以这里用不抛的 `parseStructured` 而不是 `completeStructured`）。
+ * 围栏剥离走 `stripJsonFence`：**全仓唯一实现**（此前这里与 guardian 各写了一遍一字不差的两行）。
+ */
 function parseExtracted(text: string): ExtractedMemory[] {
-  try {
-    // 容忍 markdown 代码块包裹
-    const jsonText = text.replace(/```json?/g, '').replace(/```/g, '').trim()
-    const arr = JSON.parse(jsonText)
-    if (!Array.isArray(arr)) return []
-    const out: ExtractedMemory[] = []
-    for (const item of arr) {
-      if (typeof item !== 'object' || item === null) continue
-      const key = typeof item.key === 'string' ? item.key.trim() : ''
-      const content = typeof item.content === 'string' ? item.content.trim() : ''
-      if (!key || !content) continue
-      if (item.memoryType !== undefined && !MEMORY_TYPES.includes(item.memoryType as MemoryType)) continue // 非法 memoryType 过滤（LLM 错）
-      const memoryType: MemoryType = (item.memoryType as MemoryType) ?? 'project'
-      const confidence = typeof item.confidence === 'number' && item.confidence >= 0 && item.confidence <= 1 ? item.confidence : 0.5
-      out.push({ key, content, memoryType, confidence })
-    }
-    return out.slice(0, 4)
-  } catch {
-    return []
+  const 数组 = parseStructured(text, z.array(z.unknown()))
+  if (!数组.ok) return []
+  const out: ExtractedMemory[] = []
+  for (const item of 数组.value) {
+    const 项 = MEMORY_ITEM.safeParse(item)
+    if (!项.success) continue // 坏项丢掉，好项照收
+    out.push({
+      key: 项.data.key,
+      content: 项.data.content,
+      memoryType: 项.data.memoryType ?? 'project',
+      confidence: 项.data.confidence ?? 0.5,
+    })
   }
+  return out.slice(0, 4)
 }
 
 /**
