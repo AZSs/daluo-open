@@ -4149,13 +4149,12 @@ unshare 挂在 `remount,ro /`）——两个后端、一处内核级限制、两
 
 **两个待决 / 待做**：
 
-1. **第二档怎么给栅栏**（设计题，待用户定）：不能再用 `MS_REMOUNT`。候选：① 手工拼最小根 + `pivot_root`
-   （等于用 util-linux 重写 bwrap，重）；② lowerdir-only 的 overlay（无 upperdir 即天然只读）当新根；
-   ③ 接受 `partial` 但把栅栏定义改成「覆盖得了的面」并如实标注（要重新划边界）。**在新栅栏成立之前，
-   云端 bash 就是「不跑」**——即之前列的 B 姿态。
-2. **可诊断性缺口（小而值）**：`resolveChainForShape` 返回 `detail: shapeFailure ?? availability.detail`，
-   bwrap 失败时 `shapeFailure` 已置位 ⇒ **拒门文案把 unshare 的失败原因吞掉了**，操作员看不到第二档为什么没过
-   ——本轮就是靠另发一轮诊断才拿到。修法：链耗尽时把 `availability.detail`（已含逐档原因）带上。
+1. **第二档怎么给栅栏**（设计题）→ **已决并落地（用户选 B；`096f18e`）**：B 成立且比预想的好——关键不是
+   lowerdir-only，而是 **`-o ro` 作为初始挂载标志**（绕开本容器「禁对既有挂载 `MS_REMOUNT`」的内核级限制）。
+   X1 形态端到端全绿、已进产品脚本。**不做 A**（手工最小根 + `pivot_root`，等同用 util-linux 重写 bwrap）、
+   **不落 C**（重划 partial 栅栏定义）。**线上活体仍未验证（部署那轮）**。
+2. **可诊断性缺口** → **已修（`4e54453`）**：`resolveChainForShape` 链耗尽时带 `availability.detail`（已含逐档原因）
+   ——线上实测拒话现已同时带出 bwrap 与 unshare 两档原文，第 5 轮那趟诊断本可省。
 
 **本轮顺带修的交付断点**：`packages/cli/dist/run.js` 停在 11:02，**四笔沙箱提交一笔都没进产物**
 （`buildUnshareScript`/`resolveChainForShape`/`probeUnshare`/`rgExecForm` 全 0）⇒ 已 `npm run build`
@@ -4189,9 +4188,12 @@ unshare 挂在 `remount,ro /`）——两个后端、一处内核级限制、两
 - COW 变体（不加 ro）也可用（X4）：根「可写」但写进 tmpfs，外部核**真根树探针不存在**——语义是「写了会消失」而非 EROFS；
   **X1 严格更好，优先 X1**。
 
-**仍未做**：把这形态落进 `buildUnshareScript`（含探针改判「写 /usr 得 EROFS 且写工作区得成功」）、
-按 X1 重划 `UNSHARE_DETAIL`/enforcement 标注、判据与变异记录。**另：本容器复用，`/mnt/.daluo-putold`、`/tmp/.sb-*` 等诊断残留空目录
-留在容器里**（诊断脚本用的落点，无害；重发不会清），如实记。
+**已落地（`096f18e`，2026-09-20 13:2x）**：X1 形态已进 `buildUnshareScript` / `probeUnshare`——ro-overlay 新根
+（`-o ro` 初始标志、**零 `MS_REMOUNT`**）+ bind 工作区 + bind /dev + tmpfs /tmp + 新 proc + `pivot_root` +
+`umount -l` 旧根，末行 `exec "$@"` 交接；探针改判（写 `/usr` 必须 EROFS、写工作区必须成功、`test -d /proc/self`）；
+`UNSHARE_DETAIL` 重划（仍 partial）；判据 12 条 + 变异 9 条（变异①换靶「丢 `-o ro` 退 COW」，新增 ⑧ 丢 bind /dev ⇒ 红、
+⑨ 丢新 proc ⇒ 红）。**仍未做**：产品脚本的**线上活体**（部署那轮）。**另：本容器复用，`/mnt/.daluo-putold`、
+`/tmp/.sb-*` 等诊断残留空目录留在容器里**（诊断脚本用的落点，无害；重发不会清），如实记。
 
 **证据**：`.scratch/serve-public/cloud-bwrap-evidence.md` 第 6–8 轮（逐字）；
 脚本 `overlay-diag.mjs` / `overlay-diag2.mjs` / `overlay-diag3.mjs`。
@@ -4219,3 +4221,30 @@ PTY 会话拿不到 `fenced-ok`，一直等到超时），但**它红的是「�
 
 **另**：单跑还确认 `bash-rules.test.ts`(10) 与 `sandbox-availability.test.ts`(11|1 skip) **恒绿**，
 它们的 `it.skipIf(!hasActiveSandbox())` / `platform` 条件在收集期，**不会**造成总数漂移——排除。
+
+
+## X1 已落库并推送（`origin/master = 096f18e`）——本轮独立核验 + 部署料备好（2026-09-20 13:2x）
+
+用户在他那套**全量能绿**的环境里收了两笔并推送，本会话（serve-public）独立核验：
+
+- **`1f6dc69`（docs）**：第 6–8 轮证据（`cloud-bwrap-evidence.md` +224 行原文）、`overlay-diag{,2,3}.mjs`、
+  TODO 判决与 flaky 归因——即此前本机钩子拦下、无法提交的那笔暂存，按「交给全量能绿的环境」收了。
+- **`096f18e`（feat）**：第二档换 X1。逐条核过 `sandbox.ts` 的 `buildUnshareScript`/`probeUnshare` 与 spec/sandbox.md、
+  判据/变异改动（对上第 8 轮规格：ro-overlay 新根、`-o ro` 初始标志、零 `MS_REMOUNT`、bind ws + bind /dev + tmpfs /tmp +
+  新 proc + `pivot_root` + `umount -l` 旧根 + `exec "$@"`；探针改判写 `/usr`⇒EROFS / 写工作区⇒成功 / `test -d /proc/self`）。
+- **落点核对**：HEAD = origin/master = `096f18e`；工作区只剩两个未跟踪（`.workbuddy/` + 部署产物 `.wbapp_*.genie`）。
+
+**交付断点又踩一次（第三次）**：`packages/cli/dist/run.js` 停在 12:49（**早于 X1 提交 13:20**），`grep daluo-sb-root` = 0
+⇒ 不重建打包带上去的还是旧 unshare 形态。已 `npm run build` 重建（dist 现有 `daluo-sb-root`×13、`pivot_root`×2、旧 `remount,ro /` = 0），
+重打 `/tmp/daluo-cloud`（wrapper `DALUO_REQUIRE_SANDBOX=1` 在），本地冒烟：`/health` 200、`/auth` 401（无 token）。
+（生成器清空输出目录 ⇒ 重打后须重 `npm install`，否则 `ERR_MODULE_NOT_FOUND`——冒烟第一次就撞上。）
+
+**部署那轮已跑（2026-09-20 13:3x，正结果）**：产品脚本（X1）已在真实容器上活体验证——`POST /chat` 跑 bash，
+结果原文含
+`[沙箱：unshare·partial：ro-overlay 根树只读（写 /usr 得 EROFS）+ 禁网 + 新 proc；/tmp（tmpfs）与 /dev（bind）不在栅栏内]`
+（判据① ✔），且 `pwd=/workspace`、`echo … > .daluo-live-probe` 后 `cat` 回 `live-probe-ok`、`id -u=0`（判据② ✔）；
+`GET /file?path=.daluo-live-probe` 外部直读得 `"text":"live-probe-ok"`（**真落盘**）。链能选中 `unshare·partial`
+⇒ `probeUnshare()` 已过 ⇒ EROFS 栅栏 + `/proc/self` + 工作区写三条**都在真容器里验过**。**旁证**：越权写（工作区外）
+在解析期被 **Guardian** 前置闸整条拦下（bash 未起），与沙箱栅栏是两层独立拒绝面。
+证据逐字落 `.scratch/serve-public/cloud-bwrap-evidence.md`「第 9 轮」。**线上现为正式包 + X1**（无诊断钩子、`REQUIRE=1`），
+不需换回；容器 cwd 的探针残留已 `rm` 清掉（`CLEANED`）。
