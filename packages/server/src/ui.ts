@@ -708,10 +708,15 @@ section[data-hero="1"]{justify-content:center;gap:8px;padding-bottom:32px}
 section[data-hero="1"] .streamwrap{flex:0 0 auto}
 section[data-hero="1"] #stream{overflow:visible;padding:0}
 section[data-hero="1"] .hero{flex:none;padding:0 1rem}
-button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.05rem .5rem;font:12px var(--daluo-font-family-code);color:var(--muted);cursor:pointer;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-button.chip:hover{background:var(--hover,#eaeef2);color:var(--fg)}
-select.chip{cursor:pointer;max-width:16rem;font:12px var(--daluo-font-family-code);color:var(--muted);background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .4rem}
-select.chip:hover{color:var(--fg)}
+/* 芯片（工作区名 / 模型名 + ▾）= dsh InputBar 的芯片状闭合控件（2026-09-20 决策 68 逐值）：
+   '.select' 给形状与排印——**无边框**、圆角 8px、高 28px、13/20 **500** secondary；
+   '.add' 给悬停档（interactive-bg-hover-**solid**，不是半透明那支）。
+   底色 specific-selector 是决策 26 定的（与 dsh '.add' 同底），本轮只换形状与排印。
+   改前：1px 实体描边 + 999px 胶囊 + 12px 等宽——三样都不是 dsh 的形状。 */
+button.chip{display:inline-flex;align-items:center;max-width:24rem;height:28px;padding:0 8px;border:0;border-radius:8px;background:var(--daluo-specific-selector);color:var(--daluo-alias-label-secondary);cursor:pointer;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.chip:hover{background:var(--daluo-alias-interactive-bg-hover-solid);color:var(--daluo-alias-label-primary)}
+select.chip{max-width:16rem;height:28px;padding:0 8px;border:0;border-radius:8px;background:var(--daluo-specific-selector);color:var(--daluo-alias-label-secondary);cursor:pointer;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));font-weight:500}
+select.chip:hover{color:var(--daluo-alias-label-primary)}
 /* 项目选择器（spec/settings.md 决策 4）：一层目录列表 + 选中即切换 reload——最省状态、
    最不容易出现「界面说切了、底下没切」。
    **不是全屏模态**：全屏遮罩会把正文和输入框全挡住，用户点什么都穿不过去
@@ -724,7 +729,7 @@ select.chip:hover{color:var(--fg)}
    原型还有「智能体预设」，我们没有这个能力，不摆一页空壳。 */
 .setoverlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
 .setmask{position:absolute;inset:0;background:var(--daluo-alias-bg-mask-1);backdrop-filter:var(--daluo-mask-blur);-webkit-backdrop-filter:var(--daluo-mask-blur)}
-.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(var(--ui-vh) - 48px));max-width:calc(var(--ui-vw) - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent)}
+.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(var(--ui-vh) - 48px));max-width:calc(var(--ui-vw) - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .setnav{flex:none;display:flex;flex-direction:column;gap:18px;width:188px;padding:22px 12px 0;box-sizing:border-box}
 .setnavtitle{padding:0 12px;font-size:16px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
 .setnavlist{display:flex;flex-direction:column;gap:4px}
@@ -733,7 +738,9 @@ select.chip:hover{color:var(--fg)}
 .navcell[aria-selected="true"]{background:var(--daluo-specific-sidebar-nav-item-active)}
 .navcell span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .setcontent{flex:1;min-width:0;display:flex;flex-direction:column}
-.setheader{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;height:54px;padding:14px 14px 8px 10px;box-sizing:border-box}
+/* 头部 54px、左 10 右 14、上 20 下 8（dsh SettingsRoot.module.css:185-193 的 '.header'，
+   审计 P2#9）。改前上内边距 14px——关闭钮那一行比参考高 6px。 */
+.setheader{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;height:54px;padding:20px 14px 8px 10px;box-sizing:border-box}
 /* 设置页里的输入控件（与文件面板过滤框同一套语言：0.5px l1、6px 圆角、layer-1 底） */
 /* 提供方列表容器（行样式见下面的 .pvsideitem——决策 64 把「一行带按钮」换成了「左栏可选行」） */
 .pvlist{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px}
@@ -804,15 +811,28 @@ select.chip:hover{color:var(--fg)}
 .setpagetitle{font-size:14px;line-height:22px;font-weight:500;color:var(--daluo-alias-label-primary);margin:0 0 8px}
 .setpage .fnote{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .modal{position:fixed;top:3rem;left:1rem;z-index:20;background:none}
-.modal .box{width:32rem;max-width:calc(var(--ui-vw) * 0.92);max-height:calc(var(--ui-vh) * 0.7);display:flex;flex-direction:column;background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
-.modal .phead,.modal .pfoot{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;font-size:13px}
-.modal .phead{border-bottom:1px solid var(--line);font-weight:600}
-.modal .pfoot{border-top:1px solid var(--line)}
-.modal .ppath{font:11px var(--daluo-font-family-code);color:var(--muted);padding:.3rem .6rem;word-break:break-all;border-bottom:1px solid var(--line)}
-.modal .plist{flex:1;overflow:auto;padding:.3rem}
-.modal .prow{display:block;width:100%;text-align:left;border:0;background:none;padding:.3rem .5rem;border-radius:6px;cursor:pointer;font:12px var(--daluo-font-family-code);color:var(--fg)}
-.modal .prow:hover{background:var(--soft)}
-.modal .prow.up{color:var(--accent)}
+/* 目录选择器 = dsh 的 Modal 原语 + DirectoryBrowser（2026-09-20 决策 68 逐值对齐）。
+   卡片 r24 取自 Modal 原语 '.dialog'（border-radius:24px + elevation-prominent + bg-layer-2）；
+   DirectoryBrowser 又覆盖了它的 width min(680px,100%)、height min(500px,100dvh-32px)、padding 0、gap 0——
+   我们这张是 fixed 定位的小卡，取同一组数与「头/尾固定、中间滚」的同构形状。 */
+.modal .box{width:min(680px,calc(var(--ui-vw) * 0.92));max-height:min(500px,calc(var(--ui-vh) - 32px));display:flex;flex-direction:column;background:var(--daluo-alias-bg-layer-2);border:0;border-radius:24px;overflow:hidden;box-shadow:var(--daluo-elevation-prominent);--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+/* 头 = 题行 + 路径行，两行之间 8px（DirectoryBrowser '.header' 的 gap:8px），整块底下**一条**
+   0.5px l3——dsh 的 header 也只有一条（题行与 crumb 行收在同一块里，线在块尾）。
+   题 16px/24px/500（Modal '.title'），路径 13px/20px/500 tertiary（DirectoryBrowser '.crumb'）。 */
+.modal .phead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding:16px 14px 0 24px}
+.modal .phead>span:first-child{font-size:16px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
+.modal .ppath{min-height:24px;padding:8px 14px 8px 24px;border-bottom:0.5px solid var(--daluo-alias-border-l3);font-size:13px;line-height:20px;font-weight:500;color:var(--daluo-alias-label-tertiary);word-break:break-all}
+/* 列 = '.content' 的 16/16/16/24 内边距 + '.column' 的 2px 行距；行 = '.row'（28px / 4px / r6 / 13px-500），
+   悬停走 interactive-bg-hover；「上一层」是导航行 ⇒ 取 '.rowIcon' 的 label-secondary（不是强调蓝）。 */
+.modal .plist{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:16px 16px 16px 24px}
+.modal .prow{width:100%;flex:none;display:flex;align-items:center;gap:4px;height:28px;padding:4px;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer;font-size:13px;line-height:20px;font-weight:500;color:var(--daluo-alias-label-primary)}
+.modal .prow:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.modal .prow.up{color:var(--daluo-alias-label-secondary)}
+/* 尾 = '.footerBar'（16px 24px / gap 8 / 0.5px l3 顶线 / 窄卡折行，dsh 是为了 Open/Cancel 永远够得着）
+   + '.footerAction' 的 min-width:72px；状态行 = '.status'（12/18 label-secondary，padding 4px）。 */
+.modal .pfoot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:16px 24px;border-top:0.5px solid var(--daluo-alias-border-l3)}
+.modal .pfoot .btn{min-width:72px}
+.modal .pfoot .fnote,.modal .plist .fnote{padding:4px;font-size:12px;line-height:18px;color:var(--daluo-alias-label-secondary)}
 /* ─── 轨迹区（逐条取自 dsh 'ui-trajectory/src/client/TrajectoryTable.module.css'，2026-09-17）───
    dsh 的轨迹是**一张平表**：'table-layout:fixed' + 'border-spacing:0'、行高 **30px**、
    左列 122px（'padding:0 4px 0 36px'——36px 留给导轨与 Turn 标签）、右边内容单行截断、
@@ -820,7 +840,7 @@ select.chip:hover{color:var(--fg)}
    表格字体走它排印表的 'xxs-12' 档、kind 徽章 10px/650/字距 .035em、高 19px、'padding:0 5px'、圆角 4px。
    原来的三层缩进树（回合→步→格）没有一处数据支撑它比平表更好看/更好用——同一份投影，改成平表。 */
 #stream.traj-mode{padding:0;gap:0}
-.trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1)}
+.trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 /* 轨迹工具栏：**一行、不折**（用户实测：窄列下四个投影按钮里的字各自换行成两行）。
    两处一起：①所有子元素 nowrap；②搜索框可缩（flex 基准 18rem、下限 6rem），统计文字可省略。 */
 .trajtool{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;box-sizing:border-box;height:30px;padding:0 8px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12);white-space:nowrap}
@@ -930,7 +950,7 @@ aside{--rail-w:280px;flex:none;width:var(--rail-w);display:flex;flex-direction:c
 .taskArea{flex:none;display:flex;flex-direction:column;margin-top:6px;padding-top:4px;border-top:0.5px solid var(--daluo-alias-border-l3)}
 .taskHead{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;color:var(--daluo-alias-label-tertiary);font-size:13px;line-height:20px}
 .taskHead .taskTitle{flex:1;min-width:0}
-.taskHead .taskCount{flex:none;font-size:11px}
+.taskHead .taskCount{flex:none}
 #tasklist{display:flex;flex-direction:column;max-height:calc(var(--ui-vh) * 0.3);overflow-y:auto}
 /* 空态：一行如实说（不画空框、不留空高度） */
 .taskEmpty{height:28px;padding:0 8px;color:var(--daluo-alias-label-tertiary);font-size:12px;line-height:28px}
@@ -953,9 +973,12 @@ aside.collapsed .panelRow>span{display:none}
 aside.collapsed .regionArea,aside.collapsed .taskArea{display:none}
 /* 收起时那三枚字形要撑满 36px 方块（图标自身 16px，悬停就是整块底色） */
 aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-primary)}
-/* 底部设置座（dsh .footArea/.settingsArea + .panelRow 行）：36px 行、8px 圆角、悬停底 */
+/* 底部设置座（dsh .footArea/.settingsArea + 入口那行）：**42px 行、12px 圆角、
+   '0 10px 0 8px' 内边距**、悬停底（dsh ui-settings-general/SettingsRoot.module.css:16-36 的 '.trigger'，
+   审计 P2#8）。改前 36px/8px/'7px 8px'：矮一档、圆角小一档，左右内边距方向也反了
+   （dsh 是「左窄右宽」——左边贴图标、右边给文字留口）。 */
 .footArea{flex:none;display:flex;flex-direction:column;margin-top:2px}
-.panelRow{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:7px 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
+.panelRow{display:flex;align-items:center;gap:8px;width:100%;height:42px;padding:0 10px 0 8px;box-sizing:border-box;border:none;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
 .panelRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 #sessions{flex:1;min-height:0;overflow-y:auto}
 /* 侧栏会话区**段头**（逐字对 dsh ui-workspace WorkspaceBrowser.module.css 的 .sectionHeader/.sectionLabel，
@@ -990,10 +1013,10 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
 .wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
 .wstitle{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 工作区菜单（对齐 dsh 的 Workspaces 菜单）：已登记的根一步切换；「浏览目录…」才是picker */
-.wsmenu{margin:.2rem 0 .4rem;border:1px solid var(--line);border-radius:8px;background:var(--bg,#fff);padding:.2rem;display:flex;flex-direction:column;gap:.1rem}
-.wsmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .4rem;border-radius:6px;display:flex;gap:.3rem;align-items:baseline}
-.wsmenu button:hover{background:var(--soft)}
-.wsmenu button .wsm-sub{font:10px var(--daluo-font-family-code);color:var(--muted);margin-left:auto}
+.wsmenu{margin:.2rem 0 .4rem;border:0;border-radius:20px;background:var(--daluo-specific-menu);padding:4px;display:flex;flex-direction:column;gap:.1rem;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.wsmenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);cursor:pointer;text-align:left;font-size:14px;line-height:22px}
+.wsmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.wsmenu button .wsm-sub{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary);margin-left:auto}
 .wsmenu button[aria-current="true"]{color:var(--accent);font-weight:600}
 .wsmenu button.gone{color:var(--muted);text-decoration:line-through}
 /* 「目录不在了」的**收拢行**（2026-09-17）：一行、28px、计数如实；它是按钮（可展开/收起），
@@ -1013,13 +1036,16 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
 .wsrootrow .wsrglyph{flex:none;display:inline-flex;align-items:center}
 .wsrootrow .wsrname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsrow-ro{opacity:.72}
-.wscount{font-size:11px;color:var(--muted)}
+/* 行尾计数 / 空态提示：dsh 的行内次要文本档是 **12px/20px tertiary**（Rows.module.css
+   '.meta' / '.time' / '.searchResultSnippet'）——改前这里是 11px + '--muted'（= label-secondary，
+   比档位还深一档），字号与色位两处都偏。 */
+.wscount{font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 搜索框（逐字对原型 Sidebar.module.css 的 .searchBox/.searchInput + dsh 的 .searchInput 字号）：
    32px 一条、圆角 8、0.5px l3 描边、elevated-fill 底、0 8px 内边距、gap 6px + 一枚 14px 放大镜；
    输入本身**无边框无底色**（边框属于外框——两处都画会看到双线），13/18、placeholder tertiary。 */
 .filter{flex:1;min-width:0;width:100%;border:0;background:transparent;outline:none;font:inherit;font-size:13px;line-height:18px;color:var(--daluo-alias-label-primary)}
 .filter::placeholder{color:var(--daluo-alias-label-tertiary)}
-.sesspath{font-size:11px;color:var(--muted);padding:.1rem .35rem}
+.sesspath{font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary);padding:4px 8px}
 /* 会话行（逐字对 dsh ui-workspace Rows.module.css 的 .sessionRow/.slot/.title/.time，2026-09-17 第三轮）：
    32px **单行**、圆角 8、0 8px 内边距；状态槽 16×20；标题 14/20（0 6px 0 4px）；时间 12/20 tertiary 贴右。
    **行里不显示文件名**——上游行内只有标题与时间（文件名留在 title 提示与行菜单里）。
@@ -1032,7 +1058,7 @@ aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
 .sessrow .stitle{flex:1;min-width:0;margin-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sessrow .age{flex:none;font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 平铺视图行里的**工作区标签**（决策 63）：不分组就得说清这条是哪儿的；它排在标题与时间之间，可截断。 */
-.sessrow .sws{flex:none;max-width:38%;margin-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
+.sessrow .sws{flex:none;max-width:38%;margin-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 会话行操作（对齐 dsh 的 Session actions）：悬停才出现「⋯」，点开一个小菜单；改名在行内做 */
 /* 状态点：6px 圆点 + 只有颜色是不够的（title/aria-label 给文字线索）；运行中做个缓慢呼吸，
    prefers-reduced-motion 下不动（同本页其它动画的约定）。点画在行首 16px 的 .slot 里居中，
@@ -1052,12 +1078,15 @@ aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
 .sessmore{flex:none;display:none;align-items:center;justify-content:center;width:16px;height:20px;border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font:16px var(--daluo-font-family-code);padding:0}
 .sessrow:hover .sessmore,.sessrow.menuopen .sessmore,.sessrow:focus-within .sessmore{display:inline-flex}
 .sessmore:hover{color:var(--daluo-alias-label-primary)}
-.sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--bg,#fff);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.14);padding:.2rem;display:flex;flex-direction:column;min-width:8rem}
-.sessmenu button{border:0;background:none;color:var(--fg);cursor:pointer;text-align:left;font-size:12px;padding:.25rem .45rem;border-radius:6px}
-.sessmenu button:hover{background:var(--soft)}
-.sessmenu button.danger{color:var(--danger,#cf222e)}
-.sessrow input.sessname{flex:1;min-width:0;font-size:13px;padding:.15rem .3rem;border:1px solid var(--accent);border-radius:6px;background:var(--bg,#fff);color:var(--fg)}
-.badge-archived{font:10px var(--daluo-font-family-code);color:var(--muted);border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:0 .3rem;margin-left:.3rem}
+.sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--daluo-specific-menu);border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);padding:4px;display:flex;flex-direction:column;min-width:8rem;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.sessmenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);cursor:pointer;text-align:left;font-size:14px;line-height:22px}
+.sessmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
+.sessmenu button.danger{color:var(--daluo-alias-state-error-primary)}
+.sessmenu button.danger:hover{background:var(--daluo-alias-interactive-bg-hover-danger)}
+.sessrow input.sessname{flex:1;min-width:0;padding:0 2px;border:0.5px solid var(--daluo-alias-border-l4);border-radius:4px;background:var(--daluo-alias-button-elevated-fill);color:inherit;outline:none;font-size:14px;line-height:20px}
+/* 归档徽章：归到本页已有的**徽章族**（.pvbadge/.mmbadge，形状本身取自 dsh 轨迹表的 kind 徽章）——
+   改前是 10px 等宽 + 1px 描边 + 999px 胶囊，是三处里唯一不在族里的一条。 */
+.badge-archived{flex:none;padding:0 5px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:5px;font-size:11px;line-height:17px;color:var(--daluo-alias-label-tertiary);margin-left:4px}
 /* 对话列**不许被挤破**：里面那些东西有最小宽度（composer 的 clamp(680px,…)、轨迹表），
    列宽被压到它们以下时它们会**画到右栏上**（用户实测的截图）。裁剪一层，让它自己收着。
    右栏那边同时有上限（--dock-chat-floor）：两处一起才既不溢出也不重叠。 */
@@ -1080,9 +1109,19 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .tab[aria-selected="true"]{color:var(--daluo-alias-state-business-primary)}
 .tab[aria-selected="true"]::after{background:var(--daluo-alias-state-business-primary)}
 .streamwrap{position:relative;flex:1;display:flex;min-height:0}
-/* 消息间节奏：dsh '--dsh-chat-flow-gap: 8px'（ChatView.module.css，消息单元吃 margin-top 的同值），
-   容器内边距 16px（dsh 也是 16px）。改前是 .6rem=9.6px——值小，但它就是"看起来不齐"的来源之一。 */
-#stream{flex:1;overflow:auto;padding:1rem;display:flex;flex-direction:column;gap:8px}
+/* 消息间节奏 = dsh '--dsh-chat-flow-gap' 的**默认值 16px**（ChatView.module.css:49-52：
+   '.column > :not([hidden]) ~ :not([hidden]){margin-top:var(--dsh-chat-flow-gap,16px)}'），
+   容器内边距 16px（dsh 同值）。**改前写 8px 是把特例当默认**：dsh 里 8px 只给
+   '.flowItem[data-turn-process-answer]'（:62-64，收起的「过程→答复」对）。daluo 的 DOM 比 dsh 扁
+   ——工具组('.tgroup')/回执都是 '#stream' 的直接孩子，dsh 里它们包在同一个 flowItem 内——
+   没有那个配对单位可挂 ⇒ 取默认值、一律 16px（2026-09-20 样式差异审计 P1#1；spec/web-ui.md 决策 66）。
+   **横向内边距 = max(32px, (流区 − 内容列宽)/2)**（决策 65 定的居中手法 + 决策 66 补的下限）——
+   32px 是 dsh 的下限：'.scroll{padding:16px calc(var(--dsh-composer-side-clearance) + 16px)}'
+   （side-clearance=16px，ConversationRoot.module.css:363）⇒ 窄视口下 dsh 的正文恒比视口窄 32px。
+   改前是 'max(0px,…)'，流区比内容列窄时内边距归零、正文贴边（审计 P3#14）。
+   居中收在**容器**这一层，所有孩子（含 '.msg.user' 的 'margin-left:auto'）自动落进同一条列，
+   不必给每个消息类各写一遍。hero / traj 两态各自把 padding 归零（要满宽），特异性更高，不受影响。 */
+#stream{flex:1;overflow:auto;padding:1rem max(32px, calc((100% - var(--daluo-chat-content-width)) / 2));display:flex;flex-direction:column;gap:16px}
 /* 短会话**贴着输入框往上长**（2026-09-19，用户实测"这布局你自己看着对吗"）：改前内容顶在上面、
    下方空出一大片（1280×800 实测最后一条消息底边 y≈375 而输入框顶边 y≈655 ⇒ ~280px 纯空；
    2560×1271 上半屏以上），短会话看着像"没加载完"。
@@ -1090,14 +1129,19 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    （\`overflow:auto\` 下的经典坑）。给首个孩子 \`margin-top:auto\` 是等价且安全的写法——
    内容不满时那片 auto 吃掉余量把它压到底；内容一溢出，auto 归零，滚动行为与改前逐字相同。 */
 #stream > :first-child{margin-top:auto}
-/* 回合导航条（对齐 dsh 的 Turn rail）：右缘一格一轮的小刻度。**靠 DOM 现有结构**（真实用户消息 = 一轮），
-   不新增端点、不新增真相。active 那格用强调色，高度也略大（颜色之外再给一个非颜色的线索）。 */
-.rail{position:absolute;right:1px;top:.5rem;bottom:.5rem;width:12px;display:flex;flex-direction:column;gap:3px;align-items:center;padding:2px 0;overflow:hidden}
-.railmark{width:8px;height:2px;border:0;padding:0;background:var(--line);border-radius:1px;cursor:pointer}
-.railmark:hover{background:var(--muted)}
-.railmark[aria-current="true"]{background:var(--accent);height:4px}
+/* 回合导航条 = dsh 的 Turn rail（TurnNavigator.module.css 逐值，2026-09-20 决策 68）：
+   刻度**贴右缘**（dsh '.mark{inset:0 0 0 auto}'）、静止 12×2 圆角 2 **border-l4**
+   （改前 8×2 圆角 1 border-l2：一档偏短、一档偏深）；
+   当前格是**加宽**不是加高（dsh '.markActive::before{width:20px;background:label-primary}'），
+   悬停取 dsh 的 preview 档（18px + label-tertiary）；焦点环同 dsh（business-primary）。
+   槽宽 = dsh '.mark' 的 20px，右缘 12px 内缩（dsh '.frame{right:calc(12px - …)}'）。 */
+.rail{position:absolute;right:12px;top:.5rem;bottom:.5rem;width:20px;display:flex;flex-direction:column;gap:3px;align-items:flex-end;padding:2px 0;overflow:hidden}
+.railmark{width:12px;height:2px;border:0;padding:0;background:var(--daluo-alias-border-l4);border-radius:2px;cursor:pointer}
+.railmark:hover{background:var(--daluo-alias-label-tertiary);width:18px}
+.railmark[aria-current="true"]{background:var(--daluo-alias-label-primary);width:20px}
+.railmark:focus-visible{outline:1px solid var(--daluo-alias-state-business-primary)}
 /* 回到最新：滚上去之后才出现（没滚上去就不该占地方） */
-.tobottom{corner-shape:round;position:absolute;right:1.2rem;bottom:1rem;border:1px solid var(--line);background:var(--bg,#fff);color:var(--fg);border-radius:999px;padding:.2rem .7rem;font:12px ui-sans-serif,system-ui;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.tobottom{corner-shape:round;position:absolute;right:1.2rem;bottom:1rem;border:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);border-radius:999px;padding:.2rem .7rem;font:var(--daluo-font-xxs-12);cursor:pointer;box-shadow:var(--daluo-elevation-soft)}
 .tobottom:hover{background:var(--soft)}
 .msg{max-width:var(--daluo-chat-content-width);padding:.5rem .75rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
 /* 用户消息 = **栈**（气泡 + 动作行），逐条对 dsh MessageItem 的 .userStack：flex column、
@@ -1113,7 +1157,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
 .msg.assistant{background:none;border:0;padding:0}
 /* 系统注入的用户消息（harness 自己追加的，如完成门的 [system 纠正]）：不是人说的话，别占用户气泡的位置 */
-.sysline{max-width:52rem;border-left:3px solid var(--line);padding:.15rem 0 .15rem .6rem}
+.sysline{max-width:52rem;border-left:2px solid var(--daluo-alias-label-caption);padding:.15rem 0 .15rem .6rem}
 .sysline .syslabel{display:block;font:11px var(--daluo-font-family-code);color:var(--muted);margin-bottom:.15rem}
 .sysline .systext{display:block;color:var(--muted);white-space:pre-wrap;word-break:break-word}
 /* 对话区（对齐 dsh）：assistant 文本走 Markdown 子集；工具调用降级为**次要卡片**（一行摘要 + 可展开）。
@@ -1133,10 +1177,18 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .md p{margin:16px 0}
 .md ul,.md ol{margin:16px 0;padding-left:18px}
 .md li:not(:first-child){margin-top:6px}
-.md blockquote{margin:16px 0 0;padding-left:14px;border-left:3px solid var(--line);color:var(--muted)}
-.md hr{border:0;border-top:1px solid var(--line);margin:32px 0}
+/* 引用条 2px + label-caption（dsh MarkdownText.module.css:151-155：'border-left:2px solid
+   var(--dsw-alias-label-caption)'）。改前 3px + '--line'——粗 1px，且颜色走的是「边框灰」，
+   比参考淡一档（审计 P2#7）。 */
+.md blockquote{margin:16px 0 0;padding-left:14px;border-left:2px solid var(--daluo-alias-label-caption);color:var(--muted)}
+/* 分隔线 0.5px + border-l2（dsh MarkdownText.module.css:143-149：'border:none;height:0.5px;
+   background:var(--dsw-alias-border-l2)'）。改前 1px——同色、粗细差一倍（审计 P2#12）。 */
+.md hr{border:none;height:0.5px;margin:32px 0;background:var(--daluo-alias-border-l2)}
 .md a{color:var(--accent);font-weight:500}
-.md code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 5px;font:var(--daluo-font-markdown-code);font-size:.875em}
+/* 行内码 0.5px + 6px 圆角 + markdown-inline-code 底（dsh MarkdownText.module.css:163-174）。
+   改前 1px + 4px 圆角 + '--soft' 底——边框粗一倍、圆角小一档，底色也不是那个 token
+   （'--soft' 是侧栏底 bluish-50，行内码该走 neutral-50）（审计 P2#11）。 */
+.md code{background:var(--daluo-alias-markdown-inline-code);border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;padding:0 5px;font:var(--daluo-font-markdown-code);font-size:.875em}
 /* GFM 表格（spec/web-ui.md 决策 17）：模型经常吐表格，此前原样显示竖线——那是"看内容"的天花板。
    宽表格自己横向滚动（display:block + overflow），别把对话区撑宽。 */
 .md .mtable{border-collapse:collapse;margin:.5rem 0;font-size:13px;display:block;max-width:100%;overflow:auto}
@@ -1144,10 +1196,15 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .md .mtable th{background:var(--soft);font-weight:600}
 .md .mtable .al-c{text-align:center}
 .md .mtable .al-r{text-align:right}
-.md .codeblock{margin:16px 0;border:1px solid var(--line);border-radius:6px;background:var(--soft);overflow:hidden}
-.md .code-lang{font:11px var(--daluo-font-family-code);color:var(--muted);padding:.15rem .6rem;border-bottom:1px solid var(--line)}
+/* 代码块一族（dsh ui-primitives/markdown/CodeBlock.module.css，审计 P1#2/#3/#4）：
+   '.block' = 12px 圆角 + markdown-code-block 底 + **全文件没有 border**（改前 6px 圆角 + 一圈 1px 描边，
+   比参考「硬」）；'.block :where(pre)' = 'padding:16px' + 'font: var(--dsl-code-block-content-font)'
+   （= --dsw-font-markdown-code-block = 11px/19px，改前 8px 9.6px / 12px）；'.banner' = 'padding:9px 14px'
+   + 'font: 11px/18px'（改前 2.4px 9.6px / 11px 无行高 ⇒ 语言条被压扁）。 */
+.md .codeblock{margin:16px 0;border-radius:12px;background:var(--daluo-alias-markdown-code-block);overflow:hidden}
+.md .code-lang{font:11px/18px var(--daluo-font-family-code);color:var(--muted);padding:9px 14px;border-bottom:0.5px solid var(--daluo-alias-border-l2)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
-.md pre.code code{display:block;padding:.5rem .6rem;background:none;border:0;border-radius:0;font:12px/1.55 var(--daluo-font-family-code);white-space:pre}
+.md pre.code code{display:block;padding:16px;background:none;border:0;border-radius:0;font:var(--daluo-font-markdown-code-block);white-space:pre}
 /* 语法高亮（spec/web-ui.md 决策 21）：**自写词法、零外部依赖**（CSP 只允许同源脚本，也不许引 CDN）。
    四类够用：关键字 / 字符串 / 注释 / 数字；认不出的语言一律不着色（不假装会）。 */
 .hl-kw{color:var(--hl-kw)}
@@ -1158,7 +1215,13 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    一条长会话里答复被顶得看不见。现在：一行（caret + 工具名 + 人话标题 + 状态），点开才出参数与结果。
    **没有框**是刻意的：有框的东西留给"这是内容"（代码块、审批条），过程用缩进与底线表示从属关系。 */
 .tool{margin:.1rem 0}
-.tool-head{display:flex;gap:.4rem;align-items:baseline;padding:.12rem .35rem;cursor:pointer;font:12px var(--daluo-font-family-code);color:var(--muted);border-radius:4px}
+/* 工具行摘要的字体 = **次要字号档 + 正文字体族**（dsh ToolRow.module.css:81-90 的 '.summary'：
+   'font-size:var(--dsh-content-font-size-secondary,13px); line-height:calc(24px + delta)'，**未设
+   font-family** ⇒ 走正文的 sans）。改前是 'font:12px var(--daluo-font-family-code)'——字号小一档
+   **且**字体族是等宽，工具行与正文观感分家（审计 P2#5）；行高也要跟着立起来（'font:' 简写会把
+   line-height 重置成 normal ≈14px，dsh 是「24px 单行」）。圆角 6px 对 dsh '.callRow'
+   （ChatView.module.css:73-75，审计 P3#13）。 */
+.tool-head{display:flex;gap:.4rem;align-items:baseline;padding:.12rem .35rem;cursor:pointer;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--muted);border-radius:6px}
 .tool-head:hover{background:var(--soft)}
 .tool-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .tool-head .caret{color:var(--muted)}
@@ -1189,7 +1252,7 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
    回执不跟上就贴在流的最左边——空会话里那一条压在侧栏边界上，看着像跑出去的碎字。
    2026-09-19 活体：换模型那条回执就是这么飘着的）。 */
 .note{font-style:italic;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;padding:0 .75rem;box-sizing:border-box}
-#ask{border-top:1px solid var(--warn);background:var(--warnbg,#fff8c5);padding:.6rem;display:none;gap:.6rem;align-items:center}
+#ask{border-top:1px solid var(--daluo-alias-state-warn-secondary);background:var(--daluo-alias-state-warn-tertiary);padding:.6rem;display:none;gap:.6rem;align-items:center}
 #ask.on{display:flex}
 #ask.stale{border-top-color:var(--line);background:var(--soft)}
 #ask.stale button{display:none}
@@ -1219,7 +1282,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 标题行内改名：**长得像标题**（不是显眼的输入框）——改名是一次就地编辑，不是表单 */
 .titlerename{font:inherit;color:var(--daluo-alias-label-primary);background:var(--daluo-alias-bg-module-platform);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;padding:2px 8px;min-width:12rem;outline:none}
 .titlerename:focus{border-color:var(--daluo-alias-label-secondary)}
-.appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .appmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
 .appmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 /* ＋ 菜单（dock 那张类型表）：贴按钮下方开、视口坐标（.appmenu 默认是相对定位祖先，这里得 fixed）。 */
@@ -1236,7 +1299,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    模型自己的升级申请仍只能往高（那条约束在工具侧）。文案只有两个字 + 当前档，点开是三项菜单。 */
 .accesschip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:14px;background:var(--daluo-alias-bg-module-platform);color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
 .accesschip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
-.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .accessmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
 .accessmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .accessmenu button[aria-current="true"]{color:var(--daluo-alias-link);font-weight:500}
@@ -1264,7 +1327,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    ——上游注释原文 tuck 3px under the input card (square bottom), reading as one attached surface。
    改前是四角全圆的独立浮卡 + 整圈描边 ⇒ 被更宽的输入卡吞掉下半截，看着就是"半张卡卡在那儿"
    （用户实测「这里的样式很违和」）。待发队列早就是这个形状，这一条是它俩没对齐。 */
-.tododock{box-sizing:border-box;width:100%;max-width:calc(var(--daluo-composer-card-max-width) - 32px);margin:0 auto -3px;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}
+.tododock{box-sizing:border-box;width:100%;max-width:calc(var(--daluo-composer-card-max-width) - 32px);margin:0 auto -3px;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden;--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .tododock .tdbody{display:flex;flex-direction:column;gap:8px;padding:6px 12px}
 .tododock .tdhead{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:none;background:transparent;text-align:left;cursor:pointer}
 .tododock .tdlead{display:grid;flex:none;place-items:center;color:var(--daluo-alias-label-tertiary)}
@@ -1281,7 +1344,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 @media (prefers-reduced-motion: reduce){.tododock .tditem[data-status="in_progress"] .tdglyph{animation:none}}
 .tododock .tdcontent{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qpanel{width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto -3px;padding:0 4px}
-.qdock{position:relative;width:100%;padding:2px 0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}
+.qdock{position:relative;width:100%;padding:2px 0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden;--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .qdock::after{content:'';position:absolute;inset:0;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:none;border-radius:inherit;pointer-events:none}
 .qhead{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;height:36px;padding:4px 12px;border:0;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);text-align:left;cursor:pointer}
 .qhead .qcount{flex:1;min-width:0;font-size:13px;font-weight:500;line-height:24px}
@@ -1304,7 +1367,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    底走 'specific-menu'、分离靠 'elevation-prominent'（描边起头的柔光，不是粗阴影）、**没有边框**；
    行 'min-height:40px' / 'padding:8px 10px' / 'gap:8px' / 圆角 10px / **14px 正文字体**（改前是 12px 等宽），
    选中行底色 'interactive-bg-hover'；图标 16px（我们用**文件类型配色**那套），路径靠右、dimmed、省略号。 */
-.refs{position:absolute;bottom:calc(100% + 4px);left:0;right:0;box-sizing:border-box;max-height:400px;overflow:auto;padding:4px;display:flex;flex-direction:column;background:var(--daluo-specific-menu);border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);z-index:5}
+.refs{position:absolute;bottom:calc(100% + 4px);left:0;right:0;box-sizing:border-box;max-height:400px;overflow:auto;padding:4px;display:flex;flex-direction:column;background:var(--daluo-specific-menu);border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);z-index:5;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .refrow{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;box-sizing:border-box;padding:8px 10px;border-radius:10px;background:transparent;cursor:pointer;font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary)}
 .refrow:hover,.refrow.sel{background:var(--daluo-alias-interactive-bg-hover)}
 .refrow .ricon{flex:none;display:inline-flex;align-items:center;width:16px;height:16px;color:var(--daluo-alias-label-tertiary)}
@@ -1316,13 +1379,21 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 斜杠命令候选：名字走代码字体（它是要**敲**的东西），说明贴右、tertiary（dsh 的 MenuView 同款分栏） */
 .refrow .cname{flex:none;font:13px var(--daluo-font-family-code);color:var(--daluo-alias-label-primary)}
 .refrow .cdesc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-tertiary)}
-/* 输入区（dsh InputBar.input）：无边框、min-height 52px（它的 hero 档）、4/8/0/14 内边距、
-   光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow）。 */
+/* 输入区（dsh InputBar.module.css:172-188 的 '.input'，审计 P2#6）：无边框、'min-height:36px'
+   ——「一行 24px + 4px 顶距 = 28 内容高，36 给那行下面留 8px 呼吸」（原注）、4/8/0/14 内边距、
+   光标用 state-business-primary；高度随内容自增（JS 侧 autoGrow），上限
+   '--dsh-composer-text-max-height: 336px'（ConversationRoot.module.css:331）。
+   **改前是 min-height 52px / max-height 12rem=192px**：52px 是 **hero 相位**的下限
+   （'.hero .input'，InputBar.module.css:236-240）不是坐底态的；192px 让长文本提前 144px 截断。
+   hero 那档见紧随其后的那条。 */
 /* 输入区：**没有原生焦点环**（dsh .input 同款 outline:none）。
    为什么必须显式写：浏览器的 outline:auto 在这个环境下解析成 **1px 琥珀色**（实测
    auto 1px rgb(229, 151, 0) —— 用户当场问「选中为什么有黄框」），与全页的焦点语言（token 化的
    :focus-visible 环）不是一回事。焦点线索改由**卡片边缘**承担（下面那条 :focus-within）。 */
-textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;outline:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
+textarea{width:100%;resize:none;min-height:36px;max-height:336px;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;outline:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
+/* hero（空态居中）保留两行下限 52px：dsh '.hero .input{min-height:52px}'（InputBar.module.css:238-240，
+   注释原话「fits two lines」）。特异性高过上面那条，只在空态生效。 */
+section[data-hero="1"] textarea{min-height:52px}
 /* 焦点在输入区里 ⇒ 卡片边缘跟上（0.5px 的 label-tertiary；键盘/鼠标都看得见，也不是那道原生亮框）。
    这条是**对 dsh 的一处有意偏离**：它 outline:none 之后就不再给焦点线索（只有光标），
    而本页全页的约定是"焦点要看得见"（.act/.tool-head/.fresize 都有 :focus-visible 环）。 */
@@ -1333,7 +1404,12 @@ textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:bord
    （'appearance:none' + data-uri 箭头、13/20/500、8px 圆角、无描边、悬停才出底）；
    发送 = dsh .primary：34px 正圆、button-info-fill、白箭头、'transform:translateY(-2px)'
    （dsh 把行的 2px 下移还给发送钮——小芯片坐低一点、发送钮留在原位）。 */
-#composer .crow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:2px 8px 6px;min-width:0}
+/* 'container-type:inline-size' 是给芯片用的**尺寸容器**（dsh InputBar.module.css:265-269 在 '.row' 上
+   干同一件事，注释原话「Size container so the chips inside can collapse to icon-only」）。
+   本页只有一处消费它：模型座位的 '45cqw' 上限（见下）——没有这个容器，'cqw' 会落到视口上。
+   **安全性**：菜单（'.modelmenu'/'.accessmenu'）是顶层节点、不在 '.crow' 里，所以这里引入的
+   layout 包含不会改掉它们的 'position:fixed' 包含块。 */
+#composer .crow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:2px 8px 6px;min-width:0;container-type:inline-size}
 .crow .tools,.crow .trailing{display:flex;align-items:center;min-width:0}
 .crow .tools{gap:12px}
 .crow .trailing{flex:none;margin-left:auto;gap:12px}
@@ -1344,27 +1420,41 @@ textarea{width:100%;resize:none;min-height:52px;max-height:12rem;box-sizing:bord
    系统平列表——没有分组标题、没有搜索、宽度也由系统定。改成按钮 + 浮动面板，形态对齐 dsh 的
    ModelSelect（根 pane 是「标签 + 当前值 + ›」的行，模型 pane 是分组列表），并加一个**过滤框**
    （dsh 的目录只有几个模型、用不着；我们两条提供方就 210 个，没有搜索没法用）。 */
-.modelseat{display:inline-flex;align-items:center;gap:2px;max-width:260px;height:28px;padding:0 6px 0 8px;border:none;border-radius:8px;background-color:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;overflow:hidden}
+/* 座位皮的度量逐值对 dsh ModelSelect.module.css:15-28 的 '.trigger'（审计 P3#15 + 实施时补核）：
+   上限先给一条 legacy 兜底 220px，再给**行相对**的上限 'min(360px, 45cqw)'（长模型名多给点余量、
+   又不让它吃掉整个 composer；cqw 靠上面 '.crow' 的尺寸容器）；gap 4px；'0 4px 0 8px' 内边距；
+   圆角 14px（dsh 写 24px，但 28px 高的盒子上相邻圆角不得重叠 ⇒ 被夹到 28/2 = **14px**，
+   与 '.accesschip' 同一个「写实际值」的口径）。改前 260px / gap 2px / '0 6px 0 8px' / 8px 圆角。 */
+.modelseat{display:inline-flex;align-items:center;gap:4px;max-width:220px;max-width:min(360px,45cqw);height:28px;padding:0 4px 0 8px;border:none;border-radius:14px;background-color:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;overflow:hidden}
 .modelseat:hover:not(:disabled){background-color:var(--daluo-alias-interactive-bg-hover)}
 .modelseat:disabled{opacity:.5;cursor:default}
 .modelseat .mslabel{overflow:hidden;text-overflow:ellipsis}
 .modelseat .mscaret{flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
 /* 面板：fixed + 向上开（与权限档芯片同一个 .menu 语言）。宽度钉住，别让长模型名把面板拉宽。 */
-.modelmenu{position:fixed;z-index:14;display:flex;flex-direction:column;width:320px;max-height:min(420px,calc(var(--ui-vh) * 0.6));padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:10px;box-shadow:var(--daluo-elevation-prominent);overflow:hidden}
+/* 菜单卡片（第二轮样式审计 D 批，2026-09-20）：**所有下拉/弹层读起来是同一块材料**
+   ——dsh 的规矩写在 ui-model-selection/ModelSelect.module.css:114-128 原话「Surface tokens match the
+   Menu primitive card (ui-primitives Menu.module.css) so every dropdown reads as the same material」。
+   那套材料是：**圆角 20px、无实体边框**、底走 specific-menu、分离靠 elevation-prominent
+   （它自带 0.5px 柔光描边，故再画一圈实体 border 就是双线），描边色显式钉 l1
+   （Menu.module.css:19 的 --dsw-elevation-stroke-color: var(--dsw-alias-border-l1)），
+   以及**抬升面的滚动条拇指重绑到 l2**（同文件 :26-27）。
+   改前：圆角 10px + 0.5px l3 实体描边 + 无重绑 ⇒ 比参考"方"且多一圈硬线。
+   高度上限也对齐 ModelSelect.module.css:111 的 min(360px, calc(100vh - 96px))（本页 vh 用 --ui-vh）。 */
+.modelmenu{position:fixed;z-index:14;display:flex;flex-direction:column;width:320px;max-height:min(360px,calc(var(--ui-vh) - 96px));padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2);overflow:hidden}
 .modelmenu[hidden]{display:none}
 /* 根 pane 的行（dsh .cell）：标签左、当前值右、再一枚 › */
-.mmcell{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.mmcell{display:flex;align-items:center;gap:8px;width:100%;height:40px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
 .mmcell:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .mmcell .mmlabel{flex:none;color:var(--daluo-alias-label-secondary)}
 .mmcell .mmvalue{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--daluo-alias-label-primary)}
 .mmcell .mmchev{flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
 /* 模型 pane：搜索 + 分组 + 行 */
-.mmsearch{flex:none;margin:2px 2px 4px;padding:5px 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:7px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;outline:none}
+.mmsearch{flex:none;margin:2px 2px 4px;padding:5px 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:10px;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;outline:none}
 .mmsearch::placeholder{color:var(--daluo-alias-label-tertiary)}
 .mmlist{flex:1;min-height:0;overflow-y:auto}
-.mmhead{display:flex;align-items:center;gap:6px;padding:6px 8px 2px;color:var(--daluo-alias-label-tertiary);font-size:11px;line-height:16px}
+.mmhead{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;padding:5px 8px 3px;background:var(--daluo-specific-menu);color:var(--daluo-alias-label-tertiary);font-size:12px;line-height:18px;font-weight:500}
 .mmhead .mmpv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mmrow{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.mmrow{box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:20px;text-align:left;cursor:pointer}
 .mmrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .mmrow .mmname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mmrow .mmbadge{flex:none;padding:0 5px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:5px;font-size:11px;line-height:17px;color:var(--daluo-alias-label-tertiary)}
@@ -1383,6 +1473,10 @@ button.primary:hover:not(:disabled){background:var(--daluo-alias-button-info-hov
 button.primary[disabled]{opacity:.4;cursor:default}
 button.primary .plabel:empty{display:none}
 button.primary.busy{width:auto;min-width:34px;padding:0 12px}
+/* 忙时**文字替代箭头**（上面注释那句的实现）：grid 自动流会把 SVG 与标签排成两行，
+   34px 高装不下 ⇒ 文字溢出被卡片下沿切掉（客户走查实拍）。dsh 的发送键永远只有图标、
+   忙时措辞只进 tooltip；我们保留「忙时变文字胶囊」这个更直白的设计，但箭头必须让位。 */
+button.primary.busy svg{display:none}
 button:disabled{opacity:.5;cursor:default}
 /* ─── 右侧栏 = dock（spec/web-ui.md 决策 24 于 2026-09-18 翻面；对齐 dsh ui-dockkit）────────────
    结构：**标签条 + 正文**，正文按当前标签换（一标签一页，页随标签活着）。标签类型由注册表给
@@ -1395,7 +1489,7 @@ button:disabled{opacity:.5;cursor:default}
    两胶囊之间是 **10px 的槽**、槽心一道 0.5px border-l4 竖线；**当前胶囊是唯一填色块**（markdown-tag），
    且紧邻它的两个槽的竖线消失——这行因此读起来是「一块胶囊躺在裸标签之间」。
    关闭钮**不在流里**（绝对定位在胶囊尾部一个 20px 圆），悬停/聚焦/当前才现 ⇒ 胶囊宽度不因悬停变化。 */
-aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:1px solid var(--line);background:var(--bg,#fff);padding:0;overflow:hidden}
+aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:0.5px solid var(--daluo-alias-border-l4);background:var(--daluo-alias-bg-base);padding:0;overflow:hidden}
 /* 全屏档（dsh 的 push 模式）：对话列被推出去 ⇒ 上限那条要让开（宽度由 --dock-w 自己算） */
 aside.rightdock.full{max-width:none}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
@@ -1426,7 +1520,7 @@ aside.rightdock.full{max-width:none}
 .dockadd:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
 .dockchrome{display:flex;flex:none;gap:8px;align-items:center;height:28px;margin-left:4px}
 .dockpages{display:flex;flex:1;min-height:0}
-.dockpage{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.dockpage{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 /* ─── 文件页 + 预览页（逐条取自 dsh FilesBody.module.css + TextPreview.module.css，2026-09-17）──
    页头 **38px 高**、'padding:0 6px 0 16px'、'border-bottom:0.5px border-l3'。
    树行：**13px 正文字体（不是等宽！）**、'line-height:1.5'、'padding:5px 10px'、'gap:6px'、'border-radius:10px'、
@@ -1440,21 +1534,21 @@ aside.rightdock.full{max-width:none}
    文本判据看不见这种折行（它是布局算出来的），只有截图看得见。 */
 .fhead .ftitle{flex:none;white-space:nowrap;font-size:13px;color:var(--daluo-alias-label-primary)}
 .fhead .fnote{flex:none;white-space:nowrap}
-.ffilter{box-sizing:border-box;flex:1 1 auto;align-self:center;min-width:0;height:28px;margin:0 8px;padding:0 8px;border:1px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:12px}
+.ffilter{box-sizing:border-box;flex:1 1 auto;align-self:center;min-width:0;height:28px;margin:0 8px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l2);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font:var(--daluo-font-xxs-12)}
 .ffilter::placeholder{color:var(--daluo-alias-label-tertiary)}
 .ftree{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
 /* 全量搜索结果容器（与 .ftree 同一个盒位）：搜索时树让位、清空还原——两个容器是兄弟，
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
 .fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
 /* 后台任务浮层（spec/web-jobs.md）：与 appmenu 同皮；一行 = 命令 + 状态 + 用时（+ 运行中的停止钮）。 */
-.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(var(--ui-vw) - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;box-shadow:var(--daluo-elevation-prominent)}
+.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(var(--ui-vw) - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .taskrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer}
 .taskrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .taskrow .tcmd{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--daluo-font-family-code);font-size:12px;color:var(--daluo-alias-label-primary)}
 .taskrow .tmeta{flex:none;font-size:12px;color:var(--daluo-alias-label-tertiary)}
 .taskrow[data-state="running"] .tmeta{color:var(--daluo-alias-state-business-primary)}
 .taskrow[data-state="error"] .tmeta{color:var(--daluo-alias-state-error-primary)}
-.taskout{margin:0 8px 6px;padding:8px 10px;max-height:12rem;overflow:auto;border-radius:8px;background:var(--daluo-alias-markdown-code-block);font-family:var(--daluo-font-family-code);font-size:12px;line-height:20px;white-space:pre-wrap;word-break:break-word;color:var(--daluo-alias-label-secondary)}
+.taskout{margin:0 8px 6px;padding:8px 10px;max-height:12rem;overflow:auto;border-radius:8px;background:var(--daluo-alias-markdown-code-block);font:var(--daluo-font-markdown-code-block);white-space:pre-wrap;word-break:break-word;color:var(--daluo-alias-label-secondary)}
 
 /* 分支芯片（会话头，spec/web-git.md 的「① 顶部那条」缺口）：与 ctxchip 同皮，
    分支名长了省略（芯片不该把标题挤走）。**不是 git 仓库时不画**（假芯片是明令禁止的）。 */
@@ -1483,7 +1577,7 @@ aside.rightdock.full{max-width:none}
 .dhead{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:38px;padding:0 16px;border-bottom:0.5px solid var(--daluo-alias-border-l3);font-size:13px}
 .dhead .dpath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--daluo-alias-label-primary)}
 .dhead .dstat{flex:none;color:var(--daluo-alias-label-tertiary);font-size:12px}
-.dbody{flex:1;min-height:0;overflow:auto;margin:0;padding:8px 0;background:var(--daluo-alias-markdown-code-block);font-family:var(--daluo-font-family-code);font-size:12px;line-height:20px;white-space:pre-wrap;word-break:break-word}
+.dbody{flex:1;min-height:0;overflow:auto;margin:0;padding:8px 0;background:var(--daluo-alias-markdown-code-block);font:var(--daluo-font-markdown-code-block);white-space:pre-wrap;word-break:break-word}
 .dline{display:block;padding:0 10px}
 .dline[data-role="add"]{color:var(--daluo-alias-state-success-primary)}
 .dline[data-role="del"]{color:var(--daluo-alias-state-error-primary)}
@@ -1511,7 +1605,7 @@ aside.rightdock.full{max-width:none}
 .thead{display:flex;align-items:center;gap:6px;flex:none;font-size:12px;color:var(--daluo-alias-label-tertiary)}
 .thead .ftitle{font-size:13px;color:var(--daluo-alias-label-primary)}
 .thead .tstatus{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tout{flex:1;min-height:0;overflow:auto;margin:0;padding:10px 12px;border-radius:12px;background:var(--daluo-alias-markdown-code-block);color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:12px;line-height:22px;white-space:pre-wrap;word-break:break-word}
+.tout{flex:1;min-height:0;overflow:auto;margin:0;padding:10px 12px;border-radius:12px;background:var(--daluo-alias-markdown-code-block);color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:var(--daluo-font-markdown-code-block-font-size);line-height:22px;white-space:pre-wrap;word-break:break-word}
 .tform{display:flex;align-items:center;gap:6px;flex:none}
 .tprompt{flex:none;color:var(--daluo-alias-label-tertiary);font-family:var(--daluo-font-family-code);font-size:13px}
 .tline{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--daluo-alias-border-l1);border-radius:10px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-family:var(--daluo-font-family-code);font-size:13px}
@@ -1556,17 +1650,18 @@ aside.rightdock.full{max-width:none}
 .frow .fsize{margin-left:auto;flex:none;color:var(--daluo-alias-label-tertiary);font-size:11px}
 .frow.dir>.fname{color:var(--daluo-alias-label-primary)}
 .frow.sel{background:var(--daluo-alias-interactive-bg-active)}
-.frow.other{cursor:default;opacity:.6}
+.frow.other{color:var(--daluo-alias-label-tertiary);cursor:default}
+.frow.other:hover{background:transparent}
 .fnote,.ferr{font-size:12px;color:var(--daluo-alias-label-tertiary);padding:3px 10px}
 .ferr{color:var(--daluo-alias-state-error-secondary)}
 /* 正文检索命中（spec/session-search.md 呈现侧）：与「标题匹配的会话」同屏但视觉上分开，
    命中正文按 3 行截断——列表是用来「认出是哪一条」的，不是用来读完的。 */
 .hithead{font-size:11px;color:var(--muted);padding:.45rem .35rem .15rem;border-top:1px solid var(--line);margin-top:.35rem}
-button.hit{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg,#fff);border-radius:6px;padding:.3rem .45rem;margin:.15rem 0;cursor:pointer;font-size:12px;color:var(--fg)}
+button.hit{display:block;width:100%;text-align:left;border:0.5px solid var(--daluo-alias-border-l1);background:var(--daluo-alias-bg-layer-1);border-radius:10px;padding:.3rem .45rem;margin:.15rem 0;cursor:pointer;font-size:12px;color:var(--daluo-alias-label-primary)}
 button.hit:hover{background:var(--soft)}
 button.hit .hitsnip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}
 button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);margin-top:.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@keyframes flashbg{from{background:var(--warnbg,#fff8c5)}to{background:transparent}}
+@keyframes flashbg{from{background:var(--daluo-alias-state-warn-tertiary)}to{background:transparent}}
 .flash{animation:flashbg 1.6s ease-out 1;border-radius:6px}
 /* 进行中的流式气泡（spec/streaming.md 演进节决策 2）：**纯文本**（Markdown 只在最终消息上渲染——
    边收边解析会让半截语法闪烁）；最终消息一到就**替换**它（增量是最终文本的前缀，叠加会重复） */
@@ -1600,21 +1695,30 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
 @media (prefers-reduced-motion: reduce){.statusline{background-position:0 0;background-size:100% 100%;animation:none}}
 .statusclock{margin-left:8px;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));font-variant-numeric:tabular-nums;color:var(--daluo-alias-label-caption);-webkit-text-fill-color:var(--daluo-alias-label-caption)}
 button.think-head:hover{color:var(--fg)}
-.think .think-body{font:12px/1.55 var(--daluo-font-family-code);color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
+.think .think-body{padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px));font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
    只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
+/* 回合过程折叠 = dsh 的 Compact 档（TurnProcessNodeView.module.css 逐值，2026-09-20 决策 68）：
+   这一行**不是盒子**——它是摘要行 + 底下一条 0.5px l2 的发丝线（dsh 的 .root 是 border:none +
+   border-bottom:0.5px l2 且带 box-sizing:border-box，33px 里含底部 8px 的留白）；
+   改前画的是 1px **虚线框** + 12px 等宽，两样都不是 dsh 的形状。文字 14px/24px、chevron 16px 左距 6px、
+   收起时整行再往下留 8px（dsh 的 .root:not([data-open]) 那条）。 */
 .tgroup{margin:.35rem 0}
-.tgroup-head{display:flex;gap:.35rem;align-items:baseline;border:1px dashed var(--line);background:none;color:var(--muted);border-radius:6px;padding:.15rem .5rem;cursor:pointer;font:12px var(--daluo-font-family-code);width:100%;text-align:left}
-.tgroup-head:hover{background:var(--soft);color:var(--fg)}
-.tgroup-head .caret{color:var(--muted)}
+.tgroup-head{box-sizing:border-box;display:flex;align-items:center;width:100%;min-width:0;height:33px;padding:0 0 8px;border:0;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:none;color:var(--daluo-alias-label-secondary);cursor:pointer;text-align:left;font-size:14px;line-height:24px}
+.tgroup[data-open="0"] .tgroup-head{margin-bottom:8px}
+.tgroup-head:hover{color:var(--daluo-alias-label-primary)}
+.tgroup-head .caret{flex:none;width:16px;margin-left:6px;color:var(--daluo-alias-label-tertiary)}
+.tglabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 设置面板：同 picker 的浮层形态（贴住头部、点外面收起、靠 hidden 开关——见顶部 [hidden] 守卫） */
 /* 设置行（逐字对**活体 dsh** 的 .row/.rowText/.title/.desc，2026-09-17 第三轮）：
    padding 16px 0、gap 8px、border-bottom 0.5px（最后一行的线去掉，同 dsh 那条
    「.section > [data-slot] > :last-child{border-bottom:none}」）；文字列 gap 4px + **右留 48px**（给控件让位）；
    标题 **14/22 primary**、说明 **12/18 tertiary**。
-   改前：.setrow 是 padding .32rem 0 + **1px** 线，.setlabel 是 **8.5rem 宽的 12px muted 标签**，
-   说明（.fnote）挂在**控件那一侧**——三处都与上游对不上（上游说明在标题**下面**）。 */
-.setrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px 0;border-bottom:0.5px solid var(--daluo-alias-border-l1)}
+    改前：.setrow 是 padding .32rem 0 + **1px** 线，.setlabel 是 **8.5rem 宽的 12px muted 标签**，
+    说明（.fnote）挂在**控件那一侧**——三处都与上游对不上（上游说明在标题**下面**）。
+    线的颜色 2026-09-20 再修一次（审计 P2#10）：上游各 section 行用 **border-l2**（活体核
+    locale/LanguageRow.module.css:9 '0.5px solid var(--dsw-alias-border-l2)'），本页此前写的 l1 淡一档。 */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px 0;border-bottom:0.5px solid var(--daluo-alias-border-l2)}
 .setrow:last-child{border-bottom:0}
 /* 文字列**必须有下限**：.setctl 里的值是模型页那种长 URL 时，flex 会把没有下限的文字列压成
    「上/下/文/窗/口」一字一列（活体实测，改前靠 .setlabel 的固定 8.5rem 挡着才没露）。
@@ -1700,7 +1804,7 @@ button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fil
 /* 暗色：一套 token 覆盖即可换肤（主题接缝只覆盖 token——见 theme.ts 的安全边界） */
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
    短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
-body{background:var(--bg,#fff)}
+body{background:var(--daluo-alias-bg-base)}
 </style></head>
 <body>
 <main>
@@ -1959,6 +2063,15 @@ export const UI_JS = `(function () {
    */
   var appList = null
   var titleOf = {} // 会话名 → 显示名（/sessions 给的：用户起的名或首条消息派生）——头部与跳转都读它
+  /** 顶栏标题跟着派生标题走：订阅那一刻它可能还没派生出来（先拿文件名兜底，见 subscribe），
+      等 loadSessions 把它带回来就**当场换上**——不许让 s-xxx.jsonl 在顶栏挂一整场
+      （客户走查抓到：侧栏早已是派生标题，顶栏还是文件名）。改名输入框开着时不抢。 */
+  function syncTopTitle() {
+    if (current === null) return
+    if (document.querySelector('.titlerename') !== null) return
+    var t = titleOf[current]
+    if (t && $('title').textContent !== t) $('title').textContent = t
+  }
   var showArchived = false // 侧栏是否连归档一起显示（缺省排除：归档了还在列表里看起来就是坏的）
   // 界面偏好（服务端 settings.json 的 ui.* —— 跨浏览器同一份，与主题以前存 localStorage 的做法不同：
   // 偏好是**用户**的，不是某台浏览器的；这也是设置面板存在的意义）
@@ -2022,6 +2135,26 @@ export const UI_JS = `(function () {
     uiScale = resolveUiScale(prefs.scale, window.innerWidth, window.innerHeight)
     document.documentElement.style.setProperty('--ui-scale', String(uiScale))
   }
+  /**
+   * 内容列宽：**必须发布 px 值**，不能让它留在 CSS 里做 \`clamp(680px,64%,920px)\`。
+   *
+   * 为什么（2026-09-20 审计 §8 实测）：\`%\` 是按**用它的那个元素自己的包含块**算的。
+   * 同一个变量在 \`#stream\` 的内边距上：包含块 = \`.streamwrap\` 内容盒 1160 ⇒ \`64%\` = 742（对）；
+   * 在 \`#stream\` 的孩子 \`.msg\` 上：包含块 = **\`#stream\` 的内容盒 742** ⇒ \`64%\` = 475 ⇒ 夹到 680。
+   * 于是 1440 视口下 \`.stats\`（section 的孩子）是 742、\`.msg\` 是 680 ⇒ **助手正文右侧空 62px**。
+   * （\`.msg.user\` 的 \`calc(列宽 * 0.702)\` 同病：477 而不是 521。）
+   *
+   * dsh 没有这个病，因为它的 \`--dsh-chat-content-width\` 是**运行时发布的 px**
+   * （\`ui-conversation/.../ConversationWidthControls.tsx:135\`）。这里照同一形状：量出对话区
+   * （\`#stream\` 的包含块 \`.streamwrap\`）的宽，按同一公式夹一次，写到 \`:root\` 上，
+   * 于是**所有消费者解出同一个数**。样式里那两条 \`clamp\`/\`calc\` 的形状（决策 26）不动。
+   */
+  function publishColumnWidth() {
+    var host = document.querySelector('.streamwrap')
+    var avail = host ? host.clientWidth : 0
+    var cw = Math.max(680, Math.min(920, avail * 0.64))
+    document.documentElement.style.setProperty('--daluo-chat-content-width', cw + 'px')
+  }
 
   /** 把一条偏好画到界面上（加载与修改后都走它——**一处生效**，不散落）。 */
   function applyPrefs() {
@@ -2059,7 +2192,10 @@ export const UI_JS = `(function () {
       prefs.sendWhileBusy = j.values.sendWhileBusy
       prefs.processDisplay = j.values.processDisplay
       prefs.goalMode = j.values.goalMode
-      $('set-profile').textContent = j.profile === null ? '（未设：按缺省）' : j.profile
+      // 用户看的词，不是内部标识：composer 芯片走 PROFILE_LABEL 的映射，这里不能露出 danger-full
+      // （客户走查抓到：设置页写 danger-full、芯片写完全权限，同一档两个词）。PROFILE_LABEL 声明在
+      // 后段（var 只提升声明），但这里在 fetch 回调里执行，那时整段脚本早已跑完，映射已就位。
+      $('set-profile').textContent = j.profile === null ? '（未设：按缺省）' : (PROFILE_LABEL[j.profile] || j.profile)
       $('set-file').textContent = j.file
       applyPrefs()
     }).catch(function () { /* 问不到就用缺省画 */ })
@@ -3476,6 +3612,7 @@ export const UI_JS = `(function () {
       if (会话视图 === 'sessions') {
         renderFlat(box, groups, ($('filter').value || '').trim())
         appendHits(box, ($('filter').value || '').trim())
+        syncTopTitle()
         return
       }
       var active = null
@@ -3513,6 +3650,7 @@ export const UI_JS = `(function () {
           renderGroup(g.sessions || [], { name: g.name, root: g.root, active: false, exists: false })
         })
       }
+      syncTopTitle()
     })
   }
 
@@ -4395,7 +4533,7 @@ export const UI_JS = `(function () {
     var head = el('button', 'tgroup-head')
     var caret = el('span', 'caret', '▸')
     head.appendChild(caret)
-    head.appendChild(el('span', '', turnSummary(cards.length, failed, msgs.length, started !== null && ended !== null ? ended - started : 0)))
+    head.appendChild(el('span', 'tglabel', turnSummary(cards.length, failed, msgs.length, started !== null && ended !== null ? ended - started : 0)))
     row.appendChild(head)
     var bubbles = []
     for (i = 0; i < cards.length; i += 1) {
@@ -5099,8 +5237,7 @@ export const UI_JS = `(function () {
     })
     var 提供方 = 在活动组 ? '' : 别家
     $('model-label').textContent = (currentModelName || '模型') + (徽章 ? '（' + 徽章 + '）' : '') + (提供方 ? ' · ' + 提供方 : '')
-    var 芯片 = $('hero-model-chip')
-    if (芯片 !== null) 芯片.textContent = (currentModelName || '模型') + ' ▾'
+    // （hero 的模型芯片已随决策 70 撤掉——与 composer 那颗重复；模型座只有 composer 这一处了）
   }
 
   /** 一行的构造（\`role=menuitem\`；根 pane 的行是「标签 + 值 + ›」，模型行是「✓ + 名字 + 徽章」）。 */
@@ -6314,7 +6451,7 @@ export const UI_JS = `(function () {
 
   $('prompt').oninput = function () { autoGrow(); syncSend(); scheduleRefs(); scheduleCmds() }
   // 输入区随内容长高（dsh 的输入区是自适应的）——上限由 CSS 的 max-height 兜
-  function autoGrow() { var t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 192) + 'px' }
+  function autoGrow() { var t = $('prompt'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 336) + 'px' }
   // 兜底：键盘 Tab 到输入框时也收起（鼠标点击**不需要**它——浮层不再盖住输入框了）
   $('prompt').onfocus = closePicker
   $('prompt').onclick = function () { scheduleRefs(); scheduleCmds() }
@@ -6577,10 +6714,11 @@ export const UI_JS = `(function () {
    * （对齐 dsh 的「空状态要交代下一步」这件事，不抄它的皮肤系统）。
    */
   /**
-   * 空状态 hero（对齐 dsh 的形状，2026-09-17）：**品牌 + 一句话 + 两个上下文 chip**（工作区 / 模型）。
-   * dsh 的 hero 也是这三件（wordmark + 「工作区 ▾」「模式 ▾」两个 chip），提示文字放在**输入框 placeholder**里
-   * ——我们原本的长段落 + 四颗提示条与 placeholder 是重复的（同一句话印两遍），撤掉。
-   * 两个 chip 是**入口**（点了就用头部那两个控件：工作区选择器 / 模型选择），不另存一份状态。
+   * 空状态 hero（对齐 dsh 的形状，2026-09-17；**2026-09-20 决策 70 翻面为一颗芯片**）：**品牌 + 一句话 + 工作区 chip**。
+   * dsh 的 hero 是「wordmark + 工作区 ▾ + 模式 ▾」；我们没有「模式」这个概念，当年用**模型**顶了第二颗
+   * （决策 34 ③）——客户走查（决策 69 第 5 条）抓出它与 composer 的模型芯片是**同一控件印两遍**，
+   * 点了也只是把焦点扔给 composer ⇒ 撤掉，hero 只留工作区这一颗**我们没有重复**的入口。
+   * 提示文字放在**输入框 placeholder** 里（dsh 同）；芯片是**入口**（点了就用头部那个控件，不另存一份状态）。
    * **不铺背景图**：CSP 禁外部资源，内联大图会把单文件撑爆——底用一层极浅的径向渐变（纯 CSS，零请求）。
    */
   function showHero(headline) {
@@ -6595,16 +6733,6 @@ export const UI_JS = `(function () {
     wsChip.title = '切换工作区'
     wsChip.onclick = function () { toggleWorkspaceMenu() }
     chips.appendChild(wsChip)
-    // 模型芯片读的是**选中那条 \`option\` 上的模型名**（不是 \`.value\`）——\`value\` 现在是
-    // 「提供方 + 模型」的唯一键（跨组重名也能区分，见 \`loadModels\` 的注释），直接显示它是给用户看脏东西
-    // 模型芯片显示**当前模型名**（ 由 loadModels 的 paintModelSeat 维护，不靠 DOM 反解）
-    var mdChip = el('button', 'chip', (currentModelName || '模型') + ' ▾')
-    // 目录是**异步**加载的：芯片画好那一刻下拉可能还空着（于是只显示「模型」），
-    // 而英雄区**不会**因为目录回来而重画 ⇒ \`loadModels\` 回来后按 id 把它补上。
-    mdChip.id = 'hero-model-chip'
-    mdChip.title = '切换本会话的模型'
-    mdChip.onclick = function () { $('model').focus() }
-    chips.appendChild(mdChip)
     hero.appendChild(chips)
     box.appendChild(hero)
   }
@@ -6761,7 +6889,7 @@ export const UI_JS = `(function () {
     { kind: 'terminal', kindTitle: '终端', desc: '在这个工作区里跑命令', page: true, make: makeTerminalPage },
     { kind: 'git', kindTitle: '变更', desc: '看这个工作区的 git 变更', page: true, make: makeGitPage },
     { kind: 'diff', kindTitle: '改动', desc: '', page: false, make: makeDiffPage },
-    { kind: GUIDE_KIND, kindTitle: '引导', desc: '', page: true, make: makeGuidePage },
+    { kind: GUIDE_KIND, kindTitle: '开始', desc: '', page: true, make: makeGuidePage },
   ]
   function dockKindOf(kind) {
     for (var i = 0; i < DOCK_KINDS.length; i += 1) if (DOCK_KINDS[i].kind === kind) return DOCK_KINDS[i]
@@ -6899,7 +7027,7 @@ export const UI_JS = `(function () {
     if (at >= 0) tab = dockTabs[at]
     else {
       dockSeq += 1
-      tab = { id: 'd' + dockSeq, kind: GUIDE_KIND, address: '', title: '引导' }
+      tab = { id: 'd' + dockSeq, kind: GUIDE_KIND, address: '', title: '开始' }
       dockTabs = dockOpen(dockTabs, tab)
       mountDockPage(tab)
     }
@@ -6956,6 +7084,9 @@ export const UI_JS = `(function () {
     $('dock-full').title = full ? '退出占满' : '右栏占满窗口'
     $('dock-full').setAttribute('aria-label', full ? '退出占满' : '右栏占满窗口')
     $('fresize').hidden = $('rightdock').hidden || full
+    // 内容列宽跟着对话区走（右栏收展/占满、左栏收展、拖宽都改了 #conv 的宽）——**收在这一处**
+    // 发布，别的路径（resize 监听、首屏）都只是把 applyDockLayout 再叫一次。
+    publishColumnWidth()
   }
   function renderDockMenu() {
     var box = $('dockmenu')

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildBwrapProfileArgs, setBwrapRun, setSandboxChains, setSandboxProbe } from '../../../src/agent/tools/sandbox.ts'
-import { grepTool, globTool, rgExecForm } from '../../../src/agent/tools/grep-glob.ts'
+import { grepTool, globTool, rgExecForm, setRgProbe, matchGlob } from '../../../src/agent/tools/grep-glob.ts'
 import { createPolicy } from '../../../src/agent/policy.ts'
 import { toolMetaOf } from '../../../src/agent/tool-dispatch.ts'
 
@@ -253,5 +253,96 @@ describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收�
     const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x' }, meta: toolMetaOf(grepTool) }) as { kind: string; input?: Record<string, unknown> }
     expect(out.kind).toBe('allow')
     expect('sandbox' in (out.input ?? {})).toBe(false)
+  })
+})
+
+describe('rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节——setRgProbe 探针让有 rg 的机器也确定性打兜底路径）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  it('★ 探针说没 rg ⇒ glob 走兜底也成功（不再甩「brew install ripgrep」）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), '', 'utf8')
+    await mkdir(join(repo, 'sub'), { recursive: true })
+    await writeFile(join(repo, 'sub', 'b.ts'), '', 'utf8')
+    const result = await globTool.run({ pattern: '**/*.ts', path: repo })
+    expect(result.kind, '兜底要把活干完，不是报环境账').toBe('success')
+    if (result.kind === 'success') {
+      const files = (result.output as { files: string[] }).files
+      expect(files).toContain('a.ts')
+      expect(files).toContain('sub/b.ts')
+    }
+  })
+
+  it('★ 探针说没 rg ⇒ grep 走兜底也成功（行号/内容形状与 rg 路径同）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), 'const value = 1\nfunction helper() { return value }\n', 'utf8')
+    const result = await grepTool.run({ pattern: 'helper', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: { path: string; lineNumber: number; line: string }[]; total: number }
+      expect(out.total).toBe(1)
+      expect(out.matches[0]?.lineNumber).toBe(2)
+      expect(out.matches[0]?.line).toContain('helper')
+    }
+  })
+
+  it('★ 兜底下的 exclude / node_modules 忽略与 rg 路径同语义', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), '', 'utf8')
+    await writeFile(join(repo, 'b.md'), '', 'utf8')
+    await mkdir(join(repo, 'node_modules'), { recursive: true })
+    await writeFile(join(repo, 'node_modules', 'dep.ts'), '', 'utf8')
+    const result = await globTool.run({ pattern: '**/*', path: repo, exclude: ['**/*.md'] })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const files = (result.output as { files: string[] }).files
+      expect(files).toEqual(['a.ts'])
+    }
+  })
+
+  it('★ 兜底下的 head_limit 截断语义与 rg 路径同（恰好等于命中数不误报）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), Array.from({ length: 3 }, (_, i) => `hit ${i}`).join('\n'), 'utf8')
+    const exact = await grepTool.run({ pattern: 'hit', path: repo, head_limit: 3 })
+    expect(exact.kind).toBe('success')
+    if (exact.kind === 'success') {
+      expect((exact.output as { truncated: boolean }).truncated).toBe(false)
+    }
+    const cut = await grepTool.run({ pattern: 'hit', path: repo, head_limit: 2 })
+    expect(cut.kind).toBe('success')
+    if (cut.kind === 'success') {
+      const out = cut.output as { matches: unknown[]; truncated: boolean }
+      expect(out.matches.length).toBe(2)
+      expect(out.truncated).toBe(true)
+    }
+  })
+
+  it('★ 兜底下非法正则 ⇒ 明文 error（JS RegExp 方言说破，不装假）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), 'x\n', 'utf8')
+    const result = await grepTool.run({ pattern: '(', path: repo })
+    expect(result.kind).toBe('error')
+    if (result.kind === 'error') {
+      expect(result.message).toContain('JS RegExp')
+    }
+  })
+
+  it('matchGlob 语义：无斜杠打 basename；**/ 零层也中；带斜杠锚相对路径', () => {
+    expect(matchGlob('a.ts', '*.ts')).toBe(true)
+    expect(matchGlob('sub/dir/a.ts', '*.ts'), 'basename 语义：任意层都中').toBe(true)
+    expect(matchGlob('a.ts', '**/*.ts')).toBe(true)
+    expect(matchGlob('sub/b.ts', '**/*.ts')).toBe(true)
+    expect(matchGlob('src/a.ts', 'src/*.ts')).toBe(true)
+    expect(matchGlob('src/deep/a.ts', 'src/*.ts'), '单星不跨段').toBe(false)
+    expect(matchGlob('b.md', '*.{ts,tsx}')).toBe(false)
+    expect(matchGlob('c.tsx', '*.{ts,tsx}')).toBe(true)
+    expect(matchGlob('sub/b.md', '**/*.md')).toBe(true)
   })
 })
