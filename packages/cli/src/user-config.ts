@@ -53,6 +53,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   DALUO_LLM_FALLBACK_MODELS?: string
   /** 模型上下文窗口（token）——**模型/提供商属性**，由客户在配置 provider 时声明（2026-09-15 用户裁定）。 */
   DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
+  /** 视觉能力位（**模型条目 > 提供方条目 > env**；缺省不写键 = 不发图）——spec/mcp-client.md 决议节。 */
+  DALUO_LLM_VISION?: string
 }> {
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const user = await loadUserConfig(configFilePath(configHome))
@@ -68,6 +70,7 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_MAX_RETRIES?: string
     DALUO_LLM_FALLBACK_MODELS?: string
     DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
+    DALUO_LLM_VISION?: string
   } = {}
   // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）
   const provider = activeProvider(user)
@@ -80,6 +83,13 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   // 窗口是 provider 属性，**与三键同链**（process.env > 用户配置 > 项目 .env）——它属于「配置提供商」这件事
   const win = input.processEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS ?? provider?.contextWindowTokens ?? dotenv.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (win) out.DALUO_LLM_CONTEXT_WINDOW_TOKENS = win
+  // 视觉能力位：**模型条目 > 提供方条目 > env/.env**。
+  // 与上面窗口那条**故意相反**：窗口层是「process.env 最强」，视觉这里 env 退成**兜底**——
+  // 因为「哪个模型能看图」是模型自己的属性，客户在面板里给模型打的那个勾比一条全局 env 更可信
+  // （spec/mcp-client.md 决议节：env 保留只为兼容既有配置）。
+  const activeModel = (provider?.models ?? []).find((m) => m.name === provider?.model)
+  const vision = activeModel?.vision ?? provider?.vision ?? (input.processEnv.DALUO_LLM_VISION ?? dotenv.DALUO_LLM_VISION)
+  if (vision !== undefined) out.DALUO_LLM_VISION = vision === true ? '1' : vision === false ? '0' : vision
   // 其余可选旋钮只从 env/.env 取（用户配置不存它们）
   const retries = input.processEnv.DALUO_LLM_MAX_RETRIES ?? dotenv.DALUO_LLM_MAX_RETRIES
   const fallback = input.processEnv.DALUO_LLM_FALLBACK_MODELS ?? dotenv.DALUO_LLM_FALLBACK_MODELS
