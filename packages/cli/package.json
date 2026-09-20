@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
+    "@trycua/cua-driver": "^0.28.2",
     "@xterm/headless": "^6.0.0",
     "ink": "^5.2.0",
     "ink-text-input": "^6.0.0",

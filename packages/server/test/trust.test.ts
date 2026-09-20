@@ -5,6 +5,7 @@ import {
   evaluateTrust,
   isLoopbackHostname,
   parseCookies,
+  resolvePublicTrust,
   resolveServeHost,
   signSession,
   verifySession,
@@ -34,6 +35,16 @@ describe('resolveServeHost：只允许 loopback，其它 fail loud', () => {
     for (const bad of ['0.0.0.0', '192.168.1.5', 'example.com', '10.0.0.1', '::']) {
       expect(() => resolveServeHost(bad), bad).toThrow(/DALUO_SERVE_HOST/)
     }
+  })
+
+  it('★ 对外模式（拿到了声明策略）才放行非 loopback；loopback 仍归一化（spec/web-transport.md §8）', () => {
+    const policy = resolvePublicTrust({ origin: 'https://daluo-abc.example.com' })!
+    for (const h of ['0.0.0.0', '::', '192.168.1.5']) {
+      expect(resolveServeHost(h, policy), h).toBe(h)
+    }
+    expect(resolveServeHost('localhost', policy)).toBe('127.0.0.1')
+    // 相反的一面：**没策略**时同一条命令仍然拒，且错误信息指出"要同时声明公开源"
+    expect(() => resolveServeHost('0.0.0.0')).toThrow(/DALUO_SERVE_PUBLIC_ORIGIN/)
   })
 })
 

@@ -1,10 +1,21 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { DEFAULT_SERVE_PORT, parseServePort, serveCompactBudget, serveStartupLines, startServeServer, stopServeServer } from '../src/serve.ts'
+import { resolvePublicTrust } from '@daluo/server'
+import {
+  DEFAULT_SERVE_PORT,
+  MIN_SERVE_TOKEN_LENGTH,
+  parseServePort,
+  resolveServeToken,
+  serveCompactBudget,
+  serveStartupLines,
+  startServeServer,
+  stopServeServer,
+} from '../src/serve.ts'
 
 /**
  * `daluo serve`（spec/web-transport.md）：端口/host 解析 + 启动行 + **真起服务的授权往返**。
@@ -39,9 +50,42 @@ describe('parseServePort', () => {
     expect(parseServePort({ env: {} , argPort: '0' })).toBe(0) // 0 = 随机端口（测试/临时用）
   })
 
+  it('★ `PORT` 是云平台约定（spec/web-transport.md §8）：没人声明时兜底，但不盖过 DALUO_PORT', () => {
+    expect(parseServePort({ env: { PORT: '4321' } })).toBe(4321)
+    expect(parseServePort({ env: { PORT: '4321', DALUO_PORT: '8080' } })).toBe(8080)
+    expect(parseServePort({ env: { PORT: '4321' }, argPort: '9123' })).toBe(9123)
+    // 非法值仍然 fail loud（不静默回落）
+    expect(() => parseServePort({ env: { PORT: 'abc' } })).toThrow(/端口非法/)
+  })
+
   it('★ 非法端口 fail loud（不静默回落——回落会让「我明明填了 8080」变成查不出的悬案）', () => {
     for (const bad of ['abc', '1.5', '-1', '70000']) {
       expect(() => parseServePort({ env: { DALUO_PORT: bad } }), bad).toThrow(/端口非法/)
+    }
+  })
+})
+
+/**
+ * `DALUO_SERVE_TOKEN`（spec/web-transport.md §8）：对外模式下唯一的凭据通道。
+ * 它是"能不能进"的全部，所以**过短必须 fail loud**——弱口令等于没有闸。
+ */
+describe('resolveServeToken', () => {
+  const 够长 = 'k'.repeat(MIN_SERVE_TOKEN_LENGTH)
+
+  it('未声明/空串 → undefined（＝本机形态：token 在进程内随机生成，行为逐字不变）', () => {
+    expect(resolveServeToken(undefined)).toBeUndefined()
+    expect(resolveServeToken('')).toBeUndefined()
+    expect(resolveServeToken('   ')).toBeUndefined()
+  })
+
+  it('够长就用它本身（前后空白剥掉）', () => {
+    expect(resolveServeToken(够长)).toBe(够长)
+    expect(resolveServeToken(`  ${够长}  `)).toBe(够长)
+  })
+
+  it('★ 过短 fail loud（31 个字符也不行——差一个字符不该被容忍）', () => {
+    for (const bad of ['daluo', '123456', 'k'.repeat(MIN_SERVE_TOKEN_LENGTH - 1)]) {
+      expect(() => resolveServeToken(bad), bad).toThrow(/DALUO_SERVE_TOKEN/)
     }
   })
 })
@@ -52,6 +96,13 @@ describe('serveStartupLines', () => {
     expect(lines[0]).toContain('http://127.0.0.1:3000')
     expect(lines[1]).toContain('http://127.0.0.1:3000/auth?token=TOK')
     expect(lines.join('\n')).toContain('loopback')
+  })
+
+  it('★ 对外模式不再说「只监听本机 loopback」——**启动行不许说谎**（那是操作员唯一的依据）', () => {
+    const lines = serveStartupLines({ url: 'https://daluo-abc.example.com', token: 'TOK', external: true })
+    expect(lines[1]).toContain('https://daluo-abc.example.com/auth?token=TOK')
+    expect(lines.join('\n')).not.toContain('只监听本机')
+    expect(lines.join('\n')).toContain('DALUO_SERVE_TOKEN')
   })
 })
 
@@ -94,6 +145,35 @@ describe('startServeServer：真起服务 + 授权往返', () => {
       expect(bad.headers.get('set-cookie')).toBeNull()
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+})
+
+/**
+ * **对外模式接线**（spec/web-transport.md §8）：`trust` + 固定 `launchToken` 真的走到围栏与凭据上。
+ *
+ * 为什么单列一条而不是只测纯函数：纯函数全绿、装配那行漏传，页面上就是「起得来但谁都进不去」
+ * （换 cookie 的 token 对不上）或「所有请求 403」（策略没下去）——两种都只在真起服务时才露出来。
+ */
+describe('startServeServer 对外模式接线', () => {
+  it('★ 固定 token + 公开源策略：公开源 Origin 放行、别的源 403、token 就是服务认的那一个', async () => {
+    const cwd = await tempDir()
+    const trust = resolvePublicTrust({ origin: 'https://daluo-abc.example.com' })!
+    const token = 't'.repeat(MIN_SERVE_TOKEN_LENGTH)
+    const { server, token: used } = await startServeServer({
+      llm: mockLlm(), cwd, port: 0, host: '127.0.0.1', trust, launchToken: token,
+    })
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    try {
+      expect(used, '固定 token 必须就是服务真正认的那个（否则启动行给的链接换不到 cookie）').toBe(token)
+      const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual', headers: { origin: trust.origin } })
+      expect(auth.status, '带声明公开源 Origin 的授权请求应放行（本机模式下同一条是 403）').toBe(302)
+      const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+      expect((await fetch(`${url}/sessions`, { headers: { cookie, origin: trust.origin } })).status).toBe(200)
+      // 别的源仍然拦在授权之前
+      expect((await fetch(`${url}/sessions`, { headers: { cookie, origin: 'https://evil.com' } })).status).toBe(403)
+    } finally {
+      await stopServeServer(server)
     }
   })
 })
