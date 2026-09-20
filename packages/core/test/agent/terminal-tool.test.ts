@@ -191,27 +191,23 @@ describe.skipIf(loadPty() === null)('终端工具（真 PTY）', () => {
   }, 60_000)
 
   it('★ 围栏真的落到进程上：带 sandbox 开的会话报告 seatbelt/bwrap（本平台无后端时是 none，如实报）', async () => {
-    setSandboxChains({ [process.platform]: [platformSandboxKind() === 'bwrap' ? 'bwrap' : 'seatbelt'] })
-    setSandboxProbe(() => true)
-    try {
-      const t = tool()
-      const kind = platformSandboxKind()
-      const opened = await call(t, { action: 'open' }, { shellTier: 'workspace', sandbox: { workspace: CWD } })
-      if (kind === 'none') {
-        expect(String(opened.output), '本平台没有 OS 后端 ⇒ 结果里必须如实写「没有围栏」，不许静默').toContain('没有 OS 围栏')
-        return
-      }
-      expect(opened.kind).toBe('success')
-      expect(String(opened.output), '有后端 ⇒ 报告实际围栏种类（enforcement 是事实，不是配置）').toContain(`OS 围栏：${kind}`)
-      const id = /会话 (\S+) 已就绪/.exec(String(opened.output))?.[1]!
-      // 会话仍要能用（围栏包住 shell 之后 PTY 照常就绪）
-      const sent = await call(t, { action: 'send', session: id, text: 'echo fenced-ok', submit: true }, { shellTier: 'workspace', sandbox: { workspace: CWD } })
-      expect(String(sent.output)).toContain('fenced-ok')
-      await call(t, { action: 'close', session: id })
-    } finally {
-      setSandboxProbe(undefined)
-      setSandboxChains(undefined)
+    // 用**真探针**（不再强制 probe=true）：flaky 归因（三次 30.03x s 贴线）的根因是
+    // 「最小 profile 探针过、生产 profile 在本机挂」的假可用 + 强制探针把 none 分支焊死 ⇒
+    // PTY 死等 30s 才红。真探针下：后端真可用 ⇒ 验围栏路径；不可用 ⇒ 走 none 分支（如实报，快）。
+    const t = tool()
+    const kind = platformSandboxKind()
+    const opened = await call(t, { action: 'open' }, { shellTier: 'workspace', sandbox: { workspace: CWD } })
+    if (kind === 'none') {
+      expect(String(opened.output), '本平台没有 OS 后端 ⇒ 结果里必须如实写「没有围栏」，不许静默').toContain('没有 OS 围栏')
+      return
     }
+    expect(opened.kind).toBe('success')
+    expect(String(opened.output), '有后端 ⇒ 报告实际围栏种类（enforcement 是事实，不是配置）').toContain(`OS 围栏：${kind}`)
+    const id = /会话 (\S+) 已就绪/.exec(String(opened.output))?.[1]!
+    // 会话仍要能用（围栏包住 shell 之后 PTY 照常就绪）
+    const sent = await call(t, { action: 'send', session: id, text: 'echo fenced-ok', submit: true }, { shellTier: 'workspace', sandbox: { workspace: CWD } })
+    expect(String(sent.output)).toContain('fenced-ok')
+    await call(t, { action: 'close', session: id })
   }, 60_000)
 
   it('★ 归属是构造性的：别处（网页面板）开的会话，模型够不到', async () => {
