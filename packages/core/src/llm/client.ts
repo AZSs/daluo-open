@@ -205,9 +205,14 @@ export class LlmClient {
   private readonly streamIdleMs: number
 
   /** 构造时的 model（决策点默认用它；可经 complete options 覆盖）。 */
-  /** 这个客户端声明的模型是否支持图像输入（`DALUO_LLM_VISION`，**缺省 false**）。请求侧据此决定附不附图。 */
+  /**
+   * 这个客户端的模型是否支持图像输入：**模型条目（visionByModel）> provider/env 兜底**，**现算**——
+   * `withModel` 换模型（成员/议事会席位/会话内切换）后能力位自动跟着换，不需要重解析 env，
+   * 也不会把 A 模型的能力带到 B 模型上（spec/mcp-client.md 决议节：模型条目赢，env 只当兜底）。
+   */
   get supportsVision(): boolean {
-    return this.config.vision === true
+    const perModel = this.config.visionByModel?.[this.config.model]
+    return perModel !== undefined ? perModel : this.config.vision === true
   }
 
   get model(): string {

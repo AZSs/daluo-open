@@ -237,3 +237,12 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
 env/.env」解析成 `DALUO_LLM_VISION`（**与窗口那条故意相反**：窗口是 env 最强，视觉这里 env 只当兜底，
 因为「哪个模型能看图」是模型自己的属性）。判据 4 条（`packages/cli/test/user-config.test.ts`）：
 模型条目打勾、谁都没声明就不写键、**模型条目说不能而全局 env 说能 ⇒ 模型条目赢**、提供方级兜底。
+
+**落地状态（同日，第二批：解析点挪进 LlmClient）**：`resolveLlmEnv` 只编两层——兜底键
+（`DALUO_LLM_VISION`，提供方/env）与**每模型表**（`DALUO_LLM_VISION_MODELS`=`模型=1|0,…`，由
+`models[].vision` 生成；坏条目 **fail loud**）。解析在 `LlmClient.supportsVision` **现算**：
+`visionByModel[当前模型] ?? vision 兜底` ⇒ **`withModel` 换模型（成员/议事会席位/会话内切换）时能力位
+自动跟着换**——上一批记的「换模型不换能力位」那条边界**关掉了**。判据翻面成更严的
+（`core/test/llm/vision-model.test.ts` + cli 侧 4 条翻新）：解析序四例（**表 false + 兜底 true ⇒ 模型赢**）、
+withModel 真换一次跟变 + 换回还原、坏条目抛；变异 3 条（`.scratch/vision-model/`）各自证明一条接线
+（getter 忽略表 / cli 不编表 / 宽容坏条目）。

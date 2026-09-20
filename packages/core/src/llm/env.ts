@@ -24,12 +24,19 @@ const EnvSchema = z.object({
   // 未声明时按仓库既有保守默认（`DEFAULT_CONTEXT_WINDOW_TOKENS = 128k`）压缩，见 session/context-budget.ts。
   DALUO_LLM_CONTEXT_WINDOW_TOKENS: z.coerce.number().int().min(1000).optional(),
   /**
-   * **模型支持图像输入吗**——同 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`：由客户在配置 provider 时声明。
+   * **模型支持图像输入吗（兜底层）**——同 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`：由客户在配置 provider 时声明。
    * 为什么不下一个「大概支持」的默认值：视觉是模型/提供商的属性，替客户猜会在某个组合上错
    * （错的那一半是把图发给不会读图的模型：白烧 token，甚至 400）。**缺省不声明 = 不发图（fail-closed）**，
-   * 并在请求里留一行说明（spec/mcp-client.md 演进节）。
+   * 并在请求里留一行说明（spec/mcp-client.md 决议节）。
+   * 语义（2026-09-20 演进）：这是**兜底**；**模型级声明走 `DALUO_LLM_VISION_MODELS`**（解析点在
+   * `LlmClient.supportsVision`：模型条目 ?? 这里兜底——换模型即换能力位，不用重解析 env）。
    */
   DALUO_LLM_VISION: z.enum(['1', '0', 'true', 'false', 'on', 'off']).optional(),
+  /**
+   * **每模型视觉能力表**：`模型=1|0` 逗号分隔（cli 由提供方条目的 `models[].vision` 生成）。
+   * 坏格式 fail loud（loadLlmConfig 抛）——能力位是权限级声明，宽容解析会把「写错了」悄悄变成「没声明」。
+   */
+  DALUO_LLM_VISION_MODELS: z.string().optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -40,6 +47,7 @@ const EnvSchema = z.object({
     timeoutMs?: number
     contextWindowTokens?: number
     vision?: boolean
+    visionByModel?: Record<string, boolean>
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -49,6 +57,7 @@ const EnvSchema = z.object({
   if (env.DALUO_LLM_TIMEOUT_MS !== undefined) out.timeoutMs = env.DALUO_LLM_TIMEOUT_MS
   if (env.DALUO_LLM_CONTEXT_WINDOW_TOKENS !== undefined) out.contextWindowTokens = env.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (env.DALUO_LLM_VISION !== undefined) out.vision = env.DALUO_LLM_VISION === '1' || env.DALUO_LLM_VISION === 'true' || env.DALUO_LLM_VISION === 'on'
+  if (env.DALUO_LLM_VISION_MODELS !== undefined) out.visionByModel = parseVisionModels(env.DALUO_LLM_VISION_MODELS)
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())
@@ -56,6 +65,18 @@ const EnvSchema = z.object({
   if (fallback.length > 0) out.fallbackModels = fallback
   return out
 })
+
+/** 解析 `模型=1|0,模型=0,…`；整串空白 = 未设置（空表）；坏条目 throw（fail loud——见 env 键注释）。 */
+function parseVisionModels(raw: string): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  if (raw.trim() === '') return out
+  for (const item of raw.split(',')) {
+    const m = /^([^=,\s]+)=(1|0)$/.exec(item.trim())
+    if (m === null) throw new Error(`DALUO_LLM_VISION_MODELS 格式：模型=1|0 逗号分隔（坏条目：${JSON.stringify(item)}）`)
+    out[m[1]!] = m[2] === '1'
+  }
+  return out
+}
 
 export type LlmConfig = z.infer<typeof EnvSchema>
 

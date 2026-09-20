@@ -53,8 +53,10 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   DALUO_LLM_FALLBACK_MODELS?: string
   /** 模型上下文窗口（token）——**模型/提供商属性**，由客户在配置 provider 时声明（2026-09-15 用户裁定）。 */
   DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
-  /** 视觉能力位（**模型条目 > 提供方条目 > env**；缺省不写键 = 不发图）——spec/mcp-client.md 决议节。 */
+  /** 视觉能力位（**兜底层**：提供方条目 > env；模型级走 MODELS 表，解析点在 LlmClient）——spec/mcp-client.md 决议节。 */
   DALUO_LLM_VISION?: string
+  /** 每模型视觉能力表（`模型=1|0,…`，由 models[].vision 生成）。 */
+  DALUO_LLM_VISION_MODELS?: string
 }> {
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const user = await loadUserConfig(configFilePath(configHome))
@@ -71,6 +73,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_FALLBACK_MODELS?: string
     DALUO_LLM_CONTEXT_WINDOW_TOKENS?: string
     DALUO_LLM_VISION?: string
+    /** 每模型视觉能力表（`模型=1|0,…`，由 models[].vision 生成；解析点在 LlmClient）。 */
+    DALUO_LLM_VISION_MODELS?: string
   } = {}
   // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）
   const provider = activeProvider(user)
@@ -83,13 +87,14 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   // 窗口是 provider 属性，**与三键同链**（process.env > 用户配置 > 项目 .env）——它属于「配置提供商」这件事
   const win = input.processEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS ?? provider?.contextWindowTokens ?? dotenv.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (win) out.DALUO_LLM_CONTEXT_WINDOW_TOKENS = win
-  // 视觉能力位：**模型条目 > 提供方条目 > env/.env**。
-  // 与上面窗口那条**故意相反**：窗口层是「process.env 最强」，视觉这里 env 退成**兜底**——
-  // 因为「哪个模型能看图」是模型自己的属性，客户在面板里给模型打的那个勾比一条全局 env 更可信
-  // （spec/mcp-client.md 决议节：env 保留只为兼容既有配置）。
-  const activeModel = (provider?.models ?? []).find((m) => m.name === provider?.model)
-  const vision = activeModel?.vision ?? provider?.vision ?? (input.processEnv.DALUO_LLM_VISION ?? dotenv.DALUO_LLM_VISION)
-  if (vision !== undefined) out.DALUO_LLM_VISION = vision === true ? '1' : vision === false ? '0' : vision
+  // 视觉能力位（spec/mcp-client.md 决议节）：这里只编**兜底**（提供方条目 > env/.env）；
+  // 模型级声明编成一张表（DALUO_LLM_VISION_MODELS）交给 LlmClient **现算**——
+  // 这样换模型（withModel/会话内切换）时能力位跟着换，而 env 解析点不必重跑。
+  // env 仍保留为兜底：兼容既有配置（「哪个模型能看图」是模型自己的属性，面板那个勾更可信）。
+  const visionFallback = provider?.vision ?? input.processEnv.DALUO_LLM_VISION ?? dotenv.DALUO_LLM_VISION
+  if (visionFallback !== undefined) out.DALUO_LLM_VISION = visionFallback === true ? '1' : visionFallback === false ? '0' : visionFallback
+  const declaredVision = (provider?.models ?? []).filter((m) => m.vision === true || m.vision === false)
+  if (declaredVision.length > 0) out.DALUO_LLM_VISION_MODELS = declaredVision.map((m) => `${m.name}=${m.vision === true ? '1' : '0'}`).join(',')
   // 其余可选旋钮只从 env/.env 取（用户配置不存它们）
   const retries = input.processEnv.DALUO_LLM_MAX_RETRIES ?? dotenv.DALUO_LLM_MAX_RETRIES
   const fallback = input.processEnv.DALUO_LLM_FALLBACK_MODELS ?? dotenv.DALUO_LLM_FALLBACK_MODELS
