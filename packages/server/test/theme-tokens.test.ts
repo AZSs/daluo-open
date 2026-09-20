@@ -249,14 +249,14 @@ describe('设计 token 层（dsh 逐字移植）', () => {
 
     it('变异：去掉一条配对 ⇒ 配对判据必须红（且只红这一条规则）', () => {
       const src = css
-      // 锚点要**唯一**：原先写的是 `.hero .hero-tips span` 那条的后半截，而那条规则在 2026-09-17 的
-      // hero 对齐里被撤掉了 ⇒ 同样的片段现在只命中 `button.chip`（第一条 chip 规则）。改成显式打 chip。
-      const mutated = src.replace(
-        'button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px;corner-shape:round',
-        'button.chip{background:var(--daluo-specific-selector);border:1px solid var(--line);border-radius:999px',
-      )
+      // 锚点要**唯一**，这只靶子已经换过两次，两次栽的都是同一件事：拿别的规则的后半截当锚点。
+      // ① 起初写 `.hero .hero-tips span` 那条的后半截，而那条规则在 2026-09-17 的 hero 对齐里被撤掉了；
+      // ② 改打 `button.chip` 后，2026-09-20 决策 68 又把 chip 从 999px 胶囊改成 r8（dsh 的 chip 本就不是
+      //    胶囊）⇒ 它不再属于「整圆」，锚点失配。现在直接打 `.tobottom`（回到底部那条胶囊按钮，
+      //    它的 `corner-shape:round` 写在规则开头，片段天然唯一）。
+      const mutated = src.replace('.tobottom{corner-shape:round;', '.tobottom{')
       expect(mutated, '变异必须真的改到源码').not.toBe(src)
-      expect(unpairedFullRound(mutated)).toEqual(['button.chip'])
+      expect(unpairedFullRound(mutated)).toEqual(['.tobottom'])
     })
   })
 

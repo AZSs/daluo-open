@@ -1,7 +1,7 @@
 # grep / glob 工具 v1（A1b 代码定位）
 
 > 状态：**accepted（已实现，typecheck 0 错 + grep/glob 4 用例全绿 + 真实冒烟通过）**。roadmap 阶段 A A1b——让 agent 能**自主探索未知代码库**定位代码（grep 搜内容 / glob 按名找文件）。决策来自 wayfinder ticket 03。
-> 实现：**ripgrep 子进程**（对齐 sirius-base/dsh 锚点）——快、regex/glob 强；rg 非系统默认依赖（homebrew），工具运行依赖已装 rg。
+> 实现：**ripgrep 子进程优先**（对齐 sirius-base/dsh 锚点）——快、regex/glob 强；**rg 缺席时内置纯 Node 遍历兜底**（2026-09-20 翻面，见下文「rg 缺席兜底」），工具不再因环境缺 rg 而整条瘫掉。
 
 ## Problem Statement
 
@@ -16,7 +16,8 @@ ripgrep 子进程：
 
 ### 决策记录（wayfinder ticket 03）
 
-- **用 ripgrep**（对齐 sirius-base/dsh）：性能 + regex 强。代价：rg 非系统默认（homebrew 装），工具运行依赖。未装 → error result「需安装 ripgrep」。
+- **用 ripgrep**（对齐 sirius-base/dsh）：性能 + regex 强。代价：rg 非系统默认（homebrew 装）。
+  ~~未装 → error result「需安装 ripgrep」~~ **已翻面（2026-09-20）**：未装 → 内置纯 Node 兜底（见下节）。
 - 结果上限（对齐参考）：grep 250 match / glob 100 文件——防大代码库刷屏。
 - 参考锚点：sirius-base grep 返回结构化 {path,lineNumber,line}（非纯文本）——agent 能据此 read_file 精确行。
 
@@ -53,8 +54,31 @@ export const grepTool: Tool = {
 - 忽略：`--glob '!node_modules/**' --glob '!.git/**'`。
 - 上限 250 match（超出截断 + 提示）。
 - 结果格式 `{ matches: [{path, lineNumber, line}], total }`（结构化，成功 result）。
-- rg 不存在 → error「需安装 ripgrep（brew install ripgrep）」。
+- ~~rg 不存在 → error「需安装 ripgrep（brew install ripgrep）」。~~ **已翻面（2026-09-20）**：rg 不存在 → 走内置兜底，不再报错。
 - 超时（如 15s）kill。
+
+### 2b. rg 缺席兜底（2026-09-20 翻面）
+
+**起因**（spec/web-ui.md 决策 69 第 6 条）：客户走查实拍——没装 rg 的机器上 agent 一个 glob 就撞
+「需安装 ripgrep（brew install ripgrep）」。这话不该出现在产品里：它是把**环境账**甩给客户，
+而且 agent 原本能自己把活干完。
+
+**形态**：`hasRg()` 探针为假 ⇒ 两个工具各自走**纯 Node 兜底**（同进程、不 spawn）：
+- **遍历**：`readdir(withFileTypes)` 自栈遍历；任意层级的 `node_modules`/`.git` 跳过（与 rg 路径的显式忽略同）；
+  **symlink 不跟**（防逃逸出搜索根——路径门管根、遍历管内）；15s  deadline 与 rg 路径同一个预算。
+- **glob**：rg 语义子集——模式不含 `/` 时匹配**basename**；含 `/` 时匹配**相对搜索根的完整路径**（`/` 前导锚定剥掉）；
+  `**/` = 零或多层目录（`**/*.ts` 能中根的 `a.ts`）、`*` = 段内任意、`?` = 段内单字符、`{a,b}` 多选一、`[...]` 字符类直通；
+  exclude 同语义、排除优先。排序 mtime 降序、上限 100——与 rg 路径输出形状逐字一致（相对路径、POSIX 斜杠）。
+- **grep**：逐文件 utf8 读入按行匹配；**二进制嗅探**（前 8000 字符含 NUL 跳过）、单文件 >8MB 跳过；
+  head_limit/截断提示/total 语义与 rg 路径同；matches 仍过 `sortByMtimeNewest`。
+  **正则方言翻面**：兜底用 JS `RegExp`（rg 是 Rust regex）——绝大多数模式兼容；编译失败给明文 error
+  （「内置兜底用 JS RegExp 方言」），不装假。
+- **已知分叉（如实记账，不藏）**：兜底**不读 .gitignore**（rg 路径由 rg 代为尊重）——`dist/` 这类被忽略目录
+  在兜底路径里会出现；`node_modules`/`.git` 两条显式忽略两边一致。symlink 内的文件兜底路径**看不见**。
+- **沙箱关系**：rg 路径注入沙箱时包进 OS 只读围栏；兜底是同进程只读遍历，**不 spawn 任何东西**，
+  路径门（pathScoped）在决策层已把搜索根闸在允许根内，遍历自身不跟 symlink——读面不比 rg 路径大。
+- **测试面**：`setRgProbe` 注入探针（与 sandbox 的 setSandboxProbe 同款），有 rg 的机器也能确定性打兜底路径；
+  无 rg 的机器（如开发本机）整组 13 条用例直接走兜底变绿——「rg 缺失」从环境账里划掉。
 
 ### 2. glob 工具
 

@@ -134,8 +134,11 @@ describe('界面缩放：CSS 落点与视口单位', () => {
     expect(ruleOf('.setpanel')).toContain('max-width:calc(var(--ui-vw) - 48px)')
     expect(ruleOf('aside.rightdock')).toContain('max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor))')
     expect(ruleOf('.taskmenu')).toContain('width:min(30rem,calc(var(--ui-vw) - 2rem))')
-    expect(ruleOf('.modal .box')).toContain('max-width:calc(var(--ui-vw) * 0.92)')
-    expect(ruleOf('.modal .box')).toContain('max-height:calc(var(--ui-vh) * 0.7)')
+    // 2026-09-20 决策 68：模态卡对齐 dsh Modal 后改成 `width:min(…);max-height:min(…)`（原先是
+    // `width:32rem` + `max-width:92vw` + `max-height:70vh`）。断言随之改形——本条管的仍是
+    // 「视口尺寸不许写死」，故核对的是两个 `var(--ui-v*)` 引用还在，不是旧的字面值。
+    expect(ruleOf('.modal .box')).toContain('width:min(680px,calc(var(--ui-vw) * 0.92))')
+    expect(ruleOf('.modal .box')).toContain('max-height:min(500px,calc(var(--ui-vh) - 32px))')
     expect(ruleOf('body'), '整页高度也走 --ui-vh（否则 body 比窗口高一截）').toContain('height:var(--ui-vh)')
   })
 })

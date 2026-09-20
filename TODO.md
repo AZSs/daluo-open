@@ -4249,6 +4249,56 @@ PTY 会话拿不到 `fenced-ok`，一直等到超时），但**它红的是「�
 证据逐字落 `.scratch/serve-public/cloud-bwrap-evidence.md`「第 9 轮」。**线上现为正式包 + X1**（无诊断钩子、`REQUIRE=1`），
 不需换回；容器 cwd 的探针残留已 `rm` 清掉（`CLEANED`）。
 
+
+## Web UI：消息列**居中**修好（2026-09-20 14:0x，用户截图报的；spec/web-ui.md 决策 65）
+
+**症状**（用户截图，把会话区右侧那片空白框出来）：消息挤在左边一条窄列，右边一大片空的。
+
+**实测定性**（`agent-browser` 在线上 1280×633 量的几何，不是猜）：`#stream` 宽 1000（内边距 16），
+助手 `.msg` 在 296–976，而 `#composer` 在 424–1136、`.stats` 在 440–1120 ⇒ **消息列比输入框左偏 144px**。
+排除两件：右栏 dock（`#rightdock.hidden === true`）、内容列宽本身（680px 是决策 26 定的值）。
+
+**根因**：决策 26 那条内容列只有 `#composer` / `.stats` / `.note` / `.sysprompt` 用
+「`width:100%` + `max-width:var(--daluo-chat-content-width)` + `margin:0 auto`」实现了居中，
+**`.msg` 漏了这一条** ⇒ 左贴流区左缘。**修法**：把居中收到**容器**一层——`#stream` 的横向内边距 =
+`(流区 − 内容列宽)/2`（`max(0px,…)` 兜窄视口），所有孩子（含 `.msg.user` 的 `margin-left:auto`）自动落进同一条列。
+hero / traj 两态各自把 padding 归零（更高特异性），不受影响。
+
+**验证**：
+- 修后几何（同一活页注入面的同一规则）：助手 `.msg` **440–1112**、用户气泡右缘 **1112**——与 composer/.stats 同一条列。
+- **真实包**活体：hero 态 `padding:0px`（不受影响）；摘掉 hero 标记后 `padding:160px/160px`、`.msg` 440–1120；
+  **窄视口 640** 实测 `padding:0px/0px`、消息吃满宽（`max(0px,…)` 兜底生效）。
+- 判据：`ui-dsh-metrics.test.ts` 新增 1 条（146 全过）；变异 `mutate-layout-gates.mjs` 新增 ⑤「内边距改回 `padding:1rem`」
+  ⇒ **真红**（每条 `1 failed | 145 passed`，还原后基线 146 绿 exit 0）。server 包 52 文件 / **605 条**全绿。
+- **踩到的坑（记下来）**：给 CSS 写注释时用了反引号 —— 那段 CSS 在 `ui.ts` 里是**模板字符串**，
+  反引号直接把字符串截断（TS 语法错）⇒ 变异脚本第一次跑出 5 条「红」**全是假红**（`Tests no tests`）。
+  **教训重申**：诊断工具自身的失败必须能与被测对象的失败区分开——`--reporter=basic` 的 `Tests no tests` 就是那个信号。
+- **未做**：改动只在本地验证，**线上还是旧的**（重新发布要单独授权）。
+
+## UI 按 dsh **真源**对齐组件度量（决策 66）—— 2026-09-20
+
+用户给了两条参考路径（`specFunction/dsh-web-prototype` + `myproject/deepseek-harness`）说「参考这里的样式」。
+**基准先钉住**：前者是**手抄简化件**、后者才是**真源**（实证：真源列宽是「实测列宽 × 0.64」的 px 值，
+原型抄成 `64vw`；1440 下 742 vs 920 —— daluo 的 `64%` 是对的，**不要照原型改**）。
+token 层不是审计对象（`tokens.dsh.json` 逐字快照 + `ui.test.ts` 防漂移）。
+
+- **产出**：审计报告 `.scratch/dsh-style-port/style-audit-2026-09-20.md`（15 条偏差 + 3 条假阳性 + 一致项清单，
+  每条带两边 `文件:行号`）。用户「修吧」⇒ 决策 66 落地全部 15 条（含判据 + 变异 + 活体）。
+- **判断已拍**：消息节奏取 dsh **默认值 16px**（不取它的特例 8px）——daluo 的 DOM 比 dsh 扁，
+  没有 `.flowItem[data-turn-process-answer]` 那个配对单位可挂；理由与副作用写进决策 66。
+- **顺手补核的两条**（原审计只点了 `max-width`，动手时逐值核出同一条规则里另几处）：`.modelseat` 的
+  gap/padding/圆角、`.md code` 的底色 token。
+- **`ui.test.ts` 判据 26 的阳性对照翻面**：原钉「代码块必须有框」（真源 CodeBlock 全无 border）⇒ 改钉
+  「12px 圆角 + markdown-code-block 底」并显式断言无描边。
+- 判据 148（+2）/ server 包 607 全绿 / typecheck 干净；变异扩到 **21 条**全真红（脚本另加**锚点唯一性守卫**）。
+- 活体（真实包）：`#stream` gap 16 + padding `16px 208.797px`、输入框 36/336（hero 52）、`.panelRow` 42、
+  设置头 `20px 14px 8px 10px`、座位 `max-width:341.276px`（= 行宽 45%，**证明 cqw 解析在 `.crow`**）、
+  代码块 12px/无边框、工具行 13px 正文 sans/24px 行高、窄视口 700 padding **32px**（改前 0px）。
+- **未做（新发现，等拍）**：同一条 `--daluo-chat-content-width` 在 `.stats`（742）与 `.msg`（680）
+  解析出**两个值**（`64%` 按各自包含块算）⇒ 宽视口下助手正文右侧空 62px。与本次改动无关
+  （改前改后同值），证据与两条候选修法在审计报告 §8。**动它要改决策 26/65 的判据**，故未自作主张。
+- **未做**：改动只在本地/预览里，**线上（`daluo-probe`）仍是旧 UI**——重新发布要单独授权。
+
 ## 沙箱线收尾回填（我这边五笔的 hash + 最后一刀）——2026-09-20
 
 - `9f3549f` 分派层统一：单点 `resolveChainForShape`（链序裁决）+ 探针 Record 穷尽 + 只读回落走链序（替代
@@ -4262,3 +4312,131 @@ PTY 会话拿不到 `fenced-ok`，一直等到超时），但**它红的是「�
   ⇒ PTY 死等 30s）——探针改跑构造器产物（judge 3 + 变异⑩）；fence 测试去强制（none 分支可达且快）；
   **交付断点闸**（build 写 `BUILD-STAMP`、make-cloud-bundle 断言戳==HEAD 否则拒——两路径真跑验过）。
   交付断点前后踩了三次，第四次起有闸。spec/sandbox.md 第五批演进节有全档。
+
+## UI 第二轮按 dsh 真源对齐（决策 67）—— 2026-09-20 下午
+
+用户：「发布吧，还有就是，你看看还有什么他其他功能的样式是不是也不对，比如什么设置探查滚之内的」。
+**作业面就是决策 66 结尾那句「边界（未覆盖）」**——补核之后翻出来的不是零散偏差，是**数族整片没对齐**。
+
+- **发布（两次）**：① 用户说「发布吧」当场把决策 66 那版推上线（`daluo-probe`，`verified:true`）；
+  ② 本轮改动做完后重建产物（`BUILD-STAMP`==HEAD 过闸）再推一次，**线上现已是第二轮版本**。
+  核验：`/health` 200、首页含 `border:0;border-radius:20px`×8、`scrollbar-thumb:…bg-l2`×13、
+  `.mmhead` 的 sticky 串、终端 11px token、`aside.rightdock` 的 0.5px l4。
+- **菜单/弹层「同一块材料」**（决策 67 §0）：dsh 的规矩是圆角 20px + 无实体边框 + elevation-prominent
+  （自带 0.5px 柔光描边，再画一圈实体 border 就是双线）+ 描边色钉 l1 + 滚动条 l2。
+  daluo 七个弹层里**只有 `.refs` 是对的** ⇒ `.modelmenu`/`.accessmenu`/`.appmenu`/`.taskmenu`/`.wsmenu`/
+  `.sessmenu`/`.modal .box` 全改；行规格也对齐 Menu `.item`（40px / `8px 10px` / 圆角 10 / 14px·22px）。
+- **模型菜单整族小一档**：`.mmcell` 34→40、`.mmrow` 30→38、圆角 7→10、13→14px；`.mmhead` 补 **sticky**。
+- **抬升面滚动条重绑（用户说的「滚」就是这个）**：`scrollbar.css` 的 rebinding contract 真源做了 12 处，
+  daluo **一处都没有**；亮色下 l1=l2 看不出来、**暗色下才有差**（700 vs 600）⇒ 已补
+  `.setpanel`/`.dockpage`/`.trajpane`/`.tododock`/`.qdock` + 上面七块菜单。
+- **推理正文 / 终端**：`.think-body` 从「12px 等宽 + 无缩进」→ **13px/20px 正文族 + `calc(22px+delta)` 缩进**；
+  `.tout` 圆角/行高/底三件早对上了、**漏了第 4 件字体**（真源 11px/19px）→ 改走 token。
+- **旧式件统一**：`aside.rightdock`（1px l2 → 0.5px l4 + bg-base）、`.tobottom`、`.sysline`、`button.hit`、
+  `#ask`、`.md .code-lang`。
+- **判据**：`ui-dsh-metrics.test.ts` 新增 `片⑩`（6 条断言 + 3 条变异对照）；server 包 **617 全绿**（上轮 607）；
+  typecheck 干净。**变异 21 → 35 条**（㉒–㉟）全真红、还原后逐字节一致 + 基线 158 绿。
+- **两条工具教训（重要，下轮直接用）**：
+  ① **同一条消息里并行发多个 `Edit` 对同一文件会丢写**——本轮发了 4 批、每批丢 1 条（共 5 条），
+     工具报 Successfully 但盘上没变；改成一文件一次一个 Edit 后全部落盘。**纪律：同文件多 Edit 必须串行。**
+  ② **变异锚点要绑在整条规则的前半段（含选择器）**，别依赖规则尾部：本轮两条既有变异的锚点被改动打断
+     （`.refs` 那条先命中了新改的 `.sessmenu`；`.tododock` 那条尾巴 `}` 不再紧跟 `overflow:hidden`），
+     两次都是脚本的**锚点唯一性守卫**当场逮到的。
+- **未改（留给拍，审计报告 §9.6 有全清单）**：`.msg` vs `.stats` 列宽（§8 老账，仍需选①/②）、
+  `.tgroup-head`（dsh 无对应物，照抄没基准）、`.modal` 内部行、`.chip`/`.railmark`/`.badge-archived` 细枝、
+  文件页/变更页/终端页行的逐值核、暗色下其余写死色。
+- **未提交**：本机 pre-commit 钩子含全量 vitest（23 条环境项必红）⇒ 按老规矩不 `--no-verify`，
+  产物留在工作树，提交交给能绿的环境。
+
+## UI 第三轮：把决策 67 的六条欠账清完（决策 68）—— 2026-09-20 傍晚
+
+**触发**：用户「做吧，改吧」（决策 67 末尾那六条「未改，留给你拍」）。逐条清完，
+正式记录见 `spec/web-ui.md` **决策 68**，审计侧新增结论见报告 **§10**。
+
+- **第 1 条是真 bug（不是取舍）**：`--daluo-chat-content-width:clamp(680px,64%,920px)` 的 `%` 按
+  **各元素自己的包含块**解析 ⇒ `#stream` 内边距解出 742（对）、它的孩子 `.msg` 解出 475 再夹到 680
+  ⇒ 宽视口下助手正文右侧空 62px（`.msg.user` 同病）。
+  **照 dsh 的形状修**：新增 `publishColumnWidth()`（dsh 是 `ConversationWidthControls.tsx:135` 运行时发布 px），
+  量 `.streamwrap` 按同一公式夹一次写到 `:root`；**挂在 `applyDockLayout()` 一处**（右栏收展/占满、
+  左栏收展、拖宽都改对话区宽）。改后 `#stream` 内边距 208.8 / `.msg` 742 / `.stats` 742 / 卡片 774 同轴。
+- **上一轮判错两条**（同一类错：判定基准选错）：
+  ① `.tgroup-head` **不是**「dsh 没有对应物」——它就是 dsh 的回合过程折叠 `TurnProcessNodeView`
+     （真源：`border:none` + `border-bottom:0.5px l2` 发丝线、33px 含 8px 留白、14/24 正文、收起再下留 8px）；
+  ② `.modal .box` 的 r20 是**收族收过头**——dsh 的模态是 `ui-primitives Modal .dialog` 的 **r24**，
+     与菜单那支 r20 不同族（dsh 的圆角是**按角色**给字面量）。
+- **模态内部行**（原判「结构不同、值对不上」→ **十一处都有出处**）：卡 `min(680px,92vw)` /
+  `min(500px,vh−32px)`、头 `16px 14px 0 24px`+`8px 14px 8px 24px` 合成**一条** 0.5px l3、
+  题 16/24/500、路径 13/20/500 tertiary、列 `16/16/16/24`+gap 2、行 28/4/r6/13-20-500、
+  尾 `16px 24px`+折行+0.5px l3+主键 `min-width:72px`、状态行 12/18 secondary。
+- **细枝里只有 `.badge-archived` 真没对应物**（归本页徽章族）；其余全有：`.chip`→InputBar `.select`+`.add`、
+  `.railmark`→`TurnNavigator`（**上轮说没有，错了**）、`.sessname`→`Rows .renameInput`、
+  `.wscount`/`.sesspath`/`.sws`→`Rows` 12/20 tertiary、`.taskCount`→`TodoPanel .progress`。
+- **文件/预览面基本已对上**（`.fhead`/`.frow`/`.ftree`/`.fnote`/`.fview`/`.fline` 全命中），
+  抓到三处：`.ffilter` `1px l1`→`0.5px l2`+`font:xxs-12`（真源是 `ui-sidebar-browser Browser .address`）、
+  `.frow.other` 整行 `opacity:.6`→**颜色降级**、`.dbody`/`.taskout` 字号→**code 字体 token**
+  （自相矛盾型：底已走 token、字却另写 12px）。**`.ghead`/`.grow`/`.dhead`/`.dline` 确无对应物**
+  （列全 `packages/client` 44 个 `ui-*` 包核过，dsh 没有 git/diff 支）⇒ 未动，记账。
+- **写死色扫完只剩两类「不改」**：`button.primary` 的 `#fff`（dsh 原文 *Static white, not the foreground
+  token*）、`.ft-image/.ft-video` 的紫（dsh `FileTypeIcon.module.css:3` 刻意写死）。顺带核了 `.ft-*`
+  全族九条与 dsh 映射**逐条一致**。
+- **差点改错的一条**：曾把那个 `#fff` 换成 `label-primary-foreground`（看着更像「用 token」），
+  上一轮的断言当场拦下 ⇒ **「用 token」不是无条件的**：dsh 明说某处不走 token 时，照抄那处的不走。
+- **判据**：`ui-dsh-metrics.test.ts` 新增 4 条 + **两条旧断言翻面**（模态 r20→r24、`.ffilter` 1px→0.5px）
+  ⇒ 单文件 **163 全过**；`packages/server` 单独跑 **622 全过**（607 → 622）、`typecheck` /
+  `check:erasable` / `check:embedded-templates` / `check:docs-site` 全干净；
+  build 过闸（BUILD-STAMP == HEAD `15a93eb`，产物含 `publishColumnWidth`/`tglabel` 等新符号，新鲜度已核）。
+  **收尾又同步两条上一轮的判据**（改动面扩到了它们的靶子，不是判据写错）：`ui-scale.test.ts` 的
+  `.modal .box` 视口断言改核新形状（`width:min(680px,92vw)` / `max-height:min(500px,vh−32px)`，
+  该条管的仍是「视口尺寸不许写死」）；`theme-tokens.test.ts` 的整圆变异靶子 `button.chip` → `.tobottom`
+  （chip 改 r8 后**不再是整圆**）。
+- **变异 35 → 49 条**（㊱–㊾）全真红、还原后逐字节一致 + 基线 163 绿。
+  **三条旧锚点被本轮改动打断**（⑩ 的 `...white-space:pre` 命中 3 处、㉛ 指的还是旧模态形状、
+  theme-tokens 的 `button.chip` 不再是整圆），三次都是**锚点唯一性守卫**当场逮到 ⇒
+  锚点要绑到含选择器或收尾 `}` 的整条规则上；**更要紧的是挑靶子**——优先挑形状来自 dsh 原语、
+  被改动概率最低的（胶囊按钮 / 开关 / 圆点），同一只靶子已经为此换过两次人。
+- **本机全量闸读数**（如实记，两边都不许糊弄）：`2829 tests` 里 **13 failed 全在
+  `packages/core/test/agent/tools/grep-glob.test.ts`**（本机 `rg not found`，且 `git diff` 对
+  `packages/core` 为空）⇒ **环境项，不是本轮回归**。
+- **未提交**：同上（本机钩子必红，产物留工作树）；**线上仍是第二轮版本**，要上新版本需单独说「发布」。
+
+## UI 第四轮：客户走查（决策 69）—— 2026-09-20 傍晚
+
+**触发**：用户「你再检查一下……你就是客户，按你的想法来。你也可以打开 dsh 的 web，一个一个对比」。
+方法：daluo serve 与 dsh preview（vfs-example fixture）同机同视口逐项对照（截图 + DOM 量数）。
+正式记录见 `spec/web-ui.md` **决策 69**。
+
+- **六处发现，四处当场修掉**（判据 + 变异 + 活体复验全过）：
+  ① 发送键排队态两行溢出（grid 自动流把 SVG 箭头与「排队」叠成两行，34px 装不下被卡片下沿切掉）
+    ⇒ `.busy svg{display:none}`——注释本意就是「文字替代箭头」，CSS 从没做到；
+  ② 顶栏标题回退文件名 `s-xxx.jsonl` 且不回填 ⇒ `syncTopTitle()` 挂在 loadSessions 两条路收尾；
+  ③ 设置面板权限档露出 `danger-full` ⇒ 走 `PROFILE_LABEL`（与 composer 芯片同一映射）；
+  ④ 右栏空态页签「引导」是类型名直出 ⇒ dsh `tab.guide.title` 实况是「开始」，两处改。
+- **两处留下拍**：⑤ hero 第二芯片「模型」与 composer 模型芯片重复（决策 34 ③ 当年记的是
+  「工作区/模式」，我们没有「模式」概念 ⇒ 倾向 hero 只留工作区芯片）；⑥ `glob` 失败叫客户
+  `brew install ripgrep` 的文案/兜底，属 core 工具层，另开一轮。
+- **判据**：`ui-dsh-metrics.test.ts` 新增 describe ×4（每条带变异对照）⇒ 163 → **167 全过**；
+  server 包 **626 全过**；typecheck 干净。
+  **一处判据写法修正**：两个调用点的断言不能用 `>=2` 计数（漏调一处还剩一处会骗绿），
+  必须**逐处 toContain**。
+- **变异 49 → 53 条**（51–54；圈号到 ㊾ 为止，51 起用普通数字）全真红、还原逐字节一致、基线绿。
+- **产物**：build 成功、BUILD-STAMP == HEAD（`15a93eb`）；本地 serve 活体复验四项全过
+  （排队态单行 34px/箭头 none、顶栏 1.5s 文件名→6s 派生标题、设置页「完全权限」、页签「开始」）。
+- **走查方法沉淀**：dsh preview 要 `build:lib:client` → `build:preview` →
+  `python -m http.server --directory apps/web/dist` → `preview.html` 选 Built-in showcase；
+  量几何用 agent-browser `eval` + getComputedStyle/getBoundingClientRect，比肉眼硬。
+- **未发布**：线上仍是第二轮版本（第三、四轮都没发）；**未提交**（本机钩子必红，老规矩）。
+
+## UI 第五轮：决策 69 留拍两条落定（决策 70）—— 2026-09-20 傍晚
+
+- **① hero 只留工作区芯片**：模型芯片与 composer 重复（点了只是 focus composer），撤；
+  `paintModelSeat` 的 `hero-model-chip` 异步回填一并清。dsh 第二颗是「模式」，我们没这概念，不顶。
+- **② grep/glob 无 rg 兜底（core 包）**：`hasRg()` 为假 ⇒ 纯 Node 遍历兜底（walker + rg 语义子集
+  glob 匹配器 + 按行 JS RegExp），输出形状与 rg 路径逐字一致；「brew install ripgrep」文案删除。
+  分叉如实记账（不读 .gitignore / 不跟 symlink / JS RegExp 方言），决策归 `spec/grep-glob.md`。
+  **红利：本机 13 条「rg 缺失」环境项从此消失**（测试直接跑兜底路径全绿 = 两路径形状一致的持续实证）。
+- **判据**：ui-dsh-metrics 167 → **168**（决策 70 describe，带变异对照）；
+  grep-glob.test 18 → **24**（setRgProbe 探针 + matchGlob 语义表，basename 变异真红过）。
+- **变异 53 → 55 条**全真红、还原逐字节一致、基线绿。
+- **未发布**：线上仍是第二轮版本；**未提交**（老规矩——但本机闸少了 rg 那档环境项，更干净了）。
+
+

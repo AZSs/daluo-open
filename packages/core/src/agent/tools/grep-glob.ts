@@ -1,11 +1,12 @@
 /**
  * grep/glob 工具（spec/grep-glob.md）：ripgrep 子进程搜索——grep 搜内容（结构化 match）、glob 按名找文件。
- * 显式忽略 node_modules/.git。rg 非系统默认依赖，未装报清晰 error。
+ * 显式忽略 node_modules/.git。rg 非系统默认依赖：**缺席时走内置纯 Node 遍历兜底**（spec「rg 缺席兜底」节），
+ * 不再对客户甩「brew install ripgrep」。
  */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { relative, resolve, isAbsolute } from 'node:path'
-import { stat } from 'node:fs/promises'
+import { basename, join, relative, resolve, isAbsolute } from 'node:path'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch } from './sandbox.ts'
 import { GREP, GLOB } from './names.ts'
@@ -17,9 +18,18 @@ const SEARCH_TIMEOUT_MS = 15_000
 const GREP_DEFAULT_HEAD_LIMIT = 250
 /** glob 结果上限（对齐上游 100）。 */
 const GLOB_MAX_RESULTS = 100
+/** 兜底 grep 的单文件上限：超过就跳过（rg 能流式啃大文件，兜底是整读，得防内存爆）。 */
+const FALLBACK_GREP_MAX_FILE_BYTES = 8 * 1024 * 1024
 
-/** rg 是否可用（PATH 探测）。 */
+/** rg 可用性探针（测试注入用——与 sandbox 的 setSandboxProbe 同款：有 rg 的机器也能确定性打兜底路径）。 */
+let rgProbe: (() => boolean | Promise<boolean>) | undefined
+export function setRgProbe(probe: (() => boolean | Promise<boolean>) | undefined): void {
+  rgProbe = probe
+}
+
+/** rg 是否可用（PATH 探测；注入探针时以探针为准）。 */
 async function hasRg(): Promise<boolean> {
+  if (rgProbe !== undefined) return !!(await rgProbe())
   try {
     await execFileAsync('rg', ['--version'], { timeout: 2000 })
     return true
@@ -56,9 +66,7 @@ export async function rgExecForm(
 }
 
 async function runRg(args: string[], path: string | undefined, sandbox?: SearchSandbox): Promise<string> {
-  if (!(await hasRg())) {
-    throw new Error('grep/glob 需安装 ripgrep（brew install ripgrep）')
-  }
+  // 调用方已确认 rg 在场（hasRg 分流：不在场走兜底，根本到不了这里）
   // 围栏里 cwd=workspace（bwrap --chdir）：注入了沙箱时缺省搜索根就用它（进程 cwd 不一定等于工作区）
   const searchPath = path ?? sandbox?.workspace ?? process.cwd()
   // 显式忽略 node_modules/.git（递归匹配任意层级——绝对 path 下 !node_modules/** 不生效，须 !**/node_modules/**）
@@ -76,6 +84,167 @@ async function runRg(args: string[], path: string | undefined, sandbox?: SearchS
     if (code === 1) return ''
     throw error
   }
+}
+
+/* ─── rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节）：纯 Node 遍历，同进程、不 spawn ─── */
+
+/** 自栈递归遍历 root 下的常规文件（绝对路径）。任意层级 node_modules/.git 跳过；symlink 不跟（防逃逸）。 */
+async function walkFiles(root: string, deadline: number): Promise<string[]> {
+  const out: string[] = []
+  const stack: string[] = [root]
+  while (stack.length > 0) {
+    if (Date.now() > deadline) throw new Error('搜索超时（内置遍历兜底）')
+    const dir = stack.pop() as string
+    let ents
+    try {
+      ents = await readdir(dir, { withFileTypes: true })
+    } catch {
+      continue // 无权限/已消失等：跳过这棵子树，别让一条坏目录掀翻整场搜索
+    }
+    for (const e of ents) {
+      if (e.name === 'node_modules' || e.name === '.git') continue
+      const p = join(dir, e.name)
+      if (e.isDirectory()) stack.push(p)
+      else if (e.isFile()) out.push(p)
+      // symlink（isSymbolicLink）两边都不沾：不跟进、不收录
+    }
+  }
+  return out
+}
+
+function escapeRe(c: string): string {
+  return c.replace(/[.+^${}()|\\]/g, '\\$&')
+}
+
+/**
+ * rg 风格 glob → JS RegExp 的**片段**翻译（不含首尾锚）。
+ * `**`/` = 零或多层目录；`**` 末尾 = 任意后缀；`*`/`?` 段内；`{a,b}` 多选一；`[...]` 直通。
+ */
+function globBody(pat: string): string {
+  let out = ''
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i] as string
+    if (c === '*') {
+      if (pat[i + 1] === '*') {
+        if (pat[i + 2] === '/') {
+          out += '(?:[^/]+/)*' // 「**/」零层也中（star-star-slash 模式能匹配根目录下的文件）
+          i += 2
+        } else {
+          out += '.*'
+          i += 1
+        }
+      } else {
+        out += '[^/]*'
+      }
+    } else if (c === '?') {
+      out += '[^/]'
+    } else if (c === '{') {
+      const j = pat.indexOf('}', i)
+      if (j === -1) out += '\\{'
+      else {
+        out += '(?:' + pat.slice(i + 1, j).split(',').map(escapeRe).join('|') + ')'
+        i = j
+      }
+    } else if (c === '[') {
+      const j = pat.indexOf(']', i)
+      if (j === -1) out += '\\['
+      else {
+        out += pat.slice(i, j + 1) // 字符类直通（rg 语义子集，够覆盖 [0-9] 这类常用写法）
+        i = j
+      }
+    } else {
+      out += escapeRe(c)
+    }
+  }
+  return out
+}
+
+const globReCache = new Map<string, { re: RegExp; basenameOnly: boolean }>()
+/**
+ * rg 语义子集：模式不含 `/` ⇒ 只匹配 basename；含 `/` ⇒ 匹配相对搜索根的完整路径（剥前导 `/` 锚）。
+ */
+export function matchGlob(relPosix: string, pattern: string): boolean {
+  const key = pattern
+  let compiled = globReCache.get(key)
+  if (compiled === undefined) {
+    const pat = pattern.startsWith('/') ? pattern.slice(1) : pattern
+    const basenameOnly = !pat.includes('/')
+    compiled = { re: new RegExp('^' + globBody(pat) + '$'), basenameOnly }
+    globReCache.set(key, compiled)
+  }
+  return compiled.re.test(compiled.basenameOnly ? basename(relPosix) : relPosix)
+}
+
+/** 兜底 glob：遍历 + 模式过滤 + mtime 降序。输出形状与 rg 路径逐字一致（相对路径、POSIX 斜杠、最新在前）。 */
+async function nodeGlob(root: string, pattern: string, excludes: string[]): Promise<string[]> {
+  const deadline = Date.now() + SEARCH_TIMEOUT_MS
+  const files = await walkFiles(root, deadline)
+  const rel = files
+    .map((f) => relative(root, f).replaceAll('\\', '/'))
+    .filter((r) => matchGlob(r, pattern) && !excludes.some((ex) => matchGlob(r, ex.replace(/^!/, ''))))
+  const withM = await Promise.all(
+    rel.map(async (r) => {
+      try {
+        return { r, ms: (await stat(join(root, r))).mtimeMs }
+      } catch {
+        return { r, ms: -1 }
+      }
+    }),
+  )
+  withM.sort((a, b) => b.ms - a.ms)
+  return withM.map((x) => x.r)
+}
+
+/** 兜底 grep：逐文件 utf8 整读按行匹配（JS RegExp 方言）。path 前缀照 rg 的「回显搜索根」惯例拼。 */
+async function nodeGrep(
+  searchPath: string,
+  pattern: string,
+  include: string | undefined,
+  headLimit: number,
+): Promise<{ matches: GrepMatch[]; truncated: boolean }> {
+  let re: RegExp
+  try {
+    re = new RegExp(pattern)
+  } catch (e) {
+    throw new Error(`正则无法编译（内置兜底用 JS RegExp 方言）：${e instanceof Error ? e.message : String(e)}`)
+  }
+  const deadline = Date.now() + SEARCH_TIMEOUT_MS
+  const root = resolve(searchPath)
+  const files = await walkFiles(root, deadline)
+  const relFiles = files
+    .map((f) => relative(root, f).replaceAll('\\', '/'))
+    .filter((r) => include === undefined || matchGlob(r, include))
+  const matches: GrepMatch[] = []
+  let truncated = false
+  for (const r of relFiles) {
+    if (Date.now() > deadline) throw new Error('搜索超时（内置遍历兜底）')
+    let text: string
+    try {
+      const st = await stat(join(root, r))
+      if (st.size > FALLBACK_GREP_MAX_FILE_BYTES) continue
+      text = await readFile(join(root, r), 'utf8')
+    } catch {
+      continue // 读不了的文件跳过（同 walker 的坏目录哲学）
+    }
+    if (text.slice(0, 8000).includes('\0')) continue // 二进制嗅探：不是文本就跳过
+    const lines = text.split('\n')
+    for (let i = 0; i < lines.length; i++) {
+      if (re.test(lines[i] as string)) {
+        if (headLimit !== 0 && matches.length >= headLimit) {
+          truncated = true
+          break
+        }
+        matches.push({
+          // rg 路径的 path 是「搜索根前缀 + 相对」的回显形态，兜底对齐（POSIX 斜杠）
+          path: join(searchPath, r).replaceAll('\\', '/'),
+          lineNumber: i + 1,
+          line: (lines[i] as string).trim(),
+        })
+      }
+    }
+    if (truncated) break
+  }
+  return { matches, truncated }
 }
 
 /** 按文件 mtime 降序（最新在前）稳定排序 matches——同文件保持行序。stat 失败文件保底排后。 */
@@ -108,7 +277,7 @@ export const grepTool: Tool = {
   // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
   maxResultSizeChars: 20_000,
   description:
-    '搜索文件内容（ripgrep regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。head_limit=结果上限（默认 250，0=无限）；结果按文件最近修改时间排序（最新在前）。',
+    '搜索文件内容（regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。head_limit=结果上限（默认 250，0=无限）；结果按文件最近修改时间排序（最新在前）。底层 ripgrep，rg 缺席时自动走内置遍历兜底。',
   parameters: {
     type: 'object',
     properties: {
@@ -132,30 +301,39 @@ export const grepTool: Tool = {
     const headLimit =
       typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
     try {
-      // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件；include → 额外 -g（仅搜匹配 glob 的文件）
-      const includeArgs = include ? ['--glob', include] : []
-      const stdout = await runRg(['--json', '-n', '--hidden', ...includeArgs, pattern], path, sandbox)
-      const matches: GrepMatch[] = []
+      let matches: GrepMatch[]
       let truncated = false
-      for (const line of stdout.split('\n')) {
-        if (!line.trim()) continue
-        try {
-          const obj = JSON.parse(line) as { type?: string; data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } }
-          if (obj.type === 'match' && obj.data?.path?.text) {
-            // 已满 headLimit 又见一条 match → 确有截断（不 push）；恰好 headLimit 条则 truncated=false
-            if (headLimit !== 0 && matches.length >= headLimit) {
-              truncated = true
-              break
+      if (await hasRg()) {
+        // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件；include → 额外 -g（仅搜匹配 glob 的文件）
+        const includeArgs = include ? ['--glob', include] : []
+        const stdout = await runRg(['--json', '-n', '--hidden', ...includeArgs, pattern], path, sandbox)
+        matches = []
+        for (const line of stdout.split('\n')) {
+          if (!line.trim()) continue
+          try {
+            const obj = JSON.parse(line) as { type?: string; data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } }
+            if (obj.type === 'match' && obj.data?.path?.text) {
+              // 已满 headLimit 又见一条 match → 确有截断（不 push）；恰好 headLimit 条则 truncated=false
+              if (headLimit !== 0 && matches.length >= headLimit) {
+                truncated = true
+                break
+              }
+              matches.push({
+                path: obj.data.path.text.replaceAll('\\', '/'), // 同 glob：agent 面路径统一正斜杠
+                lineNumber: obj.data.line_number ?? 0,
+                line: obj.data.lines?.text?.trim() ?? '',
+              })
             }
-            matches.push({
-              path: obj.data.path.text.replaceAll('\\', '/'), // 同 glob：agent 面路径统一正斜杠
-              lineNumber: obj.data.line_number ?? 0,
-              line: obj.data.lines?.text?.trim() ?? '',
-            })
+          } catch {
+            // 忽略坏行
           }
-        } catch {
-          // 忽略坏行
         }
+      } else {
+        // rg 缺席 → 内置遍历兜底（spec「rg 缺席兜底」）：搜索根口径与 runRg 同（path ?? 沙箱工作区 ?? cwd）
+        const searchPath = path ?? sandbox?.workspace ?? process.cwd()
+        const r = await nodeGrep(searchPath, pattern, include, headLimit)
+        matches = r.matches
+        truncated = r.truncated
       }
       const sorted = await sortByMtimeNewest(matches)
       const output = {
@@ -179,7 +357,7 @@ export const globTool: Tool = {
   readOnly: true,
   pathScoped: true, // 同 grep：搜索根必须过决策层路径门（2026-09-20，见 grepTool 那条注释）
   description:
-    '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。可用 exclude 排除模式（如 **/*.md，可多项）。',
+    '按文件名 glob 模式找文件，返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。可用 exclude 排除模式（如 **/*.md，可多项）。底层 ripgrep，rg 缺席时自动走内置遍历兜底。',
   parameters: {
     type: 'object',
     properties: {
@@ -204,22 +382,30 @@ export const globTool: Tool = {
       .filter((e): e is string => typeof e === 'string' && e.trim() !== '')
       .map((e) => (e.startsWith('!') ? e : `!${e}`))
     try {
-      // --files --sort=modified --hidden：rg 原生 mtime 升序 → 反转得最新在前（取向记录见 spec/grep-glob.md）
-      const stdout = await runRg(
-        ['--files', '--sort=modified', '--hidden', '--glob', pattern, ...excludes.flatMap((e) => ['--glob', e])],
-        rawPath,
-        sandbox,
-      )
-      // 统一转相对 searchPath（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
-      const all = stdout.split('\n')
-        .filter((l) => l.trim())
-        .map((l) => {
-          const abs = isAbsolute(l) ? l : resolve(searchPath, l)
-          // 统一正斜杠：agent 面路径一律 POSIX 形态（Windows 的 relative() 给反斜杠，
-          // 会让模型面路径与本项目文档/提示词里的写法不一致，也让测试无法跨平台断言）
-          return relative(searchPath, abs).replaceAll('\\', '/')
-        })
-        .reverse() // mtime 升序 → 最新在前
+      let all: string[]
+      if (await hasRg()) {
+        // --files --sort=modified --hidden：rg 原生 mtime 升序 → 反转得最新在前（取向记录见 spec/grep-glob.md）
+        const stdout = await runRg(
+          ['--files', '--sort=modified', '--hidden', '--glob', pattern, ...excludes.flatMap((e) => ['--glob', e])],
+          rawPath,
+          sandbox,
+        )
+        // 统一转相对 searchPath（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
+        all = stdout.split('\n')
+          .filter((l) => l.trim())
+          .map((l) => {
+            const abs = isAbsolute(l) ? l : resolve(searchPath, l)
+            // 统一正斜杠：agent 面路径一律 POSIX 形态（Windows 的 relative() 给反斜杠，
+            // 会让模型面路径与本项目文档/提示词里的写法不一致，也让测试无法跨平台断言）
+            return relative(searchPath, abs).replaceAll('\\', '/')
+          })
+          .reverse() // mtime 升序 → 最新在前
+      } else {
+        // rg 缺席 → 内置遍历兜底（已按 mtime 降序排好，相对路径 POSIX 形态与 rg 路径一致）。
+        // 搜索根口径与 runRg 同：rawPath ?? 沙箱工作区 ?? cwd（后者也是上面 searchPath 的含义，但沙箱优先要说破）
+        const root = rawPath ? searchPath : (sandbox?.workspace ?? searchPath)
+        all = await nodeGlob(root, pattern, excludes)
+      }
       const truncated = all.length > GLOB_MAX_RESULTS
       const files = truncated ? all.slice(0, GLOB_MAX_RESULTS) : all
       const output = {

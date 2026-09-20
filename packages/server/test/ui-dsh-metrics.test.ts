@@ -42,6 +42,25 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
     expect(ruleOf('.msg')).toContain('max-width:var(--daluo-chat-content-width)')
   })
 
+  it('★ 消息列居中：`#stream` 的横向内边距由内容列宽推得 ⇒ 消息与 composer/.stats 同一条列（决策 65）', () => {
+    // 2026-09-20（用户实测截图）：决策 26 那条内容列只有 composer/.stats/.note/.sysprompt 是
+    // `width:100%;margin:0 auto` 居中，**`.msg` 漏了** ⇒ 消息左贴流区左缘、右侧空一大片
+    // （1280 实测：流区 1000，消息列 296–976 而 composer 424–1136 ⇒ 整条左偏 144px）。
+    // 修法是把居中收到容器一层：左右内边距 = (流区 − 内容列宽)/2。
+    // 2026-09-20 决策 66 把这个兜底从 `max(0px,…)` 提成 **`max(32px,…)`**——32px 是 dsh 的下限
+    // （`.scroll{padding:16px calc(var(--dsh-composer-side-clearance) + 16px)}`，side-clearance=16px），
+    // 窄视口下 dsh 的正文恒比视口窄 32px；`max(0px,…)` 会让正文贴边。
+    expect(
+      ruleOf('#stream'),
+      '消息列居中由容器的对称内边距实现（改回 padding:1rem 就退回「消息左贴」）',
+    ).toContain('padding:1rem max(32px, calc((100% - var(--daluo-chat-content-width)) / 2))')
+    // 与之对齐的邻居仍是「宽 = 内容列 + margin:0 auto」——同一条列有两种写法，改一处必须看另一处
+    for (const sel of ['.note', '.sysprompt', '.stats']) {
+      expect(ruleOf(sel), `${sel} 宽 = 内容列`).toContain('max-width:var(--daluo-chat-content-width)')
+      expect(ruleOf(sel), `${sel} 居中`).toContain('margin:0 auto')
+    }
+  })
+
   it('★ 用户消息 = 栈（气泡 + 动作行），逐条对 dsh MessageItem 的 .userStack/.bubble', () => {
     // 2026-09-17 翻面：.msg.user 从「气泡本体」变成「栈」——气泡是栈里的 .ububble 一层，
     // 动作行在气泡**外面**下方（旧版塞进气泡里，看着像正文的一部分）。
@@ -94,15 +113,26 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
     expect(ruleOf('#composer .crow')).toContain('padding:2px 8px 6px')
   })
 
-  it('★ 输入区：无边框 / 52px 下限 / 光标用 business 色 / 高度随内容自增', () => {
+  it('★ 输入区：无边框 / 坐底 36px（hero 52px）/ 336px 上限 / 光标用 business 色 / 高度随内容自增', () => {
+    // 2026-09-20 决策 66（审计 P2#6）：dsh `.input{min-height:36px}`（InputBar.module.css:176）是
+    // **坐底态**的下限，52px 只属 `.hero .input`（:238-240）；上限是
+    // `--dsh-composer-text-max-height: 336px`（ConversationRoot.module.css:331）。改前 52/192：
+    // 空会话输入框高一档、长文本提前 144px 截断。
     const ta = ruleOf('textarea')
-    expect(ta).toContain('min-height:52px')
+    expect(ta, 'dsh InputBar.input 的坐底下限').toContain('min-height:36px')
+    expect(ta, 'dsh composer 文本上限 336px（改前 12rem=192px 太早截断）').toContain('max-height:336px')
     expect(ta).toContain('border:0')
     expect(ta, 'dsh InputBar.input 的 caret 色').toContain('caret-color:var(--daluo-alias-state-business-primary)')
+    // hero 相位的两行下限：52px 迁到 hero 那一档（不是丢掉）
+    expect(
+      ruleOf('section[data-hero="1"] textarea'),
+      'dsh .hero .input 的 52px 两行下限（空态才生效，特异性高过基规则）',
+    ).toContain('min-height:52px')
     // 自适应：真的接在 input 上 + 真的按 scrollHeight 算（纯函数式断言不够——接线才算）
     // 2026-09-17 翻面：输入区又挂了命令菜单的 scheduleCmds（斜杠命令候选）
     expect(UI_JS).toContain('$(\'prompt\').oninput = function () { autoGrow(); syncSend(); scheduleRefs(); scheduleCmds() }')
-    expect(UI_JS).toContain('t.style.height = Math.min(t.scrollHeight, 192) + \'px\'')
+    // JS 那侧的封顶必须跟着 CSS 走：只改一边就会出现「CSS 说 336、JS 在 192 停下」
+    expect(UI_JS).toContain('t.style.height = Math.min(t.scrollHeight, 336) + \'px\'')
   })
 
   it('★ 按钮语言：胶囊圆角 + 近黑主键（不是强调蓝）+ outline 档（dsh Button.module.css）', () => {
@@ -378,8 +408,27 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
     expect(html, '过滤框在面板头这一行').toMatch(/<div class="fhead">[\s\S]*?<input class="ffilter"/)
     expect(f, '与 38px 的头部行居中对齐').toContain('align-self:center')
     expect(f).toContain('border-radius:6px')
-    expect(f).toContain('border:1px solid var(--daluo-alias-border-l1)')
+    // 2026-09-20 决策 68 翻面：改前是 **1px** border-l1——但 dsh 里这类内联输入框
+    // （ui-sidebar-browser Browser '.address'：38px 工具行里的 28px 输入）是
+    // **0.5px border-l2 + r6 + bg-layer-1 + font:xxs-12**，四处全对得上，只有线的宽度和色位偏了。
+    expect(f, '0.5px l2（Browser .address），不是 1px l1').toContain('border:0.5px solid var(--daluo-alias-border-l2)')
+    expect(f, '字号走 xxs-12 档（.address 的 font:var(--dsw-font-xxs-12)）').toContain('font:var(--daluo-font-xxs-12)')
     expect(f).toContain('background:var(--daluo-alias-bg-layer-1)')
+    // 「既不是文件也不是目录」那类行：dsh FilesBody '.other' 是**颜色降级 + 指针还原**，
+    // 不是整行 opacity（opacity 会把图标一起淡化，且悬停仍会亮起）。
+    const other = ruleOf('.frow.other')
+    expect(other, 'dsh .other 的 color 降级').toContain('color:var(--daluo-alias-label-tertiary)')
+    expect(other).toContain('cursor:default')
+    expect(other, '改前是 opacity:.6').not.toContain('opacity')
+    expect(ruleOf('.frow.other:hover'), 'dsh .other:hover 把悬停底也让掉').toContain('background:transparent')
+  })
+
+  it('★ 差异/任务输出这两块代码面走 code 族字体 token（不是写死 12px）', () => {
+    // dsh 没有 git/diff 这一支（列全 packages/client 的 ui-* 包核过），所以这里没有可抄的**数值**；
+    // 可抄的是本页自己的规矩：这两块既然已经取了 code 块的底（markdown-code-block），
+    // 字体就该是同一个 code token（决策 66 给 .md .codeblock 定的那条），不该另写 12px/20px。
+    expect(ruleOf('.dbody'), '差异体走 markdown-code-block 字体档').toContain('font:var(--daluo-font-markdown-code-block)')
+    expect(ruleOf('.taskout'), '任务输出同理').toContain('font:var(--daluo-font-markdown-code-block)')
   })
 
   describe('变异对照', () => {
@@ -709,10 +758,14 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
 })
 
 describe('片②续：消息间节奏 + 消息内排版 + 流式状态行', () => {
-  it('★ 消息间节奏：gap 8px（dsh --dsh-chat-flow-gap）+ 容器内边距 16px', () => {
+  it('★ 消息间节奏：gap 16px（dsh --dsh-chat-flow-gap 的**默认值**）+ 容器内边距 16px', () => {
+    // 2026-09-20 决策 66（审计 P1#1）：改前 8px 是把 dsh 的**特例**当默认——真源里 8px 只给
+    // `.flowItem[data-turn-process-answer]`（ChatView.module.css:62-64），默认值是
+    // `.column > :not([hidden]) ~ :not([hidden]){margin-top:var(--dsh-chat-flow-gap,16px)}` 里的 16px。
     const stream = ruleOf('#stream')
-    expect(stream, 'dsh ChatView 的 flow gap').toContain('gap:8px')
+    expect(stream, 'dsh ChatView 的 flow gap 默认值').toContain('gap:16px')
     expect(stream, '容器内边距 16px（dsh 同值）').toContain('padding:1rem')
+    expect(stream, '横向下限 32px 是 dsh 的 side-clearance + 16px（不许退回 max(0px,…)）').toContain('max(32px,')
   })
 
   /**
@@ -750,6 +803,52 @@ describe('片②续：消息间节奏 + 消息内排版 + 流式状态行', () =
     expect(ruleOf('.md code')).toContain('font:var(--daluo-font-markdown-code)')
     expect(ruleOf('.md code')).toContain('padding:0 5px')
     expect(ruleOf('.md .codeblock')).toContain('margin:16px 0')
+    // 2026-09-20 决策 66（审计 P2#7/#11/#12）：这三条逐值对 dsh MarkdownText，改前分别偏在
+    // 「3px + 边框灰」、「1px + 4px 圆角」、「1px」。
+    expect(ruleOf('.md blockquote'), 'dsh 的 2px + label-caption').toContain(
+      'border-left:2px solid var(--daluo-alias-label-caption)',
+    )
+    expect(ruleOf('.md hr'), 'dsh 的 0.5px 细线').toContain('border:none;height:0.5px')
+    expect(ruleOf('.md hr'), '线色走 border-l2').toContain('background:var(--daluo-alias-border-l2)')
+    expect(ruleOf('.md code'), '行内码 0.5px 描边 + 6px 圆角').toContain(
+      'border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px',
+    )
+    expect(ruleOf('.md code'), '底色走 markdown-inline-code（不是侧栏底 --soft）').toContain(
+      'background:var(--daluo-alias-markdown-inline-code)',
+    )
+  })
+
+  it('★ 代码块一族逐值对 dsh CodeBlock（12px 圆角 / 无边框 / 16px 内边距 / 11px 那档 / 语言条 9px 14px）', () => {
+    // 2026-09-20 决策 66（审计 P1#2/#3/#4）：dsh `ui-primitives/src/markdown/CodeBlock.module.css`——
+    // `.block` = 12px 圆角 + `--dsl-code-block-background` 底 + **全文件没有 border**（:4-18）；
+    // `.banner` = `padding:9px 14px` + `font: 11px/18px`（:33-43）；`.block :where(pre)` =
+    // `padding:16px` + `font: var(--dsl-code-block-content-font)` = 11px/19px（:78-80）。
+    // 改前是 6px 圆角 + 一圈 1px 描边 / `8px 9.6px` + 12px / 语言条 `2.4px 9.6px`。
+    const block = ruleOf('.md .codeblock')
+    expect(block, 'dsh 的 12px 圆角').toContain('border-radius:12px')
+    expect(block, 'dsh 的 .block 没有 border ⇒ 这里也不许有').not.toContain('border:1px')
+    expect(block, '代码块底走 markdown-code-block').toContain(
+      'background:var(--daluo-alias-markdown-code-block)',
+    )
+    expect(ruleOf('.md .code-lang'), 'dsh .banner 的 9px 14px').toContain('padding:9px 14px')
+    expect(ruleOf('.md .code-lang'), 'dsh .infostring 的 11px/18px').toContain('font:11px/18px')
+    const pre = ruleOf('.md pre.code code')
+    expect(pre, 'dsh 的 16px 内边距').toContain('padding:16px')
+    expect(pre, 'dsh 的代码内容字体 = 11px/19px 那档 token').toContain(
+      'font:var(--daluo-font-markdown-code-block)',
+    )
+  })
+
+  it('★ 工具行摘要：次要字号档 + **正文字体族**（不是等宽）+ 24px 单行 + 6px 圆角', () => {
+    // 2026-09-20 决策 66（审计 P2#5 + P3#13）：dsh `ui-tool/.../ToolRow.module.css:81-90` 的 `.summary`
+    // 只给 font-size / line-height、**不设 font-family** ⇒ 走正文 sans；行是「24px 单行」。
+    // 改前 `font:12px var(--daluo-font-family-code)`：字号小一档、字体族是等宽，且 `font:` 简写把
+    // line-height 重置成 normal（行高比参考矮一半）；圆角 4px 对 dsh `.callRow` 的 6px。
+    const head = ruleOf('.tool-head')
+    expect(head, 'dsh 的次要字号档').toContain('font-size:var(--daluo-content-font-size-secondary,13px)')
+    expect(head, 'dsh 的 24px 单行').toContain('line-height:calc(24px + var(--daluo-content-font-delta,0px))')
+    expect(head, '**不许**再钉等宽字体族（dsh 未设 font-family）').not.toContain('font-family-code')
+    expect(head, 'dsh .callRow 的 6px 圆角').toContain('border-radius:6px')
   })
 
   it('★ 流式状态行是 dsh 的渐变文字 + 表格数字时钟（含 reduced-motion 与 text-fill 复位）', () => {
@@ -775,10 +874,10 @@ describe('片②续：消息间节奏 + 消息内排版 + 流式状态行', () =
 
   describe('变异对照', () => {
     it('消息间隔改回 9.6px（.6rem）⇒ 节奏判据必须红', () => {
-      const mutated = css.replace('display:flex;flex-direction:column;gap:8px', 'display:flex;flex-direction:column;gap:.6rem')
+      const mutated = css.replace('display:flex;flex-direction:column;gap:16px', 'display:flex;flex-direction:column;gap:.6rem')
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
       expect(ruleIn(mutated, '#stream')).toContain('gap:.6rem')
-      expect(ruleIn(css, '#stream')).toContain('gap:8px')
+      expect(ruleIn(css, '#stream')).toContain('gap:16px')
     })
 
     it('标题退回写死的 rem 字号（丢掉 token）⇒ 排版判据必须红', () => {
@@ -841,7 +940,13 @@ describe('片②续：@ 提及菜单（对齐 dsh ui-input-trigger/MenuView）',
 
   describe('变异对照', () => {
     it('菜单圆角退回 8px ⇒ 容器判据必须红', () => {
-      const mutated = css.replace('border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent)', 'border:1px solid var(--line);border-radius:8px')
+      // 锚点必须**唯一**：本轮把 `.sessmenu` 也改成同一套「border:0;border-radius:20px;box-shadow:…」
+      // 之后，原来那条短锚点会先命中 `.sessmenu`（它在前），`replace` 只换第一处 ⇒ 变异改到别处、
+      // `.refs` 没动、断言假绿。改用 `.refs` 尾部的「box-shadow + z-index:5」组合把锚点钉死。
+      const mutated = css.replace(
+        'border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);z-index:5',
+        'border:1px solid var(--line);border-radius:8px;box-shadow:var(--daluo-elevation-prominent);z-index:5',
+      )
       expect(mutated, '变异必须真的改到源码').not.toBe(css)
       expect(ruleIn(mutated, '.refs')).toContain('border-radius:8px')
       expect(ruleIn(css, '.refs')).toContain('border-radius:20px')
@@ -1100,7 +1205,12 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
     expect(ruleOf('.navkey'), '快捷键提示 12px 三级墨').toContain('font-size:12px')
     expect(ruleOf('.viewTabs'), '页签槽 30px / 圆角 9').toContain('height:30px')
     expect(ruleOf('.viewTab[aria-selected="true"]'), '选中片浮上来（layer-2）').toContain('background:var(--daluo-alias-bg-layer-2)')
-    expect(ruleOf('.panelRow'), '设置行 36px/8px 圆角（dsh .panelRow）').toContain('min-height:36px')
+    // 2026-09-20 决策 66（审计 P2#8）：入口那行对的是 dsh 设置表的 `.trigger`
+    // （SettingsRoot.module.css:16-36：42px 高 / 12px 圆角 / `0 10px 0 8px`），改前 36px/8px/`7px 8px`。
+    const entry = ruleOf('.panelRow')
+    expect(entry, 'dsh .trigger 的 42px 行').toContain('height:42px')
+    expect(entry, 'dsh .trigger 的 12px 圆角').toContain('border-radius:12px')
+    expect(entry, '左右内边距方向（左窄右宽）').toContain('padding:0 10px 0 8px')
     expect(ruleOf('.regionArea'), '树区吃掉内边距让滚动条贴边').toContain('margin-right:-12px')
   })
 
@@ -1135,11 +1245,20 @@ describe('片⑤：页面骨架（dsh AppFrame + SidebarRoot + ConversationRoot 
     // 210 个模型的原生下拉是一长条系统平列表）。度量口径随之从 `#model` 的 select 皮换成
     // `.modelseat` 的按钮皮——**同一套 dsh 数值**（28px 高 / 8px 圆角 / 13-20-500 / 无描边），
     // 只是不再有 `appearance:none` 与 chevron data-uri（自绘用一枚 ▾ 文本，不再是背景图）。
+    // 2026-09-20 决策 66（审计 P3#15 + 实施时逐值补核）：座位皮对的是 dsh ModelSelect 的
+    // `.trigger`（ModelSelect.module.css:15-28）——上限 `min(360px,45cqw)`（带 220px 兜底）、
+    // gap 4px、`0 4px 0 8px`、圆角 24px 在 28px 盒子上被夹到 **14px**（写实际值）。
     const seat = ruleOf('.modelseat')
-    expect(seat, 'dsh .select 的 28px 高').toContain('height:28px')
-    expect(seat, '8px 圆角').toContain('border-radius:8px')
+    expect(seat, 'dsh .trigger 的 28px 高').toContain('height:28px')
+    expect(seat, '28px 盒子上的胶囊圆角（dsh 写 24px ⇒ 夹到 14px）').toContain('border-radius:14px')
     expect(seat, '13/20/500').toContain('font-size:13px;line-height:20px;font-weight:500')
     expect(seat, '无描边（芯片，不是输入框）').toContain('border:none')
+    expect(seat, 'legacy 兜底 220px').toContain('max-width:220px')
+    expect(seat, '行相对上限（长模型名多给余量、又不吃掉 composer）').toContain('max-width:min(360px,45cqw)')
+    expect(seat, 'dsh .trigger 的 gap').toContain('gap:4px')
+    // 45cqw 要一个尺寸容器；本页在 `.crow` 上开（dsh 在 InputBar.module.css:265-269 的 `.row` 上做同一件事）。
+    // 这条同时是「模型座位上限不许退回写死 260px」的护栏：没有容器，cqw 会落到视口上。
+    expect(ruleOf('#composer .crow'), '芯片的尺寸容器（45cqw 的解析基准）').toContain('container-type:inline-size')
     expect(ruleOf('.modelseat .mscaret'), '▾ 是文本（自绘，不再靠 chevron 背景图）').toContain('font-size:11px')
     const stats = ruleOf('.stats')
     expect(stats, '两枚胶囊居中、宽=内容列').toContain('max-width:var(--daluo-chat-content-width)')
@@ -1398,7 +1517,14 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
   it('变异对照：dock 卡去掉 specific-tip 底 ⇒ 度量判据必须红', () => {
     // 锚点跟着形状一起翻（2026-09-18）：旧锚点在新形状下**失配**，「必须真的改到源码」那条守卫
     // 当场把它拦了下来（这正是那条守卫存在的理由）。
-    const mutated = css.replace('border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);overflow:hidden}', 'border-radius:12px 12px 0 0;overflow:hidden}')
+    // 2026-09-20 **再翻一次**：本轮给 `.tododock`/`.qdock` 尾部加了滚动条重绑，
+    // 原锚点尾巴那个 `}` 不再紧跟 `overflow:hidden` ⇒ 又失配了一次。
+    // 这次把锚点绑在**整条规则的前半段**（含 .tododock 选择器本身），
+    // 以后尾部再加声明都不会把它打断。
+    const before =
+      '.tododock{box-sizing:border-box;width:100%;max-width:calc(var(--daluo-composer-card-max-width) - 32px);margin:0 auto -3px;border:0.5px solid var(--daluo-alias-border-l1);border-bottom:0;border-radius:12px 12px 0 0;background:var(--daluo-specific-tip);'
+    expect(css, '锚点必须真的在源码里').toContain(before)
+    const mutated = css.replace(before, before.replace('background:var(--daluo-specific-tip);', ''))
     expect(mutated, '变异必须真的改到源码').not.toBe(css)
     expect(ruleIn(mutated, '.tododock')).not.toContain('specific-tip')
   })
@@ -1493,6 +1619,9 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(css, '悬停/选中走 specific-sidebar-nav-item-*').toContain('.navcell:hover{background:var(--daluo-specific-sidebar-nav-item-hover)}')
     expect(css).toContain('.navcell[aria-selected="true"]{background:var(--daluo-specific-sidebar-nav-item-active)}')
     expect(ruleOf('.setheader'), '右侧内容头 54px').toContain('height:54px')
+    // 2026-09-20 决策 66（审计 P2#9）：dsh `.header{padding:20px 14px 8px 10px}`（SettingsRoot:187），
+    // 改前上内边距 14px——关闭钮那一行比参考高 6px。
+    expect(ruleOf('.setheader'), 'dsh .header 的 20/14/8/10 内边距').toContain('padding:20px 14px 8px 10px')
     // 接线：三页一次性只有一页可见（hidden）、选中态走 aria-selected、打开时现问两份数据
     expect(UI_JS).toContain('function showSetPage(name)')
     expect(UI_JS).toContain("$('setpage-' + p2).hidden = p2 !== name")
@@ -1622,7 +1751,9 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     //       .rowText{flex column;gap:4px;padding-right:48px}、.title{14px/22px}、.desc{12px/18px;tertiary}。
     const row = ruleOf('.setrow')
     expect(row, 'dsh .row 的 16px 0').toContain('padding:16px 0')
-    expect(row, '改前是 1px 线（上游 0.5px）').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l1)')
+    // 2026-09-20 决策 66（审计 P2#10）：上游各 section 行用 **border-l2**
+    // （`locale/src/client/LanguageRow.module.css:9`），改前写的 l1 淡一档。
+    expect(row, '改前是 1px 线（上游 0.5px）').toContain('border-bottom:0.5px solid var(--daluo-alias-border-l2)')
     expect(row).toContain('justify-content:space-between')
     const text = ruleOf('.settext')
     expect(text, 'dsh .rowText 的列布局').toContain('flex-direction:column')
@@ -2668,5 +2799,382 @@ describe('会话头：计划模式指示（真状态，不是 dsh 那枚预设�
     // 说明文案不许点名工具（工具名单一来源是 names.ts，硬编码会被 tool-names 结构门拦下）
     const title = html.slice(html.indexOf('id="planchip"')).slice(0, 200)
     expect(title, '不点名工具、也不假装网页里能切这个档').not.toContain('exit_plan_mode')
+  })
+})
+
+describe('片⑩：第二轮样式对齐（菜单族 / 模型菜单 / 推理正文 / 终端 / 抬升面滚动条）', () => {
+  // 触发：2026-09-20 用户「你看看还有什么其他功能的样式是不是也不对，比如什么设置探查滚之内的」。
+  // 第一批（审计 §1 的 15 条）之外，审计又翻出几族**整片没对齐**的面，都在这里钉住。
+  // 取源：dsh 真源 ui-primitives/Menu.module.css（菜单材料）、ui-model-selection/ModelSelect.module.css
+  // （模型菜单卡片与行）、ui-chat/chat/ReasoningRow.module.css（推理行）、
+  // ui-primitives/TerminalBlock.module.css（终端面）、ui-sidebar-right/shell/SidebarRight.module.css（右栏壳）、
+  // ui-theme/src/styles/scrollbar.css（滚动条的 l1/l2 重绑契约）。
+
+  const MENU_SURFACES = ['.modelmenu', '.accessmenu', '.appmenu', '.taskmenu', '.wsmenu', '.sessmenu', '.refs']
+
+  it('★ 菜单材料：圆角 20px、无实体边框、柔光描边色 l1、滚动条拇指重绑 l2（Menu.module.css 的统一样子）', () => {
+    // Menu.module.css:9-28 —— 圆角 20px、border:0、--dsw-elevation-stroke-color: border-l1、
+    // box-shadow: elevation-prominent（它自带 0.5px 柔光描边，所以再画一圈实体 border 就是双线）。
+    // 改前：圆角 8–10px + 0.5px/1px 实体描边 ⇒ 比参考"方"、还多一圈硬线。
+    for (const sel of MENU_SURFACES) {
+      const r = ruleOf(sel)
+      expect(r, `${sel} 圆角 20px`).toContain('border-radius:20px')
+      expect(r, `${sel} 不再画实体边框`).toContain('border:0')
+      expect(r, `${sel} 描边色钉 l1`).toContain('--daluo-elevation-stroke-color:var(--daluo-alias-border-l1)')
+      expect(r, `${sel} 分离仍靠 elevation-prominent`).toContain('box-shadow:var(--daluo-elevation-prominent)')
+      expect(r, `${sel} 抬升面滚动条走 l2`).toContain('--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2)')
+    }
+  })
+
+  it('★ 菜单行与模型菜单行：40px / 38px、圆角 10px、14px 正文（Menu .item 与 ModelSelect .cell/.option/.groupTitle）', () => {
+    // Menu.module.css:98-113 的 .item：min-height 40 / padding 8px 10px / 圆角 10 / 14px 22px
+    for (const sel of ['.wsmenu button', '.sessmenu button']) {
+      const r = ruleOf(sel)
+      expect(r, `${sel} 40px 行`).toContain('min-height:40px')
+      expect(r, `${sel} 行内边距 8px 10px`).toContain('padding:8px 10px')
+      expect(r, `${sel} 圆角 10px`).toContain('border-radius:10px')
+      expect(r, `${sel} 14px 正文`).toContain('font-size:14px')
+    }
+    // ModelSelect.module.css:252-269 的 .cell：40px / padding 0 10px / 圆角 10 / 14px 22px
+    const cell = ruleOf('.mmcell')
+    expect(cell, '改前 34px / 圆角 7px / 13px').toContain('height:40px')
+    expect(cell).toContain('padding:0 10px')
+    expect(cell).toContain('border-radius:10px')
+    expect(cell).toContain('font-size:14px')
+    // ModelSelect.module.css:191-207 的 .option：min-height 38 / padding 6px 8px / 圆角 10 / 14px 20px
+    const row = ruleOf('.mmrow')
+    expect(row, '改前 30px / 圆角 7px / 13px').toContain('min-height:38px')
+    expect(row).toContain('padding:6px 8px')
+    expect(row).toContain('border-radius:10px')
+    expect(row).toContain('font-size:14px')
+    // ModelSelect.module.css:179-189 的 .groupTitle：sticky + 5px 8px 3px + 12px 18px 500 + 菜单底色
+    const head = ruleOf('.mmhead')
+    expect(head, '改前没有 sticky（长列表里分组标题会滚走）').toContain('position:sticky')
+    expect(head).toContain('padding:5px 8px 3px')
+    expect(head).toContain('font-size:12px')
+    expect(head).toContain('font-weight:500')
+  })
+
+  it('★ 推理正文：13px/20px 正文族 + 左缩进 calc(22px + delta)（ReasoningRow 的 .thinkBody）', () => {
+    // ReasoningRow.module.css:100-104 —— .thinkBody 只给 padding（**不覆盖字号** ⇒ 正文族），
+    // 缩进对齐标题（leading 16+delta + gap 6 = 22）。
+    // 改前是 `font:12px/1.55 var(--daluo-font-family-code)`（**等宽**）且没有那条缩进——
+    // 展开的思考与正文观感分家、也与 .think-head（14px 正文）不同族。
+    const body = ruleOf('.think .think-body')
+    expect(body, '改前是等宽 12px').not.toContain('font-family-code')
+    expect(body).toContain('font-size:var(--daluo-content-font-size-secondary,13px)')
+    expect(body).toContain('padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px))')
+  })
+
+  it('★ 终端面字号走 markdown-code-block 档（TerminalBlock 的 --dsl-terminal-font）', () => {
+    // TerminalBlock.module.css:1-7 三件 + 字体：圆角 12px、行高 22px、底 markdown-code-block、
+    // **字体 = --dsl-terminal-font = markdown-code-block（11px/19px）**。
+    // 改前只对上前三件，字号写死 12px —— 字体这件漏了，终端字比参考大一档。
+    const tout = ruleOf('.tout')
+    expect(tout).toContain('font-size:var(--daluo-font-markdown-code-block-font-size)')
+    expect(tout).toContain('line-height:22px')
+    expect(tout).toContain('border-radius:12px')
+  })
+
+  it('★ 右栏壳：左缘 0.5px l4 + bg-base（SidebarRight .panel：这是页面的一列，不是抬升面）', () => {
+    // SidebarRight.module.css:31-35 原话：The same ground as the conversation: this is a column of
+    // the page, not a raised surface. —— 改前是 1px var(--line)（= l2，更重）+ 旧的 var(--bg)。
+    const dock = ruleOf('aside.rightdock')
+    expect(dock).toContain('border-left:0.5px solid var(--daluo-alias-border-l4)')
+    expect(dock).toContain('background:var(--daluo-alias-bg-base)')
+  })
+
+  it('★ 抬升面的滚动条重绑（scrollbar.css 的 rebinding contract）：设置面板 / dock 页 / 轨迹 / 两个底栏 dock', () => {
+    // scrollbar.css:11-14 原话：Surfaces pick their elevation by rebinding --dsh-scrollbar-thumb{,-hover}：
+    // the l1 pair here is the base-surface default, and an elevated surface (menu, popover, dialog)
+    // rebinds to the l2 pair **on its own container**（custom property 继承给真正滚动的那个孩子）。
+    // 我们只在 body 给了 l1 ⇒ **亮色下看不出来（l1 = l2 = neutral-200），暗色下设置面板/菜单的
+    // 滚动条就比参考深一档**（l1 = neutral-700 vs l2 = neutral-600）。
+    for (const sel of ['.setpanel', '.dockpage', '.trajpane', '.tododock', '.qdock']) {
+      const r = ruleOf(sel)
+      expect(r, `${sel} 重绑 thumb → l2`).toContain('--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2)')
+      expect(r, `${sel} 重绑 hover → l2`).toContain('--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)')
+    }
+  })
+
+  it('★ 其余旧式件统一到 token（回底钮 / 目录模态 / 系统行 / 命中卡 / 追问条 / 语言条）', () => {
+    const toBottom = ruleOf('.tobottom')
+    expect(toBottom, '1px 硬描边 → 0.5px l2').toContain('border:0.5px solid var(--daluo-alias-border-l2)')
+    expect(toBottom, '硬阴影 rgba(0,0,0,.12) → elevation-soft').toContain('box-shadow:var(--daluo-elevation-soft)')
+    expect(toBottom, '字体回到本页族（改前 ui-sans-serif,system-ui）').toContain('font:var(--daluo-font-xxs-12)')
+
+    const modal = ruleOf('.modal .box')
+    // 2026-09-20 决策 68 翻面：上一轮把模态卡也按**菜单**的 r20 收了，但 dsh 里模态是另一支原语——
+    // Modal.module.css '.dialog' 是 **border-radius:24px**（菜单 r20 来自 Menu.module.css，两者不同族）。
+    expect(modal, '模态卡 r24（dsh Modal .dialog，不是菜单那支 r20）').toContain('border-radius:24px')
+    expect(modal, '1px 边框 → 0（走 elevation-prominent）').toContain('border:0')
+    expect(modal, 'DirectoryBrowser 覆盖过的卡尺寸 min(680px,100%) / min(500px,100dvh-32px)')
+      .toContain('width:min(680px,calc(var(--ui-vw) * 0.92))')
+    expect(modal).toContain('max-height:min(500px,calc(var(--ui-vh) - 32px))')
+    expect(modal).toContain('background:var(--daluo-alias-bg-layer-2)')
+
+    expect(ruleOf('.sysline'), '系统行竖线 3px 边框灰 → 2px caption（与 blockquote 同语言）')
+      .toContain('border-left:2px solid var(--daluo-alias-label-caption)')
+
+    const hit = ruleOf('button.hit')
+    expect(hit, '1px 边框 → 0.5px l1').toContain('border:0.5px solid var(--daluo-alias-border-l1)')
+    expect(hit).toContain('border-radius:10px')
+
+    expect(ruleOf('#ask'), '追问条走 warn-secondary 描边 + warn-tertiary 底（ApprovalPanel 的配色）')
+      .toContain('border-top:1px solid var(--daluo-alias-state-warn-secondary)')
+    expect(ruleOf('#ask')).toContain('background:var(--daluo-alias-state-warn-tertiary)')
+
+    expect(ruleOf('.md .code-lang'), '语言条分隔线 1px → 0.5px l2（CodeBlock 的 header 就是 0.5px）')
+      .toContain('border-bottom:0.5px solid var(--daluo-alias-border-l2)')
+  })
+
+  it('★ 目录选择器内部行走 + 工具组头（dsh DirectoryBrowser / Modal / TurnProcessNodeView 逐值，决策 68）', () => {
+    // 取源：ui-directory-picker-browse/src/client/DirectoryBrowser.module.css
+    //   （.header 16px 14px 8px 24px / .title 16-24-500 / .crumb 13-20-500 tertiary /
+    //    .content 16/16/16/24 / .column gap 2 / .row 28-4-r6-13-500 / .footerBar 16px 24px + 0.5px l3 /
+    //    .footerAction min-width 72 / .status 12-18 secondary）
+    //   ui-primitives/src/Modal.module.css（.dialog **r24**——与菜单那支 r20 不同族）
+    //   ui-chat/src/client/chat/TurnProcessNodeView.module.css（回合过程折叠 .root/.chevron/.label）
+    const head = ruleOf('.modal .phead')
+    expect(head, '题行 = .header 的 16/14/0/24（底 8px 留给路径行，两行合成 dsh 那一个 header 块）')
+      .toContain('padding:16px 14px 0 24px')
+    expect(head, '题行自己不再画线（整块只有路径行底下那一条——dsh 的 header 也是只有一条）')
+      .not.toContain('border')
+    expect(ruleOf('.modal .phead>span:first-child'), '题 16px/24px/500（Modal .title）')
+      .toContain('font-size:16px;line-height:24px;font-weight:500')
+    const path = ruleOf('.modal .ppath')
+    expect(path, '路径行 13px/20px/500 tertiary（.crumb 的文字档，改前是 11px 等宽 muted）')
+      .toContain('font-size:13px;line-height:20px;font-weight:500')
+    expect(path, '24px 下限（.crumbBar 的 min-height）').toContain('min-height:24px')
+    expect(path, '改前两条 1px 硬线 ⇒ 现在整块底下**一条** 0.5px l3')
+      .toContain('border-bottom:0.5px solid var(--daluo-alias-border-l3)')
+    const list = ruleOf('.modal .plist')
+    expect(list, '列内边距 16/16/16/24（.content）').toContain('padding:16px 16px 16px 24px')
+    expect(list, '行距 2px（.column）').toContain('gap:2px')
+    const row = ruleOf('.modal .prow')
+    expect(row, '行 28px / 4px / r6（.row）').toContain('height:28px;padding:4px;border:0;border-radius:6px')
+    expect(row, '行文字 13px/20px/500（.rowName）').toContain('font-size:13px;line-height:20px;font-weight:500')
+    expect(row, '改前是 12px 等宽').not.toContain('font-family-code')
+    expect(ruleOf('.modal .prow:hover'), '悬停 interactive-bg-hover（.row:hover）')
+      .toContain('background:var(--daluo-alias-interactive-bg-hover)')
+    expect(ruleOf('.modal .prow.up'), '导航行取 .rowIcon 的 label-secondary（不是强调蓝）')
+      .toContain('color:var(--daluo-alias-label-secondary)')
+    const foot = ruleOf('.modal .pfoot')
+    expect(foot, '尾 = .footerBar 的 16px 24px + 0.5px l3 顶线 + 折行')
+      .toContain('padding:16px 24px;border-top:0.5px solid var(--daluo-alias-border-l3)')
+    expect(foot).toContain('flex-wrap:wrap')
+    expect(ruleOf('.modal .pfoot .btn'), '主键 min-width:72px（.footerAction）').toContain('min-width:72px')
+    expect(ruleOf('.modal .pfoot .fnote,.modal .plist .fnote'), '状态行 12/18 secondary（.status）')
+      .toContain('font-size:12px;line-height:18px;color:var(--daluo-alias-label-secondary)')
+
+    // 工具组头：dsh 的回合过程折叠**不是盒子**——一条摘要行 + 底下 0.5px l2 发丝线（33px 含 8px 留白）。
+    const gh = ruleOf('.tgroup-head')
+    expect(gh, '改前是 1px **虚线框**').toContain('border:0;border-bottom:0.5px solid var(--daluo-alias-border-l2)')
+    expect(gh).toContain('height:33px;padding:0 0 8px')
+    expect(gh, '改前是 12px 等宽（.label 是 14px/24px 正文族）').toContain('font-size:14px;line-height:24px')
+    expect(gh).not.toContain('font-family-code')
+    expect(gh, '文字走 label-secondary（.root）').toContain('color:var(--daluo-alias-label-secondary)')
+    expect(ruleOf('.tgroup[data-open="0"] .tgroup-head'), '收起时整行再下留 8px（.root:not([data-open])）')
+      .toContain('margin-bottom:8px')
+    expect(ruleOf('.tgroup-head .caret'), 'chevron 16px + 左距 6px（.chevron）')
+      .toContain('flex:none;width:16px;margin-left:6px')
+    expect(ruleOf('.tglabel'), '摘要行单行截断（.label 的 ellipsis）')
+      .toContain('text-overflow:ellipsis;white-space:nowrap')
+  })
+
+  it('★ 内容列宽由 JS 发布 px：不让 `%` 逐元素重解析（dsh ConversationWidthControls 同形状）', () => {
+    // 2026-09-20 审计 §8 实测（1440×900 视口）——同一个 `clamp(680px,64%,920px)`：
+    //  · 在 `#stream` 的内边距上：包含块 = `.streamwrap` 内容盒 1160 ⇒ `64%` = 742（对，与 dsh 同值）；
+    //  · 在 `#stream` 的孩子 `.msg` 上：包含块 = **`#stream` 的内容盒 742** ⇒ `64%` = 475 ⇒ 夹到 680。
+    // ⇒ 助手正文右缘 1169，而下方 `.stats`（section 的孩子）到 1231：**宽视口下正文右侧空 62px**；
+    //   `.msg.user` 的 `calc(列宽 * 0.702)` 同病（477 而不是 521）。
+    // dsh 没有这个病——它的 `--dsh-chat-content-width` 是**运行时发布的 px**
+    // （ui-conversation/.../ConversationWidthControls.tsx:135）。这里照同一形状：量 `.streamwrap`
+    // 的宽（它就是 `#stream` 内边距里那个 `100%` 的基准 —— 量同一个东西才不会再引入第三条基准），
+    // 按同一公式夹一次写到 `:root` 上 ⇒ **所有消费者解出同一个数**。
+    expect(UI_JS, '发布函数存在（决策 68）').toContain('function publishColumnWidth()')
+    expect(UI_JS, '量的就是 #stream 的包含块').toContain("document.querySelector('.streamwrap')")
+    expect(UI_JS, '公式与 CSS 的同一条：0.64 / 680 / 920').toContain('Math.max(680, Math.min(920, avail * 0.64))')
+    expect(UI_JS, '写回同一个变量名，且**必须带 px 单位**（裸数字进 calc 整条内边距就废了）')
+      .toContain("setProperty('--daluo-chat-content-width', cw + 'px')")
+    // 形态只有 applyDockLayout 一处算（右栏收展/占满、左栏收展、拖宽都改了对话区的宽）——
+    // 发布也挂在那一处，别处（resize 监听、首屏）只是把它再叫一次。
+    const dock = UI_JS.slice(UI_JS.indexOf('function applyDockLayout()'))
+    expect(
+      dock.slice(0, dock.indexOf('\n  }')),
+      '发布必须挂在 applyDockLayout 里（形态一处算 ⇒ 列宽也跟着一处重算）',
+    ).toContain('publishColumnWidth()')
+    // CSS 里那条 clamp 留着当**首屏兜底**：JS 起来前 `#stream` 的 `100%` 仍按 `.streamwrap` 算，
+    // 内边距照样是 742（只有 `.msg` 那一条会先画成 680，JS 一跑就回来）。删了它会连兜底都没有。
+    expect(css, '兜底声明不许删').toContain('--daluo-chat-content-width:clamp(680px,64%,920px)')
+  })
+
+  it('★ 细枝归族：芯片 / 导轨刻度 / 归档徽章 / 行尾计数 / 重命名输入框（dsh 逐值，决策 68）', () => {
+    // 芯片 = dsh InputBar '.select'（形状与排印）+ '.add'（悬停档）。
+    const chip = ruleOf('button.chip')
+    expect(chip, '改前 1px 实体描边 + 999px 胶囊').toContain('border:0;border-radius:8px')
+    expect(chip, '高 28px（.select）').toContain('height:28px')
+    expect(chip, '13/20 500 secondary（.select 的排印档）').toContain('font-weight:500')
+    expect(chip).toContain('color:var(--daluo-alias-label-secondary)')
+    expect(chip, '改前是 12px 等宽').not.toContain('font-family-code')
+    expect(ruleOf('button.chip:hover'), '悬停 interactive-bg-hover-**solid**（.add:hover）')
+      .toContain('background:var(--daluo-alias-interactive-bg-hover-solid)')
+    expect(ruleOf('select.chip'), '原生 select 那枚同档').toContain('height:28px')
+
+    // 导轨刻度 = dsh TurnNavigator 的 '.mark::before'（静止 12×2 r2 border-l4；
+    // active **加宽**到 20px 而不是加高——dsh 的刻度只有宽度在变）。
+    const rail = ruleOf('.railmark')
+    expect(rail, '静止 12×2 圆角 2 border-l4（改前 8×2 圆角 1 border-l2：一档偏短、一档偏深）')
+      .toContain('width:12px;height:2px;border:0;padding:0;background:var(--daluo-alias-border-l4);border-radius:2px')
+    expect(ruleOf('.railmark:hover'), '悬停取 dsh 的 preview 档（18px + label-tertiary）')
+      .toContain('background:var(--daluo-alias-label-tertiary);width:18px')
+    const cur = ruleOf('.railmark[aria-current="true"]')
+    expect(cur, '当前格加宽到 20px（.markActive::before）').toContain('width:20px')
+    expect(cur, '不再加高（改前 height:4px 是本页自创的替代线索）').not.toContain('height')
+    expect(cur).toContain('background:var(--daluo-alias-label-primary)')
+    expect(ruleOf('.railmark:focus-visible'), '焦点环同 dsh（business-primary）')
+      .toContain('outline:1px solid var(--daluo-alias-state-business-primary)')
+    expect(ruleOf('.rail'), '刻度贴右缘 + 槽宽 20px（dsh .mark 宽 20、inset:0 0 0 auto）')
+      .toContain('width:20px;display:flex;flex-direction:column;gap:3px;align-items:flex-end')
+
+    // 归档徽章归到本页已有的徽章族（.pvbadge/.mmbadge）。
+    const badge = ruleOf('.badge-archived')
+    expect(badge, '改前 10px 等宽 + 1px 描边 + 999px 胶囊（三处里唯一不在族里的一条）')
+      .toContain('padding:0 5px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:5px')
+    expect(badge).toContain('font-size:11px')
+    expect(badge).not.toContain('font-family-code')
+
+    // 行尾计数/提示走 dsh 行内次要文本档（Rows.module.css '.meta'/'.time' 的 12/20 tertiary）。
+    for (const sel of ['.wscount', '.sesspath', '.sessrow .sws']) {
+      expect(ruleOf(sel), `${sel} 12/20 tertiary`).toContain('font-size:12px;line-height:20px')
+      expect(ruleOf(sel), `${sel} 不再是 11px 那档`).not.toContain('font-size:11px')
+      expect(ruleOf(sel), `${sel} 不再用 --muted（比档位深一档）`).not.toContain('var(--muted)')
+    }
+    expect(ruleOf('.taskHead .taskCount'), '任务计数不再覆盖字号（dsh TodoPanel .progress 是 13/20）')
+      .not.toContain('font-size')
+
+    // 重命名输入框 = dsh Rows.module.css '.renameInput' 逐值。
+    const rename = ruleOf('.sessrow input.sessname')
+    expect(rename, '0.5px l4 + r4 + button-elevated-fill（改前 1px 强调蓝 + r6 + 硬编码 #fff 底）')
+      .toContain('border:0.5px solid var(--daluo-alias-border-l4);border-radius:4px;background:var(--daluo-alias-button-elevated-fill)')
+    expect(rename).toContain('font-size:14px;line-height:20px')
+
+    // 写死色扫尾（暗色下才是它们的舞台）：两处旧 var 兜底退场。
+    expect(css, 'body 底不再带 #fff 兜底').toContain('body{background:var(--daluo-alias-bg-base)}')
+    expect(css, 'flashbg 的 --warnbg 兜底退场').toContain('@keyframes flashbg{from{background:var(--daluo-alias-state-warn-tertiary)}')
+    expect(css, '发送键的**静态白保留**——dsh .primary 原话 Static white, not the foreground token')
+      .toContain('background:var(--daluo-alias-button-info-fill);color:#fff')
+  })
+
+  describe('变异对照', () => {
+    it('菜单圆角退回 10px ⇒ 判据必须红', () => {
+      const mutated = css.replace(
+        '.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px',
+        '.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:10px',
+      )
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.accessmenu')).toContain('border-radius:10px')
+      expect(ruleOf('.accessmenu')).toContain('border-radius:20px')
+    })
+
+    it('抬升面的滚动条重绑被拿掉 ⇒ 判据必须红', () => {
+      // 锚点整串（含结尾的 `}`）在文件里多处出现，**第一处是 .setpanel**（它最早，:727）——
+      // 变异只换第一处，所以这条断的就是 .setpanel。换锚点时先数一遍命中顺序。
+      const mutated = css.replace(
+        '--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}',
+        '}',
+      )
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.setpanel'), '第一处命中的就是 .setpanel').not.toContain('--daluo-scrollbar-thumb')
+      expect(ruleOf('.setpanel')).toContain('--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2)')
+    })
+
+    it('推理正文退回等宽 12px ⇒ 判据必须红', () => {
+      const mutated = css.replace(
+        '.think .think-body{padding:4px 0 4px calc(22px',
+        '.think .think-body{font:12px/1.55 var(--daluo-font-family-code);padding:4px 0 4px calc(22px',
+      )
+      expect(mutated, '变异必须真的改到源码').not.toBe(css)
+      expect(ruleIn(mutated, '.think .think-body')).toContain('font-family-code')
+      expect(ruleOf('.think .think-body')).not.toContain('font-family-code')
+    })
+
+    it('列宽发布退成裸数字（丢 px 单位）⇒ 判据必须红', () => {
+      // 真红由 `.scratch/ui-layout/mutate-layout-gates.mjs` 的 ㊲ 跑（它会写回源码 + 跑本文件）；
+      // 这里是同义的静态对照，证明「带 px」这条断言有区分力。
+      const mutated = UI_JS.replace(
+        "setProperty('--daluo-chat-content-width', cw + 'px')",
+        "setProperty('--daluo-chat-content-width', String(cw))",
+      )
+      expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+      expect(mutated).not.toContain("setProperty('--daluo-chat-content-width', cw + 'px')")
+    })
+  })
+})
+
+describe('客户走查第四轮（2026-09-20）：排队键溢出 / 顶栏文件名 / 权限档标识 / 右栏页签名', () => {
+  it('★ 发送键忙时**文字替代箭头**——grid 自动流不许把箭头与「排队」排成两行（客户实拍：文字溢出被卡片下沿切掉）', () => {
+    // dsh InputBar.tsx:470-478 的发送键**永远只有 SVG**（忙+空 → 停止方块），措辞只进 tooltip；
+    // 我们保留「忙时变文字胶囊」这个更直白的设计，但箭头必须让位，否则 34px 高装不下两行。
+    expect(ruleOf('button.primary.busy svg')).toContain('display:none')
+    expect(ruleOf('button.primary.busy')).toContain('width:auto')
+    // 变异对照：把藏箭头那条去掉 ⇒ 必须红（证明这条断言有区分力）
+    const mutated = css.replace('button.primary.busy svg{display:none}', 'button.primary.busy svg{display:inline}')
+    expect(mutated, '变异必须真的改到源码').not.toBe(css)
+    expect(ruleIn(mutated, 'button.primary.busy svg')).not.toContain('display:none')
+  })
+
+  it('★ 顶栏标题跟着派生标题走：loadSessions 两条路（平铺/分组）收尾都调 syncTopTitle', () => {
+    // 客户走查：新会话跑完后侧栏已是派生标题、顶栏还挂着 s-xxx.jsonl——订阅那一刻标题未派生、
+    // 之后没人回填。syncTopTitle 在改名输入框开着时不抢（.titlerename 守卫）。
+    expect(UI_JS).toContain('function syncTopTitle()')
+    expect(UI_JS).toContain("document.querySelector('.titlerename')")
+    // 两个调用点分别钉死（计数会被「漏调一处还剩一处」骗绿，必须逐处断言）
+    expect(UI_JS, '平铺路 return 前').toContain("appendHits(box, ($('filter').value || '').trim())\n        syncTopTitle()")
+    expect(UI_JS, '分组路收尾').toContain('      }\n      syncTopTitle()\n    })')
+    // 变异对照：删掉分组路那次调用 ⇒ 必须红
+    const mutated = UI_JS.replace('      }\n      syncTopTitle()\n    })', '      }\n    })')
+    expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+    expect(mutated).not.toContain('      }\n      syncTopTitle()\n    })')
+  })
+
+  it('★ 设置面板权限档显示**用户词**（PROFILE_LABEL 映射），不露出 danger-full 内部标识', () => {
+    // dsh 设置面板的权限行显示「工作区内修改」；composer 芯片早已走 PROFILE_LABEL，
+    // 设置页之前把 j.profile 原样贴出来 ⇒ 同一档两个词（芯片「完全权限」/ 设置页 danger-full）。
+    expect(UI_JS).toContain('PROFILE_LABEL[j.profile]')
+    // 变异对照：退回原样贴 profile ⇒ 必须红
+    const mutated = UI_JS.replace(
+      "(PROFILE_LABEL[j.profile] || j.profile)",
+      "j.profile",
+    )
+    expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+    expect(mutated).not.toContain('PROFILE_LABEL[j.profile]')
+  })
+
+  it('★ 右栏空态页签叫「开始」（dsh tab.guide.title 的实况），不叫类型名「引导」', () => {
+    expect(UI_JS).toContain("kindTitle: '开始'")
+    expect(UI_JS).not.toContain("kindTitle: '引导'")
+    expect(UI_JS).not.toContain("title: '引导'")
+    // 变异对照：把注册表改回「引导」⇒ 必须红
+    const mutated = UI_JS.replace("kindTitle: '开始'", "kindTitle: '引导'")
+    expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+    expect(mutated).toContain("kindTitle: '引导'")
+  })
+})
+
+describe('决策 70（2026-09-20）：hero 空态只留工作区芯片（模型芯片与 composer 重复，撤）', () => {
+  it('★ hero 只有一颗芯片：showHero 里 chips.appendChild 恰好一次，hero-model-chip 不复存在', () => {
+    // 决策 69 第 5 条拍板 A：hero 的模型芯片与 composer 那颗是同一控件印两遍，
+    // 点了也只是把焦点扔给 composer ⇒ 撤。dsh hero 第二颗是「模式」，我们没有这个概念，不顶。
+    expect(UI_JS.split('chips.appendChild').length - 1, 'hero 芯片只能有一颗（工作区）').toBe(1)
+    expect(UI_JS).not.toContain('hero-model-chip')
+    expect(UI_JS).toContain("wsChip.onclick = function () { toggleWorkspaceMenu() }")
+    // 变异对照：把芯片加回一颗（复制 appendChild）⇒ 必须红
+    const mutated = UI_JS.replace(
+      'chips.appendChild(wsChip)',
+      'chips.appendChild(wsChip)\n    chips.appendChild(wsChip)',
+    )
+    expect(mutated, '变异必须真的改到源码').not.toBe(UI_JS)
+    expect(mutated.split('chips.appendChild').length - 1).toBeGreaterThan(1)
   })
 })

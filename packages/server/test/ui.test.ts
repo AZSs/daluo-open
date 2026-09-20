@@ -855,14 +855,21 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     })()
     expect(rule, '工具行不该有边框（旧版是卡片）').not.toContain('border:1px solid')
     expect(rule, '工具行不该有底色').not.toContain('background:')
-    // 阳性对照：**有框的东西仍在**——代码块照旧有框，别把"工具去框"做成"全局去框"
+    // 阳性对照：**"有面"的东西仍在**——代码块照旧是一块「内容」，别把"工具去框"做成"全局去面"。
     // （用 indexOf 切片取规则体：这里踩过一次"python→文件→正则"三层转义，别再用正则取源码片段）
     const ruleBody = (selector: string): string => {
       const at = html.indexOf('\n' + selector + '{')
       expect(at, `找不到规则 ${selector}`).toBeGreaterThan(0)
       return html.slice(at + selector.length + 2, html.indexOf('}', at))
     }
-    expect(ruleBody('.md .codeblock'), '代码块必须有框（它是"内容"）').toContain('border:1px solid var(--line)')
+    // 2026-09-20（spec/web-ui.md 决策 66）翻面：这条原钉 `border:1px solid var(--line)`，
+    // 但 dsh 真源的 CodeBlock **全文件没有 border**（`ui-primitives/src/markdown/CodeBlock.module.css:4-18`）——
+    // 代码块靠「12px 圆角 + markdown-code-block 专用底」成立，不靠描边。阳性对照换成那两样，
+    // 并且**显式断言没有描边**（否则改回描边也没人管）。
+    const codeblock = ruleBody('.md .codeblock')
+    expect(codeblock, '代码块必须有面（它是"内容"）').toContain('background:var(--daluo-alias-markdown-code-block)')
+    expect(codeblock, 'dsh 的 12px 圆角').toContain('border-radius:12px')
+    expect(codeblock, 'dsh 的代码块没有描边（改回 1px 边框必须红）').not.toContain('border:1px')
     // 展开体：缩进 + 左侧细线（从属关系），而不是"卡片内的分隔线"
     const bodyRule = (() => {
       const at = html.indexOf('.tool-body{')
@@ -1389,8 +1396,12 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       // 品牌 + 一句话 + **两个上下文 chip**（工作区/模型）。提示条与输入框 placeholder 是重复的，撤掉了。
       expect(js, 'hero 里的提问入口').toContain("showHero('开一个新会话')")
       expect(js).toContain("el('div', 'hero-chips')")
-      expect(js, '两个 chip 是入口，不另存状态').toContain("wsChip.onclick = function () { toggleWorkspaceMenu() }")
-      expect(js).toContain("mdChip.onclick = function () { $('model').focus() }")
+      expect(js, '工作区 chip 是入口，不另存状态').toContain("wsChip.onclick = function () { toggleWorkspaceMenu() }")
+      // 2026-09-20 翻面（决策 70「hero 单芯片」）：hero 的模型芯片**撤了**——它与 composer 的模型座
+      // 是同一控件印两遍，点了只是把焦点扔过去。这条跟着翻成更严的否定式：mdChip 接线与
+      // hero-model-chip 异步回填一并不许再出现（契据翻面要全仓翻判据——他们漏了这一处）。
+      expect(js, 'hero 模型芯片已撤（决策 70）').not.toContain('mdChip')
+      expect(js, 'hero-model-chip 的异步回填补丁一并撤').not.toContain('hero-model-chip')
       expect(js, '旧的提示条已撤').not.toContain("tips.appendChild(el('span', '', t))")
       // **外观不许引入外部资源**（CSP 之外再加一道静态防线）：没有 <img>/背景图/远程字体
       expect(html).not.toMatch(/<img\b/i)
