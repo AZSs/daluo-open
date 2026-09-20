@@ -46,7 +46,7 @@ describe('McpHttpClient（真 demo remote server）', () => {
       expect(names).toContain('echo')
       expect(names).toContain('add')
       const echo = await client.callTool('echo', { text: 'hi-42' })
-      expect(echo).toEqual({ content: 'hi-42', isError: false })
+      expect(echo).toEqual({ content: 'hi-42', isError: false, images: [] })
       const add = await client.callTool('add', { a: 2, b: 3 })
       expect(add.content).toBe('5')
       const fail = await client.callTool('fail', {})
@@ -61,7 +61,7 @@ describe('McpHttpClient（真 demo remote server）', () => {
     const client = new McpHttpClient({ transport: 'http', url })
     try {
       const echo = await client.callTool('echo', { text: 'via-sse' })
-      expect(echo).toEqual({ content: 'via-sse', isError: false })
+      expect(echo).toEqual({ content: 'via-sse', isError: false, images: [] })
       const add = await client.callTool('add', { a: 10, b: 5 })
       expect(add.content).toBe('15')
     } finally {

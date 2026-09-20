@@ -2,7 +2,7 @@
  * 会话真相投影 fold v1（spec: spec/fold.md）。
  * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
  */
-import type { SessionEvent, ContentPart, Todo, Goal } from './event/schema.ts'
+import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 
@@ -57,6 +57,11 @@ export interface ToolCallState {
   toolName: string
   input: unknown
   output?: unknown
+  /**
+   * 该次结果带回的图像引用（spec/mcp-client.md 演进节）。**只记「图在哪」**：字节在 artifact 目录里，
+   * 请求侧按「模型声明视觉与否 + 上限」决定附不附上去。
+   */
+  images?: ToolResultImage[]
 }
 
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
@@ -372,6 +377,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
         throw new Error(`fold: tool/result 找不到对应 tool-call '${event.toolCallId}'`)
       }
       target.output = event.output
+      if (event.images !== undefined) target.images = [...event.images]
       return state
     }
     case 'assistant/delta':

@@ -10,9 +10,19 @@ import {
   type WithRetryOptions,
 } from './retry.ts'
 
+/**
+ * 用户消息的内容块（OpenAI 兼容的多模态形态）。**图像只能挂在 `user` 消息上**：
+ * chat-completions 的 tool role 载不了图（上游 dsh 的适配器对「载不了图的角色」**直接拒**），
+ * 所以工具结果带回的图由请求侧另起一条 user 消息附上（见 `agent/to-llm.ts`、spec/mcp-client.md 演进节）。
+ */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
 /** LLM 消息（含 tool role——tool 循环用，spec/tool-loop.md）。 */
 export type ChatMessage =
-  | { role: 'user' | 'system'; content: string }
+  | { role: 'user'; content: string | ChatContentPart[] }
+  | { role: 'system'; content: string }
   /**
    * 助手轮。`reasoning_content` 是**线协议字段**（不是我们会话日志里的东西）：
    * 该 provider 在思考模式下明文要求把它回传（spec/llm-transport.md 演进3），
@@ -195,6 +205,11 @@ export class LlmClient {
   private readonly streamIdleMs: number
 
   /** 构造时的 model（决策点默认用它；可经 complete options 覆盖）。 */
+  /** 这个客户端声明的模型是否支持图像输入（`DALUO_LLM_VISION`，**缺省 false**）。请求侧据此决定附不附图。 */
+  get supportsVision(): boolean {
+    return this.config.vision === true
+  }
+
   get model(): string {
     return this.config.model
   }

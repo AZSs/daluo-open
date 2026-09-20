@@ -143,12 +143,15 @@ export function outcomeOfResult(res: CuaToolResult, artifacts: { dir?: string; b
     data: img.dataBase64 ?? '',
     mimeType: img.mimeType ?? 'image/unknown',
   }))
-  parts.push(...describeBlocks(images, artifacts))
+  const described = describeBlocks(images, artifacts)
+  parts.push(...described.lines)
   if (res.degraded === true) parts.push('（驱动自报 degraded：能力不完整，见 health_report）')
   if (res.errorCode !== undefined && res.errorCode !== '') parts.push(`（errorCode=${res.errorCode}）`)
   const output = parts.filter((s) => s !== '').join('\n') || '(无输出)'
   if (res.isError === true) return { kind: 'error', message: output }
-  return { kind: 'success', output }
+  // 落盘成功的那几张把**引用**带出去：请求侧据此把图附给声明了视觉的模型（spec/mcp-client.md 演进节）。
+  // isError 一律不带（错误分支只给文本：模型该先处理错误，而不是先看图）。
+  return described.images.length > 0 ? { kind: 'success', output, images: described.images } : { kind: 'success', output }
 }
 
 /**

@@ -25,7 +25,9 @@ import { GIT_LOCATION_ENV, gitSpawnEnv } from '../../src/git/spawn-env.ts'
 const dirs: string[] = []
 const exec = promisify(execFile)
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  // `maxRetries`：临时仓库的清理会与**还没完全退出的 git 进程**竞态——并发全量下实测撞过
+  // `ENOTEMPTY: rmdir .../.git/ai`（单跑不出现）。Node 的 rm 对 EBUSY/ENOTEMPTY/EPERM 有退避重试，正是这个用途。
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5 })))
   dirs.length = 0
 })
 

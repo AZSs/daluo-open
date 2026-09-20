@@ -116,11 +116,34 @@ export const AssistantDeltaSchema = BaseEventSchema.extend({
   delta: DeltaSchema,
 })
 
+/**
+ * 工具结果带回来的**图像引用**（spec/mcp-client.md 演进节：截图要能被模型看到）。
+ *
+ * 只记「图在哪、多大、什么类型」——字节仍留在 artifact 目录里（**不进日志、不进事件**，
+ * 同 `present` 那条：日志只记真相，不搬运大对象）。**可选**字段：老日志没有它照常解析；
+ * 「这次请求到底有没有把图附给模型」由请求侧决定（模型声明没声明视觉、上限够不够），
+ * 所以这里不写任何「模型看见了」的断言。
+ */
+export const ToolResultImageSchema = z.object({
+  /** 图落盘的绝对路径（文件被清掉时那次请求退回纯文本，见演进节记的边界）。 */
+  path: z.string(),
+  /** 落盘时的 MIME（`image/png` 等）。 */
+  mediaType: z.string(),
+  bytes: z.number().int().nonnegative(),
+})
+
+export type ToolResultImage = z.infer<typeof ToolResultImageSchema>
+
 /** 工具执行结果（顶层事实事件，按 toolCallId 与 assistant 的 tool-call 配对）。 */
 export const ToolResultSchema = BaseEventSchema.extend({
   type: z.literal('tool/result'),
   toolCallId: z.string(),
   output: z.unknown(),
+  /**
+   * 这次结果带回的图像（可选）。**与 `output` 分开**：`output` 会过预算那一步（超限换 stub/省略），
+   * 图引用不该被预算改写——它是「图在哪」的事实。
+   */
+  images: z.array(ToolResultImageSchema).optional(),
   /**
    * 呈现元数据（spec/session-event.md 演进节 + tool-registry.md）：**工具自己**给出的人话标题
    * （`present(input)` 的结果；纯函数 ⇒ 重放一致）。**可选**：没给就由呈现层从参数猜（老行为不破）。

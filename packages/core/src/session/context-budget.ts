@@ -5,7 +5,16 @@
  * 触发语义对齐上游 autoCompact：effective = contextWindow − min(maxOutput,20k)（给摘要/输出预留），
  * threshold = effective − buffer(13k)。这里 reserveOutputTokens/buffer 可配。
  */
-import type { ChatMessage } from '../llm/client.ts'
+import type { ChatContentPart, ChatMessage } from '../llm/client.ts'
+
+/**
+ * 一个**图像分片**在字符预算里的标称成本（≈1000 token）。
+ *
+ * 为什么不按 base64 长度算：那张 4MB 图会变成 540 万「字符」⇒ 估算出的 token 把压缩阈值直接炸掉，
+ * 每轮都触发压缩。视觉 token 是按**像素**计的，与 base64 长度无关——所以这里只给一个保守标称值。
+ * 真 token 账靠 provider 回的 usage 校准（本文件的既有做法）。
+ */
+export const IMAGE_PART_CHAR_COST = 4_000
 
 /** 字符→token 近似（4 字符/token）。 */
 export function estimateTokens(chars: number): number {
@@ -14,12 +23,21 @@ export function estimateTokens(chars: number): number {
 
 /** 单条消息内容的字符量（text + tool_calls arguments + tool 结果，粗估）。 */
 export function chatMessageChars(m: ChatMessage): number {
-  if (m.role === 'user' || m.role === 'system') return m.content.length
+  if (m.role === 'user') return contentChars(m.content)
+  if (m.role === 'system') return m.content.length
   if (m.role === 'tool') return m.content.length
   // assistant：content + 各 tool_calls arguments（union 收窄后补访问）
   let n = m.content ? m.content.length : 0
   const calls = (m as { tool_calls?: { function: { arguments: string } }[] }).tool_calls ?? []
   for (const tc of calls) n += tc.function.arguments.length
+  return n
+}
+
+/** 内容块 → 字符量（文本按真长度；图像片按标称成本，见 IMAGE_PART_CHAR_COST）。 */
+function contentChars(content: string | ChatContentPart[]): number {
+  if (typeof content === 'string') return content.length
+  let n = 0
+  for (const part of content) n += part.type === 'text' ? part.text.length : IMAGE_PART_CHAR_COST
   return n
 }
 

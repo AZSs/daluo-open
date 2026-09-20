@@ -7,6 +7,7 @@
 import type { ChatMessage } from '../llm/client.ts'
 import type { FoldedSession } from '../session/fold.ts'
 import { isReasoningPart, isTextPart, isToolCallPart, type ContentPart } from '../session/event/schema.ts'
+import type { ToolImageAttachment } from './tool-images.ts'
 
 function jsonStringify(value: unknown): string {
   try {
@@ -16,7 +17,15 @@ function jsonStringify(value: unknown): string {
   }
 }
 
-export function foldToLlmMessages(state: FoldedSession): ChatMessage[] {
+/**
+ * @param toolImages 这次请求**要附的工具结果图**（`planToolImages` 的产物，key = toolCallId）。
+ *   图附在**整轮工具消息之后**的一条 user 消息里——不能插在 tool 消息之间：OpenAI 要求每条 tool 结果
+ *   紧跟它对应的 tool_calls，而 chat-completions 的 tool role 本身载不了图（spec/mcp-client.md 演进节）。
+ */
+export function foldToLlmMessages(
+  state: FoldedSession,
+  toolImages?: ReadonlyMap<string, ToolImageAttachment>,
+): ChatMessage[] {
   const out: ChatMessage[] = []
   for (const message of state.messages) {
     if (message.role === 'user') {
@@ -54,6 +63,28 @@ export function foldToLlmMessages(state: FoldedSession): ChatMessage[] {
           tool_call_id: tc.toolCallId,
           content: jsonStringify(callState.output),
         })
+      }
+    }
+
+    // 这一轮的图：整轮**收尾时附一次**（理由见函数头注释）
+    if (toolImages !== undefined) {
+      const 图: string[] = []
+      const 说明: string[] = []
+      for (const tc of toolCalls) {
+        const 计划 = toolImages.get(tc.toolCallId)
+        if (计划 === undefined) continue
+        图.push(...计划.dataUrls)
+        if (计划.skippedNote !== undefined) 说明.push(计划.skippedNote)
+      }
+      if (图.length > 0) {
+        const text = [`[工具结果的图片 ${图.length} 张，随本消息附上]`, ...说明].join(' ')
+        out.push({
+          role: 'user',
+          content: [{ type: 'text', text }, ...图.map((url) => ({ type: 'image_url' as const, image_url: { url } }))],
+        })
+      } else if (说明.length > 0) {
+        // 一张都没附上（模型没声明视觉 / 全被上限拦下）：如实留一句，别让模型以为自己看过图
+        out.push({ role: 'user', content: `[工具结果的图片未随请求发送] ${说明.join('；')}` })
       }
     }
   }

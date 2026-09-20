@@ -169,3 +169,36 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
 / `⚠️ cua-driver 0.28.2 on darwin — degraded`。**如实记边界**：这台机器两个 TCC 权限都没给，
 所以**真正的桌面操作（截图/输入）没被验证**；`cua-driver permissions grant` 会**改变系统权限状态**，
 那一步归用户，我没有执行（模型自己也没执行，并在回答里说清了）。
+
+## 演进：工具结果的图**进请求**（图像分片接通，2026-09-20）
+
+> 用户口径：「开工」（上一批把这条列成 ④ 的 ①）。上游实读：dsh 的 LLM 适配器有图像内容块，且对
+> **载不了图的角色直接拒**（chat-completions 的 tool role 载不了图）——工具结果的图它用一行
+> `Attached image(s) from tool result:` 交代归属；图本身是**持久化 attachment**（内容寻址 + EXIF 归一化 +
+> 编码阶梯 + `maxPixels` 预算，依赖原生 `sharp`）。
+
+**借到哪一步、哪一步不借**：借「分片形态 + 归属说明 + 上限」；**不借**内容寻址附件库与编码阶梯
+（不引原生依赖 ⇒ 不缩图），超限一律**如实跳过**。
+
+- **事件**：`tool/result` 加**可选** `images`（`path`/`mediaType`/`bytes`）。只记「图在哪」——字节留在
+  artifact 目录，日志不搬大对象（同 `present` 那条）。**与 `output` 并列**：`output` 会过结果预算
+  （超限换 stub/省略），图引用不该被预算改写。老日志没有该字段照常解析。
+- **工具侧**：`describeBlocks` 现在**同时**返回落盘引用（MCP 与 computer use 共用这层，两个消费者一起接上）；
+  说明行只说「图存到哪」——**不再断言模型看不看得见**（那取决于这次请求附没附图）。
+- **请求侧**：`planToolImages`（`agent/tool-images.ts`）按 fold 态算出要附哪些图 → `foldToLlmMessages`
+  在**整轮工具消息之后**附一条 user 消息（`text` 片=归属说明，`image_url` 片=数据 URL）。
+  **不能插在 tool 消息之间**：OpenAI 要求每条 tool 结果紧跟它的 tool_calls。
+- **能力门 fail-closed**：`DALUO_LLM_VISION`（同 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`——由客户声明，不猜默认）。
+  没声明 ⇒ **一张都不读、都不发**，只留一行说明（含怎么开），别让模型以为自己看过图。
+- **上限**：一次 ≤4 张 / 单张 ≤4MB / 累计 ≤8MB；超限或文件读不到 ⇒ 如实说「几张没附上 + 为什么」。
+  `chatMessageChars` 给图像片一个**标称成本**（≈1000 token）：按 base64 长度算会把压缩阈值炸掉
+  （4MB 图 ≈ 540 万「字符」⇒ 每轮都触发压缩）。
+- **判据 7 条 + 3 变异**（`core/test/agent/tool-images.test.ts`、
+  `.scratch/tool-images/mutate-tool-images.mjs`）：能力门、附图形态与 data URL 字节、**张数上限单独生效**、
+  单张体积上限、真文件默认 reader、读不到如实说、env 门缺省 false；变异=拆能力门 / 拆张数上限 / 拆附图消息，
+  三条各自红在**它该红的那条**判据上。**变异②第一次没红**：原用例第一张图是先被体积上限拦下的
+  （张数上限根本没被走到），补了「两张都合规的小图」那条用例才真红——记在脚本注释里。
+- **仍未做（如实记）**：① `message/user` 事件仍是 `content: z.string()` ⇒ **人**在界面上传图那条路没接
+  （本片只接「工具结果带图」）；② 不缩图（要缩得引原生图像库）；③ 图按**路径**引用 artifact，
+  文件被清掉时那次请求退回纯文本（日志→请求不再逐字节可复现）；④ 视觉声明是 **provider 级 env**，
+  没有每模型粒度。

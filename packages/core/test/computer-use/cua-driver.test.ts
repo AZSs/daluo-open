@@ -105,9 +105,16 @@ describe('computer use：截图与降级如实（复用 MCP 那套处置）', ()
     expect(text).toContain('窗口快照')
     expect(text).toMatch(/\[图片块 1：image\/png，约 \d+\.\dKB/)
     expect(text).toContain(dir)
-    expect(text).toContain('本版本不把图给模型看')
+    // 契约翻面（2026-09-20，spec/mcp-client.md 演进节）：说明行只负责「图存到哪」，
+    // **不再断言模型看不看得见**——那取决于这次请求附没附图。改成钉住**引用本身**（更严）。
+    expect(text, '不再写「模型看不到图」这种会过期的断言').not.toContain('不把图给模型看')
     const files = await readdir(dir)
     expect(files).toHaveLength(1)
+    const 引用 = (out as { images?: readonly { path: string; mediaType: string; bytes: number }[] }).images
+    expect(引用, '落盘成功就该把引用交出去（请求侧据此附图）').toHaveLength(1)
+    expect(引用?.[0]?.path, '引用指向刚落的那个文件').toBe(join(dir, files[0]!))
+    expect(引用?.[0]?.mediaType).toBe('image/png')
+    expect(引用?.[0]?.bytes, '字节数与落盘内容一致').toBe(Buffer.from(PNG_1X1, 'base64').byteLength)
     const bytes = await readFile(join(dir, files[0]!))
     expect(createHash('md5').update(bytes).digest('hex')).toBe(createHash('md5').update(Buffer.from(PNG_1X1, 'base64')).digest('hex'))
     expect(bytes.subarray(0, 8).toString('hex'), 'PNG 魔数也在（防「写了个空文件」也算过）').toBe('89504e470d0a1a0a')

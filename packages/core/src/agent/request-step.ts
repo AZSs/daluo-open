@@ -13,6 +13,7 @@ import type { EventLog } from '../session/event-log.ts'
 import type { ContentPart } from '../session/event/schema.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
+import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
 import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
@@ -133,8 +134,13 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         const concluding = new Set(toolsList.filter((t) => t.concludesTurn === true).map((t) => t.name))
         if (concluding.size > 0) tools = tools.filter((t) => concluding.has(t.function.name))
       }
-      const buildMessages = (): ChatMessage[] => [systemMessage, ...foldToLlmMessages(log.state)]
-      let chatMessages = buildMessages()
+      // 工具结果的图 → 请求里的图像分片（spec/mcp-client.md 演进节）：每次重建都重算
+      // （折态变了、压缩把某些 tool 结果遮蔽了，图也跟着变）。模型没声明视觉 ⇒ 一张都不发，只留说明。
+      const buildMessages = async (): Promise<ChatMessage[]> => [
+        systemMessage,
+        ...foldToLlmMessages(log.state, await planToolImages(log.state, { vision: llm?.supportsVision === true })),
+      ]
+      let chatMessages = await buildMessages()
 
       // 发送前上下文预算（spec/compaction.md 演进）：按 token 估算超阈值 → compact 再重建再发。
       // breaker 上限 3（防连续压缩死循环）；enableLlmSummary 用 llm+9 段模板摘要，否则规则摘要兜底。
@@ -160,7 +166,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         while (compacted < 3 && estTokens(histChars) > threshold) {
           await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
           compacted += 1
-          chatMessages = buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
+          chatMessages = await buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
           histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
         }
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
