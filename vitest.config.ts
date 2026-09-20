@@ -34,5 +34,12 @@ export default defineConfig({
      * 注意与上面的 30s 超时是一对：并发更高 ⇒ 负载更高，故超时留得宽（不是放松断言，是去负载抖动）。
      */
     maxWorkers: '100%',
+    /**
+     * 清掉上游 git 导出的定位变量（`GIT_INDEX_FILE` 等）。**只有挂在 pre-commit 下才看得出**：
+     * `git commit <路径>` / `--only` 导出的是**绝对路径**的临时索引（本仓库的 .git 里那个），
+     * 测试 spawn 的 git 一继承就会拿它当临时仓库的索引 ⇒ `invalid object …` / `Error building trees`，
+     * 三条判据必红（2026-09-20 实测），而直跑 `npm run check` 恒绿。细节与边界见该文件头部。
+     */
+    setupFiles: ['packages/core/test/vitest-setup.ts'],
   },
 })

@@ -18,5 +18,7 @@ if (existsSync(envPath)) process.loadEnvFile(envPath)
 export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.smoke.test.ts'],
+    /** 同 `vitest.config.ts`：清掉上游 git 导出的定位变量（冒烟套件里也有 spawn 真 git 的用例）。 */
+    setupFiles: ['packages/core/test/vitest-setup.ts'],
   },
 })
