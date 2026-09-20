@@ -197,3 +197,227 @@
 U3（去掉 remount 那条）单独退出 **4** = 探针自带的 `UNSHARE_FENCE_FAILED` —— 栅栏检查按设计工作。
 `--propagation private` 与 PATH 均无关（U2 去掉前缀参数同样失败；`which unshare` = `/usr/bin/unshare`）。
 
+
+
+---
+
+# 第 6–8 轮：B 方案的判决（overlay 当新根）——**成立**
+
+> 来源：`/tmp/diag-report{6,7,8}.json`（容器内 `diag.txt`，经 `GET /file` 取回）。逐字搬运，非手抄。
+> 脚本：`.scratch/serve-public/overlay-diag.mjs`（6 轮）、`overlay-diag2.mjs`（7 轮）、`overlay-diag3.mjs`（8 轮）。
+> 通道：部署包装的 `setTimeout` 钩子在 server 起来后写 cwd 的 `diag.txt`；`unshare --mount --net --propagation private`，与 `sandbox.ts` 的 `UNSHARE_PREFIX` 逐字一致。
+
+## 第 6 轮
+
+```
+when=2026-09-20T04:50:32.463Z kernel/cwd=/workspace
+env.whichUnshare: [/usr/bin/unshare]
+env.unshareVersion: [unshare from util-linux 2.39.3]
+env.uid: [0]
+env.kernel: [6.6.117-45.11.6.tl4.x86_64]
+env.filesystems: [nodev	tmpfs | nodev	proc | nodev	devtmpfs | nodev	overlay]
+env.capEff: [CapEff:	000001ffffffffff]
+env.whichMount: [/usr/bin/mount]
+env.mntList: [total 4 | drwxr-xr-x 2 root root 4096 Jan 27  2025 . | drwxr-xr-x 1 root root   96 Sep 20 12:50 ..]
+env.wsIsMount: [0]
+
+✘ [1] V1 overlay lowerdir-only 能否挂上（内核/seccomp）
+    status=1
+    out: mount: /tmp/ov1: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+V1-status=32
+1
+0
+
+✔ [0] V2 挂上后是否天然只读（写 /usr、写顶层、写 /etc）
+    status=0
+    out: mount: /tmp/ov2: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+MOUNT-FAIL
+
+✔ [0] V3 只读根上 bind 工作区——工作区可写吗（可写 bash 的关键）
+    status=0
+    out: mount: /tmp/ov3: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+MOUNT-FAIL
+
+✔ [0] V4 pivot_root 切进 overlay 新根成不成
+    status=0
+    out: mount: /tmp/ov4: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+MOUNT-FAIL
+
+✔ [0] V5 端到端：新根 + 绑定 ws + 禁网 + 三项查验（写 ws / 写 /usr / 连不出去）
+    status=0
+    out: mount: /tmp/ov5: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+MOUNT-FAIL
+
+✔ [0] V6 备选：chroot 进新根（不用 pivot_root，若 pivot 受限）
+    status=0
+    out: mount: /tmp/ov6: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+MOUNT-FAIL
+
+✔ [0] V7 对照：overlay + tmpfs upperdir（应可写 ⇒ 证 V2 只读来自「无 upperdir」）
+    status=0
+    out: V7-MOUNT-OK
+V7-WRITABLE-OK-COPYUP
+
+✔ [0] V8 overlay 选项面：userxattr / metacopy 是否是挂不上时的替代
+    status=0
+    out: mount: /tmp/ov8a: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+V8-USERXATTR-FAIL
+mount: /tmp/ov8b: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+V8-METACOPY-FAIL
+```
+
+## 第 7 轮
+
+```
+when=2026-09-20T04:58:15.728Z kernel/cwd=/workspace
+env.unshareVersion: [unshare from util-linux 2.39.3]
+env.kernel: [6.6.117-45.11.6.tl4.x86_64]
+env.overlayParams: [check_copy_up | index | metacopy | nfs_export | redirect_always_follow | redirect_dir | redirect_max | xino_auto]
+env.dmesgTail: []
+env.usrWritableBaseline: [USR-WRITABLE]
+
+✘ [1] W1 lowerdir=/usr（非根）无 upperdir —— 判别 (a)/(b)
+    status=1
+    out: mount: /tmp/w1: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+W1-MOUNT-FAIL
+0
+
+✔ [0] W2 bind / 到别处再当 lowerdir（无 upperdir）—— 若 W1 过，看这解能否覆盖整根
+    status=0
+    out: W2-BIND-OK
+mount: /tmp/w2: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+W2-MOUNT-FAIL
+W2-ROOT-RO-OK
+
+✔ [0] W3 lowerdir=/usr:/etc（多 lower，无 upperdir）
+    status=0
+    out: W3-MOUNT-OK
+
+✔ [0] W4 无 upperdir + 显式 ro 标志（两种写法）
+    status=0
+    out: mount: /tmp/w4a: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+W4a-RO-FLAG-FAIL
+mount: /tmp/w4b: wrong fs type, bad option, bad superblock on overlay, missing codepage or helper program, or other error.
+       dmesg(1) may have more information after failed mount system call.
+W4b-RO-OPT-FAIL
+
+✔ [0] W5 upperdir + 初始挂载即 ro（不是 MS_REMOUNT）——能不能造出只读新根
+    status=0
+    out: W5a-OK
+mount: /tmp/w5b: overlay already mounted on /.
+       dmesg(1) may have more information after failed mount system call.
+W5b-FAIL
+W5-ROOT-RO-OK
+
+✔ [0] W6 B′ 端到端：tmpfs-upper 的 COW 根 + bind 工作区 + pivot + 禁网 + 写探针
+    status=0
+    out: W6-OVERLAY-OK
+W6-BIND-OK
+W6-PIVOT-OK
+W6-USR-WRITE-ACCEPTED
+W6-WS-WRITE-OK
+W6-NET-BLOCKED-OK
+W6-pwd=/workspace uid=0
+
+✔ [0] W7 ro-overlay 根 + bind 工作区：写 /usr 应 EROFS、写 ws 应 OK
+    status=0
+    out: W7-OVERLAY-RO-OK
+W7-ROOT-RO-OK
+W7-BIND-OK
+W7-PIVOT-OK
+W7-USR-RO-OK
+W7-WS-WRITE-FAIL
+    err: /bin/bash: line 11: /dev/null: Read-only file system
+/bin/bash: line 12: /dev/null: Read-only file system
+/bin/bash: line 13: /dev/null: Read-only file system
+
+外部核验（在 unshare 之外做，才判得准）: {"realUsrProbeExists":false,"realWsProbeExists":true}
+```
+
+## 第 8 轮
+
+```
+when=2026-09-20T04:59:46.212Z kernel/cwd=/workspace
+env.unshareVersion: [unshare from util-linux 2.39.3]
+env.kernel: [6.6.117-45.11.6.tl4.x86_64]
+env.usrBaseline: [USR-WRITABLE]
+
+✔ [0] X1 候选形态：ro 新根 + bind ws/dev + tmpfs /tmp + 新 proc + pivot + 卸旧根
+    status=0
+    out: ROOT-MOUNT-OK
+BIND-WS-OK
+BIND-DEV-OK
+TMPFS-TMP-OK
+NEWPROC-OK
+PIVOT-OK
+OLDROOT-DETACHED
+V-pwd=/ V-uid=0
+V-WS-WRITE-OK
+V-USR-RO-OK
+V-DEVNULL-OK
+V-TMP-WRITE-OK
+V-PROC-OK
+V-NET-BLOCKED-OK
+V-NODE-OK
+
+✔ [0] X2 X1 去掉「新 proc」（看容器 /proc 够不够用，少一步）
+    status=0
+    out: ROOT-MOUNT-OK
+BIND-WS-OK
+BIND-DEV-OK
+TMPFS-TMP-OK
+PIVOT-OK
+OLDROOT-DETACH-SKIP
+V-WS-WRITE-OK
+V-USR-RO-OK
+V-PROC-FAIL
+
+✔ [0] X3 为什么必须绑 /dev：ro 新根里 /dev/null 原样是什么
+    status=0
+    out: ROOT-MOUNT-OK
+DEVNULL-RO（所以要 bind /dev）
+PROC-FAIL
+    err: /bin/bash: line 10: /dev/null: Read-only file system
+/bin/bash: line 11: /dev/null: Read-only file system
+
+✔ [0] X4 COW 变体（不加 ro）：根可写但落 tmpfs —— 外部核「真根树不被改」
+    status=0
+    out: ROOT-MOUNT-OK
+BIND-WS-OK
+BIND-DEV-OK
+TMPFS-TMP-OK
+NEWPROC-OK
+PIVOT-OK
+OLDROOT-DETACHED
+V-pwd=/ V-uid=0
+V-WS-WRITE-OK
+V-USR-WRITABLE-BAD
+V-DEVNULL-OK
+V-TMP-WRITE-OK
+V-PROC-OK
+V-NET-BLOCKED-OK
+V-NODE-OK
+
+外部核验（在 unshare 之外做，才判得准）: {"realUsrProbeExists":false,"realUsrProbe2Exists":false,"realWsProbeExists":true,"realWsProbe2Exists":true}
+```
+
+## 判决（原始输出见上）
+
+- **单 lower 无 upperdir 挂不上**（V1/W1/W2 ✘），**多 lower 无 upperdir 能挂**（W3 ✔）——overlay 的怪脾性，不去猜，只记事实。
+- **`mount -o ro` 在初始挂载时就给只读 overlay**（W5a ✔ / W7 ✔）——**这是初始标志，不是 MS_REMOUNT**，恰好绕开容器那条内核级限制。
+- **X1（生产候选形态）验证全绿**：`ro-overlay 新根 + bind 工作区 + bind /dev + tmpfs /tmp + 新 proc + pivot_root + 卸旧根`
+  —— 写工作区 ✔（外部核：**真落盘**）、写 `/usr` **EROFS 真被拒** ✔、`/dev/null` 可写 ✔、`/tmp` 可写 ✔、`/proc` 可用 ✔、禁网 ✔、`node` 可用 ✔。
+- **为什么必须绑 `/dev`**（X3）：ro 新根里 `/dev/null` 是只读的（`Read-only file system`）⇒ 不绑 /dev 则重定向全挂。
+- **为什么必须挂新 proc**（X2）：不挂则 `/proc/self` 不存在（PROC-FAIL）——ro overlay 里 `/proc` 只剩底层空目录。
+- **X4（COW 变体，不写 ro）**：根「可写」但写进 tmpfs，外部核**真根树探针不存在** ⇒ 也可用，但语义是「写了会消失」而非 EROFS；X1 严格更好。

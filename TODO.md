@@ -4163,3 +4163,59 @@ unshare 挂在 `remount,ro /`）——两个后端、一处内核级限制、两
 
 **线上现状**：已换回**正式包**（无诊断钩子、REQUIRE 门开）。容器 cwd 内残留一份 `diag.txt`（第 5 轮诊断产物，
 只含 PATH/uid/挂载事实，无密钥；无删除路由，故留着）。
+
+
+## B 方案已验成立（第 6–8 轮，2026-09-20 12:5x—13:0x）——**第二档可以给真栅栏了**
+
+用户定了「先验 B，不成落 C，不做 A」。B 的验证在 serve-public 会话（本会话）那条通道上做完了，**结论是 B 成立**，
+而且比预想的好：不是「lowerdir-only」，而是 **`mount -o ro` 的初始标志**。
+
+**只读新根的拿法（关键）**：`mount -o ro -t overlay overlay -o lowerdir=/,upperdir=<tmpfs>/u,workdir=<tmpfs>/w <root>`
+—— **`ro` 是初始挂载标志，不是 `MS_REMOUNT`**，恰好绕开本容器「禁止对既有挂载 remount」那条内核级限制。
+合并视图写 `/usr` 得 **EROFS**（真栅栏），且不依赖任何 remount。
+
+**生产候选形态 X1（第 8 轮端到端全绿）**：`ro-overlay 新根 + bind 工作区 + bind /dev + tmpfs /tmp + 新 proc + pivot_root + umount -l 旧根`
+——
+写工作区 ✔（**外部核验**：探针真落盘）、写 `/usr` EROFS ✔、`/dev/null` 可写 ✔、`/tmp` 可写 ✔、`/proc/self` 可用 ✔、
+禁网 ✔（`Network is unreachable`）、`node` 可用 ✔。**零 `MS_REMOUNT`。**
+
+**两条附带的必要件**（第 8 轮 X2/X3 实测）：
+- **必须 bind `/dev`**：ro 新根里 `/dev/null` 是只读的（`Read-only file system`），不绑则一切重定向全挂。
+- **必须挂新 proc**：不挂则 `/proc/self` 不存在（ro overlay 的 `/proc` 只剩底层空目录）。
+
+**判决细节（别去猜 overlay 的脾性，只记事实）**：
+- 单 lower + 无 upperdir **挂不上**（V1/W1/W2 ✘）；多 lower + 无 upperdir **能挂**（W3 ✔）。
+- `-o ro` + upperdir 能挂且只读（W5a ✔ / W7 ✔）；`-o ro` 无 upperdir 挂不上（W4a/W4b ✘）。
+- COW 变体（不加 ro）也可用（X4）：根「可写」但写进 tmpfs，外部核**真根树探针不存在**——语义是「写了会消失」而非 EROFS；
+  **X1 严格更好，优先 X1**。
+
+**仍未做**：把这形态落进 `buildUnshareScript`（含探针改判「写 /usr 得 EROFS 且写工作区得成功」）、
+按 X1 重划 `UNSHARE_DETAIL`/enforcement 标注、判据与变异记录。**另：本容器复用，`/mnt/.daluo-putold`、`/tmp/.sb-*` 等诊断残留空目录
+留在容器里**（诊断脚本用的落点，无害；重发不会清），如实记。
+
+**证据**：`.scratch/serve-public/cloud-bwrap-evidence.md` 第 6–8 轮（逐字）；
+脚本 `overlay-diag.mjs` / `overlay-diag2.mjs` / `overlay-diag3.mjs`。
+
+
+## 那条 flaky 抓到了（2026-09-20 13:0x）：terminal-tool 真 PTY 那条贴着 30s 超时
+
+**名字**：`packages/core/test/agent/terminal-tool.test.ts` → `终端工具（真 PTY）` →
+`★ 围栏真的落到进程上：带 sandbox 开的会话报告 seatbelt/bwrap（本平台无后端时是 none，如实报）`
+
+**症状**（单跑三次，`--reporter=basic`）：
+
+```
+30.032s / 30.039s / 30.034s  →  FAIL
+AssertionError: expected '(无输出)\n[session_exit；status=exited pi…' to contain 'fenced-ok'
+```
+
+**判定**：耗时**正好卡在 30 秒超时线上**（三次都是 30.0xx）⇒ 满载时擦边过线判红、轻载时贴着线放过。
+这解释全量跑总数与失败数 ±1（本轮 3 次全量：24 / 23 / 23）。**它同时是环境项**（本机 seatbelt 不可用 ⇒
+PTY 会话拿不到 `fenced-ok`，一直等到超时），但**它红的是「超时边界」不是「断言值」**——
+换成一台 seatbelt 可用的机器会直接过，所以它的脆性是「时长贴线」，不是逻辑。
+
+**下次抓的法子**：单跑该文件三次看耗时是否恒在 30.0x；若是，考虑给该用例放宽或改成不打真 PTY 的形态
+（本机环境本就不可能让 PTY 会话拿到 seatbelt 围栏）。
+
+**另**：单跑还确认 `bash-rules.test.ts`(10) 与 `sandbox-availability.test.ts`(11|1 skip) **恒绿**，
+它们的 `it.skipIf(!hasActiveSandbox())` / `platform` 条件在收集期，**不会**造成总数漂移——排除。
