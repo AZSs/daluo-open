@@ -526,3 +526,21 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
   都在真容器验过**。旁证（两层独立拒绝面）：越权写（工作区外）在解析期被 Guardian 前置闸
   整条拦下，bash 未起。线上现为正式包 + X1（无诊断钩子、`REQUIRE=1`）；证据逐字落
   `cloud-bwrap-evidence.md`「第 9 轮」。第 8 轮那条「验的是诊断脚本」的边界就此关闭。
+
+
+## 演进：flaky 归因翻出的 **seatbelt 探针分叉** + 交付断点闸（2026-09-20 第五批）
+
+- **flaky 根因是产品缺口，不是测试问题**：`probeSeatbelt` 旧实现只跑内联 `(allow default)` 最小
+  profile——在 sandbox_apply 受限的机器上「探针过、生产 profile（带 deny 规则）挂 exit 71」⇒
+  **假可用**（terminal 真跑时 PTY 直接死、send 空等内部 30s 才红——三次 30.03x s 贴线即此）。
+  与 bwrap 3 参探针**同族的「探针≠真参数」分叉**，同一纪律修掉：探针改跑 `buildSandboxProfile`
+  构造器产物（`probeSeatbeltCore` 可注入 runner；临时 profile 用完即删）。judge 3 条 + 变异 ⑩
+  （退回最小 profile ⇒ 红）。
+- **fence 测试去强制**：terminal-tool 的「围栏真的落到进程上」不再 `setSandboxProbe(() => true)`
+  ——真探针下后端真可用 ⇒ 验围栏路径；不可用 ⇒ 走它本来就写好的 none 分支（如实报，**快**，
+  不再 30s 挂死）。强制探针正是把 none 分支焊死、让环境项变成挂死的放大器。
+- **交付断点闸（第三次踩到后立的）**：`npm run build` 在 dist 写 `BUILD-STAMP`（构建时 HEAD）；
+  `make-cloud-bundle` 打包前断言戳 == 当前 HEAD，否则 exit 2 拒绝。两路径**真跑验过**：错戳 ⇒
+  拒（不出包）；对戳 ⇒ 过闸出包。**边界**：戳只断言「构建时的 HEAD」，不断言工作区干净
+  （生成器实际紧跟着 build 跑；要更严可加 git status 检查，未做）。另修一处自身缺陷：戳写顶层
+  会与 main() 开头的「清 dist」赛跑被清掉（当场抓到，挪进构建完成之后）。

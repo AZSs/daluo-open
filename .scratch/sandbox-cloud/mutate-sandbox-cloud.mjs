@@ -68,6 +68,13 @@ const 变异 = [
     该红: /只读形状可用/,
   },
   {
+    名: '⑩ seatbelt 探针退回 (allow default) 最小 profile（假可用——flaky 30s 挂死的根因）',
+    文件: 沙箱,
+    找: "    writeFileSync(profilePath, buildSandboxProfile('/tmp'), 'utf8')",
+    换为: "    writeFileSync(profilePath, '(version 1)(allow default)', 'utf8')",
+    该红: /生产 profile/,
+  },
+  {
     名: '⑥ 能力探针恒过（hasActiveSandbox 骗 policy 自动放行门的旧世界）',
     文件: 沙箱,
     找: '  if (plan.ok) return true',

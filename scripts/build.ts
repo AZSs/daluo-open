@@ -14,6 +14,7 @@
  * 其余（@daluo/* workspace 包 + 本仓源码）全部打进单文件。
  */
 import { build } from 'esbuild'
+import { execSync } from 'node:child_process'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -89,6 +90,18 @@ async function main(): Promise<void> {
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
   console.log(`✓ 构建完成：${outFile.replace(root + '/', '')}（${(bytes / 1024).toFixed(1)} KB）`)
+
+  // 构建戳（防交付断点——已三次踩到：dist 停在旧提交、打包带上去的还是旧形态）：
+  // 写入构建时的 HEAD，make-cloud-bundle 打包前断言与当前 HEAD 一致，不一致拒绝（先 npm run build）。
+  // 必须在 main() 内（构建之后）写——放顶层会和 main 开头的「清 dist」赛跑，戳被清掉（当场抓到）。
+  const head = (() => {
+    try {
+      return execSync('git rev-parse HEAD', { cwd: root }).toString().trim()
+    } catch {
+      return 'unknown'
+    }
+  })()
+  await writeFile(join(cliDir, 'dist', 'BUILD-STAMP'), `${head}\n`, 'utf8')
 }
 
 main().catch((error: unknown) => {

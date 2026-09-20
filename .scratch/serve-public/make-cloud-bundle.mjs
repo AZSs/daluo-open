@@ -14,6 +14,7 @@
  *
  * **凭据只从仓库 `.env` 读**（它已在 `.gitignore` 里）；本脚本自身不落下任何密钥。
  */
+import { execSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -43,6 +44,18 @@ const distPath = join(root, 'packages', 'cli', 'dist', 'run.js')
 if (!existsSync(distPath)) {
   console.error('先跑 `npm run build`（缺 packages/cli/dist/run.js）')
   process.exit(2)
+}
+// **交付断点闸**（三次踩到的教训：dist 停在旧提交——如 X1 提交 13:20 而 dist 12:49，
+// 不重建打包带上去的就是旧 unshare 形态）：dist 必须产自**当前 HEAD**（build 会写
+// dist/BUILD-STAMP）；戳缺失/拿不到 git/与 HEAD 不一致 ⇒ 拒绝打包，先 `npm run build`。
+{
+  const stampPath = join(root, 'packages', 'cli', 'dist', 'BUILD-STAMP')
+  const head = (() => { try { return execSync('git rev-parse HEAD', { cwd: root }).toString().trim() } catch { return null } })()
+  const stamp = existsSync(stampPath) ? readFileSync(stampPath, 'utf8').trim() : null
+  if (stamp === null || head === null || stamp !== head) {
+    console.error(`交付断点：dist 不是当前 HEAD 构建的（stamp=${stamp ?? '缺'}，HEAD=${head ?? '拿不到'}）——先 npm run build 再打包`)
+    process.exit(2)
+  }
 }
 
 // 产物：**去掉 shebang**——包装脚本用 import 加载它，别让一行 shebang 成为部署期变量

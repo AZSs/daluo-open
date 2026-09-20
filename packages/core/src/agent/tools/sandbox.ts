@@ -16,7 +16,7 @@
  * 缺口可见才可能被决定，日志里一行警告不够。
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { defaultShell } from './shell.ts'
 
 export type SandboxKind = 'seatbelt' | 'bwrap' | 'unshare' | 'none'
@@ -79,16 +79,42 @@ export function isLinux(): boolean {
 }
 
 /**
- * seatbelt 探针：真跑一次内联最小 profile 的 `true`。
- * 不校验 daluo 的生产 profile（那要写临时文件），只校验「sandbox-exec 能接受 profile 并起进程」。
+ * seatbelt 探针的**可注入核心**（判据用）：跑**生产 profile 构造器**的产物并报告退出码。
  */
-function probeSeatbelt(): boolean {
+export function probeSeatbeltCore(run: (argv: readonly string[]) => { status: number | null }): boolean {
+  const profilePath = sandboxProfilePath('/tmp')
   try {
-    const r = spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true'], { timeout: 2000 })
-    return r.status === 0
+    writeFileSync(profilePath, buildSandboxProfile('/tmp'), 'utf8')
   } catch {
     return false
   }
+  try {
+    return run(['-f', profilePath, '/usr/bin/true']).status === 0
+  } finally {
+    try {
+      unlinkSync(profilePath)
+    } catch {
+      // 临时 profile 删除失败不影响判定（best-effort，同 bash 工具的处置）
+    }
+  }
+}
+
+/**
+ * seatbelt 探针：真跑**生产 profile**（`buildSandboxProfile('/tmp')` 落盘 + `/usr/bin/true`）。
+ * 旧实现只跑内联 `(allow default)` 最小 profile——在 sandbox_apply 受限的机器上「探针过、生产
+ * profile（带 deny 规则）挂 exit 71」⇒ **假可用**（terminal 真跑时 PTY 直接死、send 空等 30s——
+ * 2026-09-20 由 flaky 归因翻出）。与 bwrap 3 参探针同族的「探针≠真参数」分叉，同一纪律修掉：
+ * 探针必须跑真实构造器的产物。
+ */
+function probeSeatbelt(): boolean {
+  return probeSeatbeltCore((argv) => {
+    try {
+      const r = spawnSync('/usr/bin/sandbox-exec', [...argv], { timeout: 2000 })
+      return { status: r.status }
+    } catch {
+      return { status: null }
+    }
+  })
 }
 
 /**

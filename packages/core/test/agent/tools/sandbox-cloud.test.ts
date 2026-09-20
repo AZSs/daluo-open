@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { bashTool } from '../../../src/agent/tools/bash.ts'
@@ -7,6 +8,7 @@ import {
   planBwrapSystemRoots,
   probeBwrap,
   probeBwrapShape,
+  probeSeatbeltCore,
   sandboxEffectiveKind,
   sandboxLaunch,
   resolveChainForShape,
@@ -271,5 +273,33 @@ describe('分派层统一：链序裁决 + 能力与形状分离（2026-09-20 �
     const av = sandboxAvailability()
     expect(av.backend, '可写能力失败 ⇒ none（policy 的 workspace 自动放行门据此不放行）').toBe('none')
     expect(av.detail, '可用性层要把真有的那档说出来，不能一句「不可用」埋掉').toContain('只读形状可用')
+  })
+})
+
+
+describe('seatbelt 探针=生产 profile（flaky 归因翻出的分叉，2026-09-20）', () => {
+  it('★ 探针跑的是构造器产物（带 deny 破坏面/allow workspace 的生产形状），不是 (allow default) 最小 profile', () => {
+    let profile = ''
+    const ok = probeSeatbeltCore((argv) => {
+      profile = readFileSync(argv[1]!, 'utf8')
+      return { status: 0 }
+    })
+    expect(ok).toBe(true)
+    expect(profile, '生产 profile——探针必须跑它，否则「探针过、真跑挂」的假可用').toContain('(deny file-write* (subpath "/etc"))')
+    expect(profile).toContain('(allow file-write* (subpath "/tmp"))')
+    expect(profile).toContain('(deny network*)')
+  })
+
+  it('★ 生产 profile 挂（受限机器实测的 exit 71）⇒ 探针 false——最小 profile 过也救不了（假可用的旧世界形态）', () => {
+    expect(probeSeatbeltCore(() => ({ status: 71 })), 'exit 71 = sandbox_apply 拒了 deny 规则——这机器没有可用的生产围栏').toBe(false)
+  })
+
+  it('★ 临时 profile 用完即删（不留垃圾）', () => {
+    let path = ''
+    probeSeatbeltCore((argv) => {
+      path = argv[1]!
+      return { status: 0 }
+    })
+    expect(existsSync(path), '探针的临时 profile 要清理').toBe(false)
   })
 })
