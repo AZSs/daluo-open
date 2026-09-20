@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -40,8 +40,21 @@ async function isolateHome(): Promise<string> {
   savedEnv.set('USERPROFILE', process.env.USERPROFILE)
   process.env.HOME = home
   process.env.USERPROFILE = home
-  if (!process.env.HOME.startsWith(tmpdir())) throw new Error(`HOME 未隔离：${process.env.HOME}`)
+  await assertIsolatedHome(home)
   return home
+}
+
+/**
+ * 断言隔离**真的生效**（不是「我以为隔离了」）。两条讲究：
+ * ① 比的是产品真正读的那个 API——`os.homedir()`（Windows 上它读 **USERPROFILE** 而不是 HOME）。
+ *    拿 `process.env.HOME` 比只是把刚赋的值再读一遍 ⇒ 恒为真，什么也抓不到（2026-09-20 之前就是这样）；
+ * ② 两侧都过 `realpath()`：macOS 上 `/var` 被解成 `/private/var`，只解一边会得到**恒假的假红**
+ *    （同日另一处守卫正是这么在 macOS 上卡死了 12 条判据）。
+ */
+async function assertIsolatedHome(期望: string): Promise<void> {
+  const 实到 = await realpath(homedir()).catch(() => homedir())
+  const 应到 = await realpath(期望).catch(() => 期望)
+  if (实到 !== 应到) throw new Error(`HOME 未隔离：homedir()=${实到}，期望 ${应到}（否则会写到真实配置）`)
 }
 
 async function startServer(cwd: string): Promise<{ base: string; cookie: string; close: () => Promise<void> }> {

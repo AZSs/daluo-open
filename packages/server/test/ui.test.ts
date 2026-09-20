@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -35,6 +35,18 @@ async function tempHome(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-ui-home-'))
   homes.push(dir)
   return dir
+}
+/**
+ * 断言 HOME 隔离**真的生效**（不是「我以为隔离了」）。两条讲究：
+ * ① 比的是产品真正读的那个 API——`os.homedir()`（Windows 上它读 **USERPROFILE** 而不是 HOME）；
+ *    拿 `process.env.HOME` 比只是把刚赋的值再读一遍 ⇒ 恒为真，什么也抓不到（2026-09-20 之前就是这样）；
+ * ② 两侧都过 `realpath()`：macOS 上 `/var` 被解成 `/private/var`，只解一边会得到**恒假的假红**
+ *    （同日另一处守卫正是这么在 macOS 上卡死了 12 条判据）。
+ */
+async function assertIsolatedHome(期望: string): Promise<void> {
+  const 实到 = await realpath(homedir()).catch(() => homedir())
+  const 应到 = await realpath(期望).catch(() => 期望)
+  if (实到 !== 应到) throw new Error(`HOME 未隔离：homedir()=${实到}，期望 ${应到}（否则会写到真实配置）`)
 }
 async function startServer(
   cwd: string,
@@ -720,9 +732,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 假 HOME **就设成项目根自己**：这样「允许浏览的根」= [dir]，`POST /workspace` 才能把当前这个根
     // **显式登记**上（2026-09-17 翻面后要两个登记根，而自动登记已经不收临时目录了）。
     // 设成 `dir/home` 时 dir 在允许根之外，显式登记会被那道门 400 拦下。
-    if (!dir.startsWith(tmpdir())) throw new Error('假 HOME 必须在临时目录里')
     process.env.HOME = dir
     process.env.USERPROFILE = dir
+    await assertIsolatedHome(dir)
     const h = await startServer(dir)
     try {
       const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()

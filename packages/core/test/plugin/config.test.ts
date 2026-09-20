@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,7 +16,11 @@ import { entriesFromFile, PLUGINS_ENV, PLUGINS_FILE_ENV, resolvePluginConfig } f
 const homes: string[] = []
 async function fakeHome(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-home-'))
-  if (!dir.startsWith(tmpdir())) throw new Error(`home 未隔离：${dir}`)
+  // 这里传的是**显式选项**（`resolvePluginConfig({ home })`，不经过 env），所以能断言的只是
+  // 「这个假 home 真落在系统临时根下」。两侧都过 `realpath()`：macOS 上 `/var` 被解成 `/private/var`，
+  // 只解一边会恒假——原来那条 `dir.startsWith(tmpdir())` 拿刚拼出来的字符串比自己，恒为真，
+  // 等于没断言（2026-09-20 全仓扫出来的同类空转守卫）。
+  if (!(await realpath(dir)).startsWith(await realpath(tmpdir()))) throw new Error(`假 home 不在临时目录里：${dir}`)
   homes.push(dir)
   return dir
 }
