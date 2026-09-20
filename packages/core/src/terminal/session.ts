@@ -20,7 +20,7 @@
  * ⑥ `rows`/`cols` 没有 PTY 可设：改成导出的 `COLUMNS`/`LINES`（advisory，程序愿意读就读）。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { sandboxLaunch } from '../agent/tools/sandbox.ts'
+import { type SandboxKind, sandboxLaunch } from '../agent/tools/sandbox.ts'
 
 import { PTY_TERM_NAME, loadPty, ptyShellArgs, type PtyProcess } from './pty.ts'
 import { TerminalScreen, type ScreenView } from './screen.ts'
@@ -278,7 +278,7 @@ export class TerminalSession {
   /** 沙箱 profile 临时文件（seatbelt）——dispose 时清掉（同 bash 工具的处置）。 */
   private sandboxProfilePath: string | undefined
   /** 本次会话实际拿到的围栏（`none` = 裸跑）：**要如实报出去**，不许静默。 */
-  private sandboxKind: 'seatbelt' | 'bwrap' | 'none' = 'none'
+  private sandboxKind: SandboxKind = 'none'
   /** **屏幕模型**（只有 PTY 档有）：光标寻址/备用屏/局部重画都由它解，面板读它的快照。 */
   private screen: TerminalScreen | null = null
   private dialect: ShellDialect = 'bash'
@@ -732,7 +732,7 @@ export class TerminalSession {
   }
 
   /** 本次会话实际拿到的围栏（`none` = 裸跑）。**调用方要把它报给模型/用户**，不许静默当「有围栏」。 */
-  sandboxEnforcement(): 'seatbelt' | 'bwrap' | 'none' {
+  sandboxEnforcement(): SandboxKind {
     return this.sandboxKind
   }
 

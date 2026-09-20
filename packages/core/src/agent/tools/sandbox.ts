@@ -19,7 +19,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { defaultShell } from './shell.ts'
 
-export type SandboxKind = 'seatbelt' | 'bwrap' | 'none'
+export type SandboxKind = 'seatbelt' | 'bwrap' | 'unshare' | 'none'
 
 /**
  * 强制完备度（对齐 dsh 的 `SandboxEnforcement`）：`full` = 白名单式，未授权处根本不可写；
@@ -32,9 +32,14 @@ export type SandboxEnforcement = 'full' | 'partial'
  * win32 是**空链**：当前无后端。这是**缺口而非死路**——dsh 有 `sandbox-windows-acl`
  * （Win32 受限令牌 + workspace SID），见 `spec/sandbox.md`「排低」。
  */
+/**
+ * linux 链**两级**（2026-09-20 第二批，四轮诊断 S1–S5）：bwrap（full）先行；其可写形状在受限
+ * 容器（Sysbox：`--bind` 一律挂）起不来时，落 **util-linux `unshare -m -n`**（partial，如实标——
+ * 见 ENFORCEMENT）。**full 先、partial 后**是链序的语义：同一形状两条都能起时，永远用更严的那档。
+ */
 export const SANDBOX_CHAINS: Readonly<Record<string, readonly SandboxKind[]>> = {
   darwin: ['seatbelt'],
-  linux: ['bwrap'],
+  linux: ['bwrap', 'unshare'],
   win32: [],
 }
 
@@ -42,6 +47,12 @@ export const SANDBOX_CHAINS: Readonly<Record<string, readonly SandboxKind[]>> = 
 const ENFORCEMENT: Readonly<Record<Exclude<SandboxKind, 'none'>, SandboxEnforcement>> = {
   seatbelt: 'partial', // 黑名单：allow default + deny 列举的破坏面 → 未列举处仍可写
   bwrap: 'full', // 白名单挂载：未挂载处不可写，且 --unshare-net
+  /**
+   * **如实标 partial，不许标 full**：根树 remount-ro + 禁网（`--net` 内核强制，诊断 S4 真验）+
+   * 新 proc 是真的；但 `/tmp`、`/mnt`、`/dev` 等**独立挂载不在栅栏内**（remount-ro 只作用根挂载）
+   * ——与 bwrap 的「未挂载处根本不存在」不是一个量级。链位在 bwrap 之后正是这个原因。
+   */
+  unshare: 'partial',
 }
 
 export interface SandboxAvailability {
@@ -110,6 +121,7 @@ let lastBwrapRoNote: string | undefined
 const DEFAULT_PROBES: Readonly<Record<Exclude<SandboxKind, 'none'>, () => boolean>> = {
   seatbelt: probeSeatbelt,
   bwrap: probeBwrap,
+  unshare: probeUnshare,
 }
 
 let probeFn: SandboxProbeFn = (backend) => DEFAULT_PROBES[backend]()
@@ -222,6 +234,88 @@ let lastBwrapShapeDetail: string | undefined
 /** 能力探针的工作区（真实存在的目录——可写 bind 探的就是「rw 形状起得来吗」）。 */
 const BWRAP_CAPABILITY_WORKSPACE = '/tmp'
 
+/* ───────────────────────── util-linux `unshare` 后端（第二批，链的第二档） ───────────────────────── */
+
+/**
+ * workspace 内联进 `bash -c` 脚本前的**字符集白名单**（fail loud）：路径里带引号/空格/`$`/
+ * 反引号都是脚本注入面（SBPL 那条同族教训——安全边界上不自行转义，直接拒绝；真实仓库路径都合规）。
+ */
+export function assertSafeScriptPath(workspace: string): void {
+  if (!/^[A-Za-z0-9/._-]+$/.test(workspace) || workspace === '') {
+    throw new Error(`sandbox(unshare): 工作区路径含无法安全内联进脚本的字符：${JSON.stringify(workspace)}`)
+  }
+}
+
+/** util-linux `unshare` 前缀：新 mount ns + 新 net ns（**禁网，内核强制**——诊断 S4 真验「连不出去」）+ 传播私有。 */
+const UNSHARE_PREFIX = ['--mount', '--net', '--propagation', 'private'] as const
+
+/**
+ * unshare 沙箱的**安装脚本**（在 mount ns 里由 bash 执行，末行 `exec "$@"` 交接内层命令）：
+ * ① 可写形状先 `--bind` 工作区（诊断 S1 真验：同一容器里 bwrap 的 `--bind` 挂在 MS_REMOUNT 上，
+ *    而 mount ns 内的 `mount --bind` **成功**）；② `remount,ro /` 把根树变只读（栅栏——**容器未验过
+ *    的部分由验证探针当场立栅栏检查**，见 probeUnshare）；③ 新 proc（S3）。
+ * **顺序要紧**：bind 在 remount-ro **之前**——bind 出的是独立挂载，不被根的 remount 波及。
+ */
+export function buildUnshareScript(workspace: string, opts: { readOnly?: boolean } = {}): string {
+  assertSafeScriptPath(workspace)
+  return [
+    'set -e',
+    ...(opts.readOnly === true ? [] : [`mount --bind ${workspace} ${workspace}`]),
+    'mount -o remount,ro /',
+    'mount -t proc proc /proc',
+    `cd ${workspace}`,
+    'exec "$@"',
+  ].join('\n')
+}
+
+/** unshare 沙箱档位的人话说明（bash 结果里写明「用的是哪档」，降级不静默）。 */
+const UNSHARE_DETAIL = 'unshare·partial：根树只读 + 禁网 + 新 proc；/tmp、/mnt、/dev 等独立挂载不在栅栏内'
+
+/** 验证探针的**判负退出码**：栅栏没立起来（写 /usr 居然成功）——与「进程起不来」区分开。 */
+const UNSHARE_FENCE_FAILED = 4
+
+/** unshare 一次真跑（可注入，测试用）。 */
+export type UnshareRunFn = (argv: readonly string[]) => { status: number | null; stderr: string }
+
+const defaultUnshareRun: UnshareRunFn = (argv) => {
+  try {
+    const r = spawnSync('unshare', [...argv], { timeout: 5000 })
+    return { status: r.status, stderr: String(r.stderr ?? '') }
+  } catch {
+    return { status: null, stderr: '' }
+  }
+}
+
+let unshareRun: UnshareRunFn = defaultUnshareRun
+
+/** 注入 unshare 真跑面（**仅供测试隔离**）；传 `undefined` 复位并清能力缓存。 */
+export function setUnshareRun(fn: UnshareRunFn | undefined): void {
+  unshareRun = fn ?? defaultUnshareRun
+  cachedAvailability = undefined
+}
+
+/**
+ * unshare **验证探针**：跑真实安装脚本，但 payload 换成**主动验证栅栏**——bind 后写工作区要成功、
+ * `remount,ro /` 后**写 /usr 必须被拒**（没拒 = 栅栏没立，exit UNSHARE_FENCE_FAILED）、新 proc 挂上。
+ * 禁网由 `--net` 内核强制（S4 真验），不在脚本里再验（省一次带超时的 connect）。
+ * ⇒ **探针通过 = 「这个形状的栅栏真的立起来了」，不是「unshare 能起进程」**——与 bwrap 形状探针同一纪律。
+ * 「能力」与「形状」对 unshare 无差别（ro 是 rw 的子集：连 bind 都不用），故不走 per-shape 探针。
+ */
+export function probeUnshare(): boolean {
+  const ws = BWRAP_CAPABILITY_WORKSPACE
+  const script = [
+    'set -e',
+    `mount --bind ${ws} ${ws}`,
+    'mount -o remount,ro /',
+    'mount -t proc proc /proc',
+    `touch ${ws}/.daluo-sb-probe && rm -f ${ws}/.daluo-sb-probe`,
+    `if touch /usr/.daluo-sb-deny 2>/dev/null; then rm -f /usr/.daluo-sb-deny; exit ${UNSHARE_FENCE_FAILED}; fi`,
+    'exec /bin/true',
+  ].join('\n')
+  const r = unshareRun([...UNSHARE_PREFIX, '--', '/bin/bash', '-c', script])
+  return r.status === 0
+}
+
 /**
  * 平台链覆盖（**仅供测试**）。为什么光注入探针不够：`win32` 是**空链**，而
  * `selectSandboxBackend` 在链为空时根本不问探针 → 在 Windows 上无法用「假后端」驱动
@@ -249,6 +343,12 @@ export function setSandboxProbe(fn: SandboxProbeFn | undefined): void {
  * （装依赖？还是换 runner？）。两者代价完全不同：前者一条 apt 就解决，后者要换环境。
  */
 function probeFailureDetail(backend: Exclude<SandboxKind, 'none'>): string {
+  if (backend === 'unshare') {
+    const installed = spawnSync('unshare', ['--version'], { timeout: 2000 }).status === 0
+    return installed
+      ? 'unshare 已安装但验证探针失败（mount/remount-ro 被挡——栅栏没立起来就不用它，不是「能起进程」就算过）'
+      : 'unshare 未安装（util-linux 自带；`apt-get install -y util-linux`）'
+  }
   if (backend === 'bwrap') {
     const installed = spawnSync('bwrap', ['--version'], { timeout: 2000 }).status === 0
     const base = installed
@@ -474,6 +574,12 @@ export function resolveChainForShape(
       shapeFailure = `bwrap 形状起不来——${plan.detail}`
       continue
     }
+    if (backend === 'unshare') {
+      // unshare 的「能力」与「形状」无差别（验证探针一次全验：bind + remount-ro + 拒写 + proc），
+      // 且 ro 是 rw 的子集（连 bind 都不用）——能力过了即两档皆可用。
+      if (availability.backend === 'unshare') return { kind: 'unshare', detail: UNSHARE_DETAIL }
+      continue
+    }
   }
   return { kind: 'none', detail: shapeFailure ?? availability.detail }
 }
@@ -533,6 +639,17 @@ export async function sandboxLaunch(
   if (kind === 'bwrap') {
     const plan = probeBwrapShape(workspace, opts) // 与 resolveChainForShape 同 key ⇒ 缓存命中
     return { kind: 'bwrap', command: 'bwrap', args: [...plan.args, opts.inner?.command ?? '/bin/bash', ...innerArgs], detail: resolved.detail }
+  }
+  if (kind === 'unshare') {
+    // `bash -c <script> daluo-sb <inner…>`：脚本末行 `exec "$@"` ⇒ 交接位正好接 bash 工具追加的 `-c <cmd>`
+    // 与终端的 inner（shell + rc 参数）。workspace 越出安全字符集 ⇒ throw（fail loud，不静默降级）。
+    const script = buildUnshareScript(workspace, opts)
+    return {
+      kind: 'unshare',
+      command: 'unshare',
+      args: [...UNSHARE_PREFIX, '--', '/bin/bash', '-c', script, 'daluo-sb', opts.inner?.command ?? '/bin/bash', ...innerArgs],
+      detail: resolved.detail,
+    }
   }
   // 形状/能力都起不来（含 Windows 无后端）→ 回落**平台默认 shell**（与 bash 工具同一解析）。
   // 这里曾硬编码 `/bin/bash`：Windows 上该路径不存在 → spawn ENOENT；而 CLI 默认

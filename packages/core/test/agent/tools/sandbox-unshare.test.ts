@@ -1,0 +1,142 @@
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import {
+  assertSafeScriptPath,
+  buildUnshareScript,
+  probeUnshare,
+  SANDBOX_CHAINS,
+  sandboxAvailability,
+  sandboxLaunch,
+  setBwrapRun,
+  setSandboxChains,
+  setSandboxProbe,
+  setUnshareRun,
+} from '../../../src/agent/tools/sandbox.ts'
+
+/**
+ * util-linux `unshare` 后端（spec/sandbox.md 演进「第二批」，四轮诊断 S1–S5）：
+ * 链的第二档（bwrap=full 先、unshare=**partial** 后），给受限容器（Sysbox：`--bind` 在 bwrap
+ * 的 MS_REMOUNT 路径上挂、但在 mount ns 内的 `mount --bind` 成功）补「可写工作区」。
+ * 要钉住的：构造器形状、partial 如实标（不得当 full）、**验证探针**（栅栏真立起来才算过）、
+ * 生产链序、云端获救路径、bash 结果写明哪档。
+ */
+
+const BIND_FAIL =
+  "bwrap: Can't bind mount /oldroot/workspace on /newroot/workspace: Unable to remount destination \"/newroot/workspace\" with correct flags: No such file or directory"
+
+/** 队列式假 unshare runner：记录 argv，按次序回预设结果。 */
+function scriptedUnshare(runs: { status: number | null }[]) {
+  const seen: string[][] = []
+  let i = 0
+  setUnshareRun((argv) => {
+    seen.push([...argv])
+    const r = runs[Math.min(i, runs.length - 1)]!
+    i += 1
+    return { status: r.status, stderr: '' }
+  })
+  return { seen }
+}
+
+afterEach(() => {
+  setUnshareRun(undefined)
+  setBwrapRun(undefined)
+  setSandboxProbe(undefined)
+  setSandboxChains(undefined)
+  delete process.env.DALUO_REQUIRE_SANDBOX
+})
+
+describe('构造器（安装脚本）', () => {
+  it('★ 写形状：bind 工作区 + remount,ro / + 新 proc + cd + exec "$@"；bind 必须在 remount-ro **之前**', () => {
+    const script = buildUnshareScript('/ws')
+    expect(script).toContain('mount --bind /ws /ws')
+    expect(script).toContain('mount -o remount,ro /')
+    expect(script).toContain('mount -t proc proc /proc')
+    expect(script).toContain('cd /ws')
+    expect(script).toContain('exec "$@"')
+    expect(script.indexOf('mount --bind /ws /ws'), 'bind 在 remount-ro 之前——bind 是独立挂载，不被根的 remount 波及').toBeLessThan(script.indexOf('mount -o remount,ro /'))
+  })
+
+  it('★ 只读形状：无 bind（根已 remount-ro 即全树只读——ro 是 rw 的子集）', () => {
+    expect(buildUnshareScript('/ws', { readOnly: true })).not.toContain('--bind')
+    expect(buildUnshareScript('/ws', { readOnly: true })).toContain('mount -o remount,ro /')
+  })
+
+  it('★ 路径门：workspace 越出安全字符集（引号/空格/`$`）⇒ throw（脚本注入面，fail loud 不转义）', () => {
+    for (const bad of ["/ws'q", '/a b', '/w$x', '/`x`', '']) {
+      expect(() => assertSafeScriptPath(bad), `要抛：${JSON.stringify(bad)}`).toThrow()
+      expect(() => buildUnshareScript(bad), `构造器也要抛（同一条门）：${JSON.stringify(bad)}`).toThrow()
+    }
+  })
+})
+
+describe('enforcement 与生产链（不得把 partial 当 full；full 先 partial 后）', () => {
+  it('★ unshare 的 enforcement 必须是 partial（根树只读是真的，/tmp、/mnt 等独立挂载不在栅栏内）', () => {
+    setSandboxChains({ darwin: ['unshare'] })
+    setSandboxProbe((b) => b === 'unshare')
+    const av = sandboxAvailability()
+    expect(av.backend).toBe('unshare')
+    expect(av.enforcement, 'partial 如实标——把 partial 当 full 用是 spec 明令禁止的').toBe('partial')
+  })
+
+  it('★ 生产链：linux = [bwrap, unshare]（同一形状两条都能起时，永远用更严的那档）', () => {
+    expect([...SANDBOX_CHAINS.linux!]).toEqual(['bwrap', 'unshare'])
+  })
+})
+
+describe('验证探针：通过 = 栅栏真立起来了（不是「能起进程」）', () => {
+  it('★ argv 含三件套 + 拒写检查：bind / remount,ro / / 新 proc / touch /usr 必须被拒 / exec /bin/true', () => {
+    const { seen } = scriptedUnshare([{ status: 0 }])
+    expect(probeUnshare()).toBe(true)
+    const argv = seen[0]!
+    expect(argv.slice(0, 4)).toEqual(['--mount', '--net', '--propagation', 'private'])
+    expect(argv[4]).toBe('--')
+    const script = argv[7]!
+    expect(script).toContain('mount --bind /tmp /tmp')
+    expect(script).toContain('mount -o remount,ro /')
+    expect(script).toContain('mount -t proc proc /proc')
+    expect(script, '拒写检查：remount-ro 之后写 /usr 居然成功 ⇒ 栅栏没立').toContain('touch /usr/.daluo-sb-deny')
+    expect(script).toContain('exec /bin/true')
+  })
+
+  it('★ 栅栏没立（exit 4）/ 进程起不来（exit 1）⇒ 都算探针失败', () => {
+    scriptedUnshare([{ status: 4 }])
+    expect(probeUnshare(), 'exit 4 = 拒写检查失败——能起进程不等于有栅栏').toBe(false)
+    scriptedUnshare([{ status: 1 }])
+    expect(probeUnshare()).toBe(false)
+  })
+})
+
+describe('链序与云端获救（分派走 resolveChainForShape 的链序，不是平台后门）', () => {
+  it('★ 云端获救：bwrap 可写形状挂（容器原文）⇒ 落 unshare 档，launch 给出完整的 spawn argv', async () => {
+    setSandboxChains({ darwin: ['bwrap', 'unshare'] })
+    setSandboxProbe((b) => b === 'unshare')
+    setBwrapRun(() => ({ status: 1, stderr: BIND_FAIL }))
+    const launch = await sandboxLaunch('/ws', {})
+    expect(launch.kind, 'bwrap 形状挂 ⇒ 链落到第二档（partial），可写工作区回来了').toBe('unshare')
+    expect(launch.command).toBe('unshare')
+    const args = launch.args
+    expect(args[4]).toBe('--')
+    expect(args[5]).toBe('/bin/bash')
+    expect(args[6]).toBe('-c')
+    expect(args[7]).toContain('mount --bind /ws /ws')
+    expect(args.at(-1), '交接位是 /bin/bash——bash 工具追加 -c <cmd> 后正好 exec "$@"').toBe('/bin/bash')
+    expect(launch.detail).toContain('partial')
+  })
+
+  it('★ full 优先：同一形状 bwrap 也能起 ⇒ 用 bwrap（链序 full 先 partial 后，不倒挂）', async () => {
+    setSandboxChains({ darwin: ['bwrap', 'unshare'] })
+    setSandboxProbe((b) => b === 'unshare')
+    setBwrapRun(() => ({ status: 0, stderr: '' }))
+    const launch = await sandboxLaunch('/ws', {})
+    expect(launch.kind, '两条都能起时用更严的那档').toBe('bwrap')
+  })
+})
+
+describe('bash 结果写明哪档（降级不静默）', () => {
+  it('★ 结构判据：bash.ts 在 unshare 档把档位说明写进结果（本机无 unshare 二进制，端到端跑不了；档位文案行为由上一组的 detail 判据钉）', async () => {
+    const src = readFileSync('packages/core/src/agent/tools/bash.ts', 'utf8')
+    expect(src, 'unwrap·partial 那行要在结果里出现（launch.kind === \'unshare\' 分支）').toContain("launch.kind === 'unshare'")
+    expect(src).toContain('partialTier')
+  })
+})

@@ -354,6 +354,7 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 六条变异各自红在**它该红的那条**（含「能力探针恒过」「探针退回 3 参」这两个旧世界形态）。
 
 **仍未做（如实记）**：① ~~可写工作区在受限容器里拿不回来（util-linux `unshare -m` 后端已验可行，另立一片）~~
+**→ 已落地（2026-09-20 第二批：用户确认「云端 bash 要可写」触发翻案条件，见下节）**
 **→ 裁定不做（2026-09-20 用户：「不需要两套东西」）**：不为这一档引入第二个 Linux 后端——
 两套探针/两套失败分类/判据面翻倍，不值。单 bwrap 体系的既有事实不变：**本机与 CI** 可写形状全绿；
 **受限容器**只读形状端到端可用（plan/只读 bash 有真围栏）、可写形状 fail-closed（`DALUO_REQUIRE_SANDBOX=1`
@@ -363,7 +364,7 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 **追记（同日，第二批）**：「不需要两套东西」的担心经复核落在**分派层**而非链——本批已把分派层补齐
 （见下一节），欠账清了，链可以名正言顺挂第二档。云端 bash **只读还是可写**这一问：回答是**可写**
 （编码 agent 的 build/test/commit 回路就是产品核心；`write_file`/`edit` 覆盖改文件、覆盖不了构建回路）——
-用户确认后即加 util-linux 后端（partial 如实标）。
+用户确认后即加 util-linux 后端（partial 如实标）——**已确认并落地，见下一节**。
 ；② `--ro-bind /proc` 档不做（递容器 procfs 进来比「无 /proc」代价更高，codex 同判）；
 ③ 直接 spawn 不过沙箱的四个点（rg/git/lsp/mcp——git 固定子命令、rg 只读，且云端 rg 缺失，
 实际暴露面接近空，但设计上是缺口）；④ 探针每次形状各真跑一次 bwrap（进程内缓存，代价毫秒级）。
@@ -396,3 +397,38 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
   自己的阶梯 / 回落说明被删）。**变异脚本自身也修了一刀**：probeBwrap 本体重构后旧锚点
   **静默失配**（0 命中）——脚本原先会先印「全红」再崩；改成**记败并停**（失配=该变异没跑，
   不许谎报总数）。
+
+
+## 演进：**util-linux `unshare` 后端**——链的第二档，给受限容器补「可写工作区」（2026-09-20 第二批落地）
+
+> 承上一节追记：云端 bash 要**可写**（用户确认「按你建议继续做」）。四轮诊断 S1–S5 是可行性依据：
+> 同一容器里 bwrap 的 `--bind` 挂在 MS_REMOUNT 上，而 mount ns 内的 `mount --bind` **成功**；
+> `unshare -mn` 禁网真生效；新 proc 可挂。分派层已在上一批统一（单点 `resolveChainForShape` +
+> 探针 Record 穷尽——本批加后端时**编译器强制补齐** `DEFAULT_PROBES`/`ENFORCEMENT` 条目，
+> 正是那笔的用意；唯一漏网的旧判据「linux 单档」一并翻面）。
+
+- **链**：linux = `['bwrap', 'unshare']`——**full 先、partial 后**（同一形状两条都能起时永远用更严的
+  那档，判据钉住不倒挂）。
+- **enforcement = partial（如实标，不得当 full）**：根树 remount-ro + 禁网（`--net` 内核强制）+
+  新 proc 是真的；但 `/tmp`、`/mnt`、`/dev` 等**独立挂载不在栅栏内**（remount-ro 只作用根挂载）。
+- **构造器 `buildUnshareScript`**：`unshare --mount --net --propagation private -- /bin/bash -c
+  <script> daluo-sb <inner…>`；脚本 = bind 工作区（S1）→ `remount,ro /` → 新 proc（S3）→ `cd` →
+  `exec "$@"`（交接位正好接 bash 工具追加的 `-c <cmd>` 与终端的 inner）。**bind 在 remount-ro 之前**
+  （bind 是独立挂载，不被根的 remount 波及）。只读形状无 bind（ro 是 rw 的子集）。
+- **验证探针 `probeUnshare`**：跑真实安装脚本但 payload 换成**主动验证栅栏**——bind 后写工作区要
+  成功、remount-ro 后**写 /usr 必须被拒**（没拒 = exit `UNSHARE_FENCE_FAILED`，**「能起进程」≠
+  「有栅栏」**）、新 proc 挂上。禁网不在脚本里验（`--net` 内核强制，S4 已真验，省一次带超时的
+  connect）。unshare 的能力与形状无差别，不走 per-shape 探针。
+- **脚本注入门 `assertSafeScriptPath`**：workspace 越出 `[A-Za-z0-9/._-]` ⇒ throw（SBPL 注入那条
+  同族教训：安全边界上不转义，直接拒绝）。
+- **bash 结果写明哪档**：unshare 档追加 `[沙箱：unshare·partial——…独立挂载不在栅栏内]`（降级
+  不静默）；full 不加行（常态预期，别灌噪声）。
+- **判据 10 条 + 变异 6 条**（`core/test/agent/tools/sandbox-unshare.test.ts`、
+  `.scratch/sandbox-unshare/mutate-sandbox-unshare.mjs`）：脚本形状与顺序、ro 子集、路径门、
+  partial 如实标、生产链序、验证探针 argv 与拒写检查、exit 4/1 都算失败、云端获救（bwrap 挂 ⇒
+  落第二档）、full 优先不倒挂、bash 档位说明（**结构判据**——本机无 unshare 二进制，端到端跑不了）。
+- **边界（如实记）**：① 判据全部走注入 runner——**真实云容器上的活体验证还没跑**（S1–S5 支撑
+  mount 语义，但本片的确切脚本要等部署那轮真跑确认；部署时顺带看 `[沙箱：unshare·partial]` 那行）；
+  ② unshare 的 `mount`/`remount` 在**非 root** 的普通 Linux 上要 userns，本片按容器 uid=0 形态实现，
+  普通 Linux 上探针会如实失败 ⇒ 落 none（不装假）；③ bash 档位说明那条只有结构判据（行为面由
+  detail 字段的判据钉）。
