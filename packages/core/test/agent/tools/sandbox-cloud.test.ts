@@ -9,6 +9,8 @@ import {
   probeBwrapShape,
   sandboxEffectiveKind,
   sandboxLaunch,
+  resolveChainForShape,
+  sandboxAvailability,
   sandboxRefusal,
   selectSandboxBackend,
   setSandboxChains,
@@ -232,5 +234,42 @@ describe('DALUO_REQUIRE_SANDBOX：fail-closed 门（缺省关）', () => {
     const eff = await sandboxEffectiveKind('/tmp', { readOnly: true })
     expect(eff.kind).toBe('none')
     expect(sandboxRefusal(eff)).toContain('已拒绝执行')
+  })
+})
+
+describe('分派层统一：链序裁决 + 能力与形状分离（2026-09-20 演进）', () => {
+  it('★ 只读回落走**链序**而不是平台后门：能力探针失败（链判 none）、只读形状过 ⇒ 只读 bash 仍带围栏', async () => {
+    setSandboxChains({ darwin: ['bwrap'] })
+    setSandboxProbe(() => false) // 能力（可写）探针失败——链的裁决是 none
+    scripted([{ status: 0 }]) // 只读形状真跑通过
+    const launch = await sandboxLaunch('/ws', { readOnly: true })
+    // 旧分派 `kind==='bwrap' || isLinux()` 在 darwin 上进不了 bwrap 分支 ⇒ 这条判据区分新旧两种分派
+    expect(launch.kind, '回落走的是链（链里有 bwrap），不是 || isLinux() 那个平台后门').toBe('bwrap')
+  })
+
+  it('★ 纯核心按链序（platform 参数化）：linux 链 [bwrap]、可写形状挂 ⇒ none + 失败原文', () => {
+    scripted([{ status: 1, stderr: BIND_FAIL }])
+    const r = resolveChainForShape('linux', '/ws', {}, { linux: ['bwrap'] })
+    expect(r.kind).toBe('none')
+    expect(r.detail).toContain("Can't bind mount /oldroot/workspace")
+  })
+
+  it('★ 单点分派：effectiveKind 与 sandboxLaunch 对同一 (ws, 档) 给出同一个 kind（两份阶梯不再可能分叉）', async () => {
+    setSandboxChains({ darwin: ['bwrap'] })
+    setSandboxProbe(() => false)
+    scripted([{ status: 0 }])
+    const eff = await sandboxEffectiveKind('/ws', { readOnly: true })
+    const launch = await sandboxLaunch('/ws', { readOnly: true })
+    expect(eff.kind).toBe('bwrap')
+    expect(launch.kind, '与 effectiveKind 同一个分派核心 ⇒ 永远一致').toBe(eff.kind)
+  })
+
+  it('★ 只读档回落写进**可用性层**：可写能力失败 ⇒ backend none（放行门不被骗），detail 如实说「只读仍带围栏」', () => {
+    setSandboxChains({ darwin: ['bwrap'] })
+    setSandboxProbe(undefined) // 走真分派：probeBwrap 会连探 rw+ro 两个形状
+    setBwrapRun((argv) => (argv.includes('--bind') ? { status: 1, stderr: BIND_FAIL } : { status: 0, stderr: '' }))
+    const av = sandboxAvailability()
+    expect(av.backend, '可写能力失败 ⇒ none（policy 的 workspace 自动放行门据此不放行）').toBe('none')
+    expect(av.detail, '可用性层要把真有的那档说出来，不能一句「不可用」埋掉').toContain('只读形状可用')
   })
 })

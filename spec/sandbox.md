@@ -360,6 +360,39 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 时明拒并给出口）。`unshare -m` 在该容器「可行」是**事实**（诊断 S1–S5），但可行 ≠ 该做——
 留档给未来翻案，翻案条件：出现「只读档不够用且不能换容器」的真实需求。
 （dsh 的 linux 链确实是 `bwrap → landlock` 多档——那是它的可移植性阶梯，我们的规模不背这个复杂度。）
+**追记（同日，第二批）**：「不需要两套东西」的担心经复核落在**分派层**而非链——本批已把分派层补齐
+（见下一节），欠账清了，链可以名正言顺挂第二档。云端 bash **只读还是可写**这一问：回答是**可写**
+（编码 agent 的 build/test/commit 回路就是产品核心；`write_file`/`edit` 覆盖改文件、覆盖不了构建回路）——
+用户确认后即加 util-linux 后端（partial 如实标）。
 ；② `--ro-bind /proc` 档不做（递容器 procfs 进来比「无 /proc」代价更高，codex 同判）；
 ③ 直接 spawn 不过沙箱的四个点（rg/git/lsp/mcp——git 固定子命令、rg 只读，且云端 rg 缺失，
 实际暴露面接近空，但设计上是缺口）；④ 探针每次形状各真跑一次 bwrap（进程内缓存，代价毫秒级）。
+
+
+## 演进：**分派层统一**——单点分派 + 探针 Record 穷尽 + 只读回落走链序（2026-09-20 第二批）
+
+> 触发：对「双后端会不会不统一」的复核结论——链本身早已统一（`SANDBOX_CHAINS` +
+> `selectSandboxBackend` 一份下游契约 `SandboxAvailability`），**会分叉的是分派层三处**，
+> 且都是今天就在的欠账，与加不加第二后端无关：`probeFn` 三元的静默 else 兜底、
+> `sandboxLaunch`/`sandboxEffectiveKind` 两份 if 阶梯、`kind === 'bwrap' || isLinux()`
+> 绕过链的裁决（第二后端一进来它会把机器硬拉回 bwrap；链判 none 时它仍私探 bwrap——
+> 「把门控当默认」的失真形态）。
+
+- **单点分派 `resolveChainForShape(platform, ws, 档, chains?)`**：按**链序**为这个 (workspace, 档)
+  解析实际能用的后端；`sandboxLaunch` 与 `sandboxEffectiveKind` 都是它的薄壳——**两份阶梯从此
+  不可能分叉**（判据钉住 parity）。纯函数可注入 platform/chains（判据能造 linux 形态）。
+- **探针分派 Record 穷尽**：`DEFAULT_PROBES: Record<Exclude<SandboxKind,'none'>, () => boolean>`
+  ——新增后端类型时**编译器强制补条目**，静默 else（拿 bwrap 的结论冒充别的后端可用性）从根上
+  消灭，不靠人记住。
+- **只读回落走链序**（替代旧的 `|| isLinux()` 平台后门）：能力与形状**分离**——seatbelt 无形状
+  差异认能力探针；bwrap 的 ro/rw **形状结论不同**、每形状各自真跑（缓存）。于是「可写能力探针
+  失败、只读形状却过」的容器上，只读 bash 仍带围栏，走的是**链里有 bwrap** 这件事本身。
+  旧后门形态用**判据区分**：能力探针 false + 链含 bwrap + 只读形状过 ⇒ launch 必须给 bwrap
+  （旧代码在 darwin 上进不了这条 ⇒ 该判据在新分派下才绿）。
+- **只读档回落写进可用性层**：`probeBwrap` 能力失败时顺手探只读形状并留档，`detail` 如实说
+  「bwrap 只读形状可用——只读/plan 档 bash 仍带围栏（可写形状不可用）」——不拿一句「不可用」
+  把真有的那档埋掉；`hasActiveSandbox` 仍按**可写**口径（policy 自动放行门不被骗）。
+- 判据 22 条 + 变异 9 条（同文件追加；新增 3 变异：能力门闸死形状回落 / effectiveKind 拆回
+  自己的阶梯 / 回落说明被删）。**变异脚本自身也修了一刀**：probeBwrap 本体重构后旧锚点
+  **静默失配**（0 命中）——脚本原先会先印「全红」再崩；改成**记败并停**（失配=该变异没跑，
+  不许谎报总数）。
