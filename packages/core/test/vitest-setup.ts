@@ -15,20 +15,11 @@
  * 真实后果不止红：用相对 `.git/index` 跑全量时实测**本仓索引被测试重写过**（md5 变了），
  * 也就是说这层隔离本来就是假的。
  *
- * 边界（如实记）：**产品侧没清**——`readGitFacts` / `git_commit` 仍继承进程 env（只有用户真把
- * `GIT_DIR` 之类指向别处时才与现状有区别，那是另一片的事）。这里只管测试：测试用的仓库只能由
- * 测试自己决定。不含 `GIT_EDITOR=:` / `GIT_CONFIG_PARAMETERS` / `GIT_AUTHOR_*`：它们不决定
- * 「索引/对象/工作树在哪」，而临时仓库自己会设 `user.email`。
+ * 边界（如实记）：产品侧由 `core/src/git/spawn-env.ts` 的 `gitSpawnEnv()` 负责同一件事（`readGitFacts` /
+ * `git_commit` 都走它）；**清单只有那一份**，这里 import 过来用。不含 `GIT_EDITOR=:` /
+ * `GIT_CONFIG_PARAMETERS` / `GIT_AUTHOR_*`：它们不决定「索引/对象/工作树在哪」，
+ * 而临时仓库自己会设 `user.email`。
  */
-const FOREIGN_GIT_ENV = [
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_COMMON_DIR',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_PREFIX',
-  'GIT_CEILING_DIRECTORIES',
-]
+import { GIT_LOCATION_ENV } from '../src/git/spawn-env.ts'
 
-for (const name of FOREIGN_GIT_ENV) delete process.env[name]
+for (const name of GIT_LOCATION_ENV) delete process.env[name]

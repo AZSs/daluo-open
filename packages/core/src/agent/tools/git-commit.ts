@@ -23,6 +23,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import type { Tool, ToolOutcome } from '../tool.ts'
+import { gitSpawnEnv } from '../../git/spawn-env.ts'
 import { sandboxLaunch } from './sandbox.ts'
 
 const execFileAsync = promisify(execFile)
@@ -65,7 +66,9 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
         ? await sandboxLaunch(sandbox.workspace, { readOnly: sandbox.readOnly === true, inner })
         : { command: inner.command, args: inner.args, profilePath: undefined as string | undefined }
     try {
-      const { stdout, stderr } = await execFileAsync(launch.command, launch.args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 })
+      // env 摘掉**上层 git 传下来的仓库定位变量**（`GIT_DIR`/`GIT_INDEX_FILE`…，见 git/spawn-env.ts）：
+      // 从钩子/子模块里被拉起时，它们会把这次提交指到另一个仓库的索引上去。
+      const { stdout, stderr } = await execFileAsync(launch.command, launch.args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: gitSpawnEnv() })
       return { ok: true, output: [stdout.trim(), stderr.trim()].filter(Boolean).join('\n') }
     } catch (error) {
       const e = error as { stderr?: string; stdout?: string; code?: number | string; message?: string }

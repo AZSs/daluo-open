@@ -111,3 +111,34 @@ del 红 `rgb(236,19,19)`、add 绿 `rgb(34,197,94)`）。截图 `shots/56`。
 同会话写的 `mine-b.txt` 留在工作区、用户自己的 `user-own.txt` **仍是未跟踪**（没被顺手带进去）；
 提交 `user-own.txt` 被拒，原话带上真实归属清单
 （`归属清单：…/mine-a.txt, …/mine-b.txt`）。**页面侧一行没动**（变更页仍是只读）。
+
+## 演进：git 面不吃**上层 git 传下来的**定位变量（2026-09-20）
+
+**事实**：`GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` / `GIT_OBJECT_DIRECTORY` / `GIT_COMMON_DIR` /
+`GIT_ALTERNATE_OBJECT_DIRECTORIES` / `GIT_PREFIX` / `GIT_CEILING_DIRECTORIES` 决定 git 去**哪个仓库**、
+读**哪个索引**、往**哪个对象库**写。它们经常是被外层 git 传下来的：钩子会拿到 `GIT_INDEX_FILE`
+（`git commit <路径>` 导出的是**绝对路径** `<仓库>/.git/next-index-<pid>.lock`，不带路径时才是相对
+`.git/index`），子模块 / 独立工作树里 `GIT_DIR` / `GIT_WORK_TREE` 是常客。而 daluo 的 git 面读的必须是
+**项目目录自己的那个仓库**——界面上那个项目、提示词里那一行、变更面板、`git_commit` 的目标都指它。
+
+**决定**：跑 git 时**摘掉**这些变量（`core/src/git/spawn-env.ts` 的 `gitSpawnEnv()`，**清单只有这一份**；
+`readGitFacts` 与 `git_commit` 两处 spawn 都走它）。不摘 `GIT_AUTHOR_*` / `GIT_EDITOR` /
+`GIT_CONFIG_*` 之类：它们不决定「仓库在哪」，而且可能正是调用方想要的。
+
+**为什么现在做**：同一条缝隙先在测试侧露的头——套件挂在 `.husky/pre-commit` 下跑时，临时仓库里的
+`git add/commit` 因为继承了这个变量而报 `invalid object 100644 7898192… for 'a.txt'` /
+`Error building trees`，且**只在带路径的提交下现形**；顺带证实原来那层测试隔离是假的：带相对形状跑
+全量时**本仓 `.git/index` 被测试重写过**（md5 变）。测试侧由 `test/vitest-setup.ts` 清理（import 同一份清单）。
+
+**判据 4 条**（`core/test/git/ambient-git-env.test.ts`；判别物 = 两个仓库各写不同名字的文件，外来变量
+一旦生效读到的就是另一个仓库的事实）：纯函数（**先把变量真的塞进 env**，再断言每个都被摘、不决定仓库
+在哪的变量不被摘、叠加项生效）、外来 `GIT_DIR` 下 `readGitFacts` 仍报项目仓库的变更与根、外来
+`GIT_INDEX_FILE`（钩子那种绝对路径）下变更清单仍按项目自己的索引算、外来 `GIT_DIR` 下 `git_commit`
+提交进项目仓库且**另一个仓库的 HEAD 一动不动**。
+
+**变异 3 条，各自证明一条接线**（`.scratch/isolation-guards/mutate-isolation-guards.mjs`）：删掉清理循环
+⇒ 4/4 红；`readGitFacts` 退回继承 `process.env` ⇒ **只红 facts 那两条**；`git_commit` 退回继承 ⇒ **只红
+提交那条**。
+
+**边界**：`bash` / `terminal` 工具**不摘**——它们是给用户/模型跑命令的原样外壳，env 该继承就继承；
+本片只管 daluo 自己读/写仓库的那两处。
