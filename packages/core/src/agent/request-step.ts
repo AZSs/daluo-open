@@ -329,15 +329,19 @@ if (log.state.planMode) {
           }
           return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.name, input }
         })
-        // 有文本才加块（空串/缺省不塞空 text 块——形状与从前一致）
-        const content: ContentPart[] = response.content
-          ? [{ type: 'text', text: response.content }, ...toolCallParts]
-          : [...toolCallParts]
-        // 思维链落日志（spec/llm-transport.md 演进3 决策改判）：**跨进程续跑时唯一能把它带回来的地方**
-        // （provider 要求把 `reasoning_content` 回传，内存方案在续跑那条路上必然失效）
-        if (response.reasoning !== undefined && response.reasoning !== '') {
-          content.push({ type: 'reasoning' as const, text: response.reasoning })
-        }
+        // 有文本才加块（空串/缺省不塞空 text 块——形状与从前一致）。
+        // **思维链排在最前**（spec/llm-transport.md 演进3，2026-09-20 顺序翻面）：阅读顺序=先想后答，
+        // 也与流式那半截一致（liveThink 先插）。旧形状是「正文/工具卡在前、reasoning 追加在末尾」，
+        // 渲染出来「思考」掉在正文下面，且和流式自相矛盾。
+        const reasoningPart: ContentPart[] =
+          response.reasoning !== undefined && response.reasoning !== ''
+            ? [{ type: 'reasoning' as const, text: response.reasoning }]
+            : []
+        const content: ContentPart[] = [
+          ...reasoningPart,
+          ...(response.content ? [{ type: 'text' as const, text: response.content }] : []),
+          ...toolCallParts,
+        ]
         await log.append({
           sessionId,
           seq,
@@ -358,11 +362,12 @@ if (log.state.planMode) {
         seq,
         ts,
         type: 'message/assistant',
+        // 顺序同上一支：**reasoning 在前**（阅读顺序=先想后答；见上条注释）
         content: [
-          { type: 'text', text: response.content },
           ...(response.reasoning !== undefined && response.reasoning !== ''
             ? [{ type: 'reasoning' as const, text: response.reasoning }]
             : []),
+          { type: 'text', text: response.content },
         ],
         ...(response.usage ? { usage: { ...response.usage } } : {}),
       })

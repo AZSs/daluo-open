@@ -115,6 +115,15 @@ describe('思考模式：带工具调用的助手轮要把 reasoning_content 回
     const raw = await EventLogRaw(join(dir, 's.jsonl'))
     expect(raw).toContain('用户要我看一个文件')
     expect(raw).toContain('"type":"reasoning"')
+    // **分片顺序**（2026-09-20 顺序翻面）：reasoning 排在正文/工具卡**之前**——阅读顺序=先想后答。
+    // 这条专钉**工具轮**那一处组装（正文轮那处由 runner.test 的 toEqual 覆盖；两处是各自写的，别只钉一处）。
+    const 带思维链的助手事件 = raw
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as { type?: string; content?: { type?: string }[] })
+      .find((e) => e.type === 'message/assistant' && Array.isArray(e.content) && e.content.some((p) => p.type === 'reasoning'))
+    expect(带思维链的助手事件, '工具轮的助手事件要落进日志').toBeDefined()
+    expect(带思维链的助手事件!.content![0]?.type, 'reasoning 必须是 content 的第一个分片').toBe('reasoning')
     await decision.fiber.dispose()
   }, 60_000)
 })

@@ -4833,18 +4833,26 @@ export const UI_JS = `(function () {
     if (ev.type === 'message/assistant') {
       dropLive() // **替换**：流式那半截是它的前缀，留着就重复了
       var block = el('div', 'msg assistant')
-      ;(ev.content || []).forEach(function (part) {
+      // **阅读顺序 = 先想后答**：Think 块一律排在正文/工具卡**之前**（与数组顺序解耦）。
+      // 为什么要解耦：历史日志里 reasoning 曾**追加在末尾**（旧的组装形状，2026-09-20 已在
+      // request-step 改成正序），只按数组顺序渲染会让「思考」掉到正文下面，且与流式那半截
+      // （liveThink 先插、思考在上）自相矛盾。两趟渲染也把**既有历史会话**的显示一并正过来
+      // （日志是历史事实、不改写）。
+      var parts = ev.content || []
+      parts.forEach(function (part) {
+        if (part.type !== 'reasoning') return
+        // 思维链（spec/llm-transport.md 演进3 决策改判后**会落日志**）：默认收起的历史 Think 块。
+        // 它和工具卡一样属于「过程」——回合结账时一起收（但不计进「N 个工具调用」的数）
+        var think = thinkBlock(part.text)
+        block.appendChild(think.node)
+        turnThink.push(think.node)
+      })
+      parts.forEach(function (part) {
         if (part.type === 'text') {
           if (!part.text || part.text.trim() === '') return   // 纯工具轮没有文本：不留一个空气泡
           var md = el('div', 'md')
           mdRender(md, mdParse(part.text))
           block.appendChild(md)
-        } else if (part.type === 'reasoning') {
-          // 思维链（spec/llm-transport.md 演进3 决策改判后**会落日志**）：默认收起的历史 Think 块。
-          // 它和工具卡一样属于「过程」——回合结账时一起收（但不计进「N 个工具调用」的数）
-          var think = thinkBlock(part.text)
-          block.appendChild(think.node)
-          turnThink.push(think.node)
         } else if (part.type === 'tool-call') {
           var c = toolCard(part)
           tools.set(part.toolCallId, c)

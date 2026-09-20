@@ -594,7 +594,11 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(UI_JS, '气泡收掉时要一起清（否则下次流式继承上一轮的思维链）').toContain('liveThink = null; liveThinkBody = null')
     // **决策改判（2026-09-16）**：思维链会落日志，所以**历史里也该画出来**（刷新后还在，点开可读）——
     // 这一段从前断言的是「历史里不许有 reasoning」，随契约一起翻了。
-    expect(UI_JS, '历史渲染认 reasoning 分片').toContain("} else if (part.type === 'reasoning') {")
+    // 2026-09-20 顺序翻面：历史渲染改成**两趟**——Think 块一律先画（阅读顺序=先想后答，
+    // 与数组顺序解耦，历史日志里 reasoning 曾是追加在末尾的）。旧断言钉的单趟 `} else if
+    // (part.type === 'reasoning')` 随契约一起翻；这里顺带钉住**顺序**（先 reasoning 趟、后正文趟）。
+    expect(UI_JS, '历史渲染独立认 reasoning 分片（两趟渲染的第一趟）').toContain("if (part.type !== 'reasoning') return")
+    expect(UI_JS, 'Think 块先画、正文后画').toContain("parts.forEach(function (part) {\n        if (part.type !== 'reasoning') return")
     expect(UI_JS, '历史 Think 块默认收起（它是过程，不该盖过正文）').toContain('var head = el(\'button\', \'think-head\')')
     expect(UI_JS, '历史块也是「标题 + 一行摘要 + chevron」的形状').toContain("head.appendChild(el('span', 'think-summary', shortTail(text)))")
     expect(UI_JS).toContain('body.hidden = true')
