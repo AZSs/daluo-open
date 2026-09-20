@@ -16,6 +16,7 @@
  * 缺口可见才可能被决定，日志里一行警告不够。
  */
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { defaultShell } from './shell.ts'
 
 export type SandboxKind = 'seatbelt' | 'bwrap' | 'none'
@@ -82,16 +83,126 @@ function probeSeatbelt(): boolean {
  * bwrap 探针：真起一次命名空间（**不是** `bwrap --version`）。
  * 容器/CI 里 userns 被禁时这里失败 → 如实报不可用，而不是让 policy 以为有沙箱。
  */
-function probeBwrap(): boolean {
-  try {
-    const r = spawnSync('bwrap', ['--unshare-net', '--ro-bind', '/', '/', '/bin/true'], { timeout: 3000 })
-    return r.status === 0
-  } catch {
-    return false
-  }
+/**
+ * bwrap **能力**探针（喂 `hasActiveSandbox`/policy 自动放行门）：真跑**可写形状**的构造器产物
+ * （workspace=/tmp）。旧实现只探 3 个参数 ⇒ 云端容器上「能力=true 而可写沙箱根本起不来」，
+ * policy 的 workspace 自动放行门据此放行 ⇒ **假保护**（这是本片要关掉的洞）。
+ * 降级感知：rw+proc 挂但 rw+no-proc 能起 ⇒ 能力算 true（形态由 launch 时的形状探针定）。
+ */
+export function probeBwrap(): boolean {
+  const plan = probeBwrapShape(BWRAP_CAPABILITY_WORKSPACE)
+  lastBwrapShapeDetail = plan.detail
+  return plan.ok
 }
 
 let probeFn: SandboxProbeFn = (backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap())
+
+/**
+ * **bwrap 真跑一次**（可注入，测试用；argv 直传）。返回 `{status, stderr}`——stderr 是 bwrap
+ * 硬失败时的唯一真相（分类与诊断都靠它）。
+ */
+export type BwrapRunFn = (argv: readonly string[]) => { status: number | null; stderr: string }
+
+const BWRAP_PROBE_PAYLOAD = '/bin/true'
+
+const defaultBwrapRun: BwrapRunFn = (argv) => {
+  try {
+    const r = spawnSync('bwrap', [...argv], { timeout: 5000 })
+    return { status: r.status, stderr: String(r.stderr ?? '') }
+  } catch {
+    return { status: null, stderr: '' }
+  }
+}
+
+let bwrapRun: BwrapRunFn = defaultBwrapRun
+
+/** 注入 bwrap 真跑面（**仅供测试隔离**）；传 `undefined` 复位并清两处缓存。 */
+export function setBwrapRun(fn: BwrapRunFn | undefined): void {
+  bwrapRun = fn ?? defaultBwrapRun
+  shapeCache.clear()
+  cachedAvailability = undefined
+  lastBwrapShapeDetail = undefined
+}
+
+/**
+ * **proc 挂载失败的指纹**（对齐 codex `is_proc_mount_failure`，收窄到两类原文）：
+ * - `Can't mount proc on /newroot/proc: <errno>`（新建 procfs 被 seccomp/userns 挡）；
+ * - `Can't bind mount oldroot/proc on /newroot/proc: … remount …: Not a directory`
+ *   （容器把 /proc/interrupts 等用 devtmpfs 设备节点盖成挂载点，bwrap 递归重挂撞 ENOTDIR——
+ *   云端四轮诊断的原文形态，见 `.scratch/serve-public/cloud-bwrap-evidence.md`）。
+ * 分类**故意收窄**：命中才允许试 no-proc 降级；不命中 = 不可降级 ⇒ fail-closed，
+ * 不许把任何 4xx/挂载错都读成「proc 的锅」然后悄悄降级。
+ */
+export function isProcMountFailure(stderr: string): boolean {
+  return (
+    /Can't (?:bind mount oldroot\/proc|mount proc) on \/newroot\/proc/.test(stderr) &&
+    /Invalid argument|Operation not permitted|Permission denied|No such file or directory|Not a directory/.test(stderr)
+  )
+}
+
+/** 形状探针的结论：这个 (workspace, 档) 的 bwrap 沙箱到底起得来吗、以哪种 proc 形态。 */
+export interface BwrapShapePlan {
+  ok: boolean
+  proc: 'fresh' | 'none'
+  /** 起得来时的完整 bwrap 参数（`--` 与内层命令由调用方追加）。 */
+  args: string[]
+  /** 可观测说明（降级原因 / 失败原文首行——不静默）。 */
+  detail: string
+}
+
+const shapeCache = new Map<string, BwrapShapePlan>()
+
+function firstLine(stderr: string): string {
+  const line = stderr.trim().split('\n')[0] ?? ''
+  return line.length > 160 ? `${line.slice(0, 160)}…` : line
+}
+
+/**
+ * **形状探针（本片的核心）**：拿**真实构造器**在这个 (workspace, 档) 上的产物真跑一次
+ * `bwrap … /bin/true`。旧探针只有 3 个参数（`--ro-bind / /`），从不覆盖挂载形态 ⇒
+ * 「探针过、真跑挂」是结构性的（云端四轮诊断确证：`--proc` 与可写 `--bind` 都挂，而 3 参探针过）。
+ *
+ * 流程（对齐 codex preflight）：fresh 形态失败且 stderr 命中 proc 指纹 ⇒ **重试一次 no-proc 形态**
+ * （单点降级，不做候选链）；两形态都起不来 ⇒ `ok:false` + 失败原文 ⇒ 调用方 fail-closed。
+ * 结论按 (workspace, readOnly, readOnlyRoots) 进程内缓存——同一形状只探一次。
+ */
+export function probeBwrapShape(workspace: string, opts: SandboxOptions = {}): BwrapShapePlan {
+  const key = JSON.stringify([workspace, opts.readOnly === true, opts.readOnlyRoots ?? []])
+  const hit = shapeCache.get(key)
+  if (hit !== undefined) return hit
+  const fresh = buildBwrapProfileArgs(workspace, { ...opts, proc: 'fresh' })
+  const r1 = bwrapRun([...fresh, BWRAP_PROBE_PAYLOAD])
+  if (r1.status === 0) {
+    const plan: BwrapShapePlan = { ok: true, proc: 'fresh', args: fresh, detail: 'bwrap 真参数探针通过' }
+    shapeCache.set(key, plan)
+    return plan
+  }
+  if (isProcMountFailure(r1.stderr)) {
+    const degraded = buildBwrapProfileArgs(workspace, { ...opts, proc: 'none' })
+    const r2 = bwrapRun([...degraded, BWRAP_PROBE_PAYLOAD])
+    if (r2.status === 0) {
+      const plan: BwrapShapePlan = {
+        ok: true,
+        proc: 'none',
+        args: degraded,
+        detail: 'bwrap 降级档（容器限制 /proc 挂载 ⇒ 未挂 /proc；写边界与禁网不受影响）',
+      }
+      shapeCache.set(key, plan)
+      return plan
+    }
+    const plan: BwrapShapePlan = { ok: false, proc: 'fresh', args: fresh, detail: `探针失败（含 no-proc 降级重试）：${firstLine(r2.stderr)}` }
+    shapeCache.set(key, plan)
+    return plan
+  }
+  const plan: BwrapShapePlan = { ok: false, proc: 'fresh', args: fresh, detail: `探针失败：${firstLine(r1.stderr)}` }
+  shapeCache.set(key, plan)
+  return plan
+}
+
+let lastBwrapShapeDetail: string | undefined
+
+/** 能力探针的工作区（真实存在的目录——可写 bind 探的就是「rw 形状起得来吗」）。 */
+const BWRAP_CAPABILITY_WORKSPACE = '/tmp'
 
 /**
  * 平台链覆盖（**仅供测试**）。为什么光注入探针不够：`win32` 是**空链**，而
@@ -123,7 +234,7 @@ function probeFailureDetail(backend: Exclude<SandboxKind, 'none'>): string {
   if (backend === 'bwrap') {
     const installed = spawnSync('bwrap', ['--version'], { timeout: 2000 }).status === 0
     return installed
-      ? 'bwrap 已安装但探针失败：内核不允许创建沙箱（容器/CI 常见——unprivileged userns 被禁，或 AppArmor 限制）'
+      ? `bwrap 已安装但真参数探针失败（${lastBwrapShapeDetail ?? '内核/容器不允许所需挂载——bind/proc 常见'}）`
       : 'bwrap 未安装（要真跑需 `apt-get install -y bubblewrap`）'
   }
   const exists = spawnSync('test', ['-x', '/usr/bin/sandbox-exec'], { timeout: 2000 }).status === 0
@@ -210,6 +321,13 @@ export interface SandboxOptions {
    * （spec/policy.md 演进节「交互式 shell 与 bash 共用门」）。
    */
   inner?: { command: string; args: string[] }
+  /**
+   * **bwrap 专用**：`fresh`（缺省）= 新建 procfs；`none` = 不挂 `/proc`。
+   * `none` 是**降级档**——只允许探针按 stderr 分类命中「容器限制 proc 挂载」时选用
+   * （对齐 codex `mount_proc=false`：有些受限容器拒绝 `--proc`）。降级代价：沙箱内没有 /proc 视图
+   * （进程列表类工具不可用）；写边界与禁网**不受影响**。
+   */
+  proc?: 'fresh' | 'none'
 }
 
 /**
@@ -271,15 +389,27 @@ export function sandboxProfilePath(workspace: string): string {
  * bubblewrap 执行参数（linux，白名单式最小）：禁网 + 只读系统目录 + bind workspace（可写）+ proc/dev + chdir。
  * 纯函数可单测；真跑需 Linux 环境 + bwrap（可用性由探针判，见文件头）。
  */
+/**
+ * 系统只读根按**存在性**过滤（对齐 codex `bwrap.rs` 的 exists() 过滤）：`/lib64`、`/lib`
+ * 在不少最小容器/发行版上**不存在**，无条件 `--ro-bind` 会直接挂（这是独立于 proc 的第二处
+ * 潜在失败）。缺的根跳过并**如实列出**（不静默）。`exists` 可注入（判据要确定性）。
+ */
+export const BWRAP_SYSTEM_ROOTS = ['/usr', '/bin', '/lib', '/lib64'] as const
+
+export function planBwrapSystemRoots(exists: (p: string) => boolean = existsSync): { roots: string[]; skipped: string[] } {
+  const roots: string[] = []
+  const skipped: string[] = []
+  for (const root of BWRAP_SYSTEM_ROOTS) (exists(root) ? roots : skipped).push(root)
+  return { roots, skipped }
+}
+
 export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = {}): string[] {
+  const { roots } = planBwrapSystemRoots()
   return [
     '--unshare-net',
-    '--proc', '/proc',
+    ...(opts.proc === 'none' ? [] : ['--proc', '/proc']),
     '--dev', '/dev',
-    '--ro-bind', '/usr', '/usr',
-    '--ro-bind', '/bin', '/bin',
-    '--ro-bind', '/lib', '/lib',
-    '--ro-bind', '/lib64', '/lib64',
+    ...roots.flatMap((root) => ['--ro-bind', root, root]),
     // 只读档（spec/sandbox.md 演进节）：workspace 用 --ro-bind ⇒ 全树只读（bwrap 白名单式天然成立）
     ...(opts.readOnly === true ? ['--ro-bind', workspace, workspace] : ['--bind', workspace, workspace]),
     /**
@@ -293,13 +423,53 @@ export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = 
 }
 
 /**
+ * 这个 (workspace, 档) **实际能拿到的**沙箱种类（不开进程、无副作用；bwrap 走形状探针缓存，
+ * seatbelt 只看能力探针）。给 `DALUO_REQUIRE_SANDBOX` 那道门在**开终端之前**判断用——
+ * bash 用 `sandboxLaunch` 返回里的 kind 即可，不必单独调它。
+ */
+export async function sandboxEffectiveKind(
+  workspace: string,
+  opts: SandboxOptions = {},
+): Promise<{ kind: SandboxKind; detail?: string }> {
+  const kind = platformSandboxKind()
+  if (kind === 'seatbelt') return { kind }
+  if (kind === 'bwrap' || isLinux()) {
+    const plan = probeBwrapShape(workspace, opts)
+    return plan.ok ? { kind: 'bwrap', detail: plan.detail } : { kind: 'none', detail: plan.detail }
+  }
+  return { kind: 'none', detail: sandboxAvailability().detail }
+}
+
+/**
+ * **fail-closed 门**（spec/sandbox.md 演进节）：`DALUO_REQUIRE_SANDBOX=1` 时，本次执行没有
+ * OS 沙箱就**拒绝**并给出可行动的出口（对齐 Tianshu sandbox-diagnose 的「把死路变成下一步」）。
+ * 缺省关——否则 Windows 与无后端环境全断；云端由启动包装打开。返回 undefined = 不拦。
+ */
+export function sandboxRefusal(
+  launch: { kind: SandboxKind; detail?: string },
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (env.DALUO_REQUIRE_SANDBOX !== '1' || launch.kind !== 'none') return undefined
+  const why = launch.detail !== undefined && launch.detail !== '' ? launch.detail : '当前档位未注入沙箱（危险档，或部署未开沙箱开关）'
+  return (
+    `已拒绝执行：本环境要求 OS 沙箱（DALUO_REQUIRE_SANDBOX=1），但本次没有沙箱——${why}。` +
+    '可改用只读命令（只读形状在受限容器仍可能沙箱可用），或修复运行环境后重试。'
+  )
+}
+
+/**
  * 取 workspace 沙箱的启动命令/参数（异步：seatbelt 需先写 profile）。
  * `kind='none'` → **裸跑**（调用方须把这一点写进决策文案/提示，别静默）。
+ *
+ * bwrap 分支（2026-09-20 演进）：**launch 前先跑形状探针**（真实构造器产物 + `/bin/true`，缓存）——
+ * 起不来就不返回 bwrap 命令（返回 `none` + 失败原文），绝不「探针过了就当能跑」。
+ * 由此云端容器上：可写形状失败 ⇒ 裸跑或被 REQUIRE 门拒；**只读形状通过 ⇒ plan/只读 bash 仍带沙箱**
+ * （四轮诊断：`--ro-bind` + `--tmpfs` + `--dev` 端到端真验通过）。
  */
 export async function sandboxLaunch(
   workspace: string,
   opts: SandboxOptions = {},
-): Promise<{ kind: SandboxKind; command: string; args: string[]; profilePath?: string }> {
+): Promise<{ kind: SandboxKind; command: string; args: string[]; profilePath?: string; detail?: string }> {
   const kind = platformSandboxKind()
   const innerArgs = opts.inner?.args ?? []
   if (kind === 'seatbelt') {
@@ -308,12 +478,17 @@ export async function sandboxLaunch(
     await writeFile(profilePath, buildSandboxProfile(workspace, opts), 'utf8')
     return { kind, command: '/usr/bin/sandbox-exec', args: ['-f', profilePath, opts.inner?.command ?? '/bin/bash', ...innerArgs], profilePath }
   }
-  if (kind === 'bwrap') {
-    return { kind, command: 'bwrap', args: [...buildBwrapProfileArgs(workspace, opts), opts.inner?.command ?? '/bin/bash', ...innerArgs] }
+  if (kind === 'bwrap' || isLinux()) {
+    const plan = probeBwrapShape(workspace, opts)
+    if (plan.ok) {
+      return { kind: 'bwrap', command: 'bwrap', args: [...plan.args, opts.inner?.command ?? '/bin/bash', ...innerArgs], detail: plan.detail }
+    }
+    // 形状起不来：如实回落裸跑（或被调用方的 REQUIRE 门拒）——detail 带失败原文
+    return { kind: 'none', command: opts.inner?.command ?? defaultShell(), args: innerArgs, detail: `bwrap 形状起不来——${plan.detail}` }
   }
   // 无 OS 沙箱平台（含 Windows）→ 回落到**平台默认 shell**（与 bash 工具同一解析）。
   // 这里曾硬编码 `/bin/bash`：Windows 上该路径不存在 → spawn ENOENT；而 CLI 默认
   // `enableBashSandbox: true` 会走这条分支，于是产品在 Windows 上**每一条 bash 都失败**
   // （2026-09-13 真跑 daluo 分析两个仓库时暴露：连 `echo hello` 都 ENOENT）。
-  return { kind, command: opts.inner?.command ?? defaultShell(), args: innerArgs }
+  return { kind, command: opts.inner?.command ?? defaultShell(), args: innerArgs, detail: sandboxAvailability().detail }
 }
