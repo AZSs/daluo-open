@@ -494,3 +494,31 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 - **顺带确证的两个环境事实**：另一台机器全量 23–24 红全部来自本机环境项（受限 seatbelt +
   rg 缺失，均已用证据钉死，与代码无关）；交付断点再踩一次（dist 停在旧提交，四笔沙箱提交
   皆未进产物——已重建重打包，`DALUO_REQUIRE_SANDBOX=1` 落生成器）。
+
+
+## 演进：第二档换成 **X1 形态**——ro-overlay 新根（B 判决落地，2026-09-20 第四批）
+
+> 第 6–8 轮判决（`.scratch/serve-public/overlay-diag{,2,3}.mjs`，证据 md 已入库）：**B 成立，但 key
+> 不是 lowerdir-only**——单 lower 无 upper 在该内核挂不上（W1/W2 ✘）。真正管用的是
+> **`-o ro` 作为初始挂载标志**：`mount -o ro -t overlay overlay -o lowerdir=/,upperdir=<tmpfs>/u,
+> workdir=<tmpfs>/w <root>`——不是 MS_REMOUNT，恰好绕开本容器「禁对既有挂载 remount」的内核级
+> 限制（bwrap 的 --bind 与旧 unshare 形态的 remount,ro / 都死在这条上）；合并视图写 /usr 得
+> **真 EROFS**（第 8 轮外部核验：写 /usr 不落真根树、写工作区真落盘）。
+
+- **X1 形态**（`buildUnshareScript` / `probeUnshare` 均换）：ro-overlay 新根 + `--bind` 工作区
+  （写真落盘）+ **bind /dev** + **tmpfs /tmp** + **新 proc** + `pivot_root` + `umount -l /mnt` 卸旧根，
+  末行 `exec "$@"` 交接。两条**实测必要件**（第 8 轮 X2/X3 判的，判据与变异都钉住）：
+  bind /dev——ro 新根里 /dev/null 只读会断一切重定向；新 proc——overlay 的 /proc 只是底层
+  空目录，不挂则 /proc/self 不存在。COW 变体（不加 ro，X4）不用：语义是「写了会消失」而非 EROFS。
+- **enforcement 仍 partial（描述重划）**：ro-overlay 根树只读（EROFS）+ 禁网 + 新 proc 是真的；
+  /tmp（tmpfs）与 /dev（bind 容器自己的设备面）不在栅栏内——与 bwrap 的「未挂载处根本不存在」
+  仍不是一个量级，链位仍在 bwrap 之后。
+- **零 MS_REMOUNT 是一条独立判据**（X1 的全部意义）：构造器与探针脚本都不许出现 remount。
+- 验证探针改判：写 /usr 必须 EROFS（没拒 = exit FENCE_FAILED）、写工作区必须成功、
+  `test -d /proc/self`（新 proc 挂没挂）。「能起进程」≠「有栅栏」的纪律不变。
+- 判据 12 条 + 变异 9 条（旧「remount 顺序」判据随契约翻面成 X1 形状；变异①换靶为「丢 -o ro
+  退 COW」，新增 ⑧⑨ 打两条必要件；锚点撞双份时失配守卫如实停，带上下文行区分后修复）。
+- **边界（如实记）**：第 8 轮验的是**诊断脚本**本身（端到端全绿）；**产品脚本的线上活体还没跑**——
+  形状相同但接的是真实 workspace 与 `exec "$@"` 交接。部署那轮看两样：bash 结果里出现
+  `[沙箱：unshare·partial——…]`、可写 bash 真的能跑（写入落盘）。在那之前，云端 bash 维持
+  拒绝（REQUIRE=1 的 fail-closed 姿势）。
