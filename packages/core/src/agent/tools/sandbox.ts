@@ -48,9 +48,10 @@ const ENFORCEMENT: Readonly<Record<Exclude<SandboxKind, 'none'>, SandboxEnforcem
   seatbelt: 'partial', // 黑名单：allow default + deny 列举的破坏面 → 未列举处仍可写
   bwrap: 'full', // 白名单挂载：未挂载处不可写，且 --unshare-net
   /**
-   * **如实标 partial，不许标 full**：根树 remount-ro + 禁网（`--net` 内核强制，诊断 S4 真验）+
-   * 新 proc 是真的；但 `/tmp`、`/mnt`、`/dev` 等**独立挂载不在栅栏内**（remount-ro 只作用根挂载）
-   * ——与 bwrap 的「未挂载处根本不存在」不是一个量级。链位在 bwrap 之后正是这个原因。
+   * **如实标 partial，不许标 full**（X1 形态，2026-09-20 第 8 轮）：ro-overlay 根树只读（写 /usr 得
+   * 真 EROFS，外部核验过）+ 禁网（`--net` 内核强制）+ 新 proc 是真的；但 `/tmp`（tmpfs 可写）与
+   * `/dev`（bind 容器自己的设备面）**不在栅栏内**——与 bwrap 的「未挂载处根本不存在」仍不是一个
+   * 量级。链位在 bwrap 之后正是这个原因。
    */
   unshare: 'partial',
 }
@@ -250,26 +251,43 @@ export function assertSafeScriptPath(workspace: string): void {
 const UNSHARE_PREFIX = ['--mount', '--net', '--propagation', 'private'] as const
 
 /**
- * unshare 沙箱的**安装脚本**（在 mount ns 里由 bash 执行，末行 `exec "$@"` 交接内层命令）：
- * ① 可写形状先 `--bind` 工作区（诊断 S1 真验：同一容器里 bwrap 的 `--bind` 挂在 MS_REMOUNT 上，
- *    而 mount ns 内的 `mount --bind` **成功**）；② `remount,ro /` 把根树变只读（栅栏——**容器未验过
- *    的部分由验证探针当场立栅栏检查**，见 probeUnshare）；③ 新 proc（S3）。
- * **顺序要紧**：bind 在 remount-ro **之前**——bind 出的是独立挂载，不被根的 remount 波及。
+ * unshare 沙箱的**安装脚本**（X1 形态，2026-09-20 第 8 轮端到端全绿；在 mount ns 里由 bash 执行，
+ * 末行 `exec "$@"` 交接内层命令）：
+ * ① 暂存 tmpfs 上造 **`-o ro` overlay 新根**（overlay 必须 upperdir+workdir 才肯挂——第 7 轮：
+ *   单 lower 无 upper 在该内核挂不上）。**栅栏就在 `-o ro` 这个初始挂载标志上**——不是
+ *   MS_REMOUNT，恰好绕开本容器「禁对既有挂载 remount」的内核级限制（bwrap 的 --bind 与
+ *   `remount,ro /` 都死在那条上）；合并视图写 /usr 得**真 EROFS**（第 8 轮外部核验过）。
+ * ② 可写形状 `--bind` 工作区（写**真落盘**，外部核验过）。
+ * ③ 两条**实测必要件**：bind /dev（ro 新根里 /dev/null 只读会断一切重定向）；新 proc
+ *   （overlay 的 /proc 只是底层空目录，不挂新 proc 则 /proc/self 不存在——第 8 轮 X2/X3 判的）。
+ * ④ `pivot_root` 进新根 + `umount -l /mnt` 卸旧根（含暂存 tmpfs——ro 形态下 upperdir 无人写，
+ *   卸掉无害）。
+ * COW 变体（不加 ro，X4）也能用，但语义是「写了会消失」而非 EROFS——**不用**。
  */
 export function buildUnshareScript(workspace: string, opts: { readOnly?: boolean } = {}): string {
   assertSafeScriptPath(workspace)
   return [
     'set -e',
-    ...(opts.readOnly === true ? [] : [`mount --bind ${workspace} ${workspace}`]),
-    'mount -o remount,ro /',
-    'mount -t proc proc /proc',
+    'mkdir -p /tmp/.daluo-sb-up',
+    'mount -t tmpfs tmpfs /tmp/.daluo-sb-up',
+    'mkdir -p /tmp/.daluo-sb-up/u /tmp/.daluo-sb-up/w',
+    'mkdir -p /tmp/.daluo-sb-root',
+    'mount -o ro -t overlay overlay -o lowerdir=/,upperdir=/tmp/.daluo-sb-up/u,workdir=/tmp/.daluo-sb-up/w /tmp/.daluo-sb-root',
+    ...(opts.readOnly === true ? [] : [`mount --bind ${workspace} /tmp/.daluo-sb-root${workspace}`]),
+    'mount --bind /dev /tmp/.daluo-sb-root/dev',
+    'mount -t tmpfs tmpfs /tmp/.daluo-sb-root/tmp',
+    'mount -t proc proc /tmp/.daluo-sb-root/proc',
+    'cd /tmp/.daluo-sb-root',
+    'pivot_root . mnt',
+    'cd / 2>/dev/null || true',
+    'umount -l /mnt 2>/dev/null || true',
     `cd ${workspace}`,
     'exec "$@"',
   ].join('\n')
 }
 
 /** unshare 沙箱档位的人话说明（bash 结果里写明「用的是哪档」，降级不静默）。 */
-const UNSHARE_DETAIL = 'unshare·partial：根树只读 + 禁网 + 新 proc；/tmp、/mnt、/dev 等独立挂载不在栅栏内'
+const UNSHARE_DETAIL = 'unshare·partial：ro-overlay 根树只读（写 /usr 得 EROFS）+ 禁网 + 新 proc；/tmp（tmpfs）与 /dev（bind）不在栅栏内'
 
 /** 验证探针的**判负退出码**：栅栏没立起来（写 /usr 居然成功）——与「进程起不来」区分开。 */
 const UNSHARE_FENCE_FAILED = 4
@@ -308,11 +326,21 @@ export function probeUnshare(): boolean {
   const ws = BWRAP_CAPABILITY_WORKSPACE
   const script = [
     'set -e',
-    `mount --bind ${ws} ${ws}`,
-    'mount -o remount,ro /',
-    'mount -t proc proc /proc',
+    'mkdir -p /tmp/.daluo-sb-up',
+    'mount -t tmpfs tmpfs /tmp/.daluo-sb-up',
+    'mkdir -p /tmp/.daluo-sb-up/u /tmp/.daluo-sb-up/w',
+    'mkdir -p /tmp/.daluo-sb-root',
+    'mount -o ro -t overlay overlay -o lowerdir=/,upperdir=/tmp/.daluo-sb-up/u,workdir=/tmp/.daluo-sb-up/w /tmp/.daluo-sb-root',
+    `mount --bind ${ws} /tmp/.daluo-sb-root${ws}`,
+    'mount --bind /dev /tmp/.daluo-sb-root/dev',
+    'mount -t proc proc /tmp/.daluo-sb-root/proc',
+    'cd /tmp/.daluo-sb-root',
+    'pivot_root . mnt',
+    'umount -l /mnt 2>/dev/null || true',
+    // 验证栅栏（第 8 轮的判据）：工作区可写、根树写必须 EROFS（没拒 = exit FENCE_FAILED）、新 proc 挂上了
     `touch ${ws}/.daluo-sb-probe && rm -f ${ws}/.daluo-sb-probe`,
     `if touch /usr/.daluo-sb-deny 2>/dev/null; then rm -f /usr/.daluo-sb-deny; exit ${UNSHARE_FENCE_FAILED}; fi`,
+    'test -d /proc/self',
     'exec /bin/true',
   ].join('\n')
   const r = unshareRun([...UNSHARE_PREFIX, '--', '/bin/bash', '-c', script])

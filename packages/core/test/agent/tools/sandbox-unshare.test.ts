@@ -47,20 +47,38 @@ afterEach(() => {
   delete process.env.DALUO_REQUIRE_SANDBOX
 })
 
-describe('构造器（安装脚本）', () => {
-  it('★ 写形状：bind 工作区 + remount,ro / + 新 proc + cd + exec "$@"；bind 必须在 remount-ro **之前**', () => {
+describe('构造器（安装脚本，X1 形态——第 8 轮端到端全绿的那个）', () => {
+  it('★ 写形状：ro-overlay 新根（-o ro 初始标志）+ bind ws + bind /dev + tmpfs /tmp + 新 proc + pivot + 卸旧根 + exec', () => {
     const script = buildUnshareScript('/ws')
-    expect(script).toContain('mount --bind /ws /ws')
-    expect(script).toContain('mount -o remount,ro /')
-    expect(script).toContain('mount -t proc proc /proc')
+    expect(script).toContain('mount -o ro -t overlay overlay -o lowerdir=/,upperdir=/tmp/.daluo-sb-up/u,workdir=/tmp/.daluo-sb-up/w /tmp/.daluo-sb-root')
+    expect(script).toContain('mount --bind /ws /tmp/.daluo-sb-root/ws')
+    expect(script, '必要件①：bind /dev——ro 新根里 /dev/null 只读会断一切重定向（第 8 轮 X3 判的）').toContain('mount --bind /dev /tmp/.daluo-sb-root/dev')
+    expect(script, '必要件②：新 proc——overlay 的 /proc 只是底层空目录（第 8 轮 X2 判的）').toContain('mount -t proc proc /tmp/.daluo-sb-root/proc')
+    expect(script).toContain('mount -t tmpfs tmpfs /tmp/.daluo-sb-root/tmp')
+    expect(script).toContain('pivot_root . mnt')
+    expect(script).toContain('umount -l /mnt')
     expect(script).toContain('cd /ws')
     expect(script).toContain('exec "$@"')
-    expect(script.indexOf('mount --bind /ws /ws'), 'bind 在 remount-ro 之前——bind 是独立挂载，不被根的 remount 波及').toBeLessThan(script.indexOf('mount -o remount,ro /'))
+    expect(script.indexOf('mount -o ro -t overlay'), '根先立起来，再往上挂可写的件').toBeLessThan(script.indexOf('mount --bind /ws'))
   })
 
-  it('★ 只读形状：无 bind（根已 remount-ro 即全树只读——ro 是 rw 的子集）', () => {
-    expect(buildUnshareScript('/ws', { readOnly: true })).not.toContain('--bind')
-    expect(buildUnshareScript('/ws', { readOnly: true })).toContain('mount -o remount,ro /')
+  it('★ 零 MS_REMOUNT（X1 的全部意义）：脚本不出现 remount；且带 -o ro（不是「写了会消失」的 COW 变体）', () => {
+    for (const ws of ['/ws', '/repo/a.b_c']) {
+      const script = buildUnshareScript(ws)
+      expect(script, `本容器禁对既有挂载 remount——bwrap 与旧 unshare 形态都死在这条上：${ws}`).not.toContain('remount')
+      expect(script).toContain('-o ro')
+    }
+    const ro = buildUnshareScript('/ws', { readOnly: true })
+    expect(ro).not.toContain('remount')
+    expect(ro).toContain('-o ro')
+  })
+
+  it('★ 只读形状：无 ws bind（ro 根下全树已只读——ro 是 rw 的子集），其余件齐', () => {
+    const ro = buildUnshareScript('/ws', { readOnly: true })
+    expect(ro).not.toContain('mount --bind /ws ')
+    expect(ro).toContain('mount -o ro -t overlay')
+    expect(ro).toContain('mount --bind /dev')
+    expect(ro).toContain('mount -t proc proc')
   })
 
   it('★ 路径门：workspace 越出安全字符集（引号/空格/`$`）⇒ throw（脚本注入面，fail loud 不转义）', () => {
@@ -93,10 +111,13 @@ describe('验证探针：通过 = 栅栏真立起来了（不是「能起进程�
     expect(argv.slice(0, 4)).toEqual(['--mount', '--net', '--propagation', 'private'])
     expect(argv[4]).toBe('--')
     const script = argv[7]!
-    expect(script).toContain('mount --bind /tmp /tmp')
-    expect(script).toContain('mount -o remount,ro /')
-    expect(script).toContain('mount -t proc proc /proc')
-    expect(script, '拒写检查：remount-ro 之后写 /usr 居然成功 ⇒ 栅栏没立').toContain('touch /usr/.daluo-sb-deny')
+    expect(script).toContain('mount -o ro -t overlay overlay')
+    expect(script).toContain(`mount --bind /tmp /tmp/.daluo-sb-root/tmp`)
+    expect(script).toContain('mount --bind /dev /tmp/.daluo-sb-root/dev')
+    expect(script).toContain('mount -t proc proc /tmp/.daluo-sb-root/proc')
+    expect(script, '拒写检查：ro 根上写 /usr 居然成功 ⇒ 栅栏没立（EROFS 才算过）').toContain('touch /usr/.daluo-sb-deny')
+    expect(script, '新 proc 挂没挂要验（不挂则 /proc/self 不存在）').toContain('test -d /proc/self')
+    expect(script, '零 MS_REMOUNT——探针自己也不许用 remount').not.toContain('remount')
     expect(script).toContain('exec /bin/true')
   })
 
@@ -120,7 +141,7 @@ describe('链序与云端获救（分派走 resolveChainForShape 的链序，不
     expect(args[4]).toBe('--')
     expect(args[5]).toBe('/bin/bash')
     expect(args[6]).toBe('-c')
-    expect(args[7]).toContain('mount --bind /ws /ws')
+    expect(args[7]).toContain('mount --bind /ws /tmp/.daluo-sb-root/ws')
     expect(args.at(-1), '交接位是 /bin/bash——bash 工具追加 -c <cmd> 后正好 exec "$@"').toBe('/bin/bash')
     expect(launch.detail).toContain('partial')
   })

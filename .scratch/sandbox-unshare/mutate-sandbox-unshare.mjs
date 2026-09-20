@@ -12,11 +12,11 @@ const 原 = Object.fromEntries(文件.map((f) => [f, readFileSync(f, 'utf8')]))
 
 const 变异 = [
   {
-    名: '① 安装脚本丢 remount-ro（根树栅栏没立——只剩 bind+proc 的「半截沙箱」）',
+    名: '① 丢 -o ro（退成 COW 变体 X4——根可写，写了会消失而不是 EROFS，栅栏没了）',
     文件: 沙箱,
-    找: "    'mount -o remount,ro /',\n    'mount -t proc proc /proc',\n    `cd ${workspace}`,",
-    换为: "    'mount -t proc proc /proc',\n    `cd ${workspace}`,",
-    该红: /remount/,
+    找: "    'mount -o ro -t overlay overlay -o lowerdir=/,upperdir=/tmp/.daluo-sb-up/u,workdir=/tmp/.daluo-sb-up/w /tmp/.daluo-sb-root',\n    ...(opts.readOnly === true ? [] : [`mount --bind ${workspace} /tmp/.daluo-sb-root${workspace}`]),",
+    换为: "    'mount -t overlay overlay -o lowerdir=/,upperdir=/tmp/.daluo-sb-up/u,workdir=/tmp/.daluo-sb-up/w /tmp/.daluo-sb-root',\n    ...(opts.readOnly === true ? [] : [`mount --bind ${workspace} /tmp/.daluo-sb-root${workspace}`]),",
+    该红: /EROFS|COW|零 MS_REMOUNT/,
   },
   {
     名: '② unshare 被标成 full（把 partial 当 full 用——spec 明令禁止）',
@@ -52,6 +52,20 @@ const 变异 = [
     找: "      failures.push(`unshare 验证探针未过——${lastUnshareDetail ?? probeFailureDetail('unshare')}`)\n",
     换为: '',
     该红: /吞|两档|permission denied/,
+  },
+  {
+    名: '⑧ 丢 bind /dev（第 8 轮必要件①——ro 新根里 /dev/null 只读，一切重定向全断）',
+    文件: 沙箱,
+    找: "    'mount --bind /dev /tmp/.daluo-sb-root/dev',\n    'mount -t tmpfs tmpfs /tmp/.daluo-sb-root/tmp',",
+    换为: "    'mount -t tmpfs tmpfs /tmp/.daluo-sb-root/tmp',",
+    该红: /必要件|bind \/dev/,
+  },
+  {
+    名: '⑨ 丢新 proc（第 8 轮必要件②——/proc/self 不存在，工具面大量坏死）',
+    文件: 沙箱,
+    找: "    'mount -t tmpfs tmpfs /tmp/.daluo-sb-root/tmp',\n    'mount -t proc proc /tmp/.daluo-sb-root/proc',",
+    换为: "    'mount -t tmpfs tmpfs /tmp/.daluo-sb-root/tmp',",
+    该红: /必要件|proc/,
   },
   {
     名: '⑥ bash 的 partial 档位说明被删（降级静默）',
