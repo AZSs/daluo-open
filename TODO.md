@@ -3937,3 +3937,20 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
 - **又踩了一次 CRLF（本会话第 N 次，记下来）**：给本节追加"回归"那一行时，我用 Python 脚本按
   `\n` 找锚点——而 TODO.md 是 CRLF，锚点返 −1 直接抛。改成用编辑器追加即成。
   **凡按行找锚点，必须先剥 `\r` 或用编辑器**（这条已写进仓库的已知坑，我这次仍然栽了）。
+
+## ④ 落地：computer use 的原生提供方（Cua Driver SDK）——2026-09-18
+
+用户「接」后做的（四件里的 ④）。落 `spec/mcp-client.md` 演进节。
+
+- `core/src/computer-use/cua-driver.ts`：动态 import（ESM-only，`createRequire` 报
+  `ERR_PACKAGE_PATH_NOT_EXPORTED`，判据当场抓到）+ 懒加载 + 拿不到返 null；
+  开关 `DALUO_COMPUTER_USE=cua-driver`（缺省 off；开了但依赖不可用**装配期抛清原因**；非法值 fail loud）。
+- 真目录 **55 个工具**（18 个只读）→ `cua_driver__<name>`；`readOnly` 取上游 `readOnlyHint`；
+  **每个一律 external** ⇒ 复用 policy 既有 external 门（受限档 ask、plan deny）——② 那条门的第二个消费者。
+- 截图落盘走**同一套** `describeBlocks`（MCP 那套语义与上限）；`degraded`/`errorCode` 如实带出。
+- 判据 8 条 + 2 变异（假 driver 注入，不依赖原生依赖/桌面权限）。`npm run check` = **2497 passed / 7 skipped**。
+- **活体**（真 `daluo run`，只读）：真挂上并调通 `check_permissions` / `health_report` ⇒
+  **Accessibility / Screen Recording 均未授予**、驱动自报 degraded。**`permissions grant` 会改系统权限状态，
+  归用户——我和模型都没执行** ⇒ 真正的桌面操作（截图/输入）**未验证**，如实记。
+- **仍未做**：① 图像分片进模型（不接它，模型看不到截图，只能靠 AX 树/`get_window_state` 的文本树）；
+  ③ 指引通道（上游那段 computer-use 指引没地方放）；提供方**唯一性**接缝（我们现在是单开关，够用）。

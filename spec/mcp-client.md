@@ -134,3 +134,38 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
   ask 变 allow，即修复前那副样子）。
 - **仍未做**（②，触发条件）：MCP 工具的**可见性**档（dsh/codex 都有「某档才挂某工具」的可见性门，
   我们只有 allow/ask/deny）；以及把桌面控制接上原生 provider（见 computer use 演进节）。
+
+## 演进：computer use 的**原生提供方**（Cua Driver SDK，2026-09-18）
+
+> 用户口径：「接」。这是四件里的 ④（原生 vs MCP）。取源事实：上游 dsh 的能力位只做
+> 「**一个能力位、一个提供方**」的注册（`ctx.computerUse.register(name)`，重复注册即失败），
+> 工具与指引全归提供方；npm 上只有**原生 SDK**（`@trycua/cua-driver`，无 CLI），MCP 那条要另装
+> Rust CLI——所以原生是门槛最低的一条。
+
+**落地的形状**（`core/src/computer-use/cua-driver.ts`）：
+
+- **懒加载 + fail loud**：`loadCuaDriver()` 动态 `import()`（**必须动态 import**：这个包是 ESM-only，
+  `createRequire` 会 `ERR_PACKAGE_PATH_NOT_EXPORTED`——判据当场抓到），拿不到就 null（同 `loadPty`）。
+  开关 `DALUO_COMPUTER_USE=cua-driver`（**缺省 off**，对齐上游「都不缺省开」）；开关开了但依赖不可用
+  ⇒ **装配期就抛清原因**（不是默默没有工具）；非法值 fail loud。
+- **目录 → 工具**：`listToolsJson()`（真目录 55 个工具）→ `cua_driver__<name>`，`parameters` 直接用
+  上游 `inputSchema`，`readOnly` 取上游 `annotations.readOnlyHint`（真目录里 18 个只读），
+  描述里带上人话标记（只读/会改世界/破坏性/风险档）。
+- **门**：**每个工具一律 `external: true`** ⇒ policy 那条**既有**的 external 门就是它的权限档：
+  受限档 ask、plan deny、危险档 allow（判据里用真 `createPolicy` 走了三档 × plan，并有变异对照）。
+  这是 ②（per-server 副作用档）之后**同一条门**的第二个消费者，没有再新开判定。
+- **截图**：模型这一版看不到图（图像分片未接），所以图**落盘**（`<cwd>/.daluo/tool-results/cua-images`）
+  + 说明行，**复用 MCP 那套 `describeBlocks`**（同一套语义与上限，不另写一份）；
+  `isError`/`errorCode`/`degraded` 一律如实带出。
+- **生命周期**：`assembleTools().close()` 里 `shutdown()` + `uniffiDestroy()`（同 LSP/MCP 的收尾位置）。
+
+**判据 8 条 + 2 变异**（假 driver 注入：目录/结果/权限都可控，不依赖原生依赖也不需要桌面权限）：
+声明与 meta 接线、真过 policy 三档 × plan、坏 JSON fail loud、图片落盘（md5 + PNG 魔数）、
+isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`）、缺省 off + 非法值 fail loud、
+**真依赖那一条**（真挂上：提供方名、工具数 >10、每个都带 external）。
+
+**活体（真 `daluo run`，只做只读探测）**：模型调 `cua_driver__check_permissions{prompt:false}` 与
+`cua_driver__health_report` ⇒ 原话 `❌ Accessibility: NOT granted.` / `❌ Screen Recording: NOT granted.`
+/ `⚠️ cua-driver 0.28.2 on darwin — degraded`。**如实记边界**：这台机器两个 TCC 权限都没给，
+所以**真正的桌面操作（截图/输入）没被验证**；`cua-driver permissions grant` 会**改变系统权限状态**，
+那一步归用户，我没有执行（模型自己也没执行，并在回答里说清了）。
