@@ -3938,7 +3938,7 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
   `\n` 找锚点——而 TODO.md 是 CRLF，锚点返 −1 直接抛。改成用编辑器追加即成。
   **凡按行找锚点，必须先剥 `\r` 或用编辑器**（这条已写进仓库的已知坑，我这次仍然栽了）。
 
-## ④ 落地：computer use 的原生提供方（Cua Driver SDK）——2026-09-18
+## ④ 落地：computer use 的原生提供方（Cua Driver SDK）——2026-09-18（`3c47c92`）
 
 用户「接」后做的（四件里的 ④）。落 `spec/mcp-client.md` 演进节。
 
@@ -3952,5 +3952,11 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
 - **活体**（真 `daluo run`，只读）：真挂上并调通 `check_permissions` / `health_report` ⇒
   **Accessibility / Screen Recording 均未授予**、驱动自报 degraded。**`permissions grant` 会改系统权限状态，
   归用户——我和模型都没执行** ⇒ 真正的桌面操作（截图/输入）**未验证**，如实记。
+- **合入主线（拉取到 `b2661c2` 之后）的复核**：本片判据 8 条全绿，`npm run check` = **2721 passed / 7 skipped**
+  （上一行那个 2497 是拉取前那次跑的）。同批进来的两处**测试闸缺陷**各自修掉，都落在「测试不许碰
+  真实配置/仓库」这本账上：① `project.test.ts` 的隔离守卫在 macOS 上恒假（拿 `realpath()` 过的 HOME
+  比没 `realpath()` 的 `tmpdir()`）⇒ 那个文件 12 条判据全卡在门口、**判据成了假红**（`ba2a75c`）；
+  ② 测试继承上游 git 的定位变量（`git commit <路径>` 导出的是本仓库 `.git/next-index-*.lock` 的
+  **绝对路径**）⇒ 临时仓库里的 git 读写的是本仓索引，**带路径的提交必被钩子拦下**（`1909dea`）。
 - **仍未做**：① 图像分片进模型（不接它，模型看不到截图，只能靠 AX 树/`get_window_state` 的文本树）；
   ③ 指引通道（上游那段 computer-use 指引没地方放）；提供方**唯一性**接缝（我们现在是单开关，够用）。
