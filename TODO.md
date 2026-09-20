@@ -3984,3 +3984,24 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
   + 变异 3 条**各自证明一条接线**（删掉清理循环 ⇒ 4/4 红；`readGitFacts` 退回继承 ⇒ 只红 facts 那两条；
   `git_commit` 退回继承 ⇒ 只红提交那条）。**新边界**：`bash`/`terminal` **不摘**——它们是给用户/模型
   跑命令的原样外壳，env 该继承就继承（spec/web-git.md 演进节记了）。
+
+## ④① 落地：工具结果的图**进请求**（图像分片接通）——2026-09-20（`7d62331`）
+
+用户「开工」后按我给的三项建议做的（形态=随后那条 user 消息 / 不下采样只做上限 / vision 门缺省关）。
+落 `spec/mcp-client.md` 演进节；`spec/attachments.md` 那条「图片模型可见」的边界同步改成「工具侧已接、人上传那条仍未接」。
+
+- 取源（dsh 实读）：适配器有图像内容块且**对载不了图的角色直接拒**（chat-completions 的 tool role 载不了图），
+  工具结果的图配一行归属说明；图是持久化 attachment（内容寻址 + 编码阶梯 + maxPixels，依赖原生 sharp）。
+  **借形态与上限，不借附件库与编解码**。
+- 落法：`tool/result` 加可选 `images`（path/mediaType/bytes，**与 output 并列**——output 会过结果预算，
+  图引用不该被改写；老日志照常解析）；`describeBlocks` 同时返回落盘引用（MCP 与 computer use 一起接上）；
+  `agent/tool-images.ts` 做能力门 + 上限 + 读盘；`foldToLlmMessages` 在**整轮工具消息之后**附一条 user 消息。
+- **能力门 fail-closed**：`DALUO_LLM_VISION`（同 context window：客户声明，不猜默认）——没声明就一张都不读、
+  都不发，只留一行说明（含怎么开）。
+- 判据 7 条 + 3 变异（各自红在**它该红的那条**）。**变异②第一次没红**（真发现）：原用例第一张图先被体积上限
+  拦下 ⇒ 张数上限根本没被走到，补「两张都合规的小图」那条用例才真红（记在脚本注释里）。
+- 判据翻面 4 处：mcp/cua 两处「本版本不把图给模型看」改钉**引用本身**（更严）；http 两处 callTool 深比补 `images: []`。
+- **本片自己那条 `ambient-git-env` 判据在并发全量下红过一次**：不是判据错，是它的**清理**与未退出的 git 进程
+  竞态（`ENOTEMPTY: rmdir .../.git/ai`，单跑恒绿）；给 `rm` 加 `maxRetries` 后单跑复验 3 次绿。
+- **未做（如实记）**：人在界面上传图（要动 `message/user` 的 content 契约）、缩图（要引原生图像库）、
+  图按路径引用 artifact（被清理 ⇒ 那次请求退回纯文本）、视觉声明是 provider 级 env（没有每模型粒度）。
