@@ -165,15 +165,17 @@ describe('上下文窗口走凭证同链（process.env > 用户配置 > 项目 .
   })
 })
 
-describe('视觉能力位：**每模型**声明（spec/mcp-client.md 决议节）', () => {
+describe('视觉能力位：**每模型**声明（spec/mcp-client.md 决议节；2026-09-20 翻面：解析点挪到 LlmClient）', () => {
   const 存 = async (configHome: string, provider: Record<string, unknown>): Promise<void> =>
     saveUserConfig(configFilePath(configHome), { providers: [{ id: 'p1', name: 'cfg', baseUrl: 'https://cfg/v1', apiKey: 'k', model: 'm-cfg', ...provider }], activeProviderId: 'p1' })
 
-  it('★ 模型条目的 vision:true ⇒ 解析出 DALUO_LLM_VISION=1（面板打的勾就够，不用碰全局 env）', async () => {
+  it('★ 模型条目的 vision:true ⇒ 编进**模型表**（DALUO_LLM_VISION_MODELS），兜底键不出（没声明就没兜底）', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
     await 存(configHome, { models: [{ name: 'm-cfg', vision: true }] })
-    expect((await resolveLlmEnv({ cwd, processEnv: {}, configHome })).DALUO_LLM_VISION).toBe('1')
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(env.DALUO_LLM_VISION_MODELS, '面板打的勾编成表，交给 LlmClient 现算').toBe('m-cfg=1')
+    expect('DALUO_LLM_VISION' in env, '模型级声明不再混进兜底键（解析点已挪到客户端）').toBe(false)
   })
 
   it('★ 谁都没声明 ⇒ **不出这个键**（fail-closed 的输入侧：下游据此不发图）', async () => {
@@ -181,21 +183,25 @@ describe('视觉能力位：**每模型**声明（spec/mcp-client.md 决议节�
     const configHome = await tempDir()
     await 存(configHome, { models: [{ name: 'm-cfg' }] })
     const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
-    expect('DALUO_LLM_VISION' in env, '没声明就不写键（下游 `vision === true` 才算支持）').toBe(false)
+    expect('DALUO_LLM_VISION' in env, '没声明就不写兜底键（下游 `vision === true` 才算支持）').toBe(false)
+    expect('DALUO_LLM_VISION_MODELS' in env, '没有声明过的条目就不编表').toBe(false)
   })
 
-  it('★ 判别性的一条：模型条目说**不能**看图，而全局 env 写着 `1` ⇒ **模型条目赢**（env 只当兜底）', async () => {
+  it('★ 模型条目说**不能**而全局 env 写 `1`：兜底键照传、模型表如实编 false——「模型赢」在 LlmClient 判（见 core/test/llm）', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
     await 存(configHome, { models: [{ name: 'm-cfg', vision: false }] })
     const env = await resolveLlmEnv({ cwd, processEnv: { DALUO_LLM_VISION: '1' }, configHome })
-    expect(env.DALUO_LLM_VISION, '窗口那条是 env 最强，视觉这条故意相反：模型属性比全局 env 可信').toBe('0')
+    expect(env.DALUO_LLM_VISION, 'env 声明如实当**兜底**传下去（不在这里做模型级否决）').toBe('1')
+    expect(env.DALUO_LLM_VISION_MODELS, '模型自己的声明编进表——客户端按「模型 ?? 兜底」现算').toBe('m-cfg=0')
   })
 
   it('★ 提供方级声明兜底（模型条目没写时用它的）', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
     await 存(configHome, { vision: true, models: [{ name: 'm-cfg' }] })
-    expect((await resolveLlmEnv({ cwd, processEnv: {}, configHome })).DALUO_LLM_VISION).toBe('1')
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(env.DALUO_LLM_VISION).toBe('1')
+    expect('DALUO_LLM_VISION_MODELS' in env, '条目没写就不进表（缺省 = 让兜底说话）').toBe(false)
   })
 })
