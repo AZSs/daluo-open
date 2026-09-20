@@ -4050,3 +4050,17 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
 - 行为沿用 omit：没声明就不读、不发，只留说明行（与 codex 的占位文本同形）；**不做** 4xx 后重试删图。
 - 判据 4 条（含「模型条目说不能而全局 env 说能 ⇒ 模型条目赢」这条判别性判据）。
 - **边界**：会话中途换模型（`withModel`）后能力位不跟着换（按会话启动时解析的那份）；面板上的勾（server/ui 面）另计。
+
+### 视觉位跟换模型：动手前的设计决定（2026-09-20，**未实现**）
+
+`withModel(model)`（`core/src/llm/client.ts:255`）走的是 `withConfig({ model })` ⇒ **能力位是被带过去的、不是丢的**，
+洞在「换模型后没重算」：切到没有视觉的模型时仍会发图。要动就按这个形状（已量清，避免下轮重新摸）：
+
+- `LlmConfig` 增一个**每模型能力表**（`visionByModel`），由 `resolveLlmEnv`（`packages/cli/src/user-config.ts`，
+  **不是**另一个会话手里的文件）从提供方条目的 `models[].vision` 生成——env 里编码成 `模型=1/0` 的串即可
+  （env 是本仓的配置通道，不新开传参面）。
+- `withConfig` 里重算：`vision = visionByModel[model] ?? 提供方级/ env 兜底`；`supportsVision` 照旧读算出来的值。
+- 判据：换到声明 `false` 的模型 ⇒ `supportsVision` 变 false；换到未声明的 ⇒ 退回提供方/env 兜底；
+  变异各证明一条接线。
+- **注意**：会话中途换模型的触发点在 `packages/server`（另一个会话正在改 serve/trust）⇒ 落地前先 `git fetch` +
+  核工作区归属，别把他们的半成品卷进来或覆盖掉。
