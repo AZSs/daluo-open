@@ -89,9 +89,11 @@ describe('AgentRunner.run', () => {
     const assistant = log.snapshot().find((e) => e.type === 'message/assistant')
     // **2026-09-16 契约改判**：思维链从「不进日志」改成「落日志」（provider 要求回传 + 续跑只能靠日志）。
     // 但**正文里不能有它**：text 分片与 reasoning 分片是分开的两块（这条从前断言的是「只有 text 分片」）。
+    // 2026-09-20 顺序翻面：**reasoning 排在正文之前**（阅读顺序=先想后答，与流式那半截一致；
+    // 旧形状是追加在末尾，渲染出来「思考」掉在正文下面）。契约翻面 → 这条断言跟着翻。
     expect(assistant?.type === 'message/assistant' ? assistant.content : []).toEqual([
-      { type: 'text', text: '正文' },
       { type: 'reasoning', text: '思维链' },
+      { type: 'text', text: '正文' },
     ])
     await decision.fiber.dispose()
   })

@@ -274,3 +274,22 @@ data: {"error":{"code":"upstream_http_error","message":"{…model is not support
    （判据"侥幸绿"），被兜底照出来后现形。现在用旗子钉死：超时触发后即使 read 先落地也抛 `LlmTimeoutError`。
    **同片修正的一处桩**：那条 idle 判据原本手搓 `{ok,status,body}` 假 Response（**没有 `headers`**），
    读 `content-type` 当场崩——桩要模仿它替代的那个 API，不能只补今天恰好用到的字段。
+
+
+## 追记（2026-09-20）：思维链在 `content` 里的**位置**——先想后答
+
+用户实测反馈「思考为什么在底部」：渲染顺序 = `content` 数组顺序（`ui.ts` 历史渲染按数组 append），
+而组装器把 reasoning **追加在末尾**（工具轮与正文轮两处）⇒ 定稿/刷新后「思考」掉到正文下面，
+且与**流式那半截**自相矛盾（`liveThink` 先插、生成中思考在上）。
+
+**改判：reasoning 是 `content` 的第一个分片**（阅读顺序=先想后答，与流式一致）。两处组装
+（`request-step.ts` 工具轮 / 正文轮）都改；`to-llm` 侧不受影响（它按 `filter(isReasoningPart)`
+取，与顺序无关——顺序是**呈现契约**，不是回传契约）。
+
+**呈现层同时解耦**（`ui.ts`）：历史渲染改**两趟**——Think 块一律先画，再画正文/工具卡。理由：
+既有历史会话的日志里 reasoning 仍是追加在末尾的（**日志是历史事实，不改写**），只按数组顺序渲染
+会让老会话继续「思考在底部」；两趟渲染把新老数据一并正过来。
+
+判据 +1（工具轮顺序专钉——两处组装各自写，别只钉一处）+ 翻面 2 处（runner 的 `content` toEqual、
+ui 的单趟 `} else if (part.type === 'reasoning')` 改成两趟形状**并钉住顺序**）；变异 3 条
+（`.scratch/thinking-order/`：工具轮退回旧序 / 正文轮退回旧序 / 页面两趟顺序颠倒）。
