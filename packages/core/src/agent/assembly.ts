@@ -24,6 +24,7 @@ import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createTerminalTool } from './tools/terminal.ts'
 import { createGitCommitTool } from './tools/git-commit.ts'
+import { createComputerUseAssembly } from '../computer-use/cua-driver.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
 import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 
@@ -78,6 +79,10 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ? await mcpAssemblyFromEnv(env, { artifactDir: join(toolResultsDirOf(cwd), 'mcp-images') })
     : undefined
 
+  // computer use（spec/mcp-client.md 演进节 + TODO 取源）：**缺省 off**，`DALUO_COMPUTER_USE=cua-driver` 才挂。
+  // 工具的声明一律 external ⇒ 受限档 ask、plan deny（policy 那条既有门，不新开一套）；截图与 MCP 同处置。
+  const computerUse = await createComputerUseAssembly({ env, artifactDir: join(toolResultsDirOf(cwd), 'cua-images') })
+
   // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
   const sessionIndex = (input.enableSessionIndex ?? true) ? resolveSessionIndex(cwd, env) : undefined
 
@@ -93,6 +98,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     createTerminalTool({ cwd }),
     // 提交工具（spec/web-git.md 演进节）：按会话归属收窄的**唯一** git 写动作（没有 push）
     createGitCommitTool({ cwd }),
+    ...(computerUse?.tools ?? []),
     // 代码结构图（spec/code-graph.md）：只读派生索引查询。始终注册——索引缺失时返回**可行动的错误**
     // （告诉模型怎么建索引），而不是把工具藏起来（藏起来等于「结构性问题只能 grep」）
     createRepoGraphTool(cwd),
@@ -105,6 +111,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     close: async () => {
       await lsp?.close()
       mcp?.close()
+      await computerUse?.close()
       sessionIndex?.close()
     },
   }
