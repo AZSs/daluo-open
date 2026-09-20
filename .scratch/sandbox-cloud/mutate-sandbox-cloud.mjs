@@ -47,10 +47,31 @@ const 变异 = [
     该红: /未在 OS 沙箱内执行/,
   },
   {
+    名: '⑦ 能力门闸死形状回落（回到「链判 none 就不探形状」的旧世界）',
+    文件: 沙箱,
+    找: "    if (backend === 'bwrap') {\n      const plan = probeBwrapShape(workspace, opts)",
+    换为: "    if (backend === 'bwrap' && availability.backend === 'bwrap') {\n      const plan = probeBwrapShape(workspace, opts)",
+    该红: /链序|仍带围栏/,
+  },
+  {
+    名: '⑧ effectiveKind 拆回自己的阶梯（分派分叉复发）',
+    文件: 沙箱,
+    找: '  return resolveChainForShape(process.platform, workspace, opts)',
+    换为: '  return { kind: platformSandboxKind() }',
+    该红: /两份阶梯|同一个 kind/,
+  },
+  {
+    名: '⑨ 只读档回落的可用性层说明被删（真有的那档被「不可用」埋掉）',
+    文件: 沙箱,
+    找: "  lastBwrapRoNote = ro.ok ? '；但 bwrap 只读形状可用——只读/plan 档 bash 仍带围栏（可写形状不可用）' : undefined",
+    换为: '  lastBwrapRoNote = undefined',
+    该红: /只读形状可用/,
+  },
+  {
     名: '⑥ 能力探针恒过（hasActiveSandbox 骗 policy 自动放行门的旧世界）',
     文件: 沙箱,
-    找: '  const plan = probeBwrapShape(BWRAP_CAPABILITY_WORKSPACE)\n  lastBwrapShapeDetail = plan.detail\n  return plan.ok',
-    换为: '  const plan = probeBwrapShape(BWRAP_CAPABILITY_WORKSPACE)\n  lastBwrapShapeDetail = plan.detail\n  return true',
+    找: '  if (plan.ok) return true',
+    换为: '  return true',
     该红: /自动放行门/,
   },
 ]
@@ -70,7 +91,12 @@ let 全对 = 基线.码 === 0
 try {
   for (const m of 变异) {
     const 次数 = 原[m.文件].split(m.找).length - 1
-    if (次数 !== 1) throw new Error(`锚点命中 ${次数} 次（期望 1）：${m.找.slice(0, 60)}`)
+    // 锚点随重构**静默失配**是本仓记过的坑：失配要「记败并停」，不许让 finally 印出「全红」再崩
+    if (次数 !== 1) {
+      全对 = false
+      console.log(`✗✗ 锚点失配（命中 ${次数} 次，期望 1）——该变异没跑：${m.名}`)
+      break
+    }
     writeFileSync(m.文件, 原[m.文件].replace(m.找, m.换为))
     const { 码, out } = 跑()
     const 红 = 码 !== 0

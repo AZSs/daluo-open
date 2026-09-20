@@ -92,10 +92,27 @@ function probeSeatbelt(): boolean {
 export function probeBwrap(): boolean {
   const plan = probeBwrapShape(BWRAP_CAPABILITY_WORKSPACE)
   lastBwrapShapeDetail = plan.detail
-  return plan.ok
+  if (plan.ok) return true
+  // **只读档回落**（2026-09-20 演进）：可写能力失败时顺手探只读形状并留档——可用性层据此
+  // 说「只读/plan 档 bash 仍带围栏」，而不是一句「不可用」把真有的那档也埋了。
+  const ro = probeBwrapShape(BWRAP_CAPABILITY_WORKSPACE, { readOnly: true })
+  lastBwrapRoNote = ro.ok ? '；但 bwrap 只读形状可用——只读/plan 档 bash 仍带围栏（可写形状不可用）' : undefined
+  return false
 }
 
-let probeFn: SandboxProbeFn = (backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap())
+let lastBwrapRoNote: string | undefined
+
+/**
+ * 各后端的默认探针，**Record 穷尽**（`Exclude<SandboxKind,'none'>` 做键）：新增后端类型时
+ * **编译器强制补条目**——旧三元写法的静默 else 兜底（拿 bwrap 的结论冒充别的后端可用性）
+ * 从这里根除，不是靠人记住。
+ */
+const DEFAULT_PROBES: Readonly<Record<Exclude<SandboxKind, 'none'>, () => boolean>> = {
+  seatbelt: probeSeatbelt,
+  bwrap: probeBwrap,
+}
+
+let probeFn: SandboxProbeFn = (backend) => DEFAULT_PROBES[backend]()
 
 /**
  * **bwrap 真跑一次**（可注入，测试用；argv 直传）。返回 `{status, stderr}`——stderr 是 bwrap
@@ -122,6 +139,7 @@ export function setBwrapRun(fn: BwrapRunFn | undefined): void {
   shapeCache.clear()
   cachedAvailability = undefined
   lastBwrapShapeDetail = undefined
+  lastBwrapRoNote = undefined
 }
 
 /**
@@ -219,7 +237,7 @@ export function setSandboxChains(chains: Readonly<Record<string, readonly Sandbo
 
 /** 注入探针（**仅供测试隔离**）；传 `undefined` 复位并清缓存。 */
 export function setSandboxProbe(fn: SandboxProbeFn | undefined): void {
-  probeFn = fn ?? ((backend) => (backend === 'seatbelt' ? probeSeatbelt() : probeBwrap()))
+  probeFn = fn ?? ((backend) => DEFAULT_PROBES[backend]())
   cachedAvailability = undefined
 }
 
@@ -233,9 +251,10 @@ export function setSandboxProbe(fn: SandboxProbeFn | undefined): void {
 function probeFailureDetail(backend: Exclude<SandboxKind, 'none'>): string {
   if (backend === 'bwrap') {
     const installed = spawnSync('bwrap', ['--version'], { timeout: 2000 }).status === 0
-    return installed
+    const base = installed
       ? `bwrap 已安装但真参数探针失败（${lastBwrapShapeDetail ?? '内核/容器不允许所需挂载——bind/proc 常见'}）`
       : 'bwrap 未安装（要真跑需 `apt-get install -y bubblewrap`）'
+    return base + (lastBwrapRoNote ?? '')
   }
   const exists = spawnSync('test', ['-x', '/usr/bin/sandbox-exec'], { timeout: 2000 }).status === 0
   return exists
@@ -423,21 +442,52 @@ export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = 
 }
 
 /**
- * 这个 (workspace, 档) **实际能拿到的**沙箱种类（不开进程、无副作用；bwrap 走形状探针缓存，
- * seatbelt 只看能力探针）。给 `DALUO_REQUIRE_SANDBOX` 那道门在**开终端之前**判断用——
- * bash 用 `sandboxLaunch` 返回里的 kind 即可，不必单独调它。
+ * **单点分派**（2026-09-20 演进：分派层统一）：按**链序**为「这个 (workspace, 档)」解析实际能用的后端。
+ * `sandboxLaunch` / `sandboxEffectiveKind` 都是它的薄壳——**两份 if 阶梯从此不可能分叉**。
+ * 两条纪律：
+ * ① **follow the chain**：只遍历链里的后端，不用平台判断绕过链的裁决。旧实现的
+ *    `kind === 'bwrap' || isLinux()` 是平台后门——第二后端一进来它就把机器硬拉回 bwrap；
+ *    且链判 none 时它仍私探 bwrap（「把门控当默认」的失真形态）。
+ * ② **能力与形状分离**：seatbelt 无形状差异 ⇒ 认能力探针；bwrap 的可写/只读**形状结论不同**
+ *    ⇒ 每形状各自真跑（缓存）。由此「可写能力探针失败、只读形状却过」的容器上，只读 bash 仍带
+ *    围栏——回落走的是**链序本身**（链里有 bwrap），不是平台后门。
+ * 注：availability（能力缓存）按**进程平台**算；chains 按传入 platform 查（判据可注入 linux 形态）。
+ */
+export function resolveChainForShape(
+  platform: string,
+  workspace: string,
+  opts: SandboxOptions = {},
+  chains: Readonly<Record<string, readonly SandboxKind[]>> = chainsOverride ?? SANDBOX_CHAINS,
+): { kind: SandboxKind; detail?: string } {
+  const availability = sandboxAvailability()
+  let shapeFailure: string | undefined
+  for (const backend of chains[platform] ?? []) {
+    if (backend === 'none') continue
+    if (backend === 'seatbelt') {
+      // seatbelt 的「形状」与「能力」无差别（不区分 ro/rw 档）：探针过了就用，没过链继续
+      if (availability.backend === 'seatbelt') return { kind: 'seatbelt' }
+      continue
+    }
+    if (backend === 'bwrap') {
+      const plan = probeBwrapShape(workspace, opts)
+      if (plan.ok) return { kind: 'bwrap', detail: plan.detail }
+      shapeFailure = `bwrap 形状起不来——${plan.detail}`
+      continue
+    }
+  }
+  return { kind: 'none', detail: shapeFailure ?? availability.detail }
+}
+
+/**
+ * 这个 (workspace, 档) **实际能拿到的**沙箱种类（`resolveChainForShape` 的薄壳；无副作用）。
+ * 给 `DALUO_REQUIRE_SANDBOX` 那道门在**开终端之前**判断用——bash 用 `sandboxLaunch`
+ * 返回里的 kind 即可，不必单独调它。
  */
 export async function sandboxEffectiveKind(
   workspace: string,
   opts: SandboxOptions = {},
 ): Promise<{ kind: SandboxKind; detail?: string }> {
-  const kind = platformSandboxKind()
-  if (kind === 'seatbelt') return { kind }
-  if (kind === 'bwrap' || isLinux()) {
-    const plan = probeBwrapShape(workspace, opts)
-    return plan.ok ? { kind: 'bwrap', detail: plan.detail } : { kind: 'none', detail: plan.detail }
-  }
-  return { kind: 'none', detail: sandboxAvailability().detail }
+  return resolveChainForShape(process.platform, workspace, opts)
 }
 
 /**
@@ -465,12 +515,14 @@ export function sandboxRefusal(
  * 起不来就不返回 bwrap 命令（返回 `none` + 失败原文），绝不「探针过了就当能跑」。
  * 由此云端容器上：可写形状失败 ⇒ 裸跑或被 REQUIRE 门拒；**只读形状通过 ⇒ plan/只读 bash 仍带沙箱**
  * （四轮诊断：`--ro-bind` + `--tmpfs` + `--dev` 端到端真验通过）。
+ * 分派走 `resolveChainForShape`（单点，链序裁决）——本函数只负责把结论组装成 spawn 形态。
  */
 export async function sandboxLaunch(
   workspace: string,
   opts: SandboxOptions = {},
 ): Promise<{ kind: SandboxKind; command: string; args: string[]; profilePath?: string; detail?: string }> {
-  const kind = platformSandboxKind()
+  const resolved = resolveChainForShape(process.platform, workspace, opts)
+  const kind = resolved.kind
   const innerArgs = opts.inner?.args ?? []
   if (kind === 'seatbelt') {
     const { writeFile } = await import('node:fs/promises')
@@ -478,17 +530,13 @@ export async function sandboxLaunch(
     await writeFile(profilePath, buildSandboxProfile(workspace, opts), 'utf8')
     return { kind, command: '/usr/bin/sandbox-exec', args: ['-f', profilePath, opts.inner?.command ?? '/bin/bash', ...innerArgs], profilePath }
   }
-  if (kind === 'bwrap' || isLinux()) {
-    const plan = probeBwrapShape(workspace, opts)
-    if (plan.ok) {
-      return { kind: 'bwrap', command: 'bwrap', args: [...plan.args, opts.inner?.command ?? '/bin/bash', ...innerArgs], detail: plan.detail }
-    }
-    // 形状起不来：如实回落裸跑（或被调用方的 REQUIRE 门拒）——detail 带失败原文
-    return { kind: 'none', command: opts.inner?.command ?? defaultShell(), args: innerArgs, detail: `bwrap 形状起不来——${plan.detail}` }
+  if (kind === 'bwrap') {
+    const plan = probeBwrapShape(workspace, opts) // 与 resolveChainForShape 同 key ⇒ 缓存命中
+    return { kind: 'bwrap', command: 'bwrap', args: [...plan.args, opts.inner?.command ?? '/bin/bash', ...innerArgs], detail: resolved.detail }
   }
-  // 无 OS 沙箱平台（含 Windows）→ 回落到**平台默认 shell**（与 bash 工具同一解析）。
+  // 形状/能力都起不来（含 Windows 无后端）→ 回落**平台默认 shell**（与 bash 工具同一解析）。
   // 这里曾硬编码 `/bin/bash`：Windows 上该路径不存在 → spawn ENOENT；而 CLI 默认
   // `enableBashSandbox: true` 会走这条分支，于是产品在 Windows 上**每一条 bash 都失败**
   // （2026-09-13 真跑 daluo 分析两个仓库时暴露：连 `echo hello` 都 ENOENT）。
-  return { kind, command: opts.inner?.command ?? defaultShell(), args: innerArgs, detail: sandboxAvailability().detail }
+  return { kind, command: opts.inner?.command ?? defaultShell(), args: innerArgs, detail: resolved.detail }
 }
