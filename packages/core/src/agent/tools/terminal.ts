@@ -21,6 +21,7 @@ import type { Tool, ToolOutcome } from '../tool.ts'
 import { TerminalRegistry } from '../../terminal/registry.ts'
 import type { TerminalSession, TerminalSignal } from '../../terminal/session.ts'
 import { loadPty } from '../../terminal/pty.ts'
+import { sandboxEffectiveKind, sandboxRefusal } from './sandbox.ts'
 
 /** 单次结果字节上限（dsh `maxResultBytes` 262144 是同一个量级；这里取 32KB——终端输出多为行式）。 */
 export const TERMINAL_TOOL_MAX_RESULT_CHARS = 32 * 1024
@@ -120,6 +121,13 @@ export function createTerminalTool(config: TerminalToolConfig): Tool {
         if (owned.size >= 8) return { kind: 'error', message: `已经开着 ${owned.size} 个会话（上限 8）：先 close 掉不用的` }
         const sandboxWs = typeof injected.sandbox?.workspace === 'string' ? injected.sandbox.workspace : injected.cwd ?? config.cwd
         const useSandbox = typeof injected.sandbox?.workspace === 'string' && injected.sandbox.workspace !== ''
+        // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 开都别开
+        // （bash 用 sandboxLaunch 的返回判断；终端在 open 之前用 effectiveKind，不开进程、无副作用）。
+        const eff = useSandbox
+          ? await sandboxEffectiveKind(sandboxWs, { readOnly: injected.sandbox?.readOnly === true })
+          : ({ kind: 'none' as const, detail: '当前档位未注入沙箱' })
+        const refuse = sandboxRefusal(eff)
+        if (refuse !== undefined) return { kind: 'error', message: refuse }
         const session = await registry.open({
           cwd: injected.cwd ?? config.cwd,
           ...(config.shell === undefined ? {} : { shell: config.shell }),

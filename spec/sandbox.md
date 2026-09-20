@@ -308,3 +308,52 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 **enforcement 的诚实标注**：只读档在 seatbelt 下**是硬拒**（不再有 `allow file-write*` 前置，单一 `deny file-write*`），
 与「黑名单档 = partial」不同——但**平台依赖性仍在**：`win32` 无后端（空链），该平台 plan 模式**只能回退
 命令级判据**（保留现状严格白名单，记档为缺口）。
+
+## 演进：云端容器的 bwrap——探针跑**真构造器产物** + 分类窄降级 + REQUIRE 门（2026-09-20）
+
+> 触发：四轮公网容器诊断（原始证据 `.scratch/serve-public/cloud-bwrap-evidence.md`，排查草稿区）
+> 确证「3 参探针过、真参数挂」是**结构性的**，且不止一处。取源对照：codex `linux-sandbox`
+> （preflight 真跑 + `is_proc_mount_failure` stderr 指纹 + `mount_proc` 可关 + exists() 过滤挂载）；
+> dsh `sandbox-local`（探针=构造器全量 + `-- true`，fail closed）；Tianshu `sandbox-diagnose`
+> （把失败分类成模型可行动的下一步）。**骨架抄 codex、纪律保持 dsh、出口学 Tianshu。**
+
+**容器事实（四轮诊断，Ubuntu 24.04 / Sysbox / bwrap 0.9.0 / uid=0 userns）**：
+
+- `--proc /proc` 挂：`/proc/interrupts` 等被 devtmpfs 的 `/null` 设备节点盖成挂载点（chardev 1:3），
+  bwrap 递归重挂撞 ENOTDIR；新建 procfs 的各路（unshare-pid/user/all + --proc）被 seccomp 全挡。
+- **可写 `--bind` 一律挂**（MS_REMOUNT ENOENT，连 `--bind / /`、`--bind-try` 都挂）；`--ro-bind` 全过；
+  `--tmpfs` 可用。⇒ bwrap 在该容器能拼出的最好形态 = 全只读 + 可写 `/tmp` + 新 `/dev`
+  （端到端真验过：读 ws ✔ 写全 EROFS ✔ 禁网 ✔）——**语义正好等于只读档**。
+- 可写工作区要拿回来得换 util-linux 后端（`unshare -m` + `mount --bind` 实测成功）——**记档不做**。
+
+**修法（三条，全部落地）**：
+
+1. **形状探针**：`probeBwrapShape(workspace, 档)` 拿**真实构造器**的产物真跑 `bwrap … /bin/true`
+   （进程内按形状缓存）。fresh 形态失败且 stderr 命中 proc 指纹（`isProcMountFailure`，对齐 codex
+   且收窄到诊断过的原文形态）⇒ **重试一次 no-proc 形态**（单点降级，不做候选链）；两形态都起不来
+   ⇒ `ok:false` + 失败原文首行。`sandboxLaunch` 的 bwrap 分支 launch 前先过它——起不来就回落
+   裸跑/被门拒，**不再「探针过了就当能跑」**。由此云端上：可写形状失败 ⇒ fail-closed；
+   **只读形状（--ro-bind）通过 ⇒ plan/只读 bash 仍带沙箱**。
+2. **构造器**：系统根（/usr /bin /lib /lib64）按**存在性**挂（codex exists() 过滤——/lib64 不存在
+   即挂是独立于 proc 的第二处失败，缺的根如实列入 `skipped`）；`proc:'none'` 降级档只在分类命中时用。
+3. **能力探针同源**：`probeBwrap()`（喂 `hasActiveSandbox`/policy workspace 自动放行门）改为真跑
+   **可写形状**（旧 3 参探针在云端是过的 ⇒ 「能力=true 而可写沙箱起不来」= 假保护，policy 据此放行）。
+   降级感知：rw+proc 挂而 rw+no-proc 能起 ⇒ 能力算 true。
+
+**`DALUO_REQUIRE_SANDBOX`（fail-closed 门，缺省关）**：`sandboxRefusal()`——设为 `1` 时 bash（前台/
+后台）与 terminal 的 open 在**本次没有沙箱**（含「档位没注入」那种）就拒绝执行，消息带原因与出口
+（对齐 Tianshu：死路→动作）。云端由启动包装打开；缺省必须关（否则 Windows 与无后端环境全断）。
+门关着时「policy 要了沙箱而本次没有」必须写进 bash 结果（`[未在 OS 沙箱内执行——<原因>]`）；
+档位本来没要（危险档）不加那行——那是设计，不是缺口。
+
+**判据 18 条 + 变异 6 条**（`core/test/agent/tools/sandbox-cloud.test.ts`、
+`.scratch/sandbox-cloud/mutate-sandbox-cloud.mjs`；stderr 原文**逐字取自诊断**）：
+探针=构造器产物（fork-killer）、proc 分类降级（重试那次也是构造器产物）、bind 失败 fail-closed
+带原文、分类器窄（workspace bind 失败不许读成 proc 的锅）、能力探针在云端形态下 false、
+只读形状仍可用、REQUIRE 门（bash/terminal/危险档统一）、裸跑必说明且不灌噪声。
+六条变异各自红在**它该红的那条**（含「能力探针恒过」「探针退回 3 参」这两个旧世界形态）。
+
+**仍未做（如实记）**：① 可写工作区在受限容器里拿不回来（util-linux `unshare -m` 后端已验可行，
+另立一片）；② `--ro-bind /proc` 档不做（递容器 procfs 进来比「无 /proc」代价更高，codex 同判）；
+③ 直接 spawn 不过沙箱的四个点（rg/git/lsp/mcp——git 固定子命令、rg 只读，且云端 rg 缺失，
+实际暴露面接近空，但设计上是缺口）；④ 探针每次形状各真跑一次 bwrap（进程内缓存，代价毫秒级）。

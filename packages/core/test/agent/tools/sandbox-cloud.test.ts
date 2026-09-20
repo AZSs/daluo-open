@@ -1,0 +1,236 @@
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { bashTool } from '../../../src/agent/tools/bash.ts'
+import {
+  buildBwrapProfileArgs,
+  isProcMountFailure,
+  planBwrapSystemRoots,
+  probeBwrap,
+  probeBwrapShape,
+  sandboxEffectiveKind,
+  sandboxLaunch,
+  sandboxRefusal,
+  selectSandboxBackend,
+  setSandboxChains,
+  setBwrapRun,
+  setSandboxProbe,
+} from '../../../src/agent/tools/sandbox.ts'
+import { createTerminalTool } from '../../../src/agent/tools/terminal.ts'
+
+/**
+ * 云端容器的 bwrap 失败（spec/sandbox.md 演进节，2026-09-20）：四轮公网诊断确证
+ * 「3 参探针过、真参数挂」是**结构性的**——`--proc` 被容器挡（/proc/interrupts 被设备节点盖住）
+ * 且**可写 `--bind` 一律挂**（MS_REMOUNT ENOENT），而 `--ro-bind` 全过。
+ * 本文件把三道修法逐条钉住：探针=真构造器产物、构造器按存在性挂、REQUIRE fail-closed 门。
+ * stderr 原文**逐字取自诊断**（`.scratch/serve-public/cloud-bwrap-evidence.md`）——判据要认得真形态。
+ */
+
+const PROC_FAIL_OLDROOT =
+  'bwrap: Can\'t bind mount oldroot/proc on /newroot/proc: Unable to apply mount flags: remount "/newroot/proc/interrupts": Not a directory'
+const PROC_FAIL_NEW = 'bwrap: Can\'t mount proc on /newroot/proc: No such file or directory'
+const PROC_FAIL_EPERM = 'bwrap: Can\'t mount proc on /newroot/proc: Operation not permitted'
+const PROC_FAIL_EINVAL = 'bwrap: Can\'t mount proc on /newroot/proc: Invalid argument'
+const BIND_FAIL =
+  'bwrap: Can\'t bind mount /oldroot/workspace on /newroot/workspace: Unable to remount destination "/newroot/workspace" with correct flags: No such file or directory'
+
+/** 队列式假 runner：按调用次序回预设结果，并记录每次收到的 argv（判「探针=构造器产物」靠它）。 */
+function scripted(runs: { status: number | null; stderr?: string }[]) {
+  const seen: string[][] = []
+  let i = 0
+  setBwrapRun((argv) => {
+    seen.push([...argv])
+    const r = runs[Math.min(i, runs.length - 1)]!
+    i += 1
+    return { status: r.status, stderr: r.stderr ?? '' }
+  })
+  return { seen }
+}
+
+afterEach(() => {
+  setBwrapRun(undefined)
+  setSandboxProbe(undefined)
+  setSandboxChains(undefined)
+  delete process.env.DALUO_REQUIRE_SANDBOX
+})
+
+describe('构造器：系统根按存在性挂 + proc 降级档', () => {
+  it('★ /lib64（或 /lib）不存在 ⇒ 不出现在参数里，且被如实列入 skipped（不是静默跳过）', () => {
+    const { roots, skipped } = planBwrapSystemRoots((p) => p !== '/lib64')
+    expect(roots).toEqual(['/usr', '/bin', '/lib'])
+    expect(skipped, '缺的根要能被观测到（无条件的 --ro-bind 是独立于 proc 的第二处失败）').toEqual(['/lib64'])
+    const args = buildBwrapProfileArgs('/ws')
+    expect(args.join(' '), '构造器用真实 existsSync——本机没有的根不进参数').not.toContain('/lib64 /lib64')
+    // 注入面确定性地钉两头：全存在 ⇒ 四个都在
+    const full = buildBwrapProfileArgs('/ws')
+    expect(planBwrapSystemRoots(() => true).roots).toHaveLength(4)
+    expect(full).toContain('--ro-bind')
+  })
+
+  it('★ proc:"none"（降级档）⇒ 无 --proc；缺省 fresh 有', () => {
+    expect(buildBwrapProfileArgs('/ws', { proc: 'none' }).includes('--proc')).toBe(false)
+    expect(buildBwrapProfileArgs('/ws').includes('--proc')).toBe(true)
+  })
+})
+
+describe('形状探针：探针必须跑**真实构造器**的产物（fork-killer）', () => {
+  it('★ 探针发出的 argv = [构造器产物…, /bin/true]——与真跑只差 payload，不再有第二套参数', () => {
+    const { seen } = scripted([{ status: 0 }])
+    const plan = probeBwrapShape('/ws', { readOnly: true })
+    expect(plan.ok).toBe(true)
+    expect(seen[0], '探针 argv 必须逐字等于构造器在这个 (workspace, 档) 上的产物 + 探针 payload').toEqual([
+      ...buildBwrapProfileArgs('/ws', { readOnly: true, proc: 'fresh' }),
+      '/bin/true',
+    ])
+  })
+
+  it('★ proc 失败（云端原文）⇒ 重试一次 no-proc 形态；起得来 ⇒ 降级档可用且参数里真没有 --proc', () => {
+    const { seen } = scripted([
+      { status: 1, stderr: PROC_FAIL_OLDROOT },
+      { status: 0 },
+    ])
+    const plan = probeBwrapShape('/ws', {})
+    expect(plan.ok).toBe(true)
+    expect(plan.proc).toBe('none')
+    expect(plan.args.includes('--proc')).toBe(false)
+    expect(seen[1], '重试的那次必须也是构造器产物（no-proc 形态），不是手写字面量').toEqual([
+      ...buildBwrapProfileArgs('/ws', { proc: 'none' }),
+      '/bin/true',
+    ])
+    expect(plan.detail, '降级要可观测（说了降了什么）').toContain('降级')
+  })
+
+  it('★ 可写 bind 失败（云端原文，非 proc 错）⇒ ok:false 且失败原文出现在 detail——不装可用', () => {
+    scripted([
+      { status: 1, stderr: BIND_FAIL },
+      { status: 1, stderr: BIND_FAIL },
+    ])
+    const plan = probeBwrapShape('/ws', {})
+    expect(plan.ok, '云端容器上可写形状起不来——这是事实，fail-closed').toBe(false)
+    expect(plan.detail).toContain("Can't bind mount /oldroot/workspace")
+  })
+
+  it('★ 降级重试也失败 ⇒ ok:false（重试不是免死金牌）', () => {
+    scripted([
+      { status: 1, stderr: PROC_FAIL_NEW },
+      { status: 1, stderr: BIND_FAIL },
+    ])
+    const plan = probeBwrapShape('/ws', {})
+    expect(plan.ok).toBe(false)
+    expect(plan.detail).toContain('降级重试')
+  })
+})
+
+describe('proc 失败分类器：窄（对齐 codex is_proc_mount_failure）', () => {
+  it('★ 四种容器原文都认；bind/workspace 类失败与杂错不认（不许把别的锅读成 proc）', () => {
+    for (const stderr of [PROC_FAIL_OLDROOT, PROC_FAIL_NEW, PROC_FAIL_EPERM, PROC_FAIL_EINVAL]) {
+      expect(isProcMountFailure(stderr), `要认：${stderr.slice(0, 60)}…`).toBe(true)
+    }
+    expect(isProcMountFailure(BIND_FAIL), 'workspace bind 失败不是 proc 的锅').toBe(false)
+    expect(isProcMountFailure('bwrap: Can\'t mount proc on /newroot/proc-ish: 无 errno 措辞')).toBe(false)
+    expect(isProcMountFailure('some random error')).toBe(false)
+  })
+})
+
+describe('能力探针（hasActiveSandbox 那扇门）与 launch 同源', () => {
+  it('★ 云端形态（可写 bind 恒挂）⇒ 能力探针 false ⇒ backend none——policy 自动放行门不再被骗', () => {
+    // 旧 3 参探针在云端容器上是**通过**的（证据 A0 基线）；真参数（含 --bind）才是挂的。
+    // 这条判据防的正是「能力=true 而可写沙箱根本起不来 ⇒ 假保护」。
+    scripted([{ status: 1, stderr: BIND_FAIL }])
+    expect(probeBwrap()).toBe(false)
+    const av = selectSandboxBackend('linux', (b) => (b === 'bwrap' ? probeBwrap() : false))
+    expect(av.backend).toBe('none')
+  })
+
+  it('★ proc 挡但 bind 能起 ⇒ 能力 true（降级感知——形态由 launch 时的形状探针定）', () => {
+    scripted([
+      { status: 1, stderr: PROC_FAIL_OLDROOT },
+      { status: 0 },
+    ])
+    expect(probeBwrap()).toBe(true)
+  })
+
+  it('★ launch 与能力同形状（缓存共享）：云端容器上 sandboxLaunch 返回 none + 失败原文', async () => {
+    setSandboxChains({ darwin: ['bwrap'] })
+    setSandboxProbe(() => true) // 本机是 macOS：伪造「平台后端=bwrap」，让 launch 走 bwrap 形状分支
+    scripted([{ status: 1, stderr: BIND_FAIL }])
+    const launch = await sandboxLaunch('/ws', {})
+    expect(launch.kind).toBe('none')
+    expect(launch.detail).toContain("Can't bind mount /oldroot/workspace")
+    expect(launch.command, '回落的是默认 shell，不是 bwrap').toBeTruthy()
+  })
+
+  it('★ 只读形状在云端容器上仍可用（--ro-bind 全过）⇒ sandboxLaunch 返回 bwrap', async () => {
+    setSandboxChains({ darwin: ['bwrap'] })
+    setSandboxProbe(() => true)
+    scripted([{ status: 0 }])
+    const launch = await sandboxLaunch('/ws', { readOnly: true })
+    expect(launch.kind).toBe('bwrap')
+    expect(launch.args).toContain('--unshare-net')
+    expect(launch.detail).toBeTruthy()
+  })
+})
+
+describe('DALUO_REQUIRE_SANDBOX：fail-closed 门（缺省关）', () => {
+  /** 本机（darwin）上强制「无后端」：清空平台链 ⇒ platformSandboxKind=none。 */
+  const forceNoBackend = (): void => setSandboxChains({ darwin: [], linux: ['bwrap'] })
+
+  it('★ 缺省（不设 env）⇒ 不拦；声明非 1 也不拦', () => {
+    delete process.env.DALUO_REQUIRE_SANDBOX
+    expect(sandboxRefusal({ kind: 'none' })).toBeUndefined()
+    expect(sandboxRefusal({ kind: 'bwrap' })).toBeUndefined()
+    process.env.DALUO_REQUIRE_SANDBOX = '0'
+    expect(sandboxRefusal({ kind: 'none' }), '只有精确的 "1" 才开门').toBeUndefined()
+  })
+
+  it('★ bash：REQUIRE=1 且无沙箱 ⇒ 拒绝执行，消息带原因与出口（不是静默裸跑）', async () => {
+    forceNoBackend()
+    process.env.DALUO_REQUIRE_SANDBOX = '1'
+    const out = (await bashTool.run({ command: 'echo hi', sandbox: { workspace: '/tmp' } })) as { kind: string; message?: string }
+    expect(out.kind).toBe('error')
+    expect(String(out.message)).toContain('已拒绝执行')
+    expect(String(out.message), '要说清是哪道门').toContain('DALUO_REQUIRE_SANDBOX')
+    expect(String(out.message), '要给出口（对齐 Tianshu 的死路→动作）').toContain('只读命令')
+  })
+
+  it('★ bash：档位没注入沙箱（危险档）也拒——该开关的环境里 bash 一律要有围栏', async () => {
+    forceNoBackend()
+    process.env.DALUO_REQUIRE_SANDBOX = '1'
+    const out = (await bashTool.run({ command: 'echo hi' })) as { kind: string; message?: string }
+    expect(out.kind).toBe('error')
+    expect(String(out.message)).toContain('已拒绝执行')
+  })
+
+  it('★ bash：门关着（缺省）⇒ 照跑，但「policy 要了沙箱而本次没有」必须写进结果', async () => {
+    forceNoBackend()
+    const out = (await bashTool.run({ command: 'echo hi', sandbox: { workspace: '/tmp' } })) as { kind: string; output?: string }
+    expect(out.kind, `应照常执行：${JSON.stringify(out)}`).toBe('success')
+    expect(String(out.output)).toContain('hi')
+    expect(String(out.output), '缺口可见才可能被决定——不许静默裸跑').toContain('未在 OS 沙箱内执行')
+  })
+
+  it('★ bash：档位没要沙箱且门关着 ⇒ 不加说明行（那是设计，不是缺口——别灌噪声）', async () => {
+    forceNoBackend()
+    const out = (await bashTool.run({ command: 'echo hi' })) as { kind: string; output?: string }
+    expect(out.kind).toBe('success')
+    expect(String(out.output)).not.toContain('未在 OS 沙箱内执行')
+  })
+
+  it('★ terminal：REQUIRE=1 且无沙箱 ⇒ open 直接拒（会话都不开），list 保持空', async () => {
+    forceNoBackend()
+    process.env.DALUO_REQUIRE_SANDBOX = '1'
+    const t = createTerminalTool({ cwd: '/tmp' })
+    const opened = (await t.run({ action: 'open', shellTier: 'workspace', sandbox: { workspace: '/tmp' } })) as { kind: string; message?: string }
+    expect(opened.kind).toBe('error')
+    expect(String(opened.message)).toContain('已拒绝执行')
+    const listed = (await t.run({ action: 'list' })) as { kind: string; output?: string }
+    expect(String(listed.output), '拒了就没开过会话').toContain('没有自己开的会话')
+  })
+
+  it('★ terminal 门用的是 effectiveKind（与 bash 的 launch 同一套形状探针/能力）', async () => {
+    forceNoBackend()
+    process.env.DALUO_REQUIRE_SANDBOX = '1'
+    const eff = await sandboxEffectiveKind('/tmp', { readOnly: true })
+    expect(eff.kind).toBe('none')
+    expect(sandboxRefusal(eff)).toContain('已拒绝执行')
+  })
+})

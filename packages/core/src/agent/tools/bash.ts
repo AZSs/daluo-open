@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unlink } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
-import { sandboxLaunch } from './sandbox.ts'
+import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
 import { BASH, TASK_LIST, TASK_STOP } from './names.ts'
@@ -65,6 +65,9 @@ export const bashTool: Tool = {
     // 后台运行（spec/bash-background.md）：spawn 非阻塞，立即返回 taskId——进程内运行态 registry 豁免进日志。
     if (input.run_in_background === true) {
       const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : undefined
+      // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒（含「档位没要」那种）
+      const refuse = sandboxRefusal(launch ?? { kind: 'none' })
+      if (refuse !== undefined) return { kind: 'error', message: refuse }
       const { taskId } = backgroundRegistry().spawn(command, {
         ...(cwd ? { cwd } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
@@ -76,6 +79,9 @@ export const bashTool: Tool = {
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
       const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒，并给出口
+      const refuse = sandboxRefusal(launch)
+      if (refuse !== undefined) return { kind: 'error', message: refuse }
       profilePath = launch.profilePath
       const execArgs = [...launch.args, '-c', command]
       const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {
@@ -87,7 +93,10 @@ export const bashTool: Tool = {
       const output = [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : '']
         .filter(Boolean)
         .join('\n')
-      return { kind: 'success', output: output || '(无输出)' }
+      // 「policy 要了沙箱但本次没有」必须写进结果（spec/sandbox.md 演进节：缺口可见才可能被决定）；
+      // 档位本来就没要（危险档）不加这行——那是设计，不是缺口，别把噪声灌给模型。
+      const unfenced = useSandbox && launch.kind === 'none' ? `\n[未在 OS 沙箱内执行——${launch.detail ?? '无可用后端'}]` : ''
+      return { kind: 'success', output: (output || '(无输出)') + unfenced }
     } catch (error) {
       const e = error as { stderr?: string; code?: number | string; killed?: boolean }
       const detail = [
