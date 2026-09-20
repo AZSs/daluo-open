@@ -48,6 +48,35 @@ const 变异 = [
     次: 1,
     该红: /假 home 不在临时目录里/,
   },
+
+  // ── 产品侧（`gitSpawnEnv`）：daluo 的 git 面不吃上层 git 传来的仓库定位变量 ──
+  {
+    名: '产品侧：gitSpawnEnv 不再摘任何变量（清单还在，清理被删）',
+    文件: 'packages/core/src/git/spawn-env.ts',
+    测: 'packages/core/test/git/ambient-git-env.test.ts',
+    找: '  for (const name of GIT_LOCATION_ENV) delete env[name]\n',
+    换为: '',
+    次: 1,
+    该红: /必须被摘掉/,
+  },
+  {
+    名: '产品侧：readGitFacts 那个 spawn 点退回继承 process.env',
+    文件: 'packages/core/src/git/facts.ts',
+    测: 'packages/core/test/git/ambient-git-env.test.ts',
+    找: "      env: gitSpawnEnv({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }),\n",
+    换为: "      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },\n",
+    次: 1,
+    该红: /读到的必须是甲仓库的变更/,
+  },
+  {
+    名: '产品侧：git_commit 那个 spawn 点退回继承 process.env',
+    文件: 'packages/core/src/agent/tools/git-commit.ts',
+    测: 'packages/core/test/git/ambient-git-env.test.ts',
+    找: 'maxBuffer: 1024 * 1024, env: gitSpawnEnv() }',
+    换为: 'maxBuffer: 1024 * 1024 }',
+    次: 1,
+    该红: /另一个仓库不许被写|提交要落在项目的 HEAD 上/,
+  },
 ]
 
 const 原 = Object.fromEntries(变异.map((m) => [m.文件, readFileSync(m.文件, 'utf8')]))
@@ -88,5 +117,5 @@ try {
   for (const f of Object.keys(原)) writeFileSync(f, 原[f])
   const 一致 = Object.keys(原).every((f) => readFileSync(f, 'utf8') === 原[f])
   console.log(`\n已还原：逐字节一致 = ${一致}`)
-  console.log(基线绿 && 全对 ? '结论：四处守卫都能被违反样本打红，且红的正是守卫那条 ✓' : '结论：有问题，见上面标 ✗✗ 的行')
+  console.log(基线绿 && 全对 ? `结论：${变异.length} 条变异全红、且每条红的正是它该红的那条判据 ✓` : '结论：有问题，见上面标 ✗✗ 的行')
 }

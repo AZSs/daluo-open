@@ -15,6 +15,8 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
+import { gitSpawnEnv } from './spawn-env.ts'
+
 const execFileAsync = promisify(execFile)
 
 /** 单条变更（porcelain v1 的 XY 两个位置各自保留：`M ` 与 ` M` 是两件事）。 */
@@ -143,7 +145,7 @@ async function git(
       cwd: dir,
       timeout: timeoutMs,
       maxBuffer: GIT_DIFF_MAX_BYTES * 2,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      env: gitSpawnEnv({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }),
     })
     return { ok: true, stdout: String(stdout) }
   } catch (error) {
