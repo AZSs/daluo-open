@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { relative, resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { sandboxLaunch } from './sandbox.ts'
 import { GREP, GLOB } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -33,15 +34,38 @@ export interface GrepMatch {
   line: string
 }
 
-async function runRg(args: string[], path: string | undefined): Promise<string> {
+/** policy 注入的搜索沙箱（ro 形状——与 bash 的注入同族，见 spec/sandbox.md 演进）。 */
+export interface SearchSandbox {
+  workspace?: string
+  readOnly?: boolean
+}
+
+/**
+ * rg 的**执行形态**（spec/sandbox.md 演进：四个直 spawn 缺口收口，grep/glob 是其中唯一模型驱动的）：
+ * 注入了沙箱 ⇒ 包进 OS 围栏（**只读形状**：rg 只读，且只读形状在受限容器上仍可用）；没注入 /
+ * 围栏起不来（sandboxLaunch 回落 none 时用回 inner 命令）⇒ rg 原样跑，**不装假**。
+ */
+export async function rgExecForm(
+  argv: readonly string[],
+  sandbox?: SearchSandbox,
+): Promise<{ command: string; args: string[] }> {
+  const ws = typeof sandbox?.workspace === 'string' && sandbox.workspace !== '' ? sandbox.workspace : undefined
+  if (ws === undefined) return { command: 'rg', args: [...argv] }
+  const launch = await sandboxLaunch(ws, { readOnly: true, inner: { command: 'rg', args: [...argv] } })
+  return { command: launch.command, args: launch.args }
+}
+
+async function runRg(args: string[], path: string | undefined, sandbox?: SearchSandbox): Promise<string> {
   if (!(await hasRg())) {
     throw new Error('grep/glob 需安装 ripgrep（brew install ripgrep）')
   }
-  const searchPath = path ?? process.cwd()
+  // 围栏里 cwd=workspace（bwrap --chdir）：注入了沙箱时缺省搜索根就用它（进程 cwd 不一定等于工作区）
+  const searchPath = path ?? sandbox?.workspace ?? process.cwd()
   // 显式忽略 node_modules/.git（递归匹配任意层级——绝对 path 下 !node_modules/** 不生效，须 !**/node_modules/**）
   const ignore = ['--glob', '!**/node_modules/**', '--glob', '!**/.git/**']
   try {
-    const { stdout } = await execFileAsync('rg', [...args, ...ignore, searchPath], {
+    const form = await rgExecForm([...args, ...ignore, searchPath], sandbox)
+    const { stdout } = await execFileAsync(form.command, form.args, {
       timeout: SEARCH_TIMEOUT_MS,
       maxBuffer: 1024 * 1024 * 10,
     })
@@ -78,6 +102,9 @@ export const grepTool: Tool = {
   name: GREP,
   present: (input) => ({ title: `搜内容：${String(input.pattern ?? '')}`, kind: 'search' }),
   readOnly: true,
+  // **路径门**（2026-09-20 翻面发现的深层缺口）：此前 grep 不 pathScoped ⇒ 走「非路径工具放行」，
+  // 模型可对**任意绝对路径**搜索（读面外泄）。现在与 read_file 同门：搜索根必须在允许根内。
+  pathScoped: true,
   // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
   maxResultSizeChars: 20_000,
   description:
@@ -100,13 +127,14 @@ export const grepTool: Tool = {
     const pattern = input.pattern as string
     const path = typeof input.path === 'string' ? input.path : undefined
     const include = typeof input.include === 'string' ? input.include : undefined
+    const sandbox = (input as { sandbox?: SearchSandbox }).sandbox
     // head_limit 参数（模型可控，0 = 无限；缺省 250）——对齐上游 Grep head_limit
     const headLimit =
       typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
     try {
       // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件；include → 额外 -g（仅搜匹配 glob 的文件）
       const includeArgs = include ? ['--glob', include] : []
-      const stdout = await runRg(['--json', '-n', '--hidden', ...includeArgs, pattern], path)
+      const stdout = await runRg(['--json', '-n', '--hidden', ...includeArgs, pattern], path, sandbox)
       const matches: GrepMatch[] = []
       let truncated = false
       for (const line of stdout.split('\n')) {
@@ -149,6 +177,7 @@ export const globTool: Tool = {
   name: GLOB,
   present: (input) => ({ title: `找文件：${String(input.pattern ?? '')}`, kind: 'search' }),
   readOnly: true,
+  pathScoped: true, // 同 grep：搜索根必须过决策层路径门（2026-09-20，见 grepTool 那条注释）
   description:
     '按文件名 glob 模式找文件（ripgrep --files），返回文件路径列表。忽略 node_modules/.git。按文件最近修改时间排序（最新在前）；结果超 100 会截断提示。可用 exclude 排除模式（如 **/*.md，可多项）。',
   parameters: {
@@ -168,6 +197,7 @@ export const globTool: Tool = {
     const pattern = input.pattern as string
     const rawPath = typeof input.path === 'string' ? input.path : undefined
     const searchPath = rawPath ? resolve(rawPath) : process.cwd()
+    const sandbox = (input as { sandbox?: SearchSandbox }).sandbox
     // exclude 归一成数组：模型常直接写 rg 风格的多项 --glob（真实日志里它为此绕去 bash 手搓 rg）
     const rawExclude = input.exclude
     const excludes = (Array.isArray(rawExclude) ? rawExclude : [rawExclude])
@@ -178,6 +208,7 @@ export const globTool: Tool = {
       const stdout = await runRg(
         ['--files', '--sort=modified', '--hidden', '--glob', pattern, ...excludes.flatMap((e) => ['--glob', e])],
         rawPath,
+        sandbox,
       )
       // 统一转相对 searchPath（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
       const all = stdout.split('\n')
