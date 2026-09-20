@@ -145,6 +145,7 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
     expect(hits.sort(), '沙箱缝隙的消费者名单（每条都必须真的应用围栏）').toEqual([
       'agent/tools/bash.ts',
       'agent/tools/git-commit.ts',
+      'agent/tools/grep-glob.ts',
       'terminal/session.ts',
     ])
     // 模型侧终端工具**自己不 spawn**：它只经 registry → session（同一缝隙）；直接 spawn 就是第二条路

@@ -159,6 +159,19 @@ function bashInput(
   }
 }
 
+/**
+ * 只读工具放行时的注入（grep/glob 消费，spec/sandbox.md 演进「四个直 spawn 缺口」）：cwd +
+ * **ro 沙箱**（搜索类工具永远只读形状——受限容器上只读形状仍可用）。开关与 bash 同一个
+ * （enableBashSandbox：产品的 OS 沙箱总开关）。围栏是执行层事实：实际有没有围栏由 sandboxLaunch
+ * 按形状解析（none ⇒ rg 原样跑，不装假）。
+ */
+function readOnlySandboxInput(config: PolicyConfig): Record<string, unknown> {
+  return {
+    cwd: config.cwd,
+    ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd, readOnly: true } } : {}),
+  }
+}
+
 export function createPolicy(config: PolicyConfig): ToolPolicy {
   const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   const askPaths = config.ask?.paths ?? []
@@ -175,7 +188,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (exec.meta?.external === true) {
         return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 会直接访问外部世界，已拒绝` }
       }
-      if (exec.meta?.readOnly) return { kind: 'allow', input }
+      if (exec.meta?.readOnly) {
+        // 只读工具 plan 期间照常放行；有后端则顺手注入 ro 围栏（grep/glob 消费——spec/sandbox.md 演进）。
+        // 与 bash ③ 同款**不经 enableBashSandbox**：plan 的只读保证不因调用方漏开开关而静默消失。
+        return {
+          kind: 'allow',
+          input: hasActiveSandbox() ? { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true } } : input,
+        }
+      }
       /**
        * 交互式 shell 会话（终端工具）：plan 期间**与 bash 支 ③ 同一条处置**——
        * 有 OS 后端 ⇒ 放行但把沙箱切**只读档**（写被 OS 拒、读照跑）；没有 ⇒ 问用户（带裸跑告警）。
@@ -340,7 +360,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 相对路径重写为 cwd 内绝对（仅单 path 工具；multiedit 多文件要求绝对路径，不重写）
       const singlePath = typeof input.path === 'string' ? input.path : ''
       if (singlePath && !isAbsolute(singlePath)) {
-        return { kind: 'allow', input: { ...input, path: resolve(config.cwd, singlePath) } }
+        return {
+          kind: 'allow',
+          input: {
+            ...input,
+            path: resolve(config.cwd, singlePath),
+            ...(exec.meta?.readOnly === true ? readOnlySandboxInput(config) : {}),
+          },
+        }
       }
       // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
@@ -348,7 +375,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）`, input }
         }
       }
-      return { kind: 'allow', input }
+      // 只读路径工具放行时注入 cwd + ro 沙箱（grep/glob 消费）；写工具 input 不动
+      return { kind: 'allow', input: exec.meta?.readOnly === true ? { ...input, ...readOnlySandboxInput(config) } : input }
     }
 
     return { kind: 'allow', input: exec.input } // 非路径工具放行

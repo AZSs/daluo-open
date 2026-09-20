@@ -366,8 +366,8 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 （编码 agent 的 build/test/commit 回路就是产品核心；`write_file`/`edit` 覆盖改文件、覆盖不了构建回路）——
 用户确认后即加 util-linux 后端（partial 如实标）——**已确认并落地，见下一节**。
 ；② `--ro-bind /proc` 档不做（递容器 procfs 进来比「无 /proc」代价更高，codex 同判）；
-③ 直接 spawn 不过沙箱的四个点（rg/git/lsp/mcp——git 固定子命令、rg 只读，且云端 rg 缺失，
-实际暴露面接近空，但设计上是缺口）；④ 探针每次形状各真跑一次 bwrap（进程内缓存，代价毫秒级）。
+③ 直接 spawn 不过沙箱的四个点——**已收口（第三批，见末节）**：grep/glob 接进围栏 + 决策层
+  路径门（还翻出它们此前连路径门都没有的更深洞）；git/lsp/mcp 三处裁定豁免（理由记档）；④ 探针每次形状各真跑一次 bwrap（进程内缓存，代价毫秒级）。
 
 
 ## 演进：**分派层统一**——单点分派 + 探针 Record 穷尽 + 只读回落走链序（2026-09-20 第二批）
@@ -432,3 +432,33 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
   ② unshare 的 `mount`/`remount` 在**非 root** 的普通 Linux 上要 userns，本片按容器 uid=0 形态实现，
   普通 Linux 上探针会如实失败 ⇒ 落 none（不装假）；③ bash 档位说明那条只有结构判据（行为面由
   detail 字段的判据钉）。
+
+
+## 演进：**四个直 spawn 缺口收口**——grep/glob 接围栏（还翻出一个更深的洞），三处豁免记档（2026-09-20 第三批）
+
+> 「沙箱缝隙的消费者名单」结构闸（terminal-tool.test.ts）管的就是这件事：名单外的直 spawn =
+> 漏围栏（Tianshu 的 `git.ts` 是活反例）。四个点逐个定：
+
+- **grep/glob（rg）：包，而且翻出更深一层**——它们此前**不声明 `pathScoped`** ⇒ 走「非路径工具放行」，
+  **决策层路径门也没有**（模型可对任意绝对路径搜索，读面外泄）。收口是两层的：
+  ① `pathScoped: true`（与 read_file 同门：搜索根必须在允许根内，相对根重写为 cwd 内绝对；
+  只读工具多认 `readOnlyRoots`——R16「只加读不加写」同一条分界）；
+  ② **ro 沙箱注入**（执行层围栏）：policy 的只读放行（路径分支末尾/相对重写/plan 分支）注入
+  `cwd + sandbox{readOnly:true}`（开关与 bash 同一个 `enableBashSandbox`；plan 分支同 bash ③
+  **不经开关**——plan 的只读保证不因调用方漏开而静默消失）。`rgExecForm`：注入了 ⇒
+  `sandboxLaunch(ws, {readOnly:true, inner:{command:'rg'}})`——**只读形状**（rg 只读，且只读形状
+  在受限容器上仍可用）；没注入 / 围栏起不来（none 回落 inner）⇒ rg 原样跑，**不装假**。
+- **git/facts：豁免**——不是模型的注入面（变更面板/提示词行调它），固定子命令 + argv 直传
+  + 已过 `gitSpawnEnv` 摘定位变量。包它没有收益。
+- **lsp/client：豁免**——命令来自**用户配置**（非模型可控），长驻进程的围栏生命周期是另一个
+  设计题（不是「包一下」能解决的）。
+- **mcp/client：豁免（包了会断）**——stdio server 常要**出网**桥接，`--unshare-net` 会把它弄死。
+  这不是缺口放任：MCP 工具本身已过 policy 的 external 门（② 那扇）。
+- 判据 6 条 + 变异 3 条（`tools/grep-glob.test.ts` 追加、`.scratch/sandbox-grep/`）：rgExecForm
+  两形态（launch argv 与构造器产物逐字一致）、无后端回落真跑 rg、policy 注入、**路径门**
+  （danger-full 也拒——路径门与档位独立）、相对根重写带注入、开关关着不注入。
+  **变异②初版无效**（造成语法错 ⇒ vitest no tests，不是语义红）——已换成语义有效形态并如实记。
+- 结构闸名单 +`grep-glob.ts`（四个消费者：bash/git-commit/grep-glob/terminal-session）。
+- **边界（如实记）**：`hasRg()` 探测（rg --version）裸跑（能力探测，同 bwrap --version 先例）；
+  `sortByMtimeNewest` 的 stat 后处理裸跑（路径来自围栏内 rg 的输出，未新增暴露面）；
+  macOS 无 bwrap，包形态判据走注入 runner（裸回落那条用真 rg 真跑）。

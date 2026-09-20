@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { grepTool, globTool } from '../../../src/agent/tools/grep-glob.ts'
+import { buildBwrapProfileArgs, setBwrapRun, setSandboxChains, setSandboxProbe } from '../../../src/agent/tools/sandbox.ts'
+import { grepTool, globTool, rgExecForm } from '../../../src/agent/tools/grep-glob.ts'
+import { createPolicy } from '../../../src/agent/policy.ts'
+import { toolMetaOf } from '../../../src/agent/tool-dispatch.ts'
 
 /** grep/glob 工具（spec/grep-glob.md）：ripgrep 搜索（真实临时代码库）。 */
 
@@ -188,3 +191,67 @@ describe('globTool 基本（回归）', () => {
   })
 })
 
+
+
+describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收口——grep/glob 是唯一模型驱动的）', () => {
+  afterEach(() => {
+    setSandboxProbe(undefined)
+    setSandboxChains(undefined)
+    setBwrapRun(undefined)
+  })
+
+  it('★ rgExecForm：注入沙箱 ⇒ 包进 bwrap 只读形状（argv=构造器产物+rg+原参数）；没注入 ⇒ 裸 rg', async () => {
+    const dir = await tempRepo()
+    const argv = ['--json', '-n', 'needle', dir]
+    expect(await rgExecForm(argv), '没注入就原样').toEqual({ command: 'rg', args: argv })
+    setSandboxChains({ darwin: ['bwrap'] })
+    setSandboxProbe(() => true)
+    setBwrapRun(() => ({ status: 0, stderr: '' }))
+    const form = await rgExecForm(argv, { workspace: dir, readOnly: true })
+    expect(form.command).toBe('bwrap')
+    expect(form.args, '形状探针跑的就是真构造器产物 ⇒ launch argv 与构造器逐字一致（含 inner 与参数）').toEqual([
+      ...buildBwrapProfileArgs(dir, { readOnly: true, proc: 'fresh' }),
+      'rg',
+      ...argv,
+    ])
+  })
+
+  it('★ 注入了沙箱但没有后端 ⇒ none 回落 inner ⇒ rg 原样跑（真 rg 真结果，不装假）', async () => {
+    setSandboxChains({ darwin: [] })
+    const dir = await tempRepo()
+    await writeFile(join(dir, 'a.ts'), 'needle2 here\n')
+    const out = (await grepTool.run({ pattern: 'needle2', path: dir, sandbox: { workspace: dir, readOnly: true } })) as { kind: string; output?: unknown }
+    expect(out.kind, '回落裸跑也要能干活').toBe('success')
+    expect(JSON.stringify(out.output)).toContain('a.ts')
+  })
+
+  it('★ policy 注入：workspace 档放行 grep ⇒ input 带 cwd + ro 沙箱（enableBashSandbox 开着）', () => {
+    const policy = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: true, forbiddenCommands: [] })
+    const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x' }, meta: toolMetaOf(grepTool) }) as { kind: string; input?: Record<string, unknown> }
+    expect(out.kind).toBe('allow')
+    expect(out.input?.sandbox).toEqual({ workspace: '/ws', readOnly: true })
+    expect(out.input?.cwd).toBe('/ws')
+  })
+
+  it('★ 决策层路径门（pathScoped 翻面）：搜索根在允许根之外 ⇒ 拒（此前走「非路径工具放行」，任意路径可搜）', () => {
+    const policy = createPolicy({ cwd: '/ws', profile: 'danger-full', enableBashSandbox: false, forbiddenCommands: [] })
+    const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x', path: '/etc' }, meta: toolMetaOf(grepTool) }) as { kind: string; reason?: string }
+    expect(out.kind, '即使 danger-full 也拒——路径门与档位独立（read_file 同款）').toBe('deny')
+    expect(String(out.reason)).toContain('/etc')
+  })
+
+  it('★ 相对搜索根：重写为 cwd 内绝对，注入不丢', () => {
+    const policy = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: true, forbiddenCommands: [] })
+    const out = policy({ toolCallId: 'c1', toolName: globTool.name, input: { pattern: '**/*.ts', path: 'sub' }, meta: toolMetaOf(globTool) }) as { kind: string; input?: Record<string, unknown> }
+    expect(out.kind).toBe('allow')
+    expect(out.input?.path).toBe('/ws/sub')
+    expect(out.input?.sandbox).toEqual({ workspace: '/ws', readOnly: true })
+  })
+
+  it('★ enableBashSandbox 关着 ⇒ 只读工具照常放行但**不注入**（开关语义与 bash 一致）', () => {
+    const policy = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: false, forbiddenCommands: [] })
+    const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x' }, meta: toolMetaOf(grepTool) }) as { kind: string; input?: Record<string, unknown> }
+    expect(out.kind).toBe('allow')
+    expect('sandbox' in (out.input ?? {})).toBe(false)
+  })
+})
