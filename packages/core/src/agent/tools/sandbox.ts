@@ -292,6 +292,7 @@ let unshareRun: UnshareRunFn = defaultUnshareRun
 export function setUnshareRun(fn: UnshareRunFn | undefined): void {
   unshareRun = fn ?? defaultUnshareRun
   cachedAvailability = undefined
+  lastUnshareDetail = undefined
 }
 
 /**
@@ -301,6 +302,8 @@ export function setUnshareRun(fn: UnshareRunFn | undefined): void {
  * ⇒ **探针通过 = 「这个形状的栅栏真的立起来了」，不是「unshare 能起进程」**——与 bwrap 形状探针同一纪律。
  * 「能力」与「形状」对 unshare 无差别（ro 是 rw 的子集：连 bind 都不用），故不走 per-shape 探针。
  */
+let lastUnshareDetail: string | undefined
+
 export function probeUnshare(): boolean {
   const ws = BWRAP_CAPABILITY_WORKSPACE
   const script = [
@@ -313,6 +316,9 @@ export function probeUnshare(): boolean {
     'exec /bin/true',
   ].join('\n')
   const r = unshareRun([...UNSHARE_PREFIX, '--', '/bin/bash', '-c', script])
+  // **判负原因留档**（可诊断性，云端第 5 轮的教训）：探针拒了只是结论，stderr 首行才是原因——
+  // 它要能一路走到 probeFailureDetail / resolveChainForShape / REQUIRE 门的拒门文案，别再靠另发一轮诊断
+  lastUnshareDetail = r.status === 0 ? undefined : firstLine(r.stderr)
   return r.status === 0
 }
 
@@ -346,7 +352,7 @@ function probeFailureDetail(backend: Exclude<SandboxKind, 'none'>): string {
   if (backend === 'unshare') {
     const installed = spawnSync('unshare', ['--version'], { timeout: 2000 }).status === 0
     return installed
-      ? 'unshare 已安装但验证探针失败（mount/remount-ro 被挡——栅栏没立起来就不用它，不是「能起进程」就算过）'
+      ? `unshare 已安装但验证探针失败（${lastUnshareDetail ?? '栅栏没立起来——mount/remount 被挡'}；「能起进程」不算「有栅栏」）`
       : 'unshare 未安装（util-linux 自带；`apt-get install -y util-linux`）'
   }
   if (backend === 'bwrap') {
@@ -560,7 +566,7 @@ export function resolveChainForShape(
   chains: Readonly<Record<string, readonly SandboxKind[]>> = chainsOverride ?? SANDBOX_CHAINS,
 ): { kind: SandboxKind; detail?: string } {
   const availability = sandboxAvailability()
-  let shapeFailure: string | undefined
+  const failures: string[] = []
   for (const backend of chains[platform] ?? []) {
     if (backend === 'none') continue
     if (backend === 'seatbelt') {
@@ -571,17 +577,21 @@ export function resolveChainForShape(
     if (backend === 'bwrap') {
       const plan = probeBwrapShape(workspace, opts)
       if (plan.ok) return { kind: 'bwrap', detail: plan.detail }
-      shapeFailure = `bwrap 形状起不来——${plan.detail}`
+      failures.push(`bwrap 形状起不来——${plan.detail}`)
       continue
     }
     if (backend === 'unshare') {
       // unshare 的「能力」与「形状」无差别（验证探针一次全验：bind + remount-ro + 拒写 + proc），
       // 且 ro 是 rw 的子集（连 bind 都不用）——能力过了即两档皆可用。
       if (availability.backend === 'unshare') return { kind: 'unshare', detail: UNSHARE_DETAIL }
+      // 失败也要进 detail（可诊断性，云端第 5 轮的教训）：bwrap 挡在前面时，旧实现
+      // `shapeFailure ?? …` 把第二档的原因吞掉——拒门文案只看得见第一档的错，
+      // 只能另发一轮诊断才拿到第二档的原因。
+      failures.push(`unshare 验证探针未过——${lastUnshareDetail ?? probeFailureDetail('unshare')}`)
       continue
     }
   }
-  return { kind: 'none', detail: shapeFailure ?? availability.detail }
+  return { kind: 'none', detail: failures.length > 0 ? failures.join('；') : availability.detail }
 }
 
 /**

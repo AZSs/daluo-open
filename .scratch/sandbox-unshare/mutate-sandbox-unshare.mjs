@@ -47,6 +47,13 @@ const 变异 = [
     该红: /拒写|栅栏/,
   },
   {
+    名: '⑦ unshare 档失败原因被吞（回到第 5 轮诊断之前：拒门只看得见第一档的错）',
+    文件: 沙箱,
+    找: "      failures.push(`unshare 验证探针未过——${lastUnshareDetail ?? probeFailureDetail('unshare')}`)\n",
+    换为: '',
+    该红: /吞|两档|permission denied/,
+  },
+  {
     名: '⑥ bash 的 partial 档位说明被删（降级静默）',
     文件: bash,
     找: "  const partialTier = launch.kind === 'unshare' ? `\\n[沙箱：${launch.detail ?? 'unshare·partial'}]` : ''",
