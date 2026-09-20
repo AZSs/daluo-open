@@ -202,3 +202,32 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
   （本片只接「工具结果带图」）；② 不缩图（要缩得引原生图像库）；③ 图按**路径**引用 artifact，
   文件被清掉时那次请求退回纯文本（日志→请求不再逐字节可复现）；④ 视觉声明是 **provider 级 env**，
   没有每模型粒度。
+
+## 决议（已定、**未开工**）：视觉位下沉到**模型目录**，env 退为兜底（2026-09-20）
+
+用户口径：「不支持识别图片的模型，agent 不应该报错，应该自动降级，删除图片吧？」→ 逐家实读后的结论与三家立场。
+
+**三家实读**（本次逐字读过源码）：
+
+- **codex**（`Documents/myproject/codex`）：**事前按能力位省略 + 留一句占位文本**，根本没发出去、也就没有 4xx。
+  `core-rs/core/src/mcp_tool_call.rs:912` 拿 `InputModality::Image` 判断，不支持就把图换成
+  `"<image content omitted because you do not support image input>"`；同一族还有
+  `core-rs/core/src/image_preparation.rs:28-31`（超尺寸 / detail 不支持 / 远程 URL）各有一句自己的占位文本。
+  ⇒ **省略 + 说清原因**，所有「图给不进去」的原因共用这一套。
+- **Tianshu**（`Documents/myproject/Tianshu-harness`）：**不删，改道描述**——`agent.visionModel` 做 bridge，
+  README 原话「configure an `agent.visionModel` bridge to describe images **before the primary model sees them**」
+  （`:642`），`visionAutoBridge` 缺省 **false**（`:918`），另有 `/vision` 向导与 `ask_image` 追问。
+  三家唯一**不丢信息**的，代价是多一次模型调用 + 一套路由。
+- **dsh**（`.scratch/dsh-latest`）：目录带能力位，**发之前拦**；真发到不支持的模型上则硬报错
+  `UNSUPPORTED_CONTENT`（`llm-pi-ai/src/adapter.ts:360` 那条 `model "X" does not support image input`）。
+
+**决议**：走 **codex 那一支**（用户问的就是这个形状），并且把能力位放**每模型**：
+
+1. `ProviderModelEntry`（`core/src/session/user-config.ts:24`）加 `vision`——与 `contextWindowTokens` 同一格、
+   同一套「模型级优先于提供方级」的取法（现成先例：`cli/src/user-config.ts:81` 的层级）。
+2. 解析优先级：**会话当前模型** > 提供方条目 > `DALUO_LLM_VISION`（env 保留为兜底，不再当主机制）。
+3. 行为沿用现在的 omit：没声明视觉 ⇒ 一张都不读、都不发，只留说明行（与 codex 的占位文本同形）。
+4. **不做**「4xx 后重试删图」：那是事后补救且会把「声明写错」这件配置错误藏起来——上游 dsh 宁可报错也要暴露它；
+   codex 也不需要它，因为它在**事前**就决定了。
+5. Tianshu 的 bridge **记档不做**：唯一不丢信息的方案，但要另一次模型调用 + 路由配置（上游自己也缺省关）；
+   真要做单列一片。
