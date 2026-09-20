@@ -7,6 +7,7 @@ import {
   probeUnshare,
   SANDBOX_CHAINS,
   sandboxAvailability,
+  sandboxRefusal,
   sandboxLaunch,
   setBwrapRun,
   setSandboxChains,
@@ -138,5 +139,23 @@ describe('bash 结果写明哪档（降级不静默）', () => {
     const src = readFileSync('packages/core/src/agent/tools/bash.ts', 'utf8')
     expect(src, 'unwrap·partial 那行要在结果里出现（launch.kind === \'unshare\' 分支）').toContain("launch.kind === 'unshare'")
     expect(src).toContain('partialTier')
+  })
+})
+
+
+describe('可诊断性：每一档的失败原因都进拒门文案（云端第 5 轮的教训）', () => {
+  it('★ bwrap 挡在前面时，unshare 的判负原因不再被吞——detail 同时带两档的原文，拒门文案原样带出', async () => {
+    setSandboxChains({ darwin: ['bwrap', 'unshare'] })
+    setSandboxProbe(undefined) // 真分派：能力探针走 DEFAULT_PROBES（探针真跑，stderr 才有留档）
+    setBwrapRun(() => ({ status: 1, stderr: BIND_FAIL }))
+    setUnshareRun(() => ({ status: 4, stderr: 'mount: /: permission denied' })) // 第 5 轮 U1 的原文形态
+    process.env.DALUO_REQUIRE_SANDBOX = '1'
+    const launch = await sandboxLaunch('/ws', {})
+    expect(launch.kind).toBe('none')
+    expect(launch.detail, '第一档的原因（bwrap 原文）在').toContain("Can't bind mount /oldroot/workspace")
+    expect(launch.detail, '第二档的原因（unshare 判负 stderr）在——旧实现 shapeFailure ?? … 会吞掉它').toContain('permission denied')
+    const refusal = sandboxRefusal(launch)
+    expect(String(refusal), 'REQUIRE 门的拒话要把两档原因都带给用户/模型（否则要另发一轮容器诊断）').toContain('permission denied')
+    expect(String(refusal)).toContain("Can't bind mount")
   })
 })

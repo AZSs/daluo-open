@@ -462,3 +462,35 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 - **边界（如实记）**：`hasRg()` 探测（rg --version）裸跑（能力探测，同 bwrap --version 先例）；
   `sortByMtimeNewest` 的 stat 后处理裸跑（路径来自围栏内 rg 的输出，未新增暴露面）；
   macOS 无 bwrap，包形态判据走注入 runner（裸回落那条用真 rg 真跑）。
+
+
+## 活体验证（第 5 轮定向诊断）：**负结果，根因确证**——第二档在目标容器不生效（2026-09-20）
+
+> 判据全绿 ≠ 功能可用：判据走注入 runner，真实容器上的行为要靠部署那轮真跑。这轮真跑了，
+> 负得有价值——把「全绿 ⇒ 可用」这个推论钉在了原文上。
+
+- **线上现象**：bash 被拒（REQUIRE 门 fail-closed 正常工作），拒话只带 bwrap 的失败原文；
+  `[沙箱：unshare·partial]` 未出现——链没落到第二档。
+- **根因（容器内原文，`.scratch/serve-public/unshare-diag.mjs` 八用例可复现）**：
+  `U1: 1-bind-OK | mount: /: permission denied. | 2-remount-FAIL | 3-proc-OK | 4-ws-write-OK |
+  5-USR-WRITABLE | 6-ROOT-WRITABLE | 7-uid=0`——**`mount -o remount,ro /` 在该容器 permission
+  denied** ⇒ 探针的主动验证如实判负 ⇒ 第二档永不入选。与 bwrap 的 `--bind` 是**同一处内核级
+  限制**（禁止对既有挂载做 MS_REMOUNT）、两个表现面。已排除：`--propagation private`、PATH、
+  /usr 独立挂载。
+- **探针纪律被 vindicate**：它拒了「能起进程但没栅栏」的形态，没有装可用——第 5 轮 U3
+  （去掉 remount 那条）正是「进程能起、栅栏没立」的形状，退出码 4 = UNSHARE_FENCE_FAILED。
+- **本笔修的可诊断性缺口**（第 5 轮本来不用发）：`resolveChainForShape` 旧实现
+  `shapeFailure ?? availability.detail`——bwrap 挡在前面时把 unshare 的判负原因吞掉，拒门文案
+  只看得见第一档的错。现在逐档收集失败 + `probeUnshare` 留档 stderr 首行（判负原因一路带到
+  REQUIRE 拒话）。判据 +1（两档原文同时在场）、变异 +1（吞掉第二档原因 ⇒ 红）。
+- **当前姿态（终态，待设计）**：云端 bash = **拒绝执行**（fail-closed 正确姿势——与「云端必须有
+  沙箱」的用户要求一致）。线上正式包：无诊断钩子、`DALUO_REQUIRE_SANDBOX=1` 已落进生成器。
+- **第二档怎么给栅栏（不再依赖 MS_REMOUNT）——设计待定**：
+  **A** 手工最小根 + pivot_root（= 用 util-linux 重写 bwrap，最重，不倾向）；
+  **B** lowerdir-only overlay 当新根（无 upperdir 天然只读，可能绕开 remount；**待一轮容器内
+  诊断验证**——成则第二档换 overlay 形态）；
+  **C** 把 partial 的栅栏定义改成「覆盖得了的面」并如实标注（= 承认该容器拿不到根树只读）。
+  B 验证不成则落 C（云端 bash 维持拒绝，等换容器）。
+- **顺带确证的两个环境事实**：另一台机器全量 23–24 红全部来自本机环境项（受限 seatbelt +
+  rg 缺失，均已用证据钉死，与代码无关）；交付断点再踩一次（dist 停在旧提交，四笔沙箱提交
+  皆未进产物——已重建重打包，`DALUO_REQUIRE_SANDBOX=1` 落生成器）。
