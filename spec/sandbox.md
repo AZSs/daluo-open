@@ -518,7 +518,11 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
   `test -d /proc/self`（新 proc 挂没挂）。「能起进程」≠「有栅栏」的纪律不变。
 - 判据 12 条 + 变异 9 条（旧「remount 顺序」判据随契约翻面成 X1 形状；变异①换靶为「丢 -o ro
   退 COW」，新增 ⑧⑨ 打两条必要件；锚点撞双份时失配守卫如实停，带上下文行区分后修复）。
-- **边界（如实记）**：第 8 轮验的是**诊断脚本**本身（端到端全绿）；**产品脚本的线上活体还没跑**——
-  形状相同但接的是真实 workspace 与 `exec "$@"` 交接。部署那轮看两样：bash 结果里出现
-  `[沙箱：unshare·partial——…]`、可写 bash 真的能跑（写入落盘）。在那之前，云端 bash 维持
-  拒绝（REQUIRE=1 的 fail-closed 姿势）。
+- **边界翻面（第 9 轮，2026-09-20 部署那轮——正结果）**：产品脚本（X1）已在**真实容器**活体验证——
+  `POST /chat` 跑 bash，结果原文含 `[沙箱：unshare·partial：ro-overlay 根树只读（写 /usr 得
+  EROFS）+ 禁网 + 新 proc；/tmp（tmpfs）与 /dev（bind）不在栅栏内]`；`pwd=/workspace`、写
+  `.daluo-live-probe` 后 `cat` 回 `live-probe-ok`，沙箱外 `GET /file` 直读核验**真落盘**。链选中
+  `unshare·partial` ⇒ `probeUnshare()` 在真容器过 ⇒ **EROFS 栅栏 + /proc/self + 工作区写三条
+  都在真容器验过**。旁证（两层独立拒绝面）：越权写（工作区外）在解析期被 Guardian 前置闸
+  整条拦下，bash 未起。线上现为正式包 + X1（无诊断钩子、`REQUIRE=1`）；证据逐字落
+  `cloud-bwrap-evidence.md`「第 9 轮」。第 8 轮那条「验的是诊断脚本」的边界就此关闭。

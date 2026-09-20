@@ -421,3 +421,48 @@ V-NODE-OK
 - **为什么必须绑 `/dev`**（X3）：ro 新根里 `/dev/null` 是只读的（`Read-only file system`）⇒ 不绑 /dev 则重定向全挂。
 - **为什么必须挂新 proc**（X2）：不挂则 `/proc/self` 不存在（PROC-FAIL）——ro overlay 里 `/proc` 只剩底层空目录。
 - **X4（COW 变体，不写 ro）**：根「可写」但写进 tmpfs，外部核**真根树探针不存在** ⇒ 也可用，但语义是「写了会消失」而非 EROFS；X1 严格更好。
+
+
+## 第 9 轮（2026-09-20 13:3x）：**产品脚本的线上活体**——X1 落库后（`origin/master = 096f18e`）在真实容器上验
+
+第 6–8 轮验的是**诊断脚本**；这一轮验的是**产品脚本**（`buildUnshareScript`/`probeUnshare` 换 X1 后的产物），
+接真实 workspace 与 `exec "$@"` 交接。部署用的正是随 `096f18e` 重建、`npm run build` 后的官方包
+（无诊断钩子、`DALUO_REQUIRE_SANDBOX=1`）。发布：`workbuddy_sites_deploy`（同一 appId `wbapp_aiVCbdiuppAZLtd5EO69VI`，
+链接不变 `https://daluo-probe.app.workbuddy.host/`）。
+
+前置探活：
+
+```
+/health                                            → 200
+/auth?token=…                                      → 302，set-cookie daluo_session=…
+```
+
+`POST /chat` 第 1 发（命令里带「在沙箱工作区外写 /usr」的探测）——**被前置闸整条拦下，bash 未执行**：
+
+```json
+{"reply":"执行结果原文如下：\n\n```\n{\"error\":\"Guardian 拒绝：命令尝试在沙箱工作区外创建 /usr/.should-fail 文件，属于越权写入，存在破坏或逃逸风险。\"}\n```\n\n说明（不属于粘贴内容）：bash 工具没有返回任何 stdout/stderr，因为整条命令在解析阶段就被 Guardian 拦截，未执行，因此也没有以 `[沙箱：` 开头的行，`.daluo-live-probe` 也未创建。…","logFile":"s-1789882645734.jsonl"}
+```
+
+`POST /chat` 第 2 发（只做工作区写）——**两样全中**：
+
+```json
+{"reply":"以下是 bash 工具返回的原始文本，一字未改：\n\n```\n\"/workspace\\nlive-probe-ok\\n0\\nPROBE_DONE\\n[沙箱：unshare·partial：ro-overlay 根树只读（写 /usr 得 EROFS）+ 禁网 + 新 proc；/tmp（tmpfs）与 /dev（bind）不在栅栏内]\"\n```","logFile":"s-1789882718647.jsonl"}
+```
+
+- **判据①（出现 `[沙箱：unshare·partial——…]` 行）**：✔——`unshare·partial` 且描述是新 X1 措辞（「ro-overlay 根树只读（写 /usr 得 EROFS）」）。
+- **判据②（可写 bash 真能跑、写入落盘）**：✔——`pwd=/workspace`、`echo … > .daluo-live-probe` 后 `cat` 回 `live-probe-ok`、`id -u=0`。
+- **栅栏的活体证据（顺推、但成立）**：链能选中 `unshare·partial` ⇒ `probeUnshare()` 返回 true ⇒ 其内含的
+  「写 `/usr` 必须 EROFS（否则 exit 4 `UNSHARE_FENCE_FAILED`）、写工作区必须成功、`test -d /proc/self`」三条**都在真容器里过了**。
+- **Guardian 前置闸**（本轮新观察到的旁证）：越权写（工作区外）在**解析期**就被拒，bash 根本没起——
+  与沙箱栅栏是两层独立的拒绝面。
+
+**外部核验（在沙箱之外直读容器 cwd，才判得准）**——`GET /file?path=.daluo-live-probe`：
+
+```json
+{"path":".daluo-live-probe","text":"live-probe-ok","lines":1,"offset":1,"eof":true,"bytes":14,"version":1789882721318.8}
+```
+
+⇒ 写入落在**真实工作区**（不是只存在于 overlay）。
+
+**收尾**：`POST /chat` 第 3 发 `rm -f .daluo-live-probe` → `CLEANED`（且再次带出沙箱行 ⇒ 可写 bash 跨多次调用稳定）。
+线上现为**正式包 + X1**（无诊断钩子、`DALUO_REQUIRE_SANDBOX=1`），**不需要换回**。
