@@ -123,6 +123,7 @@ import {
   sameToken,
   signSession,
   verifySession,
+  type PublicTrustPolicy,
 } from './trust.ts'
 import { decideAuth, defaultVerifier, type Principal, type RequestVerifier, type Verified } from './auth.ts'
 
@@ -320,6 +321,16 @@ export interface DaluoServerOptions {
    * 产品接自己的 OIDC/JWT 会话就传这个：路由上声明的四档与 `roles` 会照常作用在它认出来的身份上。
    */
   verifier?: RequestVerifier
+  /**
+   * **信任围栏策略**（spec/web-transport.md §8 对外模式）：不传 = 本机 loopback
+   * （围栏行为与本次改动前**逐字相同**）；传了则把 Host 的允许集从「只有 loopback」
+   * 换成「loopback + 声明的那一个公开主机」，且带 Origin 的请求必须严格等于声明的公开源。
+   *
+   * 为什么做成装配方的声明而不是「看绑定地址自动放宽」：围栏放宽的后果是 RCE 外流，
+   * 那件事必须是**显式写下来的一行**，不能由另一个配置间接推出来（推出来就没人对它负责）。
+   * 绑定地址那一侧同一口径——`resolveServeHost` 只在拿到这个策略时才放行非 loopback。
+   */
+  trust?: PublicTrustPolicy
   /**
    * 内建 UI 页面的 CSP（缺省 = `DEFAULT_STATIC_CSP`，与本次改动前的字面量**逐字相同**）。
    * R2 要的「可配 CSP」对基座自己的页面同样成立——否则产品想放宽 `img-src https:` 还得改基座源码。
@@ -3735,7 +3746,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         host: request.headers.get('host') ?? undefined,
         origin: request.headers.get('origin') ?? undefined,
         secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
-      })
+      }, opts.trust)
       if (!trust.ok) return json(trust.status, { error: trust.reason })
 
       /**

@@ -4064,3 +4064,102 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
   变异各证明一条接线。
 - **注意**：会话中途换模型的触发点在 `packages/server`（另一个会话正在改 serve/trust）⇒ 落地前先 `git fetch` +
   核工作区归属，别把他们的半成品卷进来或覆盖掉。
+
+
+## 云端沙箱（2026-09-20 续）：四轮公网诊断已确证根因，设计待定
+
+用户否掉「关掉沙箱」，要求**云端必须有沙箱**；授权覆盖线上链接跑了四轮诊断
+（工具：`.scratch/serve-public/bwrap-diag.mjs`，经 cwd `diag.txt` + `GET /file` 取回）。
+
+**容器环境（实测）**：Ubuntu 24.04 / 内核 6.6.117-45.11.6.tl4（厂商内核）/ 容器内 uid=0（userns 0→100000，
+CapEff 全开）/ 平台是 **Sysbox** / bwrap **0.9.0** / util-linux **2.39.3** / `/bin` `/lib` `/lib64`
+`/sbin` 均 symlink → `usr/*` / cwd=`/workspace` / 容器根另副本在 `/.oldroot`。
+
+**两条独立根因**：
+
+1. **`--proc /proc` 挂**：Docker 把 `/proc/interrupts`（及 `/proc/keys`、`/proc/timer_list`）用 devtmpfs 的
+   `/null` **设备节点盖成了挂载点**（mountinfo: `4052 3842 0:5 /null /.oldroot/proc/interrupts … devtmpfs`）
+   ⇒ 它是字符设备、不是目录；bwrap 递归重挂子挂载时 ENOTDIR。**报错原文与机制完全对上。**
+   新建 procfs 的路（`--unshare-pid`/`--unshare-all`/`--unshare-user` + `--proc`）**全被 seccomp 挡**
+   （ENOENT/EPERM/EINVAL）；而 `--unshare-pid` 本身可用。
+2. **`--bind <rw>` 在本容器无一例外全挂**（新发现，更致命）：那次 `MS_REMOUNT` 一律 `ENOENT`；
+   连 `--bind / /`、`--bind-try` 都挂；换 `--unshare-user`/`--unshare-pid`/`--new-session`/
+   `--unshare-all --share-net` 均无效。**`--ro-bind` 一律通过**（只读绑不需要 remount）。根挂载传播实测
+   `private`，故非传播问题；真因未定，**行为规律已确定**。
+
+**`--tmpfs` 可用** ⇒ 结论：
+
+- **bwrap 能拼出的最好形态 = 全只读 + 可写 `/tmp` + 新 `/dev`**，端到端真验通过（读 ws ✔、写 ws/`/usr`/`/etc`
+  一律 EROFS ✔、写 `/tmp` ✔、写 `/dev/null` ✔、禁网 ✔）。**语义正好等于现有 `readOnly` 档。**
+- **代价：bwrap 拿不到可写工作区**（唯一能造可写挂载的 `--tmpfs` 会盖掉工作区内容）。
+- **替代路线已验可行**：`unshare -m` + `mount --bind` **成功**；`unshare -mn` 禁网**真生效**
+  ⇒ 换 util-linux 后端能同时拿到「可写工作区 + 禁网」，代价是另写一套后端与探针。
+
+**待定的设计取舍（用户接手设计）**：
+
+- **A. 探针形态**：探针是否改为直接跑真实参数构造器的产物（现探针只用 3 个参数、从不覆盖挂载形态 —— 这是
+  「探针过、真跑挂」的**结构性**原因）；是否引入「形态候选链」（逐个真跑、首个通过者胜、失败原因逐条汇总）。
+- **B. 绕开的代价底线**：可写工作区要不要用 util-linux 后端去拿？还是接受「云端 bash 只读」？
+  （bwrap 路线下后者是唯一选择。）
+- **C. fail-closed**：`DALUO_REQUIRE_SANDBOX=1`（无沙箱则 bash/terminal 拒绝执行并回报原因）做不做；
+  默认只能关（否则 Windows/无后端环境全断），云端由启动包装打开。`bash.ts:78` 现在 `kind==='none'` 直接裸跑。
+- **D. 顺带记的缺口**（未收口）：`grep-glob.ts:44`（rg）、`git/facts.ts:144`（git）、`lsp/client.ts:123`、
+  `mcp/client.ts:147` 都是**直接 spawn、不过 `sandboxLaunch`**。`git` 是固定子命令 + argv 直传（无任意命令
+  注入）、`rg` 只读，且在云端 `rg` 实测缺失 ⇒ 实际暴露面可能接近空，但设计上是缺口。
+
+**当前线上状态**：线上跑的是**诊断版**（`https://daluo-probe.app.workbuddy.host/`，带 diag 钩子，UI 可用）。
+设计定了之后要把 `index.js` 的 diag 钩子去掉再发一版正式包。
+
+## 云端沙箱：设计已落地（20b20d9）+ 产物重建（2026-09-20 11:0x）
+
+上一条的 A/B/C 三个取舍**已被采纳并落地**，提交 `20b20d9`（**非本会话所写**，我事后独立核验）：
+
+- 形状探针 `probeBwrapShape`（真构造器产物 + /bin/true，按形状缓存；proc 指纹 ⇒ 重试一次 no-proc；两形态皆挂 ⇒ ok:false + 原文）——采 A 的「单一真相」，不做候选链。
+- 能力探针 `probeBwrap` 同源改跑**可写形状**（旧 3 参探针在云端是过的 ⇒ 假保护）。
+- `DALUO_REQUIRE_SANDBOX`（缺省关）落地，bash 前台/后台与 terminal open 都接门——采 C。
+- B（util-linux 可写后端）**未做**，如实记进 spec「仍未做」。
+
+**独立核验结果**：`sandbox-cloud.test.ts` 18/18 绿。`sandbox.test.ts` 6 条红——**判清是本机环境项**：手写极简 profile 只要含 `deny` 规则即 `sandbox_apply: Operation not permitted`（exit 71），而 `(allow default)` 单行放过 ⇒ 与代码无关（本机执行环境不允许嵌套受限沙箱），非回归。
+
+**发现并修掉一个交付断点**：修复只在源码里，`packages/cli/dist/run.js` 仍是 09:34 的旧产物（grep `probeBwrapShape` = 0）⇒ 线上包若此时重发也带不上修复。已 `npm run build` 重建（dist 现有 ×4），重打部署包：**诊断钩子已去**、按 spec 打开 `DALUO_REQUIRE_SANDBOX=1`、本地冒烟 /health 200。
+
+**待用户定的姿态**（该容器里 bwrap 只能拼只读形状，可写 `--bind` 全挂）：严格 fail-closed（云端 bash 全拒）＝ 现在这版包的行为；要「云端 bash 能用」得再补一小片（强制只读沙箱档 + 能力探针认只读形状）。
+
+
+## 沙箱线：部署那轮的活体验证（2026-09-20 12:2x–12:3x）——**负结果 + 根因已确证**
+
+承 `acc92a4`（origin/master）。本轮把沙箱线在**真实容器**上活体验证，结果如下。
+
+**活体验证：负。** 线上 `/chat` 跑 bash，工具返回原文：
+
+> 已拒绝执行：本环境要求 OS 沙箱（DALUO_REQUIRE_SANDBOX=1），但本次没有沙箱——bwrap 形状起不来——探针失败
+> （含 no-proc 降级重试）：bwrap: Can't bind mount /oldroot/workspace … No such file or directory
+
+⇒ **REQUIRE 门（fail-closed）工作正常**，但**链没有落到第二档 `unshare`**（没出现 `[沙箱：unshare·partial]` 那行）。
+
+**根因（第 5 轮定向诊断，容器内实测原文见 `.scratch/serve-public/cloud-bwrap-evidence.md` 末节）**：
+`mount -o remount,ro /` 在本容器被拒——`mount: /: permission denied.`。栅栏立不起来 ⇒ `probeUnshare()` 的
+主动验证如实判负（`exit 4` = `UNSHARE_FENCE_FAILED`）⇒ 第二档永不入选 ⇒ 链落 `none`。
+**与 bwrap 那条是同一根因**：本容器禁止对既有挂载做 `MS_REMOUNT`（bwrap 挂在 `--bind` 的 remount 那一步，
+unshare 挂在 `remount,ro /`）——两个后端、一处内核级限制、两个表现面。
+已排除：`--propagation private`（去掉同样失败）、PATH（`which unshare` = `/usr/bin/unshare`）、
+`/usr` 独立挂载（第 2 轮 mountinfo：/usr 不是挂载点，只有三个文件是）。
+
+**顺带确证一件事**：探针的「栅栏立起来才算过」纪律**是对的**——它拒了，而不是把「能起进程但没栅栏」当可用。
+
+**两个待决 / 待做**：
+
+1. **第二档怎么给栅栏**（设计题，待用户定）：不能再用 `MS_REMOUNT`。候选：① 手工拼最小根 + `pivot_root`
+   （等于用 util-linux 重写 bwrap，重）；② lowerdir-only 的 overlay（无 upperdir 即天然只读）当新根；
+   ③ 接受 `partial` 但把栅栏定义改成「覆盖得了的面」并如实标注（要重新划边界）。**在新栅栏成立之前，
+   云端 bash 就是「不跑」**——即之前列的 B 姿态。
+2. **可诊断性缺口（小而值）**：`resolveChainForShape` 返回 `detail: shapeFailure ?? availability.detail`，
+   bwrap 失败时 `shapeFailure` 已置位 ⇒ **拒门文案把 unshare 的失败原因吞掉了**，操作员看不到第二档为什么没过
+   ——本轮就是靠另发一轮诊断才拿到。修法：链耗尽时把 `availability.detail`（已含逐档原因）带上。
+
+**本轮顺带修的交付断点**：`packages/cli/dist/run.js` 停在 11:02，**四笔沙箱提交一笔都没进产物**
+（`buildUnshareScript`/`resolveChainForShape`/`probeUnshare`/`rgExecForm` 全 0）⇒ 已 `npm run build`
+重建后重打部署包；`make-cloud-bundle.mjs` 补上 `DALUO_REQUIRE_SANDBOX=1`（spec「云端由启动包装打开」落进生成器）。
+
+**线上现状**：已换回**正式包**（无诊断钩子、REQUIRE 门开）。容器 cwd 内残留一份 `diag.txt`（第 5 轮诊断产物，
+只含 PATH/uid/挂载事实，无密钥；无删除路由，故留着）。

@@ -11,16 +11,50 @@
 import type { Server } from 'node:http'
 
 import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget } from '@daluo/core'
-import { createDaluoServer, resolveServeHost } from '@daluo/server'
+import { createDaluoServer, resolvePublicTrust, resolveServeHost, type PublicTrustPolicy } from '@daluo/server'
 import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
 
 /** 缺省端口（与 b3-server 的 `DALUO_PORT` 约定一致）。 */
 export const DEFAULT_SERVE_PORT = 3000
 
-/** 解析监听端口：`daluo serve <port>` 优先，其次 `DALUO_PORT`，缺省 3000。非法 fail loud。 */
+/**
+ * 对外模式下 `DALUO_SERVE_TOKEN` 的最短长度（spec/web-transport.md §8）。
+ *
+ * 为什么要有下限：它就是那个唯一的口令——弱口令等于没有闸，而"没有闸"在这一层等于 RCE 外流。
+ * 32 与 launch token 自身的尺寸（32 字节）无关，只是"人编得出来、又没法猜"的线：
+ * 别写 `daluo` 或 `123456`。
+ */
+export const MIN_SERVE_TOKEN_LENGTH = 32
+
+/**
+ * 解析对外模式的固定 token：未声明 → `undefined`（缺省＝进程内随机生成，本机形态逐字不变）。
+ *
+ * 为什么需要它：§3 的 token 通道是「打印在本机启动行、只有本机用户看得到」——
+ * 云端**没有那个终端**，默认那枚 token 谁也拿不到（服务起得来、但没人进得去）。
+ */
+export function resolveServeToken(raw: string | undefined): string | undefined {
+  const value = raw?.trim() ?? ''
+  if (value === '') return undefined
+  if (value.length < MIN_SERVE_TOKEN_LENGTH) {
+    throw new Error(
+      `DALUO_SERVE_TOKEN 过短：${value.length} < ${MIN_SERVE_TOKEN_LENGTH} —— 它是唯一的凭据，`
+      + '弱口令等于没有闸（spec/web-transport.md §8）',
+    )
+  }
+  return value
+}
+
+/**
+ * 解析监听端口：`daluo serve <port>` > `DALUO_PORT` > `PORT` > 3000。非法 fail loud。
+ *
+ * `PORT` 是**云平台约定**（spec/web-transport.md §8）：平台只注入 `PORT` 一个变量，
+ * 不认它就起不来——而"起不来"在托管场景里表现为健康检查超时，不是一句能看懂的报错。
+ * 优先级留在 `DALUO_PORT` 之后：本机既有约定不变，`PORT` 只在没人声明时兜底
+ * （`PORT` 是很多工具都会设的通用名字，让它盖掉 daluo 自己的变量是反的）。
+ */
 export function parseServePort(input: { argPort?: string | undefined; env: Record<string, string | undefined> }): number {
-  const raw = input.argPort ?? input.env.DALUO_PORT
+  const raw = input.argPort ?? input.env.DALUO_PORT ?? input.env.PORT
   if (raw === undefined || raw.trim() === '') return DEFAULT_SERVE_PORT
   const port = Number(raw)
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -32,13 +66,21 @@ export function parseServePort(input: { argPort?: string | undefined; env: Recor
 /**
  * 启动行：**唯一**把 launch token 交给用户的地方（它只在本进程内有效、不落盘）。
  * 第二行是可直接粘进浏览器的一次性链接（GET /auth?token=… 会种 cookie 并跳回首页）。
+ *
+ * `external: true`（spec/web-transport.md §8）时换掉最后一行：本机那句「只监听 loopback」
+ * 在对外模式下是假的——**启动行不许说谎**（它是操作员唯一能照着做的依据）。
  */
-export function serveStartupLines(info: { url: string; token: string }): string[] {
-  return [
+export function serveStartupLines(info: { url: string; token: string; external?: boolean }): string[] {
+  const lines = [
     `daluo serve 已启动：${info.url}`,
     `在浏览器打开（一次即可，之后用 cookie）：${info.url}/auth?token=${info.token}`,
-    `（只监听本机 loopback；launch token 仅本进程有效，重启即换）`,
   ]
+  lines.push(
+    info.external === true
+      ? '（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）'
+      : '（只监听本机 loopback；launch token 仅本进程有效，重启即换）',
+  )
+  return lines
 }
 
 export interface StartServeInput {
@@ -51,6 +93,13 @@ export interface StartServeInput {
   compact?: { contextWindowTokens: number; keepMessages: number }
   /** 环境（供 `DALUO_PROFILE` 权限档 / `DALUO_PLAN_MODE` 计划模式档解析：与 chat/run 同源；缺省 danger-full + auto）。 */
   env?: Record<string, string | undefined>
+  /**
+   * 信任围栏策略（spec/web-transport.md §8 对外模式）：不传 = 本机（缺省行为逐字不变）。
+   * 与 `host` 是**一对**——`resolveServeHost(raw, trust)` 只在有策略时才放行非 loopback。
+   */
+  trust?: PublicTrustPolicy
+  /** 固定 launch token（对外模式从 env 注入；不传 = 进程内随机生成）。 */
+  launchToken?: string
 }
 
 /**
@@ -83,6 +132,9 @@ export async function startServeServer(
     profile: parseProfileEnv(input.env ?? {}),
     planMode: parsePlanModeEnv(input.env ?? {}),
     ...(input.compact ? { compact: input.compact } : {}),
+    // 对外模式（spec/web-transport.md §8）——两条都是**显式声明才生效**的，不传即本机形态
+    ...(input.trust ? { trust: input.trust } : {}),
+    ...(input.launchToken ? { launchToken: input.launchToken } : {}),
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -137,8 +189,6 @@ export interface ServeCommandInput {
  * 凭证在**真正需要时**才要）。
  */
 export async function runServeCommand(input: ServeCommandInput): Promise<void> {
-  const port = parseServePort({ argPort: input.argPort, env: input.env })
-  const host = resolveServeHost(input.env.DALUO_SERVE_HOST)
   // 凭证链（spec：首次体验批次2）：项目 .env < process.env < 用户配置。与 cli-shared 同源取法。
   const llmEnv = await resolveLlmEnv({ cwd: input.cwd, processEnv: { ...process.env, ...input.env } })
   const merged: Record<string, string | undefined> = {
@@ -147,14 +197,40 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     ...llmEnv,
     ...input.env,
   }
+
+  // **载体配置与档位走同一条取值链**（2026-09-20 统一，spec/web-transport.md §8）：
+  // 端口/host/公开源/token 一律从 `merged` 读，不再只认 `input.env`。
+  // 为什么必须这样：托管平台没有 env 传参入口，`.env` 是**唯一**能声明这些值的地方——
+  // 只认 `input.env` 的话，那个部署形态里这些旋钮**一个都拧不动**（而报错还只是"端口不对"）。
+  const port = parseServePort({ argPort: input.argPort, env: merged })
+  const trust = resolvePublicTrust({
+    origin: merged.DALUO_SERVE_PUBLIC_ORIGIN,
+    hostSuffix: merged.DALUO_SERVE_TRUST_HOST_SUFFIX,
+  })
+  const host = resolveServeHost(merged.DALUO_SERVE_HOST, trust)
+  const launchToken = resolveServeToken(merged.DALUO_SERVE_TOKEN)
   const llm = new LlmClient(loadLlmConfig(merged))
   // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线
   const compact = serveCompactBudget(merged)
 
   // `env: merged` —— 档位（DALUO_PROFILE）与凭证同一条取值链（.env < process.env < 用户配置 < 显式），
   // 与 chat/run 一致；少传它就到不了 policy，审批通道没有触发源（见 server 的 profile 选项注释）
-  const { server, url, token } = await startServeServer({ llm, cwd: input.workspaceRoot, port, host, compact, env: merged })
-  for (const line of serveStartupLines({ url, token })) console.log(line)
+  const started = await startServeServer({
+    llm,
+    cwd: input.workspaceRoot,
+    port,
+    host,
+    compact,
+    env: merged,
+    ...(trust ? { trust } : {}),
+    ...(launchToken ? { launchToken } : {}),
+  })
+  const { server, url, token } = started
+  // 对外模式下**显示公开源**：打印 `http://0.0.0.0:PORT` 对操作员没有任何用（他打不开那个地址），
+  // 而启动行是他唯一能照着做的事（第二行那个链接就是入口）。
+  for (const line of serveStartupLines({ url: trust?.origin ?? url, token, external: trust !== undefined })) {
+    console.log(line)
+  }
 
   await new Promise<void>((resolve) => {
     const stop = (): void => {

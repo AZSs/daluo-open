@@ -21,6 +21,9 @@
 
 ### 1. 只绑 loopback（host 不可配置成对外）
 
+> **2026-09-20 补充**：`DALUO_SERVE_HOST` 仍**只接受 loopback**，除非同时声明了
+> `DALUO_SERVE_PUBLIC_ORIGIN`（**§8 对外模式**）。下面是缺省形态的原文，逐字保留。
+
 `listen(port, host)`，`host` 由 `resolveServeHost(env)` 决定：缺省 `127.0.0.1`；`DALUO_SERVE_HOST`
 **只接受 loopback 值**（`127.0.0.1` / `::1` / `localhost`），其它值 **fail loud**（不是静默回落）。
 
@@ -217,6 +220,76 @@ seam 上过得去、在 HTTP 上被掐"是最难查的一类不一致）。
   缺省形态 = 末尾 `limit` 条；分页取全量后 `foldSession` 的 messages 与 `EventLog.restore` 态**逐字一致**
   （「流式内容与 fold 一致」的精确化——页与 SSE 发的是同一份事件真值）。
 
+### 8. 对外模式（远程托管：声明公开源 + 反代主机后缀）——2026-09-20
+
+> 来源：用户 2026-09-20 要「云端托管 Web UI」。此前 §1 与文末 Out of Scope 明确写着
+> 「对外暴露不在产品范围（host 被钉死在 loopback）」——本节是**第一次**把那条边界改成**可声明**的，
+> 所以先把闸在哪、为什么这么开写清。
+>
+> **本节的三条判据不是推出来的，是量出来的**：先在目标平台上发了一个只回显请求头的探针应用，
+> 读到的真实事实是——① 分享链接是 `https://<domainPrefix>.app.workbuddy.host`（**部署前就可声明**）；
+> ② 容器看到的 `Host` 却**不是**它，而是平台内部端点
+> `<端口>-<sandboxId>.e2b.<region>.sandbox.cloudstudio.club`（**反代不重写 Host**）；
+> ③ 浏览器发的 `Origin` **原样透传**（`https://<domainPrefix>.app.workbuddy.host`）。
+> ②和③合起来决定了唯一成立的判据形状：「Origin 用**精确源**比、Host 用**声明后缀**兜」——
+> 只按①写会让**每个请求都 403**（Host 永远不等于公开域名），只按③写会让**直连容器端点**也放行。
+
+**问题**（两处都实测过，不是推测）：云平台要求绑 `0.0.0.0` 并监听 `PORT`，而
+`resolveServeHost` 对任何非 loopback 值**直接抛**（§1 的实现）；上线后浏览器发的是
+`https://<公开域名>`，而 §2 的围栏两条判据按 loopback 写死（Host 必须 loopback、
+Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「改个常量」：
+§1/§2 存在的唯一理由就是「agent 能执行命令与写文件，开给网络 = 把 RCE 交给网络」，
+闸一松就是那个后果。
+
+**决策：对外模式 = 一次显式声明，而不是把 loopback 判定放宽。**
+
+两个旋钮对应**两件各自独立的事实**（都不由另一个推得出来，所以不能合成一个）：
+
+| 变量 | 含义 | 判据作用 |
+|---|---|---|
+| `DALUO_SERVE_PUBLIC_ORIGIN` | **浏览器眼里**的源（`https://daluo.app.workbuddy.host`） | ① 对外模式的**唯一开关**；② `Origin` 头必须**严格等于**它 |
+| `DALUO_SERVE_TRUST_HOST_SUFFIX` | 反代转发时 `Host` 落在哪个后缀下（`.sandbox.cloudstudio.club`） | Host 允许集额外放行该后缀（**可选**：反代保留 Host 的部署不需要它） |
+
+- **不删 Host 判据**：删了 rebinding 立刻重新成立。换成一个**声明的允许集**
+  （loopback + 声明的公开主机 + 声明的后缀），判据形状不变（白名单 → 白名单），§2 的三条理由一条没少。
+- **未声明 `PUBLIC_ORIGIN` ⇒ 行为与今天逐字相同**：`DALUO_SERVE_HOST` 取非 loopback 仍然 fail loud
+  （原文案保留，只补一句「对外绑定须同时声明公开源」）。
+- **对外模式下 Origin 必须严格等于声明的公开源，且不给 loopback 例外**：
+  跨源请求本来就不带 `SameSite=Strict` 的 cookie，放行它只多一个洞、不解决任何真问题。
+  这条同时是对 `X-Forwarded-Proto` 的处置——**不读它**，只认自己声明的那个源；
+  中间层把源改坏了就 **403（fail loud）**，而不是静默放行（「把门控当默认」那类失真的反面）。
+- **三个值一律 fail loud**（不静默回落）：源带路径/查询/片段、非 http(s)、后缀形态非法
+  （`.example.com` 之外的一切写法）、**只声明后缀不声明源**（半个对外模式）——四种都在启动时抛。
+- **token 改由 env 注入**（`DALUO_SERVE_TOKEN`）：§3 的「打印在本机启动行、只有本机用户看得到」
+  在云端**不成立**（没有那个终端）。设了就必须够长（**≥ 32 字符**，否则 fail loud）——
+  它是唯一的口令，弱口令等于没有闸。
+- **`PORT` 是云平台约定**：`parseServePort` 的取值链变成
+  `位置参数 > DALUO_PORT > PORT > 3000`（此前只认 `DALUO_PORT`；不认 `PORT` 就在只注入 `PORT`
+  的平台上起不来）。
+- **载体配置与档位走同一条取值链**：端口/host/公开源/后缀/token 一律从
+  `.env < process.env < 用户配置 < 显式` 那份 merged 读（此前 `DALUO_SERVE_HOST`/`DALUO_PORT`
+  只认 `process.env` 那一份）。**但 `.env` 在托管平台上其实用不上**——实测：平台上传时排除点文件
+  （`.env` 不在，`.env.example` 在）。所以那些值实际由**启动包装脚本**在 `import` 产物之前写进
+  `process.env`。这是部署形态的事实，写在这里免得下次再从「为什么读不到」开始查。
+- **工具的 OS 沙箱不动**：`enableBashSandbox` 缺省 true（`plugin/builtins.ts:89`），
+  且**与档位无关**地注入（`policy.ts:303`）。Linux 后端是 bwrap（白名单挂载 + `--unshare-net`，
+  完备度 `full`）；**探针不通过就没有后端**（`sandbox.ts` 头部），此时 `sandboxLaunch` 回落裸跑、
+  由 policy 把「这是裸跑」写进决策文案。**云端容器里后端是否可用是待实测项，不写成已成立。**
+
+**残余风险（如实记，都不是"以后再说"能带过的）**：
+
+- **这版只有一个操作员**：token 就是身份（`LOCAL_PRINCIPAL`），没有账号体系、没有配额/限流、
+  没有按用户的用量上限。**token 外流 = RCE 外流**——`/auth` 换来的 cookie 有效期 12h（`DEFAULT_SESSION_TTL_MS`）。
+- **单 `LlmClient`**（`server.ts:173`）：凭证只能是部署方那一把，访客自带 key（BYOK）不是这一版的范围。
+- **模型凭证落在部署目录的启动脚本里**（`.env` 上传不了，见上）：那个脚本在 `cwd` 内，
+  而 `read` 工具的作用域正是 `cwd`（`policy.ts:17`）⇒ **能进页面的人可以让模型把 key 读出来**。
+  当前威胁模型下这不构成额外暴露（能进页面的人＝操作员本人），但它是一条**必须写下来的边界**：
+  一旦将来开多人访问，第一件要做的事就是把凭证移出 `cwd`。
+- **TLS 不在本层**：由平台的反代终止；本进程仍是明文 HTTP（cookie 依旧**故意不加 `Secure`**，§3）。
+- **会话与工作区落在容器内**：容器重建即丢（不是崩溃恢复问题——JSONL 仍是唯一真相，只是那份日志没了）。
+- **沙箱 node 版本可能低于本仓 `engines`**（实测平台是 `v22.13.1`，本仓要求 `≥22.18`）：
+  分发物是 bundle 后的 `.js`，不依赖原生 TS 执行，故可用；但**这条依赖"产物不碰 22.14+ 的新 API"**，
+  不是一条被闸门钉住的保证。
 
 ## Testing Decisions
 
@@ -295,8 +368,10 @@ seam 上过得去、在 HTTP 上被掐"是最难查的一类不一致）。
 
 ## Out of Scope
 
-- **TLS**：loopback 明文 + Cookie 是本机场景的恰当强度；对外暴露不在产品范围（host 被钉死在 loopback）。
-- **多用户 / 配额 / 角色**：这是本机授权，不是账号体系。
+- **TLS**：loopback 明文 + Cookie 是本机场景的恰当强度。**对外模式（§8）下 TLS 由平台反代终止**，
+  本进程仍是明文 HTTP——不在本层做。
+- **多用户 / 配额 / 角色**：这是本机授权，不是账号体系。**对外模式（§8）沿用同一结论**：
+  token = 身份，只有一个操作员；账号体系/配额/限流仍未做。
 - **WebSocket**：SSE 足够（会话真相是 JSONL + 纯函数 fold，断线重连=重放）。**若将来引入压缩，
   必须把 `text/event-stream` 排除**，否则事件流被缓冲住不出。
 - **SSE 事件流本身**：紧接本节的下一块（`/events` 先按 seq 重放再跟随追加）——本文先把载体与围栏立住。

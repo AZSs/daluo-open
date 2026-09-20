@@ -36,20 +36,115 @@ export function isLoopbackHostname(host: string): boolean {
 }
 
 /**
- * 解析服务绑定 host：缺省 `127.0.0.1`；**只接受 loopback 值**，其它 fail loud。
+ * **对外（远程）模式的信任策略**（spec/web-transport.md §8）。
  *
- * 为什么不是「静默回落成 127.0.0.1」：那会让「我明明填了 0.0.0.0」变成查不出的悬案——
- * 用户以为开了对外、其实没有（或反之）。与 `DALUO_SESSION_MAX_TURNS` 同规矩。
+ * 为什么是「加一份声明的允许集」而不是「把 loopback 判定放宽」：§1/§2 存在的唯一理由就是
+ * 「agent 能执行命令与写文件，开给网络 = 把 RCE 交给网络」。放宽带宽的是攻击面；
+ * 这里要的是把**允许集从「本机」换成「本机 + 声明的那几个」**——判据形状不变（白名单 → 白名单）。
+ *
+ * 三个字段对应**三件在真实反代后面各自独立的事实**（2026-09-20 实测得出，不是推测：
+ * 探针应用读到的请求头显示，平台把 `Host` 原样留在沙箱端点上、而浏览器发的 `Origin`
+ * 原样透传）：
+ * - `origin`：**浏览器眼里**的那个源——`Origin` 头必须严格等于它；
+ * - `host`：那个源的主机名（多数反代会保留 Host，这时它就是合法的 Host）；
+ * - `hostSuffix`：**反代不保留 Host 时**（Host 会变成平台内部的端点名）额外放行的主机后缀。
+ *   没有它，一个把 Host 改写成内部域名的反代会让**每个请求都 403**——那不是「更安全」，
+ *   是应用根本不可用。
  */
-export function resolveServeHost(raw: string | undefined): string {
-  if (raw === undefined || raw.trim() === '') return '127.0.0.1'
-  if (!isLoopbackHostname(raw)) {
+export interface PublicTrustPolicy {
+  /** 声明的公开源（`scheme//host[:port]`，无尾斜杠）——带 Origin 的请求必须**严格等于**它。 */
+  origin: string
+  /** 公开源的主机名（小写、去方括号）。 */
+  host: string
+  /** 可选：反代转发时 Host 的允许后缀（以 `.` 开头），用于「Host 被改写成平台内部名」的部署。 */
+  hostSuffix?: string
+}
+
+/** 主机后缀的合法形态（`/^\.[a-z0-9.-]+$/` 太松——`..`、结尾 `.` 这类会变成"匹配一切"）。 */
+const HOST_SUFFIX_RE = /^\.[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
+
+/**
+ * 解析对外模式的声明。**它是对外模式的唯一开关**：
+ * `origin` 未声明（未设/空串）⇒ 返回 `undefined` = 本机模式，行为与今天逐字相同。
+ *
+ * 非法值一律 **fail loud**（不静默回落）：这些值错一半就等于闸错一半——
+ * ① origin 带路径/查询/片段 ⇒ 不是「源」，拿来比 Origin 必然全拒；
+ * ② 非 http(s) ⇒ `new URL` 能解析（如 `ftp://h`），但浏览器不会用它当源，同样是哑闸；
+ * ③ 只声明了 `hostSuffix` 却没声明 origin ⇒ 半个对外模式（谁也不认识该信谁），必须拒。
+ */
+export function resolvePublicTrust(input: {
+  origin?: string | undefined
+  hostSuffix?: string | undefined
+}): PublicTrustPolicy | undefined {
+  const rawOrigin = input.origin?.trim() ?? ''
+  const rawSuffix = input.hostSuffix?.trim().toLowerCase() ?? ''
+  if (rawOrigin === '') {
+    if (rawSuffix !== '') {
+      throw new Error(
+        'DALUO_SERVE_TRUST_HOST_SUFFIX 单独声明没有意义：先声明 DALUO_SERVE_PUBLIC_ORIGIN'
+        + '（对外模式的开关，spec/web-transport.md §8）',
+      )
+    }
+    return undefined
+  }
+  let url: URL
+  try {
+    url = new URL(rawOrigin)
+  } catch {
     throw new Error(
-      `DALUO_SERVE_HOST 非法：'${raw}' —— 只接受 loopback（127.0.0.1 / localhost / ::1）。`
-      + 'daluo 的 agent 能执行命令与写文件，把端口开给非本机等于把 RCE 交给网络（spec/web-transport.md）',
+      `DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 须是源形态，如 https://daluo.app.example.com`,
     )
   }
-  return '127.0.0.1'
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 只接受 http/https（收到 '${url.protocol}'）`)
+  }
+  if ((url.pathname !== '' && url.pathname !== '/') || url.search !== '' || url.hash !== '') {
+    throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 只能是源，不带路径/查询/片段`)
+  }
+  let hostSuffix: string | undefined
+  if (rawSuffix !== '') {
+    if (!HOST_SUFFIX_RE.test(rawSuffix)) {
+      throw new Error(
+        `DALUO_SERVE_TRUST_HOST_SUFFIX 非法：'${input.hostSuffix}' —— 须以 '.' 开头的合法主机后缀（如 .example.com）`,
+      )
+    }
+    hostSuffix = rawSuffix
+  }
+  return {
+    origin: `${url.protocol}//${url.host}`,
+    host: bareHostname(url.hostname).toLowerCase(),
+    ...(hostSuffix === undefined ? {} : { hostSuffix }),
+  }
+}
+
+/** 该主机名是否落在声明的允许集里（`hostSuffix` 缺省时不放行任何后缀）。 */
+export function hostInPublicAllowlist(name: string, policy: PublicTrustPolicy): boolean {
+  if (name === policy.host) return true
+  const suffix = policy.hostSuffix
+  if (suffix === undefined) return false
+  return name === suffix.slice(1) || name.endsWith(suffix)
+}
+
+/**
+ * 解析服务绑定 host：缺省 `127.0.0.1`，**只接受 loopback 值**，其它 fail loud。
+ *
+ * **对外模式（`policy` 非空）下才放行非 loopback**（spec/web-transport.md §8）：闸不在这一层，
+ * 而在「必须先声明公开源」——声明了公开源 = 同时承认了「这个进程对外」这件事。
+ * 于是 `DALUO_SERVE_HOST=0.0.0.0` 单独出现仍然是错（会让「我明明填了 0.0.0.0」变成查不出的悬案，
+ * 与 `DALUO_SESSION_MAX_TURNS` 同规矩）。
+ */
+export function resolveServeHost(raw: string | undefined, policy?: PublicTrustPolicy | undefined): string {
+  if (raw === undefined || raw.trim() === '') return '127.0.0.1'
+  const value = raw.trim()
+  if (isLoopbackHostname(value)) return '127.0.0.1'
+  if (policy === undefined) {
+    throw new Error(
+      `DALUO_SERVE_HOST 非法：'${raw}' —— 只接受 loopback（127.0.0.1 / localhost / ::1）。`
+      + 'daluo 的 agent 能执行命令与写文件，把端口开给非本机等于把 RCE 交给网络；'
+      + '确实要对外请**同时**声明 DALUO_SERVE_PUBLIC_ORIGIN（spec/web-transport.md §8 对外模式）',
+    )
+  }
+  return value
 }
 
 export type TrustVerdict = { ok: true } | { ok: false; status: 403; reason: string }
@@ -91,11 +186,22 @@ function hostPort(value: string): { name: string; port: string | undefined } {
  * 2. **带 Origin 则必须与 Host 同源**（主机名 + 端口都比）——拦「跨站页面拿着 cookie 发请求」。
  * 3. **`Sec-Fetch-Site: cross-site` 直接拒**——浏览器会主动声明，有它就用它。
  */
-export function evaluateTrust(input: TrustInput): TrustVerdict {
+export function evaluateTrust(input: TrustInput, policy?: PublicTrustPolicy | undefined): TrustVerdict {
   const host = input.host?.trim() ?? ''
   if (host === '') return { ok: false, status: 403, reason: '缺少 Host header' }
-  if (!isLoopbackHostname(host)) {
-    return { ok: false, status: 403, reason: `Host 不是 loopback（${host}）——拒绝外部/rebinding 访问` }
+  // 判据一：Host 必须在**允许集**里。缺省允许集只有 loopback；对外模式（§8）额外放行
+  // 声明的公开主机、以及声明的反代主机后缀——判据形状没变（仍是白名单），只是集合多了显式声明项。
+  const 是公开主机 = policy !== undefined && hostInPublicAllowlist(hostPort(host).name, policy)
+  if (!isLoopbackHostname(host) && !是公开主机) {
+    return {
+      ok: false,
+      status: 403,
+      reason:
+        policy === undefined
+          ? `Host 不是 loopback（${host}）——拒绝外部/rebinding 访问`
+          : `Host 不在允许集（${host}）——只接受 loopback 与声明的公开主机 '${policy.host}'`
+            + (policy.hostSuffix === undefined ? '' : ` / 后缀 '${policy.hostSuffix}'`),
+    }
   }
   const site = (input.secFetchSite ?? '').trim().toLowerCase()
   if (site === 'cross-site') {
@@ -109,7 +215,23 @@ export function evaluateTrust(input: TrustInput): TrustVerdict {
     } catch {
       return { ok: false, status: 403, reason: `Origin 无法解析（${origin}）` }
     }
-    // origin 是 "null"（沙箱 iframe / file://）时 URL 解析会失败，上面已拒。
+    /**
+     * **对外模式（§8）**：Origin 必须严格等于声明的那个源，**不给 loopback 例外**——
+     * 跨源请求本来就不带 `SameSite=Strict` 的 cookie，放行它只多一个洞、不解决任何真问题。
+     *
+     * 这条同时是对 `X-Forwarded-Proto` 的处置：**不读它**，只认自己声明的那个源。
+     * 中间层把源改坏了就 403（fail loud）——「静默放行」才是这里唯一不能接受的结果。
+     */
+    if (policy !== undefined) {
+      // 「严格等于」要连**不成路径**一起判：`https://h/evil` 的 `URL.host` 也是 `h`，
+      // 只比 host 会把它当同源。浏览器不会这么发，但判据不该依赖「攻击者守规矩」。
+      const 干净 = (parsed.pathname === '' || parsed.pathname === '/') && parsed.search === '' && parsed.hash === ''
+      const got = `${parsed.protocol}//${parsed.host}`
+      if (!干净 || got !== policy.origin) {
+        return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${policy.origin}）` }
+      }
+      return { ok: true }
+    }
     if (!isLoopbackHostname(parsed.host)) {
       return { ok: false, status: 403, reason: `Origin 不是 loopback（${origin}）` }
     }
