@@ -41,7 +41,14 @@ async function tempHome(): Promise<string> {
   // **真实**的 settings.json / workspaces.jsonl（用户的侧栏据此攒了 3 条死根 + 活动根变成 Temp，
   // 而 `pickerRoots` 缺省又是真实 HOME ⇒ 切不回 D 盘的项目，用户实测截图报的就是这个链条）。
   // 这条断言把「隔离到底生效没有」变成会红的判据——它就是当初能提前抓住这件事的那道闸。
-  if (!homedir().startsWith(tmpdir())) throw new Error(`临时 HOME 未生效：homedir()=${homedir()}，tmpdir()=${tmpdir()}`)
+  // 比法：拿**产品真正读的那个 API**（`os.homedir()`）读回来的值，与**刚才建的那个目录**比。
+  // ① 不拿 `tmpdir()` 比前缀：macOS 上 `realpath()` 把 `/var/…` 解成 `/private/var/…`，而 `homedir()`
+  //    原样回我们设的 HOME ⇒ 前缀恒不成立，12 条判据全卡在这行（2026-09-20 本机实测，判据成了假红）。
+  // ② 不拿 `process.env.HOME` 比：那只是把刚赋的值再读一遍；Windows 上 `homedir()` 读的是
+  //    USERPROFILE 那条变量 ⇒ 恰好在要抓的那个形状上恒为真（上面那段注释讲的就是这个形状）。
+  if ((await realpath(homedir()).catch(() => homedir())) !== dir) {
+    throw new Error(`临时 HOME 未生效：homedir()=${homedir()}，期望 ${dir}`)
+  }
   return dir
 }
 
