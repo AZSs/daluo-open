@@ -62,9 +62,9 @@ describe('selectSandboxBackend（纯函数：平台链 × 探针）', () => {
     expect(a.detail).toContain('seatbelt')
   })
 
-  it('生产链本身：darwin 单档 seatbelt / linux 单档 bwrap / win32 空链（缺口）', () => {
+  it('生产链本身：darwin 单档 seatbelt / linux 两级 [bwrap, unshare]（full 先 partial 后）/ win32 空链（缺口）', () => {
     expect(SANDBOX_CHAINS['darwin']).toEqual(['seatbelt'])
-    expect(SANDBOX_CHAINS['linux']).toEqual(['bwrap'])
+    expect(SANDBOX_CHAINS['linux'], '两级链（2026-09-20 第二批）：受限容器的可写获救路径就在这第二档上').toEqual(['bwrap', 'unshare'])
     expect(SANDBOX_CHAINS['win32']).toEqual([])
   })
 })

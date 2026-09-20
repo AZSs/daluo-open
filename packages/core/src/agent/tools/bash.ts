@@ -93,10 +93,12 @@ export const bashTool: Tool = {
       const output = [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : '']
         .filter(Boolean)
         .join('\n')
-      // 「policy 要了沙箱但本次没有」必须写进结果（spec/sandbox.md 演进节：缺口可见才可能被决定）；
-      // 档位本来就没要（危险档）不加这行——那是设计，不是缺口，别把噪声灌给模型。
+      // 沙箱档位说明（spec/sandbox.md 演进节）：①「policy 要了但本次没有」⇒ 缺口必须可见；
+      // ② 用的是 partial 档（unshare）⇒ 写明用的哪档（降级不静默）；full 是常态预期，不加行
+      // ——别把噪声灌给模型。档位本来就没要（危险档）也不加：那是设计，不是缺口。
       const unfenced = useSandbox && launch.kind === 'none' ? `\n[未在 OS 沙箱内执行——${launch.detail ?? '无可用后端'}]` : ''
-      return { kind: 'success', output: (output || '(无输出)') + unfenced }
+      const partialTier = launch.kind === 'unshare' ? `\n[沙箱：${launch.detail ?? 'unshare·partial'}]` : ''
+      return { kind: 'success', output: (output || '(无输出)') + unfenced + partialTier }
     } catch (error) {
       const e = error as { stderr?: string; code?: number | string; killed?: boolean }
       const detail = [
