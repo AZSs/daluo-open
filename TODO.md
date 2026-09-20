@@ -4248,3 +4248,17 @@ PTY 会话拿不到 `fenced-ok`，一直等到超时），但**它红的是「�
 在解析期被 **Guardian** 前置闸整条拦下（bash 未起），与沙箱栅栏是两层独立拒绝面。
 证据逐字落 `.scratch/serve-public/cloud-bwrap-evidence.md`「第 9 轮」。**线上现为正式包 + X1**（无诊断钩子、`REQUIRE=1`），
 不需换回；容器 cwd 的探针残留已 `rm` 清掉（`CLEANED`）。
+
+## 沙箱线收尾回填（我这边五笔的 hash + 最后一刀）——2026-09-20
+
+- `9f3549f` 分派层统一：单点 `resolveChainForShape`（链序裁决）+ 探针 Record 穷尽 + 只读回落走链序（替代
+  `|| isLinux()` 平台后门）+ 只读档回落写进可用性层 detail。
+- `acc92a4` 四个直 spawn 缺口收口：grep/glob 声明 `pathScoped`（翻出「连决策层路径门都没有」的更深洞）
+  + ro 沙箱注入（`rgExecForm`）；git/lsp/mcp 三处豁免记档（mcp 包了会断——stdio server 要出网）。
+- `4e54453` 拒门文案逐档带失败原因（`failures[]` + `probeUnshare` 留档 stderr）——第 5 轮诊断本可省。
+- `096f18e` 第二档换 X1：ro-overlay 新根（`-o ro` 初始标志，零 MS_REMOUNT）+ 两条实测必要件
+  （bind /dev、新 proc）；第 9 轮真容器活体正结果（见上一节）。
+- 最后一刀（本笔）：**flaky 归因翻出 seatbelt 探针分叉**（最小 profile 过、生产 profile exit 71 ⇒ 假可用
+  ⇒ PTY 死等 30s）——探针改跑构造器产物（judge 3 + 变异⑩）；fence 测试去强制（none 分支可达且快）；
+  **交付断点闸**（build 写 `BUILD-STAMP`、make-cloud-bundle 断言戳==HEAD 否则拒——两路径真跑验过）。
+  交付断点前后踩了三次，第四次起有闸。spec/sandbox.md 第五批演进节有全档。
