@@ -4005,3 +4005,48 @@ spec 分别是 `spec/web-errors.md`（新）与 `spec/web-transport.md` §7（�
   竞态（`ENOTEMPTY: rmdir .../.git/ai`，单跑恒绿）；给 `rm` 加 `maxRetries` 后单跑复验 3 次绿。
 - **未做（如实记）**：人在界面上传图（要动 `message/user` 的 content 契约）、缩图（要引原生图像库）、
   图按路径引用 artifact（被清理 ⇒ 那次请求退回纯文本）、视觉声明是 provider 级 env（没有每模型粒度）。
+
+## 云托管：Web UI 对外模式（远程入口）——2026-09-20
+
+用户「云端托管 Web UI」后做的。落 `spec/web-transport.md` §8（首个把「对外暴露不在产品范围」改成**可声明**的一节）。
+
+- **落地**：`trust.ts` 加 `PublicTrustPolicy`（`origin` / `host` / `hostSuffix`）+ `resolvePublicTrust` + `hostInPublicAllowlist`；
+  `resolveServeHost(raw, policy)` 只在**有声明**时放行非 loopback；`evaluateTrust(input, policy?)` 缺省逐字不变；
+  `server.ts` 增 `trust?` 选项（唯一调用点透传）；`serve.ts` 增 `DALUO_SERVE_PUBLIC_ORIGIN` /
+  `DALUO_SERVE_TRUST_HOST_SUFFIX` / `DALUO_SERVE_TOKEN`（≥32 字符，否则 fail loud）、`parseServePort` 认 `PORT`；
+  载体配置与档位统一走 `.env < process.env < 用户配置 < 显式` 那条 merged（此前 `DALUO_SERVE_HOST`/`DALUO_PORT` 只认 process.env）。
+- **三条判据是量出来的，不是推的**（先发一个只回显请求头的探针应用实测）：
+  ① 分享链接是 `https://<domainPrefix>.app.workbuddy.host`（**部署前可声明**）；
+  ② 容器看到的 `Host` 是平台内部端点 `<端口>-<sandboxId>.e2b.<region>.sandbox.cloudstudio.club`（**反代不重写 Host**）；
+  ③ 浏览器的 `Origin` **原样透传**。②+③ ⇒「Origin 用精确源比、Host 用声明后缀兜」是唯一既成立又不失收紧的判据
+  （只按①写会让**每个请求 403**；只按③写会放行**直连容器端点**）。
+- **判据**：`trust.test.ts` 18 + 新增 `trust-public.test.ts` 11 + `serve.test.ts` 16 = **48 条全绿**；
+  **变异 12/12 处真红**（`.scratch/serve-public/mutate-serve-public.mjs`，还原逐字节一致、前后基线 exit=0）。
+- **线上验收（真跑公网，不是本地）**：`/health` 200；`Origin`＝声明源 200、别的源 403（报的正是我们那句 reason）；
+  错 token 401、对 token 302 + Set-Cookie；**真实 `POST /chat` → `{"reply":"通了"}`（3s）**；
+  `/sessions` 列出该会话；`/` 出 UI（`<title>daluo</title>`）；`read` / `glob` / `write` 三个工具实测可用。
+- **边界（如实记）**：**bash 在云端容器里跑不起来**——
+  `bwrap: Can't bind mount oldroot/proc on /newroot/proc: ... remount "/newroot/proc/interrupts": Not a directory`。
+  这比 `spec/sandbox.md` 预料的**深一层**：**沙箱探针（`bwrap … -- true`）通过，真跑命令仍失败**——
+  探针那条琐碎命令走不到 /proc 的 bind mount。故「保留全套工具 + 靠 OS 沙箱兜」这条决策在**这个容器里**只兑现了一半
+  （read/glob/write 可用，bash/terminal 不可用）。要让它可用，得再决定：给 `enableBashSandbox` 加一个显式关闭的
+  部署旋钮（＝接受容器本身当边界），或换能挂 /proc 的运行时。**未做，待用户定。**
+- **凭证落点**：平台**上传时排除点文件**（实测 `.env` 不在、`.env.example` 在）且没有 env 传参入口 ⇒
+  改成启动包装脚本在 `import` 产物前写 `process.env`（`.scratch/serve-public/make-cloud-bundle.mjs` 生成）。
+  该脚本在 `cwd` 内、而 `read` 的作用域正是 `cwd` ⇒ **能进页面的人可以让模型把它读出来**；
+  当前威胁模型下＝操作员本人，故可接受，**已写进 spec 的残余风险**（开多人访问前必须先挪走）。
+- **部署包另两条实测**：产物顶层只**静态** import `ink/ink-text-input/react/zod`（其余懒加载带降级）
+  ⇒ 包只声明这四个，顺带免掉沙箱里的原生编译；沙箱 node 是 **v22.13.1**（低于本仓 engines ≥22.18），
+  因分发物是 bundle 后的 `.js` 故可用——但这条**依赖「产物不碰 22.14+ 新 API」**，不是被闸门钉住的保证。
+
+## 视觉能力位下沉到模型目录（2026-09-20）
+
+用户问「不支持识别图片的模型，agent 不应该报错，应该自动降级，删除图片吧？」→ 逐家实读后按 codex 那一支落地
+（记录与三家对比见 `spec/mcp-client.md` 决议节）。
+
+- `ProviderModelEntry.vision` + `ProviderEntry.vision`（模型级 > 提供方级 > env；**env 从主机制退成兜底**）。
+- **归一化器是白名单**：不在 `normalizeProviderModels` 里显式搬一次，`vision` 会被**静默丢掉**——判据当场抓到
+  （「打了勾但没生效」正是我们最怕的那种假机制）。
+- 行为沿用 omit：没声明就不读、不发，只留说明行（与 codex 的占位文本同形）；**不做** 4xx 后重试删图。
+- 判据 4 条（含「模型条目说不能而全局 env 说能 ⇒ 模型条目赢」这条判别性判据）。
+- **边界**：会话中途换模型（`withModel`）后能力位不跟着换（按会话启动时解析的那份）；面板上的勾（server/ui 面）另计。

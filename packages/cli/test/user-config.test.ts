@@ -164,3 +164,38 @@ describe('上下文窗口走凭证同链（process.env > 用户配置 > 项目 .
     expect(fromEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS).toBe('2000000')
   })
 })
+
+describe('视觉能力位：**每模型**声明（spec/mcp-client.md 决议节）', () => {
+  const 存 = async (configHome: string, provider: Record<string, unknown>): Promise<void> =>
+    saveUserConfig(configFilePath(configHome), { providers: [{ id: 'p1', name: 'cfg', baseUrl: 'https://cfg/v1', apiKey: 'k', model: 'm-cfg', ...provider }], activeProviderId: 'p1' })
+
+  it('★ 模型条目的 vision:true ⇒ 解析出 DALUO_LLM_VISION=1（面板打的勾就够，不用碰全局 env）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await 存(configHome, { models: [{ name: 'm-cfg', vision: true }] })
+    expect((await resolveLlmEnv({ cwd, processEnv: {}, configHome })).DALUO_LLM_VISION).toBe('1')
+  })
+
+  it('★ 谁都没声明 ⇒ **不出这个键**（fail-closed 的输入侧：下游据此不发图）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await 存(configHome, { models: [{ name: 'm-cfg' }] })
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect('DALUO_LLM_VISION' in env, '没声明就不写键（下游 `vision === true` 才算支持）').toBe(false)
+  })
+
+  it('★ 判别性的一条：模型条目说**不能**看图，而全局 env 写着 `1` ⇒ **模型条目赢**（env 只当兜底）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await 存(configHome, { models: [{ name: 'm-cfg', vision: false }] })
+    const env = await resolveLlmEnv({ cwd, processEnv: { DALUO_LLM_VISION: '1' }, configHome })
+    expect(env.DALUO_LLM_VISION, '窗口那条是 env 最强，视觉这条故意相反：模型属性比全局 env 可信').toBe('0')
+  })
+
+  it('★ 提供方级声明兜底（模型条目没写时用它的）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await 存(configHome, { vision: true, models: [{ name: 'm-cfg' }] })
+    expect((await resolveLlmEnv({ cwd, processEnv: {}, configHome })).DALUO_LLM_VISION).toBe('1')
+  })
+})

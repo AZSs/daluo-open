@@ -25,6 +25,12 @@ export interface ProviderModelEntry {
   name: string
   /** 该模型的上下文窗口（token）。声明后**优先于提供方级那个**（会话用的模型决定压缩阈值）。 */
   contextWindowTokens?: string
+  /**
+   * **这个模型支不支持图像输入**（spec/mcp-client.md 决议节）。缺省 undefined = 没声明 ⇒ **不发图**（fail-closed）。
+   * 为什么放模型条目：视觉是模型属性——同一条 provider 下的模型可以一个能看图、一个不能；
+   * 放在提供方级会在「换模型」时把能力位也带错（codex 也是每模型一个 `InputModality::Image`）。
+   */
+  vision?: boolean
   /** `false` = 不进选择器（配置留着、随时开回来）。缺省视作开。 */
   enabled?: boolean
 }
@@ -45,6 +51,8 @@ export interface ProviderEntry {
   /** 上下文窗口（token）——**提供方属性**（2026-09-15 用户裁定），随条目一起声明。
    *  **每模型窗口**（`models[].contextWindowTokens`）更具体，命中时以那条为准。 */
   contextWindowTokens?: string
+  /** **视觉能力位**（提供方级兜底）：`models[].vision` 更具体，命中时以那条为准；缺省不声明 = 不发图。 */
+  vision?: boolean
   /** 模型清单（**顺序 = 选择器里的顺序**，用户在界面上排的）。 */
   models?: ProviderModelEntry[]
   /** `false` = 这个提供方不能被设为当前（配置留着）。缺省视作开。 */
@@ -91,6 +99,8 @@ export function normalizeProviderModels(raw: unknown): ProviderModelEntry[] {
     const 合法窗口 = /^[0-9]+$/.test(win) && Number(win) > 0 ? win : ''
     const entry: ProviderModelEntry = { name }
     if (合法窗口 !== '') entry.contextWindowTokens = 合法窗口
+    // 视觉位过白名单（归一化器是白名单：不显式搬一次就会**静默丢掉**——判据当场抓到过）
+    if (typeof m.vision === 'boolean') entry.vision = m.vision
     if (m.enabled === false) entry.enabled = false
     const at = out.findIndex((e) => e.name === name)
     if (at >= 0) out[at] = entry
@@ -171,6 +181,7 @@ export async function loadUserConfig(file: string): Promise<UserConfig> {
           ...(typeof p.apiKey === 'string' && p.apiKey !== '' ? { apiKey: p.apiKey } : {}),
           ...(typeof p.model === 'string' && p.model !== '' ? { model: p.model } : {}),
           ...(typeof p.contextWindowTokens === 'string' && p.contextWindowTokens !== '' ? { contextWindowTokens: p.contextWindowTokens } : {}),
+          ...(typeof p.vision === 'boolean' ? { vision: p.vision } : {}),
           // 模型清单（决策 64）：**逐条归一化**——手改坏一条不该让整份配置读不出来，
           // 缺 name 的条目丢掉（没有名字的模型列不出来也选不了），坏窗口丢掉（不是数据，是噪声）。
           ...(normalizeProviderModels(p.models).length > 0 ? { models: normalizeProviderModels(p.models) } : {}),

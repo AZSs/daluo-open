@@ -203,7 +203,7 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
   文件被清掉时那次请求退回纯文本（日志→请求不再逐字节可复现）；④ 视觉声明是 **provider 级 env**，
   没有每模型粒度。
 
-## 决议（已定、**未开工**）：视觉位下沉到**模型目录**，env 退为兜底（2026-09-20）
+## 落地：视觉位在**模型目录**，env 退为兜底（2026-09-20）
 
 用户口径：「不支持识别图片的模型，agent 不应该报错，应该自动降级，删除图片吧？」→ 逐家实读后的结论与三家立场。
 
@@ -231,3 +231,9 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
    codex 也不需要它，因为它在**事前**就决定了。
 5. Tianshu 的 bridge **记档不做**：唯一不丢信息的方案，但要另一次模型调用 + 路由配置（上游自己也缺省关）；
    真要做单列一片。
+
+**落地状态（同日）**：`ProviderModelEntry.vision` / `ProviderEntry.vision`（归一化器是**白名单**——不显式搬一次
+就会静默丢掉，判据当场抓到过）→ `cli/src/user-config.ts` 的 `resolveLlmEnv` 按「模型条目 > 提供方条目 >
+env/.env」解析成 `DALUO_LLM_VISION`（**与窗口那条故意相反**：窗口是 env 最强，视觉这里 env 只当兜底，
+因为「哪个模型能看图」是模型自己的属性）。判据 4 条（`packages/cli/test/user-config.test.ts`）：
+模型条目打勾、谁都没声明就不写键、**模型条目说不能而全局 env 说能 ⇒ 模型条目赢**、提供方级兜底。
