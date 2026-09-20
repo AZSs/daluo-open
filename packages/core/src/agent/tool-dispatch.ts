@@ -17,6 +17,7 @@ import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from 
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
+import type { ToolResultImage } from '../session/event/schema.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -184,7 +185,7 @@ export async function executeCall(
     onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
     onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
   },
-): Promise<{ toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown }> {
+): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
   const budgetMeta = { toolName: call.toolName, maxResultSizeChars: registered?.maxResultSizeChars }
@@ -192,10 +193,10 @@ export async function executeCall(
   // 故在下游各 return 前统一用 finish() 收口，保证 call/result 配对不丢。
   const summary = toolCallSummary(call.input)
   progress?.onToolCall?.({ toolCallId: call.toolCallId, toolName: call.toolName, summary })
-  const finish = (output: unknown): { toolCallId: string; toolName: string; maxResultSizeChars?: number; output: unknown } => {
+  const finish = (output: unknown, images?: readonly ToolResultImage[]): ToolCallResult => {
     const ok = !(output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>))
     progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary })
-    return { toolCallId: call.toolCallId, ...budgetMeta, output }
+    return { toolCallId: call.toolCallId, ...budgetMeta, output, ...(images !== undefined && images.length > 0 ? { images } : {}) }
   }
 
   // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
@@ -276,7 +277,20 @@ export async function executeCall(
   const post = await dispatchPostExecute(decision, postResult)
   const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output
 
-  return finish(output)
+  return finish(output, outcome.kind === 'success' ? outcome.images : undefined)
+}
+
+/**
+ * 一次工具调用执行后的**结果**（dispatch 内部形态；区别于 `hooks` 里那个同名的 execute 载荷）。
+ * `images` 与 `output` **并列**（不塞进 output）：output 会过结果预算那一步（超限换 stub/省略），
+ * 而「图在哪」是事实，不该被预算改写（spec/mcp-client.md 演进节）。
+ */
+interface ToolCallResult {
+  toolCallId: string
+  toolName: string
+  maxResultSizeChars?: number
+  output: unknown
+  images?: readonly ToolResultImage[]
 }
 
 export function createToolDispatchStep(config: { next?: string; maxConcurrency?: number } = {}): Step {
@@ -338,6 +352,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       let seq = log.snapshot().length + 1
       for (let i = 0; i < executions.length; i++) {
         const { toolCallId } = executions[i]!
+        const 图像 = executions[i]?.images
         const 工具 = tools.get(calls[i]!.toolName)
         const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
         await log.append({
@@ -348,6 +363,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           toolCallId,
           output: outputs[i], // executeCall 已产原始产物 → budgetTurn 预算后的事件形态（full ≤ 限额 / stub / 省略）
           ...(呈现 === undefined ? {} : { present: 呈现 }), // 工具自带的人话标题（呈现层优先用它）
+          ...(图像 === undefined || 图像.length === 0 ? {} : { images: [...图像] }), // 图像引用**不过结果预算**（见 ToolCallResult 注释）
         })
         seq += 1
       }

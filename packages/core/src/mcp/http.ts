@@ -6,7 +6,7 @@
  * fetch 注入（对齐 LlmClient.doFetch 先例，测试注入用）。每请求独立 POST + AbortController 超时。
  * 实现 McpRpcClient（与 McpStdioClient 同 seam）。
  */
-import { artifactSpec, mcpTextOfResult, type McpContentBlock, type McpRpcClient, type McpToolDecl, type McpToolEffects } from './client.ts'
+import { artifactSpec, mcpTextOfResult, type McpContentBlock, type McpRpcClient, type McpToolDecl, type McpToolEffects, type McpToolText } from './client.ts'
 
 export interface McpHttpConfig {
   /** 非文本内容块（截图）的落盘目录（缺省不落盘，只注明）。语义同 stdio 配置。 */
@@ -94,8 +94,8 @@ export class McpHttpClient implements McpRpcClient {
     return tools
   }
 
-  /** 调工具。返回文本内容 + 是否错误。 */
-  async callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
+  /** 调工具。返回文本内容 + 是否错误 + 落盘的图像引用（spec/mcp-client.md 演进节）。 */
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolText> {
     if (!this.opened) await this.open()
     const ex = await this.exchange(this.nextId++, 'tools/call', { name, arguments: args })
     return mcpTextOfResult(ex.result as { content?: McpContentBlock[]; isError?: boolean } | null, name, artifactSpec(this.cfg, name))

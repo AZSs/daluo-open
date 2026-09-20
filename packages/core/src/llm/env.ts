@@ -23,6 +23,13 @@ const EnvSchema = z.object({
   // 都会在某个组合上错——猜小则每轮压缩（实测活锁：阈值仅 31k → 200 轮零产出），猜大则撞窗口 400。
   // 未声明时按仓库既有保守默认（`DEFAULT_CONTEXT_WINDOW_TOKENS = 128k`）压缩，见 session/context-budget.ts。
   DALUO_LLM_CONTEXT_WINDOW_TOKENS: z.coerce.number().int().min(1000).optional(),
+  /**
+   * **模型支持图像输入吗**——同 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`：由客户在配置 provider 时声明。
+   * 为什么不下一个「大概支持」的默认值：视觉是模型/提供商的属性，替客户猜会在某个组合上错
+   * （错的那一半是把图发给不会读图的模型：白烧 token，甚至 400）。**缺省不声明 = 不发图（fail-closed）**，
+   * 并在请求里留一行说明（spec/mcp-client.md 演进节）。
+   */
+  DALUO_LLM_VISION: z.enum(['1', '0', 'true', 'false', 'on', 'off']).optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -32,6 +39,7 @@ const EnvSchema = z.object({
     fallbackModels?: string[]
     timeoutMs?: number
     contextWindowTokens?: number
+    vision?: boolean
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -40,6 +48,7 @@ const EnvSchema = z.object({
   if (env.DALUO_LLM_MAX_RETRIES !== undefined) out.maxRetries = env.DALUO_LLM_MAX_RETRIES
   if (env.DALUO_LLM_TIMEOUT_MS !== undefined) out.timeoutMs = env.DALUO_LLM_TIMEOUT_MS
   if (env.DALUO_LLM_CONTEXT_WINDOW_TOKENS !== undefined) out.contextWindowTokens = env.DALUO_LLM_CONTEXT_WINDOW_TOKENS
+  if (env.DALUO_LLM_VISION !== undefined) out.vision = env.DALUO_LLM_VISION === '1' || env.DALUO_LLM_VISION === 'true' || env.DALUO_LLM_VISION === 'on'
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())

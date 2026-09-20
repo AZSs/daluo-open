@@ -76,14 +76,30 @@ function humanBytes(n: number): string {
 }
 
 /**
- * 把非文本块转成**给模型看的说明行**（纯函数，除了落盘那一步）。
+ * 落盘的图**引用**（spec/mcp-client.md 演进节）：说明行给模型读，引用给请求侧拿去附图。
+ * 只记「在哪、多大、什么类型」——字节在磁盘上，不进日志。
+ */
+export interface SavedBlockImage {
+  path: string
+  mediaType: string
+  bytes: number
+}
+
+/**
+ * 把非文本块转成**给模型看的说明行**（纯函数，除了落盘那一步），并把落盘的图作为**引用**交出去。
  *
  * 落盘失败（目录建不了/写不进）**不许静默变回「无输出」**：仍返回说明行，并说清没落盘。
+ * 说明行只说「图存到哪」——**不断言模型看不看得见**：那取决于这次请求有没有把它附上去
+ * （模型声明没声明视觉、上限够不够），是请求侧的事（spec/mcp-client.md 演进节）。
  */
-export function describeBlocks(blocks: readonly McpContentBlock[], artifacts?: McpBlockArtifacts): string[] {
+export function describeBlocks(
+  blocks: readonly McpContentBlock[],
+  artifacts?: McpBlockArtifacts,
+): { lines: string[]; images: SavedBlockImage[] } {
   const maxCount = artifacts?.maxCount ?? MCP_IMAGE_MAX_COUNT
   const maxBytes = artifacts?.maxBytes ?? MCP_IMAGE_MAX_BYTES
   const lines: string[] = []
+  const images: SavedBlockImage[] = []
   let imageIndex = 0
   let savedCount = 0
   let savedBytes = 0
@@ -108,6 +124,7 @@ export function describeBlocks(blocks: readonly McpContentBlock[], artifacts?: M
           savedPath = path
           savedCount += 1
           savedBytes += bytes
+          images.push({ path, mediaType: mime, bytes })
         } catch {
           savedPath = undefined // 落盘失败：下面照实说（不退化成「无输出」）
         }
@@ -120,7 +137,7 @@ export function describeBlocks(blocks: readonly McpContentBlock[], artifacts?: M
             : why !== undefined
               ? `，未落盘（${why}）`
               : '，未落盘（本入口没有可写目录）') +
-          '；本版本不把图给模型看，仅供人工查看]',
+          ']',
       )
       continue
     }
@@ -131,5 +148,5 @@ export function describeBlocks(blocks: readonly McpContentBlock[], artifacts?: M
   for (const [type, count] of others) {
     lines.push(`[未呈现的内容块 ${count} 个：type=${type}（本版本只把文本给模型）]`)
   }
-  return lines
+  return { lines, images }
 }

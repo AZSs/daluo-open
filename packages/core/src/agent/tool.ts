@@ -2,6 +2,7 @@
  * Tool 接口（spec/tools.md 决策 1）。在 core——核心定义抽象，tool-dispatch step 调用/注册，不反向依赖实现。
  * 工具错误是结果不是崩溃：run 失败返回 {kind:'error'} 而非 throw（回 LLM 决策）。
  */
+import type { ToolResultImage } from '../session/event/schema.ts'
 
 export interface Tool {
   name: string
@@ -91,5 +92,9 @@ export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' |
 
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
 export type ToolOutcome =
-  | { kind: 'success'; output: unknown }
+  /**
+   * `images`：这次产物带回的**图像引用**（截图类工具用，spec/mcp-client.md 演进节）。
+   * 只给「图在哪」，字节仍在磁盘；模型能不能看到由请求侧（模型声明视觉与否 + 上限）决定。
+   */
+  | { kind: 'success'; output: unknown; images?: readonly ToolResultImage[] }
   | { kind: 'error'; message: string }

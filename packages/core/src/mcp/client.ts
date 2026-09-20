@@ -5,7 +5,7 @@
  * 协议错/子进程退出/超时 → 结构化 error（工具 {kind:'error'} 回 LLM）。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { describeBlocks, type McpBlockArtifacts, type McpContentBlock } from './blocks.ts'
+import { describeBlocks, type McpBlockArtifacts, type McpContentBlock, type SavedBlockImage } from './blocks.ts'
 export type { McpBlockArtifacts, McpContentBlock } from './blocks.ts'
 
 /** MCP stdio server 启动配置。 */
@@ -64,7 +64,7 @@ export interface McpToolDecl {
 export interface McpRpcClient {
   open(): Promise<void>
   listTools(): Promise<McpToolDecl[]>
-  callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }>
+  callTool(name: string, args: Record<string, unknown>): Promise<McpToolText>
   close(): void
 }
 
@@ -81,22 +81,33 @@ export function artifactSpec(cfg: { artifactDir?: string; imageMaxCount?: number
   }
 }
 
+/**
+ * MCP 工具调用结果的**文本化形态**：给模型读的文本 + 落盘的图引用（`images`）。
+ * 引用与文本**并列**：引用只记「图在哪」，附不附给模型由请求侧定（spec/mcp-client.md 演进节）。
+ */
+export interface McpToolText {
+  content: string
+  isError: boolean
+  images: SavedBlockImage[]
+}
+
 /** MCP 工具结果文本化（text 块拼接 + **非文本块点名**，见 blocks.ts；isError 透传）——stdio/http 共用纯函数。 */
 export function mcpTextOfResult(
   res: { content?: McpContentBlock[]; isError?: boolean } | null,
   toolName: string,
   artifacts?: McpBlockArtifacts,
-): { content: string; isError: boolean } {
+): McpToolText {
   const blocks = res?.content ?? []
   const text = blocks
     .filter((c) => c.type === 'text' && c.text !== undefined)
     .map((c) => c.text)
     .join('\n')
   // 非文本块：说清类型/体积/落没落盘（**别静默丢**——只有图的 server 会因此变成「无输出」）
-  const parts = [text, ...describeBlocks(blocks, artifacts)].filter((s) => s !== '')
+  const { lines, images } = describeBlocks(blocks, artifacts)
+  const parts = [text, ...lines].filter((s) => s !== '')
   const isError = res?.isError === true
-  if (isError && parts.length === 0) return { content: `MCP 工具 ${toolName} 返回 error（无文本）`, isError: true }
-  return { content: parts.join('\n') || '(无输出)', isError }
+  if (isError && parts.length === 0) return { content: `MCP 工具 ${toolName} 返回 error（无文本）`, isError: true, images }
+  return { content: parts.join('\n') || '(无输出)', isError, images }
 }
 
 interface JsonRpcMessage {
@@ -169,7 +180,7 @@ export class McpStdioClient implements McpRpcClient {
   }
 
   /** 调工具。返回文本内容 + 是否错误。 */
-  async callTool(name: string, args: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolText> {
     if (!this.opened) await this.open()
     const res = (await this.request('tools/call', { name, arguments: args })) as {
       content?: McpContentBlock[]

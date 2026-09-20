@@ -221,7 +221,13 @@ describe('MCP 非文本内容块：不静默丢、说明里点名、图片落盘
       expect(text, '文本块照旧给模型').toContain('窗口已找到')
       expect(text, '图片必须被点名（含类型与体积）').toMatch(/\[图片块 1：image\/png，约 \d+\.\dKB/)
       expect(text, '说清它落了哪个盘').toContain(imageDir)
-      expect(text, '如实说清模型这一版看不到图，不许写成「见截图」').toContain('本版本不把图给模型看')
+      // 契约翻面（2026-09-20，spec/mcp-client.md 演进节）：说明行只说「图存到哪」，
+      // 不再断言模型看不看得见（那取决于这次请求附没附图）。改钉**引用本身**（更严）。
+      expect(text, '别再写「模型看不到图」这种会过期的断言').not.toContain('不把图给模型看')
+      const 引用 = (out as { images?: readonly { path: string; mediaType: string; bytes: number }[] }).images
+      expect(引用, 'MCP 的图也要把引用交出去（与 computer use 同一条缝）').toHaveLength(1)
+      expect(引用?.[0]?.mediaType).toBe('image/png')
+      expect(引用?.[0]?.path, '引用指向落盘的那个文件').toContain(imageDir)
       // **决定性的一条**：落盘内容与 server 发出来的 base64 **字节一致**（不是「打印了个路径」就算过）
       const files = await readdir(imageDir)
       expect(files, '真写了一个文件').toHaveLength(1)
@@ -310,7 +316,7 @@ describe('MCP 非文本内容块：不静默丢、说明里点名、图片落盘
  */
 describe('MCP 工具的副作用档：缺省 fail-closed + 与 external 门同源', () => {
   const decl = { name: 'open_app', description: '驱动本机桌面', inputSchema: { type: 'object', properties: {} } }
-  const stub = { open: async () => {}, listTools: async () => [], callTool: async () => ({ content: '', isError: false }), close: () => {} }
+  const stub = { open: async () => {}, listTools: async () => [], callTool: async () => ({ content: '', isError: false, images: [] }), close: () => {} }
 
   it('★ 映射：none→只读、local→本地写（不过 external 门）、world→external', () => {
     expect(mcpTool(stub, decl).external, '**缺省 = world**（fail-closed）：不声明就当它会动世界').toBe(true)

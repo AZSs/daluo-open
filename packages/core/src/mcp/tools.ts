@@ -59,9 +59,10 @@ export function mcpTool(client: McpRpcClient, decl: McpToolDecl, serverName?: st
     },
     async run(input) {
       try {
-        const { content, isError } = await client.callTool(decl.name, input as Record<string, unknown>)
+        const { content, isError, images } = await client.callTool(decl.name, input as Record<string, unknown>)
         if (isError) return { kind: 'error', message: content }
-        return { kind: 'success', output: content }
+        // 图上带引用（截图类 server）：请求侧据此决定附不附给模型（spec/mcp-client.md 演进节）
+        return { kind: 'success', output: content, ...(images.length > 0 ? { images } : {}) }
       } catch (error) {
         return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
       }
