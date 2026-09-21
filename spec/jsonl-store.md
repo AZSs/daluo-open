@@ -39,7 +39,7 @@ _Avoid_: 事件外另存 seq/time 信封（daluo seq/ts 已在事件内）。
 
 ```
 第 1 行：  {"$daluoFormat": 1}
-第 2..N 行：每个 SessionEvent 本体（JSON.stringify(event)，末尾 \n）
+第 2..N 行：每个 SessionEvent 本体 + 可选存储字段 `$sha256`（见「演进：行级校验和」；末尾 \n）
 ```
 
 - 版本头不是事件（无 sessionId/seq），load 时跳过；仅作为格式版本声明。
@@ -49,7 +49,7 @@ _Avoid_: 事件外另存 seq/time 信封（daluo seq/ts 已在事件内）。
 ### 2. API（纯文件读写，无目录状态）
 
 ```ts
-serializeEvent(event: SessionEvent): string          // JSON.stringify + "\n"
+serializeEvent(event: SessionEvent): string          // JSON.stringify({...event, $sha256}) + "\n"
 appendEvent(file: string, event: SessionEvent): Promise<void>
 loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 ```
@@ -57,6 +57,7 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 - append：`fs.open(file, 'a')`；以 **open 后 `size === 0`** 判「首次写入」先写版本头（非预 stat——即使上次回滚 truncate 留了 0 字节空文件，本次 append 也补写版本头，避免空文件永久无头）；写事件行后 `handle.sync()`（fsync 保证持久）；写失败回滚 truncate 到写前大小。
 - load：`fs.readFile`；按行 parse——空行跳过；每事件行 `SessionEvent.parse`（zod）。**中间行**任何失败 → throw；**末行**物理写一半且前面有完整事件 → 容忍截断（`tolerateTornTail`，缺省开；见演进节）。`repairTornTail` 物理截掉残行（由 `EventLog.restore` 调用）。
 - 版本头 > `DALUO_FORMAT_VERSION` → throw「需升级」。
+- 每条事件行写入时附带 `$sha256`（sha256 前 16 位十六进制）；load 遇到该字段就校验，不匹配 → **fail loud**（见演进节）。
 - seq 单调性/缺口**不校验**——append 层保证顺序，fold 不查 seq，存储层也不重复（与 fold spec 一致；缺口容忍属 compaction/恢复模块）。
 
 ### 3. 目录与命名
@@ -119,3 +120,37 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 
 至此三种日志（会话/记忆/工作区）的落盘与读取纪律是**同一份实现**——本 spec 的纪律即 log-io 的纪律，
 错误文案/fsync/回滚/残尾任何一处都不再有第二份可漂移的拷贝。
+
+## 演进：行级校验和（2026-09-21，G3-07）
+
+**问题**：torn-tail 只能发现「物理写一半」（JSON 解析失败）；文件身份校验只能发现「整份文件被
+外部替换/截断」。**两者都发现不了「这一行 JSON 仍合法、但内容被工具或人改过」**——例如
+`session/created` 被改成 `message/user`，seq/ts 都还在，schema 照样 parse 通过，fold 就把这份被改过的
+历史当真相继续推。**这类改写比物理残行更危险**：它不会让 `--resume` 失败，只会让推理前提悄悄错。
+
+**修法**：`serializeEvent` 在事件本体之外附一个**存储字段** `$sha256`（sha256 前 16 位十六进制）。
+load 读到该字段就重算并比对，不匹配 → `corrupt session log ... 事件校验和不匹配`。
+
+**为什么不用 CRC32**：CRC 只防随机位翻转，防不了「合法 JSON 的有意/工具性改写」（重新排版、字段
+顺序调整、语义替换后仍可能碰撞）。sha256-64 足以把这类改动判成不同。
+
+**为什么只取前 16 位十六进制（64 bit）**：控制日志体积（每事件固定 +27 字节）。它不是密码学签名，
+不防有能力重算校验和的攻击者；目的是**读侧防篡改/防工具静默改写**。
+
+**为什么是存储字段而不是事件 schema 字段**：`$sha256` 不是会话领域态，是**落盘完整性元数据**。
+`SessionEvent.parse` 对它不做契约建模（zod 默认 strip），读回的**事件本体不含它**；fold/seq/类型
+均不受影响。这是**格式向后兼容**的：老日志没有 `$sha256` 照读（零迁移），新日志自动带上。
+
+**写侧已有纪律**（G3-07 的另外两件，已在此前实现）：
+- `appendEvent`：单事件一次 write + 一次 `fsync`，失败回滚到写前 size，不留半行；
+- `appendEvents`：成批已知合法事件（fork 前缀）拼成**一次 write + 一次 fsync**，中断仍是 torn tail
+  （不引入新的原子性承诺，也不绕过校验和）。
+
+**判据（+5）**：append 自动带 `$sha256` 且 load 剥掉存储字段（事件不变）/ 老日志无 `$sha256` 照读
+（零迁移）/ **★ 内容被外部改过但 JSON 仍合法 → fail loud** / `$sha256` 本身被改坏 → fail loud /
+批量 append 同样带校验和（fork 前缀不绕过）。
+
+**变异**：
+- **M-A** 写入时不带 `$sha256` ⇒ **4 红**（serialize、append、tamper、batch）；
+- **M-B** 读侧不校验 `$sha256` ⇒ **2 红**（tamper、badsum）；
+- **M-C** 校验和不匹配也放行 ⇒ **2 红**（同上）。三者 vitest 退出码均 **1**，还原后逐字节一致、27 全绿。
