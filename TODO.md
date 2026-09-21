@@ -5132,7 +5132,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G3-05 durable inbox（输入队列也是事件，可重放重建）** —— 现状：无（D 输入队列是进程内运行态）；来源：F§2A5、F§3#21、2
 - [ ] **G3-06 协议化外部会话导入（Claude Code / Codex 历史导入、去重、resync）** —— 现状：无；来源：F§2A6、1
 - [x] **G3-07 行级校验和（sha256 前 16，注释解释为何不用 CRC32）+ 首批同步落盘 + 批写窗口** —— **已落（2026-09-21，`2f61217`）**：`serializeEvent` 每行附 `$sha256`（存储字段，事件本体不含；老日志零迁移）；load 遇到即校验，JSON 合法但内容被改 ⇒ fail loud。写侧两件已有：单事件一次 write+fsync+失败回滚；批量一次 write+fsync（fork 前缀不绕过校验）。判据 +5、变异 3（4/2/2 红，退出码均 1）。见 `spec/jsonl-store.md` 演进「行级校验和」。原述：无；来源：E§2#2、E§3#2、1
-- [x] **G3-08 原子写（同目录 tmp + rename，0600）+ 崩溃残留 tmp 回收（按 mtime 超时扫 `*.tmp`）** —— **已落（2026-09-21，`<hash>`）**：`atomicWriteFile`（同目录 `wx` tmp → write → fsync → rename → 目录 fsync 尽力而为；0600）+ `cleanupAtomicTempFiles`（只认 `.<8hex>.tmp`、按 mtime 超时清，不误删并行写者）。接入 `saveUserConfig` / `saveSettings`。判据 +8、变异 3。见 `spec/atomic-file.md`。原述：无；来源：E§2#2、E§3#1、3
+- [x] **G3-08 原子写（同目录 tmp + rename，0600）+ 崩溃残留 tmp 回收（按 mtime 超时扫 `*.tmp`）** —— **已落（2026-09-21，`401f262`）**：`atomicWriteFile`（同目录 `wx` tmp → write → fsync → rename → 目录 fsync 尽力而为；0600）+ `cleanupAtomicTempFiles`（只认 `.<8hex>.tmp`、按 mtime 超时清，不误删并行写者）。接入 `saveUserConfig` / `saveSettings`。判据 +8、变异 3。见 `spec/atomic-file.md`。原述：无；来源：E§2#2、E§3#1、3
 - [ ] **G3-09 写失败回滚到写前 size，且回滚失败不吞掉原始写错误；torn tail 只容忍最后一行** —— 现状：有（深）D§19 log-io.ts:110-137；来源：F§3#20；D§19、2
 - [ ] **G3-10 反向 JSONL 扫描器（从文件尾读最后 N 条，不必全量加载）** —— 现状：无；来源：G#27、1
 - [ ] **G3-11 结构化存储 + 事件序列索引与 JSONL 双轨（热路径查询走 SQLite）** —— 现状：有（浅）D§19 派生索引不得进真相路径；无热路径事件序列索引；来源：G#28、1
