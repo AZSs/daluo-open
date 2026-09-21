@@ -1,4 +1,5 @@
 import { BASH, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { MAX_PROJECT_DOC_CHARS, type ProjectDocs } from './project-docs.ts'
 /**
  * 系统提示词分层组装（spec/a2-plan-goal.md 演进）：L1 从「单条平铺字符串」拆为——
  * core（角色+执行纪律）+ 可装配行为模块（tool-preference / 结果预算 / 文件门）+ memory 模块 + 可选 per-run 任务附加。
@@ -168,6 +169,12 @@ export interface SystemPromptOpts {
     /** 模型名（让模型知道自己在用什么）。 */
     model?: string
   }
+  /**
+   * 工作区自带的规范文件（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`，见
+   * `project-docs.ts` 与 spec/system-prompt.md 决策 6）。**会话内不变 ⇒ 放静态 system**
+   * （与环境信息节同一条判据）。
+   */
+  projectDocs?: ProjectDocs
   /** 装配记忆工具时追加 memory 模块。 */
   memory?: boolean
   /** 装配 代码结构图 工具时追加代码结构图指引（spec/code-graph.md 指引层）。 */
@@ -214,6 +221,30 @@ export function renderEnvSection(env: NonNullable<SystemPromptOpts['env']>): str
 }
 
 /**
+ * 项目规范节（spec/system-prompt.md 决策 6）。**为什么带出处 + 讲清优先级**：
+ * 规范是**要被执行**的（不是参考资料），所以①每条带绝对路径（模型据此指得出「哪条规范说的」，
+ * 用户也能核对）；②明写「与你的通用习惯冲突时以它们为准」与「越靠后越具体」——不靠模型猜
+ * 两份文件谁大谁小（本次要重构的那个仓里 `AGENTS.md` 与 `CLAUDE.md` 并存）。
+ * **截断如实说**：静默截断会让模型以为看全了规范（这一族里最坑的失败形态）。
+ */
+export function renderProjectDocsSection(docs: ProjectDocs): string {
+  const blocks = docs.docs.map((d) => {
+    const 截断 = d.truncated
+      ? `（**已截断**：原文 ${d.chars} 字符，这里只给了前 ${MAX_PROJECT_DOC_CHARS} 字符——需要后面的部分用 ${READ_FILE} 直接读该文件）`
+      : `（${d.chars} 字符）`
+    return `### ${d.path} ${截断}\n\n${d.content}`
+  })
+  return [
+    '项目规范（本工作区自带，**逐条遵守**）：',
+    '下面是这个项目自己的规范文件。它们**优先于你的通用习惯**——与默认做法冲突时以它们为准；',
+    '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md），互相冲突以后者为准。',
+    '规范里若要求某件事（提交前跑什么、用什么命令、不许做什么），照它做，不要凭常识替代。',
+    '',
+    ...blocks,
+  ].join('\n')
+}
+
+/**
  * 组装 role:system：core 恒在，环境节，行为模块按开关，memory/todo/goal/plan 可选追加。各模块空行分隔。
  * 注：会话级指令（task/附注）**不进 system**（静态前缀须字节稳定）——走 agent/context-block 动态块前置到 user turn。
  * （date 随天变，也走动态块；env 里只放会话内不变的项。）
@@ -224,6 +255,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
     const envSection = renderEnvSection(opts.env)
     if (envSection) parts.push(envSection)
   }
+  if (opts.projectDocs) parts.push(renderProjectDocsSection(opts.projectDocs))
   if (opts.toolPreference !== false) {
     const toolPref = renderToolPreference(opts.hasTool ?? (() => true))
     if (toolPref) parts.push(toolPref)

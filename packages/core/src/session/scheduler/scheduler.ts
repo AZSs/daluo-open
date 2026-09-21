@@ -59,6 +59,8 @@ export interface StepContext {
   onModelDelta?: (delta: import('../../agent/runner.ts').ModelDelta) => void
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
+  /** 工作区自带的规范（`AGENTS.md`/`CLAUDE.md`，见 `agent/project-docs.ts`）：进静态 system。装配方读一次传入。 */
+  projectDocs?: import('../../agent/project-docs.ts').ProjectDocs
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */

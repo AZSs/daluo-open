@@ -100,6 +100,55 @@ daluo 此前**完全没有**这两块，而上游普遍有：
 | 不加超范围改动（Don't add features beyond what was asked） | claudecode / sirius / codex |
 | 注释保持克制（DO NOT ADD ***ANY*** COMMENTS unless asked） | opencode / codex |
 
+### 6. 项目规范文件进静态 system（`AGENTS.md` / `CLAUDE.md`，2026-09-21）
+
+**缺口**：daluo 此前**完全不读**项目级指令文件。后果不是理论问题——在一个有 **26KB `CLAUDE.md` +
+1.8KB `AGENTS.md` + 两份 design-rule（30KB/19KB）** 的仓里，它按自己的通用习惯改代码，而那个项目的
+闸（`.githooks/pre-push`）**只查 build/test、不查规范** ⇒ 违规**静默通过**。
+
+**上游取源**（逐条实读，不凭记忆）：
+
+| 上游 | 事实 |
+|---|---|
+| claudecode `src/utils/claudemd.ts` | 读 `CLAUDE.md` 与 `.claude/CLAUDE.md`（逐目录）、`.claude/rules/*.md`、用户级 `~/.claude/CLAUDE.md`；注入时**带出处**包一层（`Contents of <path> (project instructions, checked into the codebase):`）；**每份上限 40000 字符**（`MAX_MEMORY_CHARACTER_COUNT`）；`CLAUDE_CODE_DISABLE_CLAUDE_MDS` 可硬关 |
+| claudecode `src/tools/AgentTool/runAgent.ts:385-389` | 子代理侧**只对只读型（Explore/Plan）丢掉它**：理由写明「只读代理不会执行 commit/PR/lint 规则，主代理有完整上下文并解释它们的产出」，顺带省 ~5-15 Gtok/周 |
+| codex | 读 `AGENTS.md`（跨工具事实标准）；本仓自己的会话就是靠它拿到 codemap 规则 |
+
+**daluo 口径**（差异都是刻意的）：
+1. **两份都读**：`AGENTS.md`（codex 系）+ `CLAUDE.md`（claudecode 系）——真实仓里并存的不少。
+2. **顺序 = 越靠后越具体**：用户级 `~/.claude/CLAUDE.md` → 项目 `AGENTS.md` → 项目 `CLAUDE.md`；
+   冲突以靠后者为准。这条**写进注入文案**，不靠模型猜。
+3. **放静态 system**（不放动态块）：判据是**会话内不变**——与「环境信息节」同一条（决策 2）。
+   它是工作区级的稳定领域知识，与 memory 同类。
+4. **子代理也注入**（**偏离上游**）：上游按「只读型」丢；daluo 的子代理/成员是**通用型（会改代码）**，
+   省这份上下文的收益远小于「子代理不知道规矩就动手」的风险。继承按 `toolResultsDir` 同款
+   （runner 的 4 处子运行构造点）。
+5. **超限截断但如实说**：每份 > 40000 字符 ⇒ 截断 + 注入文案里写明「原文 N 字符，需要后面的用
+   `read_file` 读该文件」。**静默截断是这一族里最坑的失败形态**（模型以为看全了规范）。
+6. **开关**：`DALUO_PROJECT_DOCS=off` 关（对齐上游 `CLAUDE_CODE_DISABLE_CLAUDE_MDS`）。
+7. **读不到不该让会话起不来**：任何一份读失败（权限/是目录/注入的 reader 抛错）都当「没有」。
+
+**注入面（必读，如实记）**：项目文档是**仓库内容 ⇒ 等于把仓库里的文本当指令**（prompt injection 面）。
+本能力只读与注入，**不改任何门**：动作仍受 policy / guardian / 文件门约束。
+**没做**「只有受信工作区才注入」（读文件无副作用、规范本就是用户放在自己项目里的）；
+留作将来的信任门候选，触发条件 = 出现「不可信仓库 + 自带规范」的实际场景。
+
+**不做（边界如实记）**：父目录链 walk、子目录嵌套（`AGENTS.md` 规范的「更深优先」）、`@include` 递归、
+`claudeMdExcludes`、`--add-dir` 额外目录、`.claude/rules/*.md`。触发条件 = 用户点名要某一条。
+
+**缓存的连带影响**：规范进的是**静态前缀**，只要会话内文件不变就与「前缀字节稳定」相容；
+文件一旦中途被改 ⇒ 下一轮 system 变 ⇒ 前缀缓存从 system 那一段起失效（`prompt/system` 事件会**多落一笔**，
+在日志里看得见）。代价与取舍记在这里，别当没这回事。
+
+**判据**（三层，缺一层就会出现「两头都对、中间没接」）：
+- 纯函数：`core/test/agent/project-docs.test.ts` —— 顺序 / 缺文件 ⇒ `undefined` / 空文件跳过 /
+  超限截断如实（含「正好到上限不误报」）/ reader 抛错不崩 / `=off` 关（含「不是任何值都关」的阴性对照）。
+- 渲染：同一文件的第二组 —— 带出处 + 强制措辞 + 优先级口径 + 截断说明指路 `read_file` / 不传则无此节。
+- **端到端（核心那层）**：同文件第三组 —— mock LLM 记录**真发出去的请求**，断言 system 里有规范正文与路径；
+  **阴性对照**：不传 ⇒ system 里没有这段。
+- **装配侧（CLI 那层）**：`cli/test/project-docs-assembly.test.ts` —— `setupSession` 真的从 cwd 读到、
+  放进 `s.projectDocs`（本仓踩过同形的坑：`gitStatus` 接缝曾只有声明与消费、没有生产者）。
+
 ## 与上游的取舍（明确不做）
 
 | 上游做法 | daluo | 理由 |

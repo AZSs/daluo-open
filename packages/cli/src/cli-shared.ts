@@ -13,6 +13,9 @@ import {
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
 } from '@daluo/core'
+// 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
+import { loadProjectDocs } from '@daluo/core/internal'
+import type { ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
   createEscalationTool,
@@ -121,6 +124,13 @@ export interface SessionSetup {
   confirm?: (question: string) => Promise<boolean>
   /** 技能注册表（spec/skill.md）：调用方传给 runner，由 runner 列候选 + 装配 skill 工具。 */
   skills: SkillRegistry
+  /**
+   * 工作区自带的规范（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`）——
+   * 会话建立时读一次，**每个 runner.run 都要带上它**（`spec/system-prompt.md` 决策 6：
+   * 规范要进静态 system，否则 agent 会按自己的通用习惯改这个仓的代码）。
+   * 三份都没有 ⇒ undefined（零回归）。
+   */
+  projectDocs?: ProjectDocs
   /**
    * 运行预算（spec/budget.md「产品入口缺省」）：产品主会话缺省 `maxTurns: 200`
    * （`DALUO_SESSION_MAX_TURNS` 可覆盖）。**每个 runner.run 都要带上它**——
@@ -253,6 +263,12 @@ export async function setupSession(input: {
     sessionId: input.sessionId,
     ...(input.confirm ? { confirm: input.confirm } : {}),
     skills,
+    // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 三个候选，
+    // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
+    ...(() => {
+      const docs = loadProjectDocs({ cwd, env })
+      return docs ? { projectDocs: docs } : {}
+    })(),
     // 运行预算（spec/budget.md「产品入口缺省」）：三个 CLI 入口（run/chat/tui）同源取它，
     // 不再各写一份「漏了就崩」的默认值。
     budget: sessionBudgetFromEnv(env),

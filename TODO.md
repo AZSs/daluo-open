@@ -1575,6 +1575,36 @@ dsh 那版是别的控件，照抄不了。
 - 验证：`npm run check` 全绿（242 文件 / 2837 用例）；`npm run build` 后 `dist/` 三件、资源 `cmp` 一致；
   `npm run verify:install` 通过。**顺带瘦了**：`run.js` 1928.6 KB → **1174.4 KB**。
 
+## 项目规范进上下文（2026-09-21，用户口径「必须读项目规范」）（`<待回填>`）
+
+起因：评估「用 daluo 重构 `analyse-codegen-bug`」时发现 daluo **完全不读项目级 `AGENTS.md` / `CLAUDE.md`**
+（core/cli 里没有任何读取路径）。用户口径：**必须读**——那个仓有 26KB `CLAUDE.md` + 1.8KB `AGENTS.md` +
+30KB/19KB 两份 design-rule，而它的 `.githooks/pre-push` **只查 build/test、不查规范** ⇒
+不读就是「按通用习惯改别人的仓，违规静默通过」。
+
+- **上游实读**：claudecode 读 `CLAUDE.md`/`.claude/CLAUDE.md`/用户级（**带出处**包一层、
+  **每份上限 40000 字符**、`CLAUDE_CODE_DISABLE_CLAUDE_MDS` 可硬关），且**只读型子代理丢掉它**
+  （`AgentTool/runAgent.ts:385-389`，理由与省量都写在注释里）；codex 读 `AGENTS.md`。
+- **落地**：`core/src/agent/project-docs.ts`（读 + 顺序 + 截断 + 开关）；静态 system 新增「项目规范」节
+  （判据 = **会话内不变**，与环境信息节同条，`spec/system-prompt.md` 决策 6）；
+  管路 `RunInput.projectDocs → StepContext → request-step`；runner **4 处子运行构造点按 `toolResultsDir`
+  同款继承**（**偏离上游**：我们的子代理/成员是通用型、会改代码，一律带上）；
+  宿主 5 处接上（run/chat/tui/mcp-agent 经 `setupSession`；server **每个 run 现读一次** = 规范改了下一轮生效）。
+- **口径与「不做」清单**落 `spec/system-prompt.md` 决策 6，含**注入面如实记**：项目文档是仓库内容
+  ⇒ 等于把仓库文本当指令；本能力只读与注入、**不改任何门**（动作仍受 policy/guardian/文件门约束），
+  「只有受信工作区才注入」留作将来候选。**不做**：父目录链 walk、子目录嵌套（AGENTS.md 的「更深优先」）、
+  `@include`、`claudeMdExcludes`、`--add-dir`、`.claude/rules/*.md`（触发条件 = 有人点名要）。
+- **判据 15 条、三层**（缺一层就会「两头都对、中间没接」）：纯函数 9（顺序 / 缺文件⇒undefined /
+  空文件跳过 / 超限截断如实含「正好到上限不误报」/ reader 抛错不崩 / `=off` 关且**非任何值都关**的阴性对照）
+  + 渲染 3（出处 + 强制措辞 + 优先级 + 截断指路 `read_file`）+ **端到端 2**（mock LLM 记录**真发出去的请求**，
+  断言 system 含规范正文与绝对路径；**阴性对照**不传则无此节）+ **装配侧 2**
+  （`setupSession` 真从 cwd 读到并放进 `s.projectDocs`——本仓踩过同形的坑：`gitStatus` 接缝曾只有声明与消费、
+  没有生产者）。
+- **过程中真修的一处**：注入口的 reader 抛错**会**传播——注释承诺的「一份规范读不了不该让会话起不来」
+  在注入路径上并不成立 ⇒ 兜在加载器里（读失败一律当「没有」）。
+- **连带影响如实记**：规范进的是**静态前缀** ⇒ 会话中途改文件会让前缀缓存从那一段起失效，
+  `prompt/system` 事件会**多落一笔**（日志里看得见）。代价摆这儿，别当没这回事。
+
 ## 撤 CI（2026-09-21，用户决定）——计费卡死 + 公开面顾虑（`4a382ab`）
 
 起因：推完那 11 笔后核对 CI，发现**三个 job 从未启动**——注解原文
