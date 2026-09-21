@@ -1,15 +1,4 @@
-/**
- * 页面脚本（`/ui.js` 那条端点的正文；spec/web-ui.md）。**从 `ui.ts` 切出来的三段之一**（2026-09-21）。
- *
- * **不用模板字符串**（避免与外层 TS 模板字面量互转义）：全单引号 + 拼接。
- * **零 innerHTML**（一律 createElement + textContent）——事件正文里有工具输出与文件内容。
- *
- * 与 CSS 同一条转义纪律：本文件里的反引号都写作 \`（转义），少一个就提前闭合。
- * `scripts/check-embedded-templates.ts` 把本文件登记为受检目标。
- */
-import { BRAND_MARK_BOX, BRAND_MARK_PATH } from '../brand.ts'
-
-export const UI_JS = `(function () {
+(function () {
   'use strict'
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
@@ -82,8 +71,8 @@ export const UI_JS = `(function () {
     return { w: window.innerWidth / uiScale, h: window.innerHeight / uiScale }
   }
   /**
-   * gBCR / clientX / clientY 是**缩放后**的坐标（实测：\`zoom:1.5\` 下 fixed 的 \`left:100px\` 读到 x=150），
-   * 而 style 里的长度、\`innerWidth\`、\`offsetWidth\`、\`scrollTop\` 全是**缩放前**的。
+   * gBCR / clientX / clientY 是**缩放后**的坐标（实测：`zoom:1.5` 下 fixed 的 `left:100px` 读到 x=150），
+   * 而 style 里的长度、`innerWidth`、`offsetWidth`、`scrollTop` 全是**缩放前**的。
    * ⇒ 凡是把视觉坐标喂回 style、或与布局尺寸混算的地方，先过这一道。
    */
   function toLayoutPx(px) { return px / uiScale }
@@ -97,18 +86,18 @@ export const UI_JS = `(function () {
     document.documentElement.style.setProperty('--ui-scale', String(uiScale))
   }
   /**
-   * 内容列宽：**必须发布 px 值**，不能让它留在 CSS 里做 \`clamp(680px,64%,920px)\`。
+   * 内容列宽：**必须发布 px 值**，不能让它留在 CSS 里做 `clamp(680px,64%,920px)`。
    *
-   * 为什么（2026-09-20 审计 §8 实测）：\`%\` 是按**用它的那个元素自己的包含块**算的。
-   * 同一个变量在 \`#stream\` 的内边距上：包含块 = \`.streamwrap\` 内容盒 1160 ⇒ \`64%\` = 742（对）；
-   * 在 \`#stream\` 的孩子 \`.msg\` 上：包含块 = **\`#stream\` 的内容盒 742** ⇒ \`64%\` = 475 ⇒ 夹到 680。
-   * 于是 1440 视口下 \`.stats\`（section 的孩子）是 742、\`.msg\` 是 680 ⇒ **助手正文右侧空 62px**。
-   * （\`.msg.user\` 的 \`calc(列宽 * 0.702)\` 同病：477 而不是 521。）
+   * 为什么（2026-09-20 审计 §8 实测）：`%` 是按**用它的那个元素自己的包含块**算的。
+   * 同一个变量在 `#stream` 的内边距上：包含块 = `.streamwrap` 内容盒 1160 ⇒ `64%` = 742（对）；
+   * 在 `#stream` 的孩子 `.msg` 上：包含块 = **`#stream` 的内容盒 742** ⇒ `64%` = 475 ⇒ 夹到 680。
+   * 于是 1440 视口下 `.stats`（section 的孩子）是 742、`.msg` 是 680 ⇒ **助手正文右侧空 62px**。
+   * （`.msg.user` 的 `calc(列宽 * 0.702)` 同病：477 而不是 521。）
    *
-   * dsh 没有这个病，因为它的 \`--dsh-chat-content-width\` 是**运行时发布的 px**
-   * （\`ui-conversation/.../ConversationWidthControls.tsx:135\`）。这里照同一形状：量出对话区
-   * （\`#stream\` 的包含块 \`.streamwrap\`）的宽，按同一公式夹一次，写到 \`:root\` 上，
-   * 于是**所有消费者解出同一个数**。样式里那两条 \`clamp\`/\`calc\` 的形状（决策 26）不动。
+   * dsh 没有这个病，因为它的 `--dsh-chat-content-width` 是**运行时发布的 px**
+   * （`ui-conversation/.../ConversationWidthControls.tsx:135`）。这里照同一形状：量出对话区
+   * （`#stream` 的包含块 `.streamwrap`）的宽，按同一公式夹一次，写到 `:root` 上，
+   * 于是**所有消费者解出同一个数**。样式里那两条 `clamp`/`calc` 的形状（决策 26）不动。
    */
   function publishColumnWidth() {
     var host = document.querySelector('.streamwrap')
@@ -314,13 +303,13 @@ export const UI_JS = `(function () {
   /**
    * 回执（结果 / 失败）：**报给用户正看着的那个面**。
    *
-   * 规则来自两处实测：①结构门（判据在 \`ui.test.ts\`）——回执只许报**结果与失败**，
+   * 规则来自两处实测：①结构门（判据在 `ui.test.ts`）——回执只许报**结果与失败**，
    * 进度感的东西走会消失的状态行，不进会话流；②2026-09-19 用户截图——在设置面板里点保存，
    * 回执却写进了**面板背后的对话流**（关掉面板它还挂在 hero 上方）。
-   * 成因是这里无条件 \`add()\` 到 \`#stream\`：设置里的动作与「这一轮对话」没有关系，
+   * 成因是这里无条件 `add()` 到 `#stream`：设置里的动作与「这一轮对话」没有关系，
    * 它的回执没理由进聊天记录。
    *
-   * 所以：**设置面板开着 ⇒ 落在面板里**（一条会自己消失的横幅，\`#setnote\`），其余照旧进流。
+   * 所以：**设置面板开着 ⇒ 落在面板里**（一条会自己消失的横幅，`#setnote`），其余照旧进流。
    */
   var setNoteTimer = null
   function note(text) {
@@ -550,9 +539,9 @@ export const UI_JS = `(function () {
      ③ 目录选中后**把引号留着**（@"dir/），好继续往里补。 */
   function activeAtToken(line, cursorCol) {
     var before = String(line).slice(0, cursorCol)
-    var quoted = /(?:^|\\s)(@"([^"]*))$/.exec(before)
+    var quoted = /(?:^|\s)(@"([^"]*))$/.exec(before)
     if (quoted) return { prefix: quoted[1], query: quoted[2], quoted: true }
-    var plain = /(?:^|\\s)(@([^\\s]*))$/.exec(before)
+    var plain = /(?:^|\s)(@([^\s]*))$/.exec(before)
     if (!plain) return undefined
     return { prefix: plain[1], query: plain[2], quoted: false }
   }
@@ -560,8 +549,8 @@ export const UI_JS = `(function () {
   /** 候选 → 插入文本。语法表示不了（控制字符/引号）就返回 undefined——**不插入**，别写出一个读不回的提及。 */
   function formatMention(cand, preserveQuote) {
     var path = cand.kind === 'directory' ? cand.path + '/' : cand.path
-    if (/[\\u0000-\\u001f\\u007f-\\u009f"]/.test(path)) return undefined
-    var quoted = preserveQuote === true || /\\s/.test(path)
+    if (/[\u0000-\u001f\u007f-\u009f"]/.test(path)) return undefined
+    var quoted = preserveQuote === true || /\s/.test(path)
     if (!quoted) return '@' + path
     return cand.kind === 'directory' ? '@"' + path : '@"' + path + '"'
   }
@@ -1481,11 +1470,11 @@ export const UI_JS = `(function () {
   /** 「目录不在了」那堆是否展开（**只存内存**：刷新回到收起——它是临时想看，不是偏好）。 */
   var 死根展开 = false
   /**
-   * 会话视图（spec/web-ui.md 决策 63）：\`projects\` = 按工作区分组的树（缺省）/ \`sessions\` = 平铺一张表。
+   * 会话视图（spec/web-ui.md 决策 63）：`projects` = 按工作区分组的树（缺省）/ `sessions` = 平铺一张表。
    *
    * **为什么记在这台浏览器**（localStorage，与侧栏收展/右栏宽同类）：它是**布局选择**——
    * 同一份数据换个看法，与屏幕/窗口大小相关，不是「用户的偏好」那种该跟着账号走的东西。
-   * 两档都是真视图：数据同一份（\`/sessions?grouped=1\`），平铺只是把它拉直并按最近活动排序。
+   * 两档都是真视图：数据同一份（`/sessions?grouped=1`），平铺只是把它拉直并按最近活动排序。
    */
   var 会话视图 = (function () {
     try { return localStorage.getItem('daluo.view') === 'sessions' ? 'sessions' : 'projects' } catch (e) { return 'projects' }
@@ -1515,8 +1504,8 @@ export const UI_JS = `(function () {
 
   /* sidebar-view-core:start —— 纯函数区段（平铺视图的行序；判据拿这段源码跑真输入）。 */
   /**
-   * 平铺视图的行：跨工作区拉直，**按最近活动倒序**（没有 \`lastActiveMs\` 的排最后——坏值不该乱插队，
-   * 用 \`|| 0\` 兜住而不是让 \`undefined\` 参与比较）。行里带上它属于哪个根，点它才能「先切根再打开」。
+   * 平铺视图的行：跨工作区拉直，**按最近活动倒序**（没有 `lastActiveMs` 的排最后——坏值不该乱插队，
+   * 用 `|| 0` 兜住而不是让 `undefined` 参与比较）。行里带上它属于哪个根，点它才能「先切根再打开」。
    */
   function flatRows(groups) {
     var out = []
@@ -2153,7 +2142,7 @@ export const UI_JS = `(function () {
    * 品牌标记（大罗）。几何**不是在这里写的**——由服务端 brand.ts 注入（侧栏 logo 行与 favicon 用的是
    * 同一份 path，判据钉住三处逐字同源）。这里只负责按 createElementNS 建实例（本页不拼 HTML 字符串）。
    */
-  var BRAND_MARK = { box: ${BRAND_MARK_BOX}, path: '${BRAND_MARK_PATH}' }
+  var BRAND_MARK = { box: __DALUO_BRAND_MARK_BOX__, path: '__DALUO_BRAND_MARK_PATH__' }
   function brandMark(size) {
     var NS = 'http' + '://www.w3.org/2000/svg'
     var svg = document.createElementNS(NS, 'svg')
@@ -2337,7 +2326,7 @@ export const UI_JS = `(function () {
     if (done > 0) parts.push(done + ' 已完成')
     if (active > 0) parts.push(active + ' 进行中')
     if (pending > 0) parts.push(pending + ' 待处理')
-    return parts.join('\u2002·\u2002')
+    return parts.join(' · ')
   }
   /* todo-core:end */
   /* trajdetail-core:start —— 纯函数区段：详情面板的页签集（判据拿这段源码跑真输入）。 */
@@ -2548,7 +2537,7 @@ export const UI_JS = `(function () {
   }
   /** 左栏此刻占多宽（收起 56 / 展开 280，与 CSS 的 --rail-w 同源）。
    *  用 offsetWidth 而不是 gBCR：**gBCR 是缩放后的坐标**（决策 62），而这里的宽度要跟
-   *  \`--dock-w\`、\`window.innerWidth\` 这些**布局空间**的数一起算。 */
+   *  `--dock-w`、`window.innerWidth` 这些**布局空间**的数一起算。 */
   function railWidthNow() {
     var aside = document.querySelector('aside')
     if (aside === null) return 280
@@ -3081,7 +3070,7 @@ export const UI_JS = `(function () {
     pendingUserText = prompt
     ensureLiveBubble()
     fetch('/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: prompt, logFile: name, ...(isNew ? { sessionId: name.replace(/\\.jsonl$/, '') } : {}), stream: true }) })
+      body: JSON.stringify({ prompt: prompt, logFile: name, ...(isNew ? { sessionId: name.replace(/\.jsonl$/, '') } : {}), stream: true }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
       .then(function (res) {
         // **发送失败 ⇒ 把乐观那条摘掉**：它根本没出去，留在流里就是撒谎（"我发过了"）。
@@ -3170,17 +3159,17 @@ export const UI_JS = `(function () {
     /**
    * **模型座位 + 自绘菜单**（spec/session-model.md 呈现侧；2026-09-19 用户实测「样式不行」后翻面）。
    *
-   * **为什么不用原生 \`<select>\`**：两条提供方的目录加起来 **210 个模型**，原生下拉就是一长条系统平列表
+   * **为什么不用原生 `<select>`**：两条提供方的目录加起来 **210 个模型**，原生下拉就是一长条系统平列表
    * ——没有分组标题、没有搜索、宽度由系统定（用户截图：一列两百行、分组名挤在顶上）。dsh 的
-   * \`ModelSelect\` 是**自绘两级菜单**：根 pane 是「标签 + 当前值 + ›」的行（模型 / 推理档），
+   * `ModelSelect` 是**自绘两级菜单**：根 pane 是「标签 + 当前值 + ›」的行（模型 / 推理档），
    * 点进去是分组列表；加载中/加载错各有位置（错误条 + Retry），**逐条提供方探不通也各有一行告警**。
    * 这里照那个形态做，并加一个**过滤框**——dsh 的目录只有几个模型、用不着；我们 210 个没有搜索没法用
    * （这条差异是有意的，写进 spec）。
    *
-   * 纪律不变：面板 \`position:fixed\` 且**向上开**（composer 在底部），落点走 \`menuOffsetUp\` 且坐标先过
-   * \`toLayoutRect\`（决策 62 的两套坐标）；模型那一层就带着 \`{提供方, 模型}\` 两半——**一次点击把两半一起交**。
+   * 纪律不变：面板 `position:fixed` 且**向上开**（composer 在底部），落点走 `menuOffsetUp` 且坐标先过
+   * `toLayoutRect`（决策 62 的两套坐标）；模型那一层就带着 `{提供方, 模型}` 两半——**一次点击把两半一起交**。
    */
-  /** 最近一次 \`/models\` 的分组（菜单与座位标签都从它画）。 */
+  /** 最近一次 `/models` 的分组（菜单与座位标签都从它画）。 */
   var modelGroups = []
   var modelMenuPane = 'root'
   var modelMenuQuery = ''
@@ -3209,7 +3198,7 @@ export const UI_JS = `(function () {
     // （hero 的模型芯片已随决策 70 撤掉——与 composer 那颗重复；模型座只有 composer 这一处了）
   }
 
-  /** 一行的构造（\`role=menuitem\`；根 pane 的行是「标签 + 值 + ›」，模型行是「✓ + 名字 + 徽章」）。 */
+  /** 一行的构造（`role=menuitem`；根 pane 的行是「标签 + 值 + ›」，模型行是「✓ + 名字 + 徽章」）。 */
   function mmRow(label, opts) {
     var b = el('button', opts.cls || 'mmrow')
     b.type = 'button'
@@ -3290,7 +3279,7 @@ export const UI_JS = `(function () {
     var 框 = $('modelmenu').querySelector('.mmsearch')
     if (框 !== null) { 框.focus(); 框.setSelectionRange(框.value.length, 框.value.length) }
   }
-  /** ↑/↓ 在菜单项之间走（原生 \`<select>\` 给的键盘习惯，自绘要自己补上）。 */
+  /** ↑/↓ 在菜单项之间走（原生 `<select>` 给的键盘习惯，自绘要自己补上）。 */
   function moveMenuItem(delta) {
     var 项 = [...$('modelmenu').querySelectorAll('button[role="menuitem"]')]
     if (项.length === 0) return
@@ -3329,7 +3318,7 @@ export const UI_JS = `(function () {
     focusFirstMenuItem()
   }
   $('model').onclick = function (e) { e.stopPropagation(); openModelMenu() }
-  // 点外面收起（\`isConnected\` 那道守卫的理由见设置面板那条注释：重画过的点击节点会游离）
+  // 点外面收起（`isConnected` 那道守卫的理由见设置面板那条注释：重画过的点击节点会游离）
   document.addEventListener('click', function (e) {
     if ($('modelmenu').hidden) return
     var t = e.target
@@ -3432,14 +3421,14 @@ export const UI_JS = `(function () {
    * **密钥仍然只写不读**（决策 42 那条纪律不变）：服务端回的永远只有「配没配 + 尾四位」，
    * 输入框留空 = 不动它。眼睛钮只切换**你自己刚输入的那串**的可见性——它不会把服务端没给的密钥变出来。
    *
-   * **草稿态**（\`pvDraft\`）：右栏所有编辑都先落在草稿上，点「保存」才整条发上去。
-   * 模型行的增/删/改/排序/开关都在草稿上做——因为它们最终是同一次 \`POST /provider\`（整表替换），
+   * **草稿态**（`pvDraft`）：右栏所有编辑都先落在草稿上，点「保存」才整条发上去。
+   * 模型行的增/删/改/排序/开关都在草稿上做——因为它们最终是同一次 `POST /provider`（整表替换），
    * 中途各存各的会留下一堆半截状态（而这正是本仓反复吃亏的那类"看起来对、其实只存了一半"）。
    */
   var providerState = null
   /** 左栏选中的那条 id；null = 新增态（草稿还没有 id）。 */
   var pvSelectedId = null
-  /** 右栏草稿：\`{ id?, name, baseUrl, apiKey(只在用户真打了字时才有), enabled, models[] }\`。 */
+  /** 右栏草稿：`{ id?, name, baseUrl, apiKey(只在用户真打了字时才有), enabled, models[] }`。 */
   var pvDraft = null
   /** 每条提供方的**上次测试结果**（内存；刷新页面即失）——状态点只如实画这里有的东西。 */
   var pvStatus = {}
@@ -3489,7 +3478,7 @@ export const UI_JS = `(function () {
     b.onclick = onclick
     return b
   }
-  /** 开关（\`role="switch"\`）：语义先行，样式只是外衣。 */
+  /** 开关（`role="switch"`）：语义先行，样式只是外衣。 */
   function pvSwitch(on, label, onToggle) {
     var b = el('button', 'pvswitch')
     b.type = 'button'
@@ -3951,11 +3940,11 @@ export const UI_JS = `(function () {
   document.addEventListener('click', function (e) {
     if ($('settings-panel').hidden) return
     var t = e.target
-    // **\`isConnected\` 那道判断是承重的**（2026-09-19 活体抓到的真 bug，第二次栽在同一类上）：
+    // **`isConnected` 那道判断是承重的**（2026-09-19 活体抓到的真 bug，第二次栽在同一类上）：
     // 有些点击会**就地重画自己的容器**（左栏选提供方、模型行的编辑/删除/开关都走整卡重画），
     // 于是事件冒到这里时被点的那个节点**已经从 DOM 上摘下来了** —— 游离节点当然不在面板里，
-    // \`contains(t)\` 返回 false，面板当场被当成「点了外面」关掉（用户看到的是「点一下就没了」）。
-    // 判定改成：**它是不是「本来就在面板里」**（\`t.isConnected === false\` ⇒ 是刚才被重画摘掉的）。
+    // `contains(t)` 返回 false，面板当场被当成「点了外面」关掉（用户看到的是「点一下就没了」）。
+    // 判定改成：**它是不是「本来就在面板里」**（`t.isConnected === false` ⇒ 是刚才被重画摘掉的）。
     if (t === $('settings') || (t instanceof Node && $('settings-panel').contains(t))) return
     if (t instanceof Node && !t.isConnected) return
     $('settings-panel').hidden = true
@@ -4362,7 +4351,7 @@ export const UI_JS = `(function () {
       名字形态与 core 的注册表同一条规则（小写字母开头、只含小写字母/数字/连字符）：
       于是 /Users/zhangzhi 这种**路径不会被当成命令**（大写字母不匹配）。 */
   function activeCmdName(line) {
-    var m = /^\\/([a-z][a-z0-9-]*)?$/.exec(line)
+    var m = /^\/([a-z][a-z0-9-]*)?$/.exec(line)
     return m ? (m[1] || '') : null
   }
 
@@ -4391,7 +4380,7 @@ export const UI_JS = `(function () {
 
   /** 命令行形态（**与 core 的注册表同形**）：/name 后面可以跟参数；名字形态不对就不是命令。 */
   function commandLineOf(text) {
-    var m = /^\\/([a-z][a-z0-9-]*)(\\s[\\s\\S]*)?$/.exec(text)
+    var m = /^\/([a-z][a-z0-9-]*)(\s[\s\S]*)?$/.exec(text)
     return m ? { name: m[1], line: text } : null
   }
 
@@ -4449,9 +4438,9 @@ export const UI_JS = `(function () {
     var v = Number(n)
     if (!isFinite(v) || v <= 0) return '0'
     if (v < 1000) return String(Math.round(v))
-    if (v < 100000) return (v / 1000).toFixed(1).replace(/\\.0$/, '') + 'K'
+    if (v < 100000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'K'
     if (v < 1000000) return Math.round(v / 1000) + 'K'
-    return (v / 1000000).toFixed(1).replace(/\\.0$/, '') + 'M'
+    return (v / 1000000).toFixed(1).replace(/\.0$/, '') + 'M'
   }
   /* usage-core:end */
 
@@ -4468,12 +4457,12 @@ export const UI_JS = `(function () {
    */
   function shortTail(text, max) {
     var limit = typeof max === 'number' ? max : 60
-    var one = String(text || '').replace(/\\s+/g, ' ').trim()
+    var one = String(text || '').replace(/\s+/g, ' ').trim()
     if (one.length <= limit) return one
     var cut = one.length - limit
     var start = cut
     for (var i = 1; i <= 16 && cut - i > 0; i++) {
-      if (/\\s/.test(one.charAt(cut - i))) { start = cut - i + 1; break }
+      if (/\s/.test(one.charAt(cut - i))) { start = cut - i + 1; break }
     }
     return '…' + one.slice(start)
   }
@@ -5174,7 +5163,7 @@ export const UI_JS = `(function () {
       var out = null
       row.onclick = function () {
         if (out !== null) { out.parentNode.removeChild(out); out = null; return }
-        out = el('pre', 'taskout', String(task.outputTail || '（还没有输出）') + (task.truncated === true ? '\\n（输出超限，只留了最新的部分）' : ''))
+        out = el('pre', 'taskout', String(task.outputTail || '（还没有输出）') + (task.truncated === true ? '\n（输出超限，只留了最新的部分）' : ''))
         row.parentNode.insertBefore(out, row.nextSibling)
       }
       box.appendChild(row)
@@ -5540,12 +5529,12 @@ export const UI_JS = `(function () {
   /**
    * 终端文本 → **带颜色的行**（spec/web-terminal.md 的「真终端」那一片）。
    *
-   * 取源：dsh \`ui-primitives/src/ansi.ts\`（443 行，完整逐格渲染器：宽字符、光标重放、cell 网格）。
+   * 取源：dsh `ui-primitives/src/ansi.ts`（443 行，完整逐格渲染器：宽字符、光标重放、cell 网格）。
    * 我们做的是**同一件事的子集**，结构照它来：
    * ① **状态机而不是累积序列**（它那段注释是踩出来的：把序列历史攒起来重放会让「换色但不 reset」的输出
-   *    退化成 O(n²)）；属性闭合码（\`39\`/\`49\`/\`22\`/\`23\`/\`24\`/\`27\`/\`29\`）要真闭合，不是往上叠；
-   * ② **一行的光标语义要重放**（\`\\r\` 回行首、\`\\b\` 退一格、\`ESC[K\` 擦到行尾）——进度条就是靠 \`\\r\`
-   *    原地重画的，把 \`\\r\` 当换行会让它刷出一屏；
+   *    退化成 O(n²)）；属性闭合码（`39`/`49`/`22`/`23`/`24`/`27`/`29`）要真闭合，不是往上叠；
+   * ② **一行的光标语义要重放**（`\r` 回行首、`\b` 退一格、`ESC[K` 擦到行尾）——进度条就是靠 `\r`
+   *    原地重画的，把 `\r` 当换行会让它刷出一屏；
    * ③ 基础 8/16 色**映射到本页语义 token**（dsh 的表逐条照搬：黑/白 → 主墨、亮黑 → 三级墨、
    *    红 → error、绿 → success、黄 → warn、蓝 → business；**品红与青没有对应 token**，照 dsh 落到字面 rgb）；
    *    256 色与真彩色一律字面 rgb。
@@ -5594,7 +5583,7 @@ export const UI_JS = `(function () {
     '85,85,255': 'var(--daluo-static-blue-400)',
   }
 
-  /** 扩展色（\`38;5;N\`）的前 16 项：xterm 缺省调色板（与上表的 16 个 rgb 一致）。 */
+  /** 扩展色（`38;5;N`）的前 16 项：xterm 缺省调色板（与上表的 16 个 rgb 一致）。 */
   const BASIC_RGB                    = [
     '0,0,0', '187,0,0', '0,187,0', '187,187,0', '0,0,187', '187,0,187', '0,187,187', '187,187,187',
     '85,85,85', '255,85,85', '85,255,85', '255,255,85', '85,85,255', '255,85,255', '85,255,255', '255,255,255',
@@ -5609,17 +5598,17 @@ export const UI_JS = `(function () {
       const r = steps[Math.floor(n / 36)] ?? 0
       const g = steps[Math.floor((n % 36) / 6)] ?? 0
       const b = steps[n % 6] ?? 0
-      return \`\${r},\${g},\${b}\`
+      return `${r},${g},${b}`
     }
     const level = 8 + (index - 232) * 10
-    return \`\${level},\${level},\${level}\`
+    return `${level},${level},${level}`
   }
 
-  /** rgb 三元组 → 前景/背景用的值（先查 token 表，查不到才字面 rgb；三元组统一写成 \`r, g, b\` 便于读）。 */
+  /** rgb 三元组 → 前景/背景用的值（先查 token 表，查不到才字面 rgb；三元组统一写成 `r, g, b` 便于读）。 */
   function colorValue(triple        )         {
     const token = TOKEN_BY_BASIC[triple]
     if (token !== undefined) return token
-    return \`rgb(\${triple.split(',').join(', ')})\`
+    return `rgb(${triple.split(',').join(', ')})`
   }
 
   /** 一格的图形状态（可变副本，逐码更新）。 */
@@ -5627,7 +5616,7 @@ export const UI_JS = `(function () {
     return { fg: '', bg: '' }
   }
 
-  /** 应用一段 SGR 参数（\`m\` 的中间部分，已去掉 \`ESC[\` 与 \`m\`）。 */
+  /** 应用一段 SGR 参数（`m` 的中间部分，已去掉 `ESC[` 与 `m`）。 */
   function applySgr(style           , params                   )       {
     const list = params.length === 0 ? [0] : params
     for (let i = 0; i < list.length; i += 1) {
@@ -5665,7 +5654,7 @@ export const UI_JS = `(function () {
       if (code >= 90 && code <= 97) { style.fg = colorValue(BASIC_RGB[code - 90 + 8] ); continue }
       if (code >= 40 && code <= 47) { style.bg = colorValue(BASIC_RGB[code - 40] ); continue }
       if (code >= 100 && code <= 107) { style.bg = colorValue(BASIC_RGB[code - 100 + 8] ); continue }
-      // 38/48：\`;5;N\` 256 色 或 \`;2;r;g;b\` 真彩色
+      // 38/48：`;5;N` 256 色 或 `;2;r;g;b` 真彩色
       if (code === 38 || code === 48) {
         const kind = list[i + 1]
         if (kind === 5 && list[i + 2] !== undefined) {
@@ -5676,7 +5665,7 @@ export const UI_JS = `(function () {
           continue
         }
         if (kind === 2 && list[i + 4] !== undefined) {
-          const value = colorValue(\`\${list[i + 2] },\${list[i + 3] },\${list[i + 4] }\`)
+          const value = colorValue(`${list[i + 2] },${list[i + 3] },${list[i + 4] }`)
           if (code === 38) style.fg = value
           else style.bg = value
           i += 4
@@ -5693,7 +5682,7 @@ export const UI_JS = `(function () {
    
 
   /**
-   * 重放一行的光标语义（\`\\r\` 回行首、\`\\b\` 退一格、\`ESC[K\` 擦到行尾），
+   * 重放一行的光标语义（`\r` 回行首、`\b` 退一格、`ESC[K` 擦到行尾），
    * 顺带把 SGR 吃进状态里——返回这一行的格子。
    */
   function replayLine(raw        )         {
@@ -5703,7 +5692,7 @@ export const UI_JS = `(function () {
     let i = 0
     /** 在当前列写一个字（列算术要把宽字符算两列）。 */
     const put = (ch        )       => {
-      if (ch === '\\t') {
+      if (ch === '\t') {
         const next = (Math.floor(col / 8) + 1) * 8
         while (col < next) {
           cells[col] = { ch: ' ', style: { ...style } }
@@ -5717,7 +5706,7 @@ export const UI_JS = `(function () {
     }
     while (i < raw.length) {
       const ch = raw[i] 
-      if (ch === '\\x1b') {
+      if (ch === '\x1b') {
         const next = raw[i + 1]
         if (next === '[') {
           // CSI：参数（0x30-0x3f）+ 中间字节（0x20-0x2f）+ 终止字节（0x40-0x7e）
@@ -5738,7 +5727,7 @@ export const UI_JS = `(function () {
             applySgr(style, params)
           } else if (final === 'K') {
             // EL（擦行）：0/缺省 = 光标到行尾；1 = 行首到光标；2 = **整行**（光标不动——真终端如此，
-            // 所以 \`ESC[2K\` 后面常跟一个 \`\\r\`；两个一起才把整行清干净再从头写）。
+            // 所以 `ESC[2K` 后面常跟一个 `\r`；两个一起才把整行清干净再从头写）。
             const mode = body === '' ? 0 : Number.parseInt(body, 10)
             if (mode === 0) cells.length = Math.min(cells.length, col)
             if (mode === 1) for (let c = 0; c < Math.min(col, cells.length); c += 1) cells[c] = { ch: ' ', style: { ...style } }
@@ -5751,9 +5740,9 @@ export const UI_JS = `(function () {
         i += 2
         continue
       }
-      if (ch === '\\r') { col = 0; i += 1; continue }
-      if (ch === '\\b') { col = Math.max(0, col - 1); i += 1; continue }
-      if (ch === '\\x07') { i += 1; continue }
+      if (ch === '\r') { col = 0; i += 1; continue }
+      if (ch === '\b') { col = Math.max(0, col - 1); i += 1; continue }
+      if (ch === '\x07') { i += 1; continue }
       put(ch)
       i += 1
     }
@@ -5805,20 +5794,20 @@ export const UI_JS = `(function () {
   function isWide(ch        )          {
     const code = ch.codePointAt(0)
     if (code === undefined || code < 0x1100) return false
-    return /[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Emoji_Presentation}\\uff01-\\uff60\\u3000-\\u303e]/u.test(ch)
+    return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}\uff01-\uff60\u3000-\u303e]/u.test(ch)
   }
 
   /**
    * 终端文本 → 行数组（每行是一串带状态的段）。**纯函数**：判据拿真终端吐的字节跑。
-   * 换行切行；行内的 \`\\r\`/\`\\b\`/\`ESC[K\` 由 {@link replayLine} 重放（进度条靠它）。
+   * 换行切行；行内的 `\r`/`\b`/`ESC[K` 由 {@link replayLine} 重放（进度条靠它）。
    */
   function ansiLines(text        )             {
-    return text.split('\\n').map((line) => spansOf(replayLine(line)))
+    return text.split('\n').map((line) => spansOf(replayLine(line)))
   }
 
   /** 一段文本里有没有 SGR（页面据此跳过整段的分段开销）。 */
   function hasSgr(text        )          {
-    return text.indexOf('\\x1b[') >= 0
+    return text.indexOf('\x1b[') >= 0
   }
   /* ansi-core:end */
 
@@ -5845,7 +5834,7 @@ export const UI_JS = `(function () {
     if (base === null) base = plainKeyBytes(key)
     if (base === null) return null
     // Alt-<键> = **ESC 前缀**（真终端如此：Alt-← 送的是 ESC ESC [ D，不是 ESC [ D）
-    return e.altKey === true ? '\x1b' + base : base
+    return e.altKey === true ? '' + base : base
   }
   /** 光标键的两个方言：应用光标键模式（DECCKM）下是 ESC O x（vim/htop 认这个）。 */
   var CURSOR_KEYS = {
@@ -5860,12 +5849,12 @@ export const UI_JS = `(function () {
   function cursorKeyBytes(key, applicationCursorKeys) {
     var pair = CURSOR_KEYS[key]
     if (pair === undefined) return null
-    return '\x1b' + (applicationCursorKeys === true ? 'O' : '[') + pair[0]
+    return '' + (applicationCursorKeys === true ? 'O' : '[') + pair[0]
   }
   /** 粘贴：应用要括号粘贴就用 ESC[200~ … ESC[201~ 包起来（否则应用把里面的换行当「提交」）。 */
   function pasteBytes(text, bracketed) {
     if (bracketed !== true) return text
-    return '\x1b[200~' + text + '\x1b[201~'
+    return '[200~' + text + '[201~'
   }
   /**
    * 鼠标上报（SGR 编码 ESC[<b;x;yM 按下 / m 松开；滚轮是 64/65）。x 与 y 是**从 1 开始**的格坐标。
@@ -5893,23 +5882,23 @@ export const UI_JS = `(function () {
     if (input.alt === true) b += 8
     if (input.ctrl === true) b += 16
     var 松 = kind === 'up' ? 'm' : 'M'
-    return '\x1b[<' + b + ';' + Math.max(1, Math.round(input.col)) + ';' + Math.max(1, Math.round(input.row)) + 松
+    return '[<' + b + ';' + Math.max(1, Math.round(input.col)) + ';' + Math.max(1, Math.round(input.row)) + 松
   }
   /** 不带修饰键的单键映射（null = 不接管）。 */
   function plainKeyBytes(key) {
-    if (key === 'Enter') return '\\r'
-    if (key === 'Backspace') return '\x7f'
-    if (key === 'Tab') return '\\t'
-    if (key === 'Escape') return '\x1b'
-    if (key === 'ArrowUp') return '\x1b[A'
-    if (key === 'ArrowDown') return '\x1b[B'
-    if (key === 'ArrowRight') return '\x1b[C'
-    if (key === 'ArrowLeft') return '\x1b[D'
-    if (key === 'Home') return '\x1b[H'
-    if (key === 'End') return '\x1b[F'
-    if (key === 'Delete') return '\x1b[3~'
-    if (key === 'PageUp') return '\x1b[5~'
-    if (key === 'PageDown') return '\x1b[6~'
+    if (key === 'Enter') return '\r'
+    if (key === 'Backspace') return ''
+    if (key === 'Tab') return '\t'
+    if (key === 'Escape') return ''
+    if (key === 'ArrowUp') return '[A'
+    if (key === 'ArrowDown') return '[B'
+    if (key === 'ArrowRight') return '[C'
+    if (key === 'ArrowLeft') return '[D'
+    if (key === 'Home') return '[H'
+    if (key === 'End') return '[F'
+    if (key === 'Delete') return '[3~'
+    if (key === 'PageUp') return '[5~'
+    if (key === 'PageDown') return '[6~'
     if (key.length === 1) return key
     return null
   }
@@ -6245,7 +6234,7 @@ export const UI_JS = `(function () {
     'vue': '<rect x="1" y="1" width="18" height="18" rx="4" fill="#ECF8F3" stroke="#D5EAE0" stroke-width=".5"/><path fill="#41B883" d="M3.5 5h3.2l3.3 5.7L13.3 5h3.2L10 16z"/><path fill="#35495E" d="M6.7 5H9l1 1.8L11 5h2.3L10 10.7z"/>',
     'wasm': '<defs><clipPath id="__DSH_CODE_ICON_INSTANCE__a"><rect x="1" y="1" width="18" height="18" rx="4"/></clipPath></defs><g clip-path="url(#__DSH_CODE_ICON_INSTANCE__a)"><svg x="1" y="1" width="18" height="18" viewBox="0 0 128 128" preserveAspectRatio="xMidYMid meet"><path fill="#654ff0" d="M.223.222v127.555h127.555V.222H78.594c.014.227.036.455.036.686 0 8.08-6.55 14.626-14.63 14.626-8.078 0-14.625-6.546-14.625-14.626 0-.231.022-.459.031-.686zm29.595 68.746h8.445l5.782 30.738h.107l6.968-30.738h7.908l6.265 31.119h.106l6.597-31.119h8.284l-10.765 45.156H61.12l-6.213-30.738H54.8l-6.7 30.738h-8.557zm59.994 0h13.334l13.284 45.156h-8.77l-2.879-10.051H89.59l-2.212 10.05h-8.5ZM94.895 80.1l-3.684 16.57h11.473L98.448 80.1Z"/></svg></g>',
     'xml': '<rect x="1" y="1" width="18" height="18" rx="4" fill="#EAF3FA" stroke="#DDE2E8" stroke-width=".5"/><g transform="translate(3 3) scale(.5833333333)"><path fill="#005FAD" d="M4.345 7.053c-.495.02-.44.725-.536 1.081-.157.583-.3 1.325-.347 1.926-.046.585-.008 1.127.066 1.719.058.46.191.767.07.89-.108.11-3.216 2.962-3.466 3.123-.26.169-.08.584.069.817.157.246.23.373.557.33.306-.042.405-.409.583-.606.228-.252 2.421-2.401 2.616-2.401.077.544.367 1.064.67 1.513.15.222.314.439.505.629.175.175.4.317.587.45.44.024.795-.301.35-.67-.17-.14-.735-.971-.927-1.43-.18-.43-.574-1.076-.146-1.428 1.494-1.23 3.72-2.262 4.247-2.313-.257 1.024-1.356 3.048-1.757 4.012-.14.333-.231.732-.185 1.094.055.434.383.774.587.806.417-.023.7-.387.946-.645.343-.357.634-.685.974-1.043.339-.356.672-.731.971-1.07.184-.207.674-.713.963-.713-.11.693-.716 1.552-.839 2.254-.125.716.531 1.596 1.217.956.623-.58 1.255-1.129 1.867-1.72.217-.208.175.037.224.242.05.208.176.91.275 1.1.18.346.496.592.897.598.362.006.727-.161.982-.414.19-.187.513-.699.154-.832-.23-.086-.217-.176-.495-.129-.172.029-.362.074-.507.179-.367-.003-.381-.89-.324-1.161.068-.327.207-.659.185-.998-.026-.418-.478-.69-.582-.72-.156-.076-.253.023-.458.212-.173.161-.363.332-.535.495-.34.322-.768.813-.942.813.305-.705.708-2.652-.643-2.48-.563.071-.95.377-1.394.71-.29.28-.683.641-.936.87-.236.216-.371.404-.496.404.132-.747 1.685-3.167.885-3.853-.158-.136-.313-.325-.515-.349a4.637 4.637 0 0 0-.833.19c-.565.18-2.78 1.28-4.19 2.289-.131.094-.214-.085-.231-.29-.087-1.058.199-2.19.496-3.188.208-.696-.557-1.225-.659-1.249zm18.177.874c-.166.364-.2.894-.248 1.319a24.307 24.307 0 0 0-1.246-.115c.238.296.691.588 1.056.724-.048.366-.434.67-.599 1.021.458-.127.676-.47.989-.821.362.22.791.627 1.26.636-.177-.376-.334-.695-.658-.966.269-.175.717-.362.924-.633-.345-.074-.718-.093-1.052-.015-.258-.284-.3-.772-.426-1.15zm-2.92.079c-.23.02-.613.49-.832.773-.807 1.039-1.542 3.15-1.661 3.542-.363 1.195-.502 2.672.28 3.722.456.612 1.258.66 2.041.434.405-.116.812-.406.95-.723.114-.263.174-.753-.404-.38-.224.145-.634.304-1.37.291-.247-.004-.651-.357-.76-.722-.192-.595-.11-1.393-.11-1.393.167-1.028.642-2.146 1.061-3.076.163-.36.658-1.259.842-1.546 0 0 .239-.373.131-.77-.031-.116-.091-.16-.168-.152zm3.072 2.976c-.12.264-.144.648-.18.956-.274-.031-.63-.066-.904-.083.172.215.501.426.766.525-.034.265-.314.486-.434.741.332-.092.49-.34.717-.596.263.16.575.456.914.462-.127-.273-.242-.504-.477-.701.195-.127.52-.262.67-.46a1.77 1.77 0 0 0-.763-.01c-.187-.206-.217-.56-.309-.834zm-1.123 2.422c-.083.183-.1.449-.125.662a12.6 12.6 0 0 0-.624-.058c.119.148.346.295.53.363-.025.184-.219.336-.301.513.23-.064.339-.236.496-.413.181.11.397.316.632.32-.088-.19-.168-.349-.33-.485.135-.087.36-.181.463-.317a1.22 1.22 0 0 0-.527-.008c-.13-.142-.151-.387-.214-.576z"/></g>',
-    'yaml': '<rect x="1" y="1" width="18" height="18" rx="4" fill="#FCEEEF" stroke="#F0D8DB" stroke-width=".5"/><svg x="2.75" y="2.75" width="14.5" height="14.5" viewBox="0 0 128 128" preserveAspectRatio="xMidYMid meet">\\n<polygon transform="matrix(.24805 0 0 .24805 .5 5.6287)" points="87.702 137.67 0 0 63.25 0 119.02 88.646 175.24 0 235.79 0 143.98 137.67 143.98 224.95 87.702 224.95"/>\\n<path d="m82.428 49.149h-25.266l-5.1388 12.408h-11.188l23.659-55.798h11.444l22.699 55.798h-11.956l-4.2525-12.408zm-4.197-11.14-7.7455-20.476-8.6412 20.476z" fill="#cb171e"/>\\n<polygon transform="matrix(.24805 0 0 .24805 .5 5.6287)" points="87.701 250.18 87.701 470.65 135 470.65 135 318.57 184.51 420.79 221.74 420.79 272.94 314.98 272.94 470.6 318.32 470.6 318.32 250.18 256.36 250.18 201.38 349.88 149.02 250.18"/>\\n<polygon transform="matrix(.24805 0 0 .24805 .5 5.6287)" points="512 422.74 512 422.74 395.64 422.74 395.64 250.12 347.44 250.12 347.44 469.65 512 469.65"/>\\n</svg>',
+    'yaml': '<rect x="1" y="1" width="18" height="18" rx="4" fill="#FCEEEF" stroke="#F0D8DB" stroke-width=".5"/><svg x="2.75" y="2.75" width="14.5" height="14.5" viewBox="0 0 128 128" preserveAspectRatio="xMidYMid meet">\n<polygon transform="matrix(.24805 0 0 .24805 .5 5.6287)" points="87.702 137.67 0 0 63.25 0 119.02 88.646 175.24 0 235.79 0 143.98 137.67 143.98 224.95 87.702 224.95"/>\n<path d="m82.428 49.149h-25.266l-5.1388 12.408h-11.188l23.659-55.798h11.444l22.699 55.798h-11.956l-4.2525-12.408zm-4.197-11.14-7.7455-20.476-8.6412 20.476z" fill="#cb171e"/>\n<polygon transform="matrix(.24805 0 0 .24805 .5 5.6287)" points="87.701 250.18 87.701 470.65 135 470.65 135 318.57 184.51 420.79 221.74 420.79 272.94 314.98 272.94 470.6 318.32 470.6 318.32 250.18 256.36 250.18 201.38 349.88 149.02 250.18"/>\n<polygon transform="matrix(.24805 0 0 .24805 .5 5.6287)" points="512 422.74 512 422.74 395.64 422.74 395.64 250.12 347.44 250.12 347.44 469.65 512 469.65"/>\n</svg>',
     'zig': '<rect x="1" y="1" width="18" height="18" rx="4" fill="#FFF4DF" stroke="#DDE2E8" stroke-width=".5"/><g transform="translate(3 3) scale(.5833333333)"><path fill="#E18A00" d="m23.53 1.02-7.686 3.45h-7.06l-2.98 3.452h7.173L.47 22.98l7.681-3.607h7.065v-.002l2.978-3.45-7.148-.001 12.482-14.9zM0 4.47v14.901h1.883l2.98-3.45H3.451v-8h.942l2.824-3.45H0zm22.117 0-2.98 3.608h1.412v7.844h-.942l-2.98 3.45H24V4.47h-1.883z"/></g>',
   }
   var CODE_NAME = {
@@ -6700,7 +6689,7 @@ export const UI_JS = `(function () {
   function classifyIcon(name, isDir) {
     if (isDir === true) return 'dir'
     var base = String(name || '').toLowerCase()
-    var cut = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\\\'))
+    var cut = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'))
     base = base.slice(cut + 1)
     if (CODE_NAME[base]) return 'code:' + CODE_NAME[base]
     for (var p in CODE_PREFIX) { if (base.slice(0, p.length) === p) return 'code:' + CODE_PREFIX[p] }
@@ -6833,14 +6822,14 @@ export const UI_JS = `(function () {
         var j = res.j
         if (typeof j.version === 'number') ctx.version = j.version // 打开这份内容时的磁盘版本（变更条的比对基准）
         if (j.lines > 0) {
-          ctx.text += (ctx.text === '' ? '' : '\\n') + j.text
+          ctx.text += (ctx.text === '' ? '' : '\n') + j.text
           ctx.next = j.offset + j.lines
         }
         // 逐行画（dsh 的 .line 就是这个粒度）：这样才有一行可以高亮——目标行（跳过来时带的 line）
         body.textContent = ''
-        var lines = ctx.text.split('\\n')
+        var lines = ctx.text.split('\n')
         lines.forEach(function (text, i) {
-          var span = el('span', 'fline' + (i + 1 === targetLine ? ' target' : ''), text + '\\n')
+          var span = el('span', 'fline' + (i + 1 === targetLine ? ' target' : ''), text + '\n')
           body.appendChild(span)
         })
         if (targetLine > 0) {
@@ -7063,16 +7052,16 @@ export const UI_JS = `(function () {
   /**
    * 顶部动作列的两个新动作（决策 63）——**都是既有能力的第二个入口**，不新开状态：
    * · 搜索会话 = 展开段头那颗搜索并聚焦（顶部那行与段头那枚放大镜是同一个动作、同一处状态）；
-   * · 插件 = 打开设置面板并停在插件页（\`openSettings\` 与底部「设置」走同一条路）。
+   * · 插件 = 打开设置面板并停在插件页（`openSettings` 与底部「设置」走同一条路）。
    */
   $('nav-search').onclick = function () { openSessionSearch() }
   // **必须 stopPropagation**：文档上那条「点外面收起设置面板」的监听会把这个点击当成「外面」，
   // 于是面板刚开就被它关掉（活体验收抓到的：读数「设置面板开着: false」，用户看到的是「点了没反应」）。
-  // 底部那颗 \`#settings\` 早就在做同一件事——这里是同一个坑的第二次。
+  // 底部那颗 `#settings` 早就在做同一件事——这里是同一个坑的第二次。
   $('nav-plugins').onclick = function (e) { e.stopPropagation(); openSettings('plugins') }
   /**
    * 全局快捷键（对齐参考图里提示的 Ctrl+N / Ctrl+K）：只在**没在输入**时抢键——
-   * 输入框/文本域/可编辑区里那些键属于输入法与用户，终端那个 \`<input>\` 也在这道门内（Ctrl+K 要留给 shell）。
+   * 输入框/文本域/可编辑区里那些键属于输入法与用户，终端那个 `<input>` 也在这道门内（Ctrl+K 要留给 shell）。
    * 另两道：已被 preventDefault 的不抢（别人先认领了）；设置面板开着时不抢（那时是在改设置）。
    */
   document.addEventListener('keydown', function (e) {
@@ -7131,4 +7120,3 @@ export const UI_JS = `(function () {
   loadSessions()
   restoreSession()
 })()
-`

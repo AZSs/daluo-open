@@ -51,7 +51,14 @@ function main(): void {
     const srcCount = files.filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts')).length
     if (srcCount > 0) throw new Error(`tarball 含 ${srcCount} 个 .ts 源文件（分发物应为 .js）`)
 
-    // ④ 仓库外一次性 consumer：用 file: 指向本地 tarball（其余依赖走 registry）
+    // ④ 页面资源必须在包里（2026-09-21 起 dist 不再自足：serve 的页面与 run.js **同级**读它们
+    // ——bundle 会把目录拍平，别写成 dist/ui/）。
+    // 漏拷不会让构建失败、也不会让 `ls` 那条真跑失败——只让页面白屏，所以在这里钉住。
+    const 资源 = ['page.css', 'page.js'].map((n) => `package/dist/${n}`)
+    const 缺的 = 资源.filter((a) => !files.includes(a))
+    if (缺的.length > 0) throw new Error(`tarball 缺页面资源（serve 的页面会起不来）：\n  ${缺的.join('\n  ')}`)
+
+    // ⑤ 仓库外一次性 consumer：用 file: 指向本地 tarball（其余依赖走 registry）
     mkdirSync(join(consumerDir, 'node_modules'), { recursive: true })
     writeFileSync(
       join(consumerDir, 'package.json'),
@@ -60,7 +67,7 @@ function main(): void {
     console.log('  安装（仓库外 consumer，依赖走 registry）…')
     runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
 
-    // ⑤ 真跑 bin：证明装出来的命令能启动（ls 在空目录下输出提示文案）
+    // ⑥ 真跑 bin：证明装出来的命令能启动（ls 在空目录下输出提示文案）
     const installedBin = join(consumerDir, 'node_modules', ...manifest.name.split('/'), binPath)
     const lsOut = run(process.execPath, [installedBin, 'ls'], consumerDir)
     if (!lsOut.includes('无历史会话') && !lsOut.includes('.jsonl')) {

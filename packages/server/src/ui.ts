@@ -13,4 +13,4 @@
  * 留这层 facade 而不是让消费方改 import：导出面是本模块的契约，内部怎么分层是私事。
  */
 export { uiHtml } from './ui/html.ts'
-export { UI_JS } from './ui/js.ts'
+export { UI_JS } from './ui/assets.ts'

@@ -1,12 +1,13 @@
 /**
  * 页面骨架（spec/web-ui.md）。**从 `ui.ts` 切出来的三段之一**（2026-09-21）。
  *
- * 样式与脚本都在**别的文件**里（`./css.ts` / `./js.ts`），这里只有 HTML：不放内联脚本，
+ * 样式与脚本都在**别的文件**里（真资源文件 `./page.css` / `./page.js`，读取口见 `./assets.ts`），
+ * 这里只有 HTML（也是三段里**唯一**还在模板字面量里的一段）：不放内联脚本，
  * 好让 CSP 收紧到 `script-src 'self'`（spec/web-static.md 决策 8）。
  */
 import { brandFaviconHref, brandMarkSvg } from '../brand.ts'
 import { escapeHtml } from '../copy.ts'
-import { UI_CSS } from './css.ts'
+import { UI_CSS } from './assets.ts'
 
 /** 页面骨架（样式与对 /ui.js 的引用；不放内联脚本，好让 CSP 收紧到 script-src 'self'）。 */
 export function uiHtml(cwd: string, themeCss = ''): string {
