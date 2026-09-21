@@ -4800,7 +4800,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-09 缓存经济学闭环（延迟压缩决策 + 自适应阈值 + reclaim 闸 + 账单口径命中率 + 离线回归审计）** —— daluo 的 compaction 缺「省钱—不丢信息—不误判」闭环，且没有可观测的账单口径（E§2#1、E§1.2：`cache/advisor.ts:43`、`adaptive-threshold.ts:60`、`cache/billed-hit-rate.ts:29`、`cache-log-summary.ts:166`、`compact/reclaim-estimate.ts:110`）
 - [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** —— 「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
 - [x] **P0-11 压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— **已落（2026-09-21，`9a3d91c`）**：`compaction/summary` 增可选 `attachments`/`attachmentsSkipped`；`recentTouchedPaths` 从**日志**取最近读改文件；预算 ≤5 个 / ≤8k 每文件 / ≤40k 总量；失败与截断如实记账；投影渲染进摘要消息（不改 messages 形态）。判据 +7、变异 3（3/2/3 红，退出码均 1）。详见本文件末「P0 第四笔」节。用户最容易感知为「上下文莫名其妙丢了」 —— 用户最容易感知为「上下文莫名其妙丢了」，也是 daluo 压缩最缺的一层（C§1.1、C§1.10#1、C§11.1；G#5：`services/compact/postCompactCleanup.ts:35-77`）
-- [ ] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4）
+- [ ] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— **第一片已落（2026-09-21，`<hash>`）**：引擎（`createCheckpoint`/`listCheckpoints`/`restoreCheckpoint`）+ 三条硬约束（不污染用户 `.git` / 永不抛 / 如实记账）+ 自包含防护 + 体积上限 + 选择性 restore；判据 9、变异 3。**仍未落**：自动打点（后置决策点接线）与 CLI/页面用户入口——**故本条不勾**。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错 —— daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4）
 - [ ] **P0-13 worktree 隔离（会话级 + 子代理级）** —— 并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
 - [ ] **P0-14 子代理进程隔离（OOP 子进程 + NDJSON stdio + 心跳 watchdog + abort/steer 下行 + 崩溃合成 failed + 入口缺失回退进程内）** —— 子代理现在能拖垮主进程；也是「每 worker 独立资源限额」的前置（E§2#10、E§1.2：`agent/worker-process/{protocol,parent,child}.ts`；I#14/15/16）
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
@@ -5133,7 +5133,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G3-09 写失败回滚到写前 size，且回滚失败不吞掉原始写错误；torn tail 只容忍最后一行** —— 现状：有（深）D§19 log-io.ts:110-137；来源：F§3#20；D§19、2
 - [ ] **G3-10 反向 JSONL 扫描器（从文件尾读最后 N 条，不必全量加载）** —— 现状：无；来源：G#27、1
 - [ ] **G3-11 结构化存储 + 事件序列索引与 JSONL 双轨（热路径查询走 SQLite）** —— 现状：有（浅）D§19 派生索引不得进真相路径；无热路径事件序列索引；来源：G#28、1
-- [ ] **G3-12 文件状态快照 / rewind（「回到某回合的文件状态」是一等公民）** —— 现状：无；来源：G#24；F§2H35；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7
+- [ ] **G3-12 文件状态快照 / rewind（「回到某回合的文件状态」是一等公民）**（2026-09-21 第一片已落：引擎，见 P0-12；用户入口未落） —— 现状：无；来源：G#24；F§2H35；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7
 - [ ] **G3-13 影子 git 快照（独立 `--git-dir` 不碰用户 .git、scoped 路径、未跟踪 >2MB 不入、per-key 锁）** —— 现状：无；来源：F§2H35、F§3#18；G§1.3#3、G§3#18、2
 - [ ] **G3-14 消息级 revert / unrevert / cleanup** —— 现状：无；来源：F§2H35、F§3#6、1
 - [ ] **G3-15 rewind 的五种粒度动作（恢复代码+对话 / 只对话 / 只代码 / 从此摘要 / 摘要到此）** —— 现状：无；来源：C§1.4、C§11.4、1
@@ -5852,3 +5852,38 @@ ignorable」）→ ③**type 缺失/非字符串** ⇒ **仍报 `corrupt`**（�
 
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2943 passed / 7 skipped**，较本笔前 +7、测试文件 249→250）。spec 同步 `spec/session-lifecycle.md` 新增演进节。**实现笔 `8b14294`**。
+
+## P0 第七笔（第一片）：文件态快照引擎（2026-09-21，P0-8 / J `P0-12` / `G3-12`）（`<hash>`）
+
+**为什么单列「第一片」而不是勾掉 P0-8**：本仓规矩是**残留「后续接」= 未完成**。
+本笔交付的是**引擎 + 判据**（硬骨头），用户能用到的两个面（自动打点、CLI/页面入口）**没落** ⇒ **本条不勾**，
+缺口与触发条件写在 `spec/workspace-rewind.md`「本片范围」节。
+
+**做了什么**：`workspace/snapshot.ts`——影子 git 三函数 + 三条硬约束。
+
+**三条硬约束（都进判据，都做过变异）**：
+1. **不污染用户的 `.git`**：所有调用带 `--git-dir=<影子> --work-tree=<workspace>`；判据在**真 git 仓库**上
+   比对 `log` / `rev-parse --all` / `status --porcelain -uno`，并带**阳性对照**（我那次改动 git 确实看得见，
+   否则「没变」可能是假象）。影子仓库落在 `.daluo/snapshots/`（与 sessions 同族——`.daluo/` 在用户仓库里
+   本就是未跟踪目录，**不是本笔新引入的污染**）。
+2. **永不抛**：git 缺失（`PATH` 注入）/超时/非仓库/锁冲突 → `ok:false + reason`。
+   **并且是结构性质**：`execFile` 回调体整体兜住——理由见下（M-C 发现的挂住）。
+3. **如实记账**：超 2 MB 的文件被**排除并列出**（`skipped: {path, reason}`）；静默不记＝用户以为能回滚，其实回不去。
+
+**四个设计点**：**自包含防护**（pathspec 恒带 `:(exclude).daluo`，否则影子仓库把自己也纳进快照、每打一次翻一倍）·
+**体积上限用 `:(exclude)<path>`**（不是先入 index 再撤，避免大文件进对象库）· **`git init` 幂等**（省一趟
+rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（`-c user.name/email/gpgsign/hooksPath`，不读用户 config）。
+另：`listCheckpoints` 不 mkdir（读一眼不该把目录建出来）；无变更**不造空 commit**（`unchanged: true`）；
+选择性 restore 只回指定路径；`ls-files --exclude-standard` 尊重用户 `.gitignore`。
+
+**不落事件日志**：影子仓库是**工作区产物**，不是会话领域态（它记录磁盘当时的样子，**不能从事件日志推出**）
+⇒ 不新增 `SessionEvent`、不进 fold；引擎经**内部出口**（`@daluo/core/internal`）暴露，不进策展 SDK 契约。
+
+**判据（+9 条）+ 变异（「规则必红过」）**：★整树 restore / ★选择性 restore 不连带 / **★不污染用户 .git** /
+★自包含防护 / ★超限如实列出 / **★永不抛** / 无变更不造空 commit / list 新→旧 / `paths` 限定。
+**M-A**（去掉 `.daluo` 排除）⇒ **4 红**；**M-B**（去掉体积上限）⇒ **1 红**；**M-C**（`runGit` 失败即抛）⇒ **2 红**，
+但红法是**挂住 30s 超时**（`new Promise` 执行体抛 ⇒ 永不 settle）——**据此加了回调体兜底**。
+**如实记**：兜底之后 M-C 已不能把这个实现弄红（结构性免疫）；那条变异的价值是**发现了「挂住比抛更糟」**，不是持续守门。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2952 passed / 7 skipped**，较本笔前 +9、测试文件 250→251）。

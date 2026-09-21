@@ -1,0 +1,64 @@
+# 文件态快照 / rewind（影子 git）
+
+> 状态：**第一片已落**（引擎 + 判据；`P0-8` 在 `TODO.md` **未勾**——见「本片范围」）。
+> 参考实读：sirius `packages/sirius/src/snapshot/index.ts:60`（独立 `--git-dir` 影子仓库、git 调用永不抛、
+> per-key 串行、`\0` 分隔喂 stdin）+ `session/revert.ts`（消息级 revert）；opencode
+> `packages/core/src/snapshot.ts:97-140,175-190`（体积上限、选择性 restore、`snapshot:false` 可关）。
+
+## Problem Statement
+
+daluo 有「对话时间线」（事件日志可重放、可续跑），**没有「文件时间线」**：agent 改坏了文件，
+只能人肉 git（或凭记忆重写）。上游的共识做法是**影子仓库**——用一份**独立 `--git-dir`** 的 git
+仓库记录工作区快照，既能回退，又**不碰用户的 `.git`**。
+
+## 三条硬约束（都进判据）
+
+1. **不污染用户的 `.git`**：所有 git 调用都带 `--git-dir=<影子> --work-tree=<workspace>`，
+   用户仓库的 `log` / `refs` / `index` / `status` **逐字节不变**（判据里在真 git 仓库上验）。
+2. **永不抛**：git 缺失、不是仓库、超时、锁冲突……一律 `ok:false + reason`。
+   **快照不能成为会话的新故障点**（与「摘要失败回落规则摘要」「重注失败不影响压缩」同一纪律）。
+   为让这条是**结构性质**而非「每行都写对」，`execFile` 回调体整体兜住——**回调里一旦抛出，
+   promise 永不 settle ⇒ 调用方挂住**（比抛更糟；本笔变异 M-C 实测挂到 30s 超时才发现）。
+3. **如实记账**：超上限被跳过的文件**必须列出来**（`skipped: {path, reason}[]`）。
+   静默不记 = 用户以为能回滚，其实回不去。
+
+## 决策
+
+- **位置**：影子仓库 `<workspace>/.daluo/snapshots/shadow.git`（与 `sessions/`、`tool-results/` 同族；
+  路径助手 `shadowGitDirOf` 与它们同住 `session/project-paths.ts`）。用户仓库里 `.daluo/` 是**未跟踪目录**
+  ——这与既有 sessions 目录同性质，**不是本笔新引入的污染**。
+- **自包含防护**：`git add` 的 pathspec 恒带 `:(exclude).daluo`。不排它，影子仓库会**把自己也纳进快照**
+  ——每打一次翻一倍，无限膨胀（变异 M-A 实测：不排会连带 3 条判据一起红）。
+- **体积上限**：单文件 > `SNAPSHOT_MAX_FILE_BYTES`（2 MB，对齐 opencode 未跟踪文件那档）→ **排除 + 记账**。
+  排除用 pathspec 的 `:(exclude)<path>`，**不是**先入 index 再撤（避免大文件进对象库）。
+- **`git init` 幂等**：不做「先 rev-parse 探存在」那一趟（省一次 git 往返，也免掉路径含空格时的拆词坑）。
+- **身份与环境隔离**：`-c user.name=daluo -c user.email=daluo@localhost -c commit.gpgsign=false
+  -c core.hooksPath=/dev/null`——不读用户 config，也不因缺 `user.name` 而失败。
+- **无变更不造空 commit**：返回 `unchanged: true`（如实的状态，不是失败），快照列表长度不变。
+- **选择性 restore**：`restoreCheckpoint({ path })` 只回那一个路径（opencode 那档），其余改动保留。
+- **尊重用户 `.gitignore`**：`ls-files --exclude-standard`——被 git 忽略的文件不进快照（与用户直觉一致）。
+- **不落事件日志**：影子仓库是**工作区产物**，不是会话领域态（它记录的是磁盘当时的样子，**不能从事件日志推出**）。
+  故不新增 `SessionEvent`、不进 fold；引擎经**内部出口**（`@daluo/core/internal`）暴露，不进策展 SDK 契约。
+
+## 本片范围（已落 / 未落）
+
+**已落（本片）**：引擎——`createCheckpoint` / `listCheckpoints` / `restoreCheckpoint` + 三条硬约束 +
+自包含防护 + 体积上限 + 选择性 restore；判据 9 条；变异 3 条。
+
+**未落（下一片，`TODO.md` 的 `P0-8` 因此未勾）**：
+- **自动打点**：`write_file`/`edit`/`multiedit` 成功后自动 checkpoint（接线在**后置决策点**——与
+  `afterEditDiag` 同一接缝，`plugin/builtins.ts` 的 entry 形态）。
+- **用户入口**：CLI（`rewind` 列表 / 选择性回退）与页面（轨迹里显示「这轮改了哪些文件、可回退」）。
+- **触发条件**：无——这两片是本条的**必要部分**，不是可选项；只是体量上分两次落。
+
+## Testing Decisions
+
+- 判据在 `core/test/workspace/snapshot.test.ts`（9 条），全部用**真 git + 真临时目录**：
+  ★整树 restore 回内容 / ★选择性 restore 不连带 / **★不污染用户 .git**（在真仓库上比对
+  `log`、`rev-parse --all`、`status --porcelain -uno`，并带阳性对照「我那次改动 git 确实看得见」）/
+  ★自包含防护（`ls-tree` 里没有 `.daluo`）/ ★超限跳过且如实列出 / **★永不抛**（`PATH` 注入模拟无 git）/
+  无变更不造空 commit / list 新→旧带 label 与时间 + 未建仓库 `ok:false` / `paths` 限定只快照指定路径。
+- **变异（「规则必红过」）**：**M-A** 去掉 `:(exclude).daluo` ⇒ **4 红**（影子仓库把自己吞了）；
+  **M-B** 去掉体积上限 ⇒ **1 红**；**M-C** `runGit` 失败即抛 ⇒ **2 红**，但红法是**挂住 30s 超时**
+  （promise 永不 settle）——据此加了回调体兜底，让「永不抛」成为结构性质。**如实记**：兜底之后
+  M-C 不再能把这个实现弄红（它已被结构性免疫），这条变异的价值是**发现了挂住**，不是持续守门。

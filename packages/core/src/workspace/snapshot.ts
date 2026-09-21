@@ -1,0 +1,233 @@
+/**
+ * 文件态快照 / rewind——**影子 git**（`spec/workspace-rewind.md`；P0-8 第一片）。
+ *
+ * **为什么需要它**：daluo 有「对话时间线」，**没有「文件时间线」**——agent 改坏了文件，只能人肉 git
+ * （或自己记得内容）。参考实现：sirius `packages/sirius/src/snapshot/index.ts:60`（独立 `--git-dir`
+ * 影子仓库、**git 调用永不抛**、per-key 串行）与 opencode `packages/core/src/snapshot.ts:97-140,175-190`
+ * （**体积上限**、选择性 restore）。
+ *
+ * **三条硬约束**（都进判据）：
+ * ①**不污染用户的 `.git`**：影子仓库用独立 `--git-dir`，用户 `git status` / `git log` 逐字节不变；
+ * ②**永不抛**：git 缺失、不是仓库、超时、仓库锁……一律返回 `ok:false + reason`，**快照不能成为会话新故障点**
+ *   （与「摘要失败回落规则摘要」同一纪律）；
+ * ③**如实记账**：超上限被跳过的文件要**列出来**（静默不记 = 用户以为能回滚，其实回不去）。
+ *
+ * **本片不做的**（下一片，见 TODO）：自动打点（改文件后自动 checkpoint 的决策点接线）与 CLI 用户入口。
+ * 本片交付的是**引擎 + 可复算的判据**；`P0-8` 在 TODO 里**未勾**。
+ */
+import { execFile } from 'node:child_process'
+import { mkdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { shadowGitDirOf } from '../session/project-paths.ts'
+
+/** 单文件上限：超过就不快照（对齐 opencode 的 2MB 未跟踪文件跳过）。 */
+export const SNAPSHOT_MAX_FILE_BYTES = 2 * 1024 * 1024
+/** git 调用超时（影子仓库是本地操作，超时即异常——按「永不抛」退化成 ok:false）。 */
+export const SNAPSHOT_GIT_TIMEOUT_MS = 20_000
+
+export interface CheckpointResult {
+  ok: boolean
+  /** 新快照的 commit（ok 且**真有变更**时才有）。 */
+  checkpoint?: string
+  /** 本次纳入快照的文件数。 */
+  files?: number
+  /** 被跳过的文件 + 原因（**如实记账**，绝不静默）。 */
+  skipped?: { path: string; reason: string }[]
+  /** ok:false 时的原因（永不 throw 的代价：原因走这里）。 */
+  reason?: string
+  /** 无变更 ⇒ 没造 commit（不是失败，是一个如实的状态）。 */
+  unchanged?: boolean
+}
+
+export interface CheckpointInfo {
+  hash: string
+  ts: string
+  label: string
+}
+
+export interface RestoreResult {
+  ok: boolean
+  /** 被恢复的路径（选择性 restore 时是那一个；整树时是 `.`）。 */
+  restored?: string
+  reason?: string
+}
+
+interface GitOutcome {
+  ok: boolean
+  stdout: string
+  stderr: string
+}
+
+/**
+ * 跑一次 git。**永不抛**（`execFile` 的 reject 也吃成 `ok:false`）。
+ * `env` 可注入（判据用它模拟「环境里没有 git」）。所有调用都带 `--git-dir/--work-tree`，
+ * **绝不**落到用户仓库的 `.git`（约束①）。
+ */
+async function runGit(args: readonly string[], opts: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<GitOutcome> {
+  return new Promise<GitOutcome>((resolve) => {
+    execFile(
+      'git',
+      [...args],
+      { cwd: opts.cwd, timeout: SNAPSHOT_GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, ...(opts.env ? { env: opts.env } : {}) },
+      (error, stdout, stderr) => {
+        // 回调体整体兜住：**这里一旦抛出，promise 永不 settle ⇒ 调用方挂住**（比抛更糟——本笔的
+        // 变异 M-C 实测过：挂到 30s 超时才被发现）。「永不抛」要成为**结构性质**，不靠每行都写对。
+        try {
+          resolve({
+            ok: error === null,
+            stdout: String(stdout ?? ''),
+            stderr: String(stderr ?? '') || (error === null ? '' : error.message),
+          })
+        } catch (unexpected) {
+          resolve({ ok: false, stdout: '', stderr: `git 调用异常：${unexpected instanceof Error ? unexpected.message : String(unexpected)}` })
+        }
+      },
+    )
+  })
+}
+
+/** 影子仓库的公共前缀（所有 git 调用都走它，防某处漏加而落到用户 `.git`）。 */
+function shadowArgs(cwd: string, rest: readonly string[]): string[] {
+  return [
+    `--git-dir=${shadowGitDirOf(cwd)}`,
+    `--work-tree=${cwd}`,
+    // 身份与环境隔离：不读用户 git config 的 hook/签名，也不因缺 user.name 而失败
+    '-c', 'user.name=daluo',
+    '-c', 'user.email=daluo@localhost',
+    '-c', 'commit.gpgsign=false',
+    '-c', 'core.hooksPath=/dev/null',
+    ...rest,
+  ]
+}
+
+/** 懒建影子仓库。`git init` **幂等**（已存在时只打印 Reinitialized），故不必先探——少一次 git 往返。 */
+async function ensureShadowRepo(cwd: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
+  try {
+    await mkdir(shadowGitDirOf(cwd), { recursive: true })
+  } catch (error) {
+    return `无法创建影子仓库目录：${error instanceof Error ? error.message : String(error)}`
+  }
+  const init = await runGit([`--git-dir=${shadowGitDirOf(cwd)}`, 'init', '--quiet'], { cwd, ...(env ? { env } : {}) })
+  return init.ok ? undefined : `git init 失败：${init.stderr.trim()}`
+}
+
+/**
+ * 打一个快照（`git add -A` 后 commit；**无变更不造空 commit**）。
+ *
+ * `paths` 给了就只快照这些路径（自动打点时用「本次改过的文件」）；不给则全树。
+ * 超 `SNAPSHOT_MAX_FILE_BYTES` 的文件被**排除并如实列出**——排除用 pathspec 的 `:(exclude)`，
+ * 所以它不会先入 index 再撤（避免把大文件塞进对象库）。
+ */
+export async function createCheckpoint(input: {
+  cwd: string
+  label: string
+  paths?: readonly string[]
+  /** 注入环境（判据用；不给走进程 env）。 */
+  env?: NodeJS.ProcessEnv
+  /** 体积上限（缺省 `SNAPSHOT_MAX_FILE_BYTES`）。 */
+  maxFileBytes?: number
+}): Promise<CheckpointResult> {
+  const { cwd, label } = input
+  const env = input.env
+  const cap = input.maxFileBytes ?? SNAPSHOT_MAX_FILE_BYTES
+
+  const repoProblem = await ensureShadowRepo(cwd, env)
+  if (repoProblem !== undefined) return { ok: false, reason: repoProblem }
+
+  const skipped: { path: string; reason: string }[] = []
+  // 先看这一批候选文件的大小（`ls-files -o -m` 拿未跟踪 + 已改；`--exclude-standard` 尊重用户 .gitignore）
+  const scope = input.paths === undefined || input.paths.length === 0 ? ['.'] : [...input.paths]
+  const listed = await runGit(
+    shadowArgs(cwd, ['ls-files', '-o', '-m', '-z', '--exclude-standard', '--', ...scope, ':(exclude).daluo']),
+    { cwd, ...(env ? { env } : {}) },
+  )
+  if (!listed.ok) return { ok: false, reason: `遍历文件失败：${listed.stderr.trim()}` }
+  const candidates = listed.stdout.split('\0').filter((p) => p !== '')
+
+  const oversize: string[] = []
+  for (const path of candidates) {
+    const size = await fileSizeBytes(join(cwd, path))
+    if (size !== undefined && size > cap) {
+      oversize.push(path)
+      skipped.push({ path, reason: `${(size / 1024 / 1024).toFixed(1)} MB 超过上限 ${(cap / 1024 / 1024).toFixed(1)} MB` })
+    }
+  }
+
+  // 排除项写进 pathspec（大文件 + `.daluo/` 自身——否则影子仓库会把自己也纳进去，无限膨胀）
+  const excludes = [...oversize.map((p) => `:(exclude)${p}`), ':(exclude).daluo']
+  const add = await runGit(shadowArgs(cwd, ['add', '-A', '--', ...scope, ...excludes]), { cwd, ...(env ? { env } : {}) })
+  if (!add.ok) return { ok: false, reason: `git add 失败：${add.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
+
+  const staged = await runGit(shadowArgs(cwd, ['diff', '--cached', '--name-only', '-z']), { cwd, ...(env ? { env } : {}) })
+  if (!staged.ok) return { ok: false, reason: `git diff 失败：${staged.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
+  const stagedFiles = staged.stdout.split('\0').filter((p) => p !== '')
+  if (stagedFiles.length === 0) {
+    return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }
+  }
+
+  const commit = await runGit(shadowArgs(cwd, ['commit', '--quiet', '-m', label]), { cwd, ...(env ? { env } : {}) })
+  if (!commit.ok) return { ok: false, reason: `git commit 失败：${commit.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
+  const hash = await runGit(shadowArgs(cwd, ['rev-parse', 'HEAD']), { cwd, ...(env ? { env } : {}) })
+  return {
+    ok: true,
+    ...(hash.ok ? { checkpoint: hash.stdout.trim() } : {}),
+    files: stagedFiles.length,
+    ...(skipped.length ? { skipped } : {}),
+  }
+}
+
+/** 文件字节数（拿不到 = undefined，交给调用方按「不跳过」处理）。 */
+async function fileSizeBytes(path: string): Promise<number | undefined> {
+  try {
+    return (await stat(path)).size
+  } catch {
+    return undefined
+  }
+}
+
+/** 列快照（新 → 旧）。仓库不存在/不可用 → `ok:false`（**不抛**）。 */
+export async function listCheckpoints(input: {
+  cwd: string
+  limit?: number
+  env?: NodeJS.ProcessEnv
+}): Promise<{ ok: boolean; checkpoints: CheckpointInfo[]; reason?: string }> {
+  const { cwd, env } = input
+  const limit = input.limit ?? 50
+  const log = await runGit(
+    shadowArgs(cwd, ['log', `-n${limit}`, '--format=%H%x09%cI%x09%s']),
+    { cwd, ...(env ? { env } : {}) },
+  )
+  if (!log.ok) return { ok: false, checkpoints: [], reason: log.stderr.trim() || '无快照或 git 不可用' }
+  const checkpoints = log.stdout
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .map((line) => {
+      const [hash = '', ts = '', ...rest] = line.split('\t')
+      return { hash, ts, label: rest.join('\t') }
+    })
+  return { ok: true, checkpoints }
+}
+
+/**
+ * 回到某个快照：`path` 给了就**只恢复那一个路径**（opencode 的选择性 restore），否则整树。
+ * **永不抛**；git 失败 → `ok:false + reason`。
+ */
+export async function restoreCheckpoint(input: {
+  cwd: string
+  /** 快照 commit（`listCheckpoints` 给的 hash）。 */
+  checkpoint: string
+  /** 只恢复这个相对路径（缺省整树）。 */
+  path?: string
+  env?: NodeJS.ProcessEnv
+}): Promise<RestoreResult> {
+  const { cwd, checkpoint, env } = input
+  const target = input.path === undefined || input.path === '' ? '.' : input.path
+  const out = await runGit(
+    shadowArgs(cwd, ['checkout', checkpoint, '--', target]),
+    { cwd, ...(env ? { env } : {}) },
+  )
+  return out.ok
+    ? { ok: true, restored: target }
+    : { ok: false, reason: `恢复失败：${out.stderr.trim()}` }
+}
