@@ -294,7 +294,9 @@ export async function executeCall(
   return finish(
     output,
     outcome.kind === 'success' ? outcome.images : undefined,
-    outcome.kind === 'success' ? outcome.exitSemantics : undefined,
+    // 后置钩子**拦成 error** 时语义一并丢掉（spec/session-event.md 的「存在即否定」）：
+    // `{error}` + exitSemantics 是自相矛盾的组合，会让判定器要读两份互相打架的事实。
+    outcome.kind === 'success' && post.kind !== 'block' ? outcome.exitSemantics : undefined,
   )
 }
 

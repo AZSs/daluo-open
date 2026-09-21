@@ -126,8 +126,25 @@ describe('interpretNonZeroExit（非零退出码的语义判定）', () => {
     expect(interpretNonZeroExit('grep x f && npm test', 1).class).toBe('failure')
   })
 
-  it('末段是表内命令即成立（即便前面有别的命令）', () => {
-    expect(interpretNonZeroExit('npm run build && diff a b', 1).class).toBe('negative')
+  it('★ 末段被 `&&` 短路时**不判否定**：`false && grep -q zzz f` 的 1 是**左边那条失败**', () => {
+    // 真跑可复现：`npm run build && grep -q x f` 里 build 失败 ⇒ grep 根本没跑，$?=1。
+    // 若按末段判成「无匹配，不是失败」，等于把**真失败**包装成否定答案（对模型说反话）。
+    expect(interpretNonZeroExit('false && grep -q zzz /etc/hosts', 1).class).toBe('failure')
+    expect(interpretNonZeroExit('npm run build && grep -q x f', 1).class).toBe('failure')
+    // `||` 不歧义：左边失败右边才跑 ⇒ 末段的码有效；左边成功则整体为 0（不会走到这里）
+    expect(interpretNonZeroExit('npm test || grep -q zzz f', 1).class).toBe('negative')
+    // `;` 不歧义：无条件顺序执行，末段就是最后跑的
+    expect(interpretNonZeroExit('npm test; grep -q zzz f', 1).class).toBe('negative')
+  })
+
+  it('`[[ … ]]` 与 `[ … ]` / `test` 同语义（bash 扩展，模型常用）', () => {
+    expect(interpretNonZeroExit('[[ -f /nope ]]', 1).label).toContain('条件为假')
+    expect(interpretNonZeroExit('[[ -f /nope ]]', 1).class).toBe(interpretNonZeroExit('[ -f /nope ]', 1).class)
+  })
+
+  it('末段是表内命令即成立——**但仅当连接符不歧义**（`;`/`|`/`||` 可以，`&&` 不行，见下条）', () => {
+    expect(interpretNonZeroExit('npm run build; diff a b', 1).class).toBe('negative')
+    expect(interpretNonZeroExit('cat a | diff - b', 1).class).toBe('negative')
   })
 
   it('失败判定带 label=undefined（不编造理由）', () => {

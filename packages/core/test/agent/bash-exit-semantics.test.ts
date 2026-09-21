@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { bashTool } from '../../src/agent/tools/bash.ts'
+import { interpretNonZeroExit } from '../../src/agent/command-semantics.ts'
 
 /**
  * bash 的退出码语义（spec/tools.md 演进「退出码不是布尔」，G2-20）：真跑真命令，
@@ -83,6 +84,23 @@ describe('bash 退出码语义（G2-20）', () => {
     const out = await bashTool.run({ command: 'exit 1' })
     expect(out.kind).toBe('error')
     if (out.kind === 'error') expect(out.message).toContain('exit code: 1')
+  })
+
+  it('★ `false && grep …`（短路）→ 真跑时也**不**判否定（对模型不可以说反话）', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'f.txt'), 'alpha\n')
+    const out = await bashTool.run({ command: 'false && grep -n zzz f.txt', cwd: dir })
+    expect(out.kind).toBe('error')
+  })
+
+  it('★ 工具描述里点名的程序必须在语义表内（描述是模型可见面，说假话与漏判同样有害）', async () => {
+    const 描述 = bashTool.description
+    const 点名 = [...描述.matchAll(/`?(grep|egrep|fgrep|rg|find|diff|test|\[\[?|git grep)`?/g)].map((m) => m[1]!)
+    expect(点名.length, '描述里应当至少点名一个程序（否则本判据是空集上的真命题）').toBeGreaterThan(0)
+    for (const 程序 of new Set(点名)) {
+      // 「别当故障重试」这句话只对**表内**成立的程序说。find 的 1 是歧义码、不在表内 ⇒ 描述里不许出现它。
+      expect(interpretNonZeroExit(`${程序} x`, 1).class, `描述点名了 ${程序}，但它不在语义表里`).toBe('negative')
+    }
   })
 
   it('超时被杀仍是 error（killed 优先于语义表——超时不是「否定答案」）', async () => {

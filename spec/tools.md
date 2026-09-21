@@ -105,7 +105,9 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 - **发版决策记录**：工具与核心强耦合期同 core 同版；拆独立 `@daluo/tools` 推迟到 Tool 接口稳定、确有独立消费方时。
 - **参数校验收敛（已落地）**：tool-loop 接入后已收敛——删三工具 run 内 typeof 缺参校验，dispatch 层（tool-dispatch）执行前用 `tool-schema.ts` 的 `parametersToZod` 从 tool.parameters（唯一来源，喂 LLM + 校验同源）生成 zod 校验器，缺参/错型 → error result「参数校验失败」回 LLM。`parametersToZod` 支持数值约束（JSON schema minimum/maximum，如 bash timeoutMs minimum:100 会 enforce，自审补）。工具 run 假设 input 已校验。Tool 接口不增 schema 字段（无 tools.md 双写）。
 - **退出码不是布尔（演进 2026-09-21，G2-20）**：`grep`/`egrep`/`fgrep`/`rg`/`git grep` 的 1 = **无匹配**、
-  `diff`/`git diff` 的 1 = **有差异**、`test`/`[` 的 1 = **条件为假**——这些是「答案是否定」，不是故障。
+  `diff`/`git diff` 的 1 = **有差异**、`test`/`[`/`[[`（bash 扩展）的 1 = **条件为假**——这些是「答案是否定」，
+  不是故障。**工具 description 里点名的程序必须都在表内**（描述是模型可见面，说假话与漏判同样有害）——
+  有判据直接扫描述文本对照表。
   新的 `agent/command-semantics.ts` 持有这张表 + 判定 `interpretNonZeroExit(command, code)`；
   bash 命中否定时返回 **`kind:'success'`**：正文是**人话文本**（stdout/stderr + 一行
   `[exit 1：无匹配（grep 退出码 1：…）]`），语义另走**事件级** `tool/result.exitSemantics = {code, label}`
@@ -115,8 +117,11 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
   **`find` 有意不在表里**：它的 1 是**歧义码**（「部分目录不可访问」与「`-exec … +` 子命令失败」共用；
   实测 `find . -exec false {} +` → `$?=1`）——对模型断言「不是失败」会是假话，对验证门还会放过
   `find … -exec npm test {} +` 这类真失败。歧义码的代价（顶多重试一次）远小于把真失败说成「不是失败」。
-  **保守边界**：①只看**末段**程序（管道/与或链的退出码由末段决定）——`grep x f && npm test` 这类
-  短路链**不认**（「grep 命中后 npm test 真失败」与「grep 没命中而短路」在退出码上不可分 ⇒ 宁可仍算失败）；
+  **保守边界**：①只看**末段**程序，且**末段被 `&&` 短路时不判否定**——`A && B` 里 A 失败则 B 根本不跑，
+  `$?` 是 A 的，于是「`npm run build && grep -q x f` 的 1」可能来自 build 真失败；按末段说成「无匹配、
+  不是失败」＝对模型说反话（真跑：`false && grep -q zzz /etc/hosts` → `$?=1`）。
+  反向同样不认：`grep x f && npm test` 的 1 可能是测试真失败。**`;` 与 `||` 不歧义**（无条件顺序执行 /
+  左边成功则整体为 0），照常判定；
   ②**末段成功 ≠ 整条管道成功**（`npx vitest run | tail -5` 失败也返回 0，会被当验证证据）——这是已知盲区，
   要治得上 `set -o pipefail`，本版不治、如实记在这里；③程序名走**透明 wrapper 剥离**
   （`env`/`command`/`nice`/`nohup`/`time`/`timeout`/`stdbuf`/`ionice` + `git` 全局选项如 `--no-pager`/`-C`），

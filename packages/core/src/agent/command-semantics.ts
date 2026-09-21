@@ -84,10 +84,59 @@ const NEGATIVE_EXITS: ReadonlyMap<string, Readonly<Record<number, string>>> = ne
   ['git diff', { 1: differsLabel('git diff') }],
   ['test', { 1: conditionLabel('test') }],
   ['[', { 1: conditionLabel('[') }],
+  // bash 扩展：`[[ … ]]` 与 `[ … ]`/`test` 同语义（模型写 `[[ -f dist/x ]]` 很常见，
+  // 漏登记就等于对它说「这是故障」；zsh 也认这个写法）
+  ['[[', { 1: conditionLabel('[[ … ]]') }],
 ])
 
 /** 段分隔符（`&&`/`||` 会连续出现两次，空段自然被丢掉）。 */
 const SEPARATORS = new Set(['|', '&', ';', '\n'])
+
+/** 一段命令 + **它前面的分隔符串**（短路歧义判定要用，见 `interpretNonZeroExit`）。 */
+interface Segment {
+  text: string
+  sep: string
+}
+
+/** 按未加引号的分隔符切段；空段丢掉（其分隔符并入下一段，如 `a;;b` 的 `;;`）。 */
+function splitSegments(command: string): Segment[] {
+  const out: Segment[] = []
+  let cur = ''
+  let sep = ''
+  let quote: string | undefined
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i]!
+    if (quote !== undefined) {
+      cur += c
+      if (c === quote) quote = undefined
+      continue
+    }
+    if (c === '\\') {
+      // 转义串下一个字符（`\;` 不是分隔符）——不在引号里的反斜杠照 bash 语义吃掉下一个字符
+      cur += c
+      i += 1
+      if (i < command.length) cur += command[i]!
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      cur += c
+      continue
+    }
+    if (SEPARATORS.has(c)) {
+      if (cur.trim() !== '') {
+        out.push({ text: cur, sep })
+        cur = ''
+        sep = ''
+      }
+      sep += c
+      continue
+    }
+    cur += c
+  }
+  if (cur.trim() !== '') out.push({ text: cur, sep })
+  return out
+}
 
 /**
  * **透明 wrapper**：只是转发子进程的退出码，剥掉后才能看到真程序。
@@ -126,6 +175,12 @@ function gitSubcommand(tokens: readonly string[], start: number): string | undef
   return undefined
 }
 
+/** 末段的 tokens（与短路判定共用同一份切段：两处各写一份必然漂移）。 */
+function lastSegmentTokens(command: string): string[] {
+  const segments = splitSegments(command)
+  return (segments[segments.length - 1]?.text ?? '').trim().split(/\s+/).filter(Boolean)
+}
+
 /**
  * 命令行**末段**的程序名（启发式，别拿它做安全判断）。
  *
@@ -135,38 +190,7 @@ function gitSubcommand(tokens: readonly string[], start: number): string | undef
  * 空串（调用方按失败处理）。
  */
 export function lastSegmentProgram(command: string): string {
-  const segments: string[] = []
-  let cur = ''
-  let quote: string | undefined
-  for (let i = 0; i < command.length; i += 1) {
-    const c = command[i]!
-    if (quote !== undefined) {
-      cur += c
-      if (c === quote) quote = undefined
-      continue
-    }
-    if (c === '\\') {
-      // 转义串下一个字符（`\;` 不是分隔符）——不在引号里的反斜杠照 bash 语义吃掉下一个字符
-      cur += c
-      i += 1
-      if (i < command.length) cur += command[i]!
-      continue
-    }
-    if (c === "'" || c === '"') {
-      quote = c
-      cur += c
-      continue
-    }
-    if (SEPARATORS.has(c)) {
-      segments.push(cur)
-      cur = ''
-      continue
-    }
-    cur += c
-  }
-  segments.push(cur)
-
-  const tokens = (segments[segments.length - 1] ?? '').trim().split(/\s+/).filter(Boolean)
+  const tokens = lastSegmentTokens(command)
   // 前置变量赋值与纯外壳噪音（`(` / `` ` `` / `$(`）都不是程序
   let i = 0
   while (i < tokens.length && (isAssignment(tokens[i]!) || bareProgram(tokens[i]!) === '')) i += 1
@@ -191,6 +215,12 @@ export function lastSegmentProgram(command: string): string {
 export function interpretNonZeroExit(command: string, exitCode: number): ExitVerdict {
   const program = lastSegmentProgram(command)
   if (program === '') return { class: 'failure' }
+  // **末段被 `&&` 短路时不判否定**：`A && B` 里 A 失败则 B 根本不跑，`$?` 是 **A 的**——
+  // 于是「`npm run build && grep -q x f` 的 1」可能来自 build 真失败，却被按末段 grep 说成
+  // 「无匹配、不是失败」＝对模型说反话（真跑：`false && grep -q zzz /etc/hosts` → `$?=1`）。
+  // `||` 与 `;` 不歧义：前者左边成功则整体 0，后者无条件顺序执行、末段就是最后跑的那个。
+  const segments = splitSegments(command)
+  if (segments[segments.length - 1]?.sep.startsWith('&&') === true) return { class: 'failure' }
   const label = NEGATIVE_EXITS.get(program)?.[exitCode]
   return label === undefined ? { class: 'failure' } : { class: 'negative', label }
 }

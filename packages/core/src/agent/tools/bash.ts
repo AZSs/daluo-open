@@ -41,7 +41,11 @@ export const bashTool: Tool = {
   present: (input) => ({ title: `运行命令：${String(input.command ?? '').split('\n')[0]!.slice(0, 80)}`, kind: 'shell' }),
   description:
     '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。'
-    + '非零退出码不都是失败：grep/rg/find/diff/test 的 1 是「无匹配 / 有差异 / 条件为假」，这类结果带 exitCode+label 语义标签，别当故障重试。',
+    // **点名的程序必须在语义表内**（判据：`bash-exit-semantics.test.ts` 的「描述一致性」那条）——
+    // 描述是模型可见面，说假话与漏判同样有害（曾经这里写着 find，而 find 的 1 是歧义码、已被移出表）。
+    + '非零退出码不都是失败：grep/egrep/fgrep/rg/`git grep` 的 1 = 无匹配、diff（含 `git diff`）的 1 = 有差异、'
+    + 'test/`[`/`[[` 的 1 = 条件为假——这类结果里会带一行 `[exit N：…]` 标签，照它判断，别当故障重试。'
+    + '（`&&` 链上末段被短路时不算否定：那时非零码可能来自前一条命令。）',
   parameters: {
     type: 'object',
     properties: {
@@ -98,7 +102,7 @@ export const bashTool: Tool = {
       return { kind: 'success', output: (renderOutput(stdout, stderr) || '(无输出)') + sandboxNotes() }
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean }
-      // 退出码不是布尔（spec/tools.md 演进「退出码不是布尔」，G2-20）：grep/rg/find/diff/test/[ 的 1
+      // 退出码不是布尔（spec/tools.md 演进「退出码不是布尔」，G2-20）：grep/rg/diff/test/[ 的 1
       // 是「答案是否定」而非故障。**killed 优先**——超时/被杀的命令即便退出码落在语义表里也不是「否定答案」。
       // `typeof command === 'string'` 守卫：直调 run 的路径（测试/嵌入方）可能没给 command，
       // 而 catch 支里再抛一次就等于「失败路径崩了」——工具错误必须是**结果**。
