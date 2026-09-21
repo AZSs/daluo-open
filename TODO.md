@@ -5010,7 +5010,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G1-01 前缀缓存四约束：系统提示与工具定义会话初冻结、动态上下文只追加、压缩保留缓存锚点、历史不修改不重排** —— 现状：有（浅）D§12：摘要复用暖前缀实测 67%，但无锚点/断点层；来源：A§1.3、A§15#3；B 主张1；E§1.2(prompt/ cache/)；C§1.1；H#20、4
 - [ ] **G1-02 缓存编辑式删除旧 tool_result（API 层 cache_edits，不改本地消息）** —— 现状：无 G§2#1；来源：G#1、G§3#7、1
 - [ ] **G1-03 显式缓存断点策略 + 断点数量论证（只放一个 message 级标记及其 KV 理由）** —— 现状：无；来源：G#2、G#2(opencode cache-policy:13-40)、2
-- [x] **G1-04 缓存断裂归因：逐字段 hash diff 并落盘复盘** —— ✅ **已落（2026-09-21，`<hash-g104>`）**：`agent/cache-break.ts`（逐字段指纹 + 归因 diff + 进程内基线表）+ `prompt/cache-break` 事件（`ignorable`，带 `prevSystemSeq` 复盘指针）+ `daluo usage` 一行出口；判据 +16、变异 4（退出码均 1）。见 `spec/llm-transport.md` 与 `spec/session-event.md` 的演进节、本文件末「G1-04 落地」；来源：G#3、G§3#9、1
+- [x] **G1-04 缓存断裂归因：逐字段 hash diff 并落盘复盘** —— ✅ **已落（2026-09-21，`81fd637`）**：`agent/cache-break.ts`（逐字段指纹 + 归因 diff + 进程内基线表）+ `prompt/cache-break` 事件（`ignorable`，带 `prevSystemSeq` 复盘指针）+ `daluo usage` 一行出口；判据 +16、变异 4（退出码均 1）。见 `spec/llm-transport.md` 与 `spec/session-event.md` 的演进节、本文件末「G1-04 落地」；来源：G#3、G§3#9、1
 - [ ] **G1-05 缓存失效清单（切模型/改 effort/开 fast/deny 工具/压缩/累积图片/升级）** —— 现状：不确定；来源：C§1.1、C§1.10#2、C§11.1、1
 - [ ] **G1-06 双 TTL 桶（主对话 vs 其它请求）+ 可配 + 环境变量覆盖** —— 现状：无；来源：C§1.1、C§11.1、1
 - [ ] **G1-07 缓存保活 ping（每 5 分钟维持 5 分钟 TTL）** —— 现状：无；来源：C§8.1、C§8.10#3、C§11.1、1
@@ -6305,7 +6305,7 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 （G1-33）与多策略压缩阶梯（G1-34）仍在清单里——它们才是这道闸的主要受益者（阶梯里那些
 「只回收几百 token」的策略）本仓尚未实现，故本闸今天拦到的主要是「小历史折叠」与「摘要过大」两类。
 
-## G1-04 落地：缓存断裂归因（2026-09-21，`<hash-g104>`）
+## G1-04 落地：缓存断裂归因（2026-09-21，`81fd637`）
 
 **做了什么**：①`packages/core/src/agent/cache-break.ts`——`fingerprintPrompt`（逐字段指纹：
 `systemHash`/`toolsHash`/`toolNames`/**每工具 schema 指纹**/`model`/`messageCount`）+
