@@ -53,7 +53,11 @@ import {
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
-import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs, removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived } from '@daluo/core/internal'
+import {
+  LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs,
+  removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived,
+  loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
+} from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
 // R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
 export { DEFAULT_ERROR_CODE, ERROR_CODES, isErrorCode, withErrorCode, type ErrorCode } from './error-codes.ts'
@@ -1231,6 +1235,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             enableWorkflow: true,
             enableTeam: true,
             toolResultsDir: toolResultsDirOf(activeRoot),
+            // 项目规范（AGENTS.md / CLAUDE.md / 用户级 ~/.claude/CLAUDE.md）进静态 system
+            // （spec/system-prompt.md 决策 6）。**每个 run 现读一次**：文件改了下一轮就生效——
+            // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤3 次文件读）。
+            ...(() => {
+              const docs = loadProjectDocs({ cwd: activeRoot, env: process.env })
+              return docs ? { projectDocs: docs } : {}
+            })(),
             // 按**本次会话用的那个模型**算出来的预算（决策 64；没声明就回落到装配时那份）
             compact: 本run预算,
             // `@` 引用指引（spec/file-reference.md 决策 4）：**常驻**一段固定文本——

@@ -104,6 +104,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
         codeGraph: hasCodeGraph,
         hasTool: (name: string) => toolsList.some((t) => t.name === name),
+        // 项目规范（AGENTS.md / CLAUDE.md）：装配方读一次传进来（core 不做环境 IO）。
+        // 会话内不变 ⇒ 与「环境信息节」同一条判据进静态 system（spec/system-prompt.md 决策 6）。
+        ...(ctx.projectDocs ? { projectDocs: ctx.projectDocs } : {}),
         env: {
           ...(ctx.workspace?.cwd ? { cwd: ctx.workspace.cwd } : {}),
           ...(ctx.workspace?.gitStatus !== undefined ? { isGit: true } : {}),

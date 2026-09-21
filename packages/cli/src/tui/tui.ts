@@ -35,6 +35,8 @@ interface Session {
   confirm?: (question: string) => Promise<boolean>
   /** 技能注册表（spec/skill.md）。 */
   skills: import('@daluo/core').SkillRegistry
+  /** 项目规范（`AGENTS.md`/`CLAUDE.md`）：进静态 system（spec/system-prompt.md 决策 6）。 */
+  projectDocs?: import('@daluo/core/internal').ProjectDocs
   /** 运行预算（spec/budget.md「产品入口缺省」）：主会话缺省 maxTurns 200。 */
   budget: import('@daluo/core').RunBudget
   /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
@@ -90,6 +92,7 @@ function runOpts(s: Session) {
     autoExtract: { store: s.memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类）
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
+    ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
     stream: true,
   }
 }

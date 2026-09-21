@@ -21,6 +21,8 @@ import {
   sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
 } from '@daluo/core'
 import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
+// 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
+import { loadProjectDocs } from '@daluo/core/internal'
 
 /** 工具名（只在 CLI 与测试引用——它不是 agent 面工具，故不进 core 的 names.ts）。 */
 export const RUN_AGENT = 'run_agent'
@@ -135,6 +137,11 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         enableWorkflow: true,
         enableTeam: true,
         toolResultsDir: toolResultsDirOf(deps.cwd),
+        // 项目规范：MCP 进来的 agent 也是在这个仓里干活，规矩同一份（读一次，进静态 system）
+        ...(() => {
+          const docs = loadProjectDocs({ cwd: deps.cwd, env: deps.env })
+          return docs ? { projectDocs: docs } : {}
+        })(),
         ...(deps.memory ? { autoRecall: { store: deps.memory.projects, limit: 5 } } : {}),
         env: { cwd: deps.cwd },
         ...(mcp

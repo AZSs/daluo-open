@@ -7,6 +7,7 @@ import { EventLog } from '../session/event-log.ts'
 import { claimWriterLock } from '../session/writer-lock.ts'
 import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
+import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -165,6 +166,14 @@ export interface RunInput {
    * （policy cwd 内——CLI 设 cwd/.daluo/tool-results）。缺省无根 = 预算内联省略 fallback（测试/未配）。
    */
   toolResultsDir?: string
+  /**
+   * 工作区自带的规范文件（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`；
+   * 见 `project-docs.ts` 与 spec/system-prompt.md 决策 6）。**会话级不变 ⇒ 进静态 system**；
+   * 装配方（CLI / server）在会话建立时读一次传进来——core 不自己做环境 IO。
+   * **子运行（子代理/成员/验证者）按同一份继承**（与 toolResultsDir 同款）：上游只对只读型子代理
+   * 丢掉它省 token，我们的子代理是通用型（会改代码），一律带上。
+   */
+  projectDocs?: ProjectDocs
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
   /**
@@ -508,6 +517,7 @@ export class AgentRunner {
         ...(extraSystem !== undefined ? { extraSystem } : {}),
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
+        ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
         // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）
         ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
         ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
@@ -572,6 +582,7 @@ export class AgentRunner {
             ...(input.env ? { env: input.env } : {}),
             ...(input.signal ? { signal: input.signal } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+            ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
             // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏
             ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
             ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
@@ -654,6 +665,7 @@ export class AgentRunner {
               ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
               ...(input.compact ? { compact: input.compact } : {}),
               ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+              ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
               // 成员执行对 UI 可见（不静默）；torn tail 也告知（成员会话同样可能崩溃残行）
               ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
               ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
@@ -870,6 +882,7 @@ export class AgentRunner {
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+      ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 项目规范进 ctx（request-step 组装静态 system 用）
       ...(input.signal ? { signal: input.signal } : {}),
       // 缺省即接**持久队列**的 steering 项（宿主零接线就有 mid-turn steer）；显式传入则覆盖
       messageInbox: input.messageInbox ?? (() => {
