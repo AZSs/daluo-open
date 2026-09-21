@@ -5186,7 +5186,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G4-16 记忆提取走「完美 fork」（同 system prompt / 工具集 / 模型 / 消息前缀）以复用 prompt 缓存** —— 现状：无；来源：H#2、H§2.2#1、1
 - [ ] **G4-17 记忆/内部写入的安全区 + 越界拒绝回灌（拒绝但不崩，把理由喂回模型继续）** —— 现状：有（浅）D§7 scrub.ts fail-closed 拒写纯敏感内容；来源：H#3、H§2.2#3、1
 - [ ] **G4-18 记忆的「不该记什么」负面清单 + 反直觉追问（即使用户要求保存也要反问）** —— 现状：无；来源：H#8、1
-- [x] **G4-19 溯源即准入（每条记忆挂来源，无源不写入；冲突按来源新旧/置信度裁决）** —— ✅ **已落（2026-09-21，`<hash-g419>`）**：`memory/write` 增 `origin`（`{kind:'session',sessionId,seq}` / `{kind:'user'}`，来源=「依据什么」）+ 准入闸（无源拒、机器渠道必须有会话证据、先拒不落盘、原因回灌）+ `pickMemoryWinner`（取新/取高置信，另记 `conflictingOrigins` 且召回时提示）+ runner 每 run 设进程内出处；判据 +12、变异 4（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-19 落地」；来源：H#7、H§2.4#1、2
+- [x] **G4-19 溯源即准入（每条记忆挂来源，无源不写入；冲突按来源新旧/置信度裁决）** —— ✅ **已落（2026-09-21，`3bc1871`）**：`memory/write` 增 `origin`（`{kind:'session',sessionId,seq}` / `{kind:'user'}`，来源=「依据什么」）+ 准入闸（无源拒、机器渠道必须有会话证据、先拒不落盘、原因回灌）+ `pickMemoryWinner`（取新/取高置信，另记 `conflictingOrigins` 且召回时提示）+ runner 每 run 设进程内出处；判据 +12、变异 4（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-19 落地」；来源：H#7、H§2.4#1、2
 - [ ] **G4-20 后台提取的节流 / 手动写入互斥 / 并发保护 / 触发即推进窗口游标** —— 现状：有（浅）D§7 auto-memory 每轮最多 4 条；来源：H§2.2#1、H§4#1/2、1
 - [ ] **G4-21 记忆按 git common dir 归集（同一仓库的所有 worktree 共享）** —— 现状：不确定；来源：H§4#3、1
 - [ ] **G4-22 auto memory 四类（user/feedback/project/reference）+ frontmatter type** —— 现状：无；来源：C§1.6、C§11.5、1
@@ -6441,7 +6441,7 @@ system·tools·model·history-rewritten 各字段断裂逐条点名 / 工具增�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3091 passed / 7 skipped**（较本轮前 +7）。
 
-## G4-19 落地：溯源即准入（2026-09-21，`<hash-g419>`）
+## G4-19 落地：溯源即准入（2026-09-21，`3bc1871`）
 
 **做了什么**：①`memory/write` 增 `origin`（`{kind:'session',sessionId,seq}` | `{kind:'user'}`，常量
 `USER_ORIGIN`）——**来源 = 「依据什么」**，与已有的 `source`（谁写的）分工明确；②准入闸
