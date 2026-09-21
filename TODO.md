@@ -4775,6 +4775,9 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 
 ## 对标其它 agent 产品：全量差距与待办（2026-09-21，485 条）
 
+> **路线图入口**：这 485 条已按主题收敛成 7 条可执行工作流，见 `spec/agent-parity-roadmap.md`。
+> 本节保留为底层清单（不动原条目，方便逐项勾选）；路线图是执行视图，不复述每一条。
+
 > **溯源**：11 份只读调研报告在 `.scratch/agent-gap-research/`（A–K），主素材 `J-master-inventory.md`（485 条 × G1–G10 + P0/P1/P2 队列 + 明确排除 + 盲区）。逐条「学什么 / 解决什么问题 / daluo 现状 / 参考实现 `文件:行号` / 判据」= **`spec/agent-parity.md`**。
 > **天枢不在本节范围**（已在上轮结论：`E-tianshu-source-map.md` / `B-reality.md`）。
 > **现状三态**：`无` / `有（浅）` / `不确定`（`有（深）` 的条目**不列**——它已在本仓落地）。
