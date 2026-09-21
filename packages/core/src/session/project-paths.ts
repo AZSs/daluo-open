@@ -96,6 +96,15 @@ export function toolResultsDirOf(cwd: string): string {
 }
 
 /**
+ * 文件态快照的**影子仓库**（`spec/workspace-rewind.md`；P0-8）：独立 `--git-dir`，
+ * 与 sessions/tool-results 同族落在 `.daluo/` 下——**绝不碰用户的 `.git`**。
+ * 不 mkdir：仓库由 `ensureShadowRepo` 懒建（读侧调用（list）不该因为「看一眼」就把目录建出来）。
+ */
+export function shadowGitDirOf(cwd: string): string {
+  return join(cwd, '.daluo', 'snapshots', 'shadow.git')
+}
+
+/**
  * 会话检索索引装配（spec/derived-index.md 第一实例）：`DALUO_SEARCH_INDEX=off` 关闭，缺省开启。
  *
  * fail-soft（对齐 parseLspServersEnv 档位，非 loadLlmConfig 的 fail-loud）：索引是可选能力，
