@@ -5038,7 +5038,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G1-29 确定性上下文分片 + 只重渲染变化项（world_state render_diff）** —— 现状：无；来源：G#4、1
 - [ ] **G1-30 旧图片卸载（image offload）作为 message projection** —— 现状：无（D compaction 不区分内容类型）；来源：F§2B8、1
 - [ ] **G1-31 分提供商压缩策略（cache-preserving/balanced/aggressive）+ 窗口分档** —— 现状：有（浅）D§12 窗口三级取值；来源：E§1.2(compact/constants.ts:31-120)、1
-- [x] **G1-32 reclaim 闸：压缩须证明「回收 > 重建热前缀成本」才提交** —— ✅ **已落（2026-09-21，`<hash-g132>`）**：`session/reclaim-gate.ts`（`estimateReclaim`/`shouldCommitReclaim` + 绝对/相对双地板 + `force` 三道口）+ `compactSession` 先算候选（真 fold 干跑）再决定、返回 `CompactVerdict`；拒绝即不再重试。判据 +12、变异 4（退出码均 1）。见 `spec/compaction.md` 演进节、本文件末「G1-32 落地」；来源：E§1.2、E§3#7、E§2#1、1
+- [x] **G1-32 reclaim 闸：压缩须证明「回收 > 重建热前缀成本」才提交** —— ✅ **已落（2026-09-21，`338f277`）**：`session/reclaim-gate.ts`（`estimateReclaim`/`shouldCommitReclaim` + 绝对/相对双地板 + `force` 三道口）+ `compactSession` 先算候选（真 fold 干跑）再决定、返回 `CompactVerdict`；拒绝即不再重试。判据 +12、变异 4（退出码均 1）。见 `spec/compaction.md` 演进节、本文件末「G1-32 落地」；来源：E§1.2、E§3#7、E§2#1、1
 - [ ] **G1-33 staleness 缓存守卫（热缓存区 suffix 超阈值不做变异）** —— 现状：无；来源：E§1.2、E§3#7、1
 - [ ] **G1-34 多策略压缩阶梯（collapse / code-fold / semantic-prune / agent-diet / micro / boundary-archive）** —— 现状：无；来源：E§1.2、1
 - [ ] **G1-35 有损变换必须保留可执行回读标记（`[artifact:X]` 唯一契约）** —— 现状：无；来源：E§1.2、E§3#8、E§2#6、1
@@ -6268,7 +6268,7 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3048 passed / 7 skipped**（较本轮前 +8）。
 
-## G1-32 落地：reclaim 闸（2026-09-21，`<hash-g132>`）
+## G1-32 落地：reclaim 闸（2026-09-21，`338f277`）
 
 **做了什么**：新增 `packages/core/src/session/reclaim-gate.ts`——`estimateReclaim(before, after, changed)`
 与 `shouldCommitReclaim(estimate, {force})` + 两个地板（绝对 `MIN_RECLAIM_TOKENS` = 2k、相对
