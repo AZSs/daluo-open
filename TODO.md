@@ -4800,7 +4800,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-09 缓存经济学闭环（延迟压缩决策 + 自适应阈值 + reclaim 闸 + 账单口径命中率 + 离线回归审计）** —— daluo 的 compaction 缺「省钱—不丢信息—不误判」闭环，且没有可观测的账单口径（E§2#1、E§1.2：`cache/advisor.ts:43`、`adaptive-threshold.ts:60`、`cache/billed-hit-rate.ts:29`、`cache-log-summary.ts:166`、`compact/reclaim-estimate.ts:110`）
 - [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** —— 「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
 - [x] **P0-11 压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— **已落（2026-09-21，`9a3d91c`）**：`compaction/summary` 增可选 `attachments`/`attachmentsSkipped`；`recentTouchedPaths` 从**日志**取最近读改文件；预算 ≤5 个 / ≤8k 每文件 / ≤40k 总量；失败与截断如实记账；投影渲染进摘要消息（不改 messages 形态）。判据 +7、变异 3（3/2/3 红，退出码均 1）。详见本文件末「P0 第四笔」节。用户最容易感知为「上下文莫名其妙丢了」 —— 用户最容易感知为「上下文莫名其妙丢了」，也是 daluo 压缩最缺的一层（C§1.1、C§1.10#1、C§11.1；G#5：`services/compact/postCompactCleanup.ts:35-77`）
-- [ ] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— **第一片已落（2026-09-21，`f6eafb8`）**：引擎（`createCheckpoint`/`listCheckpoints`/`restoreCheckpoint`）+ 三条硬约束（不污染用户 `.git` / 永不抛 / 如实记账）+ 自包含防护 + 体积上限 + 选择性 restore；判据 9、变异 3。**第二片已落（2026-09-21，`9eef9b1`）**：**变更前**自动打点（dispatch step 内联，`DALUO_SNAPSHOT=off` 可关；顺带补齐 tui/server 的 `env.cwd`）；判据 +5、变异 3（1/2/2 红，退出码均 1）。**仍未落**：CLI/页面用户入口——**没有它这条对用户仍不可用，故本条不勾**。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错 —— daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4）
+- [x] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— **三片齐，本条完成（2026-09-21，`<hash>`）**：①引擎（`<hash1>`）②变更前自动打点（`<hash2>`）③`daluo rewind` CLI（`<hash>`）。判据共 19 条、变异 8 条（全部退出码 1）。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错 —— **第一片已落（2026-09-21，`f6eafb8`）**：引擎（`createCheckpoint`/`listCheckpoints`/`restoreCheckpoint`）+ 三条硬约束（不污染用户 `.git` / 永不抛 / 如实记账）+ 自包含防护 + 体积上限 + 选择性 restore；判据 9、变异 3。**第二片已落（2026-09-21，`9eef9b1`）**：**变更前**自动打点（dispatch step 内联，`DALUO_SNAPSHOT=off` 可关；顺带补齐 tui/server 的 `env.cwd`）；判据 +5、变异 3（1/2/2 红，退出码均 1）。**仍未落**：CLI/页面用户入口——**没有它这条对用户仍不可用，故本条不勾**。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错 —— daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4）
 - [ ] **P0-13 worktree 隔离（会话级 + 子代理级）** —— 并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
 - [ ] **P0-14 子代理进程隔离（OOP 子进程 + NDJSON stdio + 心跳 watchdog + abort/steer 下行 + 崩溃合成 failed + 入口缺失回退进程内）** —— 子代理现在能拖垮主进程；也是「每 worker 独立资源限额」的前置（E§2#10、E§1.2：`agent/worker-process/{protocol,parent,child}.ts`；I#14/15/16）
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
@@ -5133,7 +5133,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G3-09 写失败回滚到写前 size，且回滚失败不吞掉原始写错误；torn tail 只容忍最后一行** —— 现状：有（深）D§19 log-io.ts:110-137；来源：F§3#20；D§19、2
 - [ ] **G3-10 反向 JSONL 扫描器（从文件尾读最后 N 条，不必全量加载）** —— 现状：无；来源：G#27、1
 - [ ] **G3-11 结构化存储 + 事件序列索引与 JSONL 双轨（热路径查询走 SQLite）** —— 现状：有（浅）D§19 派生索引不得进真相路径；无热路径事件序列索引；来源：G#28、1
-- [ ] **G3-12 文件状态快照 / rewind（「回到某回合的文件状态」是一等公民）**（2026-09-21 第一片已落：引擎，见 P0-12；用户入口未落） —— 现状：无；来源：G#24；F§2H35；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7
+- [x] **G3-12 文件状态快照 / rewind（「回到某回合的文件状态」是一等公民）**（2026-09-21 三片齐，见 P0-12；含 `daluo rewind` 用户入口） —— 现状：无；来源：G#24；F§2H35；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7
 - [ ] **G3-13 影子 git 快照（独立 `--git-dir` 不碰用户 .git、scoped 路径、未跟踪 >2MB 不入、per-key 锁）** —— 现状：无；来源：F§2H35、F§3#18；G§1.3#3、G§3#18、2
 - [ ] **G3-14 消息级 revert / unrevert / cleanup** —— 现状：无；来源：F§2H35、F§3#6、1
 - [ ] **G3-15 rewind 的五种粒度动作（恢复代码+对话 / 只对话 / 只代码 / 从此摘要 / 摘要到此）** —— 现状：无；来源：C§1.4、C§11.4、1
@@ -5921,3 +5921,30 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2957 passed / 7 skipped**，较本笔前 +5、测试文件 251→252）。
+
+## P0 第七笔（第三片，收尾）：`daluo rewind` 用户入口（2026-09-21，P0-8 / J `P0-12` / `G3-12`）（`<hash>`）
+
+**做了什么**：`packages/cli/src/rewind.ts` + `run.ts` 分发（在 LLM 凭证引导**之前**，与 session/workspace 同档）。
+不带子命令或 `ls` = 列快照（短 hash + 时间 + label）；`to <hash>` = 整树回退；`to <hash> --path <p>` =
+只回那一个路径。**P0-8 三片齐 ⇒ 本条完成**。
+
+**两个被真源纠正的地方（都值得记）**：
+1. **子命令形状是被 CLI 解析器逼出来的**：我第一版写 `daluo rewind --to x`，测试全红——`parseCliArgs`
+   把 `argv[0]` **原样**当 `command`（连 `--to` 也会被当成命令名）⇒ 本仓 CLI 一律是「子命令在前、选项在后」
+   （`session rename …` 同形）。**设计要跟着既有的解析器走，不是反过来。**
+2. **退出码分档有理由**：`2` = 用法/用户错误（没快照 / 缺 `<hash>` / `--path` 没跟 `to` / 不认识的子命令）；
+   `1` = 回退操作本身失败——**不把「hash 打错」与「环境坏了」都冒充成用法错误**（引擎只回 `ok:false + reason`，
+   分不出来就别硬分），并给出下一步（`daluo rewind ls` 看一眼）。
+
+**判据（+5 条）+ 变异**：无快照 → 2 + 说清原因 / **★ 列表→整树回退（端到端走 CLI 面）** /
+**★ `--path` 只回那一个、别的改动保留** / 用法错误四种各 → 2 / hash 打错 → 1。
+**M-A**（去掉「`--path` 必须跟 `to`」的用法门）⇒ **1 红**；**M-B**（列表不显示 hash/label）⇒ **1 红**
+（★ 那条端到端——用户拿不到可回退的目标）；退出码均 **1**，还原后逐字节一致。
+
+**顺手处理了本仓一个已知抖动**：新建的三个测试都在临时目录里跑**真 git**，把 `TODO.md` 记过的那个竞态面
+（「临时仓库清理与未退出的 git 进程竞态 `ENOTEMPTY …/.git/ai`」，`46c02f9` 修过）**又引回来了**——
+本次 `npm run check` 真撞上了一次。按既有修法给三处清理加**退避重试**（`rm` 的 `maxRetries`/`retryDelay`），
+并就地写明为什么（重试耗尽仍会抛，不掩盖真失败）。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2962 passed / 7 skipped**，较本笔前 +5、测试文件 252→253）。
