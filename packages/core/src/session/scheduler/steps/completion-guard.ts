@@ -26,8 +26,10 @@
  * 主循环重入）、`utils/hooks.ts:3776-3796`（TaskCompleted 拦截「标记完成」并回传反馈）、
  * `tools/AgentTool/built-in/verificationAgent.ts:134-151`（独立验证子代理，特性开关）。
  *
- * **诚实边界（v1）**：验证命令按**模式**识别（`DEFAULT_VERIFY_PATTERNS`，可经装配覆盖）——
- * 不做命令语义理解；真·独立核验（起验证子代理）是后续强化项，不是本版假装做到了。
+ * **诚实边界（v2，2026-09-21 G2-20）**：验证命令仍按**模式**识别（`DEFAULT_VERIFY_PATTERNS`，
+ * 可经装配覆盖）——不解析命令语义；但结果的**通过性**已收紧：否定退出码（`grep` 无匹配一类，
+ * 见 `agent/command-semantics.ts` 的语义信封）**不算验证通过**，也不被误记为验证失败。
+ * 真·独立核验（起验证子代理）是后续强化项，不是本版假装做到了。
  * 纯文档改动（`.md/.mdx/.txt/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
  */
 import { isTextPart, isToolCallPart } from '../../event/schema.ts'
@@ -36,6 +38,7 @@ import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
 import { countDenials, denialLoopActive, type DenialCounts } from '../../../agent/denial.ts'
+import { isNegativeExitResult } from '../../../agent/command-semantics.ts'
 import { DECLARE_UNVERIFIABLE, VERIFY_WORK } from '../../../agent/tools/names.ts'
 
 /** 该 step 的 id（runner 装配 + request step 的文本出口都指向它）。 */
@@ -105,6 +108,18 @@ function isFailedOutput(output: unknown): boolean {
   return rec !== undefined && 'error' in rec
 }
 
+/**
+ * 该工具结果是否**真通过**——「不是 error」不够（G2-20）。
+ *
+ * **为什么**：`grep` 无匹配（exit 1）是**否定答案**，bash 把它包成成功结果（带
+ * `semantics:'negative'` 语义信封，见 `agent/command-semantics.ts`）。若这里只看「不是 error」，
+ * 一条 `grep -c foo tests/` 没找到任何东西也会被记成**验证通过**——验证门比缺口本身更糟：
+ * 它把「什么都没验」当成「验过了」。故：否定退出码**既不是失败也不是通过**（两处都不计）。
+ */
+function isGenuinePass(output: unknown): boolean {
+  return !isFailedOutput(output) && !isNegativeExitResult(output)
+}
+
 /** 取本次改动涉及的文件路径（multiedit 是 edits[].path，其余是 path）。 */
 function mutatedPaths(input: unknown): string[] {
   const rec = asRecord(input)
@@ -152,7 +167,7 @@ function successfulVerifications(
   for (const event of events) {
     if (event.type !== 'tool/result') continue
     const call = calls.get(event.toolCallId)
-    if (!call || call.toolName !== tools.bashTool || isFailedOutput(event.output)) continue
+    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output)) continue
     const rec = asRecord(call.input)
     const command = typeof rec?.command === 'string' ? rec.command : undefined
     if (command === undefined || rec?.run_in_background === true) continue
