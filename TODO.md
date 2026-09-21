@@ -1492,6 +1492,23 @@ dsh 那版是别的控件，照抄不了。
 - 活体：聚焦前 `activeElement=BODY` → 聚焦后 `TEXTAREA#prompt` 且 `:focus-within=true`、输入区 `outline:none 0px`、
   卡片阴影确实变了（尾部 `rgb(173,178,184) 0 0 0 0.5px`）。
 
+## 测试抖动 + 页面分层 + 仓库卫生（2026-09-21）
+
+起因：全量 `npx vitest run` 在 2844 条里**红 1 条**，且**单跑绿**（`terminal/session.test.ts` 首屏那条）。
+逐条查根因后修在根上——两条抖动都不是「测试写得不稳」，是**产品侧的真语义缺口**与**环境竞态**。
+
+### ① 首屏空白的根因：`inferred_idle` 在「本次等待内一个字节都没来过」时也成立（`terminal/session.ts`）
+
+- **根因**：`startIdleTimer()` 的「输出停了」这一档，在**本次等待期内一个字节都没来过**时也会触发。
+  安静在「还没起来」和「跑完了」之间分不出来——shell 冷启动/加载 rc 慢于 `idleSilenceMs` 就被判成
+  「就绪」⇒ `create()` 的 `motd` 是**空串**（面板首屏一片空白）。判据侧的表现正是「全量红、单跑绿」。
+- **修**：加 `sawOutputInWait`（`waitForReadiness` 开头清零、`ingest` 到货置位）；这一档只认
+  「**本次等待期内的**输出」，没输出就继续等标记到绝对上限。spec 落 `spec/web-terminal.md` **6.6**
+  （含边界如实记：哨兵被程序吃掉且全程无输出时，改等到 `timeoutMs` 而不是 `idleSilenceMs`）。
+- **判据**：`session.test.ts` 新增「首屏不被「空闲档」提前结掉」——造一个 `sleep 0.8` 再 `exec /bin/bash "$@"`
+  的 shell（`idleSilenceMs: 300`）。**先红后绿**：修前 `expected +0 to be 1`（`motd=""`），与全量跑那次红
+  **同一签名**（这就是根因判对的证据）。终端组 38 条全绿。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
@@ -4438,5 +4455,4 @@ token 层不是审计对象（`tokens.dsh.json` 逐字快照 + `ui.test.ts` 防�
   grep-glob.test 18 → **24**（setRgProbe 探针 + matchGlob 语义表，basename 变异真红过）。
 - **变异 53 → 55 条**全真红、还原逐字节一致、基线绿。
 - **未发布**：线上仍是第二轮版本；**已随 `5dd1b61` 收库**（用户那边统一提交，工作树干净）。
-
 

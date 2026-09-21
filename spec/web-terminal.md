@@ -48,6 +48,13 @@
    且判定只在「末尾确实连着两个提示符」时成立（注入命令若吐错误，错误行挡在中间，一个字都不吃）。
    提示符正文（PS1）与标记（`PROMPT_COMMAND` 的 printf）是**两次写**，所以要**先等一拍**再判——
    第一版不等，实测 3 次里 2 次没收到（判据连开 3 次就是钉这个）。
+6.6 **「输出停了」（`inferred_idle`）要成立，前提是本次等待期内真的来过输出**（2026-09-21 修）：
+   这一档是哨兵没来时的兜底，但**一个字节都还没来过**时的安静分不出「还没起来」和「跑完了」
+   ——shell 冷启动 / 加载 rc 慢于 `idleSilenceMs`（并发全量跑时真 bash 启动常慢过 300ms）就被判成
+   「就绪」⇒ 首屏 `motd` 是**空串**（面板一片空白；现场表现是 session.test.ts 那条首屏判据
+   **全量跑红、单跑绿**）。现在这一档只认「**本次等待期内的**输出」（`waitForReadiness` 开头清零），
+   没输出 ⇒ 继续等标记，到绝对上限（或进程退出）为止。**边界如实记**：哨兵被程序吃掉、且全程无输出的
+   那条路，现在等到 `timeoutMs` 而不是 `idleSilenceMs`——那是「宁可慢也不谎报就绪」的取舍。
 
 7. **面板这一层**（`spec/web-ui.md` 决策 55 的第三类面板）：
    - 开：`POST /terminal`（cwd 走 `/files` **同一道五层路径门**：只收工作区内的相对路径）；
@@ -80,10 +87,12 @@
 
 - `packages/core/test/terminal/sanitize.test.ts` 7 条：CSI 摘除、**跨块承接**（半截序列不吐成文本）、
   OSC 两种终止符、提示符标记（吃掉标记 + `promptTail`）、行归一（CRLF/裸 CR/BEL）、超界有界、flush。
-- `packages/core/test/terminal/session.test.ts` 10 条（真进程）：启动规格（**不借 PTY**）、受控环境
+- `packages/core/test/terminal/session.test.ts` 14 条（真进程）：启动规格（**不借 PTY**）、受控环境
   （PS1/`PROMPT_COMMAND`/`TERM=dumb`/`COLUMNS`）、缺省值与上游同值、就绪=标记（`stdin_read`）、
   **静默命令也由哨兵判就绪**（idle 设 5s 也不等它）、**上一条命令的提示符不会把这次 send 提前结掉**
-  （竞态回归样本）、用户那条路 `write`+`onOutput`（含退订）、SIGINT 打得到前台命令、回滚分页、
+  （竞态回归样本）、**首屏不被「空闲档」提前结掉**（造一个睡 0.8s 再 exec 真 bash 的 shell：
+  启动慢于 `idleSilenceMs` 也得等到他的提示符，不许拿空 `motd` 当就绪——根因见 6.6）、
+  用户那条路 `write`+`onOutput`（含退订）、SIGINT 打得到前台命令、回滚分页、
   dispose 关进程组。**连续跑 10 次全绿**（此前 flake 1/6→1/3，根因两处：prologue 写了两遍、提示符文本
   被当成命令输出）。
 - `packages/server/test/terminal.test.ts` 5 条（端点）：真 shell 读回输出、增量多帧 + 退出 status 帧、
