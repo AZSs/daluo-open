@@ -141,7 +141,8 @@ run:
   - **顺带诚实化的类型**：`to-llm.ts` 的 `jsonStringify` 返回类型原写死 `string`（**契约说谎**——
     `JSON.stringify(undefined)` 返回 `undefined`），已改成 `string | undefined`；`arguments` 那一处补 `?? '{}'`
     （`input` 契约必填，故是防御性兜底——不让 `arguments` 字段整个消失）。
-  - 判据：`to-llm.test.ts` 9 条（4 空形态 + 图 + 4 反向对照 + arguments）+ `tool-result-budget.test.ts` 8 条；
+  - 判据：`to-llm.test.ts` 10 条（4 空形态 + 图 + 4 反向对照 + arguments）+ `tool-result-budget.test.ts` 10 条
+    （4 空形态 + 图 + 4 反向对照 + 归一化早于预算）；
     **变异 2 条**：M-A 去掉写入边界的归一化 ⇒ 预算侧 6 红（反向对照仍绿）；M-B 投影守卫换回裸
     `jsonStringify` ⇒ 投影侧 5 红。两边 vitest 退出码均 **1**，还原后 39 全绿。
 - **循环=游标回归**：request → tool-dispatch → request 是 scheduler outcome 链，无 for/while（三原则③）。

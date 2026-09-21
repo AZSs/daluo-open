@@ -4796,18 +4796,18 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
 - [x] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— **已落（2026-09-21，`544ecc9`）**：`truncateMiddle`（50/50 对分 + 新行边界 + 中段省略量，对齐 codex `truncate_middle_chars`）；stub 头部加**总行数**；`inlineElide` 自证四件 + 反推断警示；判据 +7 条、变异 3 条（M-A 3 红 / M-B 1 红 / M-C 1 红，退出码均 1）。详见本文件末「P0 第三笔」节。日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
 - [x] **P0-07 空工具结果注入占位符** —— 已记录的真实事故：空 tool_result 落在 prompt 尾部会让某些模型匹配回合边界、整回合零输出（G#11、G§3#21：`utils/toolResultStorage.ts:266-284`（inc-4586））。**已落（2026-09-21，`54a1725`）**：写入边界 `budgetTurn` 归一化 + 投影边界 `to-llm` 守卫；判据 20 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）。详见本文件末「P0 首笔」节
-- [ ] **P0-08 压缩连续失败熔断** —— 在不可恢复的超限上反复烧钱；量化依据：1,279 会话连续失败 50+，最多 3,272 次，约 250K 无效 API 调用/天（G#4、G§3#2：`compact/autoCompact.ts:66-70`；F§2B9、F§3#15：`compaction-breaker.ts:33`；H#22） ⚠️**已复核剔除（见上）**
+- [x] **P0-08 压缩连续失败熔断** —— **已具备，无需立项**（2026-09-21 复核：`spec/compaction.md:90` + `overflow.ts:69`；J 判「无」为误判）。在不可恢复的超限上反复烧钱；量化依据：1,279 会话连续失败 50+，最多 3,272 次，约 250K 无效 API 调用/天（G#4、G§3#2：`compact/autoCompact.ts:66-70`；F§2B9、F§3#15：`compaction-breaker.ts:33`；H#22）
 - [ ] **P0-09 缓存经济学闭环（延迟压缩决策 + 自适应阈值 + reclaim 闸 + 账单口径命中率 + 离线回归审计）** —— daluo 的 compaction 缺「省钱—不丢信息—不误判」闭环，且没有可观测的账单口径（E§2#1、E§1.2：`cache/advisor.ts:43`、`adaptive-threshold.ts:60`、`cache/billed-hit-rate.ts:29`、`cache-log-summary.ts:166`、`compact/reclaim-estimate.ts:110`）
-- [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** —— 「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
+- [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** ⏸ **缓做** —— 触发条件 = 真要指向 Anthropic 形状端点；本仓实测 DeepSeek/MiniMax/gpt-5/GLM/kimi 均为自动前缀缓存，插断点无收益（`spec/llm-transport.md` 演进3）。「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
 - [x] **P0-11 压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— **已落（2026-09-21，`9a3d91c`）**：`compaction/summary` 增可选 `attachments`/`attachmentsSkipped`；`recentTouchedPaths` 从**日志**取最近读改文件；预算 ≤5 个 / ≤8k 每文件 / ≤40k 总量；失败与截断如实记账；投影渲染进摘要消息（不改 messages 形态）。判据 +7、变异 3（3/2/3 红，退出码均 1）。详见本文件末「P0 第四笔」节。用户最容易感知为「上下文莫名其妙丢了」 —— 用户最容易感知为「上下文莫名其妙丢了」，也是 daluo 压缩最缺的一层（C§1.1、C§1.10#1、C§11.1；G#5：`services/compact/postCompactCleanup.ts:35-77`）
-- [x] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— **三片齐，本条完成（2026-09-21，`648d022`）**：①引擎（`f6eafb8`）②变更前自动打点（`9eef9b1`）③`daluo rewind` CLI（`648d022`）。判据共 19 条、变异 8 条（全部退出码 1）。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错 —— **第一片已落（2026-09-21，`f6eafb8`）**：引擎（`createCheckpoint`/`listCheckpoints`/`restoreCheckpoint`）+ 三条硬约束（不污染用户 `.git` / 永不抛 / 如实记账）+ 自包含防护 + 体积上限 + 选择性 restore；判据 9、变异 3。**第二片已落（2026-09-21，`9eef9b1`）**：**变更前**自动打点（dispatch step 内联，`DALUO_SNAPSHOT=off` 可关；顺带补齐 tui/server 的 `env.cwd`）；判据 +5、变异 3（1/2/2 红，退出码均 1）。**仍未落**：CLI/页面用户入口——**没有它这条对用户仍不可用，故本条不勾**。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错 —— daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4）
+- [x] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— **三片齐，本条完成（2026-09-21；引擎 `f6eafb8` + 自动打点 `9eef9b1` + CLI `648d022`）**：引擎三条硬约束（不污染用户 `.git` / 永不抛 / 如实记账）+ 自包含防护 + 体积上限 + 选择性 restore；**变更前**自动打点（`DALUO_SNAPSHOT=off` 可关，tui/server 已补 `env.cwd`）；`daluo rewind ls|to` 用户入口。测试 22 个用例、变异 9 条（全部退出码 1）。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7）
 - [ ] **P0-13 worktree 隔离（会话级 + 子代理级）** —— 并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
 - [ ] **P0-14 子代理进程隔离（OOP 子进程 + NDJSON stdio + 心跳 watchdog + abort/steer 下行 + 崩溃合成 failed + 入口缺失回退进程内）** —— 子代理现在能拖垮主进程；也是「每 worker 独立资源限额」的前置（E§2#10、E§1.2：`agent/worker-process/{protocol,parent,child}.ts`；I#14/15/16）
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
 - [x] **P0-16 记忆失效语义落地（forget/invalidate 工具 + 有效性窗口写入口）** —— **已落（2026-09-21，`a763d62`）**：新事件 `memory/invalidate`（保留正文，未知 key fail loud）+ `MemoryLog.forget`（三种拒绝都在写盘之前）+ `forget` 工具 + `recall(includeHistory)` 暴露失效视图；判据 +13 条、变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）。详见本文件末「P0 第二笔」节。原报告点名：schema/fold/判据全有，但两个写入者都不设置、也没有 forget 工具，真实语义是「永远无法失效」（D§7.1、D「最像半成品」#1：`memory/memory.ts:40-43,77-82`；E§1.2(`unified-memory.ts` supersede/invalidate)）
 - [ ] **P0-17 记忆溯源准入（每条记忆挂来源，无源不写入；冲突按来源新旧/置信度裁决）** —— 长期记忆混入幻觉/过期信息且无法判可信度；多家走「结构化事实层 + 溯源」而非纯检索（H#7、H§2.4#1：`schemas/entity.py:15/28`、`schemas/profile.py:23`）
 - [x] **P0-18 事件存储的格式代际 + 相邻迁移链 + 未知事件类型的方向感知拒绝（ignorable 信封）** —— **方向感知那半已落（2026-09-21，`8b14294`）**：`ignorable` 信封 + `SessionFormatUnsupportedError`（不再误报 corrupt）+ 跳过如实报告（`onIgnored`）+ **seq 分配收敛到 `EventLog.nextSeq()`**（修掉跳过留空档的撞号隐患，改 19 处内联）；判据 +7、变异 3（1/3/2 红，退出码均 1）。**代际迁移链未做**（daluo 只有 v1，搭框架=空壳；触发条件=第一次真 schema break，见 `spec/session-lifecycle.md` 演进节）。详见本文件末「P0 第六笔」节。 —— 「日志比代码新」时现在无法安全处理；代际发布是长期演进的必要条件（F§2A1/A2、F§3#1/2：`storage-contract.ts:75`、`session-persistence-jsonl/src/generation.ts:2`）
-- [ ] **P0-19 durable inbox（输入队列也是事件，可重放重建）** —— daluo 的输入队列是进程内运行态，重启即丢；两家把它落成事件或表（F§2A5、F§3#21：`loop/inbox.ts:1/54`、sirius `session_input` 表） ⚠️**已复核剔除（见上）**
+- [x] **P0-19 durable inbox（输入队列也是事件，可重放重建）** —— **已具备，无需立项**（2026-09-21 复核：`spec/input-queue.md:27` + `schema.ts:617-637`；J 判「无」为误判）。daluo 的输入队列是进程内运行态，重启即丢；两家把它落成事件或表（F§2A5、F§3#21：`loop/inbox.ts:1/54`、sirius `session_input` 表）
 - [ ] **P0-20 外部 hook 体系（第三方脚本可改写入参 / 阻止 / 追加上下文）** —— daluo 的 hooks 是进程内 cordis 决策点，接不了外部脚本与第三方工具，生态扩展被卡死（G#36、G§3#14；C§10.12、C§2.9、C§4.9；F§1.1(`hooks-claude-code`/`hooks-codex`)）
 - [ ] **P0-21 可观测性出口：OTel traces/metrics + 会话级 telemetry + 成本/token 账** —— daluo 无任何 trace/metric 出口，成本与卡点都不可观测；多家标配（G#38：`codex-rs/otel/`；F§2G32：`session/telemetry.ts`；C§10.21）
 - [ ] **P0-22 定时自唤醒与外部事件入站（schedule / webhook）** —— 「无人值守」这一整类用例现在完全不可能（F§2E25/E26：`schedule/src/index.ts:36`、`webhook/src/index.ts:58`；C§7.8）
@@ -4922,7 +4922,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P2-08 仓库级符号地图 Repo Map（每次请求全量 + 重要性裁剪）** —— Aider；天枢 buildRepoMap（C§8.1、C§11.1；E§1.2(repo/meridian-graph.ts:73)）
 - [ ] **P2-09 代码模式（写 JS 代替 N 次工具调用 + 沙箱与预算）** —— Codex、opencode（G#17、G§1.2）
 - [ ] **P2-10 编辑格式作为一等抽象 + 按模型适配（whole/diff/diff-fenced/udiff）** —— Aider（C§8.2、C§8.10#1、C§11.2）
-- [ ] **P2-11 死循环检测 doom_loop** —— opencode（C§3.2、C§11.2） ⚠️**已复核剔除（见上）**
+- [x] **P2-11 死循环检测 doom_loop** —— **已具备等价物，无需立项**（2026-09-21 复核：denial-loop + repeat-reminder；J 判「不确定」为误判）。opencode（C§3.2、C§11.2）
 - [ ] **P2-12 命令安全性由模型逐条打标** —— Cline（C§7.2、C§7.10#2）
 - [ ] **P2-13 专有工具：oracle / librarian / painter** —— Amp（C§9.2、C§9.10#2）
 - [ ] **P2-14 plan mode 做成模型可调用工具** —— Gemini（C§5.2、C§11.2）
@@ -5071,9 +5071,9 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G2-12 edit 唯一性约束 + `allow_multiple` + `instruction` 语义描述** —— 现状：不确定；来源：C§5.2、C§11.2、2
 - [ ] **G2-13 结构化补丁工具 `apply_patch`（含 `@@` 上下文定位、EOF 优先）** —— 现状：无；来源：G#9、G§1.2#1、2 ⚠️**已复核剔除**
 - [x] **G2-14 中段截断（head+tail 保留）+ 截断自证（原始 token 数/总行数）**（2026-09-21 已落，见 P0-06） —— 现状：有（浅）D§1 头截断 + 落盘 + 预览；来源：G#10、G§3#11/12、G§1.2#3、2
-- [ ] **G2-15 截断附「结论禁区」警告（禁止从残缺输出推断架构）** —— 现状：无；来源：E§3#10、1
-- [ ] **G2-16 两级预算（单结果 + 单消息聚合 200k）+ 按最大块优先替换** —— 现状：有（浅）D tool-result-budget 单结果 + 每批；来源：G#11、G§3#23、1
-- [ ] **G2-17 空工具结果注入占位符（防 prompt 尾部空块触发停序列/整回合零输出）** —— 现状：无；来源：G#11、G§3#21、1
+- [x] **G2-15 截断附「结论禁区」警告（禁止从残缺输出推断架构）**（2026-09-21 已随 P0-06 落地） —— 现状：无；来源：E§3#10、1
+- [x] **G2-16 两级预算（单结果 + 单消息聚合 200k）+ 按最大块优先替换**（2026-09-21 复核：`spec/result-budget.md` A/B 两级均已实现，见 P0-06 相关实现） —— 现状：有（浅）D tool-result-budget 单结果 + 每批；来源：G#11、G§3#23、1
+- [x] **G2-17 空工具结果注入占位符（防 prompt 尾部空块触发停序列/整回合零输出）**（2026-09-21 已落，见 P0-07） —— 现状：无；来源：G#11、G§3#21、1
 - [ ] **G2-18 bash 超时自动转后台（不死进程）+ 回写 task id 与输出文件路径** —— 现状：有（浅）D§1 120s/600s 超时 + 后台模式，但超时不转后台；来源：G#12、G§3#4；C§1.2、C§11.2、2
 - [ ] **G2-19 bash 三段式输出预算（成功内联 30k / 失败 10k head+tail / 5GB 杀进程）** —— 现状：有（浅）D§1 工具结果预算；来源：C§1.2、C§1.10#5、C§11.2、1
 - [ ] **G2-20 命令语义表：exit code 不是布尔（grep exit 1 = 无匹配）** —— 现状：无；来源：G#14、C§1.2、C§11.2、2
@@ -5383,7 +5383,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G7-26 流式 idle watchdog（超时旗子钉死 race 抖动）** —— 现状：有（深）D§2 client.ts:509-528；来源：D§2、1
 - [ ] **G7-27 收尾「五样全空 → fail loud」不落空消息** —— 现状：有（深）D§2 client.ts:531-564；来源：D§2、1
 - [ ] **G7-28 structured output：schema 校验 + 把校验错误回喂重试 + 不返回 undefined（修掉 fail-open）** —— 现状：有（深）D§2；来源：D§2(structured.ts:53-128)、2
-- [ ] **G7-29 空响应防护（空 tool_result 触发模型零输出的实测记录与占位符修法）** —— 现状：无；来源：G#11、G§3#21、1
+- [x] **G7-29 空响应防护（空 tool_result 触发模型零输出的实测记录与占位符修法）**（2026-09-21 已落，见 P0-07） —— 现状：无；来源：G#11、G§3#21、1
 - [ ] **G7-30 模型文件/元数据目录由生成器产出（导出 JSDoc 等新鲜度门）** —— 现状：无；来源：F§2I41、1
 
 #### G8 可观测性与调试 —— 29 条
@@ -5855,7 +5855,8 @@ ignorable」）→ ③**type 缺失/非字符串** ⇒ **仍报 `corrupt`**（�
 
 ## P0 第七笔（第一片）：文件态快照引擎（2026-09-21，P0-8 / J `P0-12` / `G3-12`）（`f6eafb8`）
 
-**为什么单列「第一片」而不是勾掉 P0-8**：本仓规矩是**残留「后续接」= 未完成**。
+**为什么当时单列「第一片」而不是勾掉 P0-8**（历史记录；第三片已收尾，主条目现已勾）：
+本仓规矩是**残留「后续接」= 未完成**。
 本笔交付的是**引擎 + 判据**（硬骨头），用户能用到的两个面（自动打点、CLI/页面入口）**没落** ⇒ **本条不勾**，
 缺口与触发条件写在 `spec/workspace-rewind.md`「本片范围」节。
 
@@ -5948,3 +5949,33 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2962 passed / 7 skipped**，较本笔前 +5、测试文件 252→253）。
+
+## P0 校对补记（2026-09-21，P0-8 收尾后）
+
+**做了什么**：全量校对抓到两处**行为级小洞**与一处 **usage 口径错误**（各补一条判据；三处变异退出码均 **1**；
+`paths: []` 是新增 `it`，rewind 多余参数是既有用法错误用例内新增断言）：
+
+1. `createCheckpoint({ paths: [] })` 此前会退化成**全树快照**——`scope` 的 fallback 把「这批没有目标」
+   误当成「快照一切」。已改成 no-op（`{ ok:true, unchanged:true, files:0 }`），且**不建影子仓库**。
+   变异：去掉该守卫 ⇒ 新判据红。
+2. `daluo rewind to <hash> extra` 此前会**静默忽略**多余位置参数。已改成用法错误（exit **2**）并报出
+   「多余的位置参数」。变异：去掉该守卫 ⇒ 新判据红。
+3. `run.ts` 的总 usage 还写着旧形态 `daluo rewind [--to <hash>]`。已改成 `daluo rewind [ls|to <hash>]`，
+   并补「总 usage 与真实子命令一致」的源一致性判据。变异：还原旧 usage ⇒ 新判据红。
+
+**文档口径同步修掉五处**（其中 `run.ts` usage 是呈现层行为，其余不改行为）：
+
+- `workspace/snapshot.ts` 头注释还写着「第一片未落 / P0-8 未勾」⇒ 改成三片已齐；
+- `spec/workspace-rewind.md` 状态行与「后续可做」节同样过期 ⇒ 改成三片齐、只留页面/设置面板；
+- `TODO.md` 的 P0-12 主条目内部自相矛盾（已勾 +「故本条不勾」并存，且重复拼了三段历史状态）⇒ 收敛成一段；
+- `run.ts` 的总 usage 还写着旧形态 `daluo rewind [--to <hash>]`（与真实子命令不一致）⇒ 改成
+  `daluo rewind [ls|to <hash>]`，并补 usage 一致性判据；
+- 重复视图 `G2-15` / `G2-17` / `G7-29` 已随 P0-04/P0-07 落地但未勾 ⇒ 补勾；`G2-16` 复核后确认
+   `spec/result-budget.md` 的 A/B 两级预算已齐 ⇒ 补勾。
+
+**另一处计数更正**：P0-07（空工具结果）此前 `spec/agent-parity.md` / `spec/tool-loop.md` 记成 17 条判据；
+  逐个 `it.each` 展开后实为 **20 条**（`to-llm` +10 / `tool-result-budget` +10）。`TODO.md` 原本就是 20，
+  两份 spec 已同步改齐。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2965 passed / 7 skipped**，较校对前 +3；测试文件仍 253）。

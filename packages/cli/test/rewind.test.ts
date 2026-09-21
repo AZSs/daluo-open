@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { createCheckpoint } from '@daluo/core/internal'
 
-import { runRewindCommand } from '../src/rewind.ts'
+import { rewindUsage, runRewindCommand } from '../src/rewind.ts'
 
 /** daluo rewind（spec/workspace-rewind.md；P0-8 第三片）：文件时间线的用户入口。 */
 
@@ -35,6 +35,19 @@ function collector(cwd: string) {
 }
 
 describe('daluo rewind（CLI 面）', () => {
+  it('usage 与真实子命令一致（不出现已被解析器否掉的 --to 形态）', () => {
+    const usage = rewindUsage()
+    expect(usage).toContain('daluo rewind ls')
+    expect(usage).toContain('daluo rewind to <hash>')
+    expect(usage).not.toContain('daluo rewind --to')
+  })
+
+  it('★ run.ts 总 usage 也与真实子命令一致（否则用户第一眼学到的就是错的）', async () => {
+    const runSource = await readFile(new URL('../src/run.ts', import.meta.url), 'utf8')
+    expect(runSource).toContain('daluo rewind [ls|to <hash>]')
+    expect(runSource).not.toContain('daluo rewind [--to')
+  })
+
   it('没有快照 → exit 2 + 说清为什么（不是静默空列表）', async () => {
     const cwd = await tempDir()
     const c = collector(cwd)
@@ -98,6 +111,10 @@ describe('daluo rewind（CLI 面）', () => {
     const d = collector(cwd)
     expect(await runRewindCommand(['ls', 'extra'], d.io)).toBe(2)
     expect(d.err()).toContain('不认识的参数')
+
+    const e = collector(cwd)
+    expect(await runRewindCommand(['to', 'hash', 'extra'], e.io)).toBe(2)
+    expect(e.err()).toContain('多余的位置参数')
   })
 
   it('hash 打错 → exit 1（不是 2：不能冒充用法错误——也可能是环境问题）', async () => {

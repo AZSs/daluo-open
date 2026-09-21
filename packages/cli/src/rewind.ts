@@ -60,6 +60,11 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
     io.err(rewindUsage())
     return 2
   }
+  if (command === 'to' && positional.length > 1) {
+    io.err(`daluo rewind to: 多余的位置参数 ${positional.slice(1).join(' ')}（只接受一个 <hash>）`)
+    io.err(rewindUsage())
+    return 2
+  }
   if (path !== undefined && to === undefined) {
     io.err('daluo rewind: --path 只能跟着 `to <hash>` 用（它指的是「那个快照里的哪个文件」）')
     io.err(rewindUsage())

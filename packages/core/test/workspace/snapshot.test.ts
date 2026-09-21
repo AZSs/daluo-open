@@ -185,4 +185,15 @@ describe('影子 git 快照（P0-8 第一片）', () => {
     expect(stdout).toContain('a.txt')
     expect(stdout).not.toContain('b.txt')
   })
+
+  it('paths: [] 是「这批没有目标」→ no-op，不退化成全树快照', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a', 'utf8')
+    await writeFile(join(cwd, 'b.txt'), 'b', 'utf8')
+
+    const cp = await createCheckpoint({ cwd, label: 'empty scope', paths: [] })
+
+    expect(cp).toEqual({ ok: true, unchanged: true, files: 0 })
+    await expect(readFile(join(shadowGitDirOf(cwd), 'HEAD'), 'utf8')).rejects.toThrow() // 没建仓库
+  })
 })

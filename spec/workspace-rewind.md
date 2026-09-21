@@ -1,6 +1,6 @@
 # 文件态快照 / rewind（影子 git）
 
-> 状态：**第一片已落**（引擎 + 判据；`P0-8` 在 `TODO.md` **未勾**——见「本片范围」）。
+> 状态：**三片已齐，`P0-8` 已完成**（引擎 / 变更前自动打点 / `daluo rewind` CLI——见「本片范围」）。
 > 参考实读：sirius `packages/sirius/src/snapshot/index.ts:60`（独立 `--git-dir` 影子仓库、git 调用永不抛、
 > per-key 串行、`\0` 分隔喂 stdin）+ `session/revert.ts`（消息级 revert）；opencode
 > `packages/core/src/snapshot.ts:97-140,175-190`（体积上限、选择性 restore、`snapshot:false` 可关）。
@@ -43,7 +43,7 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 ## 本片范围（已落 / 未落）
 
 **已落（第一片）**：引擎——`createCheckpoint` / `listCheckpoints` / `restoreCheckpoint` + 三条硬约束 +
-自包含防护 + 体积上限 + 选择性 restore；判据 9 条；变异 3 条。
+自包含防护 + 体积上限 + 选择性 restore；判据 10 条（含校对补的 `paths: []` no-op）；变异 3 条。
 （第二、三片见下。**三片齐 = 本条完成**。）
 
 **第二片已落（2026-09-21）**：**变更前自动打点**——dispatch step 在 `executeCall` **之前**调
@@ -73,17 +73,15 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 
 **后续可做（不属本条必要部分）**：页面/轨迹里显示「这轮改了哪些文件、可回退」；`DALUO_SNAPSHOT=off`
 的产品级开关（设置面板）。
-- **用户入口**：CLI（`daluo rewind` 列表 / 选择性回退）与页面（轨迹里显示「这轮改了哪些文件、可回退」）。
-  引擎与自动打点都已就位，缺的只是「怎么让用户看见并触发」——**没有它，这条对用户仍不可用**，故不勾。
-- **触发条件**：无——这是本条的**必要部分**，不是可选项；只是体量上分三次落。
 
 ## Testing Decisions
 
-- 判据在 `core/test/workspace/snapshot.test.ts`（9 条），全部用**真 git + 真临时目录**：
+- 判据在 `core/test/workspace/snapshot.test.ts`（10 条），全部用**真 git + 真临时目录**：
   ★整树 restore 回内容 / ★选择性 restore 不连带 / **★不污染用户 .git**（在真仓库上比对
   `log`、`rev-parse --all`、`status --porcelain -uno`，并带阳性对照「我那次改动 git 确实看得见」）/
   ★自包含防护（`ls-tree` 里没有 `.daluo`）/ ★超限跳过且如实列出 / **★永不抛**（`PATH` 注入模拟无 git）/
-  无变更不造空 commit / list 新→旧带 label 与时间 + 未建仓库 `ok:false` / `paths` 限定只快照指定路径。
+  无变更不造空 commit / list 新→旧带 label 与时间 + 未建仓库 `ok:false` / `paths` 限定只快照指定路径 /
+  **`paths: []` = 这批没有目标 → no-op，不退化成全树**。
   **断言口径的一处更正（如实记）**：「不污染用户 .git」原先用 `git log --oneline --all` 比对，全量跑时撞到
   `refs/notes/*` 里一条 `Notes added by 'git notes add'`（**本仓源码里没有任何 `git notes` 调用，来源未查明**）
   ⇒ `--all` 把**环境写的隐藏引用**也拉进来，断言太宽。现改为钉**我真正在意的性质**：`log --oneline`（HEAD 可达）
@@ -93,11 +91,25 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
   **★ 端到端：真 `edit` 跑完后影子仓库里是「变更前」内容** / `DALUO_SNAPSHOT=off` 不打点但工具照常改文件。
   第二片变异：**M-A** 把打点从「变更前」挪到「变更后」（执行之后）⇒ **1 红**——正好是那条 ★ 语义判据；
   **M-B** 开关失效（`off` 也照打）⇒ **2 红**；**M-C** 去掉「无 cwd 不打点」守卫 ⇒ **2 红**。退出码均 1。
-- 第三片判据 +5（`cli/test/rewind.test.ts`）：无快照 → **2** + 说清原因 / **★ 列表→整树回退（端到端走 CLI 面）** /
+- 第三片判据 +7（`cli/test/rewind.test.ts`）：无快照 → **2** + 说清原因 / **★ 列表→整树回退（端到端走 CLI 面）** /
   **★ `--path` 只回那一个、别的改动保留** / 用法错误四种各 → **2** / hash 打错 → **1**（不冒充用法错误）。
+  另有 usage 一致性判据（`rewind ls` / `rewind to <hash>`，且不出现解析器不支持的 `--to` 形态）与
+  `to <hash> extra` → **2**（**不静默忽略多余位置参数**）。
   第三片变异：**M-A** 去掉「`--path` 必须跟 `to`」的用法门 ⇒ **1 红**；**M-B** 列表不显示 hash/label
   ⇒ **1 红**（★ 那条端到端——用户拿不到可回退的目标）。退出码均 1。
 - 第一片变异（「规则必红过」）：**M-A** 去掉 `:(exclude).daluo` ⇒ **4 红**（影子仓库把自己吞了）；
   **M-B** 去掉体积上限 ⇒ **1 红**；**M-C** `runGit` 失败即抛 ⇒ **2 红**，但红法是**挂住 30s 超时**
   （promise 永不 settle）——据此加了回调体兜底，让「永不抛」成为结构性质。**如实记**：兜底之后
   M-C 不再能把这个实现弄红（它已被结构性免疫），这条变异的价值是**发现了挂住**，不是持续守门。
+
+### 校对补记（2026-09-21）
+
+全量校对抓到两处**行为级小洞**与一处 **usage 口径错误**（各补一条判据；三处变异退出码均 **1**）：
+
+1. `createCheckpoint({ paths: [] })` 此前会退化成**全树快照**——`scope` 的 fallback 把「这批没有目标」
+   误当成了「快照一切」。已改成 no-op（`{ ok:true, unchanged:true, files:0 }`），且**不建影子仓库**。
+   变异：去掉该守卫 ⇒ 新判据红。
+2. `daluo rewind to <hash> extra` 此前会**静默忽略**多余位置参数。已改成用法错误（exit **2**）并报出
+   「多余的位置参数」。变异：去掉该守卫 ⇒ 新判据红。
+3. `run.ts` 的总 usage 还写着旧形态 `daluo rewind [--to <hash>]`（与真实解析器/子命令不一致）⇒ 已改成
+   `daluo rewind [ls|to <hash>]`，并补「总 usage 与真实子命令一致」的源一致性判据。变异：还原旧 usage ⇒ 新判据红。
