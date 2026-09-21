@@ -5394,7 +5394,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G8-01 OpenTelemetry traces/metrics 出口（含会话级 telemetry metadata）** —— 现状：无；来源：G#38；F§2G32；C§1.9、C§10.21、C§2.9、5
 - [ ] **G8-02 自研 OTLP + PII 分档 + 增量上报 + sha256 去重（默认关、opt-in）** —— 现状：无；来源：F§2G32、1
 - [ ] **G8-03 span 层级 run→step→generation→llm→tool + ALS 传播 + GenAI 语义 + CostTracker** —— 现状：无；来源：F§2G32、1
-- [x] **G8-04 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单）** —— **已落（2026-09-21，`<hash>`）**：`cacheDiagnosticsForEvents` 从事件日志重算稳态缓存命中率（排除首冷、缺账不摊分母、短前缀 <512 不可判）；`daluo usage` 每会话输出诊断行，异常时给三项排查清单（上下文频繁变化 / 提示结构不稳定 / 任务拆得过碎）。判据 +7、变异 3。见 `spec/cache-observability.md`。原述：不确定；来源：A§9.1、A§9.2、2
+- [x] **G8-04 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单）** —— **已落（2026-09-21，`610a3bc`）**：`cacheDiagnosticsForEvents` 从事件日志重算稳态缓存命中率（排除首冷、缺账不摊分母、短前缀 <512 不可判）；`daluo usage` 每会话输出诊断行，异常时给三项排查清单（上下文频繁变化 / 提示结构不稳定 / 任务拆得过碎）。判据 +7、变异 3。见 `spec/cache-observability.md`。原述：不确定；来源：A§9.1、A§9.2、2
 - [ ] **G8-05 CVM 指标与信息素样本两类观测对象** —— 现状：无；来源：A§9.1、A§9.1(observability-harness)、1
 - [ ] **G8-06 指标名 / 阈值 / 采样方式 / 导出格式 / 查看位置** —— 现状：无（A 记为「可观测性维度最薄的一页」）；来源：A§9.1、A§14、0
 - [ ] **G8-07 环境健康检查命令（rivet doctor / codex doctor / cline doctor）** —— 现状：不确定；来源：A§9.2；C§2.9；C§7.9、3
@@ -6021,7 +6021,7 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 `✓ 完整度门通过：已扫 209 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）`；
 全量 **2978 passed / 7 skipped**。
 
-## G8-04 落地：缓存观测诊断（2026-09-21，`<hash>`）
+## G8-04 落地：缓存观测诊断（2026-09-21，`610a3bc`）
 
 **做了什么**：新增 `packages/core/src/session/cache-observability.ts`，`daluo usage` 每个会话行下
 输出一条 `cache 诊断`；`renderUsage` 抽成纯函数，避免 CLI 测试依赖被 runner 接管的 stdout。
