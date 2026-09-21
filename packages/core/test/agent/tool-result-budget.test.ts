@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import {
   applySingleBudget, budgetTurn, buildPersistedStub, DEFAULT_MAX_RESULT_SIZE_CHARS,
-  effectiveResultLimit, inlineElide, PREVIEW_CHARS, resultContentLength, resultPersistText,
+  effectiveResultLimit, inlineElide, PREVIEW_CHARS, previewOf, resultContentLength, resultPersistText, truncateMiddle,
   type ResultBudgetItem,
 } from '../../src/agent/tool-result-budget.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -59,7 +59,7 @@ describe('预算辅助纯函数', () => {
     expect(stub).toContain('Preview')
     expect(buildPersistedStub(full, '/tmp/r.txt')).toBe(stub) // 确定性
     // 预览不长于 PREVIEW_CHARS
-    const previewLine = stub.split('Preview (first 2000 chars):\n')[1]!.split('\n')[0]!
+    const previewLine = stub.split(`Preview (head+tail of ${PREVIEW_CHARS} chars; the middle is omitted):\n`)[1]!.split('\n')[0]!
     expect(previewLine.length).toBeLessThanOrEqual(PREVIEW_CHARS)
   })
 
@@ -67,6 +67,67 @@ describe('预算辅助纯函数', () => {
     const elided = inlineElide(bigText(DEFAULT_MAX_RESULT_SIZE_CHARS + 5000), DEFAULT_MAX_RESULT_SIZE_CHARS)
     expect(elided.length).toBeLessThan(DEFAULT_MAX_RESULT_SIZE_CHARS + 500)
     expect(elided).toContain('输出过大')
+  })
+
+  it('stub 规模自证含**行数**（对齐 codex `Total output lines: M`）：模型据此决定值不值得 read_file', () => {
+    const stub = buildPersistedStub('a\nb\nc\n', '/tmp/r.txt')
+    expect(stub).toContain('4 lines')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 中段截断（head+tail）+ 截断自证（P0-4）。
+// 本仓此前**只留头**——而工具的结论与报错几乎总在**输出末尾**（stack trace 末行、`FAIL`/`error:`
+// 汇总行、测试的 `N passed / M failed`），只留头等于把最有用的部分丢掉。
+// 参考实现：codex `utils/string/src/truncate.rs` 的 `truncate_middle_chars`（50/50 对分 + 中段标记）
+// 与 `utils/output-truncation/src/lib.rs` 的 `formatted_truncate_text`（自证头：原始规模 + 总行数）。
+// ---------------------------------------------------------------------------
+
+describe('中段截断（head+tail）+ 截断自证', () => {
+  it('★ 尾部内容必须留在结果里（只留头即红）', () => {
+    const text = 'HEAD-MARKER\n' + 'x'.repeat(2000) + '\nFAIL: 3 tests failed\n'
+    const out = truncateMiddle(text, 1000)
+    expect(out).toContain('HEAD-MARKER') // 头在
+    expect(out).toContain('FAIL: 3 tests failed') // ★ 尾在（结论/报错在末尾）
+    expect(out).toMatch(/省略 \d+ 字符/) // 丢掉的位置有标记，且报出省略量
+  })
+
+  it('省略量按**实际保留长度**算（与正文自洽，不是按预算算）', () => {
+    const text = 'a'.repeat(5000)
+    const out = truncateMiddle(text, 1000)
+    const omitted = Number(/省略 (\d+) 字符/.exec(out)?.[1])
+    // 无换行 ⇒ 两侧都不做新行回收；正文 = 头 500 + 标记 + 尾 500
+    const kept = out.replace(/\n…\[省略 \d+ 字符\]…\n/, '').length
+    expect(kept + omitted).toBe(text.length)
+  })
+
+  it('两侧都尽量切在换行边界（不留半行长行）', () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `line-${i}`).join('\n')
+    const out = truncateMiddle(lines, 200)
+    expect(out.startsWith('line-0\n')).toBe(true) // 头切在整行之后
+    expect(out.endsWith('line-199')).toBe(true) // 尾从整行开始（末行无换行）
+  })
+
+  it('短于限额 → 原样返回（不插标记、不贴假尾注）', () => {
+    expect(truncateMiddle('short', 100)).toBe('short')
+    expect(previewOf('short', 100)).toBe('short')
+    expect(inlineElide('short', 100)).toBe('short') // 没超限就不该说「输出过大」
+  })
+
+  it('inlineElide 自证四件 + 反推断警示：原文规模 / 行数 / 省略量 / 下一步 / 不要推断整体', () => {
+    const text = 'x'.repeat(500) + '\n' + 'y'.repeat(500) // 1001 字符 / 2 行
+    const out = inlineElide(text, 200)
+    expect(out).toContain('原文共 1001 字符')
+    expect(out).toContain('2 行')
+    expect(out).toMatch(/中段省略 \d+ 字符/)
+    expect(out).toContain('offset+limit')
+    expect(out).toContain('不要从这段部分输出推断整体结论')
+  })
+
+  it('确定性：同输入同输出（可重放——stub/省略是 raw 的确定函数）', () => {
+    const text = 'z'.repeat(3000)
+    expect(truncateMiddle(text, 500)).toBe(truncateMiddle(text, 500))
+    expect(inlineElide(text, 500)).toBe(inlineElide(text, 500))
   })
 })
 
