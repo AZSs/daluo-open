@@ -3,7 +3,7 @@
  * 给模型一个**跨调用保活的交互式 shell**（调试器/REPL/被中断后回到原 shell）——
  * 一次性的 `bash` 记不住 `cd`、也没有 stdin，这两件事只能靠常驻会话。
  *
- * **门的形状（对齐 codex 的 unified_exec 与 dsh 的 terminal 家族，三家实读见 TODO）**：
+ * **门的形状（对齐 codex 的 unified_exec 与 dsh 的 terminal 家族，三家实读见 TODO.md）**：
  * - **与 bash 共用门，且是结构性的**：档位判定调 policy 的 `bashAutoApprove`（同一个函数），围栏走
  *   `TerminalSession` 的沙箱包装（与 bash 同一条 `sandboxLaunch` 缝隙）。**这里不做任何自己的权限判断**。
  * - **会话钉档**：开的时候 policy 注入 `shellTier`；之后每次 send/signal 都比一次——窄了就拒（dsh：
