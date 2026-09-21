@@ -15,7 +15,7 @@ import { join } from 'node:path'
 
 import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
-import { recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
+import { forgetTool, recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
 import { createLspAssembly } from '../lsp/manager.ts'
 import { parseLspServersEnv } from '../lsp/env.ts'
 import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
@@ -90,7 +90,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ...daluoTools,
     ...(lsp ? [lsp.tool] : []),
     ...(mcp?.tools ?? []),
-    ...(memory ? [rememberTool(memory), recallTool(memory)] : []),
+    ...(memory ? [rememberTool(memory), recallTool(memory), forgetTool(memory)] : []),
     // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
     createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
     // 终端工具（spec/policy.md 演进节）：常驻交互式 shell。**cwd 在这里注入**（同 session-search 的做法）；

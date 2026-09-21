@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
-import { rememberTool, recallTool } from '../../src/agent/tools/memory.ts'
+import { forgetTool, rememberTool, recallTool } from '../../src/agent/tools/memory.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { MemoryLog } from '../../src/memory/memory.ts'
 import { EventLog } from '../../src/session/event-log.ts'
@@ -221,5 +221,74 @@ describe('scope 声明按实际装配（spec/a4-memory.md；对齐 ask_user_ques
     const projects = await MemoryLog.restore(join(dir, 'memory.jsonl'))
     const scope = (rememberTool({ projects }).parameters.properties as Record<string, { description?: string }>).scope
     expect(scope?.description).not.toContain('global')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// forget 工具 + recall 的 includeHistory（P0-7）——失效语义此前**只有读侧、没有写入口**，
+// 故把「记忆一定能失效」补成模型可用的动作；并让「失效 ≠ 删除」在**模型可见处**成立
+// （includeHistory 时逐条标出失效原因，不靠模型自己记得哪条废了）。
+// ---------------------------------------------------------------------------
+
+describe('forget 工具 + recall includeHistory', () => {
+  it('forget → 默认 recall 不返回；includeHistory=true 仍返回且**标出失效原因**', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const remember = rememberTool({ projects: store })
+    const recall = recallTool({ projects: store })
+    const forget = forgetTool({ projects: store })
+
+    await remember.run({ key: 'test-cmd', content: 'npm test' })
+    const f = await forget.run({ key: 'test-cmd', reason: 'forgotten' })
+    expect(f.kind).toBe('success')
+    expect(String(f.kind === 'success' ? f.output : '')).toContain('test-cmd')
+    expect(String(f.kind === 'success' ? f.output : '')).toContain('forgotten')
+
+    const def = await recall.run({ query: 'test' })
+    expect(def).toEqual({ kind: 'success', output: '无相关记忆' }) // 默认只返回 current
+
+    const hist = await recall.run({ query: 'test', includeHistory: true })
+    const text = String(hist.kind === 'success' ? hist.output : '')
+    expect(text).toContain('test-cmd')
+    expect(text).toContain('已失效')
+    expect(text).toContain('forgotten')
+  })
+
+  it('forget 未知 key → error result（工具层不抛；模型看错自己决定）', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const out = await forgetTool({ projects: store }).run({ key: 'nope' })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('找不到记忆')
+  })
+
+  it('forget 缺 key → error result', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const out = await forgetTool({ projects: store }).run({})
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('缺 key')
+  })
+
+  it('scope=global 未装配 → error（与 remember/recall 同一 fail-loud 口径）', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const out = await forgetTool({ projects: store }).run({ key: 'k', scope: 'global' })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') expect(out.message).toContain('global 记忆未装配')
+  })
+
+  it('supersededBy：新约定取代旧约定 → 默认只剩新的，历史里两条都在', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    const remember = rememberTool({ projects: store })
+    const recall = recallTool({ projects: store })
+    await remember.run({ key: 'test-cmd', content: 'npm test' })
+    await remember.run({ key: 'test-cmd-2', content: 'npm run test:all' })
+    await forgetTool({ projects: store }).run({ key: 'test-cmd', supersededBy: 'test-cmd-2' })
+
+    const def = await recall.run({ query: 'test-cmd' })
+    expect(String(def.kind === 'success' ? def.output : '')).toContain('test-cmd-2')
+    expect(String(def.kind === 'success' ? def.output : '')).not.toContain('test-cmd:')
+
+    const hist = await recall.run({ query: 'test-cmd', includeHistory: true })
+    const text = String(hist.kind === 'success' ? hist.output : '')
+    expect(text).toContain('test-cmd:')
+    expect(text).toContain('被 test-cmd-2 取代')
   })
 })

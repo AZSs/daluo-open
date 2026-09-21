@@ -268,3 +268,90 @@ describe('父目录缺失自愈（与 session 存储层同源脆弱性）', () =
     expect(reopened.state.facts.get('k')?.content).toBe('v')
   })
 })
+
+// ---------------------------------------------------------------------------
+// memory/invalidate 写入口（P0-7）。此前**失效语义只有读侧**——`isCurrentFact` 会被
+// `recall`/`recallRanked` 调用，但全仓没有任何写入者能设置那些字段（唯一一条用例是手写事件），
+// 于是「记忆永远不会失效」在事实上成立，`spec/a4-memory.md` 的有效性窗口名存实亡。
+// 本节检验的是**真的能失效**：正文不删、默认召回不再返回、历史仍可查、日志可重放。
+// ---------------------------------------------------------------------------
+
+describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
+  it('forget → 非 current：默认召回不返回、includeHistory 仍返回；**正文一字不删**', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'test-cmd', content: 'npm test' })
+    expect(m.recall('test').map((f) => f.key)).toEqual(['test-cmd']) // forget 前：current
+
+    await m.forget({ key: 'test-cmd', reason: 'forgotten' })
+
+    const fact = m.state.facts.get('test-cmd')
+    expect(fact?.content).toBe('npm test') // 正文保留（invalidate-don't-delete）
+    expect(fact?.invalidatedReason).toBe('forgotten')
+    expect(typeof fact?.invalidatedAt).toBe('number')
+    expect(isCurrentFact(fact!)).toBe(false)
+
+    expect(m.recall('test')).toEqual([]) // 默认只返回 current 叶子
+    expect(m.recall('test', undefined, true).map((f) => f.key)).toEqual(['test-cmd']) // 历史仍可查
+    expect(m.recallRanked('test')).toEqual([])
+    expect(m.recallRanked('test', undefined, true).map((f) => f.key)).toEqual(['test-cmd'])
+  })
+
+  it('supersededBy：旧条进取代链（非 current），新 key 仍是 current 叶子', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'test-cmd', content: 'npm test' })
+    await m.remember({ key: 'test-cmd-2', content: 'npm run test:all' })
+    await m.forget({ key: 'test-cmd', reason: 'forgotten', supersededBy: 'test-cmd-2' })
+
+    expect(m.state.facts.get('test-cmd')?.supersededBy).toBe('test-cmd-2')
+    expect(m.recall('test').map((f) => f.key)).toEqual(['test-cmd-2'])
+    expect(m.recall('test', undefined, true).map((f) => f.key)).toEqual(['test-cmd', 'test-cmd-2'])
+  })
+
+  it('重放同态：invalidate 事件真的进了日志，restore 后与内存态一致', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    const m = await MemoryLog.restore(file)
+    await m.remember({ key: 'k', content: 'v' })
+    await m.forget({ key: 'k', reason: 'resolved' })
+
+    expect(m.snapshot().map((e) => e.type)).toEqual(['memory/write', 'memory/invalidate'])
+    const reopened = await MemoryLog.restore(file)
+    expect([...reopened.state.facts.entries()]).toEqual([...m.state.facts.entries()])
+    expect(reopened.state.facts.get('k')?.invalidatedReason).toBe('resolved')
+  })
+
+  it('forget 未知 key → 拒绝且**不落盘**（不留一条 fold 时会炸的事件）', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await expect(m.forget({ key: 'nope', reason: 'forgotten' })).rejects.toThrow(/找不到记忆/)
+    expect(m.snapshot()).toEqual([]) // 一个事件都没落
+  })
+
+  it('重复 forget → 拒绝（该条已失效，不该再落一条事件）', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'k', content: 'v' })
+    await m.forget({ key: 'k', reason: 'forgotten' })
+    await expect(m.forget({ key: 'k', reason: 'forgotten' })).rejects.toThrow(/已失效/)
+    expect(m.snapshot()).toHaveLength(2) // write + 一条 invalidate，没有被重复写
+  })
+
+  it('契约：memory/invalidate 合法 parse；缺 reason / invalidatedAt → fail loud', () => {
+    expect(MemoryEvent.safeParse({ seq: 1, ts: 't', type: 'memory/invalidate', key: 'k', reason: 'forgotten', invalidatedAt: 1 }).success).toBe(true)
+    expect(MemoryEvent.safeParse({ seq: 1, ts: 't', type: 'memory/invalidate', key: 'k', invalidatedAt: 1 }).success).toBe(false)
+    expect(MemoryEvent.safeParse({ seq: 1, ts: 't', type: 'memory/invalidate', key: 'k', reason: 'forgotten' }).success).toBe(false)
+    expect(MemoryEvent.safeParse({ seq: 1, ts: 't', type: 'memory/invalidate', key: '', reason: 'forgotten', invalidatedAt: 1 }).success).toBe(false)
+    expect(MemoryEvent.safeParse({ seq: 1, ts: 't', type: 'memory/invalidate', key: 'k', reason: '过时了', invalidatedAt: 1 }).success).toBe(false)
+  })
+
+  it('零迁移：只有 memory/write 的旧日志照读（union 演进不破既有文件）', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    await writeFile(file, JSON.stringify({ seq: 1, ts: 't', type: 'memory/write', key: 'old', content: 'x' }) + '\n', 'utf8')
+    const m = await MemoryLog.restore(file)
+    expect(m.state.facts.get('old')?.content).toBe('x')
+    expect(isCurrentFact(m.state.facts.get('old')!)).toBe(true) // 无失效字段 ⇒ 仍是 current 叶子
+  })
+
+  it('fold 直接喂 invalidate 给不存在的 key → fail loud（日志级错误不静默）', () => {
+    expect(() =>
+      foldMemorySession([{ seq: 1, ts: 't', type: 'memory/invalidate', key: 'ghost', reason: 'forgotten', invalidatedAt: 1 }]),
+    ).toThrow(/找不到 key/)
+  })
+})

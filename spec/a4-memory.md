@@ -136,6 +136,59 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - `remember` 工具加 type/confidence 参数；`recall`/`recallRanked` 加 type 过滤 + 默认只返回 current 叶子（`includeHistory` 可选）。
 - **零迁移**：既有事件无 type/confidence → project/0.5/manual，仍是 current 叶子；老 memory log 新代码照读。
 
+## 演进（Phase 1.5：失效**写入口**——「invalidate-don't-delete」的另外半边，2026-09-21）
+
+**背景（这是 Phase 1 留下的一处名存实亡）**：Phase 1 把有效性窗口的**读侧**做全了——schema 字段、
+fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 叶子。但**没有任何写入者**：
+`remember` 不收这些字段，全仓也没有会设置它们的第二条路径。于是「记忆永远不会失效」在事实上成立，
+而本节之前唯一验证失效的用例是**手写事件**（`memory.test.ts` 的 validTo 那条）——测的是读侧，
+生产上永远走不到。**缺的判据不是「能不能过滤」，是「能不能失效」。**
+
+**1. 新事件 `memory/invalidate`**（契约演进，join 进 `MemoryEvent` union）：
+`{ seq, ts, type:'memory/invalidate', key, reason: 'resolved'|'forgotten', supersededBy?, invalidatedAt }`。
+
+- **为什么不复用 `memory/write` + `invalidatedAt`**：fold 的 write 分支是 `facts.set(key, {...})`
+  （**整条替换**），复用就得重发一遍正文——正文一旦被改写，历史就没法审计了。失效在语义上是
+  **对既有事实的一次标注**，不是一次新写入。
+- **`invalidatedAt` 与 `ts` 同时存在、不是冗余**：`ts` 是**落盘时刻**（日志事实），`invalidatedAt` 是
+  **语义上停止有效的时刻**——可以不同（如事后补记一段历史失效），故各自独立记录。
+- **契约演进法则**（写进 `foldMemoryEvent` 的注释）：加新 `memory/*` 事件 = ①加 schema ②并进 union
+  ③补 `case`（`default` 的 `never` 断言把**漏补变成编译错**，不靠自觉）④补「旧日志仍能读」的同态测试；
+  **既有事件字段只增不改**。
+
+**2. `foldMemoryEvent` 的 invalidate 分支**：`{...target, invalidatedAt, invalidatedReason, supersededBy?}`
+——**正文与来源一概保留**。目标不存在 → **fail loud**（与 `tool/result` 找不到 tool-call 同一口径：
+静默忽略会让「我明明忘了」与「其实没忘」不可区分）。
+
+**3. `MemoryLog.forget({ key, reason, supersededBy? })`**：三种拒绝**都在写盘之前**——①key 不存在
+②已失效（重复失效是调用方状态搞错了）③schema 不过。**不留一条 fold 时会炸的事件**——这是它比
+「先写后炸」多出来的价值，判据里单独钉了这条。
+
+**4. 工具面**：新增 `forget`（`tools/memory.ts`，与 `remember`/`recall` 同一工厂注入 + scope 分层 +
+报错走 error result 不抛）；`recall` 增 `includeHistory` 参数——**此前 `recallRanked` 早有这个参数，
+但工具层没暴露**，于是失效条目对模型**完全不可见**（「失效 ≠ 删除」只活在单测里）。现在
+`includeHistory=true` 时逐条标出 `（已失效：<原因>，被 <key> 取代）`。
+
+**判据（+13 条）**：
+- `memory.test.ts` +8：默认召回不返回 / `includeHistory` 仍返回且带 `invalidatedReason` / **正文一字不删** /
+  `supersededBy` 取代链 / **重放同态**（invalidate 真进日志，restore 后与内存态相等）/ 未知 key 拒绝**且不落盘** /
+  重复失效拒绝且事件数不变 / 契约 parse 5 例 / **零迁移**（只有 write 的旧日志照读）/ fold 喂未知 key fail loud。
+- `memory-tools.test.ts` +5：forget 成功文案 / 未知 key → error result / 缺 key → error / scope=global 未装配 fail loud /
+  `includeHistory` 标出失效原因 / `supersededBy` 取代链在历史里可见。
+
+**变异（「规则必红过」）**：
+- **M-A**（fold 的 invalidate 分支不记失效字段）⇒ **6 红**，退出码 **1**；
+- **M-B**（`forget` 只改内存态、不落盘）⇒ **2 红**（正是「重放同态」与「重复失效事件数」两条），退出码 **1**；
+- **M-C**（去掉「key 不存在」的前置拒绝，让拒绝退到写盘之后）⇒ **2 红**（含「拒绝且不落盘」那条），退出码 **1**；
+- 还原后逐字节一致、47 全绿。
+
+**顺带抓到的一处真缺陷**：失效标记第一版写成 `h.invalidatedReason ?? \`被 ${h.supersededBy} 取代\``
+——`??` 让二者互斥，于是**取代链永远显示不出来**（取代链才是模型最可行动的信息：据此去召回新 key）。
+被本笔的用例当场抓到，改成「原因与取代链都报」。
+
+**仍缺（如实记）**：`validTo`（时间窗口封口）仍无写入口——本笔只补了「主动失效」与「取代」。
+它的触发场景（「这条记忆只管到某个时间点」）目前无真实诉求，留 Phase 5 与 RetainPolicy 一起看。
+
 ## 演进（Phase 2：scope 三级，commit 见 TODO）
 
 - `rememberTool`/`recallTool` 工厂签名 `store: MemoryLog` → `stores: MemoryStores`（`{ projects, global? }`）+ `scope` 参数（`projects` 缺省 / `global`）。
