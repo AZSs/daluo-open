@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { createServer } from 'node:http'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -21,6 +20,12 @@ import { afterEach, describe, expect, it } from 'vitest'
  * 这条判据把三档致命错误钉在**真进程**上（真 spawn + 真退出码 + 真 stderr 文案）。
  * 全程只碰本机回环，不连外网 ⇒ 确定性。三档覆盖 `spec/b1-cli.md` 表里的三条：
  * `network`(1) / `timeout`(1) / `config`(3)；**「非 0」是本条的主判据**。
+ *
+ * **踩过的坑（写给下一个改这个文件的人）**：mock LLM **必须跑在独立进程**（`fixtures/mock-llm.mjs`）。
+ * 第一版把 mock 起在判据自己的进程里，然后用 `spawnSync` 跑 CLI —— 而 **`spawnSync` 会阻塞父进程的
+ * 事件循环**，于是 mock 永远应答不了：子进程卡在等首字节（默认 120s），量到的是**自己的死锁**，
+ * 表现为 `status: null`（被 spawnSync 的 timeout 杀掉）、而 mock 侧「收到 0 个请求」。
+ * 「挂了但一个请求都没到」这个组合就是那种死锁的指纹——独立进程版一跑就过。
  */
 
 const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
@@ -46,17 +51,26 @@ async function closedPort(): Promise<number> {
 }
 
 /**
- * 起一个**接了连接但永不应答**的服务（确定性触发首字节超时）。
- * 用真 http server 而不是 mock fetch：这条要量的是**真进程**的行为。
+ * 起 mock LLM——**独立进程**（`fixtures/mock-llm.mjs`）：`spawnSync` 会阻塞本进程事件循环，
+ * mock 若在本进程里就永远应答不了（详见文件头那段坑）。就绪由它 stdout 那行确定，不用 sleep 猜。
  */
-async function hangingServer(): Promise<{ port: number; close: () => Promise<void> }> {
-  const server = createServer((req, res) => {
-    void req
-    void res // 故意不响应：把「首字节」卡死
+async function startMockLlm(mode: 'text' | 'tool' | 'hang'): Promise<{ port: number; close: () => Promise<void> }> {
+  const script = resolve(import.meta.dirname, 'fixtures', 'mock-llm.mjs')
+  const child: ChildProcess = spawn(process.execPath, [script, mode], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const port = await new Promise<number>((resolvePort, rejectPort) => {
+    let buf = ''
+    const timer = setTimeout(() => rejectPort(new Error(`mock-llm(${mode}) 没在 10s 内就绪：${buf}`)), 10_000)
+    child.stdout!.on('data', (c: Buffer) => {
+      buf += c.toString()
+      const m = /http:\/\/127\.0\.0\.1:(\d+)/.exec(buf)
+      if (m) {
+        clearTimeout(timer)
+        resolvePort(Number(m[1]))
+      }
+    })
+    child.on('exit', (code) => rejectPort(new Error(`mock-llm(${mode}) 提前退出：code=${code}`)))
   })
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-  const port = (server.address() as { port: number }).port
-  return { port, close: () => new Promise<void>((r) => server.close(() => r())) }
+  return { port, close: () => new Promise<void>((r) => { child.once('exit', () => r()); child.kill() }) }
 }
 
 interface RunResult {
@@ -100,7 +114,7 @@ describe('致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2
   it('★ timeout：provider 卡住首字节 ⇒ exit 1（且提示可重试）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
-    const hang = await hangingServer()
+    const hang = await startMockLlm('hang')
     try {
       const r = runCli(cwd, home, {
         DALUO_LLM_BASE_URL: `http://127.0.0.1:${hang.port}/v1`,
@@ -123,5 +137,53 @@ describe('致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2
     const r = runCli(cwd, home, {})
     expect(r.status, `缺配置必须 exit 3（实际 ${r.status}）；输出：${r.output.slice(-400)}`).toBe(3)
     expect(r.output, '要指出配哪三项（可操作）').toContain('DALUO_LLM_')
+  }, 90_000)
+})
+
+/**
+ * **收尾退出码**：run 收了尾但「没干完」也要非 0（对齐 claudecode headless 的终态口径）。
+ *
+ * 上游取源（逐行读过，不是凭记忆）：`src/cli/print.ts:965` 按 `result.is_error` 定 0/1，
+ * 而 `error_max_turns`（`src/QueryEngine.ts:853`）与 `error_max_budget_usd` 都是 `is_error: true`。
+ * ⇒ 「预算/轮次耗尽」在上游**是非 0**。daluo 此前只打 reply 就返回 ⇒ 这类收尾全是 0。
+ */
+
+describe('run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless，spec/b1-cli.md）', () => {
+  it('★ 撞轮次预算：模型一直调工具、从不收尾 ⇒ exit 1 + 一行如实说明', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `tool` 档：每次都只要求调工具（永不收尾）⇒ 由轮次预算收场
+    const mock = await startMockLlm('tool')
+    try {
+      const r = runCli(cwd, home, {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+        DALUO_SESSION_MAX_TURNS: '2',
+      })
+      expect(r.status, `被预算截断必须非 0（实际 ${r.status}）；输出：${r.output.slice(-500)}`).toBe(1)
+      expect(r.output, '要说清是「没干完」，而不是只丢一个码').toContain('本次 run 未完成')
+    } finally {
+      await mock.close()
+    }
+  }, 90_000)
+
+  it('★ 阴性对照：正常收尾（模型给了文本）⇒ exit 0（别让这条修成「一律非 0」）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMockLlm('text')
+    try {
+      const r = runCli(cwd, home, {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+        DALUO_SESSION_MAX_TURNS: '2',
+      })
+      expect(r.status, `正常收尾必须是 0（实际 ${r.status}）；输出：${r.output.slice(-500)}`).toBe(0)
+      expect(r.output).toContain('干完了。')
+      expect(r.output, '成功后不许出现「未完成」').not.toContain('本次 run 未完成')
+    } finally {
+      await mock.close()
+    }
   }, 90_000)
 })

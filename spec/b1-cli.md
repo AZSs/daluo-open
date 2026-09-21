@@ -55,6 +55,39 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
   「没真正干完」的收尾也都是 0。两条都要不要映射成非 0（以及会不会带来「模型重试成功也非 0」的假红），
   是**产品口径**，未自作主张。
 
+### 2.1 `daluo run` 的**收尾退出码**：按**终态**判（2026-09-21 定，依据上游实读）
+
+**口径**：`run` 收尾时按结构化 `RunStopReason` 决定退出码——**唯一算成功的档是 `plan-submitted`**
+（有意收尾：已交计划），其余各档（预算耗尽 / 目标未确认 / 循环熔断 / 计划未收敛 / 溢出熔断）
+一律 **1**；没有 `stopReason` = 正常跑完 = 0。致命错误仍走上面的分类器（1/2/3/4/130）。
+
+**上游依据（逐行读过，不凭记忆）**——claudecode 是本仓指定的教材：
+
+| 上游位置 | 事实 |
+|---|---|
+| `src/cli/print.ts:965` | 退出码由**终态**定：`lastMessage?.is_error ? 1 : 0`（不是「进程有没有崩」） |
+| `src/QueryEngine.ts:853` | `error_max_turns` 那个 result **`is_error: true`** ⇒ 轮次耗尽 = 非 0 |
+| `src/QueryEngine.ts:1085` | `error_during_execution`（终态无效）⇒ 非 0 |
+| `src/utils/queryHelpers.ts:56` | `isResultSuccessful`：终态是「assistant 文本/思考」或「整条 user 全是 tool_result」或 `stop_reason === 'end_turn'` 才算成功 |
+
+⇒ 两条推论都按上游结掉（此前 TODO 里那半条「口径待定」）：
+1. **「没干完」也是非 0**（轮次/预算耗尽在上游就是 `is_error`）——daluo 此前**完全不看 `stopReason`**，
+   于是这类收尾全是 0，现按 `errors.ts` 的 `STOP_REASON_EXIT_CODES` 映射成 1。
+2. **子运行里的失败被模型吸收、而整轮以有效终态收尾 ⇒ 仍是 0**（上游判的是终态，不是「过程中报没报过错」；
+   `isResultSuccessful` 那段注释里专门给「子代理结果回来的那一轮模型没话可说」开了 carve-out）。
+   daluo 与之一致 ⇒ **不改**。子运行失败的事实由日志承担可见性（`subagent/report` 事件 + 工具失败行），
+   不靠退出码表达。
+
+**「新档必须显式站队」是类型闸**：映射写成 `Record<RunStopReason, number>`（`packages/cli/src/errors.ts`），
+将来给 `RunStopReason` 加一档而不在这里表态 ⇒ `npm run typecheck` 报 TS2741（**已验红**：临时加一档 ⇒
+`error TS2741: Property '"fake-new-reason-for-gate-check"' is missing…`）。不靠自觉、也不靠运行期抽查——
+默认值会把新档**静默**归进某一侧，而漏报失败正是这条要防的事。
+
+**判据**：`packages/cli/test/errors.test.ts`（映射表逐档钉 + 唯一成功档是 `plan-submitted`）、
+`packages/cli/test/exit-code-e2e.test.ts`（**真子进程**：撞轮次预算 ⇒ 1 + 一行说明；**阴性对照**：
+正常收尾 ⇒ 0，防「修成一律非 0」）。**变异**：把 `run` 里的映射去掉 ⇒ 预算那条红
+（`expected +0 to be 1`，与 09-14 那条 TODO 的症状**同一签名**）、另三条致命错误判据仍绿（判据有区分度）。
+
 ### 3. 参数/usage 完善
 
 - usage 文本列全命令：`daluo run "<prompt>"` / `daluo chat [--resume <log>]` / `daluo tui` / `daluo ls` /

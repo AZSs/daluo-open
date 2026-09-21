@@ -14,7 +14,7 @@ import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } f
 import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
-import { classifyCliError } from './errors.ts'
+import { classifyCliError, exitCodeForStopReason } from './errors.ts'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -223,6 +223,14 @@ async function main() {
 
     console.log(`\n${result.reply}\n`)
     console.log(`日志: ${result.logFile}`)
+    // 收尾退出码（对齐 claudecode headless：**终态不是成功 ⇒ 非 0**）。此前只打 reply 就返回，
+    // 于是「预算截断 / 目标未确认 / 循环熔断 / 计划未收敛」这些**没干完**的收尾一律 exit 0——
+    // CI 分不出「干完了」与「被截断了」。口径取源与那张穷尽表见 errors.ts 的 STOP_REASON_EXIT_CODES。
+    const code = exitCodeForStopReason(result.stopReason)
+    if (code !== 0) {
+      console.error(`daluo: 本次 run 未完成（${result.stopReason}）——退出码 ${code}；原因已附在上面回复里`)
+      process.exitCode = code
+    }
   } finally {
     interrupt.endTurn()
     detach()

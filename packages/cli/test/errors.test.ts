@@ -7,7 +7,7 @@ import { EventLog, loadLlmConfig } from '@daluo/core'
 // 按**源码路径**引那个类（不在 core 策展导出面上，改导出面要动 api-surface 快照——不值得为一个判据动：
 // 跨包按源码路径引在测试里是本仓既有手法，server 侧多条判据也这么引 core）
 import { LlmTimeoutError } from '../../core/src/llm/retry.ts'
-import { classifyCliError } from '../src/errors.ts'
+import { STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
 
 /** CLI 错误分类（spec/b1-cli.md）：config/corrupt/network/timeout/unknown → kind + 稳定 exit code + hint。 */
 
@@ -103,6 +103,48 @@ describe('classifyCliError', () => {
   it('非 Error（字符串抛）也兜底 unknown 不崩', () => {
     const c = classifyCliError('plain string')
     expect(c.kind).toBe('unknown')
+  })
+})
+
+/**
+ * `daluo run` 的**收尾退出码**：终态不是成功 ⇒ 非 0。
+ *
+ * 口径来自上游实读（claudecode，本仓指定的教材）：`src/cli/print.ts:965` 一行定码——
+ * `gracefulShutdownSync(lastMessage?.type === 'result' && lastMessage?.is_error ? 1 : 0)`；
+ * 而 `is_error: true` 覆盖三种终态：`error_max_turns`（`src/QueryEngine.ts:853`）、
+ * `error_max_budget_usd`、`error_during_execution`（`src/QueryEngine.ts:1085`，由
+ * `isResultSuccessful`（`src/utils/queryHelpers.ts:56`）判「终态是否有效」）。
+ * ⇒ **「没干完」在上游就是非 0**；daluo 的对应物是结构化的 `RunStopReason`，此前 CLI 完全不看它。
+ */
+describe('exitCodeForStopReason（对齐 claudecode headless 的终态退出码）', () => {
+  it('★ 正常跑完（没有 stopReason）⇒ 0', () => {
+    expect(exitCodeForStopReason(undefined)).toBe(0)
+  })
+
+  it('★ 计划已提交是**成功收尾** ⇒ 0（它是本仓唯一「非正常但也没失败」的那档）', () => {
+    // 若这一条写成 1，`--plan` 那条路（只出计划、提交即收尾）会被判成失败——过头的非 0 一样是错
+    expect(exitCodeForStopReason('plan-submitted')).toBe(0)
+  })
+
+  it('★ 「没干完」的各档 ⇒ 1（逐档钉住，不是抽样）', () => {
+    for (const reason of [
+      'budget-turns', 'budget-tokens', 'budget-time',
+      'goal-incomplete', 'verification-missing',
+      'denial-loop', 'repeat-loop', 'plan-unconverged', 'compaction-failed',
+    ] as const) {
+      expect(exitCodeForStopReason(reason), `${reason} 应非 0`).toBe(1)
+    }
+  })
+
+  it('★ 收敛面：表里算成功的**只有** `plan-submitted` 一档（防止有人手滑把新档标成 0）', () => {
+    // 「新加一档必须站队」这件事由**类型**钉（`Record<RunStopReason, number>` 穷尽 ⇒ 不站队 tsc 报错），
+    // 不靠这条运行期判据。这里钉的是另一半：表里**不许出现第二个 0**——
+    // 默认值会把新档静默归进某一侧，而漏报失败正是这条要防的事。
+    const 成功档 = Object.entries(STOP_REASON_EXIT_CODES).filter(([, code]) => code === 0).map(([reason]) => reason)
+    expect(成功档).toEqual(['plan-submitted'])
+    for (const [reason, code] of Object.entries(STOP_REASON_EXIT_CODES)) {
+      expect(code, `${reason} 的退出码只该是 0 或 1`).toBeLessThanOrEqual(1)
+    }
   })
 })
 

@@ -2650,12 +2650,26 @@ dsh 那版是别的控件，照抄不了。
     也无法防回归的原因。新增 `cli/test/exit-code-e2e.test.ts`（**真起子进程**量 network/timeout/config
     三档，只碰本机回环）。**变异**：`process.exit(classified.exitCode)` → `process.exit(0)` ⇒ 三档全红
     （`+0 to be 1` / `+0 to be 3`），还原后逐字节一致。
-  - **口径项仍待拍**（未自作主张，证据在 `.scratch/llm-exit-code/README.md`）：
-    ① **子运行**里的致命错误（实测：主 run 派子代理 → 子代理请求超时 → `subagent.ts:227` 把它当
-    普通工具失败吸收 → 主 run 正常收尾 ⇒ **exit 0**）——这正是 09-14 那次观察的形状；
-    ② `daluo run` 现在**完全不看 `stopReason`** ⇒ 预算截断 / 目标未确认完成 / 循环熔断这些
-    「没真正干完」的收尾也都是 0。两条要不要映射成非 0（代价：模型后来重试成功的 run 也会非 0 = 假红）
-    是产品口径。
+  - **口径已按上游实读结掉**（用户指了参考仓库；逐行取源，不凭记忆——claudecode 是本仓指定教材）：
+    口径 = **按「终态」判，不按「过程中报没报过错」判**。上游三处：`src/cli/print.ts:965`
+    （`lastMessage?.is_error ? 1 : 0`）、`src/QueryEngine.ts:853`（`error_max_turns` 的 result
+    `is_error: true`）、`src/utils/queryHelpers.ts:56`（`isResultSuccessful` 判终态有效性）。
+    落 `spec/b1-cli.md` **§2.1**。两条推论：
+    - ② **「没干完」也是非 0**（轮次/预算耗尽在上游就是 is_error）⇒ **本笔已改**：
+      `errors.ts` 新增 `STOP_REASON_EXIT_CODES`（穷尽表）+ `run.ts` 收尾据此映 1；唯一成功档是
+      `plan-submitted`。**「新加一档必须站队」由类型钉**——`Record<RunStopReason, number>` 穷尽，
+      不站队 `tsc` 报 TS2741（**已验红**：临时加一档 ⇒ `error TS2741: … 'fake-new-reason-for-gate-check' is missing…`）。
+    - ① **子运行里的失败被模型吸收、整轮以有效终态收尾 ⇒ 仍 0**（上游同判：只看终态，
+      `isResultSuccessful` 那段注释还专门给「子代理结果回来那轮模型没话可说」开了 carve-out）⇒
+      **不改**。子运行失败的事实由日志承担（`subagent/report` + 工具失败行），不靠退出码表达。
+  - **判据**：`cli/test/exit-code-e2e.test.ts` 加两条**真子进程**判据——撞轮次预算 ⇒ exit 1 + 一行
+    「本次 run 未完成」；**阴性对照**正常收尾 ⇒ 0（防「修成一律非 0」）。**变异**：去掉 `run.ts` 里的映射
+    ⇒ 预算那条红（`expected +0 to be 1`，**与 09-14 那次观察同一签名**），另三条致命错误判据仍绿
+    （证明判据有区分度）。映射表的逐档判据在 `cli/test/errors.test.ts`。
+  - **过程中踩到的一个测试基础设施坑（记下来）**：mock LLM **必须跑在独立进程**——`spawnSync` 会阻塞
+    父进程事件循环，mock 若与判据同进程就永远应答不了，子进程卡在等首字节（默认 120s），
+    量到的是**自己的死锁**（指纹：`status: null` + mock 侧「收到 0 个请求」）。已按本仓既有手法
+    落 `cli/test/fixtures/mock-llm.mjs`（`text` / `tool` / `hang` 三档）。
 
 ## 品牌标记（大罗祥云）（2026-09-17）（`4ec65f4`）
 
