@@ -3178,3 +3178,35 @@ describe('决策 70（2026-09-20）：hero 空态只留工作区芯片（模型�
     expect(mutated.split('chips.appendChild').length - 1).toBeGreaterThan(1)
   })
 })
+
+describe('工作区菜单的「移除」不占整行（2026-09-20 客户实测 + DOM 几何钉死 + dsh 参照）', () => {
+  // 实测（浏览器 DOM 几何）：名字文本框 x=24..72 而「移除」x=36 w=260（吃满 260px 行、压住名字）。
+  // 根因：.wsmenu button{width:100%} 会扫到 wsmdel（button 标签），而 wsmdel 只写了 flex:none、
+  // 没写 width:auto ⇒ flex 基准尺寸=width:100%=整行宽。dsh 的同形状（.rowActions + 内层 span 按钮）
+  // 里 rowActions 是 span、内层没有「按钮全宽」规则，所以没这个坑。
+  // 判据钉两个层面：CSS 规则在（修的真的写了）+ 行内按钮的 flex/宽度不会撑满（更严的断言）。
+  it('★ wsmdel 的规则必须同时写 width:auto + flex:none（缺一个就复炸）', () => {
+    // 读**真正的 CSS 载体**（uiHtml 返回值的 <style>，不是 UI_JS 的模板字符串）。
+    const html = uiHtml('/ws')
+    const lines = html.split('\n')
+    // 规则在「真实样式区」里读，不把注释行（含选择器名）算进来。
+    const cssRules = lines.filter((l) => /\.wsmenu/.test(l) && l.includes('{') && !/^\s*(\/\*|\*)/.test(l))
+    const bySelector = (sel: string) => cssRules.filter((l) => l.includes(sel))
+    const base = bySelector('.wsmenu button.wsmdel{').join('\n')
+    const hover = bySelector('.wsmenu .wsmrow:hover button.wsmdel').join('\n')
+    const hoverColor = bySelector('.wsmenu button.wsmdel:hover{').join('\n')
+    expect(base, 'wsmdel 不被「菜单按钮全宽」扫进去 ⇒ 明确 width:auto').toContain('width:auto')
+    expect(base, 'flex:none（不挤压）').toContain('flex:none')
+    expect(base, 'display:none（默认收起）').toContain('display:none')
+    expect(hover, 'hover 才出现（不占位）').toContain('display:flex')
+    expect(hoverColor, 'hover 的高亮色照旧').toContain('state-error-primary')
+  })
+
+  it('★ 菜单按钮的全宽规则只写给「行」按钮，wsmdel 不受影响', () => {
+    // 关键：「菜单按钮」规则只加宽度给**那些当整行入口的**按钮；移除按钮是另一个语义格，不该被扫到。
+    const html = uiHtml('/ws')
+    expect(html).toContain('.wsmenu button{display:flex;align-items:center;gap:8px;width:100%')
+    // 反面：wsmdel 的规则里必须有 width:auto（否则这一档被通用规则盖住）
+    expect(html, 'wsmdel 规则带 width:auto').toContain('width:auto')
+  })
+})

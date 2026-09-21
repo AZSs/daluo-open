@@ -1027,9 +1027,13 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
    注意要写成 .wsmenu button.wsmdel（上面那条 .wsmenu button 更特指，光写 .wsmdel 压不过它）。 */
 .wsmenu .wsmrow{display:flex;align-items:center;gap:2px}
 .wsmenu .wsmrow>button:first-child{flex:1;min-width:0}
-.wsmenu button.wsmdel{flex:none;display:none;color:var(--daluo-alias-label-tertiary)}
+.wsmenu button.wsmdel{flex:none;display:none;width:auto;min-height:0;color:var(--daluo-alias-label-tertiary)}
 .wsmenu .wsmrow:hover button.wsmdel,.wsmenu .wsmrow:focus-within button.wsmdel{display:flex}
 .wsmenu button.wsmdel:hover{color:var(--daluo-alias-state-error-primary)}
+/* 注：**.wsmenu button{width:100%} 只针对「菜单行」按钮**（起名/切换工作区那类整行入口），
+   但 .wsmdel 是同一根目录里的 button——所以要给 wsmdel 明确写 width:auto 兜住（
+   否则 flex:none 的基准尺寸取 width:100% ⇒ hover 时「移除」吃满整行、压住项目名，
+   2026-09-20 客户实测+DOM 几何钉死）。这条的判据在 server/test/ui-layout.test.ts。 */
 /* 别的根 = 项目行（dsh .projectRow：34px、圆角 8、0 8px、gap 6、悬停 interactive-bg-hover） */
 .wsrootrow{display:flex;align-items:center;gap:6px;width:100%;min-width:0;height:34px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
 .wsrootrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
