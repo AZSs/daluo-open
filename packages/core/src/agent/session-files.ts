@@ -1,7 +1,7 @@
 /**
  * 会话归属文件（spec/web-git.md 演进节）：**这件工具只许动「本会话自己写出来的文件」**。
  *
- * 为什么需要它（三家实读，见 TODO）：
+ * 为什么需要它（三家实读，见 TODO.md）：
  * - Tianshu 的 `git` 工具 commit 只暂存**会话归属**的文件（`ownedFiles`/`sessionModifiedFiles`），
  *   没有归属且无已暂存就拒——**这是它们的授权所在**（不是弹窗、也不是提示词自律）；
  * - codex 没有界面写按钮，提交靠模型跑 shell + 系统提示软规则（「Do not `git commit` … unless

@@ -5488,7 +5488,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G10-05 源码预算棘轮（redline 800 行 + 52 个点名巨石 ceiling 只降不升 + note 流水）** —— 现状：无；来源：E§4.1、1
 - [ ] **G10-06 文档索引校验（docs:check）与索引-内容一致性** —— 现状：无；来源：B§3.2、B§3.4、1
 - [ ] **G10-07 大规模静态门（60 个 verify-* 覆盖 doc-sync / 目录新鲜度 / 配置合法性 / JSDoc / i18n / 文档预算 / 应用入口）** —— 现状：无；来源：F§2I41、1
-- [ ] **G10-08 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL）** —— 现状：无；来源：F§1.3、F§2I41、1
+- [x] **G10-08 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL）** —— **已落（2026-09-21，`<hash>`）**：`scripts/check-completeness.ts`（TypeScript scanner 只扫注释；`TODO_WRITE` 标识符与 `TODO.md` 文件引用不误报；`stub` 只有带未完成语义才报；vendor fork 与本闸自身排除；自检 + 150 文件下限）；已接入 `npm run check` / pre-commit。判据：当前源码 0 误报 + 已知 TODO / stub-for-now 红 + 合法样例绿 + 文件数下限。见 `spec/completeness-gate.md`。原述：无；来源：F§1.3、F§2I41、1
 - [ ] **G10-09 分片覆盖率门（per-file 100%）+ 重复度门（jscpd）+ hygiene（publint/依赖/消费者检查）** —— 现状：无；来源：F§2I43、1
 - [ ] **G10-10 无 key 录制会话回放测试 + 快照所有权约定** —— 现状：无（D 只有 vitest）；来源：F§2I39、1
 - [ ] **G10-11 决策记录与事故复盘强制（Agent Notes 2,206 篇 + postmortem 4 篇）** —— 现状：无；来源：F§2I40、1
@@ -5982,3 +5982,41 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2965 passed / 7 skipped**，较校对前 +3；测试文件仍 253）。
+
+## G10-08 落地：完整度门（2026-09-21，`<hash>`）
+
+**做了什么**：`scripts/check-completeness.ts` + `package.json` 接入 `npm run check`（含 pre-commit）。
+
+**为什么不抄 sirius-base 的朴素子串扫描**：它的 `MARKERS = [“留口”, “后续接”, “待实现”, “精简版”, “TODO”, “FIXME”, “stub”]`
+对本仓会一次报几十条假阳性——
+
+- `TODO_WRITE` 是工具名，不是“待办”；
+- `TODO.md` 是证据文件，不是“待办”；
+- `stub` 是已实现的技术名词（结果预算 stub / 去重 stub），不是“占位实现”；
+- 页面字符串里可以合法出现 `TODO`（工具状态标签）；
+- vendored `cordis` / `cosmokit` 里有上游自己的 `TODO`，不由本仓消化。
+
+直接抄会把闸变成噪声机，最后逼人加白名单，闸就没人信了——这正是
+`spec/engineering-skeleton.md` 里“**不写 completeness 子串扫描**”的教训。
+
+**本仓做法**：
+
+1. **TypeScript scanner 只扫注释**，不扫字符串/标识符；
+2. `TODO` 用 `/\bTODO\b(?!\.md)/`——`TODO_WRITE` 是标识符（`_` 属 word char），不命中；`TODO.md` 是文件引用，不算违规；
+3. `stub` 只有**同时**带未完成语义（`not implemented / 未实现 / 待实现 / 后续 / 以后 / 暂时 / for now / placeholder / 先 stub`）才报；
+4. 受检面：`packages/core/src`、`packages/cli/src`、`packages/server/src`、`scripts/`；排除 `node_modules/`、`dist/`、`test/`、vendor 两包、本闸自身（它要解释这些词，不能拿它们当违规；识别能力由自检钉住，不是绕过）；
+5. **扫描文件数下限 150**——少于下限即 exit 2（空集上的“无残留”是真命题，不是通过）；
+6. **闸门自检**：已知 `// TODO: finish this` 必须红；已知 `// stub for now` 必须红；合法样例（`TODO.md` / `TODO_WRITE` / 字符串 `TODO`）必须不红。自检失败 ⇒ exit 2。
+
+**顺带把 6 处注释里的“TODO”引用改准确**：`见 TODO` → `见 TODO.md`，`TODO 取源` → `TODO.md 取源`。
+它们本来就是引用文件，不是未完成标记；写准确后闸不需要为它们开例外。
+
+**变异 / 红样本（退出码全部非 0）**：
+
+- **M-A** 把 `TODO` 规则放宽成子串 `/TODO/` ⇒ exit **2**（自检发现 `TODO.md` / `TODO_WRITE` 被误报——闸先判自己失效，不是拿噪声当违规）；
+- **M-B** 去掉 `stub` 的“未完成语义”约束 ⇒ exit **2**（自检发现技术性 stub 被误报）；
+- **文件数下限红样本**：把阈值临时调到 10000 ⇒ exit **2**，报“只扫到 209 个源文件，空集上的真命题没有意义”。
+
+**验证**：`npm run check` 退出码 **0**，其中完整度门报告
+`✓ 完整度门通过：已扫 209 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）`；
+全量 **2978 passed / 7 skipped**。

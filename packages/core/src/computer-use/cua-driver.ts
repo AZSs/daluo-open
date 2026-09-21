@@ -1,5 +1,5 @@
 /**
- * computer use 的**原生提供方**（spec/mcp-client.md 演进节 + TODO 的 computer use 取源）：
+ * computer use 的**原生提供方**（spec/mcp-client.md 演进节 + TODO.md 的 computer use 取源）：
  * 把上游 Cua Driver 的原生 SDK 挂成我们的工具面。
  *
  * **为什么是「接一个上游驱动」而不是自己实现桌面控制**（三家实读，2026-09-18）：

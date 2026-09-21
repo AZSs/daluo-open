@@ -79,7 +79,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ? await mcpAssemblyFromEnv(env, { artifactDir: join(toolResultsDirOf(cwd), 'mcp-images') })
     : undefined
 
-  // computer use（spec/mcp-client.md 演进节 + TODO 取源）：**缺省 off**，`DALUO_COMPUTER_USE=cua-driver` 才挂。
+  // computer use（spec/mcp-client.md 演进节 + TODO.md 取源）：**缺省 off**，`DALUO_COMPUTER_USE=cua-driver` 才挂。
   // 工具的声明一律 external ⇒ 受限档 ask、plan deny（policy 那条既有门，不新开一套）；截图与 MCP 同处置。
   const computerUse = await createComputerUseAssembly({ env, artifactDir: join(toolResultsDirOf(cwd), 'cua-images') })
 

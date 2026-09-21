@@ -1,7 +1,7 @@
 /**
  * `git_commit`（模型侧，spec/web-git.md 演进节）：**按会话归属收窄的提交**。
  *
- * 为什么只有「提交」这一个动作、而且没有 push（三家实读，见 TODO）：
+ * 为什么只有「提交」这一个动作、而且没有 push（三家实读，见 TODO.md）：
  * - 界面侧**三家都没有** git 写按钮（dsh 的变更面是纯只读卡片/审阅 tab；codex 的 TUI 只解析
  *   `::git-commit` 指令却**没有任何 dispatcher**；Tianshu 的 VS Code 扩展也没有提交按钮）。
  *   所以本仓的写路径走**模型侧工具**，变更页保持只读。
