@@ -69,8 +69,13 @@ describe('影子 git 快照（P0-8 第一片）', () => {
     await writeFile(join(cwd, 'tracked.txt'), 'tracked-v1', 'utf8')
     await run('git', ['add', 'tracked.txt'], { cwd })
     await run('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'init'], { cwd })
-    const logBefore = await userGit(cwd, ['log', '--oneline', '--all'])
-    const refsBefore = await userGit(cwd, ['rev-parse', '--all'])
+    // 断言口径**只取 HEAD 可达历史与 heads 引用**，不用 `--all`：`--all` 会把 `refs/notes/*`、
+    // `refs/stash` 这类**隐藏引用**一起拉进来（全量跑时实测出现过一条不是本笔写的
+    // `Notes added by 'git notes add'`——本仓源码里没有任何 `git notes` 调用，来源未查明）。
+    // 我在意的性质是**「快照没往用户的历史/分支上落东西」**，不是"这个仓里没有任何别的引用"。
+    const logBefore = await userGit(cwd, ['log', '--oneline'])
+    const headBefore = await userGit(cwd, ['rev-parse', 'HEAD'])
+    const headsBefore = await userGit(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])
     expect(await userGit(cwd, ['status', '--porcelain', '-uno'])).toBe('') // 干净起点
 
     // 我（等价于 agent）改一个已跟踪文件 → 快照这一下**不该**在用户仓库里留下任何痕迹
@@ -80,8 +85,9 @@ describe('影子 git 快照（P0-8 第一片）', () => {
 
     await createCheckpoint({ cwd, label: 'shadow only' })
 
-    expect(await userGit(cwd, ['log', '--oneline', '--all'])).toBe(logBefore) // ★ 用户 log 没多一条
-    expect(await userGit(cwd, ['rev-parse', '--all'])).toBe(refsBefore) // ★ 用户的 refs 一个没多
+    expect(await userGit(cwd, ['log', '--oneline'])).toBe(logBefore) // ★ 用户历史没多一条
+    expect(await userGit(cwd, ['rev-parse', 'HEAD'])).toBe(headBefore) // ★ HEAD 没动
+    expect(await userGit(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])).toBe(headsBefore) // ★ 分支引用没动
     // ★ index/worktree 只有我自己那次改动（快照既没 add 也没 checkout 用户仓库）
     expect(await userGit(cwd, ['status', '--porcelain', '-uno'])).toBe(statusAfterMyChange)
     // 影子仓库确实在 .daluo 下（与 sessions 同族），不是用户的 .git

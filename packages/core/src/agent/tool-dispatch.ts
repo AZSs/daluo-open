@@ -13,6 +13,7 @@ import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn } from './tool-result-budget.ts'
+import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { ToolRegistry } from './tool-registry.ts'
@@ -333,6 +334,14 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       // 会话归属：**从事件日志推导**（纯函数；跨 run 一致，不引入第二份状态），本批算一次
       const ownedPaths = sessionWrittenPaths(log.snapshot())
+      // 变更**前**打点（spec/workspace-rewind.md；P0-8 第二片）：这批要跑文件类工具就先把当前状态快照下来。
+      // 位置在 executeCall **之前**是对的——打在之后就撤销不了这一次改动了（那时快照已含改后内容）。
+      // 永不抛（引擎保证 + helper 再兜一层）；无 cwd / 关了 / 非文件类工具 → 静默 no-op，不打扰工具循环。
+      await checkpointBeforeMutation({
+        cwd: ctx.workspace?.cwd,
+        env: process.env,
+        pending: calls.map((c) => ({ toolName: c.toolName, input: c.input })),
+      })
       const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
         executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
@@ -384,4 +393,3 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
     },
   }
 }
-
