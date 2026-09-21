@@ -3,6 +3,8 @@
  * classifyCliError 纯函数（收 error，不碰 process）——注入可测。沿 error.cause 收集全部 message 再判定。
  */
 
+import type { RunStopReason } from '@daluo/core'
+
 export type CliErrorKind = 'config' | 'corrupt' | 'network' | 'timeout' | 'interrupted' | 'usage' | 'unknown'
 
 export interface ClassifiedCliError {
@@ -119,4 +121,47 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   }
   // hint 不重复 message——否则输出「daluo: X」+「提示：X」同一句打两遍（自审 #9）
   return { kind: 'unknown', exitCode: 1 }
+}
+
+/**
+ * **终态 ⇒ 退出码**：run 收了尾但「没干完」也要非 0。
+ *
+ * 口径来自上游实读（claudecode，本仓指定的教材；不按记忆、逐行取源）：
+ * - `src/cli/print.ts:965` 一行定码——`gracefulShutdownSync(lastMessage?.type === 'result'
+ *   && lastMessage?.is_error ? 1 : 0)`：退出码由**终态**（result 的 `is_error`）决定，
+ *   而不是「进程有没有崩」；
+ * - `is_error: true` 覆盖三种终态：`error_max_turns`（`src/QueryEngine.ts:853`）、
+ *   `error_max_budget_usd`、`error_during_execution`（`src/QueryEngine.ts:1085`，
+ *   由 `isResultSuccessful`（`src/utils/queryHelpers.ts:56`）判「终态是否有效」）。
+ * ⇒ **「没干完」（轮次/预算耗尽）在上游就是非 0。** 子运行（子代理）里发生的失败若被模型吸收、
+ * 且整轮以有效终态收尾，上游仍是 0——判的是**终态**，不是「过程中有没有报过错」。
+ *
+ * daluo 的对应物是结构化的 `RunStopReason`（即上游 `result.subtype` 的位置）。表里唯一算成功的档是
+ * `plan-submitted`：它是「已交计划」这种**有意收尾**（spec/plan-mode.md），不是被截断。
+ *
+ * **这张表是穷尽的**（`Record<RunStopReason, number>`）：将来加一档新 stopReason 而不到这里站队，
+ * `npm run typecheck` 当场报错——「新档必须显式表态」不靠自觉。（之所以这么设计：默认值会把新档
+ * **静默**归进某一侧，而漏报失败正是这条要防的事。）
+ *
+ * 码取 1 而不是新开一个：与上游同码（上游一律 1），且本仓既有表里 1 就是「失败」那一档
+ * （`network`/`timeout`/`unknown`）——CI 只需判「非 0」。
+ */
+export const STOP_REASON_EXIT_CODES: Readonly<Record<RunStopReason, number>> = {
+  // 有意收尾：计划已提交（`exit_plan_mode` 结束回合）——**成功**，不是异常停
+  'plan-submitted': 0,
+  // 以下都是「这次没干完」
+  'budget-turns': 1,
+  'budget-tokens': 1,
+  'budget-time': 1,
+  'goal-incomplete': 1,
+  'verification-missing': 1,
+  'denial-loop': 1,
+  'repeat-loop': 1,
+  'plan-unconverged': 1,
+  'compaction-failed': 1,
+}
+
+/** `daluo run` 收尾时的退出码：没有 stopReason（正常跑完）= 0，其余查穷尽表。 */
+export function exitCodeForStopReason(stopReason: RunStopReason | undefined): number {
+  return stopReason === undefined ? 0 : STOP_REASON_EXIT_CODES[stopReason]
 }
