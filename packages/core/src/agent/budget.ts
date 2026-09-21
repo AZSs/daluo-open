@@ -41,6 +41,14 @@ export interface BudgetState {
   turns: number
   /** 已消耗 token（request step 从 response.usage 累计）。 */
   tokens: number
+  /**
+   * 累计的**输入** token 与其中的**缓存命中** token（provider 报了才累计；没报就缺省不写）。
+   * **口径**：`tokens`（= 输入 + 输出）按**全价**记——预算因此是保守的（缓存命中那部分本可以更便宜，
+   * 但我们不据此放宽预算：宁可早停，也不赌 provider 的计费口径）。这两项只用于**可观测性**：
+   * 撞预算时告诉用户「这一轮的钱有多少其实是缓存命中」（没有它，人看到"token 用超了"会误判成真烧了钱）。
+   */
+  promptTokens?: number
+  cachedTokens?: number
   /** run 开始时刻（epoch ms；时长预算据此算）。 */
   startedAt: number
   /** 命中预算时置位（run 结束原因）。 */
@@ -115,7 +123,11 @@ export function describeBudgetStop(reason: BudgetStopReason, state: BudgetState)
     'budget-tokens': 'token',
     'budget-time': '时长',
   }
-  return `⛔ 已达运行预算（${which[reason]}上限；${parts.join(' / ')}）——本次执行被停止，未完成的部分需要另行处理（拆小任务 / 提高预算后重试）`
+  // 命中率只在 provider 真报过 cachedTokens 时写（没报就不编——与用量展示同一条口径）
+  const 缓存 = state.cachedTokens !== undefined && state.promptTokens !== undefined && state.promptTokens > 0 && state.cachedTokens > 0
+    ? `；其中 ${state.cachedTokens}/${state.promptTokens} 输入 token 命中前缀缓存（${Math.round((state.cachedTokens / state.promptTokens) * 100)}%）——那部分通常计价更低`
+    : ''
+  return `⛔ 已达运行预算（${which[reason]}上限；${parts.join(' / ')}）——本次执行被停止，未完成的部分需要另行处理（拆小任务 / 提高预算后重试）${缓存}`
 }
 
 /** 预算守门：超限 → 置 stop + 走向 end；未超/无预算 → 直通 request。 */

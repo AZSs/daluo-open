@@ -61,6 +61,35 @@ describe('① 日志 append ⇒ 消息序列 append（纯函数）', () => {
     expect(m2.length).toBeGreaterThan(m1.length)
     expect(m2.slice(0, m1.length), '前 N 条必须逐字节不变').toEqual(m1)
   })
+
+  it('★ 派生历史**冻结**：就地改它当场抛（dsh 把这条做成「不可表达」，不是靠纪律）', async () => {
+    // 为什么值得钉：把前缀缓存弄坏的改动，绝大多数是「就地改历史」——而它改完从外部看不出来
+    // （实测：前缀中间改一个词 ⇒ 命中 0）。上游 dsh 的解法是让它**在语言层面不可表达**
+    // （`2026-07-05-reconstructable-requests.zh.md`：通过投影变异已记录历史会抛异常）。
+    const dir = await tempDir()
+    const log = await EventLog.create(join(dir, 's.jsonl'))
+    const ev = (o: Record<string, unknown>, seq: number) =>
+      log.append({ sessionId: 's1', seq, ts: '2026-09-21T00:00:00.000Z', ...o } as never)
+    await ev({ type: 'session/created' }, 1)
+    await ev({ type: 'message/user', content: '改个东西' }, 2)
+    await ev({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'ls' } }] }, 3)
+    await ev({ type: 'tool/result', toolCallId: 'c1', output: 'ok' }, 4)
+    const msgs = foldToLlmMessages(log.state)
+
+    expect(Object.isFrozen(msgs), '数组本身冻结').toBe(true)
+    expect(Object.isFrozen(msgs[0]), '消息对象冻结').toBe(true)
+    expect(() => (msgs as unknown as ChatMessage[]).push({ role: 'user', content: 'x' })).toThrow()
+    expect(() => { (msgs[0] as unknown as { role: string }).role = 'assistant' }).toThrow()
+    // 真实形状：LLM 形态里 content 是 string/null（推理走 reasoning_content、工具走 tool_calls）
+    // ⇒ 要冻的历史面是 **tool_calls**（模型当时要求的调用）。第一版判据断言 content 是数组 ⇒ 那个形状
+    // 在 LLM 形态里根本不存在（当场红，说明判据得对准真形状而不是我想当然的形状）。
+    const withCalls = msgs.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls))
+    expect(withCalls, '这条判据要有一条带 tool_calls 的历史消息').toBeDefined()
+    const calls = (withCalls as unknown as { tool_calls: unknown[] }).tool_calls
+    expect(Object.isFrozen(calls), 'tool_calls 数组冻结').toBe(true)
+    expect(() => calls.push({ id: 'x' })).toThrow()
+    expect(() => { (calls[0] as { id: string }).id = 'x' }).toThrow()
+  })
 })
 
 /** 记录每次真请求（messages/tools）的 mock LLM；按请求序号给脚本化答复。 */
