@@ -2912,6 +2912,10 @@
       return
     }
     if (ev.type === 'session/created' || ev.type === 'assistant/delta') return
+    // `context/injected`（spec/system-prompt.md 决策 7）= 动态上下文块落进日志，**不画行**：
+    // 它是给模型看的上下文（日期/工作区/记忆…），不是用户说的话、也不是过程诊断。
+    // 要查它就去日志/导出里看（那里逐字存着当时发出去的那一段）。
+    if (ev.type === 'context/injected') return
     /**
      * **log-only 事件不画行**（R25；spec/session-events.md）：session/labels 是"关联标识"，
      * fold 对它 no-op、界面也不该画——它一度漏进这条兜底、**显示成一行原始 type session/labels**

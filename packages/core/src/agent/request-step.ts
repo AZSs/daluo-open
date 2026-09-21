@@ -23,7 +23,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import {
-  buildContextBlock, contextNotePart, injectUserContext, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
+  buildContextBlock, contextNotePart, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 
@@ -145,12 +145,12 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       ]
       let chatMessages = await buildMessages()
 
-      // 动态 context 块**在压缩检查之前**就建好并注入：压缩摘要那次调用要发**与主请求逐字节相同**的
-      // 消息序列（含这个块），否则前缀会在块的位置断开、暖前缀复用不成立（spec/llm-timeline 见 llm-transport 缓存节）。
-      // 但一次 turn 里模型常先发 tool_calls、**最终回复产生在后续轮**（末条是 tool result）——
-      // 守卫会让会话指令对最终回复失效（context.smoke 曾因此失败：模型读了文件却漏了指令）。
-      // 不重复堆积：chatMessages 每轮由 buildMessages() 从 log.state 重建，块从不持久化，故不累积。
-      // 位置稳定：injectUserContext 每次定位「最后一个 user 消息之前」。
+      // 动态 context 块：**落日志**（spec/system-prompt.md 决策 7）。从前是每轮重建 + 插在「最后一个
+      // user 消息之前」——循环内位置稳定（命中 99%），但**跨用户轮新 user 消息一到块就跳位**，位置比上一轮
+      // 整段历史还早 ⇒ 前缀从那儿断、上一轮整段历史被重算（实测首请求 87%，会话越长越糟）。
+      // 现在：块作为 `context/injected` 事件追加进日志（**整块逐字去重**——相同就不追加），
+      // 位置从此固定 ⇒ 请求重新是「日志的纯函数 + 只在尾部追加」。
+      // 仍**先于压缩检查**建块：压缩摘要那次调用要发与主请求逐字节相同的消息序列，暖前缀复用才成立。
       const parts: ContextPart[] = []
       // memory autoRecall 的重入安全由 memorySession.injected 去重保证（重跑时 fresh 为空、无副作用）
       {
@@ -220,7 +220,23 @@ if (log.state.planMode) {
         ctx.pendingReminders.length = 0
       }
       const block = buildContextBlock([...parts, ...reminderParts])
-      if (block) chatMessages = injectUserContext(chatMessages, block)
+      if (block !== undefined) {
+        // 去重：与 fold 态里**最后一条** source='context' 的消息逐字比对（看模型会看到的那一份，
+        // 天然兼容压缩遮蔽），相同就**不追加**——零增长、零前缀变化（工具循环内的常见情形）。
+        const 上一条 = [...log.state.messages].reverse().find((m) => m.role === 'user' && m.source === 'context')
+        const 相同 = 上一条 !== undefined && 上一条.role === 'user' && 上一条.content === block
+        if (!相同) {
+          await log.append({
+            sessionId: log.state.sessionId ?? '',
+            seq: log.snapshot().length + 1,
+            ts: new Date().toISOString(),
+            type: 'context/injected',
+            content: block,
+          })
+        }
+      }
+      // 无论追加与否都从日志重建一次：追加了就是「块进历史」，没追加就是原样（幂等）。
+      chatMessages = await buildMessages()
 
       // 发送前上下文预算（spec/compaction.md 演进）：按 token 估算超阈值 → compact 再重建再发。
       // breaker 上限 3（防连续压缩死循环）；enableLlmSummary 用 llm+9 段模板摘要，否则规则摘要兜底。
@@ -256,7 +272,9 @@ if (log.state.planMode) {
         while (compacted < 3 && estTokens(histChars) > threshold) {
           await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
           compacted += 1
-          chatMessages = injectUserContext(await buildMessages(), block) // fold 已折叠，重建消息（含摘要 + 保留窗口）+ 补回同一个上下文块
+          // 压缩后重建（含摘要 + 保留窗口）：块已在日志里（追加在尾部、压缩不遮蔽它）⇒ 直接重建即可，
+          // 不再"补回" —— 这正是决策 7 换来的性质（块是历史的一部分，位置不随轮次漂）。
+          chatMessages = await buildMessages()
           histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
         }
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）

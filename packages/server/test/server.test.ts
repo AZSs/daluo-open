@@ -150,7 +150,8 @@ describe('server HTTP 壳', () => {
       expect(log.state.sessionId).toBe('srv_1')
       // 2026-09-17 翻面：契约多了 prompt/system（这一轮真发出去的 system，spec/web-ui.md 决策 49）。
       // **顺序**：user 先落（runner 写用户消息），request step 装配时再记 system。
-      expect(log.snapshot().map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'message/assistant'])
+      // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；实测顺序在 prompt/system 之后）。
+      expect(log.snapshot().map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant'])
     })
   })
 

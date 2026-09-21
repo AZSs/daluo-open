@@ -58,7 +58,7 @@ describe('AgentRunner 多轮续跑', () => {
     expect(types.filter((t) => t === 'session/created')).toHaveLength(1) // created 不重复
     expect(types.filter((t) => t === 'message/user')).toHaveLength(2)
     // 2026-09-17 翻面：多了一条 prompt/system（决策 49）——它**只在变化时记**，故两轮同配置只一条
-    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6]) // created+prompt/system+ (user+assistant) ×2
+    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]) // created+prompt/system+context/injected(决策 7)+ (user+assistant) ×2
     await decision.fiber.dispose()
   })
 

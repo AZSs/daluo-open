@@ -12,6 +12,11 @@ export interface FoldedUserMessage {
   content: string
   /** 该消息来自哪条待发项（spec/input-queue.md 的投递回执；只有经队列投递的才有）。 */
   inboxId?: string
+  /**
+   * `'context'` = 这条不是用户说的话，而是**动态上下文块的注入**（`context/injected`，
+   * `spec/system-prompt.md` 决策 7）。判据/去重据此把它与真实用户消息分开。
+   */
+  source?: 'context'
 }
 
 /** 一条反馈（spec/message-feedback.md）。 */
@@ -367,6 +372,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       state.messages.push({ role: 'user', content: event.content, ...(delivered !== undefined ? { inboxId: delivered } : {}) })
       return state
     }
+    case 'context/injected':
+      // 动态上下文块（spec/system-prompt.md 决策 7）：渲染成 **user 侧消息**（与从前注入的形态一致），
+      // 但位置**固定在日志里**——从前的临时注入每轮重建、跨用户轮会跳位（前缀从那儿断）。
+      state.messages.push({ role: 'user', content: event.content, source: 'context' })
+      return state
     case 'message/assistant':
       state.messages.push({ role: 'assistant', content: event.content })
       scanToolCalls(state, event.content)

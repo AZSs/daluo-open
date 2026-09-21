@@ -77,6 +77,20 @@ export const MessageUserSchema = BaseEventSchema.extend({
 })
 
 /**
+ * 动态上下文注入（`spec/system-prompt.md` 决策 7）：**块文本原样落日志**——「模型可见 ⟺ 已持久引用」。
+ *
+ * 为什么要进日志（实测驱动）：块此前每轮重建、由 `injectUserContext` 插在「最后一个 user 消息之前」——
+ * **工具循环内**位置稳定（命中 99%），但**跨用户轮**新 user 消息一到块就跳位，位置比上一轮整段历史还早
+ * ⇒ 前缀从那儿断、**上一轮整段历史被重算**（实测首请求 87%，会话越长越糟）。落日志后位置固定
+ * ⇒ 请求重新是「日志的纯函数 + 只在尾部追加」。
+ */
+export const ContextInjectedSchema = BaseEventSchema.extend({
+  type: z.literal('context/injected'),
+  /** 渲染后的块文本（含 `[context:<kind>]` 头）——**就是模型看到的那一段**，逐字存。 */
+  content: z.string(),
+})
+
+/**
  * 本次请求的真实 token 用量（spec/session-event.md 演进节）。
  * 字段名与 LLM 客户端 `LlmResponse.usage` **同源**（`llm/client.ts`）——不引第二套命名。
  * **缺省 = provider 未回**（如部分流式实现）：不写 `{0,0}`——「没拿到」与「用了 0」是两回事。
@@ -694,6 +708,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   InboxRemovedSchema,
   InboxRequeuedSchema,
   MessageUserSchema,
+  ContextInjectedSchema,
   MessageAssistantSchema,
   AssistantDeltaSchema,
   ToolResultSchema,

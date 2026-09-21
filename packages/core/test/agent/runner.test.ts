@@ -47,8 +47,9 @@ describe('AgentRunner.run', () => {
     const log = await EventLog.restore(logFile)
     const snapshot = log.snapshot()
     // 2026-09-17 翻面：多一条 prompt/system（决策 49：这一轮真发出去的 system）
-    expect(snapshot.map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'message/assistant'])
-    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3, 4]) // 多一条 prompt/system（决策 49）后 seq 仍连续
+    // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；实测顺序在 prompt/system **之后**）
+    expect(snapshot.map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant'])
+    expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]) // 多一条 prompt/system（决策 49）后 seq 仍连续
     await decision.fiber.dispose()
   })
 

@@ -129,7 +129,8 @@ describe('tool 循环', () => {
     const log = await EventLog.restore(logFile)
     const types = log.snapshot().map((e) => e.type)
     // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
-    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'message/assistant', 'tool/result', 'message/assistant'])
+    // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；**只在首轮**——块不变就不重复追加）
+    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant', 'tool/result', 'message/assistant'])
     // fold 态 toolCalls 有结果
     expect(log.state.toolCalls.get('call_1')?.output).toBe('SECRET_CONTENT')
     await decision.fiber.dispose()
@@ -269,20 +270,23 @@ describe('tool 循环', () => {
     const firstMsgs = firstBody.messages as { role: string; content: string }[]
     const secondMsgs = secondBody.messages as { role: string; content: string }[]
 
-    // 首轮：context 块注入，且前置到最后一个 user（本轮 prompt）之前
-    const ctxIdx = firstMsgs.findIndex((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))
-    const lastUserIdx = firstMsgs.map((m) => m.role).lastIndexOf('user')
+    // **判据翻面**（2026-09-21，`spec/system-prompt.md` 决策 7）：从前块"前置到最后一个 user 之前"，
+    // 实测那个位置是**跨用户轮的前缀杀手**（块随最后一个 user 消息跳位 ⇒ 上一轮整段历史被重算）。
+    // 现在块**落日志**（`context/injected`）⇒ 位置固定、请求只追加。故断言改成钉「位置固定」这条新性质：
+    const isCtx = (m: { content: unknown }): boolean =>
+      typeof m.content === 'string' && m.content.includes('[context:session-instruction]')
+    const ctxIdx = firstMsgs.findIndex(isCtx)
+    const promptIdx = firstMsgs.findIndex((m) => m.content === '读 data.txt')
     expect(ctxIdx).toBeGreaterThanOrEqual(0)
-    expect(ctxIdx).toBeLessThan(lastUserIdx)
+    expect(promptIdx, '用户那句话在块之前（块是追加在尾部的一条历史）').toBeLessThan(ctxIdx)
 
-    // 第二轮（tool 循环后续轮）：**仍注入**——最终回复在这一轮产生，块若消失则会话指令对结果失效
-    // （context.smoke 曾因此失败：模型读了文件却漏了「末尾回显 CTX_OK_99」指令）
-    const secondCtxIdx = secondMsgs.findIndex((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))
+    // 第二轮（tool 循环后续轮）：**仍在场**（最终回复在这一轮产生，块若消失会话指令对结果失效）
+    const secondCtxIdx = secondMsgs.findIndex(isCtx)
     expect(secondCtxIdx).toBeGreaterThanOrEqual(0)
-    // 位置仍正确：在最后一个 user 之前（tool 循环里最后一个 user 是首轮 prompt）
-    const secondLastUserIdx = secondMsgs.map((m) => m.role).lastIndexOf('user')
-    expect(secondCtxIdx).toBeLessThan(secondLastUserIdx)
-    // 不重复堆积：块只出现一次（每轮从 fold 重建，不累积）
+    // **位置固定** = 就在首轮那个下标上（后面新增的 assistant/tool 都排在它之后）⇒ 前缀整段可复用。
+    // 这是决策 7 换来的核心性质，也是从前那个"前置"写法做不到的。
+    expect(secondCtxIdx, '块的位置不随后续轮次漂移').toBe(ctxIdx)
+    // 不重复堆积：仍只出现一次——**从前靠"每轮从 fold 重建、不累积"，现在靠 `context/injected` 的整块去重**。
     expect(secondMsgs.filter((m) => typeof m.content === 'string' && m.content.includes('[context:session-instruction]'))).toHaveLength(1)
     await decision.fiber.dispose()
   })

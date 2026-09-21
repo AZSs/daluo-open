@@ -163,7 +163,8 @@ describe('AgentRunner enableSubagent E2E', () => {
     const types = log.snapshot().map((e) => e.type)
     expect(types).toEqual([
       // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
-      'session/created', 'message/user', 'prompt/system', 'message/assistant',
+      // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；实测顺序在 prompt/system 之后）
+      'session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant',
       'subagent/start', 'subagent/report', 'tool/result', 'message/assistant',
     ])
     const start = log.snapshot().find((e) => e.type === 'subagent/start')
