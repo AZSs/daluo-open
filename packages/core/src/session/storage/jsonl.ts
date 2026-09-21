@@ -4,6 +4,7 @@
  * 纯文件读写：事件 ↔ JSONL 文件，不管理 session 目录/不 mkdir/不写批。
  */
 import { mkdir, open, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 
 import { SessionEvent, SESSION_EVENT_TYPES } from '../event/schema.ts'
@@ -30,7 +31,36 @@ export function parseVersionHeader(line: string): number | undefined {
 
 /** 把事件序列化成一行 JSONL（末尾带换行）。 */
 export function serializeEvent(event: SessionEventType): string {
-  return JSON.stringify(event) + '\n'
+  return JSON.stringify({ ...event, $sha256: eventChecksum(event) }) + '\n'
+}
+
+/**
+ * 事件行校验和（sha256 前 16 位十六进制）。
+ *
+ * **为什么不用 CRC32**：CRC 只防随机位翻转，防不了「合法 JSON 的有意/工具性改写」（重新排版、
+ * 字段顺序调整、语义替换后仍可能碰撞）；sha256-64 足以把这类改动判成不同。
+ * 取前 16 位十六进制（64 bit）是为了控制日志体积：每事件固定 +27 字节，碰撞概率对本仓
+ * 的「读侧防篡改/防工具静默改写」足够；它不是密码学签名，不防有能力的攻击者重算。
+ */
+export function eventChecksum(event: SessionEventType): string {
+  return createHash('sha256').update(JSON.stringify(event), 'utf8').digest('hex').slice(0, 16)
+}
+
+/** 校验已解析的原始事件行（老日志无 `$sha256` → 通过；有则必须匹配）。 */
+function verifyEventChecksum(raw: Record<string, unknown>, file: string, line: number): void {
+  const checksum = raw['$sha256']
+  if (checksum === undefined) return
+  if (typeof checksum !== 'string') {
+    throw new Error(`corrupt session log at ${file}:${line}: $sha256 不是字符串`)
+  }
+  const { $sha256: _ignored, ...event } = raw
+  const expected = createHash('sha256').update(JSON.stringify(event), 'utf8').digest('hex').slice(0, 16)
+  if (checksum !== expected) {
+    throw new Error(
+      `corrupt session log at ${file}:${line}: 事件校验和不匹配（记录 ${checksum}，实际 ${expected}）——` +
+        `该行 JSON 合法但内容与写入时不一致`,
+    )
+  }
 }
 
 /**
@@ -326,6 +356,7 @@ export async function loadEventsDetailed(
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
+    verifyEventChecksum(raw, file, i + 1)
     // **未知事件类型**：在 schema parse **之前**判（parse 会把「不认识」和「脏数据」混成同一个错）。
     //
     // **诊断必须收窄到「type 是字符串、且不在已知集合里」**：`type` 缺失/非字符串**不是**「更新的

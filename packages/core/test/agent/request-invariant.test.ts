@@ -12,6 +12,7 @@ import {
 } from '../../src/agent/request-invariant.ts'
 import { LlmClient, type ChatMessage } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import { eventChecksum } from '../../src/session/storage/jsonl.ts'
 import { foldToLlmMessages } from '../../src/agent/to-llm.ts'
 
 /**
@@ -189,7 +190,18 @@ describe('③ 接线：比对读的是**日志文件**，不是活跃内存态',
         已改 = true
         const 原文 = await readFile(logFile, 'utf8')
         expect(原文, '自检：要改的那条 user 消息在磁盘上').toContain('读一下 a.txt')
-        await writeFile(logFile, 原文.replace('读一下 a.txt', '读一下 b.txt'), 'utf8') // 等长替换
+        // 等长替换 + **重算 $sha256**：存储层校验和负责拦“不会重算校验和的篡改”；
+        // 这条不变式判据要测的是更下一层——**连校验和都对、但磁盘仍与活跃内存分叉**时能不能发现。
+        // （只改内容不改校验和 ⇒ 会先被存储层拦住，测不到本模块；这是 G3-07 落地后的层级反应。）
+        const lines = 原文.split('\n')
+        const index = lines.findIndex((line) => line.includes('读一下 a.txt'))
+        expect(index, '自检：找到目标事件行').toBeGreaterThanOrEqual(0)
+        const raw = JSON.parse(lines[index]!) as Record<string, unknown> & { content?: unknown }
+        raw['content'] = '读一下 b.txt'
+        const { $sha256: _ignored, ...event } = raw
+        raw['$sha256'] = eventChecksum(event as never)
+        lines[index] = JSON.stringify(raw)
+        await writeFile(logFile, lines.join('\n'), 'utf8') // 等长替换
       })
       let 抛了吗 = false
       let 消息 = ''

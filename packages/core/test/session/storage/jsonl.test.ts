@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { appendEvent, appendEvents, loadEvents, serializeEvent } from '../../../src/session/storage/jsonl.ts'
+import { appendEvent, appendEvents, eventChecksum, loadEvents, serializeEvent } from '../../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../../src/session/fold.ts'
 import type { SessionEvent } from '../../../src/session/event/schema.ts'
 
@@ -29,8 +29,55 @@ const createdEvent: SessionEvent = {
 }
 
 describe('serializeEvent', () => {
-  it('把事件序列化成一行 JSONL（末尾带换行）', () => {
-    expect(serializeEvent(createdEvent)).toBe(JSON.stringify(createdEvent) + '\n')
+  it('把事件序列化成一行 JSONL（末尾带换行）+ 行级 sha256 前 16 位', () => {
+    expect(serializeEvent(createdEvent)).toBe(JSON.stringify({ ...createdEvent, $sha256: eventChecksum(createdEvent) }) + '\n')
+  })
+})
+
+describe('行级校验和（G3-07）', () => {
+  it('append 自动带 $sha256；load 校验通过并剥掉存储字段（事件本身不变）', async () => {
+    const file = join(await tempDir(), 's.jsonl')
+    await appendEvent(file, createdEvent)
+    const line = (await readFile(file, 'utf8')).trim().split('\n')[1]
+    const raw = JSON.parse(line!) as Record<string, unknown>
+    expect(raw['$sha256']).toBe(eventChecksum(createdEvent))
+    await expect(loadEvents(file)).resolves.toEqual([createdEvent])
+  })
+
+  it('老日志没有 $sha256 → 照读（零迁移）', async () => {
+    const file = join(await tempDir(), 'old.jsonl')
+    await writeFile(file, JSON.stringify(createdEvent) + '\n', 'utf8')
+    await expect(loadEvents(file)).resolves.toEqual([createdEvent])
+  })
+
+  it('★ 内容被外部改过但 JSON 仍合法 → fail loud（这正是 CRC/只查 JSON 防不住的形态）', async () => {
+    const file = join(await tempDir(), 'tampered.jsonl')
+    await appendEvent(file, createdEvent)
+    const text = await readFile(file, 'utf8')
+    const tampered = text.replace('"type":"session/created"', '"type":"message/user"')
+    await writeFile(file, tampered, 'utf8')
+    await expect(loadEvents(file)).rejects.toThrow(/事件校验和不匹配/)
+  })
+
+  it('$sha256 本身被改坏 → fail loud（不是静默当无校验）', async () => {
+    const file = join(await tempDir(), 'badsum.jsonl')
+    await appendEvent(file, createdEvent)
+    const raw = JSON.parse((await readFile(file, 'utf8')).trim().split('\n')[1]!) as Record<string, unknown>
+    raw['$sha256'] = '0'.repeat(16)
+    await writeFile(file, JSON.stringify(raw) + '\n', 'utf8')
+    await expect(loadEvents(file)).rejects.toThrow(/\$sha256 不是字符串|事件校验和不匹配/)
+  })
+
+  it('批量 append 同样带校验和（fork 前缀不绕过完整性）', async () => {
+    const file = join(await tempDir(), 'batch.jsonl')
+    await appendEvents(file, [createdEvent, { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: 'x' }])
+    const lines = (await readFile(file, 'utf8')).trim().split('\n').slice(1)
+    expect(lines).toHaveLength(2)
+    for (const line of lines) {
+      const raw = JSON.parse(line) as Record<string, unknown>
+      expect(typeof raw['$sha256']).toBe('string')
+    }
+    await expect(loadEvents(file)).resolves.toHaveLength(2)
   })
 })
 
@@ -306,7 +353,7 @@ describe('appendEvents（批量）', () => {
     // 纪律与单条 append 相同：残行与新事件之间有换行隔开（残行随后成中间行、load 会 fail loud，
     // 那是既有的「先 restore 修复再续写」流程管的事）——这里只钉住「新事件没被写坏」
     const text = await readFile(file, 'utf8')
-    expect(text.endsWith('\n' + JSON.stringify(next) + '\n')).toBe(true)
+    expect(text.endsWith('\n' + serializeEvent(next))).toBe(true)
   })
 
   it('expected 身份不符 → fail loud（与单条 append 同防线）', async () => {
