@@ -1575,6 +1575,48 @@ dsh 那版是别的控件，照抄不了。
 - 验证：`npm run check` 全绿（242 文件 / 2837 用例）；`npm run build` 后 `dist/` 三件、资源 `cmp` 一致；
   `npm run verify:install` 通过。**顺带瘦了**：`run.js` 1928.6 KB → **1174.4 KB**。
 
+## 提示词前缀缓存：口径 + 压缩摘要复用暖前缀 + 判据（2026-09-21）（`<待回填>`）
+
+触发：用户问「dsh 的 kv 缓存/暖前缀/append-only、openclaw 的通用适配、codex 的另一条路，我们能学到什么」。
+**先量后改**，全部结论都有数：
+
+| 实测（`api.example.com/hub/v1` → `deepseek-v4-flash`） | prompt | cached |
+|---|---|---|
+| 首次 | 760 | 0 |
+| 同前缀 + 尾部追加 | 768 | **512（67%）** |
+| **前缀中间改一个词** | 769 | **0** |
+| daluo 真跑一次工具往返（第 2 轮） | 15055 | **14848（98.6%）** |
+
+- **上游取源（逐条实读）**：dsh —— `core/agent-loop/README.md:158-160` 的 KV Cache 规则
+  （append-only 只在 system/schema/更早历史**字节相同**时成立；**就地替换 system 节点** ⇒ 从该节点首 token
+  起失效、node 0 就是全失效；`systemPromptUpdate: 'in-history'` 把变更**追加在缓存历史之后**）、
+  `README.md:186-188`（中断合成的工具结果也是 append-only）、
+  `compaction-basic/src/summarizer.ts`（摘要调用复用暖前缀）、
+  `tests/request-cache.e2e.ts`（**真 key 断言「第一条之后每次请求 cacheReadTokens > 0」**，注释写明块粒度 64 token）、
+  用量口径把 cached 单列并从 input 扣掉（`docs/subsystems/llm-streaming.zh.md`）。
+  codex —— 走 Responses API 的 `previous_response_id`（`rollout-trace/.../conversation.rs:168`）：
+  **前缀交给服务端持有**，客户端只发增量，不需要客户端的 append-only 纪律。
+  openclaw —— **本机没有这个仓，未核实**（只按用户口径讨论）。
+- **落地 1：压缩摘要复用暖前缀**（`session/compact-prompt.ts` + `agent/request-step.ts`）。
+  旧写法「另拼 system + 把历史拍平成文本」**必然 0 命中**，而压缩恰在「上下文最贵」时触发。
+  现在 = **与主请求逐字节相同的消息序列 + 尾部一条指令**；工具 schema 照传（它在 token 流前部，
+  变了就全断），靠指令约束不调用，真调了 ⇒ 回落 `ruleSummary`（既有兜底）。
+  **过程中查出并修的一个真顺序 bug**：摘要调用发生在**动态 context 块注入之前** ⇒ 块不在摘要请求里，
+  前缀从块的位置就断。改成「块先建（压缩检查之前），摘要与主请求共用同一份数组」，压缩重建后**再补回同一个块**。
+  （这个漏一开始**没有判据管**——变异「压缩后不补块」不红，补了判据才算覆盖。）
+- **落地 2：把 append-only 变成判据**（此前一条都没有）：`core/test/agent/prefix-cache.test.ts` 4 条
+  （①日志 append ⇒ 消息序列 append（纯函数）；②工具循环第 2 次请求以第 1 次为前缀 + **正向对照块在场**；
+  ③摘要请求同 system / 真消息 / 同 tools；④摘要**以前一次真发出去的主请求为前缀**）
+  + **活体** `prefix-cache.smoke.test.ts`（真 key，工具往返第二轮 `cachedTokens > 0`；无 key 自动 skip）。
+  **变异验证**：①摘要恢复「另拼 prompt」⇒ ③ 两条红；②压缩后不补块 ⇒ ③ 红。
+- **口径落 `spec/llm-transport.md` 演进3**（含三条路的差别与「别把断点当通用解」：DeepSeek 自动前缀缓存、
+  唯一杠杆是前缀稳定；Anthropic 显式 `cache_control`；OpenAI 自动 + `prompt_cache_key`），
+  `spec/compaction.md` 同步记摘要那条。
+- **仍未做（在案，等口径）**：①会话中途的 system 变化改成「追加 in-history」而不是就地重建
+  （触发场景：切模型 / 切工作区 / 项目规范文件被改；实测「就地改前缀 ⇒ 命中 0」就是代价）；
+  ②budget 现在按 `promptTokens`（**含 cached**）累加（`request-step.ts:288`）——比 dsh 口径保守，
+  要不要在预算告警里带上命中率，或按 dsh 口径扣掉 cached。
+
 ## 项目规范进上下文（2026-09-21，用户口径「必须读项目规范」）（`fa73b96`）
 
 起因：评估「用 daluo 重构 `analyse-codegen-bug`」时发现 daluo **完全不读项目级 `AGENTS.md` / `CLAUDE.md`**

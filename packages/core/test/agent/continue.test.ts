@@ -7,6 +7,10 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import { SUMMARY_INSTRUCTION } from '../../src/session/compact-prompt.ts'
+
+/** 摘要指令的首行（单行、无换行 ⇒ JSON 体里不被转义）——判据靠它认出「这次是摘要调用」。 */
+const SUMMARY_MARK = SUMMARY_INSTRUCTION.split('\n')[0]!
 
 /** 多轮会话续跑（spec/chat-continue.md）：同一 logFile 多次 run = 续跑，fold 态含历史。 */
 
@@ -135,7 +139,10 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
       // 于是它对"摘要没接 signal"这个改动完全无感（第一版就是这样：改坏了也照样绿）。
       const body = String(init?.body ?? '')
       if (calls === 1) {
-        firstCallWasSummary = body.includes('你是会话压缩器')
+        // 锚点换成**摘要指令的首行**（单一来源）：旧的「你是会话压缩器」是另一份 summary system 的开头，
+        // 那个形状已按「复用暖前缀」改掉（spec/llm-transport.md 演进3）——探测锚点跟着换，
+        // 但这条判据要的性质不变：**必须证明卡住的是摘要那次调用**（卡在主请求上它对本文改动无感）。
+        firstCallWasSummary = body.includes(SUMMARY_MARK)
         markStarted()
       }
       await new Promise<void>((_res, rej) => {

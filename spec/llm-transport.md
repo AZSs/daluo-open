@@ -153,6 +153,57 @@ export class LlmClient {
 
 订阅用户 429 不重试 / fast-mode cooldown / Persistent 无人值守无限重试 / 跨 provider（Bedrock/Vertex）故障转移 / SDK 400 max-tokens 自愈（daluo 无 max_tokens）/ cost 价格表（usage 字段已够）。
 
+## 演进3：提示词前缀缓存（KV cache）——「前缀字节稳定 + 增量追加」（2026-09-21）
+
+**为什么单独立一节**：这件事**只有一条杠杆**——provider 的前缀缓存按**逐 token 前缀**匹配，
+于是「省不省」几乎全由**客户端怎么组织请求**决定，而它此前在 daluo **没有任何判据**（架构上是对的，
+但没人钉住 ⇒ 任何「就地改历史」的改动都能悄悄把它弄坏）。上游把它做成成文规则 + 活体判据
+（dsh `core/agent-loop/README.md:158-160` 的 KV Cache 规则、`tests/request-cache.e2e.ts` 拿真 key 断言
+「第一条之后每次请求 `cacheReadTokens > 0`」；codex 走另一条路，见下）。
+
+**本仓实测**（2026-09-21，`api.example.com/hub/v1` → `deepseek-v4-flash`，探针脚本见 TODO）：
+
+| 场景 | prompt | cached |
+|---|---|---|
+| 首次 | 760 | 0 |
+| **同前缀 + 尾部追加** | 768 | **512**（67%；512 = 64×8 ⇒ 块粒度 ~64 token 对得上） |
+| **前缀中间改一个词** | 769 | **0**（就地改前缀 = 全失效） |
+| daluo 真跑一次工具往返（第 2 轮） | 15055 | **14848**（98.6%） |
+
+⇒ 网关**透传** DeepSeek 的缓存指标（`prompt_tokens_details.cached_tokens` 与 `prompt_cache_hit_tokens`），
+`cachedTokens` 这条观测面在真实链路上有信号（`cli/src/usage.ts` 已打 `cache N (%)`、网页侧画命中率）。
+
+**规则（谁动了这几样，命中就断）**：
+1. **静态 system 必须逐字节稳定**（会话内）。daluo 已有的纪律正是为它：`task`/`extraSystem` 移出 system
+   （`58a19d7`）、`date` 走动态块（`spec/system-prompt.md` 决策 2/6）、**项目规范文件**放静态前缀
+   （工作区内不变 ⇒ 相容；中途改文件会让缓存从 system 那一段起失效，`prompt/system` 事件会多落一笔）。
+2. **工具 schema 是前缀的一部分**：变了就从那里起全部失效 ⇒ 任何"另发一次请求"的辅助调用
+   （压缩摘要等）要**照传同一份 tools**，否则前缀从 tools 那段就断。
+3. **动态 context 块的位置要稳定**：daluo 每次把它注入成**独立的 user 消息**、定位「最后一个 user 消息之前」
+   （`context-block.ts`）——在一个 turn 的工具循环内位置不动 ⇒ 前缀可复用；
+   **跨用户轮**它会前移（上一次那处不再有块）⇒ 从块的位置起断一次（这是设计的固有代价，非 bug）。
+4. **历史只能追加**：消息由纯函数从 append-only 事件日志 fold 出来（`to-llm.ts`），
+   **压缩是唯一的例外**——它按设计重写历史头（`compaction/summary` 替换旧消息），前缀就此重置。
+
+**压缩摘要复用暖前缀**（`session/compact-prompt.ts` + `request-step`）：摘要的输入是**整份历史**，
+是会话里最贵的一段，而压缩恰在最贵时触发。旧写法（另拼 system + 把历史拍平成文本）**必然 0 命中**；
+现在改成「**与主请求逐字节相同的消息序列 + 尾部一条指令**」（上游 dsh 同款做法），
+且调用前**先注入 context 块**（否则前缀在块的位置就断——这条是实测出来的，不是想出来的）。
+工具 schema 照传、靠指令约束不调用；真调了 ⇒ 拿不到正文 ⇒ 回落 `ruleSummary`。
+
+**三条路子的差别（别照搬）**：DeepSeek 是**自动前缀缓存**（唯一杠杆 = 前缀稳定 + 块粒度 ~64 token）；
+Anthropic 是**显式 `cache_control` 断点**（要标点）；OpenAI 是**自动（≥1024 token）+ 可选
+`prompt_cache_key`**，而 codex 另走一条：用 Responses API 的 `previous_response_id` 把前缀**交给服务端持有**
+（客户端只发增量 ⇒ 不需要客户端的 append-only 纪律）。⇒ **别把「断点式」当通用解**：对 DeepSeek 这类
+自动缓存，插断点不会带来收益，能做的只有前缀稳定（这条也与「通用适配对 DeepSeek 提升不大」的观察一致）。
+
+**判据**：`core/test/agent/prefix-cache.test.ts` 4 条（①日志 append ⇒ 消息序列 append；
+②工具循环第 2 次请求以第 1 次为前缀 + 正向对照块在场；③摘要请求同 system/真消息/同 tools；
+④摘要以前一次主请求为前缀）+ **活体** `prefix-cache.smoke.test.ts`（真 key 断言工具往返第二轮
+`cachedTokens > 0`；无 key 自动 skip，不进 pre-commit）。
+**变异验证**：①把摘要恢复成「另拼一份 prompt」⇒ ③ 两条红；②压缩后不补回 context 块 ⇒ ③ 红
+（这条一开始**没红**——暴露出「压缩后丢块」没人管，补了判据才算覆盖）。
+
 ## Out of Scope
 
 - 流式 SSE（streaming.md，后续增强）。
