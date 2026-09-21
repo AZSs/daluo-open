@@ -5079,7 +5079,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [x] **G2-17 空工具结果注入占位符（防 prompt 尾部空块触发停序列/整回合零输出）**（2026-09-21 已落，见 P0-07） —— 现状：无；来源：G#11、G§3#21、1
 - [ ] **G2-18 bash 超时自动转后台（不死进程）+ 回写 task id 与输出文件路径** —— 现状：有（浅）D§1 120s/600s 超时 + 后台模式，但超时不转后台；来源：G#12、G§3#4；C§1.2、C§11.2、2
 - [ ] **G2-19 bash 三段式输出预算（成功内联 30k / 失败 10k head+tail / 5GB 杀进程）** —— 现状：有（浅）D§1 工具结果预算；来源：C§1.2、C§1.10#5、C§11.2、1
-- [x] **G2-20 命令语义表：exit code 不是布尔（grep exit 1 = 无匹配）** —— ✅ **已落（2026-09-21，`<hash>`）**：`agent/command-semantics.ts`（否定退出码表 + 末段程序启发式）+ bash 语义信封 + 完成门 `isGenuinePass`（既不算失败也不算通过）；判据 +24、变异 3（退出码均 1）。见 `spec/tools.md` Further Notes「退出码不是布尔」与 `spec/a2-plan-goal.md` A2b-2、本文件末「G2-20 落地」；来源：G#14、C§1.2、C§11.2、2
+- [x] **G2-20 命令语义表：exit code 不是布尔（grep exit 1 = 无匹配）** —— ✅ **已落（2026-09-21，`0400cd8` + `909a0cb`）**：`agent/command-semantics.ts`（否定退出码表 + 末段程序启发式 + 透明 wrapper 剥离）+ bash 成功结果 + **事件级** `exitSemantics`（不过结果预算）+ 完成门 `isGenuinePass`（既不算失败也不算通过）；判据 +37、变异 8（退出码均 1）。见 `spec/tools.md` Further Notes「退出码不是布尔」与 `spec/a2-plan-goal.md` A2b-2、本文件末「G2-20 落地」；来源：G#14、C§1.2、C§11.2、2
 - [ ] **G2-21 只读命令白名单的参数级永久排除（-x/--exec/-S/-F 等，各带原因）** —— 现状：有（浅）D§3 SAFE_READONLY_PROGRAMS 10 个程序硬编码；来源：G§4、1
 - [ ] **G2-22 死循环检测 `doom_loop`（同工具同输入重复 3 次触发 ask）** —— 现状：不确定；来源：C§3.2、C§3.10#2、C§11.2、1
 - [ ] **G2-23 Read 原生支持图片 / PDF / Notebook** —— 现状：无（图片只支持工具回传 image）；来源：G#15、C§1.2、2
@@ -5091,7 +5091,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G2-29 持久 PTY 作为独立工具面（open/send/read/signal/close/list）** —— 现状：有（浅）D§18 有 PTY 接缝，但模型工具面是一次性 bash（F#15）；来源：F§2C15；D§18、2
 - [ ] **G2-30 结构化编辑与视图工具（str-replace-editor / notebook-edit / codesearch）** —— 现状：无；来源：F§2C16、2
 - [ ] **G2-31 发现层工具不经过 shell（打包 ripgrep 走 subprocess）** —— 现状：有（浅）D§1 rg 优先 + Node 兜底；来源：F§2C17、1
-- [x] **G2-32 按 token 预算的读工具 + 精确续读坐标与全文 token 数** —— ✅ **已落（2026-09-21，`<hash-read>`）**：超预算读 → 截断到**行边界** + `TruncatedReadEnvelope`（`nextOffset`/`totalLines`/`totalTokens`/`remainingLines`/`hint`），按坐标接力**无重叠无空洞**拼回全文（真跑一条）；超宽单行仍如实报错（给不出坐标就不假装截断）。判据 +4、变异 3（退出码均 1）。见 `spec/result-budget.md` §6、本文件末「G2-32 落地」；来源：F§2B10、F§3#17、1
+- [x] **G2-32 按 token 预算的读工具 + 精确续读坐标与全文 token 数** —— ✅ **已落（2026-09-21，`aa069be`）**：超预算读 → 截断到**行边界** + `TruncatedReadEnvelope`（`nextOffset`/`totalLines`/`totalTokens`/`remainingLines`/`hint`），按坐标接力**无重叠无空洞**拼回全文（真跑一条）；超宽单行仍如实报错（给不出坐标就不假装截断）。判据 +4、变异 3（退出码均 1）。见 `spec/result-budget.md` §6、本文件末「G2-32 落地」；来源：F§2B10、F§3#17、1
 - [ ] **G2-33 工具结果溢出落盘（spill）+ 精确省略元数据（exact/unknown，且不把权限失败折进 truncated）** —— 现状：无；来源：F§2B11、F§3#7/11/28、1
 - [ ] **G2-34 工件层 artifact：超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验** —— 现状：无；来源：E§2#6、E§1.2、1
 - [ ] **G2-35 大工具结果落盘 + 2000 字节预览 + `<persisted-output>` 包装 + 幂等写（flag wx）** —— 现状：无；来源：G§1.1#5、G§3#3、1
@@ -6063,7 +6063,7 @@ token 与命中率；成本看板等有定价表再做（`spec/budget.md` 已记
 
 **验证**：`npm run check` 退出码 **0**，全量 **2985 passed / 7 skipped**（较本笔前 +7）。
 
-## G2-20 落地：退出码不是布尔（2026-09-21，`0400cd8` + `<hash>`）
+## G2-20 落地：退出码不是布尔（2026-09-21，`0400cd8` + `909a0cb`）
 
 **做了什么**：新增 `packages/core/src/agent/command-semantics.ts`——否定退出码表
 （`grep`/`egrep`/`fgrep`/`rg`/`git grep` 的 1 = 无匹配；`diff`/`git diff` 的 1 = 有差异；
@@ -6108,7 +6108,7 @@ bash 工具命中否定时返回 **成功结果**：正文是人话文本（stdo
 5. 这不是权限门——policy 的命令门继续用 `bash-rules.ts` 的保守分词器（分段是启发式，
    claudecode 原注释亦写明不得用于安全判断）。
 
-**判据（+43）**：
+**判据（+37）**：
 - `command-semantics.test.ts` 21：末段程序（管道/与或/分号链、引号里的分隔符不算分隔符、剥路径前缀、
   `git <子命令>` 合成含全局选项、透明 wrapper、**不剥** `sudo`/`xargs`/`sh -c`、子壳噪音、
   命令替换赋值保守算失败）；grep 系 1 = 无匹配 / grep 2 = 故障 / diff·test·`[` 的 1 /
@@ -6118,8 +6118,9 @@ bash 工具命中否定时返回 **成功结果**：正文是人话文本（stdo
   有匹配 → 纯文本（零回归）；exit 2 → error；`git diff --no-index --exit-code` 有差异；
   `[ -f … ]`·`test -f …` 条件为假；`find` 的 1 仍报失败；`exit 1` → error；超时被杀 → error；
   `diff` 差异正文留在正文里；
-- `completion-guard.test.ts` 2：否定退出码**不算验证通过**（`verifiedBy`/`ranVerificationCommand`
+- `completion-guard.test.ts` 3：否定退出码**不算验证通过**（`verifiedBy`/`ranVerificationCommand`
   都不认）+ 同一条命令 exit 0 照常算证据（证明不是把整条判据关掉）；
+  判定依据是**事件字段**（正文被换成 stub 后仍认出）；
 - `tool-result-budget.test.ts` 1：**正文被换成 stub 时 `exitSemantics` 仍在**（真洞的回归判据）；
 - `bash-background.test.ts` 2：后台 `grep` 无匹配 → 「已完成」+ 标签（不得「失败」）；表外码仍「失败」；
 - `sandbox-cloud.test.ts` 1：否定支也带「未在 OS 沙箱内执行」。
@@ -6136,15 +6137,15 @@ bash 工具命中否定时返回 **成功结果**：正文是人话文本（stdo
 
 每一处变异后均 `cp /tmp/bak-*.ts` 回写并 `diff -q` 证明字节一致。
 
-**验证**：`npm run check` 退出码 **0**，全量 **3026 passed / 7 skipped**（较本笔前 +41；
-首笔 3009 → 收口 +17）。
+**验证**：`npm run check` 退出码 **0**（本笔收口的报告数是 3026，因同一工作树里已写好 G2-32 的 4 条
+待提交用例）。本能力自身：基线 2985 → 首笔 3009（+24）→ 收口 3022（+13），**共 +37**。
 
 **自审（独立 subagent，只读对照设计）**：结论是首笔**有一个严重洞**（S1 预算冲掉语义 ⇒ 假通过，
 即上面的「为什么语义要落在事件字段」），另有 4 条中等（后台未接、沙箱说明丢、`find` 歧义码、
 wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知项**：管道遮失败（边界 4）——
 已写进 spec 与本节，不假装解决。
 
-## G2-32 落地：按预算读 + 精确续读坐标（2026-09-21，`<hash-read>`）
+## G2-32 落地：按预算读 + 精确续读坐标（2026-09-21，`aa069be`）
 
 **做了什么**：`read_file` 单次返回超字符预算（`MAX_READ_OUTPUT_CHARS` = 100k）时**不再直接 error**——
 截断到**行边界**并返回 `TruncatedReadEnvelope`：`content`（本段正文）+ `offset`/`lines`（本段范围）+
@@ -6177,7 +6178,7 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 - **M-C** `lineModel` 不剥末尾换行带来的空元素 ⇒ 0 红——**该变异是等价变异**（切片语义与计数口径
   在本用例集下没有可观察差异），如实记录：不是判据失效，是这条变异没打到判据上。
 
-**验证**：`npm run check` 退出码 **0**，全量 **3013 passed / 7 skipped**（较本笔前 +4）。
+**验证**：`npm run check` 退出码 **0**，全量 **3026 passed / 7 skipped**（本笔 +4；同工作树里另有 G2-20 收口的 13 条，两笔一起从基线 2985 走到 3026）。
 
 ## 自审追加差距（2026-09-21）——审计出、但不在 G1–G10 那 485 条里
 
