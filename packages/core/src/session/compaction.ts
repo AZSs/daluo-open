@@ -3,6 +3,143 @@
  * 摘要用确定性规则生成（不依赖 LLM）——保留会话骨架；触发策略（谁调、何时）是调用方职责。
  */
 import type { EventLog } from './event-log.ts'
+import { readFile } from 'node:fs/promises'
+
+// ---------------------------------------------------------------------------
+// 压缩后重注（`spec/compaction.md` 演进：P0-2「谁重新注入 / 谁不重新注入」的显式清单）
+//
+// 压缩会 `toolCalls.delete(shadowed)` + `messages` 替换 ⇒ 模型**丢掉它刚读过的文件正文**。
+// 上游（claudecode `compact.ts` 全量路径）的对策是重建附件：最近读文件 ≤5 个 / 总 50k token /
+// 每文件 5k token，再加 skill 附件与工具 delta 重新宣告；而**故意不重注** skill_listing
+// （`postCompactCleanup.ts:70-74` 原话：重新注入整份 skill 列表 ~4K token 纯属 cache_creation，
+// 且模型手里仍有 SkillTool schema）。
+//
+// **本仓的取舍**（三条，都已落进本节与 spec）：
+// ①**只重注「文件正文」这一类**——它是唯一「丢了就得重新花 token 读回来」的东西；goal/plan/todos/profile
+//   由 fold 自有字段跨压缩存活，动态 context 块有逐字去重自愈（`request-step.ts` 的去重注释 + 判据），
+//   两者**本就不需要重注**（重注它们等于造第二份真相）。
+// ②**数值不照抄**：上游是 token 口径且面向「把正文基本塞回去」；本仓无 tokenizer，且重注的目的是
+//   **让模型认出这些文件、不必立刻重读**（要看全文它自己有 read_file）⇒ 按本仓字符口径收紧。
+// ③**失败/超限如实记账**（`attachmentsSkipped`），绝不静默丢——模型看不到就得知道为什么。
+// ---------------------------------------------------------------------------
+
+/** 最多重注几个文件（对齐上游 ≤5）。 */
+export const REINJECT_MAX_FILES = 5
+/**
+ * 单文件重注上限（字符）。取 8k（≈2k token，按本仓 `chars ≈ 4 × tokens` 的既有估算口径）——
+ * 比上游的 5k token 保守：重注是「认出文件」，不是「还原全文」。
+ */
+export const REINJECT_MAX_PER_FILE_CHARS = 8_000
+/** 重注总量上限（字符）。40k ≈ 10k token，仍低于本仓单条工具结果的 50k 字符预算（不喧宾夺主）。 */
+export const REINJECT_MAX_TOTAL_CHARS = 40_000
+
+/** 会「读过/改过文件」的工具（重注候选来源）。 */
+const FILE_TOOL_NAMES = new Set(['read_file', 'write_file', 'edit', 'multiedit'])
+
+export interface CompactionAttachment {
+  path: string
+  content: string
+  truncated: boolean
+}
+
+/** 从工具 input 取文件路径（read/write/edit 用 `path`；multiedit 用 `paths` 数组）。 */
+function pathsOfInput(input: unknown): string[] {
+  if (input === null || typeof input !== 'object') return []
+  const rec = input as Record<string, unknown>
+  const out: string[] = []
+  if (typeof rec.path === 'string' && rec.path !== '') out.push(rec.path)
+  if (Array.isArray(rec.paths)) {
+    for (const p of rec.paths) if (typeof p === 'string' && p !== '') out.push(p)
+  }
+  return out
+}
+
+/**
+ * 最近被读过/改过的文件路径（新 → 旧，去重，最多 `limit` 个）。
+ *
+ * 来源是**日志里的 assistant tool-call**，不是进程内 readSet——压缩后那些 tool result 被遮蔽了，
+ * 但「模型当时碰过哪些文件」是日志事实，故重放可复算（原则①：投影是日志的函数）。
+ */
+export function recentTouchedPaths(log: EventLog, limit = REINJECT_MAX_FILES): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const events = log.snapshot()
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (e === undefined || e.type !== 'message/assistant') continue
+    const parts = Array.isArray(e.content) ? (e.content as unknown[]) : []
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const p = parts[j] as { type?: unknown; toolName?: unknown; input?: unknown } | null
+      if (p === null || typeof p !== 'object' || p.type !== 'tool-call') continue
+      if (typeof p.toolName !== 'string' || !FILE_TOOL_NAMES.has(p.toolName)) continue
+      for (const path of pathsOfInput(p.input)) {
+        if (seen.has(path)) continue
+        seen.add(path)
+        out.push(path)
+        if (out.length >= limit) return out
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * 读文件做重注（按预算裁剪）。**任何失败都不让压缩失败**（摘要/压缩不能成为新故障点），
+ * 但都进 `skipped` 如实记账。返回顺序与入参一致（新 → 旧）。
+ */
+export async function buildCompactionAttachments(
+  paths: readonly string[],
+): Promise<{ attachments: CompactionAttachment[]; skipped: { path: string; reason: string }[] }> {
+  const attachments: CompactionAttachment[] = []
+  const skipped: { path: string; reason: string }[] = []
+  let total = 0
+  for (const path of paths) {
+    let text: string
+    try {
+      text = await readFile(path, 'utf8')
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      skipped.push({ path, reason: typeof code === 'string' ? code : '读取失败' })
+      continue
+    }
+    if (text.trim() === '') {
+      skipped.push({ path, reason: '空文件' })
+      continue
+    }
+    const truncated = text.length > REINJECT_MAX_PER_FILE_CHARS
+    const content = truncated ? text.slice(0, REINJECT_MAX_PER_FILE_CHARS) : text
+    if (total + content.length > REINJECT_MAX_TOTAL_CHARS) {
+      skipped.push({ path, reason: `超出重注总额度（${REINJECT_MAX_TOTAL_CHARS} 字符）` })
+      continue
+    }
+    total += content.length
+    attachments.push({ path, content, truncated })
+  }
+  return { attachments, skipped }
+}
+
+/**
+ * 把重注渲染成**摘要消息的追加段**（单一来源：fold 与测试都用它，防两处漂移）。
+ * 渲染在两处**有意**为：不新增 `source`、不改 `messages` 形态（`[摘要]+保留窗口`）——
+ * 那样就不与动态 context 块的「最后一条逐字去重」耦合。
+ */
+export function renderCompactionAttachments(event: {
+  attachments?: readonly CompactionAttachment[]
+  attachmentsSkipped?: readonly { path: string; reason: string }[]
+}): string {
+  const atts = event.attachments ?? []
+  const skipped = event.attachmentsSkipped ?? []
+  if (atts.length === 0 && skipped.length === 0) return ''
+  const body = atts
+    .map((a) => `--- ${a.path}${a.truncated ? `（只重注前 ${REINJECT_MAX_PER_FILE_CHARS} 字符）` : ''} ---\n${a.content}`)
+    .join('\n')
+  const miss = skipped.length > 0 ? `\n（未重注：${skipped.map((s) => `${s.path}（${s.reason}）`).join('；')}）` : ''
+  return (
+    '\n\n[压缩时重注的文件内容：压缩把它们的正文折掉了，故按预算重新附上——**要看全文自己读**，别凭这段推断]' +
+    (body === '' ? '' : `\n${body}`) +
+    miss
+  )
+}
 
 export interface CompactOptions {
   /** 保留最近 N 条原消息（0 = 全折叠只剩摘要）。 */
@@ -66,6 +203,9 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     if (summary === undefined || summary === '') summary = ruleSummary(log.state.messages)
   }
 
+  // 重注：最近被读过/改过的文件正文（清单与预算见本节头注释）。读失败只记账、不影响压缩本身。
+  const { attachments, skipped } = await buildCompactionAttachments(recentTouchedPaths(log))
+
   await log.append({
     sessionId,
     seq: log.snapshot().length + 1,
@@ -74,5 +214,7 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     summary,
     keepMessages: options.keepMessages,
     shadowedToolCallIds: shadowedToolIds(log, options.keepMessages),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(skipped.length > 0 ? { attachmentsSkipped: skipped } : {}),
   })
 }

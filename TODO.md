@@ -4799,7 +4799,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-08 压缩连续失败熔断** —— 在不可恢复的超限上反复烧钱；量化依据：1,279 会话连续失败 50+，最多 3,272 次，约 250K 无效 API 调用/天（G#4、G§3#2：`compact/autoCompact.ts:66-70`；F§2B9、F§3#15：`compaction-breaker.ts:33`；H#22） ⚠️**已复核剔除（见上）**
 - [ ] **P0-09 缓存经济学闭环（延迟压缩决策 + 自适应阈值 + reclaim 闸 + 账单口径命中率 + 离线回归审计）** —— daluo 的 compaction 缺「省钱—不丢信息—不误判」闭环，且没有可观测的账单口径（E§2#1、E§1.2：`cache/advisor.ts:43`、`adaptive-threshold.ts:60`、`cache/billed-hit-rate.ts:29`、`cache-log-summary.ts:166`、`compact/reclaim-estimate.ts:110`）
 - [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** —— 「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
-- [ ] **P0-11 压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— 用户最容易感知为「上下文莫名其妙丢了」，也是 daluo 压缩最缺的一层（C§1.1、C§1.10#1、C§11.1；G#5：`services/compact/postCompactCleanup.ts:35-77`）
+- [x] **P0-11 压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— **已落（2026-09-21，`<hash>`）**：`compaction/summary` 增可选 `attachments`/`attachmentsSkipped`；`recentTouchedPaths` 从**日志**取最近读改文件；预算 ≤5 个 / ≤8k 每文件 / ≤40k 总量；失败与截断如实记账；投影渲染进摘要消息（不改 messages 形态）。判据 +7、变异 3（3/2/3 红，退出码均 1）。详见本文件末「P0 第四笔」节。用户最容易感知为「上下文莫名其妙丢了」 —— 用户最容易感知为「上下文莫名其妙丢了」，也是 daluo 压缩最缺的一层（C§1.1、C§1.10#1、C§11.1；G#5：`services/compact/postCompactCleanup.ts:35-77`）
 - [ ] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4）
 - [ ] **P0-13 worktree 隔离（会话级 + 子代理级）** —— 并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
 - [ ] **P0-14 子代理进程隔离（OOP 子进程 + NDJSON stdio + 心跳 watchdog + abort/steer 下行 + 崩溃合成 failed + 入口缺失回退进程内）** —— 子代理现在能拖垮主进程；也是「每 worker 独立资源限额」的前置（E§2#10、E§1.2：`agent/worker-process/{protocol,parent,child}.ts`；I#14/15/16）
@@ -5022,7 +5022,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G1-16 压缩前后 hook 可观测（PreCompact/PostCompact/PreCompress，含 manual/auto 区分）** —— 现状：无；来源：C§2.1、C§4.1、C§5.1、C§6.1、C§7.1、5
 - [ ] **G1-17 压缩执行者被建模成具名 agent（并被列为隐藏系统 agent）** —— 现状：无；来源：C§3.1、C§3.10#1、1
 - [ ] **G1-18 压缩模型可指定（same 或具体模型 ID）** —— 现状：无；来源：C§4.1、1
-- [ ] **G1-19 压缩后「谁重新注入 / 谁不重新注入」逐机制生存表** —— 现状：无；来源：C§1.1、C§1.10#1、C§11.1；G#5、1
+- [x] **G1-19 压缩后「谁重新注入 / 谁不重新注入」逐机制生存表**（2026-09-21 已落，见 P0-11） —— 现状：无；来源：C§1.1、C§1.10#1、C§11.1；G#5、1
 - [ ] **G1-20 压缩连续失败熔断** —— 现状：无；来源：G#4、G§2#6、G§3#2；F§2B9、F§3#15；H#22、4
 - [ ] **G1-21 压缩尾部保留 + 边界编码（tail_start_id / tail_turns 可寻址）** —— 现状：有（浅）D§12 shadowedToolCallIds、keepMessages=40；来源：G§3#17、G#3、1
 - [ ] **G1-22 压缩预留水位（摘要输出预留 20k，依据 p99.99）** —— 现状：无；来源：G#3、1
@@ -5732,3 +5732,46 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2921 passed / 7 skipped**，较本笔前 +7）。spec 同步 `spec/result-budget.md` §4/§5（stub 模板 + 内联省略
 两处形态与理由）。**实现笔 `544ecc9`**（本仓既有做法：hash 由紧随的回填笔写入）。
+
+## P0 第四笔：压缩后重注的显式清单（2026-09-21，P0-2 / J `P0-11` / `G1-19`）（本笔）
+
+**做了什么**：把「谁重新注入 / 谁不重新注入」写成可核对清单，并补上**唯一真缺的那类**——
+`compaction/summary` 增可选 `attachments`/`attachmentsSkipped`；`recentTouchedPaths` 从**日志**取最近
+读改过的文件；`buildCompactionAttachments` 按预算裁剪；`renderCompactionAttachments` 渲染进摘要消息。
+
+**先查清「哪些其实不用重注」**（避免把已有机制再实现一遍，也避免造第二份真相）：
+- **静态 system**（环境信息 + `AGENTS.md`/`CLAUDE.md`）：每请求从磁盘重算，不进 messages ⇒ 自动在；
+- **`goal`/`planMode`/`todos`/`profile`/`inbox`**：fold 自有字段，**不被 compaction 触碰**（`fold.ts` 各分支
+  注释逐条写明）⇒ 自动在；
+- **动态 context 块**：逐字去重只认「最后一条 `source='context'`」⇒ 被压掉会**自愈**重注——而且这条
+  **已有变异验证过的判据**（`spec/llm-transport.md` 记着「不补回 context 块 ⇒ ③ 红」以及
+  「这条一开始没红——暴露出『丢块』没人管，补了判据才算覆盖」）；
+- **已激活 skill 正文**：上游亦**故意不重注**（`postCompactCleanup.ts:70-74` 原话：重注整份 skill 列表
+  ~4K token **纯属 cache_creation**，且模型手里仍有 `SkillTool` schema）。
+⇒ 真缺的只有**「最近读过/改过的文件正文」**：丢了就得重新花 token 读回来。
+
+**三个设计点**：
+- **放进压缩事件，不另发 `context/injected`**：重注内容必须在日志里（原则①），挂在压缩事件上
+  **压缩与它带来的重注是同一条事实**，重放一起重建、不可能对不上。
+- **来源是日志不是 readSet**：进程内 readSet 是运行态；「模型当时碰过哪些文件」是**日志事实**，重放可复算。
+- **渲染进摘要消息的追加段**（单一来源，fold 与测试共用），**有意不新增 `source`、不改 messages 形态**——
+  那样就不与动态块的「最后一条逐字去重」耦合。
+
+**预算数值不照抄上游**（记档）：上游 token 口径 ≤5 个 / 50k 总 / 5k 每文件，且面向「把正文基本塞回去」；
+本仓无 tokenizer，且重注目的是**让模型认出文件、不必立刻重读**（要看全文它自己有 `read_file`）⇒
+按本仓 `chars ≈ 4 × tokens` 口径收紧为 **≤5 个 / ≤8k 每文件 / ≤40k 总量**，压在本仓单条工具结果预算
+（50k 字符）之下，不喧宾夺主。
+
+**失败与截断一律如实记账**：读失败（`ENOENT`）/ 空文件 / 超总额度 → 进 `attachmentsSkipped` 且渲染里列出
+「未重注：<路径>（<原因>）」；单文件超限 → 明说「只重注前 N 字符」（不假装是全文）。**压缩本身绝不因重注
+失败而失败**（摘要/压缩不能成为新故障点）。重注段自带「要看全文自己读、别凭这段推断」。
+
+**判据（+7 条）+ 变异（「规则必红过」）**：★压缩后正文与路径都回来 / 单文件超限截断且明说 / 最多 N 个且
+同文件去重（新→旧）/ 读失败进 skipped 且压缩仍成功 / 总量超限后续进 skipped / 只认文件类工具（`bash` 不算）/
+**零迁移**（无 `attachments` 的旧事件 fold 逐字一致）。
+**M-A**（去掉重注）⇒ **3 红**；**M-B**（去掉单文件与总量预算）⇒ **2 红**；**M-C**（投影侧不渲染）⇒ **3 红**；
+三者退出码均 **1**，还原后逐字节一致、11 全绿。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2928 passed / 7 skipped**，较本笔前 +7）。spec 同步 `spec/compaction.md` 新增演进节（含**逐项清单表**：
+每项写明「压缩后在不在」与依据）。**实现笔 `<hash>`**（hash 由紧随的回填笔写入）。

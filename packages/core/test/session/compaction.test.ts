@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { foldSession } from '../../src/session/fold.ts'
 import { foldToLlmMessages } from '../../src/agent/to-llm.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { compactSession, ruleSummary } from '../../src/session/compaction.ts'
+import {
+  buildCompactionAttachments, compactSession, REINJECT_MAX_FILES, REINJECT_MAX_PER_FILE_CHARS,
+  recentTouchedPaths, ruleSummary,
+} from '../../src/session/compaction.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /** Compaction（spec/compaction.md）：compaction/summary 事件 fold 语义 + LLM 上下文裁剪。 */
@@ -125,5 +128,141 @@ describe('compactSession 触发原语', () => {
     ])
     expect(summary).toContain('user: 帮我写排序')
     expect(summary).toContain('assistant: 已实现冒泡')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 压缩后重注（P0-2：「谁重新注入 / 谁不重新注入」的显式清单）。
+// 压缩会 `toolCalls.delete(shadowed)` + `messages` 替换 ⇒ 模型**丢掉它刚读过的文件正文**。
+// 上游锚点：claudecode `compact.ts` 全量路径重建附件（最近读文件 ≤5 个 / 总 50k token / 每文件 5k）。
+// 本仓取舍（数值、范围、记账）见 `compaction.ts` 本节头注释与 `spec/compaction.md` 演进节。
+// ---------------------------------------------------------------------------
+
+describe('压缩后重注文件附件（P0-2）', () => {
+  /** 造一轮：user + assistant(文件类工具 tool-call) + tool/result。 */
+  function fileRound(seq: number, path: string, toolName = 'read_file'): SessionEvent[] {
+    return [
+      { sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `看 ${path}` },
+      {
+        sessionId: 's1', seq: seq + 1, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+        content: [{ type: 'tool-call', toolCallId: `cf_${seq}`, toolName, input: { path } }],
+      },
+      { sessionId: 's1', seq: seq + 2, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: `cf_${seq}`, output: `见 ${path}` },
+    ]
+  }
+
+  async function makeLog(rounds: SessionEvent[][]): Promise<{ log: EventLog; file: string }> {
+    const file = await tempLogFile()
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    let seq = 2
+    for (const r of rounds) {
+      for (const e of r) {
+        await log.append({ ...e, seq } as SessionEvent)
+        seq += 1
+      }
+    }
+    return { log, file }
+  }
+
+  async function tempDirWith(prefix: string): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), prefix))
+    dirs.push(dir)
+    return dir
+  }
+
+  it('★ 压缩后模型仍能看到刚读过的文件正文与路径（此前遮蔽即永久丢）', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const target = join(dir, 'cfg.txt')
+    await writeFile(target, 'SECRET-CONFIG-CONTENT', 'utf8')
+    const { log, file } = await makeLog([fileRound(2, target)])
+
+    await compactSession(log, { keepMessages: 1 })
+
+    const restored = await EventLog.restore(file)
+    const text = JSON.stringify(restored.state.messages)
+    expect(text).toContain('SECRET-CONFIG-CONTENT') // ★ 正文回来
+    expect(text).toContain(target) // 路径也在（模型知道是哪个文件）
+    // 仍在**摘要那个消息**里（不新增 source、不改 messages 形态）
+    expect(restored.state.messages[0]?.role).toBe('assistant')
+  })
+
+  it('单文件超限 → 截断并**明说只重注了前 N 字符**（不假装是全文）', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const big = join(dir, 'big.txt')
+    await writeFile(big, 'A'.repeat(REINJECT_MAX_PER_FILE_CHARS + 500), 'utf8')
+    const { log, file } = await makeLog([fileRound(2, big)])
+
+    await compactSession(log, { keepMessages: 1 })
+
+    const restored = await EventLog.restore(file)
+    const text = JSON.stringify(restored.state.messages)
+    expect(text).toContain(`只重注前 ${REINJECT_MAX_PER_FILE_CHARS} 字符`)
+    expect(text.length).toBeLessThan(REINJECT_MAX_PER_FILE_CHARS + 2_000)
+  })
+
+  it('最多重注 N 个文件、同一文件读两次只重注一次（新→旧去重）', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const paths: string[] = []
+    for (let i = 0; i < REINJECT_MAX_FILES + 1; i++) {
+      const p = join(dir, `f${i}.txt`)
+      await writeFile(p, `正文-${i}`, 'utf8')
+      paths.push(p)
+    }
+    // 第一轮重复读第一个文件（验证去重），随后依次读其余
+    const rounds = [fileRound(2, paths[0]!), fileRound(5, paths[0]!), ...paths.slice(1).map((p, i) => fileRound(8 + i * 3, p))]
+    const { log } = await makeLog(rounds)
+
+    const got = recentTouchedPaths(log)
+    expect(got).toHaveLength(REINJECT_MAX_FILES) // 去重后仍受 N 上限
+    expect(new Set(got).size).toBe(got.length) // 无重复
+    // 新 → 旧：最后读的排最前
+    expect(got[0]).toBe(paths[paths.length - 1])
+  })
+
+  it('读失败 → **如实记账**（skipped）且压缩仍成功（不成为新故障点）', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const missing = join(dir, 'never-existed.txt')
+    const { log, file } = await makeLog([fileRound(2, missing)])
+
+    await expect(compactSession(log, { keepMessages: 1 })).resolves.toBeUndefined()
+
+    const restored = await EventLog.restore(file)
+    const text = JSON.stringify(restored.state.messages)
+    expect(text).toContain('未重注')
+    expect(text).toContain('never-existed.txt')
+    expect(text).toContain('ENOENT')
+  })
+
+  it('总量超限 → 后续文件进 skipped 且如实列出（不静默丢）', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const paths: string[] = []
+    for (let i = 0; i < 8; i++) {
+      const p = join(dir, `w${i}.txt`)
+      await writeFile(p, 'B'.repeat(REINJECT_MAX_PER_FILE_CHARS), 'utf8') // 每个都顶到单文件上限
+      paths.push(p)
+    }
+    const { attachments, skipped } = await buildCompactionAttachments(paths)
+    // 每文件 8k、总额 40k ⇒ 最多 5 个进去，其余如实记账
+    expect(attachments.length).toBe(5)
+    expect(skipped.length).toBe(3)
+    expect(skipped[0]?.reason).toContain('超出重注总额度')
+  })
+
+  it('只认文件类工具：bash 的 tool-call 不产生重注（防把命令当路径去读）', async () => {
+    const { log, file } = await makeLog([round('s1', 2, 'echo hi')])
+    await compactSession(log, { keepMessages: 1 })
+    const restored = await EventLog.restore(file)
+    expect(JSON.stringify(restored.state.messages)).not.toContain('压缩时重注')
+  })
+
+  it('零迁移：没有 attachments 的旧压缩事件照读，摘要形态与从前逐字一致', () => {
+    const folded = foldSession([
+      { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' },
+      { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '早先的问题' },
+      { sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: '早先的回答' }] },
+      { sessionId: 's1', seq: 4, ts: '2026-09-07T00:00:00.000Z', type: 'compaction/summary', summary: '旧摘要', keepMessages: 0, shadowedToolCallIds: [] },
+    ])
+    expect(folded.messages[0]).toEqual({ role: 'assistant', content: [{ type: 'text', text: '[前文摘要] 旧摘要' }] })
   })
 })
