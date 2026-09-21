@@ -8,8 +8,9 @@
  *
  * 键用点分命名空间（`workspace.activeRoot`），值必须是 JSON 能表达的东西。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+
+import { atomicWriteFile } from '../session/storage/atomic-file.ts'
 
 export const SETTINGS_VERSION = 1
 
@@ -147,9 +148,9 @@ export function loadSettingsSync(file: string): SettingsFile {
 
 /** 写设置（保留顶层未知键）。自动建父目录。 */
 export async function saveSettings(file: string, settings: SettingsFile): Promise<void> {
-  mkdirSync(dirname(file), { recursive: true })
   const out = { ...settings.extra, version: settings.version, values: settings.values }
-  writeFileSync(file, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 })
+  // 同目录 tmp + fsync + rename（G3-08）：整份设置是单 JSON 快照，崩溃不留半截。
+  await atomicWriteFile(file, JSON.stringify(out, null, 2) + '\n')
 }
 
 /** 设一个键（`undefined` = 删掉它）。返回新对象，不改原对象。 */

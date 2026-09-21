@@ -10,9 +10,11 @@
  * **两条纪律原样带过来**：①文件含密钥 ⇒ `mode 0600`；②读写只认已知字段
  * （所以「设置」另起一份 settings.json——混一起会被下一次保存静默抹掉）。
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+
+import { atomicWriteFile } from './storage/atomic-file.ts'
 
 /**
  * 一个模型条目（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）。
@@ -203,20 +205,13 @@ export async function loadUserConfig(file: string): Promise<UserConfig> {
 
 /** 写用户配置（覆盖）。空字段不落盘（保持文件干净、便于人工查看）。自动建父目录。 */
 export async function saveUserConfig(file: string, config: UserConfig): Promise<void> {
-  mkdirSync(dirname(file), { recursive: true })
   const out: Record<string, unknown> = {}
   if (config.providers && config.providers.length > 0) out.providers = config.providers
   if (config.activeProviderId) out.activeProviderId = config.activeProviderId
   if (config.trustedDirs && config.trustedDirs.length > 0) out.trustedDirs = config.trustedDirs
-  writeFileSync(file, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 }) // 含密钥 → 仅属主可读
-  // `mode` 只在**创建**时生效（POSIX）：已存在的文件若权限更宽，重写不会把它收紧。
-  // 判据抓到的真事：测试预置了一份 0644 的 config.json，保存后仍是 0644——「含密钥 ⇒ 0600」
-  // 这条纪律在"重写"这一路上失守。所以写完显式 chmod（幂等，代价一次系统调用）。
-  try {
-    chmodSync(file, 0o600)
-  } catch {
-    /* 非属主或特殊文件系统：做不到就保持原样（不因为改权限失败而让保存整体失败） */
-  }
+  // 同目录 tmp + fsync + rename（G3-08）：崩溃不留半截 JSON；tmp 以 0600 创建，rename 后目标
+  // 文件继承该权限——比“先写目标再 chmod”少一个可见宽权限窗口。
+  await atomicWriteFile(file, JSON.stringify(out, null, 2) + '\n')
 }
 
 /** 三键是否齐备（**首次运行判定**与引导跳过都据此）。 */
