@@ -108,7 +108,7 @@
 
 ### sirius（daluo 的前一代主仓）：撕裂 turn、按 token 预算的读、影子 git 快照（2026-09-21）
 
-- [x] **撕裂 turn 的确定性 synthetic closer（语义级闭合，不只是字节级容错）** —— **已落（2026-09-21，`<hash>`）**：`closeInterruptedTurn`（幂等 + 确定性）挂在 run 开头；只发一个 `tool-outcome-unknown` code（本仓无法分辨「没开始」——见 `spec/session-lifecycle.md` 演进节）；中断提示对齐 codex `<turn_aborted>` 三条。判据 +8、变异 3
+- [x] **撕裂 turn 的确定性 synthetic closer（语义级闭合，不只是字节级容错）** —— **已落（2026-09-21，`e67de10`）**：`closeInterruptedTurn`（幂等 + 确定性）挂在 run 开头；只发一个 `tool-outcome-unknown` code（本仓无法分辨「没开始」——见 `spec/session-lifecycle.md` 演进节）；中断提示对齐 codex `<turn_aborted>` 三条。判据 +8、变异 3
   - **学什么**：崩溃时对未闭合的 turn 生成 synthetic closer——有 tool-call 块无 `tool/call` → `TOOL_NOT_STARTED`；
     悬空 `tool/call` → `TOOL_OUTCOME_UNKNOWN`；未闭合 step/turn → 补 `step/end`/`turn/end`；
     **已平衡日志返回空数组（幂等）**。
@@ -693,7 +693,7 @@
 | P0-2 | **压缩后「谁重新注入 / 谁不重新注入」显式清单与上限** ✅ **已落（2026-09-21，`9a3d91c`）** | 用户感知最强的「上下文莫名丢了」；也是本仓自认代价①的正解 | claudecode | `services/compact/postCompactCleanup.ts:35-77`（含 `:70-74` 不重注理由） | 压缩前后逐项断言在/不在，每项一测；「故意不重注」项带理由且有测试钉住 |
 | P0-3 | **空工具结果注入占位符** ✅ **已落（2026-09-21）** | 有真实事故（空 tool_result 落 prompt 尾部 → 某些模型整回合零输出）；修复成本几十行 | claudecode | `utils/toolResultStorage.ts:266-284`（inc-4586） | 判据 17 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）——`spec/tool-loop.md` Further Notes 演进 2 |
 | P0-4 | **中段截断（head+tail）+ 截断自证** ✅ **已落（2026-09-21，`544ecc9`）** | 日志类输出尾部才是关键；模型必须知道自己丢了什么（当前只有头截断 + 预览，`spec/result-budget.md:18`） | codex | `utils/output-truncation/src/lib.rs:14-24`；`core/src/unified_exec/head_tail_buffer.rs:3-45` | 尾部报错必须在返回内容里；截断头含原始规模；省略字节数准确 |
-| P0-5 | **撕裂 turn 的 synthetic closer + 中断语义显式化** ✅ **已落（2026-09-21，`<hash>`）** | 崩溃/中断后续跑的前提是错的；daluo 现在只有字节级 torn-tail 与「拒收孤儿」 | sirius-base（+codex 的中断注入） | `packages/sdk/src/event/interrupted-turn.ts:20`；`codex/codex-rs/core/src/context/turn_aborted.rs:10-11` | 三类撕裂样本各修一次且幂等；修复后续跑时请求可从日志独立重建 |
+| P0-5 | **撕裂 turn 的 synthetic closer + 中断语义显式化** ✅ **已落（2026-09-21，`e67de10`）** | 崩溃/中断后续跑的前提是错的；daluo 现在只有字节级 torn-tail 与「拒收孤儿」 | sirius-base（+codex 的中断注入） | `packages/sdk/src/event/interrupted-turn.ts:20`；`codex/codex-rs/core/src/context/turn_aborted.rs:10-11` | 三类撕裂样本各修一次且幂等；修复后续跑时请求可从日志独立重建 |
 | P0-6 | **事件格式代际 + 未知类型方向感知拒绝（`ignorable` 信封）** | 「日志比代码新」这一维现在完全没有处理，是会**静默丢数据**的方向 | dsh | `session-persistence/src/storage-contract.ts:75`；`session-persistence-jsonl/src/generation.ts:2` | 未知类型无标明 → 读日志抛具名错误；标 `ignorable` → 打开成功且不进 fold；代际迁移幂等 |
 | P0-7 | **记忆失效写入口（forget / invalidate 工具）** ✅ **已落（2026-09-21，`a763d62`）** | 直接修一处 **spec 声称已实现、实现没有** 的脱节（`spec/a4-memory.md:107,114,134` vs D§7.1）；现状语义是「永远无法失效」 | 天枢语义（J `P0-16`）+ dsh `unified-memory` 的 supersede/invalidate | `packages/core/src/memory/memory.ts:28,74-80`（已有 fold 判据，缺写入口）；上游 `E§1.2(unified-memory.ts supersede/invalidate)` | ✅ 判据 +13 条 + 变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）——`spec/a4-memory.md` 演进 Phase 1.5 |
 | P0-8 | **文件态快照 / rewind（影子 git：独立 `--git-dir` + scoped 路径 + 体积上限 + 选择性 restore）** | daluo 有对话时间线、**没有文件时间线**；出错只能人肉 git（7 家在做，`spec/` 全目录 `rewind` 0 命中） | sirius（+opencode 参数面 / claudecode fileHistory） | `sirius/src/snapshot/index.ts:60`、`session/revert.ts`；`opencode/packages/core/src/snapshot.ts:97-140,175-190` | 不污染用户 `.git`（跑完 `git status`/`git log` 逐字节不变）；可 list/diff/选择性 restore 单文件；> 2MB 未跟踪文件被跳过且**如实列出** |
@@ -715,7 +715,7 @@
 | P1-11 | 记忆准入闸（fail-closed）+ 溯源即准入（来源 = 会话 id + seq + 时间） | 记忆是「写进去就永远在」，且 source 是「谁写的」不是「依据什么」 | vega + 天枢语义（J `P0-15/17`） |
 | P1-12 | 记忆提取走「完美 fork」复用前缀缓存 + 越界拒绝回灌 | 用结构换成本；拒绝但不崩是子代理设计最实用的模式 | wave-agent |
 | P1-13 | 会话树（`id/parentId`）+ 分支摘要（回退不是删除） | fork 已有，但被放弃的路径不留任何痕迹 | pi |
-| P1-14 | 孤儿 tool/result 的**语义级**档位补齐 ✅ **已随 P0-5 落地（2026-09-21，`<hash>`）**（`TOOL_OUTCOME_UNKNOWN` 一类「不知道」） | 现在只有「拒收」，没有「说得出不知道」的档位（P0-5 的组件） | sirius-base |
+| P1-14 | 孤儿 tool/result 的**语义级**档位补齐 ✅ **已随 P0-5 落地（2026-09-21，`e67de10`）**（`TOOL_OUTCOME_UNKNOWN` 一类「不知道」） | 现在只有「拒收」，没有「说得出不知道」的档位（P0-5 的组件） | sirius-base |
 | P1-15 | 完整度门 + 每包运行时不变量注册表（空 checker 判非法） | 把 `CLAUDE.md` 里两条**靠人跑**的纪律变成机械闸 | sirius-base |
 | P1-16 | JSONL 崩溃安全四细节（header 与首事件同次 append / 分片为真相 / 记录器不抛 / 单事件上限） | 旁路日志不能反过来害主流程 | hicode-sandbox |
 
