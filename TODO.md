@@ -1497,7 +1497,7 @@ dsh 那版是别的控件，照抄不了。
 起因：全量 `npx vitest run` 在 2844 条里**红 1 条**，且**单跑绿**（`terminal/session.test.ts` 首屏那条）。
 逐条查根因后修在根上——两条抖动都不是「测试写得不稳」，是**产品侧的真语义缺口**与**环境竞态**。
 
-### ① 首屏空白的根因：`inferred_idle` 在「本次等待内一个字节都没来过」时也成立（`terminal/session.ts`）
+### ① 首屏空白的根因：`inferred_idle` 在「本次等待内一个字节都没来过」时也成立（`terminal/session.ts`）（`0e66c9f`）
 
 - **根因**：`startIdleTimer()` 的「输出停了」这一档，在**本次等待期内一个字节都没来过**时也会触发。
   安静在「还没起来」和「跑完了」之间分不出来——shell 冷启动/加载 rc 慢于 `idleSilenceMs` 就被判成
@@ -1509,7 +1509,7 @@ dsh 那版是别的控件，照抄不了。
   的 shell（`idleSilenceMs: 300`）。**先红后绿**：修前 `expected +0 to be 1`（`motd=""`），与全量跑那次红
   **同一签名**（这就是根因判对的证据）。终端组 38 条全绿。
 
-### ② 第二条抖动：临时仓库清理与未退出的 git 进程竞态（`ENOTEMPTY …/.git/ai`）
+### ② 第二条抖动：临时仓库清理与未退出的 git 进程竞态（`ENOTEMPTY …/.git/ai`）（`46c02f9`）
 
 - 全量并发下 `git-commit.test.ts` 红：`rm` 撞上「目录刚清空又被写进一项」。
 - **修**：`git-commit` / `git-status-seam` 两处 `afterEach` 的 `rm` 补 `maxRetries: 5`——与仓库既有先例**同一手法**
@@ -1518,7 +1518,7 @@ dsh 那版是别的控件，照抄不了。
   本仓 `.git` 217M 里它占 82%，`objects` 只有 38M）。**没动它**——那里面是可回溯的 AI 工作日志，删了不可逆。
 - **验证**：`npm run check` 全绿——**242 文件 / 2837 用例通过**（+7 skip），四道闸（typecheck / erasable / templates / site）都过。
 
-### ③ 页面三段分层：9177 行单文件拆开（`ui.ts` → `ui/{html,css,js}.ts`）
+### ③ 页面三段分层：9177 行单文件拆开（`ui.ts` → `ui/{html,css,js}.ts`）（`27c44b6`）
 
 - 切分**不改内容**，判据是**输出逐字节相同**：`uiHtml()`（4 组入参，含畸形 `themeCss`）+ `UI_JS`
   拼成 1,324,440 字节基线，切前切后 `cmp` **完全一致**。
@@ -1537,7 +1537,7 @@ dsh 那版是别的控件，照抄不了。
   `.scratch` 下另有约 20 个**历史一次性脚本**（`mutate-*` / `fix-backticks` 等）硬编码了旧路径，
   它们**不被任何闸调用**，未改（重跑前需自行改路径）。
 
-### ④ 仓库卫生：把 `git add -A` 的入口堵上
+### ④ 仓库卫生：把 `git add -A` 的入口堵上（`0b39ec6`）
 
 - `.gitignore` 补三项本机 AI 客户端的产物（此前**没被忽略**）：`.wbapp_*.genie`、`.workbuddy/`、`workspace.json`。
   动机是本仓已记过两次同类事故（12k 快照 / 整仓克隆被 `git add -A` 吞进 commit）。
