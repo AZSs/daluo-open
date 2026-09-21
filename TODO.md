@@ -5131,7 +5131,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [x] **G3-04 撕裂 turn 的确定性修复（synthetic closer：TOOL_NOT_STARTED / TOOL_OUTCOME_UNKNOWN / step-end / turn-end，幂等）** —— **已落（2026-09-21，见 P0-02）**： 现状：无（D 只有 torn-tail 截断，无语义级 turn 闭合）；来源：F§2A4、F§3#19、1
 - [ ] **G3-05 durable inbox（输入队列也是事件，可重放重建）** —— 现状：无（D 输入队列是进程内运行态）；来源：F§2A5、F§3#21、2
 - [ ] **G3-06 协议化外部会话导入（Claude Code / Codex 历史导入、去重、resync）** —— 现状：无；来源：F§2A6、1
-- [x] **G3-07 行级校验和（sha256 前 16，注释解释为何不用 CRC32）+ 首批同步落盘 + 批写窗口** —— **已落（2026-09-21，`<hash>`）**：`serializeEvent` 每行附 `$sha256`（存储字段，事件本体不含；老日志零迁移）；load 遇到即校验，JSON 合法但内容被改 ⇒ fail loud。写侧两件已有：单事件一次 write+fsync+失败回滚；批量一次 write+fsync（fork 前缀不绕过校验）。判据 +5、变异 3（4/2/2 红，退出码均 1）。见 `spec/jsonl-store.md` 演进「行级校验和」。原述：无；来源：E§2#2、E§3#2、1
+- [x] **G3-07 行级校验和（sha256 前 16，注释解释为何不用 CRC32）+ 首批同步落盘 + 批写窗口** —— **已落（2026-09-21，`2f61217`）**：`serializeEvent` 每行附 `$sha256`（存储字段，事件本体不含；老日志零迁移）；load 遇到即校验，JSON 合法但内容被改 ⇒ fail loud。写侧两件已有：单事件一次 write+fsync+失败回滚；批量一次 write+fsync（fork 前缀不绕过校验）。判据 +5、变异 3（4/2/2 红，退出码均 1）。见 `spec/jsonl-store.md` 演进「行级校验和」。原述：无；来源：E§2#2、E§3#2、1
 - [ ] **G3-08 原子写（同目录 tmp + rename，0600）+ 崩溃残留 tmp 回收（按 mtime 超时扫 `*.tmp`）** —— 现状：无；来源：E§2#2、E§3#1、3
 - [ ] **G3-09 写失败回滚到写前 size，且回滚失败不吞掉原始写错误；torn tail 只容忍最后一行** —— 现状：有（深）D§19 log-io.ts:110-137；来源：F§3#20；D§19、2
 - [ ] **G3-10 反向 JSONL 扫描器（从文件尾读最后 N 条，不必全量加载）** —— 现状：无；来源：G#27、1
