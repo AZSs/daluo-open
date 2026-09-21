@@ -1575,7 +1575,7 @@ dsh 那版是别的控件，照抄不了。
 - 验证：`npm run check` 全绿（242 文件 / 2837 用例）；`npm run build` 后 `dist/` 三件、资源 `cmp` 一致；
   `npm run verify:install` 通过。**顺带瘦了**：`run.js` 1928.6 KB → **1174.4 KB**。
 
-## 项目规范进上下文（2026-09-21，用户口径「必须读项目规范」）（`<待回填>`）
+## 项目规范进上下文（2026-09-21，用户口径「必须读项目规范」）（`fa73b96`）
 
 起因：评估「用 daluo 重构 `analyse-codegen-bug`」时发现 daluo **完全不读项目级 `AGENTS.md` / `CLAUDE.md`**
 （core/cli 里没有任何读取路径）。用户口径：**必须读**——那个仓有 26KB `CLAUDE.md` + 1.8KB `AGENTS.md` +
