@@ -1575,6 +1575,31 @@ dsh 那版是别的控件，照抄不了。
 - 验证：`npm run check` 全绿（242 文件 / 2837 用例）；`npm run build` 后 `dist/` 三件、资源 `cmp` 一致；
   `npm run verify:install` 通过。**顺带瘦了**：`run.js` 1928.6 KB → **1174.4 KB**。
 
+## 撤 CI（2026-09-21，用户决定）——计费卡死 + 公开面顾虑（`4a382ab`）
+
+起因：推完那 11 笔后核对 CI，发现**三个 job 从未启动**——注解原文
+`The job was not started because recent account payments have failed or your spending limit needs to be
+increased`；顺手核了 09-20 那次（`35503840471`）**同一条注解** ⇒ 这批「红」不是代码红，是计费。
+
+- 出路本是「转 public」（Actions 在 public 仓免费，顺带解开 README/TODO 里那条「私有仓 + 免费 plan 不支持
+  Pages」）。**按用户要求先做了「公开前清 key」**：被跟踪 859 文件 + 全部历史 4105 个 blob，唯一真凭证形态是
+  `.scratch/cc-chapters/17` 引用的 Anthropic Datadog 客户端 token（**已打码**，`3b893c0`）；`.env` 从未提交；
+  用户新给的那把与 `.env` 里那把**都没进过任何 blob**；其余命中全是占位符/夹具/变量引用（逐条见 `3b893c0`）。
+- **但非 key 项过不去**：866 个提交的作者是**公司邮箱**；24 个被跟踪文件含本机绝对路径
+  （`/Users/zhangzhi`、`D:\DesktopProjects`）；大量点名内部项目（`sirius` 82 / `Tianshu` 47 / `hicode` 6 /
+  `codemaker` 13 文件…）且 `.scratch/cc-chapters/` 是对 Claude Code **专有源码**的逐章分析。
+  更硬的一条：这个仓**靠 hash 取证**（TODO 274 + spec 82 + `.scratch` 2369 ≈ 2700 处引用）⇒
+  重写历史或压成单提交都会把这条证据链整体打空——所以「先清再公开」不是加几行 `.gitignore` 的事。
+- **决定**：撤 CI、保持私有。`.github/workflows/ci.yml` 已删除；形态（三平台阻塞矩阵 / 显式装
+  ripgrep+bwrap / Linux userns sysctl / `verify:sdk` 串在 check 之后）与那两条教训
+  （**闸的运行环境缺依赖 = 死闸，比没有闸更糟**、声明式约束必须有能真失败的检查）连同**跨平台缺口**
+  一并留档在 `spec/tech-stack.md` 的「CI（工作流）」节——撤的是工作流，不是这些教训。
+- **代价如实记**：跨平台信号只剩**本机 macOS**。CI 当年真抓到过的类（Windows 反斜杠路径语义、
+  Windows 上 `/bin/bash` ENOENT、Linux 沙箱 userns 限制）现在只能靠人肉或换平台手跑。
+- 本地闸不动：pre-commit 仍跑完整 `npm run check`（撤 CI 后它是唯一的自动闸）。
+- **留拍**：`pages.yml` 还在（它同样跑不了，且 Pages 另有 plan 边界）——一并撤掉还是留着当「发布意图」的
+  声明，待定。想恢复 CI 的三条出路（解计费 / 自托管 runner / 转 public 前先清面）写在 spec 那一节。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
@@ -1984,6 +2009,9 @@ dsh 那版是别的控件，照抄不了。
     - **变异验证**：把通知也塞进串行队列（退化成第一版）→ 「在飞长任务能被取消」用例**超时红**
   - **未做（在案）**：MCP resources/prompts、HTTP 传输、`run_agent` 的服务端会话列表/自动恢复（当前续跑靠客户端显式传 `session_file`）
 - [x] **A4 · 补 CI（能力差距审计 A4）** — ✅ 已实现（2026-09-13，`.github/workflows/ci.yml`）
+    - **⚠️ 2026-09-21 撤除**：私有仓的 Actions 被账号计费卡死（三个 job 从未启动），而「转 public 换免费额度」
+      会把内部项目名 / 作者公司邮箱 / 对专有源码的逐章分析一起公开 ⇒ 用户决定取消 CI。
+      形态、教训与**跨平台缺口**都留在 `spec/tech-stack.md` 的「CI（工作流）」节。
     - **缺口**：闸门此前只有本地 husky pre-commit（可被 `--no-verify` 绕过），跨平台回归靠人肉发现——Windows 上「无沙箱回落 shell 硬编码」正是这么暴露的
     - **形态**：CI 里**不引入本机没有的步骤**，跑的就是 `npm ci` + `npm run check`；矩阵 ubuntu/windows **阻塞**，macOS **experimental（非阻塞）**——darwin 的 seatbelt 真跑用例首次上 CI 是否可用未验证，绿了转阻塞
     - **不做**：B5 的 Linux bwrap 真跑**没进 CI**——`buildBwrapProfileArgs` 只有纯函数单测，真跑需要先写 Linux 沙箱集成用例 + 一个允许 `bwrap`/userns 的 runner（GitHub 默认 runner 是否可用未验证）。这是下一步，不是本轮假装做完的事
