@@ -43,6 +43,8 @@ interface Session {
   compact: { contextWindowTokens: number; keepMessages: number }
   /** 计划模式档（spec/plan-mode.md 演进节）。 */
   planMode: import('@daluo/core').PlanModeChoice
+  /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
+  invariants: boolean
 }
 
 async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
@@ -72,6 +74,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     budget: s.budget,
     compact: s.compact,
     planMode: s.planMode,
+    invariants: s.invariants,
   }
 }
 
@@ -92,6 +95,7 @@ function runOpts(s: Session) {
     autoExtract: { store: s.memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类）
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
+    invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
     ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
     stream: true,
   }

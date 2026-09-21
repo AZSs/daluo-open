@@ -243,6 +243,51 @@ Anthropic 是**显式 `cache_control` 断点**（要标点）；OpenAI 是**自�
 **变异验证**：①把摘要恢复成「另拼一份 prompt」⇒ ③ 两条红；②压缩后不补回 context 块 ⇒ ③ 红
 （这条一开始**没红**——暴露出「压缩后丢块」没人管，补了判据才算覆盖）。
 
+### 请求不变式检查：从日志独立重建再比对（**缺省关**，2026-09-21）
+
+上面的判据都有一处共同的盲区：它们**全都是「按同一份内存态再算一遍」**（比对基准与被比对象同源）——
+对「**状态本身被就地改过**」这类失效不敏感。而「就地改历史」正是把前缀缓存悄悄弄坏的那一类改动
+（本文件的实测：前缀中间改一个词 ⇒ 命中 0），`to-llm.ts` 的 `freezeMessage` 只挡住一部分形状
+（它冻的是 `foldToLlmMessages` 的**输出**；fold 态本身没冻——本机实证 `state.messages[0].content = …` 改得成）。
+
+**机制**（对齐 dsh `packages/core/agent-loop/src/invariant.ts`；原则见 dsh
+`.agents/notes/implemented/architecture/2026-07-05-reconstructable-requests.zh.md`「模型可见 ⟺ 已持久引用」）：
+每次请求在**即将发出去的那一刻**，`EventLog.restore(log.file)` 拿一份**全新日志**、纯投影
+（`foldToLlmMessages` + `planToolImages`）重建一遍，与**真发出去的那一份**逐条 `JSON.stringify` 比。
+独立重建的输入只有**文件路径**（API 刻意不收 `EventLog` 实例）⇒「按内存态再算一遍」这种退化在类型上
+就写不出来。模块：`packages/core/src/agent/request-invariant.ts`（`rebuildMessagesFromLog` /
+`requestInvariantViolation`（纯函数，返回第一处差异的一句话）/ `assertRequestRebuildable`）。
+
+**决策 7 之后这条比对是严格的**：动态上下文块现在也是日志里的 `context/injected` 事件，折出来就在重建
+结果里 ⇒ **不需要剥掉它**（这是决策 7 的收益之一）。反过来，这条严格比对本身就是「块真的进了日志」的
+活体判据——把块剥掉再比，判据当场报差异。
+
+**比对点与失败形态**：`request.messages.slice(1)`（去掉静态 system——它不在 fold 投影里，走 `prompt/system`
+事件）对重建结果比。**fail loud**（抛错 + 「第 N 条不一致」+ 两侧内容 + 日志路径），不静默记一笔；
+位置在 request step 的 `try` **之外** ⇒ `on/error` 决策点吞不掉它（对齐 dsh 那条「防短路监听器把检查
+静音」的 `prepend`）。「请求不可从日志重建」是硬信号（模型看到过日志解释不了的内容），降级成告警就等于没测。
+
+**开关：`RunInput.invariants` + `StepContext.invariants`，缺省关**（宿主 `DALUO_INVARIANTS=1` 开；
+CLI 五入口 + server 每 run 一行接线，**与 `toolResultsDir` 同款**；子运行继承）。
+**为什么不做成挂在 `before/request` 的插件**（dsh 是插件形状）：①该决策点是**同步** waterfall
+（`hooks/decision-points.ts:80`，返回 `PendingRequest` 而非 Promise），而独立重建是**异步 IO**——插件在
+这一层做不了；②插件拿不到日志路径（`PendingRequest` 只有 `messages`/`model`）。
+**为什么必须 opt-in**：一次检查 = 一次全量 JSONL IO（restore + 全量重放）/ 每请求，属 dev/测试用的
+诊断开关，不做产品缺省（dsh 那边同样是「被选用时才装」）。
+
+**判据**：`core/test/agent/request-invariant.test.ts` 9 条（①纯函数 4：相等 ⇒ `undefined` / 改一条 ⇒
+「第 N 条不一致」+ 两侧内容 / 少一条、多一条 ⇒ 「条数不一致」且指明哪侧多出；②端到端：mock LLM 真跑
+一轮工具往返 + 块已进日志 ⇒ **每次请求在飞出去的那一刻**用记录下来的真消息调 `assertRequestRebuildable`
+必须通过；③接线读的是**文件**：第 1 轮发出去之后把磁盘上那条 user 消息**等长**改掉（内存态不动、
+dev/ino/size 不变所以 append 的身份校验照过）⇒ 开关打开时第 2 轮出发前当场报差异、关着时无人察觉；
+④就地改 fold 态 ⇒ 旧判据（同一份状态再算一遍）看不见、独立重建报差异，以及变异对照两条）。
+**变异验证**（三个变异体逐个真跑）：M-A 纯函数恒返回 `undefined` ⇒ 8 红/9；M-B 把接线换成「按活跃内存态
+再算一遍」⇒ **加 ③ 之前全绿**（这条如实记：该形状仍能对上「插件改写 messages」那种分叉），补 ③ 后 1 红；
+M-C 接线整段不调 ⇒ 2 红。
+**活体复验**（真 key，`DALUO_INVARIANTS=1` 跑真实产品链路 `daluo run`）：3 次工具往返 / 4 次请求
+**全部通过**（无一条因不可重建而抛），日志里 `context/injected` ×1 —— 即这条判据在真链路上也是绿的，
+不是只在 mock 下成立。
+
 **用量口径：保守 + 可见（2026-09-21）**。`BudgetState.tokens` 仍是**全价**累计（输入 + 输出）——
 不因缓存命中就放宽预算（宁可早停，也不赌 provider 的计费口径；上游 dsh 是把 cached 从 input 里扣掉的，
 **我们不跟**，并把这条差异记在这）。另**单独累计** `promptTokens` / `cachedTokens`，**只在撞预算时**

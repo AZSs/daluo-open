@@ -4725,24 +4725,50 @@ token 层不是审计对象（`tokens.dsh.json` 逐字快照 + `ui.test.ts` 防�
 原因：`gitStatus` 是**每次 run 读一次**（不是每轮）⇒ 一轮之内块不变 ⇒ 去重不追加。
 ⇒ **不摘**：跨轮最多 ~800 token/轮的追加，换回「不再整段历史重算」（15k 会话白重算一次远贵于它），压缩会收。
 
-### 下一笔（**未做**，设计与接缝已定死——预算不够，不做半成品）
+### 下一笔（**已做**）：不变式检查——请求可从日志独立重建（**2026-09-21**）
 
-**不变式检查**（对齐 dsh `core/agent-loop/src/invariant.ts`）：每次请求**从日志独立重建**一遍再与
-真发出去的比对，让「活跃缓存不能给自己背书」。现有 6 条判据都是「按同一份状态再算一遍」——对
-「状态本身被就地改过」这类失效不敏感（`freezeMessage` 只挡住一部分）。
+**做了什么**：新模块 `packages/core/src/agent/request-invariant.ts`（`rebuildMessagesFromLog` /
+`requestInvariantViolation` 纯函数 / `assertRequestRebuildable` fail loud）+ 接缝接线。
+request step 在 `request` 已 dispatch、正要发出去的那一刻（`agent/request-step.ts:305` 起，检查在 316），
+开关打开就先 `EventLog.restore(log.file)` 拿一份**全新日志**、纯投影重建一遍，与
+`request.messages.slice(1)` 逐条 `JSON.stringify` 比。**让活跃内存态不能给自己背书**——现有 6 条
+缓存判据全是「按同一份状态再算一遍」，对「状态本身被就地改过」这类失效不敏感（`freezeMessage`
+冻的是 `foldToLlmMessages` 的**输出**，fold 态本身没冻：本机实证 `state.messages[0].content = …` 改得成）。
 
-**已经查清的三处接缝（下次直接照着写）**：
-1. **重建的材料够了**：`EventLog` 实例暴露 `readonly file`（`session/event-log.ts:16`）⇒ 可以
-   `EventLog.restore(log.file)` 拿一份**全新**日志再 `foldToLlmMessages`，不依赖活跃内存态。
-2. **比对点**：`agent/request-step.ts:313`（`request` 已 dispatch、正要 `completeStream`/`complete`）。
-   比对 `request.messages.slice(1)`（去掉 system）与重建结果——**决策 7 之后这条比对可以是严格的**
-   （注入的块现在也在日志里 ⇒ 会出现在重建结果中，不再需要剥掉它）。
-3. **开关怎么进来（要选一个）**：①`RunInput.invariants?: boolean` + `StepContext`（与 `toolResultsDir`
-   同款，但要在 CLI 5 个入口 + server 接线）；②做成**插件**挂在 `before/request` 决策点上
-   （`dispatchRequestPoint` 拿到 `pending.messages`，正是 dsh 的形状：`ctx.invariants` 注册、被选中才生效），
-   插件需能拿到日志路径（这层要查）。**代价**：全新 restore 是每次请求一次全量 IO ⇒
-   **必须 opt-in（dev/测试用），不能缺省开**（dsh 那边也是「被选用时」才装）。
-4. **失败形态**：fail loud（抛错 + 精确 diff 摘要），不是静默记一笔——它是"状态不可重建"的硬信号。
+**开关选了 ①（`RunInput.invariants` + `StepContext.invariants`）**，理由两条（都取源）：
+①`before/request` 是 **同步** waterfall（`hooks/decision-points.ts:80` 的 `ctx.waterfall` 返回
+`PendingRequest`，不是 Promise），而独立重建是**异步 IO** —— 插件形状在这一层做不了；
+②插件拿不到日志路径（`PendingRequest` 只有 `messages`/`model`；日志文件是 `setupSession` 里
+`makeNewSessionLogFile` 之后才有的，运行期只在 `EventLog` 实例上）。
+接线与 `toolResultsDir` 同款：`cli-shared.ts`（`DALUO_INVARIANTS=1` → `SessionSetup.invariants`）+
+run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行（子代理/验证者/成员）继承**。
+**缺省关**：一次检查 = 一次全量 JSONL IO（restore + 全量重放）/ 每请求，属诊断开关不做产品缺省。
 
-**触发条件**：下次有预算时做（改动面：新模块 + 上述三选一的接线 + 判据：纯函数比对（相等 ⇒ undefined /
-差一条 ⇒ 报出差异）+ e2e「开关打开跑一轮通过」+ 变异「故意把 messages 改一处 ⇒ 抛」）。
+**判据 9 条全过**（`core/test/agent/request-invariant.test.ts`，先红后绿；`npm run check` 全绿）：
+①纯函数 4 条（相等 ⇒ `undefined`；改一条 ⇒ 报「第 N 条不一致」+ 两侧内容；少一条 / 多一条 ⇒ 报「条数不一致」
+并指明哪侧多出）；②**端到端**：mock LLM 真跑一轮（工具往返 + `context/injected` 块在场）⇒ **每次请求在飞出去
+的那一刻**用记录下来的真消息调 `assertRequestRebuildable` 必须通过（事后比没用——日志会继续长，这不是判据的
+错，是我第一版写错了，改成当场比）；③**接线读的是文件**（不是内存态）；④变异/非恒真 3 条。
+
+**变异记录（3 个变异体，逐个真跑）**：
+- **M-A 纯函数恒返回 `undefined`** ⇒ **8 红 / 9**（只剩「相等 ⇒ undefined」那条与空集类同义）；
+- **M-B 把接线换成「按活跃内存态再算一遍」**（即旧判据形状）⇒ **先测时全绿**（8 条），
+  这说明「用同一份状态再算一遍」的分叉仍然能被它抓到（插件改写 messages 两边都看得见）；
+  于是补了 **③ 接线探针**（第 1 轮发出去之后把**磁盘上**那条 user 消息**等长**改掉：内存态不动、
+  dev/ino/size 不变所以 append 身份校验照过）⇒ 现在 **1 红**，补这条之前 M-B 能悄悄通过；
+- **M-C 接线整段不调 `assertRequestRebuildable`** ⇒ **2 红**（③ 与 ④ 插件那条）。
+  还原后逐字节一致、9 条全绿。
+
+**如实记两条**：①**M-B 的教训**——「独立重建」这条性质由 ③ 用「内存态与磁盘分叉」量，纯从代码形状
+上看不出来，所以 ③ 不能省；②新模块只从 `internal.ts` 出（**不进策展面**）：它是诊断装置不是 SDK 契约
+（`spec/sdk-surface.md` 的入列标准），嵌入方要用走 `@daluo/core/internal`。
+
+**活体复验（真 key，2026-09-21）**：`npm run build` 后 `DALUO_INVARIANTS=1 daluo run "读一下 a.txt…"`
+（临时目录，`api.example.com/hub/v1` → `deepseek-v4-flash`）——**3 次工具往返 / 4 次请求全部通过**
+（没有任何请求因不可重建而抛），日志里 `context/injected` ×1、`prompt/system` ×1（带 `tools` 字段，
+正是本次补进契约表的那两个可选字段）。即：**开关打开时产品真跑链路上一轮都没红**。
+
+**顺手补的小账**：`prompt/system` **没列在 `spec/session-event.md` 的契约表里**（它的家在
+`spec/web-ui.md` 决策 49，且 2026-09-21 刚加了 `tools`/`toolsFingerprint`）——已补进那张表。
+
+**设计文档**：`spec/llm-transport.md` 演进3 新增一节（同一次 commit）。

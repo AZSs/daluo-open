@@ -153,6 +153,13 @@ export interface SessionSetup {
    * 缺省 `auto`（改动意图 + 大工作区 → 启动即进计划模式）。`--plan` / `--no-plan` 可按次覆盖。
    */
   planMode: import('@daluo/core').PlanModeChoice
+  /**
+   * **请求不变式检查**（spec/llm-transport.md 演进3）：`DALUO_INVARIANTS=1` 开，**缺省关**。
+   * 开了之后每次请求都会 `EventLog.restore` 全量重放一遍会话日志再与真发出去的消息比对
+   * （一次检查 = 一次全量 JSONL IO）⇒ 只当 dev/测试用的诊断开关，不做产品缺省。
+   * 三个 CLI 入口同源取它（与 budget/compact 同款：不再各写一份「漏了就不生效」的读取）。
+   */
+  invariants: boolean
 }
 
 /**
@@ -279,6 +286,8 @@ export async function setupSession(input: {
     // 保留条数 `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（换任务时调）
     compact: sessionCompactBudget(config.contextWindowTokens, env),
     planMode: parsePlanModeEnv(env),
+    // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
+    invariants: env.DALUO_INVARIANTS === '1',
   }
 }
 

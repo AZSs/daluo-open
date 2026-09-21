@@ -13,6 +13,7 @@ import type { EventLog } from '../session/event-log.ts'
 import type { ContentPart } from '../session/event/schema.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
+import { assertRequestRebuildable } from './request-invariant.ts'
 import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
@@ -296,14 +297,29 @@ if (log.state.planMode) {
         }
       }
 
-      // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
-      // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
-      //
-      // 注入时机：turn 内**每轮请求都注入**。曾用 `lastMessage?.role === 'user'` 守卫限定首轮，
-
+      // 动态上下文块**不在这一步就地注入**（旧写法「纯进程内、前置到当前 user turn」已随决策 7 撤掉）：
+      // 它是日志里的 `context/injected` 事件（spec/system-prompt.md 决策 7），位置固定、随 fold 出现在
+      // chatMessages 里 —— 这也正是下面那条严格比对能成立的前提。
       const pending = { messages: chatMessages, model: llm.model }
       const dispatched = dispatchRequestPoint(decision, pending)
       const request = dispatched
+
+      // 请求不变式检查（spec/llm-transport.md 演进3；对齐 dsh `agent-loop/src/invariant.ts`）。
+      // 拿一份**全新 restore 的日志**独立重建，与**真发出去的那一份**逐条比 —— 让活跃内存态
+      // 不能给自己背书（此前的缓存判据全是「按同一份状态再算一遍」，对「状态被就地改过」不敏感）。
+      // ① **严格比对、不剥动态上下文块**：决策 7 之后块本身也在日志里（`context/injected`）⇒
+      //    重建结果里有它（这正是决策 7 换来的性质之一）；
+      // ② `slice(1)` 去掉静态 system —— 它不在 fold 投影里，走 `prompt/system` 事件；
+      // ③ **缺省关**（`DALUO_INVARIANTS=1` 开）：一次检查 = 一次全量 JSONL IO/每请求。
+      // ④ 位置在下面那个 `try` **之外** ⇒ `on/error` 决策点吞不掉它（对齐 dsh 那条「防短路监听器
+      //    把检查静音」的 `prepend`）：这是硬信号，不许被插件降级成静默。
+      if (ctx.invariants === true) {
+        await assertRequestRebuildable({
+          file: log.file,
+          sent: request.messages.slice(1),
+          vision: llm.supportsVision === true,
+        })
+      }
 
       // LLM 调用错误经 on/error 决策点（plugin 可拦/改/吞）——spec/scheduler.md §5 + decision-points
       let response
