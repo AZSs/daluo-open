@@ -285,6 +285,13 @@ export class TerminalSession {
   private state: TerminalSessionStatus = { kind: 'running' }
   private closed = false
   private lastOutputAt = 0
+  /**
+   * **本次等待期内**有没有来过输出（`waitForReadiness` 开头清零，`ingest` 到货即置位）。
+   * 存在的理由：`inferred_idle`（「输出停了」）的前提是**输出真来过**——一个字节都没来过时的安静
+   * 只说明「还没起来」（shell 冷启动/加载 rc 慢），不是「跑完了」。没有这条门槛，慢启动的 shell
+   * 会被判成「就绪」，首屏 motd 是空串（面板一片空白）。见 `startIdleTimer`。
+   */
+  private sawOutputInWait = false
   /** 哨兵见过几枚（send 的就绪判定就认它）。 */
   private sentinelSeq = 0
   private active: { settle: (reason: TerminalWaitReason) => void } | null = null
@@ -450,12 +457,14 @@ export class TerminalSession {
     if (chunk.text !== '') {
       this.append(chunk.text)
       this.lastOutputAt = Date.now()
+      this.sawOutputInWait = true
       for (const listener of this.listeners) listener({ text: chunk.text, prompt: false })
     }
     if (chunk.prompt) {
       // 标记本身不进正文（净化器已吃掉）；**可打印的提示符是紧跟着的那段文本**，随上面的 text 一起进缓冲，
       // 所以这里不再补画一个（补了就重复一行）。
       this.lastOutputAt = Date.now()
+      this.sawOutputInWait = true
       for (const listener of this.listeners) listener({ text: '', prompt: true })
       const waiting = this.markerWait
       if (waiting !== null) {
@@ -494,6 +503,9 @@ export class TerminalSession {
    * · `sentinelAt = 某个序号`（一次 send）：等**哨兵**（我们那条命令跑完的确定信号）。
    * 静默命令也走哨兵 ⇒ 不必等 idleSilenceMs；哨兵丢了/没跑（stdin 被程序吃了）才落到
    * `inferred_idle`（输出停了）或 `timeout`（绝对上限）——上游那两档语义照旧。
+   *
+   * **等待期一开就把 `sawOutputInWait` 清零**：空闲档只认「本次等待期内来过的输出」（见
+   * `startIdleTimer`）——上一条命令的旧输出不能替这一条担保，还没起来的 shell 也不能算就绪。
    */
   private waitForReadiness(timeoutMs?: number, sentinelAt?: number): Promise<TerminalWaitReason> {
     return new Promise<TerminalWaitReason>((resolve) => {
@@ -502,6 +514,7 @@ export class TerminalSession {
       // 不重置就会拿上一次输出的年龄去判——`waitForPrompt()`（中断之后等提示符）当场踩到：
       // 上一条命令的输出早就超过 idleSilenceMs 了，于是空闲档**抢在提示符标记之前**把等待结掉。
       this.lastOutputAt = Date.now()
+      this.sawOutputInWait = false
       const finish = (reason: TerminalWaitReason): void => {
         if (settled) return
         settled = true
@@ -539,10 +552,19 @@ export class TerminalSession {
   private markerWait: (() => void) | null = null
   private sentinelWait: (() => void) | null = null
 
-  /** 空闲判定（两条路共用）：超过 idleSilenceMs 没有新输出就按「安静」落定在飞的等待。 */
+  /**
+   * 空闲判定（两条路共用）：超过 idleSilenceMs 没有新输出就按「安静」落定在飞的等待。
+   *
+   * **门槛**：「输出停了」要成立，前提是**本次等待期内真的来过输出**（`sawOutputInWait`）。
+   * 一个字节都没来过时的安静分不出「还没起来」和「跑完了」——shell 冷启动/加载 rc 慢于 idleSilenceMs
+   * 就会被判成「就绪」，`create()` 的首屏 motd 因此是空串（面板一片空白）。
+   * 实测：真 bash 在并发全量跑下启动常慢过 300ms；判据见 session.test.ts
+   * 「首屏不被「空闲档」提前结掉」那条。没输出 ⇒ 继续等标记，直到绝对上限（或进程退出）。
+   */
   private startIdleTimer(): void {
     this.idleTimer = setInterval(() => {
       if (this.state.kind !== 'running') return
+      if (!this.sawOutputInWait) return
       if (Date.now() - this.lastOutputAt >= this.options.idleSilenceMs) this.settle('inferred_idle')
     }, this.options.pollIntervalMs)
     // 定时器不该把进程吊住（会话是长事务；dispose 会显式清）

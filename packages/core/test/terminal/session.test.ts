@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   CONTROLLED_PROMPT,
@@ -177,6 +180,29 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () =
       } finally {
         await t.dispose()
       }
+    }
+  })
+
+  it('★ 首屏不被「空闲档」提前结掉：shell 起得比 idleSilenceMs 慢时，motd 仍是他的提示符（不是空串）', async () => {
+    // 根因（2026-09-21，全量并发跑时红过一次；单跑却绿）：
+    // `create()` 的就绪判定里，「输出停了」（inferred_idle）这一档在**本次等待内一个字节都还没来过**
+    // 时也会触发——而安静在「还没起来」和「跑完了」之间分不出来。shell 冷启动/加载 rc 慢于
+    // idleSilenceMs（并发机器、oh-my-zsh、nvm…）就被判成「就绪」⇒ motd 是空串 ⇒ **面板首屏一片空白**。
+    // 这条用例把「启动慢」做成确定的：造一个睡够了再 exec 真 bash 的 shell（参数原样转发，rc 照挂）。
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-slow-shell-'))
+    const slowShell = join(dir, 'slow-bash')
+    await writeFile(slowShell, '#!/bin/bash\nsleep 0.8\nexec /bin/bash "$@"\n', 'utf8')
+    await chmod(slowShell, 0o755)
+    const t = await session({ shell: slowShell, idleSilenceMs: 300, timeoutMs: 8_000 })
+    try {
+      const lines = t.motd.split('\n').filter((l) => l.trim() !== '')
+      expect(
+        lines.length,
+        `启动慢（0.8s > idleSilenceMs 300ms）也要等到他的提示符，不能拿空白当就绪；实际 motd=${JSON.stringify(t.motd)}`,
+      ).toBe(1)
+    } finally {
+      await t.dispose()
+      await rm(dir, { recursive: true, force: true })
     }
   })
 
