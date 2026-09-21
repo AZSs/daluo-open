@@ -2650,7 +2650,7 @@ dsh 那版是别的控件，照抄不了。
     也无法防回归的原因。新增 `cli/test/exit-code-e2e.test.ts`（**真起子进程**量 network/timeout/config
     三档，只碰本机回环）。**变异**：`process.exit(classified.exitCode)` → `process.exit(0)` ⇒ 三档全红
     （`+0 to be 1` / `+0 to be 3`），还原后逐字节一致。
-  - **口径已按上游实读结掉**（用户指了参考仓库；逐行取源，不凭记忆——claudecode 是本仓指定教材）：
+  - **口径已按上游实读结掉**（`501ecf1`；用户指了参考仓库，逐行取源、不凭记忆——claudecode 是本仓指定教材）：
     口径 = **按「终态」判，不按「过程中报没报过错」判**。上游三处：`src/cli/print.ts:965`
     （`lastMessage?.is_error ? 1 : 0`）、`src/QueryEngine.ts:853`（`error_max_turns` 的 result
     `is_error: true`）、`src/utils/queryHelpers.ts:56`（`isResultSuccessful` 判终态有效性）。
