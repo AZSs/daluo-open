@@ -12,8 +12,8 @@
  *   （与「摘要失败回落规则摘要」同一纪律）；
  * ③**如实记账**：超上限被跳过的文件要**列出来**（静默不记 = 用户以为能回滚，其实回不去）。
  *
- * **本片不做的**（下一片，见 TODO）：自动打点（改文件后自动 checkpoint 的决策点接线）与 CLI 用户入口。
- * 本片交付的是**引擎 + 可复算的判据**；`P0-8` 在 TODO 里**未勾**。
+ * **三片已齐**（引擎 / 变更前自动打点 / `daluo rewind` CLI），详见 `spec/workspace-rewind.md`。
+ * 引擎只负责**快照与回退**；自动打点在 `mutation-checkpoint.ts`，用户入口在 `packages/cli/src/rewind.ts`。
  */
 import { execFile } from 'node:child_process'
 import { mkdir, stat } from 'node:fs/promises'
@@ -131,6 +131,12 @@ export async function createCheckpoint(input: {
   const { cwd, label } = input
   const env = input.env
   const cap = input.maxFileBytes ?? SNAPSHOT_MAX_FILE_BYTES
+
+  // `paths: []` 的语义是「**这批没有任何目标**」，不是「退化成全树」——调用方显式给了空集就该 no-op。
+  // （不写这条时，`scope` 的 fallback 会把它变成 `['.']`，把「明确不快照」误当成「快照一切」。）
+  if (input.paths !== undefined && input.paths.length === 0) {
+    return { ok: true, unchanged: true, files: 0 }
+  }
 
   const repoProblem = await ensureShadowRepo(cwd, env)
   if (repoProblem !== undefined) return { ok: false, reason: repoProblem }
