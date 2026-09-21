@@ -1,4 +1,34 @@
 /**
+ * **冻结一条派生消息**：消息对象、它的 `content` 数组、以及其中的每个内容块。
+ *
+ * 为什么（对齐 dsh `2026-07-05-reconstructable-requests.zh.md` 的「消息」节）：那边把「通过投影
+ * **变异**已记录的历史」做成**不可表达**（会抛），而不是靠纪律——因为「就地改历史」正是把前缀缓存
+ * 悄悄弄坏的那一类改动，且它改完从外部看不出来（`spec/llm-transport.md` 演进3 实测：前缀中间改一个词
+ * ⇒ 命中 0）。我们此前只保证「fold 是纯函数」，但**没人拦着调用方就地改它吐出来的东西**。
+ *
+ * 浅一层（对象 + content 数组 + 各 content 块）就够挡住那一类改动：真正会被告坏的是「往历史里塞/改
+ * 内容」（改 role、push 一个块、改块里的 text），而不必把整棵引用树冻死（那些引用可能指向事件日志的
+ * 自有对象，冻太深会误伤别处）。真需要改历史就**改事件日志**（append）——那才是真相所在。
+ */
+function freezeMessage(m: ChatMessage): ChatMessage {
+  if (Array.isArray(m.content)) {
+    for (const part of m.content) {
+      if (part !== null && typeof part === 'object') Object.freeze(part)
+    }
+    Object.freeze(m.content)
+  }
+  // `tool_calls` 同样是**历史**（模型当时要求的调用）：不冻它，`tool_calls.push(...)` 就能悄悄改历史
+  const calls = (m as { tool_calls?: unknown }).tool_calls
+  if (Array.isArray(calls)) {
+    for (const call of calls) {
+      if (call !== null && typeof call === 'object') Object.freeze(call)
+    }
+    Object.freeze(calls)
+  }
+  return Object.freeze(m)
+}
+
+/**
  * fold 态 → LLM ChatMessage[] 纯函数映射（spec/tool-loop.md 决策 2）。
  * 事件序即消息序：user → user role；assistant（text/tool-call 块）→ assistant role
  * （tool-call 块 → tool_calls，arguments 序列化 JSON）；tool result（toolCalls map output）
@@ -25,7 +55,7 @@ function jsonStringify(value: unknown): string {
 export function foldToLlmMessages(
   state: FoldedSession,
   toolImages?: ReadonlyMap<string, ToolImageAttachment>,
-): ChatMessage[] {
+): readonly ChatMessage[] {
   const out: ChatMessage[] = []
   for (const message of state.messages) {
     if (message.role === 'user') {
@@ -88,7 +118,8 @@ export function foldToLlmMessages(
       }
     }
   }
-  return out
+  // 冻结（见 freezeMessage 的说明）：返回值是**派生历史**，就地改它等于悄悄改前缀缓存的前提
+  return Object.freeze(out.map(freezeMessage))
 }
 
 /**

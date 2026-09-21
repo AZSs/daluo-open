@@ -299,6 +299,12 @@ if (log.state.planMode) {
         // 预算：真实 usage 累计（spec/budget.md；与下面的估算器校准同源于 response.usage）
         if (ctx.budgetState && response.usage) {
           ctx.budgetState.tokens += response.usage.promptTokens + response.usage.completionTokens
+          // 缓存可观测性（spec/llm-transport.md 演进3）：**只累计、不改预算口径**——
+          // 预算仍按全价算（保守），这两项只在撞预算时告诉用户「有多少其实是缓存命中」。
+          ctx.budgetState.promptTokens = (ctx.budgetState.promptTokens ?? 0) + response.usage.promptTokens
+          if (response.usage.cachedTokens !== undefined) {
+            ctx.budgetState.cachedTokens = (ctx.budgetState.cachedTokens ?? 0) + response.usage.cachedTokens
+          }
         }
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
         if (ctx.tokenEstimator && response.usage?.promptTokens) {

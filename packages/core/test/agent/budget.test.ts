@@ -90,6 +90,24 @@ describe('describeBudgetStop', () => {
     expect(text).toMatch(/轮次/)
     expect(text).toContain('maxTurns=200')
   })
+
+  it('★ 有缓存命中数据时附上命中率（否则用户看到"token 超了"会误判成真烧了钱）', () => {
+    const text = describeBudgetStop('budget-tokens', {
+      ...state({ maxTokens: 1000 }),
+      promptTokens: 2000,
+      cachedTokens: 1500,
+    })
+    expect(text).toContain('1500/2000')
+    expect(text).toContain('75%')
+  })
+
+  it('★ 没有命中数据就不编（provider 没报 ⇒ 这段一个字都不加）', () => {
+    const base = describeBudgetStop('budget-turns', state({ maxTurns: 200 }))
+    const 无cached = describeBudgetStop('budget-turns', { ...state({ maxTurns: 200 }), promptTokens: 1000 })
+    const 零命中 = describeBudgetStop('budget-turns', { ...state({ maxTurns: 200 }), promptTokens: 1000, cachedTokens: 0 })
+    expect(无cached).toBe(base)
+    expect(零命中, '命中 0 也不加（说了等于没说）').toBe(base)
+  })
 })
 
 describe('产品缺省预算（sessionBudgetFromEnv）', () => {

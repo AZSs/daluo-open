@@ -1612,10 +1612,45 @@ dsh 那版是别的控件，照抄不了。
 - **口径落 `spec/llm-transport.md` 演进3**（含三条路的差别与「别把断点当通用解」：DeepSeek 自动前缀缓存、
   唯一杠杆是前缀稳定；Anthropic 显式 `cache_control`；OpenAI 自动 + `prompt_cache_key`），
   `spec/compaction.md` 同步记摘要那条。
-- **仍未做（在案，等口径）**：①会话中途的 system 变化改成「追加 in-history」而不是就地重建
-  （触发场景：切模型 / 切工作区 / 项目规范文件被改；实测「就地改前缀 ⇒ 命中 0」就是代价）；
-  ②budget 现在按 `promptTokens`（**含 cached**）累加（`request-step.ts:288`）——比 dsh 口径保守，
-  要不要在预算告警里带上命中率，或按 dsh 口径扣掉 cached。
+- **两条口径按「先量后改」结掉（2026-09-21 续做）**：
+  - ①**「会话中途 system 变化改追加 in-history」明确不做**（口径落 `spec/llm-transport.md` 演进3）：
+    触发场景里**没有一个真受益**——切模型（provider 缓存按模型分桶）/切工作区（文件与历史全变）/
+    工具 schema 变化（dsh 规则自己写明「从首个被改 token 起失效」，而 schema 在 messages 之前）；
+    唯一真受益的「项目规范文件被改」恰恰**不该**这么做：留住旧 system + 追加「已更新」会让规则出现两个版本，
+    **规则的新鲜度 > 这点缓存**。代价明确（改前缀 ⇒ 命中 0）但不常触发。
+  - ②**预算口径 = 保守 + 可见**（`agent/budget.ts` + `request-step.ts`）：`tokens` 仍按**全价**累计
+    （**不跟** dsh「把 cached 从 input 扣掉」那条——宁可早停，不赌 provider 计费口径，差异记档）；
+    另单独累计 `promptTokens`/`cachedTokens`，**只在撞预算那条终止说明里**附命中率
+    （provider 没报就不编、命中 0 也不加）。判据 `agent/budget.test.ts` 两条（有数据附率 / 没数据一字不加）。
+
+## 跨 provider 的可移植性 + 派生历史冻结（2026-09-21）（`<待回填>`）
+
+用户指出「dsh 的缓存设计对其他模型不太适用」——**判断对，而且 dsh 自己就是这么分层的**（实读）：
+`systemPromptUpdate` 挂在 **model info** 上（`llm/llm/src/types.ts`），DeepSeek 适配器在自家 catalog
+声明它（`llm-deepseek/src/config.ts`，只接受 `'in-history'`），序列化器按它分支
+（`.../messages/serialize.ts:58`）；`agent-loop/README.md:160` 写明**只有声明了才追加**——
+**没声明的路由退化成「就地替换 + 接受一次全失效」**。
+
+- **落档 `spec/llm-transport.md` 演进3 新节「跨 provider 的可移植性」**：三层表——
+  **纪律层通用**（追加式/不临时注入/schema 稳定/历史冻结/注入进日志：任何做前缀缓存的 provider 都吃，
+  Anthropic 也得前缀稳定否则断点白打）；**协议层按家**（DeepSeek 的中途 system 消息是它的**容忍度**；
+  Anthropic 的 system 在**顶层字段**、messages 里根本表达不了 ⇒ 只能打**显式 `cache_control` 断点**；
+  OpenAI 系自动匹配，codex 另走服务端状态 `previous_response_id`）；**记账层按家**
+  （DeepSeek 把 cache 折进 `prompt_tokens`；Anthropic 写缓存加价 + TTL/scope）。
+  **Anthropic 侧的真实工作量**（claudecode 实读）：`getCacheControl({querySource})` 打在 system 与**工具
+  schema** 上 + 「每请求恰好一个 message 级断点」的位置纪律 + 专门的 `promptCacheBreakDetection.ts`
+  （拿带断点的 system 块哈希**检测断点失效**）⇒ 是「主动标点 + 盯打断」，不是「别改前缀就行」。
+  **daluo 取法**：学纪律层；协议层做成**能力声明**（不建通用断点机器）；真接 Anthropic 再按它的规则加断点
+  与失效检测。**这一层不抄**：in-history 抄到别家无效或报错。
+- **落地「派生历史冻结」**（`agent/to-llm.ts`）：`foldToLlmMessages` 返回**整体冻结**（数组 + 消息 +
+  `content` 数组与块 + `tool_calls` 数组与各项），就地改历史**当场抛**——把「不该就地改」变成「改不了」
+  （上游 dsh：通过投影变异已记录历史会抛）。返回类型如实收窄 `readonly ChatMessage[]`，**tsc 当场证明
+  没有一个调用方在就地改它**。
+  - 判据：`prefix-cache.test.ts` 新增冻结那条（**变异**：去掉外层冻结 ⇒ 红）。
+  - **过程中两条自摆乌龙（都照实记）**：①判据第一版断言「content 是数组」——可 LLM 形态里 content 是
+    string/null（推理走 `reasoning_content`、工具走 `tool_calls`）⇒ 当场红，说明**判据必须对准真形状**；
+    ②实现里 `m.tool_calls` 在联合类型上不存在 ⇒ `tsc` 报（测试能过，因为 vitest 只剥类型不查类型）
+    ⇒ 加窄化。顺带把 `tool_calls` 也纳入冻结（它是模型当时的要求，同样是历史）。
 
 ## 项目规范进上下文（2026-09-21，用户口径「必须读项目规范」）（`fa73b96`）
 

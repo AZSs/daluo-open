@@ -184,6 +184,12 @@ export class LlmClient {
    **跨用户轮**它会前移（上一次那处不再有块）⇒ 从块的位置起断一次（这是设计的固有代价，非 bug）。
 4. **历史只能追加**：消息由纯函数从 append-only 事件日志 fold 出来（`to-llm.ts`），
    **压缩是唯一的例外**——它按设计重写历史头（`compaction/summary` 替换旧消息），前缀就此重置。
+5. **派生历史冻结**（2026-09-21 补）：`foldToLlmMessages` 的返回**整体冻结**（数组 + 每条消息 +
+   `content` 数组与其中的块 + `tool_calls` 数组与各项），就地改历史**当场抛**——把「不该就地改」变成
+   「改不了」（上游 dsh 同款：`2026-07-05-reconstructable-requests.zh.md`「通过投影变异已记录的历史是
+   不可表达的（会抛异常）」）。类型也如实收窄成 `readonly ChatMessage[]`——而 `tsc` 立刻证明
+   **现有调用方没有一个在就地改它**（都靠拷贝/展开）。判据：`prefix-cache.test.ts` 的冻结那条；
+   **变异**（去掉外层冻结）⇒ 那条红。
 
 **压缩摘要复用暖前缀**（`session/compact-prompt.ts` + `request-step`）：摘要的输入是**整份历史**，
 是会话里最贵的一段，而压缩恰在最贵时触发。旧写法（另拼 system + 把历史拍平成文本）**必然 0 命中**；
@@ -203,6 +209,54 @@ Anthropic 是**显式 `cache_control` 断点**（要标点）；OpenAI 是**自�
 `cachedTokens > 0`；无 key 自动 skip，不进 pre-commit）。
 **变异验证**：①把摘要恢复成「另拼一份 prompt」⇒ ③ 两条红；②压缩后不补回 context 块 ⇒ ③ 红
 （这条一开始**没红**——暴露出「压缩后丢块」没人管，补了判据才算覆盖）。
+
+**用量口径：保守 + 可见（2026-09-21）**。`BudgetState.tokens` 仍是**全价**累计（输入 + 输出）——
+不因缓存命中就放宽预算（宁可早停，也不赌 provider 的计费口径；上游 dsh 是把 cached 从 input 里扣掉的，
+**我们不跟**，并把这条差异记在这）。另**单独累计** `promptTokens` / `cachedTokens`，**只在撞预算时**
+把命中率写进那条终止说明（provider 没报就不编、命中 0 也不加）。理由：用户看到「token 用超了」时，
+得知道其中有多少其实是缓存命中——否则很容易误判成真烧了钱。
+判据：`agent/budget.test.ts` 两条（有数据附命中率 / 没数据一个字都不加）。
+
+**明确不做：会话中途的 system 变化改成「追加 in-history」**（dsh 的 `systemPromptUpdate: 'in-history'`）。
+理由三条（基于上面那张实测表 + 触发场景清点）：
+1. **触发场景里没有一个真受益**：切模型 ⇒ provider 的缓存按模型分桶（换了就全没）；切工作区 ⇒
+   文件与历史全变，复用无意义；**工具/schema 变化** ⇒ dsh 规则自己写明「从首个被改 token 起失效」，
+   而 schema 在 messages 之前，追加救不了。
+2. **唯一真受益的是「项目规范文件被改」**（system 变、历史不变）——但规范是**要被执行**的东西：
+   留住旧 system 再追加一段「已更新」，等于让规则出现两个版本，模型可能照旧的做。
+   **规则的新鲜度 > 这点缓存**。
+3. 实测代价明确（改前缀 ⇒ 命中 0），但它**不常触发**（规范文件很少在会话中途改）。
+⇒ 不引入这套机制（它换来的是「规则含糊」这种更贵的代价）。将来若真出现「system 频繁小改 + 历史很长」
+的场景，再照 dsh 那条做。
+
+**跨 provider 的可移植性：哪一层通用、哪一层按家（2026-09-21）**
+
+一句话：dsh 那套能拿到高命中，**一半靠纪律（通用），一半靠 DeepSeek 的协议容忍度（不可移植）**——
+而 **dsh 自己就是这么分层的**：`systemPromptUpdate` 挂在 **model info** 上（`llm/llm/src/types.ts`），
+DeepSeek 适配器在自家 catalog 里声明它（`llm-deepseek/src/config.ts`，且只接受 `'in-history'` 这一个值），
+序列化器按它分支（`llm-deepseek/.../messages/serialize.ts:58`）；而 `agent-loop/README.md:160` 的表述是
+**只有当 call 声明了 in-history 时**才把变更追加在缓存历史之后——**没声明的路由退化成「就地替换 + 接受一次全失效」**。
+⇒ 它不是「一套通用缓存设计」，而是「通用纪律 + 按模型能力声明 + 退化路径」三件套。
+（另：`in-history` 依赖 DeepSeek「system 消息可出现在 messages 任意位置、以后者为准」这条容忍度，
+`llm/llm/src/types.ts:379-383` 原文写着——**不是所有家都有的性质**。）
+
+| 层 | 内容 | 可移植性 |
+|---|---|---|
+| **纪律** | 追加式推进 / 不逐轮临时注入 / header 与工具 schema 稳定 / 历史冻结 / 注入进日志 | **通用**：任何做前缀缓存的 provider 都吃这一套（Anthropic 也得前缀稳定，否则断点白打） |
+| **协议** | DeepSeek：中途 system 消息被当**生效提示词**（in-history）；Anthropic：system 在**顶层字段**（messages 里表达不了）⇒ 只能打**显式 `cache_control` 断点**；OpenAI 系：自动匹配，而 codex 另走服务端状态（`previous_response_id`，见 `codex-rs/rollout-trace/.../conversation.rs`） | **不可移植**：把 in-history 抄到别家只会无效或报错 |
+| **记账** | DeepSeek 把 cache 折进 `prompt_tokens`（适配器要扣）；Anthropic 缓存**写加价**、读便宜、还有 TTL/scope | **按家适配**（dsh 自己就写了折算适配器） |
+
+**Anthropic 侧的真实工作量（claudecode 实读）**：`getCacheControl({querySource})` 打在 system 块与
+**工具 schema** 上；有一条「**每请求恰好一个 message 级断点**」的位置纪律；而且他们专门写了
+`src/services/api/promptCacheBreakDetection.ts`——拿**带断点的 system 块哈希**去**检测断点何时失效**。
+⇒ 那边是「**主动标断点 + 盯它有没有被打断**」，不是「别改前缀就行」：工作量与失效模式都不同。
+
+**daluo 的取法（三层，不是一套）**：①**学纪律层**（三家的唯一共同点，纯收益）；
+②协议层做成**能力声明**（缓存类型 = 自动/显式、观测字段名、是否支持中途 system、写费/TTL），
+**不建「通用断点机器」**——我们只跑 OpenAI 兼容面，没有可插的断点；③真接 Anthropic 那天再按它的规则
+加断点与**失效检测**（`promptCacheBreakDetection` 当教材）。
+**这一层不抄**：in-history 抄进来在别的 provider 上无效或报错——这也正是「通用适配层对 DeepSeek 提升有限、
+自家那套换家就废」两种偏法的分界。
 
 ## Out of Scope
 
