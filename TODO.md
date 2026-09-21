@@ -5168,7 +5168,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 
 #### G4 记忆与检索（准入 / 失效 / 分层 / 混合检索 / 长期一致性） —— 50 条
 
-- [x] **G4-01 记忆准入闸：LLM 统一裁决 + 结构性硬闸（必须能回答「可迁移到哪」）+ fail-closed（LLM 不可用宁缺毋滥，不回退正则直写）** —— ✅ **已落（2026-09-21，`<hash-g401>`）**：`memory/essence-gate.ts`（`applyEssenceGate` 纯函数：admit/supersede 必须有非空 `transferableTo`，否则**降级为 reject 并给理由**；supersede 必须说清取代谁且不能是自己）+ 提取 prompt/解析带裁决字段（一次调用，不额外加 LLM 调用）+ 写路径过闸且 supersede 走 `forget(supersededBy)`（封口不删）+ 输出不可解析 ⇒ **fail-closed 一条不写**；判据 +12、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-01 落地」；来源：E§2#8、E§1.2(essence-gate.ts)、1
+- [x] **G4-01 记忆准入闸：LLM 统一裁决 + 结构性硬闸（必须能回答「可迁移到哪」）+ fail-closed（LLM 不可用宁缺毋滥，不回退正则直写）** —— ✅ **已落（2026-09-21，`b5a9f3a`）**：`memory/essence-gate.ts`（`applyEssenceGate` 纯函数：admit/supersede 必须有非空 `transferableTo`，否则**降级为 reject 并给理由**；supersede 必须说清取代谁且不能是自己）+ 提取 prompt/解析带裁决字段（一次调用，不额外加 LLM 调用）+ 写路径过闸且 supersede 走 `forget(supersededBy)`（封口不删）+ 输出不可解析 ⇒ **fail-closed 一条不写**；判据 +12、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-01 落地」；来源：E§2#8、E§1.2(essence-gate.ts)、1
 - [ ] **G4-02 闸门反馈闭环（admit 零召回率 / reject 复现 → 判闸门偏宽或偏严）** —— 现状：无；来源：E§1.2(memory/gate-ledger.ts)、1
 - [ ] **G4-03 召回效能账本（adopted / rejected / contradicted）** —— 现状：无；来源：E§1.2(memory/recall-efficacy.ts)、1
 - [ ] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— 现状：**一半已落**——「失效标记而非删除」的**写入口**已随 `a763d62` 落地（`memory/invalidate` 事件 + `MemoryLog.forget` + `forget` 工具 + `recall(includeHistory)`），本笔又接上 `supersede`（快照取代链）；**仍未做**的是后半句「记忆是**可授权对象**并可撤销」（授权轴：谁能读/写哪条记忆、撤销授权）→ 真缺口。来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
@@ -6474,7 +6474,7 @@ system·tools·model·history-rewritten 各字段断裂逐条点名 / 工具增�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3101 passed / 7 skipped**（较本轮前 +10）。
 
-## G4-01 落地：知识准入闸（essence gate，2026-09-21，`<hash-g401>`）
+## G4-01 落地：知识准入闸（essence gate，2026-09-21，`b5a9f3a`）
 
 **做了什么**：①新增 `packages/core/src/memory/essence-gate.ts`——`applyEssenceGate`（**纯函数**）+
 `MemoryCandidate`/`GatedMemory` 类型；②提取 prompt 与解析带上裁决字段（`action`/`transferableTo`/
