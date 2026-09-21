@@ -1537,6 +1537,15 @@ dsh 那版是别的控件，照抄不了。
   `.scratch` 下另有约 20 个**历史一次性脚本**（`mutate-*` / `fix-backticks` 等）硬编码了旧路径，
   它们**不被任何闸调用**，未改（重跑前需自行改路径）。
 
+### ④ 仓库卫生：把 `git add -A` 的入口堵上
+
+- `.gitignore` 补三项本机 AI 客户端的产物（此前**没被忽略**）：`.wbapp_*.genie`、`.workbuddy/`、`workspace.json`。
+  动机是本仓已记过两次同类事故（12k 快照 / 整仓克隆被 `git add -A` 吞进 commit）。
+- `.scratch` 862M 的构成如实记：**670M 是 `.scratch/dsh-latest/`**（整仓克隆，已忽略）；`planD`/`planF` 各 82–88M
+  （只有 `src/`，被 `.scratch/**/src/` 覆盖 ⇒ 已忽略）；**入库的只有 248 个文件 / 21M**，大头是
+  `dsh-style-port/shots/` 的 ~20 张对齐截图（单张最大 868K）。
+- `AGENTS.md` 从未入库（内容整块是 codemap 工具生成）——**留给你定**：连工具产物一起提交，还是也忽略。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
