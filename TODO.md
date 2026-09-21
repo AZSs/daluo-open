@@ -1623,7 +1623,7 @@ dsh 那版是别的控件，照抄不了。
     另单独累计 `promptTokens`/`cachedTokens`，**只在撞预算那条终止说明里**附命中率
     （provider 没报就不编、命中 0 也不加）。判据 `agent/budget.test.ts` 两条（有数据附率 / 没数据一字不加）。
 
-## 跨 provider 的可移植性 + 派生历史冻结（2026-09-21）（`<待回填>`）
+## 跨 provider 的可移植性 + 派生历史冻结（2026-09-21）（`2c829cf`）
 
 用户指出「dsh 的缓存设计对其他模型不太适用」——**判断对，而且 dsh 自己就是这么分层的**（实读）：
 `systemPromptUpdate` 挂在 **model info** 上（`llm/llm/src/types.ts`），DeepSeek 适配器在自家 catalog
