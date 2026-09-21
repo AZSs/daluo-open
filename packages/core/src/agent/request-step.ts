@@ -16,7 +16,7 @@ import { foldToLlmMessages } from './to-llm.ts'
 import { assertRequestRebuildable } from './request-invariant.ts'
 import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
-import { chatMessageChars, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
+import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
 import {
@@ -287,22 +287,11 @@ if (log.state.planMode) {
           }
         }
         // 上下文账**来源分级**（G1-26）：provider 实测 usage 当锚点 > 字符估算。
-        // 锚点 = 日志里最后一条带 usage 的 assistant；**它必须在最后一次压缩之后**才有效——
-        // 压缩会改写历史头（摘要替掉旧消息），锚点量的是压缩前那份提示的前缀，不再对应当前投影。
-        const 最后一次压缩 = (() => {
-          const evs = log.snapshot()
-          for (let i = evs.length - 1; i >= 0; i -= 1) if (evs[i]!.type === 'compaction/summary') return evs[i]!.seq
-          return 0
-        })()
-        let 锚点 = (() => {
-          const evs = log.snapshot()
-          for (let i = evs.length - 1; i >= 0; i -= 1) {
-            const e = evs[i]!
-            if (e.type !== 'message/assistant' || e.usage === undefined) continue
-            return e.seq > 最后一次压缩 ? e.usage.promptTokens : undefined
-          }
-          return undefined
-        })()
+        // 锚点由 `contextAnchorTokens` 从日志算（**只认最后一次压缩之后**的 usage——压缩改写历史头，
+        // 之前的锚点不再对应当前投影）。循环里每次重算：压缩刚落的那条事件会让老锚点自动作废，
+        // 不需要（也不该）靠一句手工作废——手工作废没有判据钉，而它「看起来」的效果还能被 reclaim 闸的
+        // break 冒充（2026-09-21 自审实测：删掉那行，E2E 判据照样绿）。判据在 `context-budget` 的单测里。
+        let 锚点 = contextAnchorTokens(log.snapshot())
         // 开销字符 = 静态 system + 工具定义 JSON（`promptTokens` 含它们，而阈值只判历史）
         const 首条 = chatMessages[0]
         const systemChars = 首条?.role === 'system' && typeof 首条.content === 'string' ? 首条.content.length : 0
@@ -325,8 +314,8 @@ if (log.state.planMode) {
           // 压缩后重建（含摘要 + 保留窗口）：块已在日志里（追加在尾部、压缩不遮蔽它）⇒ 直接重建即可，
           // 不再"补回" —— 这正是决策 7 换来的性质（块是历史的一部分，位置不随轮次漂）。
           chatMessages = await buildMessages()
-          // 压缩改写历史头 ⇒ 锚点作废（它量的是压缩前那份提示的前缀），本轮的后续判定回落到估算
-          锚点 = undefined
+          // 重算：刚落的 `compaction/summary` 会让压缩前的锚点作废（规则在 `contextAnchorTokens` 里）
+          锚点 = contextAnchorTokens(log.snapshot())
           account = 账()
         }
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）

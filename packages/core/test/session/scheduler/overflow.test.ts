@@ -8,6 +8,7 @@ import { Scheduler, type Step, type StepContext } from '../../../src/session/sch
 import {
   compactStep,
   detectOverflowStep,
+  describeCompactionStop,
 } from '../../../src/session/scheduler/steps/overflow.ts'
 
 /** overflow 恢复 step（spec/scheduler.md 决策 3/4）：detect-overflow 读 ctx 信号；compact step 跑真 compactSession（演进，需 sessionId）。 */
@@ -115,6 +116,31 @@ describe('compact step（真实 compaction 引擎）', () => {
     await step.run({ memorySession: ms }, log)
     expect(ms.injected.size).toBe(0)
     expect(ms.used).toBe(0)
+  })
+
+  /**
+   * ★ 裁决必须被消费（G1-32 自审 S1）：`compactSession` 现在会过 reclaim 闸，**可能什么都没压**
+   * ——此前 compactStep 丢掉返回值、无条件 `compacted += 1`，于是「压不动」被报成「已连续压缩 3 次」，
+   * 而日志里 `compaction/summary` **0 条**：文案与事实相反，判据（`runner-overflow` 的恒溢出那条）
+   * 还在为这句假话背书。
+   */
+  it('★ 压缩被闸拒绝 ⇒ 如实停（不计入「已压缩 N 次」、不谎报、日志无压缩事件）', async () => {
+    // 极小历史（1 条 user）：折叠成 [摘要]+保留窗口 只会**更长** ⇒ 无条件 reject（连 force 都不提交）
+    const log = await EventLog.create(await tempFile())
+    await log.append({ sessionId: 's1', seq: 1, ts: new Date().toISOString(), type: 'session/created' })
+    await log.append({ sessionId: 's1', seq: 2, ts: new Date().toISOString(), type: 'message/user', content: '短' })
+
+    const step = compactStep()
+    const ctx: StepContext = {}
+    const out = await step.run(ctx, log)
+    expect(out.next, '压不动就别再回 request 原样重发') .toBe('end')
+    expect(out.reason).toBe('compaction-ineffective')
+    expect(ctx.compactionStop).toMatchObject({ attempts: 0 })
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary'), '一条压缩事件都没有').toBe(false)
+    // 终止文案不许说「已连续压缩 N 次」（那是没发生的事）
+    const text = describeCompactionStop(ctx.compactionStop!)
+    expect(text).not.toContain('已连续压缩 1 次')
+    expect(text, '要说清「压不动」而不是「压了 3 次」').toContain('回收不足')
   })
 
   it('★ 熔断：超过 maxCompactions → 优雅停（end + ctx.compactionStop），不再 throw', async () => {

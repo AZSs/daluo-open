@@ -76,17 +76,42 @@ describe('AgentRunner overflow 恢复（context-length 400）', () => {
     await decision.fiber.dispose()
   })
 
-  it('★ 恒溢出 → 熔断后**优雅停**（不抛异常 + stopReason + 原因进返回文本），fetch 4 次', async () => {
+  it('★ 恒溢出 + 历史可回收 → 压满 3 次后熔断（优雅停 + 「已连续压缩 3 次」进返回文本），fetch 4 次', async () => {
     const fetchMock = vi.fn(async () => new Response(OVERFLOW_BODY, { status: 400 })) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const decision = new Context()
     const logFile = await tempFile()
+    await seedLongSession(logFile) // 每次压缩都真回收 ⇒ 走「压了 3 次仍溢出」的熔断路
     // 不 rejects：调用方能拿到 stopReason（对齐四条业务闸的「优雅停」模式；旧行为是 throw 让 run 崩）
-    const result = await new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision })
+    const result = await new AgentRunner().run({ prompt: '继续', sessionId: 's1', logFile, llm, decision })
     expect(result.stopReason).toBe('compaction-failed')
     expect(result.reply).toContain('上下文溢出自动恢复失败')
     expect(result.reply).toContain('已连续压缩 3 次')
     expect(fetchMock).toHaveBeenCalledTimes(4) // 3 次压缩尝试 + 第 4 次触发熔断（阈值对齐三家 = 3）
+    await decision.fiber.dispose()
+  })
+
+  /**
+   * ★ 压不动时**不许谎报**（G1-32 自审 S1）：历史本来就小（一条 prompt 起的新会话）⇒ 折叠只会更长
+   * ⇒ reclaim 闸拒 ⇒ 此前 compactStep 丢弃裁决、无条件计数，于是文案说「已连续压缩 3 次」而日志里
+   * **一条压缩事件都没有**，还把同一份超长 prompt **原样重发了 3 次**（每次都撞 400）。
+   */
+  it('★ 恒溢出但**压不动** ⇒ 如实说「回收不足」并早停（不谎报、不原样重发 3 次）', async () => {
+    const fetchMock = vi.fn(async () => new Response(OVERFLOW_BODY, { status: 400 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const decision = new Context()
+    const logFile = await tempFile()
+    const result = await new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision })
+
+    expect(result.stopReason).toBe('compaction-failed')
+    expect(result.reply).toContain('上下文溢出自动恢复失败')
+    expect(result.reply, '要说清是「压不动」').toContain('回收不足')
+    expect(result.reply, '不许说没发生的事').not.toContain('已连续压缩')
+    // 只发了 1 次：撞 400 → 压不动 → 停。**一次多余的「原样重发」都没发生**
+    // （旧行为：重发 3 次、每次必然再撞 400，还谎报「已连续压缩 3 次」）
+    expect(fetchMock, '压不动就别再原样重发').toHaveBeenCalledTimes(1)
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary'), '历史未被改动').toBe(false)
     await decision.fiber.dispose()
   })
 

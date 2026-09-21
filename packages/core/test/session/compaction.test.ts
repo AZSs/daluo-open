@@ -273,7 +273,9 @@ describe('压缩后重注文件附件（P0-2）', () => {
 
   it('只认文件类工具：bash 的 tool-call 不产生重注（防把命令当路径去读）', async () => {
     const { log, file } = await makeLog([round('s1', 2, 'echo hi')])
-    await compactSession(log, { keepMessages: 1 })
+    // **前置条件必须显式断言**（G1-32 自审）：闸可能拒绝压缩 ⇒ 这时 `messages` 根本没被折叠，
+    // 下面那条**负向断言**（不含重注标记）就成了空洞通过——它测的东西不存在了。
+    await expect(compactSession(log, { keepMessages: 1 })).resolves.toMatchObject({ committed: true })
     const restored = await EventLog.restore(file)
     expect(JSON.stringify(restored.state.messages)).not.toContain('压缩时重注')
   })

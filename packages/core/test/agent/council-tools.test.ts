@@ -511,13 +511,13 @@ describe('场末压缩（常驻席位的上下文治理）', () => {
     const log = await EventLog.create(join(dir, 'lead.jsonl'))
     await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
 
-    // 席位会话预置若干轮（模拟常驻积累）——**每轮要有真体量**：场末压缩是显式请求（force），但仍要
-    // 过「候选确实变小」这条（G1-32 reclaim 闸：折叠一堆一行的消息只会变得更长）
+    // 席位会话预置若干轮（模拟常驻积累）——**每轮要有真体量**：场末压缩要过 reclaim 闸
+    // （G1-32：候选得证明「回收 > 重建暖前缀的成本」；折叠一堆一行的消息只会变得更长 ⇒ 会被拦）
     const seatLog = await EventLog.create(peerLogFile('exp'))
     await seatLog.append({ sessionId: 'peer-exp', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
     for (let i = 0; i < 6; i++) {
-      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 2, ts: '2026-09-11T01:00:00.000Z', type: 'message/user', content: `历次审议 ${i}：${'x'.repeat(600)}` })
-      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 3, ts: '2026-09-11T01:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: `回复 ${i}：${'y'.repeat(600)}` }] })
+      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 2, ts: '2026-09-11T01:00:00.000Z', type: 'message/user', content: `历次审议 ${i}：${'x'.repeat(2_000)}` })
+      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 3, ts: '2026-09-11T01:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: `回复 ${i}：${'y'.repeat(2_000)}` }] })
     }
     const before = (await EventLog.restore(peerLogFile('exp'))).state.messages.length
 
@@ -531,6 +531,39 @@ describe('场末压缩（常驻席位的上下文治理）', () => {
     // 场末压缩后：席位会话被折叠（消息数显著减少）
     const after = (await EventLog.restore(peerLogFile('exp'))).state.messages.length
     expect(after).toBeLessThan(before)
+  })
+
+  /**
+   * ★ 席位会话**小到压不动**时，场末**不压**（G1-32 自审修正）：席位会话是**项目级持久、跨场复用**的
+   * （`runner.ts` 的「席位会话路径——项目级持久」），把它的历史头重写一遍 = 炸**下一场**要用的暖前缀。
+   * 此前这里传 `force: true`（注释还写着「用户显式请求」，而仓内根本没有用户可触发的压缩入口），
+   * 恰好在做 reclaim 闸要防的那件事。交给闸判：真值得才压。
+   */
+  it('★ 回收不够 ⇒ 场末**不压**（不炸下一场要用的暖前缀），历史逐条不变', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-council-skip-'))
+    dirs.push(dir)
+    setPeersDir(join(dir, 'peers'))
+    const log = await EventLog.create(join(dir, 'lead.jsonl'))
+    await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+
+    const seatLog = await EventLog.create(peerLogFile('tiny'))
+    await seatLog.append({ sessionId: 'peer-tiny', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
+    for (let i = 0; i < 6; i++) {
+      // 每轮约 300 字符：折叠**确实能省一点**（reclaim > 0）但远不到地板（2000 token）——
+      // 这正是能区分「交给闸判」与「force 绕过」的夹具形状（force 会提交、闸会拒）
+      await seatLog.append({ sessionId: 'peer-tiny', seq: i * 2 + 2, ts: '2026-09-11T01:00:00.000Z', type: 'message/user', content: `短 ${i}：${'z'.repeat(300)}` })
+      await seatLog.append({ sessionId: 'peer-tiny', seq: i * 2 + 3, ts: '2026-09-11T01:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: `回复 ${i}：${'w'.repeat(300)}` }] })
+    }
+
+    const service = new TeamService(log, {
+      appendEvent: makeAnnotator(log),
+      spawnPeer: async (name: string) => JSON.stringify(seat(name)),
+    })
+    const tool = createCouncilTool({ service, caller: 'lead', seatLogFile: peerLogFile })
+    await tool.run({ objective: 'o', seats: [{ authority: 'tiny', charter: 'c', pillar: 'expansion' }] })
+
+    const restored = await EventLog.restore(peerLogFile('tiny'))
+    expect(restored.snapshot().some((e) => e.type === 'compaction/summary'), '压不动就别压（历史原样）').toBe(false)
   })
 })
 
