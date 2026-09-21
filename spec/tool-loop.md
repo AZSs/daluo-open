@@ -68,6 +68,9 @@ foldToLlmMessages(state: FoldedSession): ChatMessage[]
   - 有 tool-call 块 → `{role:'assistant', content: 文本或 null, tool_calls:[{id,name,arguments:JSON}]}`。
   - 无 tool-call → `{role:'assistant', content: 文本}`。
 - `tool/result`（fold 后 toolCalls map 含 output）→ 每条 tool-call 块对应 `{role:'tool', tool_call_id, content: JSON.stringify(output)}`（工具结果序列化回 LLM）。
+- **`content` 必须是非空 JSON 文本**（演进 2，见 Further Notes）——空产物在**写入边界**（`budgetTurn`）就
+  归一化成带工具名的占位文案，投影侧（`to-llm.ts`）另设一道守卫兜住旧日志。**这是协议硬要求**：
+  `content: undefined` 会被 `JSON.stringify` 整个丢掉 ⇒ tool 消息缺 `content` ⇒ 多数 provider 报 400。
 - **顺序**：事件序即消息序（assistant tool-call 后紧跟其 tool role result）——从 fold state 重放，toolCalls map 按 call 序配 result。
 - reasoning 不进（契约）。
 - 纯函数——fold 态 → LLM messages，独立测。
@@ -120,6 +123,27 @@ run:
 ## Further Notes
 
 - **统一结果预算（演进，spec/result-budget.md）**：tool-dispatch append 前 `budgetTurn` 对整批产物做 A 级单结果 + B 级每批聚合字符预算——超限落盘 `ctx.toolResultsDir`（CLI 装配在 policy cwd 内）+ persisted-output stub，事件存有界 stub = agent 决策真相（可重放），溢出文件 = 可丢弃派生缓存；无产物根 → 内联省略 fallback。
+- **空产物归一化（演进 2，2026-09-21）**：`ToolOutcome.success.output` 是 `unknown`，`undefined`/`null`/
+  纯空白字符串会产出**空 tool 结果**——`JSON.stringify(undefined)` 返回 `undefined`（不是字符串），
+  于是 `to-llm` 折出来的 tool 消息**没有 `content`**（协议不合法）；`''` 则序列化成 `'""'`（模型读作
+  「什么都没有」）。上游同族事故：claudecode `utils/toolResultStorage.ts:266-288` 的 inc-4586——
+  空结果让 prompt 尾部出现可被匹配成回合边界的停序列 ⇒ **整回合零输出**。
+  - **落点两处**：①**写入边界** `budgetTurn` 的 `normalizeToolResultOutput`（根治——日志即真相，真相里
+    不该有「内容缺失」这种不可判读形态；且归一化在**预算之前**，空产物不会以 `len=0` 混过 A 级）；
+    ②**投影边界** `to-llm.ts` 的 `toolResultContent`（兜住本笔之前**已落盘**的旧日志——`fold` 的
+    `target.output = event.output` 会**建键**，故 `'output' in callState` 为真，不兜就会发出空 content）。
+  - **文案带工具名**（对齐 claudecode `(${toolName} completed with no output)`）：`（read_file 没有返回内容）`；
+    有图无文字时改说「结果在随附的图片里」（对齐它的「非文本块算非空」——本仓产物与图并列，故文案要说清）。
+  - **判定只针对顶层产物**：`0` / `false` / `[]` / `{}` **不算空**——那是信息（「匹配 0 条」「集合为空」），
+    归各工具自己渲染成人话（本仓既有的 `(清单为空)` / `(空 workflow)` / `(空文件——无内容可读)`）。
+    **与 claudecode 的一处有意分歧**：它的 `isToolResultContentEmpty` 把空数组也判空——它判的是 **content
+    块数组**；本仓 `output` 是工具自定的载荷，`[]` 是「答案就是空集」，不该被通道吃掉。
+  - **顺带诚实化的类型**：`to-llm.ts` 的 `jsonStringify` 返回类型原写死 `string`（**契约说谎**——
+    `JSON.stringify(undefined)` 返回 `undefined`），已改成 `string | undefined`；`arguments` 那一处补 `?? '{}'`
+    （`input` 契约必填，故是防御性兜底——不让 `arguments` 字段整个消失）。
+  - 判据：`to-llm.test.ts` 9 条（4 空形态 + 图 + 4 反向对照 + arguments）+ `tool-result-budget.test.ts` 8 条；
+    **变异 2 条**：M-A 去掉写入边界的归一化 ⇒ 预算侧 6 红（反向对照仍绿）；M-B 投影守卫换回裸
+    `jsonStringify` ⇒ 投影侧 5 红。两边 vitest 退出码均 **1**，还原后 39 全绿。
 - **循环=游标回归**：request → tool-dispatch → request 是 scheduler outcome 链，无 for/while（三原则③）。
 - 工具 error result 也 append tool/result（output 是 error message 结构）——LLM 看错决定重试/换法/告诉用户。
 - tool_calls 的 arguments 是 JSON 字符串。**parse 在 request step**（append assistant 前解析成对象）——arguments 非 JSON = LLM 上游异常 → **fail loud throw**（不 append 坏 tool-call 污染会话真相；Spec 决策：坏 arguments 是上游错，中断让调用方知道，不塞哨兵/魔法键）。

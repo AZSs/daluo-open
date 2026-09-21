@@ -235,3 +235,53 @@ describe('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）'
     await decision.fiber.dispose()
   }, 20_000)
 })
+
+// ---------------------------------------------------------------------------
+// 空产物归一化（`spec/tool-loop.md` 决策 2 演进）——**写入边界**：保证落进 `tool/result` 的
+// `output` 一定非空。理由是日志即真相：真相里不该有「内容缺失」这种不可判读的形态
+// （`JSON.stringify` 会把 `output: undefined` 整个丢掉，折出来的 tool 消息就没有 `content`）。
+// 投影侧另有一道守卫（`to-llm.test.ts`）兜住本笔之前已落盘的旧日志。
+// ---------------------------------------------------------------------------
+
+describe('空产物归一化 → 写入边界（budgetTurn）', () => {
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['空字符串', ''],
+    ['纯空白字符串', '   '],
+  ])('output = %s ⇒ 返回带工具名的占位文案（不再是 undefined/空）', async (_label, output) => {
+    const out = await budgetTurn([{ toolCallId: 'c1', toolName: 'read_file', output }], undefined)
+    expect(out[0]).toBe('（read_file 没有返回内容）')
+  })
+
+  it('有图无文字 ⇒ 用「结果在随附的图片里」的文案（对齐 claudecode「非文本块算非空」）', async () => {
+    const out = await budgetTurn(
+      [{ toolCallId: 'c1', toolName: 'screenshot', output: undefined, images: [{ dataUrl: 'data:image/png;base64,AA' }] }],
+      undefined,
+    )
+    expect(String(out[0])).toContain('screenshot')
+    expect(String(out[0])).toContain('图片')
+  })
+
+  // 反向对照：这些**不是空**——空集是信息（「匹配 0 条」），不该被通道吃掉
+  it.each([
+    ['0', 0],
+    ['false', false],
+    ['空数组 []', []],
+    ['空对象 {}', {}],
+  ])('反例：output = %s 原样返回', async (_label, output) => {
+    const out = await budgetTurn([{ toolCallId: 'c1', toolName: 'glob', output }], undefined)
+    expect(out[0]).toEqual(output)
+  })
+
+  it('归一化发生在**预算之前**：空产物不会以 len=0 混过 A 级（落盘路径也拿得到占位文案）', async () => {
+    const dir = await tempDir()
+    // 声明一个极小限额 + 一个会被当空判定的产物 → 若归一化晚于预算，len=0 会让它原样穿过
+    const out = await budgetTurn(
+      [{ toolCallId: 'c1', toolName: 'bash', output: '', maxResultSizeChars: 1 }],
+      dir,
+    )
+    expect(typeof out[0]).toBe('string')
+    expect(String(out[0])).toContain('bash')
+  })
+})
