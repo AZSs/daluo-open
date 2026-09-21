@@ -29,3 +29,22 @@ dist/
 
 # ZCode 客户端的 plan 模式产物（本机工具生成，不是本仓内容）——2026-09-15
 .zcode/
+.codemap/
+.codemaker/codemap/
+.codemaker/codeindex/
+.codemaker/rules/codemap.mdc
+.codemaker/mcps.json
+.codemaker/hooks.json
+.claude/skills/codemap-*/
+.claude/skills/code-index-*/
+.claude/settings.local.json
+opencode.json
+
+# 本机 AI 客户端的产物（不是本仓内容）——2026-09-21：以下三样此前**没被忽略**，
+# 而「git add -A 吞外来文件」这个坑本仓已经踩过两次（见上面两条「教训…」），与其第三次靠手快，不如堵入口。
+# · `.wbapp_*.genie`：客户端的应用部署描述（appId / localDir，指向 /tmp/daluo-cloud）
+# · `.workbuddy/`：客户端的记忆目录（MEMORY.md / applications.yaml）
+# · `workspace.json`：代码索引工具的扫描配置（repo_path / scan_mode / top_level_modules）
+.wbapp_*.genie
+.workbuddy/
+workspace.json
