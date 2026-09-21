@@ -263,3 +263,38 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 **M-AI** 冲突裁决退回「后写的永远赢」 ⇒ 1 红；**M-AK** 自动提取不给来源 ⇒ 1 红（闸把它拦下、提取静默失效）。
 **等价变异（如实记）**：**M-AJ** 去掉「同来源不算冲突」的条件 ⇒ **0 红**——`净账本` 的过滤已经覆盖它，
 那个条件只是把意图写明白（保留）。
+
+## 演进：知识准入闸（essence gate，2026-09-21，G4-01 / E§2#8）
+
+**缺口**：自动提取把 LLM 的原始产出**直接写进长期记忆**——事件性描述（「改了 X 文件」「上次这么错的」）
+与拍脑袋的总结照样入库，而记忆**写进去就永远在**（占的是未来每一次召回的上下文）。
+
+**参考实现**：Tianshu `memory/essence-gate.ts:1-19`——一次廉价 LLM 调用统一裁决
+（`admit`/`reject`/`supersede`）+ 一条**结构性硬闸**（`admit` 必须带非空 `transferableTo`，
+即回答得了「这条知识**可迁移到哪**」）+ **fail-closed**（LLM 不可用/超时/输出不可解析 ⇒ 不写、
+宁缺毋滥，**绝不回退到正则直写**）。
+
+**本仓做法**（`memory/essence-gate.ts` + `agent/auto-memory.ts` 的 prompt/解析 + `agent/runner.ts` 写路径）：
+
+- **裁决字段进提取 prompt**（一次调用同时提取与自裁，不额外加一次 LLM 调用）：
+  `action` / `transferableTo` / `supersedesKey` / `reason`；解析**逐项兜底**（坏值 `.catch` 退缺省，
+  不因一项坏而丢整批——沿用该函数原有语义）。
+- **结构性硬闸**（`applyEssenceGate`，**纯函数**）：`admit`/`supersede` 的 `transferableTo` 必须**非空且非空白**
+  ⇒ 否则**降级为 reject 并给理由**（理由要能回灌）；`supersede` 必须说清取代哪个 key、且**不能是自己**；
+  正文空白的拒。**LLM 说 admit 不算数**——闸是决定。
+- **写路径**：`admitted` 才 `remember`；`supersede` 再走既有 `forget({reason:'resolved', supersededBy})`
+  把旧条目**封口不删**（invalidate-don't-delete；旧 key 不存在则跳过——LLM 可能记错 key）。
+- **fail-closed**：提取输出不可解析 ⇒ 候选列表为空 ⇒ **一条都不写**（旧行为等价于「产出直接入库」，
+  闸的意义正是把这一步变成「先过闸」）；主流程不受影响（自动提取本来就是尽力而为）。
+- **有意不闸 `remember` 工具那条路**（与参考实现的分歧，理由）：工具是**用户/模型当面的显式指令**
+  （`source: manual`），把它丢给闸等于让一次 LLM 裁决去否掉用户的直接要求；闸的对象是
+  **机器自动产生**的候选（`origin.kind === 'session'` 的 auto 渠道）。
+
+**判据**：`core/test/memory/essence-gate.test.ts` 10 条（★缺 transferableTo 的 admit 被降级 /
+空白 `transferableTo` 不算 / reject 进不了 admit / ★supersede 带被取代 key / ★缺 key 或取代自己 ⇒ 拒 /
+空正文拒 / 多条逐条独立裁决 / 理由可回灌 / 纯函数不改入参）+
+`core/test/agent/auto-memory.test.ts` 2 条 E2E（★三条候选只有过闸那条入库且来源仍指向会话 /
+★输出不可解析 ⇒ fail-closed 一条不写且主流程正常）。
+
+**变异（退出码均 1）**：**M-AL** 去掉结构性硬闸 ⇒ 3 红；**M-AM** supersede 不校验 ⇒ 2 红；
+**M-AN** 写路径饶过硬闸 ⇒ 1 红。
