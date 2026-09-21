@@ -59,7 +59,7 @@ dsh 那两条否决理由（`.agents/notes/implemented/architecture/2026-08-10-�
 - **为什么显式列 `case 'session/labels'` 而不是落进 `default`**：`default` 是"契约越界"的 fail loud，
   拿它当 no-op 会让"新事件没被处理"与"故意不处理"长得一模一样。
 
-### 决策 3：**明确不做**运行时注册（记下来，免得日后重开）
+### 决策 3：运行时注册**最低优先级**（不排除；记下来，免得日后重开）
 
 不做 `registerSessionEvent(schema, projector)` 这类口子。要"外部记录"时按末节那条路走。
 

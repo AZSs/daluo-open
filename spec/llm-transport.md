@@ -295,7 +295,7 @@ M-C 接线整段不调 ⇒ 2 红。
 得知道其中有多少其实是缓存命中——否则很容易误判成真烧了钱。
 判据：`agent/budget.test.ts` 两条（有数据附命中率 / 没数据一个字都不加）。
 
-**明确不做：会话中途的 system 变化改成「追加 in-history」**（dsh 的 `systemPromptUpdate: 'in-history'`）。
+**最低优先级：会话中途的 system 变化改成「追加 in-history」**（dsh 的 `systemPromptUpdate: 'in-history'`）。
 理由三条（基于上面那张实测表 + 触发场景清点）：
 1. **触发场景里没有一个真受益**：切模型 ⇒ provider 的缓存按模型分桶（换了就全没）；切工作区 ⇒
    文件与历史全变，复用无意义；**工具/schema 变化** ⇒ dsh 规则自己写明「从首个被改 token 起失效」，

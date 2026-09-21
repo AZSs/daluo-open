@@ -47,5 +47,5 @@ export type AskQuestion = (q: UserQuestion) => Promise<UserAnswer>
 ## Out of Scope
 
 - TUI 的问答通道（pending-question 态 + 选项渲染，真实 UI 工作）。
-- server 的 HTTP question 通道（同 c1 的 permission reply 留后续）。
+- server 的 HTTP question 通道（同 c1 的 permission reply **②排低**）。
 - 多轮追问/结构化表单（v1 单次问答）。

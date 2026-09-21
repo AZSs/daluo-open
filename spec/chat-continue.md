@@ -91,4 +91,4 @@ daluo chat --resume <log> # 续跑指定会话
 - request step 支持流式路径：`ctx.useStream` → completeStream 逐块聚合 + `onAssistantText` 实时外发 assistant 文本增量；
   返回同形 LlmResponse（含 tool_calls 聚合），事件落盘与非流式一致（测试证明无碎片）。
 - runner RunInput.stream / onAssistantText；chatLoop stream/writeDelta；`daluo chat --stream` 开启流式实时打印。
-- 范围说明：这是「流式渲染真实工作（消费 completeStream）」的基础闭环；完整 TUI 交互面板（布局/历史回卷/滚动）留后续产品换壳。
+- 范围说明：这是「流式渲染真实工作（消费 completeStream）」的基础闭环；完整 TUI 交互面板（布局/历史回卷/滚动）**②排低**（产品换壳）。

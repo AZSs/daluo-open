@@ -83,7 +83,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 
 ## 排低（不是不做）
 
-对齐 `spec/compat-sirius.md` 的三态纪律（①已实现未接线 ②排低 ③明确不做）——以下四项属 **②排低**，各有代价与参照，不是拒绝：
+对齐 `spec/compat-sirius.md` 的三态纪律（①已实现未接线 ②排低 ③最低优先级）——以下四项属 **②排低**，各有代价与参照，不是拒绝：
 
 - **seccomp syscall 过滤**：需真环境；且现有后端已覆盖**文件作用域**（seatbelt / bwrap / landlock 都按路径管），seccomp 只多管 syscall 面，收益不确定。
 - **容器化 profile 扩展（docker）**：防「铺壳」；本地 CLI 场景收益低（进程隔离已由后端提供）。
