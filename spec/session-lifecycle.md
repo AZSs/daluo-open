@@ -234,3 +234,56 @@ sirius-base `packages/sdk/src/event/interrupted-turn.ts` 的 `interruptedTurnClo
   悬空判定只认「无结果」（有 placeholder 结果不算悬空）/ notice 纯函数。
 - 变异（「规则必红过」）：**M-A** 不写 closer（只返回）⇒ **4 红**；**M-B** 去掉幂等短路（空日志也注入提示）
   ⇒ **2 红**；**M-C** 措辞改成「假装知道没执行」⇒ **1 红**。三者退出码均 **1**，还原后逐字节一致、8 全绿。
+
+## 演进：读侧方向感知——`ignorable` 信封 + seq 分配收敛（P0-6，2026-09-21）
+
+**问题（两个，都关于「日志比代码新」）**：
+1. **诊断错得最误导**：未知事件类型此前会落到 `SessionEvent.parse` 失败 → 被包成 **`corrupt session log`**。
+   可**文件没坏，是比代码新**——使用者会去「修」一份健康的日志（或以为丢数据了）。
+2. **只有一条粗口径**：文件级版本头（`{ $daluoFormat: N }`）超版就**整份拒读**。于是**加一个新事件类型
+   就必须抬版本头**，而抬了版本头**旧版连本可读的部分也读不了**。
+   对齐 dsh `session-persistence/src/storage-contract.ts:66-78`：它给的是第三条路——**`ignorable` 信封**。
+
+### 决策
+
+- **契约**：`BaseEventSchema` 加**可选** `ignorable?: boolean`（零迁移；缺省 = false = 必需）。
+  语义：**该事件的缺失不会让投影折出错的东西**时，写入方可标 true，让不认识它的读者**安全跳过**。
+  纯遥测/展示类事件可以标；**任何参与 fold 语义的事件都不能标**（静默跳过一条必需事件会重构出一个错的会话）。
+- **读侧三道判据**（顺序固定）：
+  ①**版本头优先**（`headerVersion > 当前` → 整份拒读，方向感知消息「需升级」——既有行为不变）；
+  ②**`type` 是字符串且不在 `SESSION_EVENT_TYPES` 里**（**从 union 派生**，不手抄）⇒ 方向问题：
+  标了 `ignorable` → **跳过 + 如实报告**（`onIgnored` 给 file/line/type/seq）；没标 → **`SessionFormatUnsupportedError`**
+  （具名，消息写明「很可能由更新的 harness 写出」「请升级，或让写入方标 ignorable」）；
+  ③**`type` 缺失/非字符串** ⇒ **仍走 parse 报 `corrupt`**——那不是「更新的 harness」，任何版本都不会写出那种记录。
+  ⚠️ **本笔第一版把 ②③ 混成了一个方向感知错误**，被 `torn-tail.test.ts` 的既有夹具（`{"sessionId":"s1","foo":"bar"}`）
+  当场抓到。**诊断必须收窄到「认得格式、只是不认识这个 type」**。
+- **跳过必须报告，不许静默**：`LoadOptions.onIgnored` 是跳过事件被丢弃时**唯一**的通知通道（本仓禁止静默丢）。
+
+### 连带修一处**真隐患**：seq 分配收敛到 `EventLog.nextSeq()`
+
+被跳过的 `ignorable` 事件**在磁盘上占着一个 seq**。而全仓此前有 **19 处**内联按 `log.snapshot().length + 1`
+算下一个 seq（`lifecycle.nextSeq` 也是同一写法）⇒ 跳过一条就**少算一个**，下次 append 造出**重复 seq**
+⇒ 再读日志报「seq 非单调」，会话**「能读不能续写」**。
+
+- `EventLog` 增 `lastSeq`（由 `loadEventsDetailed` 的 `lastSeenSeq` 初始化，append 后推进）与 **`nextSeq()`**；
+- **19 处内联全部改走 `log.nextSeq()`**（`lifecycle.nextSeq(log)` 委托给它，既有消费者不动）；
+- 读侧的 seq 单调校验也改成按「**见到过的**最大 seq」比——按数组末条比会把**合法日志**（有空档）误判成损坏。
+- `loadEvents` 的形状**不变**（它在策展面 + `api-surface.json`）：新增 `loadEventsDetailed` 返回
+  `{ events, lastSeenSeq }`，`loadEvents` 是它的薄包装。
+
+### 未做（如实记，防被当已完成）
+
+**代际迁移链**（dsh 的 `session-persistence-jsonl/src/generation.ts`：按代际包 + 相邻迁移 + 独占发布）
+**本笔不建**——daluo 只有 v1，**没有任何 v2 可迁**，搭框架就是铺空壳（违本仓「不铺空壳」）。
+**触发条件**：第一次真 schema break（改既有事件字段语义、或要重写历史时）——届时按代际包 + 幂等迁移落地。
+
+### 判据与变异
+
+- 判据 +7（`core/test/session/storage/forward-compat.test.ts`）：★未知类型未标 ignorable → **具名方向感知拒绝**
+  且消息**不含 `corrupt`** / ★未知类型 + `ignorable` → 打开成功、**不进 fold**、`onIgnored` 拿到 file/line/type/seq /
+  ★**seq 空档不撞号**（`nextSeq()` = 见过的最大 seq + 1；append 后再读仍单调）/ 诊断收窄
+  （type 缺失/非字符串 → 仍 `corrupt`）/ 版本头优先（逐事件判据到不了）/ 零迁移（无 `ignorable` 照读）/
+  多条连续跳过全部报告且 `lastSeenSeq` 取最大。
+- 变异（「规则必红过」）：**M-A** 未知类型一律跳过（不看 `ignorable`）⇒ **1 红**；**M-B** 忽略事件的 seq 不计入
+  ⇒ **3 红**；**M-C** 跳过但不报告（`opts.onIgnored?.(` → `void (`，忠实版）⇒ **2 红**（正是两条「如实报告」判据）。
+  三者退出码均 **1**，还原后逐字节一致、7 全绿。

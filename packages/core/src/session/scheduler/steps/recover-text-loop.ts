@@ -41,7 +41,7 @@ export function recoverTextLoopStep(config: RecoverTextLoopConfig = {}): Step {
       if (sessionId) {
         await log.append({
           sessionId,
-          seq: log.snapshot().length + 1,
+          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: `[system 纠正] ${message}`,

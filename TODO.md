@@ -4806,7 +4806,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
 - [x] **P0-16 记忆失效语义落地（forget/invalidate 工具 + 有效性窗口写入口）** —— **已落（2026-09-21，`a763d62`）**：新事件 `memory/invalidate`（保留正文，未知 key fail loud）+ `MemoryLog.forget`（三种拒绝都在写盘之前）+ `forget` 工具 + `recall(includeHistory)` 暴露失效视图；判据 +13 条、变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）。详见本文件末「P0 第二笔」节。原报告点名：schema/fold/判据全有，但两个写入者都不设置、也没有 forget 工具，真实语义是「永远无法失效」（D§7.1、D「最像半成品」#1：`memory/memory.ts:40-43,77-82`；E§1.2(`unified-memory.ts` supersede/invalidate)）
 - [ ] **P0-17 记忆溯源准入（每条记忆挂来源，无源不写入；冲突按来源新旧/置信度裁决）** —— 长期记忆混入幻觉/过期信息且无法判可信度；多家走「结构化事实层 + 溯源」而非纯检索（H#7、H§2.4#1：`schemas/entity.py:15/28`、`schemas/profile.py:23`）
-- [ ] **P0-18 事件存储的格式代际 + 相邻迁移链 + 未知事件类型的方向感知拒绝（ignorable 信封）** —— 「日志比代码新」时现在无法安全处理；代际发布是长期演进的必要条件（F§2A1/A2、F§3#1/2：`storage-contract.ts:75`、`session-persistence-jsonl/src/generation.ts:2`）
+- [x] **P0-18 事件存储的格式代际 + 相邻迁移链 + 未知事件类型的方向感知拒绝（ignorable 信封）** —— **方向感知那半已落（2026-09-21，`<hash>`）**：`ignorable` 信封 + `SessionFormatUnsupportedError`（不再误报 corrupt）+ 跳过如实报告（`onIgnored`）+ **seq 分配收敛到 `EventLog.nextSeq()`**（修掉跳过留空档的撞号隐患，改 19 处内联）；判据 +7、变异 3（1/3/2 红，退出码均 1）。**代际迁移链未做**（daluo 只有 v1，搭框架=空壳；触发条件=第一次真 schema break，见 `spec/session-lifecycle.md` 演进节）。详见本文件末「P0 第六笔」节。 —— 「日志比代码新」时现在无法安全处理；代际发布是长期演进的必要条件（F§2A1/A2、F§3#1/2：`storage-contract.ts:75`、`session-persistence-jsonl/src/generation.ts:2`）
 - [ ] **P0-19 durable inbox（输入队列也是事件，可重放重建）** —— daluo 的输入队列是进程内运行态，重启即丢；两家把它落成事件或表（F§2A5、F§3#21：`loop/inbox.ts:1/54`、sirius `session_input` 表） ⚠️**已复核剔除（见上）**
 - [ ] **P0-20 外部 hook 体系（第三方脚本可改写入参 / 阻止 / 追加上下文）** —— daluo 的 hooks 是进程内 cordis 决策点，接不了外部脚本与第三方工具，生态扩展被卡死（G#36、G§3#14；C§10.12、C§2.9、C§4.9；F§1.1(`hooks-claude-code`/`hooks-codex`)）
 - [ ] **P0-21 可观测性出口：OTel traces/metrics + 会话级 telemetry + 成本/token 账** —— daluo 无任何 trace/metric 出口，成本与卡点都不可观测；多家标配（G#38：`codex-rs/otel/`；F§2G32：`session/telemetry.ts`；C§10.21）
@@ -5123,7 +5123,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 #### G3 会话与持久化（格式 / 迁移 / 恢复 / rewind / 快照 / 分支） —— 40 条
 
 - [ ] **G3-01 事件格式代际 + 相邻迁移链 + 整代独占发布（已提交代际永不覆盖）** —— 现状：无（D 只有版本字段，无迁移链）；来源：F§2A1、F§3#2、2
-- [ ] **G3-02 未知事件类型的方向感知拒绝 + `ignorable` 信封（「日志比代码新」这一维）** —— 现状：无；来源：F§2A2、F§3#1、2
+- [x] **G3-02 未知事件类型的方向感知拒绝 + `ignorable` 信封（「日志比代码新」这一维）**（2026-09-21 已落，见 P0-18） —— 现状：无；来源：F§2A2、F§3#1、2
 - [ ] **G3-03 增量投影缝（可注册纯 fold 单元 + per-session watermark 缓存 + 变更通知）** —— 现状：无（D fold 是全量重放）；来源：F§2A3、1
 - [x] **G3-04 撕裂 turn 的确定性修复（synthetic closer：TOOL_NOT_STARTED / TOOL_OUTCOME_UNKNOWN / step-end / turn-end，幂等）** —— **已落（2026-09-21，见 P0-02）**： 现状：无（D 只有 torn-tail 截断，无语义级 turn 闭合）；来源：F§2A4、F§3#19、1
 - [ ] **G3-05 durable inbox（输入队列也是事件，可重放重建）** —— 现状：无（D 输入队列是进程内运行态）；来源：F§2A5、F§3#21、2
@@ -5815,3 +5815,40 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2936 passed / 7 skipped**，较本笔前 +8、测试文件 +1）。spec 同步 `spec/session-lifecycle.md` 新增演进节
 （含两类撕裂对照表 + 三项性质 + 与上游有意不同之处）。**实现笔 `e67de10`**。
+
+## P0 第六笔：读侧方向感知 + `ignorable` 信封（2026-09-21，P0-6 / J `P0-18` / `G3-02`）（本笔）
+
+**两个问题，都关于「日志比代码新」**：
+1. **诊断错得最误导**：未知事件类型此前落到 `SessionEvent.parse` 失败 → 被包成 **`corrupt session log`**。
+   可**文件没坏，是比代码新**——使用者会去"修"一份健康的日志。
+2. **只有一条粗口径**：文件级版本头超版就**整份拒读** ⇒ 加新事件类型必须抬版本头 ⇒ 抬了旧版**连能读的也读不了**。
+   对齐 dsh `storage-contract.ts:66-78`：它给的第三条路就是 **`ignorable` 信封**。
+
+**决策**：`BaseEventSchema` 加可选 `ignorable?: boolean`（零迁移；缺省=必需）；读侧顺序固定——
+①版本头优先（既有行为不变）→ ②**type 是字符串且不认识**：标了 ignorable ⇒ **跳过 + 如实报告**（`onIgnored`），
+没标 ⇒ **`SessionFormatUnsupportedError`**（具名，消息写明「很可能由更新的 harness 写出」「请升级，或让写入方标
+ignorable」）→ ③**type 缺失/非字符串** ⇒ **仍报 `corrupt`**（那不是"更新的 harness"，任何版本都写不出那种记录）。
+`SESSION_EVENT_TYPES` **从 union 派生**（不手抄）。
+
+**⚠️ 本笔第一版写宽了**：把 ②③ 混成一个方向感知错误，被 `torn-tail.test.ts` 的既有夹具
+（`{"sessionId":"s1","foo":"bar"}`）**当场抓到**。诊断必须收窄到「认得格式、只是不认识这个 type」——
+这条判据已单独钉住（防我以后再写回去）。
+
+**连带修掉一处真隐患（seq 分配）**：被跳过的 ignorable 事件**在磁盘上占着一个 seq**，而全仓此前有 **19 处**
+内联按 `log.snapshot().length + 1` 算下一个 seq（`lifecycle.nextSeq` 同款）⇒ 跳过一条就少算一个 ⇒ 下次 append
+造出**重复 seq** ⇒ 再读报「seq 非单调」，会话**「能读不能续写」**。修法：`EventLog` 增 `lastSeq` + **`nextSeq()`**
+（唯一实现），**19 处内联全部改走它**，`lifecycle.nextSeq(log)` 委托；读侧 seq 单调校验也改成按「**见到过的**
+最大 seq」比（按数组末条比会把**合法日志**的空档误判成损坏）。`loadEvents` 形状不变（在策展面 + `api-surface.json`），
+新增 `loadEventsDetailed` 返回 `{ events, lastSeenSeq }`。
+
+**未做（如实记）**：**代际迁移链**不建——daluo 只有 v1、**没有 v2 可迁**，搭框架就是铺空壳；
+**触发条件 = 第一次真 schema break**（改既有事件字段语义、或要重写历史时）。
+
+**判据（+7 条）+ 变异（「规则必红过」）**：★未知类型未标 → 具名方向感知拒绝且消息**不含 corrupt** /
+★标 ignorable → 打开成功、**不进 fold**、`onIgnored` 拿到 file/line/type/seq / ★**seq 空档不撞号** /
+诊断收窄（type 缺失/非字符串 → 仍 corrupt）/ 版本头优先 / 零迁移 / 多条连续跳过全部报告。
+**M-A**（未知类型一律跳过）⇒ **1 红**；**M-B**（忽略事件的 seq 不计入）⇒ **3 红**；**M-C**（跳过不报告）⇒ **2 红**；
+三者退出码均 **1**，还原后逐字节一致、7 全绿。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2943 passed / 7 skipped**，较本笔前 +7、测试文件 249→250）。spec 同步 `spec/session-lifecycle.md` 新增演进节。

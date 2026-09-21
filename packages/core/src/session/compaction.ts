@@ -208,7 +208,7 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
 
   await log.append({
     sessionId,
-    seq: log.snapshot().length + 1,
+    seq: log.nextSeq(),
     ts: new Date().toISOString(),
     type: 'compaction/summary',
     summary,

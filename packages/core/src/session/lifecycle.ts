@@ -23,7 +23,7 @@ export class LifecycleUserError extends Error {}
  * 导出供 inbox 助手复用（单一口径；各写一份必漂移）。
  */
 export function nextSeq(log: EventLog): number {
-  return log.snapshot().length + 1
+  return log.nextSeq()
 }
 
 /** 会话 sessionId（无 session/created 的空会话没有可操作的身份——fail loud）。导出同 nextSeq。 */

@@ -62,7 +62,7 @@ export function createDenialGuardStep(config: DenialGuardConfig = {}): Step {
       if (sessionId !== undefined) {
         await log.append({
           sessionId,
-          seq: log.snapshot().length + 1,
+          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: `[system 纠正] ${denialNudgeText(counts)}`,

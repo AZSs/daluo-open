@@ -349,7 +349,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       const outputs = await budgetTurn(executions, budgetDir)
 
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
-      let seq = log.snapshot().length + 1
+      let seq = log.nextSeq()
       for (let i = 0; i < executions.length; i++) {
         const { toolCallId } = executions[i]!
         const 图像 = executions[i]?.images

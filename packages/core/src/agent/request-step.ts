@@ -65,7 +65,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       if (inboxMsg) {
         await log.append({
           sessionId,
-          seq: log.snapshot().length + 1,
+          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: inboxMsg.content,
@@ -146,7 +146,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       })()
       if (上一条?.content !== systemContent || 上一条?.fingerprint !== 工具指纹) {
         await log.append({
-          sessionId, seq: log.snapshot().length + 1, ts: new Date().toISOString(),
+          sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
           type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹,
         })
       }
@@ -241,7 +241,7 @@ if (log.state.planMode) {
         if (!相同) {
           await log.append({
             sessionId: log.state.sessionId ?? '',
-            seq: log.snapshot().length + 1,
+            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'context/injected',
             content: block,
@@ -378,7 +378,7 @@ if (log.state.planMode) {
         throw err // propagate（默认）→ 上抛
       }
 
-      const seq = log.snapshot().length + 1
+      const seq = log.nextSeq()
       const ts = new Date().toISOString()
       if (response.tool_calls && response.tool_calls.length > 0) {
         // LLM 要求调工具 → append assistant（**文本块 + tool-call 块**）→ 去 tool-dispatch
