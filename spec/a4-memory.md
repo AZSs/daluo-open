@@ -220,3 +220,46 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 - recallRanked 评分叠加**词元重叠**：整句命中之上，把 query 拆 latin 词元（≥2）+ CJK run（≥2，run≥3 再补相邻双字 bigram），
   fact 出现即加分（key 命中权高）；重叠≥1 即候选——真实长问句含多余词也能召回，不再「整句子串才中」。
 - 新增导出 splitQueryTerms 可单测；recall（子串 seq 序）保持不变。auto 相关记忆与 recall 工具同受益。
+
+## 演进：溯源即准入（2026-09-21，G4-19 / H#7、H§2.4#1）
+
+**缺口**：本仓记忆早有 `source`（`manual|auto|dream|consolidation`）与 `confidence`，但 **`source` 说的是
+「谁写的」，不是「依据什么」**——长期记忆里混入幻觉/过期信息时**无从判可信度**，而且没有任何闸拦「无源写入」。
+参考实现 vega 的纪律是「**无溯源的字段不上画像**」，把 `Mention(doc_id, segment_id, char_start, char_end, text)`
+当**冻结的一等公民**。
+
+**修法**：`memory/write` 增加 `origin`（**来源 = 依据什么**），并把它做成**准入闸**：
+
+| 来源 | 什么时候 | 闸 |
+|---|---|---|
+| `{kind:'session', sessionId, seq}` | 从**哪条会话事件的哪一步**得出的（daluo 的天然形态） | 允许；形状必须合法（非空 sessionId + 正整数 seq） |
+| `{kind:'user'}`（常量 `USER_ORIGIN`） | 用户当面要求（最强的那种来源） | 只允许 `source: manual` |
+| 缺 | —— | **拒绝**（fail-closed）：`无源不入长期记忆`，原因**回灌**给调用方（工具层作为 error result 给模型） |
+
+- **机器渠道必须指向会话证据**：`auto|dream|consolidation` 配 `{kind:'user'}` 是**假溯源**
+  （模型自己总结出来的东西不能借用户的名义过关）⇒ 拒。
+- **两道闸**：类型层 `remember(origin)` **必填**（TS 是第一道，覆盖库内调用方）；运行时那道管
+  JS 调用方/插件/脏输入（`memoryAdmissionRefusal`，**先拒、不落盘**）。
+- **来源怎么来**（不让模型自报——能自报就等于没有闸）：`runner` 每 run 设一次进程内出处
+  （`setMemoryProvenance({sessionId, seq})`，进程内运行态、原则①豁免），记忆工具据此构造
+  `{kind:'session'}`；**没有会话时**（MCP 入口：外部客户端的人直接调工具）记 `{kind:'user'}`——
+  那确实是**人**要求的写入，不是误标。自动提取（`runner` 的 autoExtract）显式给会话来源 +
+  `source:'auto'`。
+- **同 key 冲突裁决**（`pickMemoryWinner`，纯函数）：**取新**（语义时间 = `validFrom ?? ts`），
+  相同则**取高置信**；被比下去的那条**不删**（`invalidate-don't-delete` 的同款纪律），
+  它的来源进 `conflictingOrigins`（**召回时提示**：`（另有来源：会话 s1#3）`）——
+  「同一 key 被两个来源各写了一遍」这件事**该被看见**：静默覆盖会让「谁说的」消失。
+  同来源重复写 = 同一证据的更新，**不算冲突**（否则每次修正都报一次，噪声把信号淹了）。
+- **零迁移**：`origin` 可选（老日志 fold 出 `undefined`＝**不编一个来源出来**）；旧条目仍可被新写入覆盖
+  （闸只管**新写**）；老条目与新条目之间**不记冲突**（存量的「无来源」不是一种来源）。
+
+**判据**：`core/test/memory/provenance.test.ts` 12 条——准入闸 4（★机器渠道缺会话证据 ⇒ 拒并回灌原因 /
+★完全无来源 ⇒ 拒 / ★形状不合法（空 sessionId、seq=0）⇒ 拒 / 会话来源逐字进事件可审计）+
+冲突裁决 4（★不同来源 ⇒ 取新 + 记下另一来源 / 同来源不算冲突 / ★回填老证据不许覆盖更晚的事实 /
+★同一时刻取高置信）+ 零迁移与 schema 2（★旧日志 origin=undefined / schema 拒脏形状、收老事件）+
+召回侧 2（★提示「另有来源」/ 同来源不提示）。
+
+**变异（退出码均 1）**：**M-AG** 闸放行无来源 ⇒ 1 红；**M-AH** 机器渠道允许「用户要求」 ⇒ 1 红；
+**M-AI** 冲突裁决退回「后写的永远赢」 ⇒ 1 红；**M-AK** 自动提取不给来源 ⇒ 1 红（闸把它拦下、提取静默失效）。
+**等价变异（如实记）**：**M-AJ** 去掉「同来源不算冲突」的条件 ⇒ **0 红**——`净账本` 的过滤已经覆盖它，
+那个条件只是把意图写明白（保留）。

@@ -23,6 +23,61 @@ export const DEFAULT_MEMORY_SOURCE: MemorySource = 'manual'
 export type MemoryInvalidationReason = 'resolved' | 'forgotten'
 
 /**
+ * 记忆的**来源**（溯源即准入，G4-19 / H#7、H§2.4#1）——**「依据什么」，不是「谁写的」**。
+ *
+ * 与 `source`（`manual|auto|dream|consolidation`）的分工：`source` 说的是**谁写的**（渠道），
+ * 本字段说的是**依据什么**（证据指针）。没有它，长期记忆里混入幻觉/过期信息时**无从判可信度**——
+ * 参考实现 vega 的纪律正是「无溯源的字段不上画像」，把 `Mention(doc_id, segment_id, char_start, char_end, text)`
+ * 当**冻结的一等公民**。
+ *
+ * daluo 的天然形态：
+ * - `session`：**会话 id + seq**——这条记忆是从**哪条会话事件的哪一步**得出的（复盘/审计能回到现场）；
+ * - `user`：用户当面要求（最强的那种来源，无需会话证据）。**机器产生的记忆不许用它**（见下方的准入闸）。
+ */
+export type MemoryOrigin =
+  | { kind: 'session'; sessionId: string; seq: number }
+  | { kind: 'user' }
+
+/** 用户当面要求的来源（显式常量，别在各调用点各写一个字面量）。 */
+export const USER_ORIGIN: MemoryOrigin = { kind: 'user' }
+
+const MemoryOriginSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('session'), sessionId: z.string().min(1), seq: z.number().int().positive() }),
+  z.object({ kind: z.literal('user') }),
+])
+
+/** 来源的人话（事件详情/冲突提示/拒绝原因共用一份，防两处各写一份文案）。 */
+export function describeOrigin(origin: MemoryOrigin | undefined): string {
+  if (origin === undefined) return '无来源'
+  return origin.kind === 'user' ? '用户当面要求' : `会话 ${origin.sessionId}#${origin.seq}`
+}
+
+/** 哪些渠道算「机器产生的」——它们**必须**指向会话证据（用户要求不能当它们的来源）。 */
+const 机器渠道: readonly MemorySource[] = ['auto', 'dream', 'consolidation']
+
+/**
+ * 准入闸（fail-closed）：返回**拒绝原因**（无 = 放行）。原因要**能回灌给调用方/模型**说清缺什么。
+ *
+ * 两条规则：
+ * ①**无源不写入**——没有任何来源的写入被拒（vega 的「无溯源的字段不上画像」）；
+ * ②**机器产生的记忆必须指向会话证据**——`auto|dream|consolidation` 配 `{kind:'user'}` 是**假溯源**
+ *   （模型自己总结出来的东西，不能借用户的名义过关）。
+ * 形状校验（空 sessionId / seq 非正整数）在 schema 层也有一道，这里是**写入路径**的闸（先拒、不落盘）。
+ */
+export function memoryAdmissionRefusal(input: { origin?: MemoryOrigin; source: MemorySource }): string | undefined {
+  if (input.origin === undefined) {
+    return '拒绝写入：缺来源——每条记忆必须挂来源（会话 id+seq，或「用户当面要求」），无源不入长期记忆'
+  }
+  if (input.origin.kind === 'session' && (input.origin.sessionId.trim() === '' || !Number.isInteger(input.origin.seq) || input.origin.seq < 1)) {
+    return `拒绝写入：来源不合法（会话 ${JSON.stringify(input.origin)}）——需要非空 sessionId 与正整数 seq`
+  }
+  if (机器渠道.includes(input.source) && input.origin.kind !== 'session') {
+    return `拒绝写入：${input.source} 产生的记忆必须指向会话证据（sessionId+seq）——「用户当面要求」不能当它的来源`
+  }
+  return undefined
+}
+
+/**
  * memory/write：记一条项目记忆（key 语义键；content 正文）。
  * 字段演进（Phase 1 完整对齐）：memoryType（类型）+ confidence（置信度）+ source（来源）+
  * 有效性窗口（validFrom/validTo/supersededBy/invalidatedAt/invalidatedReason，invalidate-don't-delete）。
@@ -41,6 +96,8 @@ const MemoryWriteSchema = z.object({
   supersededBy: z.string().optional(),
   invalidatedAt: z.number().optional(),
   invalidatedReason: z.enum(['resolved', 'forgotten']).optional(),
+  /** 来源（G4-19）：可选 ⇒ 既有事件零迁移；**写入 API 必填**（闸在 `remember` 里）。 */
+  origin: MemoryOriginSchema.optional(),
 })
 
 /**
@@ -81,6 +138,36 @@ export interface MemoryFact {
   supersededBy?: string
   invalidatedAt?: number
   invalidatedReason?: MemoryInvalidationReason
+  /** 这条事实当前是**依据什么**留下的（G4-19；旧日志无此字段 ⇒ undefined，不编一个出来）。 */
+  origin?: MemoryOrigin
+  /**
+   * 同 key 上**被本来源取代/并存**的其它来源（人话列表）。
+   * 为什么记：`invalidate-don't-delete` 只解决了「删没删」，没解决「同一 key 被两个来源各写了一遍」——
+   * 静默覆盖会让「谁说的」消失，而冲突本身是**该被看见**的信号（召回时提示）。
+   */
+  conflictingOrigins?: string[]
+}
+
+/** 该写入的「语义时间」：显式 `validFrom` 优先（回填场景），否则用落盘时刻。 */
+function 时间戳(fact: { validFrom?: number; ts: string }): number {
+  return fact.validFrom ?? Date.parse(fact.ts)
+}
+
+/**
+ * 同 key 冲突裁决（纯函数，可直测）：**取新**（语义时间大者），相同则**取高置信**。
+ *
+ * 为什么不按落盘顺序覆盖：`validFrom` 允许**回填**历史证据（事后补记一段旧事实）——那种写入 `ts` 很新、
+ * 语义时间很旧，按落盘顺序覆盖就把更晚的事实抹了。
+ */
+export function pickMemoryWinner(
+  现有: { validFrom?: number; ts: string; confidence: number },
+  候选: { validFrom?: number; ts: string; confidence: number },
+): 'new' | 'keep' {
+  const 甲 = 时间戳(现有)
+  const 乙 = 时间戳(候选)
+  if (乙 > 甲) return 'new'
+  if (乙 < 甲) return 'keep'
+  return 候选.confidence > 现有.confidence ? 'new' : 'keep'
 }
 
 export interface MemoryState {
@@ -89,6 +176,13 @@ export interface MemoryState {
 
 export function emptyMemory(): MemoryState {
   return { facts: new Map() }
+}
+
+/** 两条来源是否同一处证据（会话 id + seq；`user` 视为同一处）。 */
+function 同来源(甲: MemoryOrigin | undefined, 乙: MemoryOrigin | undefined): boolean {
+  if (甲 === undefined || 乙 === undefined) return 甲 === 乙
+  if (甲.kind !== 乙.kind) return false
+  return 甲.kind === 'user' ? true : 甲.sessionId === (乙 as { sessionId: string }).sessionId && 甲.seq === (乙 as { seq: number }).seq
 }
 
 /**
@@ -112,20 +206,43 @@ export function isCurrentFact(fact: MemoryFact, now = Date.now()): boolean {
 export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): MemoryState {
   switch (event.type) {
     case 'memory/write':
-      state.facts.set(event.key, {
-        key: event.key,
-        content: event.content,
-        seq: event.seq,
-        ts: event.ts,
-        memoryType: event.memoryType ?? DEFAULT_MEMORY_TYPE, // 既有事件无 memoryType → project（零迁移）
-        confidence: event.confidence ?? 0.5,
-        source: event.source ?? DEFAULT_MEMORY_SOURCE,
-        validFrom: event.validFrom,
-        validTo: event.validTo,
-        supersededBy: event.supersededBy,
-        invalidatedAt: event.invalidatedAt,
-        invalidatedReason: event.invalidatedReason,
-      })
+      {
+        const 候选: MemoryFact = {
+          key: event.key,
+          content: event.content,
+          seq: event.seq,
+          ts: event.ts,
+          memoryType: event.memoryType ?? DEFAULT_MEMORY_TYPE, // 既有事件无 memoryType → project（零迁移）
+          confidence: event.confidence ?? 0.5,
+          source: event.source ?? DEFAULT_MEMORY_SOURCE,
+          validFrom: event.validFrom,
+          validTo: event.validTo,
+          supersededBy: event.supersededBy,
+          invalidatedAt: event.invalidatedAt,
+          invalidatedReason: event.invalidatedReason,
+          origin: event.origin,
+        }
+        const 现有 = state.facts.get(event.key)
+        if (现有 === undefined) {
+          state.facts.set(event.key, 候选)
+          return state
+        }
+        const 胜者 = pickMemoryWinner(现有, 候选)
+        const 赢 = 胜者 === 'new' ? 候选 : { ...现有 }
+        const 账本 = [...(现有.conflictingOrigins ?? []), ...(候选.conflictingOrigins ?? [])]
+        // **来源冲突**（G4-19）：**不同来源**写同一个 key 才记账——
+        // 同一来源重复写 = 同一证据的更新（否则每次修正常识都报一次冲突，噪声把信号淹了）；
+        // 老条目（无来源）谈不上冲突（零迁移：存量记忆不该凭空多出一个「有别的来源」）。
+        if (现有.origin !== undefined && 候选.origin !== undefined && !同来源(现有.origin, 候选.origin)) {
+          const 败者来源 = describeOrigin(胜者 === 'new' ? 现有.origin : 候选.origin)
+          if (!账本.includes(败者来源)) 账本.push(败者来源)
+        }
+        // 赢家自己的来源不是「别的来源」⇒ 从账本里摘掉（回填胜出/后来改口都会走到这里）
+        const 净账本 = 账本.filter((s2) => s2 !== describeOrigin(赢.origin))
+        if (净账本.length > 0) 赢.conflictingOrigins = 净账本
+        state.facts.set(event.key, 赢)
+        return state
+      }
       return state
     case 'memory/invalidate': {
       const target = state.facts.get(event.key)
@@ -194,9 +311,32 @@ export class MemoryLog {
    * remember 一条约定（append memory/write，seq 自动串行递增）。
    * zod 校验脏事件先拒（未落盘）；通过后先落盘（fsync）后投影。
    */
-  remember(input: { key: string; content: string; memoryType?: MemoryType; confidence?: number }): Promise<void> {
+  remember(input: {
+    key: string
+    content: string
+    memoryType?: MemoryType
+    confidence?: number
+    /** 谁写的（渠道）；缺省 manual。 */
+    source?: MemorySource
+    /**
+     * **依据什么**（G4-19，必填）：`{kind:'session', sessionId, seq}` = 从哪条会话事件得出的；
+     * `{kind:'user'}`（用 `USER_ORIGIN`）= 用户当面要求。
+     * 必填是**设计**：把「来源」做成可选字段，等于允许悄悄写入无源记忆——那正是本闸要拦的。
+     */
+    origin: MemoryOrigin
+    /** 语义生效时间（回填历史证据用；缺省用落盘时刻）——冲突裁决按它比新旧。 */
+    validFrom?: number
+  }): Promise<void> {
     // 串行 append：chain 吞错存底（防前次失败卡死后续），原始错误仍抛给本次调用者
     const run = this.chain.then(async () => {
+      // **溯源即准入**（G4-19）：`origin` 是必填参数（TS 一道闸），这里再拦 JS 调用方/脏输入——
+      // **先拒、不落盘**，并把原因原样抛给调用方（工具层会把它作为 error result 回灌给模型）。
+      const source = input.source ?? DEFAULT_MEMORY_SOURCE
+      const refusal = memoryAdmissionRefusal({
+        ...(input.origin === undefined ? {} : { origin: input.origin }),
+        source,
+      })
+      if (refusal !== undefined) throw new Error(`MemoryLog: ${refusal}`)
       // 写入前敏感信息 scrub（对齐 Tianshu memory-scrub）：命中 API key/密码/私钥 → ***；纯敏感 → fail-closed 拒写。
       const scrubbed = scrubMemoryText(input.content)
       if (scrubbed === null) {
@@ -213,6 +353,10 @@ export class MemoryLog {
         content: scrubbed,
         ...(input.memoryType ? { memoryType: input.memoryType } : {}),
         ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+        source,
+        ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
+        // origin 逐字进事件（可审计）：形状由 schema 再校一遍
+        origin: input.origin,
       }
       const parsed = MemoryEvent.safeParse(event)
       if (!parsed.success) {
