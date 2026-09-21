@@ -18,6 +18,55 @@ export const MAX_READ_LINES = 5000
 /** 单次读返回文本最大字符（≈25k tokens 近似，对齐上游 Read token cap 100k）；超 → 引导缩 limit。 */
 export const MAX_READ_OUTPUT_CHARS = 100_000
 
+/** 全文 token **估算**口径（4 字符/token，与 `token-estimator` 的初始比一致）。
+ *  不在工具层引 `TokenEstimator`——那是 session 层的自适应估算器（吃真实 usage 校准），
+ *  工具不该反向依赖会话状态；这里要的是「给模型一个规模感」，不是计费口径。 */
+const CHARS_PER_TOKEN = 4
+
+export function estimateTokens(chars: number): number {
+  return Math.ceil(chars / CHARS_PER_TOKEN)
+}
+
+/**
+ * 行模型（切片 / 计数 / 续读坐标的**唯一口径**）：按 `\n` 切行，**末行换行不算额外一行**
+ * （`'a\nb\n'` = 2 行；`''` = 0 行）。不这样定的话，每个以换行结尾的文件都会凭空多出一行空行，
+ * 续读坐标就会指到一个不存在的行上——模型照抄 offset 只会读回空串。
+ */
+export function lineModel(content: string): string[] {
+  if (content === '') return []
+  const lines = content.split(/\r?\n/)
+  if (lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
+/**
+ * 超预算读的返回**信封**（spec/result-budget.md §6「按预算读 + 精确续读坐标」，G2-32）。
+ *
+ * **为什么是信封而不是把提示写进文本**：判据要能被模型**和**消费方（呈现/测试/未来的检索层）
+ * 结构化读出——「截断了」`truncated`、「下一段从哪读」`nextOffset`、「全文多大」`totalLines/totalTokens`。
+ * 混在正文里的提示只能靠子串匹配，改一次文案就悄悄失效。
+ */
+export interface TruncatedReadEnvelope {
+  truncated: true
+  /** 本次返回内容的起始行号（1-based；等于调用方给的 offset，整读时为 1）。 */
+  offset: number
+  /** 本次返回的行数。 */
+  lines: number
+  /** **精确续读坐标**：下一次用 `offset=<nextOffset>`（`nextOffset === offset + lines`）。 */
+  nextOffset: number
+  /** 全文行数（精确——按 `lineModel` 口径）。 */
+  totalLines: number
+  /** 全文 token **估算**（4 字符/token）。 */
+  totalTokens: number
+  /** 本次之后还剩多少行 / 多少 token（估算）。 */
+  remainingLines: number
+  remainingTokens: number
+  /** 本次返回的正文（**切在行边界**，不含半行）。 */
+  content: string
+  /** 人话一句：本次范围 + 还剩多少 + 下一句该怎么调（字段的派生呈现，不引入第二份真相）。 */
+  hint: string
+}
+
 export const readFileTool: Tool = {
   name: READ_FILE,
   readOnly: true,
@@ -30,7 +79,8 @@ export const readFileTool: Tool = {
   // dispatch 预算例外：read 永不落盘（上游 Read Infinity）；尺寸由工具语义护栏保证
   maxResultSizeChars: Number.POSITIVE_INFINITY,
   description:
-    '读取指定路径文件的内容（utf8）。path 用绝对路径。大文件（>256KB）须用 offset/limit 分段读（offset=起始行号从 1，limit=行数），二进制文件拒绝。文件不存在或无权限时返回错误。重复读同一 offset/limit 且文件未变会返回「内容未变」提示（引用上文，无需空读）。',
+    '读取指定路径文件的内容（utf8）。path 用绝对路径。大文件（>256KB）须用 offset/limit 分段读（offset=起始行号从 1，limit=行数），二进制文件拒绝。文件不存在或无权限时返回错误。重复读同一 offset/limit 且文件未变会返回「内容未变」提示（引用上文，无需空读）。'
+    + '单次返回超上限（100k 字符）时**不报错**：返回截断到行边界的正文 + 精确续读坐标 nextOffset（照它继续 offset= 就能无重叠无空洞拼回全文）+ 全文规模 totalLines/totalTokens 与剩余量——别把截断内容当全文。',
   parameters: {
     type: 'object',
     properties: {
@@ -68,25 +118,72 @@ export const readFileTool: Tool = {
         return { kind: 'error', message: `文件是二进制（含 null byte），${READ_FILE} 只读文本。` }
       }
 
-      // 行范围读：slice [offset-1, offset-1+limit)；整读 size ≤ MAX_READ_BYTES 已放行
-      const lines = offset || limit ? content.split(/\r?\n/) : undefined
-      const text = lines
-        ? lines
-            .slice(offset !== undefined ? offset - 1 : 0, limit !== undefined ? (offset ?? 1) - 1 + limit : undefined)
-            .join('\n')
-        : content
+      // 行范围读：窗口 [offset-1, offset-1+limit)；整读（无 offset/limit）窗口 = 全文、返回**原文**（零回归）。
+      const allLines = offset || limit ? lineModel(content) : undefined
+      const windowLines =
+        allLines === undefined
+          ? undefined
+          : allLines.slice(
+              offset !== undefined ? offset - 1 : 0,
+              limit !== undefined ? (offset ?? 1) - 1 + limit : undefined,
+            )
+      const text = windowLines ? windowLines.join('\n') : content
       // 空文件提示（对齐上游 Read 空文件警告；避免模型把空结果当「读取失败」）
       if (!offset && !limit && content === '') {
         return { kind: 'success', output: '(空文件——无内容可读)' }
       }
-      // 护栏 4（上游 token cap 近似）：单次返回超字符上限 → 引导缩 limit（防宽行分段把 100KB+ 整进上下文）
+      // 护栏 4（演进，G2-32）：单次返回超字符上限 → **截断到行边界 + 给精确续读坐标**，不再一 error 了之。
+      // 缺口原本是什么：旧行为只给「请缩小 limit」的引导，不给坐标 ⇒ 模型只能重试/瞎猜 offset
+      // （改多大？还剩多少？读到哪了？），而这正是它「以为读完了」的温床（漏读比多读贵得多）。
       if (text.length > MAX_READ_OUTPUT_CHARS) {
+        const all = allLines ?? lineModel(content)
+        const chunkLines = windowLines ?? all
+        const firstLine = chunkLines[0] ?? ''
+        // 行粒度切不开的情形（第 1 行自己就超预算，如 minified/单行 JSON）：截了也给不出「无空洞」的
+        // 续读坐标 ⇒ **不假装截断**，如实报错 + 全文规模自证 + 具体出口。
+        if (firstLine.length > MAX_READ_OUTPUT_CHARS) {
+          return {
+            kind: 'error',
+            message:
+              `读取内容过大：第 ${offset ?? 1} 行是超宽单行（${firstLine.length} 字符 > ${MAX_READ_OUTPUT_CHARS}），` +
+              `行粒度切不开——截断给不出无空洞的续读坐标。全文 ${content.length} 字符 / ${all.length} 行` +
+              `（约 ${estimateTokens(content.length)} tokens）。` +
+              `出口：先用 grep 定位目标片段，或用 bash（head -c / cut）切成多行后再读；` +
+              `也可以缩小 limit 先读到它前面的内容。`,
+          }
+        }
+        // 截断：逐行累加到装不下为止（至少保一行，否则坐标推不动）——**切在行边界**，不切半行。
+        let kept = 0
+        let keptChars = 0
+        for (const line of chunkLines) {
+          const add = kept === 0 ? line.length : line.length + 1
+          if (kept > 0 && keptChars + add > MAX_READ_OUTPUT_CHARS) break
+          keptChars += add
+          kept += 1
+        }
+        const chunkOffset = offset ?? 1
+        const nextOffset = chunkOffset + kept
+        const remainingLines = Math.max(0, all.length - (nextOffset - 1))
+        const remainingTokens = estimateTokens(all.slice(nextOffset - 1).join('\n').length)
+        const totalTokens = estimateTokens(content.length)
         return {
-          kind: 'error',
-          message:
-            `读取内容过大（${text.length} 字符 > ${MAX_READ_OUTPUT_CHARS}）。` +
-            `请缩小 limit（更少行数）/ offset 窗口分段读；若为超宽单行（如 minified/单行 JSON），` +
-            `行粒度切不开——先用 grep 定位或用 bash 拆分后再读。`,
+          kind: 'success',
+          output: {
+            truncated: true,
+            offset: chunkOffset,
+            lines: kept,
+            nextOffset,
+            totalLines: all.length,
+            totalTokens,
+            remainingLines,
+            remainingTokens,
+            content: chunkLines.slice(0, kept).join('\n'),
+            hint:
+              `本次返回第 ${chunkOffset}–${nextOffset - 1} 行（全文 ${all.length} 行，约 ${totalTokens} tokens）；` +
+              `还有 ${remainingLines} 行（约 ${remainingTokens} tokens）未读——` +
+              `继续读用 offset=${nextOffset} limit=${Math.min(MAX_READ_LINES, Math.max(remainingLines, 1))}，` +
+              `照 nextOffset 接力可无重叠无空洞拼回全文。`,
+          } satisfies TruncatedReadEnvelope,
         }
       }
       return { kind: 'success', output: text }
