@@ -1629,6 +1629,11 @@ increased`；顺手核了 09-20 那次（`35503840471`）**同一条注解** ⇒
 - 本地闸不动：pre-commit 仍跑完整 `npm run check`（撤 CI 后它是唯一的自动闸）。
 - **留拍**：`pages.yml` 还在（它同样跑不了，且 Pages 另有 plan 边界）——一并撤掉还是留着当「发布意图」的
   声明，待定。想恢复 CI 的三条出路（解计费 / 自托管 runner / 转 public 前先清面）写在 spec 那一节。
+- **记账更正（2026-09-21）**：撤 CI 那笔（`4a382ab`）只提交了 `.github/workflows/ci.yml`——
+  message 里写的「形态与教训留档在 `spec/tech-stack.md`」在**那一笔里并不成立**，那 43 行是下一笔
+  （同日的 `docs(spec): 补上被漏提交的 CI 留档节`）才进的。两个动作上的错：①`git add -A <paths> 2>/dev/null`
+  把 pathspec 的报错吞了；②**提交前没核 `git show --stat`**。教训：提交后第一件事是核 `--stat`
+  与 message 对不对得上（message 里的"已做"承诺必须有凭据）。
 
 ## 已完成（commit 索引）
 
