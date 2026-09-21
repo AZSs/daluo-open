@@ -4806,7 +4806,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
 - [x] **P0-16 记忆失效语义落地（forget/invalidate 工具 + 有效性窗口写入口）** —— **已落（2026-09-21，`a763d62`）**：新事件 `memory/invalidate`（保留正文，未知 key fail loud）+ `MemoryLog.forget`（三种拒绝都在写盘之前）+ `forget` 工具 + `recall(includeHistory)` 暴露失效视图；判据 +13 条、变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）。详见本文件末「P0 第二笔」节。原报告点名：schema/fold/判据全有，但两个写入者都不设置、也没有 forget 工具，真实语义是「永远无法失效」（D§7.1、D「最像半成品」#1：`memory/memory.ts:40-43,77-82`；E§1.2(`unified-memory.ts` supersede/invalidate)）
 - [ ] **P0-17 记忆溯源准入（每条记忆挂来源，无源不写入；冲突按来源新旧/置信度裁决）** —— 长期记忆混入幻觉/过期信息且无法判可信度；多家走「结构化事实层 + 溯源」而非纯检索（H#7、H§2.4#1：`schemas/entity.py:15/28`、`schemas/profile.py:23`）
-- [x] **P0-18 事件存储的格式代际 + 相邻迁移链 + 未知事件类型的方向感知拒绝（ignorable 信封）** —— **方向感知那半已落（2026-09-21，`<hash>`）**：`ignorable` 信封 + `SessionFormatUnsupportedError`（不再误报 corrupt）+ 跳过如实报告（`onIgnored`）+ **seq 分配收敛到 `EventLog.nextSeq()`**（修掉跳过留空档的撞号隐患，改 19 处内联）；判据 +7、变异 3（1/3/2 红，退出码均 1）。**代际迁移链未做**（daluo 只有 v1，搭框架=空壳；触发条件=第一次真 schema break，见 `spec/session-lifecycle.md` 演进节）。详见本文件末「P0 第六笔」节。 —— 「日志比代码新」时现在无法安全处理；代际发布是长期演进的必要条件（F§2A1/A2、F§3#1/2：`storage-contract.ts:75`、`session-persistence-jsonl/src/generation.ts:2`）
+- [x] **P0-18 事件存储的格式代际 + 相邻迁移链 + 未知事件类型的方向感知拒绝（ignorable 信封）** —— **方向感知那半已落（2026-09-21，`8b14294`）**：`ignorable` 信封 + `SessionFormatUnsupportedError`（不再误报 corrupt）+ 跳过如实报告（`onIgnored`）+ **seq 分配收敛到 `EventLog.nextSeq()`**（修掉跳过留空档的撞号隐患，改 19 处内联）；判据 +7、变异 3（1/3/2 红，退出码均 1）。**代际迁移链未做**（daluo 只有 v1，搭框架=空壳；触发条件=第一次真 schema break，见 `spec/session-lifecycle.md` 演进节）。详见本文件末「P0 第六笔」节。 —— 「日志比代码新」时现在无法安全处理；代际发布是长期演进的必要条件（F§2A1/A2、F§3#1/2：`storage-contract.ts:75`、`session-persistence-jsonl/src/generation.ts:2`）
 - [ ] **P0-19 durable inbox（输入队列也是事件，可重放重建）** —— daluo 的输入队列是进程内运行态，重启即丢；两家把它落成事件或表（F§2A5、F§3#21：`loop/inbox.ts:1/54`、sirius `session_input` 表） ⚠️**已复核剔除（见上）**
 - [ ] **P0-20 外部 hook 体系（第三方脚本可改写入参 / 阻止 / 追加上下文）** —— daluo 的 hooks 是进程内 cordis 决策点，接不了外部脚本与第三方工具，生态扩展被卡死（G#36、G§3#14；C§10.12、C§2.9、C§4.9；F§1.1(`hooks-claude-code`/`hooks-codex`)）
 - [ ] **P0-21 可观测性出口：OTel traces/metrics + 会话级 telemetry + 成本/token 账** —— daluo 无任何 trace/metric 出口，成本与卡点都不可观测；多家标配（G#38：`codex-rs/otel/`；F§2G32：`session/telemetry.ts`；C§10.21）
@@ -5816,7 +5816,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 **2936 passed / 7 skipped**，较本笔前 +8、测试文件 +1）。spec 同步 `spec/session-lifecycle.md` 新增演进节
 （含两类撕裂对照表 + 三项性质 + 与上游有意不同之处）。**实现笔 `e67de10`**。
 
-## P0 第六笔：读侧方向感知 + `ignorable` 信封（2026-09-21，P0-6 / J `P0-18` / `G3-02`）（本笔）
+## P0 第六笔：读侧方向感知 + `ignorable` 信封（2026-09-21，P0-6 / J `P0-18` / `G3-02`）（`8b14294`）
 
 **两个问题，都关于「日志比代码新」**：
 1. **诊断错得最误导**：未知事件类型此前落到 `SessionEvent.parse` 失败 → 被包成 **`corrupt session log`**。
@@ -5851,4 +5851,4 @@ ignorable」）→ ③**type 缺失/非字符串** ⇒ **仍报 `corrupt`**（�
 三者退出码均 **1**，还原后逐字节一致、7 全绿。
 
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
-**2943 passed / 7 skipped**，较本笔前 +7、测试文件 249→250）。spec 同步 `spec/session-lifecycle.md` 新增演进节。
+**2943 passed / 7 skipped**，较本笔前 +7、测试文件 249→250）。spec 同步 `spec/session-lifecycle.md` 新增演进节。**实现笔 `8b14294`**。
