@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { cacheDiagnosticsForEvents, formatCacheDiagnostics } from '../../src/session/cache-observability.ts'
+import { cacheDiagnosticsForEvents, formatCacheBreaks, formatCacheDiagnostics } from '../../src/session/cache-observability.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /** 缓存观测（G8-04）：长会话成本、响应速度与稳定性的读侧诊断。 */
@@ -105,5 +105,36 @@ describe('cacheDiagnosticsForEvents', () => {
     expect(d.steadyObservations).toBe(0)
     expect(d.findings).toContain('cold-only')
     expect(formatCacheDiagnostics(d)).toContain('只有首冷请求有缓存账')
+  })
+})
+
+describe('缓存断裂归因的读侧（G1-04）', () => {
+  const 断裂 = (seq: number, extra: Record<string, unknown> = {}): SessionEvent => ({
+    ...base,
+    seq,
+    type: 'prompt/cache-break',
+    findings: [{ field: 'tool-schema', before: 'aaaa', after: 'bbbb', detail: 'read_file' }],
+    prevSystemSeq: 9,
+    ...extra,
+  })
+
+  it('★ 从**事件**读出断裂（不走 fold 态）并渲染成一行（含点名与复盘指引）', () => {
+    const d = cacheDiagnosticsForEvents([...events({ promptTokens: 5000, completionTokens: 10, cachedTokens: 4000 }), 断裂(7)])
+    expect(d.breaks).toEqual([{ seq: 7, summary: '工具 schema（read_file）变了', prevSystemSeq: 9 }])
+    const line = formatCacheBreaks(d.breaks)
+    expect(line).toContain('#7')
+    expect(line).toContain('read_file')
+    expect(line, '复盘指引要能落到原文').toContain('prompt/system')
+  })
+
+  it('没有断裂 ⇒ 渲染 undefined（正常续跑不该多占一行）', () => {
+    expect(formatCacheBreaks([])).toBeUndefined()
+    expect(cacheDiagnosticsForEvents(events({ promptTokens: 10, completionTokens: 1 })).breaks).toEqual([])
+  })
+
+  it('断裂多也只回放最近 N 条（usage 一行放不下更多；无 prevSystemSeq 的老事件也不崩）', () => {
+    const many = cacheDiagnosticsForEvents([断裂(3), 断裂(4, { prevSystemSeq: undefined }), 断裂(5), 断裂(6), 断裂(7)])
+    expect(many.breaks.map((b) => b.seq)).toEqual([5, 6, 7])
+    expect(formatCacheBreaks(many.breaks)).not.toContain('undefined')
   })
 })

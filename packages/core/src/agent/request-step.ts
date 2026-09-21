@@ -19,6 +19,12 @@ import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
+import {
+  cacheBreakBaselineFor,
+  diffPromptFingerprints,
+  fingerprintPrompt,
+  rememberPromptFingerprint,
+} from './cache-break.ts'
 import { isContextOverflowError } from '../llm/retry.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
@@ -137,9 +143,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       const 上一条 = (() => {
         const evs = log.snapshot()
         for (let i = evs.length - 1; i >= 0; i -= 1) {
-          const e = evs[i] as { type?: string; content?: string; toolsFingerprint?: string }
+          const e = evs[i] as { type?: string; seq?: number; content?: string; toolsFingerprint?: string }
           if (e.type === 'prompt/system') {
-            return { content: typeof e.content === 'string' ? e.content : undefined, fingerprint: e.toolsFingerprint }
+            return { seq: e.seq, content: typeof e.content === 'string' ? e.content : undefined, fingerprint: e.toolsFingerprint }
           }
         }
         return undefined
@@ -333,6 +339,33 @@ if (log.state.planMode) {
       // 动态上下文块**不在这一步就地注入**（旧写法「纯进程内、前置到当前 user turn」已随决策 7 撤掉）：
       // 它是日志里的 `context/injected` 事件（spec/system-prompt.md 决策 7），位置固定、随 fold 出现在
       // chatMessages 里 —— 这也正是下面那条严格比对能成立的前提。
+      // **缓存断裂归因**（spec/llm-transport.md 演进「断裂归因」，G1-04）：位置在这里是有讲究的——
+      // 标记在这**之后**追加（`prompt/cache-break` 事件），只读这份「就要发出去的东西」的指纹，
+      // 一个字都不改 `chatMessages`/`tools`/`systemContent`（判据：请求体与声明逐字相同）。
+      // 且必须在**压缩之后**算：压缩本身就是一次「历史被重写」，那正是要归因的事之一。
+      const fingerprint = fingerprintPrompt({
+        system: systemContent,
+        tools,
+        model: llm.model,
+        messageCount: chatMessages.length,
+      })
+      const 上次指纹 = cacheBreakBaselineFor(sessionId)
+      rememberPromptFingerprint(sessionId, fingerprint)
+      if (上次指纹 !== undefined) {
+        const report = diffPromptFingerprints(上次指纹, fingerprint)
+        if (report.findings.length > 0) {
+          await log.append({
+            sessionId,
+            seq: log.nextSeq(),
+            ts: new Date().toISOString(),
+            type: 'prompt/cache-break',
+            // 事件里带 `ignorable: true`（纯遥测，不进 fold）：旧版读到它跳过即可（spec/session-lifecycle.md）
+            ignorable: true,
+            findings: [...report.findings],
+            ...(上一条?.seq === undefined ? {} : { prevSystemSeq: 上一条.seq }),
+          })
+        }
+      }
       const pending = { messages: chatMessages, model: llm.model }
       const dispatched = dispatchRequestPoint(decision, pending)
       const request = dispatched

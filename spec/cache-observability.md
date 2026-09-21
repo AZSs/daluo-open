@@ -104,6 +104,17 @@ cache 诊断：2/2 轮有缓存账；稳态命中 20%（平均 prompt 0.3K tok�
 cache 诊断：3/3 轮有缓存账；稳态命中 13%（平均 prompt 1.7K tok）——异常：上下文是否频繁变化 / 提示结构是否稳定 / 任务是否被拆得过碎
 ```
 
+**断裂归因（演进 2026-09-21，G1-04）**：**只有真断过**才再多一行（正常续跑不该多占一行）：
+
+```
+cache 断裂：#12 工具 schema（read_file）变了；#18 静态 system 变了（复盘：取这些 seq 与其 prevSystemSeq 的 prompt/system 原文对比）
+```
+
+- 数据来自 `prompt/cache-break` **事件**（读侧：真相在事件里，不在 fold 态；文案由
+  `agent/cache-break.ts` 的 `describeCacheBreak` 单一来源渲染——读侧不另写一份字段名映射）。
+- 最多回放最近 3 条（`MAX_REPORTED_CACHE_BREAKS`）。
+- 「为什么」的原文在日志里：事件的 `prevSystemSeq` 指向上一次 `prompt/system`，两份原文都在。
+
 ## 明确不做
 
 - **不引入成本价格表**：provider 计价差异大，且缓存命中是否折价、折多少、是否算写入费都不同。

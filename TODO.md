@@ -5010,7 +5010,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G1-01 前缀缓存四约束：系统提示与工具定义会话初冻结、动态上下文只追加、压缩保留缓存锚点、历史不修改不重排** —— 现状：有（浅）D§12：摘要复用暖前缀实测 67%，但无锚点/断点层；来源：A§1.3、A§15#3；B 主张1；E§1.2(prompt/ cache/)；C§1.1；H#20、4
 - [ ] **G1-02 缓存编辑式删除旧 tool_result（API 层 cache_edits，不改本地消息）** —— 现状：无 G§2#1；来源：G#1、G§3#7、1
 - [ ] **G1-03 显式缓存断点策略 + 断点数量论证（只放一个 message 级标记及其 KV 理由）** —— 现状：无；来源：G#2、G#2(opencode cache-policy:13-40)、2
-- [ ] **G1-04 缓存断裂归因：逐字段 hash diff 并落盘复盘** —— 现状：无；来源：G#3、G§3#9、1
+- [x] **G1-04 缓存断裂归因：逐字段 hash diff 并落盘复盘** —— ✅ **已落（2026-09-21，`<hash-g104>`）**：`agent/cache-break.ts`（逐字段指纹 + 归因 diff + 进程内基线表）+ `prompt/cache-break` 事件（`ignorable`，带 `prevSystemSeq` 复盘指针）+ `daluo usage` 一行出口；判据 +16、变异 4（退出码均 1）。见 `spec/llm-transport.md` 与 `spec/session-event.md` 的演进节、本文件末「G1-04 落地」；来源：G#3、G§3#9、1
 - [ ] **G1-05 缓存失效清单（切模型/改 effort/开 fast/deny 工具/压缩/累积图片/升级）** —— 现状：不确定；来源：C§1.1、C§1.10#2、C§11.1、1
 - [ ] **G1-06 双 TTL 桶（主对话 vs 其它请求）+ 可配 + 环境变量覆盖** —— 现状：无；来源：C§1.1、C§11.1、1
 - [ ] **G1-07 缓存保活 ping（每 5 分钟维持 5 分钟 TTL）** —— 现状：无；来源：C§8.1、C§8.10#3、C§11.1、1
@@ -6304,3 +6304,38 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 **未做（如实记）**：本笔只上闸与判据，**没有**独立自审轮（前两项各有一次）；staleness 缓存守卫
 （G1-33）与多策略压缩阶梯（G1-34）仍在清单里——它们才是这道闸的主要受益者（阶梯里那些
 「只回收几百 token」的策略）本仓尚未实现，故本闸今天拦到的主要是「小历史折叠」与「摘要过大」两类。
+
+## G1-04 落地：缓存断裂归因（2026-09-21，`<hash-g104>`）
+
+**做了什么**：①`packages/core/src/agent/cache-break.ts`——`fingerprintPrompt`（逐字段指纹：
+`systemHash`/`toolsHash`/`toolNames`/**每工具 schema 指纹**/`model`/`messageCount`）+
+`diffPromptFingerprints`（逐条点名断裂点）+ `describeCacheBreak`（人话，单一来源）+ 进程内基线表
+（`MAX_TRACKED_SESSIONS = 10`）；②新事件 `prompt/cache-break`（**`ignorable: true`**，带 `prevSystemSeq`
+复盘指针）；③`request-step` 在**压缩之后、发请求之前**算（只读快照，一个字不改要发出去的那一份）；
+④读侧出口：`cache-observability` 暴露 `breaks` + `formatCacheBreaks`，`daluo usage` 只在**真断过**时多一行。
+
+**为什么**：本仓有命中率数字，但**答不出「这次为什么没命中」**——上轮那份「87% → 98%」实测是**人工探针**。
+参考实现 claudecode `services/api/promptCacheBreakDetection.ts:30-70`；它的生产数据显示**工具断裂
+77% 是「工具名没变、某个 schema 变了」**，所以逐工具指纹是**主判据**（本笔的 E2E 判据就钉这一形态）。
+
+**为什么落成事件、不写 `.diff` 文件**（参考实现写文件，因为它没有会话日志）：本仓的「落盘」就是
+append-only 事件日志（原则①：真相只有一份）。写文件 = 日志外的第二份派生物（要清理、要与日志对齐、
+只有离线工具能用），而**复盘要的原文本来就在日志里**——`prevSystemSeq` 一个指针取回前后两份
+`prompt/system`。事件本身 `ignorable: true`（纯遥测，不进 fold；`fold` 与 Web 渲染器都**显式表态**）。
+
+**代价如实说**：基线是**进程内运行态**（原则①豁免）——日志里有 system 正文与工具面**整体**指纹，
+但**没有每个工具 schema**，跨进程只能说出「工具面变了」、说不出是哪个工具。故**重启进程后第一次请求
+只建基线、不归因**。要跨进程点名，得把每工具指纹也写进 `prompt/system`（另一笔的事，未做）。
+
+**判据（+16）**：`cache-break.test.ts` 13（指纹确定性 / ★工具名没变时只有那个工具的指纹变 /
+system·tools·model·history-rewritten 各字段断裂逐条点名 / 工具增删点名 / 多字段同时变逐条列 /
+基线表与上限淘汰 / E2E：改一个工具描述 ⇒ 事件点名 `tool-schema(read_file)` + 复盘指针 +
+**发出去的 tools/schema 与声明逐字相同** / 无变化不写事件）+ `cache-observability.test.ts` 3
+（读侧从**事件**取、一行渲染含点名与复盘指引、不回放超过 N 条且无 `prevSystemSeq` 不崩）。
+
+**变异（退出码均 1）**：**M-U** 不逐工具点名 ⇒ 2 红；**M-V** 不看历史条数（压缩引起的重写不点出）⇒ 2 红；
+**M-W** `request-step` 不写事件 ⇒ 1 红；**M-X** 读侧不封顶 ⇒ 1 红。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3076 passed / 7 skipped**（较本笔前 +16）。
+
+**工作流②首批收官**：`G1-04` / `G1-26` / `G1-32` / `G2-20` / `G2-32` 五项全落（roadmap 已标 ✅）。

@@ -2928,6 +2928,11 @@
      * （与 session/model-changed 不同：换模型在别处**没有**可见面，所以那条要画。）
      */
     if (ev.type === 'session/labels' || ev.type === 'session/renamed' || ev.type === 'session/archived') return
+    // 缓存断裂归因（spec/llm-transport.md 演进「断裂归因」，G1-04）：**不画对话行**——
+    // 它是诊断事实（「这次为什么没命中缓存」），不是对话内容、也不是过程步骤；画进流里只会把对话挤满。
+    // 别的可见面已经有了：`daluo usage` 每会话多一行「cache 断裂：…（复盘指引）」，原文在日志里
+    // （该事件的 prevSystemSeq 指向上一次 prompt/system）。
+    if (ev.type === 'prompt/cache-break') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
 

@@ -233,6 +233,34 @@ export const PromptSystemSchema = BaseEventSchema.extend({
   toolsFingerprint: z.string().optional(),
 })
 
+/**
+ * prompt/cache-break（演进 2026-09-21，spec/llm-transport.md 演进「断裂归因」，G1-04）：
+ * **这次请求为什么没能复用暖前缀**——逐字段归因，落成一条事件。
+ *
+ * **为什么是事件而不是另写一份 `.diff` 文件**（参考实现 claudecode 写文件是因为它没有会话日志）：
+ * 本仓的「落盘」就是 append-only 事件日志（原则①：真相只有一份）。写文件的代价是——
+ * 那是日志外的第二份派生物（要清理、要与日志对齐、离线工具才有用），而**复盘要的原文本来就在日志里**
+ * （前后两份 `prompt/system` 事件），`prevSystemSeq` 一个指针就够。
+ *
+ * **`ignorable: true`**：本事件不进 fold 投影、不参与任何会话语义，纯遥测——旧版读到它跳过即可。
+ */
+export const PromptCacheBreakSchema = BaseEventSchema.extend({
+  type: z.literal('prompt/cache-break'),
+  /** 断裂点（空数组不该出现——没有断裂就不写这条事件）。 */
+  findings: z.array(
+    z.object({
+      field: z.enum(['system', 'tools', 'tool-schema', 'model', 'history-rewritten']),
+      /** 指纹或名字（正文按 `prevSystemSeq` 取）。 */
+      before: z.string(),
+      after: z.string(),
+      /** 点名对象（工具名 / 增删清单）。 */
+      detail: z.string().optional(),
+    }),
+  ),
+  /** 上一次 `prompt/system` 事件的 seq——复盘据此取回**原文**（前后两份都在日志里）。 */
+  prevSystemSeq: z.number().int().positive().optional(),
+})
+
 /** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */
 export const SubagentStartSchema = BaseEventSchema.extend({
   type: z.literal('subagent/start'),
@@ -761,6 +789,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   CompactionSummarySchema,
   PolicyProfileSchema,
   PromptSystemSchema,
+  PromptCacheBreakSchema,
   SubagentStartSchema,
   SubagentReportSchema,
   VerifyVerdictSchema,
