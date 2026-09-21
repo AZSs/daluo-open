@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { estimateMessagesTokens, estimateTokens, contextThresholdTokens, SESSION_COMPACT_BUDGET, DEFAULT_CONTEXT_WINDOW_TOKENS, sessionCompactBudget } from '../../src/session/context-budget.ts'
-import { buildSummaryMessages, extractSummary, historyToText } from '../../src/session/compact-prompt.ts'
+import { SUMMARY_INSTRUCTION, extractSummary } from '../../src/session/compact-prompt.ts'
 import { compactSession, ruleSummary } from '../../src/session/compaction.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -33,30 +33,17 @@ describe('context-budget 估算与阈值', () => {
   })
 })
 
-describe('compact-prompt 摘要模板', () => {
-  const rows = [
-    { role: 'user', content: '帮我实现排序' },
-    { role: 'assistant', content: [{ type: 'text', text: '已实现' }, { type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'sort' } }] },
-  ]
-
-  it('buildSummaryMessages：system 禁工具 + 9 段要素 + 全量用户消息要求', () => {
-    const msgs = buildSummaryMessages(historyToText(rows))
-    const sys = msgs[0]!.content as string
-    expect(sys).toContain('禁止调用任何工具')
-    expect(sys).toContain('Primary Request')
-    expect(sys).toContain('All User Messages')
-    expect(sys).toContain('Current Work')
-    const user = msgs[1]!.content as string
-    expect(user).toContain('帮我实现排序')
-  })
-
-  it('historyToText：user/assistant text + tool-call 标注；超长截断', () => {
-    const text = historyToText(rows)
-    expect(text).toContain('user: 帮我实现排序')
-    expect(text).toContain('assistant: 已实现')
-    expect(text).toContain('tool-call bash c1')
-    const huge = historyToText([{ role: 'user', content: 'x'.repeat(2000) }], 500)
-    expect(huge).toContain('已截断')
+describe('compact-prompt 摘要指令', () => {
+  it('★ 禁工具 + 9 段要素 + 只输出正文（它现在是**尾部一条指令**，不再是另拼的 prompt）', () => {
+    // 形状变了（见 compact-prompt.ts 头注：复用暖前缀），要素与约束一个都不许少——
+    // 它们决定摘要质量，而摘要决定压缩后模型还看得见什么。
+    expect(SUMMARY_INSTRUCTION).toContain('不要调用任何工具')
+    expect(SUMMARY_INSTRUCTION).toContain('只输出摘要正文')
+    for (const 要素 of ['Primary Request', 'Key Technical Concepts', 'Files and Code Sections',
+      'Errors and Fixes', 'Problem Solving', 'All User Messages', 'Pending Tasks', 'Current Work', 'Optional Next Step']) {
+      expect(SUMMARY_INSTRUCTION, `缺要素：${要素}`).toContain(要素)
+    }
+    expect(SUMMARY_INSTRUCTION, '要防编造').toContain('不要编造')
   })
 
   it('extractSummary：剥 analysis 草稿只留正文', () => {

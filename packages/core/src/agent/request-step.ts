@@ -16,7 +16,7 @@ import { foldToLlmMessages } from './to-llm.ts'
 import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
-import { buildSummaryMessages, extractSummary, historyToText } from '../session/compact-prompt.ts'
+import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
 import { isContextOverflowError } from '../llm/retry.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
@@ -145,44 +145,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       ]
       let chatMessages = await buildMessages()
 
-      // 发送前上下文预算（spec/compaction.md 演进）：按 token 估算超阈值 → compact 再重建再发。
-      // breaker 上限 3（防连续压缩死循环）；enableLlmSummary 用 llm+9 段模板摘要，否则规则摘要兜底。
-      const budget = ctx.compactBudget
-      if (budget && llm) {
-        const threshold = contextThresholdTokens(budget)
-        const estTokens = (chars: number): number =>
-          ctx.tokenEstimator ? ctx.tokenEstimator.estimateChars(chars) : estimateTokens(chars)
-        let compacted = 0
-        let summarize: (() => Promise<string>) | undefined
-        if (budget.enableLlmSummary) {
-          summarize = async () => {
-            // 压缩摘要也要能被中断打断（同 auto-memory：中途调用不该"停不下来"）
-            const res = await llm.complete(
-              buildSummaryMessages(historyToText(log.state.messages)),
-              ctx.signal ? { signal: ctx.signal } : {},
-            )
-            return extractSummary(res.content)
-          }
-        }
-        // slice(1) 排除固定 system 前缀——预算只 judge 会话历史，不被系统指引长度误触发
-        let histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
-        while (compacted < 3 && estTokens(histChars) > threshold) {
-          await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
-          compacted += 1
-          chatMessages = await buildMessages() // fold 已折叠，重建消息（含摘要 + 保留窗口）
-          histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
-        }
-        // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
-        if (compacted > 0 && ctx.memorySession) {
-          ctx.memorySession.injected.clear()
-          ctx.memorySession.used = 0
-        }
-      }
-
-      // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
-      // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
-      //
-      // 注入时机：turn 内**每轮请求都注入**。曾用 `lastMessage?.role === 'user'` 守卫限定首轮，
+      // 动态 context 块**在压缩检查之前**就建好并注入：压缩摘要那次调用要发**与主请求逐字节相同**的
+      // 消息序列（含这个块），否则前缀会在块的位置断开、暖前缀复用不成立（spec/llm-timeline 见 llm-transport 缓存节）。
       // 但一次 turn 里模型常先发 tool_calls、**最终回复产生在后续轮**（末条是 tool result）——
       // 守卫会让会话指令对最终回复失效（context.smoke 曾因此失败：模型读了文件却漏了指令）。
       // 不重复堆积：chatMessages 每轮由 buildMessages() 从 log.state 重建，块从不持久化，故不累积。
@@ -257,6 +221,55 @@ if (log.state.planMode) {
       }
       const block = buildContextBlock([...parts, ...reminderParts])
       if (block) chatMessages = injectUserContext(chatMessages, block)
+
+      // 发送前上下文预算（spec/compaction.md 演进）：按 token 估算超阈值 → compact 再重建再发。
+      // breaker 上限 3（防连续压缩死循环）；enableLlmSummary 用 llm+9 段模板摘要，否则规则摘要兜底。
+      const budget = ctx.compactBudget
+      if (budget && llm) {
+        const threshold = contextThresholdTokens(budget)
+        const estTokens = (chars: number): number =>
+          ctx.tokenEstimator ? ctx.tokenEstimator.estimateChars(chars) : estimateTokens(chars)
+        let compacted = 0
+        let summarize: (() => Promise<string>) | undefined
+        if (budget.enableLlmSummary) {
+          summarize = async () => {
+            // **复用暖前缀**（spec/llm-transport.md 缓存节 + spec/compaction.md 演进）：把与主请求
+            // **逐字节相同**的消息序列再发一次（含静态 system、动态 context 块、全部工具往返），只在
+            // 尾部追加一条摘要指令 ⇒ provider 的前缀缓存命中几乎全部输入。
+            // 旧写法（另拼 system + 把历史拍平）必然 0 命中，而压缩恰在「上下文最贵」时触发。
+            // **tools 也必须照传**（schema 在 token 流前部，变了就从那里起全失效），靠指令约束不调用；
+            // 真调了 ⇒ 正文拿不到 ⇒ 回落 ruleSummary（compactSession 既有兜底）。
+            // 压缩摘要也要能被中断打断（同 auto-memory：中途调用不该"停不下来"）
+            const res = await llm.complete(
+              [...chatMessages, { role: 'user', content: SUMMARY_INSTRUCTION }],
+              {
+                model: llm.model,
+                ...(tools.length > 0 ? { tools } : {}),
+                ...(ctx.signal ? { signal: ctx.signal } : {}),
+              },
+            )
+            return extractSummary(res.content)
+          }
+        }
+        // slice(1) 排除固定 system 前缀——预算只 judge 会话历史，不被系统指引长度误触发
+        let histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
+        while (compacted < 3 && estTokens(histChars) > threshold) {
+          await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
+          compacted += 1
+          chatMessages = injectUserContext(await buildMessages(), block) // fold 已折叠，重建消息（含摘要 + 保留窗口）+ 补回同一个上下文块
+          histChars = chatMessages.slice(1).reduce((s, m) => s + chatMessageChars(m), 0)
+        }
+        // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
+        if (compacted > 0 && ctx.memorySession) {
+          ctx.memorySession.injected.clear()
+          ctx.memorySession.used = 0
+        }
+      }
+
+      // 动态附加上下文（对齐 claudecode：会话级内容走 user 侧 context 块，不进静态 system）——
+      // 预算循环后再注入（不算历史预算），前置到当前 user turn；纯进程内，不落事件日志。
+      //
+      // 注入时机：turn 内**每轮请求都注入**。曾用 `lastMessage?.role === 'user'` 守卫限定首轮，
 
       const pending = { messages: chatMessages, model: llm.model }
       const dispatched = dispatchRequestPoint(decision, pending)

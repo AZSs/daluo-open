@@ -187,3 +187,11 @@ CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法�
 **Testing 判据**：`session-setup.test.ts` 断言 `setupSession().compact` = 共享常量（覆盖 CLI 三入口的**行为**）；
 结构门断言五入口**都引用了压缩预算**（防「又漏一处」，与 `task-list.test.ts` 的「无残留」同类）；
 机制本身由既有 `continue.test.ts`（runner 层：真超阈值 → 真 append `compaction/summary`）覆盖。
+
+**演进：摘要那次调用复用暖前缀（2026-09-21；口径与实测见 `spec/llm-transport.md` 演进3）**。
+摘要的输入是**整份历史**——会话里最贵的一段，而压缩恰在最贵时触发。旧写法（另拼一份「你是会话压缩器」
+system + 把历史拍平成一段文本塞进新 user）**必然 0 命中**；现在改成**与主请求逐字节相同的消息序列 +
+尾部一条指令**（`session/compact-prompt.ts` 的 `SUMMARY_INSTRUCTION`），并在调用前**先注入动态 context 块**
+（否则前缀在块的位置就断——实测出来的，不是想出来的）。工具 schema 照传（它在 token 流前部，变了就全失效），
+靠指令约束不调用；真调了 ⇒ 拿不到正文 ⇒ 回落 `ruleSummary`（既有兜底，摘要永不成新故障点）。
+判据：`agent/prefix-cache.test.ts` 的 ③ 两条 + 活体冒烟 `prefix-cache.smoke.test.ts`。
