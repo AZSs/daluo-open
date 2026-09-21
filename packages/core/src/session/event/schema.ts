@@ -185,6 +185,15 @@ export const CompactionSummarySchema = BaseEventSchema.extend({
 export const PromptSystemSchema = BaseEventSchema.extend({
   type: z.literal('prompt/system'),
   content: z.string(),
+  /**
+   * 这次请求**真发出去的工具名清单**（顺序 = 发送顺序；2026-09-21 加，对齐 dsh 的 `EpochHeader`）。
+   * 补的是一处审计缺口：从前日志只能看出发了哪份 system，看不出**这次用了哪套工具 schema**
+   * ——"为什么这轮它没调 X"查不出来；缓存侧也没法归因（schema 在 token 流前部，一变就从那里起全失效）。
+   * 可选（老日志没有这份字段，读到 undefined 即"未记录"，不伪造）。
+   */
+  tools: z.array(z.string()).optional(),
+  /** 工具 schema 全文的指纹（`fileHash(JSON.stringify(tools))`）——**逐字节**判断"这套 schema 换没换"。 */
+  toolsFingerprint: z.string().optional(),
 })
 
 /** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */

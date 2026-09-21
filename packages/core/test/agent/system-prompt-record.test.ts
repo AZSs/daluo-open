@@ -78,4 +78,37 @@ describe('prompt/system：这一轮真发出去的 system 落日志', () => {
     expect(after[1], '第二条与第二臂真发出去的那份相等').toBe(b.systems[0])
     await decision.fiber.dispose()
   })
+
+  it('★ 工具面指纹也落日志：**工具集变了要再记一条**，且记的是最终真发出去的那一套', async () => {
+    // 为什么（2026-09-21 加，对齐 dsh 的 `EpochHeader` 记 config + schemas）：从前日志只能看出
+    // 发了哪份 system、**看不出这次用了哪套工具 schema** ⇒ ①审计缺口（"为什么这轮它没调 X"查不出来）；
+    // ②缓存侧没法归因（schema 在 token 流前部，一变就从那里起全失效）。指纹让这两件事可查、可对照。
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const 工具A = { name: 'tool_a', description: 'a', parameters: { type: 'object' as const }, readOnly: true, async run() { return { kind: 'success' as const, output: 'a' } } }
+    const 工具B = { name: 'tool_b', description: 'b', parameters: { type: 'object' as const }, readOnly: true, async run() { return { kind: 'success' as const, output: 'b' } } }
+    const runner = new AgentRunner()
+    const 记录 = recordingLlm()
+    await runner.run({ prompt: '一', sessionId: 's1', logFile, llm: 记录.llm, decision, tools: [工具A as never] })
+    const 一 = (await EventLog.restore(logFile)).snapshot().filter((e) => e.type === 'prompt/system')
+    expect(一).toHaveLength(1)
+    // 注意：runner 总还会带上几个内置工具（task_list/ask_user_question…）⇒ 断言"含"而不是全等
+    expect((一[0] as { tools?: string[] }).tools, '记的是真发出去的名单（含本轮给的工具）').toContain('tool_a')
+    expect((一[0] as { tools?: string[] }).tools, '没给的工具不该在名单里').not.toContain('tool_b')
+    expect((一[0] as { toolsFingerprint?: string }).toolsFingerprint).toBeTruthy()
+
+    // 同一份工具面连跑 ⇒ **不重复记**（指纹相同）
+    await runner.run({ prompt: '二', sessionId: 's1', logFile, llm: 记录.llm, decision, tools: [工具A as never] })
+    expect((await EventLog.restore(logFile)).snapshot().filter((e) => e.type === 'prompt/system'), '指纹没变就不记').toHaveLength(1)
+
+    // 工具集变了 ⇒ **再记一条**，且带新名单 + 新指纹
+    await runner.run({ prompt: '三', sessionId: 's1', logFile, llm: 记录.llm, decision, tools: [工具A as never, 工具B as never] })
+    const 三 = (await EventLog.restore(logFile)).snapshot().filter((e) => e.type === 'prompt/system')
+    expect(三, '工具面变了要再记一条').toHaveLength(2)
+    const 第二条 = 三[1] as { tools?: string[]; toolsFingerprint?: string }
+    expect(第二条.tools).toContain('tool_b')
+    expect(第二条.tools).not.toEqual((一[0] as { tools?: string[] }).tools)
+    expect(第二条.toolsFingerprint, '指纹跟着换').not.toBe((一[0] as { toolsFingerprint?: string }).toolsFingerprint)
+    await decision.fiber.dispose()
+  })
 })

@@ -17,6 +17,7 @@ import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextThresholdTokens, estimateTokens } from '../session/context-budget.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
+import { fileHash } from './content-hash.ts'
 import { isContextOverflowError } from '../llm/retry.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
@@ -114,20 +115,6 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           model: llm.model,
         },
       })
-      // 把**这一轮真正发出去的 system** 记一笔（spec/web-ui.md 决策 49）：
-      // 页面要显示的就该是真的那一份，而不是服务端"按同样输入再算一遍"（那是第二真相，会漂）。
-      // **与上一条不同才记**：同一次 run 里工具集/模型一般不变，逐轮记会把日志灌成几 KB × N 轮。
-      const 上一条 = (() => {
-        const evs = log.snapshot()
-        for (let i = evs.length - 1; i >= 0; i -= 1) {
-          const e = evs[i] as { type?: string; content?: string }
-          if (e.type === 'prompt/system') return typeof e.content === 'string' ? e.content : undefined
-        }
-        return undefined
-      })()
-      if (上一条 !== systemContent) {
-        await log.append({ sessionId, seq: log.snapshot().length + 1, ts: new Date().toISOString(), type: 'prompt/system', content: systemContent })
-      }
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
       let tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
       // kick 轮（spec/plan-mode.md 演进节）：**收走探索工具**——只留 concludesTurn 的工具（exit_plan_mode），
@@ -136,6 +123,31 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         ctx.planKick = false
         const concluding = new Set(toolsList.filter((t) => t.concludesTurn === true).map((t) => t.name))
         if (concluding.size > 0) tools = tools.filter((t) => concluding.has(t.function.name))
+      }
+      // 把**这一轮真正发出去的 system + 工具面指纹**记一笔（spec/web-ui.md 决策 49 + `spec/llm-transport.md`
+      // 演进3「缓存」节）：页面要显示的就该是真的那一份，而不是服务端"按同样输入再算一遍"（第二真相，会漂）。
+      // **工具面也要记**（2026-09-21 加，对齐 dsh 的 `EpochHeader` 记 config + schemas）：从前日志只能看出
+      // 发了哪份 system、看不出**这次用了哪套工具 schema** ⇒ ①审计缺口（"为什么这轮它没调 X"查不出来）；
+      // ②缓存侧没法归因（schema 在 token 流前部，一变就从那里起全失效——现在日志里有指纹，能把
+      // cache-read 的下降与它对照）。**放在 kick 收窄之后**：记的是**最终真发出去**那一套。
+      // **与上一条不同才记**（内容或工具面任一变化）：同一次 run 里一般不变，逐轮记会把日志灌成几 KB × N。
+      const 工具名 = tools.map((t) => t.function.name)
+      const 工具指纹 = fileHash(JSON.stringify(tools))
+      const 上一条 = (() => {
+        const evs = log.snapshot()
+        for (let i = evs.length - 1; i >= 0; i -= 1) {
+          const e = evs[i] as { type?: string; content?: string; toolsFingerprint?: string }
+          if (e.type === 'prompt/system') {
+            return { content: typeof e.content === 'string' ? e.content : undefined, fingerprint: e.toolsFingerprint }
+          }
+        }
+        return undefined
+      })()
+      if (上一条?.content !== systemContent || 上一条?.fingerprint !== 工具指纹) {
+        await log.append({
+          sessionId, seq: log.snapshot().length + 1, ts: new Date().toISOString(),
+          type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹,
+        })
       }
       // 工具结果的图 → 请求里的图像分片（spec/mcp-client.md 演进节）：每次重建都重算
       // （折态变了、压缩把某些 tool 结果遮蔽了，图也跟着变）。模型没声明视觉 ⇒ 一张都不发，只留说明。
