@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { estimateMessagesTokens, estimateTokens, contextThresholdTokens, SESSION_COMPACT_BUDGET, DEFAULT_CONTEXT_WINDOW_TOKENS, sessionCompactBudget } from '../../src/session/context-budget.ts'
+import { estimateMessagesTokens, estimateTokens, contextThresholdTokens, SESSION_COMPACT_BUDGET, DEFAULT_CONTEXT_WINDOW_TOKENS, sessionCompactBudget, measureContextTokens } from '../../src/session/context-budget.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../../src/session/compact-prompt.ts'
 import { compactSession, ruleSummary } from '../../src/session/compaction.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import type { ChatMessage } from '../../src/llm/client.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +31,58 @@ describe('context-budget 估算与阈值', () => {
     expect(contextThresholdTokens({ contextWindowTokens: 100_000, reserveOutputTokens: 20_000, bufferTokens: 13_000 })).toBe(67_000)
     expect(contextThresholdTokens({ contextWindowTokens: 100, reserveOutputTokens: 100, bufferTokens: 100 })).toBe(0)
     expect(contextThresholdTokens({})).toBe(contextThresholdTokens({ contextWindowTokens: 128_000 }))
+  })
+})
+
+/**
+ * token 预算的**来源分级**（G1-26 / G§3#19-20，对齐 opencode `session/overflow.ts:9-33`
+ * 「只信 provider 回的 tokens」）：provider 实测 usage > 字符估算。
+ *
+ * 缺口原本是什么：判据只看 `chars/4`（或 tokenEstimator 的全局比值），**已经拿到的实测值不再被使用**——
+ * 长会话里上下文前一截早就是实测的，却每轮都按估算重算一遍（中文估算偏低 ⇒ 压缩触发偏晚撞 400）。
+ */
+describe('measureContextTokens（来源分级：实测锚点 > 估算）', () => {
+  const sys: ChatMessage = { role: 'system', content: 's'.repeat(40) }
+  const user = (text: string): ChatMessage => ({ role: 'user', content: text })
+  /** 简单 est：4 字符/token。 */
+  const est = (chars: number): number => Math.ceil(chars / 4)
+
+  it('无锚点 → 纯估算（与既有口径一致：只判历史，system 不计）', () => {
+    const messages = [sys, user('x'.repeat(400))]
+    const acc = measureContextTokens({ messages, overheadChars: 0, estimateChars: est })
+    expect(acc).toEqual({ tokens: 100, source: 'estimate' })
+  })
+
+  it('★ 有锚点 → 实测锚点 + 只估**锚点之后**的增量（锚点那条 assistant 自己也算增量）', () => {
+    const messages = [sys, user('x'.repeat(400)), { role: 'assistant' as const, content: 'a'.repeat(80) }, user('y'.repeat(120))]
+    const acc = measureContextTokens({
+      messages,
+      lastPromptTokens: 50_000,
+      overheadChars: 40, // system 的 40 字符 ⇒ 10 token（promptTokens 含它，阈值只判历史）
+      estimateChars: est,
+    })
+    // 50_000 − 10（system 开销）+ (80+120)/4（锚点后的增量）
+    expect(acc.tokens).toBe(50_000 - 10 + 50)
+    expect(acc.source).toBe('provider-anchored')
+    expect(acc.anchor).toEqual({ promptTokens: 50_000, overheadTokens: 10, deltaTokens: 50 })
+  })
+
+  it('锚点比开销还小（不可能的数）→ 不信它，回落估算（宁可晚压，不可因为坏账不压）', () => {
+    const messages = [sys, user('x'.repeat(400))]
+    const acc = measureContextTokens({ messages, lastPromptTokens: 5, overheadChars: 40, estimateChars: est })
+    expect(acc).toEqual({ tokens: 100, source: 'estimate' })
+  })
+
+  it('历史里没有 assistant（锚点找不到归属）→ 回落估算', () => {
+    const messages = [sys, user('x'.repeat(400))]
+    const acc = measureContextTokens({ messages, lastPromptTokens: 50_000, overheadChars: 40, estimateChars: est })
+    expect(acc.source).toBe('estimate')
+  })
+
+  it('锚点即最后一条（其后无增量）→ 实测值直接可用', () => {
+    const messages = [sys, user('x'.repeat(400)), { role: 'assistant' as const, content: 'a'.repeat(8) }]
+    const acc = measureContextTokens({ messages, lastPromptTokens: 9_000, overheadChars: 40, estimateChars: est })
+    expect(acc.tokens).toBe(9_000 - 10 + 2)
   })
 })
 

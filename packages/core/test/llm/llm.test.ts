@@ -45,6 +45,8 @@ describe('LlmClient.complete', () => {
     const body = JSON.parse(init.body as string)
     expect(body.model).toBe('deepseek-v4-flash')
     expect(body.stream).toBe(false)
+    // 非流式**不该**带 stream_options（那是流式专用；带上有的网关会 400）
+    expect(body).not.toHaveProperty('stream_options')
 
     // 解析正确
     expect(result.content).toBe('你好')

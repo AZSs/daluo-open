@@ -52,6 +52,14 @@ class LlmClient {
 - onDelta 可选（不给则纯聚合，等完整结果）。
 - 返回 LlmResponse（聚合 content/reasoning/tool_calls/finishReason/usage）——与 complete 同形，tool 循环无感切换。
 
+**流式 usage 必须显式要（演进 2026-09-21，G1-26 / D§2.3）**：body 加
+`stream_options: { include_usage: true }`。OpenAI 系**只在要了它时**才在末块回 usage；不写这一个字段，
+流式路径上 `promptTokens` 就**静默缺失**——而流式是产品主路径（非流式反而正常），于是 token 账、
+压缩预算的实测锚点（`spec/compaction.md` 的「来源分级」）与 `tokenEstimator` 自校准全都没有实测源。
+**端点不认时可关**：`DALUO_LLM_STREAM_USAGE=0`（有的自建网关对未知字段直接 400）。
+**不做「400 就自动不写」的自动降级**——那会让「字段被拒」与「端点坏了」表现为同一种故障；
+缺省开（协议内标准字段）、要关就显式关。非流式请求**不带**这个字段（带上有的网关会 400）。
+
 ### 2. SSE 解析（手写）
 
 ```ts
