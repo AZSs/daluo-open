@@ -71,7 +71,8 @@ export type ToolOutcome =
 
 - bash 用 execFile('/bin/bash', ['-c', cmd]) 非 shell 字符串拼接（防注入 self；sandbox 给定则经 sandbox-exec）。
 - sandbox 经 input 注入（装配方/策略层填，非 LLM 在 parameters 里发）——dispatch 校验用 passthrough 保留该键。
-- 失败（fs 错误 / 非零 exit / 超时 / spawn 失败）→ `{ kind:'error', message }`，**不 throw**。
+- 失败（fs 错误 / **表外**非零 exit / 超时 / spawn 失败）→ `{ kind:'error', message }`，**不 throw**。
+  表内命令的「否定退出码」不算失败（见 Further Notes「退出码不是布尔」）。
 
 ### 4. 目录（core 内，非独立包——见头部发版说明）
 
@@ -86,7 +87,7 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 ## Testing Decisions
 
 - **测什么**：三工具的真实行为（真实临时文件/子进程），不 mock。
-- **好测试的样子**：①read_file 读存在的文件返回内容；②read_file 读不存在文件 → error result（不 throw）；③write_file 写文件后可读到；④write_file 自动建父目录；⑤bash echo 返回 stdout；⑥bash 非零 exit → error result 带 code；⑦bash 超时 → error。
+- **好测试的样子**：①read_file 读存在的文件返回内容；②read_file 读不存在文件 → error result（不 throw）；③write_file 写文件后可读到；④write_file 自动建父目录；⑤bash echo 返回 stdout；⑥bash 非零 exit → error result 带 code；⑦bash 超时 → error；⑧bash `grep` 无匹配（exit 1）→ **成功**结果 + 语义信封（G2-20）。
 - **在哪测**：`packages/core/test/agent/tools/*.test.ts`（mkdtemp 临时目录，真实 fs/exec）。
 - **seam 确认**：只测 Tool.run 公共接口 + schema 声明存在。
 
@@ -103,3 +104,18 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 - 风险声明（v1）：bash 真实执行无沙箱——本地个人用，env key 即授权边界。
 - **发版决策记录**：工具与核心强耦合期同 core 同版；拆独立 `@daluo/tools` 推迟到 Tool 接口稳定、确有独立消费方时。
 - **参数校验收敛（已落地）**：tool-loop 接入后已收敛——删三工具 run 内 typeof 缺参校验，dispatch 层（tool-dispatch）执行前用 `tool-schema.ts` 的 `parametersToZod` 从 tool.parameters（唯一来源，喂 LLM + 校验同源）生成 zod 校验器，缺参/错型 → error result「参数校验失败」回 LLM。`parametersToZod` 支持数值约束（JSON schema minimum/maximum，如 bash timeoutMs minimum:100 会 enforce，自审补）。工具 run 假设 input 已校验。Tool 接口不增 schema 字段（无 tools.md 双写）。
+- **退出码不是布尔（演进 2026-09-21，G2-20）**：`grep`/`egrep`/`fgrep`/`rg`/`git grep` 的 1 = **无匹配**、
+  `diff`/`git diff` 的 1 = **有差异**、`test`/`[` 的 1 = **条件为假**、`find` 的 1 = 部分目录不可访问——
+  这些是「答案是否定」，不是故障。新的 `agent/command-semantics.ts` 持有这张表 + 判定
+  `interpretNonZeroExit(command, code)`；bash 命中否定时返回 **`kind:'success'` + 语义信封**
+  `{exitCode, semantics:'negative', label, stdout, stderr}`（不是纯文本：判定器要能**结构化**读出
+  「跑完了、答案是没有」，纯文本两边都得子串匹配 ⇒ 第二种判据来源 ⇒ 必然漂移）。
+  表外一律照旧算失败，**killed（超时/被杀）优先于语义表**——超时不是「否定答案」。
+  **保守边界**：只看**末段**程序（管道/与或链的退出码由末段决定）；`grep x f && npm test` 这类短路链**不认**
+  （「grep 命中后 npm test 真失败」与「grep 没命中而短路」在退出码上不可分 ⇒ 宁可仍算失败）。
+  **这不是权限门**（policy 的命令门继续用 `bash-rules.ts` 的保守分词器）；分段是启发式
+  （claudecode 原注释亦写明不得用于安全判断）。
+  **消费方**：完成门（`spec/a2-plan-goal.md` A2b）——否定退出码**既不算验证失败也不算验证通过**
+  （否则一条没找到任何东西的 `grep` 会假通过）。**为什么做表**：此前只有「killed (timeout)」一类粗判，
+  模型把「无匹配」当工具故障而重试（`C§1.2`、`C§11.2`）；本仓 `tools/grep-glob.ts:82` 早有同款语义，
+  只是没长成命令类工具共用的判定。**参考实现**：claudecode `tools/BashTool/commandSemantics.ts:1-40`。

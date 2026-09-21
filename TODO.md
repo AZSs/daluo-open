@@ -5079,7 +5079,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [x] **G2-17 空工具结果注入占位符（防 prompt 尾部空块触发停序列/整回合零输出）**（2026-09-21 已落，见 P0-07） —— 现状：无；来源：G#11、G§3#21、1
 - [ ] **G2-18 bash 超时自动转后台（不死进程）+ 回写 task id 与输出文件路径** —— 现状：有（浅）D§1 120s/600s 超时 + 后台模式，但超时不转后台；来源：G#12、G§3#4；C§1.2、C§11.2、2
 - [ ] **G2-19 bash 三段式输出预算（成功内联 30k / 失败 10k head+tail / 5GB 杀进程）** —— 现状：有（浅）D§1 工具结果预算；来源：C§1.2、C§1.10#5、C§11.2、1
-- [ ] **G2-20 命令语义表：exit code 不是布尔（grep exit 1 = 无匹配）** —— 现状：无；来源：G#14、C§1.2、C§11.2、2
+- [x] **G2-20 命令语义表：exit code 不是布尔（grep exit 1 = 无匹配）** —— ✅ **已落（2026-09-21，`<hash>`）**：`agent/command-semantics.ts`（否定退出码表 + 末段程序启发式）+ bash 语义信封 + 完成门 `isGenuinePass`（既不算失败也不算通过）；判据 +24、变异 3（退出码均 1）。见 `spec/tools.md` Further Notes「退出码不是布尔」与 `spec/a2-plan-goal.md` A2b-2、本文件末「G2-20 落地」；来源：G#14、C§1.2、C§11.2、2
 - [ ] **G2-21 只读命令白名单的参数级永久排除（-x/--exec/-S/-F 等，各带原因）** —— 现状：有（浅）D§3 SAFE_READONLY_PROGRAMS 10 个程序硬编码；来源：G§4、1
 - [ ] **G2-22 死循环检测 `doom_loop`（同工具同输入重复 3 次触发 ask）** —— 现状：不确定；来源：C§3.2、C§3.10#2、C§11.2、1
 - [ ] **G2-23 Read 原生支持图片 / PDF / Notebook** —— 现状：无（图片只支持工具回传 image）；来源：G#15、C§1.2、2
@@ -6062,3 +6062,53 @@ token 与命中率；成本看板等有定价表再做（`spec/budget.md` 已记
 - **M-C** 去掉短前缀判定 ⇒ 2 红。
 
 **验证**：`npm run check` 退出码 **0**，全量 **2985 passed / 7 skipped**（较本笔前 +7）。
+
+## G2-20 落地：退出码不是布尔（2026-09-21，`<hash>`）
+
+**做了什么**：新增 `packages/core/src/agent/command-semantics.ts`——否定退出码表
+（`grep`/`egrep`/`fgrep`/`rg`/`git grep` 的 1 = 无匹配；`diff`/`git diff` 的 1 = 有差异；
+`test`/`[` 的 1 = 条件为假；`find` 的 1 = 部分目录不可访问）+ 末段程序名启发式
+`lastSegmentProgram` + 判定 `interpretNonZeroExit`。bash 工具命中否定时返回 **成功结果 + 语义信封**
+`{exitCode, semantics:'negative', label, stdout, stderr}`；完成门 `isGenuinePass` 据此**既不算验证失败
+也不算验证通过**。三处消费方同笔接线（`tools/bash.ts` / `completion-guard.ts` / 两条 spec）。
+
+**为什么不是「把 claudecode 的表抄过来」**：它的 `commandSemantics.ts` 只解决「结果**分类**」——
+`isError=false` 就完了，因为它的验证门是**提示词契约**（`verificationAgent` 特性开关），分类松一点
+无所谓。daluo 的验证门是**硬闸**（`spec/a2-plan-goal.md` A2b-2），于是同一张表在本仓多出一层义务：
+否定退出码**不能**被记成「验证通过」。若只抄分类，`grep -c foo tests/`（命中验证模式词边界、结果是
+「不是 error」）会**假通过**——验证门比缺口本身更糟：把「什么都没验」记成「验过了」。
+故本仓的产物是「表 + 语义信封 + 门的第三个态」，不是表本身。
+
+**为什么用信封，而不是「给文案加个前缀」**：读侧判据要**结构化**。纯文本判定只能子串匹配
+（`label.includes('无匹配')`），那是第二种判据来源，改一次文案就悄悄失效；信封把「跑完了、答案是否定」
+落成 `semantics:'negative'` 字段，写侧（bash）与读侧（完成门）共用 `negativeExitEnvelope` /
+`isNegativeExitResult` 一个形状。
+
+**保守边界（有意）**：
+
+1. **只看末段**程序（管道/与或链的退出码由末段决定）——`grep x f && npm test` 的 1 **不认**：
+   「grep 命中后 npm test 真失败」与「grep 没命中而短路」在退出码上不可分，宁可仍算失败；
+2. **只认表内登记过的码**（`grep` 的 2 = 用法错/文件不存在仍是故障；`diff` 的 2 同理）——不猜；
+3. **killed 优先于语义表**：超时/被杀的命令即便退出码落在表里也不是「否定答案」；
+4. 这不是权限门——policy 的命令门继续用 `bash-rules.ts` 的保守分词器（分段是启发式，
+   claudecode 原注释亦写明不得用于安全判断）。
+
+**判据（+24）**：
+- `command-semantics.test.ts` 15：末段程序（管道/与或/分号链、引号里的分隔符不算分隔符、剥路径前缀、
+  `git <子命令>` 合成）；grep 系 1 = 无匹配 / grep 2 = 故障 / diff·test·`[` 的 1 / find 的 1 /
+  `git diff`·`git grep` 同源语义 / 表外命令一律故障 / 未登记的码仍是故障 / 短路链不认 / 末段是表内即成立 /
+  失败不带 label；
+- `bash-exit-semantics.test.ts` 7：**真跑真命令**——`grep` 无匹配 → 成功 + 信封；有匹配 → 纯文本（零回归）；
+  exit 2 → error；`git diff --no-index --exit-code` 有差异 → 信封；`exit 1` → error；超时被杀 → error；
+  `diff` 差异正文留在信封 `stdout` 里；
+- `completion-guard.test.ts` 2：否定信封**不算验证通过**（`verifiedBy`/`ranVerificationCommand` 都不认）+
+  同一条命令 exit 0 照常算证据（证明不是把整条判据关掉）。
+
+**变异（退出码均 1）**：
+- **M-A** `isGenuinePass` 退回「不是 error 就算通过」 ⇒ 1 红（`completion-guard.test.ts` 的假通过那条）；
+- **M-B** 从表里删掉 `grep` 键 ⇒ 2 红（模块 1 + bash 真跑 1）；
+- **M-C** 末段程序取**首**段（`segments[0]`） ⇒ 12 红。
+
+每一处变异后均 `cp /tmp/bak-*.ts` 回写并 `diff -q` 证明字节一致。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3009 passed / 7 skipped**（较本笔前 +24）。

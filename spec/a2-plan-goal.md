@@ -106,7 +106,8 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 | 豁免 | 本轮显式 `goal update status=blocked`（显式承认没干完——没有「完成」被声称） | 不要求验证 |
 | 超限（默认提醒 2 次） | — | 如实结束：`stopReason: 'verification-missing'` + 返回文本写明「完成未被确认」 |
 
-- **验证命令判定**（`inspectVerification`，纯函数，只读事件）：`bash` 工具 + 执行**成功**（dispatch 把非零退出转 `{error}`，故成功=通过）+ 命令匹配验证模式（`DEFAULT_VERIFY_PATTERNS`：`test|vitest|jest|pytest|tsc|typecheck|lint|build|check|verif*` 等，**词边界**匹配且先剥引号内容防 `echo "…tests"` 误命中；可经 `RunInput.verifyPatterns` 覆盖/补充）。
+- **验证命令判定**（`inspectVerification`，纯函数，只读事件）：`bash` 工具 + 执行**真通过** + 命令匹配验证模式（`DEFAULT_VERIFY_PATTERNS`：`test|vitest|jest|pytest|tsc|typecheck|lint|build|check|verif*` 等，**词边界**匹配且先剥引号内容防 `echo "…tests"` 误命中；可经 `RunInput.verifyPatterns` 覆盖/补充）。
+- **「真通过」的收紧（2026-09-21，G2-20）**：bash 现在把表内命令的**否定退出码**（`grep` 无匹配 / `diff` 有差异 / `test` 条件为假 / `find` 部分目录不可访问）报成**成功结果 + 语义信封**（`agent/command-semantics.ts`，见 `spec/tools.md` Further Notes）。于是此处**不能**再等于「不是 error」——那样一条什么都没找到的 `grep -c foo tests/` 会**假通过**（验证门比缺口本身更糟：把「什么都没验」记成「验过了」）。故 `isGenuinePass`：否定信封**既不算失败也不算通过**，判据是**结构字段** `semantics:'negative'`（不做文本匹配）。
 - **「之后」是关键**：新改动让此前的验证失效——核验必须覆盖最新状态（改完 → 跑过测试才算数；先跑测试再改代码不算）。
 - **后台 bash 不算**（`run_in_background` 立即返回，没有结果可言）。
 - **本轮边界**（`fromSeq`）：只核验本轮事件，不把历史轮次的账算到本轮（上一轮改完没验证，不会在本轮追问）。

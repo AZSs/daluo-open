@@ -8,6 +8,7 @@ import type { Tool } from '../tool.ts'
 import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
+import { interpretNonZeroExit, negativeExitEnvelope } from '../command-semantics.ts'
 import { BASH, TASK_LIST, TASK_STOP } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -38,7 +39,9 @@ export const bashTool: Tool = {
   shell: true,
   // 人话标题：命令首行（脱敏交给呈现层，这里只说「要跑什么」）
   present: (input) => ({ title: `运行命令：${String(input.command ?? '').split('\n')[0]!.slice(0, 80)}`, kind: 'shell' }),
-  description: '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。',
+  description:
+    '在本地 shell 执行命令，返回 stdout/stderr/exit code。命令真实执行。cwd 指定执行目录（默认进程 cwd）。'
+    + '非零退出码不都是失败：grep/rg/find/diff/test 的 1 是「无匹配 / 有差异 / 条件为假」，这类结果带 exitCode+label 语义标签，别当故障重试。',
   parameters: {
     type: 'object',
     properties: {
@@ -100,7 +103,20 @@ export const bashTool: Tool = {
       const partialTier = launch.kind === 'unshare' ? `\n[沙箱：${launch.detail ?? 'unshare·partial'}]` : ''
       return { kind: 'success', output: (output || '(无输出)') + unfenced + partialTier }
     } catch (error) {
-      const e = error as { stderr?: string; code?: number | string; killed?: boolean }
+      const e = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean }
+      // 退出码不是布尔（spec/tools.md 演进「退出码不是布尔」，G2-20）：grep/rg/find/diff/test/[ 的 1
+      // 是「答案是否定」而非故障。**killed 优先**——超时/被杀的命令即便退出码落在语义表里也不是「否定答案」。
+      // `typeof command === 'string'` 守卫：直调 run 的路径（测试/嵌入方）可能没给 command，
+      // 而 catch 支里再抛一次就等于「失败路径崩了」——工具错误必须是**结果**。
+      if (e.killed !== true && typeof e.code === 'number' && typeof command === 'string') {
+        const verdict = interpretNonZeroExit(command, e.code)
+        if (verdict.class === 'negative') {
+          return {
+            kind: 'success',
+            output: negativeExitEnvelope(e.code, verdict.label, (e.stdout ?? '').trim(), (e.stderr ?? '').trim()),
+          }
+        }
+      }
       const detail = [
         e.stderr ? e.stderr.trim() : '',
         e.code !== undefined ? `exit code: ${e.code}` : '',
@@ -112,4 +128,3 @@ export const bashTool: Tool = {
     }
   },
 }
-

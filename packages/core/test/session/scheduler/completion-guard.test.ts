@@ -23,6 +23,7 @@ import {
   type VerificationTools,
 } from '../../../src/session/scheduler/steps/completion-guard.ts'
 import type { Goal, SessionEvent } from '../../../src/session/event/schema.ts'
+import { negativeExitEnvelope } from '../../../src/agent/command-semantics.ts'
 
 /**
  * 完成契约（spec/a2-plan-goal.md A2b）：①有活跃目标 → 必须显式表态；②改过代码 → 必须有
@@ -470,6 +471,25 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const { log: l4, a: a4 } = await makeLog()
     await a4.bash('c1', 'npx vitest run')
     expect(ranVerificationCommand(l4.snapshot(), TOOLS)).toBe('npx vitest run')
+  })
+
+  it('★ 否定退出码（grep 无匹配）既不是「验证失败」也不是「验证通过」（G2-20）', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    // `grep ... tests/` 命中验证模式词边界，且结果**不是 error**（bash 的语义信封）——
+    // 若判定只看「非 error」它会假通过；只看「error」又会把它算成失败。两条都不许。
+    await a.toolCall('c2', 'bash', { command: 'grep -c foo tests/' })
+    await a.toolResult('c2', negativeExitEnvelope(1, '无匹配（grep 退出码 1）', '', ''))
+    expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBeUndefined()
+    expect(ranVerificationCommand(log.snapshot(), TOOLS)).toBeUndefined()
+  })
+
+  it('★ 同一条命令真通过（exit 0）照常算证据——上面那条不是把整条判据关掉', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    await a.toolCall('c2', 'bash', { command: 'grep -c foo tests/' })
+    await a.toolResult('c2', '3')
+    expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBe('grep -c foo tests/')
   })
 
   it('★ 动过手 + 文本自述「未实测」+ 一次验证都没跑 → unverifiedClaimed', async () => {
