@@ -1509,6 +1509,15 @@ dsh 那版是别的控件，照抄不了。
   的 shell（`idleSilenceMs: 300`）。**先红后绿**：修前 `expected +0 to be 1`（`motd=""`），与全量跑那次红
   **同一签名**（这就是根因判对的证据）。终端组 38 条全绿。
 
+### ② 第二条抖动：临时仓库清理与未退出的 git 进程竞态（`ENOTEMPTY …/.git/ai`）
+
+- 全量并发下 `git-commit.test.ts` 红：`rm` 撞上「目录刚清空又被写进一项」。
+- **修**：`git-commit` / `git-status-seam` 两处 `afterEach` 的 `rm` 补 `maxRetries: 5`——与仓库既有先例**同一手法**
+  （`test/git/ambient-git-env.test.ts:33` 记着同一现象，`test/git/facts.test.ts:29` 是更早的尽力而为版）。**没改断言**。
+- 顺带查到一条环境事实：本机 `.git/ai/` 有外部 AI 工具在写日志（**178M / 7012 个 blob**，就是这条 ENOTEMPTY 的写入者；
+  本仓 `.git` 217M 里它占 82%，`objects` 只有 38M）。**没动它**——那里面是可回溯的 AI 工作日志，删了不可逆。
+- **验证**：`npm run check` 全绿——**242 文件 / 2837 用例通过**（+7 skip），四道闸（typecheck / erasable / templates / site）都过。
+
 ## 已完成（commit 索引）
 
 ### 工程基座
@@ -4455,4 +4464,3 @@ token 层不是审计对象（`tokens.dsh.json` 逐字快照 + `ui.test.ts` 防�
   grep-glob.test 18 → **24**（setRgProbe 探针 + matchGlob 语义表，basename 变异真红过）。
 - **变异 53 → 55 条**全真红、还原逐字节一致、基线绿。
 - **未发布**：线上仍是第二轮版本；**已随 `5dd1b61` 收库**（用户那边统一提交，工作树干净）。
-
