@@ -476,3 +476,43 @@ data: {"error":{"code":"upstream_http_error","message":"{…model is not support
 判据 +1（工具轮顺序专钉——两处组装各自写，别只钉一处）+ 翻面 2 处（runner 的 `content` toEqual、
 ui 的单趟 `} else if (part.type === 'reasoning')` 改成两趟形状**并钉住顺序**）；变异 3 条
 （`.scratch/thinking-order/`：工具轮退回旧序 / 正文轮退回旧序 / 页面两趟顺序颠倒）。
+
+## 演进：缓存断裂归因（2026-09-21，G1-04）
+
+**缺口**：本仓有命中率数字（`spec/cache-observability.md` 的稳态命中率、短前缀/缺账判定），
+但**答不出「这次为什么没命中」**——上一轮 `TODO.md` 那份「87% → 98%」的实测是**人工探针**，不是产品内建归因。
+
+**修法**：`agent/cache-break.ts`——每次请求算一份**逐字段指纹**（`PromptFingerprint`：
+`systemHash` / `toolsHash` / `toolNames` / **每工具的 schema 指纹** / `model` / `messageCount`），
+与上一次请求的指纹 diff，把断裂点逐条记成 `prompt/cache-break` **事件**。
+
+| 字段 | 什么时候算断 | 为什么这一栏 |
+|---|---|---|
+| `system` | 静态 system 正文变 | 它在 token 流最前部，一变全失效 |
+| `tools` | 工具**增删**（名字变了） | 工具 schema 紧跟 system，同样在流前部 |
+| `tool-schema` | 名字没变、某个 schema 变了 | **主判据**：参考实现的生产数据显示工具断裂 77% 属于这一类（`promptCacheBreakDetection.ts:30-70`）——所以 per-tool 指纹不是锦上添花 |
+| `model` | 切模型 | 换模型 = 换缓存域 |
+| `history-rewritten` | 投影条数**减少** | 本仓唯一的形态是压缩；投影是只追加构造的（`request-invariant.ts`），条数不减即视为只追加 |
+
+**位置**：在 `request-step` 里**压缩之后、发请求之前**算——只读「就要发出去的那一份」，且压缩本身就是
+一次 `history-rewritten`，正是要归因的事之一。
+
+**为什么是事件而不是另写一份 `.diff` 文件**（参考实现写文件，是因为它没有会话日志）：
+本仓的「落盘」就是 append-only 事件日志（原则①：真相只有一份）。写文件的代价是日志外的第二份派生物
+（要清理、要与日志对齐、只有离线工具能用），而**复盘要的原文本来就在日志里**——事件的 `prevSystemSeq`
+一个指针即可取回前后两份 `prompt/system`。本事件带 **`ignorable: true`**（纯遥测，不进 fold）。
+
+**归因本身不改变请求**：指纹是**只读快照**，`chatMessages`/`tools`/`systemContent` 一个字都不动
+（判据：发出去的 `tools` 与声明逐字相同、system 与日志里记的那一份同源）。
+
+**代价如实说**：基线（上一次指纹）是**进程内运行态**（原则①豁免），因为日志里有 system 正文与工具面**整体**
+指纹、但**没有每个工具 schema**——跨进程只能说出「工具面变了」、说不出是哪个工具。
+故重启进程后第一次请求**只建基线、不归因**；表有上限（`MAX_TRACKED_SESSIONS = 10`，子代理撒开时不无界增长）。
+
+**判据**：`core/test/agent/cache-break.test.ts` 13 条（指纹确定性 / ★工具名没变时只有那个工具的指纹变 /
+各字段断裂逐条点名 / 工具增删点名 / ★历史重写 / 多字段同时变逐条列 / 基线表与上限 / E2E 改一个工具描述
+⇒ 事件点名 `tool-schema(read_file)` + 复盘指针 + **请求体与声明逐字相同** / 无变化不写事件）+
+`cache-observability.test.ts` 3 条（读侧从事件取、一行渲染、不回放超过 N 条）。
+
+**变异（退出码均 1）**：**M-U** 不逐工具点名 ⇒ 2 红；**M-V** 不看历史条数 ⇒ 2 红；
+**M-W** `request-step` 不写事件 ⇒ 1 红；**M-X** 读侧不封顶 ⇒ 1 红。

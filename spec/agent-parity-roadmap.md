@@ -78,7 +78,7 @@
 - **目标**：让模型**少读错、少重跑、少烧 token**。
 
 **第一批可开工**：
-- `G1-04` 缓存断裂归因
+- `G1-04` 缓存断裂归因 ✅（2026-09-21 已落；见 `spec/llm-transport.md` 演进节）
 - `G1-26` token 预算来源分级 ✅（2026-09-21 已落；见 `spec/compaction.md` 与 `spec/streaming.md` 的演进节）
 - `G1-32` reclaim 闸 ✅（2026-09-21 已落；见 `spec/compaction.md` 演进节）
 - `G2-20` 命令退出码语义表 ✅（2026-09-21 已落；见 `spec/tools.md` Further Notes「退出码不是布尔」）

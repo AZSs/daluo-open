@@ -488,3 +488,24 @@ exitSemantics?: { code: number; label: string }   // 「否定退出码」：跑
 - **不喂 LLM**：模型读 `output`；本字段不进请求投影（`to-llm` 不看它）。
 - 判据：schema 收可选字段且旧事件零迁移；dispatch 真把它落进事件；**超限被换成 stub 时字段仍在**
   （预算不改写判定事实）；完成门据此不算通过（`tool-result-budget.test.ts` + `completion-guard.test.ts`）。
+
+## 演进：新增 `prompt/cache-break`（2026-09-21，G1-04）
+
+```ts
+prompt/cache-break {
+  findings: { field: 'system'|'tools'|'tool-schema'|'model'|'history-rewritten'; before: string; after: string; detail?: string }[]
+  prevSystemSeq?: number   // 上一次 prompt/system 的 seq：复盘据此取回原文
+  ignorable: true          // 纯遥测，不进 fold
+}
+```
+
+- **为什么要**：「这次为什么没命中缓存」此前**答不出**（只有命中率数字）。逐字段归因落成事件后，
+  读侧（`daluo usage`）与离线复盘都能答；`before/after` 是指纹或名字，**正文按 `prevSystemSeq` 取**
+  （前后两份 `prompt/system` 都在日志里，不复制正文进本事件）。
+- **为什么不写 `.diff` 文件**（参考实现 claudecode 是写文件）：那是日志外的第二份派生物
+  （要清理、要与日志对齐、只有离线工具能用），而本仓的「落盘」就是 append-only 事件日志。
+- **`ignorable: true`**：本事件**不进 fold 投影**、不参与任何会话语义——旧版读到它跳过 + 如实报告即可
+  （这正是该信封的用途，见本文件头部）。fold 里有对应 case（**显式表态**，不是靠兜底）。
+- **`fold` 与渲染**：`fold` 里 no-op；Web 界面**显式不画行**（诊断事实不是对话内容，可见面在
+  `daluo usage`）——`event-render-coverage.test.ts` 要求每种新类型都表态，这条就是表态。
+- 判据：schema 收该事件 + 脏形状拒；fold 显式表态且不改变其余语义；登录后 `daluo usage` 能读出并渲染。

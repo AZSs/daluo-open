@@ -10,7 +10,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { EventLog } from '@daluo/core'
-import { cacheDiagnosticsForEvents, formatCacheDiagnostics, sumUsage, type CacheDiagnostics, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, formatCacheBreaks, formatCacheDiagnostics, sumUsage, type CacheDiagnostics, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -73,6 +73,9 @@ export function renderUsage(reports: readonly UsageReport[]): string {
       `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}${note}\n`,
     )
     out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
+    // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
+    const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks)
+    if (断裂 !== undefined) out.push(`  ${断裂}\n`)
     sum = {
       requests: sum.requests + r.requests,
       withUsage: sum.withUsage + r.withUsage,
