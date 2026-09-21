@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '@daluo/core'
-import { usageForDir, usageForLog } from '../src/usage.ts'
+import { renderUsage, usageForDir, usageForLog } from '../src/usage.ts'
 
 /**
  * `daluo usage`（spec/session-event.md 演进节）：usage 落盘后的**读侧消费者**——
@@ -74,5 +74,35 @@ describe('读侧展示：缓存命中率（prompt cache 是否生效的唯一观
     const noCache = join(dir, 'nocache.jsonl')
     await seedLog(noCache, { promptTokens: 200, completionTokens: 10 })
     expect((await usageForLog(noCache)).cachedTokens).toBeUndefined()
+  })
+
+  it('★ 报告带 G8-04 诊断：无缓存账时不伪装 0%，有首冷 + 稳态命中时给出排除口径', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'diag.jsonl')
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'session/created' })
+    await log.append({
+      sessionId: 's1', seq: 2, ts: '2026-09-14T00:00:01.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: 'a' }], usage: { promptTokens: 1000, completionTokens: 10, cachedTokens: 0 },
+    })
+    await log.append({
+      sessionId: 's1', seq: 3, ts: '2026-09-14T00:00:02.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: 'b' }], usage: { promptTokens: 2000, completionTokens: 10, cachedTokens: 1960 },
+    })
+
+    const report = await usageForLog(file, 'diag.jsonl')
+    expect(report.cacheDiagnostics).toMatchObject({
+      usageRequests: 2,
+      cacheObservations: 2,
+      coldExcluded: 1,
+      steadyObservations: 1,
+      hitRatePercent: 98,
+      findings: [],
+    })
+
+    const text = renderUsage([report])
+    expect(text).toContain('cache 诊断：2/2 轮有缓存账')
+    expect(text).toContain('稳态命中 98%')
+    expect(text).toContain('排除首冷 1')
   })
 })

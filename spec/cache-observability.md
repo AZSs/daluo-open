@@ -1,0 +1,134 @@
+# 缓存观测诊断（G8-04）
+
+> 状态：**accepted（已实现）**。
+> 目标：把 prompt cache 从“一个百分比”变成**可诊断的长任务稳定性信号**。
+
+## Problem Statement
+
+此前已有三类观测，但分散且只报原始数字：
+
+- `daluo usage`：`cache N (%)`
+- Web 统计行：`缓存命中 N%`
+- 预算撞线提示：`其中 X/Y 输入 token 命中前缀缓存`
+
+它们能说明“命中了多少”，但回答不了：
+
+1. **首冷该不该算**：第一个请求必然可能 0 命中；把它算进长会话稳态会低估稳定性。
+2. **短前缀该不该信**：DeepSeek 缓存按约 512 token 块对齐；短 prompt 的 0% 命中可能是
+   “未跨过对齐阈值”，不是上下文不稳定。
+3. **缺账该不该当 0**：provider 没回 `cachedTokens` 时，把它当 0 会把命中率拉低；
+   正确口径是**只统计有缓存账的请求**，并单独报缺账。
+4. **异常时查什么**：上游口径给的是三件事——上下文是否频繁变化、提示结构是否稳定、任务是否被拆得过碎；
+   此前没有出口把这组排查动作带给用户。
+
+## Solution
+
+`packages/core/src/session/cache-observability.ts`
+
+```ts
+cacheDiagnosticsForEvents(events): CacheDiagnostics
+formatCacheDiagnostics(d): string
+```
+
+### 输入与真相
+
+只读 `message/assistant.usage` 事件——**不落第二份快照**，每次 `daluo usage` 从日志重算。
+这与 `sumUsage` 的口径一致：日志是事实，读侧是派生。
+
+### 指标口径
+
+| 指标 | 口径 |
+|---|---|
+| `usageRequests` | 有 usage 的 assistant 轮数 |
+| `cacheObservations` | 其中 provider 明确回了 `cachedTokens` 的轮数 |
+| `missingCacheObservations` | 有 usage 但没回 `cachedTokens` 的轮数 |
+| `coldExcluded` | 首个缓存账为 0 时视为冷启动，从稳态统计中排除 |
+| `steadyObservations` | 稳态统计请求数（排除首冷） |
+| `steadyPromptTokens` | 稳态请求的输入 token 合计 |
+| `steadyCachedTokens` | 稳态请求的缓存命中 token 合计 |
+| `averageSteadyPromptTokens` | 稳态平均输入 token |
+| `hitRatePercent` | `steadyCachedTokens / steadyPromptTokens`（0–100，四舍五入） |
+
+**关键口径**：
+
+- 分母只用**有缓存账的稳态请求**，不把缺账摊成 0；
+- 首请求 `cachedTokens === 0` 视为冷启动，排除出稳态；
+- 没有任何缓存账时 `hitRatePercent === undefined`，不显示 0%。
+
+### 异常判定
+
+| finding | 条件 | 输出含义 |
+|---|---|---|
+| `no-cache-data` | provider 一轮都没回 `cachedTokens` | 无法判定命中率，不伪装 0% |
+| `missing-cache-data` | 部分 usage 轮缺缓存账 | 报缺多少轮，不把它们摊进分母 |
+| `cold-only` | 只有首冷请求有缓存账 | 不足以判稳态 |
+| `short-prefix` | 平均稳态输入 < 512 token | 低于缓存块对齐，命中率不可判 |
+| `low-hit-rate` | 平均稳态输入 ≥ 512 且稳态命中 < 50% | 缓存异常，需排查 |
+
+512 来自 `spec/llm-transport.md` 的实测记录：DeepSeek 缓存按块对齐（512 = 64×8），
+短前缀的命中率会受对齐假象影响。
+
+### 排查清单
+
+命中 `low-hit-rate` 时输出三件事：
+
+1. 上下文是否频繁变化
+2. 提示结构是否稳定
+3. 任务是否被拆得过碎
+
+这三条来自上游 observability 口径，不是本仓发明的猜测。
+
+## CLI 出口
+
+`daluo usage` 在每个会话行下输出一行：
+
+```
+cache 诊断：3/4 轮有缓存账；1 轮缺缓存账；稳态命中 98%（排除首冷 1；平均 prompt 2.1K tok）
+```
+
+无缓存账时：
+
+```
+cache 诊断：provider 未回缓存指标（0/2 轮有账）——无法判定命中率
+```
+
+短前缀时：
+
+```
+cache 诊断：2/2 轮有缓存账；稳态命中 20%（平均 prompt 0.3K tok）——低于 512 token 块对齐，命中率不可判
+```
+
+异常时：
+
+```
+cache 诊断：3/3 轮有缓存账；稳态命中 13%（平均 prompt 1.7K tok）——异常：上下文是否频繁变化 / 提示结构是否稳定 / 任务是否被拆得过碎
+```
+
+## 明确不做
+
+- **不引入成本价格表**：provider 计价差异大，且缓存命中是否折价、折多少、是否算写入费都不同。
+  本模块只报 token 与命中率；成本看板等有定价表再做（`spec/budget.md` 已记）。
+- **不改 Web 统计行**：页面已有 `cachedTokens / promptTokens` 的原始命中率；
+  本模块把更细的稳态口径放在 CLI 读侧，后续若页面也要，可复用同一纯函数。
+
+## 判据
+
+`packages/core/test/session/cache-observability.test.ts`：
+
+1. 无 `cachedTokens` → `no-cache-data`，不报 0%；
+2. 首冷 0 + 两轮稳态 98% → 排除首冷，`healthy`；
+3. 部分轮缺缓存账 → `missing-cache-data`，不摊进分母；
+4. 平均 prompt < 512 → `short-prefix`，命中率不可判；
+5. 长前缀 + 稳态命中 < 50% → `low-hit-rate`，输出三项排查清单；
+6. 只有首冷一 Request 有缓存账 → `cold-only`。
+
+CLI 接线（`packages/cli/test/usage.test.ts`）：
+
+- `usageForLog` 的报告带 `cacheDiagnostics`；
+- `renderUsage` 输出稳态命中率、排除首冷与平均 prompt。
+
+## 变异验证
+
+- **M-A** 不排除首冷 ⇒ 稳态命中率测试红；
+- **M-B** 无缓存账时把命中率算 0 ⇒ no-cache-data 测试红；
+- **M-C** 去掉短前缀判定 ⇒ short-prefix 测试红。

@@ -10,7 +10,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { EventLog } from '@daluo/core'
-import { sumUsage, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, formatCacheDiagnostics, sumUsage, type CacheDiagnostics, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -18,15 +18,27 @@ export interface UsageReport extends UsageTotals {
   sessionId?: string
   /** 会话日志损坏（restore throw）——仍列出但标注（不炸整表）。 */
   corrupt?: boolean
+  /** 缓存诊断（G8-04）：稳态命中率、缺账、短前缀与异常排查清单。 */
+  cacheDiagnostics: CacheDiagnostics
 }
 
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
 export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile): Promise<UsageReport> {
   try {
     const log = await EventLog.restore(logFile, { onTruncated: () => undefined })
-    return { file, sessionId: log.state.sessionId, ...sumUsage(log.snapshot()) }
+    const events = log.snapshot()
+    return { file, sessionId: log.state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events) }
   } catch {
-    return { file, corrupt: true, requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+    return {
+      file,
+      corrupt: true,
+      requests: 0,
+      withUsage: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      cacheDiagnostics: cacheDiagnosticsForEvents([]),
+    }
   }
 }
 
@@ -42,13 +54,12 @@ export async function usageForDir(sessionsDir: string): Promise<UsageReport[]> {
   return reports.sort((a, b) => b.totalTokens - a.totalTokens)
 }
 
-/** 打印用量表（薄壳；纯逻辑在 usageForDir/usageForLog）。 */
-export async function printUsage(promise: Promise<UsageReport[]>): Promise<void> {
-  const reports = await promise
+/** 渲染用量表（纯函数：CLI 测试不依赖被 runner 接管的 stdout）。 */
+export function renderUsage(reports: readonly UsageReport[]): string {
   if (reports.length === 0) {
-    process.stdout.write('无历史会话（.daluo/sessions 空）。\n')
-    return
+    return '无历史会话（.daluo/sessions 空）。\n'
   }
+  const out: string[] = []
   let sum: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   let anyCache = false
   for (const r of reports) {
@@ -58,9 +69,10 @@ export async function printUsage(promise: Promise<UsageReport[]>): Promise<void>
       ? `  cache ${r.cachedTokens} (${Math.round((r.cachedTokens / r.promptTokens) * 100)}%)`
       : ''
     const reasoning = r.reasoningTokens !== undefined ? `  reasoning ${r.reasoningTokens}` : ''
-    process.stdout.write(
+    out.push(
       `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}${note}\n`,
     )
+    out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
     sum = {
       requests: sum.requests + r.requests,
       withUsage: sum.withUsage + r.withUsage,
@@ -79,7 +91,13 @@ export async function printUsage(promise: Promise<UsageReport[]>): Promise<void>
   const cacheSum = anyCache && sum.promptTokens > 0
     ? `  cache ${sum.cachedTokens ?? 0} (${Math.round(((sum.cachedTokens ?? 0) / sum.promptTokens) * 100)}%)`
     : ''
-  process.stdout.write(
+  out.push(
     `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens\n`,
   )
+  return out.join('')
+}
+
+/** 打印用量表（薄壳；纯逻辑在 renderUsage）。 */
+export async function printUsage(promise: Promise<UsageReport[]>): Promise<void> {
+  process.stdout.write(renderUsage(await promise))
 }
