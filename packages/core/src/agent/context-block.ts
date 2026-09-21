@@ -37,19 +37,6 @@ export function contextNotePart(note: string): ContextPart {
   return { kind: 'session-instruction', text: note }
 }
 
-/** 把 context 块作为独立 user 消息注入到 messages：前插到「最近的 user 消息」之前（claudecode 同序）。
- *  tool 循环里末条是 tool role（tool result 之后），不能 push 到末尾（会被误读为新 user 指令）——
- *  必须回溯到最近的 user turn 前插。无 user 消息（异常）才追加末尾兜底。 */
-export function injectUserContext(messages: readonly ChatMessage[], block: string | undefined): ChatMessage[] {
-  if (!block) return [...messages]
-  const ctxMsg: ChatMessage = { role: 'user', content: block }
-  const arr = [...messages]
-  for (let i = arr.length - 1; i >= 0; i--) {
-    if (arr[i]?.role === 'user') {
-      arr.splice(i, 0, ctxMsg)
-      return arr
-    }
-  }
-  arr.push(ctxMsg)
-  return arr
-}
+/** 注：曾经的 `injectUserContext`（把块插在「最后一个 user 消息之前」）已随 `spec/system-prompt.md`
+ *  决策 7 删除——块改为**落日志**（`context/injected` + fold 渲染），不再往 messages 里临时插。 */
+

@@ -4693,3 +4693,27 @@ token 层不是审计对象（`tokens.dsh.json` 逐字快照 + `ui.test.ts` 防�
   grep-glob.test 18 → **24**（setRgProbe 探针 + matchGlob 语义表，basename 变异真红过）。
 - **变异 53 → 55 条**全真红、还原逐字节一致、基线绿。
 - **未发布**：线上仍是第二轮版本；**已随 `5dd1b61` 收库**（用户那边统一提交，工作树干净）。
+## 动态上下文块进日志（决策 7 实现，2026-09-21）（`<待回填>`）
+
+接「注入进日志」那一笔：spec 已在 `4e54e3f` 定稿，这里落实现 + 判据 + 活体对照。
+
+- **契约**：新增 `context/injected`（`session/event/schema.ts`，载荷 = 渲染后块文本；`spec/session-event.md` 同步）。
+  `fold` 渲染成 **user 侧消息**（`FoldedUserMessage.source = 'context'`，与用户真说的话区分）。
+- **request-step**：块改为「渲染 → 与 fold 态里**最后一条** `source='context'` 逐字比对 → 不同才 append →
+  重建消息」；压缩后直接重建（不再「补回」——块已在日志里）。**删掉 `injectUserContext`** 及其实的位置决策
+  （`context-block.ts` 留一条指向决策 7 的注），`prompt.test.ts` 里它的判据同步撤。
+- **UI**：`ui/page.js` 给 `context/injected` 表态（**不画行**）——那条 `event-render-coverage` 门会强制，
+  它本来就是为"新事件类型漏表态就露原始 type"设的。
+- **判据 4 条新增**（`core/test/session/context-injected.test.ts`）：契约解析（content 必填）/
+  fold 渲染成 user 侧消息 + 投影形态 / **去重**（块不变 ⇒ 日志里只有一条，且两次请求**逐条前缀相同**——
+  这条现在不需要再剥块了，严格前缀）/ **块变 ⇒ 追加在尾部且旧前缀逐字节保留**。
+- **既有判据翻面 6 处**（都写了理由，不放宽）：`prompt.test.ts` 两条（「不进日志 / 前置插入」→
+  「进日志 / 尾部追加」+ 位置固定）、`tool-loop.test.ts` 一条（改钉**位置固定**这条新性质）、
+  `runner.test.ts` / `async-subagent.test.ts` / `subagent.test.ts` / `server.test.ts` 的事件全表 +1 条
+  `context/injected`。**实测顺序是 `prompt/system` 之后**（我注释里先写反了，按实测改）。
+- **活体对照（同一探针，两轮用户会话）**：改造前**新用户轮首请求 13056/15041（87%）** →
+  改造后 **14976/15226（98%）**；全会话最低命中 87% → **98%**；日志里只有一条 `context/injected`
+  （第二轮块与首轮逐字相同 ⇒ 去重不追加 ⇒ 前缀整段复用）。
+- **如实记的代价**：①块变化时会累积进历史直到被压缩遮蔽；②**一次性提醒现在会留在历史里**
+  （从前"说一次就没了"）——「可重建」的必然代价；③**块内容（含召回的记忆事实）现在也落在会话日志里**
+  （从前只在 memory 文件）——写进 spec 决策 7 的「隐私面」。

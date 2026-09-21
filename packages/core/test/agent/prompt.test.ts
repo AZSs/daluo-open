@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT } from '../../src/agent/request-step.ts'
-import { buildContextBlock, contextNotePart, injectUserContext } from '../../src/agent/context-block.ts'
+import { buildContextBlock, contextNotePart } from '../../src/agent/context-block.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -168,25 +168,11 @@ describe('动态 context 块（context-block）', () => {
     expect(buildContextBlock([{ kind: 'a', text: '  ' }])).toBeUndefined()
   })
 
-  it('injectUserContext：插到当前 user turn 之前；无 user 则追加', () => {
-    const base: Parameters<typeof injectUserContext>[0] = [
-      { role: 'user', content: 'q1' },
-      { role: 'assistant', content: 'a1' },
-      { role: 'user', content: 'q2(当前)' },
-    ]
-    const out = injectUserContext(base, '[context:session-instruction]\n只改不改跑')
-    const roles = out.map((m) => m.role)
-    expect(roles).toEqual(['user', 'assistant', 'user', 'user']) // context 块 user 在 q2 前
-    expect(out[out.length - 2]).toEqual({ role: 'user', content: '[context:session-instruction]\n只改不改跑' })
-    expect(out[out.length - 1]).toEqual({ role: 'user', content: 'q2(当前)' })
-    // 无 block / 无末尾 user
-    expect(injectUserContext(base, undefined)).toEqual(base)
-    const onlyAssistant = [{ role: 'assistant' as const, content: 'hi' }]
-    expect(injectUserContext(onlyAssistant, 'b').map((m) => m.role)).toEqual(['assistant', 'user'])
-  })
+  // `injectUserContext` 的判据已随该函数一起删除（spec/system-prompt.md 决策 7：块改为落日志，
+  // 不再往 messages 里临时插）——块的**位置**现在由 `context/injected` 在日志里的位置决定。
 })
 
-describe('extraSystem → 动态 context 块（不进 system / 不进日志）', () => {
+describe('extraSystem → 动态 context 块（不进 system，**进日志**）', () => {
   const dirs: string[] = []
   async function tempDir(): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-ctx-'))
@@ -198,7 +184,7 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
     dirs.length = 0
   })
 
-  it('run 带 extraSystem → LLM 收到的 messages 在 system 外前置 context 块；事件日志无此块', async () => {
+  it('run 带 extraSystem → context 块在 system 外、位于**消息尾部**，且**落在事件日志里**', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const decision = new Context()
@@ -223,16 +209,21 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
     const ctxUser = captured.find((m) => m.role === 'user' && String(m.content).includes('[context:session-instruction]'))
     expect(ctxUser).toBeTruthy()
     expect(String(ctxUser!.content)).toContain('只改文件')
-    // 当前 user（prompt）紧跟其后
+    // **判据翻面**（2026-09-21，`spec/system-prompt.md` 决策 7）：
+    // 旧：块插在「当前 user 之前」，且**不进日志**（进程内动态）。实测发现那个位置是**跨用户轮的前缀杀手**
+    // （块随最后一个 user 消息跳位 ⇒ 上一轮整段历史被重算）。现在块**落日志、位置固定在追加处**，
+    // 请求重新是「日志的纯函数 + 只在尾部追加」。故断言反过来说：
     const idx = captured.findIndex((m) => m === ctxUser)
-    expect(captured[idx + 1]).toMatchObject({ role: 'user', content: '改这个文件' })
-    // 事件日志不含 context 块（进程内动态，不落真相）
+    expect(captured[idx - 1], '用户那句话在块**之前**（块是追加在尾部的历史）').toMatchObject({ role: 'user', content: '改这个文件' })
+    expect(ctxUser, '块就是最后一条（尾部追加）').toBe(captured.at(-1))
     const log = await EventLog.restore(logFile)
-    expect(JSON.stringify(log.snapshot())).not.toContain('只改文件')
+    const 注入 = log.snapshot().filter((e) => e.type === 'context/injected')
+    expect(注入.length, '块进日志（决策 7：模型可见 ⟺ 已持久引用）').toBe(1)
+    expect(JSON.stringify(注入)).toContain('只改文件')
     await decision.fiber.dispose()
   })
 
-  it('env 快照 + 自动相关记忆：首轮注入、跨轮去重（同一 session 第二轮不再注入）、不进日志', async () => {
+  it('env 快照 + 自动相关记忆：首轮注入、跨轮去重（第二轮不再注入该记忆）、块进日志', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     // 项目记忆：存一条与提问相关的约定
@@ -278,13 +269,20 @@ describe('extraSystem → 动态 context 块（不进 system / 不进日志）',
       autoRecall: { store: memory, limit: 3, session: memorySession },
       tools: [bashTool],
     })
-    const secondJoined = captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:')).map((m) => String(m.content)).join('\n')
-    expect(secondJoined).not.toContain('[context:memory]')
+    // **判据翻面**（决策 7）：历史里那条首轮块（含 memory）**会留在日志里**（所以不能再"把所有上下文消息拼起来"判），
+    // 要判的是**这一轮新注入的块**——它不该再带 memory（去重语义不变）。
+    const ctxMsgs = captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:'))
+    const 本轮块 = String(ctxMsgs.at(-1)?.content ?? '')
+    expect(本轮块, '本轮块的形状在（否则下面是空断言）').toContain('[context:')
+    expect(本轮块, '第二轮不再注入该记忆').not.toContain('[context:memory]')
     expect(memorySession.used).toBe(1)
 
-    // 记忆块不带进事件日志（真相只含用户提问与 assistant 回复）
+    // 块（含被召回的记忆事实）**现在也落在会话日志里**——「模型可见 ⟺ 已持久引用」的必然结果。
+    // 如实记：这条从前是"不进日志"，翻面的代价是**日志里会含被召回的记忆事实**（也在 spec 决策 7 记了）。
     const log = await EventLog.restore(logFile)
-    expect(JSON.stringify(log.snapshot())).not.toContain('test-cmd')
+    const 注入 = log.snapshot().filter((e) => e.type === 'context/injected')
+    expect(注入.length).toBeGreaterThanOrEqual(1)
+    expect(JSON.stringify(注入[0])).toContain('test-cmd')
     await decision.fiber.dispose()
   })
 
