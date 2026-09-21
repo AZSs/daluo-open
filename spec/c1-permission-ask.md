@@ -62,7 +62,7 @@ _Avoid_: ask 结果进事件日志（哨兵内存态，同 __policyDenied）；�
 - executeCall：先 isPolicyDenied（原）→ 再 isPolicyAsk（新）→ 走 askUser/fail-safe。executeCall 增参 `askUser`。
 - StepContext.askUser：runner.run 把 input.askUser 放 ctx（scheduler.run 装配对象加 askUser 字段）。tool-dispatch run 读 ctx.askUser 传 executeCall。
 - ChatLoopOptions.confirm + chatMain readline 二次确认封装；chat.test 注入 confirm mock 测三态 E2E。
-- 权限确认是「会话内每次问」；session-scope allow 记忆（sirius allow session）留后续（不记 log、不引状态）。
+- 权限确认是「会话内每次问」；session-scope allow 记忆（sirius allow session）**②排低**（不记 log、不引状态）。
 
 ## Testing Decisions（验证结果）
 

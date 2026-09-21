@@ -6,7 +6,7 @@
 
 ## 对照口径（防走偏）
 - sirius 是宿主产品（工具/session/TUI/server/provider 全有，内部走 SDK/engine 契约）；sirius-base 是事件溯源内核重构版（很多项 ⚠️ 简化 / ❌ 缺失）。
-- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分三种状态**：①「已实现未接线」（SDK 工具未注册产品）；②「**优先级排低**」（不是不做——先做成完整 agent，之后再补：TUI 完整面板、Desktop/VS Code/ACP、plugin 体系、Telemetry/Eval、cron、web_search、formatter/codemap、OpenAPI/SSE、run_code）；③「明确决策不做」（有设计理由：voice/realtime/code_mode/coordinator/github-pr、PTY/terminal 六件、apply_patch/notebook、codesearch——各在对应 spec 记了理由）。**textLoop 已于 2026-09-14 从 ③ 移出并落地**（原理由「依赖多段生成、与单轮即停冲突」被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）。**不得把 ② 记成 ③**（曾经记错，2026-09-11 已纠）。
+- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分三种状态**：①「已实现未接线」（SDK 工具未注册产品）；②「**优先级排低**」（不是不做——先做成完整 agent，之后再补：TUI 完整面板、Desktop/VS Code/ACP、plugin 体系、Telemetry/Eval、cron、web_search、formatter/codemap、OpenAPI/SSE、run_code）；③「**最低优先级**」（不排除；有设计理由 + 触发条件：voice/realtime/code_mode/coordinator/github-pr、PTY/terminal 六件、apply_patch/notebook、codesearch——各在对应 spec 记了理由）。**textLoop 已于 2026-09-14 从 ③ 移出并落地**（原理由「依赖多段生成、与单轮即停冲突」被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）。**不得把 ② 记成 ③**（曾经记错，2026-09-11 已纠）；**且 ③ 自身也只是「最低优先级」、不是「不做」**（2026-09-21 口径，见 `spec/web-desktop.md` 三态登记 §③）。
 
 ## A. 工具面（sirius 产品 36+ 内置，含 sdk 39 工厂）
 | sirius 项 | daluo 状态 | 备注 |
@@ -57,7 +57,7 @@
 
 ## E. Provider
 - ✅ 单 provider OpenAI 兼容自研 transport（fetch+SSE）。sirius 50+ provider 元信息来自 models.dev（repo 无逐名清单）。
-- ◐ model/small_model 分级留后续；**retry/退避/jitter/Retry-After/模型 fallback 已做**（`3409a23` 回炉1）；多 provider 按需。
+- ◐ model/small_model 分级 **②排低**；**retry/退避/jitter/Retry-After/模型 fallback 已做**（`3409a23` 回炉1）；多 provider 按需。
 
 ## F. 产品壳（**整体排低优先级——先做成完整 agent，不是不做**）
 - ✅ CLI（run/chat/ls 会话管理）；✅ server 最小 HTTP 壳（B3，≈ sirius serve 简化：/health + 会话）。
@@ -87,7 +87,7 @@
 6. ~~**工具对齐批1-9**~~ **✅ 全部完成**——批1 基础工具、批2 进度+交互+网络、批3 编辑+会话检索、批4 计划模式+目标、批5 后台任务、批6 workflow、批7-9 subagent 异步编排；另有回炉1-5（llm/工具语义/compaction/policy/memory recall）+ 记忆完整对齐 + Guardian + escalation + repeat-reminder + **派生索引**（`d8fefb4`）。
 7. **当前总优先级：先把 daluo 做成一个「完整的 agent」**（用户 2026-09-11 明确）——即 agent 能力闭环完整、能真正日常使用。
    - **排低（不是不做）**，待完整 agent 达成后再补：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop/VS Code/ACP、**worktree 隔离工作区**（`git worktree` 已可由 bash 表达，无新权限面）、**ToolSearch 工具面搜索**（触发条件：工具面显著增大或出现「选错工具」；claudecode 有 `ToolSearchTool`）。
-   - **明确不做**（各有设计理由，见对应 spec）：PTY/terminal 六件、apply_patch/notebook、codesearch、voice/realtime/code_mode/coordinator/github-pr、DB/双存储。（textLoop 原在此列，**2026-09-14 已落地**。）
+   - **最低优先级**（各有设计理由 + 触发条件，见对应 spec）：PTY/terminal 六件、apply_patch/notebook、codesearch、voice/realtime/code_mode/coordinator/github-pr、DB/双存储。（textLoop 原在此列，**2026-09-14 已落地**。）
    - 「完整 agent」的缺口清单见 `spec/agent-complete.md`（2026-09-11 实审产出）。
 
 ### B1 工具面缺项复核（2026-09-13，按真实使用频率，附可复现证据）
@@ -110,7 +110,7 @@
 | 缺项 | 处置 | 依据 |
 |---|---|---|
 | `web_search` | 维持不做（第三方 provider 路线） | spec/web-fetch.md 决策 1：**无 key 时建了只能自证是壳**。信号：裸 HTTP（curl/wget）**0** 次，包检索仅 2 次（`npm view`）→ 无需求证据。**决定（2026-09-13）**：后续切官方模型（服务端自带搜索）时按**模式 2**接（复用已有 key、零新增依赖） |
-| `notebook` | 维持明确不做 | 在册（与 apply_patch 同类） |
+| `notebook` | 维持最低优先级 | 在册（与 apply_patch 同类） |
 | `schedule/cron` | 维持排低 | 在册；且它是**产品壳**能力，不是会话内工具 |
 | `REPL / run_code` | 维持排低 | 在册；bash 已能跑内联解释器，实测仅 1 次 → 无需求证据 |
 | `worktree` | **补入册**（排低） | 两份清单此前都没收它；`git worktree` 已可由 bash 表达，无新权限面 |

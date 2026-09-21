@@ -90,8 +90,8 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 | `context: fork` 子 agent 执行 | dsh Deferred；claudecode 有但属产品细节；daluo 有 subagent 工具可自行组合 |
 | 参数替换（`$ARGUMENTS` / `argument-hint`） | dsh Deferred；技能正文自带说明即可 |
 | `` !`cmd` `` 内联 shell 执行 | 仅 claudecode/sirius 有；安全面大（claudecode 对 MCP 来源显式跳过），daluo v1 不做 |
-| 动态发现（按操作文件路径上溯发现嵌套 skills） | claudecode 独有（Read/Write/Edit 三工具挂载）。daluo 的接入点是 `file-gate.ts`，**留后续**（非不做） |
-| `paths:` glob 条件激活 | claudecode 独有。**留后续** |
+| 动态发现（按操作文件路径上溯发现嵌套 skills） | claudecode 独有（Read/Write/Edit 三工具挂载）。daluo 的接入点是 `file-gate.ts`，**②排低**（非不做） |
+| `paths:` glob 条件激活 | claudecode 独有。**②排低** |
 | 远程技能（URL 拉取） | sirius 有；daluo 待 provider 场景 |
 
 ## Out of Scope

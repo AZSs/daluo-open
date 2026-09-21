@@ -10,7 +10,7 @@
  * 与 dsh 的关系（如实记）：dsh 的 `ui-theme` 是**客户端插件**（`register(definition)` 注册表 +
  * Slot 注入设置行 + 设置命名空间持久化，`ui-theme/src/client/index.ts:49-67,275-278` ）；
  * 我们只借「主题=一张 token 表 + 可注册/覆盖」这一半，**不**引入客户端插件体系
- * （`spec/web-desktop.md` 的「明确不做」第 1 条 / `CLAUDE.md:3`）。
+ * （`spec/web-desktop.md` 的「最低优先级」第 1 条 / `CLAUDE.md:3`）。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
