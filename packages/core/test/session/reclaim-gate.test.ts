@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../src/session/event-log.ts'
 import { compactSession } from '../../src/session/compaction.ts'
+import { foldEvent } from '../../src/session/fold.ts'
+import { foldToLlmMessages } from '../../src/agent/to-llm.ts'
 import {
   estimateReclaim,
   shouldCommitReclaim,
@@ -65,6 +67,23 @@ describe('estimateReclaim / shouldCommitReclaim（纯函数）', () => {
     expect(MIN_RECLAIM_RATIO).toBeGreaterThan(0)
     expect(MIN_RECLAIM_RATIO).toBeLessThan(1)
   })
+
+  it('★ 地板是**闭区间**：恰好等于 ⇒ 提交；差 1 token / 差 0.1 个百分点 ⇒ 拒绝', () => {
+    // 恰好等于绝对地板（占比同时刚好过相对地板：2000/40000 = 5%）
+    const 绝对 = MIN_RECLAIM_TOKENS / MIN_RECLAIM_RATIO
+    expect(shouldCommitReclaim(estimateReclaim(绝对, 绝对 - MIN_RECLAIM_TOKENS, true), { force: false }))
+      .toEqual({ commit: true, reason: 'reclaim-above-floor' })
+    // 少 1 token（占比仍够 ⇒ 卡的是绝对地板）
+    expect(shouldCommitReclaim(estimateReclaim(绝对, 绝对 - (MIN_RECLAIM_TOKENS - 1), true), { force: false }).reason)
+      .toBe('below-reclaim-floor')
+    // 恰好等于相对地板（绝对量给足）
+    const before = 1_000_000
+    const 恰好 = Math.ceil(before * MIN_RECLAIM_RATIO)
+    expect(shouldCommitReclaim(estimateReclaim(before, before - 恰好, true), { force: false }))
+      .toEqual({ commit: true, reason: 'reclaim-above-floor' })
+    expect(shouldCommitReclaim(estimateReclaim(before, before - (恰好 - 1), true), { force: false }).reason)
+      .toBe('below-reclaim-floor')
+  })
 })
 
 const dirs: string[] = []
@@ -113,6 +132,42 @@ describe('compactSession 真的过闸（候选产出之后、历史替换之前�
     expect(verdict.estimate.reclaimedTokens).toBeGreaterThan(MIN_RECLAIM_TOKENS)
     expect(log.snapshot().some((e) => e.type === 'compaction/summary'), '事件真落了').toBe(true)
     expect(log.state.messages.length).toBe(2) // [摘要] + 保留 1
+  })
+
+  /**
+   * 干跑的**等价性**（自审建议）：`compactSession` 用「浅拷贝 + foldEvent」算候选——
+   * 那条路径必须与「真把事件折进去」得到同一份投影，否则闸算的不是真提交后的东西。
+   * 顺带钉住：干跑不污染活状态；拒绝**不消耗 seq**。
+   */
+  it('★ 干跑 ≡ 真折叠：提交后的投影与干跑那一份逐条相同；干跑不污染活状态；拒绝不消耗 seq', async () => {
+    const log = await tempLog()
+    await seed(log, 40, 400)
+    const before = foldToLlmMessages(log.state)
+    const 干跑态 = { ...log.state, messages: [...log.state.messages], toolCalls: new Map(log.state.toolCalls) }
+    const 候选 = {
+      sessionId: 's1',
+      seq: log.nextSeq(),
+      ts: '2026-09-13T00:00:00.000Z',
+      type: 'compaction/summary' as const,
+      summary: '短摘要',
+      keepMessages: 1,
+      shadowedToolCallIds: [],
+    }
+    const 干跑投影 = foldToLlmMessages(foldEvent(干跑态, 候选 as SessionEvent))
+    expect(foldToLlmMessages(log.state), '干跑不污染活状态').toEqual(before)
+
+    const verdict = await compactSession(log, { keepMessages: 1, summary: '短摘要' })
+    expect(verdict.committed).toBe(true)
+    expect(foldToLlmMessages(log.state), '干跑 == 真提交后的投影').toEqual(干跑投影)
+
+    const log2 = await tempLog()
+    await seed(log2, 6, 400)
+    const seqBefore = log2.nextSeq()
+    expect((await compactSession(log2, { keepMessages: 1, summary: '摘要'.repeat(400) })).committed).toBe(false)
+    expect(log2.nextSeq(), '拒绝不推进 seq').toBe(seqBefore)
+    await expect(
+      log2.append({ sessionId: 's1', seq: seqBefore, ts: '2026-09-13T00:00:00.000Z', type: 'message/user', content: 'x' }),
+    ).resolves.toBeUndefined()
   })
 
   it('★ force（紧急恢复）⇒ 越过地板提交（替代方案是 API 直接失败）', async () => {

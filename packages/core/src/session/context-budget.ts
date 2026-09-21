@@ -6,6 +6,7 @@
  * threshold = effective − buffer(13k)。这里 reserveOutputTokens/buffer 可配。
  */
 import type { ChatContentPart, ChatMessage } from '../llm/client.ts'
+import type { SessionEvent } from './event/schema.ts'
 
 /**
  * 一个**图像分片**在字符预算里的标称成本（≈1000 token）。
@@ -144,6 +145,30 @@ function lastAssistantIndex(messages: readonly ChatMessage[]): number | undefine
     if (messages[i]?.role === 'assistant') return i
   }
   return undefined
+}
+
+/**
+ * 当前会话**可用的实测锚点**（G1-26）：日志里最后一条带 usage 的 assistant 的 `promptTokens`，
+ * **且它必须晚于最后一次 `compaction/summary`**。
+ *
+ * **为什么以压缩为界**：锚点量的是「那一轮真发出去的那份提示」的前缀，而压缩会**改写历史头**
+ * （摘要替掉旧消息）⇒ 压缩前的锚点不再对应当前投影，用它会把账算大、把压缩判成「还没超」。
+ *
+ * **为什么抽成纯函数**（2026-09-21 自审修正）：原先这段逻辑内联在 `request-step` 的压缩循环里、
+ * 靠一句 `锚点 = undefined` 手工作废——而「压缩后只压一次」这个现象也可以由 **reclaim 闸的 break**
+ * 产生，于是那条 E2E 判据对「有没有作废锚点」**不再敏感**（变异 M-K 复核实测：删掉那行也不变红）。
+ * 判据下沉到这里：删掉边界检查 ⇒ 本函数的单测直接红，与闸无关。
+ */
+export function contextAnchorTokens(events: readonly SessionEvent[]): number | undefined {
+  let 锚点: number | undefined
+  for (const e of events) {
+    if (e.type === 'compaction/summary') {
+      锚点 = undefined // 压缩一发生，此前记下的锚点即作废（只认它**之后**那些 usage）
+      continue
+    }
+    if (e.type === 'message/assistant' && e.usage !== undefined) 锚点 = e.usage.promptTokens
+  }
+  return 锚点
 }
 
 /**

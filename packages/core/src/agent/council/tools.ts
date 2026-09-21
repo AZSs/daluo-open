@@ -475,9 +475,10 @@ function makeCompactSeats(deps: CouncilToolDeps): (authorities: readonly string[
     for (const authority of authorities) {
       try {
         const log = await EventLog.restore(seatLogFile(authority))
-        // **force**（G1-32）：这是**显式请求**的压缩（用户/议会要求清场），地板会变成「不听指令」。
-        // 仍拦「没变小」的候选——那种提交只会抬基线、动标记，零收益。
-        await compactSession(log, { keepMessages: compactKeepMessages ?? 6, force: true })
+        // **不 force**（G1-32 自审修正）：席位会话是**项目级持久、跨场复用**的（`runner.ts` 的
+        // 「席位会话路径——项目级持久」），场末把它的历史头重写一遍，恰恰是在炸**下一场**要用的暖前缀
+        // ——这正是 reclaim 闸要防的形状。故交给闸判：真值得（席位攒了足够多）才压，不值就原样留着。
+        await compactSession(log, { keepMessages: compactKeepMessages ?? 6 })
       } catch {
         // 压缩失败静默：不影响裁决结果
       }

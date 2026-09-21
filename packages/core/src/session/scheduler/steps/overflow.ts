@@ -47,10 +47,23 @@ export interface CompactStepConfig {
 export interface CompactionStop {
   /** 已尝试的压缩次数（= 配置上限）。 */
   attempts: number
+  /**
+   * `reclaim-ineffective`（G1-32 自审 S1）：压了但**回收不足**、被 reclaim 闸拒——「压不动」，
+   * 与「压了 N 次还溢出」是两回事，文案必须分开（此前两者都报「已连续压缩 N 次」，而日志里
+   * 可能一条压缩事件都没有：文案与事实相反）。
+   */
+  ineffective?: true
 }
 
 /** 终止说明（写入返回文本；与 describeRepeatStop/describePlanStop 同构）。 */
 export function describeCompactionStop(stop: CompactionStop): string {
+  if (stop.ineffective === true) {
+    return (
+      '⛔ 上下文溢出自动恢复失败：压缩**回收不足**（候选比原文省不下东西——历史可能本来就小，' +
+      '或每条消息本身就极大）——本次执行被停止，历史未被改动。' +
+      '（建议拆小任务，或清理/新开会话后重试。）'
+    )
+  }
   return (
     `⛔ 上下文溢出自动恢复失败：已连续压缩 ${stop.attempts} 次仍超出模型窗口——本次执行被停止。` +
     '（历史可能异常庞大；建议拆小任务，或清理/新开会话后重试。）'
@@ -93,7 +106,14 @@ export function compactStep(config: CompactStepConfig = {}): Step {
       const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
       // **force**（G1-32）：这条路是「已经撞了窗口 400 / 溢出」之后的紧急恢复——回收地板在这里放行，
       // 因为替代方案不是「省点缓存钱」而是「这一轮直接失败」。仍然拦「没变小」的候选（那种提交只动标记）。
-      await compactSession(log, { keepMessages: keep, force: true })
+      const verdict = await compactSession(log, { keepMessages: keep, force: true })
+      // **裁决必须被消费**（自审 S1）：没提交就是「压不动」——继续回 request 只会把同一份超长 prompt
+      // 原样重发（还有可能撞 400），而熔断文案会把它说成「已连续压缩 N 次」（假话：日志里 0 条事件）。
+      // 如实停：`attempts` 记真实成功次数、`ineffective` 标记让文案说清是「回收不足」。
+      if (!verdict.committed) {
+        ctx.compactionStop = { attempts: compacted - 1, ineffective: true }
+        return { next: 'end', reason: 'compaction-ineffective' }
+      }
       // 压缩清场后重置自动记忆去重/预算（镜像 request-step 预算压缩路径的 reset）：溢出请求发送前
       // 已把 autoRecall facts 的 key 记入 injected，若不清，重发时被去重滤掉 → 本轮相关记忆丢失。
       if (ctx.memorySession) {

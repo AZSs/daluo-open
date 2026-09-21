@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { estimateMessagesTokens, estimateTokens, contextThresholdTokens, SESSION_COMPACT_BUDGET, DEFAULT_CONTEXT_WINDOW_TOKENS, sessionCompactBudget, measureContextTokens } from '../../src/session/context-budget.ts'
+import { estimateMessagesTokens, estimateTokens, contextThresholdTokens, SESSION_COMPACT_BUDGET, DEFAULT_CONTEXT_WINDOW_TOKENS, sessionCompactBudget, measureContextTokens, contextAnchorTokens } from '../../src/session/context-budget.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../../src/session/compact-prompt.ts'
 import { compactSession, ruleSummary } from '../../src/session/compaction.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import type { ChatMessage } from '../../src/llm/client.ts'
+import type { SessionEvent } from '../../src/session/event/schema.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -179,5 +180,39 @@ describe('压缩预算：窗口由**客户声明的 provider 值**决定（2026-
   it('★ 保留条数非法 fail loud（不静默取默认）', () => {
     expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_MESSAGES: '2' })).toThrow(/DALUO_SESSION_KEEP_MESSAGES/)
     expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_MESSAGES: 'abc' })).toThrow(/DALUO_SESSION_KEEP_MESSAGES/)
+  })
+})
+
+/**
+ * 实测锚点的**有效期**（G1-26 / 自审修正）：锚点只认「最后一次压缩之后」的 usage。
+ *
+ * 为什么要独立判据：原先这条规则内联在 request-step 的压缩循环里、靠手工作废，
+ * 而「压缩后只压一次」这个现象也能由 reclaim 闸的 break 产生 ⇒ 那条 E2E 判据对它不敏感
+ * （变异复核实测：删掉手工作废那行也不变红）。规则下沉成纯函数后，删掉边界检查它直接红。
+ */
+describe('contextAnchorTokens（锚点有效期）', () => {
+  const 事件 = (seq: number, e: Record<string, unknown>): SessionEvent =>
+    ({ sessionId: 's1', seq, ts: '2026-09-13T00:00:00.000Z', ...e }) as SessionEvent
+  const 带usage = (seq: number, promptTokens: number): SessionEvent =>
+    事件(seq, { type: 'message/assistant', content: [{ type: 'text', text: 'a' }], usage: { promptTokens, completionTokens: 1 } })
+
+  it('没有 usage ⇒ 没锚点；有 ⇒ 取**最后一条**', async () => {
+    expect(contextAnchorTokens([事件(1, { type: 'session/created' })])).toBeUndefined()
+    expect(contextAnchorTokens([事件(1, { type: 'session/created' }), 带usage(2, 100), 带usage(3, 200)])).toBe(200)
+  })
+
+  it('★ 压缩之后没有新 usage ⇒ 锚点作废（老锚点量的是压缩前那份提示）', () => {
+    const seq = [事件(1, { type: 'session/created' }), 带usage(2, 120_000), 事件(3, { type: 'compaction/summary', summary: 's', keepMessages: 1, shadowedToolCallIds: [] })]
+    expect(contextAnchorTokens(seq), '压缩前的 120k 不许再拿来判').toBeUndefined()
+  })
+
+  it('★ 压缩之后又有新 usage ⇒ 用新的那个（不是压缩前那个）', () => {
+    const seq = [
+      事件(1, { type: 'session/created' }),
+      带usage(2, 120_000),
+      事件(3, { type: 'compaction/summary', summary: 's', keepMessages: 1, shadowedToolCallIds: [] }),
+      带usage(4, 9_000),
+    ]
+    expect(contextAnchorTokens(seq)).toBe(9_000)
   })
 })
