@@ -115,6 +115,88 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     await decision.fiber.dispose()
   })
 
+  /**
+   * 来源分级（G1-26）：provider 实测 usage **优先于**字符估算。
+   * 这一对判据证明分级是**接线过的**（不是躺在模块里的死函数）：
+   * 同一个极小会话，估算远远够不着阈值——差别只可能来自 provider 回的 promptTokens。
+   */
+  it('★ provider 实测 promptTokens 超阈值 ⇒ 压缩（估算根本够不着：证明分级真接线了）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const runner = new AgentRunner()
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { content?: string | null }[] }
+      // 历史只有几百字符（估算 < 100 token），但 provider 说这一请求吃了 120k token
+      const isSummary = (body.messages.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: isSummary ? '摘要' : '好' } }],
+        // 摘要那次调用不回 usage（它不参与预算判定）
+        ...(isSummary ? {} : { usage: { prompt_tokens: 120_000, completion_tokens: 3 } }),
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    // 窗口 128k − reserve 20k − buffer 13k = 阈值 95k：实测 120k 超、估算（几百字符）远不超
+    const compact = { contextWindowTokens: 128_000, keepMessages: 1 }
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact })
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().map((e) => e.type), '第一轮不超（锚点还没出现）').not.toContain('compaction/summary')
+
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact })
+    const log2 = await EventLog.restore(logFile)
+    expect(log2.snapshot().map((e) => e.type), '实测 120k > 阈值 95k ⇒ 压缩').toContain('compaction/summary')
+    // **压缩改写历史头 ⇒ 锚点作废**：压缩后必须回落估算，于是这一轮**只压一次**。
+    // 不作废的话那个 120k 的老锚点会让循环压到 breaker 上限（3 次）——本判据就是钉它的。
+    expect(
+      log2.snapshot().filter((e) => e.type === 'compaction/summary'),
+      '同一轮里只压一次（压缩后锚点作废，不能用老锚点接着压）',
+    ).toHaveLength(1)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 同一极小会话但 provider 不回 usage ⇒ 不压缩（对照：差别只来自实测锚点）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const runner = new AgentRunner()
+    const { llm } = recordingLlm() // 不带 usage
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact: { contextWindowTokens: 128_000, keepMessages: 1 } })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact: { contextWindowTokens: 128_000, keepMessages: 1 } })
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().map((e) => e.type)).not.toContain('compaction/summary')
+    await decision.fiber.dispose()
+  })
+
+  it('★ 锚点只对「最后一次压缩之后」的请求有效——压缩过的老 usage 不许再拿来判（否则每轮都压）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const runner = new AgentRunner()
+    let calls = 0
+    const fetchMock = vi.fn(async () => {
+      calls += 1
+      // **只有第 1 次**（第一轮的请求）回 usage：它量的是压缩**之前**那份提示。
+      // 之后（含摘要那次）都不回 —— 于是第 3 轮的「最后一条带 usage 的 assistant」落在压缩之前，
+      // 锚点按规则作废，判定回落估算（历史很小 ⇒ 不该再压）。
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: `回应#${calls}` } }],
+        ...(calls === 1 ? { usage: { prompt_tokens: 120_000, completion_tokens: 3 } } : {}),
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const compact = { contextWindowTokens: 128_000, keepMessages: 1 }
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact }) // 靠第 1 轮的锚点压一次
+    await runner.run({ prompt: '第三问', sessionId: 's1', logFile, llm, decision, compact })
+
+    const log = await EventLog.restore(logFile)
+    expect(
+      log.snapshot().filter((e) => e.type === 'compaction/summary'),
+      '第 3 轮不许再用压缩前的老锚点（否则每轮都压，历史会被压成空）',
+    ).toHaveLength(1)
+    await decision.fiber.dispose()
+  })
+
   it('★ 压缩摘要那一次 LLM 调用也接 signal：中断能打断它（不是「停不下来」）', async () => {
     // 真跑查实过的一类缺陷：中断只贯通了主请求那条路，**收尾/旁路**的 LLM 调用没接 signal。
     // 这条钉住压缩摘要那一处（`enableLlmSummary` 才走 LLM，缺省走规则摘要——所以必须显式开）。

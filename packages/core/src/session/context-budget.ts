@@ -125,6 +125,70 @@ export function contextThresholdTokens(budget: ContextBudget): number {
 }
 
 /**
+ * 上下文账的**来源分级**结果（G1-26 / G§3#19-20，对齐 opencode `session/overflow.ts:9-33`）。
+ *
+ * `tokens` 与既有阈值**同口径**（只判会话历史，不含静态 system 与工具定义）；`source` 说明这个数
+ * 是哪来的——「为什么这轮压了 / 没压」要能回答，而不是只给一个黑箱数字。
+ */
+export interface ContextAccount {
+  tokens: number
+  /** `provider-anchored` = 上半截是 provider 实测、只有锚点之后的增量是估算；`estimate` = 全靠估算。 */
+  source: 'provider-anchored' | 'estimate'
+  /** 锚点明细（`source === 'provider-anchored'` 时给出；口径自审用）。 */
+  anchor?: { promptTokens: number; overheadTokens: number; deltaTokens: number }
+}
+
+/** 历史里**最后一条 assistant** 的下标（= 最近一次请求产出的那条；投影里 assistant 与事件 1:1）。 */
+function lastAssistantIndex(messages: readonly ChatMessage[]): number | undefined {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'assistant') return i
+  }
+  return undefined
+}
+
+/**
+ * 算「会话历史现在有多少 token」——**来源分级**：provider 实测 usage 优先，字符估算兜底。
+ *
+ * **为什么**：字符估算（`chars/4`，或 tokenEstimator 的全局比值）对中文偏低、对宽字符偏高，
+ * 而长会话里**上半截其实早就有实测值了**（上一请求 provider 回的 `promptTokens` 精确覆盖了
+ * 当时发出去的那一整份提示），却每轮都被按估算重算一遍。用实测当**锚点**、只估锚点之后新增的那一小段，
+ * 误差就与「新增量」成正比，而不是与整个历史成正比。
+ *
+ * **锚点为什么成立**：提示是**只追加**构造的（`request-invariant.ts` 逐条比对重建结果），
+ * 故「上一请求的 promptTokens」精确量的是当前投影的一个前缀。**破坏这个前提的事只有一件：压缩**——
+ * 压缩会改写历史头，锚点随之作废（调用方负责只在「锚点晚于最后一次压缩」时传它，见 `request-step.ts`）。
+ *
+ * **为什么要扣 `overheadChars`**：`promptTokens` 含**静态 system 与工具定义**，而阈值只判历史
+ * （既有口径，见 `request-step.ts` 的 `slice(1)`）——扣减量用同一套字符估算，且这两个都是会话内
+ * 基本不动的常数，扣得准。
+ *
+ * **坏锚点宁可不用**：算出来是负数（锚点比开销还小，不可能是真的）或找不到归属的 assistant，
+ * 一律回落纯估算——**宁可晚压一次，也不能因为一个坏账永不压**（那会直接撞窗口 400）。
+ */
+export function measureContextTokens(input: {
+  messages: readonly ChatMessage[]
+  /** provider 实测的**上一请求** prompt token 数（仅在它仍是当前投影前缀时传，见上）。 */
+  lastPromptTokens?: number
+  /** 应从 `promptTokens` 里扣除的开销字符数（静态 system + 工具定义 JSON）。 */
+  overheadChars: number
+  /** 字符→token 的估算函数（`TokenEstimator.estimateChars` 或 `estimateTokens`）。 */
+  estimateChars: (chars: number) => number
+}): ContextAccount {
+  const historyChars = input.messages.slice(1).reduce((sum, m) => sum + chatMessageChars(m), 0)
+  const estimate: ContextAccount = { tokens: input.estimateChars(historyChars), source: 'estimate' }
+  if (input.lastPromptTokens === undefined) return estimate
+  const anchorIndex = lastAssistantIndex(input.messages)
+  if (anchorIndex === undefined) return estimate
+  // 锚点那条 assistant **自己也算增量**：它没被那次请求的 promptTokens 覆盖（那是它的输入）。
+  const deltaChars = input.messages.slice(anchorIndex).reduce((sum, m) => sum + chatMessageChars(m), 0)
+  const overheadTokens = input.estimateChars(input.overheadChars)
+  const deltaTokens = input.estimateChars(deltaChars)
+  const tokens = input.lastPromptTokens - overheadTokens + deltaTokens
+  if (tokens < 0) return estimate
+  return { tokens, source: 'provider-anchored', anchor: { promptTokens: input.lastPromptTokens, overheadTokens, deltaTokens } }
+}
+
+/**
  * 按**会话当前用的那个模型**算这一轮的压缩预算（spec/web-ui.md 决策 64）。
  *
  * 链：**模型级窗口 > 提供方级窗口 > 装配时那份**（`fallback`）。声明缺失/非法一律回落到下一级——

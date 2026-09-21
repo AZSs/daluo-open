@@ -77,6 +77,45 @@ describe('LlmClient.completeStream', () => {
     expect(body.stream).toBe(true)
   })
 
+  /**
+   * 流式 usage（G1-26 / D§2.3）：OpenAI 系只在请求体写了 `stream_options.include_usage` 时才在
+   * 末块回 usage。不写这一个字段 ⇒ 流式路径上 promptTokens **静默缺失** ⇒ token 账、压缩预算与
+   * `tokenEstimator` 自校准全都没有实测源（只剩估算），而流式正是产品的主路径。
+   */
+  it('★ 请求体带 stream_options.include_usage（否则流式 usage 静默缺失）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([contentChunk('x', 'stop')])) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+
+    await client.completeStream([{ role: 'user', content: 'hi' }])
+
+    const init = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit
+    const body = JSON.parse(init.body as string)
+    expect(body.stream_options).toEqual({ include_usage: true })
+  })
+
+  it('★ 端点不认这个字段时可关（装配旋钮，不是猜）——关掉后请求体不带它', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([contentChunk('x', 'stop')])) as unknown as typeof fetch
+    const client = new LlmClient({ ...config, streamIncludeUsage: false }, fetchMock)
+
+    await client.completeStream([{ role: 'user', content: 'hi' }])
+
+    const init = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit
+    const body = JSON.parse(init.body as string)
+    expect(body).not.toHaveProperty('stream_options')
+  })
+
+  it('★ 末块 usage 被解析进结果（流式与非流式同一来源 parseUsage）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([
+      contentChunk('x'),
+      // 末块（OpenAI 系: choices 为空、只带 usage；这里留一个空 delta 也不影响——解析只看 usage）
+      { choices: [{ index: 0, finish_reason: 'stop', delta: {} }], usage: { prompt_tokens: 1234, completion_tokens: 7 } },
+    ])) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+
+    const result = await client.completeStream([{ role: 'user', content: 'hi' }])
+    expect(result.usage).toEqual({ promptTokens: 1234, completionTokens: 7 })
+  })
+
   it('无 onDelta 纯聚合返回', async () => {
     const fetchMock = vi.fn(async () => sseResponse([
       contentChunk('a'),

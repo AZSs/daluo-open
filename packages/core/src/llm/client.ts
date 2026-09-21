@@ -624,6 +624,14 @@ export class LlmClient {
           messages,
           stream: options.stream,
           ...(options.tools && options.tools.length > 0 ? { tools: [...options.tools] } : {}),
+          // 流式 usage（G1-26 / D§2.3）：OpenAI 系只在要了 `stream_options.include_usage` 时才在
+          // 末块回 usage。不写它 ⇒ 流式路径上 promptTokens **静默缺失** ⇒ token 账、压缩预算的实测源
+          // 与 `tokenEstimator` 自校准全都没了（只剩估算），而流式正是产品主路径（非流式反而正常）。
+          // 缺省开：这是协议内的标准字段；**端点不认时可关**（`DALUO_LLM_STREAM_USAGE=0`），
+          // 不给「猜端点脾气」的自动降级——那种魔法会把「端点坏了」与「字段被拒」混成一种表现。
+          ...(options.stream && this.config.streamIncludeUsage !== false
+            ? { stream_options: { include_usage: true } }
+            : {}),
         }),
         signal,
       })

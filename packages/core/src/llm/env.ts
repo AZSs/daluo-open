@@ -37,6 +37,15 @@ const EnvSchema = z.object({
    * 坏格式 fail loud（loadLlmConfig 抛）——能力位是权限级声明，宽容解析会把「写错了」悄悄变成「没声明」。
    */
   DALUO_LLM_VISION_MODELS: z.string().optional(),
+  /**
+   * **流式请求要不要 `stream_options.include_usage`**（缺省要）——`DALUO_LLM_STREAM_USAGE=0` 关。
+   *
+   * 为什么缺省开：OpenAI 系只在要了它时才在流末块回 usage；不写 ⇒ 流式路径上 promptTokens **静默缺失**
+   * ⇒ token 账、压缩预算的实测锚点、`tokenEstimator` 自校准全都没了（而流式是产品主路径）。
+   * 为什么留这个关：有的自建网关对未知字段直接 400——**端点脾气不该由代码猜**（不做「400 就自动不写」
+   * 那种魔法：它会让「字段被拒」与「端点坏了」表现为同一种故障），给一个显式开关。
+   */
+  DALUO_LLM_STREAM_USAGE: z.enum(['0', '1', 'false', 'true', 'off', 'on']).optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -48,6 +57,7 @@ const EnvSchema = z.object({
     contextWindowTokens?: number
     vision?: boolean
     visionByModel?: Record<string, boolean>
+    streamIncludeUsage?: boolean
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -58,6 +68,10 @@ const EnvSchema = z.object({
   if (env.DALUO_LLM_CONTEXT_WINDOW_TOKENS !== undefined) out.contextWindowTokens = env.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (env.DALUO_LLM_VISION !== undefined) out.vision = env.DALUO_LLM_VISION === '1' || env.DALUO_LLM_VISION === 'true' || env.DALUO_LLM_VISION === 'on'
   if (env.DALUO_LLM_VISION_MODELS !== undefined) out.visionByModel = parseVisionModels(env.DALUO_LLM_VISION_MODELS)
+  // 只有显式关才 set 键（缺省「不 set」= 开，既有 toEqual 与 v1 三键不破）
+  if (env.DALUO_LLM_STREAM_USAGE !== undefined) {
+    out.streamIncludeUsage = env.DALUO_LLM_STREAM_USAGE === '1' || env.DALUO_LLM_STREAM_USAGE === 'true' || env.DALUO_LLM_STREAM_USAGE === 'on'
+  }
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())

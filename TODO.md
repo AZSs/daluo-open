@@ -5032,7 +5032,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G1-23 「缓存已冷就别做缓存编辑」的短路顺序** —— 现状：无；来源：G§3#7、1
 - [ ] **G1-24 规则摘要降级质量（LLM 摘要失败时的兜底）** —— 现状：有（浅）整段历史 slice(0,200)；来源：D§12.2、1
 - [ ] **G1-25 压缩后摘要保真核验（源-摘要一致性）** —— 现状：无（D 记为浅点）；来源：D§12.4、0
-- [ ] **G1-26 token 预算来源分级（provider 实测 usage > 估算）+ reserve 模型** —— 现状：有（浅）D§2.3 流式 usage 静默缺失；来源：G#7、G§1.3#5、G§3#19/20；D§2.3、3
+- [x] **G1-26 token 预算来源分级（provider 实测 usage > 估算）+ reserve 模型** —— ✅ **已落（2026-09-21，`<hash-g126>`）**：`measureContextTokens`（实测锚点 + 只估增量；锚点以「最后一次压缩」为界，坏锚点回落估算）+ 流式 `stream_options.include_usage`（缺省开、可关；这是实测源的**因**）+ reserve 模型复核已具备（20k/13k，可配）。判据 +14、变异 4（退出码均 1）。见 `spec/compaction.md` 与 `spec/streaming.md` 的演进节、本文件末「G1-26 落地」；来源：G#7、G§1.3#5、G§3#19/20；D§2.3、3
 - [ ] **G1-27 tokenizer 或按 provider 声明 charsPerToken** —— 现状：无（字符数 /4 近似，中文低估）；来源：D§2.4、D§12.1；G#7；F§2B7、4
 - [ ] **G1-28 模型目录元数据（models.dev）带入上下文窗/成本/能力** —— 现状：无（靠环境变量手配）；来源：G#8、1
 - [ ] **G1-29 确定性上下文分片 + 只重渲染变化项（world_state render_diff）** —— 现状：无；来源：G#4、1
@@ -6182,6 +6182,7 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 
 ## 自审追加差距（2026-09-21）——审计出、但不在 G1–G10 那 485 条里
 
+
 - [ ] **管道遮失败（末段成功 ≠ 整条管道成功）**：`npx vitest run | tail -5` 失败也返回 0，
   完成门会把它当**验证通过**（真跑：无 `pipefail` 时 `grep zzz f | head` → `$?=0`）。
   两条可能的路：①bash 默认带 `set -o pipefail`（会改**所有**命令的退出码语义，要先评估误伤）；
@@ -6190,3 +6191,44 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 - [ ] **被中断命令的 `grep` 在「撕裂 turn 合成」里记为失败**：`session/recovery.ts` 用 `{error:…}`
   合成被中断的 turn（方向安全：宁可真失败）。若将来给命令结果引入第三态（`unknown`），这里要跟上——
   与否定退出码是同一类「非二值」问题。
+
+## G1-26 落地：token 预算的来源分级（2026-09-21，`<hash-g126>`）
+
+**做了什么**：①`measureContextTokens()`（`session/context-budget.ts`，纯函数）——
+`provider-anchored`（日志里最后一条带 usage 的 assistant 且**在最后一次压缩之后** ⇒
+`promptTokens − 静态 system/工具定义开销 + 锚点之后的增量估算`）优先，否则 `estimate`（与改前逐字同口径）；
+②流式请求带 `stream_options: { include_usage: true }`（缺省开，`DALUO_LLM_STREAM_USAGE=0` 可关）；
+③`request-step` 接线，压缩后锚点作废（本轮回落估算）。
+
+**为什么**：判据只看字符估算，**已经拿到的实测值不再被使用**——长会话里上半截早就是实测的，
+却每轮按估算重算（中文按 4 字符/token 是**低估**，「daluo 现状」自认）⇒ 压缩触发偏晚撞 400 靠恢复兜底。
+参考 opencode `session/overflow.ts:9-33`：只信 provider 回的 tokens。
+
+**为什么不直接改成「整份提示 vs 窗口」**：那会改掉调好的阈值口径（把 system+工具定义也算进去 ⇒ 提前压缩）。
+本笔**保持既有口径**（只判历史），代价是要从 `promptTokens` 里扣掉 system+工具定义——这两个都是会话内
+基本不动的常数、且用同一套字符估算，扣得准；收益仍是「误差只与增量成正比，不再与整个历史成正比」。
+
+**reserve 模型（本项后半）**：复核后**已具备**（`reserveOutputTokens` 20k + `bufferTokens` 13k，
+`contextThresholdTokens` 单一来源，且可配）——本笔不动它，只把「来源」这一半补上。
+
+**已知边界（如实记）**：
+1. 锚点依赖「提示只追加」这条不变式（`request-invariant.ts`）；一旦有别的路径重排历史（压缩是唯一的已知路径，
+   已按「最后一次压缩」作界），锚点自动失效回落估算——**保守方向**；
+2. 增量段仍是估算（`chars/4` 或 tokenEstimator 比值），误差与增量成正比（这正是分级的目的，但不等于精确）；
+3. 阈值仍不含 system/工具定义（口径未改，见上）。
+
+**判据（+14）**：`measureContextTokens` 5（无锚点 / ★有锚点 / 坏锚点回落 / 无归属回落 / 锚点即末条）；
+`continue.test.ts` 3（★实测超阈值 ⇒ 压缩且**同一轮只压一次**（锚点作废）/ 不回 usage ⇒ 不压缩（对照）/
+★压缩前的老锚点不许再用）；`streaming.test.ts` 3（★请求体带 `stream_options.include_usage` / 可关 /
+末块 usage 被解析进结果）；`env.test.ts` 3（缺省无键 / 显式关 / 乱值 fail loud）。
+
+**变异（退出码均 1）**：
+- **M-I** 永远不用锚点（退回纯估算）⇒ 3 红（2 单元 + 1 接线）；
+- **M-J** 不写 `stream_options` ⇒ 1 红；
+- **M-K** 压缩后不作废锚点 ⇒ 1 红（同一轮压到 breaker 上限，台账断言 1 次）；
+- **M-L** 不校验「锚点在最后一次压缩之后」⇒ 1 红。
+
+每处变异后 `cp /tmp/bak-*.ts` 回写并 `diff -q` 证明字节一致。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3040 passed / 7 skipped**（较本笔前 +14）。
+

@@ -82,3 +82,19 @@ describe('DALUO_LLM_CONTEXT_WINDOW_TOKENS（模型上下文窗口，客户在配
   })
 })
 
+
+describe('DALUO_LLM_STREAM_USAGE（流式 usage 开关，G1-26）', () => {
+  const base = { DALUO_LLM_BASE_URL: 'https://x/v1', DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm' }
+  it('未设置 → 配置里没有该键（缺省=开，由客户端按 `!== false` 判定；v1 三键契约不破）', () => {
+    expect('streamIncludeUsage' in loadLlmConfig(base)).toBe(false)
+  })
+  it('显式关（0/false/off）→ streamIncludeUsage: false', () => {
+    for (const v of ['0', 'false', 'off']) {
+      expect(loadLlmConfig({ ...base, DALUO_LLM_STREAM_USAGE: v }).streamIncludeUsage, v).toBe(false)
+    }
+  })
+  it('显式开（1/true/on）→ true；乱值 fail loud', () => {
+    expect(loadLlmConfig({ ...base, DALUO_LLM_STREAM_USAGE: '1' }).streamIncludeUsage).toBe(true)
+    expect(() => loadLlmConfig({ ...base, DALUO_LLM_STREAM_USAGE: 'yes' })).toThrow()
+  })
+})
