@@ -15,7 +15,7 @@
 ## 领域语言
 
 - **结果预算（result budget）**：对单个工具产物序列化的**字符**限额；超限不再让模型看到全文（全文移出上下文，经文件可续读）。单位用字符（对齐 claudecode，不用 token——daluo 无 tokenizer，字符即序列化长度）。
-- **持久化 stub（persisted-output stub）**：超限结果正文替换成的有界内容：声明输出过大 + 完整内容已存到的**绝对路径** + 前 N 字符预览。模型据此用 read_file 续读完整输出。
+- **持久化 stub（persisted-output stub）**：超限结果正文替换成的有界内容：声明输出过大 + 完整内容已存到的**绝对路径** + **头尾预览**（中段省略，见 §4）。模型据此用 read_file 续读完整输出。
 - **内联省略（inline elide）**：产物根不可用 / 落盘失败时退化的截断：保留头 + 有界尾注（无文件引用）。
 - **工具结果根（tool-results root）**：溢出文件落盘目录（agent 自己的 read_file 能读到的位置）。经 ctx 装配（RunInput→StepContext，与 readSet 同 seam）。
 
@@ -55,22 +55,31 @@ export const RESULT_ELIDE_TAIL_CHARS = 300              // 内联省略尾注长
 对 `tool.run` 成功产物 `output`：
 - **measure**（预算尺寸）= `JSON.stringify(output).length`（string/object 一律序列化长度）——to-llm 对 `output` 一律 `JSON.stringify`（`tool role` 内容），**模型实际可见长度即此**；string 因引号/换行转义会比 raw 略大，预算按可见长度计（I2 对齐，不多算也不少放）。
 - **persist text**（落盘内容）：string → 原文（read 友好）；object/其它 → **pretty `JSON.stringify(output, null, 2)`**（多行 → read_file 的 offset/limit 行切片可续读，防 >256KB 单行 JSON 读不出的 D3）。
-- 限额判定用 measure 值；A/B 超限落盘 persist text；stub 预览取 persist text 前 `PREVIEW_CHARS`（多行时按新行边界切）。
+- 限额判定用 measure 值；A/B 超限落盘 persist text；stub 预览 = persist text 的**中段截断**（head+tail，`truncateMiddle`，多行时两侧都按新行边界切）。
 
 ### 4. 持久化 stub 模板
 
 ```text
 <persisted-output>
-Output too large (X KB). Full output saved to: {绝对路径}
+Output too large (X KB, M lines). Full output saved to: {绝对路径}
 
-Preview (first 2.0 KB):
-{前 PREVIEW_CHARS 字符}
+Preview (head+tail of 2.0 KB chars; the middle is omitted):
+{头 PREVIEW_CHARS/2 字符}
+…[省略 N 字符]…
+{尾 PREVIEW_CHARS/2 字符}
 ...
 </persisted-output>
 ```
 
 - 路径 = `join(toolResultsRoot, <sessionId>, '<toolCallId>.txt')`（toolCallId 在 session 内唯一，稳定可重放；session 命名空间防跨会话撞名）。
-- 预览尽量不跨行切坏（对齐上游 generatePreview 新行边界）——实现：取前 `PREVIEW_CHARS`，若尾部未到换行则回退到最近 `\n` 截断。
+- **预览 = 中段截断（head+tail）**，本仓 2026-09-21 改（参考 codex `utils/string/src/truncate.rs` 的
+  `truncate_middle_chars` 与 `utils/output-truncation/src/lib.rs` 的 `formatted_truncate_text`）：
+  **为什么必须留尾**——工具的**结论与报错几乎总在输出末尾**（stack trace 末行、`FAIL`/`error:` 汇总行、
+  测试的 `N passed / M failed`、`nothing to commit`），只留头等于把最有用的部分丢掉（本仓此前正是只留头）。
+  预算 **50/50 对分**（同 codex `split_budget`），两侧**尽量切在换行边界**（本仓既有取舍，codex 不做这件事）；
+  中段插**省略标记并报出实际省略量**（对齐 `format_truncation_marker`）。
+- **自证规模**：stub 头部报**尺寸 + 总行数**（对齐 codex 的 `original token count / Total output lines`，本仓
+  无 tokenizer 故按字符）——模型据此决定「值不值得 read_file 补全」，而不是看到一个模糊的「太大了」。
 - stub 确定性：同一 full + path → 同 stub（测试断言）。
 
 ### 5. 内联省略（无产物根/写失败 fallback）
@@ -78,9 +87,16 @@ Preview (first 2.0 KB):
 无 `ctx.toolResultsDir`、产物根 mkdir 失败或写失败 → 不产生文件引用，正文 = 有界内联截断（仍把「大头」移出上下文，语义向上游 bash 内联 30k 看齐）：
 
 ```text
-{前 limit 字符}
-…[输出过大：共 {N} 字符，仅保留前 {limit}。完整输出未落盘——请改用更窄的命令/offset/limit 分批获取。]
+{头 limit/2 字符}
+…[省略 N 字符]…
+{尾 limit/2 字符}
+…[输出过大：原文共 {N} 字符 / {M} 行，中段省略 {K} 字符（首尾已保留）。完整输出未落盘——请改用更窄命令 / offset+limit 分段获取；不要从这段部分输出推断整体结论。]
 ```
+
+- **尾注是自证**：原文规模 / 行数 / 省略量 / 下一步怎么做，四件都报（对齐 codex 自证头，改成本仓尾注形态、
+  token 口径换字符）；末句**反推断警示**取自 Tianshu `tool-result-truncate.ts`——部分输出最危险的用法
+  就是被当成全局事实。**没超限就别贴这条尾注**（`inlineElide` 对未超限输入原样返回，贴假尾注会让模型
+  以为有东西被丢了）。
 
 - limit = 生效限额。内容有界、确定性。错误结果（`{error}` message）同样走 A 级预算（bash error detail 大也截）。
 - **写失败/内联项标为不可再压（rawLen=null）**：绝不把全量原文静默留在上下文（D1），也不把已截断文本当 full 再落盘（I3）。

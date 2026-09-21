@@ -321,7 +321,7 @@
 
 ### codex：中段截断、Starlark 命令策略、shell 快照、审批缓存规范化（2026-09-21）
 
-- [ ] **中段截断（head+tail）+ 截断自证（原始 token 数 / 总行数）**
+- [x] **中段截断（head+tail）+ 截断自证（原始 token 数 / 总行数）** —— **已落（2026-09-21，`<hash>`）**：`truncateMiddle` 50/50 对分 + 两侧新行边界 + 中段省略量；stub 头部补总行数；`inlineElide` 自证四件 + 反推断警示。判据 +7、变异 3（退出码均 1）。见 `spec/result-budget.md` §4/§5
   - **学什么**：保留头与尾、丢中间并记账 `omitted_bytes`；截断后的内容自带证据头
     `Warning: truncated output (original token count: N) / Total output lines: M`；
     缓冲容量对半分给头尾，尾部用 `VecDeque` 保证丢最老的。
@@ -692,7 +692,7 @@
 | P0-1 | **显式缓存标记 + 缓存编辑式删除旧 tool_result** | 长会话成本的第一杠杆：压缩不再等于缓存全废；daluo 现在 `cache_control` **0 命中**（本机 `rg -c` 无输出） | claudecode（+opencode 断点位置、wave-agent cacheable 分块） | `claudecode/src/services/api/claude.ts:3063-3100`、`services/compact/microCompact.ts:305,255-285`；`opencode/packages/llm/src/cache-policy.ts:13-40` | 请求体只在既定位置有一个断点；微压缩后本地消息逐字节不变；断点数量改 2 时有一条测试解释并红 |
 | P0-2 | **压缩后「谁重新注入 / 谁不重新注入」显式清单与上限** | 用户感知最强的「上下文莫名丢了」；也是本仓自认代价①的正解 | claudecode | `services/compact/postCompactCleanup.ts:35-77`（含 `:70-74` 不重注理由） | 压缩前后逐项断言在/不在，每项一测；「故意不重注」项带理由且有测试钉住 |
 | P0-3 | **空工具结果注入占位符** ✅ **已落（2026-09-21）** | 有真实事故（空 tool_result 落 prompt 尾部 → 某些模型整回合零输出）；修复成本几十行 | claudecode | `utils/toolResultStorage.ts:266-284`（inc-4586） | 判据 17 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）——`spec/tool-loop.md` Further Notes 演进 2 |
-| P0-4 | **中段截断（head+tail）+ 截断自证** | 日志类输出尾部才是关键；模型必须知道自己丢了什么（当前只有头截断 + 预览，`spec/result-budget.md:18`） | codex | `utils/output-truncation/src/lib.rs:14-24`；`core/src/unified_exec/head_tail_buffer.rs:3-45` | 尾部报错必须在返回内容里；截断头含原始规模；省略字节数准确 |
+| P0-4 | **中段截断（head+tail）+ 截断自证** ✅ **已落（2026-09-21，`<hash>`）** | 日志类输出尾部才是关键；模型必须知道自己丢了什么（当前只有头截断 + 预览，`spec/result-budget.md:18`） | codex | `utils/output-truncation/src/lib.rs:14-24`；`core/src/unified_exec/head_tail_buffer.rs:3-45` | 尾部报错必须在返回内容里；截断头含原始规模；省略字节数准确 |
 | P0-5 | **撕裂 turn 的 synthetic closer + 中断语义显式化** | 崩溃/中断后续跑的前提是错的；daluo 现在只有字节级 torn-tail 与「拒收孤儿」 | sirius-base（+codex 的中断注入） | `packages/sdk/src/event/interrupted-turn.ts:20`；`codex/codex-rs/core/src/context/turn_aborted.rs:10-11` | 三类撕裂样本各修一次且幂等；修复后续跑时请求可从日志独立重建 |
 | P0-6 | **事件格式代际 + 未知类型方向感知拒绝（`ignorable` 信封）** | 「日志比代码新」这一维现在完全没有处理，是会**静默丢数据**的方向 | dsh | `session-persistence/src/storage-contract.ts:75`；`session-persistence-jsonl/src/generation.ts:2` | 未知类型无标明 → 读日志抛具名错误；标 `ignorable` → 打开成功且不进 fold；代际迁移幂等 |
 | P0-7 | **记忆失效写入口（forget / invalidate 工具）** ✅ **已落（2026-09-21，`a763d62`）** | 直接修一处 **spec 声称已实现、实现没有** 的脱节（`spec/a4-memory.md:107,114,134` vs D§7.1）；现状语义是「永远无法失效」 | 天枢语义（J `P0-16`）+ dsh `unified-memory` 的 supersede/invalidate | `packages/core/src/memory/memory.ts:28,74-80`（已有 fold 判据，缺写入口）；上游 `E§1.2(unified-memory.ts supersede/invalidate)` | ✅ 判据 +13 条 + 变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）——`spec/a4-memory.md` 演进 Phase 1.5 |

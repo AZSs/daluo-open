@@ -4794,7 +4794,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— 「卡住」现在不可判定、不可恢复、不可解释（E§2#4、E§3#3/4/5/15：`worker-liveness.ts:39-70`、`turn-heartbeat.ts:1-40`、`timeout-ladder.ts:25`、`watchdog-recovery-policy.ts:63`）
 - [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— daluo 唯一硬闸 completion-guard 是「命令文本正则 + exit 0」，可被不覆盖改动的命令绕过（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
-- [ ] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— 日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
+- [x] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— **已落（2026-09-21，`<hash>`）**：`truncateMiddle`（50/50 对分 + 新行边界 + 中段省略量，对齐 codex `truncate_middle_chars`）；stub 头部加**总行数**；`inlineElide` 自证四件 + 反推断警示；判据 +7 条、变异 3 条（M-A 3 红 / M-B 1 红 / M-C 1 红，退出码均 1）。详见本文件末「P0 第三笔」节。日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
 - [x] **P0-07 空工具结果注入占位符** —— 已记录的真实事故：空 tool_result 落在 prompt 尾部会让某些模型匹配回合边界、整回合零输出（G#11、G§3#21：`utils/toolResultStorage.ts:266-284`（inc-4586））。**已落（2026-09-21，`54a1725`）**：写入边界 `budgetTurn` 归一化 + 投影边界 `to-llm` 守卫；判据 20 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）。详见本文件末「P0 首笔」节
 - [ ] **P0-08 压缩连续失败熔断** —— 在不可恢复的超限上反复烧钱；量化依据：1,279 会话连续失败 50+，最多 3,272 次，约 250K 无效 API 调用/天（G#4、G§3#2：`compact/autoCompact.ts:66-70`；F§2B9、F§3#15：`compaction-breaker.ts:33`；H#22） ⚠️**已复核剔除（见上）**
 - [ ] **P0-09 缓存经济学闭环（延迟压缩决策 + 自适应阈值 + reclaim 闸 + 账单口径命中率 + 离线回归审计）** —— daluo 的 compaction 缺「省钱—不丢信息—不误判」闭环，且没有可观测的账单口径（E§2#1、E§1.2：`cache/advisor.ts:43`、`adaptive-threshold.ts:60`、`cache/billed-hit-rate.ts:29`、`cache-log-summary.ts:166`、`compact/reclaim-estimate.ts:110`）
@@ -5070,7 +5070,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G2-11 edit 引号规范化匹配并反向应用到 new_string（保排版风格）** —— 现状：无；来源：G§3#6、1
 - [ ] **G2-12 edit 唯一性约束 + `allow_multiple` + `instruction` 语义描述** —— 现状：不确定；来源：C§5.2、C§11.2、2
 - [ ] **G2-13 结构化补丁工具 `apply_patch`（含 `@@` 上下文定位、EOF 优先）** —— 现状：无；来源：G#9、G§1.2#1、2 ⚠️**已复核剔除**
-- [ ] **G2-14 中段截断（head+tail 保留）+ 截断自证（原始 token 数/总行数）** —— 现状：有（浅）D§1 头截断 + 落盘 + 预览；来源：G#10、G§3#11/12、G§1.2#3、2
+- [x] **G2-14 中段截断（head+tail 保留）+ 截断自证（原始 token 数/总行数）**（2026-09-21 已落，见 P0-06） —— 现状：有（浅）D§1 头截断 + 落盘 + 预览；来源：G#10、G§3#11/12、G§1.2#3、2
 - [ ] **G2-15 截断附「结论禁区」警告（禁止从残缺输出推断架构）** —— 现状：无；来源：E§3#10、1
 - [ ] **G2-16 两级预算（单结果 + 单消息聚合 200k）+ 按最大块优先替换** —— 现状：有（浅）D tool-result-budget 单结果 + 每批；来源：G#11、G§3#23、1
 - [ ] **G2-17 空工具结果注入占位符（防 prompt 尾部空块触发停序列/整回合零输出）** —— 现状：无；来源：G#11、G§3#21、1
@@ -5698,3 +5698,37 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 
 **未做（如实记）**：`validTo`（时间窗口封口）仍无写入口——本笔只补了「主动失效」与「取代」；
 它的触发场景目前无真实诉求，留 Phase 5 与 RetainPolicy 一起看。
+
+## P0 第三笔：中段截断（head+tail）+ 截断自证（2026-09-21，P0-4 / J `P0-06` / `G2-14`）（本笔）
+
+**做了什么**：把结果截断从**只留头**改成**中段截断（头 + 省略标记 + 尾）**，并让截断自带证据——
+`truncateMiddle`（新）、`previewOf` 改为它的别名、`inlineElide` 换自证尾注、stub 头部补总行数。
+
+**为什么这不是「换个切法」**：工具的**结论与报错几乎总在输出末尾**——stack trace 末行、
+`FAIL`/`error:` 汇总行、测试的 `N passed / M failed`、`nothing to commit`。本仓此前只留头，
+等于**把最有用的部分丢掉**；更糟的是模型**不知道自己丢了什么**（看到一段干净的开头，很容易当成全部）。
+
+**参考实现（按用户口径实读，不凭印象）**：codex `utils/string/src/truncate.rs` 的 `truncate_middle_chars`
+——`split_budget` 50/50 对分、`format_truncation_marker` 在丢掉的位置插 `…N chars truncated…`、
+`assemble_truncated_output` 拼 `prefix + marker + suffix`；以及 `utils/output-truncation/src/lib.rs` 的
+`formatted_truncate_text`——自证头 `Warning: truncated output (original token count: N)` +
+`Total output lines: M`。`head_tail_buffer.rs` 证明尾部用 `VecDeque` 丢最老的（本仓是纯函数一次性切，不需要）。
+
+**两处与上游的差异（记档，防被当成漏做）**：
+- **新行边界**：两侧都尽量切在换行边界（本仓既有取舍，codex 不做）——切半个长行在终端里更难读。
+- **token 口径换字符**：本仓无 tokenizer，自证报**字符数 + 行数**（与预算口径一致，不引入「估算 token」）。
+
+**顺带补的两件**：
+- `inlineElide` 对**未超限输入原样返回**（此前无条件贴「输出过大」尾注——贴着假尾注会让模型以为丢了东西）。
+- `inlineElide` 尾注加**反推断警示**「不要从这段部分输出推断整体结论」（取自 Tianshu
+  `tool-result-truncate.ts` 的既有做法——部分输出最危险的用法就是被当成全局事实）。
+
+**判据（+7 条）+ 变异（「规则必红过」）**：
+- ★「尾部内容必须留在结果里」（把切法改回只留头即红）/ 省略量按**实际保留长度**算（与正文自洽）/
+  两侧切在新行边界 / 短于限额原样返回 / 自证四件 + 反推断 / 确定性 / stub 含行数。
+- **M-A**（还原改前的「只留头」）⇒ **3 红**，退出码 **1**；**M-B**（去掉自证尾注）⇒ **1 红**，退出码 **1**；
+  **M-C**（去掉「没超限就别贴尾注」的前置返回）⇒ **1 红**，退出码 **1**；还原后逐字节一致、32 全绿。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2921 passed / 7 skipped**，较本笔前 +7）。spec 同步 `spec/result-budget.md` §4/§5（stub 模板 + 内联省略
+两处形态与理由）。**实现笔 `<hash>`**（本仓既有做法：hash 由紧随的回填笔写入）。

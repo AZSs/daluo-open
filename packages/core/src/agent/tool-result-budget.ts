@@ -80,13 +80,57 @@ export function resultPersistText(output: unknown): string {
   return JSON.stringify(output, null, 2)
 }
 
-/** 预览尽量按新行边界切（对齐上游 generatePreview）。 */
-export function previewOf(full: string, max = PREVIEW_CHARS): string {
-  const head = full.slice(0, max)
-  if (full.length <= max) return full
+/** 行数（**截断自证**用）：空串 0 行；否则按 `\n` 数（末尾无换行不自增一行，报的是实际行数）。 */
+function lineCountOf(text: string): number {
+  return text === '' ? 0 : text.split('\n').length
+}
+
+/** 中段省略标记（对齐 codex `format_truncation_marker`：在**丢掉的位置**如实报出丢了多少）。 */
+function middleOmitted(omitted: number): string {
+  return `\n…[省略 ${omitted} 字符]…\n`
+}
+
+/** 头：切在最近换行**前**（没有可切的行就整头）——不留半行长行。 */
+function cutHeadAtNewline(head: string): string {
   const nl = head.lastIndexOf('\n')
-  // 头 max 字符内有换行 → 切到最近换行前；否则整头（宁可稍超预览也不切半个长行）
   return nl > 0 ? head.slice(0, nl) : head
+}
+
+/** 尾：从最近换行**后**起（没有可切的行就整尾）——不从半行中间开始。 */
+function cutTailAtNewline(tail: string): string {
+  const nl = tail.indexOf('\n')
+  return nl >= 0 && nl + 1 < tail.length ? tail.slice(nl + 1) : tail
+}
+
+/**
+ * **中段截断**（head + 省略标记 + tail）：保留首尾、丢掉中段，并在丢掉的位置报出省略量。
+ *
+ * **为什么必须留尾**（对齐 codex `utils/string/src/truncate.rs` 的 `truncate_middle_chars` 与
+ * `core/src/unified_exec/head_tail_buffer.rs` 的 `HeadTailBuffer`）：工具的**结论与报错几乎总在输出
+ * 末尾**——stack trace 的最后一行、`FAIL`/`error:` 汇总行、测试的 `N passed / M failed`、
+ * `nothing to commit`。只留头等于**把最有用的部分丢掉**（本仓此前正是只留头）。
+ *
+ * 预算 **50/50 对分**（同 codex `split_budget`：左取 `limit/2`、右取余数）；两侧都**尽量切在换行边界**
+ * （本仓既有取舍，codex 不做这件事——切半个长行在终端里更难读）。
+ * **省略量按实际保留长度算**（不是按预算算），故报出的数字与正文自洽。
+ */
+export function truncateMiddle(text: string, limit: number): string {
+  return truncateMiddleParts(text, limit).body
+}
+
+/** `truncateMiddle` 的可复用形态：正文与**实际**省略量（内联省略的自证尾注要用这个数）。 */
+function truncateMiddleParts(text: string, limit: number): { body: string; omitted: number } {
+  if (text.length <= limit) return { body: text, omitted: 0 }
+  const headBudget = Math.floor(limit / 2)
+  const head = cutHeadAtNewline(text.slice(0, headBudget))
+  const tail = cutTailAtNewline(text.slice(text.length - (limit - headBudget)))
+  const omitted = text.length - head.length - tail.length
+  return { body: `${head}${middleOmitted(omitted)}${tail}`, omitted }
+}
+
+/** 预览 = 中段截断（head+tail），不长于 `max`（省略标记另计）。名字沿用，语义见 `truncateMiddle`。 */
+export function previewOf(full: string, max = PREVIEW_CHARS): string {
+  return truncateMiddle(full, max)
 }
 
 /** persisted-output stub（确定性：full+path → 同 stub）。模型据此 read_file 续读完整。 */
@@ -95,15 +139,33 @@ export function buildPersistedStub(full: string, path: string): string {
   const size = kb >= 1000 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`
   return (
     `<persisted-output>\n` +
-    `Output too large (${size}). Full output saved to: ${path}\n\n` +
-    `Preview (first ${PREVIEW_CHARS} chars):\n${previewOf(full)}\n` +
+    // 规模与行数**都报**（对齐 codex `formatted_truncate_text` 的
+    // `Warning: truncated output (original token count: N) / Total output lines: M`）：
+    // 模型据此决定「值不值得去 read_file 补全」，而不是看到一个模糊的「太大了」。
+    `Output too large (${size}, ${lineCountOf(full)} lines). Full output saved to: ${path}\n\n` +
+    `Preview (head+tail of ${PREVIEW_CHARS} chars; the middle is omitted):\n${previewOf(full)}\n` +
     `...\n</persisted-output>`
   )
 }
 
-/** 内联省略（产物根不可用/落盘失败 fallback）：有界截断 + 尾注，无文件引用。 */
+/**
+ * 内联省略（产物根不可用/落盘失败 fallback）：中段截断 + **自证尾注**，无文件引用。
+ *
+ * 尾注四件（对齐 codex `formatted_truncate_text` 的自证头，改成本仓的尾注形态、并把 token 口径换成
+ * **字符**——本仓无 tokenizer）：原文规模 / 行数 / 省略量 / 下一步怎么做。
+ * 再加一句**不要从部分输出推断结论**（这条取自 Tianshu `tool-result-truncate.ts` 的既有做法——
+ * 部分输出最危险的用法就是被当成全局事实）。
+ */
 export function inlineElide(text: string, limit: number): string {
-  return `${text.slice(0, limit)}\n…[输出过大：共 ${text.length} 字符，仅保留前 ${limit}。完整输出未落盘——请改用更窄命令 / offset+limit 分段获取。]`
+  // 没超限就**别贴「输出过大」的尾注**（调用方按预算判定调用，这里兜一个总函数形态：
+  // 贴着假尾注会让模型以为有东西被丢了）。
+  if (text.length <= limit) return text
+  const { body, omitted } = truncateMiddleParts(text, limit)
+  return (
+    `${body}\n` +
+    `…[输出过大：原文共 ${text.length} 字符 / ${lineCountOf(text)} 行，中段省略 ${omitted} 字符（首尾已保留）。` +
+    `完整输出未落盘——请改用更窄命令 / offset+limit 分段获取；不要从这段部分输出推断整体结论。]`
+  )
 }
 
 /** 预算承载：output=最终内容；rawLen=仍驻留全量长度（null/缺省 = stub/内联/Infinity 已自限，不计批聚合）。 */
