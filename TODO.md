@@ -6199,6 +6199,24 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
   `committed`，没有事件、没有 hint——用户看得出「压了」，看不出「被拦下了、历史是原样的」，而这两种状态对
   下一轮失败原因的判断完全不同（S1 那类「报了 3 次其实 0 次」正是由此而来）。治法：拒绝时落一条 ignorable
   遥测事件（或回调），并让 `describeCompactionStop` 能区分「压过 N 次」与「N 次都压不动」（后者已做）。
+- [ ] **断裂归因的位置：算在 `before/request` 之前 ⇒ 可能记的不是真发出去的那一份**（G1-04 自审 M1）：
+  该决策点是 waterfall，插件可改 `messages`/`model`（本仓测试就演示过），而 `model` 还会在 transport 层
+  因 429/529 逐模型 fallback 重发 ⇒ 真发出去的模型与 `llm.model` 不同（「模型断裂」漏报）。
+  治法：拿到 `dispatched` 之后再算指纹（入参换 `request.messages`/`request.model`——仍是只读、不影响成本）。
+- [ ] **断裂事件先于 LLM 调用落盘**（G1-04 自审 M4）：插件在 `before/request` 抛、或这一轮转 overflow 重试、
+  或中途 abort 时，请求根本没发出，日志里却已有一条断裂（且这轮指纹还被写进基线）。治法：append 挪到
+  LLM 调用返回之后（指纹仍在调用前算），或事件上标一个「未发出」。
+- [ ] **无基线的轮次不留痕**（G1-04 自审 M5）：重启进程 / 基线被淘汰 / 本进程首次请求某会话——一律不写东西
+  ⇒ `daluo usage` 上「这条会话没断过」与「这条会话根本没归因」长得一样；且 `MAX_TRACKED_SESSIONS = 10`
+  会被子代理/验证者/席位各占一格，主会话在 fan-out 后很可能被挤掉。治法：给「建基线」留痕（如
+  `baseline: 'created'`），或把主会话 pin 住，至少在 usage 上能说「哪些轮次未归因」。
+- [ ] **`ignorable` 事件的跳过回调全仓零接线**（G1-04 自审 L5）：`prompt/cache-break` 是第一个 ignorable
+  生产者，而各 restore 点（usage / server / ls）都只传 `onTruncated` ⇒ 降级读日志时「断裂归因整条消失且
+  无声」，与 `jsonl.ts` 的「不给回调就等于静默丢，本仓不允许」冲突。治法：接上回调并把
+  「跳过了 N 条本版本不认识的事件」如实报出来（顺带修 `server.ts` 那条「下标即 seq-1」的密度假设）。
+- [ ] **`appendOnly` 是死字段**（G1-04 自审 L2）：生产代码零消费，只有测试断言它——用起来或删掉。
+- [ ] **`findings` 未约束非空**（G1-04 自审 L4）：schema 注释写「空数组不该出现」但没有 `.min(1)`
+  ⇒ 手写/损坏事件会渲染成「#N （复盘…）」的空断裂。
 
 ## G1-26 落地：token 预算的来源分级（2026-09-21，`513ffe7`）
 
@@ -6387,3 +6405,38 @@ system·tools·model·history-rewritten 各字段断裂逐条点名 / 工具增�
 **M-AA** 压不动也报「已连续压缩 3 次」 ⇒ 1 红；**M-L′** 锚点不看压缩边界 ⇒ 2 红（含与闸无关的单测）。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3084 passed / 7 skipped**（较本轮前 +8）。
+
+## G1-04 自审修正（2026-09-21，`<hash-g104fix>`）
+
+独立自审（只读对照设计）结论：**S1 严重** + 6 中 + 7 轻；「热路径成本值不值」经实测**值**（30 工具 ≈ 0.19 ms）。
+
+- **S1（严重）`history-rewritten` 只判「条数减少」⇒ 连续压缩时归因静默消失**：投影恒收敛到
+  `keepMessages+1` 条，相邻两次请求各自都压缩时**条数相同**却整条换掉（头从 `[前文摘要] S1` 变 `S2`）
+  ⇒ 旧规则给 `findings: []`、一个字都不写。**修**：指纹加 `historyHash`（整体）+ `headHash`（第一条），
+  规则改成「条数减少 **或** 头变了 **或** 条数相同而整体指纹变了」。
+- **M2 工具面「整体指纹变了却零 finding」**（①顺序对调 ②未具名条目被跳过）**修**：逐工具指纹改**三段**
+  `name/entry:description:parameters`；未具名条目塞整条进第一半 + 合成键 `#<i>`；`toolsHash` 由**有序**的
+  「名字=逐工具指纹」派生；顺序对调单独点名「工具顺序变了」。
+- **M3「点名了但答不出变成什么」**：detail 现在说得出**哪一半**变了（`read_file（description 变了）`）；
+  真工具形状下 description 也嵌在 parameters 里 ⇒ 如实说「description 与 parameters 变了」；
+  spec 的复盘指引改成**按字段分流**（工具断裂看 detail——逐工具原文不在日志里）。
+- **M6 读侧文案/封顶**：`describeCacheBreak` **留住数字**（`历史被重写（40 → 3 条）`、`模型变了（a → b）`）
+  并修掉「静态 system变了」缺空格与「工具清单」裸词；新增 `CacheDiagnostics.breaksTotal` +
+  `formatCacheBreaks` 报总数（`最近 3/5 条`）——不报总数会被读成「只断过这几条」。
+- **L1 轨迹面没表态**：`prompt/cache-break` 落进 `META_KINDS`（`event`）并给一句人话 label
+  （此前是裸格 `label='prompt/cache-break'`，内部类型名直接印给用户）。
+- **L6 已知断裂来源写进 spec**：计划模式 kick 轮**必然**产生 2 条 `tools` 断裂（设计使然，别当异常查）。
+- **未治（如实记，已进追加差距节）**：M1 指纹算在 dispatch 之前；M4 事件先于 LLM 调用落盘；
+  M5 无基线轮次不留痕 + 10 槽会被子代理挤掉主会话；L2 `appendOnly` 死字段；L4 `findings` 未约束非空；
+  L5 `ignorable` 跳过回调全仓零接线。
+
+**判据（+7）**：`cache-break.test.ts` +5（★条数相同但头被换掉仍点名 / 条数相同且内容相同不算重写 /
+★顺序对调点名 / ★未具名条目不静默 / 参数变了说的是 parameters）；`cache-observability.test.ts` +2
+（★文案留住数字 / ★超上限报总数）。
+
+**变异（退出码均 1）**：**M-AB** 历史重写退回「只判条数减少」⇒ 2 红；**M-AD** 未具名条目不塞整条进第一半
+⇒ 1 红；**M-AE** 文案丢数字 ⇒ 1 红；**M-AF** 读侧不报总数 ⇒ 1 红。
+**等价变异（如实记）**：**M-AC** `toolsHash` 退回整数组 `JSON.stringify` ⇒ **0 红**（顺序对调那条由
+「工具名顺序比对」独立覆盖 ⇒ 那处改动是简化，不是判据所必需）。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3091 passed / 7 skipped**（较本轮前 +7）。

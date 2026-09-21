@@ -336,7 +336,7 @@ if (log.state.planMode) {
         system: systemContent,
         tools,
         model: llm.model,
-        messageCount: chatMessages.length,
+        messages: chatMessages,
       })
       const 上次指纹 = cacheBreakBaselineFor(sessionId)
       rememberPromptFingerprint(sessionId, fingerprint)

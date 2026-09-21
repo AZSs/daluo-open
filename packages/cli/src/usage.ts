@@ -74,7 +74,7 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     )
     out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
     // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
-    const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks)
+    const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
     if (断裂 !== undefined) out.push(`  ${断裂}\n`)
     sum = {
       requests: sum.requests + r.requests,

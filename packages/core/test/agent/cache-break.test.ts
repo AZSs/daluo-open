@@ -40,14 +40,21 @@ const fpOf = (input: {
   system?: string
   tools?: readonly { function: { name: string } }[]
   model?: string
-  messageCount?: number
+  messages?: unknown[]
 }): ReturnType<typeof fingerprintPrompt> =>
   fingerprintPrompt({
     system: input.system ?? 'SYS',
     tools: input.tools ?? [{ function: { name: 'bash' } }, { function: { name: 'read_file' } }],
     model: input.model ?? 'm',
-    messageCount: input.messageCount ?? 3,
+    messages: input.messages ?? ['a', 'b', 'c'],
   })
+
+/** 造一段投影：前 n 条是「老消息」，其后追加 tail。 */
+const 投影 = (n: number, tail: string[] = []): unknown[] => [
+  { role: 'system', content: 'SYS' },
+  ...Array.from({ length: n }, (_, i) => ({ role: 'user', content: `m${i}` })),
+  ...tail.map((t) => ({ role: 'user', content: t })),
+]
 
 describe('fingerprintPrompt（逐字段指纹）', () => {
   it('同一份输入 → 同一指纹（确定性）', () => {
@@ -62,7 +69,7 @@ describe('fingerprintPrompt（逐字段指纹）', () => {
         { function: { name: 'read_file' }, description: '读文件' },
       ],
       model: 'm',
-      messageCount: 3,
+      messages: 投影(2),
     })
     const 乙 = fingerprintPrompt({
       system: 'SYS',
@@ -71,7 +78,7 @@ describe('fingerprintPrompt（逐字段指纹）', () => {
         { function: { name: 'read_file' }, description: '读文件（改了这里）' },
       ],
       model: 'm',
-      messageCount: 3,
+      messages: 投影(2),
     })
     expect(乙.toolsHash).not.toBe(甲.toolsHash)
     expect(乙.toolNames).toEqual(甲.toolNames)
@@ -82,9 +89,26 @@ describe('fingerprintPrompt（逐字段指纹）', () => {
 
 describe('diffPromptFingerprints（断裂归因）', () => {
   it('什么都没变 + 历史只追加 ⇒ 无断裂（appendOnly）', () => {
-    const prev = fpOf({ messageCount: 3 })
-    const next = fpOf({ messageCount: 5 })
+    const prev = fpOf({ messages: 投影(2) })
+    const next = fpOf({ messages: 投影(2, ['新', '新的']) })
     expect(diffPromptFingerprints(prev, next)).toEqual({ findings: [], appendOnly: true })
+  })
+
+  /**
+   * ★ 自审 S1：**条数相同、历史头被换掉**（相邻两次请求各自都压缩，`keepMessages` 不变 ⇒ 投影恒收敛到
+   * `keepMessages+1` 条）——旧规则只判「条数**减少**」，这种形态给 `findings: []`、一个字都不写：
+   * 归因在最该出现的场景（连续压缩）里静默消失。
+   */
+  it('★ 条数相同但历史头被换掉 ⇒ 仍点名 `history-rewritten`（连续压缩的形态）', () => {
+    const 旧 = [投影(1)[0]!, { role: 'assistant', content: '[前文摘要] S1' }, ...投影(2).slice(2)]
+    const 新 = [投影(1)[0]!, { role: 'assistant', content: '[前文摘要] S2' }, ...投影(2).slice(2)]
+    expect(旧.length, '自检：条数必须相同（否则测的不是这条）').toBe(新.length)
+    const report = diffPromptFingerprints(fpOf({ messages: 旧 }), fpOf({ messages: 新 }))
+    expect(report.findings).toEqual([{ field: 'history-rewritten', before: String(旧.length), after: String(新.length) }])
+  })
+
+  it('★ 条数相同、内容也真的一样 ⇒ 不算重写（只追加的对照）', () => {
+    expect(diffPromptFingerprints(fpOf({ messages: 投影(2) }), fpOf({ messages: 投影(2) })).findings).toEqual([])
   })
 
   it('★ system 变了 ⇒ 点名 system（带前后指纹）', () => {
@@ -98,19 +122,51 @@ describe('diffPromptFingerprints（断裂归因）', () => {
   it('★ 工具面变了但工具名没变 ⇒ 点名字段是 `tool-schema` **且点名是哪个工具**', () => {
     const 甲 = fingerprintPrompt({
       system: 'SYS',
-      tools: [{ function: { name: 'bash' }, description: 'A' }, { function: { name: 'grep' }, description: 'B' }],
+      tools: [
+        { function: { name: 'bash' }, description: 'A', parameters: { p: 1 } },
+        { function: { name: 'grep' }, description: 'B', parameters: { p: 1 } },
+      ],
       model: 'm',
-      messageCount: 3,
+      messages: 投影(2),
     })
     const 乙 = fingerprintPrompt({
       system: 'SYS',
-      tools: [{ function: { name: 'bash' }, description: 'A' }, { function: { name: 'grep' }, description: 'B2' }],
+      tools: [
+        { function: { name: 'bash' }, description: 'A', parameters: { p: 1 } },
+        { function: { name: 'grep' }, description: 'B2', parameters: { p: 1 } },
+      ],
       model: 'm',
-      messageCount: 4,
+      messages: 投影(2, ['新']),
     })
-    expect(diffPromptFingerprints(甲, 乙).findings).toEqual([
-      { field: 'tool-schema', before: 甲.perToolHashes['grep'], after: 乙.perToolHashes['grep'], detail: 'grep' },
-    ])
+    const findings = diffPromptFingerprints(甲, 乙).findings
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toMatchObject({ field: 'tool-schema', detail: 'grep（description 变了）' })
+    expect(findings[0]!.before).not.toBe(findings[0]!.after)
+  })
+
+  it('★ 只说得出「改了」也要说：参数变了 ⇒ detail 说的是 parameters', () => {
+    const 甲 = fingerprintPrompt({ system: 'SYS', tools: [{ function: { name: 'grep' }, description: 'B', parameters: { p: 1 } }], model: 'm', messages: 投影(1) })
+    const 乙 = fingerprintPrompt({ system: 'SYS', tools: [{ function: { name: 'grep' }, description: 'B', parameters: { p: 2 } }], model: 'm', messages: 投影(1) })
+    expect(diffPromptFingerprints(甲, 乙).findings[0]!.detail).toBe('grep（parameters 变了）')
+  })
+
+  it('★ 工具**顺序对调**也算工具面变了（旧规则：整体指纹变了却零 finding、静默）', () => {
+    const 甲 = fpOf({ tools: [{ function: { name: 'bash' } }, { function: { name: 'grep' } }] })
+    const 乙 = fpOf({ tools: [{ function: { name: 'grep' } }, { function: { name: 'bash' } }] })
+    const findings = diffPromptFingerprints(甲, 乙).findings
+    expect(findings, '顺序变了 → 前缀也变，必须表态').toHaveLength(1)
+    expect(findings[0]).toMatchObject({ field: 'tools' })
+    expect(findings[0]!.detail).toContain('顺序')
+  })
+
+  it('★ 未具名条目（原始 schema 形状）也要认：不许静默漏掉', () => {
+    const 甲 = fingerprintPrompt({ system: 'SYS', tools: [{ name: 'raw_a' }], model: 'm', messages: 投影(1) })
+    const 乙 = fingerprintPrompt({ system: 'SYS', tools: [{ name: 'raw_b' }], model: 'm', messages: 投影(1) })
+    const findings = diffPromptFingerprints(甲, 乙).findings
+    expect(findings).toHaveLength(1)
+    // 未具名条目走「同一合成键、内容不同」这条路 ⇒ 点名到具体键（关键是**不静默**）
+    expect(findings[0]!.field).toBe('tool-schema')
+    expect(findings[0]!.detail).toContain('name/entry')
   })
 
   it('工具**增删** ⇒ 点名 `tools`，并把加了/去了哪些名字说清', () => {
@@ -122,8 +178,10 @@ describe('diffPromptFingerprints（断裂归因）', () => {
   })
 
   it('★ 历史被重写（条数减少 = 压缩）⇒ 点名 `history-rewritten`', () => {
-    const report = diffPromptFingerprints(fpOf({ messageCount: 40 }), fpOf({ messageCount: 3 }))
-    expect(report.findings).toEqual([{ field: 'history-rewritten', before: '40', after: '3' }])
+    const 长 = 投影(40)
+    const 短 = 投影(3)
+    const report = diffPromptFingerprints(fpOf({ messages: 长 }), fpOf({ messages: 短 }))
+    expect(report.findings).toEqual([{ field: 'history-rewritten', before: String(长.length), after: String(短.length) }])
   })
 
   it('切模型 ⇒ 点名 `model`', () => {
@@ -131,7 +189,7 @@ describe('diffPromptFingerprints（断裂归因）', () => {
   })
 
   it('多个字段同时变 ⇒ 逐条列出（不合并成一句「变了」）', () => {
-    const report = diffPromptFingerprints(fpOf({}), fpOf({ system: 'X', model: 'm2', messageCount: 1 }))
+    const report = diffPromptFingerprints(fpOf({}), fpOf({ system: 'X', model: 'm2', messages: 投影(3).slice(0, 4) }))
     expect(report.findings.map((f) => f.field).sort()).toEqual(['history-rewritten', 'model', 'system'])
   })
 })
@@ -195,7 +253,8 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     const ev = breaks[0]!
     if (ev.type !== 'prompt/cache-break') throw new Error('unreachable')
     expect(ev.findings).toEqual([
-      { field: 'tool-schema', before: expect.any(String), after: expect.any(String), detail: 'read_file' },
+      // 真工具的 description 也嵌在 parameters 里（本仓 toolToDef 的形状）⇒ 两半都变，如实说
+      { field: 'tool-schema', before: expect.any(String), after: expect.any(String), detail: 'read_file（description 与 parameters 变了）' },
     ])
     expect(ev.findings[0]!.before).not.toBe(ev.findings[0]!.after)
     expect(ev.prevSystemSeq, '复盘指针：据此取回上一次的 prompt/system 原文').toBeGreaterThan(0)
