@@ -4725,8 +4725,24 @@ token 层不是审计对象（`tokens.dsh.json` 逐字快照 + `ui.test.ts` 防�
 原因：`gitStatus` 是**每次 run 读一次**（不是每轮）⇒ 一轮之内块不变 ⇒ 去重不追加。
 ⇒ **不摘**：跨轮最多 ~800 token/轮的追加，换回「不再整段历史重算」（15k 会话白重算一次远贵于它），压缩会收。
 
-### 下一笔（未做，设计已定）：**不变式插件**（dsh 的 `agent-loop/src/invariant.ts` 同款）
+### 下一笔（**未做**，设计与接缝已定死——预算不够，不做半成品）
 
-在 `llm/stream` 处用**全新 `EventLog` 独立重建**每一次请求再与真发出去的比对（消息 + 折后 header），
-让**活跃缓存不能给自己背书**。现有 6 条判据都是「按同一份状态再算一遍」——对「状态本身被就地改过」
-这类失效不敏感（`freezeMessage` 挡住了一部分，不是全部）。
+**不变式检查**（对齐 dsh `core/agent-loop/src/invariant.ts`）：每次请求**从日志独立重建**一遍再与
+真发出去的比对，让「活跃缓存不能给自己背书」。现有 6 条判据都是「按同一份状态再算一遍」——对
+「状态本身被就地改过」这类失效不敏感（`freezeMessage` 只挡住一部分）。
+
+**已经查清的三处接缝（下次直接照着写）**：
+1. **重建的材料够了**：`EventLog` 实例暴露 `readonly file`（`session/event-log.ts:16`）⇒ 可以
+   `EventLog.restore(log.file)` 拿一份**全新**日志再 `foldToLlmMessages`，不依赖活跃内存态。
+2. **比对点**：`agent/request-step.ts:313`（`request` 已 dispatch、正要 `completeStream`/`complete`）。
+   比对 `request.messages.slice(1)`（去掉 system）与重建结果——**决策 7 之后这条比对可以是严格的**
+   （注入的块现在也在日志里 ⇒ 会出现在重建结果中，不再需要剥掉它）。
+3. **开关怎么进来（要选一个）**：①`RunInput.invariants?: boolean` + `StepContext`（与 `toolResultsDir`
+   同款，但要在 CLI 5 个入口 + server 接线）；②做成**插件**挂在 `before/request` 决策点上
+   （`dispatchRequestPoint` 拿到 `pending.messages`，正是 dsh 的形状：`ctx.invariants` 注册、被选中才生效），
+   插件需能拿到日志路径（这层要查）。**代价**：全新 restore 是每次请求一次全量 IO ⇒
+   **必须 opt-in（dev/测试用），不能缺省开**（dsh 那边也是「被选用时」才装）。
+4. **失败形态**：fail loud（抛错 + 精确 diff 摘要），不是静默记一笔——它是"状态不可重建"的硬信号。
+
+**触发条件**：下次有预算时做（改动面：新模块 + 上述三选一的接线 + 判据：纯函数比对（相等 ⇒ undefined /
+差一条 ⇒ 报出差异）+ e2e「开关打开跑一轮通过」+ 变异「故意把 messages 改一处 ⇒ 抛」）。
