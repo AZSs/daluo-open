@@ -43,7 +43,28 @@ const MemoryWriteSchema = z.object({
   invalidatedReason: z.enum(['resolved', 'forgotten']).optional(),
 })
 
-export const MemoryEvent = z.discriminatedUnion('type', [MemoryWriteSchema])
+/**
+ * memory/invalidate：把一条记忆**封口**——`invalidate-don't-delete` 的**写入口**。
+ *
+ * 为什么单独立一个事件类型而不是「再写一条带 `invalidatedAt` 的 `memory/write`」：fold 的 write 分支是
+ * `facts.set(key, {...})`（**整条替换**），复用它就得重发一遍正文——正文一旦被改写，历史就没法审计了。
+ * 而「失效」在语义上是**对既有事实的一次标注**，不是一次新写入，故事件只带「标什么 + 为什么标」。
+ *
+ * `invalidatedAt` 与 `ts` 同时存在且**不是冗余**：`ts` 是**落盘时刻**（日志事实），`invalidatedAt` 是
+ * **语义上停止有效的时刻**——两者可以不同（如事后补记一段历史失效），故各自独立记录。
+ */
+const MemoryInvalidateSchema = z.object({
+  seq: z.number().int().positive(),
+  ts: z.string(),
+  type: z.literal('memory/invalidate'),
+  key: z.string().min(1, 'memory/invalidate key 不能为空'),
+  reason: z.enum(['resolved', 'forgotten']),
+  /** 取代链（可选）：这条记忆被哪个 key 取代——`isCurrentFact` 据此把旧叶子判非 current。 */
+  supersededBy: z.string().min(1).optional(),
+  invalidatedAt: z.number(),
+})
+
+export const MemoryEvent = z.discriminatedUnion('type', [MemoryWriteSchema, MemoryInvalidateSchema])
 export type MemoryEventType = z.infer<typeof MemoryEvent>
 
 /** fold 投影出的事实（key → latest；同 key 覆盖更新，历史全事件保留可审计）。 */
@@ -83,26 +104,48 @@ export function isCurrentFact(fact: MemoryFact, now = Date.now()): boolean {
 
 /**
  * 把单个 memory 事件折叠进投影（原地变异 state）。
- * v1 单事件类型无 union（zod 单成员推断非真 union，never 收窄不可用）；演进防线=契约 parse 测试 +
- * 未来加 memory/* 事件时 MemoryEvent 变 union，此处需补分支（spec/a4-memory.md 契约演进法则）。
+ *
+ * **契约演进法则**（`spec/a4-memory.md`）：加新 `memory/*` 事件 = ①加 schema ②并进 `MemoryEvent` union
+ * ③在此补 `case`（`default` 的 `never` 断言会把漏补变成**编译错**，不靠自觉）④补「旧日志仍能读」的
+ * 重放同态测试。**既有事件字段只增不改**（缺字段走缺省 = 零迁移）。
  */
 export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): MemoryState {
-  if (event.type !== 'memory/write') throw new Error(`foldMemory: 未知 memory 事件类型 '${event.type}'`) // 演进兜底 fail loud
-  state.facts.set(event.key, {
-    key: event.key,
-    content: event.content,
-    seq: event.seq,
-    ts: event.ts,
-    memoryType: event.memoryType ?? DEFAULT_MEMORY_TYPE, // 既有事件无 memoryType → project（零迁移）
-    confidence: event.confidence ?? 0.5,
-    source: event.source ?? DEFAULT_MEMORY_SOURCE,
-    validFrom: event.validFrom,
-    validTo: event.validTo,
-    supersededBy: event.supersededBy,
-    invalidatedAt: event.invalidatedAt,
-    invalidatedReason: event.invalidatedReason,
-  })
-  return state
+  switch (event.type) {
+    case 'memory/write':
+      state.facts.set(event.key, {
+        key: event.key,
+        content: event.content,
+        seq: event.seq,
+        ts: event.ts,
+        memoryType: event.memoryType ?? DEFAULT_MEMORY_TYPE, // 既有事件无 memoryType → project（零迁移）
+        confidence: event.confidence ?? 0.5,
+        source: event.source ?? DEFAULT_MEMORY_SOURCE,
+        validFrom: event.validFrom,
+        validTo: event.validTo,
+        supersededBy: event.supersededBy,
+        invalidatedAt: event.invalidatedAt,
+        invalidatedReason: event.invalidatedReason,
+      })
+      return state
+    case 'memory/invalidate': {
+      const target = state.facts.get(event.key)
+      // fail loud，与 `tool/result` 找不到 tool-call 同一口径：**失效一条不存在的记忆**是日志级错误，
+      // 静默忽略会让「我明明忘了」与「其实没忘」不可区分。
+      if (!target) throw new Error(`foldMemory: memory/invalidate 找不到 key '${event.key}'`)
+      state.facts.set(event.key, {
+        ...target, // 正文与来源**一概保留**（invalidate-don't-delete）
+        invalidatedAt: event.invalidatedAt,
+        invalidatedReason: event.reason,
+        ...(event.supersededBy !== undefined ? { supersededBy: event.supersededBy } : {}),
+      })
+      return state
+    }
+    default: {
+      // 未来新增 memory/* 类型时，这里会变成**编译错**（never 断言）——不靠自觉补分支。
+      const never: never = event
+      throw new Error(`foldMemory: 未知 memory 事件类型 ${JSON.stringify(never)}`)
+    }
+  }
 }
 
 /** 全量重放（确定性纯函数）。 */
@@ -170,6 +213,49 @@ export class MemoryLog {
         content: scrubbed,
         ...(input.memoryType ? { memoryType: input.memoryType } : {}),
         ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+      }
+      const parsed = MemoryEvent.safeParse(event)
+      if (!parsed.success) {
+        throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+      }
+      await appendEventLine(this.file, JSON.stringify(event) + '\n')
+      this.events.push(event)
+      this.current = foldMemoryEvent(this.current, event)
+    })
+    this.chain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /**
+   * forget：把一条记忆**封口**（invalidate-don't-delete，对齐 Tianshu）——不删正文，只标失效。
+   *
+   * **拒绝都发生在写盘之前**（不留一条 fold 时会炸的事件，也不静默成功）：
+   * ①key 不存在 ②该条**已经失效**（重复 forget 是调用方搞错了状态，不该再落一条事件）
+   * ③schema 校验不过（reason 非枚举等）。成功返回后：`recall` 默认不再返回该条，
+   * `recall(..., includeHistory=true)` 仍能查到且带 `invalidatedReason`（这就是「失效 ≠ 删除」可观测的地方）。
+   *
+   * `supersededBy` 给出取代链（新 key）：`isCurrentFact` 据此把旧叶子判非 current——**不发新正文**，
+   * 故被取代的旧内容仍可审计。
+   */
+  forget(input: { key: string; reason: MemoryInvalidationReason; supersededBy?: string }): Promise<void> {
+    const run = this.chain.then(async () => {
+      const existing = this.current.facts.get(input.key)
+      // 报错文案**不写工具名**（`remember`/`forget` 都是工具名单一来源里的无歧义名，写进字面量会被
+      // `tool-names.test.ts` 的结构门判违规）——这里说清「该做什么」而不是「用哪个工具做」。
+      if (!existing) throw new Error(`MemoryLog: 找不到记忆 '${input.key}'（该 key 从未写入过：先写入，再失效）`)
+      if (!isCurrentFact(existing)) {
+        throw new Error(`MemoryLog: 记忆 '${input.key}' 已失效（${existing.invalidatedReason ?? 'superseded'}），无需重复失效`)
+      }
+      const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
+      const ts = new Date().toISOString()
+      const event = {
+        seq,
+        ts,
+        type: 'memory/invalidate' as const,
+        key: input.key,
+        reason: input.reason,
+        invalidatedAt: Date.now(), // 语义失效时刻（与 ts=落盘时刻**独立**，见 schema 注释）
+        ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
       }
       const parsed = MemoryEvent.safeParse(event)
       if (!parsed.success) {

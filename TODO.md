@@ -4804,7 +4804,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-13 worktree 隔离（会话级 + 子代理级）** —— 并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
 - [ ] **P0-14 子代理进程隔离（OOP 子进程 + NDJSON stdio + 心跳 watchdog + abort/steer 下行 + 崩溃合成 failed + 入口缺失回退进程内）** —— 子代理现在能拖垮主进程；也是「每 worker 独立资源限额」的前置（E§2#10、E§1.2：`agent/worker-process/{protocol,parent,child}.ts`；I#14/15/16）
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
-- [ ] **P0-16 记忆失效语义落地（forget/invalidate 工具 + 有效性窗口写入口）** —— 报告点名：schema/fold/判据全有，但两个写入者都不设置、也没有 forget 工具，真实语义是「永远无法失效」（D§7.1、D「最像半成品」#1：`memory/memory.ts:40-43,77-82`；E§1.2(`unified-memory.ts` supersede/invalidate)）
+- [x] **P0-16 记忆失效语义落地（forget/invalidate 工具 + 有效性窗口写入口）** —— **已落（2026-09-21，`<hash>`）**：新事件 `memory/invalidate`（保留正文，未知 key fail loud）+ `MemoryLog.forget`（三种拒绝都在写盘之前）+ `forget` 工具 + `recall(includeHistory)` 暴露失效视图；判据 +13 条、变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）。详见本文件末「P0 第二笔」节。原报告点名：schema/fold/判据全有，但两个写入者都不设置、也没有 forget 工具，真实语义是「永远无法失效」（D§7.1、D「最像半成品」#1：`memory/memory.ts:40-43,77-82`；E§1.2(`unified-memory.ts` supersede/invalidate)）
 - [ ] **P0-17 记忆溯源准入（每条记忆挂来源，无源不写入；冲突按来源新旧/置信度裁决）** —— 长期记忆混入幻觉/过期信息且无法判可信度；多家走「结构化事实层 + 溯源」而非纯检索（H#7、H§2.4#1：`schemas/entity.py:15/28`、`schemas/profile.py:23`）
 - [ ] **P0-18 事件存储的格式代际 + 相邻迁移链 + 未知事件类型的方向感知拒绝（ignorable 信封）** —— 「日志比代码新」时现在无法安全处理；代际发布是长期演进的必要条件（F§2A1/A2、F§3#1/2：`storage-contract.ts:75`、`session-persistence-jsonl/src/generation.ts:2`）
 - [ ] **P0-19 durable inbox（输入队列也是事件，可重放重建）** —— daluo 的输入队列是进程内运行态，重启即丢；两家把它落成事件或表（F§2A5、F§3#21：`loop/inbox.ts:1/54`、sirius `session_input` 表） ⚠️**已复核剔除（见上）**
@@ -5659,3 +5659,40 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - `runner.ts:982` 的 `reply` 类型撒谎（`unknown` 赋给 `string`）**没改**——本笔只在通道上兜住；真正的语义修复
   （无文本收尾时该给什么 reply）属 **P0-5「中断语义显式化」**那条线。
 - **实现笔 `54a1725`**（本仓既有做法：hash 由紧随的回填笔写入）。
+
+## P0 第二笔：记忆失效写入口（2026-09-21，P0-7 / J `P0-16`）（本笔）
+
+**做了什么**：把「失效语义」从**只有读侧**补成**真能失效**——
+①新事件 `memory/invalidate`（join 进 `MemoryEvent` union）+ fold 分支；②`MemoryLog.forget`；
+③`forget` 工具（与 remember/recall 同工厂注入 + scope 分层）；④`recall(includeHistory)` 暴露失效视图。
+
+**为什么算硬伤而不是缺功能**：Phase 1 把有效性窗口的读侧做全了（schema 字段 / fold 投影 / `isCurrentFact` /
+召回默认只返回 current 叶子），但**没有任何写入者**——`remember` 不收这些字段，全仓没有第二条路径能设置它们。
+于是「记忆永远不会失效」在事实上成立，`spec/a4-memory.md:107,114,134` 声称已实现的东西**名存实亡**；
+此前唯一验证失效的用例是**手写事件**，测的是读侧，生产上永远走不到。**缺的判据不是「能不能过滤」，是「能不能失效」。**
+
+**三个设计点**：
+- **单开事件类型，不复用 `memory/write`**：fold 的 write 分支是 `facts.set(key, {...})`（**整条替换**），
+  复用就得重发一遍正文——正文一旦被改写，历史就没法审计。失效是**对既有事实的一次标注**，不是新写入。
+- **`invalidatedAt` 与 `ts` 不冗余**：`ts` 是落盘时刻（日志事实），`invalidatedAt` 是语义上停止有效的时刻，
+  可以不同（如事后补记一段历史失效）。schema 注释里写明了这条。
+- **三种拒绝都在写盘之前**：key 不存在 / 已失效 / schema 不过。**不留一条 fold 时会炸的事件**——
+  这是它比「先写后炸」多出来的价值，判据里单独钉了这条（M-C 就是验它）。
+
+**契约演进法则**（写进 `foldMemoryEvent` 注释，不再靠自觉）：加新 `memory/*` 事件 = ①加 schema ②并进 union
+③补 `case`——**`default` 的 `never` 断言把漏补变成编译错** ④补「旧日志仍能读」的同态测试。
+
+**顺带抓到的一处真缺陷**：失效标记第一版写成 `h.invalidatedReason ?? \`被 ${h.supersededBy} 取代\``，
+`??` 让二者互斥 ⇒ **取代链永远显示不出来**——而取代链才是模型最可行动的信息（据此去召回新 key）。
+被本笔的用例当场抓到，改成「原因与取代链都报」。同笔还撞到本仓的结构门
+（`tool-names.test.ts`：工具名单一来源）——`MemoryLog` 的报错文案里写了 `remember`/`forget` 字面量，
+已改成说「该做什么」而不是「用哪个工具做」。
+
+**判据（+13 条）+ 变异（「规则必红过」）**：
+- `memory.test.ts` **+8**、`memory-tools.test.ts` **+5**（清单见 `spec/a4-memory.md` 演进 Phase 1.5）。
+- **M-A**（fold 的 invalidate 分支不记失效字段）⇒ **6 红**，退出码 **1**；
+- **M-B**（`forget` 只改内存态、不落盘）⇒ **2 红**（正是「重放同态」与「重复失效事件数」两条），退出码 **1**；
+- **M-C**（去掉「key 不存在」的前置拒绝）⇒ **2 红**（含「拒绝且不落盘」那条），退出码 **1**；还原后 47 全绿。
+
+**未做（如实记）**：`validTo`（时间窗口封口）仍无写入口——本笔只补了「主动失效」与「取代」；
+它的触发场景目前无真实诉求，留 Phase 5 与 RetainPolicy 一起看。

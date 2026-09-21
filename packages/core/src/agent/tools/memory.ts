@@ -3,9 +3,9 @@
  * 工厂注入 MemoryLog 单例（进程内共享——CLI 建一次跨 run/会话复用；并发 append 串行在 MemoryLog 内部）。
  */
 import type { Tool } from '../tool.ts'
-import type { MemoryLog, MemoryType } from '../../memory/memory.ts'
-import { MEMORY_TYPES } from '../../memory/memory.ts'
-import { RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
+import type { MemoryInvalidationReason, MemoryLog, MemoryType } from '../../memory/memory.ts'
+import { isCurrentFact, MEMORY_TYPES } from '../../memory/memory.ts'
+import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
 
 /** 记忆作用域（对齐 sirius scope 三级；sessions 由 session_search 工具承担，此处只 projects/global）。 */
 export type MemoryScopeParam = 'projects' | 'global'
@@ -95,6 +95,10 @@ export function recallTool(stores: MemoryStores): Tool {
       properties: {
         query: { type: 'string', description: '检索词（如 test / 目录 / lint）' },
         memoryType: { type: 'string', enum: ['user', 'feedback', 'project', 'reference'], description: '按类型过滤（缺省全类型检索）' },
+        includeHistory: {
+          type: 'boolean',
+          description: `是否包含已失效/被取代的历史条目（缺省 false：只返回当前有效）。用 ${FORGET} 标失效的条目不会消失——需要看「以前记过什么、为什么失效」时传 true。`,
+        },
         scope: stores.global
           ? { type: 'string', enum: ['projects', 'global'], description: `作用域（缺省 projects=项目记忆；global=全局记忆；历史会话用 ${SESSION_SEARCH}）` }
           : { type: 'string', enum: ['projects'], description: `作用域（缺省且当前仅 projects=项目记忆；历史会话用 ${SESSION_SEARCH}）` },
@@ -106,13 +110,67 @@ export function recallTool(stores: MemoryStores): Tool {
       if (!query) return { kind: 'error', message: `${RECALL}: 缺 query 参数` }
       const memoryType = parseMemoryType(input.memoryType)
       const store = resolveStore(stores, input.scope)
-      const ranked = store.recallRanked(query, memoryType)
+      const includeHistory = input.includeHistory === true
+      const ranked = store.recallRanked(query, memoryType, includeHistory)
       if (ranked.length === 0) return { kind: 'success', output: '无相关记忆' }
       // 相关性排序 + 预算滤噪：取前 MAX_RECALL_HITS、单条截断（防命中一堆噪音全文灌给 LLM）
       const shown = ranked.slice(0, MAX_RECALL_HITS)
-      const text = shown.map((h) => `- ${h.key}: ${truncateRecallContent(h.content)}`).join('\n')
+      // includeHistory 时**逐条如实标出失效**——「失效 ≠ 删除」要在模型可见处成立，不能靠模型自己记得哪条废了
+      const text = shown
+        .map((h) => {
+          // 原因与取代链**都报**：只报 reason 会把「被谁取代」这条最可行动的信息吃掉（模型据此去召回新 key）；
+          // 用 `??` 让二者互斥则 supersededBy 永远显示不出来（本笔的测试当场抓到过这一版）。
+          const mark = isCurrentFact(h)
+            ? ''
+            : `（已失效：${h.invalidatedReason ?? '未知原因'}${h.supersededBy !== undefined ? `，被 ${h.supersededBy} 取代` : ''}）`
+          return `- ${h.key}: ${truncateRecallContent(h.content)}${mark}`
+        })
+        .join('\n')
       const extra = ranked.length > shown.length ? `\n…另有 ${ranked.length - shown.length} 条未显示（收窄 query 缩小范围）。` : ''
       return { kind: 'success', output: text + extra }
+    },
+  }
+}
+
+/**
+ * forget：把一条记忆标记**失效**（不删正文，`invalidate-don't-delete`，对齐 Tianshu）。
+ *
+ * 为什么要有这个工具：失效语义（schema + fold + 召回过滤）此前**只实现了读侧**——没有任何写入口，
+ * 于是「记忆永远不会失效」在事实上成立（`spec/a4-memory.md` 的有效性窗口因此名存实亡）。
+ * 典型触发：约定被新约定取代（传 `supersededBy`）、问题已解决（`resolved`）、用户明确说不用记了（`forgotten`）。
+ */
+export function forgetTool(stores: MemoryStores): Tool {
+  return {
+    name: FORGET,
+    readOnly: false,
+    capability: 'memory',
+    description:
+      `把一条记忆标记为**失效**（正文保留、可审计，不删除）。适用：约定过时/被新约定取代（传 supersededBy）/问题已解决/用户说不必再记。失效后 ${RECALL} 默认不再返回该条；需要回看历史时用 ${RECALL} 的 includeHistory=true。`,
+    parameters: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: `要失效的记忆 key（${REMEMBER} 时用的那个）` },
+        reason: { type: 'string', enum: ['resolved', 'forgotten'], description: '失效原因（缺省 forgotten=不再需要；resolved=相关问题已解决）' },
+        supersededBy: { type: 'string', description: '被哪个 key 取代（可选；给出后这条进入取代链，仍可审计）' },
+        scope: scopeParam(stores, '项目记忆'),
+      },
+      required: ['key'],
+    },
+    async run(input) {
+      const key = typeof input.key === 'string' ? input.key : ''
+      if (!key) return { kind: 'error', message: `${FORGET}: 缺 key 参数` }
+      const reason: MemoryInvalidationReason = input.reason === 'resolved' ? 'resolved' : 'forgotten'
+      const supersededBy = typeof input.supersededBy === 'string' && input.supersededBy ? input.supersededBy : undefined
+      try {
+        const store = resolveStore(stores, input.scope)
+        await store.forget({ key, reason, ...(supersededBy !== undefined ? { supersededBy } : {}) })
+        return {
+          kind: 'success',
+          output: `已标记失效：${key}（${reason}${supersededBy !== undefined ? `，被 ${supersededBy} 取代` : ''}）——正文保留，${RECALL} 默认不再返回`,
+        }
+      } catch (error) {
+        return { kind: 'error', message: `${FORGET}: ${error instanceof Error ? error.message : String(error)}` }
+      }
     },
   }
 }
