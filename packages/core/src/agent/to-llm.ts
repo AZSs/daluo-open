@@ -36,15 +36,38 @@ function freezeMessage(m: ChatMessage): ChatMessage {
  */
 import type { ChatMessage } from '../llm/client.ts'
 import type { FoldedSession } from '../session/fold.ts'
-import { isReasoningPart, isTextPart, isToolCallPart, type ContentPart } from '../session/event/schema.ts'
+import { isReasoningPart, isTextPart, isToolCallPart, type ContentPart, type ToolResultImage } from '../session/event/schema.ts'
+import { emptyToolResultText, normalizeToolResultOutput } from './tool-result-budget.ts'
 import type { ToolImageAttachment } from './tool-images.ts'
 
-function jsonStringify(value: unknown): string {
+/**
+ * `JSON.stringify`，**返回类型如实带上 `undefined`**：`JSON.stringify(undefined)` 返回的是 `undefined`
+ * 而不是字符串（函数/symbol 同理）。此前签名写死 `string` 是**契约说谎**——正是这次要堵的洞的温床：
+ * `content: jsonStringify(undefined)` 在类型上通过，运行时却让 `content` 整个字段消失（见下方守卫）。
+ */
+function jsonStringify(value: unknown): string | undefined {
   try {
     return JSON.stringify(value)
   } catch {
     return String(value)
   }
+}
+
+/**
+ * tool 消息的 `content`：**必须是非空 JSON 文本**（`spec/tool-loop.md` 决策 2 演进；
+ * 事故形态与判定口径见 `tool-result-budget.ts` 的 `emptyToolResultText`）。
+ *
+ * **投影侧为什么还要再兜一次**（写入侧已归一化）：**已落盘的旧日志里存在 `output` 缺字段的形态**，
+ * 而 fold 的 `target.output = event.output` 会**建键**（值为 `undefined`）⇒ `'output' in callState`
+ * 为真 ⇒ 不兜就会发出 `content: undefined` 的 tool 消息，`JSON.stringify` 再把 `content` 整个丢掉
+ * ⇒ 协议层不合法。投影是日志的函数，**改不了历史**，但能保证从任何历史折出来的请求都合法。
+ */
+function toolResultContent(output: unknown, toolName: string, images?: readonly ToolResultImage[]): string {
+  const serialized = jsonStringify(normalizeToolResultOutput(output, toolName, (images?.length ?? 0) > 0))
+  // 归一化已覆盖 undefined/null/纯空白；serialized 仍可能是 undefined（函数/symbol 类产物）或空白，
+  // 故这条是**真守卫**而非形式检查——不满足就退到带工具名的占位文案。
+  if (serialized === undefined || serialized.trim() === '') return jsonStringify(emptyToolResultText(toolName)) ?? '""'
+  return serialized
 }
 
 /**
@@ -81,7 +104,9 @@ export function foldToLlmMessages(
       tool_calls: toolCalls.map((tc) => ({
         id: tc.toolCallId,
         type: 'function' as const,
-        function: { name: tc.toolName, arguments: jsonStringify(tc.input) },
+        // `?? '{}'`：tool-call 块的 `input` 在契约里必填，故这是防御性兜底（`JSON.stringify(undefined)` 返回
+        // undefined 会让 `arguments` 整个字段消失 ⇒ 协议 400）。不给「无参数」编造别的形状。
+        function: { name: tc.toolName, arguments: jsonStringify(tc.input) ?? '{}' },
       })),
     }, message.content))
     for (const tc of toolCalls) {
@@ -91,7 +116,7 @@ export function foldToLlmMessages(
         out.push({
           role: 'tool',
           tool_call_id: tc.toolCallId,
-          content: jsonStringify(callState.output),
+          content: toolResultContent(callState.output, tc.toolName, callState.images),
         })
       }
     }

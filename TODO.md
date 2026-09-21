@@ -4795,7 +4795,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— daluo 唯一硬闸 completion-guard 是「命令文本正则 + exit 0」，可被不覆盖改动的命令绕过（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
 - [ ] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— 日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
-- [ ] **P0-07 空工具结果注入占位符** —— 已记录的真实事故：空 tool_result 落在 prompt 尾部会让某些模型匹配回合边界、整回合零输出（G#11、G§3#21：`utils/toolResultStorage.ts:266-284`（inc-4586））
+- [x] **P0-07 空工具结果注入占位符** —— 已记录的真实事故：空 tool_result 落在 prompt 尾部会让某些模型匹配回合边界、整回合零输出（G#11、G§3#21：`utils/toolResultStorage.ts:266-284`（inc-4586））。**已落（2026-09-21，本笔）**：写入边界 `budgetTurn` 归一化 + 投影边界 `to-llm` 守卫；判据 17 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）。详见本文件末「P0 首笔」节
 - [ ] **P0-08 压缩连续失败熔断** —— 在不可恢复的超限上反复烧钱；量化依据：1,279 会话连续失败 50+，最多 3,272 次，约 250K 无效 API 调用/天（G#4、G§3#2：`compact/autoCompact.ts:66-70`；F§2B9、F§3#15：`compaction-breaker.ts:33`；H#22） ⚠️**已复核剔除（见上）**
 - [ ] **P0-09 缓存经济学闭环（延迟压缩决策 + 自适应阈值 + reclaim 闸 + 账单口径命中率 + 离线回归审计）** —— daluo 的 compaction 缺「省钱—不丢信息—不误判」闭环，且没有可观测的账单口径（E§2#1、E§1.2：`cache/advisor.ts:43`、`adaptive-threshold.ts:60`、`cache/billed-hit-rate.ts:29`、`cache-log-summary.ts:166`、`compact/reclaim-estimate.ts:110`）
 - [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** —— 「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
@@ -5623,3 +5623,39 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **C-22 dsh 内 `inject` 相关事故（0001）后的覆盖是否完整；天枢的 A/B 开关（`STAR_SOUL`）默认行为** —— 标注：B 主张6(b)、F§4.1；补调研：读源码；A/B 结论数字无法复核
 - [ ] **C-23 sirius 的 `TODO.md`（252KB）与 `specs/`（186 篇）只做定点读取，未全量核对** —— 标注：F§4.2、F 附录；补调研：全量比对以发现更多自认债
 - [ ] **C-24 本轮 9 份报告的抓取时间均为 2026-09-21，天枢版本口径本身不一致（官网 v3.21.1 vs changelog 停在 v3.13.0）** —— 标注：A§0.2、B 主张1(d)；补调研：复核时以源码 HEAD 为准
+
+## P0 首笔：空工具结果归一化（2026-09-21，P0-3 / J `P0-07`）（本笔）
+
+**做了什么**：把「空 tool 结果」这条**协议级事故**在**两个边界**堵死——
+①**写入边界（根治）**：`tool-result-budget.ts` 新增 `emptyToolResultText` / `normalizeToolResultOutput`，
+`budgetTurn` 在**预算之前**归一化每个产物（`undefined` / `null` / 纯空白字符串 → 带工具名的占位文案）；
+②**投影边界（兜旧日志）**：`to-llm.ts` 新增 `toolResultContent`，保证 tool 消息 `content` 一定是非空 JSON 文本。
+
+**为什么不是「几十行的美化」**（事故两实例）：
+- **上游**：claudecode `utils/toolResultStorage.ts:266-288` inc-4586——空结果让 prompt 尾部出现可被匹配成
+  回合边界的停序列（`\n\nHuman:`）⇒ **整回合零输出**；它的修法是注入 `(${toolName} completed with no output)`。
+- **本仓更硬**：`ToolOutcome.success.output` 是 `unknown`，而 `JSON.stringify(undefined)` 返回的是
+  `undefined` **不是字符串**（原 `jsonStringify` 的 `string` 返回类型是**契约说谎**）⇒ `content` 字段被整个
+  丢掉 ⇒ tool 消息无 `content`（多数 provider 报 400）；`''` 则序列化成 `'""'`（模型读作「什么都没有」）。
+- **可达路径（实读）**：`runner.ts:982` 的 `reply = conclusion ? conclusion.output : lastAssistantText(log)`
+  类型写 `string`，但 `conclusion.output` 是 `unknown`、`lastAssistantText` 无文本时返回 `''`
+  ⇒ 经 `subagent.ts:226` 变成 tool 产物。**本笔只堵通道，不改那两处语义**（见下「未做」）。
+
+**两处有意取舍**：
+- **判定只针对顶层产物**：`0` / `false` / `[]` / `{}` **不算空**——那是信息（「匹配 0 条」「集合为空」），
+  归各工具自己渲染成人话（本仓既有的 `(清单为空)` / `(空 workflow)` / `(空文件——无内容可读)`）。
+  **与 claudecode 的有意分歧**：它把空数组也判空——它判的是 content **块数组**；本仓 `output` 是工具自定载荷，
+  `[]` 是「答案就是空集」，不该被通道吃掉。
+- **有图无文字时另给文案**（「结果在随附的图片里」）——对齐它「非文本块算非空」；本仓产物与图**并列为两个字段**，
+  故文案要说清「文字没有、结果在图上」，既不留空也不误报成「什么都没发生」。
+
+**判据 + 变异（「规则必红过」硬要求）**：
+- `to-llm.test.ts` **+9 条**（4 种空形态 + 图 + 4 条反向对照 + `arguments` 兜底）；
+  `tool-result-budget.test.ts` **+8 条**（4 种空形态 + 图 + 4 条反向对照 + 归一化早于预算）。
+- **M-A**（去掉写入边界的归一化）⇒ 预算侧 **6 红**（4 条反向对照仍绿 ⇒ 作用域没被放大），vitest 退出码 **1**；
+- **M-B**（投影守卫换回裸 `jsonStringify`）⇒ 投影侧 **5 红**，vitest 退出码 **1**；还原后两个源文件逐字节一致、39 全绿。
+
+**未做（如实记，防被当已完成）**：
+- `runner.ts:982` 的 `reply` 类型撒谎（`unknown` 赋给 `string`）**没改**——本笔只在通道上兜住；真正的语义修复
+  （无文本收尾时该给什么 reply）属 **P0-5「中断语义显式化」**那条线。
+- 本节写于提交前，**commit hash 见紧随的回填笔**（本仓既有做法）。

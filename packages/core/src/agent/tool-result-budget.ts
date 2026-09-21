@@ -21,6 +21,44 @@ export const MAX_BATCH_RESULTS_CHARS = 200_000
 /** stub 预览字符（对齐上游 2KB）。 */
 export const PREVIEW_CHARS = 2_000
 
+/**
+ * 空工具结果的占位文案（**不是美化，是防一类协议层事故**，`spec/tool-loop.md` 决策 2 演进）。
+ *
+ * 事故形态有两家实例：claudecode `utils/toolResultStorage.ts:266-288` 的 inc-4586——工具结果为空时
+ * prompt 尾部出现裸 `</function_results>`，被某些模型匹配成回合边界停序列（`\n\nHuman:`）⇒ **整回合零输出**。
+ * 本仓的形态更硬：`ToolOutcome.success.output` 是 `unknown`，而 `output: undefined` 经 `JSON.stringify`
+ * 会**整个丢掉该字段** ⇒ `to-llm.ts` 产出的 tool 消息**没有 `content`**（协议不合法，多数 provider 报 400）；
+ * `output: ''` 则序列化成 `'""'`（两个引号字面量，模型读作「什么都没有」）。
+ *
+ * **带工具名**（对齐 claudecode 的 `(${toolName} completed with no output)`）：模型据此知道是**哪个**工具
+ * 没给内容，而不是面对一句无名占位。`hasImages` 分支对齐它的「非文本块算非空」——那边 `content` 里
+ * 有图就算非空；本仓产物与图**并列**（`ToolOutcome.success.images` 是独立字段），故这里说清「文字没有、
+ * 结果在图上」，既不留空也不误报成「什么都没发生」。
+ */
+export function emptyToolResultText(toolName: string, hasImages = false): string {
+  return hasImages ? `（${toolName} 没有文字输出；结果在随附的图片里）` : `（${toolName} 没有返回内容）`
+}
+
+/**
+ * tool 产物归一化：保证写进 `tool/result` 事件的 `output` **一定非空**。
+ *
+ * **判定只针对顶层产物**：`undefined` / `null` / 纯空白字符串 → 占位文案。**不**把 `0` / `false` /
+ * `[]` / `{}` 当空——那是**信息**（「匹配 0 条」「集合为空」），归各工具自己渲染成本仓既有的
+ * `(清单为空)` / `(空 workflow)` / `(空文件——无内容可读)` 那类**人话**。
+ * （与 claudecode 的一处**有意分歧**：它的 `isToolResultContentEmpty` 把空数组也判空——那是因为它判的是
+ * **content 块数组**；本仓的 `output` 是工具自定的载荷，`[]` 是「答案就是空集」，不该被吃掉。）
+ *
+ * 落点选在**写入边界**（`budgetTurn`）而不是只护投影：日志是真相，真相里不该有「内容缺失」这种
+ * 不可判读的形态——模型当时看到什么，日志就该是什么（原则①）。**旧日志**（本笔之前写的，`output`
+ * 已缺字段）由 `to-llm.ts` 的投影守卫兜底：投影是日志的函数，改不了历史，但能保证从任何历史折出来的
+ * 请求都合法。
+ */
+export function normalizeToolResultOutput(output: unknown, toolName: string, hasImages = false): unknown {
+  if (output === undefined || output === null) return emptyToolResultText(toolName, hasImages)
+  if (typeof output === 'string' && output.trim() === '') return emptyToolResultText(toolName, hasImages)
+  return output
+}
+
 /** 生效限额：缺省用全局默认；声明 Infinity = 永不落盘；声明更小取 min(声明, 全局)。 */
 export function effectiveResultLimit(declared: number | undefined): number {
   if (declared === undefined) return DEFAULT_MAX_RESULT_SIZE_CHARS
@@ -150,7 +188,14 @@ async function applyBatchAggregate(items: ResultBudgetItem[], dir: string | unde
 /** dispatch 接入点：A+B 一趟做完，返回预算后 output（与传入顺序对齐）。
  *  产物根 mkdir 失败 → 整批退化 A-only（dir=undefined：A 级仍内联省略，每项自限）。 */
 export async function budgetTurn(
-  results: { toolCallId: string; toolName: string; output: unknown; maxResultSizeChars?: number }[],
+  results: {
+    toolCallId: string
+    toolName: string
+    output: unknown
+    maxResultSizeChars?: number
+    /** 这次产物带回的图像引用（有图 ⇒ 空文字产物也用「结果在图上」的文案，对齐 claudecode 的「非文本块算非空」）。 */
+    images?: readonly unknown[]
+  }[],
   dir: string | undefined,
 ): Promise<unknown[]> {
   let root = dir
@@ -161,7 +206,13 @@ export async function budgetTurn(
       root = undefined
     }
   }
-  const items: ResultBudgetItem[] = results.map((r) => ({ ...r, rawLen: null }))
+  // 归一化在**预算之前**：预算尺寸/落盘文本都该按最终形态算（否则空产物会以 len=0 混过 A 级，
+  // 落进日志仍是缺字段的形态——那正是本笔要堵的洞）。
+  const items: ResultBudgetItem[] = results.map((r) => ({
+    ...r,
+    output: normalizeToolResultOutput(r.output, r.toolName, (r.images?.length ?? 0) > 0),
+    rawLen: null,
+  }))
   for (const it of items) await applySingleBudget(it, root)
   await applyBatchAggregate(items, root)
   return items.map((b) => b.output)
