@@ -9,6 +9,20 @@ const BaseEventSchema = z.object({
   sessionId: z.string(),
   seq: z.number().int().positive(),
   ts: z.string().datetime(),
+  /**
+   * **未知本类型的读者可以安全跳过它**（演进，`spec/session-lifecycle.md` 演进：P0-6）。
+   *
+   * 为什么需要它：事件日志是本仓**唯一真相**，而「读到的日志比代码新」此前只有一条粗口径——
+   * 文件级版本头（`{ $daluoFormat: N }`）超版就整份拒读。于是**加一个新事件类型就必须抬版本头**，
+   * 而抬了版本头**旧版连能读的部分也读不了**。
+   * `ignorable` 给出第三条路：写得它的新事件**不必抬版本头**——旧版遇到它会**跳过 + 如实报告**，
+   * 其余部分照读（对齐 dsh 的 `SessionEvent.ignorable` 信封契约，`session-persistence/src/storage-contract.ts:66-78`）。
+   *
+   * **什么时候才该标 true**：该事件的缺失**不会让投影折出错的东西**（如纯遥测/展示用事件）。
+   * 任何参与 fold 语义的事件都**不能**标——「静默跳过一条必需事件会重构出一个错的会话」。
+   * 可选字段 ⇒ 既有事件零迁移（缺省 = false = 必需）。
+   */
+  ignorable: z.boolean().optional(),
 })
 
 /**
@@ -757,6 +771,14 @@ export const SessionEvent = z.discriminatedUnion('type', [
   CommandRunSchema,
   CommandDoneSchema,
 ])
+
+/**
+ * 已知事件类型集合（**从 union 派生**，不手抄——加新事件自动进集合，防两处漂移）。
+ * 读侧用它做**方向感知**判断：不在集合里 = 不认识这一条（很可能来自更新的 harness）。
+ */
+export const SESSION_EVENT_TYPES: ReadonlySet<string> = new Set(
+  SessionEvent.options.map((o) => (o as unknown as { shape: { type: { value: string } } }).shape.type.value),
+)
 
 export type SessionEvent = z.infer<typeof SessionEvent>
 export type SessionCreated = z.infer<typeof SessionCreatedSchema>

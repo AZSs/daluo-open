@@ -94,7 +94,7 @@ export class CommandRegistry {
     const args = sp === -1 ? '' : body.slice(sp + 1).trim()
     const commandId = `c-${randomUUID()}` // 配对 run/done（spec 决策 2）
     // seq 走日志自身长度 + 1（与 lifecycle.nextSeq 同口径：loadEvents 保证密度，长度即末条 seq）。
-    const nextSeq = () => log.snapshot().length + 1
+    const nextSeq = () => log.nextSeq()
     // run 在 handler 调用**前**落盘（spec 决策 2）：事件进不了日志，历史就断了——fail loud。
     // recordArgs:false → args 字段整个不写（非空串遮蔽）。
     await log.append({

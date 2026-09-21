@@ -1802,7 +1802,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
           try {
             const log = await EventLog.restore(sessionFile, { onTruncated: () => undefined })
-            seq = log.snapshot().length + 1
+            seq = log.nextSeq()
             await log.append({
               sessionId: log.state.sessionId ?? String(wanted.session).replace(/\.jsonl$/u, ''),
               seq,
@@ -2133,7 +2133,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const sessionId = log.state.sessionId
         if (sessionId === undefined) return json(409, { error: '会话还没有身份（缺 session/created）', code: 'conflict' })
         await log.append({
-          sessionId, seq: log.snapshot().length + 1, ts: new Date().toISOString(),
+          sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
           type: 'policy/profile', profile: wanted.profile, by: 'user',
         })
         // 生效档跟着更新（下一次 /chat 会再按日志确认一次——这里只是让"当前这轮之后"立刻对）

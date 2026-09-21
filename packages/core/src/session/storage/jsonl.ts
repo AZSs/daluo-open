@@ -6,7 +6,7 @@
 import { mkdir, open, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-import { SessionEvent } from '../event/schema.ts'
+import { SessionEvent, SESSION_EVENT_TYPES } from '../event/schema.ts'
 import type { SessionEvent as SessionEventType } from '../event/schema.ts'
 
 /** 当前 JSONL 文件格式版本。 */
@@ -192,6 +192,36 @@ export interface LoadOptions {
   tolerateTornTail?: boolean
   /** 截断发生时的回调（供上层提示/记录）。 */
   onTruncated?: (info: TornTailInfo) => void
+  /**
+   * 未知但**标了 `ignorable: true`** 的事件被跳过时的回调（P0-6）。
+   * **必须给**（不给就等于静默丢事件——本仓禁止）——上层据此提示/记录。
+   */
+  onIgnored?: (info: IgnoredEventInfo) => void
+}
+
+/** 被跳过的未知事件（P0-6）：它是**更新版本**写的、且声明了「可以安全跳过」。 */
+export interface IgnoredEventInfo {
+  file: string
+  /** 1-based 行号（含版本头行）。 */
+  line: number
+  /** 那条事件的 type（非字符串时给占位说明）。 */
+  type: string
+  /** 那条事件的 seq（拿得到就给——seq 空档要靠它保持连续，见 EventLog.lastSeq）。 */
+  seq?: number
+}
+
+/**
+ * 未知事件类型（很可能来自**更新的 harness**）——**具名错误**，与「文件损坏」区分开（P0-6）。
+ *
+ * 为什么要单独一个类：此前未知类型会落到 `SessionEvent.parse` 失败 → 被包成 `corrupt session log`。
+ * 那是最误导的诊断——**文件没坏，是比代码新**；使用者会去"修"一份健康的日志。
+ * 对齐 dsh `SessionFormatUnsupportedError`（`session-persistence/src/storage-contract.ts:66-78`）。
+ */
+export class SessionFormatUnsupportedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SessionFormatUnsupportedError'
+  }
 }
 
 /**
@@ -225,13 +255,23 @@ export async function repairTornTail(file: string): Promise<void> {
  * - **末行** JSON 合法但 schema 非法 → throw（那是脏数据，不是崩溃残行，必须暴露）。
  * - 超版本头 → throw「需升级」。
  */
-export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<SessionEventType[]> {
+/**
+ * 读事件的**全部信息**版（P0-6）：除事件数组外，还给「**见到过**的最大 seq」。
+ *
+ * 为什么必须给：被跳过的 `ignorable` 事件**占着一个 seq**。若上层只按 `events.length` 算下一个 seq，
+ * 跳过一条就会造出**重复 seq** ⇒ 下次读日志报「seq 非单调」，会话「能读不能续写」。
+ * 故 `EventLog` 用 `lastSeenSeq` 做分配（`nextSeq()`），而不是数组长度。
+ */
+export async function loadEventsDetailed(
+  file: string,
+  opts: LoadOptions = {},
+): Promise<{ events: SessionEventType[]; lastSeenSeq: number }> {
   const tolerate = opts.tolerateTornTail ?? true
   let text: string
   try {
     text = await readFile(file, 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0 }
     throw error
   }
 
@@ -263,6 +303,8 @@ export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<
   }
 
   const events: SessionEventType[] = []
+  // 「见到过」的最大 seq（含被跳过的 ignorable 事件）——下一个 seq 由它推，不由数组长度推（见函数头注释）。
+  let lastSeenSeq = 0
   for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i]
     if (line === undefined || line.trim() === '') continue
@@ -284,6 +326,33 @@ export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
+    // **未知事件类型**：在 schema parse **之前**判（parse 会把「不认识」和「脏数据」混成同一个错）。
+    //
+    // **诊断必须收窄到「type 是字符串、且不在已知集合里」**：`type` 缺失/非字符串**不是**「更新的
+    // harness 写的」——任何版本都不会写出那种记录，那是**脏数据**，得继续走 parse 报 `corrupt`
+    // （本笔第一版把两者混成一个方向感知错误，被 `torn-tail.test.ts` 的既有夹具当场抓到）。
+    // 只有「认得格式、但这个 type 本版本不认识」才是方向问题：标了 `ignorable` ⇒ 跳过并如实报告；
+    // 没标 ⇒ 具名拒绝。
+    const rawType = raw['type']
+    if (typeof rawType === 'string' && !SESSION_EVENT_TYPES.has(rawType)) {
+      const rawSeq = raw['seq']
+      const seq = typeof rawSeq === 'number' && Number.isInteger(rawSeq) ? rawSeq : undefined
+      if (raw['ignorable'] === true) {
+        opts.onIgnored?.({
+          file,
+          line: i + 1,
+          type: rawType,
+          ...(seq !== undefined ? { seq } : {}),
+        })
+        if (seq !== undefined && seq > lastSeenSeq) lastSeenSeq = seq
+        continue
+      }
+      throw new SessionFormatUnsupportedError(
+        `session log "${file}:${i + 1}" 含本版本不认识的事件类型 ${JSON.stringify(rawType)}（seq ${String(rawSeq)}）` +
+          `且未标 ignorable——拒读：它很可能由**更新的 harness** 写出，静默跳过可能重构出一个错的会话。` +
+          `请升级，或让写入方给该事件标 ignorable: true。`,
+      )
+    }
     let parsed
     try {
       parsed = SessionEvent.parse(raw)
@@ -296,13 +365,23 @@ export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<
     // seq 单调唯一校验（审计 B10）：并发写坏（如 1,2,1,2）或重复 append 的日志，
     // 若在此静默放行，restore 后**每条 append 都会抛 seq 不单调**——会话「能读不能续写」，
     // 且故障延后到下一次交互才爆。故在读取时 fail loud。
-    const prev = events[events.length - 1]
-    if (prev && parsed.seq !== prev.seq + 1) {
+    // seq 单调校验按「见到过」的 seq 比（不是数组末条）：跳过 ignorable 事件后仍有空档，
+    // 按末条比会把**合法日志**误判成损坏（空档是设计允许的）。
+    if (lastSeenSeq > 0 && parsed.seq !== lastSeenSeq + 1) {
       throw new Error(
-        `corrupt session log at ${file}:${i + 1}: seq 非单调（前一条 ${prev.seq}，本条 ${parsed.seq}，须 === ${prev.seq + 1}）`,
+        `corrupt session log at ${file}:${i + 1}: seq 非单调（上一条 ${lastSeenSeq}，本条 ${parsed.seq}，须 === ${lastSeenSeq + 1}）`,
       )
     }
+    lastSeenSeq = parsed.seq
     events.push(parsed)
   }
-  return events
+  return { events, lastSeenSeq }
+}
+
+/**
+ * 读事件（策展面 API，形状不变）：`loadEventsDetailed` 的薄包装——只要事件数组的调用方（会话检索、
+ * 派生索引）继续用这个；需要 seq 累计信息的上层（`EventLog`）用 detailed 版。
+ */
+export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<SessionEventType[]> {
+  return (await loadEventsDetailed(file, opts)).events
 }

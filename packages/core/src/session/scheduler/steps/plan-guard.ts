@@ -137,7 +137,7 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
         if (sessionId !== undefined) {
           await log.append({
             sessionId,
-            seq: log.snapshot().length + 1,
+            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'message/user',
             content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划并用 ${EXIT_PLAN_MODE} 提交。`
@@ -153,7 +153,7 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
         if (sessionId !== undefined) {
           await log.append({
             sessionId,
-            seq: log.snapshot().length + 1,
+            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'message/user',
             content: `[system 纠正] ${planNudgeText(turns, planMaxTurns)}`,

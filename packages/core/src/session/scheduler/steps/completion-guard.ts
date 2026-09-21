@@ -506,7 +506,7 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
       if (sessionId) {
         await log.append({
           sessionId,
-          seq: log.snapshot().length + 1,
+          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: `[system 纠正] ${nudgeText(conditions, log.state.goal)}`,

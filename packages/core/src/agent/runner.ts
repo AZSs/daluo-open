@@ -399,7 +399,7 @@ export function makeAnnotator(log: EventLog): (event: EventBody) => Promise<void
     chain = chain.then(async () => {
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('annotate: 日志无 sessionId（缺 session/created）')
-      const seq = log.snapshot().length + 1
+      const seq = log.nextSeq()
       await log.append({ ...event, sessionId, seq, ts: new Date().toISOString() } as SessionEvent)
     })
     return chain
@@ -462,7 +462,7 @@ export class AgentRunner {
     if (startPlan) {
       await log.append({
         sessionId,
-        seq: log.snapshot().length + 1,
+        seq: log.nextSeq(),
         ts: new Date().toISOString(),
         type: 'plan/mode',
         active: true,
@@ -474,7 +474,7 @@ export class AgentRunner {
     // 每轮 append user（seq 续历史末尾）
     await log.append({
       sessionId,
-      seq: log.snapshot().length + 1,
+      seq: log.nextSeq(),
       ts: new Date().toISOString(),
       type: 'message/user',
       content: input.prompt,

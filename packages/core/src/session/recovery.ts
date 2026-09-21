@@ -59,7 +59,7 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
   if (pending.length === 0) return { closedToolCallIds: [], closedToolNames: [] }
 
   const sessionId = log.state.sessionId ?? ''
-  let seq = log.snapshot().length + 1
+  let seq = log.nextSeq()
   for (const p of pending) {
     await log.append({
       sessionId,

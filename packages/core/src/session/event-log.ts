@@ -4,7 +4,7 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
-import { appendEvent, fileIdentity, loadEvents, repairTornTail } from './storage/jsonl.ts'
+import { appendEvent, fileIdentity, loadEventsDetailed, repairTornTail, type IgnoredEventInfo } from './storage/jsonl.ts'
 import type { FileIdentity } from './storage/jsonl.ts'
 import type { TornTailInfo } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
@@ -23,17 +23,37 @@ export class EventLog {
    * （实证：内存 3 条 vs 磁盘 1 条，前两条永久丢失且无检测）。见 storage/jsonl.ts FileIdentity。
    */
   private identity: FileIdentity | undefined
+  /**
+   * 「见到过」的最大 seq（P0-6）：由恢复时的 `loadEventsDetailed.lastSeenSeq` 初始化，每次 append 后推进。
+   *
+   * **为什么不能按 `events.length` 推**：被跳过的 `ignorable` 事件**占着 seq**（它在磁盘上，只是本版本不认），
+   * 若按长度推会造出重复 seq ⇒ 下次读日志报「seq 非单调」，会话「能读不能续写」。
+   * 分配下一个 seq **一律走 `nextSeq()`**（单一来源）。
+   */
+  private lastSeq: number
 
-  private constructor(file: string, events: SessionEventType[], current: FoldedSession, identity?: FileIdentity) {
+  private constructor(
+    file: string,
+    events: SessionEventType[],
+    current: FoldedSession,
+    lastSeq: number,
+    identity?: FileIdentity,
+  ) {
     this.file = file
     this.events = events
     this.current = current
+    this.lastSeq = lastSeq
     this.identity = identity
   }
 
   /** 空会话（events=[], current=emptySession()）；首个 append 须 seq 1。 */
   static async create(file: string): Promise<EventLog> {
-    return new EventLog(file, [], emptySession())
+    return new EventLog(file, [], emptySession(), 0)
+  }
+
+  /** 下一个可用 seq（**唯一来源**——调用方别再算 `snapshot().length + 1`：跳过事件后那会撞号）。 */
+  nextSeq(): number {
+    return this.lastSeq + 1
   }
 
   /**
@@ -43,18 +63,26 @@ export class EventLog {
    * 随后**物理截掉残行**——否则残行会在下次 append 时变成「中间损坏行」，使会话下次启动彻底不可读。
    * 中间行损坏仍 fail loud。
    */
-  static async restore(file: string, opts: { onTruncated?: (info: TornTailInfo) => void } = {}): Promise<EventLog> {
+  static async restore(
+    file: string,
+    opts: {
+      onTruncated?: (info: TornTailInfo) => void
+      /** 未知但标了 `ignorable` 的事件被跳过时的回调（P0-6）——不给就等于静默丢，本仓不允许。 */
+      onIgnored?: (info: IgnoredEventInfo) => void
+    } = {},
+  ): Promise<EventLog> {
     let truncated: TornTailInfo | undefined
-    const events = await loadEvents(file, {
+    const { events, lastSeenSeq } = await loadEventsDetailed(file, {
       onTruncated: (info) => {
         truncated = info
       },
+      ...(opts.onIgnored ? { onIgnored: opts.onIgnored } : {}),
     })
     if (truncated) {
       await repairTornTail(file) // 截掉残行，避免污染后续 append
       opts.onTruncated?.(truncated)
     }
-    return new EventLog(file, events, foldSession(events), await fileIdentity(file))
+    return new EventLog(file, events, foldSession(events), lastSeenSeq, await fileIdentity(file))
   }
 
   /** 当前 fold 态（进程内运行态，可丢弃；与全量重放等价的证明见测试）。 */
@@ -81,10 +109,10 @@ export class EventLog {
     if (!parsed.success) {
       throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
     }
-    const lastSeq = this.events.length === 0 ? 0 : this.events[this.events.length - 1]!.seq
-    if (event.seq !== lastSeq + 1) {
+    // 按 lastSeq（含被跳过的 ignorable 事件的 seq）比，不按数组末条——见字段注释。
+    if (event.seq !== this.lastSeq + 1) {
       throw new Error(
-        `EventLog: seq 不单调（lastSeq=${lastSeq}，收到 ${event.seq}，须 === ${lastSeq + 1}）`,
+        `EventLog: seq 不单调（lastSeq=${this.lastSeq}，收到 ${event.seq}，须 === ${this.lastSeq + 1}）`,
       )
     }
     const first = this.events[0]
@@ -102,6 +130,7 @@ export class EventLog {
     // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
     this.identity = await appendEvent(this.file, event, this.identity)
     this.events.push(event)
+    this.lastSeq = event.seq
     this.current = foldEvent(this.current, event)
   }
 }
