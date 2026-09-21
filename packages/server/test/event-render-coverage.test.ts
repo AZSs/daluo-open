@@ -18,7 +18,8 @@ import { SessionEvent } from '@daluo/core/internal'
  * 要么画（`metaOf` 给标签）、要么不画（列进忽略行）；落到兜底就是红。
  */
 
-const UI = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+// 页面 JS 在 `ui/js.ts`（2026-09-21 从 `ui.ts` 拆出）：这里按**源码文本**切片断言，故读那个文件。
+const UI = readFileSync(new URL('../src/ui/js.ts', import.meta.url), 'utf8')
 
 /** 去注释（注释里提到类型名不算"表态"——这正是假绿的来源）。 */
 function stripComments(src: string): string {

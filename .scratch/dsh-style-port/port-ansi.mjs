@@ -12,7 +12,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 
 const SRC = 'packages/core/src/terminal/ansi.ts'
-const TARGET = 'packages/server/src/ui.ts'
+// 2026-09-21：页面三段从 9177 行的 `ui.ts` 拆开，内联副本（`ansi-core` 标记）落在页面 JS 那一段
+const TARGET = 'packages/server/src/ui/js.ts'
 const START = '/* ansi-core:start'
 const END = '/* ansi-core:end */'
 
@@ -43,11 +44,11 @@ export function generatedBlock() {
 const ui = readFileSync(TARGET, 'utf8')
 const from = ui.indexOf(START)
 const to = ui.indexOf(END)
-if (from < 0 || to < 0) throw new Error('ui.ts 里没有 ansi-core 标记')
+if (from < 0 || to < 0) throw new Error(`${TARGET} 里没有 ansi-core 标记`)
 /**
  * **按目标文件的行尾风格落盘**：`stripTypeScriptTypes` 只回 LF，而 Windows 检出（`core.autocrlf=true`）
- * 的 ui.ts 是 CRLF。不做这步的话两件事都会坏：①比对**只看行尾就报漂移**（于是本机恒红、
- * 而 Linux/CI 绿——假红把真漂移淹掉）；②生成器一旦真跑，会把 LF 行灌进 CRLF 文件，把 ui.ts 变成混合行尾。
+ * 的目标文件是 CRLF。不做这步的话两件事都会坏：①比对**只看行尾就报漂移**（于是本机恒红、
+ * 而 Linux/CI 绿——假红把真漂移淹掉）；②生成器一旦真跑，会把 LF 行灌进 CRLF 文件，把它变成混合行尾。
  * 行尾归一化**只用于拼接**：内容（剥类型后的正文）仍是逐字节比，改 core 照样红。
  */
 const EOL = ui.includes('\r\n') ? '\r\n' : '\n'

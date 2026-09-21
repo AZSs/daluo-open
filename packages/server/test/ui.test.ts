@@ -16,6 +16,19 @@ import * as coreExports from '@daluo/core/internal'
  * 且**结构上不可能**偷偷联网或注入（零外部引用 / 零 innerHTML / CSP）。
  */
 
+/**
+ * 三段页面源码的**原文**（2026-09-21 从那个 9177 行的 `ui.ts` 拆成 `ui/html.ts` / `ui/css.ts` / `ui/js.ts`）。
+ * 有几条判据扫的是**未求值的源码**（转义纪律、结构门），不是求值后的字符串——它们必须读文件，
+ * 且**必须读到那一段**：读错文件对**否定式**断言（`not.toContain`）当场变成永真的空判据。
+ */
+const UI_RAW = {
+  html: readFileSync(new URL('../src/ui/html.ts', import.meta.url), 'utf8'),
+  css: readFileSync(new URL('../src/ui/css.ts', import.meta.url), 'utf8'),
+  js: readFileSync(new URL('../src/ui/js.ts', import.meta.url), 'utf8'),
+}
+/** 整族模板（三段拼起来）——给「扫描范围含 CSS/HTML 段」那种判据用。 */
+const UI_RAW_ALL = `${UI_RAW.html}\n${UI_RAW.css}\n${UI_RAW.js}`
+
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-ui-'))
@@ -312,7 +325,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // ⇒ 页面脚本里字符串当场截断（`'` 开、真换行、`'` 闭），症状同样是「整页静默失效」而判据全绿。
     // 所以扫的是**未求值的源码**（不是求值后的 UI_JS：那里 `\n` 正是我们要的样子）——
     // 模板体里要写字面量转义，源码必须写两个反斜杠。扫描范围含 CSS/HTML 段（同一族模板）。
-    const source = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+    const source = UI_RAW_ALL
     // **覆盖面**：只收「煮出来是**行终止符**」的那几种——`\n \r \t`（tab 也算：模板里它会变成真 tab，
     // 落在字符串里无害，但落在注释/正则里就把行搅了）与 `\x0a/\x0d`。**其余 `\xNN`\uNNNN 不收**：
     // 煮成的是那个真字符，而「本意就是要那个字符」的写法（例如 join 用的 \u2002 分隔符）是正当的
@@ -352,7 +365,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 因为改前 `note()` 无条件 `add()` 到 `#stream` —— 设置里的动作跟「这一轮对话」没关系，
     // 它的回执没理由进聊天记录（那条纪律原本只钉了**措辞**，没钉**落点**，于是漏了这个洞）。
     // 取源与上一条同款：**未求值的源码**（markup 与 CSS 都在同一个模板里）。
-    const source = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+    // 2026-09-21 拆文件后 markup 在 `ui/html.ts`、CSS 在 `ui/css.ts`：两条断言各要一段，故两段都读。
+    const source = `${UI_RAW.html}\n${UI_RAW.css}`
     expect(source, '面板里有回执槽').toContain('id="setnote" role="status" aria-live="polite"')
     expect(source, '回执槽是面板内的一条横幅').toContain('.setnote{flex:none;margin:0 24px 10px;padding:8px 12px')
     // **断言限定在 `note()` 的函数体里**（第一版写成全文 toContain，结果是**假绿**：
@@ -1810,8 +1824,8 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
 
 describe('侧栏：死工作区收拢 + 移除登记（2026-09-17 事故的呈现侧）', () => {
   const html = uiHtml('', '')
-  const fs = require('node:fs') as typeof import('node:fs')
-  const js = fs.readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+  // 页面 JS 的**源码原文**（否定式断言读错文件会变成永真的空判据——这一条必须落在 `ui/js.ts` 上）
+  const js = UI_RAW.js
 
   it('★ 「目录不在了」收成一行：计数如实、可展开收起、展开态只在内存（不写偏好）', () => {
     expect(html).toContain('.wsdead{')
