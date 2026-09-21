@@ -5488,7 +5488,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G10-05 源码预算棘轮（redline 800 行 + 52 个点名巨石 ceiling 只降不升 + note 流水）** —— 现状：无；来源：E§4.1、1
 - [ ] **G10-06 文档索引校验（docs:check）与索引-内容一致性** —— 现状：无；来源：B§3.2、B§3.4、1
 - [ ] **G10-07 大规模静态门（60 个 verify-* 覆盖 doc-sync / 目录新鲜度 / 配置合法性 / JSDoc / i18n / 文档预算 / 应用入口）** —— 现状：无；来源：F§2I41、1
-- [x] **G10-08 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL）** —— **已落（2026-09-21，`<hash>`）**：`scripts/check-completeness.ts`（TypeScript scanner 只扫注释；`TODO_WRITE` 标识符与 `TODO.md` 文件引用不误报；`stub` 只有带未完成语义才报；vendor fork 与本闸自身排除；自检 + 150 文件下限）；已接入 `npm run check` / pre-commit。判据：当前源码 0 误报 + 已知 TODO / stub-for-now 红 + 合法样例绿 + 文件数下限。见 `spec/completeness-gate.md`。原述：无；来源：F§1.3、F§2I41、1
+- [x] **G10-08 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL）** —— **已落（2026-09-21，`40c80ca`）**：`scripts/check-completeness.ts`（TypeScript scanner 只扫注释；`TODO_WRITE` 标识符与 `TODO.md` 文件引用不误报；`stub` 只有带未完成语义才报；vendor fork 与本闸自身排除；自检 + 150 文件下限）；已接入 `npm run check` / pre-commit。判据：当前源码 0 误报 + 已知 TODO / stub-for-now 红 + 合法样例绿 + 文件数下限。见 `spec/completeness-gate.md`。原述：无；来源：F§1.3、F§2I41、1
 - [ ] **G10-09 分片覆盖率门（per-file 100%）+ 重复度门（jscpd）+ hygiene（publint/依赖/消费者检查）** —— 现状：无；来源：F§2I43、1
 - [ ] **G10-10 无 key 录制会话回放测试 + 快照所有权约定** —— 现状：无（D 只有 vitest）；来源：F§2I39、1
 - [ ] **G10-11 决策记录与事故复盘强制（Agent Notes 2,206 篇 + postmortem 4 篇）** —— 现状：无；来源：F§2I40、1
@@ -5936,7 +5936,7 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 1. **子命令形状是被 CLI 解析器逼出来的**：我第一版写 `daluo rewind --to x`，测试全红——`parseCliArgs`
    把 `argv[0]` **原样**当 `command`（连 `--to` 也会被当成命令名）⇒ 本仓 CLI 一律是「子命令在前、选项在后」
    （`session rename …` 同形）。**设计要跟着既有的解析器走，不是反过来。**
-2. **退出码分档有理由**：`2` = 用法/用户错误（没快照 / 缺 `<hash>` / `--path` 没跟 `to` / 不认识的子命令）；
+2. **退出码分档有理由**：`2` = 用法/用户错误（没快照 / 缺 `40c80ca` / `--path` 没跟 `to` / 不认识的子命令）；
    `1` = 回退操作本身失败——**不把「hash 打错」与「环境坏了」都冒充成用法错误**（引擎只回 `ok:false + reason`，
    分不出来就别硬分），并给出下一步（`daluo rewind ls` 看一眼）。
 
@@ -5983,7 +5983,7 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2965 passed / 7 skipped**，较校对前 +3；测试文件仍 253）。
 
-## G10-08 落地：完整度门（2026-09-21，`<hash>`）
+## G10-08 落地：完整度门（2026-09-21，`40c80ca`）
 
 **做了什么**：`scripts/check-completeness.ts` + `package.json` 接入 `npm run check`（含 pre-commit）。
 
