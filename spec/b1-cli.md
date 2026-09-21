@@ -34,10 +34,26 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 | `config` | zod 缺 `DALUO_LLM_*`（loadLlmConfig throw 的 issue path） | 3 | 项目根 `.env` 或环境配 `DALUO_LLM_BASE_URL/API_KEY/MODEL` |
 | `corrupt` | session log 损坏 / format version（EventLog restore throw） | 4 | 日志文件损坏（路径）；可忽略/删 |
 | `network` | fetch 失败 / ECONNREFUSED / 连接 | 1 | 检查网络 / base URL |
-| `timeout` | AbortError（超时） | 1 | 重试或调大超时 |
+| `timeout` | **`LlmTimeoutError`（按类名）** / `TimeoutError` / 超时文案 | 1 | 重试或调大超时 |
+| `interrupted` | `AbortError` / `user-interrupt`（**用户中断，不是超时**） | 130 | 不提示重试（那是误导） |
 | `unknown` | 其他 | 1 | 错误 message |
 
 - 纯函数 `classifyCliError(error)` 可测；`main` 接线统一打印 `daluo: <分类消息>` + hint，`process.exit(code)`。
+- **识别按类名，不按文案**（2026-09-21 订正）：超时那条原先只认 `TimeoutError` + 文案里的 `timeout`，
+  而两条超时路径只有一条的文案恰好含 `timeout`——流式 idle watchdog 的原文是
+  `LLM streaming: idle 超过 Xms 无数据（watchdog）`（一个 timeout 字样都没有）⇒ 落到 `unknown`：
+  退出码仍是 1，但 kind 与 hint 全错（用户看不到「可重试」）。**文案匹配只留作兜底。**
+  （上表里 `interrupted` 那一行也据此补上——原先写成 `timeout | AbortError`，与「中断必须与超时分开」自相矛盾。）
+- **端到端判据**（`packages/cli/test/exit-code-e2e.test.ts`，2026-09-21 加）：真起子进程量 **network(1)
+  / timeout(1) / config(3)** 三档。此前只有纯函数单测——「`run` 这条路真的把错误抛到顶层、
+  `main().catch` 真的按分类退出」一句都没被钉住（TODO 里那条「致命错误仍 exit 0」正是因此
+  既无法复现也无法防回归）。变异（把 `process.exit(classified.exitCode)` 改成 `process.exit(0)`）三档全红。
+- **仍未定（口径项，证据与复现见 `.scratch/llm-exit-code/README.md`）**：
+  ① **子运行**里的致命错误（子代理超时）被 `subagent.ts:227` 当作**普通工具失败**吸收 ⇒
+  主 run 正常收尾 ⇒ 进程 **exit 0**（已复现：主 run 派子代理 → 子代理请求挂住 → 主 run 继续收尾）；
+  ② `daluo run` 现在**完全不看 `stopReason`** ⇒ 被预算截断 / 目标未确认完成 / 循环熔断这些
+  「没真正干完」的收尾也都是 0。两条都要不要映射成非 0（以及会不会带来「模型重试成功也非 0」的假红），
+  是**产品口径**，未自作主张。
 
 ### 3. 参数/usage 完善
 

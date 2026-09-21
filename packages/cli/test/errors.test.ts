@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog, loadLlmConfig } from '@daluo/core'
+// 按**源码路径**引那个类（不在 core 策展导出面上，改导出面要动 api-surface 快照——不值得为一个判据动：
+// 跨包按源码路径引在测试里是本仓既有手法，server 侧多条判据也这么引 core）
+import { LlmTimeoutError } from '../../core/src/llm/retry.ts'
 import { classifyCliError } from '../src/errors.ts'
 
 /** CLI 错误分类（spec/b1-cli.md）：config/corrupt/network/timeout/unknown → kind + 稳定 exit code + hint。 */
@@ -76,6 +79,19 @@ describe('classifyCliError', () => {
     expect(c.kind).toBe('timeout')
     expect(c.exitCode).toBe(1)
     expect(c.hint).toContain('重试')
+  })
+
+  it('timeout：**LlmTimeoutError 按类名认**（不靠文案）——流式 watchdog 那条不含 timeout 字样', () => {
+    // 现场（2026-09-21 查 2026-09-14 那条 TODO 时发现）：超时是 **`LlmTimeoutError`**（`retry.ts:34`，
+    // name 就是它），而这里原先只认 `TimeoutError` + 文案里的 "timeout"。两条超时路径里，
+    // 首字节超时的文案恰好含 "timeout"（于是碰巧分类对），而**流式 idle watchdog** 的文案是
+    // `LLM streaming: idle 超过 90000ms 无数据（watchdog）`——一个 timeout 字样都没有 ⇒
+    // 落到 `unknown`：退出码仍是 1（不致误报成功），但 kind 与 hint 全错，用户看不到「可重试」。
+    const err = new LlmTimeoutError('LLM streaming: idle 超过 90000ms 无数据（watchdog）')
+    const c = classifyCliError(err)
+    expect(c.kind, '按类名认，别靠文案').toBe('timeout')
+    expect(c.exitCode).toBe(1)
+    expect(c.hint, '超时要给出可操作的提示').toContain('重试')
   })
 
   it('unknown：其他错误 → kind unknown exit 1', () => {
