@@ -45,11 +45,23 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 **已落（本片）**：引擎——`createCheckpoint` / `listCheckpoints` / `restoreCheckpoint` + 三条硬约束 +
 自包含防护 + 体积上限 + 选择性 restore；判据 9 条；变异 3 条。
 
-**未落（下一片，`TODO.md` 的 `P0-8` 因此未勾）**：
-- **自动打点**：`write_file`/`edit`/`multiedit` 成功后自动 checkpoint（接线在**后置决策点**——与
-  `afterEditDiag` 同一接缝，`plugin/builtins.ts` 的 entry 形态）。
-- **用户入口**：CLI（`rewind` 列表 / 选择性回退）与页面（轨迹里显示「这轮改了哪些文件、可回退」）。
-- **触发条件**：无——这两片是本条的**必要部分**，不是可选项；只是体量上分两次落。
+**第二片已落（2026-09-21）**：**变更前自动打点**——dispatch step 在 `executeCall` **之前**调
+`checkpointBeforeMutation`（`workspace/mutation-checkpoint.ts`），这批要跑 `write_file`/`edit`/`multiedit`
+就先把当前状态快照下来；`DALUO_SNAPSHOT=off` 可关；无 cwd / 关了 / 非文件类工具 → 静默 no-op。
+顺带补齐 `env.cwd` 到 `tui.ts` / `server.ts`（此前不传 ⇒ 那两处会**静默不打点**）。
+
+- **为什么是「变更之前」而不是「之后」**（想错会让整个功能没意义）：快照记录的是**那一时刻的磁盘**。
+  打在之后，回退到它**撤销不了这次改动**（它本身就含改后内容）——而「改坏了要回退」正是本功能的全部意义。
+  打在之前才有「撤销这一步」的语义；顺带还覆盖「工具写到一半失败」那种半成品。
+  **判据就是钉这个**：★ 端到端跑一次真 `edit`，断言影子仓库里那个文件是**变更前**的内容。
+- **落点为什么内联在 dispatch step**（不走插件/决策点）：先例是 `recordFileState`（同属 harness 内部行为，
+  无第三方要拦它），内联一处比「新 entry + assembly 输入 + CLI 装配」三处小得多；且 `executeCall` 拿不到 cwd
+  （它第一参是决策 Context），而 step 有 `ctx.workspace?.cwd`——这也决定了落点只能是 step。
+
+**未落（第三片，`TODO.md` 的 `P0-8` 因此仍不勾）**：
+- **用户入口**：CLI（`daluo rewind` 列表 / 选择性回退）与页面（轨迹里显示「这轮改了哪些文件、可回退」）。
+  引擎与自动打点都已就位，缺的只是「怎么让用户看见并触发」——**没有它，这条对用户仍不可用**，故不勾。
+- **触发条件**：无——这是本条的**必要部分**，不是可选项；只是体量上分三次落。
 
 ## Testing Decisions
 
@@ -58,7 +70,16 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
   `log`、`rev-parse --all`、`status --porcelain -uno`，并带阳性对照「我那次改动 git 确实看得见」）/
   ★自包含防护（`ls-tree` 里没有 `.daluo`）/ ★超限跳过且如实列出 / **★永不抛**（`PATH` 注入模拟无 git）/
   无变更不造空 commit / list 新→旧带 label 与时间 + 未建仓库 `ok:false` / `paths` 限定只快照指定路径。
-- **变异（「规则必红过」）**：**M-A** 去掉 `:(exclude).daluo` ⇒ **4 红**（影子仓库把自己吞了）；
+  **断言口径的一处更正（如实记）**：「不污染用户 .git」原先用 `git log --oneline --all` 比对，全量跑时撞到
+  `refs/notes/*` 里一条 `Notes added by 'git notes add'`（**本仓源码里没有任何 `git notes` 调用，来源未查明**）
+  ⇒ `--all` 把**环境写的隐藏引用**也拉进来，断言太宽。现改为钉**我真正在意的性质**：`log --oneline`（HEAD 可达）
+  + `rev-parse HEAD` + `for-each-ref refs/heads` 三项不变。
+- 第二片判据 +5（`core/test/workspace/mutation-checkpoint.test.ts`）：开关口径（缺省开 / `off` 才关）/ 路径口径
+  （write·edit 取 `path`、multiedit 取 `paths[]`、非文件类工具为空）/ 无 cwd·关了·非文件类 → no-op 且**不留痕** /
+  **★ 端到端：真 `edit` 跑完后影子仓库里是「变更前」内容** / `DALUO_SNAPSHOT=off` 不打点但工具照常改文件。
+  第二片变异：**M-A** 把打点从「变更前」挪到「变更后」（执行之后）⇒ **1 红**——正好是那条 ★ 语义判据；
+  **M-B** 开关失效（`off` 也照打）⇒ **2 红**；**M-C** 去掉「无 cwd 不打点」守卫 ⇒ **2 红**。退出码均 1。
+- 第一片变异（「规则必红过」）：**M-A** 去掉 `:(exclude).daluo` ⇒ **4 红**（影子仓库把自己吞了）；
   **M-B** 去掉体积上限 ⇒ **1 红**；**M-C** `runGit` 失败即抛 ⇒ **2 红**，但红法是**挂住 30s 超时**
   （promise 永不 settle）——据此加了回调体兜底，让「永不抛」成为结构性质。**如实记**：兜底之后
   M-C 不再能把这个实现弄红（它已被结构性免疫），这条变异的价值是**发现了挂住**，不是持续守门。

@@ -1224,6 +1224,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             ...(runSkills === undefined ? {} : { skills: runSkills }),
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
             planMode: opts.planMode ?? 'auto',
+            // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
+            // 与 `toolResultsDir: toolResultsDirOf(activeRoot)` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
+            env: { cwd: activeRoot },
             // 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**——设置面板那行为准，
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
             requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
