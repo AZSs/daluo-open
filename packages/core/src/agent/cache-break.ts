@@ -23,15 +23,24 @@ export interface PromptFingerprint {
   toolsHash: string
   /** 工具名列表（用于区分「工具增删」与「同名工具的 schema 变了」）。 */
   toolNames: readonly string[]
-  /** 每个工具的 schema 指纹（含 name/description/parameters 的序列化）。 */
+  /**
+   * 每个工具的 schema 指纹，**拆两半**：`descriptionHash:parametersHash`。
+   * 拆开是为了能说出「是哪个工具的**哪一半**变了」——参考实现的原话就是「点名哪个工具的 description 变了」，
+   * 而笼统一句「grep 的 schema 变了」在复盘时不可行动（`2026-09-21` 自审 M3）。
+   */
   perToolHashes: Readonly<Record<string, string>>
   model: string
   /**
-   * 投影后的消息条数。**只增 = 追加（安全）；减少 = 历史被重写**（本仓唯一的形态是压缩）。
-   * 为什么不用历史哈希：投影是**只追加**构造的（`request-invariant.ts` 逐条比对重建结果），
-   * 条数不减即视为只追加；另存一份历史哈希就是第二份真相。
+   * 投影后的消息条数。只增 = 追加（安全）；**减少或与历史指纹不符 = 历史被重写**。
    */
   messageCount: number
+  /** 投影整体的指纹（逐条字节）。条数相同但内容被换掉时靠它看出来。 */
+  historyHash: string
+  /**
+   * 投影**第一条**的指纹。历史头（`[前文摘要] …`）被压缩换掉时它必变，**与追加无关**——
+   * 这是「连续两次压缩、条数恰好相同」那种形态的唯一可靠信号（自审 S1）。
+   */
+  headHash: string
 }
 
 export type CacheBreakField = 'system' | 'tools' | 'tool-schema' | 'model' | 'history-rewritten'
@@ -56,23 +65,44 @@ export function fingerprintPrompt(input: {
   system: string
   tools: readonly unknown[]
   model: string
-  messageCount: number
+  /** 投影后的消息（`chatMessages`）——条数、整体、头都从它派生。 */
+  messages: readonly unknown[]
 }): PromptFingerprint {
   const toolNames: string[] = []
   const perToolHashes: Record<string, string> = {}
-  for (const t of input.tools) {
-    const name = nameOf(t)
-    if (name === undefined) continue
-    toolNames.push(name)
-    perToolHashes[name] = fileHash(JSON.stringify(t))
+  const 有序键: string[] = []
+  for (const [i, t] of input.tools.entries()) {
+    // **未具名条目给合成键**（原始 schema 形状）：跳过它会让「工具面变了但没名字」的形态
+    // 整体指纹变了、逐条却零差异 ⇒ 一个 finding 都不产生（自审 M2）
+    const 真名 = nameOf(t)
+    const 键 = 真名 ?? `#${i}`
+    // 形状两套都要认：LLM 工具定义是 `{type,function:{name,description,parameters}}`，
+    // 原始 schema 可能直接平铺（`{name,description,parameters}`）——只读一边就会把 description 当空串。
+    const shape = t as { description?: unknown; parameters?: unknown; function?: { description?: unknown; parameters?: unknown } }
+    const description = shape.description ?? shape.function?.description
+    const parameters = shape.function?.parameters ?? shape.parameters
+    toolNames.push(键)
+    // 三段：name/entry · description · parameters。**未具名条目把整条塞进第一半**——
+    // 否则两条原始 schema 都叫 `#0`、哈希一样 ⇒「工具面变了却逐条零差异」（自审 M2 的洞）。
+    perToolHashes[键] = [
+      fileHash(真名 ?? `#${i}:${JSON.stringify(t)}`),
+      fileHash(String(description ?? '')),
+      fileHash(JSON.stringify(parameters ?? null)),
+    ].join(':')
+    有序键.push(`${键}=${perToolHashes[键]}`)
   }
+  const 头 = input.messages[0]
   return {
     systemHash: fileHash(input.system),
-    toolsHash: fileHash(JSON.stringify(input.tools)),
+    // **由有序的「名字=逐工具指纹」派生**（不是 `JSON.stringify(tools)`）：顺序对调也算变，
+    // 且与逐工具指纹同源（自审 M2 的两条洞由这一处一起补）
+    toolsHash: fileHash(有序键.join('\n')),
     toolNames,
     perToolHashes,
     model: input.model,
-    messageCount: input.messageCount,
+    messageCount: input.messages.length,
+    historyHash: fileHash(JSON.stringify(input.messages)),
+    headHash: fileHash(JSON.stringify(头 ?? null)),
   }
 }
 
@@ -95,6 +125,8 @@ export function diffPromptFingerprints(prev: PromptFingerprint, next: PromptFing
   if (prev.toolsHash !== next.toolsHash) {
     const added = next.toolNames.filter((n) => !prev.toolNames.includes(n))
     const removed = prev.toolNames.filter((n) => !next.toolNames.includes(n))
+    const 同名但顺序不同 =
+      added.length === 0 && removed.length === 0 && prev.toolNames.join(',') !== next.toolNames.join(',')
     if (added.length > 0 || removed.length > 0) {
       findings.push({
         field: 'tools',
@@ -105,37 +137,67 @@ export function diffPromptFingerprints(prev: PromptFingerprint, next: PromptFing
           ...(removed.length > 0 ? [`移除：${removed.join('、')}`] : []),
         ].join('；'),
       })
+    } else if (同名但顺序不同) {
+      // 顺序也是前缀的一部分（schema 在 token 流里的先后变了 ⇒ 从那里起全失效）
+      findings.push({
+        field: 'tools',
+        before: prev.toolNames.join(','),
+        after: next.toolNames.join(','),
+        detail: '工具顺序变了',
+      })
     }
     // 名字没变但整体指纹变了 ⇒ 某个 schema 变了：**点名是哪个**（77% 的工具断裂属于这一类）
     for (const name of next.toolNames) {
       const before = prev.perToolHashes[name]
       const after = next.perToolHashes[name]
       if (before !== undefined && after !== undefined && before !== after) {
-        findings.push({ field: 'tool-schema', before, after, detail: name })
+        findings.push({ field: 'tool-schema', before, after, detail: `${name}（${描述哪半变了(before, after)}）` })
       }
     }
   }
   if (prev.model !== next.model) {
     findings.push({ field: 'model', before: prev.model, after: next.model })
   }
-  if (next.messageCount < prev.messageCount) {
+  // **历史被重写**（自审 S1）：条数减少（压缩）**或**条数没变而头/整体换了（连续压缩的形态）。
+  // 只判「减少」会让最该出现的场景静默——投影恒收敛到 keepMessages+1 条，两次压缩条数相同。
+  if (
+    next.messageCount < prev.messageCount
+    || next.headHash !== prev.headHash
+    || (next.messageCount === prev.messageCount && next.historyHash !== prev.historyHash)
+  ) {
     findings.push({ field: 'history-rewritten', before: String(prev.messageCount), after: String(next.messageCount) })
   }
   return { findings, appendOnly: findings.length === 0 && next.messageCount > prev.messageCount }
 }
 
+/** 逐工具指纹三段（`name:description:parameters` 各自的 hash）⇒ 说得出是哪一半变了。 */
+function 描述哪半变了(before: string, after: string): string {
+  const 半名 = ['name/entry', 'description', 'parameters'] as const
+  const 前 = before.split(':')
+  const 后 = after.split(':')
+  const 哪几半 = 半名.filter((_, i) => 前[i] !== 后[i])
+  return `${哪几半.length === 0 ? 'schema' : 哪几半.join(' 与 ')} 变了`
+}
+
 /** 人话一句（供 `daluo usage` 与事件复盘渲染；字段名用本仓的领域词）。 */
 export function describeCacheBreak(findings: readonly CacheBreakFinding[]): string {
-  const 词: Record<CacheBreakField, string> = {
-    system: '静态 system',
-    tools: '工具清单',
-    'tool-schema': '工具 schema',
-    model: '模型',
-    'history-rewritten': '历史被重写',
+  return findings.map(描述一条).join('；')
+}
+
+/** 单条断裂的人话（**数字要留下来**：`history-rewritten` 的 `40→3` 比「变了」有用得多）。 */
+function 描述一条(f: CacheBreakFinding): string {
+  switch (f.field) {
+    case 'system':
+      return '静态 system 变了'
+    case 'tools':
+      return f.detail === undefined || f.detail === '' ? '工具清单变了' : `工具清单变了（${f.detail}）`
+    case 'tool-schema':
+      return `工具 schema 变了（${f.detail ?? '未知工具'}）`
+    case 'model':
+      return `模型变了（${f.before} → ${f.after}）`
+    case 'history-rewritten':
+      return `历史被重写（${f.before} → ${f.after} 条）`
   }
-  return findings
-    .map((f) => (f.field === 'tool-schema' ? `${词[f.field]}（${f.detail ?? '?'}）变了` : f.detail === undefined ? `${词[f.field]}变了` : `${词[f.field]}${f.detail}`))
-    .join('；')
 }
 
 /**

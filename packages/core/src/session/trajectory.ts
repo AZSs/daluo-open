@@ -111,6 +111,10 @@ const META_KINDS: Record<string, TrajectoryCellKind> = {
   'subagent/report': 'subagent',
   'workflow/start': 'workflow',
   'workflow/end': 'workflow',
+  // 缓存断裂归因（G1-04）：**表态**（不然会落到兜底、把内部类型名印成裸格——自审 L1）。
+  // 归为 `event`（诊断事实，同 `prompt/system` 的处理）：它确实是那次跑真实发生的一部分，
+  // 但不进对话流；label 走 `labelOfEvent`，取不到字段时退回类型名——这里给它一句人话。
+  'prompt/cache-break': 'event',
 }
 
 /** 明确**不进轨迹**的事件（不是漏：它们要么是身份元数据，要么是产物的一部分）。 */
@@ -171,6 +175,14 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       const parts = Array.isArray(e.content) ? (e.content as { type?: string; text?: string }[]) : []
       const text = parts.filter((p) => p.type === 'text').map((p) => String(p.text ?? '')).join(' ')
       return text.trim() === '' ? undefined : shortLabel(text)
+    }
+    // 缓存断裂归因（G1-04）：字段是 `findings`（数组）⇒ 走不到下面那张字符串表，得自己给一句人话，
+    // 否则轨迹格里就是一行内部类型名（自审 L1）
+    if (event.type === 'prompt/cache-break') {
+      const findings = Array.isArray(e.findings) ? (e.findings as { field?: string; detail?: string }[]) : []
+      const 名: Record<string, string> = { system: 'system', tools: '工具清单', 'tool-schema': '工具 schema', model: '模型', 'history-rewritten': '历史重写' }
+      const 要点 = findings.map((f) => `${名[f.field ?? ''] ?? f.field ?? '?'}${f.detail === undefined ? '' : `(${f.detail})`}`).join('、')
+      return 要点 === '' ? '缓存断裂' : `缓存断裂：${要点}`
     }
     for (const key of ['objective', 'content', 'query', 'text', 'reason', 'name', 'title', 'status', 'path', 'command']) {
       const value = e[key]

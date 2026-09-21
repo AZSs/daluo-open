@@ -41,6 +41,8 @@ export interface CacheDiagnostics {
    * 「这次为什么没命中」由此可答——命中率数字只说明「有没有」，归因才说明「为什么」。
    */
   breaks: readonly { seq: number; summary: string; prevSystemSeq?: number }[]
+  /** 日志里断裂归因的**总条数**（`breaks` 只回放最近几条；不报总数就会被误读成「只断过这几条」）。 */
+  breaksTotal: number
 }
 
 const CHECKLIST = ['上下文是否频繁变化', '提示结构是否稳定', '任务是否被拆得过碎'] as const
@@ -89,6 +91,7 @@ export function cacheDiagnosticsForEvents(events: readonly SessionEvent[]): Cach
     findings,
     checklist: CHECKLIST,
     breaks: cacheBreaksForEvents(events),
+    breaksTotal: cacheBreakCountForEvents(events),
   }
 }
 
@@ -107,6 +110,13 @@ export function cacheBreaksForEvents(events: readonly SessionEvent[]): CacheDiag
     })
   }
   return out.slice(-MAX_REPORTED_CACHE_BREAKS)
+}
+
+/** 日志里全部断裂归因的条数（读侧只回放最近 N 条 ⇒ 要能说出「一共几条、这里没显示几条」）。 */
+export function cacheBreakCountForEvents(events: readonly SessionEvent[]): number {
+  let n = 0
+  for (const e of events) if (e.type === 'prompt/cache-break') n += 1
+  return n
 }
 
 function formatTokens(tokens: number): string {
@@ -136,10 +146,17 @@ export function formatCacheDiagnostics(d: CacheDiagnostics): string {
 
 /**
  * 断裂归因的一行（没有断裂 ⇒ undefined，**逐轮多一行会把 usage 挤满**）。
- * 复盘指引：拿 seq 与 `prevSystemSeq` 去日志里取**前后两份原文**（system 正文本来就在日志里）。
+ *
+ * 复盘指引按字段分流（2026-09-21 自审 M3）：
+ * - `静态 system 变了` ⇒ 拿 seq 与 `prevSystemSeq` 取**前后两份 `prompt/system` 原文**对比（正文在日志里）；
+ * - `工具 schema 变了` ⇒ 看事件里的 `detail`（点名到工具 + 是哪一半变的）——逐工具原文**不在日志里**
+ *   （`prompt/system` 只记工具名与整体指纹），要改什么得回代码/配置；
+ * - `历史被重写` ⇒ 看那几个 seq 之间的 `compaction/summary`（条数变化也写在文案里）。
  */
-export function formatCacheBreaks(breaks: CacheDiagnostics['breaks']): string | undefined {
+export function formatCacheBreaks(breaks: CacheDiagnostics['breaks'], total = breaks.length): string | undefined {
   if (breaks.length === 0) return undefined
   const 逐条 = breaks.map((b) => `#${b.seq} ${b.summary}`).join('；')
-  return `cache 断裂：${逐条}（复盘：取这些 seq 与其 prevSystemSeq 的 prompt/system 原文对比）`
+  // **总数要说出来**：只回放最近 N 条而不报总数，复盘者会以为就断了这几条
+  const 头部 = total > breaks.length ? `cache 断裂（最近 ${breaks.length}/${total} 条）：` : 'cache 断裂：'
+  return `${头部}${逐条}`
 }
