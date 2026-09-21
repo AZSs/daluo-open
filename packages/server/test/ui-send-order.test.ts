@@ -13,7 +13,8 @@ import { describe, expect, it } from 'vitest'
  * （不追加到流尾——那会重演同一个倒置）。下面三段各自钉住这条链的一环。
  */
 
-const UI = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8')
+// 页面 JS 在 `ui/js.ts`（2026-09-21 从 `ui.ts` 拆出）：这里按**源码文本**切片断言，故读那个文件。
+const UI = readFileSync(new URL('../src/ui/js.ts', import.meta.url), 'utf8')
 
 /** 去注释（注释里提到这些名字不算——这正是假绿的来源）。 */
 function stripComments(src: string): string {

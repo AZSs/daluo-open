@@ -1518,6 +1518,25 @@ dsh 那版是别的控件，照抄不了。
   本仓 `.git` 217M 里它占 82%，`objects` 只有 38M）。**没动它**——那里面是可回溯的 AI 工作日志，删了不可逆。
 - **验证**：`npm run check` 全绿——**242 文件 / 2837 用例通过**（+7 skip），四道闸（typecheck / erasable / templates / site）都过。
 
+### ③ 页面三段分层：9177 行单文件拆开（`ui.ts` → `ui/{html,css,js}.ts`）
+
+- 切分**不改内容**，判据是**输出逐字节相同**：`uiHtml()`（4 组入参，含畸形 `themeCss`）+ `UI_JS`
+  拼成 1,324,440 字节基线，切前切后 `cmp` **完全一致**。
+- 入口 `packages/server/src/ui.ts` 变 facade（只 re-export `uiHtml` / `UI_JS`）⇒ `server.ts` 的两个端点与
+  十几处 import **一行未动**。
+- **跟着改的闸与判据**（都按**文件路径**读源码：切了文件不改 = 漏检 / 空判据）：
+  `scripts/check-embedded-templates.ts` 的 TARGETS 从 1 段变 3 段（各自 `minLines`）；覆盖口从「一个文件名」
+  改成 `<原路径>=<替换路径>`，**并新增一道自证**——覆盖没受检的路径 ⇒ 退出码 2（否则闸去扫真源码、
+  而判据以为自己改过了 = **静默恒绿的假判据**），判据 `check-templates.test.ts` 已钉这条。
+  `check-templates` / `event-render-coverage` / `ui-send-order` / `ui.test.ts` 四处**按源码文本切片**的判据全部改指新文件
+  （`ui.test.ts` 那三条**否定式**断言尤其要指对：读错文件当场变永真）。`.scratch/dsh-style-port/port-ansi.mjs`
+  的 `TARGET` 改指 `ui/js.ts`（生成区段判据 `--check` 绿）。
+- 顺带删掉死代码 `CHEVRON`（切分时发现：只定义、零引用）。
+- **如实记**：`ui/js.ts` / `ui/css.ts` 里**仍是模板字面量**，CSS 段那 12 处转义反引号（写成 `\``）的书写税
+  **没消失**——真解法是把两段做成**真资源文件**（要动 esbuild 打包 + dist 布局 + `verify:install`），这次没动。
+  `.scratch` 下另有约 20 个**历史一次性脚本**（`mutate-*` / `fix-backticks` 等）硬编码了旧路径，
+  它们**不被任何闸调用**，未改（重跑前需自行改路径）。
+
 ## 已完成（commit 索引）
 
 ### 工程基座

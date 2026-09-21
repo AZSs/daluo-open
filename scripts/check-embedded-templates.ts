@@ -1,12 +1,15 @@
 /**
  * 嵌入模板字面量检查（spec/web-ui.md 决策 63/64 的现场产物）。
  *
- * **要抓的错**：`packages/server/src/ui.ts` 把 CSS / HTML / 页面 JS **当成模板字面量的内容**装着
- * （`uiHtml` 的返回值与 `UI_JS`）。在这种文件里写一个**没转义**的反引号（最常见：注释里写
+ * **要抓的错**：页面那三段（`ui/html.ts` 的 `uiHtml` 返回值、`ui/css.ts` 的 `UI_CSS`、
+ * `ui/js.ts` 的 `UI_JS`）把 HTML / CSS / JS **当成模板字面量的内容**装着。
+ * 在这种文件里写一个**没转义**的反引号（最常见：注释里写
  * 「`isConnected` 那个判断」这种引用），模板会**当场提前闭合**：余下的 CSS/JS 变成普通 TS 代码。
  * 轻则 tsc 报一个**几百行之外**的语法错（我在这一个文件上一天被坑 9 次，每次都要往回翻找真正那行）；
  * 重则**同行两个**游离反引号（第一个闭合、第二个又开一个新模板把余下全文吞掉）⇒ 语法上**仍然合法**，
  * 页面静默少半截脚本。
+ * （2026-09-21 之前这三段挤在一个 9177 行的 `ui.ts` 里；拆开后受检目标从一个文件变成三个，
+ * 判据一条没放松。）
  *
  * **判据是「提前闭合」本身，不是「找游离反引号」**：真去找游离反引号需要一套文本状态机，
  * 而它在本仓**误报**（中文注释里的单引号会把它带跑偏）；「多行模板收尾必须在行首」也不行
@@ -28,19 +31,37 @@ import ts from 'typescript'
  * 悄悄变短正是这个 bug 的形状，不该被静默放过）。
  */
 const TARGETS = [
-  { file: 'packages/server/src/ui.ts', name: 'uiHtml 的返回值', anchor: 'return `<!doctype html>', minLines: 1500 },
-  { file: 'packages/server/src/ui.ts', name: 'UI_JS', anchor: 'export const UI_JS = `(function () {', minLines: 5000 },
+  { file: 'packages/server/src/ui/html.ts', name: 'uiHtml 的返回值', anchor: 'return `<!doctype html>', minLines: 200 },
+  { file: 'packages/server/src/ui/css.ts', name: 'UI_CSS', anchor: 'export const UI_CSS = `', minLines: 1700 },
+  { file: 'packages/server/src/ui/js.ts', name: 'UI_JS', anchor: 'export const UI_JS = `(function () {', minLines: 5000 },
 ]
 
 /**
- * 可指定文件（判据用）：`node scripts/check-embedded-templates.ts <file>`。
+ * 覆盖映射（判据用）：`node scripts/check-embedded-templates.ts <原路径>=<替换路径> [更多…]`。
  *
  * **为什么要有这个口**：判据要「真塞一个游离反引号、看闸红不红」，而它**不能改真源码**——
- * vitest 并行跑，同刻读 `ui.ts` 的判据会读到被改坏的内容（第一版就这么干的，当场在别的判据上
- * 造成一次假红）。改成在**临时副本**上做，两边都不脏。两条 `TARGETS` 都在同一个文件里，故一个入参够用。
+ * vitest 并行跑，同刻读同一份文件的判据会读到被改坏的内容（第一版就这么干的，当场在别的判据上
+ * 造成一次假红）。改成在**临时副本**上做，两边都不脏。
+ *
+ * 入参形状从「一个文件名」改成「原路径=替换路径」：2026-09-21 拆文件后目标分布在三个文件里
+ * （都叫 `ui.ts` 的那个世界结束了），一个入参不够指。**覆盖一个不在 TARGETS 里的路径要报错**——
+ * 那会让闸去扫真源码、而判据以为自己改过了：一个静默恒绿的假判据。
  */
-const 指定文件 = process.argv[2]
-const 目标们 = 指定文件 === undefined ? TARGETS : TARGETS.map((t) => ({ ...t, file: 指定文件 }))
+const 覆盖 = new Map<string, string>()
+for (const arg of process.argv.slice(2)) {
+  const at = arg.indexOf('=')
+  if (at <= 0) {
+    console.error(`✗ 覆盖参数要写成 <原路径>=<替换路径>：收到「${arg}」`)
+    process.exit(2)
+  }
+  const 原路径 = arg.slice(0, at)
+  if (!TARGETS.some((t) => t.file === 原路径)) {
+    console.error(`✗ 覆盖的是没受检的路径「${原路径}」——受检的是：${TARGETS.map((t) => t.file).join(' / ')}`)
+    process.exit(2)
+  }
+  覆盖.set(原路径, arg.slice(at + 1))
+}
+const 目标们 = TARGETS.map((t) => (覆盖.has(t.file) ? { ...t, file: 覆盖.get(t.file)! } : t))
 
 export interface Probe {
   /** 从锚点起、解析器认定的那段模板闭合在第几行。 */
