@@ -463,3 +463,25 @@ present?: { title: string; kind?: string }   // 工具自带的呈现元数据�
 - **不喂 LLM**：同 `maxResultSizeChars`，是**执行旋钮**，不进 `parameters`/`description`（不花 token、不改模型行为）。
 - 判据：schema 收可选字段；dispatch 真把它落进事件（带/不带两遍对照）；呈现层优先用它、空标题回退、
   `kind` 缺省不显示（变异：无视工具给的标题 ⇒ 判据红）。
+
+## 演进：`tool/result` 新增可选 `exitSemantics`（2026-09-21，G2-20）
+
+```ts
+exitSemantics?: { code: number; label: string }   // 「否定退出码」：跑完了、答案是「没有」，不是故障
+```
+
+- **为什么要**：命令的退出码不是布尔——`grep` 无匹配（1）、`diff` 有差异（1）、`test` 条件为假（1）。
+  bash 工具据此把这类结果报成**成功**（人话标签写进 `output` 正文）。但**判定器**（完成门
+  `completion-guard` 的「改过代码必须有通过的验证」）必须能**结构化**认出第三种态：
+  它**不是失败**（不该触发重试/不该算验证失败），也**不是通过**（`grep` 没找到不是任何东西的验证证据）。
+- **为什么与 `output` 分开**（本字段存在的唯一理由，2026-09-21 自审抓出）：`output` 会过 dispatch 的
+  **结果预算**那一步（超限换 stub / 内联省略），挂在正文形状上的标记会被**冲掉**——判定器于是把
+  「答案是否定」重新看成「不是 error ⇒ 通过」。可达路径不是理论：
+  `npx jest 2>&1 | diff - tests/baseline.txt` 命中验证模式词边界、末段 `diff` 的 1 = 有差异、
+  输出天然可超 50k ⇒ 一条正常「拿当前输出比基线」的验证会**静默假通过**。
+  同 `images` / `present` 的分工：**模型看的走 `output`，判定事实走事件字段且不过预算**。
+- **谁来填**：命令类工具（现在只有 bash）产出否定退出码时填。**存在即否定**——真故障走
+  `{ error }` 结果，不需要这个字段；`output` 仍是给模型的人话正文（标签也在里面，模型直接读得到）。
+- **不喂 LLM**：模型读 `output`；本字段不进请求投影（`to-llm` 不看它）。
+- 判据：schema 收可选字段且旧事件零迁移；dispatch 真把它落进事件；**超限被换成 stub 时字段仍在**
+  （预算不改写判定事实）；完成门据此不算通过（`tool-result-budget.test.ts` + `completion-guard.test.ts`）。

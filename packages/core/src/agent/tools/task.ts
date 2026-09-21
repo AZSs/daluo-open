@@ -11,7 +11,11 @@ import { FROM_BACKGROUND, statusLabel } from '../task-status.ts'
 /** 渲染任务状态 + 输出（`task_list` 的 bash 明细用它）。 */
 export function renderTask(task: BackgroundTask): string {
   // 文案走统一词汇（agent/task-status.ts）——不再各写一份映射（stopped/error 曾与别处用词打架）
-  const head = `[${task.taskId}] ${statusLabel(FROM_BACKGROUND[task.status])}${task.exitCode !== undefined ? ` exit ${task.exitCode}` : ''}`
+  // 否定退出码附人话标签（G2-20）：「已完成 exit 1」单看会像故障，标签说明「1 是『没找到』」
+  const head =
+    `[${task.taskId}] ${statusLabel(FROM_BACKGROUND[task.status])}` +
+    `${task.exitCode !== undefined ? ` exit ${task.exitCode}` : ''}` +
+    `${task.exitLabel === undefined ? '' : `｜${task.exitLabel}`}`
   const tail = task.truncated ? '\n…[输出超限已截断，仅保留最新部分]' : ''
   return `${head}\n${task.output || '(无输出)'}${tail}`
 }

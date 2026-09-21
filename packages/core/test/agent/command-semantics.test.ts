@@ -33,6 +33,41 @@ describe('lastSegmentProgram（末段程序名，启发式）', () => {
     expect(lastSegmentProgram('git    grep -n x')).toBe('git grep')
   })
 
+  it('透明 wrapper 剥掉后再看真程序（env/nice/timeout/command/nohup/time）', () => {
+    expect(lastSegmentProgram('env grep x f')).toBe('grep')
+    expect(lastSegmentProgram('env FOO=1 GREP_OPTIONS= grep x f')).toBe('grep')
+    expect(lastSegmentProgram('nice -n 5 grep x f')).toBe('grep')
+    expect(lastSegmentProgram('timeout 5 grep x f')).toBe('grep')
+    expect(lastSegmentProgram('command grep x f')).toBe('grep')
+    expect(lastSegmentProgram('nohup diff a b')).toBe('diff')
+    expect(lastSegmentProgram('FOO=1 grep x f')).toBe('grep') // 前置变量赋值不是程序
+  })
+
+  it('**不剥**语义不同的 wrapper（sudo 的 1 是权限失败、xargs/sh -c 各有自己的码）', () => {
+    expect(lastSegmentProgram('sudo grep x f')).toBe('sudo')
+    expect(lastSegmentProgram("sh -c 'grep x f'")).toBe('sh')
+    expect(lastSegmentProgram('xargs grep -l foo')).toBe('xargs')
+  })
+
+  it('git 全局选项不打断子命令识别（--no-pager / -C <path> / -c k=v）', () => {
+    expect(lastSegmentProgram('git --no-pager diff --stat')).toBe('git diff')
+    expect(lastSegmentProgram('git -C /repo grep -n x')).toBe('git grep')
+    expect(lastSegmentProgram('git -c core.pager=cat diff')).toBe('git diff')
+    expect(lastSegmentProgram('git --git-dir=/tmp/g diff')).toBe('git diff')
+    expect(lastSegmentProgram('git --no-pager')).toBe('git') // 没子命令 → 保守（表里没有裸 git）
+  })
+
+  it('子壳的外壳噪音剥掉（( grep / (grep）', () => {
+    expect(lastSegmentProgram('( grep x f )')).toBe('grep')
+    expect(lastSegmentProgram('(grep x f)')).toBe('grep')
+  })
+
+  it('命令替换赋值（x=$(grep …) / `…`）不受益于本表——保守算失败', () => {
+    expect(lastSegmentProgram('x=$(grep zzz f)')).not.toBe('grep')
+    expect(interpretNonZeroExit('x=$(grep zzz f)', 1).class).toBe('failure')
+    expect(interpretNonZeroExit('var=`grep zzz f`', 1).class).toBe('failure')
+  })
+
   it('空命令 / 认不出 → 空串（调用方按失败处理）', () => {
     expect(lastSegmentProgram('')).toBe('')
     expect(lastSegmentProgram('   ')).toBe('')
@@ -58,13 +93,22 @@ describe('interpretNonZeroExit（非零退出码的语义判定）', () => {
     expect(interpretNonZeroExit('[ -f x ]', 1).label).toContain('条件为假')
   })
 
-  it('find 1 = 部分目录不可访问（结果不完整，不是故障）', () => {
-    expect(interpretNonZeroExit("find /x -name '*.ts'", 1).class).toBe('negative')
+  it('★ find 的 1 是**歧义码**（目录不可访问 vs `-exec` 子命令失败）⇒ 不登记、算失败', () => {
+    // 实测：`find . -exec false {} +` → $?=1；`find . -exec sh -c 'exit 3' {} +` → $?=1
+    expect(interpretNonZeroExit("find /x -name '*.ts'", 1).class).toBe('failure')
+    expect(interpretNonZeroExit("find . -name '*.ts' -exec npm test {} +", 1).class).toBe('failure')
   })
 
   it('git 子命令：git diff / git grep 的 1 同源语义', () => {
     expect(interpretNonZeroExit('git diff --exit-code', 1).label).toContain('差异')
     expect(interpretNonZeroExit('git grep -n foo', 1).label).toContain('无匹配')
+    expect(interpretNonZeroExit('git --no-pager diff --stat', 1).label).toContain('差异')
+  })
+
+  it('wrapper 后面照样认得出（env/sudo 的对照）', () => {
+    expect(interpretNonZeroExit('env grep x f', 1).class).toBe('negative')
+    expect(interpretNonZeroExit('timeout 5 rg foo src/', 1).class).toBe('negative')
+    expect(interpretNonZeroExit('sudo grep x f', 1).class).toBe('failure') // 权限失败 ≠ 无匹配
   })
 
   it('表外的命令一律算故障（保守——不猜）', () => {

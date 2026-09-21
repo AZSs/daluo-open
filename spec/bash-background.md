@@ -30,6 +30,21 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 
 真进程 spawn：`run_in_background` 返回 taskId；`task_output` 运行中增量 / 退出全量 + exit code；`task_stop` kill 运行中任务；不存在 taskId → 提示；registry 豁免（EventLog snapshot 只有 tool/result，无后台任务事件）；prompt 引导词锁定（run_in_background）。
 
+## 演进：退出码语义在后台同款（2026-09-21，G2-20）
+
+**问题**：`run_in_background` 分支在前台那套退出码语义**之前**就返回了，于是同一个 `grep` 无匹配
+（exit 1）：前台是成功 + 人话标签，后台是 `code === 0 ? 'completed' : 'error'` ⇒ 报「失败」。
+同一笔里两套判据 = 漂移（本仓最忌的那种）。
+
+**修法**：`child.on('close')` 复用**同一张表**（`interpretNonZeroExit(command, code)`）——命中否定 ⇒
+`completed` + `exitLabel`（`BackgroundTask.exitLabel`，渲染时附在状态后：`[task-1] 已完成 exit 1｜无匹配…`），
+否则照旧 `error`。**不新增状态字面量**：`BackgroundTaskStatus` 仍是四个
+（`running/completed/stopped/error`），统一映射（`agent/task-status.ts`）不动——语义是**标签**，
+不是第五个态（多一个态会逼所有 `Record<来源状态, TaskStatus>` 穷尽映射跟着改，收益却不值）。
+
+**判据**：后台 `grep` 无匹配 → `task_list` 明细是「已完成」+ 标签（不得是「失败」）；表外码（如
+`grep` 对不存在的文件 = exit 2）仍是「失败」。
+
 ## Out of Scope
 
 PTY / terminal 六件；后台任务跨进程恢复（豁免语义——进程死即灭）；孤儿进程清理（父进程退出时 OS 层）；任务队列 / 并发上限；task_output 流式推送（v1 轮询）；会话级任务隔离（v1 进程级共享，taskId 全局唯一不串号）。

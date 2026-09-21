@@ -15,6 +15,8 @@
  * **保守边界（重要）**：
  * 1. 只看**末段**程序（管道/与或链的退出码由末段决定）。`grep x f && npm test` 这类短路链**不认**——
  *    「grep 命中后 npm test 真失败」与「grep 没命中而短路」在退出码上不可分，宁可仍算失败。
+ *    同理**末段成功 ≠ 整条管道成功**（`npx vitest run | tail -5` 失败也返回 0）——那是本表的
+ *    已知盲区，不在本模块瞎猜（要治得上 `set -o pipefail`，见 `spec/tools.md`）。
  * 2. 只认**表内明确列出的码**（其余一律算失败）——不猜。
  * 3. 这是**呈现与判定**用的语义，**不是权限门**：policy 的命令门（`bash-rules.ts`）继续用它的
  *    保守分词器，与本模块无关。分段靠启发式，claudecode 原注释亦写明「may get it super wrong,
@@ -26,6 +28,24 @@ export type ExitVerdict =
   | { class: 'negative'; label: string }
   /** 真故障。`label` 显式为 undefined ⇒ 调用方读它不会拿到别分支的字段（不留半截类型）。 */
   | { class: 'failure'; label?: undefined }
+
+/**
+ * 退出码语义的**事件级元数据**（`tool/result.exitSemantics`）。
+ *
+ * **为什么不能只靠结果正文的形状**（2026-09-21 自审抓出的真洞）：正文会过 dispatch 的
+ * **结果预算**那一步——超限就被换成 stub / 内联省略字符串，挂在正文上的结构化标记会**被冲掉**，
+ * 判定器于是把「跑完了、答案是否定」重新看成「不是 error ⇒ 通过」。可达路径不是理论：
+ * `npx jest 2>&1 | diff - /tmp/baseline.txt` 命中验证模式词边界、末段 `diff` 的 1 = 有差异、
+ * 输出天然可超 50k ⇒ 一条正常「拿当前输出比基线」的验证会**静默记成验过了**。
+ * 故语义**与正文分开**（同 `images` / `present` 的分工）：`output` 给模型看，本字段给判定器读，
+ * 且不经过结果预算。**存在即否定**——真故障走 error result，不需要这个字段。
+ */
+export interface ExitSemantics {
+  /** 该命令的实际退出码。 */
+  code: number
+  /** 人话标签（与正文里那行同源，单一构造点）。 */
+  label: string
+}
 
 /** 末段程序名的人话标签：`grep`/`egrep`/`rg` 的 1 都是「没找到」。 */
 function noMatchLabel(program: string): string {
@@ -45,7 +65,11 @@ function conditionLabel(program: string): string {
 /**
  * 否定退出码表：末段程序名 → { 退出码 → 人话标签 }。
  * `git diff` / `git grep` 单独成键（它们把子命令带进程序名——见 `lastSegmentProgram`）。
- * `find` 的 1 是「部分目录不可访问」：结果**可能不完整**，但确实不是故障（照 claudecode 口径）。
+ * **`find` 有意不在表里**（不照 claudecode 的口径）：它的 1 是**歧义码**——
+ * 「部分目录不可访问」（部分成功）与「`-exec … +` 子命令失败」共用它
+ * （实测 `find . -exec false {} +` → `$?=1`、`find . -exec sh -c 'exit 3' {} +` → `$?=1`）。
+ * 对模型断言「不是失败」会是假话，对验证门还会放过 `find … -exec npm test {} +` 这类**真失败**；
+ * 歧义码的代价（`find` 的 1 被算作失败、模型可能重试）远小于把真失败说成「不是失败」。
  */
 const NEGATIVE_EXITS: ReadonlyMap<string, Readonly<Record<number, string>>> = new Map<
   string,
@@ -60,17 +84,55 @@ const NEGATIVE_EXITS: ReadonlyMap<string, Readonly<Record<number, string>>> = ne
   ['git diff', { 1: differsLabel('git diff') }],
   ['test', { 1: conditionLabel('test') }],
   ['[', { 1: conditionLabel('[') }],
-  ['find', { 1: '部分目录不可访问（find 退出码 1：结果可能不完整，不是失败）' }],
 ])
 
 /** 段分隔符（`&&`/`||` 会连续出现两次，空段自然被丢掉）。 */
 const SEPARATORS = new Set(['|', '&', ';', '\n'])
 
 /**
+ * **透明 wrapper**：只是转发子进程的退出码，剥掉后才能看到真程序。
+ * `env FOO=1 grep` / `nice -n 5 grep` / `timeout 5 grep` / `command grep` / `nohup grep`…
+ * **`sudo` 有意不在列**：它的 1 是**权限失败**（认证/不允许），不等于子命令的 1——
+ * 剥了会把「没权限」说成「无匹配」。`xargs`/`sh -c`/`busybox` 同理不剥（退出码语义不同）。
+ */
+const TRANSPARENT_WRAPPERS = new Set(['env', 'command', 'nice', 'nohup', 'time', 'timeout', 'stdbuf', 'ionice'])
+
+/** 带值的 git 全局选项（其后一个 token 是值，不是子命令）。 */
+const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])
+
+/**
+ * `FOO=1` 形式的前置变量赋值（不是程序名）。**只认「干净」的值**：
+ * `x=$(grep …)` / `` var=`grep …` `` 的值本身就是命令，退出码是那条命令的，
+ * 当普通赋值跳过会把末段程序看错 ⇒ 这类不跳（保守落到「认不出 = 失败」）。
+ */
+function isAssignment(token: string): boolean {
+  const matched = /^[A-Za-z_][A-Za-z0-9_]*=(.*)$/.exec(token)
+  return matched !== null && /^[\w./~:-]*$/.test(matched[1]!)
+}
+
+/** 程序名归一：剥路径前缀与外壳噪音（`/usr/bin/grep`→`grep`、`(grep`→`grep`、`` `grep ``→`grep`）。 */
+function bareProgram(token: string): string {
+  const trimmed = token.replace(/^[(`$]+/, '')
+  return trimmed.split('/').pop() ?? ''
+}
+
+/** `git` 的**子命令**：跳过全局选项（`git --no-pager diff` / `git -C /repo grep`）。找不到 → undefined。 */
+function gitSubcommand(tokens: readonly string[], start: number): string | undefined {
+  for (let i = start; i < tokens.length; ) {
+    const token = tokens[i]!
+    if (!token.startsWith('-')) return token
+    i += GIT_OPTIONS_WITH_VALUE.has(token) ? 2 : 1
+  }
+  return undefined
+}
+
+/**
  * 命令行**末段**的程序名（启发式，别拿它做安全判断）。
  *
- * 规则：按未加引号的 `| & ;` 与换行切段 → 取最后一段 → 取首词 → 剥路径前缀（`/usr/bin/grep` → `grep`）
- * → `git <子命令>` 合成一名（`git diff`）。整段为空（空命令）或只有分隔符 → 空串（调用方按失败处理）。
+ * 规则：按未加引号的 `| & ;` 与换行切段 → 取最后一段 → 跳前置变量赋值与**透明 wrapper**链
+ * （`env`/`nice`/`timeout`…，连带其选项与数字参数）→ 取首词 → 剥路径/外壳噪音
+ * → `git <子命令>` 合成一名（含跳过 git 全局选项）。整段为空（空命令）或只有分隔符 →
+ * 空串（调用方按失败处理）。
  */
 export function lastSegmentProgram(command: string): string {
   const segments: string[] = []
@@ -105,10 +167,20 @@ export function lastSegmentProgram(command: string): string {
   segments.push(cur)
 
   const tokens = (segments[segments.length - 1] ?? '').trim().split(/\s+/).filter(Boolean)
-  const head = tokens[0]
+  // 前置变量赋值与纯外壳噪音（`(` / `` ` `` / `$(`）都不是程序
+  let i = 0
+  while (i < tokens.length && (isAssignment(tokens[i]!) || bareProgram(tokens[i]!) === '')) i += 1
+  while (i < tokens.length && TRANSPARENT_WRAPPERS.has(bareProgram(tokens[i]!))) {
+    i += 1
+    // wrapper 自己的选项与参数（`nice -n 5` / `timeout 5` / `env -i` / `env FOO=1`）不是程序
+    while (i < tokens.length && (tokens[i]!.startsWith('-') || /^\d+$/.test(tokens[i]!) || isAssignment(tokens[i]!))) {
+      i += 1
+    }
+  }
+  const head = tokens[i]
   if (head === undefined) return ''
-  const program = head.split('/').pop() ?? ''
-  const sub = program === 'git' ? tokens[1] : undefined
+  const program = bareProgram(head)
+  const sub = program === 'git' ? gitSubcommand(tokens, i + 1) : undefined
   return sub === undefined ? program : `${program} ${sub}`
 }
 
@@ -121,36 +193,4 @@ export function interpretNonZeroExit(command: string, exitCode: number): ExitVer
   if (program === '') return { class: 'failure' }
   const label = NEGATIVE_EXITS.get(program)?.[exitCode]
   return label === undefined ? { class: 'failure' } : { class: 'negative', label }
-}
-
-/**
- * 「否定退出码」的**结果信封**（写侧 bash 工具产出，读侧完成门判定）。
- *
- * 为什么要信封而不是纯文本：模型看人话标签就够了，但**判定器**必须能结构化地认出
- * 「这条命令跑完了、答案是『没有』」——它既**不是故障**（不该触发重试/不该算验证失败），
- * 也**不是通过**（`grep` 没找到不是任何东西的验证证据）。纯文本两边都得靠子串匹配，那正是
- * 本仓「全局唯一真相」之外的第二种判据来源，必然漂移。
- */
-export interface NegativeExitEnvelope {
-  exitCode: number
-  semantics: 'negative'
-  label: string
-  stdout: string
-  stderr: string
-}
-
-/** 造信封（形状单点：写侧与读侧共用，防两处各写一份字段名）。 */
-export function negativeExitEnvelope(
-  exitCode: number,
-  label: string,
-  stdout: string,
-  stderr: string,
-): NegativeExitEnvelope {
-  return { exitCode, semantics: 'negative', label, stdout, stderr }
-}
-
-/** 读侧判据：这条工具结果是不是「否定退出码」信封（不是故障，但也**不是**通过）。 */
-export function isNegativeExitResult(output: unknown): boolean {
-  if (typeof output !== 'object' || output === null) return false
-  return (output as { semantics?: unknown }).semantics === 'negative'
 }

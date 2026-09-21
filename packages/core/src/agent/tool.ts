@@ -3,6 +3,7 @@
  * 工具错误是结果不是崩溃：run 失败返回 {kind:'error'} 而非 throw（回 LLM 决策）。
  */
 import type { ToolResultImage } from '../session/event/schema.ts'
+import type { ExitSemantics } from './command-semantics.ts'
 
 export interface Tool {
   name: string
@@ -96,5 +97,10 @@ export type ToolOutcome =
    * `images`：这次产物带回的**图像引用**（截图类工具用，spec/mcp-client.md 演进节）。
    * 只给「图在哪」，字节仍在磁盘；模型能不能看到由请求侧（模型声明视觉与否 + 上限）决定。
    */
-  | { kind: 'success'; output: unknown; images?: readonly ToolResultImage[] }
+  /**
+   * `exitSemantics`：**否定退出码**的语义元数据（命令类工具，现在只有 bash；G2-20）。
+   * 与 `output` 分开的理由见 `session/event/schema.ts` 的 `tool/result.exitSemantics`：
+   * output 会过结果预算，判定事实不能挂在会被改写的东西上。存在即「跑完了、答案是否定」。
+   */
+  | { kind: 'success'; output: unknown; images?: readonly ToolResultImage[]; exitSemantics?: ExitSemantics }
   | { kind: 'error'; message: string }

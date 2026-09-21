@@ -5091,7 +5091,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G2-29 持久 PTY 作为独立工具面（open/send/read/signal/close/list）** —— 现状：有（浅）D§18 有 PTY 接缝，但模型工具面是一次性 bash（F#15）；来源：F§2C15；D§18、2
 - [ ] **G2-30 结构化编辑与视图工具（str-replace-editor / notebook-edit / codesearch）** —— 现状：无；来源：F§2C16、2
 - [ ] **G2-31 发现层工具不经过 shell（打包 ripgrep 走 subprocess）** —— 现状：有（浅）D§1 rg 优先 + Node 兜底；来源：F§2C17、1
-- [ ] **G2-32 按 token 预算的读工具 + 精确续读坐标与全文 token 数** —— 现状：无；来源：F§2B10、F§3#17、1
+- [x] **G2-32 按 token 预算的读工具 + 精确续读坐标与全文 token 数** —— ✅ **已落（2026-09-21，`<hash-read>`）**：超预算读 → 截断到**行边界** + `TruncatedReadEnvelope`（`nextOffset`/`totalLines`/`totalTokens`/`remainingLines`/`hint`），按坐标接力**无重叠无空洞**拼回全文（真跑一条）；超宽单行仍如实报错（给不出坐标就不假装截断）。判据 +4、变异 3（退出码均 1）。见 `spec/result-budget.md` §6、本文件末「G2-32 落地」；来源：F§2B10、F§3#17、1
 - [ ] **G2-33 工具结果溢出落盘（spill）+ 精确省略元数据（exact/unknown，且不把权限失败折进 truncated）** —— 现状：无；来源：F§2B11、F§3#7/11/28、1
 - [ ] **G2-34 工件层 artifact：超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验** —— 现状：无；来源：E§2#6、E§1.2、1
 - [ ] **G2-35 大工具结果落盘 + 2000 字节预览 + `<persisted-output>` 包装 + 幂等写（flag wx）** —— 现状：无；来源：G§1.1#5、G§3#3、1
@@ -6063,26 +6063,39 @@ token 与命中率；成本看板等有定价表再做（`spec/budget.md` 已记
 
 **验证**：`npm run check` 退出码 **0**，全量 **2985 passed / 7 skipped**（较本笔前 +7）。
 
-## G2-20 落地：退出码不是布尔（2026-09-21，`<hash>`）
+## G2-20 落地：退出码不是布尔（2026-09-21，`0400cd8` + `<hash>`）
 
 **做了什么**：新增 `packages/core/src/agent/command-semantics.ts`——否定退出码表
 （`grep`/`egrep`/`fgrep`/`rg`/`git grep` 的 1 = 无匹配；`diff`/`git diff` 的 1 = 有差异；
-`test`/`[` 的 1 = 条件为假；`find` 的 1 = 部分目录不可访问）+ 末段程序名启发式
-`lastSegmentProgram` + 判定 `interpretNonZeroExit`。bash 工具命中否定时返回 **成功结果 + 语义信封**
-`{exitCode, semantics:'negative', label, stdout, stderr}`；完成门 `isGenuinePass` 据此**既不算验证失败
-也不算验证通过**。三处消费方同笔接线（`tools/bash.ts` / `completion-guard.ts` / 两条 spec）。
+`test`/`[` 的 1 = 条件为假）+ 末段程序名启发式 `lastSegmentProgram` + 判定 `interpretNonZeroExit`。
+bash 工具命中否定时返回 **成功结果**：正文是人话文本（stdout/stderr + 一行 `[exit 1：无匹配…]`），
+语义另走**事件级** `tool/result.exitSemantics = {code, label}`（**不过结果预算**）；
+完成门 `isGenuinePass` 据此**既不算验证失败也不算验证通过**。消费方同笔接线：`tools/bash.ts` /
+`completion-guard.ts` / **后台任务**（`background.ts` + `task.ts` 渲染）/ 四条 spec。
 
 **为什么不是「把 claudecode 的表抄过来」**：它的 `commandSemantics.ts` 只解决「结果**分类**」——
 `isError=false` 就完了，因为它的验证门是**提示词契约**（`verificationAgent` 特性开关），分类松一点
 无所谓。daluo 的验证门是**硬闸**（`spec/a2-plan-goal.md` A2b-2），于是同一张表在本仓多出一层义务：
 否定退出码**不能**被记成「验证通过」。若只抄分类，`grep -c foo tests/`（命中验证模式词边界、结果是
 「不是 error」）会**假通过**——验证门比缺口本身更糟：把「什么都没验」记成「验过了」。
-故本仓的产物是「表 + 语义信封 + 门的第三个态」，不是表本身。
+故本仓的产物是「表 + 事件级语义 + 门的第三个态」，不是表本身。
 
-**为什么用信封，而不是「给文案加个前缀」**：读侧判据要**结构化**。纯文本判定只能子串匹配
-（`label.includes('无匹配')`），那是第二种判据来源，改一次文案就悄悄失效；信封把「跑完了、答案是否定」
-落成 `semantics:'negative'` 字段，写侧（bash）与读侧（完成门）共用 `negativeExitEnvelope` /
-`isNegativeExitResult` 一个形状。
+**为什么语义要落在事件字段、而不是正文形状上**（首笔 `0400cd8` 写成「正文里带 `semantics` 字段的
+信封」，独立自审抓出真洞后改）：正文会过 dispatch 的**结果预算**（超限换 stub / 内联省略），
+挂在正文形状上的标记会被**冲掉**，完成门于是把「否定」重新看成「不是 error ⇒ 通过」。可达路径不是理论：
+`npx jest 2>&1 | diff - tests/baseline.txt` 命中验证模式词边界、末段 `diff` 的 1 = 有差异、
+输出天然可超 50k ⇒ 一条正常「拿当前输出比基线」的验证会**静默假通过**。
+同 `images` / `present` 的分工：**模型看的走 `output`，判定事实走事件字段且不过预算**。
+判据也随之下沉到「正文被换成 stub 时字段仍在」（`tool-result-budget.test.ts`）。
+
+**自审还改了四处**（同一笔的收口）：①`find` 从表里**删掉**——它的 1 是歧义码
+（「部分目录不可访问」与 `-exec … +` 子命令失败共用，实测 `find . -exec false {} +` → `$?=1`），
+对模型断言「不是失败」是假话、还会放过 `find … -exec npm test {} +` 这类真失败；
+②后台任务接同一张表（此前 `code === 0 ? 'completed' : 'error'`，同一个 `grep` 前台成功后台报失败）；
+③沙箱缺口说明行**三支共用收尾**（此前只有成功支拼，`未在 OS 沙箱内执行` 在否定/失败两支静默丢掉）；
+④程序名启发式补**透明 wrapper 剥离**（`env`/`command`/`nice`/`nohup`/`time`/`timeout`/`stdbuf`/`ionice`
++ git 全局选项 `--no-pager`/`-C <path>`/`-c k=v`）+ 前置变量赋值与子壳噪音；**不剥 `sudo`**
+（它的 1 是权限失败，剥了会把「没权限」说成「无匹配」）。
 
 **保守边界（有意）**：
 
@@ -6090,25 +6103,89 @@ token 与命中率；成本看板等有定价表再做（`spec/budget.md` 已记
    「grep 命中后 npm test 真失败」与「grep 没命中而短路」在退出码上不可分，宁可仍算失败；
 2. **只认表内登记过的码**（`grep` 的 2 = 用法错/文件不存在仍是故障；`diff` 的 2 同理）——不猜；
 3. **killed 优先于语义表**：超时/被杀的命令即便退出码落在表里也不是「否定答案」；
-4. 这不是权限门——policy 的命令门继续用 `bash-rules.ts` 的保守分词器（分段是启发式，
+4. **末段成功 ≠ 整条管道成功**（`npx vitest run | tail -5` 失败也返回 0）——已知盲区，要治得上
+   `set -o pipefail`，本版不治、如实记在 spec（不是本笔引入，也不假装解决了）；
+5. 这不是权限门——policy 的命令门继续用 `bash-rules.ts` 的保守分词器（分段是启发式，
    claudecode 原注释亦写明不得用于安全判断）。
 
-**判据（+24）**：
-- `command-semantics.test.ts` 15：末段程序（管道/与或/分号链、引号里的分隔符不算分隔符、剥路径前缀、
-  `git <子命令>` 合成）；grep 系 1 = 无匹配 / grep 2 = 故障 / diff·test·`[` 的 1 / find 的 1 /
-  `git diff`·`git grep` 同源语义 / 表外命令一律故障 / 未登记的码仍是故障 / 短路链不认 / 末段是表内即成立 /
-  失败不带 label；
-- `bash-exit-semantics.test.ts` 7：**真跑真命令**——`grep` 无匹配 → 成功 + 信封；有匹配 → 纯文本（零回归）；
-  exit 2 → error；`git diff --no-index --exit-code` 有差异 → 信封；`exit 1` → error；超时被杀 → error；
-  `diff` 差异正文留在信封 `stdout` 里；
-- `completion-guard.test.ts` 2：否定信封**不算验证通过**（`verifiedBy`/`ranVerificationCommand` 都不认）+
-  同一条命令 exit 0 照常算证据（证明不是把整条判据关掉）。
+**判据（+43）**：
+- `command-semantics.test.ts` 21：末段程序（管道/与或/分号链、引号里的分隔符不算分隔符、剥路径前缀、
+  `git <子命令>` 合成含全局选项、透明 wrapper、**不剥** `sudo`/`xargs`/`sh -c`、子壳噪音、
+  命令替换赋值保守算失败）；grep 系 1 = 无匹配 / grep 2 = 故障 / diff·test·`[` 的 1 /
+  **`find` 的 1 算失败**（歧义码，含 `-exec npm test` 形态）/ `git diff`·`git grep` 同源语义 /
+  表外命令一律故障 / 未登记的码仍是故障 / 短路链不认 / 末段是表内即成立 / 失败不带 label；
+- `bash-exit-semantics.test.ts` 9：**真跑真命令**——`grep` 无匹配 → 成功 + `exitSemantics`；
+  有匹配 → 纯文本（零回归）；exit 2 → error；`git diff --no-index --exit-code` 有差异；
+  `[ -f … ]`·`test -f …` 条件为假；`find` 的 1 仍报失败；`exit 1` → error；超时被杀 → error；
+  `diff` 差异正文留在正文里；
+- `completion-guard.test.ts` 2：否定退出码**不算验证通过**（`verifiedBy`/`ranVerificationCommand`
+  都不认）+ 同一条命令 exit 0 照常算证据（证明不是把整条判据关掉）；
+- `tool-result-budget.test.ts` 1：**正文被换成 stub 时 `exitSemantics` 仍在**（真洞的回归判据）；
+- `bash-background.test.ts` 2：后台 `grep` 无匹配 → 「已完成」+ 标签（不得「失败」）；表外码仍「失败」；
+- `sandbox-cloud.test.ts` 1：否定支也带「未在 OS 沙箱内执行」。
 
 **变异（退出码均 1）**：
 - **M-A** `isGenuinePass` 退回「不是 error 就算通过」 ⇒ 1 红（`completion-guard.test.ts` 的假通过那条）；
 - **M-B** 从表里删掉 `grep` 键 ⇒ 2 红（模块 1 + bash 真跑 1）；
 - **M-C** 末段程序取**首**段（`segments[0]`） ⇒ 12 红。
+- **M-D**（收口）`isGenuinePass` 无视 `exitSemantics` ⇒ 2 红（含「stub 后仍认出」那条）；
+- **M-E**（收口）dispatch 落盘处丢掉 `exitSemantics` ⇒ 1 红（`tool-result-budget.test.ts`）；
+- **M-F**（收口）后台退回 `code === 0 ? 'completed' : 'error'` ⇒ 1 红（后台语义那条）；
+- **M-G**（收口）否定支不拼沙箱说明 ⇒ 1 红（`sandbox-cloud.test.ts`）；
+- **M-H**（收口）wrapper 集里去掉 `timeout` ⇒ 2 红（模块 wrapper 两条）。
 
 每一处变异后均 `cp /tmp/bak-*.ts` 回写并 `diff -q` 证明字节一致。
 
-**验证**：`npm run check` 退出码 **0**，全量 **3009 passed / 7 skipped**（较本笔前 +24）。
+**验证**：`npm run check` 退出码 **0**，全量 **3026 passed / 7 skipped**（较本笔前 +41；
+首笔 3009 → 收口 +17）。
+
+**自审（独立 subagent，只读对照设计）**：结论是首笔**有一个严重洞**（S1 预算冲掉语义 ⇒ 假通过，
+即上面的「为什么语义要落在事件字段」），另有 4 条中等（后台未接、沙箱说明丢、`find` 歧义码、
+wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知项**：管道遮失败（边界 4）——
+已写进 spec 与本节，不假装解决。
+
+## G2-32 落地：按预算读 + 精确续读坐标（2026-09-21，`<hash-read>`）
+
+**做了什么**：`read_file` 单次返回超字符预算（`MAX_READ_OUTPUT_CHARS` = 100k）时**不再直接 error**——
+截断到**行边界**并返回 `TruncatedReadEnvelope`：`content`（本段正文）+ `offset`/`lines`（本段范围）+
+`nextOffset`（**精确续读坐标**，`=== offset + lines`）+ `totalLines`/`totalTokens`（全文规模自证）+
+`remainingLines`/`remainingTokens` + `hint`（派生人话：本段范围 + 剩余量 + 下一句该怎么调）。
+另有 `lineModel`（行口径单点定义：`'a\nb\n'` = 2 行 / `''` = 0 行）。
+
+**为什么**：旧行为只给「请缩小 limit」的引导、**不给坐标**——模型改多大？还剩多少？读到哪了？
+只能重试或瞎猜，而这正是「**以为读完了**」的温床（漏读比多读贵得多，`J P1-15`）。
+
+**行口径为什么要单点定义**：`split('\n')` 对以换行结尾的文件会多出一个空元素——不剥掉的话
+每个文件都凭空多一行，续读坐标就会指到不存在的行上（模型照抄 offset 只会读回空串）。
+
+**为什么超宽单行仍报错（不假装截断）**：单行自己就超预算时（minified / 单行 JSON），切点落在
+**行中间**——下一段无法用行坐标表示 ⇒ 给不出「无空洞」的续读坐标。此时如实报错并给**全文规模自证**
+（字符数 / 行数 / token 估算）+ 出口（先 grep 定位 / bash `head -c`·`cut` 切成多行 / 缩 limit 读到它前面）。
+段中间遇到超宽单行同理：前一段截在它**之前**，`nextOffset` 指向它，下一次读它就是这条 error（边界一致）。
+
+**为什么 token 数是**估算**（4 字符/token）**：`TokenEstimator` 是 session 层的自适应估算器
+（吃真实 usage 校准），工具层不该反向依赖会话状态；这里要的是「给模型一个规模感」，不是计费口径。
+
+**判据（+4）**：①★ 超预算整读 → 截断在行边界 + 坐标自洽 + 规模自证，且**按坐标接力拼回全文
+（`chunks.join('\n') === 全文`，同时证明「确实截断过」）**；②`offset+limit` 窗口内超预算 → 同一坐标系
+截断（不越出窗口、不 error）；③超宽单行 → error 带规模与出口；④续读块首行 = 上一块尾行的**下一行**
+（不重叠，且尾行是整行）。
+
+**变异（退出码均 1）**：
+- **M-A** 正文切在**字符**边界（`text.slice(0, MAX)`）而不是行边界 ⇒ 2 红（拼接不等 + 尾行非整行）；
+- **M-B** `nextOffset` off-by-one（`+ kept - 1`，重叠一行）⇒ 2 红；
+- **M-C** `lineModel` 不剥末尾换行带来的空元素 ⇒ 0 红——**该变异是等价变异**（切片语义与计数口径
+  在本用例集下没有可观察差异），如实记录：不是判据失效，是这条变异没打到判据上。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3013 passed / 7 skipped**（较本笔前 +4）。
+
+## 自审追加差距（2026-09-21）——审计出、但不在 G1–G10 那 485 条里
+
+- [ ] **管道遮失败（末段成功 ≠ 整条管道成功）**：`npx vitest run | tail -5` 失败也返回 0，
+  完成门会把它当**验证通过**（真跑：无 `pipefail` 时 `grep zzz f | head` → `$?=0`）。
+  两条可能的路：①bash 默认带 `set -o pipefail`（会改**所有**命令的退出码语义，要先评估误伤）；
+  ②验证证据把含未加引号管道的命令**降级**（不单独作证据）。现状：**已知盲区、未治**——
+  已如实写进 `spec/tools.md` 保守边界 ② 与 `completion-guard.ts` 的诚实边界，不假装解决。
+- [ ] **被中断命令的 `grep` 在「撕裂 turn 合成」里记为失败**：`session/recovery.ts` 用 `{error:…}`
+  合成被中断的 turn（方向安全：宁可真失败）。若将来给命令结果引入第三态（`unknown`），这里要跟上——
+  与否定退出码是同一类「非二值」问题。

@@ -8,7 +8,7 @@ import type { Tool } from '../tool.ts'
 import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
-import { interpretNonZeroExit, negativeExitEnvelope } from '../command-semantics.ts'
+import { interpretNonZeroExit } from '../command-semantics.ts'
 import { BASH, TASK_LIST, TASK_STOP } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -79,9 +79,11 @@ export const bashTool: Tool = {
     }
 
     let profilePath: string | undefined
+    // 沙箱档位（成功/否定/失败三支的收尾都要用——见 sandboxNotes；放在 try 外，catch 也读得到）
+    let launch: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒，并给出口
       const refuse = sandboxRefusal(launch)
       if (refuse !== undefined) return { kind: 'error', message: refuse }
@@ -93,15 +95,7 @@ export const bashTool: Tool = {
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
       })
-      const output = [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : '']
-        .filter(Boolean)
-        .join('\n')
-      // 沙箱档位说明（spec/sandbox.md 演进节）：①「policy 要了但本次没有」⇒ 缺口必须可见；
-      // ② 用的是 partial 档（unshare）⇒ 写明用的哪档（降级不静默）；full 是常态预期，不加行
-      // ——别把噪声灌给模型。档位本来就没要（危险档）也不加：那是设计，不是缺口。
-      const unfenced = useSandbox && launch.kind === 'none' ? `\n[未在 OS 沙箱内执行——${launch.detail ?? '无可用后端'}]` : ''
-      const partialTier = launch.kind === 'unshare' ? `\n[沙箱：${launch.detail ?? 'unshare·partial'}]` : ''
-      return { kind: 'success', output: (output || '(无输出)') + unfenced + partialTier }
+      return { kind: 'success', output: (renderOutput(stdout, stderr) || '(无输出)') + sandboxNotes() }
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean }
       // 退出码不是布尔（spec/tools.md 演进「退出码不是布尔」，G2-20）：grep/rg/find/diff/test/[ 的 1
@@ -113,7 +107,12 @@ export const bashTool: Tool = {
         if (verdict.class === 'negative') {
           return {
             kind: 'success',
-            output: negativeExitEnvelope(e.code, verdict.label, (e.stdout ?? '').trim(), (e.stderr ?? '').trim()),
+            // 正文保持「人话文本」形态（模型直接读得到），语义另走 event 级 `exitSemantics`——
+            // 那份**不过结果预算**，超限换成 stub 也不丢（spec/session-event.md）。
+            output:
+              `${renderOutput(e.stdout ?? '', e.stderr ?? '') || '(无输出)'}\n[exit ${e.code}：${verdict.label}]` +
+              sandboxNotes(),
+            exitSemantics: { code: e.code, label: verdict.label },
           }
         }
       }
@@ -122,9 +121,33 @@ export const bashTool: Tool = {
         e.code !== undefined ? `exit code: ${e.code}` : '',
         e.killed ? 'killed (timeout)' : '',
       ].filter(Boolean).join(' | ')
-      return { kind: 'error', message: detail || (error instanceof Error ? error.message : String(error)) }
+      return {
+        kind: 'error',
+        message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(),
+      }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
+    }
+
+    /** 结果正文：stdout 与 stderr 的原样拼装（失败/否定/成功三支共用，防三处各写一份）。 */
+    function renderOutput(stdout: string, stderr: string): string {
+      return [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : ''].filter(Boolean).join('\n')
+    }
+
+    /**
+     * 沙箱档位说明（spec/sandbox.md 演进节）：①「policy 要了但本次没有」⇒ 缺口必须可见；
+     * ② 用的是 partial 档（unshare）⇒ 写明用的哪档（降级不静默）；full 是常态预期，不加行
+     * ——别把噪声灌给模型。档位本来就没要（危险档）也不加：那是设计，不是缺口。
+     *
+     * **三支共用**（2026-09-21 自审修正）：此前只有成功支拼这两行，否定退出码与失败支**静默丢掉**
+     * 了「未在 OS 沙箱内执行」——正好是最需要知道「刚才那条命令没围栏」的场景。
+     */
+    function sandboxNotes(): string {
+      if (launch === undefined || !useSandbox) return ''
+      // ①「policy 要了但本次没有」⇒ 缺口必须可见；②partial 档（unshare）⇒ 写明哪档（降级不静默）
+      const unfenced = launch.kind === 'none' ? `\n[未在 OS 沙箱内执行——${launch.detail ?? '无可用后端'}]` : ''
+      const partialTier = launch.kind === 'unshare' ? `\n[沙箱：${launch.detail ?? 'unshare·partial'}]` : ''
+      return unfenced + partialTier
     }
   },
 }

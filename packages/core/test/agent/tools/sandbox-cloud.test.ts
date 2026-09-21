@@ -219,6 +219,21 @@ describe('DALUO_REQUIRE_SANDBOX：fail-closed 门（缺省关）', () => {
     expect(String(out.output)).not.toContain('未在 OS 沙箱内执行')
   })
 
+  it('★ bash：**否定退出码**支也必须带「未在 OS 沙箱内执行」（G2-20 自审修正：三支共用收尾）', async () => {
+    // 此前只有成功支拼沙箱说明行——而「刚才那条命令没围栏」恰恰是最需要知道的，
+    // 却在 grep 无匹配（否定退出码）这条路上静默丢掉。
+    forceNoBackend()
+    // 已有文件 + 找不到的串 ⇒ exit 1（否定），不是 exit 2（文件不存在 = 真故障）
+    const out = (await bashTool.run({ command: 'grep -n zzz-not-here /etc/hosts', sandbox: { workspace: '/tmp' } })) as {
+      kind: string
+      output?: string
+      exitSemantics?: { code: number }
+    }
+    expect(out.kind).toBe('success')
+    expect(out.exitSemantics?.code).toBe(1)
+    expect(String(out.output), '缺口可见性不因结果分类而变').toContain('未在 OS 沙箱内执行')
+  })
+
   it('★ terminal：REQUIRE=1 且无沙箱 ⇒ open 直接拒（会话都不开），list 保持空', async () => {
     forceNoBackend()
     process.env.DALUO_REQUIRE_SANDBOX = '1'
