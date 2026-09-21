@@ -1,15 +1,19 @@
 /**
  * 嵌入模板字面量检查（spec/web-ui.md 决策 63/64 的现场产物）。
  *
- * **要抓的错**：页面那三段（`ui/html.ts` 的 `uiHtml` 返回值、`ui/css.ts` 的 `UI_CSS`、
- * `ui/js.ts` 的 `UI_JS`）把 HTML / CSS / JS **当成模板字面量的内容**装着。
+ * **要抓的错**：页面源码里**还在模板字面量里的那一段**（现在是 `ui/html.ts` 的 `uiHtml` 返回值）
+ * 把 HTML **当成模板字面量的内容**装着。
  * 在这种文件里写一个**没转义**的反引号（最常见：注释里写
  * 「`isConnected` 那个判断」这种引用），模板会**当场提前闭合**：余下的 CSS/JS 变成普通 TS 代码。
  * 轻则 tsc 报一个**几百行之外**的语法错（我在这一个文件上一天被坑 9 次，每次都要往回翻找真正那行）；
  * 重则**同行两个**游离反引号（第一个闭合、第二个又开一个新模板把余下全文吞掉）⇒ 语法上**仍然合法**，
  * 页面静默少半截脚本。
- * （2026-09-21 之前这三段挤在一个 9177 行的 `ui.ts` 里；拆开后受检目标从一个文件变成三个，
- * 判据一条没放松。）
+ *
+ * **受检面随形态收缩（如实记）**：2026-09-21 之前这三段挤在一个 9177 行的 `ui.ts` 里（当时受检
+ * 目标是一个文件里的两段模板）；同日先拆成三个文件（目标变三段），再把 CSS 与页面 JS 改成**真资源文件**
+ * （`ui/page.css` / `ui/page.js`）——真文件里反引号就是反引号，**这种「提前闭合」根本不会发生**，
+ * 故那两段目标**按理由退役**，只剩 HTML 这一段（它与 `page.js` 仍是分离的：`page.js` 的语法由
+ * `ui.test.ts` 那条 `new Function(UI_JS)` 判据兜底）。
  *
  * **判据是「提前闭合」本身，不是「找游离反引号」**：真去找游离反引号需要一套文本状态机，
  * 而它在本仓**误报**（中文注释里的单引号会把它带跑偏）；「多行模板收尾必须在行首」也不行
@@ -32,8 +36,6 @@ import ts from 'typescript'
  */
 const TARGETS = [
   { file: 'packages/server/src/ui/html.ts', name: 'uiHtml 的返回值', anchor: 'return `<!doctype html>', minLines: 200 },
-  { file: 'packages/server/src/ui/css.ts', name: 'UI_CSS', anchor: 'export const UI_CSS = `', minLines: 1700 },
-  { file: 'packages/server/src/ui/js.ts', name: 'UI_JS', anchor: 'export const UI_JS = `(function () {', minLines: 5000 },
 ]
 
 /**

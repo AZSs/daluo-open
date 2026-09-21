@@ -1,15 +1,4 @@
-/**
- * 页面样式（spec/web-ui.md）。**从 `ui.ts` 切出来的三段之一**（2026-09-21）。
- *
- * 为什么单独一个文件：此前 CSS / HTML / 页面 JS 全装在 `ui.ts` 一个 9177 行的模板字面量里，
- * 改任何一处都要在九千行里翻找，评审也看不出改的是哪一层。切分**不改内容**（判据是
- * `uiHtml()` 与 `UI_JS` 的输出逐字节相同），只按层分家。
- *
- * **它仍是模板字面量**：本文件里 12 处 CSS 注释引用了标识符，写作 \`xxx\`（转义的反引号）。
- * 少转义一个 = 模板当场提前闭合、余下 CSS 变普通 TS 代码（轻则 tsc 在几百行外报语法错），
- * 故 `scripts/check-embedded-templates.ts` 把本文件登记为受检目标。
- */
-export const UI_CSS = `
+
 /* ─── 旧短名 → dsh 语义位（**过渡层**，2026-09-17）────────────────────────────────
    本页 280 行组件样式此前直接写 Primer 色（--fg/--muted/--line/--soft/--accent…）。
    这一层把旧名字重新指到 dsh 的 alias 上，于是**一次提交就把整页配色换成 dsh 的**
@@ -48,14 +37,14 @@ export const UI_CSS = `
    问题：本页每个 px 都是对着 dsh 的 **1280×800** 视口逐条比过的（那些数字不能重写），
    于是在 2560×1440 上整页只有一半视觉尺寸——侧栏 280px 只占窗口 10.9%（用户实测「整体多小」）。
 
-   做法：**root 缩放**。\`zoom\` 把整页（字号、内边距、0.5px 线）一起放大，一个设计数字都不动——
+   做法：**root 缩放**。`zoom` 把整页（字号、内边距、0.5px 线）一起放大，一个设计数字都不动——
    这是选它而不选「把 px 全改成 rem」的理由：rem 化会推翻 8000 行里逐字验过的 dsh 值。
 
    两个**必须**记住的实测事实（2026-09-18，活体在 2560×1271 视口上量的）：
-   ① 裸 \`100vw/100vh\` 会被 zoom 再乘一次 ⇒ \`zoom:1.5\` 时 \`100vw\` = **3840**（窗口才 2560）、
-      \`documentElement.scrollWidth\` 也跟着 3840 ⇒ 整页横向溢出。所以要视口尺寸的地方**一律**
-      走下面的 \`--ui-vw/--ui-vh\`（= 100vw ÷ 缩放，实测 = 2560 ✓）。
-   ② 根元素的布局视口变成 \`innerWidth/缩放\`（\`body\` 实测 clientWidth 1699 = 2548/1.5）——
+   ① 裸 `100vw/100vh` 会被 zoom 再乘一次 ⇒ `zoom:1.5` 时 `100vw` = **3840**（窗口才 2560）、
+      `documentElement.scrollWidth` 也跟着 3840 ⇒ 整页横向溢出。所以要视口尺寸的地方**一律**
+      走下面的 `--ui-vw/--ui-vh`（= 100vw ÷ 缩放，实测 = 2560 ✓）。
+   ② 根元素的布局视口变成 `innerWidth/缩放`（`body` 实测 clientWidth 1699 = 2548/1.5）——
       这也正是「100vw 撑破」的同一件事的另一面。 */
 :root{
   /* 当前缩放（页面 JS 的 applyUiScale 是**唯一**写它的地方：'auto' 档按窗口算）。 */
@@ -783,7 +772,7 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .pvbadge[data-tone="off"]{opacity:.55}
 .pvmodelacts{flex:none;display:flex;align-items:center;gap:2px;color:var(--daluo-alias-label-tertiary)}
 .pvmempty{padding:10px;font-size:12px;color:var(--daluo-alias-label-tertiary)}
-/* 开关（对齐参考图的轨道+圆钮）：\`role="switch"\` 语义先行，样式只是外衣 */
+/* 开关（对齐参考图的轨道+圆钮）：`role="switch"` 语义先行，样式只是外衣 */
 .pvswitch{position:relative;flex:none;width:34px;height:20px;border:none;border-radius:10px;background:var(--daluo-alias-interactive-bg-active);cursor:pointer;padding:0}
 .pvswitch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--daluo-alias-bg-base);transition:transform .16s ease}
 .pvswitch[aria-checked="true"]{background:var(--daluo-alias-state-success-primary)}
@@ -998,7 +987,7 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
    圆角 8、0 8px 内边距、gap 6px、label-primary。 */
 .wsgroup{display:flex;align-items:center;justify-content:space-between;height:34px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;cursor:pointer}
 .wsgroup>.wslead{display:flex;align-items:center;gap:6px;min-width:0}
-/* 当前项目行那枚文件夹字形（决策 63：与别的根的行同一个字形）。\`.wslead\` 是 flex，字形不许被压扁。 */
+/* 当前项目行那枚文件夹字形（决策 63：与别的根的行同一个字形）。`.wslead` 是 flex，字形不许被压扁。 */
 .wsgroup .wsrglyph{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-secondary)}
 .wsgroup:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
@@ -1120,8 +1109,8 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 /* 短会话**贴着输入框往上长**（2026-09-19，用户实测"这布局你自己看着对吗"）：改前内容顶在上面、
    下方空出一大片（1280×800 实测最后一条消息底边 y≈375 而输入框顶边 y≈655 ⇒ ~280px 纯空；
    2560×1271 上半屏以上），短会话看着像"没加载完"。
-   **为什么不是 \`justify-content:flex-end\`**：那会让溢出的内容跑到滚动原点之上、**滚不回去**
-   （\`overflow:auto\` 下的经典坑）。给首个孩子 \`margin-top:auto\` 是等价且安全的写法——
+   **为什么不是 `justify-content:flex-end`**：那会让溢出的内容跑到滚动原点之上、**滚不回去**
+   （`overflow:auto` 下的经典坑）。给首个孩子 `margin-top:auto` 是等价且安全的写法——
    内容不满时那片 auto 吃掉余量把它压到底；内容一溢出，auto 归零，滚动行为与改前逐字相同。 */
 #stream > :first-child{margin-top:auto}
 /* 回合导航条 = dsh 的 Turn rail（TurnNavigator.module.css 逐值，2026-09-20 决策 68）：
@@ -1243,7 +1232,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .tool-body pre{margin:4px 0 4px 4px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:12px;background:var(--daluo-alias-markdown-code-block);padding:12px 16px;max-height:150px;overflow:auto}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px var(--daluo-font-family-code);max-height:14rem;white-space:pre-wrap}
 .meta,.note{font-size:12px;color:var(--muted)}
-/* 回执行：**与正文同一条居中列**（\`#stream\` 是 flex column，内容列宽由 \`.msg\` 自己夹；
+/* 回执行：**与正文同一条居中列**（`#stream` 是 flex column，内容列宽由 `.msg` 自己夹；
    回执不跟上就贴在流的最左边——空会话里那一条压在侧栏边界上，看着像跑出去的碎字。
    2026-09-19 活体：换模型那条回执就是这么飘着的）。 */
 .note{font-style:italic;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;padding:0 .75rem;box-sizing:border-box}
@@ -1667,12 +1656,12 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
    左缩进 'calc(22px + delta)'、色 'label-tertiary'。运行中整行一道 300px 扫光（2.6s ease-out，与工具行同族）。
    改前我们是个带边框的软盒子 + 11px 等宽标题——形状与 dsh 完全不同。
 
-   **摘要改左对齐（2026-09-19，用户实测"这布局你自己看着对吗"）**：dsh 那份是 \`text-align:right\`
+   **摘要改左对齐（2026-09-19，用户实测"这布局你自己看着对吗"）**：dsh 那份是 `text-align:right`
    （摘要吃满剩余宽度、贴右缘）。照抄之后，**宽屏下标签与摘要的间距会大到失去关联**——实测
    2560 宽时间距 ~830px（标签结束 x=570、摘要文字起点 x≈1402），1063 宽时 77px；
    于是那行读起来像"右侧那一列的东西"（而右侧正好是用户气泡），不像"这句在思考"。
    改成左对齐紧跟标签（+10px 间距）。**这是对 dsh 那一条 metric 的有意偏离**，
-   \`ui-dsh-metrics.test.ts\` 里那条断言跟着改（原先钉 \`text-align:right\`），理由记在这里。 */
+   `ui-dsh-metrics.test.ts` 里那条断言跟着改（原先钉 `text-align:right`），理由记在这里。 */
 .think{margin:0}
 .think-head{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;height:calc(24px + var(--daluo-content-font-delta,0px));border:0;background:none;padding:0;text-align:left;color:var(--daluo-alias-label-secondary);font-size:var(--daluo-content-font-size,14px);line-height:24px;cursor:pointer;position:relative;overflow:hidden}
 .think-head .think-title{flex:none;font-weight:400}
@@ -1800,4 +1789,3 @@ button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fil
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
    短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
 body{background:var(--daluo-alias-bg-base)}
-`

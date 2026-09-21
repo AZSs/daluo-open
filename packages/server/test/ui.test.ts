@@ -17,17 +17,16 @@ import * as coreExports from '@daluo/core/internal'
  */
 
 /**
- * 三段页面源码的**原文**（2026-09-21 从那个 9177 行的 `ui.ts` 拆成 `ui/html.ts` / `ui/css.ts` / `ui/js.ts`）。
+ * 页面三段的**原文**（2026-09-21）：`ui/html.ts` 是**模板字面量**（骨架 + 插值，三段里唯一还在模板里的一段）；
+ * `ui/page.css` / `ui/page.js` 是**真资源文件**（同日从模板字面量改过来，消掉 67 处转义书写税）。
  * 有几条判据扫的是**未求值的源码**（转义纪律、结构门），不是求值后的字符串——它们必须读文件，
  * 且**必须读到那一段**：读错文件对**否定式**断言（`not.toContain`）当场变成永真的空判据。
  */
 const UI_RAW = {
   html: readFileSync(new URL('../src/ui/html.ts', import.meta.url), 'utf8'),
-  css: readFileSync(new URL('../src/ui/css.ts', import.meta.url), 'utf8'),
-  js: readFileSync(new URL('../src/ui/js.ts', import.meta.url), 'utf8'),
+  css: readFileSync(new URL('../src/ui/page.css', import.meta.url), 'utf8'),
+  js: readFileSync(new URL('../src/ui/page.js', import.meta.url), 'utf8'),
 }
-/** 整族模板（三段拼起来）——给「扫描范围含 CSS/HTML 段」那种判据用。 */
-const UI_RAW_ALL = `${UI_RAW.html}\n${UI_RAW.css}\n${UI_RAW.js}`
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -325,7 +324,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // ⇒ 页面脚本里字符串当场截断（`'` 开、真换行、`'` 闭），症状同样是「整页静默失效」而判据全绿。
     // 所以扫的是**未求值的源码**（不是求值后的 UI_JS：那里 `\n` 正是我们要的样子）——
     // 模板体里要写字面量转义，源码必须写两个反斜杠。扫描范围含 CSS/HTML 段（同一族模板）。
-    const source = UI_RAW_ALL
+    // **2026-09-21 收窄到 `html.ts`**：这条纪律成立的前提是「源码里的 `\n` 会被模板煮熟」，
+    // 那只对**还在模板字面量里**的那一段（现在是 HTML 骨架）成立。`page.js` 是真 JS 文件，
+    // 里面的 `\n` 本来就该是一个反斜杠（6 处正当写法）——再拿这条去扫它就是**误伤正当写法**。
+    const source = UI_RAW.html
     // **覆盖面**：只收「煮出来是**行终止符**」的那几种——`\n \r \t`（tab 也算：模板里它会变成真 tab，
     // 落在字符串里无害，但落在注释/正则里就把行搅了）与 `\x0a/\x0d`。**其余 `\xNN`\uNNNN 不收**：
     // 煮成的是那个真字符，而「本意就是要那个字符」的写法（例如 join 用的 \u2002 分隔符）是正当的

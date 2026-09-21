@@ -12,8 +12,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 
 const SRC = 'packages/core/src/terminal/ansi.ts'
-// 2026-09-21：页面三段从 9177 行的 `ui.ts` 拆开，内联副本（`ansi-core` 标记）落在页面 JS 那一段
-const TARGET = 'packages/server/src/ui/js.ts'
+// 2026-09-21：页面三段从 9177 行的 `ui.ts` 拆开，内联副本（`ansi-core` 标记）落在页面 JS 那一段；
+// 同日页面 JS 又从 TS 模板字面量改成**真资源文件** `ui/page.js`（这里跟着改，判据不许漏）
+const TARGET = 'packages/server/src/ui/page.js'
 const START = '/* ansi-core:start'
 const END = '/* ansi-core:end */'
 
@@ -29,9 +30,10 @@ export function generatedBlock() {
     // 去掉 export 关键字（UI_JS 里是同一个函数作用域）
     .replace(/^export /gm, '')
     .trimEnd()
-  // **按模板字面量转义**：UI_JS 本身是一个 `` 字符串，里面的反斜杠、反引号、`${` 都会被外层吃掉
-  // （本项目栽过多次：`'\n'` 被煮成真换行让整页静默失效）。顺序要紧：先反斜杠，再反引号与 `${`。
-  const escaped = js.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
+  // **2026-09-21 起不再做模板转义**：页面 JS 从 TS 模板字面量改成了**真资源文件** `ui/page.js`
+  // ——真文件里反斜杠就是反斜杠（`'\n'` 本来该是一个反斜杠），再按模板那套加倍会写出坏 JS。
+  // 旧形态（模板字面量）下这步是必需的：那时 `'\n'` 会被外层模板煮成真换行、让整页静默失效。
+  const escaped = js
   return [
     `  ${START} —— **生成区段，别手改**（源：${SRC}；生成器：.scratch/dsh-style-port/port-ansi.mjs）。`,
     '     终端文本 → 带颜色的行：SGR 状态机 + 回车/退格/擦行的光标重放 + token 配色。',

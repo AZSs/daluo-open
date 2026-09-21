@@ -46,7 +46,10 @@ async function walk(dir: string, out: string[] = []): Promise<string[]> {
     if (e.name === 'node_modules' || e.name === 'dist' || e.name === 'test') continue
     const p = join(dir, e.name)
     if (e.isDirectory()) await walk(p, out)
-    else if (e.name.endsWith('.ts')) out.push(p)
+    // `.js` 也要收（2026-09-21）：页面 JS 从 TS 模板字面量改成**真资源文件** `ui/page.js` 之后，
+    // 只收 `.ts` 会让它**静默掉出这道门的覆盖**——而它恰恰是会被这道门咬到的那种文件
+    // （页面里写过工具名字面量，当时门当场红过）。@type 之类仍按扩展名走，这里只放两种。
+    else if (e.name.endsWith('.ts') || e.name.endsWith('.js')) out.push(p)
   }
   return out
 }

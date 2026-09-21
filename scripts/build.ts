@@ -15,7 +15,7 @@
  */
 import { build } from 'esbuild'
 import { execSync } from 'node:child_process'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -45,6 +45,31 @@ async function externalDeps(): Promise<Record<string, string>> {
     }
   }
   return Object.fromEntries([...versions].sort(([a], [b]) => a.localeCompare(b)))
+}
+
+/**
+ * 页面资源（`packages/server/src/ui/page.{css,js}`）→ `dist/`（**与 `run.js` 同级**）。
+ *
+ * **为什么产物不再只有一个文件**（2026-09-21）：页面的 CSS 与 JS 此前装在 TS 模板字面量里
+ * （67 处转义书写税 + 一道专门看住它的闸），改成**真资源文件**后由运行时读盘 ⇒ 分发物必须带着它们。
+ * 拷完**逐字节比对**：这是「交付断点」那道闸的延伸——dist 停在旧提交、或资源漏拷，
+ * 都在这里当场报错，而不是等用户在浏览器里看到一张空白页。
+ *
+ * **为什么是平铺而不是 `dist/ui/`**：esbuild 会把目录结构**拍平**，bundled 之后
+ * `import.meta.url` 指向 `dist/run.js`，所以页面侧的「同目录」就是 `dist/` 本身
+ * （当时拷进 `dist/ui/` 就是这么错的：真起一次 serve 立刻报「页面资源读不到」）。
+ */
+async function copyPageAssets(distDir: string): Promise<void> {
+  const srcDir = join(root, 'packages', 'server', 'src', 'ui')
+  await mkdir(distDir, { recursive: true })
+  const names = ['page.css', 'page.js']
+  for (const name of names) {
+    const src = await readFile(join(srcDir, name))
+    await writeFile(join(distDir, name), src)
+    const back = await readFile(join(distDir, name))
+    if (!back.equals(src)) throw new Error(`页面资源拷贝后不一致：${name}`)
+  }
+  console.log(`  页面资源：dist/（${names.join(' / ')}，与 run.js 同级）`)
 }
 
 /** 把外部依赖写回 cli 包的 dependencies（产物 import 什么，包就声明什么——防漂移）。 */
@@ -87,6 +112,9 @@ async function main(): Promise<void> {
 
   // 产物 import 什么，包就声明什么——自动写回，防手写漂移
   await syncCliDependencies(external)
+
+  // 页面资源跟着产物走（运行时读盘 ⇒ dist 不再自足；拷完逐字节断言）
+  await copyPageAssets(join(cliDir, 'dist'))
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
   console.log(`✓ 构建完成：${outFile.replace(root + '/', '')}（${(bytes / 1024).toFixed(1)} KB）`)
