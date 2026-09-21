@@ -171,6 +171,18 @@ export const CompactionSummarySchema = BaseEventSchema.extend({
   summary: z.string(),
   keepMessages: z.number().int().nonnegative(),
   shadowedToolCallIds: z.array(z.string()),
+  /**
+   * 压缩后**重注的文件**（演进，`spec/compaction.md` 演进：P0-2「谁重新注入」的显式清单）。
+   *
+   * 为什么放进事件而不是另发 `context/injected`：重注的内容**必须在日志里**（原则①「模型可见 ⟺ 已记录」）
+   * ——挂在压缩事件上，压缩与它带来的重注就是**同一条事实**，重放时一起重建、不可能对不上。
+   * 溯源：claudecode `compact.ts` 的全量路径重建附件（最近读文件 ≤5 / 总 50k token / 每文件 5k token）；
+   * **本仓不照抄它的数值**且换成字符口径，理由见 `compaction.ts` 的预算常量注释。
+   * 可选 ⇒ 既有事件零迁移。
+   */
+  attachments: z.array(z.object({ path: z.string(), content: z.string(), truncated: z.boolean() })).optional(),
+  /** 想重注但没重注的文件 + 原因（**如实记账**：模型看不到就得知道为什么，对齐本仓「不静默降级」）。 */
+  attachmentsSkipped: z.array(z.object({ path: z.string(), reason: z.string() })).optional(),
 })
 
 /**

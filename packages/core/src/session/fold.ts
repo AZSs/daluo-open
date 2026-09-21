@@ -5,6 +5,7 @@
 import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
+import { renderCompactionAttachments } from './compaction.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
 export interface FoldedUserMessage {
@@ -398,7 +399,9 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 摘要消息是 fold 投影产物（非事件）——真相是 compaction/summary 事件，重放时重新生成。
       const summaryMessage: SessionMessage = {
         role: 'assistant',
-        content: [{ type: 'text', text: `[前文摘要] ${event.summary}` }],
+        // 重注的文件内容**挂在摘要消息里**（不新增 source、不改 messages 形态——见
+        // `renderCompactionAttachments` 的注释：不与动态 context 块的「最后一条逐字去重」耦合）。
+        content: [{ type: 'text', text: `[前文摘要] ${event.summary}${renderCompactionAttachments(event)}` }],
       }
       const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
       state.messages = [summaryMessage, ...kept]

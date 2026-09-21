@@ -271,7 +271,7 @@
   - **判据**：连发两次请求、人工改动一个 tool description → 归因输出精确指出「字段 X 从 A 变 B」并落盘；
     归因本身**不改变**请求内容（判据：开启前后请求逐字节一致）。
 
-- [ ] **压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限**
+- [x] **压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— **已落（2026-09-21，`<hash>`）**：明确「不需重注」的四类（静态 system / fold 自有字段 / 动态块自愈 / skill 列表，各带依据）+ 新增「最近读改文件正文」重注（预算 ≤5/≤8k/≤40k，字符口径）；失败如实记账。判据 +7、变异 3。见 `spec/compaction.md` 演进节
   - **学什么**：逐项列明压缩后哪些东西重新注入（项目文档/计划/最近读改的文件/已激活 skill 正文/后台任务…）、
     每项的 token 上限，以及**故意不重注**的理由（例：不重置 skill 列表，因为重注 ~4K token 纯属 `cache_creation`，
     而模型仍有 SkillTool schema）。
@@ -690,7 +690,7 @@
 | # | 条目 | 一句话为什么 | 归属产品 | 参考实现 | 判据 |
 |---|---|---|---|---|---|
 | P0-1 | **显式缓存标记 + 缓存编辑式删除旧 tool_result** | 长会话成本的第一杠杆：压缩不再等于缓存全废；daluo 现在 `cache_control` **0 命中**（本机 `rg -c` 无输出） | claudecode（+opencode 断点位置、wave-agent cacheable 分块） | `claudecode/src/services/api/claude.ts:3063-3100`、`services/compact/microCompact.ts:305,255-285`；`opencode/packages/llm/src/cache-policy.ts:13-40` | 请求体只在既定位置有一个断点；微压缩后本地消息逐字节不变；断点数量改 2 时有一条测试解释并红 |
-| P0-2 | **压缩后「谁重新注入 / 谁不重新注入」显式清单与上限** | 用户感知最强的「上下文莫名丢了」；也是本仓自认代价①的正解 | claudecode | `services/compact/postCompactCleanup.ts:35-77`（含 `:70-74` 不重注理由） | 压缩前后逐项断言在/不在，每项一测；「故意不重注」项带理由且有测试钉住 |
+| P0-2 | **压缩后「谁重新注入 / 谁不重新注入」显式清单与上限** ✅ **已落（2026-09-21，`<hash>`）** | 用户感知最强的「上下文莫名丢了」；也是本仓自认代价①的正解 | claudecode | `services/compact/postCompactCleanup.ts:35-77`（含 `:70-74` 不重注理由） | 压缩前后逐项断言在/不在，每项一测；「故意不重注」项带理由且有测试钉住 |
 | P0-3 | **空工具结果注入占位符** ✅ **已落（2026-09-21）** | 有真实事故（空 tool_result 落 prompt 尾部 → 某些模型整回合零输出）；修复成本几十行 | claudecode | `utils/toolResultStorage.ts:266-284`（inc-4586） | 判据 17 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）——`spec/tool-loop.md` Further Notes 演进 2 |
 | P0-4 | **中段截断（head+tail）+ 截断自证** ✅ **已落（2026-09-21，`544ecc9`）** | 日志类输出尾部才是关键；模型必须知道自己丢了什么（当前只有头截断 + 预览，`spec/result-budget.md:18`） | codex | `utils/output-truncation/src/lib.rs:14-24`；`core/src/unified_exec/head_tail_buffer.rs:3-45` | 尾部报错必须在返回内容里；截断头含原始规模；省略字节数准确 |
 | P0-5 | **撕裂 turn 的 synthetic closer + 中断语义显式化** | 崩溃/中断后续跑的前提是错的；daluo 现在只有字节级 torn-tail 与「拒收孤儿」 | sirius-base（+codex 的中断注入） | `packages/sdk/src/event/interrupted-turn.ts:20`；`codex/codex-rs/core/src/context/turn_aborted.rs:10-11` | 三类撕裂样本各修一次且幂等；修复后续跑时请求可从日志独立重建 |
