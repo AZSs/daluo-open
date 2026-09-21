@@ -185,3 +185,52 @@
 
 判据：①另一个进程持锁 → CLI `add` 拒绝（exit 2）、错误里带对方 pid、**日志一个字节没动**，写者走后能加
 （阳性对照：不是永远拒绝）；②陈旧锁（死 pid）当没有并清掉；③服务端在外部写者持锁时回 409。
+
+## 演进：撕裂 turn 的**语义级闭合**（P0-5，2026-09-21）
+
+**两类「撕裂」要分清**（本仓此前只处理了第一类）：
+| 类 | 形态 | 现有处理 |
+|---|---|---|
+| **字节级** | 末行写了一半（强杀/断电）——**非法 JSON** | ✅ 已容忍：`storage/jsonl.ts` / `log-io.ts` 丢弃残行 + append 前补尾换行（G3） |
+| **语义级** | 每一行都是**合法 JSON**，但进程死在「append `message/assistant`（含 tool-call 块）」与「append `tool/result`」**之间**，或被 Ctrl-C 打断 | ❌ 此前没有处理（本节） |
+
+**语义级撕裂的后果不是「少点信息」，是请求非法**：`to-llm` 只在 `'output' in callState` 时才补 tool 消息
+⇒ 悬空 tool-call 折出来的请求是「assistant 声明了 `tool_calls`，却没有对应的 tool 响应」——多数 provider
+直接 **400**。也就是说**续跑建立在一个错的请求上**。
+
+### 决策：`closeInterruptedTurn(log)`——确定性、幂等、落在 run 开头
+
+- **落点选在 `AgentRunner.runInner` 恢复日志之后**（不是逐处 CLI resume 接线，`EventLog.restore` 有 20+ 处调用点）。
+  理由：同一个 run 内 request 与 tool-dispatch 是**同步相位**，所以「开新 run 时仍悬空」只可能来自
+  **被中断的上一回合**。一处接线即覆盖 CLI(`run`/`chat`/`tui`) + server 全部入口。
+- **闭合动作**：对每个悬空 tool-call append 一条 `tool/result`，`output = { error, code: 'tool-outcome-unknown' }`；
+  只有在**真闭合过**时才再 append 一条 `context/injected` 的中断提示（已平衡的日志 ⇒ **一个事件都不追加**，
+  否则每个新会话都带一条噪音）。
+- **幂等**：悬空判据 = `toolCalls` 里 `'output' in call` 为假；闭合后该判据恒假 ⇒ 再调是 no-op。
+- **确定性**：结论只由 fold 态推出，且写入的事件进日志 ⇒ 重放同一条日志得到同一结果。
+
+### 中断语义显式化（对齐 codex `<turn_aborted>`）
+
+codex `core/src/context/turn_aborted.rs` 原话：*"The user interrupted the previous turn on purpose. Any
+running unified exec processes may still be running in the background. If any tools/commands were aborted,
+they may have partially executed."* ⇒ 本仓同样**显式告诉模型**（走既有的 `context/injected` 通道）三条：
+①那些调用**可能已部分执行**（写了一半的文件、跑了一半的命令），别假设它们没生效；②后台进程/命令**可能仍在运行**；
+③要判断现状请**自己查**，别凭这段叙述推断（本仓的「自己去查」纪律）。
+
+### 与 sirius-base 的**一处有意不同**（如实记）
+
+sirius-base `packages/sdk/src/event/interrupted-turn.ts` 的 `interruptedTurnClosers` 区分两个 code：
+`tool-not-started`（assistant 里有 tool-call 块、但没有 `tool/call` 事件）与 `tool-outcome-unknown`
+（有 `tool/call` 没结果）。**本仓分辨不了这两种情况**——事件模型里没有独立的 `tool/call` 事件
+（tool-call 只在 assistant 消息的 content 块里），只会有一个「声明了但没结果」的形态。
+⇒ 本仓只发**一个** code `tool-outcome-unknown`，措辞如实覆盖两种可能（「可能根本没执行，也可能已部分执行」）。
+**不发明一个我们观测不到的区别**（对齐本仓「如实标注 / 不静默降级」纪律）。
+
+### 判据与变异
+
+- 判据 +8（`core/test/session/recovery.test.ts`）：★**先证明洞存在**（闭合前 assistant 有 `tool_calls`、
+  请求里 0 条 tool 消息）→ 闭合后每个调用都有响应 / 幂等（第二次 no-op、事件数不变）/ 已平衡日志 no-op
+  且不注入提示 / 中断提示含三条要点与工具名 / payload 如实覆盖两种可能 / 写进日志且 restore 后重放同态 /
+  悬空判定只认「无结果」（有 placeholder 结果不算悬空）/ notice 纯函数。
+- 变异（「规则必红过」）：**M-A** 不写 closer（只返回）⇒ **4 红**；**M-B** 去掉幂等短路（空日志也注入提示）
+  ⇒ **2 红**；**M-C** 措辞改成「假装知道没执行」⇒ **1 红**。三者退出码均 **1**，还原后逐字节一致、8 全绿。

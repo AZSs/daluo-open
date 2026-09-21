@@ -4790,7 +4790,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 #### P0（32 条）
 
 - [ ] **P0-01 转录完整性三件套（行级 sha256 + 原子写 + 批写 + 崩溃 tmp 回收）** —— 事件溯源是 daluo 的第一原则，但日志缺「崩溃后仍可信」的底座（E§2#2、E§3#1/2：`agent/checksum.ts:12`、`session-batch-writer.ts:17-45`、`fs-atomic.ts:11/37/56`）
-- [ ] **P0-02 中断恢复：孤儿 tool_call/result 预检修复 + 撕裂 turn 的确定性 synthetic closer** —— Ctrl+C / 崩溃 / 超时后能否无损续上是 daluo 明确短板；现在只有字节级 torn-tail 容错，没有语义级闭合（E§2#5、E§3#13：`context/resume-preflight.ts:146/166`、`agent/abort-delivery.ts:42`；F§2A4、F§3#19：`interrupted-turn.ts:20`）
+- [x] **P0-02 中断恢复：孤儿 tool_call/result 预检修复 + 撕裂 turn 的确定性 synthetic closer** —— **已落（2026-09-21，`<hash>`）**：`closeInterruptedTurn`（确定性 + 幂等）挂在 `AgentRunner.runInner`（一处覆盖所有入口）；悬空 tool-call 补 `tool-outcome-unknown` + 注入中断提示（对齐 codex `<turn_aborted>`）；判据 +8（含**先证明洞存在**那条）、变异 3（4/2/1 红，退出码均 1）。详见本文件末「P0 第五笔」节。 —— Ctrl+C / 崩溃 / 超时后能否无损续上是 daluo 明确短板；现在只有字节级 torn-tail 容错，没有语义级闭合（E§2#5、E§3#13：`context/resume-preflight.ts:146/166`、`agent/abort-delivery.ts:42`；F§2A4、F§3#19：`interrupted-turn.ts:20`）
 - [ ] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— 「卡住」现在不可判定、不可恢复、不可解释（E§2#4、E§3#3/4/5/15：`worker-liveness.ts:39-70`、`turn-heartbeat.ts:1-40`、`timeout-ladder.ts:25`、`watchdog-recovery-policy.ts:63`）
 - [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— daluo 唯一硬闸 completion-guard 是「命令文本正则 + exit 0」，可被不覆盖改动的命令绕过（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
@@ -5125,7 +5125,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G3-01 事件格式代际 + 相邻迁移链 + 整代独占发布（已提交代际永不覆盖）** —— 现状：无（D 只有版本字段，无迁移链）；来源：F§2A1、F§3#2、2
 - [ ] **G3-02 未知事件类型的方向感知拒绝 + `ignorable` 信封（「日志比代码新」这一维）** —— 现状：无；来源：F§2A2、F§3#1、2
 - [ ] **G3-03 增量投影缝（可注册纯 fold 单元 + per-session watermark 缓存 + 变更通知）** —— 现状：无（D fold 是全量重放）；来源：F§2A3、1
-- [ ] **G3-04 撕裂 turn 的确定性修复（synthetic closer：TOOL_NOT_STARTED / TOOL_OUTCOME_UNKNOWN / step-end / turn-end，幂等）** —— 现状：无（D 只有 torn-tail 截断，无语义级 turn 闭合）；来源：F§2A4、F§3#19、1
+- [x] **G3-04 撕裂 turn 的确定性修复（synthetic closer：TOOL_NOT_STARTED / TOOL_OUTCOME_UNKNOWN / step-end / turn-end，幂等）** —— **已落（2026-09-21，见 P0-02）**： 现状：无（D 只有 torn-tail 截断，无语义级 turn 闭合）；来源：F§2A4、F§3#19、1
 - [ ] **G3-05 durable inbox（输入队列也是事件，可重放重建）** —— 现状：无（D 输入队列是进程内运行态）；来源：F§2A5、F§3#21、2
 - [ ] **G3-06 协议化外部会话导入（Claude Code / Codex 历史导入、去重、resync）** —— 现状：无；来源：F§2A6、1
 - [ ] **G3-07 行级校验和（sha256 前 16，注释解释为何不用 CRC32）+ 首批同步落盘 + 批写窗口** —— 现状：无；来源：E§2#2、E§3#2、1
@@ -5775,3 +5775,43 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 **验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
 **2928 passed / 7 skipped**，较本笔前 +7）。spec 同步 `spec/compaction.md` 新增演进节（含**逐项清单表**：
 每项写明「压缩后在不在」与依据）。**实现笔 `9a3d91c`**（hash 由紧随的回填笔写入）。
+
+## P0 第五笔：撕裂 turn 的语义级闭合（2026-09-21，P0-5 / J `P0-02` / `G3-04`）（本笔）
+
+**先分清两类「撕裂」**（本仓此前只处理了第一类）：
+- **字节级**：末行写了一半（强杀/断电）——**非法 JSON**。已容忍（`storage/jsonl.ts` / `log-io.ts` 丢弃残行 +
+  append 前补尾换行，G3）。
+- **语义级**：每一行都是**合法 JSON**，但进程死在「append `message/assistant`（含 tool-call 块）」与
+  「append `tool/result`」**之间**，或被 Ctrl-C 打断。**此前没有处理**——本笔补它。
+
+**为什么它是正确性问题而不是「少点信息」**：`to-llm` 只在 `'output' in callState` 时才补 tool 消息
+⇒ 悬空 tool-call 折出来的请求是「assistant 声明了 `tool_calls`，却没有对应的 tool 响应」——多数 provider
+直接 **400**。**续跑建立在一个错的请求上**。本笔的 ★ 判据就是**先证明这个洞存在**（闭合前 0 条 tool 消息），
+再证明闭合后每个调用都有响应。
+
+**落点选在 `AgentRunner.runInner` 恢复日志之后**（不是逐处 CLI resume 接线——`EventLog.restore` 有 20+ 处
+调用点）：同一个 run 内 request 与 tool-dispatch 是**同步相位**，所以「开新 run 时仍悬空」只可能来自
+**被中断的上一回合**。一处接线即覆盖 CLI(`run`/`chat`/`tui`) + server 全部入口。
+
+**三个性质**：
+- **确定性**：悬空判据只由 fold 态推出，且闭合事件写进日志 ⇒ 重放同一份日志得到同一结果；
+- **幂等**：闭合后判据恒假 ⇒ 再调是 no-op（**已平衡的日志一个事件都不追加**——否则每个新会话都带一条噪音）；
+- **如实**：只发**一个** code `tool-outcome-unknown`，措辞覆盖两种可能（「可能根本没执行，也可能已部分执行」）。
+
+**中断语义显式化**（对齐 codex `core/src/context/turn_aborted.rs`）：走既有 `context/injected` 通道告诉模型
+三条——①那些调用**可能已部分执行**，别假设没生效；②后台进程/命令**可能仍在运行**；③要判断现状请**自己查**，
+别凭这段叙述推断。
+
+**与 sirius-base 的一处有意不同（记档）**：它的 `interruptedTurnClosers` 区分 `tool-not-started` 与
+`tool-outcome-unknown` 两个 code，靠的是「assistant 里的 tool-call 块」与「独立 `tool/call` 事件」**两份记录**；
+**本仓的事件模型没有独立 `tool/call` 事件**，分辨不了 ⇒ 只发一个 code。**不发明一个我们观测不到的区别。**
+
+**判据（+8 条）+ 变异（「规则必红过」）**：★先证明洞存在→闭合后合法 / 幂等（第二次 no-op、事件数不变）/
+已平衡日志 no-op 且不注入提示 / 中断提示含三条要点与工具名 / payload 如实覆盖两种可能 / 写进日志且 restore
+后重放同态 / 悬空判定只认「无结果」（有 placeholder 结果不算悬空）/ notice 纯函数。
+**M-A**（不写 closer）⇒ **4 红**；**M-B**（去掉幂等短路）⇒ **2 红**；**M-C**（措辞改成假装知道没执行）⇒ **1 红**；
+三者退出码均 **1**，还原后逐字节一致、8 全绿。
+
+**验证**：`npm run check` 退出码 **0**（typecheck 0 错 + erasable + templates + docs site +
+**2936 passed / 7 skipped**，较本笔前 +8、测试文件 +1）。spec 同步 `spec/session-lifecycle.md` 新增演进节
+（含两类撕裂对照表 + 三项性质 + 与上游有意不同之处）。**实现笔 `<hash>`**。
