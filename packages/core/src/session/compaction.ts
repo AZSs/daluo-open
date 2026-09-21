@@ -4,6 +4,11 @@
  */
 import type { EventLog } from './event-log.ts'
 import { readFile } from 'node:fs/promises'
+import { foldEvent, type FoldedSession } from './fold.ts'
+import { foldToLlmMessages } from '../agent/to-llm.ts'
+import { estimateMessagesTokens } from './context-budget.ts'
+import { estimateReclaim, shouldCommitReclaim, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
+import type { SessionEvent } from './event/schema.ts'
 
 // ---------------------------------------------------------------------------
 // 压缩后重注（`spec/compaction.md` 演进：P0-2「谁重新注入 / 谁不重新注入」的显式清单）
@@ -151,6 +156,20 @@ export interface CompactOptions {
    * 失败/异常 → 自动回落 ruleSummary（摘要绝不能成为会话新故障点）。summary 显式时优先于 summarize。
    */
   summarize?: () => Promise<string>
+  /**
+   * **紧急通道**（spec/compaction.md 演进「回收必须大于重建成本」，G1-32）：撞窗口 400 恢复 / 溢出重试时，
+   * 回收地板**放行**——替代方案是 API 直接失败，那时谈「值不值」没意义。用户显式要求的压缩也算。
+   * 仍然拦「没变小」的候选（那种提交只会动标记、零收益）。
+   */
+  force?: boolean
+}
+
+/** 一次压缩的结果（**给调用方决策用**：没提交就别再重建/别再压）。 */
+export interface CompactVerdict {
+  /** 候选是否替换了历史（false = 原样保留，等下个边界）。 */
+  committed: boolean
+  reason: ReclaimSkipReason | ReclaimCommitReason
+  estimate: ReclaimEstimate
 }
 
 /** 规则摘要：取 messages 里非摘要的 user/assistant 文本，首尾截断拼接（确定性）。 */
@@ -187,8 +206,15 @@ function shadowedToolIds(log: EventLog, keepMessages: number): string[] {
   return ids
 }
 
-/** 触发一次 compaction：append compaction/summary 事件（折叠旧历史 + 保留窗口）。 */
-export async function compactSession(log: EventLog, options: CompactOptions): Promise<void> {
+/**
+ * 触发一次 compaction：**先过 reclaim 闸，再** append compaction/summary 事件（折叠旧历史 + 保留窗口）。
+ *
+ * **为什么"先算候选再决定"**（G1-32）：压缩的收益是"少带点历史"，成本是"历史头一改、热前缀缓存全失效"。
+ * 收益小于成本时提交 = 花钱买负收益（Tianshu 实测：回收 617 token 却炸掉 20 万 token 暖前缀）。
+ * 候选的投影**复用真 fold**（`foldEvent` 干跑在浅拷贝上）——不另写一份"压缩后会变成什么样"的推演，
+ * 那种推演必然与 fold 漂移，而 fold 才是真相。
+ */
+export async function compactSession(log: EventLog, options: CompactOptions): Promise<CompactVerdict> {
   const sessionId = log.state.sessionId
   if (!sessionId) throw new Error('compact: 日志无 sessionId')
   let summary = options.summary
@@ -206,15 +232,32 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   // 重注：最近被读过/改过的文件正文（清单与预算见本节头注释）。读失败只记账、不影响压缩本身。
   const { attachments, skipped } = await buildCompactionAttachments(recentTouchedPaths(log))
 
-  await log.append({
+  const event = {
     sessionId,
     seq: log.nextSeq(),
     ts: new Date().toISOString(),
-    type: 'compaction/summary',
+    type: 'compaction/summary' as const,
     summary,
     keepMessages: options.keepMessages,
     shadowedToolCallIds: shadowedToolIds(log, options.keepMessages),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(skipped.length > 0 ? { attachmentsSkipped: skipped } : {}),
-  })
+  }
+
+  // 闸：候选（干跑 fold 后的投影）vs 现状（当前投影）——同一套估算器（context-budget）
+  const beforeMessages = foldToLlmMessages(log.state)
+  const 干跑态 = { ...log.state, messages: [...log.state.messages], toolCalls: new Map(log.state.toolCalls) }
+  const afterMessages = foldToLlmMessages(foldEvent(干跑态, event as SessionEvent))
+  const estimate = estimateReclaim(
+    estimateMessagesTokens(beforeMessages),
+    estimateMessagesTokens(afterMessages),
+    // 「变了」= 条数或逐条字节不同（只比引用会把"重建出相同内容"的候选误判成变了）
+    beforeMessages.length !== afterMessages.length ||
+      beforeMessages.some((m, i) => JSON.stringify(m) !== JSON.stringify(afterMessages[i])),
+  )
+  const verdict = shouldCommitReclaim(estimate, { force: options.force === true })
+  if (!verdict.commit) return { committed: false, reason: verdict.reason, estimate }
+
+  await log.append(event as SessionEvent)
+  return { committed: true, reason: verdict.reason, estimate }
 }

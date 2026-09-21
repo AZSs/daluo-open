@@ -98,10 +98,12 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     const { llm } = recordingLlm()
     const runner = new AgentRunner()
 
-    // 极小 contextWindow 触发：system 不计（slice 排除），历史累积后每轮发送前压缩到 keep1
+    // 极小 contextWindow 触发：system 不计（slice 排除），历史累积后每轮发送前压缩到 keep1。
+    // 每轮正文给足量（~12k 字符 ≈ 3k token）：reclaim 闸（G1-32）要求候选真的**变小**——
+    // 一轮几个字的会话折叠一次只会更长，闸会（正确地）拦下。
     for (let i = 1; i <= 10; i++) {
       await runner.run({
-        prompt: `第${i}轮问题`,
+        prompt: `第${i}轮问题：${'w'.repeat(12_000)}`,
         sessionId: 's1', logFile, llm, decision,
         compact: { contextWindowTokens: 8, reserveOutputTokens: 0, bufferTokens: 0, keepMessages: 1 },
       })
@@ -138,11 +140,11 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     // 窗口 128k − reserve 20k − buffer 13k = 阈值 95k：实测 120k 超、估算（几百字符）远不超
     const compact = { contextWindowTokens: 128_000, keepMessages: 1 }
 
-    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact })
+    await runner.run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
     const log = await EventLog.restore(logFile)
     expect(log.snapshot().map((e) => e.type), '第一轮不超（锚点还没出现）').not.toContain('compaction/summary')
 
-    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact })
+    await runner.run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
     const log2 = await EventLog.restore(logFile)
     expect(log2.snapshot().map((e) => e.type), '实测 120k > 阈值 95k ⇒ 压缩').toContain('compaction/summary')
     // **压缩改写历史头 ⇒ 锚点作废**：压缩后必须回落估算，于是这一轮**只压一次**。
@@ -160,8 +162,8 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     const runner = new AgentRunner()
     const { llm } = recordingLlm() // 不带 usage
 
-    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact: { contextWindowTokens: 128_000, keepMessages: 1 } })
-    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact: { contextWindowTokens: 128_000, keepMessages: 1 } })
+    await runner.run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact: { contextWindowTokens: 128_000, keepMessages: 1 } })
+    await runner.run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact: { contextWindowTokens: 128_000, keepMessages: 1 } })
     const log = await EventLog.restore(logFile)
     expect(log.snapshot().map((e) => e.type)).not.toContain('compaction/summary')
     await decision.fiber.dispose()
@@ -185,15 +187,45 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const compact = { contextWindowTokens: 128_000, keepMessages: 1 }
 
-    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact })
-    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact }) // 靠第 1 轮的锚点压一次
-    await runner.run({ prompt: '第三问', sessionId: 's1', logFile, llm, decision, compact })
+    await runner.run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+    await runner.run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact }) // 靠第 1 轮的锚点压一次
+    await runner.run({ prompt: `第三问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
 
     const log = await EventLog.restore(logFile)
     expect(
       log.snapshot().filter((e) => e.type === 'compaction/summary'),
       '第 3 轮不许再用压缩前的老锚点（否则每轮都压，历史会被压成空）',
     ).toHaveLength(1)
+    await decision.fiber.dispose()
+  })
+
+  it('★ reclaim 闸拒绝后**不再重试**：摘要那次调用只打一次（同一份历史再压一次是同一结论）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const runner = new AgentRunner()
+    let summaryCalls = 0
+    let requests = 0
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { content?: string | null }[] }
+      const isSummary = (body.messages.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+      if (isSummary) summaryCalls += 1
+      else requests += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: isSummary ? '摘要' : '好' } }],
+        ...(isSummary ? {} : { usage: { prompt_tokens: 120_000, completion_tokens: 3 } }),
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    // 极小历史（几百字符）+ 实测锚点 120k ⇒ 触发压缩、但候选回收不过地板（摘要加回来更长）⇒ 闸拒绝
+    const compact = { contextWindowTokens: 128_000, keepMessages: 1, enableLlmSummary: true }
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, compact })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, compact })
+
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary'), '被闸拦下 ⇒ 没有压缩事件').toBe(false)
+    expect(summaryCalls, '拒绝就不该再压第二次（同一份历史同一结论）').toBe(1)
+    expect(requests).toBe(2)
     await decision.fiber.dispose()
   })
 

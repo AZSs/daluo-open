@@ -5038,7 +5038,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G1-29 确定性上下文分片 + 只重渲染变化项（world_state render_diff）** —— 现状：无；来源：G#4、1
 - [ ] **G1-30 旧图片卸载（image offload）作为 message projection** —— 现状：无（D compaction 不区分内容类型）；来源：F§2B8、1
 - [ ] **G1-31 分提供商压缩策略（cache-preserving/balanced/aggressive）+ 窗口分档** —— 现状：有（浅）D§12 窗口三级取值；来源：E§1.2(compact/constants.ts:31-120)、1
-- [ ] **G1-32 reclaim 闸：压缩须证明「回收 > 重建热前缀成本」才提交** —— 现状：无；来源：E§1.2、E§3#7、E§2#1、1
+- [x] **G1-32 reclaim 闸：压缩须证明「回收 > 重建热前缀成本」才提交** —— ✅ **已落（2026-09-21，`<hash-g132>`）**：`session/reclaim-gate.ts`（`estimateReclaim`/`shouldCommitReclaim` + 绝对/相对双地板 + `force` 三道口）+ `compactSession` 先算候选（真 fold 干跑）再决定、返回 `CompactVerdict`；拒绝即不再重试。判据 +12、变异 4（退出码均 1）。见 `spec/compaction.md` 演进节、本文件末「G1-32 落地」；来源：E§1.2、E§3#7、E§2#1、1
 - [ ] **G1-33 staleness 缓存守卫（热缓存区 suffix 超阈值不做变异）** —— 现状：无；来源：E§1.2、E§3#7、1
 - [ ] **G1-34 多策略压缩阶梯（collapse / code-fold / semantic-prune / agent-diet / micro / boundary-archive）** —— 现状：无；来源：E§1.2、1
 - [ ] **G1-35 有损变换必须保留可执行回读标记（`[artifact:X]` 唯一契约）** —— 现状：无；来源：E§1.2、E§3#8、E§2#6、1
@@ -6267,3 +6267,40 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 `diff -q` 证明字节一致。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3048 passed / 7 skipped**（较本轮前 +8）。
+
+## G1-32 落地：reclaim 闸（2026-09-21，`<hash-g132>`）
+
+**做了什么**：新增 `packages/core/src/session/reclaim-gate.ts`——`estimateReclaim(before, after, changed)`
+与 `shouldCommitReclaim(estimate, {force})` + 两个地板（绝对 `MIN_RECLAIM_TOKENS` = 2k、相对
+`MIN_RECLAIM_RATIO` = 5%）。`compactSession` 改成**先算候选、再决定提交**：候选用**真 fold 干跑**
+（`foldEvent` 在浅拷贝上）后投影，与现状投影**同一套估算器**比 token；不合格**不落盘**并返回
+`CompactVerdict {committed, reason, estimate}`。`force` 三道口：溢出/400 紧急恢复、用户/议会显式请求、
+库层由调用方传。`request-step` 的压缩循环在拒绝时**直接退出**（不再重试）。
+
+**为什么**：压缩的收益是「少带点历史」，成本是「历史头一改、热前缀缓存全失效」。收益 < 成本时提交
+＝花钱买负收益。Tianshu 的真实事故（`compact/reclaim-estimate.ts:1-16`）：session `2c1186f5` 里若干次重写
+只回收 617–1,701 token，却每次炸掉 20 万 token 的暖前缀。
+
+**为什么不另算一份「压缩后长什么样」**：那种推演必然与 fold 漂移，而 fold 才是真相。干跑 `foldEvent`
+（+ 浅拷贝，因为 foldEvent 就地改状态）拿到的就是**真的**后态；「变了」按逐条字节判（只比引用会把
+「重建出相同内容」的候选误判成变了）。
+
+**为什么紧急路径也拦「没变小」**：那种提交不解决溢出（没回收任何东西），拦下来才能让上层如实报
+「压缩救不了」而不是假装救过——`runner-overflow` 的熔断用例测的正是这个如实报告。
+
+**顺带修正的夹具（13 条）**：闸一生效，拿「一条 prompt 起的小会话」当夹具的既有判据全红——它们原本测的是
+「压缩无条件发生」，那正是要废掉的行为。改成**真够长的历史**（如 12 轮 × 2k 字符）后，测的还是它们
+各自的性质（折叠形状 / 重注附件 / 溢出恢复 / 议会场末压缩 / 记忆重置 / 熔断计数）。
+
+**判据（+12）**：`reclaim-gate.test.ts` 11（纯函数 7 + E2E 4，含 ★617 token 事故量级被拦 /
+★没变连 force 也不提交 / ★force 越地板 / ★拒绝时折叠态未被动过）；`continue.test.ts` +1
+（★拒绝后摘要调用只打一次）。
+
+**变异（退出码均 1）**：**M-Q** 不看地板 ⇒ 3 红；**M-S** force 不越地板 ⇒ 2 红；**M-T** 不拦「没变小」 ⇒ 2 红；
+**M-R** `compactSession` 不过闸 ⇒ 3 红。四处 `cp /tmp/bak-*.ts` 回写并 `diff -q` 证明字节一致。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3059 passed / 7 skipped**（较本笔前 +11）。
+
+**未做（如实记）**：本笔只上闸与判据，**没有**独立自审轮（前两项各有一次）；staleness 缓存守卫
+（G1-33）与多策略压缩阶梯（G1-34）仍在清单里——它们才是这道闸的主要受益者（阶梯里那些
+「只回收几百 token」的策略）本仓尚未实现，故本闸今天拦到的主要是「小历史折叠」与「摘要过大」两类。

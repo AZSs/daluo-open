@@ -121,13 +121,24 @@ describe('compactSession summarize 回调', () => {
     const logFile = await tempLogFile()
     const log = await EventLog.create(logFile)
     await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
-    await log.append({ sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '实现快速排序' })
+    // 种够长的历史（G1-32 reclaim 闸：候选必须证明回收 > 重建成本，小历史折叠了不省会被拦）
+    let seq = 2
+    for (let i = 0; i < 12; i += 1) {
+      await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `第${i}轮：${'q'.repeat(800)}` })
+      seq += 1
+      await log.append({
+        sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+        content: [{ type: 'text', text: `答${i}：${'p'.repeat(800)}` }],
+      })
+      seq += 1
+    }
+    await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '实现快速排序' })
 
     await compactSession(log, { keepMessages: 0, summarize: async () => 'LLM摘要：实现了快排' })
     const s1 = log.snapshot().find((e) => e.type === 'compaction/summary')
     expect(s1 && s1.type === 'compaction/summary' ? s1.summary : '').toBe('LLM摘要：实现了快排')
 
-    await log.append({ sessionId: 's1', seq: log.snapshot().length + 1, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '再问' })
+    await log.append({ sessionId: 's1', seq: log.snapshot().length + 1, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `再问：${'r'.repeat(20_000)}` })
     const beforeRule = ruleSummary(log.state.messages) // compact 前 fold 态 → compactSession 应回落的值
     await compactSession(log, { keepMessages: 0, summarize: async () => { throw new Error('llm down') } })
     const s2 = log.snapshot().filter((e) => e.type === 'compaction/summary').at(-1)

@@ -475,7 +475,9 @@ function makeCompactSeats(deps: CouncilToolDeps): (authorities: readonly string[
     for (const authority of authorities) {
       try {
         const log = await EventLog.restore(seatLogFile(authority))
-        await compactSession(log, { keepMessages: compactKeepMessages ?? 6 })
+        // **force**（G1-32）：这是**显式请求**的压缩（用户/议会要求清场），地板会变成「不听指令」。
+        // 仍拦「没变小」的候选——那种提交只会抬基线、动标记，零收益。
+        await compactSession(log, { keepMessages: compactKeepMessages ?? 6, force: true })
       } catch {
         // 压缩失败静默：不影响裁决结果
       }
