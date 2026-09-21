@@ -5394,7 +5394,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G8-01 OpenTelemetry traces/metrics 出口（含会话级 telemetry metadata）** —— 现状：无；来源：G#38；F§2G32；C§1.9、C§10.21、C§2.9、5
 - [ ] **G8-02 自研 OTLP + PII 分档 + 增量上报 + sha256 去重（默认关、opt-in）** —— 现状：无；来源：F§2G32、1
 - [ ] **G8-03 span 层级 run→step→generation→llm→tool + ALS 传播 + GenAI 语义 + CostTracker** —— 现状：无；来源：F§2G32、1
-- [ ] **G8-04 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单）** —— 现状：不确定；来源：A§9.1、A§9.2、2
+- [x] **G8-04 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单）** —— **已落（2026-09-21，`<hash>`）**：`cacheDiagnosticsForEvents` 从事件日志重算稳态缓存命中率（排除首冷、缺账不摊分母、短前缀 <512 不可判）；`daluo usage` 每会话输出诊断行，异常时给三项排查清单（上下文频繁变化 / 提示结构不稳定 / 任务拆得过碎）。判据 +7、变异 3。见 `spec/cache-observability.md`。原述：不确定；来源：A§9.1、A§9.2、2
 - [ ] **G8-05 CVM 指标与信息素样本两类观测对象** —— 现状：无；来源：A§9.1、A§9.1(observability-harness)、1
 - [ ] **G8-06 指标名 / 阈值 / 采样方式 / 导出格式 / 查看位置** —— 现状：无（A 记为「可观测性维度最薄的一页」）；来源：A§9.1、A§14、0
 - [ ] **G8-07 环境健康检查命令（rivet doctor / codex doctor / cline doctor）** —— 现状：不确定；来源：A§9.2；C§2.9；C§7.9、3
@@ -6020,3 +6020,45 @@ rev-parse，也免掉路径含空格的拆词坑）· **身份/钩子隔离**（
 **验证**：`npm run check` 退出码 **0**，其中完整度门报告
 `✓ 完整度门通过：已扫 209 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）`；
 全量 **2978 passed / 7 skipped**。
+
+## G8-04 落地：缓存观测诊断（2026-09-21，`<hash>`）
+
+**做了什么**：新增 `packages/core/src/session/cache-observability.ts`，`daluo usage` 每个会话行下
+输出一条 `cache 诊断`；`renderUsage` 抽成纯函数，避免 CLI 测试依赖被 runner 接管的 stdout。
+
+**为什么不是继续只报一个百分比**：此前三处已有原始数字——`daluo usage` 的 `cache N (%)`、
+Web 统计行的 `缓存命中 N%`、预算撞线提示的“其中 X/Y 命中”。但它们回答不了：
+
+1. **首冷该不该算**：首请求可能 0 命中，算进长会话稳态会低估稳定性；
+2. **短前缀该不该信**：DeepSeek 缓存按约 512 token 块对齐，短 prompt 的 0% 可能只是没跨过阈值；
+3. **缺账该不该当 0**：provider 没回 `cachedTokens` 时，把它当 0 会拉低命中率；正确口径是**只统计有缓存账的请求**，并单独报缺账；
+4. **异常时查什么**：上游给了三件事——上下文是否频繁变化 / 提示结构是否稳定 / 任务是否被拆得过碎，此前没有出口带给用户。
+
+**指标口径**：`usageRequests` / `cacheObservations` / `missingCacheObservations` / `coldExcluded` /
+`steadyObservations` / `steadyPromptTokens` / `steadyCachedTokens` / `averageSteadyPromptTokens` /
+`hitRatePercent`。**真相仍是事件日志**，每次 `daluo usage` 重算，不落第二份快照。
+
+**findings**：`no-cache-data` / `missing-cache-data` / `cold-only` / `short-prefix` / `low-hit-rate`。
+没有缓存账时 `hitRatePercent === undefined`，不伪装 0%。
+
+**CLI 输出样例**：
+
+- 稳态：`cache 诊断：3/4 轮有缓存账；1 轮缺缓存账；稳态命中 98%（排除首冷 1；平均 prompt 2.1K tok）`
+- 无账：`cache 诊断：provider 未回缓存指标（0/2 轮有账）——无法判定命中率`
+- 短前缀：`... 低于 512 token 块对齐，命中率不可判`
+- 异常：`... 稳态命中 13% ... ——异常：上下文是否频繁变化 / 提示结构是否稳定 / 任务是否被拆得过碎`
+
+**明确不做成本价格表**：provider 计价差异大（是否折价、折多少、写入费、TTL），本模块只报
+token 与命中率；成本看板等有定价表再做（`spec/budget.md` 已记）。
+
+**判据（+7）**：
+- core 6：无缓存账不伪装 0% / 首冷 + 稳态 98% / 缺账不摊分母 / 短前缀 <512 不可判 /
+  长前缀低命中 + 三项排查清单 / 只有首冷；
+- CLI 1：`usageForLog` 带 `cacheDiagnostics`，`renderUsage` 输出稳态命中率、排除首冷与平均 prompt。
+
+**变异（退出码均 1）**：
+- **M-A** 不排除首冷 ⇒ 4 红；
+- **M-B** 无缓存账时把命中率写成 0 ⇒ 2 红；
+- **M-C** 去掉短前缀判定 ⇒ 2 红。
+
+**验证**：`npm run check` 退出码 **0**，全量 **2985 passed / 7 skipped**（较本笔前 +7）。
