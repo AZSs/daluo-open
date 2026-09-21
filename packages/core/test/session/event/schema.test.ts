@@ -231,6 +231,25 @@ describe('SessionEvent 演进防线', () => {
     }
   })
 
+  /**
+   * `tool/result.exitSemantics`（G2-20）：语义是**判定事实**，脏形状必须被 schema 当场拒——
+   * 它不像正文那样只是给人看的，它决定完成门认不认一条验证证据。
+   */
+  it('★ exitSemantics：合法形状过、脏形状拒（code 非整数 / 缺 label / 类型错）', () => {
+    const base = { sessionId: 's1', seq: 6, ts: '2026-09-07T00:00:05.000Z', type: 'tool/result' as const, toolCallId: 'call_1', output: 'x' }
+    expect(SessionEvent.safeParse({ ...base, exitSemantics: { code: 1, label: '无匹配' } }).success).toBe(true)
+    expect(SessionEvent.safeParse(base).success, '可选：老事件零迁移').toBe(true)
+    for (const bad of [
+      { code: 1.5, label: 'x' },
+      { code: '1', label: 'x' },
+      { code: 1 },
+      { label: 'x' },
+      { code: 1, label: 7 },
+    ]) {
+      expect(SessionEvent.safeParse({ ...base, exitSemantics: bad }).success, JSON.stringify(bad)).toBe(false)
+    }
+  })
+
   it('round-trip：parse 后序列化再 parse 不变', () => {
     for (const event of historicalFixtures) {
       const parsed = SessionEvent.parse(event)

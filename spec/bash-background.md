@@ -42,8 +42,9 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 （`running/completed/stopped/error`），统一映射（`agent/task-status.ts`）不动——语义是**标签**，
 不是第五个态（多一个态会逼所有 `Record<来源状态, TaskStatus>` 穷尽映射跟着改，收益却不值）。
 
-**判据**：后台 `grep` 无匹配 → `task_list` 明细是「已完成」+ 标签（不得是「失败」）；表外码（如
-`grep` 对不存在的文件 = exit 2）仍是「失败」。
+**判据**：后台 `grep` 无匹配 → `task_list` **明细与列表行**都是「已完成」+ 标签（不得是「失败」）；
+表外码（如 `grep` 对不存在的文件 = exit 2）仍是「失败」。**列表形态也要带 `exit N｜标签`**——
+用户/运维看的是列表行，`已完成 exit 1` 单看会像故障（明细带标签而列表不带是漏）。
 
 ## Out of Scope
 

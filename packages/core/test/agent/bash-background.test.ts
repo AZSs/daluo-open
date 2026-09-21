@@ -68,6 +68,11 @@ describe('★ 后台任务的退出码语义（G2-20）——前台修好的语�
       expect(text, '否定退出码不是失败').toContain('已完成')
       expect(text, '状态位不得是「失败」（标签里出现「不是失败」不算）').not.toContain('] 失败')
       expect(text).toContain('无匹配')
+      // **列表形态也要带标签**（不只明细）：用户/运维看的是列表行，`已完成 exit 1` 单看会像故障
+      const listed = await mkTaskList().run({})
+      const listText = String(listed.kind === 'success' ? listed.output : '')
+      expect(listText, '列表行也要能看懂（含 exit 与标签）').toContain('exit 1')
+      expect(listText).toContain('无匹配')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

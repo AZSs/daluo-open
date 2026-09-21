@@ -45,19 +45,27 @@ interface Row {
   status: string // 统一态
   summary: string
   terminal: boolean
+  /** 状态后缀（bash 的否定退出码标签：`exit 1｜无匹配`）——摘要行也要能看懂，不只明细（G2-20）。 */
+  note: string
+}
+
+/** bash 行的状态后缀：`exit 1｜无匹配（…）`（与明细 `renderTask` 同源，只有列表少了输出正文）。 */
+function taskNote(task: BackgroundTask): string {
+  if (task.exitCode === undefined) return ''
+  return ` exit ${task.exitCode}${task.exitLabel === undefined ? '' : `｜${task.exitLabel}`}`
 }
 
 /** 汇总三个来源（**顺序**：运行中在前，同组按 kind 再按 id —— 稳定的可读序）。 */
 export function collectTaskRows(sources: TaskListSources, isTerminal: (s: string) => boolean): Row[] {
   const rows: Row[] = []
   for (const task of sources.background?.list() ?? []) {
-    rows.push({ kind: 'bash', id: task.taskId, status: FROM_BACKGROUND[task.status], summary: brief(task.output.split('\n').filter((l) => l.trim() !== '').at(-1)), terminal: isTerminal(FROM_BACKGROUND[task.status]) })
+    rows.push({ kind: 'bash', id: task.taskId, status: FROM_BACKGROUND[task.status], summary: brief(task.output.split('\n').filter((l) => l.trim() !== '').at(-1)), terminal: isTerminal(FROM_BACKGROUND[task.status]), note: taskNote(task) })
   }
   for (const task of sources.subagents?.list() ?? []) {
-    rows.push({ kind: 'subagent', id: task.agentId, status: FROM_ASYNC_AGENT[task.status], summary: brief(task.reply), terminal: isTerminal(FROM_ASYNC_AGENT[task.status]) })
+    rows.push({ kind: 'subagent', id: task.agentId, status: FROM_ASYNC_AGENT[task.status], summary: brief(task.reply), terminal: isTerminal(FROM_ASYNC_AGENT[task.status]), note: '' })
   }
   for (const run of sources.members?.listBackgroundMembers() ?? []) {
-    rows.push({ kind: 'member', id: run.name, status: FROM_MEMBER_RUN[run.status], summary: brief(run.reply), terminal: isTerminal(FROM_MEMBER_RUN[run.status]) })
+    rows.push({ kind: 'member', id: run.name, status: FROM_MEMBER_RUN[run.status], summary: brief(run.reply), terminal: isTerminal(FROM_MEMBER_RUN[run.status]), note: '' })
   }
   const order: Record<Row['kind'], number> = { bash: 0, subagent: 1, member: 2 }
   return rows.sort((a, b) => (a.terminal === b.terminal ? (order[a.kind] - order[b.kind] || a.id.localeCompare(b.id)) : a.terminal ? 1 : -1))
@@ -102,7 +110,7 @@ export function createTaskListTool(sources: TaskListSources): Tool {
       if (raw === '') {
         const rows = collectTaskRows(sources, (s) => s !== 'running')
         if (rows.length === 0) return { kind: 'success', output: '(当前没有异步任务)' }
-        const lines = rows.map((r) => `[${r.kind}:${r.id}] ${TASK_STATUS_LABEL[r.status as keyof typeof TASK_STATUS_LABEL]}${r.summary === '' ? '' : ` · ${r.summary}`}`)
+        const lines = rows.map((r) => `[${r.kind}:${r.id}] ${TASK_STATUS_LABEL[r.status as keyof typeof TASK_STATUS_LABEL]}${r.note}${r.summary === '' ? '' : ` · ${r.summary}`}`)
         return { kind: 'success', output: `${lines.join('\n')}\n\n（细看：${TASK_LIST} task=<kind>:<id>）` }
       }
       const sep = raw.indexOf(':')

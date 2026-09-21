@@ -203,4 +203,42 @@ describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
     expect(tail).toEqual({ kind: 'success', output: lines[head.nextOffset - 1] }) // 下一行，不是重读尾行
     expect(head.content.endsWith(lines[head.lines - 1]!)).toBe(true) // 尾行是完整一行
   })
+
+  it('★ CRLF 文件：按坐标接力得到的内容 = 原文**行尾归一化为 \\n** 后逐字相同（口径写进 spec）', async () => {
+    const dir = await tempDir()
+    const lines = Array.from({ length: 1200 }, (_, i) => `C${i}`.padEnd(120, 'z'))
+    const crlf = lines.join('\r\n') // 原文是 CRLF
+    const p = await write(dir, 'crlf.txt', crlf)
+    const chunks: string[] = []
+    let next: number | undefined
+    for (let hop = 0; hop < 10; hop += 1) {
+      const out = await readFileTool.run(next === undefined ? { path: p } : { path: p, offset: next, limit: MAX_READ_LINES })
+      if (out.kind !== 'success') return
+      if (typeof out.output === 'string') {
+        chunks.push(out.output)
+        break
+      }
+      chunks.push((out.output as TruncatedReadEnvelope).content)
+      next = (out.output as TruncatedReadEnvelope).nextOffset
+    }
+    // 行尾符归一化（\r\n → \n）是**既定口径**（与 offset/limit 分段读同源，改前就是这样）；
+    // 除它以外必须逐字相同——无空洞、无重叠、无丢行。
+    expect(chunks.join('\n')).toBe(lines.join('\n'))
+    expect(chunks.join('\n')).not.toContain('\r')
+  })
+
+  it('★ 截断点后面是超宽单行时，hint 必须**说出来**（否则模型照 hint 走就是那一步必错）', async () => {
+    const dir = await tempDir()
+    const 宽行 = 'W'.repeat(MAX_READ_OUTPUT_CHARS + 1) // 行粒度切不开
+    // 第一行自己就吃掉 90k（装得下），再加超宽行就超预算 ⇒ 截断点正好落在它**之前**
+    const lines = ['a'.repeat(90_000), 宽行, 'c', 'd']
+    const p = await write(dir, 'mixed.txt', lines.join('\n'))
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('success')
+    if (out.kind !== 'success' || typeof out.output !== 'object' || out.output === null) return
+    const env = out.output as TruncatedReadEnvelope
+    expect(env.nextOffset).toBe(2) // 切在超宽单行**之前**
+    expect(env.hint, '要提示下一行是超宽单行').toContain('超宽单行')
+    expect(env.hint, '并给出可执行的替代动作').toMatch(/grep|head -c|跳过/)
+  })
 })

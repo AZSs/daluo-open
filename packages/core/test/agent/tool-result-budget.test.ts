@@ -347,6 +347,48 @@ describe('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）'
     }
     await decision.fiber.dispose()
   }, 20_000)
+
+  it('★ 后置钩子把结果拦成 error 时，exitSemantics 一并丢掉（不许出现 {error}+语义 的自相矛盾组合）', async () => {
+    const dir = await tempDir()
+    const negativeTool: Tool = {
+      name: 'neg_blocked',
+      readOnly: true,
+      description: '测试用：返回否定语义，但会被后置钩子拦下',
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({ kind: 'success', output: '正文', exitSemantics: { code: 1, label: '无匹配' } }),
+    }
+    let i = 0
+    const responses: { toolCalls?: LlmToolCall[]; content?: string }[] = [
+      { toolCalls: [{ id: 'call_b', type: 'function' as const, name: 'neg_blocked', arguments: '{}' }] },
+      { content: '收到' },
+    ]
+    const fetch = vi.fn(async () => {
+      const r = responses[Math.min(i, responses.length - 1)]!
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetch as unknown as typeof fetch)
+    const decision = new Context()
+    // 后置钩子把它们拦成 block（今天仓内无此消费者，但决策点是对外扩展面 ⇒ 组合形态必须自洽）
+    decision.on('tools/post-execute', async (_result, next) => {
+      await next()
+      return { kind: 'block' as const, feedback: '后置诊断拦下' }
+    })
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+    await runner.run({ prompt: '跑', sessionId: 's1', logFile, llm, decision, tools: [negativeTool] })
+
+    const log = await EventLog.restore(logFile)
+    const ev = log.snapshot().find((e) => e.type === 'tool/result')
+    expect(ev, '要有 tool/result').toBeDefined()
+    if (ev && ev.type === 'tool/result') {
+      expect(JSON.stringify(ev.output)).toContain('后置诊断拦下')
+      expect(ev.exitSemantics, '拦成 error 就不是「否定答案」了').toBeUndefined()
+    }
+    await decision.fiber.dispose()
+  }, 20_000)
 })
 
 // ---------------------------------------------------------------------------

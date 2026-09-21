@@ -482,6 +482,9 @@ exitSemantics?: { code: number; label: string }   // 「否定退出码」：跑
   同 `images` / `present` 的分工：**模型看的走 `output`，判定事实走事件字段且不过预算**。
 - **谁来填**：命令类工具（现在只有 bash）产出否定退出码时填。**存在即否定**——真故障走
   `{ error }` 结果，不需要这个字段；`output` 仍是给模型的人话正文（标签也在里面，模型直接读得到）。
+  **后置钩子把结果拦成 `block`（变 error）时，本字段一并丢掉**（`tool-dispatch` 的出口）——
+  `{ error }` + 语义是自相矛盾的组合，会让判定器面对两份互相打架的事实。有判据钉这个组合形态
+  （挂一个返回 `block` 的 `tools/post-execute` 监听器跑一遍）。
 - **不喂 LLM**：模型读 `output`；本字段不进请求投影（`to-llm` 不看它）。
 - 判据：schema 收可选字段且旧事件零迁移；dispatch 真把它落进事件；**超限被换成 stub 时字段仍在**
   （预算不改写判定事实）；完成门据此不算通过（`tool-result-budget.test.ts` + `completion-guard.test.ts`）。

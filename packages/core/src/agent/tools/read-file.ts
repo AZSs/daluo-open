@@ -166,6 +166,9 @@ export const readFileTool: Tool = {
         const remainingLines = Math.max(0, all.length - (nextOffset - 1))
         const remainingTokens = estimateTokens(all.slice(nextOffset - 1).join('\n').length)
         const totalTokens = estimateTokens(content.length)
+        // 下一行自己就超预算（行粒度切不开）⇒ **hint 必须说出来**：不提示的话，模型照 hint 走
+        // 就是那一步必错（它会拿到 error），而 hint 是模型会盲抄的字段。
+        const nextIsUnreadable = (chunkLines[kept]?.length ?? 0) > MAX_READ_OUTPUT_CHARS
         return {
           kind: 'success',
           output: {
@@ -181,8 +184,11 @@ export const readFileTool: Tool = {
             hint:
               `本次返回第 ${chunkOffset}–${nextOffset - 1} 行（全文 ${all.length} 行，约 ${totalTokens} tokens）；` +
               `还有 ${remainingLines} 行（约 ${remainingTokens} tokens）未读——` +
-              `继续读用 offset=${nextOffset} limit=${Math.min(MAX_READ_LINES, Math.max(remainingLines, 1))}，` +
-              `照 nextOffset 接力可无重叠无空洞拼回全文。`,
+              (nextIsUnreadable
+                ? `**第 ${nextOffset} 行是超宽单行**（行粒度切不开，直接读它会被拒）：先 grep 定位、` +
+                  `或用 bash（head -c / cut）切成多行，也可以 offset=${nextOffset + 1} 跳过它。`
+                : `继续读用 offset=${nextOffset} limit=${Math.min(MAX_READ_LINES, Math.max(remainingLines, 1))}，` +
+                  `照 nextOffset 接力可无重叠无空洞拼回全文。`),
           } satisfies TruncatedReadEnvelope,
         }
       }
