@@ -66,6 +66,13 @@ async function main() {
     await sessionMain(args.slice(1))
     return
   }
+  // `daluo rewind`：文件时间线（列快照 / 回退到某个快照）——spec/workspace-rewind.md。
+  // **不需要 LLM 凭证**（本地状态管理），与 session/workspace 同档，故在凭证引导之前。
+  if (command === 'rewind') {
+    const { rewindMain } = await import('./rewind.ts')
+    await rewindMain(args.slice(1))
+    return
+  }
   // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
   // （工具服务，不是 agent 会话）——故同样放在 LLM 引导之前。
   if (command === 'mcp') {
@@ -146,6 +153,7 @@ async function main() {
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
         '      daluo session <rename|fork|archive|unarchive>   会话生命周期（无需凭证）\n' +
+        '      daluo rewind [--to <hash>] [--path <p>]         文件快照列表 / 回退（无需凭证）\n' +
         '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
         '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
