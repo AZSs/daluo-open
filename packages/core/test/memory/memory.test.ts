@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MemoryLog, MemoryEvent, foldMemorySession, splitQueryTerms, isCurrentFact } from '../../src/memory/memory.ts'
+import { MemoryLog, MemoryEvent, foldMemorySession, splitQueryTerms, isCurrentFact, USER_ORIGIN } from '../../src/memory/memory.ts'
 
 /** 项目记忆（spec/a4-memory.md）：项目级 append-only 事件日志（memory log）的 fold 投影——key→latest 键值，跨会话共享。 */
 
@@ -22,7 +22,7 @@ describe('自审复验补齐：seq 取末条 + 1（跳号日志不撞号）', ()
       JSON.stringify({ seq: 2, ts, type: 'memory/write', key: 'b', content: '乙' }) + '\n' +
       JSON.stringify({ seq: 4, ts, type: 'memory/write', key: 'c', content: '丙' }) + '\n')
     const log = await MemoryLog.restore(file)
-    await log.remember({ key: 'd', content: '丁' })
+    await log.remember({ key: 'd', content: '丁', origin: USER_ORIGIN })
     const seqs = log.snapshot().map((e) => e.seq)
     expect(seqs).toEqual([1, 2, 4, 5])
     expect(new Set(seqs).size).toBe(seqs.length)
@@ -49,8 +49,8 @@ describe('MemoryLog append + fold', () => {
   it('remember 落盘 seq 自动递增（append-only JSONL 事件可重放）', async () => {
     const file = join(await tempDir(), 'memory.jsonl')
     const m = await MemoryLog.restore(file)
-    await m.remember({ key: 'test-cmd', content: 'npm test' })
-    await m.remember({ key: 'lint', content: 'npm run lint' })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
+    await m.remember({ key: 'lint', content: 'npm run lint', origin: USER_ORIGIN })
 
     const events = m.snapshot()
     expect(events.map((e) => e.seq)).toEqual([1, 2])
@@ -65,8 +65,8 @@ describe('MemoryLog append + fold', () => {
 
   it('同 key 重复 remember → facts 覆盖 latest，事件历史保留可审计', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'test-cmd', content: 'npm test' })
-    await m.remember({ key: 'test-cmd', content: 'pnpm test' })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
+    await m.remember({ key: 'test-cmd', content: 'pnpm test', origin: USER_ORIGIN })
 
     expect(m.state.facts.get('test-cmd')?.content).toBe('pnpm test')
     expect(m.snapshot()).toHaveLength(2) // 覆盖不丢历史（重放可回看旧约定）
@@ -75,8 +75,8 @@ describe('MemoryLog append + fold', () => {
   it('restore 从磁盘全量重放 → fold 同态（重放等价）', async () => {
     const file = join(await tempDir(), 'memory.jsonl')
     const m = await MemoryLog.restore(file)
-    await m.remember({ key: 'a', content: '约定 A' })
-    await m.remember({ key: 'b', content: '约定 B' })
+    await m.remember({ key: 'a', content: '约定 A', origin: USER_ORIGIN })
+    await m.remember({ key: 'b', content: '约定 B', origin: USER_ORIGIN })
 
     const reopened = await MemoryLog.restore(file)
     expect(reopened.state.facts.get('a')?.content).toBe('约定 A')
@@ -86,26 +86,26 @@ describe('MemoryLog append + fold', () => {
 
   it('脏 remember（空 content）→ fail loud 且不落盘（后续 seq 不跳号）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await expect(m.remember({ key: 'test-cmd', content: '' })).rejects.toThrow(/content/)
+    await expect(m.remember({ key: 'test-cmd', content: '', origin: USER_ORIGIN })).rejects.toThrow(/content/)
     // 未落盘：下一条正常 remember 仍 seq 1
-    await m.remember({ key: 'test-cmd', content: 'npm test' })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
     expect(m.snapshot().map((e) => e.seq)).toEqual([1])
   })
 
   it('并发 remember 同实例 → seq 串行连续不撞（executeCall 并行两个工具安全）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
     await Promise.all([
-      m.remember({ key: 'k1', content: 'c1' }),
-      m.remember({ key: 'k2', content: 'c2' }),
-      m.remember({ key: 'k3', content: 'c3' }),
+      m.remember({ key: 'k1', content: 'c1', origin: USER_ORIGIN }),
+      m.remember({ key: 'k2', content: 'c2', origin: USER_ORIGIN }),
+      m.remember({ key: 'k3', content: 'c3', origin: USER_ORIGIN }),
     ])
     expect(m.snapshot().map((e) => e.seq)).toEqual([1, 2, 3])
   })
 
   it('recall：key 或 content 含 query（大小写不敏感）→ 命中 facts 按 seq 序；无匹配空', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'test-cmd', content: 'npm test' })
-    await m.remember({ key: 'lint', content: 'npm run lint' })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
+    await m.remember({ key: 'lint', content: 'npm run lint', origin: USER_ORIGIN })
 
     expect(m.recall('test')).toHaveLength(1)
     expect(m.recall('test')[0]).toMatchObject({ key: 'test-cmd', content: 'npm test' })
@@ -142,10 +142,10 @@ describe('recallRanked（相关性排序）', () => {
     const dir = await tempDir()
     const file = join(dir, 'm.jsonl')
     const store = await MemoryLog.restore(file)
-    await store.remember({ key: 'test-cmd', content: 'npm test' })
-    await store.remember({ key: 'test-coverage', content: 'coverage 说明' })
-    await store.remember({ key: 'build', content: '构建命令，与 test 流程相关说明也在此' }) // content 命中 test
-    await store.remember({ key: 'lint', content: 'eslint' }) // 不命中
+    await store.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
+    await store.remember({ key: 'test-coverage', content: 'coverage 说明', origin: USER_ORIGIN })
+    await store.remember({ key: 'build', content: '构建命令，与 test 流程相关说明也在此', origin: USER_ORIGIN }) // content 命中 test
+    await store.remember({ key: 'lint', content: 'eslint', origin: USER_ORIGIN }) // 不命中
 
     const hits = store.recallRanked('test')
     const keys = hits.map((h) => h.key)
@@ -170,7 +170,7 @@ describe('recallRanked 词元重叠（召回增强）', () => {
     const dir = await tempDir()
     const file = join(dir, 'm.jsonl')
     const store = await MemoryLog.restore(file)
-    await store.remember({ key: 'build', content: '构建命令是 npm run build' })
+    await store.remember({ key: 'build', content: '构建命令是 npm run build', origin: USER_ORIGIN })
     const hits = store.recallRanked('我忘了项目怎么 build 了，帮我看看命令')
     const keys = hits.map((h) => h.key)
     expect(keys).toContain('build') // latin 词元 'build' 命中 content
@@ -180,7 +180,7 @@ describe('recallRanked 词元重叠（召回增强）', () => {
     const dir = await tempDir()
     const file = join(dir, 'm.jsonl')
     const store = await MemoryLog.restore(file)
-    await store.remember({ key: 'run-cmd', content: '用 npm start 运行开发服务器' })
+    await store.remember({ key: 'run-cmd', content: '用 npm start 运行开发服务器', origin: USER_ORIGIN })
     const hits = store.recallRanked('我怎么运行 这个开发服务器 启动？')
     expect(hits.map((h) => h.key)).toContain('run-cmd')
   })
@@ -189,8 +189,8 @@ describe('recallRanked 词元重叠（召回增强）', () => {
 describe('memoryType 四类 + 有效性窗口（spec/a4-memory.md Phase 1）', () => {
   it('remember memoryType=feedback + confidence → fold 投影；缺省 → project/0.5/manual', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'fix-rule', content: '集成测试要真库', memoryType: 'feedback', confidence: 0.9 })
-    await m.remember({ key: 'test-cmd', content: 'npm test' }) // 缺省
+    await m.remember({ key: 'fix-rule', content: '集成测试要真库', memoryType: 'feedback', confidence: 0.9, origin: USER_ORIGIN })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN }) // 缺省
     expect(m.state.facts.get('fix-rule')?.memoryType).toBe('feedback')
     expect(m.state.facts.get('fix-rule')?.confidence).toBe(0.9)
     expect(m.state.facts.get('test-cmd')?.memoryType).toBe('project')
@@ -200,8 +200,8 @@ describe('memoryType 四类 + 有效性窗口（spec/a4-memory.md Phase 1）', (
 
   it('recall/recallRanked 按 memoryType 过滤', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'fix-rule', content: '集成测试要真库', memoryType: 'feedback' })
-    await m.remember({ key: 'test-cmd', content: 'npm test' }) // project
+    await m.remember({ key: 'fix-rule', content: '集成测试要真库', memoryType: 'feedback', origin: USER_ORIGIN })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN }) // project
     expect(m.recall('fix', 'feedback').map((f) => f.key)).toEqual(['fix-rule'])
     expect(m.recall('fix', 'project')).toEqual([])
     expect(m.recall('test', 'project').map((f) => f.key)).toEqual(['test-cmd'])
@@ -234,8 +234,8 @@ describe('memoryType 四类 + 有效性窗口（spec/a4-memory.md Phase 1）', (
 describe('confidence 加权打分（spec/a4-memory.md Phase 3）', () => {
   it('同 query 命中，confidence 高的排序靠前（对齐 Tianshu score *= confidence）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'low-conf', content: '测试命令 npm test', confidence: 0.1 })
-    await m.remember({ key: 'high-conf', content: '测试命令 pnpm test', confidence: 0.9 })
+    await m.remember({ key: 'low-conf', content: '测试命令 npm test', confidence: 0.1, origin: USER_ORIGIN })
+    await m.remember({ key: 'high-conf', content: '测试命令 pnpm test', confidence: 0.9, origin: USER_ORIGIN })
     const hits = m.recallRanked('测试命令')
     expect(hits.map((h) => h.key)).toEqual(['high-conf', 'low-conf'])
   })
@@ -244,7 +244,7 @@ describe('confidence 加权打分（spec/a4-memory.md Phase 3）', () => {
 describe('secret 脱敏（spec/a4-memory.md Phase 5）', () => {
   it('remember 带 API key → scrub 成 *** 写入（不落明文）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'k', content: '我的 key 是 sk-abcdefghijklmnopqrstuvwx' })
+    await m.remember({ key: 'k', content: '我的 key 是 sk-abcdefghijklmnopqrstuvwx', origin: USER_ORIGIN })
     const stored = m.state.facts.get('k')?.content
     expect(stored).toContain('***')
     expect(stored).not.toContain('sk-abcdefghijklmnopqrstuvwx')
@@ -252,7 +252,7 @@ describe('secret 脱敏（spec/a4-memory.md Phase 5）', () => {
 
   it('纯敏感内容 → fail-closed 拒写（不落盘）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await expect(m.remember({ key: 'k', content: 'sk-abcdefghijklmnopqrstuvwx sk-abcdefghijklmnopqrstuvwx' })).rejects.toThrow(/敏感/)
+    await expect(m.remember({ key: 'k', content: 'sk-abcdefghijklmnopqrstuvwx sk-abcdefghijklmnopqrstuvwx', origin: USER_ORIGIN })).rejects.toThrow(/敏感/)
     expect(m.state.facts.has('k')).toBe(false) // 未落盘
   })
 })
@@ -261,7 +261,7 @@ describe('父目录缺失自愈（与 session 存储层同源脆弱性）', () =
   it('remember 到父目录不存在的路径 → 补建目录后落盘成功', async () => {
     const file = join(await tempDir(), 'no-such-dir', 'deep', 'memory.jsonl')
     const m = await MemoryLog.restore(file)
-    await m.remember({ key: 'k', content: 'v' })
+    await m.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })
     expect(m.state.facts.get('k')?.content).toBe('v')
     // 真落盘：重新 restore 读得回
     const reopened = await MemoryLog.restore(file)
@@ -279,7 +279,7 @@ describe('父目录缺失自愈（与 session 存储层同源脆弱性）', () =
 describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
   it('forget → 非 current：默认召回不返回、includeHistory 仍返回；**正文一字不删**', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'test-cmd', content: 'npm test' })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
     expect(m.recall('test').map((f) => f.key)).toEqual(['test-cmd']) // forget 前：current
 
     await m.forget({ key: 'test-cmd', reason: 'forgotten' })
@@ -298,8 +298,8 @@ describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
 
   it('supersededBy：旧条进取代链（非 current），新 key 仍是 current 叶子', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'test-cmd', content: 'npm test' })
-    await m.remember({ key: 'test-cmd-2', content: 'npm run test:all' })
+    await m.remember({ key: 'test-cmd', content: 'npm test', origin: USER_ORIGIN })
+    await m.remember({ key: 'test-cmd-2', content: 'npm run test:all', origin: USER_ORIGIN })
     await m.forget({ key: 'test-cmd', reason: 'forgotten', supersededBy: 'test-cmd-2' })
 
     expect(m.state.facts.get('test-cmd')?.supersededBy).toBe('test-cmd-2')
@@ -310,7 +310,7 @@ describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
   it('重放同态：invalidate 事件真的进了日志，restore 后与内存态一致', async () => {
     const file = join(await tempDir(), 'memory.jsonl')
     const m = await MemoryLog.restore(file)
-    await m.remember({ key: 'k', content: 'v' })
+    await m.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })
     await m.forget({ key: 'k', reason: 'resolved' })
 
     expect(m.snapshot().map((e) => e.type)).toEqual(['memory/write', 'memory/invalidate'])
@@ -327,7 +327,7 @@ describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
 
   it('重复 forget → 拒绝（该条已失效，不该再落一条事件）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
-    await m.remember({ key: 'k', content: 'v' })
+    await m.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })
     await m.forget({ key: 'k', reason: 'forgotten' })
     await expect(m.forget({ key: 'k', reason: 'forgotten' })).rejects.toThrow(/已失效/)
     expect(m.snapshot()).toHaveLength(2) // write + 一条 invalidate，没有被重复写

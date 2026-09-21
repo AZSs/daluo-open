@@ -7,7 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { forgetTool, rememberTool, recallTool } from '../../src/agent/tools/memory.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
-import { MemoryLog } from '../../src/memory/memory.ts'
+import { MemoryLog, USER_ORIGIN } from '../../src/memory/memory.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 
 /** 记忆工具 + 跨会话复用（spec/a4-memory.md）：会话 A remember → 会话 B（新 logFile 同 memory.jsonl）recall 复用。 */
@@ -175,7 +175,7 @@ describe('recall 预算滤噪（回炉5 演进）', () => {
     try {
       const file = join(dir, 'm.jsonl')
       const store = await MemoryLog.restore(file)
-      for (let i = 0; i < 12; i++) await store.remember({ key: `note-${i}`, content: 'xxx'.repeat(300) }) // 全 content 命中 query 'xxx'
+      for (let i = 0; i < 12; i++) await store.remember({ key: `note-${i}`, content: 'xxx'.repeat(300), origin: USER_ORIGIN }) // 全 content 命中 query 'xxx'
       const tool = recallTool({ projects: store })
       const out = await tool.run({ query: 'xxx' })
       expect(out.kind).toBe('success')

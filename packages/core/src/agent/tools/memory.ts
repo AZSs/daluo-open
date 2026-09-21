@@ -4,8 +4,40 @@
  */
 import type { Tool } from '../tool.ts'
 import type { MemoryInvalidationReason, MemoryLog, MemoryType } from '../../memory/memory.ts'
-import { isCurrentFact, MEMORY_TYPES } from '../../memory/memory.ts'
+import { isCurrentFact, MEMORY_TYPES, USER_ORIGIN, type MemoryOrigin } from '../../memory/memory.ts'
 import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
+
+/** 会话出处（G4-19）：`remember` 要记清「这条记忆是从哪条会话事件的哪一步得出的」。 */
+export interface MemoryProvenance {
+  sessionId: string
+  seq: number
+}
+
+/**
+ * 当前会话的出处（**进程内运行态**，原则①豁免：进程死即灭、不参与 fold）——由 runner 每 run 设一次。
+ *
+ * 为什么用模块级持有而不是构造参数：`assembleTools` 装配工具时**会话还不存在**（CLI/HTTP 都是先按 cwd
+ * 装配、再建会话），而「来源」只有跑起来才知道。与 `backgroundRegistry`/sandbox 的模块级单例同款做法
+ * （带 `reset` 供测试隔离）。
+ *
+ * **没有会话时**（如 MCP 入口：外部客户端直接调工具）按 `{kind:'user'}` 记——那确实是**人**要求的写入，
+ * 不是误标（见 `rememberTool` 与 spec/a4-memory.md 演进节）。
+ */
+let 当前出处: MemoryProvenance | undefined
+
+export function setMemoryProvenance(p: MemoryProvenance | undefined): void {
+  当前出处 = p
+}
+
+/** 测试隔离（模块级单例，同 background/sandbox 的既有做法）。 */
+export function resetMemoryProvenance(): void {
+  当前出处 = undefined
+}
+
+/** 当前出处 → 记忆来源（无会话 ⇒ 用户当面要求）。 */
+export function currentMemoryOrigin(): MemoryOrigin {
+  return 当前出处 === undefined ? USER_ORIGIN : { kind: 'session', sessionId: 当前出处.sessionId, seq: 当前出处.seq }
+}
 
 /** 记忆作用域（对齐 sirius scope 三级；sessions 由 session_search 工具承担，此处只 projects/global）。 */
 export type MemoryScopeParam = 'projects' | 'global'
@@ -73,7 +105,17 @@ export function rememberTool(stores: MemoryStores): Tool {
       const confidence = typeof input.confidence === 'number' && input.confidence >= 0 && input.confidence <= 1 ? input.confidence : undefined
       try {
         const store = resolveStore(stores, input.scope)
-        await store.remember({ key, content, ...(memoryType ? { memoryType } : {}), ...(confidence !== undefined ? { confidence } : {}) })
+        // **来源**（G4-19）：有会话 ⇒ 记会话 id+seq；没有（MCP 等外部入口）⇒ 记「用户当面要求」。
+        // 工具自己**不猜**、也不让模型提供来源（模型能编来源的话，这道闸就形同虚设）。
+        await store.remember({
+          key,
+          content,
+          // **不写 source**：默认 `manual`（模型在会话里替用户记）——这是本工具一直以来的语义，
+          // 而 `auto` 是**自动提取**那条路（`runner.ts` 的 autoExtract），那条路必须有会话来源。
+          origin: currentMemoryOrigin(),
+          ...(memoryType ? { memoryType } : {}),
+          ...(confidence !== undefined ? { confidence } : {}),
+        })
         return { kind: 'success', output: `已记住：${key}${memoryType ? `（${memoryType}）` : ''}` }
       } catch (error) {
         return { kind: 'error', message: `${REMEMBER}: 写入失败（${error instanceof Error ? error.message : String(error)}）` }
@@ -123,7 +165,10 @@ export function recallTool(stores: MemoryStores): Tool {
           const mark = isCurrentFact(h)
             ? ''
             : `（已失效：${h.invalidatedReason ?? '未知原因'}${h.supersededBy !== undefined ? `，被 ${h.supersededBy} 取代` : ''}）`
-          return `- ${h.key}: ${truncateRecallContent(h.content)}${mark}`
+          // **来源冲突要看得见**（G4-19）：同一 key 被不同来源各写过一遍 ⇒ 当前这条只是**赢家**，
+          // 另外一种说法存在过。不提示的话模型会把这条当唯一事实用（而这正是「幻觉混进长期记忆」的入口）。
+          const 冲突 = h.conflictingOrigins === undefined ? '' : `（另有来源：${h.conflictingOrigins.join('、')}）`
+          return `- ${h.key}: ${truncateRecallContent(h.content)}${mark}${冲突}`
         })
         .join('\n')
       const extra = ranked.length > shown.length ? `\n…另有 ${ranked.length - shown.length} 条未显示（收窄 query 缩小范围）。` : ''

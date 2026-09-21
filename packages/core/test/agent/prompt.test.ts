@@ -10,7 +10,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { MemoryLog } from '../../src/memory/memory.ts'
+import { MemoryLog, USER_ORIGIN } from '../../src/memory/memory.ts'
 
 /** 提示词审计（演进块）：系统指引/工具 description 是否包含引导模型的关键约束——防 shell 裸干、预算续读、文件门、绝对路径。 */
 
@@ -229,7 +229,7 @@ describe('extraSystem → 动态 context 块（不进 system，**进日志**）'
     // 项目记忆：存一条与提问相关的约定
     const memFile = join(dir, 'memory.jsonl')
     const memory = await MemoryLog.restore(memFile)
-    await memory.remember({ key: 'test-cmd', content: '如何运行测试：使用 npm test' })
+    await memory.remember({ key: 'test-cmd', content: '如何运行测试：使用 npm test', origin: USER_ORIGIN })
     const memorySession = { injected: new Set<string>(), used: 0 } // chat 装配的共享会话状态
     const decision = new Context()
     let captured: { role: string; content: unknown }[] = []
@@ -291,9 +291,9 @@ describe('extraSystem → 动态 context 块（不进 system，**进日志**）'
     const logFile = join(dir, 's.jsonl')
     const memFile = join(dir, 'memory.jsonl')
     const memory = await MemoryLog.restore(memFile)
-    await memory.remember({ key: 'k1', content: '约定1' })
-    await memory.remember({ key: 'k2', content: '约定2' })
-    await memory.remember({ key: 'k3', content: '约定3' })
+    await memory.remember({ key: 'k1', content: '约定1', origin: USER_ORIGIN })
+    await memory.remember({ key: 'k2', content: '约定2', origin: USER_ORIGIN })
+    await memory.remember({ key: 'k3', content: '约定3', origin: USER_ORIGIN })
     const memorySession = { injected: new Set<string>(), used: 0 }
     const decision = new Context()
     let captured: { role: string; content: unknown }[] = []

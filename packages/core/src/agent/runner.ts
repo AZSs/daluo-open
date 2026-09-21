@@ -8,6 +8,7 @@ import { claimWriterLock } from '../session/writer-lock.ts'
 import { closeInterruptedTurn } from '../session/recovery.ts'
 import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
+import { setMemoryProvenance } from './tools/memory.ts'
 import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -423,6 +424,8 @@ export class AgentRunner {
       return await this.runInner(input)
     } finally {
       release()
+      // 记忆来源是**本次 run 的**进程内状态（G4-19）：跑完即清，防串到下一次无关调用
+      setMemoryProvenance(undefined)
     }
   }
 
@@ -434,6 +437,9 @@ export class AgentRunner {
     ) // 新文件 → 空会话；已存在 → 全量重放续跑
     // sessionId：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId
     const sessionId = log.state.sessionId ?? input.sessionId
+    // **记忆来源**（G4-19）：把「当前会话 + 当前游标位」挂上——记忆工具据此记 `{kind:'session', …}`，
+    // 而不是让模型自报来源（能自报就等于没有闸）。清空在 `finally`（见下），防串到下一条无关调用。
+    setMemoryProvenance({ sessionId, seq: Math.max(log.nextSeq() - 1, 1) })
 
     if (log.snapshot().length === 0) {
       // 仅新会话 append created
@@ -934,7 +940,13 @@ export class AgentRunner {
           ...(input.signal ? { signal: input.signal } : {}),
         })
         for (const m of extracted) {
-          await input.autoExtract.store.remember({ key: m.key, content: m.content, memoryType: m.memoryType, confidence: m.confidence })
+          // **来源**（G4-19）：自动提取是 `auto` 渠道 ⇒ 必须指向会话证据（会话 id + 提取时的游标位）。
+          // 闸在 `remember` 里：给它一个 `{kind:'user'}` 会被拒（模型自己总结的东西不能借用户的名义过关）。
+          await input.autoExtract.store.remember({
+            key: m.key, content: m.content, memoryType: m.memoryType, confidence: m.confidence,
+            source: 'auto',
+            origin: { kind: 'session', sessionId, seq: Math.max(log.nextSeq() - 1, 1) },
+          })
         }
       } catch {
         // 静默：自动提取失败不阻断
