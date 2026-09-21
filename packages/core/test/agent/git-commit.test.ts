@@ -28,7 +28,10 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  // `maxRetries`：清理会与**还没完全退出的 git 进程**竞态——并发全量下实测撞过
+  // `ENOTEMPTY: rmdir …/.git/ai`（单跑不出现）。Node 的 rm 对 EBUSY/ENOTEMPTY/EPERM 有退避重试，
+  // 正是这个用途。同形先例：`test/git/ambient-git-env.test.ts:33`、`test/git/facts.test.ts:29`。
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5 })))
   dirs.length = 0
 })
 
