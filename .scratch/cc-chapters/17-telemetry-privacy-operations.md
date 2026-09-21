@@ -18,7 +18,8 @@
 
 2. **通道 B：Datadog**。`src/services/analytics/datadog.ts:12-17`：
    - `DATADOG_LOGS_ENDPOINT = 'https://http-intake.logs.us5.datadoghq.com/api/v2/logs'`
-   - `DATADOG_CLIENT_TOKEN = 'pubbbf48e6d78dae54bceaa4acf463299bf'`
+   - `DATADOG_CLIENT_TOKEN = 'pub…'`（**字面值已打码**：那是 Anthropic 自己的 Datadog **客户端** token，
+     本仓要公开，不转发别人的凭证字面值；这条发现要的是「有硬编码 token」这个事实与它的位置）
    - `DEFAULT_FLUSH_INTERVAL_MS = 15000`（15 秒）
    - `MAX_BATCH_SIZE = 100`
    - 另有文档未提的 `NETWORK_TIMEOUT_MS = 5000`（:17）
@@ -82,7 +83,7 @@
 |---|---|---|---|
 | 1 | 1P 常量 10000/200/8192（firstPartyEventLogger.ts:300-302） | `firstPartyEventLogger.ts:300-302`：`DEFAULT_LOGS_EXPORT_INTERVAL_MS = 10000` / `DEFAULT_MAX_EXPORT_BATCH_SIZE = 200` / `DEFAULT_MAX_QUEUE_SIZE = 8192` | 一致 |
 | 2 | 批次配置 `tengu_1p_event_batch_config` 可远程调 | `firstPartyEventLogger.ts:87`：`const BATCH_CONFIG_NAME = 'tengu_1p_event_batch_config'` | 一致 |
-| 3 | Datadog 端点/token/15000/100 | `datadog.ts:12-16`：endpoint、`DATADOG_CLIENT_TOKEN = 'pubbbf48e6d78dae54bceaa4acf463299bf'`、`DEFAULT_FLUSH_INTERVAL_MS = 15000`、`MAX_BATCH_SIZE = 100` | 一致；另发现未提的 `NETWORK_TIMEOUT_MS = 5000`(:17) |
+| 3 | Datadog 端点/token/15000/100 | `datadog.ts:12-16`：endpoint、`DATADOG_CLIENT_TOKEN = 'pub…'`（字面值已打码，同上）、`DEFAULT_FLUSH_INTERVAL_MS = 15000`、`MAX_BATCH_SIZE = 100` | 一致；另发现未提的 `NETWORK_TIMEOUT_MS = 5000`(:17) |
 | 4 | 只有 64 种预批准事件类型 | `datadog.ts:19-64` `DATADOG_ALLOWED_EVENTS` 实为 **44 条**（chrome_bridge_* 7 + tengu_* 37） | **不符（数字错误）** |
 | 5 | 用户分桶 SHA256(userId) % 30 | `datadog.ts:281` `NUM_USER_BUCKETS = 30`；:296-298 `hash.slice(0,8)`（sha256 hex）`% 30` | 一致（细节：取前 8 位 hex） |
 | 6 | MCP 归一化 `mcp__`→`"mcp"`；未知模型→`"other"` | `datadog.ts:196-201`（MCP）；`:207` `MODEL_COSTS[shortName] ? ... : 'other'` | 一致 |
