@@ -511,12 +511,13 @@ describe('场末压缩（常驻席位的上下文治理）', () => {
     const log = await EventLog.create(join(dir, 'lead.jsonl'))
     await log.append({ sessionId: 'lead', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
 
-    // 席位会话预置若干轮（模拟常驻积累）
+    // 席位会话预置若干轮（模拟常驻积累）——**每轮要有真体量**：场末压缩是显式请求（force），但仍要
+    // 过「候选确实变小」这条（G1-32 reclaim 闸：折叠一堆一行的消息只会变得更长）
     const seatLog = await EventLog.create(peerLogFile('exp'))
     await seatLog.append({ sessionId: 'peer-exp', seq: 1, ts: '2026-09-11T01:00:00.000Z', type: 'session/created' })
     for (let i = 0; i < 6; i++) {
-      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 2, ts: '2026-09-11T01:00:00.000Z', type: 'message/user', content: `历次审议 ${i}` })
-      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 3, ts: '2026-09-11T01:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: '回复' }] })
+      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 2, ts: '2026-09-11T01:00:00.000Z', type: 'message/user', content: `历次审议 ${i}：${'x'.repeat(600)}` })
+      await seatLog.append({ sessionId: 'peer-exp', seq: i * 2 + 3, ts: '2026-09-11T01:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: `回复 ${i}：${'y'.repeat(600)}` }] })
     }
     const before = (await EventLog.restore(peerLogFile('exp'))).state.messages.length
 

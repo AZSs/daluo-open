@@ -102,13 +102,24 @@ describe('compactSession 触发原语', () => {
     const logFile = await tempLogFile()
     const log = await EventLog.create(logFile)
     await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
-    await log.append({ sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '帮我写排序' })
+    // 先种够长的历史（G1-32 reclaim 闸：小历史折叠了不省 ⇒ 会被闸拦下）
+    let seq = 2
+    for (let i = 0; i < 12; i += 1) {
+      for (const content of [`第${i}轮：${'b'.repeat(800)}`, `答${i}：${'c'.repeat(800)}`]) {
+        await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content })
+        seq += 1
+      }
+    }
+    await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '帮我写排序' })
+    seq += 1
     await log.append({
-      sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+      sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
       content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'sort' } }],
     })
-    await log.append({ sessionId: 's1', seq: 4, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: 'c1', output: 'done' })
-    await log.append({ sessionId: 's1', seq: 5, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '最近的追问' })
+    seq += 1
+    await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: 'c1', output: 'done' })
+    seq += 1
+    await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '最近的追问' })
 
     await compactSession(log, { keepMessages: 1 })
 
@@ -156,7 +167,17 @@ describe('压缩后重注文件附件（P0-2）', () => {
     const log = await EventLog.create(file)
     await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
     let seq = 2
-    for (const r of rounds) {
+    // **先种一段真够长的历史**（G1-32 reclaim 闸）：候选必须证明「回收 > 重建热前缀的成本」，
+    // 而重注的正文本身会加进摘要里——小历史折叠了不省，会被闸拦下（旧夹具是「压缩无条件发生」，已废）。
+    const bulk: SessionEvent[] = []
+    for (let i = 0; i < 12; i += 1) {
+      bulk.push({ sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `第${i}轮：${'b'.repeat(800)}` })
+      bulk.push({
+        sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+        content: [{ type: 'text', text: `答${i}：${'c'.repeat(800)}` }],
+      })
+    }
+    for (const r of rounds.length > 0 ? [bulk, ...rounds] : rounds) {
       for (const e of r) {
         await log.append({ ...e, seq } as SessionEvent)
         seq += 1
@@ -225,7 +246,8 @@ describe('压缩后重注文件附件（P0-2）', () => {
     const missing = join(dir, 'never-existed.txt')
     const { log, file } = await makeLog([fileRound(2, missing)])
 
-    await expect(compactSession(log, { keepMessages: 1 })).resolves.toBeUndefined()
+    // 返回值现在是 reclaim 闸的裁决（G1-32）：这里断言「真提交了」，同时**不 throw**（压缩不成为新故障点）
+    await expect(compactSession(log, { keepMessages: 1 })).resolves.toMatchObject({ committed: true })
 
     const restored = await EventLog.restore(file)
     const text = JSON.stringify(restored.state.messages)

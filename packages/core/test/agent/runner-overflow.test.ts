@@ -30,6 +30,28 @@ function successBody(content = 'ok'): string {
   return JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
 }
 
+/**
+ * 预置一段**够长的历史**（真溢出场景）。
+ *
+ * **为什么必须有**（G1-32 reclaim 闸）：compact step 现在要过闸——候选得证明「回收 > 重建热前缀的成本」。
+ * 一条 prompt 起的新会话历史只有几条消息，`keep=8` 会把它们全保留 ⇒ 折叠后反而更长 ⇒ 闸拦下（正确行为）。
+ * 旧夹具（一条 '长任务'）测的其实是「压缩无条件发生」，那正是本笔要废掉的行为。
+ */
+async function seedLongSession(logFile: string): Promise<void> {
+  const log = await EventLog.create(logFile)
+  await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+  let seq = 2
+  for (let i = 0; i < 12; i += 1) {
+    await log.append({ sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `第${i}轮：${'u'.repeat(2_000)}` })
+    seq += 1
+    await log.append({
+      sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: `答${i}：${'a'.repeat(2_000)}` }],
+    })
+    seq += 1
+  }
+}
+
 describe('AgentRunner overflow 恢复（context-length 400）', () => {
   it('溢出 → 自动 compact 折叠历史 → 回归重发 → 成功拿到 reply', async () => {
     const calls: RequestInit[] = []
@@ -42,7 +64,8 @@ describe('AgentRunner overflow 恢复（context-length 400）', () => {
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const decision = new Context()
     const logFile = await tempFile()
-    const result = await new AgentRunner().run({ prompt: '长任务', sessionId: 's1', logFile, llm, decision })
+    await seedLongSession(logFile) // 真溢出场景：历史够大，折叠才谈得上回收
+    const result = await new AgentRunner().run({ prompt: '继续', sessionId: 's1', logFile, llm, decision })
 
     expect(result.reply).toContain('恢复成功')
     // 400 不可重试 → 恰好 2 次 fetch（溢出后 compact 回归重发）

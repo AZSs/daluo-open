@@ -24,11 +24,27 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** 有 session 的日志（append session/created + 一条 user——compact step 真跑需要）。 */
+/**
+ * 有 session 的日志（append session/created + 一段**真够长**的历史）。
+ *
+ * **为什么要种子历史**（G1-32 reclaim 闸）：compact step 现在要过闸——候选必须证明
+ * 「回收 > 重建热前缀的成本」，小历史折叠了也不省（摘要加回来反而更长）⇒ 会被闸拦下。
+ * 用一条 `user` 当夹具的旧写法是在测「压缩无条件发生」，那正是本笔要废掉的行为。
+ */
 async function sessionLog(): Promise<EventLog> {
   const log = await EventLog.create(await tempFile())
   await log.append({ sessionId: 's1', seq: 1, ts: new Date().toISOString(), type: 'session/created' })
-  await log.append({ sessionId: 's1', seq: 2, ts: new Date().toISOString(), type: 'message/user', content: '目标：做个工具' })
+  let seq = 2
+  for (let i = 0; i < 30; i += 1) {
+    await log.append({ sessionId: 's1', seq, ts: new Date().toISOString(), type: 'message/user', content: `第${i}轮：${'u'.repeat(600)}` })
+    seq += 1
+    await log.append({
+      sessionId: 's1', seq, ts: new Date().toISOString(), type: 'message/assistant',
+      content: [{ type: 'text', text: `答${i}：${'a'.repeat(600)}` }],
+    })
+    seq += 1
+  }
+  await log.append({ sessionId: 's1', seq, ts: new Date().toISOString(), type: 'message/user', content: '目标：做个工具' })
   return log
 }
 

@@ -310,7 +310,11 @@ if (log.state.planMode) {
           })
         let account = 账()
         while (compacted < 3 && account.tokens > threshold) {
-          await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
+          // reclaim 闸（G1-32）：候选回收不够时**不提交**（历史原样保留、等下个边界）——
+          // 省几百 token 却炸掉热前缀是负收益。没提交就**别再压**：同一份历史再压一次只会得到同一结论，
+          // 而每轮重复调用还会白烧摘要那次 LLM 调用。
+          const verdict = await compactSession(log, { keepMessages: budget.keepMessages ?? 8, summarize })
+          if (!verdict.committed) break
           compacted += 1
           // 压缩后重建（含摘要 + 保留窗口）：块已在日志里（追加在尾部、压缩不遮蔽它）⇒ 直接重建即可，
           // 不再"补回" —— 这正是决策 7 换来的性质（块是历史的一部分，位置不随轮次漂）。

@@ -91,7 +91,9 @@ export function compactStep(config: CompactStepConfig = {}): Step {
       // maxCompactions>=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
       // （消息数 <= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m >> keep）无此问题，记录不特判。
       const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
-      await compactSession(log, { keepMessages: keep })
+      // **force**（G1-32）：这条路是「已经撞了窗口 400 / 溢出」之后的紧急恢复——回收地板在这里放行，
+      // 因为替代方案不是「省点缓存钱」而是「这一轮直接失败」。仍然拦「没变小」的候选（那种提交只动标记）。
+      await compactSession(log, { keepMessages: keep, force: true })
       // 压缩清场后重置自动记忆去重/预算（镜像 request-step 预算压缩路径的 reset）：溢出请求发送前
       // 已把 autoRecall facts 的 key 记入 injected，若不清，重发时被去重滤掉 → 本轮相关记忆丢失。
       if (ctx.memorySession) {
@@ -102,4 +104,3 @@ export function compactStep(config: CompactStepConfig = {}): Step {
     },
   }
 }
-
