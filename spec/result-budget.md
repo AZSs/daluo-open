@@ -105,8 +105,29 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
 ### 6. read 例外（Infinity + 自身语义护栏）
 
 - read 声明 `maxResultSizeChars: Infinity` → dispatch 永不落盘 read 产物。
-- read 自身护栏**补输出字符上限**：单次读返回文本 > `MAX_READ_OUTPUT_CHARS`（100_000，≈25k tokens，对齐上游 token cap）→ error 引导缩小 offset/limit（上游 Read 超 token cap 抛错而非截断）。整读仍在 256KB 字节预检之内，但字符上限兜住「宽行分段读把 250KB 级内容整进上下文」的洞。
-- **超宽单行（minified/单行 JSON）行粒度切不开** → error 文案额外引导先 grep 定位 / bash 拆分（与上游 Read 对超 token 单行同为「拒读 + 引导」，非可截断情形）。
+- read 自身护栏**补输出字符预算**：单次读返回文本 > `MAX_READ_OUTPUT_CHARS`（100_000，≈25k tokens，对齐上游 token cap）→ **截断到行边界 + 返回续读信封**（见下条）。整读仍在 256KB 字节预检之内，但字符预算兜住「宽行分段读把 250KB 级内容整进上下文」的洞。
+- **按预算读 + 精确续读坐标（演进 2026-09-21，G2-32）**：旧行为是**直接 error**「请缩小 limit」——
+  有引导、**没有坐标**：模型改多大？还剩多少？读到哪了？只能重试或瞎猜，而这正是「**以为读完了**」的温床
+  （漏读比多读贵得多）。现在超预算时返回**成功结果 + 信封**（`TruncatedReadEnvelope`）：
+
+  | 字段 | 作用 |
+  |---|---|
+  | `truncated: true` | 结构化截断标记（不靠正文里的文本提示） |
+  | `content` | 本次正文，**切在行边界**（不含半行） |
+  | `offset` / `lines` | 本次覆盖的行范围 |
+  | `nextOffset` | **精确续读坐标**（`=== offset + lines`）：下一次 `offset=nextOffset` 接力 |
+  | `totalLines` / `totalTokens` | 全文规模自证（行数精确 ✅ / token 是 4 字符/token **估算**，工具层不引 session 侧自适应估算器） |
+  | `remainingLines` / `remainingTokens` | 还剩多少 |
+  | `hint` | 派生人话：本段范围 + 剩余量 + 下一句该怎么调（字段的呈现，非第二份真相） |
+
+  **判据是「无重叠无空洞」**：反复按 `nextOffset` 接力读到装得下的最后一块（纯文本）为止，
+  各段 `content` 以 `\n` 相接**恒等于全文**（`read-file.test.ts` 一条测试真跑到底）。
+  行口径单点定义在 `lineModel`（`'a\nb\n'` = 2 行；`''` = 0 行）——不这样定，
+  每个以换行结尾的文件都会凭空多出一行，续读坐标就会指到不存在的行上。
+- **超宽单行（minified/单行 JSON）行粒度切不开** → **仍 error**，且**不假装截断**：截了也给不出「无空洞」的
+  续读坐标（切点在某行中间，下一段无法用行坐标表示）。报错文案给**全文规模自证**（字符数 / 行数 / token 估算）
+  + 出口（先 grep 定位 / bash `head -c`·`cut` 切成多行后再读 / 缩 limit 读到它前面）。
+  段中间遇到超宽单行同理：前一段截在它**之前**，`nextOffset` 指向它，下一次读它就是这条 error（边界一致）。
 
 ### 7. 装配（产物根怎么到 dispatch）
 
@@ -134,7 +155,7 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
   4. B 级：多个各自 < A 限额但总和 > 批限额 → 最大的被落盘转 stub，其余保留；总和 ≤ 限额 → 全保留。
   5. read 例外：read 产物永不落盘（Infinity），stub 不产生。
 - **集成**（tool-dispatch，ctx.toolResultsDir 注入临时目录 + mock 工具返回超限额 string/多结果）：事件日志 output 含 stub + 路径；重放后 output 仍 stub（确定性）。
-- **工具回归**：bash 无工具层 cap——超长输出真实到达 dispatch 预算（不再在工具内截）；read 大文件 offset/limit 语义保留 + 新字符上限 error。
+- **工具回归**：bash 无工具层 cap——超长输出真实到达 dispatch 预算（不再在工具内截）；read 大文件 offset/limit 语义保留 + 超预算**截断信封 + 续读坐标**（超宽单行才 error）。
 - **在哪测**：`packages/core/test/agent/tool-result-budget.test.ts`（新）+ 改 `bash-cap.test.ts`（迁 dispatch 语义）+ `read-file.test.ts`（加字符上限）+ tool-dispatch 集成。
 - **判据**：单条 > 预算、多条聚合 > 预算、无根内联、read 例外四路都到有界 stub/省略；typecheck 0 错；全量测试绿。
 

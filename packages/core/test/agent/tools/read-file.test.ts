@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { readFileTool, MAX_READ_BYTES, MAX_READ_LINES } from '../../../src/agent/tools/read-file.ts'
+import {
+  readFileTool,
+  MAX_READ_BYTES,
+  MAX_READ_LINES,
+  MAX_READ_OUTPUT_CHARS,
+  type TruncatedReadEnvelope,
+} from '../../../src/agent/tools/read-file.ts'
 
 /** read_file 护栏（对齐 claudecode FileReadTool）：大文件预检 + offset/limit 分段 + limit 上限 + 二进制探测。 */
 
@@ -22,6 +28,13 @@ async function write(dir: string, name: string, content: string): Promise<string
   const p = join(dir, name)
   await writeFile(p, content, 'utf8')
   return p
+}
+
+/** 造 count 行、每行 width 字符的文件（行边界明确：验「退到行边界」与「无空洞拼接」）。 */
+async function longLinesFile(dir: string, count: number, width: number): Promise<{ p: string; lines: string[] }> {
+  const lines = Array.from({ length: count }, (_, i) => `L${i}`.padEnd(width, 'y'))
+  const p = await write(dir, 'long.txt', lines.join('\n'))
+  return { p, lines }
 }
 
 /** 造一个真实总大小 > MAX_READ_BYTES 的多行文件（行数远 > MAX_READ_LINES，测 offset/limit 分段）。 */
@@ -103,11 +116,91 @@ describe('read_file 护栏（大文件/行数/二进制）', () => {
     if (out.kind === 'error') expect(out.message).toContain('二进制')
   })
 
-  it('单次读返回超字符上限（宽行/大切片，>256KB 以内但 >100k 字符）→ error 引导缩 limit（read 语义自限，dispatch 不落盘）', async () => {
+  it('超预算但**行粒度切不开**（单行 >100k 字符）→ error：如实报错而不假装截断（read 语义自限，dispatch 不落盘）', async () => {
     const dir = await tempDir()
     const p = await write(dir, 'wide.txt', 'x'.repeat(150_000)) // < 256KB 通过字节预检，但字符超上限
     const out = await readFileTool.run({ path: p })
     expect(out.kind).toBe('error')
     if (out.kind === 'error') expect(out.message).toContain('读取内容过大')
+  })
+})
+
+/**
+ * 按 token/字符预算的读 + 精确续读坐标（spec/result-budget.md §6，G2-32）。
+ * 缺口：此前超上限直接 error——给了「缩小 offset/limit」的引导，但**不给坐标**，
+ * 模型只能重试/瞎猜（改多大？还剩多少？）。这里钉住：截断退到行边界、
+ * 坐标精确到「下一行就是 nextOffset」、规模自证，且按坐标续读能**无重叠无空洞**拼回全文。
+ */
+describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
+  it('★ 超预算整读 → 截断在行边界 + 精确续读坐标；按坐标续读拼回全文（无重叠无空洞）', async () => {
+    const dir = await tempDir()
+    const { p, lines } = await longLinesFile(dir, 1200, 120)
+    const content = lines.join('\n')
+    expect(content.length).toBeGreaterThan(MAX_READ_OUTPUT_CHARS) // 前提：确实超预算
+
+    const chunks: string[] = []
+    let next: number | undefined
+    for (let hop = 0; hop < 10; hop += 1) {
+      const out = await readFileTool.run(next === undefined ? { path: p } : { path: p, offset: next, limit: MAX_READ_LINES })
+      expect(out.kind).toBe('success')
+      if (out.kind !== 'success') return
+      if (typeof out.output === 'string') {
+        chunks.push(out.output) // 最后一块：装得下 → 纯文本（零回归）
+        break
+      }
+      const env = out.output as TruncatedReadEnvelope
+      expect(env.truncated).toBe(true)
+      expect(env.content.length).toBeLessThanOrEqual(MAX_READ_OUTPUT_CHARS)
+      expect(env.nextOffset).toBe(env.offset + env.lines) // 坐标自洽：下一行就是它
+      if (next !== undefined) expect(env.offset).toBe(next) // 接得上：续读真从坐标开始
+      expect(env.totalLines).toBe(lines.length) // 全文规模（精确）
+      expect(env.totalTokens).toBe(Math.ceil(content.length / 4)) // 全文 token 估算
+      expect(env.remainingLines).toBe(Math.max(0, lines.length - (env.nextOffset - 1)))
+      chunks.push(env.content)
+      next = env.nextOffset
+    }
+    expect(chunks.length).toBeGreaterThan(1) // 确实截断了（否则本测试没有测到东西）
+    expect(chunks.join('\n')).toBe(content) // 无重叠、无空洞
+  })
+
+  it('窗口内超预算（offset+limit 给大）→ 同一坐标系截断（不是 error，也不越出窗口）', async () => {
+    const dir = await tempDir()
+    const { p } = await longLinesFile(dir, 1200, 120)
+    const out = await readFileTool.run({ path: p, offset: 100, limit: MAX_READ_LINES })
+    expect(out.kind).toBe('success')
+    if (out.kind === 'success' && typeof out.output === 'object' && out.output !== null) {
+      const env = out.output as TruncatedReadEnvelope
+      expect(env.offset).toBe(100)
+      expect(env.nextOffset).toBe(env.offset + env.lines)
+      expect(env.totalLines).toBe(1200)
+    } else {
+      throw new Error(`期望截断信封，收到 ${String(out.kind === 'success' ? out.output : '')}`)
+    }
+  })
+
+  it('★ 单行超宽（行粒度切不开）→ 不假装截断：报错 + 全文规模自证 + 出口（grep / bash）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'wide.txt', 'x'.repeat(150_000))
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') {
+      expect(out.message).toContain('读取内容过大')
+      expect(out.message).toContain('150000') // 全文字符数（规模自证）
+      expect(out.message).toContain('tokens') // token 估算
+      expect(out.message).toMatch(/grep/) // 出口：先定位
+      expect(out.message).toMatch(/bash/) // 出口：bash 切
+    }
+  })
+
+  it('截断到的行边界是**整行**——续读块首行不与上一块尾行重叠', async () => {
+    const dir = await tempDir()
+    const { p, lines } = await longLinesFile(dir, 1200, 120)
+    const first = await readFileTool.run({ path: p })
+    expect(first.kind).toBe('success')
+    if (first.kind !== 'success' || typeof first.output !== 'object' || first.output === null) return
+    const head = first.output as TruncatedReadEnvelope
+    const tail = await readFileTool.run({ path: p, offset: head.nextOffset, limit: 1 })
+    expect(tail).toEqual({ kind: 'success', output: lines[head.nextOffset - 1] }) // 下一行，不是重读尾行
+    expect(head.content.endsWith(lines[head.lines - 1]!)).toBe(true) // 尾行是完整一行
   })
 })
