@@ -9,6 +9,7 @@ import { closeInterruptedTurn } from '../session/recovery.ts'
 import type { TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { setMemoryProvenance } from './tools/memory.ts'
+import { applyEssenceGate } from '../memory/essence-gate.ts'
 import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -939,14 +940,24 @@ export class AgentRunner {
           existingFacts: [...input.autoExtract.store.state.facts.values()],
           ...(input.signal ? { signal: input.signal } : {}),
         })
-        for (const m of extracted) {
+        // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（结构性硬闸：答不出
+        // 「可迁移到哪」的降级为 reject）；`supersede` 走既有 `forget(supersededBy)`——旧条目**封口不删**
+        // （invalidate-don't-delete）。**fail-closed**：解析失败 ⇒ `extractMemories` 返回空 ⇒ 一条都不写，
+        // 绝不回退「把原始产出直接写进去」。
+        const { admitted } = applyEssenceGate(extracted)
+        const 来源 = { kind: 'session' as const, sessionId, seq: Math.max(log.nextSeq() - 1, 1) }
+        for (const m of admitted) {
           // **来源**（G4-19）：自动提取是 `auto` 渠道 ⇒ 必须指向会话证据（会话 id + 提取时的游标位）。
           // 闸在 `remember` 里：给它一个 `{kind:'user'}` 会被拒（模型自己总结的东西不能借用户的名义过关）。
           await input.autoExtract.store.remember({
-            key: m.key, content: m.content, memoryType: m.memoryType, confidence: m.confidence,
+            key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
             source: 'auto',
-            origin: { kind: 'session', sessionId, seq: Math.max(log.nextSeq() - 1, 1) },
+            origin: 来源,
           })
+          // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
+          if (m.action === 'supersede' && m.supersedesKey !== undefined && input.autoExtract.store.state.facts.get(m.supersedesKey) !== undefined) {
+            await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key })
+          }
         }
       } catch {
         // 静默：自动提取失败不阻断

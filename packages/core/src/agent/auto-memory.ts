@@ -16,6 +16,11 @@ export interface ExtractedMemory {
   content: string
   memoryType: MemoryType
   confidence: number
+  /** LLM 的裁决意见（G4-01；缺省 admit）——**过闸与否由 `applyEssenceGate` 决定**，这里只是它的输入。 */
+  action: 'admit' | 'reject' | 'supersede'
+  transferableTo?: readonly string[]
+  supersedesKey?: string
+  reason?: string
 }
 
 /** 会话消息 → 文本（user/assistant 逐行）。 */
@@ -65,7 +70,13 @@ function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: 
     '## 不存（从代码/git/CLAUDE.md 可派生的）',
     '代码模式、架构、文件结构、git 历史、调试配方、已在 CLAUDE.md 的约定、临时任务细节。',
     '',
-    '只输出 JSON 数组（无 markdown 代码块），每项：{"key":"语义键","content":"正文","memoryType":"user|feedback|project|reference","confidence":0-1}。没有值得记住的就输出 []。',
+    '只输出 JSON 数组（无 markdown 代码块），每项：',
+    '{"key":"语义键","content":"正文","memoryType":"user|feedback|project|reference","confidence":0-1,',
+    ' "action":"admit|reject|supersede","transferableTo":["这条知识还能用在哪些别的任务/文件"],',
+    ' "supersedesKey":"（仅 supersede）被取代的既有 key","reason":"（仅 reject/supersede）一句话理由"}。',
+    '**action=admit 必须给出非空 transferableTo**：答不出「可迁移到哪」的（事件性描述、这次改了什么、',
+    '拍脑袋的总结）请直接 action=reject 并写 reason——闸会把没有 transferableTo 的 admit 降级为拒绝。',
+    '与既有条目冲突时用 action=supersede + supersedesKey（不要另起一个 key 并排写）。没有值得记住的就输出 []。',
   ].join('\n')
 }
 
@@ -82,6 +93,12 @@ const MEMORY_ITEM = z.object({
   content: z.string().trim().min(1),
   memoryType: z.enum(MEMORY_TYPES).optional(),
   confidence: z.number().min(0).max(1).catch(0.5).optional(),
+  // 准入闸要的裁决字段（G4-01）：坏值逐项兜底（`.catch`）而不是一票否决整条——
+  // 缺 `action` 按 `admit` 处理（宁可交给结构性硬闸判，也不在这里静默丢）。
+  action: z.enum(['admit', 'reject', 'supersede']).catch('admit').optional(),
+  transferableTo: z.array(z.string()).catch([]).optional(),
+  supersedesKey: z.string().optional(),
+  reason: z.string().optional(),
 })
 
 /**
@@ -101,6 +118,10 @@ function parseExtracted(text: string): ExtractedMemory[] {
       content: 项.data.content,
       memoryType: 项.data.memoryType ?? 'project',
       confidence: 项.data.confidence ?? 0.5,
+      action: 项.data.action ?? 'admit',
+      ...(项.data.transferableTo !== undefined ? { transferableTo: 项.data.transferableTo } : {}),
+      ...(项.data.supersedesKey !== undefined ? { supersedesKey: 项.data.supersedesKey } : {}),
+      ...(项.data.reason !== undefined ? { reason: 项.data.reason } : {}),
     })
   }
   return out.slice(0, 4)

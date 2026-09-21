@@ -5168,10 +5168,10 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 
 #### G4 记忆与检索（准入 / 失效 / 分层 / 混合检索 / 长期一致性） —— 50 条
 
-- [ ] **G4-01 记忆准入闸：LLM 统一裁决 + 结构性硬闸（必须能回答「可迁移到哪」）+ fail-closed（LLM 不可用宁缺毋滥，不回退正则直写）** —— 现状：无；来源：E§2#8、E§1.2(memory/essence-gate.ts)、1
+- [x] **G4-01 记忆准入闸：LLM 统一裁决 + 结构性硬闸（必须能回答「可迁移到哪」）+ fail-closed（LLM 不可用宁缺毋滥，不回退正则直写）** —— ✅ **已落（2026-09-21，`<hash-g401>`）**：`memory/essence-gate.ts`（`applyEssenceGate` 纯函数：admit/supersede 必须有非空 `transferableTo`，否则**降级为 reject 并给理由**；supersede 必须说清取代谁且不能是自己）+ 提取 prompt/解析带裁决字段（一次调用，不额外加 LLM 调用）+ 写路径过闸且 supersede 走 `forget(supersededBy)`（封口不删）+ 输出不可解析 ⇒ **fail-closed 一条不写**；判据 +12、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-01 落地」；来源：E§2#8、E§1.2(essence-gate.ts)、1
 - [ ] **G4-02 闸门反馈闭环（admit 零召回率 / reject 复现 → 判闸门偏宽或偏严）** —— 现状：无；来源：E§1.2(memory/gate-ledger.ts)、1
 - [ ] **G4-03 召回效能账本（adopted / rejected / contradicted）** —— 现状：无；来源：E§1.2(memory/recall-efficacy.ts)、1
-- [ ] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— 现状：无（D§7.1 字段是死字段，无写入口）；来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
+- [ ] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— 现状：**一半已落**——「失效标记而非删除」的**写入口**已随 `a763d62` 落地（`memory/invalidate` 事件 + `MemoryLog.forget` + `forget` 工具 + `recall(includeHistory)`），本笔又接上 `supersede`（快照取代链）；**仍未做**的是后半句「记忆是**可授权对象**并可撤销」（授权轴：谁能读/写哪条记忆、撤销授权）→ 真缺口。来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
 - [ ] **G4-05 记忆有效性窗口字段（validFrom/validTo/supersededBy/invalidatedAt/invalidatedReason）** —— 现状：无（schema 有、两个写入者都不设置）；来源：D§7.1、1
 - [ ] **G4-06 显式 forget / invalidate 工具（当前 daluo 全仓 0 命中）** —— 现状：无；来源：D§7.1、E§1.2、2
 - [ ] **G4-07 记忆分层 / 向量检索 / 去重** —— 现状：无（spec 列为 Out of Scope）；来源：D§7.2、E§1.2、3
@@ -6473,3 +6473,31 @@ system·tools·model·history-rewritten 各字段断裂逐条点名 / 工具增�
 该条件只是把意图写明）。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3101 passed / 7 skipped**（较本轮前 +10）。
+
+## G4-01 落地：知识准入闸（essence gate，2026-09-21，`<hash-g401>`）
+
+**做了什么**：①新增 `packages/core/src/memory/essence-gate.ts`——`applyEssenceGate`（**纯函数**）+
+`MemoryCandidate`/`GatedMemory` 类型；②提取 prompt 与解析带上裁决字段（`action`/`transferableTo`/
+`supersedesKey`/`reason`）——**一次调用**同时提取与自裁，不额外加一次 LLM 调用；③`runner` 写路径过闸：
+只有 `admitted` 才 `remember`，`supersede` 再走既有 `forget({reason:'resolved', supersededBy})` 把旧条目
+**封口不删**；④输出不可解析 ⇒ 候选为空 ⇒ **fail-closed 一条不写**。
+
+**为什么**：自动提取把 LLM 原始产出直接写进长期记忆——事件性描述与拍脑袋的总结照样入库，
+而记忆**写进去就永远在**（占未来每一次召回的上下文）。参考 Tianshu `memory/essence-gate.ts:1-19`。
+
+**结构性硬闸（LLM 说了不算的部分）**：`admit`/`supersede` 的 `transferableTo` 必须非空且非空白
+⇒ 否则**降级为 reject 并说明理由**（理由**能回灌**，不是无声丢弃）；`supersede` 必须说清取代哪个 key、
+且不能是自己（同 key 再写是「更新」）；正文空白拒。
+
+**有意不闸 `remember` 工具那条路**（与参考实现的分歧，理由）：工具是**用户/模型当面的显式指令**
+（`source: manual`），把它丢给闸等于让一次 LLM 裁决否掉用户的直接要求；闸的对象是**机器自动产生**的候选。
+
+**判据（+12）**：`essence-gate.test.ts` 10（★缺 transferableTo 的 admit 降级 / 空白不算 /
+reject 进不了 admit / ★supersede 带被取代 key / ★缺 key 或取代自己 ⇒ 拒 / 空正文拒 /
+多条逐条独立裁决 / 理由可回灌 / 纯函数不改入参）+ `auto-memory.test.ts` 2 E2E
+（★三条候选只有过闸那条入库且来源仍指向会话 / ★输出不可解析 ⇒ fail-closed 一条不写而主流程正常）。
+
+**变异（退出码均 1）**：**M-AL** 去掉结构性硬闸 ⇒ 3 红；**M-AM** supersede 不校验 ⇒ 2 红；
+**M-AN** 写路径饶过硬闸 ⇒ 1 红。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3115 passed / 7 skipped**（较本轮前 +12）。
