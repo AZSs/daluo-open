@@ -96,8 +96,13 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   if (isUserInterrupt) {
     return { kind: 'interrupted', exitCode: 130 } // 130 = 128 + SIGINT，shell 惯例
   }
-  // timeout：显式超时（TimeoutError / 超时文案）——不含 AbortError（那可能是用户中断，见上）
-  if (name === 'TimeoutError' || /timeout|timed out/i.test(text)) {
+  // timeout：显式超时。**按类名认**——`LlmTimeoutError` 是本仓传输层的超时类（`core/llm/retry.ts:34`），
+  // 而靠文案会漏：流式 idle watchdog 的原文是「idle 超过 Xms 无数据（watchdog）」，一个 timeout 字样
+  // 都没有 ⇒ 落到 `unknown`（退出码仍是 1，但 kind 与 hint 全错，用户看不到「可重试」）。
+  // 2026-09-21 查 2026-09-14 那条「致命错误仍 exit 0」的 TODO 时发现并修。
+  // 文案匹配留作兜底：Node/undici 的 `TimeoutError` 与本仓之外的超时仍认得出。
+  // **不含 AbortError**：那可能是用户中断（见上一条），两条语义必须分开。
+  if (name === 'LlmTimeoutError' || name === 'TimeoutError' || /timeout|timed out/i.test(text)) {
     return {
       kind: 'timeout',
       exitCode: 1,

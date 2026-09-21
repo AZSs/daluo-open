@@ -2636,8 +2636,26 @@ dsh 那版是别的控件，照抄不了。
   spec/llm-transport.md 早就写「默认如 120s，可配」，但实现只有构造入参、产品入口从不传 → **文档承诺了、实际配不了**。
   触发场景：20 万 token 级上下文写产物，首字节 >120s 被掐死（读了 16 分钟全白烧）。
   用例：`env.test.ts` 解析 + `llm.test.ts`「超时可从 config 取」（变异：删该级 → 用例转红，已验证）
-- [ ] **LLM 致命错误仍 exit 0**（同一场景暴露）：`run` 因 `LlmTimeoutError` 中止，进程退出码却是 0——
-  脚本/CI 层面把「失败」看成「成功」。待定口径：致命错误（超时/认证/配置）应非 0 退出；先记不改。
+- [x] **LLM 致命错误的退出码**（2026-09-21 查，结论按证据分三段——复现与脚本见
+  `.scratch/llm-exit-code/README.md`）：
+  - **主循环里三档致命错误已经是非 0**（`network` 连不上 / 首字节 `timeout` / 跑到第 N 轮才超时，
+    真起子进程各量一遍 ⇒ 1 / 1 / 1）。**不是 bug，原先没人量过而已。**
+  - **查到一处真的分类错误（已修）**：超时类是本仓的 `LlmTimeoutError`（`retry.ts:37` 的 name），
+    而分类器只认 `TimeoutError` + 文案 `timeout` ⇒ 只有「首字节超时」那条**碰巧靠文案撞对**；
+    流式 idle watchdog 的文案（`idle 超过 Xms 无数据（watchdog）`）一个 timeout 字样都没有 ⇒
+    落到 `unknown`（退出码仍 1，但 kind/hint 全错）。改成**按类名认**，判据
+    `cli/test/errors.test.ts`「按类名认」那条（修前红：`expected 'unknown' to be 'timeout'`）。
+  - **补上了真正缺的那件**：此前只有 `classifyCliError` 的**纯函数**单测，「`run` 这条路真的把错误
+    抛到顶层、`main().catch` 真的按分类退出」**一句判据都没有**——这才是这条能挂着三天、既无法复现
+    也无法防回归的原因。新增 `cli/test/exit-code-e2e.test.ts`（**真起子进程**量 network/timeout/config
+    三档，只碰本机回环）。**变异**：`process.exit(classified.exitCode)` → `process.exit(0)` ⇒ 三档全红
+    （`+0 to be 1` / `+0 to be 3`），还原后逐字节一致。
+  - **口径项仍待拍**（未自作主张，证据在 `.scratch/llm-exit-code/README.md`）：
+    ① **子运行**里的致命错误（实测：主 run 派子代理 → 子代理请求超时 → `subagent.ts:227` 把它当
+    普通工具失败吸收 → 主 run 正常收尾 ⇒ **exit 0**）——这正是 09-14 那次观察的形状；
+    ② `daluo run` 现在**完全不看 `stopReason`** ⇒ 预算截断 / 目标未确认完成 / 循环熔断这些
+    「没真正干完」的收尾也都是 0。两条要不要映射成非 0（代价：模型后来重试成功的 run 也会非 0 = 假红）
+    是产品口径。
 
 ## 品牌标记（大罗祥云）（2026-09-17）（`4ec65f4`）
 
