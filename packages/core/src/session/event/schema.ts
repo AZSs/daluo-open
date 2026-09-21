@@ -177,6 +177,17 @@ export const ToolResultSchema = BaseEventSchema.extend({
    * （`present(input)` 的结果；纯函数 ⇒ 重放一致）。**可选**：没给就由呈现层从参数猜（老行为不破）。
    */
   present: z.object({ title: z.string(), kind: z.string().optional() }).optional(),
+  /**
+   * **退出码语义**（演进 2026-09-21，spec/tools.md「退出码不是布尔」/ G2-20，bash 产出）。
+   *
+   * 为什么**与 `output` 分开**（同 `images` / `present` 的分工）：`output` 会过 dispatch 的
+   * **结果预算**那一步（超限换 stub / 内联省略），而「这条命令跑完了、答案是『没有』」是**判定事实**，
+   * 不该被预算改写——挂在正文形状上的标记会被冲掉，完成门于是把否定重新看成「不是 error ⇒ 通过」
+   * （`npx jest 2>&1 | diff - baseline.txt` 这类可达路径会**静默假通过**，见 completion-guard 的
+   * `isGenuinePass`）。**存在即「否定退出码」**（真故障走 `{error}` 结果，不需要它）。
+   * 可选 ⇒ 既有事件零迁移；不喂 LLM（模型读的是 output 正文里的人话）。
+   */
+  exitSemantics: z.object({ code: z.number().int(), label: z.string() }).optional(),
 })
 
 /** compaction/summary（演进加入，spec/session-event.md 演进节 + compaction.md）：折叠旧历史。 */

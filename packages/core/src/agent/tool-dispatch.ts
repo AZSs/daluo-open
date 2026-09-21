@@ -19,6 +19,7 @@ import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
 import type { ToolResultImage } from '../session/event/schema.ts'
+import type { ExitSemantics } from './command-semantics.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -194,10 +195,22 @@ export async function executeCall(
   // 故在下游各 return 前统一用 finish() 收口，保证 call/result 配对不丢。
   const summary = toolCallSummary(call.input)
   progress?.onToolCall?.({ toolCallId: call.toolCallId, toolName: call.toolName, summary })
-  const finish = (output: unknown, images?: readonly ToolResultImage[]): ToolCallResult => {
+  const finish = (
+    output: unknown,
+    images?: readonly ToolResultImage[],
+    exitSemantics?: ExitSemantics,
+  ): ToolCallResult => {
     const ok = !(output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>))
     progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary })
-    return { toolCallId: call.toolCallId, ...budgetMeta, output, ...(images !== undefined && images.length > 0 ? { images } : {}) }
+    return {
+      toolCallId: call.toolCallId,
+      ...budgetMeta,
+      output,
+      ...(images !== undefined && images.length > 0 ? { images } : {}),
+      // 退出码语义**不过结果预算**（spec/session-event.md 的 tool/result.exitSemantics）：与 images 同理，
+      // 它是判定事实、不是模型正文——预算换 stub 时它必须原样留在事件上。
+      ...(exitSemantics === undefined ? {} : { exitSemantics }),
+    }
   }
 
   // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
@@ -278,7 +291,11 @@ export async function executeCall(
   const post = await dispatchPostExecute(decision, postResult)
   const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output
 
-  return finish(output, outcome.kind === 'success' ? outcome.images : undefined)
+  return finish(
+    output,
+    outcome.kind === 'success' ? outcome.images : undefined,
+    outcome.kind === 'success' ? outcome.exitSemantics : undefined,
+  )
 }
 
 /**
@@ -292,6 +309,8 @@ interface ToolCallResult {
   maxResultSizeChars?: number
   output: unknown
   images?: readonly ToolResultImage[]
+  /** 否定退出码语义（命令类工具；见 `ToolOutcome`）。不过结果预算。 */
+  exitSemantics?: ExitSemantics
 }
 
 export function createToolDispatchStep(config: { next?: string; maxConcurrency?: number } = {}): Step {
@@ -362,6 +381,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       for (let i = 0; i < executions.length; i++) {
         const { toolCallId } = executions[i]!
         const 图像 = executions[i]?.images
+        const 语义 = executions[i]?.exitSemantics
         const 工具 = tools.get(calls[i]!.toolName)
         const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
         await log.append({
@@ -373,6 +393,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           output: outputs[i], // executeCall 已产原始产物 → budgetTurn 预算后的事件形态（full ≤ 限额 / stub / 省略）
           ...(呈现 === undefined ? {} : { present: 呈现 }), // 工具自带的人话标题（呈现层优先用它）
           ...(图像 === undefined || 图像.length === 0 ? {} : { images: [...图像] }), // 图像引用**不过结果预算**（见 ToolCallResult 注释）
+          ...(语义 === undefined ? {} : { exitSemantics: 语义 }), // 同上：退出码语义不过预算
         })
         seq += 1
       }

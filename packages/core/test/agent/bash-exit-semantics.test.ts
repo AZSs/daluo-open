@@ -8,6 +8,10 @@ import { bashTool } from '../../src/agent/tools/bash.ts'
 /**
  * bash 的退出码语义（spec/tools.md 演进「退出码不是布尔」，G2-20）：真跑真命令，
  * 证明「表内命令的否定退出码」不再被呈现成 error result，而表外命令的非零码照旧是 error。
+ *
+ * **元数据为什么在 `exitSemantics` 而不是正文形状里**（2026-09-21 自审抓出的真洞）：
+ * 正文会过 dispatch 的结果预算（超限换 stub / 内联省略），挂在正文上的结构化标记会被冲掉，
+ * 判定器于是把「答案是否定」重新看成「不是 error ⇒ 通过」。语义必须落在**不过预算**的字段上。
  */
 
 const dirs: string[] = []
@@ -28,8 +32,10 @@ describe('bash 退出码语义（G2-20）', () => {
     const out = await bashTool.run({ command: 'grep -n zzz f.txt', cwd: dir })
     expect(out.kind).toBe('success')
     if (out.kind === 'success') {
-      expect(out.output).toMatchObject({ exitCode: 1, semantics: 'negative' })
-      expect((out.output as { label: string }).label).toContain('无匹配')
+      expect(out.exitSemantics).toMatchObject({ code: 1 })
+      expect(out.exitSemantics?.label).toContain('无匹配')
+      expect(String(out.output)).toContain('无匹配') // 正文里也有人话（模型直接读得到）
+      expect(String(out.output)).toContain('exit 1')
     }
   })
 
@@ -53,9 +59,24 @@ describe('bash 退出码语义（G2-20）', () => {
     const out = await bashTool.run({ command: 'git diff --no-index --exit-code a.txt b.txt', cwd: dir })
     expect(out.kind).toBe('success')
     if (out.kind === 'success') {
-      expect(out.output).toMatchObject({ exitCode: 1, semantics: 'negative' })
-      expect((out.output as { label: string }).label).toContain('差异')
+      expect(out.exitSemantics?.code).toBe(1)
+      expect(out.exitSemantics?.label).toContain('差异')
     }
+  })
+
+  it('表内其余命令真跑：「[ 」/「test」条件为假（POSIX 自带，不依赖 rg/git 装没装）', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'f.txt'), 'alpha\n')
+    for (const command of ['[ -f /nonexistent-xyz ]', 'test -f /nonexistent-xyz']) {
+      const out = await bashTool.run({ command, cwd: dir })
+      expect(out.kind, command).toBe('success')
+      if (out.kind === 'success') expect(out.exitSemantics?.code, command).toBe(1)
+    }
+  })
+
+  it('find 的 1 不登记（歧义码）→ 仍按失败报告', async () => {
+    const out = await bashTool.run({ command: 'find /nonexistent-xyz -name x' })
+    expect(out.kind).toBe('error')
   })
 
   it('表外命令非零码（exit 1）→ 仍按失败报告（保守：不猜）', async () => {
@@ -69,15 +90,12 @@ describe('bash 退出码语义（G2-20）', () => {
     expect(out.kind).toBe('error')
   }, 10_000)
 
-  it('语义信封保留 stdout/stderr（`diff` 的差异正文不能因为换信封就丢）', async () => {
+  it('否定结果保留 stdout/stderr（`diff` 的差异正文不能因为改形态就丢）', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'a.txt'), 'one\n')
     await writeFile(join(dir, 'b.txt'), 'two\n')
     const out = await bashTool.run({ command: 'diff a.txt b.txt', cwd: dir })
     expect(out.kind).toBe('success')
-    if (out.kind === 'success') {
-      const env = out.output as { stdout: string }
-      expect(env.stdout).toContain('1c1')
-    }
+    if (out.kind === 'success') expect(String(out.output)).toContain('1c1')
   })
 })

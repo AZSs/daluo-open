@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
@@ -44,6 +44,42 @@ async function waitForDone(taskId: string, timeoutMs = 8000): Promise<string> {
     await new Promise((r) => setTimeout(r, 50))
   }
 }
+
+/** 等到**任一终态**（成功/失败/已停止）——用否定退出码用例时要能看到「失败」才算真红，不是干等超时。 */
+async function waitForTerminal(taskId: string, timeoutMs = 8000): Promise<string> {
+  const t0 = Date.now()
+  for (;;) {
+    const q = await mkTaskList().run({ task: `bash:${taskId}` })
+    const text = String(q.kind === 'success' ? q.output : '')
+    if (/已完成|失败|已停止/.test(text)) return text
+    if (Date.now() - t0 > timeoutMs) throw new Error(`后台任务未在 ${timeoutMs}ms 内到终态：${text}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+}
+
+describe('★ 后台任务的退出码语义（G2-20）——前台修好的语义在后台必须同款', () => {
+  it('后台 grep 无匹配（exit 1）→ 「已完成」+ 人话标签，不是「失败」', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-bg-sem-'))
+    try {
+      await writeFile(join(dir, 'f.txt'), 'alpha\n')
+      const started = await bashTool.run({ command: 'grep -n zzz f.txt', cwd: dir, run_in_background: true })
+      const taskId = taskIdOf(String(started.kind === 'success' ? started.output : ''))
+      const text = await waitForTerminal(taskId)
+      expect(text, '否定退出码不是失败').toContain('已完成')
+      expect(text, '状态位不得是「失败」（标签里出现「不是失败」不算）').not.toContain('] 失败')
+      expect(text).toContain('无匹配')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('后台真失败（exit 2，表外码）→ 仍是「失败」', async () => {
+    const started = await bashTool.run({ command: 'grep -n zzz /nonexistent-dir-xyz/f.txt', run_in_background: true })
+    const taskId = taskIdOf(String(started.kind === 'success' ? started.output : ''))
+    const text = await waitForTerminal(taskId)
+    expect(text).toContain('失败')
+  })
+})
 
 describe('bash run_in_background + task_list/task_stop（工具级）', () => {
   it('run_in_background 立即返回 taskId（不阻塞）', async () => {

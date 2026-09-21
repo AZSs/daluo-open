@@ -7,6 +7,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { unlink } from 'node:fs/promises'
 import { defaultShell } from './tools/shell.ts'
+import { interpretNonZeroExit } from './command-semantics.ts'
 
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
 export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
@@ -26,6 +27,11 @@ export interface BackgroundTask {
   output: string
   /** 自然退出时的 exit code（stop 杀掉时无）。 */
   exitCode?: number
+  /**
+   * 否定退出码的人话标签（G2-20）：`grep` 无匹配一类**不是失败**——前台/后台同一张语义表
+   * （`command-semantics.ts`）；不写进 `status`（词表只有四个态），由渲染层附在状态后面。
+   */
+  exitLabel?: string
   /** 输出超限截断过（task_list 渲染时提示）。 */
   truncated?: boolean
   startedAt: string
@@ -79,7 +85,12 @@ export class BackgroundRegistry {
     child.on('close', (code, signal) => {
       if (task.status === 'running') {
         // 自然退出（非 stop 打断）
-        task.status = code === 0 ? 'completed' : 'error'
+        // 退出码不是布尔（G2-20）：表内命令的 1 是「答案是否定」而非失败——**前台修好的语义
+        // 在后台必须同款**，否则同一个 `grep` 前台成功、后台报「失败」（同一笔里两套判据=漂移）。
+        const verdict =
+          code !== null && code !== 0 ? interpretNonZeroExit(command, code) : ({ class: 'failure' } as const)
+        task.status = code === 0 || verdict.class === 'negative' ? 'completed' : 'error'
+        if (verdict.class === 'negative') task.exitLabel = verdict.label
         task.exitCode = code ?? undefined
         if (signal) task.output += `\n[信号退出 ${signal}]`
       }

@@ -13,6 +13,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { bashTool } from '../../src/agent/tools/bash.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 
 /** 工具结果统一预算（spec/result-budget.md）：A 级单结果 + B 级每批聚合 + 落盘 stub + 内联 fallback。 */
 
@@ -292,6 +293,57 @@ describe('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）'
       const log2 = await EventLog.restore(logFile)
       const out2 = log2.snapshot().find((e) => e.type === 'tool/result')
       expect(out2 && out2.type === 'tool/result' ? out2.output : '').toBe(output)
+    }
+    await decision.fiber.dispose()
+  }, 20_000)
+
+  it('★ 退出码语义**不过结果预算**：正文被换成 stub，事件上的 exitSemantics 仍在（G2-20 自审修正）', async () => {
+    // 真洞形态：`npx jest 2>&1 | diff - tests/baseline.txt` —— 命中验证模式、末段 diff 的 1 = 有差异、
+    // 输出超 50k ⇒ 正文被预算换成 stub。若「否定退出码」只挂在正文形状上，判定器会把 stub 看成
+    // 「不是 error ⇒ 通过」→ 假通过。语义必须与 images 同样**不过预算**。
+    const dir = await tempDir()
+    const bigTool: Tool = {
+      name: 'big_negative',
+      readOnly: true,
+      description: '测试用：超长正文 + 否定退出码语义',
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({
+        kind: 'success',
+        output: 'x'.repeat(60_000),
+        exitSemantics: { code: 1, label: '有差异（diff 退出码 1）' },
+      }),
+    }
+    let i = 0
+    const responses: { toolCalls?: LlmToolCall[]; content?: string }[] = [
+      { toolCalls: [{ id: 'call_neg', type: 'function' as const, name: 'big_negative', arguments: '{}' }] },
+      { content: '收到' },
+    ]
+    const fetch = vi.fn(async () => {
+      const r = responses[Math.min(i, responses.length - 1)]!
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetch as unknown as typeof fetch)
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+
+    const runner = new AgentRunner()
+    await runner.run({
+      prompt: '跑',
+      sessionId: 's1', logFile, llm, decision,
+      tools: [bigTool],
+      toolResultsDir: join(dir, 'tool-results'),
+    })
+
+    const log = await EventLog.restore(logFile)
+    const resultEvent = log.snapshot().find((e) => e.type === 'tool/result')
+    expect(resultEvent).toBeDefined()
+    if (resultEvent && resultEvent.type === 'tool/result') {
+      expect(typeof resultEvent.output).toBe('string') // 正文确实被预算改写了（stub）
+      expect(String(resultEvent.output)).toContain('<persisted-output>')
+      expect(resultEvent.exitSemantics).toEqual({ code: 1, label: '有差异（diff 退出码 1）' }) // 语义没被改写
     }
     await decision.fiber.dispose()
   }, 20_000)

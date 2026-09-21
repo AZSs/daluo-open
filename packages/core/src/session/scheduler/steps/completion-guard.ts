@@ -28,7 +28,9 @@
  *
  * **诚实边界（v2，2026-09-21 G2-20）**：验证命令仍按**模式**识别（`DEFAULT_VERIFY_PATTERNS`，
  * 可经装配覆盖）——不解析命令语义；但结果的**通过性**已收紧：否定退出码（`grep` 无匹配一类，
- * 见 `agent/command-semantics.ts` 的语义信封）**不算验证通过**，也不被误记为验证失败。
+ * 见 `agent/command-semantics.ts`）**不算验证通过**，也不被误记为验证失败。
+ * 仍存的盲区（已知、未治）：**末段成功 ≠ 整条管道成功**——`npx vitest run | tail -5` 失败也返回 0，
+ * 会被当证据（要治得上 `set -o pipefail`，不在本版）。
  * 真·独立核验（起验证子代理）是后续强化项，不是本版假装做到了。
  * 纯文档改动（`.md/.mdx/.txt/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
  */
@@ -38,7 +40,6 @@ import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
 import { countDenials, denialLoopActive, type DenialCounts } from '../../../agent/denial.ts'
-import { isNegativeExitResult } from '../../../agent/command-semantics.ts'
 import { DECLARE_UNVERIFIABLE, VERIFY_WORK } from '../../../agent/tools/names.ts'
 
 /** 该 step 的 id（runner 装配 + request step 的文本出口都指向它）。 */
@@ -109,15 +110,21 @@ function isFailedOutput(output: unknown): boolean {
 }
 
 /**
- * 该工具结果是否**真通过**——「不是 error」不够（G2-20）。
+ * 该次 bash 结果是否**真通过**——「不是 error」不够（G2-20）。
  *
- * **为什么**：`grep` 无匹配（exit 1）是**否定答案**，bash 把它包成成功结果（带
- * `semantics:'negative'` 语义信封，见 `agent/command-semantics.ts`）。若这里只看「不是 error」，
- * 一条 `grep -c foo tests/` 没找到任何东西也会被记成**验证通过**——验证门比缺口本身更糟：
+ * **为什么**：`grep` 无匹配（exit 1）是**否定答案**，bash 把它报成成功结果 + **事件级**
+ * `exitSemantics`（见 `agent/command-semantics.ts`）。若这里只看「不是 error」，一条
+ * `grep -c foo tests/` 没找到任何东西也会被记成**验证通过**——验证门比缺口本身更糟：
  * 它把「什么都没验」当成「验过了」。故：否定退出码**既不是失败也不是通过**（两处都不计）。
+ *
+ * **为什么读事件字段而不是读 `output` 形状**（2026-09-21 自审修正）：`output` 会过 dispatch 的
+ * 结果预算（超限换 stub / 内联省略），挂在正文形状上的标记会被冲掉。可达路径不是理论：
+ * `npx jest 2>&1 | diff - tests/baseline.txt` 命中验证模式词边界、末段 `diff` 的 1 = 有差异、
+ * 输出天然可超 50k ⇒ 一条正常「拿当前输出比基线」的验证会**静默假通过**。
+ * `exitSemantics` 与 `images` 同样**不过预算**，所以它才是可信的判据来源。
  */
-function isGenuinePass(output: unknown): boolean {
-  return !isFailedOutput(output) && !isNegativeExitResult(output)
+function isGenuinePass(output: unknown, exitSemantics: unknown): boolean {
+  return !isFailedOutput(output) && exitSemantics === undefined
 }
 
 /** 取本次改动涉及的文件路径（multiedit 是 edits[].path，其余是 path）。 */
@@ -167,7 +174,7 @@ function successfulVerifications(
   for (const event of events) {
     if (event.type !== 'tool/result') continue
     const call = calls.get(event.toolCallId)
-    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output)) continue
+    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output, event.exitSemantics)) continue
     const rec = asRecord(call.input)
     const command = typeof rec?.command === 'string' ? rec.command : undefined
     if (command === undefined || rec?.run_in_background === true) continue
