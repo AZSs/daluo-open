@@ -101,7 +101,7 @@ workspace 里「能 import」不等于「装出去能 import」。
 | 打包源 | **从 `packages/core/dist` 打包**（dist 内生成一份只含入口的 `package.json`） | 不动源码树的 `exports`——开发期保住「Node 原生直跑 TS」；也避开 npm `publishConfig` 对 `exports` 的覆盖语义（版本间不一致） |
 | `.d.ts` 说明符 | 产物必须**没有残留 `./x.ts`** | TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly` 下实测**不改写**（三种 module 组合都试过）→ 构建期自己做 `.ts` → `.js` 后处理（`rewriteDeclarationSpecifiers`） |
 | 校验 | `npm run verify:sdk`（`scripts/verify-sdk.ts`） | 载荷（只有 `.js`/`.d.ts`、无 `src/`、说明符干净）→ 仓库外 consumer 真装 → **普通 node import**（照妖镜）→ consumer 侧 `tsc --noEmit` 解析公开类型 |
-| 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；CI 里串在 `check` 之后跑 |
+| 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；原 CI 里串在 `check` 之后跑（CI 已于 2026-09-21 撤，见下面「CI（工作流）」节） |
 | 未做 | 公开面的**冻结/收窄** | ✅ 已决并实现（2026-09-13，`spec/sdk-surface.md`）：策展入口 199（运行时 92）+ 内部入口。语义化版本政策留到真有外部消费者时再定 |
 
 **公开面：现状快照 + 策展待决（A3 后半，2026-09-13）**
@@ -145,6 +145,48 @@ workspace 里「能 import」不等于「装出去能 import」。
 > ——workspace 符号链接会让开发期跑通，掩盖这些问题。这就是"真装真跑"不可省的原因。
 
 **未做的**（当前无发布需求）：npm publish 流程、版本管理、CI 发布流水线。`publishConfig.access` 已就位。
+
+## CI（工作流）——2026-09-13 加，**2026-09-21 撤**
+
+**为什么加**（当时的能力差距审计 A4）：唯一的闸门是本地 `.husky/pre-commit`，而它**可以被
+`--no-verify` 绕过**；跨平台回归只能靠人肉发现——Windows 上「无沙箱回落把 shell 硬编码成
+`/bin/bash` ⇒ 每条 bash 都 ENOENT」就是这么暴露的。
+
+**当时的形态**（`已撤除`，此处留档是为了别把已经付出过的代价重新交一遍）：
+- **CI 里不引入本机没有的步骤**：跑的就是本机那一条 `npm ci` + `npm run check`
+  （typecheck + check:erasable + check:templates + check:site + 全量测试）；`verify:sdk` 串在
+  `check` 之后（ubuntu/windows 两档，它要连 registry 装 zod，故不进 `check`）。
+- 矩阵 **ubuntu / windows / macOS 三平台全部阻塞**（macOS 于 2026-09-13 由 experimental 转阻塞：
+  seatbelt 真跑在该平台绿过一次）。
+- **运行依赖显式安装**：ripgrep（grep/glob 工具的运行依赖）+ bubblewrap（Linux 沙箱后端），
+  Linux 上还要 `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`——Ubuntu 24.04 起
+  AppArmor 默认禁 unprivileged userns，不放开则 bwrap 装了也起不来（`sandbox-bwrap-real.test.ts`
+  会如实 skip 并打印区分过的原因）。
+
+**为什么撤**（2026-09-21，用户决定）：仓库是**私有**的，而 GitHub Actions 在这个账号上被计费卡死——
+每次 push 的三个 job **根本没启动**，注解原文：`The job was not started because recent account payments
+have failed or your spending limit needs to be increased`（顺手核了 09-20 那次，同一条注解）。
+可选出路本可以「转 public 换免费额度」，但转 public 会把**内部项目名**（`sirius` 82 文件 / `Tianshu` 47 /
+`hicode` 6 / `codemaker` 13 …）、**作者公司邮箱**（866 个提交）、以及对 **Claude Code 专有源码的逐章分析**
+（`.scratch/cc-chapters/`）一起公开 ⇒ 用户选择**取消 CI、保持私有**。
+（当次还按「公开前先清 key」扫过被跟踪文件 859 个 + 全部历史 4105 个 blob，结论见 `3b893c0`；
+一处引用的第三方 Datadog 客户端 token 已打码。）
+
+**缺口如实记**（撤掉之后少的是什么，别含糊）：跨平台信号只剩**本机 macOS 这一档**。
+CI 当年真抓到过的类：Windows 路径语义（`!p.includes('/test/')` 在反斜杠下恒真 ⇒ 测试目录被一并扫描）、
+Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现在只能靠人肉或换平台手跑。**
+
+**想恢复时（三条出路，都要仓库所有者动）**：① 解掉计费/额度——Free plan 的**私有仓每月也有
+2,000 分钟**免费额度，若只是欠款或消费上限，解开即可（**未必需要转 public**）；② 自托管 runner
+（私有仓免费）；③ 转 public——那就先按「公开前先清」的清单过一遍非 key 项（公司邮箱、内部项目名、
+专有源码分析），那些不是加一行 `.gitignore` 能解决的。
+
+**两条教训保留**（撤的是工作流，不是这两条）：
+1. **闸的运行环境缺依赖 = 死闸，比没有闸更糟**——CI 自建立起 12/12 次全红就是因为 runner 没装
+   ripgrep（所有 grep/glob 用例 error），而"恒红"会训练人忽略红。
+2. **声明式约束必须有能真失败的检查**（与 CLAUDE.md「规则必红过」同一条）。
+
+**本地闸不受影响**：`pre-commit` 仍跑完整 `npm run check`（这是撤 CI 之后唯一的自动闸）。
 
 ## 为什么 fork cordis 而不自研 / 不 npm 依赖
 
