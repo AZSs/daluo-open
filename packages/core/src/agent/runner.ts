@@ -167,6 +167,16 @@ export interface RunInput {
    */
   toolResultsDir?: string
   /**
+   * **请求不变式检查**（spec/llm-transport.md 演进3；对齐 dsh `agent-loop/src/invariant.ts`）：
+   * 每次请求**从会话日志独立重建**一遍再与真发出去的比对，让活跃内存态不能给自己背书。
+   *
+   * **缺省关**（宿主显式开：CLI/HTTP 走 `DALUO_INVARIANTS=1`）——一次检查 = 一次全量 JSONL IO
+   * （`EventLog.restore` 全量重放）/ 每请求，属 dev/测试用的诊断开关，不该是产品缺省。
+   * **子运行（子代理/验证者/团队成员）按同一份继承**（与 toolResultsDir 同款）：它们各自的会话日志
+   * 同样可以被独立重建，覆盖口径一致才不会「主会话查得出、子会话查不出」。
+   */
+  invariants?: boolean
+  /**
    * 工作区自带的规范文件（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`；
    * 见 `project-docs.ts` 与 spec/system-prompt.md 决策 6）。**会话级不变 ⇒ 进静态 system**；
    * 装配方（CLI / server）在会话建立时读一次传进来——core 不自己做环境 IO。
@@ -517,6 +527,7 @@ export class AgentRunner {
         ...(extraSystem !== undefined ? { extraSystem } : {}),
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
+        ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
         // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）
         ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
@@ -582,6 +593,7 @@ export class AgentRunner {
             ...(input.env ? { env: input.env } : {}),
             ...(input.signal ? { signal: input.signal } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+            ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
             // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏
             ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
@@ -665,6 +677,7 @@ export class AgentRunner {
               ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
               ...(input.compact ? { compact: input.compact } : {}),
               ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+              ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
               ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
               // 成员执行对 UI 可见（不静默）；torn tail 也告知（成员会话同样可能崩溃残行）
               ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
@@ -882,6 +895,7 @@ export class AgentRunner {
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+      ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查（缺省关，宿主 DALUO_INVARIANTS=1 开）
       ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 项目规范进 ctx（request-step 组装静态 system 用）
       ...(input.signal ? { signal: input.signal } : {}),
       // 缺省即接**持久队列**的 steering 项（宿主零接线就有 mid-turn steer）；显式传入则覆盖

@@ -59,6 +59,14 @@ export interface StepContext {
   onModelDelta?: (delta: import('../../agent/runner.ts').ModelDelta) => void
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。缺省无根 = 预算内联省略 fallback。 */
   toolResultsDir?: string
+  /**
+   * **请求不变式检查**（spec/llm-transport.md 演进3）：request step 在真发出去之前，
+   * 拿一份**全新 restore 的会话日志**独立重建这一轮消息，与真发出去的逐条比——让活跃内存态
+   * 不能给自己背书。不可重建 ⇒ **抛**（fail loud）。
+   *
+   * **缺省关，必须显式开**（宿主走 `DALUO_INVARIANTS=1`）：一次检查 = 一次全量 JSONL IO/每请求。
+   */
+  invariants?: boolean
   /** 工作区自带的规范（`AGENTS.md`/`CLAUDE.md`，见 `agent/project-docs.ts`）：进静态 system。装配方读一次传入。 */
   projectDocs?: import('../../agent/project-docs.ts').ProjectDocs
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */

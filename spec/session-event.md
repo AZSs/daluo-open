@@ -57,6 +57,7 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 | `session/created` | 事实 | session 元数据起点（后续 v1+ 可扩展 model 等） |
 | `message/user` | 事实 | 用户文本（一个 string） |
 | `context/injected` | 事实 | **动态上下文块的注入原文**（日期/工作区/技能列表/记忆/提醒…，含 `[context:<kind>]` 头）。**进日志**是 `spec/system-prompt.md` 决策 7 定的：块此前每轮临时重建、跨用户轮跳位 ⇒ 前缀缓存整段重算；落日志后位置固定、请求可逐字节重建（「模型可见 ⟺ 已持久引用」）。fold 渲染成 **user 侧消息**（带 `source: 'context'`，与真实用户消息区分）；界面**不画行**（`event-render-coverage` 门要求表态）。 |
+| `prompt/system` | 事实（审计） | **这一轮真正发出去的那份 system 提示词**（`content`）+ 可选 `tools`（真发出去的工具名清单，顺序=发送顺序）与 `toolsFingerprint`（schema 全文指纹；二者 2026-09-21 加）。来源与理由在 `spec/web-ui.md` 决策 49（页面要显示的就该是真的那一份，服务端「按同样输入再算一遍」是第二真相），工具面那半的缓存归因见 `spec/llm-transport.md` 演进3 规则 2。**只在内容或指纹变了才追加**（逐轮记会把日志灌成几 KB×N）；**不进 messages 投影**（fold 里 no-op——它不是对话内容，是「发出去的是什么」的审计留痕）。 |
 | `message/assistant` | 事实 | assistant 完整产物 = `content: ContentPart[]` |
 | `assistant/delta` | 增量 | 流式片段（文本增量 / 工具调用增量），投影忽略 |
 | `tool/result` | 事实 | 工具执行结果，按 `toolCallId` 与 assistant 的 tool-call 配对 |

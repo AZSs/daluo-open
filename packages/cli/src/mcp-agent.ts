@@ -137,6 +137,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         enableWorkflow: true,
         enableTeam: true,
         toolResultsDir: toolResultsDirOf(deps.cwd),
+        invariants: deps.env.DALUO_INVARIANTS === '1', // 请求不变式检查（缺省关）
         // 项目规范：MCP 进来的 agent 也是在这个仓里干活，规矩同一份（读一次，进静态 system）
         ...(() => {
           const docs = loadProjectDocs({ cwd: deps.cwd, env: deps.env })

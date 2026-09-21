@@ -1235,6 +1235,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             enableWorkflow: true,
             enableTeam: true,
             toolResultsDir: toolResultsDirOf(activeRoot),
+            // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**——一次检查 = 一次全量 JSONL IO/每
+            // 请求，属诊断开关不是产品缺省。页面/客户端要查「这轮请求能不能从日志重建」时，进程 env 开。
+            invariants: process.env.DALUO_INVARIANTS === '1',
             // 项目规范（AGENTS.md / CLAUDE.md / 用户级 ~/.claude/CLAUDE.md）进静态 system
             // （spec/system-prompt.md 决策 6）。**每个 run 现读一次**：文件改了下一轮就生效——
             // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤3 次文件读）。

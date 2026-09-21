@@ -58,6 +58,8 @@ export interface ChatLoopOptions {
   askQuestion?: (q: import('@daluo/core').UserQuestion) => Promise<import('@daluo/core').UserAnswer>
   /** 工具结果溢出产物根（spec/result-budget.md）：超大结果落盘目录，须在 agent 可读处（policy cwd 内）。 */
   toolResultsDir?: string
+  /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
+  invariants?: boolean
   /**
    * 工作区自带的规范（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`）：
    * 进静态 system（`spec/system-prompt.md` 决策 6）。装配方在会话建立时读一次传进来。
@@ -171,6 +173,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
             ? { stream: true, onModelDelta: (d) => { if (d.kind === 'text') (opts.writeDelta ?? ((s: string) => write(s)))(d.text) } }
             : {}),
           ...(opts.toolResultsDir ? { toolResultsDir: opts.toolResultsDir } : {}), // 结果溢出产物根
+          ...(opts.invariants ? { invariants: true } : {}), // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
           ...(opts.projectDocs ? { projectDocs: opts.projectDocs } : {}), // 项目规范（静态 system）
         })
         // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
@@ -297,6 +300,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       confirm: ask.confirm, // 权限 ask 确认通道（C1）
       askQuestion: ask.askQuestion, // LLM 主动问用户通道
       toolResultsDir: toolResultsDirOf(cwd), // 工具结果溢出产物根
+      invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
       autoRecall: { store: memory.projects, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
