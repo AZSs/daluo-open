@@ -81,6 +81,12 @@ export interface VerificationInspection {
   verifiedBy?: string
   /** 本轮是否显式声明受阻（`goal update status=blocked`）——显式承认没干完，不再要求验证。 */
   blocked: boolean
+  /**
+   * 本轮「`exit 0` 但自称零用例」的**假绿**运行条数（G5-48 / P0-04；无则 undefined）。
+   * 只用来**如实点名**（提醒文案要告诉模型「那条命令不算验证」），不参与 `verifiedBy` 判定——
+   * 后者已经由 `isGenuinePass` 拒掉。
+   */
+  falseGreenRuns?: number
 }
 
 /** 工具名注入（**由装配方传入**——session 层不反向依赖 agent 层的工具名常量）。 */
@@ -122,9 +128,14 @@ function isFailedOutput(output: unknown): boolean {
  * `npx jest 2>&1 | diff - tests/baseline.txt` 命中验证模式词边界、末段 `diff` 的 1 = 有差异、
  * 输出天然可超 50k ⇒ 一条正常「拿当前输出比基线」的验证会**静默假通过**。
  * `exitSemantics` 与 `images` 同样**不过预算**，所以它才是可信的判据来源。
+ *
+ * **假绿同理、但它是另一条轴**（2026-09-22，G5-48 / P0-04）：`exit 0` 不等于验过——
+ * `npx vitest run --passWithNoTests` 一条测试都没匹配到也退 0、输出自称「No test files found」。
+ * 证据由 bash 在**源头**算好挂事件级 `falseGreen`（同样不过预算），这里一并拒掉：
+ * 一次假绿**既不算通过也不算失败**（与否定退出码同处置），只如实计入 `falseGreenRuns`。
  */
-function isGenuinePass(output: unknown, exitSemantics: unknown): boolean {
-  return !isFailedOutput(output) && exitSemantics === undefined
+function isGenuinePass(output: unknown, exitSemantics: unknown, falseGreen: unknown): boolean {
+  return !isFailedOutput(output) && exitSemantics === undefined && falseGreen === undefined
 }
 
 /** 取本次改动涉及的文件路径（multiedit 是 edits[].path，其余是 path）。 */
@@ -174,13 +185,39 @@ function successfulVerifications(
   for (const event of events) {
     if (event.type !== 'tool/result') continue
     const call = calls.get(event.toolCallId)
-    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output, event.exitSemantics)) continue
+    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output, event.exitSemantics, event.falseGreen)) continue
     const rec = asRecord(call.input)
     const command = typeof rec?.command === 'string' ? rec.command : undefined
     if (command === undefined || rec?.run_in_background === true) continue
     if (isVerificationCommand(command, patterns)) runs.push({ seq: event.seq, command })
   }
   return runs
+}
+
+/**
+ * 假绿运行（`exit 0` 但自称零用例；G5-48 / P0-04）的 seq 清单。
+ *
+ * **为什么它不算通过**：`npx vitest run --passWithNoTests` 一条测试都没匹配到也退 0——
+ * 若只看「不是 error + 没有否定退出码」，完成门会把「什么都没验」记成「验过了」。
+ * **也不算失败**（同否定退出码的处置）：这条命令行为正常，只是没验到东西。
+ */
+function falseGreenVerificationRuns(
+  events: readonly SessionEvent[],
+  calls: Map<string, { toolName: string; input: unknown }>,
+  tools: VerificationTools,
+): number[] {
+  const patterns = tools.patterns ?? DEFAULT_VERIFY_PATTERNS
+  const seqs: number[] = []
+  for (const event of events) {
+    if (event.type !== 'tool/result' || event.falseGreen === undefined) continue
+    const call = calls.get(event.toolCallId)
+    if (!call || call.toolName !== tools.bashTool) continue
+    const rec = asRecord(call.input)
+    const command = typeof rec?.command === 'string' ? rec.command : undefined
+    if (command === undefined || rec?.run_in_background === true) continue
+    if (isVerificationCommand(command, patterns)) seqs.push(event.seq)
+  }
+  return seqs
 }
 
 /**
@@ -193,6 +230,7 @@ export function inspectVerification(
 ): VerificationInspection {
   const calls = collectCalls(events)
   const runs = successfulVerifications(events, calls, tools)
+  const 假绿 = falseGreenVerificationRuns(events, calls, tools)
   let lastMutationSeq = -1
   let mutated = false
   let blocked = false
@@ -210,7 +248,13 @@ export function inspectVerification(
   }
   const after = runs.filter((r) => r.seq > lastMutationSeq)
   const verifiedBy = mutated && after.length > 0 ? after[after.length - 1]!.command : undefined
-  return { mutated, blocked, ...(verifiedBy ? { verifiedBy } : {}) }
+  const 假绿条数 = 假绿.filter((seq) => seq > lastMutationSeq).length
+  return {
+    mutated,
+    blocked,
+    ...(verifiedBy ? { verifiedBy } : {}),
+    ...(假绿条数 > 0 ? { falseGreenRuns: 假绿条数 } : {}),
+  }
 }
 
 /**
@@ -347,6 +391,11 @@ export interface CompletionConditions {
   /** 改过非文档文件，但之后没有成功通过的验证命令。 */
   verificationMissing: boolean
   /**
+   * 本轮「`exit 0` 但自称零用例」的假绿运行条数（G5-48 / P0-04；0 = 没有）。
+   * **提醒文案要点名它**——否则模型只会把同一条命令再跑一遍（它自己以为「跑过了」）。
+   */
+  falseGreenVerification: number
+  /**
    * 交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑**（且有实际动作）。
    * 「我承认没验证」不再算免责——要么去跑一次，要么写明不可验证的原因（A2b-4）。
    */
@@ -399,10 +448,12 @@ export function inspectCompletion(input: {
   const goalActive = input.goalMode === true && goalUnconfirmed(input.goal, input.planMode)
   let verificationMissing = false
   let unverifiedClaimed = false
+  let falseGreenVerification = 0
   if (input.verification !== undefined) {
     const v = inspectVerification(input.events, input.verification)
     // blocked = 显式承认没干完 → 没有「完成」被声称，不要求验证（但 blocked 必须在**本轮**表态）
     verificationMissing = v.mutated && v.verifiedBy === undefined && !v.blocked
+    falseGreenVerification = v.falseGreenRuns ?? 0
     // A2b-4：交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑** → 免责变待办
     const claimed = claimsUnverified(lastAssistantTextOf(input.events), input.claimPatterns)
     // 结构化豁免：本轮登记过**有效**的「不可验证」声明 → 自述不再算未确认（且声明已入日志可审计）
@@ -425,6 +476,7 @@ export function inspectCompletion(input: {
     denial,
     goalActive,
     verificationMissing,
+    falseGreenVerification,
     unverifiedClaimed,
     independentMissing,
   }
@@ -441,6 +493,12 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
   }
   if (conditions.independentMissing) {
     parts.push(`改过文件但没有**独立验证**（${VERIFY_WORK} 的 verified 结论）——自验证只到命令模式匹配层面（请用 ${VERIFY_WORK} 起独立验证者对关键主张复检）`)
+  }
+  if (conditions.falseGreenVerification > 0) {
+    parts.push(
+      `本轮有 ${conditions.falseGreenVerification} 条命令 exit 0 但**自称零用例**（假绿）——那不算验证通过`
+      + '（例如 `npx vitest run --passWithNoTests` 一条测试都没匹配到也退 0）：请跑一条**真的跑到了测试**的验证，别把同一条命令再跑一遍',
+    )
   }
   if (conditions.denialLoop) {
     parts.push(`本轮被拒绝 ${conditions.denial.total} 次（尾部连续 ${conditions.denial.consecutive} 次）→ 判定为**拒绝回环**而停止；最近一次拒绝：${conditions.denial.lastReason ?? '未记录'}`)

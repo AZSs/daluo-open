@@ -4,6 +4,7 @@
  */
 import type { ToolResultImage } from '../session/event/schema.ts'
 import type { ExitSemantics } from './command-semantics.ts'
+import type { FalseGreenEvidence } from './false-green.ts'
 
 export interface Tool {
   name: string
@@ -113,5 +114,17 @@ export type ToolOutcome =
    * 与 `output` 分开的理由见 `session/event/schema.ts` 的 `tool/result.exitSemantics`：
    * output 会过结果预算，判定事实不能挂在会被改写的东西上。存在即「跑完了、答案是否定」。
    */
-  | { kind: 'success'; output: unknown; images?: readonly ToolResultImage[]; exitSemantics?: ExitSemantics }
+  | {
+      kind: 'success'
+      output: unknown
+      images?: readonly ToolResultImage[]
+      exitSemantics?: ExitSemantics
+      /**
+       * `falseGreen`：**自称跑了测试但其实零用例**的证据（命令类工具，现在只有 bash；G5-48 / P0-04）。
+       * 与 `exitSemantics` 同款理由（不过结果预算）：`output` 会被预算换成 stub，挂在正文形状上的
+       * 「No test files found」会被冲掉，完成门于是把「什么都没验」重新看成「验过了」。
+       * 存在即「这条命令**没验到东西**」——既不算通过也不算失败（同否定退出码的处置）。
+       */
+      falseGreen?: FalseGreenEvidence
+    }
   | { kind: 'error'; message: string }

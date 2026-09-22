@@ -389,6 +389,104 @@ describe('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）'
     }
     await decision.fiber.dispose()
   }, 20_000)
+
+  it('★ 假绿证据**不过结果预算**：正文被换成 stub，事件上的 falseGreen 仍在（G5-48 / P0-04）', async () => {
+    // 真洞形态：`npx vitest run --passWithNoTests | tail -5` —— 一条测试都没匹配到也退 0，
+    // 输出自称「No test files found」。若「零用例」只挂在正文形状上，超 50k 的正文会被预算换成
+    // stub ⇒ 完成门把「什么都没验」重新看成「验过了」。证据必须与 images/exitSemantics 同样不过预算。
+    const dir = await tempDir()
+    const bigFalseGreenTool: Tool = {
+      name: 'big_false_green',
+      readOnly: true,
+      description: '测试用：超长正文 + 假绿证据',
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({
+        kind: 'success',
+        output: `${'x'.repeat(60_000)}\nNo test files found, exiting with code 0`,
+        falseGreen: { declaration: 'vitest-no-test-files', sample: 'No test files found, exiting with code 0' },
+      }),
+    }
+    let i = 0
+    const responses: { toolCalls?: LlmToolCall[]; content?: string }[] = [
+      { toolCalls: [{ id: 'call_fg', type: 'function' as const, name: 'big_false_green', arguments: '{}' }] },
+      { content: '收到' },
+    ]
+    const fetch = vi.fn(async () => {
+      const r = responses[Math.min(i, responses.length - 1)]!
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetch as unknown as typeof fetch)
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+
+    const runner = new AgentRunner()
+    await runner.run({
+      prompt: '跑',
+      sessionId: 's1', logFile, llm, decision,
+      tools: [bigFalseGreenTool],
+      toolResultsDir: join(dir, 'tool-results'),
+    })
+
+    const log = await EventLog.restore(logFile)
+    const resultEvent = log.snapshot().find((e) => e.type === 'tool/result')
+    expect(resultEvent).toBeDefined()
+    if (resultEvent && resultEvent.type === 'tool/result') {
+      expect(String(resultEvent.output), '正文确实被预算改写（stub）').toContain('<persisted-output>')
+      expect(resultEvent.falseGreen, '证据没被预算改写').toEqual({
+        declaration: 'vitest-no-test-files',
+        sample: 'No test files found, exiting with code 0',
+      })
+    }
+    await decision.fiber.dispose()
+  }, 20_000)
+
+  it('★ 后置钩子把结果拦成 error 时，falseGreen 一并丢掉（不许 {error}+假绿 的自相矛盾组合）', async () => {
+    const dir = await tempDir()
+    const falseGreenTool: Tool = {
+      name: 'fg_blocked',
+      readOnly: true,
+      description: '测试用：返回假绿证据，但会被后置钩子拦下',
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({
+        kind: 'success',
+        output: 'No test files found, exiting with code 0',
+        falseGreen: { declaration: 'vitest-no-test-files', sample: 'No test files found, exiting with code 0' },
+      }),
+    }
+    let i = 0
+    const responses: { toolCalls?: LlmToolCall[]; content?: string }[] = [
+      { toolCalls: [{ id: 'call_fgb', type: 'function' as const, name: 'fg_blocked', arguments: '{}' }] },
+      { content: '收到' },
+    ]
+    const fetch = vi.fn(async () => {
+      const r = responses[Math.min(i, responses.length - 1)]!
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetch as unknown as typeof fetch)
+    const decision = new Context()
+    decision.on('tools/post-execute', async (_result, next) => {
+      await next()
+      return { kind: 'block' as const, feedback: '后置诊断拦下' }
+    })
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+    await runner.run({ prompt: '跑', sessionId: 's1', logFile, llm, decision, tools: [falseGreenTool] })
+
+    const log = await EventLog.restore(logFile)
+    const ev = log.snapshot().find((e) => e.type === 'tool/result')
+    expect(ev, '要有 tool/result').toBeDefined()
+    if (ev && ev.type === 'tool/result') {
+      expect(JSON.stringify(ev.output)).toContain('后置诊断拦下')
+      expect(ev.falseGreen, '拦成 error 就不是「零用例声明」了').toBeUndefined()
+    }
+    await decision.fiber.dispose()
+  }, 20_000)
 })
 
 // ---------------------------------------------------------------------------

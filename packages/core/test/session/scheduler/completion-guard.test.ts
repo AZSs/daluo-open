@@ -208,7 +208,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
   })
 })
 
@@ -217,7 +217,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
   })
 
   it('两条都不满足 → 同时报（改过文件 + 目标活跃）——**目标模式开着**才有 goalActive', async () => {
@@ -225,7 +225,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, goalMode: true, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
     // **对照**：不传 goalMode（缺省关）⇒ 同一份日志里 goalActive 为 false（关掉就是不催表态）
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }).goalActive).toBe(false)
   })
@@ -429,14 +429,14 @@ describe('目标模式（**用户显式开启**，缺省关）：只在有活跃
 describe('describeUnconfirmed（写进返回文本的说明）', () => {
   it('完成未被确认时点名原因与补救动作', () => {
     const goal: Goal = { goalId: 'g1', objective: '实现 divide', status: 'active' }
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, unverifiedClaimed: false, independentMissing: false }, goal)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false }, goal)
     expect(text).toContain('实现 divide')
     expect(text).toContain('status=completed')
     expect(text).toContain('完成未被确认')
   })
 
   it('只有验证缺失时也如实说明', () => {
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, unverifiedClaimed: false, independentMissing: false }, undefined)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('未检测到')
     expect(text).toContain('验证')
   })
@@ -512,7 +512,7 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(true)
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, unverifiedClaimed: true, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: true, independentMissing: false })
   })
 
   it('文本自述未验证但**已跑过**成功验证 → 不触发（自述被证据覆盖）', async () => {

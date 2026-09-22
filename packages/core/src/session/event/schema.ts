@@ -188,6 +188,16 @@ export const ToolResultSchema = BaseEventSchema.extend({
    * 可选 ⇒ 既有事件零迁移；不喂 LLM（模型读的是 output 正文里的人话）。
    */
   exitSemantics: z.object({ code: z.number().int(), label: z.string() }).optional(),
+  /**
+   * **假绿证据**（演进 2026-09-22，spec/a2-plan-goal.md A2b-7 / G5-48，bash 产出）。
+   *
+   * `exit 0` 不等于验过：`npx vitest run --passWithNoTests` 一条测试都没匹配到也退 0，
+   * 输出明说「No test files found, exiting with code 0」；完成门此前把它记成「验证通过」。
+   * 与 `exitSemantics` / `images` 同款分工：`output` 会过结果预算（超限换 stub），
+   * 而「这条命令自称零用例」是**判定事实**，挂在正文形状上会被冲掉。**存在即「没验到东西」**。
+   * 可选 ⇒ 既有事件零迁移；不喂 LLM。
+   */
+  falseGreen: z.object({ declaration: z.string(), sample: z.string() }).optional(),
 })
 
 /** compaction/summary（演进加入，spec/session-event.md 演进节 + compaction.md）：折叠旧历史。 */

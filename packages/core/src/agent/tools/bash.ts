@@ -10,6 +10,7 @@ import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
 import { interpretNonZeroExit } from '../command-semantics.ts'
 import { scrubbedParentEnv } from '../env-scrub.ts'
+import { detectFalseGreen } from '../false-green.ts'
 import { BASH, TASK_LIST, TASK_STOP } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -104,7 +105,16 @@ export const bashTool: Tool = {
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
       })
-      return { kind: 'success', output: (renderOutput(stdout, stderr) || '(无输出)') + sandboxNotes() }
+      // **假绿检测**（G5-48 / P0-04）：退出码 0 不等于验过——`npx vitest run --passWithNoTests` 一条
+      // 测试都没匹配到也退 0。证据要**在源头**取（此刻全文还在手上），另走 event 级 `falseGreen`，
+      // 因为正文随后会过 dispatch 的结果预算（超限换 stub 会把「No test files found」冲掉）。
+      const 正文 = renderOutput(stdout, stderr) || '(无输出)'
+      const 假绿 = detectFalseGreen(正文)
+      return {
+        kind: 'success',
+        output: 正文 + sandboxNotes(),
+        ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
+      }
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean }
       // 退出码不是布尔（spec/tools.md 演进「退出码不是布尔」，G2-20）：grep/rg/diff/test/[ 的 1
@@ -114,14 +124,15 @@ export const bashTool: Tool = {
       if (e.killed !== true && typeof e.code === 'number' && typeof command === 'string') {
         const verdict = interpretNonZeroExit(command, e.code)
         if (verdict.class === 'negative') {
+          const 正文 = renderOutput(e.stdout ?? '', e.stderr ?? '') || '(无输出)'
+          const 假绿 = detectFalseGreen(正文)
           return {
             kind: 'success',
             // 正文保持「人话文本」形态（模型直接读得到），语义另走 event 级 `exitSemantics`——
             // 那份**不过结果预算**，超限换成 stub 也不丢（spec/session-event.md）。
-            output:
-              `${renderOutput(e.stdout ?? '', e.stderr ?? '') || '(无输出)'}\n[exit ${e.code}：${verdict.label}]` +
-              sandboxNotes(),
+            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(),
             exitSemantics: { code: e.code, label: verdict.label },
+            ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
           }
         }
       }

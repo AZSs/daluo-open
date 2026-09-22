@@ -489,6 +489,31 @@ exitSemantics?: { code: number; label: string }   // 「否定退出码」：跑
 - 判据：schema 收可选字段且旧事件零迁移；dispatch 真把它落进事件；**超限被换成 stub 时字段仍在**
   （预算不改写判定事实）；完成门据此不算通过（`tool-result-budget.test.ts` + `completion-guard.test.ts`）。
 
+## 演进：`tool/result` 新增可选 `falseGreen`（2026-09-22，G5-48 / P0-04）
+
+```ts
+falseGreen?: { declaration: string; sample: string }   // 「exit 0 但自称零用例」：没验到东西，不是通过
+```
+
+- **为什么要**：**退出码 0 不等于验过**。`npx vitest run --passWithNoTests` 在**一条测试都没匹配到**时
+  照样退 0，输出明说「No test files found, exiting with code 0」；`pytest` 收集到 0 个用例时原本退 5，
+  一旦被 `|| true` / 管道末段掩盖也变成 0。完成门此前把这些一律记成「验证通过」⇒
+  **「什么都没验」= 「验过了」**，闸比缺口本身更糟（与 `exitSemantics` 同族的问题，但另一条轴）。
+- **为什么与 `output` 分开**：同 `exitSemantics` ——`output` 会过 dispatch 的**结果预算**
+  （超限换 stub / 内联省略），挂在正文形状上的「No test files found」会被**冲掉**，
+  判定器于是又把「没验到东西」看成「不是 error ⇒ 通过」。判定事实必须不过预算。
+- **谁来填**：命令类工具（现在只有 bash）在**源头**算（此刻全文还在手上），
+  表与判定在 `agent/false-green.ts`（**每条模式都有真跑取到的原文样本**，出处分
+  `verified-local` / `upstream` 两档——「断言先取源」，不许凭印象写模式）。
+  **后置钩子把结果拦成 `block`（变 error）时，本字段一并丢掉**（同「不许出现自相矛盾组合」的纪律）。
+- **不喂 LLM**：模型读 `output` 正文；本字段不进请求投影。
+- **两条都是「不算通过也不算失败」**：`exitSemantics`（否定退出码）与 `falseGreen`（零用例声明），
+  真故障一律走 `{ error }`。完成门只如实**记数点名**（`inspectVerification().falseGreenRuns`，
+  提醒文案要告诉模型「那条命令不算验证」，否则它只会把同一条命令再跑一遍）。
+- 判据：schema 收可选字段且旧事件零迁移、脏形状拒；dispatch 真把它落进事件；
+  **超限被换成 stub 时字段仍在**；拦成 error 时一并丢掉；完成门据此不算通过
+  （`tool-result-budget.test.ts` + `completion-guard.test.ts` + `false-green.test.ts`）。
+
 ## 演进：新增 `prompt/cache-break`（2026-09-21，G1-04）
 
 ```ts

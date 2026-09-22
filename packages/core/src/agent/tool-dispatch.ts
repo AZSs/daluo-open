@@ -20,6 +20,7 @@ import { ToolRegistry } from './tool-registry.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
 import type { ToolResultImage } from '../session/event/schema.ts'
 import type { ExitSemantics } from './command-semantics.ts'
+import type { FalseGreenEvidence } from './false-green.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
@@ -201,6 +202,7 @@ export async function executeCall(
     output: unknown,
     images?: readonly ToolResultImage[],
     exitSemantics?: ExitSemantics,
+    falseGreen?: FalseGreenEvidence,
   ): ToolCallResult => {
     const ok = !(output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>))
     progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary })
@@ -212,6 +214,8 @@ export async function executeCall(
       // 退出码语义**不过结果预算**（spec/session-event.md 的 tool/result.exitSemantics）：与 images 同理，
       // 它是判定事实、不是模型正文——预算换 stub 时它必须原样留在事件上。
       ...(exitSemantics === undefined ? {} : { exitSemantics }),
+      // 假绿证据同款（G5-48）：正文会被预算换成 stub，而「这条命令自称零用例」不能被冲掉。
+      ...(falseGreen === undefined ? {} : { falseGreen }),
     }
   }
 
@@ -302,6 +306,8 @@ export async function executeCall(
     // 后置钩子**拦成 error** 时语义一并丢掉（spec/session-event.md 的「存在即否定」）：
     // `{error}` + exitSemantics 是自相矛盾的组合，会让判定器要读两份互相打架的事实。
     outcome.kind === 'success' && post.kind !== 'block' ? outcome.exitSemantics : undefined,
+    // 假绿证据同款：拦成 error 就不该再留「零用例」这条判定事实（同自相矛盾组合）。
+    outcome.kind === 'success' && post.kind !== 'block' ? outcome.falseGreen : undefined,
   )
 }
 
@@ -318,6 +324,8 @@ interface ToolCallResult {
   images?: readonly ToolResultImage[]
   /** 否定退出码语义（命令类工具；见 `ToolOutcome`）。不过结果预算。 */
   exitSemantics?: ExitSemantics
+  /** 假绿证据（命令类工具；见 `ToolOutcome`）。不过结果预算。 */
+  falseGreen?: FalseGreenEvidence
 }
 
 export function createToolDispatchStep(config: { next?: string; maxConcurrency?: number } = {}): Step {
@@ -398,6 +406,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         const { toolCallId } = executions[i]!
         const 图像 = executions[i]?.images
         const 语义 = executions[i]?.exitSemantics
+        const 假绿 = executions[i]?.falseGreen
         const 工具 = tools.get(calls[i]!.toolName)
         const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
         await log.append({
@@ -410,6 +419,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           ...(呈现 === undefined ? {} : { present: 呈现 }), // 工具自带的人话标题（呈现层优先用它）
           ...(图像 === undefined || 图像.length === 0 ? {} : { images: [...图像] }), // 图像引用**不过结果预算**（见 ToolCallResult 注释）
           ...(语义 === undefined ? {} : { exitSemantics: 语义 }), // 同上：退出码语义不过预算
+          ...(假绿 === undefined ? {} : { falseGreen: 假绿 }), // 同上：假绿证据不过预算
         })
         seq += 1
       }
