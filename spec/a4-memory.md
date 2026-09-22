@@ -337,3 +337,30 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
   出处的进程级单例（并发会话会串号）；`origin.seq` 不是当前 tool-call 那条；MCP 无会话入口记「用户当面要求」
   不可区分；撤销后**设置读失败 ⇒ 全放行**（fail-open）；essence gate 的 `rejected.reason` 在生产路径被丢弃；
   被 invalidate 的条目会被一次普通写入静默复活。
+
+### 写入方与 fail-closed（2026-09-22，自审后的两处补口）
+
+**①`daluo memory`（授权的唯一写入口）**：此前守卫侧写好了（撤销 ⇒ 三个工具 + 自动提取一律拒），
+但**没人能写下这个撤销**——用户只能手改 `~/.config/daluo/settings.json`，等于这条轴在产物里是装饰。
+现在：
+
+```
+daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什么>]
+```
+
+- 缺省作用于**当前目录这个项目**；`--global` 切全局；`ls` 列出每个对象的状态（含撤销时刻与原因）。
+- 落进**用户级设置**（`settings.json` 的 `memoryGrants`），**幂等**（同状态重复写会明说「未重复记账」），
+  且**下一次运行生效**（写入后的输出里写明这一点）。
+- 退出码：0 成功 / 2 用法错误（与 `daluo workspace`/`queue` 同款）；**不需要 LLM 凭证**（与 `ls`/`usage` 同组放在凭据引导之前）。
+
+**②设置文件损坏 ⇒ fail-closed**：`readMemoryGrantsFile` 把「读授权账本」做成**三态**——
+`missing`（文件不存在＝没设过＝缺省授权）/ `ok` / `unreadable`（**存在但读不出来 ⇒ 拒**）。
+为什么不能复用 `loadSettingsSync`：它把坏 JSON 吞成空设置（对 UI 设置是对的——坏一份配置不该让 CLI 不可用），
+但对**授权**是错的：「读不到」与「没设过」必须分开，否则一次配置损坏就是**一次静默放行**
+（而这种事当天刚真实发生过一次：`settings.json` 被写坏 ⇒ 已撤销的项目会悄悄放回来）。
+
+**判据**：`packages/cli/test/memory-grants.test.ts` 8 条（缺省 ls 列出两对象且「没设过=已授权」 /
+★revoke 落盘可审计（时刻+原因）/ ★revoke→grant 可恢复 + 同状态不重复记账 / 用法错误 ⇒ 2 /
+★撤销后 remember 真被拒（写入方与守卫同一份账本）/ ★设置损坏 ⇒ fail-closed 含「fail-closed」字样 /
+缺失 vs 完好三态 / render 纯函数）+ `authorization.test.ts` 的账本判据不变。
+**变异（退出码均 1）**：**M-BB** fail-closed 退回放行 ⇒ 1 红；**M-BC** 幂等写成重复记账 ⇒ 1 红。
