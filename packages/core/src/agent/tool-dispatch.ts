@@ -183,6 +183,8 @@ export async function executeCall(
   signal?: AbortSignal,
   /** 会话归属（本会话写过的文件）：只对声明了 `ownershipScoped` 的工具注入，见 Tool.ownershipScoped。 */
   sessionWrittenPaths?: readonly string[],
+  /** 本次调用的**会话出处**（`{sessionId, seq}`，seq = 该 tool-call 所在事件）：只对 `provenanceScoped` 注入。 */
+  provenance?: { sessionId: string; seq: number },
   progress?: {
     onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
     onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
@@ -216,9 +218,12 @@ export async function executeCall(
   // 段1：pre-execute waterfall（policy 挂这，返回 allow/deny/ask/complete）
   // **归属注入**（spec/web-git.md 演进节）：声明了 ownershipScoped 的工具拿到「本会话写过的文件」清单——
   // 它是从事件日志推导的（不是新状态），权限判定与执行都看这一份。
-  const callInput = registered?.ownershipScoped === true
+  const 带归属 = registered?.ownershipScoped === true
     ? { ...(call.input as Record<string, unknown>), sessionWrittenPaths: [...(sessionWrittenPaths ?? [])] }
-    : call.input
+    : (call.input as Record<string, unknown>)
+  const callInput = registered?.provenanceScoped === true && provenance !== undefined
+    ? { ...带归属, provenance }
+    : 带归属
   const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: callInput, meta, mode: planMode ? 'plan' : 'normal' }
   const pre = dispatchPreExecute(decision, preExec)
   let input: unknown = callInput
@@ -363,8 +368,17 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         env: process.env,
         pending: calls.map((c) => ({ toolName: c.toolName, input: c.input })),
       })
+      // **每次调用的出处**（G4-19；自审修正）：seq = 承载这条 tool-call 的 `message/assistant` 事件的 seq。
+      // 从日志直接查（不缓存、不引第二份状态）——与 `ownedPaths` 同款：dispatch 同时握着 log 与 call。
+      const 出处 = new Map<string, { sessionId: string; seq: number }>()
+      for (const event of log.state.messages.length > 0 ? log.snapshot() : []) {
+        if (event.type !== 'message/assistant') continue
+        for (const part of event.content) {
+          if (part.type === 'tool-call') 出处.set(part.toolCallId, { sessionId: event.sessionId, seq: event.seq })
+        }
+      }
       const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
-        executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, {
+        executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
         }),

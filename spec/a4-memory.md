@@ -364,3 +364,23 @@ daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什�
 ★撤销后 remember 真被拒（写入方与守卫同一份账本）/ ★设置损坏 ⇒ fail-closed 含「fail-closed」字样 /
 缺失 vs 完好三态 / render 纯函数）+ `authorization.test.ts` 的账本判据不变。
 **变异（退出码均 1）**：**M-BB** fail-closed 退回放行 ⇒ 1 红；**M-BC** 幂等写成重复记账 ⇒ 1 红。
+
+### 出处改为**随调用注入**（2026-09-22，自审中项的两条一起修）
+
+**原实现的两个缺陷**：①出处在 `tools/memory.ts` 里是个**模块级 `let`**，由 runner 每 run 设一次、
+`finally` 清一次 ⇒ 并发两个会话**互相改写**，一个 run 的 `finally` 会把另一个 run 的出处清成
+`{kind:'user'}`——正好写出闸要拦的**假溯源**，且永久落进记忆日志；②`origin.seq` 取的是「run 开头算一次」
+的值（新会话恒为 1＝`session/created`，续跑是上一轮末条事件），**不是这次调用**。
+
+**修法**（与 `ownershipScoped` 同款：dispatch 那一步同时握着 log 与 call）：
+`Tool` 增 `provenanceScoped?: true`；`tool-dispatch` 从日志里查出**承载这条 tool-call 的
+`message/assistant` 事件的 seq**，注入 `input.provenance = {sessionId, seq}`；记忆工具读它构造
+`{kind:'session', …}`——**没有进程级状态可言**，也不可能串号。无注入（MCP 等无会话入口）⇒ 仍记
+`{kind:'user'}`。自动提取那条路改为取**提取那一刻的最后一条事件**的 seq（不再用 run 开头的数）。
+
+**判据**：`memory-tools.test.ts` 19 条（新增 3：★注入 ⇒ 会话+该次 seq、无注入 ⇒ 用户来源 /
+★并发两次调用出处互不串号 / ★端到端：模型调 `remember` ⇒ 落盘 `origin.seq` **== 承载该 tool-call 的事件 seq**）。
+**变异**：**M-BD** 关掉注入 ⇒ 端到端那条 **1 红**（退出码 1）——第一次跑时它 0 红（当时只有工具级的
+「读注入」判据、没有「dispatch 真写注入」的判据），补了这条端到端判据后才红。
+
+**仍未修（记在 `TODO.md`）**：MCP 无会话入口的来源名与「用户当面要求」不可区分。

@@ -39,6 +39,17 @@ export interface Tool {
    */
   ownershipScoped?: true
   /**
+   * **每次调用都要一份「会话出处」**（G4-19；2026-09-22 自审修正）：dispatch 会注入
+   * `input.provenance = { sessionId, seq }`——**seq 是该次 tool-call 所在事件**的那一条。
+   *
+   * 为什么走注入而不是进程内单例（原实现的问题）：①并发两个会话会**互相改写**，一个 run 的 `finally`
+   * 会把另一个 run 的出处清成 `{kind:'user'}` ⇒ 写出**假溯源**并永久落进记忆日志；
+   * ②`origin.seq` 取的是「run 开头算一次」的值（新会话恒为 1、续跑是上一轮末条），不是这次调用。
+   * 与 `ownershipScoped` 同款做法：dispatch 那一步**同时握着 log 与 call**，是唯一不需要新状态的地方。
+   * 消费：记忆工具（remember）据此记 `{kind:'session', sessionId, seq}`。
+   */
+  provenanceScoped?: true
+  /**
    * **交互式 shell 会话工具**（终端：open/send/read/signal/close，spec/policy.md 演进节）。
    *
    * 与 `shell` 的区别是**没有 `command` 字符串可判**（会话是长事务、输入是流）：所以它的门只看
@@ -89,7 +100,7 @@ export interface ToolFileAccess {
 }
 
 /** 工具执行元数据（喂 LLM 之外的执行期字段；dispatch 提取后随 PendingToolCall 传给 policy/file-gate）。 */
-export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'interactiveShell' | 'ownershipScoped' | 'capability' | 'external' | 'maxResultSizeChars'>
+export type ToolMetadata = Pick<Tool, 'readOnly' | 'pathScoped' | 'fileAccess' | 'shell' | 'interactiveShell' | 'ownershipScoped' | 'provenanceScoped' | 'capability' | 'external' | 'maxResultSizeChars'>
 
 /** 工具执行结果（区别于 schema.ts 的 ToolResult——那是 tool/result 事件类型）。 */
 export type ToolOutcome =

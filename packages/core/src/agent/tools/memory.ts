@@ -7,36 +7,24 @@ import type { MemoryInvalidationReason, MemoryLog, MemoryType } from '../../memo
 import { isCurrentFact, MEMORY_TYPES, USER_ORIGIN, type MemoryOrigin } from '../../memory/memory.ts'
 import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
 
-/** 会话出处（G4-19）：`remember` 要记清「这条记忆是从哪条会话事件的哪一步得出的」。 */
+/** 注入的**会话出处**（G4-19；dispatch 按 `Tool.provenanceScoped` 注入，见 `tool.ts`）。 */
 export interface MemoryProvenance {
   sessionId: string
   seq: number
 }
 
 /**
- * 当前会话的出处（**进程内运行态**，原则①豁免：进程死即灭、不参与 fold）——由 runner 每 run 设一次。
+ * 本次调用的出处 → 记忆来源：有注入 ⇒ `{kind:'session', …}`；没有（MCP 等无会话入口）⇒ 用户当面要求。
  *
- * 为什么用模块级持有而不是构造参数：`assembleTools` 装配工具时**会话还不存在**（CLI/HTTP 都是先按 cwd
- * 装配、再建会话），而「来源」只有跑起来才知道。与 `backgroundRegistry`/sandbox 的模块级单例同款做法
- * （带 `reset` 供测试隔离）。
- *
- * **没有会话时**（如 MCP 入口：外部客户端直接调工具）按 `{kind:'user'}` 记——那确实是**人**要求的写入，
- * 不是误标（见 `rememberTool` 与 spec/a4-memory.md 演进节）。
+ * **为什么不再用模块级单例**（2026-09-22 自审修正）：并发两个会话会互相改写，一个 run 的 `finally`
+ * 会把另一个 run 的出处清成 `{kind:'user'}` —— 正好写出闸要拦的**假溯源**，且永久落进记忆日志；
+ * 且 `origin.seq` 取的是「run 开头算一次」的值（新会话恒为 1），不是**这次调用**。
+ * 现在出处随调用注入（seq = 承载这条 tool-call 的事件），没有跨 run 状态可言。
  */
-let 当前出处: MemoryProvenance | undefined
-
-export function setMemoryProvenance(p: MemoryProvenance | undefined): void {
-  当前出处 = p
-}
-
-/** 测试隔离（模块级单例，同 background/sandbox 的既有做法）。 */
-export function resetMemoryProvenance(): void {
-  当前出处 = undefined
-}
-
-/** 当前出处 → 记忆来源（无会话 ⇒ 用户当面要求）。 */
-export function currentMemoryOrigin(): MemoryOrigin {
-  return 当前出处 === undefined ? USER_ORIGIN : { kind: 'session', sessionId: 当前出处.sessionId, seq: 当前出处.seq }
+export function originFromInput(input: Record<string, unknown>): MemoryOrigin {
+  const p = input.provenance as MemoryProvenance | undefined
+  if (p === undefined || typeof p.sessionId !== 'string' || typeof p.seq !== 'number') return USER_ORIGIN
+  return { kind: 'session', sessionId: p.sessionId, seq: p.seq }
 }
 
 /** 记忆作用域（对齐 sirius scope 三级；sessions 由 session_search 工具承担，此处只 projects/global）。 */
@@ -97,6 +85,8 @@ export function rememberTool(stores: MemoryStores): Tool {
     name: REMEMBER,
     readOnly: false,
     capability: 'memory',
+    provenanceScoped: true, // 每次调用注入会话出处（G4-19）——见 Tool.provenanceScoped
+
     description:
       `把一条稳定的知识写入记忆（跨会话持久）。获知项目的测试命令、目录结构、代码惯例等稳定信息后调用，供未来会话复用。key 用语义键（如 test-cmd），同 key 再次 ${REMEMBER} 覆盖更新。`,
     parameters: {
@@ -127,7 +117,7 @@ export function rememberTool(stores: MemoryStores): Tool {
           content,
           // **不写 source**：默认 `manual`（模型在会话里替用户记）——这是本工具一直以来的语义，
           // 而 `auto` 是**自动提取**那条路（`runner.ts` 的 autoExtract），那条路必须有会话来源。
-          origin: currentMemoryOrigin(),
+          origin: originFromInput(input as Record<string, unknown>),
           ...(memoryType ? { memoryType } : {}),
           ...(confidence !== undefined ? { confidence } : {}),
         })

@@ -292,3 +292,62 @@ describe('forget 工具 + recall includeHistory', () => {
     expect(text).toContain('被 test-cmd-2 取代')
   })
 })
+
+describe('出处随调用注入（G4-19 自审修正：不再是进程级单例）', () => {
+  it('★ 注入 provenance ⇒ origin = 会话 + **该次调用所在事件的 seq**；没有注入 ⇒ 用户当面要求', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-prov-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'm.jsonl'))
+    const tool = rememberTool({ projects: store })
+
+    await tool.run({ key: 'k1', content: 'c1', provenance: { sessionId: 's9', seq: 42 } })
+    expect(store.state.facts.get('k1')?.origin).toEqual({ kind: 'session', sessionId: 's9', seq: 42 })
+
+    await tool.run({ key: 'k2', content: 'c2' })
+    expect(store.state.facts.get('k2')?.origin, '无会话入口（MCP 等）⇒ 用户当面要求').toEqual({ kind: 'user' })
+  })
+
+  it('★ 并发两次调用各自的出处**互不串号**（进程级单例时代的缺陷：后者会覆盖前者）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-prov2-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'm.jsonl'))
+    const tool = rememberTool({ projects: store })
+    await Promise.all([
+      tool.run({ key: 'a', content: 'A', provenance: { sessionId: 's1', seq: 1 } }),
+      tool.run({ key: 'b', content: 'B', provenance: { sessionId: 's2', seq: 2 } }),
+    ])
+    expect(store.state.facts.get('a')?.origin).toEqual({ kind: 'session', sessionId: 's1', seq: 1 })
+    expect(store.state.facts.get('b')?.origin).toEqual({ kind: 'session', sessionId: 's2', seq: 2 })
+  })
+})
+
+describe('★ 端到端：dispatch 真把「这次调用」的出处注进去（G4-19 自审修正）', () => {
+  it('模型调 remember ⇒ 落盘的 origin.seq == 承载该 tool-call 的事件 seq', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-prov-e2e-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'm.jsonl'))
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    let call = 0
+    const fetchMock = vi.fn(async () => {
+      call += 1
+      const body = call === 1
+        ? { choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'remember', arguments: JSON.stringify({ key: 'e2e', content: '端到端' }) } }] } }] }
+        : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    await new AgentRunner().run({
+      prompt: '记一下', sessionId: 's-e2e', logFile, llm, decision,
+      tools: [rememberTool({ projects: store })],
+    })
+
+    const log = await EventLog.restore(logFile)
+    const 调用事件 = log.snapshot().find((e) => e.type === 'message/assistant' && e.content.some((p) => p.type === 'tool-call' && p.toolCallId === 'c1'))
+    expect(调用事件, '要有那条 tool-call 事件').toBeDefined()
+    expect(store.state.facts.get('e2e')?.origin, 'seq 必须是**这次调用**那条事件的 seq（不是 run 开头算一次的数）')
+      .toEqual({ kind: 'session', sessionId: 's-e2e', seq: 调用事件!.seq })
+    await decision.fiber.dispose()
+  }, 20_000)
+})
