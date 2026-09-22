@@ -1,6 +1,6 @@
 # 停顿看门狗与续跑配额
 
-> 状态：**策略 + 子代理消费方已落**（`P0-03` 四件套的第三件；路线图工作流④ 的 `G5-15`）。
+> 状态：**策略 + 子代理消费方已落**（`P0-03` 四件套的第三件；路线图工作流④ 的 `G5-15`；`4c0da77`）。
 > 参考实读：tianshu `agent/watchdog-recovery-policy.ts:63`（三档配额 + 抑制时不消耗状态 +
 > 流式中间更新不得计入）、`agent/turn-heartbeat.ts:1`（hardStall）、`agent/timeout-ladder.ts:25`
 > （内外层开枪次序）——见 `.scratch/agent-gap-research/E-tianshu-source-map.md` §3#15、§3#4。
