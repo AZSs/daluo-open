@@ -48,3 +48,16 @@ opencode.json
 .wbapp_*.genie
 .workbuddy/
 workspace.json
+
+# 仓外大目录（本地链接；scratch 数据不进 git，也不进任何树扫描）
+.scratch/dsh-latest
+.scratch/planD
+.scratch/planF
+.scratch/dsh-style-port
+.scratch/plan-probe-traces
+.scratch/ui-scale
+.scratch/auto
+.scratch/kick
+.scratch/pf2
+.scratch/pf3
+.scratch/plan-probe
