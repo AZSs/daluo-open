@@ -308,8 +308,12 @@ export const CompactionReclaimSchema = BaseEventSchema.extend({
   type: z.literal('compaction/reclaim'),
   /** 候选是否替换了历史（false = 原样保留、等下个边界）。 */
   committed: z.boolean(),
-  /** 裁决原因（与 `reclaim-gate.ts` 的词表同源：3 个 skip + 2 个 commit）。 */
-  reason: z.enum(['unchanged', 'no-reclaim', 'below-reclaim-floor', 'reclaim-above-floor', 'forced']),
+  /**
+   * 裁决原因（与 `reclaim-gate.ts` 的词表**同源**：3 个 skip + 2 个 commit + 1 个「冷却中没试」）。
+   * `cooling-down` = **连试都没试**（拒绝后要等历史又长了一层绝对地板才值得再付一次摘要调用）——
+   * 那一档没有候选，故下面的数字字段记的是**当时的历史规模**（`beforeTokens === afterTokens`）。
+   */
+  reason: z.enum(['unchanged', 'no-reclaim', 'below-reclaim-floor', 'cooling-down', 'reclaim-above-floor', 'forced']),
   beforeTokens: z.number().int().nonnegative(),
   afterTokens: z.number().int().nonnegative(),
   /** 原量 − 新量（**可以为负**：候选可能让输入变长）。 */
@@ -318,6 +322,8 @@ export const CompactionReclaimSchema = BaseEventSchema.extend({
   reclaimRatio: z.number().nonnegative(),
   /** 候选与原文是否有实质差异（无差异的候选永远不该提交）。 */
   changed: z.boolean(),
+  /** 冷却门槛（只在 `reason: 'cooling-down'` 时有）——「长到这个规模才值得再试」。 */
+  coolingUntilTokens: z.number().int().nonnegative().optional(),
 })
 
 /** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */

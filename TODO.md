@@ -6332,10 +6332,13 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 - [ ] **被中断命令的 `grep` 在「撕裂 turn 合成」里记为失败**：`session/recovery.ts` 用 `{error:…}`
   合成被中断的 turn（方向安全：宁可真失败）。若将来给命令结果引入第三态（`unknown`），这里要跟上——
   与否定退出码是同一类「非二值」问题。
-- [ ] **闸拒绝没有跨轮冷却**（G1-32 自审 M2，实测复现）：摘要 LLM 调用在闸之前付钱，拒绝之后**下一轮会再走
-  一遍**（历史每轮都在长、账目仍超阈）——实测 4 轮会话打了 3 次摘要 LLM 调用、0 次落盘，等于每轮把最贵的
-  那份 prompt 再发一次。治法二选一：历史头未变前记住「已判拒」并跳过；或先用 `ruleSummary` 做**零成本预判**
-  再决定要不要发 LLM 摘要调用。
+- [x] **闸拒绝没有跨轮冷却**（G1-32 自审 M2，实测复现）—— **已落（2026-09-22，`本笔`）**：
+  治法取「记住已判拒并跳过」那一支，且**门槛用可核算的数字**——`reclaimCooldown`：上次拒绝时的
+  `beforeTokens` + **一层绝对地板**（`MIN_RECLAIM_TOKENS`）才值得再付一次摘要调用；数据来自
+  `compaction/reclaim` 事件（上一笔的裁决留痕正好在这里兑现），**不引新状态**。
+  **检查在调 `summarize` 之前**（判据就钉「冷却期间摘要函数零调用」——M4 把它挪到之后 ⇒ 红）；
+  `commit` 不冷却、`force` 绕过冷却；冷却本身也留痕（`reason: 'cooling-down'` + `coolingUntilTokens`）。
+  判据 +7、变异 4 条；见 `spec/compaction.md` 演进「拒绝后的跨轮冷却」。
 - [x] **记忆授权账本没有生产写入方** —— ✅ **已落（2026-09-22，`174a63f`）**：`daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什么>]`（落用户设置、幂等、下一次运行生效、退出码 0/2、无需凭证）；同笔把「设置损坏」做成 **fail-closed**（三态读：missing=缺省放行 / ok / unreadable=拒）——原先 fail-open 会在一次配置损坏后把已撤销的项目悄悄放回来。
 - [x] **记忆出处是进程级单例** —— ✅ **已落（2026-09-22，`b5fa2c2`）**：`Tool.provenanceScoped` + dispatch 注入
   `input.provenance`（seq = **承载该 tool-call 的那条事件**）；模块级 `let` 与配套 set/reset 全删；端到端判据钉住
@@ -7157,3 +7160,27 @@ CLI/TUI 主会话循环**还没装**看门狗；消费方层面的 `suppressed`�
 **M3** 去掉 `ignorable` 信封 ⇒ 1 红；**M4** 提交那支落点次序反了 ⇒ **2 红**（摘要事件 seq 撞号——本笔实测踩到）。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3274 passed / 7 skipped**（上笔基线 3269，本笔 +5）。
+
+## reclaim 闸拒绝后的跨轮冷却（2026-09-22，`本笔`）
+
+**做了什么**：`reclaim-gate.ts` 增 `reclaimCooldown`（纯函数）+ `RECLAIM_COOLDOWN_GROWTH_TOKENS`；
+`compaction.ts` 在**调 `summarize` 之前**做冷却检查（冷却 ⇒ 不付钱、直接返回 `cooling-down`，并落一条
+`compaction/reclaim`，带 `coolingUntilTokens`）；schema 的 reason 词表加 `cooling-down` + 可选
+`coolingUntilTokens`；`CompactOptions` 加 `cooldownGrowthTokens?`（判据注入）。
+
+**为什么**：摘要那次 LLM 调用是**在闸之前**付的（候选要先产出才能估回收量）⇒ 拒了之后每轮再试 = 每轮白烧
+（实测 4 轮 3 次）。**门槛为什么不是「冷却 N 轮」**：轮数是拍出来的，而「又长了一层绝对地板」是**可解释、
+可核算**的判据（再试才有过闸的可能）。
+
+**口径（写进 spec）**：`cooling-down` 这一档**没有候选** ⇒ 数字字段记的是**当时的历史规模**
+（`beforeTokens === afterTokens`、`reclaimedTokens: 0`、`changed: false`），不是候选估算。
+
+**判据（+7）**：★拒绝 ⇒ 冷却到门槛（正好等于也放行）/ ★提交或没有上次 ⇒ 不冷却 / ★`force` 绕过 /
+门槛可注入 / ★**端到端：第二次连摘要函数都不调**（`summarize` 仍只 1 次）+ 冷却留痕带门槛 /
+★长过门槛 ⇒ 放行再试 / ★`force` 在冷却期间照样试。
+
+**变异（4 条，退出码均 1；还原后两个源文件 `shasum -a 256` 与原始一致）**：
+**M1** 冷却恒不生效 ⇒ 3 红；**M2** 边界用 `>` 而非 `>=` ⇒ 2 红；**M3** `force` 不绕过 ⇒ 2 红；
+**M4** 检查挪到 `summarize` **之后** ⇒ 1 红（**最要紧**：钱已经付了——`summarize` 被调 2 次）。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3281 passed / 7 skipped**（上笔基线 3274，本笔 +7）。
