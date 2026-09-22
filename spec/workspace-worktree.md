@@ -103,7 +103,7 @@ fail loud。详见 `spec/a3-subagent.md` 的演进节。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3221 passed / 7 skipped**（本笔 +16）。
 
-## 补记：git 调用**必须有超时**（2026-09-22，`f0b1e5d` 同笔）
+## 补记：git 调用**必须有超时**（2026-09-22，`35de715`）
 
 **缺口**（本笔在做 `P0-03` 时发现、当时登记）：本文件的 git 调用此前**没有 `timeout`**——
 而同族的 `git/facts.ts`（`GIT_TIMEOUT_MS = 8s`）与 `workspace/snapshot.ts`
