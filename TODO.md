@@ -4900,7 +4900,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   （含一张逐条取源的「开沙箱后仍可触达什么」表 + 两条**不做承诺**：不承诺挡住已放行命令自己做的事、要更强边界换层用容器/VM）；
   ②**仓库文件/文档/context 文件的注入是预期风险** ⇒ 补进 `spec/system-prompt.md` 决策 6 的「**不承诺什么**」段（照引 pi 原文）。
   参考：`pi/packages/coding-agent/docs/security.md:35`（沙箱）、`:37`（注入）、`docs/containerization.md`。
-- [x] **S-07 环境脱敏（对齐 dsh `scrubbedParentEnv()`）** —— **已落（本笔）**：
+- [x] **S-07 环境脱敏（对齐 dsh `scrubbedParentEnv()`）** —— **已落（`becadeb`）**：
   新增 `packages/core/src/agent/env-scrub.ts`（`SENSITIVE_ENV_PATTERNS` 四条带理由 + `scrubbedParentEnv()`
   + `DALUO_BASH_ENV_PASSTHROUGH` 放行清单），前台 `bash.ts:103` 与后台 `background.ts:64` 同款接上；
   **只 drop、不做 dsh 式 tombstone**（差异与理由写进 `spec/sandbox.md` 演进节）。
@@ -6863,7 +6863,7 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3171 passed / 7 skipped**（本笔 +5）。
 
-## 子进程环境脱敏（2026-09-22，`本笔`）
+## 子进程环境脱敏（2026-09-22，`becadeb`）
 
 **做了什么**：新增 `packages/core/src/agent/env-scrub.ts`——
 ①`SENSITIVE_ENV_PATTERNS`：**四条可审计模式**（`*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`，大小写不敏感，
