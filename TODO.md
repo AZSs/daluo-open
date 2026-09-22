@@ -7124,8 +7124,9 @@ CLI/TUI 主会话循环**还没装**看门狗；消费方层面的 `suppressed`�
 **M2** 退回「只在 tick 时判定」⇒ **4 红**（正是本件要治的盲区）；**M3** 提示改成硬顶 ⇒ 2 红；
 **M4** `stop()` 只清 handle 不停定时器 ⇒ 1 红；**M5** 接线处不 `abort()` ⇒ 1 红（判据超时）。
 
-**如实记（本笔发现、未一并修）**：`workspace/worktree.ts` 的 git 调用**没有超时**（`snapshot.ts` /
-`git-commit.ts` 都有）——那是「内层超时必须存在」那一类缺口（没有超时的内层 await 谁也约束不了）。
-触发条件 = 下一次动 worktree 那一片。
+**如实记（本笔发现、随后同一批补掉）**：`workspace/worktree.ts` 的 git 调用**没有超时**
+（`snapshot.ts` / `git-commit.ts` 都有）——那是「内层超时必须存在」那一类缺口（没有超时的内层 await
+谁也约束不了）。**已补**：`WORKTREE_GIT_TIMEOUT_MS = 60s` + 具名 `git-timeout` + 假 git 造真超时的判据
+（判据 209ms；变异 3 条），见 `spec/workspace-worktree.md` 的「补记」。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3268 passed / 7 skipped**（上笔基线 3259，本笔 +9）。

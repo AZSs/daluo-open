@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -166,6 +166,34 @@ describe('worktree 原语（G3-26 / P0-13）', () => {
     expect((await gitAt(path, ['status', '--porcelain'])).trim()).toBe('')
     // 父仓仍然干净
     expect((await gitAt(cwd, ['status', '--porcelain', '--', 'a.txt'])).trim()).toBe('')
+  })
+
+  /**
+   * ★ **git 调用必须有超时**（`内层超时必须存在`那一类；本笔补的缺口）。
+   *
+   * 为什么这条重要：没有超时的 inner await **谁也约束不了**——外层看门狗/硬顶都只能干等它。
+   * 判据用 PATH 上的**假 git**（`sleep`）造**真**超时，不注入 runner、不改生产接口。
+   */
+  it('★ git 卡住 ⇒ 具名 `git-timeout`（不是干等，也不冒充其它错误）', async () => {
+    const fakeBin = await tempPlainDir()
+    const slowGit = join(fakeBin, 'git')
+    // `exec` 让 sleep **顶替** shell：否则 execFile 只杀掉外层 sh，管道仍被 sleep 持有，
+    // 超时要等满整个 sleep（本笔实测：20s 的测试就是这么来的）。
+    await writeFile(slowGit, '#!/bin/sh\nexec sleep 30\n', 'utf8')
+    await chmod(slowGit, 0o755)
+    // **先**建好仓库再挂假 git：否则造仓库那几步（git init/add/commit）也会走假 git 一起卡住
+    const cwd = await tempGitRepo()
+    const 旧PATH = process.env.PATH
+    process.env.PATH = `${fakeBin}:${旧PATH ?? ''}`
+    try {
+      const r = await createWorktree({ cwd, name: 'w1', gitTimeoutMs: 150 })
+      expect(r.ok, '卡住的 git 不该被当成成功').toBe(false)
+      if (r.ok) return
+      expect(r.code).toBe('git-timeout')
+      expect(r.message, '文案要说清是超时 + 给了多少').toContain('150')
+    } finally {
+      process.env.PATH = 旧PATH
+    }
   })
 
   it('reset 不存在的 → `worktree-not-found`；名字非法 → `invalid-name`', async () => {

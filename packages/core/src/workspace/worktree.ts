@@ -25,6 +25,13 @@ import { worktreesDirOf } from '../session/project-paths.ts'
 
 const execFileAsync = promisify(execFile)
 
+/**
+ * worktree 的 git 调用超时（对外层而言它是**内层**：没有超时的内层 await **谁也约束不了**——
+ * 停顿看门狗/心跳硬顶都只能干等它）。对齐同族常量：`GIT_TIMEOUT_MS = 8s`（只读事实）/
+ * `SNAPSHOT_GIT_TIMEOUT_MS = 20s`（影子仓库）；worktree 操作更重（可能要检出整棵树）⇒ 60s。
+ */
+export const WORKTREE_GIT_TIMEOUT_MS = 60_000
+
 /** worktree 操作的**具名错误码**（每条都有判据；`git-failed` 是兜底，不猜）。 */
 export type WorktreeErrorCode =
   /** 名字不是单段安全路径（`../x`、`a/b`、空、`.` 开头）——防路径逃逸。 */
@@ -41,6 +48,8 @@ export type WorktreeErrorCode =
   | 'worktree-not-found'
   /** 还有未提交的改动 → 拒绝删除（要强删显式给 `force`）——**不静默丢工作**。 */
   | 'worktree-dirty'
+  /** git 卡住超时（`gitTimeoutMs`，缺省 `WORKTREE_GIT_TIMEOUT_MS`）——**不干等**。 */
+  | 'git-timeout'
   /** 其他 git 失败（带 stderr 原文）。 */
   | 'git-failed'
 
@@ -67,26 +76,40 @@ interface GitRun {
   stderr: string
   /** 'ENOENT' ⇒ 没装 git。 */
   missing: boolean
+  /** 被超时杀掉（`killed`/信号退出）——与「命令失败」分开：它是**我们的**上限开的枪。 */
+  timedOut: boolean
 }
 
-/** 跑一次 git（**永不抛**；ENOENT 单独认出来，它是「没装 git」而不是「命令失败」）。 */
-async function git(cwd: string, args: readonly string[]): Promise<GitRun> {
+/**
+ * 跑一次 git（**永不抛**；ENOENT 与超时各自单独认出来，不混进「命令失败」）。
+ * 超时是必需的：没有超时的内层 await 谁也约束不了（见 `WORKTREE_GIT_TIMEOUT_MS`）。
+ */
+async function git(cwd: string, args: readonly string[], timeoutMs: number): Promise<GitRun> {
   try {
-    const { stdout, stderr } = await execFileAsync('git', [...args], { cwd, maxBuffer: 8 * 1024 * 1024 })
-    return { ok: true, stdout, stderr, missing: false }
+    const { stdout, stderr } = await execFileAsync('git', [...args], { cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 })
+    return { ok: true, stdout, stderr, missing: false, timedOut: false }
   } catch (error) {
-    const e = error as { stdout?: string; stderr?: string; code?: string | number; message?: string }
+    const e = error as { stdout?: string; stderr?: string; code?: string | number; killed?: boolean; signal?: string; message?: string }
     const missing = e.code === 'ENOENT'
+    // execFile 的 timeout：子进程被杀 ⇒ `killed` 置位（或带 signal）。**不是** git 报的错。
+    // **只认真信号**：普通非零退出时 Node 给的是 `signal: null`（不是 undefined）——
+    // 用 `!== undefined` 判会把「not a git repository」这类**正常失败**误报成超时（既有判据当场抓到）。
+    const timedOut = e.killed === true || (typeof e.signal === 'string' && e.signal !== '')
     return {
       ok: false,
       stdout: e.stdout ?? '',
       stderr: e.stderr ?? (missing ? 'git 不在 PATH 上' : (e.message ?? String(error))),
       missing,
+      timedOut,
     }
   }
 }
 
 const fail = (code: WorktreeErrorCode, message: string): WorktreeFailure => ({ ok: false, code, message })
+
+/** git 超时的统一文案（`what` = 我们当时在干什么；只说人话，不甩 git 的 stderr）。 */
+const 超时失败 = (what: string, ms: number): WorktreeFailure =>
+  fail('git-timeout', `git 卡住超过 ${ms}ms（${what}）——已放弃等待（**不干等**）。常见原因：仓库很大、或 .git/index.lock 被别的进程占着；确认没有卡住的 git 进程后再试`)
 
 /** 名字必须是**单段安全路径**：非空、不含 `/`、不是 `.`/`..`、不以 `.` 开头、长度 ≤ 64。 */
 function invalidNameReason(name: string): string | undefined {
@@ -101,11 +124,12 @@ function invalidNameReason(name: string): string | undefined {
 }
 
 /** 前置门：名字 + 「是 git 仓库」。返回 undefined = 过。 */
-async function preflight(cwd: string, name: string): Promise<WorktreeFailure | undefined> {
+async function preflight(cwd: string, name: string, timeoutMs: number): Promise<WorktreeFailure | undefined> {
   const bad = invalidNameReason(name)
   if (bad !== undefined) return fail('invalid-name', `worktree 名字非法（${name || '空'}）：${bad}`)
-  const inside = await git(cwd, ['rev-parse', '--is-inside-work-tree'])
+  const inside = await git(cwd, ['rev-parse', '--is-inside-work-tree'], timeoutMs)
   if (!inside.ok) {
+    if (inside.timedOut) return 超时失败('探测是不是 git 仓库', timeoutMs)
     if (inside.missing) return fail('git-missing', '没找到 git（worktree 隔离需要 git 在 PATH 上）')
     return fail('not-a-git-repo', `${cwd} 不是 git 仓库（worktree 隔离需要 git）`)
   }
@@ -130,8 +154,8 @@ function canonical(path: string): string {
   }
 }
 
-async function registeredPaths(cwd: string): Promise<Set<string>> {
-  const out = await git(cwd, ['worktree', 'list', '--porcelain'])
+async function registeredPaths(cwd: string, timeoutMs: number): Promise<Set<string>> {
+  const out = await git(cwd, ['worktree', 'list', '--porcelain'], timeoutMs)
   const paths = new Set<string>()
   if (!out.ok) return paths
   for (const line of out.stdout.split('\n')) {
@@ -140,8 +164,8 @@ async function registeredPaths(cwd: string): Promise<Set<string>> {
   return paths
 }
 
-async function headOf(path: string): Promise<string> {
-  const out = await git(path, ['rev-parse', 'HEAD'])
+async function headOf(path: string, timeoutMs: number): Promise<string> {
+  const out = await git(path, ['rev-parse', 'HEAD'], timeoutMs)
   return out.ok ? out.stdout.trim() : ''
 }
 
@@ -154,40 +178,52 @@ export async function createWorktree(input: {
   cwd: string
   name: string
   ref?: string
+  /** git 调用超时（缺省 `WORKTREE_GIT_TIMEOUT_MS`；判据注入小值）。 */
+  gitTimeoutMs?: number
 }): Promise<WorktreeResult<{ worktree: WorktreeInfo }>> {
-  const pre = await preflight(input.cwd, input.name)
+  const timeoutMs = input.gitTimeoutMs ?? WORKTREE_GIT_TIMEOUT_MS
+  const pre = await preflight(input.cwd, input.name, timeoutMs)
   if (pre !== undefined) return pre
 
   const target = join(worktreesDirOf(input.cwd), input.name)
   // 先自己判冲突（比解析 git 的 fatal 稳）：目录已存在，或已经注册过
-  if (existsSync(target) || (await registeredPaths(input.cwd)).has(canonical(target))) {
+  if (existsSync(target) || (await registeredPaths(input.cwd, timeoutMs)).has(canonical(target))) {
     return fail('name-conflict', `worktree「${input.name}」已存在（${target}）——换个名字，或先 \`remove ${input.name}\``)
   }
 
   const base = input.ref ?? 'HEAD'
   // ref 先校验：把「ref 打错」与「git 本身出错」分开（否则用户看到的是同一条 git-failed）
   if (input.ref !== undefined) {
-    const verify = await git(input.cwd, ['rev-parse', '--verify', '--quiet', `${input.ref}^{commit}`])
+    const verify = await git(input.cwd, ['rev-parse', '--verify', '--quiet', `${input.ref}^{commit}`], timeoutMs)
+    if (verify.timedOut) return 超时失败(`校验基线 ref「${input.ref}」`, timeoutMs)
     if (!verify.ok) return fail('ref-not-found', `基线 ref「${input.ref}」不存在（用完整 commit hash / 分支名 / tag）`)
   }
 
   mkdirSync(worktreesDirOf(input.cwd), { recursive: true })
-  const added = await git(input.cwd, ['worktree', 'add', '--detach', target, base])
+  const added = await git(input.cwd, ['worktree', 'add', '--detach', target, base], timeoutMs)
+  if (added.timedOut) return 超时失败('创建 worktree', timeoutMs)
   if (!added.ok) {
     return fail('git-failed', `创建 worktree 失败（基线 ${base}）：${added.stderr.trim() || added.stdout.trim()}`)
   }
-  return { ok: true, worktree: { name: input.name, path: target, head: await headOf(target) } }
+  return { ok: true, worktree: { name: input.name, path: target, head: await headOf(target, timeoutMs) } }
 }
 
 /** 列出**daluo 管理**的 worktree（`<cwd>/.daluo/worktrees/` 下的那些；主仓不在列表里）。 */
-export async function listWorktrees(input: { cwd: string }): Promise<WorktreeResult<{ worktrees: WorktreeInfo[] }>> {
-  const inside = await git(input.cwd, ['rev-parse', '--is-inside-work-tree'])
+export async function listWorktrees(input: {
+  cwd: string
+  /** git 调用超时（缺省 `WORKTREE_GIT_TIMEOUT_MS`；判据注入小值）。 */
+  gitTimeoutMs?: number
+}): Promise<WorktreeResult<{ worktrees: WorktreeInfo[] }>> {
+  const timeoutMs = input.gitTimeoutMs ?? WORKTREE_GIT_TIMEOUT_MS
+  const inside = await git(input.cwd, ['rev-parse', '--is-inside-work-tree'], timeoutMs)
   if (!inside.ok) {
+    if (inside.timedOut) return 超时失败('探测是不是 git 仓库', timeoutMs)
     if (inside.missing) return fail('git-missing', '没找到 git（worktree 隔离需要 git 在 PATH 上）')
     return fail('not-a-git-repo', `${input.cwd} 不是 git 仓库（worktree 隔离需要 git）`)
   }
   const root = canonical(worktreesDirOf(input.cwd))
-  const out = await git(input.cwd, ['worktree', 'list', '--porcelain'])
+  const out = await git(input.cwd, ['worktree', 'list', '--porcelain'], timeoutMs)
+  if (out.timedOut) return 超时失败('列出 worktree', timeoutMs)
   if (!out.ok) return fail('git-failed', `列出 worktree 失败：${out.stderr.trim()}`)
 
   const worktrees: WorktreeInfo[] = []
@@ -224,16 +260,20 @@ export async function removeWorktree(input: {
   cwd: string
   name: string
   force?: boolean
+  /** git 调用超时（缺省 `WORKTREE_GIT_TIMEOUT_MS`；判据注入小值）。 */
+  gitTimeoutMs?: number
 }): Promise<WorktreeResult<{ removed: string }>> {
-  const pre = await preflight(input.cwd, input.name)
+  const timeoutMs = input.gitTimeoutMs ?? WORKTREE_GIT_TIMEOUT_MS
+  const pre = await preflight(input.cwd, input.name, timeoutMs)
   if (pre !== undefined) return pre
   const target = join(worktreesDirOf(input.cwd), input.name)
-  if (!existsSync(target) || !(await registeredPaths(input.cwd)).has(canonical(target))) {
+  if (!existsSync(target) || !(await registeredPaths(input.cwd, timeoutMs)).has(canonical(target))) {
     return fail('worktree-not-found', `没有名为「${input.name}」的 worktree（用 \`ls\` 看一眼现有清单）`)
   }
 
   if (input.force !== true) {
-    const dirty = await git(target, ['status', '--porcelain'])
+    const dirty = await git(target, ['status', '--porcelain'], timeoutMs)
+    if (dirty.timedOut) return 超时失败('检查 worktree 有没有未提交改动', timeoutMs)
     if (!dirty.ok) return fail('git-failed', `检查改动失败：${dirty.stderr.trim()}`)
     if (dirty.stdout.trim() !== '') {
       return fail(
@@ -244,7 +284,8 @@ export async function removeWorktree(input: {
     }
   }
 
-  const removed = await git(input.cwd, ['worktree', 'remove', ...(input.force === true ? ['--force'] : []), target])
+  const removed = await git(input.cwd, ['worktree', 'remove', ...(input.force === true ? ['--force'] : []), target], timeoutMs)
+  if (removed.timedOut) return 超时失败('删除 worktree', timeoutMs)
   if (!removed.ok) return fail('git-failed', `删除 worktree 失败：${removed.stderr.trim() || removed.stdout.trim()}`)
   return { ok: true, removed: target }
 }
@@ -258,21 +299,27 @@ export async function resetWorktree(input: {
   cwd: string
   name: string
   ref?: string
+  /** git 调用超时（缺省 `WORKTREE_GIT_TIMEOUT_MS`；判据注入小值）。 */
+  gitTimeoutMs?: number
 }): Promise<WorktreeResult<{ worktree: WorktreeInfo }>> {
-  const pre = await preflight(input.cwd, input.name)
+  const timeoutMs = input.gitTimeoutMs ?? WORKTREE_GIT_TIMEOUT_MS
+  const pre = await preflight(input.cwd, input.name, timeoutMs)
   if (pre !== undefined) return pre
   const target = join(worktreesDirOf(input.cwd), input.name)
-  if (!existsSync(target) || !(await registeredPaths(input.cwd)).has(canonical(target))) {
+  if (!existsSync(target) || !(await registeredPaths(input.cwd, timeoutMs)).has(canonical(target))) {
     return fail('worktree-not-found', `没有名为「${input.name}」的 worktree（用 \`ls\` 看一眼现有清单）`)
   }
   if (input.ref !== undefined) {
-    const verify = await git(target, ['rev-parse', '--verify', '--quiet', `${input.ref}^{commit}`])
+    const verify = await git(target, ['rev-parse', '--verify', '--quiet', `${input.ref}^{commit}`], timeoutMs)
+    if (verify.timedOut) return 超时失败(`校验基线 ref「${input.ref}」`, timeoutMs)
     if (!verify.ok) return fail('ref-not-found', `基线 ref「${input.ref}」不存在（用完整 commit hash / 分支名 / tag）`)
   }
 
-  const hard = await git(target, ['reset', '--hard', input.ref ?? 'HEAD'])
+  const hard = await git(target, ['reset', '--hard', input.ref ?? 'HEAD'], timeoutMs)
+  if (hard.timedOut) return 超时失败('reset', timeoutMs)
   if (!hard.ok) return fail('git-failed', `reset 失败：${hard.stderr.trim() || hard.stdout.trim()}`)
-  const clean = await git(target, ['clean', '-fd'])
+  const clean = await git(target, ['clean', '-fd'], timeoutMs)
+  if (clean.timedOut) return 超时失败('清理未跟踪文件', timeoutMs)
   if (!clean.ok) return fail('git-failed', `清理未跟踪文件失败：${clean.stderr.trim() || clean.stdout.trim()}`)
-  return { ok: true, worktree: { name: input.name, path: target, head: await headOf(target) } }
+  return { ok: true, worktree: { name: input.name, path: target, head: await headOf(target, timeoutMs) } }
 }

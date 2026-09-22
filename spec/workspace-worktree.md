@@ -102,3 +102,28 @@ fail loud。详见 `spec/a3-subagent.md` 的演进节。
 | M7 CLI 的 `--force` 读 `options` 而非 `flags` | 1 红（`parseCliArgs` 把布尔 flag 收进 `flags`——本笔踩过的第二个坑） |
 
 **验证**：`npm run check` 退出码 **0**，全量 **3221 passed / 7 skipped**（本笔 +16）。
+
+## 补记：git 调用**必须有超时**（2026-09-22，`f0b1e5d` 同笔）
+
+**缺口**（本笔在做 `P0-03` 时发现、当时登记）：本文件的 git 调用此前**没有 `timeout`**——
+而同族的 `git/facts.ts`（`GIT_TIMEOUT_MS = 8s`）与 `workspace/snapshot.ts`
+（`SNAPSHOT_GIT_TIMEOUT_MS = 20s`）都有。**没有超时的内层 await 谁也约束不了**：
+外层（停顿看门狗 / turn 心跳硬顶 / 超时阶梯）都只能干等它——`.git/index.lock` 被占、
+超大仓库检出这类场面会让整轮**永久挂住**。
+
+**做法**：`WORKTREE_GIT_TIMEOUT_MS = 60s`（比只读事实 8s / 影子仓库 20s 宽：worktree 可能要检出整棵树），
+四个公开函数都收 `gitTimeoutMs?`（判据注入小值）；超时映射成**具名** `git-timeout`，
+文案说清「超过多少毫秒、在干什么、常见原因」，**不冒充** `not-a-git-repo` / `git-failed`。
+
+**判据（+1）**：★ PATH 上挂一个假 `git`（`#!/bin/sh` + `exec sleep 30`）造**真**超时 ⇒
+`git-timeout` 且文案含毫秒数。判据 209ms 跑完。
+
+**两处真踩到的坑（都留在注释里）**：
+- `e.signal !== undefined` 会把**普通非零退出**也算成超时——Node 给的是 `signal: null`（不是 undefined）
+  ⇒ 「非 git 仓库」被误报成超时（**既有判据当场抓到**）。只认 `killed === true` 或**字符串** signal。
+- 假 git 脚本要先 `tempGitRepo()` 再挂 PATH：否则造仓库那几步（`git init/add/commit`）也走假 git，
+  判据从 209ms 变成 30s（正是 vitest 的默认超时——被自己的探针埋了）。
+
+**变异 3 条**（退出码均 1；还原后 `shasum -a 256` 与原始一致）：
+**M1** 去掉 `timeout` ⇒ 1 红（判据超时：真挂 30s）；**M2** 退回 `signal !== undefined` ⇒ 1 红（误报）；
+**M3** 超时冒充 `not-a-git-repo` ⇒ 1 红。
