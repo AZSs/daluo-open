@@ -4796,6 +4796,79 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 而渲染字节正是缓存判据与被 `request-invariant` 严格比对的那一份；实现前要先在**真链路**上确认
 「patch 形态下请求仍可逐条重建」（决策 8 判据里那条接缝）。**触发条件**：下一轮做缓存线时先跑它。
 
+## ZCode / pi 复评（2026-09-22）—— **1 条新增，3 条是补注**
+
+> **口径先立**：排差距前**先 `rg` 已有台账**——本仓 485 条 + 收敛 36 条里同主题重合率不低。
+> **自查记录（我首版错了）**：首版把「请求侧缓存」与「机检架构边界」都当成新增，实际**两条都早有**
+> （`spec/agent-parity.md` 的 `P0-1`、`G10-04`/`G10-05`/`G10-12`）⇒ 按本仓「不要把这 485 条抄一遍」
+> 的纪律，**有台账的一律补注、不新开条目**。下面四条按这个口径落。
+
+### 补注 ① `P0-1`（显式缓存标记）：三家第三次确认「只有 Anthropic 形状端点才付」
+
+| | 请求侧断点 | 证据 |
+|---|---|---|
+| pi | **自己打**：`CacheRetention = none/short/long` 统一词汇 + `cacheControlFormat:"anthropic"` 把断点打在 system / **最后一个工具定义** / 最后一条 user·assistant·toolResult 文本；每模型目录另带 `promptCache` 与 `supportsLongCacheRetention` | `pi/packages/ai/src/types.ts:109,736`、`api/anthropic-messages.ts:1399,1489` |
+| ZCode | **不自己打**：`cache_control` 继承自 `@ai-sdk/anthropic`（它的 patch 只补了 `video/*` 块），只在兼容层**原样保留** | `ZCode/patches/@ai-sdk__anthropic@3.0.81.patch:7,20`、`apps/zcode-cli/packages/adapters/src/model/anthropic-stream-compat.ts:46` |
+| daluo | **不打**（`rg cache_control packages/*/src` 无输出） | 本机 |
+
+⇒ 与 `P0-1` 缓做判据一致：**不是通用做法**。**但触发条件已局部出现**：claude 经本仓网关一条不命中
+（`0/10952`，`spec/llm-transport.md:189`）。是否据此解缓做，**由你拍**——我不替产品决定要不要支持
+Anthropic 形状端点。
+
+### 补注 ② `G10-04`/`G10-05`/`G10-12`（架构边界）：要吸收的是 ZCode 的**承载形态**
+
+已有三条讲的是「断言哪几类」（字面量 / 依赖方向 / 唯一构造点 / 源码行数棘轮）；ZCode 给的是形态：
+
+- **声明式策略文件**：模块 id / roots / **`managed` 渐进标志** / `requires` / `publicEntrypoints` /
+  `layers`+`layerOrder` / `owner`，全局 `maxFileLines 400`、`maxContractLines 300`、
+  `maxPublicMethods 12`、`forbidCycles`、`forbidDeepImports`（`ZCode/architecture-policy.yaml:1-67`）。
+  **存量先 `managed: false`、迁移完成才置 `true`**（现只 `storage` 为 true）——不假装红线已成立，
+  正好补 `G10-05` 棘轮缺的「怎么起步」。
+- **只查改动面**：`verify:pre-push = lint && architecture:check --changed`；`managedOnly` 生效点
+  `ZCode/scripts/architecture/index.mjs:132`。
+- **模块阅读包**：`architecture:context <module-id>`（我们的同类物是 `AGENTS.md` 的 codemap 块 +
+  `scripts/code-graph.ts`，**同类不同形**）。
+
+⇒ 动作：并入那三条实现时优先采纳「**策略文件 + 渐进 managed + `--changed`**」；**不新开条目**。
+
+### 补注 ③ `G1-04`（缓存断裂归因）：ZCode 那条「只忽略 `cache_control` 漂移」戳到一个口径
+
+ZCode 的 `@zcode/prompt-trajectory`（调试工具，不进生产包）记录 provider 可见的请求体、派生快照，
+判「这次请求是不是**上一段轨迹的增量延续**」。它写死一条口径：
+
+> Continuity compares recorded request history, **ignoring only `cache_control` drift**.
+> Rewriting existing content still starts a new segment. **`non-incremental-change` is not a
+> provider cache-miss indicator.**（`ZCode/apps/zcode-cli/tools/prompt-trajectory/README.md:82-87`）
+
+**为什么要记**：本仓 `prompt/cache-break` 事件的触发条件是「**本地**指纹变了（`systemHash` /
+`toolsHash` / 每工具 schema / `model` / 历史条数）」——那是**必要不充分**：指纹变了**不等于**
+这次真没命中（provider 按块对齐，断在尾部未必掉命中）。事件本身没错，但**读的人容易读成
+「这次没命中」**。⇒ 动作：`spec/llm-transport.md` 演进3 或 `spec/cache-observability.md` 里
+给这条事件补一句**边界**（本地指纹 ≠ 命中结果，命中结果只认 provider 回的 `cachedTokens`）。
+**未开工**；触发条件 = 下次动缓存读侧时顺手补（一句话的事，不必单开一笔）。
+
+### 新增 ① 产品行为的**状态空间枚举器**（ZCode `packages/formal-proof`）
+
+**现状：无**（`rg "状态空间|笛卡尔|组合枚举" spec TODO.md` 无输出）——本批复评里**唯一**没有台账的一条。
+
+**是什么**：候选动作先取**笛卡尔积**，再由产品 guard **剪枝**，**未定义路径保留下来供人工 review**，
+最终**导出 JSON 当 E2E case**；每个 decision 带 `assertion` + `ruleId` + `e2e` caseId。
+维度 = `runPhase` / `queue` / `compactMemory` / `goal` / `selectedTurn` / `forked`
+（`ZCode/packages/formal-proof/src/model.ts:1-9,36,49`）。
+
+**为什么对我们有用**：本仓判据是**手写 + 逐条变异**，严格度够，**覆盖面靠人想**；枚举器把
+「**未定义路径**」变成**待办而不是漏洞**——补的正是覆盖面这一维。
+
+**别与 pi 的 `packages/evals` 搞混**：那是**行为 A/B eval**（用例 × 变体 × 重复展开 + 两臂 lift，
+`pi/packages/evals/README.md`），测「改了提示词/文档后行为是否变好」，**不剪枝产品状态空间**。
+两者不互相替代。
+
+**动作（建议，未开工）**：只在**有限状态机**域做，首选 compact / fork / goal / 消息队列 的组合
+（与 ZCode 同域，且本仓这几块都有事件日志当事实源）。**触发条件**：下次动这四块的语义时，
+**先把枚举器立起来再改**——否则改完仍然只能靠人想边界。
+
+**不做**：不铺到全域；不要它那套图形渲染（我们要的是**导出 E2E 用例**那半，不是那张图）。
+
 ## 对标其它 agent 产品：全量差距与待办（2026-09-21，485 条）
 
 > **路线图入口**：这 485 条已按主题收敛成 7 条可执行工作流，见 `spec/agent-parity-roadmap.md`。
