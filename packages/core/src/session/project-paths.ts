@@ -151,6 +151,16 @@ export function shadowGitDirOf(cwd: string): string {
 }
 
 /**
+ * **git worktree 隔离**的根（`spec/workspace-worktree.md`；`G3-26`）：与 snapshots/sessions 同族落在
+ * `.daluo/` 下。**为什么不放仓外**：`.daluo/` 已被本仓 `.gitignore` 忽略（父仓 `git status` 看不见），
+ * 而**仓外**的 worktree 会掉出 policy 的 cwd 作用域（`inspectBashEscape` 只认 cwd 内的路径）——
+ * 那样沙箱/policy 会把「在该 worktree 里跑 bash」判成路径逃逸。
+ */
+export function worktreesDirOf(cwd: string): string {
+  return join(cwd, '.daluo', 'worktrees')
+}
+
+/**
  * 会话检索索引装配（spec/derived-index.md 第一实例）：`DALUO_SEARCH_INDEX=off` 关闭，缺省开启。
  *
  * fail-soft（对齐 parseLspServersEnv 档位，非 loadLlmConfig 的 fail-loud）：索引是可选能力，
