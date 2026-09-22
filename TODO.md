@@ -6349,8 +6349,9 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 - [x] **撤销后设置读失败 ⇒ 全放行** —— ✅ **已落（2026-09-22，`174a63f`）**：`readMemoryGrantsFile` 三态（`missing`/`ok`/`unreadable`），`unreadable` ⇒ **拒**并给「修好或删掉该文件即可恢复」；判据含「损坏 ⇒ fail-closed」（**M-BB** ⇒ 1 红）。
 - [ ] **essence gate 的 `rejected.reason` 在生产路径被丢弃**（自审中项）：runner 只取 `admitted`，无日志/无事件、
   模型看不见——「理由可回灌」只在库测试里成立。治法：落一条可观测记录或回灌进下次提取 prompt。
-- [ ] **被 invalidate 的条目会被一次普通写入静默复活**（自审轻项）：`invalidatedAt/invalidatedReason` 一并消失。
-  治法：把「复活」做成显式转换并补判据。
+- [x] **被 invalidate 的条目会被一次普通写入静默复活** —— ✅ **已落（2026-09-22，`<hash-revive>`）**：
+  `MemoryFact.revivedFrom`（失效时刻/原因/新写入 seq）⇒ 投影不再比日志更少见（**M-BH** ⇒ 1 红）；
+  有意**不禁止**复活（新证据覆盖旧结论是合法的，要的是别抹掉历史）。
 - [x] **风格漂移指标的语言维与基线** —— ✅ **已落（2026-09-22，`3c05f96`）**：语言维移出向量
   （`STYLE_DIMENSIONS=7`）+ `languageShift` 单列点名（note 里说清「这是换语言不是形态漂移」）；
   基线改**固定首 N=5**、现状取**最后 N=5**、样本下限 2N（原先「前后各半」的基线会随会话变长而移动）。

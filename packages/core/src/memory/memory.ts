@@ -161,6 +161,13 @@ export interface MemoryFact {
    * 静默覆盖会让「谁说的」消失，而冲突本身是**该被看见**的信号（召回时提示）。
    */
   conflictingOrigins?: string[]
+  /**
+   * **复活留痕**（2026-09-22 自审轻项）：这条事实曾失效（`forget`/取代），随后又被一次普通写入覆盖回来。
+   * 为什么要留：原先这种「复活」是**静默**的——`invalidatedAt/invalidatedReason` 一并消失，
+   * 事后（只看投影）无从知道「它曾经被判失效过、又在什么时候被谁的写入拉回来了」。
+   * 日志里当然查得到（invalidate + write 两条事件都在），但投影侧不该比日志更少见——这是**审计面**的补口。
+   */
+  revivedFrom?: { invalidatedAt?: number; invalidatedReason?: MemoryInvalidationReason; writeSeq: number }
 }
 
 /** 该写入的「语义时间」：显式 `validFrom` 优先（回填场景），否则用落盘时刻。 */
@@ -244,6 +251,14 @@ export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): Mem
         if (现有 === undefined) {
           state.facts.set(event.key, 候选)
           return state
+        }
+        // 复活留痕：旧那条曾失效、而这次写入胜出 ⇒ 记住它曾经失效过（与新写入的 seq）
+        if (现有.invalidatedAt !== undefined) {
+          候选.revivedFrom = {
+            ...(现有.invalidatedAt !== undefined ? { invalidatedAt: 现有.invalidatedAt } : {}),
+            ...(现有.invalidatedReason !== undefined ? { invalidatedReason: 现有.invalidatedReason } : {}),
+            writeSeq: event.seq,
+          }
         }
         const 胜者 = pickMemoryWinner(现有, 候选)
         const 赢 = 胜者 === 'new' ? 候选 : { ...现有 }
