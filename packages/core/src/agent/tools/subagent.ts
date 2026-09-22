@@ -16,6 +16,7 @@ import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
 import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
+import { createStallWatchdog, type StallLimits } from '../stall-watchdog.ts'
 import { SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -100,7 +101,7 @@ export function resolveSubagentRoles(input: {
 
 export interface SubagentDeps {
   /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。llm/extraSystem = R9 角色的模型与 persona。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -109,6 +110,10 @@ export interface SubagentDeps {
   roles?: readonly ResolvedSubagentRole[]
   /** 工作区根（`isolation: 'worktree'` 据此建隔离工作树；装配方给 `env.cwd`）。缺省 = 不支持隔离（会 fail loud）。 */
   cwd?: string
+  /** 停顿看门狗的配额（`spec/stall-watchdog.md`；缺省 `DEFAULT_STALL_LIMITS`，判据用小阈值注入）。 */
+  stallLimits?: StallLimits
+  /** 看门狗外发的「看起来卡住了」提示（缺省什么都不做——CLI/UI 想显示就传）。 */
+  onWatchdogNotice?: (text: string) => void
 }
 
 /**
@@ -124,6 +129,54 @@ function withIsolatedCwd(tools: readonly Tool[] | undefined, cwd: string): reado
     ...tool,
     run: (input: Record<string, unknown>, signal?: AbortSignal) => tool.run({ ...input, cwd }, signal),
   }))
+}
+
+/**
+ * 子代理的**停顿看门狗**（`spec/stall-watchdog.md`；`P0-03` 第三件的消费方）。
+ *
+ * **为什么**：前台子代理此前**既没有墙钟上限、也没有可用信号**——卡住时父级只能一直等
+ * （UI 冻结在 `⚙ subagent`，用户无从判断是慢是死）。这里给每次子代理调用装一个：
+ * ①**判死**（有界次数的提示：「已有 Ns 没有实质进展」）；②**到顶真中止**（`signal` 一路传到
+ * LLM fetch 与工具执行）；③中止后**如实返回 error**（绝不谎报完成）。
+ *
+ * 判死看 **liveness**（有字节回来就算活着，含模型增量），密集/稀疏看 **progress**（只有
+ * tool_call/tool_result 算）——两条轴的分工见 `stall-watchdog.ts` 头部。
+ */
+function watchdogFor(
+  deps: SubagentDeps,
+  outerSignal: AbortSignal | undefined,
+  /** 收提示的槽：调用方（工具）决定写进 output 还是外发。 */
+  onNotice: (text: string) => void,
+): { signal: AbortSignal; watchdog: ReturnType<typeof createStallWatchdog> } {
+  const controller = new AbortController()
+  const signal = outerSignal === undefined ? controller.signal : AbortSignal.any([outerSignal, controller.signal])
+  const watchdog = createStallWatchdog({
+    ...(deps.stallLimits !== undefined ? { limits: deps.stallLimits } : {}),
+    onStall: (info) => {
+      const text = `子代理已 ${Math.round(info.silentForMs / 1000)}s 没有实质进展（第 ${info.notice} 次判定）`
+      onNotice(text)
+      deps.onWatchdogNotice?.(text)
+    },
+    onExhausted: (info) => {
+      const text = `子代理停顿：连续 ${info.reason === 'consecutive' ? '多次' : '累计多个'}停顿没有实质进展，已中止`
+      deps.onWatchdogNotice?.(text)
+      controller.abort()
+    },
+  })
+  watchdog.start()
+  return { signal, watchdog }
+}
+
+/** 配额用尽的原因 → 人话（一处来源，前台/后台共用）。 */
+function 停顿说明(reason: 'consecutive' | 'session-total'): string {
+  return `停顿（${reason === 'consecutive' ? '连续多次' : '累计配额用尽'}没有实质进展）已中止`
+}
+
+/** 后台任务收尾时把看门狗的账写进 reply（没被中止就什么都不加——不打扰正常路径）。 */
+function 看门狗后缀(watchdog: ReturnType<typeof createStallWatchdog>, notices: readonly string[]): string {
+  const reason = watchdog.exhaustedReason()
+  if (reason === undefined) return ''
+  return `\n[${停顿说明(reason)}${notices.length > 0 ? `；${notices.join('；')}` : ''}]`
 }
 
 export function createSubagentTool(deps: SubagentDeps): Tool {
@@ -158,7 +211,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       },
       required: 有角色 ? ['task', 'role'] : ['task'],
     },
-    async run(input) {
+    async run(input, signal) {
       const task = typeof input.task === 'string' ? input.task : ''
       if (!task) return { kind: 'error', message: 'subagent: 缺少 task 参数' }
 
@@ -259,6 +312,10 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       // 不 annotate subagent/report——后台完成时主 EventLog 可能已跨 run 过时（旧实例 seq 会撞新事件）。
       if (input.run_in_background === true) {
         asyncAgentRegistry().spawn(async (signal, logFile) => {
+          // 停顿看门狗（G5-15）：后台任务同样会「静默卡死」——外部信号（registry stop）与本看门狗
+          // 共用一条中止链（`AbortSignal.any`），谁先到都算数。
+          const 看门狗提示: string[] = []
+          const 后台 = watchdogFor(deps, signal, (t) => 看门狗提示.push(t))
           try {
             // messageInbox：运行中续写——request step 每轮 request 前从 registry 取一条消息（中途改方向）
             const result = await deps.runSubagent({
@@ -266,7 +323,9 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
               logFile,
               tools: 隔离工具,
               sessionId: subagentId,
-              signal,
+              signal: 后台.signal,
+              onToolCall: () => 后台.watchdog.progress(),
+              onToolResult: () => 后台.watchdog.progress(),
               ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
               ...角色传参,
               // registry 的队列是**进程内**的（子代理用；spec/input-queue.md 决策 3 的边界）——
@@ -276,39 +335,67 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
                 return message === undefined ? undefined : { content: message }
               },
             })
+            后台.watchdog.stop()
             // 收尾说明进 reply（`task_list` 查得到）——隔离工作树是留是删，父代理要看得见
-            return { status: 'completed' as const, reply: result.reply + (await 收尾隔离()) }
+            return { status: 'completed' as const, reply: result.reply + (await 收尾隔离()) + 看门狗后缀(后台.watchdog, 看门狗提示) }
           } catch (error) {
+            后台.watchdog.stop()
             // 失败也要收尾：脏了就保留（**失败不等于产出可以丢**）
             const note = await 收尾隔离()
-            return { status: 'failed' as const, reply: (error instanceof Error ? error.message : String(error)) + note }
+            return {
+              status: 'failed' as const,
+              reply: (error instanceof Error ? error.message : String(error)) + note + 看门狗后缀(后台.watchdog, 看门狗提示),
+            }
           }
         }, subagentId) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）
         return { kind: 'success', output: `已启动异步子代理 ${subagentId}（${TASK_LIST} task=subagent:${subagentId} 查结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写）${隔离启动说明}` }
       }
 
+      let 看门狗提示: string[] = []
+      let 前台: { signal: AbortSignal; watchdog: ReturnType<typeof createStallWatchdog> } | undefined
       try {
         // 子代理独立 session：持久 SUBAGENTS_DIR/<subagentId>.jsonl（子会话真相保留可审计，对齐异步）。
         // 不 mkdtemp+rm 丢弃——子代理完整事件流（读文件/tool/result/中间推理）是子会话真相的一部分。
         mkdirSync(SUBAGENTS_DIR, { recursive: true })
         const logFile = join(SUBAGENTS_DIR, `${subagentId}.jsonl`)
 
+        // 停顿看门狗（G5-15）：前台子代理此前**不可中止、无上限**——就是这一处把它补上。
+        // 声明在 try 外：中止会让 `runSubagent` 抛错走 catch，那里也要读得到看门狗的账。
+        看门狗提示 = []
+        前台 = watchdogFor(deps, signal, (t) => 看门狗提示.push(t))
         const result = await deps.runSubagent({
           prompt: task,
           logFile,
           tools: 隔离工具,
           sessionId: subagentId,
+          signal: 前台.signal,
+          onToolCall: () => 前台!.watchdog.progress(),
+          onToolResult: () => 前台!.watchdog.progress(),
           ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
           ...角色传参,
         })
+        前台.watchdog.stop()
+        // 到顶被中止 ⇒ **不谎报完成**（report 也如实记）
+        const 停顿中止 = 前台.watchdog.exhaustedReason()
+        if (停顿中止 !== undefined) {
+          const message = `subagent: ${停顿说明(停顿中止)}${看门狗提示.length > 0 ? `；${看门狗提示.join('；')}` : ''}`
+          await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
+          return { kind: 'error', message: `${message}${await 收尾隔离()}` }
+        }
         // 结果回主（subagent/report）→ 返回 reply 给主代理继续
         await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
         return { kind: 'success', output: result.reply + (await 收尾隔离()) }
       } catch (error) {
         // 子代理灾难性失败：仍落 report（保 start/report 成对可审计），结果带错误摘要；回主 error result 由 LLM 决策
+        前台?.watchdog.stop()
         const message = error instanceof Error ? error.message : String(error)
+        // 被看门狗中止的那条路也走这里（abort 会让 run 抛）——文案要说清是**停顿判死**而不是普通失败
+        const 停顿 = 前台?.watchdog.exhaustedReason()
+        const 正文 = 停顿 !== undefined
+          ? `subagent: ${停顿说明(停顿)}${看门狗提示.length > 0 ? `；${看门狗提示.join('；')}` : ''}（子代理执行中断：${message}）`
+          : `subagent: 子代理执行失败（${message}）`
         await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
-        return { kind: 'error', message: `subagent: 子代理执行失败（${message}）${await 收尾隔离()}` }
+        return { kind: 'error', message: `${正文}${await 收尾隔离()}` }
       }
     },
   }

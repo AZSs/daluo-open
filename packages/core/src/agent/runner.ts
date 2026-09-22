@@ -520,7 +520,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string }) =>
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) =>
       this.run({
         prompt,
         sessionId: sessionId ?? `sub-${randomUUID()}`,
@@ -541,9 +541,25 @@ export class AgentRunner {
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-        // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）
-        ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
-        ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
+        // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）。
+        // **组合**而不是二选一：子代理自己也要看进度（停顿看门狗拿它当「有进展」的信号），
+        // 而父级的实时显示不该因此断掉（`G5-15`）。
+        ...(input.onToolCall !== undefined || 子进度 !== undefined
+          ? {
+            onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => {
+              input.onToolCall?.(e)
+              子进度?.(e)
+            },
+          }
+          : {}),
+        ...(input.onToolResult !== undefined || 子结果 !== undefined
+          ? {
+            onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => {
+              input.onToolResult?.(e)
+              子结果?.(e)
+            },
+          }
+          : {}),
         ...(signal ? { signal } : {}),
         ...(messageInbox ? { messageInbox } : {}),
         // **隔离工作目录**（G5-07）：`isolation: 'worktree'` 时子代理跑在自己的 worktree 里。
