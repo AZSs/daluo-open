@@ -1,0 +1,162 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { vi } from 'vitest'
+import { Context } from '@daluo/cordis'
+
+import { createSubagentTool } from '../../src/agent/tools/subagent.ts'
+import type { StallLimits } from '../../src/agent/stall-watchdog.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient } from '../../src/llm/client.ts'
+
+/**
+ * 子代理的**停顿看门狗**（`spec/stall-watchdog.md`；`P0-03` 第三件的消费方）。
+ *
+ * 缺陷对象（本笔亲读）：前台子代理**既没有墙钟上限、也没有可用的中止信号**——
+ * 卡住时父级只能一直等，用户看到一个冻结的 `⚙ subagent`。所以这里做两件事：
+ * ①判死（有界次数的提示）；②到顶**真中止**（`signal` → LLM fetch / 工具全链）。
+ *
+ * 判据用**极小阈值**让「真定时器」跑得完，但每一步都不靠竞速：
+ * 永不 resolve 的 run 只可能因为中止而返回 ⇒ 事件的**因果**是确定的，不是「等够了大概就会」。
+ */
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-sub-stall-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })))
+  dirs.length = 0
+})
+
+/** 极紧的配额（判据要秒级跑完）。 */
+const 紧: StallLimits = { noLivenessMs: 30, consecutive: 1, sessionTotal: 12, denseWindowMs: 10 }
+
+describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
+  it('★ 一直没进展 ⇒ 判死 + **真中止**（signal.aborted），并如实返回 error（不谎报完成）', async () => {
+    const dir = await tempDir()
+    let 收到的信号: AbortSignal | undefined
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallLimits: 紧,
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ signal }) => {
+        收到的信号 = signal
+        // 永不 resolve——**只有被中止**才会走到 catch（所以这条判据的因果是确定的）
+        await new Promise<void>((_res, reject) => {
+          if (signal === undefined) return
+          if (signal.aborted) {
+            reject(new Error('aborted'))
+            return
+          }
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        return { reply: '不该到这里', logFile: 'x' }
+      },
+    })
+
+    const r = await tool.run({ task: '卡住' })
+    expect(收到的信号, '前台子代理现在有信号了（此前没有）').toBeDefined()
+    expect(收到的信号!.aborted, '看门狗到顶要真中止').toBe(true)
+    expect(r.kind, '被中止 ≠ 完成').toBe('error')
+    const msg = r.kind === 'error' ? r.message : ''
+    expect(msg).toContain('停顿')
+    expect(msg).toContain('没有实质进展')
+  }, 20_000)
+
+  it('★ 有进展就不判死（工具调用是进展；模型增量只算活着）', async () => {
+    const dir = await tempDir()
+    let 被中止 = false
+    const sawNotice: string[] = []
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallLimits: 紧,
+      annotate: async () => {},
+      subagentTools: [],
+      onWatchdogNotice: (text) => sawNotice.push(text),
+      runSubagent: async ({ signal, onToolCall }) => {
+        signal?.addEventListener('abort', () => {
+          被中止 = true
+        })
+        // 每 10ms 报一次进展（< 30ms 阈值）⇒ 一直不算卡住
+        for (let i = 0; i < 8; i += 1) {
+          onToolCall?.({ toolCallId: `c${i}`, toolName: 'read_file', summary: `第${i}次` })
+          await new Promise((r) => setTimeout(r, 10))
+        }
+        return { reply: '干完了', logFile: 'x' }
+      },
+    })
+    const r = await tool.run({ task: '有进展' })
+    expect(r.kind).toBe('success')
+    expect(String(r.kind === 'success' ? r.output : '')).toContain('干完了')
+    expect(被中止).toBe(false)
+    expect(sawNotice, '有进展就不该外发「卡住」提示').toEqual([])
+  }, 20_000)
+
+  it('跑得快 ⇒ 看门狗一次都不吭声（不打扰正常路径）', async () => {
+    const dir = await tempDir()
+    const sawNotice: string[] = []
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallLimits: 紧,
+      annotate: async () => {},
+      subagentTools: [],
+      onWatchdogNotice: (text) => sawNotice.push(text),
+      runSubagent: async () => ({ reply: '秒回', logFile: 'x' }),
+    })
+    const r = await tool.run({ task: '快活' })
+    expect(r.kind).toBe('success')
+    expect(sawNotice).toEqual([])
+  }, 20_000)
+
+  /**
+   * ★ 回调**组合**（`G5-15` 的接线性质）：看门狗要拿子代理的进度当「有进展」的信号，
+   * 而**父级自己的实时显示不能被吞掉**——两者必须同时收到。判据走真 `AgentRunner`：
+   * 子代理调一次工具，父级那个 `onToolCall` 得照样看到它。
+   */
+  it('★ 子代理的工具活动**同时**喂给父级回调与看门狗（组合，不是二选一）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    const 父级看到的: string[] = []
+    const probe: Tool = {
+      name: 'probe_tool',
+      readOnly: true,
+      description: '测试用探针工具',
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({ kind: 'success', output: 'ok' }),
+    }
+    let i = 0
+    const fetchMock = vi.fn(async () => {
+      i += 1
+      const 响应 = i === 1
+        ? { choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'subagent', arguments: JSON.stringify({ task: '探一下' }) } }] } }] }
+        : i === 2
+          ? { choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'probe_tool', arguments: '{}' } }] } }] }
+          : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '收工' } }] }
+      return new Response(JSON.stringify(响应), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+
+    const runner = new AgentRunner()
+    await runner.run({
+      prompt: '派个子代理',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      env: { cwd: dir },
+      enableSubagent: true,
+      tools: [probe],
+      onToolCall: (e) => 父级看到的.push(e.toolName),
+    })
+    await decision.fiber.dispose()
+
+    expect(父级看到的, '父级要看到子代理里的那次工具调用').toContain('probe_tool')
+  }, 20_000)
+})
