@@ -17,6 +17,7 @@ import { assertRequestRebuildable } from './request-invariant.ts'
 import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
+import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
 import {
@@ -237,6 +238,14 @@ if (log.state.planMode) {
       if (ctx.pendingReminders && ctx.pendingReminders.length > 0) {
         for (const r of ctx.pendingReminders) reminderParts.push({ kind: 'repeat-reminder', text: r })
         ctx.pendingReminders.length = 0
+      }
+      // **承诺账本**（spec/agent-runner.md 演进「承诺账本」，G4-38）：从事件日志推导「许过但没做」的事，
+      // 超阈值（`DEFAULT_BROKEN_TURNS` 轮）仍在册 ⇒ 产出一条**模型可见**的提醒（`context/injected` 块）。
+      // 为什么走提醒块而不是新开事件类型：新开一个只在日志里躺着的事件，正是本条要防的
+      // 「只写日志、没人看见」；本仓的提醒通道已经是 model-visible 且落日志的（决策 7）。
+      // 每个承诺只提醒**一次**（`ctx.commitmentsWarned` 进程内去重；状态机的 broken 也保证不会重复产出 op）。
+      for (const op of commitmentReminders(log.snapshot(), ctx.commitmentsWarned)) {
+        reminderParts.push({ kind: 'commitment', text: describeBroken(op) })
       }
       const block = buildContextBlock([...parts, ...reminderParts])
       if (block !== undefined) {
@@ -504,4 +513,26 @@ function toolToDef(tool: Tool): LlmToolDef {
     type: 'function',
     function: { name: tool.name, description: tool.description, parameters: tool.parameters },
   }
+}
+
+/**
+ * 断线承诺的提醒清单（**纯函数 + 进程内去重**）：账本从日志推导 → `checkBroken` 出 ops →
+ * 去掉本轮之前已经提醒过的（`warned` 集合由调用方持有，进程内运行态）。
+ *
+ * 为什么提醒要跨轮去重：断线是**状态**（一直挂着），不是每轮都该报的新事——每轮都提醒等于把
+ * 提醒通道灌成噪声，模型会学会忽略它（同 repeat-reminder 的分级思路）。
+ */
+export function commitmentReminders(
+  events: readonly import('../session/event/schema.ts').SessionEvent[],
+  warned?: Set<string>,
+  threshold = DEFAULT_BROKEN_TURNS,
+): CommitmentOp[] {
+  const 账本 = commitmentsFromEvents(events)
+  const { ops } = advanceCommitments(账本, { type: 'checkBroken', threshold })
+  if (warned === undefined) return ops
+  return ops.filter((op) => {
+    if (warned.has(op.id)) return false
+    warned.add(op.id)
+    return true
+  })
 }

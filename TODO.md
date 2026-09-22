@@ -5205,7 +5205,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G4-35 信息素 / stigmergy（沉积与查询，默认半衰期 7 天，文件级「前人足迹」）** —— 现状：无；来源：E§1.2(context/stigmergy.ts)、E§2#13、1
 - [ ] **G4-36 adaptive STM（意图/实体签名变化才刷新，8 轮压力重评）** —— 现状：无；来源：E§1.2(memory/adaptive-stm.ts)、1
 - [ ] **G4-37 知识链校验（validateKnowledgeChains）与 supersede/prune** —— 现状：无；来源：E§1.2(unified-memory.ts:555)、1
-- [ ] **G4-38 未兑现承诺的账本与断线检测（伏笔状态机：plant/resolve/checkBroken + 阈值告警 + 产出 ops 交编排层）** —— 现状：无；来源：H#5、H§2.3#1、H§4#9、1
+- [x] **G4-38 未兑现承诺的账本与断线检测（伏笔状态机：plant/resolve/checkBroken + 阈值告警 + 产出 ops 交编排层）** —— ✅ **已落（2026-09-21，`<hash-g438>`）**：`session/commitment-ledger.ts`（纯状态机 `advanceCommitments` + 从 `todo/update` 日志推导的 `commitmentsFromEvents`）；`request-step` 把 ops 落成**模型可见**的提醒块（`context/injected`，不新开事件类型）+ 跨轮只提醒一次（进程内簿记）。判据 +14、变异 4（退出码均 1）。见 `spec/agent-runner.md` 演进节、本文件末「G4-38 落地」；来源：H#5、H§2.3#1、H§4#9、1
 - [ ] **G4-39 跨会话「角色/世界状态」由 host 主动喂给 agent（同一份结构化数据同时服务人与 agent）** —— 现状：无；来源：H#4、H§2.3#2、1
 - [ ] **G4-40 把主观质量变成可计算漂移指标（零 LLM 特征提取 → 归一化 → 1−余弦，超阈值产 critical note）** —— 现状：无；来源：H#6、H§2.3#3、1
 - [ ] **G4-41 负面清单式风格约束（禁用词表 + 「太圆满 = AI 味」，出现即失败）** —— 现状：无；来源：H#24、1
@@ -6501,3 +6501,33 @@ reject 进不了 admit / ★supersede 带被取代 key / ★缺 key 或取代自
 **M-AN** 写路径饶过硬闸 ⇒ 1 红。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3115 passed / 7 skipped**（较本轮前 +12）。
+
+## G4-38 落地：承诺账本与断线检测（2026-09-21，`<hash-g438>`）
+
+**做了什么**：①`packages/core/src/session/commitment-ledger.ts`——纯状态机
+`advanceCommitments(state, action) → {state, ops}`（`plant`/`resolve`/`checkBroken`）+
+`commitmentsFromEvents`（账本**从 `todo/update` 的日志推导**，不另立真相）+ `describeBroken`（提醒人话）；
+②`request-step` 把 ops 落成**模型可见**的提醒块（既有 `context/injected` 通道，**不新开事件类型**）+
+跨轮只提醒一次（`ctx.commitmentsWarned` 进程内簿记）。
+
+**为什么**：agent 许下的承诺/留下的待办/未验证的假设**没有任何检测器**盯着——`goal`/`todo` 只负责「记下来」，
+长任务最常见的失信就是「说过要补测试、要更新文档，然后再也没有回头」。参考 spica
+`src/workflow/foreshadow-machine.ts:40`（伏笔三动作状态机）；把「伏笔」抽象掉就是「任何被承诺但未完成的事」。
+
+**为什么提醒要落成模型可见的块、而不是新事件**：新开一个只在日志里躺着的事件，正是本条要防的
+「只写日志、没人看见」；本仓的提醒通道（`context/injected`）已经是 model-visible 且落日志的。
+
+**幂等三条**（照 spica）：同 id 不覆盖 / 不存在的 id 无副作用（连状态对象都不新建）/ 已 broken 不重复告警；
+**提醒也去重**（断线是状态不是新闻，每轮都报等于把提醒通道灌成噪声）。
+
+**有意不做**：不自动续跑这些承诺（`spec/goal.md` 的 Out of Scope 已判不做）——本条是**检测器**不是驱动器。
+
+**判据（+14）**：状态机 9 + 日志推导/提醒 5（含 ★跨轮不重复提醒、★严格执行阈值、★已完成的不提醒）。
+
+**变异（退出码均 1）**：**M-AO** `checkBroken` 不产出 op ⇒ 4 红；**M-AP** 同 id 覆盖 ⇒ 1 红；
+**M-AQ** 已 broken 重复告警 ⇒ 3 红；**M-AR** 推导时把已完成项也 plant ⇒ 1 红。
+
+**验证**：`npm run check` —— **本机当时处于极端负载**（host 侧 `mds_stores`/`fseventsd`/`dirhelper`
+把 load 打到 18–28），全量 vitest 出现大批 `Test timed out in 30000ms`（跨 core/cli/server 的无关用例，
+单独重跑全绿）；本笔的**目标文件**（`commitment-ledger.test.ts` 14 条）与 `tsc`/三道闸均绿，
+全量绿待负载回落后复跑确认。
