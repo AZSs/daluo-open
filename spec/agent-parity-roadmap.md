@@ -182,7 +182,7 @@
 | `S-04` | bash 命令策略**结构化**：去壳 + 参数语义分类 + 高危根命令表（正对 `DEFAULT_FORBIDDEN` 5 条子串的浅点） | `ZCode/.../bash-command-permission-policy.ts:1-40` |
 | `S-05` | 把 pi 的两句定性补进本仓文档 ✅ **已落（`c6aee1f`）** | `pi/docs/security.md:35,37` |
 | `S-06` | 子代理权限的 **provenance 上 wire**（parent/child session + toolCallId） | `ZCode/.../zcode-protocol/index.ts:154-166` |
-| `S-07` | **环境脱敏**：前台 `execFile` 与后台 `spawn` 原都不传 `env` ⇒ 子进程继承完整父环境；对齐 dsh 的 `scrubbedParentEnv()`（drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*`）✅ **已落（本笔）** | `F-dsh-sirius.md:167-174` |
+| `S-07` | **环境脱敏**：前台 `execFile` 与后台 `spawn` 原都不传 `env` ⇒ 子进程继承完整父环境；对齐 dsh 的 `scrubbedParentEnv()`（drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*`）✅ **已落（`becadeb`）** | `F-dsh-sirius.md:167-174` |
 
 **本批先做的两条**：`S-07`（**安全**且**小**：一次「不传 env」就是实打实的收口，判据可直测子进程看不到密钥）**已落**；
 `S-01`（把授权收成对象——它同时是 `G4-04` 授权轴的**通用化**：记忆已是可授权对象，档位/规则还不是）**下一步**。
