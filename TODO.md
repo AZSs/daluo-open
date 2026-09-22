@@ -5365,7 +5365,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G5-01 子代理以独立 worker 会话承载（独立上下文窗口、独立工具集、只回最终结果）** —— 现状：有（深）D§10 跑真实 AgentRunner/EventLog/持久 JSONL；来源：C§10.11、C§1.5、C§4.5；A§4.1、8
 - [ ] **G5-02 子代理嵌套深度可配（0 / 1 / 2 / 3 层 + 环境变量）** —— 现状：有（浅）D§10.1 硬编码单层（TEAM_MAX_DEPTH=1）；来源：C§1.5、C§3.5、C§11.4、C§10.3、4
 - [ ] **G5-03 明确禁止子代理嵌套（并把「即使给 `*` 通配也看不到其它 agent」写死）** —— 现状：有（浅）daluo 亦为单层（D§10.1）；来源：C§4.5、C§5.5、C§11.4、C§10.3、3
-- [x] **G5-04 子代理并发上限与槽位规则（默认 20 + 可配 + 谁占槽谁豁免）** —— **已落（2026-09-22，`本笔`）**：`AsyncAgentRegistry` 增上限（默认 20 + `DALUO_MAX_CONCURRENT_SUBAGENTS` + 构造可注入），超限抛具名 `SubagentLimitError`（**文案唯一来源** `capacityError()`），工具层**在 annotate 之前**预检 → 转 `{kind:'error'}`（**不留半截 `subagent/start`**）；**槽位只由 running 占**、终态自动释放；**只约束后台**（前台内联跑、不占槽）。上游四句逐条对号见 `spec/async-subagent.md` 演进节（「占槽但不被限」与「resume 不检查上限」在本仓**无对等物**，如实记）。判据 +8、变异 5 条。来源：C§1.5、C§11.4、1
+- [x] **G5-04 子代理并发上限与槽位规则（默认 20 + 可配 + 谁占槽谁豁免）** —— **已落（2026-09-22，`659941d`）**：`AsyncAgentRegistry` 增上限（默认 20 + `DALUO_MAX_CONCURRENT_SUBAGENTS` + 构造可注入），超限抛具名 `SubagentLimitError`（**文案唯一来源** `capacityError()`），工具层**在 annotate 之前**预检 → 转 `{kind:'error'}`（**不留半截 `subagent/start`**）；**槽位只由 running 占**、终态自动释放；**只约束后台**（前台内联跑、不占槽）。上游四句逐条对号见 `spec/async-subagent.md` 演进节（「占槽但不被限」与「resume 不检查上限」在本仓**无对等物**，如实记）。判据 +8、变异 5 条。来源：C§1.5、C§11.4、1
 - [ ] **G5-05 子代理上下文传播粒度（fork_turns = none/all/N）** —— 现状：无；来源：G#29、1
 - [ ] **G5-06 子代理会话可续跑（task_id 续同一子会话 / resume subagents）** —— 现状：无；来源：G#29、C§6.5、3
 - [ ] **G5-07 worktree 隔离作为子代理的一等参数（isolation: worktree，结束回传路径）** —— 现状：无；来源：G#30；F§2H36、3
@@ -6925,7 +6925,7 @@ pytest `collected 0 items` + `no tests ran`（exit 5）/ cargo `running 0 tests`
 
 **验证**：`npm run check` 退出码 **0**，全量 **3197 passed / 7 skipped**（本笔 +10，上笔基线 3187）。
 
-## 后台子代理并发上限与槽位规则（2026-09-22，`本笔`）
+## 后台子代理并发上限与槽位规则（2026-09-22，`659941d`）
 
 **做了什么**：`AsyncAgentRegistry` 增并发上限——①默认 **20**（`DEFAULT_MAX_CONCURRENT_SUBAGENTS`）
 + `DALUO_MAX_CONCURRENT_SUBAGENTS` 可配 + 构造参数可注入；②超限抛具名 `SubagentLimitError`，
