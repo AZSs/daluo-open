@@ -415,6 +415,10 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'memory/extract':
       // 记忆闸的裁决留痕（spec/a4-memory.md 演进）：**纯诊断**，不进投影（模型看不见它）。
       return state
+    case 'compaction/reclaim':
+      // reclaim 闸的裁决留痕（spec/compaction.md 演进；工作流② 自审后续）：**纯诊断**，不进投影
+      // （模型看不见它、不改任何会话语义；本事件带 `ignorable: true`）。读侧从**事件**取它。
+      return state
     case 'prompt/cache-break':
       // 缓存断裂归因（spec/llm-transport.md 演进「断裂归因」，G1-04）：**纯遥测，不进投影**——
       // 模型看不见、不参与任何会话语义（本事件带 `ignorable: true`）；读侧（`daluo usage`）

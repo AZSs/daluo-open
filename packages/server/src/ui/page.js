@@ -2936,6 +2936,9 @@
     // 记忆闸的裁决留痕（spec/a4-memory.md 演进，G4-01 自审中项）：**不画对话行**——
     // 它是诊断事实（「这轮为什么没记住某条」），别的可见面是日志与 `daluo memory ls` 那类查询。
     if (ev.type === 'memory/extract') return
+    // reclaim 闸的裁决留痕（spec/compaction.md 演进「闸的裁决留痕」）：**不画对话行**——
+    // 它是诊断事实（「这次为什么没压、差点多少」），别的可见面是日志（`compaction/reclaim` 事件）。
+    if (ev.type === 'compaction/reclaim') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
 
