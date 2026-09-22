@@ -4895,7 +4895,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **S-04 bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表** —— 正对我们
   `DEFAULT_FORBIDDEN` 5 条子串的浅点（`D-daluo-audit.md:81-100` 已记）。
   参考：`ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:1-40`。
-- [x] **S-05 把 pi 的两句定性补进本仓文档** —— **已落（见本笔；hash 待回填）**：
+- [x] **S-05 把 pi 的两句定性补进本仓文档** —— **已落（`c6aee1f`）**：
   ①部分进程内沙箱**容易被误当成安全边界** ⇒ 补进 `spec/sandbox.md` 新增的「**§5 边界级别：本档位对谁有效、仍然可触达什么**」
   （含一张逐条取源的「开沙箱后仍可触达什么」表 + 两条**不做承诺**：不承诺挡住已放行命令自己做的事、要更强边界换层用容器/VM）；
   ②**仓库文件/文档/context 文件的注入是预期风险** ⇒ 补进 `spec/system-prompt.md` 决策 6 的「**不承诺什么**」段（照引 pi 原文）。
