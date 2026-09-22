@@ -111,3 +111,37 @@ const requestStep: Step = {
 
 - **本模块是「串起来」的分水岭**：跑通 = 事件日志(①) + steps(③) + 决策点(②) + 真实 transport 第一次协同产出真实会话。
 - 真实冒烟：CLI 或手动脚本用 .env 真 key 跑一次完整 run（非单测——单测 mock LLM 保持确定性）。
+
+## 演进：承诺账本与断线检测（2026-09-21，G4-38 / H#5、H§2.3#1、H§4#9）
+
+**缺口**：agent 在对话里许下的承诺、留下的待办、未验证的假设——**没有任何检测器**盯着它们。
+`goal`/`todo` 只是「记下来」，没有「久了没兑现就告警」；而长任务最常见的失信形态就是
+「说过要补测试、要更新文档、要回头验证某个假设，然后再也没有回头」。
+
+**参考实现**：spica `src/workflow/foreshadow-machine.ts:40`——`advanceForeshadow` 三动作
+（`plant`/`resolve`/`checkBroken`），**纯函数**返回 `{state, ops}`；超阈值（它默认 50 章）未回收
+标 `broken` 并**产出 op**，副作用交编排层。把「伏笔」抽象掉就是**「任何被承诺但未完成的事」**。
+
+**本仓做法**（`session/commitment-ledger.ts` + `request-step` 的提醒接线）：
+
+| 设计点 | 做法与理由 |
+|---|---|
+| 账本来源 | **从事件日志推导**（`commitmentsFromEvents` 读 `todo/update` 的整表快照）：未完成项 ⇒ `plant`，之后不在册/已完成 ⇒ `resolve`。不另立真相（原则①）——承诺的证据本来就是模型自己写的清单 |
+| 「轮」的口径 | 用**事件 seq**（本仓天然的游标），不引第二个时钟 |
+| 状态机 | **纯函数** `advanceCommitments(state, action) → {state, ops}`，自己不落盘、不提醒（对齐 spica 的 `apply_*` 模式） |
+| 幂等三条 | ①`plant` 同 id **不覆盖**（原话与原轮次才是承诺的证据）；②`resolve` 不存在的 id **无副作用**（连状态对象都不新建）；③`checkBroken` 对已 broken 的**不重复告警** |
+| 阈值 | `DEFAULT_BROKEN_TURNS = 30`（轮）；判定是**严格大于**（恰好等于不算断线） |
+| 副作用出口 | `request-step` 把 ops 落成**模型可见的提醒块**（`context/injected`，决策 7 的既有通道），**不新开事件类型**——新开一个只在日志里躺着的事件，正是本条要防的「只写日志、没人看见」 |
+| 提醒去重 | 每个承诺**只提醒一次**（`ctx.commitmentsWarned` 进程内簿记）：断线是**状态**不是新闻，每轮都报会把提醒通道灌成噪声、模型学会忽略它 |
+
+**有意不做**：不自动「续跑」这些承诺（`spec/goal.md` 的 Out of Scope 已判「goal 驱动的自动续跑」不做）——
+本条是**检测器**，不是驱动器；发现断线后怎么办由模型/用户决定（提醒文案里给了两条出路：现在做掉，或明确说清不做了）。
+
+**判据**：`core/test/session/commitment-ledger.test.ts` 14 条——状态机 9（plant 记埋设轮次 /
+★同 id 不覆盖 / ★不存在 id 无副作用 / 已 resolved 不重复回收 / ★超阈值出 op 且标 broken /
+严格大于 / ★第二次 checkBroken 不重复出 op / 默认阈值常量 / 人话文案含 id 与轮次）+
+日志推导与提醒 5（★未完成 ⇒ plant、完成 ⇒ resolve / ★一直挂着仍是 pending / ★超阈值出提醒且**跨轮不重复** /
+没超阈值不打扰 / 已完成的到死都不提醒）。
+
+**变异（退出码均 1）**：**M-AO** `checkBroken` 不产出 op ⇒ 4 红；**M-AP** `plant` 同 id 覆盖 ⇒ 1 红；
+**M-AQ** 已 broken 重复告警 ⇒ 3 红；**M-AR** 推导时把已完成项也 plant ⇒ 1 红。

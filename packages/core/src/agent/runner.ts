@@ -925,6 +925,7 @@ export class AgentRunner {
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],
+      commitmentsWarned: new Set<string>(),
     }
     await scheduler.run(log, stepCtx)
 

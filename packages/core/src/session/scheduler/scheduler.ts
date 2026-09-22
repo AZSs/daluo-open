@@ -83,6 +83,11 @@ export interface StepContext {
   /** 待注入的重复提醒（tool-dispatch push → request step 消费即清）。 */
   pendingReminders?: string[]
   /**
+   * 已提醒过的**断线承诺**（G4-38）：进程内运行态，防「同一件事每轮都提醒」（断线是状态不是新闻）。
+   * 为何不放日志：它是本 run 的提醒簿记，进程死即灭（原则①豁免）；账本本身每轮从日志重推。
+   */
+  commitmentsWarned?: Set<string>
+  /**
    * 重复调用熔断记录（spec/repeat-reminder.md）：`repeat-guard` step 命中时置，
    * runner 读它生成终止说明 + `stopReason: 'repeat-loop'`。缺省 undefined = 未熔断。
    */
