@@ -1,0 +1,57 @@
+/**
+ * 子进程环境脱敏（spec/sandbox.md 演进「子进程环境」，S-07 / dsh `scrubbedParentEnv()`）。
+ *
+ * **缺陷对象**：bash 前台 `execFile` 与后台 `spawn` 此前**都不传 `env`** ⇒ 子进程继承**完整父环境**——
+ * 包括 `DALUO_LLM_API_KEY` 这类（实测：父进程里有、子进程 `printenv` 就能读到）。
+ * dsh 的纪律：「Never hand untrusted output the ambient environment or predictable paths」
+ * （`F-dsh-sirius.md:167-174`）。
+ *
+ * **与 `memory/scrub.ts` 不是一回事**：那是**记忆写入前**的敏感内容过滤（对齐天枢 memory-scrub），
+ * 不管子进程环境；这里是**发给子进程前**摘掉敏感变量。
+ *
+ * **为什么只 drop、不做 tombstone**（dsh 会补一条空值覆盖）：空串与「未设」在某些工具里语义不同
+ * （`no_proxy=''` 会让 curl 走代理、`FOO=''` 会让 `[ -n "$FOO" ]` 为假但 `env` 里仍看得见它），
+ * 而本仓今天**没有**需要「变量在场但为空」的场景 ⇒ 只做最小的那一步（删掉），并在 spec 里写明这条差异。
+ */
+export interface SensitiveEnvPattern {
+  /** 模式名（审计用）。 */
+  name: string
+  /** 匹配**变量名**（不匹配值）。 */
+  test: (name: string) => boolean
+  /** 为什么要摘它（**每条都要有理由**，防「一刀切」式脱敏混进来）。 */
+  reason: string
+}
+
+/** 四类敏感变量名（对齐 dsh：`*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`，大小写不敏感）。 */
+export const SENSITIVE_ENV_PATTERNS: readonly SensitiveEnvPattern[] = [
+  { name: 'key', test: (n) => /KEY/i.test(n), reason: 'API/SSH/签名密钥（DALUO_LLM_API_KEY 等）' },
+  { name: 'secret', test: (n) => /SECRET/i.test(n), reason: '客户端密钥/共享密钥' },
+  { name: 'token', test: (n) => /TOKEN/i.test(n), reason: '访问令牌（GH_TOKEN/GITHUB_TOKEN 等）' },
+  { name: 'password', test: (n) => /PASSWORD/i.test(n), reason: '口令（DB_PASSWORD 等）' },
+]
+
+/** 显式放行清单（`DALUO_BASH_ENV_PASSTHROUGH=A,B`）：名字命中敏感模式但**确实需要**传给子进程时用。 */
+export const ENV_PASSTHROUGH_VAR = 'DALUO_BASH_ENV_PASSTHROUGH'
+
+/**
+ * 给**任意子进程**用的 env：在父环境基础上摘掉敏感变量（名字命中 `SENSITIVE_ENV_PATTERNS`）。
+ * `env` 可注入（判据直喂真形状）；`passthrough` 可注入（缺省读 `DALUO_BASH_ENV_PASSTHROUGH`）。
+ */
+export function scrubbedParentEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  passthrough?: readonly string[],
+): NodeJS.ProcessEnv {
+  const 放行 = new Set(
+    (passthrough ?? (env[ENV_PASSTHROUGH_VAR] ?? '').split(',')).map((s) => s.trim()).filter((s) => s !== ''),
+  )
+  const out: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(env)) {
+    if (放行.has(name)) {
+      out[name] = value
+      continue
+    }
+    if (SENSITIVE_ENV_PATTERNS.some((p) => p.test(name))) continue
+    out[name] = value
+  }
+  return out
+}

@@ -9,6 +9,7 @@ import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
 import { interpretNonZeroExit } from '../command-semantics.ts'
+import { scrubbedParentEnv } from '../env-scrub.ts'
 import { BASH, TASK_LIST, TASK_STOP } from './names.ts'
 
 const execFileAsync = promisify(execFile)
@@ -96,6 +97,10 @@ export const bashTool: Tool = {
       const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {
         timeout: timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
+        // **子进程环境脱敏**（spec/sandbox.md 演进「子进程环境」，S-07）：不传 env 就会继承完整父环境
+        // （包括 `DALUO_LLM_API_KEY`），而这条命令可能是模型写的、也可能读的是不可信仓库里的脚本。
+        // 显式放行用 `DALUO_BASH_ENV_PASSTHROUGH=A,B`（见 env-scrub.ts）。
+        env: scrubbedParentEnv(),
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
       })
