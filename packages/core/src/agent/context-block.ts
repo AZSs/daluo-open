@@ -40,3 +40,23 @@ export function contextNotePart(note: string): ContextPart {
 /** 注：曾经的 `injectUserContext`（把块插在「最后一个 user 消息之前」）已随 `spec/system-prompt.md`
  *  决策 7 删除——块改为**落日志**（`context/injected` + fold 渲染），不再往 messages 里临时插。 */
 
+/**
+ * 上下文块**要不要注入**（纯函数，2026-09-22 自审轻项修正）。
+ *
+ * 原先只跟**最后一条** `context` 块逐字比：于是「本轮有提醒（块 = A+提醒）→ 下轮提醒消费掉（块 = A）」
+ * 会**来回各追加一次** —— 多两条 `context/injected`，而且**前缀从该点起重算**（缓存白炸一次）。
+ * 改成跟**最近 `window` 条**比：同一份块出现过就不再重复注入（去重窗口有界，防「很久以前注入过」
+ * 把后来的新块吃掉）。
+ */
+export const CONTEXT_DEDUPE_WINDOW = 5
+
+export function shouldInjectContext(
+  history: readonly string[],
+  block: string,
+  window = CONTEXT_DEDUPE_WINDOW,
+): boolean {
+  const 近期 = history.slice(Math.max(0, history.length - window))
+  // 判「已经有过」：逐字相等，**或**它是一份更长版本的前缀——后者正是提醒进出那一幕
+  // （历史上是 `A+提醒`，这一轮提醒被消费掉只剩 `A` ⇒ 没有新信息，不该再注入一次）。
+  return !近期.some((已注入) => 已注入 === block || 已注入.startsWith(block))
+}

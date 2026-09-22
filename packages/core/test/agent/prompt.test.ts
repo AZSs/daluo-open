@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT } from '../../src/agent/request-step.ts'
-import { buildContextBlock, contextNotePart } from '../../src/agent/context-block.ts'
+import { buildContextBlock, contextNotePart, shouldInjectContext } from '../../src/agent/context-block.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -272,10 +272,12 @@ describe('extraSystem → 动态 context 块（不进 system，**进日志**）'
     // **判据翻面**（决策 7）：历史里那条首轮块（含 memory）**会留在日志里**（所以不能再"把所有上下文消息拼起来"判），
     // 要判的是**这一轮新注入的块**——它不该再带 memory（去重语义不变）。
     const ctxMsgs = captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:'))
-    const 本轮块 = String(ctxMsgs.at(-1)?.content ?? '')
-    expect(本轮块, '本轮块的形状在（否则下面是空断言）').toContain('[context:')
-    expect(本轮块, '第二轮不再注入该记忆').not.toContain('[context:memory]')
-    expect(memorySession.used).toBe(1)
+    // **判据再翻面**（2026-09-22，去重窗口）：第二轮**没有任何新信息**（日期/工作区都没变、记忆已被会话去重）
+    // ⇒ 新块是首轮块的**前缀** ⇒ 按 `shouldInjectContext` 不追加。故这里不该再期待「一条不带 memory 的新块」，
+    // 而要期待「**没有新块**」：历史里那条首轮块仍在（它带着被召回的记忆——那正是模型已经看到过的东西）。
+    expect(ctxMsgs.length, '第二轮不再追加新块（没有新信息）').toBe(1)
+    expect(String(ctxMsgs[0]?.content ?? ''), '留在历史里的那条首轮块带记忆').toContain('[context:memory]')
+    expect(memorySession.used, '记忆去重记账不变').toBe(1)
 
     // 块（含被召回的记忆事实）**现在也落在会话日志里**——「模型可见 ⟺ 已持久引用」的必然结果。
     // 如实记：这条从前是"不进日志"，翻面的代价是**日志里会含被召回的记忆事实**（也在 spec 决策 7 记了）。
@@ -440,5 +442,36 @@ describe('多工件产出的并行指引（2026-09-15 补；起因：站点 5 �
   it('★ workflow 指引：多工件同样用 DAG；有依赖的加 dependsOn（如总览依赖各章）', () => {
     expect(WORKFLOW_PROMPT).toContain('多工件产出同理')
     expect(WORKFLOW_PROMPT).toContain('dependsOn')
+  })
+})
+
+/**
+ * 上下文块的**去重窗口**（2026-09-22 自审轻项）：原先只跟**最后一条** `context` 块逐字比 ——
+ * 于是「本轮有提醒（块 = A+提醒）→ 下轮提醒消费掉（块 = A）」会**来回各追加一次**，
+ * 多两条 `context/injected`、且前缀从该点起重算（缓存白炸一次）。改成跟**最近 K 条**比即可。
+ */
+describe('shouldInjectContext（去重窗口）', () => {
+  it('完全相同的块（历史里出现过）⇒ 不注入', () => {
+    expect(shouldInjectContext(['A', 'B'], 'B')).toBe(false)
+    expect(shouldInjectContext(['A', 'B'], 'A'), '不是最后一条也算出现过').toBe(false)
+  })
+
+  it('★ 提醒进出不再来回重写：历史里有 `A+提醒`，现在要注入 `A` ⇒ 跳过（A 是它的前缀，没有新信息）', () => {
+    expect(shouldInjectContext(['A+提醒'], 'A')).toBe(false)
+  })
+
+  it('反向要**注入**：历史上只有 `A`，这一轮多了提醒（`A+提醒`）⇒ 那是新信息', () => {
+    expect(shouldInjectContext(['A'], 'A+提醒')).toBe(true)
+  })
+
+  it('真·新块 ⇒ 注入', () => {
+    expect(shouldInjectContext(['A', 'B'], 'C')).toBe(true)
+    expect(shouldInjectContext([], 'A')).toBe(true)
+  })
+
+  it('窗口有界：超出窗口的老块不算（防「很久以前注入过」把新块吃掉）', () => {
+    const 历史 = ['老块', ...Array.from({ length: 5 }, (_, i) => `新${i}`)]
+    expect(shouldInjectContext(历史, '老块', 5), '窗口 5 ⇒ 老块在窗外').toBe(true)
+    expect(shouldInjectContext(历史, '老块', 6)).toBe(false)
   })
 })
