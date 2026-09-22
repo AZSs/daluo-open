@@ -139,7 +139,7 @@ if (input.enableSubagent) {
 `subagent/start|report`、`verify/verdict`）。加前缀要改回调契约与所有消费方（TUI/server），
 换来的只是视觉区分——**先不做**，真嫌混再按现场证据加。
 
-## 演进：**子代理的 worktree 隔离**（`isolation: 'worktree'`，2026-09-22，G5-07）
+## 演进：**子代理的 worktree 隔离**（`isolation: 'worktree'`，2026-09-22，G5-07，`8c5cbdc`）
 
 > 原语在 `spec/workspace-worktree.md`（`G3-26`）：`createWorktree` / `listWorktrees` / `resetWorktree` /
 > `removeWorktree` + 八类具名错误。本节只说**接线**与**生命周期**。
