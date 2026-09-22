@@ -17,6 +17,8 @@ import type { RunOutput } from '../runner.ts' // type-only（解环：运行时�
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
 import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
 import { createStallWatchdog, deriveStallThreshold, DEFAULT_STALL_LIMITS, type StallLimits, type StallThresholdConfig } from '../stall-watchdog.ts'
+import { LLM_FIRST_BYTE_TIMEOUT_MS, LLM_STREAM_IDLE_MS } from '../../llm/client.ts'
+import { BASH_DEFAULT_TIMEOUT_MS } from './bash.ts'
 import { SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -119,6 +121,12 @@ export interface SubagentDeps {
   stallThresholdConfig?: StallThresholdConfig
   /** 提供方档：slow provider 的首字节预算翻倍（缺省 'default'）。 */
   stallProvider?: 'default' | 'slow'
+  /**
+   * **内层超时**（`P0-03` 第四件）：子代理里真正会先开枪的那几层。
+   * 缺省 = LLM 流式 idle / LLM 首字节 / 命令超时（**同一份常量**，不各写一份数字）；
+   * 判据用小值注入（极小阈值要配极小内层，否则阶梯下限会把它抬回真实量级）。
+   */
+  stallInnerTimeoutsMs?: readonly number[]
   /** 看门狗外发的「看起来卡住了」提示（缺省什么都不做——CLI/UI 想显示就传）。 */
   onWatchdogNotice?: (text: string) => void
 }
@@ -163,7 +171,13 @@ function watchdogFor(
    * 显式 `stallLimits` 赢（判据用小阈值注入）。
    */
   const 推导 = deriveStallThreshold(
-    { inputTokens: Math.ceil(task.length * 0.25), ...(deps.stallProvider !== undefined ? { provider: deps.stallProvider } : {}) },
+    {
+      inputTokens: Math.ceil(task.length * 0.25),
+      ...(deps.stallProvider !== undefined ? { provider: deps.stallProvider } : {}),
+      // **内层**（`P0-03` 第四件）：子代理里真正会先开枪的那几层——LLM 首字节 / 流式 idle / 命令超时。
+      // 看门狗是外层，必须严格晚于它们 + grace（否则它抢先，内层的诊断与部分产出一起丢）。
+      innerTimeoutsMs: deps.stallInnerTimeoutsMs ?? [LLM_STREAM_IDLE_MS, LLM_FIRST_BYTE_TIMEOUT_MS, BASH_DEFAULT_TIMEOUT_MS],
+    },
     deps.stallThresholdConfig,
   )
   const 限额 = deps.stallLimits ?? { ...DEFAULT_STALL_LIMITS, noLivenessMs: 推导.ms }

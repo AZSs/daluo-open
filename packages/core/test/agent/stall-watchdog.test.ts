@@ -185,6 +185,26 @@ describe('静默阈值推导（P0-03 第一件：慢 ≠ 死）', () => {
       expect(() => deriveStallThreshold({ retries: bad }), String(bad)).toThrow()
     }
   })
+
+  /**
+   * ★ **开枪次序**（`P0-03` 第四件）：外层必须严格晚于内层 + grace。
+   * 真实形态：默认推导给小任务 120s，而 LLM 首字节超时**也是** 120s ⇒ 等值即竞态；
+   * 把内层传进来之后，阈值被**抬到** 120s + 30s grace = 150s。
+   */
+  it('★ 内层被抬进阈值：小任务从「120s == 内层」抬到 150s；大任务本就更大 ⇒ 不变', () => {
+    const 内层 = [90_000, 120_000, 600_000] // 流式 idle / 首字节 / 命令超时
+    const 小 = deriveStallThreshold({ inputTokens: 0, innerTimeoutsMs: 内层 })
+    expect(小.ms, '必须严格晚于内层（600s）+ grace 30s').toBe(630_000)
+    expect(小.parts.some((p) => p.label.includes('阶梯下限'))).toBe(true)
+    // 大任务公式值 300s **小于** 阶梯下限 ⇒ 仍被抬到 630s（不因为「公式够大」就跳过阶梯校验）
+    const 大 = deriveStallThreshold({ inputTokens: 351_000, innerTimeoutsMs: 内层 })
+    expect(大.ms).toBe(630_000)
+    // 内层只有小值时，公式值更大 ⇒ 阶梯不参与
+    const 内层小 = [90_000]
+    expect(deriveStallThreshold({ inputTokens: 351_000, innerTimeoutsMs: 内层小 }).ms).toBe(300_000)
+    // 不传内层 ⇒ 老行为（兼容既有装配）
+    expect(deriveStallThreshold({ inputTokens: 0 }).ms).toBe(120_000)
+  })
 })
 
 describe('driver（注入假调度器）', () => {
