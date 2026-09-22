@@ -261,6 +261,28 @@ export const PromptCacheBreakSchema = BaseEventSchema.extend({
   prevSystemSeq: z.number().int().positive().optional(),
 })
 
+/**
+ * memory/extract（演进 2026-09-22，spec/a4-memory.md 演进「闸的裁决留痕」，G4-01 自审中项）：
+ * **自动提取这一轮的裁决结果**——写了哪些、拒了哪些、为什么。
+ *
+ * 为什么要有它：闸的拒绝理由此前**只在内存里**（runner 只取 `admitted`）⇒ 产物里根本看不出
+ * 「这条为什么没被记住」。而 `essence-gate` 的核心主张正是「答不出『可迁移到哪』的不配入库」——
+ * 那就必须留下**判断的痕迹**，否则闸偏宽/偏严都无从发现（后续的闸门反馈闭环也要吃这个数据）。
+ *
+ * **`ignorable: true`**：不进 fold 投影、不参与会话语义（纯诊断）；旧版跳过 + 如实报告即可。
+ */
+export const MemoryExtractSchema = BaseEventSchema.extend({
+  type: z.literal('memory/extract'),
+  /** 过闸并入账的 key。 */
+  admitted: z.array(z.string()),
+  /** 被拒的候选与理由（**理由要能被人看见**，不是丢掉）。 */
+  rejected: z.array(z.object({ key: z.string(), reason: z.string() })),
+  /** 走取代链的 key（可选）。 */
+  superseded: z.array(z.string()).optional(),
+  /** true = LLM 输出不可解析 ⇒ **fail-closed 一条没写**（与「判完都拒了」区分开）。 */
+  failedClosed: z.boolean().optional(),
+})
+
 /** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */
 export const SubagentStartSchema = BaseEventSchema.extend({
   type: z.literal('subagent/start'),
@@ -790,6 +812,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   PolicyProfileSchema,
   PromptSystemSchema,
   PromptCacheBreakSchema,
+  MemoryExtractSchema,
   SubagentStartSchema,
   SubagentReportSchema,
   VerifyVerdictSchema,

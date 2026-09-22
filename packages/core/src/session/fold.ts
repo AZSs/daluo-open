@@ -412,6 +412,9 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 这一轮真正发出去的 system（spec/web-ui.md 决策 49）：**元数据，不进 messages 投影**——
       // 它不是对话内容，页面从事件里取它显示（页面的那个开关）。
       return state
+    case 'memory/extract':
+      // 记忆闸的裁决留痕（spec/a4-memory.md 演进）：**纯诊断**，不进投影（模型看不见它）。
+      return state
     case 'prompt/cache-break':
       // 缓存断裂归因（spec/llm-transport.md 演进「断裂归因」，G1-04）：**纯遥测，不进投影**——
       // 模型看不见、不参与任何会话语义（本事件带 `ignorable: true`）；读侧（`daluo usage`）
