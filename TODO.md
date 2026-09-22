@@ -5207,7 +5207,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G4-37 知识链校验（validateKnowledgeChains）与 supersede/prune** —— 现状：无；来源：E§1.2(unified-memory.ts:555)、1
 - [x] **G4-38 未兑现承诺的账本与断线检测（伏笔状态机：plant/resolve/checkBroken + 阈值告警 + 产出 ops 交编排层）** —— ✅ **已落（2026-09-21，`ab7e148`）**：`session/commitment-ledger.ts`（纯状态机 `advanceCommitments` + 从 `todo/update` 日志推导的 `commitmentsFromEvents`）；`request-step` 把 ops 落成**模型可见**的提醒块（`context/injected`，不新开事件类型）+ 跨轮只提醒一次（进程内簿记）。判据 +14、变异 4（退出码均 1）。见 `spec/agent-runner.md` 演进节、本文件末「G4-38 落地」；来源：H#5、H§2.3#1、H§4#9、1
 - [ ] **G4-39 跨会话「角色/世界状态」由 host 主动喂给 agent（同一份结构化数据同时服务人与 agent）** —— 现状：无；来源：H#4、H§2.3#2、1
-- [x] **G4-40 把主观质量变成可计算漂移指标（零 LLM 特征提取 → 归一化 → 1−余弦，超阈值产 critical note）** —— ✅ **已落（2026-09-21，`<hash-g440>`）**：`agent/style-drift.ts`（8 维零词表特征 → 按经验上界归一化 → `1−余弦` → 超阈值产 `[critical][style]` note，阈值可配）+ `daluo usage` 读侧一行（前一半当基线、后一半当现状；样本不足不报）。判据 +13、变异 3（退出码均 1）。见 `spec/agent-runner.md` 演进节、本文件末「G4-40 落地」；来源：H#6、H§2.3#3、1
+- [x] **G4-40 把主观质量变成可计算漂移指标（零 LLM 特征提取 → 归一化 → 1−余弦，超阈值产 critical note）** —— ✅ **已落（2026-09-21，`61b0ae8`）**：`agent/style-drift.ts`（8 维零词表特征 → 按经验上界归一化 → `1−余弦` → 超阈值产 `[critical][style]` note，阈值可配）+ `daluo usage` 读侧一行（前一半当基线、后一半当现状；样本不足不报）。判据 +13、变异 3（退出码均 1）。见 `spec/agent-runner.md` 演进节、本文件末「G4-40 落地」；来源：H#6、H§2.3#3、1
 - [ ] **G4-41 负面清单式风格约束（禁用词表 + 「太圆满 = AI 味」，出现即失败）** —— 现状：无；来源：H#24、1
 - [ ] **G4-42 多路召回合并 rerank（结构化/summary/vector/timeline 四路 → 同章合并 → 远章稳定优先 → 限流 5 章）** —— 现状：无；来源：H§2.3、1
 - [ ] **G4-43 contextual embedding（先让 LLM 给片段写 20-40 字上下文前缀再 embed）** —— 现状：无；来源：H#11、H§2.4#5、1
@@ -6559,7 +6559,7 @@ reject 进不了 admit / ★supersede 带被取代 key / ★缺 key 或取代自
 
 **未做**：不自动重试超时用例（那会把「真挂死」也放过）；不设 `testTimeout` 更宽（30s 已是按证据放宽过的值）。
 
-## G4-40 落地：风格漂移的可计算指标（2026-09-21，`<hash-g440>`）
+## G4-40 落地：风格漂移的可计算指标（2026-09-21，`61b0ae8`）
 
 **做了什么**：①`packages/core/src/agent/style-drift.ts`——`extractStyleFeatures`（8 维**零词表**特征：
 句长/短句比/段长/**代码块占比**/行内代码占比/列表行占比/标题行占比/中英比）+ `featureVector`（按经验上界
