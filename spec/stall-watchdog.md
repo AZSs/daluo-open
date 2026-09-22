@@ -123,3 +123,12 @@ agent 卡住时（LLM 不回字节 / 工具不返回），daluo **不可判定�
 **M2** 不计重试窗口 ⇒ **3 红**（事故样本变 270s——刚好等于那条合法等待，等于白修）；
 **M3** 规模未知时装作知道 ⇒ 1 红；**M4** 非法值静默夹取 ⇒ 1 红；
 **M5** 接线上退回固定阈值 ⇒ 1 红（判据超时：真阈值不触发，永不 resolve 的 run 不会结束）。
+
+### 附带修复：外层阈值被**抬**到合规位置（`P0-03` 第四件 · 开枪次序）
+
+上一版把看门狗阈值默认成 120s，而 **LLM 首字节超时也正好是 120s**——**等值即竞态**：
+同一毫秒两枪齐发，外层每赢一次就吃掉内层那条可诊断的错误（`LlmTimeoutError`）与部分产出。
+修法（`agent/timeout-ladder.ts` + `deriveStallThreshold` 的 `innerTimeoutsMs`）：
+外层阈值 = `max(公式值, max(内层) + grace)`——**抬**到合规位置，不靠装配方记得加。
+子代理那三层内层取**同一份常量**（`LLM_STREAM_IDLE_MS` / `LLM_FIRST_BYTE_TIMEOUT_MS` /
+`BASH_DEFAULT_TIMEOUT_MS`，判据用极小值注入）。详见 `spec/timeout-ladder.md`。

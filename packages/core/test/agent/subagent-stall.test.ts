@@ -76,11 +76,12 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
   it('★ 任务越大 ⇒ 判死阈值越长（大任务不再被小阈值误杀；文案里带推导）', async () => {
     const dir = await tempDir()
     /** 极小配置：基础 40ms + 每桶 40ms（每 10 token 一桶）+ 0 重试窗 ⇒ 3 桶封顶 = 160ms。 */
-    const 配置 = { baseMs: 40, slowBaseMs: 80, perBucketTokens: 10, perBucketMs: 40, maxBuckets: 3, retryWindowMs: 0, ceilingMs: 100_000 }
+    const 配置 = { baseMs: 40, slowBaseMs: 80, perBucketTokens: 10, perBucketMs: 40, maxBuckets: 3, retryWindowMs: 0, ceilingMs: 100_000, graceMs: 30_000 }
     let 收到的信号: AbortSignal | undefined
     const tool = createSubagentTool({
       cwd: dir,
       stallThresholdConfig: 配置,
+      stallInnerTimeoutsMs: [],
       annotate: async () => {},
       subagentTools: [],
       runSubagent: async ({ signal }) => {
@@ -97,6 +98,36 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
     const msg = r.kind === 'error' ? r.message : ''
     expect(msg, `推导值要出现在文案里：${msg}`).toContain('160ms')
     expect(msg).toContain('规模上浮（3 桶')
+  }, 20_000)
+
+  /**
+   * ★ **阶梯下限真的参与推导**（`P0-03` 第四件接线）：内层报得比公式值大 ⇒ 阈值被抬到
+   * `内层 + grace`，且这件事**出现在文案里**（否则接线坏了没人知道）。
+   */
+  it('★ 内层超时把阈值抬起来（阶梯下限参与推导，文案带分项）', async () => {
+    const dir = await tempDir()
+    /** 极小配置 + grace 0：公式值 40ms，而内层 500ms ⇒ 阈值应为 500ms。 */
+    const 配置 = { baseMs: 40, slowBaseMs: 80, perBucketTokens: 10, perBucketMs: 40, maxBuckets: 3, retryWindowMs: 0, ceilingMs: 100_000, graceMs: 0 }
+    let 收到的信号: AbortSignal | undefined
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallThresholdConfig: 配置,
+      stallInnerTimeoutsMs: [500],
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ signal }) => {
+        收到的信号 = signal
+        await new Promise<void>((_res, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        return { reply: 'x', logFile: 'x' }
+      },
+    })
+    const r = await tool.run({ task: '小任务' })
+    expect(收到的信号!.aborted, '阈值被抬到 500ms ⇒ 到点仍会中止').toBe(true)
+    const msg = r.kind === 'error' ? r.message : ''
+    expect(msg, `阶梯下限要出现在文案里：${msg}`).toContain('500ms')
+    expect(msg).toContain('阶梯下限')
   }, 20_000)
 
   it('★ 有进展就不判死（工具调用是进展；模型增量只算活着）', async () => {

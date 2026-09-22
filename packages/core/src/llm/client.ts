@@ -164,10 +164,17 @@ export function streamErrorOf(chunk: unknown): { code: string | undefined; messa
   return { code, message }
 }
 
-/** 默认请求超时（只盖首字节；流式正文另由 idle watchdog 兜）。可被 env `DALUO_LLM_TIMEOUT_MS` 覆盖。 */
-const DEFAULT_TIMEOUT_MS = 120_000
+/**
+ * 默认请求超时（只盖首字节；流式正文另由 idle watchdog 兜）。可被 env `DALUO_LLM_TIMEOUT_MS` 覆盖。
+ *
+ * **导出**（`P0-03` 第四件 · 超时开枪次序）：这是**内层**——外层（停顿看门狗等）必须**严格晚于**
+ * 它 + 一个 grace，否则外层抢先开枪会把这条可诊断的错误（`LlmTimeoutError`）换成一个笼统的
+ * 「没进展」，而且丢掉部分产出（上游事故：外层 30s 早于内层预算开枪，`delegate` 调用被 reject）。
+ * 故 `agent/timeout-ladder.ts` 要按**同一份数字**校验次序，不能各写一份。
+ */
+export const LLM_FIRST_BYTE_TIMEOUT_MS = 120_000
 /** 默认流式 idle 阈值（无 chunk 超时 → abort，对齐上游 90s watchdog）。 */
-const DEFAULT_STREAM_IDLE_MS = 90_000
+export const LLM_STREAM_IDLE_MS = 90_000
 /** 默认最大重试次数（0 = 只试 1 次；对齐上游可配，取小保交互延迟）。 */
 const DEFAULT_MAX_RETRIES = 2
 
@@ -239,11 +246,11 @@ export class LlmClient {
     // 三级取超时：构造入参 > config（env `DALUO_LLM_TIMEOUT_MS`）> 默认 120s。
     // config 这级是补的：产品入口只 `new LlmClient(config)`、从不传入参，此前 env 配了也不生效
     // （spec/llm-transport.md 却写「默认如 120s，可配」）。maxRetries/fallbackModels 同款三级。
-    this.timeoutMs = timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.timeoutMs = timeoutMs ?? config.timeoutMs ?? LLM_FIRST_BYTE_TIMEOUT_MS
     this.maxRetries = retry.maxRetries ?? config.maxRetries ?? DEFAULT_MAX_RETRIES
     this.baseDelayMs = retry.baseDelayMs ?? 500
     this.fallbackModels = retry.fallbackModels ?? config.fallbackModels ?? []
-    this.streamIdleMs = retry.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS
+    this.streamIdleMs = retry.streamIdleTimeoutMs ?? LLM_STREAM_IDLE_MS
   }
 
   /**

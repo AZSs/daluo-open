@@ -16,6 +16,8 @@
  * 时间在走、但**不该**把配额烧掉——否则用户去倒杯水回来发现「看门狗已经放弃了」。
  */
 
+import { DEFAULT_GRACE_MS } from './timeout-ladder.ts'
+
 export interface StallLimits {
   /** 多久没有 liveness 才算一次「停顿」（毫秒）。 */
   noLivenessMs: number
@@ -49,6 +51,8 @@ export interface StallThresholdConfig {
   retryWindowMs: number
   /** 硬上界：再大的输入也不无限等。 */
   ceilingMs: number
+  /** 外层要比内层多留的余量（`P0-03` 第四件；缺省见 `DEFAULT_GRACE_MS`）。 */
+  graceMs: number
 }
 
 export const STALL_THRESHOLD: StallThresholdConfig = {
@@ -59,6 +63,7 @@ export const STALL_THRESHOLD: StallThresholdConfig = {
   maxBuckets: 3,
   retryWindowMs: 30_000,
   ceilingMs: 900_000,
+  graceMs: DEFAULT_GRACE_MS,
 }
 
 export interface StallThreshold {
@@ -79,7 +84,17 @@ export interface StallThreshold {
  * 非法值 **fail loud**（不静默夹取：夹取会让「我明明给了 100」变成一个查不出来的谜）。
  */
 export function deriveStallThreshold(
-  input: { inputTokens?: number; provider?: 'default' | 'slow'; retries?: number },
+  input: {
+    inputTokens?: number
+    provider?: 'default' | 'slow'
+    retries?: number
+    /**
+     * **内层超时**（`P0-03` 第四件 · 开枪次序）：外层必须**严格晚于** `max(内层) + grace`，
+     * 否则外层抢先开枪会把内层那条可诊断的错误换成笼统的「没进展」并丢掉部分产出。
+     * 传进来就被**抬到**合规位置（不靠调用方记得加）。
+     */
+    innerTimeoutsMs?: readonly number[]
+  },
   config: StallThresholdConfig = STALL_THRESHOLD,
 ): StallThreshold {
   const tokens = input.inputTokens
@@ -99,7 +114,15 @@ export function deriveStallThreshold(
   if (sizeBucket > 0) parts.push({ label: `规模上浮（${sizeBucket} 桶 × ${config.perBucketMs / 1000}s）`, ms: sizeBucket * config.perBucketMs })
   // 下限里**含一次**内部重试窗口（上游原话）；真发生了重试就再各加一个（合法等待更久）
   parts.push({ label: retries > 0 ? `内部重试窗口 × ${1 + retries}` : '内部重试窗口', ms: (1 + retries) * config.retryWindowMs })
-  const 原始 = parts.reduce((sum, p) => sum + p.ms, 0)
+  let 原始 = parts.reduce((sum, p) => sum + p.ms, 0)
+  // 阶梯下限：外层 ≥ max(内层) + grace（`P0-03` 第四件）。这是**必要**的：本仓实测过
+  // 「看门狗 120s == LLM 首字节 120s」——等值就是竞态，外层每赢一次就吃掉内层的诊断与部分产出。
+  const 内层 = input.innerTimeoutsMs ?? []
+  const 阶梯下限 = 内层.length === 0 ? 0 : Math.max(...内层) + config.graceMs
+  if (阶梯下限 > 原始) {
+    parts.push({ label: `阶梯下限（内层 ${Math.round(Math.max(...内层) / 1000)}s + grace ${config.graceMs / 1000}s）`, ms: 阶梯下限 - 原始 })
+    原始 = 阶梯下限
+  }
   if (原始 > config.ceilingMs) {
     parts.push({ label: `上界截断（原始 ${Math.round(原始 / 1000)}s 超过上界）`, ms: config.ceilingMs - 原始 })
     return { ms: config.ceilingMs, parts, sizeBucket, base: 档, basis: tokens === undefined ? 'floor' : 'measured' }
