@@ -7,7 +7,7 @@
  * 于是 HTTP 下的 recall 少一半；索引也没认 `DALUO_SEARCH_INDEX` 开关）。
  * 本模块由 `packages/cli/src/cli-shared.ts` 转出以兼容既有调用方。
  */
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { userConfigDir } from './user-config.ts'
@@ -63,13 +63,46 @@ export function globalMemoryFile(): string {
  * 而「用户级决定」的读取路径规则（`globalSettingsFile`）就在本文件——单一来源，不散到工具里。
  * **生效时机**：装配时读一次 ⇒ 撤销在**下一次运行**生效（拒绝原因里写明了这一点）。
  */
+/**
+ * 读用户设置里的授权账本——**三态**（fail-closed 的关键）：
+ * `missing`（文件不存在＝没设过＝缺省授权）/ `ok`（读到了，`raw` 可能是 undefined）/ `unreadable`
+ * （**存在但读不出来** ⇒ 调用方必须拒）。
+ *
+ * 为什么不复用 `loadSettingsSync`：它把「坏 JSON」吞成空设置（对 UI 设置是对的——坏一份配置不该让 CLI 不可用），
+ * 但对**授权**是错的：授权状态「读不到」必须与「没设过」区分，否则一次配置损坏就是一次静默放行。
+ */
+export function readMemoryGrantsFile(file: string): { kind: 'missing' } | { kind: 'ok'; raw: unknown } | { kind: 'unreadable'; file: string } {
+  if (!existsSync(file)) return { kind: 'missing' }
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { kind: 'unreadable', file }
+    const values = (raw as { values?: unknown }).values
+    if (typeof values !== 'object' || values === null || Array.isArray(values)) return { kind: 'unreadable', file }
+    return { kind: 'ok', raw: (values as Record<string, unknown>)[MEMORY_GRANTS_SETTING_KEY] }
+  } catch {
+    return { kind: 'unreadable', file }
+  }
+}
+
 export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
-  const 授权账本 = loadSettingsSync(globalSettingsFile()).values[MEMORY_GRANTS_SETTING_KEY]
+  const 读 = readMemoryGrantsFile(globalSettingsFile())
+  const 授权账本 = 读.kind === 'ok' ? 读.raw : undefined
   return {
     projects: await MemoryLog.restore(projectMemoryFile(cwd)),
     global: await MemoryLog.restore(globalMemoryFile()),
-    authorization: (scope) =>
-      memoryAccessFrom(授权账本, scope === 'global' ? { scope: 'global' } : { scope: 'project', project: cwd }),
+    authorization: (scope) => {
+      // **fail-closed**（2026-09-22 自审中项）：设置文件**存在但读不出来**（坏 JSON/权限）时**拒**——
+      // 若按「读不到＝缺省授权」放行，一次「设置被写坏/复位」就把已撤销的项目悄悄放回来
+      // （而这种事当天刚真实发生过一次）。文件**不存在**才是「没设过」＝缺省授权。
+      if (读.kind === 'unreadable') {
+        const 谁 = scope === 'global' ? '全局记忆' : `项目 ${cwd} 的记忆`
+        return {
+          allowed: false,
+          reason: `已拒绝：无法确认${谁}的授权状态（用户设置文件读不出来：${读.file}）——fail-closed；修好或删掉该文件即可恢复。`,
+        }
+      }
+      return memoryAccessFrom(授权账本, scope === 'global' ? { scope: 'global' } : { scope: 'project', project: cwd })
+    },
   }
 }
 

@@ -41,6 +41,15 @@ async function main() {
     )
     return
   }
+  // `daluo memory`：记忆授权的**写入方**（spec/a4-memory.md 演进；自审严重项「账本没有写入方」）
+  // ——本地状态管理、不需要 LLM 凭证，故与 ls/usage/config 同组放在引导之前。
+  if (command === 'memory') {
+    const { runMemoryGrantCommand } = await import('./memory-grants.ts')
+    const r = await runMemoryGrantCommand({ args: args.slice(1), cwd: process.cwd() })
+    if (r.out !== '') process.stdout.write(r.out)
+    if (r.exitCode !== 0) process.exit(r.exitCode)
+    return
+  }
   if (command === 'config') {
     const { runConfigCommand } = await import('./onboarding.ts')
     await runConfigCommand({ processEnv: process.env })
@@ -158,6 +167,7 @@ async function main() {
         '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
+        '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（撤销后该对象不可读写；无需凭证）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
     )
