@@ -32,7 +32,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import {
-  buildContextBlock, contextNotePart, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
+  buildContextBlock, contextNotePart, shouldInjectContext, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 
@@ -249,11 +249,13 @@ if (log.state.planMode) {
       }
       const block = buildContextBlock([...parts, ...reminderParts])
       if (block !== undefined) {
-        // 去重：与 fold 态里**最后一条** source='context' 的消息逐字比对（看模型会看到的那一份，
-        // 天然兼容压缩遮蔽），相同就**不追加**——零增长、零前缀变化（工具循环内的常见情形）。
-        const 上一条 = [...log.state.messages].reverse().find((m) => m.role === 'user' && m.source === 'context')
-        const 相同 = 上一条 !== undefined && 上一条.role === 'user' && 上一条.content === block
-        if (!相同) {
+        // 去重：与 fold 态里**最近 K 条** source='context' 的消息逐字比对（`shouldInjectContext`）。
+        // **为什么不是「只比最后一条」**（2026-09-22 自审轻项）：提醒进出会让块在 `A+提醒` 与 `A`
+        // 之间来回 ⇒ 每次都追加一条、**前缀从该点起重算**（缓存白炸一次）。看窗口内的任何一条即可。
+        const 历史 = log.state.messages
+          .filter((m) => m.role === 'user' && m.source === 'context')
+          .map((m) => (m as { content: string }).content)
+        if (shouldInjectContext(历史, block)) {
           await log.append({
             sessionId: log.state.sessionId ?? '',
             seq: log.nextSeq(),
