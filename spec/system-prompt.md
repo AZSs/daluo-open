@@ -192,10 +192,104 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 让**活跃缓存不能给自己背书**。我们已有 6 条 mock/活体判据，但都是"按同一份状态再算一遍"——
 对"状态本身被就地改过"这类失效不敏感（`freezeMessage` 挡住了一部分，不是全部）。
 
+> 追记（2026-09-22）：**已实现** —— `c3d0e8a`。`packages/core/src/agent/request-invariant.ts`
+> （`rebuildMessagesFromLog`：全新 `EventLog.restore(file)` + 纯投影，不读活跃内存态），
+> 比对点在 `agent/request-step.ts:380`（`ctx.invariants === true` 时才跑，缺省关），开关 `DALUO_INVARIANTS=1`。
+
 **判据（实现时一起落）**：契约解析 / fold 渲染成 user 消息且在正确位置 / **去重**（块不变 ⇒ 不追加，
 且两次请求逐字节相同）/ 块变化 ⇒ 追加在尾部且旧前缀逐字节保留 / `event-render-coverage` 那条门
 （`packages/server/src/ui/page.js` 必须表态：画成过程行或列进忽略行）。
 **活体对照**：改造后用同一探针复测「新用户轮首请求」的 cached 比例（改造前 = 87%）。
+
+### 8. 动态上下文块**分节**：只追加变化节（2026-09-22，设计定稿，实现待落）
+
+**问题（真实日志实测）**：块是**整块**渲染（`agent/context-block.ts:22`）、**整块**逐字去重
+（`agent/request-step.ts:255`）——任一节变一个字，**整块重发**。本机一个真会话
+（`.daluo/sessions/s-1789966607952.jsonl`，单轮 3 请求）里三块的构成：
+
+| 块 | 总字符 | date | skill | workspace | memory |
+|---|---|---|---|---|---|
+| 1 | 5,545 | 17 | 3,743 | 667 | 1,050 |
+| 2 | 6,787 | 17 | 3,743 | 667 | 2,292 |
+| 3 | 6,201 | 17 | 3,743 | 667 | 1,706 |
+
+三块之间**只有 `memory` 变**；`date + skill + workspace` = **4,427 字符（≈1,107 token）每次原样重发**，
+占每次追加的 **66–73%**（= `1 − memory节/块总字符`：66.2% / 72.5%；块 1 是首块、全冷，不计）。
+（复算口径：按 `(?=\[context:<kind>\]\n)` 切节、逐节对比相邻两块；
+`estimateTokens = ceil(chars/4)`，`session/context-budget.ts:21`。探针是一次性脚本，未入库。）
+
+**结构性必发**（比上面这个样本更普遍）：`plan-mode` 节内嵌**每轮递增**的 `已探索 N 轮`
+（`request-step.ts:228`，`planTurns` 由 `planTurnsSinceEnter` 算，`:213`）⇒ **计划模式下每个请求的块
+都不同** ⇒ 每轮整块重发。计划 run 实测 18–19 轮（`spec/plan-mode.md`），那就是 18–19 次整块重发，
+其中绝大部分字节是**没变过的** `skill`/`workspace`/`date`。（**代码级推论**，机制见上述行号；
+该 run 的块字节数**未单独实测**——要改口径前先补这条探针。）
+
+**方案（定稿）**
+
+1. **事件只加不改**（`spec/session-event.md` 契约纪律）：`context/injected` 增**可选**
+   `sections: Record<string, string | null>`（`null` = 撤下该节），与现有 `content` **二选一**
+   （zod refine；两条都给或都缺 ⇒ 解析失败 fail loud）。
+2. `context-block.ts` 拆两层纯函数：`renderSection(kind, text)`（现有的 `[context:kind]\n<body>`
+   **逐字不变**——渲染字节是契约）+ `diffSections(prev, next)`（只出变化节）。
+   与 pi `diffSystemPromptSections` 同形（`packages/coding-agent/src/core/system-prompt.ts:204`）。
+3. **去重基准 = 模型当下能看到的那一份**（沿用决策 7 的口径）：从 fold 态里可见的
+   `source === 'context'` 消息解析出「各节现值」⇒ 被压缩遮蔽过的节会被当成「新」而**重发一次**
+   （这是**正确**行为：模型确实不再持有它）。
+4. fold 把 patch 渲染成**它自己那条** user 消息（只含变化节），**不重渲染旧消息**——
+   `session/fold.ts:379` 一行不改形态，只改 content 的来源。append-only 的性质因此保住。
+5. **覆盖语义放静态 system**（会话内不变 ⇒ 不付缓存代价，与决策 2/6 同一条判据）：
+   一行「`[context:<kind>]` 按节覆盖：后出现的同名节取代先前的；`（本节已撤下）` 表示该节不再有效」。
+   比每块塞一遍解释便宜得多。
+6. `MAX_CONTEXT_BLOCK_CHARS`（`context-block.ts:9`）维持**逐节**上限（现状已逐节）；截断标记保持
+   **确定性**——不能引入时间戳之类的抖动，否则每轮都被判成「变了」，这条优化自己就废了。
+
+**预期收益（按真账算，标为上限）**：上面那个会话，命中率 请求2 **86.0%**（19584/22774）⇒ 省掉
+1,107 token 冷量后 prompt 22,774→21,667、cached 不变 ⇒ 约 **90.4%**；请求3 **88.9%**（23040/25924）
+⇒ 约 **92.8%**。**但必须同时报前缀规模**：省下的 1,107 token 与 512 token 块对齐相互作用，真实增益
+会被量化到块边界，**不是**线性的 +4 点——落实现时按决策 7 的同一探针复测「真前缀 + `cachedTokens`」，
+**不拿这个估算当结论**。
+
+**代价与边界（如实记）**
+
+- 模型看到的块从「一份完整块」变成「首个整块 + 若干增量 patch」⇒ **可读性下降**（要拼起来才是全貌），
+  换来的是冷 token。这是**有意的**取舍，别当没这回事。
+- 撤下的节必须有**墓碑**（`（本节已撤下）`）：不写墓碑时模型会继续按旧节行动——比多花几个 token 严重得多。
+- `memory` 节是**每轮 fresh 批**（不是累计）：分节后仍是每轮一个新 patch，模型侧累积效果与现状一致，
+  且**日志里 patch 条数不减**（省掉的是字节，不是条数）。收益全在**字节**。
+- **不做（边界）**：不按节设不同去重策略；不做跨会话节状态；**不动 `plan-mode` 里的轮数计数器**
+  （那个计数器是**故意**每轮可见的——探针 3 证据，见 `spec/plan-mode.md`；它的成本只能靠分节压，不能靠删）。
+
+**判据（实现时一起落，改 `packages/core/test/session/context-injected.test.ts`）**
+
+- 契约：`sections` 形态解析 / 与 `content` 二选一（都给、都缺 ⇒ fail loud）。
+- 纯函数 `diffSections`：只出变化节 / **未变的节不出现** / 撤下节 = `null` / 全不变 ⇒ `undefined`
+  （与现状的整体行为一致：**零追加**）。
+- 渲染：patch 的 user 消息**只含变化节**，且 `[context:kind]` 头部与整块形态**逐字相同**（渲染字节是契约）。
+- **顺序稳定**（缓存核心）：同一终态、不同变化时序 ⇒ 渲染出的节序**按固定表**，不随到达顺序漂移。
+- append-only：patch 追加后**旧前缀逐字节保留**（沿用 `context-injected.test.ts:116` 那条的断言形态）。
+- 端到端：计划模式多轮 ⇒ 日志里出现的是**只含 `plan-mode` 节**的 patch，而不是每次一整块；
+  `date`/`skill`/`workspace` 只在首个块出现一次。
+- 接缝：请求不变式（`agent/request-invariant.ts`）仍绿——patch 从日志折出 ⇒ 独立重建仍逐条相同。
+  这条是本设计**必须**过的：分节把块拆成 patch 后，「重建 vs 实发」是否仍逐条相同由它来证。
+- `event-render-coverage` 门：Web 渲染器对 patch 形态表态（画成过程行或列进忽略行）；
+  `fold.ts` 的穷尽 switch 加 case（**显式 no-op**，不是靠兜底）。
+
+**变异（必红，实现时补退出码）**
+
+- M-A：去重退回**整块**比较（忽略 `sections`）⇒「只改 `memory` ⇒ 只追加 memory 节」用例红；
+- M-B：patch 渲染时**重建旧消息**（就地改）⇒ append-only 用例红；
+- M-C：撤下节渲染成**空**而不是墓碑 ⇒ 墓碑用例红；
+- M-D：节序按**到达顺序**排 ⇒ 顺序稳定用例红。
+
+**对齐与不抄（pi 对照，2026-09-22 实读）**
+
+- **对齐**：pi 的命名分节 + 只追加变更节 + 补丁作为**新条目**追加
+  （`packages/coding-agent/src/core/system-prompt.ts:45,204`；装配在 `core/agent-session.ts:1416`）。
+  这三条与上面方案 2/4/5 同形。
+- **不抄**：pi 在模型不接受「会话中 system 消息」时**把后置 system 折回首条**
+  （`supportsMidConvoSystemMessages === false` ⇒ 重写首条 system）——那会重写前缀、把整段缓存丢掉。
+  daluo 的块走 **user 侧 + 日志权威 + append-only**（决策 7），**不需要折回**。这条差异单独写进
+  下面的「与上游的取舍」表，防后人照抄。
 
 ## 与上游的取舍（最低优先级）
 
@@ -207,6 +301,7 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 | 注意力过滤（Tianshu `attention-filter.ts`） | 不做 | 属产品壳，当前排低 |
 | XML 标签分节（Tianshu） | 不做 | daluo 用自然语言 + 列表；无证据表明 XML 更优 |
 | prompt 外置到配置（spica `sirius.json`） | 不做 | 集中单文件的好处 dsh 踩过坑（YAML 里两份在漂移） |
+| 会话中 system 更新**折回首条**（pi `supportsMidConvoSystemMessages`） | 不做 | 折回 = 重写首条 system ⇒ **重写前缀、整段缓存失效**；daluo 的动态内容走 user 侧 + 日志（决策 7/8），无此需要 |
 
 ## 做对的地方（勿改）
 
