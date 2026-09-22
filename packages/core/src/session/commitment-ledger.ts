@@ -20,7 +20,7 @@ import type { SessionEvent } from './event/schema.ts'
 /** 断线阈值默认值（**轮**）：超过这么多轮还没兑现 ⇒ 标断线并告警。 */
 export const DEFAULT_BROKEN_TURNS = 30
 
-export type CommitmentStatus = 'pending' | 'resolved' | 'broken'
+export type CommitmentStatus = 'pending' | 'resolved' | 'broken' | 'abandoned'
 
 export interface Commitment {
   id: string
@@ -42,6 +42,8 @@ export interface CommitmentState {
 export type CommitmentAction =
   | { type: 'plant'; id: string; desc: string }
   | { type: 'resolve'; id: string }
+  /** 未完成项**被删掉**（整表替换时消失）——**不是兑现**（自审：旧规则把「换了一批 todo」当兑现）。 */
+  | { type: 'abandon'; id: string }
   | { type: 'checkBroken'; threshold: number }
 
 /** 待编排层执行的副作用（状态机自己不落盘、不提醒）。 */
@@ -59,7 +61,10 @@ export function advanceCommitments(
 ): { state: CommitmentState; ops: CommitmentOp[] } {
   switch (action.type) {
     case 'plant': {
-      if (state.commitments.some((c) => c.id === action.id)) return { state, ops: [] }
+      // **同一 id 只有「还挂着」时才算重复**（自审修正）：已 resolved/broken 的 id 再次挂起 ⇒ 重新入账。
+      // 旧规则「见过这个 id 就永不入账」会让「同一件事重开」静默漏报——而漏报正是本条要防的。
+      const 同Id在挂 = state.commitments.some((c) => c.id === action.id && (c.status === 'pending' || c.status === 'abandoned'))
+      if (同Id在挂) return { state, ops: [] }
       return {
         state: {
           ...state,
@@ -69,20 +74,24 @@ export function advanceCommitments(
       }
     }
     case 'resolve': {
-      const 目标 = state.commitments.find((c) => c.id === action.id)
-      if (目标 === undefined || 目标.status !== 'pending') return { state, ops: [] }
-      return {
-        state: {
-          ...state,
-          commitments: state.commitments.map((c) => (c.id === action.id ? { ...c, status: 'resolved' as const, resolvedTurn: state.currentTurn } : c)),
-        },
-        ops: [],
-      }
+      // 只结算**最新那条还挂着的**（先 resolve 再重开的情形下，旧条目不该被二次结算）
+      const idx = state.commitments.map((c, i) => ({ c, i })).filter(({ c }) => c.id === action.id && c.status === 'pending').at(-1)?.i
+      if (idx === undefined) return { state, ops: [] }
+      const commitments = state.commitments.map((c, i) => (i === idx ? { ...c, status: 'resolved' as const, resolvedTurn: state.currentTurn } : c))
+      return { state: { ...state, commitments }, ops: [] }
+    }
+    case 'abandon': {
+      // 「不在册」= 放弃（不是兑现）：仍算未兑现 ⇒ 照样进 checkBroken 的候选
+      const idx = state.commitments.map((c, i) => ({ c, i })).filter(({ c }) => c.id === action.id && c.status === 'pending').at(-1)?.i
+      if (idx === undefined) return { state, ops: [] }
+      const commitments = state.commitments.map((c, i) => (i === idx ? { ...c, status: 'abandoned' as const } : c))
+      return { state: { ...state, commitments }, ops: [] }
     }
     case 'checkBroken': {
       const ops: CommitmentOp[] = []
       const commitments = state.commitments.map((c) => {
-        if (c.status !== 'pending') return c // 已回收的不查；已 broken 的不重复告警（幂等）
+        // 已 resolved 的不查；已 broken 的不重复告警（幂等）；**abandoned 要查**（放弃 ≠ 兑现）
+        if (c.status === 'resolved' || c.status === 'broken') return c
         if (state.currentTurn - c.plantedTurn > action.threshold) {
           ops.push({ kind: 'warn-broken', id: c.id, plantedTurn: c.plantedTurn })
           return { ...c, status: 'broken' as const }
@@ -104,18 +113,28 @@ export function advanceCommitments(
  */
 export function commitmentsFromEvents(events: readonly SessionEvent[]): CommitmentState {
   let state: CommitmentState = { currentTurn: 0, commitments: [] }
+  let 轮 = 0
   for (const event of events) {
-    state = { ...state, currentTurn: event.seq }
+    // **轮 = 用户消息条数**（自审修正）：原先用事件 seq 当轮，而真实会话一个用户轮能有上百个事件
+    //（实测 2/6/5/111、2/90…）⇒ 阈值 30「轮」不到一个用户轮，同一 run 内就会误报「久未兑现」。
+    if (event.type === 'message/user') {
+      轮 += 1
+      state = { ...state, currentTurn: 轮 }
+      continue
+    }
     if (event.type !== 'todo/update') continue
-    const 未完成 = new Set(event.todos.filter((t) => t.status !== 'completed').map((t) => t.id))
-    // 先 plan（新增的未完成项），再 resolve（这轮不在册或已完成的）
+    state = { ...state, currentTurn: 轮 }
+    const 在册 = new Map(event.todos.map((t) => [t.id, t]))
+    // 先 plant（未完成项），再结算：**只有 completed 才算兑现**；被删掉的 ⇒ abandon（不是兑现）
     for (const t of event.todos) {
       if (t.status === 'completed') continue
       state = advanceCommitments(state, { type: 'plant', id: t.id, desc: t.content }).state
     }
     for (const c of state.commitments) {
       if (c.status !== 'pending') continue
-      if (!未完成.has(c.id)) state = advanceCommitments(state, { type: 'resolve', id: c.id }).state
+      const 现 = 在册.get(c.id)
+      if (现 === undefined) state = advanceCommitments(state, { type: 'abandon', id: c.id }).state
+      else if (现.status === 'completed') state = advanceCommitments(state, { type: 'resolve', id: c.id }).state
     }
   }
   return state

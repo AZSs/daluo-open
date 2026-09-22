@@ -228,7 +228,7 @@ async function main() {
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
       autoRecall: { store: memory.projects, limit: 5 }, // 自动相关记忆注入（动态 context，项目 scope）
-      autoExtract: { store: memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
+      autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
 

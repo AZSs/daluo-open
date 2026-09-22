@@ -67,7 +67,9 @@ export function extractStyleFeatures(text: string): StyleFeatures {
   const 段 = text.split(/\n{2,}/).map((p) => p.trim()).filter((p) => p !== '')
   const avgParagraphLen = 段.length > 0 ? 段.reduce((a, p) => a + nonSpaceLen(p), 0) / 段.length : 0
 
-  const 全部行 = text.split('\n').filter((l) => l.trim() !== '')
+  // **行级统计走「去代码」文本**（自审修正）：代码块里的 `# 注释`/`- npm i` 曾被算成标题行/列表行，
+  // 而「代码占比」这一维已经单独统计代码块——同一批字符不该在两处各说一次。
+  const 全部行 = 去代码.split('\n').filter((l) => l.trim() !== '')
   const bulletRatio = 全部行.length > 0 ? 全部行.filter((l) => /^\s*([-*+]|\d+\.)\s/.test(l)).length / 全部行.length : 0
   const headingRatio = 全部行.length > 0 ? 全部行.filter((l) => /^\s*#{1,6}\s/.test(l)).length / 全部行.length : 0
   const latinRatio = (text.match(/[A-Za-z0-9]/g) ?? []).length / total

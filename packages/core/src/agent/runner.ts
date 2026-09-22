@@ -291,6 +291,11 @@ export interface RunInput {
   autoExtract?: {
     store: MemoryLog
     llm?: LlmClient
+    /**
+     * **授权判定**（G4-04 后半）：`MemoryStores.authorization` 由装配方一并传进来——自动提取**也要过闸**
+     * （2026-09-22 自审严重项：此前闸只包住三个记忆工具，撤销后自动写入照旧，「撤销的是通路」不成立）。
+     */
+    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
   }
   /**
    * 装配 Agent Teams 工具面（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。默认 false。
@@ -925,7 +930,6 @@ export class AgentRunner {
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],
-      commitmentsWarned: new Set<string>(),
     }
     await scheduler.run(log, stepCtx)
 
@@ -945,6 +949,11 @@ export class AgentRunner {
         // 「可迁移到哪」的降级为 reject）；`supersede` 走既有 `forget(supersededBy)`——旧条目**封口不删**
         // （invalidate-don't-delete）。**fail-closed**：解析失败 ⇒ `extractMemories` 返回空 ⇒ 一条都不写，
         // 绝不回退「把原始产出直接写进去」。
+        // **授权闸也要罩自动通路**（2026-09-22 自审严重项）：撤销后 autoExtract 不该继续写——
+        // 此前闸只包住三个工具，自动写入照旧，「撤销的是通路」在自动路径上不成立。
+        if (input.autoExtract.authorization?.('projects').allowed === false) {
+          throw new Error('autoExtract: 项目记忆已被撤销授权')
+        }
         const { admitted } = applyEssenceGate(extracted)
         const 来源 = { kind: 'session' as const, sessionId, seq: Math.max(log.nextSeq() - 1, 1) }
         for (const m of admitted) {
