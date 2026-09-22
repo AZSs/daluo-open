@@ -948,7 +948,20 @@ export class AgentRunner {
         if (input.autoExtract.authorization?.('projects').allowed === false) {
           throw new Error('autoExtract: 项目记忆已被撤销授权')
         }
-        const { admitted } = applyEssenceGate(extracted)
+        const { admitted, rejected } = applyEssenceGate(extracted)
+        // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
+        // `ignorable: true`（纯诊断，不进 fold）；解析失败 ⇒ 候选为空 ⇒ `failedClosed`（与「都拒了」区分开）。
+        await log.append({
+          sessionId,
+          seq: log.nextSeq(),
+          ts: new Date().toISOString(),
+          type: 'memory/extract',
+          ignorable: true,
+          admitted: admitted.map((m) => m.key),
+          rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
+          ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
+          ...(extracted.length === 0 ? { failedClosed: true } : {}),
+        })
         // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）
         const 来源 = { kind: 'session' as const, sessionId, seq: log.snapshot().at(-1)?.seq ?? 1 }
         for (const m of admitted) {

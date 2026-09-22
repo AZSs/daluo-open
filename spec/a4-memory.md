@@ -414,3 +414,20 @@ daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什�
 **判据**：`provenance.test.ts` 17 条（新增 ★失效后被写入 ⇒ 投影留有 `revivedFrom`（含原因与写入 seq）
 / ★从未失效过的条目**没有**复活留痕（不给正常写入挂假历史））。
 **变异**：**M-BH** 不留复活痕迹 ⇒ **1 红**（退出码 1）。
+
+### 闸的裁决留痕：`memory/extract`（2026-09-22，G4-01 自审中项）
+
+**问题**：自动提取这一轮的**拒绝理由只在内存里**（runner 只取 `admitted`）⇒ 产物里根本看不出
+「这条为什么没被记住」。而闸的核心主张正是「答不出『可迁移到哪』的不配入库」——那就必须留下**判断的痕迹**，
+否则闸偏宽/偏严都无从发现（后续的闸门反馈闭环也要吃这个数据）。
+
+**修法**：新增事件 `memory/extract`（`ignorable: true`，不进 fold/投影）：
+`{admitted: [key], rejected: [{key, reason}], superseded?: [key], failedClosed?: true}`
+——最后一栏把「**解析失败⇒一条没写**」与「判完都拒了」区分开。`fold` 里显式 no-op；
+Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查询面）；`server.test.ts` 的事件序列判据同步。
+
+**判据**：`auto-memory.test.ts` 12 条（新增 ★每轮提取都落 `memory/extract`：过了哪些、拒了哪些、
+**理由原样落盘**（含结构性硬闸那条「可迁移」）、且 `failedClosed` 不误标）+ `server.test.ts` 序列断言。
+**变异**：**M-BI** 不落这条事件 ⇒ **1 红**（退出码 1）。
+**如实记**：第一次写的 M-BI 把整块 slice 掉，导致**语法错误**（vitest 报「no tests」）——那种红不算证据，
+已重写成 `if (false) await log.append(...)`（语法合法、只去掉副作用）后才是一份有效证据。

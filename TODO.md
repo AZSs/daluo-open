@@ -6347,8 +6347,9 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
   `MemoryOrigin` 增 `{kind:'external'}`（`EXTERNAL_ORIGIN`），无注入出处 ⇒ 记 `external`；人话三种可分；
   `external` 与 `user` 跨类算**不同来源** ⇒ 同 key 写入会**记成冲突**并留痕（**M-BG** ⇒ 1 红）。
 - [x] **撤销后设置读失败 ⇒ 全放行** —— ✅ **已落（2026-09-22，`174a63f`）**：`readMemoryGrantsFile` 三态（`missing`/`ok`/`unreadable`），`unreadable` ⇒ **拒**并给「修好或删掉该文件即可恢复」；判据含「损坏 ⇒ fail-closed」（**M-BB** ⇒ 1 红）。
-- [ ] **essence gate 的 `rejected.reason` 在生产路径被丢弃**（自审中项）：runner 只取 `admitted`，无日志/无事件、
-  模型看不见——「理由可回灌」只在库测试里成立。治法：落一条可观测记录或回灌进下次提取 prompt。
+- [x] **essence gate 的 `rejected.reason` 在生产路径被丢弃** —— ✅ **已落（2026-09-22，`<hash-mx>`）**：
+  新增 `memory/extract` 事件（`ignorable`，不进 fold/投影）落每轮裁决——过了哪些、拒了哪些、**理由原样**，
+  且 `failedClosed` 与「判完都拒了」分开；fold 与 Web 渲染器显式表态（**M-BI** ⇒ 1 红）。
 - [x] **被 invalidate 的条目会被一次普通写入静默复活** —— ✅ **已落（2026-09-22，`846a026`）**：
   `MemoryFact.revivedFrom`（失效时刻/原因/新写入 seq）⇒ 投影不再比日志更少见（**M-BH** ⇒ 1 红）；
   有意**不禁止**复活（新证据覆盖旧结论是合法的，要的是别抹掉历史）。

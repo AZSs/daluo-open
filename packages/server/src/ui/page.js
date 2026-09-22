@@ -2933,6 +2933,9 @@
     // 别的可见面已经有了：`daluo usage` 每会话多一行「cache 断裂：…（复盘指引）」，原文在日志里
     // （该事件的 prevSystemSeq 指向上一次 prompt/system）。
     if (ev.type === 'prompt/cache-break') return
+    // 记忆闸的裁决留痕（spec/a4-memory.md 演进，G4-01 自审中项）：**不画对话行**——
+    // 它是诊断事实（「这轮为什么没记住某条」），别的可见面是日志与 `daluo memory ls` 那类查询。
+    if (ev.type === 'memory/extract') return
     addSeq(el('div', 'meta', metaOf(ev)), ev.seq)
   }
 

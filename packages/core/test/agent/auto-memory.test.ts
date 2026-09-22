@@ -8,6 +8,7 @@ import { extractMemories } from '../../src/agent/auto-memory.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { MemoryLog } from '../../src/memory/memory.ts'
+import { EventLog } from '../../src/session/event-log.ts'
 
 /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：turn-end LLM 提取四类，写入 store。 */
 
@@ -125,6 +126,47 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
    * ★ fail-closed（G4-01）：提取那次调用**输出不可解析** ⇒ 一条都不写（宁可漏，不可脏）。
    * 旧行为等价于「产出直接入库」——闸的意义正是把这一步变成「先过闸」。
    */
+
+  /**
+   * ★ 闸的裁决留痕（G4-01 自审中项）：拒绝理由此前**只在内存里**（runner 只取 `admitted`）——
+   * 产物里看不出「这条为什么没被记住」，而闸的核心主张正是「答不出『可迁移到哪』的不配入库」。
+   */
+  it('★ 每轮提取都落 `memory/extract`（ignorable）：过了哪些、拒了哪些、**理由是什么**', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-auto-log-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    let callCount = 0
+    const fetchMock = vi.fn(async () => {
+      const content = callCount === 0
+        ? '主循环回复'
+        : JSON.stringify([
+            { key: 'good', content: '约定：提交前跑 check', memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['本仓所有改动'] },
+            { key: 'event-ish', content: '这次改了 src/a.ts', memoryType: 'project', confidence: 0.9, action: 'admit' },
+            { key: 'noisy', content: '闲聊', memoryType: 'user', confidence: 0.3, action: 'reject', reason: '与项目无关' },
+          ])
+      callCount += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
+
+    const log = await EventLog.restore(logFile)
+    const ev = log.snapshot().find((e) => e.type === 'memory/extract')
+    expect(ev, '要有裁决留痕').toBeDefined()
+    if (ev?.type !== 'memory/extract') return
+    expect(ev.admitted).toEqual(['good'])
+    expect(ev.rejected.map((r) => r.key).sort()).toEqual(['event-ish', 'noisy'])
+    expect(ev.rejected.find((r) => r.key === 'noisy')?.reason, '理由要原样落盘').toBe('与项目无关')
+    expect(ev.rejected.find((r) => r.key === 'event-ish')?.reason, '结构性硬闸的拒绝理由也要落').toContain('可迁移')
+    expect(ev.failedClosed, '不是 fail-closed（判完都拒了 ≠ 解析失败）').toBeUndefined()
+    await decision.fiber.dispose()
+  }, 20_000)
+
   it('★ 提取输出不可解析 ⇒ fail-closed：一条都不写', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-auto-fc-'))
     dirs.push(dir)
