@@ -4869,6 +4869,43 @@ ZCode 的 `@zcode/prompt-trajectory`（调试工具，不进生产包）记录 p
 
 **不做**：不铺到全域；不要它那套图形渲染（我们要的是**导出 E2E 用例**那半，不是那张图）。
 
+## 安全边界横向实读（2026-09-22）—— `spec/compat-security.md`
+
+**起因**：pi/ZCode 复评时我自己发现**安全轴是空的**（那份复评只评了缓存 / 会话边界 / 治理与测试）。
+
+**做了什么**：按 `spec/compat-guards.md` 的同一体例（横向实读 + 可信度分级）新建
+`spec/compat-security.md`——12 家 × 三个面（D1 边界放哪一层 / D2 授权粒度与撤销 / D3 注入面定性）+ 附带命令策略与脱敏。
+**可信度如实标**：`pi`/`ZCode`/`daluo` 是本笔**亲读**（pi 与 ZCode 此前分别是「一行注记」与「零覆盖」）；
+Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本仓既有调研（`.scratch/agent-gap-research/{A,D,F,G}.md`）；
+`wave-agent`/`spica`/`vega` **未覆盖**（无安全文档）。
+
+**一句话结论**：四层（进程内档位 / OS 沙箱 / 信任门 / 远端容器）各家用**不同的子集**；
+真正的分野不在「有没有闸」，而在**授权是不是一个可撤销、有作用域、有来源的对象**——
+只有 Tianshu（授权总览页逐项撤销）与 pi（trust = **三态 `true`/`false`/`null` 清除 × 两作用域「持久 / 仅本会话」**）
+把它做成了一等公民。**我们不是。**
+
+**待办（按价值排序，未开工）**
+
+- [ ] **S-01 授权成为可枚举、可逐项撤销的对象** —— 我们的授权散在档位/规则里，**既数不出来也撤不掉**。
+  合成 Tianshu 的「聚合页」+ pi 的「三态 × 两作用域」（含 `null` 清除、以及**拒绝也有「仅本会话」**）两种解
+  （`spec/compat-security.md` §2.1、§1）。参考：`pi/packages/coding-agent/src/core/trust-manager.ts:66-96`。
+- [ ] **S-02 `modify`（改后批准）+ 选项由请求方给出** —— 我们的 ask 只有「放/不放」，缺「**改后放**」。
+  参考：`ZCode/packages/shared/src/zcode-protocol-legacy-types.ts:42`、`zcode-protocol/index.ts:1385-1412`。
+- [ ] **S-03 `riskLevel` 上到 wire**（四档，请求方声明）—— 我们现在只有 program/规则匹配。同参考 S-02。
+- [ ] **S-04 bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表** —— 正对我们
+  `DEFAULT_FORBIDDEN` 5 条子串的浅点（`D-daluo-audit.md:81-100` 已记）。
+  参考：`ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:1-40`。
+- [ ] **S-05 把 pi 的两句定性补进本仓文档** —— ①部分进程内沙箱**容易被误当成安全边界**；
+  ②**仓库文件/文档/context 文件的注入是预期风险**。第②句补 `spec/system-prompt.md` 决策 6（我们写了「只读与注入、不改任何门」，
+  但没有这个定性）；第①句补 `spec/sandbox.md` 的**信任级别**说明。**便宜且是真话**，可单独一笔先做。
+  参考：`pi/packages/coding-agent/docs/security.md:31-45`、`docs/containerization.md`。
+- [ ] **S-06 子代理权限的 provenance 上 wire**（parent/child session + toolCallId）—— 我们子代理继承档位，
+  但没有「这条权限请求来自哪个子代理的哪次调用」的协议表达。
+  参考：`ZCode/packages/shared/src/zcode-protocol/index.ts:154-166`。
+
+**明确不抄**（写在 spec §3）：pi 的「完全不设权限系统」；ZCode 的 `addRules`-only 协议（撤销只在 UI ⇒
+协议层无法审计「谁撤了哪条规则」）；把 `yolo` 做成默认档。
+
 ## 对标其它 agent 产品：全量差距与待办（2026-09-21，485 条）
 
 > **路线图入口**：这 485 条已按主题收敛成 7 条可执行工作流，见 `spec/agent-parity-roadmap.md`。
@@ -6304,9 +6341,11 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
   模型看不见——「理由可回灌」只在库测试里成立。治法：落一条可观测记录或回灌进下次提取 prompt。
 - [ ] **被 invalidate 的条目会被一次普通写入静默复活**（自审轻项）：`invalidatedAt/invalidatedReason` 一并消失。
   治法：把「复活」做成显式转换并补判据。
-- [ ] **风格漂移指标的分离度**（自审中项，实测）：同一会话 300 次随机 3v3 切分的噪声地板 p90=0.175 /
-  p99=0.237，阈值 0.25 贴着它 ⇒ 只能抓**全维剧变**；且**换语言必报**（中文→英文 drift=0.83）。
-  治法：语言维单列、基线改固定首 N / 滑动中位数、`minReplies` 提到 5+5。
+- [x] **风格漂移指标的语言维与基线** —— ✅ **已落（2026-09-22，`<hash-sd>`）**：语言维移出向量
+  （`STYLE_DIMENSIONS=7`）+ `languageShift` 单列点名（note 里说清「这是换语言不是形态漂移」）；
+  基线改**固定首 N=5**、现状取**最后 N=5**、样本下限 2N（原先「前后各半」的基线会随会话变长而移动）。
+  **仍未治（诚实边界）**：换语言仍经句长/段长维部分反映（实测 0.72，比原来 0.83 低但非 0）；
+  阈值 0.25 与实测噪声地板（p99≈0.237）贴得近 ⇒ 只能抓**全维剧变**（细化需加权/中位数基线，留待有真实抱怨再做）。
 - [ ] **提醒并进同一个 context 块会让块「改了又改回」**（自审轻项）：多两次 `context/injected`、前缀从该点重算。
   治法：承诺提醒单独成块或允许尾部追加。
 - [ ] **闸拒绝不可见**（G1-32 自审 M6）：`committed/reason/estimate` 在生产代码里只有 `request-step` 读一眼
@@ -6795,3 +6834,19 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 判据、没有「dispatch 真写注入」的判据；补端到端判据后才红）。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3166 passed / 7 skipped**。
+
+## 漂移指标的语言维与基线（2026-09-22，`<hash-sd>`）
+
+**做了什么**：①`latinRatio` 从漂移向量移出（`STYLE_DIMENSIONS = 7`），语言由 `languageShift` **单列报告**，
+`note` 里点名「这是换语言、不是形态漂移」；②基线改**固定首 N=5**、现状取**最后 N=5**、样本下限 `2N`。
+
+**为什么**：语言与形态混在一个数里（中文→英文 0.830），读者不知道那 0.8 是什么、也没法分别设阈值；
+而「前后各半」的基线**随会话变长而移动**（同一会话不同时间点给出不同基线）。
+
+**判据（+5，13→18）**：★语言维不进向量 / ★语言切换单列报 + note 点名 / ★固定首 N 基线 /
+★中段变过又回基线不误报 / 「不存词表」按 `STYLE_DIMENSIONS` 断言。
+
+**变异（退出码 1）**：**M-BF** 语言维塞回向量 ⇒ **2 红**；**M-BE** 基线退回「前后各半」 ⇒ **0 红**——
+**如实记：等价变异**（对「单次转变、无回摆」的会话两种基线结论相同；固定窗口是设计选择，本组判据区分不了）。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3171 passed / 7 skipped**（本笔 +5）。
