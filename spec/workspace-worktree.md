@@ -57,10 +57,11 @@ daluo 有「对话时间线」（事件日志）与「文件时间线」（影�
 **已落**：引擎 `workspace/worktree.ts`（`createWorktree` / `listWorktrees` / `resetWorktree` /
 `removeWorktree` + 八类具名错误码）+ CLI `daluo worktree`（用法 / 人话输出 / 稳定退出码）+ `run.ts` 分发与 usage。
 
+**子代理级隔离也已落**（2026-09-22，`G5-07`）：`subagent({ isolation: 'worktree' })`——
+接线（工具层 cwd 覆盖 + `env.cwd` 两半都做）、生命周期（干净自动删 / 有改动保留并回传路径）、
+fail loud。详见 `spec/a3-subagent.md` 的演进节。
+
 **未落（如实记，都有对应 TODO 条目）**：
-- **子代理级隔离**（`G5-07` / `P0-13` 的另一半）：`subagent({ isolation: 'worktree' })`——需要把
-  `runSubagent` 串上 cwd / 后台子代理结束后的 worktree 生命周期（谁删、何时删）。本片**只落原语**，
-  接线是下一笔（原语先落有判据，接线才有可用的地基）。
 - 会话与目录绑定 / 「并行必须走 worktree」（`G3-25`，现状「不确定」）。
 - 跨 worktree resume（`G3-20`）；记忆按 git common dir 归集（`G4-21`）。
 
