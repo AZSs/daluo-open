@@ -56,6 +56,7 @@ import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { extractMemories } from './auto-memory.ts'
+import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
 import type { MemoryLog } from '../memory/memory.ts'
@@ -287,6 +288,23 @@ export interface RunInput {
    */
   onSessionLog?: (log: EventLog) => void
   /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store；llm 缺省复用 input.llm。 */
+  /**
+   * **turn 边界段的看护**（`spec/turn-heartbeat.md`；`P0-03` 第四件）。
+   *
+   * 边界段（run 主循环之后的收尾编排：目前是自动记忆提取）是**非协作 await**——
+   * 它不 tick 任何东西，卡住时 UI 只显示过期的「still working」。所以这里给它一个
+   * **定时器驱动**的心跳：`silentMs` 只提示（不改行为），`hardStallMs` 硬顶**一次**并
+   * **中止边界段自己的 await**（runner 用一条与 `input.signal` 合并的 controller，
+   * 所以 Ctrl+C 与硬顶都算数）。
+   *
+   * 缺省**不装**（老行为不变）——要用的装配方显式开。
+   */
+  turnHeartbeat?: {
+    silentMs?: number
+    hardStallMs?: number
+    onSilent?: (info: { silentMs: number }) => void
+    onHardStall?: (info: { hardStallMs: number }) => void
+  }
   autoExtract?: {
     store: MemoryLog
     llm?: LlmClient
@@ -954,59 +972,101 @@ export class AgentRunner {
     }
     await scheduler.run(log, stepCtx)
 
-    // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
-    // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
-    // **已中断就跳过**（2026-09-16 真跑查实）：旁路增强不该在用户按下「停止」之后再花一次
-    // LLM 调用——既花 token，又把界面吊在"运行中"（服务端会等它跑完才回 /chat）。
-    if (input.autoExtract && input.signal?.aborted !== true) {
-      try {
-        const extracted = await extractMemories({
-          llm: input.autoExtract.llm ?? input.llm,
-          messages: log.state.messages,
-          existingFacts: [...input.autoExtract.store.state.facts.values()],
-          ...(input.signal ? { signal: input.signal } : {}),
-        })
-        // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（结构性硬闸：答不出
-        // 「可迁移到哪」的降级为 reject）；`supersede` 走既有 `forget(supersededBy)`——旧条目**封口不删**
-        // （invalidate-don't-delete）。**fail-closed**：解析失败 ⇒ `extractMemories` 返回空 ⇒ 一条都不写，
-        // 绝不回退「把原始产出直接写进去」。
-        // **授权闸也要罩自动通路**（2026-09-22 自审严重项）：撤销后 autoExtract 不该继续写——
-        // 此前闸只包住三个工具，自动写入照旧，「撤销的是通路」在自动路径上不成立。
-        if (input.autoExtract.authorization?.('projects').allowed === false) {
-          throw new Error('autoExtract: 项目记忆已被撤销授权')
-        }
-        const { admitted, rejected } = applyEssenceGate(extracted)
-        // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
-        // `ignorable: true`（纯诊断，不进 fold）；解析失败 ⇒ 候选为空 ⇒ `failedClosed`（与「都拒了」区分开）。
-        await log.append({
-          sessionId,
-          seq: log.nextSeq(),
-          ts: new Date().toISOString(),
-          type: 'memory/extract',
-          ignorable: true,
-          admitted: admitted.map((m) => m.key),
-          rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
-          ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
-          ...(extracted.length === 0 ? { failedClosed: true } : {}),
-        })
-        // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）
-        const 来源 = { kind: 'session' as const, sessionId, seq: log.snapshot().at(-1)?.seq ?? 1 }
-        for (const m of admitted) {
-          // **来源**（G4-19）：自动提取是 `auto` 渠道 ⇒ 必须指向会话证据（会话 id + 提取时的游标位）。
-          // 闸在 `remember` 里：给它一个 `{kind:'user'}` 会被拒（模型自己总结的东西不能借用户的名义过关）。
-          await input.autoExtract.store.remember({
-            key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
-            source: 'auto',
-            origin: 来源,
+    /**
+     * **turn 边界段**（run 主循环之后的收尾编排）：目前是自动记忆提取。
+     * 抽成函数是为了让它跑在**心跳**的看护下（`P0-03` 第四件）——这一段是非协作 await。
+     */
+    const 边界段 = async (log: EventLog, signal: AbortSignal | undefined): Promise<void> => {
+      // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
+      // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
+      // **已中断就跳过**（2026-09-16 真跑查实）：旁路增强不该在用户按下「停止」之后再花一次
+      // LLM 调用——既花 token，又把界面吊在"运行中"（服务端会等它跑完才回 /chat）。
+      if (input.autoExtract && signal?.aborted !== true) {
+        try {
+          const extracted = await extractMemories({
+            llm: input.autoExtract.llm ?? input.llm,
+            messages: log.state.messages,
+            existingFacts: [...input.autoExtract.store.state.facts.values()],
+            ...(signal ? { signal } : {}),
           })
-          // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
-          if (m.action === 'supersede' && m.supersedesKey !== undefined && input.autoExtract.store.state.facts.get(m.supersedesKey) !== undefined) {
-            await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key })
+          // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（结构性硬闸：答不出
+          // 「可迁移到哪」的降级为 reject）；`supersede` 走既有 `forget(supersededBy)`——旧条目**封口不删**
+          // （invalidate-don't-delete）。**fail-closed**：解析失败 ⇒ `extractMemories` 返回空 ⇒ 一条都不写，
+          // 绝不回退「把原始产出直接写进去」。
+          // **授权闸也要罩自动通路**（2026-09-22 自审严重项）：撤销后 autoExtract 不该继续写——
+          // 此前闸只包住三个工具，自动写入照旧，「撤销的是通路」在自动路径上不成立。
+          if (input.autoExtract.authorization?.('projects').allowed === false) {
+            throw new Error('autoExtract: 项目记忆已被撤销授权')
           }
+          const { admitted, rejected } = applyEssenceGate(extracted)
+          // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
+          // `ignorable: true`（纯诊断，不进 fold）；解析失败 ⇒ 候选为空 ⇒ `failedClosed`（与「都拒了」区分开）。
+          await log.append({
+            sessionId,
+            seq: log.nextSeq(),
+            ts: new Date().toISOString(),
+            type: 'memory/extract',
+            ignorable: true,
+            admitted: admitted.map((m) => m.key),
+            rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
+            ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
+            ...(extracted.length === 0 ? { failedClosed: true } : {}),
+          })
+          // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）
+          const 来源 = { kind: 'session' as const, sessionId, seq: log.snapshot().at(-1)?.seq ?? 1 }
+          for (const m of admitted) {
+            // **来源**（G4-19）：自动提取是 `auto` 渠道 ⇒ 必须指向会话证据（会话 id + 提取时的游标位）。
+            // 闸在 `remember` 里：给它一个 `{kind:'user'}` 会被拒（模型自己总结的东西不能借用户的名义过关）。
+            await input.autoExtract.store.remember({
+              key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
+              source: 'auto',
+              origin: 来源,
+            })
+            // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
+            if (m.action === 'supersede' && m.supersedesKey !== undefined && input.autoExtract.store.state.facts.get(m.supersedesKey) !== undefined) {
+              await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key })
+            }
+          }
+        } catch {
+          // 静默：自动提取失败不阻断
         }
-      } catch {
-        // 静默：自动提取失败不阻断
       }
+    }
+
+    /**
+     * **turn 边界段的看护**（`P0-03` 第四件；`spec/turn-heartbeat.md`）。
+     * 这一段是**非协作 await**（没人 tick、也没有自己的超时）：卡住时 UI 只显示过期的
+     * 「still working」，Ctrl+C 也只能靠**这个** controller 才传得进去。
+     * `silentMs` 只提示；`hardStallMs` 硬顶一次并中止这一段（`AbortSignal.any` 合并外部 signal）。
+     */
+    const 边界控制器 = input.turnHeartbeat !== undefined ? new AbortController() : undefined
+    const 边界signal = 边界控制器 === undefined
+      ? input.signal
+      : input.signal === undefined
+        ? 边界控制器.signal
+        : AbortSignal.any([input.signal, 边界控制器.signal])
+    const 心跳 = 边界控制器 === undefined
+      ? undefined
+      : createTurnHeartbeat({
+        ...(input.turnHeartbeat?.silentMs !== undefined || input.turnHeartbeat?.hardStallMs !== undefined
+          ? {
+            config: {
+              silentMs: input.turnHeartbeat?.silentMs ?? 15_000,
+              hardStallMs: input.turnHeartbeat?.hardStallMs ?? 240_000,
+            } as TurnHeartbeatConfig,
+          }
+          : {}),
+        onSilent: (info) => input.turnHeartbeat?.onSilent?.(info),
+        onHardStall: (info) => {
+          input.turnHeartbeat?.onHardStall?.(info)
+          边界控制器.abort() // 硬顶是**动作**：把这一段真正按停（只发一次——心跳那头保证）
+        },
+      })
+    心跳?.start()
+    try {
+      await 边界段(log, 边界signal)
+    } finally {
+      心跳?.stop()
     }
 
     // 预算耗尽 → 把终止说明**写进返回文本**（对齐 claudecode runAgent.ts:772-780：调方要能看见

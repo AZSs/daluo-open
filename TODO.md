@@ -4935,7 +4935,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 - [ ] **P0-01 转录完整性三件套（行级 sha256 + 原子写 + 批写 + 崩溃 tmp 回收）** —— 事件溯源是 daluo 的第一原则，但日志缺「崩溃后仍可信」的底座（E§2#2、E§3#1/2：`agent/checksum.ts:12`、`session-batch-writer.ts:17-45`、`fs-atomic.ts:11/37/56`）
 - [x] **P0-02 中断恢复：孤儿 tool_call/result 预检修复 + 撕裂 turn 的确定性 synthetic closer** —— **已落（2026-09-21，`e67de10`）**：`closeInterruptedTurn`（确定性 + 幂等）挂在 `AgentRunner.runInner`（一处覆盖所有入口）；悬空 tool-call 补 `tool-outcome-unknown` + 注入中断提示（对齐 codex `<turn_aborted>`）；判据 +8（含**先证明洞存在**那条）、变异 3（4/2/1 红，退出码均 1）。详见本文件末「P0 第五笔」节。 —— Ctrl+C / 崩溃 / 超时后能否无损续上是 daluo 明确短板；现在只有字节级 torn-tail 容错，没有语义级闭合（E§2#5、E§3#13：`context/resume-preflight.ts:146/166`、`agent/abort-delivery.ts:42`；F§2A4、F§3#19：`interrupted-turn.ts:20`）
-- [ ] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— **第三件「看门狗续跑配额」已落（2026-09-22，`4c0da77`）**：`agent/stall-watchdog.ts`（三档配额 + **抑制时不消耗任何计数器** + 两条轴 liveness/progress）+ 消费方=**子代理**（前台子代理此前**不可中止、无上限**，这一片顺带补上真 abort：判死有界提示 → 到顶中止 → 如实返回 error）。判据 +13、变异 6 条；见 `spec/stall-watchdog.md`。**又落第一件「静默判死阈值按首字节预算/规模推导」（2026-09-22，`49afc28`）**：`deriveStallThreshold`（三桶封顶 + 重试窗 + 上界 + 可解释分项）+ 子代理接线（按任务规模推导）。判据 +8、变异 5 条。**又落第四件「超时开枪次序」（2026-09-22，`920e604`）**：`agent/timeout-ladder.ts`（**按链**校验 + 严格晚于 + grace；`outerFloorMs` 把外层抬到合规位置）+ 接进阈值推导（看门狗从「120s == LLM 首字节 120s」的竞态抬到 630s）。判据 +10、变异 5 条。**其余一件（turn 心跳硬顶）未做 ⇒ 本条不勾**。 —— 「卡住」现在不可判定、不可恢复、不可解释（E§2#4、E§3#3/4/5/15：`worker-liveness.ts:39-70`、`turn-heartbeat.ts:1-40`、`timeout-ladder.ts:25`、`watchdog-recovery-policy.ts:63`）
+- [x] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— **四件齐（2026-09-22）**：①静默判死阈值按输入规模推导（`deriveStallThreshold`，三桶封顶 + 重试窗 + 上界，`49afc28`）；②看门狗续跑配额（三档配额 + 抑制时不消耗状态，`4c0da77`）；③超时开枪次序（按链校验 + 严格晚于 + grace，`920e604`）；④turn 心跳硬顶（**定时器驱动**——对非协作 await 也有效；`silentMs` 只提示、`hardStallMs` 一次硬顶并中止，`本笔`）。两处消费方：子代理（看门狗）+ `runner.run` 的边界段（心跳）。**边界（如实记）**：CLI/TUI **还没把提示显示出来**；`workspace/worktree.ts` 的 git 调用**仍没有超时**（内层缺超时那一类，见本文件末「turn 心跳与硬顶」节）。判据 47 条、变异 21 条（见 `spec/stall-watchdog.md` / `spec/timeout-ladder.md` / `spec/turn-heartbeat.md`）。 —— 「卡住」现在可判定、可恢复、可解释
 - [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— **假绿检测那半已落（2026-09-22，`92d7297`）**：`exit 0` 不再等于验过——`agent/false-green.ts` 的**可审计模式表**（四条真跑取源 + 上游 `0 passed`）+ 事件级 `tool/result.falseGreen`（**不过结果预算**）+ 完成门拒收并点名（判据 +10、变异 5 条；详见 `spec/a2-plan-goal.md` A2b-7）。**硬门族的其余部分仍未做** ⇒ 本条**不勾**：daluo 唯一硬闸 completion-guard 是「命令文本正则 + 非 error + 非否定退出码 + 非假绿」，**仍可被不覆盖改动的命令绕过**（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
 - [x] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— **已落（2026-09-21，`544ecc9`）**：`truncateMiddle`（50/50 对分 + 新行边界 + 中段省略量，对齐 codex `truncate_middle_chars`）；stub 头部加**总行数**；`inlineElide` 自证四件 + 反推断警示；判据 +7 条、变异 3 条（M-A 3 红 / M-B 1 红 / M-C 1 红，退出码均 1）。详见本文件末「P0 第三笔」节。日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
@@ -7101,3 +7101,31 @@ CLI/TUI 主会话循环**还没装**看门狗；消费方层面的 `suppressed`�
 要治得上结构性守卫（剥注释扫字面量一类），本片不做。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3259 passed / 7 skipped**（上笔基线 3249，本笔 +10）。
+
+## turn 心跳与硬顶（2026-09-22，`本笔`）
+
+**做了什么**：①新增 `packages/core/src/agent/turn-heartbeat.ts`——**定时器驱动**的心跳：
+`silentMs`（缺省 15s）**只提示**、`hardStallMs`（缺省 240s）**一次**硬顶并回调中止；
+`tick()` 复位静默计时与提示、**不复位硬顶**；`stop()` 幂等且此后不回调；配置 fail loud。②`runner.run`
+把**边界段**（主循环之后的收尾编排＝目前的自动记忆提取）抽成 `边界段(log, signal)`，在心跳看护下执行：
+需心跳时建自己的 controller 与 `input.signal` 用 `AbortSignal.any` 合并 ⇒ **Ctrl+C 与硬顶都算数**；
+`onHardStall` 转发后 `abort()`；`finally` 里 `stop()`。③`RunInput.turnHeartbeat`（不给 ⇒ 老行为）。
+
+**为什么**（上游 §3#5「非协作 await 盲区」）：边界段的 await **既不 tick 也不复检 abort signal**——
+卡住时 UI 只显示过期的「still working」。**协作式心跳对这类 await 天然无效**，所以本件必须是
+**定时器驱动**的（判据 1 就是「一次 tick 都不给也照样先提示后硬顶」）。
+
+**判据（+9）**：一次 tick 都不给也抓得住 / 硬顶只一次 / ★硬顶**不因 tick 重新武装** /
+提示有界且 tick 后重新武装 / 一直有 tick ⇒ 既不提示也不硬顶 / stop 幂等且不回调 / 配置 fail loud /
+★接线（边界段卡住 ⇒ 硬顶真按停、run 正常返回、提示 ≥1、硬顶恰 1；不装心跳 ⇒ 老行为）。
+
+**变异（4 条 + 1 处如实记；还原后两个源文件 `shasum -a 256` 与原始一致）**：
+**M1** tick 把硬顶也重新武装 ⇒ **首轮 0 红**（缺判据）⇒ 补判据后 1 红；
+**M2** 退回「只在 tick 时判定」⇒ **4 红**（正是本件要治的盲区）；**M3** 提示改成硬顶 ⇒ 2 红；
+**M4** `stop()` 只清 handle 不停定时器 ⇒ 1 红；**M5** 接线处不 `abort()` ⇒ 1 红（判据超时）。
+
+**如实记（本笔发现、未一并修）**：`workspace/worktree.ts` 的 git 调用**没有超时**（`snapshot.ts` /
+`git-commit.ts` 都有）——那是「内层超时必须存在」那一类缺口（没有超时的内层 await 谁也约束不了）。
+触发条件 = 下一次动 worktree 那一片。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3268 passed / 7 skipped**（上笔基线 3259，本笔 +9）。
