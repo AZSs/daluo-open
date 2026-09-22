@@ -65,6 +65,43 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 - sandbox：bash 实际执行时 OS 强制文件/网络范围。
 - 装配：AgentRunner 或 CLI 把 sandbox profile 注入 bash 调用（经 policy 改 input 加 sandbox 字段，或 runner 统一装配）。
 
+### 5. **边界级别**：本档位对谁有效、仍然可触达什么（2026-09-22）
+
+上面各节反复强调「`enforcement: partial|full` 如实标注、不得把 partial 当 full 用」——
+但那句只说清了**文件写的覆盖范围**。本节补另一半：**这个档位不是一个安全边界的完整度量**，
+**不得当安全等级读**（例如不能因为「开了沙箱」就认为可以放行更宽的 profile 档）。
+
+**开了沙箱之后，进程仍然可触达什么**（逐条取源，本笔亲读）：
+
+| 面 | 实况 | 证据 |
+|---|---|---|
+| 宿主 shell 与全部工具链 | 命令就是在本机 `-c` 跑；工具链、解释器、构建链都在 | `agent/tools/bash.ts:96`（`execFileAsync(launch.command, …)`） |
+| **完整父环境变量（含任何 key，不脱敏）** | 前台 `execFile` 与后台 `spawn` **都不传 `env`** ⇒ 子进程继承整个父环境 | `agent/tools/bash.ts:96`；`agent/background.ts:60-63`（`spawn(…, { cwd, detached })`，无 `env`）；`rg -n "env\b" packages/core/src/agent/tools/bash.ts` **无命中** |
+| 包管理器（⇒ 可引入任意代码） | 能装包就能落任意代码；sandbox 是**黑名单**（只禁破坏面、不枚举 bash 依赖）⇒ 不约束「引入什么」 | 本文件 §1「黑名单而非白名单」 |
+| 插件 / 扩展代码 | 与本进程**同权限**（本仓插件 = 进程内 cordis 插件，能力面就是 cordis 已有的，非独立沙箱） | `spec/plugin-system.md:7,28-31` |
+| 网络 | **按档不同，别一句话概括**：seatbelt `(deny network*)` ✓ 实测（`:47`）；bwrap `--unshare-net` ✓ 真跑（`:182`）；`unshare` 档禁网由 `--net` 内核强制、S4 已真验（`:452,460`）；**`win32` 无后端 ⇒ 无沙箱**（缺口，`:130-132`） | 本文件 §1 + 各「演进」节 |
+| `danger-full` 档 | **不受沙箱约束**（决策文案里明写「将以无约束方式执行」） | 本文件「演进 2」 |
+
+**上游同口径（pi，2026-09-22 实读）**：pi `docs/security.md:35` 写清了**为什么它干脆不内置沙箱**——
+
+> This is **intentional**. …… **A partial in-process sandbox would be easy to misunderstand as a security
+> boundary while still depending on the host shell, filesystem, package managers, credentials, and
+> extension code.** Real isolation needs to come from the operating system or a virtualization/container
+> boundary.
+
+本仓的选择与它**不同**（我们有进程内档位 + OS 沙箱链，因为要覆盖 Windows/macOS/Linux 与 plan 只读档），
+但**它那句话的告诫对我们同样成立** ⇒ 由此定两条**不做承诺**：
+
+1. **不承诺挡住「已放行的命令自己做的事」**。档位管的是**文件写的破坏面**与**网络**（按档），
+   不管「这条命令是不是在干坏事」——后者是 policy / guardian 的事。
+2. **要更强边界请换层**：容器 / VM / 微 VM（pi 的 `docs/containerization.md` 给了三种形态）。
+   另注意一条容易忽略的：**宿主工作区若用读写挂载，容器内的写仍然会改宿主文件**。
+
+**已知缺口（对齐 dsh 的 `scrubbedParentEnv()`，见 `spec/compat-security.md` §2.4）**：我们**没有**环境脱敏——
+子进程拿到完整父环境。dsh 的做法是 spawn 默认 drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*` 并提供显式 tombstone 覆盖，
+其 `docs/defensive-patterns.md` 的表述是「Never hand untrusted output the ambient environment or predictable paths」。
+**未做**，触发条件 = 排到安全线时（台账 S-07）。
+
 ## Testing Decisions
 
 - **测什么**：sandbox profile 生成正确性 + bash 在 sandbox 下受限行为。

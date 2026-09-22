@@ -37,19 +37,34 @@ export type MemoryInvalidationReason = 'resolved' | 'forgotten'
 export type MemoryOrigin =
   | { kind: 'session'; sessionId: string; seq: number }
   | { kind: 'user' }
+  /**
+   * **外部客户端转达**（无会话上下文，如 MCP 入口）：**不是**「用户当面要求」（自审 2026-09-22）。
+   * 为什么单列：MCP 那条路此前记 `{kind:'user'}`——那是最强来源，于是「远端客户端/模型要求的写入」
+   * 与「用户当面说的」事后**不可区分**，而它其实没有任何会话证据。
+   */
+  | { kind: 'external' }
 
 /** 用户当面要求的来源（显式常量，别在各调用点各写一个字面量）。 */
 export const USER_ORIGIN: MemoryOrigin = { kind: 'user' }
 
+/** 无会话上下文（外部客户端/MCP 转达）的来源——与「用户当面要求」**分开记**。 */
+export const EXTERNAL_ORIGIN: MemoryOrigin = { kind: 'external' }
+
+/** 无会话上下文（外部客户端/MCP 转达）的来源——类型在 `authorization.ts`，这里 re-export 方便工具取。 */
+
 const MemoryOriginSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('session'), sessionId: z.string().min(1), seq: z.number().int().positive() }),
   z.object({ kind: z.literal('user') }),
+  // 外部客户端转达（无会话上下文，如 MCP 入口）：**不是**「用户当面要求」，单独一种来源（自审修正）
+  z.object({ kind: z.literal('external') }),
 ])
 
 /** 来源的人话（事件详情/冲突提示/拒绝原因共用一份，防两处各写一份文案）。 */
 export function describeOrigin(origin: MemoryOrigin | undefined): string {
   if (origin === undefined) return '无来源'
-  return origin.kind === 'user' ? '用户当面要求' : `会话 ${origin.sessionId}#${origin.seq}`
+  if (origin.kind === 'user') return '用户当面要求'
+  if (origin.kind === 'external') return '外部客户端转达（无会话上下文）'
+  return `会话 ${origin.sessionId}#${origin.seq}`
 }
 
 /** 哪些渠道算「机器产生的」——它们**必须**指向会话证据（用户要求不能当它们的来源）。 */
@@ -182,7 +197,10 @@ export function emptyMemory(): MemoryState {
 function 同来源(甲: MemoryOrigin | undefined, 乙: MemoryOrigin | undefined): boolean {
   if (甲 === undefined || 乙 === undefined) return 甲 === 乙
   if (甲.kind !== 乙.kind) return false
-  return 甲.kind === 'user' ? true : 甲.sessionId === (乙 as { sessionId: string }).sessionId && 甲.seq === (乙 as { seq: number }).seq
+  // `user`（用户当面要求）与 `external`（外部客户端转达）都没有会话坐标 ⇒ 同类即同源
+  if (甲.kind !== 'session') return true
+  const 乙会话 = 乙 as { sessionId: string; seq: number }
+  return 甲.sessionId === 乙会话.sessionId && 甲.seq === 乙会话.seq
 }
 
 /**

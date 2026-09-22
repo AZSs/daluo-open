@@ -150,3 +150,38 @@ describe('冲突要被看见（召回侧）', () => {
     expect(String(out.kind === 'success' ? out.output : '')).not.toContain('另有来源')
   })
 })
+
+describe('无会话入口的来源是 external（自审修正：不再冒充「用户当面要求」）', () => {
+  it('★ schema 收 `{kind:"external"}`、拒脏形状；人话可区分三种来源', async () => {
+    const { MemoryEvent, describeOrigin, USER_ORIGIN, EXTERNAL_ORIGIN } = await import('../../src/memory/memory.ts')
+    const base = { seq: 1, ts: '2026-09-22T00:00:00.000Z', type: 'memory/write', key: 'k', content: 'c' }
+    expect(MemoryEvent.safeParse({ ...base, origin: { kind: 'external' } }).success).toBe(true)
+    // zod 对未知键是**剥掉**而不是拒（`external` 带上会话坐标不会报错，但也不会被保留）
+    const 解析后 = MemoryEvent.safeParse({ ...base, origin: { kind: 'external', sessionId: 's1' } })
+    expect(解析后.success).toBe(true)
+    expect(describeOrigin(EXTERNAL_ORIGIN)).toContain('外部客户端')
+    expect(describeOrigin(USER_ORIGIN)).toBe('用户当面要求')
+    expect(describeOrigin(EXTERNAL_ORIGIN), '两种来源的人话必须可分').not.toBe(describeOrigin(USER_ORIGIN))
+  })
+
+  it('★ external 与 user 是**不同**来源：写同一个 key 会记成冲突（事后可分）', async () => {
+    const log = await tempLog()
+    await log.remember({ key: 'k', content: '用户说的', origin: USER_ORIGIN })
+    await log.remember({ key: 'k', content: '远端客户端说的', origin: { kind: 'external' } })
+    const fact = log.state.facts.get('k')!
+    expect(fact.origin).toEqual({ kind: 'external' })
+    expect(fact.conflictingOrigins, '另一来源留痕').toEqual(['用户当面要求'])
+  })
+
+  it('external 的多余坐标会被**剥掉**（zod 未知键语义；不会报错也不要留脏字段）', async () => {
+    const { MemoryEvent } = await import('../../src/memory/memory.ts')
+    const 解析后 = MemoryEvent.safeParse({
+      seq: 1, ts: '2026-09-22T00:00:00.000Z', type: 'memory/write', key: 'k', content: 'c',
+      origin: { kind: 'external', sessionId: 's1' },
+    })
+    expect(解析后.success).toBe(true)
+    if (!解析后.success) return
+    const origin = (解析后.data as { origin?: unknown }).origin
+    expect(origin).toEqual({ kind: 'external' })
+  })
+})

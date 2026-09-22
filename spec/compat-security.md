@@ -27,7 +27,7 @@
 
 | 项目 | D1 边界层 | D2 授权粒度与撤销 | D3 注入面定性 | 出处 |
 |---|---|---|---|---|
-| **pi** | **进程内无边界（有意）**；边界推给容器/微 VM/沙箱；信任门只管**输入加载** | 信任门 = **三态 `decision`（`true`/`false`/`null`=清除）× 两作用域（持久 / 仅本会话）**，共 **5 个选项**；**无工具级权限** | **明写**：项目信任「只是输入加载门」，**不能让不可信代码/prompt/模型输出变安全**；**仓库文件·注释·文档·context 文件的注入是预期风险，无法可靠阻止** | ✓ `docs/security.md:31-54`、`core/trust-manager.ts:66-96`、`docs/containerization.md` |
+| **pi** | **进程内无边界（有意）**；边界推给容器/微 VM/沙箱；信任门只管**输入加载** | 信任门 = **三态 `decision`（`true`/`false`/`null`=清除）× 两作用域（持久 / 仅本会话）**，共 **5 个选项**；**无工具级权限** | **明写**：项目信任「只是输入加载门」，**不能让不可信代码/prompt/模型输出变安全**；**仓库文件·注释·文档·context 文件的注入是预期风险，无法可靠阻止** | ✓ `docs/security.md:31-37`、`core/trust-manager.ts:66-96`、`docs/containerization.md` |
 | **ZCode** | 进程内**协议级**权限（`permission.requested/resolved`）；**未见 OS 沙箱**（未核实） | 规则 = `{behavior: allow\|deny\|ask, rules: [{toolName, ruleContent?}]}`，**去重键 `toolName\0ruleContent`**；**决策四态 `allow\|deny\|escalate\|modify`**；**协议只有 `addRules`（无撤销动词）**，scope 只在 UI 展示 | 未见定性表述（无 security 文档） | ✓ `shared/src/zcode-protocol/index.ts:1385-1412`、`shared/src/zcode-protocol-legacy-types.ts:42-64`、`core/src/tool/executor/permission-rules.ts:3-46`、`ui/src/PermissionDialog.tsx:772` |
 | **daluo** | 进程内 profile 三档 + bash 规则 DSL + 逃逸判定 + **OS 沙箱链（seatbelt/unshare/bwrap，如实标 partial/full）**；**win32 零后端**（如实记为缺口） | profile 档位（会话内可双向切、模型只能申请往高）+ bash DSL first-match + ask 规则；**没有工具级/规则级撤销对象** | `bash-escape.ts` 文件头**已明写「这不是安全边界」**；其余未在文档层定性 | ✓ `spec/policy.md`、`spec/sandbox.md`、`D-daluo-audit.md:81-120` |
 | Tianshu | 进程内三档（`manual`/`auto-safe`/`dangerously-skip-permissions`，默认 auto-safe）；**全自动档下沙箱边界/敏感文件硬墙/git 检查点回滚仍生效** | **「授权总览」聚合四类授权（常驻目录 / CUA 始终允许的应用 / 记忆授权 / 已授信项目），逐项可撤销**；目录授权分「常驻」与「首触即授」；**档位会话级热切 + 跟随全局** | 自述限制四条（不替用户绕过系统/仓库/模型服务权限；不自动推送部署删除） | 二手 `A-docs.md:272-320` |
@@ -45,7 +45,7 @@
 
 ### 2.1 pi —— ✓ 本笔亲读：唯一「明说边界不该放进程内」的一家
 
-`docs/security.md:31-45` 的立场值得整段记住（**这是本批最有迁移价值的一段话**）：
+`docs/security.md:31-37` 的立场值得整段记住（**这是本批最有迁移价值的一段话**；两句分别在 `:35` 与 `:37`）：
 
 > Pi does not include a built-in sandbox. …… This is **intentional**. **A partial in-process sandbox would be
 > easy to misunderstand as a security boundary while still depending on the host shell, filesystem, package

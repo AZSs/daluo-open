@@ -4895,10 +4895,19 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **S-04 bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表** —— 正对我们
   `DEFAULT_FORBIDDEN` 5 条子串的浅点（`D-daluo-audit.md:81-100` 已记）。
   参考：`ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:1-40`。
-- [ ] **S-05 把 pi 的两句定性补进本仓文档** —— ①部分进程内沙箱**容易被误当成安全边界**；
-  ②**仓库文件/文档/context 文件的注入是预期风险**。第②句补 `spec/system-prompt.md` 决策 6（我们写了「只读与注入、不改任何门」，
-  但没有这个定性）；第①句补 `spec/sandbox.md` 的**信任级别**说明。**便宜且是真话**，可单独一笔先做。
-  参考：`pi/packages/coding-agent/docs/security.md:31-45`、`docs/containerization.md`。
+- [x] **S-05 把 pi 的两句定性补进本仓文档** —— **已落（见本笔；hash 待回填）**：
+  ①部分进程内沙箱**容易被误当成安全边界** ⇒ 补进 `spec/sandbox.md` 新增的「**§5 边界级别：本档位对谁有效、仍然可触达什么**」
+  （含一张逐条取源的「开沙箱后仍可触达什么」表 + 两条**不做承诺**：不承诺挡住已放行命令自己做的事、要更强边界换层用容器/VM）；
+  ②**仓库文件/文档/context 文件的注入是预期风险** ⇒ 补进 `spec/system-prompt.md` 决策 6 的「**不承诺什么**」段（照引 pi 原文）。
+  参考：`pi/packages/coding-agent/docs/security.md:35`（沙箱）、`:37`（注入）、`docs/containerization.md`。
+- [ ] **S-07 环境脱敏（对齐 dsh `scrubbedParentEnv()`）** —— **本笔亲读确认是真缺口**：
+  我们的前台 `execFile`（`packages/core/src/agent/tools/bash.ts:96`）与后台 `spawn`
+  （`packages/core/src/agent/background.ts:60-63`）**都不传 `env`** ⇒ 子进程继承**完整父环境**
+  （`rg -n "env\b" packages/core/src/agent/tools/bash.ts` 无命中）；`sandbox.ts:670` 只**读** `process.env` 判 REQUIRE 门，不向子进程传。
+  dsh 的做法：spawn 默认 drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*` + 显式 tombstone 覆盖，
+  其 `docs/defensive-patterns.md` 说「Never hand untrusted output the ambient environment or predictable paths」。
+  **注意与 `memory/scrub.ts` 不是一回事**：那是**记忆写入前**的敏感内容过滤（对齐 Tianshu memory-scrub），
+  **不管子进程环境**。参考：`.scratch/agent-gap-research/F-dsh-sirius.md:167-174`。
 - [ ] **S-06 子代理权限的 provenance 上 wire**（parent/child session + toolCallId）—— 我们子代理继承档位，
   但没有「这条权限请求来自哪个子代理的哪次调用」的协议表达。
   参考：`ZCode/packages/shared/src/zcode-protocol/index.ts:154-166`。
@@ -6334,8 +6343,9 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
   「落盘 `origin.seq` == tool-call 事件 seq」（**M-BD** ⇒ 1 红）。
 - [x] **`origin.seq` 不是当前 tool-call 那条** —— ✅ **已落（2026-09-22，`b5fa2c2`）**：同上一笔（dispatch 注入该次调用的 seq）；
   自动提取那条路改取**提取那一刻的最后一条事件**。
-- [ ] **MCP 无会话入口的来源与「用户当面要求」不可区分**（自审中项）：那条路必然过闸且事后分不清。
-  治法：给「无会话」一个独立来源名。
+- [x] **MCP 无会话入口的来源与「用户当面要求」不可区分** —— ✅ **已落（2026-09-22，`45744ad`）**：
+  `MemoryOrigin` 增 `{kind:'external'}`（`EXTERNAL_ORIGIN`），无注入出处 ⇒ 记 `external`；人话三种可分；
+  `external` 与 `user` 跨类算**不同来源** ⇒ 同 key 写入会**记成冲突**并留痕（**M-BG** ⇒ 1 红）。
 - [x] **撤销后设置读失败 ⇒ 全放行** —— ✅ **已落（2026-09-22，`174a63f`）**：`readMemoryGrantsFile` 三态（`missing`/`ok`/`unreadable`），`unreadable` ⇒ **拒**并给「修好或删掉该文件即可恢复」；判据含「损坏 ⇒ fail-closed」（**M-BB** ⇒ 1 红）。
 - [ ] **essence gate 的 `rejected.reason` 在生产路径被丢弃**（自审中项）：runner 只取 `admitted`，无日志/无事件、
   模型看不见——「理由可回灌」只在库测试里成立。治法：落一条可观测记录或回灌进下次提取 prompt。

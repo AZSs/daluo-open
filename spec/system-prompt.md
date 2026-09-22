@@ -133,6 +133,18 @@ daluo 此前**完全没有**这两块，而上游普遍有：
 **没做**「只有受信工作区才注入」（读文件无副作用、规范本就是用户放在自己项目里的）；
 留作将来的信任门候选，触发条件 = 出现「不可信仓库 + 自带规范」的实际场景。
 
+**不承诺什么（pi 同口径，2026-09-22 实读）**：pi `docs/security.md:37` 对同一件事写得比我们直白，照收它作本能力的定性：
+
+> Project trust is only an input-loading guard. …… **It does not make untrusted code, untrusted prompts,
+> or untrusted model output safe. Prompt injection from repository files, comments, documentation,
+> context files, or build output is expected local-agent risk and cannot be reliably prevented.**
+
+⇒ **规范注入是预期风险 ⇒ 本能力不承诺阻断注入**。这与「不改任何门」是同一件事的两面：
+我们能做的是**把限制写清楚**（只读、不改门、动作仍受 policy / guardian / 文件门约束）
++ **让来源可追**（注入带出处，见上面的注入文案）；**做不到的是**让模型「不把仓库文本当指令」——
+那不在 harness 的能力范围内。**别把这条读成悲观**：上游同样做不到，差别只在**有没有说清**（本仓选择说清）。
+（对照全表见 `spec/compat-security.md` §2.1 与 §3 的 S-05。）
+
 **不做（边界如实记）**：父目录链 walk、子目录嵌套（`AGENTS.md` 规范的「更深优先」）、`@include` 递归、
 `claudeMdExcludes`、`--add-dir` 额外目录、`.claude/rules/*.md`。触发条件 = 用户点名要某一条。
 
