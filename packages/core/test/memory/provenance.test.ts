@@ -185,3 +185,25 @@ describe('无会话入口的来源是 external（自审修正：不再冒充「�
     expect(origin).toEqual({ kind: 'external' })
   })
 })
+
+describe('复活留痕（自审轻项：原先「失效后再写入」会静默丢掉失效史）', () => {
+  it('★ 失效后又被普通写入覆盖 ⇒ 投影里留下「曾失效」的痕迹（含失效时刻/原因/新写入 seq）', async () => {
+    const log = await tempLog()
+    await log.remember({ key: 'k', content: '旧结论', origin: USER_ORIGIN })
+    await log.forget({ key: 'k', reason: 'forgotten' })
+    expect(log.state.facts.get('k')?.invalidatedAt, '确认已失效').toBeDefined()
+    await log.remember({ key: 'k', content: '新结论（复活）', origin: USER_ORIGIN })
+    const fact = log.state.facts.get('k')!
+    expect(fact.content).toBe('新结论（复活）')
+    expect(fact.invalidatedAt, '复活后当前态是有效的').toBeUndefined()
+    expect(fact.revivedFrom, '但失效史要看得见').toMatchObject({ invalidatedReason: 'forgotten', writeSeq: expect.any(Number) })
+    expect(fact.revivedFrom?.invalidatedAt).toBeGreaterThan(0)
+  })
+
+  it('从未失效过的条目 ⇒ 没有复活留痕（别给正常写入挂假历史）', async () => {
+    const log = await tempLog()
+    await log.remember({ key: 'k', content: '一', origin: USER_ORIGIN })
+    await log.remember({ key: 'k', content: '二', origin: USER_ORIGIN })
+    expect(log.state.facts.get('k')?.revivedFrom).toBeUndefined()
+  })
+})
