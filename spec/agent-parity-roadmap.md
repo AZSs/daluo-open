@@ -154,7 +154,7 @@
 落地时以 `TODO.md` 条目为准并回填 hash）：
 - `G5-01` 子代理独立 worker 会话
 - `G5-04` 子代理并发上限与槽位规则 —— **已落（`659941d`）**（默认 20 + env 可配 + 超限 fail loud + 终态释放槽位 + 只约束后台；判据 +8）
-- `G5-12` worktree 隔离 —— **会话那一半已落**（原语 `workspace/worktree.ts` + `daluo worktree` CLI，判据 +16，见 `spec/workspace-worktree.md`；对应 `TODO.md` 的 `G3-26`/`P0-13`）；**子代理级**（`isolation: 'worktree'`，`TODO.md` 的 `G5-07`）未做
+- `G5-12` worktree 隔离 —— **会话那一半已落**（原语 `workspace/worktree.ts` + `daluo worktree` CLI（`d68473e`，判据 +16，见 `spec/workspace-worktree.md`；对应 `TODO.md` 的 `G3-26`/`P0-13`）；**子代理级**（`isolation: 'worktree'`，`TODO.md` 的 `G5-07`）未做
 - `G5-14` 交付验证硬门 + 假绿检测 —— **假绿那半已落（`92d7297`；`TODO.md` 的 `G5-48` + `P0-04` 部分，
   `spec/a2-plan-goal.md` A2b-7）**；硬门族其余四件（主控侧重跑 / 波间门 / 证据门 / 归因交付门）未做
 - `G5-15` 停顿 / 死锁治理
