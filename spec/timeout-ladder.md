@@ -1,6 +1,6 @@
 # 超时开枪次序（timeout ladder）
 
-> 状态：**已落**（`P0-03` 四件套的第四件；对齐 tianshu `agent/timeout-ladder.ts:25`，
+> 状态：**已落**（`P0-03` 四件套的第四件，`920e604`；对齐 tianshu `agent/timeout-ladder.ts:25`，
 > 见 `.scratch/agent-gap-research/E-tianshu-source-map.md` §3#3）。
 
 ## Problem Statement
