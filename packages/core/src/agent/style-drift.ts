@@ -82,7 +82,16 @@ export function extractStyleFeatures(text: string): StyleFeatures {
   }
 }
 
-/** 特征 → **8 维**归一化向量（判据：每维落在 0–1 附近，各维可比）。 */
+/**
+ * 漂移向量维数（**形态维**，判据按它断言）。
+ *
+ * **语言维不在这里**（2026-09-22 自审修正）：`latinRatio` 曾混进这个向量，于是「中文→英文」被判成
+ * 0.830 的「风格漂移」——那是**换语言**（一个更强的、性质不同的事实），不是「形态漂了」。
+ * 两者混在一个数里，读者既不知道发生了什么、也没法分别设阈值。现在语言由 `languageShift` **单列报**。
+ */
+export const STYLE_DIMENSIONS = 7
+
+/** 特征 → 7 维归一化向量（判据：每维落在 0–1 附近，各维可比）。 */
 export function featureVector(f: StyleFeatures): number[] {
   return [
     f.avgSentenceLen / NORM_AVG_SENTENCE,
@@ -92,8 +101,18 @@ export function featureVector(f: StyleFeatures): number[] {
     f.inlineCodeRatio,
     f.bulletRatio,
     f.headingRatio,
-    f.latinRatio,
   ]
+}
+
+/** 基线条数（**固定首 N 条**）与现状条数（**最后 N 条**）。 */
+export const BASELINE_REPLIES = 5
+
+/** 语言占比变化（`latinRatio` 之差，0–1）：> `LANGUAGE_SHIFT_MIN` 时单独提示。 */
+export const LANGUAGE_SHIFT_MIN = 0.3
+
+/** 两个指纹的**语言占比差**（形态维不含它 ⇒ 这是唯一会说「换语言了」的地方）。 */
+export function languageShift(baseline: StyleFingerprint, current: StyleFingerprint): number {
+  return Math.abs((baseline.latinRatio ?? 0) - (current.latinRatio ?? 0))
 }
 
 /** 余弦相似度（零向量 → 0，防 NaN）。 */
@@ -114,19 +133,23 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
 }
 
 export interface StyleFingerprint {
-  /** 这一批回复的**平均**特征向量（基线或现状）。 */
+  /** 这一批回复的**平均**形态向量（基线或现状）。 */
   vector: number[]
   replies: number
+  /** 平均中英比——**不进向量**，只供 `languageShift` 单列报（见 `STYLE_DIMENSIONS` 的注释）。 */
+  latinRatio: number
 }
 
 /** 一批回复 → 指纹（各维取均值；**不存词表**——见文件头「不存高频词」）。 */
 export function styleFingerprint(texts: readonly string[]): StyleFingerprint {
   const 有效 = texts.filter((t) => t.trim() !== '')
-  if (有效.length === 0) return { vector: featureVector(extractStyleFeatures('')), replies: 0 }
-  const 向量 = 有效.map((t) => featureVector(extractStyleFeatures(t)))
+  if (有效.length === 0) return { vector: featureVector(extractStyleFeatures('')), replies: 0, latinRatio: 0 }
+  const 特征 = 有效.map((t) => extractStyleFeatures(t))
+  const 向量 = 特征.map(featureVector)
   const dims = 向量[0]!.length
   const vector = Array.from({ length: dims }, (_, i) => 向量.reduce((sum, v) => sum + (v[i] ?? 0), 0) / 向量.length)
-  return { vector, replies: 有效.length }
+  const latinRatio = 特征.reduce((sum, f) => sum + f.latinRatio, 0) / 特征.length
+  return { vector, replies: 有效.length, latinRatio }
 }
 
 /** 漂移度 = `1 − 余弦`（0 = 完全一致；越大越漂）。 */
@@ -147,19 +170,31 @@ export function describeStyleDrift(drift: number, opts: { threshold?: number } =
 /** 读侧：从**会话日志**取 assistant 文本，前一半当基线、后一半当现状。 */
 export function styleDriftForEvents(
   events: readonly SessionEvent[],
-  opts: { threshold?: number; minReplies?: number } = {},
-): { drift: number; note?: string; baselineReplies: number; currentReplies: number } | undefined {
+  opts: { threshold?: number; baselineReplies?: number } = {},
+): { drift: number; note?: string; languageShift?: number; baselineReplies: number; currentReplies: number } | undefined {
   const 文本 = events
     .filter((e): e is Extract<SessionEvent, { type: 'message/assistant' }> => e.type === 'message/assistant')
     .flatMap((e) => e.content.filter((p) => p.type === 'text').map((p) => (p.type === 'text' ? p.text : '')))
     .filter((t) => t.trim() !== '')
-  const 下限 = opts.minReplies ?? 3
-  // 前后各要够一个「样本」：低于 2×下限就没有对比可言（别拿两句话当风格）
-  if (文本.length < 下限 * 2) return undefined
-  const 切点 = Math.floor(文本.length / 2)
-  const 基线 = styleFingerprint(文本.slice(0, 切点))
-  const 现状 = styleFingerprint(文本.slice(切点))
+  const N = opts.baselineReplies ?? BASELINE_REPLIES
+  if (文本.length < N * 2) return undefined
+  // **基线 = 固定首 N 条，现状 = 最后 N 条**（自审修正：原先「前后各半」会把「早期计划 / 后期执行」
+  // 这类**阶段结构**当成风格漂移，而且中段变过又变回也会误报）。取首尾固定窗口后，中段波动不影响判定。
+  const 基线 = styleFingerprint(文本.slice(0, N))
+  const 现状 = styleFingerprint(文本.slice(-N))
   const drift = styleDrift(基线, 现状)
+  const shift = languageShift(基线, 现状)
   const note = describeStyleDrift(drift, opts)
-  return { drift, baselineReplies: 基线.replies, currentReplies: 现状.replies, ...(note === undefined ? {} : { note }) }
+  const 语言提示 =
+    shift > LANGUAGE_SHIFT_MIN
+      ? `[style] 语言占比变化大（${基线.latinRatio.toFixed(2)} → ${现状.latinRatio.toFixed(2)}）：这是**换语言**，不是形态漂移——形态维（代码占比/列表/句长…）另算，漂移度 ${drift.toFixed(3)}。`
+      : undefined
+  const 合并 = [note, 语言提示].filter((x): x is string => x !== undefined).join('\n')
+  return {
+    drift,
+    baselineReplies: 基线.replies,
+    currentReplies: 现状.replies,
+    ...(shift === 0 ? {} : { languageShift: shift }),
+    ...(合并 === '' ? {} : { note: 合并 }),
+  }
 }

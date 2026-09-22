@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  BASELINE_REPLIES,
   cosineSimilarity,
   extractStyleFeatures,
   featureVector,
+  languageShift,
   styleDrift,
   styleDriftForEvents,
   styleFingerprint,
   describeStyleDrift,
+  STYLE_DIMENSIONS,
   STYLE_DRIFT_THRESHOLD,
 } from '../../src/agent/style-drift.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
@@ -66,10 +69,25 @@ describe('extractStyleFeatures / featureVector（零 LLM 纯函数）', () => {
     expect(v.every((x) => x >= 0 && x <= 1.2), `向量应各维可比：${JSON.stringify(v)}`).toBe(true)
   })
 
-  it('★ 不存高频词（跨会话词表不稳）：指纹只由这 8 维数值构成，不含任何词表字段', () => {
+  it('★ 不存高频词（跨会话词表不稳）：指纹只由形态维数值构成，不含任何词表字段', () => {
     const fp = styleFingerprint([中文, 带代码])
-    expect(fp.vector).toHaveLength(8)
+    expect(fp.vector).toHaveLength(STYLE_DIMENSIONS)
     expect(JSON.stringify(fp)).not.toContain('说明文字')
+  })
+
+  it('★ 语言维**不进漂移向量**（自审修正：原先它与形态混在一个数里）', () => {
+    const 中 = '这是一句中文说明，形态与英文版一致。'
+    const 英 = 'This is an English sentence with the same shape.'
+    expect(styleFingerprint([中]).vector, '向量里没有语言那一维').toHaveLength(STYLE_DIMENSIONS)
+    // **诚实的边界**：换语言仍会通过句长/段长维部分反映（英文按字符计天然比中文长）——
+    // 所以语言由 `languageShift` **单列点名**（见读侧那条判据），读者不必猜「这 0.7 是什么」。
+    expect(languageShift(styleFingerprint([中]), styleFingerprint([英]))).toBeGreaterThan(0.5)
+  })
+
+  it('★ 语言切换**单独报**（`languageShift`），不混进形态漂移', () => {
+    const 中 = '这是一句中文说明，形态与英文版一致。'
+    const 英 = 'This is an English sentence with the same shape.'
+    expect(languageShift(styleFingerprint([中]), styleFingerprint([英]))).toBeGreaterThan(0.5)
   })
 })
 
@@ -115,27 +133,49 @@ describe('styleDriftForEvents（从会话日志读：给人看的出口）', () 
 
   it('★ 前半段当基线、后半段当现状 ⇒ 风格突变被报出来（含 note）', () => {
     const events = [
-      回复(1, 中文), 回复(2, 中文), 回复(3, 中文),
-      回复(4, 带代码), 回复(5, 带代码), 回复(6, 带代码),
+      ...Array.from({ length: 5 }, (_, i) => 回复(i + 1, 中文)),
+      ...Array.from({ length: 5 }, (_, i) => 回复(6 + i, 带代码)),
     ]
     const r = styleDriftForEvents(events)
     expect(r).toBeDefined()
     expect(r!.drift).toBeGreaterThan(STYLE_DRIFT_THRESHOLD)
     expect(r!.note).toContain('[critical][style]')
-    expect(r!.baselineReplies).toBe(3)
-    expect(r!.currentReplies).toBe(3)
+    expect(r!.baselineReplies).toBe(BASELINE_REPLIES)
+    expect(r!.currentReplies).toBe(BASELINE_REPLIES)
   })
 
-  it('样本太少（回不到「前后对比」）⇒ 不报（别拿两句话当风格）', () => {
+  it('样本太少（< 2×基线条数）⇒ 不报（别拿两句话当风格）', () => {
     expect(styleDriftForEvents([回复(1, 中文), 回复(2, 带代码)])).toBeUndefined()
     expect(styleDriftForEvents([])).toBeUndefined()
   })
 
-  it('风格稳定 ⇒ 不报（同一批文本前后两半：漂移 0）', () => {
-    const events = [回复(1, 中文), 回复(2, 中文), 回复(3, 中文), 回复(4, 中文), 回复(5, 中文), 回复(6, 中文)]
+  it('★ 中段变过、最后 N 条又回到基线风格 ⇒ **不报**（「固定首 N vs 最后 N」比「前后各半」强的地方）', () => {
+    const events = [
+      ...Array.from({ length: 5 }, (_, i) => 回复(i + 1, 中文)), // 基线：散文
+      ...Array.from({ length: 4 }, (_, i) => 回复(6 + i, 带代码)), // 中段：密集代码
+      ...Array.from({ length: 5 }, (_, i) => 回复(10 + i, 中文)), // 又回散文
+    ]
+    const r = styleDriftForEvents(events)!
+    expect(r.drift).toBeLessThan(STYLE_DRIFT_THRESHOLD)
+    expect(r.note).toBeUndefined()
+  })
+
+  it('风格稳定 ⇒ 不报（漂移 0）', () => {
+    const events = Array.from({ length: 10 }, (_, i) => 回复(i + 1, 中文))
     const r = styleDriftForEvents(events)!
     expect(r.drift).toBeCloseTo(0, 5)
     expect(r.note).toBeUndefined()
+  })
+
+  it('★ 语言切换：形态没变也要**单独说清**（不是风格漂移，别让读者去查代码）', () => {
+    const 英文 = 'This is an English sentence with exactly the same shape as before.'
+    const events = [
+      ...Array.from({ length: 5 }, (_, i) => 回复(i + 1, 中文)),
+      ...Array.from({ length: 5 }, (_, i) => 回复(6 + i, 英文)),
+    ]
+    const r = styleDriftForEvents(events)!
+    expect(r.languageShift).toBeGreaterThan(0.5)
+    expect(r.note ?? '', '形态漂移不报时，语言变了要单独提示').toContain('语言')
   })
 })
 
