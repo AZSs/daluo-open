@@ -4945,7 +4945,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P0-10 缓存编辑式删除旧 tool_result（API 层 cache_edits）** ⏸ **缓做** —— 触发条件 = 真要指向 Anthropic 形状端点；本仓实测 DeepSeek/MiniMax/gpt-5/GLM/kimi 均为自动前缀缓存，插断点无收益（`spec/llm-transport.md` 演进3）。「压缩 = 缓存全废」是长会话成本的主要来源；不改本地消息即可保住服务端前缀（G#1、G§3#7：`services/compact/microCompact.ts:305`、`services/api/claude.ts:3053,3127-3202`）
 - [x] **P0-11 压缩后「谁重新注入 / 谁不重新注入」的显式清单与上限** —— **已落（2026-09-21，`9a3d91c`）**：`compaction/summary` 增可选 `attachments`/`attachmentsSkipped`；`recentTouchedPaths` 从**日志**取最近读改文件；预算 ≤5 个 / ≤8k 每文件 / ≤40k 总量；失败与截断如实记账；投影渲染进摘要消息（不改 messages 形态）。判据 +8、变异 3（3/2/3 红，退出码均 1）。详见本文件末「P0 第四笔」节。用户最容易感知为「上下文莫名其妙丢了」 —— 用户最容易感知为「上下文莫名其妙丢了」，也是 daluo 压缩最缺的一层（C§1.1、C§1.10#1、C§11.1；G#5：`services/compact/postCompactCleanup.ts:35-77`）
 - [x] **P0-12 文件状态快照 / rewind（影子 git：独立 --git-dir、scoped 路径、体积上限、选择性 restore）** —— **三片齐，本条完成（2026-09-21；引擎 `f6eafb8` + 自动打点 `9eef9b1` + CLI `648d022`）**：引擎三条硬约束（不污染用户 `.git` / 永不抛 / 如实记账）+ 自包含防护 + 体积上限 + 选择性 restore；**变更前**自动打点（`DALUO_SNAPSHOT=off` 可关，tui/server 已补 `env.cwd`）；`daluo rewind ls|to` 用户入口。测试 22 个用例、变异 9 条（全部退出码 1）。见 `spec/workspace-rewind.md`。原述：daluo 有「对话时间线」但没有「文件时间线」，出错只能人肉 git（G#24、G§3#18：`core/src/snapshot.ts:97-140`；F§2H35、F§3#18：`snapshot/index.ts:60`；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7）
-- [x] **P0-13 worktree 隔离（会话级 + 子代理级）** —— **两半都落（2026-09-22）**：会话级（`d68473e`：原语 + `daluo worktree` CLI，判据 16 条、变异 7 条）+ **子代理级（`G5-07`，`本笔`：`isolation: 'worktree'`，判据 7 条、变异 5 条）**。见 `spec/workspace-worktree.md` 与 `spec/a3-subagent.md` 演进节。原述：并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
+- [x] **P0-13 worktree 隔离（会话级 + 子代理级）** —— **两半都落（2026-09-22）**：会话级（`d68473e`：原语 + `daluo worktree` CLI，判据 16 条、变异 7 条）+ **子代理级（`G5-07`，`8c5cbdc`：`isolation: 'worktree'`，判据 7 条、变异 5 条）**。见 `spec/workspace-worktree.md` 与 `spec/a3-subagent.md` 演进节。原述：并行会话与并行委派不互相覆盖文件的前提；多家把它做成一等参数（F§2H36、F§1.2(sirius worktree/index.ts)；G#30：`AgentTool.tsx:99,582`）
 - [ ] **P0-14 子代理进程隔离（OOP 子进程 + NDJSON stdio + 心跳 watchdog + abort/steer 下行 + 崩溃合成 failed + 入口缺失回退进程内）** —— 子代理现在能拖垮主进程；也是「每 worker 独立资源限额」的前置（E§2#10、E§1.2：`agent/worker-process/{protocol,parent,child}.ts`；I#14/15/16）
 - [ ] **P0-15 记忆准入闸 + 闸门反馈闭环 + 召回效能账本** —— daluo 记忆是「写进去就永远在」，没有准入、没有劣化观测；这是长期一致性的根（E§2#8、E§1.2：`memory/essence-gate.ts`、`gate-ledger.ts:116`、`recall-efficacy.ts:63`）
 - [x] **P0-16 记忆失效语义落地（forget/invalidate 工具 + 有效性窗口写入口）** —— **已落（2026-09-21，`a763d62`）**：新事件 `memory/invalidate`（保留正文，未知 key fail loud）+ `MemoryLog.forget`（三种拒绝都在写盘之前）+ `forget` 工具 + `recall(includeHistory)` 暴露失效视图；判据 +13 条、变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）。详见本文件末「P0 第二笔」节。原报告点名：schema/fold/判据全有，但两个写入者都不设置、也没有 forget 工具，真实语义是「永远无法失效」（D§7.1、D「最像半成品」#1：`memory/memory.ts:40-43,77-82`；E§1.2(`unified-memory.ts` supersede/invalidate)）
@@ -5368,7 +5368,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G5-04 子代理并发上限与槽位规则（默认 20 + 可配 + 谁占槽谁豁免）** —— **已落（2026-09-22，`659941d`）**：`AsyncAgentRegistry` 增上限（默认 20 + `DALUO_MAX_CONCURRENT_SUBAGENTS` + 构造可注入），超限抛具名 `SubagentLimitError`（**文案唯一来源** `capacityError()`），工具层**在 annotate 之前**预检 → 转 `{kind:'error'}`（**不留半截 `subagent/start`**）；**槽位只由 running 占**、终态自动释放；**只约束后台**（前台内联跑、不占槽）。上游四句逐条对号见 `spec/async-subagent.md` 演进节（「占槽但不被限」与「resume 不检查上限」在本仓**无对等物**，如实记）。判据 +8、变异 5 条。来源：C§1.5、C§11.4、1
 - [ ] **G5-05 子代理上下文传播粒度（fork_turns = none/all/N）** —— 现状：无；来源：G#29、1
 - [ ] **G5-06 子代理会话可续跑（task_id 续同一子会话 / resume subagents）** —— 现状：无；来源：G#29、C§6.5、3
-- [x] **G5-07 worktree 隔离作为子代理的一等参数（isolation: worktree，结束回传路径）** —— **已落（2026-09-22，`本笔`）**：`subagent({ isolation: 'worktree' })`——①工具层 `withIsolatedCwd` 覆盖 cwd（**只传 env.cwd 不够**：bash/terminal/git-commit 的 cwd 由 policy 注入父仓）+ ②`env.cwd` 进子运行（管「子代理以为自己在哪」，与①**必须同时成立**）；生命周期=**干净自动删 / 有改动保留并回传路径**（绝不动有改动的）、失败也收尾；隔离不了就 **fail loud**（不静默退回不隔离）。判据 7 条、变异 5 条；见 `spec/a3-subagent.md` 演进节。来源：G#30；F§2H36、3
+- [x] **G5-07 worktree 隔离作为子代理的一等参数（isolation: worktree，结束回传路径）** —— **已落（2026-09-22，`8c5cbdc`）**：`subagent({ isolation: 'worktree' })`——①工具层 `withIsolatedCwd` 覆盖 cwd（**只传 env.cwd 不够**：bash/terminal/git-commit 的 cwd 由 policy 注入父仓）+ ②`env.cwd` 进子运行（管「子代理以为自己在哪」，与①**必须同时成立**）；生命周期=**干净自动删 / 有改动保留并回传路径**（绝不动有改动的）、失败也收尾；隔离不了就 **fail loud**（不静默退回不隔离）。判据 7 条、变异 5 条；见 `spec/a3-subagent.md` 演进节。来源：G#30；F§2H36、3
 - [ ] **G5-08 子代理输出扫描（prompt-injection 形状检测：插反斜杠 + 标记行，明确不判断恶意性）** —— 现状：无；来源：C§1.5、C§1.10#4、C§11.4、1
 - [ ] **G5-09 子代理禁止提问（AskUser 禁用、遇阻塞回报而非提问）** —— 现状：无；来源：C§4.5、C§4.10#3、C§11.4、1
 - [ ] **G5-10 子代理模型暴露给 hook（便于成本/策略拦截）** —— 现状：无；来源：C§6.9、C§11.4、1
@@ -6990,7 +6990,7 @@ pytest `collected 0 items` + `no tests ran`（exit 5）/ cargo `running 0 tests`
 
 **验证**：`npm run check` 退出码 **0**，全量 **3221 passed / 7 skipped**（上笔基线 3205，本笔 +16）。
 
-## 子代理 worktree 隔离（2026-09-22，`本笔`）
+## 子代理 worktree 隔离（2026-09-22，`8c5cbdc`）
 
 **做了什么**：`subagent({ isolation: 'worktree' })`（`G5-07` / `P0-13` 的另一半）——
 ①工具层 `withIsolatedCwd(tools, wt)` 覆盖 cwd；②`runSubagent` 把 `env.cwd = wt` 传进子运行
