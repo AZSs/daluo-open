@@ -5171,7 +5171,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [x] **G4-01 记忆准入闸：LLM 统一裁决 + 结构性硬闸（必须能回答「可迁移到哪」）+ fail-closed（LLM 不可用宁缺毋滥，不回退正则直写）** —— ✅ **已落（2026-09-21，`b5a9f3a`）**：`memory/essence-gate.ts`（`applyEssenceGate` 纯函数：admit/supersede 必须有非空 `transferableTo`，否则**降级为 reject 并给理由**；supersede 必须说清取代谁且不能是自己）+ 提取 prompt/解析带裁决字段（一次调用，不额外加 LLM 调用）+ 写路径过闸且 supersede 走 `forget(supersededBy)`（封口不删）+ 输出不可解析 ⇒ **fail-closed 一条不写**；判据 +12、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-01 落地」；来源：E§2#8、E§1.2(essence-gate.ts)、1
 - [ ] **G4-02 闸门反馈闭环（admit 零召回率 / reject 复现 → 判闸门偏宽或偏严）** —— 现状：无；来源：E§1.2(memory/gate-ledger.ts)、1
 - [ ] **G4-03 召回效能账本（adopted / rejected / contradicted）** —— 现状：无；来源：E§1.2(memory/recall-efficacy.ts)、1
-- [x] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— ✅ **全落（2026-09-21：写入口 `a763d62` + 授权轴 `<hash-g404>`）**：`memory/authorization.ts`（按项目/全局的授权账本，撤销 ⇒ 三个记忆工具一律拒且原因可行动、历史不删、留痕幂等）+ 装配点从用户设置读账本注入。判据 +11、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-04 后半落地」。来源：A§3.2、E§1.2、D§7.1、2  ←（此条原现状标注为「一半已落」的一段保留如下） —— 原：**一半已落**——「失效标记而非删除」的**写入口**已随 `a763d62` 落地（`memory/invalidate` 事件 + `MemoryLog.forget` + `forget` 工具 + `recall(includeHistory)`），本笔又接上 `supersede`（快照取代链）；**仍未做**的是后半句「记忆是**可授权对象**并可撤销」（授权轴：谁能读/写哪条记忆、撤销授权）→ 真缺口。来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
+- [x] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— ✅ **全落（2026-09-21：写入口 `a763d62` + 授权轴 `9a07587`）**：`memory/authorization.ts`（按项目/全局的授权账本，撤销 ⇒ 三个记忆工具一律拒且原因可行动、历史不删、留痕幂等）+ 装配点从用户设置读账本注入。判据 +11、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-04 后半落地」。来源：A§3.2、E§1.2、D§7.1、2  ←（此条原现状标注为「一半已落」的一段保留如下） —— 原：**一半已落**——「失效标记而非删除」的**写入口**已随 `a763d62` 落地（`memory/invalidate` 事件 + `MemoryLog.forget` + `forget` 工具 + `recall(includeHistory)`），本笔又接上 `supersede`（快照取代链）；**仍未做**的是后半句「记忆是**可授权对象**并可撤销」（授权轴：谁能读/写哪条记忆、撤销授权）→ 真缺口。来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
 - [ ] **G4-05 记忆有效性窗口字段（validFrom/validTo/supersededBy/invalidatedAt/invalidatedReason）** —— 现状：无（schema 有、两个写入者都不设置）；来源：D§7.1、1
 - [ ] **G4-06 显式 forget / invalidate 工具（当前 daluo 全仓 0 命中）** —— 现状：无；来源：D§7.1、E§1.2、2
 - [ ] **G4-07 记忆分层 / 向量检索 / 去重** —— 现状：无（spec 列为 Out of Scope）；来源：D§7.2、E§1.2、3
@@ -6584,7 +6584,7 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3142 passed / 7 skipped**（较本轮前 +13）。
 
-## G4-04 后半落地：记忆是可授权对象且可撤销（2026-09-21，`<hash-g404>`）
+## G4-04 后半落地：记忆是可授权对象且可撤销（2026-09-21，`9a07587`）
 
 **做了什么**：①`packages/core/src/memory/authorization.ts`——授权账本（纯函数）：按对象（`project:<绝对路径>` /
 `global`）记账，`setMemoryGrant` 幂等且**只追加留痕**、`memoryAccess` 判定（**缺省已授权**、撤销 ⇒ 拒 +
