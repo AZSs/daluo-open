@@ -7,9 +7,66 @@
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { SUBAGENT_STOP, TASK_LIST } from './tools/names.ts'
 
 /** 子代理持久 session 目录（resume 续写用——进程内持久可寻址，比 mkdtemp 临时目录可续写；进程死即灭由 OS 清理）。 */
 export const SUBAGENTS_DIR = join(tmpdir(), 'daluo-subagents')
+
+/**
+ * **后台子代理并发上限**（G5-04）。默认 20（对齐 claudecode 的「同一会话 20 个子代理并发」，
+ * `.scratch/agent-gap-research/C-competitors.md:51`）；`DALUO_MAX_CONCURRENT_SUBAGENTS` 可改。
+ *
+ * **为什么需要**：`subagent(run_in_background)` 一次返回就撒手不管，模型可以一口气起几十个后台子代理，
+ * 每个都在跑 LLM 请求 + 写自己的 JSONL ⇒ 并发槽、身份/速率上限、磁盘一起炸，而且**没有人看得见**。
+ * 上游的结论是「超限就明说」（`Concurrent subagent limit reached`），我们照此**fail loud**。
+ *
+ * **只约束后台**：前台子代理是内联跑的、不经过本 registry（既不占槽也不受限）——
+ * 上限的靶子是「模型一次撒一堆」。
+ */
+export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 20
+
+/** 上限的环境变量名。 */
+export const MAX_CONCURRENT_SUBAGENTS_ENV = 'DALUO_MAX_CONCURRENT_SUBAGENTS'
+
+/**
+ * 超出并发上限（**具名错误**）。文案只有一处来源：`AsyncAgentRegistry.capacityError()`
+ * ——工具层据此转成人话的 error result（模型要能照着做），不另拼一份（两份文案必然漂移）。
+ */
+export class SubagentLimitError extends Error {
+  readonly max: number
+  readonly running: number
+
+  constructor(max: number, running: number) {
+    super(
+      `子代理并发上限已达（${running}/${max} 个后台子代理在跑）——先 ${SUBAGENT_STOP} 停掉不再需要的、`
+      + `或等它们完成（${TASK_LIST} task=subagent:<id> 查进度）再起新的`,
+    )
+    this.name = 'SubagentLimitError'
+    this.max = max
+    this.running = running
+  }
+}
+
+/**
+ * 解析上限（显式参数优先于 env）。**非法值 fail loud**，不静默回落默认——
+ * 静默回落会让「我明明设了 2 怎么还在跑 20 个」变成一个查不出来的谜。
+ * 口径：未设 / 空串 = 用默认；写了但**不是 ≥1 的整数** = 抛。
+ */
+function resolveMaxConcurrent(explicit: number | undefined, raw: string | undefined): number {
+  if (explicit !== undefined) {
+    if (!Number.isInteger(explicit) || explicit < 1) {
+      throw new Error(`子代理并发上限非法：${explicit}（须为 ≥1 的整数）`)
+    }
+    return explicit
+  }
+  const text = raw?.trim() ?? ''
+  if (text === '') return DEFAULT_MAX_CONCURRENT_SUBAGENTS
+  const parsed = Number(text)
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${MAX_CONCURRENT_SUBAGENTS_ENV} 非法：${JSON.stringify(raw)}（须为 ≥1 的整数；不设则默认 ${DEFAULT_MAX_CONCURRENT_SUBAGENTS}）`)
+  }
+  return parsed
+}
 
 /**
  * 异步子代理的**执行态**（来源词表之一）：「停了」叫 `stopped`（与 bash 后台一致），
@@ -35,9 +92,34 @@ export class AsyncAgentRegistry {
   /** 运行中续写的消息邮箱（agentId → 待处理消息 FIFO，进程内运行态豁免）。 */
   private readonly inbox = new Map<string, string[]>()
   private seq = 0
+  /** 后台子代理并发上限（G5-04）；`maxConcurrent` 之外的任务数由 `runningCount()` 数出来。 */
+  readonly maxConcurrent: number
+
+  constructor(maxConcurrent?: number, env: NodeJS.ProcessEnv = process.env) {
+    this.maxConcurrent = resolveMaxConcurrent(maxConcurrent, env[MAX_CONCURRENT_SUBAGENTS_ENV])
+  }
+
+  /** 运行中的任务数（**只有 running 占槽**；终态自动释放）。 */
+  runningCount(): number {
+    let n = 0
+    for (const task of this.tasks.values()) if (task.status === 'running') n += 1
+    return n
+  }
+
+  /**
+   * 还能不能起新的——超限时返回那条**可行动**错误，否则 undefined。
+   * 工具层**在 annotate 之前**调它：超限时不能留下「一条 `subagent/start` 却没有对应任务」的半截状态。
+   */
+  capacityError(): SubagentLimitError | undefined {
+    const running = this.runningCount()
+    return running >= this.maxConcurrent ? new SubagentLimitError(this.maxConcurrent, running) : undefined
+  }
 
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
   spawn(run: AsyncAgentRun, agentId?: string): { agentId: string } {
+    // 上限是**不变量**（G5-04）：工具层有更早、更友好的一次预检，但任何调用方都不该绕过它。
+    const 超限 = this.capacityError()
+    if (超限) throw 超限
     this.seq += 1
     const id = agentId ?? `agent-${this.seq}`
     mkdirSync(SUBAGENTS_DIR, { recursive: true })
@@ -104,7 +186,7 @@ export class AsyncAgentRegistry {
 
 let singleton: AsyncAgentRegistry | undefined
 
-/** 进程级单例（进程内所有会话共享；进程死即灭——豁免语义）。 */
+/** 进程级单例（进程内所有会话共享；进程死即灭——豁免语义）。上限在**首次取用时**按 env 定死。 */
 export function asyncAgentRegistry(): AsyncAgentRegistry {
   if (!singleton) singleton = new AsyncAgentRegistry()
   return singleton

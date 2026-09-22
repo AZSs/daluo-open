@@ -32,7 +32,61 @@ subagent 现在是同步阻塞（`await` 子代理完成）。面对「spawn 多
 ## Testing 判据
 
 spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；stop 标记 stopped；registry 豁免（日志只有 subagent/start + tool/result，无异步任务专属事件）。
+**+8（2026-09-22，G5-04）**：并发上限与槽位规则——见下节「演进」的判据清单。
 
 ## Out of Scope
 
 异步结果自动 annotate `subagent/report`（seq 撞风险，走查询）；wait 阻塞 / 完成即推送通知（codex `wait_agent` 的「等完成再继续」、dsh `sendMessage` 推回）；子代理并发上限。
+> **修订（2026-09-22，G5-04）**：「子代理并发上限」**已落地**（见下节），从本清单移出。
+> 余下两条（自动 annotate report / wait 通知）仍不做，理由不变。
+
+## 演进：后台子代理**并发上限与槽位规则**（2026-09-22，G5-04）
+
+> 原状「Out of Scope」；触发条件是路线图工作流④ 第一批（并行/交付）——「让并行真正能交付，
+> 而不是多一层不确定性」。上游口径见 `.scratch/agent-gap-research/C-competitors.md:51,918`。
+
+**缺陷对象**（本笔亲读）：`AsyncAgentRegistry.spawn()` **没有任何上限**——`subagent(run_in_background)`
+一次返回就撒手，模型可以一口气起几十个后台子代理，每个都在跑 LLM 请求 + 写自己的 JSONL ⇒
+并发槽 / 身份与速率上限 / 磁盘一起炸，而且**没有人看得见**（`task_list` 能查，但没人会去数）。
+
+**做法**：
+1. **默认 20**（`DEFAULT_MAX_CONCURRENT_SUBAGENTS`，对齐 claudecode 的「同一会话 20 个并发」）；
+   `DALUO_MAX_CONCURRENT_SUBAGENTS` 可改；构造参数可显式注入（判据用）。
+2. **超限 fail loud**：`SubagentLimitError`（具名）+ **文案只有一处来源**（`capacityError()`）——
+   工具层据此转成人话 `{kind:'error'}`（工具错误是**结果**不是崩溃），文案里点明两条自救路
+   （`subagent_stop` 停掉不再需要的 / `task_list task=subagent:<id>` 等它完成）。
+3. **槽位只由 `running` 占**（`runningCount()`）：终态（completed/failed/stopped）**自动释放**。
+4. **工具层在 annotate 之前预检**：超限时不能留下「一条 `subagent/start` 却没有对应任务」的**半截状态**
+   ——审计面与运行态必须对得上（有判据钉这条顺序：把预检挪到 annotate 之后 ⇒ 判据红）。
+5. **只约束后台**：前台子代理是内联跑的、不经过本 registry ⇒ 既不占槽也不受限（有判据钉）。
+
+**与上游三句的逐条对号**（不照抄，写明差异）：
+
+| 上游（claudecode 文档） | 本仓 |
+|---|---|
+| 默认同会话 20 并发、`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 可改 | ✅ 同形（20 + env） |
+| 超限报 `Concurrent subagent limit reached` | ✅ 同形（具名错误 + 可行动文案） |
+| `/subtask` 的会话内 fork **占槽但不被限** | **本仓无对等物**：我们没有「用户发起的会话内 fork」这条路径（前台子代理压根不经过 registry）⇒ **不做**；触发条件 = 真出现该路径 |
+| resume 已完成子代理**不检查上限** | **本仓无 resume 那一路**（`TODO.md` 的 `G5-06`）⇒ 其对等物是「**终态释放槽位**」，已落并有判据 |
+
+**异常值口径**（写在代码里，这里同步）：未设 / 空串 = 用默认；写了但**不是 ≥1 的整数**
+（`abc` / `0` / `-3` / `2.5`）= **抛**，**不静默回落默认**——静默回落会让「我明明设了 2 怎么还在跑 20 个」
+变成一个查不出来的谜（与 `tool-dispatch` 的「非法并发上限 fail loud」同款纪律）。
+
+**未做（如实记）**：agent **team** 那边是另一套 registry（`team/service.ts`，
+key 空间与 `SUBAGENTS_DIR` 绑定的原因见其注释），**没有**同款上限——它是另一个原语，
+要不要同款闸属另一笔（`G5-21` 编排的并发闸）。
+
+**判据（+8）**：
+- `core/test/agent/async-agent.test.ts` 6 条：★默认 20（起满 20 → 第 21 个抛 `SubagentLimitError` +
+  文案含 20/`subagent_stop`/`task_list`）/ 构造参数可注入 + 非法值抛 / ★env 可配 + 非数字抛 + 空串=默认 /
+  ★**终态释放槽位** / stop 释放槽位 / ★文案只有一处来源（`capacityError()` 与抛出的是同一条）。
+- `core/test/agent/async-subagent.test.ts` 2 条：★超限 → **error 结果**（不是抛）+ **不留半截任务**
+  （`subagent/start` 只留第一个、registry 不新增）/ ★上限只约束后台（占满后前台照样跑且不占槽）。
+
+**变异（5 条，退出码均 1；还原后两个源文件 `shasum -a 256` 与原始逐一一致）**：
+- **M1** `capacityError()` 恒返回 `undefined`（= 没有上限）⇒ **5 红**；
+- **M2** `runningCount()` 数**全部任务**（不只看 running）⇒ **2 红**（终态释放那两条）；
+- **M3** env 非法值静默回落默认 ⇒ **1 红**；
+- **M4** 工具层去掉预检（只剩 registry 抛）⇒ **1 红**（错从 `tool.run` 里逸出——即工具错误没变成结果）；
+- **M5** 预检挪到 `annotate` **之后** ⇒ **1 红**（半截状态被抓）。
