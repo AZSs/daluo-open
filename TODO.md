@@ -6292,10 +6292,10 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
   那份 prompt 再发一次。治法二选一：历史头未变前记住「已判拒」并跳过；或先用 `ruleSummary` 做**零成本预判**
   再决定要不要发 LLM 摘要调用。
 - [x] **记忆授权账本没有生产写入方** —— ✅ **已落（2026-09-22，`174a63f`）**：`daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什么>]`（落用户设置、幂等、下一次运行生效、退出码 0/2、无需凭证）；同笔把「设置损坏」做成 **fail-closed**（三态读：missing=缺省放行 / ok / unreadable=拒）——原先 fail-open 会在一次配置损坏后把已撤销的项目悄悄放回来。
-- [x] **记忆出处是进程级单例** —— ✅ **已落（2026-09-22，`<hash-prov>`）**：`Tool.provenanceScoped` + dispatch 注入
+- [x] **记忆出处是进程级单例** —— ✅ **已落（2026-09-22，`b5fa2c2`）**：`Tool.provenanceScoped` + dispatch 注入
   `input.provenance`（seq = **承载该 tool-call 的那条事件**）；模块级 `let` 与配套 set/reset 全删；端到端判据钉住
   「落盘 `origin.seq` == tool-call 事件 seq」（**M-BD** ⇒ 1 红）。
-- [x] **`origin.seq` 不是当前 tool-call 那条** —— ✅ **已落（2026-09-22，`<hash-prov>`）**：同上一笔（dispatch 注入该次调用的 seq）；
+- [x] **`origin.seq` 不是当前 tool-call 那条** —— ✅ **已落（2026-09-22，`b5fa2c2`）**：同上一笔（dispatch 注入该次调用的 seq）；
   自动提取那条路改取**提取那一刻的最后一条事件**。
 - [ ] **MCP 无会话入口的来源与「用户当面要求」不可区分**（自审中项）：那条路必然过闸且事后分不清。
   治法：给「无会话」一个独立来源名。
@@ -6778,7 +6778,7 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3164 passed / 7 skipped**（本笔 +8）。
 
-## 出处随调用注入（2026-09-22，`<hash-prov>`）
+## 出处随调用注入（2026-09-22，`b5fa2c2`）
 
 **做了什么**：`Tool.provenanceScoped`（新标志）+ `tool-dispatch` 注入 `input.provenance = {sessionId, seq}`
 （seq = **承载这条 tool-call 的 `message/assistant` 事件的 seq**，从日志查、不缓存）；记忆工具改成读注入值，
