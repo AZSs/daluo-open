@@ -6332,7 +6332,7 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 - [ ] **被中断命令的 `grep` 在「撕裂 turn 合成」里记为失败**：`session/recovery.ts` 用 `{error:…}`
   合成被中断的 turn（方向安全：宁可真失败）。若将来给命令结果引入第三态（`unknown`），这里要跟上——
   与否定退出码是同一类「非二值」问题。
-- [x] **闸拒绝没有跨轮冷却**（G1-32 自审 M2，实测复现）—— **已落（2026-09-22，`本笔`）**：
+- [x] **闸拒绝没有跨轮冷却**（G1-32 自审 M2，实测复现）—— **已落（2026-09-22，`8e83be9`）**：
   治法取「记住已判拒并跳过」那一支，且**门槛用可核算的数字**——`reclaimCooldown`：上次拒绝时的
   `beforeTokens` + **一层绝对地板**（`MIN_RECLAIM_TOKENS`）才值得再付一次摘要调用；数据来自
   `compaction/reclaim` 事件（上一笔的裁决留痕正好在这里兑现），**不引新状态**。
@@ -7161,7 +7161,7 @@ CLI/TUI 主会话循环**还没装**看门狗；消费方层面的 `suppressed`�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3274 passed / 7 skipped**（上笔基线 3269，本笔 +5）。
 
-## reclaim 闸拒绝后的跨轮冷却（2026-09-22，`本笔`）
+## reclaim 闸拒绝后的跨轮冷却（2026-09-22，`8e83be9`）
 
 **做了什么**：`reclaim-gate.ts` 增 `reclaimCooldown`（纯函数）+ `RECLAIM_COOLDOWN_GROWTH_TOKENS`；
 `compaction.ts` 在**调 `summarize` 之前**做冷却检查（冷却 ⇒ 不付钱、直接返回 `cooling-down`，并落一条
