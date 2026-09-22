@@ -10,7 +10,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { EventLog } from '@daluo/core'
-import { cacheDiagnosticsForEvents, formatCacheBreaks, formatCacheDiagnostics, sumUsage, type CacheDiagnostics, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, formatCacheBreaks, formatCacheDiagnostics, styleDriftForEvents, sumUsage, type CacheDiagnostics, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -20,6 +20,11 @@ export interface UsageReport extends UsageTotals {
   corrupt?: boolean
   /** 缓存诊断（G8-04）：稳态命中率、缺账、短前缀与异常排查清单。 */
   cacheDiagnostics: CacheDiagnostics
+  /**
+   * **风格漂移**（G4-40）：零 LLM 算出来的「回复形态」漂移（代码占比/列表/句长…）。
+   * 前半段回复当基线、后半段当现状；样本不足或没漂到阈值 ⇒ `undefined` / 无 note。
+   */
+  styleDrift?: { drift: number; note?: string; baselineReplies: number; currentReplies: number }
 }
 
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
@@ -27,7 +32,7 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
   try {
     const log = await EventLog.restore(logFile, { onTruncated: () => undefined })
     const events = log.snapshot()
-    return { file, sessionId: log.state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events) }
+    return { file, sessionId: log.state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events) }
   } catch {
     return {
       file,
@@ -38,6 +43,7 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
       completionTokens: 0,
       totalTokens: 0,
       cacheDiagnostics: cacheDiagnosticsForEvents([]),
+      styleDrift: undefined,
     }
   }
 }
@@ -76,6 +82,9 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
     const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
     if (断裂 !== undefined) out.push(`  ${断裂}\n`)
+    // **风格漂移**（G4-40）：零 LLM 算出来的形态漂移（代码占比/列表/句长…），超阈值才多一行。
+    // 放在**读侧**而不是主循环：给模型塞「你的文风漂了」的噪声收益不明，而这个数给人看才可行动。
+    if (r.styleDrift?.note !== undefined) out.push(`  ${r.styleDrift.note}\n`)
     sum = {
       requests: sum.requests + r.requests,
       withUsage: sum.withUsage + r.withUsage,

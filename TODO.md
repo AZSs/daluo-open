@@ -5207,7 +5207,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [ ] **G4-37 知识链校验（validateKnowledgeChains）与 supersede/prune** —— 现状：无；来源：E§1.2(unified-memory.ts:555)、1
 - [x] **G4-38 未兑现承诺的账本与断线检测（伏笔状态机：plant/resolve/checkBroken + 阈值告警 + 产出 ops 交编排层）** —— ✅ **已落（2026-09-21，`ab7e148`）**：`session/commitment-ledger.ts`（纯状态机 `advanceCommitments` + 从 `todo/update` 日志推导的 `commitmentsFromEvents`）；`request-step` 把 ops 落成**模型可见**的提醒块（`context/injected`，不新开事件类型）+ 跨轮只提醒一次（进程内簿记）。判据 +14、变异 4（退出码均 1）。见 `spec/agent-runner.md` 演进节、本文件末「G4-38 落地」；来源：H#5、H§2.3#1、H§4#9、1
 - [ ] **G4-39 跨会话「角色/世界状态」由 host 主动喂给 agent（同一份结构化数据同时服务人与 agent）** —— 现状：无；来源：H#4、H§2.3#2、1
-- [ ] **G4-40 把主观质量变成可计算漂移指标（零 LLM 特征提取 → 归一化 → 1−余弦，超阈值产 critical note）** —— 现状：无；来源：H#6、H§2.3#3、1
+- [x] **G4-40 把主观质量变成可计算漂移指标（零 LLM 特征提取 → 归一化 → 1−余弦，超阈值产 critical note）** —— ✅ **已落（2026-09-21，`<hash-g440>`）**：`agent/style-drift.ts`（8 维零词表特征 → 按经验上界归一化 → `1−余弦` → 超阈值产 `[critical][style]` note，阈值可配）+ `daluo usage` 读侧一行（前一半当基线、后一半当现状；样本不足不报）。判据 +13、变异 3（退出码均 1）。见 `spec/agent-runner.md` 演进节、本文件末「G4-40 落地」；来源：H#6、H§2.3#3、1
 - [ ] **G4-41 负面清单式风格约束（禁用词表 + 「太圆满 = AI 味」，出现即失败）** —— 现状：无；来源：H#24、1
 - [ ] **G4-42 多路召回合并 rerank（结构化/summary/vector/timeline 四路 → 同章合并 → 远章稳定优先 → 限流 5 章）** —— 现状：无；来源：H§2.3、1
 - [ ] **G4-43 contextual embedding（先让 LLM 给片段写 20-40 字上下文前缀再 embed）** —— 现状：无；来源：H#11、H§2.4#5、1
@@ -6558,3 +6558,28 @@ reject 进不了 admit / ★supersede 带被取代 key / ★缺 key 或取代自
 两条合计：同一次全量从「成批超时」回到「稳定绿」。
 
 **未做**：不自动重试超时用例（那会把「真挂死」也放过）；不设 `testTimeout` 更宽（30s 已是按证据放宽过的值）。
+
+## G4-40 落地：风格漂移的可计算指标（2026-09-21，`<hash-g440>`）
+
+**做了什么**：①`packages/core/src/agent/style-drift.ts`——`extractStyleFeatures`（8 维**零词表**特征：
+句长/短句比/段长/**代码块占比**/行内代码占比/列表行占比/标题行占比/中英比）+ `featureVector`（按经验上界
+归一化）+ `cosineSimilarity`/`styleDrift`（`1−余弦`）+ `describeStyleDrift`（超阈值产 `[critical][style]`
+note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基线、后一半当现状）；②`daluo usage` 每会话
+**只在真漂了**时多一行。
+
+**为什么**：「输出风格/行为前后不一致」只能靠人感觉——无法回归、无法告警、无法做闸。参考 spica
+`style-fingerprint.ts`（零 LLM → 归一化 → 1−余弦 → 超阈值出 critical note，**不存高频词**）。
+
+**为什么归一化**：各维量纲差得远（句长 ~40 vs 比例 ~0.9）⇒ 不归一化就只有数值大的维在余弦里说话
+（判据实测：去掉归一化，`句长/段长` 两维把信号吃掉，**否例直接不红**）。
+
+**为什么出口在读侧**：给模型塞「你的文风漂了」的噪声收益不明；这个数**给人看**才可行动
+（spica 喂 rewrite 闭环是因为那边有「重写」这个既定动作，本仓没有）。**有意不存词表**（跨会话不稳）。
+
+**判据（+13）**：特征 5（含 ★四维形态 / 空文本无 NaN / ★归一化后各维可比 / ★指纹不含原文）+
+余弦与阈值 4（含 ★否例：刻意改风格必越阈值 / ★阈值可配）+
+读侧 4（★前后两半突变被报出 / 样本太少不报 / 风格稳定不报）。
+
+**变异（退出码均 1）**：**M-AS** 不归一化 ⇒ 3 红；**M-AT** 阈值形同虚设 ⇒ 3 红；**M-AU** 代码占比恒 0 ⇒ 1 红。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3142 passed / 7 skipped**（较本轮前 +13）。
