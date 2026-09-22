@@ -168,6 +168,16 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       }
 
       const subagentId = `sub-${randomUUID().slice(0, 8)}`
+      /**
+       * **后台子代理并发上限**（G5-04）：**在 annotate 之前**预检——超限时不能留下
+       * 「一条 `subagent/start` 却没有对应任务」的半截状态（审计面与运行态必须对得上）。
+       * 工具错误是**结果**不是崩溃：回 `{kind:'error'}` 让模型自己决定停谁、还是等（文案里给了两条路）。
+       * 前台（非后台）不经过 registry ⇒ 既不占槽也不受此限（上限的靶子是「模型一次撒一堆后台子代理」）。
+       */
+      if (input.run_in_background === true) {
+        const 超限 = asyncAgentRegistry().capacityError()
+        if (超限) return { kind: 'error', message: `${超限.message}（本次未启动，也没有留下发起记录）` }
+      }
       // 主会话先落发起（子代理运行前——审计：发起即留痕，子代理中途失败也可重放，不必等结果才见 start）
       //
       // **注意（改过一版）**：这里一度多带了个 `model` 字段，想记下"这次跑在哪个模型上"——而

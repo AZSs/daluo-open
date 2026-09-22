@@ -7,7 +7,7 @@ import { createSubagentTool } from '../../src/agent/tools/subagent.ts'
 import { subagentStopTool } from '../../src/agent/tools/agent-query.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
-import { asyncAgentRegistry } from '../../src/agent/async-agent.ts'
+import { asyncAgentRegistry, MAX_CONCURRENT_SUBAGENTS_ENV } from '../../src/agent/async-agent.ts'
 import { createSendMessageTool } from '../../src/agent/tools/agent-message.ts'
 import { resetAsyncAgentRegistry } from '../../src/agent/async-agent.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -202,5 +202,76 @@ describe('运行中续写 messageInbox（request step 每轮 request 前取消�
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+/**
+ * 后台子代理并发上限（G5-04）。上游口径：超限**明说**（claudecode 报 `Concurrent subagent limit reached`）。
+ * 本仓的两条落地要求：①超限是 **error 结果**（不是抛——工具错误必须是结果，回 LLM 决策）；
+ * ②**不留半截任务**（不能在 annotate 了 `subagent/start` 之后才发现起不来）。
+ */
+describe('★ 后台子代理并发上限（G5-04）', () => {
+  function withEnv(value: string | undefined, body: () => Promise<void>): Promise<void> {
+    const 旧 = process.env[MAX_CONCURRENT_SUBAGENTS_ENV]
+    if (value === undefined) delete process.env[MAX_CONCURRENT_SUBAGENTS_ENV]
+    else process.env[MAX_CONCURRENT_SUBAGENTS_ENV] = value
+    resetAsyncAgentRegistry() // 让单例按新 env 重建
+    return body().finally(() => {
+      if (旧 === undefined) delete process.env[MAX_CONCURRENT_SUBAGENTS_ENV]
+      else process.env[MAX_CONCURRENT_SUBAGENTS_ENV] = 旧
+      resetAsyncAgentRegistry()
+    })
+  }
+
+  it('★ 超限 → error 结果（不是抛）+ 不留半截任务（无多余 subagent/start、registry 不新增）', async () => {
+    await withEnv('1', async () => {
+      const events: { type: string }[] = []
+      const tool = createSubagentTool({
+        annotate: async (e) => {
+          events.push(e as never)
+        },
+        runSubagent: async () => {
+          await new Promise((r) => setTimeout(r, 50))
+          return { reply: 'x', logFile: 'x' }
+        },
+        subagentTools: [],
+      })
+      const first = await tool.run({ task: '一', run_in_background: true })
+      expect(first.kind).toBe('success')
+      const second = await tool.run({ task: '二', run_in_background: true })
+      expect(second.kind, '超限要变成 error 结果（工具错误是结果，不是崩溃）').toBe('error')
+      const msg = second.kind === 'error' ? second.message : ''
+      expect(msg).toContain('并发上限')
+      expect(msg, '文案要可行动').toContain('subagent_stop')
+      expect(events.filter((e) => e.type === 'subagent/start').length, '只留第一个的发起记录').toBe(1)
+      expect(asyncAgentRegistry().runningCount()).toBe(1)
+    })
+  })
+
+  it('★ 上限只约束后台：占满后**前台**子代理照样能跑，且不占槽', async () => {
+    await withEnv('1', async () => {
+      const events: { type: string }[] = []
+      const tool = createSubagentTool({
+        annotate: async (e) => {
+          events.push(e as never)
+        },
+        runSubagent: async ({ prompt }: { prompt: string }) => {
+          // 后台那个永不 settle（保持 running、稳稳占住唯一的槽）；前台那个立刻回
+          if (prompt === '后台占满') return await new Promise(() => {})
+          await new Promise((r) => setTimeout(r, 5))
+          return { reply: `REPLY(${prompt})`, logFile: 'x' }
+        },
+        subagentTools: [],
+      })
+      const bg = await tool.run({ task: '后台占满', run_in_background: true })
+      expect(bg.kind).toBe('success')
+      expect(asyncAgentRegistry().runningCount()).toBe(1)
+      // 前台：内联跑，不经过 registry
+      const fg = await tool.run({ task: '前台' })
+      expect(fg.kind, '前台不该被后台的上限挡住').toBe('success')
+      expect(String(fg.kind === 'success' ? fg.output : '')).toContain('REPLY(前台)')
+      expect(asyncAgentRegistry().runningCount(), '前台既不占槽也不被限').toBe(1)
+      expect(events.filter((e) => e.type === 'subagent/start').length).toBe(2) // 前后台各一条
+    })
   })
 })
