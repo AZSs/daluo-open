@@ -30,7 +30,7 @@ export interface ReclaimEstimate {
   changed: boolean
 }
 
-export type ReclaimSkipReason = 'unchanged' | 'no-reclaim' | 'below-reclaim-floor'
+export type ReclaimSkipReason = 'unchanged' | 'no-reclaim' | 'below-reclaim-floor' | 'cooling-down'
 export type ReclaimCommitReason = 'reclaim-above-floor' | 'forced'
 
 export interface ReclaimVerdict {
@@ -65,4 +65,48 @@ export function shouldCommitReclaim(estimate: ReclaimEstimate, opts: { force: bo
     return { commit: false, reason: 'below-reclaim-floor' }
   }
   return { commit: true, reason: 'reclaim-above-floor' }
+}
+
+
+/**
+ * **拒绝后的跨轮冷却**（`spec/compaction.md` 演进；工作流② 自审后续「拒绝无跨轮冷却」）。
+ *
+ * **缺陷对象**：闸拒了之后**下一轮还会再试**，而摘要那次 LLM 调用是**在闸之前**付的
+ * （候选必须先产出才能估回收量）⇒ 每轮白烧一次。实测 4 轮里 3 次白烧。
+ *
+ * **门槛为什么是「又长了一层绝对地板」**（而不是拍一个「冷却 N 轮」）：判据是**可解释的数字**——
+ * 上次拒绝时历史 `beforeTokens`，只有历史又长了**相当于一层 `MIN_RECLAIM_TOKENS`** 的量，
+ * 「再回收一次就能过地板」才成为可能；在那之前再试只会得到同一个判决。
+ * 数据来自 `compaction/reclaim` 事件里已经落了的那四个数字（先做的「裁决留痕」正好在这里兑现），
+ * **不需要新状态**（原则①：能从日志推出的就别另存）。
+ *
+ * **`commit` 不冷却**；`force` 通道（紧急恢复）**绕过冷却**——那时替代方案是 API 直接失败。
+ */
+export const RECLAIM_COOLDOWN_GROWTH_TOKENS = MIN_RECLAIM_TOKENS
+
+export interface ReclaimCooldownInput {
+  /** 上一条 `compaction/reclaim` 的裁决（没有 ⇒ 不冷却）。 */
+  last: { committed: boolean; beforeTokens: number; seq: number } | undefined
+  /** 现在这份历史的规模（**同一套估算器**）。 */
+  currentTokens: number
+  /** 门槛：历史至少又长了这么多 token 才值得再付一次摘要调用。 */
+  growthTokens?: number
+  /** 紧急通道——绕过冷却。 */
+  force?: boolean
+}
+
+export type ReclaimCooldown =
+  | { cooling: false }
+  | { cooling: true; untilTokens: number; sinceSeq: number }
+
+/** 现在该不该**连试都不试**（试 = 先付一次摘要调用）。纯函数。 */
+export function reclaimCooldown(input: ReclaimCooldownInput): ReclaimCooldown {
+  if (input.force === true) return { cooling: false }
+  const last = input.last
+  if (last === undefined || last.committed) return { cooling: false }
+  const growth = input.growthTokens ?? RECLAIM_COOLDOWN_GROWTH_TOKENS
+  const untilTokens = last.beforeTokens + growth
+  return input.currentTokens >= untilTokens
+    ? { cooling: false }
+    : { cooling: true, untilTokens, sinceSeq: last.seq }
 }

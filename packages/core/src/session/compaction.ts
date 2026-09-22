@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens } from './context-budget.ts'
-import { estimateReclaim, shouldCommitReclaim, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
+import { estimateReclaim, reclaimCooldown, shouldCommitReclaim, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
 import type { SessionEvent } from './event/schema.ts'
 
 // ---------------------------------------------------------------------------
@@ -162,6 +162,11 @@ export interface CompactOptions {
    * 仍然拦「没变小」的候选（那种提交只会动标记、零收益）。
    */
   force?: boolean
+  /**
+   * 冷却门槛（token）：拒绝之后，历史至少又长了这么多才值得**再付一次摘要调用**。
+   * 缺省 `RECLAIM_COOLDOWN_GROWTH_TOKENS`（= 绝对地板）；判据用小值注入。
+   */
+  cooldownGrowthTokens?: number
 }
 
 /** 一次压缩的结果（**给调用方决策用**：没提交就别再重建/别再压）。 */
@@ -217,6 +222,41 @@ function shadowedToolIds(log: EventLog, keepMessages: number): string[] {
 export async function compactSession(log: EventLog, options: CompactOptions): Promise<CompactVerdict> {
   const sessionId = log.state.sessionId
   if (!sessionId) throw new Error('compact: 日志无 sessionId')
+  /**
+   * **跨轮冷却**（`spec/compaction.md` 演进；工作流② 自审后续「拒绝无跨轮冷却」）：
+   * 摘要那次调用是**在闸之前**付的（候选要先产出才能估回收量）⇒ 拒了之后每轮再试就是每轮白烧。
+   * 所以这道检查必须在**调 `summarize` 之前**——判据就钉这一点（冷却期间摘要函数**零调用**）。
+   * 数据来自上一条 `compaction/reclaim`（裁决留痕那一笔正好在这里兑现），不引新状态。
+   */
+  const beforeMessages = foldToLlmMessages(log.state)
+  const beforeTokens = estimateMessagesTokens(beforeMessages)
+  const 上次裁决 = [...log.snapshot()].reverse().find((e) => e.type === 'compaction/reclaim')
+  const 冷却 = reclaimCooldown({
+    last: 上次裁决 === undefined ? undefined : { committed: 上次裁决.committed, beforeTokens: 上次裁决.beforeTokens, seq: 上次裁决.seq },
+    currentTokens: beforeTokens,
+    ...(options.cooldownGrowthTokens !== undefined ? { growthTokens: options.cooldownGrowthTokens } : {}),
+    ...(options.force === true ? { force: true } : {}),
+  })
+  if (冷却.cooling) {
+    await log.append({
+      sessionId,
+      seq: log.nextSeq(),
+      ts: new Date().toISOString(),
+      type: 'compaction/reclaim',
+      ignorable: true,
+      committed: false,
+      reason: 'cooling-down',
+      // 这一档**没有候选**：数字字段记的是**当时的历史规模**（before === after），不是候选估算。
+      beforeTokens,
+      afterTokens: beforeTokens,
+      reclaimedTokens: 0,
+      reclaimRatio: 0,
+      changed: false,
+      coolingUntilTokens: 冷却.untilTokens,
+    } as SessionEvent)
+    return { committed: false, reason: 'cooling-down', estimate: estimateReclaim(beforeTokens, beforeTokens, false) }
+  }
+
   let summary = options.summary
   if (summary === undefined) {
     if (options.summarize) {
@@ -245,11 +285,11 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   }
 
   // 闸：候选（干跑 fold 后的投影）vs 现状（当前投影）——同一套估算器（context-budget）
-  const beforeMessages = foldToLlmMessages(log.state)
+  // （`beforeMessages`/`beforeTokens` 在冷却检查那一步已经算好，直接复用）
   const 干跑态 = { ...log.state, messages: [...log.state.messages], toolCalls: new Map(log.state.toolCalls) }
   const afterMessages = foldToLlmMessages(foldEvent(干跑态, event as SessionEvent))
   const estimate = estimateReclaim(
-    estimateMessagesTokens(beforeMessages),
+    beforeTokens,
     estimateMessagesTokens(afterMessages),
     // 「变了」= 条数或逐条字节不同（只比引用会把"重建出相同内容"的候选误判成变了）
     beforeMessages.length !== afterMessages.length ||
