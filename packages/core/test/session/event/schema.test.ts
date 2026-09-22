@@ -250,6 +250,25 @@ describe('SessionEvent 演进防线', () => {
     }
   })
 
+  /**
+   * `tool/result.falseGreen`（G5-48 / P0-04）：与 `exitSemantics` 同族——是**判定事实**，
+   * 完成门据此拒绝「exit 0 但零用例」的验证，脏形状必须当场拒（缺字段/类型错都不许过）。
+   */
+  it('★ falseGreen：合法形状过、脏形状拒（缺 declaration / 缺 sample / 类型错）', () => {
+    const base = { sessionId: 's1', seq: 6, ts: '2026-09-07T00:00:05.000Z', type: 'tool/result' as const, toolCallId: 'call_1', output: 'x' }
+    const ok = { declaration: 'vitest-no-test-files', sample: 'No test files found, exiting with code 0' }
+    expect(SessionEvent.safeParse({ ...base, falseGreen: ok }).success).toBe(true)
+    expect(SessionEvent.safeParse(base).success, '可选：老事件零迁移').toBe(true)
+    for (const bad of [
+      { declaration: 'x' },
+      { sample: 'x' },
+      { declaration: 7, sample: 'x' },
+      { declaration: 'x', sample: 7 },
+    ]) {
+      expect(SessionEvent.safeParse({ ...base, falseGreen: bad }).success, JSON.stringify(bad)).toBe(false)
+    }
+  })
+
   it('round-trip：parse 后序列化再 parse 不变', () => {
     for (const event of historicalFixtures) {
       const parsed = SessionEvent.parse(event)

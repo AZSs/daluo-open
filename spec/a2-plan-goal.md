@@ -559,3 +559,68 @@ codex 甚至把「不要从普通任务推断目标」写进了工具描述。�
   斜杠命令（dsh 的 `/goal`）在我们的入口清单里还没有位置——这是**排低**，不是不做（`spec/roadmap.md:18` 的三态口径）。
 
 ## Out of Scope
+
+## 演进 A2b-7：**假绿检测**——`exit 0` 不等于验过（2026-09-22，G5-48 / P0-04）
+
+**触发**：路线图工作流④ 首条推荐，「判据最硬的一条」——「exit 0 但 0 个测试跑过」要被识别为假绿。
+
+**缺陷对象**（本笔亲读 + 真跑）：完成门的「改过代码必须有通过验证」只认三件事——
+不是 `{error}`、没有否定退出码（G2-20 收的）、命令命中验证模式。**但退出码 0 不等于验证过**：
+`npx vitest run --passWithNoTests` 在一条测试都没匹配到时**照样退 0**，输出明说
+「No test files found, exiting with code 0」（本机真跑复现）；`pytest` 空目录收集到 0 个用例时**原本退 5**，
+一旦被 `|| true` / 管道末段掩盖也变成 0。⇒ 完成门把「什么都没验」记成「验过了」。
+
+**上游同口径**（tianshu `agent/worker-write-gate.ts:15-38`，二手引用
+`.scratch/agent-gap-research/E-tianshu-source-map.md` §3#11）：`exit 0 + 0 passed` 判为
+`declaredFalseGreen`、**永不 `passed`**；同族的条件矩阵还有两条本仓**已具备**（见下「已有的那两条」）。
+
+**做法**：
+1. **新模块 `agent/false-green.ts`**：`FALSE_GREEN_DECLARATIONS` —— **可审计的模式表**，
+   每条带 `name` / `test` / `sample` / `reason` / `source`；`detectFalseGreen(output)` 返回
+   `{declaration, sample}`，`sample` 是**真实输出里那一行**（不是表里的样本）。
+2. **事件级判定事实**（`tool/result.falseGreen`，不过结果预算）：同 `exitSemantics` 的理由——
+   `output` 会被预算换成 stub，「No test files found」挂在正文上会被冲掉。bash 在**源头**算（全文还在手上）。
+3. **完成门**：`isGenuinePass` 增加一条 `falseGreen === undefined`；假绿**既不算通过也不算失败**
+   （同否定退出码），另把条数如实记进 `inspectVerification().falseGreenRuns`，
+   由提醒文案**点名**（不说清模型只会把同一条命令再跑一遍）。
+
+**判据取源纪律（本仓「断言先取源」）**：表里每条模式都必须有**真跑取到的原文**，取不到就标 `upstream`。
+本机真跑取到的四家（构建这些原文用的命令与退出码）：
+- vitest：`npx vitest run --passWithNoTests --dir <空目录>` → `No test files found, exiting with code 0`，**exit 0**
+- node --test：空目录 `node --test` → `tests 0` / `pass 0`，**exit 0**
+- pytest：空目录 `pytest` → `collected 0 items` / `no tests ran in 0.02s`，**exit 5**
+- cargo：`cargo new --lib <空库> && cargo test` → `running 0 tests` / `test result: ok. 0 passed; …`，**exit 0**
+
+**未核实（如实记）**：`jest` / `mocha` / `go test` 的具体零用例声明句**本机无该框架**，未取源 ⇒
+**不写进表**（凭印象写模式正是本仓禁止的）。要加它们的条目，先按上表方式真跑取样本再入表。
+
+**已有的那两条（本仓已具备，不重复做）**：
+- 「**只读 worker 跳过码门**」：`inspectVerification` 只在**改过非文档文件**（`mutated`）后才要求验证，
+  纯读轮次不要求——既有判据 `completion-guard.test.ts:146,188,195,393`。
+- 「**环境问题不记模型能力惩罚**」：与 G2-20 同族——环境性失败走 `{error}`；
+  假绿/否定退出码都**只记事实、不折算成模型能力**（完成门只如实记数与点名，不改判据）。
+
+**判据（+10）**：
+- `core/test/agent/false-green.test.ts` 7 条：表自证（用自己记的 sample 必须命中自己的模式）/
+  表可审计且出处只两档 / 四家真框架原文都命中 / **不误伤**（空输出=tsc 静默成功、`N passed`、build 日志
+  一律不是假绿——「没有计数行」≠「零用例」）/ 证据指向真实输出那一行 /
+  **真跑** vitest 无测试文件 → 带证据 + 完成门拒 + 文案点名 / **真跑一条真通过的验证**（`node --test`）
+  → 不带证据 + 完成门认。
+- `tool-result-budget.test.ts` +2（真走 AgentRunner/dispatch）：假绿证据**不过结果预算**（正文被换 stub 仍在）、
+  拦成 error 时**一并丢掉**。
+- `session/event/schema.test.ts` +1：`falseGreen` 脏形状拒、旧事件零迁移。
+
+**变异（5 条，退出码均 1；还原后四个源文件 `shasum -a 256` 与原始逐一一致）**：
+- **M1** `isGenuinePass` 去掉 `falseGreen === undefined` ⇒ 1 红（假绿被记成 `verifiedBy`）；
+- **M2** bash 成功支不再附 `falseGreen` ⇒ 1 红；
+- **M3** 表里删 `vitest-no-test-files` ⇒ 2 红（真跑那条 + 表自证那条）；
+- **M4** dispatch 不把它落进事件 ⇒ 1 红（**如实记**：第一版判据是**手写事件**、绕过了 dispatch，
+  M4 **0 红**——正是自审教训①「判据看着有、其实没打到改动上」；补了走真 AgentRunner 的两条判据后才红）；
+- **M5** `inspectVerification` 不再记 `falseGreenRuns` ⇒ 1 红（点名/记数那半也有人看管）。
+
+**诚实边界**：
+- 表**只覆盖本机真跑取到源的四种运行器**（+ 上游 `0 passed`）；jest/mocha/go 未核实（见上）。
+- 只在**零用例声明**上生效；`set -o pipefail` 那类「末段成功 ≠ 整条管道成功」的老盲区**仍未治**
+  （写在 `completion-guard.ts` 头部，属另一笔）。
+- 只按**声明句**判，不解析测试框架语义（不数「跑了几个用例」）——所以它是**必要条件**不是充分条件：
+  过了这道闸仍可能验得不充分，独立验证（A2b-5）是另一层。
