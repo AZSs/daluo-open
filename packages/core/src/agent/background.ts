@@ -7,6 +7,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { unlink } from 'node:fs/promises'
 import { defaultShell } from './tools/shell.ts'
+import { scrubbedParentEnv } from './env-scrub.ts'
 import { interpretNonZeroExit } from './command-semantics.ts'
 
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
@@ -59,6 +60,8 @@ export class BackgroundRegistry {
     const launch = opts.launch
     const child = spawn(launch?.command ?? defaultShell(), [...(launch?.args ?? []), '-c', command], {
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      // **子进程环境脱敏**（S-07；与前台 bash 同一份实现）：后台任务同样是模型起的命令
+      env: scrubbedParentEnv(),
       detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
     })
     this.children.set(taskId, child)

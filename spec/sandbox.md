@@ -76,7 +76,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 | 面 | 实况 | 证据 |
 |---|---|---|
 | 宿主 shell 与全部工具链 | 命令就是在本机 `-c` 跑；工具链、解释器、构建链都在 | `agent/tools/bash.ts:96`（`execFileAsync(launch.command, …)`） |
-| **完整父环境变量（含任何 key，不脱敏）** | 前台 `execFile` 与后台 `spawn` **都不传 `env`** ⇒ 子进程继承整个父环境 | `agent/tools/bash.ts:96`；`agent/background.ts:60-63`（`spawn(…, { cwd, detached })`，无 `env`）；`rg -n "env\b" packages/core/src/agent/tools/bash.ts` **无命中** |
+| 父环境变量 | **已脱敏（S-07）**：前台 `execFile` 与后台 `spawn` 都传 `env: scrubbedParentEnv()` ⇒ 名字命中 `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*` 的变量**不进子进程**；`PATH`/`HOME` 等位置类变量照旧 | `agent/env-scrub.ts`；接线 `agent/tools/bash.ts:103`、`agent/background.ts:64`；判据 `core/test/agent/env-scrub.test.ts` |
 | 包管理器（⇒ 可引入任意代码） | 能装包就能落任意代码；sandbox 是**黑名单**（只禁破坏面、不枚举 bash 依赖）⇒ 不约束「引入什么」 | 本文件 §1「黑名单而非白名单」 |
 | 插件 / 扩展代码 | 与本进程**同权限**（本仓插件 = 进程内 cordis 插件，能力面就是 cordis 已有的，非独立沙箱） | `spec/plugin-system.md:7,28-31` |
 | 网络 | **按档不同，别一句话概括**：seatbelt `(deny network*)` ✓ 实测（`:47`）；bwrap `--unshare-net` ✓ 真跑（`:182`）；`unshare` 档禁网由 `--net` 内核强制、S4 已真验（`:452,460`）；**`win32` 无后端 ⇒ 无沙箱**（缺口，`:130-132`） | 本文件 §1 + 各「演进」节 |
@@ -97,10 +97,14 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 2. **要更强边界请换层**：容器 / VM / 微 VM（pi 的 `docs/containerization.md` 给了三种形态）。
    另注意一条容易忽略的：**宿主工作区若用读写挂载，容器内的写仍然会改宿主文件**。
 
-**已知缺口（对齐 dsh 的 `scrubbedParentEnv()`，见 `spec/compat-security.md` §2.4）**：我们**没有**环境脱敏——
-子进程拿到完整父环境。dsh 的做法是 spawn 默认 drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*` 并提供显式 tombstone 覆盖，
-其 `docs/defensive-patterns.md` 的表述是「Never hand untrusted output the ambient environment or predictable paths」。
-**未做**，触发条件 = 排到安全线时（台账 S-07）。
+**原缺口已落（对齐 dsh 的 `scrubbedParentEnv()`，见 `spec/compat-security.md` §2.4；台账 S-07，2026-09-22）**：
+此前子进程拿到**完整父环境**。dsh 的做法是 spawn 默认 drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*`
+并提供显式 tombstone 覆盖，其 `docs/defensive-patterns.md` 的表述是
+「Never hand untrusted output the ambient environment or predictable paths」。我们已按**同一张模式表**摘变量
+（`agent/env-scrub.ts`），但**只 drop、不做 tombstone**（理由与差异见下节「演进：子进程环境脱敏」）。
+**这条栅栏的边界（如实记）**：只按**变量名**摘，不扫**值**（值里恰好含密钥的普通变量仍会过去）；
+放行清单 `DALUO_BASH_ENV_PASSTHROUGH=A,B` 可以**把命中项要回来**（是逃生门，不是缺陷）；
+它**不拦**「已放行命令自己去读 `~/.aws/credentials` 这类文件」——那是文件面的事，归本档位的文件栅栏。
 
 ## Testing Decisions
 
@@ -584,3 +588,47 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
   拒（不出包）；对戳 ⇒ 过闸出包。**边界**：戳只断言「构建时的 HEAD」，不断言工作区干净
   （生成器实际紧跟着 build 跑；要更严可加 git status 检查，未做）。另修一处自身缺陷：戳写顶层
   会与 main() 开头的「清 dist」赛跑被清掉（当场抓到，挪进构建完成之后）。
+
+## 演进：**子进程环境脱敏**（S-07，2026-09-22）
+
+> 来源：S 批（安全边界横向实读）第 7 条。**本笔亲读确认是真缺口**：前台与后台**都不传 `env`**。
+
+**缺陷对象**：`agent/tools/bash.ts` 的 `execFileAsync(launch.command, …)` 与 `agent/background.ts` 的
+`spawn(…)` **都不传 `env`** ⇒ 子进程继承**完整父环境**——包括 `DALUO_LLM_API_KEY` 这类（实测：父进程里
+`export DALUO_TEST_FAKE_API_KEY=sk-…` 后子进程 `echo "$DALUO_TEST_FAKE_API_KEY"` 原样打回明文）。
+这条命令**可能是模型写的、也可能读的是不可信仓库里的脚本**（如仓库自带的 `postinstall`），
+所以父环境里的密钥等于**默认发给不可信代码**。dsh 的纪律：「Never hand untrusted output the ambient
+environment or predictable paths」（`.scratch/agent-gap-research/F-dsh-sirius.md:167-174`）。
+
+**做法**（`agent/env-scrub.ts`）：一张**可审计的模式表** `SENSITIVE_ENV_PATTERNS`——四条
+（`*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`，大小写不敏感），**每条都带 `reason`**
+（防「一刀切」式脱敏混进来）；`scrubbedParentEnv(env, passthrough?)` 在父环境副本上摘掉命中项。
+两个接线点共用**同一份实现**（前台 `bash.ts`、后台 `background.ts`）——对齐本仓「同一语义只有一张表」的纪律
+（同族的先例：G2-20 前台/后台共用一张退出码语义表）。
+
+**为什么只 drop、不做 tombstone**（dsh 会补一条空值覆盖子进程里的同名变量）：空串与「未设」在某些工具里
+语义不同（`no_proxy=''` 会让 curl 走代理；`FOO=''` 会让 `[ -n "$FOO" ]` 为假但 `env` 里仍看得见它），
+而本仓今天**没有**「变量在场但为空」的真实场景 ⇒ 只做最小的那一步。**这是有意的差异，不是漏抄**；
+若将来出现该场景，再补 tombstone（届时判据要新增一条「在场且为空」）。
+
+**与 `memory/scrub.ts` 不是一回事**（容易混）：那是**记忆写入前**的敏感内容过滤（对齐天枢 memory-scrub，
+在 **event 落库前** 动手）；这里是**发给子进程前**摘环境变量。两者都叫「脱敏」但作用面/时机/对象都不同。
+
+**显式放行**：`DALUO_BASH_ENV_PASSTHROUGH=A,B`（名字命中敏感模式但**确实需要**传给子进程时用）——
+是**逃生门**，不是缺陷；它出现在 env 里就照抄进 `passthrough` 集。
+
+**判据 5 条**（`core/test/agent/env-scrub.test.ts`）：
+- 纯函数 §：摘掉四类（含小写 `lowercase_key`）、普通变量照旧；不动位置/身份类（`HOME/LANG/TMPDIR/PWD/SHELL`）；
+  表可审计（每条有名字与理由，且**长度 ≥ 4**——防有人把表删成一条）。
+- **真跑 §（这才是「判据要的性质」）**：① 前台 bash 里 `echo "$DALUO_TEST_FAKE_API_KEY"` 得 `key=[]`
+  且输出不含明文，同时 `PATH` 仍非空（否则命令全废）；② 后台 `spawn` 同款（第二接线点独立钉住——
+  只钉前台会让后台接线**无人看管**）。
+
+**变异 3 条**（每条**真跑、记录退出码 1、还原后逐文件 `shasum -a 256` 与原始哈希一致**）：
+- M1 前台 `env: scrubbedParentEnv()` → `env: process.env` ⇒ **exit 1**（`key=[sk-should-not-leak]` 泄漏），
+  印证「不传脱敏 env 就是继承完整父环境」这个缺陷对象**真实存在**；
+- M2 表里删掉 token/password 两条 ⇒ **exit 1**（`GH_TOKEN`/`DB_PASSWORD` 未摘 + 长度 < 4 两条判据同时红）；
+- M3 后台 `spawn` 的 `env` → `process.env` ⇒ **exit 1**（新加的「第二接线点」判据红，证明它不是摆设）。
+
+**边界（如实记）**：只按**变量名**摘、**不扫值**（值里含密钥的普通变量会过去）；放行清单是逃生门；
+**不拦**「已放行命令自己去读 `~/.aws/credentials`」——那是文件面，归本档位的文件栅栏。

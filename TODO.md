@@ -4900,14 +4900,13 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   （含一张逐条取源的「开沙箱后仍可触达什么」表 + 两条**不做承诺**：不承诺挡住已放行命令自己做的事、要更强边界换层用容器/VM）；
   ②**仓库文件/文档/context 文件的注入是预期风险** ⇒ 补进 `spec/system-prompt.md` 决策 6 的「**不承诺什么**」段（照引 pi 原文）。
   参考：`pi/packages/coding-agent/docs/security.md:35`（沙箱）、`:37`（注入）、`docs/containerization.md`。
-- [ ] **S-07 环境脱敏（对齐 dsh `scrubbedParentEnv()`）** —— **本笔亲读确认是真缺口**：
-  我们的前台 `execFile`（`packages/core/src/agent/tools/bash.ts:96`）与后台 `spawn`
-  （`packages/core/src/agent/background.ts:60-63`）**都不传 `env`** ⇒ 子进程继承**完整父环境**
-  （`rg -n "env\b" packages/core/src/agent/tools/bash.ts` 无命中）；`sandbox.ts:670` 只**读** `process.env` 判 REQUIRE 门，不向子进程传。
-  dsh 的做法：spawn 默认 drop `*KEY*/*SECRET*/*TOKEN*/*PASSWORD*` + 显式 tombstone 覆盖，
-  其 `docs/defensive-patterns.md` 说「Never hand untrusted output the ambient environment or predictable paths」。
-  **注意与 `memory/scrub.ts` 不是一回事**：那是**记忆写入前**的敏感内容过滤（对齐 Tianshu memory-scrub），
-  **不管子进程环境**。参考：`.scratch/agent-gap-research/F-dsh-sirius.md:167-174`。
+- [x] **S-07 环境脱敏（对齐 dsh `scrubbedParentEnv()`）** —— **已落（本笔）**：
+  新增 `packages/core/src/agent/env-scrub.ts`（`SENSITIVE_ENV_PATTERNS` 四条带理由 + `scrubbedParentEnv()`
+  + `DALUO_BASH_ENV_PASSTHROUGH` 放行清单），前台 `bash.ts:103` 与后台 `background.ts:64` 同款接上；
+  **只 drop、不做 dsh 式 tombstone**（差异与理由写进 `spec/sandbox.md` 演进节）。
+  判据 5 条（`core/test/agent/env-scrub.test.ts`：纯函数 3 + **前台/后台真跑各 1**）；变异 3 条均 exit 1。
+  原缺口描述（前台 `execFile`/后台 `spawn` 都不传 `env` ⇒ 继承完整父环境）见 `spec/sandbox.md` §5 表格与演进节。
+  参考：`.scratch/agent-gap-research/F-dsh-sirius.md:167-174`。
 - [ ] **S-06 子代理权限的 provenance 上 wire**（parent/child session + toolCallId）—— 我们子代理继承档位，
   但没有「这条权限请求来自哪个子代理的哪次调用」的协议表达。
   参考：`ZCode/packages/shared/src/zcode-protocol/index.ts:154-166`。
@@ -6863,3 +6862,33 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 **如实记：等价变异**（对「单次转变、无回摆」的会话两种基线结论相同；固定窗口是设计选择，本组判据区分不了）。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3171 passed / 7 skipped**（本笔 +5）。
+
+## 子进程环境脱敏（2026-09-22，`本笔`）
+
+**做了什么**：新增 `packages/core/src/agent/env-scrub.ts`——
+①`SENSITIVE_ENV_PATTERNS`：**四条可审计模式**（`*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`，大小写不敏感，
+**每条带 `reason`**，防「一刀切」式脱敏混进来）；
+②`scrubbedParentEnv(env, passthrough?)`：在父环境副本上摘掉命中项（`env`/`passthrough` 可注入，判据直喂真形状）；
+③`ENV_PASSTHROUGH_VAR = 'DALUO_BASH_ENV_PASSTHROUGH'`：显式放行清单（逃生门）。
+接线**两个点共用同一份实现**：前台 `agent/tools/bash.ts:103`、后台 `agent/background.ts:64`（原先两处**都不传 `env`**）。
+
+**为什么**：子进程继承**完整父环境**——命令可能是模型写的、也可能读的是不可信仓库里的脚本（如仓库自带
+`postinstall`）⇒ 父环境里的 `DALUO_LLM_API_KEY` 等于**默认发给不可信代码**。dsh 的纪律：
+「Never hand untrusted output the ambient environment or predictable paths」（`F-dsh-sirius.md:167-174`）。
+
+**为什么只 drop、不做 tombstone**（dsh 会补空值覆盖）：空串与「未设」在某些工具里语义不同
+（`no_proxy=''` 会让 curl 走代理）⇒ 本仓今天没有「变量在场但为空」的真实场景，只做最小那一步。
+**与 `memory/scrub.ts` 不是一回事**：那是记忆**写入前**的内容过滤，这里是发给**子进程前**摘环境变量。
+
+**判据（+5）**：`packages/core/test/agent/env-scrub.test.ts` 5 条——纯函数 3（★摘四类含小写 / 不动位置身份类 /
+★表可审计且长度 ≥ 4）+ **真跑 2**（★前台 bash 里密钥读不到且 `PATH` 照旧 / ★后台 `spawn` 同款）。
+「真跑」才是判据要的性质：纯函数绿只证明函数对，不证明**接线接上了**。
+
+**变异（退出码均 1，还原后逐文件 `shasum -a 256` 与原始哈希一致）**：
+- **M1** 前台 `env: scrubbedParentEnv()` → `process.env` ⇒ **1 红**（`key=[sk-should-not-leak]` 泄漏）；
+- **M2** 模式表删 token/password 两条 ⇒ **1 红**（`GH_TOKEN`/`DB_PASSWORD` 未摘 + 长度 < 4 同时红）；
+- **M3** 后台 `spawn` 的 `env` → `process.env` ⇒ **1 红**（第二接线点判据红）。
+（**如实记**：M3 的判据是**本笔补的**——原先只钉前台，后台接线**无人看管**，等于该接线点不可判红。）
+
+**验证**：`npm run check` 退出码 **0**，全量 **3187 passed / 7 skipped**（本笔 +5；不含本笔用例的基线实测
+**3182 passed / 7 skipped**——把该测试文件移出工作树跑了一次全量取数，跑完已移回）。
