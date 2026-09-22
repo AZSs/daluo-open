@@ -81,6 +81,11 @@
   3. 无「留口 / stub / 后续接」残留（源码 grep 确认）；
   4. 若本次动了闸（检查脚本 / 快照 / 断言 / 结构门），commit message 里**有「违规样本 → 变红」的记录**（含退出码）。
 - **真实冒烟与提交分离**：真实 LLM 测试（`*.smoke.test.ts`）非确定，**不进 pre-commit**（会随机误拦，逼人 `--no-verify`）。用 `npm run test:smoke` 单独跑，用途 = 验收证据（改完跑一次，结论记入 TODO）。
+- **测试并发缺省 50% 核**（`vitest.config.ts` 的 `maxWorkers`；`DALUO_TEST_MAX_WORKERS` 可覆盖为 `100%` 或整数）。
+  为什么不用满核：本仓测试大量起真子进程（CLI/server/terminal/bash e2e、各起一次 `tsc` 的 `api-surface`），
+  用满核在**共享机器**上会与 Codex app、编辑器文件监听、别的会话的重脚本叠乘 ⇒ load 冲到 18–28、
+  全量 vitest 出现**成批** 30s 超时（同一批用例单跑恒绿）；实测两者墙钟差 ≈ 2s（42.6s vs 40.8s，12 核），
+  即「用满核」买不到速度、只买到争用。**同一时间只跑一个重活**（check / smoke / 别的会话的批量任务不叠）。
 
 ## 完成判据（对齐能力，非对齐上游行数）
 
