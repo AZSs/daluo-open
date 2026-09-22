@@ -112,14 +112,19 @@ async function seed(log: EventLog, turns: number, width: number): Promise<void> 
 }
 
 describe('compactSession 真的过闸（候选产出之后、历史替换之前）', () => {
-  it('★ 回收不够（摘要几乎和原文一样长）⇒ **不落盘**，如实报告跳过原因', async () => {
+  it('★ 回收不够（摘要几乎和原文一样长）⇒ **不落 `compaction/summary`**，如实报告跳过原因', async () => {
     const log = await tempLog()
     await seed(log, 6, 400) // 历史约 5k 字符 ≈ 1.2k token：连绝对地板都够不着
     const before = log.snapshot().length
     const verdict = await compactSession(log, { keepMessages: 1, summary: '摘要'.repeat(400) })
     expect(verdict.committed).toBe(false)
     expect(verdict.reason).toBe('below-reclaim-floor')
-    expect(log.snapshot().length, '历史原样保留（等下个边界再试）').toBe(before)
+    // **口径更新（2026-09-22，工作流② 自审后续「拒绝不可见」）**：以前这条是「**不落任何盘**」，
+    // 于是「为什么没压」只在返回值里、产物里一点痕迹都没有。现在拒绝**落一条诊断**
+    // （`compaction/reclaim`，`ignorable`），而**历史仍然逐条没动**——那才是这条要保的性质。
+    expect(log.snapshot().filter((e) => e.type === 'compaction/summary').length, '历史没被改写').toBe(0)
+    expect(log.snapshot().length, '只多了那一条诊断').toBe(before + 1)
+    expect(log.snapshot().at(-1)?.type).toBe('compaction/reclaim')
     expect(log.state.messages.length, '折叠态没被动过').toBe(before - 1)
   })
 
@@ -137,7 +142,8 @@ describe('compactSession 真的过闸（候选产出之后、历史替换之前�
   /**
    * 干跑的**等价性**（自审建议）：`compactSession` 用「浅拷贝 + foldEvent」算候选——
    * 那条路径必须与「真把事件折进去」得到同一份投影，否则闸算的不是真提交后的东西。
-   * 顺带钉住：干跑不污染活状态；拒绝**不消耗 seq**。
+   * 顺带钉住：干跑不污染活状态；拒绝**只推进一条诊断事件的 seq**（历史与投影不受影响——
+   * 口径在 2026-09-22「拒绝不可见」那笔更新过，原话是「不消耗 seq」）。
    */
   it('★ 干跑 ≡ 真折叠：提交后的投影与干跑那一份逐条相同；干跑不污染活状态；拒绝不消耗 seq', async () => {
     const log = await tempLog()
@@ -164,9 +170,11 @@ describe('compactSession 真的过闸（候选产出之后、历史替换之前�
     await seed(log2, 6, 400)
     const seqBefore = log2.nextSeq()
     expect((await compactSession(log2, { keepMessages: 1, summary: '摘要'.repeat(400) })).committed).toBe(false)
-    expect(log2.nextSeq(), '拒绝不推进 seq').toBe(seqBefore)
+    // **口径更新（同上）**：拒绝现在会推进**一个** seq（那条诊断）；不变的是**历史与投影**。
+    // 判据仍钉住原来的用意：拒绝**不扰动会话语义**，下一条事件照样能接上（seq 单调、不跳号）。
+    expect(log2.nextSeq(), '拒绝只推进那一条诊断').toBe(seqBefore + 1)
     await expect(
-      log2.append({ sessionId: 's1', seq: seqBefore, ts: '2026-09-13T00:00:00.000Z', type: 'message/user', content: 'x' }),
+      log2.append({ sessionId: 's1', seq: log2.nextSeq(), ts: '2026-09-13T00:00:00.000Z', type: 'message/user', content: 'x' }),
     ).resolves.toBeUndefined()
   })
 

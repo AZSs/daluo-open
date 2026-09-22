@@ -6360,10 +6360,12 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
 - [x] **提醒并进同一个 context 块会让块「改了又改回」** —— ✅ **已落（2026-09-22，`b8c4603`）**：
   `shouldInjectContext` 把去重从「只比最后一条」改成「与最近 K 条比，逐字相等**或其更长版本的前缀**都算已有」
   ⇒ 提醒进出不再来回追加（前缀不再白炸）；既有那条判据随之**再翻面**（没有新信息就不追加新块）。
-- [ ] **闸拒绝不可见**（G1-32 自审 M6）：`committed/reason/estimate` 在生产代码里只有 `request-step` 读一眼
-  `committed`，没有事件、没有 hint——用户看得出「压了」，看不出「被拦下了、历史是原样的」，而这两种状态对
-  下一轮失败原因的判断完全不同（S1 那类「报了 3 次其实 0 次」正是由此而来）。治法：拒绝时落一条 ignorable
-  遥测事件（或回调），并让 `describeCompactionStop` 能区分「压过 N 次」与「N 次都压不动」（后者已做）。
+- [x] **闸拒绝不可见**（G1-32 自审 M6）—— **已落（2026-09-22，`本笔`）**：`compactSession` 在裁决点落一条
+  **`compaction/reclaim`**（`ignorable: true`）事件，带 `committed` / `reason`（词表同源）/ `estimate` 四个数字
+  （`beforeTokens` / `afterTokens` / `reclaimedTokens` / `reclaimRatio` / `changed`）——**提交与拒绝都记**
+  （拒绝那支尤其要紧：什么都没发生，但摘要那次调用已经付过钱）。判据 +5、变异 4 条；见 `spec/compaction.md`
+  演进「闸的裁决留痕」与 `spec/session-event.md`。原治法里的另一半（`describeCompactionStop` 区分「压过 N 次」
+  与「N 次都压不动」）此前已做。
 - [ ] **断裂归因的位置：算在 `before/request` 之前 ⇒ 可能记的不是真发出去的那一份**（G1-04 自审 M1）：
   该决策点是 waterfall，插件可改 `messages`/`model`（本仓测试就演示过），而 `model` 还会在 transport 层
   因 429/529 逐模型 fallback 重发 ⇒ 真发出去的模型与 `llm.model` 不同（「模型断裂」漏报）。
@@ -7130,3 +7132,28 @@ CLI/TUI 主会话循环**还没装**看门狗；消费方层面的 `suppressed`�
 （判据 209ms；变异 3 条），见 `spec/workspace-worktree.md` 的「补记」。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3268 passed / 7 skipped**（上笔基线 3259，本笔 +9）。
+
+## reclaim 闸的裁决留痕（2026-09-22，`本笔`）
+
+**做了什么**：①`session/event/schema.ts` 新增 `CompactionReclaimSchema`（`ignorable: true`；`committed` +
+`reason`（`z.enum` 列全 5 个，与 `reclaim-gate.ts` **词表同源**）+ `beforeTokens`/`afterTokens`/
+`reclaimedTokens`/`reclaimRatio`/`changed`）；②`fold.ts` **显式表态**（纯诊断、不进投影）；
+③`compaction.ts` 在裁决点落这条事件（**提交与拒绝都记**，且提交那支**先落摘要再落诊断**）；
+④`server/ui/page.js` 的渲染器**不画**（与 `cache-break` / `memory/extract` 同族——诊断不是对话行）。
+
+**为什么**：闸的裁决此前只在返回值里，生产路径只读 `committed` ⇒ 产物里看不出「这次为什么没压、差点多少」；
+**拒绝那支尤其要紧：什么都没发生，但摘要那次 LLM 调用已经付过钱了**（跨轮反复被拒的代价，正是下一条
+「拒绝跨轮冷却」要接的数据）。
+
+**口径更新（有意改掉两条既有判据，如实记）**：`reclaim-gate.test.ts` 原先钉「拒绝**不落盘**」与
+「拒绝**不消耗 seq**」；现在拒绝**会**落一条诊断、**会**推进一个 seq。判据改成钉真正要保的性质——
+「拒绝**不落 `compaction/summary`**、历史逐条不变、投影不变」+「只推进那一条诊断的 seq，下一条事件照样接得上」。
+
+**判据（+5）**：★拒绝留痕（reason + 四个数字与裁决一致 + `ignorable` 信封）/ ★提交也留痕 /
+★`force` 通道如实记原因 / ★纯诊断（不进 fold、不改 messages）/ ★记事件不改行为（各恰好一条）。
+
+**变异（4 条，退出码均 1；还原后 `shasum -a 256` 与原始一致）**：
+**M1** 只在提交时记 ⇒ **3 红**；**M2** 不带 estimate 数字 ⇒ **5 红**（schema 拒）；
+**M3** 去掉 `ignorable` 信封 ⇒ 1 红；**M4** 提交那支落点次序反了 ⇒ **2 红**（摘要事件 seq 撞号——本笔实测踩到）。
+
+**验证**：`npm run check` 退出码 **0**，全量 **3274 passed / 7 skipped**（上笔基线 3269，本笔 +5）。

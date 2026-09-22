@@ -514,6 +514,30 @@ falseGreen?: { declaration: string; sample: string }   // 「exit 0 但自称零
   **超限被换成 stub 时字段仍在**；拦成 error 时一并丢掉；完成门据此不算通过
   （`tool-result-budget.test.ts` + `completion-guard.test.ts` + `false-green.test.ts`）。
 
+## 演进：`compaction/reclaim`——闸的裁决留痕（2026-09-22，工作流② 自审后续 M6）
+
+```ts
+compaction/reclaim {
+  committed: boolean                                     // 候选是否替换了历史
+  reason: 'unchanged' | 'no-reclaim' | 'below-reclaim-floor' | 'reclaim-above-floor' | 'forced'
+  beforeTokens: number; afterTokens: number
+  reclaimedTokens: number; reclaimRatio: number; changed: boolean
+  ignorable: true
+}
+```
+
+- **为什么要**：reclaim 闸算出了 `committed/reason/estimate`，但生产路径只读 `committed`
+  （`request-step.ts` 的 `if (!verdict.committed) break`）⇒ 产物里看不出「**这次为什么没压、差点多少**」。
+  拒绝那支尤其要紧：**什么都没发生，但摘要那次 LLM 调用已经付过钱了**。
+- **`ignorable: true`**：本事件**不进 fold 投影**、不参与任何会话语义（纯诊断）——旧版读到它跳过 + 如实报告即可
+  （信封本身有判据：跨版本读的契约不能少）。`fold` 里是**显式表态**（不是靠兜底）。
+- **不喂 LLM**：模型看不见它；读侧（`daluo usage` 一类）从**事件**取它，不从 fold 态取。
+- **提交与拒绝都记**（同一个类型，`committed` 区分）：提交那支的 `estimate` 是压缩经济学审计的原料；
+  顺带把「跨轮反复被拒」的代价变成可查的数字（后续的「拒绝跨轮冷却」要接它）。
+- 判据：schema 收该事件且**词表与 `reclaim-gate.ts` 同源**（`z.enum` 列全 5 个 reason）；
+  拒绝/提交/force 三支都留痕且数字与裁决一致；不进 fold 投影；`ignorable` 信封在；
+  **记事件不改行为**（`compaction/summary` 仍是唯一动历史的那个）。
+
 ## 演进：新增 `prompt/cache-break`（2026-09-21，G1-04）
 
 ```ts

@@ -256,8 +256,38 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
       beforeMessages.some((m, i) => JSON.stringify(m) !== JSON.stringify(afterMessages[i])),
   )
   const verdict = shouldCommitReclaim(estimate, { force: options.force === true })
-  if (!verdict.commit) return { committed: false, reason: verdict.reason, estimate }
+  /**
+   * **裁决留痕**（`spec/compaction.md` 演进；工作流② 自审后续「拒绝不可见」）：
+   * 此前 `committed/reason/estimate` **只在返回值里**，而生产路径只读 `committed`
+   * （`request-step.ts` 的 `if (!verdict.committed) break`）⇒ 产物里看不出「为什么没压、差点多少」。
+   * 拒的那一支尤其要紧：它**什么都没发生**，但摘要那次 LLM 调用已经付过钱了。
+   *
+   * **落点次序是硬要求**：`event`（摘要）的 seq 早先已经分配好，所以在**提交**那一支必须
+   * 先落它、再落这条诊断（否则诊断先抢走 seq，摘要事件就会撞号——本笔实测踩过）。
+   * `ignorable: true`（纯诊断，不进 fold）——判据钉住「记它不改行为」。
+   */
+  const 记裁决 = async (): Promise<void> => {
+    await log.append({
+      sessionId: log.state.sessionId,
+      seq: log.nextSeq(),
+      ts: new Date().toISOString(),
+      type: 'compaction/reclaim',
+      ignorable: true,
+      committed: verdict.commit,
+      reason: verdict.reason,
+      beforeTokens: estimate.beforeTokens,
+      afterTokens: estimate.afterTokens,
+      reclaimedTokens: estimate.reclaimedTokens,
+      reclaimRatio: estimate.reclaimRatio,
+      changed: estimate.changed,
+    } as SessionEvent)
+  }
+  if (!verdict.commit) {
+    await 记裁决()
+    return { committed: false, reason: verdict.reason, estimate }
+  }
 
   await log.append(event as SessionEvent)
+  await 记裁决()
   return { committed: true, reason: verdict.reason, estimate }
 }

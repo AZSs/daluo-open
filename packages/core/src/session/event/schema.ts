@@ -293,6 +293,33 @@ export const MemoryExtractSchema = BaseEventSchema.extend({
   failedClosed: z.boolean().optional(),
 })
 
+/**
+ * compaction/reclaim（演进 2026-09-22，spec/compaction.md 演进「闸的裁决留痕」；工作流② 自审后续）：
+ * **这次压缩过没过闸、差多少**——`committed` + `reason` + `estimate` 的四个数字。
+ *
+ * 为什么要有它：闸的裁决（`committed/reason/estimate`）此前**只在返回值里**，
+ * 生产路径只读 `committed`（`request-step.ts` 的 `if (!verdict.committed) break`）⇒
+ * 产物里看不出「这次为什么没压、差点多少」。而闸的主张正是「回收不够就不值得炸热前缀」——
+ * 那就必须留下**判断的痕迹**：闸偏宽/偏严、以及「每轮白烧一次摘要调用」的跨轮代价都吃这个数据。
+ *
+ * **`ignorable: true`**：不进 fold 投影、不参与会话语义（纯诊断）；旧版跳过 + 如实报告即可。
+ */
+export const CompactionReclaimSchema = BaseEventSchema.extend({
+  type: z.literal('compaction/reclaim'),
+  /** 候选是否替换了历史（false = 原样保留、等下个边界）。 */
+  committed: z.boolean(),
+  /** 裁决原因（与 `reclaim-gate.ts` 的词表同源：3 个 skip + 2 个 commit）。 */
+  reason: z.enum(['unchanged', 'no-reclaim', 'below-reclaim-floor', 'reclaim-above-floor', 'forced']),
+  beforeTokens: z.number().int().nonnegative(),
+  afterTokens: z.number().int().nonnegative(),
+  /** 原量 − 新量（**可以为负**：候选可能让输入变长）。 */
+  reclaimedTokens: z.number().int(),
+  /** 回收 / 原量（没有回收时为 0）。 */
+  reclaimRatio: z.number().nonnegative(),
+  /** 候选与原文是否有实质差异（无差异的候选永远不该提交）。 */
+  changed: z.boolean(),
+})
+
 /** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */
 export const SubagentStartSchema = BaseEventSchema.extend({
   type: z.literal('subagent/start'),
@@ -823,6 +850,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   PromptSystemSchema,
   PromptCacheBreakSchema,
   MemoryExtractSchema,
+  CompactionReclaimSchema,
   SubagentStartSchema,
   SubagentReportSchema,
   VerifyVerdictSchema,
