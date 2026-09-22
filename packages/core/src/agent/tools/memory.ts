@@ -46,6 +46,19 @@ export type MemoryScopeParam = 'projects' | 'global'
 export interface MemoryStores {
   projects: MemoryLog
   global?: MemoryLog
+  /**
+   * **授权判定**（G4-04 后半，spec/a4-memory.md 演进）：`scope → 通行与否`。
+   * 缺省（undefined）= 不设闸（库内既有调用方与测试零回归）；装配方从用户设置里读出来注进来，
+   * 撤销后**三个工具一律拒**并给可行动原因——撤销的是**通路**不是数据（历史记忆仍在）。
+   */
+  authorization?: (scope: MemoryScopeParam) => { allowed: boolean; reason?: string }
+}
+
+/** 三个记忆工具共用的**授权门**（放行返回 undefined；被拒返回 error result）。 */
+function authorizationRefusal(stores: MemoryStores, scope: MemoryScopeParam): { kind: 'error'; message: string } | undefined {
+  const access = stores.authorization?.(scope)
+  if (access === undefined || access.allowed) return undefined
+  return { kind: 'error', message: access.reason ?? `拒绝：${scope} 记忆已被撤销授权` }
 }
 
 /** 解析 scope 参数 → 目标 MemoryLog（缺省 projects；global 未装配 → throw fail loud）。 */
@@ -103,6 +116,8 @@ export function rememberTool(stores: MemoryStores): Tool {
       if (!key || !content) return { kind: 'error', message: `${REMEMBER}: 缺 key/content 参数` }
       const memoryType = parseMemoryType(input.memoryType)
       const confidence = typeof input.confidence === 'number' && input.confidence >= 0 && input.confidence <= 1 ? input.confidence : undefined
+      const 拒 = authorizationRefusal(stores, input.scope === 'global' ? 'global' : 'projects')
+      if (拒 !== undefined) return 拒
       try {
         const store = resolveStore(stores, input.scope)
         // **来源**（G4-19）：有会话 ⇒ 记会话 id+seq；没有（MCP 等外部入口）⇒ 记「用户当面要求」。
@@ -148,6 +163,8 @@ export function recallTool(stores: MemoryStores): Tool {
       required: ['query'],
     },
     async run(input) {
+      const 拒 = authorizationRefusal(stores, input.scope === 'global' ? 'global' : 'projects')
+      if (拒 !== undefined) return 拒
       const query = typeof input.query === 'string' ? input.query : ''
       if (!query) return { kind: 'error', message: `${RECALL}: 缺 query 参数` }
       const memoryType = parseMemoryType(input.memoryType)
@@ -206,6 +223,8 @@ export function forgetTool(stores: MemoryStores): Tool {
       if (!key) return { kind: 'error', message: `${FORGET}: 缺 key 参数` }
       const reason: MemoryInvalidationReason = input.reason === 'resolved' ? 'resolved' : 'forgotten'
       const supersededBy = typeof input.supersededBy === 'string' && input.supersededBy ? input.supersededBy : undefined
+      const 拒 = authorizationRefusal(stores, input.scope === 'global' ? 'global' : 'projects')
+      if (拒 !== undefined) return 拒
       try {
         const store = resolveStore(stores, input.scope)
         await store.forget({ key, reason, ...(supersededBy !== undefined ? { supersededBy } : {}) })

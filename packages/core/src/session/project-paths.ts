@@ -12,6 +12,8 @@ import { join } from 'node:path'
 
 import { userConfigDir } from './user-config.ts'
 
+import { loadSettingsSync } from '../settings/settings.ts'
+import { MEMORY_GRANTS_SETTING_KEY, memoryAccessFrom } from '../memory/authorization.ts'
 import { MemoryLog } from '../memory/memory.ts'
 import type { MemoryStores } from '../agent/tools/memory.ts'
 import { SessionIndex } from './search-index.ts'
@@ -52,11 +54,22 @@ export function globalMemoryFile(): string {
   return join(dir, 'memory.jsonl')
 }
 
-/** 恢复记忆存储（projects + global 两个 memory log，对齐 sirius scope）。 */
+/**
+ * 恢复记忆存储（projects + global 两个 memory log，对齐 sirius scope）。
+ *
+ * **授权**（G4-04 后半，spec/a4-memory.md 演进）：这里顺带把**用户设置里的授权账本**读出来，
+ * 包成 `MemoryStores.authorization` 注给工具——记忆是**可授权对象**，撤销后三个记忆工具一律拒。
+ * 为什么在**装配点**读、而不是让工具自己去读设置：工具只有 input（无路径/无环境），
+ * 而「用户级决定」的读取路径规则（`globalSettingsFile`）就在本文件——单一来源，不散到工具里。
+ * **生效时机**：装配时读一次 ⇒ 撤销在**下一次运行**生效（拒绝原因里写明了这一点）。
+ */
 export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
+  const 授权账本 = loadSettingsSync(globalSettingsFile()).values[MEMORY_GRANTS_SETTING_KEY]
   return {
     projects: await MemoryLog.restore(projectMemoryFile(cwd)),
     global: await MemoryLog.restore(globalMemoryFile()),
+    authorization: (scope) =>
+      memoryAccessFrom(授权账本, scope === 'global' ? { scope: 'global' } : { scope: 'project', project: cwd }),
   }
 }
 

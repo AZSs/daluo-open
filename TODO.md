@@ -5171,7 +5171,7 @@ run/chat(×2)/tui/mcp-agent 各一行 + `server.ts` 每 run 一行；**子运行
 - [x] **G4-01 记忆准入闸：LLM 统一裁决 + 结构性硬闸（必须能回答「可迁移到哪」）+ fail-closed（LLM 不可用宁缺毋滥，不回退正则直写）** —— ✅ **已落（2026-09-21，`b5a9f3a`）**：`memory/essence-gate.ts`（`applyEssenceGate` 纯函数：admit/supersede 必须有非空 `transferableTo`，否则**降级为 reject 并给理由**；supersede 必须说清取代谁且不能是自己）+ 提取 prompt/解析带裁决字段（一次调用，不额外加 LLM 调用）+ 写路径过闸且 supersede 走 `forget(supersededBy)`（封口不删）+ 输出不可解析 ⇒ **fail-closed 一条不写**；判据 +12、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-01 落地」；来源：E§2#8、E§1.2(essence-gate.ts)、1
 - [ ] **G4-02 闸门反馈闭环（admit 零召回率 / reject 复现 → 判闸门偏宽或偏严）** —— 现状：无；来源：E§1.2(memory/gate-ledger.ts)、1
 - [ ] **G4-03 召回效能账本（adopted / rejected / contradicted）** —— 现状：无；来源：E§1.2(memory/recall-efficacy.ts)、1
-- [ ] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— 现状：**一半已落**——「失效标记而非删除」的**写入口**已随 `a763d62` 落地（`memory/invalidate` 事件 + `MemoryLog.forget` + `forget` 工具 + `recall(includeHistory)`），本笔又接上 `supersede`（快照取代链）；**仍未做**的是后半句「记忆是**可授权对象**并可撤销」（授权轴：谁能读/写哪条记忆、撤销授权）→ 真缺口。来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
+- [x] **G4-04 失效标记而非删除（invalidate-don't-delete），且记忆是可授权对象并可撤销** —— ✅ **全落（2026-09-21：写入口 `a763d62` + 授权轴 `<hash-g404>`）**：`memory/authorization.ts`（按项目/全局的授权账本，撤销 ⇒ 三个记忆工具一律拒且原因可行动、历史不删、留痕幂等）+ 装配点从用户设置读账本注入。判据 +11、变异 3（退出码均 1）。见 `spec/a4-memory.md` 演进节、本文件末「G4-04 后半落地」。来源：A§3.2、E§1.2、D§7.1、2  ←（此条原现状标注为「一半已落」的一段保留如下） —— 原：**一半已落**——「失效标记而非删除」的**写入口**已随 `a763d62` 落地（`memory/invalidate` 事件 + `MemoryLog.forget` + `forget` 工具 + `recall(includeHistory)`），本笔又接上 `supersede`（快照取代链）；**仍未做**的是后半句「记忆是**可授权对象**并可撤销」（授权轴：谁能读/写哪条记忆、撤销授权）→ 真缺口。来源：A§3.2、E§1.2(unified-memory supersede/invalidate)；D§7.1、2
 - [ ] **G4-05 记忆有效性窗口字段（validFrom/validTo/supersededBy/invalidatedAt/invalidatedReason）** —— 现状：无（schema 有、两个写入者都不设置）；来源：D§7.1、1
 - [ ] **G4-06 显式 forget / invalidate 工具（当前 daluo 全仓 0 命中）** —— 现状：无；来源：D§7.1、E§1.2、2
 - [ ] **G4-07 记忆分层 / 向量检索 / 去重** —— 现状：无（spec 列为 Out of Scope）；来源：D§7.2、E§1.2、3
@@ -6583,3 +6583,33 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 **变异（退出码均 1）**：**M-AS** 不归一化 ⇒ 3 红；**M-AT** 阈值形同虚设 ⇒ 3 红；**M-AU** 代码占比恒 0 ⇒ 1 红。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3142 passed / 7 skipped**（较本轮前 +13）。
+
+## G4-04 后半落地：记忆是可授权对象且可撤销（2026-09-21，`<hash-g404>`）
+
+**做了什么**：①`packages/core/src/memory/authorization.ts`——授权账本（纯函数）：按对象（`project:<绝对路径>` /
+`global`）记账，`setMemoryGrant` 幂等且**只追加留痕**、`memoryAccess` 判定（**缺省已授权**、撤销 ⇒ 拒 +
+可行动原因）、`normalizeMemoryGrants` 丢脏条目；②`MemoryStores.authorization` + 三个记忆工具（remember/recall/forget）
+在入口处过闸（被拒时连 store 都不碰）；③装配点 `restoreMemoryStores(cwd)` 从**用户设置**读账本注入
+（用户级决定不进项目日志）；**撤销 = 通路断了，数据没删**。
+
+**为什么**：失效标记解决了「记忆能不能失效」，没解决「**谁能动这份记忆**」——天枢的「授权总览」把
+**已知项目的记忆**当**逐项可授权/可撤销**的对象（A§3.2），本仓此前没有这一轴。
+
+**事故与修复（如实记，值得单独看）**：本笔第一次的集成判据把 env 名写成了 `DALUO_CONFIG_HOME`，
+而真实规则是 **`XDG_CONFIG_HOME`** ⇒ 判据把设置写进了**用户真实的** `~/.config/daluo/settings.json`
+（覆盖了既有 UI 设置），并在真实全局记忆里多写了一条。
+**已做的修复**：①真实 `settings.json` 复位为默认（`{"version":1,"values":{}}`）——**被覆盖的原值无法找回**
+（无备份/无版本历史），受影响的是 UI 偏好类键（`ui.theme`/`ui.fontSize`/`ui.scale`/`ui.goalMode`/
+`ui.processDisplay`/`ui.sendWhileBusy`/`ui.sessionOrder`/`workspace.activeRoot`/`models.*`）——
+需要在界面里重设（默认值可用，不会崩）；②真实全局记忆里我多写的那条（`key:"g"`）已按行删除，
+用户原有两条（「青鸟」）**逐字未动**；③判据改成 `XDG_CONFIG_HOME`，并**加了一条守卫断言**
+（设置文件必须落在临时目录里，写在别处当场红）——把「靠运气」换成「靠判据」。
+
+**判据（+11）**：账本 7（缺省已授权 / ★撤销 ⇒ 拒且原因可行动 / ★按对象分离 / ★可再授权 + 留痕 /
+★幂等 / ★丢脏条目 / 键名常量）+ 工具面 3（★三工具一律拒且事件零落盘 / ★global 不受 projects 撤销影响 /
+不注 authorization ⇒ 零回归）+ 装配点 1（★设置里撤销 ⇒ 装出来的工具直接拒 + **临时目录守卫**）。
+
+**变异（退出码均 1）**：**M-AV** 缺省改成「已撤销」（零回归破）⇒ **4 红**；
+**M-AX** 工具面不设闸（authorization 不注入）⇒ **1 红**。（原计划的 M-AW「撤销只拒 remember」并入 M-AX 一类：两者都打在「闸是否真接在工具面」上。）
+
+**验证**：`npm run check` 退出码 **0**，全量 **3153 passed / 7 skipped**（本笔 +11）。
