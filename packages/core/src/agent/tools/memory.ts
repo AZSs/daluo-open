@@ -4,7 +4,7 @@
  */
 import type { Tool } from '../tool.ts'
 import type { MemoryInvalidationReason, MemoryLog, MemoryType } from '../../memory/memory.ts'
-import { isCurrentFact, MEMORY_TYPES, USER_ORIGIN, type MemoryOrigin } from '../../memory/memory.ts'
+import { isCurrentFact, MEMORY_TYPES, EXTERNAL_ORIGIN, type MemoryOrigin } from '../../memory/memory.ts'
 import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
 
 /** 注入的**会话出处**（G4-19；dispatch 按 `Tool.provenanceScoped` 注入，见 `tool.ts`）。 */
@@ -23,7 +23,9 @@ export interface MemoryProvenance {
  */
 export function originFromInput(input: Record<string, unknown>): MemoryOrigin {
   const p = input.provenance as MemoryProvenance | undefined
-  if (p === undefined || typeof p.sessionId !== 'string' || typeof p.seq !== 'number') return USER_ORIGIN
+  // 没有会话上下文（MCP 等外部入口）⇒ **external**，不是「用户当面要求」（自审：后者是最强来源，
+  // 混用会让「远端客户端要求的写入」与「用户当面说的」事后不可区分）。
+  if (p === undefined || typeof p.sessionId !== 'string' || typeof p.seq !== 'number') return EXTERNAL_ORIGIN
   return { kind: 'session', sessionId: p.sessionId, seq: p.seq }
 }
 

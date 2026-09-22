@@ -294,7 +294,7 @@ describe('forget 工具 + recall includeHistory', () => {
 })
 
 describe('出处随调用注入（G4-19 自审修正：不再是进程级单例）', () => {
-  it('★ 注入 provenance ⇒ origin = 会话 + **该次调用所在事件的 seq**；没有注入 ⇒ 用户当面要求', async () => {
+  it('★ 注入 provenance ⇒ origin = 会话 + **该次调用所在事件的 seq**；没有注入 ⇒ external', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-prov-'))
     dirs.push(dir)
     const store = await MemoryLog.restore(join(dir, 'm.jsonl'))
@@ -304,7 +304,7 @@ describe('出处随调用注入（G4-19 自审修正：不再是进程级单例�
     expect(store.state.facts.get('k1')?.origin).toEqual({ kind: 'session', sessionId: 's9', seq: 42 })
 
     await tool.run({ key: 'k2', content: 'c2' })
-    expect(store.state.facts.get('k2')?.origin, '无会话入口（MCP 等）⇒ 用户当面要求').toEqual({ kind: 'user' })
+    expect(store.state.facts.get('k2')?.origin, '无会话入口（MCP 等）⇒ **external**（不冒充「用户当面要求」）').toEqual({ kind: 'external' })
   })
 
   it('★ 并发两次调用各自的出处**互不串号**（进程级单例时代的缺陷：后者会覆盖前者）', async () => {
