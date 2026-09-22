@@ -328,3 +328,12 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 **带「必须落在临时目录」守卫**）。
 
 **变异**：见 `TODO.md` 的「G4-04 后半落地」台账（三项）。
+
+### 自审修正（2026-09-22）
+
+- **自动通路也要过授权闸**（审出的严重项）：撤销后 `autoExtract` 照写、`autoRecall` 照读 ⇒ 「撤销的是通路」
+  在自动路径上不成立。现 `autoExtract` 入参带 `authorization`（装配方从 `MemoryStores` 传），撤销即整段跳过。
+- **未修（如实记，进 `TODO.md` 追加差距节）**：授权账本**没有生产写入方**（用户今天只能手改 `settings.json`）；
+  出处的进程级单例（并发会话会串号）；`origin.seq` 不是当前 tool-call 那条；MCP 无会话入口记「用户当面要求」
+  不可区分；撤销后**设置读失败 ⇒ 全放行**（fail-open）；essence gate 的 `rejected.reason` 在生产路径被丢弃；
+  被 invalidate 的条目会被一次普通写入静默复活。

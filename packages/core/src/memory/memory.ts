@@ -243,7 +243,6 @@ export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): Mem
         state.facts.set(event.key, 赢)
         return state
       }
-      return state
     case 'memory/invalidate': {
       const target = state.facts.get(event.key)
       // fail loud，与 `tool/result` 找不到 tool-call 同一口径：**失效一条不存在的记忆**是日志级错误，

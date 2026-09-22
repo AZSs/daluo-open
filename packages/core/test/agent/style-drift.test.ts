@@ -138,3 +138,13 @@ describe('styleDriftForEvents（从会话日志读：给人看的出口）', () 
     expect(r.note).toBeUndefined()
   })
 })
+
+describe('自审修正：代码块内容不污染行级形态维', () => {
+  it('★ 代码块里的 `# 注释` / `- npm i` **不算**标题行与列表行（同一批字符不该在两处各说一次）', () => {
+    const 带代码注释 = ['说明一句。', '', '```bash', '# 这是注释不是标题', '- npm i', '- npm test', '```'].join('\n')
+    const f = extractStyleFeatures(带代码注释)
+    expect(f.codeFenceRatio, '代码占比照样算').toBeGreaterThan(0)
+    expect(f.headingRatio, '代码块里的 # 不是标题').toBe(0)
+    expect(f.bulletRatio, '代码块里的 - 不是列表').toBe(0)
+  })
+})

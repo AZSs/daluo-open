@@ -1280,7 +1280,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               channels.set(chatLogFile!, runningChannel)
             },
             ...(memory
-              ? { autoRecall: { store: memory.projects, limit: 5 }, autoExtract: { store: memory.projects } }
+              ? { autoRecall: { store: memory.projects, limit: 5 }, autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) } }
               : {}),
           })
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，

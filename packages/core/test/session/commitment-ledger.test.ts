@@ -91,53 +91,91 @@ describe('advanceCommitments（纯状态机：plant / resolve / checkBroken）',
 describe('commitmentsFromEvents（账本从**事件日志**推导，不另立真相）', () => {
   const ev = (seq: number, e: Record<string, unknown>): SessionEvent =>
     ({ sessionId: 's1', seq, ts: '2026-09-21T00:00:00.000Z', ...e }) as SessionEvent
+  const 用户 = (seq: number, text = '继续'): SessionEvent => ev(seq, { type: 'message/user', content: text })
   const 清单 = (seq: number, todos: { id: string; content: string; status: string }[]): SessionEvent =>
     ev(seq, { type: 'todo/update', todos })
 
-  it('★ 未完成项 ⇒ plant；之后清单里没了/完成了 ⇒ resolve', () => {
-    const state = commitmentsFromEvents([
-      ev(1, { type: 'session/created' }),
-      清单(2, [{ id: 't1', content: '补测试', status: 'pending' }, { id: 't2', content: '写文档', status: 'completed' }]),
-      清单(3, [{ id: 't1', content: '补测试', status: 'completed' }]),
+  it('★ 「轮」= 用户消息条数（自审修正：拿 seq 当轮 ⇒ 不到一个用户轮就误报）', () => {
+    // 同一个用户轮里塞 200 个事件（真实会话实测 111 个），todo 挂在这一轮
+    const 一轮内 = [用户(1), 清单(2, [{ id: 't1', content: '补测试', status: 'pending' }]),
+      ...Array.from({ length: 200 }, (_, i) => ev(3 + i, { type: 'message/assistant', content: [{ type: 'text', text: `a${i}` }] }))]
+    const state = commitmentsFromEvents(一轮内)
+    expect(state.currentTurn, '轮数只由用户消息决定').toBe(1)
+    // 阈值 30「轮」⇒ 一轮之内**不可能**断线（旧口径下这里必然误报）
+    expect(advanceCommitments(state, { type: 'checkBroken', threshold: 30 }).ops).toHaveLength(0)
+  })
+
+  it('★ 完成 ⇒ resolve；**整表里消失 ≠ 兑现** ⇒ abandon（仍进断线候选）', () => {
+    const 完成 = commitmentsFromEvents([
+      用户(1), 清单(2, [{ id: 't1', content: '补测试', status: 'pending' }]),
+      用户(3), 清单(4, [{ id: 't1', content: '补测试', status: 'completed' }]),
     ])
-    expect(state.commitments).toHaveLength(1)
-    expect(state.commitments[0]).toMatchObject({ id: 't1', status: 'resolved' })
-    expect(state.currentTurn, '当前轮次 = 最后一条事件的 seq').toBe(3)
+    expect(完成.commitments[0]).toMatchObject({ status: 'resolved' })
+
+    const 消失 = commitmentsFromEvents([
+      用户(1), 清单(2, [{ id: 't1', content: '补测试', status: 'pending' }]),
+      用户(3), 清单(4, [{ id: 'x9', content: '另一件事', status: 'pending' }]),
+    ])
+    expect(消失.commitments.find((c) => c.id === 't1')).toMatchObject({ status: 'abandoned' })
+    expect(
+      advanceCommitments({ ...消失, currentTurn: 99 }, { type: 'checkBroken', threshold: 5 }).ops.map((o) => o.id),
+      '放弃也要被告警',
+    ).toContain('t1')
+  })
+
+  it('★ 同 id 重开 ⇒ **重新入账**（旧规则「见过就永不入账」会漏报）', () => {
+    const state = commitmentsFromEvents([
+      用户(1), 清单(2, [{ id: 't1', content: '补测试', status: 'pending' }]),
+      用户(3), 清单(4, [{ id: 't1', content: '补测试', status: 'completed' }]),
+      用户(5), 清单(6, [{ id: 't1', content: '又要补测试了', status: 'pending' }]),
+    ])
+    const 该Id的条目 = state.commitments.filter((c) => c.id === 't1')
+    expect(该Id的条目).toHaveLength(2)
+    expect(该Id的条目.map((c) => c.status)).toEqual(['resolved', 'pending'])
   })
 
   it('★ 没完成且一直挂着 ⇒ 仍是 pending（账本的用处：它不会自己消失）', () => {
-    const state = commitmentsFromEvents([清单(1, [{ id: 't1', content: '补测试', status: 'pending' }])])
+    const state = commitmentsFromEvents([用户(1), 清单(2, [{ id: 't1', content: '补测试', status: 'pending' }])])
     expect(state.commitments[0]).toMatchObject({ status: 'pending', plantedTurn: 1 })
   })
+})
 
-
-describe('commitmentReminders（request-step 用的提醒清单：纯函数 + 跨轮去重）', () => {
+describe('commitmentReminders（提醒清单：纯函数，去重也从日志推）', () => {
   const ev = (seq: number, e: Record<string, unknown>): SessionEvent =>
     ({ sessionId: 's1', seq, ts: '2026-09-21T00:00:00.000Z', ...e }) as SessionEvent
-  const 事件 = (末尾: number): SessionEvent[] => [
-    ev(1, { type: 'session/created' }),
-    ev(2, { type: 'todo/update', todos: [{ id: 't1', content: '补测试', status: 'pending' }] }),
-    ev(末尾, { type: 'message/user', content: '继续' }),
-  ]
+  /** 事件流：n 个用户轮（每轮之间塞若干 assistant 事件，模拟真实会话的密度）。 */
+  const 事件 = (轮数: number): SessionEvent[] => {
+    const out: SessionEvent[] = [ev(1, { type: 'session/created' }), ev(2, { type: 'message/user', content: '第一轮' }),
+      ev(3, { type: 'todo/update', todos: [{ id: 't1', content: '补测试', status: 'pending' }] })]
+    let seq = 4
+    for (let i = 1; i < 轮数; i += 1) {
+      out.push(ev(seq++, { type: 'message/assistant', content: [{ type: 'text', text: `a${i}` }] }))
+      out.push(ev(seq++, { type: 'message/user', content: `第${i + 1}轮` }))
+    }
+    return out
+  }
 
-  it('★ 超过阈值仍在册 ⇒ 一条提醒；同一承诺**不重复提醒**（断线是状态不是新闻）', () => {
-    const warned = new Set<string>()
-    expect(commitmentReminders(事件(20), warned, 10)).toHaveLength(1)
-    expect(commitmentReminders(事件(21), warned, 10), '第二轮不再提醒').toHaveLength(0)
+  it('★ 超过阈值仍在册 ⇒ 一条提醒；**日志里已提醒过 ⇒ 不再提醒**（去重不用进程内状态）', () => {
+    const 首次 = commitmentReminders(事件(20), 10)
+    expect(首次).toHaveLength(1)
+    // 第二轮：把上一轮的提醒（context/injected）也放进日志 ⇒ 不再提醒
+    const 提醒文本 = describeBroken(首次[0]!)
+    const 带提醒的日志 = [...事件(21), ev(999, { type: 'context/injected', content: `[上下文]
+${提醒文本}` })]
+    expect(commitmentReminders(带提醒的日志, 10)).toHaveLength(0)
   })
 
   it('没超阈值 ⇒ 不提醒（别打扰正常节奏）', () => {
-    expect(commitmentReminders(事件(5), new Set<string>(), 10)).toHaveLength(0)
+    expect(commitmentReminders(事件(5), 10)).toHaveLength(0)
   })
 
   it('已完成的承诺 ⇒ 到死都不提醒', () => {
     const 完成 = [
-      ev(1, { type: 'session/created' }),
+      ev(1, { type: 'message/user', content: 'q' }),
       ev(2, { type: 'todo/update', todos: [{ id: 't1', content: '补测试', status: 'pending' }] }),
       ev(3, { type: 'todo/update', todos: [{ id: 't1', content: '补测试', status: 'completed' }] }),
-      ev(50, { type: 'message/user', content: '很久以后' }),
+      ...Array.from({ length: 40 }, (_, i) => ev(4 + i, { type: 'message/user', content: `q${i}` })),
     ]
-    expect(commitmentReminders(完成, new Set<string>(), 10)).toHaveLength(0)
+    expect(commitmentReminders(完成, 10)).toHaveLength(0)
   })
-})
 })
