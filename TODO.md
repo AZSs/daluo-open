@@ -4935,7 +4935,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 - [ ] **P0-01 转录完整性三件套（行级 sha256 + 原子写 + 批写 + 崩溃 tmp 回收）** —— 事件溯源是 daluo 的第一原则，但日志缺「崩溃后仍可信」的底座（E§2#2、E§3#1/2：`agent/checksum.ts:12`、`session-batch-writer.ts:17-45`、`fs-atomic.ts:11/37/56`）
 - [x] **P0-02 中断恢复：孤儿 tool_call/result 预检修复 + 撕裂 turn 的确定性 synthetic closer** —— **已落（2026-09-21，`e67de10`）**：`closeInterruptedTurn`（确定性 + 幂等）挂在 `AgentRunner.runInner`（一处覆盖所有入口）；悬空 tool-call 补 `tool-outcome-unknown` + 注入中断提示（对齐 codex `<turn_aborted>`）；判据 +8（含**先证明洞存在**那条）、变异 3（4/2/1 红，退出码均 1）。详见本文件末「P0 第五笔」节。 —— Ctrl+C / 崩溃 / 超时后能否无损续上是 daluo 明确短板；现在只有字节级 torn-tail 容错，没有语义级闭合（E§2#5、E§3#13：`context/resume-preflight.ts:146/166`、`agent/abort-delivery.ts:42`；F§2A4、F§3#19：`interrupted-turn.ts:20`）
-- [x] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— **四件齐（2026-09-22）**：①静默判死阈值按输入规模推导（`deriveStallThreshold`，三桶封顶 + 重试窗 + 上界，`49afc28`）；②看门狗续跑配额（三档配额 + 抑制时不消耗状态，`4c0da77`）；③超时开枪次序（按链校验 + 严格晚于 + grace，`920e604`）；④turn 心跳硬顶（**定时器驱动**——对非协作 await 也有效；`silentMs` 只提示、`hardStallMs` 一次硬顶并中止，`本笔`）。两处消费方：子代理（看门狗）+ `runner.run` 的边界段（心跳）。**边界（如实记）**：CLI/TUI **还没把提示显示出来**；`workspace/worktree.ts` 的 git 调用**仍没有超时**（内层缺超时那一类，见本文件末「turn 心跳与硬顶」节）。判据 47 条、变异 21 条（见 `spec/stall-watchdog.md` / `spec/timeout-ladder.md` / `spec/turn-heartbeat.md`）。 —— 「卡住」现在可判定、可恢复、可解释
+- [x] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— **四件齐（2026-09-22）**：①静默判死阈值按输入规模推导（`deriveStallThreshold`，三桶封顶 + 重试窗 + 上界，`49afc28`）；②看门狗续跑配额（三档配额 + 抑制时不消耗状态，`4c0da77`）；③超时开枪次序（按链校验 + 严格晚于 + grace，`920e604`）；④turn 心跳硬顶（**定时器驱动**——对非协作 await 也有效；`silentMs` 只提示、`hardStallMs` 一次硬顶并中止，`3913b8b`）。两处消费方：子代理（看门狗）+ `runner.run` 的边界段（心跳）。**边界（如实记）**：CLI/TUI **还没把提示显示出来**；`workspace/worktree.ts` 的 git 调用**仍没有超时**（内层缺超时那一类，见本文件末「turn 心跳与硬顶」节）。判据 47 条、变异 21 条（见 `spec/stall-watchdog.md` / `spec/timeout-ladder.md` / `spec/turn-heartbeat.md`）。 —— 「卡住」现在可判定、可恢复、可解释
 - [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— **假绿检测那半已落（2026-09-22，`92d7297`）**：`exit 0` 不再等于验过——`agent/false-green.ts` 的**可审计模式表**（四条真跑取源 + 上游 `0 passed`）+ 事件级 `tool/result.falseGreen`（**不过结果预算**）+ 完成门拒收并点名（判据 +10、变异 5 条；详见 `spec/a2-plan-goal.md` A2b-7）。**硬门族的其余部分仍未做** ⇒ 本条**不勾**：daluo 唯一硬闸 completion-guard 是「命令文本正则 + 非 error + 非否定退出码 + 非假绿」，**仍可被不覆盖改动的命令绕过**（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
 - [x] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— **已落（2026-09-21，`544ecc9`）**：`truncateMiddle`（50/50 对分 + 新行边界 + 中段省略量，对齐 codex `truncate_middle_chars`）；stub 头部加**总行数**；`inlineElide` 自证四件 + 反推断警示；判据 +7 条、变异 3 条（M-A 3 红 / M-B 1 红 / M-C 1 红，退出码均 1）。详见本文件末「P0 第三笔」节。日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
@@ -7102,7 +7102,7 @@ CLI/TUI 主会话循环**还没装**看门狗；消费方层面的 `suppressed`�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3259 passed / 7 skipped**（上笔基线 3249，本笔 +10）。
 
-## turn 心跳与硬顶（2026-09-22，`本笔`）
+## turn 心跳与硬顶（2026-09-22，`3913b8b`）
 
 **做了什么**：①新增 `packages/core/src/agent/turn-heartbeat.ts`——**定时器驱动**的心跳：
 `silentMs`（缺省 15s）**只提示**、`hardStallMs`（缺省 240s）**一次**硬顶并回调中止；
