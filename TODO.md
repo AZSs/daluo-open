@@ -4936,7 +4936,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P0-01 转录完整性三件套（行级 sha256 + 原子写 + 批写 + 崩溃 tmp 回收）** —— 事件溯源是 daluo 的第一原则，但日志缺「崩溃后仍可信」的底座（E§2#2、E§3#1/2：`agent/checksum.ts:12`、`session-batch-writer.ts:17-45`、`fs-atomic.ts:11/37/56`）
 - [x] **P0-02 中断恢复：孤儿 tool_call/result 预检修复 + 撕裂 turn 的确定性 synthetic closer** —— **已落（2026-09-21，`e67de10`）**：`closeInterruptedTurn`（确定性 + 幂等）挂在 `AgentRunner.runInner`（一处覆盖所有入口）；悬空 tool-call 补 `tool-outcome-unknown` + 注入中断提示（对齐 codex `<turn_aborted>`）；判据 +8（含**先证明洞存在**那条）、变异 3（4/2/1 红，退出码均 1）。详见本文件末「P0 第五笔」节。 —— Ctrl+C / 崩溃 / 超时后能否无损续上是 daluo 明确短板；现在只有字节级 torn-tail 容错，没有语义级闭合（E§2#5、E§3#13：`context/resume-preflight.ts:146/166`、`agent/abort-delivery.ts:42`；F§2A4、F§3#19：`interrupted-turn.ts:20`）
 - [ ] **P0-03 停顿/死锁治理四件套（静默判死按首字节预算推导 + turn 心跳硬顶 + 看门狗续跑配额 + 超时开枪次序）** —— 「卡住」现在不可判定、不可恢复、不可解释（E§2#4、E§3#3/4/5/15：`worker-liveness.ts:39-70`、`turn-heartbeat.ts:1-40`、`timeout-ladder.ts:25`、`watchdog-recovery-policy.ts:63`）
-- [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— **假绿检测那半已落（2026-09-22，`本笔`）**：`exit 0` 不再等于验过——`agent/false-green.ts` 的**可审计模式表**（四条真跑取源 + 上游 `0 passed`）+ 事件级 `tool/result.falseGreen`（**不过结果预算**）+ 完成门拒收并点名（判据 +10、变异 5 条；详见 `spec/a2-plan-goal.md` A2b-7）。**硬门族的其余部分仍未做** ⇒ 本条**不勾**：daluo 唯一硬闸 completion-guard 是「命令文本正则 + 非 error + 非否定退出码 + 非假绿」，**仍可被不覆盖改动的命令绕过**（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
+- [ ] **P0-04 交付验证硬门族 + 假绿检测（declaredFalseGreen）** —— **假绿检测那半已落（2026-09-22，`92d7297`）**：`exit 0` 不再等于验过——`agent/false-green.ts` 的**可审计模式表**（四条真跑取源 + 上游 `0 passed`）+ 事件级 `tool/result.falseGreen`（**不过结果预算**）+ 完成门拒收并点名（判据 +10、变异 5 条；详见 `spec/a2-plan-goal.md` A2b-7）。**硬门族的其余部分仍未做** ⇒ 本条**不勾**：daluo 唯一硬闸 completion-guard 是「命令文本正则 + 非 error + 非否定退出码 + 非假绿」，**仍可被不覆盖改动的命令绕过**（E§2#3、E§3#11/12：`worker-write-gate.ts:15-38`、`wave-gate.ts`、`evidence-gate.ts`、`delivery-gate-v2.ts`）
 - [ ] **P0-05 工件层 artifact（超阈值落盘 + 结构化摘要 + read_section 回读 + 完整性校验）** —— 截断现在是信息黑洞：大输出丢了拿不回来（E§2#6、E§3#8/9：`artifact/store.ts:13/35`、`tool-result-tiering.ts:15`、`compact/recovery-ref.ts:31`；G§1.1#5）
 - [x] **P0-06 工具结果中段截断（head+tail）+ 截断自证（原始 token 数/总行数）** —— **已落（2026-09-21，`544ecc9`）**：`truncateMiddle`（50/50 对分 + 新行边界 + 中段省略量，对齐 codex `truncate_middle_chars`）；stub 头部加**总行数**；`inlineElide` 自证四件 + 反推断警示；判据 +7 条、变异 3 条（M-A 3 红 / M-B 1 红 / M-C 1 红，退出码均 1）。详见本文件末「P0 第三笔」节。日志类输出尾部才是关键，且模型需要知道自己丢了什么（G#10、G§1.2#3、G§3#11/12：`utils/output-truncation/src/lib.rs:14-24`、`head_tail_buffer.rs:3-45`）
 - [x] **P0-07 空工具结果注入占位符** —— 已记录的真实事故：空 tool_result 落在 prompt 尾部会让某些模型匹配回合边界、整回合零输出（G#11、G§3#21：`utils/toolResultStorage.ts:266-284`（inc-4586））。**已落（2026-09-21，`54a1725`）**：写入边界 `budgetTurn` 归一化 + 投影边界 `to-llm` 守卫；判据 20 条 + 变异 2 条（M-A 6 红 / M-B 5 红，退出码均 1）。详见本文件末「P0 首笔」节
@@ -5408,8 +5408,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G5-44 ask / user-question 全生命周期（替换旧 ask 先 deny 旧 pending、resolve 去重、超时用推荐项自动作答、abort 联动、已答 ask 定时清理）** —— 现状：有（浅）D§6 escalation 需 askUser 通道否则 fail-closed；来源：I#44、1
 - [ ] **G5-45 中断语义显式化（告诉模型「上一回合被人为打断、后台可能还在跑、工具可能只执行一半」）** —— 现状：无；来源：G#40、2
 - [ ] **G5-46 abort 收尾仍按盘上事实判交付（产物已落盘则标 passed + deliveredOnAbort）** —— 现状：无；来源：E§3#13、E§2#5、1
-- [ ] **G5-47 交付验证硬门族（主控侧重跑 worker 验证 / 波间门 / 证据门 / GREEN-YELLOW-RED 归因交付门）** —— 现状：有（浅）D§13 completion-guard 是唯一硬闸，**本笔补了假绿那半（见 G5-48）**；「主控侧重跑 / 波间门 / 证据门 / 归因交付门」四件**仍未做**；来源：E§2#3、E§1.2、E§3#11/12、1
-- [x] **G5-48 假绿检测（worker 声明 exit 0 + 0 passed 判为无效验证；只读 worker 跳过码门；环境问题不记模型能力惩罚）** —— **已落（2026-09-22，`本笔`）**：三句逐条对上——①`exit 0 + 0 passed`（及四家真跑取源的零用例声明）判为无效验证、**既不算通过也不算失败**（`agent/false-green.ts` + `tool/result.falseGreen` + 完成门 `isGenuinePass`）；②「只读跳过码门」本仓**已具备**（`inspectVerification` 只在改过非文档文件后才要求验证，判据 `completion-guard.test.ts:146,188,195,393`）；③「环境问题不记模型能力惩罚」同族——假绿/否定退出码只**记事实**（`falseGreenRuns`）不折算成能力判定。判据 +10、变异 5 条；详见 `spec/a2-plan-goal.md` A2b-7。来源：E§3#11、E§2#3、1
+- [ ] **G5-47 交付验证硬门族（主控侧重跑 worker 验证 / 波间门 / 证据门 / GREEN-YELLOW-RED 归因交付门）** —— 现状：有（浅）D§13 completion-guard 是唯一硬闸，**`92d7297` 补了假绿那半（见 G5-48）**；「主控侧重跑 / 波间门 / 证据门 / 归因交付门」四件**仍未做**；来源：E§2#3、E§1.2、E§3#11/12、1
+- [x] **G5-48 假绿检测（worker 声明 exit 0 + 0 passed 判为无效验证；只读 worker 跳过码门；环境问题不记模型能力惩罚）** —— **已落（2026-09-22，`92d7297`）**：三句逐条对上——①`exit 0 + 0 passed`（及四家真跑取源的零用例声明）判为无效验证、**既不算通过也不算失败**（`agent/false-green.ts` + `tool/result.falseGreen` + 完成门 `isGenuinePass`）；②「只读跳过码门」本仓**已具备**（`inspectVerification` 只在改过非文档文件后才要求验证，判据 `completion-guard.test.ts:146,188,195,393`）；③「环境问题不记模型能力惩罚」同族——假绿/否定退出码只**记事实**（`falseGreenRuns`）不折算成能力判定。判据 +10、变异 5 条；详见 `spec/a2-plan-goal.md` A2b-7。来源：E§3#11、E§2#3、1
 - [ ] **G5-49 中途达标短路 + 义务守卫（与批末聚合同参判定，且给对抗性验证者留出证据）** —— 现状：无；来源：E§3#12、1
 - [ ] **G5-50 审查模型与施工模型分离（避免同一个模型既写又审自己）** —— 现状：不确定；来源：A§4.2、1
 - [ ] **G5-51 多席联合会审（/review max 五席联合，测试绿不算数、复现通过才算）** —— 现状：有（浅）D§14 council 固定 3 席；来源：A§4.2、1
@@ -6893,7 +6893,7 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 **验证**：`npm run check` 退出码 **0**，全量 **3187 passed / 7 skipped**（本笔 +5；不含本笔用例的基线实测
 **3182 passed / 7 skipped**——把该测试文件移出工作树跑了一次全量取数，跑完已移回）。
 
-## 假绿检测（2026-09-22，`本笔`）
+## 假绿检测（2026-09-22，`92d7297`）
 
 **做了什么**：①新增 `packages/core/src/agent/false-green.ts`——`FALSE_GREEN_DECLARATIONS`
 （**可审计模式表**，每条带 `name`/`test`/`sample`/`reason`/`source`）+ `detectFalseGreen(output)`；
