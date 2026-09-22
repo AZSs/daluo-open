@@ -6218,14 +6218,14 @@ wrapper 假阴性）与若干轻项，逐条处置见上。**未处置的已知�
   一遍**（历史每轮都在长、账目仍超阈）——实测 4 轮会话打了 3 次摘要 LLM 调用、0 次落盘，等于每轮把最贵的
   那份 prompt 再发一次。治法二选一：历史头未变前记住「已判拒」并跳过；或先用 `ruleSummary` 做**零成本预判**
   再决定要不要发 LLM 摘要调用。
-- [x] **记忆授权账本没有生产写入方** —— ✅ **已落（2026-09-22，`<hash-writer>`）**：`daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什么>]`（落用户设置、幂等、下一次运行生效、退出码 0/2、无需凭证）；同笔把「设置损坏」做成 **fail-closed**（三态读：missing=缺省放行 / ok / unreadable=拒）——原先 fail-open 会在一次配置损坏后把已撤销的项目悄悄放回来。
+- [x] **记忆授权账本没有生产写入方** —— ✅ **已落（2026-09-22，`174a63f`）**：`daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什么>]`（落用户设置、幂等、下一次运行生效、退出码 0/2、无需凭证）；同笔把「设置损坏」做成 **fail-closed**（三态读：missing=缺省放行 / ok / unreadable=拒）——原先 fail-open 会在一次配置损坏后把已撤销的项目悄悄放回来。
 - [ ] **记忆出处是进程级单例**（自审中项）：并发两个会话时互相改写、`finally` 会把别人的出处清成「用户当面要求」
   ⇒ 正好写出闸想拦的**假溯源**，且永久落进记忆日志。治法：出处随 run 传递（ToolContext / AsyncLocalStorage）。
 - [ ] **`origin.seq` 不是当前 tool-call 那条**（自审中项）：run 开头算一次，新会话被夹到 1（`session/created`），
   续跑则是上一轮末条事件。治法：写入时取当时已落盘的事件 seq。
 - [ ] **MCP 无会话入口的来源与「用户当面要求」不可区分**（自审中项）：那条路必然过闸且事后分不清。
   治法：给「无会话」一个独立来源名。
-- [x] **撤销后设置读失败 ⇒ 全放行** —— ✅ **已落（2026-09-22，`<hash-writer>`）**：`readMemoryGrantsFile` 三态（`missing`/`ok`/`unreadable`），`unreadable` ⇒ **拒**并给「修好或删掉该文件即可恢复」；判据含「损坏 ⇒ fail-closed」（**M-BB** ⇒ 1 红）。
+- [x] **撤销后设置读失败 ⇒ 全放行** —— ✅ **已落（2026-09-22，`174a63f`）**：`readMemoryGrantsFile` 三态（`missing`/`ok`/`unreadable`），`unreadable` ⇒ **拒**并给「修好或删掉该文件即可恢复」；判据含「损坏 ⇒ fail-closed」（**M-BB** ⇒ 1 红）。
 - [ ] **essence gate 的 `rejected.reason` 在生产路径被丢弃**（自审中项）：runner 只取 `admitted`，无日志/无事件、
   模型看不见——「理由可回灌」只在库测试里成立。治法：落一条可观测记录或回灌进下次提取 prompt。
 - [ ] **被 invalidate 的条目会被一次普通写入静默复活**（自审轻项）：`invalidatedAt/invalidatedReason` 一并消失。
@@ -6686,7 +6686,7 @@ note，阈值可配）+ `styleDriftForEvents`（读侧：前一半回复当基�
 
 **验证**：`npm run check` 退出码 **0**，全量 **3156 passed / 7 skipped**。
 
-## 授权写入方 + fail-closed（2026-09-22，`<hash-writer>`）
+## 授权写入方 + fail-closed（2026-09-22，`174a63f`）
 
 **做了什么**：①新增 `packages/cli/src/memory-grants.ts` + `daluo memory [ls|revoke|grant]`（`--global` /
 `--project <路径>` / `--reason <为什么>`）——授权的**唯一写入口**（落用户设置、幂等、输出里写明「下一次运行生效」，
