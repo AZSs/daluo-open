@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   createStallWatchdog,
   decideStall,
+  deriveStallThreshold,
   initialStallState,
   isProgress,
   noteLiveness,
   noteProgress,
+  STALL_THRESHOLD,
   DEFAULT_STALL_LIMITS,
   type StallLimits,
   type StallScheduler,
@@ -117,6 +119,71 @@ describe('策略（纯函数）', () => {
       state: 烧掉,
       reason: 'session-total',
     })
+  })
+})
+
+/**
+ * 静默判死**阈值**的推导（`spec/stall-watchdog.md`「阈值」；`P0-03` 第一件）。
+ *
+ * 上游口径（E §3#4，`agent/worker-liveness.ts:39-70`）：事故 = **4 个 scout 在同一窗口被 90s
+ * 静默扫描齐杀**（会话 `2058615c`），而 thinking worker 的 API 首字节预算本身就是 90s
+ * （slow provider 180s）**再加** 60s/100k 输入 token。修法 = 基础首字节 + 规模上浮余量（**3 桶**）
+ * + 一次内部重试窗口（30s），并明确「**worker 因静默被收，不因干得久被收**」。
+ */
+describe('静默阈值推导（P0-03 第一件：慢 ≠ 死）', () => {
+  it('★ 事故样本：351k token 的合法等待（270s）**不再被杀**（90s + 3 桶 ×60s + 30s = 300s）', () => {
+    const t = deriveStallThreshold({ inputTokens: 351_000 })
+    expect(t.ms).toBe(300_000)
+    expect(t.ms, '事故里那条合法等了 270s 的请求必须活下来').toBeGreaterThan(270_000)
+    expect(t.sizeBucket).toBe(3)
+    // 可解释：分项能拼出「为什么是 300s」（第三个缺口就是「不可解释」）
+    expect(t.parts.map((p) => p.ms)).toEqual([90_000, 180_000, 30_000])
+  })
+
+  it('★ 规模上浮是**三桶**（不是线性外推）：100k/200k/300k 逐档 +60s，超 300k 不再涨', () => {
+    const 档 = (n: number): number => deriveStallThreshold({ inputTokens: n }).ms
+    expect(档(0)).toBe(120_000) // 基础 90s + 重试窗 30s
+    expect(档(99_999)).toBe(120_000)
+    expect(档(100_000)).toBe(180_000) // 第 1 桶
+    expect(档(200_000)).toBe(240_000) // 第 2 桶
+    expect(档(300_000)).toBe(300_000) // 第 3 桶
+    expect(档(3_000_000), '线性外推会把阈值抬到无限——桶数封顶').toBe(300_000)
+  })
+
+  it('★ slow provider 档：基础首字节 90s → 180s，同输入下正好多 90s', () => {
+    const 快 = deriveStallThreshold({ inputTokens: 150_000 })
+    const 慢 = deriveStallThreshold({ inputTokens: 150_000, provider: 'slow' })
+    expect(慢.ms - 快.ms).toBe(STALL_THRESHOLD.slowBaseMs - STALL_THRESHOLD.baseMs)
+    expect(慢.base).toBe('slow')
+    expect(快.base).toBe('default')
+  })
+
+  it('★ 内部重试窗口计入：每次重试加一个窗口（上游 30s）', () => {
+    const 零 = deriveStallThreshold({ inputTokens: 0 })
+    const 一 = deriveStallThreshold({ inputTokens: 0, retries: 1 })
+    expect(一.ms - 零.ms).toBe(STALL_THRESHOLD.retryWindowMs)
+  })
+
+  it('★ 有上界（不无限等）且**如实标注被截断**；下界 = 基础 + 重试窗', () => {
+    const t = deriveStallThreshold({ inputTokens: 10_000_000, provider: 'slow', retries: 100 })
+    expect(t.ms).toBe(STALL_THRESHOLD.ceilingMs)
+    expect(t.parts.some((p) => p.label.includes('上界')), '被上界截断要如实记').toBe(true)
+    const 下界 = deriveStallThreshold({ inputTokens: undefined })
+    expect(下界.ms).toBe(STALL_THRESHOLD.baseMs + STALL_THRESHOLD.retryWindowMs)
+  })
+
+  it('★ 输入规模未知 ⇒ 按基础值算，并**如实标注**（不装知道）', () => {
+    const t = deriveStallThreshold({})
+    expect(t.sizeBucket).toBe(0)
+    expect(t.basis).toBe('floor')
+    expect(deriveStallThreshold({ inputTokens: 5_000 }).basis).toBe('measured')
+  })
+
+  it('非法值 fail loud（负 / 小数 / NaN），不静默夹取', () => {
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      expect(() => deriveStallThreshold({ inputTokens: bad }), String(bad)).toThrow()
+      expect(() => deriveStallThreshold({ retries: bad }), String(bad)).toThrow()
+    }
   })
 })
 

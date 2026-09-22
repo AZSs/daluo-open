@@ -69,6 +69,36 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
     expect(msg).toContain('没有实质进展')
   }, 20_000)
 
+  /**
+   * ★ 阈值**按任务规模推导**（`P0-03` 第一件：静默阈值不得低于合法等待）。
+   * 判据看的是**真路径**：文案里的阈值必须与推导值一致——只写个纯函数没人用等于没做。
+   */
+  it('★ 任务越大 ⇒ 判死阈值越长（大任务不再被小阈值误杀；文案里带推导）', async () => {
+    const dir = await tempDir()
+    /** 极小配置：基础 40ms + 每桶 40ms（每 10 token 一桶）+ 0 重试窗 ⇒ 3 桶封顶 = 160ms。 */
+    const 配置 = { baseMs: 40, slowBaseMs: 80, perBucketTokens: 10, perBucketMs: 40, maxBuckets: 3, retryWindowMs: 0, ceilingMs: 100_000 }
+    let 收到的信号: AbortSignal | undefined
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallThresholdConfig: 配置,
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ signal }) => {
+        收到的信号 = signal
+        await new Promise<void>((_res, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        return { reply: 'x', logFile: 'x' }
+      },
+    })
+    // 任务 200 字符 ⇒ 50 token ⇒ 5 桶 → 封顶 3 桶 ⇒ 40 + 120 + 0 = 160ms
+    const r = await tool.run({ task: 'x'.repeat(200) })
+    expect(收到的信号!.aborted).toBe(true)
+    const msg = r.kind === 'error' ? r.message : ''
+    expect(msg, `推导值要出现在文案里：${msg}`).toContain('160ms')
+    expect(msg).toContain('规模上浮（3 桶')
+  }, 20_000)
+
   it('★ 有进展就不判死（工具调用是进展；模型增量只算活着）', async () => {
     const dir = await tempDir()
     let 被中止 = false

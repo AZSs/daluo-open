@@ -16,7 +16,7 @@ import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
 import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
-import { createStallWatchdog, type StallLimits } from '../stall-watchdog.ts'
+import { createStallWatchdog, deriveStallThreshold, DEFAULT_STALL_LIMITS, type StallLimits, type StallThresholdConfig } from '../stall-watchdog.ts'
 import { SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -110,8 +110,15 @@ export interface SubagentDeps {
   roles?: readonly ResolvedSubagentRole[]
   /** 工作区根（`isolation: 'worktree'` 据此建隔离工作树；装配方给 `env.cwd`）。缺省 = 不支持隔离（会 fail loud）。 */
   cwd?: string
-  /** 停顿看门狗的配额（`spec/stall-watchdog.md`；缺省 `DEFAULT_STALL_LIMITS`，判据用小阈值注入）。 */
+  /**
+   * 停顿看门狗的配额（`spec/stall-watchdog.md`）；**缺省 = 按任务规模推导**（`P0-03` 第一件：
+   * 静默阈值不得低于合法等待）。显式给就赢（判据用小阈值注入）。
+   */
   stallLimits?: StallLimits
+  /** 阈值推导配置（缺省 `STALL_THRESHOLD`；判据用极小值注入）。 */
+  stallThresholdConfig?: StallThresholdConfig
+  /** 提供方档：slow provider 的首字节预算翻倍（缺省 'default'）。 */
+  stallProvider?: 'default' | 'slow'
   /** 看门狗外发的「看起来卡住了」提示（缺省什么都不做——CLI/UI 想显示就传）。 */
   onWatchdogNotice?: (text: string) => void
 }
@@ -145,26 +152,37 @@ function withIsolatedCwd(tools: readonly Tool[] | undefined, cwd: string): reado
 function watchdogFor(
   deps: SubagentDeps,
   outerSignal: AbortSignal | undefined,
+  task: string,
   /** 收提示的槽：调用方（工具）决定写进 output 还是外发。 */
   onNotice: (text: string) => void,
-): { signal: AbortSignal; watchdog: ReturnType<typeof createStallWatchdog> } {
+): { signal: AbortSignal; watchdog: ReturnType<typeof createStallWatchdog>; 阈值: string } {
   const controller = new AbortController()
   const signal = outerSignal === undefined ? controller.signal : AbortSignal.any([outerSignal, controller.signal])
+  /**
+   * 阈值**按任务规模推导**（`P0-03` 第一件）：4 字符/token 的保守估（宁可高估 ⇒ 阈值更长 ⇒ 更安全）。
+   * 显式 `stallLimits` 赢（判据用小阈值注入）。
+   */
+  const 推导 = deriveStallThreshold(
+    { inputTokens: Math.ceil(task.length * 0.25), ...(deps.stallProvider !== undefined ? { provider: deps.stallProvider } : {}) },
+    deps.stallThresholdConfig,
+  )
+  const 限额 = deps.stallLimits ?? { ...DEFAULT_STALL_LIMITS, noLivenessMs: 推导.ms }
+  const 阈值文案 = `阈值 ${推导.ms >= 1000 ? `${Math.round(推导.ms / 1000)}s` : `${推导.ms}ms`}（${推导.parts.map((p) => p.label).join(' + ')}${推导.basis === 'floor' ? '；输入规模未知' : ''}）`
   const watchdog = createStallWatchdog({
-    ...(deps.stallLimits !== undefined ? { limits: deps.stallLimits } : {}),
+    limits: 限额,
     onStall: (info) => {
-      const text = `子代理已 ${Math.round(info.silentForMs / 1000)}s 没有实质进展（第 ${info.notice} 次判定）`
+      const text = `子代理已 ${Math.round(info.silentForMs / 1000)}s 没有实质进展（第 ${info.notice} 次判定；${阈值文案}）`
       onNotice(text)
       deps.onWatchdogNotice?.(text)
     },
     onExhausted: (info) => {
-      const text = `子代理停顿：连续 ${info.reason === 'consecutive' ? '多次' : '累计多个'}停顿没有实质进展，已中止`
+      const text = `子代理停顿：${info.reason === 'consecutive' ? '连续多次' : '累计配额用尽'}没有实质进展，已中止（${阈值文案}）`
       deps.onWatchdogNotice?.(text)
       controller.abort()
     },
   })
   watchdog.start()
-  return { signal, watchdog }
+  return { signal, watchdog, 阈值: 阈值文案 }
 }
 
 /** 配额用尽的原因 → 人话（一处来源，前台/后台共用）。 */
@@ -315,7 +333,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
           // 停顿看门狗（G5-15）：后台任务同样会「静默卡死」——外部信号（registry stop）与本看门狗
           // 共用一条中止链（`AbortSignal.any`），谁先到都算数。
           const 看门狗提示: string[] = []
-          const 后台 = watchdogFor(deps, signal, (t) => 看门狗提示.push(t))
+          const 后台 = watchdogFor(deps, signal, task, (t) => 看门狗提示.push(t))
           try {
             // messageInbox：运行中续写——request step 每轮 request 前从 registry 取一条消息（中途改方向）
             const result = await deps.runSubagent({
@@ -362,7 +380,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         // 停顿看门狗（G5-15）：前台子代理此前**不可中止、无上限**——就是这一处把它补上。
         // 声明在 try 外：中止会让 `runSubagent` 抛错走 catch，那里也要读得到看门狗的账。
         看门狗提示 = []
-        前台 = watchdogFor(deps, signal, (t) => 看门狗提示.push(t))
+        前台 = watchdogFor(deps, signal, task, (t) => 看门狗提示.push(t))
         const result = await deps.runSubagent({
           prompt: task,
           logFile,
