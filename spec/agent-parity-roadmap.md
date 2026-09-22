@@ -157,7 +157,7 @@
 - `G5-12` worktree 隔离 —— **两半都落**：会话级（原语 `workspace/worktree.ts` + `daluo worktree` CLI，`d68473e`，判据 +16，见 `spec/workspace-worktree.md`）+ 子代理级（`isolation: 'worktree'`，`8c5cbdc`，`TODO.md` 的 `G5-07`，判据 +7，见 `spec/a3-subagent.md` 演进节）
 - `G5-14` 交付验证硬门 + 假绿检测 —— **假绿那半已落（`92d7297`；`TODO.md` 的 `G5-48` + `P0-04` 部分，
   `spec/a2-plan-goal.md` A2b-7）**；硬门族其余四件（主控侧重跑 / 波间门 / 证据门 / 归因交付门）未做
-- `G5-15` 停顿 / 死锁治理 —— **看门狗续跑配额那一件已落**（本笔；`TODO.md` 的 `P0-03` 第三件：策略 + 子代理消费方，判据 +13、变异 6 条，见 `spec/stall-watchdog.md`）；其余三件（首字节预算阈值 / turn 心跳硬顶 / 超时开枪次序）与 CLI/TUI 侧接线未做
+- `G5-15` 停顿 / 死锁治理 —— **看门狗续跑配额那一件已落**（`4c0da77`；`TODO.md` 的 `P0-03` 第三件：策略 + 子代理消费方，判据 +13、变异 6 条，见 `spec/stall-watchdog.md`）；其余三件（首字节预算阈值 / turn 心跳硬顶 / 超时开枪次序）与 CLI/TUI 侧接线未做
 
 **完成判据**：
 - 并行不会互相覆盖文件；
