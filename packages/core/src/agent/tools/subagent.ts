@@ -15,6 +15,7 @@ import type { InboxMessage } from '../../session/inbox.ts'
 import type { SessionEvent } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
+import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
 import { SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -99,13 +100,30 @@ export function resolveSubagentRoles(input: {
 
 export interface SubagentDeps {
   /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。llm/extraSystem = R9 角色的模型与 persona。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
   subagentTools?: readonly Tool[]
   /** **具名角色**（R9）：声明了就按角色下发（工具面/persona/model 全由角色定），模型只能按名选。 */
   roles?: readonly ResolvedSubagentRole[]
+  /** 工作区根（`isolation: 'worktree'` 据此建隔离工作树；装配方给 `env.cwd`）。缺省 = 不支持隔离（会 fail loud）。 */
+  cwd?: string
+}
+
+/**
+ * 把一组工具的 `cwd` **覆盖**成隔离目录（`G5-07`）。
+ *
+ * **为什么非要有这一层**（本笔先查清的约束）：`read/write/edit` 收的是**绝对路径**、不消费 `cwd`，
+ * 而真正消费 `cwd` 的是 **bash / terminal / git-commit** ——它们的 `cwd` 由 **policy 在 pre-execute
+ * 里注入（父仓 cwd）**。所以只把 `env.cwd` 传给子运行**不够**：子代理的 `pwd` 还会是父仓。
+ * 这一层在 dispatch 之后、工具真正执行之前生效，是**唯一**不需要改 policy/装配链条的地方。
+ */
+function withIsolatedCwd(tools: readonly Tool[] | undefined, cwd: string): readonly Tool[] | undefined {
+  return tools?.map((tool) => ({
+    ...tool,
+    run: (input: Record<string, unknown>, signal?: AbortSignal) => tool.run({ ...input, cwd }, signal),
+  }))
 }
 
 export function createSubagentTool(deps: SubagentDeps): Tool {
@@ -131,6 +149,12 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
           ? { role: { type: 'string', enum: roles.map((r) => r.name), description: '按名选角色（工具白名单与模型由该角色固定，不可改）' } }
           : { tools: { type: 'array', items: { type: 'string' }, description: '子代理可用工具名子集（缺省全部）' } }),
         run_in_background: { type: 'boolean', description: `异步运行：立即返回 agentId，不阻塞；用 ${TASK_LIST} task=subagent:<agentId> 查结果、${SUBAGENT_STOP} 停止` },
+        // 隔离（G5-07）：并行委派时两个子代理不互相覆盖文件——各自在一个 git worktree 里干活。
+        isolation: {
+          type: 'string',
+          enum: ['worktree'],
+          description: '隔离档：worktree = 在独立的 git worktree 里干活（并行委派时互不覆盖文件；结束回传该工作树路径，跑完若没改动会自动删）',
+        },
       },
       required: 有角色 ? ['task', 'role'] : ['task'],
     },
@@ -178,6 +202,41 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         const 超限 = asyncAgentRegistry().capacityError()
         if (超限) return { kind: 'error', message: `${超限.message}（本次未启动，也没有留下发起记录）` }
       }
+
+      /**
+       * **隔离工作树**（`G5-07` / `P0-13` 的另一半；`spec/workspace-worktree.md`）。
+       * **失败 fail loud**：要隔离却隔离不了（不是 git 仓库 / 建不出来）⇒ 返回 error，
+       * **绝不**静默退回「不隔离地干」——那正是隔离要防的事（用户以为并行安全，其实不是）。
+       */
+      let 隔离路径: string | undefined
+      if (input.isolation === 'worktree') {
+        if (deps.cwd === undefined) {
+          return { kind: 'error', message: 'subagent: isolation=worktree 需要装配方给工作区根（deps.cwd）——本次未启动' }
+        }
+        const 建 = await createWorktree({ cwd: deps.cwd, name: subagentId })
+        if (!建.ok) {
+          return { kind: 'error', message: `subagent: ${建.message}（本次未启动；不想隔离就别传 isolation）` }
+        }
+        隔离路径 = 建.worktree.path
+      }
+      const 隔离工具 = 隔离路径 === undefined ? tools : withIsolatedCwd(tools, 隔离路径)
+      /**
+       * 收尾（`G5-07` 的生命周期决定）：跑完**干净就删**（不留空壳），**有改动就保留**并回传路径
+       * ——自动删掉有改动的 worktree 等于**静默丢掉子代理的全部产出**，那是这条功能最容易出事的地方。
+       * 「谁删、何时删」由此定死：父代理/用户看一眼后自己 `daluo worktree remove <name> --force`。
+       */
+      const 收尾隔离 = async (): Promise<string> => {
+        if (隔离路径 === undefined || deps.cwd === undefined) return ''
+        const 删 = await removeWorktree({ cwd: deps.cwd, name: subagentId })
+        // 路径用方括号**界定**（后面还有中文说明，贴着写会让人和正则都读错边界）
+        return 删.ok
+          ? `\n[隔离工作树：${隔离路径}] 一直没改动，已删`
+          : `\n[隔离工作树：${隔离路径}] **有改动，没有丢东西**——看一眼后 \`daluo worktree remove ${subagentId} --force\` 清理`
+      }
+      const 隔离启动说明 = 隔离路径 === undefined
+        ? ''
+        : `\n[隔离工作树：${隔离路径}] 跑完若是干净的会自动删；有改动会保留并回传`
+
       // 主会话先落发起（子代理运行前——审计：发起即留痕，子代理中途失败也可重放，不必等结果才见 start）
       //
       // **注意（改过一版）**：这里一度多带了个 `model` 字段，想记下"这次跑在哪个模型上"——而
@@ -205,9 +264,10 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
             const result = await deps.runSubagent({
               prompt: task,
               logFile,
-              tools,
+              tools: 隔离工具,
               sessionId: subagentId,
               signal,
+              ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
               ...角色传参,
               // registry 的队列是**进程内**的（子代理用；spec/input-queue.md 决策 3 的边界）——
               // 包成 InboxMessage 是因为它没有持久回执（registry 取出即消费，不需要 inboxId）
@@ -216,12 +276,15 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
                 return message === undefined ? undefined : { content: message }
               },
             })
-            return { status: 'completed' as const, reply: result.reply }
+            // 收尾说明进 reply（`task_list` 查得到）——隔离工作树是留是删，父代理要看得见
+            return { status: 'completed' as const, reply: result.reply + (await 收尾隔离()) }
           } catch (error) {
-            return { status: 'failed' as const, reply: error instanceof Error ? error.message : String(error) }
+            // 失败也要收尾：脏了就保留（**失败不等于产出可以丢**）
+            const note = await 收尾隔离()
+            return { status: 'failed' as const, reply: (error instanceof Error ? error.message : String(error)) + note }
           }
         }, subagentId) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）
-        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（${TASK_LIST} task=subagent:${subagentId} 查结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写）` }
+        return { kind: 'success', output: `已启动异步子代理 ${subagentId}（${TASK_LIST} task=subagent:${subagentId} 查结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写）${隔离启动说明}` }
       }
 
       try {
@@ -230,15 +293,22 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         mkdirSync(SUBAGENTS_DIR, { recursive: true })
         const logFile = join(SUBAGENTS_DIR, `${subagentId}.jsonl`)
 
-        const result = await deps.runSubagent({ prompt: task, logFile, tools, sessionId: subagentId, ...角色传参 })
+        const result = await deps.runSubagent({
+          prompt: task,
+          logFile,
+          tools: 隔离工具,
+          sessionId: subagentId,
+          ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
+          ...角色传参,
+        })
         // 结果回主（subagent/report）→ 返回 reply 给主代理继续
         await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
-        return { kind: 'success', output: result.reply }
+        return { kind: 'success', output: result.reply + (await 收尾隔离()) }
       } catch (error) {
         // 子代理灾难性失败：仍落 report（保 start/report 成对可审计），结果带错误摘要；回主 error result 由 LLM 决策
         const message = error instanceof Error ? error.message : String(error)
         await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
-        return { kind: 'error', message: `subagent: 子代理执行失败（${message}）` }
+        return { kind: 'error', message: `subagent: 子代理执行失败（${message}）${await 收尾隔离()}` }
       }
     },
   }

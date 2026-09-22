@@ -138,3 +138,53 @@ if (input.enableSubagent) {
 **为什么不加「来自子代理」的前缀**：CLI 的进度行是「正在做什么」的实时提示，不是审计（审计在事件日志：
 `subagent/start|report`、`verify/verdict`）。加前缀要改回调契约与所有消费方（TUI/server），
 换来的只是视觉区分——**先不做**，真嫌混再按现场证据加。
+
+## 演进：**子代理的 worktree 隔离**（`isolation: 'worktree'`，2026-09-22，G5-07）
+
+> 原语在 `spec/workspace-worktree.md`（`G3-26`）：`createWorktree` / `listWorktrees` / `resetWorktree` /
+> `removeWorktree` + 八类具名错误。本节只说**接线**与**生命周期**。
+
+**为什么**：并行委派的两个子代理会互相覆盖文件——父仓里两笔改写都「成功」，**没有任何东西拦得住**。
+上游口径：claudecode 把 `isolation: "worktree"` 做成子代理的一等参数，**结束回传 worktree 路径**
+（`.scratch/agent-gap-research/G-cc-codex-opencode.md` §3#30）。
+
+**怎么接（本笔先查清的约束，别照抄成「传个 cwd 就完了」）**：
+- `read/write/edit` 收的是**绝对路径**、**不消费 `cwd`**；真正的 `cwd` 消费者是 **bash / terminal /
+  git-commit**，而它们的 `cwd` 由 **policy 在 pre-execute 里注入（父仓 cwd）**。
+  ⇒ 只把 `env.cwd` 传给子运行**不够**：子代理的 `pwd` 还会是父仓。
+- 故加一层 `withIsolatedCwd(tools, wt)`：在 dispatch 之后、工具真正执行之前把 `cwd` 覆盖成 worktree。
+  这是**唯一**不必改 policy/装配链条的地方（`policy` 实例是全 run 共享的，给它做 per-subagent cwd 要动装配面）。
+- `runSubagent` 额外把 `env.cwd = wt` 传进子运行——**只带 `cwd`、不继承父的 `gitStatus`**
+  （那是父仓的事实，抄过来就是假的；runner 见到 `env.cwd` 且无 gitStatus 会按新目录重算）。
+  这一半管的是「**子代理以为自己在哪里**」（动态 context 块的 `工作目录：<cwd>`），
+  与工具层那一半（「它实际在哪里」）**必须同时成立**，否则两者分裂（有判据钉这条）。
+
+**生命周期（谁删、何时删——这条最容易出事）**：
+- **跑完干净 ⇒ 自动删**（不留空壳）；
+- **有改动 ⇒ 保留**并**回传路径**（`[隔离工作树：<path>] **有改动，没有丢东西**——看一眼后
+  `daluo worktree remove <id> --force` 清理`）。**绝不自动删有改动的 worktree**——那等于静默丢掉
+  子代理的全部产出。
+- **失败也收尾**（脏了就保留）：失败不等于产出可以丢。
+- 后台路径同款，收尾说明写进 reply（`task_list` 查得到）；启动文案里就先给出路径。
+
+**fail loud，不静默降级**：要隔离却隔离不了（不是 git 仓库 / 建不出来 / 装配方没给工作区根）⇒ 返回
+`{kind:'error'}` 且**不把子代理跑起来**。悄悄「不隔离地干」正是隔离要防的事。
+
+**判据 7 条 + 变异 5 条**（`core/test/agent/subagent-isolation.test.ts`；与 `workspace-worktree.test.ts`
+的 16 条分开数）：
+- 判据：★建出 worktree + `runSubagent` 收到它的 cwd + **干净则自动删** / ★**真跑**隔离子代理里的一条
+  bash 写出的文件落在 worktree、父仓没有（有改动则保留 + 回传路径）/ ★不是 git 仓库 ⇒ error 且没跑起来 /
+  不带 isolation ⇒ 行为不变（不传 cwd、不建 worktree）/ ★后台：启动即回传路径、跑完干净自动删 /
+  ★后台 + 有改动 ⇒ 保留 / ★**端到端**（真 `AgentRunner` + 真请求体）：子代理那次的 `工作目录：`
+  是它的 worktree，**不是父仓**。
+- 变异（退出码均 1）：**M1** 工具层不覆盖 cwd ⇒ **3 红**（并在仓根留下 `probe.txt`/`bg.txt`
+  ——「不覆盖 cwd 就写进父仓」的实证，已清理）；**M2** 收尾改成 `force` 删 ⇒ **2 红**（产出被丢）；
+  **M3** 不做收尾 ⇒ **3 红**；**M4** 隔离失败静默退回 ⇒ **1 红**；
+  **M5** 不传 `env.cwd` ⇒ **1 红**。
+  **如实记**：**M5 首版 0 红**——当时只钉了工具层那一半，「子代理以为自己在哪里」无人看管（自审教训①
+  的原样复现）；补了上面那条端到端判据之后才红。
+
+**诚实边界**：只隔离**文件工作**（bash 的 cwd + 提示词里的工作目录）。**不隔离**：MCP/网络、
+LLM 请求（子代理共享父的 `decision`/llm 配置）、`SUBAGENTS_DIR` 下的会话日志（仍写 tmpdir）。
+两个隔离子代理**同时**改各自的 worktree 是安全的；但它们的产出**不会自动合回**——回传路径 + CLI 清单
+就是合并入口（本版不做自动 merge/cherry-pick）。

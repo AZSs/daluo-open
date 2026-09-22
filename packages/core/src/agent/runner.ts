@@ -520,7 +520,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string }) =>
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string }) =>
       this.run({
         prompt,
         sessionId: sessionId ?? `sub-${randomUUID()}`,
@@ -546,6 +546,10 @@ export class AgentRunner {
         ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
         ...(signal ? { signal } : {}),
         ...(messageInbox ? { messageInbox } : {}),
+        // **隔离工作目录**（G5-07）：`isolation: 'worktree'` 时子代理跑在自己的 worktree 里。
+        // 只带 `cwd`、**不继承父的 `gitStatus`**（那是父仓的事实，抄过来就是假的）——
+        // runner 见到 `env.cwd` 且无 gitStatus 会**按新目录重算**（`readGitFacts`）。
+        ...(cwd !== undefined ? { env: { ...(input.env?.date !== undefined ? { date: input.env.date } : {}), cwd } } : {}),
       })
     if (input.enableSubagent) {
       // R9：角色白名单在这里解析成**真的工具集**（`registry.child()` + `restrict()`，跨链相交见
@@ -553,7 +557,14 @@ export class AgentRunner {
       // 目录取 `input.tools` 而不是整张 `registry`：注册表里有 subagent/workflow 这些工厂工具，
       // 下发它们会破掉单层防递归（决策 5）。
       const roles = input.subagentRoles !== undefined ? resolveSubagentRoles({ roles: input.subagentRoles, registry, catalog: input.tools ?? [] }) : undefined
-      registry.register(createSubagentTool({ annotate: annotator, subagentTools: input.tools, runSubagent, ...(roles !== undefined ? { roles } : {}) }))
+      registry.register(createSubagentTool({
+        annotate: annotator,
+        subagentTools: input.tools,
+        runSubagent,
+        // 隔离工作树要有个「工作区根」才能建（G5-07）：就是本 run 的 cwd
+        ...(input.env?.cwd !== undefined ? { cwd: input.env.cwd } : {}),
+        ...(roles !== undefined ? { roles } : {}),
+      }))
       // 异步子代理配套（spec/async-subagent.md）：query/stop/send 与 subagent 同装配（producer 存在才注册，防死工具）。
       registry.register(subagentStopTool)
       registry.register(createSendMessageTool(runSubagent))
