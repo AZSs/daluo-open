@@ -14,6 +14,24 @@ import { configDefaults, defineConfig } from 'vitest/config'
 const envPath = fileURLToPath(new URL('.env', import.meta.url))
 if (existsSync(envPath)) process.loadEnvFile(envPath)
 
+/**
+ * 测试并发上限（见下方 `maxWorkers` 的长注释）：缺省 **50% 核**，`DALUO_TEST_MAX_WORKERS` 可覆盖。
+ *
+ * 为什么做成 env 而不是写死：同一个仓库在**两类机器**上跑——闲置的 12 核（想用满）与
+ * 被 Codex app / 别的会话 / 文件监听占着的共享机（要用少）。写死任一值都会在另一类场景里吃亏，
+ * 而「并发多少」是**运行环境**的属性，不是代码的属性。
+ *
+ * 非法值 **fail loud**（与 `DALUO_LLM_*` 那批 env 同款口径）：静默回落缺省会把「我以为我设了 100%」
+ * 变成「其实一直是 50%」，而这种事只会在下一次负载事故里才暴露。
+ */
+function readMaxWorkers(): string | number {
+  const raw = process.env.DALUO_TEST_MAX_WORKERS?.trim()
+  if (raw === undefined || raw === '') return '50%'
+  if (/^\d+%$/.test(raw)) return raw
+  if (/^\d+$/.test(raw) && Number(raw) > 0) return Number(raw)
+  throw new Error(`DALUO_TEST_MAX_WORKERS 非法：${JSON.stringify(raw)}——要百分比（如 100%）或正整数（如 6）`)
+}
+
 export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts'],
@@ -29,11 +47,20 @@ export default defineConfig({
      */
     testTimeout: 30_000,
     /**
-     * 用满核：本套件的**墙钟由最长文件决定**（单文件内的用例只能串行）。
-     * 实测 12 核机器上 20.75s → 18.42s；下面 team-service 拆分后再降一截。
-     * 注意与上面的 30s 超时是一对：并发更高 ⇒ 负载更高，故超时留得宽（不是放松断言，是去负载抖动）。
+     * **并发上限**：缺省 50% 核（12 核机器 = 6 worker），可用 `DALUO_TEST_MAX_WORKERS` 覆盖
+     * （百分比或整数，非法值 fail loud）。
+     *
+     * 为什么从「用满核」改回 50%（2026-09-22 实测）：本套件的墙钟**由最长文件决定**，用满核的收益很小
+     * （当时实测 20.75s → 18.42s，约 11%），而代价是**把机器塞满**——本仓测试大量起真子进程
+     * （CLI/server/terminal/bash e2e、各起一次 `tsc` 的 api-surface/sdk-surface…），12 worker × 各自子进程
+     * 在**共享机器**上会与 Codex app、编辑器的文件监听、以及别的会话的重脚本叠乘：当次实测 load 冲到 18–28，
+     * 全量 vitest 出现**成批** `Test timed out in 30000ms`（同一批用例单跑恒绿，跨 core/cli/server 的无关文件），
+     * 提交前两次失败的代价远大于那 2 秒。50% 是「够快且留出余量」的折中：
+     * 空闲机器想换回满核就 `DALUO_TEST_MAX_WORKERS=100% npm run check`。
+     *
+     * 与上面的 30s 超时是一对：并发更低 ⇒ 负载更低 ⇒ 抖动更少（超时保持宽是为了兜未知形态，不是常态依赖）。
      */
-    maxWorkers: '100%',
+    maxWorkers: readMaxWorkers(),
     /**
      * 清掉上游 git 导出的定位变量（`GIT_INDEX_FILE` 等）。**只有挂在 pre-commit 下才看得出**：
      * `git commit <路径>` / `--only` 导出的是**绝对路径**的临时索引（本仓库的 .git 里那个），
