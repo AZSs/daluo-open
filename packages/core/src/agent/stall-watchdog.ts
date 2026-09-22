@@ -27,6 +27,86 @@ export interface StallLimits {
   denseWindowMs: number
 }
 
+/**
+ * **静默判死阈值**的推导配置（`P0-03` 第一件；上游 `agent/worker-liveness.ts:39-70`）。
+ *
+ * 事故（上游）：4 个 scout 在同一窗口被 90s 静默扫描**齐杀**（会话 `2058615c`），
+ * 而 thinking worker 的首字节预算本身就是 90s（slow provider 180s）**再加** 60s/100k 输入 token。
+ * 结论：**静默阈值不得低于合法等待**——「worker 因静默被收，不因干得久被收」。
+ */
+export interface StallThresholdConfig {
+  /** 基础首字节预算（thinking worker 的默认档）。 */
+  baseMs: number
+  /** slow provider 档的基础首字节预算。 */
+  slowBaseMs: number
+  /** 规模上浮：每满这么多输入 token 加一桶。 */
+  perBucketTokens: number
+  /** 每桶加多少毫秒。 */
+  perBucketMs: number
+  /** **桶数上限**——防「线性外推把阈值抬到无限」（上游是 3 桶）。 */
+  maxBuckets: number
+  /** 一次内部重试窗口（上游 30s）。 */
+  retryWindowMs: number
+  /** 硬上界：再大的输入也不无限等。 */
+  ceilingMs: number
+}
+
+export const STALL_THRESHOLD: StallThresholdConfig = {
+  baseMs: 90_000,
+  slowBaseMs: 180_000,
+  perBucketTokens: 100_000,
+  perBucketMs: 60_000,
+  maxBuckets: 3,
+  retryWindowMs: 30_000,
+  ceilingMs: 900_000,
+}
+
+export interface StallThreshold {
+  /** 推导出的判死阈值（毫秒）。 */
+  ms: number
+  /** 可解释的分项（「为什么是这么多」——「不可解释」是本件要修的第三个缺口）。 */
+  parts: { label: string; ms: number }[]
+  /** 输入规模落在第几桶（0..maxBuckets）。 */
+  sizeBucket: number
+  /** 用了哪档基础首字节。 */
+  base: 'default' | 'slow'
+  /** 依据：有实测输入规模 / 只能按基础值（**不装知道**）。 */
+  basis: 'measured' | 'floor'
+}
+
+/**
+ * 推导静默阈值（纯函数）。**只是「推导」，不判死**——判死仍走 `decideStall`。
+ * 非法值 **fail loud**（不静默夹取：夹取会让「我明明给了 100」变成一个查不出来的谜）。
+ */
+export function deriveStallThreshold(
+  input: { inputTokens?: number; provider?: 'default' | 'slow'; retries?: number },
+  config: StallThresholdConfig = STALL_THRESHOLD,
+): StallThreshold {
+  const tokens = input.inputTokens
+  if (tokens !== undefined && (!Number.isInteger(tokens) || tokens < 0)) {
+    throw new Error(`静默阈值：inputTokens 非法（${tokens}，须为 ≥0 的整数）`)
+  }
+  const retries = input.retries ?? 0
+  if (!Number.isInteger(retries) || retries < 0) {
+    throw new Error(`静默阈值：retries 非法（${retries}，须为 ≥0 的整数）`)
+  }
+  const 档 = input.provider === 'slow' ? 'slow' : 'default'
+  const baseMs = 档 === 'slow' ? config.slowBaseMs : config.baseMs
+  const sizeBucket = tokens === undefined ? 0 : Math.min(Math.floor(tokens / config.perBucketTokens), config.maxBuckets)
+  const parts: { label: string; ms: number }[] = [
+    { label: `基础首字节（${档 === 'slow' ? 'slow provider' : '默认'}）`, ms: baseMs },
+  ]
+  if (sizeBucket > 0) parts.push({ label: `规模上浮（${sizeBucket} 桶 × ${config.perBucketMs / 1000}s）`, ms: sizeBucket * config.perBucketMs })
+  // 下限里**含一次**内部重试窗口（上游原话）；真发生了重试就再各加一个（合法等待更久）
+  parts.push({ label: retries > 0 ? `内部重试窗口 × ${1 + retries}` : '内部重试窗口', ms: (1 + retries) * config.retryWindowMs })
+  const 原始 = parts.reduce((sum, p) => sum + p.ms, 0)
+  if (原始 > config.ceilingMs) {
+    parts.push({ label: `上界截断（原始 ${Math.round(原始 / 1000)}s 超过上界）`, ms: config.ceilingMs - 原始 })
+    return { ms: config.ceilingMs, parts, sizeBucket, base: 档, basis: tokens === undefined ? 'floor' : 'measured' }
+  }
+  return { ms: 原始, parts, sizeBucket, base: 档, basis: tokens === undefined ? 'floor' : 'measured' }
+}
+
 export const DEFAULT_STALL_LIMITS: StallLimits = {
   noLivenessMs: 120_000,
   consecutive: 3,
