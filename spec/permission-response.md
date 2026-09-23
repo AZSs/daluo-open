@@ -1,0 +1,367 @@
+# 权限应答：选项由请求方给出 + 改后批准（`modify`）
+
+> 状态：**accepted（2026-09-22 落地）**。`spec/agent-parity-roadmap.md` 工作流⑤ 的 **`S-02`**。
+> 它同时是 `spec/c1-permission-ask.md` 那条**排低项**（「session-scope allow 记忆」）的解 ——
+> S-01 已把授权做成**可枚举、可撤销、有作用域**的对象（`spec/authorization.md`），本片给那个账本
+> 接上**第二个真写入方**（继「会话内档位提升」之后），于是「本会话总是允许」不必新造一套状态。
+
+## Problem Statement
+
+现在的权限应答是**一个布尔**（`spec/c1-permission-ask.md` 决策 3、`spec/ask-channel.md` 决策 2）：
+
+```ts
+askUser(question: string) => Promise<boolean>        // true=放行 / false=拒
+```
+
+三处实证的后果：
+
+1. **只有「放/不放」，没有「改后放」**。用户面对一条几乎没问题、只差一个词的动作
+   （`rm -rf build/a` 里的目标写错了、`curl http://… | sh` 里的管道多余），
+   能做的只有「拒」——然后靠**自然语言**再描述一遍让模型重发。一次很窄的修改被摊成一轮 LLM 往返。
+   参考实现在协议层就有这一档（见下）。
+2. **选项是 UI 硬编码的**。`ask/requested` 事件只带 `question` 文本，于是「这次 ask 该给哪几个按钮」
+   只能由**呈现方猜**（UI 写死「允许/拒绝」）。而**哪几个选项合法是请求方（policy）才知道的事**：
+   同一个「确认」在 `ask.paths` 命中、profile 降级、`plan` 只读约束下**该给的选项不同**——
+   `plan` 只读约束下给一个「本会话总是允许」按钮，就是**把一道临时约束永久关掉**。
+   参考实现把这件事做成**请求方声明 + 纯函数投影**（`permission-options.ts`），而不是 UI 猜。
+3. **「本会话总是允许」无处可去**。同一道确认在一个长会话里会重复弹几十次（同一个工具、
+   同一个原因），而 `spec/c1-permission-ask.md` 把 session 记忆**明确排低**（「不记 log、不引状态」）。
+   排低的理由当时成立——那时**没有**一个「授权对象」可以承载它；那个理由在 S-01 之后**不再成立**。
+
+**为什么这三件事是一片**：它们共用**同一条应答通道**。把 `askUser(question) → boolean` 换成
+结构化请求/应答是**一次改造**，三件事是这次改造的三个面（请求方给选项 / 应答可带改写输入 /
+选项之一能写账本）。分三次改同一根管子，比一次改完更贵，且中间态是「半个协议」。
+
+## 参考语义（逐条取源）
+
+**`ZCode` —— 协议层直接的形状**：
+
+- `packages/shared/src/zcode-protocol-legacy-types.ts:34`：
+  `zcodePermissionDecisionSchema = z.enum(["allow", "deny", "escalate", "modify"])`
+  —— **`modify` 是决定的一档**，不是选项的一档。
+- `packages/shared/src/zcode-protocol-legacy-types.ts:65-73`：
+  `zcodePermissionResponseSchema = { decision, reason?, modifiedInput?, permissionUpdates? }`
+  —— 应答里带**改写后的输入**（`modifiedInput`），且可带**授权更新**（`permissionUpdates`）。
+- `packages/shared/src/zcode-protocol/index.ts:589-597`：
+  `zcodePermissionOptionSchema = { optionId, kind, name, description?, response }`
+  —— **效果预置在选项里**：选了它的后果（一个 `zcodePermissionResponse`）挂在选项上，
+  呈现方只需回 `optionId`，**不必知道 `allowSession` 是什么意思**。
+- `packages/shared/src/zcode-protocol/index.ts:1385-1412`：
+  `…requested` 载荷带 `options: array(…).min(1)`（**至少一个**）与 `suggestedPermissionUpdates?`；
+  `…resolved` 载荷带 `decision?` / `modifiedInput?` / `reason?`。
+- `packages/shared/src/zcode-protocol/index.ts:395`（`respond_permission` 命令）：
+  `{ permissionRequestId, optionId, response }` —— 应答既有 `optionId`（哪个按钮）
+  **也有** `response`（后果），允许呈现方回一个**不在预置选项里**的应答（`modify` 走这条）。
+
+**`ZCode` —— 选项投影与「授予什么」**：
+
+- `apps/zcode-cli/packages/bootstrap/src/permission-options.ts:37-102`（`buildProtocolPermissionOptions`）：
+  **纯函数**，入参是「请求方的声明」（`optionsPolicy` + `input` + `suggestedPermissionUpdates`），
+  出参是三个预置选项。三档策略：
+  - `no-always-allow` ⇒ **不给**常驻选项（源码注释给了理由，见下一条）；
+  - `session-always-allow` ⇒ 给**会话**选项，且其 `response` 里**没有** `permissionUpdates`
+    （会话语义由应答侧合成，纯内存、绝不落项目规则）；
+  - 缺省 ⇒ 给**项目**选项（`permissionUpdates` 随应答写规则）。
+- `apps/zcode-cli/packages/bootstrap/src/permission-options.ts:56-59`（`no-always-allow` 的理由，原文）：
+  「**工具可以声明 no-always-allow：每次调用都是不同代码时，持久规则不是"记住这次决定"，
+  而是把这道确认永久关掉**」。这正是 daluo 的 `bash`/交互式终端那一类。
+- `apps/zcode-cli/packages/bootstrap/src/permission-options.ts:104-109`（`buildSessionPermissionUpdates`）：
+  会话授权**按工具整体授予（无 `ruleContent`）**，理由原文「脚本每次都不同，
+  授权的是「这个工具」而不是某段脚本」。
+- `apps/zcode-cli/packages/bootstrap/src/permission-options.ts:111-124`（`toLegacyPermissionOptionsPolicy`）：
+  旧端认不出会话语义（回传的是 `option response` 原文）⇒ 会话选项会得到「名不副实的一次允许」
+  ⇒ **两种策略在旧端都裁成 `no-always-allow`**（宁可少一个按钮，不给一个撒谎的按钮）。
+- `apps/zcode-cli/packages/bootstrap/src/permission-options.ts:126-155`（`defaultPermissionUpdates`）：
+  缺省规则的 `ruleContent` 从 input 里按**固定键序**取（`command` / `url` / `file_path` / `path` / `pattern`）
+  —— 「这次批准具体批了什么」由**输入**派生，不靠人填。
+
+**`ZCode` —— 改后批准必须**重检**（这是本片最硬的一条）**：
+
+- `apps/zcode-cli/packages/core/src/tool/executor/permission-flow.ts:240-255`：
+  改写过 input 之后，注释原文「**PermissionRequest hook 可以改写目标路径，修改后的输入不能沿用修改前的权限结果**」
+  ⇒ 调 `recheckPermissionHookModifiedInput(...)`。
+- `apps/zcode-cli/packages/core/src/tool/executor/permission-input-recheck.ts:24-111`：
+  重检的完整实现——**用改写后的 input 重跑 `checkPermission`**；
+  `deny` ⇒ 直接返拒（`{decision:'deny'}`）；**仍是 `ask` ⇒ 再问一次 broker**（`requestPermission`）；
+  连「工作目录」都按同一个取值复核（源码注释：「与首次判定同源」）。
+- `apps/zcode-cli/packages/core/src/tool/executor/permission-flow.ts:407-426`：
+  `modify` 分支先 `normalizeToolExecutionInput` 再 `validateInput`，
+  **校验失败 ⇒ 错误结果**（不放行一个不合 schema 的输入）。
+- **参考没有「改写次数上限」**：重检里若仍是 `ask` 就再问一次 broker，理论上可反复。
+  daluo **加一个有界**（见决策 3），这是**有意差异**，理由见那一节。
+
+**本仓既有的可复用面（不抄第二套）**：
+
+- `packages/core/src/session/ask-channel.ts:22-26`：`AskDecision { allow?, answer?, selected? }` ——
+  现在只有这三种，缺「改写后的输入」。
+- `packages/core/src/authorization/ledger.ts:20-34`：**账本**（S-01）——类别闭集、三态、两作用域、
+  来源；`authorize()` / `evaluateAuthorization()` / `listAuthorization()` 全是纯函数。
+  本片加一个类别 `tool`，其余一字不改地复用。
+- `packages/core/src/agent/policy.ts`：ask 有 ~10 个生成点（plan 只读 ×3、交互式终端、外部工具、
+  `ask.paths`、`ask.commands`、`bashRules`、profile 降级 ×2）；**没有单一出口** ⇒ 本片引入一个
+  局部收口函数（决策 1）。
+
+## Solution
+
+### 决策 1：请求方给选项（`options[]` 由 policy 投影，纯函数）
+
+`tools/pre-execute` 的 ask 产物加两个字段：
+
+```ts
+| { kind: 'ask'; question: string; input?: unknown
+    options?: PermissionOption[]      // 选项由请求方给出（呈现方只回 optionId）
+    allowModify?: boolean }           // 这次 ask 是否允许「改后批准」
+```
+
+`PermissionOption`（形状对齐参考的 `zcodePermissionOptionSchema`，**效果预置在选项里**）：
+
+```ts
+{ optionId: 'allow-once' | 'allow-session' | 'deny', label: string, description?: string,
+  effect: { kind: 'allow' } | { kind: 'allow-session' } | { kind: 'deny' } }
+```
+
+投影做成**纯函数**（`packages/core/src/agent/permission-options.ts`，对齐参考的 `permission-options.ts`
+放在「协议目录之外」的同一思路）：
+
+```
+permissionOptionsFor({ 可会话记忆, 允许改写 }) → PermissionOption[]
+```
+
+三档（对齐参考的三档策略，名字按 daluo 的语汇）：
+
+| 档 | 何时 | 选项 |
+|---|---|---|
+| `once` | **`plan` 只读约束**、交互式终端（每次调用都是不同代码，同参考 `no-always-allow` 的理由） | `allow-once` + `deny`（**不给** `allow-session`） |
+| `session` | 其余全部（`ask.paths` / `ask.commands` / `bashRules` / profile 降级 / 外部工具） | `allow-once` + `allow-session` + `deny` |
+
+**daluo 没有「项目规则」这一层**（`bashRules` 来自装配输入、不可由一次批准写回 ⇒ 那是 `G6-12`
+命令策略语言化那一批），所以参考的第三档（`allow_project`）**本片不做**，如实记在 Out of Scope。
+于是「哪些选项合法」这件事在 daluo 里有了真语义：**只有「不会永久关掉一道约束」的 ask 才给会话选项**。
+
+`allowModify` 的缺省：**只对 `meta.shell === true` 的工具开**（`bash`）。理由：改后批准的价值在
+「把一条具体命令改成安全的那条」；对 `write`/`edit` 来说「改写输入」= 用户手改文件内容，
+呈现面做不了、语义也含糊（模型要写的内容与用户想写的内容分歧时，用户该说的是**话**而不是**补丁**）。
+**缺省不开、请求方显式开**——保守方向，且能落到「由请求方给出」这一条上。
+
+### 决策 2：应答可带改写输入（`modify`），且**必须重过 policy**
+
+`AskDecision` 加 `modifiedInput?: unknown`；语义：`allow: true` **且** `decision.kind === 'modify'`
+（用显式 `kind` 而不是「看有没有 `modifiedInput` 字段」——后者为把它做成「改写为空串」这种边界埋雷）。
+
+`executeCall` 的 ask 分支改成**有界的重检循环**（对齐参考的 `recheckPermissionHookModifiedInput`）：
+
+```
+段1'：ask 命中
+  while (次数 < MAX_MODIFY_ROUNDS) {
+    应答 = await askPermission({question, toolName, input: 当前input, options, allowModify})
+    if 拒            → return 拒（用户拒绝 / 无通道 fail-safe）
+    if 放行          → input = 当前input; break
+    if 改后批准      次数 += 1
+                    校验改写输入（parametersToZod.safeParse）失败 → return 拒（不放行不合 schema 的输入）
+                    重跑 dispatchPreExecute(改写后的 input)
+                       deny     → return 拒（**改写后的输入命中硬规则就是拒**）
+                       complete → return 那个短路结果
+                       allow    → input = 重检给的 input; break
+                       ask      → 当前input / 当前question 换成重检的 → **再问一轮**（带上限）
+  }
+  超上限 → return 拒（「改写次数超过上限」）
+```
+
+**`MAX_MODIFY_ROUNDS = 3`**（daluo 的有意差异，参考没有上限）。理由：参考的循环由「人 + GUI」驱动，
+每一轮都要人动手；daluo 的**通道是程序可调的**（`server` 的 `/answer` 是 HTTP 端点，
+一个脚本就能循环应答）⇒ 无上限等于**一个客户端 bug 就能让会话永久挂住**。
+上限到了就拒（fail-safe 偏拒），不是放行。
+
+**三条性质是这一决策的要害，每条都要有判据**：
+
+1. **改写后的输入不许沿用改写前的放行**：必须重跑 policy。反例是用户把 `rm build/x`
+   改成 `rm -rf /` 而绕开封禁规则——重检把这条路堵死。
+2. **重检仍是 ask ⇒ 再问**（不是「改了就放」）：改写可能只是**换了个也需要确认的目标**。
+3. **改写后的输入必须过 schema 校验**（对齐参考 `validateInput`）：不放行一个不合 schema 的输入
+   （否则它会一路走到段3 才以普通参数错误收尾——那是**把「用户改的」和「模型写错的」混成一种失败**）。
+
+### 决策 3：`allow-session` 真生效（写 S-01 的账本，可枚举、可撤销）
+
+**授予对象 = 工具名**（对齐参考的 `buildSessionPermissionUpdates`：按工具整体授予、无 `ruleContent`
+——理由同参考原文「脚本每次都不同，授权的是这个工具而不是某段脚本」）。
+
+**落到 S-01 的账本**，不新造状态：
+
+- `ledger.ts` 加类别 `tool`（键 `tool:<名字>`，缺省**拒**）——`DEFAULT_AUTHORIZATION_ALLOWED` 是
+  `Record<AuthorizationKind, boolean>`，加类别会被类型强迫补一项（**机械保证**，不靠记得）。
+- 新建 `packages/core/src/authorization/session-grants.ts`（**纯内存、不落盘**，`scope: 'session'`）：
+  `has(name)` / `grant(name, meta)` / `revoke(name, meta)` / `snapshot()`。判定与写入都调 S-01 的
+  `evaluateAuthorization` / `authorize` ——**同一语义只有一张表**。
+- **查询点**：policy 的 ask 收口函数（决策 1 的局部函数），命中 ⇒ 直接 `{kind:'allow', input}`，
+  不再问。**`plan` 只读约束与交互式终端那两档不查**（它们本来就是 `once` 档）——
+  plan 是**更强的临时约束**，不该被一个先前的一般性授权掀翻。
+- **写入点**：`ask-channel.ts` 的 `settle()` —— 应答的 `optionId` 解析成 `effect`，
+  `effect.kind === 'allow-session'` ⇒ `grants.grant(toolName)`。
+- **可枚举 / 可撤销**（S-01 立下的两条规矩，这里必须同样成立）：
+  - 枚举：`grants.snapshot()`（账本）+ **事件日志**（`ask/answered` 带 `optionId` —— 「谁在什么时候
+    批了哪个工具的会话授权」在 `/events` 里看得见，同 `spec/ask-channel.md` 决策 1 的口径）；
+  - 撤销：`grants.revoke(name)`，经 **`GET /grants` + `POST /grants/revoke`**（server）与
+    UI 上的一行「本会话已允许」列表到达用户。**授予撤不掉就不是授权**（S-01 的原话）。
+    会话账本只在**跑着的那个进程**里有意义，所以这两个端点挂在**运行中通道**上
+    （同 `/answer` 的取法：`channels.get(sessionFile)`）。
+
+**如实记的边界**：`tool:<名字>` 是**按工具整体**的授予——批了 `bash` 的会话授权，之后**所有**
+命中 ask 的 bash 都不再问（含 `ask.commands` 命中的那类）。这是**参考的语义**（有意跟它），
+代价是比「只批这一条命令」宽；出口是**撤销**（UI 一行 / `POST /grants/revoke`）与会话结束。
+`deny` 硬规则（禁命令 / 逃逸 cwd）**永远在 ask 之前**，授予碰不到它——这条有判据。
+
+### 决策 4：通道与事件的形状（兼容是硬要求）
+
+**`AskChannel`**：
+
+```ts
+askPermission(req: PermissionRequest): Promise<PermissionAnswer>   // 新（首选）
+askUser(question: string): Promise<boolean>                        // 留（薄适配 ⇒ 同一份实现）
+```
+
+`askUser` 保留的理由与参考的 legacy 投影同源：**旧装配方（CLI readline / 既有测试 / 脚本）
+回的是「一次允许」的原文**——把它当会话语义用就是**一个名不副实的按钮**。所以
+**`askUser` 这条路上永远不做会话授予**（哪怕 policy 的选项里有 `allow-session`），
+与参考「两种策略在 legacy 上都裁成 `no-always-allow`」是同一条纪律。
+
+**事件（`packages/core/src/session/event/schema.ts`）**：
+
+- `ask/requested`：`options` 的**含义**从「结构化提问的候选」扩到「两档都用」，
+  且 permission 档的选项是**带 `effect` 的那个形状**（判别联合，两档各自 parse）。
+  加 `allowModify?: boolean`。
+- `ask/answered`：加 `optionId?: string`（回的是哪个按钮）与 `modifiedInput?: unknown`
+  （改后批准时**批的是什么**——审计要的就是这个）。`allow` / `answer` / `selected` / `reason` 原样不动。
+
+**兼容**：`AskDecision` 的三个旧字段一字不改 ⇒ 既有判据与既有事件重放全部照旧；
+`optionId` / `modifiedInput` 是**纯新增**（旧事件没有它们 = 「呈现方自己拼的一次允许」，
+按 `allow` 处理，不猜会话语义）。
+
+**装配侧的「显式优先」是硬要求（本轮踩到，落成判据之外的一条纪律）**：服务端**缺省**装内建结构化通道
+（与 `askUser` 那条一样「缺省接管」），但**调用方显式注入了 `askUser` 时，这个结构化通道就不装**。
+
+理由是实测踩出来的：第一版把 `askPermission` **无条件**挂上，于是调用方显式注入的 `askUser` **再也不会被调用**，
+询问改为等内建通道——而它的默认超时是 **5 分钟** ⇒ `server-assembly.test.ts` 的 askUser 接缝用例从
+**断言失败**变成 **30s 超时**（`Test timed out in 30000ms`）。
+这不是「判据太严」，是**真的改了行为**：`opts.askUser` 的文档约定是「显式传入则覆盖（显式优先）」，
+被内建通道顶掉就是违约。**覆盖不了就不装**——比装一个会顶掉接缝的东西诚实。
+
+## 领域语言
+
+**改后批准（modify）**：应答不是「放/不放」，而是**给一个改写后的输入**，工具用改写后的输入执行；
+**改写后的输入必须重新过一遍权限判定**。
+**选项由请求方给出**：一次确认该给哪几个按钮，是**发起确认的那一方**（policy）按触发原因声明的，
+呈现方只负责显示与回传 `optionId`——不在呈现方猜。
+**会话授予（allow-session）**：本会话内、对该**工具**整体、免这一道确认；**不落盘**，可枚举、可撤销。
+_Avoid_: 把 `allow-session` 做成通用选项（`plan` 只读约束、交互式终端上就是「把一道约束永久关掉」）；
+用「有没有 `modifiedInput` 字段」代替显式 `kind`；在 `askUser`（布尔旧路）上做会话授予。
+
+## User Stories
+
+1. 作为用户，agent 要跑一条只差一个词的命令时，我能**改一个词再放**（`modify`），
+   不必拒绝再让模型重发一轮。
+2. 作为用户，同一个工具在长会话里第 20 次问同一个问题时，我能点「本会话总是允许」，
+   之后不再被打断；**并且我在哪儿都能看见它、能撤掉它**。
+3. 作为安全审阅者，我要能回答「**这次批准到底批了什么**」——所以 `ask/answered` 上有 `optionId`
+   与（改后批准时的）`modifiedInput`，一次冲突命令的批准记录里能读到**真跑的那条命令**。
+4. 作为核心，`plan` 只读约束与交互式终端上**不提供**会话选项——**临时约束不许被一个按钮永久关掉**。
+
+## Implementation Decisions
+
+- `hooks/decision-points.ts`：ask 档加 `options?: PermissionOption[]`、`allowModify?: boolean`
+  （`PermissionOption` 从 `agent/permission-options.ts` 导出，与 `PreExecuteOutcome` 同族）。
+- `agent/permission-options.ts`（新）：`permissionOptionsFor(...)`（纯投影）+
+  `parsePermissionAnswer(optionId, decision)`（应答 → `{effect, modifiedInput?}` 的唯一解析处）+
+  `ONCE_ONLY_ASK_REASONS`（哪些触发档是 `once`）。**纯函数、不碰 IO**。
+- `agent/policy.ts`：局部收口函数 `问(question, input, 触发)`，把 ~10 个 ask 生成点收成一处；
+  命中会话授予且**触发档可记忆** ⇒ 直接 allow。`PolicyConfig` 加 `sessionGrants?`（可注入；
+  缺省不注入 = 现状逐字不变）。
+- `agent/tool-dispatch.ts`：ask 分支改成决策 2 的有界重检循环；新增参数
+  `askPermission?: PermissionResponder`（放**末尾**，`askUser` 位置参数一字不动 ⇒ 零破坏）。
+- `authorization/ledger.ts`：加 `tool` 类别（`AuthorizationTarget` / `authorizationKey` /
+  `describeAuthorizationTarget` / `DEFAULT_AUTHORIZATION_ALLOWED` / `kindOfKey` / `targetFromKey`）。
+- `authorization/session-grants.ts`（新）：会话账本的读写门（`has`/`grant`/`revoke`/`snapshot`）。
+- `session/ask-channel.ts`：`askPermission()`（结构化）+ `askUser()`（薄适配，**不做会话授予**）；
+  `settle()` 解析 `optionId` 并按 `effect` 落 grants；`grants()` / `revokeGrant()` 暴露给宿主。
+- `session/event/schema.ts` + `session/fold.ts`：见决策 4。
+- `agent/runner.ts` / `session/scheduler/scheduler.ts`：`askPermission` 透传（与 `askUser` 并存，
+  优先级 `askPermission > askUser`）。
+- `server/src/server.ts`：`/answer` 收 `optionId` / `modifiedInput`；新增 `GET /grants`、
+  `POST /grants/revoke`（同 `/answer` 的路径门与 cookie 围栏、同 `channels.get(sessionFile)` 取通道）。
+- `server/src/ui/page.js`：审批条渲染**请求方给的选项**（回 `optionId`）；
+  `allowModify` 时给一个可编辑输入框（改后批准）；一条「本会话已允许」列表带撤销按钮。
+- `cli/src/chat.ts`：`confirm` 升级为结构化 `askPermission`（readline：`y` 放行 / `n` 拒 /
+  `e` 改后批准（再读一行新输入）），`confirm` 布尔路保留。
+
+## Testing Decisions
+
+判据文件名与 `it` 写清「钉的是哪条性质」，★ 标最关键的几条。
+
+1. **选项投影（纯函数）**：`packages/core/test/agent/permission-options.test.ts`
+   - ★ `plan` 只读约束的 ask **不含** `allow-session`；`ask.paths` 命中的**含**（这是「选项由请求方
+     给出」的真语义——形状来自参考 `permission-options.ts:37-102` 的三档）；
+   - ★ 交互式终端（`interactiveShell`）**不含** `allow-session`（参考 `no-always-allow` 的原文理由）；
+   - 每个选项都带 `effect`，且 `optionId` 与 `effect.kind` 一一对应（不出现「按钮说 A、效果是 B」）；
+   - `allowModify` 缺省只对 shell 工具为真。
+2. **会话授予账本**：`packages/core/test/authorization/session-grants.test.ts`
+   - ★ 授予后 `has` 为真、撤销后为假；反复授予**幂等**（账本不灌满，同 S-01 口径）；
+   - `snapshot()` 可枚举（`listAuthorization` 认得出 `tool:` 键、缺省行也在）；
+   - ★ `tool` 类别**缺省是拒**（不注入 grants 的装配方行为逐字不变）。
+3. **改后批准**：`packages/core/test/agent/permission-modify.test.ts`（真跑 tool-dispatch）
+   - ★ **改写后的输入重过 policy**：把 ask 命中的命令改成**命中封禁规则**的命令 ⇒ **拒**
+     （钉的是参考 `permission-flow.ts:240-255` 那条注释「修改后的输入不能沿用修改前的权限结果」）；
+   - ★ 重检**仍是 ask** ⇒ **再问一轮**（不是「改了就放」）；
+   - ★ 改写输入**不合 schema** ⇒ 拒，且错误文本与「模型参数错」可区分；
+   - ★ **有界**：连续改写超过上限 ⇒ 拒（「改写次数超过上限」），不无限问；
+   - `modify` 的放行确实**用改写后的输入执行**（真跑：执行的是改写后的命令/参数）。
+4. **选项与会话授予的端到端**：`packages/core/test/session/ask-channel.test.ts`（改 + 新）
+   - ★ 选 `allow-session` ⇒ 该工具**后续 ask 不再问**（policy 层直测：第二次不再产生 ask）；
+   - ★ **`askUser`（布尔旧路）选了会话选项也不授予**（legacy 不许撒谎，同参考的投影纪律）；
+   - ★ `plan` 只读约束下**不认**会话授予（临时约束不被掀翻）；
+   - ★ **`deny` 硬规则不受授予影响**（授了 `bash` 也拦得住封禁命令）；
+   - `ask/answered` 上带 `optionId` / `modifiedInput`；旧形状（无 `optionId`）照旧 parse。
+5. **服务器面**：`packages/server/test/`（`/answer` 带 `optionId` 的 E2E、`/grants` 列出与撤销、
+   越界/无 cookie 照旧 400/401）。
+6. **回归不许破**：`permission-ask.test.ts` / `denial.test.ts` / `server-assembly.test.ts` 的既有
+   判据（无通道 ⇒ fail-safe deny；`askUser` 布尔路；`ask/requested` 事件形状）**一行不改**照旧绿。
+
+**变异（每条记退出码 + 是否 AssertionError + 还原后逐字节一致）**：至少覆盖
+① 改写后不重检 policy（直接放行）⇒ 红；② 重检后仍是 ask 但「改了就放」⇒ 红；
+③ 去掉改写上限 ⇒ 红；④ 会话授予写进**持久**层（`persistedLedger` 过滤失效）⇒ 红；
+⑤ `plan` 档也给 `allow-session` ⇒ 红；⑥ `askUser` 旧路也授予 ⇒ 红；
+⑦ 授予查询放到 deny 硬规则**之前**（授予能越过封禁）⇒ 红；⑧ 改写输入跳过 schema 校验 ⇒ 红。
+
+**实际落定 19 条**（上列 8 条全覆盖 + 11 条自补；全部真红）。**「真红」的标准写死在脚手架里**：
+退出码非 0 **且** 目标测试确实跑过 **且** 输出里有 `AssertionError` **且** 还原后逐字节一致。
+两条硬要求是踩出来的：①**必须捕获 stderr**——vitest 的断言错走 stderr，只收 stdout 会让「断言失败」
+一栏永远空 ⇒ 分不清「判据真红」与「进程崩了」；②**变异必须打到语义上**——让被测代码崩（如
+`TypeError` → HTTP 500）不算判据抓住人（M12 第一版就是这样，已改成语义失败）。
+
+**判据的一条自省（本轮加固）**：`permission-session-grant.test.ts` 原本用「等一个询问出现」
+（`waitForPending`）表达「没批过的工具必须先问」——变异下症状退化成**超时**（是超时不是断言，在记录里
+与「崩了」分不开）。已改为**可同步观测**的断言 `断言停在确认上()`：免确认时调用会当场跑完，那次 race
+落到 `settled` 上就是干净的 `AssertionError`。**超时不算判据抓住人。**
+
+## Out of Scope（附理由）
+
+1. **项目规则档（参考的 `allow_project` / `permissionUpdates` 落规则）**：daluo 的 `bashRules` 来自
+   装配输入、没有「由一次批准写回规则文件」的通道 ⇒ 那是 `G6-12` 命令策略语言化那一批。
+   本片只做「一次 / 本会话 / 拒 / 改后批准」四态。
+2. **`escalate`（权限升级）作为应答的一档**：daluo 已有独立通道（`agent/escalation.ts` 的
+   `ProfileEscalation`，S-01 已接进账本）⇒ 不重复造。
+3. **`riskLevel` 四档上 wire**：`S-03`，另一条。
+4. **会话账本跨进程**：单写者边界（`spec/ask-channel.md` 决策 2 同款理由）。
+5. **UI 的授权总览页**（列出全部账本对象、逐项撤销）：本片只在**审批条区域**给会话授予的
+   枚举与撤销（因为那是它唯一的真消费场景）；完整总览仍是 UI 那一支的欠账。
+
+## Further Notes
+
+- **与 S-01 的关系**：S-01 把授权做成对象、把「会话作用域」做成真概念，但**只有一个写入方**
+  （档位提升）。本片给它第二个写入方（工具确认的会话授予）⇒ 「会话作用域」不再是单点特例。
+- **与 `spec/c1-permission-ask.md` 排低项的关系**：那条排低的理由原文是「不记 log、不引状态」——
+  它防的是**为了一个按钮而引入一套新状态**。本片没有引新状态（用的是 S-01 的账本），
+  且**记了 log**（`ask/answered` 带 `optionId`）。条件变了，结论跟着变。
+- **有意差异（如实记）**：参考的改后批准**没有次数上限**，daluo 加了（`MAX_MODIFY_ROUNDS`）；
+  参考有项目规则档，daluo 没有（见 Out of Scope）。
+- **演进**：①`G6-12` 落地后，`session` 档旁边自然长出 `project` 档（选项投影加一档即可）；
+  ②`S-03` 的 `riskLevel` 会把「给哪些选项」的输入从「触发档」扩到「风险档」——
+  投影函数是同一处，不重写。

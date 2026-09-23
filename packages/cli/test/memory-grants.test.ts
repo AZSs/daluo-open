@@ -4,13 +4,15 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { renderMemoryGrants, runMemoryGrantCommand } from '../src/memory-grants.ts'
-import { globalSettingsFile, readMemoryGrantsFile, restoreMemoryStores } from '@daluo/core/internal'
+import { globalSettingsFile, readAuthorizationFile, restoreMemoryStores } from '@daluo/core/internal'
 import { rememberTool } from '@daluo/core/internal'
 
 /**
- * `daluo memory`：记忆授权的**写入方**（G4-04 后半；2026-09-22 自审严重项「账本没有生产写入方」）。
+ * `daluo memory`：记忆授权的**兼容入口**（G4-04 后半；2026-09-22 自审严重项「账本没有生产写入方」）。
  *
  * 判据两条主线：①用户能真的撤销/恢复（落进用户设置，且可审计）；②**设置文件损坏 ⇒ fail-closed**。
+ * **S-01 起落的键换成通用账本 `authorizations`**（`spec/authorization.md`）：本文件钉住「命令面语义没变」，
+ * 并把「**写进新键**」也钉住（否则守卫侧读不到，撤销就是装饰）。
  * 全程把 `XDG_CONFIG_HOME` 指到临时目录（**这是上一笔事故的教训**：名字写错就会写用户真实配置），
  * 并加「必须在临时目录内」的守卫断言。
  */
@@ -53,7 +55,7 @@ describe('daluo memory（授权写入方）', () => {
     }
   })
 
-  it('★ revoke 落进用户设置并可审计（时刻 + 原因），ls 显示「已撤销」', async () => {
+  it('★ revoke 落进用户设置（**新键 `authorizations`**）并可审计（时刻 + 原因），ls 显示「已撤销」', async () => {
     const { settingsFile, restore } = await tempHome()
     try {
       const at = new Date('2026-09-22T10:00:00.000Z')
@@ -62,11 +64,13 @@ describe('daluo memory（授权写入方）', () => {
       expect(r.out).toContain('已撤销')
       expect(r.out).toContain('下一次运行生效')
 
-      const 存 = JSON.parse(await readFile(settingsFile, 'utf8')) as { values: { memoryGrants?: Record<string, unknown> } }
-      expect((存.values.memoryGrants ?? {})['project:/w/x']).toMatchObject({
-        granted: false,
+      const 存 = JSON.parse(await readFile(settingsFile, 'utf8')) as { values: { authorizations?: Record<string, unknown> } }
+      expect((存.values.authorizations ?? {})['memory:project:/w/x']).toMatchObject({
+        decision: 'deny',
+        scope: 'persistent',
         at: '2026-09-22T10:00:00.000Z',
         reason: '借机器给别人',
+        source: { kind: 'cli' },
       })
       expect((await runMemoryGrantCommand({ args: ['ls'], cwd: '/w/x', settingsFile })).out).toContain('**已撤销**')
     } finally {
@@ -118,7 +122,7 @@ describe('daluo memory（授权写入方）', () => {
     const { dir, settingsFile, restore } = await tempHome()
     try {
       await writeFile(settingsFile, '{ 这不是 JSON')
-      expect(readMemoryGrantsFile(settingsFile)).toMatchObject({ kind: 'unreadable' })
+      expect(readAuthorizationFile(settingsFile)).toMatchObject({ kind: 'unreadable' })
       const stores = await restoreMemoryStores(join(dir, 'proj'))
       const out = await rememberTool(stores).run({ key: 'k', content: 'c' })
       expect(out.kind, '读不出授权状态 ⇒ 拒').toBe('error')
@@ -128,12 +132,12 @@ describe('daluo memory（授权写入方）', () => {
     }
   })
 
-  it('缺失 vs 完好：文件不存在 ⇒ 缺省放行；完好但没这一项 ⇒ 也放行', async () => {
+  it('缺失 vs 完好：文件不存在 ⇒ 缺省放行；完好但这两项都没有 ⇒ 也放行', async () => {
     const { settingsFile, restore } = await tempHome()
     try {
-      expect(readMemoryGrantsFile(settingsFile)).toEqual({ kind: 'missing' })
+      expect(readAuthorizationFile(settingsFile)).toEqual({ kind: 'missing' })
       await writeFile(settingsFile, JSON.stringify({ version: 1, values: {} }))
-      expect(readMemoryGrantsFile(settingsFile)).toEqual({ kind: 'ok', raw: undefined })
+      expect(readAuthorizationFile(settingsFile)).toEqual({ kind: 'ok', authorizations: undefined, memoryGrants: undefined })
     } finally {
       restore()
     }

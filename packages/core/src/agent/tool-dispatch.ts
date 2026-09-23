@@ -9,6 +9,8 @@ import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
 import { POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
+import { permissionOptionsFor, type PermissionOption } from './permission-options.ts'
+import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
 import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
@@ -173,6 +175,145 @@ async function runToolWithDeadline(
  * 执行一次工具调用（**单一执行路径**）：agent 循环与 MCP tool server 共用它，
  * 所以 policy / 文件门 / 去重 / 结果预算对两条入口一致——MCP 侧绕不过策略。
  */
+/**
+ * 「改后批准」的轮数上限（`spec/permission-response.md` 决策 2）。
+ *
+ * 参考实现**没有**上限（它的循环由人 + GUI 驱动，每一轮都要人动手）；daluo 的通道是
+ * **程序可调**的（`/answer` 是 HTTP 端点）⇒ 无上限等于**一个客户端 bug 就能让会话永久挂住**。
+ * 到顶即拒（fail-safe 偏拒），**不是放行**。
+ */
+const MAX_MODIFY_ROUNDS = 3
+
+/** ask 的一轮（重检后可能换一份：新的 question / 新的注入 input / 新的选项）。 */
+interface AskRound {
+  question: string
+  input?: unknown
+  options?: PermissionOption[]
+  allowModify?: boolean
+}
+
+/** 一轮确认的结果（执行侧只看这三种）。 */
+type AskOutcome =
+  | { kind: 'allow'; input: unknown }
+  | { kind: 'modify'; input: unknown }
+  | { kind: 'deny'; reason: string }
+
+/**
+ * 解决一次权限询问（`spec/permission-response.md` 决策 2/3）——**唯一**的 ask 收口。
+ *
+ * 三件事在这里同时成立，缺一不可：
+ * ①**选项由请求方给出**：policy 给了就用它；第三方 policy 插件没给就补一套**最保守**的
+ *   （`once` 档：不给会话选项——没人声明过这次确认能被记住，我们不替请求方发明会话语义）。
+ * ②**改后批准必须重过 policy**：改写后的输入**不许沿用改写前的放行**（参考
+ *   `permission-flow.ts:240-255` 的注释原文「修改后的输入不能沿用修改前的权限结果」），
+ *   且重检后仍是 ask 就**再问一轮**（不是「改了就放」），并**有界**（见 `MAX_MODIFY_ROUNDS`）。
+ * ③**改写后的输入先过 schema**：否则它会一路走到段3 才以普通参数错误收尾——
+ *   那是把「用户改的」与「模型写错的」混成一种失败。
+ */
+async function resolvePermissionAsk(args: {
+  decision: import('@daluo/cordis').Context
+  preExec: ToolPreExecution
+  first: AskRound
+  callInput: unknown
+  toolName: string
+  tool?: Tool
+  askUser?: (question: string) => Promise<boolean>
+  askPermission?: (request: PermissionRequest) => Promise<PermissionAnswer>
+}): Promise<{ kind: 'allow'; input: unknown } | { kind: 'complete'; output: unknown } | { kind: 'deny'; error: string }> {
+  // 一条通道都没有 ⇒ 现状逐字不变（fail-safe deny，且**不写事件**——这条路径本来就不经过通道）
+  if (args.askPermission === undefined && args.askUser === undefined) {
+    return { kind: 'deny', error: `${POLICY_DENY_PREFIX}无交互通道，已拒绝——fail-safe（${args.first.question}）` }
+  }
+  /** 一轮的选项：请求方给了就用它；没给补最保守的一套（见函数头注①）。 */
+  const 选项 = (轮: AskRound): PermissionOption[] =>
+    轮.options ?? permissionOptionsFor({ 可会话记忆: false, 允许改写: 轮.allowModify === true })
+  let 轮 = args.first
+  for (let 次数 = 0; ; 次数 += 1) {
+    /**
+     * 上限判在**问之前**：连续改写把轮数耗光时，**不再白问一次注定失败的确认**
+     * （用户在这一轮只有「允许」或「拒」两种能成功的答案，而他要的正是「再改一次」）。
+     */
+    if (次数 >= MAX_MODIFY_ROUNDS) {
+      return { kind: 'deny', error: `${POLICY_DENY_PREFIX}改后批准次数超过上限（${MAX_MODIFY_ROUNDS}）——已拒绝` }
+    }
+    let 结果: AskOutcome
+    if (args.askPermission !== undefined) {
+      const 答 = await args.askPermission({
+        question: 轮.question,
+        toolName: args.toolName,
+        input: 轮.input ?? args.callInput,
+        options: 选项(轮),
+        ...(轮.allowModify === true ? { allowModify: true } : {}),
+      })
+      结果 = 答.kind === 'deny'
+        ? { kind: 'deny', reason: `用户拒绝（${轮.question}）` }
+        : 答.kind === 'modify'
+          ? { kind: 'modify', input: 答.input }
+          // `allow` 与 `allow-session` 在这里**只放这一次**：会话授予的效果已经写在通道的账本里
+          // （下一次判定会经 policy 的会话授予读门生效），执行这一侧不该再记一份状态。
+          : { kind: 'allow', input: 轮.input ?? args.callInput }
+    } else {
+      const 放 = await args.askUser!(轮.question)
+      结果 = 放
+        ? { kind: 'allow', input: 轮.input ?? args.callInput }
+        : { kind: 'deny', reason: `用户拒绝（${轮.question}）` }
+    }
+    if (结果.kind === 'deny') return { kind: 'deny', error: `${POLICY_DENY_PREFIX}${结果.reason}` }
+    if (结果.kind === 'allow') return { kind: 'allow', input: 结果.input }
+
+    // —— 改后批准（modify）——
+    const 不合规 = 校验改写输入(args.tool, 结果.input)
+    if (不合规 !== undefined) {
+      return { kind: 'deny', error: `${POLICY_DENY_PREFIX}改后批准的输入不合法（${不合规}）——已拒绝` }
+    }
+    const 重 = dispatchPreExecute(args.decision, { ...args.preExec, input: 结果.input })
+    if (重.kind === 'deny') {
+      return { kind: 'deny', error: `${POLICY_DENY_PREFIX}改后的输入命中策略拒绝（${重.reason}）` }
+    }
+    if (重.kind === 'complete') return { kind: 'complete', output: 重.output }
+    if (重.kind === 'allow') return { kind: 'allow', input: 重.input }
+    // 重检后**仍是 ask** ⇒ 再问一轮（换上新的一轮：新 question / 新注入 input / 新选项）
+    轮 = {
+      question: 重.question,
+      input: 重.input ?? 结果.input,
+      ...(重.options !== undefined ? { options: 重.options } : {}),
+      ...(重.allowModify !== undefined ? { allowModify: 重.allowModify } : {}),
+    }
+  }
+}
+
+/**
+ * 这次 ask 能不能被**会话授予**直接免掉（`spec/permission-response.md` 决策 3）。
+ *
+ * 两个条件都要满足：
+ * ①**请求方给了会话选项**（`options` 里有 `allow-session`）——`plan` 只读约束与交互式终端那两档不给，
+ *   于是「临时约束不许被一个按钮掀翻」是**选项表**保证的，不靠这里记得；
+ * ②该工具在本会话里**真的被授予过**（账本说的）。
+ *
+ * **为什么读门在这一层而不是 policy**：policy 按根装配一份，会话授予是每会话一份——
+ * 在 policy 里查就得引入「当前会话」这种可变全局，两个会话并发时会串权；而这里的 ctx 天然是会话级。
+ * **它碰不到 `deny` 硬规则**：policy 的 deny 在 ask 之前就返回了，根本走不到这一段（有判据）。
+ */
+function 会话已授予(
+  pre: { options?: PermissionOption[] },
+  grants: { has(toolName: string): boolean } | undefined,
+  toolName: string,
+): boolean {
+  if (grants === undefined) return false
+  if (!(pre.options ?? []).some((o) => o.optionId === 'allow-session')) return false
+  return grants.has(toolName)
+}
+
+/**
+ * schema 校验（**与段3 的 innermost 同一份实现**：`parametersToZod`——不抄第二套）。
+ * 不合法 ⇒ 返回原因（可读的 issues 串）；合法 ⇒ `undefined`。
+ */
+function 校验改写输入(tool: Tool | undefined, input: unknown): string | undefined {
+  if (tool === undefined) return '未注册的工具'
+  const parse = parametersToZod(tool.parameters).safeParse(input as Record<string, unknown>)
+  return parse.success ? undefined : parse.error.issues.map((i) => i.message).join('; ')
+}
+
 export async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: ToolRegistry,
@@ -190,6 +331,20 @@ export async function executeCall(
     onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
     onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
   },
+  /**
+   * 结构化权限确认通道（`spec/permission-response.md`）：**优先于** `askUser`（布尔旧路）。
+   * 放在**末尾新增**（不是替换第 6 个位置参数）：`askUser` 有几十处调用点（含判据）盯着它，
+   * 一字不动就是零破坏；两条路都给了时以本参数为准。
+   */
+  askPermission?: (request: PermissionRequest) => Promise<PermissionAnswer>,
+  /**
+   * **本会话的授予读门**（`spec/permission-response.md` 决策 3）：`allow-session` 选中过、且这次 ask
+   * 的选项里有 `allow-session` ⇒ 直接放行、不再问。**只读接口**——写入在 `session/ask-channel.ts`
+   * （应答那一侧，唯一入口是「真的给了那个按钮且客户端回了它的 id」）。
+   *
+   * 缺省不传 ⇒ **现状逐字不变**（每次确认都照问）。
+   */
+  sessionGrants?: { has(toolName: string): boolean },
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -235,16 +390,24 @@ export async function executeCall(
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
     return finish({ error: `${POLICY_DENY_PREFIX}${pre.reason}` })
   }
-  if (pre.kind === 'ask') {
-    if (!askUser) {
-      // 前缀与 policy deny 同源（denial.ts）：**被拒就是被拒**——否则拒绝熔断数不到这一类
-      return finish({ error: `${POLICY_DENY_PREFIX}无交互通道，已拒绝——fail-safe（${pre.question}）` })
-    }
-    const allow = await askUser(pre.question)
-    if (!allow) {
-      return finish({ error: `${POLICY_DENY_PREFIX}用户拒绝（${pre.question}）` })
-    }
-    input = pre.input ?? callInput // allow 后用 policy 注入的 input（含 cwd/sandbox）
+  if (pre.kind === 'ask' && 会话已授予(pre, sessionGrants, call.toolName)) {
+    // 本会话此前批过「总是允许」这个工具 ⇒ 不再打断（兑现的正是那个按钮的字面承诺）
+    input = pre.input ?? callInput
+  } else if (pre.kind === 'ask') {
+    // 唯一的 ask 收口（选项 / 改后批准 / 重检 / 有界，见 resolvePermissionAsk 的头注）
+    const 结果 = await resolvePermissionAsk({
+      decision,
+      preExec,
+      first: pre,
+      callInput,
+      toolName: call.toolName,
+      ...(registered !== undefined ? { tool: registered } : {}),
+      ...(askUser !== undefined ? { askUser } : {}),
+      ...(askPermission !== undefined ? { askPermission } : {}),
+    })
+    if (结果.kind === 'deny') return finish({ error: 结果.error })
+    if (结果.kind === 'complete') return finish(结果.output)
+    input = 结果.input
   } else if (pre.kind === 'allow') {
     input = pre.input
   } else if (pre.kind === 'complete') {
@@ -389,7 +552,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
-        }),
+        }, ctx.askPermission, ctx.sessionGrants),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { EventLog } from '../../src/session/event-log.ts'
 import { foldSession, type AskRequest } from '../../src/session/fold.ts'
 import { createAskChannel, type AskChannel } from '../../src/session/ask-channel.ts'
+import { createSessionGrants } from '../../src/authorization/session-grants.ts'
+import { permissionOptionsFor } from '../../src/agent/permission-options.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /**
@@ -124,6 +126,125 @@ describe('askChannel：结构化提问', () => {
     const log = await seedLog(dir)
     const channel = createAskChannel(log, { timeoutMs: 20 })
     await expect(channel.askQuestion({ question: '?' })).resolves.toEqual({ answer: '' })
+  })
+})
+
+describe('askChannel：结构化权限确认（选项 / 会话授予 / 改后批准）', () => {
+  /** 一次完整的结构化确认：发问 → 等 pending → 应答。 */
+  async function 确认(
+    channel: AskChannel,
+    req: Parameters<AskChannel['askPermission']>[0],
+    decision: Parameters<AskChannel['answer']>[1],
+  ): Promise<Awaited<ReturnType<AskChannel['askPermission']>>> {
+    const p = channel.askPermission(req)
+    const pending = (await waitForPending(channel))[0]!
+    await channel.answer(pending.id, decision)
+    return await p
+  }
+
+  const 请求 = {
+    question: 'bash 要跑这条命令，放行吗？',
+    toolName: 'bash',
+    input: { command: 'echo alpha' },
+    options: permissionOptionsFor({ 可会话记忆: true, 允许改写: true }),
+    allowModify: true,
+  }
+
+  it('★ 选项与工具名落进 ask/requested（呈现方不必猜按钮、也标得出「批准什么」）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const p = channel.askPermission(请求)
+    const pending = (await waitForPending(channel))[0]!
+    expect(pending.permissionOptions?.map((o) => o.optionId))
+      .toEqual(['allow-once', 'allow-session', 'modify', 'deny'])
+    expect(pending.toolName).toBe('bash')
+    expect(pending.allowModify).toBe(true)
+    await channel.answer(pending.id, { optionId: 'deny' })
+    await p
+  })
+
+  it('★ 选 allow-session ⇒ 返回会话语义 **且**授予真的落进**宿主那份账本**（可枚举/可撤销）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    // **账本归宿主**：通道只当写方（读口在宿主那一侧，见 ask-channel.ts 的文件头）。
+    // 所以判据也钉在宿主那个实例上——「通道说自己记了」不构成证据。
+    const 账 = createSessionGrants()
+    const channel = createAskChannel(log, { grants: 账 })
+    expect(账.list()).toEqual([])
+    const 答 = await 确认(channel, 请求, { optionId: 'allow-session' })
+    expect(答).toEqual({ kind: 'allow-session' })
+    expect(账.list().map((r) => r.key)).toEqual(['tool:bash'])
+    expect(账.list()[0]).toMatchObject({ allowed: true, scope: 'session' })
+    expect(账.has('bash')).toBe(true) // 宿主读门的形状（`RunInput.sessionGrants` 就是问这个）
+    expect(账.revoke('bash', { at: 't' })).toBe(true)
+    expect(账.has('bash')).toBe(false) // 撤了 ⇒ 下一次判定又会问
+    // 撤销是 `null`（显式清除）而不是 `deny`：条目还在（审计），但不再放行
+    expect(账.list()[0]).toMatchObject({ allowed: false, basis: 'default' })
+    expect(账.revoke('bash', { at: 't' })).toBe(false) // 幂等：已撤销，不留痕
+  })
+
+  it('★ askUser（布尔旧路，没给选项）里选会话选项 ⇒ **无效应答**（legacy 不许撒谎）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const 账 = createSessionGrants()
+    const channel = createAskChannel(log, { grants: 账 })
+    const p = channel.askUser('要写 .env，放行吗？')
+    const pending = (await waitForPending(channel))[0]!
+    await expect(channel.answer(pending.id, { optionId: 'allow-session', allow: true })).rejects.toThrow(/认不出的选项/)
+    // 无效应答**不消耗**这次询问：条目仍在、也没写 answered
+    expect(channel.pending().map((a) => a.id)).toEqual([pending.id])
+    await channel.answer(pending.id, { allow: true })
+    await expect(p).resolves.toBe(true)
+    expect(账.list()).toEqual([]) // 旧路不产生任何授予（它压根没落 permissionOptions）
+  })
+
+  it('★ 带选项表的确认若只回布尔（旧客户端）⇒ 只放这一次，**不写授权**', async () => {
+    // 这一条与上一条是**两个不同的口**：上一条是「这次确认压根没有选项表」（askUser 那条路），
+    // 这条是「有选项表，但客户端没回 optionId、只回了个布尔」。后者的诱惑更大——
+    // 解析层手里明明有 allow-session 这个选项，顺手把它当答案就是**替用户做了会话语义的决定**
+    // （他只是点了「允许」）。判据钉住：布尔 ⇒ `allow`（一次），**不是** allow-session、也不落账本。
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const 账 = createSessionGrants()
+    const channel = createAskChannel(log, { grants: 账 })
+    const 答 = await 确认(channel, 请求, { allow: true })
+    expect(答).toEqual({ kind: 'allow' })
+    expect(账.list()).toEqual([])
+  })
+
+  it('★ 改后批准：应答带回改写输入，`ask/answered` 上留得住（审计「批了什么」）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const 答 = await 确认(channel, 请求, { optionId: 'modify', modifiedInput: { command: 'echo beta' } })
+    expect(答).toEqual({ kind: 'modify', input: { command: 'echo beta' } })
+    const again = await EventLog.restore(log.file)
+    const answered = again.snapshot().find((e) => e.type === 'ask/answered')
+    expect(answered).toMatchObject({ optionId: 'modify', modifiedInput: { command: 'echo beta' } })
+    expect(again.state.asks.failures).toEqual([])
+  })
+
+  it('★ 未知 optionId ⇒ 抛且**不写 ask/answered**（答错一次不消耗这次询问）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const p = channel.askPermission(请求)
+    const pending = (await waitForPending(channel))[0]!
+    await expect(channel.answer(pending.id, { optionId: 'allow-sessionn' })).rejects.toThrow(/认不出的选项/)
+    const again = await EventLog.restore(log.file)
+    expect(again.snapshot().filter((e) => e.type === 'ask/answered')).toHaveLength(0)
+    await channel.answer(pending.id, { optionId: 'allow-once' })
+    await expect(p).resolves.toEqual({ kind: 'allow' })
+  })
+
+  it('结构化确认也会超时 ⇒ 按拒收尾（fail-safe 不破）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const 账 = createSessionGrants()
+    const channel = createAskChannel(log, { timeoutMs: 20, grants: 账 })
+    await expect(channel.askPermission(请求)).resolves.toEqual({ kind: 'deny' })
+    expect(账.list()).toEqual([]) // 没人答 ⇒ 更不该有授予
   })
 })
 

@@ -76,7 +76,7 @@ import {
 import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import { buildTrajectory, createAskChannel, type AskChannel } from '@daluo/core/internal'
+import { buildTrajectory, createAskChannel, createSessionGrants, type AskChannel, type SessionGrants } from '@daluo/core/internal'
 import { UI_JS, uiHtml } from './ui.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
@@ -169,6 +169,13 @@ export interface AnswerRequest {
   id: string
   /** kind=permission：是否放行。 */
   allow?: boolean
+  /**
+   * kind=permission：回了**哪个按钮**（`ask/requested.permissionOptions` 里的 `optionId`；
+   * `spec/permission-response.md`）。认不出的 id 由通道的解析层拒（409，不静默降级）。
+   */
+  optionId?: string
+  /** kind=permission：**改后批准**——改写后的输入（会重过 policy 再执行）。 */
+  modifiedInput?: unknown
   /** kind=question：自由文本答案与选中的 label。 */
   answer?: string
   selected?: string[]
@@ -212,6 +219,14 @@ export interface DaluoServerOptions {
    * **fail-safe 不破**：没有应答就是超时 → 按拒绝收尾（`reason:'timeout'`），绝不静默放行。
    */
   askUser?: (question: string) => Promise<boolean>
+  /**
+   * **结构化**权限确认通道（`spec/permission-response.md`）：与 `askUser` 同款约定（缺省走内建通道，
+   * 显式传入则覆盖），但带**请求方给的选项**与「**改后批准**」。
+   * 内建通道这一侧由 `/answer` 收 `optionId` / `modifiedInput`（页面按 `ask/requested.permissionOptions` 渲染按钮）。
+   */
+  askPermission?: (
+    request: import('@daluo/core/internal').PermissionRequest,
+  ) => Promise<import('@daluo/core/internal').PermissionAnswer>
   /**
    * 结构化提问通道（`ask_user_question` 工具；spec/ask-user-question.md）。
    * **本里程碑补上**——此前服务端完全不接它 ⇒ 模型在 HTTP 会话里问不了问题（工具不注册）。
@@ -670,6 +685,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 应答要写进同一个 `EventLog` 实例（单写者），而实例是 run 内部建的，故按 logFile 索引。
    */
   const channels = new Map<string, AskChannel>()
+  /**
+   * 每会话的**权限授予账本**（`spec/permission-response.md` 决策 3）：`allow-session` 选中后，
+   * 本会话内该工具免这道确认。按 logFile 索引（与 `channels` 同款）——**授予是会话级的**，
+   * 不是进程级的（进程级会让 A 会话批的事在 B 会话生效）。
+   *
+   * 一份账本两个口：**写**在通道（`ask-channel` 的 `settle`）、**读**在 dispatch 的 ask 分支
+   * （经 `RunInput.sessionGrants`）——两处指向同一实例，所以「批了就生效」不需要额外同步。
+   */
+  const grantsBySession = new Map<string, SessionGrants>()
+  const grantsFor = (file: string): SessionGrants => {
+    const 已有 = grantsBySession.get(file)
+    if (已有 !== undefined) return 已有
+    const 新 = createSessionGrants()
+    grantsBySession.set(file, 新)
+    return 新
+  }
   /** 当前这次 run 的通道（每次 /chat 一个；由 onSessionLog 在日志就绪时赋值）。 */
   let runningChannel: AskChannel | undefined
   /**
@@ -1259,6 +1290,23 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // + 进程内等待者，`/answer` 应答即放行。`opts.askUser/askQuestion` 显式传入则覆盖（显式优先）。
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
             askUser: opts.askUser ?? ((question: string) => runningChannel?.askUser(question) ?? Promise.resolve(false)),
+            // 结构化权限确认（spec/permission-response.md）：**优先于** askUser —— 它带请求方给的选项
+            // （允许一次 / 本会话总是允许 / 改后批准 / 拒绝）与「改后批准」；UI 经 `/answer` 回 `optionId`。
+            // **但显式注入的 `askUser` 不许被内建通道顶掉**：那条接缝（嵌入方与既有判据在用）一旦被内建的
+            // 结构化通道覆盖，`askUser` 就再不会被调用，询问退化成「等内建通道超时」（默认 5 分钟）。
+            // 实测踩到：`server-assembly.test.ts` 的 askUser 接缝用例从断言失败变成 30s 超时。
+            // 「显式传入则覆盖（显式优先）」这条既有约定必须逐字遵守，覆盖不了就**不装**。
+            // 通道尚未就绪（理论上工具执行前一定就绪）⇒ deny：fail-safe 偏拒，不放行。
+            ...(opts.askPermission !== undefined
+              ? { askPermission: opts.askPermission }
+              : opts.askUser === undefined
+                ? {
+                    askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
+                      runningChannel?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
+                  }
+                : {}),
+            // 授予的**读门**：与本会话通道同一个账本（写门在通道）——「批了就不再问」靠这一行兑现
+            sessionGrants: grantsFor(logFile),
             askQuestion: opts.askQuestion ?? ((question) => runningChannel?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
             // 流式（spec/streaming.md 演进节）：**由入口选择**（`stream: true`），增量经临时通道 /live 出、
             // **不落日志**（用户拍板过的既决：增量是渲染过程态）。
@@ -1275,7 +1323,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
                 }
               : {}),
             onSessionLog: (sessionLog) => {
-              runningChannel = createAskChannel(sessionLog, opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {})
+              runningChannel = createAskChannel(sessionLog, {
+                ...(opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {}),
+                // 与 `sessionGrants`（下面喂给 dispatch 的读门）**同一个实例**：批了就生效
+                grants: grantsFor(logFile),
+              })
               runningLogs.set(chatLogFile!, sessionLog)
               channels.set(chatLogFile!, runningChannel)
             },
@@ -3054,6 +3106,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         try {
           await channel.answer(req.id, {
             ...(typeof req.allow === 'boolean' ? { allow: req.allow } : {}),
+            ...(typeof req.optionId === 'string' ? { optionId: req.optionId } : {}),
+            ...(req.modifiedInput !== undefined ? { modifiedInput: req.modifiedInput } : {}),
             ...(typeof req.answer === 'string' ? { answer: req.answer } : {}),
             ...(Array.isArray(req.selected) ? { selected: req.selected } : {}),
           })
@@ -3062,6 +3116,76 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(409, { error: error instanceof Error ? error.message : String(error) })
         }
         return json(200, { ok: true })
+      },
+    },
+    {
+      method: 'GET',
+      path: '/grants',
+      // 本会话已授予的**工具确认**（`spec/permission-response.md` 决策 3）：**可枚举**——
+      // 「撤得掉」的前提是「数得出来」（S-01 立下的两条规矩，这里同样成立）。
+      //
+      // **读的是 `grantsBySession` 而不是运行中的通道**（2026-09-22 定）：授予的寿命是**会话级**
+      // （跨回合、跨 run，进程结束才失效），而通道是**每次 /chat 的临时件**（run 收尾就 delete）。
+      // 拿通道当存在性判据会让「这一回合刚批的总是允许，跑完就查不到、也撤不掉」——与那一档
+      // 「本会话内不再询问」的语义直接矛盾。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url } = ctx
+        let sessionFile: string
+        try {
+          sessionFile = resolveSessionFile(sessionsDirOf(activeRoot), url.searchParams.get('session') ?? '')
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // 没授予过 ⇒ 空表（**不是错误**）：问一个没批过的会话本该得到「没有」
+        const 账 = grantsBySession.get(sessionFile)
+        if (账 === undefined) return json(200, { grants: [] })
+        return json(200, {
+          // 形状：**账本视图**（撤销过的也带着 `allowed:false` 报出来——那是审计事实）。
+          // 呈现侧只画 `allowed` 的那几条（面板写的是「本会话**已允许**」）。
+          grants: 账.list().map((row) => ({
+            // 键 → 工具名（本端点只说这一个类别的事；未来若列出别的类别再改形状）
+            toolName: row.key.startsWith('tool:') ? row.key.slice('tool:'.length) : row.key,
+            description: row.description,
+            allowed: row.allowed,
+            ...(row.at !== undefined ? { at: row.at } : {}),
+            ...(row.reason !== undefined ? { reason: row.reason } : {}),
+          })),
+        })
+      },
+    },
+    {
+      method: 'POST',
+      path: '/grants/revoke',
+      // 撤销一个本会话的工具授予（同 `/answer` 的路径门与 cookie 围栏）。
+      //
+      // **幂等**：没有账本 / 没授予过 ⇒ `changed: false`（不是错误——撤销一个不存在的东西
+      // 不该让人处理失败，也与 `SessionGrants.revoke` 的「撤销从未授予过的 = 空操作」同一口径）。
+      // 读的是 `grantsBySession`（见 GET /grants 的注释：授予是会话级、通道是每 run 的临时件）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        let body: unknown
+        try {
+          body = JSON.parse(await request.text())
+        } catch {
+          return json(400, { error: 'body 非 JSON' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; toolName?: unknown }
+        if (typeof req.session !== 'string' || typeof req.toolName !== 'string') {
+          return json(400, { error: '缺 session / toolName' })
+        }
+        let sessionFile: string
+        try {
+          sessionFile = resolveSessionFile(sessionsDirOf(activeRoot), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        const 账 = grantsBySession.get(sessionFile)
+        if (账 === undefined) return json(200, { ok: true, changed: false })
+        return json(200, {
+          ok: true,
+          changed: 账.revoke(req.toolName, { at: new Date().toISOString(), reason: '用户撤销本会话授予' }),
+        })
       },
     },
     {

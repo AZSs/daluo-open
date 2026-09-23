@@ -37,13 +37,34 @@ export const ENV_PASSTHROUGH_VAR = 'DALUO_BASH_ENV_PASSTHROUGH'
  * 给**任意子进程**用的 env：在父环境基础上摘掉敏感变量（名字命中 `SENSITIVE_ENV_PATTERNS`）。
  * `env` 可注入（判据直喂真形状）；`passthrough` 可注入（缺省读 `DALUO_BASH_ENV_PASSTHROUGH`）。
  */
+/**
+ * **授权源接缝**（S-01，`spec/authorization.md`）：装配方把「当前生效的授权视图」注进来，
+ * `scrubbedParentEnv` 据此把**被显式放行**的敏感变量要回来。
+ *
+ * 为什么用模块级接缝而不是参数：`bashTool` 与 `backgroundRegistry` 都是**模块级单例**
+ * （进程级共享，与 `setSandboxProbe`/`setRgProbe` 同款先例），调用点拿不到「这次运行是谁在跑」。
+ * 而授权是**用户级决定**（读一次设置、进程内不变）⇒ 一个进程一份视图是正确粒度。
+ *
+ * **优先级**：显式传参（判据注入）> 授权源 > `DALUO_BASH_ENV_PASSTHROUGH` 环境变量。
+ * 环境变量那条保留为**逃生门**（宿主没接授权面时仍可用，S-07 的既有口径不变）。
+ */
+let 授权放行源: (() => readonly string[]) | undefined
+
+/** 装/卸授权源（卸 = `undefined`；测试之间必须还原，防串台）。 */
+export function setEnvPassthroughSource(fn: (() => readonly string[]) | undefined): void {
+  授权放行源 = fn
+}
+
+/**
+ * 给**任意子进程**用的 env：在父环境基础上摘掉敏感变量（名字命中 `SENSITIVE_ENV_PATTERNS`）。
+ * `env` 可注入（判据直喂真形状）；`passthrough` 可注入（缺省读**授权源** + `DALUO_BASH_ENV_PASSTHROUGH`）。
+ */
 export function scrubbedParentEnv(
   env: NodeJS.ProcessEnv = process.env,
   passthrough?: readonly string[],
 ): NodeJS.ProcessEnv {
-  const 放行 = new Set(
-    (passthrough ?? (env[ENV_PASSTHROUGH_VAR] ?? '').split(',')).map((s) => s.trim()).filter((s) => s !== ''),
-  )
+  const 来源 = passthrough ?? [...(授权放行源?.() ?? []), ...(env[ENV_PASSTHROUGH_VAR] ?? '').split(',')]
+  const 放行 = new Set(来源.map((s) => s.trim()).filter((s) => s !== ''))
   const out: NodeJS.ProcessEnv = {}
   for (const [name, value] of Object.entries(env)) {
     if (放行.has(name)) {

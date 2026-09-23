@@ -770,6 +770,25 @@ const InboxRequeuedSchema = BaseEventSchema.extend({
 })
 
 /**
+ * 权限选项（`spec/permission-response.md` 决策 1）：**效果预置在选项里**——呈现方回 `optionId` 即可，
+ * 不必知道 `allow-session` 是什么意思（对齐 `ZCode/.../zcode-protocol/index.ts:589-597`
+ * 的 `zcodePermissionOptionSchema`）。
+ *
+ * `effect` 是三态放行 + 拒的判别联合：混成一个 `allow` 就再也分不出「这个按钮的语义是什么」。
+ */
+const PermissionOptionSchema = z.object({
+  optionId: z.enum(['allow-once', 'allow-session', 'modify', 'deny']),
+  label: z.string(),
+  description: z.string().optional(),
+  effect: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('allow') }),
+    z.object({ kind: z.literal('allow-session') }),
+    z.object({ kind: z.literal('modify') }),
+    z.object({ kind: z.literal('deny') }),
+  ]),
+})
+
+/**
  * 审批 / 提问（spec/ask-channel.md）：**权限 ask** 原先只有内存哨兵（`spec/c1-permission-ask.md` 决策 5），
  * 「谁在什么时候批了哪次 write .env」无记录；结构化提问的问答本来就落盘（tool-call input / tool/result output）。
  * 这里给两档一个**统一面**：UI 只订阅这一种事件就能弹审批/提问。
@@ -782,6 +801,23 @@ const AskRequestedSchema = BaseEventSchema.extend({
   question: z.string(),
   /** 结构化提问的候选（kind=question 时有意义）。 */
   options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+  /**
+   * 权限确认的选项（kind=permission 时有意义；`spec/permission-response.md` 决策 1）。
+   * **与上面的 `options` 是两个字段**（不是同一个字段的两种形状）：旧 `options` 的语义与判据一字不动，
+   * 而两档的选项形状确实不同（提问是候选文案，确认是**带效果的按钮**）——
+   * 挤进一个 union 会让 permission 的选项以 question 的形状 parse 成功、静默丢掉 `effect`。
+   */
+  permissionOptions: z.array(PermissionOptionSchema).optional(),
+  /** 这次确认是否允许「改后批准」（应答带改写后的输入，且必须重过 policy）。 */
+  allowModify: z.boolean().optional(),
+  /**
+   * 被确认的**工具输入**（kind=permission 时有意义；`spec/permission-response.md`）。
+   *
+   * **为什么可以放在事件里**：它不是新泄露面——同一次调用的 `tool-call` 事件（LLM 原文）
+   * **早就把同一份 input 落在同一个日志文件里**了。而没有它，呈现方**没法预填「要改什么」**，
+   * 「改后批准」在 UI 上就只剩一个让人手写 JSON 的输入框。
+   */
+  input: z.unknown().optional(),
   multiSelect: z.boolean().optional(),
   /** 触发它的工具名（呈现时用来标「批准什么」）。 */
   toolName: z.string().optional(),
@@ -794,6 +830,17 @@ const AskAnsweredSchema = BaseEventSchema.extend({
   id: z.string(),
   /** kind=permission：是否放行。 */
   allow: z.boolean().optional(),
+  /**
+   * 回了**哪个按钮**（`ask/requested.permissionOptions` 里的 `optionId`；`spec/permission-response.md`）。
+   * 刻意用 `z.string()` 而不是同一份 enum：**认不出的 id 要在解析那一层拒**，
+   * 让 schema 拒会把整条已落盘事件判成违规（`asks.failures`），把「客户端答错了」记成「日志坏了」。
+   */
+  optionId: z.string().optional(),
+  /**
+   * 改后批准：**改写后的输入**——审计要的就是它（「这次批准到底批了什么」）。
+   * 冲突命令的批准记录里能读到真跑的那条命令，靠的就是这个字段。
+   */
+  modifiedInput: z.unknown().optional(),
   /** kind=question：自由文本答案 + 选中的 label。 */
   answer: z.string().optional(),
   selected: z.array(z.string()).optional(),

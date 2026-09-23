@@ -365,6 +365,26 @@ daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什�
 缺失 vs 完好三态 / render 纯函数）+ `authorization.test.ts` 的账本判据不变。
 **变异（退出码均 1）**：**M-BB** fail-closed 退回放行 ⇒ 1 红；**M-BC** 幂等写成重复记账 ⇒ 1 红。
 
+### 迁到**通用授权账本**上（2026-09-22，S-01 / `spec/authorization.md`）
+
+**为什么动**：`spec/compat-security.md` §2.3 D2 的实读缺口是「授权散在档位与规则里，**既数不出来也撤不掉**」。
+记忆这一份是当时**唯一**做成了对象的——S-01 把它**通用化**：同一套三态（`allow`/`deny`/**`null` 清除**）、
+同一套两作用域（持久 / 仅本会话）、同一套来源（谁写的），记忆只是其中**一类**对象（`memory:project:<路径>` /
+`memory:global`）。
+
+**迁移口径（三点，判据钉住）**：
+
+| 事项 | 做法 |
+|---|---|
+| 落盘键 | 新键 `authorizations`；**旧键 `memoryGrants` 仍被读**（`legacyMemoryLedger` 翻译，来源标 `legacy`） |
+| 优先级 | 同键时**新账本决定优先**；旧键只补新账本没表过态的对象 |
+| 命令面 | `daluo memory ls\|revoke\|grant` **一字不改**（兼容入口，写进新键）；总览新增 `daluo auth` |
+
+**不静默失效**：老用户此前撤销过的项目，升级后**仍然被撤**——`authorization.test.ts` 与
+`cli/test/memory-grants.test.ts` 各有一条**旧键兼容**判据（装配点那条是真跑：写旧键 → 装出来的记忆工具拒）。
+**词面变化（如实记）**：账本条目从 `granted: boolean` 改成 `decision: 'allow'|'deny'|null` + `scope` + `source`
+（判据的**性质一条没改**，改的是形状）。
+
 ### 出处改为**随调用注入**（2026-09-22，自审中项的两条一起修）
 
 **原实现的两个缺陷**：①出处在 `tools/memory.ts` 里是个**模块级 `let`**，由 runner 每 run 设一次、

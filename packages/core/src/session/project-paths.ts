@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { userConfigDir } from './user-config.ts'
 
 import { loadSettingsSync } from '../settings/settings.ts'
-import { MEMORY_GRANTS_SETTING_KEY, memoryAccessFrom } from '../memory/authorization.ts'
+import { AUTHORIZATION_SETTING_KEY, MEMORY_GRANTS_SETTING_KEY, memoryAccessFrom } from '../memory/authorization.ts'
 import { MemoryLog } from '../memory/memory.ts'
 import type { MemoryStores } from '../agent/tools/memory.ts'
 import { SessionIndex } from './search-index.ts'
@@ -65,28 +65,32 @@ export function globalMemoryFile(): string {
  */
 /**
  * 读用户设置里的授权账本——**三态**（fail-closed 的关键）：
- * `missing`（文件不存在＝没设过＝缺省授权）/ `ok`（读到了，`raw` 可能是 undefined）/ `unreadable`
- * （**存在但读不出来** ⇒ 调用方必须拒）。
+ * `missing`（文件不存在＝没设过＝缺省授权）/ `ok`（读到了；**新键与旧键都带出来**，S-01 迁移）/
+ * `unreadable`（**存在但读不出来** ⇒ 调用方必须拒）。
  *
  * 为什么不复用 `loadSettingsSync`：它把「坏 JSON」吞成空设置（对 UI 设置是对的——坏一份配置不该让 CLI 不可用），
  * 但对**授权**是错的：授权状态「读不到」必须与「没设过」区分，否则一次配置损坏就是一次静默放行。
  */
-export function readMemoryGrantsFile(file: string): { kind: 'missing' } | { kind: 'ok'; raw: unknown } | { kind: 'unreadable'; file: string } {
+export function readAuthorizationFile(
+  file: string,
+): { kind: 'missing' } | { kind: 'ok'; authorizations?: unknown; memoryGrants?: unknown } | { kind: 'unreadable'; file: string } {
   if (!existsSync(file)) return { kind: 'missing' }
   try {
     const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { kind: 'unreadable', file }
     const values = (raw as { values?: unknown }).values
     if (typeof values !== 'object' || values === null || Array.isArray(values)) return { kind: 'unreadable', file }
-    return { kind: 'ok', raw: (values as Record<string, unknown>)[MEMORY_GRANTS_SETTING_KEY] }
+    const 值 = values as Record<string, unknown>
+    // **两个键都读**（S-01 迁移）：新账本 + 旧键（legacy 只读兼容）——老用户的撤销不能因升级静默失效。
+    return { kind: 'ok', authorizations: 值[AUTHORIZATION_SETTING_KEY], memoryGrants: 值[MEMORY_GRANTS_SETTING_KEY] }
   } catch {
     return { kind: 'unreadable', file }
   }
 }
 
 export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
-  const 读 = readMemoryGrantsFile(globalSettingsFile())
-  const 授权账本 = 读.kind === 'ok' ? 读.raw : undefined
+  const 读 = readAuthorizationFile(globalSettingsFile())
+  const 授权源 = 读.kind === 'ok' ? { authorizations: 读.authorizations, memoryGrants: 读.memoryGrants } : {}
   return {
     projects: await MemoryLog.restore(projectMemoryFile(cwd)),
     global: await MemoryLog.restore(globalMemoryFile()),
@@ -101,7 +105,7 @@ export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
           reason: `已拒绝：无法确认${谁}的授权状态（用户设置文件读不出来：${读.file}）——fail-closed；修好或删掉该文件即可恢复。`,
         }
       }
-      return memoryAccessFrom(授权账本, scope === 'global' ? { scope: 'global' } : { scope: 'project', project: cwd })
+      return memoryAccessFrom(授权源, scope === 'global' ? { scope: 'global' } : { scope: 'project', project: cwd })
     },
   }
 }
