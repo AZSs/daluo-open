@@ -9,6 +9,7 @@ import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-poin
 import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
+import { permissionOptionsFor } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 
 export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
@@ -180,6 +181,31 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   return (exec) => {
     const input = (exec.input ?? {}) as Record<string, unknown>
 
+    /**
+     * ask 的**唯一收口**（`spec/permission-response.md` 决策 1）：所有 ask 生成点都经这里，
+     * 于是「这次该给哪几个按钮」只有一处决定（呈现方只回 `optionId`，不必解释会话语义）。
+     *
+     * **为什么不在这一层查会话授予**：policy 是**按根装配一份**的（`decisionFor` 按根缓存），
+     * 而会话授予是**每会话**的——在这里查就得引入「当前会话」这种可变全局，两个会话并发时**会串权**。
+     * 故授予的读门放在 `executeCall`（那里的 ctx 天然是会话级），见 `tool-dispatch.ts` 的 ask 分支。
+     * **判「这次确认能不能被记住」的依据是选项本身**（有 `allow-session` 才可查授予）——
+     * 这正是「选项由请求方给出」的另一个用途：效果的归属也由请求方声明。
+     */
+    const 问 = (
+      question: string,
+      askInput: unknown,
+      opts: { 可会话记忆: boolean },
+    ): PreExecuteOutcome => {
+      const 允许改写 = exec.meta?.shell === true
+      return {
+        kind: 'ask',
+        question,
+        input: askInput,
+        options: permissionOptionsFor({ 可会话记忆: opts.可会话记忆, 允许改写 }),
+        ...(允许改写 ? { allowModify: true } : {}),
+      }
+    }
+
     // plan 模式只读护栏（spec/plan-mode.md）：活跃时只放行只读工具 + 只读安全 bash 命令，
     // 其余有副作用工具 deny / 非只读 bash ask。**护栏非安全边界**（bash 重定向等残余，真边界是沙箱/OS 权限）。
     if (exec.mode === 'plan') {
@@ -206,7 +232,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         if (hasActiveSandbox()) {
           return { kind: 'allow', input: { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true }, shellTier: 'read-only' } }
         }
-        return { kind: 'ask', question: `plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, input: bashInput(input, config) }
+        return 问(`plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: false })
       }
       if (exec.meta?.shell) {
         const command = typeof input.command === 'string' ? input.command : ''
@@ -221,7 +247,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return { kind: 'deny', reason: `plan 模式只读：bash ${escape.detail}（cwd=${config.cwd}）` }
         }
         if (escape.kind === 'ambiguous') {
-          return { kind: 'ask', question: `plan 模式只读：bash 目录目标无法静态判定，需确认（${escape.detail}）`, input: bashInput(input, config) }
+          return 问(`plan 模式只读：bash 目录目标无法静态判定，需确认（${escape.detail}）`, bashInput(input, config), { 可会话记忆: false })
         }
         // ③ 有 OS 沙箱后端 → **放行任意命令**，但把沙箱切**只读档**（写被 OS 拒、读照跑）。
         //    见 spec/sandbox.md 演进节 + spec/plan-mode.md 演进节：把「plan 期间不许写」交给 OS 强制，
@@ -240,7 +266,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) {
           return { kind: 'allow', input: bashInput(input, config) }
         }
-        return { kind: 'ask', question: `plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, input: bashInput(input, config) }
+        return 问(`plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, bashInput(input, config), { 可会话记忆: false })
       }
       // 唯一例外：计划文件（spec/plan-mode.md 演进节）——只写 plans/ 下的 .md，其余仍拒
       if (isPlanFileWrite(exec.toolName, input, config.cwd)) return { kind: 'allow', input }
@@ -263,7 +289,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
       }
       if (escape.kind === 'ambiguous') {
-        return { kind: 'ask', question: `bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, input: bashInput(input, config) }
+        return 问(`bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true })
       }
       // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）。
       // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
@@ -277,19 +303,19 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
         if (rule.action === 'ask' || !bashAutoApprove(getProfile(), config, program)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
-          return { kind: 'ask', question: `bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
+          return 问(`bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true })
         }
         return { kind: 'allow', input: bashInput(input, config) }
       }
       // ask 规则（子串）
       for (const c of askCommands) {
         if (command.includes(c)) {
-          return { kind: 'ask', question: `bash 命令需用户确认（命中规则 "${c}"）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
+          return 问(`bash 命令需用户确认（命中规则 "${c}"）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true })
         }
       }
       const program = tokens.ok ? tokens.tokens[0] : undefined
       if (!bashAutoApprove(getProfile(), config, program)) {
-        return { kind: 'ask', question: `bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, input: bashInput(input, config) }
+        return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true })
       }
       return { kind: 'allow', input: bashInput(input, config) }
     }
@@ -311,11 +337,13 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 档位判定复用 bash 的**同一个函数**（program=undefined：没有程序名可谈「只读安全命令」）。
       // 抄一份逻辑必然漂移，所以这里不复制那份条件。
       if (!bashAutoApprove(profile, config, undefined)) {
-        return {
-          kind: 'ask',
-          question: `终端会话需用户确认（profile=${profile} 非自动放行）：shell 能写文件，而交互式会话没法逐条命令判${bareRunCaveat(config)}`,
-          input: bashInput(input, config),
-        }
+        return 问(
+          `终端会话需用户确认（profile=${profile} 非自动放行）：shell 能写文件，而交互式会话没法逐条命令判${bareRunCaveat(config)}`,
+          bashInput(input, config),
+          // **不记会话**：交互式终端「每次调用都是不同代码」——参考原文的理由是「持久规则不是
+          // 『记住这次决定』，而是把这道确认永久关掉」（`permission-options.ts:56-59`）。
+          { 可会话记忆: false },
+        )
       }
       // 沙箱规格与 `bashInput` 同款（同一处构造）：workspace 档自动放行时它必在（上面的判定保证）。
       return {
@@ -329,7 +357,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     // 非路径、非 shell 的工具此前**没有任何档位约束**（走到函数末尾"非路径工具放行"），
     // 于是 read-only 档下 web_fetch 与插件写的网络工具可以自由出网；这条补的就是那一档。
     if (exec.meta?.external === true && getProfile() !== 'danger-full') {
-      return { kind: 'ask', question: `${exec.toolName} 会直接访问外部世界，需用户确认（profile=${getProfile()}）`, input: exec.input }
+      return 问(`${exec.toolName} 会直接访问外部世界，需用户确认（profile=${getProfile()}）`, exec.input, { 可会话记忆: true })
     }
 
     // 路径类工具（read/write/edit/lsp/multiedit）：路径逃逸 cwd → 拒绝；ask paths 命中 → 问用户；read-only profile gate
@@ -353,7 +381,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         const abs = isAbsolute(path) ? path : resolve(config.cwd, path)
         for (const ap of askPaths) {
           if (abs === resolve(config.cwd, ap) || abs.startsWith(resolve(config.cwd, ap) + sep)) {
-            return { kind: 'ask', question: `${exec.toolName} ${ap} 需用户确认（路径 ${abs}）`, input }
+            return 问(`${exec.toolName} ${ap} 需用户确认（路径 ${abs}）`, input, { 可会话记忆: true })
           }
         }
       }
@@ -372,7 +400,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(getProfile(), false)) {
-          return { kind: 'ask', question: `${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）`, input }
+          return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）`, input, { 可会话记忆: true })
         }
       }
       // 只读路径工具放行时注入 cwd + ro 沙箱（grep/glob 消费）；写工具 input 不动

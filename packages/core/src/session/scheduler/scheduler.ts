@@ -39,6 +39,18 @@ export interface StepContext {
   }
   /** 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny；缺省无通道 = fail-safe deny。 */
   askUser?: (question: string) => Promise<boolean>
+  /**
+   * 结构化权限确认通道（`spec/permission-response.md`）：**优先于** `askUser`。
+   * 带**由请求方给出的选项**与「**改后批准**」（改写输入必须重过 policy）；两条都没给 ⇒ fail-safe deny 照旧。
+   */
+  askPermission?: (
+    request: import('../../session/ask-channel.ts').PermissionRequest,
+  ) => Promise<import('../../session/ask-channel.ts').PermissionAnswer>
+  /**
+   * **本会话的授予读门**（`spec/permission-response.md` 决策 3）：`allow-session` 选中过的工具免这道确认。
+   * 与 `askPermission` 同一会话级事实的两面（写门在通道、读门在这里），缺省不传 = 每次照问。
+   */
+  sessionGrants?: { has(toolName: string): boolean }
   /** 本次会话附加系统指令（per-run，如角色/约束；system-prompt 组装 task 段）。 */
   extraSystem?: string
   /** 当前日期快照（会话锚定；经动态 context 块 kind=date 注入，跨轮字节稳定在 system 外）。 */

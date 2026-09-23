@@ -4,6 +4,7 @@
  */
 import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
+import type { PermissionOption } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 import { renderCompactionAttachments } from './compaction.ts'
 
@@ -36,6 +37,15 @@ export interface AskRequest {
   kind: 'permission' | 'question'
   question: string
   options?: { label: string; description?: string }[]
+  /**
+   * 权限确认的选项（`spec/permission-response.md` 决策 1）：**由请求方给出**，含选中效果。
+   * 与上面的 `options`（结构化提问的候选）是两个字段——形状不同，见 `event/schema.ts` 的说明。
+   */
+  permissionOptions?: PermissionOption[]
+  /** 这次确认是否允许「改后批准」。 */
+  allowModify?: boolean
+  /** 被确认的工具输入（呈现方据此预填「要改什么」——见 `event/schema.ts` 的说明）。 */
+  input?: unknown
   multiSelect?: boolean
   toolName?: string
   expiresAt?: string
@@ -320,6 +330,9 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
           kind: event.kind,
           question: event.question,
           ...(event.options !== undefined ? { options: event.options } : {}),
+          ...(event.permissionOptions !== undefined ? { permissionOptions: event.permissionOptions } : {}),
+          ...(event.allowModify !== undefined ? { allowModify: event.allowModify } : {}),
+          ...(event.input !== undefined ? { input: event.input } : {}),
           ...(event.multiSelect !== undefined ? { multiSelect: event.multiSelect } : {}),
           ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
           ...(event.expiresAt !== undefined ? { expiresAt: event.expiresAt } : {}),

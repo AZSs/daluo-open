@@ -27,6 +27,7 @@ import { createGitCommitTool } from './tools/git-commit.ts'
 import { createComputerUseAssembly } from '../computer-use/cua-driver.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
 import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
+import { installEnvPassthroughFromSettings } from '../authorization/env-passthrough.ts'
 
 export interface ToolAssembly {
   tools: Tool[]
@@ -65,6 +66,11 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   // 记忆（spec/a4-memory.md）：projects + global 两个 scope——**别只 restore projects**
   // （HTTP 入口曾漏 global，导致那边 recall 少一半）
   const memory = enableMemory ? input.memory ?? (await restoreMemoryStores(cwd)) : undefined
+
+  // 授权面（S-01，spec/authorization.md）：把「被显式放行的敏感环境变量」接到子进程环境那条路上。
+  // **单点装配**：所有产品入口（CLI run/chat、MCP、HTTP 服务、库调用）都经过本函数；不在这里装，
+  // 账本上写着「已放行」而子进程仍读不到——那就是装饰（判据真跑子进程看得到/看不到）。
+  installEnvPassthroughFromSettings()
 
   // LSP（spec/c3-lsp.md 演进）：工具 + 后置诊断 probe 共用一个 manager（同 config 不双 spawn）
   const lspConfigs = (input.enableLsp ?? true) ? parseLspServersEnv(env) : undefined

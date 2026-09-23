@@ -41,7 +41,15 @@ async function main() {
     )
     return
   }
-  // `daluo memory`：记忆授权的**写入方**（spec/a4-memory.md 演进；自审严重项「账本没有写入方」）
+  // `daluo auth`：授权账本的**聚合总览 + 写入口**（S-01，spec/authorization.md）——本地状态、无需凭证
+  if (command === 'auth') {
+    const { runAuthCommand } = await import('./auth.ts')
+    const r = await runAuthCommand({ args: args.slice(1), cwd: process.cwd() })
+    if (r.out !== '') process.stdout.write(r.out)
+    if (r.exitCode !== 0) process.exit(r.exitCode)
+    return
+  }
+  // `daluo memory`：记忆授权的**兼容入口**（spec/a4-memory.md 演进 + S-01 起走通用账本）
   // ——本地状态管理、不需要 LLM 凭证，故与 ls/usage/config 同组放在引导之前。
   if (command === 'memory') {
     const { runMemoryGrantCommand } = await import('./memory-grants.ts')
@@ -175,7 +183,8 @@ async function main() {
         '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
-        '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（撤销后该对象不可读写；无需凭证）\n' +
+        '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
+        '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
     )

@@ -159,6 +159,21 @@ export interface RunInput {
    */
   askUser?: (question: string) => Promise<boolean>
   /**
+   * 结构化权限确认通道（`spec/permission-response.md`）：**优先于** `askUser`——
+   * 它带**由请求方给出的选项**（`allow-once` / `allow-session` / `modify` / `deny`）与
+   * **改后批准**（应答带改写后的输入，且那条输入必须重过 policy）。
+   * 缺省不传且 `askUser` 也不传 = fail-safe deny 照旧（既有行为逐字不变）。
+   */
+  askPermission?: (
+    request: import('../session/ask-channel.ts').PermissionRequest,
+  ) => Promise<import('../session/ask-channel.ts').PermissionAnswer>
+  /**
+   * **本会话的授予读门**（`spec/permission-response.md` 决策 3）：`allow-session` 选中过的工具免这道确认。
+   * 与 `askPermission` 同一份会话级事实的两面（写门在通道、读门在 dispatch）——
+   * 装配方通常把 `askChannel.grants` 的形状递进来，两处指向同一个账本。
+   */
+  sessionGrants?: { has(toolName: string): boolean }
+  /**
    * 问答通道（spec/ask-user-question.md）：LLM 主动向用户提问。与权限 confirm 分离——
    * 无通道则 ask_user_question 工具**不注册**（模型不可见），不做 fail-safe 分支。
    * chat 装配 readline；tui/run/server 缺省不提供。
@@ -725,6 +740,10 @@ export class AgentRunner {
               ...(input.env ? { env: input.env } : {}),
               ...(input.skills ? { skills: input.skills } : {}),
               ...(input.askUser ? { askUser: input.askUser } : {}),
+              // 结构化权限确认同样继承（成员与 Lead 能力面应当一致）：否则成员永远只能走布尔旧路，
+              // 「改后批准」与「本会话总是允许」在主代理可用、在成员身上消失。
+              ...(input.askPermission ? { askPermission: input.askPermission } : {}),
+              ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
               ...(input.askQuestion ? { askQuestion: input.askQuestion } : {}),
               // autoRecall 继承（成员应能召回项目约定，否则看不到项目记忆）；
               // autoExtract **刻意不继承**：成员是「被派活的执行体」不是会话终结点——
@@ -949,6 +968,9 @@ export class AgentRunner {
       ...(autoRecall ? { autoRecall, autoRecallLimit, memorySession } : {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
+      // 结构化权限确认（spec/permission-response.md）：与 askUser 并存、优先级更高（dispatch 那一侧定）
+      ...(input.askPermission ? { askPermission: input.askPermission } : {}),
+      ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),

@@ -10,6 +10,7 @@
 import type { Context } from '@daluo/cordis'
 import type { ChatMessage } from '../llm/client.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from '../agent/tool.ts'
+import type { PermissionOption } from '../agent/permission-options.ts'
 
 /** 请求前待定/可改的 LLM 请求承载（messages 复用 transport ChatMessage 单一类型源）。 */
 export interface PendingRequest {
@@ -27,11 +28,17 @@ export interface ToolPreExecution {
   mode?: 'plan' | 'normal'
 }
 
-/** pre-execute 结果：allow 放行（可改写 input）/ deny 拒 / ask 问用户（可带允许后 input）/ complete 短路带结果。 */
+/**
+ * pre-execute 结果：allow 放行（可改写 input）/ deny 拒 / ask 问用户（可带允许后 input）/ complete 短路带结果。
+ *
+ * ask 的两个新字段（`spec/permission-response.md`）都是**请求方给**的，不是呈现方猜的：
+ * `options` = 这次该给哪几个按钮（含选中效果，见 `agent/permission-options.ts`）；
+ * `allowModify` = 是否允许「改后批准」（应答带改写后的输入，**且必须重过 policy**）。
+ */
 export type PreExecuteOutcome =
   | { kind: 'allow'; input: unknown }
   | { kind: 'deny'; reason: string }
-  | { kind: 'ask'; question: string; input?: unknown }
+  | { kind: 'ask'; question: string; input?: unknown; options?: PermissionOption[]; allowModify?: boolean }
   | { kind: 'complete'; output: unknown }
 
 /** 工具 execute 载荷（input 已经 pre 改写）。 */

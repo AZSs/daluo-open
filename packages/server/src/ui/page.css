@@ -1248,6 +1248,24 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask[data-mode="question"] #ask-q{flex:0 0 auto;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ask button:disabled{opacity:.5;cursor:default}
 #ask button{border:1px solid var(--line);border-radius:6px;padding:.25rem .8rem;cursor:pointer}
+/* 权限选项（spec/permission-response.md 决策 1）：按钮**由请求方给的选项表**渲染——
+   事件带了 permissionOptions 就用它，那两枚固定按钮收起来（同一件事不许有两套入口）；
+   没带（旧会话的事件）⇒ 容器为空，固定那两枚照旧兜底。 */
+#ask #ask-opts{display:flex;gap:.4rem;flex-wrap:wrap}
+#ask #ask-opts:empty{display:none}
+#ask[data-opts="1"] #ask-allow,#ask[data-opts="1"] #ask-deny{display:none}
+/* 改后批准（决策 2）：同一条 bar 再加一个输入框。与问答那档的差别是**原问题与选项都还在**——
+   改了主意能直接点「拒绝」，不会被这一个输入框困住（这也是它不回落到只读提示的原因）。 */
+#ask[data-mode="modify"]{flex-wrap:wrap}
+#ask[data-mode="modify"] #ask-q{flex:1 1 100%;max-width:100%}
+/* 本会话已授予的「总是允许」（决策 3）：一枚工具一片、撤销一键可达。空表整块 hidden——
+   「没授予」是一件无需占用版面的事（与 /grants 回空表同一条口径）。 */
+.askgrants{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.4rem .75rem;border-top:1px solid var(--line);background:var(--soft);font-size:12px}
+.askgrants .ghead{color:var(--muted)}
+.askgrants .gchip{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--line);border-radius:999px;corner-shape:round;padding:.1rem .15rem .1rem .55rem;background:var(--bg)}
+.askgrants .gname{color:var(--fg)}
+.askgrants .grevoke{border:0;background:transparent;color:var(--muted);cursor:pointer;font:inherit;padding:.1rem .4rem;border-radius:999px;corner-shape:round}
+.askgrants .grevoke:hover{color:var(--fg);background:var(--soft)}
 /* composer 卡片（dsh InputBar.card）：22px 圆角 + input-major 底 + elevation-soft（描边起头的柔光），
    顶部 8px 内边距、行距 12px、宽度 = 内容列宽 + 32px。 */
 form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto 8px;padding:8px 0 0;border-radius:22px;background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}

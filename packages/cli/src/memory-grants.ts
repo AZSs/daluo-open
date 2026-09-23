@@ -1,71 +1,49 @@
 /**
- * `daluo memory`：**记忆授权的写入方**（spec/a4-memory.md 演进「记忆是可授权对象」）。
+ * `daluo memory`：记忆授权的**兼容入口**（原「唯一写入方」，`spec/a4-memory.md` 演进）。
  *
- * **为什么必须有它**（2026-09-22 自审严重项）：守卫那一侧早就写好了（撤销 ⇒ 三个记忆工具 + 自动提取一律拒），
- * 但**没有任何地方能写下这个撤销**——用户只能手改 `~/.config/daluo/settings.json`，
- * 而手改一个 `0600` 的 JSON 等于「这条轴在产物里是装饰」。本文件把它做成一条命令。
+ * **2026-09-22 起它长在通用授权账本上**（S-01，`spec/authorization.md`）：三个动词与语义一字不改
+ * （`ls` / `revoke` / `grant`，缺省对象 = 当前目录这个项目），但**落的键从 `memoryGrants` 换成
+ * `authorizations`**（旧键仍被读兼容 ⇒ 老用户的撤销不失效）。总览与写入口与 `daluo auth` **同一份实现**，
+ * 本文件只做「`--global|--project` → 记忆对象」的映射——两套写路径必然漂，所以不抄第二份。
  *
- * 命令面（三个动作，全在**用户级设置**里落一条可审计的决定）：
- * - `daluo memory` / `daluo memory ls`：列出每个对象的当前状态（含撤销时刻与原因）
- * - `daluo memory revoke [--global|--project <path>]`：撤销（缺省 = 当前目录这个项目）
- * - `daluo memory grant  [--global|--project <path>]`：恢复
- *
- * 退出码：0 成功 / 2 用法错误（与 `daluo workspace`/`queue` 同款）。
+ * 退出码：0 成功 / 2 用法错误（与 `daluo auth`/`workspace`/`queue` 同款）。
  */
-import { loadSettingsSync, saveSettings, setSetting } from '@daluo/core/internal'
-import { globalSettingsFile } from '@daluo/core/internal'
 import {
-  MEMORY_GRANTS_SETTING_KEY,
+  authorizationView,
+  evaluateAuthorization,
   memoryGrantTargetFor,
-  normalizeMemoryGrants,
-  setMemoryGrant,
-  type MemoryGrantLedger,
-  type MemoryGrantTarget,
+  targetFromKey,
 } from '@daluo/core/internal'
+import { loadSettingsSync } from '@daluo/core/internal'
+import { globalSettingsFile } from '@daluo/core/internal'
+import { normalizeAuthorizationLedger } from '@daluo/core/internal'
+import { runAuthCommand, type AuthCommandResult } from './auth.ts'
 
-/**
- * 记账本（**唯一写入口**）：读设置 → `setMemoryGrant`（纯函数）→ 写回设置。
- * `settingsFile` 可注入（测试用临时 `XDG_CONFIG_HOME`，绝不碰用户真实配置）。
- */
-export async function writeMemoryGrant(input: {
-  settingsFile: string
-  target: MemoryGrantTarget
-  granted: boolean
-  reason?: string
-  now?: Date
-}): Promise<{ ledger: MemoryGrantLedger; changed: boolean }> {
-  const settings = loadSettingsSync(input.settingsFile)
-  const 前 = normalizeMemoryGrants(settings.values[MEMORY_GRANTS_SETTING_KEY])
-  const { granted: 后 } = setMemoryGrant(前, input.target, input.granted, {
-    at: (input.now ?? new Date()).toISOString(),
-    ...(input.reason !== undefined ? { reason: input.reason } : {}),
-  })
-  const changed = 后 !== 前
-  if (changed) {
-    await saveSettings(input.settingsFile, setSetting(settings, MEMORY_GRANTS_SETTING_KEY, 后))
-  }
-  return { ledger: 后, changed }
-}
+/** 记忆对象的账本键（`memory:project:/w` / `memory:global`）——判据与渲染共用一处。 */
+export { memoryGrantTargetFor as memoryLedgerKey } from '@daluo/core/internal'
 
-/** 渲染授权总览（**纯函数**，供 CLI 与判据共用）。 */
-export function renderMemoryGrants(ledger: MemoryGrantLedger, opts: { cwd: string }): string {
+/** 渲染记忆授权总览（**纯函数**；只看记忆那两类对象）。**文案与 S-01 之前一字不差**（用户可见面不该因内部换账本而变）。 */
+export function renderMemoryGrants(ledger: unknown, opts: { cwd: string }): string {
+  const view = authorizationView(ledger)
+  const 当前项目键 = memoryGrantTargetFor({ scope: 'project', project: opts.cwd })
+  const 全部键 = [...new Set([...Object.keys(view.persistent), 当前项目键, 'memory:global'])].sort()
   const 行: string[] = ['记忆授权（撤销后该对象的记忆不可读也不可写；历史记忆不删）：']
-  const 当前项目 = memoryGrantTargetFor({ scope: 'project', project: opts.cwd })
-  const 全部键 = [...new Set([...Object.keys(ledger), 当前项目, 'global'])].sort()
   for (const key of 全部键) {
-    const entry = ledger[key]
-    const 哪个 = key === 'global' ? 'global（全局记忆）' : `project ${key.slice('project:'.length)}${key === 当前项目 ? '（当前目录）' : ''}`
-    const 态 = entry === undefined || entry.granted ? '已授权' : `**已撤销**（${entry.at}${entry.reason !== undefined ? `，原因：${entry.reason}` : ''}）`
-    行.push(`  ${哪个}：${态}`)
+    const target = targetFromKey(key)
+    if (target.kind !== 'memory') continue
+    const verdict = evaluateAuthorization(view, target)
+    const 谁 = target.scope === 'global' ? 'global（全局记忆）' : `project ${target.project}${key === 当前项目键 ? '（当前目录）' : ''}`
+    const 条目 = view.persistent[key] ?? view.session?.[key]
+    const 尾巴 = 条目?.reason !== undefined ? `，原因：${条目.reason}` : ''
+    const 态 = verdict.basis === 'allow' ? '已授权'
+      : verdict.basis === 'deny' ? `**已撤销**（${verdict.entry!.at}${尾巴}）`
+        : 条目 !== undefined ? `**已清除**（回落缺省 ⇒ ${verdict.allowed ? '已授权' : '已撤销'}；${条目.at}）` : '已授权'
+    行.push(`  ${谁}：${态}`)
   }
   return `${行.join('\n')}\n`
 }
 
-export interface MemoryGrantCommandResult {
-  exitCode: number
-  /** 要打印的文本（空 = 不打印）。 */
-  out: string
-}
+export interface MemoryGrantCommandResult extends AuthCommandResult {}
 
 /**
  * 命令实现（可直测：注入 `settingsFile`/`cwd`/`now`，不读真实用户配置、不 exit）。
@@ -79,36 +57,41 @@ export async function runMemoryGrantCommand(input: {
 }): Promise<MemoryGrantCommandResult> {
   const settingsFile = input.settingsFile ?? globalSettingsFile()
   const 动作 = input.args[0] ?? 'ls'
-  const 目标 = 解析目标(input.args.slice(1), input.cwd)
-  if (目标 === undefined) {
-    return { exitCode: 2, out: `daluo memory ${动作}: 目标不合法——用 --global 或 --project <路径>\n` }
-  }
-  if (动作 === 'ls') {
+  // `ls` 走记忆视角的渲染（老文案不变：只列记忆两类对象）；其余动词直接转交 `daluo auth` 的同一实现。
+  if (动作 === 'ls' || input.args.length === 0) {
     if (input.args.length > 1) return { exitCode: 2, out: 'daluo memory ls: 不接受额外参数\n' }
-    const ledger = normalizeMemoryGrants(loadSettingsSync(settingsFile).values[MEMORY_GRANTS_SETTING_KEY])
+    const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values.authorizations)
     return { exitCode: 0, out: renderMemoryGrants(ledger, { cwd: input.cwd }) }
   }
   if (动作 !== 'revoke' && 动作 !== 'grant') {
     return { exitCode: 2, out: `daluo memory: 未知动作 ${动作}（ls | revoke | grant）\n` }
   }
-  const reason = 取值(input.args.slice(1), '--reason')
-  const { ledger, changed } = await writeMemoryGrant({
+  const 目标 = 解析记忆对象(input.args.slice(1), input.cwd)
+  if (目标 === undefined) {
+    return { exitCode: 2, out: `daluo memory ${动作}: 目标不合法——用 --global 或 --project <路径>\n` }
+  }
+  // 交给 `daluo auth` 的同一实现（同一次写、同一份总览口径）——**只换渲染**成记忆视角
+  const r = await runAuthCommand({
+    args: [动作, ...(目标.scope === 'global' ? ['--global'] : ['--project', 目标.project]), ...记忆理由(input.args.slice(1))],
+    cwd: input.cwd,
     settingsFile,
-    target: 目标,
-    granted: 动作 === 'grant',
-    ...(reason !== undefined ? { reason } : {}),
     ...(input.now !== undefined ? { now: input.now } : {}),
   })
-  const 谁 = 目标.scope === 'global' ? 'global' : `project:${目标.project}`
-  const 尾巴 = changed ? '' : '（状态未变，未重复记账）'
-  return {
-    exitCode: 0,
-    out: `已${动作 === 'grant' ? '恢复' : '撤销'} ${谁} 的记忆授权${尾巴}；**下一次运行生效**。\n${renderMemoryGrants(ledger, { cwd: input.cwd })}`,
-  }
+  if (r.exitCode !== 0) return r
+  const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values.authorizations)
+  // 幂等那一支的说明（「未重复记账」）从同一实现里带过来——不再自己判一次（两处判定必然漂）
+  const 尾巴 = r.out.includes('未重复记账') ? '（状态未变，未重复记账）' : ''
+  const 一行 = `已${动作 === 'grant' ? '恢复' : '撤销'} ${目标.scope === 'global' ? 'global' : `project:${目标.project}`} 的记忆授权${尾巴}；**下一次运行生效**。\n`
+  return { exitCode: 0, out: `${一行}${renderMemoryGrants(ledger, { cwd: input.cwd })}` }
+}
+
+function 记忆理由(args: readonly string[]): string[] {
+  const i = args.indexOf('--reason')
+  return i < 0 ? [] : ['--reason', args[i + 1]!]
 }
 
 /** `--global` 或 `--project <路径>`（缺省 = 当前目录这个项目）。 */
-function 解析目标(args: readonly string[], cwd: string): MemoryGrantTarget | undefined {
+function 解析记忆对象(args: readonly string[], cwd: string): { scope: 'project'; project: string } | { scope: 'global' } | undefined {
   if (args.includes('--global')) return { scope: 'global' }
   const project = 取值(args, '--project')
   if (project !== undefined) return project.trim() === '' ? undefined : { scope: 'project', project }

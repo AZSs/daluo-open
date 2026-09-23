@@ -2,6 +2,9 @@
   'use strict'
   var $ = function (id) { return document.getElementById(id) }
   var current = null, es = null, seen = null, tools = null, askId = null
+  // 当前这条确认的**选项**与**被确认的输入**（spec/permission-response.md）：选项由请求方给出，
+  // 输入用于「改后批准」的预填。两者都随 hideAsk 清掉（换会话/已应答都不该留着上一条的）。
+  var askOptions = null, askInput = null
   var rawBySeq = {} // seq → 事件原文（详情面板的「原始内容」读它；换会话清空——同 seen 的生命周期）
   var cmdRows = {} // commandId → 那一行正文节点（command/run 起、command/done 接；换会话清空）
   /**
@@ -1705,7 +1708,7 @@
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) }).then(function (res) {
       if (!res.ok) return note('操作失败：' + (res.j.error || '未知错误'))
       if (path === '/sessions/rename') titleOf[name] = res.j.title
-      if (path === '/sessions/delete' && current === name) { current = null; $('title').textContent = '' }
+      if (path === '/sessions/delete' && current === name) { current = null; $('title').textContent = ''; loadGrants() }
       loadSessions()
     }).catch(function (e) { note('操作失败：' + e) })
   }
@@ -1791,6 +1794,7 @@
       if (j.running === true) { setRunning(true); openLive(name) }
     }).catch(function () { /* 问不到就不订 */ })
     loadQueue()
+    loadGrants() // 会话授予是**每会话一份**：换会话就换一份账（没在跑时服务端回空表，整块自动收起）
   }
 
   /**
@@ -1798,11 +1802,15 @@
    * 重放历史会话时，历史里的 ask/requested 早已失效，弹一条注定 409 的审批条是误导。
    * （本注释在 template literal 里：**不能出现反引号**——它会提前闭合模板。这条踩过一次。）
    */
-  function showAsk(id, question) {
+  function showAsk(id, question, options, input) {
     loadSessions() // 侧栏那格"等你拍板"要及时亮（状态是从日志判的，重列即拿到）
     var session = current
+    askOptions = Array.isArray(options) && options.length > 0 ? options : null
+    askInput = input === undefined ? null : input
     $('ask-q').textContent = '需要你拍板：' + question
     $('ask').className = 'on'
+    $('ask').setAttribute('data-opts', askOptions ? '1' : '')
+    renderAskOptions()
     $('ask-allow').disabled = true; $('ask-deny').disabled = true
     fetch('/running?session=' + encodeURIComponent(session)).then(function (r) { return r.json() }).then(function (j) {
       if (current !== session || askId !== id) return  // 期间换了会话/已收起
@@ -1815,7 +1823,62 @@
     }).catch(function () { askId = id })
     $('ask-allow').disabled = false; $('ask-deny').disabled = false
   }
-  function hideAsk() { askId = null; $('ask').className = ''; $('ask').setAttribute('data-mode', ''); loadSessions() }
+
+  /**
+   * 按**请求方给的选项**渲染按钮（spec/permission-response.md 决策 1）：每枚按钮只带 optionId 与
+   * 它的人话名字——语义（允许一次 / 本会话总是允许 / 改后批准 / 拒绝）由服务端解析，页面不解释它。
+   * 事件没带选项时（旧会话的事件）容器为空，回落到那两枚固定的允许/拒绝按钮。
+   * （本注释在页面资源文件里：不写反引号。）
+   */
+  function renderAskOptions() {
+    var box = $('ask-opts')
+    while (box.firstChild) box.removeChild(box.firstChild)
+    if (!askOptions) return
+    for (var i = 0; i < askOptions.length; i += 1) {
+      var o = askOptions[i]
+      var b = document.createElement('button')
+      b.textContent = o.label || o.optionId
+      if (o.description) b.title = o.description
+      b.setAttribute('data-option', o.optionId)
+      b.onclick = (function (optionId) { return function () { answerOption(optionId) } })(o.optionId)
+      box.appendChild(b)
+    }
+  }
+
+  /**
+   * 一枚选项被点了。**「改后批准」不是一次应答**（它还要一个改写后的输入）⇒ 切到输入态、
+   * 不收起这条 bar；其余选项都是一次应答。
+   */
+  function answerOption(optionId) {
+    if (optionId === 'modify') {
+      var 原命令 = askInput && typeof askInput === 'object' ? askInput.command : null
+      $('ask').setAttribute('data-mode', 'modify')
+      $('ask-q').textContent = '改后批准：改完再提交（会重新过一遍权限判定）'
+      var box = $('ask-text')
+      box.value = typeof 原命令 === 'string' ? 原命令 : ''
+      box.placeholder = '改写后的命令（Enter 提交）'
+      box.removeAttribute('hidden')
+      $('ask-send').removeAttribute('hidden')
+      $('ask-send').disabled = (box.value || '').trim() === ''
+      try { box.focus() } catch (e) { void e }
+      return
+    }
+    answerDecision({ optionId: optionId })
+  }
+  function hideAsk() {
+    askId = null
+    askOptions = null
+    askInput = null
+    $('ask').className = ''
+    $('ask').setAttribute('data-mode', '')
+    $('ask').setAttribute('data-opts', '')
+    var box = $('ask-opts')
+    while (box.firstChild) box.removeChild(box.firstChild)
+    // 输入态（提问 / 改后批准）用完复原：否则下一次确认会带着上一条的输入框
+    $('ask-text').setAttribute('hidden', '')
+    $('ask-send').setAttribute('hidden', '')
+    loadSessions()
+  }
   /**
    * **提问模式**（模型的提问工具，kind='question'）：与审批共用那条 bar，只是多一个文本输入。
    * （这段注释在 UI_JS 模板字面量里：**不写反引号**，会提前闭合模板；也**不写工具的字面名**
@@ -1837,20 +1900,90 @@
     // 焦点给输入框：提问的下一步就是打字，不该再让人点一下
     try { $('ask-text').focus() } catch (e) { void e }
   }
-  function answer(allow) {
+  /**
+   * 结构化应答的唯一出口（`spec/permission-response.md` 决策 1/2）：页面**不解释**选项语义，
+   * 只把服务端认得的那几个字段原样送回去——`optionId` 来自**请求方给的选项表**，
+   * `modifiedInput` 只在「改后批准」时带（且必须是**一整份**改写后的输入，不是补丁）。
+   * 老的固定按钮（允许/拒绝）走 `{allow}`：那是没有选项表时的兜底，服务端也认得它
+   * （且那条路上**不猜会话语义**——见 core 的 resolvePermissionAnswer）。
+   */
+  function answerDecision(decision) {
     if (!askId || !current) return
     var id = askId
+    var 载荷 = { session: current, id: id }
+    if (decision && decision.optionId) 载荷.optionId = decision.optionId
+    if (decision && decision.modifiedInput !== undefined) 载荷.modifiedInput = decision.modifiedInput
+    if (decision && typeof decision.allow === 'boolean') 载荷.allow = decision.allow
     hideAsk()
-    fetch('/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ session: current, id: id, allow: allow }) })
+    fetch('/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(载荷) })
       .then(function (r) { if (!r.ok) return r.json().then(function (j) { note('应答未被接受：' + (j.error || r.status)) }) })
       .catch(function (e) { note('应答失败：' + e) })
   }
-  /** 提问模式的提交：{ session, id, answer }（协议在 /answer 早就支持，见 AnswerRequest 的 answer?）。 */
+  /** 固定那两枚（无选项表时的兜底）：语义就是 allow 布尔。 */
+  function answer(allow) { answerDecision({ allow: allow }) }
+  /**
+   * 本会话已授予的「总是允许」的**呈现**（决策 3）：可枚举 + 可撤销是这一档能被放心用的前提。
+   * 账本是**进程内**的 ⇒ 会话没在跑就整块收起来，绝不画一个空壳（与 `/grants` 返回空表一致）。
+   */
+  function loadGrants() {
+    var session = current
+    if (!session) return renderGrants(null)
+    fetch('/grants?session=' + encodeURIComponent(session)).then(function (r) { return r.ok ? r.json() : null }).then(function (j) {
+      if (current !== session) return  // 期间换了会话：这一份已经不属于当前画面
+      renderGrants(j && Array.isArray(j.grants) ? j.grants : null)
+    }).catch(function () { if (current === session) renderGrants(null) })
+  }
+  function renderGrants(rows) {
+    var box = $('ask-grants')
+    while (box.firstChild) box.removeChild(box.firstChild)
+    // **只画「此刻仍放行」的那些**：/grants 是账本视图（撤销过的也会带着 `allowed:false` 报出来，
+    // 那是「我撤过它」的审计事实），而这一块写的是「本会话**已允许**」——撤掉的就不该还挂在这儿。
+    var 在用 = (rows || []).filter(function (r) { return r.allowed === true })
+    if (在用.length === 0) { box.setAttribute('hidden', ''); return }
+    box.appendChild(el('span', 'ghead', '本会话已允许'))
+    for (var i = 0; i < 在用.length; i += 1) {
+      var row = 在用[i]
+      var chip = el('span', 'gchip')
+      chip.appendChild(el('span', 'gname', row.description || row.toolName))
+      var b = el('button', 'grevoke', '撤销')
+      b.setAttribute('data-tool', row.toolName)
+      b.title = '撤销后，这个工具在本会话里会重新逐一询问'
+      b.onclick = (function (toolName) { return function () { revokeGrant(toolName) } })(row.toolName)
+      chip.appendChild(b)
+      box.appendChild(chip)
+    }
+    box.removeAttribute('hidden')
+  }
+  function revokeGrant(toolName) {
+    var session = current
+    if (!session) return
+    fetch('/grants/revoke', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session: session, toolName: toolName }) })
+      .then(function (r) { if (!r.ok) return r.json().then(function (j) { note('撤销未被接受：' + (j.error || r.status)) }) })
+      .then(function () { if (current === session) loadGrants() })
+      .catch(function (e) { note('撤销失败：' + e) })
+  }
+  /**
+   * 那条输入框的提交。**两个模式共用它**（同一条 bar、同一个输入框）：
+   * ①`question`：{ session, id, answer }（协议在 /answer 早就支持，见 AnswerRequest 的 answer?）；
+   * ②`modify`（改后批准）：{ session, id, optionId:'modify', modifiedInput }——改的是**工具输入**。
+   *
+   * 「改写后的输入」是**一整份**（core 的 `resolvePermissionAnswer` 就是这么收的），不是补丁 ⇒
+   * 拿原输入**逐字段复制**、只换掉 `command` 那一项。这样 `timeoutMs`/`cwd` 这些模型填过的
+   * 选项会被保留（改后批准的语义是"改这条命令"，不是"把输入清成只剩命令"）。
+   */
   function answerText() {
     if (!askId || !current) return
     var text = ($('ask-text').value || '').trim()
     if (text === '') return  // 空答案等于没答（按钮也该是禁用的，这里是第二道）
+    if ($('ask').getAttribute('data-mode') === 'modify') {
+      var 原 = askInput && typeof askInput === 'object' ? askInput : {}
+      var 改写 = {}
+      for (var k in 原) if (Object.prototype.hasOwnProperty.call(原, k)) 改写[k] = 原[k]
+      改写.command = text
+      // 顺序要紧：answerDecision 会 hideAsk()，而 hideAsk 会把 askInput 清掉
+      return answerDecision({ optionId: 'modify', modifiedInput: 改写 })
+    }
     var id = askId
     hideAsk()
     fetch('/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -2850,12 +2983,15 @@
       if (failed) { card.body.hidden = false; card.caret.textContent = '▾' }
       return
     }
-    if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question)  // M2-12：就地拍板
+    // M2-12：就地拍板。**选项与输入都从事件里取**（spec/permission-response.md 决策 1）：
+    // 该给哪几个按钮是**请求方**（policy）说的，页面只负责画；输入是「改后批准」的预填起点。
+    if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question, ev.permissionOptions, ev.input)
     // **模型提问**（提问工具，kind='question'）：协议早就通了（/answer 收 answer 自由文本），
     // 只是界面这一档一直没做 ⇒ 那句话落进下面的兜底，**显示成一行原始 type ask/requested**
     // （用户实测报的就是这个：「这都展示的什么东西」）。补上：问题原文 + 文本输入 + 提交。
     if (ev.type === 'ask/requested' && ev.kind === 'question') return showAskQuestion(ev.id, ev.question)
-    if (ev.type === 'ask/answered') return hideAsk()
+    // 应答落盘 ⇒ 账本可能刚多了一条（「本会话总是允许」）：马上重取，别等下一次换会话
+    if (ev.type === 'ask/answered') { hideAsk(); loadGrants(); return }
     if (ev.type === 'todo/update') { todoList = (ev.todos || []).slice(); renderTodoDock(); return }
     // 斜杠命令（spec/commands.md 决策 1 的呈现侧）：**从事件渲染**，不是"发完就地插一行"——
     // 就地插的那行刷新后就没了（它不是派生自真相），而 run/done 两条事件是与日志同寿的。
@@ -4722,6 +4858,7 @@
     $('sesshead').hidden = true // 没选会话就没有会话顶栏（空态交给 hero）
     syncPlaceholder()
     hideAsk()
+    loadGrants() // 没会话 ⇒ 没账本（renderGrants(null) 会把它收起）
     loadSessions()
   }
 

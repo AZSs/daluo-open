@@ -159,6 +159,49 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     }
   }, 60_000)
 
+  it('★ 判据 40：结构化权限的呈现（spec/permission-response.md）——选项来自事件、改后批准走输入、授予可数可撤', async () => {
+    const h = await startServer(await tempDir())
+    try {
+      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
+      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
+
+      // ① 选项表与输入**都从事件取**（决策 1）：页面不猜该给哪几个按钮——那是请求方（policy）的事
+      expect(js).toContain("return showAsk(ev.id, ev.question, ev.permissionOptions, ev.input)")
+      expect(js).toContain('function renderAskOptions()')
+      expect(js, '按钮由选项表渲染').toContain("b.setAttribute('data-option', o.optionId)")
+      // 没有选项表的旧会话 ⇒ 回落固定那两枚（`data-opts` 只在有表时置位）
+      expect(js).toContain("askOptions = Array.isArray(options) && options.length > 0 ? options : null")
+      expect(js).toContain("$('ask').setAttribute('data-opts', askOptions ? '1' : '')")
+
+      // ② 应答只送服务端认得的字段（页面**不解释**选项语义——语义在 core 的投影里）
+      expect(js).toContain('function answerDecision(decision)')
+      expect(js).toContain('if (decision && decision.optionId) 载荷.optionId = decision.optionId')
+      expect(js).toContain('if (decision && decision.modifiedInput !== undefined) 载荷.modifiedInput = decision.modifiedInput')
+      expect(js, '固定那两枚仍走 allow 布尔（旧路兜底）').toContain('function answer(allow) { answerDecision({ allow: allow }) }')
+
+      // ③ 改后批准（决策 2）：切输入态、**改写后的输入是一整份**（复制原输入换掉 command），
+      //    不是补丁——core 的 resolvePermissionAnswer 就是这么收的
+      expect(js).toContain("$('ask').setAttribute('data-mode', 'modify')")
+      expect(js).toContain('改写.command = text')
+      expect(js).toContain("return answerDecision({ optionId: 'modify', modifiedInput: 改写 })")
+
+      // ④ 会话授予（决策 3）：可枚举 + 可撤销；且**只画此刻仍放行的**（面板写的是「本会话已允许」，
+      //    而 /grants 是账本视图——撤销过的会带着 allowed:false 报出来）
+      expect(js).toContain("fetch('/grants?session=' + encodeURIComponent(session))")
+      expect(js).toContain("fetch('/grants/revoke'")
+      expect(js).toContain('var 在用 = (rows || []).filter(function (r) { return r.allowed === true })')
+      expect(js).toContain("b.setAttribute('data-tool', row.toolName)")
+      expect(js, '换会话/应答后/新会话都重取（账本是每会话一份）').toContain('loadGrants()')
+
+      // ⑤ 容器与样式：有选项表时固定那两枚**收起**（同一件事不许有两套入口）；授予条没有授予就 hidden
+      expect(html).toContain('<span id="ask-opts"></span>')
+      expect(html).toContain('id="ask-grants" hidden')
+      expect(html).toContain('#ask[data-opts="1"] #ask-allow,#ask[data-opts="1"] #ask-deny{display:none}')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 判据 3+4：**零外部引用**、**零 innerHTML**（结构门，不靠 CSP 兜）', async () => {
     const h = await startServer(await tempDir())
     try {

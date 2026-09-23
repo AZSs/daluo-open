@@ -617,6 +617,16 @@ environment or predictable paths」（`.scratch/agent-gap-research/F-dsh-sirius.
 **显式放行**：`DALUO_BASH_ENV_PASSTHROUGH=A,B`（名字命中敏感模式但**确实需要**传给子进程时用）——
 是**逃生门**，不是缺陷；它出现在 env 里就照抄进 `passthrough` 集。
 
+**2026-09-22（S-01，`spec/authorization.md`）起多了一条正规通路**：「把某个敏感变量传给子进程」是一条
+**授权对象**（`env:<变量名>`）——可枚举、可逐项撤销、有来源，落用户设置的 `authorizations` 键。
+优先级：**显式传参（判据注入）> 授权账本 > `DALUO_BASH_ENV_PASSTHROUGH`**（逃生门保留，口径不回退）。
+接线点是 `agent/assembly.ts` 的 `installEnvPassthroughFromSettings()`（**单点**：CLI run/chat、MCP、
+HTTP 服务、库调用都经过 `assembleTools`），经 `env-scrub.ts` 的模块级接缝生效——bash/后台工具是
+**模块级单例**，调用点拿不到「这次运行是谁在跑」（与 `setSandboxProbe`/`setRgProbe` 同款先例）。
+**fail-closed**：设置文件存在但读不出来 ⇒ 一个也不放行（宁可少放，不可静默多放）。
+判据在 `core/test/authorization/env-passthrough.test.ts`（含**真跑 bash 子进程**看得到/看不到两条），
+变异记录见 `TODO.md` 的 `S-01` 段。
+
 **判据 5 条**（`core/test/agent/env-scrub.test.ts`）：
 - 纯函数 §：摘掉四类（含小写 `lowercase_key`）、普通变量照旧；不动位置/身份类（`HOME/LANG/TMPDIR/PWD/SHELL`）；
   表可审计（每条有名字与理由，且**长度 ≥ 4**——防有人把表删成一条）。

@@ -7,9 +7,23 @@
  *
  * **fail-safe 不破**（`spec/c1-permission-ask.md` 判据 3）：不装通道 ⇒ 既有行为照旧（ask 命中即 deny，
  * 且不写事件）；装了通道但没人应答 ⇒ **超时即按拒绝收尾**并留下 `reason:'timeout'` 的记录。
+ *
+ * **2026-09-22（`spec/permission-response.md`）**：权限档从「一个布尔」升级为**结构化请求/应答**——
+ * 请求带 `options`（选项由请求方给出，见 `agent/permission-options.ts`），应答可带
+ * `optionId` 与「改后批准」的 `modifiedInput`。`askUser`（布尔）保留为**薄适配**，
+ * 且那条路上**永远不做会话授予**（对齐参考的 legacy 投影纪律：旧端认不出会话语义，
+ * 给它一个名不副实的按钮比不给更糟）。会话授予的账本由 S-01 的 `authorization` 提供，不新造状态。
+ *
+ * **账本归宿主，本模块只当写方**（2026-09-22）：授予写进 `opts.grants`（宿主注入的那一份），
+ * 而**读**在 dispatch 的 ask 分支（宿主的 `RunInput.sessionGrants`）——模块自己**不导出读/撤销口**。
+ * 理由是账本的寿命是**会话级**，而通道是**每次 run 的临时件**：给通道挂一个读口，等于邀请调用方
+ * 在「跑完了」之后去问一个已经死掉的对象（`daluo serve` 的 `/grants` 早期就是这么写的，
+ * 症状是「刚批的总是允许，跑完就查不到也撤不掉」）。
  */
 import { randomBytes } from 'node:crypto'
 
+import { createSessionGrants, type SessionGrants } from '../authorization/session-grants.ts'
+import { resolvePermissionAnswer, type PermissionOption, type ResolvedPermission } from '../agent/permission-options.ts'
 import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { AskRequest } from './fold.ts'
@@ -18,16 +32,40 @@ import type { UserAnswer, UserQuestion } from '../agent/tools/ask-user-question.
 /** 等应答的默认上限（spec 决策 2）：到点即按拒绝收尾（宁拒不放行）。 */
 export const DEFAULT_ASK_TIMEOUT_MS = 5 * 60_000
 
-/** 应答内容：permission 看 `allow`，question 看 `answer`/`selected`。 */
+/** 应答内容：permission 看 `allow`/`optionId`，question 看 `answer`/`selected`。 */
 export interface AskDecision {
   allow?: boolean
   answer?: string
   selected?: string[]
+  /**
+   * 回了哪个按钮（permission 档；`ask/requested.permissionOptions` 里的 id）。
+   * 刻意是 `string` 而不是闭集：**认不出的 id 由解析层拒**（见 `resolvePermissionAnswer`），
+   * 写成 enum 会让「客户端拼错」变成「不合法的事件」——那是两种完全不同的失败。
+   */
+  optionId?: string
+  /** 改后批准：**改写后的输入**（审计要的就是它——「这次批准到底批了什么」）。 */
+  modifiedInput?: unknown
 }
 
+/** 一次权限确认的结构化请求（`spec/permission-response.md` 决策 1）：选项由**请求方**给出。 */
+export interface PermissionRequest {
+  question: string
+  /** 触发它的工具名——**会话授予要按它记账**（`tool:<名字>`），所以这里是必填。 */
+  toolName: string
+  /** 呈现时不暴露 input；执行侧用它做重检的起点。 */
+  input: unknown
+  options: readonly PermissionOption[]
+  allowModify?: boolean
+}
+
+/** 结构化应答 → 执行侧语义（`ResolvedPermission` 的别名，让调用方不必 import 两个模块）。 */
+export type PermissionAnswer = ResolvedPermission
+
 export interface AskChannel {
-  /** 权限布尔（`RunInput.askUser` 的形状）。超时/拒绝 → false。 */
+  /** 权限布尔（`RunInput.askUser` 的形状）。超时/拒绝 → false。**这条路不做会话授予**。 */
   askUser(question: string): Promise<boolean>
+  /** 结构化权限确认（`RunInput.askPermission` 的形状）。 */
+  askPermission(request: PermissionRequest): Promise<PermissionAnswer>
   /** 结构化提问（`RunInput.askQuestion` 的形状）。 */
   askQuestion(question: UserQuestion): Promise<UserAnswer>
   /** **宿主调**（HTTP 端点 / TUI / 测试）：应答一条待应答项并唤醒等待者。未知/已应答 → 抛。 */
@@ -36,8 +74,17 @@ export interface AskChannel {
   pending(): readonly AskRequest[]
 }
 
-export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {}): AskChannel {
+export function createAskChannel(
+  log: EventLog,
+  opts: { timeoutMs?: number; grants?: SessionGrants } = {},
+): AskChannel {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS
+  /**
+   * 会话授予账本：**宿主注入的那一份**（宿主在别处也要读同一份 ⇒ 两处指向同一实例，
+   * 「批了就生效」不需要额外同步）。不注入时自建一份——那样授予只是写进本模块，
+   * 读门没接上，`allow-session` 按钮等于**空承诺**；这条留给测试与独立使用。
+   */
+  const grants = opts.grants ?? createSessionGrants()
   const waiters = new Map<string, (decision: AskDecision) => void>()
   /**
    * 已应答的 id → 决定。**为什么需要它**：`request()` 的顺序是
@@ -66,7 +113,28 @@ export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {
       if (i === 19) throw new LifecycleUserError(`askChannel.answer: 待应答项 ${id} 不在队列里（未知 / 已应答）`)
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
+    const 待 = log.state.asks.pending.find((ask) => ask.id === id)
+    /**
+     * **解析（唯一解析处）**：无效应答（认不出的 `optionId` / 只喊 `modify` 没给输入）⇒ **抛**，
+     * 且**在 append 之前抛** —— 于是它既不写 `ask/answered`、也不唤醒等待者：
+     * 答错一次不该消耗掉这次询问，更不该把「客户端答错了」记成一条决定（那条日志会被当成「用户拒绝了」读）。
+     */
+    const 解析 = resolvePermissionAnswer(待?.permissionOptions ?? [], decision)
+    if (解析 === undefined) {
+      throw new LifecycleUserError(
+        `askChannel.answer: 认不出的选项（${decision.optionId ?? '?'}）——这次询问仍在等待`,
+      )
+    }
     await log.append({ ...base(), type: 'ask/answered', id, reason, ...decision })
+    /**
+     * **会话授予的写入方**（`spec/permission-response.md` 决策 3）。这是**唯一**的授予入口，
+     * 且它只能由「这次 ask 真的给了 `allow-session` 选项、应答回了它的 id」触发：
+     * `解析` 来自 `待.permissionOptions`，而 `askUser`（布尔旧路）压根不落这个字段
+     * ⇒ **旧路上选不出会话授予**（机械保证，不靠记得）。
+     */
+    if (reason === 'user' && 解析.kind === 'allow-session' && 待?.toolName !== undefined) {
+      grants.grant(待.toolName, { at: new Date().toISOString(), reason: '用户选择「本会话总是允许」' })
+    }
     const wake = waiters.get(id)
     waiters.delete(id)
     if (wake === undefined) settled.set(id, decision) // 等待者还没注册：留给 request() 取
@@ -76,6 +144,7 @@ export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {
   async function request(
     kind: 'permission' | 'question',
     question: UserQuestion,
+    extra: { toolName?: string; input?: unknown; permissionOptions?: PermissionOption[]; allowModify?: boolean } = {},
   ): Promise<AskDecision> {
     const id = `ask-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
     const expiresAt = new Date(Date.now() + timeoutMs).toISOString()
@@ -86,7 +155,14 @@ export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {
       kind,
       question: question.question,
       ...(question.options !== undefined ? { options: question.options } : {}),
+      // 权限档的选项是**另一个字段**（形状不同，见 event/schema.ts）：挤进同一个 union 会静默丢 effect
+      ...(extra.permissionOptions !== undefined ? { permissionOptions: extra.permissionOptions } : {}),
+      ...(extra.allowModify !== undefined ? { allowModify: extra.allowModify } : {}),
       ...(question.multiSelect !== undefined ? { multiSelect: question.multiSelect } : {}),
+      // 工具名：呈现方标「批准什么」用，也是会话授予的记账对象（此前权限档缺这个字段）
+      ...(extra.toolName !== undefined ? { toolName: extra.toolName } : {}),
+      // 输入：呈现方预填「要改什么」用（改后批准）；不是新泄露面——tool-call 事件早就有同一份（见 schema）
+      ...(extra.input !== undefined ? { input: extra.input } : {}),
       expiresAt,
     })
     // 应答可能已在本函数 append 之后、注册等待者之前到达（见 settled 的注释）——先查一次
@@ -115,6 +191,16 @@ export function createAskChannel(log: EventLog, opts: { timeoutMs?: number } = {
     async askUser(question: string): Promise<boolean> {
       const decision = await request('permission', { question })
       return decision.allow === true
+    },
+    async askPermission(request_: PermissionRequest): Promise<PermissionAnswer> {
+      const decision = await request('permission', { question: request_.question }, {
+        toolName: request_.toolName,
+        input: request_.input,
+        permissionOptions: [...request_.options],
+        ...(request_.allowModify !== undefined ? { allowModify: request_.allowModify } : {}),
+      })
+      // 超时 ⇒ request 返回 `{allow:false}` ⇒ 解析成 deny（fail-safe）；无效应答在 settle 里就抛了
+      return resolvePermissionAnswer(request_.options, decision) ?? { kind: 'deny' }
     },
     async askQuestion(question: UserQuestion): Promise<UserAnswer> {
       const decision = await request('question', question)
