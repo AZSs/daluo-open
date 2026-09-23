@@ -3,6 +3,8 @@
  * 依赖注入（对齐 subagent 工具 deps seam）：runSubagent + annotate + subagentTools。
  * node 执行复用 subagent（独立 session + runSubagent），subagentId = `${workflowId}/${nodeId}` 规范名寻址关联。
  * 事件溯源：workflow/start（DAG 定义）→ 每 node subagent/start|report → workflow/end（结果含 skipped）——可回放重建执行轨迹。
+ * **交付证据门**（spec/workflow.md 演进节）：node 的 `completed` 不再是「子 run 没抛错」的同义词——
+ * 主控从子会话日志机械核验交付证据（`workflow/evidence-gate.ts`），缺证据判 failed + 下游级联 skipped。
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,6 +14,8 @@ import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
 import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
+import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
+import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
 export interface WorkflowDeps {
@@ -114,6 +118,18 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
         try {
           const result = await deps.runSubagent({ prompt: node.task, logFile, tools, sessionId: subagentId })
+          // 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
+          // 主控手里就有子日志路径（上面 logFile 那行）——读完子会话事件，用完成门**同一张表**
+          // 机械提取证据（evidence-gate.ts）。缺证据 ⇒ 本 node failed，**下游 node 自动级联 skipped**
+          // （既有传播机制，见 orchestrator 的 markSkipped），不静默放行。
+          const 证据 = inspectNodeEvidence((await EventLog.restore(logFile)).snapshot())
+          const 裁决 = nodeDeliveryVerdict(证据)
+          if (裁决.status === 'failed') {
+            // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
+            // 此处**不做修复**（有界重派是另一片）：failed 交给主控，由它决定重派还是改计划。
+            await deps.annotate({ type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}` })
+            return { status: 'failed' as const, result: 裁决.reason }
+          }
           await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
           return { status: 'completed' as const, result: result.reply }
         } catch (error) {
