@@ -937,7 +937,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 **待办（按价值排序，未开工）**
 
-- [x] **S-01 授权成为可枚举、可逐项撤销的对象** —— **已落（2026-09-22，`spec/authorization.md`；hash 待回填）**：
+- [x] **S-01 授权成为可枚举、可逐项撤销的对象** —— **已落（2026-09-22，`spec/authorization.md`；`74807d0`）**：
   ①通用账本 `core/src/authorization/ledger.ts`（**三态** `allow`/`deny`/**`null` 清除** × **两作用域** 持久/仅本会话 × **来源**
   谁写的；幂等留痕；`persistedLedger` 是「会话决定**不落盘**」的机械保证；`listAuthorization` = 天枢式聚合枚举）；
   ②**存量迁移**：记忆授权迁到通用账本（新键 `authorizations`，旧键 `memoryGrants` **读兼容** ⇒ 老用户撤过的仍被撤）；
@@ -949,7 +949,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   「仅本会话放行 ask」选项属 `S-02`。判据 52 条、变异 7 条（见本文件末 S-01 节）。 —— 授权现在**数得出来、撤得掉、有来源**
   合成 Tianshu 的「聚合页」+ pi 的「三态 × 两作用域」（含 `null` 清除、以及**拒绝也有「仅本会话」**）两种解
   （`spec/compat-security.md` §2.1、§1）。参考：`pi/packages/coding-agent/src/core/trust-manager.ts:66-96`。
-- [x] **S-02 `modify`（改后批准）+ 选项由请求方给出** —— **已落（2026-09-23，`spec/permission-response.md`；hash 待回填）**：
+- [x] **S-02 `modify`（改后批准）+ 选项由请求方给出** —— **已落（2026-09-23，`spec/permission-response.md`；`74807d0`，与 S-01 同笔）**：
   ①**选项由请求方给出**（`core/src/agent/permission-options.ts`，纯函数、不碰 IO）：`once` 档（`plan` 只读 + 交互式终端）
   **不发** `allow-session`，其余档发「允许一次 / 本会话总是允许 / 拒绝」；**`modify` 只对 shell 工具出现**
   （改后批准改的是命令，对 `write`/`edit` 语义含糊 ⇒ 呈现面做不了）；
