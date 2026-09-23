@@ -66,13 +66,20 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false
 }
 
 /**
- * 确定性调度执行：拓扑分波（依赖全完成的 node）→ 波内并行（受并发上限）→ barrier join → 失败传播。
- * node failed → 依赖它的 node 级联合成 skipped（不 execute，绝不静默丢弃）。
+ * 确定性调度执行：**就绪即补位**（滑动窗口——`ready` 里谁就绪谁补位，`maxConcurrency` 大时批次会混层，
+ * 不是按层严格分波；见 `spec/workflow.md` 决策 2 的口径更正）→ 波内并行（受并发上限）→ barrier join →
+ * 失败传播。node failed → 依赖它的 node 级联合成 skipped（不 execute，绝不静默丢弃）。
+ *
+ * 波边界门（spec/workflow.md 演进「波间门」）：**还有 node 待派**（即本批非末波）时调用；
+ * 返回 `!ok` ⇒ 余下未运行的 node 全部 `skipped`，不再派下一波（**不静默放行**）。
  */
+export type WaveGateFn = (wave: { wave: number; nodeIds: readonly string[] }) =>
+  Promise<{ ok: true } | { ok: false; reason: string }>
+
 export async function runWorkflow(
   spec: WorkflowSpec,
   execute: ExecuteNode,
-  opts: { maxConcurrency?: number } = {},
+  opts: { maxConcurrency?: number; gate?: WaveGateFn } = {},
 ): Promise<WorkflowResults> {
   const validation = validateWorkflow(spec)
   if (!validation.ok) throw new Error(validation.error)
@@ -98,6 +105,8 @@ export async function runWorkflow(
   for (const n of spec.nodes) indegree.set(n.id, (spec.dependsOn[n.id] ?? []).length)
   const ready = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
   const running = new Set<string>()
+  const gate = opts.gate
+  let wave = 0
 
   for (;;) {
     while (running.size < maxConcurrency && ready.length > 0) {
@@ -129,6 +138,22 @@ export async function runWorkflow(
         for (const dep of dependents.get(id) ?? []) markSkipped(dep)
       }
     }
+
+    // 波间门（spec/workflow.md 演进「波间门」）：**本批既非末波**（还有 node 没结果）才评估——
+    // 末波之后没有「下一波」可拦（对齐上游 `wave-gate.ts:8`）。不过 ⇒ 余下未运行的 node 全部
+    // skipped 并立即收尾，**不静默放行**。
+    if (gate !== undefined && spec.nodes.some((n) => results[n.id] === undefined)) {
+      const verdict = await gate({ wave, nodeIds: ids })
+      if (!verdict.ok) {
+        for (const n of spec.nodes) {
+          if (results[n.id] === undefined) {
+            results[n.id] = { status: 'skipped', result: `波间门未通过：${verdict.reason}` }
+          }
+        }
+        return results
+      }
+    }
+    wave += 1
   }
 
   // 兜底：未调度的 node（validate 已保证无环，此处防脏输入）标 skipped 而非静默丢

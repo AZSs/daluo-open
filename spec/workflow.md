@@ -10,7 +10,12 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 
 1. **编排结构 = 纯数据 DAG**（`WorkflowSpec`：nodes + dependsOn），非脚本（dsh workflow 的「模型写 JS」= 命令式，否掉）、非硬编码状态机（Tianshu starflow 违反三原则③）、非 LLM 隐式决策（claudecode/codex 不可重放）。对齐三原则③「声明式编排」。
 
-2. **确定性调度器**（`agent/workflow/orchestrator.ts`，纯函数可单测）：`validateWorkflow`（node id 唯一 + 引用存在 + **无环**，环 → fail loud）→ 拓扑分波（每波 = 依赖全完成的 node）→ 波内并行 → barrier join → 下一波。**失败传播**：node 失败 → 依赖它的 node 合成 `skipped`（不 execute），结果保留（绝不静默丢弃——Tianshu 的 join 语义）。
+2. **确定性调度器**（`agent/workflow/orchestrator.ts`，纯函数可单测）：`validateWorkflow`（node id 唯一 + 引用存在 + **无环**，环 → fail loud）→ 就绪队列 + 并发上限驱动的**滑动窗口**批量派发（每轮 `Promise.all` 跑一批；node 一就绪即补位）→ 每轮结束 join → 下一轮。**失败传播**：node 失败 → 依赖它的 node 合成 `skipped`（不 execute），结果保留（绝不静默丢弃——Tianshu 的 join 语义）。
+   > ⚠️ **2026-09-23 更正**：本条原文写「拓扑分波（每波 = 依赖全完成的 node）→ 波内并行 → barrier join → 下一波」，
+   > **与实现不符**——实现是**滑动窗口**（`orchestrator.ts:111-157`）：`ready` 队列里谁就绪谁补位，
+   > **批次不保证等于拓扑层**（`maxConcurrency=8` 时一波的剩余 node 会和下一波的就绪 node 混在同一批）。
+   > 所以「波」在实现里 = **每轮批次**，波间门（见下方演进节）就挂在这个边界上；
+   > 要做真正的**严格拓扑分波**是另一件事（`TODO.md` 的 `G5-52`「波次执行」那半）。
 
 3. **事件溯源（可回放）**：`workflow/start`（DAG 完整定义）+ `workflow/end`（完整结果含 skipped）进日志；node 执行复用 `subagent/start` + `subagent/report`（`subagentId = \`${workflowId}/${nodeId}\`` 规范名寻址关联）。fold 对 workflow 两事件 **case 忽略**（对齐 subagent——只记日志可审计、不投影主 messages；结果经 `tool/result` 返回 LLM）。调度器自身的拓扑队列/当前波是**进程内运行态**（豁免——崩溃重跑 workflow，已完成 node 结果仍在日志）。
 
@@ -66,7 +71,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 事故形态（上游 `Tianshu-harness/src/agent/wave-gate.ts:2-6`）：大计划一口气执行，波与波之间
 没有任何验证兜底，**等最后一波跑完才发现前面的波早就把功能改丢了**。daluo 的
 `runWorkflow` 有同样的形状——「node failed → 下游级联 skipped」的传播机制
-（`agent/workflow/orchestrator.ts:120-131`）一直在，但**没有任何东西能产出那个 failed**。
+（`agent/workflow/orchestrator.ts:129-140`）一直在，但**没有任何东西能产出那个 failed**。
 
 ### 参考语义（逐条带上游真实行号）
 
@@ -127,3 +132,96 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 ★ 四条：①node 改过文件却无成功验证 ⇒ **failed 且下游级联 skip**（不静默放行）；
 ②node 改过文件且跑过成功验证 ⇒ `completed`（**正例对照**，防「什么都不做所以过」）；
 ③node 没改文件 ⇒ `completed`（不误伤探索型 node）；④failed 时 `subagent/report` 落证据缺失标记。
+
+## 演进：波间门（G5-47 第二件，2026-09-23）
+
+### Problem Statement
+
+波与波之间**没有验证兜底**：`runWorkflow` 的每轮批量（`agent/workflow/orchestrator.ts:111-157`）只负责
+「依赖满足就派、失败就级联 skip」，**没有任何东西去检查这一波到底留下了什么**。事故形态（上游
+`Tianshu-harness/src/agent/wave-gate.ts:2-6` 的原话）：大计划一口气执行，波与波之间没有任何验证兜底，
+**等最后一波跑完才发现前面的波早就把功能改丢了**。daluo 现有两门都够不到这里：**完成门**
+（`session/scheduler/steps/completion-guard.ts:227-258`）只管**主控自己**改过文件；**证据门**（上一节）管
+**单个 node 自己有没有验过**（读的是 worker 的日志）——两者都不是**主控在波边界上跑真命令**。
+
+### 参考语义（逐条带上游真实行号）
+
+| 上游语义 | 出处 |
+|---|---|
+| 触发点：`executePlan` 完成**一个非末波**后立即评估门禁 | `wave-gate.ts:8` |
+| 检查三族：**scoped tsc**（changed files 记忆化）+ **test-presence**（新代码堆到阈值却零测试）+ **该波声明的验证命令** | `wave-gate.ts:8-10`、`:134-157`、`:159-181`、`:183-191` |
+| **声明的自由文本不能直接当 shell 跑**：只有能解析成安全 argv 的白名单命令才执行，其余记 `unverifiable` **留痕不执行** | `wave-gate.ts:9-10`、`:43-48`、`:185-188` |
+| **`blocking unverifiable`**：tsc 超时/未跑完、零测试 ⇒ **拦下一波**——「没验证过 ≠ 验证通过」 | `wave-gate.ts:27-29`、`:142-150`、`:171-177` |
+| 判定公式：`passed = 无 failed ∧ 无 (blocking ∧ 非 passed)` | `wave-gate.ts:195` |
+| 失败 ⇒ 存**会话级 store** ⇒ **下一波 dispatch 入口硬拦**（抛错） | `wave-gate.ts:11`、`:50-67` |
+| **自愈复评**：被拦时重新评估已存记录（主控可能已直接改好代码），通过则放行并更新 | `wave-gate.ts:12-13` |
+| **changedFiles 来自 worker 自报、可伪造** ⇒ 先过**磁盘存在性过滤**，不存在的"测试文件"不许让门放行 | `wave-gate.ts:162-169` |
+| 逃生阀：`RIVET_WAVE_GATE=0` 整体禁用 | `wave-gate.ts:14` |
+
+**与上一节（证据门）的分工**（本片存在的唯一理由）：证据门读「**worker 自己**跑过并通过了真验证」；
+波间门是「**主控自己**在波边界跑真命令」。若波间门也退化成读日志，就与证据门重复 ⇒ **它必须真的执行命令**。
+
+### Solution
+
+- **波的定义 = 每轮批次**（`orchestrator.ts` 每轮 `Promise.all` 的那一批）。**不新增严格拓扑分波**：spec 原句
+  「拓扑分波」与实现（**滑动窗口**——node 一就绪即补位，`maxConcurrency=8` 时批次会混层）本就有口径差，
+  那是另一条（`TODO.md` 的 `G5-52`「波次执行」那半），本片只落**逐波验收**那半。
+- **命令来源**：`WorkflowNodeSchema` 新增**可选** `verify?: string`（`session/event/schema.ts:441-446`）。
+  本波命令 = 该批 node 的 `verify` **去重**。**不声明 ⇒ 门不跑**——这就是本片的**逃生阀**（声明式 opt-in，
+  比 env 开关更细粒度；上游用 env `RIVET_WAVE_GATE=0`，daluo **不新增配置面**）。
+- **准入 = 形状闸（既有表）**：`isVerificationCommand`（`completion-guard.ts:160-163` 的验证形状表；
+  该函数**内部**已先剥引号内容防误命中，`:161`——本仓不重做这一步）。不匹配 ⇒ `unverifiable`，
+  **不执行**，留痕——这条直接对上上游「声明的自由文本不能直接当 shell 跑」（`:9-10`）。
+- **通过判定也复用既有函数**：`isGenuinePass(output, exitSemantics, falseGreen)`
+  （`completion-guard.ts:137-139`，与完成门/证据门**同源**）⇒ 「否定退出码」非通过、「假绿（exit 0 + 0 passed）」
+  记 `unverifiable`（既不算通过也不算失败，G5-48）自动落进既有语义；工具返回 `kind: 'error'`
+  （未跑完/超时）⇒ **blocking unverifiable**（「没验证过 ≠ 验证通过」）。
+- **执行**：经**既有 bash 工具**（`agent/tools/bash.ts`）真跑——**不新造第二套命令执行策略**；且**不传
+  `sandbox.workspace`**（`bash.ts:72`：`useSandbox` 只在传了才挂档）——与「只跑白名单验证形状」同语义
+  （验证命令不需要沙箱档位，也不需要网络）。
+- **判定与拦截**：daluo 版的 `blocking` = 命令**未跑完/超时**（「没验证过 ≠ 验证通过」）。不过 ⇒
+  **余下未运行的 node 全部 `skipped`**（理由带门失败摘要），workflow 结束——**不静默放行**。拦截点在
+  `runWorkflow` 的「批次完成 → 派下一批」之间（**注入式 seam**，调度器仍是纯函数、可单测）。
+- **末波不评估**（对齐上游 `:8` 的「非末波」）：末波之后没有「下一波」可拦，收尾由完成门与证据门负责。
+- **自愈复评（有界一次）**：被拦时**立即复评一次**（重跑命令），通过即放行并记「复评通过」。
+
+### 边界（如实记未覆盖）
+
+- **复评退化为「立即复评」**：上游是在**下一次 dispatch** 时复评（主控可在被拦与重试之间**自己把代码改好**）；
+  daluo 的 workflow 是一次性 foreground run，**没有那个间隙** ⇒ 复评只对 flaky/环境类失败有效。
+- **不做 scoped tsc 记忆化机器**（上游 `typecheck-gate.ts` + `runChangedFilesTypecheckOutcomeMemo`，含 5 分钟预算）：
+  本仓类型检查是仓级脚本，按 changed files 收窄 + 记忆化是独立一片。
+- **不做 test-presence 门**（上游 `:159-181`）：阈值表与「什么算测试文件」要另行拍板，本片不造第二套。
+- **不做独立 gate 事件与会话级 store**（上游 `setWaveGate`/`getWaveGate`/`formatWaveGate`，`:50-67`、`:204-211`）：
+  本仓的 run 是一次性的，门结果经**工具返回汇总**与 `workflow/end` 的逐 node 结果已可审计；
+  **不为审计性新造事件类型**。
+- **门跑的命令不经 tool-dispatch，故不触发 policy**（**已知缺口，如实记**）：`AgentRunner` 手里**没有**
+  policy（policy 是 dispatch 步骤的职责，见 `agent/tool.ts:33` 的 `shell` 元数据消费方），所以本门走的是
+  「形状闸 + bash 工具本体」，**不过** `DEFAULT_FORBIDDEN` / 档位 DSL 那一层。上游的等效物是
+  `parseVerifyCommand` 的 token 字符集 + argv 形状双重校验（`:43-48`）；本仓**不新造独立的命令解析器**，
+  该缺口登记待另片（要么把 policy 传进 runner，要么让门的命令也走 dispatch）。
+- **不重跑 worker 声称跑过的命令**（那是硬门族另一件「主控侧重跑」）：本门跑的是**波声明的**验证命令。
+- **形状表是「词边界」匹配 ⇒ 关键词必须落在命令位**（**2026-09-23 写判据时实测出来的口径**）：
+  `DEFAULT_VERIFY_PATTERNS` 每条都要求前导是行首/空白/`;&|(`，故 `node --test x.test.mjs` 这类
+  「关键词藏在 `--flag` 或路径里」的写法**不命中**（实测 NOMATCH；`make -f <Makefile> verify` /
+  `npm run verify …` / `npx vitest run …` 命中）。后果：模型若这么声明，本门判 `unverifiable` 且
+  **不执行、不拦**（fail-open）——**但不是静默**：留痕行会随工具汇总回到模型
+  （`❓ … 非验证形状命令——不执行`），据此可自重写成标准形态。**不因此放宽共用表**：那张表同时是
+  **完成门**的判据（动它等于改另一门的语义），本片不动它；若将来要收，须与完成门一起拍板。
+
+### Testing Decisions
+
+判据钉在**真被消费的那份数据**上：**workflow 工具返回给模型的汇总** + **`workflow/end` 与 `subagent/report` 事件**。
+手法：真 `AgentRunner` + 脚本化 `LlmClient`（**不手写事件、不绕过 dispatch**）+ **真 bash 工具**
+（不传 `sandbox.workspace` ⇒ 无 seatbelt 依赖，本机嵌套也稳）+ 临时目录里的**真标记文件**
+（「命令真跑了」用**可同步观测的副作用**证明，不用"日志里有一行"）。
+
+★ 六条：①★ 本波声明的 `verify` **真跑且失败** ⇒ 余下 node 全 `skipped`（不静默放行），工具汇总可见门失败原因；
+②`verify` 通过 ⇒ 后续波正常执行（**正例对照**，防「一律拦」）；③**不声明 `verify` ⇒ 门不跑、不拦**（不误伤）；
+④**非验证形状命令** ⇒ 记 `unverifiable` 且**未执行**（副作用缺席）、也不拦——两种都钉：自由文本
+（`echo hi > 标记文件`）与**关键词不在命令位**（`node --test x.mjs`，即上条「边界」的口径）；
+⑤**复评**：第一次失败、复评通过 ⇒ 放行（自愈）；⑥拦截理由落到 `workflow/end` 的 skipped node 上（真被消费）。
+（判据里的 `verify` 统一用 `make -f <Makefile> verify`：`make` 在**命令位**命中形状表，recipe 真跑真脚本、
+真写标记文件、真按 mode 退 0/非 0——「命令真跑了」由副作用证明。）
+
+**契约影响**：`workflow/start` 的 node 增加**可选** `verify` 字段（向后兼容——不声明即旧行为）。

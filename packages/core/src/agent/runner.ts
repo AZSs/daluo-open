@@ -686,7 +686,15 @@ export class AgentRunner {
       }))
     }
     if (input.enableWorkflow) {
-      registry.register(createWorkflowTool({ annotate: annotator, subagentTools: input.tools, runSubagent }))
+      // 波间门（spec/workflow.md 演进「波间门」）：门由**主控自己**跑命令——用调用方装配的**那份 bash 工具**
+      // 真跑（不新造第二套命令执行策略）。没装配 bash 工具 ⇒ 门不跑（不拦；命令行仍留痕于工具汇总）。
+      const 装配的bash = (input.tools ?? []).find((t) => t.name === BASH)
+      registry.register(createWorkflowTool({
+        annotate: annotator,
+        subagentTools: input.tools,
+        runSubagent,
+        ...(装配的bash === undefined ? {} : { runCommand: (command: string) => 装配的bash.run({ command }) }),
+      }))
     }
     // Agent Teams 装配（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。
     // peer 与 subagent 的关键差别——peer **保留**团队工具面（否则 mailbox/taskboard 无消费者，
