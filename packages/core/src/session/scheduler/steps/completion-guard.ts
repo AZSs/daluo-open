@@ -134,7 +134,7 @@ function isFailedOutput(output: unknown): boolean {
  * 证据由 bash 在**源头**算好挂事件级 `falseGreen`（同样不过预算），这里一并拒掉：
  * 一次假绿**既不算通过也不算失败**（与否定退出码同处置），只如实计入 `falseGreenRuns`。
  */
-function isGenuinePass(output: unknown, exitSemantics: unknown, falseGreen: unknown): boolean {
+export function isGenuinePass(output: unknown, exitSemantics: unknown, falseGreen: unknown): boolean {
   return !isFailedOutput(output) && exitSemantics === undefined && falseGreen === undefined
 }
 

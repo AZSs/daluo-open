@@ -434,12 +434,15 @@ export const GoalSetSchema = BaseEventSchema.extend({
 
 /**
  * workflow 节点（声明式 DAG 的 node——纯数据，非脚本）。tools 可选工具子集（缺省继承）。
+ * `verify` 可选：该 node 的**验证命令**（spec/workflow.md 演进「波间门」）——波边界上由**主控自己**跑
+ * （不是 worker 自报），不过就拦住下一波。缺省不声明 ⇒ 该波不跑门。
  * 类型单一来源：orchestrator 的 WorkflowSpec 复用本 schema 的 z.infer。
  */
 export const WorkflowNodeSchema = z.object({
   id: z.string(),
   task: z.string(),
   tools: z.array(z.string()).optional(),
+  verify: z.string().optional(),
 })
 
 /**

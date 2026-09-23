@@ -9,12 +9,13 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { Tool } from '../tool.ts'
+import type { Tool, ToolOutcome } from '../tool.ts'
 import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
 import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
+import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
@@ -22,6 +23,9 @@ export interface WorkflowDeps {
   runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
   subagentTools?: readonly Tool[]
+  /** 波间门的命令执行器（spec/workflow.md 演进「波间门」）：装配方传**既有 bash 工具**的 run。
+   *  缺省 ⇒ 门不跑（不拦）——不是静默放行：没配执行器时本就不该有门。 */
+  runCommand?: (command: string) => Promise<ToolOutcome>
 }
 
 /** 从工具 input 解析 WorkflowSpec（dispatch 层 schema 已校验结构，这里做语义校验）。 */
@@ -36,7 +40,14 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     if (!id) return { error: 'workflow: 每个 node 须有非空 id' }
     if (!task) return { error: `workflow: node '${id}' 须有非空 task` }
     const tools = Array.isArray(n?.tools) ? n.tools.filter((t): t is string => typeof t === 'string') : undefined
-    nodes.push({ id, task, ...(tools && tools.length > 0 ? { tools } : {}) })
+    // 波间门的验证命令（spec/workflow.md 演进「波间门」）：可选；空白串按「没声明」处理（不当空命令去跑）
+    const verify = typeof n?.verify === 'string' && n.verify.trim() !== '' ? n.verify.trim() : undefined
+    nodes.push({
+      id,
+      task,
+      ...(tools && tools.length > 0 ? { tools } : {}),
+      ...(verify === undefined ? {} : { verify }),
+    })
   }
   const rawDependsOn = input.dependsOn
   const dependsOn: Record<string, string[]> = {}
@@ -86,6 +97,11 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
               id: { type: 'string', description: '节点 ID（workflow 内唯一）' },
               task: { type: 'string', description: '节点任务描述' },
               tools: { type: 'array', items: { type: 'string' }, description: '该节点可用工具名子集（缺省继承全部）' },
+              verify: {
+                type: 'string',
+                description:
+                  '该节点的验证命令（形如测试/编译；波边界由主控真跑，不过则拦住下一波）。缺省不声明 ⇒ 该波不跑门',
+              },
             },
             required: ['id', 'task'],
           },
@@ -107,37 +123,69 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       const workflowId = `wf-${randomUUID().slice(0, 8)}`
       await deps.annotate({ type: 'workflow/start', workflowId, nodes: parsed.nodes, dependsOn: parsed.dependsOn })
 
-      const results = await runWorkflow(parsed, async (node) => {
-        const subagentId = `${workflowId}/${node.id}`
-        await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
-        // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
-        mkdirSync(SUBAGENTS_DIR, { recursive: true })
-        const logFile = join(SUBAGENTS_DIR, `${subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')}.jsonl`)
-        const named = node.tools ?? []
-        const tools =
-          named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
-        try {
-          const result = await deps.runSubagent({ prompt: node.task, logFile, tools, sessionId: subagentId })
-          // 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
-          // 主控手里就有子日志路径（上面 logFile 那行）——读完子会话事件，用完成门**同一张表**
-          // 机械提取证据（evidence-gate.ts）。缺证据 ⇒ 本 node failed，**下游 node 自动级联 skipped**
-          // （既有传播机制，见 orchestrator 的 markSkipped），不静默放行。
-          const 证据 = inspectNodeEvidence((await EventLog.restore(logFile)).snapshot())
-          const 裁决 = nodeDeliveryVerdict(证据)
-          if (裁决.status === 'failed') {
-            // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
-            // 此处**不做修复**（有界重派是另一片）：failed 交给主控，由它决定重派还是改计划。
-            await deps.annotate({ type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}` })
-            return { status: 'failed' as const, result: 裁决.reason }
+      // 波间门（spec/workflow.md 演进「波间门」）：波边界上由**主控自己**跑该波声明的验证命令。
+      // 装配方没给命令执行器 ⇒ 门不跑；**没声明 verify 的波也不跑门**（声明式 opt-in = 本片的逃生阀）。
+      const runCommand = deps.runCommand
+      const 门记录: WaveGateRecord[] = []
+      const nodeById = new Map(parsed.nodes.map((n) => [n.id, n]))
+      const gateOpts =
+        runCommand === undefined
+          ? {}
+          : {
+              gate: async ({ wave, nodeIds }: { wave: number; nodeIds: readonly string[] }) => {
+                // 本波命令 = 该批 node 声明的 verify **去重**（对齐上游 TeamTask.verification 去重）
+                const commands = [
+                  ...new Set(
+                    nodeIds.flatMap((id) => {
+                      const v = nodeById.get(id)?.verify
+                      return v === undefined ? [] : [v]
+                    }),
+                  ),
+                ]
+                if (commands.length === 0) return { ok: true as const }
+                const record = await evaluateWaveGate({ wave, commands, runCommand })
+                门记录.push(record)
+                return record.passed
+                  ? { ok: true as const }
+                  : { ok: false as const, reason: formatWaveGate(record).join('\n') }
+              },
+            }
+
+      const results = await runWorkflow(
+        parsed,
+        async (node) => {
+          const subagentId = `${workflowId}/${node.id}`
+          await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
+          // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
+          mkdirSync(SUBAGENTS_DIR, { recursive: true })
+          const logFile = join(SUBAGENTS_DIR, `${subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')}.jsonl`)
+          const named = node.tools ?? []
+          const tools =
+            named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
+          try {
+            const result = await deps.runSubagent({ prompt: node.task, logFile, tools, sessionId: subagentId })
+            // 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
+            // 主控手里就有子日志路径（上面 logFile 那行）——读完子会话事件，用完成门**同一张表**
+            // 机械提取证据（evidence-gate.ts）。缺证据 ⇒ 本 node failed，**下游 node 自动级联 skipped**
+            // （既有传播机制，见 orchestrator 的 markSkipped），不静默放行。
+            const 证据 = inspectNodeEvidence((await EventLog.restore(logFile)).snapshot())
+            const 裁决 = nodeDeliveryVerdict(证据)
+            if (裁决.status === 'failed') {
+              // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
+              // 此处**不做修复**（有界重派是另一片）：failed 交给主控，由它决定重派还是改计划。
+              await deps.annotate({ type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}` })
+              return { status: 'failed' as const, result: 裁决.reason }
+            }
+            await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
+            return { status: 'completed' as const, result: result.reply }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
+            return { status: 'failed' as const, result: message }
           }
-          await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
-          return { status: 'completed' as const, result: result.reply }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
-          return { status: 'failed' as const, result: message }
-        }
-      })
+        },
+        gateOpts,
+      )
 
       // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
       const resultsSorted = Object.entries(results)
@@ -150,7 +198,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
         return { kind: 'error', message: `workflow: 落 workflow/end 失败（${error instanceof Error ? error.message : String(error)}）` }
       }
 
-      return { kind: 'success', output: renderResults(results) }
+      // 门结果与 node 结果一起回给模型（**真被消费的数据**）：过了也留痕——「这一波跑了什么、结论如何」
+      const 门摘要 = 门记录.length === 0 ? '' : `\n${门记录.flatMap(formatWaveGate).join('\n')}`
+      return { kind: 'success', output: renderResults(results) + 门摘要 }
     },
   }
 }
