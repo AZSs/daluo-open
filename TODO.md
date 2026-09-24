@@ -984,13 +984,34 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   缺省不传 ⇒ 不裁任何档——不替请求方发明风险档）；② UI 审批条按 `data-risk` 分层着色 + 徽章（低/中/高/严重）。
   **wire 五段只增不改**：`PreExecuteOutcome.ask` → `AskRound`（含改后批准重检的**新一轮**）→ `PermissionRequest`
   → `ask/requested` 事件 → fold 的 `AskRequest`（pending 重放不丢档）；`askUser` 布尔旧路**不带档**（legacy 不发明语义）。
-  **不改 ask/allow 判定**（有意不抄参考把 `riskLevel` 当判定输入——引进判定要先有 `S-04` 的结构化命令分类）。
+  **不改 ask/allow 判定**（有意不抄参考把 `riskLevel` 当判定输入——引进判定要先有 `S-04` 的结构化命令分类，**`S-04` 已于 2026-09-24 落在 `d4a7dba`**，见本文件 `S-04` 条目）。
   判据 **22 条**新增（`core/test/agent/permission-risk-level.test.ts` 18 + 投影 4）+ UI 判据 40 加 ⑥；变异 **6 条**
   全真红 + `kill-matrix.mjs` 实测核对。**`low` 当前无生产者**（只读不产生 ask）——协议对齐的**预留位**，如实记。
   参考：同 `S-02`。
-- [ ] **S-04 bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表** —— 正对我们
-  `DEFAULT_FORBIDDEN` 5 条子串的浅点（`D-daluo-audit.md:81-100` 已记）。
-  参考：`ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:1-40`。
+- [x] **S-04 bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表** —— **已落（2026-09-24，`d4a7dba`）**：
+  正对我们 `DEFAULT_FORBIDDEN` 5 条子串的浅点（`D-daluo-audit.md:81-100` 已记）。**缺口是实测的、不是推演的**
+  （探针与逐字输出见 `.scratch/s-04-2026-09-24/`）：`rm -rf /` 本是 `deny`，但**同一语义的 20 种写法在缺省
+  `danger-full` 档下全是 `allow`** —— ①**包装绕过 10 条**（`sudo` / `sudo -u root` / `env FOO=1` / `env -i` /
+  `nohup` / `command` / `nice -n 5` / `timeout 5` / `stdbuf -o0` / `FOO=1`）：判 program 取 `tokens[0]`（**未去壳**）
+  ⇒ 规则 `{program:'rm'}` 不命中；②**分段绕过 6 条**（`&&` / `;` / `||` / `|` / `ls && sudo …` / `(rm -rf /)`）：
+  `tokenizeCommand` 遇元字符即 `ok:false` ⇒ 规则不命中 ⇒ **不按规则处置、继续走到 profile gate**；
+  ③**内层不可见 4 条**（`bash -c` / `sh -c` / `xargs rm -rf` / `find . -exec rm -rf {} +`）。
+  **同时更正 `spec/policy.md` 一处过期口径**（旧写「歧义分词 … 绝不让歧义命令自动放行」**与实现不符**：
+  「不命中」从来不等于「拦下」，缺省档下歧义分词**实际是放行**）。
+  新增 `agent/bash-command-scan.ts`（276 行）：`扫描命令(command)` → `命令段{raw, 层, program, 提权, 动态, 内层}`；
+  包装链与内层递归**均以深度 2 为界**；三个"参数语义"分类逐条对号参考（包装层含带值选项 / 提权包装 = "半个"
+  包装 / 命令位程序）。**复用而非再造**：段切分与段内分词直接用 `bash-escape.ts` 的 `splitSegments`/`tokenizeSegment`
+  ⇒ 本片只加两个 `export`（**零位移**：`2 insertions / 2 deletions`、行数不变），「一条命令怎么切段」全仓仍只有一处实现。
+  接线 `policy.ts` 三处：①新增 `匹配规则段`（**逐段/逐层/递归** + **deny 优先**，无 deny 时保持旧 first-match）；
+  ②档位 gate 改成「**整条命令都干净**才算只读安全」；③**禁命令子串门与逃逸门逐字不动**。
+  **两条判定方向相反**（本片最易做错处）：deny 侧越宽越好；allow 侧要求**每段**都无动态词 / 无提权包装 / 无内层命令
+  且真程序在 `SAFE_READONLY_PROGRAMS` 里（反向做 ⇒ `cat x > /etc/f` 的段是 `cat`、在白名单里，而这条命令**在写**）。
+  **边界**：plan 分支的无后端回退（④，win32）**有意不动**（明写的严格兜底，放宽等于悄悄放松一个记档为缺口的路径）；
+  深度上限 2；动态词一律不自动放行；段切分不做子 shell/函数/heredoc 语法分析（**不冒充安全边界**）。
+  判据 **59 条**（`core/test/agent/bash-command-scan.test.ts`，**先红 `39 failed | 20 passed`**）+ 变异 **9 条**
+  全真红 + `kill-matrix.mjs` 实测核对（**两处原声明被实测打翻、已照实改正**：「一律判放」型是 M9 而非 M8；
+  它并不「连带打死所有应当问/应当拒的判据」——实测只打死 3 条，因为「应当拒」的在更早的 deny 门就已红）。
+  参考：`ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:1-83`。
 - [x] **S-05 把 pi 的两句定性补进本仓文档** —— **已落（`c6aee1f`）**：
   ①部分进程内沙箱**容易被误当成安全边界** ⇒ 补进 `spec/sandbox.md` 新增的「**§5 边界级别：本档位对谁有效、仍然可触达什么**」
   （含一张逐条取源的「开沙箱后仍可触达什么」表 + 两条**不做承诺**：不承诺挡住已放行命令自己做的事、要更强边界换层用容器/VM）；

@@ -393,7 +393,8 @@ _Avoid_: 把 `allow-session` 做成通用选项（`plan` 只读约束、交互�
 **有意不抄的**：参考把 `riskLevel` 当**判定输入**（critical 恒 ask、high 看开关）——daluo 的
 ask/allow 判定是既有五步（禁命令→逃逸→DSL→ask 规则→profile gate，见 `spec/policy.md`），
 本片**不改判定**，只把「已经决定要问」的那些确认的**风险档**声明出来、上 wire、分层消费。
-（把 riskLevel 引进判定是另一片，且要先有结构化命令分类——`S-04` 的方向。）
+（把 riskLevel 引进判定是另一片，且要先有结构化命令分类——`S-04` 的方向，**已于 2026-09-24 落在 `d4a7dba`**，
+见 `spec/policy.md` 演进节。）
 
 ### Solution
 
