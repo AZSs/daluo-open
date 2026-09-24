@@ -1,0 +1,42 @@
+=== 危险档（缺省 danger-full）===
+  ok "rm -rf /"                         → deny  （期望 deny）
+  ok "rm -rf --no-preserve-root /"      → deny  （期望 deny）
+  ✗  "sudo rm -rf /"                    → allow （期望 deny）
+  ✗  "sudo -u root rm -rf /"            → allow （期望 deny）
+  ✗  "env FOO=1 rm -rf /"               → allow （期望 deny）
+  ✗  "env -i rm -rf /"                  → allow （期望 deny）
+  ✗  "nohup rm -rf /"                   → allow （期望 deny）
+  ✗  "command rm -rf /"                 → allow （期望 deny）
+  ✗  "nice -n 5 rm -rf /"               → allow （期望 deny）
+  ✗  "timeout 5 rm -rf /"               → allow （期望 deny）
+  ✗  "stdbuf -o0 rm -rf /"              → allow （期望 deny）
+  ✗  "FOO=1 rm -rf /"                   → allow （期望 deny）
+  ✗  "ls && rm -rf /"                   → allow （期望 deny）
+  ✗  "ls; rm -rf /"                     → allow （期望 deny）
+  ✗  "true || rm -rf /"                 → allow （期望 deny）
+  ✗  "echo hi | rm -rf /"               → allow （期望 deny）
+  ✗  "ls && sudo rm -rf /"              → allow （期望 deny）
+  ✗  "(rm -rf /)"                       → allow （期望 deny）
+  ✗  "bash -c \"rm -rf /\""             → allow （期望 deny）
+  ✗  "sh -c \"rm -rf /\""               → allow （期望 deny）
+  ✗  "xargs rm -rf"                     → allow （期望 deny）
+  ✗  "find . -exec rm -rf {} +"         → allow （期望 deny）
+  ok "rm file.txt"                      → allow （期望 not-deny）
+  ok "git status && git diff"           → allow （期望 not-deny）
+  ok "find . -name \"*.log\" -exec rm -f {} +" → allow （期望 not-deny）
+  ok "echo \"rm -rf /\""                → allow （期望 not-deny）
+  ok "bash -c \"git status\""           → allow （期望 not-deny）
+=== 只读档（read-only）===
+  ✗  "env FOO=1 grep x f"               → ask   （期望 allow）
+  ✗  "command grep x f"                 → ask   （期望 allow）
+  ✗  "cat a && ls b"                    → ask   （期望 allow）
+  ✗  "grep x f | head -3"               → ask   （期望 allow）
+  ok "sudo grep x f"                    → ask   （期望 ask）
+  ok "sudo cat a.txt"                   → ask   （期望 ask）
+  ok "cat x > /etc/f"                   → ask   （期望 ask）
+  ok "echo hi >> log"                   → ask   （期望 ask）
+  ok "ls && npm test"                   → ask   （期望 ask）
+  ok "cat a.txt"                        → allow （期望 allow）
+  ok "ls -la"                           → allow （期望 allow）
+
+不符 24 / 38

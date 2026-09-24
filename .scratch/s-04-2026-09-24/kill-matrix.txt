@@ -1,0 +1,73 @@
+
+M1 不剥包装（撤销"去壳"：真程序退回 tokens[0]）
+  打死 15 条：
+    · 扫描命令（纯函数：段 / 层 / 提权 / 动态） > ★ 包装链的**每一层**都留（自定义规则还要能命中外层 sudo）
+    · 扫描命令（纯函数：段 / 层 / 提权 / 动态） > 提权是"经了没有"，不是"是不是包装器"（env 不是提权包装）
+    · 扫描命令（纯函数：段 / 层 / 提权 / 动态） > 带值选项吃掉一个 token（sudo -u root / nice -n 5 / timeout 5 / stdbuf -o0）
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > sudo rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > sudo -u root rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > env FOO=1 rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > env -i rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > nohup rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > command rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > nice -n 5 rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > timeout 5 rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > stdbuf -o0 rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > ls && sudo rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > ★ 拒因点名命中的规则（负反馈可行动）
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 去壳后是安全命令 ⇒ 自动放行（`env FOO=1 grep …`）
+
+M2 不切段（整条命令当一个段，撤销"按控制符分段"）
+  打死 8 条：
+    · 扫描命令（纯函数：段 / 层 / 提权 / 动态） > 按控制符切段，逐段给真程序
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > ls && rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > ls; rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > true || rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > echo hi | rm -rf / → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > ls && sudo rm -rf / → deny
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 任一段不安全就不自动放行（`ls && npm test`）
+    · policy：自定义 bashRules 在段 / 层 / 内层上照旧生效 > ★ 复合命令里的程序能被规则命中（此前分词歧义 ⇒ 规则一律不命中）
+
+M3 不剥前置赋值（`FOO=1 rm -rf /` 的真程序退回 `FOO=1`）
+  打死 2 条：
+    · 扫描命令（纯函数：段 / 层 / 提权 / 动态） > 前置赋值是前缀（`FOO=1 cmd` 与 `cmd` 同程序）
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > FOO=1 rm -rf / → deny
+
+M4 不递归内层（`bash -c "…"` 里的命令不可见）
+  打死 8 条：
+    · 扫描命令：「参数是命令」的程序产出内层段 > ★ bash -c / xargs / find -exec 的内层命令可见
+    · 扫描命令：「参数是命令」的程序产出内层段 > 内层里再套一层仍可见（深度 2）
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > bash -c "rm -rf /" → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > sh -c "rm -rf /" → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > xargs rm -rf → deny
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > find . -exec rm -rf {} + → deny
+    · policy：自定义 bashRules 在段 / 层 / 内层上照旧生效 > ★ 内层命令也能被规则命中（`bash -c "npm publish"`）
+    · policy：自定义 bashRules 在段 / 层 / 内层上照旧生效 > ★ deny 永远优先：外层的 allow 规则盖不住内层的 deny
+
+M5 `find -exec` 的内层看不见（其余内层照旧）
+  打死 2 条：
+    · 扫描命令：「参数是命令」的程序产出内层段 > ★ bash -c / xargs / find -exec 的内层命令可见
+    · ★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口） > find . -exec rm -rf {} + → deny
+
+M6 deny 不再优先（外层 allow 规则能盖住内层 deny）
+  打死 1 条：
+    · policy：自定义 bashRules 在段 / 层 / 内层上照旧生效 > ★ deny 永远优先：外层的 allow 规则盖不住内层的 deny
+
+M7 自动放行不看"动态词"（`cat x > /etc/f` 会被自动放行）
+  打死 2 条：
+    · 可自动放行段（纯函数：四条判据缺一不可） > 干净的安全命令才算；提权 / 动态 / 内层 / 不在白名单都不算
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 有重定向就不自动放行（`cat x > /etc/f` 的段是 `cat`，而它在写）
+
+M8 自动放行不看"提权包装"（`sudo grep x f` 会被自动放行）
+  打死 2 条：
+    · 可自动放行段（纯函数：四条判据缺一不可） > 干净的安全命令才算；提权 / 动态 / 内层 / 不在白名单都不算
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 提权包装**不**借去壳拿自动放行（`sudo grep` 申请的是提权）
+
+M9 档位 gate 一律判放（"一律"型：连应当问的也放）
+  打死 3 条：
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 提权包装**不**借去壳拿自动放行（`sudo grep` 申请的是提权）
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 有重定向就不自动放行（`cat x > /etc/f` 的段是 `cat`，而它在写）
+    · ★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给 > ★ 任一段不安全就不自动放行（`ls && npm test`）
+
+（M9 是「一律判放」型：打死面**窄**是它的性质——「应当拒」的判据在更早的 deny 门就已红、够不到档位门，
+它只打死「应当问」的 3 条。不是判据不灵，实测为准。）

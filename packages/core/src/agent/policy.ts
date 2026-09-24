@@ -9,6 +9,7 @@ import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-poin
 import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
+import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 
@@ -184,6 +185,38 @@ function 升一档(档: RiskLevel): RiskLevel {
   return 'critical'
 }
 
+/**
+ * 逐段 / 逐层 / 递归地匹配规则（`spec/policy.md` 演进节「S-04」）。
+ *
+ * **为什么不能只跑一次 `matchBashRules`**：那条路只看得见 `tokens[0]`（包装器名，如 `sudo`）
+ * 且遇元字符即不命中 —— `sudo rm -rf /`、`ls && rm -rf /`、`bash -c "rm -rf /"` 因此都绕过了
+ * `{program:'rm'}`。这里把每段的**每一层** argv（`env FOO=1 sudo rm -rf /` 剥出三层）与
+ * 「参数是命令」的**内层段**（`bash -c` / `xargs` / `find -exec` / `eval`）都过一遍。
+ *
+ * **deny 优先**（与「默认规则恒生效、deny 优先于自定义 DSL」同一条纪律）：扫完全部段与层，
+ * 任一命中 `deny` 即返回它 —— 否则 `bashRules: [{program:'bash', action:'allow'}]` 会盖住
+ * `bash -c "rm -rf /"` 的内层 deny。没有 deny 时返回**第一条**命中的 ask/allow 规则（= 旧的
+ * first-match 语义，简单命令上逐字等价）。
+ */
+function 匹配规则段(rules: readonly BashRule[], 段s: readonly 命令段[]): { rule: BashRule; 段: 命令段 } | undefined {
+  let 首个: { rule: BashRule; 段: 命令段 } | undefined
+  /** 返回本子树里命中的第一条 **deny**（没有则 `undefined`），顺带记下第一条非 deny。 */
+  const 走 = (列表: readonly 命令段[]): { rule: BashRule; 段: 命令段 } | undefined => {
+    for (const s of 列表) {
+      for (const tokens of s.层) {
+        const rule = matchBashRules(rules, { ok: true, tokens })
+        if (rule === undefined) continue
+        if (rule.action === 'deny') return { rule, 段: s }
+        if (首个 === undefined) 首个 = { rule, 段: s }
+      }
+      const 内 = 走(s.内层)
+      if (内 !== undefined) return 内
+    }
+    return undefined
+  }
+  return 走(段s) ?? 首个
+}
+
 export function createPolicy(config: PolicyConfig): ToolPolicy {
   const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   const askPaths = config.ask?.paths ?? []
@@ -313,19 +346,19 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (escape.kind === 'ambiguous') {
         return 问(`bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
       }
-      // 规则 DSL（token 前缀 first-match；歧义分词 → 不命中回落启发式）。
+      // 规则 DSL（token 前缀 first-match；**逐段 / 逐层 / 递归**——S-04：包装、复合、内层三种写法
+      // 此前都因「program 取 tokens[0]」或「分词歧义即不命中」而绕过，见 spec/policy.md 演进节）。
       // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
-      const tokens = tokenizeCommand(command)
+      const 段s = 扫描命令(command)
       const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]
-      const rule = matchBashRules(rules, tokens)
-      if (rule) {
-        const program = tokens.ok ? tokens.tokens[0] : undefined
-        if (rule.action === 'deny') {
-          return { kind: 'deny', reason: `bash 规则禁止 ${rule.program}` }
+      const 命中 = 匹配规则段(rules, 段s)
+      if (命中 !== undefined) {
+        if (命中.rule.action === 'deny') {
+          return { kind: 'deny', reason: `bash 规则禁止 ${命中.rule.program}` }
         }
-        if (rule.action === 'ask' || !bashAutoApprove(getProfile(), config, program)) {
+        if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 命中.段.program)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
-          return 问(`bash 需用户确认（规则 ${rule.program} action=${rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+          return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
         }
         return { kind: 'allow', input: bashInput(input, config) }
       }
@@ -335,8 +368,12 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return 问(`bash 命令需用户确认（命中规则 "${c}"）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
         }
       }
-      const program = tokens.ok ? tokens.tokens[0] : undefined
-      if (!bashAutoApprove(getProfile(), config, program)) {
+      // 档位 gate（S-04）：**整条命令都干净**（每段无动态词、无提权包装、无内层命令，且真程序在
+      // 只读安全白名单里）才算「只读安全命令」。反向做（任一段安全就放）会出事——`cat x > /etc/f`
+      // 的段是 `cat`，它在白名单里，而这条命令**在写**。判不了就把 program 交回 undefined，
+      // 由档位判定处置（低档 ask、危险档照放），与改动前「歧义 → 不自动放行」同义。
+      const 只读安全 = 段s.length > 0 && 段s.every((s) => 可自动放行段(s, SAFE_READONLY_PROGRAMS))
+      if (!bashAutoApprove(getProfile(), config, 只读安全 ? 段s[0]!.program : undefined)) {
         return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
       }
       return { kind: 'allow', input: bashInput(input, config) }
