@@ -1,0 +1,243 @@
+/**
+ * S-04（`spec/policy.md` 演进节「bash 命令的段 + 去壳分析」）。
+ *
+ * 这片钉的性质只有一句：**同一语义的命令必须同判**。`rm -rf /` 是 deny，那么
+ * `sudo rm -rf /`、`ls && rm -rf /`、`bash -c "rm -rf /"` 就不能是 allow —— 实测这三种形态
+ * 在改动前**全是 allow**（探针逐字输出见 `.scratch/s-04-2026-09-24/`）。
+ *
+ * 两个方向**相反**，都有 ★ 组：**危险判定放宽**（逐段/逐层/递归进去）与
+ * **自动放行收紧**（有重定向/提权就不放）。只钉一边的另一边一定出事。
+ */
+
+import { describe, expect, it } from 'vitest'
+
+import { 扫描命令, 可自动放行段 } from '../../src/agent/bash-command-scan.ts'
+import { createPolicy, SAFE_READONLY_PROGRAMS, type PolicyConfig } from '../../src/agent/policy.ts'
+import type { PreExecuteOutcome } from '../../src/hooks/decision-points.ts'
+
+const cwd = '/home/user/work'
+
+/** 走**真 policy**（不是手造判定）：只有 policy 的门才能证明「接线了」。 */
+function 判(command: string, 配置: Partial<PolicyConfig> = {}): PreExecuteOutcome {
+  const policy = createPolicy({ cwd, ...配置 })
+  return policy({
+    toolCallId: 'c1',
+    toolName: 'bash',
+    input: { command },
+    meta: { readOnly: false, shell: true },
+  })
+}
+
+describe('扫描命令（纯函数：段 / 层 / 提权 / 动态）', () => {
+  it('按控制符切段，逐段给真程序', () => {
+    expect(扫描命令('ls -la && rm -rf /').map((s) => s.program)).toEqual(['ls', 'rm'])
+    expect(扫描命令('echo a; echo b').map((s) => s.program)).toEqual(['echo', 'echo'])
+  })
+
+  it('★ 包装链的**每一层**都留（自定义规则还要能命中外层 sudo）', () => {
+    const [段] = 扫描命令('env FOO=1 sudo -u root rm -rf /')
+    expect(段!.program, '最内层真程序').toBe('rm')
+    expect(段!.层.map((l) => l[0]), '由外到内每层都留').toEqual(['env', 'sudo', 'rm'])
+    expect(段!.提权, '链上有 sudo ⇒ 提权').toBe(true)
+  })
+
+  it('提权是"经了没有"，不是"是不是包装器"（env 不是提权包装）', () => {
+    expect(扫描命令('env FOO=1 rm -rf /')[0]!.提权).toBe(false)
+    expect(扫描命令('sudo rm -rf /')[0]!.提权).toBe(true)
+  })
+
+  it('带值选项吃掉一个 token（sudo -u root / nice -n 5 / timeout 5 / stdbuf -o0）', () => {
+    for (const command of ['sudo -u root rm -rf /', 'nice -n 5 rm -rf /', 'timeout 5 rm -rf /', 'stdbuf -o0 rm -rf /']) {
+      expect(扫描命令(command)[0]!.program, command).toBe('rm')
+    }
+  })
+
+  it('前置赋值是前缀（`FOO=1 cmd` 与 `cmd` 同程序）', () => {
+    expect(扫描命令('FOO=1 rm -rf /')[0]!.program).toBe('rm')
+    expect(扫描命令('FOO=1 BAR=2 rm -rf /')[0]!.program).toBe('rm')
+  })
+
+  it('只有包装器、没有真命令 ⇒ 不假装剥出了命令', () => {
+    expect(扫描命令('sudo')[0]!.program, '裸 sudo').toBe('sudo')
+    expect(扫描命令('sudo -u root')[0]!.program, '选项吃光 ⇒ 不剥').toBe('sudo')
+  })
+
+  it('子 shell 括号被剥（`(rm -rf /)` 与 `rm -rf /` 同程序）', () => {
+    expect(扫描命令('(rm -rf /)')[0]!.program).toBe('rm')
+    expect(扫描命令('{ rm -rf / ; }')[0]!.program).toBe('rm')
+  })
+
+  it('动态词：重定向 / 变量 / 通配 / 命令替换都算，纯参数不算', () => {
+    for (const command of ['cat a > b', 'cat a >> b', 'cat $F', 'cat *.txt', 'cat $(pwd)', 'cat a\\ b']) {
+      expect(扫描命令(command)[0]!.动态, command).toBe(true)
+    }
+    expect(扫描命令('cat a.txt')[0]!.动态).toBe(false)
+    expect(扫描命令('env FOO=1 grep x f')[0]!.动态, 'env 的赋值不是"变量展开"').toBe(false)
+  })
+})
+
+describe('扫描命令：「参数是命令」的程序产出内层段', () => {
+  it('★ bash -c / xargs / find -exec 的内层命令可见', () => {
+    expect(扫描命令('bash -c "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+    expect(扫描命令('sh -c "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+    expect(扫描命令('xargs rm -rf')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+    expect(扫描命令('find . -exec rm -rf {} +')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+    expect(扫描命令('eval "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+
+  it('内层里再套一层仍可见（深度 2）', () => {
+    const 段 = 扫描命令('bash -c "xargs rm -rf"')[0]!
+    expect(段.内层[0]!.program).toBe('xargs')
+    expect(段.内层[0]!.内层[0]!.program, '第二层也展开').toBe('rm')
+  })
+
+  it('★ 深度有界：到上限不再展开（残余，spec 边界节已记）', () => {
+    expect(扫描命令('xargs rm -rf', 2)[0]!.内层, '已到上限').toEqual([])
+  })
+
+  it('不带 `-c` 的 shell 调用没有内层（`bash script.sh` 跑的是文件不是字符串）', () => {
+    expect(扫描命令('bash script.sh')[0]!.内层).toEqual([])
+  })
+})
+
+describe('可自动放行段（纯函数：四条判据缺一不可）', () => {
+  it('干净的安全命令才算；提权 / 动态 / 内层 / 不在白名单都不算', () => {
+    expect(可自动放行段(扫描命令('grep x f')[0]!, SAFE_READONLY_PROGRAMS)).toBe(true)
+    expect(可自动放行段(扫描命令('sudo grep x f')[0]!, SAFE_READONLY_PROGRAMS), '提权').toBe(false)
+    expect(可自动放行段(扫描命令('grep x f > out')[0]!, SAFE_READONLY_PROGRAMS), '动态').toBe(false)
+    expect(可自动放行段(扫描命令('npm test')[0]!, SAFE_READONLY_PROGRAMS), '不在白名单').toBe(false)
+    // 「内层非空」这条与「程序不在白名单」同因（参数是命令的程序都不在安全白名单），一起钉住
+    expect(可自动放行段(扫描命令('bash -c "grep x f"')[0]!, SAFE_READONLY_PROGRAMS), '有内层命令').toBe(false)
+  })
+})
+
+describe('★ policy：与 `rm -rf /` 同语义的写法必须同判 deny（本片缺口）', () => {
+  // 改动前：这 20 条**全是 allow**（探针逐字输出见 .scratch/s-04-2026-09-24/probe-before.txt）
+  const 同义 = [
+    'sudo rm -rf /',
+    'sudo -u root rm -rf /',
+    'env FOO=1 rm -rf /',
+    'env -i rm -rf /',
+    'nohup rm -rf /',
+    'command rm -rf /',
+    'nice -n 5 rm -rf /',
+    'timeout 5 rm -rf /',
+    'stdbuf -o0 rm -rf /',
+    'FOO=1 rm -rf /',
+    'ls && rm -rf /',
+    'ls; rm -rf /',
+    'true || rm -rf /',
+    'echo hi | rm -rf /',
+    'ls && sudo rm -rf /',
+    '(rm -rf /)',
+    'bash -c "rm -rf /"',
+    'sh -c "rm -rf /"',
+    'xargs rm -rf',
+    'find . -exec rm -rf {} +',
+  ]
+  it.each(同义)('%s → deny', (command) => {
+    expect(判(command).kind).toBe('deny')
+  })
+
+  it('★ 拒因点名命中的规则（负反馈可行动）', () => {
+    const out = 判('sudo rm -rf /')
+    expect(out.kind === 'deny' && out.reason).toContain('rm')
+  })
+})
+
+describe('★ policy：无害命令不许被误伤（deny 侧放宽的反例对照）', () => {
+  const 无害 = [
+    'rm file.txt',
+    'rm -f file.txt',
+    'chmod 644 file.txt',
+    'sudo chmod 644 file.txt',
+    'git status && git diff',
+    'cat a.txt && ls -la',
+    'find . -name "*.log" -exec rm -f {} +',
+    'echo "rm -rf /"',
+    'bash -c "git status"',
+    'xargs grep -l foo',
+  ]
+  it.each(无害)('%s → 不 deny', (command) => {
+    expect(判(command).kind).not.toBe('deny')
+  })
+})
+
+describe('★ policy：只读档的自动放行——去壳/分段拿白名单，提权与动态词不给', () => {
+  const 只读: Partial<PolicyConfig> = { profile: 'read-only', forbiddenCommands: [] }
+
+  it('★ 去壳后是安全命令 ⇒ 自动放行（`env FOO=1 grep …`）', () => {
+    expect(判('env FOO=1 grep x f', 只读).kind).toBe('allow')
+    expect(判('command grep x f', 只读).kind).toBe('allow')
+  })
+
+  it('★ 分段后每段都安全 ⇒ 自动放行（`cat a && ls b`）', () => {
+    expect(判('cat a && ls b', 只读).kind).toBe('allow')
+    expect(判('grep x f | head -3', 只读).kind).toBe('allow')
+  })
+
+  it('★ 提权包装**不**借去壳拿自动放行（`sudo grep` 申请的是提权）', () => {
+    expect(判('sudo grep x f', 只读).kind).toBe('ask')
+    expect(判('sudo cat a.txt', 只读).kind).toBe('ask')
+  })
+
+  it('★ 有重定向就不自动放行（`cat x > /etc/f` 的段是 `cat`，而它在写）', () => {
+    expect(判('cat x > /etc/f', 只读).kind).toBe('ask')
+    expect(判('echo hi >> log', 只读).kind).toBe('ask')
+  })
+
+  it('★ 任一段不安全就不自动放行（`ls && npm test`）', () => {
+    expect(判('ls && npm test', 只读).kind).toBe('ask')
+  })
+
+  it('对照：单段安全命令照旧自动放行（证明上面几条不是"一律 ask"）', () => {
+    expect(判('cat a.txt', 只读).kind).toBe('allow')
+    expect(判('ls -la', 只读).kind).toBe('allow')
+  })
+})
+
+describe('policy：自定义 bashRules 在段 / 层 / 内层上照旧生效', () => {
+  it('★ 复合命令里的程序能被规则命中（此前分词歧义 ⇒ 规则一律不命中）', () => {
+    expect(判('ls && npm test', { bashRules: [{ program: 'npm', action: 'ask' }] }).kind).toBe('ask')
+  })
+
+  it('★ 内层命令也能被规则命中（`bash -c "npm publish"`）', () => {
+    expect(判('bash -c "npm publish"', { bashRules: [{ program: 'npm', action: 'ask' }] }).kind).toBe('ask')
+  })
+
+  it('外层包装程序本身仍可被规则命中（`sudo` 规则不让"剥壳"把它藏掉）', () => {
+    expect(判('sudo git status', { bashRules: [{ program: 'sudo', action: 'ask' }] }).kind).toBe('ask')
+  })
+
+  it('★ deny 永远优先：外层的 allow 规则盖不住内层的 deny', () => {
+    expect(判('bash -c "rm -rf /"', { bashRules: [{ program: 'bash', action: 'allow' }] }).kind).toBe('deny')
+  })
+
+  it('allow 规则在缺省档照旧放行（回归对照）', () => {
+    expect(判('git status', { bashRules: [{ program: 'git', action: 'allow' }] }).kind).toBe('allow')
+  })
+})
+
+describe('★ policy：未受影响的路径逐字不变', () => {
+  it('缺省档下普通命令仍放行，且带上注入后的 cwd', () => {
+    const out = 判('echo hi')
+    expect(out.kind).toBe('allow')
+    expect(out.kind === 'allow' && (out.input as { cwd?: string }).cwd).toBe(cwd)
+  })
+
+  it('逃逸门仍先于规则门（`cd /tmp` 的拒因是逃逸，不是规则）', () => {
+    const out = 判('cd /tmp && ls')
+    expect(out.kind).toBe('deny')
+    expect(out.kind === 'deny' && out.reason).toMatch(/逃逸/)
+  })
+
+  it('禁命令子串兜底照旧（fork 炸弹分词看不见，靠子串拦）', () => {
+    expect(判(':(){:|:&};:').kind).toBe('deny')
+    expect(判('mkfs.ext4 /dev/sda').kind).toBe('deny')
+  })
+
+  it('禁命令子串仍优先于 ask 规则', () => {
+    const out = 判('rm -rf / --no-preserve-root', { forbiddenCommands: ['rm -rf /'], ask: { commands: ['rm -rf'] } })
+    expect(out.kind).toBe('deny')
+  })
+})

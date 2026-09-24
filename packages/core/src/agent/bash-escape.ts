@@ -90,7 +90,7 @@ export function isWithinDir(dir: string, target: string): boolean {
  * 引号内的控制符不切（`echo "a && b"` 是一段）；反斜杠转义不切。**不做**子 shell 语法分析，
  * 但把段首尾的括号剥掉（`(cd /tmp` → `cd /tmp`）——子 shell 里的 cd 同样会改变后续命令的执行目录。
  */
-function splitSegments(command: string): string[] {
+export function splitSegments(command: string): string[] {
   const out: string[] = []
   let cur = ''
   let quote: string | undefined
@@ -130,7 +130,7 @@ function splitSegments(command: string): string[] {
 }
 
 /** 段内分词（空白分隔 + 引号剥离 + 转义）；与 tokenizeCommand 不同，**不**因元字符拒绝分词。 */
-function tokenizeSegment(segment: string): string[] {
+export function tokenizeSegment(segment: string): string[] {
   const tokens: string[] = []
   let cur = ''
   let started = false

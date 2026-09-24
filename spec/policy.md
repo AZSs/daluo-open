@@ -283,3 +283,90 @@ allow/ask/deny 与注入的沙箱必须一致，外加阳性对照「结果得�
 
 **仍未做（②，触发条件）**：后台 send + `job` 集成（dsh 有 `run_in_background`；我们的 bash 已有后台档）、
 终端工具的系统提示指引段（插件层贡献不了 capability 指引，见 `spec/mcp-client.md` 演进节同一缺口）。
+
+## 演进：bash 命令的「段 + 去壳」分析（S-04，2026-09-24）
+
+**缺口是实测出来的，不是推演**（探针脚本与逐字输出见 `.scratch/s-04-2026-09-24/`）。`rm -rf /` 本身是
+**deny**（`DEFAULT_FORBIDDEN_RULES` 命中 `policy.ts:61-66`），但下面这些**同一语义的写法在缺省
+danger-full 档下全是 `allow`**：
+
+| 写法 | 实测 | 根因 |
+|---|---|---|
+| `sudo rm -rf /`、`sudo -u root rm -rf /`、`env FOO=1 rm -rf /`、`env -i rm -rf /`、`nohup rm -rf /`、`command rm -rf /`、`nice -n 5 rm -rf /`、`timeout 5 rm -rf /`、`stdbuf -o0 rm -rf /`、`FOO=1 rm -rf /` | `allow` | 判 program 取 **`tokens[0]`（未去壳）**（`policy.ts:322,338`）⇒ 规则 `{program:'rm'}` 不命中 |
+| `ls && rm -rf /`、`ls; rm -rf /`、`true \|\| rm -rf /`、`echo hi \| rm -rf /`、`ls && sudo rm -rf /`、`(rm -rf /)`（子 shell 括号同样触发元字符拒分词） | `allow` | `tokenizeCommand` 遇元字符即 `ok:false`（`bash-rules.ts:38`）⇒ `matchBashRules` 返回 `undefined`（`:90`）⇒ 不按规则处置，**继续走到 profile gate** |
+| `bash -c "rm -rf /"`、`sh -c "rm -rf /"`、`xargs rm -rf`、`find . -exec rm -rf {} +` | `allow` | 程序名是 shell／包装器，**内层命令不可见** |
+
+**同时更正本节一处过期口径**（上文「演进（Profile 三档 + bash 规则 DSL）」里那句）：
+
+> 分词保守（含 `|&;<>()*?` 等元字符/未闭合引号 → 不分词不命中，**绝不让歧义命令自动放行**）
+
+后半句**与实现不符**：`ok:false` 只是「不按规则处置」，policy 会**继续往下**走到 profile gate——
+缺省 `danger-full` 档下那就是 `allow`。即「不命中」从来不等于「拦下」，**歧义分词实际是放行**（低档才是 ask）。
+本片把这条歧义**收窄**（按段分词，见下），并把残余如实列出；「歧义 ⇒ 不放行」若要做成硬性质，
+得是另一条独立规则（本片不做，见 Out of Scope）。
+
+**Solution：一条命令 → 若干「命令段」，每段取「去壳后的真程序」**
+
+新增 `agent/bash-command-scan.ts`，导出 `扫描命令(command): 命令段[]`：
+
+```ts
+interface 命令段 {
+  raw: string          // 段原文（trim 过）
+  层: string[][]       // 包装链各层 argv（由外到内）；第一层 = 本段分词
+  program?: string     // 最内层**真程序**（剥完包装）；取不到 = undefined
+  提权: boolean        // 该段经了提权包装（sudo/doas）
+  动态: boolean        // 含重定向/变量/通配/命令替换 ⇒ 不可自动放行
+  内层: 命令段[]       // 「参数是命令」的子命令（bash -c / xargs / find -exec）——危险判定要递归进去
+}
+```
+
+三个"参数语义"分类（参考 `ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:19-83`
+的 `HIGH_RISK_ROOT_COMMANDS` / `WRAPPER_OPTIONS_WITH_VALUES`，**逐条对号、不整段照抄**）：
+
+1. **包装程序**（`包装层`）：程序后跟「选项…若干，其中带值选项要吃一个 token」再接真命令。
+   表：`sudo`/`doas`（**提权**）、`env`（含 `KEY=VAL` 与 `-i/-u/-C/-S`）、`command`、`nohup`、`nice`（`-n N`）、
+   `time`、`timeout`（`N`）、`stdbuf`（`-o0/-e0/-i0`）、`ionice`、`exec`、`eval`。
+   **包装链深度上限 2**（对齐参考的 `wrapperDepth > 2 → undefined`）——防 `sudo env sudo …` 无限剥。
+   每剥一层**都产出一条层**（不只留最内层）：自定义规则 `{program:'sudo', action:'ask'}` 仍须能命中。
+2. **提权包装是「半个」包装**：去壳后真程序**用于危险判定**（`sudo rm -rf /` 必须与 `rm -rf /` 同判 deny），
+   但**不许**借此拿「只读安全命令」的自动放行（`sudo grep x f` 不能自动放行——它申请的是提权）。
+   这个区分是刻意的：把「剥壳」当纯粹的命令归一，会让提权悄悄继承只读档的免打扰。
+3. **参数是命令的程序**（`命令位`）：`bash`/`sh`/`zsh`/`dash`/`ksh`/`fish` 的 `-c <脚本>`、
+   `pwsh`/`powershell` 的 `-Command|-c`、`cmd` 的 `/c|/k`、`xargs`（首个非选项）、
+   `find` 的 `-exec|-execdir|-ok`（其后的 token）。它们的「参数」是**下一条命令** ⇒ 递归成 `内层`（同样有界）。
+   **`xargs`/`sh -c`/`busybox` 在 `command-semantics.ts:143-147` 里被有意排除**（那说的是**退出码**语义不同，
+   与这里「参数是命令」是两件事——两张表各自服务一个消费者，**不合并**，见该文件头注释）。
+
+**两条判定方向相反，必须分开算**（这是本片最容易做错的地方）：
+
+- **危险判定（deny 侧）→ 逐段、逐层、递归**：段内每一层各拿自己的 argv 去 `matchBashRules`
+  （`bash-rules.ts:89`，first-match 语义不变），命中 `deny` 即拒；再递归进 `内层`。**越宽越好**，
+  只要不误伤无害命令（`rm file.txt`、`git commit -m "…"`、`find . -name '*.log' -exec rm -f {} +` 必须照旧放行）。
+- **自动放行（allow 侧）→ 只有"整条命令都干净"才放**：**每段**都满足
+  ①无 `动态` ②无 `提权` ③`内层` 为空 ④`program ∈ SAFE_READONLY_PROGRAMS`。
+  反过来做（「任一段安全就放」）会立刻出事：`cat x > /etc/f` 的段是 `cat`——在安全白名单里，
+  而它**在写**。这就是参考里 `isAnalysisSafeForPrefix` 要求 `!hasRedirects && !hasDynamicWords` 的原因。
+
+**复用而不是再造**：段切分与段内分词**直接用 `bash-escape.ts` 的 `splitSegments`/`tokenizeSegment`**
+（它们本来就在那里，且 `tokenizeSegment` 不因元字符拒绝分词），本片只把这两个函数加 `export`（**零位移**——
+行数不变，理由注释写在消费方 `bash-command-scan.ts` 头部，照 `isGenuinePass` 先例）。
+于是「一条命令怎么切段」全仓仍只有一处实现（`bash-escape.ts`），逃逸门与规则门共用同一份。
+
+**改动面（`policy.ts` 普通 bash 支）**：①规则命中的 program 取「段.层」；②最终 profile gate 的 program
+取「段.program（无动态/无提权/无内层时才算数）」；③禁命令子串检查与逃逸门**逐字不动**（前者拦分词器看不见的
+形状如 fork 炸弹，后者管目录）。
+
+**边界（如实记，都有对应用例锁认知）**：
+
+- **plan 分支的无后端回退（`policy.ts` ④，win32）有意不动**：它是**明写的严格兜底**（"回退现状严格判据"），
+  放宽它等于悄悄放松一个被记档为缺口的路径。故同一份 `SAFE_READONLY_PROGRAMS` 在两个消费点**应用方式不同**
+  ——这是刻意的差异，不是漂移。
+- **包装链/内层递归深度上限 2**：`bash -c "bash -c 'bash -c …'"` 三层以上看不见（残余）。
+- **动态词一律不自动放行**：`$(…)`、`$VAR`、通配、重定向、`<()`。宁多问一句，不静默放行。
+- **`eval` 只剥一层**；`bash -c "$X"` 的内层是变量 ⇒ 算「动态」，不递归。
+- **段切分不做子 shell / 函数 / heredoc 语法分析**（与 `bash-escape.ts` 同一调子）：`(rm -rf /)` 的括号会被
+  剥掉、`-exec` 的 `;` 可能与控制符混同——**这不是安全边界，也不冒充**，真边界仍是 OS 沙箱。
+
+**判据（`bash-command-scan.test.ts`，★ 为最关键）**：★20 条「同语义必须同判」的绕过写法逐个 **deny**（= 上表三行 10 + 6 + 4 条，与 `probe-before.txt` 里 20 个 `✗` 逐条对应）；
+★自动放行的正例（`env grep`、`cat a && ls b`）与反例（`cat x > /etc/f` 不许放、`sudo grep` 不许放）；
+★反例对照（无害命令不许被误伤）；内层递归的 2 层可见；纯函数层（段/层/提权/动态四个字段）。
