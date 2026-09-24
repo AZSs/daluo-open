@@ -966,13 +966,28 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   渲染按钮，并支持「改后批准」的编辑态（改完的输入回 `/answer` 的 `modifiedInput`）。
   **边界（如实记）**：项目规则档（参考的 `allow_project` + `permissionUpdates` 落规则）属 **`G6-12`**（`bashRules`
   来自装配输入、没有「由一次批准写回规则」的通道）；`escalate` 已有独立通道（S-01 已接进账本）⇒ 不重复造；
-  `riskLevel` 四档上 wire 属 **`S-03`**；会话账本**不跨进程**（单写者边界，同 `spec/ask-channel.md` 决策 2）；
+  `riskLevel` 四档上 wire 属 **`S-03`**（**已于 2026-09-24 落在 `d64a4a3`**，见本文件 `S-03` 条目）；
+  会话账本**不跨进程**（单写者边界，同 `spec/ask-channel.md` 决策 2）；
   UI 只做**审批条区域**的枚举与撤销，完整授权总览页仍是 UI 那一支的欠账。
   判据 **39 条**新增、变异 **19 条**全真红（见本文件末 S-02 节）。 —— ask 现在有「一次 / 本会话 / 拒 / **改后批准**」四态，
   且**选项表由请求方给**（不再由执行侧发明语义）；「会话作用域」也因此有了**第二个真写入方**。
   参考：`ZCode/packages/shared/src/zcode-protocol-legacy-types.ts:42`、`zcode-protocol/index.ts:1385-1412`、
   `bootstrap/src/permission-options.ts:37-102`、`permission-flow.ts:240-255`。
-- [ ] **S-03 `riskLevel` 上到 wire**（四档，请求方声明）—— 我们现在只有 program/规则匹配。同参考 S-02。
+- [x] **S-03 `riskLevel` 上到 wire**（四档，请求方声明）—— **已落（2026-09-24，`d64a4a3`）**：
+  闭集 `low|medium|high|critical` **逐字对齐参考**（`agent/permission-options.ts`）；**声明点 = policy 的 `问()` 收口**
+  （唯一一处，与决策 1 同纪律）——11 个 ask 生成点填档：逃逸**歧义** / 交互式终端 = `high`；规则 `ask` /
+  ask 子串命中 / profile 非自动 / `external` / 路径 ask / 文件写 / plan 非只读 = `medium`。**裸跑升一档**：
+  请求了 OS 沙箱但本平台**无后端**且批的是会被沙箱约束的执行（shell/终端类）⇒ 批准后是**无约束执行** ⇒
+  升一级（`critical` **目前唯一**的生产者；禁命令/逃逸**确定**那两档直接 `deny`、不产生 ask）。
+  **两个真消费方**：① `permissionOptionsFor` 输入加 `风险档` ⇒ **`critical` 砍 `allow-session`**（即使
+  `可会话记忆: true`）⇒ critical **机械地**不可能制造会话授予（与「plan 只读不发会话档」同一条保证、同一个落点；
+  缺省不传 ⇒ 不裁任何档——不替请求方发明风险档）；② UI 审批条按 `data-risk` 分层着色 + 徽章（低/中/高/严重）。
+  **wire 五段只增不改**：`PreExecuteOutcome.ask` → `AskRound`（含改后批准重检的**新一轮**）→ `PermissionRequest`
+  → `ask/requested` 事件 → fold 的 `AskRequest`（pending 重放不丢档）；`askUser` 布尔旧路**不带档**（legacy 不发明语义）。
+  **不改 ask/allow 判定**（有意不抄参考把 `riskLevel` 当判定输入——引进判定要先有 `S-04` 的结构化命令分类）。
+  判据 **22 条**新增（`core/test/agent/permission-risk-level.test.ts` 18 + 投影 4）+ UI 判据 40 加 ⑥；变异 **6 条**
+  全真红 + `kill-matrix.mjs` 实测核对。**`low` 当前无生产者**（只读不产生 ask）——协议对齐的**预留位**，如实记。
+  参考：同 `S-02`。
 - [ ] **S-04 bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表** —— 正对我们
   `DEFAULT_FORBIDDEN` 5 条子串的浅点（`D-daluo-audit.md:81-100` 已记）。
   参考：`ZCode/apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts:1-40`。
