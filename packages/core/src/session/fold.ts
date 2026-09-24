@@ -4,7 +4,7 @@
  */
 import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
-import type { PermissionOption } from '../agent/permission-options.ts'
+import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 import { renderCompactionAttachments } from './compaction.ts'
 
@@ -46,6 +46,8 @@ export interface AskRequest {
   allowModify?: boolean
   /** 被确认的工具输入（呈现方据此预填「要改什么」——见 `event/schema.ts` 的说明）。 */
   input?: unknown
+  /** 这次确认的风险档（`spec/permission-response.md` 演进 S-03）——pending 重放不丢档。 */
+  riskLevel?: RiskLevel
   multiSelect?: boolean
   toolName?: string
   expiresAt?: string
@@ -335,6 +337,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
           ...(event.input !== undefined ? { input: event.input } : {}),
           ...(event.multiSelect !== undefined ? { multiSelect: event.multiSelect } : {}),
           ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+          ...(event.riskLevel !== undefined ? { riskLevel: event.riskLevel } : {}),
           ...(event.expiresAt !== undefined ? { expiresAt: event.expiresAt } : {}),
         }],
       }

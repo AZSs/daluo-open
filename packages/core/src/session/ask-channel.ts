@@ -23,7 +23,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { createSessionGrants, type SessionGrants } from '../authorization/session-grants.ts'
-import { resolvePermissionAnswer, type PermissionOption, type ResolvedPermission } from '../agent/permission-options.ts'
+import { resolvePermissionAnswer, type PermissionOption, type ResolvedPermission, type RiskLevel } from '../agent/permission-options.ts'
 import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { AskRequest } from './fold.ts'
@@ -56,6 +56,11 @@ export interface PermissionRequest {
   input: unknown
   options: readonly PermissionOption[]
   allowModify?: boolean
+  /**
+   * 这次确认的风险档（`spec/permission-response.md` 演进 S-03）——**请求方声明**，落进
+   * `ask/requested` 事件（呈现方按它分层、审计按它检索）。缺省 ⇒ 事件不带档（不替请求方发明）。
+   */
+  riskLevel?: RiskLevel
 }
 
 /** 结构化应答 → 执行侧语义（`ResolvedPermission` 的别名，让调用方不必 import 两个模块）。 */
@@ -144,7 +149,7 @@ export function createAskChannel(
   async function request(
     kind: 'permission' | 'question',
     question: UserQuestion,
-    extra: { toolName?: string; input?: unknown; permissionOptions?: PermissionOption[]; allowModify?: boolean } = {},
+    extra: { toolName?: string; input?: unknown; permissionOptions?: PermissionOption[]; allowModify?: boolean; riskLevel?: RiskLevel } = {},
   ): Promise<AskDecision> {
     const id = `ask-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
     const expiresAt = new Date(Date.now() + timeoutMs).toISOString()
@@ -163,6 +168,8 @@ export function createAskChannel(
       ...(extra.toolName !== undefined ? { toolName: extra.toolName } : {}),
       // 输入：呈现方预填「要改什么」用（改后批准）；不是新泄露面——tool-call 事件早就有同一份（见 schema）
       ...(extra.input !== undefined ? { input: extra.input } : {}),
+      // 风险档（S-03）：呈现方分层、审计检索用——请求方没声明就不带（不替它发明）
+      ...(extra.riskLevel !== undefined ? { riskLevel: extra.riskLevel } : {}),
       expiresAt,
     })
     // 应答可能已在本函数 append 之后、注册等待者之前到达（见 settled 的注释）——先查一次
@@ -198,6 +205,7 @@ export function createAskChannel(
         input: request_.input,
         permissionOptions: [...request_.options],
         ...(request_.allowModify !== undefined ? { allowModify: request_.allowModify } : {}),
+        ...(request_.riskLevel !== undefined ? { riskLevel: request_.riskLevel } : {}),
       })
       // 超时 ⇒ request 返回 `{allow:false}` ⇒ 解析成 deny（fail-safe）；无效应答在 settle 里就抛了
       return resolvePermissionAnswer(request_.options, decision) ?? { kind: 'deny' }

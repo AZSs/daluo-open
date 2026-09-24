@@ -92,3 +92,22 @@ describe('effectOfOption / resolvePermissionAnswer：唯一解析处（不猜）
     expect(resolvePermissionAnswer(不改, { optionId: 'modify', modifiedInput: { command: 'echo hi' } })).toBeUndefined()
   })
 })
+
+describe('riskLevel 进投影（spec/permission-response.md 演进 S-03）：「给哪些选项」的输入从触发档扩到风险档', () => {
+  it('★ critical ⇒ 砍掉 allow-session（即使请求方说可会话记忆）——critical 的确认机械地不可能制造授予', () => {
+    const 选项 = permissionOptionsFor({ 可会话记忆: true, 允许改写: true, 风险档: 'critical' })
+    expect(选项.some((o) => o.optionId === 'allow-session')).toBe(false)
+    // 但「允许一次 / 改后批准 / 拒绝」都还在——砍的是**持久化资格**，不是确认本身
+    expect(选项.map((o) => o.optionId)).toEqual(['allow-once', 'modify', 'deny'])
+  })
+
+  it.each(['low', 'medium', 'high'] as const)('正例：%s ⇒ 会话档照常在（砍档只砍 critical，不一律砍光）', (档) => {
+    const 选项 = permissionOptionsFor({ 可会话记忆: true, 允许改写: false, 风险档: 档 })
+    expect(选项.some((o) => o.optionId === 'allow-session')).toBe(true)
+  })
+
+  it('缺省不传风险档 ⇒ 不裁任何档（没声明风险就不裁剪——不替请求方发明风险档）', () => {
+    const 选项 = permissionOptionsFor({ 可会话记忆: true, 允许改写: false })
+    expect(选项.some((o) => o.optionId === 'allow-session')).toBe(true)
+  })
+})

@@ -365,3 +365,94 @@ _Avoid_: 把 `allow-session` 做成通用选项（`plan` 只读约束、交互�
 - **演进**：①`G6-12` 落地后，`session` 档旁边自然长出 `project` 档（选项投影加一档即可）；
   ②`S-03` 的 `riskLevel` 会把「给哪些选项」的输入从「触发档」扩到「风险档」——
   投影函数是同一处，不重写。
+
+## 演进：`riskLevel` 四档上 wire（S-03，2026-09-24）
+
+### Problem Statement
+
+决策 1 把「给哪几个按钮」做成了请求方声明 + 纯函数投影，但**「这次确认有多危险」仍然只藏在
+`question` 的人话文案里**——呈现方要分层（高危的确认条该长得不一样）只能**猜文案**，审计要回答
+「这批批准里有没有高危的」只能全文检索。参考把风险做成**协议字段**：请求载荷带
+`riskLevel: low|medium|high|critical`（`ZCode/packages/shared/src/zcode-protocol/index.ts:1390`），
+**由请求方声明**，策略与 UI 按它分层；我们目前只有 program/规则匹配（`spec/compat-security.md:135`）。
+
+同时它补投影的最后一个输入：决策 1 的「给哪些选项」只看**触发档**（`可会话记忆`/`允许改写`），
+而「这个确认该不该能被一个按钮永久关掉」同样是**风险档**的函数——`critical` 的确认与 `plan` 只读
+同构：给一个「本会话总是允许」就是把一道**不该被记住**的确认永久关掉。
+
+### 参考语义（逐条取源）
+
+| 参考语义 | 出处 |
+|---|---|
+| 闭集四档 `low\|medium\|high\|critical`，在**请求载荷**上 | `zcode-protocol/index.ts:930`、`:1390` |
+| **请求方声明**（工具能力声明 `riskLevel`，缺省由元数据推导：只读→low、写→medium、破坏性→high） | `permission/service.ts:540-556` |
+| **策略按档分层**：`critical` 恒 ask；`high` 未开 `autoApproveHighRisk` 时 ask | `permission/service.ts:465-479` |
+| 「每次调用都是不同代码 ⇒ 不给 always-allow」——**确认的持久化资格由请求方裁剪** | `bootstrap/src/permission-options.ts:56-59` |
+| daluo 现状：只有 program/规则匹配，「风险」只活在 `question` 文案里 | `spec/compat-security.md:135`、`agent/policy.ts` 各 ask 生成点 |
+
+**有意不抄的**：参考把 `riskLevel` 当**判定输入**（critical 恒 ask、high 看开关）——daluo 的
+ask/allow 判定是既有五步（禁命令→逃逸→DSL→ask 规则→profile gate，见 `spec/policy.md`），
+本片**不改判定**，只把「已经决定要问」的那些确认的**风险档**声明出来、上 wire、分层消费。
+（把 riskLevel 引进判定是另一片，且要先有结构化命令分类——`S-04` 的方向。）
+
+### Solution
+
+- **闭集对齐**：`RiskLevel = 'low'|'medium'|'high'|'critical'`（逐字对齐参考，`agent/permission-options.ts`）。
+- **声明点 = 既有 ask 生成点**（`agent/policy.ts` 的 `问()` 收口，**唯一一处**——与决策 1 同一条纪律）：
+
+  | 触发 | 档 |
+  |---|---|
+  | 逃逸**歧义**（目录目标无法静态判定；plan 支同款） | `high` |
+  | 交互式终端会话（无法逐条命令判；plan 支同款） | `high` |
+  | 规则 `action='ask'` / 规则命中但 profile 非自动 / ask 子串命中 / profile 非自动放行 | `medium` |
+  | `external` 工具（出网）/ 路径 ask 命中 / 文件写 profile 非自动 / plan 支非只读命令 | `medium` |
+
+- **裸跑升一档**：请求了 OS 沙箱但本平台**无后端**（`bareRunCaveat` 非空）时，批准后是**无约束执行**
+  ——这条确认批的东西与有后端时不是同一件 ⇒ 档升一级（`low→medium→high→critical`）。
+  这是 `critical` **目前唯一**的生产者（禁命令/逃逸**确定**的那两档是直接 `deny`，不产生 ask）。
+- **`low` 当前无生产者**（如实记）：只读确认不产生 ask（自动放行了），闭集保留它是为了与参考的
+  wire 闭集逐字对齐——留着它，未来接入的工具能力声明（参考 `:540` 那条路）才有处可落。
+- **消费方①（策略分层，投影函数同一处）**：`permissionOptionsFor` 的输入加 `风险档`——
+  **`critical` ⇒ 砍掉 `allow-session`**（即使 `可会话记忆: true`）。于是「critical 的确认**机械地**
+  不可能制造会话授予」（不是靠执行侧记得），与「plan 只读不发会话档」同一条保证、同一个落点。
+- **消费方②（UI 分层）**：审批条按 `riskLevel` 分层呈现（`#ask` 的 `data-risk` + 徽章：
+  低/中/高/严重）——高危确认**长得不一样**，不再靠用户从文案里读出来。
+- **wire 链路**（五段全带，只增不改）：`PreExecuteOutcome.ask`（`hooks/decision-points.ts`）→
+  `AskRound`（`tool-dispatch.ts`）→ `PermissionRequest`（`session/ask-channel.ts`）→
+  `ask/requested` 事件（`event/schema.ts`：`riskLevel?: RiskLevel`，kind=permission 时有意义）→
+  fold 的 `AskRequest`（pending 重放不丢档）。
+- **`askUser` 旧布尔路不带档**（与决策 4 的 legacy 纪律同源）：那条路没有选项可解析，
+  给它发明一个档就是名不副实的字段。
+
+### 边界（如实记未覆盖）
+
+- **会话授予是按工具记的**（`tool:<名字>`）：一个 `medium` 确认给出的授予，会静默**同工具**后续的
+  `high` 确认（既有语义，本片不改）。但 `critical` **自身**不会制造授予（投影砍档 ⇒ 机械保证），
+  且授予**读门**要不要按档分层（如 `high` 以上不吃授予）是另一片——改它要先回答「授予的粒度
+  该不该细到命令」，那是 `G6-12` 的方向。
+- **不改 ask/allow 判定**（见「有意不抄的」）：本片所有 `medium`/`high` 的 ask 在片前也是 ask，
+  行为差只有两处——`critical` 的选项少了会话档、UI 分层。
+- **`low` 无生产者**（见上）：四档闭集里它目前是「协议对齐的预留位」，不是漏配。
+- **插件 policy（第三方 `PreExecuteOutcome`）可以不给档**：dispatch 侧的回落投影照旧
+  （`可会话记忆: false` 那套最保守选项），档缺省时 UI 按无徽章呈现——**不替请求方发明风险档**，
+  与「不替请求方发明会话语义」同一条纪律。
+
+### Testing Decisions
+
+判据钉在**真被消费的数据**上：policy 的 `PreExecuteOutcome`（dispatch 的真输入）、真 `EventLog`
+里的 `ask/requested`、投影返回的选项表、页面资源里的分层渲染。
+
+- **声明与升档**：真 `createPolicy` 逐触发点喂样本（逃逸歧义 / 规则 ask / ask 子串 / profile 非自动 /
+  external / 路径 ask / 文件写 / 终端会话 / plan 各支），断言 `outcome.riskLevel`；同一触发在
+  「有后端 / 无后端」下差一档（裸跑升档）。**判据表就是上面那张声明表的机械对账**。
+- **上 wire**：真 `AgentRunner` + 脚本化 `LlmClient` + 内建 ask 通道，触发一次 ask ⇒
+  `EventLog.restore(file).snapshot()` 里的 `ask/requested` 带 `riskLevel`（不手写事件）。
+- **投影砍档**：`critical` ⇒ 选项表无 `allow-session`（即使输入 `可会话记忆: true`）；
+  `high` 及以下照旧（正例对照，防「一律砍光」）。
+- **UI 分层**：页面资源含 `data-risk` 与徽章渲染（`packages/server/test/ui.test.ts` 既有形态）。
+- **兼容**：无 `riskLevel` 的旧 `ask/requested` 事件照旧 parse（字段 optional）；
+  `kind='question'` 的 ask 不带档。
+
+**契约影响**：`PreExecuteOutcome` 的 ask 变体、`PermissionRequest`、`ask/requested`、fold `AskRequest`
+各加一个 **optional** 字段（纯新增，旧事件/旧调用方照旧）；`permissionOptionsFor` 的输入加 `风险档`
+（缺省不砍任何档——**没声明风险就不裁剪**，与「不发明风险档」同源）。

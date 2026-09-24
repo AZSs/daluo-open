@@ -10,7 +10,7 @@
 import type { Context } from '@daluo/cordis'
 import type { ChatMessage } from '../llm/client.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from '../agent/tool.ts'
-import type { PermissionOption } from '../agent/permission-options.ts'
+import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 
 /** 请求前待定/可改的 LLM 请求承载（messages 复用 transport ChatMessage 单一类型源）。 */
 export interface PendingRequest {
@@ -38,7 +38,7 @@ export interface ToolPreExecution {
 export type PreExecuteOutcome =
   | { kind: 'allow'; input: unknown }
   | { kind: 'deny'; reason: string }
-  | { kind: 'ask'; question: string; input?: unknown; options?: PermissionOption[]; allowModify?: boolean }
+  | { kind: 'ask'; question: string; input?: unknown; options?: PermissionOption[]; allowModify?: boolean; riskLevel?: RiskLevel }
   | { kind: 'complete'; output: unknown }
 
 /** 工具 execute 载荷（input 已经 pre 改写）。 */

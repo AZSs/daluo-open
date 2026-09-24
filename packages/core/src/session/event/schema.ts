@@ -822,6 +822,12 @@ const AskRequestedSchema = BaseEventSchema.extend({
    */
   input: z.unknown().optional(),
   multiSelect: z.boolean().optional(),
+  /**
+   * 这次确认的风险档（kind=permission 时有意义；`spec/permission-response.md` 演进 S-03）——
+   * **请求方声明**（闭集逐字对齐参考 `zcode-protocol/index.ts:930`）。呈现方按它分层、
+   * 审计按它检索；旧事件没有它 = 「请求方没声明」，按无档呈现（**不猜**）。
+   */
+  riskLevel: z.enum(['low', 'medium', 'high', 'critical']).optional(),
   /** 触发它的工具名（呈现时用来标「批准什么」）。 */
   toolName: z.string().optional(),
   /** 等待截止（ISO）；超时即按拒绝收尾（fail-safe 不破）。 */

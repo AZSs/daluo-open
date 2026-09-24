@@ -1241,6 +1241,15 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask.stale{border-top-color:var(--line);background:var(--soft)}
 #ask.stale button{display:none}
 #ask .q{flex:1;font-size:13px}
+/* 风险分层（spec/permission-response.md 演进 S-03）：请求方声明的档——高危确认**长得不一样**。
+   medium 是既有底色（不额外标）；low 压灰；high/critical 连条带底换 error 系。徽章只标事实，不解释。 */
+#ask .riskbadge{flex:0 0 auto;font-size:11px;line-height:1;padding:.3rem .5rem;border-radius:6px;border:1px solid var(--line);color:var(--muted)}
+#ask[data-risk="low"] .riskbadge{border-color:var(--line);color:var(--muted)}
+#ask[data-risk="medium"] .riskbadge{border-color:var(--daluo-alias-state-warn-secondary);color:var(--daluo-alias-state-warn-label)}
+#ask[data-risk="high"]{border-top-color:var(--daluo-alias-state-error-secondary)}
+#ask[data-risk="high"] .riskbadge{border-color:var(--daluo-alias-state-error-secondary);color:var(--daluo-alias-state-error-primary)}
+#ask[data-risk="critical"]{border-top-color:var(--daluo-alias-state-error-primary);background:var(--daluo-alias-state-error-tertiary,#fff5f5)}
+#ask[data-risk="critical"] .riskbadge{border-color:var(--daluo-alias-state-error-primary);background:var(--daluo-alias-state-error-primary);color:#fff}
 /* 提问模式（kind='question'）：审批那两个按钮**换成**一个文本输入 + 提交。
    靠 data-mode 切换而不是各自一套 DOM——同一条 bar、同一份"等你拍板"的语义。 */
 #ask[data-mode="question"] #ask-allow,#ask[data-mode="question"] #ask-deny{display:none}

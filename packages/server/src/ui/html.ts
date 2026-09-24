@@ -79,7 +79,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
       <div class="rail" id="rail" hidden role="navigation" aria-label="回合导航"></div>
       <button class="tobottom" id="tobottom" hidden>回到最新 ↓</button>
     </div>
-    <div id="ask"><span class="q" id="ask-q"></span><input id="ask-text" type="text" placeholder="回答它的问题（Enter 提交）" hidden><button id="ask-send" hidden>提交</button><span id="ask-opts"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
+    <div id="ask"><span class="riskbadge" id="ask-risk" hidden></span><span class="q" id="ask-q"></span><input id="ask-text" type="text" placeholder="回答它的问题（Enter 提交）" hidden><button id="ask-send" hidden>提交</button><span id="ask-opts"></span><button id="ask-allow">允许</button><button id="ask-deny">拒绝</button></div>
     <!-- 本会话已授予的「总是允许」（spec/permission-response.md 决策 3）：可枚举、可撤销。
          常驻在审批条**下面一条**（审批条不在时它就是最靠近 composer 的那行）——授权看得见才敢用；
          撤销要一眼能找到。没有任何授予时整块 hidden（不画空壳）。 -->
