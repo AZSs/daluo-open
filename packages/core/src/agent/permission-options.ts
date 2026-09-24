@@ -19,6 +19,15 @@
 export type PermissionOptionId = 'allow-once' | 'allow-session' | 'modify' | 'deny'
 
 /**
+ * 风险档（`spec/permission-response.md` 演进 S-03）——闭集**逐字对齐**参考的 wire 枚举
+ * （`ZCode/packages/shared/src/zcode-protocol/index.ts:930`），由**请求方声明**。
+ *
+ * `low` 当前**无生产者**（如实记）：只读确认不产生 ask（自动放行了）；留着它是为了与
+ * 参考闭集逐字对齐——未来接入工具能力声明（参考 `permission/service.ts:540` 那条路）才有处可落。
+ */
+export type RiskLevel = 'low' | 'medium' | 'high' | 'critical'
+
+/**
  * 选中一个选项的**效果**（预置在选项里，不由呈现方解释）。
  *
  * 三个放行方向**必须分开**，混成一个 `allow` 就再也分不出「这个按钮的语义是什么」：
@@ -54,6 +63,15 @@ export interface PermissionOptionInput {
   可会话记忆: boolean
   /** 这次确认是否允许「改后批准」。 */
   允许改写: boolean
+  /**
+   * 这次确认的风险档（`spec/permission-response.md` 演进 S-03）——**请求方声明**。
+   *
+   * **`critical` ⇒ 砍掉 `allow-session`**（即使 `可会话记忆: true`）：critical 的确认与
+   * `plan` 只读同构——给一个「本会话总是允许」就是把一道**不该被记住**的确认永久关掉。
+   * 于是「critical 机械地不可能制造会话授予」是**选项表**保证的，不靠执行侧记得。
+   * 缺省（没声明档）⇒ **不裁任何档**：不替请求方发明风险档，与「不发明会话语义」同一条纪律。
+   */
+  风险档?: RiskLevel
 }
 
 /**
@@ -64,7 +82,7 @@ export function permissionOptionsFor(input: PermissionOptionInput): PermissionOp
   const 选项: PermissionOption[] = [
     { optionId: 'allow-once', label: '允许一次', effect: { kind: 'allow' } },
   ]
-  if (input.可会话记忆) {
+  if (input.可会话记忆 && input.风险档 !== 'critical') {
     选项.push({
       optionId: 'allow-session',
       label: '本会话总是允许',

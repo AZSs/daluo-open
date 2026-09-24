@@ -9,7 +9,7 @@ import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
 import { POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
-import { permissionOptionsFor, type PermissionOption } from './permission-options.ts'
+import { permissionOptionsFor, type PermissionOption, type RiskLevel } from './permission-options.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
 import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
@@ -190,6 +190,8 @@ interface AskRound {
   input?: unknown
   options?: PermissionOption[]
   allowModify?: boolean
+  /** 这次确认的风险档（`spec/permission-response.md` 演进 S-03）——请求方声明，随请求上 wire。 */
+  riskLevel?: RiskLevel
 }
 
 /** 一轮确认的结果（执行侧只看这三种）。 */
@@ -244,6 +246,7 @@ async function resolvePermissionAsk(args: {
         input: 轮.input ?? args.callInput,
         options: 选项(轮),
         ...(轮.allowModify === true ? { allowModify: true } : {}),
+        ...(轮.riskLevel !== undefined ? { riskLevel: 轮.riskLevel } : {}),
       })
       结果 = 答.kind === 'deny'
         ? { kind: 'deny', reason: `用户拒绝（${轮.question}）` }
@@ -278,6 +281,7 @@ async function resolvePermissionAsk(args: {
       input: 重.input ?? 结果.input,
       ...(重.options !== undefined ? { options: 重.options } : {}),
       ...(重.allowModify !== undefined ? { allowModify: 重.allowModify } : {}),
+      ...(重.riskLevel !== undefined ? { riskLevel: 重.riskLevel } : {}),
     }
   }
 }
