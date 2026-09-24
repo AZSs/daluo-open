@@ -118,6 +118,8 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 - **不做主控侧重跑**（上游真正 RE-RUN 验证）：本片判的是「worker 自己**跑过并通过**了真验证」，
   **不是**「主控再跑一遍 worker 声称的命令」。差别有意保留：重跑有副作用（耗时长、可能改状态），
   且上游的重跑复用的是它自己的 wave-gate 记忆化 tsc 机器，daluo 无对应物。
+  > **2026-09-23 更新**：那件已作为**下文「node 交付复现门」**落地（`verifiedBy` 就是上游要的「worker 声称的
+  > 命令」；上游复用的**记忆化 tsc 机器**在本仓仍无对应物，故本仓只复用**裁决表**，不复用那台机器）。
 - **不做 GREEN/YELLOW/RED 归因交付门**：上游依赖 TaskLedger + OwnershipLedger +
   VerificationAttribution 三本账（`delivery-gate-v2.ts:1-20`），daluo 无此底座。
 - **不提供 kill switch**（上游有 `RIVET_WORKER_WRITE_GATE=0`，`:44-47`）：本门的开关就是
@@ -200,7 +202,8 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
   「形状闸 + bash 工具本体」，**不过** `DEFAULT_FORBIDDEN` / 档位 DSL 那一层。上游的等效物是
   `parseVerifyCommand` 的 token 字符集 + argv 形状双重校验（`:43-48`）；本仓**不新造独立的命令解析器**，
   该缺口登记待另片（要么把 policy 传进 runner，要么让门的命令也走 dispatch）。
-- **不重跑 worker 声称跑过的命令**（那是硬门族另一件「主控侧重跑」）：本门跑的是**波声明的**验证命令。
+- **不重跑 worker 声称跑过的命令**（那是硬门族另一件「主控侧重跑」，见**下文「node 交付复现门」**）：
+  本门跑的是**波声明的**验证命令。
 - **形状表是「词边界」匹配 ⇒ 关键词必须落在命令位**（**2026-09-23 写判据时实测出来的口径**）：
   `DEFAULT_VERIFY_PATTERNS` 每条都要求前导是行首/空白/`;&|(`，故 `node --test x.test.mjs` 这类
   「关键词藏在 `--flag` 或路径里」的写法**不命中**（实测 NOMATCH；`make -f <Makefile> verify` /
@@ -225,3 +228,105 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 真写标记文件、真按 mode 退 0/非 0——「命令真跑了」由副作用证明。）
 
 **契约影响**：`workflow/start` 的 node 增加**可选** `verify` 字段（向后兼容——不声明即旧行为）。
+
+## 演进：node 交付复现门（G5-47 第三件，2026-09-23）
+
+### Problem Statement
+
+证据门判的是「**worker 自己**在日志里跑过并通过了真验证」——但那条通过**是不是可复现的**，没人核。
+`inspectNodeEvidence` 取出的 `verifiedBy`（`agent/workflow/evidence-gate.ts:63`）此前**只用于判定**：
+它证明了「worker 声称跑过并通过」，而**主控从未亲手跑过它**。上游事故形态的原话
+（`Tianshu-harness/src/agent/worker-write-gate.ts:5-12`）：worker 自报 `verification` 元数据、转录审计也查过，
+但**主控侧没有任何东西对着 worker 的树真跑一遍验证**。
+
+同时补一个**覆盖洞**：波间门只在**非末波**的波边界评估（`agent/workflow/orchestrator.ts:145` 的条件是
+「还有 node 没结果」）⇒ **单 node 工作流（只有一个波、也就是末波）永不触发门**——即使 node 声明了 `verify`，
+也**没有主控跑过任何命令**，只剩证据门在读 worker 自己的日志。本门挂在 **node 粒度**（不是波粒度），
+因此**自然覆盖末波**。
+
+### 参考语义（逐条带上游真实行号）
+
+| 上游语义 | 出处 |
+|---|---|
+| 触发：**每个 worker 返回后**（不是波边界），在**worker 自己的树**里 | `hands-session.ts:292-307` |
+| 跑的是 **worker 自报的命令** `result.verification.command`（不是计划声明的） | `worker-write-gate.ts:77`、`:84`、`hands-session.ts:307` |
+| **复用波间门那台机器**（`evaluateWaveGate({ wave: -1, … })`）——**不新造第二套 runner** | `worker-write-gate.ts:10-12`、`:80-86` |
+| **只读 worker（无 changedFiles）⇒ `skipped`，不跑码门** | `worker-write-gate.ts:71-74` |
+| 失败 ⇒ 折回结果：`status/evidenceStatus = 'failed'`、证据进 `risks`（交主控裁决） | `worker-write-gate.ts:141-155` |
+| `falseGreen` = worker 声称通过但主控门失败（单独记账） | `worker-write-gate.ts:107-114` |
+| 上游还配了「**同一个 worker 有界修复一轮**」（`repairCount`）——**本片不做**，见「边界」 | `worker-write-gate.ts:17-19`、`hands-session.ts:309-331` |
+| 逃生阀：`RIVET_WORKER_WRITE_GATE=0` | `worker-write-gate.ts:44-47` |
+
+**与已落两门的三轴差**（本片存在的唯一理由）：
+
+| 轴 | 证据门 | 波间门 | 本门（复现门） |
+|---|---|---|---|
+| 跑不跑命令 | **不跑**（只读 worker 日志） | 跑 | 跑 |
+| 跑哪条 | — | **主控事前声明**的 `node.verify` | **worker 自己声称跑过并通过**的那条（`verifiedBy`） |
+| 粒度 / 覆盖 | 每个 node | **每波**，且**只非末波** | **每个 node**（**含末波**） |
+
+### Solution
+
+- **数据来源零新增**：`inspectNodeEvidence` 已返回 `verifiedBy`（`evidence-gate.ts:63`）——它就是上游要的
+  「worker 自报的命令」。**取出来天然是验证形状**：`successfulVerifications`（`completion-guard.ts:192`）
+  已用 `isVerificationCommand` 过滤过 ⇒ **本门不再加第二道形状闸**（重复判是漂移源）。
+  这条前提由判据 ④ 钉住（主控真跑的那条 = worker 日志里那条）。
+- **裁决与波间门同源**：把波间门的 `verdictOf`（`agent/workflow/wave-gate.ts:36-50`）**export** 后复用
+  ⇒「未跑完/超时 ⇒ `failed`」「假绿 ⇒ 拦」「否定退出码 ⇒ `failed`」三条语义自动一致。
+  本片对 `wave-gate.ts` 的改动**只有 `export` 关键字**（零位移；理由同 `isGenuinePass` 那次）。
+- **判定**：`recheckNodeDelivery({ evidence, runCommand? })` 三态——
+
+  | 实况 | 裁决 |
+  |---|---|
+  | 没改过需验证的文件（`verifiedBy` 缺失 ⇒ 只读 node） | `not-run` —— **不适用码门**（对齐上游 `:71-74`） |
+  | 装配方没给命令执行器 | `not-run` —— 门不跑（逃生阀，与波间门**同一份注入**） |
+  | 跑完且裁决 `passed` | `reproduced` |
+  | 跑完但裁决非 `passed` | **`failed`** —— 理由点名命令与失败原因 |
+
+- **拦截点**：`tools/workflow.ts` 的 node 执行处、**证据门判定之后**。failed ⇒ 落 `subagent/report`
+  （前缀 `__verify_not_reproduced__:`，与 `__evidence_missing__:` / `__subagent_error__:` 同形）
+  ⇒ 本 node `failed` ⇒ **下游 node 自动级联 `skipped`**（既有传播机制，无需新逻辑）。
+- **留痕**：真跑过复现的节点进一份 **`复现记录`**，与波间门的 `门记录` 一起附在**工具汇总**里
+  （模型真读到的那份数据）——过了也留痕，不是静默跳过。
+- **执行器复用**：`deps.runCommand` = 调用方装配的**那份 bash 工具**（与波间门同一份，`agent/runner.ts:693-696`），
+  **不新造第二套命令执行策略**；**不传 `sandbox.workspace`** ⇒ 无 seatbelt 依赖。
+
+### 边界（如实记未覆盖）
+
+- **不做有界修复一轮**（上游 `worker-write-gate.ts:17-19` + `hands-session.ts:309-331`）：门失败 ⇒ 本 node
+  `failed` 交回主控，**不自动重派**。本仓已有 `WorkflowNode.task` 可构造修复 prompt，「无任务书」不再是理由
+  ——纯属**切片**（重派要合并两次结果、要定幂等与预算边界），留给下一片。
+- **不做 `falseGreen` 单独记账**（上游 `:107-114` 的两个布尔）：本仓没有 `WorkerResult` 那层结构化结果可挂；
+  「worker 声称通过但复现不过」这一事实**由失败理由本身承载**（点名命令 + 原因）。
+- **不复用波间门的执行结果**（同一波里两条门可能跑到同一条命令）：两次执行的**观测时刻不同**——复现门在
+  该 node 返回时跑，波间门在本波**全部** node 跑完之后跑，中间其它 node 可能改了文件 ⇒ **结果不可互相替代**
+  （不是冗余，是两次不同状态的观测）。为此付出的成本（同一条命令可能跑两遍）如实记账；上游同样不去重。
+- **重跑有副作用，但不扩大风险面**：这条命令**已经**被 worker 在**同一棵树**上执行过一次，主控再跑一遍不引入
+  新的执行面——这比波间门干净（波间门的命令是**模型事先声明的自由文本**，此前从未执行过）。代价是**耗时翻倍**，
+  逃生阀 = 不注入 `runCommand`（与波间门同一开关）。
+- **门跑的命令不经 tool-dispatch，故不触发 policy**：与波间门**同一个已知缺口**（上一节已记），本片不新造解析器。
+- **只覆盖 bash 工具走过的验证**：worker 若用 `verify_work`（独立验证者会话）而非自己跑命令，
+  `inspectVerification`（`completion-guard.ts:188` 只认 `tools.bashTool`）看不到 ⇒ `verifiedBy` 缺失
+  ⇒ 本门 `not-run`。该形态由完成门/证据门的 `requireIndependent` 那条轴管，**不在本门范围**。
+
+### Testing Decisions
+
+判据钉在**真被消费的那两份数据**上：**workflow 工具返回给模型的汇总**（含 `复现记录`）与
+**`subagent/report` / `workflow/end` 事件**。手法照上一节：真 `AgentRunner` + 脚本化 `LlmClient`
+（**不手写事件、不绕过 dispatch**）+ **真 bash 工具** + 临时目录夹具。
+
+**本节的夹具必须让 worker（子代理）自己先改文件再跑验证**——上一节的子代理只回文本，取不到 `verifiedBy`；
+因此这里按**会话**分派回放序列（按请求体里的用户消息是「父任务原话」还是「node.task」来认是谁），
+并把「跑了几次」记成**可同步观测的计数器文件**（不靠时序）。
+
+★ 六条：①★ **worker 自报的通过不可复现 ⇒ 本 node `failed` + 下游级联 `skipped`**，理由点名那条命令与失败原因
+（不静默放行）；②**可复现 ⇒ `completed`**（**正例对照**，防「一律判死」）；③**只读 node（没改过需验证的文件）
+⇒ 不重跑**（副作用计数只有 worker 那一次）；④★ **主控跑的是 worker 自报的那条、不是 node 声明的 `verify`**
+——node 声明 `Y`、worker 日志里跑的是 `X`，断言 `X` 被跑两次、`Y` 只被跑一次（**命令来源搞反就会红**）；
+⑤**未注入命令执行器 ⇒ 门不跑、不拦**（逃生阀；本条的装配面无法在不摘掉子代理 bash 的前提下只摘主控执行器，
+故落为**模块级**判据并如实标注）；⑥**复现那次跑出假绿（`exit 0` 却自称零用例）⇒ 不算复现**，
+理由点名「没验到东西」——同时证明本门与波间门**裁决同源**。
+
+**契约影响**：无新增字段与事件类型。`WorkflowDeps.runCommand` 的语义从「波间门的执行器」扩为
+「**主控侧所有真跑命令的门共用的一份执行器**（波间门 + 复现门）」；`wave-gate.ts` 的 `verdictOf`
+由内部函数变为导出（行为不变）。

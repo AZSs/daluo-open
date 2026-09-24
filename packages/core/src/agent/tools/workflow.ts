@@ -5,6 +5,9 @@
  * 事件溯源：workflow/start（DAG 定义）→ 每 node subagent/start|report → workflow/end（结果含 skipped）——可回放重建执行轨迹。
  * **交付证据门**（spec/workflow.md 演进节）：node 的 `completed` 不再是「子 run 没抛错」的同义词——
  * 主控从子会话日志机械核验交付证据（`workflow/evidence-gate.ts`），缺证据判 failed + 下游级联 skipped。
+ * **交付复现门**（同文件的下一节）：证据只证明「worker 自己**跑过并通过**」——主控在这里拿 worker 自报的
+ * 那条命令**亲手再跑一遍**（`workflow/recheck-gate.ts`），不可复现则判 failed。挂在 **node 粒度**
+ * ⇒ 顺带覆盖波间门够不到的**末波**。
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,6 +19,7 @@ import { SUBAGENTS_DIR } from '../async-agent.ts'
 import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
 import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
+import { recheckNodeDelivery, formatRechecks, type RecheckRecord } from '../workflow/recheck-gate.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
@@ -23,8 +27,8 @@ export interface WorkflowDeps {
   runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
   subagentTools?: readonly Tool[]
-  /** 波间门的命令执行器（spec/workflow.md 演进「波间门」）：装配方传**既有 bash 工具**的 run。
-   *  缺省 ⇒ 门不跑（不拦）——不是静默放行：没配执行器时本就不该有门。 */
+  /** 主控侧**所有真跑命令的门共用的一份执行器**（spec/workflow.md 演进「波间门」+「复现门」）：
+   *  装配方传**既有 bash 工具**的 run。缺省 ⇒ 两门都不跑（不拦）——不是静默放行：没配执行器时本就不该有门。 */
   runCommand?: (command: string) => Promise<ToolOutcome>
 }
 
@@ -127,6 +131,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       // 装配方没给命令执行器 ⇒ 门不跑；**没声明 verify 的波也不跑门**（声明式 opt-in = 本片的逃生阀）。
       const runCommand = deps.runCommand
       const 门记录: WaveGateRecord[] = []
+      const 复现记录: RecheckRecord[] = []
       const nodeById = new Map(parsed.nodes.map((n) => [n.id, n]))
       const gateOpts =
         runCommand === undefined
@@ -176,6 +181,24 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
               await deps.annotate({ type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}` })
               return { status: 'failed' as const, result: 裁决.reason }
             }
+            // 交付复现门（spec/workflow.md 演进「node 交付复现门」，G5-47 第三件）：证据门证明了「worker 自己
+            // **跑过并通过**」，但那条通过**可不可复现**没人核——主控在这里拿 worker 自报的那条命令**亲手再跑一遍**
+            // （命令与「该不该跑」都来自上面那份证据，零新增提取；执行器是既有 bash 工具，与波间门**同一份**）。
+            // 挂在 **node 粒度** ⇒ 顺带覆盖波间门够不到的**末波**。不可复现 ⇒ 本 node failed，下游自动级联 skipped。
+            const 复现 = await recheckNodeDelivery({ evidence: 证据, ...(runCommand === undefined ? {} : { runCommand }) })
+            if (复现.status !== 'not-run') {
+              复现记录.push({
+                nodeId: node.id,
+                command: 复现.command,
+                ok: 复现.status === 'reproduced',
+                ...(复现.status === 'failed' ? { detail: 复现.reason } : {}),
+              })
+            }
+            if (复现.status === 'failed') {
+              // 与相邻两个前缀同形：可机械识别「为什么这是 failed」。同样**不做修复**（有界重派是另一片）。
+              await deps.annotate({ type: 'subagent/report', subagentId, result: `__verify_not_reproduced__: ${复现.reason}` })
+              return { status: 'failed' as const, result: 复现.reason }
+            }
             await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
             return { status: 'completed' as const, result: result.reply }
           } catch (error) {
@@ -198,9 +221,14 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
         return { kind: 'error', message: `workflow: 落 workflow/end 失败（${error instanceof Error ? error.message : String(error)}）` }
       }
 
-      // 门结果与 node 结果一起回给模型（**真被消费的数据**）：过了也留痕——「这一波跑了什么、结论如何」
+      // 门结果与 node 结果一起回给模型（**真被消费的数据**）：过了也留痕——「这一波跑了什么、结论如何」。
+      // 复现记录按 nodeId **规范序**（node 是并行跑的，完成时序不同会让重放 diff 不稳——同上面 resultsSorted 的理由）。
       const 门摘要 = 门记录.length === 0 ? '' : `\n${门记录.flatMap(formatWaveGate).join('\n')}`
-      return { kind: 'success', output: renderResults(results) + 门摘要 }
+      const 复现摘要 =
+        复现记录.length === 0
+          ? ''
+          : `\n${formatRechecks([...复现记录].sort((a, b) => a.nodeId.localeCompare(b.nodeId))).join('\n')}`
+      return { kind: 'success', output: renderResults(results) + 门摘要 + 复现摘要 }
     },
   }
 }

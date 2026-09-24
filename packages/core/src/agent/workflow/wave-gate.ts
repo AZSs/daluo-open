@@ -33,7 +33,7 @@ export interface WaveGateRecord {
 export type RunWaveCommand = (command: string) => Promise<ToolOutcome>
 
 /** 单条命令的裁决——判据与完成门同源。 */
-function verdictOf(outcome: ToolOutcome): Omit<WaveGateCheck, 'command'> {
+export function verdictOf(outcome: ToolOutcome): Omit<WaveGateCheck, 'command'> {
   if (outcome.kind === 'error') {
     // 非零退出、超时被杀、启动失败都落这里：「没验证过 ≠ 验证通过」
     return { status: 'failed', detail: outcome.message }
