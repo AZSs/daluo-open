@@ -1024,8 +1024,22 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   判据 5 条（`core/test/agent/env-scrub.test.ts`：纯函数 3 + **前台/后台真跑各 1**）；变异 3 条均 exit 1。
   原缺口描述（前台 `execFile`/后台 `spawn` 都不传 `env` ⇒ 继承完整父环境）见 `spec/sandbox.md` §5 表格与演进节。
   参考：`.scratch/agent-gap-research/F-dsh-sirius.md:167-174`。
-- [ ] **S-06 子代理权限的 provenance 上 wire**（parent/child session + toolCallId）—— 我们子代理继承档位，
-  但没有「这条权限请求来自哪个子代理的哪次调用」的协议表达。
+- [x] **S-06 子代理权限的 provenance 上 wire**（parent/child session + toolCallId）—— **已落（2026-09-28，`41783b7`）**：
+  我们子代理继承档位，但没有「这条权限请求来自哪个子代理的哪次调用」的协议表达。**缺口是实测的、且比原记的更大**
+  （探针与逐字输出见 `.scratch/s-06-2026-09-24/`）：子代理命中 `ask` 规则时**父运行的 `askPermission` 被调用 0 次**、
+  主/子两个日志**都没有 `ask/requested`**、子日志只有一条 `tool/result`（`error:"权限拒绝：无交互通道，已拒绝
+  ——fail-safe"`）⇒ 一条「要不要批」的策略被**静默改判成「拒」**；而团队 peer（`runner.ts` peer 分支）**显式继承**
+  同一批通道（注释写着「没有 `askUser` 就永远无法请求权限确认」）⇒ **能力面不对称，且不是有意的决策**
+  （仓内只有「主运行无通道」的 fail-safe 判据，**没有一条钉子代理**）。收口四件：①`runSubagent` 显式继承
+  `askUser`/`askPermission`/`sessionGrants`（与 peer 分支同一写法）；②**请求来源**落事件（闭集三态
+  `subagent`/`workflow-node`/`teammate` + `agentId`/`agentType?`/`description?`/`childSessionId`/`parentSessionId`/
+  `parentToolCallId?`），**请求方声明、没声明就不带**（同一段代码把「没声明来源」与「来源非法」分开：前者不带字段、
+  后者落盘前被 schema 拒）；③四个派活工具（`subagent`/`workflow`/`spawn_teammate`/`wake_member`）标
+  `toolCallScoped` ⇒ 由 dispatch 注入**本次调用**的 id（不是 run 级常量）；④UI 审批条加来源徽章（`#ask-origin`）。
+  新增 `spec/permission-provenance.md`；判据 **10 条**（`core/test/agent/permission-provenance.test.ts`：真
+  `AgentRunner` + 脚本化 `LlmClient` + 真 policy `ask` + 真 `EventLog` + 真 `createAskChannel`，**先红
+  `5 failed | 4 passed`**），变异 **17 条**全真红 + `kill-matrix.mjs` 实测核对，五个静态闸 rc 全 0，
+  全量闸真环境 **294 文件 / 3496 条 / 0 failed**。
   参考：`ZCode/packages/shared/src/zcode-protocol/index.ts:154-166`。
 
 **明确不抄**（写在 spec §3）：pi 的「完全不设权限系统」；ZCode 的 `addRules`-only 协议（撤销只在 UI ⇒

@@ -139,7 +139,7 @@
    第②句直接补我们 `spec/system-prompt.md` 决策 6 那块（我们写了「只读与注入、不改任何门」，但没有「**这是预期风险**」的定性）。
 6. **子代理权限的 provenance**（ZCode 的 parent/child session + toolCallId 上 wire）：我们子代理继承档位，
    但没有「这条权限请求来自哪个子代理的哪次调用」的协议表达。
-   **（2026-09-24 `S-06` 起已落**：勘察实测发现缺口比这条记的更大——子代理**根本没有权限通道**
+   **（2026-09-28 `S-06` 落，`41783b7`**：勘察实测发现缺口比这条记的更大——子代理**根本没有权限通道**
    （命中 `ask` 静默 fail-safe 拒），所以本片先补通道（对齐 team peer 的继承口径）再补来源；
    口径见 `spec/permission-provenance.md`，`origin.kind` 按我们的形态是三态
    `subagent | workflow-node | teammate`。）
