@@ -339,6 +339,8 @@
 | `G5-04` 子代理并发上限与槽位规则（默认 20 + 可配 + 谁占槽谁豁免） | `659941d` |
 | `G5-07` worktree 隔离作为子代理的一等参数（isolation: worktree，结束回传路径） | `8c5cbdc` |
 | `G5-48` 假绿检测（worker 声明 exit 0 + 0 passed 判为无效验证；只读 worker 跳过码门；环境问题不记模型能力惩罚） | `92d7297` |
+| `G7-03` 请求体生成参数（max_tokens / temperature / tool_choice / parallel_tool_calls） | `b8724df` |
+| `G7-04` `stream_options: {include_usage: true}`（流式下拿到 usage） | `513ffe7` |
 | `G7-05` 类型化 API 错误分类（ContextWindowExceeded / QuotaExceeded / Retryable{delay} / RateLimitExceeded{delay} / ServerOverloaded / CyberPolicy / Misalignment） | `c00cc2b` |
 | `G7-08` 上下文溢出的多形态识别（19 条正则 + 400/413 空 body 特例）+ 判定溢出则不重试 | `c00cc2b` |
 | `G7-29` 空响应防护（空 tool_result 触发模型零输出的实测记录与占位符修法）（2026-09-21 已落，见 P0-07） | 见 `P0-07` |
