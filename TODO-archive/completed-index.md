@@ -339,6 +339,8 @@
 | `G5-04` 子代理并发上限与槽位规则（默认 20 + 可配 + 谁占槽谁豁免） | `659941d` |
 | `G5-07` worktree 隔离作为子代理的一等参数（isolation: worktree，结束回传路径） | `8c5cbdc` |
 | `G5-48` 假绿检测（worker 声明 exit 0 + 0 passed 判为无效验证；只读 worker 跳过码门；环境问题不记模型能力惩罚） | `92d7297` |
+| `G7-05` 类型化 API 错误分类（ContextWindowExceeded / QuotaExceeded / Retryable{delay} / RateLimitExceeded{delay} / ServerOverloaded / CyberPolicy / Misalignment） | `c00cc2b` |
+| `G7-08` 上下文溢出的多形态识别（19 条正则 + 400/413 空 body 特例）+ 判定溢出则不重试 | `c00cc2b` |
 | `G7-29` 空响应防护（空 tool_result 触发模型零输出的实测记录与占位符修法）（2026-09-21 已落，见 P0-07） | 见 `P0-07` |
 | `G8-04` 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单） | `610a3bc` |
 | `G10-08` 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL） | `40c80ca` |
