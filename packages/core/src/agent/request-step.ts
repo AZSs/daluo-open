@@ -283,13 +283,16 @@ if (log.state.planMode) {
             // **逐字节相同**的消息序列再发一次（含静态 system、动态 context 块、全部工具往返），只在
             // 尾部追加一条摘要指令 ⇒ provider 的前缀缓存命中几乎全部输入。
             // 旧写法（另拼 system + 把历史拍平）必然 0 命中，而压缩恰在「上下文最贵」时触发。
-            // **tools 也必须照传**（schema 在 token 流前部，变了就从那里起全失效），靠指令约束不调用；
-            // 真调了 ⇒ 正文拿不到 ⇒ 回落 ruleSummary（compactSession 既有兜底）。
+            // **tools 也必须照传**（schema 在 token 流前部，变了就从那里起全失效）；`toolChoice: 'none'`
+            // 把「不许调用工具」变成**结构化**约束——此前只靠指令，真调了 ⇒ 正文拿不到 ⇒ 回落
+            // ruleSummary（compactSession 既有兜底），**降级路径被当成正常路径**（spec/llm-transport.md
+            // 「请求体生成参数」演进节，G7-03）。摘要**不**设 max_tokens：截断同样会把它逼回 ruleSummary。
             // 压缩摘要也要能被中断打断（同 auto-memory：中途调用不该"停不下来"）
             const res = await llm.complete(
               [...chatMessages, { role: 'user', content: SUMMARY_INSTRUCTION }],
               {
                 model: llm.model,
+                toolChoice: 'none',
                 ...(tools.length > 0 ? { tools } : {}),
                 ...(ctx.signal ? { signal: ctx.signal } : {}),
               },

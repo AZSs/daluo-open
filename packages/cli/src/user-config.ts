@@ -57,6 +57,9 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   DALUO_LLM_VISION?: string
   /** 每模型视觉能力表（`模型=1|0,…`，由 models[].vision 生成）。 */
   DALUO_LLM_VISION_MODELS?: string
+  /** 生成参数（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）：只从 env/.env 取。 */
+  DALUO_LLM_MAX_TOKENS?: string
+  DALUO_LLM_TEMPERATURE?: string
 }> {
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const user = await loadUserConfig(configFilePath(configHome))
@@ -75,6 +78,9 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_VISION?: string
     /** 每模型视觉能力表（`模型=1|0,…`，由 models[].vision 生成；解析点在 LlmClient）。 */
     DALUO_LLM_VISION_MODELS?: string
+    /** 生成参数（输出侧）：只从 env/.env 取，用户配置不存它们。 */
+    DALUO_LLM_MAX_TOKENS?: string
+    DALUO_LLM_TEMPERATURE?: string
   } = {}
   // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）
   const provider = activeProvider(user)
@@ -100,5 +106,13 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   const fallback = input.processEnv.DALUO_LLM_FALLBACK_MODELS ?? dotenv.DALUO_LLM_FALLBACK_MODELS
   if (retries) out.DALUO_LLM_MAX_RETRIES = retries
   if (fallback) out.DALUO_LLM_FALLBACK_MODELS = fallback
+  // 生成参数（spec/llm-transport.md「请求体生成参数」演进节，G7-03）：只从 env/.env 取。
+  // ⚠️ 必须在这里**显式列出**——本函数是**逐键枚举**的，漏一个键 ⇒ 那个旋钮在产品入口上就是空壳
+  // （下游 `loadLlmConfig(env)` 收的是本函数的返回值，不是 `process.env`）。
+  // 用 `!== undefined` 而不是真值判断：`DALUO_LLM_TEMPERATURE=0` 是有意义的配置（确定性）。
+  const maxTokens = input.processEnv.DALUO_LLM_MAX_TOKENS ?? dotenv.DALUO_LLM_MAX_TOKENS
+  const temperature = input.processEnv.DALUO_LLM_TEMPERATURE ?? dotenv.DALUO_LLM_TEMPERATURE
+  if (maxTokens !== undefined) out.DALUO_LLM_MAX_TOKENS = maxTokens
+  if (temperature !== undefined) out.DALUO_LLM_TEMPERATURE = temperature
   return out
 }

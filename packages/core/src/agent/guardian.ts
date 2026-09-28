@@ -79,9 +79,9 @@ function reviewPrompt(toolName: string, input: unknown): string {
   ].join('\n')
 }
 
-/** 审查（LLM 失败抛错，由调用方走断路器 fail-closed）。 */
+/** 审查（LLM 失败抛错，由调用方走断路器 fail-closed）；`temperature: 0`——安全门要**可复现**（同一输入两次不该得不同裁决，spec/llm-transport.md「请求体生成参数」演进节）。 */
 export async function guardianReview(llm: LlmClient, toolName: string, input: unknown): Promise<GuardianAssessment> {
-  const res = await llm.complete([{ role: 'user', content: reviewPrompt(toolName, input) }])
+  const res = await llm.complete([{ role: 'user', content: reviewPrompt(toolName, input) }], { temperature: 0 })
   /**
    * **判定走 schema**（R12；spec/llm-structured.md 决策 6）。改前这里是：
    *

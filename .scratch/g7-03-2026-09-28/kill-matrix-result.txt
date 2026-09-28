@@ -1,0 +1,95 @@
+kill matrix 实测：15 条变异
+
+─ M1 真值判断吞掉 temperature: 0（0 被当成「没设」）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 5 条：
+     · 请求体生成参数：只把设过的键写上线 > ★ temperature: 0 必须进体（0 是有意义的值：确定性，不能被真值判断吞掉）
+     · 请求体生成参数：只把设过的键写上线 > 流式路径同样带（completeStream 与 complete 共用一套参数）
+     · 配置级参数与覆盖顺序 > ★ 调用级逐键覆盖：只给 temperature 时，config 的 maxTokens 仍要生效
+     · 配置级参数与覆盖顺序 > ★ withConfig 换连接后 config 的 generation 仍在
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ guardian 审查带 temperature: 0（安全门的判定要可复现）
+─ M2 没设参数时也往体里塞键（写 null 占位）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · 请求体生成参数：只把设过的键写上线 > ★ 一个参数都不设 ⇒ 三个键都不得出现（阴性对照：别把它修成「永远都写」）
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ 主循环（未设参数）不得被消费方改动带偏：体里没有这三个键
+─ M3 逐键合并 → 整对象替换（调用级一给，配置级的键就没了）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 4 条：
+     · 配置级参数与覆盖顺序 > config.generation 生效（用户只配一个旋钮也能控）
+     · 配置级参数与覆盖顺序 > ★ 调用级逐键覆盖：只给 temperature 时，config 的 maxTokens 仍要生效
+     · 配置级参数与覆盖顺序 > ★ withModel 派生后 config 的 generation 仍在（换模型不丢参数）
+     · 配置级参数与覆盖顺序 > ★ withConfig 换连接后 config 的 generation 仍在
+─ M4 覆盖顺序反：配置级压过调用级
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · 配置级参数与覆盖顺序 > ★ 调用级逐键覆盖：只给 temperature 时，config 的 maxTokens 仍要生效
+─ M5 配置级 generation 完全不生效
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 4 条：
+     · 配置级参数与覆盖顺序 > config.generation 生效（用户只配一个旋钮也能控）
+     · 配置级参数与覆盖顺序 > ★ 调用级逐键覆盖：只给 temperature 时，config 的 maxTokens 仍要生效
+     · 配置级参数与覆盖顺序 > ★ withModel 派生后 config 的 generation 仍在（换模型不丢参数）
+     · 配置级参数与覆盖顺序 > ★ withConfig 换连接后 config 的 generation 仍在
+─ M6 withConfig 派生时把 generation 丢掉
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · 配置级参数与覆盖顺序 > ★ withModel 派生后 config 的 generation 仍在（换模型不丢参数）
+     · 配置级参数与覆盖顺序 > ★ withConfig 换连接后 config 的 generation 仍在
+─ M7 压缩摘要不带 toolChoice（退回「只靠指令约束」）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ 压缩摘要调用带 tool_choice: none（结构性禁工具，不再只靠指令约束）
+─ M8 guardian 审查不带 temperature: 0（安全门回到不可复现）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ guardian 审查带 temperature: 0（安全门的判定要可复现）
+─ M9 env 的 DALUO_LLM_MAX_TOKENS 不解析
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · env 旋钮（DALUO_LLM_MAX_TOKENS / DALUO_LLM_TEMPERATURE） > 两个旋钮解析进 config.generation
+     · env 旋钮（DALUO_LLM_MAX_TOKENS / DALUO_LLM_TEMPERATURE） > 只设一个 ⇒ 另一个键不出现（不伪造）
+─ M10 env 无条件写 generation（缺省也写出空对象）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · env 旋钮（DALUO_LLM_MAX_TOKENS / DALUO_LLM_TEMPERATURE） > 都不设 ⇒ 连 generation 键都不出现（既有 toEqual 三键不破）
+─ M11 env 非法温度放行（去掉 [0,2] 边界）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · env 旋钮（DALUO_LLM_MAX_TOKENS / DALUO_LLM_TEMPERATURE） > 非法值 fail loud（maxTokens=0 / temperature=3 / 非数字）
+─ M12 线上键名写错（tool_choice → tools_choice）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · 请求体生成参数：只把设过的键写上线 > ★ maxTokens / toolChoice 设了就写（线上 snake_case，与协议同名）
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ 压缩摘要调用带 tool_choice: none（结构性禁工具，不再只靠指令约束）
+─ M13 流式路径不带生成参数（只有非流式生效）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · 请求体生成参数：只把设过的键写上线 > 流式路径同样带（completeStream 与 complete 共用一套参数）
+─ M14 顺手给压缩摘要硬编码 maxTokens（关键路径被截断风险）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ 压缩摘要调用带 tool_choice: none（结构性禁工具，不再只靠指令约束）
+─ M15 两侧都没给时也发一份「默认口味」（主循环被带偏）
+  target: packages/core/test/llm/generation.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · 请求体生成参数：只把设过的键写上线 > ★ 一个参数都不设 ⇒ 三个键都不得出现（阴性对照：别把它修成「永远都写」）
+     · 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ 主循环（未设参数）不得被消费方改动带偏：体里没有这三个键
+
+===== 汇总（每条的判据数）=====
+M1 真值判断吞 → 5
+M2 没设参数时 → 2
+M3 逐键合并  → 4
+M4 覆盖顺序反 → 1
+M5 配置级 g → 4
+M6 withC → 2
+M7 压缩摘要不 → 1
+M8 guard → 1
+M9 env 的 → 2
+M10 env  → 1
+M11 env  → 1
+M12 线上键名 → 2
+M13 流式路径 → 1
+M14 顺手给压 → 1
+M15 两侧都没 → 2
+EXIT=0

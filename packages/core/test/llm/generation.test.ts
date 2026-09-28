@@ -1,0 +1,218 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Context } from '@daluo/cordis'
+import { guardianReview } from '../../src/agent/guardian.ts'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { LlmClient } from '../../src/llm/client.ts'
+import { loadLlmConfig, type LlmConfig } from '../../src/llm/env.ts'
+import { SUMMARY_INSTRUCTION } from '../../src/session/compact-prompt.ts'
+import { EventLog } from '../../src/session/event-log.ts'
+
+/**
+ * 请求体生成参数（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）。
+ *
+ * 断言一律看**真 client 实际发出的体**（`JSON.parse(init.body)`）——参数的价值就在线上字节：
+ * 「内部设了」而线上没写（或反过来，没设却写了 `null`）都是错，只有抓体才看得出来。
+ */
+
+const base: LlmConfig = { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }
+
+/** 记录每次请求发出的体（已解析）。 */
+function bodyLlm(config: LlmConfig = base): { llm: LlmClient; bodies: Record<string, unknown>[] } {
+  const bodies: Record<string, unknown>[] = []
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(init.body as string) as Record<string, unknown>)
+    return new Response(
+      JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }) as unknown as typeof fetch
+  return { llm: new LlmClient(config, fetchMock), bodies }
+}
+
+/** 三个参数键（线上名）——阴性对照与「只写设过的」都靠它。 */
+const WIRE_KEYS = ['max_tokens', 'temperature', 'tool_choice'] as const
+
+describe('请求体生成参数：只把设过的键写上线', () => {
+  it('★ maxTokens / toolChoice 设了就写（线上 snake_case，与协议同名）', async () => {
+    const { llm, bodies } = bodyLlm()
+    await llm.complete([{ role: 'user', content: 'hi' }], { maxTokens: 256, toolChoice: 'none' })
+    expect(bodies[0]!.max_tokens).toBe(256)
+    expect(bodies[0]!.tool_choice).toBe('none')
+  })
+
+  it('★ temperature: 0 必须进体（0 是有意义的值：确定性，不能被真值判断吞掉）', async () => {
+    const { llm, bodies } = bodyLlm()
+    await llm.complete([{ role: 'user', content: 'hi' }], { temperature: 0 })
+    expect(bodies[0]).toHaveProperty('temperature', 0)
+  })
+
+  it('★ 一个参数都不设 ⇒ 三个键都不得出现（阴性对照：别把它修成「永远都写」）', async () => {
+    const { llm, bodies } = bodyLlm()
+    await llm.complete([{ role: 'user', content: 'hi' }])
+    for (const k of WIRE_KEYS) expect(bodies[0]).not.toHaveProperty(k)
+  })
+
+  it('★ 只设一个 ⇒ 另外两个仍然不得出现（不许写 undefined / null 占位）', async () => {
+    const { llm, bodies } = bodyLlm()
+    await llm.complete([{ role: 'user', content: 'hi' }], { temperature: 0.7 })
+    expect(bodies[0]).toHaveProperty('temperature', 0.7)
+    expect(bodies[0]).not.toHaveProperty('max_tokens')
+    expect(bodies[0]).not.toHaveProperty('tool_choice')
+  })
+
+  it('流式路径同样带（completeStream 与 complete 共用一套参数）', async () => {
+    const { llm, bodies } = bodyLlm()
+    // 桩回的是普通 JSON ⇒ 流式路径按「网关不认 stream」回落解析（既有行为），体照样记下来
+    await llm.completeStream([{ role: 'user', content: 'hi' }], { maxTokens: 64, temperature: 0 })
+    expect(bodies[0]!.stream).toBe(true)
+    expect(bodies[0]!.max_tokens).toBe(64)
+    expect(bodies[0]).toHaveProperty('temperature', 0)
+  })
+})
+
+describe('配置级参数与覆盖顺序', () => {
+  it('config.generation 生效（用户只配一个旋钮也能控）', async () => {
+    const { llm, bodies } = bodyLlm({ ...base, generation: { maxTokens: 128, temperature: 0.2 } })
+    await llm.complete([{ role: 'user', content: 'hi' }])
+    expect(bodies[0]!.max_tokens).toBe(128)
+    expect(bodies[0]!.temperature).toBe(0.2)
+  })
+
+  it('★ 调用级逐键覆盖：只给 temperature 时，config 的 maxTokens 仍要生效', async () => {
+    const { llm, bodies } = bodyLlm({ ...base, generation: { maxTokens: 128, temperature: 0.2 } })
+    await llm.complete([{ role: 'user', content: 'hi' }], { temperature: 0 })
+    expect(bodies[0]).toHaveProperty('temperature', 0)
+    expect(bodies[0]!.max_tokens, '整对象替换会让 config 的 maxTokens 静默消失').toBe(128)
+  })
+
+  it('★ withModel 派生后 config 的 generation 仍在（换模型不丢参数）', async () => {
+    const { llm, bodies } = bodyLlm({ ...base, generation: { maxTokens: 128 } })
+    await llm.withModel('m2').complete([{ role: 'user', content: 'hi' }])
+    expect(bodies[0]!.model).toBe('m2')
+    expect(bodies[0]!.max_tokens).toBe(128)
+  })
+
+  it('★ withConfig 换连接后 config 的 generation 仍在', async () => {
+    const { llm, bodies } = bodyLlm({ ...base, generation: { temperature: 0 } })
+    await llm.withConfig({ baseUrl: 'https://y/v1' }).complete([{ role: 'user', content: 'hi' }])
+    expect(bodies[0]).toHaveProperty('temperature', 0)
+  })
+})
+
+describe('真消费方（不是「设了参数」自证，而是真调用点带上了）', () => {
+  it('★ guardian 审查带 temperature: 0（安全门的判定要可复现）', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string) as Record<string, unknown>)
+      return new Response(
+        JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"outcome":"approve","reason":"安全"}' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as unknown as typeof fetch
+    const verdict = await guardianReview(new LlmClient(base, fetchMock), 'bash', { command: 'ls' })
+    expect(verdict.outcome).toBe('approve')
+    expect(bodies[0], 'guardian 一个 options 都不传 ⇒ 安全门不可复现').toHaveProperty('temperature', 0)
+  })
+
+  it('★ 压缩摘要调用带 tool_choice: none（结构性禁工具，不再只靠指令约束）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-gen-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      const runner = new AgentRunner()
+      const bodies: Record<string, unknown>[] = []
+      const SUMMARY_MARK = SUMMARY_INSTRUCTION.split('\n')[0]!
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as {
+          messages: { content?: string | null }[]
+          tools?: unknown[]
+        }
+        bodies.push(body as unknown as Record<string, unknown>)
+        const isSummary = (body.messages.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+        return new Response(
+          JSON.stringify({
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: isSummary ? '摘要' : '好' } }],
+            // 摘要那次不回 usage（它不参与预算判定）；正常那次报 120k 把压缩逼出来
+            ...(isSummary ? {} : { usage: { prompt_tokens: 120_000, completion_tokens: 3 } }),
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }) as unknown as typeof fetch
+      const llm = new LlmClient(base, fetchMock)
+      const compact = { contextWindowTokens: 128_000, keepMessages: 1, enableLlmSummary: true }
+
+      await runner.run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+      await runner.run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+
+      const log = await EventLog.restore(logFile)
+      expect(log.snapshot().map((e) => e.type), '压缩没触发 ⇒ 下面找不到摘要调用').toContain('compaction/summary')
+
+      const summaryBody = bodies.find((b) => {
+        const msgs = b.messages as { content?: string | null }[]
+        return (msgs.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+      })
+      expect(summaryBody, '没抓到摘要调用').toBeDefined()
+      expect(summaryBody!.tool_choice, '摘要调用的工具约束必须结构化，不能只靠指令').toBe('none')
+      // 摘要**不**硬编码上限：截断会把压缩关键路径退化成 ruleSummary（正文拿不到），而「摘要别太长」
+      // 由模板与命中率保证——真要封顶，用户用 DALUO_LLM_MAX_TOKENS 封全局面。这条钉住「别顺手加」。
+      expect(summaryBody, '关键路径不硬编码上限').not.toHaveProperty('max_tokens')
+      // 既有行为不许被这条改动碰掉：tools 照传（前缀缓存依赖它，schema 在 token 流前部）
+      expect(Array.isArray(summaryBody!.tools) && (summaryBody!.tools as unknown[]).length > 0).toBe(true)
+
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('★ 主循环（未设参数）不得被消费方改动带偏：体里没有这三个键', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-gen-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      const bodies: Record<string, unknown>[] = []
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(init.body as string) as Record<string, unknown>)
+        return new Response(
+          JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }) as unknown as typeof fetch
+      await new AgentRunner().run({
+        prompt: '普通一问', sessionId: 's1', logFile, llm: new LlmClient(base, fetchMock), decision,
+      })
+      const main = bodies.at(-1)!
+      for (const k of WIRE_KEYS) expect(main, `主循环不该出现 ${k}`).not.toHaveProperty(k)
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('env 旋钮（DALUO_LLM_MAX_TOKENS / DALUO_LLM_TEMPERATURE）', () => {
+  const validEnv = { DALUO_LLM_BASE_URL: 'https://x/v1', DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm' }
+
+  it('两个旋钮解析进 config.generation', () => {
+    const cfg = loadLlmConfig({ ...validEnv, DALUO_LLM_MAX_TOKENS: '256', DALUO_LLM_TEMPERATURE: '0' })
+    expect(cfg.generation).toEqual({ maxTokens: 256, temperature: 0 })
+  })
+
+  it('都不设 ⇒ 连 generation 键都不出现（既有 toEqual 三键不破）', () => {
+    expect(loadLlmConfig(validEnv)).not.toHaveProperty('generation')
+  })
+
+  it('只设一个 ⇒ 另一个键不出现（不伪造）', () => {
+    expect(loadLlmConfig({ ...validEnv, DALUO_LLM_MAX_TOKENS: '9' }).generation).toEqual({ maxTokens: 9 })
+  })
+
+  it('非法值 fail loud（maxTokens=0 / temperature=3 / 非数字）', () => {
+    expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_MAX_TOKENS: '0' })).toThrow()
+    expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_TEMPERATURE: '3' })).toThrow()
+    expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_TEMPERATURE: 'hot' })).toThrow()
+  })
+})

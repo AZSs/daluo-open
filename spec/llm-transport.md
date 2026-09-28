@@ -151,7 +151,7 @@ export class LlmClient {
 
 ### 明确不移植（对齐取舍，见 refactor-plan 回炉1）
 
-订阅用户 429 不重试 / fast-mode cooldown / Persistent 无人值守无限重试 / 跨 provider（Bedrock/Vertex）故障转移 / SDK 400 max-tokens 自愈（daluo 无 max_tokens）/ cost 价格表（usage 字段已够）。
+订阅用户 429 不重试 / fast-mode cooldown / Persistent 无人值守无限重试 / 跨 provider（Bedrock/Vertex）故障转移 / SDK 400 max-tokens **自愈**（本仓现已能**显式**设 `maxTokens`——见下方 `G7-03` 演进节；但**不做**「被 400 拒了就把 `max_tokens` 自动调小重发」那种自愈：它把「配置写错」与「模型上限就是低」混成同一种表现）/ cost 价格表（usage 字段已够）。
 
 ## 演进3：提示词前缀缓存（KV cache）——「前缀字节稳定 + 增量追加」（2026-09-21）
 
@@ -541,3 +541,80 @@ ui 的单趟 `} else if (part.type === 'reasoning')` 改成两趟形状**并钉�
 **M-AE** 文案丢数字 ⇒ 1 红；**M-AF** 读侧不报总数 ⇒ 1 红。
 **等价变异（如实记）**：**M-AC** `toolsHash` 退回整数组 `JSON.stringify` ⇒ **0 红**——顺序对调那条
 由「工具名顺序比对」独立覆盖，故这处改动是**简化**（少一次序列化）而非判据所必需。
+
+## 演进：请求体生成参数——「能显式配置」而不是猜（2026-09-28，`G7-03`）
+
+**缺口（实测，非读注释推断）**：`fetchOnce` 组体只有 `{ model, messages, stream, tools?, stream_options? }`——
+全仓 `max_tokens` / `tool_choice` / `parallel_tool_calls` **0 命中**，`temperature` 只出现在一条错误分类判据的
+字面量里 ⇒ **用户与上层都无法控制输出长度与温度**。`spec/refactor-plan.md` 与本文档的取舍节早就写着
+「daluo 无 max_tokens」——那句话当时是**如实**的，现在是**陈旧**的（本节点的「明确不移植」随之更正）。
+
+后果不是「少一个旋钮」，而是**三处本该定型的调用在裸奔**：
+
+| 调用点 | 现状 | 后果 |
+|---|---|---|
+| 压缩摘要 `request-step.ts:289` | 传了 `tools`（为保前缀缓存，schema 在流前部不能动），**靠指令约束「不许调用」** | 真调了 ⇒ 正文拿不到 ⇒ 只能回落 `ruleSummary`：**降级路径被当成正常路径** |
+| guardian 审查 `guardian.ts:84` | **一个 options 都不传** | 安全门的判定**不可复现**：同一输入两次可能得不同裁决 |
+| auto-memory 抽取 `auto-memory.ts:143` | 只传 `signal` | 抽取长度无界 |
+
+**修法（决策 5 条）**：
+
+1. **参数面**：`complete` / `completeStream` 的 options 加 `maxTokens?` / `temperature?` / `toolChoice?`
+   （`toolChoice` 取 `'none' | 'auto' | 'required'`，与协议同名同义）。**按位显式接收**，不用
+   「条件展开数组」拼参数——那种写法在缺省位会**串位**（既有教训：`signal` 落到 `model` 位）。
+2. **三级取**：per-call > `LlmoConfig.generation` > **不发该字段**。**只有设了才写键**——与 `parseUsage`
+   同一条纪律（「没拿到」≠「是 0」）：`temperature: 0` 是**有意义的值**（确定性），必须能与「没设」区分开，
+   所以判「设没设」一律 `!== undefined`，**不用真值判断**。
+3. **类别闭集只收有真消费方的**：`maxTokens` / `temperature` / `toolChoice` 三条。
+   `parallel_tool_calls` **不发明**——本仓 `tool-dispatch.ts:557` 自己就是**有界并行**
+   （`mapWithConcurrency` + `spec/parallel-tools.md`），关掉它**没有当前痛点**（重启条件见 Out of Scope）。
+4. **真消费方逐条接线**：摘要调用 `{ toolChoice: 'none' }`（**结构性**保证不调工具，不再靠指令）；
+   guardian 审查 `{ temperature: 0 }`（安全门要可复现）。`maxTokens` 的消费方是**配置/旋钮面**
+   （用户能控全局输出长度）——**不给摘要或 guardian 硬编码上限**：截断会把压缩关键路径退化成
+   `ruleSummary`（正文拿不到，降级路径被当成正常路径），判据反过来钉住「摘要那次请求里**不得**出现
+   `max_tokens`」，防的正是「顺手加个上限看着更安全」。
+5. **派生不丢**：`withModel` / `withConfig` 走 `{ ...this.config, ...patch }` ⇒ `generation` 自然带过去，
+   **但要判据钉住**：否则换模型/换连接会静默丢参数，而「单跑一次客户端」看不出来。
+
+**env 旋钮**（与既有 `DALUO_LLM_*` 同款，边界写在 `env.ts` 的 zod）：`DALUO_LLM_MAX_TOKENS`（正整数）、
+`DALUO_LLM_TEMPERATURE`（0–2）。**非法值 fail loud**（zod 直接拒），不给「悄悄夹到合法区间」的魔法——
+那会把「配置写错了」变成「行为莫名其妙」。
+
+**判据**（先把 `packages/core/test/llm/generation.test.ts` 写成红的，再实现）：
+- ★**设了才写键**：`temperature: 0` **必须**进体（0 是有意义的值，不能被真值判断吞掉）；
+- ★**没设的字段不得出现在体里**（不许 `undefined`、不许 `null`——「没说要」和「要 0」在线上是两种语义）；
+- ★**per-call 覆盖 config**，且是**逐键**覆盖（不是整对象替换：调用级只给 temperature 时，
+  config 的 maxTokens 仍要生效）；
+- ★**`withModel` 派生后 config 的 generation 仍在**（换模型不丢参数）；
+- ★**真消费方**逐条：摘要调用的体里 `tool_choice === 'none'`，**且不得**有 `max_tokens`（关键路径不硬编码
+  上限——这条是**反向**判据，防「顺手加个上限」）；guardian 调用的体里 `temperature === 0`；
+- ★**阴性对照**：未设参数的主循环请求，体里**没有**这三个键（别把它修成「永远都写」）；
+- env：设了才进 config；非法值抛。
+
+**Testing Decisions**：断言一律看**真 client 实际发出的体**（注入 `doFetch` 抓 `JSON.parse(init.body)`），
+不看内部字段——参数的价值就在「线上字节」；`doFetch` 注入是本文件既有判据的同一套做法（不发真网络）。
+
+**判据与变异（实测）**：`core/test/llm/generation.test.ts` **16 条**（先红 **`13 failed | 3 passed (16)`**；
+通过的三条全是**阴性对照**——它们本就该在实现前成立）+ `cli/test/user-config.test.ts` **+3 条**
+（`resolveLlmEnv` 是**逐键枚举**的，漏一个键 ⇒ 那个旋钮在产品入口上就是空壳）；变异 **15 条全真红**
+（另写 kill matrix 从输出抠实际打死的判据名，不凭声明）。**一条变异的诚实记录**：M15 第一版把锚点放在
+`if (call === undefined && fromConfig === undefined) return undefined` 上 ⇒ **0 红**——那不是判据不灵，
+是**变异无效**：`fetchOnce` 传进来的 `options` **永远是个对象**（哪怕 `{}`），那条分支在唯一调用点上
+**不可达**；改打到「合并结果为空时的返回值」后即真红。
+
+**零位移**：`client.ts` 有 11 处活 `file:line` 引用（spec 6 + TODO 3 + docs 2），故本片对它的改动
+**行数中性**（6 处 options 注解 + 1 处类型导入 + 请求体那 5 行注释，逐行换），新增声明一律**追加在文件末尾**
+（引用最大行号 564 < 文件长）——脚本改完逐行比对那 14 个关键行，一字不差才写盘。
+`guardian.ts` 同为 0 位移（`spec/llm-structured.md` 引用它的 `:73`）。
+
+**Out of Scope（带重启条件）**：
+
+- **`parallel_tool_calls`**：本仓自己不缺（`tool-dispatch.ts:557` 有界并行，`spec/parallel-tools.md`），
+  关掉它没有当前痛点。**重启条件**：出现「模型一次发回过多工具调用把预算/闸打爆」的真事故时再加——
+  那时它才是**修法**而不是**旋钮**。
+- **`max_tokens` 相关自愈**：被 400 拒了就自动调小重发（见上文「明确不移植」的更正）。
+- **`top_p` / `top_k` / `presence_penalty` / `frequency_penalty` / `stop` / `seed`**：本仓**无消费方**
+  （没有任何一处按这些维度做决策或需要它们复现），按「不铺空壳」不收。**重启条件**：出现「同一输入要
+  可复现」的第二个消费方（guardian 之外的）或用户明确要求调这些维度时。
+- **多 provider 的参数差异映射**（如 Anthropic 用 `max_tokens` 必填、Bedrock 用 `inferenceConfig`）：
+  归 `G7-01` 多协议适配层，本文档只定义**本仓 OpenAI 兼容面**的参数。

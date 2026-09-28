@@ -4,7 +4,7 @@
  * （spec/llm-transport.md 演进）：retry/退避/jitter/Retry-After（llm/retry.ts withRetry）+
  * 流式 idle watchdog + 模型 fallback（capacity 529/429 逐模型重发）+ 流式 usage 累计。fetch 注入便于测试。
  */
-import type { LlmConfig } from './env.ts'
+import type { LlmConfig, LlmGenerationParams } from './env.ts'
 import { withRetry, type WithRetryOptions } from './retry.ts'
 import {
   classifyLlmError, isRetryableError, LlmHttpError, LlmStreamError, LlmTimeoutError,
@@ -327,7 +327,7 @@ export class LlmClient {
    */
   async complete(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } = {},
+    options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } & LlmGenerationParams = {},
   ): Promise<LlmResponse> {
     // 链首 = 请求方覆盖的 model（before/request 决策点可改）——不是构造 model；fallback 从其后追加
     const primary = options.model ?? this.config.model
@@ -337,7 +337,7 @@ export class LlmClient {
   /** 单模型一次完整非流式完成（含内部 retry）。 */
   private async completeOnce(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal },
+    options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } & LlmGenerationParams,
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: false })
     const raw = (await response.json()) as RawChatCompletion
@@ -370,7 +370,7 @@ export class LlmClient {
    */
   async completeStream(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal } = {},
+    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal } & LlmGenerationParams = {},
   ): Promise<LlmResponse> {
     const primary = options.model ?? this.config.model
     return this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...options, model }))
@@ -378,7 +378,7 @@ export class LlmClient {
 
   private async completeStreamOnce(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal },
+    options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal } & LlmGenerationParams,
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: true })
     if (!response.body) throw new Error('LLM streaming: response has no body')
@@ -596,7 +596,7 @@ export class LlmClient {
    */
   private async fetchWithRetry(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal },
+    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal } & LlmGenerationParams,
   ): Promise<Response> {
     const retryOpts: WithRetryOptions<Response> = {
       maxRetries: this.maxRetries,
@@ -612,7 +612,7 @@ export class LlmClient {
   /** 单次请求构造（attempt 内）：URL/header/AbortController+timeout/stream/tools/错误分类。返回 ok 的 Response。 */
   private async fetchOnce(
     messages: readonly ChatMessage[],
-    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal },
+    options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal } & LlmGenerationParams,
   ): Promise<Response> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
@@ -631,11 +631,11 @@ export class LlmClient {
           messages,
           stream: options.stream,
           ...(options.tools && options.tools.length > 0 ? { tools: [...options.tools] } : {}),
-          // 流式 usage（G1-26 / D§2.3）：OpenAI 系只在要了 `stream_options.include_usage` 时才在
-          // 末块回 usage。不写它 ⇒ 流式路径上 promptTokens **静默缺失** ⇒ token 账、压缩预算的实测源
-          // 与 `tokenEstimator` 自校准全都没了（只剩估算），而流式正是产品主路径（非流式反而正常）。
-          // 缺省开：这是协议内的标准字段；**端点不认时可关**（`DALUO_LLM_STREAM_USAGE=0`），
-          // 不给「猜端点脾气」的自动降级——那种魔法会把「端点坏了」与「字段被拒」混成一种表现。
+          // 生成参数（G7-03 演进节）：**只写设过的键**——`temperature: 0` 有意义，不能被真值判断吞掉。
+          // 「没说要」与「要 0」在线上是两种语义（同 `parseUsage` 的「缺省项不写」纪律）。
+          ...generationBodyKeys(mergeGeneration(options, this.config.generation)),
+          // 流式 usage（G1-26 / D§2.3）：不写 `stream_options.include_usage` ⇒ 流式路径 promptTokens
+          // **静默缺失** ⇒ token 账与压缩预算的实测源、`tokenEstimator` 自校准全没了（只剩估算）。
           ...(options.stream && this.config.streamIncludeUsage !== false
             ? { stream_options: { include_usage: true } }
             : {}),
@@ -660,5 +660,42 @@ export class LlmClient {
     } finally {
       clearTimeout(timer)
     }
+  }
+}
+
+/**
+ * 生成参数的**三级取**：调用级 > 配置级 > 不发（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）。
+ *
+ * **逐键**合并，不是整体替换：调用级只给 `temperature` 时，配置级的 `maxTokens` 仍要生效
+ * （整对象替换会让它静默消失，而「调用点只想改温度」是最常见的用法）。两侧都没给 ⇒ `undefined`。
+ *
+ * 放在本文件末尾是**刻意的**：本文件有 11 处活 `file:line` 引用，新增一律追加在类闭合之后，
+ * 引用（最大行号 564）一行都不位移。`fetchOnce` 里的调用靠**函数声明提升**生效。
+ */
+export function mergeGeneration(
+  call: LlmGenerationParams | undefined,
+  fromConfig: Pick<LlmGenerationParams, 'maxTokens' | 'temperature'> | undefined,
+): LlmGenerationParams | undefined {
+  if (call === undefined && fromConfig === undefined) return undefined
+  const maxTokens = call?.maxTokens ?? fromConfig?.maxTokens
+  const temperature = call?.temperature ?? fromConfig?.temperature
+  const out: LlmGenerationParams = {}
+  if (maxTokens !== undefined) out.maxTokens = maxTokens
+  if (temperature !== undefined) out.temperature = temperature
+  if (call?.toolChoice !== undefined) out.toolChoice = call.toolChoice
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * 生成参数 → **线上键**（snake_case，与协议同名）。判「设没设」一律 `!== undefined`，
+ * **不用真值判断**：`temperature: 0` 是有意义的值（确定性），被真值判断吞掉就等于这个参数不存在。
+ * 一个都没设 ⇒ 空对象：调用方展开后**不新增任何键**，与「没说要」在线上完全等价。
+ */
+export function generationBodyKeys(params: LlmGenerationParams | undefined): Record<string, unknown> {
+  if (params === undefined) return {}
+  return {
+    ...(params.maxTokens !== undefined ? { max_tokens: params.maxTokens } : {}),
+    ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+    ...(params.toolChoice !== undefined ? { tool_choice: params.toolChoice } : {}),
   }
 }
