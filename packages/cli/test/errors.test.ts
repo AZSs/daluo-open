@@ -6,10 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { EventLog, loadLlmConfig } from '@daluo/core'
 // 按**源码路径**引那个类（不在 core 策展导出面上，改导出面要动 api-surface 快照——不值得为一个判据动：
 // 跨包按源码路径引在测试里是本仓既有手法，server 侧多条判据也这么引 core）
-import { LlmTimeoutError } from '../../core/src/llm/retry.ts'
+import { LlmHttpError, LlmTimeoutError } from '../../core/src/llm/error-classify.ts'
 import { STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
 
-/** CLI 错误分类（spec/b1-cli.md）：config/corrupt/network/timeout/unknown → kind + 稳定 exit code + hint。 */
+/** CLI 错误分类（spec/b1-cli.md）：config/corrupt/network/timeout/rate-limit/auth/unknown → kind + 稳定 exit code + hint。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -92,6 +92,29 @@ describe('classifyCliError', () => {
     expect(c.kind, '按类名认，别靠文案').toBe('timeout')
     expect(c.exitCode).toBe(1)
     expect(c.hint, '超时要给出可操作的提示').toContain('重试')
+  })
+
+  // 2026-09-28 加（spec/llm-errors.md 决策 6）：这两类此前都落 `unknown`（**没有 hint**），现在由 core 的
+  // 分类表定类——「每类错误都有类型化处理，而不是字符串猜」。**退出码仍是 1**（稳定退出码契约不动）。
+  it('rate-limit：429 → kind rate-limit exit 1 + hint 指向额度/模型（此前是 unknown，无 hint）', () => {
+    const c = classifyCliError(new LlmHttpError(429, 2_000, 'LLM request failed: HTTP 429 {"error":"rate limited"}'))
+    expect(c.kind).toBe('rate-limit')
+    expect(c.exitCode).toBe(1)
+    expect(c.hint, '限流要给可操作提示').toContain('限流')
+  })
+
+  it('auth：401 → kind auth exit 1 + hint 指向 API Key（此前是 unknown，无 hint）', () => {
+    const c = classifyCliError(new LlmHttpError(401, undefined, 'LLM request failed: HTTP 401 {"error":"invalid api key"}'))
+    expect(c.kind).toBe('auth')
+    expect(c.exitCode).toBe(1)
+    expect(c.hint, '认证失败要指向凭据').toContain('DALUO_LLM_API_KEY')
+  })
+
+  it('★ 非 LLM 错误不得被分类表带偏（fs 错不是 network）——`isLlmError` 门', () => {
+    // 分类表的兜底分支把「其余」当传输层网络错（可重试）——那条启发式只在传输层内成立。
+    // 本函数收到的是任意错误，若盲信类别，一个 ENOENT 会被提示「检查网络」。
+    const c = classifyCliError(new Error("ENOENT: no such file or directory, open '/nope'"))
+    expect(c.kind).toBe('unknown')
   })
 
   it('unknown：其他错误 → kind unknown exit 1', () => {

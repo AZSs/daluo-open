@@ -5,10 +5,10 @@
  * 流式 idle watchdog + 模型 fallback（capacity 529/429 逐模型重发）+ 流式 usage 累计。fetch 注入便于测试。
  */
 import type { LlmConfig } from './env.ts'
+import { withRetry, type WithRetryOptions } from './retry.ts'
 import {
-  isRetryableError, LlmHttpError, LlmStreamError, LlmTimeoutError, withRetry,
-  type WithRetryOptions,
-} from './retry.ts'
+  classifyLlmError, isRetryableError, LlmHttpError, LlmStreamError, LlmTimeoutError,
+} from './error-classify.ts'
 
 /**
  * 用户消息的内容块（OpenAI 兼容的多模态形态）。**图像只能挂在 `user` 消息上**：
@@ -198,8 +198,8 @@ function parseRetryAfterMs(header: string | null): number | undefined {
 
 /** capacity 错（529 负载/429 限流）——模型 fallback 切换触发条件（对齐上游 529 fallback）。 */
 function isCapacityError(err: unknown): boolean {
-  if (err instanceof LlmHttpError) return err.status === 529 || err.status === 429
-  return false
+  // 判定源 = 分类表（spec/llm-errors.md 决策 2）：429 限流 / 529 负载
+  return classifyLlmError(err).capacity
 }
 
 export class LlmClient {

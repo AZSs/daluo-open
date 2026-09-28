@@ -1,0 +1,75 @@
+kill matrix 实测：15 条变异
+
+─ M1 删掉 `model_context_window_exceeded` 那条正则
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > 19 条措辞每条都判溢出（400 门内）
+─ M2 删掉 `request entity too large` 那条正则
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > 19 条措辞每条都判溢出（400 门内）
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > 413 + 同款措辞也判溢出（不只 400）
+─ M3 溢出状态门收窄回 {400}（去掉 413）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > 413 + 同款措辞也判溢出（不只 400）
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > ★ 400/413 + 空 body 特例：判溢出（网关对超长体常连 JSON 都不给）
+─ M4 空 body 分支失效（正则永不匹配）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > ★ 400/413 + 空 body 特例：判溢出（网关对超长体常连 JSON 都不给）
+─ M12 溢出门整体失效（任何 status 都判溢出）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > 否例：非 400/413 上的同文 → false（不吞 retryable/capacity/auth）
+─ M5 溢出改成可重试（retryable: false → true）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > ★ 判定溢出 ⇒ 不重试：真 client 只发 1 次请求（对照：5xx 会重发）
+     · classifyLlmError：类别 + 三个消费方要的位 > 溢出 → context-overflow（不可重试、不换模型）
+─ M6 溢出标成 capacity（会去换模型）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · classifyLlmError：类别 + 三个消费方要的位 > 溢出 → context-overflow（不可重试、不换模型）
+─ M7 429 不再算 capacity（fallback 边界被改）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · classifyLlmError：类别 + 三个消费方要的位 > 429 → rate-limit（可重试 + 可换模型），Retry-After 原样带出
+     · classifyLlmError：类别 + 三个消费方要的位 > isRetryableError / isCapacityError 是同一张表的投影（不是第二套判定）
+─ M8 503 也算 capacity（既有边界被悄悄扩）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · classifyLlmError：类别 + 三个消费方要的位 > 529 → server-overloaded + capacity；503 → server-overloaded 但**不是** capacity（不动既有 fallback 边界）
+     · classifyLlmError：类别 + 三个消费方要的位 > isRetryableError / isCapacityError 是同一张表的投影（不是第二套判定）
+─ M13 isRetryableStatus 一律 true（状态边界消失）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 2 条：
+     · isRetryableStatus（按状态查表的投影——既有 6 档边界逐条不变） > 408/409/429/529/>=500 retryable；其余 4xx 硬错否
+     · isRetryableStatus（按状态查表的投影——既有 6 档边界逐条不变） > status 0 + body 带 overloaded_error ⇒ 可重试（流式 529 常丢 status，既有口径保留）
+─ M14 超时改成可重试（fail-fast 性质丢失）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · classifyLlmError：类别 + 三个消费方要的位 > LlmTimeoutError → timeout；LlmStreamError → stream-error；AbortError → aborted（三者皆不可重试）
+─ M15 5xx/408/409 全部落 fatal（可重试档消失）
+  target: packages/core/test/llm/error-classify.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 3 条：
+     · isRetryableStatus（按状态查表的投影——既有 6 档边界逐条不变） > 408/409/429/529/>=500 retryable；其余 4xx 硬错否
+     · ★ 溢出多形态：19 条真实措辞逐条命中 > ★ 判定溢出 ⇒ 不重试：真 client 只发 1 次请求（对照：5xx 会重发）
+     · classifyLlmError：类别 + 三个消费方要的位 > 500/502/408/409 → server-error（可重试、不换模型）
+─ M9 401/403 不再独立成 auth（落回 fatal）
+  target: packages/cli/test/errors.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · classifyCliError > auth：401 → kind auth exit 1 + hint 指向 API Key（此前是 unknown，无 hint）
+─ M10 429 的类别改成 server-error（CLI 看不到限流）
+  target: packages/cli/test/errors.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 1 条：
+     · classifyCliError > rate-limit：429 → kind rate-limit exit 1 + hint 指向额度/模型（此前是 unknown，无 hint）
+─ M11 isLlmError 一律 true（非 LLM 错误被当网络错）
+  target: packages/cli/test/errors.test.ts  退出码 1  目标跑过 ✓
+  ⇒ 打死 3 条：
+     · classifyCliError > ★ 非 LLM 错误不得被分类表带偏（fs 错不是 network）——`isLlmError` 门
+     · classifyCliError > unknown：其他错误 → kind unknown exit 1
+     · classifyCliError > 非 Error（字符串抛）也兜底 unknown 不崩
+
+（对账：与 mutation-harness.mjs 的逐条 ✓/✗ 结论相互印证；不符时以本脚本实测为准）
+EXIT=0

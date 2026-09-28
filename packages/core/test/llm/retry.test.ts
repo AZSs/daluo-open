@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  applyJitter, backoffBaseMs, backoffMs, isRetryableStatus, isContextOverflowError,
-  LlmHttpError, LlmTimeoutError, sleep, withRetry,
-} from '../../src/llm/retry.ts'
+import { applyJitter, backoffBaseMs, backoffMs, sleep, withRetry } from '../../src/llm/retry.ts'
+import { LlmHttpError, LlmTimeoutError } from '../../src/llm/error-classify.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import type { LlmConfig } from '../../src/llm/env.ts'
 
-/** transport（spec/llm-transport.md 演进）：retryable 分类 + 退避/jitter + Retry-After + abort-aware + 客户端集成。 */
+/** transport（spec/llm-transport.md 演进）：退避/jitter + Retry-After + abort-aware + 客户端集成。 */
 
 const config: LlmConfig = { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }
 
@@ -19,12 +17,7 @@ function fetchStatus(status: number, headers: Record<string, string> = {}): type
   return vi.fn(async () => new Response(JSON.stringify({ error: 'x' }), { status, headers: { 'Content-Type': 'application/json', ...headers } })) as unknown as typeof fetch
 }
 
-describe('retryable 分类与退避（纯函数）', () => {
-  it('isRetryableStatus：408/409/429/529/>=500 retryable；其余 4xx 硬错否', () => {
-    for (const s of [408, 409, 429, 500, 503, 529]) expect(isRetryableStatus(s)).toBe(true)
-    for (const s of [400, 401, 403, 404, 422]) expect(isRetryableStatus(s)).toBe(false)
-  })
-
+describe('退避与不可重试（纯函数）', () => {
   it('backoffBaseMs 指数且 cap 32s；jitter 0–25%', () => {
     expect(backoffBaseMs(1)).toBe(500)
     expect(backoffBaseMs(2)).toBe(1000)
@@ -214,29 +207,5 @@ describe('流式 usage 累计', () => {
   })
 })
 
-describe('isContextOverflowError', () => {
-  it('400 + maximum context length → true（deepseek/OpenAI 形态）', () => {
-    const err = new LlmHttpError(400, undefined, 'LLM request failed: HTTP 400 {"error":{"message":"This model\'s maximum context length is 65536 tokens. However your messages resulted in 68000 tokens"}}')
-    expect(isContextOverflowError(err)).toBe(true)
-  })
-
-  it('400 + prompt is too long → true（Anthropic 形态）', () => {
-    const err = new LlmHttpError(400, undefined, 'LLM request failed: HTTP 400 prompt is too long: 90000 tokens > 80000 maximum')
-    expect(isContextOverflowError(err)).toBe(true)
-  })
-
-  it('非 400 status（401/429/503）+ 同文 → false（不吞 retryable/capacity/auth）', () => {
-    const msg = 'HTTP 500 maximum context length exceeded'
-    expect(isContextOverflowError(new LlmHttpError(401, undefined, msg))).toBe(false)
-    expect(isContextOverflowError(new LlmHttpError(429, undefined, msg))).toBe(false)
-    expect(isContextOverflowError(new LlmHttpError(503, undefined, msg))).toBe(false)
-  })
-
-  it('400 + 非溢出文案（invalid api key）→ false（content-filter/auth 不误伤）', () => {
-    expect(isContextOverflowError(new LlmHttpError(400, undefined, 'LLM request failed: HTTP 400 invalid api key'))).toBe(false)
-  })
-
-  it('非 LlmHttpError（普通 Error 带同文）→ false', () => {
-    expect(isContextOverflowError(new Error('maximum context length'))).toBe(false)
-  })
-})
+// 分类判据（isRetryableStatus / isContextOverflowError / classifyLlmError）已随实现迁到
+// `test/llm/error-classify.test.ts`（spec/llm-errors.md）——本文件只留退避与重试循环。

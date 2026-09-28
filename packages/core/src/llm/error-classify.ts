@@ -1,0 +1,208 @@
+/**
+ * LLM 错误分类（spec/llm-errors.md）——**一张表**产出「结论」，取代「状态码布尔 + 各消费方各认一遍」。
+ *
+ * 类别是**闭集且只收有消费方的**（见 spec 决策 2 的表）：
+ *   - `context-overflow` → 交上层压缩恢复（`agent/request-step.ts`）
+ *   - `rate-limit` / `server-overloaded` → 可重试 + 同 provider 换模型重发（`llm/client.ts`）
+ *   - `timeout` / `network` / `auth` / `aborted` → CLI 错误面（`cli/src/errors.ts`）的 kind 与 hint
+ * 上游有而本仓**没有消费方**的类别（`QuotaExceeded` / `CyberPolicy` / `MisalignmentPolicyViolation`）
+ * 不发明——照抄就是装饰，见 spec 的 Out of Scope（含重启条件）。
+ *
+ * 参考：opencode `packages/llm/src/provider-error.ts:4-27`（19 条溢出正则 + `400/413 空 body` 特例）、
+ * codex `codex-rs/codex-api/src/error.rs:9-45`（类型化枚举：类别名互相独立，不看状态也能表达「这是什么失败」）、
+ * 天枢 `api/error-classifier.ts:12-34`（分类 → 策略字段）。
+ */
+import { isAbortError } from './abort.ts'
+
+/** retryable 状态码（对齐上游 shouldRetry：408/409/429/529 + >=500；4xx 其余硬错不重试）。 */
+const RETRYABLE_STATUS = new Set([408, 409, 429, 529])
+
+/** 流式 529 常被丢 status、只在 body 带 overloaded_error（上游 is529Error）。 */
+const OVERLOADED_BODY = /overloaded_error/i
+
+/**
+ * **上游把错误放在 200 的流里**（spec/llm-transport.md 演进节）。
+ *
+ * 为什么单开一类：这类失败**不是 HTTP 错误**（状态码是 200），`LlmHttpError` 的 status 无从填；
+ * 也不能算「可重试的网络错」——它多半是「这个模型不支持 / 参数不对」这种**重试无用**的事。
+ * 真实事故（2026-09-19）：本地 codemaker 对不支持的模型回 `200` + `data: {"error":{…}}`，
+ * 而流式解析只看 `choices[].delta` ⇒ 累出空文本 ⇒ 会话里落一条**空 assistant 消息**、
+ * 页面白屏无提示（用户问「回复呢」）。所以它必须 **fail loud 且不重试**。
+ */
+export class LlmStreamError extends Error {
+  readonly code: string | undefined
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = 'LlmStreamError'
+    this.code = code
+  }
+}
+
+/** 非 2xx 的 HTTP 错误（携带 status + Retry-After）。分类用 instance + status，不依赖 message 文本。 */
+export class LlmHttpError extends Error {
+  readonly status: number
+  readonly retryAfterMs: number | undefined
+
+  constructor(status: number, retryAfterMs: number | undefined, message?: string) {
+    super(message ?? `LLM request failed: HTTP ${status}`)
+    this.name = 'LlmHttpError'
+    this.status = status
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+/** 整体/流式 idle 超时（主动 abort）——明确不可重试（fail fast，防卡循环）。 */
+export class LlmTimeoutError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'LlmTimeoutError'
+  }
+}
+
+/**
+ * 19 条上下文溢出措辞（逐条抄 `opencode/packages/llm/src/provider-error.ts:5-23`，措辞原样）。
+ *
+ * 为什么需要一张表而不是一条泛式：各家 provider 的措辞互不重叠（锚定「上下文/长度/窗口」词根的泛式
+ * 会漏掉 `reduce the length of the messages`、`model_context_window_exceeded`、
+ * `request entity too large` 这类**一个词根都不含**的写法）。漏判的代价不是「少认一个错」——
+ * 它会让这条错误**落到上抛分支**，run 直接崩，而不是走既有的「压缩后重试」自愈路径。
+ */
+const CONTEXT_OVERFLOW_PATTERNS: readonly RegExp[] = [
+  /prompt is too long/i,
+  /input is too long for requested model/i,
+  /exceeds the context window/i,
+  /input token count.*exceeds the maximum/i,
+  /maximum prompt length is \d+/i,
+  /reduce the length of the messages/i,
+  /maximum context length is \d+ tokens/i,
+  /exceeds the limit of \d+/i,
+  /exceeds the available context size/i,
+  /greater than the context length/i,
+  /context window exceeds limit/i,
+  /exceeded model token limit/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /request entity too large/i,
+  /context length is only \d+ tokens/i,
+  /input length.*exceeds.*context length/i,
+  /prompt too long; exceeded (?:max )?context length/i,
+  /too large for model with \d+ maximum context length/i,
+  /model_context_window_exceeded/i,
+]
+
+/**
+ * 溢出只可能挂在 400/413 上（**保守门**，与既有口径一致）：429/503/5xx 上的同文**不得**判溢出，
+ * 否则会把限流/负载错吞成「该压缩」，重试与换模型两条路径同时失效。
+ */
+const OVERFLOW_STATUS = new Set([400, 413])
+
+/**
+ * 「空 body」也是溢出（本仓载荷形态）：`client.ts` 的非 2xx 分支构造
+ * `LLM request failed: HTTP <status> <body 前 200 字>`，空 body ⇒ `<status>` 之后只剩空白。
+ *
+ * 为什么必要：网关/前置代理对超长请求体常常连 JSON 都不给就回 400/413——这一形态**没有可匹配的措辞**。
+ * （opencode 对应的是它自己的 `400 (no body)` 标记串；本仓不产生那个串，故按本仓形态落判据。）
+ */
+const EMPTY_BODY_RE = /HTTP\s+(?:400|413)\s*$/i
+
+export type LlmErrorCategory =
+  | 'context-overflow'
+  | 'rate-limit'
+  | 'server-overloaded'
+  | 'server-error'
+  | 'network'
+  | 'timeout'
+  | 'auth'
+  | 'stream-error'
+  | 'aborted'
+  | 'fatal'
+
+/** 一张表的输出：类别 + 三个消费方各自要的位（重试 / 等待 / 换模型）。 */
+export interface LlmErrorVerdict {
+  category: LlmErrorCategory
+  /** 重试循环消费（`client.ts` 的 `fetchWithRetry`）。 */
+  retryable: boolean
+  /** 服务端给的等待（`Retry-After`）——有则优先于指数退避。 */
+  retryAfterMs?: number
+  /** 触发「同 provider 换模型重发」（`client.ts` 的 `fallbackModels`）。 */
+  capacity: boolean
+}
+
+/** 按状态码分类（`isRetryableStatus` 与 `classifyLlmError` 共用同一张表 —— 不许有第二份判定）。 */
+function categoryForStatus(status: number, bodyText: string): LlmErrorVerdict {
+  if (status === 429) return { category: 'rate-limit', retryable: true, capacity: true }
+  if (status === 529) return { category: 'server-overloaded', retryable: true, capacity: true }
+  if (status === 503) return { category: 'server-overloaded', retryable: true, capacity: false }
+  if (status === 0 && OVERLOADED_BODY.test(bodyText)) {
+    return { category: 'server-overloaded', retryable: true, capacity: false }
+  }
+  if (status === 401 || status === 403) return { category: 'auth', retryable: false, capacity: false }
+  if (status >= 500 || RETRYABLE_STATUS.has(status)) {
+    return { category: 'server-error', retryable: true, capacity: false }
+  }
+  return { category: 'fatal', retryable: false, capacity: false }
+}
+
+/**
+ * context-length 溢出分类（spec/scheduler.md 决策 3 的 overflow 真实触发源；
+ * 多形态识别见 spec/llm-errors.md 决策 3）。
+ *
+ * 判据：`status ∈ {400,413}` 且（命中 19 条措辞之一 **或** body 为空）。非 `LlmHttpError` 一律 false
+ * （判定要读 status，普通 `Error` 没有）。**误报防护**：401/429/503 上的同文、400 上的非溢出文案
+ * （参数错 / auth 错）都不得命中——宁可漏判也不误把可重试错吞成「该压缩」。
+ */
+export function isContextOverflowError(err: unknown): boolean {
+  if (!(err instanceof LlmHttpError)) return false
+  if (!OVERFLOW_STATUS.has(err.status)) return false
+  return CONTEXT_OVERFLOW_PATTERNS.some((p) => p.test(err.message)) || EMPTY_BODY_RE.test(err.message)
+}
+
+/**
+ * 分类的唯一入口（spec/llm-errors.md 决策 1）。顺序即优先级：
+ * 先认「本层自己构造的类」（超时/流内错误帧/abort），再认 HTTP 形态，最后把其余当传输层网络错。
+ */
+export function classifyLlmError(err: unknown): LlmErrorVerdict {
+  // 超时主动 abort：不重试（fail fast，防卡循环）
+  if (err instanceof LlmTimeoutError) return { category: 'timeout', retryable: false, capacity: false }
+  // 200 里的错误帧：重试无用（模型不支持 / 参数不对），别空转
+  if (err instanceof LlmStreamError) return { category: 'stream-error', retryable: false, capacity: false }
+  // 用户/外部打断（含子代理 stop）：不重试
+  if (isAbortError(err)) return { category: 'aborted', retryable: false, capacity: false }
+  if (err instanceof LlmHttpError) {
+    if (isContextOverflowError(err)) {
+      return { category: 'context-overflow', retryable: false, capacity: false }
+    }
+    const base = categoryForStatus(err.status, err.message)
+    return err.retryAfterMs === undefined ? base : { ...base, retryAfterMs: err.retryAfterMs }
+  }
+  // 其余网络错误（连接重置 / ECONNRESET / TypeError: fetch failed）→ 视为可重试（对齐上游 APIConnectionError）。
+  // 不按 message 细化成 timeout/overloaded：那是「猜文案」，本片的立论恰恰是**不猜**。
+  return { category: 'network', retryable: true, capacity: false }
+}
+
+/** 该状态码是否可重试（按状态查表的投影；保留签名让既有判据逐条继续有效）。 */
+export function isRetryableStatus(status: number, bodyText = ''): boolean {
+  return categoryForStatus(status, bodyText).retryable
+}
+
+/** 错误是否可重试（分类表的投影）。 */
+export function isRetryableError(err: unknown): boolean {
+  return classifyLlmError(err).retryable
+}
+
+/**
+ * 是不是**本模块认得**的 LLM 错误（`LlmHttpError` / `LlmTimeoutError` / `LlmStreamError` / AbortError）。
+ *
+ * 为什么需要它：`classifyLlmError` 的兜底分支把「其余」当**传输层网络错**（可重试）——这条启发式只在
+ * 传输层内成立（那里能到这里的确实只有 fetch 的 `TypeError: fetch failed` 之类）。但传输层之外的调用方
+ * （`cli/src/errors.ts` 的顶层 catch）会收到**任意**错误（fs 错、zod 错、业务错），若直接信 category
+ * 就会把「未知错」误判成网络错、提示「检查网络」。所以外部调用方先问这个门，再信类别。
+ */
+export function isLlmError(err: unknown): boolean {
+  return err instanceof LlmHttpError || err instanceof LlmTimeoutError || err instanceof LlmStreamError || isAbortError(err)
+}
+
+/** capacity 错（429 限流 / 529 负载）——模型 fallback 切换触发条件（对齐上游 529 fallback）。 */
+export function isCapacityError(err: unknown): boolean {
+  return classifyLlmError(err).capacity
+}

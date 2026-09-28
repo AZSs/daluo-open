@@ -66,6 +66,7 @@ export * from './session/scheduler/steps/completion-guard.ts'
 export * from './session/scheduler/steps/overflow.ts'
 export * from './llm/env.ts'
 export * from './llm/client.ts'
+export * from './llm/error-classify.ts'
 // 结构化输出（R12）：策展面（index.ts）只挑了三件套；这里按「internal 是超集」的约定整块带上
 // （sdk-surface 那道闸钉着「策展面 ⊆ 内部面」——策展面里有的符号，在这里也必须拿得到）
 export * from './llm/structured.ts'
