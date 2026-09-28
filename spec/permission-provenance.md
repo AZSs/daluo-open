@@ -1,6 +1,6 @@
 # 权限请求的来源（provenance）：子代理 / workflow node / 团队成员
 
-> 状态：**accepted（2026-09-24）**。`spec/agent-parity-roadmap.md` 工作流⑤ 的 **`S-06`**。
+> 状态：**accepted（2026-09-24 立案；落 `41783b7`，2026-09-28）**。`spec/agent-parity-roadmap.md` 工作流⑤ 的 **`S-06`**。
 > 来源：`spec/compat-security.md` §2.2「子代理权限带 provenance」（横向实读的该吸收项）。
 
 ## Problem Statement
@@ -135,6 +135,6 @@ origin: {
 
 ## 演进
 
-- 2026-09-24（`S-06`）：本片。实测确认了「子代理无通道」这一条**此前没有被任何测试或 spec 钉过**
+- 2026-09-24 立案 / 2026-09-28 落（`S-06`，`41783b7`）：本片。实测确认了「子代理无通道」这一条**此前没有被任何测试或 spec 钉过**
   （仓内只有**主运行**无通道时的 fail-safe 判据：`denial.test.ts:115` / `permission-modify.test.ts:110` /
   `permission-ask.test.ts:107`）—— 子代理那份是**未经审视的缺省**，不是有意的决策。

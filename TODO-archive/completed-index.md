@@ -295,6 +295,7 @@
 | `S-04` bash 命令策略结构化：去壳 + 参数语义分类 + 高危根命令表 | `d4a7dba` |
 | `S-05` 把 pi 的两句定性补进本仓文档 | `c6aee1f` |
 | `S-07` 环境脱敏（对齐 dsh `scrubbedParentEnv()`） | `becadeb` |
+| `S-06` 子代理权限的 provenance 上 wire（parent/child session + toolCallId） | `41783b7` |
 
 #### 对标其它 agent 产品（P0 / G1–G10 / P2 / 待核实）
 
