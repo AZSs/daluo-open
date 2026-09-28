@@ -1635,10 +1635,14 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G7-02 把「协议」抽象成能力声明（请求/响应能力矩阵）** —— 现状：有（浅）spec/llm-transport.md 已写方向，代码未落；来源：D§2 建议 P2、1
 - [ ] **G7-03 请求体生成参数（max_tokens / temperature / tool_choice / parallel_tool_calls）** —— 现状：无（全仓 0 命中，无法控制输出长度与温度）；来源：D§2.2、D 荣誉提名、3
 - [ ] **G7-04 `stream_options: {include_usage: true}`（流式下拿到 usage）** —— 现状：无（流式 usage 静默缺失，连带 token 账与预算失真）；来源：D§2.3、1
-- [ ] **G7-05 类型化 API 错误分类（ContextWindowExceeded / QuotaExceeded / Retryable{delay} / RateLimitExceeded{delay} / ServerOverloaded / CyberPolicy / Misalignment）** —— 现状：有（浅）D§2 重试分类只看 HTTP 状态；来源：G#33、G§1.2、2
+- [x] **G7-05 类型化 API 错误分类（ContextWindowExceeded / QuotaExceeded / Retryable{delay} / RateLimitExceeded{delay} / ServerOverloaded / CyberPolicy / Misalignment）** —— **已落（2026-09-28，`c00cc2b`）**（`spec/llm-errors.md`）：分类收敛成**单张表**（`packages/core/src/llm/error-classify.ts`，`{category, retryable, retryAfterMs?, capacity}`），三个消费位（重试循环 / 模型 fallback / 溢出恢复）与 CLI 错误面都改成读**同一张表的投影**——**不再各自按状态码布尔再认一遍**（CLI 此前还在 `cli/src/errors.ts` 按类名 + 文案正则**再猜一遍**，被流式 watchdog 文案咬过真事故）。**类别闭集只收有真消费方的 9 类**；参考里的 `Quota` / `CyberPolicy` / `Misalignment` 本仓无消费方 ⇒ **不发明**（Out of Scope 带重启条件）。判据 19 条、变异 15 条全真红（kill matrix 实测核对）
+  - ~~现状~~（动手前）：D§2 重试分类只看 HTTP 状态；消费方三处各自再认、CLI 第四处靠猜
+  - 来源：G#33、G§1.2、2
 - [ ] **G7-06 传输层降级（WebSocket → HTTPS）+ 连接级无限重试 + 降级后重置计数** —— 现状：无；来源：G#32、G§1.2#5、G§3#16、1
 - [ ] **G7-07 重试延迟尊重服务端（retry-after-ms / 秒 / HTTP-date 三形态，有 header 就听服务端且折算上限）** —— 现状：有（深）D§2 Retry-After 支持 + 指数退避 cap 32s + jitter ≤25%；来源：G§3#19；D§2、2
-- [ ] **G7-08 上下文溢出的多形态识别（19 条正则 + 400/413 空 body 特例）+ 判定溢出则不重试** —— 现状：无；来源：G#20、G§3#20、2
+- [x] **G7-08 上下文溢出的多形态识别（19 条正则 + 400/413 空 body 特例）+ 判定溢出则不重试** —— **已落（2026-09-28，`c00cc2b`）**（`spec/llm-errors.md`，与 `G7-05` 合成一片）：**实测**出旧实现（`status===400` 硬门 + 1 条 5 支泛式正则）在 **19 条真实措辞里漏判 8 条**（`input token count … exceeds the maximum` / `maximum prompt length is N` / `reduce the length of the messages` / `exceeds the limit of N` / `exceeded model token limit` / `context_length_exceeded` / `request entity too large` / `model_context_window_exceeded`），漏判即落到上抛分支 ⇒ **run 直接崩**而不是走「压缩后重试」自愈；且 **413 完全不认**。落地：19 条正则逐条抄参考 + 状态门 `{400, 413}` + **空 body 特例**（网关对超长体常连 JSON 都不给）；「**判定溢出 ⇒ 不重试**」此前只是「400 恰不在重试集合里」的副作用、**没有判据钉它**，现由真 client 断言「只发 1 次请求」（对照 5xx 发 4 次）
+  - ~~现状~~（动手前）：无
+  - 来源：G#20、G§3#20、2
 - [ ] **G7-09 11 类错误分类器 → retryable/delay/reconnect/maxRetries/stripImages** —— 现状：无；来源：E§1.2(api/error-classifier.ts:11-37)、E§2#7、1
 - [ ] **G7-10 provider-probe：写配置前先探测（/models + 最小补全；非 SSE 200 给「缺 /v1?」指引；视觉档用内置 16×16 纯红 PNG 真测）** —— 现状：无；来源：E§1.2(api/provider-probe.ts)、E§2#7、1
 - [ ] **G7-11 并发一致性打分（conformance scorecard：多提供商行为对齐）** —— 现状：无；来源：E§1.2、E§2#7、1
