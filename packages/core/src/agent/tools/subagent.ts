@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import type { Tool } from '../tool.ts'
 import type { ToolRegistry } from '../tool-registry.ts'
 import type { InboxMessage } from '../../session/inbox.ts'
-import type { SessionEvent } from '../../session/event/schema.ts'
+import type { SessionEvent, AskOrigin } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
 import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
@@ -102,8 +102,8 @@ export function resolveSubagentRoles(input: {
 }
 
 export interface SubagentDeps {
-  /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。llm/extraSystem = R9 角色的模型与 persona。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
+  /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。llm/extraSystem = R9 角色的模型与 persona。origin = 子运行发起的权限请求的来源（「谁在问」这一半，见 `spec/permission-provenance.md`）。 */
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -221,6 +221,9 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
     name: SUBAGENT,
     readOnly: false,
     capability: 'subagent', // 装配 subagent 行为指引（SUBAGENT_PROMPT，spec/a3-subagent.md 主动引导）
+    // 每次调用要拿到**本次** tool-call 的 id：子代理的权限请求以此标明「哪一次派的我」
+    // （`spec/permission-provenance.md` 决策 3；dispatch 注入 `input.toolCallId`）。
+    toolCallScoped: true,
     description: 有角色
       ? `派一个独立子代理完成子任务（独立 session），返回其最终结果。**必须按名选一个角色**——角色的工具面与模型由基座固定，你不能改：\n${角色清单}`
       : `派一个独立子代理完成子任务（独立 session，继承系统指引与工具），返回其最终结果。用于并行探索不同文件/方案；长任务子代理用 run_in_background 异步（spawn 后用 ${TASK_LIST} task=subagent:<id> 查结果）。`,
@@ -256,6 +259,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       let tools: readonly Tool[] | undefined
       let persona: string | undefined
       let model: string | undefined
+      let agentType: string | undefined
       if (有角色) {
         if (input.tools !== undefined) {
           return { kind: 'error', message: 'subagent: 已声明具名角色，请用 `role` 选角色——`tools` 参数不存在（角色的工具面由基座固定，不可改）' }
@@ -270,6 +274,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         tools = 角色.tools
         persona = 角色.persona
         model = 角色.model
+        agentType = 角色.name // 来源里的「是什么角色」（R9）——没选角色就不带
       } else {
         // input.tools 子集（名字过滤 subagentTools；缺省全 subagentTools）——LLM 自主限定子代理工具面
         const named = Array.isArray(input.tools) ? input.tools.filter((n): n is string => typeof n === 'string') : []
@@ -277,6 +282,19 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       }
 
       const subagentId = `sub-${randomUUID().slice(0, 8)}`
+      /**
+       * **权限请求的来源**（S-06；`spec/permission-provenance.md` 决策 2/3）：子代理发出的每一次确认
+       * 都带上「谁在问」。这里给的是**「我是谁、哪一次调用派的」这一半**——`childSessionId` /
+       * `parentSessionId` 由 `runSubagent`（runner 那层）补全，因为只有它同时知道子会话 id 与父会话 id。
+       */
+      const origin: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'> = {
+        kind: 'subagent',
+        agentId: subagentId, // 子运行的身份（与它的 sessionId 同值——runner 那层把两者钉在一处）
+        ...(agentType !== undefined ? { agentType } : {}),
+        description: task, // 派它干的那句话（审计时不必再去翻 subagent/start）
+        // **哪一次调用**派的：dispatch 注入的本次 tool-call id；拿不到就不带（不替请求方发明）
+        ...(typeof input.toolCallId === 'string' && input.toolCallId !== '' ? { parentToolCallId: input.toolCallId } : {}),
+      }
       /**
        * **后台子代理并发上限**（G5-04）：**在 annotate 之前**预检——超限时不能留下
        * 「一条 `subagent/start` 却没有对应任务」的半截状态（审计面与运行态必须对得上）。
@@ -360,6 +378,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
               onToolResult: () => 后台.watchdog.progress(),
               ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
               ...角色传参,
+              origin,
               // registry 的队列是**进程内**的（子代理用；spec/input-queue.md 决策 3 的边界）——
               // 包成 InboxMessage 是因为它没有持久回执（registry 取出即消费，不需要 inboxId）
               messageInbox: () => {
@@ -405,6 +424,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
           onToolResult: () => 前台!.watchdog.progress(),
           ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
           ...角色传参,
+          origin,
         })
         前台.watchdog.stop()
         // 到顶被中止 ⇒ **不谎报完成**（report 也如实记）

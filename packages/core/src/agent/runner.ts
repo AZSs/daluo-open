@@ -174,6 +174,12 @@ export interface RunInput {
    */
   sessionGrants?: { has(toolName: string): boolean }
   /**
+   * 本次 run 的**来源**（`spec/permission-provenance.md`）：子运行（子代理 / workflow node / 团队成员）
+   * 由 `runSubagent` / peer 装配时填入 ⇒ 它发起的权限请求带上「谁在问、哪次调用派的」。
+   * 主 run 不传 ⇒ 请求不带来源（不替请求方发明）；传进来的字段**逐字**转发到 StepContext。
+   */
+  permissionOrigin?: import('../session/event/schema.ts').AskOrigin
+  /**
    * 问答通道（spec/ask-user-question.md）：LLM 主动向用户提问。与权限 confirm 分离——
    * 无通道则 ask_user_question 工具**不注册**（模型不可见），不做 fail-safe 分支。
    * chat 装配 readline；tui/run/server 缺省不提供。
@@ -553,10 +559,12 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) =>
-      this.run({
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => {
+      // 子会话 id 只算**一次**：它同时是子 run 的 sessionId 与来源里的 childSessionId（两处必须同值）
+      const 子会话 = sessionId ?? `sub-${randomUUID()}`
+      return this.run({
         prompt,
-        sessionId: sessionId ?? `sub-${randomUUID()}`,
+        sessionId: 子会话,
         logFile,
         // 子代理预算（spec/budget.md）：缺省 maxTurns 200（对齐 claudecode forkSubagent.ts:65）
         budget: DEFAULT_SUBAGENT_BUDGET,
@@ -599,7 +607,20 @@ export class AgentRunner {
         // 只带 `cwd`、**不继承父的 `gitStatus`**（那是父仓的事实，抄过来就是假的）——
         // runner 见到 `env.cwd` 且无 gitStatus 会**按新目录重算**（`readGitFacts`）。
         ...(cwd !== undefined ? { env: { ...(input.env?.date !== undefined ? { date: input.env.date } : {}), cwd } } : {}),
+        // ── 权限面：**通道继承** + **来源**（`spec/permission-provenance.md` 决策 1/2）──
+        // 通道继承：子代理是**同一条会话里的执行体**，它命中的 `ask` 规则本来就是给「这条命令要不要人批」
+        // 用的；不继承 = 把「需要人批」静默改判成「拒」（实测：此前 `askPermission` 调用 **0 次**，
+        // 子日志只有一句 fail-safe deny）。与团队成员那一支同一口径（下方 peer 装配的继承段）。
+        ...(input.askUser ? { askUser: input.askUser } : {}),
+        ...(input.askPermission ? { askPermission: input.askPermission } : {}),
+        ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
+        // 来源：`origin` 里的 agentId/agentType/description/parentToolCallId 由**派它的那个工具**给出，
+        // 而「子是谁 / 父是谁」只有这一层知道 ⇒ 在这里补全（不在工具里猜父会话 id）。
+        ...(origin !== undefined
+          ? { permissionOrigin: { ...origin, childSessionId: 子会话, parentSessionId: input.sessionId } }
+          : {}),
       })
+    }
     if (input.enableSubagent) {
       // R9：角色白名单在这里解析成**真的工具集**（`registry.child()` + `restrict()`，跨链相交见
       // spec/subagent-roles.md 决策 4）；名字不在装配目录里 ⇒ 此刻抛（fail loud，不静默少给）。
@@ -717,7 +738,7 @@ export class AgentRunner {
           depth,
           seatLogFile,
           tempLogFile,
-          run: async ({ name, prompt, depth: peerDepth, logFile, model, signal, kind }) => {
+          run: async ({ name, prompt, depth: peerDepth, logFile, model, signal, kind, parentToolCallId }) => {
             const service = bound
             if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
             const result = await this.run({
@@ -752,6 +773,16 @@ export class AgentRunner {
               // 「改后批准」与「本会话总是允许」在主代理可用、在成员身上消失。
               ...(input.askPermission ? { askPermission: input.askPermission } : {}),
               ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
+              // 来源（S-06；`spec/permission-provenance.md` 决策 2）：成员与子代理**同一形状**、只换 kind
+              // （对等协作者不是从属执行体——闭集三态正是为此）。成员名即身份，`peer-<name>` 是它的会话 id。
+              // `parentToolCallId` 由派它的那次 `spawn_teammate` / `wake_member` 调用注入，拿不到就不带。
+              permissionOrigin: {
+                kind: 'teammate',
+                agentId: name,
+                childSessionId: `peer-${name}`,
+                parentSessionId: input.sessionId,
+                ...(parentToolCallId ? { parentToolCallId } : {}),
+              },
               ...(input.askQuestion ? { askQuestion: input.askQuestion } : {}),
               // autoRecall 继承（成员应能召回项目约定，否则看不到项目记忆）；
               // autoExtract **刻意不继承**：成员是「被派活的执行体」不是会话终结点——
@@ -979,6 +1010,8 @@ export class AgentRunner {
       // 结构化权限确认（spec/permission-response.md）：与 askUser 并存、优先级更高（dispatch 那一侧定）
       ...(input.askPermission ? { askPermission: input.askPermission } : {}),
       ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
+      // 来源（S-06）：子运行的权限请求带上「谁在问、哪次调用派的」——主 run 不传 ⇒ 不带
+      ...(input.permissionOrigin ? { permissionOrigin: input.permissionOrigin } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),

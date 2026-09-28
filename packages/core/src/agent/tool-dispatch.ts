@@ -20,7 +20,7 @@ import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from 
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
-import type { ToolResultImage } from '../session/event/schema.ts'
+import type { ToolResultImage, AskOrigin } from '../session/event/schema.ts'
 import type { ExitSemantics } from './command-semantics.ts'
 import type { FalseGreenEvidence } from './false-green.ts'
 
@@ -221,6 +221,12 @@ async function resolvePermissionAsk(args: {
   tool?: Tool
   askUser?: (question: string) => Promise<boolean>
   askPermission?: (request: PermissionRequest) => Promise<PermissionAnswer>
+  /**
+   * 本次判定的**来源**（`spec/permission-provenance.md`）：本次 run 是某个子运行（子代理 / workflow node /
+   * 团队成员）时由装配方给出，**原样贴进每一次请求**（含「改后批准」的后续轮——是**谁**在问不随轮次变）。
+   * 主 run 不传 ⇒ 请求不带来源（不替请求方发明）。
+   */
+  permissionOrigin?: AskOrigin
 }): Promise<{ kind: 'allow'; input: unknown } | { kind: 'complete'; output: unknown } | { kind: 'deny'; error: string }> {
   // 一条通道都没有 ⇒ 现状逐字不变（fail-safe deny，且**不写事件**——这条路径本来就不经过通道）
   if (args.askPermission === undefined && args.askUser === undefined) {
@@ -247,6 +253,8 @@ async function resolvePermissionAsk(args: {
         options: 选项(轮),
         ...(轮.allowModify === true ? { allowModify: true } : {}),
         ...(轮.riskLevel !== undefined ? { riskLevel: 轮.riskLevel } : {}),
+        // 来源（S-06）：本次 run 是谁的子运行——每一轮都带（「谁在问」不随改写轮次变）
+        ...(args.permissionOrigin !== undefined ? { origin: args.permissionOrigin } : {}),
       })
       结果 = 答.kind === 'deny'
         ? { kind: 'deny', reason: `用户拒绝（${轮.question}）` }
@@ -349,6 +357,12 @@ export async function executeCall(
    * 缺省不传 ⇒ **现状逐字不变**（每次确认都照问）。
    */
   sessionGrants?: { has(toolName: string): boolean },
+  /**
+   * 本次 run 的**来源**（`spec/permission-provenance.md`）：子运行（子代理 / workflow node / 团队成员）
+   * 发起时由装配方给出 ⇒ 每次请求都带上它。放在**末尾新增**（与 `askPermission` 同一做法：
+   * 前面那些位置参数有几十处调用点盯着，一字不动就是零破坏）。
+   */
+  permissionOrigin?: AskOrigin,
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -387,9 +401,19 @@ export async function executeCall(
   const callInput = registered?.provenanceScoped === true && provenance !== undefined
     ? { ...带归属, provenance }
     : 带归属
-  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: callInput, meta, mode: planMode ? 'plan' : 'normal' }
+  /**
+   * **本次调用**的 id（S-06，`spec/permission-provenance.md` 决策 3）：声明了 `toolCallScoped` 的工具
+   * 拿到它——子代理 / workflow 用它当 `origin.parentToolCallId`（「哪一次调用派的」）。
+   *
+   * 为什么走注入而不是进程内单例：与 `provenanceScoped` 同一条理由——dispatch 那一步**同时握着
+   * log 与 call**，是唯一不需要新状态的地方；进程内单例在并发会话里会互相改写 ⇒ 写出假溯源。
+   */
+  const 带调用号 = registered?.toolCallScoped === true
+    ? { ...callInput, toolCallId: call.toolCallId }
+    : callInput
+  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: 带调用号, meta, mode: planMode ? 'plan' : 'normal' }
   const pre = dispatchPreExecute(decision, preExec)
-  let input: unknown = callInput
+  let input: unknown = 带调用号
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
     return finish({ error: `${POLICY_DENY_PREFIX}${pre.reason}` })
@@ -408,6 +432,7 @@ export async function executeCall(
       ...(registered !== undefined ? { tool: registered } : {}),
       ...(askUser !== undefined ? { askUser } : {}),
       ...(askPermission !== undefined ? { askPermission } : {}),
+      ...(permissionOrigin !== undefined ? { permissionOrigin } : {}),
     })
     if (结果.kind === 'deny') return finish({ error: 结果.error })
     if (结果.kind === 'complete') return finish(结果.output)
@@ -556,7 +581,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
-        }, ctx.askPermission, ctx.sessionGrants),
+        }, ctx.askPermission, ctx.sessionGrants, ctx.permissionOrigin),
       )
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。

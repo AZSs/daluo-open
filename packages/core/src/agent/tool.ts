@@ -51,6 +51,16 @@ export interface Tool {
    */
   provenanceScoped?: true
   /**
+   * **每次调用都要知道「我是哪一次调用」**（S-06；`spec/permission-provenance.md` 决策 3）：
+   * dispatch 会把**本次 tool-call 的 id** 注入进 `input.toolCallId`。
+   *
+   * 消费：派子运行的三个工具（`subagent` / `workflow` / `spawn_teammate`）——它们把子运行发起的
+   * 权限请求标上「**哪一次调用**派的」（`origin.parentToolCallId`）。
+   * 与 `provenanceScoped` 同款做法（dispatch 同时握着 log 与 call，是唯一不需要新状态的地方），
+   * 但**不是同一个字段**：那个给的是 `{sessionId, seq}`（会话出处），这个给的是**本次调用**的 id。
+   */
+  toolCallScoped?: true
+  /**
    * **交互式 shell 会话工具**（终端：open/send/read/signal/close，spec/policy.md 演进节）。
    *
    * 与 `shell` 的区别是**没有 `command` 字符串可判**（会话是长事务、输入是流）：所以它的门只看

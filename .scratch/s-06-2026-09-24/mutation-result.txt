@@ -1,0 +1,63 @@
+S-06 变异验证 —— 实测输出（2026-09-24，`node .scratch/s-06-2026-09-24/mutation-harness.mjs`）
+
+✓ 基线绿（packages/core/test/agent/permission-provenance.test.ts packages/server/test/ui.test.ts）——开始跑 17 条变异
+
+✓ A1 通道落盘时丢掉 origin（事件不带来源）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（0ecba747）
+✓ A2 askPermission 入口不把 request.origin 转进事件：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（0ecba747）
+✓ A3 fold 不把 origin 投影进 pending（读侧丢来源）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（9cd33086）
+✓ A4 闭集放行表外 kind（ghost）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（64de889a）
+✓ B1 dispatch 不注入 input.toolCallId（toolCallScoped 失效）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（f6177353）
+✓ B2 dispatch 不把 permissionOrigin 交给 ask 收口：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（f6177353）
+✓ C1 runSubagent 不继承结构化权限通道（回到静默 fail-safe 拒）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（b5b03197）
+✓ C2 runSubagent 不补 childSessionId / parentSessionId（来源整段不外发）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（b5b03197）
+✓ C3 peer 分支的 kind 写成 subagent（三类挤成一个名字）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（b5b03197）
+✓ D1 workflow node 的 kind 写成 subagent：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2cd5172d）
+✓ D2 subagent 的 agentId 不指向子运行身份：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（6e953834）
+✓ D3 subagent 工具不给子运行 origin：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（6e953834）
+✓ D4 spawn_teammate 不传 parentToolCallId：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（dc41299b）
+✓ D5 wake_member 不传 parentToolCallId（唤醒与首次 spawn 分不开）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（dc41299b）
+✓ E1 runMember 不把 parentToolCallId 按位传给 spawnPeer：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2a6e511e）
+✓ E2 runMemberWithAbort 不透传 parentToolCallId：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2a6e511e）
+✓ F1 页面调用处不把 ev.origin 传进 showAsk：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（11c8c4e7）
+
+── kill matrix（实测，从输出里抠出来的判据名；**不是凭印象写的**）──
+
+  A1 / A2 / A3（「来源根本没上 wire」这一类）→ 打死 **5** 条：
+      ★ 子代理命中 ask ⇒ 父通道收到请求，origin 指向它自己那次调用
+      ★ 落盘重读（不是内存 fold）：ask/requested 带同一个 origin，且落在**父**日志
+      workflow node ⇒ workflow-node
+      团队成员 ⇒ teammate（对等协作者，不是子代理）
+      续跑（wake_member）同款：成员被唤醒后发的确认指向**那次唤醒**
+      —— 该变异在上游把来源整个抹掉，凡断言「origin 存在/相符」的都该红：**这是它的性质，不是判据不灵**。
+
+  A4（闭集放行表外 kind）→ 打死 **1** 条：闭集外的 kind 在落盘前就被拒（写侧校验）
+
+  B1（不注入 input.toolCallId）→ 打死 **4** 条：★子代理 / workflow-node / teammate / 续跑(wake_member)
+      —— 注意它**没**打死「★ 落盘重读」那条：那条只断言 origin **存在**且与 pending 同一份，
+      不含 parentToolCallId ⇒ 缺一格不断言。**符合预期**（4 条里 3 条与 parentToolCallId 直接相关）。
+
+  B2（不把 permissionOrigin 交给 ask 收口）→ 打死 **5** 条（同上「整段抹掉」性质）
+
+  C1（不继承结构化权限通道）→ 打死 **3** 条：★子代理 / ★落盘重读 / workflow-node
+      —— 成员那两条**没**红：peer 分支的通道继承**另有自己的一行**（本变异只动 runSubagent 那段）。
+
+  C2（不补 childSessionId/parentSessionId）→ 打死 **3** 条（同 C1 的集合）
+
+  C3（peer 的 kind 写成 subagent）→ 打死 **2** 条：teammate / 续跑(wake_member)（都是 kind 断言）
+
+  D1（workflow 的 kind 写成 subagent）→ 打死 **1** 条：workflow node ⇒ workflow-node
+  D2（subagent 的 agentId 改成常数）→ 打死 **1** 条：★ 子代理（agentId === childSessionId 那条）
+  D3（subagent 工具不给 origin）→ 打死 **2** 条：★子代理 / ★落盘重读
+  D4（spawn_teammate 不传 parentToolCallId）→ 打死 **1** 条：teammate
+  D5（wake_member 不传 parentToolCallId）→ 打死 **1** 条：续跑(wake_member)
+      —— D4 与 D5 各自只打死一条、且**互不重叠**：正是「两次调用必须分得开」被分别钉住的证据。
+  E1 / E2（team service 的按位透传断掉）→ 各打死 **2** 条：teammate / 续跑(wake_member)
+  F1（页面不把 ev.origin 传进 showAsk）→ 打死 **1** 条：判据 40（UI 资源是**词面**判据，见 harness 头注②）
+
+全部变异真红（每条都让目标判据**以断言失败**变红）。
+
+**没进 harness 的两处（如实记）**：
+- `tool.ts` 的 `toolCallScoped?: true` 与 `scheduler.ts` / `runner.ts` / `ask-channel.ts` 的类型声明——**纯类型**，
+  运行期无可变异处（`typecheck` 是它们的门，见片末静态闸）。
+- 「改后批准的**每一轮**都带来源」——它不是一行可单独抹掉的代码：origin 取自 `args.permissionOrigin`，
+  与 `轮` 的重赋值无关 ⇒ **单一调用点结构性保证**，抹掉它等于抹掉第一轮（A/B 组已覆盖）。

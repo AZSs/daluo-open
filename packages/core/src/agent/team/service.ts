@@ -132,6 +132,7 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
    * **返回该成员首轮回复**——Lead 据此收集成员产出（否则「派了活拿不到结果」）。
    * `signal` 为该成员**专属**的中断信号（`interrupt_agent` 用）——装配方须贯穿到会话 run。
    * `kind` 决定会话落点（`seat` 持久 / `temp` 临时——决策 28）。
+   * `parentToolCallId` = **哪一次 `spawn_teammate` 调用派的**（S-06 的来源；既有调用点忽略多余参数 ⇒ 零破坏）。
    */
   spawnPeer: (
     name: string,
@@ -140,6 +141,7 @@ export interface TeamServiceOptions extends Partial<TeamConfig> {
     model?: string,
     signal?: AbortSignal,
     kind?: 'temp' | 'seat',
+    parentToolCallId?: string,
   ) => Promise<string>
   /**
    * 落一条 team 事件——**必须与主会话其它事件共用同一个串行器**。
@@ -593,7 +595,7 @@ export class TeamService {
    * 顺序对齐 dsh：先落 provisioning（占名）→ 起会话 → 成功才 active / 失败落 failed。
    * **返回成员首轮回复**——Lead 借此拿到成员产出（否则派了活却收不到结果）。
    */
-  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string } = {}): Promise<SpawnOutcome> {
+  async spawnTeammate(input: SpawnTeammateInput, ctx: { caller?: string; parentToolCallId?: string } = {}): Promise<SpawnOutcome> {
     const context = input.context ?? 'fresh'
     // ── 临界区（串行）：校验 + 占名 + 标记运行 —— 只有这些必须互斥 ──
     // **成员执行本身在段外**（下面的 runMember）：否则两个成员会被串行化，
@@ -647,12 +649,12 @@ export class TeamService {
       const controller = this.beginMemberRun(input.name)
       this.trackBackground(
         input.name,
-        () => this.runMember(input, description, context, input.kind ?? 'temp', memberId, controller.signal),
+        () => this.runMember(input, description, context, input.kind ?? 'temp', memberId, controller.signal, ctx.parentToolCallId),
         controller.signal,
       )
       return { name: input.name, background: true }
     }
-    return this.runMemberWithAbort(input, description, context, input.kind ?? 'temp', memberId)
+    return this.runMemberWithAbort(input, description, context, input.kind ?? 'temp', memberId, ctx.parentToolCallId)
   }
 
   /** 登记一次成员执行的 AbortController（`interrupt_agent` 用；进程内运行态，原则①豁免）。 */
@@ -669,10 +671,11 @@ export class TeamService {
     context: 'fresh' | 'fork',
     kind: 'temp' | 'seat',
     memberId: string,
+    parentToolCallId?: string,
   ): Promise<string> {
     const controller = this.beginMemberRun(input.name)
     try {
-      return await this.runMember(input, description, context, kind, memberId, controller.signal)
+      return await this.runMember(input, description, context, kind, memberId, controller.signal, parentToolCallId)
     } finally {
       this.memberAborts.delete(input.name)
     }
@@ -804,11 +807,13 @@ export class TeamService {
     kind: 'temp' | 'seat',
     memberId: string,
     signal?: AbortSignal,
+    /** **哪一次调用派的**（S-06；`spec/permission-provenance.md` 决策 3）——透传进 `spawnPeer`。 */
+    parentToolCallId?: string,
   ): Promise<string> {
     try {
       // 显式按位传参——**不能**用「条件展开数组」拼参数：模型缺省时会少一位，
       // 让 signal 落到 model 位（中断信号静默丢失）。
-      const reply = await this.spawnPeer(input.name, input.prompt, context, input.model, signal, kind)
+      const reply = await this.spawnPeer(input.name, input.prompt, context, input.model, signal, kind, parentToolCallId)
       // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：确认初始 prompt 真已落进
       // 成员会话，否则宁可判 failed——不谎报「成员可用」。
       if (this.verifyPromptPersisted && !(await this.verifyPromptPersisted(input.name, input.prompt, kind))) {
@@ -850,7 +855,7 @@ export class TeamService {
    * **自动带上未读消息**：唤醒前把该成员收件箱里的未读消息并入 prompt，
    * 否则消息会「永远滞留」（成员跑完才看到，但没人再唤醒它）。
    */
-  async wakeMember(input: { name: string; prompt: string; background?: boolean }): Promise<SpawnOutcome> {
+  async wakeMember(input: { name: string; prompt: string; background?: boolean }, ctx: { parentToolCallId?: string } = {}): Promise<SpawnOutcome> {
     // ── 临界区（串行）：校验 + 标记运行 + 消费未读 —— 短、互斥 ──
     // 与 spawnTeammate 同构：**执行放段外**，否则后台分支仍会被串行段阻塞（Lead 照样等）。
     const { context, prompt, kind, id: memberId, description } = await this.serialize(async () => {
@@ -899,12 +904,12 @@ export class TeamService {
       const controller = this.beginMemberRun(input.name)
       this.trackBackground(
         input.name,
-        () => this.runMember({ name: input.name, prompt }, description, context, kind, memberId, controller.signal),
+        () => this.runMember({ name: input.name, prompt }, description, context, kind, memberId, controller.signal, ctx.parentToolCallId),
         controller.signal,
       )
       return { name: input.name, background: true }
     }
-    return this.runMemberWithAbort({ name: input.name, prompt }, description, context, kind, memberId)
+    return this.runMemberWithAbort({ name: input.name, prompt }, description, context, kind, memberId, ctx.parentToolCallId)
   }
 
   /**

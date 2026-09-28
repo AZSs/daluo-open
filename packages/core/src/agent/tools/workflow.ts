@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import type { Tool, ToolOutcome } from '../tool.ts'
 import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
+import type { AskOrigin } from '../../session/event/schema.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
 import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
@@ -24,7 +25,7 @@ import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
 export interface WorkflowDeps {
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'> }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
   subagentTools?: readonly Tool[]
   /** 主控侧**所有真跑命令的门共用的一份执行器**（spec/workflow.md 演进「波间门」+「复现门」）：
@@ -87,6 +88,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
     name: WORKFLOW,
     readOnly: false,
     capability: 'workflow', // 装配 workflow 行为指引（WORKFLOW_PROMPT，spec/workflow.md 主动引导）
+    // 每次调用要拿到**本次** tool-call 的 id：node 的权限请求以此标明「哪一次编排派的」
+    // （`spec/permission-provenance.md` 决策 3；dispatch 注入 `input.toolCallId`）。
+    toolCallScoped: true,
     description:
       '声明式 DAG 编排：并行跑多个子代理任务（node），支持依赖边（dependsOn）与失败传播（上游失败 → 下游跳过）。适合「多个独立探索 + 依赖汇总」的任务，比逐个调 subagent 更确定、更省往返。',
     parameters: {
@@ -168,7 +172,22 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           const tools =
             named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
           try {
-            const result = await deps.runSubagent({ prompt: node.task, logFile, tools, sessionId: subagentId })
+            const result = await deps.runSubagent({
+              prompt: node.task,
+              logFile,
+              tools,
+              sessionId: subagentId,
+              // 来源（S-06；`spec/permission-provenance.md` 决策 2/3）：node 命中的 `ask` 由此标明
+              // 「哪个 workflow 的哪个 node、哪一次编排派的」。`kind` 是闭集里的 `workflow-node`
+              // （不是 `subagent`——node 的寻址与生命周期与一次性子代理不同）；
+              // `childSessionId` / `parentSessionId` 由 runner 那一层补全。
+              origin: {
+                kind: 'workflow-node',
+                agentId: subagentId, // = `${workflowId}/${node.id}`（与它的 sessionId 同值）
+                description: node.task,
+                ...(typeof input.toolCallId === 'string' && input.toolCallId !== '' ? { parentToolCallId: input.toolCallId } : {}),
+              },
+            })
             // 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
             // 主控手里就有子日志路径（上面 logFile 那行）——读完子会话事件，用完成门**同一张表**
             // 机械提取证据（evidence-gate.ts）。缺证据 ⇒ 本 node failed，**下游 node 自动级联 skipped**

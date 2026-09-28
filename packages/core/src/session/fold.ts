@@ -2,7 +2,7 @@
  * 会话真相投影 fold v1（spec: spec/fold.md）。
  * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
  */
-import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage } from './event/schema.ts'
+import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage, AskOrigin } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
@@ -48,6 +48,8 @@ export interface AskRequest {
   input?: unknown
   /** 这次确认的风险档（`spec/permission-response.md` 演进 S-03）——pending 重放不丢档。 */
   riskLevel?: RiskLevel
+  /** 这次确认的**来源**（`spec/permission-provenance.md`）——pending 重放同样不丢来源。 */
+  origin?: AskOrigin
   multiSelect?: boolean
   toolName?: string
   expiresAt?: string
@@ -338,6 +340,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
           ...(event.multiSelect !== undefined ? { multiSelect: event.multiSelect } : {}),
           ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
           ...(event.riskLevel !== undefined ? { riskLevel: event.riskLevel } : {}),
+          ...(event.origin !== undefined ? { origin: event.origin } : {}),
           ...(event.expiresAt !== undefined ? { expiresAt: event.expiresAt } : {}),
         }],
       }

@@ -1,0 +1,27 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+stdout | packages/core/test/agent/zz-s06-probe.test.ts > PROBE: 子代理命中 ask 规则时的实际行为
+=== PROBE 结果 ===
+子代理 id: sub-3d0bfd1d
+子会话 id（事件里的 sessionId）: sub-3d0bfd1d
+父运行时 askPermission 被调用次数: [33m0[39m []
+主日志 ask/requested 条数: [33m0[39m
+子日志 ask/requested 条数: [33m0[39m
+子日志逐条事件：
+  - session/created {"sessionId":"sub-3d0bfd1d","seq":1,"ts":"2026-09-24T05:51:24.476Z","type":"session/created"}
+  - message/user {"sessionId":"sub-3d0bfd1d","seq":2,"ts":"2026-09-24T05:51:24.484Z","type":"message/user","content":"跑一条要确认的命令"}
+  - prompt/system {"sessionId":"sub-3d0bfd1d","seq":3,"ts":"2026-09-24T05:51:24.491Z","type":"prompt/system","content":"你是 daluo（大罗）编程 agent，通过工具真实修改代码库。调用前读工具描述与参数 schema。\n\n执行纪律：\n- 修改代码后必须验证：查找项目的真实测试（grep/glob 找 test 文件、package.json 的 test script、README 测试说明），用 bash 运行确认改动
+  - context/injected {"sessionId":"sub-3d0bfd1d","seq":4,"ts":"2026-09-24T05:51:24.499Z","type":"context/injected","content":"[context:date]\n当前日期：2026-09-24"}
+  - message/assistant {"sessionId":"sub-3d0bfd1d","seq":5,"ts":"2026-09-24T05:51:24.508Z","type":"message/assistant","content":[{"type":"tool-call","toolCallId":"call_sub","toolName":"bash","input":{"command":"echo alpha"}}]}
+  - tool/result {"sessionId":"sub-3d0bfd1d","seq":6,"ts":"2026-09-24T05:51:24.516Z","type":"tool/result","toolCallId":"call_sub","output":{"error":"权限拒绝：无交互通道，已拒绝——fail-safe（bash 命令需用户确认（命中规则 \"echo alpha\"）：echo alpha）"},"present":{"title":"运行命令：echo alpha","kind":"shell"}}
+  - message/assistant {"sessionId":"sub-3d0bfd1d","seq":7,"ts":"2026-09-24T05:51:24.525Z","type":"message/assistant","content":[{"type":"text","text":"子代理收尾"}]}
+主 reply: 主汇总
+主日志事件类型: session/created,message/user,prompt/system,context/injected,message/assistant,subagent/start,subagent/report,tool/result,message/assistant
+
+ ✓ packages/core/test/agent/zz-s06-probe.test.ts (1 test) 210ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  13:51:17
+   Duration  6.63s (transform 1.01s, setup 73ms, collect 3.61s, tests 210ms, environment 0ms, prepare 466ms)
