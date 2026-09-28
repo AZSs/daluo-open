@@ -205,3 +205,30 @@ describe('视觉能力位：**每模型**声明（spec/mcp-client.md 决议节�
     expect('DALUO_LLM_VISION_MODELS' in env, '条目没写就不进表（缺省 = 让兜底说话）').toBe(false)
   })
 })
+
+describe('生成参数走凭证同链（spec/llm-transport.md「请求体生成参数」演进节，G7-03）', () => {
+  it('★ process.env 的两个旋钮被带出（本函数是逐键枚举的：漏一个 ⇒ 那个旋钮在产品入口上是空壳）', async () => {
+    const cwd = await tempDir()
+    const env = await resolveLlmEnv({
+      cwd,
+      processEnv: { DALUO_LLM_MAX_TOKENS: '256', DALUO_LLM_TEMPERATURE: '0' },
+      configHome: join(cwd, 'nope'),
+    })
+    expect(env.DALUO_LLM_MAX_TOKENS).toBe('256')
+    expect(env.DALUO_LLM_TEMPERATURE, '0 是有意义的配置（确定性），不能被真值判断吞掉').toBe('0')
+  })
+
+  it('项目 .env 也能配（同其它可选旋钮）', async () => {
+    const cwd = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_LLM_MAX_TOKENS=512\n', 'utf8')
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome: join(cwd, 'nope') })
+    expect(env.DALUO_LLM_MAX_TOKENS).toBe('512')
+  })
+
+  it('都没设 ⇒ 两个键都不出现（不伪造；下游据此不写请求体键）', async () => {
+    const cwd = await tempDir()
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome: join(cwd, 'nope') })
+    expect('DALUO_LLM_MAX_TOKENS' in env).toBe(false)
+    expect('DALUO_LLM_TEMPERATURE' in env).toBe(false)
+  })
+})

@@ -6,6 +6,18 @@
  */
 import { z } from 'zod'
 
+/**
+ * 生成参数（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）。
+ *
+ * **只把设过的键写上线**：`temperature: 0` 是**有意义的值**（确定性），必须能与「没设」区分开
+ * （同 `parseUsage` 的「缺省项不写」纪律）。`maxTokens` ≥ 1，`temperature` ∈ [0, 2]（协议区间）。
+ */
+export interface LlmGenerationParams {
+  maxTokens?: number
+  temperature?: number
+  toolChoice?: 'none' | 'auto' | 'required'
+}
+
 /** 环境变量 schema（私有）。LlmConfig 由它 transform 派生，单一来源。 */
 const EnvSchema = z.object({
   DALUO_LLM_BASE_URL: z.string().url(),
@@ -46,6 +58,16 @@ const EnvSchema = z.object({
    * 那种魔法：它会让「字段被拒」与「端点坏了」表现为同一种故障），给一个显式开关。
    */
   DALUO_LLM_STREAM_USAGE: z.enum(['0', '1', 'false', 'true', 'off', 'on']).optional(),
+  /**
+   * **生成参数**（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）：输出长度上限与温度。
+   *
+   * 为什么现在才有：此前全仓**没有** `max_tokens`/`temperature` 的落点 ⇒ 用户与上层都**无法**控制
+   * 输出长度与温度。这两个旋钮就是 `maxTokens` / `temperature` 在**配置面**上的消费方。
+   * 非法值 fail loud（zod 直接拒）——不给「悄悄夹到合法区间」的魔法：那会把「配置写错了」
+   * 变成「行为莫名其妙」。
+   */
+  DALUO_LLM_MAX_TOKENS: z.coerce.number().int().min(1).optional(),
+  DALUO_LLM_TEMPERATURE: z.coerce.number().min(0).max(2).optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -58,6 +80,12 @@ const EnvSchema = z.object({
     vision?: boolean
     visionByModel?: Record<string, boolean>
     streamIncludeUsage?: boolean
+    /**
+     * 配置面的生成参数。**只收 `maxTokens` / `temperature`**（`Pick` 是刻意的）：
+     * `toolChoice` 是**具体某次调用**的意图（如摘要那次「结构性禁工具」），不是全局口味
+     * ——配置面上放它等于铺一个没人设的空壳。
+     */
+    generation?: Pick<LlmGenerationParams, 'maxTokens' | 'temperature'>
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -72,6 +100,11 @@ const EnvSchema = z.object({
   if (env.DALUO_LLM_STREAM_USAGE !== undefined) {
     out.streamIncludeUsage = env.DALUO_LLM_STREAM_USAGE === '1' || env.DALUO_LLM_STREAM_USAGE === 'true' || env.DALUO_LLM_STREAM_USAGE === 'on'
   }
+  // 生成参数：**只把设过的键放进去**（缺省连 `generation` 都不出现 ⇒ 既有 toEqual 三键不破）
+  const generation: { maxTokens?: number; temperature?: number } = {}
+  if (env.DALUO_LLM_MAX_TOKENS !== undefined) generation.maxTokens = env.DALUO_LLM_MAX_TOKENS
+  if (env.DALUO_LLM_TEMPERATURE !== undefined) generation.temperature = env.DALUO_LLM_TEMPERATURE
+  if (Object.keys(generation).length > 0) out.generation = generation
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())
