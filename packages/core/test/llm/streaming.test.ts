@@ -190,7 +190,7 @@ describe('LlmClient.completeStream：流内错误帧必须报出来', () => {
     await expect(client.completeStream([{ role: 'user', content: 'hi' }]))
       .rejects.toThrow(/model is not supported/)
     // 分类：**不重试**（模型不支持这种事实重试无用，别空转）
-    const { isRetryableError, LlmStreamError } = await import('../../src/llm/retry.ts')
+    const { isRetryableError, LlmStreamError } = await import('../../src/llm/error-classify.ts')
     await client.completeStream([{ role: 'user', content: 'hi' }]).catch((e: unknown) => {
       expect(e).toBeInstanceOf(LlmStreamError)
       expect((e as InstanceType<typeof LlmStreamError>).code).toBe('upstream_http_error')

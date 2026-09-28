@@ -342,6 +342,8 @@ DeepSeek 适配器在自家 catalog 里声明它（`llm-deepseek/src/config.ts`�
 - tool-call / function calling 解析。
 - EventLog append / request step（上层）。
 - 决策点体系（transport 之上）。
+- **错误分类（类型化类别 + 策略）**：已另立 `spec/llm-errors.md`（2026-09-28，`G7-05` + `G7-08`）——
+  本文档只负责「重试 / 退避 / fallback / 超时」的**机制**，分类表与溢出多形态识别在那边。
 
 ## Further Notes
 

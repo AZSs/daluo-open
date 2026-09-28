@@ -26,7 +26,7 @@ import {
   fingerprintPrompt,
   rememberPromptFingerprint,
 } from './cache-break.ts'
-import { isContextOverflowError } from '../llm/retry.ts'
+import { isContextOverflowError } from '../llm/error-classify.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'

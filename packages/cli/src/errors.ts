@@ -4,12 +4,26 @@
  */
 
 import type { RunStopReason } from '@daluo/core'
+import { classifyLlmError, isLlmError } from '@daluo/core/internal'
 
-export type CliErrorKind = 'config' | 'corrupt' | 'network' | 'timeout' | 'interrupted' | 'usage' | 'unknown'
+export type CliErrorKind =
+  | 'config'
+  | 'corrupt'
+  | 'network'
+  | 'timeout'
+  | 'interrupted'
+  | 'usage'
+  | 'unknown'
+  // 2026-09-28 新增（spec/llm-errors.md 决策 6）：此前 429（限流）与 401/403（认证）都落 `unknown`
+  // （**没有 hint**）。现在由 core 的分类表定类，给出可操作提示。**退出码仍是 1**（沿用「非 0 = 没干完」
+  // 那一档）——脚本依赖的**稳定退出码契约不动**。
+  | 'rate-limit'
+  | 'auth'
 
 export interface ClassifiedCliError {
   kind: CliErrorKind
-  /** 稳定退出码：config=3 corrupt=4；usage=2（调用方直接打 usage）；interrupted=130（128+SIGINT）；network/timeout/unknown=1。 */
+  /** 稳定退出码：config=3 corrupt=4；usage=2（调用方直接打 usage）；interrupted=130（128+SIGINT）；
+   * network/timeout/rate-limit/auth/unknown=1。 */
   exitCode: number
   /**
    * 用户可读的主信息（**覆盖** error.message）。缺省 undefined = 直接用 error.message。
@@ -92,27 +106,48 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
       hint: '日志文件损坏或版本过高。可忽略（重新 run/chat）或删除对应 .jsonl 重建——见 daluo ls 标注 [corrupt]。',
     }
   }
-  // interrupted：用户主动中断（Ctrl-C → AbortController.abort('user-interrupt')）。
+  // LLM 错误的**类型化判决**（spec/llm-errors.md 决策 6）：判定源是 core 的那张分类表，类名与文案退居「输入」。
+  // **必须先过 `isLlmError` 门**：分类表的兜底分支把「其余」当**传输层网络错**，而那条件启发式只在传输层内
+  // 成立；本函数收到的是**任意**错误（fs / zod / 业务）——盲信类别会把未知错误判成网络错、提示「检查网络」。
+  const 判决 = isLlmError(error) ? classifyLlmError(error) : undefined
+
+  // interrupted：用户主动中断（Ctrl-C → AbortController.abort('user-interrupt')；或任何 AbortError）。
   // **必须与 timeout 分开**：中断是用户意图，提示「可重试」是误导（自审 #4）。
-  const isUserInterrupt = /user-interrupt/.test(text) || /This operation was aborted/i.test(text)
+  const isUserInterrupt = 判决?.category === 'aborted' || /user-interrupt/.test(text) || /This operation was aborted/i.test(text)
   if (isUserInterrupt) {
     return { kind: 'interrupted', exitCode: 130 } // 130 = 128 + SIGINT，shell 惯例
   }
-  // timeout：显式超时。**按类名认**——`LlmTimeoutError` 是本仓传输层的超时类（`core/llm/retry.ts:34`），
-  // 而靠文案会漏：流式 idle watchdog 的原文是「idle 超过 Xms 无数据（watchdog）」，一个 timeout 字样
-  // 都没有 ⇒ 落到 `unknown`（退出码仍是 1，但 kind 与 hint 全错，用户看不到「可重试」）。
-  // 2026-09-21 查 2026-09-14 那条「致命错误仍 exit 0」的 TODO 时发现并修。
+  // timeout：分类表判 `timeout`（本仓的 `LlmTimeoutError`：整体超时 / 流式 idle watchdog）。
+  // 历史上这条靠「类名 + 文案正则」猜，而流式 idle watchdog 的原文「idle 超过 Xms 无数据（watchdog）」
+  // 一个 timeout 字样都没有 ⇒ 落到 `unknown`（退出码仍是 1，但 kind 与 hint 全错，用户看不到「可重试」）；
+  // 2026-09-21 改成「按类名认」，本片再进一步：**由分类表定类**。
   // 文案匹配留作兜底：Node/undici 的 `TimeoutError` 与本仓之外的超时仍认得出。
   // **不含 AbortError**：那可能是用户中断（见上一条），两条语义必须分开。
-  if (name === 'LlmTimeoutError' || name === 'TimeoutError' || /timeout|timed out/i.test(text)) {
+  if (判决?.category === 'timeout' || name === 'TimeoutError' || /timeout|timed out/i.test(text)) {
     return {
       kind: 'timeout',
       exitCode: 1,
       hint: '请求超时，可重试。若持续超时，检查网络到 DALUO_LLM_BASE_URL 的连通性。',
     }
   }
-  // network：fetch 失败 / 连接
-  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|network|connect/i.test(text)) {
+  // rate-limit：429。此前落 `unknown`（无 hint）——限流是可操作的（等一等 / 查额度），不该没提示。
+  if (判决?.category === 'rate-limit') {
+    return {
+      kind: 'rate-limit',
+      exitCode: 1,
+      hint: '上游限流（429）：稍等重发；持续出现先查额度/余额，或换更轻的模型（DALUO_LLM_MODEL）。',
+    }
+  }
+  // auth：401/403。此前落 `unknown`（无 hint）——凭据问题最需要明确指向。
+  if (判决?.category === 'auth') {
+    return {
+      kind: 'auth',
+      exitCode: 1,
+      hint: '认证失败（401/403）：检查 DALUO_LLM_API_KEY 是否有效，以及与 DALUO_LLM_BASE_URL 是否同一个服务。',
+    }
+  }
+  // network：分类表判 `network`（传输层）或文案兜底（`fetch failed` / 连接类）
+  if (判决?.category === 'network' || /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|network|connect/i.test(text)) {
     return {
       kind: 'network',
       exitCode: 1,
