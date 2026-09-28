@@ -146,6 +146,11 @@ export interface RunPeerDeps {
     signal?: AbortSignal
     /** 成员种类（决定会话落点：seat 持久 / temp 临时——决策 28）。 */
     kind: 'temp' | 'seat'
+    /**
+     * **哪一次调用派的**（S-06）：`spawn_teammate` 那一次 tool-call 的 id（dispatch 注入）——
+     * 装配方把它贴进成员的权限请求来源（`origin.parentToolCallId`）。拿不到就不带。
+     */
+    parentToolCallId?: string
   }) => Promise<string>
   /** 当前深度（Root/Lead 传 0）。 */
   depth: number
@@ -169,9 +174,9 @@ export interface RunPeerDeps {
  */
 export function createRunPeer(
   deps: RunPeerDeps,
-): (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal, kind?: 'temp' | 'seat') => Promise<string> {
+): (name: string, prompt: string, context: 'fresh' | 'fork', model?: string, signal?: AbortSignal, kind?: 'temp' | 'seat', parentToolCallId?: string) => Promise<string> {
   const depth = deps.depth + 1
-  return async (name, prompt, context, model, signal, kind) => {
+  return async (name, prompt, context, model, signal, kind, parentToolCallId) => {
     const resolvedKind = kind ?? 'temp'
     // 席位走装配方注入的项目级路径（跨进程持久，决策 28）；临时成员走装配方注入的
     // **项目分桶**路径（决策 29，仍在 tmpdir——用完散伙，但不与别项目同名互撞）。
@@ -190,6 +195,7 @@ export function createRunPeer(
       teamTools: true,
       ...(signal ? { signal } : {}),
       kind: resolvedKind,
+      ...(parentToolCallId ? { parentToolCallId } : {}),
     })
   }
 }

@@ -1243,6 +1243,10 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 #ask .q{flex:1;font-size:13px}
 /* 风险分层（spec/permission-response.md 演进 S-03）：请求方声明的档——高危确认**长得不一样**。
    medium 是既有底色（不额外标）；low 压灰；high/critical 连条带底换 error 系。徽章只标事实，不解释。 */
+/* 来源徽章（spec/permission-provenance.md 决策 4）：子代理 / 工作流节点 / 团队成员发起的确认——
+   提示里就写着「这次是谁在问」（否则只看到一个工具名，分不清主代理还是它派的活）。
+   主代理自己的询问**没有**来源 ⇒ 无徽章（不猜）。长任务摘要截断，别把审批条挤变形。 */
+#ask .originbadge{flex:0 0 auto;font-size:11px;line-height:1;padding:.3rem .5rem;border-radius:6px;border:1px solid var(--line);color:var(--muted);max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ask .riskbadge{flex:0 0 auto;font-size:11px;line-height:1;padding:.3rem .5rem;border-radius:6px;border:1px solid var(--line);color:var(--muted)}
 #ask[data-risk="low"] .riskbadge{border-color:var(--line);color:var(--muted)}
 #ask[data-risk="medium"] .riskbadge{border-color:var(--daluo-alias-state-warn-secondary);color:var(--daluo-alias-state-warn-label)}

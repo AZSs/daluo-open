@@ -239,3 +239,17 @@ LLM 请求（子代理共享父的 `decision`/llm 配置）、`SUBAGENTS_DIR` �
 （或子代理任务本身）投影进父会话，父的上下文就被静默污染。既有判据只钉到两处——`subagent.test.ts`
 的「父**日志**事件序列」与 `fold.test.ts` 的「subagent 事件不改变投影」——**没有一条钉在「父真正发出去的
 那份请求体」**上。本节的 4 条判据补的就是这个位置。
+
+## 演进：**子代理继承权限通道 + 请求带来源**（2026-09-24，`S-06`）
+
+**实测缺口**（真 Runner + 脚本化 LLM + 记录型 `askPermission`，探针在 `.scratch/s-06-2026-09-24/`）：
+子代理命中 `ask` 规则时 `askPermission` **调用 0 次**、两个日志里**都没有 `ask/requested`**，
+子日志只有 `{error:"权限拒绝：无交互通道，已拒绝——fail-safe（…）"}`。
+
+⇒ 本文档「Solution」此前只说了 subagent 工具与 start/report 契约，**没有一句提权限**；而实现里
+`runSubagent` 调 `this.run` 时没传 `askUser`/`askPermission`/`sessionGrants` —— 子代理因此**没有通道**，
+命中 `ask` 的调用被静默改判成「拒」。这与团队 peer 那一支（`runner.ts:750-753` 显式继承）**不对称**，
+且**不是有意的决策**（仓内只有「主运行无通道」的 fail-safe 判据，没有一条钉子代理）。
+
+本片把它对齐：**继承**（决策 1）+ **请求带来源**（决策 2/3，落成 `ask/requested.origin`）。
+完整口径见 **`spec/permission-provenance.md`**（Problem / 参考语义 / 四个决策 / 边界 / 判据）。

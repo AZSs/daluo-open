@@ -457,3 +457,10 @@ ask/allow 判定是既有五步（禁命令→逃逸→DSL→ask 规则→profil
 **契约影响**：`PreExecuteOutcome` 的 ask 变体、`PermissionRequest`、`ask/requested`、fold `AskRequest`
 各加一个 **optional** 字段（纯新增，旧事件/旧调用方照旧）；`permissionOptionsFor` 的输入加 `风险档`
 （缺省不砍任何档——**没声明风险就不裁剪**，与「不发明风险档」同源）。
+
+### 续：请求的**来源**（`S-06`，2026-09-24）
+
+`ask/requested` 再添一个可选字段 **`origin`**（哪个子代理 / 哪个 workflow node / 哪个团队成员发起的）。
+它同时修掉一条**实测缺口**：子代理此前**根本没有权限通道**（命中 `ask` 静默 fail-safe 拒）。
+口径见 **`spec/permission-provenance.md`** —— 本文档的「决策 1（选项由请求方给出）」在那边推广为
+「**来源也由请求方声明**」：通道只负责**如实落盘**，不替请求方发明来源（与 `riskLevel` 同一口径）。

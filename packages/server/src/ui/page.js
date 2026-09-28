@@ -1802,11 +1802,26 @@
    * 重放历史会话时，历史里的 ask/requested 早已失效，弹一条注定 409 的审批条是误导。
    * （本注释在 template literal 里：**不能出现反引号**——它会提前闭合模板。这条踩过一次。）
    */
-  function showAsk(id, question, options, input, riskLevel) {
+  function showAsk(id, question, options, input, riskLevel, origin) {
     loadSessions() // 侧栏那格"等你拍板"要及时亮（状态是从日志判的，重列即拿到）
     var session = current
     askOptions = Array.isArray(options) && options.length > 0 ? options : null
     askInput = input === undefined ? null : input
+    // 来源（spec/permission-provenance.md 决策 4）：子代理 / 工作流节点 / 团队成员发起的确认——
+    // 提示里就写着**这次是谁在问**（否则只看到工具名，分不清主代理还是它派的活）。
+    // 主代理自己的询问**没有**来源 ⇒ 无徽章（不猜，与风险档同一口径）。
+    var 来源名 = { subagent: '子代理', 'workflow-node': '工作流节点', teammate: '团队成员' }
+    var 来源徽章 = $('ask-origin')
+    if (origin && 来源名[origin.kind] && origin.agentId) {
+      var 谁 = 来源名[origin.kind] + ' ' + origin.agentId
+      来源徽章.textContent = origin.description ? 谁 + '：' + origin.description : 谁
+      来源徽章.setAttribute('data-origin', origin.kind)
+      来源徽章.removeAttribute('hidden')
+    } else {
+      来源徽章.textContent = ''
+      来源徽章.removeAttribute('data-origin')
+      来源徽章.setAttribute('hidden', '')
+    }
     // 风险分层（spec/permission-response.md 演进 S-03）：请求方声明的档——高危确认**长得不一样**，
     // 不靠用户从文案里读出来。事件没带档（旧事件 / 请求方没声明）⇒ 无徽章、不着色（不猜）。
     var 档名 = { low: '低', medium: '中', high: '高', critical: '严重' }
@@ -1886,6 +1901,10 @@
     $('ask').setAttribute('data-opts', '')
     $('ask').setAttribute('data-risk', '')
     $('ask-risk').setAttribute('hidden', '')
+    // 来源同款复位（下一条确认不带上一条的来源）
+    $('ask-origin').setAttribute('hidden', '')
+    $('ask-origin').textContent = ''
+    $('ask-origin').removeAttribute('data-origin')
     var box = $('ask-opts')
     while (box.firstChild) box.removeChild(box.firstChild)
     // 输入态（提问 / 改后批准）用完复原：否则下一次确认会带着上一条的输入框
@@ -2999,7 +3018,8 @@
     }
     // M2-12：就地拍板。**选项与输入都从事件里取**（spec/permission-response.md 决策 1）：
     // 该给哪几个按钮是**请求方**（policy）说的，页面只负责画；输入是「改后批准」的预填起点。
-    if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question, ev.permissionOptions, ev.input, ev.riskLevel)
+    // 第六参 `ev.origin` 同款（spec/permission-provenance.md 决策 4）：来源也**从事件取**，页面不猜。
+    if (ev.type === 'ask/requested' && ev.kind === 'permission') return showAsk(ev.id, ev.question, ev.permissionOptions, ev.input, ev.riskLevel, ev.origin)
     // **模型提问**（提问工具，kind='question'）：协议早就通了（/answer 收 answer 自由文本），
     // 只是界面这一档一直没做 ⇒ 那句话落进下面的兜底，**显示成一行原始 type ask/requested**
     // （用户实测报的就是这个：「这都展示的什么东西」）。补上：问题原文 + 文本输入 + 提交。

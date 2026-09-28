@@ -42,6 +42,14 @@ export interface TeamToolDeps {
   depth: number
 }
 
+/**
+ * 本次调用的 id（dispatch 注入的 `input.toolCallId`；只有声明了 `toolCallScoped` 的工具才有）——
+ * 「这个成员是哪一次调用派的」这一半（`spec/permission-provenance.md` 决策 3）。拿不到就不带。
+ */
+function 本次调用(input: Record<string, unknown>): { parentToolCallId?: string } {
+  return typeof input.toolCallId === 'string' && input.toolCallId !== '' ? { parentToolCallId: input.toolCallId } : {}
+}
+
 /** 成员视图 → 一行可读文本（**status 是派生的可用性**，不是落盘 phase）。 */
 function memberLine(m: { name: string; description: string; context: string; kind: 'temp' | 'seat'; status: string; unread: number; error?: string }): string {
   const unread = m.unread > 0 ? `，${m.unread} 条未读` : ''
@@ -202,6 +210,9 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     name: SPAWN_TEAMMATE,
     readOnly: false,
     capability: 'team',
+    // 每次调用要拿到**本次** tool-call 的 id：成员的权限请求以此标明「哪一次 spawn 派的」
+    // （`spec/permission-provenance.md` 决策 3；dispatch 注入 `input.toolCallId`）。
+    toolCallScoped: true,
     description:
       `创建一个命名成员（对等协作，非从属子代理）。成员有独立会话与自己的上下文，可与其他成员互发消息、共同认领共享任务板。**仅 Team Lead 可创建**，且成员不能再创建成员（花名册扁平）。名字唯一且不可重用（失败也永久占名）。可传 model 让该成员跑在不同模型上。默认阻塞到成员返回；run_in_background=true 则后台跑（立即返回，用 ${TASK_LIST} task=member:<name> 查结果）。`,
     parameters: {
@@ -235,7 +246,7 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       return guard(async () => {
         const outcome = await service.spawnTeammate(
           { name, description, prompt, context, ...(model ? { model } : {}), ...(background ? { background: true } : {}) },
-          { caller },
+          { caller, ...本次调用(input) },
         )
         if (typeof outcome !== 'string') {
           return `已创建成员 ${name}（后台运行中）——用 ${TASK_LIST} task=member:${name} 查它的产出。`
@@ -600,6 +611,9 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
     name: WAKE_MEMBER,
     readOnly: false,
     capability: 'team',
+    // 同 `spawn_teammate`：唤醒也是一次「派活」，成员发出的确认要能追到**这一次**唤醒
+    // （`spec/permission-provenance.md` 决策 3）。
+    toolCallScoped: true,
     description:
       '唤醒一个空闲（idle）成员，让它接着干活——复用其**已有会话**（上下文保留），可给新指令。成员收件箱里的未读消息会自动并入。**running 或 failed 的成员不可唤醒**（前者用 send_message 投递，后者名字已永久占用）。',
     parameters: {
@@ -618,7 +632,10 @@ export function createTeamTools(deps: TeamToolDeps): Tool[] {
       if (!prompt) return { kind: 'error', message: `wake_member: prompt 缺失、空白或超长（须 ≤${MAX_PROMPT} 字符）` }
       const background = input.run_in_background === true
       return guard(async () => {
-        const outcome = await service.wakeMember({ name, prompt, ...(background ? { background: true } : {}) })
+        const outcome = await service.wakeMember(
+          { name, prompt, ...(background ? { background: true } : {}) },
+          { ...本次调用(input) },
+        )
         if (typeof outcome !== 'string') return `${name} 已在后台被唤醒（用 ${TASK_LIST} task=member:${name} 查结果）。`
         return `${name} 被唤醒并回复：\n${outcome}`
       })

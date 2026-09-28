@@ -167,7 +167,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
 
       // ① 选项表与输入**都从事件取**（决策 1）：页面不猜该给哪几个按钮——那是请求方（policy）的事
       //    （2026-09-24 词面更新：showAsk 多了第五参 `ev.riskLevel`——S-03 的风险档同样**从事件取**，性质没变）
-      expect(js).toContain("return showAsk(ev.id, ev.question, ev.permissionOptions, ev.input, ev.riskLevel)")
+      //    （2026-09-24 再次词面更新：第六参 `ev.origin`——S-06 的来源同样**从事件取**，性质没变）
+      expect(js).toContain("return showAsk(ev.id, ev.question, ev.permissionOptions, ev.input, ev.riskLevel, ev.origin)")
       expect(js).toContain('function renderAskOptions()')
       expect(js, '按钮由选项表渲染').toContain("b.setAttribute('data-option', o.optionId)")
       // 没有选项表的旧会话 ⇒ 回落固定那两枚（`data-opts` 只在有表时置位）
@@ -207,6 +208,14 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("var 档名 = { low: '低', medium: '中', high: '高', critical: '严重' }")
       expect(html).toContain('#ask[data-risk="high"]')
       expect(html).toContain('#ask[data-risk="critical"]')
+
+      // ⑦ 来源徽章（S-06，spec/permission-provenance.md 决策 4）：谁在问**从事件取**（见①）；
+      //    子代理 / 工作流节点 / 团队成员三态各有人话名；主代理自己的询问**没有**来源 ⇒ 无徽章（不猜）；
+      //    hideAsk 要复位（下一条确认不带上一条的来源）
+      expect(html).toContain('id="ask-origin" hidden')
+      expect(js).toContain("var 来源名 = { subagent: '子代理', 'workflow-node': '工作流节点', teammate: '团队成员' }")
+      expect(js).toContain('if (origin && 来源名[origin.kind] && origin.agentId)')
+      expect(js).toContain("$('ask-origin').setAttribute('hidden', '')")
     } finally {
       await h.close()
     }

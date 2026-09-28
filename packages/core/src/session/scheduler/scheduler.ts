@@ -51,6 +51,11 @@ export interface StepContext {
    * 与 `askPermission` 同一会话级事实的两面（写门在通道、读门在这里），缺省不传 = 每次照问。
    */
   sessionGrants?: { has(toolName: string): boolean }
+  /**
+   * 本次 run 的**来源**（`spec/permission-provenance.md`）：本 run 是某个子运行（子代理 / workflow node /
+   * 团队成员）时由装配方给出 ⇒ 它发起的每次权限请求都带上。主 run 不传（请求不带来源）。
+   */
+  permissionOrigin?: import('../event/schema.ts').AskOrigin
   /** 本次会话附加系统指令（per-run，如角色/约束；system-prompt 组装 task 段）。 */
   extraSystem?: string
   /** 当前日期快照（会话锚定；经动态 context 块 kind=date 注入，跨轮字节稳定在 system 外）。 */

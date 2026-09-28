@@ -27,6 +27,7 @@ import { resolvePermissionAnswer, type PermissionOption, type ResolvedPermission
 import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { AskRequest } from './fold.ts'
+import type { AskOrigin } from './event/schema.ts'
 import type { UserAnswer, UserQuestion } from '../agent/tools/ask-user-question.ts'
 
 /** 等应答的默认上限（spec 决策 2）：到点即按拒绝收尾（宁拒不放行）。 */
@@ -61,6 +62,11 @@ export interface PermissionRequest {
    * `ask/requested` 事件（呈现方按它分层、审计按它检索）。缺省 ⇒ 事件不带档（不替请求方发明）。
    */
   riskLevel?: RiskLevel
+  /**
+   * 这次确认的**来源**（`spec/permission-provenance.md`）：子代理 / workflow node / 团队成员发起的
+   * 请求带它（主代理自己的询问不带）。**请求方声明**——通道只负责如实落盘，不替请求方发明来源。
+   */
+  origin?: AskOrigin
 }
 
 /** 结构化应答 → 执行侧语义（`ResolvedPermission` 的别名，让调用方不必 import 两个模块）。 */
@@ -149,7 +155,7 @@ export function createAskChannel(
   async function request(
     kind: 'permission' | 'question',
     question: UserQuestion,
-    extra: { toolName?: string; input?: unknown; permissionOptions?: PermissionOption[]; allowModify?: boolean; riskLevel?: RiskLevel } = {},
+    extra: { toolName?: string; input?: unknown; permissionOptions?: PermissionOption[]; allowModify?: boolean; riskLevel?: RiskLevel; origin?: AskOrigin } = {},
   ): Promise<AskDecision> {
     const id = `ask-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
     const expiresAt = new Date(Date.now() + timeoutMs).toISOString()
@@ -170,6 +176,8 @@ export function createAskChannel(
       ...(extra.input !== undefined ? { input: extra.input } : {}),
       // 风险档（S-03）：呈现方分层、审计检索用——请求方没声明就不带（不替它发明）
       ...(extra.riskLevel !== undefined ? { riskLevel: extra.riskLevel } : {}),
+      // 来源（S-06）：同样是「请求方声明」——没声明就不带，别替它发明（父自己的询问就是没有来源）
+      ...(extra.origin !== undefined ? { origin: extra.origin } : {}),
       expiresAt,
     })
     // 应答可能已在本函数 append 之后、注册等待者之前到达（见 settled 的注释）——先查一次
@@ -206,6 +214,7 @@ export function createAskChannel(
         permissionOptions: [...request_.options],
         ...(request_.allowModify !== undefined ? { allowModify: request_.allowModify } : {}),
         ...(request_.riskLevel !== undefined ? { riskLevel: request_.riskLevel } : {}),
+        ...(request_.origin !== undefined ? { origin: request_.origin } : {}),
       })
       // 超时 ⇒ request 返回 `{allow:false}` ⇒ 解析成 deny（fail-safe）；无效应答在 settle 里就抛了
       return resolvePermissionAnswer(request_.options, decision) ?? { kind: 'deny' }

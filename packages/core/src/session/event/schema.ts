@@ -792,6 +792,35 @@ const PermissionOptionSchema = z.object({
 })
 
 /**
+ * 权限请求的**来源**（`spec/permission-provenance.md`）：这次确认是**谁**发起的。
+ *
+ * **为什么要有它**：三类子运行（子代理 / workflow node / 团队成员）的请求都经**父通道**落盘
+ * （通道绑消息日志，`createAskChannel(log)`），⇒ 事件里的 `sessionId` 是**父**的 ⇒ 不写来源
+ * 就分不清「主代理问的」与「某个子代理问的」。
+ *
+ * 闭集三态是**我们的**形态（参考 `zcode-protocol-legacy-types.ts:154-166` 的 `kind` 只有
+ * `'subagent'` 一个 literal）：三类子运行的生命周期与寻址方式不同（一次性 id / `workflowId/nodeId` /
+ * 花名册名），挤成一个名字会让审计丢掉一半信息。
+ *
+ * 与 `riskLevel` 同款口径：**请求方声明**，没声明就不带（不替请求方发明）。
+ */
+export const AskOriginSchema = z.object({
+  kind: z.enum(['subagent', 'workflow-node', 'teammate']),
+  /** 子运行的身份：subagentId / `${workflowId}/${nodeId}` / 成员名。 */
+  agentId: z.string(),
+  /** 角色名（R9）；角色没声明就不带。 */
+  agentType: z.string().optional(),
+  /** 派它干的那句话（子代理 task / workflow node task）。 */
+  description: z.string().optional(),
+  /** 子运行自己的 sessionId（通常等于 `agentId`；仍显式写，让消费方读它而不必反推）。 */
+  childSessionId: z.string(),
+  parentSessionId: z.string(),
+  /** **哪一次调用**派的（dispatch 注入的 `input.toolCallId`）；拿不到就不带。 */
+  parentToolCallId: z.string().optional(),
+})
+export type AskOrigin = z.infer<typeof AskOriginSchema>
+
+/**
  * 审批 / 提问（spec/ask-channel.md）：**权限 ask** 原先只有内存哨兵（`spec/c1-permission-ask.md` 决策 5），
  * 「谁在什么时候批了哪次 write .env」无记录；结构化提问的问答本来就落盘（tool-call input / tool/result output）。
  * 这里给两档一个**统一面**：UI 只订阅这一种事件就能弹审批/提问。
@@ -828,6 +857,12 @@ const AskRequestedSchema = BaseEventSchema.extend({
    * 审计按它检索；旧事件没有它 = 「请求方没声明」，按无档呈现（**不猜**）。
    */
   riskLevel: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+  /**
+   * 这次确认的**来源**（`spec/permission-provenance.md`）：子代理 / workflow node / 团队成员发起的
+   * 请求带它。旧事件没有它 = 主代理自己的询问（**不猜**——「没声明来源」与「来源非法」是两种失败，
+   * 后者在落盘前就被 schema 拒）。
+   */
+  origin: AskOriginSchema.optional(),
   /** 触发它的工具名（呈现时用来标「批准什么」）。 */
   toolName: z.string().optional(),
   /** 等待截止（ISO）；超时即按拒绝收尾（fail-safe 不破）。 */
