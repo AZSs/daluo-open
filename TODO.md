@@ -1126,7 +1126,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-25 生成参数可配与 `stream_options.include_usage`** —— 无法控制输出长度/温度，且流式 token 账静默缺失（D§2.2/2.3、D「最像半成品」#2）
 - [ ] **P1-26 本地模型发现与 keyring 凭据** —— 无法接本地运行时，凭据只有明文文件（G#34；C§8.7）
 - [ ] **P1-27 模型路由四因素 + 模型能力卡 + 任务类型反推** —— 单一 provider，无路由层（A§8.2；E§1.2(`model/capability.ts`)）
-- [ ] **P1-28 token 计量/计价服务 + tokenizer 或 charsPerToken 声明** —— 中文被低估导致压缩触发偏晚（F§2B7；D§2.4、D§12.1）
+- [ ] **P1-28 token 计量/计价服务 + tokenizer 或 charsPerToken 声明** —— 中文被低估导致压缩触发偏晚（F§2B7；D§2.4、D§12.1）；⚠️ **与 `G7-20`、`G1-50` 重复**（2026-09-29 勘察实测：同一「锚定重放」思想在 `TODO.md` 记了三遍）⇒ **合并到 `G7-20` 收口**
 - [ ] **P1-29 压缩可配面（阈值/保留轮数/提示词/压缩模型/作用域）** —— 现在阈值与保留轮数都是硬编码（A§1.4；C§1.1、C§2.1、C§4.1、C§5.1；D§12.3）
 - [ ] **P1-30 压缩尾部保留与边界编码、压缩边界归档** —— 现在只有 keepMessages，尾巴不可寻址（G§3#17；E§1.2(`boundary-archive.ts`)）
 - [ ] **P1-31 压缩保真核验与规则摘要分段降级** —— 摘要是 200 字符硬切，且压缩后无任何保真检查（D§12.2/12.4）
@@ -1328,7 +1328,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G1-47 跨压缩点的恢复（rewind 从存储会话数据重建历史）** —— 现状：无；来源：C§5.4、C§7.1、C§11.4、2
 - [ ] **G1-48 压缩防抖（thrashing 后停止并报错，不再循环）** —— 现状：无；来源：C§1.1、1
 - [ ] **G1-49 上下文占用可视化（/context、footer 百分比、/usage 命中比例）** —— 现状：不确定；来源：C§1.6、C§1.9、C§5.1、2
-- [ ] **G1-50 重放感知的 token/上下文压力服务（anchored baseline 同路由重新计价）** —— 现状：无；来源：F§2B7、F§1.1(token-meter)、1
+- [ ] **G1-50 重放感知的 token/上下文压力服务（anchored baseline 同路由重新计价）** —— 现状：无；⚠️ **与 `G7-20`、`P1-28` 是同一件事**（同一来源 `F§2B7`）⇒ 已在 `G7-20` 处登记「合并收口」，本条**不单独开工**；来源：F§2B7、F§1.1(token-meter)、1
 
 #### G2 工具面（工具语义与边界） —— 62 条
 
@@ -1648,7 +1648,9 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   - ~~现状~~（动手前）：无
   - 来源：G#20、G§3#20、2
 - [ ] **G7-09 11 类错误分类器 → retryable/delay/reconnect/maxRetries/stripImages** —— 现状：无；来源：E§1.2(api/error-classifier.ts:11-37)、E§2#7、1
-- [ ] **G7-10 provider-probe：写配置前先探测（/models + 最小补全；非 SSE 200 给「缺 /v1?」指引；视觉档用内置 16×16 纯红 PNG 真测）** —— 现状：无；来源：E§1.2(api/provider-probe.ts)、E§2#7、1
+- [x] **G7-10 provider-probe：写配置前先探测（/models + 最小补全；非 SSE 200 给「缺 /v1?」指引；视觉档用内置 16×16 纯红 PNG 真测）** —— **已落（2026-09-29，`df1f1be`）**（`spec/provider-probe.md` 新建；`spec/web-ui.md` 决策 43/64 同步更正）：新增 `packages/core/src/llm/probe.ts` 的 `probeProvider(llm, options)`，**纯编排**走 `LlmClient` 公开面（不新增传输层），三步 = 清单 → **最小补全**（`max_tokens: 8` + `"hi"` + `stream: true`）→ **视觉真测**（内置 16×16 纯红 PNG，逐字取参考那张，**独立解码复算过**：PNG 魔数 / 79 字节 / IHDR 16×16 / 位深 8 / 色彩类型 2（真彩）/ 非隔行 / 解压 784 = (16×3+1)×16 / 像素集合 `{(255,0,0)}` ⇒ 确为纯红）；报告字段 `models` / `modelsOk` / `completionOk` / `probedModel` / `latencyMs` / `visionTested` / `visionAnswer` / `visionGroundTruth` / `errors`。**型号选取**：点名 > 提供方声明的 > 清单里**第一个启用的**；三个都没有 ⇒ 跳过补全并**如实报原因**（不假装探过）。**只给 404 补人话**（「路径可能不对」+「baseUrl 是不是少了 `/v1?`」）⇒ **不引入错误分类维度**（`G7-05` 的闭集只收有**机器**消费方 —— 重试 / 等待 / 换模型 —— 的类别；「接入路径写错」是给人看的，进了那张表反而破坏它的口径）。**两个真消费方**：① `POST /provider/test` **破坏性升级**（响应从「只列模型」变报告形状，`ok = modelsOk && completionOk`）；② UI 设置页「测试连接」结果按报告**分解显示**（清单 N 条 / 补全 ✓ 型号 / 视觉真测 / ms），**每模型行加「视觉真测」行内动作**（型号**显式**来自点的那一行，草稿未保存也能测 ⇒ 「给哪个型号做视觉真测」由**点哪一行**决定，不靠猜、不靠排序）。`server.ts` 接线**零位移**（11+/11−，53 处 `file:line` 引用继续有效）。判据：core `probe.test.ts` **13 条**（另含**解码核验常量本身**那条 —— 判据钉的是「这张图真的是 16×16 纯红」，不是「常量等于自己」）+ server `ui.test.ts`（那条 **4 份逐字重复**的测连通用例**收成 1 份**并按新报告形状重写、新增「只有一半成 ⇒ 不通」与型号三档接线、净 **65 → 64 条**）+ `ui-dsh-metrics.test.ts` 结构断言同步。变异 **10 条全真红**（kill matrix 实测核对）。⚠️ **如实记一处「变异首版存活」**：M8（把 `ok` 退回 `modelsOk`）**首版 0 红**——首版判据只测「两半都成」与「清单就失败」，成功用例里两半都真 ⇒ 区分不出来；补上「**只有一半成 ⇒ 不通**」那一格后才真红（教训：合取式判定必须覆盖「A 真 B 假」）。**与参考相反的口径正面登记**：参考判「非 SSE 200 = 失败 + 给缺 `/v1?` 指引」，而 daluo 的 `completeStream`（`client.ts:386-423`）**已有判据钉着**「网关不认 stream ⇒ 退回非流式解析让用户照样拿到回复」⇒ 本片**算成功**（写在 spec §边界）
+  - ~~现状~~（动手前）：**有（浅）** —— 只探 `GET {baseUrl}/models`（`listModels`，`client.ts:295-322`）+ 唯一真消费方 `POST /provider/test`（UI「测连通」）；**缺**最小补全、视觉真测、404 路径人话（实测全仓 `src/` 里内置 PNG 与 `/v1?` 指引 **0 命中**）。危害不是「少一次探测」：**「列得出模型」≠「这把 key 能出话」** —— 网关/聚合站可以公开列模型而 key 无额度/未开通，型号名写错也照样列得出来（清单可能几百条）⇒ 用户点「测试连接」看到「通」，保存后第一次真跑才发现不通
+  - 来源：E§1.2(api/provider-probe.ts)、E§2#7、1
 - [ ] **G7-11 并发一致性打分（conformance scorecard：多提供商行为对齐）** —— 现状：无；来源：E§1.2、E§2#7、1
 - [ ] **G7-12 多 provider 预设与自定义端点（7 家预设 + 任意 OpenAI 兼容）** —— 现状：有（浅）D§2.1 单一 endpoint（可配 baseUrl）；来源：A§8.1、A§15#14；E§1.2(config/provider-presets.ts)、2
 - [ ] **G7-13 OAuth PKCE / 设备码登录 + token store（0600）+ refresh** —— 现状：无；来源：E§1.2(auth/oauth.ts:10、device-flow.ts:11)、E§2 次级、2
@@ -1658,7 +1660,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G7-17 模型路由四因素（任务类型 / 上下文长度 / 精度要求 / 成本约束）** —— 现状：有（浅）D 无路由层（单一 provider）；来源：A§8.2、A§15#14、1
 - [ ] **G7-18 reasoning effort 路由（长任务稳定性手段）** —— 现状：不确定；来源：A§1.7、A§8.2、1
 - [ ] **G7-19 模型能力卡 + 从工具调用序列反推任务类型 + 路由指标** —— 现状：无；来源：E§1.2(model/capability.ts、task-inferrer.ts)、1
-- [ ] **G7-20 重放感知的 token 计量与计价服务（单一服务同时服务请求前压力与 surface 压力）** —— 现状：无；来源：F§2B7、F§1.1(llm/token-meter)、1
+- [ ] **G7-20 重放感知的 token 计量与计价服务（单一服务同时服务请求前压力与 surface 压力）** —— 现状：无；⚠️ **本条与 `G1-50`、`P1-28` 重复**（2026-09-29 勘察 ⑥ 时实测：三条同一「锚定重放」思想、同一来源 `F§2B7`，在 `TODO.md` 里记了**三遍**）⇒ **打算合并收口**（做 `TokenMeasurement` 单一快照：`{ logRevision, baseline: 'usage'|'estimated', surfaceDeltaTokens（**有符号**，保留增长与缩减）, totalTokens, surfaceTokens, nodes[] }`）；本仓已有 `usage.ts` 重放重算 + `context-budget.ts` 来源分级锚点 + `token-estimator.ts` 自校准 ⇒ 是**接线与定消费方**，不是重造。来源：F§2B7、F§1.1(llm/token-meter)、1
 - [ ] **G7-21 分模型成本统计（total_cost_usd 与分模型成本，并诚实标注是客户端估算）** —— 现状：不确定；来源：C§1.8、C§8.1、2
 - [ ] **G7-22 成本追踪按角色记账 + 定价常量 + 免费分支** —— 现状：不确定；来源：H§2.4、E§1.2(usage-aggregator)、2
 - [ ] **G7-23 视觉桥接（主模型不支持图片时配专用视觉模型）+ 桥接失败必须明确提示、不让模型假装看见** —— 现状：有（浅）D 截图默认对模型不可见（vision 缺省 false）、只给文件路径；来源：A§8.4、A§2.2、1
