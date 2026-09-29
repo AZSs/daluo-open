@@ -343,6 +343,7 @@
 | `G7-04` `stream_options: {include_usage: true}`（流式下拿到 usage） | `513ffe7` |
 | `G7-05` 类型化 API 错误分类（ContextWindowExceeded / QuotaExceeded / Retryable{delay} / RateLimitExceeded{delay} / ServerOverloaded / CyberPolicy / Misalignment） | `c00cc2b` |
 | `G7-08` 上下文溢出的多形态识别（19 条正则 + 400/413 空 body 特例）+ 判定溢出则不重试 | `c00cc2b` |
+| `G7-10` provider-probe：写配置前先探测（/models + 最小补全；非 SSE 200 给「缺 /v1?」指引；视觉档用内置 16×16 纯红 PNG 真测） | `df1f1be` |
 | `G7-29` 空响应防护（空 tool_result 触发模型零输出的实测记录与占位符修法）（2026-09-21 已落，见 P0-07） | 见 `P0-07` |
 | `G8-04` 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单） | `610a3bc` |
 | `G10-08` 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL） | `40c80ca` |
