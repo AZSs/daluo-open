@@ -172,7 +172,7 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 9. `daluo workspace remove <dir>` 后：**再 `ls` 不含它，且那个目录的 `.daluo/sessions/*.jsonl` 一个都没少**
    （这是 dsh "retaining files and Sessions" 的直接判据，必须真查文件数）。
 10. 该命令**不需要 LLM 凭证**（与 `daluo ls` / `usage` 同组，放在凭据引导之前）——真跑验证无 key 可用。
-11. **注册表本身读不了**（中间行损坏 / 超版本）→ CLI 给一行可读错误 + exit 2，**不是原始堆栈**
+11. **注册表本身读不了**（中间行损坏 / 超版本）→ CLI 给一行可读错误 + exit 42，**不是原始堆栈**
     （`WorkspaceLog.restore` 在 try 之外炸栈是缺陷——本地状态命令不该让用户看 Node stack）。
 
 **变异记录**（本仓纪律：每条变异必须让某条测试**转红**，且用**断言式**工具——
@@ -195,7 +195,7 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 
 **判据与决策语义没有反例**：10 条判据与决策 1/2/3/5 逐条被独立复核（realpath 系列路径 `l1→l2→real` / `base/` /
 `base//` / `base/./` / `base/sub/..` / 相对路径全部判同一项；墓碑不可被 CLI 寻址——`remove` 已注销项得
-`找不到目标` + exit 2 而**不是**假成功；`foldWorkspaceRegistry` 两次折叠深比较相等、增量 fold 对 200 次
+`找不到目标` + exit 42 而**不是**假成功；`foldWorkspaceRegistry` 两次折叠深比较相等、增量 fold 对 200 次
 伪随机移动与全量 fold 深比较相等）。fail 在「spec 的承诺与同期代码不符」，其中一条是行为缺陷：
 
 | 自审发现 | 实质 | 修法 |
@@ -203,8 +203,8 @@ append **串行化**（promise chain，`seq` 由 chain 内计算）——这是 
 | **1a（真缺陷）** 手写 `title: ""` 让**整个注册表不可读** | schema 的 `min(1)` 在 `restore` 时抛 `corrupt workspace log`，把整表打成不可读——**正是决策 4 自己说更严重的那个失败** | schema 只管结构（`z.string()` 不顾长度），值合法性**只在 fold 判一次**（决策 4）；顺带删掉 `rename` 里的重复判空 |
 | **1b** 「同一进程内串行化」说大了 | 串行化是**按实例**的：两实例 `restore` 同一文件 → 磁盘上两条 `seq:1` | 措辞改准（决策 6）+ 类注释写明「同 file 须共享同一实例」（`MemoryLog` 早有此约定，本模块初版漏写） |
 | **②** `seq = events.length + 1` | 日志被写坏留跳号（`1,2,4`）→ 新事件撞号 | 改「末条 + 1」；`MemoryLog` 同款一并修 |
-| **1d** CLI `move --before`（缺值）静默当「移到末尾」 | 与「锚点为空则拒」不符 | CLI 报错 + exit 2（新增判据） |
-| **1e** CLI `add --title`（缺值/空串）静默回退 basename | 与 1d 同类漏网：显式给的空值被改写成「未传」，用户以为改了名 | CLI 报错 `--title 缺值` + exit 2（与 1d 对称的判据） |
+| **1d** CLI `move --before`（缺值）静默当「移到末尾」 | 与「锚点为空则拒」不符 | CLI 报错 + exit 42（新增判据） |
+| **1e** CLI `add --title`（缺值/空串）静默回退 basename | 与 1d 同类漏网：显式给的空值被改写成「未传」，用户以为改了名 | CLI 报错 `--title 缺值` + exit 42（与 1d 对称的判据） |
 | **1c** spec 引 `memory.ts:227-256` 已失效（**同一次迁移**造成） | 指针漂移 | 改为 `155-183`；dsh 指针也按自审核对改正到 JSDoc 行（引用句子在 JSDoc，`:N` 是其下的 `@Remote` 行） |
 
 **自审同时证实的（独立于我的自述）**：IO 抽取**零行为漂移**——把迁移前实现从 `git show` 取出与新的

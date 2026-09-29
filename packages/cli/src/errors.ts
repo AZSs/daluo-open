@@ -6,6 +6,8 @@
 import type { RunStopReason } from '@daluo/core'
 import { classifyLlmError, isLlmError } from '@daluo/core/internal'
 
+import { EXIT } from './exit-codes.ts'
+
 export type CliErrorKind =
   | 'config'
   | 'corrupt'
@@ -22,8 +24,8 @@ export type CliErrorKind =
 
 export interface ClassifiedCliError {
   kind: CliErrorKind
-  /** 稳定退出码：config=3 corrupt=4；usage=2（调用方直接打 usage）；interrupted=130（128+SIGINT）；
-   * network/timeout/rate-limit/auth/unknown=1。 */
+  /** 稳定退出码**档位**：见 `exit-codes.ts` 的 `EXIT` 码表（输入错误 42 / 轮数超限 53 / 配置 3 /
+   * 日志损坏 4 / 用户中断 130 / 一般错误 1）。值只在码表里定义，这里不重复数字。 */
   exitCode: number
   /**
    * 用户可读的主信息（**覆盖** error.message）。缺省 undefined = 直接用 error.message。
@@ -93,7 +95,7 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
     const userMessage = zodIssuesToUserMessage(error)
     return {
       kind: 'config',
-      exitCode: 3,
+      exitCode: EXIT.config,
       ...(userMessage ? { message: userMessage } : {}),
       hint: '配 DALUO_LLM_BASE_URL / DALUO_LLM_API_KEY / DALUO_LLM_MODEL 三项：放进项目根 .env、环境变量，或运行 `daluo config` 写入用户级配置（见 README「配置」）。',
     }
@@ -102,7 +104,7 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   if (/corrupt session log|corrupt memory log|format version|需升级以读取/.test(text)) {
     return {
       kind: 'corrupt',
-      exitCode: 4,
+      exitCode: EXIT.corrupt,
       hint: '日志文件损坏或版本过高。可忽略（重新 run/chat）或删除对应 .jsonl 重建——见 daluo ls 标注 [corrupt]。',
     }
   }
@@ -115,7 +117,7 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   // **必须与 timeout 分开**：中断是用户意图，提示「可重试」是误导（自审 #4）。
   const isUserInterrupt = 判决?.category === 'aborted' || /user-interrupt/.test(text) || /This operation was aborted/i.test(text)
   if (isUserInterrupt) {
-    return { kind: 'interrupted', exitCode: 130 } // 130 = 128 + SIGINT，shell 惯例
+    return { kind: 'interrupted', exitCode: EXIT.interrupted } // 128 + SIGINT，shell 惯例
   }
   // timeout：分类表判 `timeout`（本仓的 `LlmTimeoutError`：整体超时 / 流式 idle watchdog）。
   // 历史上这条靠「类名 + 文案正则」猜，而流式 idle watchdog 的原文「idle 超过 Xms 无数据（watchdog）」
@@ -126,7 +128,7 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   if (判决?.category === 'timeout' || name === 'TimeoutError' || /timeout|timed out/i.test(text)) {
     return {
       kind: 'timeout',
-      exitCode: 1,
+      exitCode: EXIT.error,
       hint: '请求超时，可重试。若持续超时，检查网络到 DALUO_LLM_BASE_URL 的连通性。',
     }
   }
@@ -134,7 +136,7 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   if (判决?.category === 'rate-limit') {
     return {
       kind: 'rate-limit',
-      exitCode: 1,
+      exitCode: EXIT.error,
       hint: '上游限流（429）：稍等重发；持续出现先查额度/余额，或换更轻的模型（DALUO_LLM_MODEL）。',
     }
   }
@@ -142,7 +144,7 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   if (判决?.category === 'auth') {
     return {
       kind: 'auth',
-      exitCode: 1,
+      exitCode: EXIT.error,
       hint: '认证失败（401/403）：检查 DALUO_LLM_API_KEY 是否有效，以及与 DALUO_LLM_BASE_URL 是否同一个服务。',
     }
   }
@@ -150,12 +152,12 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   if (判决?.category === 'network' || /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|network|connect/i.test(text)) {
     return {
       kind: 'network',
-      exitCode: 1,
+      exitCode: EXIT.error,
       hint: '网络/连接失败。检查网络与 DALUO_LLM_BASE_URL。',
     }
   }
   // hint 不重复 message——否则输出「daluo: X」+「提示：X」同一句打两遍（自审 #9）
-  return { kind: 'unknown', exitCode: 1 }
+  return { kind: 'unknown', exitCode: EXIT.error }
 }
 
 /**
@@ -178,22 +180,24 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
  * `npm run typecheck` 当场报错——「新档必须显式表态」不靠自觉。（之所以这么设计：默认值会把新档
  * **静默**归进某一侧，而漏报失败正是这条要防的事。）
  *
- * 码取 1 而不是新开一个：与上游同码（上游一律 1），且本仓既有表里 1 就是「失败」那一档
- * （`network`/`timeout`/`unknown`）——CI 只需判「非 0」。
+ * 码值：除 `budget-turns` **单列成 `53`**（G9-03，对齐 gemini-cli headless 的「超出轮数限制」）外，
+ * 其余「没干完」的档一律走通用失败 `1`（与 `network`/`timeout`/`unknown` 同档）——CI 判「非 0」即可，
+ * 需要更细分支时才认 `53`。
  */
 export const STOP_REASON_EXIT_CODES: Readonly<Record<RunStopReason, number>> = {
   // 有意收尾：计划已提交（`exit_plan_mode` 结束回合）——**成功**，不是异常停
-  'plan-submitted': 0,
-  // 以下都是「这次没干完」
-  'budget-turns': 1,
-  'budget-tokens': 1,
-  'budget-time': 1,
-  'goal-incomplete': 1,
-  'verification-missing': 1,
-  'denial-loop': 1,
-  'repeat-loop': 1,
-  'plan-unconverged': 1,
-  'compaction-failed': 1,
+  'plan-submitted': EXIT.ok,
+  // 「超出轮数限制」单列（G9-03）：脚本要能把它与「网络挂了」那种通用失败分开。
+  'budget-turns': EXIT.turnLimit,
+  // 以下都是「这次没干完」，但没有更细的对外契约 ⇒ 统一走通用失败档
+  'budget-tokens': EXIT.error,
+  'budget-time': EXIT.error,
+  'goal-incomplete': EXIT.error,
+  'verification-missing': EXIT.error,
+  'denial-loop': EXIT.error,
+  'repeat-loop': EXIT.error,
+  'plan-unconverged': EXIT.error,
+  'compaction-failed': EXIT.error,
 }
 
 /** `daluo run` 收尾时的退出码：没有 stopReason（正常跑完）= 0，其余查穷尽表。 */

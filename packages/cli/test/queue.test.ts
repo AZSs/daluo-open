@@ -80,17 +80,17 @@ describe('daluo queue：真文件往返', () => {
     expect(h.out.join('\n')).toContain('队列为空')
   })
 
-  it('用法/用户错 → exit 2 且都有一行可读说明', async () => {
+  it('用法/用户错 → exit 42 且都有一行可读说明', async () => {
     const h = await harness()
     const name = await seed(h)
-    expect(await h.run([])).toBe(2)
+    expect(await h.run([])).toBe(42)
     expect(h.err.join('\n')).toContain('用法')
-    expect(await h.run(['add', name])).toBe(2)                  // 缺文本
-    expect(await h.run(['add', name, '   '])).toBe(2)           // 空文本（core 拒）
+    expect(await h.run(['add', name])).toBe(42)                  // 缺文本
+    expect(await h.run(['add', name, '   '])).toBe(42)           // 空文本（core 拒）
     expect(h.err.join('\n')).toContain('不能为空')
-    expect(await h.run(['rm', name, 'in-nope'])).toBe(2)        // 未知 id
+    expect(await h.run(['rm', name, 'in-nope'])).toBe(42)        // 未知 id
     expect(h.err.join('\n')).toContain('不在队列里')
-    expect(await h.run(['bogus', name])).toBe(2)
+    expect(await h.run(['bogus', name])).toBe(42)
   })
 
   it('usage 文本列出全部子命令；formatInboxItem 截断长文本', () => {
@@ -102,7 +102,7 @@ describe('daluo queue：真文件往返', () => {
 })
 
 describe('跨进程写者（spec/session-lifecycle.md 演进）：有人在写就拒绝，而不是写下去把对方撞死', () => {
-  it('★ 会话正被另一个进程写 → add 如实拒绝（exit 2）、**日志没被动过**；写者走了就能加', async () => {
+  it('★ 会话正被另一个进程写 → add 如实拒绝（exit 42）、**日志没被动过**；写者走了就能加', async () => {
     const h = await harness()
     const name = await seed(h)
     const file = resolve(resolveResolveTargetSafe(name, h.cwd))
@@ -111,7 +111,7 @@ describe('跨进程写者（spec/session-lifecycle.md 演进）：有人在写�
     try {
       const 前 = await readFile(file, 'utf8')
       const 码 = await h.run(['add', name, '排队一句'])
-      expect(码, '明确拒绝（用户级错误，exit 2）').toBe(2)
+      expect(码, '明确拒绝（用户级错误，exit 42）').toBe(42)
       expect(h.err.join('\n'), '错误里要说清是谁在写').toContain(`pid ${process.pid}`)
       expect(await readFile(file, 'utf8'), '**拒绝时不许动日志**（写下去会把跑着的那轮撞死）').toBe(前)
     } finally {

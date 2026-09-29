@@ -11,6 +11,7 @@ import { WorkspaceLog, globalWorkspaceRegistryFile } from '@daluo/core/internal'
 import type { WorkspaceEntry } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
+import { EXIT } from './exit-codes.ts'
 
 export function workspaceUsage(): string {
   return '用法: daluo workspace <子命令>\n' +
@@ -61,16 +62,16 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
   const { command: sub, positional, options, missingValues } = parseCliArgs(argv, { valueOptions: ['title', 'before'] })
   if (sub === undefined) {
     io.err(workspaceUsage())
-    return 2
+    return EXIT.input
   }
   let log: WorkspaceLog
   try {
     log = await WorkspaceLog.restore(io.file)
   } catch (error) {
-    // 注册表本身读不了（中间行损坏 / 超版本）→ 一行可读错误 + exit 2，不是原始堆栈
+    // 注册表本身读不了（中间行损坏 / 超版本）→ 一行可读错误 + exit 42，不是原始堆栈
     // （本地状态命令不该让用户看 Node stack——spec 判据 11）
     io.err(`daluo workspace: 注册表读取失败：${error instanceof Error ? error.message : String(error)}`)
-    return 2
+    return EXIT.input
   }
   try {
     switch (sub) {
@@ -78,13 +79,13 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
         const target = positional[0]
         if (target === undefined) {
           io.err('daluo workspace add: 缺目录\n' + workspaceUsage())
-          return 2
+          return EXIT.input
         }
         const title = options.get('title')
         if (title === '' || missingValues.has('title')) {
           // 显式给的空值**不能**静默改写成「未传」——用户以为改了名（spec 自审 1e，与 move --before 缺值对称）
           io.err('daluo workspace add: --title 缺值')
-          return 2
+          return EXIT.input
         }
         const result = await log.create({
           root: resolve(io.cwd, target),
@@ -109,12 +110,12 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
         const title = positional[1]
         if (ref === undefined || title === undefined) {
           io.err('daluo workspace rename: 用法 `daluo workspace rename <目标> <名字>`')
-          return 2
+          return EXIT.input
         }
         const entry = await resolveWorkspaceTarget(log, ref)
         if (entry === undefined) {
           io.err(`daluo workspace rename: 找不到目标 ${ref}（先 \`daluo workspace ls\` 看已登记的）`)
-          return 2
+          return EXIT.input
         }
         await log.rename(entry.workspaceId, title)
         io.out(`已改名：${entry.title} → ${title}  (${entry.workspaceId})`)
@@ -124,17 +125,17 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
         const ref = positional[0]
         if (ref === undefined) {
           io.err('daluo workspace move: 用法 `daluo workspace move <目标> [--before <目标>]`')
-          return 2
+          return EXIT.input
         }
         const entry = await resolveWorkspaceTarget(log, ref)
         if (entry === undefined) {
           io.err(`daluo workspace move: 找不到目标 ${ref}`)
-          return 2
+          return EXIT.input
         }
         if (missingValues.has('before')) {
           // `--before` 后面没跟值：**不能**静默当成「移到末尾」（spec：「锚点为空则拒」）
           io.err('daluo workspace move: `--before` 缺值（要移到末尾就整个省略 --before）')
-          return 2
+          return EXIT.input
         }
         const beforeRef = options.get('before')
         let before: string | undefined
@@ -142,7 +143,7 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
           const anchor = await resolveWorkspaceTarget(log, beforeRef)
           if (anchor === undefined) {
             io.err(`daluo workspace move: 找不到锚点 ${beforeRef}`)
-            return 2
+            return EXIT.input
           }
           before = anchor.workspaceId
         }
@@ -154,12 +155,12 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
         const ref = positional[0]
         if (ref === undefined) {
           io.err('daluo workspace remove: 用法 `daluo workspace remove <目标>`')
-          return 2
+          return EXIT.input
         }
         const entry = await resolveWorkspaceTarget(log, ref)
         if (entry === undefined) {
           io.err(`daluo workspace remove: 找不到目标 ${ref}`)
-          return 2
+          return EXIT.input
         }
         await log.unregister(entry.workspaceId)
         io.out(`已取消登记：${entry.title}  ${entry.root}（磁盘文件与会话未改动）`)
@@ -167,7 +168,7 @@ export async function runWorkspaceCommand(argv: string[], io: WorkspaceCommandIO
       }
       default: {
         io.err(`daluo workspace: 未知子命令 ${sub}\n${workspaceUsage()}`)
-        return 2
+        return EXIT.input
       }
     }
   } catch (error) {

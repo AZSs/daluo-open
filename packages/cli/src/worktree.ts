@@ -12,6 +12,7 @@
 import { createWorktree, listWorktrees, removeWorktree, resetWorktree, type WorktreeFailure } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
+import { EXIT } from './exit-codes.ts'
 
 export function worktreeUsage(): string {
   return '用法: daluo worktree <子命令>\n' +
@@ -30,9 +31,9 @@ export interface WorktreeCommandIO {
   cwd: string
 }
 
-/** 具名错误 → 退出码：**名字/用法**层面的错是 2（用户输入），其余（环境/状态）是 1。 */
+/** 具名错误 → 退出码：**名字/用法**层面的错是 `EXIT.input`（用户输入），其余（环境/状态）是 `EXIT.error`。 */
 function exitCodeOf(failure: WorktreeFailure): number {
-  return failure.code === 'invalid-name' ? 2 : 1
+  return failure.code === 'invalid-name' ? EXIT.input : EXIT.error
 }
 
 /**
@@ -43,33 +44,33 @@ export async function runWorktreeCommand(argv: string[], io: WorktreeCommandIO):
   if (missingValues.size > 0) {
     io.err(`daluo worktree: --${[...missingValues][0]} 后面缺少值`)
     io.err(worktreeUsage())
-    return 2
+    return EXIT.input
   }
   const sub = command ?? 'ls'
   if (!['ls', 'create', 'remove', 'reset'].includes(sub)) {
     io.err(`daluo worktree: 不认识的子命令 ${sub}`)
     io.err(worktreeUsage())
-    return 2
+    return EXIT.input
   }
   if (sub === 'ls') {
     if (positional.length > 0) {
       io.err(`daluo worktree ls: 不认识的参数 ${positional[0]}`)
-      return 2
+      return EXIT.input
     }
   } else if (positional.length === 0 || positional[0] === '') {
     io.err(`daluo worktree ${sub}: 缺 <name>（先用 \`daluo worktree ls\` 看一眼现有的）`)
     io.err(worktreeUsage())
-    return 2
+    return EXIT.input
   } else if (positional.length > 1) {
     io.err(`daluo worktree ${sub}: 多余的位置参数 ${positional.slice(1).join(' ')}（只接受一个 <name>）`)
     io.err(worktreeUsage())
-    return 2
+    return EXIT.input
   }
   const ref = options.get('ref')
   if ((sub === 'remove' || sub === 'ls') && ref !== undefined) {
     io.err(`daluo worktree ${sub}: --ref 只跟着 \`create\` / \`reset\` 用（它指的是「从哪个基线开始 / 回到哪个基线」）`)
     io.err(worktreeUsage())
-    return 2
+    return EXIT.input
   }
 
   if (sub === 'ls') {

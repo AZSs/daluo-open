@@ -118,12 +118,12 @@ describe('daluo auth grant/revoke/clear（逐项写决定）', () => {
     }
   })
 
-  it('用法错误 ⇒ 退出码 2（未知动作 / --env 缺值 / ls 多余参数）', async () => {
+  it('用法错误 ⇒ 退出码 42（未知动作 / --env 缺值 / ls 多余参数）', async () => {
     const { settingsFile, restore } = await tempHome()
     try {
-      expect((await runAuthCommand({ args: ['nope'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(2)
-      expect((await runAuthCommand({ args: ['grant', '--env', ''], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(2)
-      expect((await runAuthCommand({ args: ['ls', 'x'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(2)
+      expect((await runAuthCommand({ args: ['nope'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(42)
+      expect((await runAuthCommand({ args: ['grant', '--env', ''], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(42)
+      expect((await runAuthCommand({ args: ['ls', 'x'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(42)
     } finally {
       restore()
     }

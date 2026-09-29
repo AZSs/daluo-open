@@ -76,18 +76,18 @@ describe('daluo worktree（CLI 面）', () => {
     expect(listed.out()).toContain(path)
   })
 
-  it('★ 缺 <name> / 名字非法 → exit 2（用户输入错）；未知子命令 → 2', async () => {
+  it('★ 缺 <name> / 名字非法 → exit 42（用户输入错）；未知子命令 → 42', async () => {
     const cwd = await tempGitRepo()
     const noName = collector(cwd)
-    expect(await runWorktreeCommand(['create'], noName.io)).toBe(2)
+    expect(await runWorktreeCommand(['create'], noName.io)).toBe(42)
     expect(noName.err()).toContain('缺 <name>')
 
     const badName = collector(cwd)
-    expect(await runWorktreeCommand(['create', '../escape'], badName.io)).toBe(2)
+    expect(await runWorktreeCommand(['create', '../escape'], badName.io)).toBe(42)
     expect(badName.err()).toContain('非法')
 
     const unknown = collector(cwd)
-    expect(await runWorktreeCommand(['nope'], unknown.io)).toBe(2)
+    expect(await runWorktreeCommand(['nope'], unknown.io)).toBe(42)
     expect(unknown.err()).toContain('不认识的子命令')
   })
 

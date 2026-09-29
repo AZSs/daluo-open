@@ -30,6 +30,8 @@ import {
   type AuthorizationView,
 } from '@daluo/core/internal'
 
+import { EXIT } from './exit-codes.ts'
+
 /** 记账本（**唯一写入口**）：读设置 → `authorize`（纯函数）→ **过 `persistedLedger`** → 写回设置。 */
 export async function writeAuthorization(input: {
   settingsFile: string
@@ -116,16 +118,16 @@ export async function runAuthCommand(input: {
   const settingsFile = input.settingsFile ?? globalSettingsFile()
   const 动作 = input.args[0] ?? 'ls'
   if (动作 === 'ls') {
-    if (input.args.length > 1) return { exitCode: 2, out: 'daluo auth ls: 不接受额外参数\n' }
+    if (input.args.length > 1) return { exitCode: EXIT.input, out: 'daluo auth ls: 不接受额外参数\n' }
     const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values[AUTHORIZATION_SETTING_KEY])
     return { exitCode: 0, out: renderAuthorizationOverview(authorizationView(ledger), { cwd: input.cwd, ...(input.env !== undefined ? { env: input.env } : {}) }) }
   }
   if (动作 !== 'grant' && 动作 !== 'revoke' && 动作 !== 'clear') {
-    return { exitCode: 2, out: `daluo auth: 未知动作 ${动作}（ls | grant | revoke | clear）\n` }
+    return { exitCode: EXIT.input, out: `daluo auth: 未知动作 ${动作}（ls | grant | revoke | clear）\n` }
   }
   const 目标 = 解析对象(input.args.slice(1), input.cwd)
   if (目标 === undefined) {
-    return { exitCode: 2, out: `daluo auth ${动作}: 对象不合法——用 --global | --project <路径> | --env <名字>\n` }
+    return { exitCode: EXIT.input, out: `daluo auth ${动作}: 对象不合法——用 --global | --project <路径> | --env <名字>\n` }
   }
   const reason = 取值(input.args.slice(1), '--reason')
   const decision: AuthorizationDecision = 动作 === 'grant' ? 'allow' : 动作 === 'revoke' ? 'deny' : null

@@ -131,14 +131,14 @@ describe('daluo workspace：真跑（add / ls / rename / move / remove）', () =
     expect(lines).toHaveLength(2) // 版本头 + 1 条事件
   })
 
-  it('★ `--before` 缺值 → 退出码 2（**不能**静默当成「移到末尾」）', async () => {
+  it('★ `--before` 缺值 → 退出码 42（**不能**静默当成「移到末尾」）', async () => {
     const h = await harness()
     const a = await project(h.cwd, 'alpha')
     const b = await project(h.cwd, 'beta')
     await h.run(['add', a])
     await h.run(['add', b])
     h.out.length = 0
-    expect(await h.run(['move', b, '--before'])).toBe(2)
+    expect(await h.run(['move', b, '--before'])).toBe(42)
     expect(h.err.join('\n')).toContain('缺值')
     expect(h.out).toEqual([]) // 没有真的移动
     h.out.length = 0
@@ -146,25 +146,25 @@ describe('daluo workspace：真跑（add / ls / rename / move / remove）', () =
     expect(h.out.map((l) => l.split('  ')[1])).toEqual(['alpha', 'beta']) // 顺序未变
   })
 
-  it('用法错误 → 退出码 2；被注册表拒绝（重名）→ 1；找不到目标 → 2', async () => {
+  it('用法错误 → 退出码 42；被注册表拒绝（重名）→ 1；找不到目标 → 42', async () => {
     const h = await harness()
     const a = await project(h.cwd, 'alpha')
     const b = await project(h.cwd, 'beta')
-    expect(await h.run([])).toBe(2)
+    expect(await h.run([])).toBe(42)
     expect(h.err.join('\n')).toContain('用法')
-    expect(await h.run(['add'])).toBe(2)
+    expect(await h.run(['add'])).toBe(42)
     expect(await h.run(['add', a])).toBe(0)
     expect(await h.run(['add', b])).toBe(0)
     h.err.length = 0
     expect(await h.run(['rename', b, 'alpha'])).toBe(1) // 重名被注册表拒
     expect(h.err.join('\n')).toContain('已被占用')
-    expect(await h.run(['rename', join(h.cwd, 'nope'), 'x'])).toBe(2) // 目标不存在
-    expect(await h.run(['bogus'])).toBe(2)
+    expect(await h.run(['rename', join(h.cwd, 'nope'), 'x'])).toBe(42) // 目标不存在
+    expect(await h.run(['bogus'])).toBe(42)
     expect(await h.run(['add', join(h.cwd, 'not-there')])).toBe(1) // 目录不存在 → 注册表拒
     expect(h.err.join('\n')).toContain('目录不存在')
   })
 
-  it('★ 判据 11：注册表中间行损坏 → 一行可读错误 + exit 2（不是原始堆栈）', async () => {
+  it('★ 判据 11：注册表中间行损坏 → 一行可读错误 + exit 42（不是原始堆栈）', async () => {
     const h = await harness()
     const a = await project(h.cwd, 'alpha')
     await h.run(['add', a])
@@ -174,17 +174,17 @@ describe('daluo workspace：真跑（add / ls / rename / move / remove）', () =
       JSON.stringify({ seq: 9, ts: 't', type: 'workspace/created', workspaceId: 'w9', root: '/zz', title: 'zz' }) + '\n')
     h.err.length = 0
     h.out.length = 0
-    await expect(h.run(['ls'])).resolves.toBe(2)
+    await expect(h.run(['ls'])).resolves.toBe(42)
     expect(h.err.join('\n')).toContain('corrupt workspace log')
     expect(h.err.join('\n')).not.toMatch(/\n\s+at /) // 可读一行，不是 Node 原始栈
   })
 
-  it('★ `--title` 缺值/空串 → 退出码 2（显式空值不能静默回退 basename，spec 自审 1e）', async () => {
+  it('★ `--title` 缺值/空串 → 退出码 42（显式空值不能静默回退 basename，spec 自审 1e）', async () => {
     const h = await harness()
     const a = await project(h.cwd, 'alpha')
-    expect(await h.run(['add', a, '--title'])).toBe(2) // 缺值（降级成 flag 的那种）
+    expect(await h.run(['add', a, '--title'])).toBe(42) // 缺值（降级成 flag 的那种）
     expect(h.err.join('\n')).toContain('--title 缺值')
-    expect(await h.run(['add', a, '--title', ''])).toBe(2) // 显式空串
+    expect(await h.run(['add', a, '--title', ''])).toBe(42) // 显式空串
     expect(h.err.join('\n')).toContain('--title 缺值')
     h.out.length = 0
     await h.run(['ls'])

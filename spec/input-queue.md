@@ -76,7 +76,7 @@
 `enqueueInput(log, { content, placement })` / `editInput(log, id, content)` / `removeInput(log, id)` /
 `requeueInput(log, id, placement)` / `takePendingInput(log, placement)`（**取一条并投递**，带 `inboxId`）。
 校验全在这里：内容非空、id 未投递未移除（对已投递项 edit/remove → fail loud，不静默）；
-错误类型沿用 `LifecycleUserError`（CLI 映射 exit 2，与 `daluo session` 同款）。
+错误类型沿用 `LifecycleUserError`（CLI 映射 exit 42，与 `daluo session` 同款）。
 
 **CLI**：`daluo queue add <会话文件> <文本> [--steer]` / `daluo queue ls <会话文件>` /
 `daluo queue rm <会话文件> <itemId>` / `daluo queue steer <会话文件> <itemId>`。
@@ -110,7 +110,7 @@
    - **queued 是下一回合**：跑完当前回合后自动开新回合，且新回合的 request 含该文本、`inboxId` 在 `message/user` 上；
    - **运行中可编辑/删除**：入队两条，编辑其中一条、删除另一条 → 断言最终只投递了编辑后的那条；
    - **上限**：入队超过 `MAX_QUEUED_TURNS_PER_RUN` 条 → 收尾并如实说明（不无限跑）。
-5. **CLI E2E**：`queue add/ls/rm/steer` 真文件往返；`ls` 显示 id/content/placement；错参 → exit 2。
+5. **CLI E2E**：`queue add/ls/rm/steer` 真文件往返；`ls` 显示 id/content/placement；错参 → exit 42。
 
 **变异记录**（断言式：命中恰好 1 次 + 还原核 md5 + 前后基线；**8 条全红**）：
 ① 去掉入队的内容非空校验 → 红；② `pending` 不减 delivered（fold 不收敛）→ 红；

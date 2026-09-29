@@ -18,6 +18,7 @@ import { loadSettingsSync } from '@daluo/core/internal'
 import { globalSettingsFile } from '@daluo/core/internal'
 import { normalizeAuthorizationLedger } from '@daluo/core/internal'
 import { runAuthCommand, type AuthCommandResult } from './auth.ts'
+import { EXIT } from './exit-codes.ts'
 
 /** 记忆对象的账本键（`memory:project:/w` / `memory:global`）——判据与渲染共用一处。 */
 export { memoryGrantTargetFor as memoryLedgerKey } from '@daluo/core/internal'
@@ -59,16 +60,16 @@ export async function runMemoryGrantCommand(input: {
   const 动作 = input.args[0] ?? 'ls'
   // `ls` 走记忆视角的渲染（老文案不变：只列记忆两类对象）；其余动词直接转交 `daluo auth` 的同一实现。
   if (动作 === 'ls' || input.args.length === 0) {
-    if (input.args.length > 1) return { exitCode: 2, out: 'daluo memory ls: 不接受额外参数\n' }
+    if (input.args.length > 1) return { exitCode: EXIT.input, out: 'daluo memory ls: 不接受额外参数\n' }
     const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values.authorizations)
     return { exitCode: 0, out: renderMemoryGrants(ledger, { cwd: input.cwd }) }
   }
   if (动作 !== 'revoke' && 动作 !== 'grant') {
-    return { exitCode: 2, out: `daluo memory: 未知动作 ${动作}（ls | revoke | grant）\n` }
+    return { exitCode: EXIT.input, out: `daluo memory: 未知动作 ${动作}（ls | revoke | grant）\n` }
   }
   const 目标 = 解析记忆对象(input.args.slice(1), input.cwd)
   if (目标 === undefined) {
-    return { exitCode: 2, out: `daluo memory ${动作}: 目标不合法——用 --global 或 --project <路径>\n` }
+    return { exitCode: EXIT.input, out: `daluo memory ${动作}: 目标不合法——用 --global 或 --project <路径>\n` }
   }
   // 交给 `daluo auth` 的同一实现（同一次写、同一份总览口径）——**只换渲染**成记忆视角
   const r = await runAuthCommand({

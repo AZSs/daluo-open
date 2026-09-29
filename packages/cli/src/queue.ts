@@ -12,6 +12,7 @@
 import { EventLog, LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, requeueInput, liveWriterPid, writerBusyMessage, type InboxItem } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
+import { EXIT } from './exit-codes.ts'
 
 export function queueUsage(): string {
   return '用法: daluo queue <子命令>\n' +
@@ -41,7 +42,7 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
   const target = positional[0]
   if (sub === undefined || target === undefined) {
     io.err(queueUsage())
-    return 2
+    return EXIT.input
   }
   const file = resolveResumeTarget(target, io.cwd)
   // **写者锁**（spec/session-lifecycle.md 演进「跨进程写者」）：有人在写就如实拒绝——
@@ -49,7 +50,7 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
   const writer = liveWriterPid(file)
   if (writer !== undefined) {
     io.err(`daluo queue: ${writerBusyMessage(writer)}`)
-    return 2
+    return EXIT.input
   }
   const log = await EventLog.restore(file)
   try {
@@ -58,7 +59,7 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
         const text = positional[1]
         if (text === undefined) {
           io.err('daluo queue add: 缺文本（用法 `daluo queue add <日志文件> <文本> [--steer]`）')
-          return 2
+          return EXIT.input
         }
         const id = await enqueueInput(log, { content: text, placement: flags.has('steer') ? 'steering' : 'queued' })
         io.out(`已入队：${id}${flags.has('steer') ? '（插话：下一轮 request 带上）' : '（排队：这一轮跑完当下一回合）'}`)
@@ -72,25 +73,25 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
       }
       case 'rm': {
         const id = positional[1]
-        if (id === undefined) { io.err('daluo queue rm: 缺待发项 id（先用 `daluo queue ls` 看）'); return 2 }
+        if (id === undefined) { io.err('daluo queue rm: 缺待发项 id（先用 `daluo queue ls` 看）'); return EXIT.input }
         await removeInput(log, id)
         io.out(`已移出队列：${id}`)
         return 0
       }
       case 'steer': {
         const id = positional[1]
-        if (id === undefined) { io.err('daluo queue steer: 缺待发项 id（先用 `daluo queue ls` 看）'); return 2 }
+        if (id === undefined) { io.err('daluo queue steer: 缺待发项 id（先用 `daluo queue ls` 看）'); return EXIT.input }
         await requeueInput(log, id, 'steering')
         io.out(`已改成插话：${id}`)
         return 0
       }
       default:
         io.err(`daluo queue: 未知子命令 ${sub}\n${queueUsage()}`)
-        return 2
+        return EXIT.input
     }
   } catch (error) {
-    // core 拒的用户级错误（空文本 / 未知 id / 已投递…）→ 一行可读 + exit 2
-    if (error instanceof LifecycleUserError) { io.err(`daluo queue: ${error.message}`); return 2 }
+    // core 拒的用户级错误（空文本 / 未知 id / 已投递…）→ 一行可读 + exit 42
+    if (error instanceof LifecycleUserError) { io.err(`daluo queue: ${error.message}`); return EXIT.input }
     throw error
   }
 }

@@ -93,12 +93,12 @@ describe('daluo memory（授权写入方）', () => {
     }
   })
 
-  it('用法错误 ⇒ 退出码 2（未知动作 / --project 缺值）', async () => {
+  it('用法错误 ⇒ 退出码 42（未知动作 / --project 缺值）', async () => {
     const { settingsFile, restore } = await tempHome()
     try {
-      expect((await runMemoryGrantCommand({ args: ['nope'], cwd: '/w', settingsFile })).exitCode).toBe(2)
-      expect((await runMemoryGrantCommand({ args: ['revoke', '--project', ''], cwd: '/w', settingsFile })).exitCode).toBe(2)
-      expect((await runMemoryGrantCommand({ args: ['ls', 'extra'], cwd: '/w', settingsFile })).exitCode).toBe(2)
+      expect((await runMemoryGrantCommand({ args: ['nope'], cwd: '/w', settingsFile })).exitCode).toBe(42)
+      expect((await runMemoryGrantCommand({ args: ['revoke', '--project', ''], cwd: '/w', settingsFile })).exitCode).toBe(42)
+      expect((await runMemoryGrantCommand({ args: ['ls', 'extra'], cwd: '/w', settingsFile })).exitCode).toBe(42)
     } finally {
       restore()
     }
