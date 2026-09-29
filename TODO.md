@@ -1126,7 +1126,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-25 生成参数可配与 `stream_options.include_usage`** —— 无法控制输出长度/温度，且流式 token 账静默缺失（D§2.2/2.3、D「最像半成品」#2）
 - [ ] **P1-26 本地模型发现与 keyring 凭据** —— 无法接本地运行时，凭据只有明文文件（G#34；C§8.7）
 - [ ] **P1-27 模型路由四因素 + 模型能力卡 + 任务类型反推** —— 单一 provider，无路由层（A§8.2；E§1.2(`model/capability.ts`)）
-- [ ] **P1-28 token 计量/计价服务 + tokenizer 或 charsPerToken 声明** —— 中文被低估导致压缩触发偏晚（F§2B7；D§2.4、D§12.1）；⚠️ **与 `G7-20`、`G1-50` 重复**（2026-09-29 勘察实测：同一「锚定重放」思想在 `TODO.md` 记了三遍）⇒ **合并到 `G7-20` 收口**
+- [ ] **P1-28 token 计量/计价服务 + tokenizer 或 charsPerToken 声明** —— 中文被低估导致压缩触发偏晚（F§2B7；D§2.4、D§12.1）；⚠️ **与 `G7-20`、`G1-50` 重复**（2026-09-29 勘察实测：同一「锚定重放」思想在 `TODO.md` 记了三遍）⇒ **已随 `G7-20` 合并收口并落地（`9b71417`）** —— 单一快照 `measureTokens` / `measureSessionTokens` + `charsPerToken` 三级声明链 + 三个真消费方（`GET /tokens`、`daluo usage`「当前压力」行、Web UI 上下文 chip）。（**本条按 P1 族惯例不勾选**：`TODO.md` 的 85 条 P1 条目**无一勾选**，计数口径只认 G / S / P0 三族 —— 见 `spec/agent-parity-roadmap.md` §当前基线。）**注**：原条目里的「tokenizer 词表」仍**不做**（见 `spec/token-meter.md` §边界 8，Out of Scope）；`charsPerToken` 那半**已落**。
 - [ ] **P1-29 压缩可配面（阈值/保留轮数/提示词/压缩模型/作用域）** —— 现在阈值与保留轮数都是硬编码（A§1.4；C§1.1、C§2.1、C§4.1、C§5.1；D§12.3）
 - [ ] **P1-30 压缩尾部保留与边界编码、压缩边界归档** —— 现在只有 keepMessages，尾巴不可寻址（G§3#17；E§1.2(`boundary-archive.ts`)）
 - [ ] **P1-31 压缩保真核验与规则摘要分段降级** —— 摘要是 200 字符硬切，且压缩后无任何保真检查（D§12.2/12.4）
@@ -1328,7 +1328,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G1-47 跨压缩点的恢复（rewind 从存储会话数据重建历史）** —— 现状：无；来源：C§5.4、C§7.1、C§11.4、2
 - [ ] **G1-48 压缩防抖（thrashing 后停止并报错，不再循环）** —— 现状：无；来源：C§1.1、1
 - [ ] **G1-49 上下文占用可视化（/context、footer 百分比、/usage 命中比例）** —— 现状：不确定；来源：C§1.6、C§1.9、C§5.1、2
-- [ ] **G1-50 重放感知的 token/上下文压力服务（anchored baseline 同路由重新计价）** —— 现状：无；⚠️ **与 `G7-20`、`P1-28` 是同一件事**（同一来源 `F§2B7`）⇒ 已在 `G7-20` 处登记「合并收口」，本条**不单独开工**；来源：F§2B7、F§1.1(token-meter)、1
+- [x] **G1-50 重放感知的 token/上下文压力服务（anchored baseline 同路由重新计价）** —— ⚠️ **与 `G7-20`、`P1-28` 是同一件事**（同一来源 `F§2B7`）⇒ **已由 `G7-20` 合并收口，本片已落**（`9b71417`）：本条**未曾单独开工，也不再需要开工** —— 同一能力在本仓只有**一份**实现（`session/token-meter.ts` 的 `measureTokens` 单次折叠，锚点沿用 `context-budget.ts` 的来源分级口径），重复开工就会变成第二份逻辑；来源：F§2B7、F§1.1(token-meter)、1
 
 #### G2 工具面（工具语义与边界） —— 62 条
 
@@ -1660,7 +1660,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G7-17 模型路由四因素（任务类型 / 上下文长度 / 精度要求 / 成本约束）** —— 现状：有（浅）D 无路由层（单一 provider）；来源：A§8.2、A§15#14、1
 - [ ] **G7-18 reasoning effort 路由（长任务稳定性手段）** —— 现状：不确定；来源：A§1.7、A§8.2、1
 - [ ] **G7-19 模型能力卡 + 从工具调用序列反推任务类型 + 路由指标** —— 现状：无；来源：E§1.2(model/capability.ts、task-inferrer.ts)、1
-- [ ] **G7-20 重放感知的 token 计量与计价服务（单一服务同时服务请求前压力与 surface 压力）** —— 现状：无；⚠️ **本条与 `G1-50`、`P1-28` 重复**（2026-09-29 勘察 ⑥ 时实测：三条同一「锚定重放」思想、同一来源 `F§2B7`，在 `TODO.md` 里记了**三遍**）⇒ **打算合并收口**（做 `TokenMeasurement` 单一快照：`{ logRevision, baseline: 'usage'|'estimated', surfaceDeltaTokens（**有符号**，保留增长与缩减）, totalTokens, surfaceTokens, nodes[] }`）；本仓已有 `usage.ts` 重放重算 + `context-budget.ts` 来源分级锚点 + `token-estimator.ts` 自校准 ⇒ 是**接线与定消费方**，不是重造。来源：F§2B7、F§1.1(llm/token-meter)、1
+- [x] **G7-20 重放感知的 token 计量与计价服务（单一服务同时服务请求前压力与 surface 压力）** —— ✅ **已落（2026-09-29，`9b71417`，`spec/token-meter.md`）**；⚠️ 本条**合并收口**了与它重复的 `G1-50`、`P1-28`（2026-09-29 勘察 ⑥ 时实测：三条同一「锚定重放」思想、同一来源 `F§2B7`，在 `TODO.md` 里记了**三遍**）—— 只造**一份** `TokenMeasurement` 单一快照：`{ logRevision, baseline: 'usage'|'estimated', surfaceDeltaTokens（**有符号**，保留增长与缩减）, totalTokens, surfaceTokens, nodes[] }`；本仓原有 `usage.ts` 重放重算 + `context-budget.ts` 来源分级锚点 + `token-estimator.ts` 自校准 ⇒ 本片是**接线与定消费方**，不是重造。三个真消费方：`daluo usage` 的「当前压力」行 · Web UI 上下文 chip（**分子优先实测、其次快照**，估算态才带 `~`）· **`GET /tokens`**（新端点，**排在校验表末尾** ⇒ 零位移）。另补 `charsPerToken` 三级声明链（每模型表 > 提供方级 > `DALUO_LLM_CHARS_PER_TOKEN`；缺省 4；坏值 fail loud）。**tokenizer 词表不做**（§边界 8）。来源：F§2B7、F§1.1(llm/token-meter)、1
 - [ ] **G7-21 分模型成本统计（total_cost_usd 与分模型成本，并诚实标注是客户端估算）** —— 现状：不确定；来源：C§1.8、C§8.1、2
 - [ ] **G7-22 成本追踪按角色记账 + 定价常量 + 免费分支** —— 现状：不确定；来源：H§2.4、E§1.2(usage-aggregator)、2
 - [ ] **G7-23 视觉桥接（主模型不支持图片时配专用视觉模型）+ 桥接失败必须明确提示、不让模型假装看见** —— 现状：有（浅）D 截图默认对模型不可见（vision 缺省 false）、只给文件路径；来源：A§8.4、A§2.2、1

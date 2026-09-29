@@ -261,4 +261,17 @@ var ctxSnap = null   // GET /tokens 的快照（含估算兜底与 baseline.kind
 
 ## 演进
 
-（本片落地记录：hash 待回填）
+- **落地（2026-09-29）**：`9b71417`。**合并片** —— 同笔收口 `G1-50`（重放感知的 token / 上下文压力服务）
+  与 `P1-28`（token 计量/计价 + `charsPerToken` 声明）：三条在 `TODO.md` 里是**同一件事的三条记录**
+  （同一来源 `F§2B7`），本片只造**一份**实现。性质是**接线与定消费方** —— 锚定重放的两半此前已存在于
+  `context-budget.ts:162`（来源分级锚点）与 `usage.ts`（`sumUsage` 累计），缺的是 ①单一快照
+  ②「当前压力」口径 ③ UI 可见。
+- **判据**：core `session/token-meter.test.ts` **19 条**（15 纯函数 + 4 读侧重构）、`llm/env.test.ts` **22 条**、
+  `cli/test/provider-models.test.ts` **19 条**、server `test/token-meter.test.ts` **4 条**、
+  `cli/test/usage.test.ts` **8 条**（5 → 8）；**变异 16 条全真红**（kill matrix + **0 号基线自检**，
+  harness 与读数在 `.scratch/g7-20-2026-09-29/`）。
+- **三处消费方接线**：`GET /tokens`（**排在校验表末尾** ⇒ `server.ts` 的 `file:line` 引用**零位移**）、
+  `daluo usage` 的「当前压力」行、Web UI 上下文 chip（**分子优先实测、其次快照**，`~` 只在估算态）。
+- ⚠️ **会话内 `npm run check` 的 9 条红已逐条定性**：7 条本机**嵌套 seatbelt** 环境项 + 1 条
+  `server.test.ts` 的 **409→404 前置 race**（HEAD 基线同红同断言）+ 2 条负载/broker 项；同一工作树的
+  独立全量 `npx vitest run` 为 `3581 passed | 7 skipped` / **0 failed**。
