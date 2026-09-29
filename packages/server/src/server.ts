@@ -73,7 +73,7 @@ import {
   resolveStaticTarget,
   type StaticMount,
 } from './static.ts'
-import { isWithinDir, liveWriterPid, writerBusyMessage } from '@daluo/core/internal'
+import { isWithinDir, liveWriterPid, probeProvider, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, createSessionGrants, type AskChannel, type SessionGrants } from '@daluo/core/internal'
@@ -2533,7 +2533,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           userConfigEmpty: (user.providers ?? []).length === 0,
           projectDotenv: existsSync(join(opts.cwd ?? process.cwd(), '.env')),
         })
-        // 测连通：拿**表单里那份**（或指定/当前的条目）真打一次；密钥留空 ⇒ 用存着的那把
+        // 测连通 = 接入前探测（spec/provider-probe.md，`G7-10`）：拿**表单里那份**（或指定条目）真打一次。
+        // 只列得出模型**不算通**——网关可以公开列模型而 key 可能没额度；还要一次最小补全真出话。
         if (url.pathname === '/provider/test') {
           if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'method-not-allowed' })
           const raw = await request.text()
@@ -2543,7 +2544,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           } catch {
             return json(400, { error: 'body 非 JSON', code: 'bad-request' })
           }
-          const req = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown; baseUrl?: unknown; apiKey?: unknown }
+          const req = (typeof body === 'object' && body !== null ? body : {}) as {
+            id?: unknown; baseUrl?: unknown; apiKey?: unknown; model?: unknown; vision?: unknown
+          }
           const saved = await loadUserConfig(cfgFile)
           const byId = typeof req.id === 'string' ? (saved.providers ?? []).find((p) => p.id === req.id) : undefined
           const baseUrl = typeof req.baseUrl === 'string' && req.baseUrl.trim() !== ''
@@ -2553,15 +2556,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             ? req.apiKey
             : (byId?.apiKey ?? activeProvider(saved)?.apiKey)
           if (!/^https?:\/\//.test(baseUrl)) return json(400, { error: 'baseUrl 必须以 http:// 或 https:// 开头', code: 'bad-request' })
-          const probe = llmRef.withConfig({ baseUrl, ...(apiKey !== undefined ? { apiKey } : {}) })
-          const started = Date.now()
-          try {
-            const models = await probe.listModels()
-            return json(200, { ok: true, models: models.length, ms: Date.now() - started, baseUrl }, NOSNIFF)
-          } catch (error) {
-            // 失败如实转出 provider 的原话（这是「能不能通」的答案本身）
-            return json(200, { ok: false, ms: Date.now() - started, baseUrl, error: error instanceof Error ? error.message : String(error) }, NOSNIFF)
-          }
+          // 探哪个型号：**点名**的 > 这条提供方声明的 > 它清单里第一个启用的（都没有 ⇒ 只探清单，报告里说清原因）
+          const 型号 = (typeof req.model === 'string' && req.model.trim() !== '' ? req.model.trim() : undefined)
+            ?? (byId?.model !== undefined && byId.model !== '' ? byId.model : (byId?.models ?? []).find((m) => m.enabled !== false)?.name)
+          const t0 = Date.now()
+          const report = await probeProvider(llmRef, { baseUrl, apiKey, vision: req.vision === true, ...(型号 !== undefined ? { model: 型号 } : {}) })
+          return json(200, { ok: report.modelsOk && report.completionOk, baseUrl, ms: Date.now() - t0, ...report }, NOSNIFF)
         }
         if (method === 'GET') return json(200, masked(await loadUserConfig(cfgFile)), NOSNIFF)
         if (method !== 'POST') return json(405, { error: 'method not allowed', code: 'method-not-allowed' })

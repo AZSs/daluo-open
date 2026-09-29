@@ -1553,16 +1553,21 @@ describe('设置页能改模型与提供方（spec/web-ui.md 决策 42/44，2026
     expect(UI_JS, '只有真打了字才发密钥').toContain("if (pvDraft.apiKey !== '') body.apiKey = pvDraft.apiKey")
   })
 
-  it('★ 测连通：带 id 测那一条、新增态测输入；通/不通都显示地址与耗时', () => {
+  it('★ 测连通：带 id 测那一条、新增态测输入；结果按「清单 / 补全 / 视觉」分解显示', () => {
     // 结果槽现在是**卡片的一部分**（卡片整卡重画，所以它由 JS 建而不是写死在 HTML 里）
     expect(UI_JS).toContain("res.id = 'pv-testresult'")
     expect(UI_JS, '两种口径都在（行测 id / 草稿测输入）').toContain(": { id: id }")
     expect(UI_JS).toContain("baseUrl: (pvDraft.baseUrl || '').trim()")
     expect(UI_JS).toContain("fetch('/provider/test', { method: 'POST'")
-    expect(UI_JS).toContain("'通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'")
-    expect(UI_JS).toContain("'不通：' + (res.j.error || '未知错误')")
+    // **只列得出模型不算通**（spec/provider-probe.md）：报告要分解显示，不许压成一句「通/不通」
+    expect(UI_JS, '清单几个').toContain("'清单 ' + (j.models || []).length + ' 个'")
+    expect(UI_JS, '补全要说是哪个型号').toContain("'补全通 ' + j.probedModel")
+    expect(UI_JS, '视觉真测：模型原话与真值并排摆（服务端不判分）').toContain("真值「' + (j.visionGroundTruth || '') + '」'")
+    expect(UI_JS, 'provider 原话照转（不吞、不美化）').toContain("'原话：' + j.errors.join('；')")
     expect(UI_JS, '空地址先拦住（别拿空串去打）').toContain("note('先填接口地址再测')")
     expect(UI_JS, '结果写回卡片底部那个槽').toContain("out.textContent = '测试中…'")
+    // 每模型行一个「视觉真测」动作：型号显式点名 + vision:true（草稿里那一行也能测）
+    expect(UI_JS, '每行给了视觉真测入口').toContain("{ model: m.name, vision: true }")
   })
 
   it('★ 如实提示：当前连接从哪来 + 优先级链（三档按事实选一）', () => {
