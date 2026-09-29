@@ -3933,6 +3933,12 @@
       if (pvEditModelAt === i) pvEditModelAt = i + 1
       renderProviderDetail()
     }))
+    acts.appendChild(pvIcon('视觉真测：拿这个型号发一张内置的 16×16 纯红图，看它认不认得出（这一行得真支持视觉）',
+      '<path d="M2.4 3.4h11.2v9.2H2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 10.6l3.1-3 2.2 2.1 2.3-2.5 2.4 2.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="5.8" cy="6" r="1" fill="currentColor"/>',
+      function () {
+        if ((m.name || '').trim() === '') { note('先给这个模型起个名再测'); return }
+        pvTest(pvDraft.id, this, { model: m.name, vision: true })
+      }))
     acts.appendChild(pvIcon('编辑', '<path d="M11.2 2.8l2 2-7 7-2.6.6.6-2.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>', function () {
       pvEditModelAt = i
       renderProviderDetail()
@@ -4017,40 +4023,60 @@
     if (pvDraft.contextWindowTokens !== undefined) body.contextWindowTokens = pvDraft.contextWindowTokens
     pvPost(body, pvDraft.id !== undefined ? '提供方已更新' : '提供方已保存')
   }
-  /** 测连通：真打一次 /models。状态点跟着这次结果走（没测过就是灰的——不假装知道）。 */
-  function pvTest(id, btn) {
+  /**
+   * 测连通 = 接入前探测（spec/provider-probe.md，`G7-10`）：真打一次清单（`GET /models`），
+   * 再拿一个型号发一次最小补全（8 个 token 的 "hi"）。
+   * 只列得出模型**不算通**——网关可以公开列模型而 key 没额度；所以结果按「清单 / 补全 / 视觉」分解显示。
+   * `opts` 可给 { model, vision }：型号显式点名（草稿里那一行也能测）；vision 再加一次带内置纯红图的
+   * 多模态补全，把模型原话与真值并排摆出来（服务端不判分——它也不知道模型会怎么答）。
+   */
+  function pvTest(id, btn, opts) {
+    var o = opts || {}
     var out = $('pv-testresult')
-    var 目标 = id
-    if (目标 === undefined) {
-      if ((pvDraft.baseUrl || '').trim() === '') { note('先填接口地址再测'); return }
-      目标 = undefined
-    }
+    if ((id === undefined || id === null) && (pvDraft.baseUrl || '').trim() === '') { note('先填接口地址再测'); return }
     if (id !== undefined && id !== null) {
       pvStatus[id] = 'running'
       renderProviderList(providerState || { providers: [] })
     }
     if (out !== null) { out.textContent = '测试中…'; out.setAttribute('data-state', 'running') }
-    if (btn !== undefined) btn.disabled = true
+    if (btn !== undefined && btn !== null) btn.disabled = true
     var body = id === undefined || id === null
       ? { baseUrl: (pvDraft.baseUrl || '').trim(), ...(pvDraft.apiKey !== '' ? { apiKey: pvDraft.apiKey } : {}) }
       : { id: id }
+    if (o.model !== undefined && o.model !== '') body.model = o.model
+    if (o.vision === true) body.vision = true
     fetch('/provider/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
       .then(function (res) {
-        if (btn !== undefined) btn.disabled = false
-        var ok = res.status === 200 && res.j.ok === true
+        if (btn !== undefined && btn !== null) btn.disabled = false
+        var j = res.j || {}
+        var ok = res.status === 200 && j.ok === true
         if (id !== undefined && id !== null) { pvStatus[id] = ok ? 'ok' : 'fail'; renderProviderList(providerState || { providers: [] }) }
-        var text = res.status !== 200
-          ? '测不了：' + (res.j.error || res.status)
-          : ok
-            ? '通：' + res.j.baseUrl + '（' + res.j.models + ' 个模型 · ' + res.j.ms + 'ms）'
-            : '不通：' + (res.j.error || '未知错误') + '（' + res.j.ms + 'ms）'
+        var text
+        if (res.status !== 200) {
+          text = '测不了：' + (j.error || res.status)
+        } else {
+          // 分解显示：清单几个 / 补全通没通（哪个型号）/ 视觉真测说了啥 vs 真值 / 耗时 / provider 原话
+          var parts = []
+          parts.push(j.modelsOk === true ? '清单 ' + (j.models || []).length + ' 个' : '清单取不到')
+          parts.push(j.probedModel === undefined
+            ? '补全未测（没有可用的型号）'
+            : (j.completionOk === true ? '补全通 ' + j.probedModel : '补全不通 ' + j.probedModel))
+          if (j.visionTested === true) {
+            parts.push(j.visionAnswer !== undefined && j.visionAnswer !== ''
+              ? '视觉：「' + j.visionAnswer + '」/ 真值「' + (j.visionGroundTruth || '') + '」'
+              : '视觉：没答上来')
+          }
+          parts.push((j.ms !== undefined ? j.ms : '?') + 'ms')
+          if (Array.isArray(j.errors) && j.errors.length > 0) parts.push('原话：' + j.errors.join('；'))
+          text = (ok ? '通：' : '不通：') + parts.join(' · ')
+        }
         var out2 = $('pv-testresult')
         if (out2 !== null) { out2.textContent = text; out2.setAttribute('data-state', ok ? 'ok' : 'fail') }
-        note(ok ? '测试通：' + (res.j.baseUrl || '') : '测试不通：' + (res.j.error || ''))
+        note(ok ? '测试通：' + (j.baseUrl || '') : '测试不通：' + ((Array.isArray(j.errors) && j.errors.length > 0) ? j.errors[0] : (j.error || '')))
       })
       .catch(function (e) {
-        if (btn !== undefined) btn.disabled = false
+        if (btn !== undefined && btn !== null) btn.disabled = false
         var out3 = $('pv-testresult')
         if (out3 !== null) { out3.textContent = '测不了：' + e; out3.setAttribute('data-state', 'fail') }
       })

@@ -1137,6 +1137,14 @@ dsh 的动作行在复制与分支之间有**两个图标按钮**（`ui-message-
 （`invalid api_key` / 限流文案），只报状态码等于让用户猜。现在带上（压缩空白 + 截断 300 字符）。
 活体：填一个假密钥 ⇒ 页面显示 `不通：列模型失败：HTTP 401（GET …/models）：{"error":{"type":"authentication_error","code":"invalid_ap…`。
 
+> **⚠️ 升级（2026-09-28，`G7-10`）**：这个端点从「只探 `GET /models`」升级为**三步探测**——
+> ①清单 ②一次 `max_tokens: 8` 的最小补全（**只列得出模型不算通**）③可选的视觉真测（内置 16×16 纯红图）。
+> 响应形状因此**破坏性变更**：`{ok, models: number, ms, baseUrl, error?}` →
+> 报告对象（`ok = modelsOk && completionOk`，`models` 变成**数组**，失败逐条进 `errors[]`）。
+> 上面那两条纪律**原样保留**（不通也回 200、provider 原话照转），并新增「仅 404 给 `/v1` 路径人话」。
+> 完整语义 / 判据 / **与上游参考刻意相反的一处口径**（非 SSE 200 算成功）：**`spec/provider-probe.md`**。
+> 设置页那侧：结果改为**分解显示**，且每个模型行多一个「视觉真测」动作。
+
 **② 热加载**：此前 `opts.llm` 在建服务时被"抓成一份"，所以改配置只能重启（这是我上一片如实记的边界，
 用户说「需要热加载」）。改法两步，都不动传输层：
 - core：`LlmClient.withConfig({baseUrl?, apiKey?, model?})`——**只换连接参数**，复用 doFetch/超时/重试/
@@ -1926,7 +1934,7 @@ core 与页面两份档位表同值 / root 三变量 + `zoom` / **全表不许�
 | 参考图元素 | daluo 的真实情况 | 怎么落 |
 |---|---|---|
 | **API 格式**（Anthropic Messages `/v1/messages` 下拉） | 传输层**写死 OpenAI 兼容**（`llm/client.ts` 的 `/chat/completions`；`spec/llm-transport.md` 也只确认过这一种） | **如实写成事实行**：「OpenAI 兼容（chat/completions）」+ 一句「只实现了一种格式，所以这里是一个事实而不是选项」。**等真加了第二种协议再换成下拉**（已排进 TODO） |
-| 模型行「视觉」标签 | 传输层只有文本 part，**没有图像输入**（无 `image_url`） | **不摆**（摆了就是假能力） |
+| 模型行「视觉」标签 | 传输层只有文本 part，**没有图像输入**（无 `image_url`）——⚠️ **2026-09-28 更正**：后半句当时就写错了，`image_url` part 一直在类型里（`client.ts:18` 的 `ChatContentPart`）；当年真缺的是「**产品请求要不要带图**」的**声明位**，后来也补上了（`models[].vision` → `LlmClient.supportsVision`）。一直缺的是「**它到底会不会看图**」的**实测** ⇒ 那是 `G7-10`（**`spec/provider-probe.md`**）做的真测；能力**推导**是 `G7-19` | **不摆**（摆了就是假能力） |
 | 参考图里的提供方分组（智谱 / 自定义供应商） | daluo 没有「提供方家族」这个概念 | **不摆**（单列一表；当前那条标「当前」） |
 
 **抄了并且做成真的四件**：
@@ -1955,7 +1963,10 @@ core 与页面两份档位表同值 / root 三变量 + `zoom` / **全表不许�
 **判据**：`packages/server/test/provider-models.test.ts`（9 条，含真起服务的 CRUD 往返、409 两条、
 `compactBudgetForModel` 真输入、接线断言）+ `packages/cli/test/provider-models.test.ts`（10 条：归一化与
 `windowTokensForModel`）+ `ui-dsh-metrics.test.ts` 里三条翻面（列表形态 → 左栏+详情卡、测连通、如实提示）
-与新增一条「点外收起」守卫。**变异（规则必红过）**：①删掉「模型级窗口优先」那行 ⇒ `compactBudgetForModel`
+与新增一条「点外收起」守卫。⚠️ **2026-09-28 升级**：「测连通」那条已随
+`POST /provider/test` 改成**三步探测**（`spec/provider-probe.md`，`G7-10`）重写为**分解显示**
+（清单 N 个 / 补全通哪个型号 / 视觉真测原话 + 真值 / provider 原话），并同片新增
+「每模型行给了视觉真测入口」一条断言。**变异（规则必红过）**：①删掉「模型级窗口优先」那行 ⇒ `compactBudgetForModel`
 判据红（**exit=1**）；②run 装配退回 `compact`（装配期常量）⇒ 接线判据红（**exit=1**）。
 
 **同片修掉的一处真 bug（同一类今天咬了两次）**：点左栏的提供方行、或模型行上的编辑/删除/开关，

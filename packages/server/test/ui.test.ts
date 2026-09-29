@@ -10,6 +10,7 @@ import { createDaluoServer } from '../src/server.ts'
 import { UI_JS, uiHtml } from '../src/ui.ts'
 import { BRAND_FAVICON_DARK, BRAND_FAVICON_LIGHT, BRAND_MARK_BOX, BRAND_MARK_PATH } from '../src/brand.ts'
 import * as coreExports from '@daluo/core/internal'
+import { configFilePath, saveUserConfig } from '@daluo/core/internal'
 
 /**
  * Web UI 第一片（spec/web-ui.md）：页面与脚本真的发得出来、**真的接了那几个端点**、
@@ -1712,10 +1713,13 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
       })
       expect(r.status).toBe(200)
-      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
+      const j = (await r.json()) as { ok: boolean; modelsOk: boolean; completionOk: boolean; errors: string[]; ms: number }
       expect(j.ok).toBe(false)
-      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
-      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
+      expect(j.modelsOk, '清单这一步就没过去').toBe(false)
+      const allErrors = j.errors.join(' | ')
+      expect(allErrors, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
+      expect(allErrors, '401 也别被改写成"未知错误"').toContain('401')
+      expect(j.errors.length, '"清单失败"与"没型号可探"各自如实记（不合并、不吞）').toBeGreaterThanOrEqual(2)
       // 非法 baseUrl 直接 400（连试都不试）
       const bad = await fetch(`${base}/provider/test`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
@@ -1729,13 +1733,22 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
     }
   }, 60_000)
 
-  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
+  it('★ 测连通：清单 + 一次最小补全都成了才算「通」；型号按 点名 > 声明 > 首个启用 定', async () => {
     const home = await tempHome()
     const project = join(home, 'proj')
     const cfgHome = join(home, 'cfg')
     await mkdir(project)
-    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
-    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
+    // 桩按 URL 分派：/models 走 GET（无体），其余 chat completions 走 POST（记体）
+    const seen: { url: string; body: Record<string, unknown> | undefined }[] = []
+    const stub = (async (url: string, init: RequestInit) => {
+      seen.push({ url, body: typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined })
+      if (url.includes('/models')) return new Response(JSON.stringify({ data: [{ id: 'first-up' }, { id: 'second-up' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      // 「只列得出模型」的端点：清单好、补全没额度（这正是本片要区分的那个半成品状态）
+      if (url.includes('half.example')) return new Response('{"error":{"message":"insufficient quota"}}', { status: 401 })
+      // 刻意回**非 SSE 的 200**：走 client.ts 的既有容错（网关不认 stream ⇒ 按非流式解析）——探测照样算通
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'hi back' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, stub)
     const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -1743,36 +1756,91 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
     })
     const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
-    try {
-      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
+    const test = async (body: unknown) => {
       const r = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
       })
-      expect(r.status).toBe(200)
-      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
-      expect(j.ok).toBe(false)
-      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
-      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
-      // 非法 baseUrl 直接 400（连试都不试）
-      const bad = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
-      })
-      expect(bad.status).toBe(400)
-      // 无 cookie → 401
-      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
+      return (await r.json()) as {
+        ok: boolean; models: string[]; modelsOk: boolean; completionOk: boolean
+        probedModel?: string; latencyMs?: number; visionTested?: boolean
+        visionAnswer?: string; visionGroundTruth?: string; errors: string[]; ms: number
+      }
+    }
+    try {
+      // ① 不给型号 ⇒ 清单第一个，且真发了一次 max_tokens:8 的最小补全
+      const j = await test({ baseUrl: 'https://ok.example/v1' })
+      expect(j.ok, '清单 + 补全都成 ⇒ 才算通（只列得出模型不算通）').toBe(true)
+      expect(j.modelsOk).toBe(true)
+      expect(j.models, '清单如实回').toEqual(['first-up', 'second-up'])
+      expect(j.completionOk).toBe(true)
+      expect(j.probedModel, '不点名 ⇒ 清单第一个').toBe('first-up')
+      expect(j.errors, '全成功 ⇒ 一条错都没有').toEqual([])
+      expect(typeof j.latencyMs).toBe('number')
+      const post = seen.filter((s) => s.body !== undefined).at(-1)!.body!
+      expect(post['model']).toBe('first-up')
+      expect(post['max_tokens'], '最小补全只要 8 个 token').toBe(8)
+      expect(((post['messages'] as { content: unknown }[])[0]!).content, '探的是"能不能出话"，一句话就够').toBe('hi')
+
+      // ② 点名型号优先（表单里那一行也能直接测，不必先保存）
+      const j2 = await test({ baseUrl: 'https://ok.example/v1', model: 'second-up' })
+      expect(j2.probedModel, '点名的盖过清单第一个').toBe('second-up')
+
+      // ③ vision:true ⇒ 体里带**内置那张图**、max_tokens 放宽到 100、真值随报告回（服务端不判分）
+      const j3 = await test({ baseUrl: 'https://ok.example/v1', model: 'second-up', vision: true })
+      const vpost = seen.filter((s) => s.body !== undefined).at(-1)!.body!
+      expect(JSON.stringify(vpost), '内置 16×16 纯红图真上了线').toContain('data:image/png;base64,')
+      expect(vpost['max_tokens'], '一句描述比 "hi" 长').toBe(100)
+      expect(j3.visionTested).toBe(true)
+      expect(j3.visionGroundTruth, '真值要摆出来给人眼核对').toContain('16×16')
+      expect(j3.visionAnswer).toBe('hi back')
+
+      // ④ **只列得出模型不算通**：清单 200 但补全 401 ⇒ `ok` 必须是 false。
+      //    这条钉的正是本片要修的那个错——改前「列得出模型」就报「通」，保存后第一次真跑才发现不通。
+      //    （写第一版时这里漏了：成功用例里 modelsOk 与 completionOk **都为真** ⇒ `ok = modelsOk` 这种
+      //     回退**杀不掉**——变异 M8 当场存活照出来的，补上这条才有区分力。）
+      const j4 = await test({ baseUrl: 'https://half.example/v1' })
+      expect(j4.modelsOk, '清单这一步确实成了').toBe(true)
+      expect(j4.completionOk, '但这把 key 出不了话').toBe(false)
+      expect(j4.ok, '只成一半 ⇒ 不算通').toBe(false)
+      expect(j4.errors.join(' | '), '上游原话照转').toContain('insufficient quota')
     } finally {
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
     }
   }, 60_000)
 
-  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
+  it('★ 测连通：已保存的条目按 声明的型号 > 首个启用 选；拿的是存着的那把 key（表单里是空串 = 不改动）', async () => {
     const home = await tempHome()
     const project = join(home, 'proj')
     const cfgHome = join(home, 'cfg')
     await mkdir(project)
-    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
-    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
+    await mkdir(cfgHome, { recursive: true })
+    // 两条已保存的提供方：甲**声明了**型号；乙没声明（⇒ 取首个启用，跳过 enabled:false 那条）
+    await saveUserConfig(configFilePath(cfgHome), {
+      providers: [
+        {
+          id: 'p-jia', name: '甲', baseUrl: 'https://jia.example/v1', apiKey: 'sk-jia',
+          model: '声明型号',
+          models: [{ name: '被关掉的甲1', enabled: false }, { name: '启用的甲2' }],
+        },
+        {
+          id: 'p-yi', name: '乙', baseUrl: 'https://yi.example/v1', apiKey: 'sk-yi',
+          models: [{ name: '被关掉的乙1', enabled: false }, { name: '启用的乙2' }],
+        },
+      ],
+      activeProviderId: 'p-jia',
+    })
+    const seen: { url: string; auth: string; body: Record<string, unknown> | undefined }[] = []
+    const stub = (async (url: string, init: RequestInit) => {
+      seen.push({
+        url,
+        auth: JSON.stringify(init.headers ?? {}),
+        body: typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined,
+      })
+      if (url.includes('/models')) return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, stub)
     const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -1780,60 +1848,23 @@ describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
     })
     const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
-    try {
-      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
+    const probeModel = async (body: unknown) => {
       const r = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body),
       })
-      expect(r.status).toBe(200)
-      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
-      expect(j.ok).toBe(false)
-      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
-      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
-      // 非法 baseUrl 直接 400（连试都不试）
-      const bad = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
-      })
-      expect(bad.status).toBe(400)
-      // 无 cookie → 401
-      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
-    } finally {
-      server.closeAllConnections()
-      await new Promise<void>((r) => server.close(() => r()))
+      return (await r.json()) as { ok: boolean; probedModel?: string }
     }
-  }, 60_000)
-
-  it('★ 测连通：不通时**如实转出 provider 的原话**（不吞、不美化）', async () => {
-    const home = await tempHome()
-    const project = join(home, 'proj')
-    const cfgHome = join(home, 'cfg')
-    await mkdir(project)
-    const failing = (async () => new Response('{"error":{"message":"invalid api key"}}', { status: 401 })) as unknown as typeof fetch
-    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, failing)
-    const server = createDaluoServer({ llm, cwd: project, guardian: false, configHome: cfgHome })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
-    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    const auth = await fetch(`${base}/auth`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }),
-    })
-    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
     try {
-      // 不通也要 200（"通不通"是**结果**，不是 HTTP 错误）+ ok:false + provider 的原话在里面
-      const r = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'https://bad.example/v1' }),
-      })
-      expect(r.status).toBe(200)
-      const j = (await r.json()) as { ok: boolean; error: string; ms: number }
-      expect(j.ok).toBe(false)
-      expect(j.error, 'provider 的原话要转出来（这是"为什么不通"的答案）').toContain('invalid api key')
-      expect(j.error, '401 也别被改写成"未知错误"').toContain('401')
-      // 非法 baseUrl 直接 400（连试都不试）
-      const bad = await fetch(`${base}/provider/test`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ baseUrl: 'ftp://x' }),
-      })
-      expect(bad.status).toBe(400)
-      // 无 cookie → 401
-      expect((await fetch(`${base}/provider/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(401)
+      // ① 只给 id ⇒ 用这条提供方**声明的**型号（不是清单第一个，也不是「首个启用」的）
+      expect((await probeModel({ id: 'p-jia' })).probedModel, '声明的型号优先').toBe('声明型号')
+      // ② 表单里点名的那一行盖过声明（「测这一行」的语义）
+      expect((await probeModel({ id: 'p-jia', model: '点名的' })).probedModel, '点名的盖过声明的').toBe('点名的')
+      // ③ 没声明 ⇒ 首个**启用**的（`enabled:false` 那条要跳过）
+      expect((await probeModel({ id: 'p-yi' })).probedModel, '没声明就取首个启用的').toBe('启用的乙2')
+      // ④ 打的是这条提供方自己的地址，且用的是**存着的那把 key**（表单里那把是空串，代表"不改动"）
+      const hit = seen.at(-1)!
+      expect(hit.url, '打到它自己的 baseUrl').toContain('yi.example')
+      expect(hit.auth, '拿存着的那把 key（不是被 elide 掉）').toContain('sk-yi')
     } finally {
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
