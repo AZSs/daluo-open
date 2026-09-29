@@ -106,3 +106,37 @@ describe('读侧展示：缓存命中率（prompt cache 是否生效的唯一观
     expect(text).toContain('排除首冷 1')
   })
 })
+
+describe('当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径', () => {
+  it('★ 每份报告带单一快照：有实测锚点 ⇒ 来源 usage、totalTokens 用实测值', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'press.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    const r = await usageForLog(file, 'press.jsonl')
+    // 锚点 = 100（seq3 那条 usage）；开销 0（日志里没有 prompt/system 事件，读侧不编造）；
+    // 增量 = seq4 那条 assistant 的 1 字符 ⇒ 1 tok ⇒ 总压力 = 100 − 0 + 1
+    expect(r.tokens?.baseline.kind).toBe('usage')
+    expect(r.tokens?.totalTokens).toBe(101)
+    expect(r.tokens?.logRevision).toBe(4)
+  })
+
+  it('★ renderUsage 多一行「当前压力」（含来源与带符号差额）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'press.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    const text = renderUsage([await usageForLog(file, 'press.jsonl')])
+    expect(text).toContain('当前压力 101 tok')
+    expect(text).toContain('来源 实测锚点')
+    expect(text).toContain('与锚点 -99') // 表层 est(4)=1 比锚点面价 100 小 ⇒ 负差
+  })
+
+  it('★ 损坏会话 ⇒ 不给快照（那份账本身不可信）⇒ 不多印那行', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'broken.jsonl')
+    await (await import('node:fs/promises')).writeFile(file, '{ not json\n', 'utf8')
+    const r = await usageForLog(file, 'broken.jsonl')
+    expect(r.corrupt).toBe(true)
+    expect(r.tokens).toBeUndefined()
+    expect(renderUsage([r])).not.toContain('当前压力')
+  })
+})

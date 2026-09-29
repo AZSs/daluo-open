@@ -21,7 +21,7 @@ this.roots = [
 ```
 
 `extraRoots` 这个缝**存在**，但：①`Root` 类型**没有导出**（外部拿不到这个类型）；②**全仓只有一处**
-建 provider——`packages/cli/src/cli-shared.ts:221` 的 `new FileSystemSkillProvider({ cwd })`，
+建 provider——`packages/cli/src/cli-shared.ts:227` 的 `new FileSystemSkillProvider({ cwd })`，
 **根一个都没多传**；③更要紧的是，**服务端那条路一个技能都不传**：`runner.ts` 收 `input.skills`
 （`:698`），而 `packages/server/src/server.ts` 全文**没有 `skills` 这个词**——于是 HTTP 会话
 `skillCandidates = []`，**技能工具压根不注册**。

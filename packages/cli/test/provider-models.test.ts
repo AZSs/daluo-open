@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   normalizeProviderModels,
+  normalizeCharsPerToken,
   windowTokensForModel,
+  charsPerTokenForModel,
   loadUserConfig,
   saveUserConfig,
   type ProviderEntry,
@@ -138,5 +140,100 @@ describe('落盘往返：清单与开关写得进读得出（缺省不留噪声�
     const user = await loadUserConfig(file)
     expect(user.providers).toHaveLength(1)
     expect(user.providers?.[0]?.models).toEqual([{ name: 'good', contextWindowTokens: '8000' }])
+  })
+})
+
+describe('normalizeCharsPerToken：字符串与数字都收，坏值丢 undefined', () => {
+  it('★ 合法（字符串/数字）都保留字面量（去空白）', () => {
+    expect(normalizeCharsPerToken('2')).toBe('2')
+    expect(normalizeCharsPerToken(2.5)).toBe('2.5') // 数字形态也认（手写 json 常见）
+    expect(normalizeCharsPerToken(' 3 ')).toBe('3')
+    expect(normalizeCharsPerToken(64)).toBe('64') // 上界含（区间是 (0, 64]）
+  })
+
+  it('★ 坏值一律 undefined（不抛——手改坏一项不该让整份配置读不出来）', () => {
+    expect(normalizeCharsPerToken('')).toBeUndefined()
+    expect(normalizeCharsPerToken('  ')).toBeUndefined()
+    expect(normalizeCharsPerToken('abc')).toBeUndefined()
+    expect(normalizeCharsPerToken('0')).toBeUndefined()
+    expect(normalizeCharsPerToken(-1)).toBeUndefined()
+    expect(normalizeCharsPerToken(65)).toBeUndefined() // 超上限 64
+    expect(normalizeCharsPerToken(Infinity)).toBeUndefined()
+    expect(normalizeCharsPerToken(undefined)).toBeUndefined()
+    expect(normalizeCharsPerToken(null)).toBeUndefined()
+    expect(normalizeCharsPerToken({})).toBeUndefined()
+  })
+})
+
+describe('charsPerTokenForModel：模型级 > 提供方级 > 没声明', () => {
+  const provider: ProviderEntry = {
+    id: 'p1',
+    name: 'x',
+    baseUrl: 'https://x/v1',
+    charsPerToken: '2',
+    models: [
+      { name: 'dense', charsPerToken: '1.5' },
+      { name: 'plain' },
+      { name: 'off', charsPerToken: '3', enabled: false },
+    ],
+  }
+
+  it('★ 当前模型声明了密度 ⇒ 用它（不是提供方那个）', () => {
+    expect(charsPerTokenForModel(provider, 'dense')).toBe('1.5')
+  })
+
+  it('★ 那条模型没声明 ⇒ 落提供方级（不是 undefined）', () => {
+    expect(charsPerTokenForModel(provider, 'plain')).toBe('2')
+    expect(charsPerTokenForModel(provider, '从不存在的模型')).toBe('2')
+    expect(charsPerTokenForModel(provider, '')).toBe('2')
+  })
+
+  it('★ 关掉的模型不算数（它的密度不该还能改估算）', () => {
+    expect(charsPerTokenForModel(provider, 'off')).toBe('2')
+  })
+
+  it('★ 没有提供方 ⇒ undefined（由 charsPerTokenOf 落缺省 4，不在这里猜）', () => {
+    expect(charsPerTokenForModel(undefined, 'dense')).toBeUndefined()
+    expect(charsPerTokenForModel({ id: 'p', name: 'n', baseUrl: 'https://x/v1' }, 'm')).toBeUndefined()
+  })
+})
+
+describe('密度声明进模型清单与提供方条目（白名单不静默丢）', () => {
+  it('★ normalizeProviderModels 搬 charsPerToken；坏值丢掉', () => {
+    expect(normalizeProviderModels([
+      { name: 'a', charsPerToken: '2' },
+      { name: 'b', charsPerToken: '0' }, // 坏 → 丢
+      { name: 'c', charsPerToken: 1.5 }, // 数字也认
+    ])).toEqual([
+      { name: 'a', charsPerToken: '2' },
+      { name: 'b' },
+      { name: 'c', charsPerToken: '1.5' },
+    ])
+  })
+
+  it('★ loadUserConfig：提供方级密度归一化（数字也收、坏值丢）', async () => {
+    const file = await tempFile()
+    await writeFile(file, JSON.stringify({
+      providers: [
+        { id: 'p1', baseUrl: 'https://ok/v1', charsPerToken: 2 },
+        { id: 'p2', baseUrl: 'https://bad/v1', charsPerToken: '0' },
+      ],
+    }))
+    const user = await loadUserConfig(file)
+    expect(user.providers?.[0]?.charsPerToken).toBe('2')
+    expect('charsPerToken' in (user.providers?.[1] ?? {})).toBe(false)
+  })
+
+  it('★ 落盘往返：密度声明保真', async () => {
+    const file = await tempFile()
+    const entry: ProviderEntry = {
+      id: 'p1',
+      name: 'x',
+      baseUrl: 'https://x/v1',
+      charsPerToken: '1.5',
+      models: [{ name: 'm', charsPerToken: '2' }],
+    }
+    await saveUserConfig(file, { providers: [entry], activeProviderId: 'p1' })
+    expect(await loadUserConfig(file)).toEqual({ providers: [entry], activeProviderId: 'p1' })
   })
 })

@@ -15,7 +15,7 @@ import {
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { renameSession, setArchived } from '@daluo/core/internal'
-import { makeNewSessionLogFile, toolResultsDirOf, setupSession } from './cli-shared.ts'
+import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 
@@ -276,7 +276,9 @@ export async function chatMain(argv: string[]): Promise<void> {
   const s = await setupSession({ cwd, sessionId, confirm: ask.confirm })
   const { llm, decision, memory, assembly } = s
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
-  const tokenEstimator = new TokenEstimator() // 压缩阈值 token 估算：跨轮累积实测比值
+  // 压缩阈值 token 估算：跨轮累积实测比值。**初始密度来自配置声明**（`spec/token-meter.md` §Solution 3，
+  // `P1-28`）——中文密集的模型一次说清就不用等 EMA 收敛；没声明时 `charsPerTokenOf` 回缺省 4（行为逐字不变）。
+  const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig))
   const logFile = isNew ? makeNewSessionLogFile(cwd, ts) : resume
   try {
     await chatLoop({
