@@ -97,6 +97,20 @@ function runCli(cwd: string, home: string, extraEnv: Record<string, string>): Ru
   return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}` }
 }
 
+/**
+ * 真起一次 `daluo <args…>`（参数任意）——量**用法错**那类退出码用。
+ * 挑 `--trust` 跳信任门与**凭证引导之前**就分派出去的子命令 ⇒ 不碰网络、不碰用户配置 ⇒ 确定性。
+ */
+function runCliArgs(cwd: string, home: string, args: string[]): RunResult {
+  const r = spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home },
+    timeout: 30_000,
+  })
+  return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}` }
+}
+
 describe('致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2）', () => {
   it('★ network：base URL 指向没人听的端口 ⇒ exit 1（不许被当成成功）', async () => {
     const cwd = await tempDir()
@@ -149,7 +163,7 @@ describe('致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2
  */
 
 describe('run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless，spec/b1-cli.md）', () => {
-  it('★ 撞轮次预算：模型一直调工具、从不收尾 ⇒ exit 1 + 一行如实说明', async () => {
+  it('★ 撞轮次预算：模型一直调工具、从不收尾 ⇒ exit 53 + 一行如实说明', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
     // `tool` 档：每次都只要求调工具（永不收尾）⇒ 由轮次预算收场
@@ -161,7 +175,7 @@ describe('run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless�
         DALUO_LLM_MODEL: 'm',
         DALUO_SESSION_MAX_TURNS: '2',
       })
-      expect(r.status, `被预算截断必须非 0（实际 ${r.status}）；输出：${r.output.slice(-500)}`).toBe(1)
+      expect(r.status, `被轮数预算截断必须是 53（不是通用的 1）；实际 ${r.status}；输出：${r.output.slice(-500)}`).toBe(53)
       expect(r.output, '要说清是「没干完」，而不是只丢一个码').toContain('本次 run 未完成')
     } finally {
       await mock.close()
@@ -186,4 +200,26 @@ describe('run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless�
       await mock.close()
     }
   }, 90_000)
+})
+
+/**
+ * **输入错误 ⇒ 42**（G9-03）：与「一般错误 1」分开 ⇒ 脚本能一眼分出「你参数写错了」。
+ *
+ * 走的是与上面同一条真进程路径，但刻意挑**不碰网络/不碰用户配置**的形状（`--trust` 跳信任门 +
+ * 不需要 LLM 凭证的用法错分支）⇒ 确定性（三档致命错误那个对照组见文件头）。
+ */
+describe('输入错误 ⇒ 42（G9-03：与「一般错误 1」分开，脚本可分支）', () => {
+  it('★ 未知命令 ⇒ exit 42（不是 1，更不是 0）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliArgs(cwd, home, ['bogus-command', '--trust'])
+    expect(r.status, `未知命令必须是 42（实际 ${r.status}）；输出：${r.output.slice(-400)}`).toBe(42)
+  }, 30_000)
+
+  it('★ `run` 缺 prompt ⇒ exit 42（顶层用法错与子命令用法错同码）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliArgs(cwd, home, ['run', '--trust'])
+    expect(r.status, `缺 prompt 必须是 42（实际 ${r.status}）；输出：${r.output.slice(-400)}`).toBe(42)
+  }, 30_000)
 })

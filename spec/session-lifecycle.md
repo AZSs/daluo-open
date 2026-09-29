@@ -79,7 +79,7 @@
 - CLI：`daluo session <sub>`（`packages/cli/src/session.ts`，对齐 `daluo workspace` 的形态）：
   `rename <file> <title>` / `fork <file> [--at <seq>]` / `archive <file>` / `unarchive <file>`。
   寻址 = 日志文件 basename（与 `--resume` 同语义，复用 `resolveResumeTarget` 补前缀）。
-  用户错（缺参/空 title/seq 越界/文件不存在）→ 一行可读错误 + exit 2。
+  用户错（缺参/空 title/seq 越界/文件不存在）→ 一行可读错误 + exit 42。
 - HTTP 端点**不在本块**：与 M1-4 的分页/API 面一起做（单做只能得到半截 API——M1-2 同款结论）。
 
 ### 决策 4：ls 的归档语义——缺省排除、显式取回
@@ -102,7 +102,7 @@
   ③省略 `--at` 而源**自己**停在半工具调用上 → 照常复制（不因源形状被拦）。
 - CLI E2E（真文件）：rename → restore 重放 title 在；archive 后 `ls` 不见、`ls --archived` 见、
   `unarchive` 后又见；fork 输出新文件名且 `--resume` 可续。
-- 空值纪律（对齐 workspace spec 自审 1e）：`session rename <file> ''` → exit 2，不静默。
+- 空值纪律（对齐 workspace spec 自审 1e）：`session rename <file> ''` → exit 42，不静默。
 
 ## Out of Scope
 
@@ -173,7 +173,7 @@
   queued 回合复用同一把锁，不重复宣告），`finally` 释放。为什么在 run 外层：它是「这一轮我在写」的宣告，
   而不是某一笔写入的互斥。
 - **写之前先看锁**：CLI 的 `queue add/edit/steer/rm` 与 `session rename/archive/unarchive` 在 append 前查
-  `liveWriterPid`——有活着的写者就**如实拒绝**（可读文案含对方 pid、exit 2）；服务端的会话行操作也把锁并进
+  `liveWriterPid`——有活着的写者就**如实拒绝**（可读文案含对方 pid、exit 42）；服务端的会话行操作也把锁并进
   「在跑吗」那道 409 里（这样另一个 `serve`/CLI 正写着同一条会话时，这边也不会写坏）。
 - **陈旧锁当没有**：`kill(pid, 0)` 判活，死进程留下的锁**顺手清掉**——一次崩溃不该把会话永久锁死。
 - **为什么是拒绝而不是等**：会话是**长事务**（一轮可能几分钟起），「再加一行」不该等它——等它结束是用户的选择，
@@ -183,7 +183,7 @@
 会误判成活着，那也只是多拒绝一次，不会写坏日志）、**拿不到锁文件时 fail-soft**（真写冲突仍由
 `EventLog` 的身份校验兜底）。
 
-判据：①另一个进程持锁 → CLI `add` 拒绝（exit 2）、错误里带对方 pid、**日志一个字节没动**，写者走后能加
+判据：①另一个进程持锁 → CLI `add` 拒绝（exit 42）、错误里带对方 pid、**日志一个字节没动**，写者走后能加
 （阳性对照：不是永远拒绝）；②陈旧锁（死 pid）当没有并清掉；③服务端在外部写者持锁时回 409。
 
 ## 演进：撕裂 turn 的**语义级闭合**（P0-5，2026-09-21）

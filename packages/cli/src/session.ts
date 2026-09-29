@@ -12,6 +12,7 @@ import { basename } from 'node:path'
 import { EventLog, LifecycleUserError, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, setArchived, writerBusyMessage } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
+import { EXIT } from './exit-codes.ts'
 
 export function sessionUsage(): string {
   return '用法: daluo session <子命令>\n' +
@@ -39,7 +40,7 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
   const { command: sub, positional, options, missingValues } = parseCliArgs(argv, { valueOptions: ['at'] })
   if (sub === undefined) {
     io.err(sessionUsage())
-    return 2
+    return EXIT.input
   }
   try {
     switch (sub) {
@@ -48,17 +49,17 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const title = positional[1]
         if (target === undefined || title === undefined) {
           io.err('daluo session rename: 用法 `daluo session rename <日志文件> <名字>`')
-          return 2
+          return EXIT.input
         }
         const file = resolveResumeTarget(target, io.cwd)
         if (!existsSync(file)) {
           io.err(`daluo session rename: 会话文件不存在：${file}（先 \`daluo ls\` 看文件名）`)
-          return 2
+          return EXIT.input
         }
         const 写者 = liveWriterPid(file)
         if (写者 !== undefined) {
           io.err(`daluo session rename: ${writerBusyMessage(写者)}`)
-          return 2
+          return EXIT.input
         }
         await renameSession(await EventLog.restore(file), title) // 空 title 在 core 拒（单一校验来源）
         io.out(`已改名：${target} → ${title}`)
@@ -68,17 +69,17 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const target = positional[0]
         if (target === undefined) {
           io.err('daluo session fork: 用法 `daluo session fork <日志文件> [--at <seq>]`')
-          return 2
+          return EXIT.input
         }
         if (missingValues.has('at')) {
           // `--at` 后面没跟值：**不能**静默当布尔（fork 整个会话的语义被悄悄换掉）
           io.err('daluo session fork: `--at` 缺值（要 fork 整个会话就整个省略 --at）')
-          return 2
+          return EXIT.input
         }
         const sourceFile = resolveResumeTarget(target, io.cwd)
         if (!existsSync(sourceFile)) {
           io.err(`daluo session fork: 会话文件不存在：${sourceFile}（先 \`daluo ls\` 看文件名）`)
-          return 2
+          return EXIT.input
         }
         const atRaw = options.get('at')
         let atSeq: number | undefined
@@ -86,7 +87,7 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
           atSeq = Number(atRaw)
           if (!Number.isInteger(atSeq)) {
             io.err(`daluo session fork: --at 须为整数序号（收到 "${atRaw}"）`)
-            return 2
+            return EXIT.input
           }
         }
         // 新文件 s-<ts>.jsonl（同 run/chat 约定）。**文件名即身份**（core 的 forkSession 取 basename 当
@@ -105,17 +106,17 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const target = positional[0]
         if (target === undefined) {
           io.err(`daluo session ${sub}: 用法 \`daluo session ${sub} <日志文件>\``)
-          return 2
+          return EXIT.input
         }
         const file = resolveResumeTarget(target, io.cwd)
         if (!existsSync(file)) {
           io.err(`daluo session ${sub}: 会话文件不存在：${file}（先 \`daluo ls\` 看文件名）`)
-          return 2
+          return EXIT.input
         }
         const 写者2 = liveWriterPid(file)
         if (写者2 !== undefined) {
           io.err(`daluo session ${sub}: ${writerBusyMessage(写者2)}`)
-          return 2
+          return EXIT.input
         }
         await setArchived(await EventLog.restore(file), sub === 'archive')
         if (sub === 'archive') {
@@ -127,14 +128,14 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
       }
       default: {
         io.err(`daluo session: 未知子命令 ${sub}\n${sessionUsage()}`)
-        return 2
+        return EXIT.input
       }
     }
   } catch (error) {
-    // core 拒的用户级错误（空 title / --at 越界 / 源是空会话 / 目标已存在…）→ 可读一行 + exit 2
+    // core 拒的用户级错误（空 title / --at 越界 / 源是空会话 / 目标已存在…）→ 可读一行 + exit 42
     if (error instanceof LifecycleUserError) {
       io.err(`daluo session: ${error.message}`)
-      return 2
+      return EXIT.input
     }
     io.err(`daluo session: ${error instanceof Error ? error.message : String(error)}`)
     return 1

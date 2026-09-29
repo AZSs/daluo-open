@@ -48,10 +48,10 @@ describe('daluo rewind（CLI 面）', () => {
     expect(runSource).not.toContain('daluo rewind [--to')
   })
 
-  it('没有快照 → exit 2 + 说清为什么（不是静默空列表）', async () => {
+  it('没有快照 → exit 42 + 说清为什么（不是静默空列表）', async () => {
     const cwd = await tempDir()
     const c = collector(cwd)
-    expect(await runRewindCommand([], c.io)).toBe(2)
+    expect(await runRewindCommand([], c.io)).toBe(42)
     expect(c.err()).toContain('还没有快照')
   })
 
@@ -94,26 +94,26 @@ describe('daluo rewind（CLI 面）', () => {
     expect(await readFile(b, 'utf8')).toBe('b-v2') // ★ 没被连带回滚
   })
 
-  it('用法错误 → exit 2：--path 单独用 / 不认识的参数 / 缺值', async () => {
+  it('用法错误 → exit 42：--path 单独用 / 不认识的参数 / 缺值', async () => {
     const cwd = await tempDir()
     const a = collector(cwd)
-    expect(await runRewindCommand(['to'], a.io)).toBe(2) // 缺 <hash>
+    expect(await runRewindCommand(['to'], a.io)).toBe(42) // 缺 <hash>
     expect(a.err()).toContain('缺 <hash>')
 
     const b = collector(cwd)
-    expect(await runRewindCommand(['ls', '--path', 'a.txt'], b.io)).toBe(2) // --path 没跟 to
+    expect(await runRewindCommand(['ls', '--path', 'a.txt'], b.io)).toBe(42) // --path 没跟 to
     expect(b.err()).toContain('--path 只能跟着')
 
     const c = collector(cwd)
-    expect(await runRewindCommand(['rm-rf'], c.io)).toBe(2)
+    expect(await runRewindCommand(['rm-rf'], c.io)).toBe(42)
     expect(c.err()).toContain('不认识的子命令')
 
     const d = collector(cwd)
-    expect(await runRewindCommand(['ls', 'extra'], d.io)).toBe(2)
+    expect(await runRewindCommand(['ls', 'extra'], d.io)).toBe(42)
     expect(d.err()).toContain('不认识的参数')
 
     const e = collector(cwd)
-    expect(await runRewindCommand(['to', 'hash', 'extra'], e.io)).toBe(2)
+    expect(await runRewindCommand(['to', 'hash', 'extra'], e.io)).toBe(42)
     expect(e.err()).toContain('多余的位置参数')
   })
 

@@ -15,6 +15,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError, exitCodeForStopReason } from './errors.ts'
+import { EXIT } from './exit-codes.ts'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -150,7 +151,7 @@ async function main() {
     const workspaceRoot = cwdIdx >= 0 ? args[cwdIdx + 1] : undefined
     if (cwdIdx >= 0 && (workspaceRoot === undefined || workspaceRoot.startsWith('--'))) {
       console.error('daluo serve: `--cwd` 后面要给一个目录')
-      process.exitCode = 2
+      process.exitCode = EXIT.input
       return
     }
     await runServeCommand({ cwd: process.cwd(), ...(workspaceRoot === undefined ? {} : { workspaceRoot }), env: process.env, argPort: args[1] === '--cwd' || args[1] === workspaceRoot ? undefined : args[1] })
@@ -188,16 +189,16 @@ async function main() {
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
     )
-    process.exit(2) // usage 错误稳定退出码 2
+    process.exit(EXIT.input) // usage 错误稳定退出码（EXIT.input）
   }
   // 续跑（G5）：--resume 裸文件名补 .daluo/sessions 前缀；未给则开新会话
-  // 带值选项缺值 → fail loud exit 2（spec/b1-cli.md flag 语义）：此前降级成 flag 后无人校验，
+  // 带值选项缺值 → fail loud exit 42（spec/b1-cli.md flag 语义）：此前降级成 flag 后无人校验，
   // `daluo run "问" --resume` 会静默开新会话——丢了 resume 意图（对齐 chat「--resume 文件不存在 → fail loud」的精神）。
   // 必须放在 setupSession 之前：否则会话已装配，「静默开新会话」事实上已发生。
   const resumeMissing = missingValueError(parsed, 'resume')
   if (resumeMissing !== undefined) {
     console.error(`daluo run: ${resumeMissing}`)
-    process.exit(2)
+    process.exit(EXIT.input)
   }
   const resumeRaw = parsed.options.get('resume')
   const resumeLog = resumeRaw ? resolveResumeTarget(resumeRaw, process.cwd()) : undefined

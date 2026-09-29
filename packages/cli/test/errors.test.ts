@@ -149,14 +149,20 @@ describe('exitCodeForStopReason（对齐 claudecode headless 的终态退出码�
     expect(exitCodeForStopReason('plan-submitted')).toBe(0)
   })
 
-  it('★ 「没干完」的各档 ⇒ 1（逐档钉住，不是抽样）', () => {
+  it('★ 「没干完」的其余各档 ⇒ 1（逐档钉住，不是抽样）', () => {
     for (const reason of [
-      'budget-turns', 'budget-tokens', 'budget-time',
+      'budget-tokens', 'budget-time',
       'goal-incomplete', 'verification-missing',
       'denial-loop', 'repeat-loop', 'plan-unconverged', 'compaction-failed',
     ] as const) {
       expect(exitCodeForStopReason(reason), `${reason} 应非 0`).toBe(1)
     }
+  })
+
+  it('★ 轮数耗尽单独成 53（G9-03：脚本要能把它与「网络挂了」分开）', () => {
+    // 上游 gemini-cli headless 把「超出轮数限制」单列成 53（spec/b1-cli.md §2 码表）。这是本仓
+    // **唯一**一处码值不再是 1 的收尾档，所以单独一条钉住它（否则「拆出去」这件事本身没有判据）。
+    expect(exitCodeForStopReason('budget-turns')).toBe(53)
   })
 
   it('★ 收敛面：表里算成功的**只有** `plan-submitted` 一档（防止有人手滑把新档标成 0）', () => {
@@ -165,8 +171,10 @@ describe('exitCodeForStopReason（对齐 claudecode headless 的终态退出码�
     // 默认值会把新档静默归进某一侧，而漏报失败正是这条要防的事。
     const 成功档 = Object.entries(STOP_REASON_EXIT_CODES).filter(([, code]) => code === 0).map(([reason]) => reason)
     expect(成功档).toEqual(['plan-submitted'])
+    // 「非 0」那侧只允许两档：通用失败 `1` 与轮数超限 `53`。冒出别的码 = 有人加了未登记的口径。
+    const 允许的非零码 = new Set([1, 53])
     for (const [reason, code] of Object.entries(STOP_REASON_EXIT_CODES)) {
-      expect(code, `${reason} 的退出码只该是 0 或 1`).toBeLessThanOrEqual(1)
+      expect(code === 0 || 允许的非零码.has(code), `${reason} 的退出码 ${code} 不在允许集合 {0,1,53} 内`).toBe(true)
     }
   })
 })

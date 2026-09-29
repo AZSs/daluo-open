@@ -8,6 +8,7 @@
 import { listCheckpoints, restoreCheckpoint } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
+import { EXIT } from './exit-codes.ts'
 
 export function rewindUsage(): string {
   return '用法: daluo rewind <子命令>\n' +
@@ -40,17 +41,17 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
   if (missingValues.size > 0) {
     io.err(`daluo rewind: --${[...missingValues][0]} 后面缺少值`)
     io.err(rewindUsage())
-    return 2
+    return EXIT.input
   }
   if (command === undefined || command === 'ls') {
     if (command === 'ls' && positional.length > 0) {
       io.err(`daluo rewind ls: 不认识的参数 ${positional[0]}`)
-      return 2
+      return EXIT.input
     }
   } else if (command !== 'to') {
     io.err(`daluo rewind: 不认识的子命令 ${command}`)
     io.err(rewindUsage())
-    return 2
+    return EXIT.input
   }
 
   const to = command === 'to' ? positional[0] : undefined
@@ -58,17 +59,17 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
   if (command === 'to' && (to === undefined || to === '')) {
     io.err('daluo rewind to: 缺 <hash>（先用 `daluo rewind ls` 看一眼可用的快照）')
     io.err(rewindUsage())
-    return 2
+    return EXIT.input
   }
   if (command === 'to' && positional.length > 1) {
     io.err(`daluo rewind to: 多余的位置参数 ${positional.slice(1).join(' ')}（只接受一个 <hash>）`)
     io.err(rewindUsage())
-    return 2
+    return EXIT.input
   }
   if (path !== undefined && to === undefined) {
     io.err('daluo rewind: --path 只能跟着 `to <hash>` 用（它指的是「那个快照里的哪个文件」）')
     io.err(rewindUsage())
-    return 2
+    return EXIT.input
   }
 
   // 无子命令（或 ls）= 列表（缺省动作，最常用）
@@ -76,7 +77,7 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
     const listed = await listCheckpoints({ cwd: io.cwd })
     if (!listed.ok) {
       io.err(`daluo rewind: 还没有快照（${listed.reason ?? '影子仓库不存在'}）`)
-      return 2
+      return EXIT.input
     }
     if (listed.checkpoints.length === 0) {
       io.out('（还没有快照）')

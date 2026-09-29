@@ -26,11 +26,11 @@ s-1690000000001.jsonl  会话 s-1690000000001   3 事件  2026-09-09T09:30  「�
 
 ### 2. 错误分类 + exit codes
 
-CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判）：
+CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判）。**码表单一来源 = `packages/cli/src/exit-codes.ts` 的 `EXIT`**——上游教材是 **gemini-cli headless**（`.scratch/agent-gap-research/C-competitors.md:422`，出处 `docs/cli/headless.md`）：`0` 成功 / `1` 一般错误或 API 失败 / **`42` 输入错误** / **`53` 超出轮数限制**；本仓另加三个更细的档（都属「非 0 = 失败」，与上面四个不冲突）：`3` 配置 / `4` 日志损坏 / `130` 用户中断。
 
 | kind | 识别 | exit | hint |
 |---|---|---|---|
-| `usage` | 缺命令/缺 prompt/未知命令 | 2 | usage 文本 |
+| `usage` | **输入错误**：缺命令/缺 prompt/未知命令/未知动作/参数非法（含带值选项缺值） | **42** | usage 文本 |
 | `config` | zod 缺 `DALUO_LLM_*`（loadLlmConfig throw 的 issue path） | 3 | 项目根 `.env` 或环境配 `DALUO_LLM_BASE_URL/API_KEY/MODEL` |
 | `corrupt` | session log 损坏 / format version（EventLog restore throw） | 4 | 日志文件损坏（路径）；可忽略/删 |
 | `network` | fetch 失败 / ECONNREFUSED / 连接 | 1 | 检查网络 / base URL |
@@ -58,8 +58,9 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 ### 2.1 `daluo run` 的**收尾退出码**：按**终态**判（2026-09-21 定，依据上游实读）
 
 **口径**：`run` 收尾时按结构化 `RunStopReason` 决定退出码——**唯一算成功的档是 `plan-submitted`**
-（有意收尾：已交计划），其余各档（预算耗尽 / 目标未确认 / 循环熔断 / 计划未收敛 / 溢出熔断）
-一律 **1**；没有 `stopReason` = 正常跑完 = 0。致命错误仍走上面的分类器（1/2/3/4/130）。
+（有意收尾：已交计划）；**`budget-turns`（轮数耗尽）单列成 `53`**（上游 gemini-cli headless 把
+「超出轮数限制」单列，见 §2 码表），其余各档（预算 token/时间 / 目标未确认 / 循环熔断 / 计划未收敛 /
+溢出熔断）仍 **1**；没有 `stopReason` = 正常跑完 = 0。致命错误仍走上面的分类器（42/1/3/4/130）。
 
 **上游依据（逐行读过，不凭记忆）**——claudecode 是本仓指定的教材：
 
@@ -93,10 +94,10 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 - usage 文本列全命令：`daluo run "<prompt>"` / `daluo chat [--resume <log>]` / `daluo tui` / `daluo ls` /
   **`daluo usage [<会话文件>]`**（2026-09-14 加：会话 token 用量表，消费 `message/assistant.usage`——
   见 spec/session-event.md 演进节）/ `daluo mcp` / `daluo config`。
-- run 无 prompt、未知命令 → usage（exit 2，fail loud——现状已如此，整理进 usage）。
+- run 无 prompt、未知命令 → usage（exit 42，fail loud——现状已如此，整理进 usage）。
 - **flag 语义（2026-09-15 补）**：未知 `--flag` 按**布尔语义**处理、**不消费**后续位置参数
   （`--dry-run dir` 的 `dir` 仍是位置参数——只有显式注册的带值选项才吃值）；
-  带值选项（如 `--resume`）**缺值一律报错 exit 2**，不静默降级成 flag
+  带值选项（如 `--resume`）**缺值一律报错 exit 42**，不静默降级成 flag
   （否则 `daluo run "问" --resume` 会静默开新会话，丢了 resume 意图——对齐 chat 的
   `--resume 文件不存在 → fail loud` 精神）。`parseCliArgs` 接受按命令注入的 `valueOptions`
   （如 workspace 的 `--title`/`--before`），子命令不另起第二套解析器。
@@ -109,8 +110,8 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 
 - **在哪测**：`packages/cli/test/ls.test.ts`（7 用例）+ `packages/cli/test/errors.test.ts`（6 用例）（纯函数；vitest 根跑已含 cli）。
 - **ls 测试**：seedSession（EventLog.append）造 2 会话 → listSessions 按 lastActive desc + fold 态末条消息摘要正确（末条 assistant text / user 原句两况）；空目录/目录不存在 → []；损坏文件 → 标 corrupt 且不中断其它会话；非 .jsonl 忽略。
-- **错误分类测试**：真实错误形态——`loadLlmConfig({})` zod throw（config, exit 3）、`EventLog.restore` 损坏日志 throw（corrupt, exit 4）、`new Error('fetch failed', {cause: ECONNREFUSED})`（network, exit 1）、AbortError（timeout, exit 1）、unknown（exit 1）；非 Error 字符串兜底不崩。
-- **接线**：run.ts 顶层 catch 用 classifyCliError 打印 hint + `process.exit(exitCode)`；usage（无命令/无 prompt/未知命令）exit 2。chat 的 `--resume` 文件不存在仍 throw → unknown（参数/文件环境错，不做 usage 特判）。
+- **错误分类测试**：真实错误形态——`loadLlmConfig({})` zod throw（config, exit 3）、`EventLog.restore` 损坏日志 throw（corrupt, exit 4）、`new Error('fetch failed', {cause: ECONNREFUSED})`（network, exit 1）、AbortError（interrupted, exit 130）、unknown（exit 1）；非 Error 字符串兜底不崩。
+- **接线**：run.ts 顶层 catch 用 classifyCliError 打印 hint + `process.exit(exitCode)`；usage（无命令/无 prompt/未知命令）exit 42。chat 的 `--resume` 文件不存在仍 throw → unknown（参数/文件环境错，不做 usage 特判）。
 - **seam 确认**：listSessions(sessionsDir)/summarize/truncate + classifyCliError(error) 纯函数——不碰 process.cwd/exit，可注入可测；printSessions 是薄打印壳。
 
 ## Out of Scope
@@ -124,3 +125,31 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 
 - **真用核心**：ls 摘要经 EventLog.restore（fold/snapshot/state），不是空壳重造解析；corrupt 单会话容错是管理视图该有的韧性（ls 不该被一个坏会话炸掉整表）。
 - 防糊弄：ls 测试断言「会话 A 的摘要 = A 会话 fold 态末条消息」，证明真从日志重放而非假列。
+
+## 演进
+
+### 2026-09-29：退出码规范化（`G9-03`）——输入错误 `42` / 轮数超限 `53` 单列
+
+**问题**：`run` 收了尾但「没干完」时，`budget-turns`（轮数耗尽）与一般错误同为 `1` ⇒ 脚本/CI **分不出
+「撞了轮数上限」和「网络挂了」**；而「输入错误」当时是 `2`，其码值只是本仓约定，不是从上游取的契约。
+上游 gemini-cli headless 把这两类**单列**（`42` / `53`）。
+
+**做法**：把码值收敛成**一张表**——新增 `packages/cli/src/exit-codes.ts` 的 `EXIT`
+（`ok` 0 / `error` 1 / `config` 3 / `corrupt` 4 / `input` 42 / `turnLimit` 53 / `interrupted` 130），
+`errors.ts`（含 `STOP_REASON_EXIT_CODES`）与八个子命令模块（`run` / `auth` / `memory-grants` / `queue` /
+`rewind` / `session` / `workspace` / `worktree`）**一律改为引用常量**，不再散落字面量。
+
+**破坏性变更（干净，不留兼容层）**：
+- 输入错误的码 **`2` → `42`**（顶层 usage 与各子命令的用法错一并改，避免「同一语义两个码」）。
+- `budget-turns` 的码 **`1` → `53`**；其余 stopReason 仍 `1`。
+- 其余档（`0` / `1` / `3` / `4` / `130`）**值不变**，只在语义上明确它们同属「非 0 = 失败」这一族。
+
+**边界（如实记）**：
+- 不是所有 `2` 都属于本仓 CLI 退出码：`bash` 工具里被调命令的 `2`（`spec/bash-background.md`）、
+  打包/闸脚本自身的 `2`（`spec/sandbox.md` / `spec/completeness-gate.md` / `spec/tech-stack.md`）
+  **都不是 CLI 退出码**，一个都没动。
+- `packages/cli/src/tui/keys.ts` 里那个 `return 2` 是 **UTF-8 字节长度**，不是退出码 —— 不动。
+
+**判据**：`packages/cli/test/errors.test.ts`（`EXIT` 表逐值钉 + `budget-turns` → 53 + 其余档 → 1 +
+唯一成功档 `plan-submitted`）、`packages/cli/test/exit-code-e2e.test.ts`（真子进程：撞轮次预算 → **53**；
+**新**：无 prompt 的用法错 → **42**）。

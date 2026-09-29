@@ -50,7 +50,7 @@ daluo 的 LLM 失败处理**没有类型**，只有两层各自为政的判定�
 - **`cause` 链解包**：`Tianshu-harness/src/api/error-classifier.ts:338-359`（`fetchCauseDetail`）——
   undici 的 `TypeError: fetch failed` 把真正的网络失败（`ECONNREFUSED` / `ENOTFOUND` / `ETIMEDOUT`）埋在
   `err.cause` 里，甚至还包一层 `AggregateError`（Happy Eyeballs 一地址一次）；不解包则上游**只看得到
-  「fetch failed」**。本仓 `cli/src/errors.ts:57-70` 的 `collectMessages`（含防环 + 深度上限）已解决同一问题。
+  「fetch failed」**。本仓 `cli/src/errors.ts:73-86` 的 `collectMessages`（含防环 + 深度上限）已解决同一问题。
 - **`Retry-After` 三形态**：`Tianshu-harness/src/api/error-classifier.ts:469-480`（数字秒 / HTTP-date /
   不可解析→undefined）、`opencode/packages/opencode/src/session/retry.ts:33-64`（`retry-after-ms` / 秒 / date）。
   **本仓已有等价物**（`llm/retry.ts` 的 `parseRetryAfterMs` 只认整数秒）——本片**不改**它（见 Out of Scope）。

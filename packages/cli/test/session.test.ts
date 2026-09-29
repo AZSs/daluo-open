@@ -12,7 +12,7 @@ import { resolveResumeTarget } from '../src/args.ts'
 /**
  * daluo session（spec/session-lifecycle.md 决策 3）：会话生命周期的 CLI 面——真文件 E2E。
  * rename → restore 重放 title 在；archive 后 ls 缺省不见 / --archived 见 / unarchive 后又见；
- * fork 输出新文件名且 --resume 可续；空 title / --at 越界 → exit 2 不静默。
+ * fork 输出新文件名且 --resume 可续；空 title / --at 越界 → exit 42 不静默。
  */
 
 const dirs: string[] = []
@@ -89,23 +89,23 @@ describe('daluo session：真文件 E2E', () => {
     expect(log.snapshot().at(-1)!.type).toBe('session/renamed')
   })
 
-  it('★ `session rename <file> \'\'` → exit 2，不静默（对齐 workspace spec 自审 1e 的空值纪律）', async () => {
+  it('★ `session rename <file> \'\'` → exit 42，不静默（对齐 workspace spec 自审 1e 的空值纪律）', async () => {
     const h = await harness()
     const name = await seed(h)
-    expect(await h.run(['rename', name, ''])).toBe(2)
+    expect(await h.run(['rename', name, ''])).toBe(42)
     expect(h.err.join('\n')).toContain('title')
     // 没有真的改名（重放无 title）
     expect((await EventLog.restore(resolveResumeTarget(name, h.cwd))).state.title).toBeUndefined()
   })
 
-  it('rename 缺参 / 文件不存在 / 纯空白 title → exit 2', async () => {
+  it('rename 缺参 / 文件不存在 / 纯空白 title → exit 42', async () => {
     const h = await harness()
-    expect(await h.run(['rename'])).toBe(2)
-    expect(await h.run(['rename', 's-1.jsonl'])).toBe(2)
-    expect(await h.run(['rename', 's-1.jsonl', 'x'])).toBe(2) // 文件不存在
+    expect(await h.run(['rename'])).toBe(42)
+    expect(await h.run(['rename', 's-1.jsonl'])).toBe(42)
+    expect(await h.run(['rename', 's-1.jsonl', 'x'])).toBe(42) // 文件不存在
     expect(h.err.join('\n')).toContain('不存在')
     const name = await seed(h)
-    expect(await h.run(['rename', name, '   '])).toBe(2) // 纯空白同空
+    expect(await h.run(['rename', name, '   '])).toBe(42) // 纯空白同空
   })
 
   it('★ archive 后 `daluo ls` 不见 / `--archived` 见 / unarchive 后又见', async () => {
@@ -148,17 +148,17 @@ describe('daluo session：真文件 E2E', () => {
     })
   })
 
-  it('★ --at 落在回合中间（工具还没拿到结果）→ exit 2，并给出最近的合法锚点', async () => {
+  it('★ --at 落在回合中间（工具还没拿到结果）→ exit 42，并给出最近的合法锚点', async () => {
     const h = await harness()
     const name = await seedWithTool(h)
-    expect(await h.run(['fork', name, '--at', '3'])).toBe(2)
+    expect(await h.run(['fork', name, '--at', '3'])).toBe(42)
     expect(h.err.join('\n')).toContain('落在回合中间')
     expect(h.err.join('\n')).toContain('最近的合法锚点：2 / 4') // 可行动，不让用户猜
     h.err.length = 0
     expect(await h.run(['fork', name, '--at', '4'])).toBe(0) // 边界处正常 fork
   })
 
-  it('fork 缺省 = 整个会话；--at 越界（<1 或 >末条）→ exit 2 不静默', async () => {
+  it('fork 缺省 = 整个会话；--at 越界（<1 或 >末条）→ exit 42 不静默', async () => {
     const h = await harness()
     const name = await seed(h) // seq 1..5
     expect(await h.run(['fork', name])).toBe(0)
@@ -167,24 +167,24 @@ describe('daluo session：真文件 E2E', () => {
     expect(whole.snapshot()).toHaveLength(5) // 1 条出生记录 + 源 [2..5] 复制（源自己那条 created 不抄）
     expect(whole.state.messages).toHaveLength(4)
 
-    expect(await h.run(['fork', name, '--at', '0'])).toBe(2)
-    expect(await h.run(['fork', name, '--at', '6'])).toBe(2)
+    expect(await h.run(['fork', name, '--at', '0'])).toBe(42)
+    expect(await h.run(['fork', name, '--at', '6'])).toBe(42)
     expect(h.err.join('\n')).toContain('越界')
-    expect(await h.run(['fork', name, '--at', 'x'])).toBe(2) // 非整数
+    expect(await h.run(['fork', name, '--at', 'x'])).toBe(42) // 非整数
   })
 
-  it('fork `--at` 缺值 → exit 2（不静默当布尔）', async () => {
+  it('fork `--at` 缺值 → exit 42（不静默当布尔）', async () => {
     const h = await harness()
     const name = await seed(h)
-    expect(await h.run(['fork', name, '--at'])).toBe(2)
+    expect(await h.run(['fork', name, '--at'])).toBe(42)
     expect(h.err.join('\n')).toContain('--at')
   })
 
-  it('用法错误：无子命令 / 未知子命令 → exit 2', async () => {
+  it('用法错误：无子命令 / 未知子命令 → exit 42', async () => {
     const h = await harness()
-    expect(await h.run([])).toBe(2)
+    expect(await h.run([])).toBe(42)
     expect(h.err.join('\n')).toContain('用法')
-    expect(await h.run(['bogus'])).toBe(2)
+    expect(await h.run(['bogus'])).toBe(42)
   })
 
   it('整个流程不碰 LLM 凭证 env（本地状态命令，与 ls/workspace 同组）', async () => {
