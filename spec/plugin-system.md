@@ -14,7 +14,7 @@
 
 | 入口 | 装配了什么 | 证据 |
 |---|---|---|
-| CLI/chat | `applyDefaultPolicy` + `applyGuardian` + `applyPostExecuteDiag` | `packages/cli/src/cli-shared.ts:194-207` |
+| CLI/chat | `applyDefaultPolicy` + `applyGuardian` + `applyPostExecuteDiag` | `packages/cli/src/cli-shared.ts:200-213` |
 | HTTP server | **内联** `decision.on('tools/pre-execute', createPolicy({...}))` + 同两个 | `packages/server/src/server.ts:530-540` |
 | MCP | 只有 `applyDefaultPolicy` | `packages/cli/src/mcp.ts:47` |
 

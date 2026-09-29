@@ -76,7 +76,7 @@ import {
 import { isWithinDir, liveWriterPid, probeProvider, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import { buildTrajectory, createAskChannel, createSessionGrants, type AskChannel, type SessionGrants } from '@daluo/core/internal'
+import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
 import { UI_JS, uiHtml } from './ui.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
@@ -3849,6 +3849,42 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             'content-length': String(bytes.byteLength),
           },
         })
+      },
+    },
+    {
+      method: 'GET',
+      path: '/tokens',
+      // **排在表末尾**：`/tokens` 与 `/trajectory` 是同类（读侧派生），但插在中间会**位移其后全部
+      // `file:line` 引用**——本仓 spec 有十来处引用 `server.ts:NNNN`（web-errors / provider-probe /
+      // run-registry / agent-parity…）。追加在末尾 = 那些引用一个都不用动（别把它挪回中间）。
+      //
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url } = ctx
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // 快照读（与 `/trajectory` 同口径）：文件不存在即 404——**不**照搬 `/events` 的「允许订阅尚未
+        // 创建的会话」（那是流，UI 会在会话创建前订阅；快照读拿一个空账只会掩盖拼错的会话名）。
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}` })
+        let log: EventLog
+        try {
+          // 容忍末行撕裂（会话可能正在写）：账是读侧派生，不该因为半行而整条不可用
+          log = await EventLog.restore(file, { onTruncated: () => undefined })
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        // token 计量快照（spec/token-meter.md）：平铺返回（与 `/provider` 给分母对称）。
+        // 读侧用**仓库缺省密度**估算（`estimateTokens`）——声明的 `charsPerToken` 接的是会话内的
+        // `TokenEstimator`（压缩阈值那条路），读侧没有活会话的自校准状态。
+        return json(200, measureSessionTokens(log.snapshot(), estimateTokens))
       },
     },
   ]

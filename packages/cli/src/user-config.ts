@@ -57,6 +57,10 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   DALUO_LLM_VISION?: string
   /** 每模型视觉能力表（`模型=1|0,…`，由 models[].vision 生成）。 */
   DALUO_LLM_VISION_MODELS?: string
+  /** token 密度兜底（1 个 token 约多少字符，`spec/token-meter.md`，`P1-28`）。 */
+  DALUO_LLM_CHARS_PER_TOKEN?: string
+  /** 每模型密度表（`模型=值,…`，由 models[].charsPerToken 生成）。 */
+  DALUO_LLM_CHARS_PER_TOKEN_MODELS?: string
   /** 生成参数（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）：只从 env/.env 取。 */
   DALUO_LLM_MAX_TOKENS?: string
   DALUO_LLM_TEMPERATURE?: string
@@ -78,6 +82,10 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_VISION?: string
     /** 每模型视觉能力表（`模型=1|0,…`，由 models[].vision 生成；解析点在 LlmClient）。 */
     DALUO_LLM_VISION_MODELS?: string
+    /** token 密度兜底（1 个 token 约多少字符，`spec/token-meter.md`，`P1-28`）。 */
+    DALUO_LLM_CHARS_PER_TOKEN?: string
+    /** 每模型密度表（`模型=值,…`，由 models[].charsPerToken 生成；解析点在 `charsPerTokenOf`）。 */
+    DALUO_LLM_CHARS_PER_TOKEN_MODELS?: string
     /** 生成参数（输出侧）：只从 env/.env 取，用户配置不存它们。 */
     DALUO_LLM_MAX_TOKENS?: string
     DALUO_LLM_TEMPERATURE?: string
@@ -93,6 +101,13 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   // 窗口是 provider 属性，**与三键同链**（process.env > 用户配置 > 项目 .env）——它属于「配置提供商」这件事
   const win = input.processEnv.DALUO_LLM_CONTEXT_WINDOW_TOKENS ?? provider?.contextWindowTokens ?? dotenv.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (win) out.DALUO_LLM_CONTEXT_WINDOW_TOKENS = win
+  // token 密度（spec/token-meter.md §Solution 3，P1-28）：与窗口**同链**（process.env > 用户配置 > 项目 .env）
+  // ——「1 个 token 装多少字符」和「窗口多大」一样是**提供商/模型属性**，属于「配置提供商」这件事。
+  // 模型级声明编成表（与 VISION_MODELS 同款），由 `charsPerTokenOf` 现算。
+  const 密度 = input.processEnv.DALUO_LLM_CHARS_PER_TOKEN ?? provider?.charsPerToken ?? dotenv.DALUO_LLM_CHARS_PER_TOKEN
+  if (密度) out.DALUO_LLM_CHARS_PER_TOKEN = 密度
+  const declaredDensity = (provider?.models ?? []).filter((m) => m.charsPerToken !== undefined)
+  if (declaredDensity.length > 0) out.DALUO_LLM_CHARS_PER_TOKEN_MODELS = declaredDensity.map((m) => `${m.name}=${m.charsPerToken}`).join(',')
   // 视觉能力位（spec/mcp-client.md 决议节）：这里只编**兜底**（提供方条目 > env/.env）；
   // 模型级声明编成一张表（DALUO_LLM_VISION_MODELS）交给 LlmClient **现算**——
   // 这样换模型（withModel/会话内切换）时能力位跟着换，而 env 解析点不必重跑。

@@ -224,7 +224,7 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
 **决议**：走 **codex 那一支**（用户问的就是这个形状），并且把能力位放**每模型**：
 
 1. `ProviderModelEntry`（`core/src/session/user-config.ts:24`）加 `vision`——与 `contextWindowTokens` 同一格、
-   同一套「模型级优先于提供方级」的取法（现成先例：`cli/src/user-config.ts:81` 的层级）。
+   同一套「模型级优先于提供方级」的取法（现成先例：`cli/src/user-config.ts:89` 的层级）。
 2. 解析优先级：**会话当前模型** > 提供方条目 > `DALUO_LLM_VISION`（env 保留为兜底，不再当主机制）。
 3. 行为沿用现在的 omit：没声明视觉 ⇒ 一张都不读、都不发，只留说明行（与 codex 的占位文本同形）。
 4. **不做**「4xx 后重试删图」：那是事后补救且会把「声明写错」这件配置错误藏起来——上游 dsh 宁可报错也要暴露它；

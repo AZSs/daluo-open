@@ -1736,6 +1736,7 @@
     planModeOn = false; renderPlanChip() // 计划模式指示同理（上一场的开着/关着不能带过来）
     hideAsk(); hideRefs(); hideCmds()
     resetStats()
+    ctxSnap = null
     ctxUsed = null; renderCtx() // 上下文用量属于"这个会话"：分子清零，窗口由 loadContextWindow 重取
     $('rail').hidden = true
     $('tobottom').hidden = true
@@ -2750,16 +2751,31 @@
    * ctxWindow 是 provider 声明的窗口（GET /provider，取不到就是 null ⇒ 不画）。
    * 换会话要重取窗口（每个会话可能用不同模型/提供方）。
    */
-  var ctxUsed = null, ctxWindow = null
+  var ctxUsed = null, ctxWindow = null, ctxSnap = null
   function renderCtx() {
     var chip = $('ctxchip')
-    var pct = ctxPercent(ctxUsed, ctxWindow)
+    // 分子：有实测（SSE 里的 usage.promptTokens）先用它；没有则吃服务端快照（`GET /tokens` 的估算兜底）。
+    // 前端只有增量事件、算不了估算 ⇒ 估算一律来自服务端（spec/token-meter.md §Solution 2）。
+    var snap = ctxSnap !== null && typeof ctxSnap.totalTokens === 'number' ? ctxSnap.totalTokens : null
+    var used = ctxUsed !== null ? ctxUsed : snap
+    var pct = ctxPercent(used, ctxWindow)
     if (pct === null) { chip.hidden = true; chip.textContent = ''; return }
     chip.hidden = false
-    chip.textContent = '上下文 ' + pct + '%'
-    chip.title = '最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)
+    var 实测 = ctxUsed !== null
+    // 估算态加 `~`：那个数是估的，不该被读成实测（spec/token-meter.md §Solution 2）
+    chip.textContent = '上下文 ' + (实测 ? '' : '~') + pct + '%'
+    chip.title = 实测
+      ? '最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)
+      : '估算的上下文压力 ' + compactTokens(used) + ' / 窗口 ' + compactTokens(ctxWindow)
   }
   function loadContextWindow() {
+    // 快照（估算兜底）与窗口**一起取**：分开取会让分子与分母来自两个会话
+    var want = current
+    fetch('/tokens?session=' + encodeURIComponent(want)).then(function (r) { return r.ok ? r.json() : null }).then(function (j) {
+      if (current !== want) return // 换会话了：这份快照属于上一个会话，丢掉
+      ctxSnap = j
+      renderCtx()
+    }).catch(function () { if (current === want) { ctxSnap = null; renderCtx() } })
     return fetch('/provider').then(function (r) { return r.json() }).then(function (j) {
       var list = j.providers || []
       var active = null

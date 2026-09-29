@@ -11,7 +11,7 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, TokenEstimator, type MemoryStores,
 } from '@daluo/core'
-import { setupSession, createConfirmChannel } from '../cli-shared.ts'
+import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { emptyTui, renderLines } from './screen.ts'
@@ -55,7 +55,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
   })
   const memorySession = { injected: new Set<string>(), used: 0 }
-  const tokenEstimator = new TokenEstimator()
+  const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig)) // 初始密度来自配置声明（spec/token-meter.md）
   return {
     runner: new AgentRunner(),
     llm: s.llm,

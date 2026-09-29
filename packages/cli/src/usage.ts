@@ -10,7 +10,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { EventLog } from '@daluo/core'
-import { cacheDiagnosticsForEvents, formatCacheBreaks, formatCacheDiagnostics, styleDriftForEvents, sumUsage, type CacheDiagnostics, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, estimateTokens, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, measureSessionTokens, styleDriftForEvents, sumUsage, type CacheDiagnostics, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -25,6 +25,12 @@ export interface UsageReport extends UsageTotals {
    * 前半段回复当基线、后半段当现状；样本不足或没漂到阈值 ⇒ `undefined` / 无 note。
    */
   styleDrift?: { drift: number; note?: string; baselineReplies: number; currentReplies: number }
+  /**
+   * **当前压力快照**（`spec/token-meter.md`，`G7-20` 合并片）：单一快照（实测锚定 / 自行估算 + 有符号增量）。
+   * 与 `sumUsage`（**累计**）是两个口径——这里答的是「窗口现在占了多少」，不是「一共烧了多少」。
+   * 会话损坏 ⇒ 不给（那份账本身不可信）。
+   */
+  tokens?: TokenMeasurement
 }
 
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
@@ -32,7 +38,7 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
   try {
     const log = await EventLog.restore(logFile, { onTruncated: () => undefined })
     const events = log.snapshot()
-    return { file, sessionId: log.state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events) }
+    return { file, sessionId: log.state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens) }
   } catch {
     return {
       file,
@@ -79,6 +85,8 @@ export function renderUsage(reports: readonly UsageReport[]): string {
       `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}${note}\n`,
     )
     out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
+    // **当前压力**（spec/token-meter.md）：与上面的累计账是两个口径——这里回答「窗口现在占了多少」
+    if (r.tokens !== undefined) out.push(`  ${formatTokenMeasurement(r.tokens)}\n`)
     // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
     const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
     if (断裂 !== undefined) out.push(`  ${断裂}\n`)

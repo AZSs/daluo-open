@@ -2122,8 +2122,17 @@ describe('上下文用量芯片（对齐清单第 3 项，2026-09-17）', () => 
     expect(UI_JS, '换会话清分子').toContain('ctxUsed = null; renderCtx()')
     expect(UI_JS, '换会话重取窗口').toContain('loadContextWindow() // 窗口随提供方走：换会话重取（取不到就不画那枚芯片）')
     expect(UI_JS, '首屏取一次').toContain('loadContextWindow() // 首屏就取一次窗口')
-    expect(UI_JS, '文案与 title 都说清是哪个数').toContain("chip.textContent = '上下文 ' + pct + '%'")
-    expect(UI_JS).toContain("chip.title = '最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)")
+    expect(UI_JS, '实测文案（来源说清是哪个数）').toContain("chip.textContent = '上下文 ' + (实测 ? '' : '~') + pct + '%'")
+    expect(UI_JS, '实测 title（既有文案原样保留）').toContain("'最近一次请求的上下文 ' + compactTokens(ctxUsed) + ' / 窗口 ' + compactTokens(ctxWindow)")
+    expect(UI_JS, '估算 title 标**估算**（别把估的读成实测）').toContain("'估算的上下文压力 ' + compactTokens(used) + ' / 窗口 ' + compactTokens(ctxWindow)")
+  })
+
+  it('★ 快照兜底（G7-20，spec/token-meter.md）：无实测时吃 GET /tokens 的估算，换会话清快照', () => {
+    expect(UI_JS, '取快照与窗口**同一处**（分开取会让分子分母来自两个会话）').toContain("fetch('/tokens?session=' + encodeURIComponent(want))")
+    expect(UI_JS, '分子优先实测、其次快照').toContain('var used = ctxUsed !== null ? ctxUsed : snap')
+    expect(UI_JS, '快照缺/坏 ⇒ 不给分子（不猜）').toContain("var snap = ctxSnap !== null && typeof ctxSnap.totalTokens === 'number' ? ctxSnap.totalTokens : null")
+    expect(UI_JS, '迟到的快照属于上一个会话 ⇒ 丢掉').toContain('if (current !== want) return')
+    expect(UI_JS, '换会话清快照').toContain('\n    ctxSnap = null\n    ctxUsed = null; renderCtx()')
   })
 })
 

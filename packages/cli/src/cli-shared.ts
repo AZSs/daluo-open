@@ -24,7 +24,7 @@ import {
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
 import type {
-  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget,
+  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
 } from '@daluo/core'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
@@ -100,6 +100,12 @@ export function createConfirmChannel(opts: {
 
 export interface SessionSetup {
   llm: LlmClient
+  /**
+   * 装配用的 LLM 配置（`spec/token-meter.md` §Solution 3）：CLI 入口据此给 `TokenEstimator` 设初始密度
+   * （`charsPerTokenOf`）。**暴露它而不是给 `LlmClient` 加 getter**：`client.ts` 满篇 `file:line` 引用，
+   * 加一个 getter 会把它们全部位移。
+   */
+  llmConfig: LlmConfig
   decision: Context
   /**
    * 目标模式（`spec/a2-plan-goal.md` 演进）：**用户显式开启**（`DALUO_GOAL=1`），缺省关。
@@ -258,6 +264,7 @@ export async function setupSession(input: {
   )
   return {
     llm,
+    llmConfig: config,
     decision,
     tools,
     goalMode,
@@ -306,3 +313,6 @@ export type { ToolAssembly } from '@daluo/core'
  */
 export { mcpAssemblyFromEnv }
 export type { McpAssemblyHandle } from '@daluo/core'
+// token 密度查找（`spec/token-meter.md` §Solution 3）从 core **转出**：chat/tui 两入口共用一份，
+// 免得各自再从 `@daluo/core/internal` 引一次（那会让 tui 多一行 import、位移它的行号引用）。
+export { charsPerTokenOf } from '@daluo/core/internal'

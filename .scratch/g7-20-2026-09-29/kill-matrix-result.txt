@@ -1,0 +1,45 @@
+✓ 基线绿：exit=0 ·  Test Files  6 passed (6) |       Tests  137 passed (137)
+
+✓ M1 有符号 delta 被夹到非负（Math.max 型） → exit=1 · 2 failed · AssertionError=true · 目标串=true
+✓ M2 baseline.kind 写死 estimated（有实测也不认） → exit=1 · 2 failed · AssertionError=true · 目标串=true
+✓ M3 totalTokens 丢掉实测精度（全量重估） → exit=1 · 2 failed · AssertionError=true · 目标串=true
+✓ M4 surfaceTokens 取全量（丢掉 slice(1) 口径） → exit=1 · 9 failed · AssertionError=true · 目标串=true
+✓ M5 无锚点时 delta 不为 0 → exit=1 · 4 failed · AssertionError=true · 目标串=true
+✓ M6 logRevision 不数消费的事件（estimated 分支写死 0） → exit=1 · 2 failed · AssertionError=true · 目标串=true
+✓ M7 读侧不守「首条恒 system」（老日志误排首条历史） → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M8 charsPerTokenOf 丢掉模型级优先 → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M9 charsPerTokenOf 缺省改成 1（不是 4） → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M10 normalizeCharsPerToken 不再设上限（65 也收） → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M11 charsPerTokenForModel 不再排除关掉的模型 → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M12 /tokens 丢掉「会话不存在 ⇒ 404」 → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M13 UI chip 不再兜底快照（退回「没实测就不画」） → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M14 UI 估算态不加 `~` 前缀 → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M15 UI 换会话不清快照（上一个会话的估算带过来） → exit=1 · 1 failed · AssertionError=true · 目标串=true
+✓ M16 daluo usage 不印「当前压力」一行 → exit=1 · 1 failed · AssertionError=true · 目标串=true
+
+=== kill matrix ===
+✓ 真红	M1 有符号 delta 被夹到非负（Math.max 型）	(2 failed)
+✓ 真红	M2 baseline.kind 写死 estimated（有实测也不认）	(2 failed)
+✓ 真红	M3 totalTokens 丢掉实测精度（全量重估）	(2 failed)
+✓ 真红	M4 surfaceTokens 取全量（丢掉 slice(1) 口径）	(9 failed)
+✓ 真红	M5 无锚点时 delta 不为 0	(4 failed)
+✓ 真红	M6 logRevision 不数消费的事件（estimated 分支写死 0）	(2 failed)
+✓ 真红	M7 读侧不守「首条恒 system」（老日志误排首条历史）	(1 failed)
+✓ 真红	M8 charsPerTokenOf 丢掉模型级优先	(1 failed)
+✓ 真红	M9 charsPerTokenOf 缺省改成 1（不是 4）	(1 failed)
+✓ 真红	M10 normalizeCharsPerToken 不再设上限（65 也收）	(1 failed)
+✓ 真红	M11 charsPerTokenForModel 不再排除关掉的模型	(1 failed)
+✓ 真红	M12 /tokens 丢掉「会话不存在 ⇒ 404」	(1 failed)
+✓ 真红	M13 UI chip 不再兜底快照（退回「没实测就不画」）	(1 failed)
+✓ 真红	M14 UI 估算态不加 `~` 前缀	(1 failed)
+✓ 真红	M15 UI 换会话不清快照（上一个会话的估算带过来）	(1 failed)
+✓ 真红	M16 daluo usage 不印「当前压力」一行	(1 failed)
+
+合计 16 条，真红 16 条，未真红 0 条
+
+=== 复原后复跑（六个目标文件）===
+exit=0
+ Test Files  6 passed (6)
+      Tests  137 passed (137)
+
+工作树与变异前逐字一致: true

@@ -50,6 +50,18 @@ const EnvSchema = z.object({
    */
   DALUO_LLM_VISION_MODELS: z.string().optional(),
   /**
+   * **每模型 token 密度表**：`模型=值` 逗号分隔（cli 由提供方条目的 `models[].charsPerToken` 生成）。
+   * 坏格式 fail loud（`loadLlmConfig` 抛）——密度影响压缩阈值，宽容解析会把「写错了」悄悄变成「没声明」。
+   */
+  DALUO_LLM_CHARS_PER_TOKEN_MODELS: z.string().optional(),
+  /**
+   * **token 密度兜底**：1 个 token 约等于多少字符（`spec/token-meter.md`，`P1-28`）。
+   * 为什么要有它：仓库缺省是 4 字符/token，对中文**低估** ⇒ 中文长会话压缩触发偏晚。
+   * 中文密集的模型可以在这里（或提供方/模型条目里）声明真实密度。
+   * 区间 (0, 64]：0 / 负 / 荒谬大值 fail loud，不给「悄悄夹到合法区间」的魔法。
+   */
+  DALUO_LLM_CHARS_PER_TOKEN: z.coerce.number().gt(0).max(64).optional(),
+  /**
    * **流式请求要不要 `stream_options.include_usage`**（缺省要）——`DALUO_LLM_STREAM_USAGE=0` 关。
    *
    * 为什么缺省开：OpenAI 系只在要了它时才在流末块回 usage；不写 ⇒ 流式路径上 promptTokens **静默缺失**
@@ -79,6 +91,9 @@ const EnvSchema = z.object({
     contextWindowTokens?: number
     vision?: boolean
     visionByModel?: Record<string, boolean>
+    /** token 密度（模型级表 > provider 值 > 缺省 4，见 `charsPerTokenOf`）。 */
+    charsPerToken?: number
+    charsPerTokenByModel?: Record<string, number>
     streamIncludeUsage?: boolean
     /**
      * 配置面的生成参数。**只收 `maxTokens` / `temperature`**（`Pick` 是刻意的）：
@@ -96,6 +111,8 @@ const EnvSchema = z.object({
   if (env.DALUO_LLM_CONTEXT_WINDOW_TOKENS !== undefined) out.contextWindowTokens = env.DALUO_LLM_CONTEXT_WINDOW_TOKENS
   if (env.DALUO_LLM_VISION !== undefined) out.vision = env.DALUO_LLM_VISION === '1' || env.DALUO_LLM_VISION === 'true' || env.DALUO_LLM_VISION === 'on'
   if (env.DALUO_LLM_VISION_MODELS !== undefined) out.visionByModel = parseVisionModels(env.DALUO_LLM_VISION_MODELS)
+  if (env.DALUO_LLM_CHARS_PER_TOKEN !== undefined) out.charsPerToken = env.DALUO_LLM_CHARS_PER_TOKEN
+  if (env.DALUO_LLM_CHARS_PER_TOKEN_MODELS !== undefined) out.charsPerTokenByModel = parseCharsPerTokenModels(env.DALUO_LLM_CHARS_PER_TOKEN_MODELS)
   // 只有显式关才 set 键（缺省「不 set」= 开，既有 toEqual 与 v1 三键不破）
   if (env.DALUO_LLM_STREAM_USAGE !== undefined) {
     out.streamIncludeUsage = env.DALUO_LLM_STREAM_USAGE === '1' || env.DALUO_LLM_STREAM_USAGE === 'true' || env.DALUO_LLM_STREAM_USAGE === 'on'
@@ -125,6 +142,28 @@ function parseVisionModels(raw: string): Record<string, boolean> {
   return out
 }
 
+/** 密度上限（与配置面 `normalizeCharsPerToken` **同值**，别让两处漂移）。 */
+const MAX_CHARS_PER_TOKEN = 64
+
+/**
+ * 解析 `模型=值,…`（值 = 正有限数、≤ 上限）；整串空白 = 未设置（空表）；坏条目 throw。
+ * 正则刻意只收裸十进制：`1e3` / `+2` / `2.` 这类写法一律当坏条目（说清楚比猜好）。
+ */
+function parseCharsPerTokenModels(raw: string): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (raw.trim() === '') return out
+  for (const item of raw.split(',')) {
+    const m = /^([^=,\s]+)=([0-9]*\.?[0-9]+)$/.exec(item.trim())
+    if (m === null) throw new Error(`DALUO_LLM_CHARS_PER_TOKEN_MODELS 格式：模型=值 逗号分隔（坏条目：${JSON.stringify(item)}）`)
+    const n = Number(m[2])
+    if (!Number.isFinite(n) || n <= 0 || n > MAX_CHARS_PER_TOKEN) {
+      throw new Error(`DALUO_LLM_CHARS_PER_TOKEN_MODELS 值非法：${JSON.stringify(item)}——须为 (0, ${MAX_CHARS_PER_TOKEN}] 的正数`)
+    }
+    out[m[1]!] = n
+  }
+  return out
+}
+
 export type LlmConfig = z.infer<typeof EnvSchema>
 
 /** 解析 LLM 配置；缺失/非法 → throw（fail loud）。 */
@@ -132,4 +171,19 @@ export function loadLlmConfig(
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
 ): LlmConfig {
   return EnvSchema.parse(env)
+}
+
+/** 仓库缺省 token 密度（4 字符/token）——与 `session/context-budget.ts` 的 `estimateTokens` 同源。 */
+export const DEFAULT_CHARS_PER_TOKEN = 4
+
+/**
+ * 某份配置该用多密的 token 估算（`spec/token-meter.md` §Solution 3）：**模型级 > provider 级 > 缺省 4**。
+ *
+ * 为什么是**纯函数**而不是 `LlmClient` 的 getter（`supportsVision` 那种）：`supportsVision` 是**行为开关**
+ * （决定请求发不发图），属网络层；密度是**估算参数**（喂 `TokenEstimator`），属配置解析面。
+ * 放这里还有个直接好处：`client.ts` 满篇 `file:line` 引用，加一个 getter 会把它们全部位移。
+ */
+export function charsPerTokenOf(config: LlmConfig): number {
+  const perModel = config.charsPerTokenByModel?.[config.model]
+  return perModel ?? config.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
 }

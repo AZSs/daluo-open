@@ -11,7 +11,7 @@ daluo 的「写配置前先探测」只有**一半**，而且这半是薄的 —
 |---|---|---|
 | 「探测」= 只探 `GET {baseUrl}/models` | `packages/core/src/llm/client.ts:295-322`（`listModels`）；`/provider/test` 的实现在 `packages/server/src/server.ts:2536-2565`（另有三处消费方：`/models` 目录 `:904`、`/session-model` 成员资格 `:1836`、探针 `probe.ts:130`——**前两处不是探测**，它们只消费清单，失败各自降级） | **「列得出模型」≠「这把 key 能出话」**：网关/聚合站可以公开列模型而 key 无额度/未开通；型号名写错也照样列得出来（清单可能几百条）。用户点「测试连接」拿到「通」，保存后第一次真跑才发现不通 |
 | 无最小补全 | 本片之前，请求体里的 `max_tokens` 全仓 0 命中（`G7-03` 刚补上能力位，尚无此消费方） | 上面的「≠」没有被任何探测回答 |
-| 无视觉**真测** | 全仓 `src/` 里 `iVBORw0KGgo` / `data:image/png;base64` **0 命中**（只有测试里有个 1×1 的桩） | ⚠️ 更正一处我自己的错觉：本仓**有**视觉能力位（`packages/core/src/session/user-config.ts:35,57` 的 `vision?: boolean` → `LlmClient.supportsVision`（`client.ts:220`）→ CLI 编成 `DALUO_LLM_VISION_MODELS`，`packages/cli/src/user-config.ts:103`）。但那是**产品请求带不带图**的**声明**（fail-closed，`env.ts:36-51`）；「这个型号**真**读得懂图吗」只有**真打一次**才知道 ⇒ **声明写错**（勾了不会看图、或没勾其实会看）要到真用图时才暴露，且两种错法都烧钱 |
+| 无视觉**真测** | 全仓 `src/` 里 `iVBORw0KGgo` / `data:image/png;base64` **0 命中**（只有测试里有个 1×1 的桩） | ⚠️ 更正一处我自己的错觉：本仓**有**视觉能力位（`packages/core/src/session/user-config.ts:35,65` 的 `vision?: boolean` → `LlmClient.supportsVision`（`client.ts:220`）→ CLI 编成 `DALUO_LLM_VISION_MODELS`，`packages/cli/src/user-config.ts:118`）。但那是**产品请求带不带图**的**声明**（fail-closed，`env.ts:36-51`）；「这个型号**真**读得懂图吗」只有**真打一次**才知道 ⇒ **声明写错**（勾了不会看图、或没勾其实会看）要到真用图时才暴露，且两种错法都烧钱 |
 | 404 无路径人话 | `packages/core/src/llm/error-classify.ts:143`：404 落 `fatal`，无任何指引 | `baseUrl` 少写 `/v1` 是接入期最常见的错，用户只拿到一个状态码 |
 
 **同一片顺手实测出来的两处缺陷**（都不是本片引入的，详见 §边界）：
@@ -70,7 +70,7 @@ interface ProviderProbeReport {
 （参考 `:433-436` 同款）。
 
 **`vision` 为什么仍由调用方显式给**——这里更正一处我最初写错的判断。本仓**不是**没有视觉能力位：
-`models[].vision` / 提供方级 `vision`（`user-config.ts:35,57`）经 `LlmClient.supportsVision`（`client.ts:220`）
+`models[].vision` / 提供方级 `vision`（`user-config.ts:35,65`）经 `LlmClient.supportsVision`（`client.ts:220`）
 驱动**产品请求**要不要带图（fail-closed：没声明就不发图）。但两者**用途不同**：
 
 | | 能力位（已有） | 探测的 `vision`（本片） |
@@ -113,7 +113,7 @@ interface ProviderProbeReport {
 **7. 消费方二：设置页**（`packages/server/src/ui/page.js`）：
 - 「测试连接」结果按报告**分解**显示（`清单 N 个 · 补全通/不通 + 型号 · 视觉：「模型原话」/ 真值「…」 · Xms`，
   失败时追加 `原话：…`），不再压成一句「通/不通」——`ok=false` 时人也得知道**是哪一步**不通过；
-- **每模型行加一个「视觉真测」行内动作**（`pvModelRow`，`page.js:3876-3957`）——型号**显式**来自那一行
+- **每模型行加一个「视觉真测」行内动作**（`pvModelRow`，`page.js:3892-3973`）——型号**显式**来自那一行
   （`{ model: m.name, vision: true }`），**草稿（未保存）也能测**。body 的另外半随提供方状态走：
   已保存的条目发 `{id, model, vision}`（服务端用**存着的那把 key**——表单里那把是空串，代表「不改动」），
   草稿发 `{baseUrl, apiKey?, model, vision}`。这样「给哪个型号做视觉真测」由**点哪一行**决定，不靠猜、不靠排序；
