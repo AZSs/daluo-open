@@ -16,6 +16,7 @@ import { serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
+import { installStdoutGuard } from './stdout-guard.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError, exitCodeForStopReason } from './errors.ts'
@@ -214,6 +215,11 @@ async function main() {
     process.exit(EXIT.input)
   }
   const structured = isStructuredFormat(outputFormat) // 非 text ⇒ stdout 只承载结构化数据
+  // stdout 卫生守卫（G9-06，spec/cli-stdout-guard.md）：结构化档把 stdout 包起来——非 JSON 行改道
+  // stderr 并打 `[stdout-guard]`，让「stdout 只有 JSON」从**约定**变成**性质**。它兜的是**不是自家
+  // 代码写的行**（依赖库 / 插件 / 将来的遗漏点）：自家那两处写入本来就是 JSON，逐字透传 ⇒
+  // `cli-structured-output.md` §3 的「流 ≡ 日志」不受影响。`text` 档**不装**（人读输出照旧留在 stdout）。
+  const stdoutGuard = structured ? installStdoutGuard({ stdout: process.stdout, stderr: process.stderr }) : undefined
 
   // 续跑（G5）：--resume 裸文件名补 .daluo/sessions 前缀；未给则开新会话
   // 带值选项缺值 → fail loud exit 42（spec/b1-cli.md flag 语义）：此前降级成 flag 后无人校验，
@@ -330,6 +336,7 @@ async function main() {
       process.exitCode = code
     }
   } finally {
+    stdoutGuard?.uninstall() // 还原 stdout.write（并把它压着的半行 flush 到 stderr，不静默吞）
     interrupt.endTurn()
     detach()
     await assembly.close() // LSP + MCP 外部资源

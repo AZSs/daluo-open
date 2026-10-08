@@ -106,6 +106,10 @@
 `本次 run 未完成（<stopReason>）`、以及 `日志:` 那一行（只有非 `text` 档改道）。
 （本片把 `runner.run` 的那串回调整体下移过几行，故此处按**名字**引——`run.ts:NNN` 会立刻过期。）
 
+上面说的是**自家代码**的规矩。**不是自家代码写的行**（依赖库 / 插件 / 将来的遗漏点）由 `G9-06` 的
+**stdout 卫生守卫**兜底：结构化档下 `process.stdout.write` 被包住，非 JSON 行**改道 stderr** 并打
+`[stdout-guard]` 标记（`spec/cli-stdout-guard.md`）⇒ 「stdout 只有 JSON」从**约定**变成**性质**。
+
 ### 5. 失败语义（= `G9-09` 的承诺）
 
 **抛出的致命错误**（分类器那 6 档）时：**stdout 一个字节的 JSON 都不写** —— 错误只进 stderr，
@@ -160,7 +164,8 @@
 - `--include-partial-messages`（token 级增量）、`--json-schema`、`--input-format`、`stream-jsonrpc`（见 §边界 2-6）。
 - `chat` / `tui` / `serve` 的结构化输出（人机交互面；`serve` 的机器面是 HTTP API = `G9-10`）。
 - 事件裁剪/过滤开关（见 §边界 1；真要就另立，带重启条件）。
-- NDJSON 的**输出卫生守卫**（把非 JSON 行分流到 stderr 并打标记）—— 那是 `G9-06`，**依赖本片**（它要守卫的正是这里产出的流）。
+- NDJSON 的**输出卫生守卫** —— 已由 `G9-06` 落地（`spec/cli-stdout-guard.md`，2026-10-08）：结构化档下
+  `process.stdout.write` 被包住，非 JSON 行改道 stderr 并打 `[stdout-guard]`（它守卫的正是本片产出的流）。
 
 ## 演进
 
