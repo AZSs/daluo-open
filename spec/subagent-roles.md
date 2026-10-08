@@ -20,11 +20,11 @@
    ```
    ⇒ 模型说"这次只要只读的"，服务端**没有任何东西**能保证它下次不说"要 write_file"。**约束不在基座手里**。
 2. **`restrict()/child()` 已实现、已测、但生产未接线**：接口在 `tool-registry.ts:87`（`restrict`）与 `:93`
-   （`child`），`tool-registry.test.ts` 有 5 条判据（含跨链相交）；而 `runner.ts:482` 的注释自述
+   （`child`），`tool-registry.test.ts` 有 5 条判据（含跨链相交）；而 `runner.ts:501` 的注释自述
    「registry.child()/restrict() 预留批5 异步 subagent 再接线」——即**至今没有消费者**。
 3. **角色化配置被明文排除**：`spec/a3-subagent.md` 的 Out of Scope 原文：
    「子代理专门配置（不同 model/prompt——v1 继承主代理）」。
-   ⇒ 今天子代理继承主代理的 `llm`（`runner.ts:495`）与提示词，**没有任何 per-角色 差异化**。
+   ⇒ 今天子代理继承主代理的 `llm`（`runner.ts:514`）与提示词，**没有任何 per-角色 差异化**。
 
 ## Solution
 
@@ -46,7 +46,7 @@ export interface SubagentRole {
 **这就是把已实现未接线的机制接上**。
 
 **persona / model**：前者进子 run 的 `extraSystem`，后者走 `input.llm.withModel(model)`
-（与议事会"约束/审查席位换模型"同款先例，`runner.ts:610`）。
+（与议事会"约束/审查席位换模型"同款先例，`runner.ts:629`）。
 
 **装配期 fail loud**（"写了但不成立"的声明一律炸）：角色名空/重名、`persona` 为空、`tools` 为空、
 `model` 为空串、**白名单里有装配目录里不存在的名字**。
@@ -72,9 +72,9 @@ export interface SubagentRole {
 不必回来改这里。手工过滤数组则会在那天悄悄"越过"父层限制。
 
 **决策 5：工具来源是装配目录（`input.tools`），不是整张运行期注册表。**
-运行期注册表里有 `subagent` / `workflow` / `verify_work` 这些**工厂工具**（`runner.ts:507-578`，
+运行期注册表里有 `subagent` / `workflow` / `verify_work` 这些**工厂工具**（`runner.ts:526-597`，
 注册在角色解析之后），把 `subagent` 下发给子代理会**破掉单层防递归**（子 run 的
-`registerMany(input.tools)` 会把它当普通工具注册，见 `runner.ts:471`）。
+`registerMany(input.tools)` 会把它当普通工具注册，见 `runner.ts:485`）。
 用装配目录做来源，**不需要一份"不可下发"黑名单**——硬编码枚举正是本仓要消灭的形态
 （`CLAUDE.md` 背离清单第 1 条）。
 
@@ -89,7 +89,7 @@ export interface SubagentRole {
 **决策 8：角色管的是**装配目录**，基座脚手架工具不受角色控制（**实测后写下来的边界**）。**
 角色白名单是在 `RunInput.tools`（装配目录）上收窄的；而 runner 对**每一次** run 都会挂上
 脚手架工具——`task_list` / `todo_write` / `declare_unverifiable` / `enter_plan_mode` / `exit_plan_mode`
-（`runner.ts:711-729`，与角色无关）。所以子代理的工具面 = **角色白名单 ∪ 脚手架**。
+（`runner.ts:730-748`，与角色无关）。所以子代理的工具面 = **角色白名单 ∪ 脚手架**。
 **为什么不做成"字面白名单"**：那要把这五个工具**逐名列进例外表**（硬编码枚举，正是本仓要消灭的形态），
 且它们**都不是产品能力**（不改文件、不起进程、不碰网络；`todo_write` 只写自己的日志）——
 一个"只读角色"拿不到 `write_file`/`bash` 才是这条约束的实质。

@@ -157,7 +157,7 @@ var ctxSnap = null   // GET /tokens 的快照（含估算兜底与 baseline.kind
 
 - `cli/src/chat.ts:281` ⇒ `new TokenEstimator(1 / charsPerTokenOf(s.llmConfig))`（会话入口）
 - `cli/src/tui/tui.ts:58` ⇒ 同上（TUI 入口）
-- `core/src/agent/runner.ts:913` ⇒ **不改**：那是「嵌入方没传时的兜底」（`input.tokenEstimator ?? new TokenEstimator()`），
+- `core/src/agent/runner.ts:932` ⇒ **不改**：那是「嵌入方没传时的兜底」（`input.tokenEstimator ?? new TokenEstimator()`），
   保持仓库缺省密度——**库层不该替嵌入方读产品配置**。CLI 两入口自己造 `TokenEstimator` 并经
   `RunInput.tokenEstimator` 传进去（那接缝本来就在，`runner.ts:258`）。
 

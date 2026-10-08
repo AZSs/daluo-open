@@ -33,7 +33,7 @@ describe('subagent run_in_background + task_list（子代理明细）/subagent_s
   it('run_in_background → annotate start（不 annotate report）+ 返回 agentId；query 查到结果', async () => {
     const events: { type: string; subagentId?: string }[] = []
     const annotate = async (e: EventBody) => { events.push(e as never) }
-    const runSubagent = async ({ prompt }: { prompt: string; logFile: string }) => ({ reply: `REPLY(${prompt})`, logFile: 'x' })
+    const runSubagent = async ({ prompt }: { prompt: string; logFile: string }) => ({ reply: `REPLY(${prompt})`, logFile: 'x', sessionId: 'x' })
     const tool = createSubagentTool({ annotate, runSubagent, subagentTools: [] })
 
     const out = await tool.run({ task: '探索', run_in_background: true })
@@ -59,7 +59,7 @@ describe('subagent run_in_background + task_list（子代理明细）/subagent_s
       annotate: async () => {},
       runSubagent: async () => {
         await new Promise((r) => setTimeout(r, 100))
-        return { reply: 'x', logFile: 'x' }
+        return { reply: 'x', logFile: 'x', sessionId: 'x' }
       },
     })
     const out = await tool.run({ task: '长任务', run_in_background: true })
@@ -76,7 +76,7 @@ describe('subagent_send（resume 续写）', () => {
     const seenLogFiles: string[] = []
     const runSubagent = async ({ prompt, logFile }: { prompt: string; logFile: string }) => {
       seenLogFiles.push(logFile)
-      return { reply: `REPLY(${prompt})`, logFile: 'x' }
+      return { reply: `REPLY(${prompt})`, logFile: 'x', sessionId: 'x' }
     }
     const subagentTool = createSubagentTool({ annotate: async () => {}, runSubagent, subagentTools: [] })
     const sendTool = createSendMessageTool(runSubagent)
@@ -94,7 +94,7 @@ describe('subagent_send（resume 续写）', () => {
   })
 
   it('不存在 / 缺 message → error；运行中 → send 入队（消息邮箱，非 error 非阻塞）', async () => {
-    const sendTool = createSendMessageTool(async () => ({ reply: 'x', logFile: 'x' }))
+    const sendTool = createSendMessageTool(async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }))
     expect(await sendTool.run({ agent_id: 'sub-nonexist', message: 'x' })).toMatchObject({ kind: 'error' })
     expect(await sendTool.run({ agent_id: 'sub-x', message: '' })).toMatchObject({ kind: 'error' })
 
@@ -103,7 +103,7 @@ describe('subagent_send（resume 续写）', () => {
       annotate: async () => {},
       runSubagent: async () => {
         await new Promise((r) => setTimeout(r, 100))
-        return { reply: 'x', logFile: 'x' }
+        return { reply: 'x', logFile: 'x', sessionId: 'x' }
       },
     })
     const out = await subagentTool.run({ task: '长任务', run_in_background: true })
@@ -232,7 +232,7 @@ describe('★ 后台子代理并发上限（G5-04）', () => {
         },
         runSubagent: async () => {
           await new Promise((r) => setTimeout(r, 50))
-          return { reply: 'x', logFile: 'x' }
+          return { reply: 'x', logFile: 'x', sessionId: 'x' }
         },
         subagentTools: [],
       })
@@ -259,7 +259,7 @@ describe('★ 后台子代理并发上限（G5-04）', () => {
           // 后台那个永不 settle（保持 running、稳稳占住唯一的槽）；前台那个立刻回
           if (prompt === '后台占满') return await new Promise(() => {})
           await new Promise((r) => setTimeout(r, 5))
-          return { reply: `REPLY(${prompt})`, logFile: 'x' }
+          return { reply: `REPLY(${prompt})`, logFile: 'x', sessionId: 'x' }
         },
         subagentTools: [],
       })

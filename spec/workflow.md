@@ -97,7 +97,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
   与 `lastMutatedFiles`（`:267-279`）。**不新写一份判据**——那必然与完成门漂移。
   「真通过」同样复用 `isGenuinePass`（`:137-139`：非 error + 无否定退出码 + 无假绿）。
 - **工具面同源**：`mutationTools: [WRITE_FILE, EDIT, MULTIEDIT]` + `bashTool: BASH`，与主控侧
-  `verificationTools` 的构造（`agent/runner.ts:881-896`）取自**同一份常量表**
+  `verificationTools` 的构造（`agent/runner.ts:900-915`）取自**同一份常量表**
   `agent/tools/names.ts`。
 - **判定（三态，落在 `agent/workflow/evidence-gate.ts` 的 `nodeDeliveryVerdict`）**：
   | node 实况 | 判定 |
@@ -288,7 +288,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
   ⇒ 本 node `failed` ⇒ **下游 node 自动级联 `skipped`**（既有传播机制，无需新逻辑）。
 - **留痕**：真跑过复现的节点进一份 **`复现记录`**，与波间门的 `门记录` 一起附在**工具汇总**里
   （模型真读到的那份数据）——过了也留痕，不是静默跳过。
-- **执行器复用**：`deps.runCommand` = 调用方装配的**那份 bash 工具**（与波间门同一份，`agent/runner.ts:693-696`），
+- **执行器复用**：`deps.runCommand` = 调用方装配的**那份 bash 工具**（与波间门同一份，`agent/runner.ts:712-715`），
   **不新造第二套命令执行策略**；**不传 `sandbox.workspace`** ⇒ 无 seatbelt 依赖。
 
 ### 边界（如实记未覆盖）

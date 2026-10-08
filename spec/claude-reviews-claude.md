@@ -80,9 +80,9 @@
 | 2 | 邮箱 | 每成员一个 JSON 收件箱文件 | `team/message/queued → delivered` 事件（`schema.ts:247-264`） |
 | 3 | 消息类型 | **9 种带类型控制消息**（`permission_request`/`shutdown_request`/`plan_approval_request`…） | 只有一种内容消息，**无类型子枚举**（`schema.ts:234-241`） |
 | 4 | 已读/并发 | 锁文件指数退避（10 次重试 5–100ms） | 无游标（`queued − delivered` 差集，`service.ts:945-980`）+ `serialize()` 串行互斥 |
-| 5 | 执行后端 | tmux / iTerm2 / 进程内三后端 + 检测优先级 | **仅进程内**（`runner.ts:374-391` 递归 run） |
-| 6 | 权限委托 | 工人**无终端** → `permission_request` → 领导代问用户 → 回执 | peer **直接继承 Lead 的 `askUser`/`askQuestion`**（`runner.ts:398-402`）；无「经 Lead 二次转呈」层；无通道时 `ask_user_question` 不注册、ask 只能失败 |
-| 7 | 计划审批 | `plan_mode_required` + 领导批准 + 批准后继承权限模式 | **无**（plan 工具对所有 run 无条件注册，`runner.ts:488-490`） |
+| 5 | 执行后端 | tmux / iTerm2 / 进程内三后端 + 检测优先级 | **仅进程内**（`runner.ts:388-405` 递归 run） |
+| 6 | 权限委托 | 工人**无终端** → `permission_request` → 领导代问用户 → 回执 | peer **直接继承 Lead 的 `askUser`/`askQuestion`**（`runner.ts:412-416`）；无「经 Lead 二次转呈」层；无通道时 `ask_user_question` 不注册、ask 只能失败 |
+| 7 | 计划审批 | `plan_mode_required` + 领导批准 + 批准后继承权限模式 | **无**（plan 工具对所有 run 无条件注册，`runner.ts:507-509`） |
 | 8 | 解散 | `shutdown_request` ↔ `approved/rejected`（**成员可拒绝并给理由**） | `dismiss_member`（仅 Lead）→ `released` 墓碑；**运行中直接拒**（`TEAM_MEMBER_RUNNING`，须先 `interrupt_agent`，`service.ts:910-912`）；**无拒绝通道** |
 | 9 | 任务板 | 任务目录 + 重置编号 | `Task`（owner/blockedBy/writeScopes/obligations/revision）+ 回执 `TeamTaskResult` + **义务核验**（command+exitCode=0 逐字比对，`service.ts:331-335`）；`TEAM_TASK_RESULT_REQUIRED`（`service.ts:1487`） |
 | 10 | 完成通知 | `<task-notification>` 注入 user 消息（task-id/status/result/usage） | **无推送事件**；同步路径直接返回，后台靠 Lead 轮询 `member_result`/`wait_agent`（`tools.ts:635-683`） |

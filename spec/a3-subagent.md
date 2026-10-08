@@ -213,8 +213,8 @@ LLM 请求（子代理共享父的 `decision`/llm 配置）、`SUBAGENTS_DIR` �
 
 | 骨架 | 本仓实现（`文件:行号`） | 实测结果 |
 |---|---|---|
-| **独立上下文窗口** | 子 run 自带 `sessionId`（`runner.ts:559`）与自己的 `logFile` = `SUBAGENTS_DIR/<id>.jsonl`（`subagent.ts:391-392`）；独立轮次预算 `DEFAULT_SUBAGENT_BUDGET`（`runner.ts:562`；`budget.ts:65` = maxTurns 200） | 子的**首次请求** `messages` = [system, 委派任务, `context:date`]，**不含**父的 user 提示（父任务原话不在子里）⇒ 不与父共享上下文 |
-| **独立工具集** | 工具面 = 装配目录 ∩ 角色白名单（`subagent.ts:87-99`，`child()+restrict()`）或名字子集（`subagent.ts:274-277`）；`subagent`/`verify_work` 等工厂工具**不在装配目录**（决策 5，`runner.ts:604-608`） | 子的请求 `tools` 里**没有** `subagent`/`subagent_stop`/`subagent_send`/`verify_work`，父的有 ⇒ 单层防递归在**请求体**上可见（不是只写在注释里） |
+| **独立上下文窗口** | 子 run 自带 `sessionId`（`runner.ts:578`）与自己的 `logFile` = `SUBAGENTS_DIR/<id>.jsonl`（`subagent.ts:391-392`）；独立轮次预算 `DEFAULT_SUBAGENT_BUDGET`（`runner.ts:581`；`budget.ts:65` = maxTurns 200） | 子的**首次请求** `messages` = [system, 委派任务, `context:date`]，**不含**父的 user 提示（父任务原话不在子里）⇒ 不与父共享上下文 |
+| **独立工具集** | 工具面 = 装配目录 ∩ 角色白名单（`subagent.ts:87-99`，`child()+restrict()`）或名字子集（`subagent.ts:274-277`）；`subagent`/`verify_work` 等工厂工具**不在装配目录**（决策 5，`runner.ts:623-627`） | 子的请求 `tools` 里**没有** `subagent`/`subagent_stop`/`subagent_send`/`verify_work`，父的有 ⇒ 单层防递归在**请求体**上可见（不是只写在注释里） |
 | **只回最终结果** | 前台回 `result.reply`（`subagent.ts:419`）、后台进 registry 的 reply（`subagent.ts:372`）；`subagent/start\|report` **只记日志不投影**（本文件「实施决策 2」） | 父跑完后的**下一轮请求**里只有 `tool: "<子的最终 reply>"`，**没有**子的中间 `tool/result` 与中间 assistant ⇒ 中间产物只在子会话 |
 
 **判据**：`packages/core/test/agent/subagent-worker-session.test.ts`（★4 条，全部钉在**请求体 / 事件日志**
@@ -222,15 +222,15 @@ LLM 请求（子代理共享父的 `decision`/llm 配置）、`SUBAGENTS_DIR` �
 
 ### 如实记：三处**没覆盖**的（本片不修）
 
-1. **窗口尺寸不随子模型走**（唯一落在三骨架里的一处真缺口）：角色声明了别的模型（`runner.ts:568` 换
-   `llm`）时，子 run 仍**原样继承父的 `compact`**（`runner.ts:573`）⇒ 子模型窗口更小时压缩触发过晚、
+1. **窗口尺寸不随子模型走**（唯一落在三骨架里的一处真缺口）：角色声明了别的模型（`runner.ts:587` 换
+   `llm`）时，子 run 仍**原样继承父的 `compact`**（`runner.ts:592`）⇒ 子模型窗口更小时压缩触发过晚、
    可能撞提供方 400。上游明说「上下文窗口按自身模型尺寸计」。**已登记 `TODO.md` 的 `G5-57`**，
    并写明须先拍板的约束：**复用 `compactBudgetForModel` 那张「模型→窗口」表，不新造第二张表**。
 2. **子代理没有专属系统提示**：实测子的 system = 父的 system **减去两条工厂能力指引**（capability 投影
    按注册工具算，`request-step.ts:86-97`），**没有**「你是子代理、不与用户对话」这一段——只有声明了角色
    （R9）才有 persona 进 `extraSystem`。这与 `TODO.md` 的 `G5-09`（子代理禁止提问 / 遇阻塞回报）**是同一处**，
    留给那一条落，本节不重复做。
-3. **skills 不继承**：`input.skills` 未传给子 run（成员那一支传了，`runner.ts:741`），与 `C§1.5` 的
+3. **skills 不继承**：`input.skills` 未传给子 run（成员那一支传了，`runner.ts:760`），与 `C§1.5` 的
    「`skills` 字段预加载的 skill 正文」有差。影响小（skill 本就是按需加载的），先记账不做。
 
 ### 为什么值得收口，而不是把它留在未勾项里
@@ -248,7 +248,7 @@ LLM 请求（子代理共享父的 `decision`/llm 配置）、`SUBAGENTS_DIR` �
 
 ⇒ 本文档「Solution」此前只说了 subagent 工具与 start/report 契约，**没有一句提权限**；而实现里
 `runSubagent` 调 `this.run` 时没传 `askUser`/`askPermission`/`sessionGrants` —— 子代理因此**没有通道**，
-命中 `ask` 的调用被静默改判成「拒」。这与团队 peer 那一支（`runner.ts:750-753` 显式继承）**不对称**，
+命中 `ask` 的调用被静默改判成「拒」。这与团队 peer 那一支（`runner.ts:769-772` 显式继承）**不对称**，
 且**不是有意的决策**（仓内只有「主运行无通道」的 fail-safe 判据，没有一条钉子代理）。
 
 本片把它对齐：**继承**（决策 1）+ **请求带来源**（决策 2/3，落成 `ask/requested.origin`）。

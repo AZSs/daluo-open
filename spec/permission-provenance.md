@@ -17,7 +17,7 @@
 1. **子代理没有权限通道**。`runSubagent` 调 `this.run` 时**没传** `askUser` / `askPermission` /
    `sessionGrants` ⇒ 命中 `ask` 的调用**静默**变成 fail-safe 拒。用户看不到提示、父会话查不到痕迹、
    子日志只有一句 error —— 一条「要不要批」的策略被静默改判成了「拒」。
-2. **能力面不对称**。团队 peer（`runner.ts:750-753`）**显式继承**同一批通道，注释写得很清楚
+2. **能力面不对称**。团队 peer（`runner.ts:769-772`）**显式继承**同一批通道，注释写得很清楚
    （「没有 askUser 就永远无法请求权限确认（只能失败）」）；子代理不继承。对等协作者能问、被派的执行体不能。
 3. **问得出来也说不清是谁在问**。peer / workflow node 的请求经**父通道**落盘（通道绑定父日志，
    `createAskChannel(log)` 用 `log` 的 sessionId）⇒ 事件里的 `sessionId` 是**父**的 ⇒ 审计上分不清

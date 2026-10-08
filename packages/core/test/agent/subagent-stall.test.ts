@@ -56,7 +56,7 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
           }
           signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         })
-        return { reply: '不该到这里', logFile: 'x' }
+        return { reply: '不该到这里', logFile: 'x', sessionId: 'x' }
       },
     })
 
@@ -89,7 +89,7 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
         await new Promise<void>((_res, reject) => {
           signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         })
-        return { reply: 'x', logFile: 'x' }
+        return { reply: 'x', logFile: 'x', sessionId: 'x' }
       },
     })
     // 任务 200 字符 ⇒ 50 token ⇒ 5 桶 → 封顶 3 桶 ⇒ 40 + 120 + 0 = 160ms
@@ -120,7 +120,7 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
         await new Promise<void>((_res, reject) => {
           signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         })
-        return { reply: 'x', logFile: 'x' }
+        return { reply: 'x', logFile: 'x', sessionId: 'x' }
       },
     })
     const r = await tool.run({ task: '小任务' })
@@ -149,7 +149,7 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
           onToolCall?.({ toolCallId: `c${i}`, toolName: 'read_file', summary: `第${i}次` })
           await new Promise((r) => setTimeout(r, 10))
         }
-        return { reply: '干完了', logFile: 'x' }
+        return { reply: '干完了', logFile: 'x', sessionId: 'x' }
       },
     })
     const r = await tool.run({ task: '有进展' })
@@ -168,7 +168,7 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
       annotate: async () => {},
       subagentTools: [],
       onWatchdogNotice: (text) => sawNotice.push(text),
-      runSubagent: async () => ({ reply: '秒回', logFile: 'x' }),
+      runSubagent: async () => ({ reply: '秒回', logFile: 'x', sessionId: 'x' }),
     })
     const r = await tool.run({ task: '快活' })
     expect(r.kind).toBe('success')

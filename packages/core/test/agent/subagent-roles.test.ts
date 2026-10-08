@@ -79,7 +79,7 @@ describe('createSubagentTool：角色路径（R9）', () => {
         annotate: async (e: EventBody) => { events.push(e) },
         runSubagent: async (input: { prompt: string; tools?: readonly Tool[]; extraSystem?: string; roleModel?: string }) => {
           收到.push({ prompt: input.prompt, tools: input.tools, extraSystem: input.extraSystem, model: input.roleModel })
-          return { reply: `子:${input.prompt}`, logFile: '/x/sub.jsonl' }
+          return { reply: `子:${input.prompt}`, logFile: '/x/sub.jsonl', sessionId: 'x' }
         },
       },
     }
@@ -138,12 +138,12 @@ describe('createSubagentTool：角色路径（R9）', () => {
 
   it('★ 参数的 schema 反映了角色（role 的 enum = 声明名；声明了角色就不给 `tools` 旋钮）', () => {
     const roles = 装配([{ name: 'a', persona: 'pa', tools: ['bash'] }, { name: 'b', persona: 'pb', tools: ['bash'] }], 目录('bash'))
-    const 有角色 = createSubagentTool({ annotate: async () => {}, runSubagent: async () => ({ reply: '', logFile: '' }), roles } as never)
+    const 有角色 = createSubagentTool({ annotate: async () => {}, runSubagent: async () => ({ reply: '', logFile: '', sessionId: 'x' }), roles } as never)
     const p = 有角色.parameters.properties as Record<string, { enum?: string[] } | undefined>
     expect(p.role?.enum, 'enum 由声明生成（不是各处写死字符串）').toEqual(['a', 'b'])
     expect(p.tools, '声明了角色就不暴露 tools（不给用不了的旋钮）').toBeUndefined()
     expect(有角色.description).toContain('a')
-    const 无角色 = createSubagentTool({ annotate: async () => {}, runSubagent: async () => ({ reply: '', logFile: '' }) } as never)
+    const 无角色 = createSubagentTool({ annotate: async () => {}, runSubagent: async () => ({ reply: '', logFile: '', sessionId: 'x' }) } as never)
     const p2 = 无角色.parameters.properties as Record<string, unknown>
     expect(p2.tools, '没声明角色 ⇒ 老参数还在（零改动）').toBeDefined()
     expect(p2.role).toBeUndefined()

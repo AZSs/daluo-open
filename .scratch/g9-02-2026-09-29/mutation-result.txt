@@ -1,0 +1,13 @@
+✓ 基线绿（packages/cli/test/output.test.ts packages/cli/test/structured-output-e2e.test.ts packages/core/test/session/event-log.test.ts）——开始跑 9 条变异
+
+✓ M1 parseOutputFormat 非法值静默退化成 text（脚本静默拿到人读文本）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（df1e01d1）
+✓ M2 result.is_error 改成「非 success 即错」（plan-submitted 被误判成错）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（df1e01d1）
+✓ M3 result.turns 无条件带上（「有才带、不编造」的口径被破坏）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（df1e01d1）
+✓ M4 stream-json 不挂 onEvent（事件不流，stdout 只剩 result 一行）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（04496773）
+✓ M5 结构化档下 `日志:` 仍写 stdout（stdout 卫生被破坏）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（04496773）
+✓ M6 结构化档下模型增量回到 stdout（--stream 正交被破坏）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（04496773）
+✓ M7 事件行不用存储层序列化器（丢 `$sha256` ⇒ 与日志不再逐字）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（04496773）
+✓ M8 RunOutput.sessionId 用「入参那个」（--resume 时静默报错 id）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（62432059）
+✓ M9 onAppend 在**校验之前**就外发（被拒收的事件也进流）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（39d12261）
+
+全部变异真红（每条都让目标判据**以断言失败**变红）

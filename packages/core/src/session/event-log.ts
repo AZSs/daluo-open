@@ -32,23 +32,35 @@ export class EventLog {
    */
   private lastSeq: number
 
+  /**
+   * **本次进程新写入**的事件的回调（`G9-02` 结构化输出的实时事件流接缝，`spec/cli-structured-output.md` §3）。
+   *
+   * 为什么挂在 `append` 上：它是**唯一**的落盘咽喉（所有 `log.append` 都汇到这里，包括各 scheduler step
+   * 与 compaction / inbox / lifecycle 的直写）——挂这里才可能做到「**流 ≡ 日志**」。
+   * 三条口径：① 只在**成功落盘之后**触发（被拒收的那条不触发，否则流里会出现日志里没有的事件）；
+   * ② `restore` 的**重放历史不触发**（历史不是「新写入」）；③ 触发顺序 = 落盘顺序。
+   */
+  private readonly onAppend?: (event: SessionEventType) => void
+
   private constructor(
     file: string,
     events: SessionEventType[],
     current: FoldedSession,
     lastSeq: number,
     identity?: FileIdentity,
+    onAppend?: (event: SessionEventType) => void,
   ) {
     this.file = file
     this.events = events
     this.current = current
     this.lastSeq = lastSeq
     this.identity = identity
+    this.onAppend = onAppend
   }
 
   /** 空会话（events=[], current=emptySession()）；首个 append 须 seq 1。 */
-  static async create(file: string): Promise<EventLog> {
-    return new EventLog(file, [], emptySession(), 0)
+  static async create(file: string, opts: { onAppend?: (event: SessionEventType) => void } = {}): Promise<EventLog> {
+    return new EventLog(file, [], emptySession(), 0, undefined, opts.onAppend)
   }
 
   /** 下一个可用 seq（**唯一来源**——调用方别再算 `snapshot().length + 1`：跳过事件后那会撞号）。 */
@@ -69,6 +81,8 @@ export class EventLog {
       onTruncated?: (info: TornTailInfo) => void
       /** 未知但标了 `ignorable` 的事件被跳过时的回调（P0-6）——不给就等于静默丢，本仓不允许。 */
       onIgnored?: (info: IgnoredEventInfo) => void
+      /** 本次进程**新写入**的事件回调（见字段注释）；重放历史不触发。 */
+      onAppend?: (event: SessionEventType) => void
     } = {},
   ): Promise<EventLog> {
     let truncated: TornTailInfo | undefined
@@ -82,7 +96,7 @@ export class EventLog {
       await repairTornTail(file) // 截掉残行，避免污染后续 append
       opts.onTruncated?.(truncated)
     }
-    return new EventLog(file, events, foldSession(events), lastSeenSeq, await fileIdentity(file))
+    return new EventLog(file, events, foldSession(events), lastSeenSeq, await fileIdentity(file), opts.onAppend)
   }
 
   /** 当前 fold 态（进程内运行态，可丢弃；与全量重放等价的证明见测试）。 */
@@ -132,5 +146,7 @@ export class EventLog {
     this.events.push(event)
     this.lastSeq = event.seq
     this.current = foldEvent(this.current, event)
+    // 落盘 + 投影都成了才外发（G9-02）：拒收/抛错的那条走到这之前就已返回，不会进流。
+    this.onAppend?.(event)
   }
 }

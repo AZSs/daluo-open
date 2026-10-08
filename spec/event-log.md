@@ -102,3 +102,32 @@ async append(event: SessionEvent): Promise<void>
 
 - append 严格「先落盘后投影」——事件先追加、投影后推导（三原则，禁 result-sourced）。
 - 进程内 `current` 可丢弃（崩溃即丢，restore 重建），但等价测试保证它与日志全量重放一致。
+
+## 演进：append 观察缝 `onAppend`（2026-09-29，G9-02 / `C-competitors.md:70`、`:952`）
+
+**缺口**：外部（CLI 的结构化输出、SDK、集成方）要**逐条**知道「这次进程往日志里写了什么」。
+此前唯一的出口是文件级信号，或者自己轮询 / 解析 JSONL——后者等于把存储格式抄成第二份真相（原则①的反面）。
+
+**做法**：`create(file, opts)` / `restore(file, opts)` 收一个 `onAppend?: (event: SessionEvent) => void`（构造器尾参），
+在 `append()` **落盘 + 投影都成之后**调用，**载荷是事件对象**。三条口径：
+
+| 口径 | 理由 |
+|---|---|
+| 只在**成功落盘**后触发 | 被拒收的脏事件（schema / seq / sessionId / 孤儿 tool-result）若也外发，下游就与日志分叉了 |
+| `restore` 的**重放不触发** | 消费者要的是「本次进程**新写入**了什么」；重放是历史，不是本次产生 |
+| 触发顺序 = 落盘顺序 | 下游按序拼接即可等价于日志（G9-02 的「流 ≡ 日志」正建在这条上） |
+
+**为什么挂在 `append()` 上**：它是**唯一落盘咽喉**——scheduler step、compaction、inbox、lifecycle 的直写全都过这里，
+没有第二条写日志的路能绕开它。挂在别处就会漏。
+
+**有意不做**：①不做异步 / 可等待的钩子（返回 `void`，不进 append 的 await 链）——让观察者拖慢写入，
+等于把「日志是真相」换成「观察者是真相」；②不做 remove / once 之类的事件发射器语义，只要一个缝。
+
+**与 Out of Scope 的关系（如实记）**：§5 的「fold 与 storage 之上的服务层（session service / 生命周期钩子）」**仍然不做**——
+`onAppend` 不是那一层：它**不加层**（就是 EventLog 自己的一个字段）、**不带生命周期语义**（不分会话起止、不做拦截或改写），
+只是「这条事件已落盘」的通知。
+
+**判据**：`packages/core/test/session/event-log.test.ts` 新增 4 条——★逐条触发且 `seq` 顺序一致 /
+★`restore` 重放不触发、且 restore 之后的新 append 仍触发 / ★被拒收的那条（跳号 seq）不触发 / 不给 `onAppend` 时照旧（阴性对照）。
+
+**变异（退出码 1）**：**M9** 把 `onAppend` 挪到**校验之前**外发 ⇒ 真红（被拒收的事件也进流）。
