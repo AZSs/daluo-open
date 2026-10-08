@@ -555,7 +555,7 @@ describe('传输载体：围栏与授权', () => {
       const nf = await handle.fetch(new Request('http://127.0.0.1/nope', { headers: { ...H, cookie } }))
       expect(nf.status).toBe(404)
       // ★ **两条通道同口径**：未知路径 + 有效 Bearer 也回 404（不是 401）。
-      // 58 条端点都认 Bearer，miss 分支若只认 cookie，拿有效 Bearer 的 API 调用方查错路径会收到
+      // 65 条端点都认 Bearer（表项 67 − 2 条 public），miss 分支若只认 cookie，拿有效 Bearer 的 API 调用方查错路径会收到
       // 401 + 一句"去换 cookie"，把"路径不存在"报成"没授权"（活体实测到的这个不一致）。
       const nfBearer = await handle.fetch(new Request('http://127.0.0.1/nope', {
         headers: { ...H, authorization: `Bearer ${handle.launchToken}` },

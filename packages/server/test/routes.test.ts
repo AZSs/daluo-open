@@ -112,6 +112,16 @@ describe('端点表接线（迁移进度闸）', () => {
     expect(src, '顶层派发里没有端点 if').not.toMatch(/^ {6}if \(.*url\.pathname ===/m)
   })
 
+  it('★ `public` 档**恰好两条**：多一条就是多一条免认证端点（上面只证了那两条是 public，不证「没有第三条」）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')
+    const 起点 = src.indexOf('const 端点定义: RouteDef[] = [')
+    expect(起点, '端点定义数组必须找得到（找不到是锚点过期，不是「没有 public」）').toBeGreaterThan(-1)
+    const 表 = src.slice(起点)
+    const public数 = (表.match(/auth: 'public'/g) ?? []).length
+    expect(public数, '`public` = 免认证：冒出第三条就是一条裸奔端点，少一条则免认证面缩了').toBe(2)
+  })
+
   it('★ 迁移**收口**：`server.ts` 里顶层派发分支归零、表项数与迁移前分支数对上', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')

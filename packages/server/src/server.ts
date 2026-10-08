@@ -3940,7 +3940,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
        * 验证器可插拔（`opts.verifier`，缺省 = 本机 launch token 那个，与 R1 落的现状逐字等价），
        * 判定是纯函数 `decideAuth`（没身份 ⇒ 401；有身份但缺角色 ⇒ 403）。
        * 表里没有的路径要求 **`any`**（两条通道任一有效即可）：反泄漏只需要"**没有**有效凭证 ⇒ 401"，
-       * 而既然 58 条端点都已认 Bearer，miss 分支只认 cookie 的话，拿**有效 Bearer** 的 API 调用方
+       * 而既然 65 条端点都已认 Bearer（表项 67 − 2 条 public），miss 分支只认 cookie 的话，拿**有效 Bearer** 的 API 调用方
        * 查错了路径会收到 401 + 一句"去换 cookie"，把"路径不存在"报成"没授权"——两条通道对
        * 同一个不存在的路径应当同样回 404（活体实测过这个不一致）。
        *
