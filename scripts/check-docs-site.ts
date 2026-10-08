@@ -304,9 +304,9 @@ let sourceIndex: Map<string, string[]> | undefined
  */
 let pageCommit: string | undefined
 let pageDriftPossible = false
-/** 当前页（相对路径）——sourceLines 报「引用不在基准」时的错误归属。 */
+/** 当前页（相对路径）——「引用不在基准」时的错误归属。 */
 let currentRel = 'self-test'
-/** 本页已报过「引用不在基准」的文件（同一文件多处引用只报一次）。 */
+/** 本页已报过「引用不在基准」的**引用串**（同一处引用只报一次）。 */
 const missingAtBaseline = new Set<string>()
 
 function hasGit(): boolean {
@@ -336,25 +336,46 @@ function readAtCommit(commit: string, path: string): string[] | null {
   return out
 }
 
-/** 读源文件内容：有可解析基准就查那版，否则查工作树。 */
+/** 读源文件内容：有可解析基准就查那版，否则查工作树。**纯读，不报错**。 */
 function sourceLines(rel: string): string[] {
   if (pageCommit) {
     const atCommit = readAtCommit(pageCommit, rel)
     if (atCommit) return atCommit
     // 第三种情形（2026-09-15 补）：**文件不在声明的基准里**（基准之后新增的源文件）。
     // 此前静默退回工作树——页面自称「基于 X」却引用 X 之后才有的文件，被洗成「引用真实」，
-    // 与本文件头的策略（只有副本无 .git 才退工作树）不符。报错（可行动：改页面基准或改出处），
+    // 与本文件头的策略（只有副本无 .git 才退工作树）不符。⇒ 这里退回工作树，**报警交给
+    // `报缺基准` 统一做**（它看的是「页面写的那串路径」，不是「某个重名文件」）；
     // 行号核对仍按工作树进行（不因为基准缺失而连锁误报越界）。
-    if (!missingAtBaseline.has(rel)) {
-      missingAtBaseline.add(rel)
-      problems.push({
-        file: currentRel,
-        kind: '引用不在基准',
-        detail: `${rel} 不在页面声明的基准 commit ${pageCommit} 里（基准之后新增？）——页面自称基于该 commit，引用却超出其范围`,
-      })
-    }
   }
   return readFileSync(resolve(process.cwd(), rel), 'utf8').split('\n')
+}
+
+/** 该文件在**页面声明的基准**里能不能找到（没声明基准 / 副本无 .git ⇒ 视为能找到）。 */
+function 在基准里(rel: string): boolean {
+  return pageCommit === undefined || readAtCommit(pageCommit, rel) !== null
+}
+
+/**
+ * 页面写的那串路径，在**声明基准**里有没有与之相符的文件。
+ *
+ * 口径与正文一致（见 `checkSourceCitations` 头注释：**任一条候选成立即通过**）：
+ * 只有**一个候选都不在基准里**，才算「引用超出了基准范围」。
+ *
+ * 为什么不能按「被选中的那条在不在」（2026-10-08，G9-15 修）：裸 basename 引用
+ * （页面写 `index.ts:17` / `client.ts:160`，不带目录）在仓库里有多个同名候选，而「选中」用的
+ * 启发式是**行数最多者**——它与基准无关，于是**新加的文件**只要够长就会被选中，页面立刻被扣上
+ * 「引用不在基准」的帽子（G9-15 实见 3 条：`packages/protocol/src/{index,client}.ts` 被挂到两个
+ * 与它毫不相关的页面名下）。重名不该误报，这是本闸头注释本来就说好的口径。
+ */
+function 报缺基准(cited: string, pool: string[]): void {
+  if (pageCommit === undefined || pool.length === 0 || pool.some(在基准里)) return
+  if (missingAtBaseline.has(cited)) return
+  missingAtBaseline.add(cited)
+  problems.push({
+    file: currentRel,
+    kind: '引用不在基准',
+    detail: `${cited} 在页面声明的基准 commit ${pageCommit} 里找不到相符的文件（基准之后新增？）——页面自称基于该 commit，引用却超出其范围`,
+  })
 }
 
 /**
@@ -406,6 +427,7 @@ function checkSourceCitations(text: string, file: string): void {
     const sized = pool.map((c) => ({ c, n: sourceLines(c).length }))
     sized.sort((a, b) => b.n - a.n)
     const best = sized[0]
+    if (best) 报缺基准(cited, pool) // 只有**一个候选都不在基准里**才报（重名不误报）
     if (!best || line < 1 || line > best.n) {
       problems.push({ file, kind: '引用不实', detail: `${cited}:${line} 越界 —— ${best?.c ?? base} 只有 ${best?.n ?? 0} 行` })
     }
@@ -457,7 +479,9 @@ function checkExcerptBodies(text: string, file: string): void {
     const hit = pool
       .map((c) => ({ c, lines: sourceLines(c) }))
       .sort((a, b) => b.lines.length - a.lines.length)[0]
-    if (!hit || from < 1 || to > hit.lines.length) continue // 越界由 checkSourceCitations 报，不重复
+    if (!hit) continue
+    报缺基准(cited, pool) // 同上：口径见它的注释（任一条候选成立即通过）
+    if (from < 1 || to > hit.lines.length) continue // 越界由 checkSourceCitations 报，不重复
     const range = hit.lines.slice(from - 1, to)
 
     const body = decodeEntities((m[2] ?? '').replace(/<[^>]+>/g, ''))
@@ -651,9 +675,25 @@ function selfTest(): void {
         process.exit(2)
       }
       problems.length = mark
+
+      // ⑤ 裸 basename 引用（不带目录）不该因为**某个同名文件**不在基准里就报错。
+      //    页面写 `index.ts:17` 时闸要把同名候选都摆出来看；只要**有一条**在基准里，
+      //    这条引用就站得住（本文件头注释的原话：任一条候选成立即通过，重名文件不误报）。
+      //    此前按「行数最多的那条在不在基准里」判 ⇒ 新包一加 `src/index.ts` 就会被挂到
+      //    与它无关的页面名下（2026-10-08 G9-15 实见 3 条）。
+      //    基准取**根提交**：它在历史里永不变，故这条自测不会随时间变旧。
+      pageCommit = root
+      checkSourceCitations('index.ts:1', 'self-test')
+      pageCommit = saved
+      const 裸引用误报 = problems.slice(mark).some((p) => p.kind === '引用不在基准')
+      problems.length = mark
+      if (裸引用误报) {
+        console.error('闸自测失败：裸 basename 引用因某个同名文件不在基准里被误报（重名不该误报）')
+        process.exit(2)
+      }
     }
   }
-  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报')
+  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报 / 裸 basename 重名不误报')
 }
 
 // ---------------------------------------------------------------- main
