@@ -44,7 +44,7 @@ export const DEFAULT_STATIC_CSP =
 /** 缺省不缓存：URL 无版本指纹时浏览器启发式缓存会让「重启后刷新还是旧界面」（server.ts 那次现场）。 */
 export const DEFAULT_STATIC_CACHE_CONTROL = 'no-store'
 
-/** 缺省认证档：两条通道任一有效（与 58 条端点同口径）。 */
+/** 缺省认证档：两条通道任一有效（与 65 条端点同口径：表项 67 − 2 条 public）。 */
 export const DEFAULT_STATIC_AUTH: StaticAuth = 'any'
 
 /** 认不出的扩展名一律这个——**绝不猜 `text/html`**（存储型 XSS 的经典入口；spec 决策 5）。 */
