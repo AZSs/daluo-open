@@ -16,6 +16,7 @@
  * （同机、非跨容器；pid 复用理论上会误判为活着——那也只是多拒绝一次，不会写坏日志）。
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { isMemoryLogRef } from './log-ref.ts'
 
 /** 锁文件：与会话日志同目录、同前缀（`s-123.jsonl.writer`）。 */
 export function writerLockFile(logFile: string): string {
@@ -24,6 +25,8 @@ export function writerLockFile(logFile: string): string {
 
 /** 持有写者锁；释放用返回值（幂等）。 */
 export function claimWriterLock(logFile: string, pid = process.pid): () => void {
+  // 内存会话（spec/embedding-sdk.md）：没有盘、也就没有跨进程写者——锁的意义为零（宣告了也没人能看见）。
+  if (isMemoryLogRef(logFile)) return () => undefined
   const file = writerLockFile(logFile)
   try {
     writeFileSync(file, JSON.stringify({ pid, startedAt: new Date().toISOString() }), { mode: 0o600 })

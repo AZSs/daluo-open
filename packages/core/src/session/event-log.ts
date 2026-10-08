@@ -11,6 +11,7 @@ import { emptySession, foldEvent, foldSession } from './fold.ts'
 import { SessionEvent } from './event/schema.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
+import { isMemoryLogRef } from './log-ref.ts'
 
 export class EventLog {
   readonly file: string
@@ -85,6 +86,10 @@ export class EventLog {
       onAppend?: (event: SessionEventType) => void
     } = {},
   ): Promise<EventLog> {
+    // 内存会话（spec/embedding-sdk.md）：没有磁盘可读——认标签。已登记（某个会话在跑）就返回**那一份**
+    // （同一份会话 = 同一条 seq 流：这是「订一次、跨多次 run 都收得到且 seq 承接」的机制）；
+    // 未登记则现造一份（不登记：各造各的，无共享即无串扰）。
+    if (isMemoryLogRef(file)) return EventLog.inMemoryLogs.get(file) ?? EventLog.createInMemory(file, opts)
     let truncated: TornTailInfo | undefined
     const { events, lastSeenSeq } = await loadEventsDetailed(file, {
       onTruncated: (info) => {
@@ -142,11 +147,51 @@ export class EventLog {
     }
     // 先落盘后投影（禁 result-sourced）。
     // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
-    this.identity = await appendEvent(this.file, event, this.identity)
+    // 内存会话（spec/embedding-sdk.md）：没有盘可落、也没有磁盘身份——**只有这一步**是 no-op。
+    if (!isMemoryLogRef(this.file)) this.identity = await appendEvent(this.file, event, this.identity)
     this.events.push(event)
     this.lastSeq = event.seq
     this.current = foldEvent(this.current, event)
     // 落盘 + 投影都成了才外发（G9-02）：拒收/抛错的那条走到这之前就已返回，不会进流。
     this.onAppend?.(event)
+  }
+
+  /**
+   * 进程内的**内存会话登记表**（spec/embedding-sdk.md，`G9-14`）。
+   *
+   * 为什么需要它：文件会话的「同一份会话」由**路径**指认（`restore(路径)` 读回同一份日志）；内存会话
+   * 没有磁盘这份共同真相，`restore(标签)` 想两次拿到**同一个实例**就只能靠进程内认。这正是
+   * 「同一 `AgentSession` 跨多次 run 共享 seq / 订阅者跨 run 都收得到」的实现机制。
+   *
+   * 生命周期（如实记）：**不自动回收**（本片没有 dispose API）——条目数与「进程内创建过的内存会话数」
+   * 同阶；长期高频造会话的宿主若要回收，属后续演进（见 spec 演进节）。未登记的标签不留条目。
+   */
+  private static readonly inMemoryLogs = new Map<string, EventLog>()
+
+  /**
+   * 造一份**内存**会话日志：同一份 `EventLog`，只把「落盘 + 磁盘身份」换成 no-op——
+   * schema 校验 / seq 单调 / sessionId 一致 / 孤儿 tool/result 拒收 / fold 投影 / `onAppend` 外发
+   * **全部同一行代码**（`append` 里只有那一次 `appendEvent` 被跳过）。
+   *
+   * **不登记**（调用方要的是「一份新的空会话」，`create` 的对偶）；要「同一标签同一份」用
+   * `adoptInMemoryLog`，或直接 `restore(标签)`（登记过的标签会返回登记的那一份）。
+   */
+  static async createInMemory(
+    label: string,
+    opts: { onAppend?: (event: SessionEventType) => void } = {},
+  ): Promise<EventLog> {
+    return new EventLog(label, [], emptySession(), 0, undefined, opts.onAppend)
+  }
+
+  /**
+   * 让 `log` **成为**标签当前指认的那一份（`restore(标签)` 之后都返回它）。
+   *
+   * 工厂（`createAgentSession`）在每次 `run()` 前调它一次：于是本次 run 的 `EventLog.restore(标签)`
+   * 一定落到**这个会话自己的**日志上（seq 承接、订阅者跨 run 都收得到）。
+   * 同标签重复认领是**覆盖**（后认领者胜）——缺省标签是 `memory:<uuid>` 天然唯一，显式撞标签
+   * 属用法错误（同「拿同一个文件开两个会话」），但行为至少是**确定**的：各自成流、谁在跑谁的算。
+   */
+  static adoptInMemoryLog(label: string, log: EventLog): void {
+    EventLog.inMemoryLogs.set(label, log)
   }
 }

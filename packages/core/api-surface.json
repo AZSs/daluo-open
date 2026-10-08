@@ -2,11 +2,15 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 355,
+  "count": 362,
   "exports": [
     {
       "name": "AgentRunner",
       "kind": "both"
+    },
+    {
+      "name": "AgentSession",
+      "kind": "type"
     },
     {
       "name": "AnsiLine",
@@ -94,6 +98,10 @@
     },
     {
       "name": "ContextBudget",
+      "kind": "type"
+    },
+    {
+      "name": "CreateAgentSessionOptions",
       "kind": "type"
     },
     {
@@ -302,6 +310,10 @@
     },
     {
       "name": "MCP_PROTOCOL_VERSION",
+      "kind": "value"
+    },
+    {
+      "name": "MEMORY_LOG_PREFIX",
       "kind": "value"
     },
     {
@@ -673,6 +685,10 @@
       "kind": "type"
     },
     {
+      "name": "SessionRunOptions",
+      "kind": "type"
+    },
+    {
       "name": "SessionSearchHit",
       "kind": "type"
     },
@@ -1033,6 +1049,10 @@
       "kind": "value"
     },
     {
+      "name": "createAgentSession",
+      "kind": "value"
+    },
+    {
       "name": "createBuiltinCommandRegistry",
       "kind": "value"
     },
@@ -1181,6 +1201,10 @@
       "kind": "value"
     },
     {
+      "name": "isMemoryLogRef",
+      "kind": "value"
+    },
+    {
       "name": "isTextPart",
       "kind": "value"
     },
@@ -1226,6 +1250,10 @@
     },
     {
       "name": "mcpTool",
+      "kind": "value"
+    },
+    {
+      "name": "memoryLogRef",
       "kind": "value"
     },
     {
