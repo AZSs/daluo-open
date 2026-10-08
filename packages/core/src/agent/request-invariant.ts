@@ -7,7 +7,7 @@
  * 「模型可见 ⟺ 已持久引用」（dsh `.agents/notes/implemented/architecture/2026-07-05-reconstructable-requests.zh.md`）。
  *
  * **三处接缝**（设计和开关都是写死的，不在这里选）：
- * - 重建的材料：`EventLog` 暴露 `readonly file`（`session/event-log.ts:16`）⇒ `EventLog.restore(file)`
+ * - 重建的材料：`EventLog` 暴露 `readonly file`（`session/event-log.ts:17`）⇒ `EventLog.restore(file)`
  *   拿一份**全新**日志再折一遍，不碰活跃内存态；
  * - 比对点：request step 里 `request` 已 dispatch、正要发出去（`agent/request-step.ts`）；
  * - 比 `messages.slice(1)`（去掉静态 system）——system 不在 fold 投影里（它走 `prompt/system` 事件）。

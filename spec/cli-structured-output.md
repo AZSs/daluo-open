@@ -32,7 +32,7 @@
 | 7 | `C-competitors.md:155` | Codex：`--json` 输出**逐行 NDJSON 事件**（每个状态变化一行）；文档建议与「最终自然语言结论」配对使用 |
 
 **本仓已经有的两件半**（所以这不是从零造）：
-- 事件日志本身就是**逐行 JSON**（`packages/core/src/session/event-log.ts:120` 的 `append` → `storage/jsonl.ts`），
+- 事件日志本身就是**逐行 JSON**（`packages/core/src/session/event-log.ts:125` 的 `append` → `storage/jsonl.ts`），
   形状天然就是 NDJSON —— 缺的只是把它接到 stdout 上；
 - 收尾语义已经结构化：`RunStopReason` + `errors.ts` 的 `STOP_REASON_EXIT_CODES`（`G9-03` 刚把它收成一张表）；
 - `RunOutput` 已经带 `reply` / `logFile` / `turns` / `usage` / `stopReason`（`agent/runner.ts:367-384`）
@@ -89,7 +89,7 @@
   （`JSON.stringify({ ...event, $sha256: eventChecksum(event) })`）⇒ 流的事件行**也带 `$sha256`**（每行的存储校验和）。
   这不是遗漏而是**实现方式**：流与日志用**同一个序列化器**，另起一份 `JSON.stringify` 迟早会在字段顺序 / 校验和 /
   将来新增的字段上漂开（「同一语义只有一张表」）。要校验和的下游正好能拿它验「收到的这行没被动过」，与日志侧同口径。
-- 接缝（三截，各管一段）：① `EventLog` 新增可选 `onAppend` 钩子（`session/event-log.ts:43`；`create`/`restore`
+- 接缝（三截，各管一段）：① `EventLog` 新增可选 `onAppend` 钩子（`session/event-log.ts:44`；`create`/`restore`
   都可传），在**每次 append 成功落盘之后**触发，载荷是**那个事件对象**（`restore` 重放历史不触发）；
   ② `RunInput.onEvent`（`agent/runner.ts:319`）把它透出——`run.ts` **只在这一档**接上；
   ③ `run.ts` 自己**不编码**，用存储层的 `serializeEvent` 写出那一行。

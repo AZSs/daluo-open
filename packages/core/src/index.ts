@@ -101,6 +101,15 @@ export type { LlmConfig } from './llm/env.ts'
 export { LlmStructuredError, completeStructured, parseStructured, stripJsonFence } from './llm/structured.ts'
 export type { CompleteStructuredOptions, ParseResult } from './llm/structured.ts'
 
+// ── 可嵌入的会话工厂（spec/embedding-sdk.md，`G9-14`）──
+// 「把 daluo 当库装进去」的最小面：工厂 + 内存 session + 会话级订阅。**不复制装配**——`llm`/`decision`/`tools`
+// 由调用方给（`assembleTools`/`assembleDecisionContext` 都在策展面上）；daluo 那份**全量**装配（凭证链/插件/
+// 技能/记忆/确认通道）是产品决策（`cli-shared.ts` 的 `setupSession`），不是契约。
+export { createAgentSession } from './session/agent-session.ts'
+export type { AgentSession, CreateAgentSessionOptions, SessionRunOptions } from './session/agent-session.ts'
+// 日志引用（路径 或 内存标签）：读 `AgentSession.logFile` 就用这组函数——**别自己比前缀**（那是第二份口径）。
+export { MEMORY_LOG_PREFIX, isMemoryLogRef, memoryLogRef } from './session/log-ref.ts'
+
 // ── 工具契约 ──
 // 注册自己的工具、看装配面、按装配面派生（MCP server 就是这么派生的）。
 export { assembleTools } from './agent/assembly.ts'
