@@ -206,3 +206,31 @@ const requestStep: Step = {
 - **变异（退出码 1）**：**M-BF** 语言维塞回向量 ⇒ **2 红**；**M-BE** 基线退回「前后各半」 ⇒ **0 红**
   （**如实记**：这是**等价变异**——对一个「单次转变、无回摆」的会话，两种基线给出同一个结论；
   固定窗口的理由是「基线不该随会话变长而移动」，属于设计选择而非本组判据能区分的差异）。
+
+## 演进：`RunOutput.sessionId` 必填 + `RunInput.onEvent`（2026-09-29，G9-02 / `C-competitors.md:70`、`:952`）
+
+**缺口**：CLI 要把一次 run 的结果编码成**给机器读**的 `result`（`--output-format json|stream-json`，
+契约见 `spec/cli-structured-output.md`），可 `RunOutput` 里没有**会话 id**——调用方手里只有 `logFile` 路径。
+而 `--resume` 时**入参的 id 与日志里的历史 id 可以不同**，只有 runner 知道后者 ⇒ 机器可读的 result 缺了最该有的那个键。
+
+**① `RunOutput.sessionId: string`（必填）**：事件的 `sessionId` 是会话真相的一部分，调用方不该从文件路径里**猜**。
+做成可选就得在 CLI 写 `?? <新 id>` 兜底 —— 那正是「静默用错 id」，比必填带来的编译错误坏得多。
+
+**代价（如实记）**：这是本仓**唯一一处**破坏性变更，代价落在**测试替身**上——
+6 个 `packages/core/test/agent/*.test.ts` 共 **31 处**手写 `{ reply, logFile }` 的返回对象要补 `sessionId`。
+`tsc --noEmit` 一次性把 31 处全指了出来（这正是必填的价值）；公开导出面（`api-surface.json`）**未变**——只是给既有 interface 加了一个字段。
+
+**② `RunInput.onEvent?: (event: SessionEvent) => void`**：把 `EventLog.onAppend`（见 `spec/event-log.md` 演进节）透出到 runner 装配面，
+让嵌入方能**逐条**看见「本次 run 新写入的事件」。
+
+- 与既有的文件级信号**分工不重叠**：那个是「日志文件有更新」的**粗信号**，且在第 3 条 append **之后**才首次回调
+  ⇒ 会漏掉 `session/created` 与首条 `message/user`；而 `onEvent` 从**第 1 条**起逐条给**事件对象本身**。
+  要「逐条、无遗漏、带内容」的消费者（结构化输出 / SDK / 集成方）必须用 `onEvent`。
+- **只在 `stream-json` 档才挂**：`text` / `json` 两档不装配 ⇒ 不给「没人在听」的路径白加序列化开销。
+- 装配方式：`onAppend` 只在调用方给了 `onEvent` 时才经**条件展开**传下去，而不是传 `undefined`
+  ——避免把**显式注入的接缝**静默顶掉（本仓踩过的形态）。
+
+**判据**：`packages/cli/test/output.test.ts` 11 + `packages/cli/test/structured-output-e2e.test.ts` 9 + `event-log.test.ts` 新增 4。
+其中真·子进程 e2e 钉住「流 ≡ 日志」（事件行与日志逐行相等）、以及 `--resume` 时 `result.session_id` 取**历史** id。
+
+**变异（退出码 1）**：**M8** `sessionId` 改回用「入参那个」 ⇒ 真红（`--resume` 下静默报错 id）。

@@ -308,6 +308,15 @@ export interface RunInput {
    * 宿主另建实例再 append 会撞上该校验——要 mid-turn steer 就必须拿到**同一个**实例。
    */
   onSessionLog?: (log: EventLog) => void
+  /**
+   * **本次进程新写入**的会话事件的回调（`G9-02` 结构化输出的实时事件流接缝，
+   * `spec/cli-structured-output.md` §3）。与 `onSessionLog` 的分工：那个给**实例**（宿主中途入队用），
+   * 这个给**事件流**（stdout 的 NDJSON 用）。
+   *
+   * 口径 = `EventLog.onAppend`：只在**成功落盘之后**触发、**只对本次进程新写入的事件**触发
+   * （`--resume` 重放的历史**不**触发——历史本来就在日志文件里）。触发时 `run` 尚未返回 ⇒ 可实时外发。
+   */
+  onEvent?: (event: SessionEvent) => void
   /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store；llm 缺省复用 input.llm。 */
   /**
    * **turn 边界段的看护**（`spec/turn-heartbeat.md`；`P0-03` 第四件）。
@@ -358,6 +367,11 @@ export interface RunInput {
 export interface RunOutput {
   reply: string
   logFile: string
+  /**
+   * 本会话的 **sessionId**（`G9-02`）：新会话 = 入参那个；`--resume` = 从日志恢复出来的**历史** id
+   * （不是本次新生成的）——结构化输出的 `result.session_id` 取它，别拿文件名猜。
+   */
+  sessionId: string
   /** 本 run 实际发起的 request 轮数（成本可见性：父级据它判断子运行到底跑了多少）。 */
   turns?: number
   /** 本 run 的 token 账（同 `message/assistant.usage` 的命名与语义：没拿到就缺省不写）。 */
@@ -475,7 +489,12 @@ export class AgentRunner {
     // 崩溃残行（G3）：末行 torn tail 容忍截断，经 input.onTruncated 告知（不静默丢）
     const log = await EventLog.restore(
       input.logFile,
-      input.onTruncated ? { onTruncated: input.onTruncated } : {},
+      {
+        ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
+        // 结构化输出的事件流（G9-02）：挂在这里而不是 onSessionLog——那个在地 3 条 append **之后**才回调，
+        // 会漏掉 session/created 与首条 message/user（流与日志就对不上了）。
+        ...(input.onEvent ? { onAppend: input.onEvent } : {}),
+      },
     ) // 新文件 → 空会话；已存在 → 全量重放续跑
     // sessionId：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId
     const sessionId = log.state.sessionId ?? input.sessionId
@@ -1201,6 +1220,7 @@ export class AgentRunner {
     return {
       reply: queueNote ? `${body}${body ? '\n\n' : ''}${queueNote}` : body,
       logFile: input.logFile,
+      sessionId,
       ...(stopReason ? { stopReason } : {}),
       // turns 只在配了预算时才有口径（budgetState 由 input.budget 决定存在）——不编造
       ...(budgetState ? { turns: budgetState.turns } : {}),

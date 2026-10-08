@@ -57,7 +57,7 @@ describe('createSubagentTool（依赖注入单元）', () => {
     const spawned: { prompt: string }[] = []
     const tool = createSubagentTool({
       annotate: async (e) => { events.push(e) },
-      runSubagent: async ({ prompt }) => { spawned.push({ prompt }); return { reply: `回复:${prompt}`, logFile: '/x/sub.jsonl' } },
+      runSubagent: async ({ prompt }) => { spawned.push({ prompt }); return { reply: `回复:${prompt}`, logFile: '/x/sub.jsonl', sessionId: 'x' } },
     })
 
     const outcome = await tool.run({ task: '探索 a.ts' })
@@ -91,7 +91,7 @@ describe('createSubagentTool（依赖注入单元）', () => {
     const tool = createSubagentTool({
       annotate: async () => {},
       subagentTools: [readFileTool],
-      runSubagent: async ({ tools }) => { received.push({ tools }); return { reply: 'ok', logFile: '/x/s.jsonl' } },
+      runSubagent: async ({ tools }) => { received.push({ tools }); return { reply: 'ok', logFile: '/x/s.jsonl', sessionId: 'x' } },
     })
 
     await tool.run({ task: 'x', tools: ['read_file', 'ghost'] })

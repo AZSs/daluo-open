@@ -153,3 +153,15 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 **判据**：`packages/cli/test/errors.test.ts`（`EXIT` 表逐值钉 + `budget-turns` → 53 + 其余档 → 1 +
 唯一成功档 `plan-submitted`）、`packages/cli/test/exit-code-e2e.test.ts`（真子进程：撞轮次预算 → **53**；
 **新**：无 prompt 的用法错 → **42**）。
+
+### 2026-09-29：`run` 新增 `--output-format`（`G9-02`，结构化输出）
+
+`daluo run` 多一个**带值选项** `--output-format <text|json|stream-json>`（缺省 `text`）。
+契约、`result` 对象 schema、`stream-json` 的「**流 ≡ 日志**」不变式、stdout 卫生与失败语义
+（失败不写半成品 JSON）**全文在 `spec/cli-structured-output.md`**，本节不重复。
+
+对本文件的两点影响：
+- §3 的 **flag 语义**多一个带值选项：`--output-format` **缺值 / 非法值一律 exit 42**（与 `--resume` 缺值同档），
+  由 `parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format'] })` 处理（`args.ts` 的
+  `VALUE_OPTIONS` 改为**导出**，供子命令增量注册——不再抄第二份带值选项清单）；usage 文本同步列上。
+- **`text` 档（缺省）行为逐字不变**（含 `日志: <path>` 仍在 stdout）——老档没有被顺手改掉。

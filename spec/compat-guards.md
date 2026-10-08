@@ -169,7 +169,7 @@ dsh 3 处 / sirius+sirius-base 6 处 / Tianshu 6 处）；FIFO 阻塞探针见 �
 | per-tool 超时 | **死字段**：`tool.ts:37` 声明、生产零消费（`grep/glob`、`bash`、`web_fetch`、MCP、LSP 各自内部有超时；**fs 工具无**） | **真缺口**（探针见 §3） |
 | 批并发上限 | **无**：`tool-dispatch.ts:221` 无上限 `Promise.all`；`isConcurrencySafe` 死字段（`tool.ts:35`） | **真缺口**（claudecode 10 / dsh 10 / sirius-base 4） |
 | 每轮工具数上限 | 无 | 与各家同（五家都没有） |
-| 子代理深度 | 结构性 **1**（子 run 不 `enableSubagent`，`runner.ts:312`） | ≈ codex 1；比 dsh 3 / Tianshu 2 / sirius-base 3 更严 |
+| 子代理深度 | 结构性 **1**（子 run 不 `enableSubagent`，`runner.ts:321`） | ≈ codex 1；比 dsh 3 / Tianshu 2 / sirius-base 3 更严 |
 | 子代理并发上限 | 未找到上限常量（团队侧另有 `maxMembers: 8`） | 未核实是否需补 |
 
 ## 3. fs 工具的「无超时」探针（本表唯一本人新跑的复现）

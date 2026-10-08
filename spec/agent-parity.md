@@ -115,7 +115,7 @@
   - **解决什么问题**：Ctrl+C / 崩溃 / 超时后，daluo 现在只能做**字节级** torn-tail 容错，
     读出来的会话里留着「半截工具调用」，续跑时的前提是错的（J `P0-02`）。
   - **daluo 现状**：J `G3-04` 判 `无`；本机复核 `spec/jsonl-store.md:80` 把「torn tail 物理截断修复」列为 Out of Scope
-    （属**计划内未做**，非决策不做）；相邻能力是 `session/event-log.ts:78-106` 的**孤儿 tool/result 拒收**
+    （属**计划内未做**，非决策不做）；相邻能力是 `session/event-log.ts:92-120` 的**孤儿 tool/result 拒收**
     —— 是「拒绝」而不是「闭合」，且没有 `TOOL_OUTCOME_UNKNOWN` 这种「不知道」的语义档（D§19）。
   - **参考实现**：sirius-base `packages/sdk/src/event/interrupted-turn.ts:20`（F§2A4、F§3#19）
   - **判据**：三类撕裂样本各修一次，修复结果**逐字节确定**；对已平衡日志返回空数组（幂等）；

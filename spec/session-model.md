@@ -58,7 +58,7 @@
 ```
 
 机制用现成的 `LlmClient.withModel(model)`（同一 endpoint、同一 fetch/超时/重试，只换 model）——
-它本来就是为团队异构议事会做的（`runner.ts:556` 的成员 `model` 字段），是这条能力的**同源先例**。
+它本来就是为团队异构议事会做的（`runner.ts:575` 的成员 `model` 字段），是这条能力的**同源先例**。
 
 ### 决策 5：同时存为默认（`models.default`），但失败不回滚选择
 

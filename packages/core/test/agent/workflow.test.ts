@@ -16,7 +16,7 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
     const events: { type: string; workflowId?: string; subagentId?: string }[] = []
     const annotate = async (e: EventBody) => { events.push(e as never) }
     const runSubagent = async ({ prompt }: { prompt: string; logFile: string; tools?: readonly unknown[] }) =>
-      ({ reply: `REPLY(${prompt})`, logFile: 'x' })
+      ({ reply: `REPLY(${prompt})`, logFile: 'x', sessionId: 'x' })
 
     const tool = createWorkflowTool({ annotate, runSubagent, subagentTools: [] })
     const out = await tool.run({
@@ -42,12 +42,12 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
     const events: { type: string }[] = []
     const annotate = async (e: EventBody) => { events.push(e as never) }
     const runSubagent = async ({ prompt }: { prompt: string; logFile: string }) =>
-      prompt === 'ta' ? { reply: '__fail__', logFile: 'x' } : { reply: 'ok', logFile: 'x' }
+      prompt === 'ta' ? { reply: '__fail__', logFile: 'x', sessionId: 'x' } : { reply: 'ok', logFile: 'x', sessionId: 'x' }
 
     // 让 a 失败：注入会抛错的 runSubagent
     const failingRun = async ({ prompt }: { prompt: string; logFile: string }) => {
       if (prompt === 'ta') throw new Error('a 炸了')
-      return { reply: 'ok', logFile: 'x' }
+      return { reply: 'ok', logFile: 'x', sessionId: 'x' }
     }
     const tool = createWorkflowTool({ annotate, runSubagent: failingRun, subagentTools: [] })
     const out = await tool.run({
@@ -66,7 +66,7 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
 
   it('非法 DAG（环）→ error（不落任何事件）', async () => {
     let calls = 0
-    const tool = createWorkflowTool({ annotate: async () => { calls += 1 }, runSubagent: async () => ({ reply: 'x', logFile: 'x' }) })
+    const tool = createWorkflowTool({ annotate: async () => { calls += 1 }, runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }) })
     const out = await tool.run({
       nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }],
       dependsOn: { a: ['b'], b: ['a'] },
@@ -76,14 +76,14 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   })
 
   it('nodes 非数组 / 缺 task → error', async () => {
-    const tool = createWorkflowTool({ annotate: async () => {}, runSubagent: async () => ({ reply: 'x', logFile: 'x' }) })
+    const tool = createWorkflowTool({ annotate: async () => {}, runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }) })
     expect(await tool.run({})).toMatchObject({ kind: 'error' })
     expect(await tool.run({ nodes: [{ id: 'a' }] })).toMatchObject({ kind: 'error' })
   })
 
   it('dependsOn 含非字符串依赖 → error（不静默丢弃）', async () => {
     let calls = 0
-    const tool = createWorkflowTool({ annotate: async () => { calls += 1 }, runSubagent: async () => ({ reply: 'x', logFile: 'x' }) })
+    const tool = createWorkflowTool({ annotate: async () => { calls += 1 }, runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }) })
     const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: [123] } })
     expect(out.kind).toBe('error')
     expect(calls).toBe(0)
@@ -95,7 +95,7 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
       annotate: async () => {},
       runSubagent: async ({ sessionId }: { sessionId?: string; prompt: string; logFile: string }) => {
         if (sessionId) seen.push(sessionId)
-        return { reply: 'ok', logFile: 'x' }
+        return { reply: 'ok', logFile: 'x', sessionId: 'x' }
       },
     })
     await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }] })

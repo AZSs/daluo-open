@@ -224,3 +224,61 @@ describe('文件被外部删除 → 拒写（防内存/磁盘静默分叉）', (
     expect(restored.snapshot()).toHaveLength(6)
   })
 })
+
+/**
+ * `onAppend` 钩子（`G9-02` 结构化输出的实时事件流接缝，spec/cli-structured-output.md §3）。
+ *
+ * 它服务的唯一不变式是「**流 ≡ 日志**」⇒ 判据必须钉住三件事：①新写入**逐条**触发（不丢）
+ * ②`restore` 的**重放历史不触发**（否则流会被历史灌水，与日志对不上）③**拒收的那条不触发**
+ * （只在成功落盘之后回调 —— 否则流里会出现日志里没有的事件）。
+ */
+describe('EventLog.onAppend：只对**本次进程新写入**的事件触发', () => {
+  const userEvent: SessionEvent = {
+    sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z',
+    type: 'message/user', content: '问',
+  }
+  const assistantEvent: SessionEvent = {
+    sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z',
+    type: 'message/assistant', content: [{ type: 'text', text: '答' }],
+  }
+
+  it('★ 逐条触发且顺序一致（不丢、不重排）', async () => {
+    const seen: SessionEvent[] = []
+    const log = await EventLog.create(await tempFile(), { onAppend: (e) => seen.push(e) })
+    await log.append(createdEvent)
+    await log.append(userEvent)
+    expect(seen.map((e) => e.seq)).toEqual([1, 2])
+    expect(seen[1]).toEqual(userEvent)
+  })
+
+  it('★ restore 重放历史**不**触发；restore 之后的新 append 仍触发（续跑语义）', async () => {
+    const file = await tempFile()
+    const first = await EventLog.create(file)
+    await first.append(createdEvent)
+    await first.append(userEvent)
+
+    const seen: SessionEvent[] = []
+    const log = await EventLog.restore(file, { onAppend: (e) => seen.push(e) })
+    expect(seen, 'restore 是重放、不是新写入 —— 触发就等于把历史灌进流里').toEqual([])
+
+    await log.append(assistantEvent)
+    expect(seen.map((e) => e.seq)).toEqual([3])
+    expect(seen[0]).toEqual(assistantEvent)
+  })
+
+  it('★ 被拒收的那条**不**触发（只在成功落盘之后回调 —— 流里不许有日志里没有的事件）', async () => {
+    const seen: SessionEvent[] = []
+    const log = await EventLog.create(await tempFile(), { onAppend: (e) => seen.push(e) })
+    await log.append(createdEvent)
+    await expect(
+      log.append({ sessionId: 's1', seq: 9, ts: '2026-09-07T00:00:09.000Z', type: 'message/user', content: '跳号' }),
+    ).rejects.toThrow(/seq 不单调/)
+    expect(seen.map((e) => e.seq)).toEqual([1])
+  })
+
+  it('不给 onAppend 时照旧工作（可选钩子，不影响既有调用方）', async () => {
+    const log = await EventLog.create(await tempFile())
+    await log.append(createdEvent)
+    expect(log.snapshot()).toHaveLength(1)
+  })
+})

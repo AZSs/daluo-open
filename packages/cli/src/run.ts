@@ -10,8 +10,12 @@
  */
 import { existsSync } from 'node:fs'
 import { AgentRunner } from '@daluo/core'
+// 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
+// 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
+import { serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
-import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
+import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
+import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError, exitCodeForStopReason } from './errors.ts'
@@ -164,13 +168,15 @@ async function main() {
     return
   }
 
-  // run：显式解析（G5/G6）——此前 `args[1]` 假设位置参数必在第二位，加选项后失效
-  const parsed = parseCliArgs(args)
+  // run：显式解析（G5/G6）——此前 `args[1]` 假设位置参数必在第二位，加选项后失效。
+  // `--output-format` 是 run 自己的带值选项（G9-02）：增量注册给同一个解析器（不抄第二套）。
+  const parsed = parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format'] })
   const prompt = parsed.positional[0]
   if (command !== 'run' || !prompt) {
     console.error(
       '用法: daluo <命令>\n' +
         '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
+        '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
         '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
         '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
         '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
@@ -191,6 +197,24 @@ async function main() {
     )
     process.exit(EXIT.input) // usage 错误稳定退出码（EXIT.input）
   }
+
+  // 结构化输出档（G9-02，spec/cli-structured-output.md §1/§4）：先 fail loud —— 缺值与非法值都走
+  // **输入错误 42**（与 `--resume` 缺值同档）。不许静默退化成 `text`：脚本会静默拿到人读文本，
+  // 那是本仓最忌讳的一类失败（非法值必须报错，不许悄悄退回缺省）。
+  const formatMissing = missingValueError(parsed, 'output-format')
+  if (formatMissing !== undefined) {
+    console.error(`daluo run: ${formatMissing}`)
+    process.exit(EXIT.input)
+  }
+  let outputFormat: OutputFormat
+  try {
+    outputFormat = parseOutputFormat(parsed.options.get('output-format'))
+  } catch (error) {
+    console.error(`daluo run: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(EXIT.input)
+  }
+  const structured = isStructuredFormat(outputFormat) // 非 text ⇒ stdout 只承载结构化数据
+
   // 续跑（G5）：--resume 裸文件名补 .daluo/sessions 前缀；未给则开新会话
   // 带值选项缺值 → fail loud exit 42（spec/b1-cli.md flag 语义）：此前降级成 flag 后无人校验，
   // `daluo run "问" --resume` 会静默开新会话——丢了 resume 意图（对齐 chat「--resume 文件不存在 → fail loud」的精神）。
@@ -227,6 +251,8 @@ async function main() {
   })
   const detach = interrupt.attach()
   const signal = interrupt.beginTurn()
+  // 本轮耗时（spec §2）：**进程内**墙钟（不是 provider 侧延迟）——结构化档的 `duration_ms` 用它。
+  const startedAt = Date.now()
   try {
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({
@@ -242,8 +268,20 @@ async function main() {
       compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）：此前 run 完全没有，跑大项目只能撞溢出恢复
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
-      // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）
-      ...(streaming ? { stream: true, onModelDelta: (d) => { if (d.kind === 'text') process.stdout.write(d.text) } } : {}), // 思维链不刷 stdout（CLI 是行输出，混排会脏）
+      // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）。
+      // 结构化档下这条增量是「人读渲染」⇒ 改走 stderr，别污染 stdout 的结构化数据（spec §4）。
+      ...(streaming
+        ? {
+            stream: true,
+            onModelDelta: (d) => {
+              if (d.kind === 'text') (structured ? process.stderr : process.stdout).write(d.text)
+            },
+          }
+        : {}), // 思维链不刷 stdout（CLI 是行输出，混排会脏）
+      // 结构化事件流（G9-02 / spec §3）：只流「本次进程新写入」的事件（restore 重放不触发），
+      // 逐字 = 日志文件那一行 —— 用存储层同一个序列化器（`serializeEvent`，含每行 `$sha256`），
+      // 别自己 `JSON.stringify`（第二套编码器迟早与日志漂开）。
+      ...(outputFormat === 'stream-json' ? { onEvent: (e) => process.stdout.write(serializeEvent(e)) } : {}),
       onToolCall: (e) => console.error(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
       onToolResult: (e) => { if (!e.ok) console.error(`  ⚠ ${e.toolName} 失败`) },
       // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过
@@ -260,8 +298,29 @@ async function main() {
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
 
-    console.log(`\n${result.reply}\n`)
-    console.log(`日志: ${result.logFile}`)
+    const durationMs = Date.now() - startedAt
+    if (structured) {
+      // 结构化档（spec §1/§4）：stdout 恰好一行 `result`（`stream-json` 的事件行已在 onEvent 里
+      // 实时写出）。人读信息——**包括 `日志:` 那一行**——一律改走 stderr，stdout 只留机器可解析的。
+      process.stdout.write(
+        ndjsonLine(
+          buildResultPayload({
+            sessionId: result.sessionId,
+            logFile: result.logFile,
+            reply: result.reply,
+            durationMs,
+            ...(result.stopReason !== undefined ? { stopReason: result.stopReason } : {}),
+            ...(result.turns !== undefined ? { turns: result.turns } : {}),
+            ...(result.usage !== undefined ? { usage: result.usage } : {}),
+          }),
+        ),
+      )
+      console.error(`日志: ${result.logFile}`)
+    } else {
+      // `text` 档（缺省）：**逐字保持现状**（既有脚本/测试依赖它——spec §1 有意不动）。
+      console.log(`\n${result.reply}\n`)
+      console.log(`日志: ${result.logFile}`)
+    }
     // 收尾退出码（对齐 claudecode headless：**终态不是成功 ⇒ 非 0**）。此前只打 reply 就返回，
     // 于是「预算截断 / 目标未确认 / 循环熔断 / 计划未收敛」这些**没干完**的收尾一律 exit 0——
     // CI 分不出「干完了」与「被截断了」。口径取源与那张穷尽表见 errors.ts 的 STOP_REASON_EXIT_CODES。

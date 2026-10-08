@@ -1,0 +1,188 @@
+# CLI 结构化输出（`--output-format text|json|stream-json`）
+
+> 状态：**accepted（2026-09-29）**。roadmap 工作流⑦「产品壳与集成」首批 `G9-02`。
+> 完成判据（roadmap ⑦）：**能被脚本、CI、IDE、SDK 稳定消费** + **集成面有明确契约和错误语义**。
+> 本条只解「**stdout 的编码格式**」这一格：把已经稳下来的会话事件日志，按脚本能吃的形式交出去。
+
+## Problem Statement
+
+`daluo run "<prompt>"` 是唯一面向脚本/CI 的非交互入口，但它的 stdout 是**给人看的两行**：
+
+- `packages/cli/src/run.ts:263-264` —— `console.log(`\n${reply}\n`)` + `console.log(`日志: ${logFile}`)`。
+
+于是**脚本拿不到任何可解析的结论**：回复要自己从排版里抠、`会话 id`/`耗时`/`token 账`/`stopReason`
+一律没有、`日志:` 那行还会混进「回复正文」里。更根本的是：daluo 的会话真相是**事件日志**
+（CLAUDE.md 原则①），可它只落在磁盘上，**进程外没有任何实时通道**——想边跑边看进度只能去 tail 文件。
+
+（`--output-format` 这个 flag 全仓 **0 命中**：`grep -rnE "output-format|outputFormat" packages/ spec/`
+只有 MCP 的 stdio 协议与本 spec 自己。）
+
+## 参考语义（逐条带出处）
+
+上游教材见 `.scratch/agent-gap-research/C-competitors.md`（本仓入库的调研文档）：
+
+| # | 出处 | 事实 |
+|---|---|---|
+| 1 | `C-competitors.md:70` | Claude Code：`claude -p` 支持 `--output-format text\|json\|stream-json`；另有 `--json-schema` 与 `--include-partial-messages` |
+| 2 | `C-competitors.md:420` | Gemini CLI：`--output-format json` 返回**单个 JSON 对象**，schema = `response`（最终答案）/ `stats`（token 用量与延迟）/ `error`（可选） |
+| 3 | `C-competitors.md:421` | Gemini CLI streaming：JSONL 事件流，事件类型 `init` / `message` / `tool_use` / `tool_result` / `error` / `result`，**事件类型划分比多数同类产品更细** |
+| 4 | `C-competitors.md:514-516` | Cursor：`text`（默认）/ `json`（成功后**单个对象**）/ `stream-json`（NDJSON，每条助手消息一行）；json 字段 `type`/`subtype`/`is_error`/`duration_ms`/`duration_api_ms`/`result`/`session_id` |
+| 5 | `C-competitors.md:833` | 9 家横向小结：结构化输出是**共同骨架**，`7/9` 家已有（Aider / OpenCode 未见文档） |
+| 6 | `C-competitors.md:952` | Cursor 的**失败承诺**：`json` 格式下失败即非零码退出 + 错误写 stderr、**不发出任何格式良好的 JSON**（下游解析器不必处理半成品）——本仓取它作为 §失败语义 |
+| 7 | `C-competitors.md:155` | Codex：`--json` 输出**逐行 NDJSON 事件**（每个状态变化一行）；文档建议与「最终自然语言结论」配对使用 |
+
+**本仓已经有的两件半**（所以这不是从零造）：
+- 事件日志本身就是**逐行 JSON**（`packages/core/src/session/event-log.ts:120` 的 `append` → `storage/jsonl.ts`），
+  形状天然就是 NDJSON —— 缺的只是把它接到 stdout 上；
+- 收尾语义已经结构化：`RunStopReason` + `errors.ts` 的 `STOP_REASON_EXIT_CODES`（`G9-03` 刚把它收成一张表）；
+- `RunOutput` 已经带 `reply` / `logFile` / `turns` / `usage` / `stopReason`（`agent/runner.ts:367-384`）
+  —— 本片给它补上 **`sessionId`**（见 §2）：`--resume` 时只有 runner 知道恢复出来的**历史** id。
+
+## Solution
+
+### 1. `--output-format <text|json|stream-json>`（只对 `daluo run` 有效；缺省 `text`）
+
+| 档 | stdout | stderr |
+|---|---|---|
+| `text`（缺省） | **现状不变**：`\n<reply>\n` + `日志: <path>`（`--stream` 的增量也在 stdout） | 工具进度 / 中断提示 / 未完成说明 / `daluo: <错误>` |
+| `json` | **恰好一个** JSON 对象（运行到终态时一次性写出） | 同上 + **`日志:` 那行**（改道） |
+| `stream-json` | **NDJSON**：每行 = 会话日志里**本次进程新写入**的一条事件（逐字、同序）；**末尾追加一行** `result` 对象 | 同上 + **`日志:` 那行**（改道） |
+
+`--stream` 的**模型增量**在 `text` 档仍走 stdout（现状），在结构化两档**改走 stderr**（它属「人读渲染」——
+否则 stdout 会被插进一行正文，「恰好一个 `result`」当场不成立；见 §4 与 §边界 2）。
+
+**⚠️ `text` 档刻意不动**（含 `日志:` 留在 stdout）：既有脚本/测试依赖它，`--output-format` 是**新增**能力，
+不借机改老档（本仓允许破坏性变更，但**没有理由时不做**）。
+
+### 2. `result` 对象（`json` 的全部 stdout / `stream-json` 的最后一行）
+
+```jsonc
+{
+  "type": "result",
+  "subtype": "success" | "<RunStopReason>",   // 没有 stopReason ⇒ "success"
+  "is_error": false,                          // = exitCodeForStopReason(stopReason) !== 0（与进程退出码**同源**）
+  "session_id": "s-…",
+  "log_file": "/abs/path/s-….jsonl",
+  "result": "<最终回复文本>",
+  "turns": 3,                                 // 只在配了预算时带（不编造）
+  "duration_ms": 1234,
+  "usage": { "promptTokens": …, "completionTokens": …, "cachedTokens": …, "reasoningTokens": … },
+  "stop_reason": "budget-turns"               // 只在非 success 时带（= subtype）
+}
+```
+
+- 字段名取 **snake_case**（`session_id` / `log_file` / `duration_ms` / `stop_reason` / `is_error`）——
+  与上游（出处 4）逐字对齐，脚本作者不必再学一套命名。
+- `usage` 的键沿用本仓既有命名（`usage` 由 `runUsage` 有且仅有一处收口：`agent/runner.ts:447-453`；
+  类型是 `llm/client.ts` 的 `LlmUsage`），**不**改成 `input_tokens` 那套：同一份数据在本仓只有一套名字。
+- `duration_ms` 是**进程内**这一轮的墙钟耗时（`Date.now()` 差），不是 provider 侧延迟（后者本仓没有独立口径）。
+
+### 3. `stream-json` 的不变式：**流 ≡ 日志**
+
+`stream-json` 的每一行就是该会话日志文件里对应那一行的**逐字**内容（`JSON.stringify` 结果相同、顺序相同、
+条数相同），末尾**多**一行 `result`。⇒ 它不是一个「第二套事件词汇」，而是**同一份真相的实时通道**。
+
+- **⚠️ 唯一的一处不吐**：日志文件的**首行是格式版本头** `{"$daluoFormat":1}`
+  （`storage/jsonl.ts:17-18`、`appendLines` 在 size===0 时补写），它不是事件、是**文件格式**的实现细节
+  ⇒ **不进流**。精确表述：**流的事件行 ≡ 日志文件里的事件行（跳过首行版本头）**。
+- **「逐字」到哪一格**：日志每一行是 `storage/jsonl.ts:33` 的 `serializeEvent` 序列化出来的
+  （`JSON.stringify({ ...event, $sha256: eventChecksum(event) })`）⇒ 流的事件行**也带 `$sha256`**（每行的存储校验和）。
+  这不是遗漏而是**实现方式**：流与日志用**同一个序列化器**，另起一份 `JSON.stringify` 迟早会在字段顺序 / 校验和 /
+  将来新增的字段上漂开（「同一语义只有一张表」）。要校验和的下游正好能拿它验「收到的这行没被动过」，与日志侧同口径。
+- 接缝（三截，各管一段）：① `EventLog` 新增可选 `onAppend` 钩子（`session/event-log.ts:43`；`create`/`restore`
+  都可传），在**每次 append 成功落盘之后**触发，载荷是**那个事件对象**（`restore` 重放历史不触发）；
+  ② `RunInput.onEvent`（`agent/runner.ts:319`）把它透出——`run.ts` **只在这一档**接上；
+  ③ `run.ts` 自己**不编码**，用存储层的 `serializeEvent` 写出那一行。
+  ⇒ 事件行**不可能**与日志不同：同一个函数、同一个对象、同一顺序。
+- **只流本次进程新写入的事件**：`restore` 重放的历史**不**触发（历史本来就在日志文件里，重放一遍只会让流变噪声）。
+- ⚠️ 事件**不做裁剪**：`prompt/system`（含完整 system 提示）也照原样逐字进流。
+  「流 = 日志」这条不变式比「流要小」重要；要收窄是下游的事（见 §边界 1）。
+
+### 4. stdout 卫生
+
+`json` / `stream-json` 下 stdout **只**承载上面的结构化数据。所有人读信息一律走 **stderr**：
+工具进度行（`run.ts` 的 `onToolCall`/`onToolResult`）、**`--stream` 的模型增量**（同文件的 `onModelDelta`
+——它是人读渲染，见 §边界 2）、中断提示、崩溃残行告知、`daluo: <错误>` + hint、
+`本次 run 未完成（<stopReason>）`、以及 `日志:` 那一行（只有非 `text` 档改道）。
+（本片把 `runner.run` 的那串回调整体下移过几行，故此处按**名字**引——`run.ts:NNN` 会立刻过期。）
+
+### 5. 失败语义（= `G9-09` 的承诺）
+
+**抛出的致命错误**（分类器那 6 档）时：**stdout 一个字节的 JSON 都不写** —— 错误只进 stderr，
+退出码按 `classifyCliError`（`G9-03` 的 `EXIT`）。⇒ 下游解析器**不必**处理半成品。
+（出处 6 的原文承诺。）
+
+**注意与「没干完」区分**：`stopReason` 非成功（如撞轮数预算）是**运行到终态**了 ⇒ `json` **照常**输出
+`result` 对象（`is_error: true` + `stop_reason`），进程退出码**仍非 0**（`53` 等）。
+两条路都有明确的机器可判信号，不是二选一。
+
+## 边界（如实记，不静默）
+
+1. **事件不裁剪**（见 §3）：`prompt/system` 会把完整 system 提示（含工具定义摘要、项目规范）逐字吐到 stdout。
+   想收窄的下游自己过滤 —— 本仓**不**替它决定哪些事件「不重要」。
+2. **`--include-partial-messages`（token 级增量）不做**：本仓的 LLM 增量通道是 `--stream` + `onModelDelta`
+   （`run.ts`），它服务**渲染**、不服务**事件化**；把它事件化是另一条（`G9-02` 要的是「逐行**事件**流」）。
+   ⚠️ **`--stream` 与 `--output-format` 正交**：前者管 LLM 增量渲不渲染，后者管 stdout 编码格式，可同时用。
+   **「可同时用」的确切含义**：结构化档下增量**改走 stderr**（它与人读信息同类）——否则 stdout 会被插进
+   一行正文，「恰好一个 `result`」当场不成立。⇒ 本条与 §4 两条口径联合起来只有这一个解。
+3. **`--json-schema`（结构化返回 / `structured_output` 字段）不做** —— 属另一条。
+4. **`--input-format`（多轮 JSON 输入）不做** —— 属 `G9-01` 范畴。
+5. **只有 `daluo run` 认这个 flag**；`chat` / `tui` 不认（它们是人机交互面，不是脚本面）。
+6. **不做 `stream-jsonrpc`**（双向 JSON-RPC 控制面）—— 那是 `G9-11`。
+7. `turns` 沿用本仓既有口径：**只在配了预算时才有**（`runner.ts:1225-1226` 的注释：不编造）。
+
+## Testing Decisions
+
+**在哪测**：`packages/cli/test/output.test.ts`（纯函数）+ `packages/cli/test/structured-output-e2e.test.ts`
+（**真子进程**，复用 `exit-code-e2e.test.ts` 的 `runCli` harness 与 `fixtures/mock-llm.mjs`）+
+`packages/core/test/session/event-log.test.ts`（`onAppend` 语义）。
+
+**判据（★ = 最关键）**：
+
+- 纯函数（`output.ts`）：`parseOutputFormat` 三档 + 缺省 `text` + 非法值抛错；`buildResultPayload` 的
+  `subtype`/`is_error`/`stop_reason` 三态（无 stopReason / `plan-submitted` / `budget-turns`）；`ndjsonLine` 以 `\n` 收尾且**不含内嵌换行**。
+- **★ `stream-json` 的「流 ≡ 日志」**：真起 `daluo run "写一句话" --trust --output-format stream-json`（mock `text` 档）
+  ⇒ ① stdout 每行都能 `JSON.parse`；② **事件行与 `.daluo/sessions/*.jsonl` 逐行同序同内容**（`toEqual` 逐字，含 `$sha256`）；③ 末行 `type === 'result'`；④ exit 0。
+- **★ `json` 的「恰好一个对象，stdout 别无他物」**：真起 `--output-format json` ⇒ `stdout.trim().split('\n').length === 1`、
+  可 parse、`result` 含 mock 的回复、`is_error === false`、**不含 `日志:`**、exit 0。
+- **★ 失败不留半成品**（出处 6）：无凭证 + `--output-format json` ⇒ exit 3 且 **`stdout === ''`**。
+- **★ `--stream` 与结构化档正交**（§4/§边界 2）：`--stream --output-format json` ⇒ stdout 仍**恰好一行** `result`，
+  增量落在 stderr。这条**能打到改动上**：假 provider 回普通 JSON，`llm/client.ts:413` 的**非流式回退仍发一次** `onDelta`。
+- `--output-format` **缺值** ⇒ exit 42；**非法值**（如 `yaml`）⇒ exit 42（与 `--resume` 缺值同档）。
+- `text` 档**回归对照**：不带这个 flag 时 stdout 仍含 `日志:`（证明老档没被顺手改掉）。
+- core：`EventLog` 的 `onAppend` **只在新 append 时触发**、`restore` 历史**不**触发（同一文件 append 两次 ⇒ 恰好两次回调）。
+
+**为什么用真子进程**：`--output-format` 的价值**全在「进程 stdout 长什么样」**上——纯函数单测证明不了
+`run.ts` 真的把 stdout 让给了结构化数据（`G9-03` 那片的教训：分类器有单测而退出码没被真进程钉过）。
+
+## Out of Scope
+
+- `--include-partial-messages`（token 级增量）、`--json-schema`、`--input-format`、`stream-jsonrpc`（见 §边界 2-6）。
+- `chat` / `tui` / `serve` 的结构化输出（人机交互面；`serve` 的机器面是 HTTP API = `G9-10`）。
+- 事件裁剪/过滤开关（见 §边界 1；真要就另立，带重启条件）。
+- NDJSON 的**输出卫生守卫**（把非 JSON 行分流到 stderr 并打标记）—— 那是 `G9-06`，**依赖本片**（它要守卫的正是这里产出的流）。
+
+## 演进
+
+### 2026-09-29：`G9-02` 结构化输出（`--output-format text|json|stream-json`）
+
+**问题**：`daluo run` 是唯一的非交互入口，但 stdout 只有给人看的两行；会话事件日志只落磁盘、进程外无实时通道。
+九家同类里 `7/9` 已有结构化输出（出处 5），本仓 **0 命中**。
+
+**做法**：① `EventLog` 加 `onAppend` 钩子（**只对本次进程新写入**的事件触发），经 `RunInput.onEvent` 透出；
+② 新增 `packages/cli/src/output.ts`（`OutputFormat` 解析 + `result` 对象构造 + 两种行编码）为**纯函数**；
+③ `run.ts` 接 `--output-format`，`json`/`stream-json` 下把 stdout 让给结构化数据，`日志:` 与 `--stream` 的
+增量改走 stderr；④ `args.ts` 的 `VALUE_OPTIONS` 改为导出（`output-format` 是 `run` 的带值选项，缺值 ⇒ 42）；
+⑤ `RunOutput` 补 **`sessionId`（必填）**。事件行**不自己编码**，复用存储层的 `serializeEvent`（见 §3）。
+
+**关键不变式**：`stream-json` 的每行 ≡ 会话日志的对应行（同序同内容）+ 末尾一行 `result`
+⇒ 结构化流不是第二套词汇，而是同一份真相的实时通道。
+
+**破坏性变更**：**一处**——`RunOutput.sessionId` **必填**。理由：`--resume` 时「本次入参的 id」与
+「实际恢复出来的历史 id」不同，后者只有 runner 知道；做成可选就得在 CLI 侧写 `?? <新 id>` 的兜底，
+那是**静默用错 id**（本仓禁止）。代价 = 6 个测试替身文件共 **31 处**返回对象补 `sessionId: 'x'`
+（纯机械；`typecheck` 是唯一把关者——缺字段 vitest 抓不到）。其余无：`text` 档逐字保持现状，
+公开面（`api-surface.json`，355 导出）未变（给既有 interface 加字段不改符号清单）。
+
+**边界如实记**：见 §边界 7 条（事件不裁剪 / 不做 token 级增量 / 不做 `--json-schema` / 不做 `--input-format` /
+只有 `run` 认 / 不做 `stream-jsonrpc` / `turns` 只在配了预算时带）。

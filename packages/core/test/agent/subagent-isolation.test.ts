@@ -75,7 +75,7 @@ describe('★ 子代理 worktree 隔离（G5-07）', () => {
         seen.sessionId = sessionId
         // 用子代理**实际拿到**的工具问一句「你在哪个目录」——这条链路就是隔离生效的那条
         const out = await tools!.find((t) => t.name === BASH)!.run({ command: 'pwd' })
-        return { reply: `REPLY(${out.kind === 'success' ? String(out.output) : 'x'})`, logFile: 'x' }
+        return { reply: `REPLY(${out.kind === 'success' ? String(out.output) : 'x'})`, logFile: 'x', sessionId: 'x' }
       },
     })
 
@@ -99,7 +99,7 @@ describe('★ 子代理 worktree 隔离（G5-07）', () => {
       subagentTools: [bashTool],
       runSubagent: async ({ tools }) => {
         const out = await tools!.find((t) => t.name === BASH)!.run({ command: 'echo hi > probe.txt && pwd' })
-        return { reply: out.kind === 'success' ? String(out.output) : 'err', logFile: 'x' }
+        return { reply: out.kind === 'success' ? String(out.output) : 'err', logFile: 'x', sessionId: 'x' }
       },
     })
 
@@ -125,7 +125,7 @@ describe('★ 子代理 worktree 隔离（G5-07）', () => {
       subagentTools: [],
       runSubagent: async () => {
         跑过 = true
-        return { reply: 'x', logFile: 'x' }
+        return { reply: 'x', logFile: 'x', sessionId: 'x' }
       },
     })
     const r = await tool.run({ task: '干活', isolation: 'worktree' })
@@ -143,7 +143,7 @@ describe('★ 子代理 worktree 隔离（G5-07）', () => {
       subagentTools: [bashCwdEcho],
       runSubagent: async ({ cwd: subCwd }) => {
         seen.cwd = subCwd
-        return { reply: 'ok', logFile: 'x' }
+        return { reply: 'ok', logFile: 'x', sessionId: 'x' }
       },
     })
     const r = await tool.run({ task: '干活' })
@@ -221,7 +221,7 @@ describe('★ 后台子代理的 worktree 隔离（G5-07 异步那半）', () =>
       cwd,
       annotate: async () => {},
       subagentTools: [bashCwdEcho],
-      runSubagent: async () => ({ reply: 'done', logFile: 'x' }),
+      runSubagent: async () => ({ reply: 'done', logFile: 'x', sessionId: 'x' }),
     })
     const r = await tool.run({ task: '后台干活', isolation: 'worktree', run_in_background: true })
     expect(r.kind).toBe('success')
@@ -241,7 +241,7 @@ describe('★ 后台子代理的 worktree 隔离（G5-07 异步那半）', () =>
       subagentTools: [bashTool],
       runSubagent: async ({ tools }) => {
         await tools!.find((t) => t.name === BASH)!.run({ command: 'echo bg > bg.txt' })
-        return { reply: 'done', logFile: 'x' }
+        return { reply: 'done', logFile: 'x', sessionId: 'x' }
       },
     })
     const r = await tool.run({ task: '后台写文件', isolation: 'worktree', run_in_background: true })
