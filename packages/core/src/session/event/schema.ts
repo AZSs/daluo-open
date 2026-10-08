@@ -927,8 +927,35 @@ const FeedbackRetractedSchema = BaseEventSchema.extend({
   id: z.string(),
 })
 
+/**
+ * session/branch-summary（演进加入，spec/session-tree.md 决策 2）：**fork 时带过来的「被放弃路径」摘要**。
+ *
+ * **为什么要有它**（H#29「回退不是删除」）：从 seq N 分叉后，源在 N 之后走的那段是**另一条路**——
+ * 没有它，新分支不知道「之前探索过什么」。上游 pi 的做法是把被放弃路径摘成一段摘要挂到新分支上
+ * （`branch-summarization.ts:184` 的 `BRANCH_SUMMARY_PREAMBLE`：「The user explored a different
+ * conversation branch before returning here.」）。
+ *
+ * **不标 `ignorable`**：它**参与 fold**（折成一条模型可见的 user 侧消息）——标了会让旧读者**静默跳过**，
+ * 从而重构出一个「不知道有过分支」的会话（违「参与语义的事件不能标 ignorable」这条既有规则）。
+ *
+ * `abandoned` 记住**这条摘要说的是哪份会话的哪一段**（审计用），不是 fold 的输入。
+ */
+export const SessionBranchSummarySchema = BaseEventSchema.extend({
+  type: z.literal('session/branch-summary'),
+  /** 摘要正文。空是写入方 bug —— schema 层 fail loud（同 `session/renamed` 的 title 非空）。 */
+  summary: z.string().min(1),
+  /** 被放弃路径的出处：源会话 id / 源日志文件名 / **从哪个 seq 之后开始**（= fork 的切割点）。 */
+  abandoned: z.object({
+    sessionId: z.string(),
+    file: z.string(),
+    fromSeq: z.number().int().positive(),
+  }),
+})
+
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
+  /** 分支摘要（演进，spec/session-tree.md 决策 2）：fork 时带过来的「被放弃路径」摘要。 */
+  SessionBranchSummarySchema,
   FeedbackRecordedSchema,
   FeedbackRetractedSchema,
   AskRequestedSchema,
@@ -980,6 +1007,8 @@ export const SESSION_EVENT_TYPES: ReadonlySet<string> = new Set(
 
 export type SessionEvent = z.infer<typeof SessionEvent>
 export type SessionCreated = z.infer<typeof SessionCreatedSchema>
+/** 分支摘要事件（spec/session-tree.md 决策 2）。 */
+export type SessionBranchSummary = z.infer<typeof SessionBranchSummarySchema>
 export type FeedbackRecorded = z.infer<typeof FeedbackRecordedSchema>
 export type FeedbackRetracted = z.infer<typeof FeedbackRetractedSchema>
 export type AskRequested = z.infer<typeof AskRequestedSchema>

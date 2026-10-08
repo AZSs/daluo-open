@@ -110,6 +110,12 @@ export type { AgentSession, CreateAgentSessionOptions, SessionRunOptions } from 
 // 日志引用（路径 或 内存标签）：读 `AgentSession.logFile` 就用这组函数——**别自己比前缀**（那是第二份口径）。
 export { MEMORY_LOG_PREFIX, isMemoryLogRef, memoryLogRef } from './session/log-ref.ts'
 
+// ── 会话树（spec/session-tree.md，`G9-17`）──
+// `forkedFrom` 出生记录的**读侧消费方**：从既有血缘派生**跨会话树**（此前写了没人读）。
+// 只策展**派生**这一半；fork/rename/archive 那些**动词**留在内部面（同 `renameSession`/`setArchived` 的既有档次）。
+export { childrenOf, sessionTree } from './session/tree.ts'
+export type { SessionLineage, SessionTreeNode } from './session/tree.ts'
+
 // ── 工具契约 ──
 // 注册自己的工具、看装配面、按装配面派生（MCP server 就是这么派生的）。
 export { assembleTools } from './agent/assembly.ts'

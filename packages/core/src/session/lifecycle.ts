@@ -103,6 +103,14 @@ export interface ForkSessionOptions {
   atSeq?: number
   /** 新日志文件（完整路径；不得已存在——fork 不覆盖既有会话）。 */
   newFile: string
+  /**
+   * **被放弃路径**的摘要文本（spec/session-tree.md 决策 2）。给了、且 `atSeq < 源末条` 时，
+   * 作为新会话的**最后一条**事件（`session/branch-summary`）注入——新分支据此知道「另一条路走过什么」。
+   *
+   * 生成是**调用方**的事（`branchSummaryText` 给了确定性渲染；LLM 版另说）——对齐上游
+   * `branchWithSummary(fromId, summary, …)` 把摘要当入参。缺省不注入 ⇒ 既有 fork 行为逐字不变。
+   */
+  branchSummary?: string
   /** 出生记录的 ts（缺省当前时刻；测试注入固定值）。 */
   now?: () => string
 }
@@ -170,7 +178,22 @@ export async function forkSession(opts: ForkSessionOptions): Promise<EventLog> {
   const copied: SessionEventType[] = events
     .filter((event) => event.seq >= 2 && event.seq <= atSeq)
     .map((event) => ({ ...event, sessionId }))
-  await appendEvents(opts.newFile, [created, ...copied])
+  // 分支摘要（spec/session-tree.md 决策 2）：**只在源于切割点之后还有内容时**才有「被放弃路径」。
+  // 注入位置 = **复制前缀之后**（新会话的最后一条，seq = atSeq+1）——于是「源 [2..atSeq] 与源逐条对齐」
+  // 这条既有判据（决策 2 判据①）**原样成立**（摘要只是尾部多一条），且语义对：摘要出现在「你接着走之前」。
+  const summary = opts.branchSummary?.trim() ?? ''
+  const trailing: SessionEventType[] =
+    summary !== '' && atSeq < lastSeq
+      ? [{
+          sessionId,
+          seq: atSeq + 1,
+          ts: opts.now ? opts.now() : new Date().toISOString(),
+          type: 'session/branch-summary',
+          summary,
+          abandoned: { sessionId: first.sessionId, file: basename(opts.sourceFile), fromSeq: atSeq },
+        }]
+      : []
+  await appendEvents(opts.newFile, [created, ...copied, ...trailing])
   // restore 而非手工构造：读回即校验（seq 链 / schema / 重放），且带回文件身份供后续 append。
   return EventLog.restore(opts.newFile)
 }

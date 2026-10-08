@@ -490,6 +490,12 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // upsert 先例）。归档不移动不改动文件——投影只反映位，缺省 false。
       state.archived = event.archived
       return state
+    case 'session/branch-summary':
+      // 分支摘要（spec/session-tree.md 决策 2）：折成**模型可见**的 user 侧消息——「回退不是删除」
+      // 全靠这一步（新分支据此知道被放弃的那条路走过什么）。`[分支摘要]` 头与 `[前文摘要]` 对称；
+      // `source: 'context'` 与真实用户消息区分（既有约定，同 context/injected）。
+      state.messages.push({ role: 'user', content: `[分支摘要] ${event.summary}`, source: 'context' })
+      return state
     case 'command/run':
     case 'command/done':
       // 宿主斜杠命令生命周期（spec/commands.md 决策 2）：**log-only no-op**——不进 messages、

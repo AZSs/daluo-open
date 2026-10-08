@@ -1,0 +1,34 @@
+G9-17 会话树 / 分支 / 分支摘要 —— 变异验证结论
+日期：2026-10-08
+harness：.scratch/g9-17-2026-10-08/mutation-harness.mjs（17 条，横跨 7 文件）
+读数原件：~/Documents/myproject/daluo-handoff/2026-10-08-g9-17-mutation-r2.log
+
+0 号基线自检：✓ 基线绿：3 个文件 / Tests  37 passed (37)
+
+真红判定口径（三条同时成立）：
+  退出码非 0 且 目标测试确实跑过 且 输出含 AssertionError，还原逐字节一致。
+
+结果：17/17 全真红
+
+M1  树：孤儿（源不在集合里）静默丢弃         → tree.test.ts  ★ 孤儿当 root
+M2  树：断环处不再标 cycle                   → tree.test.ts  ★ 环：恰一个节点带 cycle
+M3  树：自环不标 cycle                       → tree.test.ts  ★ 自环当 root 并标 cycle
+M4  树：不做排序（顺序随输入漂）             → tree.test.ts  ★ 排序不随输入顺序漂
+M5  摘要：切片差一位（也吃切割点那条）       → branch-summary.test.ts  ★ 只收切割点之后
+M6  摘要：不记工具名                         → branch-summary.test.ts  ★ 工具名可见
+M7  摘要：超长不截断                         → branch-summary.test.ts  ★ 有上限 + 标注
+M8  fork：不看「源在切割点后还有内容」       → branch-summary.test.ts  ★ atSeq=末条 ⇒ 不注入
+M9  fork：abandoned.fromSeq 记成源末条       → branch-summary.test.ts  ★ abandoned 三字段
+M10 fork：空白摘要当「给了」                 → branch-summary.test.ts  ★ 空白视同没给
+M11 fold：branch-summary 不折进 messages     → branch-summary.test.ts  ★ 折成模型可见消息
+M12 fold：丢了 [分支摘要] 头                 → branch-summary.test.ts  ★ 头与 [前文摘要] 对称
+M13 schema：summary 允许空串                 → branch-summary.test.ts  ★ 空 summary fail loud
+M14 schema：abandoned.fromSeq 允许 0         → branch-summary.test.ts  ★ fromSeq 非正 fail loud
+M15 CLI：--summarize 算了文本但不传给 fork   → cli/session.test.ts  ★ 日志里真有那条摘要
+M16 CLI：children 打印自己而不是子会话       → cli/session.test.ts  ★ children 列直接子会话
+M17 UI：分支摘要过程行写成静态标签（丢出处） → server/test/event-render-coverage.test.ts  ★ 过程行带出处
+
+补格记录：M4 首版打不动（夹具里「输入序 == 排序序」⇒ 删排序抓不到）
+  ⇒ 在 tree.test.ts 补 ★ 判据「排序不随**输入顺序**漂」，M4 改打这一条后真红。
+补格记录：M17 补在 r2 轮——全量闸先红出 `server/test/event-render-coverage.test.ts`（新事件必须在
+  UI 渲染器表态），遂给 `page.js` 的 `metaOf` 加一条带出处的过程行，并单钉一条判据防「静态标签过门」。
