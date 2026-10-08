@@ -101,7 +101,7 @@ export class EventLog {
       await repairTornTail(file) // 截掉残行，避免污染后续 append
       opts.onTruncated?.(truncated)
     }
-    return new EventLog(file, events, foldSession(events), lastSeenSeq, await fileIdentity(file), opts.onAppend)
+    return new EventLog(file, events.map(deepFreeze), foldSession(events), lastSeenSeq, await fileIdentity(file), opts.onAppend)
   }
 
   /** 当前 fold 态（进程内运行态，可丢弃；与全量重放等价的证明见测试）。 */
@@ -109,9 +109,9 @@ export class EventLog {
     return this.current
   }
 
-  /** 全量事件只读视图（供等价测试/归档/回放）。 */
+  /** 全量事件只读视图（供等价测试/归档/回放）：**冻结的浅拷贝数组**（元素本身也已深冻结，见 deepFreeze）。 */
   snapshot(): readonly SessionEventType[] {
-    return this.events
+    return Object.freeze([...this.events])
   }
 
   /**
@@ -149,7 +149,7 @@ export class EventLog {
     // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
     // 内存会话（spec/embedding-sdk.md）：没有盘可落、也没有磁盘身份——**只有这一步**是 no-op。
     if (!isMemoryLogRef(this.file)) this.identity = await appendEvent(this.file, event, this.identity)
-    this.events.push(event)
+    this.events.push(deepFreeze(event))
     this.lastSeq = event.seq
     this.current = foldEvent(this.current, event)
     // 落盘 + 投影都成了才外发（G9-02）：拒收/抛错的那条走到这之前就已返回，不会进流。
@@ -194,4 +194,22 @@ export class EventLog {
   static adoptInMemoryLog(label: string, log: EventLog): void {
     EventLog.inMemoryLogs.set(label, log)
   }
+}
+
+/**
+ * 深冻结：把事件（含嵌套对象与数组元素）整体变成**运行时不可改** —— 「事件只读观察」的执行机制
+ * （`spec/extension-surface.md`，`G9-16`）：扩展面只有两个 —— 事件（只读观察）与决策点（可改执行）。
+ *
+ * 为什么是**深**的：事件是嵌套结构（`payload.parts[]`、`abandoned{…}`…），只冻顶层等于只读契约只兑现一半
+ * —— 观察者改一个深层字段照样把内存日志真相改掉。为什么冻在**入口**：`onAppend` 外发的、`snapshot()`
+ * 交出的、`fold` 之后 `state` 共享到的，都是**同一个对象** ⇒ 入口冻一次，三条路一起只读（单一真相）。
+ * 冻结**就地且幂等** ⇒ 调用方 `append` 之后自己也改不动了：**进日志即真相**。
+ *
+ * 开销 O(事件大小) × 每事件一次，远小于同一行上面的 `appendEvent`（JSON.stringify + fsync）。
+ */
+function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  Object.freeze(value)
+  for (const key of Object.keys(value as object)) deepFreeze((value as Record<string, unknown>)[key])
+  return value
 }

@@ -173,9 +173,10 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
 
 ## Out of Scope
 
-- **传输抽象分层（CBOR 分帧、传输中立客户端）**：`H#27` = `G9-15`。
-- **会话树 / 分支 / 分支摘要**：`H#29` = `G9-17`。
-- **扩展面显式二分（事件只读观察 vs hook 可改执行）**：`H#30` = `G9-16`。
+- **传输抽象分层（CBOR 分帧、传输中立客户端）**：`H#27` = `G9-15`（仍未落，仍 Out of Scope）。
+- ~~**会话树 / 分支 / 分支摘要**：`H#29` = `G9-17`。~~ **已落**（2026-10-08，`b54fdc7`，`spec/session-tree.md`）。
+- ~~**扩展面显式二分（事件只读观察 vs hook 可改执行）**：`H#30` = `G9-16`。~~ **已落**（2026-10-08，`spec/extension-surface.md`）——
+  本文件的观察面（`subscribe` / `onAppend` / `snapshot()`）从此在**运行时**也只读（事件进日志即深冻结、快照交出冻结拷贝）。
 - **「batteries-included」工厂**（自己解析凭证链 / 装插件 / 装技能 / 建确认通道）：那是 `setupSession`
   的职责，属产品装配不是契约（见上「不复制装配」）。
 - **语义化版本政策 / 多包切分**：同 `spec/sdk-surface.md` 的 Out of Scope（等真有外部消费者再定）。
