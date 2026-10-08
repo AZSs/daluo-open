@@ -1,26 +1,57 @@
 /**
- * daluo session（spec/session-lifecycle.md 决策 3）：会话生命周期的 CLI 面
- * （rename / fork / archive / unarchive）。
+ * daluo session（spec/session-lifecycle.md 决策 3 + spec/session-tree.md）：会话生命周期的 CLI 面
+ * （rename / fork / archive / unarchive / children / tree）。
  *
  * 与 `daluo workspace` 同形态：**本地状态管理，不需要 LLM 凭证**（run.ts 里放在凭据引导之前）。
- * 语义校验单一来源在 core（lifecycle.ts），这里是薄壳——解析参数 + 可读报错 + 稳定 exit code；
+ * 语义校验单一来源在 core（lifecycle.ts / tree.ts），这里是薄壳——解析参数 + 可读报错 + 稳定 exit code；
  * 寻址 = 日志文件 basename（与 `--resume` 同语义，复用 resolveResumeTarget 补前缀）。
  */
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { EventLog, LifecycleUserError, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, setArchived, writerBusyMessage } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, branchSummaryText, childrenOf, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, sessionTree, setArchived, writerBusyMessage } from '@daluo/core/internal'
+import type { SessionTreeNode } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
+import { sessionsDirOf } from './cli-shared.ts'
 import { EXIT } from './exit-codes.ts'
+import { listSessions } from './ls.ts'
+import type { SessionMeta } from './ls.ts'
+
+/** 「← 源文件@切割点」后缀（呈现血缘；无出生记录则空）。 */
+function originSuffix(node: SessionTreeNode): string {
+  return node.forkedFrom === undefined ? '' : `  ← ${node.forkedFrom.file}@${node.forkedFrom.seq}`
+}
+
+/** 打印一棵子树（缩进 = 深度；兄弟按 core 派生的 `file` 排序，确定性）。 */
+function printSubtree(node: SessionTreeNode, depth: number, isLast: boolean, out: (line: string) => void): void {
+  const connector = depth === 0 ? '' : isLast ? '└─ ' : '├─ '
+  out(`${'  '.repeat(depth)}${connector}${node.file}${originSuffix(node)}`)
+  node.children.forEach((child, i) => printSubtree(child, depth + 1, i === node.children.length - 1, out))
+}
+
+/** 在森林里找某个 sessionId 的节点（找不到 ⇒ undefined）。 */
+function findNode(nodes: readonly SessionTreeNode[], sessionId: string): SessionTreeNode | undefined {
+  const stack = [...nodes]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (node.sessionId === sessionId) return node
+    stack.push(...node.children)
+  }
+  return undefined
+}
 
 export function sessionUsage(): string {
   return '用法: daluo session <子命令>\n' +
     '      daluo session rename <日志文件> <名字>       改名（名字须非空）\n' +
-    '      daluo session fork <日志文件> [--at <seq>]   从某条消息分叉（省略 --at = fork 整个会话）\n' +
+    '      daluo session fork <日志文件> [--at <seq>] [--summarize]\n' +
+    '                                   从某条消息分叉（省略 --at = fork 整个会话）\n' +
     '                                   --at 必须落在**回合边界**（工具有结果的）处，否则报错并给出最近的合法锚点\n' +
+    '                                   --summarize = 把源的「被放弃路径」摘成摘要带进新会话（可放弃才会注入）\n' +
     '      daluo session archive <日志文件>             归档（缺省从 ls 隐藏；文件不动）\n' +
     '      daluo session unarchive <日志文件>           取回归档（ls 重新可见）\n' +
+    '      daluo session children <日志文件>            列直接子会话（谁从它分叉出来的）\n' +
+    '      daluo session tree <日志文件>                打印以它为根的**会话树**（跨会话血缘）\n' +
     '\n寻址 = 日志文件 basename（与 --resume 同语义）\n'
 }
 
@@ -36,8 +67,8 @@ export interface SessionCommandIO {
  * 产物：`out` 正常输出，`err` 错误输出。
  */
 export async function runSessionCommand(argv: string[], io: SessionCommandIO): Promise<number> {
-  // 参数解析走仓库统一的 parseCliArgs（spec/b1-cli.md flag 语义）：本命令唯一的带值选项是 fork 的 --at
-  const { command: sub, positional, options, missingValues } = parseCliArgs(argv, { valueOptions: ['at'] })
+  // 参数解析走仓库统一的 parseCliArgs（spec/b1-cli.md flag 语义）：本命令的带值选项是 fork 的 --at
+  const { command: sub, positional, options, flags, missingValues } = parseCliArgs(argv, { valueOptions: ['at'] })
   if (sub === undefined) {
     io.err(sessionUsage())
     return EXIT.input
@@ -95,9 +126,26 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         let ts = Date.now()
         let newFile = makeNewSessionLogFile(io.cwd, ts)
         while (existsSync(newFile)) newFile = makeNewSessionLogFile(io.cwd, (ts += 1))
-        await forkSession({ sourceFile, ...(atSeq !== undefined ? { atSeq } : {}), newFile })
+        // `--summarize`（spec/session-tree.md 决策 2）：「被放弃路径」= 源在切割点**之后**走的那段。
+        // 文本由 core 的确定性渲染给出（不是 LLM）；可放弃时注入，否则**明说没注入**（不硬安空摘要）。
+        let branchSummary: string | undefined
+        if (flags.has('summarize')) {
+          const src = await EventLog.restore(sourceFile)
+          const events = src.snapshot()
+          const cut = atSeq ?? events.at(-1)!.seq
+          const text = branchSummaryText(events, cut)
+          if (text === '') io.out('无被放弃路径（切割点已是源末条）——未注入摘要')
+          else branchSummary = text
+        }
+        await forkSession({
+          sourceFile,
+          ...(atSeq !== undefined ? { atSeq } : {}),
+          newFile,
+          ...(branchSummary !== undefined ? { branchSummary } : {}),
+        })
         const name = basename(newFile)
         io.out(`已分叉：${target}${atSeq !== undefined ? `（截至 seq ${atSeq}）` : '（整个会话）'} → ${name}`)
+        if (branchSummary !== undefined) io.out(`已注入被放弃路径摘要（${branchSummary.length} 字符）`)
         io.out(`续跑：daluo chat --resume ${name}`)
         return 0
       }
@@ -124,6 +172,39 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         } else {
           io.out(`已取回归档：${target}（daluo ls 重新可见）`)
         }
+        return 0
+      }
+      case 'children':
+      case 'tree': {
+        const target = positional[0]
+        if (target === undefined) {
+          io.err(`daluo session ${sub}: 用法 \`daluo session ${sub} <日志文件>\``)
+          return EXIT.input
+        }
+        const file = resolveResumeTarget(target, io.cwd)
+        if (!existsSync(file)) {
+          io.err(`daluo session ${sub}: 会话文件不存在：${file}（先 \`daluo ls\` 看文件名）`)
+          return EXIT.input
+        }
+        // **含归档**：树要看全血缘——被归档的 fork 仍是一条边（否则树会凭空断一层）。
+        const metas = await listSessions(sessionsDirOf(io.cwd), { includeArchived: true })
+        const self: SessionMeta | undefined = metas.find((m) => m.file === basename(file))
+        const forest = sessionTree(metas)
+        const node = self?.sessionId !== undefined ? findNode(forest, self.sessionId) : undefined
+        if (node === undefined) {
+          // 会话在盘上但不在集合里（损坏 / 被排除）——如实说，不假装有一棵树
+          io.out(`${basename(file)}（未能在会话集合里定位，无法给出血缘）`)
+          return 0
+        }
+        if (sub === 'children') {
+          if (node.children.length === 0) {
+            io.out('（无子会话）')
+            return 0
+          }
+          for (const child of node.children) io.out(`${child.file}${originSuffix(child)}`)
+          return 0
+        }
+        printSubtree(node, 0, true, io.out)
         return 0
       }
       default: {

@@ -62,6 +62,15 @@ describe('事件 → 界面覆盖（每种类型都必须表态）', () => {
     ).toEqual([])
   })
 
+  it('★ 分支摘要的过程行**带出处**（覆盖门只查字面量；这里钉住标签真读了 abandoned 字段）', () => {
+    // 反例形状：`return '分支摘要'` 能过上面那条覆盖门（字面量在），但读者看不出「哪份会话、哪一段之后」——
+    // 那正是 spec/session-tree.md 决策 2 要的审计信息（被放弃路径的出处），所以单独钉一条。
+    const 标签 = metaBody()
+    expect(标签, 'branch-summary 在 metaOf 里表了态').toContain("ev.type === 'session/branch-summary'")
+    expect(标签, '读 abandoned.sessionId（说得出是哪份源会话）').toMatch(/abandoned[^\n]*sessionId/)
+    expect(标签, '读 abandoned.fromSeq（说得出是从哪一段之后）').toMatch(/fromSeq/)
+  })
+
   it('★ 兜底的两条**故意不画**的类型在忽略行里（log-only 事件不许画行）', () => {
     const 渲染器 = rendererBody()
     // session/created 是骨架（不在 messages 里）；assistant/delta 是流式增量（落成临时气泡）；

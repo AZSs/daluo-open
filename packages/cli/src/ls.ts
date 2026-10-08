@@ -23,6 +23,11 @@ export interface SessionMeta {
   title?: string
   /** 归档位（session/archived 投影；缺省 false——列表**缺省排除**归档会话）。 */
   archived?: boolean
+  /**
+   * 出生记录（`session/created.forkedFrom`；spec/session-tree.md）——供 `daluo session tree/children`
+   * 派生跨会话树。**结构上满足 `SessionLineage`**，故不必为树再造一份枚举。
+   */
+  forkedFrom?: { sessionId: string; file: string; seq: number }
   /** 会话日志损坏（restore throw）——仍列出但标注。 */
   corrupt?: boolean
 }
@@ -71,6 +76,7 @@ export async function listSessions(
         lastMessage: summarize(last),
         title: sessionTitleOf(log.state, log.snapshot()), // 同服务端口径：用户名字优先，否则首条用户消息派生
         archived: log.state.archived,
+        ...(log.state.forkedFrom !== undefined ? { forkedFrom: log.state.forkedFrom } : {}),
       }
     } catch {
       return { file: name, events: 0, lastActiveMs, corrupt: true } // 损坏标注，不炸整表

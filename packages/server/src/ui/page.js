@@ -3160,9 +3160,9 @@
     if (ev.type === 'goal/cleared') return '目标已清空'
     if (ev.type === 'plan/mode') return '计划模式：' + (ev.active ? '开' : '关')
     if (ev.type === 'compaction/summary') return '上下文压缩（长会话自愈）'
-    // 换模型/提供方**在会话里看得见**（2026-09-19）：事件是元数据（不进 messages），但读者需要知道
-    // 「从哪之后换的」——dsh 为此专门补一条 user 消息；我们给同一个事实一个**过程行标签**就够了
-    // （本页本来就把元数据事件画成过程行，只是它原先没有标签、露出了原始 type）。
+    // 分支摘要（spec/session-tree.md）：fork 时把**被放弃的那条路**带进新会话（fold 折成模型可见的 user 消息）；带出处的过程行。
+    if (ev.type === 'session/branch-summary') return '分支摘要：' + short((ev.abandoned || {}).sessionId, 40) + '（seq ' + (ev.abandoned || {}).fromSeq + ' 之后被放弃的路径）'
+    // 换模型/提供方**在会话里看得见**（2026-09-19）：元数据事件（不进 messages），但读者要知道「从哪之后换的」。
     if (ev.type === 'session/model-changed') return '模型已切到 ' + ev.model
     if (ev.type === 'verify/verdict') return '独立验证：' + ev.verdict
     if (ev.type === 'subagent/start') return '子代理起：' + (ev.description || '')

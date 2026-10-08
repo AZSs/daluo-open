@@ -198,9 +198,96 @@ describe('daluo session：真文件 E2E', () => {
   })
 })
 
+describe('daluo session：树与分支摘要（spec/session-tree.md）', () => {
+  /** 从 root 分叉两次，返回 [root, 子1, 子2]。 */
+  async function forkTwice(h: Harness, name: string): Promise<[string, string, string]> {
+    expect(await h.run(['fork', name, '--at', '3'])).toBe(0)
+    const child1 = h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!
+    h.out.length = 0
+    expect(await h.run(['fork', name, '--at', '5'])).toBe(0)
+    const child2 = h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!
+    return [name, child1, child2]
+  }
+
+  it('★ `session children` 列直接子会话（源自…@seq）；无子会话时明说', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const [, child1, child2] = await forkTwice(h, name)
+
+    h.out.length = 0
+    expect(await h.run(['children', name])).toBe(0)
+    const listed = h.out.join('\n')
+    expect(listed).toContain(child1)
+    expect(listed).toContain(child2)
+
+    h.out.length = 0
+    expect(await h.run(['children', child1])).toBe(0) // 子1 自己还没分叉 ⇒ 无子
+    expect(h.out.join('\n')).toContain('无子会话')
+  })
+
+  it('★ `session tree` 打印以该会话为根的子树（含缩进的血缘）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const [, child1, child2] = await forkTwice(h, name)
+
+    h.out.length = 0
+    expect(await h.run(['tree', name])).toBe(0)
+    const lines = h.out
+    expect(lines[0]).toContain(name) // 根在前
+    // 两个子都在，且都带缩进（不是平铺）
+    const childLines = lines.filter((l) => l.includes(child1) || l.includes(child2))
+    expect(childLines).toHaveLength(2)
+    for (const l of childLines) expect(l.startsWith(' ')).toBe(true)
+    // 从某一个子往上看得到它自己的子树
+    h.out.length = 0
+    expect(await h.run(['tree', child1])).toBe(0)
+    expect(h.out[0]).toContain(child1)
+  })
+
+  it('children/tree 文件不存在 → exit 42', async () => {
+    const h = await harness()
+    expect(await h.run(['children', 's-1.jsonl'])).toBe(42)
+    expect(await h.run(['tree', 's-1.jsonl'])).toBe(42)
+    expect(h.err.join('\n')).toContain('不存在')
+  })
+
+  it('★ `fork --summarize`：新会话日志里真有那条分支摘要，且 fold 出模型可见的消息', async () => {
+    const h = await harness()
+    const name = await seed(h) // seq 1..5；--at 3 ⇒ [4..5]（第二问/第二答）是被放弃路径
+    expect(await h.run(['fork', name, '--at', '3', '--summarize'])).toBe(0)
+    const newName = h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!
+    const forked = await EventLog.restore(resolveResumeTarget(newName, h.cwd))
+    const last = forked.snapshot().at(-1)!
+    expect(last.type).toBe('session/branch-summary')
+    if (last.type !== 'session/branch-summary') throw new Error('unreachable')
+    expect(last.summary).toContain('第二问') // 摘要里看得到被放弃的那段
+    expect(last.abandoned.fromSeq).toBe(3)
+    expect(forked.state.messages.at(-1)!.role).toBe('user')
+  })
+
+  it('★ `fork --summarize` 但切割点已是末条 ⇒ 明确提示「无被放弃路径」且 exit 0（不硬安空摘要）', async () => {
+    const h = await harness()
+    const name = await seed(h) // seq 1..5
+    expect(await h.run(['fork', name, '--at', '5', '--summarize'])).toBe(0)
+    expect(h.out.join('\n')).toContain('无被放弃路径')
+    const newName = h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!
+    const forked = await EventLog.restore(resolveResumeTarget(newName, h.cwd))
+    expect(forked.snapshot().some((e) => e.type === 'session/branch-summary')).toBe(false)
+  })
+
+  it('不带 --summarize 的 fork 不注入（缺省行为不变）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['fork', name, '--at', '3'])).toBe(0)
+    const newName = h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!
+    const forked = await EventLog.restore(resolveResumeTarget(newName, h.cwd))
+    expect(forked.snapshot().some((e) => e.type === 'session/branch-summary')).toBe(false)
+  })
+})
+
 describe('daluo session：格式化（纯逻辑）', () => {
   it('usage 文本列出全部子命令', () => {
     const usage = sessionUsage()
-    for (const sub of ['rename', 'fork', 'archive', 'unarchive']) expect(usage).toContain(sub)
+    for (const sub of ['rename', 'fork', 'archive', 'unarchive', 'children', 'tree']) expect(usage).toContain(sub)
   })
 })
