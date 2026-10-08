@@ -1,0 +1,30 @@
+G9-16 扩展面显式二分 —— 变异验证结论
+=====================================
+
+harness：.scratch/g9-16-2026-10-08/mutation-harness.mjs（8 条，全部打在 packages/core/src/session/event-log.ts）
+读数原件：~/Documents/myproject/daluo-handoff/2026-10-08-g9-16-mutation.log
+目标判据：packages/core/test/session/extension-surface.test.ts
+
+0 号基线自检：✓ 基线绿（未变异先跑一遍目标文件）
+结果：8/8 全真红（每条：退出码非 0 且 目标测试跑过 且 输出有 AssertionError 且 还原逐字节一致）
+
+M1 append 不冻事件（this.events.push(deepFreeze(event)) → push(event)）
+   → 「观察面只读（顶层）」真红
+M2 snapshot() 交出内部数组（Object.freeze([...this.events]) → this.events）
+   → 「snapshot() 不再是内部数组」真红
+M3 snapshot() 只拷不冻（Object.freeze([...]) → [...]）
+   → 同上，另一形态（数组本身仍可 push）真红
+M4 冻结只到顶层（删掉深递归那一行）
+   → 「深冻结：嵌套对象改不动」真红
+M5 restore 入口不冻（events.map(deepFreeze) → events）
+   → 「restore 这条入口也冻结」真红
+M6 helper 不冻顶层（删掉 Object.freeze(value)，只往下递归）
+   → 「观察面只读（顶层）」真红（与 M1 是同一性质的两个位置）
+M7 只读面多一个「改历史」方法（给 EventLog 加 rewrite(events)）
+   → 「结构闸：日志面只有追加+读」真红
+M8 onAppend 提到校验之前（把外发挪到 safeParse 之前）
+   → 「onAppend 仍只在成功之后触发」真红
+
+补格记录（预判、未发生）：无 —— 首版 8 条全部一次真红。
+  说明：本片不是「先红不成立」型（G9-10 那种）；判据先红 6 条（见 red-before），
+  另 4 条是对照（决策点可改）+ 结构闸 + 2 条回归护栏，靠变异证。

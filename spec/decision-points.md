@@ -103,3 +103,10 @@ v1 定义三个决策点**存在**（before/request、before/tool、on/error 的
 - **`tools/post-execute`**（async around）：innermost = accept 原 output；后置诊断（LSP diag）挂这，检查 `meta.fileAccess.op ∈ {write,edit}` 追加诊断块。**替代 ctx.afterEditDiag 注入**。
 
 `before/request`、`on/error` 不变。waterfall 改值靠 return（非 next 传参），next() 是继续链/短路哨兵。
+
+### 3. 与观察面的二分（2026-10-08，`spec/extension-surface.md`）
+
+本文件管的是扩展面的**执行半边**（可改）；另外半边是**事件的只读观察**（`EventLog.snapshot()` /
+`onAppend` / `AgentSession.subscribe` / SSE）—— 两者**是两个不相交的面**，且观察面不得改变任何行为
+（总契约见 `spec/extension-surface.md`，`G9-16`）。本文件的所有决策点仍然是**唯一可变缝**：要改执行只能经
+`ctx.waterfall`。
