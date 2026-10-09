@@ -60,8 +60,8 @@ export { createBuiltinCommandRegistry } from './session/builtin-commands.ts'
 export type { CommandContext, CommandDescriptor, CommandHandler, RegisterCommandOptions } from './session/commands.ts'
 
 export { EventLog } from './session/event-log.ts'
-export { DEFAULT_EVENT_MAX_BYTES, DALUO_FORMAT_VERSION, EVENT_MAX_BYTES_BY_TYPE, EventTooLargeError, PAYLOAD_EVENT_MAX_BYTES, eventMaxBytes, loadEvents } from './session/storage/jsonl.ts'
-export type { LoadOptions, TornTailInfo } from './session/storage/jsonl.ts'
+export { DEFAULT_EVENT_MAX_BYTES, DALUO_FORMAT_VERSION, EVENT_MAX_BYTES_BY_TYPE, EventTooLargeError, PAYLOAD_EVENT_MAX_BYTES, eventMaxBytes, loadEvents, readRepairs, repairLedgerPathOf } from './session/storage/jsonl.ts'
+export type { LoadOptions, RepairNote, TornTailInfo } from './session/storage/jsonl.ts'
 
 // ── 项目布局（`.daluo/` 下放什么） ──
 // 用户可见的数据落点，属契约（消费者要知道去哪读会话/记忆/产物）。

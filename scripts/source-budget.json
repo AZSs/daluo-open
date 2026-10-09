@@ -2,11 +2,19 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7350,
-    "packages/server/src/server.ts": 4121,
+    "packages/server/src/server.ts": 4124,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1230,
     "packages/core/src/session/event/schema.ts": 1067,
     "packages/core/src/terminal/session.ts": 819
   },
-  "notes": []
+  "notes": [
+    {
+      "date": "2026-10-09",
+      "file": "packages/server/src/server.ts",
+      "from": 4121,
+      "to": 4124,
+      "reason": "G8-25 修复可观测性（spec/repair-observability.md）：会话列表新增 repaired 标志（+3 行），与既有 archived/waiting/running/labels 同档的状态标志。走闸的正路显式入账，不静默上调。"
+    }
+  ]
 }

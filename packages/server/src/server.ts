@@ -73,7 +73,7 @@ import {
   resolveStaticTarget,
   type StaticMount,
 } from './static.ts'
-import { isWithinDir, liveWriterPid, probeProvider, writerBusyMessage } from '@daluo/core/internal'
+import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
@@ -613,7 +613,7 @@ async function ensureActiveRootRegistered(root: string, configDir: string): Prom
  *   别把"别的根没在跑"写成事实（那是"不知道"）。
  * 两者都**缺项不写**（不是 false 占位——没这条信息就干脆没有这个键）。
  */
-interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>> }
+interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 被崩溃修复过（G8-25，spec/repair-observability.md）：修复账本非空才写 —— 与 waiting/running 同档，缺项不占位。 */ repaired?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>> }
 
 /** 取某个根的手工顺序（设置里 `ui.sessionOrder` 的 [root]；没有就是空表 ⇒ 全按 mtime）。 */
 function orderOfRoot(settings: { values: Record<string, unknown> }, root: string): string[] {
@@ -648,6 +648,8 @@ async function sessionSummaries(
       // 用户起的名字优先；没起过名就从**原始事件**里首条用户消息派生（读时派生、不落日志——
       // spec/session-lifecycle.md 演进「显示层兜底」）。派生不出来才回落成文件名（前端用 name）。
       const title = sessionTitleOf(log.state, log.snapshot())
+      // 被崩溃修复过？（G8-25）账本是**旁路文件**；它损坏不该打掉整张列表 ⇒ 降级成「没修过」
+      const 修复过 = await readRepairs(file).then((notes) => notes.length > 0, () => false)
       return {
         name,
         ...(title === undefined ? {} : { title }),
@@ -657,6 +659,7 @@ async function sessionSummaries(
         // 在等你拍板：**从日志判**（requested − answered），任何根都准
         ...(log.state.asks.pending.length > 0 ? { waiting: true as const } : {}),
         ...(runningOf !== undefined && runningOf(file) ? { running: true as const } : {}),
+        ...(修复过 ? { repaired: true as const } : {}),
       }
     } catch {
       return { name, lastActiveMs, archived: false } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表

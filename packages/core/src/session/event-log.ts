@@ -4,7 +4,7 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
-import { appendEvent, assertEventSize, fileIdentity, loadEventsDetailed, repairTornTail, type IgnoredEventInfo } from './storage/jsonl.ts'
+import { appendEvent, assertEventSize, fileIdentity, loadEventsDetailed, repairTornTailRecorded, type IgnoredEventInfo } from './storage/jsonl.ts'
 import type { FileIdentity } from './storage/jsonl.ts'
 import type { TornTailInfo } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
@@ -98,7 +98,7 @@ export class EventLog {
       ...(opts.onIgnored ? { onIgnored: opts.onIgnored } : {}),
     })
     if (truncated) {
-      await repairTornTail(file) // 截掉残行，避免污染后续 append
+      await repairTornTailRecorded(file, truncated) // 截掉残行 + 留账（G8-25）；不静默
       opts.onTruncated?.(truncated)
     }
     return new EventLog(file, events.map(deepFreeze), foldSession(events), lastSeenSeq, await fileIdentity(file), opts.onAppend)
