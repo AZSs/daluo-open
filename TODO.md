@@ -1426,7 +1426,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G3-27 会话分享 / 云端会话 + 可见性控制（manual/auto/disabled、unlisted/private）** —— 现状：无；来源：C§3.4、C§9.4、C§11.4、2
 - [ ] **G3-28 线程跨端续接（web/CLI/桌面/移动共享同一线程，`T-` ID）** —— 现状：无；来源：C§9.4、C§11.4、1
 - [ ] **G3-29 多人协作（Multiplayer / Space、语音视频）** —— 现状：无；来源：C§11.4、1
-- [ ] **G3-30 JSONL 崩溃安全（header 与首个事件写进同一次 append；恢复时以分片为真相、索引只当缓存；三种损坏分别处理并记 notes/repaired）** —— 现状：有（浅）D§19 版本头 + fsync + torn tail；来源：I#28、I§4#2/3、1
+- [ ] **G3-30 JSONL 崩溃安全（header 与首个事件写进同一次 append；恢复时以分片为真相、索引只当缓存；三种损坏分别处理并记 notes/repaired）** —— 现状：有（浅）D§19 版本头 + fsync + torn tail；**第三条（「三种损坏分别处理并记 notes/repaired」）已落（2026-10-09，`aabd254`）** —— 会话日志的修复动作留下**可查的旁路账本**（`<sessionFile>.repairs`）+ 两个真消费方（`daluo log --repairs` / server 列表 `repaired: true`）；三种损坏都有交代（torn tail 记 `repaired`；seq 非单调**已是 fail loud**；「首行非 header」在本仓**不是损坏类** —— 版本头可选、老日志无头照读）⇒ **该条已收**；另两条（header 与首事件同次 append / 恢复以分片为真相、索引只当缓存）不在本片射程、仍未做，见 `spec/repair-observability.md`；来源：I#28、I§4#2/3、1
 - [x] **G3-31 「先落盘，失败则内存与 seq 都不前进」——磁盘是真相，内存是投影** —— **已具备（复核通过，无需立项）**：`appendLines` 在 `fsync` 成功后才更新内存 `events`/`lastSeq`/`fold`，失败回滚到写前 size；`EventLog.append` 在 `await appendEvent` 之后才推内存态。原述：有（深）D§19 先落盘 fsync 再投影；来源：I#29、1
 - [ ] **G3-32 记录器绝不抛（所有记录方法包 safe()，失败降级 warn）** —— 现状：不确定；来源：I#30、1
 - [ ] **G3-33 冻结的线上契约文件（只放类型与常量、不 import 内部实现、只增不改；全量 payload 不进通道用 seq 回查）** —— 现状：无；来源：I#31、1
@@ -1698,7 +1698,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G8-22 已知问题集中索引（天枢与 sirius 都缺：CHANGELOG 无 Known Issues，事故散在注释里）** —— 现状：有（浅）D 有 TODO.md 账本（4748 行 / 27 未勾）；来源：E§4.4、2
 - [ ] **G8-23 「折叠只有一处真相」（前端不重复实现 fold，防抖重拉 snapshot）** —— 现状：有（浅）D web server 只请求/响应，无推送通道；来源：I#38、1
 - [ ] **G8-24 记录器绝不抛（旁路日志失败降级 warn）** —— 现状：不确定；来源：I#30、1
-- [ ] **G8-25 崩溃安全 JSONL 的可观测性（notes/repaired 标志如实披露修复动作）** —— 现状：有（浅）D§19 torn tail 只容忍末行；来源：I#28、I§4#3、1
+- [x] **G8-25 崩溃安全 JSONL 的可观测性（notes/repaired 标志如实披露修复动作）** —— **已落（2026-10-09，`aabd254`）**：修复动作**第一次留下可查的账** —— 旁路账本 `<sessionFile>.repairs`（append-only JSONL；形状对齐既成先例 `${logFile}.writer`、后缀**不落 `.jsonl`** ⇒ 6 处会话枚举零影响）+ 读侧原语 `readRepairs`（ENOENT ⇒ `[]`、坏行 **fail loud**）；**只在真发生物理修复时写**（截前/截后 size 相等 ⇒ 不写账，干净文件零痕迹）；消费方 **`daluo log --repairs`**（空账明说「无修复记录」、账本损坏 ⇒ 退出码 4）+ server 会话列表 **`repaired: true`**（与 archived/waiting/running/labels 同档；账本损坏 ⇒ **降级只丢这一个字段**、列表仍 200）；**读侧不因它变成写侧**（账只由 `EventLog.restore` 的截断分支写，调用点唯一 ⇒ 43 处 restore 一处修、全局有账）。判据 13 条（先红 8）、变异 20/20 真红；**零位移**。**部分同源 `G3-30`**（其第三条）。见 `spec/repair-observability.md`。原述：有（浅）D§19 torn tail 只容忍末行；来源：I#28、I§4#3、1
 - [ ] **G8-26 会话日志导出（log export）与用量聚合** —— 现状：无；来源：F§1.1；E§1.2、2
 - [ ] **G8-27 假绿风险（快照套件证明的是回归的确定性回放，而不是成功行为）** —— 现状：有（浅）D§20 冒烟不稳定、被承认不能当闸；来源：F§4.1(事故0002)、F§4.4#1、2
 - [ ] **G8-28 客户端「拉完了但没有会话」与「还在拉」的区分（连转圈都是假的）** —— 现状：无；来源：I§4#15、1
