@@ -1091,7 +1091,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P0-25 安全链路：SSRF 硬约束先于审批缓存 + 网络出口策略与域名规则化 + 参数级永久排除** —— 网络面目前没有可比拟的表达力；两家都把「不可检查即拦截」写成原则（F§2D19、F§3#14：`tool/webfetch.ts:90-101`；G#22；C§2.3、C§6.3）
 - [ ] **P0-26 未授信项目的能力剥离与 AGENTS.md 防护（含 MCP 连接级审批门）** —— 打开不受信仓库是当前最现实的攻击面（E§1.2(`config/project-trust.ts:212`)；B:683/684（#234、#231））
 - [ ] **P0-27 旁路日志的崩溃安全与「先落盘再前进」纪律（header 与首事件同次 append、分片为真相、记录器不抛）** —— 旁路日志现在可能反过来影响主流程，或悄悄丢修复信息（I#28/29/30、I§4#2/3：`jsonl-store.ts:124-131/215-240`、`session-log.ts:190-206`、`recorder.ts:537-545`）
-- [ ] **P0-28 反向 JSONL 扫描器（大文件取尾部状态不必全量加载）** —— 对 daluo 的 JSONL 事件溯源直接可用，是恢复性能的前置（G#27：`rollout/src/reverse_jsonl_scanner.rs:19-40`）
+- [x] **P0-28 反向 JSONL 扫描器（大文件取尾部状态不必全量加载）** —— **已落（2026-10-09，`7537e34`）**：与 `G3-10` **记的是同一件事**（同一来源 `G#27`）⇒ 本片**合并收口**，只造一份实现 —— 原语 `readTailEvents`（core `jsonl.ts` 文末追加、既有 `file:line` 引用零位移）+ 真消费方 `daluo log`。对 daluo 的 JSONL 事件溯源直接可用，是恢复性能的前置（G#27：`rollout/src/reverse_jsonl_scanner.rs:19-40`）
 - [ ] **P0-29 单事件体积上限（按类型可覆盖）+ 事件入队前 JSON 快照** —— 单条巨型事件会让落盘与传输同时退化（I#32：`session-log.ts:186-206,329-362`）
 - [ ] **P0-30 子代理异步结果的可恢复性（落日志 + resume 重建 + registry 上限/淘汰）** —— 现在进程死即灭，连已完成结果都丢，超出「运行态可丢弃」的正当范围（D§10.2/10.3、D「最像半成品」#8：`async-agent.ts:33,40-67,100-103`、`tools/subagent.ts:189-215`）
 - [ ] **P0-31 工具 JSONL 契约冻结（只增不改的 wire 契约 + 全量 payload 不进通道，用 seq 回查）** —— 前端/客户端与内核的长期兼容性依赖它（I#31：`execution-log/src/wire.ts:1-18`）
@@ -1406,7 +1406,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G3-07 行级校验和（sha256 前 16，注释解释为何不用 CRC32）+ 首批同步落盘 + 批写窗口** —— **已落（2026-09-21，`2f61217`）**：`serializeEvent` 每行附 `$sha256`（存储字段，事件本体不含；老日志零迁移）；load 遇到即校验，JSON 合法但内容被改 ⇒ fail loud。写侧两件已有：单事件一次 write+fsync+失败回滚；批量一次 write+fsync（fork 前缀不绕过校验）。判据 +5、变异 3（4/2/2 红，退出码均 1）。见 `spec/jsonl-store.md` 演进「行级校验和」。原述：无；来源：E§2#2、E§3#2、1
 - [x] **G3-08 原子写（同目录 tmp + rename，0600）+ 崩溃残留 tmp 回收（按 mtime 超时扫 `*.tmp`）** —— **已落（2026-09-21，`401f262`）**：`atomicWriteFile`（同目录 `wx` tmp → write → fsync → rename → 目录 fsync 尽力而为；0600）+ `cleanupAtomicTempFiles`（只认 `.<8hex>.tmp`、按 mtime 超时清，不误删并行写者）。接入 `saveUserConfig` / `saveSettings`。判据 +8、变异 3。见 `spec/atomic-file.md`。原述：无；来源：E§2#2、E§3#1、3
 - [ ] **G3-09 写失败回滚到写前 size，且回滚失败不吞掉原始写错误；torn tail 只容忍最后一行** —— 现状：有（深）D§19 log-io.ts:110-137；来源：F§3#20；D§19、2
-- [ ] **G3-10 反向 JSONL 扫描器（从文件尾读最后 N 条，不必全量加载）** —— 现状：无；来源：G#27、1
+- [x] **G3-10 反向 JSONL 扫描器（从文件尾读最后 N 条，不必全量加载）** —— **已落（2026-10-09，`7537e34`）**：原语 `readTailEvents`（core `jsonl.ts` **文末追加** 182 行、既有 `file:line` 引用**零位移**）—— 从文件尾按 64 KiB 反向块读、攒够 n 条即停（**开销与 n 成正比、与文件大小无关**）；窗口语义（被块边界切断的半行丢弃、回调**在窗口定稿后只发一次**）+ 窗口内 seq 只要求**严格递增**（如实收窄，与 `loadEventsDetailed` 的 `lastSeenSeq` 同口径）+ 版本头只在 `i === 0` 判 + **不承诺「整文件无损坏」**（窗口外的中间损坏看不到 —— 这正是省下开销的来源，有一格正面判据钉它）。真消费方 `daluo log [<会话文件>] [--lines N]`（`packages/cli/src/log.ts`；`--lines` 缺值/非整数/`<1` ⇒ 42、显式会话文件不存在 ⇒ 42、日志损坏 ⇒ 4；载荷摘要 = **纯形状规则、不按 `type` 分支**）。**同源 `P0-28` 合并收口**（只造一份实现）。判据 **23 条**（先红 17 × `AssertionError`，19 条中另 2 条因空桩恰好满足预期）、变异 **20/20 全真红**。见 `spec/session-log-inspect.md`。原述：无；来源：G#27、1
 - [ ] **G3-11 结构化存储 + 事件序列索引与 JSONL 双轨（热路径查询走 SQLite）** —— 现状：有（浅）D§19 派生索引不得进真相路径；无热路径事件序列索引；来源：G#28、1
 - [x] **G3-12 文件状态快照 / rewind（「回到某回合的文件状态」是一等公民）**（2026-09-21 三片齐，见 P0-12；含 `daluo rewind` 用户入口） —— 现状：无；来源：G#24；F§2H35；C§1.4、C§5.4、C§7.4、C§3.4、C§11.4、7
 - [ ] **G3-13 影子 git 快照（独立 `--git-dir` 不碰用户 .git、scoped 路径、未跟踪 >2MB 不入、per-key 锁）** —— 现状：无；来源：F§2H35、F§3#18；G§1.3#3、G§3#18、2
