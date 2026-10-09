@@ -1768,7 +1768,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G10-02 严格类型（strict + noUncheckedIndexedAccess + forceConsistentCasingInFileNames）** —— 现状：不确定；来源：B§3.2、1
 - [ ] **G10-03 CI 工作流（typecheck → test → build + concurrency 取消中间态 + 平台 smoke job）** —— 现状：有（浅）D§20 CI 已撤销（用户决定），仅剩 pages.yml；来源：B§3.2、1
 - [ ] **G10-04 架构守卫测试（可执行的结构约束）** —— 现状：不确定；来源：B§3.2、1
-- [ ] **G10-05 源码预算棘轮（redline 800 行 + 52 个点名巨石 ceiling 只降不升 + note 流水）** —— 现状：无；来源：E§4.1、1
+- [x] **G10-05 源码预算棘轮（redline 800 行 + 52 个点名巨石 ceiling 只降不升 + note 流水）** —— **已落（2026-10-09，`b222fe2`）**：`scripts/check-source-budget.ts` 闸 + 账本 `scripts/source-budget.json`（红线 800 + **本仓实测 6 个**点名巨石 + notes 流水）；四条判定 P1 新巨石 / P2 超 ceiling / P3 静默上调（对照 `HEAD` 那一版账本）/ P4 可收紧（只提示，不是违规），退出码 0/1/2，`--tighten` 只降不增、绝不新增；接进 `npm run check`（新增 `check:budget`）；受检面 = `packages/<包>/src` + `scripts`（排除 node_modules/dist/test 与 vendor fork），**不提供受检面开关**（那本身就是绕过口）。判据 11 条、变异 15/15 真红；零位移（6 个巨石一行未动）。见 `spec/source-budget.md`。原述：无；来源：E§4.1、1
 - [ ] **G10-06 文档索引校验（docs:check）与索引-内容一致性** —— 现状：无；来源：B§3.2、B§3.4、1
 - [ ] **G10-07 大规模静态门（60 个 verify-* 覆盖 doc-sync / 目录新鲜度 / 配置合法性 / JSDoc / i18n / 文档预算 / 应用入口）** —— 现状：无；来源：F§2I41、1
 - [x] **G10-08 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL）** —— **已落（2026-09-21，`40c80ca`）**：`scripts/check-completeness.ts`（TypeScript scanner 只扫注释；`TODO_WRITE` 标识符与 `TODO.md` 文件引用不误报；`stub` 只有带未完成语义才报；vendor fork 与本闸自身排除；自检 + 150 文件下限）；已接入 `npm run check` / pre-commit。判据：当前源码 0 误报 + 已知 TODO / stub-for-now 红 + 合法样例绿 + 文件数下限。见 `spec/completeness-gate.md`。原述：无；来源：F§1.3、F§2I41、1
