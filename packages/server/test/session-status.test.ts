@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -43,7 +43,7 @@ async function startServer(cwd: string, llm?: LlmClient): Promise<{ base: string
   return { base, cookie, close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) } }
 }
 
-interface Row { name: string; waiting?: true; running?: true }
+interface Row { name: string; title?: string; waiting?: true; running?: true; repaired?: true }
 async function rows(h: { base: string; cookie: string }): Promise<Row[]> {
   const r = await fetch(`${h.base}/sessions`, { headers: { cookie: h.cookie } })
   return ((await r.json()) as { sessions: Row[] }).sessions
@@ -74,6 +74,27 @@ async function seedWaiting(cwd: string, name: string): Promise<void> {
   const f = eventFactory(name)
   await f.append(log, { type: 'message/user', content: '帮我删点东西' })
   await f.append(log, { type: 'ask/requested', id: 'ask-1', kind: 'permission', question: '要跑 rm 吗？' })
+}
+
+/** 写一个**被崩溃修复过**的会话（`spec/repair-observability.md`，`G8-25`）：
+ * 末行残行 → 走真 `EventLog.restore` 触发物理截断并留账 —— 不手写账本（那会绕过本片要验的那条路）。 */
+async function seedRepaired(cwd: string, name: string): Promise<void> {
+  const file = join(sessionsDirOf(cwd), name)
+  const header = '{"$daluoFormat":1}\n'
+  const created = JSON.stringify({ sessionId: 's-rep', seq: 1, ts: new Date().toISOString(), type: 'session/created' }) + '\n'
+  await writeFile(file, header + created + '{"sessionId":"s-rep","seq":2,"ts":"2026-10', 'utf8')
+  await EventLog.restore(file, { onTruncated: () => undefined })
+}
+
+/** 写一个**账本损坏**的会话：会话本体完好（含首条 user 消息 ⇒ 可派生标题），`<file>.repairs` 是坏行。
+ * 账本是旁路审计文件 ⇒ 它坏了只该让该行「不知道有没有修过」，**不该顺手把标题/状态一起丢掉**。 */
+async function seedCorruptLedger(cwd: string, name: string): Promise<void> {
+  const file = join(sessionsDirOf(cwd), name)
+  const ts = new Date().toISOString()
+  const created = JSON.stringify({ sessionId: 's-bad', seq: 1, ts, type: 'session/created' }) + '\n'
+  const 首问 = JSON.stringify({ sessionId: 's-bad', seq: 2, ts, type: 'message/user', content: '账本坏了的会话' }) + '\n'
+  await writeFile(file, '{"$daluoFormat":1}\n' + created + 首问, 'utf8')
+  await writeFile(`${file}.repairs`, '{oops\n', 'utf8')
 }
 
 describe('存量会话里说话 = 续跑它（不另开会话）', () => {
@@ -122,6 +143,28 @@ describe('会话行状态', () => {
       expect(r).toBeTruthy()
       expect('waiting' in r).toBe(false)
       expect('running' in r).toBe(false)
+      expect('repaired' in r).toBe(false)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 被修复过的会话 ⇒ repaired:true（账本非空就亮；没修过不给键）', async () => {
+    const root = await tempDir()
+    await mkdir(sessionsDirOf(root), { recursive: true })
+    await seedRepaired(root, 'repaired.jsonl')
+    await seedPlain(root, 'plain.jsonl')
+    await seedCorruptLedger(root, 'corrupt.jsonl')
+    const h = await startServer(root)
+    try {
+      const all = await rows(h)
+      expect(all.find((x) => x.name === 'repaired.jsonl')!.repaired, '修过就要说，别让使用者以为它一直好好的').toBe(true)
+      expect(all.find((x) => x.name === 'plain.jsonl')!).not.toHaveProperty('repaired')
+      // 账本损坏 ⇒ 降级成「不知道」，而不是把整张列表打掉（列表是只读汇总，不该被审计文件拖垮）
+      const 损坏 = all.find((x) => x.name === 'corrupt.jsonl')!
+      expect(损坏, '账本损坏不该让整行消失').toBeTruthy()
+      expect('repaired' in 损坏, '账本损坏 ⇒ 不给这个键，也不崩').toBe(false)
+      expect(损坏.title, '降级只丢 repaired —— 标题/状态不该被一份审计文件拖累').toContain('账本坏了')
     } finally {
       await h.close()
     }

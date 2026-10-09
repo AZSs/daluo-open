@@ -11,8 +11,8 @@
 import { stat, readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { readTailEvents } from '@daluo/core/internal'
-import type { SessionEvent } from '@daluo/core/internal'
+import { readRepairs, readTailEvents } from '@daluo/core/internal'
+import type { RepairNote, SessionEvent } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { sessionsDirOf } from './cli-shared.ts'
@@ -35,7 +35,10 @@ export function logUsage(): string {
   return (
     '用法: daluo log [<会话文件>] [--lines <N>]\n' +
     `      从会话日志**尾部**读最近 N 条事件（缺省 ${DEFAULT_LOG_LINES} 条、缺省取当前目录最近的会话）。\n` +
-    '      <会话文件>: .daluo/sessions 下的 basename（同 `daluo chat --resume`）或任意路径。\n'
+    '      <会话文件>: .daluo/sessions 下的 basename（同 `daluo chat --resume`）或任意路径。\n' +
+    '       daluo log [<会话文件>] --repairs\n' +
+    '      看该会话的**修复账**（崩溃恢复时截掉过什么 —— spec/repair-observability.md；账本损坏 → 退出码 4）。\n' +
+    '       --repairs 与 --lines 互斥（前者看修复账，后者看事件尾部）。\n'
   )
 }
 
@@ -120,6 +123,13 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
     lines = Number(linesRaw)
   }
 
+  // `--repairs` 与 `--lines` 语义互斥：静默取其一 = 脚本拿到「不是它要的那段」却无从察觉（本仓禁止）
+  const 看修复账 = parsed.flags.has('repairs')
+  if (看修复账 && parsed.options.has('lines')) {
+    io.err('daluo log: `--repairs` 与 `--lines` 互斥（前者看修复账，后者看事件尾部）——只给一个')
+    return EXIT.input
+  }
+
   if (parsed.positional.length > 1) {
     io.err(`daluo log: 多余的参数 ${parsed.positional.slice(1).map((p) => `"${p}"`).join(' ')}`)
     io.err(logUsage())
@@ -144,6 +154,25 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
       return EXIT.ok
     }
     file = join(dir, 最近)
+  }
+
+  // 修复账出口（spec/repair-observability.md）：光有账不够，得能问出来。
+  // 注意**不走** readTailEvents —— 读侧不碰文件（与默认「事件尾部」那条路同一纪律）。
+  if (看修复账) {
+    let notes: readonly RepairNote[]
+    try {
+      notes = await readRepairs(file)
+    } catch (error) {
+      io.err(`daluo log: ${error instanceof Error ? error.message : String(error)}`)
+      return EXIT.corrupt
+    }
+    if (notes.length === 0) {
+      io.out(`${basename(file)}  ·  无修复记录`)
+      return EXIT.ok
+    }
+    io.out(`${basename(file)}  ·  修复账 ${notes.length} 条`)
+    for (const n of notes) io.out(`${n.at}  ${n.kind}  第 ${n.line} 行  丢掉 ${n.droppedBytes} 字节  ${n.reason}`)
+    return EXIT.ok
   }
 
   let events: readonly SessionEvent[]

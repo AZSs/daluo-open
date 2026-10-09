@@ -3,7 +3,7 @@
  * 三原则①的落盘侧：append-only JSONL 是唯一事件日志。
  * 纯文件读写：事件 ↔ JSONL 文件，不管理 session 目录/不 mkdir/不写批。
  */
-import { mkdir, open, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 
@@ -676,4 +676,91 @@ export function assertEventSize(event: SessionEventType): SessionEventType {
   const limit = eventMaxBytes(type)
   if (bytes > limit) throw new EventTooLargeError(type, bytes, limit)
   return event
+}
+
+// ── 崩溃修复的可观测性（spec/repair-observability.md，G8-25）──
+/** 一条修复账（**旁路元数据**，不是会话真相 —— 不进 fold / 不被 loadEvents 读回）。 */
+export interface RepairNote {
+  /** ISO 8601 时刻。 */
+  at: string
+  /** 判别式：将来加第二种修复动作用新变体，既有字段不动。 */
+  kind: 'torn-tail-repaired'
+  /** 1-based 行号（含版本头）。 */
+  line: number
+  /** 本次截掉的字节数。 */
+  droppedBytes: number
+  /** 原残行的 JSON 解析失败原因。 */
+  reason: string
+}
+
+/** 修复账本路径：会话日志旁的**兄弟文件** `<file>.repairs`（对齐 `writerLockFile` 的 `<file>.writer`）。
+ *
+ * **后缀不落 `.jsonl`**（有意）：全仓 6 处按 `endsWith('.jsonl')` 枚举会话 —— 账本若叫 `*.repairs.jsonl`
+ * 会被当成会话，`daluo ls` / `daluo usage` 立刻多出假会话。 */
+export function repairLedgerPathOf(file: string): string {
+  return `${file}.repairs`
+}
+
+/** 追加一条修复账到 `<sessionFile>.repairs`（append-only；父目录缺失自愈，同 `openForAppend`）。
+ *
+ * **不做 fsync**（有意）：账本是旁路审计材料，不是「事件即真相」那条路 —— 它丢了顶多少一条备注，
+ * 不该按会话日志的持久化代价（每次 open+fsync）来收。 */
+export async function recordRepair(sessionFile: string, note: RepairNote): Promise<void> {
+  const ledger = repairLedgerPathOf(sessionFile)
+  const line = `${JSON.stringify(note)}\n`
+  try {
+    await appendFile(ledger, line, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    await mkdir(dirname(ledger), { recursive: true })
+    await appendFile(ledger, line, 'utf8')
+  }
+}
+
+/** 读回修复账（账本不存在 → `[]`；**行损坏 → fail loud**）。
+ *
+ * 为什么不静默跳过坏行：账本是**审计材料** —— 它的损坏若被当成「没修过」，就正好抹掉了本片要披露的那件事。 */
+export async function readRepairs(sessionFile: string): Promise<RepairNote[]> {
+  const ledger = repairLedgerPathOf(sessionFile)
+  let text: string
+  try {
+    text = await readFile(ledger, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const notes: RepairNote[] = []
+  const lines = text.split('\n')
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (line === undefined || line.trim() === '') continue
+    try {
+      notes.push(JSON.parse(line) as RepairNote)
+    } catch (error) {
+      throw new Error(
+        `corrupt repair ledger at ${ledger}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+  return notes
+}
+
+/** `repairTornTail` 的**记账版**：截断残行 + 如实留账。
+ *
+ * 只在**真发生物理修复**时写账（截前/截后 size 相等 ⇒ 无残行可截 ⇒ 不写）—— 干净文件零痕迹。
+ * `at` 可注入（epoch ms，缺省 `Date.now()`），供判据做确定性断言。 */
+export async function repairTornTailRecorded(file: string, info: TornTailInfo, at?: number): Promise<void> {
+  const before = await fileIdentity(file)
+  await repairTornTail(file)
+  const after = await fileIdentity(file)
+  if (before === undefined || after === undefined) return
+  const droppedBytes = before.size - after.size
+  if (droppedBytes <= 0) return // 没有残行可截 ⇒ 不写账
+  await recordRepair(file, {
+    at: new Date(at ?? Date.now()).toISOString(),
+    kind: 'torn-tail-repaired',
+    line: info.line,
+    droppedBytes,
+    reason: info.reason,
+  })
 }
