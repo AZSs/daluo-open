@@ -1,0 +1,12 @@
+{
+  "redline": 800,
+  "files": {
+    "packages/server/src/ui/page.js": 7350,
+    "packages/server/src/server.ts": 4121,
+    "packages/core/src/agent/team/service.ts": 1531,
+    "packages/core/src/agent/runner.ts": 1230,
+    "packages/core/src/session/event/schema.ts": 1067,
+    "packages/core/src/terminal/session.ts": 819
+  },
+  "notes": []
+}
