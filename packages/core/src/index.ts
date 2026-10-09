@@ -60,7 +60,7 @@ export { createBuiltinCommandRegistry } from './session/builtin-commands.ts'
 export type { CommandContext, CommandDescriptor, CommandHandler, RegisterCommandOptions } from './session/commands.ts'
 
 export { EventLog } from './session/event-log.ts'
-export { DALUO_FORMAT_VERSION, loadEvents } from './session/storage/jsonl.ts'
+export { DEFAULT_EVENT_MAX_BYTES, DALUO_FORMAT_VERSION, EVENT_MAX_BYTES_BY_TYPE, EventTooLargeError, PAYLOAD_EVENT_MAX_BYTES, eventMaxBytes, loadEvents } from './session/storage/jsonl.ts'
 export type { LoadOptions, TornTailInfo } from './session/storage/jsonl.ts'
 
 // ── 项目布局（`.daluo/` 下放什么） ──

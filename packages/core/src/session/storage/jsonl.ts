@@ -136,7 +136,7 @@ export async function appendEvents(
   expected?: FileIdentity,
 ): Promise<FileIdentity | undefined> {
   if (events.length === 0) return fileIdentity(file) // 空批 no-op（连版本头都不写——没内容就没头）
-  return appendLines(file, events.map(serializeEvent), expected)
+  return appendLines(file, events.map((e) => serializeEvent(assertEventSize(e))), expected) // 逐条过体积上限（G3-34）：批内任一条超限 ⇒ 整批 reject、一个字节都不写（不是绕过口）
 }
 
 /**
@@ -597,4 +597,83 @@ export async function readTailEvents(
   } finally {
     await handle.close()
   }
+}
+
+// ── 单事件体积上限（spec/event-size-limit.md，G3-34 + 同源 P0-29）──
+//
+// 为什么在**这一层**：上限的参照物是「落盘那一行」= `serializeEvent` 的产物，而它就在本文件；
+// 判定直接量那份字符串（决策 4：不重算、不估算）⇒「量的数」与「写的数」字面同源。
+
+/** 控制型事件的默认上限（字节）：实测全仓控制型 max = 978 B ⇒ 本档留 67× 余量。 */
+export const DEFAULT_EVENT_MAX_BYTES = 64 * 1024
+
+/** 载荷型事件的上限（字节）：与 fetch/snapshot 的 2 MB 档一致（载荷型事件的上游 cap 最高就是它）。 */
+export const PAYLOAD_EVENT_MAX_BYTES = 2 * 1024 * 1024
+
+/**
+ * 载荷型事件（内容长度由**用户/模型数据**决定）→ 覆盖默认上限。
+ *
+ * 为什么不给用户配置开关（决策 3）：一个能把上限调高/关掉的开关**本身就是绕过口**。
+ * 差异只由**事件类型**决定 —— 类型是代码里的事实，不是运行时可变的输入。
+ * 漏入本表的新类型落 `DEFAULT_EVENT_MAX_BYTES`（安全方向：漏 = 收紧，不是放宽）。
+ */
+export const EVENT_MAX_BYTES_BY_TYPE: Readonly<Record<string, number>> = {
+  'tool/result': PAYLOAD_EVENT_MAX_BYTES,
+  'prompt/system': PAYLOAD_EVENT_MAX_BYTES,
+  'context/injected': PAYLOAD_EVENT_MAX_BYTES,
+  'message/user': PAYLOAD_EVENT_MAX_BYTES,
+  'message/assistant': PAYLOAD_EVENT_MAX_BYTES,
+  'assistant/delta': PAYLOAD_EVENT_MAX_BYTES,
+  'compaction/summary': PAYLOAD_EVENT_MAX_BYTES,
+  'subagent/report': PAYLOAD_EVENT_MAX_BYTES,
+  'session/branch-summary': PAYLOAD_EVENT_MAX_BYTES,
+  'team/message/queued': PAYLOAD_EVENT_MAX_BYTES,
+  'team/message/delivered': PAYLOAD_EVENT_MAX_BYTES,
+  'team/task/result': PAYLOAD_EVENT_MAX_BYTES,
+}
+
+/** 某事件类型的上限（查表 ?? 默认）。 */
+export function eventMaxBytes(type: string): number {
+  return EVENT_MAX_BYTES_BY_TYPE[type] ?? DEFAULT_EVENT_MAX_BYTES
+}
+
+/**
+ * 事件超过单事件体积上限（spec/event-size-limit.md）。
+ *
+ * 三字段齐全是为了**如实报告**（对齐本仓 `snapshot.ts` / `tool-images.ts` 的「超限 ⇒ 拒 + 说清」风格）：
+ * 消费方（CLI / 日志检视 / 未来的 HTTP 面）据此能指出「哪类事件、多大、上限多少」。
+ */
+export class EventTooLargeError extends Error {
+  readonly type: string
+  readonly bytes: number
+  readonly limit: number
+  constructor(type: string, bytes: number, limit: number) {
+    super(
+      `事件体积超限：type=${type} 实际 ${bytes} 字节 > 上限 ${limit} 字节 —— 拒收该事件（真相不可被悄悄改写）。` +
+        `若确属合法大载荷，请在 jsonl.ts 的 EVENT_MAX_BYTES_BY_TYPE 里给该类型定上限并写明理由。`,
+    )
+    this.name = 'EventTooLargeError'
+    this.type = type
+    this.bytes = bytes
+    this.limit = limit
+  }
+}
+
+/**
+ * 断言事件未超上限（**fluent**：通过时原样返回 `event`，便于嵌进调用链 —— 见两处入队点）。
+ *
+ * 口径（决策 1）= **落盘那一行**的内容字节：`serializeEvent(event)` 去掉末尾 `\n`
+ * （含 `$sha256`、不含行分隔符）。直接量那份字符串 ⇒ 与真正写下去的字节**字面同源**
+ * （同型先例：`G9-15` 的「唯一组合点」）。
+ *
+ * 防御：`event` 可能是绕过编译期的脏数据（见 `EventLog.append` 的注释）——`type` 非字符串时按空串
+ * 走默认上限，让后续 schema 校验去报「哪里脏」，本函数只负责体积这一件事。
+ */
+export function assertEventSize(event: SessionEventType): SessionEventType {
+  const raw = (event as { type?: unknown } | null)?.type
+  const type = typeof raw === 'string' ? raw : ''
+  const bytes = Buffer.byteLength(serializeEvent(event), 'utf8') - 1
+  const limit = eventMaxBytes(type)
+  if (bytes > limit) throw new EventTooLargeError(type, bytes, limit)
+  return event
 }

@@ -4,7 +4,7 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
-import { appendEvent, fileIdentity, loadEventsDetailed, repairTornTail, type IgnoredEventInfo } from './storage/jsonl.ts'
+import { appendEvent, assertEventSize, fileIdentity, loadEventsDetailed, repairTornTail, type IgnoredEventInfo } from './storage/jsonl.ts'
 import type { FileIdentity } from './storage/jsonl.ts'
 import type { TornTailInfo } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
@@ -123,8 +123,8 @@ export class EventLog {
    * 通过后：先落盘（appendEvent fsync）后投影（增量 foldEvent）。
    */
   async append(event: SessionEventType): Promise<void> {
-    // ① runtime schema 校验（zod 单一来源，运行时执行）
-    const parsed = SessionEvent.safeParse(event)
+    // ① 单事件体积上限（G3-34）→ runtime schema 校验（zod 单一来源，运行时执行）
+    const parsed = SessionEvent.safeParse(assertEventSize(event))
     if (!parsed.success) {
       throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
     }
