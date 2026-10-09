@@ -1,0 +1,168 @@
+/**
+ * daluo log（spec/session-log-inspect.md，`G3-10`）：从会话日志**尾部**读最近 N 条事件。
+ *
+ * 与 `daluo usage`（`usage.ts`）同档：**本地只读、不需要 LLM 凭证**（故在 run.ts 里放在凭据引导之前）。
+ * 与 `usage` 的关键差异：`usage` 要算全量账（`sumUsage` / 缓存诊断 / 压力快照）⇒ 必须全量读；
+ * 本命令只回答「刚才发生了什么」⇒ 走 `readTailEvents`，开销与「要看多少条」成正比，与文件多大无关。
+ *
+ * 纯逻辑（参数解析 / 渲染 / 退出码）收在 `runLogCommand`：测试喂 argv + 假 `io` + 临时会话目录，
+ * 不碰真 stdout（同 `workspace.ts` 的 `WorkspaceCommandIO` 范式）。
+ */
+import { stat, readdir } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+
+import { readTailEvents } from '@daluo/core/internal'
+import type { SessionEvent } from '@daluo/core/internal'
+
+import { parseCliArgs, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
+import { sessionsDirOf } from './cli-shared.ts'
+import { EXIT } from './exit-codes.ts'
+
+export interface LogCommandIO {
+  out: (line: string) => void
+  err: (line: string) => void
+  /** 解析会话目录用（产品的 `process.cwd()`；测试注入临时目录）。 */
+  cwd: string
+}
+
+/** `--lines` 缺省条数。 */
+export const DEFAULT_LOG_LINES = 20
+
+/** 载荷摘要的截断长度。 */
+const 摘要上限 = 120
+
+export function logUsage(): string {
+  return (
+    '用法: daluo log [<会话文件>] [--lines <N>]\n' +
+    `      从会话日志**尾部**读最近 N 条事件（缺省 ${DEFAULT_LOG_LINES} 条、缺省取当前目录最近的会话）。\n` +
+    '      <会话文件>: .daluo/sessions 下的 basename（同 `daluo chat --resume`）或任意路径。\n'
+  )
+}
+
+function 截断(text: string): string {
+  return text.length <= 摘要上限 ? text : `${text.slice(0, 摘要上限)}…`
+}
+
+/**
+ * 载荷摘要 —— **纯形状规则，不按 `type` 分支**。
+ *
+ * 剥掉 `seq` / `ts` / `sessionId` / `type`（+ 存储字段 `$sha256`）后剩下的字段：只剩一个键且值是非空
+ * 字符串 ⇒ 直接给那个字符串（`message/user` 的 `content` 就是这种）；否则给 JSON 片段。**有意**不按
+ * 事件类型写终端渲染表：那会与 `web-ui.md` 的浏览器渲染表变成「同一语义两份表」，此后必然开始漂移。
+ * 检视命令要的是**忠实**，不是**好看**。
+ */
+export function 载荷摘要(event: SessionEvent): string {
+  const 全 = event as unknown as Record<string, unknown>
+  const rest: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(全)) {
+    if (k === 'seq' || k === 'ts' || k === 'sessionId' || k === 'type') continue
+    rest[k] = v
+  }
+  const keys = Object.keys(rest)
+  const 唯一 = keys[0]
+  if (keys.length === 1 && 唯一 !== undefined) {
+    const v = rest[唯一]
+    if (typeof v === 'string' && v !== '') return 截断(v)
+  }
+  if (keys.length === 0) return ''
+  return 截断(JSON.stringify(rest))
+}
+
+/** 事件 → 终端行（纯函数：`#<seq>  <HH:MM:SS>  <type>  <载荷摘要>`）。 */
+export function 渲染事件(event: SessionEvent): string {
+  const 时刻 = new Date(event.ts).toTimeString().slice(0, 8)
+  const 摘要 = 载荷摘要(event)
+  return `#${event.seq}  ${时刻}  ${event.type}${摘要 === '' ? '' : `  ${摘要}`}`
+}
+
+/** 会话目录里**最近活动**的会话（按 mtime；不读日志内容 ⇒ 不吃全量读的开销）。 */
+async function 最近会话(dir: string): Promise<string | undefined> {
+  let files: string[]
+  try {
+    files = (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))
+  } catch {
+    return undefined // 会话目录不存在 ⇒ 无会话
+  }
+  let 最佳: { file: string; mtime: number } | undefined
+  for (const f of files) {
+    try {
+      const st = await stat(join(dir, f))
+      if (最佳 === undefined || st.mtimeMs > 最佳.mtime) 最佳 = { file: f, mtime: st.mtimeMs }
+    } catch {
+      // stat 竞态（文件在列举与 stat 之间消失）——跳过，不中断
+    }
+  }
+  return 最佳?.file
+}
+
+/**
+ * 跑 `daluo log`。返回进程退出码（0 成功；42 参数/会话文件问题；4 日志损坏）。
+ *
+ * `argv` 是**完整** `process.argv.slice(2)`（含 `'log'`）——与本仓 `run` 的解析口径一致
+ * （`parseCliArgs` 把第一个元素当命令名）。
+ */
+export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<number> {
+  const parsed = parseCliArgs(argv, { valueOptions: [...VALUE_OPTIONS, 'lines'] })
+
+  // `--lines`：缺值 / 非整数 / < 1 一律 **fail loud**（42），不许静默退回缺省——
+  // 静默退化会让脚本拿到「不是它要的那一段」却无从察觉（与 `--output-format` 同款纪律）。
+  if (parsed.missingValues.has('lines')) {
+    io.err('daluo log: `--lines` 缺值（要缺省条数就整个省略 --lines）')
+    return EXIT.input
+  }
+  let lines = DEFAULT_LOG_LINES
+  const linesRaw = parsed.options.get('lines')
+  if (linesRaw !== undefined) {
+    if (!/^\d+$/.test(linesRaw) || Number(linesRaw) < 1) {
+      io.err(`daluo log: \`--lines\` 要给 ≥ 1 的整数（收到 "${linesRaw}"）`)
+      return EXIT.input
+    }
+    lines = Number(linesRaw)
+  }
+
+  if (parsed.positional.length > 1) {
+    io.err(`daluo log: 多余的参数 ${parsed.positional.slice(1).map((p) => `"${p}"`).join(' ')}`)
+    io.err(logUsage())
+    return EXIT.input
+  }
+
+  const dir = sessionsDirOf(io.cwd)
+  const 目标 = parsed.positional[0]
+  let file: string
+  if (目标 !== undefined) {
+    file = resolveResumeTarget(目标, io.cwd)
+    try {
+      await stat(file)
+    } catch {
+      io.err(`daluo log: 会话文件不存在：${file}`)
+      return EXIT.input
+    }
+  } else {
+    const 最近 = await 最近会话(dir)
+    if (最近 === undefined) {
+      io.out('无历史会话（.daluo/sessions 空）。用 daluo run 或 daluo chat 开始第一个会话。')
+      return EXIT.ok
+    }
+    file = join(dir, 最近)
+  }
+
+  let events: readonly SessionEvent[]
+  try {
+    events = await readTailEvents(file, lines, {
+      // 崩溃残行与「本版本不认但标了可跳过」的事件都要**看得见**（本仓禁止静默丢）——两行提示走 stderr。
+      onTruncated: (info) => io.err(`  ⚠ 日志末行损坏（第 ${info.line} 行），已忽略该残行`),
+      onIgnored: (info) => io.err(`  ⚠ 跳过本版本不认识的事件（${info.type}，第 ${info.line} 行）`),
+    })
+  } catch (error) {
+    io.err(`daluo log: ${error instanceof Error ? error.message : String(error)}`)
+    return EXIT.corrupt
+  }
+
+  io.out(`${basename(file)}  ·  最近 ${events.length} 条`)
+  if (events.length === 0) {
+    io.out('（该窗口内没有事件）')
+    return EXIT.ok
+  }
+  for (const event of events) io.out(渲染事件(event))
+  return EXIT.ok
+}
