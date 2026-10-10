@@ -20,7 +20,7 @@
 
 2. **披露是瞬时的，且多数路径直接丢。** 修复与跳过只经回调传出（`TornTailInfo` `jsonl.ts:207` /
    `IgnoredEventInfo` `jsonl.ts:233`）。全仓 **43 处** `EventLog.restore` 里有一大批传
-   `onTruncated: () => undefined` —— `server.ts` **17 处**、`cli/src/usage.ts:39`、`cli/src/ls.ts:69` ……；
+   `onTruncated: () => undefined` —— `server.ts` **17 处**（`cli/src/usage.ts:39`、`cli/src/ls.ts:69` 两处已随 `G3-39` 改走只读 `replayFile`，不再进这条路径）；
    `onIgnored` 的生产消费方只有 `cli/src/log.ts:154` 一处。⇒ 走这些路径时，**修复是静默的**。
 
 3. **披露只在当次进程内有意义。** 「刚才 restore 时截过一次」这个事实随进程消失；下次 `daluo ls`

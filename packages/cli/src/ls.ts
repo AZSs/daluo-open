@@ -1,12 +1,12 @@
 /**
  * daluo ls（spec/b1-cli.md）：会话列表——列 .daluo/sessions/*.jsonl 的历史会话。
- * listSessions 是纯函数（收 sessionsDir 参数，不碰 cwd/exit）：摘要经 EventLog.restore fold 态取
- * （真用核心，非空壳重造解析）；单会话损坏（restore throw）标 corrupt 不中断整表。
+ * listSessions 是纯函数（收 sessionsDir 参数，不碰 cwd/exit）：摘要经 replayFile 的 fold 态取
+ * （真用核心，非空壳重造解析）；单会话损坏（replay throw）标 corrupt 不中断整表。
  */
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { EventLog, isTextPart, sessionTitleOf } from '@daluo/core'
+import { isTextPart, replayFile, sessionTitleOf } from '@daluo/core/internal'
 import type { SessionMessage } from '@daluo/core'
 
 export interface SessionMeta {
@@ -40,7 +40,7 @@ export function summarize(message: SessionMessage | undefined): string | undefin
 }
 
 /**
- * 列会话：遍历 sessionsDir 下 *.jsonl，restore 取 fold 态；按 lastActive desc。损坏单会话不中断。
+ * 列会话：遍历 sessionsDir 下 *.jsonl，replayFile 取 fold 态；按 lastActive desc。损坏单会话不中断。
  *
  * 归档语义（spec/session-lifecycle.md 决策 4）：**缺省排除 `archived: true`** 的会话
  * （旧会话不再永远混在列表里）；`includeArchived` 显式取回（`daluo ls --archived`）。
@@ -65,18 +65,18 @@ export async function listSessions(
       return undefined // stat 竞态（文件消失）——跳过
     }
     try {
-      // 崩溃残行（G3）：容忍末行截断——会话仍可列出/续跑，不因写一半而整条标 corrupt。
-      const log = await EventLog.restore(path, { onTruncated: () => undefined })
-      const last = log.state.messages[log.state.messages.length - 1]
+      // 只读：走 replayFile——末行残行只**报**不**修**（此前 EventLog.restore 会截断 + 写修复账；spec/session-replay.md 决策 3）。
+      const { events, state } = await replayFile(path)
+      const last = state.messages[state.messages.length - 1]
       return {
         file: name,
-        sessionId: log.state.sessionId,
-        events: log.snapshot().length,
+        sessionId: state.sessionId,
+        events: events.length,
         lastActiveMs,
         lastMessage: summarize(last),
-        title: sessionTitleOf(log.state, log.snapshot()), // 同服务端口径：用户名字优先，否则首条用户消息派生
-        archived: log.state.archived,
-        ...(log.state.forkedFrom !== undefined ? { forkedFrom: log.state.forkedFrom } : {}),
+        title: sessionTitleOf(state, events), // 同服务端口径：用户名字优先，否则首条用户消息派生
+        archived: state.archived,
+        ...(state.forkedFrom !== undefined ? { forkedFrom: state.forkedFrom } : {}),
       }
     } catch {
       return { file: name, events: 0, lastActiveMs, corrupt: true } // 损坏标注，不炸整表

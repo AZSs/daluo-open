@@ -9,14 +9,14 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { EventLog } from '@daluo/core'
+import { replayFile } from '@daluo/core/internal'
 import { cacheDiagnosticsForEvents, estimateTokens, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, measureSessionTokens, styleDriftForEvents, sumUsage, type CacheDiagnostics, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
   file: string
   sessionId?: string
-  /** 会话日志损坏（restore throw）——仍列出但标注（不炸整表）。 */
+  /** 会话日志损坏（replay throw）——仍列出但标注（不炸整表）。 */
   corrupt?: boolean
   /** 缓存诊断（G8-04）：稳态命中率、缺账、短前缀与异常排查清单。 */
   cacheDiagnostics: CacheDiagnostics
@@ -36,9 +36,9 @@ export interface UsageReport extends UsageTotals {
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
 export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile): Promise<UsageReport> {
   try {
-    const log = await EventLog.restore(logFile, { onTruncated: () => undefined })
-    const events = log.snapshot()
-    return { file, sessionId: log.state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens) }
+    const { events, state } = await replayFile(logFile)
+    // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
+    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens) }
   } catch {
     return {
       file,

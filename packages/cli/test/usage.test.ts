@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '@daluo/core'
+import { EventLog, repairLedgerPathOf } from '@daluo/core'
 import { renderUsage, usageForDir, usageForLog } from '../src/usage.ts'
 
 /**
@@ -138,5 +138,23 @@ describe('当前压力（G7-20，spec/token-meter.md）：与累计账是两个�
     expect(r.corrupt).toBe(true)
     expect(r.tokens).toBeUndefined()
     expect(renderUsage([r])).not.toContain('当前压力')
+  })
+})
+
+describe('只读纪律：算用量不改会话文件（spec/session-replay.md 决策 3）', () => {
+  it('★ 对末行残行的会话跑 usageForDir：文件字节不变、无修复账（修前必红）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's-torn.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    // 末行物理写一半（崩溃/断电形态）——只读命令不许截断它、也不许写修复账
+    await appendFile(file, '{"sessionId":"s1","seq":5,"ts":"2026-09-14T00:00:0')
+    const torn = await readFile(file, 'utf8')
+
+    const reports = await usageForDir(dir)
+    // 残行只被忽略：用量照算（不是 corrupt）
+    expect(reports.find((r) => r.file === 's-torn.jsonl')).toMatchObject({ requests: 2, totalTokens: 120 })
+    // ① 文件一个字节没动；② 没有旁路的修复账
+    expect(await readFile(file, 'utf8')).toBe(torn)
+    await expect(stat(repairLedgerPathOf(file))).rejects.toThrow()
   })
 })

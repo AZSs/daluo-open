@@ -1,9 +1,9 @@
-import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { EventLog } from '@daluo/core'
+import { EventLog, repairLedgerPathOf } from '@daluo/core'
 import { listSessions, printSessions, summarize, truncate } from '../src/ls.ts'
 
 /** daluo ls（spec/b1-cli.md）：会话列表——fold 态摘要 + 单会话损坏容错。 */
@@ -208,5 +208,22 @@ describe('printSessions（打印壳——防糊弄：真输出到 stdout）', ()
 
     await printSessions(listSessions(dir))
     expect(lines.join('')).toContain('--resume s-ok.jsonl') // 跳过 corrupt
+  })
+})
+
+describe('只读纪律：列目录不改会话文件（spec/session-replay.md 决策 3）', () => {
+  it('★ 对末行残行的会话跑 listSessions：文件字节不变、无修复账（修前必红）', async () => {
+    const dir = await tempDir()
+    const file = await seedSession(dir, 's-torn.jsonl', 's-torn', [{ user: 'hi', assistant: 'yo' }], Date.now())
+    // 末行物理写一半（崩溃/断电形态）——只读命令不许截断它、也不许写修复账
+    await appendFile(file, '{"sessionId":"s-torn","seq":4,"ts":"2026-10-10T00:00:0')
+    const torn = await readFile(file, 'utf8')
+
+    const metas = await listSessions(dir)
+    // 残行只被忽略：会话仍**正常**列出（torn tail 属可恢复，不算 corrupt）
+    expect(metas.find((m) => m.file === 's-torn.jsonl')).toMatchObject({ events: 3, lastMessage: 'yo' })
+    // ① 文件一个字节没动；② 没有旁路的修复账
+    expect(await readFile(file, 'utf8')).toBe(torn)
+    await expect(stat(repairLedgerPathOf(file))).rejects.toThrow()
   })
 })
