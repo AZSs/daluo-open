@@ -7,8 +7,8 @@ import { appendFile, mkdir, open, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 
-import { SessionEvent, SESSION_EVENT_TYPES } from '../event/schema.ts'
-import type { SessionEvent as SessionEventType } from '../event/schema.ts'
+import { SessionEvent, SESSION_EVENT_TYPES, type SessionEvent as SessionEventType } from '../event/schema.ts'
+import { safeSideChannel } from './side-channel.ts'
 
 /** 当前 JSONL 文件格式版本。 */
 export const DALUO_FORMAT_VERSION = 1
@@ -704,17 +704,19 @@ export function repairLedgerPathOf(file: string): string {
 /** 追加一条修复账到 `<sessionFile>.repairs`（append-only；父目录缺失自愈，同 `openForAppend`）。
  *
  * **不做 fsync**（有意）：账本是旁路审计材料，不是「事件即真相」那条路 —— 它丢了顶多少一条备注，
- * 不该按会话日志的持久化代价（每次 open+fsync）来收。 */
+ * 不该按会话日志的持久化代价（每次 open+fsync）来收。**写失败也只降级 + 出声、绝不抛**（`spec/side-channel-fail-safe.md`）。 */
 export async function recordRepair(sessionFile: string, note: RepairNote): Promise<void> {
   const ledger = repairLedgerPathOf(sessionFile)
   const line = `${JSON.stringify(note)}\n`
-  try {
-    await appendFile(ledger, line, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    await mkdir(dirname(ledger), { recursive: true })
-    await appendFile(ledger, line, 'utf8')
-  }
+  await safeSideChannel('repair-ledger', async () => {
+    try {
+      await appendFile(ledger, line, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      await mkdir(dirname(ledger), { recursive: true })
+      await appendFile(ledger, line, 'utf8')
+    }
+  })
 }
 
 /** 读回修复账（账本不存在 → `[]`；**行损坏 → fail loud**）。

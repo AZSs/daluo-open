@@ -141,7 +141,7 @@
 ## 边界（如实记：本片**不做**的部分）
 
 - **旁路账本 `readRepairs` 不入面**（**2** 处调用点：`cli/src/log.ts:164`、`server/src/server.ts:652`；
-  `storage/jsonl.ts:723` 是它的**定义处**，不是调用点）：它读的不是真相本体。其坏行口径已有既有判据（`G8-25`）。
+  `storage/jsonl.ts:725` 是它的**定义处**，不是调用点）：它读的不是真相本体。其坏行口径已有既有判据（`G8-25`）。
 - **不改 `server.ts` 的 17 处 `onTruncated: () => undefined`**：它们的 `notice` 由**旁路账本**兜
   （`G8-25` 已让修复动作落账 + 列表 `repaired: true`）。**逐条改成回调会改动 17 处读点、收益与风险不成比例**；
   本片只把它**如实登记**（`notice: 'repairs-ledger'`）。**已知未治**：`GET /sessions/:id/messages` 这类
