@@ -14,6 +14,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { safeSideChannel } from '../session/storage/side-channel.ts'
+
 /** 单结果限额（A 级，对齐上游 min(声明, 全局 50_000)）。 */
 export const DEFAULT_MAX_RESULT_SIZE_CHARS = 50_000
 /** 每批（一轮 dispatch 并行结果）聚合限额（B 级，对齐上游单消息 200k）。 */
@@ -197,15 +199,14 @@ export async function applySingleBudget(it: ResultBudgetItem, dir: string | unde
   }
   const full = resultPersistText(it.output)
   if (dir) {
-    try {
+    const ok = await safeSideChannel('tool-result-offload', async () => {
       const path = join(dir, `${it.toolCallId}.txt`)
       await writeFile(path, full, 'utf8')
       it.output = buildPersistedStub(full, path)
       it.rawLen = null // 已落盘：小 stub，不计批预算
-      return
-    } catch {
-      // 落盘失败 → 退内联（仍把大头移出上下文；绝不留全量原文）
-    }
+    })
+    if (ok) return
+    // 落盘失败已降级 + 出声（safeSideChannel）→ 退内联（仍把大头移出上下文；绝不留全量原文）
   }
   it.output = inlineElide(full, limit)
   it.rawLen = null // 已自限，不可再压
@@ -234,13 +235,14 @@ async function applyBatchAggregate(items: ResultBudgetItem[], dir: string | unde
     const it = items[bestIndex]!
     const limit = effectiveResultLimit(it.maxResultSizeChars)
     const full = resultPersistText(it.output)
-    try {
+    const ok = await safeSideChannel('tool-result-offload', async () => {
       const path = join(dir, `${it.toolCallId}.txt`)
       await writeFile(path, full, 'utf8')
       it.output = buildPersistedStub(full, path)
       it.rawLen = null
-    } catch {
-      // 写失败：绝不留全量原文 → 内联省略（有界），标不可再压（防 D1 静默放行）
+    })
+    if (!ok) {
+      // 写失败已降级 + 出声（safeSideChannel）：绝不留全量原文 → 内联省略（有界），标不可再压（防 D1 静默放行）
       it.output = inlineElide(full, limit)
       it.rawLen = null
     }
@@ -262,11 +264,9 @@ export async function budgetTurn(
 ): Promise<unknown[]> {
   let root = dir
   if (root !== undefined) {
-    try {
-      await mkdir(root, { recursive: true })
-    } catch {
-      root = undefined
-    }
+    const target = root
+    const made = await safeSideChannel('tool-results-root', () => mkdir(target, { recursive: true }))
+    if (!made) root = undefined
   }
   // 归一化在**预算之前**：预算尺寸/落盘文本都该按最终形态算（否则空产物会以 len=0 混过 A 级，
   // 落进日志仍是缺字段的形态——那正是本笔要堵的洞）。
