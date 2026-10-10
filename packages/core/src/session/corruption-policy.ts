@@ -1,0 +1,193 @@
+/**
+ * 读真相的路径 × 损坏策略（`spec/corruption-policy.md`，`G3-38`）。
+ *
+ * 三原则①「**会话真相 = 事件日志**」（`CLAUDE.md:22`）⇒ 它的对偶义务是
+ * 「**一条损坏的真相必须让使用者知道**」。原语层（`session/storage/jsonl.ts`）已经 fail loud 三态；
+ * 但散在各处的**消费方**各写各的（有的抛、有的标字段、有的收列表、有的落账、有的**有意看不到**），
+ * 今天**没有一处能枚举**「全仓有哪些读真相的路径、各自遇到损坏怎么办、使用者怎么知道」。
+ *
+ * 本表就是那些路径的**唯一声明处**。守卫在
+ * `packages/core/test/session/corruption-policy.test.ts` —— 每次 `npm test` 都跑，**双向穷尽**
+ * （检测器实测 ⇄ 本表）⇒ **新增一条读真相的路径而不登记 ⇒ 红**。
+ *
+ * ⚠️ 本文件不许出现任何「读入口名 + 左括号」的写法（检测器是文本级的，会把本文件自己也扫进来）。
+ * 需要点名入口时写成裸名或反引号包起来的纯名字。
+ */
+
+/** 读入口闭集（检测器与注册表共用；顺序固定）。 */
+export const READ_ENTRIES = [
+  'loadEventsDetailed',
+  'loadEvents',
+  'readTailEvents',
+  'EventLog.restore',
+  'replayFile',
+] as const
+
+export type ReadEntry = (typeof READ_ENTRIES)[number]
+
+/** 这条路径遇到损坏怎么办。 */
+export type CorruptionPolicy =
+  /** 损坏直接抛，由调用方/使用者接住。 */
+  | 'fail-loud'
+  /** 只容忍末行物理残行；中间行 / schema 非法 / 超版本头仍抛。 */
+  | 'tolerate-last-line'
+  /** **有意看不到**窗口外的损坏（省下全量扫描的开销）——如实声明，不假装。 */
+  | 'windowed'
+  /** 单个会话损坏不炸整表，但**收进列表供上层说出来**。 */
+  | 'skip-and-say'
+
+/** 使用者从哪知道（不许为空：静默必须是有据的）。 */
+export type NoticeChannel =
+  /** 异常本身。 */
+  | 'throw'
+  /** 回调 / 接缝（runner 的 `RunInput.onTruncated` → `EventLog.restore` 的 `onTruncated`）。 */
+  | 'onTruncated'
+  /** 结果对象的 `corrupt` 字段（+ 打印标记）。 */
+  | 'corrupt-flag'
+  /** 结果里的 `skipped[]`（调用方负责说出）。 */
+  | 'skipped-list'
+  /** 旁路账本 `.repairs`（`daluo log --repairs` / server 列表 `repaired: true` 可查）。 */
+  | 'repairs-ledger'
+  /** 窗口式的「有意看不到」——只承诺窗口内，不承诺整文件无损坏。 */
+  | 'window'
+
+export interface TruthReadPath {
+  /** 相对仓根的第一方源码路径（`existsSync` 自证）。 */
+  readonly file: string
+  /** 该文件用到的读入口。 */
+  readonly entry: ReadEntry
+  /** 遇到损坏怎么办。 */
+  readonly policy: CorruptionPolicy
+  /** 使用者从哪知道。 */
+  readonly notice: NoticeChannel
+  /** 为什么这样定（要的是**声明**，不是沉默）。 */
+  readonly why: string
+}
+
+/**
+ * 第一方包读真相的全部路径（**17 条 / 17 文件**，2026-10-10 实测，探针见
+ * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`）。
+ *
+ * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
+ */
+export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
+  {
+    file: 'packages/cli/src/chat.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: '交互式会话入口：真正的还原在 runner 里，`RunInput.onTruncated` 那条接缝把末行残行写到终端。',
+  },
+  {
+    file: 'packages/cli/src/log.ts',
+    entry: 'readTailEvents',
+    policy: 'windowed',
+    notice: 'onTruncated',
+    why: '只答「刚才发生了什么」：反向块读窗口，**窗口外**的损坏有意看不到（省下全量扫描）；窗口内的残行经 stderr ⚠ 说出。',
+  },
+  {
+    file: 'packages/cli/src/ls.ts',
+    entry: 'replayFile',
+    policy: 'skip-and-say',
+    notice: 'corrupt-flag',
+    why: '列会话：`throw` 类损坏标 `corrupt`、末行残行标本片新增的 `truncated`，两者都印在列表行上（`[corrupt]` / `[torn-tail]`）。',
+  },
+  {
+    file: 'packages/cli/src/queue.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '队列视图读会话日志：末行残行被容忍，修复动作落旁路账本（`daluo log --repairs` 可查）。',
+  },
+  {
+    file: 'packages/cli/src/session.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '`session rename/archive/fork` 读源会话：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/cli/src/usage.ts',
+    entry: 'replayFile',
+    policy: 'skip-and-say',
+    notice: 'corrupt-flag',
+    why: '用量表：`throw` 类损坏标 `corrupt`（整份账不可信）；末行残行标本片新增的 `truncated`（用量照算但让使用者知道漏了尾）。',
+  },
+  {
+    file: 'packages/core/src/agent/council/tools.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '议事席读所在会话日志当上下文：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/core/src/agent/request-invariant.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '请求不变量比对：全新还原 + 纯投影（不读活跃内存态）；末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/core/src/agent/runner.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: 'run 的会话还原：把 `RunInput.onTruncated` 透传给还原入口（「不静默丢」的接缝本体，CLI 三条命令都挂在它上面）。',
+  },
+  {
+    file: 'packages/core/src/agent/tools/workflow.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '主控读**子会话**日志做证据门核验：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/core/src/session/event-log.ts',
+    entry: 'loadEventsDetailed',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: '组合入口本体（**可变**）：容忍末行 + **物理截断** + 落账，并把信号经可选 `onTruncated` 回给调用方。',
+  },
+  {
+    file: 'packages/core/src/session/lifecycle.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: 'fork / 分支摘要读源会话：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/core/src/session/replay.ts',
+    entry: 'loadEventsDetailed',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: '**只读**重放组合点：把残行信号放进返回值 `truncated`（只报**不修**——与可变入口的关键分野）。',
+  },
+  {
+    file: 'packages/core/src/session/search-index.ts',
+    entry: 'loadEvents',
+    policy: 'skip-and-say',
+    notice: 'skipped-list',
+    why: '索引重建：读不到的会话进 `skipped`，不炸整次重建（指纹偏弱只会让索引落后，符合 C3）。',
+  },
+  {
+    file: 'packages/core/src/session/search.ts',
+    entry: 'loadEvents',
+    policy: 'skip-and-say',
+    notice: 'skipped-list',
+    why: '会话检索：损坏文件进 `skipped`，调用方（`agent/tools/session-search.ts`）把它印成「跳过 N 个损坏会话」。',
+  },
+  {
+    file: 'packages/core/src/session/storage/jsonl.ts',
+    entry: 'loadEventsDetailed',
+    policy: 'fail-loud',
+    notice: 'throw',
+    why: '**原语本体**：中间行损坏 / 末行 schema 非法 / 超版本头一律抛；只容忍末行物理残行（并经信号说出）。',
+  },
+  {
+    file: 'packages/server/src/server.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '服务端 17 处读点全写成 `onTruncated: () => undefined`（**不回告调用方**），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。单响应面不带标记，已如实登记在 spec 边界。',
+  },
+]

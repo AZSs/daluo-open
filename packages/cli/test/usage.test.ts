@@ -158,3 +158,42 @@ describe('只读纪律：算用量不改会话文件（spec/session-replay.md �
     await expect(stat(repairLedgerPathOf(file))).rejects.toThrow()
   })
 })
+
+describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3）', () => {
+  it('★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    await appendFile(file, '{"sessionId":"s1","seq":5,"ts":"2026-09-14T00:00:0')
+
+    const r = await usageForLog(file, 's.jsonl')
+    expect(r.truncated).toBe(true)
+    expect(r.corrupt).toBeUndefined() // 残行 ≠ 损坏：用量照算
+  })
+
+  it('★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    await appendFile(file, '{"sessionId":"s1","seq":5,"ts":"2026-09-14T00:00:0')
+
+    expect(renderUsage([await usageForLog(file, 's.jsonl')])).toContain('[torn-tail]')
+  })
+
+  it('干净会话 ⇒ 不带 truncated（不误报）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'clean.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    expect((await usageForLog(file, 'clean.jsonl')).truncated).toBeUndefined()
+  })
+
+  it('★ 既有语义不回退：throw 类损坏仍印 [corrupt]（新增的 torn-tail 出口不许顶掉它）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'broken.jsonl')
+    await (await import('node:fs/promises')).writeFile(file, '{ not json\n', 'utf8')
+    const r = await usageForLog(file, 'broken.jsonl')
+    expect(r.corrupt).toBe(true)
+    expect(r.truncated).toBeUndefined() // 两条出口互斥：throw 类损坏走 corrupt
+    expect(renderUsage([r])).toContain('[corrupt]')
+  })
+})

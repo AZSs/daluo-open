@@ -66,7 +66,7 @@ export async function listSessions(
     }
     try {
       // 只读：走 replayFile——末行残行只**报**不**修**（此前 EventLog.restore 会截断 + 写修复账；spec/session-replay.md 决策 3）。
-      const { events, state } = await replayFile(path)
+      const { events, state, truncated } = await replayFile(path)
       const last = state.messages[state.messages.length - 1]
       return {
         file: name,
@@ -76,7 +76,7 @@ export async function listSessions(
         lastMessage: summarize(last),
         title: sessionTitleOf(state, events), // 同服务端口径：用户名字优先，否则首条用户消息派生
         archived: state.archived,
-        ...(state.forkedFrom !== undefined ? { forkedFrom: state.forkedFrom } : {}),
+        ...(state.forkedFrom !== undefined ? { forkedFrom: state.forkedFrom } : {}), ...(truncated !== undefined ? { truncated: true } : {}),
       }
     } catch {
       return { file: name, events: 0, lastActiveMs, corrupt: true } // 损坏标注，不炸整表
@@ -107,11 +107,27 @@ export async function printSessions(promise: Promise<SessionMeta[]>): Promise<vo
     const title = m.title ? `「${truncate(m.title, 40)}」  ` : ''
     const summary = m.lastMessage ? `  「${truncate(m.lastMessage, 60)}」` : ''
     const corrupt = m.corrupt ? '  [corrupt]' : ''
-    process.stdout.write(`${m.file}  ${title}${id}  ${m.events} 事件  ${when}${summary}${corrupt}\n`)
+    const torn = m.truncated ? '  [torn-tail]' : ''
+    process.stdout.write(`${m.file}  ${title}${id}  ${m.events} 事件  ${when}${summary}${corrupt}${torn}\n`)
   }
   // 续跑指引（G5）：直接给出可复制的命令——`--resume` 可直接吃 basename（resolveResumeTarget 补前缀）
   const latest = metas.find((m) => !m.corrupt)
   process.stdout.write(
     `\n续跑：daluo chat --resume ${latest ? latest.file : '<会话文件>'}\n`,
   )
+}
+
+/**
+ * `SessionMeta` 的补充分片（TS 接口声明合并，`G3-38`）。
+ *
+ * **为什么追加在文件末尾**：本文件被多处按 `file:line` 引用（`ls.ts:12-33` 的 `SessionMeta` 面、
+ * `ls.ts:49/51/55/69/78` 的既成行号…）⇒ 在文件**中部**插入的任何一行都会让那些引用**静默指错**。
+ * 接口合并让新字段只长在文件尾部，引用行号**一字不动**。
+ *
+ * `truncated`：末行物理残行被忽略（`replayFile` 的 `truncated`）。残行**不是损坏**
+ * （可恢复、事件照常列出），但**必须让使用者知道**（列表标 `[torn-tail]`）——
+ * 否则摘要/用量在残行上静默算漏（`spec/corruption-policy.md` 决策 3）。
+ */
+export interface SessionMeta {
+  truncated?: boolean
 }
