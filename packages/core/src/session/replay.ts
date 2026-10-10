@@ -1,0 +1,70 @@
+/**
+ * 会话重放验证面（`spec/session-replay.md`，`G3-39`）：**只读**重放入口 + 规范转写。
+ *
+ * 为什么单独一个模块（而不是让调用方自己拼 `loadEvents` + `foldSession`）：
+ * 分开写时漏一步**不会报错**，而且调用方大概率会顺手挑唯一装好的那个入口
+ * —— `EventLog.restore`（`event-log.ts`）。可它是**活的**：末行 torn tail 时**物理截断文件**并写修复账。
+ * 拿它当「重放/验收」用，就改了被验收的那份日志（`daluo ls` / `daluo usage` 今天正是这么做的）。
+ * 收成一个名字，**只读才是默认**。
+ */
+import { loadEventsDetailed, serializeEvent } from './storage/jsonl.ts'
+import { foldSession } from './fold.ts'
+import type { IgnoredEventInfo, TornTailInfo } from './storage/jsonl.ts'
+import type { SessionEvent } from './event/schema.ts'
+import type { FoldedSession } from './fold.ts'
+
+export interface ReplayResult {
+  /** 重放读出的事件（被跳过的 `ignorable` 事件不在内——如实报告走 `onIgnored`）。 */
+  events: SessionEvent[]
+  /** 全量投影 = `foldSession(events)`。 */
+  state: FoldedSession
+  /** 末行 torn tail 的如实报告。**只报不修**——这是与 `EventLog.restore` 的关键分野。 */
+  truncated?: TornTailInfo
+}
+
+/**
+ * 从磁盘**只读**重放一份会话日志：`loadEventsDetailed` + `foldSession` 的唯一组合点。
+ *
+ * 三不（「只读」的运行时含义，不是注释里的形容词）：
+ * 1. **不修文件** —— 末行残行只经返回值 `truncated` 报告，不截断、不写修复账；
+ * 2. **不建身份** —— 不读 `fileIdentity`（那是 `EventLog` 的续写防呆，只读侧不需要）；
+ * 3. **不落盘、不锁** —— 不建目录、不创建文件（ENOENT → 空重放）、不碰 writer lock。
+ *
+ * 损坏三态继承 `loadEventsDetailed`：中间行损坏 / 末行 schema 非法 / 超版本头一律 fail loud，
+ * 不静默给一个「差不多」的态。
+ */
+export async function replayFile(
+  file: string,
+  opts: { onIgnored?: (info: IgnoredEventInfo) => void } = {},
+): Promise<ReplayResult> {
+  let truncated: TornTailInfo | undefined
+  const { events } = await loadEventsDetailed(file, {
+    onTruncated: (info) => {
+      truncated = info
+    },
+    ...(opts.onIgnored !== undefined ? { onIgnored: opts.onIgnored } : {}),
+  })
+  return {
+    events,
+    state: foldSession(events),
+    ...(truncated !== undefined ? { truncated } : {}),
+  }
+}
+
+/**
+ * **规范转写**：逐事件一行 = `serializeEvent(event)`（磁盘格式的规范形态，含 `$sha256`）。
+ *
+ * 三条边界（都是为了不造第三份渲染表）：
+ * - **不按 `type` 分支** —— 终端浏览是 `daluo log`、页面渲染是 web-ui；再写一份按类型的分支表
+ *   就是同一语义两份表，此后必然漂移。
+ * - **不读本地时区** —— 验收要可复现，故不把 `ts` 折算成本机时间。
+ * - **不做载荷摘要** —— 那是检视面的关切；验收件只答「这条是什么类型、内容哈希是多少」。
+ *
+ * 两个真实职责：① 确定性证据（同一份日志重放两次逐字相同）；② 「重放 ≡ 磁盘」对账
+ * （对本仓写入方产出的日志，输出与磁盘正文逐字相同）。
+ */
+export function renderSession(events: readonly SessionEvent[]): string {
+  let out = ''
+  for (const event of events) out += serializeEvent(event)
+  return out
+}
