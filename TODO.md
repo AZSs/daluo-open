@@ -1435,7 +1435,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G3-36 进程内状态逐条声明豁免（约 20 处「进程内运行态/可丢弃」注释）** —— 现状：有（深）；来源：D§19、1
 - [ ] **G3-37 每会话单调 seq + `getEvents(since)` 可重放 + viewer 退订绝不中止运行 + 审批按 requestId 双向解** —— 现状：有（深）D§19；来源：E§1.2(server/session-manager.ts)、1
 - [ ] **G3-38 损坏行 fail loud（「一条损坏的真相必须让使用者知道」）** —— 现状：有（深）D§19；来源：F§3#20、1
-- [ ] **G3-39 「会话真相 = 事件日志」的端到端可执行验收（replayFile / renderSession）** —— 现状：无；来源：F§1.3(src/replay/)、1
+- [x] **G3-39 「会话真相 = 事件日志」的端到端可执行验收（replayFile / renderSession）** —— ✅ **已落（2026-10-10，`3682d6d`，`spec/session-replay.md`）**；勘察实测与立项记账（「现状：无」）**方向对、缺口更窄**：`foldSession`/`EventLog.restore`/增量投影**都已存在**（增量 ≡ 全量早在 `event-log.test.ts:167` 拿两条**手写**事件验过），真正的两个缺口是——①**等价只在玩具序列上成立**（无一条证明真 run 只靠磁盘日志就能重建）、②**没有只读重放入口**（`EventLog.restore` 是**活的**：末行 torn tail 时物理截断文件 + 写修复账；`daluo ls`(`ls.ts:69`)/`daluo usage`(`usage.ts:39`) 两个只读命令却都走它、且 `onTruncated: () => undefined` ⇒ **列个目录就把每个崩溃过的会话截断 + 写修复账，连「我改了」都不说**）。落地：新 `packages/core/src/session/replay.ts` —— `replayFile` = `loadEventsDetailed` + `foldSession` 的**唯一组合点**（只读：不修文件 / 不建身份 / 不落盘）+ `renderSession` = 逐事件 `serializeEvent` 的**规范转写**（不是第三份渲染表）；**消费方收口**：`ls`/`usage` 改走 `replayFile` ⇒ **只读命令第一次真的不改文件**。判据 **14 条**（core 12 + CLI 2；真 `AgentRunner` + 脚本化 `LlmClient` + 真事件日志）、变异 **6/6 真红**；**零位移**（`ls.ts` 117 行 / `usage.ts` 123 行，引用行号一字未动）。来源：F§1.3(src/replay/)、1
 - [ ] **G3-40 transcript 格式「不是稳定接口、可能变化」的显式声明** —— 现状：不确定；来源：C§2.4、1
 
 #### G4 记忆与检索（准入 / 失效 / 分层 / 混合检索 / 长期一致性） —— 50 条
