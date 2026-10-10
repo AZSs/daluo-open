@@ -36,9 +36,9 @@ export interface UsageReport extends UsageTotals {
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
 export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile): Promise<UsageReport> {
   try {
-    const { events, state } = await replayFile(logFile)
+    const { events, state, truncated } = await replayFile(logFile)
     // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
-    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens) }
+    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(truncated !== undefined ? { truncated: true } : {}) }
   } catch {
     return {
       file,
@@ -75,7 +75,8 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   let sum: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   let anyCache = false
   for (const r of reports) {
-    const note = r.corrupt ? '  [corrupt]' : r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
+    const 缺账 = r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
+    const note = r.corrupt ? '  [corrupt]' : `${缺账}${r.truncated ? '  [torn-tail]' : ''}`
     // 缓存命中率（有账才显示）：prompt cache 是否生效的唯一观测面——agent 长会话里它直接决定成本
     const cache = r.cachedTokens !== undefined && r.promptTokens > 0
       ? `  cache ${r.cachedTokens} (${Math.round((r.cachedTokens / r.promptTokens) * 100)}%)`
@@ -120,4 +121,14 @@ export function renderUsage(reports: readonly UsageReport[]): string {
 /** 打印用量表（薄壳；纯逻辑在 renderUsage）。 */
 export async function printUsage(promise: Promise<UsageReport[]>): Promise<void> {
   process.stdout.write(renderUsage(await promise))
+}
+
+/**
+ * `UsageReport` 的补充分片（TS 接口声明合并，`G3-38`）——**为什么追加在文件末尾**见 `ls.ts` 尾部的同名说明
+ * （本文件被 `usage.ts:1/37/39/61` 按行号引用 ⇒ 中部插行会让引用静默指错）。
+ *
+ * `truncated`：末行物理残行被忽略（`replayFile` 的 `truncated`）——用量照算但必须让使用者知道（标 `[torn-tail]`）。
+ */
+export interface UsageReport {
+  truncated?: boolean
 }

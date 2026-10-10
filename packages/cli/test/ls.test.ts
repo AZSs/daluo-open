@@ -227,3 +227,36 @@ describe('只读纪律：列目录不改会话文件（spec/session-replay.md �
     await expect(stat(repairLedgerPathOf(file))).rejects.toThrow()
   })
 })
+
+describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3）', () => {
+  it('★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复）', async () => {
+    const dir = await tempDir()
+    const file = await seedSession(dir, 's-torn.jsonl', 's-torn', [{ user: 'hi', assistant: 'yo' }], Date.now())
+    await appendFile(file, '{"sessionId":"s-torn","seq":4,"ts":"2026-10-10T00:00:0')
+
+    const [meta] = await listSessions(dir)
+    expect(meta).toMatchObject({ file: 's-torn.jsonl', events: 3, truncated: true })
+    expect(meta?.corrupt).toBeUndefined() // 残行 ≠ 损坏：仍列出、仍可续跑
+  })
+
+  it('★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）', async () => {
+    const dir = await tempDir()
+    const file = await seedSession(dir, 's-torn.jsonl', 's-torn', [{ user: 'hi' }], Date.now())
+    await appendFile(file, '{"sessionId":"s-torn","seq":3,"ts":"2026-10-10T00:00:0')
+
+    const lines: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+    try {
+      await printSessions(listSessions(dir))
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(lines.join('')).toContain('[torn-tail]')
+  })
+
+  it('干净会话 ⇒ 不带 truncated（不误报）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-ok.jsonl', 's-ok', [{ user: 'hi' }], Date.now())
+    expect((await listSessions(dir))[0]?.truncated).toBeUndefined()
+  })
+})
