@@ -7,48 +7,52 @@
  * 此前记忆日志自带一份私有拷贝，其注释自述
  * 「memory 事件 schema 独立故 IO 独立」——**schema 独立是对的，IO 纪律不该各自一份**：
  * 错误文案 / fsync / 回滚任何一处漂移都是难查的静默 bug（同一模式的第三处出现时就该抽，本文件即此）。
+ *
+ * **2026-10-12 补**（`spec/jsonl-io-discipline.md`）：本文件此前**自己又写了一份版本头**
+ * （`versionHeaderLine` 的第二份实现），且把「版本头 / 分隔换行 / 事件行」拆成最多三次 `write` ——
+ * 与 `jsonl.ts` 的单次 write 形态漂移。现在版本头与 `openForAppend` 都来自 `jsonl.ts`，
+ * 且本文件的写入口也是**一次 append = 一次 write**。本文件末的 `JSONL_LOGS` 是三种真相日志的
+ * 纪律表态表，守卫在 `packages/core/test/session/storage/jsonl-logs.test.ts`。
  */
-import { mkdir, open, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
-import { DALUO_FORMAT_VERSION, parseVersionHeader } from './jsonl.ts'
-import type { TornTailInfo } from './jsonl.ts'
-
-/** JSONL 首行版本头（空文件 append 时自动写）。 */
-export function versionHeaderLine(): string {
-  return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
-}
+import {
+  DALUO_FORMAT_VERSION,
+  openForAppend,
+  parseVersionHeader,
+  type TornTailInfo,
+  versionHeaderLine,
+} from './jsonl.ts'
 
 /** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。
- * 父目录缺失自愈：open 遇 ENOENT 则补建目录重试（同 session 存储层——见 jsonl.ts openForAppend）。
- * torn tail 隔离（与 jsonl.ts appendEvent 同纪律）：末字节非换行（上次崩溃留的残行）先补一个换行，
- * 否则新行与残行拼成一行——新事件被写坏（既非合法残行也非合法事件，且是静默的）。 */
+ *
+ * **一次 append = 一次 `write`**（`spec/jsonl-io-discipline.md` 决策 1）：版本头与 torn-tail 的分隔换行
+ * 都并入同一个 payload —— 空文件首次 append 因此**没有**「只写了版本头就崩」的中间态
+ * （崩溃要么留 0 字节、要么留「头 + 完整事件」，前者读作空日志、后者读作 1 条事件）。
+ * 父目录缺失自愈由 `openForAppend` 管；`stat` 在 try 内 ⇒ open 成功后任何失败都会 close 并回滚。 */
 export async function appendEventLine(file: string, line: string): Promise<void> {
-  let handle
-  try {
-    // 'a+' 而非 'a'：要读末字节判断残行（纯 'a' 句柄在 Windows 上读会抛）
-    handle = await open(file, 'a+')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    await mkdir(dirname(file), { recursive: true })
-    handle = await open(file, 'a+')
-  }
-  const before = await handle.stat()
+  const handle = await openForAppend(file)
+  let 写前 = -1 // <0 = 还没决定写盘（没写就不回滚）
   let success = false
   try {
-    if (before.size === 0) await handle.write(versionHeaderLine())
+    const before = await handle.stat()
+    let payload = ''
+    if (before.size === 0) payload += versionHeaderLine()
     else {
+      // torn tail 隔离（与 jsonl.ts appendLines 同纪律）：末字节非换行（上次崩溃留的残行）先补一个换行，
+      // 否则新行与残行拼成一行——新事件被写坏（既非合法残行也非合法事件，且是静默的）。
       const lastByte = Buffer.alloc(1)
       await handle.read(lastByte, 0, 1, before.size - 1)
-      if (lastByte[0] !== 0x0a) await handle.write('\n')
+      if (lastByte[0] !== 0x0a) payload += '\n'
     }
-    await handle.write(line)
+    写前 = before.size // 到这里才置位：只有真会写盘，才记「写前 size」给 finally 回滚
+    await handle.write(payload + line)
     await handle.sync()
     success = true
   } finally {
-    if (!success) {
+    if (!success && 写前 >= 0) {
       try {
-        await handle.truncate(before.size)
+        await handle.truncate(写前)
       } catch {
         // 回滚失败时仍把原始写错误抛给调用方。
       }
@@ -137,3 +141,90 @@ export async function loadEventLines<T>(
   }
   return events
 }
+
+/**
+ * 真相日志种类注册表（`spec/jsonl-io-discipline.md` 决策 4）。
+ *
+ * 本仓的 JSONL 真相日志**只有**下表这几种（`.repairs` 旁路账本有意不叫 `*.jsonl`，见 `jsonl.ts` 的
+ * `repairLedgerPathOf`；派生索引不是真相，见 `spec/no-second-truth.md`）。每条把「落盘形态 / 失败路径」
+ * 的七个纪律点**逐条表态**：遵守给 `true`，不做给「`无：` + 理由」。
+ * `packages/core/test/session/storage/jsonl-logs.test.ts` 是它的守卫（双向穷尽 + 逐条表态 + 防塌陷自证）。
+ */
+export interface JsonlLogDiscipline {
+  /** 版本头与首个事件在**同一次** write 里。 */
+  headerInSameWrite: true | string
+  /** 一次 append 只有**一次** write。 */
+  singleWritePerAppend: true | string
+  /** torn-tail 的分隔换行并入同一次 write。 */
+  tailSeparatorInSameWrite: true | string
+  /** 写失败回滚到写前 size。 */
+  rollbackOnFailure: true | string
+  /** `open` 成功之后任何失败都必须 `close`。 */
+  closeOnAnyFailure: true | string
+  /** 文件身份校验（有 / 无 + 理由）。 */
+  identityCheck: true | string
+  /** 单事件体积上限（有 / 无 + 理由）。 */
+  sizeLimit: true | string
+}
+
+export interface JsonlLog {
+  readonly kind: 'session' | 'memory' | 'workspace'
+  /** 入口模块（仓根相对路径）。 */
+  readonly file: string
+  /** 该日志的路径来源（`project-paths.ts` 里的导出名）。 */
+  readonly pathSources: readonly string[]
+  readonly writeEntries: readonly string[]
+  readonly readEntries: readonly string[]
+  readonly disciplines: JsonlLogDiscipline
+}
+
+export const JSONL_LOGS: readonly JsonlLog[] = [
+  {
+    kind: 'session',
+    file: 'packages/core/src/session/storage/jsonl.ts',
+    pathSources: ['sessionsDirOf', 'makeNewSessionLogFile'],
+    writeEntries: ['appendEvent', 'appendEvents'],
+    readEntries: ['loadEvents', 'loadEventsDetailed'],
+    disciplines: {
+      headerInSameWrite: true,
+      singleWritePerAppend: true,
+      tailSeparatorInSameWrite: true,
+      rollbackOnFailure: true,
+      closeOnAnyFailure: true,
+      identityCheck: true,
+      sizeLimit: true,
+    },
+  },
+  {
+    kind: 'memory',
+    file: 'packages/core/src/session/storage/log-io.ts',
+    pathSources: ['projectMemoryFile', 'globalMemoryFile'],
+    writeEntries: ['appendEventLine'],
+    readEntries: ['loadEventLines'],
+    disciplines: {
+      headerInSameWrite: true,
+      singleWritePerAppend: true,
+      tailSeparatorInSameWrite: true,
+      rollbackOnFailure: true,
+      closeOnAnyFailure: true,
+      identityCheck: '无：记忆日志的写者是一次性命令进程，没有长驻内存态可与磁盘比对（对比 EventLog 的 FileIdentity 契约）',
+      sizeLimit: '无：记忆事件由 MemoryEvent 的 zod schema 天然有界，不需要 G3-34 那套控制型体积上限',
+    },
+  },
+  {
+    kind: 'workspace',
+    file: 'packages/core/src/session/storage/log-io.ts',
+    pathSources: ['globalWorkspaceRegistryFile'],
+    writeEntries: ['appendEventLine'],
+    readEntries: ['loadEventLines'],
+    disciplines: {
+      headerInSameWrite: true,
+      singleWritePerAppend: true,
+      tailSeparatorInSameWrite: true,
+      rollbackOnFailure: true,
+      closeOnAnyFailure: true,
+      identityCheck: '无：工作区注册表的写者同记忆日志（一次性命令进程，无长驻内存态可比对）',
+      sizeLimit: '无：注册表事件由 WorkspaceEvent 的 zod schema 天然有界',
+    },
+  },
+]

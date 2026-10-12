@@ -13,8 +13,8 @@ import { safeSideChannel } from './side-channel.ts'
 /** 当前 JSONL 文件格式版本。 */
 export const DALUO_FORMAT_VERSION = 1
 
-/** 版本头行（首行）：{ "$daluoFormat": N }，非事件。 */
-function versionHeader(): string {
+/** 版本头行（首行）：{ "$daluoFormat": N }，非事件。**三种真相日志共用这一份**——别在别处再写一份。 */
+export function versionHeaderLine(): string {
   return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
 }
 
@@ -109,7 +109,7 @@ export async function fileIdentity(file: string): Promise<FileIdentity | undefin
  * 这不违反本层「不管理 session 目录」的约定：它不决定目录**布局**（命名/列举仍在上层），
  * 只保证「给我一个路径，我就能写进去」。
  */
-async function openForAppend(file: string) {
+export async function openForAppend(file: string) {
   try {
     return await open(file, 'a+')
   } catch (error) {
@@ -154,7 +154,7 @@ export async function appendEvent(
   return (await appendLines(file, [serializeEvent(event)], expected))!
 }
 
-/** 把若干**已序列化**的行一次性追加到文件末尾（单次 write + 单次 fsync）。 */
+/** 把若干**已序列化**的行一次性追加到文件末尾（单次 write + 单次 fsync；`stat` 也在 try 里 ⇒ open 之后任何失败都会 close）。 */
 async function appendLines(
   file: string,
   lines: readonly string[],
@@ -162,21 +162,20 @@ async function appendLines(
 ): Promise<FileIdentity | undefined> {
   if (lines.length === 0) return fileIdentity(file)
   const handle = await openForAppend(file)
-  const before = await handle.stat()
-  if (expected && (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
-    await handle.close()
-    throw new Error(
-      `EventLog: 日志文件 "${file}" 已被外部改动（预期 dev=${expected.dev} ino=${expected.ino} size=${expected.size}，` +
-        `实际 dev=${before.dev} ino=${before.ino} size=${before.size}）——` +
-        `继续写入会静默丢失已有历史并造成内存/磁盘分叉，故拒收`,
-    )
-  }
+  let 写前 = -1 // <0 = 还没决定写盘（没写就不回滚）
   let success = false
   try {
-    // 以 open 后 size===0 判「首次写入」而非预 stat：即使上次回滚留了 0 字节空文件，
-    // 本次 append 也会补写版本头（避免 0 字节文件永久无头）。
+    const before = await handle.stat()
+    if (expected && (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
+      throw new Error(
+        `EventLog: 日志文件 "${file}" 已被外部改动（预期 dev=${expected.dev} ino=${expected.ino} size=${expected.size}，` +
+          `实际 dev=${before.dev} ino=${before.ino} size=${before.size}）——` +
+          `继续写入会静默丢失已有历史并造成内存/磁盘分叉，故拒收`,
+      )
+    }
+    // 以 open 后 size===0 判「首次写入」而非预 stat：上次回滚留的 0 字节空文件也会补写版本头（避免永久无头）。
     let payload = ''
-    if (before.size === 0) payload += versionHeader()
+    if (before.size === 0) payload += versionHeaderLine()
     else {
       // torn tail 隔离（G3）：上次崩溃留下的残行**无结尾换行**，直接 append 会与之拼成一行
       // → 新事件被写坏（既非合法残行也非合法事件，且是静默的）。先补一个换行把它隔成独立残行。
@@ -184,6 +183,7 @@ async function appendLines(
       await handle.read(lastByte, 0, 1, before.size - 1)
       if (lastByte[0] !== 0x0a) payload += '\n'
     }
+    写前 = before.size // 到这里才置位：只有真会写盘，才记「写前 size」给 finally 回滚
     // 整批一次 write（批内行已在调用方保证合法）：单次落盘调用，配合下方单次 sync。
     await handle.write(payload + lines.join(''))
     await handle.sync()
@@ -192,9 +192,9 @@ async function appendLines(
     const after = await handle.stat()
     return { dev: after.dev, ino: after.ino, size: after.size }
   } finally {
-    if (!success) {
+    if (!success && 写前 >= 0) {
       try {
-        await handle.truncate(before.size)
+        await handle.truncate(写前)
       } catch {
         // 回滚失败时仍把原始写错误抛给调用方。
       }
