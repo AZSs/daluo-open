@@ -1,0 +1,5 @@
+{
+  "layerOrder": ["cosmokit", "protocol", "cordis", "core", "server", "cli"],
+  "forbiddenDeps": ["effect", "@effect", "inversify", "tsyringe", "awilix", "typedi"],
+  "notes": []
+}
