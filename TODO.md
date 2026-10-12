@@ -1680,8 +1680,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G8-04 缓存指标观测（命中率、成本、长任务稳定性导向的排查清单）** —— **已落（2026-09-21，`610a3bc`）**：`cacheDiagnosticsForEvents` 从事件日志重算稳态缓存命中率（排除首冷、缺账不摊分母、短前缀 <512 不可判）；`daluo usage` 每会话输出诊断行，异常时给三项排查清单（上下文频繁变化 / 提示结构不稳定 / 任务拆得过碎）。判据 +7、变异 3。见 `spec/cache-observability.md`。原述：不确定；来源：A§9.1、A§9.2、2
 - [ ] **G8-05 CVM 指标与信息素样本两类观测对象** —— 现状：无；来源：A§9.1、A§9.1(observability-harness)、1
 - [ ] **G8-06 指标名 / 阈值 / 采样方式 / 导出格式 / 查看位置** —— 现状：无（A 记为「可观测性维度最薄的一页」）；来源：A§9.1、A§14、0
-- [ ] **G8-07 环境健康检查命令（rivet doctor / codex doctor / cline doctor）** —— 现状：不确定；来源：A§9.2；C§2.9；C§7.9、3
-- [ ] **G8-08 日志落点与日志检视 CLI** —— 现状：不确定；来源：A§9.2；E§1.2(diagnostics/log-locations.ts:289)、2
+- [x] **G8-07 环境健康检查命令（rivet doctor / codex doctor / cline doctor）** —— **已落（2026-10-12，`f2e76c1`）**：与 `G8-08` 合成一片 —— 一条 `daluo doctor` 只读命令输出两节。**环境健康**六项（`node` 版本下限 / 配置根 / 会话目录 / 设置 / LLM 凭证 / 沙箱）三态 `ok|warn|fail`，**只有 `fail` 影响退出码**（= `EXIT.error` 1，**不新增码位**；未配凭证、无沙箱是 `warn`），放在**凭证引导之前**（无需凭证）。**零副作用**：路径 getter 加只读档 `{ create: false }` ⇒ 检查命令绝不建目录，存在性判定才如实。判据 +14、变异 12/12 全真红。见 `spec/doctor.md`。原述：不确定；来源：A§9.2；C§2.9；C§7.9、3
+- [x] **G8-08 日志落点与日志检视 CLI** —— **已落（2026-10-12，`f2e76c1`）**：**检视**半早由 `G3-10` 落地（`daluo log` 尾部检视，`packages/cli/src/log.ts`）；本片补**落点**半 —— `daluo doctor` 的「日志落点」节逐行给出五种真相 / 状态文件的路径与存在性，并**机械覆盖 `JSONL_LOGS` 注册表的每一种 kind**（双向穷尽：漏一种就红、多一种非注册表也红）。见 `spec/doctor.md`。原述：不确定；来源：A§9.2；E§1.2(diagnostics/log-locations.ts:289)、2
 - [ ] **G8-09 调试入口（claude --debug、/debug-config、agent/debug-mode、codex debug *）** —— 现状：无；来源：C§1.9、C§2.9、C§6.9、3
 - [ ] **G8-10 运行时自省 UI（inspector，15.6k 行，预稳定原型）** —— 现状：无；来源：F§1.1、F§1.1、1
 - [ ] **G8-11 包自有的运行时不变量注册表（每包从伴生入口注册；空 checker/只查存在性被判非法）** —— 现状：无；来源：F§2G33、F§3#22、2
