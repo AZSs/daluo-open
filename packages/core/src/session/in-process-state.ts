@@ -25,7 +25,7 @@ export interface InProcessStateEntry {
 /**
  * 全仓模块级可变进程内状态（逐条声明豁免）。
  *
- * 基线 **19 条**（2026-10-10 实测）。判定口径见 `spec/in-process-state.md` 决策 3：
+ * 基线 **20 条**（2026-10-10 实测 19 条；2026-10-12 `G3-13` 的按键串行链入册）。判定口径见 `spec/in-process-state.md` 决策 3：
  * **模块级**（行首零缩进）的 `let`，或被同文件改写的 `Map`/`Set`/数组 —— 不可变常量查表**不算**
  * （它们不是状态）。类 / 实例字段不在本表射程（见 spec「边界」）。
  */
@@ -143,5 +143,11 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     symbol: 'reservedLogNames',
     kind: 'registry',
     why: '本进程已发出的会话文件名去重表：只为让 newLogFile 不重名，进程死即灭、重启后自然重建。',
+  },
+  {
+    file: 'packages/core/src/workspace/keyed-serial.ts',
+    symbol: '链',
+    kind: 'registry',
+    why: '按键串行的排队链（每个 key 上「最后一个任务的尾巴」，跑空即回收）：纯进程内调度状态，进程死即灭、重启后自然重建、不承载任何会话真相——它只决定「谁先谁后」，快照本身落在影子仓库。',
   },
 ]

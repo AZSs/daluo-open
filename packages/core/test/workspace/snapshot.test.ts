@@ -10,7 +10,8 @@ import { createCheckpoint, listCheckpoints, restoreCheckpoint } from '../../src/
 
 /**
  * 文件态快照 / rewind——影子 git（`spec/workspace-rewind.md`；P0-8 第一片）。
- * 三条硬约束都在这测：**不污染用户 .git** / **永不抛** / **如实记账（超限跳过要列出来）**。
+ * 四条硬约束都在这测：**不污染用户 .git** / **永不抛** / **如实记账（超限跳过要列出来）** /
+ * **并发不丢也不串味**（第四片，8 并发那条）。
  */
 
 const run = promisify(execFile)
@@ -195,5 +196,64 @@ describe('影子 git 快照（P0-8 第一片）', () => {
 
     expect(cp).toEqual({ ok: true, unchanged: true, files: 0 })
     await expect(readFile(join(shadowGitDirOf(cwd), 'HEAD'), 'utf8')).rejects.toThrow() // 没建仓库
+  })
+})
+
+describe('并发打点（硬约束④；G3-13 第四条）', () => {
+  it('★ 同一 workspace 并发打点：全部成功 · 互不串味 · 一条不丢', async () => {
+    const cwd = await tempRepo()
+    const N = 8
+    for (let i = 0; i < N; i += 1) await writeFile(join(cwd, `f${i}.txt`), `内容 ${i}\n`, 'utf8')
+
+    // 各 scoped 到自己那个文件 ⇒ 争用面全落在**同一个影子仓库**上。修前实测（6 并发）：
+    // 5 个死在 `git init` 的模板拷贝竞态（`info/exclude: File exists`），只有 1 个成。
+    const 结果s = await Promise.all(
+      Array.from({ length: N }, (_, i) => createCheckpoint({ cwd, label: `并发 ${i}`, paths: [`f${i}.txt`] })),
+    )
+
+    // ★ 一个都不许丢
+    expect(结果s.filter((r) => !r.ok).map((r) => r.reason)).toEqual([])
+    expect(结果s.every((r) => r.checkpoint !== undefined)).toBe(true)
+
+    // ★ 互不串味：第 i 次打点的 commit 里**自己的文件必须在**，且**不含任何「排在它后面」的文件**。
+    //   注意影子仓库的 index 是**累积**的 —— `c_i` 里出现 `f_0..f_{i-1}` 是正常的（那正是「文件时间线」，
+    //   `git commit` 提交的是整份 index，不是本次 add 的那几条路径）；「串味」指的是 `c_i` 被**后来的**
+    //   任务污染 ⇒ 出现 `f_j`（`j > i`）。
+    for (const [i, r] of 结果s.entries()) {
+      const { stdout } = await run(
+        'git',
+        [`--git-dir=${shadowGitDirOf(cwd)}`, 'ls-tree', '--name-only', '-r', r.checkpoint!],
+        { cwd },
+      )
+      const files = stdout.split('\n').filter((l) => l !== '')
+      expect(files, `第 ${i} 次打点的 commit 里应当有它自己的文件`).toContain(`f${i}.txt`)
+      const 越界 = files.filter((f) => {
+        const m = /^f(\d+)\.txt$/.exec(f)
+        return m === null || Number(m[1]) > i
+      })
+      expect(越界, `第 ${i} 次打点的 commit 混进了不该有的文件`).toEqual([])
+    }
+
+    // ★ 影子仓库里恰好 N 条、label 两两不同（没有空 commit，也没有被吞掉的那几条）
+    const list = await listCheckpoints({ cwd })
+    expect(list.ok).toBe(true)
+    expect(list.checkpoints).toHaveLength(N)
+    expect(new Set(list.checkpoints.map((c) => c.label)).size).toBe(N)
+  })
+
+  it('★ 并发「打点 + 回退」同一影子仓库：两侧都不失败（同一把键锁）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    const 底 = await createCheckpoint({ cwd, label: '底', paths: ['a.txt'] })
+    expect(底.ok).toBe(true)
+
+    // 同时：再打一次点（写 index）与回退到「底」（checkout 也写 index）—— 修前两者**都无锁** ⇒
+    // `git add` 与 `git checkout` 会撞影子仓库的 `index.lock` ⇒ 至少一侧 `ok:false`。
+    // 只在 `createCheckpoint` 上挂锁、漏掉 `restoreCheckpoint` 也会在这条上露出来。
+    const 两侧 = await Promise.all([
+      createCheckpoint({ cwd, label: '并发打点', paths: ['a.txt'] }),
+      restoreCheckpoint({ cwd, checkpoint: 底.checkpoint! }),
+    ])
+    expect(两侧.map((r) => r.ok)).toEqual([true, true])
   })
 })

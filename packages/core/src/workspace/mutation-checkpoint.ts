@@ -12,10 +12,12 @@
  * ——这也决定了落点只能是 step。
  *
  * **三条纪律**（与引擎的「永不抛」配套）：
- * ①**不打扰主流程**：调用方 `await` 它，但它**永不抛**（引擎保证 + 这里再兜一层）；失败只如实返回，不改变工具结果；
+ * ①**不打扰主流程**：调用方 `await` 它，但它**永不抛**（引擎保证 + 这里再兜一层）；失败只如实返回，不改变工具结果
+ *   ——但**必须出声**（`sideChannelWarn`）：调用方丢弃返回值，不出声就等于「用户以为能回退，其实回不去」；
  * ②**可关**：`DALUO_SNAPSHOT=off` 关闭（与 `DALUO_SEARCH_INDEX=off` 同款旋钮口径）；
  * ③**无 cwd 则不打点**（如实返回 undefined，**不猜** `process.cwd()`——猜错会把快照写进**别的仓**）。
  */
+import { sideChannelWarn, type WarnSink } from '../session/storage/side-channel.ts'
 import { createCheckpoint, type CheckpointResult } from './snapshot.ts'
 
 /** 关掉的旋钮值（`DALUO_SNAPSHOT=off`）。 */
@@ -58,6 +60,8 @@ export async function checkpointBeforeMutation(input: {
   cwd: string | undefined
   env: Record<string, string | undefined>
   pending: readonly { toolName: string; input: unknown }[]
+  /** 降级出声的出口（判据注入；缺省 `console.warn`）。 */
+  warn?: WarnSink
 }): Promise<CheckpointResult | undefined> {
   if (!snapshotEnabled(input.env)) return undefined
   if (input.cwd === undefined || input.cwd === '') return undefined
@@ -69,9 +73,15 @@ export async function checkpointBeforeMutation(input: {
   if (paths.length === 0) return undefined
 
   try {
-    return await createCheckpoint({ cwd: input.cwd, label: autoLabel(paths), paths })
+    const 结果 = await createCheckpoint({ cwd: input.cwd, label: autoLabel(paths), paths })
+    // **打点失败不再无声**（硬约束④后半）：调用方（dispatch step）丢弃返回值 ⇒ 只能在这里出声。
+    // 不出声就等于「用户以为能回退，其实回不去」——与硬约束③同一条纪律的另一种形态。
+    if (!结果.ok) sideChannelWarn('自动打点（文件态快照）', 结果.reason ?? '未知原因', input.warn)
+    return 结果
   } catch (unexpected) {
     // 结构兜底：引擎已保证永不抛，这里再兜一层——自动打点**绝不允许**把工具循环弄挂（同 M-C 的教训）
-    return { ok: false, reason: `自动打点异常：${unexpected instanceof Error ? unexpected.message : String(unexpected)}` }
+    const 原因 = `自动打点异常：${unexpected instanceof Error ? unexpected.message : String(unexpected)}`
+    sideChannelWarn('自动打点（文件态快照）', 原因, input.warn)
+    return { ok: false, reason: 原因 }
   }
 }

@@ -6,11 +6,14 @@
  * 影子仓库、**git 调用永不抛**、per-key 串行）与 opencode `packages/core/src/snapshot.ts:97-140,175-190`
  * （**体积上限**、选择性 restore）。
  *
- * **三条硬约束**（都进判据）：
+ * **四条硬约束**（都进判据）：
  * ①**不污染用户的 `.git`**：影子仓库用独立 `--git-dir`，用户 `git status` / `git log` 逐字节不变；
  * ②**永不抛**：git 缺失、不是仓库、超时、仓库锁……一律返回 `ok:false + reason`，**快照不能成为会话新故障点**
  *   （与「摘要失败回落规则摘要」同一纪律）；
- * ③**如实记账**：超上限被跳过的文件要**列出来**（静默不记 = 用户以为能回滚，其实回不去）。
+ * ③**如实记账**：超上限被跳过的文件要**列出来**（静默不记 = 用户以为能回滚，其实回不去）；
+ * ④**并发不丢也不串味**：同一 workspace 上并发打点，每个快照都要真的落进影子仓库 ——
+ *   入口按**影子仓库路径**串行（`keyed-serial.ts` 的 `byKey`）；且打点失败**必须出声**
+ *   （调用方丢弃返回值，出声落在 `workspace/mutation-checkpoint.ts`）。
  *
  * **三片已齐**（引擎 / 变更前自动打点 / `daluo rewind` CLI），详见 `spec/workspace-rewind.md`。
  * 引擎只负责**快照与回退**；自动打点在 `mutation-checkpoint.ts`，用户入口在 `packages/cli/src/rewind.ts`。
@@ -20,6 +23,7 @@ import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { shadowGitDirOf } from '../session/project-paths.ts'
+import { byKey } from './keyed-serial.ts'
 
 /** 单文件上限：超过就不快照（对齐 opencode 的 2MB 未跟踪文件跳过）。 */
 export const SNAPSHOT_MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -119,7 +123,7 @@ async function ensureShadowRepo(cwd: string, env?: NodeJS.ProcessEnv): Promise<s
  * 超 `SNAPSHOT_MAX_FILE_BYTES` 的文件被**排除并如实列出**——排除用 pathspec 的 `:(exclude)`，
  * 所以它不会先入 index 再撤（避免把大文件塞进对象库）。
  */
-export async function createCheckpoint(input: {
+async function createCheckpointLocked(input: {
   cwd: string
   label: string
   paths?: readonly string[]
@@ -219,7 +223,7 @@ export async function listCheckpoints(input: {
  * 回到某个快照：`path` 给了就**只恢复那一个路径**（opencode 的选择性 restore），否则整树。
  * **永不抛**；git 失败 → `ok:false + reason`。
  */
-export async function restoreCheckpoint(input: {
+async function restoreCheckpointLocked(input: {
   cwd: string
   /** 快照 commit（`listCheckpoints` 给的 hash）。 */
   checkpoint: string
@@ -236,4 +240,25 @@ export async function restoreCheckpoint(input: {
   return out.ok
     ? { ok: true, restored: target }
     : { ok: false, reason: `恢复失败：${out.stderr.trim()}` }
+}
+
+/**
+ * 并发安全入口（`G3-13` 第四条；硬约束④）：整条 git 序列按**影子仓库路径**串行。
+ *
+ * 原实现原样留在 `createCheckpointLocked`（body 一行未改），本函数只负责排队 ——
+ * 取舍（排队 vs 拒绝、键为什么是影子仓库路径、进程内边界）见 `keyed-serial.ts` 的说明。
+ */
+export function createCheckpoint(input: Parameters<typeof createCheckpointLocked>[0]): Promise<CheckpointResult> {
+  return byKey(shadowGitDirOf(input.cwd), () => createCheckpointLocked(input))
+}
+
+/**
+ * 同上。`restoreCheckpoint` 会写影子仓库的 index/worktree，与打点**同争用面** ⇒ 必须进同一把键锁，
+ * 否则「并发 restore + 打点」仍会互相踩（只是那一格没被探针抓到，不表示不存在）。
+ *
+ * `listCheckpoints` **不进锁**：它只读 `git log`，不写 index；与 `commit` 撞上最多是读到旧列表
+ * 或一次 `ok:false`（如实报出，不出声也不算丢东西）。
+ */
+export function restoreCheckpoint(input: Parameters<typeof restoreCheckpointLocked>[0]): Promise<RestoreResult> {
+  return byKey(shadowGitDirOf(input.cwd), () => restoreCheckpointLocked(input))
 }
