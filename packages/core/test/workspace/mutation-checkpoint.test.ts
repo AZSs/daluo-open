@@ -11,6 +11,7 @@ import { editTool } from '../../src/agent/tools/edit.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { shadowGitDirOf } from '../../src/session/project-paths.ts'
+import { SIDE_CHANNEL_WARN_MARK } from '../../src/session/storage/side-channel.ts'
 import { checkpointBeforeMutation, mutationPaths, snapshotEnabled } from '../../src/workspace/mutation-checkpoint.ts'
 
 /**
@@ -142,5 +143,27 @@ describe('自动打点：走真 dispatch 路径（端到端）', () => {
 
     expect(await readFile(target, 'utf8')).toBe('v2') // 工具照常改了文件
     await expect(readFile(join(shadowGitDirOf(cwd), 'HEAD'), 'utf8')).rejects.toThrow() // ★ 但没打点
+  })
+})
+
+describe('打点失败必须出声（硬约束④后半）', () => {
+  it('★ 失败 ⇒ 恰一条 [side-channel] 出声；成功 ⇒ 不吵', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.txt'), 'v1', 'utf8')
+    const pending = [{ toolName: 'edit', input: { path: 'a.txt' } }]
+    const 消息: string[] = []
+
+    // 正控：正常目录 ⇒ 打点成功，一条 warn 都不该有（不吵）
+    const 成 = await checkpointBeforeMutation({ cwd: dir, env: {}, pending, warn: (m) => 消息.push(m) })
+    expect(成?.ok).toBe(true)
+    expect(消息).toEqual([])
+
+    // ★ 造失败：cwd 指向一个**文件**（不是目录）⇒ 影子仓库的 mkdir 必失败 ⇒ ok:false。
+    // 这种失败修前**完全无声**（dispatch step 丢弃返回值）—— 正是硬约束③那句话的另一种形态。
+    const 败 = await checkpointBeforeMutation({ cwd: join(dir, 'a.txt'), env: {}, pending, warn: (m) => 消息.push(m) })
+    expect(败?.ok).toBe(false)
+    expect(消息).toHaveLength(1) // ★ 恰一条：不多（不重复吵）不少（不静默）
+    expect(消息[0]).toContain(SIDE_CHANNEL_WARN_MARK)
+    expect(消息[0]).toContain('自动打点')
   })
 })

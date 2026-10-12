@@ -11,7 +11,7 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 只能人肉 git（或凭记忆重写）。上游的共识做法是**影子仓库**——用一份**独立 `--git-dir`** 的 git
 仓库记录工作区快照，既能回退，又**不碰用户的 `.git`**。
 
-## 三条硬约束（都进判据）
+## 四条硬约束（都进判据）
 
 1. **不污染用户的 `.git`**：所有 git 调用都带 `--git-dir=<影子> --work-tree=<workspace>`，
    用户仓库的 `log` / `refs` / `index` / `status` **逐字节不变**（判据里在真 git 仓库上验）。
@@ -21,6 +21,9 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
    promise 永不 settle ⇒ 调用方挂住**（比抛更糟；本笔变异 M-C 实测挂到 30s 超时才发现）。
 3. **如实记账**：超上限被跳过的文件**必须列出来**（`skipped: {path, reason}[]`）。
    静默不记 = 用户以为能回滚，其实回不去。
+4. **并发不丢也不串味**（2026-10-12 补，`G3-13` 第四条）：同一 workspace 上**并发打点**，每个快照都要
+   真的落进影子仓库、且互不串味（`createCheckpoint` / `restoreCheckpoint` 按**影子仓库路径**串行）；
+   打点失败**必须出声**（`sideChannelWarn`）——调用方丢弃返回值，不出声就等于「用户以为能回退，其实回不去」。
 
 ## 决策
 
@@ -42,7 +45,7 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 
 ## 本片范围（已落 / 未落）
 
-**已落（第一片）**：引擎——`createCheckpoint` / `listCheckpoints` / `restoreCheckpoint` + 三条硬约束 +
+**已落（第一片）**：引擎——`createCheckpoint` / `listCheckpoints` / `restoreCheckpoint` + **四条硬约束** +
 自包含防护 + 体积上限 + 选择性 restore；判据 10 条（含校对补的 `paths: []` no-op）；变异 3 条。
 （第二、三片见下。**三片齐 = 本条完成**。）
 
@@ -113,3 +116,52 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
    「多余的位置参数」。变异：去掉该守卫 ⇒ 新判据红。
 3. `run.ts` 的总 usage 还写着旧形态 `daluo rewind [--to <hash>]`（与真实解析器/子命令不一致）⇒ 已改成
    `daluo rewind [ls|to <hash>]`，并补「总 usage 与真实子命令一致」的源一致性判据。变异：还原旧 usage ⇒ 新判据红。
+
+### 第四片（2026-10-12）：并发不丢——“G3-13 第四条 per-key 串行”
+
+**为什么补这一片**：前三条硬约束都有判据，第四条（参考实现 sirius `snapshot/index.ts:60` 的「per-key 串行」）
+**只在文首当过一句参考提法**，实现与判据里都找不到。补前的实测（探针
+`.scratch/g3-family-2026-10-12/probe-并发打点.ts`，6 并发、各 scoped 到自己的文件）：
+
+```
+并发 6 次：ok 1 / fail 5；串味 0 条    影子仓库里的快照条数 = 1
+#0/#2..#5 失败原因：git init 失败：致命错误：无法拷贝 … shadow.git/info/exclude: File exists
+```
+
+**根因不是 `index.lock`**：是 `ensureShadowRepo` 的 `git init` 在**并发首次**时互相踩（后到的拷不进模板）。
+而整条序列（init → `add` → `diff` → `commit` → `rev-parse`）没有任何互斥——就算 init 过了，
+两条 `add` 也会撞 `index.lock`。**更糟的是**：`tool-dispatch.ts:566-570` 把
+`checkpointBeforeMutation(...)` 的**返回值整个丢弃** ⇒ 这 5 次失败**完全无声**，用户以为能回退、其实回不去。
+
+**落法**：
+
+- **实现**：新模块 `packages/core/src/workspace/keyed-serial.ts` 的 `byKey(key, 任务)`（**进程内**按键串行）；
+  `createCheckpoint` / `restoreCheckpoint` 改成薄入口，把原实现（`createCheckpointLocked` /
+  `restoreCheckpointLocked`，body 一行未改）包进 `byKey(shadowGitDirOf(cwd), …)`。
+- **为什么是排队而不是拒绝**：`session/writer-lock.ts` 那套「检测+拒绝」是给**会话级长事务**用的
+  （等一轮结束不是一行代码该干的事）；快照是**毫秒级本地 git 操作** ⇒ 排队最不伤人（拒绝 = 丢快照，正是要修的病）。
+- **为什么键是影子仓库路径**：争用面就在**一个影子仓库**内部，不同 workspace 各有各的 ⇒ 按它分键
+  既不丢保护，也不让两个无关项目互相等。
+- **`listCheckpoints` 不进锁**：只读 `git log`，不写 index；与 `commit` 撞上最多读到旧列表或一次
+  `ok:false`（如实报出，不算丢东西）。
+- **失败出声**：`checkpointBeforeMutation` 在 `ok:false` 时调 `sideChannelWarn`（旁路降级的**唯一出口**，
+  `spec/side-channel-fail-safe.md`；前缀 `[side-channel]`），并支持注入 `warn` 供判据捕获。
+  **`tool-dispatch.ts` 一个字未改**（它被 `docs/index.html` 按行号引用 ⇒ 绕路不走它）。
+
+**边界（如实记）**：锁是**进程内**的（`Map` 在模块作用域）。跨进程并发打点（两个 daluo 进程指同一
+workspace）不在射程——那条路由影子仓库自己的 `index.lock` 兜（退化成 `ok:false + reason`，且现在会出声）。
+
+**判据**（第四片追加）：
+
+- `core/test/workspace/keyed-serial.test.ts`（5 条，★4）：同 key 最大并发度恒为 1 且顺序 = 提交顺序 /
+  不同 key 互不阻塞（甲挂着时乙照跑完）/ 前一个失败不阻断后一位且异常原样 / 返回值透明 /
+  跑空即回收（`pendingKeys()` 归 0）。**这一格无先红**（新文件与新模块同生），红由变异证。
+- `core/test/workspace/snapshot.test.ts` +2 条 ★：同一 workspace **8 并发**打点 ⇒ **全部成功**（一条都不丢）、
+  **零串味**（第 i 次打点的 commit 里**有它自己的文件**、且**不含任何「排在它后面」的文件** —— 影子仓库的
+  index 是**累积**的，`f_0..f_{i-1}` 出现在 `c_i` 里是正常的（那正是「文件时间线」）；「串味」指 `c_i` 被
+  **后来的**任务污染）、影子仓库恰好 8 条且 label 两两不同；**并发「打点 + 回退」同一影子仓库 ⇒ 两侧都不失败**
+  （后一条专门钉 `restoreCheckpoint` 也在同一把键上）。
+- `core/test/workspace/mutation-checkpoint.test.ts` +1 条 ★：失败 ⇒ **恰一条** `[side-channel]` 出声；
+  成功 ⇒ **不吵**（正控）。失败用「cwd 指向一个文件」造（`mkdir` 必 `ENOTDIR`）。
+- **口径更正**：`三条硬约束` → `四条硬约束`（本片新增第 ④ 条），`snapshot.ts` 头注释与
+  `snapshot.test.ts` 的概述行同步改。
