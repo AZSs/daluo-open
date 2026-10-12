@@ -1,0 +1,164 @@
+/**
+ * 闸注册表（`G10-13`，spec/gate-red-proof.md）。
+ *
+ * 每个静态闸在这里登记一条「**塞违规样本 → 变红**」记录：脚本 + `check` 链里的命令名 +
+ * 违规/失效两个退出码 + **一个能真造出违规的夹具构造器**。
+ *
+ * 为什么注册表是**代码**而不是 JSON：`造夹具` 必须真的写文件（含受检面下限所要求的填充），
+ * 而守卫**会真跑它**（`check-gates.ts` 的 G2）。JSON 表达不了「怎么造」，硬塞成字符串就是自欺。
+ *
+ * 为什么每条自带构造器：六个闸的受检面、下限、违规形状互不相同（见 `spec/gate-red-proof.md`
+ * 的参考语义与勘察记录），没有一个通用夹具能同时喂饱它们。
+ */
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
+export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
+
+/** 跑点：在哪跑、带什么参数。大多数闸 `cwd` 就是夹具根；个别闸要留在真仓里跑。 */
+export interface 跑点 {
+  cwd: string
+  参数: string[]
+}
+
+/** 一个闸的「违规样本 → 变红」记录。 */
+export interface 闸记载 {
+  /** 仓根相对路径（本仓）. */
+  脚本: string
+  /** `package.json` 里那条 `check:<x>` 的名字 —— **与脚本名不一定同名**（如 `check:templates`）。 */
+  npm脚本: string
+  /** 塞进违规样本后**应当**看到的退出码（`1` = 抓住人）。 */
+  违规退出码: number
+  /** 闸门自身失效时的退出码（`2` = 闸自己坏了）—— 必须与 `违规退出码` 分得开。 */
+  失效退出码: number
+  /**
+   * 在一个**空**临时目录 `根` 里铺出夹具，返回跑点。
+   * `注入违规 = false` ⇒ 只铺合法填充（正控：闸必须绿）。
+   */
+  造夹具: (根: string, 注入违规: boolean) => 跑点
+}
+
+/** 写一个文件（自动建父目录）。 */
+export function 写文件(根: string, 相对: string, 内容: string): void {
+  const p = join(根, 相对)
+  mkdirSync(dirname(p), { recursive: true })
+  writeFileSync(p, 内容)
+}
+
+/** 铺 `个数` 个空 `.ts`（空文件对所有闸都不是违规 —— 用它把受检面撑过下限）。 */
+export function 填充(根: string, 目录: string, 个数: number): void {
+  for (let i = 0; i < 个数; i += 1) 写文件(根, join(目录, `f${i}.ts`), '')
+}
+
+/** 写一份最小账本/策略（JSON，单换行收尾）。 */
+function 写JSON(根: string, 相对: string, 值: unknown): void {
+  写文件(根, 相对, `${JSON.stringify(值, null, 2)}\n`)
+}
+
+/** 嵌入模板闸的靶文件路径（与 `check-embedded-templates.ts` 的 `TARGETS` 对齐）。 */
+const 模板靶 = 'packages/server/src/ui/html.ts'
+/** 嵌入模板闸的起始锚（与 `TARGETS[0].anchor` 逐字相同）。 */
+const 模板锚 = 'return `<!doctype html>'
+
+/** 六条记录。顺序与 `check` 链一致，便于对读。 */
+export const 闸们: readonly 闸记载[] = [
+  {
+    脚本: 'scripts/check-erasable.ts',
+    npm脚本: 'check:erasable',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      填充(根, 'packages/filler/src', 100)
+      写文件(根, 'scripts/filler.ts', '')
+      if (注入违规) 写文件(根, 'packages/bad/src/x.ts', 'enum 坏样本 { A }\n')
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-completeness.ts',
+    npm脚本: 'check:completeness',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      填充(根, 'packages/core/src', 39)
+      填充(根, 'packages/cli/src', 39)
+      填充(根, 'packages/server/src', 39)
+      填充(根, 'scripts', 39)
+      if (注入违规) 写文件(根, 'packages/core/src/坏.ts', '// TODO: 还没做完\nconst x = 1\n')
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-embedded-templates.ts',
+    npm脚本: 'check:templates',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      const 头 = `export function uiHtml(): string {\n  ${模板锚}\n`
+      const 体 = 注入违规
+        ? '    <p>x</p>\n'
+        : `${Array.from({ length: 260 }, (_, i) => `    <p>${i}</p>`).join('\n')}\n`
+      写文件(根, 模板靶, `${头}${体}\`\n}\n`)
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-docs-site.ts',
+    npm脚本: 'check:site',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 本闸要求与源码同 checkout（引用真实性要读 `packages/*/src`）⇒ 留在真仓里跑，
+      // 用既有的 `--root=` 把站点指到夹具。站点文件从真站复制，保证合法侧真的干净。
+      cpSync(join(仓根, 'docs'), join(根, 'docs'), { recursive: true })
+      if (注入违规) {
+        写文件(
+          根,
+          'docs/坏页.html',
+          '<html lang="zh"><head><meta charset="utf-8"><title>坏页</title></head>'
+            + '<body><pre><code>a < b</code></pre></body></html>\n',
+        )
+      }
+      return { cwd: 仓根, 参数: [`--root=${join(根, 'docs')}`] }
+    },
+  },
+  {
+    脚本: 'scripts/check-source-budget.ts',
+    npm脚本: 'check:budget',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      填充(根, 'packages/filler/src', 100)
+      写JSON(根, 'scripts/source-budget.json', { redline: 800, files: {}, notes: [] })
+      if (注入违规) 写文件(根, 'packages/big/src/big.ts', 'const x = 1\n'.repeat(900))
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-architecture.ts',
+    npm脚本: 'check:architecture',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      const 层 = ['cosmokit', 'protocol', 'cordis', 'core', 'server', 'cli']
+      for (const 名 of 层) {
+        写JSON(根, `packages/${名}/package.json`, { name: `@daluo/${名}`, exports: { '.': './src/index.ts' } })
+        填充(根, `packages/${名}/src`, 34)
+      }
+      // 边：只向下（层号小 = 更基础）。合法侧必须零违规。
+      写文件(根, 'packages/cordis/src/边.ts', "import '@daluo/cosmokit'\n")
+      写文件(根, 'packages/core/src/边.ts', "import '@daluo/cordis'\nimport '@daluo/cosmokit'\n")
+      写文件(根, 'packages/server/src/边.ts', "import '@daluo/core'\nimport '@daluo/cordis'\n")
+      写文件(根, 'packages/cli/src/边.ts', "import '@daluo/core'\nimport '@daluo/server'\n")
+      写JSON(根, 'scripts/architecture-policy.json', { layerOrder: 层, forbiddenDeps: [], notes: [] })
+      if (注入违规) {
+        // 一个**没在 layerOrder 里声明层**的包，却依赖 core ⇒ P0 未声明层。
+        写JSON(根, 'packages/野包/package.json', { name: '@daluo/野包', exports: { '.': './src/index.ts' } })
+        写文件(根, 'packages/野包/src/index.ts', "import '@daluo/core'\n")
+      }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+]
