@@ -47,16 +47,16 @@ async function main() {
     )
     return
   }
-  // `daluo log`：会话日志**尾部检视**（spec/session-log-inspect.md，G3-10）——**只读、不需要 LLM 凭证**，
-  // 故与 ls/usage 同组放在引导之前。走 `readTailEvents`（反向扫描）：开销与「要看多少条」成正比，
-  // 与日志多大无关（`usage` 要全量账，这条不要）。
-  if (command === 'log') {
-    const { runLogCommand } = await import('./log.ts')
-    const code = await runLogCommand(args, {
-      out: (line) => process.stdout.write(`${line}\n`),
-      err: (line) => process.stderr.write(`${line}\n`),
-      cwd: process.cwd(),
-    })
+  // `daluo log`（spec/session-log-inspect.md，G3-10）与 `daluo doctor`（spec/doctor.md，G8-07+G8-08）：
+  // **本地只读、不需要 LLM 凭证**，故与 ls/usage 同组放在目录信任 / 凭证引导之前——诊断命令最该被用到的
+  // 场合恰恰是「还没配好凭证」。log 走反向扫描（开销与「要看多少条」成正比、与日志多大无关；usage 才要全量账）。
+  if (command === 'log' || command === 'doctor') {
+    const out = (line: string) => process.stdout.write(`${line}\n`)
+    const err = (line: string) => process.stderr.write(`${line}\n`)
+    const code =
+      command === 'log'
+        ? await (await import('./log.ts')).runLogCommand(args, { out, err, cwd: process.cwd() })
+        : await (await import('./doctor.ts')).runDoctorCommand(args, { out, err, cwd: process.cwd() })
     if (code !== 0) process.exit(code)
     return
   }
@@ -197,7 +197,7 @@ async function main() {
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
-        '      daluo log [<会话文件>] [--lines <N>]   会话日志尾部检视（缺省最近 20 条；无需凭证）\n' +
+        '      daluo log [<会话文件>] [--lines <N>]   会话日志尾部检视（缺省最近 20 条；无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
         '      daluo session <rename|fork|archive|unarchive>   会话生命周期（无需凭证）\n' +
         '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
         '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +

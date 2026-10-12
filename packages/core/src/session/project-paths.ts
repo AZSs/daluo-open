@@ -18,10 +18,10 @@ import { MemoryLog } from '../memory/memory.ts'
 import type { MemoryStores } from '../agent/tools/memory.ts'
 import { SessionIndex } from './search-index.ts'
 
-/** daluo 工作目录（cwd/.daluo——session 日志 + 项目记忆），确保存在。 */
-export function daluoDirOf(cwd: string): string {
+/** daluo 工作目录（cwd/.daluo——session 日志 + 项目记忆）。缺省确保存在（`PathOpts.create:false` 只算路径）。 */
+export function daluoDirOf(cwd: string, opts: PathOpts = {}): string {
   const dir = join(cwd, '.daluo')
-  mkdirSync(dir, { recursive: true })
+  if (opts.create !== false) mkdirSync(dir, { recursive: true })
   return dir
 }
 
@@ -31,8 +31,8 @@ export function sessionsDirOf(cwd: string): string {
 }
 
 /** 派生索引目录/文件（.daluo/index/session.sqlite）。与 sessions/ 分离——独立故障边界（spec/derived-index.md C4）。 */
-export function sessionIndexFileOf(cwd: string): string {
-  return join(daluoDirOf(cwd), 'index', 'session.sqlite')
+export function sessionIndexFileOf(cwd: string, opts: PathOpts = {}): string {
+  return join(daluoDirOf(cwd, opts), 'index', 'session.sqlite')
 }
 
 /** 生成新 session 的 logFile 路径（cwd/.daluo/sessions/s-<ts>.jsonl），确保目录存在。 */
@@ -43,14 +43,14 @@ export function makeNewSessionLogFile(cwd: string, ts: number): string {
 }
 
 /** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
-export function projectMemoryFile(cwd: string): string {
-  return join(daluoDirOf(cwd), 'memory.jsonl')
+export function projectMemoryFile(cwd: string, opts: PathOpts = {}): string {
+  return join(daluoDirOf(cwd, opts), 'memory.jsonl')
 }
 
 /** 全局记忆文件路径（<用户级目录>/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
-export function globalMemoryFile(): string {
-  const dir = userConfigDir() // **唯一规则**（同上）——此前它也是写死 homedir 的第二套
-  mkdirSync(dir, { recursive: true })
+export function globalMemoryFile(dir: string = userConfigDir(), opts: PathOpts = {}): string {
+  // `dir` 与另两个同族（**用户级状态一个入口**，测试整套换根）；缺省仍是**唯一规则**：XDG 优先。
+  if (opts.create !== false) mkdirSync(dir, { recursive: true })
   return join(dir, 'memory.jsonl')
 }
 
@@ -116,11 +116,11 @@ export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
  * **为什么与全局记忆同处**：这是「daluo 把状态放哪」的单一来源；注册表要回答的正是「有哪些项目」，
  * 放进某个项目里会在最需要它的时候（还没打开任何项目）取不到。
  */
-export function globalWorkspaceRegistryFile(dir: string = userConfigDir()): string {
+export function globalWorkspaceRegistryFile(dir: string = userConfigDir(), opts: PathOpts = {}): string {
   // `dir` 入参 = 服务端的 `configHome` 注入口（缺省仍是**唯一规则**：XDG 优先，见 user-config.ts）。
   // 为什么要注入：测试起的服务一旦触发「自动登记活动根」，写的就是**用户真实的**这一份文件
   // （2026-09-17 实测：本机攒了 143 个 `daluo-status-*` 死根，全是测试临时目录）。
-  mkdirSync(dir, { recursive: true })
+  if (opts.create !== false) mkdirSync(dir, { recursive: true })
   return join(dir, 'workspaces.jsonl')
 }
 
@@ -129,9 +129,9 @@ export function globalWorkspaceRegistryFile(dir: string = userConfigDir()): stri
  * **与注册表同处**：这是「daluo 把用户级状态放哪」的单一来源。**与凭证配置分成两个文件**的理由是硬的：
  * `user-config.ts` 的读写只认已知字段，混在一个文件里会被下一次 `daluo config` 保存静默抹掉。
  */
-export function globalSettingsFile(dir: string = userConfigDir()): string {
+export function globalSettingsFile(dir: string = userConfigDir(), opts: PathOpts = {}): string {
   // `dir` 理由同 `globalWorkspaceRegistryFile`：**用户级状态一个入口**，测试要能整套换根。
-  mkdirSync(dir, { recursive: true })
+  if (opts.create !== false) mkdirSync(dir, { recursive: true })
   return join(dir, 'settings.json')
 }
 
@@ -139,9 +139,9 @@ export function globalSettingsFile(dir: string = userConfigDir()): string {
  * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
  * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
  */
-export function toolResultsDirOf(cwd: string): string {
+export function toolResultsDirOf(cwd: string, opts: PathOpts = {}): string {
   const dir = join(cwd, '.daluo', 'tool-results')
-  mkdirSync(dir, { recursive: true })
+  if (opts.create !== false) mkdirSync(dir, { recursive: true })
   return dir
 }
 
@@ -181,4 +181,16 @@ export function resolveSessionIndex(
     console.warn(`DALUO_SEARCH_INDEX="${raw}" 无法识别，按开启处理（可用 off 关闭）`)
   }
   return new SessionIndex(sessionIndexFileOf(cwd))
+}
+
+/**
+ * 路径 getter 的**只读档**（`daluo doctor`，`spec/doctor.md` 决策 4）：`create: false` = **不建目录**。
+ *
+ * 为什么需要它：`doctor` 是**检查**命令 —— 若它直接调本文件那些 `mkdirSync` 的 getter，
+ * ① 会因为「看一眼」在用户仓里建出 `.daluo/`；② **存在性判定自我实现**（mkdir 之后 `existsSync` 恒真，
+ * 「缺失」永远报不出来）。取舍沿用 `shadowGitDirOf` / `worktreesDirOf` 的既有先例
+ * （「读侧调用（list）不该因为『看一眼』就把目录建出来」）。**缺省 `true` = 现状逐字不变**（既有调用方一行不改）。
+ */
+export interface PathOpts {
+  create?: boolean
 }

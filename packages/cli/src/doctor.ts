@@ -1,0 +1,270 @@
+/**
+ * `daluo doctor`（`spec/doctor.md`，`G8-07` + `G8-08` 的「落点」半）：一条命令问出
+ * 「这台机器 / 这个仓哪里不对」，并列全部日志落点。
+ *
+ * 与 `daluo log`（`log.ts`）/ `daluo usage` 同档：**本地只读、不需要 LLM 凭证**——故在 `run.ts` 里
+ * 放在目录信任 / 凭证引导**之前**（诊断命令最该被用到的场合，恰恰是还没配好凭证的环境）。
+ *
+ * **本片的核心纪律（`spec/doctor.md` 决策 4）：`doctor` 不得有副作用。**
+ * `project-paths.ts` 那几个 `mkdirSync` 的 getter（`daluoDirOf`/`projectMemoryFile`/`globalMemoryFile`/…）
+ * 一律传 `{ create: false }`——否则 ① 一条**检查**命令会在用户仓里建出 `.daluo/`；② **存在性判定
+ * 自我实现**（`mkdir` 之后 `existsSync` 恒真，「缺失」永远报不出来）。取舍沿用 `shadowGitDirOf` /
+ * `worktreesDirOf` 的既有先例（「读侧调用（list）不该因为『看一眼』就把目录建出来」）。
+ *
+ * 纯逻辑（参数解析 / 检查表 / 渲染 / 退出码）收在 `runDoctorCommand`：测试喂 argv + 假 `io` + 临时目录
+ * （同 `log.test.ts` 范式），不碰真 stdout。
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+
+import {
+  globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
+  projectMemoryFile, sandboxAvailability, sessionsDirOf, userConfigDir,
+} from '@daluo/core/internal'
+import type { SandboxAvailability } from '@daluo/core/internal'
+
+import { parseCliArgs } from './args.ts'
+import { EXIT } from './exit-codes.ts'
+import { resolveLlmEnv } from './user-config.ts'
+
+/** 三态标记（`ok` / `warn` / `fail`）——测试钉住这层**呈现契约**。 */
+export const MARKERS: Record<CheckStatus, string> = { ok: '✓', warn: '⚠', fail: '✗' }
+
+/**
+ * 本仓支持的 Node 下限 = `package.json` 的 `engines.node`（`>=22.18.0`）。
+ * 依据 `spec/tech-stack.md:9`：type stripping **默认开启**的下限，本仓源码（bin 直跑 .ts）依赖它。
+ * **与 `package.json` 的一致性由判据钉住**（`test/doctor.test.ts` 读真源比对）——两处硬编码不得漂。
+ */
+export const MIN_NODE_VERSION = '22.18.0'
+
+export type CheckStatus = 'ok' | 'warn' | 'fail'
+
+export interface DoctorCheck {
+  id: string
+  status: CheckStatus
+  detail: string
+}
+
+/**
+ * 一条日志落点。`kind` 对齐 `JSONL_LOGS` 的真相日志种类（`session/storage/log-io.ts:181`）——
+ * `settings` 不是 JSONL 日志，是**状态文件**（用户的设置），一并列出。
+ * **覆盖守卫**在 `test/doctor.test.ts`：注册表里每多一种 kind，本清单就得补一行。
+ */
+export interface LogLocation {
+  kind: 'session' | 'memory' | 'workspace' | 'settings'
+  label: string
+  path: string
+  exists: boolean
+}
+
+export interface DoctorCommandIO {
+  out: (line: string) => void
+  err: (line: string) => void
+  /** 项目路径解析（产品的 `process.cwd()`；测试注入临时目录）。 */
+  cwd: string
+  /** 用户配置目录（测试注入临时根；缺省按 XDG 规则推）。 */
+  configHome?: string
+  /** 环境（凭证解析 + XDG 判定）；缺省 `process.env`。 */
+  processEnv?: Record<string, string | undefined>
+  /** Node 版本串（缺省 `process.version`）——测试可注入以造 `fail`。 */
+  nodeVersion?: string
+  /**
+   * 沙箱可用性。缺省**真跑探针**（`sandboxAvailability()`，进程级缓存）；测试注入以确定性地
+   * 钉住「`none` ⇒ `warn`」那一格（真探针随平台/宿主变化，判据不能靠它）。
+   */
+  sandbox?: SandboxAvailability
+}
+
+export interface DoctorContext {
+  cwd: string
+  configHome: string
+  processEnv: Record<string, string | undefined>
+  nodeVersion: string
+  sandbox?: SandboxAvailability
+}
+
+/** 从 `io` 解析出全部上下文（**纯读**：不碰磁盘，也**不触发沙箱探针**——那个在 `collectChecks` 里惰性跑）。 */
+export function resolveDoctorContext(io: DoctorCommandIO): DoctorContext {
+  const processEnv = io.processEnv ?? process.env
+  return {
+    cwd: io.cwd,
+    configHome: io.configHome ?? userConfigDir(processEnv),
+    processEnv,
+    nodeVersion: io.nodeVersion ?? process.version,
+    ...(io.sandbox === undefined ? {} : { sandbox: io.sandbox }),
+  }
+}
+
+/** 单次 `statSync` 判形（**不做** `existsSync` + `stat` 两步——那之间有 race）。 */
+function statKind(p: string): 'missing' | 'dir' | 'other' {
+  try {
+    return statSync(p).isDirectory() ? 'dir' : 'other'
+  } catch {
+    return 'missing'
+  }
+}
+
+/** 会话数（只数 `.jsonl`；读不到目录按 0）。 */
+function 数会话(dir: string): number {
+  try {
+    return readdirSync(dir).filter((f) => f.endsWith('.jsonl')).length
+  } catch {
+    return 0
+  }
+}
+
+/** 三段版本比较（`v` 前缀可省，只比 major.minor.patch）。返回 -1 / 0 / 1。 */
+export function compareSemver(a: string, b: string): number {
+  const 段 = (v: string): number[] => v.replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0)
+  const pa = 段(a)
+  const pb = 段(b)
+  for (let i = 0; i < 3; i += 1) {
+    const x = pa[i] ?? 0
+    const y = pb[i] ?? 0
+    if (x !== y) return x < y ? -1 : 1
+  }
+  return 0
+}
+
+/** 用户设置文件检查：不存在 ⇒ `ok`（用缺省）；存在 ⇒ 必须是**可解析的 JSON 对象**，否则 `fail`。 */
+function 检查设置(ctx: DoctorContext): DoctorCheck {
+  const file = globalSettingsFile(ctx.configHome, { create: false })
+  if (!existsSync(file)) return { id: 'settings', status: 'ok', detail: `${file}（不存在 · 用缺省）` }
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    return {
+      id: 'settings',
+      status: 'fail',
+      detail: `${file}（读不出来 / 不是合法 JSON：${error instanceof Error ? error.message : String(error)}）`,
+    }
+  }
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+    ? { id: 'settings', status: 'ok', detail: file }
+    : { id: 'settings', status: 'fail', detail: `${file}（顶层不是 JSON 对象）` }
+}
+
+/**
+ * 环境检查（固定枚举、六项）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
+ * doctor 是**报告**不是**门**，一台还没配凭证 / 没沙箱的机器上它不该红。
+ */
+export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = []
+
+  // ① node：低于下限 ⇒ fail（本仓 bin 直跑 .ts，靠 type stripping）。
+  const 满足下限 = compareSemver(ctx.nodeVersion, MIN_NODE_VERSION) >= 0
+  checks.push({
+    id: 'node',
+    status: 满足下限 ? 'ok' : 'fail',
+    detail: `${ctx.nodeVersion}（需要 ≥ ${MIN_NODE_VERSION}）`,
+  })
+
+  // ② config-dir：缺 ⇒ ok（还没配过任何东西是**初态**，不是故障——doctor 只读，它本来就不会去建）；
+  // 存在但不是目录 ⇒ fail（同名文件顶掉目录会让**所有**用户级状态写入失败，这是最该抓的一类）。
+  const configKind = statKind(ctx.configHome)
+  checks.push({
+    id: 'config-dir',
+    status: configKind === 'other' ? 'fail' : 'ok',
+    detail:
+      configKind === 'missing'
+        ? `${ctx.configHome}（尚未创建）`
+        : configKind === 'dir'
+          ? ctx.configHome
+          : `${ctx.configHome}（存在但不是目录 —— 请移开这个同名文件）`,
+  })
+
+  // ③ sessions-dir：缺 ⇒ warn（这个工作区还没有会话——要看日志的人需要知道），
+  // 存在但不是目录 ⇒ fail。`sessionsDirOf` 本身不 mkdir（天然只读）。
+  const sessionsDir = sessionsDirOf(ctx.cwd)
+  const sessionsKind = statKind(sessionsDir)
+  checks.push({
+    id: 'sessions-dir',
+    status: sessionsKind === 'dir' ? 'ok' : sessionsKind === 'missing' ? 'warn' : 'fail',
+    detail:
+      sessionsKind === 'dir'
+        ? `${sessionsDir}（${数会话(sessionsDir)} 个会话）`
+        : sessionsKind === 'missing'
+          ? `${sessionsDir}（不存在 —— 这个工作区还没有会话）`
+          : `${sessionsDir}（存在但不是目录）`,
+  })
+
+  // ④ settings（`spec/settings.md`）：坏设置会让 `daluo config` 静默按缺省走 —— 用户没有出口知道它坏了。
+  checks.push(检查设置(ctx))
+
+  // ⑤ llm-credentials：缺 ⇒ warn（doctor 不需要它，`run`/`chat` 需要）。
+  const llm = await resolveLlmEnv({ cwd: ctx.cwd, processEnv: ctx.processEnv, configHome: ctx.configHome })
+  const 凭证齐 =
+    llm.DALUO_LLM_BASE_URL !== undefined && llm.DALUO_LLM_API_KEY !== undefined && llm.DALUO_LLM_MODEL !== undefined
+  checks.push({
+    id: 'llm-credentials',
+    status: 凭证齐 ? 'ok' : 'warn',
+    detail: 凭证齐
+      ? `已配置（模型 ${llm.DALUO_LLM_MODEL}）`
+      : '未配置（daluo run/chat 需要；doctor 本身不需要）',
+  })
+
+  // ⑥ sandbox：`none` ⇒ warn（裸跑，无 OS 沙箱 —— 告知，不是故障）。
+  const av = ctx.sandbox ?? sandboxAvailability()
+  checks.push({
+    id: 'sandbox',
+    status: av.backend === 'none' ? 'warn' : 'ok',
+    detail: av.backend === 'none' ? `none —— ${av.detail}` : `${av.backend}（enforcement=${av.enforcement}）`,
+  })
+
+  return checks
+}
+
+/**
+ * 日志落点清单 = **真相日志注册表**（`JSONL_LOGS`，`session/storage/log-io.ts:181`）「在哪」的投影：
+ * `session` / `memory`（项目 + 全局两份）/ `workspace` 三种真相日志 + `settings` 状态文件。
+ * `{ create: false }` 是**本片的核心纪律**（见文件头注释）——一个落点都不许被我们自己建出来。
+ */
+export function collectLogLocations(ctx: DoctorContext): LogLocation[] {
+  const 表: Omit<LogLocation, 'exists'>[] = [
+    { kind: 'session', label: 'session', path: sessionsDirOf(ctx.cwd) },
+    { kind: 'memory', label: 'memory/project', path: projectMemoryFile(ctx.cwd, { create: false }) },
+    { kind: 'memory', label: 'memory/global', path: globalMemoryFile(ctx.configHome, { create: false }) },
+    { kind: 'workspace', label: 'workspace', path: globalWorkspaceRegistryFile(ctx.configHome, { create: false }) },
+    { kind: 'settings', label: 'settings', path: globalSettingsFile(ctx.configHome, { create: false }) },
+  ]
+  return 表.map((l) => ({ ...l, exists: existsSync(l.path) }))
+}
+
+export function doctorUsage(): string {
+  return (
+    '用法: daluo doctor\n' +
+    '      环境健康检查 + 日志落点（**只读**：不建目录、不写文件；**无参数**）。\n' +
+    '      检查 node / config-dir / sessions-dir / settings / llm-credentials / sandbox 六项，并列全部日志落点。\n' +
+    '      任一 `fail` ⇒ 退出码 1；`warn`（未配凭证 / 无沙箱后端）不影响退出码。\n'
+  )
+}
+
+/**
+ * 跑 `daluo doctor`（**无参数**）。返回退出码：全 `ok`/`warn` ⇒ `EXIT.ok`(0)；
+ * 任一 `fail` ⇒ `EXIT.error`(1)；多余参数 / 未知选项 ⇒ `EXIT.input`(42)。
+ *
+ * `argv` 是**完整** `process.argv.slice(2)`（含 `'doctor'`）——与本仓 `run` 的解析口径一致。
+ * **不新增退出码位**：`test/exit-codes.test.ts` 逐值钉着那张表（对外契约）。
+ */
+export async function runDoctorCommand(argv: string[], io: DoctorCommandIO): Promise<number> {
+  const parsed = parseCliArgs(argv)
+  // 位置参数与未知选项都 **fail loud**（42）——静默忽略会让用户以为 `daluo doctor --fix` 干了活（它没有 --fix）。
+  const 多余 = [...parsed.positional, ...[...parsed.flags].map((f) => `--${f}`)]
+  if (多余.length > 0) {
+    io.err(`daluo doctor: 不接受参数（收到 ${多余.map((s) => `"${s}"`).join(' ')}）`)
+    io.err(doctorUsage())
+    return EXIT.input
+  }
+
+  const ctx = resolveDoctorContext(io)
+  const checks = await collectChecks(ctx)
+
+  io.out('daluo doctor · 环境检查')
+  for (const c of checks) io.out(`  ${MARKERS[c.status]} ${c.id.padEnd(16)} ${c.detail}`)
+  io.out('日志落点')
+  for (const l of collectLogLocations(ctx)) {
+    io.out(`  ${l.label.padEnd(20)} ${l.path}（${l.exists ? '存在' : '缺失'}）`)
+  }
+
+  return checks.some((c) => c.status === 'fail') ? EXIT.error : EXIT.ok
+}

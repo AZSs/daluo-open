@@ -141,3 +141,10 @@ export * from './authorization/session-grants.ts'
 export * from './agent/permission-options.ts'
 export * from './session/in-process-state.ts'
 export * from './session/corruption-policy.ts'
+// `daluo doctor`（`spec/doctor.md`，`G8-07`/`G8-08`）要用的两张**真源表**：
+// ① `JSONL_LOGS`（真相日志注册表，`session/storage/log-io.ts:181`）——doctor 的落点清单只是它「在哪」的投影，
+//    覆盖守卫要拿它比对；② `sandboxAvailability`（`agent/tools/sandbox.ts:468`）——环境检查里的沙箱后端。
+// 两者此前都不在内部面可达（`sandbox.ts` 连一处 re-export 都没有）。只动 `internal`（超集）⇒
+// **策展面不变**（`test/api-surface.test.ts` 的快照不动；`sdk-surface` 那道「策展面 ⊆ 内部面」只会更宽）。
+export * from './session/storage/log-io.ts'
+export * from './agent/tools/sandbox.ts'
