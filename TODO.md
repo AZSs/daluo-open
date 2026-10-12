@@ -1767,7 +1767,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G10-01 测试规模与「测试≈源码 1:1」** —— 现状：有（深）D§20 2879 用例 / 259 文件 / 35.5s；来源：B§3.1；E§4.3、2
 - [ ] **G10-02 严格类型（strict + noUncheckedIndexedAccess + forceConsistentCasingInFileNames）** —— 现状：不确定；来源：B§3.2、1
 - [ ] **G10-03 CI 工作流（typecheck → test → build + concurrency 取消中间态 + 平台 smoke job）** —— 现状：有（浅）D§20 CI 已撤销（用户决定），仅剩 pages.yml；来源：B§3.2、1
-- [ ] **G10-04 架构守卫测试（可执行的结构约束）** —— 现状：不确定；来源：B§3.2、1
+- [x] **G10-04 架构守卫测试（可执行的结构约束）** —— **已落（2026-10-12，`ad44ad9`）**：跨包依赖方向第一次有机械守卫 —— `scripts/check-architecture.ts` 闸 + 策略 `scripts/architecture-policy.json`（层序 + 禁用依赖 + 松动流水）；五条判定 P0 未声明层 / P1 层序越界（**只能严格下行**，同层也算越界）/ P2 成环（含自环）/ P3 未公开的深导入 / P4 禁用依赖（第二套 DI，`CLAUDE.md:53`）+ 棘轮 **P5** 策略被无声松动（**对照 `HEAD` 那一版**）；退出码 0/1/2、内建自检 + 扫描面下限；说明符抽取**复用** `code-graph.ts:91` 的编译器级 `extractFile`（注释是 trivia ⇒ 「剥注释后扫字面量」由**结构**保证）；接进 `npm run check` 的`check:architecture`；**零源码位移**（只新增 3 文件 + `package.json` 一行）；判据 14 条、变异 12/12 真红。见 `spec/architecture-guard.md`。原述：不确定；来源：B§3.2、1
 - [x] **G10-05 源码预算棘轮（redline 800 行 + 52 个点名巨石 ceiling 只降不升 + note 流水）** —— **已落（2026-10-09，`b222fe2`）**：`scripts/check-source-budget.ts` 闸 + 账本 `scripts/source-budget.json`（红线 800 + **本仓实测 6 个**点名巨石 + notes 流水）；四条判定 P1 新巨石 / P2 超 ceiling / P3 静默上调（对照 `HEAD` 那一版账本）/ P4 可收紧（只提示，不是违规），退出码 0/1/2，`--tighten` 只降不增、绝不新增；接进 `npm run check`（新增 `check:budget`）；受检面 = `packages/<包>/src` + `scripts`（排除 node_modules/dist/test 与 vendor fork），**不提供受检面开关**（那本身就是绕过口）。判据 11 条、变异 15/15 真红；零位移（6 个巨石一行未动）。见 `spec/source-budget.md`。原述：无；来源：E§4.1、1
 - [ ] **G10-06 文档索引校验（docs:check）与索引-内容一致性** —— 现状：无；来源：B§3.2、B§3.4、1
 - [ ] **G10-07 大规模静态门（60 个 verify-* 覆盖 doc-sync / 目录新鲜度 / 配置合法性 / JSDoc / i18n / 文档预算 / 应用入口）** —— 现状：无；来源：F§2I41、1
@@ -1775,7 +1775,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G10-09 分片覆盖率门（per-file 100%）+ 重复度门（jscpd）+ hygiene（publint/依赖/消费者检查）** —— 现状：无；来源：F§2I43、1
 - [ ] **G10-10 无 key 录制会话回放测试 + 快照所有权约定** —— 现状：无（D 只有 vitest）；来源：F§2I39、1
 - [ ] **G10-11 决策记录与事故复盘强制（Agent Notes 2,206 篇 + postmortem 4 篇）** —— 现状：无；来源：F§2I40、1
-- [ ] **G10-12 架构护栏测试（剥注释后扫字面量 / 双向依赖方向 / 锁定唯一构造点）** —— 现状：不确定；来源：F§2I42、1
+- [ ] **G10-12 架构护栏测试（剥注释后扫字面量 / 双向依赖方向 / 锁定唯一构造点）** —— **2/3 落（2026-10-12，`ad44ad9`）**：前两件已随 `G10-04` 落地 —— 「剥注释后扫字面量」= 复用编译器级 `extractFile`（注释不进 AST）；「双向依赖方向」= P1 层序越界 + P2 成环；第三件「**锁定唯一构造点**」**如实不做**（需逐条红线指定符号；本仓「单一来源」不变量各自已有 spec 与判据 ⇒ 再加一条没有靶子的泛化规则就是空壳，见 `spec/architecture-guard.md` 边界第 3 条）。**合集半落 ⇒ 不勾选、口径不变**。原述：不确定；来源：F§2I42、1
 - [ ] **G10-13 「规则必红过」（新增闸必须附「塞违规样本 → 变红」记录含退出码）** —— 现状：不确定；来源：F§4.3#3、1
 - [ ] **G10-14 lint 配置钉定（天枢此处可疑：有 lint 脚本但无 .oxlintrc）** —— 现状：不确定；来源：B§3.2、1
 - [ ] **G10-15 跨仓耦合测试（依赖另一仓库的用例在公开仓跳过而非失败，削弱信号）** —— 现状：有（浅）D 同类：冒烟 key-gated 整组跳过；来源：B§3.5、1
