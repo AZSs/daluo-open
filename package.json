@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo",
-    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm test",
+    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm run check:architecture && npm test",
     "prepare": "husky",
     "check:erasable": "node scripts/check-erasable.ts",
     "check:templates": "node scripts/check-embedded-templates.ts",
@@ -26,7 +26,8 @@
     "tool:usage": "node scripts/tool-usage.ts",
     "check:site": "node scripts/check-docs-site.ts",
     "check:completeness": "node scripts/check-completeness.ts",
-    "check:budget": "node scripts/check-source-budget.ts"
+    "check:budget": "node scripts/check-source-budget.ts",
+    "check:architecture": "node scripts/check-architecture.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
