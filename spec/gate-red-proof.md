@@ -92,7 +92,7 @@ G2 正控（决策 3）与 `selfTest` 第二条缝的注入点。
 ### 决策 4：一个既有闸都不改（零位移）
 
 `spec/source-budget.md` / `spec/architecture-guard.md` / `spec/no-second-truth.md` 按行号引用了这 6 个脚本。
-本片**只新增 4 个文件 + `package.json` 一行**，既有闸与上述 spec **一字不动** ⇒ 不动任何 `file:line` 引用。
+本片**只新增 4 个文件 + `package.json` 两处**（`check` 链改一行 + 新增 `check:gates` 一行），既有闸与上述 spec **一字不动** ⇒ 不动任何 `file:line` 引用。
 「红是真的」由**真跑**证明，而不是由「签名统一」暗示。
 
 ### 决策 5：没有跳过开关
