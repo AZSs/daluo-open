@@ -167,3 +167,25 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 - **步数护栏序**：缺省预算（200 轮）下变参打转 → 优雅 `budget-turns`，**不得**出现 Scheduler 步数护栏异常
   （保证业务闸先于背板开火，spec/scheduler.md）。
 - **团队**：`memberBudget` 缺省 = `{ maxTurns: 200 }`；坏配置（0/负数/小数）构造时 fail loud；**E2E**：成员的 LLM 循环撞 `maxTurns` → `spawn_teammate` 回包（即成员产出）里能看到终止说明与限额。
+
+## 演进
+
+- **2026-10-13（`G7-31`，成本预算）：第四个维度 `maxCost`（花超就停）。**
+  - **接在既有机制上**（不造第二套）：`RunBudget.maxCost?: number`（币种 = 定价表的 `pricing.currency`，**同币种比较**）；
+    `BudgetStopReason` 增 `'budget-cost'`；`budgetExceeded` 判定顺序由决策 3 的「turns → tokens → time」
+    变为 **turns → tokens → cost → time**（仍取先声明的，确定性不变）；`describeBudgetStop` 多报「已花 X <币种>」。
+  - **计数来源**：`RunInput.pricing`（定价表）→ step ctx；`request-step` 在**既有**的 `response.usage`
+    累计点旁加 `budgetState.cost += usageCost(price, request.model)`——**同一份真 usage、同一处累计、同一套计价
+    口径**（`spec/pricing.md` 决策 2：缓存命中是 prompt 的子集、`reasoningTokens` 不重复计价）。
+  - **env 旋钮**：`DALUO_SESSION_MAX_COST`（与 `DALUO_SESSION_MAX_TURNS` 同形；非法值 fail loud）。
+  - ⚠️ **硬前置（本片最重要的一条）**：**设了 `maxCost` 却没有可用定价 ⇒ 装配期 fail loud**（runner 里那道检查）。
+    理由：没定价时成本恒为 0、`budgetExceeded` **永不命中**——「我明明设了上限」会变成查不出的悬案，
+    正是本仓最忌讳的**静默失效**。检查精确到**模型**：表里没有当前模型也算「没有可用定价」。
+  - **边界（如实记）**：**中途切到无定价的模型** ⇒ 那几轮不计成本（上限只按有价的轮走）。装配期只能校验
+    **初始**模型；要覆盖会话内切换，得在切换点也校验（另一笔）。
+  - **接线面**：`sessionBudgetFromEnv` 加 cost（CLI `run`/`chat`/`tui` 经 `setupSession`、`daluo mcp`）；
+    定价表**复用** `spec/pricing.md` 决策 5 的 `pricingFromSettings`（与 `daluo usage` 同一份读取，不另写一份）。
+    `server.ts` 目前只支持 `maxTurns`（它本来就没读 env），本片**不动它**——如实记。
+  - **判据**：`packages/core/test/agent/budget-cost.test.ts`（5 条：超限判 `budget-cost` / 顺序确定性 /
+    真跑优雅停且**不再发下一轮** / 无定价表 ⇒ 装配期抛 / 模型无价 ⇒ 装配期抛）+
+    `packages/cli/test/session-setup.test.ts` 的装配面 1 条（`configHome` 的定价表真的带进 `s.pricing`）。

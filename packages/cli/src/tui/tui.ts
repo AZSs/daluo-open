@@ -39,6 +39,8 @@ interface Session {
   projectDocs?: import('@daluo/core/internal').ProjectDocs
   /** 运行预算（spec/budget.md「产品入口缺省」）：主会话缺省 maxTurns 200。 */
   budget: import('@daluo/core').RunBudget
+  /** 定价表（spec/pricing.md，G7-31）：`budget.maxCost` 的计价依据（没配就没有）。 */
+  pricing?: import('@daluo/core/internal').PricingTable
   /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
   compact: { contextWindowTokens: number; keepMessages: number }
   /** 计划模式档（spec/plan-mode.md 演进节）。 */
@@ -72,6 +74,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     ...(s.confirm ? { confirm: s.confirm } : {}),
     skills: s.skills,
     budget: s.budget,
+    ...(s.pricing !== undefined ? { pricing: s.pricing } : {}),
     compact: s.compact,
     planMode: s.planMode,
     invariants: s.invariants,
@@ -85,6 +88,7 @@ function runOpts(s: Session) {
     tools: s.tools,
     skills: s.skills, // 技能注册表（spec/skill.md）
     budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200
+    ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
     compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）
     planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
     enableSubagent: true,

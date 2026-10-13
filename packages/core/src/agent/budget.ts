@@ -20,6 +20,7 @@
  * 无限额时该 step 直通（无条件装配，保持步骤链静态）。
  */
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
+import { formatAmount } from '../session/pricing.ts'
 
 /** 运行预算限额（都可选；全不设 = 无限制，行为与加预算前一致）。 */
 export interface RunBudget {
@@ -29,10 +30,15 @@ export interface RunBudget {
   maxTokens?: number
   /** 最长运行时长（毫秒，从 run 开始算）。对齐 codex `timeUsedSeconds`。 */
   maxDurationMs?: number
+  /**
+   * 最多烧多少钱（**币种 = 定价表的 `pricing.currency`**，同币种比较；`spec/pricing.md` / `spec/budget.md` 演进）。
+   * **没有定价表就不许设它**：成本会恒为 0、上限永不触发——装配期 fail loud（runner 里那道检查）。
+   */
+  maxCost?: number
 }
 
 /** 预算耗尽的终止原因（**可区分**——「哪条预算撑爆了」决定下一步怎么处理）。 */
-export type BudgetStopReason = 'budget-turns' | 'budget-tokens' | 'budget-time'
+export type BudgetStopReason = 'budget-turns' | 'budget-tokens' | 'budget-cost' | 'budget-time'
 
 /** 预算运行态（进程内，per-run；由 runner 从 `RunInput.budget` 构造）。 */
 export interface BudgetState {
@@ -49,6 +55,10 @@ export interface BudgetState {
    */
   promptTokens?: number
   cachedTokens?: number
+  /** 已花费金额（request step 按 `pricing` 表逐轮累计；币种见 `costCurrency`）。 */
+  cost?: number
+  /** `cost` 的币种（来自定价表；只用于展示，不换算）。 */
+  costCurrency?: string
   /** run 开始时刻（epoch ms；时长预算据此算）。 */
   startedAt: number
   /** 命中预算时置位（run 结束原因）。 */
@@ -80,19 +90,33 @@ export const DEFAULT_SESSION_BUDGET: RunBudget = { maxTurns: DEFAULT_MAX_TURNS }
 
 /** 覆盖主会话轮次上限的 env 键（spec/budget.md）。 */
 export const SESSION_MAX_TURNS_ENV = 'DALUO_SESSION_MAX_TURNS'
+/** 覆盖主会话**成本**上限的 env 键（`G7-31`；币种同定价表，须与 `pricing.models` 一起用）。 */
+export const SESSION_MAX_COST_ENV = 'DALUO_SESSION_MAX_COST'
 
 /**
  * 从 env 解析产品主会话预算：缺省 `DEFAULT_SESSION_BUDGET`；`DALUO_SESSION_MAX_TURNS` 覆盖。
  * 非法值（非正整数）**fail loud**——静默兜底会让「我明明设了 500」变成查不出的悬案。
  */
 export function sessionBudgetFromEnv(env: Record<string, string | undefined>): RunBudget {
+  const budget: RunBudget = { ...DEFAULT_SESSION_BUDGET }
   const raw = env[SESSION_MAX_TURNS_ENV]
-  if (raw === undefined || raw === '') return { ...DEFAULT_SESSION_BUDGET }
-  const turns = Number(raw)
-  if (!Number.isInteger(turns) || turns < 1) {
-    throw new Error(`${SESSION_MAX_TURNS_ENV} 非法：'${raw}' —— 须为正整数（最多几次 LLM 请求）`)
+  if (raw !== undefined && raw !== '') {
+    const turns = Number(raw)
+    if (!Number.isInteger(turns) || turns < 1) {
+      throw new Error(`${SESSION_MAX_TURNS_ENV} 非法：'${raw}' —— 须为正整数（最多几次 LLM 请求）`)
+    }
+    budget.maxTurns = turns
   }
-  return { maxTurns: turns }
+  // 成本上限（G7-31）：同样 fail loud——静默兜底会让「我明明设了 2 块钱」变成查不出的悬案。
+  const rawCost = env[SESSION_MAX_COST_ENV]
+  if (rawCost !== undefined && rawCost !== '') {
+    const cost = Number(rawCost)
+    if (!Number.isFinite(cost) || cost <= 0) {
+      throw new Error(`${SESSION_MAX_COST_ENV} 非法：'${rawCost}' —— 须为正数（本次 run 的成本上限，币种同定价表）`)
+    }
+    budget.maxCost = cost
+  }
+  return budget
 }
 
 /** 预算守门 step 的 id（tool-dispatch 回到它，而非直接回 request——分支是 step 不是 if）。 */
@@ -101,13 +125,14 @@ export const BUDGET_GUARD_STEP_ID = 'budget-guard'
 /**
  * 是否已超限；超了就返回**哪条**（未超返回 undefined）。
  *
- * 检查顺序固定 turns → tokens → time（同一次检查里可能多条同时超，取最先声明的——
+ * 检查顺序固定 turns → tokens → cost → time（同一次检查里可能多条同时超，取最先声明的——
  * 确定性优先，便于测试与复现）。
  */
 export function budgetExceeded(state: BudgetState, now: number = Date.now()): BudgetStopReason | undefined {
-  const { maxTurns, maxTokens, maxDurationMs } = state.limits
+  const { maxTurns, maxTokens, maxCost, maxDurationMs } = state.limits
   if (maxTurns !== undefined && state.turns >= maxTurns) return 'budget-turns'
   if (maxTokens !== undefined && state.tokens >= maxTokens) return 'budget-tokens'
+  if (maxCost !== undefined && (state.cost ?? 0) >= maxCost) return 'budget-cost'
   if (maxDurationMs !== undefined && now - state.startedAt >= maxDurationMs) return 'budget-time'
   return undefined
 }
@@ -117,17 +142,23 @@ export function describeBudgetStop(reason: BudgetStopReason, state: BudgetState)
   const parts: string[] = []
   if (state.limits.maxTurns !== undefined) parts.push(`maxTurns=${state.limits.maxTurns}`)
   if (state.limits.maxTokens !== undefined) parts.push(`maxTokens=${state.limits.maxTokens}`)
+  if (state.limits.maxCost !== undefined) parts.push(`maxCost=${state.limits.maxCost}`)
   if (state.limits.maxDurationMs !== undefined) parts.push(`maxDurationMs=${state.limits.maxDurationMs}`)
   const which: Record<BudgetStopReason, string> = {
     'budget-turns': '轮次',
     'budget-tokens': 'token',
+    'budget-cost': '成本',
     'budget-time': '时长',
   }
+  // 花了多少也说出来（只说上限，使用者不知道离上限多远，也不知道是不是刚过线）
+  const 已花 = state.cost !== undefined
+    ? `；已花 ${formatAmount(state.cost)}${state.costCurrency !== undefined ? ` ${state.costCurrency}` : ''}`
+    : ''
   // 命中率只在 provider 真报过 cachedTokens 时写（没报就不编——与用量展示同一条口径）
   const 缓存 = state.cachedTokens !== undefined && state.promptTokens !== undefined && state.promptTokens > 0 && state.cachedTokens > 0
     ? `；其中 ${state.cachedTokens}/${state.promptTokens} 输入 token 命中前缀缓存（${Math.round((state.cachedTokens / state.promptTokens) * 100)}%）——那部分通常计价更低`
     : ''
-  return `⛔ 已达运行预算（${which[reason]}上限；${parts.join(' / ')}）——本次执行被停止，未完成的部分需要另行处理（拆小任务 / 提高预算后重试）${缓存}`
+  return `⛔ 已达运行预算（${which[reason]}上限；${parts.join(' / ')}）${已花}——本次执行被停止，未完成的部分需要另行处理（拆小任务 / 提高预算后重试）${缓存}`
 }
 
 /** 预算守门：超限 → 置 stop + 走向 end；未超/无预算 → 直通 request。 */

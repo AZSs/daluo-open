@@ -15,11 +15,11 @@ import {
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import { loadProjectDocs } from '@daluo/core/internal'
-import type { ProjectDocs } from '@daluo/core/internal'
+import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
   createEscalationTool,
-  rememberTool, recallTool, createSessionSearchTool, ProfileEscalation,
+  rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
@@ -144,6 +144,12 @@ export interface SessionSetup {
    */
   budget: RunBudget
   /**
+   * 定价表（`spec/pricing.md`，`G7-31`）：`pricing.models` 配了才有——`budget.maxCost` 要用它计价。
+   * 坏配置 ⇒ 这里**出声并置空**（随后 runner 若发现「设了 maxCost 却无定价」会明确报错，
+   * 那才是用户该看到的答案，而不是成本恒 0 的静默失效）。
+   */
+  pricing?: PricingTable
+  /**
    * 验证者预算（spec/a2-plan-goal.md A2b-6）：缺省 60 轮 / 10 分钟，
    * `DALUO_VERIFY_MAX_TURNS` / `DALUO_VERIFY_MAX_MINUTES` 可放宽。
    * **验证者是阻塞式调用**（父级全程等），所以它的上限直接等于用户要等的墙钟——不当成可选项。
@@ -262,6 +268,14 @@ export async function setupSession(input: {
   skills.registerProvider(
     new FileSystemSkillProvider({ cwd, ...(技能根.length > 0 ? { extraRoots: 技能根 } : {}) }),
   )
+  // 定价表（spec/pricing.md，G7-31）：成本预算要用它。坏配置 ⇒ 出声 + 不带——随后 runner 若发现
+  // 「设了 maxCost 却没有可用定价」会明确报错（那才是用户该看到的答案，而不是成本恒 0 的静默失效）。
+  let pricing: PricingTable | undefined
+  try {
+    pricing = (await import('./usage.ts')).pricingFromSettings(globalSettingsFile(input.configHome, { create: false }))
+  } catch (error) {
+    process.stderr.write(`daluo: 定价表不可用（已忽略）：${error instanceof Error ? error.message : String(error)}\n`)
+  }
   return {
     llm,
     llmConfig: config,
@@ -286,6 +300,7 @@ export async function setupSession(input: {
     // 运行预算（spec/budget.md「产品入口缺省」）：三个 CLI 入口（run/chat/tui）同源取它，
     // 不再各写一份「漏了就崩」的默认值。
     budget: sessionBudgetFromEnv(env),
+    ...(pricing !== undefined ? { pricing } : {}),
     // 验证者预算（spec/a2-plan-goal.md A2b-6）：同源取，env 可放宽
     verifyBudget: verifyBudgetFromEnv(env),
     // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它；

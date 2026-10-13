@@ -75,8 +75,8 @@ export function pricingTableFrom(value: unknown, currency: string = DEFAULT_CURR
   return { currency, models }
 }
 
-/** 一轮 usage 的费用（见文件头两条口径）。 */
-function 一轮费用(price: ModelPrice, u: { promptTokens: number; cachedTokens?: number; completionTokens: number }): number {
+/** 一轮 usage 的费用（见文件头两条口径）。`G7-31` 的成本预算也用它（同一份口径，不另写一套）。 */
+export function usageCost(price: ModelPrice, u: { promptTokens: number; cachedTokens?: number; completionTokens: number }): number {
   // 防御：provider 若报出 cached > prompt（不一致），按 prompt 封顶，别凭空多收。
   const cached = Math.min(Math.max(u.cachedTokens ?? 0, 0), u.promptTokens)
   const billablePrompt = u.promptTokens - cached
@@ -150,7 +150,7 @@ export function costForEvents(events: readonly SessionEvent[], table: PricingTab
       unpriced.push(u)
       continue
     }
-    byModel.push({ ...u, cost: 一轮费用(price, u) })
+    byModel.push({ ...u, cost: usageCost(price, u) })
   }
   byModel.sort((a, b) => b.cost - a.cost)
   return {
