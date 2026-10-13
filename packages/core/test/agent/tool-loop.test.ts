@@ -39,6 +39,7 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
         message: {
           role: 'assistant',
           content: r.content ?? null,
+          ...(r.toolCalls ? { reasoning_content: '测试工具调用思考' } : {}),
           ...(r.toolCalls
             ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) }
             : {}),
