@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { shadowGitDirOf } from '../../src/session/project-paths.ts'
+import { byKey } from '../../src/workspace/keyed-serial.ts'
 import { createCheckpoint, listCheckpoints, restoreCheckpoint } from '../../src/workspace/snapshot.ts'
 
 /**
@@ -241,19 +242,39 @@ describe('并发打点（硬约束④；G3-13 第四条）', () => {
     expect(new Set(list.checkpoints.map((c) => c.label)).size).toBe(N)
   })
 
-  it('★ 并发「打点 + 回退」同一影子仓库：两侧都不失败（同一把键锁）', async () => {
+  it('★ 键被占住时，打点与回退都得排队（同一影子仓库 = 同一把键）', async () => {
     const cwd = await tempRepo()
     await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
     const 底 = await createCheckpoint({ cwd, label: '底', paths: ['a.txt'] })
     expect(底.ok).toBe(true)
+    await writeFile(join(cwd, 'a.txt'), 'v2', 'utf8')
 
-    // 同时：再打一次点（写 index）与回退到「底」（checkout 也写 index）—— 修前两者**都无锁** ⇒
-    // `git add` 与 `git checkout` 会撞影子仓库的 `index.lock` ⇒ 至少一侧 `ok:false`。
-    // 只在 `createCheckpoint` 上挂锁、漏掉 `restoreCheckpoint` 也会在这条上露出来。
-    const 两侧 = await Promise.all([
-      createCheckpoint({ cwd, label: '并发打点', paths: ['a.txt'] }),
-      restoreCheckpoint({ cwd, checkpoint: 底.checkpoint! }),
-    ])
-    expect(两侧.map((r) => r.ok)).toEqual([true, true])
+    // **确定性**判据。前一版写成「并发『打点 + 回退』两侧都不失败」，实测**靠不住**：只有真撞上
+    // 影子仓库的 `index.lock` 才红，撞不上就绿 ⇒ 变异「`restoreCheckpoint` 不进锁」存活过一次。
+    // 这里改成直接**占住这把键**（键 = 影子仓库路径，正是实现分层用的那把；`shadowGitDirOf` 是既有
+    // 导出，不是为测试新开的口子）——占着时，键上的后续任务**一步都不许开始**：
+    //   打点不许 commit（`listCheckpoints` 仍只有「底」那 1 条）、回退不许把 `a.txt` 写回（仍是 `v2`）。
+    let 松开: () => void = () => undefined
+    const 闸 = new Promise<void>((resolve) => {
+      松开 = resolve
+    })
+    const 占着 = byKey(shadowGitDirOf(cwd), async () => {
+      await 闸
+    })
+
+    const 打点 = createCheckpoint({ cwd, label: '排队打点', paths: ['a.txt'] })
+    const 回退 = restoreCheckpoint({ cwd, checkpoint: 底.checkpoint! })
+
+    // 本地 git 单文件操作几十毫秒；这里给约十倍余量（仍远在 vitest 默认超时之内）——够「不排队」的实现
+    // 把活干完。不用「挂到 30s 超时」那种红法：那不算真红，也分不清是谁的错。
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8'), '占着键时回退不该已经动手').toBe('v2')
+    expect((await listCheckpoints({ cwd })).checkpoints, '占着键时打点不该已经落盘').toHaveLength(1)
+
+    松开()
+    await 占着
+    expect((await 打点).ok).toBe(true)
+    expect((await 回退).ok).toBe(true)
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('v1')
   })
 })
