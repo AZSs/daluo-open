@@ -10,7 +10,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { replayFile } from '@daluo/core/internal'
-import { cacheDiagnosticsForEvents, estimateTokens, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, measureSessionTokens, styleDriftForEvents, sumUsage, type CacheDiagnostics, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumUsage, type CacheDiagnostics, type CostBreakdown, type PricingTable, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -34,11 +34,11 @@ export interface UsageReport extends UsageTotals {
 }
 
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
-export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile): Promise<UsageReport> {
+export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile, pricing?: PricingTable): Promise<UsageReport> {
   try {
     const { events, state, truncated } = await replayFile(logFile)
     // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
-    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(truncated !== undefined ? { truncated: true } : {}) }
+    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}) }
   } catch {
     return {
       file,
@@ -55,14 +55,14 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
 }
 
 /** 目录下全部会话的用量（按 totalTokens desc；缺 usage 的排后面）。 */
-export async function usageForDir(sessionsDir: string): Promise<UsageReport[]> {
+export async function usageForDir(sessionsDir: string, pricing?: PricingTable): Promise<UsageReport[]> {
   let files: string[]
   try {
     files = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
   } catch {
     return [] // 目录不存在 → 无会话
   }
-  const reports = await Promise.all(files.map((name) => usageForLog(join(sessionsDir, name), name)))
+  const reports = await Promise.all(files.map((name) => usageForLog(join(sessionsDir, name), name, pricing)))
   return reports.sort((a, b) => b.totalTokens - a.totalTokens)
 }
 
@@ -73,6 +73,9 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   }
   const out: string[] = []
   let sum: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  // 成本合计（`spec/pricing.md`）：只在**有报告带成本**时累计——没配定价就整块不出现。
+  let 费用合计 = 0
+  let 费用币种: string | undefined
   let anyCache = false
   for (const r of reports) {
     const 缺账 = r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
@@ -88,6 +91,12 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
     // **当前压力**（spec/token-meter.md）：与上面的累计账是两个口径——这里回答「窗口现在占了多少」
     if (r.tokens !== undefined) out.push(`  ${formatTokenMeasurement(r.tokens)}\n`)
+    // 成本（spec/pricing.md，G8-30 第 2+3 段）：**只在配了定价时出现**（没配就整块不出现，不显示 0）。
+    if (r.cost !== undefined) {
+      out.push(`  ${formatCost(r.cost)}\n`)
+      费用合计 += r.cost.total
+      费用币种 = r.cost.currency
+    }
     // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
     const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
     if (断裂 !== undefined) out.push(`  ${断裂}\n`)
@@ -113,7 +122,7 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     ? `  cache ${sum.cachedTokens ?? 0} (${Math.round(((sum.cachedTokens ?? 0) / sum.promptTokens) * 100)}%)`
     : ''
   out.push(
-    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens\n`,
+    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens${费用币种 === undefined ? '' : `  费用合计 ${formatAmount(费用合计)} ${费用币种}`}\n`,
   )
   return out.join('')
 }
@@ -124,6 +133,19 @@ export async function printUsage(promise: Promise<UsageReport[]>): Promise<void>
 }
 
 /**
+ * 从用户设置装载定价表（`spec/pricing.md`，`G8-30` 第 2 段）：`pricing.models` + `pricing.currency`。
+ * **没配 ⇒ undefined**（调用方据此整块不显示成本）；形状坏 ⇒ **抛**（调用方降级成「不显示成本」+ 出声，
+ * 宁可不显示，也不显示算错的成本）。
+ */
+export function pricingFromSettings(settingsFile: string): PricingTable | undefined {
+  const settings = loadSettingsSync(settingsFile)
+  return pricingTableFrom(
+    settings.values[SETTING_PRICING_MODELS],
+    stringSetting(settings, SETTING_PRICING_CURRENCY) ?? 'USD',
+  )
+}
+
+/**
  * `UsageReport` 的补充分片（TS 接口声明合并，`G3-38`）——**为什么追加在文件末尾**见 `ls.ts` 尾部的同名说明
  * （本文件被 `usage.ts:1/37/39/61` 按行号引用 ⇒ 中部插行会让引用静默指错）。
  *
@@ -131,4 +153,26 @@ export async function printUsage(promise: Promise<UsageReport[]>): Promise<void>
  */
 export interface UsageReport {
   truncated?: boolean
+}
+
+/**
+ * 成本行（纯函数，可单测）：`费用 1.64 USD（m-1 1.64） · 未定价 1 轮（贵模型）`。
+ *
+ * **无定价的档必须出现**（`未定价`）——否则合计少算了什么，使用者看不出来（缺账不当 0 的可视面）。
+ */
+export function formatCost(c: CostBreakdown): string {
+  const 明细 = c.byModel.map((l) => `${l.model ?? '未知模型'} ${formatAmount(l.cost)}`).join(' · ')
+  const 未定价 = c.unpriced.length === 0
+    ? ''
+    : ` · 未定价 ${c.unpriced.reduce((s, u) => s + u.requests, 0)} 轮（${c.unpriced.map((u) => u.model ?? '未知模型').join(' / ')}）`
+  return `费用 ${formatAmount(c.total)} ${c.currency}${明细 === '' ? '' : `（${明细}）`}${未定价}`
+}
+
+/**
+ * `UsageReport` 的成本分片（TS 接口声明合并）——**为什么追加在文件末尾**见上方同名说明
+ * （本文件被 `usage.ts:1/37/39/61` 按行号引用 ⇒ 中部插行会让引用静默指错）。
+ */
+export interface UsageReport {
+  /** 成本拆分（`spec/pricing.md`）：**只在调用方给了定价表时才有**。 */
+  cost?: CostBreakdown
 }
