@@ -15,6 +15,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { 非旋钮, 旋钮们 } from './config-registry.ts'
+import { MIN_测试文件 } from './check-blind-spots.ts'
+import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
 export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -178,6 +180,30 @@ export const 闸们: readonly 闸记载[] = [
       if (注入违规) {
         // 一个**没登记**的旋钮：偷偷加的配置面 ⇒ P1 未登记。
         写文件(根, 'packages/core/src/偷偷加的.ts', 'const x = env.DALUO_UNREGISTERED_KNOB\n')
+      }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-blind-spots.ts',
+    npm脚本: 'check:blind-spots',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 各包的 `test`：撑够下限（闸的下限是 200 测试文件 / 20 个条件跳过点）。
+      填充(根, 'packages/core/test/filler', MIN_测试文件)
+      // 合法侧：把**登记表认领的每种形态**都铺成真源码里的跳过点（`ctx.skip()` 走函数体，
+      // 其余走 `describe.skipIf(...)`）——认领与出现必须双向穷尽，缺一条就红。
+      // 每种铺**两遍**，把条件跳过点数撑过闸的下限（真实值 37 ≫ 认领的形态数）。
+      const 一处 = (f: string): string =>
+        f === 'ctx.skip()' ? 'export function 跳(ctx: { skip(): void }): void { ctx.skip() }' : `describe.skipIf(${f})('x', () => {})`
+      const 行 = [...认领形态(), ...认领形态()].map(一处)
+      写文件(根, 'packages/core/test/forms.test.ts', `${行.join('\n')}\n`)
+      // 每条登记的落点文件也要在（P4 会校落点存在）。
+      for (const e of 盲区们) 写文件(根, e.落点, '')
+      if (注入违规) {
+        // 一个**没登记**的跳过形态：偷偷加的条件跳过门 ⇒ P1 未登记。
+        写文件(根, 'packages/core/test/坏.test.ts', "describe.skipIf(!hasDocker())('x', () => {})\n")
       }
       return { cwd: 根, 参数: [] }
     },
