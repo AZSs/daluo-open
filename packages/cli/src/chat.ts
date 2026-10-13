@@ -19,6 +19,7 @@ import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
+import { describeConfig } from './debug-config.ts'
 import type { SessionEvent } from '@daluo/core'
 
 function parseResume(argv: string[]): string | undefined {
@@ -206,10 +207,19 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
  * 既有宿主能力、零新真相：/help 列出（经 ctx.registry 自省）、/title 与 /archive、/unarchive
  * 走 M1-3 的生命周期 core 助手（校验单一来源在 core，CLI 是薄壳）。
  */
-export function createChatCommandRegistry(): CommandRegistry {
+export function createChatCommandRegistry(opts: { describeConfig?: () => string } = {}): CommandRegistry {
   // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
   // 两个入口各写一份必漂移。这里保留函数名 = CLI 的调用点与判据一字不动。
-  return createBuiltinCommandRegistry()
+  const registry = createBuiltinCommandRegistry()
+  // `/debug-config`（`G8-09`，`spec/b1-cli.md` 演进节）：**宿主专属**的面 —— 要模型 / 权限档 / 预算 / 定价，
+  // 而 core 的内置集会被 Web 面复用（那边的「配置面」不是同一回事：Web 没有 CLI 的 env 档位）。
+  // 故注册在装配处，由宿主注入渲染器；没注入时如实说「本入口没有可展示的配置面」，不编。
+  registry.register({
+    name: 'debug-config',
+    description: '打印本次会话的生效配置（模型 / 档位 / 预算 / 定价）',
+    handler: async () => opts.describeConfig?.() ?? '（本入口没有可展示的配置面）',
+  })
+  return registry
 }
 
 /** readline 包装：把 Ctrl-D / exit / quit 归一为 ask 返回 null；ask.confirm 提供权限确认二次提问；ask.askQuestion 提供问答通道。 */
@@ -304,7 +314,23 @@ export async function chatMain(argv: string[]): Promise<void> {
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
-      commands: createChatCommandRegistry(), // 内置斜杠命令 /help /title /archive /unarchive（spec/commands.md 决策 3）
+      // 内置斜杠命令（spec/commands.md 决策 3）+ CLI 专属的 `/debug-config`（G8-09）：
+      // 后者把**本会话的生效配置**摊开（模型 / 档位 / 预算 / 定价）——值来自这里的实际装配，不另读一遍。
+      commands: createChatCommandRegistry({
+        describeConfig: () =>
+          describeConfig({
+            model: llm.model,
+            profile: s.profile,
+            ...(s.pricing !== undefined
+              ? { pricing: { currency: s.pricing.currency, models: Object.keys(s.pricing.models).length } }
+              : {}),
+            budget: s.budget,
+            compact: s.compact,
+            planMode: s.planMode,
+            goalMode: s.goalMode,
+            projectDocs: s.projectDocs !== undefined,
+          }),
+      }),
       llm,
       decision,
       tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
