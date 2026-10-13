@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4124,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1230,
-    "packages/core/src/session/event/schema.ts": 1067,
+    "packages/core/src/session/event/schema.ts": 1074,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -15,6 +15,13 @@
       "from": 4121,
       "to": 4124,
       "reason": "G8-25 修复可观测性（spec/repair-observability.md）：会话列表新增 repaired 标志（+3 行），与既有 archived/waiting/running/labels 同档的状态标志。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1067,
+      "to": 1074,
+      "reason": "G8-30 第 1 段（spec/session-model.md 演进节）：message/assistant 新增可选 `model` = 「这一轮 request 实际用的模型」（+1 行字段 + 6 行契约注释）——这是成本聚合的硬前置：此前模型身份只有 session/model-changed，而它只在显式切模型时写 ⇒ 没切过的会话推不出单价。字段可选 ⇒ 既有事件零迁移；纯描述字段，不参与 fold、不进回传。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
