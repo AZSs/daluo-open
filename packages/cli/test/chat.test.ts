@@ -40,6 +40,31 @@ function mockLlmResponses(responses: string[]): LlmClient {
 }
 
 describe('chatLoop 多轮交互', () => {
+  it('★ `--debug`（G8-09）：诊断行写**调试出口**（缺省 stderr），不进正常输出 `write`', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const llm = mockLlmResponses(['答一'])
+    const inputs = ['问一句', null]
+    let i = 0
+    const 正常: string[] = []
+    const 调试: string[] = []
+
+    await chatLoop({
+      logFile,
+      llm,
+      decision,
+      debug: true,
+      write: (s) => 正常.push(s),
+      writeDebug: (s) => 调试.push(s),
+      ask: async () => inputs[i++] ?? null,
+    })
+
+    expect(调试.join(''), '调试出口要有 [debug] 行').toContain('[debug]')
+    expect(调试.join(''), '这一轮的模型名要出现在调试行里').toContain('model m')
+    expect(正常.join(''), '诊断不许混进正常输出').not.toContain('[debug]')
+    await decision.fiber.dispose()
+  })
+
   it('喂两行 → 同 log 续跑两轮，回复输出；null 后退出', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()

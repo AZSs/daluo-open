@@ -204,7 +204,7 @@ async function main() {
         '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
         '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
         '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
-        '      daluo chat [--resume <会话文件>] [--no-stream]\n' +
+        '      daluo chat [--resume <会话文件>] [--no-stream] [--debug]\n' +
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +

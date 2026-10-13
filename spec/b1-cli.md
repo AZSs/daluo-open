@@ -182,6 +182,10 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 - **缺省关**：不开 `--debug` 时**一行都不多**（阴性对照已入判据）。
 - **判据**：`packages/cli/test/debug-channel.test.ts`（5 条：模型 + 计数、含缓存命中；**不出正文**；没账不编；
   模型切换 / 缓存断裂各一行；其余事件不发声）+ `packages/cli/test/debug-e2e.test.ts`（**真子进程**：`[debug]` 只在 stderr、
-  stdout 干净、不开 `--debug` 时零行）。
-- **边界（如实记，本片未做）**：只有 `daluo run` 接了 `--debug`；**`chat` / `tui` 与 `/debug-config` 未接**
-  （chat 的 run 选项在 `chatLoop` 内部，要穿一层；tui 有自己的渲染器）。故 `TODO.md` 的 `G8-09` **保持未勾**、标半落。
+  stdout 干净、不开 `--debug` 时零行）+ `packages/cli/test/chat.test.ts` 一条（`chatLoop` 直驱：
+  诊断写**调试出口**、不进正常输出 `write`）。
+- **覆盖面（2026-10-13 追加）**：`daluo run`（真子进程判据）与 **`daluo chat`**（`chatLoop` 直驱判据）都已接。
+  `chat` 走**独立调试出口** `writeDebug`（缺省 stderr），与 `write`（正常输出）分开。
+  **仍未接**：`tui`（有自己的渲染器）与 `/debug-config` 斜杠命令 ⇒ `TODO.md` 的 `G8-09` **保持未勾**、标半落。
+  > 试过给 `chat` 写子进程判据，**跑不通也不该跑通**：非 TTY 下 `chat` 不跑回合（mock 收到 0 个请求）
+  > ⇒ 那类判据只能是假的。改走 `chatLoop` 直驱（同 `chat.test.ts` 的既有范式）。

@@ -18,6 +18,8 @@ import { renameSession, setArchived } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
+import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
+import type { SessionEvent } from '@daluo/core'
 
 function parseResume(argv: string[]): string | undefined {
   const raw = parseCliArgs(['chat', ...argv]).options.get('resume')
@@ -97,11 +99,17 @@ export interface ChatLoopOptions {
   planMode?: import('@daluo/core').PlanModeChoice
   /** 斜杠命令注册表（spec/commands.md）：`/` 开头的行分流到它执行（不进 runner.run）；缺省空表（一切 / 行都是未知名）。 */
   commands?: CommandRegistry
+  /** 调试通道（`spec/b1-cli.md` 演进节，`G8-09`）：把事件流里的诊断逐行写调试出口。缺省关。 */
+  debug?: boolean
+  /** 调试行的出口（缺省 **stderr**）——与 `write`（正常输出）分开：诊断不混进对话流。 */
+  writeDebug?: (s: string) => void
 }
 
 /** 主循环（纯逻辑，readline 已解耦）：逐行 ask → AgentRunner.run 续跑 → 输出。 */
 export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   const write = opts.write ?? ((s: string) => process.stdout.write(s))
+  // 调试出口（G8-09）：缺省 stderr——与 `write`（正常输出）分开，别把诊断混进对话流。
+  const writeDebug = opts.writeDebug ?? ((s: string) => process.stderr.write(s))
   const runner = new AgentRunner()
   // 运行预算（spec/budget.md）：chat 缺省也带预算——不带的话打转会话只能撞 Scheduler
   // 步数护栏（抛异常，用户看不到原因）。显式 opts.budget 优先，其次 env，最后产品缺省 200。
@@ -159,6 +167,11 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           // 工具进度（G2）：非流式下也把工具执行外发（流式时 delta 已实时打印，工具行仍要显示）
           onToolCall: (e) => write(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}\n`),
           onToolResult: (e) => { if (!e.ok) write(`  ⚠ ${e.toolName} 失败\n`) },
+          // 调试通道（G8-09）：复用同一份事件流，只出模型 / 计数 / 指纹（不出正文），走 stderr。
+          ...(opts.debug ? { onEvent: (e: SessionEvent) => {
+            const line = debugLine(e)
+            if (line !== undefined) writeDebug(`${DEBUG_PREFIX}${line}\n`)
+          } } : {}),
           // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过
           onTruncated: (info) => write(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续\n`),
           ...(opts.compact ? { compact: opts.compact } : {}),
@@ -259,6 +272,7 @@ function readlineChat(opts: {
 export async function chatMain(argv: string[]): Promise<void> {
   const resume = parseResume(argv)
   const streaming = !argv.includes('--no-stream') // G6：默认流式（--no-stream 关闭）
+  const debug = argv.includes('--debug') // G8-09：调试通道（诊断走 stderr）
   const cwd = process.cwd()
   const ask = readlineChat({})
 
@@ -286,6 +300,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       sessionId,
       skills: s.skills,
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
+      debug, // 调试通道（spec/b1-cli.md 演进节）：与 run 同一份语义
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
