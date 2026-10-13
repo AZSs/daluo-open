@@ -20,12 +20,16 @@ import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
 import { describeConfig } from './debug-config.ts'
+import { resolveResumeAcrossWorktrees } from './resume.ts'
 import type { SessionEvent } from '@daluo/core'
 
-function parseResume(argv: string[]): string | undefined {
+async function parseResume(argv: string[]): Promise<string | undefined> {
   const raw = parseCliArgs(['chat', ...argv]).options.get('resume')
-  // G5：裸文件名（ls 输出）补 .daluo/sessions 前缀，用户不必自己拼路径
-  return raw ? resolveResumeTarget(raw, process.cwd()) : undefined
+  if (!raw) return undefined
+  // G5：裸文件名（ls 输出）补 .daluo/sessions 前缀；G3-20：跨 worktree/跨项目寻址（提示走 stderr）
+  const r = await resolveResumeAcrossWorktrees(raw, process.cwd())
+  if (r.note !== undefined) process.stderr.write(`${r.note}\n`)
+  return r.file
 }
 
 export interface ChatLoopOptions {
@@ -280,7 +284,7 @@ function readlineChat(opts: {
 }
 
 export async function chatMain(argv: string[]): Promise<void> {
-  const resume = parseResume(argv)
+  const resume = await parseResume(argv)
   const streaming = !argv.includes('--no-stream') // G6：默认流式（--no-stream 关闭）
   const debug = argv.includes('--debug') // G8-09：调试通道（诊断走 stderr）
   const cwd = process.cwd()
