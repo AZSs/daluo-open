@@ -199,3 +199,23 @@ dsh 的模型 pane 还有 `loading` 与「错误条 + Retry」两态（它的目
 模型 pane 有搜索框、分组标题 `本地 codemaker（当前）` / `api.example.com`、210 行、当前项 `✓ glm-5.3 128K`；
 **过滤 `opus-4-6` ⇒ 210 行缩到 5 行**；点一行 ⇒ 菜单自动关、`activeProviderId` 与 `runningBaseUrl` 都换、
 回执「已切到 本地 codemaker / glm-5.3」。
+
+## 演进：`message/assistant` 带上「当轮实际用的模型」（2026-10-13，`G8-30` 第 1 段）
+
+- **补的洞**：决策 1 把「这条回答是哪个模型产的」定为要能审计的事实，但落地只覆盖了**切换**场景 ——
+  `session/model-changed` 只在用户显式切模型时写（全仓唯一写入点 `server.ts:1868`），而**缺省模型只在配置里、
+  不进日志**（`fold.ts` 的 `state.model`：缺省 `undefined` = 用配置默认）。⇒ 从没切过模型的会话（绝大多数）
+  日志里推不出模型，**任何按模型解析单价/成本的读侧都只能算错** —— 这正是 `G8-26` 拆出的 `G8-30`
+  （跨会话成本聚合）的**硬前置**。
+- **落法**：给 `message/assistant` 加**可选** `model: string`（非空），值是**这一轮 request 实际发出去的 model**
+  （`request-step.ts` 两处 append：工具轮与收尾轮都盖）。可选 ⇒ 既有事件零迁移、旧日志照读。
+- **与 `session/model-changed` 的分工（不是第二真相）**：后者是**会话设置**（用户选了哪个模型；跨 run 持久、
+  下一轮沿用），前者是**观测到的产出者**。两者可**合法不一致**：`before/request` 决策点改 model 时，
+  落盘记的是**改后那个**（判据 ② 钉住）；配置默认改了之后，老日志仍如实说得出当时是谁产的。
+- **边界（如实记）**：曾考虑「会话开始就写一条 `session/model-changed`」的**更省**落法，**未采用** ——
+  它会把会话模型**钉死**（今天未切过的会话是每次跟随配置默认），那是行为变更，不该由一片观测能力带进来。
+  本片**不改** `session/model-changed` 的切换语义。
+- **判据**（`packages/core/test/agent/assistant-model.test.ts`，4 条）：① 真跑工具轮 + 收尾轮都带 model；
+  ② `before/request` 改 model ⇒ 记改后的；③ 该字段**不进回传**（第二个请求的 assistant 消息里没有 `model` 键）；
+  ④ 契约：带 model 原样解析保留（未知键被 strip 就会红）+ 旧日志缺它照读。
+- **留痕**：`schema.ts` 是点名巨石，本片 +7 行已按闸的正路在 `scripts/source-budget.json` **显式入账**。

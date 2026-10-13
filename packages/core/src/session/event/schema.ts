@@ -118,11 +118,18 @@ export const LlmUsageSchema = z.object({
   reasoningTokens: z.number().int().nonnegative().optional(),
 })
 
-/** assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。 */
+/**
+ * assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。
+ *
+ * `model`（演进，`spec/session-model.md` 演进节 / `G8-30`）：**这一轮 request 实际用的模型**。与
+ * `session/model-changed` 是两个不同的事实：后者是**会话设置**（可被后续轮沿用），前者是**观测到的产出者**
+ * （含 `before/request` 决策点的改写 ⇒ 两者可合法不一致）。纯描述：不参与 fold、不进回传；旧日志缺它照读。
+ */
 export const MessageAssistantSchema = BaseEventSchema.extend({
   type: z.literal('message/assistant'),
   content: z.array(ContentPartSchema),
   usage: LlmUsageSchema.optional(),
+  model: z.string().min(1).optional(),
 })
 
 /** 增量事件载荷：与 ContentPart 呼应但允许不完整（tool-call delta 的 name/arguments 渐次到达）。 */

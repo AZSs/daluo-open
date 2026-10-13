@@ -485,6 +485,8 @@ if (log.state.planMode) {
           ts,
           type: 'message/assistant',
           content,
+          // 模型身份进日志（G8-30 第 1 段）：记**当轮实际发的 model**（含 before/request 改写）。
+          model: request.model,
           // 真实 usage 落日志（spec/session-event.md 演进节）：provider 未回则缺省不写
           ...(response.usage ? { usage: { ...response.usage } } : {}),
         })
@@ -506,6 +508,8 @@ if (log.state.planMode) {
             : []),
           { type: 'text', text: response.content },
         ],
+        // 模型身份进日志（G8-30 第 1 段）：同工具轮，记当轮实际用的 model。
+        model: request.model,
         ...(response.usage ? { usage: { ...response.usage } } : {}),
       })
       return { next: textNext }
