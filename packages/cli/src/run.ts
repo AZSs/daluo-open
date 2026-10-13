@@ -10,6 +10,7 @@
  */
 import { existsSync } from 'node:fs'
 import { AgentRunner } from '@daluo/core'
+import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
 import { globalSettingsFile, serializeEvent } from '@daluo/core/internal'
@@ -17,6 +18,7 @@ import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } f
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
+import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError, exitCodeForStopReason } from './errors.ts'
@@ -198,6 +200,7 @@ async function main() {
     console.error(
       '用法: daluo <命令>\n' +
         '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
+        '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
         '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
         '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
         '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
@@ -237,6 +240,8 @@ async function main() {
     process.exit(EXIT.input)
   }
   const structured = isStructuredFormat(outputFormat) // 非 text ⇒ stdout 只承载结构化数据
+  // 调试通道（G8-09，spec/b1-cli.md 演进节）：**缺省关**；开了就把事件流里的诊断逐行写 stderr。
+  const debug = parsed.flags.has('debug')
   // stdout 卫生守卫（G9-06，spec/cli-stdout-guard.md）：结构化档把 stdout 包起来——非 JSON 行改道
   // stderr 并打 `[stdout-guard]`，让「stdout 只有 JSON」从**约定**变成**性质**。它兜的是**不是自家
   // 代码写的行**（依赖库 / 插件 / 将来的遗漏点）：自家那两处写入本来就是 JSON，逐字透传 ⇒
@@ -310,7 +315,12 @@ async function main() {
       // 结构化事件流（G9-02 / spec §3）：只流「本次进程新写入」的事件（restore 重放不触发），
       // 逐字 = 日志文件那一行 —— 用存储层同一个序列化器（`serializeEvent`，含每行 `$sha256`），
       // 别自己 `JSON.stringify`（第二套编码器迟早与日志漂开）。
-      ...(outputFormat === 'stream-json' ? { onEvent: (e) => process.stdout.write(serializeEvent(e)) } : {}),
+      // `--debug`（G8-09）复用**同一条事件流**，但走 **stderr**：只出模型 / 计数 / 指纹（不出正文），
+      // 与 `stream-json` 可叠加（那条仍只写 stdout）——两档互不污染。
+      ...((outputFormat === 'stream-json' || debug) ? { onEvent: (e: SessionEvent) => {
+        if (outputFormat === 'stream-json') process.stdout.write(serializeEvent(e))
+        if (debug) { const line = debugLine(e); if (line !== undefined) process.stderr.write(`${DEBUG_PREFIX}${line}\n`) }
+      } } : {}),
       onToolCall: (e) => console.error(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
       onToolResult: (e) => { if (!e.ok) console.error(`  ⚠ ${e.toolName} 失败`) },
       // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过
