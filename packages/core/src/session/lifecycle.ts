@@ -9,6 +9,7 @@
 import { basename } from 'node:path'
 
 import { EventLog } from './event-log.ts'
+import { headSummaryText } from './branch-summary.ts'
 import { appendEvents, fileIdentity } from './storage/jsonl.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 
@@ -89,6 +90,100 @@ export function selfContainedBoundaries(events: readonly SessionEventType[]): nu
     if (open.size === 0) boundaries.push(event.seq)
   }
   return boundaries
+}
+
+export interface SummarizeUpToOptions {
+  /** 源日志文件（**只读**：摘要到此不销毁源，同 fork 的纪律）。 */
+  sourceFile: string
+  /**
+   * 摘要覆盖源的 `[1..upToSeq]`——必须是**回合边界**（前缀里每个 tool-call 都有 `tool/result`），
+   * 否则新会话会带一个「被摘要替代了、结果却还在后面」的调用。
+   */
+  upToSeq: number
+  /** 新日志文件（完整路径；不得已存在——不覆盖既有会话）。 */
+  newFile: string
+  /** 摘要文本（缺省用确定性的 `headSummaryText` 渲染；给了就用给的）。 */
+  summary?: string
+  /** created / compaction 的 ts（缺省当前时刻；测试注入固定值）。 */
+  now?: () => string
+}
+
+export interface SummarizeUpToResult {
+  /** 新会话（`[前文摘要]` + 源 `[upToSeq+1..]` 原样）。 */
+  file: string
+  /** 摘要字符数（0 不会发生——空摘要被拒）。 */
+  summaryChars: number
+  /** 复制过来的**消息**条数（人话：保留了几条对话）。 */
+  keptMessages: number
+}
+
+/**
+ * **「摘要到此」**（`spec/session-tree.md` 演进；`TODO.md` 的 `G3-15` 最后一格）：
+ * 把源 `[1..upToSeq]` 摘成一条摘要、`[upToSeq+1..]` **原样保留**，产物是**新会话**（源不动）。
+ *
+ * 为什么不新增事件类型：产物 = `session/created` + **既有的** `compaction/summary`
+ * （`keepMessages: 0` —— 此刻还没有消息 ⇒ 投影恰好是「只有摘要」）+ 逐条复制后段。
+ * 于是新会话的 fold 就是 `[前文摘要] + 之后的原文`，与既有压缩同一套投影纪律
+ * （前缀里被折叠掉的 tool-call 一并进 `shadowedToolCallIds`）。
+ *
+ * **出处留在事件上**（`summarizedSource`）：那份新会话必须说得出「这段摘要是从哪来的」。
+ */
+export async function summarizeUpToSession(opts: SummarizeUpToOptions): Promise<SummarizeUpToResult> {
+  const source = await EventLog.restore(opts.sourceFile)
+  const events = source.snapshot()
+  const first = events[0]
+  if (first === undefined) throw new LifecycleUserError(`summarizeUpToSession: 源日志 "${opts.sourceFile}" 是空会话`)
+  const lastSeq = events[events.length - 1]!.seq
+  if (!Number.isInteger(opts.upToSeq) || opts.upToSeq < 1 || opts.upToSeq > lastSeq) {
+    throw new LifecycleUserError(`summarizeUpToSession: --to ${opts.upToSeq} 越界（源日志 seq 范围 [1, ${lastSeq}]）`)
+  }
+  const boundaries = selfContainedBoundaries(events)
+  if (!boundaries.includes(opts.upToSeq)) {
+    const before = [...boundaries].reverse().find((seq) => seq < opts.upToSeq)
+    const after = boundaries.find((seq) => seq > opts.upToSeq)
+    throw new LifecycleUserError(
+      `summarizeUpToSession: --to ${opts.upToSeq} 落在回合中间（该处有工具调用尚未拿到结果）——摘要锚点必须落在回合边界上` +
+        `（上游口径 "completed-turn prefix"）。最近的合法锚点：` +
+        `${before === undefined ? '前方无（只能从更早的边界起）' : before} / ${after === undefined ? '后方无（源到此为止）' : after}`,
+    )
+  }
+  const summary = (opts.summary ?? headSummaryText(events, opts.upToSeq)).trim()
+  if (summary === '') {
+    throw new LifecycleUserError(
+      `summarizeUpToSession: seq ${opts.upToSeq} 之前没有可摘要的对话（摘出来是空的）——换个 --to，或干脆用 fork`,
+    )
+  }
+  if ((await fileIdentity(opts.newFile)) !== undefined) {
+    throw new LifecycleUserError(`summarizeUpToSession: 目标文件 "${opts.newFile}" 已存在（不覆盖既有会话）`)
+  }
+  const sessionId = basename(opts.newFile).replace(/\.jsonl$/, '')
+  if (sessionId === '') throw new LifecycleUserError(`summarizeUpToSession: 目标文件名无法作为会话 id：${opts.newFile}`)
+
+  // 前缀里的 tool-call 一律被摘要替代（与既有压缩同款纪律：投影里清掉这些调用）
+  const shadowed: string[] = []
+  for (const e of events) {
+    if (e.seq > opts.upToSeq) continue
+    if (e.type !== 'message/assistant') continue
+    for (const part of e.content) if (part.type === 'tool-call') shadowed.push(part.toolCallId)
+  }
+  // 后段逐条复制：只重写 sessionId / seq（其余字段逐字节不动 —— 与 fork 的复制纪律一致）
+  const tail = events.filter((e) => e.seq > opts.upToSeq).map((e, i) => ({ ...e, sessionId, seq: i + 3 }))
+  const ts = opts.now ? opts.now() : new Date().toISOString()
+  await appendEvents(opts.newFile, [
+    { sessionId, seq: 1, ts, type: 'session/created' },
+    {
+      sessionId, seq: 2, ts, type: 'compaction/summary',
+      summary, keepMessages: 0, shadowedToolCallIds: shadowed,
+      summarizedSource: { sessionId: first.sessionId, file: basename(opts.sourceFile), upToSeq: opts.upToSeq },
+    },
+    ...tail,
+  ])
+  await EventLog.restore(opts.newFile) // 读回即校验（seq 链 / schema / 重放）
+  return {
+    file: opts.newFile,
+    summaryChars: summary.length,
+    keptMessages: tail.filter((e) => e.type === 'message/user' || e.type === 'message/assistant').length,
+  }
 }
 
 export interface ForkSessionOptions {

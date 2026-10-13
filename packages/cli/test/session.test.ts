@@ -285,6 +285,37 @@ describe('daluo session：树与分支摘要（spec/session-tree.md）', () => {
   })
 })
 
+describe('daluo session summarize：摘要到此（G3-15 最后一格）', () => {
+  it('★ 成功：新会话 = [前文摘要] + 之后的原文；输出给续跑与「源未动」', async () => {
+    const h = await harness()
+    const name = await seedWithTool(h) // 边界 = [1,2,4,5]；seq 5 = 收尾那句
+    expect(await h.run(['summarize', name, '--to', '4'])).toBe(0)
+
+    const 输出 = h.out.join('\n')
+    expect(输出).toContain('已摘要到此：源 seq 1..4')
+    expect(输出).toContain('续跑：daluo chat --resume')
+    expect(输出).toContain('源会话未动')
+    const 新名 = 输出.match(/s-\d+\.jsonl/g)!.at(-1)!
+    const 新 = await EventLog.restore(resolveResumeTarget(新名, h.cwd))
+    expect(新.snapshot()[1]!.type).toBe('compaction/summary')
+    expect(JSON.stringify(新.state.messages[0]!.content)).toContain('[前文摘要]')
+    expect(JSON.stringify(新.state.messages).includes('看完了')).toBe(true) // 之后那句照抄
+    expect(JSON.stringify(新.snapshot().filter((e) => e.type !== 'compaction/summary'))).not.toContain('看一下')
+  })
+
+  it('★ 用法错：缺 <文件> / 缺 --to / --to 非整数 / 文件不存在 / 锚点在回合中间 ⇒ 42', async () => {
+    const h = await harness()
+    const name = await seedWithTool(h)
+    expect(await h.run(['summarize'])).toBe(42)
+    expect(await h.run(['summarize', name])).toBe(42)
+    expect(await h.run(['summarize', name, '--to'])).toBe(42)
+    expect(await h.run(['summarize', name, '--to', 'abc'])).toBe(42)
+    expect(await h.run(['summarize', 'no-such.jsonl', '--to', '2'])).toBe(42)
+    expect(await h.run(['summarize', name, '--to', '3'])).toBe(42) // seq 3 = 工具正在跑
+    expect(h.err.join('\n')).toContain('锚点')
+  })
+})
+
 describe('daluo session import：外部会话导入（G3-06）', () => {
   /** 一份最小的 Claude Code 会话（形状照真样本；内容是我们的）。 */
   async function seedClaudeSource(h: Harness): Promise<string> {
@@ -403,6 +434,6 @@ describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起
 describe('daluo session：格式化（纯逻辑）', () => {
   it('usage 文本列出全部子命令', () => {
     const usage = sessionUsage()
-    for (const sub of ['rename', 'fork', 'archive', 'unarchive', 'children', 'tree', 'revert']) expect(usage).toContain(sub)
+    for (const sub of ['rename', 'fork', 'archive', 'unarchive', 'children', 'tree', 'revert', 'summarize', 'import']) expect(usage).toContain(sub)
   })
 })

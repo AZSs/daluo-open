@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4133,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1263,
-    "packages/core/src/session/event/schema.ts": 1099,
+    "packages/core/src/session/event/schema.ts": 1111,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -78,6 +78,13 @@
       "from": 7364,
       "to": 7366,
       "reason": "G3-06：会话流里给 session/imported 一行标签（「导入自 <文件>（<格式>，N 条）」）——「这段历史从哪来」是读者要先知道的事；不表态就会落到兜底印原始 type（event-render-coverage.test.ts 那道门也拦着）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1099,
+      "to": 1111,
+      "reason": "G3-15「摘要到此」（spec/session-tree.md 演进）：compaction/summary 增**可选** summarizedSource（源会话 id / 文件 / upToSeq，+12 行＝契约注释与字段）——摘要到此是在新会话里写一条压缩事件（前缀被摘要替代、之后照抄），不留出处则那份新会话说不清「这段摘要从哪来」。可选 ⇒ 既有压缩零迁移。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
