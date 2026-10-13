@@ -159,7 +159,8 @@ daluo log --lines 5            最近 5 条
   「一个会话需要哪些字段」的口径（`title` / `archived` / `forkedFrom` 都是 **fold 态**，反向读给不了），
   属另一件。本片只交付**原语 + 一个真消费方**。
 - 会话日志导出 / 压缩：HTTP 侧已有 `GET /sessions/export`（`spec/session-export.md`，已实现于
-  `server.ts:3822`）；本地场景 `cp` 就够（该 spec 的 Out of Scope 第 3 条）。
+  `server.ts:3822`），CLI 侧 `daluo log --export` 也已落地（`G8-26`，见该 spec 演进节）；**压缩**仍不做
+  （该 spec Out of Scope 第 1/2 条）。
 
 ## 演进
 

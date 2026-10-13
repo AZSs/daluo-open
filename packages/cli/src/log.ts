@@ -1,5 +1,6 @@
 /**
  * daluo log（spec/session-log-inspect.md，`G3-10`）：从会话日志**尾部**读最近 N 条事件。
+ * 另有 `--repairs`（修复账，`G8-25`）与 `--export`（原样导出字节，`G8-26` / spec/session-export.md）两个出口。
  *
  * 与 `daluo usage`（`usage.ts`）同档：**本地只读、不需要 LLM 凭证**（故在 run.ts 里放在凭据引导之前）。
  * 与 `usage` 的关键差异：`usage` 要算全量账（`sumUsage` / 缓存诊断 / 压力快照）⇒ 必须全量读；
@@ -7,8 +8,9 @@
  *
  * 纯逻辑（参数解析 / 渲染 / 退出码）收在 `runLogCommand`：测试喂 argv + 假 `io` + 临时会话目录，
  * 不碰真 stdout（同 `workspace.ts` 的 `WorkspaceCommandIO` 范式）。
+ * `--export` 走**独立字节口** `io.outBytes`（不补换行、不转码）——导出档的 stdout 只许有字节。
  */
-import { stat, readdir } from 'node:fs/promises'
+import { stat, readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { readRepairs, readTailEvents } from '@daluo/core/internal'
@@ -21,6 +23,8 @@ import { EXIT } from './exit-codes.ts'
 export interface LogCommandIO {
   out: (line: string) => void
   err: (line: string) => void
+  /** `--export` 的**原样字节**出口：不补换行、不做编码转换（缺省时不支持导出）。 */
+  outBytes?: (bytes: Uint8Array) => void
   /** 解析会话目录用（产品的 `process.cwd()`；测试注入临时目录）。 */
   cwd: string
 }
@@ -36,9 +40,11 @@ export function logUsage(): string {
     '用法: daluo log [<会话文件>] [--lines <N>]\n' +
     `      从会话日志**尾部**读最近 N 条事件（缺省 ${DEFAULT_LOG_LINES} 条、缺省取当前目录最近的会话）。\n` +
     '      <会话文件>: .daluo/sessions 下的 basename（同 `daluo chat --resume`）或任意路径。\n' +
+    '       daluo log [<会话文件>] --export\n' +
+    '      把该会话日志的**字节原样**写到 stdout（含首行格式头与行级校验和；与 HTTP /sessions/export 同语义，可重定向成备份）。\n' +
     '       daluo log [<会话文件>] --repairs\n' +
     '      看该会话的**修复账**（崩溃恢复时截掉过什么 —— spec/repair-observability.md；账本损坏 → 退出码 4）。\n' +
-    '       --repairs 与 --lines 互斥（前者看修复账，后者看事件尾部）。\n'
+    '       --repairs / --export / --lines 三者互斥（修复账 / 日志导出 / 事件尾部，只给一个）。\n'
   )
 }
 
@@ -123,10 +129,12 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
     lines = Number(linesRaw)
   }
 
-  // `--repairs` 与 `--lines` 语义互斥：静默取其一 = 脚本拿到「不是它要的那段」却无从察觉（本仓禁止）
+  // `--repairs` / `--export` / `--lines` 语义互斥：静默取其一 = 脚本拿到「不是它要的那段」却无从察觉（本仓禁止）
   const 看修复账 = parsed.flags.has('repairs')
-  if (看修复账 && parsed.options.has('lines')) {
-    io.err('daluo log: `--repairs` 与 `--lines` 互斥（前者看修复账，后者看事件尾部）——只给一个')
+  const 看导出 = parsed.flags.has('export')
+  const 互斥项 = (['repairs', 'export', 'lines'] as const).filter((k) => (k === 'lines' ? parsed.options.has('lines') : parsed.flags.has(k)))
+  if (互斥项.length > 1) {
+    io.err(`daluo log: \`--${互斥项.join('` / `--')}\` 互斥（修复账 / 日志导出 / 事件尾部只能取一个）——只给一个`)
     return EXIT.input
   }
 
@@ -150,8 +158,10 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
   } else {
     const 最近 = await 最近会话(dir)
     if (最近 === undefined) {
-      io.out('无历史会话（.daluo/sessions 空）。用 daluo run 或 daluo chat 开始第一个会话。')
-      return EXIT.ok
+      // 导出档下这条提示必须走 stderr、且以输入错误收尾：把提示混进 stdout 会污染导出流（本仓禁止）。
+      const 报无会话 = 看导出 ? io.err : io.out
+      报无会话('无历史会话（.daluo/sessions 空）。用 daluo run 或 daluo chat 开始第一个会话。')
+      return 看导出 ? EXIT.input : EXIT.ok
     }
     file = join(dir, 最近)
   }
@@ -172,6 +182,22 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
     }
     io.out(`${basename(file)}  ·  修复账 ${notes.length} 条`)
     for (const n of notes) io.out(`${n.at}  ${n.kind}  第 ${n.line} 行  丢掉 ${n.droppedBytes} 字节  ${n.reason}`)
+    return EXIT.ok
+  }
+
+  // 日志导出（spec/session-export.md 演进节，G8-26）：**原样回吐文件字节**，与 HTTP `GET /sessions/export` 同一语义。
+  // 为什么必须是字节搬运：parse 成事件数组再 `JSON.stringify` 回去会丢首行格式头 / 字段序 / 转义形式，而判据是逐字一致。
+  if (看导出) {
+    if (io.outBytes === undefined) {
+      io.err('daluo log: 导出通道未接线（内部错误：io.outBytes 缺失）')
+      return EXIT.error
+    }
+    try {
+      io.outBytes(await readFile(file))
+    } catch (error) {
+      io.err(`daluo log: ${error instanceof Error ? error.message : String(error)}`)
+      return EXIT.error
+    }
     return EXIT.ok
   }
 
