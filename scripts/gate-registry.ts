@@ -14,6 +14,8 @@ import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { 非旋钮, 旋钮们 } from './config-registry.ts'
+
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
 export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -157,6 +159,25 @@ export const 闸们: readonly 闸记载[] = [
         // 一个**没在 layerOrder 里声明层**的包，却依赖 core ⇒ P0 未声明层。
         写JSON(根, 'packages/野包/package.json', { name: '@daluo/野包', exports: { '.': './src/index.ts' } })
         写文件(根, 'packages/野包/src/index.ts', "import '@daluo/core'\n")
+      }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-config.ts',
+    npm脚本: 'check:config',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 各包的 `src`：撑够下限（闸的下限是 200 文件 / 30 旋钮）。
+      填充(根, 'packages/core/src', 200)
+      // 合法侧：把注册表原样铺成源码里的读取点（含非旋钮模式，免得 P3 判「排空气」），
+      // 并把每个旋钮的落点文件建出来（P4 会校落点存在）。
+      写文件(根, 'packages/core/src/knobs.ts', [...旋钮们.map((k) => `'${k.名}'`), ...非旋钮.map((n) => `'${n.模式}'`)].join('\n'))
+      for (const k of 旋钮们) 写文件(根, k.落点, '')
+      if (注入违规) {
+        // 一个**没登记**的旋钮：偷偷加的配置面 ⇒ P1 未登记。
+        写文件(根, 'packages/core/src/偷偷加的.ts', 'const x = env.DALUO_UNREGISTERED_KNOB\n')
       }
       return { cwd: 根, 参数: [] }
     },
