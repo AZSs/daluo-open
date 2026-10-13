@@ -55,7 +55,7 @@ async function main() {
     const err = (line: string) => process.stderr.write(`${line}\n`)
     const code =
       command === 'log'
-        ? await (await import('./log.ts')).runLogCommand(args, { out, err, cwd: process.cwd() })
+        ? await (await import('./log.ts')).runLogCommand(args, { out, err, cwd: process.cwd(), outBytes: (b) => process.stdout.write(b) })
         : await (await import('./doctor.ts')).runDoctorCommand(args, { out, err, cwd: process.cwd() })
     if (code !== 0) process.exit(code)
     return
@@ -197,7 +197,7 @@ async function main() {
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
-        '      daluo log [<会话文件>] [--lines <N>]   会话日志尾部检视（缺省最近 20 条；无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
+        '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
         '      daluo session <rename|fork|archive|unarchive>   会话生命周期（无需凭证）\n' +
         '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
         '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +

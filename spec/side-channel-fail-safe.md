@@ -110,7 +110,7 @@ export async function safeSideChannel(what: string, fn: () => Promise<unknown>, 
   `atomic-file.ts:75`），不在 `writeFile`/`appendFile`/`createWriteStream` 面内 ——
   检测面**如实标小**，其 fail loud 由反向判据（Testing 10）钉住，不假装面能覆盖它。
 - **不改 `server.ts` 的 `readRepairs` 消费点**（`:652` 已 `.then(…, () => false)` 降级）；
-  **不改 `cli/src/log.ts:164`**（账本损坏 → 退出码 `4` + stderr，**这是有意的 fail loud**，审计材料不许被静默当成「没修过」，见 `spec/repair-observability.md` 决策 4）。
+  **不改 `cli/src/log.ts:174`**（账本损坏 → 退出码 `4` + stderr，**这是有意的 fail loud**，审计材料不许被静默当成「没修过」，见 `spec/repair-observability.md` 决策 4）；行号随 `G8-26`（`daluo log --export`）位移从 `:164` 更正为 `:174`。
 - **不动 `runner.ts` 的自动提取旁路**（`:1063` 注释已声明「静默不阻断 run」）：它不写盘，
   且「要不要出声」是另一条性质（该处是有意静默），本片不替它改口径。
 - 不做 warn 的去重 / 聚合 / 上报 / 落盘（warn 是当次进程内的即时披露）。
