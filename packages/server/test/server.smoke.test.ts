@@ -32,7 +32,10 @@ describe.skipIf(!hasKey)('server 真实冒烟（外部可调）', () => {
     try {
       const res = await fetch(`http://127.0.0.1:${addr.port}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${server.launchToken}`,
+        },
         body: JSON.stringify({ prompt: '用一句话回答：1+1=? 只答数字', sessionId: 'srv_smoke' }),
       })
       expect(res.status).toBe(200)
