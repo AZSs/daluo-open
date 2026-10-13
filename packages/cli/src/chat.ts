@@ -179,6 +179,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           } } : {}),
           // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过
           onTruncated: (info) => write(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续\n`),
+          // 「比代码新」的条目被跳过也告知（G3-19）：续跑不许静默少一段链（spec/session-lifecycle.md 演进）
+          onIgnored: (info) => write(`  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）\n`),
           ...(opts.compact ? { compact: opts.compact } : {}),
           ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
           ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道

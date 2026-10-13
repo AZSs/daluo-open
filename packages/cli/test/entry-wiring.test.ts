@@ -78,3 +78,22 @@ describe('产品入口：计划模式档不得缺席', () => {
     expect(run).toContain('planOnly')
   })
 })
+
+/**
+ * **续跑的一致性告知不许缺席**（spec/session-lifecycle.md 演进「跳过必须报告，不许静默」，`G3-19`）。
+ *
+ * 为什么需要这道结构门：`AgentRunner` 收 `onIgnored`（「比代码新」的条目被跳过时**唯一**的通知通道），
+ * 但**入口不接就等于没接**——今天（本门之前）五入口一个都没接，续跑遇到这类条目会静默少一段链。
+ * 装配漂移在本仓已发生多次（同本文件顶上那条门的理由），故与压缩预算 / 计划模式一样加一道**引用门**。
+ *
+ * 局限（如实标注，同上）：它只证明「引用了 `onIgnored`」，不证明运行时真的传到了 runner——
+ * 后者由 `packages/core/test/agent/resume-consistency.test.ts` 的端到端判据覆盖（互补而非替代）。
+ */
+describe('产品入口：续跑跳过的「比代码新」条目必须出声', () => {
+  for (const { name, file } of ENTRIES) {
+    it(`★ ${name} 接上 onIgnored（不静默丢一段链）`, () => {
+      const code = readFileSync(file, 'utf8')
+      expect(code, `${name} 未接 onIgnored——续跑会静默少一段链（spec/session-lifecycle.md 演进）`).toMatch(/onIgnored/)
+    })
+  }
+})

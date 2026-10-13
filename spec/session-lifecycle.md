@@ -287,3 +287,67 @@ sirius-base `packages/sdk/src/event/interrupted-turn.ts` 的 `interruptedTurnClo
 - 变异（「规则必红过」）：**M-A** 未知类型一律跳过（不看 `ignorable`）⇒ **1 红**；**M-B** 忽略事件的 seq 不计入
   ⇒ **3 红**；**M-C** 跳过但不报告（`opts.onIgnored?.(` → `void (`，忠实版）⇒ **2 红**（正是两条「如实报告」判据）。
   三者退出码均 **1**，还原后逐字节一致、7 全绿。
+
+## 演进：续跑的一致性自检（`G3-19`，2026-10-13）
+
+**上游条目原话**（`TODO.md:1416`，来源 `G#25`）：*「用流里 checkpoint 的 `messageCount` 与重建链上位置比对，
+检测**链被截断**」*（`claudecode/src/utils/sessionStorage.ts:2224-2245`）。
+
+### 本仓的等价物：三腿，且**不引入第二真相**
+
+「链」= 日志重建出来的消息序列。它可能「少一段」的方式只有三种，各自的对策**早就分散在本仓的既有机制里**：
+
+| 链怎么少一段 | 机制 | 使用者从哪知道 | 何时落 |
+|---|---|---|---|
+| **中间丢行**（seq 出现空洞） | `loadEventsDetailed` 的 seq 逐条 `+1` 连续性校验（`jsonl.ts:396`，审计 B10） | **抛**（fail loud，不静默） | 早已落 |
+| **末行写一半**（torn tail） | 容忍 + 物理截断 + 落修复账；`onTruncated` 回告 | CLI ⚠ / `daluo ls` 的 `[torn-tail]` | 早已落 |
+| **「比代码新」的条目被跳过**（`ignorable` 信封） | `ignorable` + `onIgnored` | **本片补**：五入口同源接线 | **本片** |
+
+**为什么不复刻上游的 `messageCount`**：本仓的 `seq` 是**逐条**的、连续性也是**逐条**判的 ⇒ 能发现**任意一处中间空洞**；
+上游靠**稀疏 checkpoint** 里记的计数，只能发现「截断越过了某个 checkpoint」（截断落在最后一个 checkpoint 之后，
+它同样看不见）。要在这套架构上再叠一份「期望计数」，等于给「会话真相 = 事件日志」开**第二条真相**
+（违 `spec/no-second-truth.md`）——**需求相同、本仓的机制更强且更省**，故不做。
+
+### 真缺口（本片落地）：`onIgnored` 没接到续跑路径上
+
+`onIgnored` 此前**只接在 `daluo log` 上**（`log.ts:209`）。`AgentRunner` 只透传 `onTruncated` / `onAppend`
+（`runner.ts` 的 `EventLog.restore` 调用），**没透传 `onIgnored`** ⇒ 续跑遇到「更新的 harness 写的、
+且声明了可安全跳过」的事件时，**链少一段而一声不吭**。这与本节 P0-6 的原话直接冲突：
+*「跳过必须报告，不许静默」*——`onIgnored` 是那条事件被丢弃时**唯一**的通知通道。
+
+**落法**（一处契约 + 五处接线 + 一道结构门）：
+
+- **契约**：`RunInput.onIgnored?: (info: IgnoredEventInfo) => void`——与 `onTruncated` **同一接缝、同一纪律**
+  （不静默丢），`runInner` 透传给 `EventLog.restore`；成员会话（子代理 / 团队 peer）**同样继承**。
+- **五入口同源接线**（各走各的现成出口，不为它新造通道）：`run` / `chat` → stderr ⚠（与 torn tail 同行）；
+  `tui` → stderr（面板没有通知位，与 `G3-20` 的跨 worktree 提示同路）；`mcp-agent` → MCP
+  `notifications/message` 的 warning（与工具失败同一出口）；`server` → `console.warn`
+  （与既有的「skills / skillRoots 冲突」同一出口）。
+- **结构门**：`cli/test/entry-wiring.test.ts` 增一道「五入口必须引用 `onIgnored`」的**引用**门——
+  **入口不接就等于没接**，而这类装配漂移在本仓已发生多次（同文件顶上那道门的理由）。
+
+### 边界（如实记，防被当缺口）
+
+- **按行边界的静默尾截断检测不到**：`head -n k` 那种截断（seq 仍逐条连续、没有残行、没有空洞）
+  在盘上与「一条本来就这么长的会话」**逐字节不可区分**。要检测它必须有一个**外部记下的期望计数**
+  ——那就是第二真相，本仓不造。**这不是待补的缺口，是本仓架构的如实边界**（上游的 `messageCount` 也只在
+  「截断越过 checkpoint」时才有效）。
+- `tui` / `server` / `mcp-agent` 仍未接 `onTruncated`（torn tail）——**本片不动**（与既有取舍一致：
+  server 走修复账本 `spec/repair-observability.md`、tui / mcp 无该接缝），如实记在此，不假装它们已齐全。
+
+### 判据与变异
+
+判据落 `packages/core/test/agent/resume-consistency.test.ts`（4 条，真 `AgentRunner` + 真 JSONL + 脚本化 LLM）：
+
+- ★ 续跑遇到「比代码新且可跳过」的条目 ⇒ `onIgnored` 拿到 **file / line / type / seq**（不是静默丢）；
+- ★ 被跳过的条目**占着 seq**：续跑接着写 `seq 4`（不是 3），日志读完仍逐条连续、且它**不进 fold**；
+- ★ 未标 `ignorable` 的未知条目 ⇒ **拒跑**（fail loud，不静默折出一个错的会话）；
+- 正控：干净日志续跑 ⇒ `onIgnored` **零调用**（不吵）。
+
+**先红 1 条**（`onIgnored` 未接线时那条如实报告判据红），另 3 条**本就成立**（如实记，不当成新能力）。
+另有 `packages/cli/test/resume-ignored-e2e.test.ts` 1 条**真子进程**判据：真 `daluo run --resume` + 真 mock LLM ⇒
+stderr 说清「哪一条、第 4 行」，且照常 `exit 0`（**告知 ≠ 失败**）。结构门落
+`packages/cli/test/entry-wiring.test.ts`（5 条引用判据：「入口不接就等于没接」）。
+
+**变异（「规则必红过」，三条都真跑）**：**M1** 去掉 runner 的 `onIgnored` 透传 ⇒ core **1 红**；
+**M2** 去掉 `tui/tui.ts` 的接线 ⇒ 引用门 **1 红**；**M3** 去掉 `run.ts` 的接线 ⇒ e2e **1 红**。还原后全绿。

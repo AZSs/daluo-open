@@ -329,6 +329,8 @@ async function main() {
       onToolResult: (e) => { if (!e.ok) console.error(`  ⚠ ${e.toolName} 失败`) },
       // 崩溃残行容忍告知（G3）：不静默丢，用户知道尾部被跳过
       onTruncated: (info) => console.error(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续`),
+      // 「比代码新」的条目被跳过也告知（G3-19）：不静默丢，用户知道链路里少了一段（spec/session-lifecycle.md 演进）
+      onIgnored: (info) => console.error(`  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, TokenEstimator, type MemoryStores,
+  AgentRunner, LlmClient, TokenEstimator, type IgnoredEventInfo, type MemoryStores,
 } from '@daluo/core'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
@@ -106,6 +106,11 @@ function runOpts(s: Session) {
     invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
     ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
     stream: true,
+    // 续跑的一致性告知（G3-19）：本版本不认识的条目被跳过时出声——
+    // TUI 的面板没有通知位，故与 G3-20 的跨 worktree 提示同路走 stderr（不污染面板）。
+    onIgnored: (info: IgnoredEventInfo) => process.stderr.write(
+      `  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）\n`,
+    ),
   }
 }
 

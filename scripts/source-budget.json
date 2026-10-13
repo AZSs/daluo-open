@@ -2,9 +2,9 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7364,
-    "packages/server/src/server.ts": 4124,
+    "packages/server/src/server.ts": 4129,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1243,
+    "packages/core/src/agent/runner.ts": 1254,
     "packages/core/src/session/event/schema.ts": 1074,
     "packages/core/src/terminal/session.ts": 819
   },
@@ -36,6 +36,20 @@
       "from": 7350,
       "to": 7364,
       "reason": "G8-28（spec/web-ui.md 演进节）：会话侧栏加载态从**空白**改成**三态分明** —— 拉取前画「正在加载会话…」（+5 行）+ 失败时画原因与「重试」按钮并补 `.catch`（+9 行）。此前失败无出口 ⇒ 「还在拉」与「卡住了」分不开，且加载态本身可能变成假话（永远停在「正在加载」）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1243,
+      "to": 1254,
+      "reason": "G3-19 续跑一致性自检（spec/session-lifecycle.md 演进）第 3 腿：`RunInput` 增 `onIgnored`（契约字段 + 6 行注释）+ 两处透传给 `EventLog.restore`（主 run / 成员会话），import 并入既有行 ⇒ 净 +11 行。此前 runner 只接 `onTruncated`/`onAppend` ⇒ 续跑遇到「比代码新且声明可跳过」的条目时**链少一段而一声不吭**，与 spec 原话「跳过必须报告，不许静默」直接冲突。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/server/src/server.ts",
+      "from": 4124,
+      "to": 4129,
+      "reason": "G3-19 续跑一致性自检（spec/session-lifecycle.md 演进）：服务端 chat 的 `runner.run` 接上 `onIgnored`（+5 行 = 1 行接线 + 4 行理由注释），被跳过的「比代码新」条目经 `console.warn` 出声。服务端没有终端通知位，这是与既有「skills/skillRoots 冲突」同一个出口；不接等于服务端续跑静默丢一段链。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

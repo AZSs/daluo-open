@@ -1258,6 +1258,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             ...(runSkills === undefined ? {} : { skills: runSkills }),
             budget: { maxTurns: opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
             planMode: opts.planMode ?? 'auto',
+            // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声。服务端没有终端通知位，
+            // 走 `console.warn`（与既有的「skills/skillRoots 冲突」同一出口），绝不静默丢一段链。
+            onIgnored: (info) => console.warn(
+              `[daluo] 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`,
+            ),
             // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
             // 与 `toolResultsDir: toolResultsDirOf(activeRoot)` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
             env: { cwd: activeRoot },

@@ -6,7 +6,7 @@ import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { claimWriterLock } from '../session/writer-lock.ts'
 import { closeInterruptedTurn } from '../session/recovery.ts'
-import type { TornTailInfo } from '../session/storage/jsonl.ts'
+import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { applyEssenceGate } from '../memory/essence-gate.ts'
 import type { ProjectDocs } from './project-docs.ts'
@@ -284,6 +284,13 @@ export interface RunInput {
    */
   onTruncated?: (info: TornTailInfo) => void
   /**
+   * 会话日志恢复时**跳过了「比代码新」的条目**（P0-6 的 `ignorable` 信封）时告知——
+   * 它与 `onTruncated` 是同一条纪律的两个面（`spec/session-lifecycle.md` 演进：*「跳过必须报告，
+   * 不许静默」*；`onIgnored` 是那条事件被丢弃时**唯一**的通知通道）。不给 = 静默丢一条链，
+   * 正是 `G3-19` 续跑一致性自检要堵的洞（本仓禁止静默丢）。
+   */
+  onIgnored?: (info: IgnoredEventInfo) => void
+  /**
    * 技能注册表（spec/skill.md）：装配方注册 provider 后传入，runner 用其列出候选并装配 skill 工具。
    * 缺省不装配 skill 工具（无注册表 = 模型看不到，免空转）。来源对 runner 透明（分层）。
    */
@@ -496,6 +503,8 @@ export class AgentRunner {
       input.logFile,
       {
         ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
+        // 「比代码新」的条目被跳过也告知（G3-19；与 onTruncated 同一条「不静默丢」的纪律）
+        ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),
         // 结构化输出的事件流（G9-02）：挂在这里而不是 onSessionLog——那个在地 3 条 append **之后**才回调，
         // 会漏掉 session/created 与首条 message/user（流与日志就对不上了）。
         ...(input.onEvent ? { onAppend: input.onEvent } : {}),
@@ -822,6 +831,8 @@ export class AgentRunner {
               ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
               ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
               ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
+              // 「比代码新」的条目被跳过也告知（成员会话同样是真会话，G3-19）
+              ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),
               ...(input.tokenEstimator ? { tokenEstimator: input.tokenEstimator } : {}),
             })
             return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）
