@@ -22,6 +22,7 @@ import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { worktreesDirOf } from '../session/project-paths.ts'
+import { directoryBytes } from './dir-size.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -256,6 +257,44 @@ export async function listWorktrees(input: {
  * 删一个 worktree。**有未提交改动就拒**（`worktree-dirty`）——`force` 才删，
  * 因为「并行代理改了东西还没人看」是这条功能最容易丢工作的路径。
  */
+/** 隔离根的占用：一个 worktree 的**工作树目录**占多少字节。 */
+export interface WorktreeDiskUsage {
+  name: string
+  path: string
+  bytes: number
+}
+
+export interface WorktreeDiskUsageResult {
+  ok: boolean
+  roots: WorktreeDiskUsage[]
+  /** 全部隔离根的合计（= `roots[].bytes` 之和；**不**含父仓 `.git/worktrees/` 与共享对象库）。 */
+  totalBytes: number
+  reason?: string
+}
+
+/**
+ * **隔离根占用一览**（`G3-23` 第四件；上游「隔离根的占用一览与清理」）。
+ *
+ * 量的是**工作树目录本身**（`<cwd>/.daluo/worktrees/<name>`）——那才是「这个隔离根占了多少」。
+ * **如实记两件不算在内的东西**：① git 的**对象库与父仓共享**（同一份对象不会因为多一个 worktree 就翻倍，
+ * 硬摊到某个 worktree 头上是编数）；② 父仓里的 `.git/worktrees/<name>/`（指针与元数据，通常几 KB）。
+ *
+ * **永不抛**：列不出来 ⇒ `ok:false + reason`（调用方给具名退出码）；单个目录读不到 ⇒ 那一项算 0。
+ */
+export async function worktreeDiskUsage(input: {
+  cwd: string
+  gitTimeoutMs?: number
+}): Promise<WorktreeDiskUsageResult> {
+  const listed = await listWorktrees({
+    cwd: input.cwd,
+    ...(input.gitTimeoutMs !== undefined ? { gitTimeoutMs: input.gitTimeoutMs } : {}),
+  })
+  if (!listed.ok) return { ok: false, roots: [], totalBytes: 0, reason: listed.message }
+  const roots: WorktreeDiskUsage[] = []
+  for (const w of listed.worktrees) roots.push({ name: w.name, path: w.path, bytes: await directoryBytes(w.path) })
+  return { ok: true, roots, totalBytes: roots.reduce((n, r) => n + r.bytes, 0) }
+}
+
 export async function removeWorktree(input: {
   cwd: string
   name: string

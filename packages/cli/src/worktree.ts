@@ -9,14 +9,15 @@
  * **1** 操作失败（git 层面：不是仓库、ref 不存在、dirty 拒删、同名冲突……）。
  * 与 rewind 同口径：**用户写错参数 = 2**，环境/状态层面失败 = 1。
  */
-import { createWorktree, listWorktrees, removeWorktree, resetWorktree, type WorktreeFailure } from '@daluo/core/internal'
+import { createWorktree, formatBytes, listWorktrees, removeWorktree, resetWorktree, worktreeDiskUsage, type WorktreeFailure } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
 import { EXIT } from './exit-codes.ts'
 
 export function worktreeUsage(): string {
   return '用法: daluo worktree <子命令>\n' +
-    '      daluo worktree ls                              列出 daluo 建的 worktree（并行隔离用）\n' +
+    '      daluo worktree ls [--usage]                    列出 daluo 建的 worktree（并行隔离用）\n' +
+    '                                   --usage = 连**占用**一起量（每个隔离根多大 + 合计；大仓会慢，故缺省不量）\n' +
     '      daluo worktree create <name> [--ref <ref>]     建一个隔离工作树（detached，默认从当前 HEAD）\n' +
     '      daluo worktree reset <name> [--ref <ref>]      丢弃该 worktree 里的改动（回到基线）\n' +
     '      daluo worktree remove <name> [--force]         删掉它（有未提交改动时**拒删**，除非 --force）\n' +
@@ -66,6 +67,12 @@ export async function runWorktreeCommand(argv: string[], io: WorktreeCommandIO):
     io.err(worktreeUsage())
     return EXIT.input
   }
+  // `--usage` 只跟着 `ls` 用（别处给了就是无用参数 —— 静默忽略会让人以为量过了）
+  if (sub !== 'ls' && flags.has('usage')) {
+    io.err(`daluo worktree ${sub}: --usage 只跟着 \`ls\` 用（它指的是「连占用一起列」）`)
+    io.err(worktreeUsage())
+    return EXIT.input
+  }
   const ref = options.get('ref')
   if ((sub === 'remove' || sub === 'ls') && ref !== undefined) {
     io.err(`daluo worktree ${sub}: --ref 只跟着 \`create\` / \`reset\` 用（它指的是「从哪个基线开始 / 回到哪个基线」）`)
@@ -86,6 +93,19 @@ export async function runWorktreeCommand(argv: string[], io: WorktreeCommandIO):
       return 0
     }
     for (const w of listed.worktrees) io.out(`${w.name}  ${w.head.slice(0, 12)}  ${w.path}`)
+    // **占用一览**（`G3-23` 第四件）：显式 `--usage` 才量 —— 量要递归读目录，大仓里会慢，
+    // 不给缺省 `ls` 加这份成本（与「缺省路径行为逐字不变」同一条纪律）。
+    if (flags.has('usage')) {
+      const usage = await worktreeDiskUsage({ cwd: io.cwd })
+      if (!usage.ok) {
+        io.err(`daluo worktree ls --usage: ${usage.reason ?? '量不出占用'}`)
+        return EXIT.error
+      }
+      io.out('')
+      for (const r of usage.roots) io.out(`占用  ${r.name}  ${formatBytes(r.bytes)}`)
+      io.out(`合计  ${formatBytes(usage.totalBytes)}（只算工作树目录本身；git 对象库与父仓共享，不计入）`)
+      io.out('清理：daluo worktree remove <name>（有未提交改动时须 --force——它**拒删**，不静默丢工作）')
+    }
     return 0
   }
 

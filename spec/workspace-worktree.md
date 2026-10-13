@@ -150,3 +150,32 @@ fail loud。详见 `spec/a3-subagent.md` 的演进节。
 **判据**（`packages/cli/test/resume-across.test.ts`，真 git 两检出夹具，5 条）：① 本地优先（无 note）；
 ② 同仓另一检出 ⇒ 直接续 + 点名（且**反方向也成立**）；③ 谁都没有 ⇒ 原候选 + 无 note；④ 显式路径原样；
 ⑤ 非 git 目录不抛。
+
+## 演进：隔离根**占用一览**（2026-10-13，`TODO.md` 的 `G3-23` 第四件）
+
+上游（A§6.4「隔离根的占用一览与清理」）要的是：**看得见每个隔离根占多少，也看得见怎么清**。
+本仓此前 `daluo worktree ls` 只给 `{name, head, path}`，**一个字节都不报**；清理出口倒是有
+（`daluo worktree remove`，dirty 拒删、须 `--force`），但没在列表里指路。
+
+### 落法：显式 `--usage` 才量，量的是**工作树目录本身**
+
+```
+daluo worktree ls --usage
+```
+
+- **量什么**：`<cwd>/.daluo/worktrees/<name>` 目录的**普通文件字节和**（递归；软链不计）——这才是
+  「这个隔离根占了多少」。
+- **如实记两件不计在内的东西**：① git 的**对象库与父仓共享**（多一个 worktree 不会让对象翻倍，
+  硬摊到某个 worktree 头上就是编数）；② 父仓里的 `.git/worktrees/<name>/`（指针与元数据，通常几 KB）。
+  CLI 输出里把第 ① 条**写在合计行上**，不让读者自己猜。
+- **为什么缺省 `ls` 不量**：量一次要递归读目录，大仓里会慢 —— 不给最常用的那条路径加这份成本
+  （与「缺省行为逐字不变」同一条纪律）。给了 `--usage` 才量；`--usage` 跟别的子命令用 ⇒ **exit 42**
+  （静默忽略会让人以为量过了）。
+- **单一实现**：目录字节统计抽成 `workspace/dir-size.ts` 的 `directoryBytes`（`snapshotCost` 的影子仓库体积
+  与这里的隔离根占用**共用一份**），字节格式化 `formatBytes` 同样只写一份（`rewind ls` 与这里共用）。
+
+**判据**：`core/test/workspace/worktree.test.ts` +3（占用量得出来且**合计 = 各项之和**；没有 worktree ⇒ ok/空表/0；
+不是 git 仓库 ⇒ `ok:false` + 具名理由、永不抛）+ `cli/test/worktree.test.ts` +2（`--usage` 打印每个隔离根占用 + 合计 +
+「对象库与父仓共享」+ 清理出口；**正控**：缺省 `ls` 不含占用行；`--usage` 配别的子命令 ⇒ 42）。
+**变异（真跑，三条全红）**：**M1** 目录字节恒 0 ⇒ 1 红；**M2** 合计不算和（恒 0）⇒ 1 红；
+**M3** 缺省 `ls` 也量（`if (flags.has('usage'))` → `if (true)`）⇒ **正控红**。

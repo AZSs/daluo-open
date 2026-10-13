@@ -5,7 +5,7 @@
  * （run.ts 里放在凭据引导之前）。引擎在 core（`workspace/snapshot.ts` + 自动打点在 dispatch），
  * 这里是薄壳——解析参数 + 人话输出 + 稳定 exit code。
  */
-import { listCheckpoints, restoreCheckpoint, snapshotCost } from '@daluo/core/internal'
+import { formatBytes, listCheckpoints, restoreCheckpoint, snapshotCost } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
 import { EXIT } from './exit-codes.ts'
@@ -26,14 +26,6 @@ export interface RewindCommandIO {
   err: (line: string) => void
   /** 工作区根（产品的 process.cwd()；测试注入临时目录）。 */
   cwd: string
-}
-
-/** 字节数人话（KB/MB/GB 一位小数；够看量级就行）。 */
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`
 }
 
 /** 短 hash（够辨认、不占屏）。 */

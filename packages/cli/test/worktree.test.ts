@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { worktreeUsage, runWorktreeCommand } from '../src/worktree.ts'
 
+/** CLI 侧 usage 文本函数（与 core 的 `worktreeDiskUsage` 无冲突）。 */
+const usageText = (): string => worktreeUsage()
+
 /** daluo worktree（spec/workspace-worktree.md；G3-26）：并行隔离的用户入口。 */
 
 const run = promisify(execFile)
@@ -51,6 +54,36 @@ describe('daluo worktree（CLI 面）', () => {
   it('★ run.ts 总 usage 与真实子命令一致（否则用户第一眼学到的就是错的）', async () => {
     const runSource = await readFile(new URL('../src/run.ts', import.meta.url), 'utf8')
     expect(runSource).toContain('daluo worktree [ls|create|reset|remove <name>]')
+  })
+
+  it('★ `ls --usage`：每个隔离根的占用 + 合计 + **清理出口**（G3-23 第四件）', async () => {
+    const cwd = await tempGitRepo()
+    const c = collector(cwd)
+    expect(await runWorktreeCommand(['create', 'w1'], c.io)).toBe(0)
+    const w1 = join(cwd, '.daluo', 'worktrees', 'w1')
+    await writeFile(join(w1, 'big.txt'), 'x'.repeat(8192), 'utf8')
+
+    const c2 = collector(cwd)
+    expect(await runWorktreeCommand(['ls', '--usage'], c2.io)).toBe(0)
+    expect(c2.out()).toContain('占用  w1') // 每个隔离根一行
+    expect(c2.out()).toMatch(/占用  w1  [\d.]+ (B|KB|MB)/) // 量得出来（带单位，不是空话）
+    expect(c2.out()).toContain('合计')
+    expect(c2.out()).toContain('git 对象库与父仓共享，不计入') // 如实说清量的是什么
+    expect(c2.out()).toContain('daluo worktree remove') // 清理出口指路
+    expect(usageText()).toContain('--usage') // usage 里也写清
+
+    // ★ 正控：缺省 `ls`（不量）**不含**占用行 —— 大仓里量目录会慢，不给缺省路径加这份成本
+    const c3 = collector(cwd)
+    expect(await runWorktreeCommand(['ls'], c3.io)).toBe(0)
+    expect(c3.out()).not.toContain('占用')
+    expect(c3.out()).not.toContain('合计')
+  })
+
+  it('用法错：--usage 跟 create/remove/reset 用 ⇒ exit 42（不许静默忽略）', async () => {
+    const cwd = await tempGitRepo()
+    const c = collector(cwd)
+    expect(await runWorktreeCommand(['create', 'w1', '--usage'], c.io)).toBe(42)
+    expect(c.err()).toContain('--usage 只跟着')
   })
 
   it('没有 worktree → ls 给「还没有」+ 怎么建（不是静默空列表）', async () => {
