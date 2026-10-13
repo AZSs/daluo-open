@@ -1,0 +1,318 @@
+{
+  "schema": 1,
+  "package": "@daluo/protocol",
+  "note": "冻结的线上契约（G3-33）：形状取自 `src/index.ts`（编译器枚举，含类型成员与常量值）。**只增不改** —— 破坏性变更（删导出 / 改 kind / 成员消失或改签名 / 常量值变 / 值侧签名变）由 `test/surface.test.ts` 对着 `HEAD` 那一版拦下；加东西请跑 `npm run protocol:surface` 更新本文件。",
+  "count": 38,
+  "exports": [
+    {
+      "name": "ByteTransport",
+      "kind": "type",
+      "members": {
+        "send": ": (chunk: Uint8Array<ArrayBufferLike>) => Promise<void>",
+        "close": ": () => void"
+      }
+    },
+    {
+      "name": "ByteTransportFactory",
+      "kind": "type"
+    },
+    {
+      "name": "ByteTransportHandlers",
+      "kind": "type",
+      "members": {
+        "onData": ": (chunk: Uint8Array<ArrayBufferLike>) => void",
+        "onClose": ": () => void",
+        "onError": ": (error: Error) => void"
+      }
+    },
+    {
+      "name": "ClientCancel",
+      "kind": "type",
+      "members": {
+        "type": ": 'cancel'",
+        "id": ": string"
+      }
+    },
+    {
+      "name": "ClientHello",
+      "kind": "type",
+      "members": {
+        "type": ": 'hello'",
+        "version": ": number"
+      }
+    },
+    {
+      "name": "ClientMessage",
+      "kind": "type",
+      "members": {
+        "ClientHello": "",
+        "ClientRequest": "",
+        "ClientCancel": ""
+      }
+    },
+    {
+      "name": "ClientOptions",
+      "kind": "type",
+      "members": {
+        "transport": ": ByteTransportFactory",
+        "version": "?: number"
+      }
+    },
+    {
+      "name": "ClientRequest",
+      "kind": "type",
+      "members": {
+        "type": ": 'request'",
+        "id": ": string",
+        "method": ": string",
+        "path": ": string",
+        "headers": "?: Record<string, string>",
+        "body": "?: string"
+      }
+    },
+    {
+      "name": "DEFAULT_MAX_FRAME_LENGTH",
+      "kind": "value",
+      "value": 16777216,
+      "signature": "number"
+    },
+    {
+      "name": "FRAME_HEADER_LENGTH",
+      "kind": "value",
+      "value": 4,
+      "signature": "4"
+    },
+    {
+      "name": "FrameDecoder",
+      "kind": "both",
+      "members": {
+        "上限": ": number",
+        "状态": ": 解码状态",
+        "header": ": Uint8Array<ArrayBuffer>",
+        "headerLength": ": number",
+        "载荷": ": Uint8Array<ArrayBufferLike>",
+        "载荷长度": ": number",
+        "push": ": (chunk: Uint8Array<ArrayBufferLike>) => Uint8Array<ArrayBufferLike>[]",
+        "end": ": () => void",
+        "断言可读": ": () => void",
+        "失败": ": (原因: string) => never"
+      },
+      "signature": "typeof FrameDecoder"
+    },
+    {
+      "name": "FrameDecoderOptions",
+      "kind": "type",
+      "members": {
+        "maxFrameLength": "?: number"
+      }
+    },
+    {
+      "name": "FrameError",
+      "kind": "both",
+      "members": {
+        "name": ": string",
+        "message": ": string",
+        "stack": "?: string",
+        "cause": "?: unknown"
+      },
+      "signature": "typeof FrameError"
+    },
+    {
+      "name": "FramedCarrier",
+      "kind": "type",
+      "members": {
+        "close": ": () => void"
+      }
+    },
+    {
+      "name": "FramedCarrierOptions",
+      "kind": "type",
+      "members": {
+        "fetch": ": (request: Request) => Promise<Response>",
+        "authority": ": string",
+        "version": "?: number"
+      }
+    },
+    {
+      "name": "FramedClient",
+      "kind": "type",
+      "members": {
+        "ready": ": () => Promise<void>",
+        "fetch": ": (method: string, path: string, opts?: RequestOptions) => Promise<FramedResponse>",
+        "stream": ": (method: string, path: string, opts?: RequestOptions) => Promise<FramedStream>",
+        "close": ": () => void"
+      }
+    },
+    {
+      "name": "FramedResponse",
+      "kind": "type",
+      "members": {
+        "status": ": number",
+        "headers": ": Record<string, string>",
+        "body": ": Uint8Array"
+      }
+    },
+    {
+      "name": "FramedStream",
+      "kind": "type",
+      "members": {
+        "status": ": number",
+        "headers": ": Record<string, string>",
+        "chunks": ": AsyncIterable<Uint8Array>",
+        "cancel": ": () => void"
+      }
+    },
+    {
+      "name": "MessageError",
+      "kind": "both",
+      "members": {
+        "name": ": string",
+        "message": ": string",
+        "stack": "?: string",
+        "cause": "?: unknown"
+      },
+      "signature": "typeof MessageError"
+    },
+    {
+      "name": "PROTOCOL_VERSION",
+      "kind": "value",
+      "value": 1,
+      "signature": "1"
+    },
+    {
+      "name": "ProtocolError",
+      "kind": "type",
+      "members": {
+        "code": ": string",
+        "message": ": string"
+      }
+    },
+    {
+      "name": "ProtocolMessage",
+      "kind": "type",
+      "members": {
+        "ClientHello": "",
+        "ClientRequest": "",
+        "ClientCancel": "",
+        "ServerHello": "",
+        "ServerHelloError": "",
+        "ServerResponseStart": "",
+        "ServerChunk": "",
+        "ServerEnd": "",
+        "ServerFail": ""
+      }
+    },
+    {
+      "name": "RequestOptions",
+      "kind": "type",
+      "members": {
+        "headers": "?: Record<string, string>",
+        "body": "?: Uint8Array"
+      }
+    },
+    {
+      "name": "ServerChunk",
+      "kind": "type",
+      "members": {
+        "type": ": 'chunk'",
+        "id": ": string",
+        "data": ": string"
+      }
+    },
+    {
+      "name": "ServerEnd",
+      "kind": "type",
+      "members": {
+        "type": ": 'end'",
+        "id": ": string"
+      }
+    },
+    {
+      "name": "ServerFail",
+      "kind": "type",
+      "members": {
+        "type": ": 'fail'",
+        "id": ": string",
+        "error": ": ProtocolError"
+      }
+    },
+    {
+      "name": "ServerHello",
+      "kind": "type",
+      "members": {
+        "type": ": 'hello'",
+        "version": ": number"
+      }
+    },
+    {
+      "name": "ServerHelloError",
+      "kind": "type",
+      "members": {
+        "type": ": 'hello_error'",
+        "error": ": ProtocolError"
+      }
+    },
+    {
+      "name": "ServerMessage",
+      "kind": "type",
+      "members": {
+        "ServerHello": "",
+        "ServerHelloError": "",
+        "ServerResponseStart": "",
+        "ServerChunk": "",
+        "ServerEnd": "",
+        "ServerFail": ""
+      }
+    },
+    {
+      "name": "ServerResponseStart",
+      "kind": "type",
+      "members": {
+        "type": ": 'response_start'",
+        "id": ": string",
+        "status": ": number",
+        "headers": ": Record<string, string>"
+      }
+    },
+    {
+      "name": "attachFramedCarrier",
+      "kind": "value",
+      "signature": "(工厂: ByteTransportFactory, options: FramedCarrierOptions) => FramedCarrier"
+    },
+    {
+      "name": "createClient",
+      "kind": "value",
+      "signature": "(options: ClientOptions) => FramedClient"
+    },
+    {
+      "name": "decodeMessage",
+      "kind": "value",
+      "signature": "(载荷: Uint8Array<ArrayBufferLike>) => ProtocolMessage"
+    },
+    {
+      "name": "encodeFrame",
+      "kind": "value",
+      "signature": "(payload: Uint8Array<ArrayBufferLike>) => Uint8Array<ArrayBufferLike>"
+    },
+    {
+      "name": "encodeFramedMessage",
+      "kind": "value",
+      "signature": "(message: ProtocolMessage) => Uint8Array<ArrayBufferLike>"
+    },
+    {
+      "name": "encodeMessage",
+      "kind": "value",
+      "signature": "(message: ProtocolMessage) => Uint8Array<ArrayBufferLike>"
+    },
+    {
+      "name": "fromBase64",
+      "kind": "value",
+      "signature": "(text: string) => Uint8Array<ArrayBufferLike>"
+    },
+    {
+      "name": "toBase64",
+      "kind": "value",
+      "signature": "(bytes: Uint8Array<ArrayBufferLike>) => string"
+    }
+  ]
+}

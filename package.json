@@ -29,7 +29,8 @@
     "check:budget": "node scripts/check-source-budget.ts",
     "check:architecture": "node scripts/check-architecture.ts",
     "check:gates": "node scripts/check-gates.ts",
-    "check:config": "node scripts/check-config.ts"
+    "check:config": "node scripts/check-config.ts",
+    "protocol:surface": "node scripts/protocol-surface.ts --write"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
