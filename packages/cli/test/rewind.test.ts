@@ -117,6 +117,22 @@ describe('daluo rewind（CLI 面）', () => {
     expect(e.err()).toContain('多余的位置参数')
   })
 
+  it('★ 列表显示快照对应的**会话位置**（有就显示、没有就不编）', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.txt'), 'v1', 'utf8')
+    await createCheckpoint({ cwd: dir, label: 'before: a.txt', seq: 7 }) // 带位置（自动打点的形状）
+    await writeFile(join(dir, 'a.txt'), 'v2', 'utf8')
+    await createCheckpoint({ cwd: dir, label: '手动打点' }) // 不带位置（旧快照/手工）
+
+    const c = collector(dir)
+    expect(await runRewindCommand(['ls'], c.io)).toBe(0)
+    expect(c.out()).toContain('← 会话 seq 7') // ★ 有位置的显式标出
+    // ★ 不带位置的那条不许编一个数字：它的行里没有「会话 seq」
+    const 手动行 = c.out().split('\n').find((l) => l.includes('手动打点'))!
+    expect(手动行).not.toContain('会话 seq')
+    expect(c.out()).toContain('daluo session revert') // 指路到「文件 + 对话一起回」
+  })
+
   it('hash 打错 → exit 1（不是 2：不能冒充用法错误——也可能是环境问题）', async () => {
     const cwd = await tempDir()
     await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')

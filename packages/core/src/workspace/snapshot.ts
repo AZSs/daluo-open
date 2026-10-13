@@ -48,6 +48,29 @@ export interface CheckpointInfo {
   hash: string
   ts: string
   label: string
+  /**
+   * 这个快照**对应会话的哪一刻**（`G3-14`：消息级 revert 的前置）——由 label 的 `#seq=<n>` 后缀解析。
+   *
+   * 旧快照（本片之前打的）**没有这个后缀** ⇒ `undefined`，**零迁移**（照读、照列，只是说不出位置）。
+   * 没有它，用户只能「回到某个我不认识 hash 的文件状态」——说不出「回到第 N 条消息的文件状态」。
+   */
+  seq?: number
+}
+
+/** label 里的会话位置后缀（**唯一的写法**：只有这里拼、只有 `checkpointSeqOf` 解）。 */
+export function checkpointLabelWithSeq(label: string, seq: number): string {
+  return `${label}  #seq=${seq}`
+}
+
+/**
+ * 从 label 解出会话位置（没有后缀 ⇒ `undefined`）。
+ *
+ * **位置定义** = 承载那条 tool-call 的 `message/assistant` 的 seq（打点发生在该批工具**执行之前**）
+ * —— 于是「那一刻的磁盘」与会话的位置是可对齐的（回退用它，见 `session/revert.ts`）。
+ */
+export function checkpointSeqOf(label: string): number | undefined {
+  const m = /(?:^|\s)#seq=(\d+)\s*$/.exec(label)
+  return m === null ? undefined : Number(m[1])
 }
 
 export interface RestoreResult {
@@ -127,12 +150,15 @@ async function createCheckpointLocked(input: {
   cwd: string
   label: string
   paths?: readonly string[]
+  /** 这个快照对应会话的哪一刻（`G3-14`；缺省不带后缀 —— 手工打点/既有调用方行为逐字不变）。 */
+  seq?: number
   /** 注入环境（判据用；不给走进程 env）。 */
   env?: NodeJS.ProcessEnv
   /** 体积上限（缺省 `SNAPSHOT_MAX_FILE_BYTES`）。 */
   maxFileBytes?: number
 }): Promise<CheckpointResult> {
-  const { cwd, label } = input
+  const { cwd } = input
+  const label = input.seq === undefined ? input.label : checkpointLabelWithSeq(input.label, input.seq)
   const env = input.env
   const cap = input.maxFileBytes ?? SNAPSHOT_MAX_FILE_BYTES
 
@@ -214,7 +240,9 @@ export async function listCheckpoints(input: {
     .filter((l) => l.trim() !== '')
     .map((line) => {
       const [hash = '', ts = '', ...rest] = line.split('\t')
-      return { hash, ts, label: rest.join('\t') }
+      const label = rest.join('\t')
+      const seq = checkpointSeqOf(label)
+      return { hash, ts, label, ...(seq !== undefined ? { seq } : {}) }
     })
   return { ok: true, checkpoints }
 }

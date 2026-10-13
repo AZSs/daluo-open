@@ -1,9 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '@daluo/core/internal'
+import { EventLog, createCheckpoint } from '@daluo/core/internal'
 
 import { runSessionCommand, sessionUsage } from '../src/session.ts'
 import { listSessions } from '../src/ls.ts'
@@ -285,9 +285,60 @@ describe('daluo session：树与分支摘要（spec/session-tree.md）', () => {
   })
 })
 
+describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起）', () => {
+  it('★ 成功路径：文件回到快照内容 + 对话分叉成前缀 + 输出里给出续跑与「源未动」两条路', async () => {
+    const h = await harness()
+    const name = await seedWithTool(h)
+    await writeFile(join(h.cwd, 'a.txt'), 'v2-改坏了', 'utf8')
+    // 影子快照：label 记「对应会话 seq 3」（承载那条 tool-call 的 assistant 消息），内容是改坏之前的 v1
+    await writeFile(join(h.cwd, 'a.txt'), 'v1', 'utf8')
+    const cp = await createCheckpoint({ cwd: h.cwd, label: 'before: a.txt', seq: 3 })
+    await writeFile(join(h.cwd, 'a.txt'), 'v2-改坏了', 'utf8')
+    expect(cp.ok).toBe(true)
+
+    expect(await h.run(['revert', name, '--to', '2'])).toBe(0) // 回到那条 user 消息之前
+
+    expect(await readFile(join(h.cwd, 'a.txt'), 'utf8')).toBe('v1') // 文件回到那一刻
+    const 输出 = h.out.join('\n')
+    expect(输出).toContain('文件已回到 seq 2')
+    expect(输出).toContain('续跑：daluo chat --resume')
+    expect(输出).toContain('源会话未动') // 「不需要 unrevert」在用户面说清
+    const 新名 = 输出.match(/s-\d+\.jsonl/g)!.at(-1)!
+    const 新 = await EventLog.restore(resolveResumeTarget(新名, h.cwd))
+    expect(新.snapshot().at(-1)!.seq).toBe(2) // 前缀只到 seq 2
+    expect(新.state.forkedFrom).toEqual({ file: name, seq: 2, sessionId: 's-tool' })
+  })
+
+  it('★ 用法错：缺 <文件> / 缺 --to / --to 非整数 / 文件不存在 ⇒ exit 42，且**不造新会话文件**', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['revert'])).toBe(42)
+    expect(await h.run(['revert', name])).toBe(42) // 缺 --to
+    expect(await h.run(['revert', name, '--to'])).toBe(42) // --to 缺值
+    expect(await h.run(['revert', name, '--to', 'abc'])).toBe(42)
+    expect(await h.run(['revert', 'no-such.jsonl', '--to', '2'])).toBe(42)
+    expect(h.err.join('\n')).toContain('不存在')
+    expect(h.out.join('\n')).not.toContain('续跑') // 一次都没走到成功分支
+  })
+
+  it('★ 锚点落在回合中间 / 越界 ⇒ exit 42，文件未动、无新会话（先校验后副作用）', async () => {
+    const h = await harness()
+    const name = await seedWithTool(h)
+    await writeFile(join(h.cwd, 'a.txt'), 'v1', 'utf8')
+    await createCheckpoint({ cwd: h.cwd, label: 'before: a.txt', seq: 3 })
+    await writeFile(join(h.cwd, 'a.txt'), 'v2', 'utf8')
+
+    expect(await h.run(['revert', name, '--to', '3'])).toBe(42) // seq 3 = 工具正在跑（不是边界）
+    expect(h.err.join('\n')).toContain('锚点')
+    expect(await h.run(['revert', name, '--to', '99'])).toBe(42)
+    expect(await readFile(join(h.cwd, 'a.txt'), 'utf8')).toBe('v2') // ★ 文件没被动过
+    expect((await listSessions(join(h.cwd, '.daluo', 'sessions'))).length).toBe(1) // ★ 没多出会话
+  })
+})
+
 describe('daluo session：格式化（纯逻辑）', () => {
   it('usage 文本列出全部子命令', () => {
     const usage = sessionUsage()
-    for (const sub of ['rename', 'fork', 'archive', 'unarchive', 'children', 'tree']) expect(usage).toContain(sub)
+    for (const sub of ['rename', 'fork', 'archive', 'unarchive', 'children', 'tree', 'revert']) expect(usage).toContain(sub)
   })
 })

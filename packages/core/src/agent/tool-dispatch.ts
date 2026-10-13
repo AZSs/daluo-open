@@ -560,16 +560,10 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       const fileState = ctx.fileState ?? new Map<string, import('./file-gate.ts').FileStamp>()
       // 会话归属：**从事件日志推导**（纯函数；跨 run 一致，不引入第二份状态），本批算一次
       const ownedPaths = sessionWrittenPaths(log.snapshot())
-      // 变更**前**打点（spec/workspace-rewind.md；P0-8 第二片）：这批要跑文件类工具就先把当前状态快照下来。
-      // 位置在 executeCall **之前**是对的——打在之后就撤销不了这一次改动了（那时快照已含改后内容）。
-      // 永不抛（引擎保证 + helper 再兜一层）；无 cwd / 关了 / 非文件类工具 → 静默 no-op，不打扰工具循环。
-      await checkpointBeforeMutation({
-        cwd: ctx.workspace?.cwd,
-        env: process.env,
-        pending: calls.map((c) => ({ toolName: c.toolName, input: c.input })),
-      })
       // **每次调用的出处**（G4-19；自审修正）：seq = 承载这条 tool-call 的 `message/assistant` 事件的 seq。
       // 从日志直接查（不缓存、不引第二份状态）——与 `ownedPaths` 同款：dispatch 同时握着 log 与 call。
+      // 位置在打点之前：**同一个 seq 两处用**（① 快照记下自己对应的会话位置，`G3-14` 的消息级回退靠它对齐；
+      // ② executeCall 的工具执行回执），不重复查一遍。
       const 出处 = new Map<string, { sessionId: string; seq: number }>()
       for (const event of log.state.messages.length > 0 ? log.snapshot() : []) {
         if (event.type !== 'message/assistant') continue
@@ -577,6 +571,20 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           if (part.type === 'tool-call') 出处.set(part.toolCallId, { sessionId: event.sessionId, seq: event.seq })
         }
       }
+      // 这批调用的会话位置 = 其中**最早**的那条（同一批通常来自同一条 assistant 消息）
+      const 本批seq = calls
+        .map((c) => 出处.get(c.toolCallId)?.seq)
+        .filter((s): s is number => s !== undefined)
+        .reduce<number | undefined>((min, s) => (min === undefined || s < min ? s : min), undefined)
+      // 变更**前**打点（spec/workspace-rewind.md；P0-8 第二片）：这批要跑文件类工具就先把当前状态快照下来。
+      // 位置在 executeCall **之前**是对的——打在之后就撤销不了这一次改动了（那时快照已含改后内容）。
+      // 永不抛（引擎保证 + helper 再兜一层）；无 cwd / 关了 / 非文件类工具 → 静默 no-op，不打扰工具循环。
+      await checkpointBeforeMutation({
+        cwd: ctx.workspace?.cwd,
+        env: process.env,
+        pending: calls.map((c) => ({ toolName: c.toolName, input: c.input })),
+        ...(本批seq !== undefined ? { seq: 本批seq } : {}),
+      })
       const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
         executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),

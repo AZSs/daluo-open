@@ -60,6 +60,11 @@ export async function checkpointBeforeMutation(input: {
   cwd: string | undefined
   env: Record<string, string | undefined>
   pending: readonly { toolName: string; input: unknown }[]
+  /**
+   * 这批调用对应的**会话位置**（`G3-14`）：承载这些 tool-call 的 `message/assistant` 的 seq。
+   * 缺省不带（手工调用者行为逐字不变）——带上之后，快照才说得清「自己对应会话的哪一刻」。
+   */
+  seq?: number
   /** 降级出声的出口（判据注入；缺省 `console.warn`）。 */
   warn?: WarnSink
 }): Promise<CheckpointResult | undefined> {
@@ -73,7 +78,10 @@ export async function checkpointBeforeMutation(input: {
   if (paths.length === 0) return undefined
 
   try {
-    const 结果 = await createCheckpoint({ cwd: input.cwd, label: autoLabel(paths), paths })
+    const 结果 = await createCheckpoint({
+      cwd: input.cwd, label: autoLabel(paths), paths,
+      ...(input.seq !== undefined ? { seq: input.seq } : {}),
+    })
     // **打点失败不再无声**（硬约束④后半）：调用方（dispatch step）丢弃返回值 ⇒ 只能在这里出声。
     // 不出声就等于「用户以为能回退，其实回不去」——与硬约束③同一条纪律的另一种形态。
     if (!结果.ok) sideChannelWarn('自动打点（文件态快照）', 结果.reason ?? '未知原因', input.warn)

@@ -83,9 +83,14 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
       io.out('（还没有快照）')
       return 0
     }
-    for (const c of listed.checkpoints) io.out(`${short(c.hash)}  ${c.ts}  ${c.label}`)
+    // 有会话位置就一并显示（`G3-14`）：用户据此挑「回到第几条消息」——
+    // 没位置的（本片之前打的旧快照）**不编一个**，如实留空。
+    for (const c of listed.checkpoints) {
+      io.out(`${short(c.hash)}  ${c.ts}  ${c.label}${c.seq !== undefined ? `  ← 会话 seq ${c.seq}` : ''}`)
+    }
     io.out('')
     io.out('回到某个快照：daluo rewind to <hash>   （只回某一个文件：再加 --path <路径>）')
+    io.out('连同对话一起回到那条消息：daluo session revert <会话文件> --to <seq>')
     return 0
   }
 
