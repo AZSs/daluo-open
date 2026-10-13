@@ -222,3 +222,18 @@ describe('变异对照（每条都必须证明「改到了源码」）', () => {
     expect(mutated).not.toContain("lastTasks.some(function (t) { return t.status === 'running' })")
   })
 })
+
+describe('侧栏三态分明（G8-28：加载中 / 失败可重试 / 真的没有）', () => {
+  it('★ 加载态**画在发请求之前**（否则它不是「加载中」）；失败可见且可重试；空态文案仍在', () => {
+    const 加载 = UI_JS.indexOf('正在加载会话…')
+    const 拉取 = UI_JS.indexOf("fetch('/sessions?grouped=1'")
+    expect(加载, '要有加载态文案').toBeGreaterThan(-1)
+    expect(拉取, '要有那次拉取').toBeGreaterThan(-1)
+    expect(加载, '加载态必须出现在 fetch 之前——空白的「还在拉」与「卡住了」分不开').toBeLessThan(拉取)
+    // 失败**不得**让「正在加载…」永远停在那儿：要有原因 + 出口
+    expect(UI_JS).toContain('会话列表加载失败：')
+    expect(UI_JS).toContain("el('button', '', '重试')")
+    // 第三态：拉完了且真没有 —— 如实空态（不是把「还在拉」画成「没有」）
+    expect(UI_JS).toContain('还没有会话——在下面提问就会创建第一个')
+  })
+})

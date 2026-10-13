@@ -1558,6 +1558,12 @@
   function loadSessions() {
     // **按工作区分组列**（spec/settings.md 决策 6）：活动根可写可点、别的根只读、
     // 点别的根的会话 = 先切根再打开（切完重载，靠会话记忆回到那一条）。
+    // **三态分明**（`G8-28`）：① 正在加载（真的、且写在 fetch 之前）② 加载失败（可见 + 可重试）
+    // ③ 拉完了且真没有（如实空态，见 renderFlat 的「还没有会话——在下面提问就会创建第一个」）。
+    // 此前拉取之前是**空白** —— 「还在拉」与「卡住了」分不开；而失败若没有出口，加载态本身就变成假话。
+    var box0 = $('sessions')
+    box0.textContent = ''
+    box0.appendChild(el('div', 'sesspath', '正在加载会话…'))
     return fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '')).then(function (r) { return r.json() }).then(function (j) {
       var box = $('sessions'); box.textContent = ''
       var groups = j.groups || []
@@ -1604,6 +1610,14 @@
         })
       }
       syncTopTitle()
+    }).catch(function (e) {
+      // 失败**必须可见**（否则「正在加载…」会永远停在那儿，成为第三种假状态）：给原因 + 给出口。
+      var box = $('sessions'); box.textContent = ''
+      box.appendChild(el('div', 'sesspath', '会话列表加载失败：' + e))
+      var 重试 = el('button', '', '重试')
+      重试.onclick = function () { loadSessions() }
+      var wrap = el('div', 'sesspath'); wrap.appendChild(重试); box.appendChild(wrap)
+      return undefined
     })
   }
 
