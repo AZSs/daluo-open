@@ -117,6 +117,19 @@ describe('daluo rewind（CLI 面）', () => {
     expect(e.err()).toContain('多余的位置参数')
   })
 
+  it('★ 列表把**代价**摆出来（条数 + 体积 + 关掉的出口）——G3-17 第三格', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.txt'), 'v1', 'utf8')
+    await createCheckpoint({ cwd: dir, label: 'cp1' })
+
+    const c = collector(dir)
+    expect(await runRewindCommand(['ls'], c.io)).toBe(0)
+    expect(c.out()).toContain('影子仓库：1 个快照')
+    expect(c.out()).toMatch(/B|KB|MB/) // 体积带单位（量得出来，不是空话）
+    expect(c.out()).toContain('DALUO_SNAPSHOT') // ★ 关掉的出口也写在用户看得见的地方
+    expect(rewindUsage()).toContain('代价') // usage 里同样写明
+  })
+
   it('★ 列表显示快照对应的**会话位置**（有就显示、没有就不编）', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'a.txt'), 'v1', 'utf8')
