@@ -27,7 +27,7 @@ import { 闸们, type 闸记载 } from '../../../../scripts/gate-registry.ts'
  */
 
 /** 注册表下限（与 `check-gates.ts` 的 `MIN_注册表` 对齐）。 */
-const 下限 = 6
+const 下限 = 7
 const 脚本 = join(process.cwd(), 'scripts', 'check-gates.ts')
 
 function 跑闸(cwd = process.cwd()): { 码: number; 输出: string } {
@@ -57,7 +57,7 @@ function 记载(over: Partial<闸记载> = {}): 闸记载 {
   }
 }
 
-/** 六条合成记载（满足下限），三向自洽。 */
+/** 合成记载（条数 = 下限），三向自洽。 */
 function 合成表(): 闸记载[] {
   return Array.from({ length: 下限 }, (_, i) =>
     记载({ 脚本: `scripts/check-合成${i}.ts`, npm脚本: `check:合成${i}` }))
@@ -193,7 +193,7 @@ describe('闸：闸的闸（G10-13）', () => {
     expect((await selfTest()).ok).toBe(true)
   }, 120_000)
 
-  it('真树下绿 + 自报读数（真跑全部六条）', () => {
+  it('真树下绿 + 自报读数（真跑全部闸）', () => {
     const { 码, 输出 } = 跑闸()
     expect(码).toBe(0)
     expect(输出).toContain('已核')
