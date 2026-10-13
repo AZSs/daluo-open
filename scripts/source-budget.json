@@ -4,7 +4,7 @@
     "packages/server/src/ui/page.js": 7350,
     "packages/server/src/server.ts": 4124,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1230,
+    "packages/core/src/agent/runner.ts": 1243,
     "packages/core/src/session/event/schema.ts": 1074,
     "packages/core/src/terminal/session.ts": 819
   },
@@ -22,6 +22,13 @@
       "from": 1067,
       "to": 1074,
       "reason": "G8-30 第 1 段（spec/session-model.md 演进节）：message/assistant 新增可选 `model` = 「这一轮 request 实际用的模型」（+1 行字段 + 6 行契约注释）——这是成本聚合的硬前置：此前模型身份只有 session/model-changed，而它只在显式切模型时写 ⇒ 没切过的会话推不出单价。字段可选 ⇒ 既有事件零迁移；纯描述字段，不参与 fold、不进回传。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1230,
+      "to": 1243,
+      "reason": "G7-31 成本预算（spec/budget.md 演进节）：RunInput 增 `pricing`（成本预算的计价依据，+4 行注释与字段）+ 装配期那道**硬前置 fail loud**（设了 maxCost 却没有当前模型的定价 ⇒ 抛，+9 行注释与判断）。为什么必须在这里出声：没定价时成本恒 0、budgetExceeded 永不命中，使用者以为有上限。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

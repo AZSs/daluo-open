@@ -22,7 +22,8 @@ import {
 } from '@daluo/core'
 import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
-import { loadProjectDocs } from '@daluo/core/internal'
+import { globalSettingsFile, loadProjectDocs } from '@daluo/core/internal'
+import { pricingFromSettings } from './usage.ts'
 
 /** 工具名（只在 CLI 与测试引用——它不是 agent 面工具，故不进 core 的 names.ts）。 */
 export const RUN_AGENT = 'run_agent'
@@ -129,6 +130,17 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         decision: deps.decision,
         tools: deps.tools,
         budget: sessionBudgetFromEnv(deps.env), // 运行预算（spec/budget.md）：缺省 maxTurns 200（DALUO_SESSION_MAX_TURNS 可覆盖）
+        // 定价表（spec/pricing.md，G7-31）：成本预算的计价依据——DALUO_SESSION_MAX_COST 设了它就必需，
+        // 否则 runner 会在装配期明确报「有上限没定价」（不是成本恒 0 的静默失效）。
+        ...(() => {
+          try {
+            const pricing = pricingFromSettings(globalSettingsFile(undefined, { create: false }))
+            return pricing !== undefined ? { pricing } : {}
+          } catch (error) {
+            process.stderr.write(`daluo mcp: 定价表不可用（已忽略）：${error instanceof Error ? error.message : String(error)}\n`)
+            return {}
+          }
+        })(),
         verifyBudget: verifyBudgetFromEnv(deps.env), // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
         compact: runAgentCompactBudget(deps.env), // 长会话压缩预算（spec/compaction.md）：窗口随客户声明缩放，不直用兜底常量
         planMode: parsePlanModeEnv(deps.env), // 计划模式档（spec/plan-mode.md 演进节）

@@ -191,6 +191,8 @@ export const STOP_REASON_EXIT_CODES: Readonly<Record<RunStopReason, number>> = {
   'budget-turns': EXIT.turnLimit,
   // 以下都是「这次没干完」，但没有更细的对外契约 ⇒ 统一走通用失败档
   'budget-tokens': EXIT.error,
+  // 成本上限（G7-31）同样归「没干完」的通用档：没有更细的对外契约，未来要单列再加。
+  'budget-cost': EXIT.error,
   'budget-time': EXIT.error,
   'goal-incomplete': EXIT.error,
   'verification-missing': EXIT.error,

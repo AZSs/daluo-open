@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SESSION_COMPACT_BUDGET } from '@daluo/core'
+import { loadSettingsSync, saveSettings, setSetting, SETTING_PRICING_MODELS } from '@daluo/core/internal'
 import { createConfirmChannel, setupSession } from '../src/cli-shared.ts'
 
 /**
@@ -24,6 +25,28 @@ afterEach(async () => {
 })
 
 const ENV = { DALUO_LLM_API_KEY: 'k', DALUO_LLM_BASE_URL: 'https://x/v1', DALUO_LLM_MODEL: 'm' }
+
+describe('定价表随会话带出（spec/pricing.md，G7-31）', () => {
+  it('★ `configHome` 里的 `pricing.models` → `s.pricing`（成本预算的装配面）；没配 ⇒ undefined', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const f = join(configHome, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PRICING_MODELS, { m: { promptPerMillion: 1, completionPerMillion: 2 } }))
+
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome })
+    expect(s.pricing, 'runner 拿到的定价表就是这份（不是各入口另读一份）').toEqual({
+      currency: 'USD',
+      models: { m: { promptPerMillion: 1, completionPerMillion: 2 } },
+    })
+    await s.assembly.close()
+    await s.decision.fiber.dispose()
+
+    const s2 = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: await tempDir() })
+    expect(s2.pricing).toBeUndefined()
+    await s2.assembly.close()
+    await s2.decision.fiber.dispose()
+  })
+})
 
 describe('createConfirmChannel（确认通道）', () => {
   it('非 tty → undefined（fail-safe：无通道则 ask 动作拒）', () => {

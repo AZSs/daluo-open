@@ -27,6 +27,7 @@ import {
   rememberPromptFingerprint,
 } from './cache-break.ts'
 import { isContextOverflowError } from '../llm/error-classify.ts'
+import { usageCost } from '../session/pricing.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
@@ -419,6 +420,14 @@ if (log.state.planMode) {
           ctx.budgetState.promptTokens = (ctx.budgetState.promptTokens ?? 0) + response.usage.promptTokens
           if (response.usage.cachedTokens !== undefined) {
             ctx.budgetState.cachedTokens = (ctx.budgetState.cachedTokens ?? 0) + response.usage.cachedTokens
+          }
+          // 成本累计（spec/budget.md 演进 / G7-31）：与上面的 token 累计**同一处、同一份真 usage**。
+          // 只有配了定价表且**这个模型有价**才算；模型无价时装配期已 fail loud（见 runner），
+          // 中途切到无价模型则如实不计（边界见 spec）。
+          const price = ctx.pricing?.models[request.model]
+          if (price !== undefined) {
+            ctx.budgetState.cost = (ctx.budgetState.cost ?? 0) + usageCost(price, response.usage)
+            ctx.budgetState.costCurrency = ctx.pricing?.currency
           }
         }
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算

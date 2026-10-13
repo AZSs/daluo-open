@@ -132,6 +132,11 @@ export interface RunInput {
    */
   budget?: RunBudget | 'default' | 'none'
   /**
+   * 定价表（`spec/pricing.md`，`G7-31`）：成本预算的计价依据（request step 按它逐轮累计）。
+   * `budget.maxCost` 设了却没有当前模型的定价 ⇒ **装配期 fail loud**（否则成本恒 0、上限永不触发）。
+   */
+  pricing?: import('../session/pricing.ts').PricingTable
+  /**
    * 团队配置覆盖（spec/agent-team.md 约束表）：装配方调成员配额/成员预算等
    * （如 `{ memberBudget: { maxTurns: 50 } }`）。缺省用 TEAM_DEFAULTS。
    */
@@ -1012,9 +1017,17 @@ export class AgentRunner {
     const budgetState: BudgetState | undefined = 预算上限
       ? { limits: 预算上限, turns: 0, tokens: 0, startedAt: Date.now() }
       : undefined
+    // 成本预算的**硬前置**（G7-31）：没定价时成本恒为 0、`budgetExceeded` 永不命中 ⇒ 「我明明设了上限」
+    // 会变成查不出的悬案。故这里出声（两种情况——整张表没配 / 表里没这个模型——同一条文案即可说清）。
+    if (预算上限?.maxCost !== undefined && input.pricing?.models[input.llm.model] === undefined) {
+      throw new Error(
+        `budget.maxCost=${预算上限.maxCost} 已设，但没有当前模型「${input.llm.model}」的定价：成本恒为 0、上限永不触发。请配 pricing.models（spec/pricing.md）。`,
+      )
+    }
     // 步骤运行 ctx 提到变量：熔断守卫经它回写 `repeatStop`（run 后读来生成终止说明）。
     const stepCtx: StepContext = {
       ...(budgetState ? { budgetState } : {}),
+      ...(input.pricing !== undefined ? { pricing: input.pricing } : {}),
       llm: input.llm,
       decision: input.decision,
       tools: registry,

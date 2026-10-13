@@ -95,6 +95,11 @@ export interface StepContext {
    * 缺省不设 = 无预算（行为与加预算前一致）。
    */
   budgetState?: import('../../agent/budget.ts').BudgetState
+  /**
+   * 定价表（`spec/pricing.md` / `G7-31`）：request step 按它逐轮累计 `budgetState.cost`。
+   * 缺省不设 = 不记成本（无成本预算时行为不变）。
+   */
+  pricing?: import('../pricing.ts').PricingTable
   /** 重复工具调用追踪器（spec/repeat-reminder，对齐 dsh）：tool-dispatch 观测本轮 call，命中时 push 提醒。 */
   repeatTracker?: import('../../agent/repeat-reminder.ts').RepeatCallTracker
   /** 待注入的重复提醒（tool-dispatch push → request step 消费即清）。 */
