@@ -211,7 +211,12 @@ workspace）不在射程——那条路由影子仓库自己的 `index.lock` 兜
 **边界（如实记，防被当缺口）**：快照只覆盖**文件类工具**（闭集在 `mutation-checkpoint.ts`）。`bash` 命令、
 手工编辑、别的进程改的文件**不在其中** —— 与 claude code / gemini 明写的同款边界（"rewind 覆盖不到 Bash 命令造成的改动"）。
 
-**判据**（`core/test/session/revert-message.test.ts` 8 条 + `cli/test/session.test.ts` 3 条 + `cli/test/rewind.test.ts` 1 条）：
+**「重新提议原工具调用」（`G3-16` 的另一半，同片落地）**：快照记下的**会话位置**正好指向那条
+`message/assistant`，于是 `revertToMessage` 能把「被撤销的那一步**原本要跑**的调用」回查出来
+（`reproposed`：id / 工具名 / **原参数**），CLI 在回退输出里摆出来 —— 重跑 / 改参数 / 忽略 三个选项这才对用户真实存在
+（契约细节与「本仓不自己执行工具」的理由见 `spec/session-lifecycle.md` 演进「把没跑完的调用摆到人类面前」）。
+
+**判据**（`core/test/session/revert-message.test.ts` 9 条 + `cli/test/session.test.ts` 3 条 + `cli/test/rewind.test.ts` 1 条）：
 真 runner + 真影子 git + 真会话日志，钉住「快照记位置 / 零迁移 / 文件回到那一刻 / 对话分叉成前缀 / 源逐字节未变 /
 取**最早**后继快照（有多条时）/ 无后继 ⇒ 文件不动且如实说明 / 回合中间与越界 ⇒ 拒且文件未动 / CLI 三类用法错 ⇒ 42」。
 

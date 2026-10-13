@@ -22,7 +22,7 @@ import {
 } from '@daluo/core'
 import type { IgnoredEventInfo, McpCallContext, MemoryStores, Tool } from '@daluo/core'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
-import { globalSettingsFile, loadProjectDocs } from '@daluo/core/internal'
+import { globalSettingsFile, interruptedCallsReport, loadProjectDocs } from '@daluo/core/internal'
 import { pricingFromSettings } from './usage.ts'
 
 /** 工具名（只在 CLI 与测试引用——它不是 agent 面工具，故不进 core 的 names.ts）。 */
@@ -170,6 +170,8 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
               },
               // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声——走 MCP 的 warning 通知
               // （与工具失败同一出口），宿主的日志里能看到「会话链少了一段」。
+              // 上一回合没跑完的调用（G3-16）：走 MCP warning 通知（与工具失败同一出口）
+              onInterruptedTurn: (info) => mcp.notify('notifications/message', { level: 'warning', data: interruptedCallsReport(info.calls) }),
               onIgnored: (info: IgnoredEventInfo) => mcp.notify('notifications/message', {
                 level: 'warning',
                 data: `⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`,

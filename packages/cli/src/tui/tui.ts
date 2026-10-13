@@ -11,6 +11,7 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, TokenEstimator, type IgnoredEventInfo, type MemoryStores,
 } from '@daluo/core'
+import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
@@ -108,6 +109,8 @@ function runOpts(s: Session) {
     stream: true,
     // 续跑的一致性告知（G3-19）：本版本不认识的条目被跳过时出声——
     // TUI 的面板没有通知位，故与 G3-20 的跨 worktree 提示同路走 stderr（不污染面板）。
+    // 上一回合没跑完的调用（G3-16）：走 stderr（面板没有通知位，与 G3-20 的提示同路）
+    onInterruptedTurn: (info: CloseInterruptedTurnResult) => process.stderr.write(`${interruptedCallsReport(info.calls)}\n`),
     onIgnored: (info: IgnoredEventInfo) => process.stderr.write(
       `  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）\n`,
     ),

@@ -13,7 +13,7 @@ import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
-import { globalSettingsFile, serializeEvent } from '@daluo/core/internal'
+import { globalSettingsFile, interruptedCallsReport, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
@@ -331,6 +331,8 @@ async function main() {
       onTruncated: (info) => console.error(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续`),
       // 「比代码新」的条目被跳过也告知（G3-19）：不静默丢，用户知道链路里少了一段（spec/session-lifecycle.md 演进）
       onIgnored: (info) => console.error(`  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`),
+      // 上一回合没跑完的调用（G3-16）：把它摆到用户面前，才能选重跑 / 改参数 / 忽略（此前只有模型看得见）
+      onInterruptedTurn: (info) => console.error(interruptedCallsReport(info.calls)),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead

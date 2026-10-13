@@ -89,6 +89,22 @@ describe('产品入口：计划模式档不得缺席', () => {
  * 局限（如实标注，同上）：它只证明「引用了 `onIgnored`」，不证明运行时真的传到了 runner——
  * 后者由 `packages/core/test/agent/resume-consistency.test.ts` 的端到端判据覆盖（互补而非替代）。
  */
+/**
+ * **上一回合没跑完的调用必须摆到人类面前**（`G3-16`，spec/session-lifecycle.md 演进 P0-5 + 本片）。
+ *
+ * 同一道理由（入口不接 = 没接）：`RunInput.onInterruptedTurn` 只在真闭合过时回调，五入口都要把它说出来，
+ * 否则「重跑 / 修改 / 忽略」这三个选项对用户根本不存在。局限同上：只证明**引用**，行为由
+ * `core/test/agent/interrupted-resume.test.ts` 与 CLI 的 `session.test.ts` 覆盖。
+ */
+describe('产品入口：上一回合没跑完的调用要摆到人类面前', () => {
+  for (const { name, file } of ENTRIES) {
+    it(`★ ${name} 接上 onInterruptedTurn（重跑/修改/忽略才可选）`, () => {
+      const code = readFileSync(file, 'utf8')
+      expect(code, `${name} 未接 onInterruptedTurn——用户看不见上一轮哪次调用没跑完（G3-16）`).toMatch(/onInterruptedTurn/)
+    })
+  }
+})
+
 describe('产品入口：续跑跳过的「比代码新」条目必须出声', () => {
   for (const { name, file } of ENTRIES) {
     it(`★ ${name} 接上 onIgnored（不静默丢一段链）`, () => {

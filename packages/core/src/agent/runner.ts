@@ -5,7 +5,7 @@
 import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { claimWriterLock } from '../session/writer-lock.ts'
-import { closeInterruptedTurn } from '../session/recovery.ts'
+import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../session/recovery.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { applyEssenceGate } from '../memory/essence-gate.ts'
@@ -291,6 +291,12 @@ export interface RunInput {
    */
   onIgnored?: (info: IgnoredEventInfo) => void
   /**
+   * 本次 run 开头**闭合了上一回合的撕裂调用**时告知（`G3-16`）——只在**真闭合过**时回调（幂等 no-op 不吵）。
+   * 与 `onTruncated`/`onIgnored` 同一条「不静默」的纪律：上一轮没跑完的调用，用户有权当场看见并选择
+   * 重跑 / 改参数 / 忽略（此前只有模型看得见）。
+   */
+  onInterruptedTurn?: (info: CloseInterruptedTurnResult) => void
+  /**
    * 技能注册表（spec/skill.md）：装配方注册 provider 后传入，runner 用其列出候选并装配 skill 工具。
    * 缺省不装配 skill 工具（无注册表 = 模型看不到，免空转）。来源对 runner 透明（分层）。
    */
@@ -526,7 +532,8 @@ export class AgentRunner {
     // 遗下的悬空 tool-call 补成「结果未知」并注入中断提示。**幂等**（已平衡 ⇒ 一个事件都不 append），
     // 故放在这里一次覆盖所有入口（CLI run/chat/tui + server）——同一个 run 内 request 与 tool-dispatch
     // 是同步相位，所以「开新 run 时仍悬空」只可能来自被中断的上一回合。
-    await closeInterruptedTurn(log)
+    const 恢复 = await closeInterruptedTurn(log)
+    if (恢复.calls.length > 0) input.onInterruptedTurn?.(恢复) // 只报给调用方；报告文案由调用方选（各面出口不同）
     // `--plan`（spec/plan-mode.md 演进节）：入口显式置位——进日志（重放一致），不是进程内开关。
     // 放在 prompt 之前：本轮从第一轮就是计划模式（只读护栏 + 收敛链全生效）。
     // 计划模式档位（spec/plan-mode.md 演进节「auto 档」）：always 无条件；auto 命中判据才进；
@@ -833,6 +840,8 @@ export class AgentRunner {
               ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
               // 「比代码新」的条目被跳过也告知（成员会话同样是真会话，G3-19）
               ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),
+              // 成员会话同样可能有上一轮没跑完的调用（`G3-16`）
+              ...(input.onInterruptedTurn ? { onInterruptedTurn: input.onInterruptedTurn } : {}),
               ...(input.tokenEstimator ? { tokenEstimator: input.tokenEstimator } : {}),
             })
             return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）

@@ -232,10 +232,46 @@ sirius-base `packages/sdk/src/event/interrupted-turn.ts` 的 `interruptedTurnClo
 
 - 判据 +8（`core/test/session/recovery.test.ts`）：★**先证明洞存在**（闭合前 assistant 有 `tool_calls`、
   请求里 0 条 tool 消息）→ 闭合后每个调用都有响应 / 幂等（第二次 no-op、事件数不变）/ 已平衡日志 no-op
-  且不注入提示 / 中断提示含三条要点与工具名 / payload 如实覆盖两种可能 / 写进日志且 restore 后重放同态 /
+  且不注入提示 / 中断提示含三条要点与工具名（**后补：与原参数**——`G3-16`）/ payload 如实覆盖两种可能 / 写进日志且 restore 后重放同态 /
   悬空判定只认「无结果」（有 placeholder 结果不算悬空）/ notice 纯函数。
 - 变异（「规则必红过」）：**M-A** 不写 closer（只返回）⇒ **4 红**；**M-B** 去掉幂等短路（空日志也注入提示）
   ⇒ **2 红**；**M-C** 措辞改成「假装知道没执行」⇒ **1 红**。三者退出码均 **1**，还原后逐字节一致、8 全绿。
+
+## 演进：把「没跑完的调用」摆到人类面前（`G3-16`，2026-10-13）
+
+**上游条目**（`TODO.md:1413`，来源 `C§5.4`/`C§11.4`）：gemini `/restore` 会「**重新提出原来那个工具调用**」，
+让你选**重跑 / 修改 / 忽略**。
+
+**勘察结论（本片的关键判断，与「现状：无」不符）**：**模型侧的那半早就有** —— P0-5 已把悬空调用闭合为
+「结果未知」并注入中断提示，而那条 `message/assistant`（含 `tool_calls` 与**原参数**）本来就留在请求里
+⇒ **模型自己就能重跑或改参数**。**缺的是人类面**：用户看不见「上一轮到底哪次调用没跑完、参数是什么」，
+于是「选重跑/修改/忽略」无从谈起（**进程崩溃**那种场景最糟：用户根本不在场）。
+
+**落法**（三处，都不新开执行路径）：
+
+- **`CloseInterruptedTurnResult.calls`**（`session/recovery.ts`）：id / 工具名 / **参数原样**，按日志出现序。
+  单一来源 = fold 的 `toolCalls`（不从日志文本再抽一遍）。
+- **提示与人话共用一处**：`interruptedTurnNotice` 逐条摊出 `· <id> <工具名> <参数>`；
+  参数走**有界**摘要（`INTERRUPTED_CALL_INPUT_MAX_CHARS = 240`，超限**如实标「已截断，共 N 字符」**）——
+  一次 `write_file` 的参数可能是几十 KB，整段灌进提示会把上下文吃掉一块，而提示的用途只是「认出是哪一次」。
+  `calls[].input` 永远**原样**（要重跑/改参数靠它）。人类面报告 `interruptedCallsReport` 与
+  `callDigestLine` 复用同一份摘要实现。
+- **`RunInput.onInterruptedTurn`**：**只在真闭合过时**回调（幂等 no-op 不吵），五入口同源接线
+  （run/chat/tui → stderr；mcp-agent → MCP warning 通知；server → `console.warn`），
+  `cli/test/entry-wiring.test.ts` 加一道**引用**门。
+
+**回退侧的同款「重新提议」**：`revertToMessage` 用快照记下的**会话位置**回查那条 `message/assistant`，
+把「被撤销的那一步**原本要跑**的调用」放进 `reproposed`，CLI 打印出来（见 `spec/workspace-rewind.md` 第五片）。
+
+**边界（如实记）**：**本仓不自己执行工具**——执行路径只有一条（dispatch + 权限闸 + 决策点 + 结果预算），
+在 CLI 里另开一条会把这些全绕过去。「重跑」由**模型**在既有的工具循环里执行（它手里就有原调用与原参数）；
+CLI 负责的是**让这个选择对用户真实存在**（看得见 + 说得出）。
+
+**判据**：`core/test/session/recovery.test.ts` +4（原样带回 `calls` / 提示摊出参数（数据往返）/ 有界且如实标截断 /
+正控空数组）+ `core/test/agent/interrupted-resume.test.ts` 3（真 runner：真闭合回调含原参数 / 幂等零回调 / 干净会话零回调）
++ `cli/test/session.test.ts`（回退侧：被撤销那一步的原调用与**原参数**摆到输出里）。
+**变异**：M1 不返回 `calls` ⇒ **3 红**；M2 参数不截断 ⇒ **1 红**；M3 runner 不回调 ⇒ **1 红**；
+M4 `revertToMessage` 不填 `reproposed` ⇒ **2 红**。
 
 ## 演进：读侧方向感知——`ignorable` 信封 + seq 分配收敛（P0-6，2026-09-21）
 

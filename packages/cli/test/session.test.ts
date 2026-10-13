@@ -303,6 +303,10 @@ describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起
     expect(输出).toContain('文件已回到 seq 2')
     expect(输出).toContain('续跑：daluo chat --resume')
     expect(输出).toContain('源会话未动') // 「不需要 unrevert」在用户面说清
+    // ★ G3-16 的「重新提议」：被撤销的那一步原本要跑的调用（名字 + **原参数**）要摆到用户面前
+    expect(输出).toContain('原本要跑')
+    expect(输出).toContain('c1 read_file')
+    expect(输出).toContain('{"path":"a.ts"}') // 参数**原样**（数据往返，不是一句空话）
     const 新名 = 输出.match(/s-\d+\.jsonl/g)!.at(-1)!
     const 新 = await EventLog.restore(resolveResumeTarget(新名, h.cwd))
     expect(新.snapshot().at(-1)!.seq).toBe(2) // 前缀只到 seq 2

@@ -33,6 +33,7 @@
  */
 import { EventLog } from './event-log.ts'
 import { forkSession, LifecycleUserError, selfContainedBoundaries } from './lifecycle.ts'
+import type { InterruptedCall } from './recovery.ts'
 import { listCheckpoints, restoreCheckpoint } from '../workspace/snapshot.ts'
 
 export interface RevertToMessageOptions {
@@ -60,6 +61,14 @@ export interface RevertToMessageResult {
   fileRestore?: { checkpoint: string; checkpointSeq: number; label: string; restored: string }
   /** 为什么**没动**文件（如实记，绝不静默；缺省 undefined = 真恢复了）。 */
   fileRestoreSkipped?: string
+  /**
+   * 被撤销的那一步**原本要跑**的调用（上游 `G3-16`「重新提议原工具调用」）——来自 checkpoint 记下的
+   * **会话位置**那条 `message/assistant` 的 tool-call 块。空 = 那条快照没有工具调用（或没有位置）。
+   *
+   * 有了它，「重跑 / 修改 / 忽略」才是**可执行的选择**：用户看得见原调用与**原参数**。
+   * **本仓不自己执行它**：执行路径只有一条（dispatch + 权限闸），在这里另开一条会绕过权限与会话真相。
+   */
+  reproposed: readonly InterruptedCall[]
 }
 
 /** `seq > toSeq` 里最早的那条快照（没有 ⇒ undefined）。列表按新→旧给，故取**最后一个**匹配。 */
@@ -74,6 +83,19 @@ function 最早的后继快照<T extends { seq?: number }>(checkpoints: readonly
  * **先校验、后副作用**（判据钉着）：`toSeq` 越界/不在回合边界上时**一个字节都不动**（不恢复文件、
  * 也不留半截新会话）——用户错误不该以「世界被改了一半」收场。
  */
+/** 取「会话位置 seq」那条 `message/assistant` 里的 tool-call（单一来源 = 事件日志本体）。 */
+function callsAtSeq(events: readonly { seq: number; type: string }[], seq: number): InterruptedCall[] {
+  const 命中 = events.find((e) => e.seq === seq)
+  if (命中 === undefined || 命中.type !== 'message/assistant') return []
+  const content = (命中 as { content?: readonly { type: string; toolCallId?: string; toolName?: string; input?: unknown }[] }).content ?? []
+  const out: InterruptedCall[] = []
+  for (const part of content) {
+    if (part.type !== 'tool-call') continue
+    out.push({ toolCallId: part.toolCallId ?? '', toolName: part.toolName ?? '', input: part.input })
+  }
+  return out
+}
+
 export async function revertToMessage(opts: RevertToMessageOptions): Promise<RevertToMessageResult> {
   // ① 校验（纯读）：越界 / 回合边界 —— 复用 fork 的既有校验口径（单一来源，不另写一套）
   const source = await EventLog.restore(opts.sourceFile)
@@ -144,6 +166,8 @@ export async function revertToMessage(opts: RevertToMessageOptions): Promise<Rev
 
   return {
     forkFile: opts.newFile, sourceFile: opts.sourceFile, toSeq: opts.toSeq,
+    // 被撤销的那一步原本要跑什么（`G3-16` 的「重新提议」）——快照记的位置 = 那条 assistant 消息的 seq
+    reproposed: fileRestore === undefined ? [] : callsAtSeq(events, fileRestore.checkpointSeq),
     ...(fileRestore ? { fileRestore } : {}),
     ...(fileRestoreSkipped !== undefined ? { fileRestoreSkipped } : {}),
   }
