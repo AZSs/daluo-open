@@ -75,11 +75,13 @@
 - **规则必红过（硬要求）**：新增或修改任何闸（检查脚本、快照、断言、结构门）**必须附一次「塞违规样本 → 它变红」的记录**，写进 commit message；**没红过不算加过这条闸**。
   - 为何是硬要求：claudecode 的 `bootstrap-isolation` 规则自述只查 `./` 与 `/` 前缀 → `state.ts` 两处运行时导入长期逃过检查；本仓 `check:erasable` 原 `ROOTS` 只有 `packages` → 而 8 条 `node scripts/*.ts` 直跑命令（`build`/`verify:sdk`/`api:surface`/`tool:usage`…）下的 scripts 里写 `enum` **能过闸却会在运行时崩**（探针复现后修）。
   - 怎么做：闸要**自证能失败**。`check-erasable` 已内置两道——①自检：拿已知非法的 `enum` 跑一次 strip，没抛错即报「闸门失效」（退出码 **2**，与「发现违规」的 **1** 区分）；②扫描数下限：防「空集上的真命题」（扫到 0 个文件也会打印 ✓ 的假通过）。新增闸照此办理。（第二道先例：`check:templates` —— 抓 `ui.ts` 里嵌进模板字面量的 CSS/HTML/JS 中**没转义的反引号**，判据是「模板提前闭合」而不是「找游离反引号」；后者要写文本状态机，本仓实测**误报**（中文注释里的单引号会把它带跑偏），改成「收尾必须在行首」也不行——本仓有 19 处正当写法把收尾写在行中。）
-- **提交前检查清单**（四条都要满足才 commit）：
+- **提交前检查清单**（五条都要满足才 commit）：
   1. `npm run check` 全绿（typecheck + 确定性测试，**不含**真实冒烟）；
   2. 本次能力已在 `TODO.md` 标记 + spec 已同步；
   3. 无「留口 / stub / 后续接」残留（源码 grep 确认）；
   4. 若本次动了闸（检查脚本 / 快照 / 断言 / 结构门），commit message 里**有「违规样本 → 变红」的记录**（含退出码）。
+  5. 若本次修的是**已跑出去的缺陷**（用户/下游踩到，或真跑验收才暴露 —— 不是开发期自检抓到的），
+     按 `spec/postmortem.md` 的六段体例补一篇 `postmortem/NNNN-*.md`，**时间线每条带一个可机验证据**。
 - **真实冒烟与提交分离**：真实 LLM 测试（`*.smoke.test.ts`）非确定，**不进 pre-commit**（会随机误拦，逼人 `--no-verify`）。用 `npm run test:smoke` 单独跑，用途 = 验收证据（改完跑一次，结论记入 TODO）。
 - **测试并发缺省 50% 核**（`vitest.config.ts` 的 `maxWorkers`；`DALUO_TEST_MAX_WORKERS` 可覆盖为 `100%` 或整数）。
   为什么不用满核：本仓测试大量起真子进程（CLI/server/terminal/bash e2e、各起一次 `tsc` 的 `api-surface`），
