@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { worktreesDirOf } from '../../src/session/project-paths.ts'
-import { createWorktree, listWorktrees, removeWorktree, resetWorktree } from '../../src/workspace/worktree.ts'
+import { createWorktree, listWorktrees, removeWorktree, resetWorktree, worktreeDiskUsage } from '../../src/workspace/worktree.ts'
 
 /**
  * git worktree 隔离（`spec/workspace-worktree.md`；`G3-26` / `P0-13` 第一步）。
@@ -204,5 +204,37 @@ describe('worktree 原语（G3-26 / P0-13）', () => {
     const bad = await resetWorktree({ cwd, name: '../x' })
     expect(bad.ok).toBe(false)
     if (!bad.ok) expect(bad.code).toBe('invalid-name')
+  })
+})
+
+describe('隔离根占用一览（G3-23 第四件）', () => {
+  it('★ 一个 worktree 的占用量得出来，且**合计 = 各项之和**', async () => {
+    const cwd = await tempGitRepo() // 真 git 仓库（带一个提交）
+
+    const one = await createWorktree({ cwd, name: 'w1' })
+    expect(one.ok).toBe(true)
+    if (!one.ok) throw new Error(one.message) // 收窄类型（expect 不做类型收窄）
+    await writeFile(join(one.worktree.path, 'big.txt'), 'x'.repeat(4096), 'utf8')
+
+    const usage = await worktreeDiskUsage({ cwd })
+    expect(usage.ok).toBe(true)
+    expect(usage.roots.map((r) => r.name)).toEqual(['w1'])
+    expect(usage.roots[0]!.bytes).toBeGreaterThanOrEqual(4096) // 真的量了（不是恒 0）
+    expect(usage.totalBytes).toBe(usage.roots.reduce((n, r) => n + r.bytes, 0))
+  })
+
+  it('★ 没有 worktree ⇒ ok、空表、合计 0（不是失败）', async () => {
+    const cwd = await tempGitRepo()
+    const usage = await worktreeDiskUsage({ cwd })
+    expect(usage.ok).toBe(true)
+    expect(usage.roots).toEqual([])
+    expect(usage.totalBytes).toBe(0)
+  })
+
+  it('不是 git 仓库 ⇒ ok:false + 具名理由（永不抛）', async () => {
+    const cwd = await tempPlainDir() // 不是 git 仓库
+    const usage = await worktreeDiskUsage({ cwd })
+    expect(usage.ok).toBe(false)
+    expect(usage.reason).toBeTruthy()
   })
 })

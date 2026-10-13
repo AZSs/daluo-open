@@ -19,11 +19,12 @@
  * 引擎只负责**快照与回退**；自动打点在 `mutation-checkpoint.ts`，用户入口在 `packages/cli/src/rewind.ts`。
  */
 import { execFile } from 'node:child_process'
-import { mkdir, readdir, stat } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { shadowGitDirOf } from '../session/project-paths.ts'
 import { byKey } from './keyed-serial.ts'
+import { directoryBytes } from './dir-size.ts'
 
 /** 单文件上限：超过就不快照（对齐 opencode 的 2MB 未跟踪文件跳过）。 */
 export const SNAPSHOT_MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -231,28 +232,6 @@ export interface SnapshotCost {
   reason?: string
 }
 
-async function dirBytes(dir: string): Promise<number> {
-  let total = 0
-  let entries
-  try {
-    entries = await readdir(dir, { withFileTypes: true })
-  } catch {
-    return 0
-  }
-  for (const entry of entries) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) total += await dirBytes(path)
-    else if (entry.isFile()) {
-      try {
-        total += (await stat(path)).size
-      } catch {
-        // 读不到就跳过这一项（代价统计不该因为一个文件失败而归零/抛出）
-      }
-    }
-  }
-  return total
-}
-
 /** 量一次代价（纯读；`env` 注入给判据）。 */
 export async function snapshotCost(input: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<SnapshotCost> {
   const { cwd } = input
@@ -262,7 +241,7 @@ export async function snapshotCost(input: { cwd: string; env?: NodeJS.ProcessEnv
     [`--git-dir=${shadow}`, 'rev-list', '--count', 'HEAD'],
     { cwd, ...(env ? { env } : {}) },
   )
-  const bytes = await dirBytes(shadow)
+  const bytes = await directoryBytes(shadow)
   if (!count.ok) {
     // 还没有提交（或 git 不可用）：条数记 0，理由如实带出——**不假装**「0 个快照所以没代价」
     return { ok: false, checkpoints: 0, bytes, reason: count.stderr.trim() || '还没有快照（影子仓库不存在或没有提交）' }
