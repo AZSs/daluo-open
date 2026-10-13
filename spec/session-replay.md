@@ -154,3 +154,44 @@ export function renderSession(events: readonly SessionEvent[]): string
 - **2026-10-10（本片）**：`replayFile` + `renderSession` 落地；`daluo ls` / `daluo usage` 由
   `EventLog.restore` 改走只读入口 —— **只读命令第一次真的不改文件**；「会话真相 = 事件日志」第一次有
   **真数据**的端到端验收（此前只在两条手写事件上验过）。
+
+## 演进：**录制会话回放**夹具 + 所有权约定（`G10-10`，2026-10-13）
+
+上游（dsh `test-support/session-snapshot` + `pnpm run test:snapshot`（真 profile 启动、**keyless 重放**）
++ `snapshots/AGENTS.md` 的**所有权约定**）要两件事。本仓**不引新框架**，落成：
+
+### 决策 1：一份**冻结的真日志**当夹具（就是「录制」）
+
+- 夹具：`packages/core/test/fixtures/session-recorded-v1.jsonl` —— 由 `scripts/record-session-fixture.ts`
+  用**真 `AgentRunner` + 脚本化 LLM**（离线、**不要 key**）跑出来的**一次真会话**，含一轮真正的
+  工具往返（read → write → 收尾），并且走的是 `env.cwd` 的真实装配路径。
+- **为什么是「一次真跑的冻结件」而不是可复算的产物**：事件 `ts` 取自真实时钟
+  （`new Date().toISOString()`）⇒ **重录必然得到不同字节**。所以夹具的价值就是**冻住一份老日志**。
+- **固定工作区路径**（`/tmp/daluo-recorded-fixture`，不是 `mkdtemp`）：夹具会记下 workspace 路径与工具结果里的
+  文件名，随机临时目录会让冻结件带上「谁在哪台机器上录的」这种噪音。
+
+### 决策 2：判据钉三件事（`core/test/session/recorded-replay.test.ts`，4 条）
+
+1. ★ **夹具没被顺手改**：sha256 前缀对得上；要重录就跑脚本并**显式更新常量**（顺手改夹具当场红）。
+2. ★ **零迁移可读**：`EventLog.restore` 成功 + 事件序列与 `seq` 链逐条对得上（只读向前兼容的**真数据回归**）。
+3. ★ **重放 ≡ 当时**：`foldToLlmMessages` 折出的请求与原会话一致 —— 角色序列、用户原话、**动态上下文块**
+   （`context/injected` 折成的 user 侧消息）、两次工具调用的**原参数**、最终文本，且两次调用都有配对结果（请求合法）。
+4. ★ **规范化重序列化 ≡ 磁盘正文**：`renderSession(replayFile(f).events)` 与磁盘去掉版本头后**逐字相同**
+   （「重放没有在理解的过程中改写它」）。
+
+### 决策 3：所有权约定（就近放，仓根不堆「快照大锅」）
+
+- **夹具放读它的判据旁边**（`packages/core/test/fixtures/`），**owner = 读它的那条判据**；
+  上游那句「顶层目录留给会话驱动用例、其他期望输出归 owner-local」在本仓的等价物就是这条**就近原则**。
+- **重录姿势写进判据的注释里**（`node scripts/record-session-fixture.ts --write` → 更新 sha 常量 → 提交说明写清为什么重录）。
+- 本仓**没有**共享的快照目录：期望类文件（`core/api-surface.json` / `protocol/surface.json` /
+  `scripts/source-budget.json` 等）本来就**各在自己 owner 的包/脚本旁边**，且各自有对账判据 —— 不另立一套。
+
+### 边界（如实记）
+
+**不做「真 provider 的录制回放」**：那要先花一次真 key、并把 provider 的原始响应冻进仓；
+本仓的 mock 是**手写的脚本化 LLM**（形状照真 provider）。这条判据的价值**不在**「复现某次线上回答」，
+而在「**冻住一份真会话，证明将来的改动没有把老日志读坏/折坏**」。
+
+**变异（真跑，两条全红）**：**M1** 改夹具一个字节 ⇒ **4 条全红**（sha / 零迁移 / 重放 / 对账都看得见）；
+**M2** 让 `renderSession` 丢掉行校验和 ⇒ **对账那条红**。
