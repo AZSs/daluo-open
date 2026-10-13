@@ -7,7 +7,7 @@
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
-import { POLICY_DENY_PREFIX } from './denial.ts'
+import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
 import { permissionOptionsFor, type PermissionOption, type RiskLevel } from './permission-options.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
@@ -416,7 +416,7 @@ export async function executeCall(
   let input: unknown = 带调用号
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
-    return finish({ error: `${POLICY_DENY_PREFIX}${pre.reason}` })
+    return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}${pre.reason}`, pre.reason)) // 结构 + 人读文案（G10-25）
   }
   if (pre.kind === 'ask' && 会话已授予(pre, sessionGrants, call.toolName)) {
     // 本会话此前批过「总是允许」这个工具 ⇒ 不再打断（兑现的正是那个按钮的字面承诺）
@@ -434,7 +434,7 @@ export async function executeCall(
       ...(askPermission !== undefined ? { askPermission } : {}),
       ...(permissionOrigin !== undefined ? { permissionOrigin } : {}),
     })
-    if (结果.kind === 'deny') return finish({ error: 结果.error })
+    if (结果.kind === 'deny') return finish(asPolicyDenied(结果.error)) // deny 一律带结构化 code（识别不靠文案）
     if (结果.kind === 'complete') return finish(结果.output)
     input = 结果.input
   } else if (pre.kind === 'allow') {
