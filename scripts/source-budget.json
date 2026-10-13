@@ -1,11 +1,11 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7364,
+    "packages/server/src/ui/page.js": 7366,
     "packages/server/src/server.ts": 4133,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1263,
-    "packages/core/src/session/event/schema.ts": 1074,
+    "packages/core/src/session/event/schema.ts": 1099,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -64,6 +64,20 @@
       "from": 4129,
       "to": 4133,
       "reason": "G3-16：服务端 chat 的 `runner.run` 接上 `onInterruptedTurn`（+2 行接线 + 2 行理由注释），上一回合没跑完的调用经 `console.warn` 出声（与既有出口同一档）。不接等于服务端用户永远看不到那三个选项。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1074,
+      "to": 1099,
+      "reason": "G3-06 外部会话导入（spec/external-import.md）：新增事件类型 session/imported（源文件 / 格式闭集 / 源会话 id / 游标条目数 / digest，+25 行 = 契约注释与字段 + union 一行 + 类型导出）。它是导入的**可重放事实**：resync 的去重与「源被改写」判定都读最新一条（last-wins，与 session/renamed 同款）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7364,
+      "to": 7366,
+      "reason": "G3-06：会话流里给 session/imported 一行标签（「导入自 <文件>（<格式>，N 条）」）——「这段历史从哪来」是读者要先知道的事；不表态就会落到兜底印原始 type（event-render-coverage.test.ts 那道门也拦着）。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
