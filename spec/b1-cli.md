@@ -165,3 +165,23 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
   由 `parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format'] })` 处理（`args.ts` 的
   `VALUE_OPTIONS` 改为**导出**，供子命令增量注册——不再抄第二份带值选项清单）；usage 文本同步列上。
 - **`text` 档（缺省）行为逐字不变**（含 `日志: <path>` 仍在 stdout）——老档没有被顺手改掉。
+
+### 演进：`--debug` 调试通道（2026-10-13，`TODO.md` 的 `G8-09`）
+
+上游三家都有 debug 入口（claudecode `--debug`、`/debug-config`；codex `debug *`）。daluo 此前**没有统一的调试开关**——
+要看「这一轮用的哪个模型、烧了多少 token、缓存为什么断」得去翻会话日志（`daluo log`）或自己 parse `stream-json`。
+
+- **落法：只复用既有信号，不新开诊断源。** 那些事实**已经**在事件流里（`message/assistant.model` / `.usage`、
+  `prompt/cache-break`、`session/model-changed`）。`--debug` 走 `RunInput.onEvent`——**与 `--output-format stream-json`
+  用的是同一条接缝**——把它们翻成一行一条写 **stderr**（`packages/cli/src/debug-channel.ts` 是纯格式化器，可单测）。
+- **两条硬边界（有意）**：
+  ① **不出正文 / 思维链**——只出模型名、token 计数、缓存断裂的**指纹**；调试通道一旦能出内容，它就成了泄漏面。
+  ② **不认识的事件不发声**（`debugLine` 对其余类型返回 `undefined`）——否则它会慢慢长成「第二份阅读视图」，
+     而本仓明令禁止同一语义两张表（`spec/session-log-inspect.md` 的同一条理由）。
+- **通道卫生**：诊断行**只写 stderr**。与 `stream-json` **可叠加**（那条仍只写 stdout）；`text` 档 stdout 逐字不变。
+- **缺省关**：不开 `--debug` 时**一行都不多**（阴性对照已入判据）。
+- **判据**：`packages/cli/test/debug-channel.test.ts`（5 条：模型 + 计数、含缓存命中；**不出正文**；没账不编；
+  模型切换 / 缓存断裂各一行；其余事件不发声）+ `packages/cli/test/debug-e2e.test.ts`（**真子进程**：`[debug]` 只在 stderr、
+  stdout 干净、不开 `--debug` 时零行）。
+- **边界（如实记，本片未做）**：只有 `daluo run` 接了 `--debug`；**`chat` / `tui` 与 `/debug-config` 未接**
+  （chat 的 run 选项在 `chatLoop` 内部，要穿一层；tui 有自己的渲染器）。故 `TODO.md` 的 `G8-09` **保持未勾**、标半落。

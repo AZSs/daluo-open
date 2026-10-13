@@ -53,7 +53,7 @@
   - `G10-14` lint 配置钉定 —— 全仓**没有** lint 配置/脚本（不是「有脚本没配置」那个上游形态）；本仓以 typecheck + 6 道闸 + erasable 检查替代。
 - **`G3-40` 已落（2026-10-13，纯文档契约）**：真缺口是「**没说清谁对什么负责**」——上游要的是免责声明，而 daluo 早有**向前兼容承诺**（`session-event.md:87-88`）。补法不是抄免责，而是写清**对内**向前兼容 + **对外不承诺第三方直接解析 JSONL**（对外契约走 SDK / CLI 结构化输出 / HTTP API 三处）。
 - **`G10-07` 定论 = 路线不同（**不是**「无」，已收窄）**：daluo 有 **8 个 `check:*` + 2 个 `verify:*`**，且**每条闸必须自证会红**（`check:gates`/`G10-13`）——上游「60 个」是**数量**指标。逐类别映射后**真没覆盖的只剩「配置合法性门」**（settings/env 坏值只有运行时 fail loud）；JSDoc/目录新鲜度已拆到 `G7-30`；i18n N/A。
-- **`G8-09` 定论 = 真缺口（小，已精确化现状）**：无统一 debug 开关，但已有 `daluo log` / `doctor` / `DALUO_INVARIANTS` / `--output-format stream-json` / `prompt/cache-break`；缺的是一个统一的 `--debug` 面（级别/脱敏/去处需设计取舍，不照抄上游形状）。
+- **`G8-09` 定论 = 真缺口（小，已精确化现状）**：无统一 debug 开关，但已有 `daluo log` / `doctor` / `DALUO_INVARIANTS` / `--output-format stream-json` / `prompt/cache-break`；缺的是一个统一的 `--debug` 面（级别/脱敏/去处需设计取舍，不照抄上游形状）**半落（2026-10-13，`spec/b1-cli.md` 演进节）**：`daluo run --debug` 已落（复用 `RunInput.onEvent`；只出模型/计数/缓存断裂指纹，**不出正文**、走 stderr、缺省关），**chat/tui 与 /debug-config 未接** ⇒ 条目保持未勾。
 - **本次未定论（需单独勘察）**：`G8-23` 前端是否重复实现 fold（`page.js` 7350 行里**没有** `foldEvent`/`foldSession`，但页面确实持有事件、自行派生视图——要与 `spec/session-replay.md` 的「规范渲染唯一处」对齐口径才判得了）；
   `G10-19`/`G10-20`/`G10-21` 测试盲区与冒烟 key-gated（**premise 已核实为真**：21 处 `skipIf(!hasKey)`）——它们不是假待做，是真已知限制，**要不要补是取舍**，不该混进「假待做」里。
 - **收口（已做，同日）**：上面 9 条「假待做」逐条补了「由谁覆盖」的验收映射并勾选；2 条「有意不做」移出 `TODO.md`（原文逐字保留在 `TODO-archive/2026-10.md`）——总条目 **495 → 493**，① 的条目数 **108 → 106**（G10 38 → 36），完成数 **24 → 33 / 106**。
