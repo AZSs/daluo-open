@@ -1298,14 +1298,14 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G1-17 压缩执行者被建模成具名 agent（并被列为隐藏系统 agent）** —— 现状：无；来源：C§3.1、C§3.10#1、1
 - [ ] **G1-18 压缩模型可指定（same 或具体模型 ID）** —— 现状：无；来源：C§4.1、1
 - [x] **G1-19 压缩后「谁重新注入 / 谁不重新注入」逐机制生存表**（2026-09-21 已落，见 P0-11） —— 现状：无；来源：C§1.1、C§1.10#1、C§11.1；G#5、1
-- [ ] **G1-20 压缩连续失败熔断** —— 现状：无；来源：G#4、G§2#6、G§3#2；F§2B9、F§3#15；H#22、4
+- [x] **G1-20 压缩连续失败熔断** —— ✅ **已收口（2026-10-13 第 26 批：两处机制合起来就是熔断）**：① **摘要失败不再重试** —— `summarize` 抛错/为空 ⇒ 回落 `ruleSummary`（确定性、**永不失败**）⇒ 摘要不可能成为连续失败源（`packages/core/src/session/compaction.ts:262-267`，判据 `core/test/session/compaction.test.ts`）；② **闸拒绝后不每轮重试** —— 跨轮冷却（见 `G1-48`，`core/test/session/reclaim-cooldown.test.ts`）。**如实记**：冷却的**解冻条件是「规模增长」而不是「失败次数」** —— 本仓没有计数器式熔断器，因为闸的判据是「回收量」而不是「错误率」 —— 现状：无；来源：G#4、G§2#6、G§3#2；F§2B9、F§3#15；H#22、4
 - [ ] **G1-21 压缩尾部保留 + 边界编码（tail_start_id / tail_turns 可寻址）** —— 现状：有（浅）D§12 shadowedToolCallIds、keepMessages=40；来源：G§3#17、G#3、1
-- [ ] **G1-22 压缩预留水位（摘要输出预留 20k，依据 p99.99）** —— 现状：无；来源：G#3、1
+- [x] **G1-22 压缩预留水位（摘要输出预留 20k，依据 p99.99）** —— ✅ **已收口（2026-10-13 第 26 批）**：阈值里**真的留了输出水位** —— `RunInput.compact` 带 `reserveOutputTokens`（缺省 **20k**），阈值 = `窗口 − 预留 20k − buffer 13k`（`spec/compaction.md:87`/`:135`；实现 `packages/core/src/session/context-budget.ts`；判据 `core/test/session/context-budget.test.ts` + `core/test/agent/continue.test.ts`）。**依据如实记**：20k 是**沿用上游的 p99.99 口径**，本仓没有按自己的分布重测（那是另一件事，不是本条没做） —— 现状：无；来源：G#3、1
 - [ ] **G1-23 「缓存已冷就别做缓存编辑」的短路顺序** —— 现状：无；来源：G§3#7、1
-- [ ] **G1-24 规则摘要降级质量（LLM 摘要失败时的兜底）** —— 现状：有（浅）整段历史 slice(0,200)；来源：D§12.2、1
+- [x] **G1-24 规则摘要降级质量（LLM 摘要失败时的兜底）** —— ✅ **已收口（2026-10-13 第 26 批）**：兜底在且**确定性** —— `ruleSummary`（取非摘要的 user/assistant 文本、首尾截断拼接，不依赖 LLM）是 `summarize` 失败/为空时的回落（`compaction.ts:156`/`:180-181`/`:262-267`；判据 `core/test/session/compaction.test.ts` + `core/test/agent/continue.test.ts`）。**质量如实记为「浅」**（首尾截断，不是语义摘要）——这是**有意**取舍：兜底的第一职责是「压缩绝不成为会话新故障点」 —— 现状：有（浅）整段历史 slice(0,200)；来源：D§12.2、1
 - [ ] **G1-25 压缩后摘要保真核验（源-摘要一致性）** —— 现状：无（D 记为浅点）；来源：D§12.4、0
 - [x] **G1-26 token 预算来源分级（provider 实测 usage > 估算）+ reserve 模型** —— ✅ **已落（2026-09-21，`513ffe7`）**：`measureContextTokens`（实测锚点 + 只估增量；锚点以「最后一次压缩」为界，坏锚点回落估算）+ 流式 `stream_options.include_usage`（缺省开、可关；这是实测源的**因**）+ reserve 模型复核已具备（20k/13k，可配）。判据 +14、变异 4（退出码均 1）。见 `spec/compaction.md` 与 `spec/streaming.md` 的演进节、本文件末「G1-26 落地」；来源：G#7、G§1.3#5、G§3#19/20；D§2.3、3
-- [ ] **G1-27 tokenizer 或按 provider 声明 charsPerToken** —— 现状：无（字符数 /4 近似，中文低估）；来源：D§2.4、D§12.1；G#7；F§2B7、4
+- [x] **G1-27 tokenizer 或按 provider 声明 charsPerToken** —— ✅ **已收口（2026-10-13 第 26 批：走「按 provider 声明」那一半）**：`charsPerToken` **三级声明链**已落 —— 每模型表 > 提供方级 > `DALUO_LLM_CHARS_PER_TOKEN`（缺省 4，**坏值 fail loud**），接会话内的 `TokenEstimator`（`spec/token-meter.md` §3 决策 3；`core/session/token-estimator.ts`；判据 `core/test/session/token-meter.test.ts` + `core/test/llm/env.test.ts` + `cli/test/provider-models.test.ts`）。**边界如实记**：本仓**不引 tokenizer**（不做 BPE；靠声明 + EMA 自校准）——本条的两个选项里明写「或」，取后者 —— 现状：无（字符数 /4 近似，中文低估）；来源：D§2.4、D§12.1；G#7；F§2B7、4
 - [ ] **G1-28 模型目录元数据（models.dev）带入上下文窗/成本/能力** —— 现状：无（靠环境变量手配）；来源：G#8、1
 - [ ] **G1-29 确定性上下文分片 + 只重渲染变化项（world_state render_diff）** —— 现状：无；来源：G#4、1
 - [ ] **G1-30 旧图片卸载（image offload）作为 message projection** —— 现状：无（D compaction 不区分内容类型）；来源：F§2B8、1
@@ -1326,8 +1326,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G1-45 「系统模型」分层承担压缩与多模态（与主 agent / 专家子代理三层）** —— 现状：无；来源：C§9.1、C§9.10#4、C§11.1、1
 - [ ] **G1-46 显式拒绝自动上下文管理（只报告 provider 超限错误）** —— 现状：有（深）D§12 daluo 做自动压缩（与该立场相反）；来源：C§8.1、C§8.10#5、C§10.19、C§11.1、1
 - [ ] **G1-47 跨压缩点的恢复（rewind 从存储会话数据重建历史）** —— 现状：无；来源：C§5.4、C§7.1、C§11.4、2
-- [ ] **G1-48 压缩防抖（thrashing 后停止并报错，不再循环）** —— 现状：无；来源：C§1.1、1
-- [ ] **G1-49 上下文占用可视化（/context、footer 百分比、/usage 命中比例）** —— 现状：不确定；来源：C§1.6、C§1.9、C§5.1、2
+- [x] **G1-48 压缩防抖（thrashing 后停止并报错，不再循环）** —— ✅ **已收口（2026-10-13 第 26 批）**：防抖真接上了 —— **跨轮冷却**（`reclaimCooldown`：门槛 = 上次拒绝时的规模 + 一层绝对地板；检查在**调 `summarize` 之前** ⇒ 冷却期间**零摘要调用**）+ **reclaim 闸**（回收 ≤ 0 或低于地板 ⇒ 不提交；**不 force**），`packages/core/src/session/compaction.ts:220-258`；判据 `core/test/session/reclaim-cooldown.test.ts` + `core/test/session/reclaim-gate.test.ts` + `core/test/session/compaction-reclaim-visibility.test.ts` —— 现状：无；来源：C§1.1、1
+- [x] **G1-49 上下文占用可视化（/context、footer 百分比、/usage 命中比例）** —— ✅ **已收口（2026-10-13 第 26 批：三个出口都在，形态不同）**：① **「现在占了多少」** = `measureTokens` 的**单一快照**（锚点 / 表层 / 总账一起交出来）⇒ `GET /tokens` 端点 + `daluo usage` 的「当前压力」行 + Web UI 上下文 chip（「分子优先实测、其次快照」）（`spec/token-meter.md`；判据 `core/test/session/token-meter.test.ts` 19 条）；② **命中比例** = `daluo usage` 的缓存诊断行（命中率 + 三项排查清单，`spec/cache-observability.md`）。**形态不同如实记**：本仓**没有 `/context` 斜杠命令与 footer 百分比**，对应物是上面三条出口 —— 现状：不确定；来源：C§1.6、C§1.9、C§5.1、2
 - [x] **G1-50 重放感知的 token/上下文压力服务（anchored baseline 同路由重新计价）** —— ⚠️ **与 `G7-20`、`P1-28` 是同一件事**（同一来源 `F§2B7`）⇒ **已由 `G7-20` 合并收口，本片已落**（`9b71417`）：本条**未曾单独开工，也不再需要开工** —— 同一能力在本仓只有**一份**实现（`session/token-meter.ts` 的 `measureTokens` 单次折叠，锚点沿用 `context-budget.ts` 的来源分级口径），重复开工就会变成第二份逻辑；来源：F§2B7、F§1.1(token-meter)、1
 
 #### G2 工具面（工具语义与边界） —— 62 条
