@@ -12,8 +12,35 @@
 import type { SessionEvent } from '../session/event/schema.ts'
 import { DECLARE_UNVERIFIABLE } from './tools/names.ts'
 
-/** deny 结果的渲染前缀（dispatch 写、这里读；唯一来源）。 */
+/** deny 结果的渲染前缀（dispatch 写、**只给人读**；识别请用下面的 `POLICY_DENY_CODE`）。 */
 export const POLICY_DENY_PREFIX = '权限拒绝：'
+
+/**
+ * 「这条工具结果是被**策略拒绝**的」的**结构化标记**（`G10-25` 元教训：*边界必须用可表达的类型写出来*）。
+ *
+ * 上游那条事故的根因正是「结果类型只能表达**一袋子子串**」：判「某类失败」靠文案前缀 / 整行文本，
+ * 于是文案一改、或别的东西**恰好长得像**，判定就错（它修法是把规则升成结构 `RunnerFailureRule`）。
+ * 本仓此前就踩在同一条线上：`isDeniedToolResult` 靠 `权限拒绝：` 前缀判 —— 一个**正常**结果只要恰好
+ * 以这串开头，就会被算成「又被拒了一次」（换来一串假的熔断提醒）。
+ *
+ * 现在：**有结构就以结构为准**（`code`），前缀只负责人读 + **老日志兜底**（本字段引入前的会话）。
+ */
+export const POLICY_DENY_CODE = 'policy-denied'
+
+/**
+ * 把一段**已经是人读文案**的拒绝渲染升成结构：`error` **逐字不变**（既有文案判据不破），
+ * 另外带上 `code`（识别用）与 `reason`（结构化原因，不用再从文案里切）。
+ */
+export function asPolicyDenied(error: string, reason?: string): { error: string; code: string; reason: string } {
+  const 原因 = reason ?? (error.startsWith(POLICY_DENY_PREFIX) ? error.slice(POLICY_DENY_PREFIX.length) : error)
+  return { error, code: POLICY_DENY_CODE, reason: 原因 }
+}
+
+/** 从工具结果里取结构化 `code`（没有就是老日志 / 非对象结果）。 */
+function codeOf(output: unknown): unknown {
+  if (typeof output !== 'object' || output === null) return undefined
+  return (output as { code?: unknown }).code
+}
 
 /** 连续被拒上限（参照 `maxConsecutive=3`）：越过即视为「在撞墙」，先强提醒。 */
 export const DEFAULT_MAX_CONSECUTIVE_DENIALS = 3
@@ -29,8 +56,15 @@ export interface DenialCounts {
   lastReason?: string
 }
 
-/** 某条工具结果是否是「被策略拒绝」（结构判据，不靠文案猜测）。 */
+/**
+ * 某条工具结果是否是「被策略拒绝」：**有结构就以结构为准**，没有结构（老日志）才回落到文案前缀。
+ *
+ * 为什么不是「只看前缀」：那正是上游事故的形态 —— 正常结果只要**恰好**以那串前缀开头就被算成拒绝。
+ * 为什么还留前缀兜底：本字段引入前的会话日志里只有文案；不兜底就等于老会话的拒绝计数静默失效。
+ */
 export function isDeniedToolResult(output: unknown): boolean {
+  const code = codeOf(output)
+  if (code !== undefined) return code === POLICY_DENY_CODE
   if (typeof output === 'string') return output.startsWith(POLICY_DENY_PREFIX)
   if (typeof output === 'object' && output !== null && 'error' in output) {
     const error = (output as { error?: unknown }).error
@@ -40,6 +74,11 @@ export function isDeniedToolResult(output: unknown): boolean {
 }
 
 function reasonOf(output: unknown): string | undefined {
+  // 结构化的原因优先（文案怎么渲染都不影响它）；没有结构才回落到「切前缀」
+  if (typeof output === 'object' && output !== null) {
+    const { code, reason } = output as { code?: unknown; reason?: unknown }
+    if (code === POLICY_DENY_CODE && typeof reason === 'string') return reason
+  }
   const raw = typeof output === 'string'
     ? output
     : typeof output === 'object' && output !== null && 'error' in output
