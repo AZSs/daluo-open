@@ -110,7 +110,7 @@ describe('侧栏布局：视图页签（两档都是真视图，同一份数据�
     expect(ruleOf('.viewTab[aria-selected="true"]'), '选中片浮上来').toContain('background:var(--daluo-alias-bg-layer-2)')
   })
 
-  it('★ `flatRows` 纯函数：跨组拉直 + 按最近活动倒序 + 坏值不乱插队', () => {
+  it('★ `flatRows` 纯函数：跨组拉直 + **按创建时间倒序**（活跃变了也不跳）+ 坏值不乱插队', () => {
     const start = UI_JS.indexOf('/* sidebar-view-core:start')
     const end = UI_JS.indexOf('/* sidebar-view-core:end */')
     expect(start, '标记恰好一处').toBe(UI_JS.lastIndexOf('/* sidebar-view-core:start'))
@@ -118,10 +118,16 @@ describe('侧栏布局：视图页签（两档都是真视图，同一份数据�
       flatRows: (g?: unknown) => { row: { name: string }; root: string; wsname: string; active: boolean }[]
     }
     const groups = [
-      { name: '甲', root: '/r/a', active: true, sessions: [{ name: 'a1', lastActiveMs: 100 }, { name: 'a2', lastActiveMs: 900 }] },
-      { name: '乙', root: '/r/b', active: false, sessions: [{ name: 'b1', lastActiveMs: 500 }, { name: 'b2' }] },
+      { name: '甲', root: '/r/a', active: true, sessions: [{ name: 'a1', createdAtMs: 100, lastActiveMs: 9_999 }, { name: 'a2', createdAtMs: 900, lastActiveMs: 1 }] },
+      { name: '乙', root: '/r/b', active: false, sessions: [{ name: 'b1', createdAtMs: 500, lastActiveMs: 7 }, { name: 'b2' }] },
     ]
-    expect(core.flatRows(groups).map((e) => e.row.name), '按最近活动倒序，没有时间的排最后').toEqual(['a2', 'b1', 'a1', 'b2'])
+    // ★ 注意 a1 的**活跃时间最大**（9999）却排在最后：缺省排序键是创建时间（G3-23），活跃不再让行跳
+    expect(core.flatRows(groups).map((e) => e.row.name), '按创建时间倒序，没有时间的排最后').toEqual(['a2', 'b1', 'a1', 'b2'])
+    // ★ 并列时按文件名码点序（确定性：同输入同输出，刷新不换序）
+    const 并列 = [
+      { name: 'w', root: '/r/w', active: false, sessions: [{ name: 'b', createdAtMs: 5 }, { name: 'a', createdAtMs: 5 }] },
+    ]
+    expect(core.flatRows(并列).map((e) => e.row.name)).toEqual(['a', 'b'])
     expect(core.flatRows(groups)[0]!.wsname, '行里带着它属于哪个工作区').toBe('甲')
     expect(core.flatRows(groups)[0]!.active, '活动根的标记跟着行走').toBe(true)
     // 坏输入不炸（服务端字段缺失时页面不该白屏）
@@ -199,18 +205,28 @@ describe('变异对照（每条都必须证明「改到了源码」）', () => {
     expect(没接线的, '变异后恰好暴露一个没接线的行').toEqual(['nav-plugins'])
   })
 
-  it('`flatRows` 不排序 ⇒ 倒序判据必须红', () => {
+  it('`flatRows` 不排序 / 排序键退回「最近活动」⇒ 原判据必须红', () => {
     const start = UI_JS.indexOf('/* sidebar-view-core:start')
     const end = UI_JS.indexOf('/* sidebar-view-core:end */')
     const src = UI_JS.slice(start, end)
-    const mutated = src.replace('return out.sort(function (a, b) { return (b.row.lastActiveMs || 0) - (a.row.lastActiveMs || 0) })', 'return out')
-    expect(mutated, '变异必须真的改到源码').not.toBe(src)
-    const core = new Function(`${mutated}\nreturn { flatRows: flatRows }`)() as { flatRows: (g: unknown[]) => { row: { name: string } }[] }
     const groups = [
-      { name: '甲', root: '/a', active: true, sessions: [{ name: 'a1', lastActiveMs: 100 }, { name: 'a2', lastActiveMs: 900 }] },
-      { name: '乙', root: '/b', sessions: [{ name: 'b1', lastActiveMs: 500 }] },
+      { name: '甲', root: '/a', active: true, sessions: [{ name: 'a1', createdAtMs: 100, lastActiveMs: 9_999 }, { name: 'a2', createdAtMs: 900, lastActiveMs: 1 }] },
+      { name: '乙', root: '/b', sessions: [{ name: 'b1', createdAtMs: 500, lastActiveMs: 7 }] },
     ]
-    expect(core.flatRows(groups).map((e) => e.row.name), '变异后不再倒序 ⇒ 原判据会红').toEqual(['a1', 'a2', 'b1'])
+    // M1：排序键恒 0（等于不按创建时间排，只剩文件名收尾）⇒ 跨组拉直的原序（甲 a1、a2，乙 b1）
+    const 不排 = src.replace('var d = (b.row.createdAtMs || 0) - (a.row.createdAtMs || 0)', 'var d = 0')
+    expect(不排, '变异必须真的改到源码').not.toBe(src)
+    const core1 = new Function(`${不排}\nreturn { flatRows: flatRows }`)() as { flatRows: (g: unknown[]) => { row: { name: string } }[] }
+    expect(core1.flatRows(groups).map((e) => e.row.name), '变异后不再按创建时间倒序 ⇒ 原判据会红').toEqual(['a1', 'a2', 'b1'])
+
+    // M2：排序键退回**最近活动**（`G3-23` 之前的写法）⇒ 刚活跃过的 a1 会跳到最前，原判据必然红
+    const 退回活跃 = src.replace(
+      'var d = (b.row.createdAtMs || 0) - (a.row.createdAtMs || 0)',
+      'var d = (b.row.lastActiveMs || 0) - (a.row.lastActiveMs || 0)',
+    )
+    expect(退回活跃, '变异必须真的改到源码').not.toBe(src)
+    const core2 = new Function(`${退回活跃}\nreturn { flatRows: flatRows }`)() as { flatRows: (g: unknown[]) => { row: { name: string } }[] }
+    expect(core2.flatRows(groups).map((e) => e.row.name), '退回活跃时间 ⇒ a1（活跃 9999）插到最前，原判据红').toEqual(['a1', 'b1', 'a2'])
   })
 
   it('轮询条件退回「只看菜单」⇒ 空转判据必须红', () => {
