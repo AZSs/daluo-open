@@ -615,9 +615,22 @@ async function ensureActiveRootRegistered(root: string, configDir: string): Prom
  *   别把"别的根没在跑"写成事实（那是"不知道"）。
  * 两者都**缺项不写**（不是 false 占位——没这条信息就干脆没有这个键）。
  */
-interface SessionSummary { name: string; title?: string; lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 被崩溃修复过（G8-25，spec/repair-observability.md）：修复账本非空才写 —— 与 waiting/running 同档，缺项不占位。 */ repaired?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>> }
+interface SessionSummary { name: string; title?: string; /** **缺省排序键**（`G3-23`）：创建时间（毫秒）——首事件 `ts` 是权威来源，读不到回落文件名 `s-<ts>.jsonl`。 */ createdAtMs: number; /** 最近活动（文件 mtime；仍如实给，只是**不再当排序键**——避免列表随活跃上下跳）。 */ lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 被崩溃修复过（G8-25，spec/repair-observability.md）：修复账本非空才写 —— 与 waiting/running 同档，缺项不占位。 */ repaired?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>> }
 
-/** 取某个根的手工顺序（设置里 `ui.sessionOrder` 的 [root]；没有就是空表 ⇒ 全按 mtime）。 */
+/** 首事件 ts → 毫秒（解析不出来 ⇒ undefined，交给回落）。 */
+function 首事件ts(ts: string | undefined): number | undefined {
+  if (ts === undefined) return undefined
+  const ms = Date.parse(ts)
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+/** 文件名里的创建时间（`s-<ts>.jsonl`）——首事件 ts 读不到时的**回落**（不是主来源）。 */
+function createdAtMsFromName(name: string): number {
+  const m = /^s-(\d+)\.jsonl$/.exec(name)
+  return m === null ? 0 : Number(m[1])
+}
+
+/** 取某个根的手工顺序（设置里 `ui.sessionOrder` 的 [root]；没有就是空表 ⇒ 全按**创建时间**）。 */
 function orderOfRoot(settings: { values: Record<string, unknown> }, root: string): string[] {
   return normalizeSessionOrder(settings.values[SETTING_UI_SESSION_ORDER])[root] ?? []
 }
@@ -655,6 +668,8 @@ async function sessionSummaries(
       return {
         name,
         ...(title === undefined ? {} : { title }),
+        // 缺省排序键（G3-23）：创建时间 = **首事件的 ts**（权威）；读不到才回落文件名里的 ts
+        createdAtMs: 首事件ts(log.snapshot()[0]?.ts) ?? createdAtMsFromName(name),
         lastActiveMs,
         archived: log.state.archived === true,
         ...(Object.keys(labelsOf(log.snapshot())).length > 0 ? { labels: labelsOf(log.snapshot()) } : {}),
@@ -664,7 +679,8 @@ async function sessionSummaries(
         ...(修复过 ? { repaired: true as const } : {}),
       }
     } catch {
-      return { name, lastActiveMs, archived: false } // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表
+      // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表；创建时间只能回落文件名
+      return { name, createdAtMs: createdAtMsFromName(name), lastActiveMs, archived: false }
     }
   }))
   const ranked = rows.filter((r): r is SessionSummary => r !== undefined)
@@ -677,7 +693,9 @@ async function sessionSummaries(
     if (ia !== undefined && ib !== undefined) return ia - ib
     if (ia !== undefined) return -1
     if (ib !== undefined) return 1
-    return b.lastActiveMs - a.lastActiveMs // 最近活动在前（UI 不再自己 reverse）
+    // 缺省按**创建时间**倒序（`G3-23`：上游把这条从活跃时间改过来，正是为了「列表不再随会话活跃上下跳动」）；
+    // 并列时按 **文件名码点序**收尾 —— 排序必须**确定性**（同输入同输出），否则 UI 每次刷新都可能换序。
+    return b.createdAtMs - a.createdAtMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   })
 }
 

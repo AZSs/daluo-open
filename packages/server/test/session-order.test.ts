@@ -121,6 +121,34 @@ describe('会话列表的手工顺序', () => {
     }
   }, 60_000)
 
+  it('★ 缺省排序键 = **创建时间**（活跃不让列表跳）—— `G3-23`：列表不再随会话上下跳动', async () => {
+    await isolateHome()
+    const root = await tempDir()
+    await mkdir(sessionsDirOf(root), { recursive: true })
+    // 创建序：a → b → c（`seed` 里的 sleep 保证 mtime 也可区分）
+    await seed(root, 'a.jsonl', 12)
+    await seed(root, 'b.jsonl', 12)
+    await seed(root, 'c.jsonl', 0)
+    // ★ 把**最早创建**的 a 再写一笔：它的活跃时间成为最新——按「最近活动」排它会跳最前，
+    // 按「创建时间」排它该**留在最后**（这正是上游那条「列表不再随会话活跃上下跳动」）。
+    const log = await EventLog.restore(join(sessionsDirOf(root), 'a.jsonl'))
+    await log.append({ sessionId: 'a.jsonl', seq: log.nextSeq(), ts: new Date().toISOString(), type: 'message/user', content: '再看一眼' } as never)
+
+    const h = await startServer(root)
+    try {
+      expect(await names(h), '按创建时间倒序：c 最新建、a 最老 ⇒ c,b,a（a 刚活跃过也不上去）')
+        .toEqual(['c.jsonl', 'b.jsonl', 'a.jsonl'])
+      const rows = ((await (await fetch(`${h.base}/sessions`, { headers: { cookie: h.cookie } })).json()) as {
+        sessions: Array<{ name: string; createdAtMs: number; lastActiveMs: number }>
+      }).sessions
+      const 一 = (n: string) => rows.find((r) => r.name === n)!
+      expect(一('a.jsonl').createdAtMs, '创建时间进得了行（且 a 的活跃时间确实最新）').toBeLessThan(一('c.jsonl').createdAtMs)
+      expect(一('a.jsonl').lastActiveMs, '活跃时间仍如实给（只是不再当排序键）').toBeGreaterThan(一('c.jsonl').lastActiveMs)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 顺序落在**设置文件**里（跨浏览器同一份、重启也在）', async () => {
     const home = await isolateHome()
     const root = await tempDir()

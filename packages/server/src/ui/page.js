@@ -1507,8 +1507,11 @@
 
   /* sidebar-view-core:start —— 纯函数区段（平铺视图的行序；判据拿这段源码跑真输入）。 */
   /**
-   * 平铺视图的行：跨工作区拉直，**按最近活动倒序**（没有 `lastActiveMs` 的排最后——坏值不该乱插队，
-   * 用 `|| 0` 兜住而不是让 `undefined` 参与比较）。行里带上它属于哪个根，点它才能「先切根再打开」。
+   * 平铺视图的行：跨工作区拉直，**按创建时间倒序**（`G3-23`：排序键从「最近活动」改成创建时间 ——
+   * 列表不再随会话活跃上下跳动；活跃时间仍**如实显示**在行上，只是不当排序键）。
+   * 没有 `createdAtMs` 的排最后（坏值不该乱插队，用 `|| 0` 兜住而不是让 `undefined` 参与比较）；
+   * 并列按文件名码点序收尾（**排序必须确定性**，否则每次刷新都可能换序）。
+   * 行里带上它属于哪个根，点它才能「先切根再打开」。
    */
   function flatRows(groups) {
     var out = []
@@ -1517,7 +1520,11 @@
         out.push({ row: row, root: g.root, wsname: g.name || '', active: g.active === true, exists: g.exists !== false })
       })
     })
-    return out.sort(function (a, b) { return (b.row.lastActiveMs || 0) - (a.row.lastActiveMs || 0) })
+    return out.sort(function (a, b) {
+      var d = (b.row.createdAtMs || 0) - (a.row.createdAtMs || 0)
+      if (d !== 0) return d
+      return a.row.name < b.row.name ? -1 : a.row.name > b.row.name ? 1 : 0
+    })
   }
   /* sidebar-view-core:end */
 

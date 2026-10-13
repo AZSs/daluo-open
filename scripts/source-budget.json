@@ -1,8 +1,8 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7366,
-    "packages/server/src/server.ts": 4133,
+    "packages/server/src/ui/page.js": 7373,
+    "packages/server/src/server.ts": 4151,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1263,
     "packages/core/src/session/event/schema.ts": 1111,
@@ -85,6 +85,20 @@
       "from": 1099,
       "to": 1111,
       "reason": "G3-15「摘要到此」（spec/session-tree.md 演进）：compaction/summary 增**可选** summarizedSource（源会话 id / 文件 / upToSeq，+12 行＝契约注释与字段）——摘要到此是在新会话里写一条压缩事件（前缀被摘要替代、之后照抄），不留出处则那份新会话说不清「这段摘要从哪来」。可选 ⇒ 既有压缩零迁移。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/server/src/server.ts",
+      "from": 4133,
+      "to": 4151,
+      "reason": "G3-23 第 1 件（spec/web-ui.md 决策 23 演进）：会话行新增 createdAtMs（+1 字段 + 4 行契约注释）+ 首事件 ts 的解析助手与文件名回落（+10 行）+ 缺省排序键从 mtime 改成「创建时间倒序 + 并列按文件名码点序」并同步注释（+3）。列表不再随会话活跃上下跳。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7366,
+      "to": 7373,
+      "reason": "G3-23 第 1 件：平铺视图 flatRows 的排序键从 lastActiveMs 改成 createdAtMs（+5 行：并列按文件名码点序，排序确定性）+ 注释同步（+2）。前端与后端同一把键，否则两档视图顺序会互相矛盾。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
