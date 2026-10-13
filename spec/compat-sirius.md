@@ -76,7 +76,7 @@
 - 事件溯源内核 ✅（daluo 三原则 = sirius-base 同源）。
 - Hook 生命周期 ◐（daluo decision-points 等价；14 事件表/exit2 阻断/Stop hook 语义待对齐）。
 - Skill 一等公民 ✅（`spec/skill.md`：三层可插拔 + 两阶段披露，2026-09-11）。
-- ⏸ Telemetry/OTel、Eval（SWE-bench）、cron/jobs 均**排低**（非不做）；Guard ◐（overflow 真恢复已接 `595c374`；textLoop **2026-09-14 已接真实主链**——原「依赖多段生成」的判断被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）；DB/双存储 **明确不做**（daluo JSONL 唯一真相纪律）。
+- ⏸ Telemetry/OTel、Eval（SWE-bench）、cron/jobs 均**排低**（非不做）；**失败样本语料属 Eval 的输入，同档**（脱敏能力已在：`agent/env-scrub.ts` + `memory/scrub.ts`；见 `TODO.md` 的 `G8-19`）；Guard ◐（overflow 真恢复已接 `595c374`；textLoop **2026-09-14 已接真实主链**——原「依赖多段生成」的判断被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）；DB/双存储 **明确不做**（daluo JSONL 唯一真相纪律）。
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。

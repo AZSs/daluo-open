@@ -72,7 +72,12 @@ scheduler 当前 `Step.run(ctx: StepContext, log)`——StepContext 是空壳。
 
 v1 定义三个决策点**存在**（before/request、before/tool、on/error 的事件签名 + dispatch 派发），**不含任何内置拦截行为**。权限/沙箱/重试等是 plugin 的事（后续按需实现 plugin 样例）。
 
-**消费现状**：`before/request` 被 request-step 消费（agent/request-step.ts）、`before/tool` 被 tool-dispatch 消费 + policy 挂载、**`on/error` 被 request-step 消费**（LLM 调用错误经 dispatchErrorPoint——plugin 吞错 handled 结束本轮 / 默认 propagate 上抛；见 spec/scheduler.md §5）。before/tool 的错误经 error result 而非 on/error（工具错误是结果）。
+**消费现状（2026-10-13 更正 —— 上面那句是 v1 的形态）**：v1 的 `before/tool` 已在下面 §演进里**拆成三阶段**，
+所以现在实际是**五个命名点**，`Events` augmentation 是它们的**单一来源**（`packages/core/src/hooks/decision-points.ts:71-84`）：
+`before/request`（request-step 消费）· `tools/pre-execute`（policy 挂这，`agent/policy.ts`）·
+`tools/execute`（guardian 挂这，`agent/guardian.ts`）· `tools/post-execute`（后置诊断挂这）·
+`on/error`（request-step 消费：LLM 调用错误经 `dispatchErrorPoint`——plugin 吞错 handled 结束本轮 / 默认 propagate 上抛；见 `spec/scheduler.md` §5）。
+**工具执行期的错误不进 `on/error`**（工具错误是**结果**，不是上抛的异常）。
 
 ## Testing Decisions
 
