@@ -104,7 +104,7 @@ export async function runWorktreeCommand(argv: string[], io: WorktreeCommandIO):
       io.out('')
       for (const r of usage.roots) io.out(`占用  ${r.name}  ${formatBytes(r.bytes)}`)
       io.out(`合计  ${formatBytes(usage.totalBytes)}（只算工作树目录本身；git 对象库与父仓共享，不计入）`)
-      io.out('清理：daluo worktree remove <name>（有未提交改动时须 --force——它**拒删**，不静默丢工作）')
+      io.out('清理：daluo worktree remove <name>（有未提交改动时须 --force —— 默认拒删，不静默丢工作）')
     }
     return 0
   }
