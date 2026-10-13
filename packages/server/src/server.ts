@@ -56,6 +56,8 @@ import { daluoDirOf } from '@daluo/core'
 import {
   LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs,
   removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived,
+  interruptedCallsReport, // 上一回合没跑完的调用（G3-16）——服务端把它说给运维/日志
+
   loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
 } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
@@ -1260,6 +1262,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             planMode: opts.planMode ?? 'auto',
             // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声。服务端没有终端通知位，
             // 走 `console.warn`（与既有的「skills/skillRoots 冲突」同一出口），绝不静默丢一段链。
+            // 上一回合没跑完的调用（G3-16）：服务端没有终端通知位，走 console.warn（与既有出口同一档）
+            onInterruptedTurn: (info) => console.warn(interruptedCallsReport(info.calls)),
             onIgnored: (info) => console.warn(
               `[daluo] 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`,
             ),

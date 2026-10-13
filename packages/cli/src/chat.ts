@@ -14,7 +14,7 @@ import {
   AgentRunner, CommandRegistry, createBuiltinCommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { renameSession, setArchived } from '@daluo/core/internal'
+import { interruptedCallsReport, renameSession, setArchived } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
@@ -181,6 +181,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           onTruncated: (info) => write(`  ⚠ 会话日志末行损坏（第 ${info.line} 行），已忽略该残行继续\n`),
           // 「比代码新」的条目被跳过也告知（G3-19）：续跑不许静默少一段链（spec/session-lifecycle.md 演进）
           onIgnored: (info) => write(`  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）\n`),
+          // 上一回合没跑完的调用（G3-16）：摆到用户面前（重跑 / 改参数 / 忽略由用户定）
+          onInterruptedTurn: (info) => write(`${interruptedCallsReport(info.calls)}\n`),
           ...(opts.compact ? { compact: opts.compact } : {}),
           ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
           ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道

@@ -92,7 +92,19 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
     expect(log.snapshot().filter((e) => e.type === 'context/injected')).toEqual([])
   })
 
-  it('中断提示：三条要点齐 + 点名被闭合的工具（模型知道该去查什么）', async () => {
+  it('★ 闭合结果带回**原调用**（id / 工具名 / 参数原样）——`G3-16` 的「重新提议」依据', async () => {
+    const log = await tornLog()
+    const r = await closeInterruptedTurn(log)
+
+    // 单一来源 = fold 的 toolCalls（不从日志文本再抽一遍），参数**原样**（重跑/修改都得靠它）
+    expect(r.calls).toEqual([
+      { toolCallId: 'c1', toolName: 'bash', input: { command: 'rm -rf build' } },
+      { toolCallId: 'c2', toolName: 'edit', input: { path: '/tmp/a.txt' } },
+    ])
+    expect(r.closedToolCallIds).toEqual(['c1', 'c2'])
+  })
+
+  it('中断提示：三条要点齐 + 点名被闭合的工具 + **摊出原参数**（人类与模型都能据此选重跑/修改/忽略）', async () => {
     const log = await tornLog()
     await closeInterruptedTurn(log)
 
@@ -104,6 +116,35 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
     expect(text).toContain('可能已部分执行')
     expect(text).toContain('可能仍在运行')
     expect(text).toContain('自己查')
+    // ★ 原参数（「重新提议」的依据）：两条调用的参数都要能看见，逐条对它自己的工具名
+    expect(text).toContain('rm -rf build')
+    expect(text).toContain('/tmp/a.txt')
+    expect(text).toContain('c1')
+    expect(text).toContain('c2')
+  })
+
+  it('★ 参数有界：超大参数被截断且**如实标注**（不静默截、不假装完整）', async () => {
+    const log = await EventLog.create(await tempLogFile())
+    await log.append({ sessionId: 's1', seq: 1, ts: ISO, type: 'session/created' })
+    await log.append({ sessionId: 's1', seq: 2, ts: ISO, type: 'message/user', content: '写个大文件' })
+    await log.append({
+      sessionId: 's1', seq: 3, ts: ISO, type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: 'big', toolName: 'write_file', input: { path: '/tmp/big.txt', content: 'A'.repeat(4000) } }],
+    })
+
+    const r = await closeInterruptedTurn(log)
+    const text = log.snapshot().filter((e) => e.type === 'context/injected')[0]!
+    const notice = text.type === 'context/injected' ? text.content : ''
+
+    expect(r.calls[0]!.input).toEqual({ path: '/tmp/big.txt', content: 'A'.repeat(4000) }) // 结果里是**原样**（不截）
+    expect(notice).toContain('已截断') // 提示里是有界的 + 如实标
+    expect(notice.length).toBeLessThan(1200) // 上限生效（不把提示灌成几 KB）
+  })
+
+  it('正控：已平衡日志 ⇒ calls 为空（不吵）', async () => {
+    const log = await balancedLog()
+    const r = await closeInterruptedTurn(log)
+    expect(r.calls).toEqual([])
   })
 
   it('闭合 payload **不假装知道**执行没执行（如实覆盖两种可能）', async () => {

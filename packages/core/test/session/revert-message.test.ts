@@ -190,6 +190,22 @@ describe('revertToMessage：文件 + 对话一起回到那条消息（G3-14）',
     expect(r.fileRestore?.checkpointSeq).toBe(Math.min(...checkpoints.map((c) => c.seq!)))
   })
 
+  it('★ 回退后把「被撤销那一步原本要跑的调用」摆出来（G3-16 的重新提议；参数原样取自日志）', async () => {
+    const cwd = await tempRepo()
+    const logFile = join(cwd, 's.jsonl')
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    await 跑一轮改文件(cwd, logFile, 'v1', 'v2', '改成 v2')
+
+    const log = await EventLog.restore(logFile)
+    const 用户seq = log.snapshot().find((e) => e.type === 'message/user')!.seq
+    const r = await revertToMessage({ sourceFile: logFile, toSeq: 用户seq, newFile: join(cwd, 'sf.jsonl'), cwd })
+
+    // 快照记的位置 = 那条 assistant 消息的 seq ⇒ 它的 tool-call（名字 + **原参数**）被摆出来
+    expect(r.reproposed).toEqual([
+      { toolCallId: 'e-v1', toolName: 'edit', input: { path: join(cwd, 'a.txt'), old_string: 'v1', new_string: 'v2' } },
+    ])
+  })
+
   it('★ toSeq 之后没有任何快照 ⇒ **不恢复文件**、如实说明（不是静默、也不是错误）', async () => {
     const cwd = await tempRepo()
     const logFile = join(cwd, 's.jsonl')

@@ -39,6 +39,50 @@ export interface CloseInterruptedTurnResult {
   closedToolCallIds: readonly string[]
   /** 被闭合的工具名（去重，按首次出现序）——给中断提示用。 */
   closedToolNames: readonly string[]
+  /**
+   * **原调用**（id / 工具名 / **参数原样**，按日志出现序）——空 = 本次没有悬空调用（幂等 no-op）。
+   *
+   * 为什么要有它（`G3-16`「重新提议原工具调用」）：人类面要能看见「上一轮那个没跑完的调用是什么」，
+   * 才谈得上选择**重跑 / 修改 / 忽略**；只报工具名的话，用户还得自己去日志里刨参数。
+   * 单一来源 = fold 的 `toolCalls`（不从日志文本再抽一遍——那是第二份解析）。
+   */
+  calls: readonly InterruptedCall[]
+}
+
+/** 一条被闭合的调用（`input` **原样**：重跑 / 修改都得靠它；有界摘要只出现在提示文本里）。 */
+export interface InterruptedCall {
+  toolCallId: string
+  toolName: string
+  input: unknown
+}
+
+/**
+ * 中断提示里单条调用参数的上限（字符）。
+ *
+ * 为什么要有上限：一次 `write_file` 的参数可能是几十 KB 的正文——整段灌进提示会吃掉一大块上下文，
+ * 而提示的用途只是「让人认出这是哪一次调用」。超限**如实标注**（不静默截、不假装完整）。
+ */
+export const INTERRUPTED_CALL_INPUT_MAX_CHARS = 240
+
+/**
+ * 单条调用的一行（**有界**摘要）——提示（`interruptedTurnNotice`）、人类面报告
+ * （`interruptedCallsReport`）与回退侧的「原本要跑」共用这一处实现（各写一份必漂移）。
+ */
+export function callDigestLine(call: InterruptedCall): string {
+  return `· ${call.toolCallId} ${call.toolName} ${inputDigest(call.input)}`
+}
+
+/** 参数摘要（确定性；**只给提示文本用**——`calls[].input` 永远原样）。 */
+function inputDigest(input: unknown): string {
+  let text: string
+  try {
+    text = JSON.stringify(input) ?? String(input)
+  } catch {
+    text = String(input)
+  }
+  return text.length > INTERRUPTED_CALL_INPUT_MAX_CHARS
+    ? `${text.slice(0, INTERRUPTED_CALL_INPUT_MAX_CHARS)}…（已截断，共 ${text.length} 字符）`
+    : text
 }
 
 /**
@@ -52,11 +96,11 @@ export interface CloseInterruptedTurnResult {
  * 故重放同一份日志得到同一结果；写入的事件本身进日志，之后重放不再变化。
  */
 export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterruptedTurnResult> {
-  const pending: { toolCallId: string; toolName: string }[] = []
+  const pending: InterruptedCall[] = []
   for (const call of log.state.toolCalls.values()) {
-    if (!('output' in call)) pending.push({ toolCallId: call.toolCallId, toolName: call.toolName })
+    if (!('output' in call)) pending.push({ toolCallId: call.toolCallId, toolName: call.toolName, input: call.input })
   }
-  if (pending.length === 0) return { closedToolCallIds: [], closedToolNames: [] }
+  if (pending.length === 0) return { closedToolCallIds: [], closedToolNames: [], calls: [] }
 
   const sessionId = log.state.sessionId ?? ''
   let seq = log.nextSeq()
@@ -84,20 +128,45 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
   return {
     closedToolCallIds: pending.map((p) => p.toolCallId),
     closedToolNames: [...new Set(pending.map((p) => p.toolName))],
+    calls: pending.map((p) => ({ ...p })), // 拷贝一份：返回值不该是 fold 内部对象的别名
   }
+}
+
+/**
+ * 给**人类面**的报告（`G3-16`：让「重跑 / 修改 / 忽略」成为可执行的选择）。
+ *
+ * 单一来源：各入口（CLI run/chat/tui、mcp-agent、server）都用它，别各写一份文案（必漂移）。
+ * **只报事实 + 三条出口**：本仓**不**自己执行工具——执行路径只有一条（dispatch + 权限闸），
+ * 在这里另开一条就是第二套执行路径（权限、决策点、结果预算全都会绕过）。
+ */
+export function interruptedCallsReport(calls: readonly InterruptedCall[]): string {
+  const 明细 = calls.map((c) => `  ${callDigestLine(c)}`).join('\n')
+  return (
+    `  ⚠ 上一回合有 ${calls.length} 个工具调用**没跑完**（结果未知：可能根本没执行，也可能已部分执行）：\n${明细}\n` +
+    `  怎么办（由你定）：**重跑** = 就在这轮说一声；**修改** = 给出新参数；**忽略** = 已按「结果未知」登记，什么都不用做。`
+  )
 }
 
 /**
  * 中断语义提示（对齐 codex `<turn_aborted>` 的三条要点 + 本仓的「自己去查」纪律）。
  * 走 `context/injected`（本仓既有的注入通道——与动态上下文块同一条路，故去重/重放语义都现成）。
  */
-export function interruptedTurnNotice(calls: readonly { toolName: string }[]): string {
+export function interruptedTurnNotice(
+  calls: readonly { toolCallId?: string; toolName: string; input?: unknown }[],
+): string {
   const names = [...new Set(calls.map((c) => c.toolName))].join('、')
+  // 逐条摊出**原调用**（`G3-16`「重新提议」）：只报工具名的话，人得自己去日志里刨参数才谈得上
+  // 「重跑 / 修改 / 忽略」。参数用**有界**摘要（`inputDigest`），`calls[].input` 仍是原样。
+  const 明细 = calls
+    .map((c) => `· ${c.toolCallId !== undefined ? `${c.toolCallId} ` : ''}${c.toolName}` +
+      (c.input !== undefined ? ` ${inputDigest(c.input)}` : ''))
+    .join('\n')
   return (
     `[上一回合被中断] 上一回合被打断（用户有意中断，或进程崩溃），其中 ${calls.length} 个工具调用没有结果（${names}）——` +
     `已按「结果未知」登记。请按下面三条办：\n` +
     `· 这些调用**可能已部分执行**（写了一半的文件、跑了一半的命令）——**不要**假设它们没生效；\n` +
     `· 后台进程/命令**可能仍在运行**；\n` +
-    `· 要判断当前实际状态请**自己查**（读文件 / 查任务列表），不要凭这段叙述推断。`
+    `· 要判断当前实际状态请**自己查**（读文件 / 查任务列表），不要凭这段叙述推断。\n` +
+    `被中断的调用（重跑 / 改参数重来 / 忽略，都看这里）：\n${明细}`
   )
 }

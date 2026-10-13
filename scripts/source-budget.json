@@ -2,9 +2,9 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7364,
-    "packages/server/src/server.ts": 4129,
+    "packages/server/src/server.ts": 4133,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1254,
+    "packages/core/src/agent/runner.ts": 1263,
     "packages/core/src/session/event/schema.ts": 1074,
     "packages/core/src/terminal/session.ts": 819
   },
@@ -50,6 +50,20 @@
       "from": 4124,
       "to": 4129,
       "reason": "G3-19 续跑一致性自检（spec/session-lifecycle.md 演进）：服务端 chat 的 `runner.run` 接上 `onIgnored`（+5 行 = 1 行接线 + 4 行理由注释），被跳过的「比代码新」条目经 `console.warn` 出声。服务端没有终端通知位，这是与既有「skills/skillRoots 冲突」同一个出口；不接等于服务端续跑静默丢一段链。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1254,
+      "to": 1263,
+      "reason": "G3-16「重新提议原工具调用」（spec/session-lifecycle.md 演进 + spec/workspace-rewind.md 第五片）：`RunInput` 增 `onInterruptedTurn`（契约注释与字段，+8 行）+ 真闭合时回告（+2 行）+ 成员会话继承（+1 行）；import 并入既有行。此前只有模型看得见「上一轮哪次调用没跑完」，用户看不见参数 ⇒ 重跑/修改/忽略无从谈起。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/server/src/server.ts",
+      "from": 4129,
+      "to": 4133,
+      "reason": "G3-16：服务端 chat 的 `runner.run` 接上 `onInterruptedTurn`（+2 行接线 + 2 行理由注释），上一回合没跑完的调用经 `console.warn` 出声（与既有出口同一档）。不接等于服务端用户永远看不到那三个选项。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

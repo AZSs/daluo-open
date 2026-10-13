@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { EventLog, LifecycleUserError, branchSummaryText, childrenOf, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, revertToMessage, sessionTree, setArchived, writerBusyMessage } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, branchSummaryText, callDigestLine, childrenOf, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, revertToMessage, sessionTree, setArchived, writerBusyMessage } from '@daluo/core/internal'
 import type { SessionTreeNode } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
@@ -193,6 +193,12 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const name = basename(newFile)
         io.out(`对话已回到 seq ${toSeq}：${target} → ${name}`)
         io.out(`续跑：daluo chat --resume ${name}`)
+        // 被撤销的那一步**原本要跑什么**（`G3-16` 的「重新提议」）：摆出来，重跑/改参数/忽略才可选
+        if (r.reproposed.length > 0) {
+          io.out('被撤销的那一步原本要跑（参数取自会话日志）：')
+          for (const c of r.reproposed) io.out(`  ${callDigestLine(c)}`)
+          io.out('（重跑 = 在续跑的会话里说一声；改参数 = 给出新参数；忽略 = 什么都不做）')
+        }
         io.out(`源会话未动（想接着原来的路走：daluo chat --resume ${target}）`) // 这就是「不需要 unrevert」的原因
         return 0
       }
