@@ -5,7 +5,7 @@
  * （run.ts 里放在凭据引导之前）。引擎在 core（`workspace/snapshot.ts` + 自动打点在 dispatch），
  * 这里是薄壳——解析参数 + 人话输出 + 稳定 exit code。
  */
-import { listCheckpoints, restoreCheckpoint } from '@daluo/core/internal'
+import { listCheckpoints, restoreCheckpoint, snapshotCost } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
 import { EXIT } from './exit-codes.ts'
@@ -17,7 +17,8 @@ export function rewindUsage(): string {
     '      daluo rewind to <hash> --path <p>       只恢复那一个路径（其余改动保留）\n' +
     '\n（不带子命令 = ls，最常用的那个。）\n' +
     '快照是**影子 git 仓库**（`.daluo/snapshots/`）——不碰你的 `.git`。\n' +
-    'agent 每次改文件**之前**都会自动打一个点（`DALUO_SNAPSHOT=off` 可关）。\n'
+    'agent 每次改文件**之前**都会自动打一个点（`DALUO_SNAPSHOT=off` 可关）。\n' +
+    '**代价**：每次打点都在影子仓库里提交一次 —— 大仓里会占磁盘、也可能拖慢；`ls` 会报出当前条数与体积。\n'
 }
 
 export interface RewindCommandIO {
@@ -25,6 +26,14 @@ export interface RewindCommandIO {
   err: (line: string) => void
   /** 工作区根（产品的 process.cwd()；测试注入临时目录）。 */
   cwd: string
+}
+
+/** 字节数人话（KB/MB/GB 一位小数；够看量级就行）。 */
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`
 }
 
 /** 短 hash（够辨认、不占屏）。 */
@@ -91,6 +100,11 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
     io.out('')
     io.out('回到某个快照：daluo rewind to <hash>   （只回某一个文件：再加 --path <路径>）')
     io.out('连同对话一起回到那条消息：daluo session revert <会话文件> --to <seq>')
+    // **代价可见**（`G3-17` 第三格）：上游明写「大仓里 checkpoint 可能占可观存储并拖慢」。
+    // 这里现算两个数（快照条数 + 影子仓库字节）——不引第二份状态，也**不做成每次打点都提示**（那会刷屏）。
+    const cost = await snapshotCost({ cwd: io.cwd })
+    io.out(`影子仓库：${cost.checkpoints} 个快照 / ${formatBytes(cost.bytes)}（.daluo/snapshots/shadow.git）`)
+    io.out('（大仓里 agent 每改一次文件都会打点：占磁盘、也可能拖慢；不要就把环境变量 DALUO_SNAPSHOT 设成 off）')
     return 0
   }
 

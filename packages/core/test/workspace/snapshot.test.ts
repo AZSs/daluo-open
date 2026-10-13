@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { shadowGitDirOf } from '../../src/session/project-paths.ts'
 import { byKey } from '../../src/workspace/keyed-serial.ts'
-import { createCheckpoint, listCheckpoints, restoreCheckpoint } from '../../src/workspace/snapshot.ts'
+import { createCheckpoint, listCheckpoints, restoreCheckpoint, snapshotCost } from '../../src/workspace/snapshot.ts'
 
 /**
  * 文件态快照 / rewind——影子 git（`spec/workspace-rewind.md`；P0-8 第一片）。
@@ -35,6 +35,34 @@ async function userGit(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await run('git', args, { cwd })
   return stdout
 }
+
+describe('影子仓库的代价可见（G3-17 第三格）', () => {
+  it('★ 还没有打点 ⇒ ok:false + 条数 0 + 理由如实带出（不假装「没代价」）', async () => {
+    const cwd = await tempRepo()
+    const cost = await snapshotCost({ cwd })
+    expect(cost.ok).toBe(false)
+    expect(cost.checkpoints).toBe(0)
+    expect(cost.bytes).toBe(0)
+    expect(cost.reason).toBeTruthy()
+  })
+
+  it('★ 打过点 ⇒ 条数与字节都量得出来（且随文件内容增长）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    const one = await createCheckpoint({ cwd, label: 'cp1' })
+    expect(one.ok).toBe(true)
+    const 一次 = await snapshotCost({ cwd })
+    expect(一次.ok).toBe(true)
+    expect(一次.checkpoints).toBe(1)
+    expect(一次.bytes).toBeGreaterThan(0)
+
+    await writeFile(join(cwd, 'b.txt'), 'x'.repeat(4096), 'utf8')
+    await createCheckpoint({ cwd, label: 'cp2' })
+    const 两次 = await snapshotCost({ cwd })
+    expect(两次.checkpoints).toBe(2)
+    expect(两次.bytes).toBeGreaterThan(一次.bytes) // 多了一条快照 ⇒ 影子仓库更大
+  })
+})
 
 describe('影子 git 快照（P0-8 第一片）', () => {
   it('★ 打点 → 改文件 → 整树 restore 回到快照内容', async () => {

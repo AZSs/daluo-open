@@ -19,7 +19,7 @@
  * 引擎只负责**快照与回退**；自动打点在 `mutation-checkpoint.ts`，用户入口在 `packages/cli/src/rewind.ts`。
  */
 import { execFile } from 'node:child_process'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { shadowGitDirOf } from '../session/project-paths.ts'
@@ -211,6 +211,64 @@ async function createCheckpointLocked(input: {
     files: stagedFiles.length,
     ...(skipped.length ? { skipped } : {}),
   }
+}
+
+/**
+ * 影子仓库的**代价**（`G3-17` 第三格：把「打点不是免费的」这件事变成可看见的事实）。
+ *
+ * 上游（cline 文档）明写：超大仓库里 checkpoint **可能占用可观存储并拖慢**编辑。本仓此前
+ * **没有任何可见面** —— 用户既看不到影子仓库多大、也不知道 `DALUO_SNAPSHOT=off` 能关。
+ * 本函数给的就是那两个数：**快照条数 + 影子仓库字节数**（都现算，不引第二份状态）。
+ *
+ * **永不抛**（与引擎同一条纪律）：读不到就是 `ok:false + reason`，绝不把「看代价」变成新故障点。
+ */
+export interface SnapshotCost {
+  ok: boolean
+  /** 影子仓库里的快照条数（`git rev-list --count HEAD`；还没有提交 ⇒ 0）。 */
+  checkpoints: number
+  /** 影子仓库目录的字节数（递归求和；读不到算 0）。 */
+  bytes: number
+  reason?: string
+}
+
+async function dirBytes(dir: string): Promise<number> {
+  let total = 0
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  for (const entry of entries) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) total += await dirBytes(path)
+    else if (entry.isFile()) {
+      try {
+        total += (await stat(path)).size
+      } catch {
+        // 读不到就跳过这一项（代价统计不该因为一个文件失败而归零/抛出）
+      }
+    }
+  }
+  return total
+}
+
+/** 量一次代价（纯读；`env` 注入给判据）。 */
+export async function snapshotCost(input: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<SnapshotCost> {
+  const { cwd } = input
+  const env = input.env
+  const shadow = shadowGitDirOf(cwd)
+  const count = await runGit(
+    [`--git-dir=${shadow}`, 'rev-list', '--count', 'HEAD'],
+    { cwd, ...(env ? { env } : {}) },
+  )
+  const bytes = await dirBytes(shadow)
+  if (!count.ok) {
+    // 还没有提交（或 git 不可用）：条数记 0，理由如实带出——**不假装**「0 个快照所以没代价」
+    return { ok: false, checkpoints: 0, bytes, reason: count.stderr.trim() || '还没有快照（影子仓库不存在或没有提交）' }
+  }
+  const checkpoints = Number.parseInt(count.stdout.trim(), 10)
+  return { ok: true, checkpoints: Number.isInteger(checkpoints) ? checkpoints : 0, bytes }
 }
 
 /** 文件字节数（拿不到 = undefined，交给调用方按「不跳过」处理）。 */
