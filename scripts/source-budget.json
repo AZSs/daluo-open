@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7350,
+    "packages/server/src/ui/page.js": 7364,
     "packages/server/src/server.ts": 4124,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1243,
@@ -29,6 +29,13 @@
       "from": 1230,
       "to": 1243,
       "reason": "G7-31 成本预算（spec/budget.md 演进节）：RunInput 增 `pricing`（成本预算的计价依据，+4 行注释与字段）+ 装配期那道**硬前置 fail loud**（设了 maxCost 却没有当前模型的定价 ⇒ 抛，+9 行注释与判断）。为什么必须在这里出声：没定价时成本恒 0、budgetExceeded 永不命中，使用者以为有上限。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-13",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7350,
+      "to": 7364,
+      "reason": "G8-28（spec/web-ui.md 演进节）：会话侧栏加载态从**空白**改成**三态分明** —— 拉取前画「正在加载会话…」（+5 行）+ 失败时画原因与「重试」按钮并补 `.catch`（+9 行）。此前失败无出口 ⇒ 「还在拉」与「卡住了」分不开，且加载态本身可能变成假话（永远停在「正在加载」）。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
