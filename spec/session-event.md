@@ -3,6 +3,14 @@
 > 状态：**accepted（已实现，typecheck 0 错 + schema 单测 18 用例全绿）**。三原则之一「会话真相 = 事件日志」的权威契约。
 > CLAUDE.md 红线：事件契约是基座第一块石头，**改它必须先改本 spec + 测试**。
 > 本 spec 与实现同 commit 同步；schema 实现在 `packages/core/src/session/event/schema.ts`（见 Implementation）。
+>
+> **对外定位（2026-10-13 补，`G3-40`）**：`SessionEvent` 与 JSONL 会话日志是**大罗自己的内部真相格式**。
+> 我们对**自己**承诺向前兼容（即下面的演进法则：只加可选字段 / 加 union 成员；破坏性变更的唯一通道 =
+> compaction + 版本头 bump），但**不承诺第三方直接解析它为稳定 API**——字段、事件类型、乃至文件布局都可能随迭代变。
+> **对外的契约另有其门**：SDK 策展面（`spec/sdk-surface.md`）、CLI 结构化输出（`spec/cli-structured-output.md`）、
+> HTTP API（`spec/b3-server.md`）——只有那三处承载面向外部的版本与兼容承诺。
+> **与上游的有意分歧（如实记）**：上游把「transcript 不是稳定接口、可能变化」写成一句**免责声明**；
+> 我们多做一步——**把「谁对什么负责」写清楚**（对内向前兼容 + 对外走上面三处），而不是只说「可能变」。
 
 ## Problem Statement
 

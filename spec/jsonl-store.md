@@ -2,6 +2,8 @@
 
 > 状态：**accepted（已实现，typecheck 0 错 + 存储层单测 9 用例全绿）**。三原则①「会话真相 = 事件日志」的**落盘侧**：append-only JSONL 是唯一事件日志，事件先追加、投影后推导（禁 result-sourced）。
 > 契约 `spec/session-event.md`；重放 `spec/fold.md`。本 spec 与实现同 commit 同步；实现落 `packages/core/src/session/storage/jsonl.ts`。
+> **格式稳定性 / 对外定位**：见 `spec/session-event.md` 头部那段——本格式是**内部真相格式**（对内向前兼容、
+> 破坏性变更只走 compaction + 版本头 bump），**不承诺第三方直接消费**；对外契约走 SDK / CLI 结构化输出 / HTTP API。
 
 ## Problem Statement
 
