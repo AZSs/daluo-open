@@ -94,7 +94,12 @@
   - **判据**：`npm run tool:catalog` 生成目录；手改一条 tool description 后门转红；
     加一个未登记的 tool 包 → 门报 FAIL（附退出码）。
 
-- [ ] **postmortem 体例（固定结构 + 事件日志 seq 作证据 + 归档冻结）**
+- [x] **postmortem 体例（固定结构 + 事件日志 seq 作证据 + 归档冻结）** ✅ **已落（2026-10-13，`spec/postmortem.md`）** ——
+  六段体例 + **时间线每条恰带一个可机验证据标记**（`log <path>#<seq>` / `commit <sha>` / `file <path>:<line>` /
+  `证据缺失: <理由>`）+ 归档冻结（原文不改写、证据日志随篇入库）；首篇 `postmortem/0001-compaction-window-zero-writes.md`
+  （时间线 8 条全可机验）；守卫 `scripts/postmortem-corpus.ts` + 判据 `core/test/scripts/postmortems.test.ts`（8 条）；
+  体例进 `CLAUDE.md` 提交前清单第 5 条。**如实记**：本仓早期真跑的原始日志未留档 ⇒ 体例**允许**「证据缺失」
+  （必须写理由）而不是逼人编一个 seq；「Agent Notes 2,206 篇」是上游体量，本仓对应物 = `spec/` 决策节 + 归档，不追篇数。
   - **学什么**：事故报告固定六段（Executive summary / Impact / Timeline**带事件日志 seq 号** /
     Root cause / Guardrails added / Lessons），并把「决策理由」沉淀成 Agent Notes（归档后冻结、不得当现行权威）。
   - **解决什么问题**：daluo 有 `spec/`（90 份）与 `TODO.md`（4,774 行 / 611,749 字节，本机实测），
