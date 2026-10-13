@@ -77,7 +77,9 @@
   `renameSession(log, title)`（title 空/缺 → throw，不静默）、`setArchived(log, archived)`、
   `forkSession({ sourceFile, atSeq?, newFile, now? })` → 新 `EventLog`。
 - CLI：`daluo session <sub>`（`packages/cli/src/session.ts`，对齐 `daluo workspace` 的形态）：
-  `rename <file> <title>` / `fork <file> [--at <seq>]` / `archive <file>` / `unarchive <file>`。
+  `rename <file> <title>` / `fork <file> [--at <seq>]` / `archive <file>` / `unarchive <file>` /
+  `revert <file> --to <seq>`（**消息级回退**：文件 + 对话一起回到那条消息——
+  契约在 `spec/workspace-rewind.md` 演进「第五片」，那里才是文件时间线的主场；此处只登记入口形态）。
   寻址 = 日志文件 basename（与 `--resume` 同语义，复用 `resolveResumeTarget` 补前缀）。
   用户错（缺参/空 title/seq 越界/文件不存在）→ 一行可读错误 + exit 42。
 - HTTP 端点**不在本块**：与 M1-4 的分页/API 面一起做（单做只能得到半截 API——M1-2 同款结论）。

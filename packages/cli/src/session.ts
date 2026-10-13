@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { EventLog, LifecycleUserError, branchSummaryText, childrenOf, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, sessionTree, setArchived, writerBusyMessage } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, branchSummaryText, childrenOf, forkSession, liveWriterPid, makeNewSessionLogFile, renameSession, revertToMessage, sessionTree, setArchived, writerBusyMessage } from '@daluo/core/internal'
 import type { SessionTreeNode } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
@@ -52,6 +52,9 @@ export function sessionUsage(): string {
     '      daluo session unarchive <日志文件>           取回归档（ls 重新可见）\n' +
     '      daluo session children <日志文件>            列直接子会话（谁从它分叉出来的）\n' +
     '      daluo session tree <日志文件>                打印以它为根的**会话树**（跨会话血缘）\n' +
+    '      daluo session revert <日志文件> --to <seq>   回到第 <seq> 条消息那一刻：**文件 + 对话一起**\n' +
+    '                                   （文件回退用影子快照；对话把前缀分叉成新会话 —— 源会话原封不动）\n' +
+    '                                   回退锚点须落在回合边界（工具有结果处），否则报错并给出最近的合法锚点\n' +
     '\n寻址 = 日志文件 basename（与 --resume 同语义）\n'
 }
 
@@ -68,7 +71,7 @@ export interface SessionCommandIO {
  */
 export async function runSessionCommand(argv: string[], io: SessionCommandIO): Promise<number> {
   // 参数解析走仓库统一的 parseCliArgs（spec/b1-cli.md flag 语义）：本命令的带值选项是 fork 的 --at
-  const { command: sub, positional, options, flags, missingValues } = parseCliArgs(argv, { valueOptions: ['at'] })
+  const { command: sub, positional, options, flags, missingValues } = parseCliArgs(argv, { valueOptions: ['at', 'to'] })
   if (sub === undefined) {
     io.err(sessionUsage())
     return EXIT.input
@@ -147,6 +150,50 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         io.out(`已分叉：${target}${atSeq !== undefined ? `（截至 seq ${atSeq}）` : '（整个会话）'} → ${name}`)
         if (branchSummary !== undefined) io.out(`已注入被放弃路径摘要（${branchSummary.length} 字符）`)
         io.out(`续跑：daluo chat --resume ${name}`)
+        return 0
+      }
+      case 'revert': {
+        const target = positional[0]
+        if (target === undefined) {
+          io.err('daluo session revert: 用法 `daluo session revert <日志文件> --to <seq>`')
+          return EXIT.input
+        }
+        if (missingValues.has('to')) {
+          // `--to` 后面没跟值：**不能**静默当布尔（那会把「回到某条消息」悄悄换成别的东西）
+          io.err('daluo session revert: `--to` 缺值（要给一个会话序号，如 --to 12）')
+          return EXIT.input
+        }
+        const toRaw = options.get('to')
+        if (toRaw === undefined) {
+          io.err('daluo session revert: 必须给 `--to <seq>`（要回退到哪条消息）——序号可在 `daluo log` 里看')
+          return EXIT.input
+        }
+        const toSeq = Number(toRaw)
+        if (!Number.isInteger(toSeq)) {
+          io.err(`daluo session revert: --to 须为整数序号（收到 "${toRaw}"）`)
+          return EXIT.input
+        }
+        const sourceFile = resolveResumeTarget(target, io.cwd)
+        if (!existsSync(sourceFile)) {
+          io.err(`daluo session revert: 会话文件不存在：${sourceFile}（先 \`daluo ls\` 看文件名）`)
+          return EXIT.input
+        }
+        // 新文件 s-<ts>.jsonl（同 run/chat/fork 约定）；同毫秒撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
+        let ts = Date.now()
+        let newFile = makeNewSessionLogFile(io.cwd, ts)
+        while (existsSync(newFile)) newFile = makeNewSessionLogFile(io.cwd, (ts += 1))
+
+        const r = await revertToMessage({ sourceFile, toSeq, newFile, cwd: io.cwd })
+        if (r.fileRestore !== undefined) {
+          const 短 = r.fileRestore.checkpoint.slice(0, 8)
+          io.out(`文件已回到 seq ${toSeq} 那一刻的状态（快照 ${短}，它记的位置是 seq ${r.fileRestore.checkpointSeq}）`)
+        } else {
+          io.out(`文件未动：${r.fileRestoreSkipped ?? '没有可用的快照'}`)
+        }
+        const name = basename(newFile)
+        io.out(`对话已回到 seq ${toSeq}：${target} → ${name}`)
+        io.out(`续跑：daluo chat --resume ${name}`)
+        io.out(`源会话未动（想接着原来的路走：daluo chat --resume ${target}）`) // 这就是「不需要 unrevert」的原因
         return 0
       }
       case 'archive':
