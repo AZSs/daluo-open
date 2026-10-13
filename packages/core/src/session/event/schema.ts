@@ -46,6 +46,28 @@ export const SessionCreatedSchema = BaseEventSchema.extend({
   }).optional(),
 })
 
+/**
+ * session/imported（演进，`spec/external-import.md`）：**外部会话导入的源身份与游标**（`G3-06`）。
+ *
+ * 为什么是一条事件而不是写在 `session/created` 上：导入可以是**多次**的（resync）——每一次导入都是一条
+ * 可重放的事实，fold 取**最新一条**为当前游标（last-wins，与 `session/renamed`/`goal/set` 同款）。
+ * 游标（`entries` + `digest`）是 resync 与去重的唯一依据：**逐条校验已导入前缀未变**，
+ * 变了就 fail loud（源被改写 ≠ 新内容）。
+ */
+export const SessionImportedSchema = BaseEventSchema.extend({
+  type: z.literal('session/imported'),
+  /** 源文件 basename（人类可读指路；导入是「这一份源 → 这一份目标」）。 */
+  file: z.string().min(1),
+  /** 源格式（闭集：本仓支持的两家）。 */
+  format: z.enum(['claude', 'codex']),
+  /** 源会话 id（拿得到就给）。 */
+  sourceSessionId: z.string().min(1).optional(),
+  /** 已导入的**条目数**（游标）。 */
+  entries: z.number().int().nonnegative(),
+  /** 已导入条目的 digest（sha256 前 16）——resync 时校验「已导入的那一段没被改过」。 */
+  digest: z.string().min(1),
+})
+
 /** 内容块（两成员：text | tool-call；tool-result 不是成员，结果独立成事件）。 */
 const TextPartSchema = z.object({
   type: z.literal('text'),
@@ -961,6 +983,7 @@ export const SessionBranchSummarySchema = BaseEventSchema.extend({
 
 export const SessionEvent = z.discriminatedUnion('type', [
   SessionCreatedSchema,
+  SessionImportedSchema,
   /** 分支摘要（演进，spec/session-tree.md 决策 2）：fork 时带过来的「被放弃路径」摘要。 */
   SessionBranchSummarySchema,
   FeedbackRecordedSchema,
@@ -1014,6 +1037,8 @@ export const SESSION_EVENT_TYPES: ReadonlySet<string> = new Set(
 
 export type SessionEvent = z.infer<typeof SessionEvent>
 export type SessionCreated = z.infer<typeof SessionCreatedSchema>
+/** 外部会话导入的源身份与游标（`spec/external-import.md`）。 */
+export type SessionImported = z.infer<typeof SessionImportedSchema>
 /** 分支摘要事件（spec/session-tree.md 决策 2）。 */
 export type SessionBranchSummary = z.infer<typeof SessionBranchSummarySchema>
 export type FeedbackRecorded = z.infer<typeof FeedbackRecordedSchema>

@@ -285,6 +285,66 @@ describe('daluo session：树与分支摘要（spec/session-tree.md）', () => {
   })
 })
 
+describe('daluo session import：外部会话导入（G3-06）', () => {
+  /** 一份最小的 Claude Code 会话（形状照真样本；内容是我们的）。 */
+  async function seedClaudeSource(h: Harness): Promise<string> {
+    const file = join(h.cwd, 'claude.jsonl')
+    await writeFile(file, [
+      JSON.stringify({ type: 'mode', sessionId: 'c-sess', mode: 'default' }),
+      JSON.stringify({ type: 'user', sessionId: 'c-sess', uuid: 'u1', message: { role: 'user', content: '把 a.txt 改成 v2' } }),
+      JSON.stringify({ type: 'assistant', sessionId: 'c-sess', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: '改好了' }] } }),
+      JSON.stringify({ type: 'file-history-snapshot', sessionId: 'c-sess', snapshot: {} }),
+    ].join('\n') + '\n', 'utf8')
+    return file
+  }
+
+  it('★ 成功：新会话 + 输出里给「映射 N 条 / 跳过（按类型）/ 续跑」，且目标真能 restore', async () => {
+    const h = await harness()
+    const src = await seedClaudeSource(h)
+    expect(await h.run(['import', src])).toBe(0)
+
+    const 输出 = h.out.join('\n')
+    expect(输出).toContain('映射 2 条')
+    expect(输出).toContain('本次写入 2 条')
+    expect(输出).toContain('跳过 2 条') // ★ 如实记账：不列出来 = 让人以为全都在里面了
+    expect(输出).toContain('mode×1')
+    expect(输出).toContain('file-history-snapshot×1')
+    expect(输出).toContain('续跑：daluo chat --resume')
+    const 名 = 输出.match(/s-\d+\.jsonl/g)!.at(-1)!
+    const log = await EventLog.restore(resolveResumeTarget(名, h.cwd))
+    expect(log.state.importedFrom?.file).toBe('claude.jsonl')
+  })
+
+  it('★ resync 幂等：再导入一次同一份源 ⇒ 「本次新增 0 条」', async () => {
+    const h = await harness()
+    const src = await seedClaudeSource(h)
+    await h.run(['import', src])
+    const 名 = h.out.join('\n').match(/s-\d+\.jsonl/g)!.at(-1)!
+    const 第二次 = await h.run(['import', src, '--into', 名])
+    expect(第二次).toBe(0)
+    expect(h.out.join('\n')).toContain('本次新增 0 条')
+  })
+
+  it('用法错：缺源 / 文件不存在 / --from 非法 / --from 缺值 / --into 目标不存在 ⇒ 42', async () => {
+    const h = await harness()
+    const src = await seedClaudeSource(h)
+    expect(await h.run(['import'])).toBe(42)
+    expect(await h.run(['import', 'no-such.jsonl'])).toBe(42)
+    expect(await h.run(['import', src, '--from', 'gemini'])).toBe(42)
+    expect(await h.run(['import', src, '--from'])).toBe(42) // ★ 缺值不静默退化成「自动识别」
+    expect(await h.run(['import', src, '--into', 'no-such.jsonl'])).toBe(42)
+    expect(h.err.join('\n')).toContain('不存在')
+  })
+
+  it('★ 目标不是导入来的会话 ⇒ 42（不往别人的会话里塞历史）', async () => {
+    const h = await harness()
+    const src = await seedClaudeSource(h)
+    const native = await seed(h) // 手写的普通会话
+    expect(await h.run(['import', src, '--into', native])).toBe(42)
+    expect(h.err.join('\n')).toContain('不是导入来的')
+  })
+})
+
 describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起）', () => {
   it('★ 成功路径：文件回到快照内容 + 对话分叉成前缀 + 输出里给出续跑与「源未动」两条路', async () => {
     const h = await harness()

@@ -65,7 +65,7 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**18 条 / 18 文件**，2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**19 条 / 19 文件**，2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`）。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
@@ -154,6 +154,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
     why: 'fork / 分支摘要读源会话：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/core/src/session/external-import.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '外部会话导入（`G3-06`）读**目标**会话做 resync：末行残行容忍 + 落修复账（源文件是外部格式，不走本仓读入口）。',
   },
   {
     file: 'packages/core/src/session/replay.ts',

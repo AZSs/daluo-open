@@ -3177,6 +3177,8 @@
     // 分支摘要（spec/session-tree.md）：fork 时把**被放弃的那条路**带进新会话（fold 折成模型可见的 user 消息）；带出处的过程行。
     if (ev.type === 'session/branch-summary') return '分支摘要：' + short((ev.abandoned || {}).sessionId, 40) + '（seq ' + (ev.abandoned || {}).fromSeq + ' 之后被放弃的路径）'
     // 换模型/提供方**在会话里看得见**（2026-09-19）：元数据事件（不进 messages），但读者要知道「从哪之后换的」。
+    // 外部会话导入（spec/external-import.md，G3-06）：**看得见**——「这段历史是从哪来的」是读者要先知道的
+    if (ev.type === 'session/imported') return '导入自 ' + (ev.file || '') + '（' + (ev.format || '') + '，' + (ev.entries || 0) + ' 条）'
     if (ev.type === 'session/model-changed') return '模型已切到 ' + ev.model
     if (ev.type === 'verify/verdict') return '独立验证：' + ev.verdict
     if (ev.type === 'subagent/start') return '子代理起：' + (ev.description || '')

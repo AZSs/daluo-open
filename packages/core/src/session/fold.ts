@@ -155,6 +155,12 @@ export interface FoldedSession {
   /** fork 出生记录（随 `session/created` 一起来：源文件名 / 切割 seq / 源 sessionId）。 */
   forkedFrom?: { file: string; seq: number; sessionId: string }
   /**
+   * 外部会话导入的**源身份与游标**（`session/imported` 最新值；缺省 undefined = 不是导入来的）。
+   * resync 与去重都读它（`spec/external-import.md`）——它进 fold 就是为了「单一真相」：
+   * 游标不是进程内状态，重放同一份日志得到同一个游标。
+   */
+  importedFrom?: { file: string; format: 'claude' | 'codex'; sessionId?: string; entries: number; digest: string }
+  /**
    * 输入队列（spec/input-queue.md）：`pending = queued − removed − delivered`。
    * 与团队消息同构（`FoldedTeam.delivered` 的注释即 pending = queued − delivered）——
    * 投递回执就是那条带 `inboxId` 的 `message/user`。compaction 不触碰（它折叠的是消息窗口）。
@@ -283,6 +289,14 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     if (state.sessionId !== undefined && teamId !== state.sessionId) return state
   }
   switch (event.type) {
+    case 'session/imported':
+      // 外部会话导入的源身份 + 游标（last-wins：多次 resync 取最新一条）
+      state.importedFrom = {
+        file: event.file, format: event.format,
+        ...(event.sourceSessionId !== undefined ? { sessionId: event.sourceSessionId } : {}),
+        entries: event.entries, digest: event.digest,
+      }
+      return state
     case 'session/created':
       state.sessionId = event.sessionId
       // 出生记录随出生事件一起来（spec/session-lifecycle.md 决策 2）——首事件即自描述，
