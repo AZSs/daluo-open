@@ -20,7 +20,7 @@ import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
   sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
 } from '@daluo/core'
-import type { McpCallContext, MemoryStores, Tool } from '@daluo/core'
+import type { IgnoredEventInfo, McpCallContext, MemoryStores, Tool } from '@daluo/core'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
 import { globalSettingsFile, loadProjectDocs } from '@daluo/core/internal'
 import { pricingFromSettings } from './usage.ts'
@@ -168,6 +168,12 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
               onToolResult: (e: { toolName: string; ok: boolean }) => {
                 if (!e.ok) mcp.notify('notifications/message', { level: 'warning', data: `⚠ ${e.toolName} 失败` })
               },
+              // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声——走 MCP 的 warning 通知
+              // （与工具失败同一出口），宿主的日志里能看到「会话链少了一段」。
+              onIgnored: (info: IgnoredEventInfo) => mcp.notify('notifications/message', {
+                level: 'warning',
+                data: `⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`,
+              }),
             }
           : {}),
       })
