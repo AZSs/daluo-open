@@ -16,7 +16,7 @@ import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shar
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { resolveResumeAcrossWorktrees } from '../resume.ts'
-import { emptyTui, renderLines } from './screen.ts'
+import { emptyTui, pushTool, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
 interface Session {
@@ -121,13 +121,18 @@ function runOpts(s: Session) {
 export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: string; output: string }> {
   const s = await buildSession(cwd)
   try {
-    const model = emptyTui(`daluo TUI · model ${s.llm.model} · ${s.sessionId}`)
+    let model = emptyTui(`daluo TUI · model ${s.llm.model} · ${s.sessionId}`)
     const result = await s.runner.run({
       prompt,
       sessionId: s.sessionId,
       logFile: s.logFile,
       ...runOpts(s),
       onModelDelta: () => undefined,
+      // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）——
+      // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
+      // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
+      onToolCall: (e) => { model = pushTool(model, `⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`) },
+      onToolResult: (e) => { if (!e.ok) model = pushTool(model, `⚠ ${e.toolName} 失败`) },
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
