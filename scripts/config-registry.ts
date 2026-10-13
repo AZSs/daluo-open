@@ -20,6 +20,14 @@ export interface 旋钮记载 {
   缺省: string
   /** 契约落点（仓根相对路径；闸会校验它存在）。 */
   落点: string
+  /**
+   * 这个旋钮开的是不是一个**默认关闭的子系统**（`G10-31`）。
+   *
+   * 结构化字段，**不靠 `缺省` 那行文案去猜**（那会把「不设 / 空 / 关」三种写法都变成字符串匹配 ——
+   * 正是 `G10-25` 那条元教训要避免的）。标了它的旋钮，必须在 `scripts/optin-registry.ts` 里
+   * **逐条登记证据档位与消费方**（那边判据双向穷尽）。
+   */
+  默认关的子系统?: true
 }
 
 /** 非旋钮：名字像旋钮但不是用户可设的配置（前缀 / 常量 / 模板占位）。 */
@@ -42,15 +50,15 @@ export const 非旋钮: readonly 非旋钮记载[] = [
 /** 40 个真旋钮（按名字排序，便于对读）。 */
 export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_BASH_ENV_PASSTHROUGH', 用途: 'bash 工具放行哪些父进程环境变量进子进程', 缺省: '只放行白名单那几项', 落点: 'spec/authorization.md' },
-  { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/tools.md' },
-  { 名: 'DALUO_GOAL', 用途: '目标模式（goal）缺省档', 缺省: 'off（`spec/a2-plan-goal.md` 的改判）', 落点: 'spec/goal.md' },
-  { 名: 'DALUO_INVARIANTS', 用途: '每轮请求前后跑「可重建」不变式断言', 缺省: '关（一次检查 = 一次全量 IO）', 落点: 'spec/llm-transport.md' },
+  { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/tools.md', 默认关的子系统: true },
+  { 名: 'DALUO_GOAL', 用途: '目标模式（goal）缺省档', 缺省: 'off（`spec/a2-plan-goal.md` 的改判）', 落点: 'spec/goal.md', 默认关的子系统: true },
+  { 名: 'DALUO_INVARIANTS', 用途: '每轮请求前后跑「可重建」不变式断言', 缺省: '关（一次检查 = 一次全量 IO）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_API_KEY', 用途: 'provider 凭证', 缺省: '无（缺则进引导）', 落点: 'spec/onboarding.md' },
   { 名: 'DALUO_LLM_BASE_URL', 用途: 'provider 端点（OpenAI 兼容）', 缺省: '无（缺则进引导）', 落点: 'spec/onboarding.md' },
   { 名: 'DALUO_LLM_CHARS_PER_TOKEN', 用途: 'token 估算的字符/token 比（全局兜底）', 缺省: '4', 落点: 'spec/token-meter.md' },
   { 名: 'DALUO_LLM_CHARS_PER_TOKEN_MODELS', 用途: '按模型的字符/token 比覆盖表', 缺省: '空（用全局或提供方级）', 落点: 'spec/token-meter.md' },
   { 名: 'DALUO_LLM_CONTEXT_WINDOW_TOKENS', 用途: '客户声明的上下文窗口（驱动压缩预算）', 缺省: '保守兜底 128k', 落点: 'spec/compaction.md' },
-  { 名: 'DALUO_LLM_FALLBACK_MODELS', 用途: '容量类错误（529/429）时的逐模型重发链', 缺省: '空（不 fallback）', 落点: 'spec/llm-errors.md' },
+  { 名: 'DALUO_LLM_FALLBACK_MODELS', 用途: '容量类错误（529/429）时的逐模型重发链', 缺省: '空（不 fallback）', 落点: 'spec/llm-errors.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_MAX_RETRIES', 用途: 'LLM 请求重试次数', 缺省: '内置缺省', 落点: 'spec/llm-errors.md' },
   { 名: 'DALUO_LLM_MAX_TOKENS', 用途: '请求体 `max_tokens`', 缺省: '不设（只写设过的键）', 落点: 'spec/llm-transport.md' },
   { 名: 'DALUO_LLM_MODEL', 用途: '缺省模型', 缺省: '无（缺则进引导）', 落点: 'spec/session-model.md' },
@@ -63,8 +71,8 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_MAX_CONCURRENT_SUBAGENTS', 用途: '子代理并发上限', 缺省: '`G5-04` 的内置缺省', 落点: 'spec/a3-subagent.md' },
   { 名: 'DALUO_MCP_SERVERS', 用途: 'MCP server 声明', 缺省: '空', 落点: 'spec/mcp-client.md' },
   { 名: 'DALUO_PLAN_MODE', 用途: '计划模式缺省档（off/auto/always）', 缺省: 'auto（改动型 + 大工作区才进）', 落点: 'spec/plan-mode.md' },
-  { 名: 'DALUO_PLUGINS', 用途: '插件路径清单', 缺省: '空', 落点: 'spec/plugin-system.md' },
-  { 名: 'DALUO_PLUGINS_FILE', 用途: '插件清单文件路径', 缺省: '空', 落点: 'spec/plugin-system.md' },
+  { 名: 'DALUO_PLUGINS', 用途: '插件路径清单', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
+  { 名: 'DALUO_PLUGINS_FILE', 用途: '插件清单文件路径', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
   { 名: 'DALUO_PORT', 用途: '`daluo serve` 监听端口', 缺省: '0（随机）', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_PROFILE', 用途: '权限档（read-only/workspace/danger-full）', 缺省: 'danger-full', 落点: 'spec/policy.md' },
   { 名: 'DALUO_PROJECT_DOCS', 用途: '项目规范（AGENTS.md/CLAUDE.md）读取开关', 缺省: '开（`off` 关）', 落点: 'spec/system-prompt.md' },
