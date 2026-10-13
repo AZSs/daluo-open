@@ -65,6 +65,39 @@ describe('chatLoop 多轮交互', () => {
     await decision.fiber.dispose()
   })
 
+  it('★ `/debug-config`（G8-09）：宿主注入的配置渲染器被真的调到，且**不发起 LLM 调用**', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    // 空会话不能执行命令（registry 的既有语义）⇒ 先跑一轮再执行；顺带用计数器证明命令没进模型。
+    let 调用 = 0
+    const fetchMock = vi.fn(async () => {
+      调用 += 1
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '答' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+    const inputs = ['问一句', '/debug-config', null]
+    let i = 0
+    const out: string[] = []
+
+    await chatLoop({
+      logFile,
+      llm,
+      decision,
+      tools: [],
+      commands: createChatCommandRegistry({
+        describeConfig: () => '生效配置：\n  模型        m-1\n',
+      }),
+      ask: async () => inputs[i++] ?? null,
+      write: (s) => out.push(s),
+    })
+
+    const text = out.join('')
+    expect(text).toContain('生效配置')
+    expect(text).toContain('m-1')
+    expect(调用, '斜杠命令是宿主动作：只该为「问一句」发一次请求').toBe(1)
+    await decision.fiber.dispose()
+  })
+
   it('喂两行 → 同 log 续跑两轮，回复输出；null 后退出', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
