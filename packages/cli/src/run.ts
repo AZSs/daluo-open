@@ -210,7 +210,7 @@ async function main() {
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
         '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
-        '      daluo session <rename|fork|archive|unarchive>   会话生命周期（无需凭证）\n' +
+        '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
         '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
         '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
         '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +

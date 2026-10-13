@@ -28,9 +28,29 @@ function collapse(text: string): string {
  * 以及**工具名**（`tool/result` 与 `assistant/delta` 之类不收——那是过程态/产物，不是探索本身）。
  */
 export function branchSummaryText(events: readonly SessionEvent[], atSeq: number): string {
+  return renderPath(events, (seq) => seq > atSeq, '被放弃路径')
+}
+
+/**
+ * 渲染源 `[1..upToSeq]`（**前缀**）为可读文本——`G3-15` 的「摘要到此」（`session summarize --to`）。
+ *
+ * 与 `branchSummaryText` **同一份渲染器**（只换区间与省略说明）：两处各写一份必然漂移，
+ * 而「什么算这段路上发生过的事」这件事只该有一个答案。截断时同样**保留末尾**并如实标注——
+ * 「摘要到此」的读者是**从那一点继续的人**，最近发生的更相关。
+ */
+export function headSummaryText(events: readonly SessionEvent[], upToSeq: number): string {
+  return renderPath(events, (seq) => seq <= upToSeq, '前文')
+}
+
+/** 区间渲染：收「这段路上发生过什么」——用户原句、助手 text 块、工具名（其余不吃）。 */
+function renderPath(
+  events: readonly SessionEvent[],
+  inRange: (seq: number) => boolean,
+  what: string,
+): string {
   const lines: string[] = []
   for (const event of events) {
-    if (event.seq <= atSeq) continue
+    if (!inRange(event.seq)) continue
     switch (event.type) {
       case 'message/user': {
         const text = collapse(event.content)
@@ -55,5 +75,5 @@ export function branchSummaryText(events: readonly SessionEvent[], atSeq: number
   const text = lines.join('\n')
   if (text.length <= BRANCH_SUMMARY_MAX_CHARS) return text
   const omitted = text.length - BRANCH_SUMMARY_MAX_CHARS
-  return `…（省略被放弃路径的前 ${omitted} 字符）\n${text.slice(-BRANCH_SUMMARY_MAX_CHARS)}`
+  return `…（省略${what}的前 ${omitted} 字符）\n${text.slice(-BRANCH_SUMMARY_MAX_CHARS)}`
 }

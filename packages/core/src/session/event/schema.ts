@@ -247,6 +247,18 @@ export const CompactionSummarySchema = BaseEventSchema.extend({
   attachments: z.array(z.object({ path: z.string(), content: z.string(), truncated: z.boolean() })).optional(),
   /** 想重注但没重注的文件 + 原因（**如实记账**：模型看不到就得知道为什么，对齐本仓「不静默降级」）。 */
   attachmentsSkipped: z.array(z.object({ path: z.string(), reason: z.string() })).optional(),
+  /**
+   * 这次压缩**摘的是哪份源的哪一段**（演进，`spec/session-tree.md` 演进：`G3-15` 摘要到此的出处）。
+   *
+   * 「摘要到此」是在**新会话**里写一条压缩事件（前缀被摘要替代、之后原文照抄）——不留出处的话，
+   * 那份新会话说不清「这段摘要是从哪来的」，审计与人对账都无从下手。**可选** ⇒ 既有压缩零迁移。
+   */
+  summarizedSource: z.object({
+    sessionId: z.string(),
+    file: z.string(),
+    /** 摘要覆盖源的 `[1..upToSeq]`。 */
+    upToSeq: z.number().int().positive(),
+  }).optional(),
 })
 
 /**

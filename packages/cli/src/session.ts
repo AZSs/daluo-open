@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { EventLog, LifecycleUserError, branchSummaryText, callDigestLine, childrenOf, forkSession, importExternalSession, liveWriterPid, makeNewSessionLogFile, renameSession, revertToMessage, sessionTree, setArchived, writerBusyMessage } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, branchSummaryText, callDigestLine, childrenOf, forkSession, importExternalSession, liveWriterPid, makeNewSessionLogFile, renameSession, revertToMessage, sessionTree, setArchived, summarizeUpToSession, writerBusyMessage } from '@daluo/core/internal'
 import type { SessionTreeNode } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
@@ -56,6 +56,7 @@ export function sessionUsage(): string {
     '                                   把别家 harness 的历史导入成 daluo 会话（Claude Code 的 projects/*.jsonl\n' +
     '                                   或 Codex 的 rollout-*.jsonl）；给了 --into 且目标是导入来的 ⇒ 只补新增（resync）\n' +
     '                                   映射不了的条目**按类型计数如实报出**（导入成功 ≠ 全都在里面）\n' +
+    '      daluo session summarize <日志文件> --to <seq>   摘要到此：源 [1..seq] 摘成一条摘要、之后的原文照抄，产物是新会话\n' +
     '      daluo session revert <日志文件> --to <seq>   回到第 <seq> 条消息那一刻：**文件 + 对话一起**\n' +
     '                                   （文件回退用影子快照；对话把前缀分叉成新会话 —— 源会话原封不动）\n' +
     '                                   回退锚点须落在回合边界（工具有结果处），否则报错并给出最近的合法锚点\n' +
@@ -154,6 +155,43 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         io.out(`已分叉：${target}${atSeq !== undefined ? `（截至 seq ${atSeq}）` : '（整个会话）'} → ${name}`)
         if (branchSummary !== undefined) io.out(`已注入被放弃路径摘要（${branchSummary.length} 字符）`)
         io.out(`续跑：daluo chat --resume ${name}`)
+        return 0
+      }
+      case 'summarize': {
+        const target = positional[0]
+        if (target === undefined) {
+          io.err('daluo session summarize: 用法 `daluo session summarize <日志文件> --to <seq>`')
+          return EXIT.input
+        }
+        if (missingValues.has('to')) {
+          io.err('daluo session summarize: `--to` 缺值（要给一个会话序号，如 --to 12）')
+          return EXIT.input
+        }
+        const toRaw = options.get('to')
+        if (toRaw === undefined) {
+          io.err('daluo session summarize: 必须给 `--to <seq>`（摘要覆盖到哪条消息为止）')
+          return EXIT.input
+        }
+        const toSeq = Number(toRaw)
+        if (!Number.isInteger(toSeq)) {
+          io.err(`daluo session summarize: --to 须为整数序号（收到 "${toRaw}"）`)
+          return EXIT.input
+        }
+        const sourceFile = resolveResumeTarget(target, io.cwd)
+        if (!existsSync(sourceFile)) {
+          io.err(`daluo session summarize: 会话文件不存在：${sourceFile}（先 \`daluo ls\` 看文件名）`)
+          return EXIT.input
+        }
+        let ts = Date.now()
+        let newFile = makeNewSessionLogFile(io.cwd, ts)
+        while (existsSync(newFile)) newFile = makeNewSessionLogFile(io.cwd, (ts += 1))
+
+        const r = await summarizeUpToSession({ sourceFile, upToSeq: toSeq, newFile })
+        io.out(`已摘要到此：源 seq 1..${toSeq} 摘成 ${r.summaryChars} 字符；之后的原文照抄（${r.keptMessages} 条消息）`)
+        const name = basename(newFile)
+        io.out(`新会话：${name}`)
+        io.out(`续跑：daluo chat --resume ${name}`)
+        io.out(`源会话未动（想接着原来的路走：daluo chat --resume ${target}）`)
         return 0
       }
       case 'import': {
