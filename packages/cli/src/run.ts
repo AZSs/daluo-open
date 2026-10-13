@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { AgentRunner } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
-import { serializeEvent } from '@daluo/core/internal'
+import { globalSettingsFile, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
@@ -38,12 +38,20 @@ async function main() {
   // `daluo usage`：会话 token 用量表（spec/session-event.md 演进节）——**只读，不需要 LLM 凭证**，
   // 故与 ls/config/mcp 一样放在凭据引导之前。
   if (command === 'usage') {
-    const { usageForDir, usageForLog, printUsage } = await import('./usage.ts')
+    const { usageForDir, usageForLog, printUsage, pricingFromSettings } = await import('./usage.ts')
     const target = args[1]
+    // 成本（spec/pricing.md，G8-30 第 2+3 段）：定价表来自用户设置；**没配整块不出现**；
+    // 配置坏 ⇒ 降级成「不显示成本」并出声（宁可不显示，也不显示算错的成本）。
+    let pricing
+    try {
+      pricing = pricingFromSettings(globalSettingsFile(undefined, { create: false }))
+    } catch (error) {
+      process.stderr.write(`daluo usage: 定价表不可用（已跳过成本）：${error instanceof Error ? error.message : String(error)}\n`)
+    }
     await printUsage(
       target
-        ? usageForLog(resolveResumeTarget(target, process.cwd())).then((r) => [r])
-        : usageForDir(sessionsDirOf(process.cwd())),
+        ? usageForLog(resolveResumeTarget(target, process.cwd()), undefined, pricing).then((r) => [r])
+        : usageForDir(sessionsDirOf(process.cwd()), pricing),
     )
     return
   }

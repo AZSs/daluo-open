@@ -148,7 +148,7 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 
 ## Out of Scope
 
-- **成本（USD）预算**：claudecode 有 `maxBudgetUsd`，但 daluo 的 LLM 层不记账价格（无定价表）。要做得先引入模型定价配置——独立议题。
+- **成本（USD）预算**：claudecode 有 `maxBudgetUsd`，但 daluo 的 LLM 层不记账价格（无定价表）。要做得先引入模型定价配置——**配置那半已落（2026-10-13，`G8-30`，见 `spec/pricing.md`）**；**按金额拦截**（花超就停）仍是独立议题，未做。
 - **`taskBudget`（上下文预算）**：claudecode 的 `taskBudget{total}` 是按「上下文占用」扣减（每轮扣 `preCompactContext`），与 daluo 已有的 **compaction 预算**（`spec/compaction.md`）职责重叠——不重复引入。
 - **按工具调用数计预算**：上游三家都按**轮**（一次 request 可含多个并行工具调用）——不另立维度。
 - **CLI 参数级覆盖**（如 `daluo run --max-turns 500`）：目前只给 env 覆盖（`DALUO_SESSION_MAX_TURNS`）；

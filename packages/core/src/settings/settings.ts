@@ -20,6 +20,13 @@ export const SETTING_ACTIVE_WORKSPACE_ROOT = 'workspace.activeRoot'
 export const SETTING_MODEL_DEFAULT = 'models.default'
 /** 用户显式列的「已知模型」（目录兜底：provider 的 /models 取不到时还能选，spec 决策 2）。 */
 export const SETTING_MODELS_KNOWN = 'models.known'
+/**
+ * 定价表（`spec/pricing.md`，`G8-30`）：`{ "<模型名>": { promptPerMillion, completionPerMillion, cachedPromptPerMillion? } }`。
+ * **只在配了它时才显示成本**——没配就整块不出现，不显示 0（本仓禁止「没有消费方不铺空壳」）。
+ */
+export const SETTING_PRICING_MODELS = 'pricing.models'
+/** 定价表的货币代码（报告里**原样回显**，不换算；缺省 `USD`）。 */
+export const SETTING_PRICING_CURRENCY = 'pricing.currency'
 /** 允许浏览/切换的根目录列表（缺省 `[$HOME]`；加宽要有理由，见 spec 决策 2）。 */
 export const SETTING_PICKER_ROOTS = 'workspace.pickerRoots'
 
