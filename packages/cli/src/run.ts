@@ -19,6 +19,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } f
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
+import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { classifyCliError, exitCodeForStopReason } from './errors.ts'
@@ -258,7 +259,10 @@ async function main() {
     process.exit(EXIT.input)
   }
   const resumeRaw = parsed.options.get('resume')
-  const resumeLog = resumeRaw ? resolveResumeTarget(resumeRaw, process.cwd()) : undefined
+  // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
+  const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
+  if (resolved?.note !== undefined) process.stderr.write(`${resolved.note}\n`)
+  const resumeLog = resolved?.file
   if (resumeLog && !existsSync(resumeLog)) {
     throw new Error(`daluo run: --resume 文件不存在：${resumeLog}`)
   }

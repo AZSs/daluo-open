@@ -14,6 +14,7 @@ import {
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
+import { resolveResumeAcrossWorktrees } from '../resume.ts'
 import { emptyTui, renderLines } from './screen.ts'
 import { createTuiApp } from './app.ts'
 
@@ -135,7 +136,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const cwd = process.cwd()
   // 续跑（G5）：--resume <会话文件>（裸文件名补 .daluo/sessions 前缀）
   const resumeRaw = parsed.options.get('resume')
-  const resumeLog = resumeRaw ? resolveResumeTarget(resumeRaw, cwd) : undefined
+  // G3-20：跨 worktree / 跨项目寻址（本地优先；提示走 stderr）
+  const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, cwd) : undefined
+  if (resolved?.note !== undefined) process.stderr.write(`${resolved.note}\n`)
+  const resumeLog = resolved?.file
   if (oncePrompt) {
     const { output } = await tuiOnce(oncePrompt, cwd)
     process.stdout.write(`${output}\n`)

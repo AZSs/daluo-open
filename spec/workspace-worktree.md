@@ -127,3 +127,26 @@ fail loud。详见 `spec/a3-subagent.md` 的演进节。
 **变异 3 条**（退出码均 1；还原后 `shasum -a 256` 与原始一致）：
 **M1** 去掉 `timeout` ⇒ 1 红（判据超时：真挂 30s）；**M2** 退回 `signal !== undefined` ⇒ 1 红（误报）；
 **M3** 超时冒充 `not-a-git-repo` ⇒ 1 红。
+
+## 演进：跨 worktree 的会话寻址（2026-10-13，`TODO.md` 的 `G3-20`）
+
+**问题**：会话日志**绑工作目录**（`cwd/.daluo/sessions`，`project-paths.ts`）。用 `git worktree` 并行干活时，
+同一个仓库有**多个检出** —— 在主检出里聊过的会话，到了 worktree 里 `--resume` 就"找不到"，
+用户得自己 `cd` 回去（或猜路径）。而 worktree 隔离本身本仓已经有了（`G3-26`），两件事撞在一起才显出这条缝。
+
+**落法**（`packages/cli/src/resume.ts`，接在 `run` / `chat` / `tui` 的 `--resume` 解析上）：
+
+1. **本地优先**：当前目录里真有这个会话 ⇒ **行为逐字不变**（不因为"别处也有"而改指向）；
+2. **同仓其它检出**（`git worktree list --porcelain`，**主检出也在里面**）：找到就**直接续**，并在 stderr 点名是哪个检出；
+3. **注册过的别的项目**（`spec/workspace.md` 的工作区注册表，**墓碑不进**）：不在同仓 ⇒ **给可复制的 `cd` 指路**，不让人猜；
+4. **谁都没有** ⇒ 返回原来的候选路径 —— 调用方的「文件不存在 → fail loud」**逐字不变**（本模块不替它决定宽容度）。
+
+**三条边界（如实记）**：
+- `git` 不可用 / 不是 git 仓库 ⇒ 第 2 步自然为空（**不报错**）；
+- 明确给了路径（绝对路径或含分隔符）⇒ **原样返回**，不做任何跨目录猜测；
+- 当前只接了 `--resume` 的三个交互入口（`run`/`chat`/`tui`）；`log`/`usage`/`session`/`queue` 仍走
+  `resolveResumeTarget`（本地口径）——**未接**，如实记。
+
+**判据**（`packages/cli/test/resume-across.test.ts`，真 git 两检出夹具，5 条）：① 本地优先（无 note）；
+② 同仓另一检出 ⇒ 直接续 + 点名（且**反方向也成立**）；③ 谁都没有 ⇒ 原候选 + 无 note；④ 显式路径原样；
+⑤ 非 git 目录不抛。
