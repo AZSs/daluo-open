@@ -1417,7 +1417,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G3-18 压缩后可回滚到摘要之前的状态** —— 现状：无；来源：C§7.1、1
 - [ ] **G3-19 resume 一致性自检（用 checkpoint 的 messageCount 与重建链位置比对）** —— 现状：无；来源：G#25、1
 - [ ] **G3-20 跨项目 / 跨 worktree resume（识别同仓另一 worktree 直接续，否则给 cd 提示）** —— 现状：无；来源：G#26、1
-- [ ] **G3-21 session fork / branch（历史复制到新 session ID，原会话不变）** —— 现状：有（浅）D 有 session fork，无文件态回滚；来源：C§1.4、C§4.4、C§6.4、C§11.4；G#24、4
+- [x] **G3-21 session fork / branch（历史复制到新 session ID，原会话不变）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由 `forkSession`（`core/src/session/lifecycle.ts`）+ `daluo session fork [--at <seq>] [--summarize]`（`cli/src/session.ts`）+ `core/src/session/branch-summary.ts` 覆盖——同族 `G9-17`（会话树/分支/分支摘要）已勾。 —— 现状：有（浅）D 有 session fork，无文件态回滚；来源：C§1.4、C§4.4、C§6.4、C§11.4；G#24、4
 - [ ] **G3-22 会话树 + 分支摘要（回退不是删除，被放弃路径也留摘要）** —— 现状：有（浅）D 事件溯源 JSONL + fold 可直接叠加树结构；来源：H#29、1
 - [ ] **G3-23 会话工作区体系（来源徽标 / 临时会话分组 / 隔离根占用一览 / 排序键改创建时间）** —— 现状：不确定；来源：A§6.4、1
 - [ ] **G3-24 归档与删除语义分离（/archive 保留 transcript，/delete 永久删）** —— 现状：不确定；来源：C§2.4、1
@@ -1703,7 +1703,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G8-19 失败样本落盘（7 文件 + 密钥脱敏；但语料本身不进公开仓）** —— 现状：无；来源：B§3.3；E§1.2(failures/sample.ts)、1
 - [ ] **G8-20 事故复盘体例（固定结构：Executive summary / Impact / Timeline 带事件日志 seq 证据 / Root cause / Guardrails added / Lessons）** —— 现状：无；来源：F§2I40、F§3#12、F§4.1、2
 - [ ] **G8-21 决策记录（Agent Notes）强制 + 归档后冻结** —— 现状：无；来源：F§2I40、1
-- [ ] **G8-22 已知问题集中索引（天枢与 sirius 都缺：CHANGELOG 无 Known Issues，事故散在注释里）** —— 现状：有（浅）D 有 TODO.md 账本（4748 行 / 27 未勾）；来源：E§4.4、2
+- [x] **G8-22 已知问题集中索引（天枢与 sirius 都缺：CHANGELOG 无 Known Issues，事故散在注释里）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由 `TODO.md` 本身覆盖：它就是「已知问题集中索引」（2026-09-23 还专门重排成「只放活跃项」），并配 `TODO-archive/2026-09.md` + `TODO-archive/completed-index.md` 两份索引。 —— 现状：有（浅）D 有 TODO.md 账本（4748 行 / 27 未勾）；来源：E§4.4、2
 - [ ] **G8-23 「折叠只有一处真相」（前端不重复实现 fold，防抖重拉 snapshot）** —— 现状：有（浅）D web server 只请求/响应，无推送通道；来源：I#38、1
 - [x] **G8-24 记录器绝不抛（旁路日志失败降级 warn）** —— ✅ **已落（2026-10-10，`eb445d3`，`spec/side-channel-fail-safe.md`）**：与 `G3-32` **同一件事**（同来源 `I#30`）⇒ **只造一份实现、两条一起勾**（漏勾 = 假待做）。旁路写失败从「非 `ENOENT` 一律 `throw`（真会打崩 `EventLog.restore`）」改成经 `safeSideChannel('repair-ledger', …)` **降级 + 出声、绝不抛**；工具结果溢出产物的两处落盘 + 产物根 `mkdir` 同样改成降级**且出声**（此前是「兜底对了、但一声不响」）。判据 17 条、变异 10/10 真红。见 `spec/side-channel-fail-safe.md`（决策 1 / 2）。原述：不确定；来源：I#30、1
 - [x] **G8-25 崩溃安全 JSONL 的可观测性（notes/repaired 标志如实披露修复动作）** —— **已落（2026-10-09，`aabd254`）**：修复动作**第一次留下可查的账** —— 旁路账本 `<sessionFile>.repairs`（append-only JSONL；形状对齐既成先例 `${logFile}.writer`、后缀**不落 `.jsonl`** ⇒ 6 处会话枚举零影响）+ 读侧原语 `readRepairs`（ENOENT ⇒ `[]`、坏行 **fail loud**）；**只在真发生物理修复时写**（截前/截后 size 相等 ⇒ 不写账，干净文件零痕迹）；消费方 **`daluo log --repairs`**（空账明说「无修复记录」、账本损坏 ⇒ 退出码 4）+ server 会话列表 **`repaired: true`**（与 archived/waiting/running/labels 同档；账本损坏 ⇒ **降级只丢这一个字段**、列表仍 200）；**读侧不因它变成写侧**（账只由 `EventLog.restore` 的截断分支写，调用点唯一 ⇒ 43 处 restore 一处修、全局有账）。判据 13 条（先红 8）、变异 20/20 真红；**零位移**。**部分同源 `G3-30`**（其第三条）。见 `spec/repair-observability.md`。原述：有（浅）D§19 torn tail 只容忍末行；来源：I#28、I§4#3、1
@@ -1779,12 +1779,11 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 #### G10 工程基建（测试 / 构建 / 发布 / 门禁 / 文档） —— 38 条
 
-- [ ] **G10-01 测试规模与「测试≈源码 1:1」** —— 现状：有（深）D§20 2879 用例 / 259 文件 / 35.5s；来源：B§3.1；E§4.3、2
+- [x] **G10-01 测试规模与「测试≈源码 1:1」** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由实测规模覆盖：**261 源码 / 355 测试**文件、**52.7k / 71.7k 行**（测试行数 = 源码 1.36×）——「测试≈源码 1:1」早已越过；本源条目本是**对上游读数的描述**。 —— 现状：有（深）D§20 2879 用例 / 259 文件 / 35.5s；来源：B§3.1；E§4.3、2
 - [ ] **G10-02 严格类型（strict + noUncheckedIndexedAccess + forceConsistentCasingInFileNames）** —— 现状：不确定；来源：B§3.2、1
-- [ ] **G10-03 CI 工作流（typecheck → test → build + concurrency 取消中间态 + 平台 smoke job）** —— 现状：有（浅）D§20 CI 已撤销（用户决定），仅剩 pages.yml；来源：B§3.2、1
 - [x] **G10-04 架构守卫测试（可执行的结构约束）** —— **已落（2026-10-12，`ad44ad9`）**：跨包依赖方向第一次有机械守卫 —— `scripts/check-architecture.ts` 闸 + 策略 `scripts/architecture-policy.json`（层序 + 禁用依赖 + 松动流水）；五条判定 P0 未声明层 / P1 层序越界（**只能严格下行**，同层也算越界）/ P2 成环（含自环）/ P3 未公开的深导入 / P4 禁用依赖（第二套 DI，`CLAUDE.md:53`）+ 棘轮 **P5** 策略被无声松动（**对照 `HEAD` 那一版**）；退出码 0/1/2、内建自检 + 扫描面下限；说明符抽取**复用** `code-graph.ts:91` 的编译器级 `extractFile`（注释是 trivia ⇒ 「剥注释后扫字面量」由**结构**保证）；接进 `npm run check` 的`check:architecture`；**零源码位移**（只新增 3 文件 + `package.json` 一行）；判据 14 条、变异 12/12 真红。见 `spec/architecture-guard.md`。原述：不确定；来源：B§3.2、1
 - [x] **G10-05 源码预算棘轮（redline 800 行 + 52 个点名巨石 ceiling 只降不升 + note 流水）** —— **已落（2026-10-09，`b222fe2`）**：`scripts/check-source-budget.ts` 闸 + 账本 `scripts/source-budget.json`（红线 800 + **本仓实测 6 个**点名巨石 + notes 流水）；四条判定 P1 新巨石 / P2 超 ceiling / P3 静默上调（对照 `HEAD` 那一版账本）/ P4 可收紧（只提示，不是违规），退出码 0/1/2，`--tighten` 只降不增、绝不新增；接进 `npm run check`（新增 `check:budget`）；受检面 = `packages/<包>/src` + `scripts`（排除 node_modules/dist/test 与 vendor fork），**不提供受检面开关**（那本身就是绕过口）。判据 11 条、变异 15/15 真红；零位移（6 个巨石一行未动）。见 `spec/source-budget.md`。原述：无；来源：E§4.1、1
-- [ ] **G10-06 文档索引校验（docs:check）与索引-内容一致性** —— 现状：无；来源：B§3.2、B§3.4、1
+- [x] **G10-06 文档索引校验（docs:check）与索引-内容一致性** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由 `scripts/check-docs-site.ts`（738 行）覆盖：本地链接存在性 + `X.ts:NN` 引用真实性 + **摘录与出处相符** + 图内文字几何。 —— 现状：无；来源：B§3.2、B§3.4、1
 - [ ] **G10-07 大规模静态门（60 个 verify-* 覆盖 doc-sync / 目录新鲜度 / 配置合法性 / JSDoc / i18n / 文档预算 / 应用入口）** —— 现状：无；来源：F§2I41、1
 - [x] **G10-08 完整度门（扫「留口/待实现/精简版/stub」标记，声称完成却留口即 FAIL）** —— **已落（2026-09-21，`40c80ca`）**：`scripts/check-completeness.ts`（TypeScript scanner 只扫注释；`TODO_WRITE` 标识符与 `TODO.md` 文件引用不误报；`stub` 只有带未完成语义才报；vendor fork 与本闸自身排除；自检 + 150 文件下限）；已接入 `npm run check` / pre-commit。判据：当前源码 0 误报 + 已知 TODO / stub-for-now 红 + 合法样例绿 + 文件数下限。见 `spec/completeness-gate.md`。原述：无；来源：F§1.3、F§2I41、1
 - [ ] **G10-09 分片覆盖率门（per-file 100%）+ 重复度门（jscpd）+ hygiene（publint/依赖/消费者检查）** —— 现状：无；来源：F§2I43、1
@@ -1792,11 +1791,10 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G10-11 决策记录与事故复盘强制（Agent Notes 2,206 篇 + postmortem 4 篇）** —— 现状：无；来源：F§2I40、1
 - [ ] **G10-12 架构护栏测试（剥注释后扫字面量 / 双向依赖方向 / 锁定唯一构造点）** —— **2/3 落（2026-10-12，`ad44ad9`）**：前两件已随 `G10-04` 落地 —— 「剥注释后扫字面量」= 复用编译器级 `extractFile`（注释不进 AST）；「双向依赖方向」= P1 层序越界 + P2 成环；第三件「**锁定唯一构造点**」**如实不做**（需逐条红线指定符号；本仓「单一来源」不变量各自已有 spec 与判据 ⇒ 再加一条没有靶子的泛化规则就是空壳，见 `spec/architecture-guard.md` 边界第 3 条）。**合集半落 ⇒ 不勾选、口径不变**。原述：不确定；来源：F§2I42、1
 - [x] **G10-13 「规则必红过」（新增闸必须附「塞违规样本 → 变红」记录含退出码）** —— **已落（2026-10-12，`2503d35`）**：「新增门禁都得能证明自己有效」从**各自记得**变成**可机械复核的事实** —— 注册表 `scripts/gate-registry.ts`（6 条：脚本 / npm 脚本 / 违规退出码 / 失效退出码 / **`造夹具(根, 注入违规)`**，一条合规约等于张候选）+ 闸的闸 `scripts/check-gates.ts` 四条判定：**G1 三向穷尽**（`scripts/check-*.ts` 文件集 ⇄ 注册表 ⇄ `check` 链命令集）、**G2 ★ 逐闸真跑红**（按夹具铺违规样本 ⇒ 起**真子进程** ⇒ 断言**真实退出码 == 声明的违规码**；同一份填充**不注入违规** ⇒ 必须 == `0`（正控，排掉「永远红的闸」也合格））、**G3 退出码分档**（违规码 ≠ 0、失效码 ≠ 0、两者不相等 —— 「抓住人」与「闸门自己坏了」必须分得开）、**G4 注册表下限**（`MIN_注册表 = 6`）；退出码 **0/1/2**+ **内建自检**（注入「永远放行」判定 ⇒ 当场报失败，三条缝各证一次）；**一个既有闸都不改** —— 6 个闸被 `spec/source-budget.md` / `spec/architecture-guard.md` / `spec/no-second-truth.md` **按行号**引用 ⇒ **零位移**（只新增 4 文件 + `package.json` 两处）；`check-gates.ts` **不在被核集**（边界 2，不做无限递归），而是同守约定并由判据钉住；**「闸存在」≠「闸有效」—— 本片回答的是后者**。见 `spec/gate-red-proof.md`。原述：不确定；来源：F§4.3#3、1
-- [ ] **G10-14 lint 配置钉定（天枢此处可疑：有 lint 脚本但无 .oxlintrc）** —— 现状：不确定；来源：B§3.2、1
 - [ ] **G10-15 跨仓耦合测试（依赖另一仓库的用例在公开仓跳过而非失败，削弱信号）** —— 现状：有（浅）D 同类：冒烟 key-gated 整组跳过；来源：B§3.5、1
 - [ ] **G10-16 发布工程化（release / changelog / version / publish 脚本 + 发布踩坑文档）** —— 现状：不确定；来源：F§2I44、1
-- [ ] **G10-17 测试文件在模块间的分布（agent 测试数超过产品文件数，契约粒度极细）** —— 现状：有（深）D§20；来源：E§4.3、1
-- [ ] **G10-18 非 mock 比例（大量纯函数直接断言，模块头声明零 I/O 零 Date）** —— 现状：有（深）D§20；来源：E§4.3、1
+- [x] **G10-17 测试文件在模块间的分布（agent 测试数超过产品文件数，契约粒度极细）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：同上：测试文件数（355）已超产品文件数（261），契约粒度极细是既有形态。 —— 现状：有（深）D§20；来源：E§4.3、1
+- [x] **G10-18 非 mock 比例（大量纯函数直接断言，模块头声明零 I/O 零 Date）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由既有纪律覆盖：大量纯函数直接断言、模块头声明零 I/O 零 Date（`session/pricing.test.ts`、`agent/budget-cost.test.ts` 等遍地先例）。 —— 现状：有（深）D§20；来源：E§4.3、1
 - [ ] **G10-19 测试盲区 = 平台与网络（四个内核后端任何时刻只有一套被真跑）** —— 现状：有（浅）D§20 bwrap 真跑被 skip、win32 未核实；来源：E§4.3、1
 - [ ] **G10-20 冒烟测试 key-gated + 被承认不稳定不能当闸** —— 现状：有（浅）；来源：D§20、1
 - [ ] **G10-21 「唯一自动测试闸是本地 pre-commit hook」的补偿机制** —— 现状：有（浅）；来源：D§20、1
@@ -1805,9 +1803,9 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G10-24 元教训「闸必须自证能失败」** —— 现状：不确定；来源：F§4.4#2、2
 - [ ] **G10-25 元教训「边界必须用可表达的类型写出来」** —— 现状：无；来源：F§4.4#3、1
 - [ ] **G10-26 元教训「换个位置的桥接不是去层」（>80% 由深层服务承载 + 上层 pass-through = 换皮）** —— 现状：不确定；来源：F§4.4#4、1
-- [ ] **G10-27 元教训「模型可见 ⟺ 已记录」（并要有运行时不变量断言）** —— 现状：无；来源：F§4.4#5、1
+- [x] **G10-27 元教训「模型可见 ⟺ 已记录」（并要有运行时不变量断言）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由 `core/src/agent/request-invariant.ts` 的 `assertRequestRebuildable` + `DALUO_INVARIANTS=1`（CLI run/chat/tui 接线）覆盖——「模型可见 ⟺ 已记录」的**运行时断言**就是它。 —— 现状：无；来源：F§4.4#5、1
 - [ ] **G10-28 元教训「决策理由成文且归档后冻结」** —— 现状：无；来源：F§4.4#6、1
-- [ ] **G10-29 巨石文件账本化（app.ts 7,895 行、session-manager 6,239 行）** —— 现状：有（浅）D§18.1 server.ts 单文件 3,955 行、路由迁移未完成；来源：E§4.1、1
+- [x] **G10-29 巨石文件账本化（app.ts 7,895 行、session-manager 6,239 行）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：由 `scripts/source-budget.json`（红线 800 + 点名巨石 ceiling「只降不升」+ `notes` 留痕）+ `scripts/check-source-budget.ts` 覆盖（同族 `G10-05` 已勾）。 —— 现状：有（浅）D§18.1 server.ts 单文件 3,955 行、路由迁移未完成；来源：E§4.1、1
 - [ ] **G10-30 重复实现（4 套文件锁 / 15 个 plan 模块 / 13 个压缩模块 / 3 套 bandit）** —— 现状：有（浅）D 未发现同类，但注释/spec 与实现脱节有 4 处；来源：E§4.2、1
 - [ ] **G10-31 默认关闭子系统形成生产死代码（opt-in 路径缺生产证据）** —— 现状：有（浅）D 多域只有 mock、真 SDK 从未跑通；来源：E§4.4、1
 - [ ] **G10-32 上下文注入面过大（75 个 hook + 5 条 advisory 通道，需专门 trace 观测）** —— 现状：无；来源：E§4.4、1
@@ -1815,7 +1813,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G10-34 白皮书式文档与代码的实质落差（代码开源实在、证据不开源；INDEX 88.8% 缺失）** —— 现状：有（浅）D 结论：不是不诚实，而是 4 处注释/spec 与实现脱节；来源：B§6、B§3.4、1
 - [ ] **G10-35 第三方独立评价的缺失（HN 0 命中、搜索只有作者自推广）** —— 现状：无；来源：B§5.1、B§6、1
 - [ ] **G10-36 无法从公开仓复核的实证数字（命中率、A/B、成本节省的数据源不进公开仓）** —— 现状：无；来源：B§6、1
-- [ ] **G10-37 文档索引与内容脱节（1,036 链接中 920 缺失）** —— 现状：有（浅）D 与「spec 与实现脱节」同类；来源：B§5(c)、B§3.4、1
+- [x] **G10-37 文档索引与内容脱节（1,036 链接中 920 缺失）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：同上：索引-内容一致性由 `check-docs-site` 的「摘录与出处相符」「引用不在基准」两条钉住。 —— 现状：有（浅）D 与「spec 与实现脱节」同类；来源：B§5(c)、B§3.4、1
 - [ ] **G10-38 提交历史与开发仓分离（公开仓是私有仓的定期 sync 镜像）** —— 现状：无；来源：B 主张5(b)、1
 
 ### P3 最低优先级（19 条）—— 不排除，只排到最后
