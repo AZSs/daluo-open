@@ -1671,6 +1671,14 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G7-28 structured output：schema 校验 + 把校验错误回喂重试 + 不返回 undefined（修掉 fail-open）** —— 现状：有（深）D§2；来源：D§2(structured.ts:53-128)、2
 - [x] **G7-29 空响应防护（空 tool_result 触发模型零输出的实测记录与占位符修法）**（2026-09-21 已落，见 P0-07） —— 现状：无；来源：G#11、G§3#21、1
 - [ ] **G7-30 模型文件/元数据目录由生成器产出（导出 JSDoc 等新鲜度门）** —— 现状：无；来源：F§2I41、1
+- [ ] **G7-31 成本预算（`maxCost`）：花超就停** —— 现状：**无**；来源：`G8-30` 观察半边的**执行半边**（`spec/pricing.md` 的 Out of Scope #2 明写「拦是另一件事」）、上游 claudecode `QueryEngine.ts:146-148,972-1001`（`maxBudgetUsd` → `subtype: 'error_max_budget_usd'` + `total_cost_usd`，**结构化返回不抛错**）
+  - **接进既有预算机制，不造第二套**：`spec/budget.md` 已有 `RunBudget{maxTurns,maxTokens,maxDurationMs}` + `budget-guard` step + `BudgetStopReason` + 「优雅停 + 原因写进 `reply` + `RunOutput.stopReason`」四件套。本项加**第四个维度**，四处改动都在既有接缝上：
+    1. **限额**：`RunBudget.maxCost?: number`（币种 = `pricing.currency`，**同币种比较**）；env 旋钮 `DALUO_SESSION_MAX_COST`（与 `DALUO_SESSION_MAX_TURNS` 同形，非法值 fail loud）。
+    2. **计价来源**：`RunInput.pricing?: PricingTable`（runner 塞进 step ctx）；`request-step` 在**已有**的 `response.usage` 累计点旁加 `budgetState.cost += 一轮费用(price, usage)`——同一份真 usage、同一处累计，不新开估算；**跑过的轮按当时的 model 计价**（用第 1 段落的 `message/assistant.model` 同源的 `request.model`）。
+    3. **停因**：`BudgetStopReason` += `'budget-cost'`；`budgetExceeded` 判定顺序 turns → tokens → **cost** → time（**须同步改 `spec/budget.md` 那句「turns → tokens → time」**）；`describeBudgetStop` 报「上限 X / 已花 Y（币种）」。
+    4. **接线面（不复制装配）**：`sessionBudgetFromEnv` 的四个消费入口（CLI `run`/`chat`/`tui` 经 `cli-shared.setupSession`、`mcp-agent.ts:131`、`server.ts:1259`）+ 定价表复用 `spec/pricing.md` 决策 5 的 `pricingFromSettings`（与 `daluo usage` **同一份**读取，不另写一份）。
+  - ⚠️ **必须 fail loud 的陷阱（本仓最在意的那种静默失效）**：**配了 `maxCost` 却没配 `pricing.models` ⇒ 成本恒为 0 ⇒ 拦截永不触发**，而使用者以为有上限。装配期必须明确拒绝/抛（「设了成本上限但没有定价表」），**不许静默当「没超」**——这与 `sessionBudgetFromEnv` 对非法值 fail loud 是同一条纪律。
+  - **不做**：多币种/汇率换算（同 `spec/pricing.md` Out of Scope #1）；按金额分解到成员/子代理（先有主会话口径，再谈分摊）。
 
 #### G8 可观测性与调试 —— 29 条
 
