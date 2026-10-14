@@ -102,6 +102,71 @@ describe('listSessions', () => {
   })
 })
 
+describe('listSessions 的派生索引（G3-45，spec/derived-index.md）', () => {
+  /** 直接开索引库改一行（判据要证明「真的用了缓存」，不是靠猜）。 */
+  async function 改索引里的标题(indexFile: string, file: string, title: string): Promise<void> {
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(indexFile)
+    const row = db.prepare('SELECT payload FROM session_meta WHERE file = ?').get(file) as { payload: string }
+    const payload = JSON.parse(row.payload) as Record<string, unknown>
+    payload.title = title
+    db.prepare('UPDATE session_meta SET payload = ? WHERE file = ?').run(JSON.stringify(payload), file)
+    db.close()
+  }
+
+  it('★ 索引与「逐份 fold」结果一致（索引只是加速，不改语义）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 'a.jsonl', 's-a', [{ user: '第一问', assistant: '第一答' }], Date.now() - 1000)
+    await seedSession(dir, 'b.jsonl', 's-b', [{ user: '第二问', assistant: '第二答' }], Date.now())
+    const 直读 = await listSessions(dir)
+    const 走索引 = await listSessions(dir, { indexFile: join(dir, 'index', 'session.sqlite') })
+    expect(走索引).toEqual(直读)
+  })
+
+  it('★ 文件没变 ⇒ 用缓存（改索引里的标题，列表就读到它）；文件一变（size/mtime）⇒ 重新 fold', async () => {
+    const dir = await tempDir()
+    const indexFile = join(dir, 'index', 'session.sqlite')
+    const mtime = Date.now() - 5000
+    const path = await seedSession(dir, 'a.jsonl', 's-a', [{ user: '问', assistant: '答' }], mtime)
+    await listSessions(dir, { indexFile }) // 首次：fold + 写回
+    await 改索引里的标题(indexFile, 'a.jsonl', '缓存标记')
+    // (size, mtime) 都没动 ⇒ 必须命中缓存
+    expect((await listSessions(dir, { indexFile }))[0]?.title).toBe('缓存标记')
+    // 会话真的长了一条（size 与 mtime 都变）⇒ 必须重新 fold（缓存标记消失，回到真标题）
+    const log = await EventLog.restore(path)
+    await log.append({
+      sessionId: 's-a', seq: (log.state.messages.length + 2), ts: new Date(mtime + 1000).toISOString(),
+      type: 'message/user', content: '又追加了一句',
+    })
+    await utimes(path, new Date(mtime + 1000), new Date(mtime + 1000))
+    const 后 = (await listSessions(dir, { indexFile }))[0]!
+    expect(后.title).not.toBe('缓存标记')
+    expect(后.lastMessage, '重新 fold ⇒ 看到追加的那一句').toBe('又追加了一句')
+  })
+
+  it('★ 索引库损坏 ⇒ 回落逐份 fold（结果照旧正确，不静默给半个列表）', async () => {
+    const dir = await tempDir()
+    const indexFile = join(dir, 'index', 'session.sqlite')
+    await seedSession(dir, 'a.jsonl', 's-a', [{ user: '问', assistant: '答' }], Date.now())
+    await listSessions(dir, { indexFile })
+    await writeFile(indexFile, 'not-a-sqlite-db', 'utf8') // 弄坏
+    const metas = await listSessions(dir, { indexFile })
+    expect(metas[0]).toMatchObject({ file: 'a.jsonl', sessionId: 's-a', lastMessage: '答' })
+  })
+
+  it('★ 损坏会话**不进缓存**（每次都如实标 corrupt，不会因为缓存把坏的说成好的）', async () => {
+    const dir = await tempDir()
+    const indexFile = join(dir, 'index', 'session.sqlite')
+    await seedSession(dir, 'good.jsonl', 's-g', [{ user: 'hi', assistant: 'yo' }], Date.now())
+    await writeFile(join(dir, 'bad.jsonl'), 'not-json\n{{{{', 'utf8')
+    for (let i = 0; i < 2; i += 1) {
+      const metas = await listSessions(dir, { indexFile })
+      expect(metas.find((m) => m.file === 'bad.jsonl')).toMatchObject({ corrupt: true })
+      expect(metas.find((m) => m.file === 'good.jsonl')).toMatchObject({ lastMessage: 'yo' })
+    }
+  })
+})
+
 describe('listSessions 归档语义（spec/session-lifecycle.md 决策 4）', () => {
   it('返回值带 title / archived（fold 态投影）', async () => {
     const dir = await tempDir()

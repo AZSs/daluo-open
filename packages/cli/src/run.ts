@@ -14,7 +14,7 @@ import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
 import { globalSettingsFile, interruptedCallsReport, serializeEvent } from '@daluo/core/internal'
-import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
+import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
@@ -35,7 +35,11 @@ async function main() {
     // `--archived` 显式取回视图（spec/session-lifecycle.md 决策 4）：缺省排除归档会话
     const { flags } = parseCliArgs(args)
     await printSessions(
-      listSessions(sessionsDirOf(process.cwd()), flags.has('archived') ? { includeArchived: true } : {}),
+      listSessions(sessionsDirOf(process.cwd()), {
+        // 派生索引（`G3-45`）：不然「列个目录」要对**每份**日志全量 fold（成本与历史总量成正比）
+        indexFile: sessionIndexFileOf(process.cwd()),
+        ...(flags.has('archived') ? { includeArchived: true } : {}),
+      }),
     )
     return
   }
