@@ -88,6 +88,11 @@ export class LspStdioClient {
   private readonly diagCb: (d: LspDiagnostics) => void
   /** 等待中的 publishDiagnostics（key = 解码后本地路径；值 = FIFO 队列）。 */
   private readonly diagWaiters = new Map<string, DiagWaiter[]>()
+  /**
+   * 上一次「子进程没了」的记录（`G2-59` 的健康检查用）：`undefined` = 从没死过 / 从没起过。
+   * 记它是因为**「没起过」与「起过又死了」是两件事**：前者是懒起的常态，后者才需要重启。
+   */
+  private 退出原因: string | undefined
 
   constructor(cfg: LspServerConfig, opts?: { onDiagnostics?: (d: LspDiagnostics) => void }) {
     this.cfg = cfg
@@ -187,8 +192,19 @@ export class LspStdioClient {
     child.on('error', (err) => this.failAll(new Error(`LSP spawn 失败：${err.message}`)))
     child.on('exit', (code) => {
       this.opened = false
+      this.退出原因 = code === null || code === undefined ? '子进程退出（信号终止）' : `子进程退出 code=${code}`
+      /**
+       * 在飞的请求随进程一起失败（`G2-59`）。
+       *
+       * **如实记一条没做成的事**：一度想「等 stdout 走完再收尸」（一个「答完就退」的 server 里，
+       * exit 事件可能排在最后那段 stdout 之前），但**判据钉不住它** —— 真进程里那个次序本来就
+       * 不确定，只能写出会飘的判据。宁可留这句实话也不留一段没人验得住的等待逻辑：
+       * 「答完就 `process.exit` 的 server 会丢应答」是**它那边**的毛病（管道里的字节还没 flush），
+       * 本仓不替它兜。
+       */
       this.failAll(new Error(`LSP 子进程退出 code=${code ?? 'null'}`))
     })
+    this.退出原因 = undefined // 新连接：旧的那条记录不再代表当下
     this.opened = true
     try {
       const folders = this.workspaceFolders
@@ -211,7 +227,9 @@ export class LspStdioClient {
 
   /** 发请求，按 id 等响应。 */
   request(method: string, params: unknown): Promise<unknown> {
-    if (!this.child || this.child.killed) return Promise.reject(new Error('LSP 未连接'))
+    // **死了就别发**（`G2-59`）：只看 `killed` 是不够的 —— 子进程自己崩掉时 `killed` 仍是 false，
+    // 请求会一直等到超时（15s），上层于是把「进程没了」误读成「这个查询太慢」。
+    if (!this.活着) return Promise.reject(new Error('LSP 未连接：子进程不在'))
     const id = this.nextId++
     const timeoutMs = this.cfg.timeoutMs ?? 15_000
     return new Promise<unknown>((resolve, reject) => {
@@ -234,6 +252,7 @@ export class LspStdioClient {
     this.child = undefined
     this.opened = false
     if (child && !child.killed) child.kill()
+    this.退出原因 = undefined // **主动关掉不算「死了」**：重启路径自己走 close，健康检查不能把它读成故障
     this.failAll(new Error('LSP 连接已关闭'))
     this.resolveAllDiagWaiters()
   }
@@ -242,10 +261,29 @@ export class LspStdioClient {
     return this.opened
   }
 
+  /**
+   * **健康三态**（`G2-59`）：`未起`（懒起的常态，不是故障）/ `就绪`（连着、握手过了）/
+   * `死了`（起过、现在没了，带原因）。三态分得开，上层才敢做「死了才重启」这种判断 ——
+   * 折成一个布尔的话，`未起` 会被当成 `死了` 反复重启（每次都是白起一次）。
+   */
+  get 健康(): { kind: '未起' } | { kind: '就绪'; pid?: number } | { kind: '死了'; 原因: string } {
+    if (this.opened && this.child !== undefined && !this.child.killed) {
+      return this.child.pid === undefined ? { kind: '就绪' } : { kind: '就绪', pid: this.child.pid }
+    }
+    if (this.退出原因 !== undefined) return { kind: '死了', 原因: this.退出原因 }
+    return { kind: '未起' }
+  }
+
   private write(obj: JsonRpcMsg): void {
-    if (!this.child || this.child.stdin.destroyed) throw new Error('LSP 未连接/已关闭')
+    const child = this.child
+    if (!this.活着 || child === undefined || child.stdin.destroyed) throw new Error('LSP 未连接/已关闭')
     const body = JSON.stringify(obj)
-    this.child.stdin.write(`Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`)
+    child.stdin.write(`Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`)
+  }
+
+  /** 这个连接现在**能不能写**：连着、没被杀、也没死过。 */
+  private get 活着(): boolean {
+    return this.child !== undefined && !this.child.killed && this.健康.kind !== '死了'
   }
 
   private onData(chunk: Buffer): void {

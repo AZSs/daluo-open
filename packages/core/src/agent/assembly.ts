@@ -17,7 +17,8 @@ import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
 import { forgetTool, recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
 import { createLspAssembly } from '../lsp/manager.ts'
-import { parseLspServersEnv } from '../lsp/env.ts'
+import { lspDetectEnabled, parseLspServersEnv } from '../lsp/env.ts'
+import { 合并lsp配置, 探测lsp服务 } from '../lsp/detect.ts'
 import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
 import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
@@ -73,10 +74,19 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   installEnvPassthroughFromSettings()
 
   // LSP（spec/c3-lsp.md 演进）：工具 + 后置诊断 probe 共用一个 manager（同 config 不双 spawn）
-  const lspConfigs = (input.enableLsp ?? true) ? parseLspServersEnv(env) : undefined
-  if ((input.enableLsp ?? true) && !lspConfigs && env.DALUO_LSP_SERVERS) {
+  const lsp开关 = input.enableLsp ?? true
+  const 显式lsp = lsp开关 ? parseLspServersEnv(env) : undefined
+  if (lsp开关 && !显式lsp && env.DALUO_LSP_SERVERS) {
     console.warn('DALUO_LSP_SERVERS 无效，LSP 工具与后置诊断关闭')
   }
+  /**
+   * **自动探测兜底**（`G2-59`）：显式配置仍是主角（用户说出口的意图优先），探测只补它没覆盖的扩展名。
+   * `DALUO_LSP_DETECT=0` 关掉探测（那时行为与加这条之前逐字相同）。探测**不 spawn**任何东西 ——
+   * 登记的是配置，真正的进程还是懒起（`LspServer.ensure`）。
+   */
+  const lspConfigs = lsp开关
+    ? 合并lsp配置(显式lsp ?? [], lspDetectEnabled(env) ? 探测lsp服务({ cwd, env }) : [])
+    : undefined
   const lsp = lspConfigs && lspConfigs.length > 0 ? createLspAssembly(lspConfigs) : undefined
 
   // MCP 多 server（spec/mcp-client.md 演进）
