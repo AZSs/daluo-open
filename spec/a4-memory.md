@@ -451,3 +451,15 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
 **变异**：**M-BI** 不落这条事件 ⇒ **1 红**（退出码 1）。
 **如实记**：第一次写的 M-BI 把整块 slice 掉，导致**语法错误**（vitest 报「no tests」）——那种红不算证据，
 已重写成 `if (false) await log.append(...)`（语法合法、只去掉副作用）后才是一份有效证据。
+
+## 演进（2026-10-14 第 109 批）：记忆治理四条的逐条核对（`G4-05`/`G4-06`/`G4-16`/`G4-21`）
+
+③ 的第一批核对。**两条是「已落但 TODO 注记过期」**（本仓最常见的假待做形态：写实现没勾条），
+两条明确不做并给触发条件。
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G4-05` 有效性窗口字段（validFrom/validTo/supersededBy/invalidatedAt/invalidatedReason） | **已在，且写入口齐**（TODO 注记「两个写入者都不设置」是**旧注记**）：`MemoryFactSchema` 五个字段全在（`memory/memory.ts:98-113`）；**写入**：`remember` 走 `时间戳(fact) = fact.validFrom ?? Date.parse(ts)` —— `validFrom` 不只是字段，还**决定语义时间**（回填旧证据时 `ts` 很新也不该覆盖历史）；**封口**单独立事件类型 `memory/invalidate`（`invalidatedAt` 与 `ts` **不是冗余**：前者是语义时间、后者是落盘时刻，invalidate 是它的唯一写入口）；**取代链** `supersededBy` + **复活留痕** `revivedFrom`（失效后又被普通写入覆盖时，投影侧不再比日志更少见 —— 2026-09-22 自审补口）。**有效性判定** `事实当前是否有效`（未封口 / 未被取代 / 未 invalidate）在读侧与召回过滤同一处 |
+| `G4-06` 显式 forget / invalidate 工具 | **已在**（TODO 注记「全仓 0 命中」是**旧注记**）：`forgetTool`（`agent/tools/memory.ts:196-232`）——`forget` 工具走 `store.forget({key, reason, supersededBy?})`，语义是 **invalidate-don't-delete**（正文保留、可审计、`recall` 默认不再返回、需要回看时 `includeHistory=true`）；reason 闭集 `resolved` / `forgotten`；**接线**：装配处 `createSessionSearchTool` 那一列里就有 `forgetTool(memory)`（`agent/assembly.ts`），并过**授权门**（`authorizationRefusal`）。**守卫**：key 不存在 / 该条**已失效**都**抛错**（重复 forget 是调用方状态搞错，不该再落一条事件）。**为什么值得单写**：失效语义此前**只实现了读侧**、没有写入口 ⇒「记忆永远不会失效」在事实上成立（见 `forget` 工具的注释）——这正是本条的价值 |
+| `G4-16` 记忆提取走「完美 fork」（同 system prompt / 工具集 / 模型 / 消息前缀）以复用 prompt 缓存 | **不做**（形态不同）：本仓的记忆提取是一次**小的专用调用**（自己的提取指令 + 候选片段），**根本不发主前缀** —— 「完美 fork」的前提是「要发同一段前缀」，而那意味着把整段历史每次再发一遍（即使命中缓存也是 0.1× **一个大数**），与我们的小调用不是同一个成本结构。**触发条件**：真出现「提取调用的成本在 `daluo usage` 里占大头」的**实测** ⇒ 那时再比两条路的总账（大前缀×0.1 vs 小提示×1），而不是照名目引入 |
+| `G4-21` 记忆按 git common dir 归集（同一仓库的所有 worktree 共享） | **不做**（触发条件）：本仓项目记忆落 `<cwd>/.daluo/memory.jsonl`（`session/project-paths.ts:45-49`），而 worktree 是**隔离工作区**（`spec/workspace-worktree.md`：建在仓内 `.daluo/worktrees/<name>`、父仓不受影响）⇒ worktree 里的会话读到的是**空的项目记忆**。**这是有意的隔离**（并行子代理不该互相污染），但「记忆按仓库归集」在长任务场景下有它的道理 —— 两者的取舍取决于 **worktree 里跑的是短任务还是长任务**。**触发条件**：真出现「在 worktree 里跑长任务、抱怨失忆」的现场 ⇒ 那时按 **git common dir** 解析记忆路径（共同祖先那一份），并把「哪些派生件该共享、哪些该隔离」一次说清（`.daluo/` 下不止 memory 一件） |

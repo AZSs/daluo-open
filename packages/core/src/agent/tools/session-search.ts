@@ -38,15 +38,24 @@ export function createSessionSearchTool(dir: string, opts: SessionSearchToolOpti
       if (!query) return { kind: 'error', message: `${SESSION_SEARCH}: 缺 query` }
       const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
       try {
-        const { hits, skipped } = await searchSessions({
+        const { hits, skipped, filesScanned, totalFound } = await searchSessions({
           dir,
           query,
           ...(limit ? { limit } : {}),
           ...(opts.index ? { index: opts.index } : {}),
         })
         const body = renderHits(hits)
+        /**
+         * **召回面如实回显**（`G4-13`）：这次检索到底看了多大范围 —— 缺了这句，「没搜到」会被读成
+         * 「历史上没有」，而真相可能是「回落扫描只取了最近的 N 个会话，更早的没参与」。
+         * 索引路径覆盖全部文件（`filesScanned === totalFound`），只有回落扫描才会出现「只扫了最近这些」。
+         */
+        const 召回面 =
+          totalFound > filesScanned
+            ? `\n（召回面：**只扫了最近 ${filesScanned} 个 / 共 ${totalFound} 个**会话文件——更早的没参与这次检索；索引可用时走全量）`
+            : `\n（召回面：扫描 ${filesScanned} 个会话文件）`
         const skippedNote = skipped.length > 0 ? `\n（跳过 ${skipped.length} 个损坏会话：${skipped.join(', ')}）` : ''
-        return { kind: 'success', output: body + skippedNote }
+        return { kind: 'success', output: body + 召回面 + skippedNote }
       } catch (error) {
         return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
       }

@@ -29,6 +29,14 @@ import type { Doc } from './search.ts'
 export interface RetrieveResult {
   docs: Doc[]
   filesScanned: number
+  /**
+   * 目录里**共有**多少会话文件（`G4-13`）。
+   *
+   * 索引路径**不设上限**（`collect` 收全部文件、`sync` 以整文件为单位重建）⇒ 这里恒等于 `filesScanned`；
+   * 回落扫描路径才可能「只扫了最近的 N 个」。两个字段同形，调用方（`session_search` 的回显）
+   * 不必区分走的是哪条路，只看 `filesScanned < totalFound` 就知道结果**可能不全**。
+   */
+  totalFound: number
   skipped: string[]
 }
 
@@ -59,7 +67,7 @@ export class SessionIndex {
         role: r.role === 'assistant' ? 'assistant' : 'user',
         text: r.text,
       }))
-      return { docs, filesScanned: entries.length, skipped }
+      return { docs, filesScanned: entries.length, totalFound: entries.length, skipped }
     } catch {
       return null // fail-soft：任何异常都回落扫描
     }
