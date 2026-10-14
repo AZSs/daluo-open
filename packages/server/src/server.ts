@@ -57,6 +57,7 @@ import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessio
 
   loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
   共享快照, fileHash, repairLedgerPathOf, } from '@daluo/core/internal'
+import { 文件订阅集, 缺省忽略 } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
 // R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
 export { DEFAULT_ERROR_CODE, ERROR_CODES, isErrorCode, withErrorCode, type ErrorCode } from './error-codes.ts'
@@ -901,6 +902,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const liveSubscribers = new Map<string, Set<(frame: string) => boolean>>()
   /** 终端会话表（spec/web-terminal.md）：一个浏览器面板一枚持久 shell；服务关闭时全部收掉。 */
   const terminals = new TerminalRegistry()
+  /** 工作区变更订阅集（spec/file-watch.md；`G2-40`）：**按根复用**盘面监听，订阅者按 `taskId` 隔离。 */
+  const watches = new 文件订阅集()
   const liveDropped = new Map<string, number>()
 
   /** 按会话广播一帧；无订阅者时**直接返回**（广播是旁路，绝不影响主流程）。 */
@@ -2337,6 +2340,95 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
         }
+      },
+    },
+    {
+      method: 'GET',
+      path: '/watch',
+      // R6：cookie 或 Bearer **任一**有效（与 /events /live /terminal/events 同族）。
+      auth: 'any',
+      /**
+       * **工作区变更订阅**（spec/file-watch.md；`G2-40`）：把「磁盘变了」这件事推给页面。
+       *
+       * 为什么它不是 `/events` 的一部分：`/events` 的真相是**会话日志**（append-only + fold），
+       * 文件变动**不是**事件、不进日志（用户拍板过的既决）——它是一条**过程态**通道，
+       * 与 `/live` 同档：可丢、可重连、不写盘。此前页面只能靠「会话事件来了就探一眼」
+       * （`page.js` 的 `scheduleVersionProbe`）⇒ 用户在编辑器里存盘、后台进程写产物、
+       * `git checkout` 换分支，页面全都看不见（那是这条通道存在的唯一理由）。
+       *
+       * 帧：`ready`（水位/监听模式，告诉页面「接到哪儿了、有没有漏看」）→ `change`（一条变更，
+       * `id:` 就是 seq）→ `gap`（起点滑出保留窗口，页面该**整块重取**，不许当成「只差这几条」）。
+       * 重连靠浏览器的 `Last-Event-ID`：带上就**按 seq 续取**（够得着的补发，够不着的老实报 gap）。
+       */
+      run: async (request, ctx) => {
+        const { url } = ctx
+        let 会话名: string
+        try {
+          // 只用来当隔离键，但仍过同一道路径门（`/events` 同款）：越界/带分隔符的键直接 400，
+          // 别让一个 `../x` 变成一条永远不会被认领的订阅。
+          会话名 = basename(resolveSessionFile(sessionsDirOf(activeRoot), url.searchParams.get('session') ?? ''))
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        const 订 = watches.订阅({ root: activeRoot, taskId: 会话名 })
+        const encoder = new TextEncoder()
+        const queue: string[] = []
+        const MAX_QUEUE = 1024
+        let closed = false
+        let target: ReadableStreamDefaultController<Uint8Array> | undefined
+        let 丢过 = false
+        const flush = (): void => {
+          const c = target
+          if (c === undefined || closed) return
+          while (queue.length > 0 && (c.desiredSize ?? 1) > 0) {
+            try { c.enqueue(encoder.encode(queue.shift()!)) } catch { closed = true; return }
+          }
+        }
+        const push = (frame: string): void => {
+          if (closed) return
+          // 满则丢最旧：变更帧**可丢**（页面下一次会整块重取），但**丢过就要说**
+          // ——「少了几条却看着像全都收到了」比丢帧本身更坏（与 /terminal/events 同一处分叉）。
+          if (queue.length >= MAX_QUEUE) { queue.shift(); 丢过 = true }
+          queue.push(frame)
+          flush()
+        }
+        const 发 = (e: { seq: number; kind: string; path: string }): void => {
+          push(`id: ${e.seq}\ndata: ${JSON.stringify({ kind: 'change', event: e })}\n\n`)
+        }
+        // 续取：`Last-Event-ID`（浏览器重连自带）优先于 `?since=`。够得着就补发，够不着就报 gap。
+        const 起点 = Number(request.headers.get('last-event-id') ?? url.searchParams.get('since') ?? '0')
+        const 补 = 订.取(Number.isFinite(起点) && 起点 > 0 ? 起点 : 0)
+        if (补.断档) push(`data: ${JSON.stringify({ kind: 'gap', seq: 补.seq })}\n\n`)
+        for (const e of 补.events) 发(e)
+        const 水位 = 订.状态()
+        push(`data: ${JSON.stringify({ kind: 'ready', seq: 订.取().seq, taskId: 会话名, mode: 水位.mode, dirs: 水位.dirs, truncated: 水位.truncated, ignores: 缺省忽略 })}\n\n`)
+        const off = 订.on(发)
+        const beat = setInterval(() => {
+          if (丢过) { 丢过 = false; push(`data: ${JSON.stringify({ kind: 'gap', seq: 0 })}\n\n`) }
+          push(HEARTBEAT_FRAME)
+        }, HEARTBEAT_MS)
+        const stop = (): void => {
+          if (closed) return
+          closed = true
+          off()
+          clearInterval(beat)
+          订.close() // 订阅集里最后一个走的人会把盘面监听一起收掉（不泄漏 watcher/定时器）
+          try { target?.close() } catch { /* 已经关了 */ }
+        }
+        request.signal.addEventListener('abort', stop, { once: true })
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) { target = controller; flush() },
+          pull() { flush() },
+          cancel() { stop() },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+          },
+        })
       },
     },
     {
@@ -4133,6 +4225,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；
       // 上游 terminal 服务的 dispose 同理是 awaited 收尾）。注册表在这个闭包里，所以收在这里。
       await terminals.closeAll()
+      // 变更订阅的盘面监听同样是进程级资源：服务关了还挂着就是泄漏的文件描述符。
+      watches.close()
     },
   }
 }

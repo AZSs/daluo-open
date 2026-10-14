@@ -1814,6 +1814,8 @@
       }
     }
     es.addEventListener('note', function (m) { note(m.data) })
+    // 工作区变更订阅跟着会话走（隔离键就是会话名）：换会话 ⇒ 换一条订阅（旧的在 openWatch 里关掉）
+    openWatch(name)
     // 进行中的流式：只有**真在跑**才订阅（空闲会话不必挂一条通道）
     fetch('/running?session=' + encodeURIComponent(name)).then(function (r) { return r.json() }).then(function (j) {
       if (current !== name) return
@@ -2141,6 +2143,69 @@
 
   function closeLive() {
     if (liveEs !== null) { liveEs.close(); liveEs = null }
+  }
+
+  /**
+   * 工作区变更订阅（spec/file-watch.md 呈现侧；`G2-40`）：走 /watch（与 /events /live 同族的 SSE），
+   * 把「磁盘变了」推成页面增量。**为什么必须另开一条**：/events 的真相是会话日志，只有在**模型动了
+   * 文件**时才有事件（tool-call）；用户在编辑器里存盘、后台进程写产物、`git checkout` 换分支它一概
+   * 不知道（此前只有「事件来了探一眼」这条桥）。三条纪律：①**可丢**（断了就断，服务端给 `gap` 帧
+   * ⇒ 整块重取）；②只动**受影响的**视图（判断在纯函数 变更命中 里，判据跑的就是它）；③`ready` 帧的
+   * 监听模式不画，但 `truncated`（逐目录模式撞上限 ⇒ 有些子树收不到）要如实说一声。
+   */
+  var watchEs = null, gitWatchTimer = null, gitWatch待办 = []
+  function openWatch(name) {
+    if (watchEs !== null) { watchEs.close(); watchEs = null }
+    watchEs = new EventSource('/watch?session=' + encodeURIComponent(name))
+    watchEs.onmessage = function (m) {
+      var frame
+      try { frame = JSON.parse(m.data) } catch (e) { return }
+      if (current !== name) return
+      if (frame.kind === 'ready') {
+        if (frame.truncated === true) note('变更订阅只看了 ' + frame.dirs + ' 层目录——有些子树的改动收不到（重开页面可再试）')
+        return
+      }
+      if (frame.kind === 'gap') { 变更整块重取(); return }
+      if (frame.kind === 'change') 变更落到视图(frame.event)
+    }
+    watchEs.onerror = function () { /* 断了就断：重连由浏览器负责；接不上最多回到「等下一次会话事件」的老样子 */ }
+  }
+  /** 一条变更落到各个已开的页上（**只判、不猜**：判断都在纯函数里）。 */
+  function 变更落到视图(ev) {
+    Object.keys(dockPages).forEach(function (id) {
+      var made = dockPages[id]
+      if (made === undefined || made.tab === undefined) return
+      var 预览 = made.tab.kind === 'preview' ? made.path : ''
+      var 命中 = 变更命中(ev, { 预览路径: 预览, 目录: made.tab.kind === 'files' ? 展开目录们(made) : [] })
+      if (made.tab.kind === 'preview') {
+        if (命中.预览 === 'gone') showChanged(made, 'gone')
+        else if (命中.预览 === 'change') scheduleVersionProbe() // 让既有的 /file-version 探针去判「变了没有」
+        return
+      }
+      if (made.tab.kind === 'files' && 命中.目录.length > 0) refreshDirs(made, 命中.目录)
+      if (made.tab.kind === 'git') scheduleGitReload(made)
+    })
+  }
+  /** `gap` 帧（起点滑出保留窗口 / 跨订阅的旧游标）：**整块重取**，不许当成「只差这几条」。 */
+  function 变更整块重取() {
+    Object.keys(dockPages).forEach(function (id) {
+      var made = dockPages[id]
+      if (made === undefined || made.tab === undefined) return
+      if (made.tab.kind === 'files') refreshDirs(made, [''])
+      if (made.tab.kind === 'preview' && made.path !== '') scheduleVersionProbe()
+      if (made.tab.kind === 'git') scheduleGitReload(made)
+    })
+  }
+  /** 变更页重取：去抖 600ms（一次保存能带出好几条变更，重取一次就够）。 */
+  function scheduleGitReload(made) {
+    if (gitWatch待办.indexOf(made) < 0) gitWatch待办.push(made)
+    if (gitWatchTimer !== null) return
+    gitWatchTimer = setTimeout(function () {
+      gitWatchTimer = null
+      var 批 = gitWatch待办
+      gitWatch待办 = []
+      批.forEach(function (m) { if (dockPages[m.tab.id] === m) m.reload() })
+    }, 600)
   }
 
   /** 收掉「进行中」气泡（最终消息到达时调；它已经把文本渲染好了）。 */
@@ -6740,6 +6805,39 @@
     return rest.replace(/^[/]+/, '')
   }
   /* tree-core:end */
+  /* watch-core:start —— 纯函数区段（判据拿这段源码跑真输入）。 */
+  /**
+   * 一条变更 → **要动哪些视图**（只判、不发请求；spec/file-watch.md 呈现侧）。
+   *
+   * 三档各有各的理由：
+   * ① **预览**只有「就是你正看的这份」才敢直接判 `gone`（磁盘上确实没有了）；**上层目录**被删
+   *    不直接判死——一次 `mv`/编辑器的原子替换（temp + rename）都会先 unlink 再 add，判死会误报。
+   *    那一档交回既有的 `/file-version` 探针去问（`scheduleVersionProbe`），不在这里猜。
+   * ② **目录**：只重取「变动直接落在它这一层」（`d === 父`）或「它就在变了的那棵子树里」的**已展开**
+   *    层——重取要付一次 `/files` + 重画，把整棵树重画是把代价按树的大小交出去。
+   * ③ `path === ''`（平台给不出名字）与「根自己有事」是最保守的一档：展开着的全重取（宁可多取
+   *    一次，也不许假装没变）。
+   */
+  function 变更命中(变更, 视图) {
+    var path = String((变更 && 变更.path) || '')
+    var kind = 变更 && 变更.kind === 'unlink' ? 'unlink' : 'change'
+    var 预览 = null
+    var 预览路径 = String((视图 && 视图.预览路径) || '')
+    if (预览路径 !== '') {
+      if (path === '') 预览 = 'change'
+      else if (path === 预览路径) 预览 = kind === 'unlink' ? 'gone' : 'change'
+      else if (预览路径.indexOf(path + '/') === 0) 预览 = 'change'
+    }
+    var 展开 = (视图 && 视图.目录) || []
+    var 父 = path.indexOf('/') < 0 ? '' : path.slice(0, path.lastIndexOf('/'))
+    var 目录 = []
+    for (var i = 0; i < 展开.length; i += 1) {
+      var d = String(展开[i])
+      if (path === '' || d === 父 || path === d || (d !== '' && d.indexOf(path + '/') === 0)) 目录.push(d)
+    }
+    return { 预览: 预览, 目录: 目录 }
+  }
+  /* watch-core:end */
   /* search-core:start —— 纯函数区段：搜索行的拆解（判据拿这段源码跑真输入）。 */
   /**
    * 候选 → 行的四件套：名字、目录前缀（dim 呈现）、是否目录、下钻词（点目录时替换查询）。
@@ -6971,7 +7069,9 @@
   function loadDir(rel, box, depth) {
     box.textContent = ''
     box.appendChild(el('div', 'fnote', '读取中…'))
-    fetch('/files?path=' + encodeURIComponent(rel)).then(function (r) {
+    // **返回 promise**：变更订阅的重取（refreshDirs）要等这一层铺好再把它下面原先展开着的层
+    // 展开回来——不返回的话调用方只能靠定时器猜（猜早了行还没生出来）。
+    return fetch('/files?path=' + encodeURIComponent(rel)).then(function (r) {
       return r.json().then(function (j) { return { status: r.status, j: j } })
     }).then(function (res) {
       box.textContent = ''
@@ -6989,6 +7089,9 @@
         row.style.paddingLeft = treeIndent(depth)
         if (e.type === 'directory') {
           row.className = 'frow dir'
+          // `data-path`=这一行的地址（重取后按它把展开态认回来）；`data-open`=现在展开着（供
+          // 「哪些层要重取」这一步取）。两者都是**呈现态的锚**，不是又一份真相。
+          row.setAttribute('data-path', full)
           var caret = el('span', 'fcaret', '▸')
           // 图标**单独一格**：caret 的 textContent 会被切换（▸/▾），图标挂它下面会被一起冲掉
           // （活体抓到的：展开后的目录行没有图标了）
@@ -7002,9 +7105,10 @@
           box.appendChild(row)
           box.appendChild(kid)
           row.onclick = function () {
-            if (!kid.hidden) { kid.hidden = true; caret.textContent = '▸'; return }
+            if (!kid.hidden) { kid.hidden = true; caret.textContent = '▸'; row.removeAttribute('data-open'); return }
             kid.hidden = false
             caret.textContent = '▾'
+            row.setAttribute('data-open', '1')
             if (kid.getAttribute('data-loaded') !== '1') { kid.setAttribute('data-loaded', '1'); loadDir(full, kid, depth + 1) }
           }
           return
@@ -7013,6 +7117,7 @@
         fico.appendChild(svgIcon(e.name, e.type === 'directory'))
         row.appendChild(fico)
         if (e.type === 'file') {
+          row.setAttribute('data-path', full)
           row.appendChild(el('span', 'fname', e.name))
           if (typeof e.size === 'number') row.appendChild(el('span', 'fsize', humanSize(e.size)))
           row.onclick = function () {
@@ -7032,6 +7137,62 @@
     }).catch(function (e) { box.textContent = ''; box.appendChild(el('div', 'ferr', '读不到目录：' + e)) })
   }
 
+  /** 属性值进选择器前的转义（路径里真能出现引号/反斜杠：Windows 分隔符、带引号的文件名）。 */
+  function cssAttr(v) { return String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') }
+  /** 当前展开着的层（含恒在的顶层 `''`）——「哪些层要重取」的输入。 */
+  function 展开目录们(made) {
+    var 出 = ['']
+    var rows = made.tree.querySelectorAll('.frow.dir[data-open="1"]')
+    for (var i = 0; i < rows.length; i += 1) 出.push(rows[i].getAttribute('data-path'))
+    return 出
+  }
+  function 层数(rel) { return rel === '' ? 0 : rel.split('/').length }
+  /** 已展开的那一层对应的子容器（行是它的前一个兄弟）。 */
+  function 子盒(made, rel) {
+    var row = made.tree.querySelector('.frow.dir[data-path="' + cssAttr(rel) + '"]')
+    return row === null ? null : row.nextElementSibling
+  }
+  /**
+   * 变更订阅驱动的**增量重取**（spec/file-watch.md 呈现侧；`G2-40`）：只重取受影响的**已展开**层，
+   * 并把**它们下面原先展开着的层展开回来**——否则每存一次盘，用户都得把点开的几层重点一遍。
+   */
+  function refreshDirs(made, dirs) {
+    dirs.forEach(function (rel) {
+      var 容器 = rel === '' ? made.tree : 子盒(made, rel)
+      if (容器 === null || 容器 === undefined) return
+      var 展开的 = []
+      var 旧行 = 容器.querySelectorAll('.frow.dir[data-open="1"]')
+      for (var i = 0; i < 旧行.length; i += 1) 展开的.push(旧行[i].getAttribute('data-path'))
+      loadDir(rel, 容器, 层数(rel)).then(function () {
+        展开的.sort(function (a, b) { return a.length - b.length }) // 浅的在前：深的那层要等浅的铺好
+        var 链 = Promise.resolve()
+        展开的.forEach(function (p) { 链 = 链.then(function () { return 展开到(made, p) }) })
+        return 链
+      })
+    })
+  }
+  /** 逐层展开到 `path`（每层都得等上一层铺好——`loadDir` 是异步的，顺序不能省）。 */
+  function 展开到(made, path) {
+    var 段们 = path === '' ? [] : path.split('/')
+    function 步(i, 容器, 前缀) {
+      if (i >= 段们.length) return Promise.resolve(true)
+      var 现在 = 前缀 === '' ? 段们[i] : 前缀 + '/' + 段们[i]
+      var row = 容器.querySelector('.frow.dir[data-path="' + cssAttr(现在) + '"]')
+      if (row === null) return Promise.resolve(false) // 这一层已经不在磁盘上了：如实收工，不硬撑
+      var kid = row.nextElementSibling
+      if (kid.hidden) {
+        kid.hidden = false
+        row.setAttribute('data-open', '1')
+        var caret = row.querySelector('.fcaret')
+        if (caret !== null) caret.textContent = '▾'
+      }
+      var 已载 = kid.getAttribute('data-loaded') === '1'
+      if (!已载) kid.setAttribute('data-loaded', '1')
+      var 载 = 已载 ? Promise.resolve(true) : loadDir(现在, kid, i + 1)
+      return Promise.resolve(载).then(function () { return 步(i + 1, kid, 现在) })
+    }
+    return 步(0, made.tree, '')
+  }
   /** 清掉某一页里所有选中行（页内的选中是**页内**的事：同一段模板会有多份页）。 */
   function clearSel(page) {
     if (page === null) return
