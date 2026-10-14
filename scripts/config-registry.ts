@@ -73,6 +73,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_MAX_CONCURRENT_SUBAGENTS', 用途: '子代理并发上限', 缺省: '`G5-04` 的内置缺省', 落点: 'spec/a3-subagent.md' },
   { 名: 'DALUO_MCP_SERVERS', 用途: 'MCP server 声明', 缺省: '空', 落点: 'spec/mcp-client.md' },
   { 名: 'DALUO_PLAN_MODE', 用途: '计划模式缺省档（off/auto/always）', 缺省: 'auto（改动型 + 大工作区才进）', 落点: 'spec/plan-mode.md' },
+  { 名: 'DALUO_PLUGIN_LOAD_TIMEOUT_MS', 用途: '插件单条目加载超时 ms（0 = 关闭）', 缺省: '10000（上限 300000）', 落点: 'spec/plugin-system.md' },
   { 名: 'DALUO_PLUGINS', 用途: '插件路径清单', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
   { 名: 'DALUO_PLUGINS_FILE', 用途: '插件清单文件路径', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
   { 名: 'DALUO_PORT', 用途: '`daluo serve` 监听端口', 缺省: '0（随机）', 落点: 'spec/b3-server.md' },

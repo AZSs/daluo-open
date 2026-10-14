@@ -49,6 +49,11 @@ export interface LoadPluginsOptions {
   report?: (line: string) => void
   /** 关汇报（等价于 `report: () => {}`；测试与静默场景用）。 */
   quiet?: boolean
+  /**
+   * 单条目加载超时 ms（`G9-07`）：缺省/`0` = **关闭**（照旧无限等）；到时标 `failed` 并写明是超时。
+   * 产品入口从 `DALUO_PLUGIN_LOAD_TIMEOUT_MS` 取（缺省 10s、上限 300s、`0` 关）。
+   */
+  deadlineMs?: number
 }
 
 /** 装载失败：**一次把所有坏行说清**（逐条修一次启动太贵）。 */
@@ -112,6 +117,38 @@ export function resolveEntrySpecifier(name: string, baseUrl: string): string {
  * **逐条装载、失败不中断**，全部装完后若有不 `active` 的行则**一次性抛** `PluginLoadError`：
  * 一次启动就能看到所有坏行，而不是修一条、重启一次（上游 `assertEntriesActivated` 同款取舍）。
  */
+/**
+ * 加载超时（`G9-07`）：**回合启动不许被一个卡住的插件无限吊住**。
+ *
+ * 为什么需要它：`fiber.await()` 会一直等下去 —— 插件 `apply` 里若 `await` 了一个永不落定的东西
+ * （网络、锁、自己写的 promise），会话启动就**永远**停在「正在装载」。上游给的是一个**竞态开关**
+ * （默认 10s / 上限 300s / 0 关闭），这里照同一组语义：到时**如实标 `failed` 并说明是超时**，
+ * 其余条目照常装载（逐条装载、失败不中断是既有纪律）。
+ *
+ * **如实记的边界**：超时之后那个 fiber **可能**仍会在后台落定（我们只是不再等它）；它的后续错误
+ * 被吞掉（`void p.catch`），因为「已经报过一次超时」不该再冒一条无人命中的拒绝。
+ */
+async function 等候落定(p: Promise<unknown>, deadlineMs: number | undefined): Promise<void> {
+  if (deadlineMs === undefined || deadlineMs <= 0) {
+    await p
+    return
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`超过 ${deadlineMs}ms 仍未落定`)), deadlineMs)
+      }),
+    ])
+  } catch (error) {
+    void p.catch(() => undefined) // 超时后它自己再抛，不再冒第二条
+    throw error
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 export async function loadPlugins(
   ctx: Context,
   entries: readonly PluginEntry[],
@@ -157,9 +194,14 @@ export async function loadPlugins(
     }
 
     try {
-      await fiber.await() // apply 里抛 → 在这里重抛（fiber.await 会 rethrow `_error`）
+      // apply 里抛 → 在这里重抛（fiber.await 会 rethrow `_error`）；卡住 → 由 `deadlineMs` 兜（`G9-07`）
+      await 等候落定(fiber.await(), opts.deadlineMs)
     } catch (error) {
-      rows.push({ id: entry.id, source: sourceOf(entry), state: 'failed', detail: `apply 失败：${messageOf(error)}` })
+      const 超时 = opts.deadlineMs !== undefined && opts.deadlineMs > 0 && /仍未落定$/.test(messageOf(error))
+      rows.push({
+        id: entry.id, source: sourceOf(entry), state: 'failed',
+        detail: 超时 ? `加载超时（${opts.deadlineMs}ms）：${messageOf(error)}` : `apply 失败：${messageOf(error)}`,
+      })
       continue
     }
 
