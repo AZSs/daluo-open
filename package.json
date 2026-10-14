@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo",
-    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:hygiene && npm run check:gates && npm test",
+    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:hygiene && npm run check:web-endpoints && npm run check:gates && npm test",
     "prepare": "husky",
     "check:erasable": "node scripts/check-erasable.ts",
     "check:templates": "node scripts/check-embedded-templates.ts",
@@ -32,6 +32,7 @@
     "check:config": "node scripts/check-config.ts",
     "check:blind-spots": "node scripts/check-blind-spots.ts",
     "check:hygiene": "node scripts/check-module-hygiene.ts",
+    "check:web-endpoints": "node scripts/check-web-endpoints.ts",
     "protocol:surface": "node scripts/protocol-surface.ts --write"
   },
   "devDependencies": {

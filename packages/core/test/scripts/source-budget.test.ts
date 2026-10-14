@@ -9,6 +9,7 @@ import {
   countLines,
   evaluateBudget,
   evaluateRatchet,
+  expiredNotes,
   scanRoots,
   selfTest,
   tightenLedger,
@@ -234,5 +235,29 @@ describe('闸：源码预算棘轮', () => {
     expect(r.notes, '下调要留痕').toEqual([{ date: '2026-10-09', file: 已登记, from: 1230, to: 1200 }])
     // 变高的一律忽略（只降不升）
     expect(tightenLedger(账本({ files: { [已登记]: 1200 } }), [{ file: 已登记, lines: 1300 }]).files[已登记]).toBe(1200)
+  })
+})
+
+describe('G10-40：豁免的到期日（豁免不可无声永续）', () => {
+  const 账本 = (notes: BudgetLedger['notes']): BudgetLedger => ({ redline: 800, files: {}, notes })
+  const 现在 = new Date('2026-06-01T00:00:00Z')
+
+  it('★ 过期 ⇒ 判违规（回去复核：续期并说明为什么还成立，或把 ceiling 调回实测值）', () => {
+    const r = expiredNotes(账本([{ date: '2026-01-01', file: 'a.ts', from: 100, to: 120, expires: '2026-05-31' }]), 现在)
+    expect(r).toHaveLength(1)
+    expect(r[0]!.kind).toBe('expired-note')
+    expect(r[0]!.detail).toContain('2026-05-31')
+    expect(r[0]!.detail).toContain('续期')
+  })
+
+  it('未到期 / 没写 expires ⇒ 都不报（历史留痕本来就该长期保留）', () => {
+    expect(expiredNotes(账本([{ date: '2026-01-01', file: 'a.ts', from: 1, to: 2, expires: '2026-06-02' }]), 现在)).toEqual([])
+    expect(expiredNotes(账本([{ date: '2026-01-01', file: 'a.ts', from: 1, to: 2 }]), 现在)).toEqual([])
+  })
+
+  it('★ 日期读不出来**也算违规**（写成 2026/05/31 就没法自动判，等于没写）', () => {
+    const r = expiredNotes(账本([{ date: '2026-01-01', file: 'a.ts', from: 1, to: 2, expires: '2026/05/31' }]), 现在)
+    expect(r).toHaveLength(1)
+    expect(r[0]!.detail).toContain('YYYY-MM-DD')
   })
 })
