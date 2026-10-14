@@ -131,6 +131,26 @@ describe('缓存断裂归因的读侧（G1-04）', () => {
       .toContain('#9')
   })
 
+  it('★ G1-56：**预期下降**照样列出（事实）但不算进 breaksTotal，单列 expectedDrops', () => {
+    const d = cacheDiagnosticsForEvents([
+      断裂(7),
+      断裂(8, { findings: [], expected: true, expectedReason: '紧邻的回收清掉了被遮蔽的工具结果' }),
+    ])
+    expect(d.breaksTotal, '只数非预期的那条').toBe(1)
+    expect(d.expectedDrops).toBe(1)
+    expect(d.breaks.map((b) => b.seq), '预期的那条照样在列表里（它是事实）').toEqual([7, 8])
+    expect(d.breaks[1]!.summary, '明说是预期的，别让人去查不存在的故障').toContain('预期下降')
+  })
+
+  it('★ G1-54/55：渲染带上**实测降幅**与无改动时的时效判定', () => {
+    const d = cacheDiagnosticsForEvents([
+      断裂(7, { findings: [], measured: { prevCacheRead: 10_000, cacheRead: 3_000, drop: 7_000 }, sinceLastAssistantMs: 2 * 60 * 60_000 }),
+    ])
+    expect(d.breaks[0]!.summary).toContain('命中 10000 → 3000（降 7000）')
+    expect(d.breaks[0]!.summary).toContain('无客户端改动')
+    expect(d.breaks[0]!.summary).toContain('大概率服务端缓存已过期')
+  })
+
   it('没有断裂 ⇒ 渲染 undefined（正常续跑不该多占一行）', () => {
     expect(formatCacheBreaks([])).toBeUndefined()
     expect(cacheDiagnosticsForEvents(events({ promptTokens: 10, completionTokens: 1 })).breaks).toEqual([])

@@ -307,7 +307,10 @@ export const PromptSystemSchema = BaseEventSchema.extend({
  */
 export const PromptCacheBreakSchema = BaseEventSchema.extend({
   type: z.literal('prompt/cache-break'),
-  /** 断裂点（空数组不该出现——没有断裂就不写这条事件）。 */
+  /**
+   * 断裂点（**解释**，不是判据 —— G1-54 之后触发看 `measured`）。**可以是空数组**：
+   * 「我们没有改任何东西，但命中真降了」正是最需要被记下来的那一种（TTL 过期 / 服务端侧变化）。
+   */
   findings: z.array(
     z.object({
       field: z.enum(['system', 'tools', 'tool-schema', 'model', 'history-rewritten']),
@@ -320,6 +323,22 @@ export const PromptCacheBreakSchema = BaseEventSchema.extend({
   ),
   /** 上一次 `prompt/system` 事件的 seq——复盘据此取回**原文**（前后两份都在日志里）。 */
   prevSystemSeq: z.number().int().positive().optional(),
+  /**
+   * **实测**的命中下降（G1-54）：两半都来自 provider 真回的 usage。**只有真降才写这条事件**，
+   * 所以它从「可选」变成「正常路径上必有」；缺省只为兼容旧日志与「指纹制」时期写下的那批。
+   */
+  measured: z
+    .object({
+      prevCacheRead: z.number().int().nonnegative(),
+      cacheRead: z.number().int().nonnegative(),
+      drop: z.number().int().positive(),
+    })
+    .optional(),
+  /** 距上一条 assistant 消息的间隔（G1-55 时效维；无从得知则缺省，**不猜**）。 */
+  sinceLastAssistantMs: z.number().int().nonnegative().optional(),
+  /** 这一次下降是**我们自己造的**（G1-56：紧随其后的压缩 / 回收），不是故障。 */
+  expected: z.boolean().optional(),
+  expectedReason: z.string().optional(),
 })
 
 /**

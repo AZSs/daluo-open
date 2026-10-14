@@ -9,9 +9,11 @@ import { LlmClient } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import {
-  cacheBreakBaselineFor,
+  cacheBreakStateFor,
   diffPromptFingerprints,
+  expectedDropReason,
   fingerprintPrompt,
+  measuredCacheBreak,
   rememberPromptFingerprint,
   resetCacheBreakBaselines,
   MAX_TRACKED_SESSIONS,
@@ -34,6 +36,24 @@ const tool = (name: string, description: string): Tool => ({
   parameters: { type: 'object', properties: { q: { type: 'string', description } }, required: ['q'] },
   run: async () => ({ kind: 'success', output: 'x' }),
 })
+
+/**
+ * 造一个**带 usage** 的 OpenAI 兼容响应。`G1-54` 之后**触发**只认这个数（`cachedTokens`），
+ * 所以判据必须真喂它 —— 旧判据「没有 usage 也报断裂」正是要被消掉的那种假阳。
+ */
+function chatResponse(cachedTokens: number | undefined): Response {
+  return new Response(
+    JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+      usage: {
+        prompt_tokens: 20_000,
+        completion_tokens: 5,
+        ...(cachedTokens === undefined ? {} : { prompt_tokens_details: { cached_tokens: cachedTokens } }),
+      },
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  )
+}
 
 /** `fingerprintPrompt` 只吃「将要发给 provider 的那一份」——判据直接喂真形状。 */
 const fpOf = (input: {
@@ -198,15 +218,28 @@ describe('基线表（进程内运行态，原则①豁免）', () => {
   afterEach(() => resetCacheBreakBaselines())
 
   it('记住 + 取回；没记过 ⇒ undefined（重启后第一次只建基线、不归因）', () => {
-    expect(cacheBreakBaselineFor('s1')).toBeUndefined()
+    expect(cacheBreakStateFor('s1')).toBeUndefined()
     rememberPromptFingerprint('s1', fpOf({}))
-    expect(cacheBreakBaselineFor('s1')).toEqual(fpOf({}))
+    expect(cacheBreakStateFor('s1')?.fingerprint).toEqual(fpOf({}))
   })
 
   it('★ 表有上限（子代理撒开时不许无界增长）：最老的被淘汰', () => {
     for (let i = 0; i < MAX_TRACKED_SESSIONS + 3; i += 1) rememberPromptFingerprint(`s${i}`, fpOf({ system: `S${i}` }))
-    expect(cacheBreakBaselineFor('s0'), '最老的被淘汰').toBeUndefined()
-    expect(cacheBreakBaselineFor(`s${MAX_TRACKED_SESSIONS + 2}`), '最新的在').toBeDefined()
+    expect(cacheBreakStateFor('s0'), '最老的被淘汰').toBeUndefined()
+    expect(cacheBreakStateFor(`s${MAX_TRACKED_SESSIONS + 2}`), '最新的在').toBeDefined()
+  })
+})
+
+describe('实测判据（G1-54）：触发看真金白银，解释才看指纹', () => {
+  it('真降且过地板 ⇒ 断裂；降得不够 / 没降 / 有一侧缺账 ⇒ 不报（不猜）', () => {
+    expect(measuredCacheBreak(10_000, 3_000)).toEqual({ prevCacheRead: 10_000, cacheRead: 3_000, drop: 7_000 })
+    expect(measuredCacheBreak(10_000, 10_000), '没降').toBeUndefined()
+    expect(measuredCacheBreak(10_000, 9_800), '只降 200（< 地板 2000）').toBeUndefined()
+    expect(measuredCacheBreak(10_000, 9_800), '降幅够但比例不够').toBeUndefined()
+    expect(measuredCacheBreak(10_000, 9_000), '降 1000（< 地板）').toBeUndefined()
+    expect(measuredCacheBreak(undefined, 0), '上一轮没账').toBeUndefined()
+    expect(measuredCacheBreak(10_000, undefined), '这一轮没账').toBeUndefined()
+    expect(measuredCacheBreak(0, 0), '上一轮本来就没命中（冷启动）').toBeUndefined()
   })
 })
 
@@ -232,11 +265,12 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     const bodies: { tools?: unknown; messages: { content?: string | null }[] }[] = []
+    let 轮 = 0
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(init.body as string))
-      return new Response(JSON.stringify({
-        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      轮 += 1
+      // 第一轮建立命中基线（10k），第二轮**真降**到 3k —— 这才是断裂的触发（G1-54）
+      return chatResponse(轮 === 1 ? 10_000 : 3_000)
     }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const runner = new AgentRunner()
@@ -258,6 +292,11 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     ])
     expect(ev.findings[0]!.before).not.toBe(ev.findings[0]!.after)
     expect(ev.prevSystemSeq, '复盘指针：据此取回上一次的 prompt/system 原文').toBeGreaterThan(0)
+    expect(ev.measured, '触发是**实测**：两半都来自 provider 真回的 usage').toEqual({
+      prevCacheRead: 10_000,
+      cacheRead: 3_000,
+      drop: 7_000,
+    })
 
     // **归因不改变请求内容**：发出去的第二份就是声明的那一份（system 与 tools 都没被归因动过）
     expect(bodies).toHaveLength(2)
@@ -273,9 +312,7 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
   it('没有变化（同会话同工具面）⇒ 不写断裂事件（别把正常续跑当断裂）', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch
+    const fetchMock = vi.fn(async () => chatResponse(10_000)) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const runner = new AgentRunner()
 
@@ -285,5 +322,51 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     const log = await EventLog.restore(logFile)
     expect(log.snapshot().filter((e) => e.type === 'prompt/cache-break')).toHaveLength(0)
     await decision.fiber.dispose()
+  })
+})
+
+describe('G1-54/55/56：触发看实测、解释看指纹、自造的下降不算故障', () => {
+  it('★ 前缀**改了**但缓存照样命中 ⇒ 不写断裂事件（旧判据在这里假阳）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const fetchMock = vi.fn(async () => chatResponse(10_000)) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const runner = new AgentRunner()
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', '读文件')] })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', '读文件（描述改了）')] })
+    const log = await EventLog.restore(logFile)
+    expect(
+      log.snapshot().filter((e) => e.type === 'prompt/cache-break'),
+      '指纹变了但命中没降 ⇒ 不是断裂（真金白银的证据当触发）',
+    ).toHaveLength(0)
+    await decision.fiber.dispose()
+  })
+
+  it('★ 没有客户端改动却**真降** ⇒ 照样报（那才是最该看的），且带「距上一条 assistant」时效', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let 轮 = 0
+    const fetchMock = vi.fn(async () => { 轮 += 1; return chatResponse(轮 === 1 ? 10_000 : 3_000) }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const runner = new AgentRunner()
+    const 同 = tool('read_file', '读文件')
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [同] })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [同] })
+    const log = await EventLog.restore(logFile)
+    const breaks = log.snapshot().filter((e) => e.type === 'prompt/cache-break')
+    expect(breaks, '前缀没动但命中掉了 —— 不报就永远查不出服务端侧/过期').toHaveLength(1)
+    const ev = breaks[0]!
+    if (ev.type !== 'prompt/cache-break') throw new Error('unreachable')
+    expect(ev.findings, '解释为空 = 无客户端改动（这正是要如实说的）').toEqual([])
+    expect(ev.sinceLastAssistantMs, '时效维：距上一条 assistant 消息的间隔').toBeGreaterThanOrEqual(0)
+    expect(ev.expected, '这一条不是我们自造的').toBeUndefined()
+    await decision.fiber.dispose()
+  })
+
+  it('G1-56 预期下降：上一轮 assistant 之后紧跟压缩/回收 ⇒ 认出来是我们自己造的', () => {
+    expect(expectedDropReason([{ type: 'message/assistant' }, { type: 'prompt/cache-break' }])).toBeUndefined()
+    expect(expectedDropReason([{ type: 'message/assistant' }, { type: 'compaction/reclaim' }])).toContain('回收')
+    expect(expectedDropReason([{ type: 'message/assistant' }, { type: 'compaction/summary' }])).toContain('压缩')
+    expect(expectedDropReason([]), '没有日志 ⇒ 不猜').toBeUndefined()
   })
 })

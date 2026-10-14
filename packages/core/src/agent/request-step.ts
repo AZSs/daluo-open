@@ -21,10 +21,14 @@ import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROK
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
 import {
-  cacheBreakBaselineFor,
+  cacheBreakStateFor,
   diffPromptFingerprints,
+  expectedDropReason,
   fingerprintPrompt,
+  measuredCacheBreak,
+  recordCacheRead,
   rememberPromptFingerprint,
+  sinceLastAssistantMs,
 } from './cache-break.ts'
 import { isContextOverflowError } from '../llm/error-classify.ts'
 import { usageCost } from '../session/pricing.ts'
@@ -353,23 +357,16 @@ if (log.state.planMode) {
         model: llm.model,
         messages: chatMessages,
       })
-      const 上次指纹 = cacheBreakBaselineFor(sessionId)
-      rememberPromptFingerprint(sessionId, fingerprint)
-      if (上次指纹 !== undefined) {
-        const report = diffPromptFingerprints(上次指纹, fingerprint)
-        if (report.findings.length > 0) {
-          await log.append({
-            sessionId,
-            seq: log.nextSeq(),
-            ts: new Date().toISOString(),
-            type: 'prompt/cache-break',
-            // 事件里带 `ignorable: true`（纯遥测，不进 fold）：旧版读到它跳过即可（spec/session-lifecycle.md）
-            ignorable: true,
-            findings: [...report.findings],
-            ...(上一条?.seq === undefined ? {} : { prevSystemSeq: 上一条.seq }),
-          })
-        }
-      }
+      // **先量后解释**（G1-54）：这里只算「相对上一轮指纹差在哪」并**攒着**，不落事件 ——
+      // 指纹变了不等于缓存断了（改的部分可能落在新分块里、服务端照样全命中）。等 usage 回来，
+      // 真降了才写断裂事件，把这份差异当**解释**带上。
+      const 缓存态 = cacheBreakStateFor(sessionId)
+      const 待解释 = 缓存态 === undefined ? [] : diffPromptFingerprints(缓存态.fingerprint, fingerprint).findings
+      const 距上条assistantMs = sinceLastAssistantMs(log.snapshot(), Date.now())
+      rememberPromptFingerprint(sessionId, fingerprint, {
+        findings: 待解释,
+        ...(距上条assistantMs === undefined ? {} : { sinceLastAssistantMs: 距上条assistantMs }),
+      })
       const pending = { messages: chatMessages, model: llm.model }
       const dispatched = dispatchRequestPoint(decision, pending)
       const request = dispatched
@@ -430,6 +427,28 @@ if (log.state.planMode) {
             ctx.budgetState.costCurrency = ctx.pricing?.currency
           }
         }
+        // 缓存断裂归因（G1-54/55/56）：**实测**命中真降才算断裂，指纹只当解释；紧随其后的
+        // 压缩/回收是「我们自己造的下降」，如实标 `expected`（不是故障，但不能不说）。
+        const 缓存现在 = cacheBreakStateFor(sessionId)
+        const 实测 = measuredCacheBreak(缓存现在?.prevCacheRead, response.usage?.cachedTokens)
+        if (实测 !== undefined) {
+          const 预期 = expectedDropReason(log.snapshot())
+          await log.append({
+            sessionId,
+            seq: log.nextSeq(),
+            ts: new Date().toISOString(),
+            type: 'prompt/cache-break',
+            // 事件里带 `ignorable: true`（纯遥测，不进 fold）：旧版读到它跳过即可（spec/session-lifecycle.md）
+            ignorable: true,
+            findings: [...(缓存现在?.pendingFindings ?? [])],
+            measured: 实测,
+            ...(缓存现在?.sinceLastAssistantMs === undefined ? {} : { sinceLastAssistantMs: 缓存现在.sinceLastAssistantMs }),
+            ...(预期 === undefined ? {} : { expected: true, expectedReason: 预期 }),
+            ...(上一条?.seq === undefined ? {} : { prevSystemSeq: 上一条.seq }),
+          })
+        }
+        recordCacheRead(sessionId, response.usage?.cachedTokens)
+
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
         if (ctx.tokenEstimator && response.usage?.promptTokens) {
           const chars = request.messages.reduce((s, m) => s + chatMessageChars(m), 0)

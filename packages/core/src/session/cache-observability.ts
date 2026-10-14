@@ -9,7 +9,7 @@
  * 已记录“成本看板需有定价表”才做）。
  */
 import type { SessionEvent } from './event/schema.ts'
-import { describeCacheBreak } from '../agent/cache-break.ts'
+import { describeCacheBreak, describeCacheGap } from '../agent/cache-break.ts'
 
 /** DeepSeek 前缀缓存按块对齐（约 512 token）：短于此的命中率不能当稳定性证据。 */
 export const CACHE_BLOCK_ALIGNMENT_TOKENS = 512
@@ -43,6 +43,11 @@ export interface CacheDiagnostics {
   breaks: readonly { seq: number; summary: string; prevSystemSeq?: number }[]
   /** 日志里断裂归因的**总条数**（`breaks` 只回放最近几条；不报总数就会被误读成「只断过这几条」）。 */
   breaksTotal: number
+  /**
+   * 其中**我们自己造的**下降（`G1-56`：紧随其后的压缩 / 回收）——**不算故障**，单列出来。
+   * `breaksTotal` 只数非预期的那些，否则「回收一次算一次断裂」，命中率诊断就没人信了。
+   */
+  expectedDrops: number
 }
 
 const CHECKLIST = ['上下文是否频繁变化', '提示结构是否稳定', '任务是否被拆得过碎'] as const
@@ -92,6 +97,7 @@ export function cacheDiagnosticsForEvents(events: readonly SessionEvent[]): Cach
     checklist: CHECKLIST,
     breaks: cacheBreaksForEvents(events),
     breaksTotal: cacheBreakCountForEvents(events),
+    expectedDrops: cacheBreakCountForEvents(events, { expectedOnly: true }),
   }
 }
 
@@ -103,9 +109,14 @@ export function cacheBreaksForEvents(events: readonly SessionEvent[]): CacheDiag
   const out: { seq: number; summary: string; prevSystemSeq?: number }[] = []
   for (const e of events) {
     if (e.type !== 'prompt/cache-break') continue
+    // 预期下降（G1-56）照样列出来（它是**事实**），但**明说是预期的** —— 否则用户会去查一个不存在的故障。
+    const 前缀 = e.expected === true ? `预期下降（${e.expectedReason ?? '我们自己刚做的事'}）：` : ''
+    const 量 = e.measured === undefined ? '' : `命中 ${e.measured.prevCacheRead} → ${e.measured.cacheRead}（降 ${e.measured.drop}）：`
+    // 时效维（G1-55）：**只有「无客户端改动」才说话**（改过东西时下降本来就有解释，别抢话）。
+    const 时效 = e.sinceLastAssistantMs === undefined ? undefined : describeCacheGap(e.sinceLastAssistantMs, e.findings.length > 0)
     out.push({
       seq: e.seq,
-      summary: describeCacheBreak(e.findings),
+      summary: `${前缀}${量}${describeCacheBreak(e.findings)}${时效 === undefined ? '' : `；${时效}`}`,
       ...(e.prevSystemSeq === undefined ? {} : { prevSystemSeq: e.prevSystemSeq }),
     })
   }
@@ -113,9 +124,13 @@ export function cacheBreaksForEvents(events: readonly SessionEvent[]): CacheDiag
 }
 
 /** 日志里全部断裂归因的条数（读侧只回放最近 N 条 ⇒ 要能说出「一共几条、这里没显示几条」）。 */
-export function cacheBreakCountForEvents(events: readonly SessionEvent[]): number {
+export function cacheBreakCountForEvents(events: readonly SessionEvent[], opts?: { expectedOnly?: boolean }): number {
   let n = 0
-  for (const e of events) if (e.type === 'prompt/cache-break') n += 1
+  for (const e of events) {
+    if (e.type !== 'prompt/cache-break') continue
+    const isExpected = e.expected === true
+    if (opts?.expectedOnly === true ? isExpected : !isExpected) n += 1
+  }
   return n
 }
 
