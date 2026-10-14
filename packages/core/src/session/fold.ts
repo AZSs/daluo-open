@@ -143,6 +143,11 @@ export interface FoldedSession {
   goal?: Goal
   /** 会话显示名（session/renamed 最新值；元数据，compaction 不触碰——同 goal/todos 既有约定）。 */
   title?: string
+  /**
+   * 这个名字**谁起的**（`G3-41`）：`'user'`（含旧日志缺省）还是 `'auto'`（自动标题）。
+   * 投影层据此**拒绝自动标题覆盖用户名字**——「永不覆盖」在 fold 里成立，而不是靠调用方自觉。
+   */
+  titleSource?: 'user' | 'auto'
   /** 会话内模型（session/model-changed 最新值；缺省 undefined = 用配置默认）。 */
   model?: string
   /**
@@ -492,7 +497,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'session/renamed':
       // 显示名（spec/session-lifecycle.md）：最新值覆盖。元数据事件——不进 messages、
       // fold 自有字段、不被 compaction 触碰（同 goal/todos 的既有处理）。
+      // **一条例外**（`G3-41`）：用户起的名字**永不被自动标题覆盖** —— 这是「绝不覆盖用户改名」
+      // 在投影层的落点（写入侧也会拦一次，两处都拦：投影层这道保证**重放**也成立）。
+      if ((event.source ?? 'user') === 'auto' && state.titleSource === 'user') return state
       state.title = event.title
+      state.titleSource = event.source ?? 'user'
       return state
     case 'session/model-changed':
       // 会话模型（spec/session-model.md 决策 1）：最新值覆盖。元数据事件——不进 messages、

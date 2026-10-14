@@ -223,6 +223,15 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     await s.assembly.close()
   })
 
+  it('★ 自动标题开关同源（`G3-41`）：缺省关；`DALUO_SESSION_AUTO_TITLE=1` 才开', async () => {
+    const 关 = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
+    expect(关.autoTitle, '缺省关：它多一次 LLM 调用').toBe(false)
+    await 关.assembly.close()
+    const 开 = await setupSession({ cwd: await tempDir(), sessionId: 's2', env: { ...ENV, DALUO_SESSION_AUTO_TITLE: '1' } })
+    expect(开.autoTitle).toBe(true)
+    await 开.assembly.close()
+  })
+
   it('对照：未声明窗口 → 按保守兜底（128k），不是替客户猜一个值', async () => {
     const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
     expect(s.compact.contextWindowTokens).toBe(128_000)
