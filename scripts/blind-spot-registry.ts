@@ -53,6 +53,16 @@ export interface 盲区记载 {
  */
 export const 盲区们: readonly 盲区记载[] = [
   {
+    面: '「删不掉」的强判据：**只读父目录**下的删除（`G2-43` 的 rc 接线那条）',
+    类: '平台',
+    挡住的: '终端 rc 目录收尾在**删不掉**时要出声（`spec/session-gc.md` 演进节）：判据用只读父目录造出真实的 EACCES',
+    为什么此刻挡: '两条都不成立才跑得动：win32 上有 `chmod` 语义差异（权限位基本不起作用），root 用户**无视权限位**（`0o500` 也照删）—— 所以这两档跳过',
+    触发条件: '跑非 root 的 Linux/macOS CI（现在本机与 CI 都是非 root ⇒ 正常情况下**在跑**；跳过的只是 Windows 与 root 这两档）',
+    落点: 'packages/core/test/workspace/delete.test.ts',
+    条件形态: ["process.platform === 'win32' || process.getuid?.() === 0"],
+  },
+
+  {
     面: '真 LLM 凭证门（`*.smoke.test.ts` 一族）',
     类: '凭证',
     挡住的: '需要真模型才能证明的端到端行为：工具往返 / workflow / team / subagent / 前缀缓存 / 上下文分层 / 记忆跨会话 / 溢出探针',
