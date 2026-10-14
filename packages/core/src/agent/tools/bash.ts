@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unlink } from 'node:fs/promises'
+import { 前台执行 } from '../process-group.ts'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
@@ -95,12 +96,15 @@ export const bashTool: Tool = {
       if (refuse !== undefined) return { kind: 'error', message: refuse }
       profilePath = launch.profilePath
       const execArgs = [...launch.args, '-c', command]
-      const { stdout, stderr } = await execFileAsync(launch.command, execArgs, {
-        timeout: timeoutMs,
+      // **前台执行走进程组纪律**（`G2-46`，spec/bash-background.md 演进节）：超时/中断时把**整组**收掉，
+      // 而不是只杀这层 shell —— 否则命令自己起的孙子（`npm test` 的 worker、`cmd &`）会留成 PPID=1 的孤儿，
+      // 占着 CPU/端口/锁而没有任何一层知道（实测见 `process-group.ts` 文件头）。
+      // **子进程环境脱敏**（spec/sandbox.md 演进「子进程环境」，S-07）：不传 env 就会继承完整父环境
+      // （包括 `DALUO_LLM_API_KEY`），而这条命令可能是模型写的、也可能读的是不可信仓库里的脚本。
+      // 显式放行用 `DALUO_BASH_ENV_PASSTHROUGH=A,B`（见 env-scrub.ts）。
+      const { stdout, stderr } = await 前台执行(launch.command, execArgs, {
+        timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
-        // **子进程环境脱敏**（spec/sandbox.md 演进「子进程环境」，S-07）：不传 env 就会继承完整父环境
-        // （包括 `DALUO_LLM_API_KEY`），而这条命令可能是模型写的、也可能读的是不可信仓库里的脚本。
-        // 显式放行用 `DALUO_BASH_ENV_PASSTHROUGH=A,B`（见 env-scrub.ts）。
         env: scrubbedParentEnv(),
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
