@@ -49,6 +49,24 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: '上一次请求的指纹基线（缓存断裂归因用）：重启后第一次只建基线、不归因，代价已在 spec 里声明。',
   },
   {
+    file: 'packages/core/src/perf/slow.ts',
+    symbol: 'thresholdMs',
+    kind: 'note',
+    why: '慢操作探针的阈值（G8-31）：**诊断配置**，缺省 Infinity（不测）；进程死即灭，不影响任何会话真相。',
+  },
+  {
+    file: 'packages/core/src/perf/slow.ts',
+    symbol: 'sink',
+    kind: 'note',
+    why: '慢操作探针的记录出口（G8-31）：缺省 undefined = 不记；重启后由 --debug 重新装配。',
+  },
+  {
+    file: 'packages/core/src/perf/slow.ts',
+    symbol: 'logging',
+    kind: 'note',
+    why: '慢操作探针的**重入守卫**（G8-31）：只活在一次 sink 调用期间（try/finally 里复位），进程级瞬时标志。',
+  },
+  {
     file: 'packages/core/src/agent/env-scrub.ts',
     symbol: '授权放行源',
     kind: 'seam',

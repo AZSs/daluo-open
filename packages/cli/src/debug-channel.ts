@@ -10,6 +10,26 @@
  * ② **不认识的事件不发声**——否则它会慢慢长成「第二份阅读视图」（本仓明令禁止同一语义两张表）。
  */
 import type { SessionEvent } from '@daluo/core'
+import { configureSlowProbe, type SlowOpRecord } from '@daluo/core/internal'
+
+/** `--debug` 下的慢操作阈值缺省（ms）。见 `enableSlowProbe` 里为什么不是上游的 20ms。 */
+export const SLOW_OP_DEBUG_DEFAULT_MS = 100
+
+/**
+ * `--debug` 顺手打开**慢操作探针**（`G8-31`，`spec/perf-probe.md`）：阈值走 `DALUO_SLOW_OP_MS`
+ * （坏值/缺省 ⇒ 100ms），产物**只进 stderr**（与调试行同一档，绝不混进 stdout，也不进会话日志）。
+ *
+ * 为什么缺省 100ms 而不是上游 dev 档的 20ms：本仓的界面是**行式输出**（不是 TUI 帧循环），
+ * 几十毫秒的 stringify 谈不上「卡」；20ms 会把正常操作全报出来，噪声把真信号淹掉。
+ */
+export function enableSlowProbe(env: NodeJS.ProcessEnv = process.env): void {
+  const raw = env.DALUO_SLOW_OP_MS
+  const parsed = raw === undefined ? Number.NaN : Number(raw)
+  configureSlowProbe({
+    thresholdMs: Number.isFinite(parsed) && parsed > 0 ? parsed : SLOW_OP_DEBUG_DEFAULT_MS,
+    sink: (r: SlowOpRecord) => process.stderr.write(`${DEBUG_PREFIX}慢操作 · ${r.label} ${r.ms}ms @ ${r.caller}\n`),
+  })
+}
 
 /**
  * 事件 → 调试行；**没什么可说的就返回 `undefined`**（调用方据此不打印）。

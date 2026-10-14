@@ -18,7 +18,7 @@ import { sessionsDirOf, toolResultsDirOf, setupSession, createConfirmChannel } f
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
-import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
+import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
@@ -243,6 +243,8 @@ async function main() {
   const structured = isStructuredFormat(outputFormat) // 非 text ⇒ stdout 只承载结构化数据
   // 调试通道（G8-09，spec/b1-cli.md 演进节）：**缺省关**；开了就把事件流里的诊断逐行写 stderr。
   const debug = parsed.flags.has('debug')
+  // `--debug` 顺手打开**慢操作探针**（G8-31）：卡住时能说出「卡在谁身上」，而不只是「停顿了」。
+  if (debug) enableSlowProbe()
   // stdout 卫生守卫（G9-06，spec/cli-stdout-guard.md）：结构化档把 stdout 包起来——非 JSON 行改道
   // stderr 并打 `[stdout-guard]`，让「stdout 只有 JSON」从**约定**变成**性质**。它兜的是**不是自家
   // 代码写的行**（依赖库 / 插件 / 将来的遗漏点）：自家那两处写入本来就是 JSON，逐字透传 ⇒
