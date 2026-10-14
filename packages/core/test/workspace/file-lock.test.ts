@@ -1,0 +1,90 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { 带锁运行, 锁占用错误 } from '../../src/workspace/file-lock.ts'
+
+/**
+ * 跨进程文件锁（`G2-56`，spec/tech-stack.md 演进节）。
+ *
+ * 判据钉三句：①同一把锁上的任务**串行**（第二个等第一个跑完）；②等不到就**明确报错**
+ * （不静默降级成「无锁跑」——那正是要防的）；③**陈旧锁**（持有者已死）会被接管，而
+ * **读不出持有者**的锁**不接管**（宁可等，也不误删活锁）。
+ */
+
+const dirs: string[] = []
+function tempDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'daluo-lock-'))
+  dirs.push(d)
+  return d
+}
+afterEach(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  dirs.length = 0
+})
+
+describe('文件锁（G2-56）', () => {
+  it('★ 同一把锁上的两件事**串行**：第二个等第一个跑完（顺序可见）', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    const 序: string[] = []
+    const 一 = 带锁运行(锁, async () => {
+      序.push('一:起')
+      await new Promise((r) => setTimeout(r, 120))
+      序.push('一:完')
+    })
+    const 二 = 带锁运行(锁, async () => {
+      序.push('二:起')
+      await new Promise((r) => setTimeout(r, 10))
+      序.push('二:完')
+    })
+    await Promise.all([一, 二])
+    expect(序).toEqual(['一:起', '一:完', '二:起', '二:完'])
+  })
+
+  it('★ 跑完就放锁（文件没了）；任务抛错也放锁（finally）', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    await 带锁运行(锁, async () => {})
+    expect(existsSync(锁)).toBe(false)
+    await expect(带锁运行(锁, async () => { throw new Error('boom') })).rejects.toThrow('boom')
+    expect(existsSync(锁), '抛错也要放锁，否则后面的人永远等不到').toBe(false)
+  })
+
+  it('★ 等不到锁 ⇒ 抛 `锁占用错误`（**不**静默无锁跑），文案点出持有者与等了多久', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    // 先占住（用一个长任务），再让第二个只等 100ms
+    const 占住 = 带锁运行(锁, async () => { await new Promise((r) => setTimeout(r, 500)) })
+    await new Promise((r) => setTimeout(r, 50)) // 等它真的拿到锁
+    const err = await 带锁运行(锁, async () => '不该跑到', { 等多久毫秒: 100 }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(锁占用错误)
+    expect(String((err as Error).message)).toContain(`pid ${process.pid}`)
+    expect(String((err as Error).message)).toContain('等了 100ms')
+    await 占住
+  })
+
+  it('★ **陈旧锁**（持有者 pid 已死）⇒ 接管并出声；**读不出持有者**的锁 ⇒ 不接管（宁可等）', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    // 陈旧：写一个不存在的 pid（999999999 远大于 pid_max）
+    writeFileSync(锁, JSON.stringify({ pid: 999_999_999, token: 'dead', at: '2026-01-01T00:00:00.000Z' }), 'utf8')
+    const 行s: string[] = []
+    await 带锁运行(锁, async () => {}, { on接管: (l) => 行s.push(l) })
+    expect(行s.join('')).toContain('接管一把陈旧锁')
+    expect(existsSync(锁)).toBe(false)
+
+    // 读不出持有者（坏内容）⇒ 不接管：只等到超时
+    const 坏 = join(tempDir(), 'y.lock')
+    writeFileSync(坏, '不是 JSON', 'utf8')
+    const err = await 带锁运行(坏, async () => '不该跑到', { 等多久毫秒: 100 }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(锁占用错误)
+    expect(readFileSync(坏, 'utf8'), '不接管 ⇒ 那个文件一个字节都不动').toBe('不是 JSON')
+  })
+
+  it('★ 只删**自己那把**：任务跑的时候锁被别人换成自己的 token ⇒ 不收尾（不误删活锁）', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    await 带锁运行(锁, async () => {
+      // 模拟「我们跑着的时候，锁被别人接管重写」（正常流程不会发生，这里直接验 finally 的判定）
+      writeFileSync(锁, JSON.stringify({ pid: process.pid, token: '别人', at: new Date().toISOString() }), 'utf8')
+    })
+    expect(existsSync(锁), 'token 不是我们的 ⇒ 不许删').toBe(true)
+  })
+})

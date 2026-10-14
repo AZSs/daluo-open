@@ -112,10 +112,10 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
       'packages/core/test/a.test.ts': "import { f } from '../src/a.ts'\n",
     })
     const out = join(root, '.daluo/index/code-graph.json')
-    buildIndexFromFs({ root, out })
+    await buildIndexFromFs({ root, out })
     await mkdir(join(root, '.daluo/index'), { recursive: true })
     // 第二次（写盘后）用以验证复用
-    const { index, stats } = buildIndexFromFs({ root, out })
+    const { index, stats } = await buildIndexFromFs({ root, out })
     const a = index.files['packages/core/src/a.ts']!
     expect(a.symbols.map((s) => s.name)).toEqual(['f', 'K', 'T'])
     const bySpec = Object.fromEntries(a.imports.map((i) => [i.spec, i]))
@@ -130,8 +130,8 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
   it('★ 确定性 + 可丢弃重建：两次构建（不同生成时间）除 generatedAt 外相等', async () => {
     const root = await fixture({ 'packages/core/src/a.ts': A_TS, 'packages/core/src/b.ts': B_TS })
     const out = join(root, 'cg.json')
-    const i1 = buildIndexFromFs({ root, out, now: 'T1' }).index
-    const i2 = buildIndexFromFs({ root, out, now: 'T2' }).index
+    const i1 = (await buildIndexFromFs({ root, out, now: 'T1' })).index
+    const i2 = (await buildIndexFromFs({ root, out, now: 'T2' })).index
     expect(i2).toEqual({ ...i1, generatedAt: 'T2' })
   })
 
@@ -139,7 +139,7 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
     const root = await fixture({ 'packages/core/src/a.ts': A_TS, 'packages/core/src/b.ts': B_TS })
     const out = join(root, 'cg.json')
     await writeFile(out, '{ not json', 'utf8')
-    const { index, stats } = buildIndexFromFs({ root, out })
+    const { index, stats } = await buildIndexFromFs({ root, out })
     expect(stats).toEqual({ total: 2, parsed: 2, reused: 0 }) // 全量重建、零复用
     expect(index.files['packages/core/src/a.ts']!.symbols.map((s) => s.name)).toEqual(['f', 'K', 'T'])
   })
@@ -149,7 +149,7 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
       'packages/core/src/fold.ts': 'export function foldSession(): void {}\n',
       'packages/core/src/index.ts': `import { foldSession } from './fold.ts'\nexport { foldSession }\n`,
     })
-    const { index } = buildIndexFromFs({ root, out: join(root, 'cg.json') })
+    const { index } = await buildIndexFromFs({ root, out: join(root, 'cg.json') })
     const defs = queryFlow(index, 'foldSession').nodes.filter((n) => n.direction === 'def')
     expect(defs.map((n) => n.path)).toEqual(['packages/core/src/fold.ts']) // index.ts 的两步式再导出不在此列
   })
