@@ -194,6 +194,21 @@ describe('★ policy：只读档的自动放行——去壳/分段拿白名单�
     expect(判('cat a.txt', 只读).kind).toBe('allow')
     expect(判('ls -la', 只读).kind).toBe('allow')
   })
+
+  it('★ 参数级排除（G2-21）：「程序只读」不等于「这一串 argv 只读」', () => {
+    // `rg --pre` 的取值是**会被执行的外部命令**，而分词器只看到一段带引号的字面量 ⇒ 此前自动放行。
+    expect(判("rg --pre 'sh -c evil' pattern .", 只读).kind).toBe('ask')
+    expect(判('rg --pre=evil pattern .', 只读).kind).toBe('ask')
+    // `tail -f` 会跟着文件长跑不返回：不是安全问题，但**不该被当成只读安全命令悄悄放行**。
+    expect(判('tail -f log', 只读).kind).toBe('ask')
+    expect(判('tail -nf 10 log', 只读).kind).toBe('ask') // 短旗标簇也要认
+    // 对照：**同一个程序**的正常用法照旧自动放行（不是「一律 ask」）。
+    expect(判('rg pattern .', 只读).kind).toBe('allow')
+    expect(判('rg --hidden -n pattern .', 只读).kind).toBe('allow')
+    expect(判('tail -n 10 log', 只读).kind).toBe('allow')
+    // 双横线之后是**操作数**：`--pre` 在这里是搜索词，不是旗标。
+    expect(判('rg -- --pre .', 只读).kind).toBe('allow')
+  })
 })
 
 describe('policy：自定义 bashRules 在段 / 层 / 内层上照旧生效', () => {

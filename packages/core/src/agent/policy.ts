@@ -10,6 +10,7 @@ import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
+import { 命中危险参数 } from './unsafe-flags.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 
@@ -356,7 +357,10 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         if (命中.rule.action === 'deny') {
           return { kind: 'deny', reason: `bash 规则禁止 ${命中.rule.program}` }
         }
-        if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 命中.段.program)) {
+        // 参数级排除（`G2-21`）：规则说「这个程序 allow」也不够 —— 还要**这一串 argv** 只读。
+        // 命中危险参数就交回 undefined（= 无可谈的「只读安全命令」），于是落到档位判定（低档 ask）。
+        const 参数干净 = 命中.段.层.every((argv) => 命中危险参数(命中.段.program, argv) === undefined)
+        if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 参数干净 ? 命中.段.program : undefined)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
           return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
         }

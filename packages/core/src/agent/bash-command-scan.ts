@@ -20,6 +20,7 @@
  * `$(…)` 内部、python/perl 的 `-c`）如实记在 spec 的边界节，真边界仍是 OS 沙箱。
  */
 import { splitSegments, tokenizeSegment } from './bash-escape.ts'
+import { 命中危险参数 } from './unsafe-flags.ts'
 
 /** 包装程序：其后跟「选项…」再接真命令。`带值` 的选项要吃掉一个 token。 */
 interface 包装规格 {
@@ -271,6 +272,10 @@ export function 可自动放行段(段: 命令段, 安全程序: ReadonlySet<str
     !段.动态 &&
     !段.提权 &&
     段.program !== undefined &&
-    安全程序.has(段.program)
+    安全程序.has(段.program) &&
+    // **参数级**排除（`G2-21`）：「程序只读」不等于「这一串 argv 只读」——
+    // `rg --pre 'sh -c …'` 的取值是一条会被执行的命令，而它在分词器眼里只是**带引号的字面量**。
+    // 包装链各层都要看（自定义规则可能放行包装程序）。
+    段.层.every((argv) => 命中危险参数(段.program, argv) === undefined)
   )
 }
