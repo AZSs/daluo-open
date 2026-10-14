@@ -69,7 +69,7 @@ const 角色: readonly SubagentRole[] = [
 ]
 
 /** 主代理派一个具名角色子代理；子代理先试图调白名单外的 write_file（应失败），再回报。 */
-async function 跑一轮(dir: string, roles: readonly SubagentRole[]) {
+async function 跑一轮(dir: string, roles: readonly SubagentRole[], opts: { 提问工具?: boolean } = {}) {
   const { llm, 请求 } = 捕获Llm([
     { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
     { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: 'x.txt', content: 'y' }) }] },
@@ -87,6 +87,8 @@ async function 跑一轮(dir: string, roles: readonly SubagentRole[]) {
     tools: [假工具('read_file'), 假工具('write_file'), 假工具('grep')], // 装配目录（三个都在）
     enableSubagent: true,
     subagentRoles: roles,
+    // 提问工具（`ask_user_question`）只在装配方给了通道时才注册 —— G5-09 的判据要它**在场**才好对照
+    ...(opts.提问工具 === true ? { askQuestion: async () => ({ answer: '（判据用，不真问）' }) } : {}),
     requireGoalCompletion: false,
   })
   return { result, 请求, logFile }
@@ -125,6 +127,29 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     const 工具结果 = 子log.snapshot().filter((e) => e.type === 'tool/result').map((e) => JSON.stringify(e)).join('\n')
     expect(工具结果, 'write_file 在子代理里是未注册工具').toContain('未注册工具')
     expect(工具结果).toContain('write_file')
+  })
+
+  /**
+   * `G5-09`：子代理**没有提问工具**，所以「遇阻塞怎么办」必须**写进它的系统提示** —— 否则「没有工具」
+   * 本身不说话，模型可能去猜一个答案或停在半路。判据打在**被消费的那份请求体**上（同本文件既有口径）。
+   */
+  it('★ 子代理拿到「回报纪律」、主代理没有；提问工具只在主代理的面上（G5-09）', async () => {
+    const dir = await tempDir()
+    const { 请求 } = await 跑一轮(dir, 角色, { 提问工具: true })
+
+    const 子系统 = JSON.stringify(请求[1]!.messages ?? [])
+    expect(子系统, '回报纪律进了子代理的系统提示').toContain('子代理回报纪律')
+    expect(子系统, '要点名「不向人提问」').toContain('不向人提问')
+    expect(子系统, '并给出该写什么（阻塞 / 已确证的事实 / 可选下一步）').toContain('你已经确证了哪些事实')
+    expect(子系统, '角色 persona 仍在（纪律不挤掉它）').toContain('你是日志取证者')
+
+    const 主系统 = JSON.stringify(请求[0]!.messages ?? [])
+    expect(主系统, '主代理那边没有这条纪律（它与人的通道不受影响）').not.toContain('子代理回报纪律')
+
+    const 子工具名 = 请求[1]!.tools?.map((t) => t.function?.name) ?? []
+    const 主工具名 = 请求[0]!.tools?.map((t) => t.function?.name) ?? []
+    expect(主工具名, '主代理有提问工具（对照，证明它真的注册了）').toContain('ask_user_question')
+    expect(子工具名, '子代理**没有**提问工具 ⇒ 只能回报').not.toContain('ask_user_question')
   })
 
   it('★ 角色没声明 model ⇒ 继承主代理的模型（决策：model 是可选的差异化，不是必填）', async () => {

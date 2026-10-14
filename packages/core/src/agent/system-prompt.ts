@@ -143,6 +143,15 @@ export const VERIFY_PROMPT = `独立验证：环境提供 ${VERIFY_WORK} 工具�
 /** 子代理行为指引（装配 subagent 工具时追加——并行探索 + 长任务异步 + 续写）。 */
 export const SUBAGENT_PROMPT = `子代理：环境提供 subagent 工具（派独立子代理跑子任务）与 ${SUBAGENT_STOP}/${SUBAGENT_SEND}。并行探索不同文件/方案用 subagent；**多工件产出**（多页面/多文件/多模块文档等**彼此独立**的交付物）也用它 fan-out——每个子代理产一个工件、父级只定约定与验收（**单个工件内部的步骤天然串行**，拆出去只会多一层信任跳转，别拆）；长任务子代理（可能耗时）用 subagent run_in_background 异步——spawn 后立即返回 agentId 不阻塞，查结果用 **${TASK_LIST}**（传 task=subagent:<agentId>；异步任务统一入口，别再记多个查询工具）、${SUBAGENT_SEND} 续写（在已完成子代理的上下文上继续，不必重新探索）、${SUBAGENT_STOP} 停止。`
 
+/**
+ * **子代理回报纪律**（`G5-09`）：只进**子运行**的系统提示，不进主代理。
+ *
+ * 为什么要有这条：子代理**没有**向人提问的工具（`askQuestion` 不继承 ⇒ `ask_user_question` 不在它的工具面里），
+ * 但「没有工具」本身**不说话** —— 模型可能就去猜一个答案，或者干脆停在半路。所以要把「遇阻塞怎么办」
+ * 写成一句明确的纪律：**带着证据回报给父代理**，由父代理去问人。父代理与人的通道不受影响（这是分工，不是禁用）。
+ */
+export const SUBAGENT_CHILD_PROMPT = `子代理回报纪律：你**不向人提问**（环境不向你提供提问工具）——遇到只有人才能决定的阻塞时**不要停下等、也不要自己拍一个**，把它写进最终回报：①阻塞是什么（一句话）②你已经确证了哪些事实（带 \`文件:行号\` 或命令输出）③可选的下一步各自的影响。父代理会带着你的回报去问人、改方向或换人。`
+
 /** workflow 行为指引（装配 workflow 工具时追加——声明式 DAG 编排，多独立任务 + 依赖关系时用）。 */
 export const WORKFLOW_PROMPT = `工作流编排：环境提供 workflow 工具（声明式 DAG：nodes + dependsOn 依赖边）。面对「多个独立子任务 + 依赖关系」的任务（并行探索多文件再汇总、上游产出喂下游），用 workflow 一次声明 nodes 与 dependsOn，由确定性调度器并行 fan-out + 依赖 join + 失败传播（上游失败 → 下游自动跳过），比逐个调 subagent 更确定、更省往返。**多工件产出同理**：一批彼此独立的交付物（如一套文档的多个章节）用 workflow 声明 nodes 并行 fan-out；有依赖的（如总览依赖各章产出）加 dependsOn 让调度器 join。无依赖的简单并行探索才用多个 subagent（少一层声明）。`
 

@@ -59,6 +59,7 @@ import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { extractMemories } from './auto-memory.ts'
+import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
@@ -613,24 +614,22 @@ export class AgentRunner {
         logFile,
         // 子代理预算（spec/budget.md）：缺省 maxTurns 200（对齐 claudecode forkSubagent.ts:65）
         budget: DEFAULT_SUBAGENT_BUDGET,
-        // 嵌套运行不适用「完成声明」契约：子代理的产出是被父运行消费的返回值，不是会话轮次的完成。
-        // 但**验证核验仍继承**（子代理改过代码同样必须有一次成功通过的验证）。
+        // 嵌套运行不适用「完成声明」契约（子的产出是被父消费的返回值）；但**验证核验仍继承**。
         requireGoalCompletion: false,
         // R9：角色声明的 model 在这里换成别的客户端（同议事会席位的先例——同模型自审等于没审）；
         // 角色没声明 model 就继承主代理那一个（`roleModel` 缺省 undefined ⇒ 逐字等价于改动前）。
         llm: roleModel !== undefined ? input.llm.withModel(roleModel) : input.llm,
         decision: input.decision,
         tools,
-        // R9：角色的 persona 进子 run 的附加系统指令（分层与顺序是 R18 的事，本片不碰）
-        ...(extraSystem !== undefined ? { extraSystem } : {}),
+        // R9 persona 在前、G5-09 回报纪律在后（纪律是硬约束，不该被 persona 的措辞盖过去；子代理没有提问工具）
+        extraSystem: [extraSystem, SUBAGENT_CHILD_PROMPT].filter((x): x is string => typeof x === 'string' && x.trim() !== '').join('\n\n'),
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-        // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）。
-        // **组合**而不是二选一：子代理自己也要看进度（停顿看门狗拿它当「有进展」的信号），
-        // 而父级的实时显示不该因此断掉（`G5-15`）。
+        // 进度转发（对齐 peer，`G5-15`）**组合**而不是二选一：子代理自己也要看进度（看门狗拿它当「有进展」），
+        // 父级的实时显示也不该断。
         ...(input.onToolCall !== undefined || 子进度 !== undefined
           ? {
             onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => {
