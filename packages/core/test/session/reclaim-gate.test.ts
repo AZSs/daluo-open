@@ -9,6 +9,7 @@ import { foldEvent } from '../../src/session/fold.ts'
 import { foldToLlmMessages } from '../../src/agent/to-llm.ts'
 import {
   estimateReclaim,
+  prefixCacheCold,
   shouldCommitReclaim,
   MIN_RECLAIM_TOKENS,
   MIN_RECLAIM_RATIO,
@@ -23,6 +24,36 @@ import type { SessionEvent } from '../../src/session/event/schema.ts'
  * 617–1,701 token，却每次炸掉 20 万 token 的暖前缀（`compact/reclaim-estimate.ts:1-16`）。
  * 闸的位置：**候选产出之后、历史替换之前**（摘要那次调用已经付过钱了，不能白付——但更不能付钱买负收益）。
  */
+
+describe('G1-57 缓存冷热维：冷的时候只守绝对地板', () => {
+  it('prefixCacheCold：无从得知 ⇒ 按**热**（保守：不动地板）；超窗 ⇒ 冷；窗宽可传', () => {
+    expect(prefixCacheCold(undefined), '没有 assistant 消息 ⇒ 不猜，按热').toBe(false)
+    expect(prefixCacheCold(4 * 60_000)).toBe(false)
+    expect(prefixCacheCold(6 * 60_000), '超过缺省 5min 窗').toBe(true)
+    expect(prefixCacheCold(6 * 60_000, 60 * 60_000), '1h TTL 的 provider 传宽窗').toBe(false)
+  })
+
+  it('★ 占比不够：**热** ⇒ 拒（原样不动历史）；**冷** ⇒ 提交，且判决里说明是靠冷过的', () => {
+    // 回收 3k：过绝对地板（2k），但占比 3% < 相对地板 5%
+    const est = estimateReclaim(100_000, 97_000, true)
+    expect(shouldCommitReclaim(est, { force: false })).toEqual({ commit: false, reason: 'below-reclaim-floor' })
+    expect(shouldCommitReclaim(est, { force: false, cacheCold: true })).toEqual({
+      commit: true,
+      reason: 'reclaim-cache-cold',
+    })
+    // 两个地板本来就都过 ⇒ 仍然是 reclaim-above-floor（不冒充「靠冷过的」）
+    expect(shouldCommitReclaim(estimateReclaim(100_000, 80_000, true), { force: false, cacheCold: true }).reason)
+      .toBe('reclaim-above-floor')
+  })
+
+  it('★ 绝对地板与冷热无关：回收不到 2k ⇒ 冷也不提交（省不出一次摘要调用的钱）', () => {
+    const est = estimateReclaim(100_000, 99_000, true)
+    expect(shouldCommitReclaim(est, { force: false, cacheCold: true })).toEqual({
+      commit: false,
+      reason: 'below-reclaim-floor',
+    })
+  })
+})
 
 describe('estimateReclaim / shouldCommitReclaim（纯函数）', () => {
   it('回收量为正、比例与阈值都过 ⇒ 提交（`reclaim-above-floor`）', () => {

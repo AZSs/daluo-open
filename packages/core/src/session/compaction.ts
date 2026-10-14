@@ -7,7 +7,8 @@ import { readFile } from 'node:fs/promises'
 import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens } from './context-budget.ts'
-import { estimateReclaim, reclaimCooldown, shouldCommitReclaim, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
+import { estimateReclaim, prefixCacheCold, reclaimCooldown, shouldCommitReclaim, SERVER_CACHE_WINDOW_MS, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
+import { sinceLastAssistantMs } from '../agent/cache-break.ts'
 import type { SessionEvent } from './event/schema.ts'
 import type { WarnSink } from './storage/side-channel.ts'
 
@@ -325,7 +326,12 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     beforeMessages.length !== afterMessages.length ||
       beforeMessages.some((m, i) => JSON.stringify(m) !== JSON.stringify(afterMessages[i])),
   )
-  const verdict = shouldCommitReclaim(estimate, { force: options.force === true })
+  // 缓存冷热（G1-57）：**冷**的时候前缀反正要重建 ⇒ 「炸暖前缀」这个代价不存在，只守绝对地板；
+  // **热**的时候维持两个地板都要过。间隔从日志末条 assistant 的 `ts` 推（不加新状态）。
+  const verdict = shouldCommitReclaim(estimate, {
+    force: options.force === true,
+    cacheCold: prefixCacheCold(sinceLastAssistantMs(log.snapshot(), Date.now()), SERVER_CACHE_WINDOW_MS),
+  })
   /**
    * **裁决留痕**（`spec/compaction.md` 演进；工作流② 自审后续「拒绝不可见」）：
    * 此前 `committed/reason/estimate` **只在返回值里**，而生产路径只读 `committed`

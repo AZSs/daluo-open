@@ -31,7 +31,24 @@ export interface ReclaimEstimate {
 }
 
 export type ReclaimSkipReason = 'unchanged' | 'no-reclaim' | 'below-reclaim-floor' | 'cooling-down'
-export type ReclaimCommitReason = 'reclaim-above-floor' | 'forced'
+export type ReclaimCommitReason = 'reclaim-above-floor' | 'reclaim-cache-cold' | 'forced'
+
+/**
+ * 服务端前缀缓存的存活期（`G1-57`）——**保守取 5 分钟**。
+ *
+ * 为什么保守取 5min 而不是等一小时再动手：5min 是 Anthropic 系短 TTL 的下界（上游按 60min 判「必然过期」，
+ * 那是最宽的一档）。宁可把场景当「热」（继续守地板，代价是少清几次），也不轻易越地板去炸一个还热的前缀。
+ */
+export const SERVER_CACHE_WINDOW_MS = 5 * 60_000
+
+/**
+ * 前缀缓存还热吗。**无从得知（没有 assistant 消息 / 时钟读不出）⇒ 按「热」处理**
+ * —— 保守方向永远是「不动地板」，因为越地板的代价是炸前缀。
+ */
+export function prefixCacheCold(sinceLastAssistantMs: number | undefined, windowMs = SERVER_CACHE_WINDOW_MS): boolean {
+  if (sinceLastAssistantMs === undefined) return false
+  return sinceLastAssistantMs > windowMs
+}
 
 export interface ReclaimVerdict {
   commit: boolean
@@ -57,11 +74,20 @@ export function estimateReclaim(beforeTokens: number, afterTokens: number, chang
  *   替代方案是 API 直接失败，那时谈"值不值"没意义；
  * - 否则 **两个地板都要过**（绝对的 + 相对的）。
  */
-export function shouldCommitReclaim(estimate: ReclaimEstimate, opts: { force: boolean }): ReclaimVerdict {
+export function shouldCommitReclaim(
+  estimate: ReclaimEstimate,
+  opts: { force: boolean; cacheCold?: boolean },
+): ReclaimVerdict {
   if (!estimate.changed) return { commit: false, reason: 'unchanged' }
   if (estimate.reclaimedTokens <= 0) return { commit: false, reason: 'no-reclaim' }
   if (opts.force) return { commit: true, reason: 'forced' }
-  if (estimate.reclaimedTokens < MIN_RECLAIM_TOKENS || estimate.reclaimRatio < MIN_RECLAIM_RATIO) {
+  // **绝对地板**永远要过：回收不到 2k token，连一次摘要调用的钱都不值（与缓存冷热无关）。
+  if (estimate.reclaimedTokens < MIN_RECLAIM_TOKENS) return { commit: false, reason: 'below-reclaim-floor' }
+  // **相对地板**只在「缓存还热」时守（G1-57）：热的时候重写历史 = 炸暖前缀，回收量占比太小就是负收益；
+  // 冷的时候前缀反正要重建（`spec/llm-transport.md` 的缓存节），那次重建不是我们这次清理造成的 ⇒ 纯收益。
+  if (estimate.reclaimRatio < MIN_RECLAIM_RATIO) {
+    // 只差相对地板这一条：冷 ⇒ 放行（且**在判决里说明白**：这次是靠「缓存已冷」过的，不是回收量够大）
+    if (opts.cacheCold === true) return { commit: true, reason: 'reclaim-cache-cold' }
     return { commit: false, reason: 'below-reclaim-floor' }
   }
   return { commit: true, reason: 'reclaim-above-floor' }
