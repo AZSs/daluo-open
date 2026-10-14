@@ -261,6 +261,24 @@ describe('forget 工具 + recall includeHistory', () => {
     if (out.kind === 'error') expect(out.message).toContain('找不到记忆')
   })
 
+  /**
+   * `G4-37` 的工具面：悬空取代目标**不是抛给内核**，而是变成一条 error result **回灌给模型**，
+   * 并且带上可执行的下一步（先写新条目再封口）——否则模型只会看到「失败了」，然后重试同一步。
+   */
+  it('★ 悬空 supersededBy ⇒ error result 回灌，且给出「先写新条目再封口」的下一步', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await rememberTool({ projects: store }).run({ key: 'old', content: 'npm test' })
+    const out = await forgetTool({ projects: store }).run({ key: 'old', reason: 'forgotten', supersededBy: 'new' })
+    expect(out.kind).toBe('error')
+    if (out.kind === 'error') {
+      expect(out.message).toContain('取代目标')
+      expect(out.message).toContain('先把新条目写进来')
+    }
+    // 工具面拒了之后**状态没变**：旧条目仍可召回
+    const 召回 = await recallTool({ projects: store }).run({ query: 'npm' })
+    expect(String(召回.kind === 'success' ? 召回.output : '')).toContain('old')
+  })
+
   it('forget 缺 key → error result', async () => {
     const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
     const out = await forgetTool({ projects: store }).run({})
