@@ -13,7 +13,7 @@ import type { EventLog } from '../session/event-log.ts'
 import type { ContentPart } from '../session/event/schema.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
-import { assertRequestRebuildable } from './request-invariant.ts'
+import { assertRequestRebuildable, 请求协议违规 } from './request-invariant.ts'
 import { planToolImages } from './tool-images.ts'
 import { compactSession } from '../session/compaction.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
@@ -445,6 +445,14 @@ if (log.state.planMode) {
         worthCacheBreakpoint(
           estimateTokens(chatMessages.reduce((n, m) => n + chatMessageChars(m), 0) + (tools.length > 0 ? JSON.stringify(tools).length : 0)),
         )
+      /**
+       * **协议自证**（`G2-64`）：每条 `tool_call` 都要有 tool 结果（投影层会给断头调用补一条如实说明）、
+       * 不能有孤儿 tool 消息、首条必须是 system。**与上面那条不同：这条不做任何 IO**（纯 O(n) 扫描）
+       * ⇒ **每请求都跑**。违反它的代价是 **provider 直接 400**（那一段对话再也发不出去，
+       * 用户只看到一句莫名其妙的协议错误），而检查的代价可以忽略。
+       */
+      const 协议违规 = 请求协议违规(chatMessages)
+      if (协议违规 !== undefined) throw new Error(`请求协议自证失败（形状违反 provider 协议）：${协议违规}`)
       const 发送消息 = 带断点 ? withCacheBreakpoint(chatMessages) : chatMessages
       let response
       try {

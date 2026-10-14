@@ -49,6 +49,60 @@ export async function rebuildMessagesFromLog(
   return foldToLlmMessages(fresh.state, toolImages)
 }
 
+/**
+ * **请求协议自证**（`G2-64`）：不查日志、不做 IO，纯扫一遍**要发出去的那份消息**，问三件事：
+ *
+ * 1. **首条是 `system`**：静态提示必须在最前（有的 provider 直接要求第一条 system；
+ *    我们自己也靠它把「不随历史变化的指令」钉在稳位置 —— 前缀缓存那条纪律的第一格）。
+ * 2. **每条 `tool_call` 后面都有 tool 消息**（且在**下一条 assistant/user 之前**）：缺一条，
+ *    OpenAI 兼容端就 400（「assistant 带 tool_calls 却没有 tool 结果」）—— 那一段对话再也发不出去。
+ *    投影层会为「断头调用」补一条如实说明（见 `to-llm.ts`），所以这条检查同时也是那条补偿的判据。
+ * 3. **没有孤儿 tool 消息**（`tool_call_id` 找不到对应的调用）：结果对不上调用 = 请求形状坏了。
+ *
+ * 返回一句人读的违规说明（合规 ⇒ `undefined`）。**纯函数**，所以「每请求都跑」是免费的。
+ */
+export function 请求协议违规(
+  messages: readonly ChatMessage[],
+  opts: { 要求首条system?: boolean } = {},
+): string | undefined {
+  // 「首条 system」只在拿到**整份**消息时才查（`assertRequestRebuildable` 的入参是 `slice(1)` ——
+  // 那份本来就**不含**静态 system，拿它查这条会当场误报）
+  const 首 = messages[0]
+  if ((opts.要求首条system ?? true) && (首 === undefined || 首.role !== 'system')) {
+    return `首条消息不是 system（实际 ${首?.role ?? '(空)'}）——静态提示必须在最前`
+  }
+  /** 当前「正在等结果」的那条 assistant 消息的 tool_call id 集合；遇到下一条 assistant/user 就清空。 */
+  let 待结果: Set<string> | undefined
+  const 见过的调用 = new Set<string>()
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i]!
+    if (m.role === 'assistant') {
+      if (待结果 !== undefined && 待结果.size > 0) {
+        return `第 ${i + 1} 条 assistant 之前，上一条 assistant 的 tool_call 还缺 tool 结果：${[...待结果].join(', ')}`
+      }
+      待结果 = new Set()
+      for (const tc of m.tool_calls ?? []) {
+        待结果.add(tc.id)
+        见过的调用.add(tc.id)
+      }
+      continue
+    }
+    if (m.role === 'tool') {
+      if (!见过的调用.has(m.tool_call_id)) return `第 ${i + 1} 条 tool 消息的 tool_call_id 没有对应的调用：${m.tool_call_id}`
+      待结果?.delete(m.tool_call_id)
+      continue
+    }
+    // user / 其它角色：上一轮该结的账必须已结
+    if (待结果 !== undefined && 待结果.size > 0) {
+      return `第 ${i + 1} 条 ${m.role} 消息之前，上一条 assistant 的 tool_call 还缺 tool 结果：${[...待结果].join(', ')}`
+    }
+  }
+  if (待结果 !== undefined && 待结果.size > 0) {
+    return `末尾那条 assistant 的 tool_call 还缺 tool 结果：${[...待结果].join(', ')}`
+  }
+  return undefined
+}
+
 /** 一句话摘要（防超长单条消息把错误信息灌爆；stringify 失败也如实给点东西）。 */
 function 摘要(value: unknown): string {
   let text: string
@@ -99,6 +153,11 @@ export interface AssertRequestRebuildableInput extends RebuildOptions {
  * 不返回布尔、不返回告警：调用方**只有一条路**——本次请求出问题了必须立即可见。
  */
 export async function assertRequestRebuildable(input: AssertRequestRebuildableInput): Promise<void> {
+  // 先做**免费的**协议自证（`G2-64`），再做要 IO 的重建比对 —— 形状坏了就没必要读日志了
+  const 形状 = 请求协议违规(input.sent, { 要求首条system: false })
+  if (形状 !== undefined) {
+    throw new Error(`请求协议自证失败（这一轮请求的形状违反 provider 协议）：${形状}`)
+  }
   const rebuilt = await rebuildMessagesFromLog(input.file, input.vision === undefined ? {} : { vision: input.vision })
   const violation = requestInvariantViolation(input.sent, rebuilt)
   if (violation === undefined) return

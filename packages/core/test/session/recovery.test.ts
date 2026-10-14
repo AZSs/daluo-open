@@ -56,10 +56,17 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
   it('★ 闭合前请求**非法**（有 tool_calls 却无 tool 响应）→ 闭合后每个调用都有响应', async () => {
     const log = await tornLog()
 
-    // 先证明洞真实存在：assistant 声明了 2 个 tool_calls，请求里一条 tool 消息都没有 ⇒ 多数 provider 400
+    // 先证明洞真实存在 —— **在日志里量**：assistant 声明了 2 个 tool_calls，而日志里一条 `tool/result` 都没有
+    // ⇒ 闭合前那种形状到 provider 那里就是 400。
+    // **注意别在投影上量**（`G2-64` 之后投影已经不会产出非法形状了：它为断头调用补一条**说明性**的 tool 消息，
+    // 所以 `toolMessagesOf(log)` 在闭合前就是 2 条 —— 那是**补偿**，不是「洞不存在」）。
+    expect(log.snapshot().filter((e) => e.type === 'tool/result'), '日志里没有结果 = 洞是真的').toHaveLength(0)
     const before = foldToLlmMessages(log.state) as unknown as { role: string; tool_calls?: unknown[] }[]
     expect(before.filter((m) => m.role === 'assistant' && Array.isArray(m.tool_calls))).toHaveLength(1)
-    expect(toolMessagesOf(log)).toHaveLength(0)
+    // 投影层的补偿（`G2-64`）：闭合之前它也已经给出 2 条 tool 消息，内容如实说「没有结果」
+    const 补偿 = toolMessagesOf(log)
+    expect(补偿).toHaveLength(2)
+    for (const m of 补偿) expect(String(m.content)).toContain('没有结果')
 
     await closeInterruptedTurn(log)
 
