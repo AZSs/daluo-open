@@ -50,16 +50,19 @@ function loadIndex(cwd: string): { index: CodeGraphIndex } | { error: string } {
 
 function renderStats(index: CodeGraphIndex): string {
   const s = queryStats(index)
-  const resolved = Object.values(index.files).reduce(
-    (n, f) => n + f.imports.filter((i) => i.resolved !== undefined).length,
-    0,
-  )
+  // 解析到仓内的边 = 全部 − 未解析。**同一个口径一处算**（`queryStats`），这里不再自己 filter 一遍——
+  // 两处各算一次正是「同一事实两个家」，而且盲区（未解析）本来就没被报出来过（`G1-44`）。
+  const resolved = s.edges - s.unresolved
   const pkgs = Object.entries(s.byPackage)
     .sort((a, b) => b[1] - a[1])
     .map(([p, n]) => `${p}(${n})`)
     .join('  ')
+  const 盲区 =
+    s.unresolved === 0
+      ? ''
+      : `；**未解析 ${s.unresolved} 条**（外部包或解析不到的相对路径 ⇒ 索引**盲区**：查不到不等于没有依赖）`
   return [
-    `代码图：${s.files} 文件、${s.symbols} 导出符号、${s.edges} 条 import 边（解析到仓内 ${resolved}）`,
+    `代码图：${s.files} 文件、${s.symbols} 导出符号、${s.edges} 条 import 边（解析到仓内 ${resolved}${盲区}）`,
     `按包分布：${pkgs}`,
     `索引基准：生成时间=${index.generatedAt} root=${index.root} parser=${index.parser}`,
     '（派生索引，可丢弃；重建：node scripts/code-graph.ts）',
@@ -155,6 +158,11 @@ export function createRepoGraphTool(cwd: string): Tool {
           `模块 ${m.path}（${m.lines} 行、${m.symbols.length} 个导出符号）`,
           ...m.symbols.map((s) => `  ${s.name}\t${s.kind}\t${m.path}:${s.line}`),
           m.deps.length > 0 ? `  内部依赖（${m.deps.length}）：${m.deps.join(' ')}` : '  内部依赖：无',
+          // **索引盲区也要说**（`G1-44`）：这些说明符不在上面那份 deps 里，不是「没有依赖」而是
+          // 「解析不到仓内文件」（外部包 / 路径解析失败）—— 不写出来，模型会照 deps 列表下结论。
+          ...(m.unresolved.length > 0
+            ? [`  未解析（索引外，${m.unresolved.length}）：${m.unresolved.join(' ')}`]
+            : []),
         ]
         return 带提醒(lines.join('\n'), [m.path, ...m.deps])
       }

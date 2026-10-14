@@ -789,6 +789,22 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 
 ## `G1-52` system prompt 作为 surface node（消掉「一个模型可见事实有两个家」）
 
+---
+
+# 演进（2026-10-14 第 108 批）：前缀经济六条的逐条核对（`G1-08`/`G1-10`/`G1-28`/`G1-29`/`G1-39`/`G1-51`）
+
+② 的 G1 家族**最后一批**。三条本仓早已有等价物（写清形态差异），三条明确不做并给触发条件。
+同批的 `G1-44`（符号级 Repo Map）落在 `spec/code-graph.md` —— 它有一条**真改动**（给 `confidence` 补消费方）。
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G1-08` 把缓存成本写成交互约束（模式 / Dial 中途不可改） | **我们不禁止切换，而是让切换不改写前缀**（同一个目的，更省）：模式状态（计划模式 / 目标 / 当前工作目录）一律走 **`context/injected` 动态块**（append-only + 整块去重，位置从此固定），而静态 system 里各模式**共享一份**（`PLAN_PROMPT` 在装配 plan 能力时出现，**不随激活状态改写**）；plan 的只读约束在 **dispatch 的 `mode`**（`tool-dispatch.ts`）与 policy 上，不靠改工具表。唯一**真会动工具面**的时刻是 plan 到点的**收窄**（`plan-guard.ts` 的 `plan-kick`），那一刻给模型一条**显式说明**（`[system 纠正] 本轮不提供探索工具…`），且断裂有归因（`cache-break` 点名 `system` / `tools`）。**触发条件**：真出现「会改写前缀的用户可见模式参数」（按模式的 system 模板 / reasoning 档）⇒ 照本条的做法：差异走动态块，或在切换点显式告知代价 |
+| `G1-10` system prompt 静态/动态分块 + `cacheable` 标记（`cache_control` part） | **分块已在**（决策 6：静态 = 只由会话内不变输入构成；会变的走 `context/injected`，决策 7）。「cacheable 标记」的对应物 = **一个最小显式断点**：`withCacheBreakpoint` 挂在**最后一条有正文的** user/assistant 上，且 `worthCacheBreakpoint`（前缀估算 ≥ `CACHE_BREAKPOINT_MIN_TOKENS` = 1024 token）才挂 —— 它覆盖的正是 **system + 工具定义 + 历史**那整段前缀，所以**不给静态块单独打标记**（多断点才需要「桶」，那正是 `G1-06` 裁定过的形态）。**触发条件**：真出现「多个独立前缀各需不同 TTL」的现场 |
+| `G1-28` 模型目录元数据（models.dev）带入上下文窗 / 成本 / 能力 | **配置驱动，不是内置目录** —— 且这是**已裁定的立场**（`spec/pricing.md`：价格随 provider / 地区 / 折扣变，内置即过期；`spec/budget.md:151` 同源）。能力位走**模型条目**（`models[].contextWindowTokens` / `vision`，模型条目优先于提供方条目）、成本走**定价表**（没配就**整块不出现**，不显示 `0`）。**触发条件**：真出现「用户被手抄窗口 / 价格卡住」的现场（第一步是量：有多少条模型条目是手抄的）⇒ 再接目录；落法要点**先定**：离线快照 + 版本 + fail loud，**不引**「每次请求上网查」那种后台行为 |
+| `G1-29` 确定性上下文分片 + 只重渲染变化项（world_state `render_diff`） | **已在**：分片 = `ContextPart` 的种类（`context:date` / `context:skill` / `context:workspace` / `context:plan-mode` …，**每块独立标记** + 4000 字符上限）；「只重渲染变化项」= 块**整块逐字去重**后 append（`shouldInjectContext`：与最近 `CONTEXT_DEDUPE_WINDOW = 5` 条比，**相同、或是更长版本的前缀** ⇒ 不追加）⇒ 未变的块**不进请求、不占预算、不动前缀**，变化才产生一条 `context/injected`。判据在 `core/test/agent/prompt.test.ts`（去重窗口 8 条，含「`A+提醒` → `A`」那一幕来回）。**形态不同如实记**：上游是「重渲染时做 diff」，本仓是「**只在变化时追加**」—— 后者天然是日志的纯函数（`request-invariant` 每请求真跑） |
+| `G1-39` 字段习惯化（IRF4 型置信度累积，稳定字段降频） | **不做**，三条理由：①本仓动态注入面**小、且按块去重**（同一字段不重复注入）⇒ 它要解决的那个「反复占预算」的形态**不存在**；②降频 = 同一字段**时有时无** ⇒ 前缀反复失效，省下的预算会被**重算的缓存**吃掉（净亏）；③它是「**注入面过大**」这一前提的补丁（上游是 75 个 runtime hook 汇聚）—— 本仓没有那个前提。**触发条件**：真出现「同一字段反复占预算」的**实测**（先量：`daluo usage` 的表层构成 + 逐块去重的命中） |
+| `G1-51` 追加式上下文编辑（定向 omit / replace 某条 early entry，且不改历史） | **定向 omit 已在**（形态不同）：`compaction/summary` 的 `shadowedToolCallIds` **按 id 定向遮蔽**被压掉的 tool result、`keepMessages` 定保留窗口 —— 日志行**一条不动**（只 append），投影随之变。**`replace` 不做**：那是「**模型看到的历史 ≠ 日志里的历史**」，与硬不变式（模型可见 ⟺ 已记录 + 每请求从日志独立重建严格比对）直接冲突 —— 同 `G1-02` 的裁定。**触发条件**：真出现「只想摘掉中间某条大结果、且**不想付摘要那次调用**」的现场 ⇒ 那时加一个最小的「**只遮蔽、不摘要**」编辑（今天要走压缩 ⇒ 必付一次 summarize 且要过 reclaim 闸） |
+
 本仓的形态是**二选一 + 两边都进日志**：
 
 - **一个事实只有一个家**：静态（会话内不变：cwd=起点根 / platform / model / 项目规范）走 `prompt/system`；会变的那一份（当前目录、时间、计划文件路径、上下文用量……）走 `context/injected` 动态块 —— 由 `spec/system-prompt.md` 决策 6 的判据切分；
