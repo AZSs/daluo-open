@@ -8,7 +8,7 @@ import { foldToLlmMessages } from '../../src/agent/to-llm.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import {
   buildCompactionAttachments, compactSession, REINJECT_MAX_FILES, REINJECT_MAX_PER_FILE_CHARS,
-  recentTouchedPaths, ruleSummary,
+  recentTouchedPaths, ruleSummary, 保留条数,
 } from '../../src/session/compaction.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
@@ -36,6 +36,48 @@ function round(sessionId: string, seq: number, text: string): SessionEvent[] {
     { sessionId, seq: seq + 2, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: `c_${seq}`, output: `out_${text}` },
   ]
 }
+
+describe('G1-53 保留窗口的 token 预算（叠加在条数之上）', () => {
+  /** 逐条代价（这里直接给数字：判据只关心「按代价走」的逻辑）。 */
+  const 代价 = (n: number, each: number): number[] => Array.from({ length: n }, () => each)
+
+  it('★ 条数与预算**取小**：预算够 ⇒ 按条数；预算不够 ⇒ 提前停', () => {
+    expect(保留条数(代价(10, 100), 10, 100_000), '预算很宽 ⇒ 条数说了算').toBe(10)
+    expect(保留条数(代价(10, 100), 10, 250), '250 token ⇒ 只装得下 2 条').toBe(2)
+    expect(保留条数(代价(10, 100), 10), '不给预算 ⇒ 纯条数口径（今天的行为）').toBe(10)
+  })
+  it('★ 至少保留最新一条（除非显式 keepMessages=0）：投影里不能没有「当前这一步」', () => {
+    expect(保留条数(代价(5, 10_000), 5, 1_000), '最新一条自己就超预算 ⇒ 还是留它').toBe(1)
+    expect(保留条数(代价(5, 10_000), 0, 1_000), '显式全折叠 ⇒ 0').toBe(0)
+    expect(保留条数([], 5, 1_000), '空历史 ⇒ 0').toBe(0)
+  })
+
+  it('★ E2E：一条巨大的 tool result 顶满保留窗口 ⇒ 它被推出窗口（落进摘要），压缩真的变小', async () => {
+    const logFile = await tempLogFile()
+    const log = await EventLog.create(logFile)
+    const sessionId = 's1'
+    let seq = 1
+    const 追加 = async (e: Record<string, unknown>): Promise<void> => {
+      await log.append({ sessionId, seq: seq++, ts: '2026-09-07T00:00:00.000Z', ...e } as never)
+    }
+    await 追加({ type: 'session/created' })
+    // 一条 40k 字符的 tool result（≈10k token）夹在中间 + 后面几轮小消息
+    await 追加({ type: 'message/user', content: '跑个大命令' })
+    await 追加({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c_big', toolName: 'bash', input: { command: 'big' } }] })
+    await 追加({ type: 'tool/result', toolCallId: 'c_big', output: 'y'.repeat(40_000) })
+    // 后面还跟着**很多小消息**（这样预算走的路径是「先装下这些小的，再遇到那条巨的 ⇒ 停」）
+    for (let i = 0; i < 10; i += 1) for (const e of round(sessionId, seq, `小${i}`)) { seq += 1; await log.append(e) }
+
+    await compactSession(log, { keepMessages: 40, keepTokens: 2_000, force: true })
+    const ev = log.snapshot().find((e) => e.type === 'compaction/summary')
+    expect(ev, '压缩真的提交了').toBeDefined()
+    if (ev?.type !== 'compaction/summary') throw new Error('unreachable')
+    expect(ev.keepMessages, 'token 预算把保留条数压到条数上限以下').toBeLessThan(40)
+    expect(ev.shadowedToolCallIds, '那条巨大的 tool result 被遮蔽（它的内容仍在摘要里）').toContain('c_big')
+    const 投影 = foldToLlmMessages(foldSession(log.snapshot()))
+    expect(JSON.stringify(投影), '投影里不再有那 40k 字符').not.toContain('yyyyyyyyyyyyyyyyyyyy')
+  })
+})
 
 describe('compaction fold 语义', () => {
   it('fold 遇 compaction/summary → messages 折叠为 [摘要]+保留 N，shadowed toolCalls 清空', () => {

@@ -61,6 +61,15 @@ export const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000
 export const SESSION_KEEP_MESSAGES_ENV = 'DALUO_SESSION_KEEP_MESSAGES'
 
 /**
+ * 压缩后「保留窗口」的 **token 上限** env 覆盖（正整数）——`G1-53`。
+ *
+ * 为什么光有「条数」不够：`keepMessages = 40` 是**条数**口径，而 40 条里可能塞着一条**巨大的**
+ * tool result（`read_file` 全文 / 一次 build 日志）⇒ 「压完仍在阈值之上」：压缩付了摘要那次调用、
+ * 重写了历史头（炸掉暖前缀），却**没解决问题**。token 预算压在条数之上，两者取**小**。
+ */
+export const SESSION_KEEP_TOKENS_ENV = 'DALUO_SESSION_KEEP_TOKENS'
+
+/**
  * 产品缺省的长会话压缩预算——**五个产品入口共用这一份**（spec/compaction.md 演进节）。
  *
  * 为什么要有这个常量：先前 `chat.ts` 与 `server.ts` **各写一份字面量**，而 `run.ts`/`tui.ts`/
@@ -78,9 +87,14 @@ export const SESSION_KEEP_MESSAGES_ENV = 'DALUO_SESSION_KEEP_MESSAGES'
  * `keepMessages` 8 → **40**（本次事故一并改）：8 条时模型连任务书都保不住（任务书被重读 21–25 次）。
  * 库入口不设默认（`RunInput.compact` 缺省不压缩）。
  */
-export const SESSION_COMPACT_BUDGET: { contextWindowTokens: number; keepMessages: number } = {
+export const SESSION_COMPACT_BUDGET: { contextWindowTokens: number; keepMessages: number; keepTokens: number } = {
   contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   keepMessages: 40,
+  /**
+   * 保留窗口的 token 上限。**与压缩预算里那笔「预留 20k」同量级**（`spec/compaction.md` 的公式），
+   * 也是上游 codex 重放历史时用的数：留得比它多，压缩就等于没压；留得比它少，模型容易丢当前任务书。
+   */
+  keepTokens: 20_000,
 }
 
 /** 正整数字段解析（fail loud——非法值不许静默取默认，见 spec/budget.md 同款口径）。 */
@@ -100,7 +114,7 @@ function requirePositiveInt(raw: string, name: string): number {
 export function sessionCompactBudget(
   providerContextWindowTokens: number | undefined,
   env: Record<string, string | undefined> = {},
-): { contextWindowTokens: number; keepMessages: number } {
+): { contextWindowTokens: number; keepMessages: number; keepTokens: number } {
   const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
   let keepMessages = SESSION_COMPACT_BUDGET.keepMessages
   if (keepRaw !== undefined && keepRaw !== '') {
@@ -113,7 +127,24 @@ export function sessionCompactBudget(
   return {
     contextWindowTokens: providerContextWindowTokens ?? SESSION_COMPACT_BUDGET.contextWindowTokens,
     keepMessages,
+    keepTokens: keepTokensFromEnv(env),
   }
+}
+
+/**
+ * 保留窗口的 token 上限（`G1-53`）。
+ *
+ * 非法值 **fail loud**（与 `KEEP_MESSAGES` 同口径：压缩策略写错了不该静默取默认）；下限取 **1 000** ——
+ * 比这更小的窗口连「当前这一步」都装不下，那不是压缩而是丢任务。
+ */
+function keepTokensFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env[SESSION_KEEP_TOKENS_ENV]
+  if (raw === undefined || raw === '') return SESSION_COMPACT_BUDGET.keepTokens
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 1_000) {
+    throw new Error(`${SESSION_KEEP_TOKENS_ENV} 非法：'${raw}' —— 须为 ≥1000 的整数（token）`)
+  }
+  return n
 }
 
 /** 触发压缩阈值（token）：effective − buffer。 */
