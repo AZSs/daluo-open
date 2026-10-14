@@ -1,8 +1,8 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7385,
-    "packages/server/src/server.ts": 4242,
+  "packages/server/src/ui/page.js": 7546,
+  "packages/server/src/server.ts": 4336,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1288,
     "packages/core/src/session/event/schema.ts": 1181,
@@ -189,6 +189,20 @@
       "from": 4202,
       "to": 4242,
       "reason": "G2-41（spec/session-export.md 演进节）`/sessions/export` 先预扫体积 + 诚实响应头：+40 行 = stat 预扫与 413 分支（含 `x-daluo-bytes` / `x-daluo-excluded` 两个头与「排除清单为什么是 none」那段理由）+ 流式读（`createReadStream` → `ReadableStream`）+ `DEFAULT_MAX_EXPORT_BYTES` 常量与可注入选项 `maxExportBytes`。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/server.ts",
+      "from": 4242,
+      "to": 4336,
+      "reason": "G2-40 文件变更订阅（spec/file-watch.md）的 `/watch` 端点：+94 行 = 端点表里那一条（帧契约/为什么不是 /events 那一段说明 + 键的路径门 + SSE 队列/背压/丢帧报 gap + `Last-Event-ID` 续取与跨订阅旧游标报 gap + 心跳 + 中止收尾）+ `watches` 订阅集实例与 `close()` 里的一行释放。端点体**逐字保留**在端点表里（与 /live /terminal/events 同形的既有做法），没有新开文件：这三条 SSE 的骨架本来就该长一样，抽公共件会同时动三条通道。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7385,
+      "to": 7546,
+      "reason": "G2-40 呈现侧（spec/file-watch.md 决策 7）：+161 行 = ①`/watch` 的 EventSource 与 `变更落到视图`/`变更整块重取`/`scheduleGitReload`（订阅、gap 帧整块重取、git 页去抖重取）；②文件树的增量重取 `refreshDirs`/`展开到`/`展开目录们`/`子盒`/`层数`/`cssAttr`（重取受影响的已展开层 + 把展开态认回来，`data-path`/`data-open` 两个锚）；③纯函数区段 `变更命中`（判据拿这段源码跑真输入，另有 ui-watch.test.ts 10 条）。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
