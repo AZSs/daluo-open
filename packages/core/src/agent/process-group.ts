@@ -107,8 +107,17 @@ export function 前台执行(
     env: NodeJS.ProcessEnv
     cwd?: string
     signal?: AbortSignal
-    /** 刚起好（拿到 pid）时回调一次 —— 调用方用它把「我起过它」记进孤儿账本（`G2-47`）。 */
-    on起?: (pid: number) => void
+    /**
+     * 刚起好（拿到 pid）时回调一次。两个消费方：
+     * ①孤儿账本（`G2-47`，用 `pid` 记「我起过它」）；②**单独停这一条**（`G2-44`：把 `收` 交出去，
+     * 让「停某一条命令」与「超时收树」走**同一段代码** —— 两套收树逻辑迟早会有一套漏掉孙子进程）。
+     */
+    on起?: (info: { pid: number; 收: () => void; 收过: () => boolean }) => void
+    /**
+     * 边跑边推（`G2-44`）：每收到一块就回调一次（stdout/stderr 分开）。
+     * **与 `交接超时` 正交**：交接出去之后后台 registry 自己接着收（它有自己的输出回调）。
+     */
+    on块?: (块: { 流: 'stdout' | 'stderr'; 文本: string }) => void
     /**
      * 到点了但**先别杀**（`G2-18`）：把 `child` 交给后台接管；返回 taskId = 已接管（不再收树），
      * 返回 undefined/缺省 = 按 `G2-46` 收树（原行为）。
@@ -155,7 +164,9 @@ export function 前台执行(
     定时器.unref?.()
     const 清定时 = (): void => clearTimeout(定时器)
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString()
+      const 文本 = chunk.toString()
+      stdout += 文本
+      opts.on块?.({ 流: 'stdout', 文本 })
       if (stdout.length + stderr.length > opts.maxBuffer) {
         清定时()
         收()
@@ -164,7 +175,9 @@ export function 前台执行(
       }
     })
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString()
+      const 文本 = chunk.toString()
+      stderr += 文本
+      opts.on块?.({ 流: 'stderr', 文本 })
       if (stdout.length + stderr.length > opts.maxBuffer) {
         清定时()
         收()
@@ -195,6 +208,6 @@ export function 前台执行(
       reject(error)
     })
     opts.signal?.addEventListener('abort', 收, { once: true })
-    if (child.pid !== undefined) opts.on起?.(child.pid)
+    if (child.pid !== undefined) opts.on起?.({ pid: child.pid, 收, 收过: () => 收过 })
   })
 }

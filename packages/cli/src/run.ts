@@ -19,7 +19,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } f
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
-import { maybeAutoGc } from '@daluo/core/internal'
+import { maybeAutoGc, 命令流 } from '@daluo/core/internal'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
@@ -323,6 +323,14 @@ async function main() {
   // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径
   const logFile = resumeLog ?? s.logFile
   const streaming = parsed.flags.has('stream') // G6：run 可选流式（默认只打最终 reply）
+  /**
+   * **命令输出边跑边推**（`G2-44`，spec/command-stream.md）：`--stream` 档把命令的增量写到
+   * **stderr**（stdout 要留给 reply 与结构化数据）——跑一条几分钟的命令时，人读档不必盯着空白等。
+   * 不订阅时（缺省档）一切照旧：命令照跑，只是不往外刷过程。
+   */
+  const 退订命令流 = streaming
+    ? 命令流().订阅((帧) => { if (帧.kind === '命令输出') process.stderr.write(帧.文本) })
+    : undefined
 
   const runner = new AgentRunner()
   // 中断（G1）：单发场景——Ctrl-C 中断当前回合（优雅收尾落日志），随后退出。
@@ -438,6 +446,7 @@ async function main() {
     }
   } finally {
     stdoutGuard?.uninstall() // 还原 stdout.write（并把它压着的半行 flush 到 stderr，不静默吞）
+    退订命令流?.()
     interrupt.endTurn()
     detach()
     await assembly.close() // LSP + MCP 外部资源

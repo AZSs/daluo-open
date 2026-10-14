@@ -155,9 +155,10 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
     const h = await startServer()
     try {
       // 68 = 迁移 60 + R10 的三条（`/runs` 那组）+ R25 的 `/sessions/labels` + S-02 的 `/grants` 两条
-      // + **G7-20 的 `GET /tokens`** + **G2-40 的 `GET /watch`**——与 routes.test.ts / auth.test.ts 同源
+      // + **G7-20 的 `GET /tokens`** + **G2-40 的 `GET /watch`** + **G2-44 的 `POST /command/stop`**
+      // ——与 routes.test.ts / auth.test.ts 同源
       //（三处一起改，理由同上：加端点要带理由）。
-      expect(h.routes.length, '不配也能正常装配（内建 68 条都在）').toBe(68)
+      expect(h.routes.length, '不配也能正常装配（内建 69 条都在）').toBe(69)
     } finally {
       await h.close()
     }

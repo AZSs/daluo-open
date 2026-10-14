@@ -231,8 +231,8 @@ describe('真实监听（真跑内核，只钉「收得到」）', () => {
    * 的。所以第一次写入要**重试**——这不是把判据放宽，是别让判据跟武装窗口赛跑（本仓在「探针比事件早」
    * 这类竞态上吃过的亏不止一次）。
    */
-  async function 重试直到(收到: 文件变更[], 条: number, 动作: (i: number) => void, 上界 = 12): Promise<void> {
-    for (let i = 0; 收到.length < 条 && i < 上界; i += 1) { 动作(i); await 等(150) }
+  async function 重试直到(数: () => number, 条: number, 动作: (i: number) => void, 上界 = 12): Promise<void> {
+    for (let i = 0; 数() < 条 && i < 上界; i += 1) { 动作(i); await 等(150) }
   }
 
   it('★ 真写盘 → 真收到：新出现 / 改内容 / 删掉，`unlink` 认得出来', async () => {
@@ -241,14 +241,17 @@ describe('真实监听（真跑内核，只钉「收得到」）', () => {
     const 甲 = 集.订阅({ root: 根, taskId: 's-1' })
     const 收到: 文件变更[] = []
     甲.on((e) => 收到.push(e))
-    await 重试直到(收到, 1, (i) => writeFileSync(join(根, '新.txt'), `v${i}`))
-    await 重试直到(收到, 2, (i) => writeFileSync(join(根, '新.txt'), `w${i}`))
-    await 重试直到(收到, 3, () => rmSync(join(根, '新.txt'), { force: true }))
-    expect(收到.length, '至少收到三条').toBeGreaterThanOrEqual(3)
+    await 重试直到(() => 收到.length, 1, (i) => writeFileSync(join(根, '新.txt'), `v${i}`))
+    await 重试直到(() => 收到.filter((e) => e.kind === 'change').length, 2, (i) => writeFileSync(join(根, '新.txt'), `w${i}`))
+    await 重试直到(() => 收到.filter((e) => e.kind === 'unlink').length, 1, () => rmSync(join(根, '新.txt'), { force: true }))
     expect(收到.every((e) => e.path === '新.txt')).toBe(true)
-    // 内容变化一律 `change`，删掉那一条必须是 `unlink`（改内容与删除分得开，就是这条判据的意义）
-    expect(收到.at(-1)!.kind).toBe('unlink')
-    expect(收到.slice(0, -1).every((e) => e.kind === 'change')).toBe(true)
+    /**
+     * 判据是「**两类都看到过**」，不是「最后一条必须是 unlink」——第一版这么写，在满负载下红过：
+     * 删掉之后仍可能飘来一条**上一次写入**的合并事件（去抖窗口里的事件顺序不保证是用户动作的顺序），
+     * 于是 `at(-1)` 是 `change`，而磁盘上文件早没了。要钉的是「改内容与删除分得开」，不是「顺序」。
+     */
+    expect(收到.some((e) => e.kind === 'change'), '改内容报 change').toBe(true)
+    expect(收到.some((e) => e.kind === 'unlink'), '删掉报 unlink').toBe(true)
     甲.close()
   })
 
@@ -261,7 +264,7 @@ describe('真实监听（真跑内核，只钉「收得到」）', () => {
     甲.on((e) => 收到.push(e))
     writeFileSync(join(根, 'node_modules/pkg/a.js'), '1')
     writeFileSync(join(根, 'node_modules/pkg/b.js'), '2')
-    await 重试直到(收到, 1, (i) => writeFileSync(join(根, '真.ts'), `3-${i}`))
+    await 重试直到(() => 收到.length, 1, (i) => writeFileSync(join(根, '真.ts'), `3-${i}`))
     await 等(150)
     expect(收到.length, '负控：真.ts 一动就收到').toBeGreaterThan(0)
     expect(收到.every((e) => e.path === '真.ts')).toBe(true)

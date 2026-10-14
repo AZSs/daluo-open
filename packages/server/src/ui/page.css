@@ -1222,6 +1222,12 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    平时 opacity:0，悬停/聚焦才 1 —— 它把「展开全部参数」这个动作留给需要的人，不占常态视觉）。 */
 .tool-inspect{display:inline-flex;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-secondary);font-size:11px;line-height:16px;opacity:0;cursor:pointer;transition:opacity 100ms ease}
 .tool:hover .tool-inspect,.tool-inspect:focus-visible{opacity:1}
+.tool-stop{flex:none;border:0.5px solid var(--daluo-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-secondary);font-size:11px;line-height:16px;padding:2px 8px;cursor:pointer}
+.tool-stop:hover{background:var(--daluo-alias-interactive-bg-hover-solid);color:var(--daluo-alias-label-primary)}
+.tool-stop:disabled{opacity:.5;cursor:default}
+/* 命令实时区（G2-44）：**不展开也看得见** —— 长命令的价值就在这个位置（展开才看得到等于没做）。
+   只留尾巴（`命令尾部` 裁到 4000 字符），且用等宽 + 单行滚动，别把卡片撑成一堵墙。 */
+.tool .tcmdlive{margin:.1rem 0 .2rem 1.4rem;border-left:2px solid var(--line);padding:.1rem 0 .1rem .6rem;max-height:6rem;overflow:auto;white-space:pre-wrap;font:12px var(--daluo-font-family-code);color:var(--daluo-alias-label-secondary);background:transparent;border-top:0;border-right:0;border-bottom:0}
 .tool-inspect:hover{background:var(--daluo-alias-interactive-bg-hover-solid);color:var(--daluo-alias-label-primary)}
 /* 展开体：dsh 的 'ioCard' + 'ioSection'（ui-tool/ToolRow.module.css）——**一张 IO 卡片**：
    0.5px 的 border-l1 边框、12px 圆角、底色走 markdown-code-block（与代码块同一底色），

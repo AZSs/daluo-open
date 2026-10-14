@@ -58,6 +58,7 @@ import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessio
   loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
   共享快照, fileHash, repairLedgerPathOf, } from '@daluo/core/internal'
 import { 文件订阅集, 缺省忽略 } from '@daluo/core/internal'
+import { 命令流 } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
 // R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
 export { DEFAULT_ERROR_CODE, ERROR_CODES, isErrorCode, withErrorCode, type ErrorCode } from './error-codes.ts'
@@ -905,6 +906,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   /** 工作区变更订阅集（spec/file-watch.md；`G2-40`）：**按根复用**盘面监听，订阅者按 `taskId` 隔离。 */
   const watches = new 文件订阅集()
   const liveDropped = new Map<string, number>()
+  /**
+   * **命令过程帧 → /live**（`G2-44`，spec/command-stream.md）：命令流的登记是**进程级**的
+   * （同 `/tasks` 读 `backgroundRegistry()` 的形状），所以订阅在装配处挂一次，按帧里的
+   * `会话`（= 日志文件路径，与 `/live`、`/events` 同一个键）转进那条过程态通道。
+   */
+  const 退订命令流 = 命令流().订阅((帧) => { broadcastLive(帧.会话, { 命令: 帧 }) })
 
   /** 按会话广播一帧；无订阅者时**直接返回**（广播是旁路，绝不影响主流程）。 */
   function broadcastLive(sessionFile: string, payload: Record<string, unknown>): void {
@@ -1640,6 +1647,47 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     },
     {
       method: 'POST',
+      path: '/command/stop',
+      // R6：cookie 或 Bearer **任一**有效（与 /interrupt /terminal/signal 同族）。
+      auth: 'any',
+      /**
+       * **单独停某一条命令**（`G2-44`，spec/command-stream.md）。
+       *
+       * 与 `/interrupt` 的分工：那条停的是**整个回合**（模型的下一步、后面的计划全没）；这条只收掉
+       * **一条正在跑的命令**（进程树一起收，`G2-46` 那套），模型拿到的是「这条被停了」的结果，可以
+       * 换条命令继续。以前遇到跑飞的命令只有「停整个回合」这一个选择，代价是整轮白跑。
+       *
+       * 三档结果各说各的（**不折成一个 false**）：`已停` 200 / `已结束` 409（本来就没在跑）/
+       * `没有这条` 404（从来没见过或早清出了保留窗口）。带 `session` 就顺带挡跨会话。
+       */
+      run: async (request, ctx) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { toolCallId?: unknown; session?: unknown }
+        if (typeof req.toolCallId !== 'string' || req.toolCallId === '') return json(400, { error: '缺 toolCallId', code: 'bad-request' })
+        let 会话: string | undefined
+        if (typeof req.session === 'string' && req.session !== '') {
+          try {
+            会话 = resolveSessionFile(sessionsDirOf(activeRoot), req.session) // 同 /events、/answer 的路径门
+          } catch (error) {
+            return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+          }
+        }
+        const 果 = 命令流().停(req.toolCallId, 会话)
+        if (果 === '已停') return json(200, { ok: true, stopped: true, toolCallId: req.toolCallId }, NOSNIFF)
+        // 409/404 都用**词表里已有的**码（`error-codes.ts` 是封闭词表：编一个 `already-finished`
+        // 会在响应构造处直接抛 ⇒ 500，而 500 把「已经结束了」说成了「服务坏了」）。
+        if (果 === '已结束') return json(409, { error: '这条命令已经结束了', code: 'conflict' }, NOSNIFF)
+        return json(404, { error: '没有这条在跑的命令', code: 'not-found' }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
       path: '/queue',
       // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
@@ -1774,6 +1822,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           start(controller) {
             target = controller
             send(': live\n\n')
+            // 首帧带**当前在跑的命令**（`G2-44`）：页面在命令跑到一半时连上来，也能立刻看到
+            // 「谁在跑、跑到哪儿了」（否则要等下一块输出，长命令下那是几秒甚至几十秒的黑屏）。
+            for (const 在跑 of 命令流().在跑(file)) send(`data: ${JSON.stringify({ 命令: { kind: '命令起', toolCallId: 在跑.toolCallId, 会话: 在跑.会话, command: 在跑.command, ...(在跑.cwd !== undefined ? { cwd: 在跑.cwd } : {}), at: 在跑.startedAt, 已有: 在跑.尾部 } })}\n\n`)
           },
           pull() {
             flush()
@@ -4227,6 +4278,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       await terminals.closeAll()
       // 变更订阅的盘面监听同样是进程级资源：服务关了还挂着就是泄漏的文件描述符。
       watches.close()
+      退订命令流() // 命令流是进程级登记：服务这层只借它的帧，关了就把订阅摘掉（登记本身不归服务）
     },
   }
 }

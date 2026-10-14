@@ -14,6 +14,7 @@ import { interpretNonZeroExit } from '../command-semantics.ts'
 import { scrubbedParentEnv } from '../env-scrub.ts'
 import { detectFalseGreen } from '../false-green.ts'
 import { BASH, ESCALATE, TASK_LIST, TASK_STOP } from './names.ts'
+import type { 命令通道 } from '../command-stream.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -72,6 +73,7 @@ export const bashTool: Tool = {
     // 且只能是只读挂载——见 sandbox.ts 的 ro-bind / deny 那两处
     const sandboxRoots = (input as unknown as BashSandboxInput).sandbox?.readOnlyRoots
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
+    const 通道 = (input as unknown as { 命令通道?: 命令通道 }).命令通道
 
     // 后台运行（spec/bash-background.md）：spawn 非阻塞，立即返回 taskId——进程内运行态 registry 豁免进日志。
     if (input.run_in_background === true) {
@@ -87,6 +89,11 @@ export const bashTool: Tool = {
     }
 
     let profilePath: string | undefined
+    /**
+     * 收场那一帧要说的**结局**（`G2-44`）：三条出口（正常退出 / 超时 / 被杀）各自把自己的
+     * 事实写在这里，`finally` 只负责把帧发出去 —— 一处发帧，不散在四个 return 上。
+     */
+    let 结局: { 退出码?: number; 停止?: '用户' | '超时' | '中断' | 'maxBuffer'; 备注?: string } = {}
     // 沙箱档位（成功/否定/失败三支的收尾都要用——见 sandboxNotes；放在 try 外，catch 也读得到）
     let launch: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
     try {
@@ -121,6 +128,7 @@ export const bashTool: Tool = {
           profilePath = undefined
           return taskId
         }
+      通道?.帧({ kind: '命令起', command, ...(cwd ? { cwd } : {}) })
       const { stdout, stderr, 已转后台 } = await 前台执行(launch.command, execArgs, {
         timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
@@ -130,20 +138,23 @@ export const bashTool: Tool = {
         // **前台也记账**（`G2-47`，spec/orphan-reaper.md）：daluo 自己在这条命令跑到一半被 SIGKILL 时，
         // 它留下的那棵树只有靠这本账才认得出；正常收尾的记录会在下次收尸时按「已消失」清掉。
         ...(交接超时 !== undefined ? { 交接超时 } : {}),
-        ...(cwd
-          ? {
-            on起: (pid: number) => {
-              void 记录子进程(cwd, {
-                pid,
-                command: [launch!.command, ...execArgs].join(' '),
-                cwd,
-                startedAt: new Date().toISOString(),
-              }, (行) => process.stderr.write(`${行}\n`))
-            },
-          }
-          : {}),
+        // **边跑边推**（`G2-44`）：一块一推 —— 页面上的卡片不必等到退出才知道进展。
+        ...(通道 ? { on块: (块: { 流: 'stdout' | 'stderr'; 文本: string }) => 通道.帧({ kind: '命令输出', ...块 }) } : {}),
+        // `on起` 两个消费方：**孤儿账本**（要 cwd 才有归属）与**单独停这一条**的句柄
+        // （`收` 就是超时那条路用的同一个函数 —— 两套收树逻辑迟早有一套漏掉孙子进程）。
+        on起: (info: { pid: number; 收: () => void }) => {
+          通道?.登记停(info.收)
+          if (cwd === undefined) return
+          void 记录子进程(cwd, {
+            pid: info.pid,
+            command: [launch!.command, ...execArgs].join(' '),
+            cwd,
+            startedAt: new Date().toISOString(),
+          }, (行) => process.stderr.write(`${行}\n`))
+        },
       })
       if (已转后台 !== undefined) {
+        结局 = { 备注: `转后台 ${已转后台.taskId}（进程仍在跑）` }
         const 已有 = renderOutput(stdout, stderr)
         return {
           kind: 'success',
@@ -159,6 +170,7 @@ export const bashTool: Tool = {
       // 因为正文随后会过 dispatch 的结果预算（超限换 stub 会把「No test files found」冲掉）。
       const 正文 = renderOutput(stdout, stderr) || '(无输出)'
       const 假绿 = detectFalseGreen(正文)
+      结局 = { 退出码: 0 }
       return {
         kind: 'success',
         output: 正文 + sandboxNotes(正文),
@@ -175,6 +187,7 @@ export const bashTool: Tool = {
         if (verdict.class === 'negative') {
           const 正文 = renderOutput(e.stdout ?? '', e.stderr ?? '') || '(无输出)'
           const 假绿 = detectFalseGreen(正文)
+          结局 = { 退出码: e.code }
           return {
             kind: 'success',
             // 正文保持「人话文本」形态（模型直接读得到），语义另走 event 级 `exitSemantics`——
@@ -188,14 +201,23 @@ export const bashTool: Tool = {
       const detail = [
         e.stderr ? e.stderr.trim() : '',
         e.code !== undefined ? `exit code: ${e.code}` : '',
-        e.killed ? 'killed (timeout)' : '',
+        // **谁让它停的**（`G2-44`）：这三件事以前被折成同一句 `killed (timeout)`，
+        // 而模型据此的判断完全不同 —— 「超时」该改小任务、「用户叫停」该问一句、
+        // 「中断」是上层（子代理 stop）在收工。分不开的话它只会一直重试。
+        e.killed ? (通道?.已停() === true ? '被单独叫停（不是超时：有人从界面停了这一条）' : signal?.aborted === true ? 'killed (中断)' : 'killed (timeout)') : '',
       ].filter(Boolean).join(' | ')
+      结局 = e.killed
+        ? (通道?.已停() === true ? { 停止: '用户' } : signal?.aborted === true ? { 停止: '中断' } : { 停止: '超时' })
+        : e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+          ? { 停止: 'maxBuffer', 备注: `输出超过上限 ${MAX_BUFFER_BYTES} 字节` }
+          : { ...(typeof e.code === 'number' ? { 退出码: e.code } : {}) }
       return {
         kind: 'error',
         message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(detail || (error instanceof Error ? error.message : String(error))),
       }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
+      通道?.帧({ kind: '命令止', ...结局 }) // 收场帧：一处发，四条出口都走它
     }
 
     /** 结果正文：stdout 与 stderr 的原样拼装（失败/否定/成功三支共用，防三处各写一份）。 */
