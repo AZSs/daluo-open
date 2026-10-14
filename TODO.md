@@ -1349,7 +1349,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G2-02 读文件编码探测（GBK/Latin-1/UTF-16，判不了要如实标注）** —— 现状：无（只 UTF-8，静默 mojibake）；来源：D§1.1（浅点）、1
 - [ ] **G2-03 htmlToText 保留 `<pre>/<code>` 空白或标注「格式已扁平化」** —— 现状：无；来源：D§1.4、1
 - [ ] **G2-04 工具支持 PDF/二进制（或明确报不支持）** —— 现状：无（web_fetch 按 Content-Type 拒绝一切非文本）；来源：D§1.4；G#15；C§7.2、3
-- [ ] **G2-05 响应体尊重 `Content-Type: charset=`** —— 现状：无（固定 toString('utf8')）；来源：D§1.5、1
+- [x] **G2-05 响应体尊重 `Content-Type: charset=`** —— **已落（2026-10-14 第 67 批：`spec/web-fetch.md` 演进节 + `core/src/net/charset.ts`）**：此前固定 `Buffer.toString('utf8')` ⇒ GBK/Big5 页面到模型手里是乱码且**一声不响**（静默 mojibake）。三条口径：① **只认声明**（`Content-Type` 的 `charset=` 优先 → HTML 头部 `<meta charset>`/`http-equiv` 嗅探 → BOM 最权威 → utf-8）；② **不认识就如实说**（ICU 缺表时按 utf8 解 + 说明进**模型可见正文**）；③ **不猜**（未声明又非法 UTF-8 时不做「试 GBK」的猜测，只如实标注）。判据 9 条（charset 6 + 真 GBK 回环 2 + 工具转达 1）、**变异 7/7 真红**。 —— 现状：无（固定 toString('utf8')）；来源：D§1.5、1
 - [x] **G2-06 grep 两套正则方言一致化（rg 在场 vs JS RegExp 兜底）** —— ✅ **已收口（2026-10-13 第 28 批：不做全等价，改成「明文 + 记档」）**：rg 在场走 ripgrep、缺席走**纯 Node 兜底**（同进程、不 spawn）；**正则方言如实翻面** —— 兜底用 JS `RegExp`，**编译失败给明文 error**（「内置兜底用 JS RegExp 方言」），**已知分叉逐条记档**（兜底**不读** `.gitignore`、symlink 内文件看不见；`node_modules`/`.git` 的显式忽略两边一致）（`spec/grep-glob.md:74-78`）。上游要「一致化」；本仓的答法是**两套方言并存但差异不静默**（与「缺账不当 0」同源） —— 现状：有（浅）；来源：D§1.2、1
 - [ ] **G2-07 edit 多级降级寻址（精确 → 忽略行尾空白 → 两侧 trim → Unicode 标点归一）** —— 现状：有（浅）D§1 edit-core 39 行精确匹配；来源：G#9、G§3#10、G§1.2#1；G#9(seek_sequence)、2
 - [ ] **G2-08 edit Replacer 级联 + 相似度兜底（阈值 0.65）** —— 现状：有（浅）；来源：G#9、G§1.3#1、1

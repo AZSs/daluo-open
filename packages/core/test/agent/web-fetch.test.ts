@@ -44,4 +44,20 @@ describe('web_fetch 工具（fetch 注入）', () => {
     const tool = createWebFetchTool(ok('text/plain', '  '))
     expect(await tool.run({ url: 'https://x/y' })).toEqual({ kind: 'success', output: '(空内容)' })
   })
+
+  it('★ G2-05：解码不如实（不认识声明的 charset / 未声明又不是 UTF-8）⇒ 说明**进模型可见正文**', async () => {
+    const tool = createWebFetchTool(async () => ({
+      status: 200, contentType: 'text/plain', text: '乱码占位',
+      decodeNote: '响应声明的 charset=big5 本机解码器不认识：已按 utf-8 解出（中文等非 ASCII 内容可能是乱码）',
+    }))
+    const r = await tool.run({ url: 'https://x/y' })
+    expect(r.kind).toBe('success')
+    expect(r.kind === 'success' ? r.output : '').toContain('乱码占位')
+    expect(r.kind === 'success' ? r.output : '').toContain('本机解码器不认识')
+  })
+
+  it('解对了就不带说明（不刷屏）', async () => {
+    const tool = createWebFetchTool(ok('text/plain; charset=gbk', '中文正文'))
+    expect(await tool.run({ url: 'https://x/y' })).toEqual({ kind: 'success', output: '中文正文' })
+  })
 })

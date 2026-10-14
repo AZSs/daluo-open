@@ -78,6 +78,44 @@ describe('htmlToText', () => {
 /** fetchPublicText 真跑（真 demo HTTP server + allowPrivateHosts 注入——连 localhost 测试必须显式放开）。 */
 
 describe('fetchPublicText（真 demo HTTP server + allowPrivateHosts）', () => {
+  it('★ G2-05：真 GBK 响应（charset=gbk）**真解出中文**（此前固定 utf8 ⇒ 乱码）', async () => {
+    const http = await import('node:http')
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=gbk' })
+      // GBK 的「中文」= D6 D0 CE C4（真字节，不是 utf8 转出来的）
+      res.end(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]))
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const port = (server.address() as { port: number }).port
+    try {
+      const r = await fetchPublicText(`http://127.0.0.1:${port}/gbk`, { allowPrivateHosts: true })
+      expect(r.text).toBe('中文')
+      expect(r.charset).toBe('gbk')
+      expect(r.decodeNote, '解对了就不该带说明').toBeUndefined()
+      // 阳性对照：同样的字节按 utf8 解是乱码（证明上面那条不是「碰巧能过」）
+      expect(Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('utf8')).not.toBe('中文')
+    } finally {
+      server.close()
+    }
+  })
+
+  it('★ G2-05：声明了本机不认识的 charset ⇒ 层里就带出「如实」说明（不许在这一层吞掉）', async () => {
+    const http = await import('node:http')
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=x-not-a-real-charset' })
+      res.end('hello')
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const port = (server.address() as { port: number }).port
+    try {
+      const r = await fetchPublicText(`http://127.0.0.1:${port}/odd`, { allowPrivateHosts: true })
+      expect(r.text).toBe('hello')
+      expect(r.decodeNote, '说明必须在传输层就带出来（上面那层只负责转给模型）').toContain('不认识')
+    } finally {
+      server.close()
+    }
+  })
+
   it('抓取文本 + 手动重定向逐跳校验', async () => {
     const server = spawn(process.execPath, ['-e', `
       const http = require('node:http');
