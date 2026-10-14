@@ -377,7 +377,7 @@ export async function executeCall(
     exitSemantics?: ExitSemantics,
     falseGreen?: FalseGreenEvidence,
   ): ToolCallResult => {
-    const ok = !(output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>))
+    const ok = !toolResultFailed(output)
     progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary })
     return {
       toolCallId: call.toolCallId,
@@ -508,6 +508,14 @@ export async function executeCall(
  * `images` 与 `output` **并列**（不塞进 output）：output 会过结果预算那一步（超限换 stub/省略），
  * 而「图在哪」是事实，不该被预算改写（spec/mcp-client.md 演进节）。
  */
+/**
+ * 工具结果是不是「失败」（`G8-30` 的批边界要用同一个判据 —— 单一来源，别在两处各写一遍）。
+ * 口径 = 「输出是个对象且带 `error` 键」（既有进度外发的 `ok` 就是它）。
+ */
+export function toolResultFailed(output: unknown): boolean {
+  return output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>)
+}
+
 interface ToolCallResult {
   toolCallId: string
   toolName: string
@@ -585,12 +593,31 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         pending: calls.map((c) => ({ toolName: c.toolName, input: c.input })),
         ...(本批seq !== undefined ? { seq: 本批seq } : {}),
       })
+      // 批的**开始时刻**（`G8-30`）：批边界事件要记「这批是什么时候开跑的」（与 tool/result 的 ts 一起
+      // 就能看出「并发还是串行」——串行的批，其结果的 ts 会明显晚于 startedAt）。
+      const 批开始 = new Date().toISOString()
       const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
         executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
         }, ctx.askPermission, ctx.sessionGrants, ctx.permissionOrigin),
       )
+
+      // **批边界落日志**（`G8-30`，`spec/parallel-tools.md` 演进）：`mapWithConcurrency` 的分组**只活在内存里**
+      // （tool/result 是执行完**串行** append 的）⇒ 事后问「哪些调用是一起跑的」谁也答不上来。
+      // 一条事件就够（低基数、可回放），且**能力无关**：它记的是「调度事实」，不是进度流。
+      // `ignorable: true`（纯结构信息，不进投影）——旧版读到它跳过即可。
+      await log.append({
+        sessionId,
+        seq: log.nextSeq(),
+        ts: new Date().toISOString(),
+        type: 'tool/batch',
+        ignorable: true,
+        toolCallIds: calls.map((c) => c.toolCallId),
+        startedAt: 批开始,
+        ok: executions.filter((e) => !toolResultFailed(e.output)).length,
+        failed: executions.filter((e) => toolResultFailed(e.output)).length,
+      })
 
       // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。
       // 产物根按 sessionId 嵌套（ctx.toolResultsDir/<sessionId>）：防跨会话同名 toolCallId 覆盖溢出文件。

@@ -88,6 +88,40 @@ describe('并行工具执行', () => {
     await decision.fiber.dispose()
   })
 
+  it('★ G8-30 批边界落日志：一条 `tool/batch` 记下**哪些调用是一起跑的**（分组只活在内存里）', async () => {
+    const dir = await tempDir()
+    const a = join(dir, 'a.txt')
+    const b = join(dir, 'b.txt')
+    await writeFile(a, 'AAA', 'utf8')
+    await writeFile(b, 'BBB', 'utf8')
+    const { llm } = sequencedLlm([
+      {
+        toolCalls: [
+          { id: 'call_a', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: a }) },
+          { id: 'call_b', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: b }) },
+        ],
+      },
+      { content: '读完了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({ prompt: '读 a 和 b', sessionId: 's1', logFile, llm, decision, tools: [readFileTool] })
+
+    const log = await EventLog.restore(logFile)
+    const 批 = log.snapshot().filter((e) => e.type === 'tool/batch')
+    expect(批, '每一批一条（低基数）').toHaveLength(1)
+    const ev = 批[0]!
+    if (ev.type !== 'tool/batch') throw new Error('unreachable')
+    expect(ev.toolCallIds, '分组事后可复原').toEqual(['call_a', 'call_b'])
+    expect(ev.ok).toBe(2)
+    expect(ev.failed).toBe(0)
+    expect(ev.ignorable, '纯结构信息 ⇒ 旧版本读到跳过即可').toBe(true)
+    expect(Number.isFinite(Date.parse(ev.startedAt))).toBe(true)
+    // **不进投影**：模型看不见它（fold no-op）——批边界是给「事后的人」看的
+    expect(log.state.messages.some((m) => JSON.stringify(m).includes('tool/batch'))).toBe(false)
+    await decision.fiber.dispose()
+  })
+
   it('单工具失败不影响另一工具（error + success 并存）', async () => {
     const dir = await tempDir()
     const missing = join(dir, 'nope.txt') // 不存在

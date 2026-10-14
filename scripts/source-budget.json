@@ -1,11 +1,11 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7373,
+    "packages/server/src/ui/page.js": 7376,
     "packages/server/src/server.ts": 4152,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1274,
-    "packages/core/src/session/event/schema.ts": 1147,
+    "packages/core/src/session/event/schema.ts": 1167,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -127,6 +127,21 @@
       "from": 4151,
       "to": 4152,
       "reason": "G3-42 归档日志的压缩出口（spec/session-compression.md）：服务端的会话枚举改用单一来源 `是会话日志名()`（认 `.jsonl` 与 `.jsonl.zstd`），+1 行 import —— 否则压缩过的会话会从侧栏**静默消失**。走闸的正路显式入账，不静默上调。"
+    }
+    ,
+    {
+      "date": "2026-10-14",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1147,
+      "to": 1167,
+      "reason": "G8-33 工具批边界（spec/parallel-tools.md 演进）：新增事件类型 tool/batch（toolCallIds / startedAt / ok / failed，+18 行 = 契约注释与字段 + union 与类型导出两行）。它记的是**调度事实**（哪些调用一起跑、什么时候开跑）——此前只活在内存里，事后无从复原。ignorable: true ⇒ 旧版本读到跳过即可（零迁移）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7373,
+      "to": 7376,
+      "reason": "G8-33：Web 流渲染器为 tool/batch **显式表态「不画」**（+3 行 = 一行守卫 + 两行理由）—— 逐批一条会把对话挤满；它的可见面在 `daluo log`。这一步是**渲染覆盖门**逼出来的：新事件类型不表态就落到兜底、把内部 type 印给用户看。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

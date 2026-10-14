@@ -192,6 +192,25 @@ export const ToolResultImageSchema = z.object({
 export type ToolResultImage = z.infer<typeof ToolResultImageSchema>
 
 /** 工具执行结果（顶层事实事件，按 toolCallId 与 assistant 的 tool-call 配对）。 */
+/**
+ * tool/batch（`G8-30`，spec/parallel-tools.md 演进）：**一批并发调用的边界**。
+ *
+ * 为什么要落它：`mapWithConcurrency` 的分组**只活在内存里**（`tool/result` 是执行完**串行** append 的）
+ * ⇒ 事后问「哪些调用是一起跑的」谁也答不上来。它记的是**调度事实**（与进度流无关）：
+ * 这批有哪几个 `toolCallId`、什么时候开跑、成了几个 / 挂了几个。
+ *
+ * **`ignorable: true`**：纯结构信息，不进 fold 投影（老版本读到它跳过即可 —— 与 `command/run` 同款）。
+ */
+export const ToolBatchSchema = BaseEventSchema.extend({
+  type: z.literal('tool/batch'),
+  /** 本批的调用 id（**顺序 = calls 顺序**；并发执行，不表示先后）。 */
+  toolCallIds: z.array(z.string()),
+  /** 批开跑的时刻（与各 `tool/result` 的 `ts` 一起看，就能分辨「真并发」与「排着跑」）。 */
+  startedAt: z.string(),
+  ok: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+})
+
 export const ToolResultSchema = BaseEventSchema.extend({
   type: z.literal('tool/result'),
   toolCallId: z.string(),
@@ -1046,6 +1065,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   ContextInjectedSchema,
   MessageAssistantSchema,
   AssistantDeltaSchema,
+  ToolBatchSchema,
   ToolResultSchema,
   CompactionSummarySchema,
   PolicyProfileSchema,

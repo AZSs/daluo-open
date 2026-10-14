@@ -660,6 +660,10 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       state.team = { ...state.team, tasks: nextTasks }
       return state
     }
+    case 'tool/batch':
+      // 批边界（`G8-30`）：**纯结构信息**，不进投影（模型看不见它、也不该看见）——与 `command/run` 同款。
+      // 它服务的是**事后**：`daluo log` 与 UI 能答出「这批调用是一起跑的」。
+      return state
     default: {
       // 穷尽检查：契约加新事件但 fold 未跟进时，tsc 在此红（typecheck 零容忍闸门提前拦）。
       const _exhaustive: never = event
