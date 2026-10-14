@@ -69,6 +69,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_LLM_VISION', 用途: '当前模型是否吃图', 缺省: '否', 落点: 'spec/attachments.md' },
   { 名: 'DALUO_LLM_VISION_MODELS', 用途: '声明哪些模型吃图', 缺省: '空', 落点: 'spec/attachments.md' },
   { 名: 'DALUO_LSP_SERVERS', 用途: 'LSP server 声明', 缺省: '空', 落点: 'spec/c3-lsp.md' },
+  { 名: 'DALUO_LSP_DETECT', 用途: 'LSP server 自动探测（0 = 只认显式配置）', 缺省: '开', 落点: 'spec/c3-lsp.md' },
   { 名: 'DALUO_MAX_CONCURRENT_SUBAGENTS', 用途: '子代理并发上限', 缺省: '`G5-04` 的内置缺省', 落点: 'spec/a3-subagent.md' },
   { 名: 'DALUO_MCP_SERVERS', 用途: 'MCP server 声明', 缺省: '空', 落点: 'spec/mcp-client.md' },
   { 名: 'DALUO_PLAN_MODE', 用途: '计划模式缺省档（off/auto/always）', 缺省: 'auto（改动型 + 大工作区才进）', 落点: 'spec/plan-mode.md' },

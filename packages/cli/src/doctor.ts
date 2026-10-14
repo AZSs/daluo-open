@@ -20,7 +20,13 @@ import {
   globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
   projectMemoryFile, sandboxAvailability, sessionsDirOf, userConfigDir,
 } from '@daluo/core/internal'
-import { 是会话日志名 } from '@daluo/core/internal'
+import {
+  是会话日志名,
+  parseLspServersEnv,
+  lspDetectEnabled,
+  探测lsp服务,
+  命令在路径,
+} from '@daluo/core/internal'
 import type { SandboxAvailability } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
@@ -146,7 +152,7 @@ function 检查设置(ctx: DoctorContext): DoctorCheck {
 }
 
 /**
- * 环境检查（固定枚举、六项）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
+ * 环境检查（固定枚举、七项）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
  * doctor 是**报告**不是**门**，一台还没配凭证 / 没沙箱的机器上它不该红。
  */
 export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
@@ -212,6 +218,27 @@ export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> 
     detail: av.backend === 'none' ? `none —— ${av.detail}` : `${av.backend}（enforcement=${av.enforcement}）`,
   })
 
+  /**
+   * ⑦ lsp（`G2-59`，spec/c3-lsp.md 演进）：**这一项回答的是「我这台机器上 LSP 会怎么走」**——
+   * 显式配了什么、自动探测到了什么、每个 server 的命令在不在 PATH 上（找不到就是那条「LSP 工具
+   * 永远报错」的真凶）。**不 spawn**：doctor 不该为了看一眼而替用户起别人的语言服务器
+   * （运行期的死活由会话内的 `健康()` 三态回答）。一条都没有 ⇒ 不 warn：LSP 是可选能力，
+   * 这台机器上没装语言服务器不是故障。
+   */
+  const 显式 = parseLspServersEnv(ctx.processEnv)
+  const 探测 = lspDetectEnabled(ctx.processEnv) ? 探测lsp服务({ cwd: ctx.cwd, env: ctx.processEnv }) : []
+  const 全部 = [...(显式 ?? []), ...探测]
+  const 缺的 = 全部.filter((c) => 命令在路径(c.command, ctx.processEnv) === undefined)
+  checks.push({
+    id: 'lsp',
+    status: 全部.length === 0 ? 'ok' : 缺的.length > 0 ? 'warn' : 'ok',
+    detail:
+      全部.length === 0
+        ? `没有可用的语言服务器（显式配置 0 条、自动探测 0 条${lspDetectEnabled(ctx.processEnv) ? '' : '；DALUO_LSP_DETECT=0 已关掉探测'}）`
+        : `${全部.length} 条（显式 ${显式?.length ?? 0} + 探测 ${探测.length}）：`
+          + 全部.map((c) => `${c.command}${命令在路径(c.command, ctx.processEnv) === undefined ? '（**不在 PATH 上**）' : ''}`).join('、'),
+  })
+
   return checks
 }
 
@@ -235,7 +262,7 @@ export function doctorUsage(): string {
   return (
     '用法: daluo doctor\n' +
     '      环境健康检查 + 日志落点（**只读**：不建目录、不写文件；**无参数**）。\n' +
-    '      检查 node / config-dir / sessions-dir / settings / llm-credentials / sandbox 六项，并列全部日志落点。\n' +
+    '      检查 node / config-dir / sessions-dir / settings / llm-credentials / sandbox / lsp 七项，并列全部日志落点。\n' +
     '      任一 `fail` ⇒ 退出码 1；`warn`（未配凭证 / 无沙箱后端）不影响退出码。\n'
   )
 }

@@ -44,3 +44,15 @@ export function parseLspServersEnv(
   }
   return out
 }
+
+/**
+ * **自动探测开关**（`G2-59`）：缺省**开**（`DALUO_LSP_DETECT=0` 关）。
+ *
+ * 缺省开的理由：这条功能的意义就是「不手配也能用」——要用户先写一行 JSON 才生效，等于没修
+ * 「须手配」那个毛病。探测本身够保守（标记文件 + 二进制真的在 PATH 上，两条都成立才登记），
+ * 所以开着的代价是「装了 tsserver 的仓里，改一次 `.ts` 会起一次它」—— 那正是后置诊断要的东西。
+ * 不想要就 `DALUO_LSP_DETECT=0`（只认显式配置，行为与加这条之前逐字相同）。
+ */
+export function lspDetectEnabled(env: NodeJS.ProcessEnv | Record<string, string | undefined>): boolean {
+  return env.DALUO_LSP_DETECT !== '0'
+}

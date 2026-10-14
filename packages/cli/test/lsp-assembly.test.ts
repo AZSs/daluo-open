@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -108,4 +108,47 @@ describe('assembleTools（产品工具装配）', () => {
       warn.mockRestore()
     }
   })
+
+  /**
+   * **自动探测**（`G2-59`）：这条判据要钉的正是原始缺口 —— 「**不手配**也能用」。
+   * 一个 `tsconfig.json` + PATH 上一个真的会答话的 `typescript-language-server` ⇒
+   * 既没写 `DALUO_LSP_SERVERS`，`lsp` 工具也该进来，并且真能答出一个符号来。
+   */
+  it('★ 不写 DALUO_LSP_SERVERS：仓库有 tsconfig.json + PATH 上有那个 server ⇒ lsp 工具自己进来并真答得出来', async () => {
+    const dir = await tempDir()
+    const bin = join(dir, 'bin')
+    await mkdir(bin, { recursive: true })
+    const 假server = join(bin, 'typescript-language-server')
+    await writeFile(假server, `#!/usr/bin/env node\n${DEMO_LSP}`, 'utf8')
+    await chmod(假server, 0o755)
+    await writeFile(join(dir, 'tsconfig.json'), '{}', 'utf8')
+    const file = join(dir, 'a.ts')
+    await writeFile(file, 'const x = 1;\n', 'utf8')
+    // `--stdio` 是探测表给它的参数；这个假 server 不看参数，照常答话
+    const assembly = await assembleTools({ cwd: dir, env: { PATH: bin }, memory: { projects: await memory(dir) } })
+    try {
+      const lsp = assembly.tools.find((t) => t.name === 'lsp')
+      expect(lsp, '不手配也该有 lsp 工具（这就是 G2-59 的缺口）').toBeDefined()
+      const out = await lsp!.run({ operation: 'documentSymbol', path: file })
+      expect(String(out.kind === 'success' ? out.output : '')).toContain('demoFn')
+    } finally {
+      await assembly.close()
+    }
+  }, 30_000)
+
+  it('★ `DALUO_LSP_DETECT=0` ⇒ 探测关掉（回到「只认显式配置」那条老路，零回归）', async () => {
+    const dir = await tempDir()
+    const bin = join(dir, 'bin')
+    await mkdir(bin, { recursive: true })
+    const 假server = join(bin, 'typescript-language-server')
+    await writeFile(假server, `#!/usr/bin/env node\n${DEMO_LSP}`, 'utf8')
+    await chmod(假server, 0o755)
+    await writeFile(join(dir, 'tsconfig.json'), '{}', 'utf8')
+    const assembly = await assembleTools({ cwd: dir, env: { PATH: bin, DALUO_LSP_DETECT: '0' }, memory: { projects: await memory(dir) } })
+    try {
+      expect(assembly.tools.some((t) => t.name === 'lsp')).toBe(false)
+    } finally {
+      await assembly.close()
+    }
+  }, 30_000)
 })

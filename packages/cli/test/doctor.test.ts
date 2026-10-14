@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
@@ -217,6 +217,61 @@ describe('runDoctorCommand', () => {
       expect(r.code, `argv=${JSON.stringify(argv)} 应当拒`).toBe(42)
       expect(r.err.join('\n')).toContain('doctor')
     }
+  })
+})
+
+/**
+ * LSP 那一项（`G2-59`，spec/c3-lsp.md 演进）：doctor 回答的是「**这台机器上 LSP 会怎么走**」——
+ * 显式配了什么、自动探测到了什么、每个 server 的命令在不在 PATH 上。**不 spawn**：
+ * 医生不该为了看一眼就替用户起别人的语言服务器。
+ */
+describe('doctor 的 lsp 一项', () => {
+  /** 造一个「装了语言服务器」的假 PATH：两个可执行的同名脚本。 */
+  async function 假bin(root: string, 名字们: string[]): Promise<string> {
+    const bin = join(root, 'bin')
+    await mkdir(bin, { recursive: true })
+    for (const n of 名字们) {
+      const p = join(bin, n)
+      await writeFile(p, '#!/bin/sh\nexit 0\n', 'utf8')
+      await chmod(p, 0o755)
+    }
+    return bin
+  }
+
+  it('★ 自动探测：仓库里有 tsconfig.json + PATH 上有那个 server ⇒ 这一项里点得出它', async () => {
+    const { root, cwd, configHome } = await world()
+    const bin = await 假bin(root, ['typescript-language-server'])
+    await writeFile(join(cwd, 'tsconfig.json'), '{}', 'utf8')
+    const r = await run([], { cwd, configHome, processEnv: { PATH: bin } })
+    expect(r.code).toBe(0)
+    const 行 = r.out.find((l) => l.includes('lsp'))
+    expect(行, `要有一行 lsp：${r.out.join('\n')}`).toBeDefined()
+    expect(行!).toContain('typescript-language-server')
+    expect(行!, '装好了就不该有「不在 PATH 上」这句').not.toContain('不在 PATH 上')
+  })
+
+  it('★ 显式配了但**命令不在** PATH 上 ⇒ warn 且点名说清（那就是「LSP 永远报错」的真凶）', async () => {
+    const { cwd, configHome } = await world()
+    const r = await run([], {
+      cwd,
+      configHome,
+      processEnv: { PATH: '', DALUO_LSP_SERVERS: JSON.stringify([{ command: '不存在的-lsp', extensions: ['.x'] }]) },
+    })
+    expect(r.code, 'warn 不是 fail：不影响退出码').toBe(0)
+    const 行 = r.out.find((l) => l.includes('lsp'))
+    expect(行!).toContain('不存在的-lsp')
+    expect(行!).toContain('不在 PATH 上')
+    expect(行!).toContain(WARN)
+  })
+
+  it('★ `DALUO_LSP_DETECT=0` ⇒ 探测关（只剩显式那条），且这一项**不 warn**（可选能力，没装不是故障）', async () => {
+    const { root, cwd, configHome } = await world()
+    const bin = await 假bin(root, ['typescript-language-server'])
+    await writeFile(join(cwd, 'tsconfig.json'), '{}', 'utf8')
+    const r = await run([], { cwd, configHome, processEnv: { PATH: bin, DALUO_LSP_DETECT: '0' } })
+    const 行 = r.out.find((l) => l.includes('lsp'))
+    expect(行!, '探测关了就不该出现它').not.toContain('typescript-language-server')
+    expect(行!).toContain(OK)
   })
 })
 

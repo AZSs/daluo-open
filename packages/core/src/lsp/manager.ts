@@ -42,6 +42,17 @@ export class LspServer {
 
   /** 连接（懒 + 并发安全：dedupe opening promise，失败复位可重试）。 */
   ensure(): Promise<LspStdioClient> {
+    /**
+     * **死了的连接不算连接**（`G2-59`）：`client` 一旦被记住，原先一辈子都返回它 ——
+     * 崩过一次之后 `ensure()` 只会把那个死句柄再交出来（写进去抛错 / 或干脆等到超时）。
+     * 这里顺手**清同步状态**（`opened`/`versions`）：新进程里一份文档都没开过，
+     * 不清的话后续只发 `didChange`，而新 server 对没开过的文档只会回空。
+     */
+    if (this.client !== undefined && this.client.健康.kind === '死了') {
+      this.client = undefined
+      this.opened.clear()
+      this.versions.clear()
+    }
     if (this.client) return Promise.resolve(this.client)
     if (this.opening) return this.opening
     this.opening = (async () => {
@@ -113,6 +124,30 @@ export class LspServer {
     const exts = this.cfg.extensions
     if (!exts || exts.length === 0) return true
     return exts.some((e) => path.endsWith(e))
+  }
+
+  /**
+   * **健康三态**（`G2-59`）：未起 / 就绪 / 死了（带原因）。`未起` 是懒起的常态，不是故障 ——
+   * 上层（doctor 之外的会话内判断）据此决定「要不要重启」。
+   */
+  健康(): { kind: '未起' } | { kind: '就绪'; pid?: number } | { kind: '死了'; 原因: string } {
+    return this.client?.健康 ?? { kind: '未起' }
+  }
+
+  /**
+   * **会话内重启**（`G2-59`）：关掉旧的、下次用时重新起一个。
+   *
+   * 关键不是「再 spawn 一次」而是**清干净同步状态**：`opened`/`versions` 属于**旧的**那个 server
+   * （新进程里一份文档都没开过）—— 不清的话重启后不会再发 `didOpen`，而新 server 对一份没开过的
+   * 文档的查询只会回空，于是表现成「重启之后查什么都是空的」（比重启前更坏）。
+   */
+  async 重启(): Promise<{ 重启前: string }> {
+    const 前 = this.健康()
+    await this.close()
+    this.opened.clear()
+    this.versions.clear()
+    await this.ensure()
+    return { 重启前: 前.kind === '死了' ? 前.原因 : 前.kind }
   }
 
   async close(): Promise<void> {
