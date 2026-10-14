@@ -1273,7 +1273,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P2-84 worker 子进程 NDJSON 协议与 SIGTERM→300ms→SIGKILL 梯度** —— 天枢（E§1.2(`agent/worker-process/`)）
 - [ ] **P2-85 TUI 渲染核的逐文件 Apache-2.0 保留与二次演进** —— 天枢 dsh 插件（A§10.2）
 
-### 全量差距（G1–G10，485 条）
+### 全量差距（G1–G10，2026-09-21 立案 485 条 → 现值 **491**）
 
 > 每条：**条目** —— 现状与依据；来源报告小节（「N 家」= 有 N 家产品在做）。
 
@@ -1330,6 +1330,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G1-49 上下文占用可视化（/context、footer 百分比、/usage 命中比例）** —— ✅ **已收口（2026-10-13 第 26 批：三个出口都在，形态不同）**：① **「现在占了多少」** = `measureTokens` 的**单一快照**（锚点 / 表层 / 总账一起交出来）⇒ `GET /tokens` 端点 + `daluo usage` 的「当前压力」行 + Web UI 上下文 chip（「分子优先实测、其次快照」）（`spec/token-meter.md`；判据 `core/test/session/token-meter.test.ts` 19 条）；② **命中比例** = `daluo usage` 的缓存诊断行（命中率 + 三项排查清单，`spec/cache-observability.md`）。**形态不同如实记**：本仓**没有 `/context` 斜杠命令与 footer 百分比**，对应物是上面三条出口 —— 现状：不确定；来源：C§1.6、C§1.9、C§5.1、2
 - [x] **G1-50 重放感知的 token/上下文压力服务（anchored baseline 同路由重新计价）** —— ⚠️ **与 `G7-20`、`P1-28` 是同一件事**（同一来源 `F§2B7`）⇒ **已由 `G7-20` 合并收口，本片已落**（`9b71417`）：本条**未曾单独开工，也不再需要开工** —— 同一能力在本仓只有**一份**实现（`session/token-meter.ts` 的 `measureTokens` 单次折叠，锚点沿用 `context-budget.ts` 的来源分级口径），重复开工就会变成第二份逻辑；来源：F§2B7、F§1.1(token-meter)、1
 - [ ] **G1-51 追加式上下文编辑（定向 omit / replace 某条 early entry，且不改历史）** —— 现状（2026-10-14 上游复盘**新增**）：**无** —— 本仓 `fold` 是**整表投影**（`session/fold.ts` + `agent/to-llm.ts` 按事件序线性吐消息；`rg "omit|contextEdit|replaceEntry" session/fold.ts` **零命中**），窗口只有**整体** `keepMessages` 尾部保留，没有「按 entry 定向省略 / 替换」的原语。**上游证据（pi 的下一代内核 `durable`）**：`packages/durable/docs/spec.md:257-296` 的上下文派生 10 步 + `ContextEditEntry` + commit `466db0fec`。**触发条件**：出现「只摘掉中间某条大结果、又不动历史头（保缓存）」的真需求时。；来源：2026-10-14 上游复盘（pi durable）、1
+
+- [ ] **G1-52 system prompt 作为 surface node（消掉「一个模型可见事实有两个家」）** —— 现状（2026-10-14 dsh 精读第二刀**新增**）：**无** —— system 由序列化器**拼在 0 号位**（`core/src/agent/request-step.ts:128` 造 `systemMessage`、`buildMessages()` 把它放消息列表首项），`prompt/system` **只落日志、不进 fold** ⇒ 压缩摘要器 / token 计价 / Web 卡片各读一处。**上游证据（dsh）**：`.agents/notes/implemented/2026-09-02-system-prompt-as-surface-node.md` —— `system/message` 进 `SurfaceEventType`，提示词替换**复用既有** `SurfaceOp.replace`，`EpochHeader` 只剩 config/adapterDefaults/tools。**触发条件**：系统提示需要中途替换、或「凭什么算下一轮上下文」长出第二种算法时。；来源：2026-10-14 dsh 深读（system-prompt-as-surface-node）、1
 
 #### G2 工具面（工具语义与边界） —— 62 条
 
@@ -1398,6 +1400,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G2-63 模型可见的工具结果带 wall-time 头（白名单：shell / IO / Agent / MCP）** —— 现状（2026-10-14 上游复盘**新增**）：本仓工具结果**没有耗时信息**（`agent/tool-result-budget.ts` 的 stub 只报**尺寸 + 总行数**，普通结果原样）⇒ 模型对「这条命令跑了几秒」**没有时间感**，也就无法据此改策略（例如换后台 / 缩范围）。**上游证据（kimi-code）**：`prepend wall-time header to persisted tool results`（commit `0dc4d4fba`）——**只给真会花时间的工具加**（shell / IO / Agent / MCP），廉价本地读不加（否则是纯噪音）。**如实划界**：本仓的耗时**已能从事件 `ts` 派生**（第 32 批已判「不新增派生账」）——本条要的是把它**写进模型可见的正文**，那是另一件事。；来源：2026-10-14 上游复盘（kimi-code）、1
 - [ ] **G2-64 工具调用与结果的协议层自证（合成断头调用的 error result + 首条 system 领跑）** —— 现状（2026-10-14 上游复盘**新增**）：**半缺** —— 本仓 `agent/to-llm.ts` **只在有 output 时补 tool 行**（断头调用**不合成** error result）；`session/fold.ts:417-421` 遇无调用的 `tool/result` **直接 throw**（拒应用而非丢弃）。**上游证据（pi）**：`durable/docs/spec.md:275-281` 派生第 7/8 步 —— 结果**挪到其调用之后**、**为每个无结果的调用合成 error result**、丢弃无调用的结果；`:251-256`「无 head 时以**只被 user 前置的 system 消息**领跑」（否则首轮工具变更废掉整个前缀缓存）。**触发条件**：出现「模型发了 tool-call 却被中断、下游 provider 因缺 tool result 报 400」时。；来源：2026-10-14 上游复盘（pi durable）、1
 
+- [ ] **G2-65 工具变更的模型可见通知 + 可增量 fold 的工具历史** —— 现状（2026-10-14 dsh 精读第二刀**新增**）：**半缺** —— 本仓**只检测并记账**（`request-step.ts:143-165`：工具变了才 append `prompt/system{tools, toolsFingerprint}`），模型**不被显式告知**工具增减（实测会有：kick 轮会收走探索工具），也没有可增量 fold 的 tool history；归因侧反而更细（`agent/cache-break.ts` 逐工具 `descriptionHash:parametersHash`）。**上游证据（dsh）**：`.agents/notes/implemented/2026-09-20-dynamic-tool-updates.md` + `packages/llm/llm/src/index.ts:1084` `projectToolUpdates` + `packages/core/session/src/index.ts:953` `toolHistory()` —— 工具变更先落成**与模型能力无关的日志事实**，再由投影决定每条路由收到什么（不支持的路由收「活跃定义、不 defer、**不报错**」= 降级而不失败）。**有意分叉提示**：本仓「工具定义会话初冻结」（`G1-01`）方向相反 ⇒ 本条只取「变更要**告知模型**」那一半，**不**引入中途可变工具面。；来源：2026-10-14 dsh 深读（dynamic-tool-updates）、1
+
 #### G3 会话与持久化（格式 / 迁移 / 恢复 / rewind / 快照 / 分支） —— 40 条
 
 - [x] **G3-02 未知事件类型的方向感知拒绝 + `ignorable` 信封（「日志比代码新」这一维）**（2026-09-21 已落，见 P0-18） —— 现状：无；来源：F§2A2、F§3#1、2
@@ -1438,6 +1442,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G3-40 transcript 格式「不是稳定接口、可能变化」的显式声明** —— 现状：不确定；来源：C§2.4、1
 - [ ] **G3-41 会话标题的 kind 语义（custom / generated / replaceable，且永不覆盖用户改名）** —— 现状（2026-10-14 上游复盘**新增**）：本仓 `packages/core/src/session/title.ts` 只有 **98 行**、只做「首条用户消息兜底」——**没有** titleKind 语义、没有生成式标题、没有并发合流。**上游证据（kimi-code）**：`packages/agent-core-v2/src/session/sessionTitle/sessionTitleService.ts:79-95`（`titleKind === 'custom' | 'generated'` ⇒ **直接返回 undefined、永不覆盖**）+ `sessionMetadata/promptMetadata.ts:24-29`（首条提示时把无标题会话标成 `replaceable`）+ 三种摘录源 + 并发合流**只调一次模型** + 失败只 debug 不上抛 + 配置 `auto_session_title`（commit `6a52dd781`）。**触发条件**：会话列表长到「首条消息当标题不够用」。；来源：2026-10-14 上游复盘（kimi-code sessionTitle）、1
 - [ ] **G3-42 归档会话日志的压缩出口（`zstd` / `.jsonl.zstd`）** —— 现状（2026-10-14 dsh 精读**新增**）：**无** —— `rg "zstd|gzip" packages/core/src/session packages/cli/src` **零命中**；`daluo session archive` 只改**可见性**（文件不动）⇒ **归档 ≠ 省盘**，归档的日志永远是明文。**上游证据（dsh）**：`packages/session/session-persistence-jsonl/src/format.ts:29-40` 的 `JsonlCompression = 'zstd' | 'none'`，物理后缀 `.jsonl.zstd` / `.jsonl`（编码与格式**正交**：读侧按后缀选解码）。**触发条件**：会话目录体积成为实际问题时 —— 而**归档正是给这个场景用的**。**边界（动手前先定）**：压缩与「真相可 append / 可 grep」冲突 ⇒ 若做，**只作用于已归档**（不再 append）的日志，活动日志保持明文。；来源：2026-10-14 dsh 精读（`session-persistence-jsonl`）、1
+
+- [ ] **G3-43 会话工作目录服务（cwd 一等化：独占持有 + durable 事件 + 模型可见通知）** —— 现状（2026-10-14 dsh 精读第二刀**新增**）：**无** —— cwd 在会话启动时钉死为 `ctx.workspace.cwd`（`request-step.ts:122`、`prompt/system-prompt.ts:216`），全仓 `workingDirectory|working-directory|working_directory` 在 `packages/*/src` **零命中**，工具面也没有 `cd` 类工具 ⇒ 用户中途换目录只能重启会话。**上游证据（dsh）**：`packages/session/working-directory/src/index.ts` —— `:82` 注册 `sessionProjections{key:'workingDirectory'}`、`:90` 进 system prompt 上下文、`:122` `get()`、`:186-207` `commit()`（append `working-directory/change` durable 事件 + `agent.inject(notice)`）；工具 `working_directory`（`packages/session/tool-working-directory/src/index.ts:21`）；`ensure()` 在目录消失时**回到 session header 的原始项目**（会变的记事件、不会变的留在身份里）。**边界（动手前先定）**：cwd 一变，**权限判据跟不跟**（本仓逃逸门按 cwd 判，见 `agent/bash-escape.ts`）与工具快照跟不跟。；来源：2026-10-14 dsh 深读（session/working-directory）、1
 
 #### G4 记忆与检索（准入 / 失效 / 分层 / 混合检索 / 长期一致性） —— 50 条
 
@@ -1781,6 +1787,9 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G9-53 安装与自助更新（24h 启动检查、/update、镜像与幂等一键脚本）** —— 现状：不确定；来源：A§7.5、1
 - [ ] **G9-54 发布包与源码树分离（dist 是 bundle，source 只在 GitHub）** —— 现状：不确定；来源：B 主张5(d)、1
 - [ ] **G9-55 编辑器级报错回流（LSP 诊断注入 agent 上下文）** —— 现状：有（浅）D§16 编辑后置诊断；来源：A§2.2、1
+
+- [ ] **G9-56 传输层：把「已开流内的上行」变成协议一等公民** —— 现状（2026-10-14 dsh 精读第二刀**新增**）：**无** —— `packages/protocol/src/messages.ts` 的客户端帧只有 `hello`/`request`/`cancel`（服务端 `response_start`/`chunk`/`end`/`fail`）= **请求→流式响应**，没有「已开流内上行」帧；两条上行各走**独立 unary HTTP 且手写关联键**：终端 `POST /terminal/send`（`server.ts:3027`，自带字节上限、**无半关**）、审批应答 `POST /answer`（`server.ts:3106`，靠 `{session,id}` 关联到 `/events` 下行流）。**上游证据（dsh）**：`.agents/notes/implemented/2026-09-19-remote-duplex-stream.md` —— 逐条算了三条上行机制各造轮子的代价（每键一次 HTTP + 鉴权、无顺序保证、无 EOF、**背压实现三遍**），改成「一种流 + client uplink channel」。**触发条件**：需要终端满屏交互（TUI over remote / 桌面端），或上行的顺序与背压成为真问题。；来源：2026-10-14 dsh 深读（remote-duplex-stream）、1
+- [ ] **G9-57 Host-owned 定时提醒（日程消息，独立于会话激活）** —— 现状（2026-10-14 dsh 精读第二刀**新增**）：**无** —— `TODO.md` 对「定时 / 提醒 / 日程」零命中，工具面无 `schedule_*`，`spec/scheduler.md` 是**主循环 Steps**（同名不同物）；模型也没有「到点被唤醒」的入口。**上游证据（dsh）**：`packages/schedule/schedule/src/storage.ts:1`（**Host 级 durable 存储，独立于会话激活**）+ `domain.ts:1861` `SCHEDULED_MESSAGE_FRAMING`（一次性/批量**共用一行 framing 常量**，并把「模型自写提示词的残余风险 + 复现条件」写进同一份决策）+ `feat(schedule): deny the reminder tools to delegated children`（提醒工具**不给委派子代理**）。**边界（动手前先定）**：与本仓「真相只有一份（append-only JSONL）」冲突 ⇒ 先定「第四种日志 or 复用 workspaces 注册表那条路」（同 `G10-39` 的边界）。；来源：2026-10-14 dsh 深读（schedule/schedule）、1
 
 #### G10 工程基建（测试 / 构建 / 发布 / 门禁 / 文档） —— 38 条
 
