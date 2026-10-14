@@ -65,12 +65,19 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**19 条 / 19 文件**，2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**20 条 / 20 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`）。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
 export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
+  {
+    file: 'packages/core/src/eval/harness.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: '评测读的是**自己刚跑完**的那份日志（`G8-16`）：末行残行说明这次运行不完整 ⇒ 转成**用例失败**（不是静默容忍 —— 在残缺证据上判过/判不过都是假的）。',
+  },
   {
     file: 'packages/cli/src/chat.ts',
     entry: 'EventLog.restore',

@@ -135,4 +135,10 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 1,
     why: '上传接口把用户上传的字节**原样落盘**到工作区：失败必须回 HTTP 错误，不许静默吞掉一次上传。',
   },
+  {
+    file: 'packages/core/src/eval/harness.ts',
+    role: 'user-file',
+    sites: 1,
+    why: '评测用例的**准备步**把用例声明的文件铺进临时工作目录（`G8-16`，`spec/eval-harness.md`）：铺不进去这次评测就不成立，必须 fail loud（静默少铺一个文件会让用例在错误的前提下跑）。',
+  },
 ]
