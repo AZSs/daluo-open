@@ -154,6 +154,13 @@ export interface CodeGraphStats {
   files: number
   symbols: number
   edges: number
+  /**
+   * 解析不到仓内文件的边（`confidence === 'ambiguous'`）：外部包，或解析不出的相对路径。
+   *
+   * **为什么要在输出里报它**（`G1-44`）：`resolution` 不到 ≠「没有依赖」—— 索引是**有盲区的快照**，
+   * 盲区不报出来，模型会把「查不到」读成「不存在」（而 `who-imports` 的「叶节点」结论尤其容易被这么读）。
+   */
+  unresolved: number
   byPackage: Record<string, number>
 }
 
@@ -162,13 +169,15 @@ export function queryStats(index: CodeGraphIndex): CodeGraphStats {
   const byPackage: Record<string, number> = {}
   let symbols = 0
   let edges = 0
+  let unresolved = 0
   for (const [path, f] of Object.entries(index.files)) {
     symbols += f.symbols.length
     edges += f.imports.length
+    unresolved += f.imports.filter((i) => i.confidence === 'ambiguous').length
     const pkg = packageOf(path)
     byPackage[pkg] = (byPackage[pkg] ?? 0) + 1
   }
-  return { files: Object.keys(index.files).length, symbols, edges, byPackage }
+  return { files: Object.keys(index.files).length, symbols, edges, unresolved, byPackage }
 }
 
 export interface CodeGraphModule {
@@ -177,6 +186,8 @@ export interface CodeGraphModule {
   symbols: CodeGraphSymbol[]
   /** 内部依赖（resolved 的仓内文件，去重保序）。 */
   deps: string[]
+  /** 解析不到仓内文件的 import 说明符（去重保序）——「它不在 deps 里」≠「它没有这个依赖」。 */
+  unresolved: string[]
 }
 
 /** 单个模块的形状：导出符号（`文件:行号`）+ 内部依赖 + 行数。 */
@@ -184,7 +195,10 @@ export function queryModule(index: CodeGraphIndex, path: string): CodeGraphModul
   const f = index.files[path]
   if (!f) return undefined
   const deps = [...new Set(f.imports.map((i) => i.resolved).filter((r): r is string => r !== undefined))]
-  return { path, lines: f.lines, symbols: f.symbols, deps }
+  const unresolved = [
+    ...new Set(f.imports.filter((i) => i.confidence === 'ambiguous').map((i) => i.spec)),
+  ]
+  return { path, lines: f.lines, symbols: f.symbols, deps, unresolved }
 }
 
 export interface CodeGraphImporter {

@@ -135,6 +135,7 @@ describe('四查询（只读）', () => {
   it('stats：文件/符号/边 + 按包分布（供「按模块分片」规划）', () => {
     expect(queryStats(index)).toEqual({
       files: 3, symbols: 3, edges: 3,
+      unresolved: 0,
       byPackage: { 'packages/core': 3 },
     })
   })
@@ -144,7 +145,36 @@ describe('四查询（只读）', () => {
     expect(m?.lines).toBe(300)
     expect(m?.symbols).toEqual([{ name: 'foldSession', kind: 'function', line: 42 }])
     expect(m?.deps).toEqual(['packages/core/src/session/event/schema.ts'])
+    expect(m?.unresolved, '没有盲区就不报盲区').toEqual([])
     expect(queryModule(index, 'nope.ts')).toBeUndefined()
+  })
+
+  /**
+   * `G1-44`：`confidence` 这个字段**记了但零消费方**（此前只有 `stats` 自己 filter `resolved !== undefined`，
+   * 而「解析不到」这件事从没被报出来过）。判据钉两件事：计数**按 confidence 算**（不是按 resolved 存在性
+   * 另算一遍），以及「盲区」能按**说明符原文**点出来 —— 「不在 deps 里」不等于「没有这个依赖」。
+   */
+  it('★ stats 报「未解析」计数、module 点出未解析的说明符（索引有盲区就要说）', () => {
+    const 有盲区: CodeGraphIndex = {
+      version: 2, root: '/r', parser: 'tsc', generatedAt: 'T',
+      files: {
+        'src/a.ts': {
+          hash: 'ha', lines: 5,
+          symbols: [{ name: 'a', kind: 'function', line: 1 }],
+          imports: [
+            { spec: './b.ts', resolved: 'src/b.ts', kind: 'static', confidence: 'resolved' },
+            { spec: 'node:fs', kind: 'static', confidence: 'ambiguous' },
+            { spec: './missing.ts', kind: 'static', confidence: 'ambiguous' },
+            { spec: 'node:fs', kind: 'static', confidence: 'ambiguous' }, // 重复说明符 ⇒ 明细去重
+          ],
+        },
+        'src/b.ts': { hash: 'hb', lines: 2, symbols: [], imports: [] },
+      },
+    }
+    expect(queryStats(有盲区)).toMatchObject({ files: 2, edges: 4, unresolved: 3 })
+    const m = queryModule(有盲区, 'src/a.ts')!
+    expect(m.deps, 'deps 仍然只有解析到仓内的那份').toEqual(['src/b.ts'])
+    expect(m.unresolved, '按说明符原文点出盲区（去重保序）').toEqual(['node:fs', './missing.ts'])
   })
 
   it('who-imports：直接依赖它的仓内文件（影响面）', () => {
