@@ -25,6 +25,11 @@ function 断点数(msgs: readonly ChatMessage[]): number {
   return n
 }
 
+/** 挂断点的那条消息的下标（没有 ⇒ -1）。 */
+function 断点位置(msgs: readonly ChatMessage[]): number {
+  return msgs.findIndex((m) => Array.isArray(m.content) && m.content.some((p) => 'cache_control' in p))
+}
+
 describe('worthCacheBreakpoint：低于最小可缓存前缀就不挂（挂了也是白挂）', () => {
   it(`● ${CACHE_BREAKPOINT_MIN_TOKENS} 是门：差一个 token 都不挂`, () => {
     expect(worthCacheBreakpoint(CACHE_BREAKPOINT_MIN_TOKENS - 1)).toBe(false)
@@ -67,6 +72,21 @@ describe('withCacheBreakpoint：只挂一个、挂在最后一条有正文的消
     expect(断点数(后)).toBe(1)
     expect(后[2], '尾巴那条 tool 消息不动').toEqual(原[2])
     expect(Array.isArray(后[0]!.content), '断点落回第一条有正文的消息').toBe(true)
+  })
+
+
+  /**
+   * **锚位拓扑不变量**（`G1-40`）：断点是「到此为止整段前缀可缓存」，而我们的投影是**只追加**的 ⇒
+   * 随着历史增长，断点位置**只许向前**。它往回跳就意味着「上一轮缓存好的那段前缀这一轮不再被声明」，
+   * 缓存从那个点起全部作废 —— 而这种回跳在代码评审里几乎看不出来（只是某次排布改了）。
+   */
+  it('★ 断点位置随历史增长**只向前**（不往回跳）', () => {
+    const 甲 = 冻结(三段())
+    const 位置甲 = 断点位置(withCacheBreakpoint(甲))
+    expect(位置甲).toBeGreaterThan(-1)
+    const 乙 = 冻结([...三段(), { role: 'user', content: '第二问' }, { role: 'assistant', content: '第二答' }])
+    const 位置乙 = 断点位置(withCacheBreakpoint(乙))
+    expect(位置乙, '追加之后断点只能往前（或原地）').toBeGreaterThanOrEqual(位置甲)
   })
 
   it('没得可挂（空数组 / 全是空内容）⇒ 原样返回（不造一个空文本块）', () => {
