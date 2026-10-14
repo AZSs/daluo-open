@@ -3,9 +3,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { renderMemoryGrants, runMemoryGrantCommand } from '../src/memory-grants.ts'
+import { renderMemoryGrants, renderMemoryShow, runMemoryGrantCommand } from '../src/memory-grants.ts'
 import { globalSettingsFile, readAuthorizationFile, restoreMemoryStores } from '@daluo/core/internal'
-import { rememberTool } from '@daluo/core/internal'
+import { forgetTool, rememberTool } from '@daluo/core/internal'
+import type { MemoryFact } from '@daluo/core/internal'
+
+/** 造一条投影态事实（判据只关心渲染，不经过日志）。 */
+function 事实(部分: Partial<MemoryFact> & { key: string }): MemoryFact {
+  return {
+    content: '内容',
+    seq: 1,
+    ts: '2026-09-21T00:00:00.000Z',
+    memoryType: 'project',
+    confidence: 0.5,
+    source: 'manual',
+    ...部分,
+  }
+}
 
 /**
  * `daluo memory`：记忆授权的**兼容入口**（G4-04 后半；2026-09-22 自审严重项「账本没有生产写入方」）。
@@ -43,6 +57,69 @@ afterEach(async () => {
 })
 
 describe('daluo memory（授权写入方）', () => {
+  /**
+   * `G4-26`：**能直接看「记忆里有什么」**。此前只有授权视图（谁能读/写），没有任何出口看内容 ——
+   * 想核对「模型是不是真拿到了这条约定」只能靠 `recall` 一个个词去试。
+   */
+  it('★ show：列出当前有效事实（key / 类型 / 置信 / 来源），并说清「库里有什么 ≠ 模型那轮看到了什么」', () => {
+    const 出 = renderMemoryShow(
+      [{ scope: 'project', file: '/p/.daluo/memory.jsonl', facts: [事实({ key: 'test-cmd', content: '用 npm run check', memoryType: 'project' })] }],
+      { includeHistory: false },
+    )
+    expect(出).toContain('[project] /p/.daluo/memory.jsonl —— 1 条')
+    expect(出).toContain('test-cmd  [project]  置信 0.5  来源 manual  seq 1')
+    expect(出).toContain('用 npm run check')
+    expect(出, '必须把「库里有」和「模型那轮看到」分开说').toContain('context/injected')
+  })
+
+  it('★ show：默认只列**当前有效**；失效的要点名原因，且 `--history` 才列出来', () => {
+    const 失效 = 事实({ key: '旧约定', content: '已被取代', seq: 2, invalidatedAt: 1, invalidatedReason: 'forgotten', supersededBy: '新约定' })
+    const 当前 = renderMemoryShow([{ scope: 'project', file: 'f', facts: [事实({ key: '新约定', seq: 3 })] }], { includeHistory: false })
+    expect(当前).not.toContain('旧约定')
+
+    const 历史 = renderMemoryShow([{ scope: 'project', file: 'f', facts: [事实({ key: '新约定', seq: 3 }), 失效] }], { includeHistory: true })
+    expect(历史).toContain('**含失效/被取代的历史条目**')
+    expect(历史).toContain('旧约定')
+    expect(历史).toContain('已失效（forgotten，被 新约定 取代）')
+  })
+
+  it('★ show：空作用域如实说「还没有记忆」，且参数面坏值拒（不静默当 ls）', async () => {
+    const { dir, settingsFile, restore } = await tempHome()
+    try {
+      const cwd = join(dir, 'proj')
+      const r = await runMemoryGrantCommand({ args: ['show'], cwd, settingsFile })
+      expect(r.exitCode).toBe(0)
+      expect(r.out).toContain('（这个作用域还没有记忆）')
+
+      const 坏 = await runMemoryGrantCommand({ args: ['show', '--all', '--nope'], cwd, settingsFile })
+      expect(坏.exitCode).not.toBe(0)
+      expect(坏.out).toContain('不认得参数')
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ show 端到端：remember 写进去 ⇒ show 看得到；forget 之后默认看不到、`--history` 看得到', async () => {
+    const { dir, settingsFile, restore } = await tempHome()
+    try {
+      const cwd = join(dir, 'proj')
+      const stores = await restoreMemoryStores(cwd)
+      await rememberTool(stores).run({ key: 'test-cmd', content: '测试用 npm run check' })
+
+      const 第一次 = await runMemoryGrantCommand({ args: ['show'], cwd, settingsFile })
+      expect(第一次.out).toContain('test-cmd')
+      expect(第一次.out).toContain('测试用 npm run check')
+
+      await forgetTool(stores).run({ key: 'test-cmd', reason: 'forgotten' })
+      const 失效后 = await runMemoryGrantCommand({ args: ['show'], cwd, settingsFile })
+      expect(失效后.out, '默认只列当前有效').not.toContain('test-cmd')
+      const 带历史 = await runMemoryGrantCommand({ args: ['show', '--history'], cwd, settingsFile })
+      expect(带历史.out).toContain('test-cmd')
+      expect(带历史.out).toContain('已失效（forgotten')
+    } finally {
+      restore()
+    }
+  })
   it('★ 缺省 ls：列出当前目录与 global 两个对象——**没设过 = 已授权**（零回归）', async () => {
     const { settingsFile, restore } = await tempHome()
     try {

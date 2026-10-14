@@ -345,7 +345,7 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 现在：
 
 ```
-daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什么>]
+daluo memory [ls|show|revoke|grant] [--global|--project <路径>|--all] [--history] [--reason <为什么>]
 ```
 
 - 缺省作用于**当前目录这个项目**；`--global` 切全局；`ls` 列出每个对象的状态（含撤销时刻与原因）。
@@ -378,7 +378,7 @@ daluo memory [ls|revoke|grant] [--global|--project <路径>] [--reason <为什�
 |---|---|
 | 落盘键 | 新键 `authorizations`；**旧键 `memoryGrants` 仍被读**（`legacyMemoryLedger` 翻译，来源标 `legacy`） |
 | 优先级 | 同键时**新账本决定优先**；旧键只补新账本没表过态的对象 |
-| 命令面 | `daluo memory ls\|revoke\|grant` **一字不改**（兼容入口，写进新键）；总览新增 `daluo auth` |
+| 命令面 | `daluo memory ls\|revoke\|grant` **一字不改**（兼容入口，写进新键）；总览新增 `daluo auth`；另加只读视图 `daluo memory show`（`G4-26`，不写账本、不看授权，只看**记忆内容**） |
 
 **不静默失效**：老用户此前撤销过的项目，升级后**仍然被撤**——`authorization.test.ts` 与
 `cli/test/memory-grants.test.ts` 各有一条**旧键兼容**判据（装配点那条是真跑：写旧键 → 装出来的记忆工具拒）。
@@ -463,3 +463,50 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
 | `G4-06` 显式 forget / invalidate 工具 | **已在**（TODO 注记「全仓 0 命中」是**旧注记**）：`forgetTool`（`agent/tools/memory.ts:196-232`）——`forget` 工具走 `store.forget({key, reason, supersededBy?})`，语义是 **invalidate-don't-delete**（正文保留、可审计、`recall` 默认不再返回、需要回看时 `includeHistory=true`）；reason 闭集 `resolved` / `forgotten`；**接线**：装配处 `createSessionSearchTool` 那一列里就有 `forgetTool(memory)`（`agent/assembly.ts`），并过**授权门**（`authorizationRefusal`）。**守卫**：key 不存在 / 该条**已失效**都**抛错**（重复 forget 是调用方状态搞错，不该再落一条事件）。**为什么值得单写**：失效语义此前**只实现了读侧**、没有写入口 ⇒「记忆永远不会失效」在事实上成立（见 `forget` 工具的注释）——这正是本条的价值 |
 | `G4-16` 记忆提取走「完美 fork」（同 system prompt / 工具集 / 模型 / 消息前缀）以复用 prompt 缓存 | **不做**（形态不同）：本仓的记忆提取是一次**小的专用调用**（自己的提取指令 + 候选片段），**根本不发主前缀** —— 「完美 fork」的前提是「要发同一段前缀」，而那意味着把整段历史每次再发一遍（即使命中缓存也是 0.1× **一个大数**），与我们的小调用不是同一个成本结构。**触发条件**：真出现「提取调用的成本在 `daluo usage` 里占大头」的**实测** ⇒ 那时再比两条路的总账（大前缀×0.1 vs 小提示×1），而不是照名目引入 |
 | `G4-21` 记忆按 git common dir 归集（同一仓库的所有 worktree 共享） | **不做**（触发条件）：本仓项目记忆落 `<cwd>/.daluo/memory.jsonl`（`session/project-paths.ts:45-49`），而 worktree 是**隔离工作区**（`spec/workspace-worktree.md`：建在仓内 `.daluo/worktrees/<name>`、父仓不受影响）⇒ worktree 里的会话读到的是**空的项目记忆**。**这是有意的隔离**（并行子代理不该互相污染），但「记忆按仓库归集」在长任务场景下有它的道理 —— 两者的取舍取决于 **worktree 里跑的是短任务还是长任务**。**触发条件**：真出现「在 worktree 里跑长任务、抱怨失忆」的现场 ⇒ 那时按 **git common dir** 解析记忆路径（共同祖先那一份），并把「哪些派生件该共享、哪些该隔离」一次说清（`.daluo/` 下不止 memory 一件） |
+
+---
+
+## 演进（2026-10-14 第 110 批）：召回栈 / 卫生 / 可核对 —— 十五条（`G4-07`…`G4-26`）
+
+③ 的第二批。**一条真改动**（`G4-26` 的 `daluo memory show`）+ 十四条收口（形态不同或不做，各带触发条件）。
+
+### `G4-26` `daluo memory show`（**真改动**：终于能直接看「记忆里有什么」）
+
+**缺口**：记忆是**跨会话长期存在**的东西，而此前唯一出口是**授权视图**（谁能读/写）——想核对
+「模型是不是真拿到了那条约定」只能靠 `recall` 一个个词去试。
+
+**落法**：`daluo memory show [--project <路径>|--global|--all] [--history]` 打印**记忆内容**：
+每作用域一行（`[project] <文件> —— N 条`），每条一行（`key [type] 置信 … 来源 … seq …` + 正文），
+失效条目在 `--history` 下**点名原因与取代者**、复活条目带 `↺`。**这句话是它一半的价值**（写进输出尾巴）：
+上面列的是「**库里现在有什么**」，「模型某一轮实际看到什么」是那一轮按提问召回的注入块
+（每轮 ≤5 条、会话累计 ≤20 条）—— 核对具体哪一轮要去看那条会话日志的 `context/injected`（`kind=memory`）。
+「库里有」≠「模型看过」，两件事分开说。
+
+**判据 +4**（`cli/test/memory-grants.test.ts`）：纯函数两条（列出 key/类型/置信/来源 + 必有那句区分；
+默认只列当前有效、`--history` 才列失效且**点名原因与取代者**）+ 命令面两条（空作用域如实说「还没有记忆」
+且坏参数**拒**而不是静默当 `ls`；端到端：`remember` ⇒ `show` 看得到，`forget` 后默认看不到、`--history` 看得到）。
+**变异 3/3 真红**（默认不过滤有效性 / 去掉那句区分 / 失效态不点名原因）。
+
+### 召回栈七条（`G4-07`/`G4-08`/`G4-09`/`G4-10`/`G4-12`/`G4-14`/`G4-15`）
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G4-07` 记忆分层 / 向量检索 / 去重 | **不做（分层与向量），去重已有别的形态**：向量/语义检索在 `spec/session-search.md` 的 Out of Scope 里早有明文（要引嵌入模型依赖与另一套口径）；本仓的「去重」不是向量近邻，而是 ①**同 key 覆盖**（`folding` 里同 key 后写优先）②`conflictingOrigins`（同 key 多来源**不静默覆盖**、把冲突当信号）③准入闸按 `transferableTo` 拒不可迁移的知识。**触发条件**：真出现「同义不同 key 的记忆越积越多、召回开始互相打架」的实测 |
+| `G4-08` 混合检索栈（BM25 + 向量 + RRF + tree-sitter 定义级分块 + 路径显著性） | **不做**：本仓的召回是**两条各管一类**（`session_search` = JSONL + FTS5 派生索引；`recall` = 记忆事实表），不是把多路分数融合。**触发条件**：真出现「单路召回明显不够」的**实测**（先量：命中率与「搜到了但不是想要的」的比例），再谈融合，且必须先定**融合的可复现口径**（RRF 的 k、各路权重都要有出处） |
+| `G4-09` FTS5 查询构造的实战取舍（短语引号防 crash、OR-join 而非 AND-join、CJK） | **已在（有深）**：`search/gram.ts` 的 `indexGrams` = **全部单字**（含 latin，否则查 `a` 命不中 `abc`）+ **全部二元组**（相邻 ⇒ 短语可命中）；`gramMatchExpr` 把 gram 按序空格连接后**整体加引号** ⇒ FTS5 的 `OR`/`NEAR`/`*` 必然落在引号内**当数据**（不需要额外转义）；`derived-index` 的查询是 `exprs.join(' OR ')`（**OR-join**，不是 AND-join）；无可检索 gram ⇒ **返回 undefined 跳过 FTS 查询**（不造空 `MATCH` 语法错误）。判据在 `core/test/session/search-index.test.ts`（C7 那条）与 `core/test/search/gram.test.ts` |
+| `G4-10` 检索结果的结构化回指（`<memory_citation>` 块 + rollout_ids/entries） | **形态不同**：本仓的回指是**可执行的坐标**而不是一个包裹块 —— 会话检索给 `file#seq`（`可用 daluo chat --resume <file>` 指回原文），记忆给 `key` + 事实 `seq`（`daluo memory show --history` 能把它连历史一起摆出来）。**触发条件**：真出现「模型认不出这种回指、抓着一句摘要当原文用」的现场 ⇒ 那时再规范一个标记块（与 `G1-35` 的三形状问题同源） |
+| `G4-12` 可丢弃派生索引的物理表达（每进程一份、由 launcher 拥有） | **形态不同**：本仓索引落 `<cwd>/.daluo/index/*.sqlite`（**按仓一份、可丢弃**，`spec/derived-index.md` 的 C1–C7），句柄由装配持有并**显式暴露给宿主复用**（`AssembleToolsOutput.sessionIndex`，注释写明「宿主面该复用它，而不是各开一个句柄、各同步一遍」）；`DALUO_SEARCH_INDEX=off` 可关。**触发条件**：真出现「多进程并发写同一索引库」的现场（那时才需要 per-process 表达） |
+| `G4-14` 检索排序含 IDF 与时间衰减 | **不做（今天），先量**：本仓的打分是**可解释的小口径** —— `scoreText`（整句命中加权 + 词元命中累加 + **user 角色 +1**：用户消息是意图、比助手复述更有检索价值），记忆侧是 `recallRanked`（key 精确 > 前缀 > 子串 > content 命中，再叠词元/bigram 重叠，最后乘 `confidence`）。IDF/时间衰减**不是不能做**，而是**改了排序必须有「变好」的证据**（否则就是拿感觉换手感）。**触发条件**：真出现「搜到的不是想要的」的实测（第一步：把若干条真实查询的 top-N 与人工判断摆一起比） |
+| `G4-15` 「索引 + 主题文件」两层长期记忆 + 注入硬预算（索引只放一行指针、正文独立文件、前 200 行注入） | **形态不同**：本仓的长期记忆是 **append-only JSONL 事件日志**（真相）+ **按需召回**（`recall`）+ **注入预算**（每轮 ≤5 条、会话累计 ≤20 条，`MAX_AUTO_MEMORY_TURN_FACTS`/`MAX_AUTO_MEMORY_SESSION_FACTS`）—— 目的相同（**无限增长而注入成本恒定**），但不需要「索引文件 + 正文文件」这套文件结构（我们不是把记忆文件整份进货上下文）。**触发条件**：真出现「记忆库大到召回本身变慢」的实测（那时先看 `MemoryLog` 的 fold 成本，再谈索引形态） |
+
+### 卫生与归属四条（`G4-17`/`G4-18`/`G4-20`/`G4-22`/`G4-23`/`G4-24`/`G4-25`）
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G4-17` 记忆 / 内部写入的安全区 + 越界拒绝回灌 | **已在**：写入前 `scrubMemoryText`（命中 API key/密码/私钥 ⇒ 打码；**几乎全是敏感信息 ⇒ fail-closed 拒写**）；**越界/非法写入不崩**：`remember`/`forget` 抛的具名错误由工具层转成 `tool/result` 的 error 条目**原样回灌给模型**（判据里有一条真跑：撤销后 `remember` 被拒，消息里带用户写的理由与恢复办法） |
+| `G4-18` 记忆的「不该记什么」负面清单 + 反直觉追问 | **半在、半不做**：「不该记什么」在**两处**已落 —— 提取提示词里的 `WHAT_NOT_TO_SAVE`（`agent/auto-memory.ts`）与**结构性硬闸**（答不出 `transferableTo` ⇒ 降级拒绝，`memory/essence-gate.ts`）；**「即使用户要求保存也要反问」不做**（那是**行为约束**，属提示词/技能层，不该由存储层猜）。**触发条件**：真出现「用户让存的东西后来证明不该存」的现场 ⇒ 先补**提醒文案**（提示词），而不是加一条拒写规则 |
+| `G4-20` 后台提取的节流 / 手动写入互斥 / 并发保护 / 触发即推进窗口游标 | **形态不同**：节流 = **run 结束只跑一次**（turn 边界段，且**已中断就跳过** —— 用户按了停止不该再花一次调用）；互斥/并发 = `MemoryLog` 的 **`chain` 串行 append**（并行工具调用不会撞 seq）；「窗口游标」这个对象**没有**（真相是日志：输入是当前会话 messages、已有事实以 manifest 传入防重复，重复由 key + 准入闸拦）。**触发条件**：真出现「同一段对话被反复提取、写出一堆近义 key」的现场（先量 key 的增长曲线） |
+| `G4-22` auto memory 四类（user/feedback/project/reference）+ frontmatter type | **已在**（形态不同）：`MemoryType` 就是这四类（`user`/`feedback`/`project`/`reference`），落成**事件字段** `memoryType`（不是文件 frontmatter——我们的记忆不是 Markdown 文件），`remember` 工具与提取器都写它，`recall` 可按类型过滤 |
+| `G4-23` 记忆索引体积上限与超限提示（前 200 行 / 25KB，超限写入仍成功但要求重写索引） | **形态不同**：本仓**没有索引文件**（JSONL 逐行 append，写入永远成功）；「体积上限」的对应物是**注入预算**（每轮/每会话条数）与**单条正文截断**（`MAX_RECALL_CONTENT_CHARS` —— 防一条长记忆占满上下文）。**触发条件**：真出现「记忆文件巨大到影响启动/召回」的实测（先量文件大小与 `restore` 耗时） |
+| `G4-24` 记忆生成的节流与卫生（后台异步、跳过活跃/短命会话、字段级 secret 脱敏、按剩余配额阈值跳过、外部上下文会话不参与） | **半在**：①后台异步 ✓（turn 边界段，心跳看护）；②**中断即跳过** ✓（`signal.aborted` 真跑查实过：按停止后不再花一次提取调用）；③**字段级脱敏** ✓（写入侧 scrub，fail-closed）；**未做的**是「按剩余配额阈值跳过」与「外部上下文会话不参与」—— **触发条件**：前者等有配额压力的实测；后者等真出现「把外部/别人的上下文写进自己的长期记忆」的现场 |
+| `G4-25` 记忆按归属路由到三个层级 + 显式禁止跨层重复 | **形态不同（两层）**：本仓是**项目级 / 全局**两个作用域（`MemoryStores.projects` / `.global`），工具参数 `scope` 显式选（缺省项目）；「三层」是上游的分法，我们没有「本地/local」那一层 —— 多一层就要多一条「谁优先、冲突怎么办」，而**跨层重复**本仓靠 **key 语义 + `conflictingOrigins`**（同 key 多来源不静默覆盖）暴露。**触发条件**：真出现「需要在项目与全局之间再插一层」的实例 |

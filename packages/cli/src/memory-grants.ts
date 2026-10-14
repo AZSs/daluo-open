@@ -13,6 +13,11 @@ import {
   evaluateAuthorization,
   memoryGrantTargetFor,
   targetFromKey,
+  restoreMemoryStores,
+  isCurrentFact,
+  globalMemoryFile,
+  projectMemoryFile,
+  type MemoryFact,
 } from '@daluo/core/internal'
 import { loadSettingsSync } from '@daluo/core/internal'
 import { globalSettingsFile } from '@daluo/core/internal'
@@ -46,6 +51,50 @@ export function renderMemoryGrants(ledger: unknown, opts: { cwd: string }): stri
 
 export interface MemoryGrantCommandResult extends AuthCommandResult {}
 
+/** `memory show` 的一个作用域（纯函数输入，便于直测）。 */
+export interface MemoryShowScope {
+  scope: 'project' | 'global'
+  file: string
+  facts: readonly MemoryFact[]
+}
+
+/**
+ * 渲染记忆内容（**纯函数**，`daluo memory show`）。
+ *
+ * **为什么要有它**（`G4-26`）：记忆是**跨会话长期存在**的东西，但此前没有任何出口能直接看
+ * 「里面现在有什么」——只能靠召回（记忆检索工具）一个个词试。而「模型到底看到了什么」这件事，最该被核对。
+ *
+ * **这句话要说清（本函数的一半价值在尾巴）**：这里列的是**记忆里现在有什么**（= 记忆检索默认能返回的
+ * 那份：只列**当前有效**的叶子）；某一轮模型**实际看到**的是那一轮按提问召回的注入块
+ * （每轮 ≤5 条、会话累计 ≤20 条）—— 要核对具体哪一轮，去看那条会话日志里的 `context/injected`
+ * （`kind=memory`）。两件事分开说，免得把「库里有」当成「模型看过」。
+ */
+export function renderMemoryShow(scopes: readonly MemoryShowScope[], opts: { includeHistory: boolean }): string {
+  const 行: string[] = [
+    opts.includeHistory
+      ? '记忆内容（**含失效/被取代的历史条目**）：'
+      : '记忆内容（**当前有效** = 记忆检索默认能返回的那份）：',
+  ]
+  for (const s of scopes) {
+    const 条目 = [...s.facts].sort((a, b) => a.seq - b.seq)
+    行.push(`  [${s.scope}] ${s.file} —— ${条目.length} 条`)
+    for (const f of 条目) {
+      const 态 = isCurrentFact(f)
+        ? ''
+        : `  ⚠️ 已失效（${f.invalidatedReason ?? 'superseded'}${f.supersededBy !== undefined ? `，被 ${f.supersededBy} 取代` : ''}）`
+      const rev = f.revivedFrom === undefined ? '' : `  ↺ 曾失效后复活（写于 seq ${f.revivedFrom.writeSeq}）`
+      行.push(`    ${f.key}  [${f.memoryType}]  置信 ${f.confidence}  来源 ${f.source}  seq ${f.seq}${态}${rev}`)
+      for (const 段 of f.content.split('\n')) 行.push(`      ${段}`)
+    }
+    if (条目.length === 0) 行.push('    （这个作用域还没有记忆）')
+  }
+  行.push(
+    '说明：上面是**记忆里现在有什么**；模型某一轮**实际看到**的是那一轮按提问召回的注入块'
+      + '（每轮 ≤5 条、会话累计 ≤20 条）——核对具体哪一轮看那条会话日志里的 `context/injected`（kind=memory）。',
+  )
+  return `${行.join('\n')}\n`
+}
+
 /**
  * 命令实现（可直测：注入 `settingsFile`/`cwd`/`now`，不读真实用户配置、不 exit）。
  * `run.ts` 只负责把 argv 喂进来并按 `exitCode` 退出。
@@ -58,6 +107,32 @@ export async function runMemoryGrantCommand(input: {
 }): Promise<MemoryGrantCommandResult> {
   const settingsFile = input.settingsFile ?? globalSettingsFile()
   const 动作 = input.args[0] ?? 'ls'
+  // `show`（`G4-26`）：直接看记忆里有什么 —— 与授权视图无关，故在转交 `daluo auth` 之前分流。
+  if (动作 === 'show') {
+    const 余 = input.args.slice(1)
+    const 旗 = ['--project', '--global', '--all', '--history']
+    const 值位 = new Set<number>()
+    const pi = 余.indexOf('--project')
+    if (pi >= 0) 值位.add(pi + 1)
+    const 坏 = 余.find((a, i) => !值位.has(i) && !旗.includes(a))
+    if (坏 !== undefined) {
+      return { exitCode: EXIT.input, out: `daluo memory show: 不认得参数 ${坏}（--project <路径> | --global | --all | --history）\n` }
+    }
+    const includeHistory = 余.includes('--history')
+    const 全要 = 余.includes('--all')
+    const 要全局 = 全要 || 余.includes('--global')
+    const project = 取值(余, '--project') ?? input.cwd
+    const 要项目 = 全要 || 余.includes('--project') || !余.includes('--global')
+    const stores = await restoreMemoryStores(input.cwd)
+    // 某个作用域**读不出来**（文件不存在/损坏）时后面会打印空 —— 那是如实表达，不假装有/没有
+    const factsOf = (log: { state: { facts: Map<string, MemoryFact> } } | undefined): MemoryFact[] =>
+      log === undefined ? [] : [...log.state.facts.values()].filter((f) => includeHistory || isCurrentFact(f))
+    const scopes: MemoryShowScope[] = [
+      ...(要项目 ? [{ scope: 'project' as const, file: projectMemoryFile(project), facts: factsOf(stores.projects) }] : []),
+      ...(要全局 ? [{ scope: 'global' as const, file: globalMemoryFile(), facts: factsOf(stores.global) }] : []),
+    ]
+    return { exitCode: 0, out: renderMemoryShow(scopes, { includeHistory }) }
+  }
   // `ls` 走记忆视角的渲染（老文案不变：只列记忆两类对象）；其余动词直接转交 `daluo auth` 的同一实现。
   if (动作 === 'ls' || input.args.length === 0) {
     if (input.args.length > 1) return { exitCode: EXIT.input, out: 'daluo memory ls: 不接受额外参数\n' }
