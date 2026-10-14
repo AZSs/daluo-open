@@ -115,6 +115,14 @@ async function main() {
     if (r.exitCode !== 0) process.exit(r.exitCode)
     return
   }
+  // `daluo policy`：权限预检（G6-16）——**本地判定，不需要 LLM 凭证**，与 ls/usage/config 同组。
+  if (command === 'policy') {
+    const { runPolicyCheckCommand } = await import('./policy-check.ts')
+    const r = await runPolicyCheckCommand({ args: args.slice(1), cwd: process.cwd(), env: process.env })
+    process.stdout.write(r.out)
+    if (r.exitCode !== 0) process.exit(r.exitCode)
+    return
+  }
   if (command === 'config') {
     const { runConfigCommand } = await import('./onboarding.ts')
     await runConfigCommand({ processEnv: process.env })
