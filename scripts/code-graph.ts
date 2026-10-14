@@ -32,7 +32,9 @@ export function collectFiles(root: string, roots?: readonly string[]): string[] 
       if (e.name === 'node_modules' || e.name === 'dist' || e.name === '.daluo' || e.name.startsWith('.')) continue
       const p = join(dir, e.name)
       if (e.isDirectory()) walk(p)
-      else if (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) out.push(relative(root, p).split('\\').join('/'))
+      // `.tsx` 也算实现（JSX 就是源码）；`.d.ts` 是声明、不是实现，排除。
+      // 曾只收 `.ts` ⇒ 对 opencode 整块漏掉 **561 个 `.tsx`**（含 `packages/tui/src` 27k 行）。
+      else if ((e.name.endsWith('.ts') || e.name.endsWith('.tsx')) && !e.name.endsWith('.d.ts')) out.push(relative(root, p).split('\\').join('/'))
     }
   }
   for (const abs of roots && roots.length > 0 ? roots.map((r) => join(root, r)) : [root]) {
@@ -44,12 +46,12 @@ export function collectFiles(root: string, roots?: readonly string[]): string[] 
 /** 解析模块说明符到仓内文件（解析不到 → `undefined`，由调用方标 ambiguous）。 */
 export function resolveSpec(spec: string, fromPath: string, fileSet: ReadonlySet<string>): string | undefined {
   const tryCandidates = (base: string): string | undefined => {
-    const candidates = [base, `${base}.ts`, `${base}/index.ts`]
-    // NodeNext 风格 `./y.js` 指的是编译产物路径，真源是 y.ts（或 y/index.ts）——不加这对候选
-    // 这类说明符永远命不中（索引只收 .ts）
+    const candidates = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]
+    // NodeNext 风格 `./y.js` 指的是编译产物路径，真源是 y.ts / y.tsx（或对应 index）——不加这些候选
+    // 这类说明符永远命不中（索引只收 .ts / .tsx）
     if (base.endsWith('.js')) {
       const stripped = base.slice(0, -'.js'.length)
-      candidates.push(`${stripped}.ts`, `${stripped}/index.ts`)
+      candidates.push(`${stripped}.ts`, `${stripped}.tsx`, `${stripped}/index.ts`, `${stripped}/index.tsx`)
     }
     for (const c of candidates) {
       const norm = posix.normalize(c).replace(/^\.\//, '')

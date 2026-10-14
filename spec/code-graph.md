@@ -166,6 +166,11 @@
   与 `buildIndexFromFs` 都接了可选的 `roots`。判据：新增 2 条（`apps/`+`web/` 必须被收到 = **先红**；
   显式 `roots` 只扫子树）。实测：ZCode **4804 → 7480 文件**（+2676）、本仓 **669 → 676**（+7 个根级
   `vitest*.config.ts` / `fixtures/plugins/*.ts`，此前被漏）。
+- 2026-10-14（**`.tsx` 也算实现**）：同一次审计发现的第二处漏面 —— `collectFiles` 只收 `.ts` ⇒ 对
+  **opencode** 整块漏掉 **561 个 `.tsx`**（含 `packages/tui/src` 27k 行）；`resolveSpec` 的候选表也只有
+  `.ts`（`./w.js` 这种 NodeNext 说明符永远命不中 `.tsx` 真源）。修法：收集面收 `.ts` **与** `.tsx`
+  （`.d.ts` 仍排除），解析面候选补 `x.tsx` / `x/index.tsx`（原始与 `.js` 去尾两条路都补）。判据 +3
+  （收集面 **先红** + 两条解析）。实测 opencode **2344 → 2905 文件**（**+561**，与 tsx 数一致）。
 - 2026-09-15：本文件建立（六家调研 + 站内两次真跑的缺口证据 + 分层与 schema 决策）。
 - 2026-09-15（**索引器落地**）：`scripts/code-graph.ts` 用 TS 编译器 API 抽导出符号 + 四种 import 边
   （static / 动态 `import()` / `require()` / `import type`），按源码位置排序（索引 diff 稳定），落盘在
