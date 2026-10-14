@@ -92,11 +92,25 @@ export function createDiagnosticsProbeFromManager(
   const timeoutMs = opts?.timeoutMs ?? 2500
   return async (path: string): Promise<string> => {
     try {
-      const d = await manager.probeDiagnostics(path, timeoutMs)
-      if (!d) return ''
-      return formatDiagnosticsBlock(path, d.diagnostics, opts)
-    } catch {
-      return ''
+      const r = await manager.probeDiagnostics(path, timeoutMs)
+      switch (r.kind) {
+        case '诊断':
+          // 拿到了：非空 → 块；**空数组 = 明确的「无问题」**（清空语义）⇒ 保持安静（现状）
+          return formatDiagnosticsBlock(path, r.diags.diagnostics, opts)
+        case '未配置':
+          return '' // 这个扩展名没配 server = 这条路没开，不是失败 ⇒ 不打扰
+        case '未连接':
+          // 连接不在（server 没起来 / 已经退了）：同样不是「无问题」
+          return '（LSP 诊断不可用：连接不在（server 未启动或已退出）—— 别把它当成「无问题」）'
+        case '超时':
+          // **如实标注**（`G2-58`）：超时不是「无问题」——别让模型把「没拿到」读成「干净」
+          return `（LSP 诊断超时 ${timeoutMs}ms：**这次没拿到**诊断 —— 别把它当成「无问题」）`
+        case '失败':
+          return `（LSP 诊断不可用：${r.原因} —— 别把它当成「无问题」）`
+      }
+    } catch (error) {
+      // 探针自身出错也要出声（这条以前静默返回空串）
+      return `（LSP 诊断探针出错：${error instanceof Error ? error.message : String(error)}）`
     }
   }
 }

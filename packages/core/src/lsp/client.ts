@@ -21,6 +21,15 @@ export interface LspServerConfig {
   log?: (s: string) => void
 }
 
+/**
+ * 等待诊断的结果（`G2-58`）：**「拿到了」与「没拿到」必须分得开** ——
+ * 「拿到了且是空数组」= 明确的「无问题」；「超时/未连接」= 这次什么都没拿到（不许渲染成「无问题」）。
+ */
+export type 诊断等待结果 =
+  | { kind: '诊断'; diags: LspDiagnostics }
+  | { kind: '超时' }
+  | { kind: '未连接' }
+
 /** publishDiagnostics 通知载荷（Uri 去前缀后的文件路径 → 诊断数组，供 diagnostics 闭环）。 */
 export interface LspDiagnostics {
   uri: string
@@ -63,7 +72,7 @@ function safeDecode(s: string): string {
 
 /** 单 uri 的 waiter（waitForDiagnostics 注册；publishDiagnostics 到达时 FIFO 解一个）。 */
 interface DiagWaiter {
-  resolve: (d: LspDiagnostics | null) => void
+  resolve: (d: 诊断等待结果) => void
   timer: NodeJS.Timeout
   /** 期望的文档版本（不传 = 不按版本过滤，向后兼容不发 version 的 server）。 */
   version?: number
@@ -120,16 +129,22 @@ export class LspStdioClient {
     }
   }
 
-  /** 等待一次对该 path 的 publishDiagnostics；超时/连接关闭 → resolve null（永不 reject）。 */
-  waitForDiagnostics(path: string, timeoutMs: number, opts?: { version?: number }): Promise<LspDiagnostics | null> {
-    if (!this.opened || !this.child || this.child.killed) return Promise.resolve(null)
+  /**
+   * 等待一次对该 path 的 publishDiagnostics；超时/连接关闭 ⇒ **带标记的「没拿到」**（永不 reject）。
+   *
+   * **为什么不是 `null`**（`G2-58`）：`null` 把两件完全不同的事混成一件 ——
+   * 「等到了、而且**没有诊断**（= 明确的『无问题』）」与「**超时/连接断了**（= 这次什么都没拿到）」。
+   * 上层只能把它渲染成同一个空串，于是模型分不清「干净」与「LSP 根本没答」。
+   */
+  waitForDiagnostics(path: string, timeoutMs: number, opts?: { version?: number }): Promise<诊断等待结果> {
+    if (!this.opened || !this.child || this.child.killed) return Promise.resolve({ kind: '未连接' })
     const key = safeDecode(path)
-    return new Promise<LspDiagnostics | null>((resolve) => {
+    return new Promise<诊断等待结果>((resolve) => {
       const entry: DiagWaiter = {
         resolve,
         timer: setTimeout(() => {
           this.removeDiagWaiter(key, entry)
-          resolve(null)
+          resolve({ kind: '超时' })
         }, timeoutMs),
         ...(opts?.version === undefined ? {} : { version: opts.version }),
       }
@@ -147,12 +162,12 @@ export class LspStdioClient {
     if (q.length === 0) this.diagWaiters.delete(key)
   }
 
-  /** 清空所有 waiter 并 resolve null（close/failAll 用——防悬挂）。 */
+  /** 清空所有 waiter 并 resolve「未连接」（close/failAll 用——防悬挂）。 */
   private resolveAllDiagWaiters(): void {
     for (const [, q] of this.diagWaiters) {
       for (const w of q) {
         clearTimeout(w.timer)
-        w.resolve(null)
+        w.resolve({ kind: '未连接' })
       }
     }
     this.diagWaiters.clear()
@@ -297,9 +312,12 @@ export class LspStdioClient {
         if (q && q.length === 0) this.diagWaiters.delete(key)
         clearTimeout(w.timer)
         w.resolve({
-          uri: params.uri,
-          diagnostics: params.diagnostics ?? [],
-          ...(pushVersion === undefined ? {} : { version: pushVersion }),
+          kind: '诊断',
+          diags: {
+            uri: params.uri,
+            diagnostics: params.diagnostics ?? [],
+            ...(pushVersion === undefined ? {} : { version: pushVersion }),
+          },
         })
       }
     }

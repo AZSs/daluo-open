@@ -10,6 +10,14 @@ const LspServerConfigSchema = z.object({
   command: z.string().min(1),
   args: z.array(z.string()).optional(),
   extensions: z.array(z.string()).optional(),
+  /**
+   * `G2-60`：这三个字段 `LspServerConfig` **一直声明着**（client 也一直用：spawn 的 cwd/env、
+   * 单请求超时缺省），但**解析器不认** —— zod 的缺省行为是丢掉未知键，于是用户写进
+   * `DALUO_LSP_SERVERS` 的 `cwd` / `env` / `timeoutMs` 被**静默丢弃**（配置写着不生效，最难查）。
+   */
+  cwd: z.string().min(1).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  timeoutMs: z.number().int().positive().optional(),
 })
 
 /**
