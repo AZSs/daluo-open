@@ -57,6 +57,12 @@ export interface DecisionAssemblyInput {
   home?: string
   /** 每条状态一行（缺省写 stderr）。 */
   report?: (line: string) => void
+  /**
+   * 单条目**加载超时** ms（`G9-07`）：缺省/`0` = 关闭。产品入口从 `DALUO_PLUGIN_LOAD_TIMEOUT_MS` 取。
+   * 为什么在装配面而不是写死：这是**回合启动的竞态开关**（插件卡住 ⇒ 会话起不来），
+   * 压力大的环境可以收紧，调试插件时可以关掉（照旧无限等）。
+   */
+  pluginLoadDeadlineMs?: number
   /** 关汇报。**按请求重复装配的载体**（HTTP server 每条 /chat）应当只在第一次开。 */
   quiet?: boolean
 }
@@ -106,6 +112,7 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
     baseUrl,
     ...(input.quiet === true ? { quiet: true } : {}),
     ...(input.report ? { report: input.report } : {}),
+    ...(input.pluginLoadDeadlineMs !== undefined ? { deadlineMs: input.pluginLoadDeadlineMs } : {}),
   }
   const audit = await loadPlugins(ctx, entries, options)
   // 注册表由 `plugin-ui` 那条 entry 在装载时提供（装完必在；不在就是装配坏了，让它炸而不是给个空表）

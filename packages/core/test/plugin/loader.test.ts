@@ -95,6 +95,44 @@ describe('装载与落定审计', () => {
     expect(dispatchRequestPoint(on, { messages: [], model: '原模型' }).model).toBe('plugin-pinned-model')
   })
 
+  /**
+   * `G9-07`：**回合启动不许被一个卡住的插件无限吊住**（`fiber.await()` 会一直等下去）。
+   * 判据用**内联插件**（`apply` 里 await 一个永不落定的 promise）+ 很小的 deadline ⇒ 必须**按时**
+   * 落成 `failed` 且写明「加载超时」，其余条目照常装载；`0` = 关闭（照旧无限等，正常插件不受影响）。
+   */
+  it('★ 加载超时：卡住的插件按时标 failed + 写明超时；其余条目照常', async () => {
+    const 卡住: PluginEntry = {
+      id: 'stuck',
+      plugin: {
+        name: 'stuck',
+        apply: () => new Promise(() => {}) as never,
+      },
+    }
+    const 正常: PluginEntry = { id: 'req-hook', name: './request-hook.ts' }
+    const ctx = new Context()
+    const t0 = Date.now()
+    // 既有纪律是「装完若有不 active 的行 ⇒ 一次性抛」（这里沿用）：抛出来的行里要有超时那条
+    let rows: readonly { id: string; state: string; detail?: string }[] = []
+    try {
+      rows = await load(ctx, [卡住, 正常], { deadlineMs: 60 })
+    } catch (error) {
+      expect(error, '抛的必须是 PluginLoadError（一次说清所有坏行）').toBeInstanceOf(PluginLoadError)
+      rows = (error as PluginLoadError).rows
+    }
+    const 用时 = Date.now() - t0
+    expect(用时, `按时收口（实测 ${用时}ms）`).toBeLessThan(2_000)
+    const 卡住行 = rows.find((r) => r.id === 'stuck')!
+    expect(卡住行.state, '不许留在 pending，也不许崩整次装配').toBe('failed')
+    expect(卡住行.detail, '要点名是超时（而不是 apply 抛错）').toContain('加载超时')
+    expect(卡住行.detail).toContain('60ms')
+    expect(rows.find((r) => r.id === 'req-hook')?.state, '其余条目照常装载').toBe('active')
+
+    // `0` = 关闭：正常插件照样装（判据不去构造一个「永远挂着」的用例——那会真的挂住测试）
+    const ctx2 = new Context()
+    const rows2 = await load(ctx2, [正常], { deadlineMs: 0 })
+    expect(rows2.map((r) => `${r.id}:${r.state}`)).toEqual(['req-hook:active'])
+  })
+
   it('汇报通道拿到每条状态与汇总（缺省写 stderr，这里注入收集器）', async () => {
     const lines: string[] = []
     const ctx = new Context()

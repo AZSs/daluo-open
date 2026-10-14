@@ -49,6 +49,19 @@ export {
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf,
 }
 
+/**
+ * 插件加载超时（`G9-07`）：`DALUO_PLUGIN_LOAD_TIMEOUT_MS` —— 缺省 10s、上限 300s、`0` = 关闭。
+ * **坏值 fail loud**（与 env 旋钮既有纪律一致）：写错了要当场知道，而不是悄悄落回缺省。
+ */
+export function pluginLoadDeadlineMsFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env.DALUO_PLUGIN_LOAD_TIMEOUT_MS
+  if (raw === undefined || raw.trim() === '') return 10_000
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 0) throw new Error(`DALUO_PLUGIN_LOAD_TIMEOUT_MS 非法：'${raw}' —— 须为 ≥0 的整数（毫秒；0 = 关闭超时）`)
+  if (n > 300_000) throw new Error(`DALUO_PLUGIN_LOAD_TIMEOUT_MS 超上限：${n} > 300000（上限 5 分钟）`)
+  return n
+}
+
 /** 解析 DALUO_PROFILE env（缺省 danger-full；低档 = escalation 起步档）。 */
 export function parseProfileEnv(env: Record<string, string | undefined>): PolicyProfile {
   const p = env.DALUO_PROFILE
@@ -270,6 +283,8 @@ export async function setupSession(input: {
     guardianLlm: llm,
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
+    // 插件加载超时（`G9-07`）：缺省 10s、上限 300s、`0` 关闭（照旧无限等）
+    pluginLoadDeadlineMs: pluginLoadDeadlineMsFromEnv(env),
   })
   const decision = plugins.ctx
   // 工具面：**已经是内置（含 escalate）+ 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）

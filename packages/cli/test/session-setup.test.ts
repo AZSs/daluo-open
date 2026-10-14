@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SESSION_COMPACT_BUDGET } from '@daluo/core'
 import { loadSettingsSync, saveSettings, setSetting, SETTING_PRICING_MODELS } from '@daluo/core/internal'
-import { createConfirmChannel, setupSession } from '../src/cli-shared.ts'
+import { createConfirmChannel, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
 /**
  * run/tui 会话装配（spec/agent-complete.md G4）：三入口装配曾各自内联而漂移——
@@ -45,6 +45,19 @@ describe('定价表随会话带出（spec/pricing.md，G7-31）', () => {
     expect(s2.pricing).toBeUndefined()
     await s2.assembly.close()
     await s2.decision.fiber.dispose()
+  })
+})
+
+describe('插件加载超时旋钮（G9-07）', () => {
+  it('★ 缺省 10s、`0` = 关闭、超上限/坏值 **fail loud**（不悄悄落回缺省）', () => {
+    expect(pluginLoadDeadlineMsFromEnv({}), '缺省 10s').toBe(10_000)
+    expect(pluginLoadDeadlineMsFromEnv({ DALUO_PLUGIN_LOAD_TIMEOUT_MS: '' }), '空串视作没设').toBe(10_000)
+    expect(pluginLoadDeadlineMsFromEnv({ DALUO_PLUGIN_LOAD_TIMEOUT_MS: '0' }), '0 = 关闭').toBe(0)
+    expect(pluginLoadDeadlineMsFromEnv({ DALUO_PLUGIN_LOAD_TIMEOUT_MS: '250' })).toBe(250)
+    expect(pluginLoadDeadlineMsFromEnv({ DALUO_PLUGIN_LOAD_TIMEOUT_MS: '300000' }), '正好上限 ⇒ 放行').toBe(300_000)
+    for (const bad of ['-1', '1.5', 'abc', '300001']) {
+      expect(() => pluginLoadDeadlineMsFromEnv({ DALUO_PLUGIN_LOAD_TIMEOUT_MS: bad }), bad).toThrow(/DALUO_PLUGIN_LOAD_TIMEOUT_MS/)
+    }
   })
 })
 
