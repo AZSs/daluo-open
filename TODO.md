@@ -1332,15 +1332,15 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 #### G2 工具面（工具语义与边界） —— 62 条
 
-- [ ] **G2-01 read 多重护栏（整读上限 / 行数 / null-byte 二进制嗅探 / 输出上限）且每条给可行动引导** —— 现状：有（深）；来源：D§1(read-file.ts:13,16,19,52,61,67,83)、1
+- [x] **G2-01 read 多重护栏（整读上限 / 行数 / null-byte 二进制嗅探 / 输出上限）且每条给可行动引导** —— ✅ **已收口（2026-10-13 第 28 批：四条护栏都在，各带引导）**：`packages/core/src/agent/tools/read-file.ts` 实测四条 —— ① 整读 **256 KB**（`MAX_READ_BYTES`，超了引导 offset/limit 分段读，`:102-106`）；② 单次行数 **5000**（`MAX_READ_LINES`，超限报「请缩小 limit 分批读」，`:111-112`）；③ **null-byte 二进制嗅探**（`:3` 的护栏清单）；④ 单次输出 **100k 字符**（`MAX_READ_OUTPUT_CHARS`，`:138`）。每条都是**可行动引导**而不是静默截断（与 `G2-24` 同一条纪律） —— 现状：有（深）；来源：D§1(read-file.ts:13,16,19,52,61,67,83)、1
 - [ ] **G2-02 读文件编码探测（GBK/Latin-1/UTF-16，判不了要如实标注）** —— 现状：无（只 UTF-8，静默 mojibake）；来源：D§1.1（浅点）、1
 - [ ] **G2-03 htmlToText 保留 `<pre>/<code>` 空白或标注「格式已扁平化」** —— 现状：无；来源：D§1.4、1
 - [ ] **G2-04 工具支持 PDF/二进制（或明确报不支持）** —— 现状：无（web_fetch 按 Content-Type 拒绝一切非文本）；来源：D§1.4；G#15；C§7.2、3
 - [ ] **G2-05 响应体尊重 `Content-Type: charset=`** —— 现状：无（固定 toString('utf8')）；来源：D§1.5、1
-- [ ] **G2-06 grep 两套正则方言一致化（rg 在场 vs JS RegExp 兜底）** —— 现状：有（浅）；来源：D§1.2、1
+- [x] **G2-06 grep 两套正则方言一致化（rg 在场 vs JS RegExp 兜底）** —— ✅ **已收口（2026-10-13 第 28 批：不做全等价，改成「明文 + 记档」）**：rg 在场走 ripgrep、缺席走**纯 Node 兜底**（同进程、不 spawn）；**正则方言如实翻面** —— 兜底用 JS `RegExp`，**编译失败给明文 error**（「内置兜底用 JS RegExp 方言」），**已知分叉逐条记档**（兜底**不读** `.gitignore`、symlink 内文件看不见；`node_modules`/`.git` 的显式忽略两边一致）（`spec/grep-glob.md:74-78`）。上游要「一致化」；本仓的答法是**两套方言并存但差异不静默**（与「缺账不当 0」同源） —— 现状：有（浅）；来源：D§1.2、1
 - [ ] **G2-07 edit 多级降级寻址（精确 → 忽略行尾空白 → 两侧 trim → Unicode 标点归一）** —— 现状：有（浅）D§1 edit-core 39 行精确匹配；来源：G#9、G§3#10、G§1.2#1；G#9(seek_sequence)、2
 - [ ] **G2-08 edit Replacer 级联 + 相似度兜底（阈值 0.65）** —— 现状：有（浅）；来源：G#9、G§1.3#1、1
-- [ ] **G2-09 edit 三态守卫（old==new 拒 / 0 次 not found / 多次 ambiguous）** —— 现状：有（深）；来源：D§1(edit-core.ts:21-38)、2
+- [x] **G2-09 edit 三态守卫（old==new 拒 / 0 次 not found / 多次 ambiguous）** —— ✅ **已收口（2026-10-13 第 28 批：三态 + read-first 全在）**：`packages/core/src/agent/tools/edit-core.ts` 实测 —— ① **old==new 拒**（`:26`「old_string 与 new_string 相同（无改动），检查是否忘了改 new_string」）；② **0 次 not found**（提示可能文件已变、先 read_file）；③ **>1 次 ambiguous**（提示用 replace_all 或加更多上下文）（`spec/edit-tool.md:55-56`）；外加 **read-before-edit 只读门**（dispatch 层维护「已 read_file 集合」，未读即拒，`spec/edit-tool.md:18`） —— 现状：有（深）；来源：D§1(edit-core.ts:21-38)、2
 - [ ] **G2-10 edit read-before-edit（含「哪些 Bash 查看命令算读过文件」）** —— 现状：不确定；来源：C§1.2、C§1.10#3、C§11.2、2
 - [ ] **G2-11 edit 引号规范化匹配并反向应用到 new_string（保排版风格）** —— 现状：无；来源：G§3#6、1
 - [ ] **G2-12 edit 唯一性约束 + `allow_multiple` + `instruction` 语义描述** —— 现状：不确定；来源：C§5.2、C§11.2、2
@@ -1352,14 +1352,14 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G2-18 bash 超时自动转后台（不死进程）+ 回写 task id 与输出文件路径** —— 现状：有（浅）D§1 120s/600s 超时 + 后台模式，但超时不转后台；来源：G#12、G§3#4；C§1.2、C§11.2、2
 - [ ] **G2-19 bash 三段式输出预算（成功内联 30k / 失败 10k head+tail / 5GB 杀进程）** —— 现状：有（浅）D§1 工具结果预算；来源：C§1.2、C§1.10#5、C§11.2、1
 - [x] **G2-20 命令语义表：exit code 不是布尔（grep exit 1 = 无匹配）** —— ✅ **已落（2026-09-21，`0400cd8` + `909a0cb`）**：`agent/command-semantics.ts`（否定退出码表 + 末段程序启发式 + 透明 wrapper 剥离）+ bash 成功结果 + **事件级** `exitSemantics`（不过结果预算）+ 完成门 `isGenuinePass`（既不算失败也不算通过）；判据 +37、变异 8（退出码均 1）。见 `spec/tools.md` Further Notes「退出码不是布尔」与 `spec/a2-plan-goal.md` A2b-2、本文件末「G2-20 落地」；来源：G#14、C§1.2、C§11.2、2
-- [ ] **G2-21 只读命令白名单的参数级永久排除（-x/--exec/-S/-F 等，各带原因）** —— 现状：有（浅）D§3 SAFE_READONLY_PROGRAMS 10 个程序硬编码；来源：G§4、1
-- [ ] **G2-22 死循环检测 `doom_loop`（同工具同输入重复 3 次触发 ask）** —— 现状：不确定；来源：C§3.2、C§3.10#2、C§11.2、1
+- [ ] **G2-21 只读命令白名单的参数级永久排除（-x/--exec/-S/-F 等，各带原因）** —— 注（2026-10-13 第 28 批勘察：**真缺口 —— 只有程序级白名单，没有参数级排除**）**：本仓的只读白名单是**程序级**的 —— `SAFE_READONLY_PROGRAMS = {cat, ls, pwd, echo, head, tail, wc, grep, rg}`（`packages/core/src/agent/policy.ts:82`；两个消费点**应用方式不同**，见 `spec/policy.md:136/346/362`）；**没有任何「危险参数」排除表**（`rg --exec|参数级|永久排除` 在 `policy.ts` 里**零命中**）。上游点名的那类参数（会把只读程序变成执行 / 写 / 绕过的 `-x`/`--exec`/`-S`/`-F` 等）在本仓**没有被单独拦**。**触发条件**：接 `find -exec` / `sed -i` / `less` 这类「同程序、参数决定语义」的用法，或出现一次真绕过时（届时按上游做法**每条参数带原因**入表）。**不勾** —— 现状：有（浅）D§3 SAFE_READONLY_PROGRAMS 10 个程序硬编码；来源：G§4、1
+- [x] **G2-22 死循环检测 `doom_loop`（同工具同输入重复 3 次触发 ask）** —— ✅ **已收口（2026-10-13 第 28 批，形态按本仓决策收窄）**：重复触发链在，但**第 3 次是「提醒」不是「ask」** —— 两层：① `agent/repeat-reminder.ts` 的 advisory 三档 `[3,5,8]`（只提醒、不否决、不改写调用）；② `repeat-guard` 在**连续 12 次完全相同调用**时硬停（`stopReason: 'repeat-loop'` + 说明写进返回文本，`spec/repeat-reminder.md:50/61`）。**为什么不是 ask**：spec 明记了这条决策 —— 低档 advisory 是「先给模型自纠机会、零误伤」（换参 / 跨工具交替的正当长任务不该被拦），且非交互场景（server / mcp）**没有 ask 通道**可用 —— 现状：不确定；来源：C§3.2、C§3.10#2、C§11.2、1
 - [ ] **G2-23 Read 原生支持图片 / PDF / Notebook** —— 现状：无（图片只支持工具回传 image）；来源：G#15、C§1.2、2
-- [ ] **G2-24 阅读上限「抛错 vs 截断」的实测取舍记录** —— 现状：有（浅）D§1 同类取舍（返回引导文案而非静默截断）；来源：G#16、G§3#1、1
+- [x] **G2-24 阅读上限「抛错 vs 截断」的实测取舍记录** —— ✅ **已收口（2026-10-13 第 28 批：取舍记录在 spec 里，且走的是第三条路）**：本仓**既不抛错、也不静默截断** —— 超限额**落盘 + `persisted-output` stub**（模型可 `read` 续读完整）（`spec/result-budget.md`：缺省 50k 字符、工具声明更小取 min、`Infinity` = 永不落盘；**工具不再各自截断**——bash 的 `capOutput` 贴片已移除）；`read_file` 自己的语义护栏（256 KB / 5000 行 / 100k 字符）同样是**引导式**而不是静默截断（见 `G2-01`） —— 现状：有（浅）D§1 同类取舍（返回引导文案而非静默截断）；来源：G#16、G§3#1、1
 - [ ] **G2-25 代码模式（模型写一段 JS 代替 N 次工具调用 + 沙箱与资源预算）** —— 现状：无；来源：G#17、G§1.2、2
 - [ ] **G2-26 工具 schema 目录由真实 boot 生成 + completeness guard** —— 现状：无；来源：F§2C12、1
 - [ ] **G2-27 工具调用超时是「协作式 deadline」且用 `timeoutOf` 作用域化，避免误读外层超时** —— 现状：无；来源：F§2C13、F§3#3、1
-- [ ] **G2-28 重复调用告警链（阈值 [3,5,8] 分级、提醒体积受限、检测键用完整规范化参数）** —— 现状：无；来源：F§2C14、F§3#4、2
+- [x] **G2-28 重复调用告警链（阈值 [3,5,8] 分级、提醒体积受限、检测键用完整规范化参数）** —— ✅ **已收口（2026-10-13 第 28 批：逐条对上）**：`spec/repeat-reminder.md` 与实现实测**逐条吻合** —— ① 阈值 `[3,5,8]` **逐级升级**（gentle → detailed：点名工具 + 连续次数 + 规范化参数预览，`:25`）；② **提醒体积受限**（只带参数预览，不灌原文）；③ 检测键 = **完整规范化参数**（深层 key-sort 后 stringify ⇒ 仅属性顺序不同视为同一调用，`:19`；参数一变即重置 ⇒ 零误伤，`:61`） —— 现状：无；来源：F§2C14、F§3#4、2
 - [ ] **G2-29 持久 PTY 作为独立工具面（open/send/read/signal/close/list）** —— 现状：有（浅）D§18 有 PTY 接缝，但模型工具面是一次性 bash（F#15）；来源：F§2C15；D§18、2
 - [ ] **G2-30 结构化编辑与视图工具（str-replace-editor / notebook-edit / codesearch）** —— 现状：无；来源：F§2C16、2
 - [ ] **G2-31 发现层工具不经过 shell（打包 ripgrep 走 subprocess）** —— 现状：有（浅）D§1 rg 优先 + Node 兜底；来源：F§2C17、1
