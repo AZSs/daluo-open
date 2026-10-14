@@ -31,7 +31,7 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
     const 精确数 = text.split(op.old_string).length - 1
     if (精确数 > 0) {
       if (精确数 > 1 && !op.replace_all) {
-        return { ok: false, message: `old_string 出现 ${精确数} 次（ambiguous）——用 replace_all 或加更多上下文` }
+        return { ok: false, message: `old_string 出现 ${精确数} 次（ambiguous）——位置：${位置文案(全部下标(text, op.old_string).map((i) => 行号Of(text, i)))}；用 replace_all 全换，或加更多上下文让它唯一` }
       }
       text = op.replace_all ? text.split(op.old_string).join(op.new_string) : text.replace(op.old_string, op.new_string)
       totalCount += op.replace_all ? 精确数 : 1
@@ -41,7 +41,7 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
     const 命中 = 按级找行段(text, op.old_string)
     if (命中 !== undefined) {
       if (命中.行号们.length > 1 && !op.replace_all) {
-        return { ok: false, message: `old_string 在「${命中.级}」这一级上出现 ${命中.行号们.length} 次（ambiguous）——用 replace_all 或加更多上下文` }
+        return { ok: false, message: `old_string 在「${命中.级}」这一级上出现 ${命中.行号们.length} 次（ambiguous）——位置：${位置文案(命中.行号们.map((i) => i + 1))}；用 replace_all 全换，或加更多上下文让它唯一` }
       }
       const 行们 = text.split('\n')
       const n = op.old_string.split('\n').length
@@ -194,4 +194,33 @@ export function 找最像的段(
     if (最好 === undefined || 分 > 最好.相似度) 最好 = { 起始行: i + 1, 结束行: i + n, 相似度: 分 }
   }
   return 最好 !== undefined && 最好.相似度 >= 阈值 ? 最好 : undefined
+}
+
+/**
+ * 歧义消息里的**位置清单**（`G2-13` 顺手加的）：歧义时模型最需要的是「那几处在哪」——
+ * 只说「出现 3 次」它只能把整个文件再读一遍去数。最多列 10 处（再多也没用，它该用 `replace_all`）。
+ */
+function 位置文案(行号们: readonly number[]): string {
+  const 前 = 行号们.slice(0, 10).map((n) => `第 ${n} 行`).join('、')
+  return 行号们.length > 10 ? `${前} 等 ${行号们.length} 处` : 前
+}
+
+/** 字符下标 → 1 基行号。 */
+function 行号Of(text: string, 下标: number): number {
+  let 行 = 1
+  for (let i = 0; i < 下标 && i < text.length; i += 1) if (text[i] === '\n') 行 += 1
+  return 行
+}
+
+/** 子串在文本里的全部起点下标（判据要「出现在哪几行」，空子串除外）。 */
+function 全部下标(text: string, 子串: string): number[] {
+  const 出: number[] = []
+  if (子串 === '') return 出
+  let 从 = 0
+  for (;;) {
+    const i = text.indexOf(子串, 从)
+    if (i < 0) return 出
+    出.push(i)
+    从 = i + 1
+  }
 }

@@ -88,6 +88,25 @@ describe('降级寻址（G2-07）：只放宽对不齐，不放宽改哪儿', ()
     expect(r.ok === false && r.message, '要说清是在**哪一级**上撞的').toMatch(/行尾空白|两侧空白|缩进归一/)
   })
 
+  it('★ 歧义时**点名位置**（哪几行），模型下一步才有落点（`G2-13` 的顺手改进）', () => {
+    const r = 一('a();\nb();\na();\nc();\na();\n', 'a();', 'b();')
+    expect(r.ok).toBe(false)
+    const msg = r.ok === false ? r.message : ''
+    expect(msg).toContain('出现 3 次')
+    expect(msg, '要列出那几行').toContain('第 1 行、第 3 行、第 5 行')
+    // 降级那一路上的歧义也点位置
+    const r2 = 一('  a();\n  a();\n', '    a();\n', 'b();')
+    expect(r2.ok === false && r2.message).toContain('第 1 行、第 2 行')
+  })
+
+  it('★ 命中太多时不把消息灌爆（列前 10 处 + 说清总数）', () => {
+    const r = 一(Array.from({ length: 14 }, () => 'x();').join('\n') + '\n', 'x();', 'y();')
+    expect(r.ok).toBe(false)
+    const msg = r.ok === false ? r.message : ''
+    expect(msg).toContain('出现 14 次')
+    expect(msg).toContain('等 14 处')
+  })
+
   it('★ `replace_all` 在降级那一路也认：同级的全部命中一起换', () => {
     const r = 一('p();   \nq();\nr();\np();   \nq();\n', 'p();\nq();', 'P();\nQ();', true)
     expect(r.ok && r.text).toBe('P();\nQ();\nr();\nP();\nQ();\n')
