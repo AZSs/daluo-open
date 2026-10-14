@@ -261,3 +261,24 @@ withModel 真换一次跟变 + 换回还原、坏条目抛；变异 3 条（`.sc
 
 **判据**：`core/test/agent/tool-images.test.ts` 加一条「5 个工具结果各带 1 张图、预算 4 张 ⇒ 被挤掉的是
 **最旧**那条，且说明里点的是**张数上限**」。**变异真红**：把反序改回正序 ⇒ 该条红。
+
+---
+
+## 演进：MCP 子进程**不再继承完整父环境**（`G6-62`，2026-10-14 第 120 批，**真改动**）
+
+**缺口**：stdio server 的 spawn 此前是 `{ ...process.env, ...cfg.env }` —— 把**完整父环境**
+（含 `DALUO_LLM_API_KEY`、`GH_TOKEN`、`*_SECRET`…）交给**每一个 MCP server**。MCP server 是**第三方代码**，
+而这与 bash/后台命令那侧的纪律**不一致**（`spec/sandbox.md` 演进「子进程环境」，S-07：子进程只拿脱敏环境）。
+
+**落法**：复用**同一份** `scrubbedParentEnv()`（不另写一套脱敏）作为基座：
+`env: { ...scrubbedParentEnv(), ...this.cfg.env }` —— 敏感变量名（`*KEY*`/`*SECRET*`/`*TOKEN*`/`*PASSWORD*`）
+摘掉，**server 条目自己声明的 `cfg.env` 照旧生效**（那是用户点名给这个 server 的，且覆盖脱敏结果）。
+
+**判据 +1**（`core/test/mcp/mcp.test.ts`，真 spawn）：demo server 把自己的 `process.env` 落盘 ⇒
+断言 `DALUO_LLM_API_KEY` 与 `*_TOKEN` **不在**子进程环境里、条目声明的 `MCP_ONLY` **在**、`PATH` 等基础
+变量仍在（脱敏不是清空）。**变异真红**（换回 `{ ...process.env, ...cfg.env }`）。
+
+**未做（如实记）**：`cfg.env` 是「用户显式声明的那几个变量」，**没有**做「按需要回敏感变量」的细粒度
+（bash 那侧有 `DALUO_BASH_ENV_PASSTHROUGH` + 授权源；MCP 侧要真出现「某个 server 确实需要某个敏感变量」
+的实例再加，且要连「谁能批」一起定）。
+

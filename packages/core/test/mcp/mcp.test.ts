@@ -57,6 +57,21 @@ afterEach(async () => {
   dirs.length = 0
 })
 
+/** 一份「把自己的 env 落到文件、再正常握手」的 demo server（判据看它拿到了什么环境）。 */
+const DUMP_ENV_SERVER = String.raw`const fs = require('node:fs');
+fs.writeFileSync(process.env.DUMP_TO, JSON.stringify(process.env));
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj){ process.stdout.write(JSON.stringify(obj) + '\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  send({ jsonrpc: '2.0', id: msg.id, result: msg.method === 'initialize'
+    ? { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'dump', version: '1' } }
+    : { tools: [] } });
+});`
+
 describe('MCP stdio client（真进程）', () => {
   it('握手 + tools/list 返回声明；callTool echo/add；server error → isError', async () => {
     const dir = await tempDir()
@@ -356,4 +371,42 @@ describe('MCP 工具的副作用档：缺省 fail-closed + 与 external 门同�
     expect(kind(true), '有 external ⇒ 受限档 ask').toBe('ask')
     expect(kind(false), '去掉 external ⇒ 放行（这正是修复前那副样子）').toBe('allow')
   })
+
+  /**
+   * `G6-62`：**不可信输出不得拿到环境变量**。MCP server 是**第三方代码**，此前 spawn 时把**完整父环境**
+   * 交给它（含 `DALUO_LLM_API_KEY` / `*_TOKEN` / `*_SECRET`）—— 与 bash/后台命令的脱敏纪律**不一致**。
+   * 判据看的是**子进程真正拿到的 env**（server 自己把 `process.env` 落盘，我们再读回来）。
+   */
+  it('★ 子进程拿不到敏感环境变量（复用 scrubbedParentEnv）；条目自己声明的 env 仍生效', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'dump-env.cjs')
+    const dump = join(dir, 'env.json')
+    await writeFile(server, DUMP_ENV_SERVER, 'utf8')
+    const 旧 = { key: process.env.DALUO_LLM_API_KEY, token: process.env.SOME_TOKEN }
+    process.env.DALUO_LLM_API_KEY = 'super-secret-key'
+    process.env.SOME_TOKEN = 'tok-123'
+    try {
+      const client = new McpStdioClient({
+        command: process.execPath,
+        args: [server],
+        env: { DUMP_TO: dump, MCP_ONLY: 'yes' },
+      })
+      try {
+        await client.listTools()
+        const 子env = JSON.parse(await readFile(dump, 'utf8')) as Record<string, string>
+        expect(子env.DALUO_LLM_API_KEY, '密钥不许进第三方进程').toBeUndefined()
+        expect(子env.SOME_TOKEN, '*TOKEN 也不许').toBeUndefined()
+        expect(子env.MCP_ONLY, '条目自己声明的 env 照旧生效').toBe('yes')
+        expect(子env.PATH, '基础变量仍在（脱敏不是清空）').toBeTruthy()
+      } finally {
+        await client.close()
+      }
+    } finally {
+      if (旧.key === undefined) delete process.env.DALUO_LLM_API_KEY
+      else process.env.DALUO_LLM_API_KEY = 旧.key
+      if (旧.token === undefined) delete process.env.SOME_TOKEN
+      else process.env.SOME_TOKEN = 旧.token
+    }
+  })
+
 })
