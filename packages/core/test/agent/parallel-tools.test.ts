@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +8,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { readFileTool } from '../../src/agent/tools/index.ts'
+import { readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 
 /** 并行工具执行（spec/parallel-tools.md）：执行并行 + append 串行（seq 单调）。 */
 
@@ -156,6 +157,55 @@ describe('并行工具执行', () => {
     })
     expect(kinds).toContain('error')
     expect(kinds).toContain('ok')
+    await decision.fiber.dispose()
+  })
+
+  it('★ G2-37 同一批里重复写同一路径：**后出现的被拒**（两个并发写都报成功是最坏的状态）', async () => {
+    const dir = await tempDir()
+    const a = join(dir, 'same.txt')
+    const { llm } = sequencedLlm([
+      {
+        toolCalls: [
+          { id: 'w1', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: a, content: '第一份\n' }) },
+          { id: 'w2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: a, content: '第二份\n' }) },
+        ],
+      },
+      { content: '写完了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({ prompt: '写两次同一个文件', sessionId: 's1', logFile, llm, decision, tools: [writeFileTool] })
+
+    const log = await EventLog.restore(logFile)
+    const results = log.snapshot().filter((e) => e.type === 'tool/result')
+    const byId = new Map(results.map((e) => [e.type === 'tool/result' ? e.toolCallId : '', e.type === 'tool/result' ? e.output : null]))
+    // 第二个被**明确拒**（带结构化 code），不是静默覆盖
+    expect(byId.get('w2')).toMatchObject({ code: 'duplicate-write-in-batch' })
+    expect(String((byId.get('w2') as { error: string }).error)).toContain('同一批')
+    // 第一个照常写成功；盘上就是它那份（顺序确定）
+    expect(byId.get('w1')).toBe(`已写入 ${a}`)
+    expect(readFileSync(a, 'utf8'), '终态 = 第一个（被接受的那个）').toBe('第一份\n')
+    await decision.fiber.dispose()
+  })
+
+  it('★ G2-37 阳性对照：同一批写**不同**路径照旧都跑（门不是「一批只许一个写」）', async () => {
+    const dir = await tempDir()
+    const a = join(dir, 'a.txt')
+    const b = join(dir, 'b.txt')
+    const { llm } = sequencedLlm([
+      {
+        toolCalls: [
+          { id: 'w1', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: a, content: 'A\n' }) },
+          { id: 'w2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: b, content: 'B\n' }) },
+        ],
+      },
+      { content: '写完了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({ prompt: '写两个文件', sessionId: 's1', logFile, llm, decision, tools: [writeFileTool] })
+    expect(readFileSync(a, 'utf8')).toBe('A\n')
+    expect(readFileSync(b, 'utf8')).toBe('B\n')
     await decision.fiber.dispose()
   })
 })

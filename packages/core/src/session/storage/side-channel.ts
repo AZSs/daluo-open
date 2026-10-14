@@ -13,7 +13,6 @@
  * ⚠️ 表里有一处的**文件名恰好等于工具名**（`names.ts` 是工具名的唯一来源，`tool-names` 结构门
  * 不许硬编码字面量）⇒ 该条 `file` 由常量拼出，别改回字面量。
  */
-import { MULTIEDIT } from '../../agent/tools/names.ts'
 
 export type WarnSink = (message: string) => void
 
@@ -105,24 +104,9 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 1,
     why: '写的是沙箱自身的 profile 内部件（seatbelt 的一次性配置），既不是用户文件也不是会话真相；失败由该工具的 dispatch 结果表达。',
   },
-  {
-    file: 'packages/core/src/agent/tools/write-file.ts',
-    role: 'user-file',
-    sites: 1,
-    why: '写用户要的文件的那支工具：失败必须作为工具结果如实报错，不许降级成静默成功。',
-  },
-  {
-    file: 'packages/core/src/agent/tools/edit.ts',
-    role: 'user-file',
-    sites: 1,
-    why: '改写用户文件的编辑工具：写失败必须如实报给模型（它据此决定重试或放弃），不许被静默吞掉。',
-  },
-  {
-    file: `packages/core/src/agent/tools/${MULTIEDIT}.ts`,
-    role: 'user-file',
-    sites: 1,
-    why: '批编辑工具逐个改写用户文件、已按「部分失败如实报告」设计：失败本身是结果的一部分，不能被 seam 抹平成成功。',
-  },
+  // 写三个工具（write_file / edit / multiedit）本身**不再直接落盘**（`G2-38/39`）：写盘收口到
+  // `tools/atomic-write.ts` 一处（同目录 tmp + rename + 失败清 tmp），所以这张表里它们不再各占一行 ——
+  // 注册表的口径是「检测器实测的写盘点」，不是「谁语义上在写文件」。
   {
     file: 'packages/core/src/terminal/rc.ts',
     role: 'user-file',
@@ -140,5 +124,11 @@ export const WRITE_SITES: readonly WriteSite[] = [
     role: 'user-file',
     sites: 1,
     why: '评测用例的**准备步**把用例声明的文件铺进临时工作目录（`G8-16`，`spec/eval-harness.md`）：铺不进去这次评测就不成立，必须 fail loud（静默少铺一个文件会让用例在错误的前提下跑）。',
+  },
+  {
+    file: 'packages/core/src/agent/tools/atomic-write.ts',
+    role: 'user-file',
+    sites: 1,
+    why: '用户文件的**原子写**（`G2-38`，spec/file-write.md）：写到同目录 tmp、再 `rename` 覆盖。写 tmp 失败**本身就是失败**（原文件未动、tmp 已清），绝不降级成「静默成功」——降级在这里等于骗调用方说文件写好了。',
   },
 ]

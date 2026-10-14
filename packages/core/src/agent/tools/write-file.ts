@@ -1,7 +1,6 @@
-/** write_file 工具（spec/tools.md）：fs.writeFile，自动建父目录。失败 → error result。 */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+/** write_file 工具（spec/tools.md + spec/file-write.md）：**原子写**（同目录 tmp + rename），自动建父目录。失败 → error result。 */
 import type { Tool } from '../tool.ts'
+import { 串行写, 原子写文件 } from './atomic-write.ts'
 import { READ_FILE, WRITE_FILE } from './names.ts'
 
 export const writeFileTool: Tool = {
@@ -28,8 +27,8 @@ export const writeFileTool: Tool = {
     const path = input.path as string
     const content = input.content as string
     try {
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, content, 'utf8')
+      // 串行 + 原子（`G2-38/39`）：同路径的并发写不互相截断、也不留半截文件
+      await 串行写(path, async () => { await 原子写文件(path, content) })
       return { kind: 'success', output: `已写入 ${path}` }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
