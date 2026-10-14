@@ -208,4 +208,24 @@ export const 闸们: readonly 闸记载[] = [
       return { cwd: 根, 参数: [] }
     },
   },
+  {
+    脚本: 'scripts/check-module-hygiene.ts',
+    npm脚本: 'check:hygiene',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `packages/*`：撑够下限（闸的下限是 6 个包 / 200 个 ts 文件）。
+      // 合法侧：每个包一个 exports 指过去的 `src/index.ts`（入口 ⇒ 不是孤儿）+ 34 个 test 填充件。
+      for (const 名 of ['a', 'b', 'c', 'd', 'e', 'f']) {
+        写JSON(根, `packages/${名}/package.json`, { name: `@x/${名}`, exports: { '.': './src/index.ts' } })
+        写文件(根, `packages/${名}/src/index.ts`, '')
+        填充(根, `packages/${名}/test`, 34)
+      }
+      if (注入违规) {
+        // 一个**没声明**的 import：幽灵依赖 ⇒ P1 未声明依赖。
+        写文件(根, 'packages/a/src/index.ts', "import '幽灵包'\n")
+      }
+      return { cwd: 根, 参数: [] }
+    },
+  },
 ]
