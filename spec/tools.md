@@ -137,3 +137,26 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
   （`C§1.2`、`C§11.2`）；本仓 `tools/grep-glob.ts:82` 早有同款语义，只是没长成命令类工具共用的判定。
   **参考实现**：claudecode `tools/BashTool/commandSemantics.ts:1-40`（数值口径一致；我们多登记
   `egrep`/`fgrep`/`git grep`、多一层「第三种态」，`find` 反而**不登记**，理由见上）。
+
+## 演进：`cat` 看过也算「读过」（2026-10-14，`G2-10`）
+
+**缺口**：read-first 门只认 `read_file` —— 模型用 `bash cat` 看过内容之后，`write_file` 仍被拒
+（「需先 read_file」），于是它只好再 read 一遍：**同一份内容进上下文两次**（token 白烧，还容易被看成
+「工具在刁难人」）。上游那条的原文是「含『哪些 Bash 查看命令算读过文件』」——就是这件事。
+
+**落法**：dispatch 在**结果预算之后**（那时才知道最终形态）补一次记账，**三个条件都成立**才算：
+
+1. 命令是「**整份查看一个文件**」——只认最朴素那一种：单段、无管道/重定向/连接符/变量/命令替换，
+   程序是 `cat`，恰好一个非选项参数（`整份查看的文件()`）。`head`/`tail`/`sed -n`/`grep` 都是**局部视图**，
+   一律不算 —— 凭 20 行预览就整份覆盖正是这道门要挡的；
+2. 那次调用**成功**；
+3. 结果**完整到达模型**（没被换 `<persisted-output>` stub、也没有内联省略标记）。**截断的查看不算「看过整份」**。
+
+记账 = `readSet.add(绝对路径)` + `recordFileState({ op: 'read', viaShell: true })`：
+
+- 满足 write/edit 的 read-first ✓；**防陈旧照旧**（mtime 比得上，不会被这条放宽）；
+- **`viaShell` 的戳不参与 read 去重** —— 一次 `read_file` 不该因为「之前 cat 过」而被换成「内容未变」的 stub
+  （那是把 shell 输出当成 read_file 的窗口；判据里有一条专钉它）。
+
+**残余（如实记）**：只认 `cat` 且只有一个参数。别的查看形态（`bat`、`less`、`gd`、`sed -n '1,200p'`）
+**不算** —— 宁可让模型多读一次，也不把「局部视图」当成整份（这一侧的错误方向是**盲覆盖**，比多读一次贵得多）。
