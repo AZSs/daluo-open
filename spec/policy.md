@@ -41,6 +41,16 @@ createPolicy({ cwd, forbiddenCommands }): (call) => PendingToolCall
 
 - **cwd 白名单**：read_file / write_file / bash 的路径/命令作用域必须在 `cwd` 内。路径逃逸（`../`、绝对路径出 cwd）→ 拒绝。
   - read_file/write_file：解析 path 的绝对路径，须在 `cwd` 内（resolve 判定，防 `../` 逃逸）。**放行时把相对 path 重写为 cwd 内绝对路径**——工具执行不再按进程 cwd 解析，与白名单判定一致（自审补：原放行原样相对串，config.cwd≠进程 cwd 时偏离）。
+  - **路径包含判定的口径（`G2-42`）**：用 `path.relative` 而不是字符串前缀 —— `'/a/bc'.startsWith('/a/b')`
+    那个经典坑会让**兄弟目录**被当成子目录放行；本仓的 `withinByString()` 就是 `relative` 判定
+    （`rel === '' || (rel !== '..' && !rel.startsWith('..'+sep) && !isAbsolute(rel))`）。
+  - **两级判定**：字符串判不过时再取**真身**（`canonicalize`：对已存在的部分 `realpath`、不存在的尾段接回）
+    重判一次 —— 于是**软链指向界外**会被抓住，而「逻辑路径与物理路径指同一处」不再被误拒
+    （判据：`bash-escape.test.ts` 的「经符号链接」与「真的在外面」两组）。这比「声明不解析 symlink」更强，
+    所以本仓**不**做后者那句声明，改声明它自己的残余（下一条）。
+  - **残余（如实记）**：①**TOCTOU** —— 检查与使用之间把路径换成指向界外的软链，静态判定看不见
+    （真边界是 OS 沙箱与文件系统权限）；②**不存在的尾段取不到真身**，那一级只能按字符串结论走
+    （写新文件时正是这种形状）。两条都不假装完备。
   - bash：无法静态知道命令读写哪，策略上 bash 命令必须**在 cwd 下执行**——bash 工具加 `cwd` 执行选项（execFile cwd），policy 校验 command 的目录目标是否跑到 cwd 外（2026-09-13 起为解析型判定，见下「逃逸判定重写」；此前是 `cd /` 子串），主要靠禁命令表兜底危险操作。
 - **bash 禁命令**：command 匹配 `forbiddenCommands`（默认 `rm -rf /`、`mkfs`、`dd if=`、`shutdown`、`:(){:|:&};:` fork 炸弹等）→ 拒绝。子串/正则匹配。
 
