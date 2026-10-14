@@ -18,6 +18,13 @@ export interface FileStamp {
   mtimeMs: number
   slice?: ReadSlice
   dirty: boolean
+  /**
+   * 这一戳来自**shell 查看**（`cat <文件>`，`G2-10`），不是 `read_file`。
+   * 用途：① 满足 write/edit 的 read-first（模型确实看过内容）；② 防陈旧照旧（mtime 比得上）；
+   * ③ **不参与 read 去重** —— 一次 `read_file` 不该因为「之前 cat 过」而被换成「内容未变」的 stub
+   *    （那是把 shell 输出当成 read_file 的窗口，会让模型以为读过、其实手里没有结构化结果）。
+   */
+  viaShell?: boolean
 }
 
 /** run 态文件状态表（ctx 装配，单 run 跨 tool 轮共享；跨 run 重置）。 */
@@ -91,7 +98,7 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
 
   if (opts.op === 'read') {
     const stamp = opts.state.get(opts.path)
-    if (stamp && !stamp.dirty && sameSlice(stamp.slice, opts.slice) && cur !== null && cur === stamp.mtimeMs) {
+    if (stamp && stamp.viaShell !== true && !stamp.dirty && sameSlice(stamp.slice, opts.slice) && cur !== null && cur === stamp.mtimeMs) {
       return { action: 'dedupe', output: FILE_UNCHANGED_STUB }
     }
     return { action: 'run' }
@@ -114,13 +121,13 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
 /** 记录文件状态（dispatch 在工具成功后调用）：
  *  read → 记窗口 + dirty=false（可去重）；write/edit → dirty=true（内容已非上次 read，去重失效）+ 更新 mtime。 */
 export async function recordFileState(
-  opts: { op: 'read' | 'write' | 'edit'; path: string; slice?: ReadSlice; state: FileState },
+  opts: { op: 'read' | 'write' | 'edit'; path: string; slice?: ReadSlice; state: FileState; viaShell?: boolean },
 ): Promise<void> {
   const cur = await statMtimeMs(opts.path)
   if (cur === null) return // 刚被删/不存在：不记（下次 read 自然 miss）
   const prev = opts.state.get(opts.path)
   if (opts.op === 'read') {
-    opts.state.set(opts.path, { mtimeMs: cur, slice: opts.slice, dirty: false })
+    opts.state.set(opts.path, { mtimeMs: cur, slice: opts.slice, dirty: false, ...(opts.viaShell === true ? { viaShell: true } : {}) })
     return
   }
   opts.state.set(opts.path, { mtimeMs: cur, slice: prev?.slice, dirty: true })

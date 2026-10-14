@@ -6,6 +6,7 @@
  */
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
+import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
@@ -19,6 +20,8 @@ import { budgetTurn } from './tool-result-budget.ts'
 import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
+import { BASH } from './tools/names.ts'
+import { 整份查看的文件, 输出完整 } from './shell-views.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
 import type { ToolResultImage, AskOrigin } from '../session/event/schema.ts'
@@ -715,6 +718,25 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         ? join(ctx.toolResultsDir, sessionId.replace(/[^a-zA-Z0-9._-]/g, '_'))
         : undefined
       const outputs = await budgetTurn(executions, budgetDir)
+
+      /**
+       * **`cat` 看过也算读过**（`G2-10`，spec/tools.md 演进节）：上面那一步之后才知道每条结果的**最终**形态，
+       * 于是这里补一次记账 —— **三个条件都成立**才算：①这条 bash 是「整份查看一个文件」；②它成功了；
+       * ③结果**完整到达模型**（没被换 stub / 中段省略）。第③条不能省：截断的查看不算「看过整份」，
+       * 把它算上等于给 read-first 门开后门（模型凭预览就整份覆盖）。
+       */
+      for (let i = 0; i < calls.length; i++) {
+        const call = calls[i]!
+        if (call.toolName !== BASH) continue
+        if (toolResultFailed(outputs[i])) continue
+        const 参数 = 整份查看的文件(String((call.input as { command?: unknown })?.command ?? ''))
+        if (参数 === undefined) continue
+        if (!输出完整(outputs[i])) continue
+        const 绝对 = resolve(当前工作目录(log.state, ctx.workspace?.cwd) ?? process.cwd(), 参数)
+        if (!(await stat(绝对).then((st) => st.isFile(), () => false))) continue
+        readSet.add(绝对)
+        await recordFileState({ op: 'read', path: 绝对, state: fileState, viaShell: true })
+      }
 
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
       let seq = log.nextSeq()
