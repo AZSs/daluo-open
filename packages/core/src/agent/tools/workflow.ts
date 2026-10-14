@@ -74,6 +74,34 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
 }
 
 /** 汇总结果渲染（agent 看到的回显）。 */
+/**
+ * 上游产出注入下游 prompt 的**整段上限**（`G5-18`）。
+ *
+ * 为什么要有上限：依赖边的本义就是「上游产出当输入」，但把 5 个 node 的全文拼起来塞进下游的 prompt，
+ * 会直接顶爆它的窗口（而下游自己还要干活）。超了**如实截断 + 说明原文多少字符 + 指路子会话日志** ——
+ * 静默截断是这一族最坑的失败形态（模型以为拿到的是全文）。
+ */
+export const WORKFLOW_UPSTREAM_MAX_CHARS = 4_000
+
+/** 拼下游 node 的 prompt：任务原文 +（有上游产出时）一段带出处的上游产出。 */
+export function 下游提示(task: string, upstream: Readonly<Record<string, string>>): string {
+  const 条目 = Object.entries(upstream).filter(([, v]) => v.trim() !== '')
+  if (条目.length === 0) return task
+  const 段: string[] = ['', '【上游产出（你声明依赖的那些 node 的返回值，当输入用——不要复述它）】']
+  let 累计 = 0
+  for (const [id, v] of 条目) {
+    const 剩 = WORKFLOW_UPSTREAM_MAX_CHARS - 累计
+    if (剩 <= 0) {
+      段.push(`- ${id}：（略——上游产出已到 ${WORKFLOW_UPSTREAM_MAX_CHARS} 字符上限；它的全文在子会话日志里，需要就自己读）`)
+      continue
+    }
+    const 截 = v.length > 剩 ? `${v.slice(0, 剩)}…（截断：原文 ${v.length} 字符）` : v
+    累计 += 截.length
+    段.push(`- ${id}：${截}`)
+  }
+  return `${task}\n${段.join('\n')}`
+}
+
 function renderResults(results: WorkflowResults): string {
   const mark: Record<string, string> = { completed: '✓', failed: '✗', skipped: '⏭' }
   const lines = Object.entries(results).map(([id, r]) => {
@@ -122,7 +150,12 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       },
       required: ['nodes'],
     },
-    async run(input) {
+    /**
+     * `signal` 是**中断传播**（`G5-21`）：编排是最长的那一类工具调用（几个子 run 串起来），
+     * 此前它不接 signal ⇒ 用户按了停止，父 run 收尾了，**已经在跑的 node 仍然一路跑完**（还在花 token）。
+     * 现在把同一个 signal 透给每个 node 的子 run（子 run 自己就会停），编排随之收尾。
+     */
+    async run(input, signal) {
       const parsed = parseSpec(input)
       if ('error' in parsed) return { kind: 'error', message: parsed.error }
       const validation = validateWorkflow(parsed)
@@ -162,7 +195,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
 
       const results = await runWorkflow(
         parsed,
-        async (node) => {
+        async (node, { upstream }) => {
           const subagentId = `${workflowId}/${node.id}`
           await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
           // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
@@ -173,7 +206,10 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
           try {
             const result = await deps.runSubagent({
-              prompt: node.task,
+              // 依赖边是**数据管道**（`G5-18`）：把上游产出按声明顺序拼进下游 prompt（有上限、超了如实截断）
+              prompt: 下游提示(node.task, upstream),
+              // 中断传播（`G5-21`）：父 run 被叫停 ⇒ node 的子 run 也停（不然它会一路跑完）
+              ...(signal !== undefined ? { signal } : {}),
               logFile,
               tools,
               sessionId: subagentId,
@@ -226,7 +262,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             return { status: 'failed' as const, result: message }
           }
         },
-        gateOpts,
+        // 中断传播（`G5-21`）：编排是最长的工具调用 —— 父 run 停了，未开跑的 node 不再派出去
+        { ...gateOpts, ...(signal !== undefined ? { signal } : {}) },
       )
 
       // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
