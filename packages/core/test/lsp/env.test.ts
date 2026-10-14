@@ -46,4 +46,30 @@ describe('parseLspServersEnv', () => {
     })
     expect(out).toEqual([{ command: 'x' }])
   })
+
+  it('★ G2-60：`cwd` / `env` / `timeoutMs` **也解析出来**（此前 zod 静默丢掉未知键 ⇒ 配置写着不生效）', () => {
+    const out = parseLspServersEnv({
+      DALUO_LSP_SERVERS: JSON.stringify([{
+        command: 'ts-ls',
+        args: ['--stdio'],
+        cwd: '/proj',
+        env: { NODE_OPTIONS: '--max-old-space-size=4096' },
+        timeoutMs: 3000,
+      }]),
+    })
+    expect(out).toEqual([{
+      command: 'ts-ls',
+      args: ['--stdio'],
+      cwd: '/proj',
+      env: { NODE_OPTIONS: '--max-old-space-size=4096' },
+      timeoutMs: 3000,
+    }])
+  })
+
+  it('★ G2-60 反例：这三个字段**类型不对** ⇒ 整段放弃（同既有 fail-soft：不半配一个 server）', () => {
+    for (const 坏 of [{ cwd: 42 }, { env: { A: 1 } }, { timeoutMs: 0 }, { timeoutMs: -1 }, { timeoutMs: 1.5 }]) {
+      const out = parseLspServersEnv({ DALUO_LSP_SERVERS: JSON.stringify([{ command: 'ok', ...坏 }]) })
+      expect(out, JSON.stringify(坏)).toBeUndefined()
+    }
+  })
 })

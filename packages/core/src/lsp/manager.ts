@@ -7,7 +7,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import type { Tool } from '../agent/tool.ts'
-import { LspStdioClient, type LspDiagnostics, type LspServerConfig } from './client.ts'
+import { LspStdioClient, type 诊断等待结果, type LspServerConfig } from './client.ts'
 import { createDiagnosticsProbeFromManager, type DiagnosticsProbeFn, type DiagnosticsProbeOptions } from './diagnostics.ts'
 import { createLspToolFromManager } from './tools.ts'
 
@@ -68,7 +68,7 @@ export class LspServer {
     text: string,
     wait: boolean,
     timeoutMs: number,
-  ): Promise<LspDiagnostics | null> {
+  ): Promise<诊断等待结果 | null> {
     const client = await this.ensure()
     const uri = uriOf(path)
     if (this.opened.has(path)) {
@@ -82,7 +82,7 @@ export class LspServer {
         textDocument: { uri, languageId: languageIdOf(path), version: 1, text },
       })
     }
-    if (!wait) return null
+    if (!wait) return null // 不等待：null 表示「这次压根没问」（与「问了没拿到」分得开）
     // 版本水位（G2-69）：等的是**刚发出去的那一版**——去抖型 server 可能先推上一版。
     return client.waitForDiagnostics(path, timeoutMs, { version: this.versions.get(path) })
   }
@@ -97,12 +97,15 @@ export class LspServer {
    * 尽力而为：把 path 当前全文喂给 server，等一次该文件的 publishDiagnostics（有界超时）。
    * 任何失败（读文件/spawn/超时）→ null，绝不 throw。
    */
-  async probeDiagnostics(path: string, timeoutMs: number): Promise<LspDiagnostics | null> {
+  async probeDiagnostics(path: string, timeoutMs: number): Promise<诊断探针结果> {
     try {
       const text = await readFile(path, 'utf8')
-      return await this.applyContent(path, text, true, timeoutMs)
-    } catch {
-      return null
+      const r = await this.applyContent(path, text, true, timeoutMs)
+      // wait=true ⇒ 不会是 null；`null` 只出现在「不等待」那条路
+      return r ?? { kind: '失败', 原因: '内部状态异常（等待被跳过）' }
+    } catch (error) {
+      // **失败要带原因**（`G2-58`）：spawn 失败 / 读文件失败 / server 半路死了 —— 三种都不是「无问题」
+      return { kind: '失败', 原因: error instanceof Error ? error.message : String(error) }
     }
   }
 
@@ -123,6 +126,18 @@ export class LspServer {
  * 多 config manager：pick = ext 命中 ?? 兜底第一个（lsp 工具原语义）；
  * pickStrict = 仅 ext 命中（probe 用——绝不兜底 spawn，防止为不认识的文件硬起 server）。
  */
+/**
+ * 探针结果（`G2-58`）：**「拿到了（哪怕是空的）」与「没拿到（超时/失败/没开）」必须分得开** ——
+ * 此前统一是 `null`，上层只能渲染成空串，于是模型分不清「干净」与「LSP 根本没答」。
+ */
+export type 诊断探针结果 =
+  | { kind: '诊断'; diags: import('./client.ts').LspDiagnostics }
+  | { kind: '超时' }
+  | { kind: '未连接' }
+  | { kind: '失败'; 原因: string }
+  /** 这个扩展名没有对应的 server（= 没开 LSP 这条路），**不是失败** —— 上层据此保持安静。 */
+  | { kind: '未配置' }
+
 export class LspServerManager {
   private readonly servers: LspServer[]
 
@@ -142,10 +157,10 @@ export class LspServerManager {
     return this.servers.find((s) => s.matchesExt(path))
   }
 
-  /** probe：仅 ext 命中才查；无匹配 / 异常 → null。 */
-  async probeDiagnostics(path: string, timeoutMs: number): Promise<LspDiagnostics | null> {
+  /** probe：仅 ext 命中才查。**三种情况分得开**（`G2-58`）：诊断 / 超时 / 失败；没有匹配的 server ⇒ `未配置`。 */
+  async probeDiagnostics(path: string, timeoutMs: number): Promise<诊断探针结果> {
     const server = this.pickStrict(path)
-    if (!server) return null
+    if (!server) return { kind: '未配置' }
     return server.probeDiagnostics(path, timeoutMs)
   }
 

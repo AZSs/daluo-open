@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { createDiagnosticsProbeFromManager, formatDiagnosticsBlock } from '../../src/lsp/diagnostics.ts'
 import { createLspAssembly, LspServerManager } from '../../src/lsp/manager.ts'
-import { DEMO_LSP_SERVER } from './demo-server.ts'
+import { DEMO_LSP_SERVER, DEMO_LSP_SERVER_SILENT } from './demo-server.ts'
 
 /** diagnostics probe + 块格式化（spec/c3-lsp.md 演进）：severity 过滤/截断纯函数 + 真 demo server probe 语义。 */
 
@@ -91,6 +91,40 @@ describe('createDiagnosticsProbeFromManager（真 demo server）', () => {
       await manager.close()
     }
   })
+
+  it('★ G2-58：**超时**要如实标注（silent server ⇒ 不是「无问题」，而是「这次没拿到」）', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'silent-lsp.cjs')
+    // 握手照答、**从不推诊断** ⇒ 触发的是 waitForDiagnostics 的超时（而不是 initialize 超时）
+    await writeFile(server, DEMO_LSP_SERVER_SILENT, 'utf8')
+    const file = join(dir, 'x.ts')
+    await writeFile(file, 'const x = 1;\n', 'utf8')
+    const manager = new LspServerManager([{ command: process.execPath, args: [server], extensions: ['.ts'] }])
+    const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 300 })
+    try {
+      const 出 = await probe(file)
+      expect(出, '超时不许渲染成空串（那与「干净」分不开）').not.toBe('')
+      expect(出).toContain('LSP 诊断超时 300ms')
+      expect(出).toContain('别把它当成「无问题」')
+    } finally {
+      await manager.close()
+    }
+  }, 30_000)
+
+  it('★ G2-58：**失败**（命令起不来）要如实标注原因', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'x.ts')
+    await writeFile(file, 'const x = 1;\n', 'utf8')
+    const manager = new LspServerManager([{ command: join(dir, '根本不存在'), extensions: ['.ts'], timeoutMs: 500 }])
+    const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 500 })
+    try {
+      const 出 = await probe(file)
+      expect(出).toContain('LSP 诊断不可用')
+      expect(出).toContain('别把它当成「无问题」')
+    } finally {
+      await manager.close()
+    }
+  }, 30_000)
 
   it('clean 文件（server 推空）→ probe 返回空串', async () => {
     const dir = await tempDir()

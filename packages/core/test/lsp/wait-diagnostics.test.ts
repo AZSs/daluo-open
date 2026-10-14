@@ -63,7 +63,8 @@ describe('waitForDiagnostics（真 demo server）', () => {
     client.notify('textDocument/didChange', { textDocument: { uri: uriOf(file), version: 2 }, contentChanges: [{ text: 'x' }] })
     const d = await p
     client.close()
-    expect(d?.diagnostics.map((x) => x.message), '只有等到 v2 那一版才算数').toEqual(['FRESH-v2'])
+    expect(d.kind).toBe('诊断')
+    expect(d.kind === '诊断' ? d.diags.diagnostics.map((x) => x.message) : [], '只有等到 v2 那一版才算数').toEqual(['FRESH-v2'])
   })
 
   it('didOpen 含 BROKEN → resolve 到 publishDiagnostics', async () => {
@@ -72,8 +73,8 @@ describe('waitForDiagnostics（真 demo server）', () => {
     const p = client.waitForDiagnostics(file, 4000)
     client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(file), languageId: 'typescript', version: 1, text: BROKEN_TEXT } })
     const d = await p
-    expect(d).not.toBeNull()
-    expect(d!.diagnostics.some((x) => x.message.includes('syntax broken'))).toBe(true)
+    expect(d.kind).toBe('诊断')
+    expect(d.kind === '诊断' && d.diags.diagnostics.some((x) => x.message.includes('syntax broken'))).toBe(true)
     client.close()
   })
 
@@ -86,10 +87,10 @@ describe('waitForDiagnostics（真 demo server）', () => {
     client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(a), languageId: 'typescript', version: 1, text: BROKEN_TEXT } })
     client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(b), languageId: 'typescript', version: 1, text: BROKEN_TEXT } })
     const [da, db] = await Promise.all([pa, pb])
-    expect(da).not.toBeNull()
-    expect(db).not.toBeNull()
-    expect(da!.uri).toContain('a.ts')
-    expect(db!.uri).toContain('b.ts')
+    expect(da.kind).toBe('诊断')
+    expect(db.kind).toBe('诊断')
+    expect(da.kind === '诊断' ? da.diags.uri : '').toContain('a.ts')
+    expect(db.kind === '诊断' ? db.diags.uri : '').toContain('b.ts')
     client.close()
   })
 
@@ -106,24 +107,24 @@ describe('waitForDiagnostics（真 demo server）', () => {
     // 第一次 push（didOpen BROKEN）只应解 w1
     client.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'typescript', version: 1, text: BROKEN_TEXT } })
     const d1 = await w1
-    expect(d1!.diagnostics.some((x) => x.message.includes('syntax broken'))).toBe(true)
+    expect(d1.kind === '诊断' && d1.diags.diagnostics.some((x) => x.message.includes('syntax broken'))).toBe(true)
     await new Promise((r) => setTimeout(r, 100))
     expect(w2Done).toBe(false) // 一次 push 解一个（FIFO），w2 仍未决
     // 第二次 push（didChange 为 clean → 空诊断）解 w2
     client.notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: 'const ok = 1;\n' }] })
     const d2 = await w2
-    expect(d2).not.toBeNull()
-    expect(d2!.diagnostics.length).toBe(0) // clean → 空数组（清除语义）
+    expect(d2.kind).toBe('诊断')
+    expect(d2.kind === '诊断' ? d2.diags.diagnostics.length : -1).toBe(0) // clean → 空数组（清除语义）
     expect(w1Done && w2Done).toBe(true)
     client.close()
   })
 
-  it('server 不推诊断 → 超时 resolve null（不 reject）', async () => {
+  it('server 不推诊断 → 超时 resolve「超时」标记（不 reject、也不再与「无问题」混同）', async () => {
     const { client, dir } = await spawnDemo('silent')
     const file = join(dir, 'x.ts')
     const started = Date.now()
     const d = await client.waitForDiagnostics(file, 300)
-    expect(d).toBeNull()
+    expect(d.kind, '超时是「没拿到」，不是「无问题」 —— 带标记返回').toBe('超时')
     expect(Date.now() - started).toBeGreaterThanOrEqual(250)
     client.close()
   })
@@ -133,7 +134,7 @@ describe('waitForDiagnostics（真 demo server）', () => {
     const file = join(dir, 'y.ts')
     const p = client.waitForDiagnostics(file, 5000)
     client.close() // 在 push 到达前关闭
-    await expect(p).resolves.toBeNull()
+    await expect(p).resolves.toEqual({ kind: '未连接' })
   })
 
   it('子进程 exit 期间未决 waiter → failAll 清空 resolve null（不等自身超时）', async () => {
@@ -142,7 +143,7 @@ describe('waitForDiagnostics（真 demo server）', () => {
     const p = client.waitForDiagnostics(file, 5000)
     client.notify('exit', {}) // demo server 收到 exit → process.exit(0) → client child 'exit' → failAll 清 waiter
     const started = Date.now()
-    await expect(p).resolves.toBeNull()
+    await expect(p).resolves.toEqual({ kind: '未连接' })
     expect(Date.now() - started).toBeLessThan(5000) // 立即解，而非等 waiter 自身超时
   })
 })
