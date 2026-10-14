@@ -210,6 +210,15 @@ describe('isWithinDir 符号链接前缀（macOS /var → /private/var 类）', 
     expect(isWithinDir(link, join(real, 'f.txt'))).toBe(true)
   })
 
+  it('★ 判定用 `path.relative` 而不是前缀比较（`/a/bc` 不在 `/a/b` 里 —— 经典前缀坑）', () => {
+    // 前缀比较（`'/a/bc'.startsWith('/a/b')`）会把这个判成「在内」——那正是 G2-42 点名要避开的写法。
+    // 这两条路径都不存在，所以走的是字符串那一级（canonicalize 取不到真身 ⇒ 回退字符串结论），
+    // 判据正对着那一级。
+    expect(isWithinDir('/a/b', '/a/bc')).toBe(false)
+    expect(isWithinDir('/a/b', '/a/b')).toBe(true)
+    expect(isWithinDir('/a/b', '/a/b/c')).toBe(true)
+  })
+
   it('真的在外面 → 仍判外（回退不放宽逃逸）', () => {
     expect(isWithinDir(cwd, resolve('/home/user/other/file.txt'))).toBe(false)
   })
