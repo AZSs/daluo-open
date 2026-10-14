@@ -245,3 +245,37 @@ M1 当场存活）；**M2** 打点不写会话位置 ⇒ **5 红**；**M3** 跳�
 **判据**：`core/test/workspace/snapshot.test.ts` +2（没打点 ⇒ `ok:false`/0/有理由；打过点 ⇒ 条数与字节都
 量得出来，且随文件内容增长）；`cli/test/rewind.test.ts` +1（`ls` 输出含条数/体积/关停出口，usage 含「代价」）。
 **变异（真跑，三条全红）**：**M1** 条数恒 0 ⇒ **1 红**；**M2** 字节恒 0 ⇒ **1 红**；**M3** 删掉关停出口那一行 ⇒ **1 红**。
+
+## 演进：回退计划的**事先可查**（2026-10-14，`G3-44`）
+
+**缺口**：消息级回退已经能做（`G3-14`），但用户**只能按下去才知道**能不能回 —— 越界、落在回合中间、
+影子快照不可用，全都是**抛错**。上游把「能不能回 / 走哪条路」做成**闭集**先给调用方看
+（`RewindTargetStatus` / `RewindStrategy`），本仓此前没有这一面。
+
+**落法**：`session/revert.ts` 加两个**只读**函数（`revertToMessage` 一字未动，两者共用同一份
+「边界 + 快照对齐」语义 —— 计划说会怎样，真回退就怎样）：
+
+- `planRevert({ sourceFile, toSeq, cwd })` → 一条计划；
+- `planRevertAnchors({ sourceFile, cwd })` → 逐条 seq 的计划（可回退锚点 + 为什么不是）。
+
+**两个闭集（本仓口径）**：
+
+| 字段 | 值 | 判据 |
+|---|---|---|
+| `status` | `boundary` / `mid-turn` / `out-of-range` | 与 `fork` 的门同源（`selfContainedBoundaries`）——**不另写一套边界算法** |
+| `strategy`（文件侧） | `restore-to-checkpoint` / `no-file-change` / `shadow-unavailable` | 与 `revertToMessage` 的文件侧分支逐条对应（同一条快照挑选规则 `最早的后继快照`） |
+
+**与上游闭集的对照（如实记）**：上游有 `covered_by_compact`（历史被压缩覆盖 ⇒ 回不去）这一态 —— 本仓
+**不可达**：真相是 append-only、回退 = 前缀 fork，压缩只影响**投影**、不改历史。所以本仓三态里没有它。
+
+**边界**：计划**永不抛**（不可回也是一种结果 —— 那正是要查的东西）；`mid-turn` 会附**最近的两个合法锚点**
+（直接改 `--to` 就能用）；`shadow-unavailable` 与 `no-file-change` 分开报（一个是「影子仓库不可用」，
+一个是「压根没有文件类工具改过」——用户的下一步动作不同）。
+
+**消费方**：`daluo session revert <日志> [--to <seq>] --plan`（**只读**：不造新会话、不动文件；不给 `--to`
+就列全部合法锚点）。Web 侧若要接，读的是**同一份** core 数据（不另算）。
+
+**判据**：core 4 条（合法锚点 + 快照 / 越界与 mid-turn 是**状态**而不是抛错 / 影子不可用如实报 /
+**只读**：查计划前后目录清单逐字相同）+ CLI 2 条（`--plan` 列锚点且**不造文件、不动工作区**；
+`--plan` 也守用法错 ⇒ 42）。**变异 2/2 真红**（越界改成抛错 ⇒ 1 红；影子不可用错报成
+`restore-to-checkpoint` ⇒ 1 红）。

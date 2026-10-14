@@ -78,6 +78,101 @@ function 最早的后继快照<T extends { seq?: number }>(checkpoints: readonly
 }
 
 /**
+ * 回退计划的**闭集**（`G3-44`，`spec/workspace-rewind.md` 演进「事先可查」）：
+ * 用户此前**只能按下去才知道**能不能回（越界 / 回合中间 / 快照缺失都是**抛错**）。
+ * 现在先给一份**只读**的计划：能不能回、回的时候文件侧会怎样。
+ *
+ * **与上游闭集的对照（如实记）**：上游有 `covered_by_compact`（历史被压缩覆盖）这一态 ——
+ * 本仓**没有**：真相是 append-only，回退 = 前缀 fork，压缩只影响**投影**、不改历史 ⇒ 那个态在本仓不可达。
+ * 于是这里的三态是 `boundary` / `mid-turn` / `out-of-range`。
+ */
+export type RevertTargetStatus = 'boundary' | 'mid-turn' | 'out-of-range'
+
+/**
+ * 文件侧会走哪条路（本仓的「策略」闭集；对话侧**永远**是前缀 fork —— 源会话逐字节不动）：
+ * - `restore-to-checkpoint`：`toSeq` 之后有快照 ⇒ 文件会被恢复到那一刻；
+ * - `no-file-change`：`toSeq` 之后**没有**文件类工具改过 ⇒ 文件不动（不是失败）；
+ * - `shadow-unavailable`：影子快照不可用（git 缺失 / 非 git 仓 / 从没打过点）⇒ 文件不动、**如实说**。
+ */
+export type RevertFileStrategy = 'restore-to-checkpoint' | 'no-file-change' | 'shadow-unavailable'
+
+export interface RevertPlan {
+  toSeq: number
+  status: RevertTargetStatus
+  /** 只有 `status === 'boundary'` 时它才「会发生」；其余态给出来只是为了让界面能一次说清。 */
+  strategy: RevertFileStrategy
+  /** 人话（越界 / 落在回合中间附最近合法锚点 / 文件侧会怎样）。 */
+  detail: string
+  /** `restore-to-checkpoint` 时那条快照。 */
+  checkpoint?: { hash: string; seq: number; label: string }
+  /** `mid-turn` 时给最近的两个合法锚点（直接改 `--to` 就能用）。 */
+  nearestAnchor?: { before?: number; after?: number }
+}
+
+export interface RevertPlanOptions {
+  /** 源会话日志（**只读**：只 `restore` 读一遍，不写一个字节）。 */
+  sourceFile: string
+  toSeq: number
+  /** 影子快照所在的 workspace（只 `list`，不 restore）。 */
+  cwd: string
+  env?: NodeJS.ProcessEnv
+}
+
+/** 一次读齐「计划」需要的东西（日志 + 边界 + 快照表），供逐条 seq 的计划复用。 */
+async function 计划素材(sourceFile: string, cwd: string, env: NodeJS.ProcessEnv | undefined) {
+  const events = (await EventLog.restore(sourceFile)).snapshot()
+  const lastSeq = events.length === 0 ? 0 : events[events.length - 1]!.seq
+  const boundaries = new Set(selfContainedBoundaries(events))
+  const { ok, checkpoints, reason } = await listCheckpoints({ cwd, ...(env ? { env } : {}) })
+  return { events, lastSeq, boundaries, ok, checkpoints, reason }
+}
+
+function 某一条(t: Awaited<ReturnType<typeof 计划素材>>, toSeq: number): RevertPlan {
+  const { lastSeq, boundaries, ok, checkpoints, reason } = t
+  if (!Number.isInteger(toSeq) || toSeq < 1 || toSeq > lastSeq) {
+    return { toSeq, status: 'out-of-range', strategy: 'no-file-change', detail: `越界：源日志 seq 范围 [1, ${lastSeq}]` }
+  }
+  if (!boundaries.has(toSeq)) {
+    const before = [...boundaries].filter((s) => s < toSeq).sort((a, b) => b - a)[0]
+    const after = [...boundaries].filter((s) => s > toSeq).sort((a, b) => a - b)[0]
+    return {
+      toSeq,
+      status: 'mid-turn',
+      strategy: 'no-file-change',
+      detail: '落在回合中间（该处有工具调用尚未拿到结果）——回退锚点必须落在**回合边界**上',
+      ...(before === undefined && after === undefined ? {} : { nearestAnchor: { ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }) } }),
+    }
+  }
+  if (!ok) {
+    return { toSeq, status: 'boundary', strategy: 'shadow-unavailable', detail: `影子快照不可用（${reason ?? '未知原因'}）——真回退时**文件不动**` }
+  }
+  const 目标快照 = 最早的后继快照(checkpoints, toSeq)
+  if (目标快照 === undefined || 目标快照.seq === undefined) {
+    return { toSeq, status: 'boundary', strategy: 'no-file-change', detail: '这一条之后没有工具改过文件 ⇒ 真回退时**文件不动**（不是失败）' }
+  }
+  return {
+    toSeq,
+    status: 'boundary',
+    strategy: 'restore-to-checkpoint',
+    detail: `真回退时文件会恢复到快照 ${目标快照.hash.slice(0, 8)} 那一刻`,
+    checkpoint: { hash: 目标快照.hash, seq: 目标快照.seq, label: 目标快照.label },
+  }
+}
+
+/** **只读**：这一条消息能不能当回退锚点、真回退时文件侧会怎样。**永不抛**（不可回也是一种结果）。 */
+export async function planRevert(opts: RevertPlanOptions): Promise<RevertPlan> {
+  return 某一条(await 计划素材(opts.sourceFile, opts.cwd, opts.env), opts.toSeq)
+}
+
+/** **只读**：逐条 seq 的计划（`boundary` = 可回退锚点，其余见 `detail`）。 */
+export async function planRevertAnchors(opts: { sourceFile: string; cwd: string; env?: NodeJS.ProcessEnv }): Promise<RevertPlan[]> {
+  const t = await 计划素材(opts.sourceFile, opts.cwd, opts.env)
+  const out: RevertPlan[] = []
+  for (let seq = 1; seq <= t.lastSeq; seq += 1) out.push(某一条(t, seq))
+  return out
+}
+
+/**
  * 把「文件 + 对话」一起回到第 `toSeq` 条消息那一刻。
  *
  * **先校验、后副作用**（判据钉着）：`toSeq` 越界/不在回合边界上时**一个字节都不动**（不恢复文件、

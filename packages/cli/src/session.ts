@@ -58,6 +58,9 @@ export function sessionUsage(): string {
     '                                   映射不了的条目**按类型计数如实报出**（导入成功 ≠ 全都在里面）\n' +
     '      daluo session summarize <日志文件> --to <seq>   摘要到此：源 [1..seq] 摘成一条摘要、之后的原文照抄，产物是新会话\n' +
     '      daluo session revert <日志文件> --to <seq>   回到第 <seq> 条消息那一刻：**文件 + 对话一起**\n' +
+    '      daluo session revert <日志文件> [--to <seq>] --plan\n' +
+    '                                   **只读地先看一眼**：能不能回（回合边界 / 越界 / 中间）、文件侧会走哪条路；\n' +
+    '                                   不给 --to 就列全部合法锚点。不造新会话、不动文件（G3-44）\n' +
     '                                   （文件回退用影子快照；对话把前缀分叉成新会话 —— 源会话原封不动）\n' +
     '                                   回退锚点须落在回合边界（工具有结果处），否则报错并给出最近的合法锚点\n' +
     '\n寻址 = 日志文件 basename（与 --resume 同语义）\n'
@@ -250,7 +253,7 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
       case 'revert': {
         const target = positional[0]
         if (target === undefined) {
-          io.err('daluo session revert: 用法 `daluo session revert <日志文件> --to <seq>`')
+          io.err('daluo session revert: 用法 `daluo session revert <日志文件> --to <seq> [--plan]`')
           return EXIT.input
         }
         if (missingValues.has('to')) {
@@ -259,19 +262,45 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
           return EXIT.input
         }
         const toRaw = options.get('to')
-        if (toRaw === undefined) {
+        const 只看 = flags.has('plan') // `G3-44`：**事先可查**（只读；不造新会话、不动文件）
+        if (toRaw === undefined && !只看) {
           io.err('daluo session revert: 必须给 `--to <seq>`（要回退到哪条消息）——序号可在 `daluo log` 里看')
           return EXIT.input
         }
-        const toSeq = Number(toRaw)
-        if (!Number.isInteger(toSeq)) {
+        if (toRaw !== undefined && !/^\d+$/.test(toRaw)) {
           io.err(`daluo session revert: --to 须为整数序号（收到 "${toRaw}"）`)
           return EXIT.input
         }
+        const toSeq = Number(toRaw)
         const sourceFile = resolveResumeTarget(target, io.cwd)
         if (!existsSync(sourceFile)) {
           io.err(`daluo session revert: 会话文件不存在：${sourceFile}（先 \`daluo ls\` 看文件名）`)
           return EXIT.input
+        }
+        // **只读的计划**（`G3-44`）：能不能回、文件侧会怎样 —— 先看清，再决定按不按下去。
+        if (只看) {
+          const { planRevert, planRevertAnchors } = await import('@daluo/core/internal')
+          if (toRaw !== undefined) {
+            const p = await planRevert({ sourceFile, toSeq, cwd: io.cwd })
+            io.out(`seq ${p.toSeq}：${p.status} / ${p.strategy}`)
+            io.out(`  ${p.detail}`)
+            if (p.nearestAnchor !== undefined) {
+              io.out(`  最近合法锚点：${p.nearestAnchor.before ?? '前方无'} / ${p.nearestAnchor.after ?? '后方无'}`)
+            }
+            if (p.checkpoint !== undefined) io.out(`  会用快照 ${p.checkpoint.hash.slice(0, 8)}（记的位置 seq ${p.checkpoint.seq}）`)
+            return 0
+          }
+          const plans = await planRevertAnchors({ sourceFile, cwd: io.cwd })
+          const 可回 = plans.filter((p) => p.status === 'boundary')
+          io.out(`回退锚点：${可回.length} 个（本会话共 ${plans.length} 条消息）`)
+          for (const p of 可回) {
+            const 快照 = p.checkpoint === undefined ? '' : `  快照 ${p.checkpoint.hash.slice(0, 8)}`
+            io.out(`  seq ${p.toSeq}  ${p.strategy}${快照}`)
+          }
+          const 中段 = plans.filter((p) => p.status === 'mid-turn').length
+          if (中段 > 0) io.out(`（另有 ${中段} 条落在回合中间，不能当锚点——它们有工具调用还没拿到结果）`)
+          io.out('（只读计划：没有造新会话、没有动文件。真回退：去掉 --plan）')
+          return 0
         }
         // 新文件 s-<ts>.jsonl（同 run/chat/fork 约定）；同毫秒撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
         let ts = Date.now()
