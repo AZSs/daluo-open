@@ -69,7 +69,11 @@ const 角色: readonly SubagentRole[] = [
 ]
 
 /** 主代理派一个具名角色子代理；子代理先试图调白名单外的 write_file（应失败），再回报。 */
-async function 跑一轮(dir: string, roles: readonly SubagentRole[], opts: { 提问工具?: boolean } = {}) {
+async function 跑一轮(
+  dir: string,
+  roles: readonly SubagentRole[],
+  opts: { 提问工具?: boolean; compactForModel?: (m: string) => { contextWindowTokens: number; keepMessages: number } } = {},
+) {
   const { llm, 请求 } = 捕获Llm([
     { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
     { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: 'x.txt', content: 'y' }) }] },
@@ -89,6 +93,7 @@ async function 跑一轮(dir: string, roles: readonly SubagentRole[], opts: { �
     subagentRoles: roles,
     // 提问工具（`ask_user_question`）只在装配方给了通道时才注册 —— G5-09 的判据要它**在场**才好对照
     ...(opts.提问工具 === true ? { askQuestion: async () => ({ answer: '（判据用，不真问）' }) } : {}),
+    ...(opts.compactForModel !== undefined ? { compactForModel: opts.compactForModel } : {}),
     requireGoalCompletion: false,
   })
   return { result, 请求, logFile }
@@ -150,6 +155,40 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     const 主工具名 = 请求[0]!.tools?.map((t) => t.function?.name) ?? []
     expect(主工具名, '主代理有提问工具（对照，证明它真的注册了）').toContain('ask_user_question')
     expect(子工具名, '子代理**没有**提问工具 ⇒ 只能回报').not.toContain('ask_user_question')
+  })
+
+  /**
+   * `G5-57`：角色声明了 model ⇒ 子代理跑在**异构模型**上，而「上下文窗口」是**模型属性** ——
+   * 沿用父的窗口会让子模型窗口更小时压缩触发过晚（撞提供方 400）、更大时每轮白压。
+   *
+   * 判据打在**子会话日志的真事件**上：给一个 1,000 token 的小窗口 ⇒ 子的阈值变 0 ⇒ 第一轮就过压缩路径，
+   * 日志里必然留下 `compaction/reclaim` 裁决（拒了也留痕）；不带解析器时子继承父的窗口 ⇒ 那条事件**不出现**。
+   */
+  it('★ 子代理换模型 ⇒ 压缩预算按**子模型的窗口**算（子日志里出现压缩裁决）', async () => {
+    const dir = await tempDir()
+    const 收到: string[] = []
+    const { result, logFile } = await 跑一轮(dir, 角色, {
+      compactForModel: (m) => {
+        收到.push(m)
+        return { contextWindowTokens: 1_000, keepMessages: 1 }
+      },
+    })
+    expect(result.reply).toBe('汇总完成')
+    expect(收到, '解析器拿到的就是角色声明的那个模型').toEqual(['forensics-model'])
+
+    const 主log = await EventLog.restore(logFile)
+    const start = 主log.snapshot().find((e) => e.type === 'subagent/start') as { subagentId: string }
+    const 子log = await EventLog.restore(join(SUBAGENTS_DIR, `${start.subagentId}.jsonl`))
+    const 裁决 = 子log.snapshot().filter((e) => e.type === 'compaction/reclaim')
+    expect(裁决.length, '子按 1000 token 窗口算 ⇒ 第一轮就过压缩路径（拒也留裁决）').toBeGreaterThan(0)
+
+    // 对照：**不给**解析器 ⇒ 子继承父的窗口 ⇒ 压缩路径一次都不走（父那次请求没有 compact 预算）
+    const dir2 = await tempDir()
+    const 对照 = await 跑一轮(dir2, 角色)
+    const 主log2 = await EventLog.restore(对照.logFile)
+    const start2 = 主log2.snapshot().find((e) => e.type === 'subagent/start') as { subagentId: string }
+    const 子log2 = await EventLog.restore(join(SUBAGENTS_DIR, `${start2.subagentId}.jsonl`))
+    expect(子log2.snapshot().filter((e) => e.type === 'compaction/reclaim').length, '没有预算 ⇒ 不压').toBe(0)
   })
 
   it('★ 角色没声明 model ⇒ 继承主代理的模型（决策：model 是可选的差异化，不是必填）', async () => {

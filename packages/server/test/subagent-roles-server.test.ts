@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { createDaluoServer } from '../src/server.ts'
+import { compactForModelResolver, createDaluoServer } from '../src/server.ts'
 
 /**
  * R9 的服务端接缝（spec/subagent-roles.md）：`DaluoServerOptions.subagentRoles` 必须**真的到得了 runner**。
@@ -41,6 +41,27 @@ async function 起服务(extra: Record<string, unknown> = {}) {
     close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) },
   }
 }
+
+describe('G5-57：子运行换模型 ⇒ 压缩预算按子模型窗口解', () => {
+  /**
+   * 服务端是**唯一**把 `subagentRoles` 接进 runner 的地方 ⇒ 角色声明的 model 只有在服务端才真的会跑起来。
+   * 本判据钉服务端那侧的解析：同一张「模型→窗口」表、同一套回落（模型级 > 提供方级 > 装配时那份）。
+   * **效果**那半（子会话真的按小窗口过压缩路径）由 core 的 `subagent-roles-wiring.test.ts` 打在子日志事件上。
+   */
+  it('★ 解析器：模型级声明赢、没声明过的模型落到提供方级、没有提供方 ⇒ 原样回落', () => {
+    const provider = {
+      contextWindowTokens: '8000',
+      models: [{ name: 'small', contextWindowTokens: '1000' }, { name: 'off', contextWindowTokens: '999', enabled: false }],
+    }
+    const 装配 = { contextWindowTokens: 128_000, keepMessages: 40 }
+    const 解 = compactForModelResolver(provider, 装配, {})
+    expect(解('small').contextWindowTokens, '模型级赢').toBe(1_000)
+    expect(解('unknown').contextWindowTokens, '没说过 ⇒ 提供方级').toBe(8_000)
+    expect(解('off').contextWindowTokens, '关掉的模型不算数 ⇒ 提供方级').toBe(8_000)
+    expect(解('small').keepMessages, '保留条数没设 env ⇒ 沿用装配时那份').toBe(40)
+    expect(compactForModelResolver(undefined, 装配, {})('small'), '没有提供方 ⇒ 原样回落').toEqual(装配)
+  })
+})
 
 describe('R9：`subagentRoles` 经 HTTP 真的到了 runner（服务端接缝）', () => {
   it('★ 好声明跑得通（缺省不声明也不变）', async () => {

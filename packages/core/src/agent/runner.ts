@@ -15,7 +15,7 @@ import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ContextBudget } from '../session/context-budget.ts'
+import { childCompactBudget, type ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
 import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
@@ -103,6 +103,8 @@ export interface RunInput {
    * 不再按消息条数。contextWindowTokens/reserve/buffer + keepMessages（保留窗口）+ enableLlmSummary。
    */
   compact?: ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }
+  /** 按模型解出压缩预算（`G5-57`）——子运行换模型时窗口要跟着换；缺省不传 = 原样继承父的。见 `childCompactBudget`。 */
+  compactForModel?: (model: string) => ContextBudget & { keepMessages: number }
   /**
    * 启动即进入计划模式（spec/plan-mode.md 演进节「`--plan` 显式入口」）：由**入口**（用户）
    * 在 run 启动时 append `plan/mode{active:true}`——把「进计划模式」从模型的自觉变成用户的显式选择
@@ -608,28 +610,26 @@ export class AgentRunner {
     const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => {
       // 子会话 id 只算**一次**：它同时是子 run 的 sessionId 与来源里的 childSessionId（两处必须同值）
       const 子会话 = sessionId ?? `sub-${randomUUID()}`
+      const 子compact = childCompactBudget(input.compact, roleModel, input.compactForModel)
       return this.run({
         prompt,
         sessionId: 子会话,
         logFile,
-        // 子代理预算（spec/budget.md）：缺省 maxTurns 200（对齐 claudecode forkSubagent.ts:65）
-        budget: DEFAULT_SUBAGENT_BUDGET,
+        budget: DEFAULT_SUBAGENT_BUDGET, // 子代理预算（spec/budget.md）：缺省 maxTurns 200（对齐 claudecode）
         // 嵌套运行不适用「完成声明」契约（子的产出是被父消费的返回值）；但**验证核验仍继承**。
         requireGoalCompletion: false,
         // R9：角色声明的 model 在这里换成别的客户端（同议事会席位的先例——同模型自审等于没审）；
-        // 角色没声明 model 就继承主代理那一个（`roleModel` 缺省 undefined ⇒ 逐字等价于改动前）。
-        llm: roleModel !== undefined ? input.llm.withModel(roleModel) : input.llm,
+        llm: roleModel !== undefined ? input.llm.withModel(roleModel) : input.llm, // 角色没声明 ⇒ 继承主代理
         decision: input.decision,
         tools,
         // R9 persona 在前、G5-09 回报纪律在后（纪律是硬约束，不该被 persona 的措辞盖过去；子代理没有提问工具）
         extraSystem: [extraSystem, SUBAGENT_CHILD_PROMPT].filter((x): x is string => typeof x === 'string' && x.trim() !== '').join('\n\n'),
-        ...(input.compact ? { compact: input.compact } : {}),
+        ...(子compact !== undefined ? { compact: 子compact } : {}), // G5-57：换模型 ⇒ 按子模型的窗口重算
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-        // 进度转发（对齐 peer，`G5-15`）**组合**而不是二选一：子代理自己也要看进度（看门狗拿它当「有进展」），
-        // 父级的实时显示也不该断。
+        // 进度转发（对齐 peer，`G5-15`）**组合**：子代理自己要看进度（看门狗当「有进展」信号），父级显示也不断。
         ...(input.onToolCall !== undefined || 子进度 !== undefined
           ? {
             onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => {
@@ -795,8 +795,7 @@ export class AgentRunner {
               prompt,
               sessionId: `peer-${name}`,
               logFile,
-              // 异构议事会（spec 决策 9）：成员可跑在与会话不同的模型上——约束/审查席位
-              // 换模型才不会与提案席位共享同一盲区（同模型自审等于没审）。
+              // 异构议事会（spec 决策 9）：成员可跑在与会话不同的模型上（同模型自审等于没审）。
               llm: model ? input.llm.withModel(model) : input.llm,
               decision: input.decision,
               tools: input.tools,
@@ -840,7 +839,8 @@ export class AgentRunner {
               // （与 Lead 的提取重复/冲突）。记忆提取由 Lead 在 run 末尾统一做。
               ...(input.autoRecall ? { autoRecall: input.autoRecall } : {}),
               ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
-              ...(input.compact ? { compact: input.compact } : {}),
+              // G5-57：成员/席位换了模型 ⇒ 同样按**子模型的窗口**重算压缩预算
+              ...((() => { const c = childCompactBudget(input.compact, model, input.compactForModel); return c !== undefined ? { compact: c } : {} })()),
               ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
               ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
               ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
