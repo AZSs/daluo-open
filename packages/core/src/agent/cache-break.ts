@@ -60,6 +60,73 @@ export interface CacheBreakReport {
   appendOnly: boolean
 }
 
+/**
+ * **实测断裂判据**（`G1-54`，对齐 claudecode `promptCacheBreakDetection.ts:484-495`）：
+ * 真金白银的证据当**触发**（provider 真回的 `cachedTokens` 真降 + 降幅地板），代码指纹只当**解释**。
+ *
+ * 顺序反了就是**假阳**：前缀确实改了、但缓存照样全命中（改的部分在新的 1024 分块里，或服务端按
+ * 内容匹配而非位置），旧判据会把这次记成「断裂」，于是命中率诊断里出现一条不是故障的故障。
+ */
+export const CACHE_BREAK_RATIO = 0.95
+export const CACHE_BREAK_MIN_DROP_TOKENS = 2000
+
+export interface MeasuredCacheBreak {
+  prevCacheRead: number
+  cacheRead: number
+  drop: number
+}
+
+/**
+ * 两轮**实测**的缓存命中之差够不够算一次断裂。任一侧没有 `cachedTokens`（provider 没回）⇒ 判不了、
+ * 不报（**不猜**）；上一轮本来就没命中（`prevCacheRead <= 0`）⇒ 那是冷启动，不是「断了」。
+ */
+export function measuredCacheBreak(
+  prevCacheRead: number | undefined,
+  cacheRead: number | undefined,
+): MeasuredCacheBreak | undefined {
+  if (prevCacheRead === undefined || cacheRead === undefined) return undefined
+  if (prevCacheRead <= 0) return undefined
+  const drop = prevCacheRead - cacheRead
+  if (drop < CACHE_BREAK_MIN_DROP_TOKENS) return undefined
+  if (!(cacheRead < prevCacheRead * CACHE_BREAK_RATIO)) return undefined
+  return { prevCacheRead, cacheRead, drop }
+}
+
+/**
+ * 距**上一条 assistant 消息**的间隔（`G1-55` 时效维）。没有 assistant 消息 / 时间戳读不出来 ⇒
+ * `undefined`（**不猜**：宁可不说，也不给一个编出来的间隔）。
+ */
+export function sinceLastAssistantMs(
+  events: readonly { type?: string; ts?: string }[],
+  now: number,
+): number | undefined {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i]!
+    if (e.type !== 'message/assistant') continue
+    const t = e.ts === undefined ? Number.NaN : Date.parse(e.ts)
+    if (!Number.isFinite(t)) return undefined
+    return Math.max(0, now - t)
+  }
+  return undefined
+}
+
+/**
+ * 上一轮 assistant 之后有没有**我们自己造的**下降来源（`G1-56`）——压缩 / 回收。
+ *
+ * 为什么要有这条抑制：压缩与回收**合法地**重写历史，下一轮 `cachedTokens` 必然下降；归因侧若不知道，
+ * 就会把「我们刚做的事」记成故障（自己造的噪声自己扛）。上游的做法是显式 `notifyCacheDeletion` /
+ * `notifyCompaction`；本仓**这些事件本来就在日志里**（原则①：不新增状态），读一眼就够。
+ */
+export function expectedDropReason(events: readonly { type?: string }[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i]!
+    if (e.type === 'message/assistant') return undefined // 到上一轮为止，没有就是没有
+    if (e.type === 'compaction/summary') return '紧邻的压缩重写了历史'
+    if (e.type === 'compaction/reclaim') return '紧邻的回收清掉了被遮蔽的工具结果'
+  }
+  return undefined
+}
+
 /** 算这一份「将要发给 provider 的东西」的指纹。纯函数：喂真形状可直测。 */
 export function fingerprintPrompt(input: {
   system: string
@@ -181,7 +248,23 @@ function 描述哪半变了(before: string, after: string): string {
 
 /** 人话一句（供 `daluo usage` 与事件复盘渲染；字段名用本仓的领域词）。 */
 export function describeCacheBreak(findings: readonly CacheBreakFinding[]): string {
+  // 空数组 = **前缀逐字段相同却真降了** —— 这不是「没有可说的」，而是最该被看见的那一种
+  if (findings.length === 0) return '无客户端改动（前缀逐字段相同）'
   return findings.map(描述一条).join('；')
+}
+
+/**
+ * 时效那一维的文案（`G1-55`）。上游按「末条 assistant 到现在」分三档（>1h / >5min / <5min），
+ * 结论只有一个：**没有客户端改动 + 间隔够长 ⇒ 大概率是服务端缓存过期**（不是我们的错，但要说出来）。
+ * 客户端**改过东西**时返回 `undefined` —— 那时下降本来就有解释，别抢话。
+ */
+export function describeCacheGap(gapMs: number, hasClientChange: boolean): string | undefined {
+  if (hasClientChange) return undefined
+  const 分钟 = Math.round(gapMs / 60_000)
+  const 时长 = 分钟 >= 60 ? `${(分钟 / 60).toFixed(1)} 小时` : `${分钟} 分钟`
+  if (gapMs > 60 * 60_000) return `距上一条 assistant ${时长}（超过 1h）——大概率服务端缓存已过期`
+  if (gapMs > 5 * 60_000) return `距上一条 assistant ${时长}（超过 5min、不足 1h）——可能是服务端缓存过期`
+  return `距上一条 assistant ${时长}（不足 5min）——无客户端改动却掉命中，值得看一眼`
 }
 
 /** 单条断裂的人话（**数字要留下来**：`history-rewritten` 的 `40→3` 比「变了」有用得多）。 */
@@ -207,24 +290,54 @@ function 描述一条(f: CacheBreakFinding): string {
  * 但**没有每个工具的 schema**⇒ 跨进程只能说出「工具面变了」，说不出是哪个工具。
  * 进程内留一份才能点名。**代价如实说**：重启进程后第一次请求只建基线、不归因。
  */
-const baselines = new Map<string, PromptFingerprint>()
+export interface CacheBreakState {
+  fingerprint: PromptFingerprint
+  /** 上一轮 provider 真回的 `cachedTokens`（缺省 = 没回/首轮 ⇒ 无从比较，不报）。 */
+  prevCacheRead?: number
+  /** 相对**再前一轮**指纹的差异 —— 收到 usage 后拿它当**解释**（G1-54：先量后解释）。 */
+  pendingFindings?: readonly CacheBreakFinding[]
+  /** 距上一条 assistant 消息的间隔（G1-55 时效维；预发送时算一次，收到 usage 时随事件落盘）。 */
+  sinceLastAssistantMs?: number
+}
+
+const baselines = new Map<string, CacheBreakState>()
 
 /** 表上限（同 claudecode `MAX_TRACKED_SOURCES` 的思路）：子代理撒开时不许无界增长。 */
 export const MAX_TRACKED_SESSIONS = 10
 
-export function cacheBreakBaselineFor(sessionId: string): PromptFingerprint | undefined {
+export function cacheBreakStateFor(sessionId: string): CacheBreakState | undefined {
   return baselines.get(sessionId)
 }
 
-export function rememberPromptFingerprint(sessionId: string, fingerprint: PromptFingerprint): void {
+export function rememberPromptFingerprint(
+  sessionId: string,
+  fingerprint: PromptFingerprint,
+  opts?: { findings?: readonly CacheBreakFinding[]; sinceLastAssistantMs?: number },
+): void {
+  const prev = baselines.get(sessionId)
+  const next: CacheBreakState = {
+    fingerprint,
+    // **上一轮的实测命中要跨轮保留**（否则每轮都从零开始比较，「真降」永远测不出来）
+    ...(prev?.prevCacheRead === undefined ? {} : { prevCacheRead: prev.prevCacheRead }),
+    ...(opts?.findings === undefined || opts.findings.length === 0 ? {} : { pendingFindings: opts.findings }),
+    ...(opts?.sinceLastAssistantMs === undefined ? {} : { sinceLastAssistantMs: opts.sinceLastAssistantMs }),
+  }
   // 先删再插：让 Map 的插入序 = 最近使用序，淘汰时丢「最久没动过」的那个
   baselines.delete(sessionId)
-  baselines.set(sessionId, fingerprint)
+  baselines.set(sessionId, next)
   while (baselines.size > MAX_TRACKED_SESSIONS) {
     const oldest = baselines.keys().next().value
     if (oldest === undefined) break
     baselines.delete(oldest)
   }
+}
+
+/** 收到 usage 后记下这一轮的实测命中（供下一轮比较）。`undefined` = provider 没回 ⇒ 清掉（不猜）。 */
+export function recordCacheRead(sessionId: string, cachedTokens: number | undefined): void {
+  const cur = baselines.get(sessionId)
+  if (!cur) return
+  if (cachedTokens === undefined) delete cur.prevCacheRead
+  else cur.prevCacheRead = cachedTokens
 }
 
 /** 测试隔离用（模块级单例，同 background/sandbox 的既有做法）。 */

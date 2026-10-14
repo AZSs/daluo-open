@@ -114,6 +114,11 @@ cache 断裂：#12 工具 schema（read_file）变了；#18 静态 system 变了
   `agent/cache-break.ts` 的 `describeCacheBreak` 单一来源渲染——读侧不另写一份字段名映射）。
 - 最多回放最近 3 条（`MAX_REPORTED_CACHE_BREAKS`）。
 - 「为什么」的原文在日志里：事件的 `prevSystemSeq` 指向上一次 `prompt/system`，两份原文都在。
+- **口径更新（2026-10-14，`G1-54`/`G1-55`/`G1-56`）**：断裂的**触发**改成「provider 真回的
+  `cachedTokens` 真降（`drop ≥ 2000` 且 `< 0.95×上一轮`）」，指纹只当**解释**；因此这一行的渲染带上了
+  **实测降幅**（`命中 10000 → 3000（降 7000）`），且**解释可以是空的**——「无客户端改动却掉命中」会被
+  按间隔分档说人话（>1h / >5min / <5min，指向服务端缓存过期）。**自造的下降**（紧随其后的压缩 / 回收）
+  标 `expected`：**不进 `breaksTotal`**，另由 `expectedDrops` 单列，`daluo usage` 多一行说明它去哪了。
 
 ## 明确不做
 

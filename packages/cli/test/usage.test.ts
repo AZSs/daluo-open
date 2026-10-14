@@ -105,6 +105,32 @@ describe('读侧展示：缓存命中率（prompt cache 是否生效的唯一观
     expect(text).toContain('稳态命中 98%')
     expect(text).toContain('排除首冷 1')
   })
+
+  it('★ G1-54/55/56：断裂行带上**实测降幅**；自造的下降单列且不计进断裂总数', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'breaks.jsonl')
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'session/created' })
+    await log.append({
+      sessionId: 's1', seq: 2, ts: '2026-09-14T00:00:01.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: 'a' }], usage: { promptTokens: 1000, completionTokens: 10, cachedTokens: 900 },
+    })
+    await log.append({
+      sessionId: 's1', seq: 3, ts: '2026-09-14T00:00:02.000Z', type: 'prompt/cache-break', ignorable: true,
+      findings: [], measured: { prevCacheRead: 9000, cacheRead: 3000, drop: 6000 }, sinceLastAssistantMs: 2 * 60 * 60_000,
+    })
+    await log.append({
+      sessionId: 's1', seq: 4, ts: '2026-09-14T00:00:03.000Z', type: 'prompt/cache-break', ignorable: true,
+      findings: [], expected: true, expectedReason: '紧邻的回收清掉了被遮蔽的工具结果', measured: { prevCacheRead: 3000, cacheRead: 0, drop: 3000 },
+    })
+
+    const text = renderUsage([await usageForLog(file, 'breaks.jsonl')])
+    expect(text).toContain('命中 9000 → 3000（降 6000）')
+    expect(text).toContain('大概率服务端缓存已过期')
+    expect(text, '预计的下降单列、不进断裂总数').toContain('1 条是**我们自己造的下降**')
+    expect(text, '断裂总数只数非预期那条').toContain('cache 断裂：')
+    expect(text).not.toContain('cache 断裂：最近 2/2')
+  })
 })
 
 describe('当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径', () => {

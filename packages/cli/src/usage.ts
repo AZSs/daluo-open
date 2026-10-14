@@ -100,6 +100,11 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
     const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
     if (断裂 !== undefined) out.push(`  ${断裂}\n`)
+    // 自造的下降单列（G1-56）：它**不是故障**，但不说不等于不存在——否则「回收一次断一次」
+    // 会被读成命中率在退化（`breaksTotal` 已经把它排除在外，这里补一句它去哪了）。
+    if (r.cacheDiagnostics.expectedDrops > 0) {
+      out.push(`  其中 ${r.cacheDiagnostics.expectedDrops} 条是**我们自己造的下降**（紧随其后的压缩 / 回收，不算故障）\n`)
+    }
     // **风格漂移**（G4-40）：零 LLM 算出来的形态漂移（代码占比/列表/句长…），超阈值才多一行。
     // 放在**读侧**而不是主循环：给模型塞「你的文风漂了」的噪声收益不明，而这个数给人看才可行动。
     if (r.styleDrift?.note !== undefined) out.push(`  ${r.styleDrift.note}\n`)
