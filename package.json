@@ -33,6 +33,7 @@
     "check:blind-spots": "node scripts/check-blind-spots.ts",
     "check:hygiene": "node scripts/check-module-hygiene.ts",
     "check:web-endpoints": "node scripts/check-web-endpoints.ts",
+    "schema:export": "node scripts/export-settings-schema.ts",
     "protocol:surface": "node scripts/protocol-surface.ts --write"
   },
   "devDependencies": {

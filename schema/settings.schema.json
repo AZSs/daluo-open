@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://daluo.dev/schema/settings.schema.json",
+  "title": "daluo settings.json",
+  "$comment": "由 packages/core/src/settings/settings-schema.ts 生成（check:config 闸盯着它别漂）；values 下只认登记过的键。",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "description": "设置文件版本（读取方容忍更高版本）"
+    },
+    "values": {
+      "type": "object",
+      "description": "设置值；**键名写错会在这里被编辑器 / CI 标出来**",
+      "properties": {
+        "workspace.activeRoot": {
+          "description": "上次的活动工作区根（启动时的起点）",
+          "type": "string"
+        },
+        "workspace.pickerRoots": {
+          "description": "工作区选择器里列出的根目录",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "models.default": {
+          "description": "缺省模型 id",
+          "type": "string"
+        },
+        "models.known": {
+          "description": "已知模型清单（选择器用）",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pricing.models": {
+          "description": "按模型的定价表：`{ <model>: { prompt, completion, cachedPrompt? } }`（spec/pricing.md）",
+          "type": "object"
+        },
+        "pricing.currency": {
+          "description": "定价表的币种",
+          "type": "string"
+        },
+        "ui.theme": {
+          "description": "主题三态",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
+        "ui.fontSize": {
+          "description": "界面字号（越界会被夹到边界）",
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 18
+        },
+        "ui.sendWhileBusy": {
+          "description": "跑着时发送的行为（缺省不打断）",
+          "enum": [
+            "queued",
+            "steering"
+          ]
+        },
+        "ui.processDisplay": {
+          "description": "过程块缺省折叠还是展开",
+          "enum": [
+            "fold",
+            "expand"
+          ]
+        },
+        "ui.sessionOrder": {
+          "description": "按工作区根记的会话排序：`{ <root>: string[] }`",
+          "type": "object"
+        },
+        "ui.goalMode": {
+          "description": "目标模式开关",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "ui.scale": {
+          "description": "界面缩放（`auto` 或倍数）",
+          "enum": [
+            "auto",
+            1,
+            1.25,
+            1.5,
+            2
+          ]
+        },
+        "authorizations": {
+          "description": "授权账本（`daluo auth`；spec/authorization.md）",
+          "type": "object"
+        },
+        "memoryGrants": {
+          "description": "旧的记忆授权键（只读兼容）",
+          "type": "object",
+          "deprecated": true
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

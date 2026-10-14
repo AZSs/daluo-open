@@ -124,3 +124,32 @@
 
 **变异（真跑，三条全红）**：**M1** 旋钮表摘掉一处 `默认关的子系统` 标记 ⇒ **2 红**；
 **M2** 从 opt-in 表删掉一条旋钮登记 ⇒ **3 红**；**M3** 某条弱证据去掉触发条件 ⇒ **1 红**。
+
+## 演进：`settings.json` 的机器可读 schema（2026-10-14，`G10-38`）
+
+**缺陷**：用户手写 `settings.json` 写错键名 / 写错类型时，本仓**只能等运行期** —— 好一点是 fail loud
+（`DALUO_SESSION_KEEP_MESSAGES` 那类），坏一点是**静默忽略**（键名拼错 ⇒ 读取方拿不到值 ⇒ 用缺省；
+用户以为设上了）。编辑器与 CI 拿不到任何可校验的东西。
+
+**落法（单一来源 + 生成物 + 闸盯漂移）**：
+
+- **注册表是单一来源**：`packages/core/src/settings/settings-schema.ts` 的 `设置项们`（键 / 类型 / 说明 /
+  枚举 / 数值域 / 是否已被取代）。
+- **schema 是生成物**：`npm run schema:export` 写出 `schema/settings.schema.json`（draft 2020-12）。
+  **不手写** —— 手写必然与运行时漂开，而本仓对「同一语义两张表」是明令禁止的。
+- **闸盯漂移**：`check:config` 新增 P5 `stale-settings-schema` —— 生成物与仓里那份**逐字节比对**
+  （为什么不只要求「能 parse」：这份文件唯一的价值就是**与运行时同一份真相**，允许它漂等于让编辑器
+  按过期契约校验用户配置）。闸的自检里也带一条「故意漂了的样本必须被抓」。
+- **`values` 下只认登记过的键**（`additionalProperties: false`）—— 这正是抓错别字的机制；
+  **顶层额外键仍允许**（读侧本来就把它们原样保留成 `extra`，拒了会把「更新版本写的文件」判成非法）。
+
+**判据**（`core/test/settings/settings-schema.test.ts` 5 条）：`values` 只认登记键（含错别字反例）·
+**枚举域与归一化函数一致**（schema 放行的值，`normalizeTheme` / `normalizeUiScale` … 必须原样返回；
+且域要**穷尽**——运行时认的值一个不能少）· 数值域与夹取函数一致 · **仓里那份就是生成物（逐字节）** ·
+顶层放行额外键 + 旧键标 `deprecated`。**变异 2/2 真红**（去掉 `additionalProperties:false` ⇒ 2 红；
+把仓里那份改一个字符 ⇒ 闸报 `stale-settings-schema`）。
+
+**边界（如实记）**：**没引 JSON Schema 校验库**（本仓零运行时依赖）——闸只做「生成物 ⇄ 注册表」的一致性，
+真正的「这份用户配置合法吗」由编辑器 / CI 用**标准**校验器按这份 schema 判（那正是导出它的目的）。
+`非旋钮` 环境变量（`DALUO_*`）**不进**这份 schema：它们的契约是 `scripts/config-registry.ts` 那张表 +
+`check:config` 的既有判定（`settings.json` 才是用户手写的那一份）。
