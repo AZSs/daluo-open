@@ -36,6 +36,9 @@ export type T = X
 `
 const B_TS = `export function g(): void {}`
 const CORDIS = `export class X {}`
+const A_TSX = `export const A = () => <div className="x" />
+export function B(): void {}
+`
 
 describe('extractFile：只收导出符号 + 四种 import 边', () => {
   it('导出符号取 kind 与行号（函数/常量/类型）', () => {
@@ -92,6 +95,11 @@ describe('resolveSpec：相对路径与 workspace 包名', () => {
     const withTs = new Set([...set, 'packages/core/src/y.ts', 'packages/core/src/mod/index.ts'])
     expect(resolveSpec('./y.js', 'packages/core/src/a.ts', withTs)).toBe('packages/core/src/y.ts')
     expect(resolveSpec('./mod.js', 'packages/core/src/a.ts', withTs)).toBe('packages/core/src/mod/index.ts')
+  })
+  it('★ `.tsx` 真源：`./w.js` → w.tsx，`./u` → u.tsx（JSX 组件常这样被引）', () => {
+    const withTsx = new Set([...set, 'packages/core/src/w.tsx', 'packages/core/src/u.tsx'])
+    expect(resolveSpec('./w.js', 'packages/core/src/a.ts', withTsx)).toBe('packages/core/src/w.tsx')
+    expect(resolveSpec('./u', 'packages/core/src/a.ts', withTsx)).toBe('packages/core/src/u.tsx')
   })
 })
 
@@ -171,5 +179,13 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
       'packages/core/src/b.ts': B_TS,
     })
     expect(collectFiles(root, ['packages'])).toEqual(['packages/core/src/b.ts'])
+  })
+
+  it('collectFiles：收 .tsx（JSX 也是实现；曾整块漏掉 opencode 的 561 个 tsx）', async () => {
+    const root = await fixture({
+      'apps/web/src/a.tsx': A_TSX,
+      'packages/core/src/b.ts': B_TS,
+    })
+    expect(collectFiles(root)).toEqual(['apps/web/src/a.tsx', 'packages/core/src/b.ts'])
   })
 })
