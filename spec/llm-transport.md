@@ -756,3 +756,41 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 **判据**：本条是纯裁定（无代码）。它引用的判据都在：`request-invariant`（模型可见 ⟺ 已记录，
 每次请求真跑）、`cache-breakpoint`（阈值 1024 + `worthCacheBreakpoint`）、`cache-observability`
 （稳态命中率 + 归因，`G8-04`）、以及逐条 `cachedTokens`（`G1-09`）。
+
+---
+
+# 演进（2026-10-14 第 106 批）：前缀缓存约束与回读标记四条的逐条核对
+
+## `G1-01` 前缀缓存四约束 —— 三条逐字对上，一条**换了机制**
+
+| 上游约束 | 本仓的对应物（证据） |
+|---|---|
+| 系统提示与工具定义**会话初冻结** | 形态是「**逐轮重算但只由会话内不变的输入构成**」（`spec/system-prompt.md` 决策 6）：env 只放 cwd（**起点根**，不是会变的当前目录）、platform、model、是否 git；`projectDocs` 与能力模块都随装配面走。**何时变是可观测的**：`prompt/system` 事件**只在内容或工具面变化时**追加（`request-step.ts`），于是「哪一轮换了前缀」在日志里查得到 |
+| 动态上下文**只追加** | `context/injected` 事件（决策 7）：块**整块逐字去重**后 append，位置从此固定 ⇒ 请求是「日志的纯函数 + 只在尾部追加」。这条正是 `request-invariant` 能严格比对的前提 |
+| 压缩**保留缓存锚点** | **换了机制**：本仓压缩**故意改写历史头**（那是它存在的意义），所以问题不是「保住锚点」而是「**值不值得炸**」——`compaction/reclaim` 闸**只裁不涨**、回收不够就**不提交**（省几百 token 却炸掉热前缀是负收益），并且把裁决与 estimate 四数**留痕**（`G1-32`/`G1-57`） |
+| 历史**不修改不重排** | `freezeMessage`（冻结消息对象）+ `request-invariant`（每请求从日志独立重建、逐条严格比对，`DALUO_INVARIANTS=1`）+ 消息构造只做 append。**唯一**改写历史的地方就是压缩（append `compaction/summary` + 遮蔽），它自己也留痕 |
+
+## `G1-40` 锚位拓扑不变量 + 前缀指纹/漂移检测 —— **四项都有，并补一条判据**
+
+- **锚位拓扑**：断点挂在**最后一条有正文的 user/assistant** 上（`withCacheBreakpoint` 会**往回跳过 tool 消息** —— 把 tool 的字符串 content 改成内容块数组是**非法请求**），没得可挂就**原样返回**（不硬塞空文本块）；而投影是只追加的 ⇒ **断点位置随历史增长只会向前**。
+- **前缀指纹**：`prompt/system{toolsFingerprint}`（工具面整体）+ `cache-break.ts` 的 `fingerprintPrompt`（每个工具的 schema **拆两半**：`descriptionHash:parametersHash`，为的是能点名「是哪个工具的**哪一半**变了」）。
+- **漂移检测与归因**：`measuredCacheBreak` / `expectedDropReason` / `sinceLastAssistantMs`（命中掉下来的**归因**，不只是报个数字）+ `session/cache-observability.ts`（稳态命中率与异常信号）。
+- **本片新增判据**（`packages/core/test/llm/cache-breakpoint.test.ts`）：**断点位置随历史增长只向前（不往回跳）** —— 回跳意味着「上一轮缓存好的那段前缀这一轮不再被声明」，缓存从那儿起全废，而这种事在代码评审里几乎看不出来。**变异 2/2 真红**（断点落回第一条 / 断点落在 tool 上）。
+
+## `G1-35` 有损变换的回读标记 —— 三处各有**可执行坐标**，不共用同一个标记
+
+| 有损变换 | 本仓的回读坐标 |
+|---|---|
+| 工具结果溢出 | `<persisted-output>` stub：**绝对路径** + 头尾预览 + 「用 `read_file` 读它」 |
+| 读被预算截断 | `TruncatedReadEnvelope`：`nextOffset` / `totalLines` / `totalTokens` / `remainingLines` + `hint`（按坐标接力**无重叠无空洞**拼回全文） |
+| 压缩 | `compaction/summary`：`summarySource` 四态 + `keepMessages` + **重注清单** + `attachmentsSkipped` |
+
+上游要的是**一个**统一标记（`[artifact:X]`）；本仓是**三种形状、各带坐标**。好处是每种的读回动作都是**具体命令/字段**（不会让模型去猜一个抽象 id），代价是模型要认三种形状。**触发条件**：真出现「模型认不出某种回读坐标」（例如把 envelope 当正文接着推）→ 那时再看要不要收成一个标记，而不是现在就抽象。
+
+## `G1-52` system prompt 作为 surface node（消掉「一个模型可见事实有两个家」）
+
+本仓的形态是**二选一 + 两边都进日志**：
+
+- **一个事实只有一个家**：静态（会话内不变：cwd=起点根 / platform / model / 项目规范）走 `prompt/system`；会变的那一份（当前目录、时间、计划文件路径、上下文用量……）走 `context/injected` 动态块 —— 由 `spec/system-prompt.md` 决策 6 的判据切分；
+- **两边都在日志里**：静态进 `prompt/system`（只在变时追加）、动态进 `context/injected`（整块逐字去重）⇒ 「**模型可见 ⟺ 已记录**」这条硬不变式覆盖了两边（`request-invariant` 每次请求真跑）；
+- 所以本仓**没有**「只在内存里的一家」（那正是上游要消掉的那个问题）。**触发条件**：真出现「同一个事实两处都在说、且两处漂开」的现场 → 那时按决策 6 的判据把它归到唯一一家。
