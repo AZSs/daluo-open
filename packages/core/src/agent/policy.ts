@@ -478,10 +478,24 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           },
         }
       }
+      /**
+       * **改动说明**（`G2-12`，spec/edit-tool.md 演进节）：模型可以给一句话「这次改什么 / 为什么」——
+       * 它唯一的作用就是**进权限确认的文案**（用户手上只有路径与工具名时，看不出自己在批什么）。
+       * `multiedit` 是多文件多处：把每条 `edits[].instruction` 收成一句（去重、有界，别把提问撑爆）。
+       */
+      const 改动说明 = (() => {
+        const 原 = (input as { instruction?: unknown }).instruction
+        if (typeof 原 === 'string' && 原.trim() !== '') return 原.trim()
+        const 条s = (input as { edits?: { instruction?: unknown }[] }).edits
+        if (!Array.isArray(条s)) return ''
+        const 有 = [...new Set(条s.map((e) => (typeof e?.instruction === 'string' ? e.instruction.trim() : '')).filter((x) => x !== ''))]
+        return 有.slice(0, 3).join('；') + (有.length > 3 ? `（另有 ${有.length - 3} 处）` : '')
+      })()
+      const 说明段 = 改动说明 === '' ? '' : `；说明：${改动说明}`
       // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(getProfile(), false)) {
-          return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）`, input, { 可会话记忆: true, 风险档: 'medium' })
+          return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）${说明段}`, input, { 可会话记忆: true, 风险档: 'medium' })
         }
       }
       // 只读路径工具放行时注入 cwd + ro 沙箱（grep/glob 消费）；写工具 input 不动

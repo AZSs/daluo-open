@@ -1356,7 +1356,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G2-09 edit 三态守卫（old==new 拒 / 0 次 not found / 多次 ambiguous）** —— ✅ **已收口（2026-10-13 第 28 批：三态 + read-first 全在）**：`packages/core/src/agent/tools/edit-core.ts` 实测 —— ① **old==new 拒**（`:26`「old_string 与 new_string 相同（无改动），检查是否忘了改 new_string」）；② **0 次 not found**（提示可能文件已变、先 read_file）；③ **>1 次 ambiguous**（提示用 replace_all 或加更多上下文）（`spec/edit-tool.md:55-56`）；外加 **read-before-edit 只读门**（dispatch 层维护「已 read_file 集合」，未读即拒，`spec/edit-tool.md:18`） —— 现状：有（深）；来源：D§1(edit-core.ts:21-38)、2
 - [ ] **G2-10 edit read-before-edit（含「哪些 Bash 查看命令算读过文件」）** —— 现状：不确定；来源：C§1.2、C§1.10#3、C§11.2、2
 - [ ] **G2-11 edit 引号规范化匹配并反向应用到 new_string（保排版风格）** —— 现状：无；来源：G§3#6、1
-- [ ] **G2-12 edit 唯一性约束 + `allow_multiple` + `instruction` 语义描述** —— 现状：不确定；来源：C§5.2、C§11.2、2
+- [x] **G2-12 edit 唯一性约束 + `allow_multiple` + `instruction` 语义描述** —— **已收口（2026-10-14 第 79 批）**：①**唯一性约束**早在（`edit-core.applyEdits`：0 次 not found / >1 次 ambiguous 且给「加更多上下文或 replace_all」的指路）；②**`allow_multiple`** 在本仓叫 `replace_all`（同义，且 `multiedit` 逐条也带）——不做第二个同义开关；③**`instruction` 语义描述**本批补上：`edit` 与 `multiedit` 每条 edit 都收可选 `instruction`（一句话说「这次改什么 / 为什么」），**唯一消费方 = 权限确认文案**（低档位下写文件走 ask；用户手上只有路径与工具名时看不出在批什么）—— `multiedit` 的多条说明**去重 + 上限 3 条 + 余数**，别把提问撑爆（`spec/policy.md` / `spec/edit-tool.md` 的演进节待补）。判据 3 条（说明进 ask / multiedit 收敛 / 工具面真暴露该参数）、**变异 5/5 真红**。 —— 来源：C§5.2、C§11.2、2
 - [ ] **G2-13 结构化补丁工具 `apply_patch`（含 `@@` 上下文定位、EOF 优先）** —— 现状：无；来源：G#9、G§1.2#1、2 ⚠️**已复核剔除**
 - [x] **G2-14 中段截断（head+tail 保留）+ 截断自证（原始 token 数/总行数）**（2026-09-21 已落，见 P0-06） —— 现状：有（浅）D§1 头截断 + 落盘 + 预览；来源：G#10、G§3#11/12、G§1.2#3、2
 - [x] **G2-15 截断附「结论禁区」警告（禁止从残缺输出推断架构）**（2026-09-21 已随 P0-06 落地） —— 现状：无；来源：E§3#10、1
@@ -1397,7 +1397,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G2-50 工具风险分级（low/medium/high × 自主级别）** —— 现状：有（浅）D§5 Guardian 高风险集合是硬编码四元组；来源：C§4.2、1
 - [ ] **G2-51 搜索工具边界参数（respect_git_ignore / max_matches_per_file / total_max_matches）** —— 现状：有（浅）D§1.3 阈值硬编码；来源：C§5.2、C§10.5、1
 - [ ] **G2-52 自文档查询工具（模型可查自身文档）** —— 现状：无；来源：C§5.9、C§11.2、1
-- [ ] **G2-53 plan mode 做成模型可调用的工具（enter/exit_plan_mode）** —— 现状：不确定；来源：C§5.2、C§11.2、1
+- [x] **G2-53 plan mode 做成模型可调用的工具（enter/exit_plan_mode）** —— **已收口（2026-10-14 第 79 批，只读核对）**：本仓**早有**这对工具（`agent/tools/plan.ts` 的 `createEnterPlanModeTool` / `createExitPlanModeTool`，runner 在装配时注册 —— `runner.ts:936-937`），配套还有：plan 模式**只读护栏**（policy 的 plan 分支：只读工具 + 只读安全 bash 放行、其余 deny/ask）、**行为指引**（`PLAN_PROMPT`：三段走 + 计划文件 + 提交前自检）、**计划文件**路径（`<起点根>/.daluo/plans/<sessionId>.md`，动态块里给出）、以及「kick 轮收走探索工具只留收尾工具」的收敛机制。原记「不确定」是把「上游有没有」当成了「本仓有没有」；实测两条都在（判据见 `plan-mode` / `policy-plan-mode` 一组）。 —— 来源：C§5.2、C§11.2、1
 - [ ] **G2-54 专有工具：第二意见推理（oracle）/ 跨库检索（librarian）/ 图像生成（painter）** —— 现状：无；来源：C§9.2、C§9.10#2、C§11.2、1
 - [ ] **G2-55 LSP 编辑后诊断过滤（只报本次编辑相关的诊断，避免全仓噪声）** —— 现状：有（深）D§16 write/edit 后置诊断；来源：E§1.2(lsp/client.ts:262,307)、1
 - [ ] **G2-56 跨进程共享 typecheck 缓存 + 文件锁** —— 现状：无；来源：E§1.2、E§3#6、1
