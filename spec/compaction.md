@@ -485,3 +485,23 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 **判据**：`core/test/session/compaction.test.ts` 3 条（取小 / 至少一条 + 显式全折叠 / **E2E 巨 tool result
 被推出窗口**）+ `context-budget.test.ts` 1 条（缺省 20000、可覆盖、非法 fail loud）。**变异**见
 `TODO-archive/2026-10.md` 的对应批。
+
+---
+
+# 演进（2026-10-14 第 105 批）：压缩族 11 条的逐条核对（只读收口）
+
+一次把 `G1` 里压缩相关的 11 条摆到台面上（每条都给了**今天的证据**；真缺口的给触发条件）。
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G1-13` 阈值是**比例**（缺省 50%）而非绝对 token | **形态不同且更贴风险**：本仓 `threshold = effective − buffer(13k 绝对)`（`context-budget.ts`），与上游 claude-code 的 `AUTOCOMPACT_BUFFER_TOKENS` **同一个口径**。比例口径在**大窗口上白扔上下文**（200k 窗口按 50% 只用 100k）；而真正的风险是「下一轮会长出多少」——那是**绝对余量**能答的问题。**触发条件**：真出现「某 provider 的窗口语义与我们假定不同（例如 input+output 共享）⇒ 比例式更稳」的实测证据 |
+| `G1-14` 阈值作用域可切 total / body_after_prefix | **固定的**：阈值只判**会话历史**（`chatMessages.slice(1)` 口径），并把静态 system + 工具定义作为 `overheadChars` **扣掉**（`request-step.ts` 的注释与实现）—— 因为静态那两块**压不动**，把它们算进阈值只会让触发点提前而**无助于**解决问题。**触发条件**：真出现「静态部分巨大到单独就顶窗口」的现场 |
+| `G1-15` 压缩提示词可换（内联或文件加载） | **可换，走注入**：`compactSession({ summary?, summarize? })`（显式摘要优先，其次注入的 LLM 摘要回调，再次规则兜底）；提示词本体在 `session/compact-prompt.ts`（`SUMMARY_INSTRUCTION`），并且**能用 `budget.enableLlmSummary` 整条关掉**（关了就全走规则摘要）。**没有**「放个文件就换」那条路 —— **触发条件**：真出现「不同产品/租户要各自的压缩提示词」的现场（那时先定「谁读那个文件、怎么定位」） |
+| `G1-16` 压缩前后 hook 可观测（含 manual/auto 区分） | **前后都留痕**：前 = `compaction/reclaim`（`committed` + **7 值 reason 闭集** + estimate 四数）；后 = `compaction/summary`（`summarySource` 四态 + `keepMessages` + **重注清单** + `attachmentsSkipped`）。**auto 侧已分因**（阈值驱动 vs 溢出强压 `force: true` ⇒ `reason: 'forced'`）；**manual 侧当前没有生产者**（CLI/UI 没有「手动压缩」入口）⇒ 如实记，**触发条件**：真做手动压缩入口时再加 `trigger` 字段（今天加一个没有生产者的字段就是空壳）。**插件钩子**（上游 Pre/PostCompact）今天也不做：观测面是**事件**（append-only、可回放、`daluo log`/UI 都看得到）—— 先有观测再谈钩子 |
+| `G1-17` 压缩执行者被建模成**具名 agent** | **不做**：我们的压缩是一次**纯补全**（不是子代理/会话），它的账记在事件里（`summarySource` + reclaim 裁决）。「具名 agent」的价值是「谁干的、可寻址、可单独设权限/预算」—— 单调用形态下没有这个对象。**触发条件**：真需要「压缩由某个具体 agent 干并对它单独设权限/预算」时 |
+| `G1-18` 压缩模型可指定（same 或具体 ID） | **今天的形态 = 同一条 `llm`**（同 provider/model），且**这是有理由的**：①那次调用与主请求**逐字节同提示**（`spec/llm-transport.md` 决策 7 换来的性质）⇒ 它**命中暖前缀缓存**，换个模型会让这次调用不再命中任何缓存；②换模型=另一份定价与另一套提示适配。**触发条件**：真出现「摘要贵得心疼或质量明显不够」的现场（先看成本占比与质量证据） |
+| `G1-25` 压缩后摘要**保真核验**（源-摘要一致性） | **不做 LLM 判官**，我们的替代是结构性的三条：①被压掉的内容**仍在日志里**（压缩只 append；`daluo rewind` / 回放都取得到）；②`summarySource` 四态**如实标注**（`rule-degraded` 与 `rule` 分得开）；③reclaim 闸「只裁不涨」+ 干跑 ≡ 真折叠。**触发条件**：真出现「压完模型答不上压掉的事实」的现场 ⇒ 第一步做**结构化摘要**（点名必须保留的锚点：当前目标 / 未决问题 / 改过的文件），而不是加一个主观打分的判官 |
+| `G1-31` 分提供商压缩策略（cache-preserving/balanced/aggressive）+ 窗口分档 | **窗口分档已在**（`compactBudgetForModel(provider, model, …)`：窗口/保留按**模型**取；`DALUO_LLM_CONTEXT_WINDOW_TOKENS` 可覆盖）；**按提供商分策略不做** —— 只有一个通用形态时那是过早抽象。**触发条件**：真出现「某个 provider 的缓存/窗口语义不同 ⇒ 同一策略明显更差」的**实测差异**（按差异分档，不按厂商名分） |
+| `G1-34` 多策略压缩阶梯（collapse / code-fold / semantic-prune / agent-diet / micro / boundary-archive） | **我们已有的阶梯是四档**：reclaim 闸（先试小回收）→ `compactSession`（摘要 + 保留窗口）→ 规则摘要兜底（LLM 失败）→ 溢出**强压**（撞 400 后 `force`）。**多做几档不做**：每一档都要「压什么 / 怎么压 / 怎么验」三件，而**压错不可回**。**触发条件**：真出现「单一摘要策略在某些会话形态下明显不够」⇒ 先量（`compaction/reclaim` 的 `estimate` 与 `no-reclaim` 计数就是现成的账），再决定加哪一档 |
+| `G1-45` 「系统模型」分层承担压缩与多模态（主 agent / 系统模型 / 专家子代理三层） | **形态不同**：本仓的分层是「主 agent + 子代理/团队/议会」，**压缩是一次纯补全**（不是第三个模型角色）—— 理由同 `G1-18`（暖前缀 + 定价透明）。**触发条件**：同 `G1-18` |
+| `G1-46` **显式拒绝**自动上下文管理（只报告 provider 超限错误） | **已支持「拒绝」这一档**：`request-step` 的自动压缩在 `if (budget && llm)` 之内 —— **不传 `compactBudget` 就完全不自动管**（嵌入方可选）；而我们自己**默认做**自动管理，因为撞窗口 400 是**该轮彻底失败**（用户只看到报错，且不会自愈）。两条路都不静默：不做自动管理的调用方会拿到 provider 的真实错误，做了的那一侧每次都有 `compaction/reclaim` 的账 |
