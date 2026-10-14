@@ -189,11 +189,35 @@ export interface LlmClientRetryOpts {
   streamIdleTimeoutMs?: number
 }
 
-/** Retry-After 头解析：整数秒 → 毫秒；日期/无效 → undefined（退避兜底）。 */
-function parseRetryAfterMs(header: string | null): number | undefined {
-  if (!header) return undefined
-  const n = Number.parseInt(header, 10)
-  return Number.isFinite(n) && n >= 0 ? n * 1000 : undefined
+/**
+ * `Retry-After` 解析（`G7-07`）：**三形态**都要认，认不出才退避兜底（`undefined`）。
+ *
+ * ① `retry-after-ms`（毫秒，OpenAI 的流式错误帧用这个名字）**优先**；
+ * ② `retry-after` 的**整数秒**；③ `retry-after` 的 **HTTP-date**（RFC 7231，算出与 `now` 的差）。
+ *
+ * 为什么三形态都要：服务端**说多久就等多久**是我们的退避纪律——只认整数秒时，另外两种形态会被
+ * 当成「没说要」而落到指数退避（可能比服务端要求的**更短**，于是立刻再撞一次限流；
+ * 或**更长**，白等）。过去的时间点 ⇒ 0（立刻重试），不是负数。
+ *
+ * 导出只为判据直测（纯函数）。
+ */
+export function parseRetryAfterMs(
+  retryAfter: string | null,
+  retryAfterMs: string | null = null,
+  now: number = Date.now(),
+): number | undefined {
+  if (retryAfterMs !== null && retryAfterMs.trim() !== '') {
+    const ms = Number(retryAfterMs.trim())
+    if (Number.isFinite(ms) && ms >= 0) return ms
+  }
+  if (retryAfter === null || retryAfter.trim() === '') return undefined
+  const 原文 = retryAfter.trim()
+  // 整数秒（HTTP 规范里的 delta-seconds）
+  if (/^\d+$/.test(原文)) return Number(原文) * 1000
+  // HTTP-date（RFC 7231 三种格式里最常见的一种 + Date.parse 能认的那些）
+  const t = Date.parse(原文)
+  if (Number.isFinite(t)) return Math.max(0, t - now)
+  return undefined
 }
 
 /** capacity 错（529 负载/429 限流）——模型 fallback 切换触发条件（对齐上游 529 fallback）。 */
@@ -644,10 +668,15 @@ export class LlmClient {
       })
       if (!response.ok) {
         const text = await response.text().catch(() => '')
+        // 可诊断上下文（`G7-34`）：把服务端的 request-id 带上（排障时是唯一能对上服务端日志的把手），
+        // body 只截一段（**不整段回灌**：它可能很长，也可能带不该进日志的内容）。
+        const 请求id = response.headers.get('x-request-id') ?? response.headers.get('request-id')
         throw new LlmHttpError(
           response.status,
-          parseRetryAfterMs(response.headers.get('retry-after')),
-          `LLM request failed: HTTP ${response.status} ${text.slice(0, 200)}`,
+          parseRetryAfterMs(response.headers.get('retry-after'), response.headers.get('retry-after-ms')),
+          `LLM request failed: HTTP ${response.status}`
+            + `${请求id !== null && 请求id !== '' ? ` (request-id: ${请求id})` : ''}`
+            + ` ${text.slice(0, 200)}`,
         )
       }
       return response

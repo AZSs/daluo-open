@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { LlmClient } from '../../src/llm/client.ts'
+import { LlmClient, parseRetryAfterMs } from '../../src/llm/client.ts'
 import type { LlmConfig } from '../../src/llm/env.ts'
 
 /** LlmClient 非流式 chat.completions（spec/llm-transport.md 决策 2：纯网络层，fetch 注入）。 */
@@ -16,6 +16,48 @@ function mockFetchResponse(body: unknown, status = 200): typeof fetch {
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
   ) as unknown as typeof fetch
 }
+
+describe('Retry-After 三形态（G7-07）与失败可诊断上下文（G7-34）', () => {
+  it('★ 解析：`retry-after-ms` 优先；整数秒；HTTP-date；认不出才 undefined', () => {
+    const now = Date.UTC(2026, 9, 14, 12, 0, 0)
+    expect(parseRetryAfterMs(null, '250'), '① 毫秒形态（OpenAI 用这个头名）').toBe(250)
+    expect(parseRetryAfterMs('3', null), '② 整数秒').toBe(3_000)
+    expect(parseRetryAfterMs('3', '250'), '两者都有 ⇒ 毫秒优先').toBe(250)
+    expect(
+      parseRetryAfterMs('Wed, 14 Oct 2026 12:00:02 GMT', null, now),
+      '③ HTTP-date ⇒ 与 now 的差',
+    ).toBe(2_000)
+    expect(parseRetryAfterMs('Wed, 14 Oct 2026 11:59:59 GMT', null, now), '过去的时刻 ⇒ 0（不是负数）').toBe(0)
+    expect(parseRetryAfterMs('soon', null), '认不出 ⇒ undefined（退避兜底）').toBeUndefined()
+    expect(parseRetryAfterMs('', null)).toBeUndefined()
+    expect(parseRetryAfterMs(null, null)).toBeUndefined()
+  })
+
+  it('★ 接线：429 + `retry-after-ms: 1` ⇒ **按它重试**（不落到 ≥500ms 的指数退避）', async () => {
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      return n === 1
+        ? new Response('{"error":"rate limited"}', { status: 429, headers: { 'retry-after-ms': '1' } })
+        : new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock, undefined, { baseDelayMs: 500 })
+    const t0 = Date.now()
+    const r = await client.complete([{ role: 'user', content: 'hi' }])
+    const 用时 = Date.now() - t0
+    expect(r.content).toBe('ok')
+    expect(n, '重试了一次').toBe(2)
+    expect(用时, `服务端说 1ms 就等 1ms（实测 ${用时}ms；若没认这个头会 ≥500ms）`).toBeLessThan(300)
+  })
+
+  it('★ 失败时带上服务端 request-id（排障的唯一把手）+ body 只截一段', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response('{"error":"boom"}', { status: 500, headers: { 'x-request-id': 'req_abc123' } }),
+    ) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock, undefined, { maxRetries: 0 })
+    await expect(client.complete([{ role: 'user', content: 'hi' }])).rejects.toThrow(/request-id: req_abc123/)
+  })
+})
 
 describe('LlmClient.complete', () => {
   it('发正确 URL/header/body，解析 content + reasoning', async () => {
