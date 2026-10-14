@@ -8,6 +8,8 @@
 import { readFile, stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { READ_FILE } from './names.ts'
+import { fileHash } from '../content-hash.ts'
+import { 侧车路径 } from '../tool-result-budget.ts'
 
 /** 单次整读最大字节（照上游 maxSizeBytes 256KB）；超 → 引导 offset/limit 分段读。 */
 export const MAX_READ_BYTES = 256 * 1024
@@ -113,6 +115,25 @@ export const readFileTool: Tool = {
       }
 
       const content = await readFile(path, 'utf8')
+      // **工件完整性校验**（`G2-34` 第四格 / `G2-36`）：溢出产物旁边有落盘时的指纹侧车 ⇒ 比一次。
+      // 比不上的含义是「这份字节不是当初那份」（外部改写 / 磁盘截断 / 手滑覆盖）——那时**必须明说**：
+      // 把脏字节当依据比读不到更坏（上游的 `ArtifactCorruptionError` 就是这条）。侧车不在 ⇒ 照旧读
+      // （老产物 / 普通文件都没有侧车，这条判据只在有的地方生效 —— 不假装能验天下所有文件）。
+      const 侧车 = await readFile(侧车路径(path), 'utf8').then(
+        (t) => JSON.parse(t) as { sha256?: unknown; bytes?: unknown },
+        () => undefined,
+      )
+      if (侧车 !== undefined && typeof 侧车.sha256 === 'string' && 侧车.sha256 !== '') {
+        const 实际 = fileHash(content)
+        if (实际 !== 侧车.sha256) {
+          return {
+            kind: 'error',
+            message:
+              `工件损坏：${path} 的内容与落盘时记下的指纹对不上（记的是 ${侧车.sha256}，现在是 ${实际}）——` +
+              '它可能被外部改写 / 截断。**别拿它当依据**：重跑产生它的那条工具命令（或改用源头文件）再读。',
+          }
+        }
+      }
       // 护栏 3：二进制探测（null byte）——文本工具不读二进制
       if (content.indexOf('\x00') !== -1) {
         return { kind: 'error', message: `文件是二进制（含 null byte），${READ_FILE} 只读文本。` }

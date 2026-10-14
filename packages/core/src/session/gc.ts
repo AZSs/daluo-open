@@ -30,6 +30,12 @@ export interface GcItem {
   bytes: number
   /** 为什么它是候选（给人看的；判据不看文案）。 */
   reason: string
+  /**
+   * **跟着主件一起走的侧车**（`G2-34` 的产物指纹 `<id>.txt.meta.json`）：主件被回收时一起删。
+   * 为什么必须成对：指纹是**主件的属性**（`spec/result-budget.md` 演进节）——主件没了，它单独留着
+   * 既没用、又会在下一轮被当成没形状的垃圾（`shapeOk` 会拒删）。
+   */
+  sidecars?: readonly string[]
 }
 
 export interface GcPlan {
@@ -94,9 +100,23 @@ export async function planSessionGc(cwd: string, opts?: { now?: number }): Promi
     const path = join(toolDir, name)
     const info = await statOrUndefined(path)
     if (info === undefined || !info.isFile()) continue
+    // 指纹侧车（`<id>.txt.meta.json`）：**不单独成项**（它是主件的属性，见 `GcItem.sidecars`）——
+    // 但如果它的主件已经不在（摘了一半），那它就是垃圾，单独收。
+    if (name.endsWith('.meta.json')) {
+      toolResults += 1
+      const 主件 = name.slice(0, -'.meta.json'.length)
+      const 主件还在 = (await statOrUndefined(join(toolDir, 主件))) !== undefined
+      if (主件还在 || 引用.includes(name)) continue
+      items.push({ kind: 'orphan-tool-result', path, bytes: info.size, reason: '指纹侧车的主件已不在（半截产物）' })
+      continue
+    }
     toolResults += 1
     if (引用.includes(name)) continue // 被任何一份日志提到 ⇒ 一个字节都不动
-    items.push({ kind: 'orphan-tool-result', path, bytes: info.size, reason: '没有任何会话日志再提到它（旧会话已删/已归档）' })
+    const 侧车 = join(toolDir, `${name}.meta.json`)
+    items.push({
+      kind: 'orphan-tool-result', path, bytes: info.size, reason: '没有任何会话日志再提到它（旧会话已删/已归档）',
+      ...((await statOrUndefined(侧车)) !== undefined ? { sidecars: [侧车] } : {}),
+    })
   }
 
   const indexDir = join(daluoDirOf(cwd, { create: false }), 'index')
@@ -137,6 +157,14 @@ export async function applySessionGc(plan: GcPlan): Promise<{ removed: number; b
     try {
       const size = await sizeOf(item.path)
       await rm(item.path, { force: true })
+      // 侧车与主件**同批删**（各自仍要过一次形状门：`.daluo/` 下 + `.meta.json` 后缀）
+      for (const 侧车 of item.sidecars ?? []) {
+        if (!侧车形状Ok(侧车)) {
+          refused.push(侧车)
+          continue
+        }
+        await rm(侧车, { force: true }).catch(() => undefined)
+      }
       removed += 1
       bytes += size
     } catch {
@@ -146,11 +174,19 @@ export async function applySessionGc(plan: GcPlan): Promise<{ removed: number; b
   return { removed, bytes, refused, failed }
 }
 
+/** 侧车的形状门（比主件更窄：只在 `.daluo/tool-results/` 下的 `.meta.json`）。 */
+function 侧车形状Ok(path: string): boolean {
+  const 规范化 = path.split('\\').join('/')
+  return 规范化.includes('/.daluo/tool-results/') && 规范化.endsWith('.meta.json')
+}
+
 /** 形状校验：路径必须落在 `.daluo/` 下，且后缀与它声明的类别相符。 */
 function shapeOk(item: GcItem): boolean {
   const 规范化 = item.path.split('\\').join('/')
   if (!规范化.includes('/.daluo/')) return false
-  if (item.kind === 'orphan-tool-result') return 规范化.includes('/.daluo/tool-results/') && 规范化.endsWith('.txt')
+  if (item.kind === 'orphan-tool-result') {
+    return 规范化.includes('/.daluo/tool-results/') && (规范化.endsWith('.txt') || 规范化.endsWith('.meta.json'))
+  }
   if (item.kind === 'disposable-index') return 规范化.includes('/.daluo/index/') && /\.sqlite(-wal|-shm)?$/.test(规范化)
   return ATOMIC_TEMP.test(规范化)
 }

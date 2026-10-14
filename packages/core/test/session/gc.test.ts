@@ -126,3 +126,35 @@ describe('maybeAutoGc：24h 节流 + 只做便宜的两类（让路）', () => {
     expect((await maybeAutoGc(cwd)).ran).toBe(true)
   })
 })
+
+describe('指纹侧车跟着主件走（G2-34/G2-36 的产物指纹）', () => {
+  it('★ 孤儿产物被收时**侧车一起收**；被引用的产物与它的侧车都不动', async () => {
+    const cwd = await tempCwd()
+    await fixture(cwd, { referenced: ['keep.txt'], orphans: ['gone.txt'] })
+    const toolDir = join(cwd, '.daluo', 'tool-results')
+    // 两个产物各带一份指纹侧车
+    await writeFile(join(toolDir, 'gone.txt.meta.json'), '{"sha256":"aaaa","bytes":1,"lines":1}\n', 'utf8')
+    await writeFile(join(toolDir, 'keep.txt.meta.json'), '{"sha256":"bbbb","bytes":1,"lines":1}\n', 'utf8')
+    const plan = await planSessionGc(cwd)
+    const 收 = plan.items.find((i) => i.path.endsWith('gone.txt'))!
+    expect(收.sidecars, '侧车要挂在主件上（不当独立条目）').toEqual([join(toolDir, 'gone.txt.meta.json')])
+    const 结果 = await applySessionGc(plan)
+    expect(结果.removed).toBeGreaterThan(0)
+    expect(结果.refused, '侧车与主件都过形状门 ⇒ 不该有拒删').toEqual([])
+    await expect(stat(join(toolDir, 'gone.txt'))).rejects.toThrow()
+    await expect(stat(join(toolDir, 'gone.txt.meta.json')), '主件没了侧车也得走').rejects.toThrow()
+    await expect(stat(join(toolDir, 'keep.txt.meta.json')), '被引用的产物连侧车一起留着').resolves.toBeTruthy()
+  })
+
+  it('★ 半截产物（侧车在、主件已不在）⇒ 单独收（不留无形状的垃圾）', async () => {
+    const cwd = await tempCwd()
+    await fixture(cwd, { referenced: [], orphans: [] })
+    const toolDir = join(cwd, '.daluo', 'tool-results')
+    await writeFile(join(toolDir, 'half.txt.meta.json'), '{"sha256":"cccc"}\n', 'utf8')
+    const plan = await planSessionGc(cwd)
+    expect(plan.items.some((i) => i.path.endsWith('half.txt.meta.json'))).toBe(true)
+    const 结果 = await applySessionGc(plan)
+    expect(结果.refused).toEqual([])
+    expect(结果.removed).toBeGreaterThan(0)
+  })
+})
