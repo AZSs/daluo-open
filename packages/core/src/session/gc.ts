@@ -15,10 +15,12 @@
  * **绝不入候选**（判据钉住）：`sessions/`（真相）、`snapshots/`（回退数据）、`memory.jsonl`（项目记忆）、
  * `worktrees/`（真 git 工作树，用户可能正拿着它干活）。
  */
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { daluoDirOf, sessionsDirOf, toolResultsDirOf } from './project-paths.ts'
+import { 删目录并核实, type 删除器 } from '../workspace/delete.ts'
 import { safeSideChannel } from './storage/side-channel.ts'
 import { 读会话文本, 是会话日志名 } from './compress.ts'
 
@@ -144,7 +146,11 @@ export async function planSessionGc(cwd: string, opts?: { now?: number }): Promi
  * 动手删。**先校验后副作用**：每条都要**重新确认形状**（在 `.daluo/` 下、且与它那一类的后缀相符），
  * 不符的一律拒 —— 这样即使 plan 是别处来的（或手改的），也删不掉 `.daluo/` 之外的东西。
  */
-export async function applySessionGc(plan: GcPlan): Promise<{ removed: number; bytes: number; refused: string[]; failed: string[] }> {
+export async function applySessionGc(
+  plan: GcPlan,
+  /** 删除器接缝（`G2-43`）：判据注入「返回了但没删掉」的假删除器，验「核实」那一步真的在。 */
+  opts: { 删除?: 删除器 } = {},
+): Promise<{ removed: number; bytes: number; refused: string[]; failed: string[] }> {
   let removed = 0
   let bytes = 0
   const refused: string[] = []
@@ -156,14 +162,21 @@ export async function applySessionGc(plan: GcPlan): Promise<{ removed: number; b
     }
     try {
       const size = await sizeOf(item.path)
-      await rm(item.path, { force: true })
+      // **删完核实**（`G2-43`）：`rm` 有「静默不删」的坏法（上游实测：Windows + 中文路径），
+      // 而这份报告是给人看的 —— 把「还在」计进 `removed` 就是假话。核不过 ⇒ 记 `failed`（路径如实列出）。
+      const 删了 = await 删目录并核实(item.path, opts.删除 !== undefined ? { 删除: opts.删除 } : {})
+      if (!删了) {
+        failed.push(item.path)
+        continue
+      }
       // 侧车与主件**同批删**（各自仍要过一次形状门：`.daluo/` 下 + `.meta.json` 后缀）
       for (const 侧车 of item.sidecars ?? []) {
         if (!侧车形状Ok(侧车)) {
           refused.push(侧车)
           continue
         }
-        await rm(侧车, { force: true }).catch(() => undefined)
+        const 侧车删了 = await 删目录并核实(侧车, opts.删除 !== undefined ? { 删除: opts.删除 } : {})
+        if (!侧车删了) refused.push(侧车) // 同上：没删掉就如实报，不装作它走了
       }
       removed += 1
       bytes += size

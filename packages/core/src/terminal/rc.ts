@@ -17,7 +17,8 @@
  *   不会被加载（要加载就得把 `.zshenv` 也搬过来，那是另一件事）。
  * - 认不出/没有 `$SHELL`：回退 `/bin/bash`（同 bash 那条路）。
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { 删目录并核实 } from '../workspace/delete.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -134,12 +135,12 @@ export async function prepareShellLaunch(input: {
   }
 }
 
-/** 会话收尾：删掉临时 rc 目录（尽力而为）。 */
+/** 会话收尾：删掉临时 rc 目录（**尽力而为，但删不掉要说出来** —— `G2-43`）。 */
 export async function cleanupShellLaunch(launch: { rcDir?: string }): Promise<void> {
   if (launch.rcDir === undefined) return
-  try {
-    await rm(launch.rcDir, { recursive: true, force: true })
-  } catch {
-    /* 删不掉就算了（临时目录由系统收） */
+  const 删了 = await 删目录并核实(launch.rcDir)
+  if (!删了) {
+    // 临时目录由系统收，不是致命错；但「以为删了其实还在」是另一回事（尤其路径含中文时的静默失败）
+    process.stderr.write(`[daluo] 临时 shell rc 目录没删掉：${launch.rcDir}（临时目录由系统回收，可忽略；如需排查见 spec/project-paths.md 演进节）\n`)
   }
 }

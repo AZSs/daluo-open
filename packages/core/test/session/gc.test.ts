@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -156,5 +157,17 @@ describe('指纹侧车跟着主件走（G2-34/G2-36 的产物指纹）', () => {
     const 结果 = await applySessionGc(plan)
     expect(结果.refused).toEqual([])
     expect(结果.removed).toBeGreaterThan(0)
+  })
+
+  it('★ 删完核实（G2-43）：`rm` 返回了但没删掉 ⇒ 计 **failed**，绝不说成 removed', async () => {
+    const cwd = await tempCwd()
+    await fixture(cwd, { referenced: [], orphans: ['stuck.txt'] })
+    const plan = await planSessionGc(cwd)
+    expect(plan.items.some((i) => i.path.endsWith('stuck.txt'))).toBe(true)
+    // 注入「返回了但没删掉」的删除器 —— 正是上游那类静默失败的形状（本机造不出来，就用接缝造）
+    const 结果 = await applySessionGc(plan, { 删除: async () => {} })
+    expect(结果.removed, '没删掉就不许计 removed').toBe(0)
+    expect(结果.failed.some((p) => p.endsWith('stuck.txt')), '要如实列进 failed').toBe(true)
+    expect(existsSync(join(cwd, '.daluo', 'tool-results', 'stuck.txt'))).toBe(true)
   })
 })
