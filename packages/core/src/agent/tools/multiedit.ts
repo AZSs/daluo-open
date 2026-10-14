@@ -4,9 +4,10 @@
  * 阶段2 顺序写盘（个别写失败 → 如实报告「已应用 N 个文件，X 失败」，不谎称全成功）。
  * 与 edit 共享 edit-core.applyEdits 引擎。fileAccess.op='edit'（read-first + 防陈旧 + 后置诊断）；pathScoped（多文件 cwd 白名单）。
  */
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { EDIT, MULTIEDIT, READ_FILE } from './names.ts'
+import { 串行写, 原子写文件 } from './atomic-write.ts'
 import { applyEdits, type EditOp } from './edit-core.ts'
 
 export const multieditTool: Tool = {
@@ -74,12 +75,13 @@ export const multieditTool: Tool = {
       applied.set(e.path, { text: r.text, count: (applied.get(e.path)?.count ?? 0) + r.count })
     }
 
-    // 阶段2：顺序写盘（部分失败如实报告）
+    // 阶段2：顺序写盘（部分失败如实报告）。写盘走**原子写 + 同路径串行**（`G2-38/39`，spec/file-write.md）：
+    // 半截文件与「两个调用各读同一份底稿」这两件事在用户文件上同样不该发生。
     let written = 0
     let failed = 0
     for (const [path, r] of applied) {
       try {
-        await writeFile(path, r.text, 'utf8')
+        await 串行写(path, async () => { await 原子写文件(path, r.text) })
         written += 1
       } catch {
         failed += 1

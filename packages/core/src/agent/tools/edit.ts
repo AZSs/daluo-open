@@ -3,10 +3,11 @@
  * （0 次 not found / >1 次 ambiguous 提示 / replace_all 全换）。
  * 工具本身纯函数（不感知 read-first 门——门在 dispatch 层）。
  */
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { EDIT, READ_FILE } from './names.ts'
 import { applyEdits } from './edit-core.ts'
+import { 串行写, 原子写文件 } from './atomic-write.ts'
 
 export const editTool: Tool = {
   name: EDIT,
@@ -35,22 +36,23 @@ export const editTool: Tool = {
     const newString = input.new_string as string
     const replaceAll = input.replace_all === true
 
-    let content: string
+    // **读-改-写整段进串行段**（`G2-39`，spec/file-write.md）：两个 edit 同时改同一文件时，
+    // 各自「读同一份底稿 → 整份写回」会把对方那次改动整段丢掉（lost update），而两边都报成功。
+    let 结果: { kind: 'ok' } | { kind: 'error'; message: string }
+    let 处数 = 0
     try {
-      content = await readFile(path, 'utf8')
+      结果 = await 串行写(path, async () => {
+        const content = await readFile(path, 'utf8')
+        const r = applyEdits(content, [{ old_string: oldString, new_string: newString, replace_all: replaceAll }])
+        if (!r.ok) return { kind: 'error' as const, message: `edit: ${r.message}` }
+        处数 = r.count
+        await 原子写文件(path, r.text)
+        return { kind: 'ok' as const }
+      })
     } catch (error) {
-      return { kind: 'error', message: `edit: 无法读取 ${path}（${error instanceof Error ? error.message : String(error)}）` }
+      return { kind: 'error', message: `edit: 读写 ${path} 失败（${error instanceof Error ? error.message : String(error)}）` }
     }
-
-    const result = applyEdits(content, [{ old_string: oldString, new_string: newString, replace_all: replaceAll }])
-    if (!result.ok) {
-      return { kind: 'error', message: `edit: ${result.message}` }
-    }
-    try {
-      await writeFile(path, result.text, 'utf8')
-    } catch (error) {
-      return { kind: 'error', message: `edit: 写入失败（${error instanceof Error ? error.message : String(error)}）` }
-    }
-    return { kind: 'success', output: `已替换 ${result.count} 处` }
+    if (结果.kind === 'error') return { kind: 'error', message: 结果.message }
+    return { kind: 'success', output: `已替换 ${处数} 处` }
   },
 }

@@ -6,7 +6,7 @@
  */
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
@@ -525,6 +525,25 @@ export async function executeCall(
  * 工具结果是不是「失败」（`G8-30` 的批边界要用同一个判据 —— 单一来源，别在两处各写一遍）。
  * 口径 = 「输出是个对象且带 `error` 键」（既有进度外发的 `ok` 就是它）。
  */
+/**
+ * 这条调用要写哪些路径（**同一批重复写检测**用；`G2-37`）：只有声明了写类 `fileAccess` 的工具算，
+ * 路径按 `resolve` 归一（策略层已经把单路径工具的相对路径改写成绝对；软链别名那种极角落交给
+ * `G2-39` 的串行队列兜 —— 这里的目的是把**同一批的明显冲突**摆到模型面前，不是做完备的路径同一性判定）。
+ */
+function 本批写目标s(call: { toolName: string; input: unknown }, tools: ToolRegistry): string[] {
+  const meta = tools.get(call.toolName)?.fileAccess
+  if (meta?.op !== 'write' && meta?.op !== 'edit') return []
+  const input = (call.input ?? {}) as Record<string, unknown>
+  const 目标s: string[] = []
+  if (typeof input.path === 'string' && input.path !== '') 目标s.push(resolve(input.path))
+  if (Array.isArray(input.edits)) {
+    for (const e of input.edits as { path?: unknown }[]) {
+      if (typeof e?.path === 'string' && e.path !== '') 目标s.push(resolve(e.path))
+    }
+  }
+  return 目标s
+}
+
 export function toolResultFailed(output: unknown): boolean {
   return output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>)
 }
@@ -609,15 +628,35 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       // 批的**开始时刻**（`G8-30`）：批边界事件要记「这批是什么时候开跑的」（与 tool/result 的 ts 一起
       // 就能看出「并发还是串行」——串行的批，其结果的 ts 会明显晚于 startedAt）。
       const 批开始 = new Date().toISOString()
-      const executions = await mapWithConcurrency(calls, maxConcurrency, (call) =>
-        executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
+      /**
+       * **同一批里重复写同一路径**（`G2-37`，spec/file-write.md）：同一批的调用是**并发**跑的，
+       * 两个写同一个文件的调用会各自「读 → 算 → 写」于对方落盘之前 —— 后写的把先写的成果整段丢掉，
+       * 而**两边都报成功**。串行队列（`G2-39`）只保证不互相截断，结果仍是「一方覆盖另一方且两边都成功」；
+       * 那种状态模型没法自查，所以这里**直接拒**后出现的那个（并点名是同一批的冲突）。
+       */
+      const 本批写过的 = new Set<string>()
+      const executions = await mapWithConcurrency(calls, maxConcurrency, (call) => {
+        const 目标s = 本批写目标s(call, tools)
+        const 重复 = 目标s.find((p) => 本批写过的.has(p))
+        if (重复 !== undefined) {
+          return Promise.resolve({
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            output: {
+              error: `同一批里有另一个调用也要写 ${重复}：这条被拒（两个调用并发跑，后写的会整段盖掉先写的，而两边都会报成功）。先按那条的结果读回文件，再改这一处。`,
+              code: 'duplicate-write-in-batch',
+            },
+          })
+        }
+        for (const p of 目标s) 本批写过的.add(p)
+        return executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
         }, ctx.askPermission, ctx.sessionGrants, ctx.permissionOrigin,
         // 会话工作目录现取自**日志 fold**（单一来源）：`ctx.workspace.cwd` 是本次 run 的**起点根**，
         // 切过目录之后它就过期了 —— 这里传的是「执行基点」，两者不是一回事（`G3-43`）。
-        当前工作目录(log.state, ctx.workspace?.cwd)),
-      )
+        当前工作目录(log.state, ctx.workspace?.cwd))
+      })
 
       // **批边界落日志**（`G8-30`，`spec/parallel-tools.md` 演进）：`mapWithConcurrency` 的分组**只活在内存里**
       // （tool/result 是执行完**串行** append 的）⇒ 事后问「哪些调用是一起跑的」谁也答不上来。
