@@ -81,6 +81,24 @@ describe('工具结果的图进请求：能力门 + 上限 + 如实跳过', () =
     expect(entry.skippedNote, '说清是**张数**上限').toContain('张数上限')
   })
 
+  it('★ 共享预算**先给最近的图**：跨工具结果超张数时，被挤掉的是**最旧**那张（`G1-30` 的对偶）', async () => {
+    // 上游 dsh 的 image-offload 卸载的是**最早的**图；我们没有「历史里堆积的字节」可卸（事件只记路径），
+    // 但共享预算一样要选先给谁 —— 选错方向就会出现「模型刚截的图没附上，第一轮的旧图倒附上了」。
+    const 五次 = ['c1', 'c2', 'c3', 'c4', 'c5']
+    const state = {
+      messages: [{ role: 'assistant', content: 五次.map((id) => ({ type: 'tool-call', toolCallId: id, toolName: 'shot', input: {} })) }],
+      toolCalls: new Map(五次.map((id) => [id, { toolCallId: id, toolName: 'shot', input: {}, output: '已截图', images: [图(`/n/${id}.png`)] }])),
+      todos: [],
+      planMode: false,
+    } as unknown as FoldedSession
+    const plan = await planToolImages(state, { vision: true, maxCount: 4, read: async () => Buffer.from([1]) })
+    expect(plan.get('c1')?.dataUrls, '最旧那张先被挤掉').toEqual([])
+    expect(plan.get('c1')?.skippedNote, '挤掉也要如实说（且说清是张数上限）').toContain('张数上限')
+    for (const id of ['c2', 'c3', 'c4', 'c5']) {
+      expect(plan.get(id)?.dataUrls, `${id}（较新的）应当在预算内`).toHaveLength(1)
+    }
+  })
+
   it('★ 单张体积上限：超了就不附（不缩图），并如实说', async () => {
     const 大 = TOOL_IMAGE_MAX_BYTES + 1
     const 大图 = [图('/y/big.png', 大)]

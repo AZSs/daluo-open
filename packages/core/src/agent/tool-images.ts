@@ -6,6 +6,9 @@
  *    没声明就一张都不发，并留一行说明——宁可模型知道「这次没图」，也不让它以为自己看过。
  * ② 字节**从 artifact 文件读**（事件里只记了路径）：文件被清掉/读不动 ⇒ 如实说、不发图。
  * ③ 与 `output` 无关：图引用是事件里 `images` 字段，预算那一步动不了它。
+ * ④ 共享预算**按「最新优先」分配**（`G1-30` 的对偶）：上游 dsh 的 image-offload 把**最早的**图卸载成占位；
+ *    我们这边没有「历史里堆积的图字节」可卸载（事件只记路径），但共享预算同样要选先给谁 ——
+ *    先给**最近的**（模型最可能问的就是「我刚看的那张」），**最旧的先被挤掉**并如实说明。
  */
 import { readFile } from 'node:fs/promises'
 
@@ -47,7 +50,9 @@ export async function planToolImages(
   let 已附 = 0
   let 已附字节 = 0
 
-  for (const [toolCallId, call] of state.toolCalls) {
+  // **反序摊**（新 → 旧）：预算先给最近的工具结果，最旧的图先被挤掉（见文件头④）。
+  // 返回的 Map 只按 key 取用，顺序不影响消费方。
+  for (const [toolCallId, call] of [...state.toolCalls.entries()].reverse()) {
     const images = call.images ?? []
     if (images.length === 0) continue
     // 模型没声明视觉：**一张都不读、都不发**，只留说明（省一次读盘，也让模型知道图在哪、怎么开）
