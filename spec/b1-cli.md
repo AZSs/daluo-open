@@ -172,7 +172,8 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 要看「这一轮用的哪个模型、烧了多少 token、缓存为什么断」得去翻会话日志（`daluo log`）或自己 parse `stream-json`。
 
 - **落法：只复用既有信号，不新开诊断源。** 那些事实**已经**在事件流里（`message/assistant.model` / `.usage`、
-  `prompt/cache-break`、`session/model-changed`）。`--debug` 走 `RunInput.onEvent`——**与 `--output-format stream-json`
+  `prompt/cache-break`、`session/model-changed`、以及 2026-10-14 追加的 `compaction/summary.summarySource`
+  ——**压缩降级**那一档，`G1-43`）。`--debug` 走 `RunInput.onEvent`——**与 `--output-format stream-json`
   用的是同一条接缝**——把它们翻成一行一条写 **stderr**（`packages/cli/src/debug-channel.ts` 是纯格式化器，可单测）。
 - **两条硬边界（有意）**：
   ① **不出正文 / 思维链**——只出模型名、token 计数、缓存断裂的**指纹**；调试通道一旦能出内容，它就成了泄漏面。
@@ -180,8 +181,9 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
      而本仓明令禁止同一语义两张表（`spec/session-log-inspect.md` 的同一条理由）。
 - **通道卫生**：诊断行**只写 stderr**。与 `stream-json` **可叠加**（那条仍只写 stdout）；`text` 档 stdout 逐字不变。
 - **缺省关**：不开 `--debug` 时**一行都不多**（阴性对照已入判据）。
-- **判据**：`packages/cli/test/debug-channel.test.ts`（5 条：模型 + 计数、含缓存命中；**不出正文**；没账不编；
-  模型切换 / 缓存断裂各一行；其余事件不发声）+ `packages/cli/test/debug-e2e.test.ts`（**真子进程**：`[debug]` 只在 stderr、
+- **判据**：`packages/cli/test/debug-channel.test.ts`（6 条：模型 + 计数、含缓存命中；**不出正文**；没账不编；
+  模型切换 / 缓存断裂各一行；**压缩降级才出声**（`rule-degraded` 报一行，`rule`/`llm`/`explicit`/缺字段一律不报）；
+  其余事件不发声）+ `packages/cli/test/debug-e2e.test.ts`（**真子进程**：`[debug]` 只在 stderr、
   stdout 干净、不开 `--debug` 时零行）+ `packages/cli/test/chat.test.ts` 一条（`chatLoop` 直驱：
   诊断写**调试出口**、不进正常输出 `write`）。
 - **覆盖面（2026-10-13 追加）**：`daluo run`（真子进程判据）与 **`daluo chat`**（`chatLoop` 直驱判据）都已接。

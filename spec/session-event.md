@@ -337,6 +337,8 @@ compaction 是**首个按契约演进法则加入的事件**（非 v1 最小集�
 
 - 加成员不改 v1 五事件——**演进防线测试保证老 fixture 仍绿**（spec Testing ④）。
 - 新代码读老日志（无 compaction 事件）→ 正常；新日志读（含 compaction）→ fold 处理之（见 spec/fold.md + compaction.md）。
+- **后续加的字段**（都是可选 ⇒ 零迁移，逐条在 `spec/compaction.md` 演进节）：`attachments` / `attachmentsSkipped`
+  （P0-2 压缩后重注文件）、`summarySource`（`G1-43` 摘要来源四态：`explicit` / `llm` / `rule` / `rule-degraded`）。
 
 ## 演进加入：session/model-changed 事件（2026-09-16）
 

@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4151,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1263,
-    "packages/core/src/session/event/schema.ts": 1111,
+    "packages/core/src/session/event/schema.ts": 1121,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -99,6 +99,13 @@
       "from": 7366,
       "to": 7373,
       "reason": "G3-23 第 1 件：平铺视图 flatRows 的排序键从 lastActiveMs 改成 createdAtMs（+5 行：并列按文件名码点序，排序确定性）+ 注释同步（+2）。前端与后端同一把键，否则两档视图顺序会互相矛盾。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1111,
+      "to": 1121,
+      "reason": "G1-43 压缩降级路径主动披露（spec/compaction.md 演进）：compaction/summary 新增可选 `summarySource`（+1 行字段 + 9 行契约注释：explicit / llm / rule / rule-degraded 四态，其中「降级」与「常规规则兜底」**分成两个值** —— 合一个值读侧就分不出「这次坏掉了」还是「本来没用 LLM」，那正是 G10-25 那条纪律）。字段可选 ⇒ 既有日志零迁移。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

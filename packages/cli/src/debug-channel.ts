@@ -13,7 +13,7 @@ import type { SessionEvent } from '@daluo/core'
 
 /**
  * 事件 → 调试行；**没什么可说的就返回 `undefined`**（调用方据此不打印）。
- * 只认三类：assistant（模型 + 计数）、模型切换、缓存断裂。
+ * 只认四类：assistant（模型 + 计数）、模型切换、缓存断裂、**压缩降级**（`G1-43`）。
  */
 export function debugLine(event: SessionEvent): string | undefined {
   switch (event.type) {
@@ -34,6 +34,10 @@ export function debugLine(event: SessionEvent): string | undefined {
     case 'prompt/cache-break':
       // 指纹或名字（before/after 本就是指纹/名字——正文按 prevSystemSeq 回日志取，这里刻意不带）
       return `缓存断裂 · ${event.findings.map((f) => `${f.field} ${f.before}→${f.after}`).join('；')}`
+    case 'compaction/summary':
+      // **只报降级那一档**（`G1-43`）：`rule-degraded` = 给了 LLM 摘要但它不可用、回落规则兜底。
+      // 正常的规则兜底（压根没用 LLM）**不报** —— 它是常规路径，报它只会刷屏、淹没真信号。
+      return event.summarySource === 'rule-degraded' ? '压缩降级 · 规则摘要（LLM 摘要不可用）' : undefined
     default:
       return undefined
   }
