@@ -94,6 +94,12 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 - **append-only 不可变**：已写事件永不改。需求变化 → 新增事件类型，不动旧事件。
 - **只读向前兼容**：schema 演进只允许「加可选字段 / 加 union 成员」。老日志在新代码下必须仍可 parse——**每个既有事件 fixture 永远绿**是测试防线。
 - **破坏性变更唯一通道 = compaction**：语义级变更借 compaction 物理重写日志时整体 bump schema-version，同一次原子迁移。事件本身不带版本号——zod union 能 parse 就是兼容版本。
+  > **2026-10-14 补证（dsh 精读）**：dsh 已经**走到了这一步之后** —— 它有一套 `SESSION_FORMAT_VERSION` +
+  > **v3 → v4 迁移**（`assertV4RowAdmission` / `assertReleasedV4Relationships`：**行级准入断言** +
+  > **已发布关系断言**）+ **读不了就拒绝**（`sessionFormatVersionRefusal` / `SessionFormatUnsupportedMigrationError`）
+  > + 一份 format **catalog**（`packages/session/session-persistence-jsonl/src/format.ts:10-30`）。
+  > 本仓「上线前不适用」的裁定**不变**（无存量日志），但**届时的底稿已经有了**：迁移要带**两类断言**，
+  > 且「读不了」必须是**具名拒绝**而不是静默降级。
 - 禁止：改既有字段为必填 / 换类型 / 复用旧 type 改语义。
 - **适用前提：该事件已有沉淀日志**。法则保护的是「已写到磁盘、可能被用户持有」的历史数据。
   **上线前（无任何存量日志）不适用**——此时字段可自由重命名/重构，不必为不存在的兼容性设计兼容层。
