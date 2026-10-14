@@ -13,7 +13,7 @@
 
 ### 决策记录（wayfinder ticket 01 + 02 实现决策）
 
-- edit = 简单精确替换（对齐 sirius edit.ts / Claude Code）。不引入 multiedit/apply_patch（多文件批量用多次顺序 edit）。
+- edit = 简单精确替换（对齐 sirius edit.ts / Claude Code）。**这句话里的「不引入 multiedit」已经被本仓自己的实践推翻**：`multiedit` 后来落了（批3 `73d783c`，多文件多条、按序应用、先全量校验再写）—— 保留这句是为了留痕，不要再拿它当依据（`apply_patch` 仍然不做，见文末演进节）。
 - **edit 只管改**：无 view（read_file 读 / edit 改 / write_file 整写，职责清晰）。
 - **read-first 只读门**：dispatch 层维护「已 read_file 集合」——read_file 成功记 path；edit 检查 path ∈ readSet，否则 error「需先 read_file」。不跟踪 write 覆盖（过期靠 old_string 唯一匹配天然防——write 后 old_string 不在→not found、在→内容匹配安全）。
 
@@ -185,3 +185,45 @@ old_string 出现 3 次（ambiguous）——位置：第 1 行、第 3 行、第
 
 **判据**：`edit-cascade.test.ts` 新增 2 条（歧义点位置：精确那一路 + 降级那一路；命中太多时列前 10 +
 说总数），**变异 4/4 真红**（不点位置 / 降级那一路不点 / 不截断 / 行号算错）。
+
+---
+
+# 演进（2026-10-14 第 100 批）：结构化编辑与视图工具三件的裁定（`G2-30`，只读核对）
+
+条目是「str-replace-editor / notebook-edit / codesearch 三件」。核对后的结论：**三件都有本仓的对应物
+或既有裁定**，本片把它们逐条摆到台面上（顺带修掉上面那句 spec drift）。
+
+## 一、str-replace-editor（上游是**一个**多命令编辑器：`view`/`create`/`str_replace`/`insert`/`undo_edit`）
+
+本仓**刻意**把它拆成职责清晰的三个工具（`spec/edit-tool.md` 决策记录：**edit 只管改**）：
+
+| 上游命令 | 本仓对应物（证据） |
+|---|---|
+| `view` | `read_file`（+ 大文件 offset/limit 分段、结果预算、二进制/编码如实标注） |
+| `create` | `write_file`（+ read-first 门、原子写、同路径串行） |
+| `str_replace` | `edit`（唯一匹配 + **五级降级寻址** `G2-07` + 相似度指路 `G2-08`）、`multiedit`（多文件多条） |
+| `insert`（按**行号**插入） | **不做**：行号会漂（前面插一行，后面全挪），而本仓用**锚点**（`old_string` 唯一命中）定位 —— 同一件事更稳的写法；真需要「在某行前插」就把它写成一条 edit（锚点 = 那一行本身） |
+| `undo_edit` | **不做**（工具面）：模型自己知道刚写了什么，改回去就是一条 edit；**用户面**另有两条真路径 —— `daluo rewind`（快照回退）与 `daluo session revert`（对话 + 文件一起回到某条消息） |
+
+## 二、notebook-edit（`.ipynb` 的按 cell 编辑）
+
+**不做**（与 `apply_patch` 同一条既有裁定：`spec/compat-sirius.md` 的对账表明写「apply_patch/notebook 不做」）：
+
+- `.ipynb` **就是 JSON 文本** —— `read_file` 读得到、`edit`/`multiedit` 改得了（`G2-23` 那片核过）；
+- 按 cell 的结构化编辑=**又一套格式**（cell 数组、`source` 是字符串数组、执行计数、输出块），多一套就多一类「模型写得像但跑不通」的错误；
+- **触发条件**：真出现「模型反复把 `.ipynb` 改坏（JSON 语法错 / source 数组形状错）」的现场 → 第一步是**写前校验**（改完立刻 `JSON.parse` 验一次并在失败时如实报），不是新工具。
+
+## 三、codesearch（代码检索）
+
+**已覆盖**，且比「一个搜索框」分得更清：
+
+| 面 | 本仓工具 |
+|---|---|
+| 文本检索（正则/字面量、含 gitignore 与每文件上限） | `grep`（rg 优先 + 纯 Node 兜底，`G2-51`） |
+| 文件名/路径检索 | `glob` |
+| **符号与依赖结构**（模块导出符号 / 依赖谁 / 谁依赖它 / 从符号追踪 import 链） | `repo_graph`（`spec/code-graph.md`：派生索引 + `stats`/`module`/`who-imports`/`flow`，引用带 `文件:行号`，闸可验） |
+| 历史会话检索 | `session_search`（含派生检索索引） |
+
+上游那个 codesearch 是**外部服务**形态（把代码片段发出去做语义检索）—— 本仓零依赖取向不引；
+**触发条件**：真出现「`grep`+`repo_graph` 都答不出、且必须是语义检索」的现场时再谈（那时先量一次
+「到底缺的是哪类问题」）。
