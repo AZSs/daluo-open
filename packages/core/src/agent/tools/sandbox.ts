@@ -16,7 +16,8 @@
  * 缺口可见才可能被决定，日志里一行警告不够。
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { defaultShell } from './shell.ts'
 
 export type SandboxKind = 'seatbelt' | 'bwrap' | 'unshare' | 'none'
@@ -525,6 +526,22 @@ export interface SandboxOptions {
  * 禁写（沙箱写黑名单逃逸）。**fail loud**：不静默降级、也不自行尝试转义（安全边界上「转义写错」等于
  * 「看着安全」；这种路径在真实仓库里不存在）。
  */
+/**
+ * **解析符号链接**（`2026-10-14` 真跑探针的教训）：SBPL 的 `subpath` 比对发生在**解析之后**
+ * —— 规则里写 `/var`、`/etc`、`/tmp` 这类**符号链接**时，它比对的是 `/private/*`，于是规则**空转**。
+ * 对 deny 来说空转 = **该挡的没挡住**（实测：`(subpath "/var")` 下写 `/var/tmp/x` 成功）；
+ * 对 allow 来说空转 = 该放行的没放行（本片改 `$TMPDIR` 豁免时**我自己又踩了一次**，
+ * 因为 `tmpdir()` 返回的也是未解析的 `/var/folders/...`）。
+ * 解析失败（路径还不存在）⇒ 回落原串（deny 一条尚不存在的路径本就无意义，如实留着）。
+ */
+function 解析路径(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
 function assertSafeWorkspace(workspace: string): void {
   if (/["\\\u0000-\u001f]/.test(workspace)) {
     throw new Error(
@@ -552,10 +569,11 @@ ${devWrites}
   return `(version 1)
 (allow default)
 (deny file-write* (subpath "/Users"))
-(deny file-write* (subpath "/etc"))
+(deny file-write* (subpath "/private/etc"))
 (deny file-write* (subpath "/System"))
-(deny file-write* (subpath "/var"))
-(allow file-write* (subpath "${workspace}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${root}"))`).join('')}
+(deny file-write* (subpath "/private/var"))
+(allow file-write* (subpath "${解析路径(tmpdir())}"))
+(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}
 (deny network*)`
 }
 
