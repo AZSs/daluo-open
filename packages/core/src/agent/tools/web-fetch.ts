@@ -6,6 +6,7 @@
 import type { Tool } from '../tool.ts'
 import { fetchPublicText } from '../../net/fetch.ts'
 import { htmlToText } from '../../net/html.ts'
+import { stripHiddenChars } from '../../net/sanitize.ts'
 import { READ_FILE, WEB_FETCH } from './names.ts'
 
 /** 允许直接返回文本的 Content-Type 前缀。 */
@@ -64,10 +65,18 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
           return { kind: 'error', message: `${WEB_FETCH}: 不支持的内容类型 ${ct}（只取文本）。${出口}` }
         }
         const body = ct.startsWith('text/html') ? htmlToText(text) : text
+        /**
+         * **不可见字符清洗**（`G6-61`）：抓回来的是**不可信内容**，而 `Cf`/`Co`/`Cn`/变体选择符在终端里
+         * 看不见、却能承载完整指令（ASCII smuggling）⇒ 归一（NFKC）+ 剥离，并**如实报数**（静默改字节最坑）。
+         */
+        const 清洗 = stripHiddenChars(body)
+        const 清洗注 = 清洗.removed > 0
+          ? `\n（已剥离 ${清洗.removed} 个不可见字符：${清洗.kinds.join('/')} —— 防隐藏指令走私；本结果不是原文逐字节复现）`
+          : ''
         // 如实标注（`G2-05`）：解不出来就说清「这段可能是乱码、为什么」，别让模型拿乱码当正文
         const 尾注 = decodeNote !== undefined && decodeNote !== '' ? `\n（${decodeNote}）` : ''
-        if (!body.trim()) return { kind: 'success', output: `(空内容)${尾注}` }
-        return { kind: 'success', output: `${body}${尾注}` }
+        if (!清洗.text.trim()) return { kind: 'success', output: `(空内容)${尾注}${清洗注}` }
+        return { kind: 'success', output: `${清洗.text}${尾注}${清洗注}` }
       } catch (error) {
         return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
       }
