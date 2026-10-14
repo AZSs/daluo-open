@@ -15,6 +15,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { safeSideChannel } from '../session/storage/side-channel.ts'
+import { fileHash } from './content-hash.ts'
 
 /** 单结果限额（A 级，对齐上游 min(声明, 全局 50_000)）。 */
 export const DEFAULT_MAX_RESULT_SIZE_CHARS = 50_000
@@ -135,6 +136,26 @@ export function previewOf(full: string, max = PREVIEW_CHARS): string {
   return truncateMiddle(full, max)
 }
 
+
+/** 产物侧车（`G2-34` 第四格 / `G2-36` 的完整性校验：`<id>.txt.meta.json`）。 */
+/**
+ * 写产物 + **落盘时的指纹**（`G2-34` 的第四格 / `G2-36`）：
+ * `<id>.txt` 旁边放一份 `<id>.txt.meta.json`（`{ sha256, bytes, lines }`）。
+ *
+ * 为什么要有它：`read_file` 读回来的字节**没有任何办法**知道「这是不是当初那份」——
+ * 外部改写 / 磁盘截断 / 手滑 `>` 覆盖，读到的都是「另一份看起来正常的内容」。有了这份侧车，
+ * 读侧比一次指纹就能**明说**「工件损坏」，而不是把脏字节当依据（上游的 `ArtifactCorruptionError`
+ * 就是这条）。**它不是安全机制**（指纹跟着文件一起在本地，不做防篡改承诺），只挡**意外损坏**。
+ */
+export function 侧车路径(path: string): string {
+  return `${path}.meta.json`
+}
+
+async function 写产物与指纹(path: string, full: string): Promise<void> {
+  await writeFile(path, full, 'utf8')
+  await writeFile(侧车路径(path), `${JSON.stringify({ sha256: fileHash(full), bytes: Buffer.byteLength(full, 'utf8'), lines: lineCountOf(full) })}\n`, 'utf8')
+}
+
 /** persisted-output stub（确定性：full+path → 同 stub）。模型据此 read_file 续读完整。 */
 export function buildPersistedStub(full: string, path: string): string {
   const kb = full.length / 1024
@@ -201,7 +222,7 @@ export async function applySingleBudget(it: ResultBudgetItem, dir: string | unde
   if (dir) {
     const ok = await safeSideChannel('tool-result-offload', async () => {
       const path = join(dir, `${it.toolCallId}.txt`)
-      await writeFile(path, full, 'utf8')
+      await 写产物与指纹(path, full)
       it.output = buildPersistedStub(full, path)
       it.rawLen = null // 已落盘：小 stub，不计批预算
     })
@@ -237,7 +258,7 @@ async function applyBatchAggregate(items: ResultBudgetItem[], dir: string | unde
     const full = resultPersistText(it.output)
     const ok = await safeSideChannel('tool-result-offload', async () => {
       const path = join(dir, `${it.toolCallId}.txt`)
-      await writeFile(path, full, 'utf8')
+      await 写产物与指纹(path, full)
       it.output = buildPersistedStub(full, path)
       it.rawLen = null
     })
