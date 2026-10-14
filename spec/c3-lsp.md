@@ -13,6 +13,14 @@
 
 ## 演进：write/edit 后置 diagnostics 注入（2026-09-09）
 
+### 握手补全：工作区根 + server→client 请求应答（2026-10-14，`G2-68`）
+
+**缺陷（实测）**：`initialize` 只发 `{processId, rootUri: null, capabilities: {}}` ⇒ **服务端没有工作区概念**（推不出 tsconfig / 项目根 / 相对路径口径），而「改完自动看诊断」早已产品化 —— 能力建在半截握手上。**第二处（更硬）**：`handleBody` 把「带 id **且**带 method」的 **server→client 请求**当成「未知响应」静默丢弃 ⇒ 服务端一直等回复（真 server 上就是挂住）；而 JSON-RPC 要求**不知道的方法也必须回错误**，不能沉默。
+
+**修法**：① `initialize` 带真实 `rootUri`（`cfg.cwd` 的 `file://` —— spawn 的工作目录就是服务端唯一能拿到的项目根线索）+ `workspaceFolders`；能力只声明**我们会应答 / 会消费**的两项（`workspace.workspaceFolders` 与 `textDocument.publishDiagnostics.relatedInformation`）—— 每多声明一项，就是给服务端多开一个「等回复」的口子。② 新增 `answerServerRequest`：`workspace/workspaceFolders` 回文件夹列表（无 `cwd` 则 `null`），其余一律回 `-32601 未实现的方法`；写失败只吞不抛（与「连接已断时不炸调用方」同口径）。
+
+**判据 1 条，用行为而非日志**（`packages/core/test/lsp/handshake.test.ts`）：探针 server 在应答 `initialize` 之后**立刻**发 `workspace/workspaceFolders` 请求，并把 hover **挂起**，直到收到那一问的应答才回（回包里带 initialize 入参回声）—— 客户端不答 ⇒ 探针 400ms 后回 `NO-REPLY` ⇒ 判据真红。**变异 2/2 真红**：M1 去掉 server 请求分支 ⇒ 红；M2 `rootUri` 退回 `null` ⇒ 红。
+
 > 目的：C3 之前 agent 改完代码得不到编译/类型错误反馈（只能靠跑测试才暴露）。本演进把「write/edit 成功 → 自动查 LSP 诊断」接进 dispatch 文件工具链，形成 read→edit→诊断 反馈循环（对齐 claudecode read→edit→IDE diagnostics 语义；daluo 无 IDE，用自己的 LSP server 查）。
 
 - **机制（用户定案：并入 tool/result，非动态附件注入）**：dispatch `executeCall` 在 write_file/edit 成功后调用注入的 `afterEditDiag(path)` probe——匹配扩展名的 config LSP server 喂全文（didOpen/didChange）→ 等一次该文件 publishDiagnostics（有界超时）→ 有 error/warning 则格式化为文本块并入该次 `tool/result.output`。output = 事件日志决策真相，**随 fold→to-llm 自动以 tool role 透传下轮 request**（下轮 LLM 必看到），且「agent 为何二次 edit」的诊断依据可重放。**不新增 SessionEvent、不改 schema.ts/fold.ts**（契约红线零改动——诊断是已有 output 的演进内容，非新事件类型）。
