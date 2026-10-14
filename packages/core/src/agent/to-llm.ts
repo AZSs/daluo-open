@@ -111,14 +111,31 @@ export function foldToLlmMessages(
     }, message.content))
     for (const tc of toolCalls) {
       const callState = state.toolCalls?.get(tc.toolCallId)
-      // 有 result 才补 tool role；无 result（LLM 刚要求、未执行）只留 assistant tool_calls
       if (callState && 'output' in callState) {
         out.push({
           role: 'tool',
           tool_call_id: tc.toolCallId,
           content: toolResultContent(callState.output, tc.toolName, callState.images),
         })
+        continue
       }
+      /**
+       * **断头调用**（`G2-64`）：这一条 `tool_call` **没有结果** —— 说明上一轮在它执行完之前就结束了
+       * （用户中断 / 进程退出 / 崩）。两种做法里我们选后者：
+       *
+       * - ❌ 不补：OpenAI 兼容端对「assistant 带 tool_calls 却没有 tool 消息」**直接 400**
+       *   （那一段对话就再也发不出去 —— 用户看到的是一句莫名其妙的协议错误）；
+       * - ✅ 在**投影这一层**补一条**如实**的说明：日志保持「真正发生了什么」（没有结果就是没有结果），
+       *   请求保持协议合法，模型也据此知道这次调用没跑（它会自己决定要不要重发）。
+       *
+       * **为什么不往日志里写一条合成的 `tool/result`**：那是**伪造发生过的事**（事件日志是真相，
+       * 真相里这次调用没执行）；投影层的补法既不撒谎、又能出门。
+       */
+      out.push({
+        role: 'tool',
+        tool_call_id: tc.toolCallId,
+        content: `（这次调用没有结果：上一轮在它执行完之前就结束了 —— 被中断或进程退出。要它的结果就重新发起这次调用。）`,
+      })
     }
 
     // 这一轮的图：整轮**收尾时附一次**（理由见函数头注释）
