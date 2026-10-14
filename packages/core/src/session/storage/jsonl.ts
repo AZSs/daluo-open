@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 
 import { SessionEvent, SESSION_EVENT_TYPES, type SessionEvent as SessionEventType } from '../event/schema.ts'
+import { 读会话文本, 是压缩会话 } from '../compress.ts'
 import { safeSideChannel } from './side-channel.ts'
 
 /** 当前 JSONL 文件格式版本。 */
@@ -121,6 +122,10 @@ export async function fileIdentity(file: string): Promise<FileIdentity | undefin
 const FILE_MODE = 0o600
 
 export async function openForAppend(file: string) {
+  // **压缩件不可 append**（`G3-42`）：混排两种编码 ⇒ 读侧必坏。要续跑先解压。
+  if (是压缩会话(file)) {
+    throw new Error(`会话日志是压缩件（${file}）——不能往压缩文件里追加；先解压：daluo session decompress <文件>`)
+  }
   try {
     return await open(file, 'a+', FILE_MODE)
   } catch (error) {
@@ -310,7 +315,8 @@ export async function loadEventsDetailed(
   const tolerate = opts.tolerateTornTail ?? true
   let text: string
   try {
-    text = await readFile(file, 'utf8')
+    // 压缩件按后缀解压（`G3-42`）：编码与格式正交 —— 下面这套「格式」解析一个字不用改。
+    text = await 读会话文本(file)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0 }
     throw error
@@ -573,6 +579,20 @@ export async function readTailEvents(
 ): Promise<SessionEventType[]> {
   if (!Number.isSafeInteger(n) || n < 1) {
     throw new RangeError(`readTailEvents: n 必须是 ≥ 1 的整数（收到 ${String(n)}）`)
+  }
+  // 压缩件（`G3-42`）：随机访问读不了编码后的字节 ⇒ 整体解压后走同一条 `取尾部事件`（代价 O(全文)，如实记）。
+  if (是压缩会话(file)) {
+    let 全文: string
+    try {
+      全文 = await 读会话文本(file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const 窗口 = 取尾部事件(切成行(Buffer.from(全文, "utf8")), true, file)
+    if (窗口.truncated !== undefined) opts.onTruncated?.(窗口.truncated)
+    for (const 项 of 窗口.ignored) opts.onIgnored?.(项)
+    return 窗口.events.slice(-n)
   }
   let handle
   try {

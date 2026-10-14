@@ -7,6 +7,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isTextPart, replayFile, sessionTitleOf } from '@daluo/core/internal'
+import { 是会话日志名 } from '@daluo/core/internal'
 import { DerivedIndex } from '@daluo/core/internal'
 import type { SessionMessage } from '@daluo/core'
 
@@ -53,7 +54,7 @@ export async function listSessions(
 ): Promise<SessionMeta[]> {
   let files: string[]
   try {
-    files = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
+    files = (await readdir(sessionsDir)).filter((f) => 是会话日志名(f))
   } catch {
     return [] // sessions 目录不存在 → 无会话
   }

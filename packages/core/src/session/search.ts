@@ -11,6 +11,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { loadEvents } from './storage/jsonl.ts'
+import { 是会话日志名 } from './compress.ts'
 import { isTextPart, type SessionEvent } from './event/schema.ts'
 import { splitQueryTerms } from '../memory/memory.ts'
 import type { SessionIndex } from './search-index.ts'
@@ -77,7 +78,7 @@ export async function scanDocs(
 ): Promise<{ docs: Doc[]; filesScanned: number; skipped: string[] }> {
   let names: string[]
   try {
-    names = (await readdir(dir)).filter((n) => n.endsWith('.jsonl') && n !== excludeFile)
+    names = (await readdir(dir)).filter((n) => 是会话日志名(n) && n !== excludeFile)
   } catch {
     return { docs: [], filesScanned: 0, skipped: [] } // 目录不存在
   }

@@ -14,6 +14,7 @@ import { stat, readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { readRepairs, readTailEvents } from '@daluo/core/internal'
+import { 是会话日志名 } from '@daluo/core/internal'
 import type { RepairNote, SessionEvent } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
@@ -88,7 +89,7 @@ export function 渲染事件(event: SessionEvent): string {
 async function 最近会话(dir: string): Promise<string | undefined> {
   let files: string[]
   try {
-    files = (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))
+    files = (await readdir(dir)).filter((f) => 是会话日志名(f))
   } catch {
     return undefined // 会话目录不存在 ⇒ 无会话
   }

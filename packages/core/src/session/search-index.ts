@@ -21,6 +21,7 @@ import { DerivedIndex } from '../search/derived-index.ts'
 import type { SourceEntry } from '../search/derived-index.ts'
 import { splitQueryTerms } from '../memory/memory.ts'
 import { loadEvents } from './storage/jsonl.ts'
+import { 是会话日志名 } from './compress.ts'
 import { extractDocs } from './search.ts'
 import type { Doc } from './search.ts'
 
@@ -79,7 +80,7 @@ export class SessionIndex {
   ): Promise<{ entries: SourceEntry[]; skipped: string[] }> {
     let names: string[]
     try {
-      names = (await readdir(dir)).filter((n) => n.endsWith('.jsonl') && n !== excludeFile)
+      names = (await readdir(dir)).filter((n) => 是会话日志名(n) && n !== excludeFile)
     } catch {
       return { entries: [], skipped: [] } // 目录不存在
     }

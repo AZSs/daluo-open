@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7373,
-    "packages/server/src/server.ts": 4151,
+    "packages/server/src/server.ts": 4152,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1274,
     "packages/core/src/session/event/schema.ts": 1147,
@@ -120,6 +120,13 @@
       "from": 1111,
       "to": 1121,
       "reason": "G1-43 压缩降级路径主动披露（spec/compaction.md 演进）：compaction/summary 新增可选 `summarySource`（+1 行字段 + 9 行契约注释：explicit / llm / rule / rule-degraded 四态，其中「降级」与「常规规则兜底」**分成两个值** —— 合一个值读侧就分不出「这次坏掉了」还是「本来没用 LLM」，那正是 G10-25 那条纪律）。字段可选 ⇒ 既有日志零迁移。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/server.ts",
+      "from": 4151,
+      "to": 4152,
+      "reason": "G3-42 归档日志的压缩出口（spec/session-compression.md）：服务端的会话枚举改用单一来源 `是会话日志名()`（认 `.jsonl` 与 `.jsonl.zstd`），+1 行 import —— 否则压缩过的会话会从侧栏**静默消失**。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

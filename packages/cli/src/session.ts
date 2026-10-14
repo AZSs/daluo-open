@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import { EventLog, LifecycleUserError, branchSummaryText, callDigestLine, childrenOf, forkSession, importExternalSession, liveWriterPid, makeNewSessionLogFile, renameSession, revertToMessage, sessionTree, setArchived, summarizeUpToSession, writerBusyMessage } from '@daluo/core/internal'
+import { 压缩已归档会话, 解压会话 } from '@daluo/core/internal'
 import type { SessionTreeNode } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
@@ -49,6 +50,8 @@ export function sessionUsage(): string {
     '                                   --at 必须落在**回合边界**（工具有结果的）处，否则报错并给出最近的合法锚点\n' +
     '                                   --summarize = 把源的「被放弃路径」摘成摘要带进新会话（可放弃才会注入）\n' +
     '      daluo session archive <日志文件>             归档（缺省从 ls 隐藏；文件不动）\n' +
+    '      daluo session compress <日志文件>            把**已归档**的日志压成 `.jsonl.zstd`（省盘；读侧按后缀自动解码）\n' +
+    '      daluo session decompress <日志文件>          解回明文（要 --resume 续跑得先解）\n' +
     '      daluo session unarchive <日志文件>           取回归档（ls 重新可见）\n' +
     '      daluo session children <日志文件>            列直接子会话（谁从它分叉出来的）\n' +
     '      daluo session tree <日志文件>                打印以它为根的**会话树**（跨会话血缘）\n' +
@@ -248,6 +251,44 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
         const name = basename(targetFile)
         io.out(`目标会话：${name}`)
         io.out(`续跑：daluo chat --resume ${name}`)
+        return 0
+      }
+      case 'compress':
+      case 'decompress': {
+        const target = positional[0]
+        if (target === undefined) {
+          io.err(`daluo session ${sub}: 用法 \`daluo session ${sub} <日志文件>\``)
+          return EXIT.input
+        }
+        const sourceFile = resolveResumeTarget(target, io.cwd)
+        if (!existsSync(sourceFile)) {
+          io.err(`daluo session ${sub}: 会话文件不存在：${sourceFile}（先 \`daluo ls\` 看文件名）`)
+          return EXIT.input
+        }
+        if (sub === 'decompress') {
+          const r = await 解压会话(sourceFile)
+          if (!r.ok) {
+            io.err(`daluo session decompress: ${r.reason}`)
+            return EXIT.input
+          }
+          io.out(`已解压：${basename(r.out)}（${r.bytesBefore} → ${r.bytesAfter} 字节；现在可以 --resume 续跑）`)
+          return 0
+        }
+        // 压缩**只作用于已归档**（不再 append）的日志（`G3-42` 的边界）：活动日志保持明文，否则
+        // 「真相可 append / 可 grep」就没了。未归档 ⇒ 拒，并给出下一步。
+        const log = await EventLog.restore(sourceFile)
+        if (log.state.archived !== true) {
+          io.err(`daluo session compress: 这条会话还没归档（压缩只作用于**不再追加**的日志）——先 \`daluo session archive ${target}\``)
+          return EXIT.input
+        }
+        const r = await 压缩已归档会话(sourceFile)
+        if (!r.ok) {
+          io.err(`daluo session compress: ${r.reason}`)
+          return EXIT.input
+        }
+        const 省 = r.bytesBefore === 0 ? 0 : Math.round((1 - r.bytesAfter / r.bytesBefore) * 100)
+        io.out(`已压缩：${basename(r.out)}（${r.bytesBefore} → ${r.bytesAfter} 字节，省 ${省}%）`)
+        io.out(`读侧按后缀自动解码（\`daluo log\` / \`ls\` / \`usage\` 照旧）；要续跑先 \`daluo session decompress ${basename(r.out)}\``)
         return 0
       }
       case 'revert': {
