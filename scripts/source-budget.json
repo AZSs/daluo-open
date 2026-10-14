@@ -4,7 +4,7 @@
     "packages/server/src/ui/page.js": 7373,
     "packages/server/src/server.ts": 4151,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1268,
+    "packages/core/src/agent/runner.ts": 1274,
     "packages/core/src/session/event/schema.ts": 1141,
     "packages/core/src/terminal/session.ts": 819
   },
@@ -83,8 +83,8 @@
       "date": "2026-10-14",
       "file": "packages/core/src/agent/runner.ts",
       "from": 1263,
-      "to": 1268,
-      "reason": "G8-31 慢操作探针（spec/perf-probe.md）：`subjectOf` 里逐个文件 `readFileSync` + 哈希那段循环包进 `measureSync('hashMutatedFiles', ...)`（+5 行 = 包装头尾 + 一行说明 + 缩进）。这是**真同步热路径**：文件多/大时它会把主线程卡住，而此前只能从 stall-watchdog 看到「停顿」、点不出是谁。探针默认关（阈值 Infinity，一行比较即直通），只有 `--debug` 才测。走闸的正路显式入账，不静默上调。"
+      "to": 1274,
+      "reason": "G8-31 慢操作探针（spec/perf-probe.md）：`subjectOf` 里逐个文件 `readFileSync` + 哈希那段循环包进 `measureSync('hashMutatedFiles', ...)`（+5 行 = 包装头尾 + 一行说明 + 缩进）。这是**真同步热路径**：文件多/大时它会把主线程卡住，而此前只能从 stall-watchdog 看到「停顿」、点不出是谁。探针默认关（阈值 Infinity，一行比较即直通），只有 `--debug` 才测。另 +6 行：G1-03 显式缓存断点的开关继承（四处子运行 ctx 各 +1 行 + 字段声明与注释）。走闸的正路显式入账，不静默上调。"
     },
     {
       "date": "2026-10-13",

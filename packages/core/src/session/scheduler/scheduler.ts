@@ -84,6 +84,12 @@ export interface StepContext {
    * **缺省关，必须显式开**（宿主走 `DALUO_INVARIANTS=1`）：一次检查 = 一次全量 JSONL IO/每请求。
    */
   invariants?: boolean
+  /**
+   * **显式缓存断点**（`G1-03`，`spec/llm-transport.md` 演进「显式断点」）：给最后一条有正文的消息挂
+   * 一个 `cache_control`。**缺省关**——它只对**要断点的路线**（Anthropic 系）有收益，对自动前缀缓存的
+   * 那几家（DeepSeek / OpenAI）纯属多余字段（三家差别的实测表见 spec）。
+   */
+  cacheBreakpoints?: boolean
   /** 工作区自带的规范（`AGENTS.md`/`CLAUDE.md`，见 `agent/project-docs.ts`）：进静态 system。装配方读一次传入。 */
   projectDocs?: import('../../agent/project-docs.ts').ProjectDocs
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */

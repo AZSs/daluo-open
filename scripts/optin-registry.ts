@@ -129,6 +129,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     落点: 'spec/perf-probe.md',
     触发条件: '首个「卡住但说不出卡在哪」的真实现场之后，或发布后第一次真用 `--debug` 排障',
   },
+  {
+    面: 'DALUO_LLM_CACHE_BREAKPOINTS',
+    开了才有什么: '给最后一条有正文的消息挂一个 `cache_control` 断点（Anthropic 系不标点就是 0 命中）',
+    消费方: '接 Anthropic 形状端点的用户（`spec/llm-transport.md:189` 实测 11k tokens 一条不命中）',
+    证据: '只有测试证据',
+    落点: 'spec/llm-transport.md',
+    触发条件: '拿到一个 Anthropic 形状（或其网关透传）的端点并实测「开断点后 `cachedTokens > 0`」之后 —— 在那之前缺省关，因为对自动缓存的那几家插它没有收益。',
+  },
 ]
 
 /** 旋钮类条目（名字来自旋钮表；判据据此做双向穷尽）。 */
