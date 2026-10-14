@@ -24,8 +24,18 @@ export type WorkflowResults = Record<string, WorkflowNodeResult>
 export const WORKFLOW_MAX_NODES = 100
 export const WORKFLOW_MAX_CONCURRENCY = 8
 
-/** execute 注入：跑单个 node（workflow 工具注入 runSubagent）。返回 failed 而非抛错（fatal/non-fatal 分离）。 */
-export type ExecuteNode = (node: WorkflowNode) => Promise<{ status: 'completed' | 'failed'; result?: string }>
+/**
+ * execute 注入：跑单个 node（workflow 工具注入 runSubagent）。返回 failed 而非抛错（fatal/non-fatal 分离）。
+ *
+ * `ctx.upstream` = **这条依赖边的本义**（`G5-18`）：该 node 声明的上游 node（只含**已完成**的那些）
+ * 的产出，按 `dependsOn` 声明顺序给出。此前 `dependsOn` 只是 barrier（等它跑完），下游拿不到上游产出 ——
+ * 而工具描述与行为指引都写着「上游产出喂下游」，**声明与实现不符**。上游失败的 node 会被级联 skipped
+ * （根本不会 execute），所以这里只会出现 completed 的产出。
+ */
+export type ExecuteNode = (
+  node: WorkflowNode,
+  ctx: { upstream: Readonly<Record<string, string>> },
+) => Promise<{ status: 'completed' | 'failed'; result?: string }>
 
 /** 校验：node id 唯一 + dependsOn 引用存在 + 无环 + node 数上限。环 → fail loud（不静默）。 */
 export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false; error: string } {
@@ -79,7 +89,7 @@ export type WaveGateFn = (wave: { wave: number; nodeIds: readonly string[] }) =>
 export async function runWorkflow(
   spec: WorkflowSpec,
   execute: ExecuteNode,
-  opts: { maxConcurrency?: number; gate?: WaveGateFn } = {},
+  opts: { maxConcurrency?: number; gate?: WaveGateFn; signal?: AbortSignal } = {},
 ): Promise<WorkflowResults> {
   const validation = validateWorkflow(spec)
   if (!validation.ok) throw new Error(validation.error)
@@ -108,7 +118,16 @@ export async function runWorkflow(
   const gate = opts.gate
   let wave = 0
 
+  /** 中断收尾（`G5-21`）：父 run 已停 ⇒ 未开跑的 node 一律标 `skipped`（如实说原因，不静默丢）。 */
+  const 中断收尾 = (): WorkflowResults => {
+    for (const n of spec.nodes) {
+      if (results[n.id] === undefined) results[n.id] = { status: 'skipped', result: '编排被中断（父 run 已停止）：本 node 未执行' }
+    }
+    return results
+  }
+
   for (;;) {
+    if (opts.signal?.aborted === true) return 中断收尾()
     while (running.size < maxConcurrency && ready.length > 0) {
       const id = ready.shift()!
       if (skipped.has(id)) continue // 已被级联 skip
@@ -120,7 +139,13 @@ export async function runWorkflow(
     const outcomes = await Promise.all(
       ids.map(async (id): Promise<{ id: string; status: 'completed' | 'failed' }> => {
         const node = nodes.get(id)!
-        const r = await execute(node)
+        // 上游产出（`G5-18`）：只取**本 node 声明依赖**且已 completed 的那些，按声明顺序
+        const upstream: Record<string, string> = {}
+        for (const dep of spec.dependsOn[id] ?? []) {
+          const r = results[dep]
+          if (r?.status === 'completed' && typeof r.result === 'string') upstream[dep] = r.result
+        }
+        const r = await execute(node, { upstream })
         results[id] = { status: r.status, result: r.result }
         return { id, status: r.status }
       }),
