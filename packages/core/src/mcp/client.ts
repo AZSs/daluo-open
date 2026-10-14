@@ -5,6 +5,7 @@
  * 协议错/子进程退出/超时 → 结构化 error（工具 {kind:'error'} 回 LLM）。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { scrubbedParentEnv } from '../agent/env-scrub.ts'
 import { describeBlocks, type McpBlockArtifacts, type McpContentBlock, type SavedBlockImage } from './blocks.ts'
 export type { McpBlockArtifacts, McpContentBlock } from './blocks.ts'
 
@@ -146,7 +147,13 @@ export class McpStdioClient implements McpRpcClient {
     if (this.opened) return
     const child = spawn(this.cfg.command, this.cfg.args ?? [], {
       cwd: this.cfg.cwd,
-      env: { ...process.env, ...this.cfg.env },
+      /**
+       * **子进程环境脱敏**（`G6-62`）：此前是 `{ ...process.env, ...cfg.env }` —— 把**完整父环境**
+       * （含 `DALUO_LLM_API_KEY` / `*_TOKEN` / `*_SECRET`）交给**每一个 MCP server**（第三方代码）。
+       * 现在复用 bash/后台命令那同一份 `scrubbedParentEnv()`：敏感变量摘掉，**server 条目自己声明的
+       * `cfg.env` 照旧生效**（那是用户点名给这个 server 的，且覆盖脱敏结果）。
+       */
+      env: { ...scrubbedParentEnv(), ...this.cfg.env },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
