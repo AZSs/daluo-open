@@ -27,6 +27,7 @@
   "devDependencies": {
     "@daluo/core": "0.1.0",
     "@daluo/cordis": "0.1.0",
+    "@daluo/server": "0.1.0",
     "@types/react": "^18.3.12"
   }
 }
