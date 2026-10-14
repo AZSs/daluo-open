@@ -40,7 +40,7 @@ export function requireSessionId(log: EventLog, who: string): string {
  * 改名：append 一条 `session/renamed`（title 非空——空 title 是用户错误，fail loud 不静默，
  * 否则「改名失败但命令成功退出」会骗过调用方）。
  */
-export async function renameSession(log: EventLog, title: string): Promise<void> {
+export async function renameSession(log: EventLog, title: string, opts: { source?: 'user' | 'auto' } = {}): Promise<void> {
   if (title.trim() === '') {
     throw new LifecycleUserError('renameSession: title 不能为空（空改名是用户错误，fail loud 不静默）')
   }
@@ -50,6 +50,8 @@ export async function renameSession(log: EventLog, title: string): Promise<void>
     ts: new Date().toISOString(),
     type: 'session/renamed',
     title,
+    // 缺省不写 = `'user'`（旧日志与所有既有调用方零迁移）
+    ...(opts.source === undefined ? {} : { source: opts.source }),
   })
 }
 

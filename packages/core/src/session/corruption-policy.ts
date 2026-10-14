@@ -93,6 +93,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '列会话：`throw` 类损坏标 `corrupt`、末行残行标本片新增的 `truncated`，两者都印在列表行上（`[corrupt]` / `[torn-tail]`）。',
   },
   {
+    file: 'packages/cli/src/run.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '自动标题（`G3-41`）在 run 收尾**重开**一次会话日志读投影：末行残行容忍 + 落修复账（与 `session rename` 同款——真还原在 runner 里，这里只是为了判断「有没有标题事件」）。',
+  },
+  {
     file: 'packages/cli/src/queue.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',

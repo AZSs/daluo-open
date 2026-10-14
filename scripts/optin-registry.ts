@@ -130,6 +130,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '首个「卡住但说不出卡在哪」的真实现场之后，或发布后第一次真用 `--debug` 排障',
   },
   {
+    面: 'DALUO_SESSION_AUTO_TITLE',
+    开了才有什么: '会话跑完后自动生成一个标题（`session/renamed{source:auto}`）；用户起的名字与已生成的标题都不覆盖',
+    消费方: '`daluo run` / `daluo chat` 的收尾（列表与侧栏显示它）',
+    证据: '只有测试证据',
+    落点: 'spec/session-lifecycle.md',
+    触发条件: '会话列表长到「首条用户消息当标题不够用」之后（本条自己的触发条件），或发布后第一个真实的「一屏全是提问截断」现场',
+  },
+  {
     面: 'DALUO_LLM_CACHE_BREAKPOINTS',
     开了才有什么: '给最后一条有正文的消息挂一个 `cache_control` 断点（Anthropic 系不标点就是 0 命中）',
     消费方: '接 Anthropic 形状端点的用户（`spec/llm-transport.md:189` 实测 11k tokens 一条不命中）',

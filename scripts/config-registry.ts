@@ -85,6 +85,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SERVE_TRUST_HOST_SUFFIX', 用途: '信任哪些 Host 后缀（跨主机访问）', 缺省: '空', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_SESSION_KEEP_MESSAGES', 用途: '压缩后保留多少条消息', 缺省: '40', 落点: 'spec/compaction.md' },
   { 名: 'DALUO_SESSION_KEEP_TOKENS', 用途: '压缩后保留窗口的 token 上限（与条数取小）', 缺省: '20000', 落点: 'spec/compaction.md' },
+  { 名: 'DALUO_SESSION_AUTO_TITLE', 用途: '会话跑完后自动生成标题（用户起的名字永不被覆盖）', 缺省: '关（多一次 LLM 调用）', 落点: 'spec/session-lifecycle.md', 默认关的子系统: true },
   { 名: 'DALUO_SESSION_MAX_COST', 用途: '本次 run 的成本上限（币种同定价表）', 缺省: '不设', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SESSION_MAX_TURNS', 用途: '本次 run 的轮次上限', 缺省: '200', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SKILL_ROOTS', 用途: '技能根目录（路径分隔符分隔）', 缺省: 'cwd + `~/.daluo/skills`', 落点: 'spec/skill.md' },

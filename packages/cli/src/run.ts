@@ -13,7 +13,7 @@ import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
-import { globalSettingsFile, interruptedCallsReport, serializeEvent } from '@daluo/core/internal'
+import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
@@ -397,6 +397,20 @@ async function main() {
     if (code !== 0) {
       console.error(`daluo: 本次 run 未完成（${result.stopReason}）——退出码 ${code}；原因已附在上面回复里`)
       process.exitCode = code
+    }
+    // 自动标题（`G3-41`）：**会话跑完之后**（用户已拿到回复），且只在「还没落过任何标题事件」时做一次。
+    // 缺省关（多一次 LLM 调用）；失败只 debug、**绝不影响本次运行的退出码**。产物走 **stderr**（stdout 卫生）。
+    if (s.autoTitle) {
+      const autoLog = await EventLog.restore(result.logFile)
+      const r = await maybeAutoTitle({
+        log: autoLog,
+        llm,
+        enabled: true,
+        debug: (line) => process.stderr.write(`${DEBUG_PREFIX}${line}\n`),
+      })
+      if (r.title !== undefined) {
+        console.error(`标题：${r.title}（下一次 \`daluo ls\` 会看到；要改：daluo session rename <文件> <名字>）`)
+      }
     }
   } finally {
     stdoutGuard?.uninstall() // 还原 stdout.write（并把它压着的半行 flush 到 stderr，不静默吞）

@@ -14,7 +14,7 @@ import {
   AgentRunner, CommandRegistry, createBuiltinCommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { interruptedCallsReport, renameSession, setArchived } from '@daluo/core/internal'
+import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
@@ -69,6 +69,8 @@ export interface ChatLoopOptions {
   invariants?: boolean
   /** 显式缓存断点（`G1-03`）：缺省关，`DALUO_LLM_CACHE_BREAKPOINTS=1` 开。 */
   cacheBreakpoints?: boolean
+  /** 自动标题（`G3-41`）：缺省关，`DALUO_SESSION_AUTO_TITLE=1` 开；一轮里最多试一次。 */
+  autoTitle?: boolean
   /**
    * 工作区自带的规范（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`）：
    * 进静态 system（`spec/system-prompt.md` 决策 6）。装配方在会话建立时读一次传进来。
@@ -115,6 +117,9 @@ export interface ChatLoopOptions {
 /** 主循环（纯逻辑，readline 已解耦）：逐行 ask → AgentRunner.run 续跑 → 输出。 */
 export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   const write = opts.write ?? ((s: string) => process.stdout.write(s))
+  /** 自动标题一轮里只试一次（`G3-41`）：成功 ⇒ 标题事件已落、下一轮 kind 不再是 replaceable；
+   *  失败 ⇒ 别每轮再烧一次 LLM 调用。 */
+  let 已试过自动标题 = false
   // 调试出口（G8-09）：缺省 stderr——与 `write`（正常输出）分开，别把诊断混进对话流。
   const writeDebug = opts.writeDebug ?? ((s: string) => process.stderr.write(s))
   const runner = new AgentRunner()
@@ -204,6 +209,19 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
         // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
         if (opts.stream) write('\n\n')
         else write(`\n${result.reply}\n\n`)
+        // 自动标题（`G3-41`）：**只在还没落过标题事件时**试一次（成功后 kind 变 `generated` ⇒ 永不再试；
+        // 失败也只试这一轮，`已试过` 挡住重复烧调用）。缺省关；产物走 debug 出口（stderr）。
+        if (opts.autoTitle === true && !已试过自动标题) {
+          已试过自动标题 = true
+          const autoLog = await EventLog.restore(opts.logFile)
+          const r = await maybeAutoTitle({
+            log: autoLog,
+            llm: opts.llm!,
+            enabled: true,
+            debug: (line) => writeDebug(`${DEBUG_PREFIX}${line}\n`),
+          })
+          if (r.title !== undefined) writeDebug(`标题：${r.title}（要改：daluo session rename <文件> <名字>）\n`)
+        }
       } finally {
         interrupt.endTurn() // 回空闲态（此后 Ctrl-C 直接退出）
       }

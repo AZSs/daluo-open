@@ -730,6 +730,12 @@ export const TeamTaskResultEventSchema = BaseEventSchema.extend({
 export const SessionRenamedSchema = BaseEventSchema.extend({
   type: z.literal('session/renamed'),
   title: z.string().min(1),
+  /**
+   * 这个名字**谁起的**（`G3-41`）。缺省 = `'user'`（旧日志零迁移）——这一点很要紧：
+   * 「用户起的名字**永不被覆盖**」靠它判；把自动标题也写成不带标识的一条，日后就没法区分，
+   * 自动生成会把用户亲手改的名字覆盖掉。
+   */
+  source: z.enum(['user', 'auto']).optional(),
 })
 
 /**

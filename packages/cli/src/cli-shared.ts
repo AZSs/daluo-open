@@ -178,6 +178,12 @@ export interface SessionSetup {
    * 对自动前缀缓存的几家（DeepSeek / OpenAI）插它纯属多余字段。三个 CLI 入口同源取它。
    */
   cacheBreakpoints: boolean
+  /**
+   * **自动标题**（`G3-41`）：`DALUO_SESSION_AUTO_TITLE=1` 开，**缺省关** —— 它多一次 LLM 调用。
+   * 开了之后：一次性 `run` / 交互 `chat` 在会话**跑完**时（若还没落过任何标题事件）生成一个标题；
+   * 用户起的名字与已生成的标题**一个都不覆盖**。
+   */
+  autoTitle: boolean
 }
 
 /**
@@ -317,6 +323,7 @@ export async function setupSession(input: {
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
     invariants: env.DALUO_INVARIANTS === '1',
     cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',
+    autoTitle: env.DALUO_SESSION_AUTO_TITLE === '1',
   }
 }
 
