@@ -25,6 +25,23 @@ export const APPLICATION_ID = 0x444c5331
 /** schema 版本；不符则 DROP 重建（单调递增）。 */
 export const SCHEMA_VERSION = 1
 
+/**
+ * **会话元数据**（`G3-45`）：列表页只需要「标题 / 末条 ts / 事件数 / 归档位 / 血缘 / 末条摘要」，
+ * 此前这些要靠**逐份日志全量 fold** 才拿得到 ⇒ 会话一多，「列个目录」的成本与历史总量成正比。
+ *
+ * 落成**派生索引的第二张表**（而不是另开文件/格式）：同一处归属检查、同一套 fail-soft 语义、同一个
+ * 「可丢弃」裁定（`spec/derived-index.md`）。**它不是真相**：键是 `(size, mtime)`，对不上就重新 fold
+ * 那一份 —— 永远以日志为准。
+ */
+export interface SessionMetaRow {
+  /** 日志 basename（列表里就是它）。 */
+  file: string
+  size: number
+  mtimeMs: number
+  /** 其余字段**序列化后**存这儿（形状由调用方定：本模块只管存/取，不解释）。 */
+  payload: string
+}
+
 /** 一条可检索文档行（除 grams 外均为 UNINDEXED 原样回读列）。 */
 export interface DocRow {
   /** 源标识（会话检索里是 JSONL basename）。 */
@@ -138,6 +155,51 @@ export class DerivedIndex {
          session_id UNINDEXED, text UNINDEXED,
          tokenize = 'unicode61')`,
     )
+    // 会话元数据（`G3-45`）：与 FTS 表同库不同表 —— 一张存**内容索引**，一张存**列表页要的元数据**。
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS session_meta(file TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ms REAL NOT NULL, payload TEXT NOT NULL) STRICT',
+    )
+  }
+
+  /** 读全部会话元数据行（索引不可用 ⇒ 空数组，调用方回落到逐份 fold）。 */
+  async readSessionMeta(): Promise<SessionMetaRow[]> {
+    if (!(await this.ensure())) return []
+    try {
+      const rows = this.db!.prepare('SELECT file, size, mtime_ms, payload FROM session_meta').all() as {
+        file: string
+        size: number
+        mtime_ms: number
+        payload: string
+      }[]
+      return rows.map((r) => ({ file: r.file, size: r.size, mtimeMs: r.mtime_ms, payload: r.payload }))
+    } catch {
+      return [] // 读坏 ⇒ 当没有索引（回落），绝不静默给半个列表
+    }
+  }
+
+  /** 写入/刷新若干行，并删除 `keep` 之外的陈旧行（`keep` = 本次实际扫到的文件名）。索引不可用 ⇒ 静默。 */
+  async writeSessionMeta(rows: readonly SessionMetaRow[], keep: readonly string[]): Promise<void> {
+    if (rows.length === 0 && keep.length === 0) return
+    if (!(await this.ensure())) return
+    const db = this.db!
+    try {
+      db.exec('BEGIN')
+      for (const r of rows) {
+        db.prepare(
+          'INSERT INTO session_meta(file, size, mtime_ms, payload) VALUES (?, ?, ?, ?) ON CONFLICT(file) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, payload = excluded.payload',
+        ).run(r.file, r.size, r.mtimeMs, r.payload)
+      }
+      const 活着的 = new Set(keep)
+      const 现存 = db.prepare('SELECT file FROM session_meta').all() as { file: string }[]
+      for (const s of 现存) if (!活着的.has(s.file)) db.prepare('DELETE FROM session_meta WHERE file = ?').run(s.file)
+      db.exec('COMMIT')
+    } catch {
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        /* 回滚失败无补救：索引落后于真相无妨（可丢弃） */
+      }
+    }
   }
 
   /**

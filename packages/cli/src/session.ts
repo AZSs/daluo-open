@@ -13,7 +13,7 @@ import { EventLog, LifecycleUserError, branchSummaryText, callDigestLine, childr
 import type { SessionTreeNode } from '@daluo/core/internal'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
-import { sessionsDirOf } from './cli-shared.ts'
+import { sessionsDirOf, sessionIndexFileOf } from './cli-shared.ts'
 import { EXIT } from './exit-codes.ts'
 import { listSessions } from './ls.ts'
 import type { SessionMeta } from './ls.ts'
@@ -364,7 +364,7 @@ export async function runSessionCommand(argv: string[], io: SessionCommandIO): P
           return EXIT.input
         }
         // **含归档**：树要看全血缘——被归档的 fork 仍是一条边（否则树会凭空断一层）。
-        const metas = await listSessions(sessionsDirOf(io.cwd), { includeArchived: true })
+        const metas = await listSessions(sessionsDirOf(io.cwd), { includeArchived: true, indexFile: sessionIndexFileOf(io.cwd) })
         const self: SessionMeta | undefined = metas.find((m) => m.file === basename(file))
         const forest = sessionTree(metas)
         const node = self?.sessionId !== undefined ? findNode(forest, self.sessionId) : undefined

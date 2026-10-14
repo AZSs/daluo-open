@@ -7,6 +7,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isTextPart, replayFile, sessionTitleOf } from '@daluo/core/internal'
+import { DerivedIndex } from '@daluo/core/internal'
 import type { SessionMessage } from '@daluo/core'
 
 export interface SessionMeta {
@@ -48,7 +49,7 @@ export function summarize(message: SessionMessage | undefined): string | undefin
  */
 export async function listSessions(
   sessionsDir: string,
-  opts: { includeArchived?: boolean } = {},
+  opts: { includeArchived?: boolean; indexFile?: string } = {},
 ): Promise<SessionMeta[]> {
   let files: string[]
   try {
@@ -56,19 +57,45 @@ export async function listSessions(
   } catch {
     return [] // sessions 目录不存在 → 无会话
   }
+  // 派生索引（`G3-45`）：**只有 (size, mtime) 都一模一样**才敢直接用缓存 —— 会话日志是 append-only，
+  // 任何一次追加都会同时改这两样。对不上就重新 fold 那一份，并把新结果写回去。
+  // 索引不可用（`node:sqlite` 缺失 / 目录不可写 / 库不属于本应用）⇒ **回落全量 fold**（今天的行为）。
+  const index = opts.indexFile === undefined ? undefined : new DerivedIndex(opts.indexFile)
+  const 缓存 = new Map<string, { meta: SessionMeta; size: number; mtimeMs: number }>()
+  if (index !== undefined) {
+    try {
+      for (const row of await index.readSessionMeta()) {
+        try {
+          缓存.set(row.file, { meta: JSON.parse(row.payload) as SessionMeta, size: row.size, mtimeMs: row.mtimeMs })
+        } catch {
+          // 单行 payload 读坏 ⇒ 只丢这一行（其余照用；下次 fold 会把它写回来）
+        }
+      }
+    } catch {
+      缓存.clear() // 边界错误（库属于别的应用）⇒ 当没有索引；下面照样 fold 出正确结果
+    }
+  }
+  const 待写回: { file: string; size: number; mtimeMs: number; payload: string }[] = []
   const metas = await Promise.all(files.map(async (name): Promise<SessionMeta | undefined> => {
     const path = join(sessionsDir, name)
     let lastActiveMs = 0
+    let size = 0
     try {
-      lastActiveMs = (await stat(path)).mtimeMs
+      const st = await stat(path)
+      lastActiveMs = st.mtimeMs
+      size = st.size
     } catch {
       return undefined // stat 竞态（文件消失）——跳过
+    }
+    const 命中 = 缓存.get(name)
+    if (命中 !== undefined && 命中.size === size && 命中.mtimeMs === lastActiveMs) {
+      return { ...命中.meta, file: name, lastActiveMs } // mtime 现取（就是它当键用的那个值）
     }
     try {
       // 只读：走 replayFile——末行残行只**报**不**修**（此前 EventLog.restore 会截断 + 写修复账；spec/session-replay.md 决策 3）。
       const { events, state, truncated } = await replayFile(path)
       const last = state.messages[state.messages.length - 1]
-      return {
+      const meta: SessionMeta = {
         file: name,
         sessionId: state.sessionId,
         events: events.length,
@@ -78,10 +105,16 @@ export async function listSessions(
         archived: state.archived,
         ...(state.forkedFrom !== undefined ? { forkedFrom: state.forkedFrom } : {}), ...(truncated !== undefined ? { truncated: true } : {}),
       }
+      待写回.push({ file: name, size, mtimeMs: lastActiveMs, payload: JSON.stringify(meta) })
+      return meta
     } catch {
       return { file: name, events: 0, lastActiveMs, corrupt: true } // 损坏标注，不炸整表
     }
   }))
+  if (index !== undefined) {
+    await index.writeSessionMeta(待写回, files)
+    index.close()
+  }
   return metas
     .filter((m): m is SessionMeta => m !== undefined)
     .filter((m) => opts.includeArchived === true || !m.archived) // 缺省排除归档（决策 4）
