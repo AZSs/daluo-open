@@ -1,8 +1,8 @@
 {
   "redline": 800,
   "files": {
-  "packages/server/src/ui/page.js": 7546,
-  "packages/server/src/server.ts": 4336,
+  "packages/server/src/ui/page.js": 7642,
+  "packages/server/src/server.ts": 4388,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1288,
     "packages/core/src/session/event/schema.ts": 1181,
@@ -203,6 +203,20 @@
       "from": 7385,
       "to": 7546,
       "reason": "G2-40 呈现侧（spec/file-watch.md 决策 7）：+161 行 = ①`/watch` 的 EventSource 与 `变更落到视图`/`变更整块重取`/`scheduleGitReload`（订阅、gap 帧整块重取、git 页去抖重取）；②文件树的增量重取 `refreshDirs`/`展开到`/`展开目录们`/`子盒`/`层数`/`cssAttr`（重取受影响的已展开层 + 把展开态认回来，`data-path`/`data-open` 两个锚）；③纯函数区段 `变更命中`（判据拿这段源码跑真输入，另有 ui-watch.test.ts 10 条）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/server.ts",
+      "from": 4336,
+      "to": 4388,
+      "reason": "G2-44（spec/command-stream.md）：+52 行 = ①命令流订阅一行（`命令流().订阅` → `broadcastLive`，与 `/tasks` 读 `backgroundRegistry()` 同形）+ close 里退订；②`/live` 的首帧在跑快照（跑到一半连上来也立刻看得到）；③新增端点 `POST /command/stop`（三档结果各说各的 200/409/404 + 可选的会话匹配 + 复核 401/400）。端点体**逐字保留在端点表里**（与 /interrupt /terminal/signal 同形的既有做法）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7546,
+      "to": 7642,
+      "reason": "G2-44 呈现侧（spec/command-stream.md）：+96 行 = ①工具卡上的实时区 `pre.tcmdlive`（**不展开也看得见**）+ 「停止这条」按钮（只在命令真在跑时出现）；②`命令帧落到卡`（起/输出/止三态 + 卡片还没建出来时先攒着文本）+ `单独停这条`（POST /command/stop，停不掉如实说并复位按钮）；③工具结果到达时收掉实时区（结果才是权威那份）；④纯函数区段 `命令尾部`/`命令收场文案`（判据拿这段源码跑真输入，另有 ui-command.test.ts 4 条）；⑤page.css 三行样式（.tool-stop / .tool .tcmdlive）。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

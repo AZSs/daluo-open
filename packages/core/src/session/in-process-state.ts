@@ -43,6 +43,12 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: '惰性单例的 BackgroundRegistry（同 async-agent 的豁免语义）：重启后任务表为空，不影响任何会话真相。',
   },
   {
+    file: 'packages/core/src/agent/command-stream.ts',
+    symbol: '单例',
+    kind: 'singleton',
+    why: '惰性单例的命令流集（`G2-44`）：只装**过程**（哪条命令在跑、输出尾巴、停没停过），真相仍是 `tool/result` 事件；进程死即灭，重启后一条在跑的都记不住 —— 也不需要记得。',
+  },
+  {
     file: 'packages/core/src/agent/cache-break.ts',
     symbol: 'baselines',
     kind: 'cache',

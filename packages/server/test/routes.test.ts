@@ -137,9 +137,10 @@ describe('端点表接线（迁移进度闸）', () => {
     // **R25 的 `/sessions/labels`** ⇒ 64；**S-02 又加了 2 条**（`GET /grants` 枚举本会话授予、
     // `POST /grants/revoke` 撤销）⇒ 66；**`G7-20` 的 `GET /tokens`**（token 计量快照，与 `/trajectory`
     // 同族的读侧派生端点）⇒ 67；**`G2-40` 的 `GET /watch`**（工作区变更订阅的 SSE，与 `/live`
-    // `/terminal/events` 同族）⇒ 68。这个数只许**带着理由**往上改：它防的是"漏迁一条 → 静默 404"，
+    // `/terminal/events` 同族）⇒ 68；**`G2-44` 的 `POST /command/stop`**（单独停某一条命令，
+    // 与 `/interrupt` 分工：那条停整个回合）⇒ 69。这个数只许**带着理由**往上改：它防的是"漏迁一条 → 静默 404"，
     // 不是"不许加端点"。
-    expect(表项, '表项 68 条 = 迁移 60 + R10 的 3 条 + R25 的 /sessions/labels + S-02 的 /grants 两条 + G7-20 的 /tokens + G2-40 的 /watch').toBe(68)
+    expect(表项, '表项 69 条 = 迁移 60 + R10 的 3 条 + R25 的 /sessions/labels + S-02 的 /grants 两条 + G7-20 的 /tokens + G2-40 的 /watch + G2-44 的 /command/stop').toBe(69)
     // 派发只有一条路：表命中就 run，表没命中就 404；**不再有"尚未迁移"那段链**
     expect(src, '派发按表走').toContain('const 命中 = endpointRoutes.match(method, url.pathname)')
     expect(src, '那段过渡链已删').not.toContain('其余端点**尚未迁移**')

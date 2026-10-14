@@ -23,6 +23,7 @@ import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { BASH } from './tools/names.ts'
 import { 整份查看的文件, 输出完整 } from './shell-views.ts'
 import { ToolRegistry } from './tool-registry.ts'
+import { 建命令通道 } from './command-stream.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
 import type { ToolResultImage, AskOrigin } from '../session/event/schema.ts'
 import type { ExitSemantics } from './command-semantics.ts'
@@ -373,6 +374,12 @@ export async function executeCall(
    * bash 在哪跑）；缺省不传 = 边界根（行为与加它之前逐字相同）。
    */
   工作目录?: string,
+  /**
+   * **本会话的日志文件**（`G2-44`，spec/command-stream.md）：命令类工具的过程帧按它分会话
+   * （与 `/live`、`/events` 的 `session` 同一个键）。**末尾新增**：前面十几个位置参数有几十处
+   * 调用点（含判据）盯着，追加一位就是零破坏。
+   */
+  会话日志?: string,
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -491,7 +498,16 @@ export async function executeCall(
       const issues = parse.error.issues.map((i) => i.message).join('; ')
       return { kind: 'error', message: `tool-dispatch: ${call.toolName} 参数校验失败：${issues}` }
     }
-    return runToolWithDeadline(tool, parse.data as Record<string, unknown>, signal)
+    /**
+     * **命令类工具的过程通道**（`G2-44`，spec/command-stream.md）：只在这里注入（`pre.input` **之后**）——
+     * 走那条路的话，任何一次 policy 改写都会把通道弄丢，而丢的表现是「命令照跑、页面什么都不动」，
+     * 那是最难查的一类静默。`shell` 之外的工具不注入（今天唯一的生产者是 bash；终端的流走
+     * `/terminal/events` 那条既有通道）。
+     */
+    const 带通道 = tool.shell === true && 会话日志 !== undefined
+      ? { ...(parse.data as Record<string, unknown>), 命令通道: 建命令通道(call.toolCallId, 会话日志) }
+      : parse.data
+    return runToolWithDeadline(tool, 带通道 as Record<string, unknown>, signal)
   })
   const 耗时ms = 计耗时 ? Date.now() - 起 : undefined
 
@@ -692,7 +708,9 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         }, ctx.askPermission, ctx.sessionGrants, ctx.permissionOrigin,
         // 会话工作目录现取自**日志 fold**（单一来源）：`ctx.workspace.cwd` 是本次 run 的**起点根**，
         // 切过目录之后它就过期了 —— 这里传的是「执行基点」，两者不是一回事（`G3-43`）。
-        当前工作目录(log.state, ctx.workspace?.cwd))
+        当前工作目录(log.state, ctx.workspace?.cwd),
+        // 会话日志文件（`G2-44`）：命令过程帧按它分会话（与 `/live`、`/events` 同一个键）。
+        log.file)
       })
 
       // **批边界落日志**（`G8-30`，`spec/parallel-tools.md` 演进）：`mapWithConcurrency` 的分组**只活在内存里**

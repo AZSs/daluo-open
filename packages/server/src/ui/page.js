@@ -768,6 +768,15 @@
     head.appendChild(sumSpan)
     var stat = el('span', 'tstat', '…')
     head.appendChild(stat)
+    /**
+     * **只停这一条命令**（`G2-44`，spec/command-stream.md）：按钮**只在命令真在跑时**出现
+     * （`命令起` 帧到了才显、`命令止`/结果一到就撤）——画一个按不动的按钮比没有按钮更坏。
+     */
+    var stop = el('button', 'tool-stop', '停止这条')
+    stop.type = 'button'
+    stop.hidden = true
+    stop.onclick = function (ev) { ev.stopPropagation(); 单独停这条(part.toolCallId, stop) }
+    head.appendChild(stop)
     // 入参里有路径 ⇒ 给一个「看文件」入口（dsh 的工具行把路径做成可点的 fileLink）。
     // 它是**悬停才出现**的胶囊（同 .tool-inspect），不占常态视觉；点了打开文件面板并跳到那一行。
     var target = pathOfInput(part.input)
@@ -787,6 +796,10 @@
     var out = el('pre', '')
     body.appendChild(out)
     card.appendChild(head)
+    // 实时区（`G2-44`）：**不展开也看得见**进展 —— 长命令的价值就在这儿（展开才看得到等于没做）
+    var live = el('pre', 'tcmdlive')
+    live.hidden = true
+    card.appendChild(live)
     card.appendChild(body)
     function toggle() {
       body.hidden = !body.hidden
@@ -794,7 +807,7 @@
     }
     head.onclick = toggle
     head.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } }
-    return { card: card, stat: stat, out: out, body: body, caret: caret, sum: sumSpan, input: part.input }
+    return { card: card, stat: stat, out: out, body: body, caret: caret, sum: sumSpan, input: part.input, live: live, stop: stop }
   }
 
   var mode = 'events'   // events | trajectory
@@ -2092,6 +2105,8 @@
       var frame
       try { frame = JSON.parse(m.data) } catch (e) { return }
       if (current !== name) return
+      // 命令过程帧（`G2-44`）：边跑边推的输出与「停止这条」——落在**那张工具卡**上，不进对话流
+      if (frame.命令 !== undefined) { 命令帧落到卡(frame.命令); return }
       // 思维链（spec/llm-transport.md 决策 Q1：**只在这条临时通道上**，不落日志）——单独一块，标出来是「在想」。
       if (typeof frame.reasoning === 'string') {
         ensureLiveBubble()
@@ -2143,6 +2158,54 @@
 
   function closeLive() {
     if (liveEs !== null) { liveEs.close(); liveEs = null }
+  }
+
+  /**
+   * 命令过程帧 → 那张工具卡（`G2-44`，spec/command-stream.md 呈现侧）。
+   *
+   * 三条纪律：①**不展开也看得见**（实时区挂在卡上，不在折叠体里）；②实时区**只留尾巴**
+   * （`yes` 那种命令能把 DOM 撑爆，而吐东西的速度不是客户端能选的 —— 判据在 `命令尾部`）；
+   * ③收场**说清是谁停的**（用户停 ≠ 超时 ≠ 转后台；`命令收场文案` 是纯函数、有判据）。
+   * 卡片还没画出来时（重放中/事件顺序）先把文本攒着，卡片一建就贴上去 —— 静默丢一段进展
+   * 比晚半秒画出来坏得多。
+   */
+  var 命令卡文本 = {}
+  function 命令帧落到卡(帧) {
+    if (帧 === null || typeof 帧 !== 'object' || typeof 帧.toolCallId !== 'string') return
+    var card = tools.get(帧.toolCallId)
+    if (帧.kind === '命令起') {
+      命令卡文本[帧.toolCallId] = String(帧.已有 || '')
+      if (card === undefined) return
+      card.live.hidden = false
+      card.live.textContent = card.live.textContent + 命令卡文本[帧.toolCallId]
+      card.stop.hidden = false
+      return
+    }
+    if (帧.kind === '命令输出') {
+      命令卡文本[帧.toolCallId] = 命令尾部(命令卡文本[帧.toolCallId], 帧.文本, 4000)
+      if (card !== undefined) card.live.textContent = 命令卡文本[帧.toolCallId]
+      return
+    }
+    // 命令止：撤停止键、把收场那一行接在尾巴后面
+    delete 命令卡文本[帧.toolCallId]
+    if (card === undefined) return
+    card.stop.hidden = true
+    card.live.textContent = 命令尾部(card.live.textContent, '\n· ' + 命令收场文案(帧), 4000)
+  }
+  /** 停**这一条**（不是停整轮）：端点说停不掉就如实说，按钮复位让人能再试。 */
+  function 单独停这条(toolCallId, btn) {
+    btn.disabled = true
+    fetch('/command/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolCallId: toolCallId, session: current }),
+    }).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, j: j } })
+    }).then(function (res) {
+      if (res.status === 200) return
+      note('停不掉这条命令：' + String(res.j.error || res.status))
+      btn.disabled = false
+    }).catch(function (e) { note('停不掉这条命令：' + e); btn.disabled = false })
   }
 
   /**
@@ -3081,6 +3144,12 @@
         } else if (part.type === 'tool-call') {
           var c = toolCard(part)
           tools.set(part.toolCallId, c)
+          // 命令的实时区**先到、卡片后到**（重放中/事件顺序）时，把攒着的那段贴上去
+          if (命令卡文本[part.toolCallId] !== undefined) {
+            c.live.hidden = false
+            c.live.textContent = 命令卡文本[part.toolCallId]
+            c.stop.hidden = false
+          }
           block.appendChild(c.card)
           turnCards.push({ node: c.card, bubble: block }) // 本回合结账时要折的东西
         }
@@ -3117,6 +3186,9 @@
       }
       // 重放从中间开始（或结果比调用先到）时配不到卡片：如实标出来，不静默丢内容
       if (!card) return add(el('div', 'meta', '工具结果（未配到调用）：' + short(text, 240)))
+      // 结果到了 = 这条命令的过程结束了：实时区与「停止这条」一起收掉（结果才是权威那份）
+      if (card.live !== undefined) { card.live.hidden = true; card.stop.hidden = true }
+      delete 命令卡文本[ev.toolCallId]
       var failed = isErrOutput(ev.output)
       card.card.setAttribute('data-state', failed ? 'err' : 'ok')
       card.stat.textContent = failed ? '✗' : '✓'
@@ -6805,6 +6877,30 @@
     return rest.replace(/^[/]+/, '')
   }
   /* tree-core:end */
+  /* command-core:start —— 纯函数区段（判据拿这段源码跑真输入）。 */
+  /**
+   * 实时区的**尾巴**：只留最新 N 个字符。理由不是省内存而是**省得没边**：`yes` 那种命令吐字符的
+   * 速度不是客户端能选的，逐块 append 到一个文本节点上，几分钟就是几十 MB（页面直接卡死）。
+   * 保留**最新**（人看的是「现在打到哪儿了」），旧的自然滑出去。
+   */
+  function 命令尾部(旧文本, 新文本, 上限) {
+    var s = String(旧文本 === undefined || 旧文本 === null ? '' : 旧文本) + String(新文本 === undefined || 新文本 === null ? '' : 新文本)
+    return s.length <= 上限 ? s : s.slice(s.length - 上限)
+  }
+  /**
+   * 收场那一行**说清是谁停的**：用户停 ≠ 超时 ≠ 中断 ≠ 转后台 —— 模型据此做的事完全不同
+   * （改小任务 / 问一句 / 看上层为什么收工 / 用 task_list 接着查）。
+   */
+  function 命令收场文案(帧) {
+    var f = 帧 || {}
+    if (typeof f.备注 === 'string' && f.备注 !== '') return String(f.备注)
+    if (f.停止 === '用户') return '已停（你单独停的这一条）'
+    if (f.停止 === '超时') return '超时（进程树已收）'
+    if (f.停止 === '中断') return '已中断（上层在收工）'
+    if (f.停止 === 'maxBuffer') return '输出超过上限，已收掉'
+    return '结束' + (typeof f.退出码 === 'number' ? '（退出码 ' + f.退出码 + '）' : '')
+  }
+  /* command-core:end */
   /* watch-core:start —— 纯函数区段（判据拿这段源码跑真输入）。 */
   /**
    * 一条变更 → **要动哪些视图**（只判、不发请求；spec/file-watch.md 呈现侧）。
