@@ -6,7 +6,7 @@
 
 ## 对照口径（防走偏）
 - sirius 是宿主产品（工具/session/TUI/server/provider 全有，内部走 SDK/engine 契约）；sirius-base 是事件溯源内核重构版（很多项 ⚠️ 简化 / ❌ 缺失）。
-- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分三种状态**：①「已实现未接线」（SDK 工具未注册产品）；②「**优先级排低**」（不是不做——先做成完整 agent，之后再补：TUI 完整面板、Desktop/VS Code/ACP、plugin 体系、Telemetry/Eval、cron、web_search、formatter/codemap、OpenAPI/SSE、run_code）；③「**最低优先级**」（不排除；有设计理由 + 触发条件：voice/realtime/code_mode/coordinator/github-pr、PTY/terminal 六件、apply_patch/notebook、codesearch——各在对应 spec 记了理由）。**textLoop 已于 2026-09-14 从 ③ 移出并落地**（原理由「依赖多段生成、与单轮即停冲突」被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）。**不得把 ② 记成 ③**（曾经记错，2026-09-11 已纠）；**且 ③ 自身也只是「最低优先级」、不是「不做」**（2026-09-21 口径，见 `spec/web-desktop.md` 三态登记 §③）。
+- daluo 对齐 = 产品能力面为目录、base 的 seam 架构为分桶参考；**区分三种状态**：①「已实现未接线」（SDK 工具未注册产品）；②「**优先级排低**」（不是不做——先做成完整 agent，之后再补：TUI 完整面板、Desktop/VS Code/ACP、plugin 体系、Telemetry/Eval、cron、web_search、formatter/codemap、OpenAPI/SSE、run_code）；③「**最低优先级**」（不排除；有设计理由 + 触发条件：voice/realtime/code_mode/coordinator/github-pr、PTY/terminal 六件、apply_patch/notebook、codesearch——各在对应 spec 记了理由）。**textLoop 已于 2026-09-14 从 ③ 移出并落地**（原理由「依赖多段生成、与单轮即停冲突」被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）。**不得把 ② 记成 ③**（曾经记错，2026-09-11 已纠）；**② 的理由「先做成完整 agent」已于 2026-10-14 复核到期**——`spec/agent-complete.md` 状态为 `closed`（8 项缺口全闭合，2026-09-11），故 ② 一族**不再挂在一句已兑现的理由上**，改为**逐条可证伪触发条件**（见 `TODO.md` 各条目；首轮落地 = Telemetry/Eval 一族 `G8-01/02/03/06/12/13/14/15/16/18/19`）；**且 ③ 自身也只是「最低优先级」、不是「不做」**（2026-09-21 口径，见 `spec/web-desktop.md` 三态登记 §③）。
 
 ## A. 工具面（sirius 产品 36+ 内置，含 sdk 39 工厂）
 | sirius 项 | daluo 状态 | 备注 |
@@ -76,7 +76,7 @@
 - 事件溯源内核 ✅（daluo 三原则 = sirius-base 同源）。
 - Hook 生命周期 ◐（daluo decision-points 等价；14 事件表/exit2 阻断/Stop hook 语义待对齐）。
 - Skill 一等公民 ✅（`spec/skill.md`：三层可插拔 + 两阶段披露，2026-09-11）。
-- ⏸ Telemetry/OTel、Eval（SWE-bench）、cron/jobs 均**排低**（非不做）；**失败样本语料属 Eval 的输入，同档**（脱敏能力已在：`agent/env-scrub.ts` + `memory/scrub.ts`；见 `TODO.md` 的 `G8-19`）；Guard ◐（overflow 真恢复已接 `595c374`；textLoop **2026-09-14 已接真实主链**——原「依赖多段生成」的判断被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）；DB/双存储 **明确不做**（daluo JSONL 唯一真相纪律）。
+- ⏸ Telemetry/OTel、Eval（SWE-bench）、cron/jobs 均**排低**（非不做；排低的理由「先做成完整 agent」**已于 2026-10-14 复核到期**——`spec/agent-complete.md` 已 `closed`，⇒ 这一族改为**逐条触发条件**，Telemetry/Eval 十一条的触发条件见 `TODO.md` 的 `G8-01/02/03/06/12/13/14/15/16/18/19`）；**失败样本语料属 Eval 的输入，同档**（脱敏能力已在：`agent/env-scrub.ts` + `memory/scrub.ts`；见 `TODO.md` 的 `G8-19`）；Guard ◐（overflow 真恢复已接 `595c374`；textLoop **2026-09-14 已接真实主链**——原「依赖多段生成」的判断被 completion-guard 证伪，见 `spec/scheduler.md` §3.1）；DB/双存储 **明确不做**（daluo JSONL 唯一真相纪律）。
 
 ## 施工队列（daluo 判断优先级，逐个完成即从清单移除）
 1. ~~**C1 权限 ask-user**~~ **✅ 完成**（`605367a`，`spec/c1-permission-ask.md`）——allow/ask/deny 三态：PolicyAsk 哨兵 + ask 规则（paths/commands，deny 硬规则优先）+ executeCall 确认（askUser allow 执行/deny 拒/无通道 fail-safe deny）+ chat confirm 通道。align sirius Action 三态 + question 通道拆开（question 工具另立）。D 面「ask 三态」缺口闭合；session allow 记忆/HTTP permission 通道留触发场景。
@@ -85,7 +85,7 @@
 4. ~~**bash_rules DSL / Profile 三档**~~ **✅ 完成**（`a359db7`，spec/policy.md 演进）——DEFAULT_FORBIDDEN 拆分为 program 规则（token 前缀防参数重排）+ 字符串兜底，规则恒生效 deny 优先；workspace 文件写降 ask。
 5. ~~**LSP 最小（C3）**~~ **✅ 完成**（`d56c9f4` + 演进2 `741a2f1`/`ba05e29`，`spec/c3-lsp.md`）——lsp 单工具 4 操作 + Content-Length 分帧自研客户端 + 自带 didOpen 状态；write/edit 后置诊断注入；**演进2：`lsp` 工具接产品 + 单 manager 收敛（工具与诊断 probe 共享 server 进程）**。IDE bridge/callHierarchy/workspaceSymbol/自动装 server Out of Scope。
 6. ~~**工具对齐批1-9**~~ **✅ 全部完成**——批1 基础工具、批2 进度+交互+网络、批3 编辑+会话检索、批4 计划模式+目标、批5 后台任务、批6 workflow、批7-9 subagent 异步编排；另有回炉1-5（llm/工具语义/compaction/policy/memory recall）+ 记忆完整对齐 + Guardian + escalation + repeat-reminder + **派生索引**（`d8fefb4`）。
-7. **当前总优先级：先把 daluo 做成一个「完整的 agent」**（用户 2026-09-11 明确）——即 agent 能力闭环完整、能真正日常使用。
+7. **当前总优先级：先把 daluo 做成一个「完整的 agent」**（用户 2026-09-11 明确）——即 agent 能力闭环完整、能真正日常使用。**2026-10-14 复核：该目标已达成**（`spec/agent-complete.md` = `closed`，8 项缺口全闭合）⇒ 下述「排低」一族的原理由到期，**此后按逐条触发条件排序**（Telemetry/Eval 十一条见 `TODO.md`）。
    - **排低（不是不做）**，待完整 agent 达成后再补：cron/schedule、web_search（需 provider）、Telemetry/Eval、plugin 体系、formatter/codemap、run_code、Safe Zone 完整化、Hook 14 事件表、TUI 完整面板/OpenAPI/Desktop/VS Code/ACP、**worktree 隔离工作区**（`git worktree` 已可由 bash 表达，无新权限面）、**ToolSearch 工具面搜索**（触发条件：工具面显著增大或出现「选错工具」；claudecode 有 `ToolSearchTool`）。
    - **最低优先级**（各有设计理由 + 触发条件，见对应 spec）：PTY/terminal 六件、apply_patch/notebook、codesearch、voice/realtime/code_mode/coordinator/github-pr、DB/双存储。（textLoop 原在此列，**2026-09-14 已落地**。）
    - 「完整 agent」的缺口清单见 `spec/agent-complete.md`（2026-09-11 实审产出）。
