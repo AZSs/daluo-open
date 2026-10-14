@@ -109,13 +109,24 @@ export async function fileIdentity(file: string): Promise<FileIdentity | undefin
  * 这不违反本层「不管理 session 目录」的约定：它不决定目录**布局**（命名/列举仍在上层），
  * 只保证「给我一个路径，我就能写进去」。
  */
+/**
+ * 新建文件用的权限位：**只有本进程能读**。
+ *
+ * 为什么不用缺省：`open(path,'a+')` 新建时按 `0o666 & ~umask`（通常 0644）落盘 ⇒ 会话日志（**真相**）
+ * 与旁路账本（`.repairs`）会变成**同机其他用户可读**，而同仓的 `atomic-file.ts:73` 与
+ * `writer-lock.ts:32` 早就是 `0o600`（`spec/jsonl-io-discipline.md` 的口径）—— 同一种数据两条口径。
+ * **边界（如实记）**：mode 只在**建文件**那一刻生效 —— 修复前已经写成 0644 的老日志**不会**被追溯 chmod
+ * （不静默改用户已有文件）。
+ */
+const FILE_MODE = 0o600
+
 export async function openForAppend(file: string) {
   try {
-    return await open(file, 'a+')
+    return await open(file, 'a+', FILE_MODE)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     await mkdir(dirname(file), { recursive: true })
-    return await open(file, 'a+')
+    return await open(file, 'a+', FILE_MODE)
   }
 }
 
