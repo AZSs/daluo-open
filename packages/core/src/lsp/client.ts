@@ -6,6 +6,8 @@
  * 自研不引重型 SDK；server 生命周期（按需 spawn）在 lsp/tools.ts。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { basename } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export interface LspServerConfig {
   command: string
@@ -80,6 +82,37 @@ export class LspStdioClient {
     return this.cfg.log ?? (() => undefined)
   }
 
+  /**
+   * 工作区根（`file://` 列表）。`cfg.cwd` 既是 spawn 的工作目录，也是**服务端唯一能得到的**项目根线索。
+   *
+   * 为什么必须发出去（`G2-68`）：`initialize` 只发 `rootUri: null` 时，服务端**没有工作区概念**
+   * （推不出 tsconfig / 项目根 / 相对路径口径），而本仓「改完自动看诊断」正建立在这条链上。
+   */
+  private get workspaceFolders(): { uri: string; name: string }[] {
+    const dir = this.cfg.cwd
+    if (!dir) return []
+    return [{ uri: pathToFileURL(dir).href, name: basename(dir) || dir }]
+  }
+
+  /**
+   * 应答 server→client 的**请求**（带 id 且带 method）。
+   *
+   * JSON-RPC 要求：**不知道的方法也必须回错误**，沉默会让服务端一直等（真 server 上就是挂住）。
+   * 能力声明只声明我们会应答的那几项 —— 每多声明一项，就是给服务端多开一个「等回复」的口子。
+   */
+  private answerServerRequest(id: number | string, method: string): void {
+    try {
+      if (method === 'workspace/workspaceFolders') {
+        const folders = this.workspaceFolders
+        this.write({ jsonrpc: '2.0', id, result: folders.length > 0 ? folders : null })
+        return
+      }
+      this.write({ jsonrpc: '2.0', id, error: { code: -32601, message: `未实现的方法：${method}` } })
+    } catch {
+      // 连接已断：应答与「不答」此时等价，不抛（本类其余路径同样不因写失败而炸调用方）。
+    }
+  }
+
   /** 等待一次对该 path 的 publishDiagnostics；超时/连接关闭 → resolve null（永不 reject）。 */
   waitForDiagnostics(path: string, timeoutMs: number): Promise<LspDiagnostics | null> {
     if (!this.opened || !this.child || this.child.killed) return Promise.resolve(null)
@@ -135,10 +168,16 @@ export class LspStdioClient {
     })
     this.opened = true
     try {
+      const folders = this.workspaceFolders
       await this.request('initialize', {
         processId: process.pid,
-        rootUri: null,
-        capabilities: {},
+        rootUri: folders[0]?.uri ?? null,
+        ...(folders.length > 0 ? { workspaceFolders: folders } : {}),
+        capabilities: {
+          // 只声明**我们会应答/会消费**的项（A.68 上游教训：能力协商优于能力假设）
+          workspace: { workspaceFolders: true },
+          textDocument: { publishDiagnostics: { relatedInformation: true } },
+        },
       })
       this.notify('initialized', {})
     } catch (err) {
@@ -216,6 +255,11 @@ export class LspStdioClient {
       return
     }
     if (msg.id !== undefined) {
+      // server→client **请求**（带 id **且**带 method）——必须应答，不能当成「未知响应」丢掉。
+      if (msg.method !== undefined) {
+        this.answerServerRequest(msg.id, msg.method)
+        return
+      }
       const p = this.pending.get(msg.id)
       if (!p) return
       this.pending.delete(msg.id)
