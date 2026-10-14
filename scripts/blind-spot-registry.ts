@@ -53,6 +53,16 @@ export interface 盲区记载 {
  */
 export const 盲区们: readonly 盲区记载[] = [
   {
+    面: '沙箱拒绝的**真跑归因**（`G2-48`）',
+    类: '平台',
+    挡住的: '在**真沙箱**里写工作区外的路径 ⇒ 归因行（谁挡的 / 白名单 / 怎么走出去）真的出现',
+    为什么此刻挡: '两条任一成立就跳过：win32（没有 seatbelt/bwrap 后端）；`sandboxAvailability().backend === \'none\'`（容器不给 userns / 系统策略拒绝）—— 没有后端就没有「沙箱拒绝」这件事可测',
+    触发条件: '跑在**有可用后端**的 CI（macOS runner 的 seatbelt / 给了 userns 的 Linux 容器）—— 本机与主流 CI 都在跑；跳过的只是无后端与 win32 这两档',
+    落点: 'packages/core/test/agent/sandbox-denial-attribution.test.ts',
+    条件形态: ["process.platform === 'win32' || !有沙箱()"],
+  },
+
+  {
     面: '「删不掉」的强判据：**只读父目录**下的删除（`G2-43` 的 rc 接线那条）',
     类: '平台',
     挡住的: '终端 rc 目录收尾在**删不掉**时要出声（`spec/session-gc.md` 演进节）：判据用只读父目录造出真实的 EACCES',

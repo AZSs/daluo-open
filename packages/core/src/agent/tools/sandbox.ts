@@ -739,3 +739,21 @@ export async function sandboxLaunch(
   // （2026-09-13 真跑 daluo 分析两个仓库时暴露：连 `echo hello` 都 ENOENT）。
   return { kind, command: opts.inner?.command ?? defaultShell(), args: innerArgs, detail: resolved.detail }
 }
+
+/**
+ * 这段输出**看着像被沙箱挡下**吗（`G2-48`，spec/sandbox.md 演进节）。
+ *
+ * 为什么要它：沙箱拒绝在模型眼里就是一句裸的 `Operation not permitted` —— **没有任何归因**，
+ * 于是它会反复重试同一条命令（或以为「这台机器坏了」）。识别出来了才能说清「是谁挡的、怎么走出去」。
+ *
+ * 识别面刻意取**保守**（只认几类明确形状）：`EPERM` 家族的错误词、seatbelt 的 deny 文案、bwrap 的
+ * permission denied。普通业务报错（文件不存在、编译错误）一律不算 —— 归因错了比不归因更坑。
+ */
+export function 看着像沙箱拒绝(输出: string): boolean {
+  if (输出 === '') return false
+  return (
+    /Operation not permitted|EPERM/i.test(输出) ||
+    /sandbox-exec|sandbox_apply|deny file-write|Sandbox:/i.test(输出) ||
+    /bwrap:|Permission denied.*(?:workspace|sandbox)/i.test(输出)
+  )
+}

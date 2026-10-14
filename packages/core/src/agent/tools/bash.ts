@@ -7,13 +7,13 @@ import { unlink } from 'node:fs/promises'
 import { 前台执行 } from '../process-group.ts'
 import { 记录子进程 } from '../orphan-reaper.ts'
 import type { Tool } from '../tool.ts'
-import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
+import { sandboxLaunch, sandboxRefusal, 看着像沙箱拒绝 } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
 import { interpretNonZeroExit } from '../command-semantics.ts'
 import { scrubbedParentEnv } from '../env-scrub.ts'
 import { detectFalseGreen } from '../false-green.ts'
-import { BASH, TASK_LIST, TASK_STOP } from './names.ts'
+import { BASH, ESCALATE, TASK_LIST, TASK_STOP } from './names.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -161,7 +161,7 @@ export const bashTool: Tool = {
       const 假绿 = detectFalseGreen(正文)
       return {
         kind: 'success',
-        output: 正文 + sandboxNotes(),
+        output: 正文 + sandboxNotes(正文),
         ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
       }
     } catch (error) {
@@ -179,7 +179,7 @@ export const bashTool: Tool = {
             kind: 'success',
             // 正文保持「人话文本」形态（模型直接读得到），语义另走 event 级 `exitSemantics`——
             // 那份**不过结果预算**，超限换成 stub 也不丢（spec/session-event.md）。
-            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(),
+            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(正文),
             exitSemantics: { code: e.code, label: verdict.label },
             ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
           }
@@ -192,7 +192,7 @@ export const bashTool: Tool = {
       ].filter(Boolean).join(' | ')
       return {
         kind: 'error',
-        message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(),
+        message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(detail || (error instanceof Error ? error.message : String(error))),
       }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
@@ -211,12 +211,19 @@ export const bashTool: Tool = {
      * **三支共用**（2026-09-21 自审修正）：此前只有成功支拼这两行，否定退出码与失败支**静默丢掉**
      * 了「未在 OS 沙箱内执行」——正好是最需要知道「刚才那条命令没围栏」的场景。
      */
-    function sandboxNotes(): string {
+    function sandboxNotes(输出?: string): string {
       if (launch === undefined || !useSandbox) return ''
       // ①「policy 要了但本次没有」⇒ 缺口必须可见；②partial 档（unshare）⇒ 写明哪档（降级不静默）
       const unfenced = launch.kind === 'none' ? `\n[未在 OS 沙箱内执行——${launch.detail ?? '无可用后端'}]` : ''
       const partialTier = launch.kind === 'unshare' ? `\n[沙箱：${launch.detail ?? 'unshare·partial'}]` : ''
-      return unfenced + partialTier
+      // ③ **拒绝归因 + 自愈指路**（`G2-48`，spec/sandbox.md 演进节）：在沙箱里跑、而输出看着像被围栏挡下时，
+      // 明说「是谁挡的、白名单是什么、怎么走出去」——裸 `Operation not permitted` 的后果是模型反复重试同一条命令。
+      const 归因 =
+        launch.kind !== 'none' && 输出 !== undefined && 看着像沙箱拒绝(输出)
+          ? `\n[沙箱拒绝归因：这条命令在 ${launch.kind} 沙箱里执行（写白名单=${sandboxWs ?? '(未给)'}，网络禁用）——报错看着是被围栏挡下的，不是命令本身写错。` +
+            `要写白名单外的路径就把它放进工作区；确实需要更大权限，用 ${ESCALATE} 提档（装配了该工具时；无通道则被拒）。]`
+          : ''
+      return unfenced + partialTier + 归因
     }
   },
 }
