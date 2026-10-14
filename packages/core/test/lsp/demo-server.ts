@@ -53,6 +53,12 @@ function handle(body){
       case 'textDocument/hover': reply({ contents: { kind: 'markdown', value: 'demo hover' } }); break;
       case 'textDocument/definition': reply({ uri: msg.params.textDocument.uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } }); break;
       case 'textDocument/references': reply([]); break;
+      // 调用层级（G2-57）：prepare 回一个符号项，incoming 回「谁调它」、outgoing 回「它调谁」。
+      // 名字固定（demo 只用来钉「请求发出去了、结果渲染出来了」这条链）。
+      case 'textDocument/prepareCallHierarchy': reply([{ name: 'demoFn', kind: 12, uri: msg.params.textDocument.uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, selectionRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } }]); break;
+      case 'callHierarchy/incomingCalls': reply([{ from: { name: 'callerA', kind: 12, uri: 'file:///demo/caller-a.ts', range: { start: { line: 4, character: 2 }, end: { line: 4, character: 9 } } }, fromRanges: [{ start: { line: 4, character: 2 }, end: { line: 4, character: 9 } }] }]); break;
+      case 'callHierarchy/outgoingCalls': reply([{ to: { name: 'calleeB', kind: 12, uri: 'file:///demo/callee-b.ts', range: { start: { line: 7, character: 0 }, end: { line: 7, character: 4 } } }, fromRanges: [] }]); break;
+      case 'textDocument/codeAction': reply([{ title: 'demo 快速修复', kind: 'quickfix', isPreferred: true }]); break;
       default: err('unknown ' + msg.method);
     }
   } else if (msg.method === 'textDocument/didOpen') {

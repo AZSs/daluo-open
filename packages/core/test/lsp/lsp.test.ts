@@ -8,6 +8,35 @@ import { createLspToolFromManager } from '../../src/lsp/tools.ts'
 import { createLspAssembly, LspServerManager } from '../../src/lsp/manager.ts'
 import { DEMO_LSP_SERVER as DEMO_SERVER } from './demo-server.ts'
 
+const UTF8_SERVER = String.raw`${'let buf=""'}
+function sendRaw(frame){
+  const b = Buffer.from(frame, 'utf8')
+  // SPLIT_BYTES=1 时**按 3 字节一块**写（真的切 Buffer）：中文（3 字节）会被正好切开，
+  // 考验收方是不是按字节攒、以及能不能扛住「一个字符跨两个 chunk」；
+  // 缺省**整帧一次写**（两条帧同时进缓冲区）：考验收方切片时有没有按字节走。
+  if (process.env.SPLIT_BYTES !== '1') { process.stdout.write(b); return }
+  let i = 0; const tick = () => { if (i >= b.length) return; process.stdout.write(b.subarray(i, i + 3)); i += 3; setTimeout(tick, 1) }; tick(); }
+function send(msg){ const body = JSON.stringify(msg); sendRaw('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body) }
+function handle(body){ let m; try { m = JSON.parse(body) } catch { return }
+  if (m.id === undefined) return
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } })
+  if (m.method === 'textDocument/hover') {
+    // **同一次写里两条帧**（这正是真实服务端的样子）：按字符切字节长的实现会把后一帧的字节
+    // 一起咬进正文 ⇒ JSON.parse 失败 ⇒ 那条应答被当「坏消息」丢掉
+    const a = JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { contents: { kind: 'markdown', value: '**中文 hover 内容**' } } })
+    const b = JSON.stringify({ jsonrpc: '2.0', method: 'textDocument/publishDiagnostics', params: { uri: 'file:///x/a.ts', diagnostics: [{ severity: 1, message: '中文诊断' }] } })
+    return sendRaw('Content-Length: ' + Buffer.byteLength(a) + '\r\n\r\n' + a + 'Content-Length: ' + Buffer.byteLength(b) + '\r\n\r\n' + b)
+  }
+  send({ jsonrpc: '2.0', id: m.id, result: 'ascii-after' }) }
+let inbox = '';
+process.stdin.on('data', (c) => { inbox += c.toString('utf8')
+  for (;;) { const m = /\r?\n\r?\n/.exec(inbox); if (!m) return
+    const lm = /content-length\s*:\s*(\d+)/i.exec(inbox.slice(0, m.index)); if (!lm) return
+    const len = Number(lm[1]); const start = m.index + m[0].length
+    if (inbox.length < start + len) return
+    const body = inbox.slice(start, start + len); inbox = inbox.slice(start + len); handle(body) } })`
+
+
 /** LSP 客户端/工具（spec/c3-lsp.md）：真 spawn Content-Length 分帧 demo LSP server，验证分帧/握手/didOpen/publishDiagnostics/四操作。 */
 
 const dirs: string[] = []
@@ -22,6 +51,48 @@ afterEach(async () => {
 })
 
 describe('LSP stdio client（真进程 / Content-Length 分帧）', () => {
+  /**
+   * **分帧按字节**（`G2-57` 顺手修的真 bug）：`Content-Length` 是字节数，而客户端此前把缓冲
+   * 攒成**字符串**再按那个数字 `slice` —— 正文里只要有非 ASCII（中文诊断消息、中文符号名都算），
+   * 字节数就大于字符数，切片会多咬掉后一帧的开头 ⇒ `JSON.parse` 失败 ⇒ 那条应答被当「坏消息」
+   * **静默丢掉**，调用方一路等到超时。头几次真跑没暴露是因为 demo server 的应答全是 ASCII。
+   *
+   * 判据用两条一起钉：①**正文带中文**的应答要能兑现；②紧接着的第二条（ASCII）要能兑现 ——
+   * 第二条才是「没有多咬掉/少算一段」的证据（只测第一条，一个「恰好只丢第一条」的实现也能绿）。
+   * 而且这个 server 把整帧**按 3 字节一块**写出去（故意切开一个 UTF-8 字符）⇒ 顺带钉「字符跨 chunk」。
+   */
+  it('★ 正文带中文也能兑现（且后面那条照样兑现）：缓冲按**字节**分帧、字符可跨 chunk', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'utf8-lsp.cjs')
+    await writeFile(server, UTF8_SERVER, 'utf8')
+    const 诊断们: { message?: string }[] = []
+    const client = new LspStdioClient({ command: process.execPath, args: [server], timeoutMs: 5000 }, { onDiagnostics: (d) => 诊断们.push(...d.diagnostics) })
+    await client.open()
+    const 中文 = (await client.request('textDocument/hover', {})) as { contents?: { value?: string } }
+    expect(中文.contents?.value, '正文带中文的应答要能兑现').toContain('中文 hover 内容')
+    // 整帧一次写：两条帧都在缓冲区里 —— 切第一条正文时若按**字符**数字节长，就会咬掉第二条
+    const 线 = Date.now() + 5000
+    while (诊断们.length === 0 && Date.now() < 线) await new Promise((r) => setTimeout(r, 20))
+    expect(诊断们.map((d) => d.message), '紧挨着的第二条帧也要收到 ⇒ 前一条没多咬掉一个字').toContain('中文诊断')
+    client.close()
+  }, 30_000)
+
+  it('★ 一个 UTF-8 字符**跨 chunk**也不卡死：长度判定必须按字节（不是按字符）', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'split-lsp.cjs')
+    // 复用上面那个 server 源码：`SPLIT_BYTES=1` ⇒ 按 3 字节一块写（中文正好被切开）
+    await writeFile(server, UTF8_SERVER, 'utf8')
+    const 诊断们: { message?: string }[] = []
+    const client = new LspStdioClient({ command: process.execPath, args: [server], timeoutMs: 5000, env: { SPLIT_BYTES: '1' } }, { onDiagnostics: (d) => 诊断们.push(...d.diagnostics) })
+    await client.open()
+    const 中文 = (await client.request('textDocument/hover', {})) as { contents?: { value?: string } }
+    expect(中文.contents?.value, '被切成 3 字节一块的应答照样要能兑现').toContain('中文 hover 内容')
+    const 线 = Date.now() + 5000
+    while (诊断们.length === 0 && Date.now() < 线) await new Promise((r) => setTimeout(r, 20))
+    expect(诊断们.map((d) => d.message)).toContain('中文诊断')
+    client.close()
+  }, 30_000)
+
   it('握手 + didOpen 含 BROKEN → 收到 publishDiagnostics 通知', async () => {
     const dir = await tempDir()
     const server = join(dir, 'demo-lsp.cjs')
