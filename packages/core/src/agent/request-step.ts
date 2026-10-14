@@ -32,6 +32,7 @@ import {
 } from './cache-break.ts'
 import { isContextOverflowError } from '../llm/error-classify.ts'
 import { measureSync } from '../perf/slow.ts'
+import { withCacheBreakpoint, worthCacheBreakpoint } from '../llm/cache-breakpoint.ts'
 import { usageCost } from '../session/pricing.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
@@ -389,12 +390,21 @@ if (log.state.planMode) {
       }
 
       // LLM 调用错误经 on/error 决策点（plugin 可拦/改/吞）——spec/scheduler.md §5 + decision-points
+      // **显式缓存断点**（`G1-03`，`spec/llm-transport.md` 演进「显式断点」）：只装饰**发出去的那一份**
+      // —— 不进指纹、不进日志、不进 fold（否则每轮指纹都变，断裂归因会天天报假阳）。
+      // 两档门：① 宿主显式开（缺省关：只有 Anthropic 系要断点）；② 前缀够大到值得挂（<1024 挂它没意义）。
+      const 带断点 =
+        ctx.cacheBreakpoints === true &&
+        worthCacheBreakpoint(
+          estimateTokens(chatMessages.reduce((n, m) => n + chatMessageChars(m), 0) + (tools.length > 0 ? JSON.stringify(tools).length : 0)),
+        )
+      const 发送消息 = 带断点 ? withCacheBreakpoint(chatMessages) : chatMessages
       let response
       try {
         // 流式渲染路径（B2）：ctx.useStream → completeStream 逐块聚合 + onDelta 实时外发 assistant 文本；
         // 否则非流式 complete。两者返回同形 LlmResponse（含 tool_calls 聚合），事件落盘一致。
         if (ctx.useStream && typeof llm.completeStream === 'function') {
-          response = await llm.completeStream(request.messages, {
+          response = await llm.completeStream(发送消息, {
             model: request.model,
             ...(tools.length > 0 ? { tools } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -403,7 +413,7 @@ if (log.state.planMode) {
             },
           })
         } else {
-          response = await llm.complete(request.messages, {
+          response = await llm.complete(发送消息, {
             model: request.model,
             ...(tools.length > 0 ? { tools } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),

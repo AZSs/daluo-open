@@ -355,6 +355,7 @@ async function main() {
       enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
+      cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
       autoRecall: { store: memory.projects, limit: 5 }, // 自动相关记忆注入（动态 context，项目 scope）

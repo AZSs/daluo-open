@@ -206,6 +206,8 @@ export interface RunInput {
    * 同样可以被独立重建，覆盖口径一致才不会「主会话查得出、子会话查不出」。
    */
   invariants?: boolean
+  /** 显式缓存断点（`G1-03`）：**缺省关**，只对要断点的路线（Anthropic 系）有收益；宿主走 `DALUO_LLM_CACHE_BREAKPOINTS=1`。 */
+  cacheBreakpoints?: boolean
   /**
    * 工作区自带的规范文件（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`；
    * 见 `project-docs.ts` 与 spec/system-prompt.md 决策 6）。**会话级不变 ⇒ 进静态 system**；
@@ -621,6 +623,7 @@ export class AgentRunner {
         ...(extraSystem !== undefined ? { extraSystem } : {}),
         ...(input.compact ? { compact: input.compact } : {}),
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
+        ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
         // 进度转发（对齐 peer）：子代理跑几分钟时，父级/CLI 看得到它在做什么（此前一片空白）。
@@ -731,6 +734,7 @@ export class AgentRunner {
             ...(input.env ? { env: input.env } : {}),
             ...(input.signal ? { signal: input.signal } : {}),
             ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+            ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
             ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
             // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏
@@ -837,6 +841,7 @@ export class AgentRunner {
               ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
               ...(input.compact ? { compact: input.compact } : {}),
               ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+              ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
               ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
               ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
               // 成员执行对 UI 可见（不静默）；torn tail 也告知（成员会话同样可能崩溃残行）
@@ -1072,6 +1077,7 @@ export class AgentRunner {
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+      ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
       ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查（缺省关，宿主 DALUO_INVARIANTS=1 开）
       ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 项目规范进 ctx（request-step 组装静态 system 用）
       ...(input.signal ? { signal: input.signal } : {}),

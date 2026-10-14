@@ -57,6 +57,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_LLM_BASE_URL', 用途: 'provider 端点（OpenAI 兼容）', 缺省: '无（缺则进引导）', 落点: 'spec/onboarding.md' },
   { 名: 'DALUO_LLM_CHARS_PER_TOKEN', 用途: 'token 估算的字符/token 比（全局兜底）', 缺省: '4', 落点: 'spec/token-meter.md' },
   { 名: 'DALUO_LLM_CHARS_PER_TOKEN_MODELS', 用途: '按模型的字符/token 比覆盖表', 缺省: '空（用全局或提供方级）', 落点: 'spec/token-meter.md' },
+  { 名: 'DALUO_LLM_CACHE_BREAKPOINTS', 用途: '显式缓存断点（给最后一条有正文的消息挂 `cache_control`）', 缺省: '关（只对 Anthropic 系有收益）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_CONTEXT_WINDOW_TOKENS', 用途: '客户声明的上下文窗口（驱动压缩预算）', 缺省: '保守兜底 128k', 落点: 'spec/compaction.md' },
   { 名: 'DALUO_LLM_FALLBACK_MODELS', 用途: '容量类错误（529/429）时的逐模型重发链', 缺省: '空（不 fallback）', 落点: 'spec/llm-errors.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_MAX_RETRIES', 用途: 'LLM 请求重试次数', 缺省: '内置缺省', 落点: 'spec/llm-errors.md' },

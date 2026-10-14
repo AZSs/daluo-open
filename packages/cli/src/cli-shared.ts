@@ -172,6 +172,12 @@ export interface SessionSetup {
    * 三个 CLI 入口同源取它（与 budget/compact 同款：不再各写一份「漏了就不生效」的读取）。
    */
   invariants: boolean
+  /**
+   * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
+   * **缺省关**。它只对**要断点的路线**（Anthropic 系：不标点就是 0 命中，实测 11k tokens 也一条不给）有收益；
+   * 对自动前缀缓存的几家（DeepSeek / OpenAI）插它纯属多余字段。三个 CLI 入口同源取它。
+   */
+  cacheBreakpoints: boolean
 }
 
 /**
@@ -310,6 +316,7 @@ export async function setupSession(input: {
     planMode: parsePlanModeEnv(env),
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
     invariants: env.DALUO_INVARIANTS === '1',
+    cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',
   }
 }
 
