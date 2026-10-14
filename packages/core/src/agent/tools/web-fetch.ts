@@ -6,7 +6,7 @@
 import type { Tool } from '../tool.ts'
 import { fetchPublicText } from '../../net/fetch.ts'
 import { htmlToText } from '../../net/html.ts'
-import { WEB_FETCH } from './names.ts'
+import { READ_FILE, WEB_FETCH } from './names.ts'
 
 /** 允许直接返回文本的 Content-Type 前缀。 */
 const TEXT_CONTENT_TYPES = ['text/', 'application/json', 'application/xml', 'application/xhtml+xml', 'application/javascript', 'application/x-javascript']
@@ -51,7 +51,17 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
         if (status < 200 || status >= 300) return { kind: 'error', message: `${WEB_FETCH}: HTTP ${status}` }
         const ct = (contentType ?? '').split(';')[0]!.trim().toLowerCase()
         if (ct && !isTextContentType(ct)) {
-          return { kind: 'error', message: `${WEB_FETCH}: 不支持的内容类型 ${ct}（仅文本类）` }
+          /**
+           * **明确报不支持 + 指路**（`G2-04`）：以前只有一句「仅文本类」，模型拿到它只能换 URL 再试。
+           * 现在按**是什么**给出各自的那条出口 —— PDF 先转文本、图片走视觉管道（下载到磁盘再 `read_file`）。
+           */
+          const 出口 =
+            ct === 'application/pdf'
+              ? '要里面的文字：用 bash 先下载再转文本（`curl -sL <url> -o /tmp/x.pdf && pdftotext /tmp/x.pdf - | head -200`）。'
+              : ct.startsWith('image/')
+                ? `要看图：用 bash 把它下载到磁盘（\`curl -sL <url> -o /tmp/x.png\`），再用 ${READ_FILE} 打开 —— 它会把图片登记为图像附件（模型声明视觉输入时随请求发送）。`
+                : '先看它的文本形态（例如同名的 .txt/.json 端点），或用 bash 下载后用能处理它的工具转成文本。'
+          return { kind: 'error', message: `${WEB_FETCH}: 不支持的内容类型 ${ct}（只取文本）。${出口}` }
         }
         const body = ct.startsWith('text/html') ? htmlToText(text) : text
         // 如实标注（`G2-05`）：解不出来就说清「这段可能是乱码、为什么」，别让模型拿乱码当正文
