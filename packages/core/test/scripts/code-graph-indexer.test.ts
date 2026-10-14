@@ -155,4 +155,21 @@ describe('buildIndexFromFs：端到端（含增量）', () => {
     })
     expect(collectFiles(root)).toEqual(['packages/core/src/a.ts'])
   })
+
+  it('collectFiles：覆盖 apps/ 等非 packages 的源码根（曾静默漏掉 ZCode 的约 2670 个 .ts）', async () => {
+    const root = await fixture({
+      'apps/cli/src/a.ts': A_TS,
+      'packages/core/src/b.ts': B_TS,
+      'web/ui/c.ts': CORDIS,
+    })
+    expect(collectFiles(root)).toEqual(['apps/cli/src/a.ts', 'packages/core/src/b.ts', 'web/ui/c.ts'])
+  })
+
+  it('collectFiles：显式给 roots 时只扫那几棵子树（对齐某个引用宇宙）', async () => {
+    const root = await fixture({
+      'apps/cli/src/a.ts': A_TS,
+      'packages/core/src/b.ts': B_TS,
+    })
+    expect(collectFiles(root, ['packages'])).toEqual(['packages/core/src/b.ts'])
+  })
 })
