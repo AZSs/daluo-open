@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4151,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1263,
-    "packages/core/src/session/event/schema.ts": 1140,
+    "packages/core/src/session/event/schema.ts": 1141,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -76,8 +76,8 @@
       "date": "2026-10-14",
       "file": "packages/core/src/session/event/schema.ts",
       "from": 1121,
-      "to": 1140,
-      "reason": "G1-54/G1-55/G1-56（spec/llm-transport.md 演进「断裂归因」）：prompt/cache-break 加四个**可选**字段 —— measured{prevCacheRead,cacheRead,drop} / sinceLastAssistantMs / expected / expectedReason（+11 行字段与缩进 + 改一行注释 + 8 行契约说明）。全部可选 ⇒ 旧日志与「指纹制」时期写下的事件零迁移；`findings` 的注释同步改成「解释、可为空」。这几个字段是「先量后解释」的落点：没有 measured 就没有真降证据，没有 expected 就把我们自己造的回收当成故障。走闸的正路显式入账，不静默上调。"
+      "to": 1141,
+      "reason": "G1-54/G1-55/G1-56（spec/llm-transport.md 演进「断裂归因」）：prompt/cache-break 加四个**可选**字段 —— measured{prevCacheRead,cacheRead,drop} / sinceLastAssistantMs / expected / expectedReason（+11 行字段与缩进 + 改一行注释 + 8 行契约说明）。全部可选 ⇒ 旧日志与「指纹制」时期写下的事件零迁移；`findings` 的注释同步改成「解释、可为空」。这几个字段是「先量后解释」的落点：没有 measured 就没有真降证据，没有 expected 就把我们自己造的回收当成故障。走闸的正路显式入账，不静默上调。另 +1 行：compaction/reclaim 的 reason 闭集加 reclaim-cache-cold（G1-57 的冷缓存放行必须在判决里说得明白）。"
     },
     {
       "date": "2026-10-13",

@@ -383,7 +383,8 @@ export const CompactionReclaimSchema = BaseEventSchema.extend({
    * `cooling-down` = **连试都没试**（拒绝后要等历史又长了一层绝对地板才值得再付一次摘要调用）——
    * 那一档没有候选，故下面的数字字段记的是**当时的历史规模**（`beforeTokens === afterTokens`）。
    */
-  reason: z.enum(['unchanged', 'no-reclaim', 'below-reclaim-floor', 'cooling-down', 'reclaim-above-floor', 'forced']),
+  // `reclaim-cache-cold`（G1-57）：前缀缓存已冷 ⇒ 只守绝对地板就提交（相对地板是给「热前缀」设的）
+  reason: z.enum(['unchanged', 'no-reclaim', 'below-reclaim-floor', 'cooling-down', 'reclaim-above-floor', 'reclaim-cache-cold', 'forced']),
   beforeTokens: z.number().int().nonnegative(),
   afterTokens: z.number().int().nonnegative(),
   /** 原量 − 新量（**可以为负**：候选可能让输入变长）。 */
