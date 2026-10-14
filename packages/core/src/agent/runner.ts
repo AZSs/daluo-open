@@ -8,6 +8,7 @@ import { claimWriterLock } from '../session/writer-lock.ts'
 import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../session/recovery.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
+import { 当前工作目录 } from '../session/working-directory.ts'
 import { applyEssenceGate } from '../memory/essence-gate.ts'
 import { measureSync } from '../perf/slow.ts'
 import type { ProjectDocs } from './project-docs.ts'
@@ -48,6 +49,7 @@ import { createSendMessageTool } from './tools/agent-message.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
 import { createGoalTool } from './tools/goal.ts'
+import { createWorkingDirectoryTool } from './tools/working-directory.ts'
 import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
 import { createSkillTool, renderSkillListing } from './tools/skill.ts'
 import type { SkillRegistry } from '../skill/registry.ts'
@@ -957,6 +959,18 @@ export class AgentRunner {
       input.env?.cwd !== undefined || (gitStatus !== undefined && gitStatus !== '')
         ? { cwd: input.env?.cwd, ...(gitStatus === undefined || gitStatus === '' ? {} : { gitStatus }) }
         : undefined
+    // 会话工作目录工具（`G3-43`，spec/session-working-directory.md）：**只在有工作区时注册**——
+    // 无 `env.cwd` 就没有目录可切（也不该给模型一个只会报错的工具）。
+    // **不在这里存「当前目录」**：那是会话状态，单一来源是事件日志的 fold（续跑会话因此自带上次
+    // 切过的目录）；各消费点（动态块 / 执行基点）现取 `当前工作目录(log.state, 起点根)`。
+    if (input.env?.cwd !== undefined && input.env.cwd !== '') {
+      const 起点根 = input.env.cwd
+      registry.register(createWorkingDirectoryTool({
+        annotate: async (e) => { await annotator(e) },
+        当前: () => 当前工作目录(log.state, 起点根),
+        起点根,
+      }))
+    }
     // 返回全量——去重（filter injected）与 limit 都在 request-step 做（先 filter 后 slice，防 top-N 全命中不回填）
     const autoRecall = input.autoRecall
       ? (query: string): readonly { key: string; content: string }[] =>

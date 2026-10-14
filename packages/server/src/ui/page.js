@@ -3190,6 +3190,8 @@
     // 外部会话导入（spec/external-import.md，G3-06）：**看得见**——「这段历史是从哪来的」是读者要先知道的
     if (ev.type === 'session/imported') return '导入自 ' + (ev.file || '') + '（' + (ev.format || '') + '，' + (ev.entries || 0) + ' 条）'
     if (ev.type === 'session/model-changed') return '模型已切到 ' + ev.model
+    // 会话工作目录（`G3-43`）：切目录改的是**此后命令的执行基点**——读者要知道「从哪之后按新目录算」。
+    if (ev.type === 'working-directory/change') return '工作目录已切到 ' + (ev.cwd || '')
     if (ev.type === 'verify/verdict') return '独立验证：' + ev.verdict
     if (ev.type === 'subagent/start') return '子代理起：' + (ev.description || '')
     if (ev.type === 'workflow/start') return 'workflow：' + (ev.name || '')

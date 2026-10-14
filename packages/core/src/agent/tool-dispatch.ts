@@ -9,6 +9,7 @@ import type { EventLog } from '../session/event-log.ts'
 import { join } from 'node:path'
 import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
+import { 当前工作目录 } from '../session/working-directory.ts'
 import { permissionOptionsFor, type PermissionOption, type RiskLevel } from './permission-options.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
 import { sessionWrittenPaths } from './session-files.ts'
@@ -363,6 +364,12 @@ export async function executeCall(
    * 前面那些位置参数有几十处调用点盯着，一字不动就是零破坏）。
    */
   permissionOrigin?: AskOrigin,
+  /**
+   * **会话当前工作目录**（`G3-43`）：与 `planMode` 同一条路子——由 dispatch 那一步从**会话日志的 fold**
+   * 现取并注入（不叫 policy 去猜、也不放进进程内状态）。policy 拿它当**执行基点**（相对路径按谁解析、
+   * bash 在哪跑）；缺省不传 = 边界根（行为与加它之前逐字相同）。
+   */
+  工作目录?: string,
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -411,7 +418,13 @@ export async function executeCall(
   const 带调用号 = registered?.toolCallScoped === true
     ? { ...callInput, toolCallId: call.toolCallId }
     : callInput
-  const preExec: ToolPreExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input: 带调用号, meta, mode: planMode ? 'plan' : 'normal' }
+  const preExec: ToolPreExecution = {
+    toolCallId: call.toolCallId, toolName: call.toolName, input: 带调用号, meta,
+    mode: planMode ? 'plan' : 'normal',
+    // 会话工作目录（`G3-43`）：与 `mode` 同款——取自 fold，交给 policy 当**执行基点**。
+    // 缺席（无工作区）就不带这个字段 ⇒ policy 落回边界根（行为与加它之前逐字相同）。
+    ...(工作目录 !== undefined ? { 工作目录 } : {}),
+  }
   const pre = dispatchPreExecute(decision, preExec)
   let input: unknown = 带调用号
   if (pre.kind === 'deny') {
@@ -600,7 +613,10 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         executeCall(decision, tools, call, readSet, fileState, ctx.askUser, log.state.planMode, ctx.signal, ownedPaths, 出处.get(call.toolCallId), {
           ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
           ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
-        }, ctx.askPermission, ctx.sessionGrants, ctx.permissionOrigin),
+        }, ctx.askPermission, ctx.sessionGrants, ctx.permissionOrigin,
+        // 会话工作目录现取自**日志 fold**（单一来源）：`ctx.workspace.cwd` 是本次 run 的**起点根**，
+        // 切过目录之后它就过期了 —— 这里传的是「执行基点」，两者不是一回事（`G3-43`）。
+        当前工作目录(log.state, ctx.workspace?.cwd)),
       )
 
       // **批边界落日志**（`G8-30`，`spec/parallel-tools.md` 演进）：`mapWithConcurrency` 的分组**只活在内存里**

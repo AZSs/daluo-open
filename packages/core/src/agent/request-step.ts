@@ -8,7 +8,7 @@
  * LLM 错误经 on/error 决策点（plugin 可拦/改/吞）；reasoning_content 丢弃（契约决策）。
  */
 import { join } from 'node:path'
-import type { Step } from '../session/scheduler/scheduler.ts'
+import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import type { ContentPart } from '../session/event/schema.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
@@ -42,12 +42,38 @@ import {
   buildContextBlock, contextNotePart, shouldInjectContext, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT, CODE_GRAPH_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, WORKING_DIRECTORY_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT, CODE_GRAPH_PROMPT } from './system-prompt.ts'
+
+/**
+ * **会话起点根**（`G3-43`）：权限边界、静态 env 节、计划文件目录都按它 —— 就是本次 run 的 `workspace.cwd`。
+ * 当前工作目录**不在这里**：它是会话状态（单一来源 = 日志 fold），消费时现取 `当前工作目录(log.state, 根)`。
+ */
+function 起点根(ctx: StepContext): string | undefined {
+  return ctx.workspace?.cwd
+}
+
+/**
+ * **当前执行目录**（`G3-43`）+ **存活回落**（照 dsh 的 `ensure`）：切过的目录若已被外部删掉，
+ * 回**起点根**并**落一条事件**（不是只改内存 —— 否则重放同一份日志折出来的目录跟当时看到的不一样）。
+ * 只在「切过」时才做这一次 IO（绝大多数会话一次 stat 都不做）。
+ */
+async function 当前执行目录(ctx: StepContext, log: EventLog): Promise<string | undefined> {
+  const 根 = 起点根(ctx)
+  const 当前 = 当前工作目录(log.state, 根)
+  if (根 === undefined || 当前 === undefined || 当前 === 根) return 当前
+  if (await 目录还在(当前)) return 当前
+  await log.append({
+    sessionId: log.state.sessionId ?? '', seq: log.nextSeq(), ts: new Date().toISOString(),
+    type: 'working-directory/change', cwd: 根,
+  })
+  return 根
+}
 
 export interface RequestStepConfig {
   /**
@@ -96,6 +122,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       const hasTodo = toolsList.some((t) => t.capability === 'todo')
       // 目标行为指引（spec/goal.md 主动引导）：装配 goal capability 时追加
       const hasGoal = toolsList.some((t) => t.capability === 'goal')
+      // 工作目录行为指引（`G3-43`，spec/session-working-directory.md）：装配 working_directory 时追加
+      const hasWorkingDirectory = toolsList.some((t) => t.capability === 'working-directory')
       // 计划模式指引（spec/plan-mode.md 主动引导）：装配 plan capability 时追加
       const hasPlan = toolsList.some((t) => t.capability === 'plan')
       // 子代理行为指引（spec/a3-subagent.md 主动引导）：装配 subagent capability 时追加
@@ -116,7 +144,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       // 会话级指令不进 system（前缀字节稳定）。env 只放会话内不变项（cwd/platform/model/是否 git）；
       // date 会变 → 仍走动态 context 块。hasTool 让「工具选择偏好」按实际在场工具渲染（对齐 dsh）。
       const systemContent = assembleSystemPrompt({
-        memory: hasMemory, todo: hasTodo, goal: hasGoal, plan: hasPlan, subagent: hasSubagent,
+        memory: hasMemory, todo: hasTodo, goal: hasGoal, workingDirectory: hasWorkingDirectory,
+        plan: hasPlan, subagent: hasSubagent,
         workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
         codeGraph: hasCodeGraph,
         hasTool: (name: string) => toolsList.some((t) => t.name === name),
@@ -124,7 +153,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         // 会话内不变 ⇒ 与「环境信息节」同一条判据进静态 system（spec/system-prompt.md 决策 6）。
         ...(ctx.projectDocs ? { projectDocs: ctx.projectDocs } : {}),
         env: {
-          ...(ctx.workspace?.cwd ? { cwd: ctx.workspace.cwd } : {}),
+          // **起点根**（不是当前目录）：环境节的判据是「会话内不变」，切目录会变的那一份走
+          // 动态 workspace 块（`G3-43`）——否则每切一次目录静态前缀就整段重算一次。
+          ...(起点根(ctx) !== undefined ? { cwd: 起点根(ctx) } : {}),
           ...(ctx.workspace?.gitStatus !== undefined ? { isGit: true } : {}),
           platform: process.platform,
           model: llm.model,
@@ -188,7 +219,18 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         if (ctx.skillListing) parts.push({ kind: 'skill', text: ctx.skillListing })
         if (ctx.workspace) {
           const ws: string[] = []
-          if (ctx.workspace.cwd) ws.push(`工作目录：${ctx.workspace.cwd}`)
+          // 起点根恒定行（会话内不变 ⇒ 块内容不变就不新追块）；**当前目录只在切过时才多一行**
+          //（`G3-43`）：内容一变，既有「整块逐字去重」就会把新块追到日志尾部 = 模型可见的通知。
+          const 根 = 起点根(ctx)
+          const 当前 = await 当前执行目录(ctx, log)
+          const 切过 = log.state.workingDirectorySeq !== undefined
+          if (根) ws.push(`工作目录：${根}`)
+          // 切过的会话**每一条块都带本次切换的 seq**：块的去重是「和最近 5 条相等/为前缀就跳过」，
+          // 不带上这个标记，切回**用过的**目录（含「目录没了回根」）会产生与历史相同的块被吞掉，
+          // 模型于是仍以为自己在旧目录里（`G3-43` 的「模型可见通知」就断了）。
+          if (切过 && 当前 !== undefined) {
+            ws.push(`当前工作目录：${当前}（自 seq ${log.state.workingDirectorySeq} 起；相对路径与 bash 按它解析，可及范围仍是上面那个根）`)
+          }
           if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
           if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
         }
@@ -224,7 +266,7 @@ if (log.state.planMode) {
           // agent 面路径统一 POSIX 形态（与 grep-glob/read_file 的既有约定一致）：
           // `join()` 在 Windows 给反斜杠，模型看到的路径会与其它工具的回显不一致
           const planFile = ctx.workspace?.cwd
-            ? join(ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`).replaceAll('\\', '/')
+            ? join(起点根(ctx) ?? ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`).replaceAll('\\', '/')
             : undefined
           parts.push({
             kind: 'plan-mode',

@@ -24,6 +24,8 @@ export const SESSION_SEARCH = 'session_search'
 export const ENTER_PLAN_MODE = 'enter_plan_mode'
 export const EXIT_PLAN_MODE = 'exit_plan_mode'
 export const GOAL = 'goal'
+/** 会话工作目录切换（`G3-43`，spec/session-working-directory.md）。 */
+export const WORKING_DIRECTORY = 'working_directory'
 export const TASK_STOP = 'task_stop'
 /** 异步任务的**唯一查询入口**（归一 task_output/subagent_query/member_result，2026-09-13）。 */
 export const TASK_LIST = 'task_list'

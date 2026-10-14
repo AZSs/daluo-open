@@ -32,6 +32,34 @@ function call(partial: Partial<ToolPreExecution> & { toolName: string }): ToolPr
 const inputOf = (o: PreExecuteOutcome): unknown => (o.kind === 'allow' ? o.input : undefined)
 
 describe('createPolicy cwd 白名单', () => {
+  it('★ 执行基点（`G3-43`）：`工作目录` 在边界内时 bash 注入它（不是边界根）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: false })
+    const 子 = resolve(cwd, 'sub')
+    const out = policy(call({ toolName: 'bash', input: { command: 'pwd' }, 工作目录: 子 }))
+    expect(out.kind).toBe('allow')
+    expect((inputOf(out) as { cwd?: string }).cwd).toBe(子)
+  })
+
+  it('★ 执行基点越界 ⇒ fail-closed 落回边界根（沙箱 workspace 恒为边界根）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true })
+    const out = policy(call({ toolName: 'bash', input: { command: 'pwd' }, 工作目录: '/etc' }))
+    expect(out.kind).toBe('allow')
+    const input = inputOf(out) as { cwd?: string; sandbox?: { workspace?: string } }
+    expect(input.cwd, '越界候选不能当执行基点').toBe(cwd)
+    expect(input.sandbox?.workspace, '沙箱 workspace 永远是边界根').toBe(cwd)
+  })
+
+  it('★ 相对路径按**执行基点**解析（不是边界根），可及范围仍按边界根判', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: false })
+    const 子 = resolve(cwd, 'sub')
+    const 放行 = policy(call({ toolName: 'read_file', input: { path: 'a.txt' }, 工作目录: 子 }))
+    expect(放行.kind).toBe('allow')
+    expect((inputOf(放行) as { path?: string }).path).toBe(resolve(子, 'a.txt'))
+    // 绝对路径逃逸照旧拦（切目录不扩权限面）：基点只在界内、绝对路径判定仍按边界根
+    const 拒 = policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' }, 工作目录: 子 }))
+    expect(拒.kind).toBe('deny')
+  })
+
   it('read_file 在 cwd 内 → 放行', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, 'a.txt') } })).kind).toBe('allow')

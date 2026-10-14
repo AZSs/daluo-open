@@ -1,4 +1,4 @@
-import { BASH, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { BASH, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WORKING_DIRECTORY, WRITE_FILE } from './tools/names.ts'
 import { MAX_PROJECT_DOC_CHARS, type ProjectDocs } from './project-docs.ts'
 /**
  * 系统提示词分层组装（spec/a2-plan-goal.md 演进）：L1 从「单条平铺字符串」拆为——
@@ -97,6 +97,9 @@ export const TODO_PROMPT = `进度清单：环境提供 ${TODO_WRITE} 工具（�
 /** 目标行为指引（装配 goal 工具时追加——记录会话目标，回答「为什么做」，防长任务跑偏）。 */
 export const GOAL_PROMPT = `目标：环境提供 goal 工具（记录会话目标，唯一，回答「为什么做」）。开工前若目标明确，先 goal create 设定目标（区别于 todo 的步骤清单「怎么做」）；达成后 goal update 置 status=completed。`
 
+/** 工作目录行为指引（装配 `working_directory` 工具时追加：多目录作业先切目录，别每条命令都堆绝对路径）。 */
+export const WORKING_DIRECTORY_PROMPT = `工作目录：环境提供 ${WORKING_DIRECTORY} 工具。要连着在一个子目录里干活（读改文件、跑命令）就先 set 切过去——之后 bash 与相对路径都按它解析，不必每条命令都堆绝对路径；换地方就再 set，干完回 reset。切目录只换执行基点、**不扩大可及范围**（会话根之外一律拒），所以别指望用它绕权限。`
+
 /** 计划模式指引（装配 enter/exit_plan_mode 时追加——大改动先只读探索再动手）。 */
 /**
  * plan 模式行为指引（**改写自上游，参考非依赖**——spec/plan-mode.md 演进节「指引层」记有逐条取源）：
@@ -183,6 +186,8 @@ export interface SystemPromptOpts {
   todo?: boolean
   /** 装配 goal 工具时追加 goal 模块。 */
   goal?: boolean
+  /** 装配 `working_directory` 工具时追加工作目录模块（`G3-43`）。 */
+  workingDirectory?: boolean
   /** 装配 enter/exit_plan_mode 工具时追加 plan 模块。 */
   plan?: boolean
   /** 装配 subagent 工具时追加 subagent 模块。 */
@@ -266,6 +271,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.codeGraph) parts.push(CODE_GRAPH_PROMPT)
   if (opts.todo) parts.push(TODO_PROMPT)
   if (opts.goal) parts.push(GOAL_PROMPT)
+  if (opts.workingDirectory) parts.push(WORKING_DIRECTORY_PROMPT)
   if (opts.plan) parts.push(PLAN_PROMPT)
   if (opts.subagent) parts.push(SUBAGENT_PROMPT)
   if (opts.verify) parts.push(VERIFY_PROMPT)

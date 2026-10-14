@@ -13,6 +13,7 @@ import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command
 import { 命中危险参数 } from './unsafe-flags.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
+import { 执行基点 } from '../session/working-directory.ts'
 
 export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
 
@@ -147,15 +148,20 @@ function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean
   return readOnly === true
 }
 
-/** bash 放行 input（注入 cwd + 可选 sandbox）——deny/ask/allow 共用（ask 带上，允许后 bash 仍有 cwd/sandbox）。 */
+/**
+ * bash 放行 input（注入执行基点 + 可选 sandbox）——deny/ask/allow 共用（ask 带上，允许后 bash 仍有 cwd/sandbox）。
+ * **两处 cwd 不是一回事**（`G3-43`）：`cwd` = 在哪个目录跑（跟会话工作目录）；`sandbox.workspace` = 沙箱的
+ * 写白名单 = **边界根**（不跟）。分开写正是「切目录不扩权限面」在注入这一层的落点。
+ */
 function bashInput(
   input: Record<string, unknown>,
   config: PolicyConfig,
+  cwd: string,
   opts?: { readOnly?: boolean },
 ): Record<string, unknown> {
   return {
     ...input,
-    cwd: config.cwd,
+    cwd,
     ...(config.enableBashSandbox
       ? { sandbox: { workspace: config.cwd, ...(opts?.readOnly ? { readOnly: true } : {}) } }
       : {}),
@@ -168,9 +174,9 @@ function bashInput(
  * （enableBashSandbox：产品的 OS 沙箱总开关）。围栏是执行层事实：实际有没有围栏由 sandboxLaunch
  * 按形状解析（none ⇒ rg 原样跑，不装假）。
  */
-function readOnlySandboxInput(config: PolicyConfig): Record<string, unknown> {
+function readOnlySandboxInput(config: PolicyConfig, cwd: string): Record<string, unknown> {
   return {
-    cwd: config.cwd,
+    cwd,
     ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd, readOnly: true } } : {}),
   }
 }
@@ -225,6 +231,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   const getProfile = config.getProfile ?? (() => config.profile ?? 'danger-full')
   return (exec) => {
     const input = (exec.input ?? {}) as Record<string, unknown>
+    /**
+     * **执行基点**（`G3-43`，spec/session-working-directory.md）：相对路径按谁解析、bash 在哪跑。
+     *
+     * 为什么不能从 `config` 读：policy **按根装配一份、被并发的多个会话复用**（服务端 `decisionFor` 按根缓存），
+     * 而「现在在哪个目录」是**每会话**的 ⇒ 只能随每次 dispatch 的载荷来（`tool-dispatch` 从会话 fold 的镜像注入，
+     * 与 `mode` 同款）。`config.cwd` 始终是**边界根**：可及范围、逃逸判定、沙箱 workspace 都用它，
+     * **不随切目录变**；越界候选在 `执行基点()` 里 fail-closed 落回边界根。
+     */
+    const 基点 = 执行基点(exec.工作目录, config.cwd)
 
     /**
      * ask 的**唯一收口**（`spec/permission-response.md` 决策 1）：所有 ask 生成点都经这里，
@@ -275,7 +290,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         // 与 bash ③ 同款**不经 enableBashSandbox**：plan 的只读保证不因调用方漏开开关而静默消失。
         return {
           kind: 'allow',
-          input: hasActiveSandbox() ? { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true } } : input,
+          input: hasActiveSandbox() ? { ...input, cwd: 基点, sandbox: { workspace: config.cwd, readOnly: true } } : input,
         }
       }
       /**
@@ -286,9 +301,9 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        */
       if (exec.meta?.interactiveShell === true) {
         if (hasActiveSandbox()) {
-          return { kind: 'allow', input: { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true }, shellTier: 'read-only' } }
+          return { kind: 'allow', input: { ...input, cwd: 基点, sandbox: { workspace: config.cwd, readOnly: true }, shellTier: 'read-only' } }
         }
-        return 问(`plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
+        return 问(`plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
       }
       if (exec.meta?.shell) {
         const command = typeof input.command === 'string' ? input.command : ''
@@ -303,7 +318,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return { kind: 'deny', reason: `plan 模式只读：bash ${escape.detail}（cwd=${config.cwd}）` }
         }
         if (escape.kind === 'ambiguous') {
-          return 问(`plan 模式只读：bash 目录目标无法静态判定，需确认（${escape.detail}）`, bashInput(input, config), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
+          return 问(`plan 模式只读：bash 目录目标无法静态判定，需确认（${escape.detail}）`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
         }
         // ③ 有 OS 沙箱后端 → **放行任意命令**，但把沙箱切**只读档**（写被 OS 拒、读照跑）。
         //    见 spec/sandbox.md 演进节 + spec/plan-mode.md 演进节：把「plan 期间不许写」交给 OS 强制，
@@ -313,16 +328,16 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           //（库调用方缺省不开；只有两个产品入口显式开了）。plan 放行 ⇒ sandbox.readOnly 必在。
           return {
             kind: 'allow',
-            input: { ...input, cwd: config.cwd, sandbox: { workspace: config.cwd, readOnly: true } },
+            input: { ...input, cwd: 基点, sandbox: { workspace: config.cwd, readOnly: true } },
           }
         }
         // ④ 无后端平台（win32，空链）→ 回退现状严格判据（记档为缺口：无 OS 强制可用）
         const tokens = tokenizeCommand(command)
         const program = tokens.ok ? tokens.tokens[0] : undefined
         if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) {
-          return { kind: 'allow', input: bashInput(input, config) }
+          return { kind: 'allow', input: bashInput(input, config, 基点) }
         }
-        return 问(`plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, bashInput(input, config), { 可会话记忆: false, 风险档: 'medium', 受沙箱保护: true })
+        return 问(`plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'medium', 受沙箱保护: true })
       }
       // 唯一例外：计划文件（spec/plan-mode.md 演进节）——只写 plans/ 下的 .md，其余仍拒
       if (isPlanFileWrite(exec.toolName, input, config.cwd)) return { kind: 'allow', input }
@@ -345,7 +360,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
       }
       if (escape.kind === 'ambiguous') {
-        return 问(`bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
+        return 问(`bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
       }
       // 规则 DSL（token 前缀 first-match；**逐段 / 逐层 / 递归**——S-04：包装、复合、内层三种写法
       // 此前都因「program 取 tokens[0]」或「分词歧义即不命中」而绕过，见 spec/policy.md 演进节）。
@@ -362,14 +377,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         const 参数干净 = 命中.段.层.every((argv) => 命中危险参数(命中.段.program, argv) === undefined)
         if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 参数干净 ? 命中.段.program : undefined)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
-          return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+          return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
         }
-        return { kind: 'allow', input: bashInput(input, config) }
+        return { kind: 'allow', input: bashInput(input, config, 基点) }
       }
       // ask 规则（子串）
       for (const c of askCommands) {
         if (command.includes(c)) {
-          return 问(`bash 命令需用户确认（命中规则 "${c}"）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+          return 问(`bash 命令需用户确认（命中规则 "${c}"）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
         }
       }
       // 档位 gate（S-04）：**整条命令都干净**（每段无动态词、无提权包装、无内层命令，且真程序在
@@ -378,9 +393,9 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 由档位判定处置（低档 ask、危险档照放），与改动前「歧义 → 不自动放行」同义。
       const 只读安全 = 段s.length > 0 && 段s.every((s) => 可自动放行段(s, SAFE_READONLY_PROGRAMS))
       if (!bashAutoApprove(getProfile(), config, 只读安全 ? 段s[0]!.program : undefined)) {
-        return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+        return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
       }
-      return { kind: 'allow', input: bashInput(input, config) }
+      return { kind: 'allow', input: bashInput(input, config, 基点) }
     }
 
     /**
@@ -402,7 +417,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (!bashAutoApprove(profile, config, undefined)) {
         return 问(
           `终端会话需用户确认（profile=${profile} 非自动放行）：shell 能写文件，而交互式会话没法逐条命令判${bareRunCaveat(config)}`,
-          bashInput(input, config),
+          bashInput(input, config, 基点),
           // **不记会话**：交互式终端「每次调用都是不同代码」——参考原文的理由是「持久规则不是
           // 『记住这次决定』，而是把这道确认永久关掉」（`permission-options.ts:56-59`）。
           { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true },
@@ -411,7 +426,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 沙箱规格与 `bashInput` 同款（同一处构造）：workspace 档自动放行时它必在（上面的判定保证）。
       return {
         kind: 'allow',
-        input: { ...input, cwd: config.cwd, ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}), shellTier: profile },
+        input: { ...input, cwd: 基点, ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}), shellTier: profile },
       }
     }
 
@@ -432,16 +447,19 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        */
       const 只读工具 = exec.meta?.readOnly === true
       const 可及根 = 只读工具 ? [config.cwd, ...(config.readOnlyRoots ?? [])] : [config.cwd]
-      // 逃逸检查（多 path 任一逃逸 → 拒）
+      // 逃逸检查（多 path 任一逃逸 → 拒）。**相对路径按执行基点解析**（不是边界根）：
+      // 检查的那条路径必须**就是**随后要写/读的那条（`resolve(基点, p)`），否则检查的是一个
+      // 别的路径（`<边界>/p`）——而真身判定（`isWithinDir` 的 canonicalize）就白做了。
       for (const path of paths) {
-        if (path && !可及根.some((根) => isWithinDir(根, path))) {
+        const 绝对 = path === undefined || path === '' || isAbsolute(path) ? path : resolve(基点, path)
+        if (绝对 !== undefined && 绝对 !== '' && !可及根.some((根) => isWithinDir(根, 绝对))) {
           const 说明 = 只读工具 && (config.readOnlyRoots?.length ?? 0) > 0 ? '（只读白名单里也没有它）' : ''
-          return { kind: 'deny', reason: `路径在允许的工作目录之外：${path}${说明}` }
+          return { kind: 'deny', reason: `路径在允许的工作目录之外：${绝对}${说明}` }
         }
       }
       // ask paths 命中（任一命中 → ask）
       for (const path of paths) {
-        const abs = isAbsolute(path) ? path : resolve(config.cwd, path)
+        const abs = isAbsolute(path) ? path : resolve(基点, path)
         for (const ap of askPaths) {
           if (abs === resolve(config.cwd, ap) || abs.startsWith(resolve(config.cwd, ap) + sep)) {
             return 问(`${exec.toolName} ${ap} 需用户确认（路径 ${abs}）`, input, { 可会话记忆: true, 风险档: 'medium' })
@@ -455,8 +473,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           kind: 'allow',
           input: {
             ...input,
-            path: resolve(config.cwd, singlePath),
-            ...(exec.meta?.readOnly === true ? readOnlySandboxInput(config) : {}),
+            path: resolve(基点, singlePath),
+            ...(exec.meta?.readOnly === true ? readOnlySandboxInput(config, 基点) : {}),
           },
         }
       }
@@ -467,7 +485,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
       }
       // 只读路径工具放行时注入 cwd + ro 沙箱（grep/glob 消费）；写工具 input 不动
-      return { kind: 'allow', input: exec.meta?.readOnly === true ? { ...input, ...readOnlySandboxInput(config) } : input }
+      return { kind: 'allow', input: exec.meta?.readOnly === true ? { ...input, ...readOnlySandboxInput(config, 基点) } : input }
     }
 
     return { kind: 'allow', input: exec.input } // 非路径工具放行
