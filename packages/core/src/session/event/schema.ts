@@ -233,6 +233,16 @@ export const ToolResultSchema = BaseEventSchema.extend({
 export const CompactionSummarySchema = BaseEventSchema.extend({
   type: z.literal('compaction/summary'),
   summary: z.string(),
+  /**
+   * 这次摘要**是谁产的**（演进，`G1-43` 降级路径主动披露）：
+   * `explicit`（调用方给的）· `llm`（LLM 产出）· `rule`（**没给** LLM 摘要，规则兜底——正常路径）
+   * · `rule-degraded`（**给了** LLM 摘要但它不可用，回落规则兜底——**这是降级**）。
+   *
+   * 为什么把「降级」与「正常规则摘要」**分成两个值**：合成一个 `rule` 的话，读侧（如 `--debug`、
+   * 复盘）就分不出「这次是坏掉了」还是「这次本来就没用 LLM」——那正是 `G10-25` 那条纪律
+   * （边界要用**可表达的类型**写出来，别靠旁路信号猜）。可选 ⇒ 既有日志零迁移。
+   */
+  summarySource: z.enum(['explicit', 'llm', 'rule', 'rule-degraded']).optional(),
   keepMessages: z.number().int().nonnegative(),
   shadowedToolCallIds: z.array(z.string()),
   /**

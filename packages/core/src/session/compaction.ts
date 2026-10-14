@@ -9,6 +9,7 @@ import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens } from './context-budget.ts'
 import { estimateReclaim, reclaimCooldown, shouldCommitReclaim, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
 import type { SessionEvent } from './event/schema.ts'
+import type { WarnSink } from './storage/side-channel.ts'
 
 // ---------------------------------------------------------------------------
 // 压缩后重注（`spec/compaction.md` 演进：P0-2「谁重新注入 / 谁不重新注入」的显式清单）
@@ -167,6 +168,19 @@ export interface CompactOptions {
    * 缺省 `RECLAIM_COOLDOWN_GROWTH_TOKENS`（= 绝对地板）；判据用小值注入。
    */
   cooldownGrowthTokens?: number
+  /**
+   * 降级**出声**的出口（`G1-43`）：LLM 摘要不可用（抛错 / 返回空）而回落规则摘要时调一次。
+   * 缺省 `console.warn`；判据注入以做确定性断言。**正常路径（没给 `summarize`）不出声**——否则噪音淹没真信号。
+   */
+  warn?: WarnSink
+}
+
+/** 摘要降级出声的标记（唯一；判据按它认）。 */
+export const COMPACTION_WARN_MARK = '[压缩]'
+
+/** 摘要降级的**唯一**出声出口：`[压缩] 摘要降级：<原因>`。 */
+export function warnSummaryDegraded(reason: string, warn: WarnSink = console.warn): void {
+  warn(`${COMPACTION_WARN_MARK} 摘要降级：${reason}`)
 }
 
 /** 一次压缩的结果（**给调用方决策用**：没提交就别再重建/别再压）。 */
@@ -258,12 +272,27 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   }
 
   let summary = options.summary
+  /**
+   * 摘要来源（`G1-43` 降级路径主动披露）：`explicit`（调用方给的）> `llm`（LLM 产出的）> `rule`（规则兜底）。
+   * 口径与下面的控制流**逐字对齐**：显式**非空**才算 explicit；显式空串仍按原来的路走规则兜底（落 `rule`）。
+   */
+  let summarySource: 'explicit' | 'llm' | 'rule' | 'rule-degraded' = summary !== undefined && summary !== '' ? 'explicit' : 'rule'
   if (summary === undefined) {
     if (options.summarize) {
       try {
-        summary = await options.summarize()
-      } catch {
-        summary = undefined // 摘要失败回落规则摘要——摘要不成为新故障点
+        const 产出 = await options.summarize()
+        if (产出 === undefined || 产出 === '') {
+          // 「返回空」不是可用摘要：一样回落规则兜底，且**一样要出声**（否则与「成功但摘要很短」分不开）
+          summarySource = 'rule-degraded'
+          warnSummaryDegraded('LLM 摘要返回空，已用规则摘要兜底', options.warn)
+        } else {
+          summary = 产出
+          summarySource = 'llm'
+        }
+      } catch (error) {
+        // 摘要失败回落规则摘要——摘要不成为新故障点（**但也绝不静默**：降级必须留痕）
+        summarySource = 'rule-degraded'
+        warnSummaryDegraded(error instanceof Error ? error.message : String(error), options.warn)
       }
     }
     if (summary === undefined || summary === '') summary = ruleSummary(log.state.messages)
@@ -278,6 +307,7 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     ts: new Date().toISOString(),
     type: 'compaction/summary' as const,
     summary,
+    summarySource,
     keepMessages: options.keepMessages,
     shadowedToolCallIds: shadowedToolIds(log, options.keepMessages),
     ...(attachments.length > 0 ? { attachments } : {}),

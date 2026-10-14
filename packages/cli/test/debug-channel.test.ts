@@ -14,6 +14,20 @@ import { debugLine } from '../src/debug-channel.ts'
 const 基 = { sessionId: 's', ts: '2026-10-13T00:00:00.000Z' } as const
 
 describe('debugLine（纯函数）', () => {
+  it('★ 压缩**降级**才出声：`rule-degraded` 报一行；正常规则兜底 / LLM 摘要 / 老事件都不报（G1-43）', () => {
+    const 事件 = (summarySource?: 'explicit' | 'llm' | 'rule' | 'rule-degraded'): SessionEvent => ({
+      ...基, seq: 9, type: 'compaction/summary', summary: '摘要正文不该进调试通道',
+      keepMessages: 1, shadowedToolCallIds: [], ...(summarySource === undefined ? {} : { summarySource }),
+    } as SessionEvent)
+    const 降级 = debugLine(事件('rule-degraded'))
+    expect(降级, '降级必须被披露').toContain('压缩降级')
+    expect(降级, '调试通道不出正文').not.toContain('摘要正文不该进调试通道')
+    expect(debugLine(事件('rule'))).toBeUndefined()   // 常规路径：别刷屏
+    expect(debugLine(事件('llm'))).toBeUndefined()
+    expect(debugLine(事件('explicit'))).toBeUndefined()
+    expect(debugLine(事件()), '老事件没有这个字段 —— 不知道就不报，不猜').toBeUndefined()
+  })
+
   it('★ assistant：出模型与这一轮的计数（含缓存命中）', () => {
     const line = debugLine({
       ...基, seq: 4, type: 'message/assistant',
