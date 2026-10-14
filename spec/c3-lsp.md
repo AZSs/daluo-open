@@ -15,6 +15,22 @@
 
 ### 握手补全：工作区根 + server→client 请求应答（2026-10-14，`G2-68`）
 
+### 诊断的版本水位（2026-10-14，`G2-69`）
+
+**缺陷**：等待语义是「注册在前、FIFO、一次 push 解一个 waiter」，**不带文档版本** ⇒ 去抖型 server
+（clangd 一类：只在内容真变时才重推）会把**上一条 didChange 的**诊断推过来，而它会被记到本次头上
+—— 错诊断进 `tool/result`、随 fold 进下一轮上下文，**这条错是可重放的**（比 UI 抖动贵得多）。
+
+**修法**：`waitForDiagnostics(path, timeoutMs, { version })` 带上「等的是哪一版」（manager 传它刚发出去的
+那个 version）；`publishDiagnostics` 到达时，**带了版本**的推送只解「等这一版」的 waiter，版本对不上的**丢弃**、
+waiter 继续等；**推送没带版本**（老/简易 server）⇒ 不按版本过滤（不能因为对方不发就永远等下去）。
+`LspDiagnostics` 也带上 `version`（下游要能看出「这条推的是哪一版」）。
+
+**判据 1 条**（`packages/core/test/lsp/wait-diagnostics.test.ts`）：探针 server 收 didChange(v) 先推 **v-1**、
+30ms 后再推 v ⇒ 必须解到 `FRESH-v2`。**变异 1/1 真红**（去掉版本过滤 ⇒ 解到 `STALE-v1`）。
+**边界（如实记）**：本轮只做**版本水位**（丢弃错版），**没做 pull 模型**（LSP 3.17 `textDocument/diagnostic`）；
+本仓 9 个 LSP 操作面全部按 push 型 server 设计，pull 型要等真遇到只支持 pull 的 server 再说。
+
 **缺陷（实测）**：`initialize` 只发 `{processId, rootUri: null, capabilities: {}}` ⇒ **服务端没有工作区概念**（推不出 tsconfig / 项目根 / 相对路径口径），而「改完自动看诊断」早已产品化 —— 能力建在半截握手上。**第二处（更硬）**：`handleBody` 把「带 id **且**带 method」的 **server→client 请求**当成「未知响应」静默丢弃 ⇒ 服务端一直等回复（真 server 上就是挂住）；而 JSON-RPC 要求**不知道的方法也必须回错误**，不能沉默。
 
 **修法**：① `initialize` 带真实 `rootUri`（`cfg.cwd` 的 `file://` —— spawn 的工作目录就是服务端唯一能拿到的项目根线索）+ `workspaceFolders`；能力只声明**我们会应答 / 会消费**的两项（`workspace.workspaceFolders` 与 `textDocument.publishDiagnostics.relatedInformation`）—— 每多声明一项，就是给服务端多开一个「等回复」的口子。② 新增 `answerServerRequest`：`workspace/workspaceFolders` 回文件夹列表（无 `cwd` 则 `null`），其余一律回 `-32601 未实现的方法`；写失败只吞不抛（与「连接已断时不炸调用方」同口径）。

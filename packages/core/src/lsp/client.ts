@@ -25,6 +25,11 @@ export interface LspServerConfig {
 export interface LspDiagnostics {
   uri: string
   diagnostics: { message: string; severity?: number; range?: unknown }[]
+  /**
+   * 服务端推来的**文档版本**（LSP `PublishDiagnosticsParams.version`，可选）。有它才谈得上「这条推的是哪一版」；
+   * 去抖型 server（clangd 一类）会把**上一条 didChange 的**诊断推过来，落进 `tool/result` 就是可重放的错（G2-69）。
+   */
+  version?: number
 }
 
 interface Pending {
@@ -60,6 +65,8 @@ function safeDecode(s: string): string {
 interface DiagWaiter {
   resolve: (d: LspDiagnostics | null) => void
   timer: NodeJS.Timeout
+  /** 期望的文档版本（不传 = 不按版本过滤，向后兼容不发 version 的 server）。 */
+  version?: number
 }
 
 export class LspStdioClient {
@@ -114,7 +121,7 @@ export class LspStdioClient {
   }
 
   /** 等待一次对该 path 的 publishDiagnostics；超时/连接关闭 → resolve null（永不 reject）。 */
-  waitForDiagnostics(path: string, timeoutMs: number): Promise<LspDiagnostics | null> {
+  waitForDiagnostics(path: string, timeoutMs: number, opts?: { version?: number }): Promise<LspDiagnostics | null> {
     if (!this.opened || !this.child || this.child.killed) return Promise.resolve(null)
     const key = safeDecode(path)
     return new Promise<LspDiagnostics | null>((resolve) => {
@@ -124,6 +131,7 @@ export class LspStdioClient {
           this.removeDiagWaiter(key, entry)
           resolve(null)
         }, timeoutMs),
+        ...(opts?.version === undefined ? {} : { version: opts.version }),
       }
       const q = this.diagWaiters.get(key)
       if (q) q.push(entry)
@@ -270,16 +278,29 @@ export class LspStdioClient {
     }
     // 通知
     if (msg.method === 'textDocument/publishDiagnostics') {
-      const params = msg.params as { uri: string; diagnostics?: { message: string; severity?: number; range?: unknown }[] }
-      this.diagCb({ uri: params.uri, diagnostics: params.diagnostics ?? [] })
+      const params = msg.params as { uri: string; version?: unknown; diagnostics?: { message: string; severity?: number; range?: unknown }[] }
+      const pushVersion = typeof params.version === 'number' ? params.version : undefined
+      this.diagCb({
+        uri: params.uri,
+        diagnostics: params.diagnostics ?? [],
+        ...(pushVersion === undefined ? {} : { version: pushVersion }),
+      })
       // 解 FIFO 首个等待该 path 的 waiter（true server 可能 encode uri → 解码匹配）
       const key = lspUriToPath(params.uri)
       const q = this.diagWaiters.get(key)
-      const w = q?.shift()
+      // **版本水位**（G2-69）：带了版本的推送只解「等这一版」的 waiter；版本对不上的**丢弃**，
+      // 让 waiter 继续等 —— 否则去抖型 server 的「上一条 didChange 的」诊断会被记到本次头上。
+      // 推送**没带版本**（老/简易 server）⇒ 不按版本过滤（不能因为对方不发就永远等下去）。
+      const idx = q?.findIndex((x) => pushVersion === undefined || x.version === undefined || x.version === pushVersion) ?? -1
+      const w = idx >= 0 ? q!.splice(idx, 1)[0] : undefined
       if (w) {
         if (q && q.length === 0) this.diagWaiters.delete(key)
         clearTimeout(w.timer)
-        w.resolve({ uri: params.uri, diagnostics: params.diagnostics ?? [] })
+        w.resolve({
+          uri: params.uri,
+          diagnostics: params.diagnostics ?? [],
+          ...(pushVersion === undefined ? {} : { version: pushVersion }),
+        })
       }
     }
   }
