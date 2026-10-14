@@ -103,7 +103,25 @@ export const bashTool: Tool = {
       // **子进程环境脱敏**（spec/sandbox.md 演进「子进程环境」，S-07）：不传 env 就会继承完整父环境
       // （包括 `DALUO_LLM_API_KEY`），而这条命令可能是模型写的、也可能读的是不可信仓库里的脚本。
       // 显式放行用 `DALUO_BASH_ENV_PASSTHROUGH=A,B`（见 env-scrub.ts）。
-      const { stdout, stderr } = await 前台执行(launch.command, execArgs, {
+      // **超时转后台**（`G2-18`，spec/bash-background.md 演进节）：到点了**先别杀** —— 把 child 交给
+      // 后台 registry 接着收输出与状态。于是「跑得比 timeout 长」不再等于丢掉这次运行：模型拿到
+      // taskId，之后用 `task_list task=bash:<id>` 查输出、`task_stop` 停。
+      // 交不出去（没有 cwd ⇒ 后台任务没有归属）才按 `G2-46` 收树。
+      const 交接超时 = cwd === undefined
+        ? undefined
+        : (child: import('node:child_process').ChildProcess, 累计输出: string): string | undefined => {
+          const { taskId } = backgroundRegistry().adopt({
+            command,
+            child,
+            累计: 累计输出,
+            cwd,
+            ...(launch !== undefined ? { launch: { command: launch.command, args: launch.args, ...(launch.profilePath !== undefined ? { profilePath: launch.profilePath } : {}) } } : {}),
+          })
+          // 交接之后 profile 的清理归后台那侧（它在 close 时做）——这里把本地引用清掉，免得 finally 抢先删
+          profilePath = undefined
+          return taskId
+        }
+      const { stdout, stderr, 已转后台 } = await 前台执行(launch.command, execArgs, {
         timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
         env: scrubbedParentEnv(),
@@ -111,6 +129,7 @@ export const bashTool: Tool = {
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
         // **前台也记账**（`G2-47`，spec/orphan-reaper.md）：daluo 自己在这条命令跑到一半被 SIGKILL 时，
         // 它留下的那棵树只有靠这本账才认得出；正常收尾的记录会在下次收尸时按「已消失」清掉。
+        ...(交接超时 !== undefined ? { 交接超时 } : {}),
         ...(cwd
           ? {
             on起: (pid: number) => {
@@ -124,6 +143,17 @@ export const bashTool: Tool = {
           }
           : {}),
       })
+      if (已转后台 !== undefined) {
+        const 已有 = renderOutput(stdout, stderr)
+        return {
+          kind: 'success',
+          output: [
+            `已超过 ${Math.round(timeoutMs / 1000)}s 还没结束 ⇒ **转后台**：${已转后台.taskId}`,
+            `（用 ${TASK_LIST} task=bash:${已转后台.taskId} 查最新输出 / ${TASK_STOP} ${已转后台.taskId} 停止；进程仍在跑）`,
+            ...(已有 ? [`[超时前已收到的输出]\n${已有}`] : []),
+          ].join('\n'),
+        }
+      }
       // **假绿检测**（G5-48 / P0-04）：退出码 0 不等于验过——`npx vitest run --passWithNoTests` 一条
       // 测试都没匹配到也退 0。证据要**在源头**取（此刻全文还在手上），另走 event 级 `falseGreen`，
       // 因为正文随后会过 dispatch 的结果预算（超限换 stub 会把「No test files found」冲掉）。

@@ -73,19 +73,45 @@ export class BackgroundRegistry {
       env: scrubbedParentEnv(),
       detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
     })
-    this.children.set(taskId, child)
-    // **留下「我起过它」这一笔**（`G2-47`，spec/orphan-reaper.md）：daluo 自己被 SIGKILL 之后，
-    // 这个后台任务会变成 PPID=1 的孤儿 —— 下次启动只有靠这本账才认得出「它是我们的」。
-    // **fail-soft**：记不上不影响起任务（账本是备忘，不是真相）。
-    if (child.pid !== undefined && opts.cwd !== undefined) {
-      void 记录子进程(opts.cwd, {
-        pid: child.pid,
-        command: 命令行(launch?.command ?? defaultShell(), [...(launch?.args ?? []), '-c', command]),
-        cwd: opts.cwd,
-        startedAt: task.startedAt,
-        taskId,
-      }, (行) => process.stderr.write(`${行}\n`))
+    this.接上(task, child, { command, cwd: opts.cwd, launch })
+    return { taskId }
+  }
+
+  /**
+   * **接管一个已经在跑的 child**（`G2-18`，spec/bash-background.md 演进节）：前台命令超时之后，
+   * 那棵树**不杀**，改由后台继续收输出与状态 —— 于是「跑不完的命令」不再等于「丢掉这次运行」。
+   *
+   * 与 `spawn` 共用同一条接线（`接上`）：输出累计（有界）、退出码语义、孤儿账本一笔。
+   */
+  adopt(input: {
+    command: string
+    child: ChildProcess
+    /** 超时前前台已经收到的输出（会并进任务输出头部）。 */
+    累计?: string
+    cwd?: string
+    launch?: BackgroundLaunch
+  }): { taskId: string } {
+    this.seq += 1
+    const taskId = `task-${this.seq}`
+    const task: BackgroundTask = {
+      taskId, command: input.command, status: 'running', output: input.累计 ?? '', startedAt: new Date().toISOString(),
     }
+    this.tasks.set(taskId, task)
+    this.接上(task, input.child, { command: input.command, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ...(input.launch !== undefined ? { launch: input.launch } : {}), 已退出: input.child.exitCode !== null || input.child.signalCode !== null })
+    return { taskId }
+  }
+
+  /**
+   * 接线：输出累计（有界滑动窗口）+ spawn 失败 + 退出（退出码语义，与前台同一张表）+ 孤儿账本一笔。
+   * `spawn` 与 `adopt` 共用 —— 两处各写一遍必然漂（G2-20 那次的教训：前台修好的语义后台没跟上）。
+   */
+  private 接上(
+    task: BackgroundTask,
+    child: ChildProcess,
+    opts: { command: string; cwd?: string; launch?: BackgroundLaunch; 已退出?: boolean },
+  ): void {
+    const taskId = task.taskId
+    this.children.set(taskId, child)
 
     const append = (chunk: Buffer): void => {
       // 持续滑动窗口：超限截断尾部（保留最新）——轮询关心最新进展，不能满后冻结丢弃后续
@@ -104,7 +130,7 @@ export class BackgroundRegistry {
         task.output += `\n[启动失败] ${err.message}`
       }
       this.children.delete(taskId)
-      if (launch?.profilePath) void unlink(launch.profilePath).catch(() => {})
+      if (opts.launch?.profilePath) void unlink(opts.launch.profilePath).catch(() => {})
     })
     child.on('close', (code, signal) => {
       if (task.status === 'running') {
@@ -112,17 +138,28 @@ export class BackgroundRegistry {
         // 退出码不是布尔（G2-20）：表内命令的 1 是「答案是否定」而非失败——**前台修好的语义
         // 在后台必须同款**，否则同一个 `grep` 前台成功、后台报「失败」（同一笔里两套判据=漂移）。
         const verdict =
-          code !== null && code !== 0 ? interpretNonZeroExit(command, code) : ({ class: 'failure' } as const)
+          code !== null && code !== 0 ? interpretNonZeroExit(opts.command, code) : ({ class: 'failure' } as const)
         task.status = code === 0 || verdict.class === 'negative' ? 'completed' : 'error'
         if (verdict.class === 'negative') task.exitLabel = verdict.label
         task.exitCode = code ?? undefined
         if (signal) task.output += `\n[信号退出 ${signal}]`
       }
       this.children.delete(taskId)
-      if (launch?.profilePath) void unlink(launch.profilePath).catch(() => {})
+      if (opts.launch?.profilePath) void unlink(opts.launch.profilePath).catch(() => {})
     })
 
-    return { taskId }
+    // **留下「我起过它」这一笔**（`G2-47`，spec/orphan-reaper.md）：daluo 自己被 SIGKILL 之后，
+    // 这个后台任务会变成 PPID=1 的孤儿 —— 下次启动只有靠这本账才认得出「它是我们的」。
+    // **fail-soft**：记不上不影响起任务（账本是备忘，不是真相）。
+    if (child.pid !== undefined && opts.cwd !== undefined) {
+      void 记录子进程(opts.cwd, {
+        pid: child.pid,
+        command: 命令行(opts.launch?.command ?? defaultShell(), [...(opts.launch?.args ?? []), '-c', opts.command]),
+        cwd: opts.cwd,
+        startedAt: task.startedAt,
+        taskId,
+      }, (行) => process.stderr.write(`${行}\n`))
+    }
   }
 
   get(taskId: string): BackgroundTask | undefined {
