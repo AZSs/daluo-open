@@ -719,3 +719,14 @@ allow 一视同仁**，「解析」要么全做、要么不做。
 **触发条件**：真出现「把执行下沉到另一台机/另一个进程」（`G5-14` 同源）⇒ 那时三分才有对象，且要先定「治理面在哪、
 执行面能看到什么」。
 
+---
+
+## 演进：沙箱核心四条（`G6-02`/`03`/`04`/`05`，2026-10-14 第 117 批）
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G6-02` OS 沙箱平台链 + enforcement 如实标注 | **已在（有深）**：`SANDBOX_CHAINS` = 平台 → 后端**有序链**（darwin: `sandbox-exec` seatbelt；linux: `bwrap` → `unshare`；win32: **空链**）；`enforcement` 三态如实标注：`full`（bwrap：命名空间真隔离）/ `partial`（seatbelt、unshare）/ `none`；链上逐级下探，全不可用 ⇒ 调用方拿到「无后端」的**明确信号**（不是静默裸跑） |
+| `G6-03` 沙箱探针真跑生产 profile 形状产物（不是 `--version`） | **已在（有深）**：探针跑的是**生产 profile 构造器的产物**（`buildSandboxProfile('/tmp')` 落盘 + `/usr/bin/true`），不是内联最小 profile、更不是 `--version`。旧实现只跑 `(allow default)` 最小 profile ⇒ 在 `sandbox_apply` 受限的机器上「探针过、生产 profile 挂 exit 71」= **假可用**（真跑时 PTY 直接死）—— 这条正是那次事故的修法 |
+| `G6-04` 跨平台后端缺失如实记为缺口（win32 零后端） | **已在（如实记）**：`SANDBOX_CHAINS.win32 = []` ⇒ win32 上没有 OS 强制，档位判定退回「严格命令判据 + ask（带裸跑告警）」；这是**缺口而不是死路**（上游有 Windows ACL / 原生沙箱实现可借鉴），但我们**不在没有实测环境的平台上假装有**（本机无 Windows，未核实） |
+| `G6-05` 沙箱策略文件化 + 分层（base / network / preferences / read-only-platform-defaults 四份 `.sbpl` + 策略转换） | **形态不同**：本仓的 seatbelt profile 是**代码构造**（`buildSandboxProfile(workspace, opts)`：按 workspace 路径与「只读/可写」「网络」等开关生成），不是四份 `.sbpl` 文件 + 策略转换层。**触发条件**：真出现「同一策略要被人手工编辑/审查/按租户分发」的实例 ⇒ 那时把构造器拆出「基础段 + 可选段」并落文件（今天多一层文件只会多一处与代码漂移的地方） |
+
