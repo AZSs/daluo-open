@@ -10,6 +10,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { replayFile } from '@daluo/core/internal'
+import { 是会话日志名 } from '@daluo/core/internal'
 import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumUsage, type CacheDiagnostics, type CostBreakdown, type PricingTable, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
@@ -58,7 +59,7 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
 export async function usageForDir(sessionsDir: string, pricing?: PricingTable): Promise<UsageReport[]> {
   let files: string[]
   try {
-    files = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
+    files = (await readdir(sessionsDir)).filter((f) => 是会话日志名(f))
   } catch {
     return [] // 目录不存在 → 无会话
   }

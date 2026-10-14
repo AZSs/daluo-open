@@ -20,6 +20,7 @@ import { join } from 'node:path'
 
 import { daluoDirOf, sessionsDirOf, toolResultsDirOf } from './project-paths.ts'
 import { safeSideChannel } from './storage/side-channel.ts'
+import { 读会话文本, 是会话日志名 } from './compress.ts'
 
 export type GcKind = 'orphan-tool-result' | 'disposable-index' | 'atomic-temp'
 
@@ -68,10 +69,11 @@ async function referencedText(sessionsDir: string): Promise<{ text: string; sess
     return { text, sessions }
   }
   for (const name of entries) {
-    if (!name.endsWith('.jsonl') && !SESSION_SIDECARS.some((s) => name.endsWith(s))) continue
+    if (!是会话日志名(name) && !SESSION_SIDECARS.some((s) => name.endsWith(s))) continue
     sessions += 1
     try {
-      text += await readFile(join(sessionsDir, name), 'utf8')
+      // 压缩件也要读（`G3-42`）：否则「被压缩日志提到的溢出件」会被当成孤儿 —— 那是**删错东西**。
+      text += await 读会话文本(join(sessionsDir, name))
     } catch {
       // 读不动就**当它可能引用一切**（保守：读不到账时宁可不删）
       text += entries.join('\n')

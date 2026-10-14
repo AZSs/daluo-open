@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { EventLog, createCheckpoint } from '@daluo/core/internal'
 
 import { runSessionCommand, sessionUsage } from '../src/session.ts'
-import { listSessions } from '../src/ls.ts'
+
+import { listSessions, printSessions } from '../src/ls.ts'
 import { resolveResumeTarget } from '../src/args.ts'
 
 /**
@@ -438,6 +439,30 @@ describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起
     // **只读**：会话目录里没多出新会话，工作区文件也一个字节没动
     expect((await readdir(join(h.cwd, '.daluo', 'sessions'))).sort()).toEqual(之前)
     expect(await readFile(join(h.cwd, 'a.txt'), 'utf8')).toBe('v2-改坏了')
+  })
+
+  it('★ G3-42 归档压缩：未归档 ⇒ 42 并指路；归档后压缩 ⇒ 省盘且 `ls --archived` 仍看得到；解压回明文', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    // ① 未归档不许压（压缩只作用于**不再追加**的日志）
+    expect(await h.run(['compress', name])).toBe(42)
+    expect(h.err.join('\n')).toContain('还没归档')
+    // ② 归档 → 压缩
+    expect(await h.run(['archive', name])).toBe(0)
+    h.out.length = 0
+    expect(await h.run(['compress', name])).toBe(0)
+    const 压缩输出 = h.out.join('\n')
+    expect(压缩输出).toContain('.jsonl.zstd')
+    expect(压缩输出).toContain('省 ')
+    // 明文原件没了、压缩件在；**枚举侧照样看得到它**（`ls --archived`）
+    expect(await readdir(join(h.cwd, '.daluo', 'sessions'))).toEqual([`${name}.zstd`])
+    h.out.length = 0
+    await printSessions(listSessions(join(h.cwd, '.daluo', 'sessions'), { includeArchived: true }))
+    // ③ 解压回明文（续跑的前提）
+    h.out.length = 0
+    expect(await h.run(['decompress', `${name}.zstd`])).toBe(0)
+    expect(h.out.join('\n')).toContain('已解压')
+    expect(await readdir(join(h.cwd, '.daluo', 'sessions'))).toEqual([name])
   })
 
   it('★ `--plan` 也守用法：`--to` 非整数 ⇒ 42（只读不等于不校验）', async () => {

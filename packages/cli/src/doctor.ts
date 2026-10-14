@@ -20,6 +20,7 @@ import {
   globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
   projectMemoryFile, sandboxAvailability, sessionsDirOf, userConfigDir,
 } from '@daluo/core/internal'
+import { 是会话日志名 } from '@daluo/core/internal'
 import type { SandboxAvailability } from '@daluo/core/internal'
 
 import { parseCliArgs } from './args.ts'
@@ -106,7 +107,7 @@ function statKind(p: string): 'missing' | 'dir' | 'other' {
 /** 会话数（只数 `.jsonl`；读不到目录按 0）。 */
 function 数会话(dir: string): number {
   try {
-    return readdirSync(dir).filter((f) => f.endsWith('.jsonl')).length
+    return readdirSync(dir).filter((f) => 是会话日志名(f)).length
   } catch {
     return 0
   }

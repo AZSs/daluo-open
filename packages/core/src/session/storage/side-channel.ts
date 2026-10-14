@@ -88,6 +88,12 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '`daluo gc` 的**节流书签**（`.daluo/gc-state.json`，`spec/session-gc.md`）：它只记「上次清扫是什么时候」，写不进去顶多下次早跑一遍 —— 丢了不损失任何真相，故走 `safeSideChannel` 降级 + 出声。',
   },
   {
+    file: 'packages/core/src/session/compress.ts',
+    role: 'truth',
+    sites: 2,
+    why: '归档日志的压缩/解压出口（`G3-42`，`spec/session-compression.md`）：它写出的是**会话真相的另一种编码**（`.jsonl.zstd` ↔ `.jsonl`），不是旁路 —— 所以**不许**经 `safeSideChannel` 静默降级（写不进就是失败，原件保持不动）。',
+  },
+  {
     file: 'packages/core/src/session/storage/atomic-file.ts',
     role: 'truth',
     sites: 1,

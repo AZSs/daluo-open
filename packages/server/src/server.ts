@@ -76,6 +76,7 @@ import {
   type StaticMount,
 } from './static.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
+import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
@@ -646,7 +647,7 @@ async function sessionSummaries(
   const dir = join(activeRoot, '.daluo', 'sessions')
   let files: string[]
   try {
-    files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
+    files = readdirSync(dir).filter((f) => 是会话日志名(f))
   } catch {
     return []
   }

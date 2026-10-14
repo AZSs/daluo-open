@@ -12,7 +12,7 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 
-import { isWithinDir } from '@daluo/core/internal'
+import { isWithinDir, 是会话日志名 } from '@daluo/core/internal'
 
 /** 轮询间隔（本机场景够快；不用 fs.watch 是为了跨平台行为一致、且不会被编辑器原子替换搞乱）。 */
 export const DEFAULT_POLL_MS = 250
@@ -43,7 +43,7 @@ const MAX_READS_PER_TICK = 16
 export function resolveSessionFile(sessionsDir: string, name: string): string {
   if (name.trim() === '') throw new Error('session 必填（会话文件名，形如 s-123.jsonl）')
   if (name !== basename(name)) throw new Error(`session 只能是文件名（不含路径分隔符）：${name}`)
-  if (!name.endsWith('.jsonl')) throw new Error(`session 必须是 .jsonl：${name}`)
+  if (!是会话日志名(name)) throw new Error(`session 必须是 .jsonl：${name}`)
   const file = join(sessionsDir, name)
   if (!isWithinDir(sessionsDir, file)) throw new Error(`session 越界：${name}`)
   const realDir = tryRealpath(sessionsDir)
