@@ -1,0 +1,115 @@
+/**
+ * `settings.json` 的**机器可读 schema**（`G10-38`，`spec/config-guard.md` 演进节）。
+ *
+ * **缺陷对象**：用户手写 `settings.json` 写错键名 / 写错类型时，本仓**只能等运行期**
+ * ——好一点的情况是 fail loud（`DALUO_SESSION_KEEP_MESSAGES` 那类），坏一点的是**静默忽略**
+ * （键名拼错 ⇒ 读取方拿不到值 ⇒ 用缺省；用户以为设上了）。编辑器 / CI 拿不到任何可校验的东西。
+ *
+ * **为什么是「注册表 + 生成」而不是手写一份 JSON**：手写会与运行时**漂开**（改了一处忘了另一处），
+ * 而本仓对「同一语义两张表」是明令禁止的。所以单一来源是下面这张 `设置项们`，schema 由它生成；
+ * `check:config` 闸负责**逐字节比对**生成物与仓里那份文件（漂了就红）。
+ *
+ * **域（enum / 范围）不许与运行时不一致**：判据拿**归一化函数**当尺子 —— schema 说 `ui.theme` 只能是
+ * `system|light|dark`，那 `normalizeTheme` 就必须对这三个值原样返回（`core/test/settings/settings-schema.test.ts`）。
+ *
+ * **边界（如实记）**：`values` 下**只认登记过的键**（这正是抓错别字的机制）；顶层允许额外键 ——
+ * 读侧本来就把它们**原样保留**（`SettingsFile.extra`），拒了反而会把「更新版本写的文件」判成非法。
+ */
+
+export interface 设置项 {
+  /** `values` 下的键（点分命名；与 `settings.ts` 的 `SETTING_*` 常量逐字一致）。 */
+  键: string
+  类型: 'string' | 'string[]' | 'integer' | 'number' | 'object' | 'boolean' | 'enum'
+  说明: string
+  /** `类型: 'enum'` 时的闭集（必须是**运行时真会接受**的那几个值；`ui.scale` 这类混类型也照收）。 */
+  枚举?: readonly (string | number)[]
+  /** 数值域（当前只有 `ui.fontSize` 用）。 */
+  最小?: number
+  最大?: number
+  /** 已被取代的旧键（只读兼容）：schema 里仍然认它，但会标 `deprecated`。 */
+  已被取代?: string
+}
+
+/**
+ * **设置键的单一来源**：每加一个 `values.<k>` 读写点，就要在这里登记一条（闸会盯着 schema 的生成物）。
+ * 顺序按命名空间排（好看、diff 稳定）。
+ */
+export const 设置项们: readonly 设置项[] = [
+  // ---- workspace ----
+  { 键: 'workspace.activeRoot', 类型: 'string', 说明: '上次的活动工作区根（启动时的起点）' },
+  { 键: 'workspace.pickerRoots', 类型: 'string[]', 说明: '工作区选择器里列出的根目录' },
+  // ---- models / pricing ----
+  { 键: 'models.default', 类型: 'string', 说明: '缺省模型 id' },
+  { 键: 'models.known', 类型: 'string[]', 说明: '已知模型清单（选择器用）' },
+  {
+    键: 'pricing.models',
+    类型: 'object',
+    说明: '按模型的定价表：`{ <model>: { prompt, completion, cachedPrompt? } }`（spec/pricing.md）',
+  },
+  { 键: 'pricing.currency', 类型: 'string', 说明: '定价表的币种' },
+  // ---- UI ----
+  { 键: 'ui.theme', 类型: 'enum', 枚举: ['system', 'light', 'dark'], 说明: '主题三态' },
+  { 键: 'ui.fontSize', 类型: 'integer', 最小: 12, 最大: 18, 说明: '界面字号（越界会被夹到边界）' },
+  { 键: 'ui.sendWhileBusy', 类型: 'enum', 枚举: ['queued', 'steering'], 说明: '跑着时发送的行为（缺省不打断）' },
+  { 键: 'ui.processDisplay', 类型: 'enum', 枚举: ['fold', 'expand'], 说明: '过程块缺省折叠还是展开' },
+  { 键: 'ui.sessionOrder', 类型: 'object', 说明: '按工作区根记的会话排序：`{ <root>: string[] }`' },
+  { 键: 'ui.goalMode', 类型: 'enum', 枚举: ['on', 'off'], 说明: '目标模式开关' },
+  { 键: 'ui.scale', 类型: 'enum', 枚举: ['auto', 1, 1.25, 1.5, 2], 说明: '界面缩放（`auto` 或倍数）' },
+  // ---- 授权 / 记忆 ----
+  { 键: 'authorizations', 类型: 'object', 说明: '授权账本（`daluo auth`；spec/authorization.md）' },
+  { 键: 'memoryGrants', 类型: 'object', 说明: '旧的记忆授权键（只读兼容）', 已被取代: 'authorizations' },
+]
+
+/** 生成 JSON Schema（draft 2020-12）。纯函数 —— 闸拿它与仓里那份文件逐字节比对。 */
+export function 设置Schema(): Record<string, unknown> {
+  const properties: Record<string, unknown> = {}
+  for (const 项 of 设置项们) {
+    const 单: Record<string, unknown> = { description: 项.说明 }
+    switch (项.类型) {
+      case 'string':
+        单.type = 'string'
+        break
+      case 'string[]':
+        单.type = 'array'
+        单.items = { type: 'string' }
+        break
+      case 'integer':
+        单.type = 'integer'
+        if (项.最小 !== undefined) 单.minimum = 项.最小
+        if (项.最大 !== undefined) 单.maximum = 项.最大
+        break
+      case 'number':
+        单.type = 'number'
+        break
+      case 'boolean':
+        单.type = 'boolean'
+        break
+      case 'object':
+        单.type = 'object'
+        break
+      case 'enum':
+        单.enum = 项.枚举 ?? []
+        break
+    }
+    if (项.已被取代 !== undefined) 单.deprecated = true
+    properties[项.键] = 单
+  }
+  return {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    $id: 'https://daluo.dev/schema/settings.schema.json',
+    title: 'daluo settings.json',
+    $comment: '由 packages/core/src/settings/settings-schema.ts 生成（check:config 闸盯着它别漂）；values 下只认登记过的键。',
+    type: 'object',
+    properties: {
+      version: { type: 'integer', description: '设置文件版本（读取方容忍更高版本）' },
+      values: {
+        type: 'object',
+        description: '设置值；**键名写错会在这里被编辑器 / CI 标出来**',
+        properties,
+        additionalProperties: false,
+      },
+    },
+    // 顶层未知键**允许**：读侧本来就把它们原样保留（`extra`），拒了会把「更新版本写的文件」判成非法
+    additionalProperties: true,
+  }
+}

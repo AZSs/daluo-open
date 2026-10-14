@@ -20,18 +20,20 @@
  *
  * 退出码：`0` 通过 / `1` 违规 / `2` 闸门自身失效（自检没红，或扫描面低于下限）。
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { 非旋钮, 旋钮名, 旋钮们 } from './config-registry.ts'
+import { SCHEMA_PATH, 序列化 } from './export-settings-schema.ts'
 
 /** 受检面下限（塌陷即闸门失效）。真实值：~265 个源文件 / 40 个旋钮。 */
 export const MIN_SOURCE_FILES = 200
 export const MIN_KNOBS = 30
 
 export interface 违规 {
-  kind: 'unregistered-knob' | 'stale-entry' | 'stale-exclusion' | 'missing-spec'
+  kind: 'unregistered-knob' | 'stale-entry' | 'stale-exclusion' | 'missing-spec' | 'stale-settings-schema'
   detail: string
 }
 
@@ -127,7 +129,34 @@ function 自检(): string | undefined {
   if (合法.some((v) => v.kind === 'unregistered-knob' || v.kind === 'stale-entry')) {
     return '自检失败：把登记表原样喂进去仍报未登记/僵尸'
   }
+  // `settings.json` 的 schema 同步（`G10-38`）也自证：漂了的样本必须被抓、正确的样本不许误报。
+  const 临时 = mkdtempSync(join(tmpdir(), 'daluo-schema-selftest-'))
+  try {
+    mkdirSync(join(临时, dirname(SCHEMA_PATH)), { recursive: true })
+    writeFileSync(join(临时, SCHEMA_PATH), '{"drifted": true}\n')
+    if (设置Schema违规(临时).length === 0) return '自检失败：漂了的 settings schema 没被抓到'
+    writeFileSync(join(临时, SCHEMA_PATH), 序列化())
+    if (设置Schema违规(临时).length > 0) return '自检失败：正确的 settings schema 被误报'
+  } finally {
+    rmSync(临时, { recursive: true, force: true })
+  }
   return undefined
+}
+
+/**
+ * `settings.json` 的机器可读 schema 是否与注册表**逐字节一致**（`G10-38`）。
+ *
+ * 为什么是「逐字节」而不是「能 parse」：这份文件是**生成物**，它唯一的价值就是「与运行时同一份真相」——
+ * 允许它漂，等于让编辑器按一份过期的契约去校验用户的配置。
+ */
+export function 设置Schema违规(根: string): 违规[] {
+  const 文件 = join(根, SCHEMA_PATH)
+  if (!existsSync(文件)) {
+    return [{ kind: 'stale-settings-schema', detail: `${SCHEMA_PATH} 不在仓里 —— 跑 \`npm run schema:export\` 生成（设置项的机器可读契约不能缺账）` }]
+  }
+  return readFileSync(文件, 'utf8') === 序列化()
+    ? []
+    : [{ kind: 'stale-settings-schema', detail: `${SCHEMA_PATH} 与注册表生成的不一致 —— 改完设置项后重跑 \`npm run schema:export\`` }]
 }
 
 async function main(): Promise<void> {
@@ -156,11 +185,11 @@ async function main(): Promise<void> {
     process.exit(2)
   }
 
-  const 全部 = 判定(名单, 旋钮名, 根, [...原始集].sort())
+  const 全部 = [...判定(名单, 旋钮名, 根, [...原始集].sort()), ...设置Schema违规(根)]
   if (全部.length > 0) {
     console.error(`✗ 配置合法性闸失败：${全部.length} 处\n`)
     for (const v of 全部) console.error(`  [${v.kind}]  ${v.detail}`)
-    console.error('\n处理：新旋钮 → 在 scripts/config-registry.ts 登记（名 / 用途 / 缺省 / 落点）；删旋钮 → 把账也销掉。')
+    console.error('\n处理：新旋钮 → 在 scripts/config-registry.ts 登记（名 / 用途 / 缺省 / 落点）；删旋钮 → 把账也销掉；设置项变了 → 重跑 `npm run schema:export`。')
     process.exit(1)
   }
 
