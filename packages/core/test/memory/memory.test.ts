@@ -307,6 +307,34 @@ describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
     expect(m.recall('test', undefined, true).map((f) => f.key)).toEqual(['test-cmd', 'test-cmd-2'])
   })
 
+  /**
+   * `G4-37`：**取代链的完整性**是硬门，不是提醒。
+   *
+   * 封口之后旧条目对召回不可见；`supersededBy` 若指向一个不存在的 key，这条知识就**没有家了** ——
+   * 投影里只剩「某条旧记忆说它被 X 取代」，而 X 查不到 ⇒ **静默丢失**。
+   * 判据钉两条：悬空指针拒、自指拒；**且拒的时候什么都没写**（不留半条事件）。顺序正确时照旧通过（上一条）。
+   */
+  it('★ supersededBy 指向不存在的 key ⇒ 拒（先写新条目再封口）+ 不留任何事件', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'old', content: 'v', origin: USER_ORIGIN })
+    const 前 = m.snapshot().length
+    await expect(m.forget({ key: 'old', reason: 'forgotten', supersededBy: 'never-written' }))
+      .rejects.toThrow(/取代目标 'never-written' 不存在/)
+    await expect(m.forget({ key: 'old', reason: 'forgotten', supersededBy: 'never-written' }))
+      .rejects.toThrow(/先把新条目写进来/)
+    expect(m.snapshot().length, '拒 = 一条事件都不落').toBe(前)
+    expect(m.state.facts.get('old')?.supersededBy, '旧条仍是 current 叶子').toBeUndefined()
+    expect(m.recall('v').map((f) => f.key)).toEqual(['old'])
+  })
+
+  it('★ supersededBy 指向自己 ⇒ 拒（等价于把自己删掉）', async () => {
+    const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await m.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })
+    await expect(m.forget({ key: 'k', reason: 'forgotten', supersededBy: 'k' }))
+      .rejects.toThrow(/不能取代自己/)
+    expect(m.state.facts.get('k')?.supersededBy).toBeUndefined()
+  })
+
   it('重放同态：invalidate 事件真的进了日志，restore 后与内存态一致', async () => {
     const file = join(await tempDir(), 'memory.jsonl')
     const m = await MemoryLog.restore(file)

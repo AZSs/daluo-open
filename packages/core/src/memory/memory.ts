@@ -422,6 +422,25 @@ export class MemoryLog {
       if (!isCurrentFact(existing)) {
         throw new Error(`MemoryLog: 记忆 '${input.key}' 已失效（${existing.invalidatedReason ?? 'superseded'}），无需重复失效`)
       }
+      /**
+       * **取代链的完整性**（`G4-37`）：`supersededBy` 指向的 key **必须已经存在**。
+       *
+       * 为什么这是硬门而不是提醒：封口之后旧条目对召回**不可见**，而新 key 若不存在，
+       * 这条知识就**没有家了**——投影里只剩「某条旧记忆说它被 X 取代」，X 却查不到 ⇒
+       * **静默丢失**（本仓最忌讳的失败形态）。所以要么先写新条目再封口旧的，要么别写 `supersededBy`。
+       * 自指的 `supersededBy` 同理（等价于「把自己取代掉」，知识一样消失），一并拒。
+       */
+      if (input.supersededBy !== undefined) {
+        if (input.supersededBy === input.key) {
+          throw new Error(`MemoryLog: 记忆 '${input.key}' 不能取代自己（那等于把自己删掉）；要么先写入新条目，要么不带取代关系地失效`)
+        }
+        if (!this.current.facts.has(input.supersededBy)) {
+          throw new Error(
+            `MemoryLog: 取代目标 '${input.supersededBy}' 不存在——先把新条目写进来、再封口旧的`
+              + `（顺序反过来会变成「旧的说被 X 取代、X 却查不到」⇒ 知识静默消失）`,
+          )
+        }
+      }
       const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
       const ts = new Date().toISOString()
       const event = {
