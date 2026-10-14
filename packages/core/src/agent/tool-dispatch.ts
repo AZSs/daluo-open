@@ -475,6 +475,11 @@ export async function executeCall(
 
   // 段3：execute waterfall（innermost = schema 校验 + tool.run；listener 可 around 拦截）
   const exec: ToolExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input, meta }
+  // **耗时头**（`G2-63`，spec/tool-registry.md 演进节）：模型对「这条命令跑了几秒」没有时间感，
+  // 于是无法据此改策略（超时该调大、该转后台、还是这条本来就慢）。只给**真花时间**的工具加（白名单见
+  // `要耗时头`）：量的是**执行**那一段，不含权限判定 / 文件门 / 后置诊断。
+  const 计耗时 = 要耗时头(call.toolName, meta)
+  const 起 = 计耗时 ? Date.now() : 0
   const outcome = await dispatchExecute(decision, exec, async (): Promise<ToolOutcome> => {
     const tool = tools.get(call.toolName)
     if (!tool) return { kind: 'error', message: `tool-dispatch: 未注册工具 '${call.toolName}'` }
@@ -485,6 +490,7 @@ export async function executeCall(
     }
     return runToolWithDeadline(tool, parse.data as Record<string, unknown>, signal)
   })
+  const 耗时ms = 计耗时 ? Date.now() - 起 : undefined
 
   // 段4：record 成功 run 态（确定性，进程内运行态；多 path 逐个记）
   if (outcome.kind === 'success' && fileOp) {
@@ -505,8 +511,12 @@ export async function executeCall(
   const post = await dispatchPostExecute(decision, postResult)
   const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output
 
+  // 耗时头（`G2-63`）：只加在**成功**的字符串正文上 —— 被拒 / 报错 / 后置拦截都不加
+  //（那些不是「执行花了多久」，加个耗时是**伪造事实**）。
+  const 正文 = outcome.kind === 'success' && post.kind !== 'block' ? 加耗时头(output, 耗时ms) : output
+
   return finish(
-    output,
+    正文,
     outcome.kind === 'success' ? outcome.images : undefined,
     // 后置钩子**拦成 error** 时语义一并丢掉（spec/session-event.md 的「存在即否定」）：
     // `{error}` + exitSemantics 是自相矛盾的组合，会让判定器要读两份互相打架的事实。
@@ -542,6 +552,30 @@ function 本批写目标s(call: { toolName: string; input: unknown }, tools: Too
     }
   }
   return 目标s
+}
+
+/**
+ * **模型可见的耗时头**要不要加（`G2-63`，spec/tool-registry.md 演进节）。
+ *
+ * 白名单口径 = 「**真花时间、且时间会改变策略**的那几类」：shell（命令要跑多久决定要不要转后台/调 timeout）、
+ * 交互式终端、网络类（`external`：抓取/外部 API）、MCP 工具（外部进程）、以及编排三件
+ * （subagent / workflow / team —— 派活是分钟级，模型该知道等了多久）。
+ * **廉价本地读不加**（read_file/grep/glob/edit：耗时不构成策略输入，加了只是刷屏）。
+ *
+ * 为什么放 dispatch 而不是让每个工具自己报：耗时是**调度侧的事实**，一处量、一处加，才不会出现
+ * 「这个工具报了、那个没报」的漂移；工具自己报还容易把「用户等待」与「执行」两段时间混起来。
+ */
+export function 要耗时头(toolName: string, meta: ToolMetadata | undefined): boolean {
+  if (meta?.shell === true || meta?.interactiveShell === true) return true
+  if (meta?.external === true) return true
+  if (toolName.startsWith('mcp__')) return true
+  return meta?.capability === 'subagent' || meta?.capability === 'workflow' || meta?.capability === 'team'
+}
+
+/** 把耗时头加在正文最前面（只对**字符串**正文加；对象结果是结构化载荷，硬塞一行反而破坏它的形状）。 */
+export function 加耗时头(output: unknown, ms: number | undefined): unknown {
+  if (ms === undefined || typeof output !== 'string') return output
+  return `[耗时 ${(ms / 1000).toFixed(1)}s]\n${output}`
 }
 
 export function toolResultFailed(output: unknown): boolean {

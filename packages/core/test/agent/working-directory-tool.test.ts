@@ -120,7 +120,9 @@ describe('真跑：切目录 → 模型看得到 → bash 真在那个目录跑'
     expect(raw, '切目录事件必须落日志').toContain('"type":"working-directory/change"')
     expect(raw, '事件里记的是归一后的输入路径').toContain(`"cwd":"${子}"`)
     expect(raw, '下一轮的动态块要给出当前工作目录（模型可见面）').toContain('当前工作目录：')
-    expect(raw, 'bash 真在新目录里执行了').toContain(`"output":"${realpathSync(子)}"`)
+    // bash 的结果带耗时头（`G2-63`）⇒ 断言「头之后就是新目录」（正文字符串以它开头）
+    // 日志里那一行是 **JSON**：换行在盘上是转义过的 `\\n`（两个字符），不是真换行
+    expect(raw, 'bash 真在新目录里执行了').toContain(`]\\n${realpathSync(子)}"`)
   })
 
   it('★ 切过的目录被外部删掉 ⇒ 下一轮（续跑）回起点根并**落事件**（照 dsh 的 ensure）', async () => {
