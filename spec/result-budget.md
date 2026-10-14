@@ -172,5 +172,14 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
 
 ## Further Notes
 
+- **2026-10-14（`G2-67`，终端输出的裁剪口径对齐）**：`terminal` 工具自带一个 **32 KiB 的内部 cap**
+  （`TERMINAL_TOOL_MAX_RESULT_CHARS`），而且**只留头** —— 两处都跟本节相反：① 本节明写「为什么不是工具内 cap」，
+  ② 本节与 `terminal/session.ts` 都是**保尾/首尾保留**（会话层 `delta.slice(-maxReadBytes)`）。后果是
+  **把会话层刚保住的最新输出又丢掉**（终端输出里尾部才是最有用的一段）。本片只改口径不改机制：
+  `clipTerminalOutput` 改为**头尾保留 + 中段省略 + 如实报原文长度 + 给可行动的下一步**（`action=read` +
+  `offset/limit` 分页重读），并保证返回值**不超上限**（否则统一预算会再裁一次）。判据 2 条、变异 1/1 真红
+  （改回只留头 ⇒ 尾标记与「中段省略」双双落空）。**残余（如实记）**：这是「**改对了哪一端**」，
+  不是「**取消了工具内 cap**」—— 把 cap 交给统一预算要先把 `action=read` 的默认页大小与落盘后的可读性定下来，
+  见 `TODO.md` 的 `G2-67` 残余条。
 - **为什么不是工具内 cap**：预算语义（「模型最多看 X 字符」）是**上下文属性**，只有统一出口（dispatch→append→to-llm 一条链）能保证每类产物都守同一边界；工具内 cap 各自为政、无 B 级聚合、失真点下沉。
 - 对齐锚点：claudecode `toolResultStorage.maybePersistLargeToolResult`（A 级落盘 + persisted-output 模板 + 预览）+ query `enforceToolResultBudget`（单消息聚合）。

@@ -44,9 +44,22 @@ interface OwnedSession {
   session: TerminalSession
 }
 
-function clip(text: string): string {
+/**
+ * 单次结果的**头尾保留**裁剪（导出供判据直接打；不是产品 API）。
+ *
+ * 为什么不是「只留头」：终端输出的**尾部才是最新的那段** —— 会话层自己就是保尾
+ * （`terminal/session.ts` 的 `delta.slice(-maxReadBytes)`），而统一结果预算的口径也是
+ * 「首尾已保留、中段省略」（`tool-result-budget.ts` 的 `truncateMiddleParts`）。只留头 =
+ * 把会话层刚保住的最新输出又丢掉，且与另一层口径相反（`G2-67`）。
+ */
+export function clipTerminalOutput(text: string): string {
   if (text.length <= TERMINAL_TOOL_MAX_RESULT_CHARS) return text
-  return `${text.slice(0, TERMINAL_TOOL_MAX_RESULT_CHARS)}\n…（截断：共 ${text.length} 字符，上限 ${TERMINAL_TOOL_MAX_RESULT_CHARS}）`
+  const reserve = 200 // 给下面那行说明留位，保证返回值**不超过**上限（否则统一预算会再裁一次）
+  const half = Math.floor((TERMINAL_TOOL_MAX_RESULT_CHARS - reserve) / 2)
+  const head = text.slice(0, half)
+  const tail = text.slice(-half)
+  const omitted = text.length - head.length - tail.length
+  return `${head}\n…（中段省略 ${omitted} 字符：原文共 ${text.length} 字符，上限 ${TERMINAL_TOOL_MAX_RESULT_CHARS}；首尾已保留。要更多请 action=read + offset/limit 分页重读）\n${tail}`
 }
 
 /** 注入字段的读取（policy 注入 `sandbox` / `shellTier`；没走 policy 时两者都缺）。 */
@@ -148,7 +161,7 @@ export function createTerminalTool(config: TerminalToolConfig): Tool {
             : useSandbox
               ? '（**本次没有 OS 围栏**：政策要求了，但本平台没有可用的沙箱后端 ⇒ 裸跑）'
               : '（本次没有 OS 围栏：当前档位没有要求——危险档，或部署关掉了 bash 沙箱开关）'
-        return { kind: 'success', output: clip(`会话 ${session.id} 已就绪 ${fence}\n${session.motd}`) }
+        return { kind: 'success', output: clipTerminalOutput(`会话 ${session.id} 已就绪 ${fence}\n${session.motd}`) }
       }
 
       const picked = pick(input)
@@ -173,7 +186,7 @@ export function createTerminalTool(config: TerminalToolConfig): Tool {
         const timeoutMs = typeof input.timeout_ms === 'number' ? input.timeout_ms : undefined
         const op = entry.session.send(text, { submit: input.submit !== false, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
         const settled = await op.done
-        const output = clip(op.readOutput().delta)
+        const output = clipTerminalOutput(op.readOutput().delta)
         return {
           kind: 'success',
           output:
@@ -188,7 +201,7 @@ export function createTerminalTool(config: TerminalToolConfig): Tool {
         const page = entry.session.read({ ...(offset === undefined ? {} : { offset }), ...(count === undefined ? {} : { count }) })
         return {
           kind: 'success',
-          output: `${clip(page.text) || '(无输出)'}\n[行 ${page.lineBegin}..${page.lineEnd} / 共 ${page.totalLines} 行${page.truncated ? ' truncated' : ''}]`,
+          output: `${clipTerminalOutput(page.text) || '(无输出)'}\n[行 ${page.lineBegin}..${page.lineEnd} / 共 ${page.totalLines} 行${page.truncated ? ' truncated' : ''}]`,
         }
       }
 
