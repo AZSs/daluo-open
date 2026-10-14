@@ -227,3 +227,23 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 3. **执行用声明式编排**：主循环是 steps[] 调度器，禁止在 loop 里硬编码 overflow/compaction/fork/textLoop。
 
 > 详见根 CLAUDE.md。三原则之外全是可替换实现（DI/provider/TUI/持久化后端）。
+
+## 演进：共享产物的**跨进程文件锁**（2026-10-14，`G2-56`）
+
+**缺口**：两件事都写**同一个共享文件**、而没有任何互斥 —— ①`tsc --incremental --tsBuildInfoFile <同一份>`
+（两条 `tsc` 同时跑会把 buildinfo **交错写坏**：下一轮增量反而更慢，甚至读不回来）；②`scripts/code-graph.ts`
+写同一个派生索引（而 `repo_graph` 会拿它当真回答结构问题 —— 写坏的索引比过期索引更难查）。
+
+**落法**：新 `core/src/workspace/file-lock.ts` ——
+
+- **独占创建**（`writeFileSync(…, { flag: 'wx' })` + 内容 `{ pid, token, at, 说明 }`）：无 TOCTOU 窗口；
+- 抢不到就轮询等待，**到点明确报错**（`锁占用错误`，缺省 60s）—— **不**静默降级成「无锁跑」（那正是要防的）；
+- 跑完**只删自己那把**（token 对得上才删：别人接管后 token 会变，删了就删掉活锁）；
+- **陈旧锁**（持有者 pid 已死，`读进程信息` 判）⇒ 接管 + 出声；**读不出持有者**的锁 ⇒ **不接管**（宁可等超时，
+  也不误删活锁）——这是本模块唯一需要小心的一步，判据分两条钉住。
+
+**接线两处**：`package.json` 的 `typecheck` 改走 `scripts/typecheck.ts`（带锁跑 tsc、退出码原样透传、
+`DALUO_TYPECHECK_LOCK_WAIT_MS` 可调等待上限）；`scripts/code-graph.ts` 的索引写入进同一把锁。
+
+**边界（如实记）**：锁是**约定**不是强制 —— 绕过这两个入口直接跑 `tsc` / 直接写索引的进程不受约束。
+判据 5 条（串行 / 抛错也放锁 / 等不到明确报错 / 陈旧接管 + 坏内容不接管 / 只删自己那把），**变异 5/5 真红**。

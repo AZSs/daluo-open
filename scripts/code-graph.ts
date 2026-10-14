@@ -13,6 +13,7 @@
  * 用法：`node scripts/code-graph.ts [--root=<dir>] [--out=<file>] [--verbose]`
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
+import { 带锁运行 } from '../packages/core/src/workspace/file-lock.ts'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import * as ts from 'typescript'
 
@@ -174,14 +175,14 @@ export function extractFile(path: string, content: string): ParsedFile {
 }
 
 /** 建索引（可注入 `parse` 以便单测；CLI 用默认的 TS 抽取器）。 */
-export function buildIndexFromFs(input: {
+export async function buildIndexFromFs(input: {
   root: string
   out: string
   parse?: (path: string, content: string) => ParsedFile
   now?: string
   /** 收窄扫描根（缺省 = 整个 `root`）；见 `collectFiles`。 */
   roots?: readonly string[]
-}): { index: CodeGraphIndex; stats: { total: number; parsed: number; reused: number } } {
+}): Promise<{ index: CodeGraphIndex; stats: { total: number; parsed: number; reused: number } }> {
   const paths = collectFiles(input.root, input.roots)
   const fileSet = new Set(paths)
   const parse = input.parse ?? ((p: string, c: string) => {
@@ -211,11 +212,17 @@ export function buildIndexFromFs(input: {
   // **落盘在这里**（而不是只在 main()）：增量依赖「上一版索引在盘上」——首版把写入留在 main()，
   // 于是任何直接调用 buildIndexFromFs 的路径（含测试）第二遍都读不到 prev，增量形同虚设。测试抓到了这条。
   mkdirSync(dirname(input.out), { recursive: true })
-  writeFileSync(input.out, JSON.stringify(built.index, null, 1) + '\n', 'utf8')
+  // **同一把锁上写**（`G2-56`）：两条 `code-graph` 同时跑会交错写同一个派生索引文件，
+  // 而读侧（`repo_graph`）会拿它当真回答结构问题 —— 写坏的索引比过期索引更难查。
+  await 带锁运行(
+    `${input.out}.lock`,
+    () => writeFileSync(input.out, JSON.stringify(built.index, null, 1) + '\n', 'utf8'),
+    { 说明: `code-graph 索引（${input.out}）`, on接管: (行) => process.stderr.write(`${行}\n`) },
+  )
   return built
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const arg = (n: string): string | undefined => {
     const hit = process.argv.find((a) => a.startsWith(`--${n}=`))
     return hit ? hit.slice(n.length + 3) : undefined
@@ -226,7 +233,7 @@ function main(): void {
   const rootsArg = arg('roots')
   const roots = rootsArg ? rootsArg.split(',').map((r) => r.trim()).filter((r) => r.length > 0) : undefined
   const t0 = Date.now()
-  const { index, stats } = buildIndexFromFs({ root, out, ...(roots ? { roots } : {}) })
+  const { index, stats } = await buildIndexFromFs({ root, out, ...(roots ? { roots } : {}) })
   const symbols = Object.values(index.files).reduce((n, f) => n + f.symbols.length, 0)
   const edges = Object.values(index.files).reduce((n, f) => n + f.imports.length, 0)
   const resolvedEdges = Object.values(index.files).reduce((n, f) => n + f.imports.filter((i) => i.resolved !== undefined).length, 0)
