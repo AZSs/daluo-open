@@ -10,6 +10,8 @@ import type { Tool } from '../tool.ts'
 import { READ_FILE } from './names.ts'
 import { fileHash } from '../content-hash.ts'
 import { 侧车路径 } from '../tool-result-budget.ts'
+import { 解码文本, 嗅探HTML字符集 } from '../../net/charset.ts'
+import { extname } from 'node:path'
 
 /** 单次整读最大字节（照上游 maxSizeBytes 256KB）；超 → 引导 offset/limit 分段读。 */
 export const MAX_READ_BYTES = 256 * 1024
@@ -114,7 +116,19 @@ export const readFileTool: Tool = {
         return { kind: 'error', message: `单次读取行数超上限（${limit} > ${MAX_READ_LINES}）。请缩小 limit 分批读。` }
       }
 
-      const content = await readFile(path, 'utf8')
+      /**
+       * **按字节读，再按「文件里的声明」解码**（`G2-02`，spec/tools.md 演进节）。
+       *
+       * 此前固定 `readFile(path, 'utf8')` —— 一个 GBK / UTF-16 文件（或一个 `<meta charset>` 说得很清楚
+       * 的 HTML）到模型手里就是一片乱码，而工具**什么都不说**（静默 mojibake 比报错更坏：模型会拿乱码
+       * 当正文推理）。口径与 `net/charset.ts`（`G2-05`）完全一致：**只认声明**（BOM / 文件内的 meta）、
+       * **不认识就如实说**、**不猜**（不做「试 GBK／试 Big5」）。
+       */
+      const 字节 = await readFile(path)
+      const 解码 = 解码文本(字节, 文件字符集声明(path, 字节))
+      const content = 解码.text
+      /** 解码不干净时那句必须带上（`G2-02`）：**静默 mojibake 比报错更坏**。放正文最前面，不会被尾部截断吃掉。 */
+      const 编码告知 = 解码.如实 === undefined ? '' : `[编码] ${解码.如实}\n`
       // **工件完整性校验**（`G2-34` 第四格 / `G2-36`）：溢出产物旁边有落盘时的指纹侧车 ⇒ 比一次。
       // 比不上的含义是「这份字节不是当初那份」（外部改写 / 磁盘截断 / 手滑覆盖）——那时**必须明说**：
       // 把脏字节当依据比读不到更坏（上游的 `ArtifactCorruptionError` 就是这条）。侧车不在 ⇒ 照旧读
@@ -134,9 +148,20 @@ export const readFileTool: Tool = {
           }
         }
       }
-      // 护栏 3：二进制探测（null byte）——文本工具不读二进制
-      if (content.indexOf('\x00') !== -1) {
-        return { kind: 'error', message: `文件是二进制（含 null byte），${READ_FILE} 只读文本。` }
+      // 护栏 3：二进制探测（null byte）——文本工具不读二进制。**在字节上判**（解码成字符串之后
+      // 已经看不出原始 NUL），但**带 BOM 的 UTF-16 例外**：那种文件整篇都是 0x00，而 BOM 是
+      // 文件自己说的「我是 UTF-16 文本」—— 拿 NUL 当二进制证据会把它误拒（实测：UTF-16LE 的
+      // 「中文内容」被这条护栏挡在门外）。
+      const 是UTF16文本 = 解码.编码.startsWith('utf-16')
+      if (字节.indexOf(0) !== -1 && !是UTF16文本) {
+        return {
+          kind: 'error',
+          message:
+            `文件是二进制（含 null byte），${READ_FILE} 只读文本。` +
+            // 一句**具体出口**：最常见的「像二进制其实是文本」就是不带 BOM 的 UTF-16 —— 本仓**不猜**
+            // 编码（猜错同样是乱码，且说不清依据），但要把路指出来，别让模型对着「二进制」干瞪眼。
+            `（若它其实是**不带 BOM 的 UTF-16**：本仓不猜编码 —— 转成 UTF-8，或补一个 BOM 再读。）`,
+        }
       }
 
       // 行范围读：窗口 [offset-1, offset-1+limit)；整读（无 offset/limit）窗口 = 全文、返回**原文**（零回归）。
@@ -203,6 +228,7 @@ export const readFileTool: Tool = {
             remainingTokens,
             content: chunkLines.slice(0, kept).join('\n'),
             hint:
+              (编码告知 === '' ? '' : 编码告知.trimEnd() + ' ') +
               `本次返回第 ${chunkOffset}–${nextOffset - 1} 行（全文 ${all.length} 行，约 ${totalTokens} tokens）；` +
               `还有 ${remainingLines} 行（约 ${remainingTokens} tokens）未读——` +
               (nextIsUnreadable
@@ -213,9 +239,21 @@ export const readFileTool: Tool = {
           } satisfies TruncatedReadEnvelope,
         }
       }
-      return { kind: 'success', output: text }
+      return { kind: 'success', output: 编码告知 + text }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }
   },
+}
+
+/**
+ * **文件里的字符集声明**（`G2-02`）：文件没有 HTTP 头，能算「声明」的只有两样 ——
+ * ①BOM（`解码文本` 自己认，不在这里管）；②**HTML/XML 头部里的 `<meta charset>`**（那确实是文件
+ * 自己说的，不是我们猜的）。所以只在「meta 有意义的扩展名」上去嗅，别的文件一律 `undefined`
+ * ⇒ 落回「合法 UTF-8 就用，不是就如实标注」。
+ */
+function 文件字符集声明(path: string, 字节: Buffer): string | undefined {
+  const 后缀 = extname(path).toLowerCase()
+  if (!['.html', '.htm', '.xhtml', '.svg', '.xml', '.xsl', '.rss', '.atom'].includes(后缀)) return undefined
+  return 嗅探HTML字符集(字节.subarray(0, 2048))
 }
