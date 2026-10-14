@@ -449,4 +449,47 @@ describe('createPolicy 无沙箱裸跑的告知（bareRunCaveat，2026-09-13）'
     // 探针通过 → workspace 档自动放行（bashAutoApprove），根本不进 ask
     expect(out.kind).toBe('allow')
   })
+
+  it('★ G2-12 改动说明进 ask 文案（模型说清「这次改什么」，用户才看得懂在批什么）；没有就不加噪音', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: false, profile: 'workspace' })
+    const 有 = policy(call({
+      toolName: 'edit',
+      input: { path: resolve(cwd, 'a.txt'), old_string: 'a', new_string: 'b', instruction: '把超时从 30s 调到 60s' },
+    }))
+    expect(有.kind).toBe('ask')
+    expect(有.kind === 'ask' && 有.question).toContain('说明：把超时从 30s 调到 60s')
+    // 正控：没给说明 ⇒ 文案与从前逐字一致（不含「说明：」）
+    const 无 = policy(call({ toolName: 'edit', input: { path: resolve(cwd, 'a.txt'), old_string: 'a', new_string: 'b' } }))
+    expect(无.kind).toBe('ask')
+    expect(无.kind === 'ask' && 无.question).not.toContain('说明：')
+  })
+
+  it('★ G2-12 multiedit：每条的说明收成一句（去重、上限 3 条 + 余数），别把提问撑爆', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: false, profile: 'workspace' })
+    const out = policy(call({
+      toolName: 'multiedit',
+      input: {
+        edits: [
+          { path: resolve(cwd, 'a.txt'), old_string: 'a', new_string: 'b', instruction: '改一' },
+          { path: resolve(cwd, 'b.txt'), old_string: 'a', new_string: 'b', instruction: '改一' },
+          { path: resolve(cwd, 'c.txt'), old_string: 'a', new_string: 'b', instruction: '改二' },
+          { path: resolve(cwd, 'd.txt'), old_string: 'a', new_string: 'b', instruction: '改三' },
+          { path: resolve(cwd, 'e.txt'), old_string: 'a', new_string: 'b', instruction: '改四' },
+        ],
+      },
+    }))
+    expect(out.kind).toBe('ask')
+    const q = out.kind === 'ask' ? out.question : ''
+    expect(q).toContain('说明：改一；改二；改三')
+    expect(q, '去重：重复的「改一」只出现一次').not.toContain('改一；改一')
+    expect(q, '有界：第 4 条起折成余数').toContain('另有 1 处')
+  })
+
+  it('★ G2-12 工具面真的**暴露**了这个参数（模型写得出来才谈得上「说明进确认」）', async () => {
+    const { editTool } = await import('../../src/agent/tools/edit.ts')
+    const { multieditTool } = await import('../../src/agent/tools/multiedit.ts')
+    expect((editTool.parameters.properties as Record<string, unknown>).instruction, 'edit 的 instruction').toBeDefined()
+    const 条目 = (multieditTool.parameters.properties as Record<string, { items?: { properties?: Record<string, unknown> } }>).edits
+    expect(条目?.items?.properties?.instruction, 'multiedit 每条 edit 的 instruction').toBeDefined()
+  })
 })

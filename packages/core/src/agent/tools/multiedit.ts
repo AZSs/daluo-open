@@ -32,6 +32,7 @@ export const multieditTool: Tool = {
             old_string: { type: 'string', description: '要替换的精确文本（须唯一）' },
             new_string: { type: 'string', description: '替换后的文本' },
             replace_all: { type: 'boolean', description: '替换全部出现（默认 false）' },
+            instruction: { type: 'string', description: '一句话说明这处改什么 / 为什么（可选）——会出现在权限确认里' },
           },
           required: ['path', 'old_string', 'new_string'],
         },
