@@ -14,6 +14,7 @@ import { join } from 'node:path'
 
 import type { Tool } from '../tool.ts'
 import { REPO_GRAPH } from './names.ts'
+import { fileHash } from '../content-hash.ts'
 import {
   CURRENT_INDEX_VERSION,
   queryFlow,
@@ -65,6 +66,47 @@ function renderStats(index: CodeGraphIndex): string {
   ].join('\n')
 }
 
+/**
+ * **陈旧检测**（`G2-66`，spec/code-graph.md 演进节）：答案里点到的那几个文件，**按 hash** 与索引比对。
+ *
+ * 为什么按「答案里点到的文件」而不是全量：全量比对要读 + 哈希整棵仓库（本仓 300+ 文件）——为一次查询
+ * 付这个代价不值；而**答案错不错，只取决于它点到的那几个文件的条目还对不对**。索引里存的就是内容
+ * `hash`（增量失效的同一依据），所以这里比的是同一个口径，不是「看起来像过期」。
+ *
+ * 返回一句给人话的提醒（没有陈旧项就返回 undefined）。
+ */
+function 陈旧提醒(cwd: string, index: CodeGraphIndex, 路径s: Iterable<string>): string | undefined {
+  const 已改: string[] = []
+  const 已删: string[] = []
+  const 比过的 = new Set<string>()
+  for (const p of 路径s) {
+    if (比过的.has(p)) continue
+    比过的.add(p)
+    const 条目 = index.files[p]
+    if (条目 === undefined) continue // 不在索引里的文件（新增/未索引）另行说明，见下面那句
+    const 绝对 = join(cwd, p)
+    if (!existsSync(绝对)) {
+      已删.push(p)
+      continue
+    }
+    try {
+      if (fileHash(readFileSync(绝对, 'utf8')) !== 条目.hash) 已改.push(p)
+    } catch {
+      已删.push(p)
+    }
+  }
+  if (已改.length === 0 && 已删.length === 0) return undefined
+  const 明细 = [
+    ...已改.slice(0, 3).map((p) => `改过：${p}`),
+    ...已删.slice(0, 3).map((p) => `已删/读不到：${p}`),
+  ].join('；')
+  const 还有 = 已改.length + 已删.length > 3 ? `（另有 ${已改.length + 已删.length - 3} 个）` : ''
+  return (
+    `⚠️ 代码图**已过期**：这条答案点到的文件里有 ${已改.length + 已删.length} 个与索引对不上（${明细}${还有}）——`
+    + '先 `node scripts/code-graph.ts` 重建索引再照它动手。'
+  )
+}
+
 export function createRepoGraphTool(cwd: string): Tool {
   return {
     name: REPO_GRAPH,
@@ -96,6 +138,13 @@ export function createRepoGraphTool(cwd: string): Tool {
       const index = loaded.index
       const query = String(input.query ?? '')
 
+      // 每条答案都带上「点到的那几个文件与索引对不对得上」（`G2-66`）：点到的文件少 ⇒ 成本可忽略，
+      // 而模型据此能自己判断「这条答案能不能照做」（陈旧索引最坏的形态是**静默给出旧结构**）
+      const 带提醒 = (本行: string, 点到: Iterable<string>): { kind: 'success'; output: string } => {
+        const 提醒 = 陈旧提醒(cwd, index, 点到)
+        return { kind: 'success', output: 提醒 === undefined ? 本行 : `${提醒}\n${本行}` }
+      }
+
       if (query === 'stats') return { kind: 'success', output: renderStats(index) }
 
       if (query === 'module') {
@@ -107,18 +156,18 @@ export function createRepoGraphTool(cwd: string): Tool {
           ...m.symbols.map((s) => `  ${s.name}\t${s.kind}\t${m.path}:${s.line}`),
           m.deps.length > 0 ? `  内部依赖（${m.deps.length}）：${m.deps.join(' ')}` : '  内部依赖：无',
         ]
-        return { kind: 'success', output: lines.join('\n') }
+        return 带提醒(lines.join('\n'), [m.path, ...m.deps])
       }
 
       if (query === 'who-imports') {
         const path = String(input.path ?? '')
         if (!index.files[path]) return { kind: 'error', message: `索引里没有 ${path || '(缺 path 参数)'}——核对路径为仓库相对路径。` }
         const users = queryWhoImports(index, path)
-        if (users.length === 0) return { kind: 'success', output: `${path}：没有仓内文件直接依赖它（叶节点）。` }
-        return {
-          kind: 'success',
-          output: [`直接依赖 ${path} 的仓内文件（${users.length}）：`, ...users.map((u) => `  ${u.path}\t(${u.spec})`)].join('\n'),
-        }
+        if (users.length === 0) return 带提醒(`${path}：没有仓内文件直接依赖它（叶节点）。`, [path])
+        return 带提醒(
+          [`直接依赖 ${path} 的仓内文件（${users.length}）：`, ...users.map((u) => `  ${u.path}\t(${u.spec})`)].join('\n'),
+          [path, ...users.map((u) => u.path)],
+        )
       }
 
       if (query === 'flow') {
@@ -127,13 +176,13 @@ export function createRepoGraphTool(cwd: string): Tool {
         const maxNodes = typeof input.max_nodes === 'number' && input.max_nodes > 0 ? Math.floor(input.max_nodes) : undefined
         const { nodes, truncated } = queryFlow(index, symbol, maxNodes ? { maxNodes } : {})
         if (nodes.length === 0) return { kind: 'success', output: `未找到导出符号 ${symbol}（只索引导出符号；内部符号不在索引里）。` }
-        return {
-          kind: 'success',
-          output: [
+        return 带提醒(
+          [
             `从 ${symbol} 出发（沿 import 边双向，深度=0 是定义处）${truncated ? `［已截断到 ${nodes.length} 节点］` : ''}：`,
             ...nodes.map((n) => `  ${'  '.repeat(Math.min(n.depth, 6))}${n.path}${n.line !== undefined ? `:${n.line}` : ''}\t${n.direction}`),
           ].join('\n'),
-        }
+          nodes.map((n) => n.path),
+        )
       }
 
       return { kind: 'error', message: `未知 query：${query}（可用：stats / module / who-imports / flow）` }
