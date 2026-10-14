@@ -37,6 +37,14 @@ export interface BudgetNote {
   from: number
   to: number
   reason?: string
+  /**
+   * **豁免的到期日**（`G10-40`，`YYYY-MM-DD`，可选）。到了就会被判 `expired-note`。
+   *
+   * 为什么要有它：`notes` 是一条**豁免**（「这次上调是有理由的」），而豁免最容易长成永久的 ——
+   * 理由写得越像样，越没人回头看它是否还成立。给了到期日，就不再靠人记得（「豁免不可无声永续」）。
+   * 缺省不写 = 这条豁免没有时限（历史留痕本来就该长期保留），**只有在写得出口径时才加**。
+   */
+  expires?: string
 }
 
 export interface BudgetLedger {
@@ -47,7 +55,7 @@ export interface BudgetLedger {
   notes: BudgetNote[]
 }
 
-export type BudgetViolationKind = 'new-boulder' | 'over-ceiling' | 'silent-raise'
+export type BudgetViolationKind = 'new-boulder' | 'over-ceiling' | 'silent-raise' | 'expired-note'
 
 export interface BudgetViolation {
   kind: BudgetViolationKind
@@ -169,6 +177,33 @@ export function evaluateRatchet(ledger: BudgetLedger, previous: BudgetLedger | u
   return violations
 }
 
+/**
+ * **豁免的到期判定**（`G10-40`）：`notes[].expires` 到了（或日期读不出来）就报 `expired-note`。
+ *
+ * 两条口径：① 到期 = **该回去复核**，不是「自动失效」—— 复核后要么续期（改日期 + 说明为什么还成立），
+ * 要么把 ceiling 调回实测值；② **日期读不出来也报**（写成 `2026/10/14` 这种就没法自动判，等于没写）。
+ * 没写 `expires` 的条目**不报**（历史留痕本来就该长期保留）。
+ */
+export function expiredNotes(ledger: BudgetLedger, now: Date): BudgetViolation[] {
+  const out: BudgetViolation[] = []
+  for (const note of ledger.notes) {
+    if (note.expires === undefined) continue
+    const t = Date.parse(`${note.expires}T00:00:00Z`)
+    if (!Number.isFinite(t)) {
+      out.push({ kind: 'expired-note', file: note.file, detail: `expires 读不出来（${note.expires}）—— 请写成 YYYY-MM-DD` })
+      continue
+    }
+    if (t <= now.getTime()) {
+      out.push({
+        kind: 'expired-note',
+        file: note.file,
+        detail: `豁免已于 ${note.expires} 到期（${note.from} → ${note.to}）—— 回去复核：要么续期并说明为什么还成立，要么把 ceiling 调回实测值`,
+      })
+    }
+  }
+  return out
+}
+
 /** `--tighten` 的纯逻辑：把**已有条目**下调到实测值并留痕。
  * **只降、且绝不新增条目** —— 否则它就是「一键让新巨石合法化」的绕过口。 */
 export function tightenLedger(
@@ -209,6 +244,17 @@ export function selfTest(判定: 判定函数 = evaluateBudget): { ok: boolean; 
   if (合法样本.violations.length > 0) {
     return { ok: false, reason: '恰好等于红线的合法样本被误报——闸会挡住合法提交，比漏报更糟。' }
   }
+  // 到期豁免（`G10-40`）也自证：过期样本必须被抓、未过期样本不许误报。
+  const 过期 = expiredNotes(
+    { redline: 800, files: {}, notes: [{ date: '2026-01-01', file: 'x.ts', from: 1, to: 2, expires: '2026-01-02' }] },
+    new Date('2026-06-01T00:00:00Z'),
+  )
+  if (过期.length === 0) return { ok: false, reason: '过期豁免没有被判出来——`G10-40` 那条规则已失效。' }
+  const 未到期 = expiredNotes(
+    { redline: 800, files: {}, notes: [{ date: '2026-01-01', file: 'x.ts', from: 1, to: 2, expires: '2099-01-01' }] },
+    new Date('2026-06-01T00:00:00Z'),
+  )
+  if (未到期.length > 0) return { ok: false, reason: '未到期的豁免被误报——没人会信一扇乱叫的闸。' }
   return { ok: true }
 }
 
@@ -267,7 +313,8 @@ async function main(): Promise<void> {
   const { violations, tighten: 可收紧 } = evaluateBudget(entries, ledger)
   const previous = readHeadLedger()
   const 棘轮违规 = evaluateRatchet(ledger, previous)
-  const 全部 = [...violations, ...棘轮违规]
+  const 到期违规 = expiredNotes(ledger, new Date())
+  const 全部 = [...violations, ...棘轮违规, ...到期违规]
 
   if (全部.length > 0) {
     console.error(`✗ 源码预算棘轮失败：${全部.length} 处\n`)

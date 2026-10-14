@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 import { 非旋钮, 旋钮们 } from './config-registry.ts'
 import { MIN_测试文件 } from './check-blind-spots.ts'
+import { MIN_字面量 as MIN_前端字面量, MIN_端点 } from './check-web-endpoints.ts'
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
@@ -225,6 +226,21 @@ export const 闸们: readonly 闸记载[] = [
         // 一个**没声明**的 import：幽灵依赖 ⇒ P1 未声明依赖。
         写文件(根, 'packages/a/src/index.ts', "import '幽灵包'\n")
       }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-web-endpoints.ts',
+    npm脚本: 'check:web-endpoints',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 前端页面 + 服务端端点表：两侧都撑过下限（下限见闸脚本的 MIN_ 常量）。
+      const 端点 = Array.from({ length: MIN_端点 }, (_, i) => `    { method: 'GET', path: '/e${i}' },`)
+      写文件(根, 'packages/server/src/server.ts', `const 端点定义 = [\n${端点.join('\n')}\n]\n`)
+      const 调用 = Array.from({ length: MIN_前端字面量 }, (_, i) => `fetch('/e${i}')`)
+      // 合法侧：全部对上；注入违规：多一条**端点表里没有**的（端点改名/写错就是这个形状）。
+      写文件(根, 'packages/server/src/ui/page.js', `${调用.join('\n')}\n${注入违规 ? "fetch('/gone')\n" : ''}`)
       return { cwd: 根, 参数: [] }
     },
   },
