@@ -201,6 +201,8 @@ async function nodeGrep(
   pattern: string,
   include: string | undefined,
   headLimit: number,
+  /** 每文件上限（`G2-51`）：rg 那条路走 `--max-count`，兜底这条路在这里数。 */
+  maxPerFile?: number,
 ): Promise<{ matches: GrepMatch[]; truncated: boolean }> {
   let re: RegExp
   try {
@@ -228,12 +230,15 @@ async function nodeGrep(
     }
     if (text.slice(0, 8000).includes('\0')) continue // 二进制嗅探：不是文本就跳过
     const lines = text.split('\n')
+    let 本文件已收 = 0
     for (let i = 0; i < lines.length; i++) {
       if (re.test(lines[i] as string)) {
         if (headLimit !== 0 && matches.length >= headLimit) {
           truncated = true
           break
         }
+        if (maxPerFile !== undefined && 本文件已收 >= maxPerFile) break // 这个文件收够了（`G2-51`）
+        本文件已收 += 1
         matches.push({
           // rg 路径的 path 是「搜索根前缀 + 相对」的回显形态，兜底对齐（POSIX 斜杠）
           path: join(searchPath, r).replaceAll('\\', '/'),
@@ -289,6 +294,20 @@ export const grepTool: Tool = {
         description: `结果条数上限（默认 ${GREP_DEFAULT_HEAD_LIMIT}；0 = 不截断）。超限截断并提示，可收窄 pattern 缩小范围。`,
         minimum: 0,
       },
+      /**
+       * 边界参数（`G2-51`，spec/grep-glob.md 演进节）：上游还有两个「搜之前先把范围说清楚」的旋钮，
+       * 此前本仓把它们**写死在实现里**（阈值硬编码）⇒ 模型想「连被 gitignore 的一起搜」或
+       * 「每个文件只给我一条」都做不到。
+       */
+      respect_git_ignore: {
+        type: 'boolean',
+        description: '是否尊重 .gitignore（默认 true）。设为 false ⇒ 连被忽略的文件/目录一起搜（查构建产物、vendor 目录时用）。',
+      },
+      max_matches_per_file: {
+        type: 'number',
+        description: '每个文件最多返回几条匹配（默认不限）。同一个文件刷屏时用它收窄。',
+        minimum: 1,
+      },
     },
     required: ['pattern'],
   },
@@ -300,13 +319,29 @@ export const grepTool: Tool = {
     // head_limit 参数（模型可控，0 = 无限；缺省 250）——对齐上游 Grep head_limit
     const headLimit =
       typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
+    // `G2-51`：两个边界参数。`respect_git_ignore` 缺省 true（= rg 的默认行为，**零回归**）：
+    // 只有显式 false 才加 `--no-ignore`（那时连 .gitignore 里的也搜）。`max_matches_per_file` 直接映射 rg 的 `--max-count`。
+    const respectGitIgnore = input.respect_git_ignore !== false
+    const maxPerFile =
+      typeof input.max_matches_per_file === 'number' && input.max_matches_per_file >= 1
+        ? Math.floor(input.max_matches_per_file)
+        : undefined
     try {
       let matches: GrepMatch[]
       let truncated = false
       if (await hasRg()) {
         // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件；include → 额外 -g（仅搜匹配 glob 的文件）
         const includeArgs = include ? ['--glob', include] : []
-        const stdout = await runRg(['--json', '-n', '--hidden', ...includeArgs, pattern], path, sandbox)
+        const stdout = await runRg(
+          [
+            '--json', '-n', '--hidden',
+            ...(respectGitIgnore ? [] : ['--no-ignore']),
+            ...(maxPerFile !== undefined ? ['--max-count', String(maxPerFile)] : []),
+            ...includeArgs, pattern,
+          ],
+          path,
+          sandbox,
+        )
         matches = []
         for (const line of stdout.split('\n')) {
           if (!line.trim()) continue
@@ -331,7 +366,7 @@ export const grepTool: Tool = {
       } else {
         // rg 缺席 → 内置遍历兜底（spec「rg 缺席兜底」）：搜索根口径与 runRg 同（path ?? 沙箱工作区 ?? cwd）
         const searchPath = path ?? sandbox?.workspace ?? process.cwd()
-        const r = await nodeGrep(searchPath, pattern, include, headLimit)
+        const r = await nodeGrep(searchPath, pattern, include, headLimit, maxPerFile)
         matches = r.matches
         truncated = r.truncated
       }

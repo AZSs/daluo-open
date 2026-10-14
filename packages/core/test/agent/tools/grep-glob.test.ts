@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -344,5 +345,61 @@ describe('rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节——setRg
     expect(matchGlob('b.md', '*.{ts,tsx}')).toBe(false)
     expect(matchGlob('c.tsx', '*.{ts,tsx}')).toBe(true)
     expect(matchGlob('sub/b.md', '**/*.md')).toBe(true)
+  })
+
+  it('★ 兜底路径也认每文件上限（G2-51）：rg 缺席时 `max_matches_per_file: 1` 同样只给一条', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'many.txt'), 'HIT a\nHIT b\n', 'utf8')
+    const 一 = await grepTool.run({ pattern: 'HIT', path: repo, max_matches_per_file: 1 })
+    const 出 = 一.kind === 'success' ? (一.output as { total: number }) : { total: -1 }
+    expect(出.total, '兜底路径不许把「每文件上限」当耳边风').toBe(1)
+  }, 30_000)
+
+})
+
+describe('搜索边界参数（G2-51）', () => {
+  it('★ `respect_git_ignore: false` ⇒ 连被 .gitignore 的也搜；缺省（true）⇒ git 仓里那文件看不见', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, '.gitignore'), 'ignored.txt\n', 'utf8')
+    await writeFile(join(repo, 'ignored.txt'), 'NEEDLE-在忽略文件里\n', 'utf8')
+    await writeFile(join(repo, 'kept.txt'), 'NEEDLE-在普通文件里\n', 'utf8')
+    // **rg 只在 git 仓里套用 .gitignore**（实测：非仓目录下 `rg --hidden` 照样搜到 ignored.txt）——
+    // 所以这里先 `git init`；git 不可用时退化成只验「显式关掉搜得到」那一半（不假装验过另一半）。
+    let 是Git仓 = true
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' })
+    } catch {
+      是Git仓 = false
+    }
+
+    const 全搜 = await grepTool.run({ pattern: 'NEEDLE', path: repo, respect_git_ignore: false })
+    const 出2 = 全搜.kind === 'success' ? (全搜.output as { matches: { path: string }[] }) : { matches: [] }
+    expect(出2.matches.some((m) => m.path.includes('ignored.txt')), '显式关掉 ⇒ 搜得到').toBe(true)
+    expect(出2.matches.some((m) => m.path.includes('kept.txt')), '普通文件照搜').toBe(true)
+
+    if (是Git仓) {
+      const 缺省 = await grepTool.run({ pattern: 'NEEDLE', path: repo })
+      const 出1 = 缺省.kind === 'success' ? (缺省.output as { matches: { path: string }[] }) : { matches: [] }
+      expect(出1.matches.some((m) => m.path.includes('ignored.txt')), '.gitignore 缺省就该被尊重').toBe(false)
+    }
+  }, 30_000)
+
+  it('★ `max_matches_per_file: 1` ⇒ 同一文件只出一条（rg 的 --max-count 口径）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'many.txt'), 'HIT a\nHIT b\nHIT c\n', 'utf8')
+    const 全 = await grepTool.run({ pattern: 'HIT', path: repo })
+    const 出1 = 全.kind === 'success' ? (全.output as { total: number }) : { total: 0 }
+    expect(出1.total).toBe(3)
+    const 一 = await grepTool.run({ pattern: 'HIT', path: repo, max_matches_per_file: 1 })
+    const 出2 = 一.kind === 'success' ? (一.output as { total: number }) : { total: -1 }
+    expect(出2.total, '每文件上限 1').toBe(1)
+  }, 30_000)
+
+  it('★ 俩参数在工具面上真的暴露（模型写得出来才算数）', () => {
+    const props = grepTool.parameters.properties as Record<string, unknown>
+    expect(props.respect_git_ignore).toBeDefined()
+    expect(props.max_matches_per_file).toBeDefined()
+    expect(props.head_limit, 'total_max_matches 在本仓叫 head_limit（既有）').toBeDefined()
   })
 })
