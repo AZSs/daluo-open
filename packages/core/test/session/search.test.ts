@@ -69,6 +69,25 @@ describe('searchSessions（只读派生）', () => {
     expect((await searchSessions({ dir, query: '  ' })).hits).toEqual([])
     expect((await searchSessions({ dir: join(dir, 'nope'), query: 'x' })).hits).toEqual([])
   })
+
+  /**
+   * `G4-13`：**召回面**是两个数，不是一个 —— 回落扫描按 mtime 只取最近 `maxFiles` 个，
+   * 目录里更早的会话**没参与**。只报「扫了几个」是不够的：缺了「共几个」，
+   * 「没搜到」就会被读成「历史上没有」。
+   */
+  it('★ 回落扫描被上限截断 ⇒ 只扫了最近 N / 共 M 两个数都给出来', async () => {
+    const dir = await tempDir()
+    for (const n of ['a', 'b', 'c']) {
+      await writeSession(dir, `${n}.jsonl`, line(1, { type: 'session/created' }) + line(2, { type: 'message/user', content: '目标词' }))
+    }
+    const 全部 = await searchSessions({ dir, query: '目标词' })
+    expect(全部.filesScanned, '无上限时两者相等').toBe(3)
+    expect(全部.totalFound).toBe(3)
+
+    const 截断 = await searchSessions({ dir, query: '目标词', maxFiles: 1 })
+    expect(截断.filesScanned, '只扫了最近 1 个').toBe(1)
+    expect(截断.totalFound, '目录里共有 3 个 —— 这才是「可能不全」的依据').toBe(3)
+  })
 })
 
 describe('session_search 工具（目录注入）', () => {
@@ -85,6 +104,26 @@ describe('session_search 工具（目录注入）', () => {
   it('缺 query → error', async () => {
     const tool = createSessionSearchTool(await tempDir())
     expect(await tool.run({})).toMatchObject({ kind: 'error' })
+  })
+
+  it('★ 输出带回面：没被截断时说「扫描 N 个」；被截断时说「只扫了最近 N / 共 M」（`G4-13`）', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl', line(1, { type: 'session/created' }) + line(2, { type: 'message/user', content: '部署方案' }))
+    const 全 = await createSessionSearchTool(dir).run({ query: '部署' })
+    const 全出 = String(全.kind === 'success' ? 全.output : '')
+    expect(全出, '不断言「只扫了」——范围是全部').toContain('召回面：扫描 1 个会话文件')
+    expect(全出).not.toContain('只扫了')
+
+    // 造 51 个会话（缺省上限 50）⇒ 最早那个必然落在窗口外，输出必须**如实说清**
+    const 多 = await tempDir()
+    for (let i = 0; i < 51; i += 1) {
+      await writeSession(多, `s${String(i).padStart(2, '0')}.jsonl`,
+        line(1, { type: 'session/created' }) + line(2, { type: 'message/user', content: '边缘词' }))
+    }
+    const 截 = await createSessionSearchTool(多).run({ query: '边缘词' })
+    const 截出 = String(截.kind === 'success' ? 截.output : '')
+    expect(截出, '被截断就必须报「共 M」').toContain('只扫了最近 50 个 / 共 51 个')
+    expect(截出, '并说清后果：更早的没参与').toContain('更早的没参与')
   })
 })
 

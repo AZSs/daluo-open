@@ -70,17 +70,23 @@ export function extractDocs(events: readonly SessionEvent[], file: string): Doc[
   return docs
 }
 
-/** 扫描目录全量重放（索引不可用时的回落路径；本次调用读的是全部文件——召回面不受 maxFiles 限制之外的影响）。 */
+/**
+ * 扫描目录重放（索引不可用时的回落路径）。
+ *
+ * **`filesScanned` 与 `totalFound` 是两回事**（`G4-13`）：回落路径按 mtime 降序**只取最近 `maxFiles` 个**
+ * （缺省 50），所以目录里更早的会话**根本没参与**这次检索 —— 不把它报出来，「没搜到」就会被读成
+ * 「历史上没有」（而真相是「没扫到那一批」）。
+ */
 export async function scanDocs(
   dir: string,
   excludeFile: string | undefined,
   maxFiles: number,
-): Promise<{ docs: Doc[]; filesScanned: number; skipped: string[] }> {
+): Promise<{ docs: Doc[]; filesScanned: number; totalFound: number; skipped: string[] }> {
   let names: string[]
   try {
     names = (await readdir(dir)).filter((n) => 是会话日志名(n) && n !== excludeFile)
   } catch {
-    return { docs: [], filesScanned: 0, skipped: [] } // 目录不存在
+    return { docs: [], filesScanned: 0, totalFound: 0, skipped: [] } // 目录不存在
   }
   // mtime 降序取前 maxFiles
   const withMtime = await Promise.all(
@@ -98,7 +104,7 @@ export async function scanDocs(
       skipped.push(name) // 损坏文件不炸整次检索
     }
   }
-  return { docs, filesScanned: picked.length, skipped }
+  return { docs, filesScanned: picked.length, totalFound: names.length, skipped }
 }
 
 /** query terms 命中文本的得分（content 整句命中加权；term 命中累加；user 命中 +1——用户消息是意图/指令，比 assistant 回复更有检索价值）。 */
@@ -159,16 +165,17 @@ export function scoreDocs(docs: readonly Doc[], query: string, limit: number): S
  */
 export async function searchSessions(
   opts: SessionSearchOptions,
-): Promise<{ hits: SessionSearchHit[]; filesScanned: number; skipped: string[] }> {
+): Promise<{ hits: SessionSearchHit[]; filesScanned: number; totalFound: number; skipped: string[] }> {
   const limit = opts.limit ?? 20
   const query = opts.query.trim()
-  if (!query) return { hits: [], filesScanned: 0, skipped: [] }
+  if (!query) return { hits: [], filesScanned: 0, totalFound: 0, skipped: [] }
 
   // 索引召回 —— 失败/不可用返回 null，回落扫描
   const retrieved = opts.index ? await opts.index.retrieve(query, opts.dir, opts.excludeFile) : null
-  const { docs, filesScanned, skipped } = retrieved ?? (await scanDocs(opts.dir, opts.excludeFile, opts.maxFiles ?? 50))
+  const { docs, filesScanned, totalFound, skipped } =
+    retrieved ?? (await scanDocs(opts.dir, opts.excludeFile, opts.maxFiles ?? 50))
 
-  return { hits: scoreDocs(docs, query, limit), filesScanned, skipped }
+  return { hits: scoreDocs(docs, query, limit), filesScanned, totalFound, skipped }
 }
 
 /** 渲染命中为可读文本（session_search 工具回显）。 */
