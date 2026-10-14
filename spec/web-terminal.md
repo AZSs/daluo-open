@@ -8,7 +8,7 @@
 
 右栏只有「看」的能力（文件树 / 文本预览），没有「跑」的能力：想在工作区里敲一条命令，得切到系统终端
 （还得自己 `cd`）。dsh 的终端是宿主服务（持久 PTY 会话）+ 模型工具（`terminal_open/send/read`）两层；
-用户点名要终端 ⇒ 本片落**服务层 + 用户面板**，模型那一层单独排（见文末「仍未做」）。
+用户点名要终端 ⇒ 本片落**服务层 + 用户面板**，模型那一层当时单独排（见文末「仍未做」）—— **那一层后来落了**（`agent/tools/terminal.ts` 的 `terminal` 工具，六个动作；见文末那条的更新）。
 
 ## 关键决策
 
@@ -233,11 +233,18 @@ rc 分档、`loadPty` 不抛）+ 页面 2 条（按键映射 20 例含 Cmd 不�
 
 ## 仍未做（**②排低，不是不做**）
 
-1. **模型侧的终端工具**（对齐 dsh `tool-terminal`：`open/send/read` 三个操作 + 就绪等待）：
-   core 的 `TerminalSession.send()` 已经把就绪判定（哨兵 / inferred_idle / timeout / session_exit）
-   和 `readOutput()` 增量做完了，接工具是**薄薄一层**；卡点不在实现而在**门**——模型侧终端必须与 `bash`
-   工具同一道 policy/沙箱门（否则「换个工具绕过 profile 档位」）。**触发条件：轮到模型面那一片时**，
-   且先定「终端在那个档位下算不算命令执行」。
+1. ~~**模型侧的终端工具**~~ —— **已落（`G2-29`，2026-10-14 收口）**：`agent/tools/terminal.ts` 的 `terminal`
+   工具（**六个**动作：`open`/`send`/`read`/`signal`/`close`/`list`，比当初设想的三个多出信号、关与列表），
+   装配在 `assembleTools`（`assembly.ts:114`），判据在 `packages/core/test/agent/terminal-tool.test.ts`（9 条）。
+   当初记的那个**卡点（门）也是这么解的**，逐条对上：
+   - **与 `bash` 同一道门**：工具声明 `interactiveShell: true`，policy 有两处专支（`policy.ts:302/413`），
+     并有一条**逐组合对账**判据（同 profile × plan × 后端可用性下，终端与 bash 的判定必须一致）；
+   - **沙箱同一条缝隙**：`sandboxLaunch` 的 `inner` 形态 + 结构门「沙箱只有一处缝隙，不许长出第二条 spawn 路径」；
+     本平台没有后端时**如实报 `none`**（不静默当有）；
+   - **会话钉档**：`open` 时把 `shellTier` 钉住，之后每次 `send`/`signal` 都比一次 —— 窄了就拒
+     （对齐 dsh「开在宽档下的终端不能在一次降档后继续活着」），要换档就 `close` 再 `open`；
+   - **归属是构造性的**：工具持**私有 registry**，`list` 只看得到自己开的会话 ——
+     够不到用户在网页面板里开的那个（判据专钉）。
 2. **鼠标 / 图片协议 / IME 候选窗 / OSC 8 超链接**：前两件要真终端的前端（xterm.js 那一套），
    后两件与浏览器输入法、OSC 支持有关。**触发条件：有真需求**（TUI、行编辑、isatty 上色都已落地）。
 3. **换用用户自己的 `$SHELL`（zsh）**：实测可行（`zsh -f -i` + `precmd(){ printf '\033]133;D;\007' }`
