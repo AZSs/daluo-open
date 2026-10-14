@@ -102,6 +102,8 @@ export function 前台执行(
     env: NodeJS.ProcessEnv
     cwd?: string
     signal?: AbortSignal
+    /** 刚起好（拿到 pid）时回调一次 —— 调用方用它把「我起过它」记进孤儿账本（`G2-47`）。 */
+    on起?: (pid: number) => void
   },
 ): Promise<前台执行结果> {
   return new Promise((resolve, reject) => {
@@ -149,5 +151,6 @@ export function 前台执行(
       reject(error)
       return
     }
+    if (child.pid !== undefined) opts.on起?.(child.pid)
   })
 }

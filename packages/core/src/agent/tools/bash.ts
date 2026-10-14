@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { unlink } from 'node:fs/promises'
 import { 前台执行 } from '../process-group.ts'
+import { 记录子进程 } from '../orphan-reaper.ts'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch, sandboxRefusal } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
@@ -108,6 +109,20 @@ export const bashTool: Tool = {
         env: scrubbedParentEnv(),
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
+        // **前台也记账**（`G2-47`，spec/orphan-reaper.md）：daluo 自己在这条命令跑到一半被 SIGKILL 时，
+        // 它留下的那棵树只有靠这本账才认得出；正常收尾的记录会在下次收尸时按「已消失」清掉。
+        ...(cwd
+          ? {
+            on起: (pid: number) => {
+              void 记录子进程(cwd, {
+                pid,
+                command: [launch!.command, ...execArgs].join(' '),
+                cwd,
+                startedAt: new Date().toISOString(),
+              }, (行) => process.stderr.write(`${行}\n`))
+            },
+          }
+          : {}),
       })
       // **假绿检测**（G5-48 / P0-04）：退出码 0 不等于验过——`npx vitest run --passWithNoTests` 一条
       // 测试都没匹配到也退 0。证据要**在源头**取（此刻全文还在手上），另走 event 级 `falseGreen`，

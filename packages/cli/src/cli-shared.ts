@@ -23,6 +23,7 @@ import {
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
+import { 收孤儿 } from '@daluo/core/internal'
 import type {
   Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
 } from '@daluo/core'
@@ -210,6 +211,12 @@ export async function setupSession(input: {
   pluginReport?: (line: string) => void
 }): Promise<SessionSetup> {
   const cwd = input.cwd
+  // **下次启动先收尸**（`G2-47`，spec/orphan-reaper.md）：daluo 自己被 SIGKILL / 强退 / 断电之后，
+  // 它起的后台任务会变成 PPID=1 的孤儿继续占端口与 CPU —— 能在当场做的只有 `G2-46` 那一类
+  // （超时/中断），父进程被 KILL 这一类的遗留只能**下次启动时**收。
+  // 只在**真收掉东西**时出声（干跑与空账本都不吵）；失败不拦启动（账本是备忘，不是真相）。
+  void 收孤儿(cwd, { on收: (行: string) => (input.pluginReport ?? ((l: string) => process.stderr.write(`${l}\n`)))(行) })
+    .catch(() => undefined)
   // 凭证优先级链（spec：首次体验批次2）：process.env > 用户配置 > 项目 .env。
   // 用户配置让「配一次，到处能用」；env 最高保证 CI/临时覆盖不被顶掉。
   // input.env 作为最高优先的显式覆盖（测试注入 / 调用方强制值）。

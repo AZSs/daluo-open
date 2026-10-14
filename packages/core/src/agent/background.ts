@@ -9,6 +9,7 @@ import { unlink } from 'node:fs/promises'
 import { defaultShell } from './tools/shell.ts'
 import { scrubbedParentEnv } from './env-scrub.ts'
 import { interpretNonZeroExit } from './command-semantics.ts'
+import { 记录子进程 } from './orphan-reaper.ts'
 
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
 export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
@@ -38,6 +39,14 @@ export interface BackgroundTask {
   startedAt: string
 }
 
+/**
+ * 拼「起它的那条命令行」（账本里记它、收尸时与 `ps` 的 `command` 比对）。
+ * 只做空格拼接 —— 与 `ps -o command=` 的形状一致即可（那是同一条 argv 的两种打印）。
+ */
+function 命令行(可执行: string, 参数: readonly string[]): string {
+  return [可执行, ...参数].join(' ')
+}
+
 /** 沙箱启动参数（bash 工具把 sandboxLaunch 结果透传进来；undefined = 平台默认 shell）。 */
 export interface BackgroundLaunch {
   command: string
@@ -65,6 +74,18 @@ export class BackgroundRegistry {
       detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
     })
     this.children.set(taskId, child)
+    // **留下「我起过它」这一笔**（`G2-47`，spec/orphan-reaper.md）：daluo 自己被 SIGKILL 之后，
+    // 这个后台任务会变成 PPID=1 的孤儿 —— 下次启动只有靠这本账才认得出「它是我们的」。
+    // **fail-soft**：记不上不影响起任务（账本是备忘，不是真相）。
+    if (child.pid !== undefined && opts.cwd !== undefined) {
+      void 记录子进程(opts.cwd, {
+        pid: child.pid,
+        command: 命令行(launch?.command ?? defaultShell(), [...(launch?.args ?? []), '-c', command]),
+        cwd: opts.cwd,
+        startedAt: task.startedAt,
+        taskId,
+      }, (行) => process.stderr.write(`${行}\n`))
+    }
 
     const append = (chunk: Buffer): void => {
       // 持续滑动窗口：超限截断尾部（保留最新）——轮询关心最新进展，不能满后冻结丢弃后续

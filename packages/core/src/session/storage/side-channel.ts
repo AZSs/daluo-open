@@ -131,4 +131,10 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 1,
     why: '用户文件的**原子写**（`G2-38`，spec/file-write.md）：写到同目录 tmp、再 `rename` 覆盖。写 tmp 失败**本身就是失败**（原文件未动、tmp 已清），绝不降级成「静默成功」——降级在这里等于骗调用方说文件写好了。',
   },
+  {
+    file: 'packages/core/src/agent/orphan-reaper.ts',
+    role: 'side-channel',
+    sites: 2,
+    why: '孤儿账本 `<cwd>/.daluo/processes.jsonl`（`G2-47`，spec/orphan-reaper.md）：两处（追加一笔 / 收尸后清账）。它是**旁路备忘**（「我们起过什么」），缺了只是下次启动收不到、**不会杀错** —— 所以走 `safeSideChannel`：写不进去出声降级，绝不打断起任务/收尸。',
+  },
 ]
