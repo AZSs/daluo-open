@@ -31,7 +31,41 @@ async function spawnDemo(variant: 'normal' | 'silent' = 'normal'): Promise<{ cli
 const BROKEN_TEXT = 'const BROKEN = 1;\n'
 const uriOf = (p: string): string => `file://${p}`
 
+/**
+ * 去抖型 server 的探针（`G2-69`）：收到 didChange(v) 先推 **v-1** 那一版（真实形态：clangd 只在内容真变时
+ * 才重推，于是先到的那条 push 属于上一条 didChange），30ms 后再推 v。客户端若不看 `version`，
+ * waiter 会被**上一版**解掉 —— 那正是「错诊断进 tool/result、随 fold 进下一轮上下文」的可重放错误。
+ */
+const STALE_PUSH_SERVER = String.raw`function send(m){ const b=JSON.stringify(m); process.stdout.write('Content-Length: '+Buffer.byteLength(b)+'\r\n\r\n'+b) }
+let buf='';
+function handle(body){ let msg; try{ msg=JSON.parse(body) }catch{ return }
+  if (msg.method === 'initialize') { send({jsonrpc:'2.0', id: msg.id, result:{capabilities:{}}}); return }
+  if (msg.method === 'initialized') return
+  if (msg.method === 'textDocument/didChange') {
+    const uri = msg.params.textDocument.uri, v = msg.params.textDocument.version;
+    send({jsonrpc:'2.0', method:'textDocument/publishDiagnostics', params:{uri:uri, version:v-1, diagnostics:[{severity:1, message:'STALE-v'+(v-1)}]}});
+    setTimeout(function(){ send({jsonrpc:'2.0', method:'textDocument/publishDiagnostics', params:{uri:uri, version:v, diagnostics:[{severity:1, message:'FRESH-v'+v}]}}) }, 30);
+    return
+  }
+  if (msg.id !== undefined) send({jsonrpc:'2.0', id: msg.id, result:null})
+}
+process.stdin.on('data', function(c){ buf += c.toString('utf8'); for(;;){ const m=/\r?\n\r?\n/.exec(buf); if(!m) return; const lm=/content-length:\s*(\d+)/i.exec(buf.slice(0,m.index)); if(!lm) return; const len=Number(lm[1]); const s=m.index+m[0].length; if(buf.length<s+len) return; const b=buf.slice(s,s+len); buf=buf.slice(s+len); handle(b); } });`
+
 describe('waitForDiagnostics（真 demo server）', () => {
+  it('★ G2-69 版本水位：先到的**上一版**推送不解 waiter，等到这一版才解', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'stale-lsp.cjs')
+    await writeFile(server, STALE_PUSH_SERVER, 'utf8')
+    const client = new LspStdioClient({ command: process.execPath, args: [server] })
+    await client.open()
+    const file = join(dir, 'a.ts')
+    const p = client.waitForDiagnostics(file, 4000, { version: 2 })
+    client.notify('textDocument/didChange', { textDocument: { uri: uriOf(file), version: 2 }, contentChanges: [{ text: 'x' }] })
+    const d = await p
+    client.close()
+    expect(d?.diagnostics.map((x) => x.message), '只有等到 v2 那一版才算数').toEqual(['FRESH-v2'])
+  })
+
   it('didOpen 含 BROKEN → resolve 到 publishDiagnostics', async () => {
     const { client, dir } = await spawnDemo()
     const file = join(dir, 'bad.ts')

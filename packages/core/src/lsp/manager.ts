@@ -83,7 +83,8 @@ export class LspServer {
       })
     }
     if (!wait) return null
-    return client.waitForDiagnostics(path, timeoutMs)
+    // 版本水位（G2-69）：等的是**刚发出去的那一版**——去抖型 server 可能先推上一版。
+    return client.waitForDiagnostics(path, timeoutMs, { version: this.versions.get(path) })
   }
 
   /** didOpen/didChange（不带全文重读语义的同步喂——lsp 工具调用前用，不等待诊断）。 */
