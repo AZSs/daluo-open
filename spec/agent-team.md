@@ -567,3 +567,14 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 - **席位持久**：`seatLogFileIn` 路径形如 `<项目>/.daluo/seats/<authority>.jsonl` · 含分隔符/`..` 的名字归一化不逃逸 · `kind='seat'` 走注入路径、`temp`/未传走注入的 `tempLogFile` · 未注入解析器时回落 `peerLogFile`（既有行为不变）· **E2E**：议会跑完 → 席位会话真在**项目目录**下且**全新实例可 restore**（含 prompt）
 - **临时成员项目分桶**：同项目同名 → 同路径（唤醒可寻址）· 不同项目同名 → 不同路径 · 同名不同目录的项目不互撞（按绝对路径哈希）· 项目键 12 位 hex 可作目录名 · 名字含分隔符/`..` 不逃逸出桶 · `setPeersDir` 覆盖基目录后分桶仍在其下 · `createRunPeer` 注入 `tempLogFile` 生效 · **E2E**：两项目各跑同名成员 → 两份会话互不含对方 prompt
 - **E2E（mock LLM）**：Lead spawn 两 peer → 互相发消息 → 共同认领任务 → Lead 收结果
+
+---
+
+## 演进：团队/委派三条（`G5-33`/`G5-50`/`G5-54`，2026-10-14 第 115 批）
+
+| 条目 | 今天的证据 / 裁定 |
+|---|---|
+| `G5-33` Agent Team 的 durable roster + task board + mailbox 事件面 | **已在（形态不同）**：①**roster**：成员登记是**事件**（`team/member` 落到 **Root 日志**，判据里数得出来），且**常设编制（议会席位）的会话落在项目级路径**（`seatLogFileIn(projectDir, …)`，**跨进程持久**——重启不会把编制忘掉），临时成员落 tmpdir 但**按项目分桶**（防同名成员跨项目串上下文）；②**task board**：`team_task_create/list/update` + **CAS（expectedRevision）**——被拒说明有人先改了，重读再试；③**mailbox**：`send_message` / `read_messages` / `wake_member`（唤醒空闲成员并**自动并入未读**；running/failed 不可唤醒，后者名字永久占用）。**触发条件**：真出现「需要跨机器/跨进程共享的花名册」⇒ 那时把事件面当真相、另做同步，而不是把内存表当真相 |
+| `G5-50` 审查模型与施工模型分离（避免同一个模型既写又审自己） | **半在**：**机制已在** —— 子代理角色可声明 `model`（`subagentRoles[].model`）、议会**每席位可声明 model**（`seats[].model`），所以「让审查方跑在另一个模型上」是现成能力（判据 `subagent-roles-wiring.test.ts`：角色声明的 model 真的换了）。**未做**：`verify_work` 那条**独立验证**不换模型（它继承会话模型，有 `verifyBudget` 但无 model 旋钮）。**触发条件**：真出现「同一模型自验放过了一个它自己也看不出的错」的实例 ⇒ 给验证者加 model 旋钮（装配面已有「角色 model」的先例，加的是一个参数，不是一套机制） |
+| `G5-54` 委派时用 git worktree 做文件系统隔离 | **一半已在（同 `G5-07`，重复记录）**：**子代理委派**那半已落 —— `subagent({ isolation: 'worktree' })`（工具层覆盖 cwd + `env.cwd` 同时成立；干净自动删 / 有改动保留并回传路径；隔离不了 **fail loud**；判据 7、变异 5）。**团队成员**那半没有（`spawn_teammate` 无隔离参数——成员是**长期并行**的执行体，worktree 生命周期要连「谁在什么时候回收」一起设计）。**触发条件**：真出现「两个成员改同一片文件」的实测（今天有 `writeScopes` 重叠告警挡在前面）⇒ 那时把隔离做成成员的一等参数 |
+
