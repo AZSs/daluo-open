@@ -10,6 +10,7 @@ import type { Tool } from '../tool.ts'
 import { READ_FILE } from './names.ts'
 import { fileHash } from '../content-hash.ts'
 import { 侧车路径 } from '../tool-result-budget.ts'
+import { TOOL_IMAGE_MAX_BYTES } from '../tool-images.ts'
 import { 解码文本, 嗅探HTML字符集 } from '../../net/charset.ts'
 import { extname } from 'node:path'
 
@@ -102,6 +103,46 @@ export const readFileTool: Tool = {
       const offset = typeof input.offset === 'number' && input.offset >= 1 ? Math.floor(input.offset) : undefined
       const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
 
+      /**
+       * **图片**（`G2-23`）：`read_file` 对图片不是「不支持」，而是**把图交给视觉那条管道** ——
+       * 事件里的 `images` 字段本来就是为这件事存在的（MCP 截图工具走同一条路）。
+       * 这里只登记**引用**（`path` 就是文件本身，不复制、不 base64）；真发不发由 `planToolImages`
+       * 按「模型声明不声明视觉」定，所以正文里**如实说清**这件事（没声明视觉时那张图不会发出去，
+       * 请求里会带一条说明告诉它怎么开）。
+       */
+      const 图 = 图片媒体类型(path)
+      if (图 !== undefined) {
+        if (size > TOOL_IMAGE_MAX_BYTES) {
+          return {
+            kind: 'error',
+            message:
+              `图片过大（${size} 字节 > 单张上限 ${TOOL_IMAGE_MAX_BYTES}）：本仓不缩图（缩图要引图像库）。` +
+              `先用 bash 缩一份再读，例如 \`sips -Z 1600 <in> --out /tmp/small.png\`（macOS）或 \`convert <in> -resize 1600x /tmp/small.png\`。`,
+          }
+        }
+        return {
+          kind: 'success',
+          output:
+            `这是一张图片（${图}，${size} 字节）：已登记为本次结果的**图像附件**。` +
+            `模型声明了视觉输入时，它会随下一轮请求一起发出去；没声明的话请求里会有一条说明（配 DALUO_LLM_VISION=1 后重试）。` +
+            `本工具**不**做 OCR —— 要文字请先转文本（或让用户描述）。`,
+          images: [{ path, mediaType: 图, bytes: size }],
+        }
+      }
+      /**
+       * **PDF**（`G2-04`）：**明确报不支持 + 指路**。不内建解析器：PDF 是二进制 + 压缩流 + 排版指令，
+       * 解出来的是「一堆碎片化的行」，喂给模型比不给更坏（它会拿碎片当正文推理）。要文字就**先转成文本**。
+       */
+      if (extname(path).toLowerCase() === '.pdf') {
+        return {
+          kind: 'error',
+          message:
+            `这是 PDF：${READ_FILE} **不解析 PDF**（解出来是一堆排版碎片，比不读更坏）。要里面的文字先用 bash 转成文本：` +
+            '`pdftotext <file.pdf> - | head -200`（poppler；没有就 `brew install poppler` / apt 装 poppler-utils），' +
+            '或用 `mutool draw -F txt <file.pdf>`。转出来的文本再用本工具读。',
+        }
+      }
+
       // 护栏 1（上游 maxSizeBytes）：整读超限 → 引导分段，不把 250KB+ 灌给 LLM
       if (size > MAX_READ_BYTES && !(offset && limit)) {
         return {
@@ -158,9 +199,11 @@ export const readFileTool: Tool = {
           kind: 'error',
           message:
             `文件是二进制（含 null byte），${READ_FILE} 只读文本。` +
-            // 一句**具体出口**：最常见的「像二进制其实是文本」就是不带 BOM 的 UTF-16 —— 本仓**不猜**
-            // 编码（猜错同样是乱码，且说不清依据），但要把路指出来，别让模型对着「二进制」干瞪眼。
-            `（若它其实是**不带 BOM 的 UTF-16**：本仓不猜编码 —— 转成 UTF-8，或补一个 BOM 再读。）`,
+            // 两句**具体出口**（`G2-04`）：①最常见的「像二进制其实是文本」是不带 BOM 的 UTF-16 ——
+            // 本仓**不猜**编码（猜错同样是乱码，且说不清依据），但要把路指出来；②想看二进制里的
+            // 可读片段，`strings` 是通用的一步（不用知道这是什么格式）。
+            `（若它其实是**不带 BOM 的 UTF-16**：本仓不猜编码 —— 转成 UTF-8，或补一个 BOM 再读。` +
+            `想看里面可读的片段：用 bash 跑 \`strings <file> | head -50\`。）`,
         }
       }
 
@@ -256,4 +299,16 @@ function 文件字符集声明(path: string, 字节: Buffer): string | undefined
   const 后缀 = extname(path).toLowerCase()
   if (!['.html', '.htm', '.xhtml', '.svg', '.xml', '.xsl', '.rss', '.atom'].includes(后缀)) return undefined
   return 嗅探HTML字符集(字节.subarray(0, 2048))
+}
+
+/** 图片扩展名 → MIME（**只认这四种**：它们才是各家 provider 都吃的图像输入）。不认识的返回 undefined。 */
+function 图片媒体类型(path: string): string | undefined {
+  switch (extname(path).toLowerCase()) {
+    case '.png': return 'image/png'
+    case '.jpg':
+    case '.jpeg': return 'image/jpeg'
+    case '.gif': return 'image/gif'
+    case '.webp': return 'image/webp'
+    default: return undefined
+  }
 }
