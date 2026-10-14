@@ -1468,7 +1468,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G4-30 规则引用支持远程 URL（5s 超时）+ glob 批量纳入** —— 现状：无；来源：C§3.6、C§11.5、1
 - [ ] **G4-31 JIT 上下文文件（工具触达某目录时才向上扫描加载该层指令）** —— 现状：无；来源：C§5.6、C§5.10#5、C§11.5、1
 - [ ] **G4-32 分层 / 嵌套规则加载（拼接 vs 覆盖的差异化语义）** —— 现状：不确定；来源：C§10.2、C§4.6、C§2.6、C§9.6、8
-- [ ] **G4-33 AGENTS.md 兼容与回退文件名（AGENT.md / CLAUDE.md / 可配 fallback 列表）** —— 现状：不确定；来源：C§2.6、C§4.6、C§9.6、C§3.6、4
+- [ ] **G4-33 AGENTS.md 兼容与回退文件名（AGENT.md / CLAUDE.md / 可配 fallback 列表）** —— 注（2026-10-14 上游复盘补证）：dsh 本轮新增 `feat(agent-instructions): load the shared agents-root AGENTS.md` ⇒ 本条的**验收范围应从「回退文件名」扩到「来源清单」**：本仓现状 = 用户级 `~/.claude/CLAUDE.md` → 项目 `AGENTS.md` → 项目 `CLAUDE.md`（`packages/core/src/agent/project-docs.ts:74-79`），**缺「共享 agents 根」这一档**（本机确实有 `~/.agents/`，技能就在那儿）。—— 现状：不确定；来源：C§2.6、C§4.6、C§9.6、C§3.6、4
 - [ ] **G4-34 记忆的自动注入分层：自动注入只带治理/约束类，旧问题与旧文档走显式召回** —— 现状：有（浅）D§7 context-block 每轮 5 条 / 会话 20 条预算；来源：A§3.1、A§3.2、1
 - [ ] **G4-35 信息素 / stigmergy（沉积与查询，默认半衰期 7 天，文件级「前人足迹」）** —— 现状：无；来源：E§1.2(context/stigmergy.ts)、E§2#13、1
 - [ ] **G4-36 adaptive STM（意图/实体签名变化才刷新，8 轮压力重评）** —— 现状：无；来源：E§1.2(memory/adaptive-stm.ts)、1
@@ -1481,7 +1481,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G4-43 contextual embedding（先让 LLM 给片段写 20-40 字上下文前缀再 embed）** —— 现状：无；来源：H#11、H§2.4#5、1
 - [ ] **G4-44 标注即 few-shot 即测试集（用户标 5-10 个 chunk，同时当 prompt 与 test case）** —— 现状：无；来源：H#10、H§2.4#4、1
 - [ ] **G4-45 名归一：权重驱动正名选择 + 只认用户别名集、拒绝 LLM 抽的 aliases（防噪声错并）** —— 现状：无；来源：H§2.4#2、H§4#13、1
-- [ ] **G4-46 领域插件注册表（entry points + 配置 + 热重载，内核领域中立）** —— 现状：无；来源：H#9、H§2.4#3、1
+- [ ] **G4-46 领域插件注册表（entry points + 配置 + 热重载，内核领域中立）** —— 注（2026-10-14 上游复盘补证）：dsh 本轮把 `plugin-manager` 做实了三件 —— ① `choose the first responsive public registry`（多镜像里挑第一个可用的）、② `offer mirror recovery for GitHub install failures`（安装失败的镜像恢复）、③ `name the exact spec when pnpm installs an older version`（**版本钉不住时点名说清**）。⇒ 本条的验收面应含**安装与来源**，不只是 entry points（装不上要能换镜像；装错版本要如实点名）。—— 现状：无；来源：H#9、H§2.4#3、1
 - [ ] **G4-47 知识图谱 / 实体画像（Mention 冻结模型，属性字段必挂原文出处）** —— 现状：无；来源：H§2.4#1、1
 - [ ] **G4-48 文件访问偏好引擎（Physarum 黏菌 + 传播激活多跳衰减）** —— 现状：无；来源：E§1.2(repo/physarum-engine.ts、meridian-graph.ts)、E§2#11、1
 - [ ] **G4-49 代码图（Meridian SQLite 符号图 + 框架特化抽取）** —— 现状：有（浅）D 荣誉提名 repo_graph（需手工建索引、只支持 TS、收益未核实）；来源：E§2#11、E§1.2(repo/)、1
@@ -1654,7 +1654,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G7-15 系统 keyring 存储凭据** —— 现状：无；来源：G#34、1
 - [ ] **G7-16 订阅态登录与第三方代理接入（ChatGPT 订阅 / cc-switch）** —— 现状：不确定；来源：A§8.1、1
 - [ ] **G7-17 模型路由四因素（任务类型 / 上下文长度 / 精度要求 / 成本约束）** —— 现状：有（浅）D 无路由层（单一 provider）；来源：A§8.2、A§15#14、1
-- [ ] **G7-18 reasoning effort 路由（长任务稳定性手段）** —— 现状：不确定；来源：A§1.7、A§8.2、1
+- [ ] **G7-18 reasoning effort 路由（长任务稳定性手段）** —— 注（2026-10-14 上游复盘补证）：pi 本轮把这一族拆得更细 —— `feat(ai): add per-thinking-level sampling parameters`（**按思考档调采样**）+ `feat(ai): define Anthropic mid-conversation tools inline`（会话中途换工具定义，Anthropic 走内联）。⇒ 本条验收面至少含「**档位 → 采样参数**」的映射（本仓 `G7-03` 已能显式设 `temperature`，但**没有**「按档自动取」这条规则）。另如实记一处**有意分叉**：dsh 的 `emit dynamic tool updates and project them per route`（工具面中途可变）与本仓「工具定义**会话初冻结**」（`G1-01` 的缓存四约束之一）方向相反 —— 本仓选**缓存稳定**，不改。—— 现状：不确定；来源：A§1.7、A§8.2、1
 - [ ] **G7-19 模型能力卡 + 从工具调用序列反推任务类型 + 路由指标** —— 现状：无；来源：E§1.2(model/capability.ts、task-inferrer.ts)、1
 - [x] **G7-20 重放感知的 token 计量与计价服务（单一服务同时服务请求前压力与 surface 压力）** —— ✅ **已落（2026-09-29，`9b71417`，`spec/token-meter.md`）**；⚠️ 本条**合并收口**了与它重复的 `G1-50`、`P1-28`（2026-09-29 勘察 ⑥ 时实测：三条同一「锚定重放」思想、同一来源 `F§2B7`，在 `TODO.md` 里记了**三遍**）—— 只造**一份** `TokenMeasurement` 单一快照：`{ logRevision, baseline: 'usage'|'estimated', surfaceDeltaTokens（**有符号**，保留增长与缩减）, totalTokens, surfaceTokens, nodes[] }`；本仓原有 `usage.ts` 重放重算 + `context-budget.ts` 来源分级锚点 + `token-estimator.ts` 自校准 ⇒ 本片是**接线与定消费方**，不是重造。三个真消费方：`daluo usage` 的「当前压力」行 · Web UI 上下文 chip（**分子优先实测、其次快照**，估算态才带 `~`）· **`GET /tokens`**（新端点，**排在校验表末尾** ⇒ 零位移）。另补 `charsPerToken` 三级声明链（每模型表 > 提供方级 > `DALUO_LLM_CHARS_PER_TOKEN`；缺省 4；坏值 fail loud）。**tokenizer 词表不做**（§边界 8）。来源：F§2B7、F§1.1(llm/token-meter)、1
 - [ ] **G7-21 分模型成本统计（total_cost_usd 与分模型成本，并诚实标注是客户端估算）** —— 现状：不确定；来源：C§1.8、C§8.1、2
@@ -1803,6 +1803,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G10-31 默认关闭子系统形成生产死代码（opt-in 路径缺生产证据）** —— ✅ **已落（2026-10-13，`spec/config-guard.md` 演进节）**：**把账做实**而不是「把默认打开」或「删掉」——新 `scripts/optin-registry.ts` 逐条登记默认关闭的面（**9 条**：6 个旋钮 + `daluo mcp` / `createAgentSession` / `serve 对外模式`），每条写清四件事：**开了才有什么 / 消费方（谁在跑它，「没人」也如实写）/ 证据档位（闭集：生产已验证 · 只有测试证据 · 只有 mock）/ 触发条件（等到什么才该回来补证据）**；**弱证据必须给触发条件**（没写 = 没说清什么算补上）、**落点必须存在**（指向真契约）。旋钮侧**双向穷尽**且靠**结构化字段**：`config-registry.ts` 的旋钮条目新增 `默认关的子系统?: true`（标了 ⇒ 必须登记；登记了 ⇒ 必须真标）——**不靠 `缺省` 那行文案猜**（「关 / off / 空 / 不设」四种写法），正是 `G10-25` 那条元教训（边界用可表达的类型写出来）。**全局边界如实记**：本仓尚未发布（`G10-16` 的裁定）⇒ 所有 opt-in 面的生产证据**都还不存在**，统一压在「只有测试证据」；判据里**故意留一条摩擦力**（一旦出现「生产已验证」那条判据就红，提醒把表与判据一起改）。**闸的边界也如实记**：非旋钮面（CLI/包面）是**手列**的 —— 删一条不会被机械拦住（本仓没有「所有 opt-in 面」的机械来源），但那是显式编辑；能被机械拦住的一半是旋钮侧双向穷尽，不假装它是全自动的。判据 6 条（当前树干净 / 正向穷尽 / 反向穷尽 / 弱证据必须有触发条件含正控 / 落点存在 / 闸自证 + 扫描面下限）；变异 **M1 摘掉标记 ⇒ 2 红 / M2 删一条登记 ⇒ 3 红 / M3 去掉触发条件 ⇒ 1 红**。原述：现状：有（浅）；来源：E§4.4、1
 - [x] **G10-32 上下文注入面过大（75 个 hook + 5 条 advisory 通道，需专门 trace 观测）** —— ✅ **已收口（2026-10-13 第 25 批：定本仓口径 —— 可枚举 + 可观测）**：上游「75 个 hook + 5 条 advisory 通道」是**它的插件规模**，本仓没有这个形态。本仓的注入面 = ① **五个命名决策点**（`before/request` / `tools/pre-execute` / `tools/execute` / `tools/post-execute` / `on/error`），**单一来源** = `Events` augmentation（`packages/core/src/hooks/decision-points.ts:71-84`）+ `spec/decision-points.md`；② **动态上下文块** = `context/injected` 事件（`session/event/schema.ts:124` 写入、`session/fold.ts:409` 可折出、`session/recovery.ts:124` 真复原）⇒ **落日志、可重放**。可观测出口 = `daluo log [--lines]` / `doctor` / `--output-format stream-json`（事件行 ≡ 日志行）+ `spec/trajectory.md` 的轨迹视图 ⇒ 「注入面是否过大」的答案是 **可枚举（5+1）+ 可观测**，不存在上游那种「要专门 trace 才看得清」的规模 —— 现状（2026-10-13 勘察改写）：**上游的形态，不能用在本仓身上** —— 「75 个 hook + 5 条 advisory 通道」是上游插件的规模；本仓的对应物是**决策点 + `context/injected` 事件**（动态块落盘、首轮才记），数量与形态都不同。要判的是「注入面是否过大」，得先定本仓的口径。原述： —— 现状：无；来源：E§4.4、1
 - [x] **G10-37 文档索引与内容脱节（1,036 链接中 920 缺失）** —— ✅ **已收口（2026-10-13 只读审计；见 `TODO-archive/2026-10.md`）**：同上：索引-内容一致性由 `check-docs-site` 的「摘录与出处相符」「引用不在基准」两条钉住。 —— 现状：有（浅）D 与「spec 与实现脱节」同类；来源：B§5(c)、B§3.4、1
+
+- [ ] **G10-38 配置的机器可读 schema（导出给编辑器 / CI 校验）** —— 现状（2026-10-14 上游复盘**新增**）：**本仓没有** —— `rg "jsonSchema|JSON Schema"` 在 `packages/*/src` 与 `scripts` **零命中**。本仓的配置契约是 `scripts/config-registry.ts`（40 个旋钮的 **TS 登记表**，只服务闸）与 `settings.json` 的读写代码；**没有一份能交给编辑器 / CI 去校验用户配置的机器可读 schema**（写错键名 / 写错类型目前只能等运行期 fail loud，或静默忽略）。**上游证据**：dsh 本轮 `feat(cli): export JSON Schema for Cordis configuration (#4705)`，另有 `feat(config): add volatile schemas and watcher-driven updates (#4579)`（热重载 + 易变 schema）。**触发条件**：出现第一次「用户配置写错键名却没被发现」的现场（那时 schema 就是最省事的出口）。；来源：2026-10-14 上游复盘（dsh `#4705` / `#4579`）、1
 
 ### P3 最低优先级（19 条）—— 不排除，只排到最后
 
