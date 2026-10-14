@@ -126,7 +126,10 @@ daluo 是中文场景，这意味着**照搬 FTS5 `unicode61` 必然退化**—�
 - **它不是真相**：库坏了 / 缺失 / 不属于本应用 ⇒ **回落逐份 fold**（就是今天的行为），结果照旧正确；
   损坏的会话**不进缓存**（否则「坏的说成好的」会被缓存固化）。
 - **消费方**：`daluo ls` 与 `daluo session tree/children`（同一份 `listSessions`）。Web 侧栏走服务端自己的
-  `sessionSummaries`（另一条实现）——**本轮没并**（如实记），并轨要先把两边字段口径对齐，留给后续条目。
+  `sessionSummaries`（另一条实现）——**没并**（如实记），并轨要先把两边字段口径对齐（CLI 走 `replayFile` +
+  标 `corrupt`，Web 走 `EventLog.restore` + 容忍残行 + 标 `repaired`）。**2026-10-14 补**（`G10-39`，
+  `spec/shared-snapshot.md`）：Web 那条自己长了一层**进程内**结构共享快照（指纹 `size:mtime:账本mtime`），
+  与 SQLite 那张表是**两套机制**（一个是跨进程落盘、一个是单进程内存），各自服务各自的使用形态。
 
 **判据**（`cli/test/ls.test.ts` 4 条）：索引结果与逐份 fold **逐字一致**；文件没变**真的用了缓存**
 （判据直接改索引里那行的标题，列表必须读到它）；文件一变（真追加一条）**必须重新 fold**；

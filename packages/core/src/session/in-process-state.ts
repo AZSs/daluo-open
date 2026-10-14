@@ -163,6 +163,12 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: '本进程已发出的会话文件名去重表：只为让 newLogFile 不重名，进程死即灭、重启后自然重建。',
   },
   {
+    file: 'packages/server/src/server.ts',
+    symbol: '摘要快照们',
+    kind: 'cache',
+    why: '每个工作区一张会话列表快照（`G10-39`，spec/shared-snapshot.md）：**纯派生缓存** —— 条目新鲜度由源指纹（size:mtime:账本mtime）决定，指纹对不上就重折那一份；删掉整张表重算与逐轮重算等价（可丢弃），所以不进日志。',
+  },
+  {
     file: 'packages/core/src/workspace/keyed-serial.ts',
     symbol: '链',
     kind: 'registry',

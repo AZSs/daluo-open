@@ -1,8 +1,8 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7378,
-    "packages/server/src/server.ts": 4152,
+    "packages/server/src/ui/page.js": 7385,
+    "packages/server/src/server.ts": 4202,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1288,
     "packages/core/src/session/event/schema.ts": 1181,
@@ -168,6 +168,20 @@
       "file": "packages/core/src/agent/runner.ts",
       "from": 1299,
       "to": 1288
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/server.ts",
+      "from": 4152,
+      "to": 4202,
+      "reason": "G10-39（spec/shared-snapshot.md）会话列表走共享快照：`sessionSummaries` 从「逐份日志全量折」改成「指纹（size:mtime:账本mtime）只做 stat，变了才重派生」，并按根缓存快照；两个列表端点共用一份响应 revision（每根派生 revision + 归档档 + 顺序 + 份数），一致就只回 `{unchanged:true}`。+50 行含上述口径的理由注释（这段是整个端点的语义所在，注释与代码同批）。实测：52 会话/1306 KiB 从热 16 ms 降到 1.5 ms。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7378,
+      "to": 7385,
+      "reason": "G10-39：`loadSessions` 带上/消费列表 revision（+7 行：一处状态、一处带参、一处 `unchanged` 早退与记录 revision + 三行理由注释）—— 没变就不动 DOM。只在**与上次同一档筛选**时带 revision（换档必须重取）。走闸的正路显式入账，不静默上调。"
     }
   ]
 }
