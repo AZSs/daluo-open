@@ -285,3 +285,48 @@ interface CouncilVerdict {
 - **超时护栏**：某席位超时 → `failures.kind='timeout'` 且其余产出不丢 · 超时后席位**被中断**（不再 running）· 全部超时 → 法定人数不足 error · 席位后台执行不阻塞编排
 - **结构化出口**：`output.rendered` 与 `output.verdict` 同源 · `verdict.decisions` 无静默丢弃 · blocking 未化解 → `verdict.vetoes` 非空（程序可判未通过）· `seats` 带 model 可审计
 - **E2E**：真 AgentRunner + 真 team，Lead 召集 → 席位产出 → 裁决
+
+---
+
+# 演进（2026-10-14 第 103 批）：专有三件（oracle / librarian / painter）的裁定（`G2-54`，只读核对）
+
+条目记「无」，核对后**两件已有对应物、一件改走既有通用面**：
+
+## 一、oracle（第二意见推理）⇒ **议会**，而且比「第二次调用」更完整
+
+本仓的 `convene_council` 家族（`agent/council/tools.ts`：`convene_council` / `council_reconvene` /
+`council_compile_plan`，席位就是 team 成员，见 `spec/council.md` 决策 12）就是「第二意见」的形态 ——
+而且它把「第二次问谁、结论怎么用」都定死了：
+
+- **多席位**而不是单次重问（争议点由**人**定：谁在场、谁少数派）；
+- **裁决是显式事件**（`council/verdict`）并可编译成任务板（`council_compile_plan`）；
+- 有超时护栏（某席位超时 ⇒ 计 `failures.kind=timeout`，**其他席位产出不丢**，法定人数照常判）。
+
+⇒ 「再问一个模型一句」这种更薄的形态**不需要单独做一个工具**（现成的 `spawn_teammate` / `subagent`
+都能干，且它们的产出进同一条事件日志）。
+
+## 二、librarian（跨库检索）⇒ 三条既有检索面各管一类「库」
+
+| 「库」 | 本仓工具 |
+|---|---|
+| 代码结构 | `repo_graph`（模块导出符号 / 依赖谁 / 谁依赖它 / 从符号追 import 链，引用带 `文件:行号`） |
+| 文本（含本仓以外的工作区文件） | `grep` / `glob` |
+| **过去的会话** | `session_search`（+ 派生检索索引） |
+| **外部知识库/服务**（文档库、数据库、API） | **MCP**（`spec/mcp-client.md`：本仓唯一的通用外部接入面，工具名 `mcp__<server>__<tool>`） |
+
+⇒ 不再造一个「librarian」当第四套检索 —— 「跨库」这件事在本仓就是**上面四条各管各的**，
+再由模型自己拼（我们不在内核里做「先查哪库再查哪库」的路由，那是提示词/技能该管的事）。
+
+## 三、painter（图像生成）⇒ **走 MCP**，不内建
+
+- core 里 `generate_image` / `painter` 这类东西**零命中**（这是真的缺）；
+- 但**图像回传的那条管线早就通了**：工具结果的 `images` 字段 → `planToolImages` 攒 data URL →
+  请求里作为 image 分片附在整轮工具消息之后（`spec/mcp-client.md` 演进节 + `agent/tool-images.ts`）。
+  也就是说：**一个提供图像生成的 MCP server，它的产物本来就能被模型看到** —— 不需要内建工具；
+- 内建反而要先绑一个 provider（哪家？谁的 key？计费怎么算？），而本仓对「绑外部服务」一律走
+  「用户自己配」（`DALUO_MCP_SERVERS`）。
+- **触发条件**：真出现「要让 agent 生成图且用户已经配了图像 provider」的现场 → 第一步是确认
+  **MCP 那条路够不够**（大概率够：产物能回传、权限走既有门），不够再谈内建。
+
+**判据**：本条是纯裁定（无代码），四处的判据即它所引用的那些 —— `council` 的 e2e/超时护栏、
+`repo_graph`/`session_search` 各自的判据、以及 `tool-images` 那条「图真的进请求」的判据。
