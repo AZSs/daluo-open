@@ -36,11 +36,37 @@ daluo 无搜索 provider/key。一个没有真实 provider 可验的搜索工具
 
 无。不动 schema/fold。
 
+## 演进（2026-10-14）：响应字符集（`G2-05`）
+
+**缺口**：此前固定 `Buffer.toString('utf8')` —— 一个 GBK / Big5 / Shift_JIS 页面（或 `charset=` 说得很清楚、
+但正文不是 UTF-8 的响应）到模型手里就是**一片乱码，而工具什么都不说**。静默 mojibake 比报错更坏：
+模型会把乱码当正文继续推理。实现落在 `core/src/net/charset.ts`（解析与解码的**单一来源**），
+`net/fetch.ts` 在收 body 时用它，`web-fetch` 工具把说明转进模型可见正文。
+
+三条口径（判据逐条钉住）：
+
+1. **只认声明**：`Content-Type` 的 `charset=` 优先；没有就嗅 HTML 头部的 `<meta charset>` /
+   `http-equiv`；再没有就看 BOM（BOM 比声明权威）；都没有 ⇒ UTF-8。**非 HTML 不嗅 meta**（JSON 里碰巧出现
+   `<meta charset=...>` 不该改变解码口径 —— 巧合不是声明）。
+2. **不认识就如实说**：声明的标签本机解码器不认（ICU 缺该表）⇒ 按 UTF-8 解，**并把说明带进正文**
+   （「本机解码器不认识，中文等非 ASCII 内容可能是乱码」）。
+3. **不猜**：没有声明、又不是合法 UTF-8 ⇒ **不做**「试 GBK／试 Big5」的猜测（猜错同样是乱码，猜对也说不清依据），
+   按 UTF-8 解 + 如实标注。
+
+**边界（如实记）**：解码器表由运行时的 ICU 决定（全 ICU 的 Node 认 `gbk`/`gb18030`/`big5`/`shift_jis`；
+裁剪过的构建会不认 —— 那一档走口径 2，出声而不是假装）。`charset=` 写在正文里（HTTP/1.1 之前的老写法）
+只有 HTML 的 meta 那一种写法被认。
+
 ## Testing 判据
 
 - `ssrf.test`（纯函数，~11 例）：禁段逐个、IPv6 内嵌 v4（v4-mapped/NAT64/6to4）、主机名黑名单、normalizeHost 尾点、assertFetchableUrl 协议白名单、htmlToText。
 - `fetch.test`（真 demo HTTP server + allowPrivateHosts 注入）：抓取 + 手动重定向逐跳校验；默认抓 localhost → SSRF 拦截。
-- `web-fetch.test`（fetch 注入 mock）：text/html/json 返回、非文本类型 error、非 200 error、fetch 抛（SSRF）error、空内容。
+- `web-fetch.test`（fetch 注入 mock）：text/html/json 返回、非文本类型 error、非 200 error、fetch 抛（SSRF）error、空内容；
+  解码说明**进模型可见正文**、解对了就不带说明（`G2-05`）。
+- `charset.test`（纯函数，`G2-05`）：`charset=` 取值（含引号/空值）、meta 两种写法、非 HTML 不嗅；BOM 权威、
+  声明的标签不认识 ⇒ 如实标注、未声明又非法 UTF-8 ⇒ 不猜只标注、合法 UTF-8 安静通过。
+- `ssrf.test` 增：**真 GBK 响应回环**（`charset=gbk` + GBK 字节 ⇒ 真解出中文；同字节按 utf8 解不是中文的阳性对照）
+  与「不认识声明的 charset ⇒ 传输层就带出说明」。
 
 ## Out of Scope
 

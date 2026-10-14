@@ -7,11 +7,16 @@
 import http from 'node:http'
 import https from 'node:https'
 import { assertFetchableUrl, resolvePublicHost } from './ssrf.ts'
+import { 解码文本, 解析字符集 } from './charset.ts'
 
 export interface FetchTextResult {
   status: number
   contentType: string
   text: string
+  /** 实际用来解码的字符集（`G2-05`）：`utf-8` / 声明的标签 / BOM 判定值。 */
+  charset: string
+  /** 解码**不如实**时的说明（缺声明又不像 UTF-8、或声明的标签本机不认）——消费方必须带给模型。 */
+  decodeNote?: string
 }
 
 export interface FetchTextOptions {
@@ -32,7 +37,7 @@ function requestOnce(
   headers: Record<string, string>,
   timeoutMs: number,
   maxBytes: number,
-): Promise<{ status: number; contentType: string; text: string; location?: string }> {
+): Promise<{ status: number; contentType: string; text: string; charset: string; decodeNote?: string; location?: string }> {
   const mod = proto === 'https:' ? https : http
   return new Promise((resolve, reject) => {
     const req = mod.request(
@@ -45,7 +50,8 @@ function requestOnce(
       },
       (res) => {
         const status = res.statusCode ?? 0
-        const contentType = (res.headers['content-type'] ?? '').split(';')[0]!.trim()
+        const 原始类型头 = String(res.headers['content-type'] ?? '')
+        const contentType = 原始类型头.split(';')[0]!.trim()
         const location = res.headers.location
         const chunks: Buffer[] = []
         let size = 0
@@ -59,7 +65,13 @@ function requestOnce(
           chunks.push(chunk)
         })
         res.on('end', () => {
-          resolve({ status, contentType, location, text: Buffer.concat(chunks).toString('utf8') })
+          // 字符集（`G2-05`）：`charset=` 优先、HTML 嗅 `<meta>`、BOM 最权威；解不了就如实标注
+          const 字节 = Buffer.concat(chunks)
+          const 解 = 解码文本(字节, 解析字符集(原始类型头, 字节))
+          resolve({
+            status, contentType, location, text: 解.text, charset: 解.编码,
+            ...(解.如实 !== undefined ? { decodeNote: 解.如实 } : {}),
+          })
         })
         res.on('error', reject)
       },
@@ -102,7 +114,10 @@ export async function fetchPublicText(raw: string, opts: FetchTextOptions = {}):
       url = new URL(result.location, url) // 每跳重新校验（下轮 assertFetchableUrl + resolvePublicHost）
       continue
     }
-    return { status: result.status, contentType: result.contentType, text: result.text }
+    return {
+      status: result.status, contentType: result.contentType, text: result.text, charset: result.charset,
+      ...(result.decodeNote !== undefined ? { decodeNote: result.decodeNote } : {}),
+    }
   }
   throw new Error('webfetch: 重定向循环')
 }

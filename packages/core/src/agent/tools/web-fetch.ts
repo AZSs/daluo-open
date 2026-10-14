@@ -15,8 +15,12 @@ function isTextContentType(ct: string): boolean {
   return TEXT_CONTENT_TYPES.some((p) => ct.startsWith(p))
 }
 
-/** 抓取函数（可注入替身测试）。 */
-export type FetchFn = (raw: string, opts?: { allowPrivateHosts?: boolean; timeoutMs?: number }) => Promise<{ status: number; contentType: string; text: string }>
+/**
+ * 抓取函数（可注入替身测试）。
+ * `decodeNote`（`G2-05`）= 解码**不如实**时的说明（响应声明的 charset 本机不认、或未声明又不是合法 UTF-8）：
+ * 它必须进模型可见正文 —— 乱码而不出声是最坏的一种「成功」。
+ */
+export type FetchFn = (raw: string, opts?: { allowPrivateHosts?: boolean; timeoutMs?: number }) => Promise<{ status: number; contentType: string; text: string; decodeNote?: string }>
 
 export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublicText(raw, opts)): Tool {
   return {
@@ -43,15 +47,17 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
       const raw = typeof input.url === 'string' ? input.url.trim() : ''
       if (!raw) return { kind: 'error', message: `${WEB_FETCH}: 缺 url` }
       try {
-        const { status, contentType, text } = await fetchFn(raw)
+        const { status, contentType, text, decodeNote } = await fetchFn(raw)
         if (status < 200 || status >= 300) return { kind: 'error', message: `${WEB_FETCH}: HTTP ${status}` }
         const ct = (contentType ?? '').split(';')[0]!.trim().toLowerCase()
         if (ct && !isTextContentType(ct)) {
           return { kind: 'error', message: `${WEB_FETCH}: 不支持的内容类型 ${ct}（仅文本类）` }
         }
         const body = ct.startsWith('text/html') ? htmlToText(text) : text
-        if (!body.trim()) return { kind: 'success', output: '(空内容)' }
-        return { kind: 'success', output: body }
+        // 如实标注（`G2-05`）：解不出来就说清「这段可能是乱码、为什么」，别让模型拿乱码当正文
+        const 尾注 = decodeNote !== undefined && decodeNote !== '' ? `\n（${decodeNote}）` : ''
+        if (!body.trim()) return { kind: 'success', output: `(空内容)${尾注}` }
+        return { kind: 'success', output: `${body}${尾注}` }
       } catch (error) {
         return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
       }
