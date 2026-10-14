@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -414,6 +414,36 @@ describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起
     expect(await h.run(['revert', 'no-such.jsonl', '--to', '2'])).toBe(42)
     expect(h.err.join('\n')).toContain('不存在')
     expect(h.out.join('\n')).not.toContain('续跑') // 一次都没走到成功分支
+  })
+
+  it('★ G3-44 事先可查：`--plan` 列锚点 + 说清文件侧走哪条路，且**只读**（不造新会话、文件不动）', async () => {
+    const h = await harness()
+    const name = await seedWithTool(h)
+    await writeFile(join(h.cwd, 'a.txt'), 'v1', 'utf8')
+    const cp = await createCheckpoint({ cwd: h.cwd, label: 'before: a.txt', seq: 3 })
+    await writeFile(join(h.cwd, 'a.txt'), 'v2-改坏了', 'utf8')
+    expect(cp.ok).toBe(true)
+    const 之前 = (await readdir(join(h.cwd, '.daluo', 'sessions'))).sort()
+
+    expect(await h.run(['revert', name, '--plan'])).toBe(0)
+    const 列 = h.out.join('\n')
+    expect(列).toContain('回退锚点')
+    expect(列).toContain('restore-to-checkpoint') // 有后继快照 ⇒ 会说文件会回到快照那一刻
+    expect(列).toContain('只读计划')
+    // `--plan --to <seq>`：单条计划
+    h.out.length = 0
+    expect(await h.run(['revert', name, '--to', '2', '--plan'])).toBe(0)
+    expect(h.out.join('\n')).toContain('seq 2：boundary')
+
+    // **只读**：会话目录里没多出新会话，工作区文件也一个字节没动
+    expect((await readdir(join(h.cwd, '.daluo', 'sessions'))).sort()).toEqual(之前)
+    expect(await readFile(join(h.cwd, 'a.txt'), 'utf8')).toBe('v2-改坏了')
+  })
+
+  it('★ `--plan` 也守用法：`--to` 非整数 ⇒ 42（只读不等于不校验）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    expect(await h.run(['revert', name, '--to', 'abc', '--plan'])).toBe(42)
   })
 
   it('★ 锚点落在回合中间 / 越界 ⇒ exit 42，文件未动、无新会话（先校验后副作用）', async () => {
