@@ -41,6 +41,19 @@ export interface LspDiagnostics {
   version?: number
 }
 
+/**
+ * 找 JSON-RPC 的**头/体分隔**（`\r\n\r\n` 或 `\n\n`），返回它的起点与长度。
+ * 按字节找：`\r\n\r\n` 里不含 `\n\n`，两者不可能互相误判。
+ */
+function 头尾分隔(buf: Buffer): { index: number; 长: number } | undefined {
+  const 双 = buf.indexOf('\r\n\r\n')
+  const 单 = buf.indexOf('\n\n')
+  if (双 < 0 && 单 < 0) return undefined
+  if (双 < 0) return { index: 单, 长: 2 }
+  if (单 < 0) return { index: 双, 长: 4 }
+  return 双 < 单 ? { index: 双, 长: 4 } : { index: 单, 长: 2 }
+}
+
 interface Pending {
   resolve: (value: unknown) => void
   reject: (err: Error) => void
@@ -83,7 +96,8 @@ export class LspStdioClient {
   private opened = false
   private nextId = 1
   private readonly pending = new Map<number | string, Pending>()
-  private buf = ''
+  /** 收流缓冲：**字节**（`Content-Length` 的口径就是字节 —— 见 `onData` 的注释）。 */
+  private buf: Buffer = Buffer.alloc(0)
   private readonly cfg: LspServerConfig
   private readonly diagCb: (d: LspDiagnostics) => void
   /** 等待中的 publishDiagnostics（key = 解码后本地路径；值 = FIFO 队列）。 */
@@ -286,23 +300,35 @@ export class LspStdioClient {
     return this.child !== undefined && !this.child.killed && this.健康.kind !== '死了'
   }
 
+  /**
+   * 收流分帧（`G2-57` 顺手修的真 bug）：`Content-Length` 是**字节数**，而这里此前把缓冲攒成
+   * **字符串**再按那个数字 `slice` —— 只要某条应答的正文里有非 ASCII（中文诊断消息、中文
+   * 符号名都算），字节数就大于字符数，切片会**多咬掉**后一帧的开头（或者少等一段），
+   * 于是 `JSON.parse` 失败、那条应答被当成「坏消息」**静默丢掉**、调用方一路等到超时。
+   * 头几次真跑没暴露：demo server 的应答全是 ASCII；第一次回中文（`codeAction` 的
+   * 「demo 快速修复」）当场 15s 超时。
+   *
+   * 修法：缓冲按**字节**攒（`Buffer`），只在切出正文之后才 `toString('utf8')`，
+   * 长度判定与切片都用字节 —— 这也顺带把「一个 UTF-8 字符可能跨 chunk」这件事一并解掉
+   * （字符串缓冲在两个 chunk 之间拼接会得到替换字符）。
+   */
   private onData(chunk: Buffer): void {
-    this.buf += chunk.toString('utf8')
+    this.buf = this.buf.length === 0 ? chunk : Buffer.concat([this.buf, chunk])
     for (;;) {
-      const headEnd = this.buf.search(/\r?\n\r?\n/)
-      if (headEnd < 0) return
-      const head = this.buf.slice(0, headEnd)
+      const 分隔 = 头尾分隔(this.buf)
+      if (分隔 === undefined) return
+      const head = this.buf.subarray(0, 分隔.index).toString('utf8')
       const lenMatch = /content-length\s*:\s*(\d+)/i.exec(head)
       if (!lenMatch) {
-        this.buf = this.buf.slice(headEnd + 4)
+        this.buf = this.buf.subarray(分隔.index + 分隔.长)
         this.log('[坏帧] 缺 Content-Length')
         continue
       }
       const len = Number(lenMatch[1])
-      const start = headEnd + (this.buf[headEnd] === '\r' ? 4 : 2)
-      if (this.buf.length < start + len) return // 等完整正文
-      const body = this.buf.slice(start, start + len)
-      this.buf = this.buf.slice(start + len)
+      const start = 分隔.index + 分隔.长
+      if (this.buf.length < start + len) return // 等完整正文（按**字节**判）
+      const body = this.buf.subarray(start, start + len).toString('utf8')
+      this.buf = this.buf.subarray(start + len)
       this.handleBody(body)
     }
   }

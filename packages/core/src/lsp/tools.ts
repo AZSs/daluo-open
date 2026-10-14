@@ -55,7 +55,7 @@ async function 带一次重启(server: LspServer, 做事: () => Promise<ToolOutc
  * 缺的是「**按需问一次诊断**」—— 在此之前模型只在「自己刚写完一个文件」时被后置注入一次诊断
  * （`applyPostExecuteDiag`），它**没法主动问**「这个文件现在有没有问题」（比如读别人的代码时）。
  */
-export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover' | 'diagnostics'
+export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover' | 'diagnostics' | 'callHierarchy' | 'codeAction'
 
 export interface LspToolParams {
   operation: LspOperation
@@ -65,6 +65,12 @@ export interface LspToolParams {
   line?: number
   /** 1 基列号（position 操作用，缺省 1）。 */
   character?: number
+  /**
+   * `callHierarchy` 的方向：`callers` = **谁调用了这个符号**（缺省，最常问的那个）、
+   * `callees` = 它调用了谁。**不给第三条**：`findReferences` 是「这个符号被提到的所有地方」，
+   * 与「调用」不是一回事（类型引用、注释里的名字都会算进 references）。
+   */
+  direction?: 'callers' | 'callees'
 }
 
 /** LSP 0 基 → 我们的 1 基输入。 */
@@ -117,18 +123,19 @@ export function createLspToolFromManager(manager: LspServerManager): Tool {
     readOnly: true,
     pathScoped: true,
     description:
-      '代码理解查询（语言服务器）：documentSymbol（文件符号）/ goToDefinition / findReferences / hover / diagnostics（这个文件现在的 error/warning）。path 绝对路径；position 操作给 line（1 基）。',
+      '代码理解查询（语言服务器）：documentSymbol（文件符号）/ goToDefinition / findReferences（这个名字被提到的所有地方）/ hover / callHierarchy（谁调用了它，direction=callees 反过来）/ codeAction（服务端认为这里能怎么修，**只读**）/ diagnostics（这个文件现在的 error/warning）。path 绝对路径；position 操作给 line（1 基）。',
     parameters: {
       type: 'object',
       properties: {
         operation: {
           type: 'string',
-          enum: ['documentSymbol', 'goToDefinition', 'findReferences', 'hover', 'diagnostics'],
+          enum: ['documentSymbol', 'goToDefinition', 'findReferences', 'hover', 'callHierarchy', 'codeAction', 'diagnostics'],
           description: '要执行的查询',
         },
         path: { type: 'string', description: '目标文件绝对路径' },
         line: { type: 'number', description: '1 基行号（position 操作）', minimum: 1 },
         character: { type: 'number', description: '1 基列号（缺省 1）', minimum: 1 },
+        direction: { type: 'string', enum: ['callers', 'callees'], description: 'callHierarchy 的方向：callers（谁调它，缺省）/ callees（它调谁）' },
       },
       required: ['operation', 'path'],
     },
@@ -204,6 +211,57 @@ export function createLspToolFromManager(manager: LspServerManager): Tool {
               const res = await client.request('textDocument/hover', pos)
               return { kind: 'success', output: fmtHover(res) }
             }
+          /**
+           * **调用层级**（`G2-57`）：两步协议 —— `prepareCallHierarchy` 先把位置变成一个「符号项」，
+           * 再拿这个项去问 incoming（谁调它）/ outgoing（它调谁）。**为什么值得单开一个操作**：
+           * `findReferences` 给的是「这个名字被提到的所有地方」（类型引用、注释、同名属性都算），
+           * 而「谁真的调用了它」是另一个问题 —— 那是模型在改一个函数签名之前最该知道的。
+           */
+          case 'callHierarchy': {
+            const 方向 = input.direction === 'callees' ? 'callees' : 'callers'
+            const 项们 = (await client.request('textDocument/prepareCallHierarchy', pos)) as
+              | { name?: string; uri?: string; range?: { start?: { line?: number } } }[]
+              | null
+            const 首 = Array.isArray(项们) ? 项们 : []
+            if (首.length === 0) return { kind: 'success', output: '(这个位置没有可识别的符号)' }
+            const 行: string[] = []
+            const 名 = 首[0]!.name ?? '(无名)'
+            for (const 项 of 首) {
+              const 方法 = 方向 === 'callees' ? 'callHierarchy/outgoingCalls' : 'callHierarchy/incomingCalls'
+              const 调用们 = (await client.request(方法, { item: 项 })) as
+                | { from?: { name?: string; uri?: string; range?: { start?: { line?: number; character?: number } } }; to?: { name?: string; uri?: string; range?: { start?: { line?: number; character?: number } } } }[]
+                | null
+              for (const c of Array.isArray(调用们) ? 调用们 : []) {
+                // incomingCalls 用 `from`（调用者），outgoingCalls 用 `to`（被调用者）—— 两边的形状不同
+                const 对方 = 方向 === 'callees' ? c.to : c.from
+                if (对方 === undefined) continue
+                行.push(`${对方.name ?? '(无名)'} @ ${(对方.uri ?? '').replace(/^file:\/\//, '')}:${(对方.range?.start?.line ?? 0) + 1}:${(对方.range?.start?.character ?? 0) + 1}`)
+              }
+            }
+            const 标题 = 方向 === 'callees' ? `${名} 调用了：` : `调用了 ${名} 的：`
+            return { kind: 'success', output: 行.length === 0 ? `(${方向 === 'callees' ? '它没调用别的符号' : '没有找到调用者'}：${名}）` : `${标题}\n${行.join('\n')}` }
+          }
+          /**
+           * **代码动作**（`G2-57`）：语言服务器认为「这里能怎么修」。**只看不做** —— 应用一个
+           * action 会返回 WorkspaceEdit（多文件写），那是**写路径**的事（要过 policy/沙箱/多文件
+           * 写入那套门），不属于这个只读工具。这里给的是「服务端建议了什么」，模型据此自己决定
+           * 用 edit/write 动手（或告诉用户）。
+           */
+          case 'codeAction': {
+            const 范围 = { start: pos.position, end: pos.position }
+            const 动作们 = (await client.request('textDocument/codeAction', {
+              textDocument: td.textDocument,
+              range: 范围,
+              context: { diagnostics: [] }, // 空上下文：这里问的是「这个位置能做什么」，不是「这条诊断能怎么修」
+            })) as { title?: string; kind?: string; isPreferred?: boolean }[] | null
+            const 列 = (Array.isArray(动作们) ? 动作们 : []).filter((a) => typeof a.title === 'string')
+            if (列.length === 0) return { kind: 'success', output: '(语言服务器没有给出可用的代码动作)' }
+            return {
+              kind: 'success',
+              output: 列.map((a) => `- ${a.title}${a.kind !== undefined ? `（${a.kind}）` : ''}${a.isPreferred === true ? ' ★首选' : ''}`).join('\n')
+                + '\n（这些是**服务端的建议**：本工具只读，改不改、怎么改由你决定。）',
+            }
+          }
           }
         })
       } catch (error) {
