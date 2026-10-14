@@ -2,13 +2,20 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7642,
-    "packages/server/src/server.ts": 4388,
+    "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1287,
     "packages/core/src/session/event/schema.ts": 1181,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/server.ts",
+      "from": 4388,
+      "to": 4403,
+      "reason": "G5-57 异构模型的压缩预算（spec/a3-subagent.md 演进节）：服务端是唯一把 subagentRoles 接进 runner 的地方 ⇒ 新增导出 `compactForModelResolver`（子运行换模型时按**子模型的窗口**解预算，与「本 run 预算」同一张表、同一套回落）+ run 装配处两行接线（+15 行）。为什么必须在这里：核心不该知道用户配置，而角色声明的 model 只有服务端那一层知道 ⇒ 解析器在装配面建、核心只消费。判据在 core（子会话/成员日志出现压缩裁决）与服务端（解析器四级回落）；变异 4/4 真红。走闸的正路显式入账，不静默上调。"
+    },
     {
       "date": "2026-10-09",
       "file": "packages/server/src/server.ts",

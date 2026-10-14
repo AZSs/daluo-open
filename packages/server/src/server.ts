@@ -1294,7 +1294,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
            * ①界面里改窗口要重启才生效；②同一端点下 1M 与 128k 两个模型共用提供方那一个数
            * （按 128k 压一个 1M 窗口的模型 = 每轮白压；反过来 = 撞 400）。两条都在这行之后不成立。
            */
-          const 本run预算 = compactBudgetForModel(await activeProviderCfg(), chosenModel, compact, process.env)
+          const 提供方 = await activeProviderCfg() // G5-57：也给子运行解预算（同一张表、同一套回落）
+          const 本run预算 = compactBudgetForModel(提供方, chosenModel, compact, process.env)
+          const 子run预算 = compactForModelResolver(提供方, compact, process.env)
           // 中断控制器（spec/web-ui.md 决策 13）：**signal 每 run 换新**（AbortSignal 一旦 aborted
           // 永不复位，跨 run 复用会让下一次 run 一开始就 aborted、直接空跑——那是"点了停止之后再也跑不动"）。
           // R10：登记进 run 注册表 —— 中断器由它持有，`/interrupt`、`/runs/:id/cancel` 都从同一处取。
@@ -1357,6 +1359,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             })(),
             // 按**本次会话用的那个模型**算出来的预算（决策 64；没声明就回落到装配时那份）
             compact: 本run预算,
+            compactForModel: 子run预算, // G5-57：子运行换模型（角色声明的 model）时按子模型窗口重算
             // `@` 引用指引（spec/file-reference.md 决策 4）：**常驻**一段固定文本——
             // 与上游同款（它按 agent 注册一次常驻），且**每次请求完全相同** ⇒ 对提示词缓存友好。
             // 为什么不按「检测到 @ 才加」：那要在服务端再写一份提及语法，与客户端那套（光标语法）
@@ -4332,6 +4335,18 @@ function urlPathnameOf(rawUrl: string | undefined): string {
  * node:http 适配器（下半）：本仓既有调用方与测试都经它。返回值带 `launchToken`，
  * 便于 bin 打印、测试走一次 `/auth`（不是「关掉认证」的开关——认证永远在）。
  */
+/**
+ * 按模型解压缩预算（`G5-57`）：子运行换了模型（子代理 / workflow node / 成员 / 席位）时，窗口要跟着换 ——
+ * 模型属性，沿用父的要么触发过晚（撞 400）、要么每轮白压。与「本 run 预算」同一张表、同一套回落。
+ */
+export function compactForModelResolver(
+  provider: Parameters<typeof compactBudgetForModel>[0],
+  compact: Parameters<typeof compactBudgetForModel>[2],
+  env: Record<string, string | undefined>,
+): (model: string) => Parameters<typeof compactBudgetForModel>[2] {
+  return (model) => compactBudgetForModel(provider, model, compact, env)
+}
+
 export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; routes: readonly RouteDef[]; runs: RunRegistry } {
   const handle = createDaluoFetch(opts)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {

@@ -253,6 +253,26 @@ export function measureContextTokens(input: {
  * **为什么抽成独立纯函数**：`server.ts` 的 run 装配处要它，而「按模型取窗口」这件事
  * 必须能被判据拿真输入跑（真配置 → 真模型名 → 真预算），不能只靠「源码里写了那一行」。
  */
+/**
+ * **子运行该用哪份压缩预算**（`G5-57`）。
+ *
+ * 缺陷对象：子运行（子代理 / workflow node / 团队成员 / 议事会席位）可以**换模型**（角色声明的 `model`），
+ * 而「上下文窗口」是**模型属性** —— 沿用父的窗口就有两种错配：子模型窗口更小 ⇒ 压缩触发过晚、撞提供方 400；
+ * 更大 ⇒ 每轮白压（`G1-31` 的窗口分档就是为这个存在）。
+ *
+ * 本函数只做**合并**：没换模型、或装配方没给解析器 ⇒ 原样返回父的那份（**逐字等价于改动前**）；
+ * 换了 ⇒ 用解析器的结果覆盖窗口与保留条数，并**保留父那份的其余旋钮**（如 `enableLlmSummary`）。
+ * 「模型→窗口」那张表在装配方手里（CLI / server 的 `compactBudgetForModel`），核心不该知道用户配置。
+ */
+export function childCompactBudget(
+  parent: (ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }) | undefined,
+  roleModel: string | undefined,
+  resolve: ((model: string) => ContextBudget & { keepMessages: number }) | undefined,
+): (ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }) | undefined {
+  if (roleModel === undefined || resolve === undefined) return parent
+  return { ...parent, ...resolve(roleModel) }
+}
+
 export function compactBudgetForModel(
   provider: { contextWindowTokens?: string; models?: readonly { name: string; contextWindowTokens?: string; enabled?: boolean }[] } | undefined,
   model: string | undefined,

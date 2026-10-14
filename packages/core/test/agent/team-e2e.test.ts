@@ -68,6 +68,45 @@ const call = (id: string, name: string, args: Record<string, unknown>): LlmToolC
   ({ id, type: 'function' as const, name, arguments: JSON.stringify(args) })
 
 describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
+  /**
+   * `G5-57` 的**成员/席位**那条路径（异构议事会：成员可声明 `model` 跑在别的模型上）：
+   * 换了模型就要按**子模型的窗口**重算压缩预算 —— 沿用父的窗口会让小窗口成员压缩触发过晚（撞 400）。
+   * 判据打在成员会话日志的真事件上（与子代理那条同一个 helper，两条路径都要真的接上）。
+   */
+  it('★ 成员声明 model ⇒ 压缩预算按角色模型算（成员日志里出现压缩裁决）', async () => {
+    const dir = await tempDir()
+    setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
+    const { llm } = sequencedLlm([
+      { toolCalls: [call('c1', 'spawn_teammate', { description: '审查职责', name: 'reviewer', prompt: '看一眼', model: 'small-model' })] },
+      { content: '成员收工' }, // 成员那一轮
+      { content: 'Lead 汇总' },
+    ])
+    const 收到: string[] = []
+    const result = await new AgentRunner().run({
+      prompt: '派个成员',
+      sessionId: 'lead_budget',
+      logFile: join(dir, 'lead.jsonl'),
+      llm,
+      decision: new Context(),
+      enableTeam: true,
+      requireGoalCompletion: false,
+      // 成员会话按项目分桶（peerLogFileIn(projectDir, …)）⇒ cwd 必须是这个临时目录，否则落到真实仓里
+      env: { cwd: dir },
+      compactForModel: (m) => {
+        收到.push(m)
+        return { contextWindowTokens: 1_000, keepMessages: 1 }
+      },
+    })
+    expect(result.reply).toBe('Lead 汇总')
+    expect(收到, '解析器拿到的就是成员声明的模型').toEqual(['small-model'])
+
+    const 成员log = await EventLog.restore(peerLogFileIn(dir, 'reviewer'))
+    expect(
+      成员log.snapshot().filter((e) => e.type === 'compaction/reclaim').length,
+      '成员按 1000 token 窗口算 ⇒ 第一轮就过压缩路径（拒也留裁决）',
+    ).toBeGreaterThan(0)
+  })
+
   it('Lead spawn 两 peer → peer 建任务 → 另一 peer 认领 → Lead 收结果（**共享 Root 日志**）', async () => {
     const dir = await tempDir()
     setPeersDir(join(dir, 'peers')) // 隔离：不碰全局 PEERS_DIR
