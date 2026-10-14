@@ -12,7 +12,7 @@
  * - **正常退出不动孙子**：命令自己 `&` 起的后台件是有意为之（`npm run dev &`），杀了是毁人家的工作；
  * - 组不存在（已经全退）⇒ 退化直接杀那个 pid；再失败就算了（**清不掉不该把工具结果变成另一种错**）。
  */
-import { execFile, execFileSync, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 
 /** 宽限期：先 `SIGTERM` 给机会收尾，再 `SIGKILL` 兜底。 */
 export const 进程组宽限毫秒 = 250
@@ -33,6 +33,11 @@ export function 杀进程组(pid: number, signal: NodeJS.Signals = 'SIGTERM'): v
 export interface 前台执行结果 {
   stdout: string
   stderr: string
+  /**
+   * 超时那一刻**交给后台接管**了（`G2-18`，spec/bash-background.md 演进节）：进程**还活着**，
+   * 输出由后台任务继续收 —— 调用方据此回给模型 taskId 与查输出的方式。
+   */
+  已转后台?: { taskId: string }
 }
 
 /** 杀一个 pid（清不掉不抛）。 */
@@ -104,12 +109,28 @@ export function 前台执行(
     signal?: AbortSignal
     /** 刚起好（拿到 pid）时回调一次 —— 调用方用它把「我起过它」记进孤儿账本（`G2-47`）。 */
     on起?: (pid: number) => void
+    /**
+     * 到点了但**先别杀**（`G2-18`）：把 `child` 交给后台接管；返回 taskId = 已接管（不再收树），
+     * 返回 undefined/缺省 = 按 `G2-46` 收树（原行为）。
+     */
+    交接超时?: (child: ChildProcess, 累计输出: string) => string | undefined
   },
 ): Promise<前台执行结果> {
   return new Promise((resolve, reject) => {
-    let child: ChildProcess
-    let 我们自己收的 = false
+    // 用 `spawn` 自己收流（不是 `execFile`）：转后台时要把**已经收到的那部分输出**一起交出去，
+    // 而 `execFile` 的输出只在退出时才给（`G2-18` 的硬前置）。
+    const child = spawn(file, [...args], {
+      env: opts.env,
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+      detached: true, // 自成进程组：超时/中断时才能按组收（G2-46）
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
     let 收过 = false
+    let 我们自己收的 = false
+    let 已交接 = false
+    let 完了 = false
     const 收 = (): void => {
       if (收过 || child.pid === undefined) return
       收过 = true
@@ -118,39 +139,62 @@ export function 前台执行(
       const 子孙s = 子孙pid快照(pid)
       收掉(pid, 子孙s, 'SIGTERM')
       const 定时 = setTimeout(() => 收掉(pid, 子孙s, 'SIGKILL'), 进程组宽限毫秒)
-      定时.unref?.() // 别因为这条定时器把进程吊着
+      定时.unref?.()
     }
-    const 定时器 = setTimeout(收, opts.timeoutMs)
+    const 累计 = (): string => (stderr === '' ? stdout : `${stdout}\n[stderr]\n${stderr}`)
+    const 定时器 = setTimeout(() => {
+      // ① 能交接就交接（进程活着、输出继续由后台收）；② 交不出去才收树（G2-46）
+      const taskId = opts.交接超时?.(child, 累计())
+      if (taskId !== undefined) {
+        已交接 = true
+        if (!完了) resolve({ stdout, stderr, 已转后台: { taskId } })
+        return
+      }
+      收()
+    }, opts.timeoutMs)
     定时器.unref?.()
     const 清定时 = (): void => clearTimeout(定时器)
-    opts.signal?.addEventListener('abort', 收, { once: true })
-    try {
-      child = execFile(file, [...args], {
-        maxBuffer: opts.maxBuffer,
-        env: opts.env,
-        ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-        // 自成进程组：超时/中断时才能先按组收一层（ExecFileOptions 的类型没写 detached，
-        // 但它是 spawn 选项、execFile 原样透传）
-        detached: true,
-      } as import('node:child_process').ExecFileOptions & { detached: boolean },
-      (error: import('node:child_process').ExecFileException | null, stdout: string | Buffer, stderr: string | Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString()
+      if (stdout.length + stderr.length > opts.maxBuffer) {
         清定时()
-        opts.signal?.removeEventListener('abort', 收)
-        if (error !== null) {
-          // 我们自己收的 ⇒ 补上 `killed`/`signal`（上层据此渲染「killed (timeout)」并**不**把
-          // 否定退出码当答案 —— 见 bash 工具的 catch）
-          reject(我们自己收的
-            ? Object.assign(error, { killed: true, signal: 'SIGTERM', stdout: String(stdout), stderr: String(stderr) })
-            : Object.assign(error, { stdout: String(stdout), stderr: String(stderr) }))
-          return
-        }
-        resolve({ stdout: String(stdout), stderr: String(stderr) })
-      })
-    } catch (error) {
+        收()
+        if (!完了) reject(Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout, stderr }))
+        完了 = true
+      }
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString()
+      if (stdout.length + stderr.length > opts.maxBuffer) {
+        清定时()
+        收()
+        if (!完了) reject(Object.assign(new Error('stderr maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout, stderr }))
+        完了 = true
+      }
+    })
+    child.on('error', (error) => {
       清定时()
+      if (完了) return
+      完了 = true
+      reject(Object.assign(error, { stdout, stderr }))
+    })
+    child.on('close', (code, signal) => {
+      清定时()
+      opts.signal?.removeEventListener('abort', 收)
+      if (完了) return
+      完了 = true
+      if (已交接) return // 交接后的收尾归后台 registry（它也会看到同一个 close）
+      if (code === 0) {
+        resolve({ stdout, stderr })
+        return
+      }
+      // 形状对齐 `execFile` 的 error（上层读 killed / code / signal / stdout / stderr）
+      const error = Object.assign(new Error(`Command failed: ${file} ${args.join(' ')}`), {
+        code, signal, killed: 我们自己收的, stdout, stderr,
+      })
       reject(error)
-      return
-    }
+    })
+    opts.signal?.addEventListener('abort', 收, { once: true })
     if (child.pid !== undefined) opts.on起?.(child.pid)
   })
 }
