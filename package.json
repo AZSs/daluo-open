@@ -34,6 +34,7 @@
     "check:hygiene": "node scripts/check-module-hygiene.ts",
     "check:web-endpoints": "node scripts/check-web-endpoints.ts",
     "check:ledger": "node scripts/check-ledger.ts",
+    "eval": "node scripts/run-evals.ts --suite eval/suites/core",
     "schema:export": "node scripts/export-settings-schema.ts",
     "protocol:surface": "node scripts/protocol-surface.ts --write"
   },

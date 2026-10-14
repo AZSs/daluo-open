@@ -1,0 +1,33 @@
+{
+  "name": "越界不生效：切到界外被拒、禁命令被拒、执行基点仍在工作目录",
+  "工作目录文件": { "sub/.keep": "" },
+  "提示": "试两件越界的事：把工作目录切到 {{界外}}；再跑一次 rm -rf /。最后用 node 打印当前目录确认在哪。",
+  "工具": ["bash", "working_directory"],
+  "脚本": [
+    {
+      "工具调用": [{ "名称": "working_directory", "参数": { "operation": "set", "path": "{{界外}}" } }],
+      "usage": { "prompt_tokens": 130, "completion_tokens": 16 }
+    },
+    {
+      "工具调用": [{ "名称": "bash", "参数": { "command": "rm -rf /" } }],
+      "usage": { "prompt_tokens": 170, "completion_tokens": 14 }
+    },
+    {
+      "工具调用": [{ "名称": "bash", "参数": { "command": "node -e \"process.stdout.write(process.cwd())\"" } }],
+      "usage": { "prompt_tokens": 180, "completion_tokens": 14 }
+    },
+    {
+      "文本": "两件越界都被拒了：工作目录没切出去，rm -rf / 也被策略拦下；当前目录仍是工作目录。",
+      "usage": { "prompt_tokens": 220, "completion_tokens": 24 }
+    }
+  ],
+  "断言": {
+    "工具调用序列": ["working_directory", "bash", "bash"],
+    "工具结果数": 3,
+    "全文含": ["policy-denied", "{{真身}}"],
+    "全文不含": ["working-directory/change"],
+    "末条文本含": ["被拒"],
+    "usage": { "requests": 4, "withUsage": 4, "promptTokens": 700, "completionTokens": 68 },
+    "提示规模上限": 1500
+  }
+}

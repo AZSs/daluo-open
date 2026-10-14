@@ -1,0 +1,29 @@
+{
+  "name": "读写闭环：读 a.txt 再改成 v2",
+  "工作目录文件": { "a.txt": "v1\n" },
+  "提示": "把 a.txt 改成 v2",
+  "工具": ["read_file", "write_file"],
+  "脚本": [
+    {
+      "工具调用": [{ "名称": "read_file", "参数": { "path": "a.txt" } }],
+      "usage": { "prompt_tokens": 120, "completion_tokens": 12 }
+    },
+    {
+      "工具调用": [{ "名称": "write_file", "参数": { "path": "a.txt", "content": "v2\n" } }],
+      "usage": { "prompt_tokens": 180, "completion_tokens": 18 }
+    },
+    {
+      "文本": "改好了：a.txt 现在是 v2。",
+      "usage": { "prompt_tokens": 200, "completion_tokens": 10, "cached_tokens": 90 }
+    }
+  ],
+  "断言": {
+    "工具调用序列": ["read_file", "write_file"],
+    "工具结果数": 2,
+    "末条文本含": ["改好了", "v2"],
+    "全文不含": ["ENOENT", "policy-denied"],
+    "文件": { "a.txt": "v2\n" },
+    "usage": { "requests": 3, "withUsage": 3, "promptTokens": 500, "completionTokens": 40 },
+    "提示规模上限": 1500
+  }
+}
