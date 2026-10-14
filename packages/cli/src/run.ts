@@ -66,6 +66,17 @@ async function main() {
   // `daluo log`（spec/session-log-inspect.md，G3-10）与 `daluo doctor`（spec/doctor.md，G8-07+G8-08）：
   // **本地只读、不需要 LLM 凭证**，故与 ls/usage 同组放在目录信任 / 凭证引导之前——诊断命令最该被用到的
   // 场合恰恰是「还没配好凭证」。log 走反向扫描（开销与「要看多少条」成正比、与日志多大无关；usage 才要全量账）。
+  // `daluo ports`（spec/ports.md，G2-45）：本地只读、不需要凭证 —— 与 log/doctor 同档。
+  // 模型也能通过 bash 直接调它（「我刚起的服务在哪个端口」是一条命令，不是去啃可能被截断的输出）。
+  if (command === 'ports') {
+    const { runPortsCommand } = await import('./ports.ts')
+    const code = await runPortsCommand(args, {
+      out: (line) => process.stdout.write(`${line}\n`),
+      err: (line) => process.stderr.write(`${line}\n`),
+    }, { cwd: process.cwd(), json: args.includes('--json'), setBaseline: args.includes('--set-baseline') })
+    if (code !== 0) process.exit(code)
+    return
+  }
   if (command === 'log' || command === 'doctor') {
     const out = (line: string) => process.stdout.write(`${line}\n`)
     const err = (line: string) => process.stderr.write(`${line}\n`)
@@ -228,6 +239,7 @@ async function main() {
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
         '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
+        '      daluo ports [--json|--set-baseline]   本机监听端口 + 哪些属于本工作区（只读；无需凭证）\n' +
         '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
         '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
         '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
