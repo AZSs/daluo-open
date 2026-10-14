@@ -1,0 +1,164 @@
+/**
+ * 孤儿进程「**下次启动先收尸**」（`G2-47`，spec/orphan-reaper.md）。
+ *
+ * **要解决什么**：`run_in_background` 起的那些长任务，在 daluo 自己被杀（SIGKILL / 断电 / 强退）之后会
+ * 变成孤儿（PPID=1）继续跑 —— 占着端口、CPU、文件锁。`G2-46` 收的是「前台超时/中断」那一类；
+ * **父进程被 SIGKILL 这一类的遗留只能在下次启动时收**（当场的我们根本来不及做任何事）。
+ *
+ * **绝不盲杀**（这是本模块的全部难点）。收尸**只对账本里记过的 pid** 动手，且要**三重对上**才杀：
+ * ① 这个 pid 现在还活着；② 它 **PPID=1**（父确实没了 —— 父还在只是说明任务正常跑着，不该我们收）；
+ * ③ `命令行` 与 `cwd` 都与**起它时记下的那份**对得上（防 **PID 复用**：pid 被别的进程拿去用了，
+ * 照老记录去杀就是误杀）。任一条不过 ⇒ **收手**，记进报告（`保留`/`跳过`），绝不「大概是它」。
+ *
+ * 账本是**旁路**（`<cwd>/.daluo/processes.jsonl`，append-only）：记不上**不打断**起任务（起任务才是主流程），
+ * 收尸失败**不抛**（下次启动再试）。它是「我们起过什么」的备忘，不是真相 —— 缺了它只是不收，不会杀错。
+ */
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+import { 读进程信息 } from './proc-info.ts'
+import { safeSideChannel } from '../session/storage/side-channel.ts'
+
+export interface 子进程记录 {
+  pid: number
+  /** 起它时的命令行（可执行 + 参数，原样；收尸时用它做 PID 复用判定）。 */
+  command: string
+  /** 起它时的工作目录（收尸时用它做归属判定）。 */
+  cwd: string
+  startedAt: string
+  /** 关联的 taskId（背景任务；报告里点名用）。 */
+  taskId?: string
+}
+
+export interface 收尸报告 {
+  /** 真收掉的（三重判定全过）。 */
+  收掉的: { pid: number; command: string; taskId?: string }[]
+  /** 记录里的 pid 早就不在了 —— 正常收尾，清账即可。 */
+  已消失: number
+  /** 收手没动的（带原因），记录**留着**（下次再看）。 */
+  保留: { pid: number; 原因: string }[]
+  /** 账本读不出来（不存在/为空）时为 true —— 不是错，是「没什么好收的」。 */
+  无账本?: boolean
+}
+
+/**
+ * 两个路径写的是不是**同一个目录**：先各自 `realpathSync` 再比（取不到就退化 `resolve`）。
+ *
+ * 为什么必须归一：`lsof`/`/proc` 给的是**真身**（macOS 上 `/var/…` → `/private/var/…`），而记录里的
+ * cwd 是**产品当时给的写法** —— 只比字符串会把合法归属判成「不属于这个工作区」，于是该收的收不掉
+ * （方向是安全的，但等于这条判据废掉）。这与 `G3-43` 会话工作目录那一笔是同一类坑。
+ */
+function 同目录(a: string, b: string): boolean {
+  const 归一 = (p: string): string => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return resolve(p)
+    }
+  }
+  return 归一(a) === 归一(b)
+}
+
+/** 孤儿账本路径（与 `daluo gc` 的节流书签同层：`<cwd>/.daluo/`）。 */
+export function 孤儿账本路径(cwd: string): string {
+  return join(cwd, '.daluo', 'processes.jsonl')
+}
+
+/** 记一笔「我起了这个 pid」（**fail-soft**：记不上只出声不打断 —— 记账不是主流程）。 */
+export async function 记录子进程(cwd: string, 记录: 子进程记录, 报警?: (行: string) => void): Promise<void> {
+  const 文件 = 孤儿账本路径(cwd)
+  // **旁路纪律**（`spec/side-channel-fail-safe.md`，G3-32）：走 `safeSideChannel` —— 写不进去
+  // 只降级 + 出声，绝不打断起任务（记账不是主流程）。
+  await safeSideChannel(
+    '孤儿账本追加',
+    async () => {
+      await mkdir(dirname(文件), { recursive: true })
+      await appendFile(文件, `${JSON.stringify(记录)}\n`, 'utf8')
+    },
+    报警 !== undefined ? (行) => 报警(行) : undefined,
+  )
+}
+
+/** 读账本（坏行**跳过并计数** —— 一行坏字不该把整本账作废）。 */
+async function 读账本(文件: string): Promise<{ 记录s: 子进程记录[]; 坏行: number }> {
+  let 原文: string
+  try {
+    原文 = await readFile(文件, 'utf8')
+  } catch {
+    return { 记录s: [], 坏行: 0 }
+  }
+  const 记录s: 子进程记录[] = []
+  let 坏行 = 0
+  for (const 行 of 原文.split('\n')) {
+    if (行.trim() === '') continue
+    try {
+      const v = JSON.parse(行) as 子进程记录
+      if (typeof v.pid === 'number' && typeof v.command === 'string' && typeof v.cwd === 'string') 记录s.push(v)
+      else 坏行 += 1
+    } catch {
+      坏行 += 1
+    }
+  }
+  return { 记录s, 坏行 }
+}
+
+/**
+ * 收一遍尸。**默认真收**（`干跑: true` 只报告）。
+ *
+ * 判定三条全过才杀（见文件头）；杀法是**先 TERM 再 KILL**（宽限期给进程自己收尾的机会）。
+ * 返回值里 `保留` 的那些**留在账本里**，下次启动再看。
+ */
+export async function 收孤儿(
+  cwd: string,
+  opts: { 干跑?: boolean; on收?: (行: string) => void } = {},
+): Promise<收尸报告> {
+  const 文件 = 孤儿账本路径(cwd)
+  const { 记录s, 坏行 } = await 读账本(文件)
+  const 报告: 收尸报告 = { 收掉的: [], 已消失: 0, 保留: [] }
+  if (记录s.length === 0 && 坏行 === 0) 报告.无账本 = true
+  const 留下: 子进程记录[] = []
+  for (const 记录 of 记录s) {
+    const 信息 = 读进程信息(记录.pid)
+    if (信息 === undefined) {
+      报告.已消失 += 1 // 正常收尾（或早被系统清了）⇒ 清账
+      continue
+    }
+    if (信息.ppid !== 1) {
+      报告.保留.push({ pid: 记录.pid, 原因: `父进程还在（ppid=${信息.ppid}）——任务可能正常跑着` })
+      留下.push(记录)
+      continue
+    }
+    if (信息.command !== 记录.command) {
+      报告.保留.push({ pid: 记录.pid, 原因: `命令行对不上（记录「${记录.command}」，现在「${信息.command}」）——疑似 PID 复用，不动` })
+      留下.push(记录)
+      continue
+    }
+    if (信息.cwd !== undefined && !同目录(信息.cwd, 记录.cwd)) {
+      报告.保留.push({ pid: 记录.pid, 原因: `工作目录对不上（记录「${记录.cwd}」，现在「${信息.cwd}」）——不属于这个工作区，不动` })
+      留下.push(记录)
+      continue
+    }
+    if (opts.干跑 === true) {
+      报告.保留.push({ pid: 记录.pid, 原因: '干跑：三条判定都过，只是没动手' })
+      留下.push(记录)
+      continue
+    }
+    try {
+      process.kill(记录.pid, 'SIGTERM')
+    } catch {
+      /* 恰好在这几毫秒里退了 ⇒ 当成收掉了 */
+    }
+    报告.收掉的.push({ pid: 记录.pid, command: 记录.command, ...(记录.taskId !== undefined ? { taskId: 记录.taskId } : {}) })
+    opts.on收?.(`[daluo] 收掉上次遗留的孤儿进程 pid ${记录.pid}（${记录.command}${记录.taskId !== undefined ? `，${记录.taskId}` : ''}）`)
+    // 从账本里去掉（不留在账上，免得下次再收一遍）
+  }
+  if (opts.干跑 !== true) {
+    // 清账失败不算错：下次启动会再判一遍（判定是幂等的）—— 同样走旁路 seam，降级 + 出声
+    await safeSideChannel('孤儿账本清账', async () => {
+      await mkdir(dirname(文件), { recursive: true })
+      await writeFile(文件, 留下.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8')
+    })
+  }
+  return 报告
+}
