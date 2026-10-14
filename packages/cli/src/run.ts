@@ -19,6 +19,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } f
 import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
+import { maybeAutoGc } from '@daluo/core/internal'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
@@ -127,6 +128,19 @@ async function main() {
     await worktreeMain(args.slice(1))
     return
   }
+  // `daluo gc`：项目状态目录的回收（G8-32，spec/session-gc.md）。**本地状态命令、不需要 LLM 凭证**
+  // ——与 session/rewind/worktree 同档，故在凭证引导之前；**缺省只看不动**（会删东西的命令，先给计划）。
+  if (command === 'gc') {
+    const { runGcCommand } = await import('./gc.ts')
+    const code = await runGcCommand(args.slice(1), {
+      out: (line) => process.stdout.write(`${line}\n`),
+      err: (line) => process.stderr.write(`${line}\n`),
+      cwd: process.cwd(),
+    })
+    if (code !== 0) process.exit(code)
+    return
+  }
+
   // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
   // （工具服务，不是 agent 会话）——故同样放在 LLM 引导之前。
   if (command === 'mcp') {
@@ -213,6 +227,7 @@ async function main() {
         '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
         '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
         '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
+        '      daluo gc [--apply]                              回收 .daluo/ 里的派生物（**缺省只看不动**）\n' +
         '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
         '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
         '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
@@ -384,6 +399,10 @@ async function main() {
     detach()
     await assembly.close() // LSP + MCP 外部资源
     await decision.fiber.dispose()
+    // 自动清扫（`G8-32`，`spec/session-gc.md`）：**只在非交互路径的收尾**跑 —— 用户已经拿到结果、
+    // 进程要退了；24h 节流、只清够旧的**原子写残骸 + 派生索引**（**不扫孤儿**：那要读全部日志）。
+    // `maybeAutoGc` 自身**绝不抛**（尽力而为的后台动作），故这里不需要 try。
+    await maybeAutoGc(process.cwd())
   }
 }
 

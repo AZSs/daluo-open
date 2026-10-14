@@ -82,6 +82,12 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '工具结果的溢出产物是**可丢弃派生缓存**（`spec/result-budget.md` 的豁免声明，不进 fold / 不进 snapshot）；写失败只该退内联省略 + 出声，不该打崩 dispatch。',
   },
   {
+    file: 'packages/core/src/session/gc.ts',
+    role: 'side-channel',
+    sites: 1,
+    why: '`daluo gc` 的**节流书签**（`.daluo/gc-state.json`，`spec/session-gc.md`）：它只记「上次清扫是什么时候」，写不进去顶多下次早跑一遍 —— 丢了不损失任何真相，故走 `safeSideChannel` 降级 + 出声。',
+  },
+  {
     file: 'packages/core/src/session/storage/atomic-file.ts',
     role: 'truth',
     sites: 1,
