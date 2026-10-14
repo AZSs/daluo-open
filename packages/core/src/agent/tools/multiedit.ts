@@ -65,6 +65,7 @@ export const multieditTool: Tool = {
       }
     }
     const applied = new Map<string, { text: string; count: number }>()
+    const 降级过 = new Set<string>()
     for (let i = 0; i < edits.length; i++) {
       const e = edits[i]!
       const current = applied.get(e.path)?.text ?? contents.get(e.path)!
@@ -74,6 +75,7 @@ export const multieditTool: Tool = {
       }
       // 同文件多 edit 累积 count（否则覆盖成最后一次的 count，成功文案少报替换数）
       applied.set(e.path, { text: r.text, count: (applied.get(e.path)?.count ?? 0) + r.count })
+      for (const 级 of r.降级 ?? []) 降级过.add(级)
     }
 
     // 阶段2：顺序写盘（部分失败如实报告）。写盘走**原子写 + 同路径串行**（`G2-38/39`，spec/file-write.md）：
@@ -92,6 +94,10 @@ export const multieditTool: Tool = {
       return { kind: 'error', message: `${MULTIEDIT}: 已应用 ${written} 个文件，${failed} 个写入失败（请检查磁盘/权限后重试）` }
     }
     const total = [...applied.values()].reduce((s, r) => s + r.count, 0)
-    return { kind: 'success', output: `已应用 ${written} 个文件的编辑（共 ${total} 处替换）` }
+    return {
+      kind: 'success',
+      output: `已应用 ${written} 个文件的编辑（共 ${total} 处替换）`
+        + (降级过.size > 0 ? `（其中用了降级匹配：${[...降级过].join('→')} —— 对得上所以改了，但 old_string 与文件里的原文并不逐字相同）` : ''),
+    }
   },
 }

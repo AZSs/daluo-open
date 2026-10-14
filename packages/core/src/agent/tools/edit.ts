@@ -41,12 +41,16 @@ export const editTool: Tool = {
     // 各自「读同一份底稿 → 整份写回」会把对方那次改动整段丢掉（lost update），而两边都报成功。
     let 结果: { kind: 'ok' } | { kind: 'error'; message: string }
     let 处数 = 0
+    // 用过哪几级降级匹配（`G2-07`）：**如实说** —— 模型下次该把 old_string 抄准一点（一次降级
+    // 是「文件里有行尾空白/标点不同」，而不是「工具在猜」；但连着降级说明它在凭记忆写上下文）。
+    let 降级: readonly string[] = []
     try {
       结果 = await 串行写(path, async () => {
         const content = await readFile(path, 'utf8')
         const r = applyEdits(content, [{ old_string: oldString, new_string: newString, replace_all: replaceAll }])
         if (!r.ok) return { kind: 'error' as const, message: `edit: ${r.message}` }
         处数 = r.count
+        降级 = r.降级 ?? []
         await 原子写文件(path, r.text)
         return { kind: 'ok' as const }
       })
@@ -54,6 +58,6 @@ export const editTool: Tool = {
       return { kind: 'error', message: `edit: 读写 ${path} 失败（${error instanceof Error ? error.message : String(error)}）` }
     }
     if (结果.kind === 'error') return { kind: 'error', message: 结果.message }
-    return { kind: 'success', output: `已替换 ${处数} 处` }
+    return { kind: 'success', output: `已替换 ${处数} 处` + (降级.length > 0 ? `（用了降级匹配：${降级.join('→')} —— 对得上所以改了，但 old_string 与文件里的原文并不逐字相同）` : '') }
   },
 }
