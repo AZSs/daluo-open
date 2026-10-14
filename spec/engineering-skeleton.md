@@ -28,3 +28,15 @@
 
 - 事件契约 `SessionEvent`、fold、steps 调度器、JSONL 持久化 → 下一张 map / spec+tdd 阶段。
 - lint/format（oxlint / biome）入骨架 → 未定，待能力开发前再定。
+
+---
+
+## `G10-16` 发布工程化（release / changelog / version / publish 脚本）——**裁定：延迟到首次发布**（2026-10-14 第 124 批）
+
+今天的 `package.json` 有 `build` / `verify:install` / `build:sdk` / `verify:sdk` / `api:surface`，
+**没有** `release` / `changelog` / `version` / `publish` 这一组。**为什么不现在补**：发布脚本的价值在
+**真发布的那一刻**才成立（它要绑 tag、跑一次干净安装、生成 changelog、上传包），而本仓**还没有首次发布**
+—— 先写一套没人跑的发布流水线，正是本仓反复拒绝的「空壳」。**触发条件**：首次发布（npm 包 / 安装包 /
+镜像任一）⇒ 那时按「**先跑通一次手工发布，再把那次步骤固化成脚本**」的顺序做（并把 `.gitignore`/`files`
+白名单、版本号来源、发布前必跑 `npm run check` 三条一起定）。
+
