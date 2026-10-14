@@ -458,3 +458,30 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 **变异（真跑）**：**M1** 抛错分支不记 `rule-degraded` ⇒ **1 红**；**M2** 抛错分支不调
 `warnSummaryDegraded` ⇒ **1 红**；**M3** 把降级也算成 `rule`（两值合一）⇒ **2 红**；
 **M4** 让「没给 summarize」也出声 ⇒ **1 红**（正常路径的噪音正是本条要避免的）。
+
+## 演进：保留窗口的 **token 预算**（2026-10-14，`G1-53`）
+
+**缺陷**：保留窗口一直是**条数**口径（`DALUO_SESSION_KEEP_MESSAGES` 缺省 40）。而 40 条里可能塞着
+**一条巨大的 tool result**（`read_file` 全文 / 一次 build 日志）⇒ **压完仍在阈值之上**：摘要那次调用
+付了钱、历史头被重写（暖前缀炸了），问题却没解决。上游 codex 的做法是「按 token 预算重放，
+单条超限即收手」——本片把这把尺子补上。
+
+**落法**：`compactSession` 多收一个 `keepTokens`（`DALUO_SESSION_KEEP_TOKENS`，缺省 **20000** ——
+与本文档那笔「预留 20k」同量级，也是上游用的数）；保留窗口长度 = **条数上限与 token 预算取小**，
+结果**写进 `compaction/summary` 事件的 `keepMessages`**（于是「压缩后投影长什么样」仍是**事件的纯函数**
+——fold 不自己重算预算，重放确定性不受估计器版本变更影响）。
+
+**三条边界（都有判据）**：
+
+1. **逐条代价必须含 tool result 正文**：工具结果在 fold 态里挂在 `toolCalls` 上、**不是独立消息**，
+   只量 `messages` 会完全漏掉本条要修的那个情形（实测：同一份 fixture 里，只量 messages ⇒ 回收
+   **−37 token**（还变大了）⇒ 被 reclaim 闸正确地拒掉；含 tool result ⇒ 回收 **9969 token**）。
+2. **至少保留最新一条**（除非显式 `keepMessages: 0`）：投影里不能没有「当前这一步」。
+3. **单条自己就超预算 ⇒ 保留它**（宁可超，也不让当前步消失）；被推出的那些仍在**摘要**里，不是无声丢失。
+
+**消费方**：主循环（`request-step`）与**紧急恢复通道**（`overflow` 的撞窗口 400 / 溢出重试——那里
+正是「压完仍撞窗口」的现场）。
+
+**判据**：`core/test/session/compaction.test.ts` 3 条（取小 / 至少一条 + 显式全折叠 / **E2E 巨 tool result
+被推出窗口**）+ `context-budget.test.ts` 1 条（缺省 20000、可覆盖、非法 fail loud）。**变异**见
+`TODO-archive/2026-10.md` 的对应批。

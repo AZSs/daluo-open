@@ -219,7 +219,7 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
       sessionId: 's1',
       env: { ...ENV, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' },
     })
-    expect(s.compact).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12 })
+    expect(s.compact).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000 })
     await s.assembly.close()
   })
 

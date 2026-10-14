@@ -6,7 +6,7 @@ import type { EventLog } from './event-log.ts'
 import { readFile } from 'node:fs/promises'
 import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
-import { estimateMessagesTokens } from './context-budget.ts'
+import { estimateMessagesTokens, estimateTokens } from './context-budget.ts'
 import { estimateReclaim, prefixCacheCold, reclaimCooldown, shouldCommitReclaim, SERVER_CACHE_WINDOW_MS, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
 import { sinceLastAssistantMs } from '../agent/cache-break.ts'
 import type { SessionEvent } from './event/schema.ts'
@@ -151,6 +151,13 @@ export function renderCompactionAttachments(event: {
 export interface CompactOptions {
   /** 保留最近 N 条原消息（0 = 全折叠只剩摘要）。 */
   keepMessages: number
+  /**
+   * 保留窗口的 **token 上限**（`G1-53`，叠加在 `keepMessages` 之上，两者取**小**）。
+   *
+   * 缺省 `undefined` = 不限（纯条数口径，今天的行为）。给了它之后：从最新往旧累加，超预算就停
+   * ——**至少保留最新一条**（投影里不能没有「当前这一步」），`keepMessages: 0` 时仍返回 0。
+   */
+  keepTokens?: number
   /** 显式摘要（缺省用规则生成 / summarize 回调）。 */
   summary?: string
   /**
@@ -208,6 +215,55 @@ export function ruleSummary(messages: readonly { role: string; content: unknown 
   }
   const joined = parts.join(' | ')
   return joined.length > 200 ? `${joined.slice(0, 200)}…` : joined
+}
+
+/**
+ * **保留窗口的长度**（`G1-53`）：条数上限与 token 预算**两者取小**。
+ *
+ * 为什么要有 token 这一维：`keepMessages = 40` 是**条数**口径，而 40 条里可能塞着一条巨大的
+ * tool result（`read_file` 全文 / 一次 build 日志）⇒ **压完仍在阈值之上**：摘要那次调用付了钱、
+ * 历史头被重写（暖前缀炸了），问题却没解决。从最新往旧累加到预算为止，正好把这种「一条顶一屏」的
+ * 尾巴挡在保留窗口之外（它仍在**摘要**里，不是无声丢失）。
+ *
+ * 两条边界：① **至少保留最新一条**（除非 `keepMessages === 0` 这个显式「全折叠」口径）——
+ * 投影里不能没有「当前这一步」；② 单条就超预算时，保留的就是它（宁可超，也不让当前步消失）。
+ */
+export function 保留条数(
+  /** 逐条的代价（token）——**由调用方算**：一条 assistant 消息的代价还包括它那些 tool result 的正文
+   *  （工具结果在 fold 态里挂在 `toolCalls` 上，不在 `messages` 里 —— 只量 `messages` 会漏掉「一条大
+   *   tool result 把窗口顶满」这个**正是本条要修**的情形）。 */
+  每条代价: readonly number[],
+  keepMessages: number,
+  keepTokens?: number,
+): number {
+  if (keepMessages === 0) return 0
+  const 上限 = Math.min(keepMessages, 每条代价.length)
+  if (keepTokens === undefined || keepTokens <= 0) return 上限
+  let 条数 = 0
+  let 累计 = 0
+  for (let i = 每条代价.length - 1; i >= 0 && 条数 < 上限; i -= 1) {
+    const t = 每条代价[i] ?? 0
+    if (条数 > 0 && 累计 + t > keepTokens) break
+    累计 += t
+    条数 += 1
+  }
+  return 条数
+}
+
+/** 逐条的代价：消息本体 + 它那些 tool result 的正文（工具结果挂在 `toolCalls` 上，不是独立消息）。 */
+function 每条代价(log: EventLog): number[] {
+  const state = log.state
+  return state.messages.map((m) => {
+    let 合计 = estimateMessagesTokens([m as Parameters<typeof estimateMessagesTokens>[0][number]])
+    if (m.role === 'assistant' && Array.isArray(m.content)) {
+      for (const p of m.content as { type: string; toolCallId?: string }[]) {
+        if (p.type !== 'tool-call' || p.toolCallId === undefined) continue
+        const call = state.toolCalls.get(p.toolCallId)
+        if (call?.output !== undefined) 合计 += estimateTokens(JSON.stringify(call.output).length)
+      }
+    }
+    return 合计
+  })
 }
 
 /** 被遮蔽的 tool result id：messages 里 tool-call 块对应、将不被保留的 id。 */
@@ -302,6 +358,8 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   // 重注：最近被读过/改过的文件正文（清单与预算见本节头注释）。读失败只记账、不影响压缩本身。
   const { attachments, skipped } = await buildCompactionAttachments(recentTouchedPaths(log))
 
+  const 保留数 = 保留条数(每条代价(log), options.keepMessages, options.keepTokens)
+
   const event = {
     sessionId,
     seq: log.nextSeq(),
@@ -309,8 +367,10 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     type: 'compaction/summary' as const,
     summary,
     summarySource,
-    keepMessages: options.keepMessages,
-    shadowedToolCallIds: shadowedToolIds(log, options.keepMessages),
+    // 保留窗口长度**在这里定稿**（`G1-53`）：条数上限与 token 预算取小，落进事件——
+    // 于是「压缩后投影长什么样」仍是**事件的纯函数**（fold 不自己重算预算，重放确定性不受估计器变更影响）。
+    keepMessages: 保留数,
+    shadowedToolCallIds: shadowedToolIds(log, 保留数),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(skipped.length > 0 ? { attachmentsSkipped: skipped } : {}),
   }

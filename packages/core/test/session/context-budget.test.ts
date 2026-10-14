@@ -181,6 +181,15 @@ describe('压缩预算：窗口由**客户声明的 provider 值**决定（2026-
     expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_MESSAGES: '2' })).toThrow(/DALUO_SESSION_KEEP_MESSAGES/)
     expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_MESSAGES: 'abc' })).toThrow(/DALUO_SESSION_KEEP_MESSAGES/)
   })
+
+  it('★ G1-53 保留窗口的 token 上限：缺省 20000；可覆盖；非法 fail loud（下限 1000）', () => {
+    expect(SESSION_COMPACT_BUDGET.keepTokens).toBe(20_000)
+    expect(sessionCompactBudget(undefined).keepTokens).toBe(20_000)
+    expect(sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_TOKENS: '5000' }).keepTokens).toBe(5_000)
+    // 写错了**不许静默取默认**（与「保留条数」同口径）；下限 1000：比这小不是压缩、是丢任务
+    expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_TOKENS: 'abc' })).toThrow(/DALUO_SESSION_KEEP_TOKENS/)
+    expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_TOKENS: '999' })).toThrow(/DALUO_SESSION_KEEP_TOKENS/)
+  })
 })
 
 /**

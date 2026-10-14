@@ -106,7 +106,12 @@ export function compactStep(config: CompactStepConfig = {}): Step {
       const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
       // **force**（G1-32）：这条路是「已经撞了窗口 400 / 溢出」之后的紧急恢复——回收地板在这里放行，
       // 因为替代方案不是「省点缓存钱」而是「这一轮直接失败」。仍然拦「没变小」的候选（那种提交只动标记）。
-      const verdict = await compactSession(log, { keepMessages: keep, force: true })
+      const verdict = await compactSession(log, {
+        keepMessages: keep,
+        // token 预算（`G1-53`）：**这条路正是「压完仍撞窗口」的现场**，预算压在这里最有用
+        ...(ctx.compactBudget?.keepTokens === undefined ? {} : { keepTokens: ctx.compactBudget.keepTokens }),
+        force: true,
+      })
       // **裁决必须被消费**（自审 S1）：没提交就是「压不动」——继续回 request 只会把同一份超长 prompt
       // 原样重发（还有可能撞 400），而熔断文案会把它说成「已连续压缩 N 次」（假话：日志里 0 条事件）。
       // 如实停：`attempts` 记真实成功次数、`ineffective` 标记让文案说清是「回收不足」。

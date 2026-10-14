@@ -35,6 +35,8 @@ export interface StepContext {
    */
   compactBudget?: import('../../session/context-budget.ts').ContextBudget & {
     keepMessages?: number
+    /** 保留窗口的 token 上限（`G1-53`）：与 `keepMessages` 取小，防「一条大 tool result 顶满窗口」。 */
+    keepTokens?: number
     enableLlmSummary?: boolean
   }
   /** 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny；缺省无通道 = fail-safe deny。 */

@@ -217,13 +217,13 @@ describe('serveCompactBudget：客户声明的上下文窗口接线（spec/compa
 
   it('★ 声明窗口 → 预算随窗口缩放；未声明 → 保守兜底 128k', () => {
     expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }))
-      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40 })
-    expect(serveCompactBudget(CRED)).toEqual({ contextWindowTokens: 128_000, keepMessages: 40 })
+      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40, keepTokens: 20_000 })
+    expect(serveCompactBudget(CRED)).toEqual({ contextWindowTokens: 128_000, keepMessages: 40, keepTokens: 20_000 })
   })
 
   it('★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（与 run/chat/mcp 同一条 env 约定）', () => {
     expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' }))
-      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12 })
+      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000 })
   })
 })
 
