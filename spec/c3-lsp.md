@@ -255,3 +255,20 @@ waiter 继续等；**推送没带版本**（老/简易 server）⇒ 不按版本
 本次编辑引起的」得做基线对比（编辑前后各查一次并做差集），代价是**每次编辑多等一次诊断**（两倍
 等待 + 两倍噪声窗口）；而收益只是少几条**本来就该看到**的报错。**触发条件**：真出现「文件里历史
 诊断太多、把本次改动的那条淹了」的现场时再排（那时先量：编辑前后各一次诊断的条数差）。
+
+---
+
+# 演进（2026-10-14 第 97 批）：pull 模型（LSP 3.17）—— 今天不做（`G2-69` 后半，只读裁定）
+
+条目是「版本水位 + **pull 模型**（`textDocument/diagnostic`）」。**前半已落**（同一批：waiter 带
+`{path, version}`、版本对不上的 push 直接丢弃，判据在 `wait-diagnostics.test.ts` 与 `G2-58` 那组里），
+本片只裁定后半：
+
+- **pull（LSP 3.17 `textDocument/diagnostic`）**：客户端**主动问**「这份文档现在的诊断是什么」
+  （带 `previousResultId` 做增量）。与 push 的分工是**server 的能力**：支持 pull 的 server 可以不推
+  `publishDiagnostics`；只推的 server 永远答不了 pull。
+- **本仓为什么不做**：我们面向的 server（`typescript-language-server` / `pyright` / `gopls` / `rust-analyzer`）
+  **都推 push**，而且**正确性那一半（版本水位）已经落**—— 今天做 pull 只多一条路径，没有真消费方。
+- **触发条件**：遇到**只提供 pull 的 server**（能力协商里 `diagnosticProvider` 有、`publishDiagnostics`
+  从不推）时再排。那时形态是「**先 pull 一次，拿不到再等 push**」（而不是二选一）—— 因为
+  「等 push」在某些 server 上就是永远等不到，而「只 pull」又拿不到没变过的那份。
