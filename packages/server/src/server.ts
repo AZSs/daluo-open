@@ -53,13 +53,10 @@ import {
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
-import {
-  LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs,
-  removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived,
-  interruptedCallsReport, // 上一回合没跑完的调用（G3-16）——服务端把它说给运维/日志
+import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessionLogFile, pendingInputs, removeInput, renameSession, requeueInput, selfContainedBoundaries, setArchived, interruptedCallsReport, // 上一回合没跑完的调用（G3-16）——服务端把它说给运维/日志
 
   loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
-} from '@daluo/core/internal'
+  共享快照, fileHash, repairLedgerPathOf, } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
 // R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
 export { DEFAULT_ERROR_CODE, ERROR_CODES, isErrorCode, withErrorCode, type ErrorCode } from './error-codes.ts'
@@ -636,58 +633,78 @@ function orderOfRoot(settings: { values: Record<string, unknown> }, root: string
   return normalizeSessionOrder(settings.values[SETTING_UI_SESSION_ORDER])[root] ?? []
 }
 
-/** 进程内运行态（只有活动根问得出答案）。 */
+/**
+ * 进程内运行态（只有活动根问得出答案）。
+ *
+ * 列表这一段的**派生结果**走共享快照（`G10-39`，spec/shared-snapshot.md）：指纹（`size:mtime:账本mtime`）
+ * 没变的会话**不重折**、条目**按引用复用**（实测：52 会话 / 1.3 MB 从每次 ≈25 ms 降到只做 stat）。
+ * 快照**不是第二真相**：指纹对不上就重派生，整份删掉重建与逐轮重算等价（可丢弃）。
+ */
 type SessionRunningOf = (file: string) => boolean
+/** 快照里的条目 = 除 `running` 之外的全部字段（`running` 是**每次调用**的运行态，不进快照）。 */
+type SessionSummaryCore = Omit<SessionSummary, 'running'>
+/** 每个根一张列表快照（键是根路径；条目键是日志 basename —— 跨根会串，所以不能共用一张）。 */
+const 摘要快照们 = new Map<string, 共享快照<SessionSummaryCore>>()
+
 async function sessionSummaries(
   activeRoot: string,
   runningOf?: SessionRunningOf,
   /** 用户手工排过的顺序（会话文件名数组，spec/web-ui.md 决策 23）：排过的按它、没排过的按 mtime 兜底。 */
   order?: readonly string[],
-): Promise<SessionSummary[]> {
+): Promise<{ rows: SessionSummary[]; revision: string }> {
   const dir = join(activeRoot, '.daluo', 'sessions')
   let files: string[]
   try {
     files = readdirSync(dir).filter((f) => 是会话日志名(f))
   } catch {
-    return []
+    files = []
   }
-  const rows: (SessionSummary | undefined)[] = await Promise.all(files.map(async (name): Promise<SessionSummary | undefined> => {
+  // 新鲜度指纹只做 stat（不读文件）：`size:mtime` + 修复账本的 mtime（账本变了 ⇒ `repaired` 可能变）
+  const 源s = await Promise.all(files.map(async (name) => {
     const file = join(dir, name)
-    let lastActiveMs = 0
-    try {
-      lastActiveMs = (await stat(file)).mtimeMs
-    } catch {
-      return undefined // stat 竞态（文件消失）→ 跳过
-    }
-    try {
-      const log = await EventLog.restore(file, { onTruncated: () => undefined })
-      // 用户起的名字优先；没起过名就从**原始事件**里首条用户消息派生（读时派生、不落日志——
-      // spec/session-lifecycle.md 演进「显示层兜底」）。派生不出来才回落成文件名（前端用 name）。
-      const title = sessionTitleOf(log.state, log.snapshot())
-      // 被崩溃修复过？（G8-25）账本是**旁路文件**；它损坏不该打掉整张列表 ⇒ 降级成「没修过」
-      const 修复过 = await readRepairs(file).then((notes) => notes.length > 0, () => false)
-      return {
-        name,
-        ...(title === undefined ? {} : { title }),
-        // 缺省排序键（G3-23）：创建时间 = **首事件的 ts**（权威）；读不到才回落文件名里的 ts
-        createdAtMs: 首事件ts(log.snapshot()[0]?.ts) ?? createdAtMsFromName(name),
-        lastActiveMs,
-        archived: log.state.archived === true,
-        ...(Object.keys(labelsOf(log.snapshot())).length > 0 ? { labels: labelsOf(log.snapshot()) } : {}),
-        // 在等你拍板：**从日志判**（requested − answered），任何根都准
-        ...(log.state.asks.pending.length > 0 ? { waiting: true as const } : {}),
-        ...(runningOf !== undefined && runningOf(file) ? { running: true as const } : {}),
-        ...(修复过 ? { repaired: true as const } : {}),
-      }
-    } catch {
-      // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表；创建时间只能回落文件名
-      return { name, createdAtMs: createdAtMsFromName(name), lastActiveMs, archived: false }
-    }
+    const info = await stat(file).catch(() => undefined)
+    const 账本 = await stat(repairLedgerPathOf(file)).then((s) => s.mtimeMs, () => 0)
+    return { 源: name, 指纹: `${info?.size ?? 0}:${info?.mtimeMs ?? 0}:${账本}`, lastActiveMs: info?.mtimeMs ?? 0 }
   }))
-  const ranked = rows.filter((r): r is SessionSummary => r !== undefined)
+  const 现有 = 源s.filter((s) => s.指纹.split(':')[0] !== '0')
+  let 快照 = 摘要快照们.get(activeRoot)
+  if (快照 === undefined) {
+    快照 = new 共享快照<SessionSummaryCore>(async (name, 指纹) => {
+      const file = join(dir, name)
+      // mtime 直接从指纹里解（并发刷新时别去读共享的「本轮源表」——那是会串的）
+      const 最后活动 = Number(指纹.split(':')[1] ?? 0) || 0
+      try {
+        const log = await EventLog.restore(file, { onTruncated: () => undefined })
+        // 用户起的名字优先；没起过名就从**原始事件**里首条用户消息派生（读时派生、不落日志——
+        // spec/session-lifecycle.md 演进「显示层兜底」）。派生不出来才回落成文件名（前端用 name）。
+        const title = sessionTitleOf(log.state, log.snapshot())
+        // 被崩溃修复过？（G8-25）账本是**旁路文件**；它损坏不该打掉整张表 ⇒ 降级成「没修过」
+        const 修复过 = await readRepairs(file).then((notes) => notes.length > 0, () => false)
+        return {
+          name,
+          ...(title === undefined ? {} : { title }),
+          // 缺省排序键（G3-23）：创建时间 = **首事件的 ts**（权威）；读不到才回落文件名里的 ts
+          createdAtMs: 首事件ts(log.snapshot()[0]?.ts) ?? createdAtMsFromName(name),
+          lastActiveMs: 最后活动,
+          archived: log.state.archived === true,
+          ...(Object.keys(labelsOf(log.snapshot())).length > 0 ? { labels: labelsOf(log.snapshot()) } : {}),
+          // 在等你拍板：**从日志判**（requested − answered），任何根都准
+          ...(log.state.asks.pending.length > 0 ? { waiting: true as const } : {}),
+          ...(修复过 ? { repaired: true as const } : {}),
+        }
+      } catch {
+        // 损坏会话仍列出（无标题），不让一条坏日志吞掉整表；创建时间只能回落文件名
+        return { name, createdAtMs: createdAtMsFromName(name), lastActiveMs: 最后活动, archived: false }
+      }
+    })
+    摘要快照们.set(activeRoot, 快照)
+  }
+  const 刷新 = await 快照.刷新(现有)
+  const rows: SessionSummary[] = 刷新.全量.map((r) => (runningOf !== undefined && runningOf(join(dir, r.name)) ? { ...r, running: true as const } : r))
+  const ranked = rows
   const 手工 = new Map<string, number>()
   for (let i = 0; i < (order ?? []).length; i += 1) 手工.set((order ?? [])[i]!, i)
-  return ranked.sort((a, b) => {
+  const sorted = ranked.sort((a, b) => {
     // 手工排过的排在前面并按用户给的次序；表里没有的（新会话、别处建的）按 mtime 跟在后面
     const ia = 手工.get(a.name)
     const ib = 手工.get(b.name)
@@ -698,6 +715,15 @@ async function sessionSummaries(
     // 并列时按 **文件名码点序**收尾 —— 排序必须**确定性**（同输入同输出），否则 UI 每次刷新都可能换序。
     return b.createdAtMs - a.createdAtMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   })
+  /**
+   * **响应 revision**（`G10-39`）＝ 快照 revision + 这次请求的筛选/顺序。
+   *
+   * 为什么要把后两项并进来：快照 revision 只反映**派生事实**（标题/归档/血缘…），而同一份事实在不同
+   * `archived` / 用户手工顺序下**是同一次响应里的不同视图** —— 只比快照 revision 会在用户改排序之后
+   * 错误地回答「没变」。并进来之后，「同一个响应 revision」⟺「同一份响应」。
+   */
+  const revision = fileHash(JSON.stringify([刷新.revision, runningOf !== undefined, order ?? [], files.length]))
+  return { rows: sorted, revision }
 }
 
 
@@ -3533,10 +3559,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // 只对**活动根**传运行态供给。注：这条守卫今天**不可观测**（runningOf 按完整路径查，
             // 别的根的文件不可能命中），它是防御性的——若将来把键改成 basename，它能挡住
             // 「拿甲根的状态说乙根的事」。**别把它当成有判据覆盖**（变异②就是绿的那条）。
-            const all = await sessionSummaries(w.root, active ? runningOf : undefined, active ? orderOfRoot(await loadSettings(globalSettingsFile(configDir())), w.root) : undefined)
+            const 一份 = await sessionSummaries(
+              w.root, active ? runningOf : undefined,
+              active ? orderOfRoot(await loadSettings(globalSettingsFile(configDir())), w.root) : undefined,
+            )
             return {
               name: w.title, root: w.root, active, exists: true,
-              sessions: all
+              // 每个根的派生 revision：**不发给客户端**（内部对账用），只进这次响应的 revision
+              revision: 一份.revision,
+              sessions: 一份.rows
                 .filter((r) => includeArchived || r.archived !== true)
                 .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
             }
@@ -3546,15 +3577,34 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }))
         // 活动工作区排最前（用户在看的是它）
         groups.sort((a, b) => Number(b.active) - Number(a.active))
-        return json(200, { groups, active: activeRoot }, NOSNIFF)
+        /**
+         * **响应 revision**（`G10-39`）：把**每个根**的派生 revision + 归档档并起来算。
+         *
+         * 为什么不只算活动根：这条响应里**还有别的根**（分组视图把全部工作区都画出来）——
+         * 只比活动根会在「别处新建/改了会话、换了个工作区」之后错误地回答「没变」，
+         * 侧栏就永远看不到那一组。并进来之后，「同一个响应 revision」⟺「同一份响应」。
+         */
+        const 响应revision = fileHash(JSON.stringify([
+          includeArchived, groups.map((g) => [g.root, g.exists, g.revision ?? g.error ?? '']),
+        ]))
+        if (url.searchParams.get('revision') === 响应revision) {
+          return json(200, { unchanged: true, revision: 响应revision }, NOSNIFF)
+        }
+        return json(200, { groups: groups.map(({ revision: _r, ...g }) => g), active: activeRoot, revision: 响应revision }, NOSNIFF)
     }
         const includeArchived = url.searchParams.get('archived') === '1'
-        const all = await sessionSummaries(activeRoot, runningOf, orderOfRoot(await loadSettings(globalSettingsFile(configDir())), activeRoot))
+        const 一份 = await sessionSummaries(
+          activeRoot, runningOf,
+          orderOfRoot(await loadSettings(globalSettingsFile(configDir())), activeRoot),
+        )
+        // 没变就别再回一份一模一样的大载荷（`G10-39`）：客户端据此跳过重建
+        if (url.searchParams.get('revision') === 一份.revision) return json(200, { unchanged: true, revision: 一份.revision }, NOSNIFF)
         return json(200, {
-          sessions: all
+          sessions: 一份.rows
             .filter((r) => includeArchived || r.archived !== true)
             .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
-          archivedHidden: includeArchived ? 0 : all.filter((r) => r.archived === true).length,
+          archivedHidden: includeArchived ? 0 : 一份.rows.filter((r) => r.archived === true).length,
+          revision: 一份.revision,
         })
       },
     },

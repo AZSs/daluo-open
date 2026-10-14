@@ -1562,6 +1562,8 @@
     })
   }
 
+  // 上次拉到的会话列表 revision（`G10-39`）：服务端拿它判断「这份响应还是不是那一份」。
+  var sessionsRevision = null, sessionsRevisionArchived = null
   function loadSessions() {
     // **按工作区分组列**（spec/settings.md 决策 6）：活动根可写可点、别的根只读、
     // 点别的根的会话 = 先切根再打开（切完重载，靠会话记忆回到那一条）。
@@ -1571,7 +1573,12 @@
     var box0 = $('sessions')
     box0.textContent = ''
     box0.appendChild(el('div', 'sesspath', '正在加载会话…'))
-    return fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '')).then(function (r) { return r.json() }).then(function (j) {
+    // 增量拉取（`G10-39`）：带上上次拿到的响应 revision，服务端没变就直接说 unchanged。
+    // 只在与上次**同一档筛选**（showArchived）时带 —— revision 里含了筛选与顺序，换档必须重取。
+    var 带rev = sessionsRevision !== null && sessionsRevisionArchived === showArchived ? '&revision=' + sessionsRevision : ''
+    return fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '') + 带rev).then(function (r) { return r.json() }).then(function (j) {
+      if (j.unchanged === true) return // 没变 ⇒ 不动 DOM（列表还在原地，用户看到的是同一份）
+      if (typeof j.revision === 'string') { sessionsRevision = j.revision; sessionsRevisionArchived = showArchived }
       var box = $('sessions'); box.textContent = ''
       var groups = j.groups || []
       // 平铺视图（决策 63）：同一份数据拉直，不画分组头；搜索/正文命中两条路照旧走。

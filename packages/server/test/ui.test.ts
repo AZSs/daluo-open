@@ -144,7 +144,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("'/sessions/export?session='") // 导出（M2-13）
       expect(js).toContain("fetch('/chat'") // 发消息
       // 列会话（**按工作区分组** + 归档开关：缺省只要未归档的，`&archived=1` 连归档一起给）
-      expect(js).toContain("fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : ''))")
+      // 列会话（`G10-39` 起还带增量 revision：同一档筛选时才带 —— 换档必须重取）
+      expect(js).toContain("fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '') + 带rev)")
       // 审批条：ask/requested → 就地拍板（否则这一片就白接了 M2-12）
       expect(js).toContain("ev.type === 'ask/requested'")
       expect(js).toContain('showAsk')
@@ -798,7 +799,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(js).toContain("删除.textContent = '确认删除？（不可恢复）'")
       // 三个端点真的被调；归档开关真的改查询串
       for (const path of ['/sessions/rename', '/sessions/archive', '/sessions/delete']) expect(js).toContain(`'${path}'`)
-      expect(js).toContain("fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : ''))")
+      // 列会话（`G10-39` 起还带增量 revision：同一档筛选时才带 —— 换档必须重取）
+      expect(js).toContain("fetch('/sessions?grouped=1' + (showArchived ? '&archived=1' : '') + 带rev)")
       // 点外面 / Esc 收起菜单
       expect(js).toContain('function closeRowMenu')
     } finally {
