@@ -131,7 +131,8 @@ describe('tool 循环', () => {
     const types = log.snapshot().map((e) => e.type)
     // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
     // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；**只在首轮**——块不变就不重复追加）
-    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant', 'tool/result', 'message/assistant'])
+    // 2026-10-14 翻面：工具结果之前多一条 `tool/batch`（G8-33 批边界；记「哪些调用是一起跑的」）
+    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant', 'tool/batch', 'tool/result', 'message/assistant'])
     // fold 态 toolCalls 有结果
     expect(log.state.toolCalls.get('call_1')?.output).toBe('SECRET_CONTENT')
     await decision.fiber.dispose()

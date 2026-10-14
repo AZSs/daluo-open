@@ -99,3 +99,28 @@ sirius-base `maxParallelToolCalls ?? 4`（`loop/agent.ts:321`）——三家都�
 
 - **执行并行 + append 串行**是事件日志真相约束下的自然解：工具执行是过程态可并发，事件写入是真相必须有序。
 - 与 to-llm 映射配合：fold 后 toolCalls 按序有 output，回传 LLM 的 tool role 消息顺序不变。
+
+## 演进：批边界落日志（2026-10-14，`G8-33`）
+
+**缺口**：本片实现的是「**执行并行 + append 串行**」——而这恰好带来一个事后无法回答的问题：
+`mapWithConcurrency` 的**分组只活在内存里**，`tool/result` 是执行完**串行** append 的 ⇒
+「**哪些调用是一起跑的**」谁也答不上来（`daluo log` 里只有一串结果，看不出并发结构）。
+
+**落法**：一批并发调用跑完，append **一条** `tool/batch`（`spec/session-event.md` 的事件）：
+
+```
+{ type: 'tool/batch', ignorable: true, toolCallIds: [...], startedAt: '...', ok: N, failed: M }
+```
+
+三条口径：
+
+1. **一条就够**（低基数）：它记的是「调度事实」，不是进度流 —— 进度回调（`onToolCall`）
+   **有意不入日志**（那是高频直播类，上游 ZCode 也把它分到「只进 live 投影、不落盘」那一档）。
+2. **能力无关**：与模型/路由无关，只描述「这批是什么、什么时候开跑、成了几个」。
+   与各 `tool/result` 的 `ts` 一起看，就能分辨**真并发**（结果 ts 挨着 `startedAt`）与**排着跑**。
+3. **不进投影**（`fold` no-op，`ignorable: true`）：模型看不见它，也不该看见 —— 它是**给事后的人**看的
+   （`daluo log` 逐条列；Web 流的渲染器**显式申明不画**，理由：逐批一条会把对话挤满）。
+
+**判据**（`core/test/agent/parallel-tools.test.ts` +1）：一次两调用的批次 ⇒ **恰好一条** `tool/batch`、
+`toolCallIds` 与调用序一致、`ok=2` / `failed=0`、`ignorable` 为真、`startedAt` 可解析、
+**投影里不含它**。**变异 1/1 真红**（去掉 append ⇒ 判据红）。
