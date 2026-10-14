@@ -1,4 +1,4 @@
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +27,15 @@ const createdEvent: SessionEvent = {
   ts: '2026-09-07T00:00:00.000Z',
   type: 'session/created',
 }
+
+describe('落盘权限：真相日志与旁路账本都用 0600 建文件', () => {
+  it('appendEvent 新建的日志是 0600（不是吃 umask 的 0644）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'session.jsonl')
+    await appendEvent(file, createdEvent)
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+  })
+})
 
 describe('serializeEvent', () => {
   it('把事件序列化成一行 JSONL（末尾带换行）+ 行级 sha256 前 16 位', () => {
