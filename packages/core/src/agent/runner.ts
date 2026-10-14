@@ -9,6 +9,7 @@ import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../sessio
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { applyEssenceGate } from '../memory/essence-gate.ts'
+import { measureSync } from '../perf/slow.ts'
 import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -693,14 +694,18 @@ export class AgentRunner {
           const toolsForSubject: VerificationTools = { mutationTools: [WRITE_FILE, EDIT, MULTIEDIT], bashTool: BASH }
           const mutated = lastMutatedFiles(log.snapshot(), toolsForSubject)
           const files = [...new Set([...artifacts, ...mutated])]
-          const hashed: string[] = []
-          for (const file of files) {
-            try {
-              hashed.push(`${file}:${fileHash(readFileSync(file, 'utf8'))}`)
-            } catch {
-              // 文件不存在/不可读 → 跳过（不拿「空哈希」冒充指纹）
+          // 逐个读盘 + 哈希（同步）——文件多/大时是真会卡住的，包进慢操作探针（G8-31）
+          const hashed = measureSync('hashMutatedFiles', () => {
+            const out: string[] = []
+            for (const file of files) {
+              try {
+                out.push(`${file}:${fileHash(readFileSync(file, 'utf8'))}`)
+              } catch {
+                // 文件不存在/不可读 → 跳过（不拿「空哈希」冒充指纹）
+              }
             }
-          }
+            return out
+          })
           if (hashed.length === 0) return Promise.resolve({ artifacts: files })
           return Promise.resolve({ artifacts: files, hash: fileHash(hashed.sort().join('\n')) })
         },

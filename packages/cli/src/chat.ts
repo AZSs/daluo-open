@@ -18,7 +18,7 @@ import { interruptedCallsReport, renameSession, setArchived } from '@daluo/core/
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
-import { DEBUG_PREFIX, debugLine } from './debug-channel.ts'
+import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { describeConfig } from './debug-config.ts'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import type { SessionEvent } from '@daluo/core'
@@ -291,6 +291,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   const resume = await parseResume(argv)
   const streaming = !argv.includes('--no-stream') // G6：默认流式（--no-stream 关闭）
   const debug = argv.includes('--debug') // G8-09：调试通道（诊断走 stderr）
+  if (debug) enableSlowProbe() // 慢操作探针（G8-31）：与 run 同档，卡住时能点名
   const cwd = process.cwd()
   const ask = readlineChat({})
 

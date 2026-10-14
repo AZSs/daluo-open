@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { SessionEvent } from '@daluo/core'
+import { measureSync, resetSlowProbe, slowProbeThresholdMs } from '@daluo/core/internal'
 
-import { debugLine } from '../src/debug-channel.ts'
+import { DEBUG_PREFIX, debugLine, enableSlowProbe, SLOW_OP_DEBUG_DEFAULT_MS } from '../src/debug-channel.ts'
 
 /**
  * `--debug` 的调试通道（`TODO.md` 的 `G8-09`）：`spec/b1-cli.md` 演进节。
@@ -12,6 +13,37 @@ import { debugLine } from '../src/debug-channel.ts'
  */
 
 const 基 = { sessionId: 's', ts: '2026-10-13T00:00:00.000Z' } as const
+
+/** 同步忙等（探针只测同步段）。 */
+function busy(ms: number): void {
+  const end = Date.now() + ms
+  while (Date.now() < end) void 0
+}
+
+describe('慢操作探针的开关（G8-31，spec/perf-probe.md）', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    resetSlowProbe()
+  })
+
+  it('★ `--debug` 打开：阈值来自 DALUO_SLOW_OP_MS；产物走 stderr 且带 [debug] 前缀（不碰 stdout）', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    enableSlowProbe({ DALUO_SLOW_OP_MS: '5' })
+    expect(slowProbeThresholdMs()).toBe(5)
+    measureSync('x', () => busy(12))
+    const 写的 = err.mock.calls.map((c) => String(c[0])).join('')
+    expect(写的).toContain(`${DEBUG_PREFIX}慢操作 · x`)
+    expect(out, '探针绝不往 stdout 写（那会污染结构化输出）').not.toHaveBeenCalled()
+  })
+
+  it('坏值 / 缺省 ⇒ 100ms（既不是 0 也不是 NaN —— 配错了应该按缺省，不乱报）', () => {
+    enableSlowProbe({ DALUO_SLOW_OP_MS: 'abc' })
+    expect(slowProbeThresholdMs()).toBe(SLOW_OP_DEBUG_DEFAULT_MS)
+    enableSlowProbe({})
+    expect(slowProbeThresholdMs()).toBe(SLOW_OP_DEBUG_DEFAULT_MS)
+  })
+})
 
 describe('debugLine（纯函数）', () => {
   it('★ 压缩**降级**才出声：`rule-degraded` 报一行；正常规则兜底 / LLM 摘要 / 老事件都不报（G1-43）', () => {

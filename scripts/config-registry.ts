@@ -86,6 +86,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SESSION_MAX_COST', 用途: '本次 run 的成本上限（币种同定价表）', 缺省: '不设', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SESSION_MAX_TURNS', 用途: '本次 run 的轮次上限', 缺省: '200', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SKILL_ROOTS', 用途: '技能根目录（路径分隔符分隔）', 缺省: 'cwd + `~/.daluo/skills`', 落点: 'spec/skill.md' },
+  { 名: 'DALUO_SLOW_OP_MS', 用途: '同步热路径「慢操作探针」的阈值（ms；只在 `--debug` 下被读）', 缺省: '100', 落点: 'spec/perf-probe.md', 默认关的子系统: true },
   { 名: 'DALUO_SNAPSHOT', 用途: '文件态快照（自动打点）开关', 缺省: '开（`off` 关）', 落点: 'spec/workspace-rewind.md' },
   { 名: 'DALUO_VERIFY_MAX_MINUTES', 用途: '验证者时长上限（分钟）', 缺省: '10', 落点: 'spec/a2-plan-goal.md' },
   { 名: 'DALUO_VERIFY_MAX_TURNS', 用途: '验证者轮次上限', 缺省: '60', 落点: 'spec/a2-plan-goal.md' },

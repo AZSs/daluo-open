@@ -31,6 +31,7 @@ import {
   sinceLastAssistantMs,
 } from './cache-break.ts'
 import { isContextOverflowError } from '../llm/error-classify.ts'
+import { measureSync } from '../perf/slow.ts'
 import { usageCost } from '../session/pricing.ts'
 import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/scheduler/steps/plan-guard.ts'
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
@@ -164,10 +165,11 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       }
       // 工具结果的图 → 请求里的图像分片（spec/mcp-client.md 演进节）：每次重建都重算
       // （折态变了、压缩把某些 tool 结果遮蔽了，图也跟着变）。模型没声明视觉 ⇒ 一张都不发，只留说明。
-      const buildMessages = async (): Promise<ChatMessage[]> => [
-        systemMessage,
-        ...foldToLlmMessages(log.state, await planToolImages(log.state, { vision: llm?.supportsVision === true })),
-      ]
+      const buildMessages = async (): Promise<ChatMessage[]> => {
+        const 工具图片 = await planToolImages(log.state, { vision: llm?.supportsVision === true })
+        // 逐轮把**整段历史**投影成 provider 形状 —— 会话一大这就是同步热路径，包进慢操作探针（G8-31）
+        return [systemMessage, ...measureSync('foldToLlmMessages', () => foldToLlmMessages(log.state, 工具图片))]
+      }
       let chatMessages = await buildMessages()
 
       // 动态 context 块：**落日志**（spec/system-prompt.md 决策 7）。从前是每轮重建 + 插在「最后一个
@@ -351,12 +353,10 @@ if (log.state.planMode) {
       // 标记在这**之后**追加（`prompt/cache-break` 事件），只读这份「就要发出去的东西」的指纹，
       // 一个字都不改 `chatMessages`/`tools`/`systemContent`（判据：请求体与声明逐字相同）。
       // 且必须在**压缩之后**算：压缩本身就是一次「历史被重写」，那正是要归因的事之一。
-      const fingerprint = fingerprintPrompt({
-        system: systemContent,
-        tools,
-        model: llm.model,
-        messages: chatMessages,
-      })
+      // 指纹要把**整段历史** stringify 一遍（逐轮同步跑）——同属慢操作探针的观测面（G8-31）
+      const fingerprint = measureSync('fingerprintPrompt', () =>
+        fingerprintPrompt({ system: systemContent, tools, model: llm.model, messages: chatMessages }),
+      )
       // **先量后解释**（G1-54）：这里只算「相对上一轮指纹差在哪」并**攒着**，不落事件 ——
       // 指纹变了不等于缓存断了（改的部分可能落在新分块里、服务端照样全命中）。等 usage 回来，
       // 真降了才写断裂事件，把这份差异当**解释**带上。
