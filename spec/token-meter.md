@@ -275,3 +275,43 @@ var ctxSnap = null   // GET /tokens 的快照（含估算兜底与 baseline.kind
 - ⚠️ **会话内 `npm run check` 的 9 条红已逐条定性**：7 条本机**嵌套 seatbelt** 环境项 + 1 条
   `server.test.ts` 的 **409→404 前置 race**（HEAD 基线同红同断言）+ 2 条负载/broker 项；同一工作树的
   独立全量 `npx vitest run` 为 `3581 passed | 7 skipped` / **0 failed**。
+
+---
+
+# 演进（2026-10-14 第 107 批）：分项预算与前缀归因（`G1-36`/`G1-37`，只读核对）
+
+两条都是「前缀里**哪一块**花了多少、超了**砍哪一块**」这一族（来源：spica `engine/prompt-budget.ts:9-11`、
+Tianshu `prompt/prefix-budget.ts:1`）。本仓**不是没有**这两件事，而是**形状不同** —— 下面逐条写清
+「已在的那一半」与「缺的那一半 + 触发条件」。
+
+## `G1-36` 分项 prompt 预算 + 超限定向截断 —— 本仓有**两层硬上限**，缺的是「每分项配额」
+
+| 层 | 本仓现状（证据） |
+|---|---|
+| 动态上下文块 | `agent/context-block.ts` 的 `MAX_CONTEXT_BLOCK_CHARS = 4000`：**每块独立**标记 + 超限截断并注明 `…[附加上下文已截断]`（不是静默截） |
+| 工具结果 | `result-budget`（`G2-33`）：**统一字符预算** + 超限落盘换 `<persisted-output>` stub（绝对路径 + 头尾预览） |
+| 整体阈值 | `contextThresholdTokens = (window − reserve) − buffer(13k)`：超了走**压缩**（那是**全局**动作） |
+
+上游的形态是「先给每个分项配额（画像 1000 / 角色 2000 / 大纲 1500 / 检索 3000…），超了就**按优先级砍那一段**，
+且**砍法各不相同**（超 1000 ⇒ 去掉最长的 personality 字段；超 3000 ⇒ 每段 800→500 字）」。本仓**没有**
+「按分项（system / 工具 schema / 历史）各自配额」这一层 —— 今天只有整体阈值 + 逐块上限。
+**触发条件**：真出现「某一分项单独把窗口吃掉、其余分项还有余量」的现场。第一步是**量**（`daluo usage` 的
+`overheadChars` 只覆盖静态 system 正文，工具 schema 体量读侧扣不掉 —— 那是要补的第一格），再谈配额表；
+在那之前加一张配额表就是**没有消费方的旋钮**。
+
+## `G1-37` 前缀预算归因（brake/reference/tools/appendix 四类）—— 本仓有**两份投影**，切法不同
+
+上游把前缀拆成四类做归因报告。本仓的归因是**两份**、按「**谁会变**」切：
+
+- **账侧**（`session/token-meter.ts`）：`surfaceTokens` = 会话表层（`slice(1)`，与压缩阈值**同口径**）、
+  `surfaceDeltaTokens` = 相对锚点的**有符号**差额、`overheadTokens` = 静态 system、`baseline` 说明这份账是
+  **实测锚点**还是估算 ⇒ 分的是「静态开销 vs 会话表层 vs 相对锚点的增量」，**不是**上游那四类。
+  如实记：读侧扣不掉工具定义那块（日志不带工具定义全文，只带工具名清单与指纹）。
+- **断点侧**（`agent/cache-break.ts`）：`fingerprintPrompt` 把**每个工具**的 schema 拆**三段**
+  （`name/entry:description:parameters`）⇒ 断裂时报的是「**哪个工具的哪一半**变了」（`描述哪半变了`），
+  另有 `system` / `tools`（增删 + **顺序对调**）/ `model` / `history-rewritten` 逐条列出、不合并成一句「变了」。
+
+判据在 `core/test/agent/cache-break.test.ts`（逐工具单指纹 / 点名字段与**哪半** / 顺序对调 / 未具名条目 /
+增删 / 重写 / 切模型 / 多字段并报）+ `core/test/llm/cache-breakpoint.test.ts`（锚位只向前）。
+**触发条件**：真出现「命中掉了、两份投影却指不出是哪一块的账」的现场（典型：动态附录体量暴涨却与 system
+同档算进 `context/injected`）⇒ 那时按**实际量出来的那块**加一个归因格子，而不是照搬上游四类。

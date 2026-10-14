@@ -128,18 +128,23 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** 种一段历史：n 轮 user/assistant（每轮每边 width 字符）。 */
-async function seed(log: EventLog, turns: number, width: number): Promise<void> {
+/** 种一段历史：n 轮 user/assistant（每轮每边 width 字符）。`ts` 可指定（冷热判据要用到间隔）。 */
+async function seedAt(log: EventLog, turns: number, width: number, ts: string): Promise<void> {
   let seq = 0
   const push = async (event: Record<string, unknown>): Promise<void> => {
     seq += 1
-    await log.append({ sessionId: 's1', seq, ts: '2026-09-13T00:00:00.000Z', ...event } as SessionEvent)
+    await log.append({ sessionId: 's1', seq, ts, ...event } as SessionEvent)
   }
   await push({ type: 'session/created' })
   for (let i = 0; i < turns; i += 1) {
     await push({ type: 'message/user', content: `问${i}:${'u'.repeat(width)}` })
     await push({ type: 'message/assistant', content: [{ type: 'text', text: `答${i}:${'a'.repeat(width)}` }] })
   }
+}
+
+/** 既有用例的默认那一段（ts 固定在 2026-09-13 ⇒ 相对「现在」必然是**冷**的）。 */
+async function seed(log: EventLog, turns: number, width: number): Promise<void> {
+  return seedAt(log, turns, width, '2026-09-13T00:00:00.000Z')
 }
 
 describe('compactSession 真的过闸（候选产出之后、历史替换之前）', () => {
@@ -225,5 +230,46 @@ describe('compactSession 真的过闸（候选产出之后、历史替换之前�
     expect(verdict.committed).toBe(false)
     expect(verdict.reason, '回收 ≤ 0 ⇒ 连 force 也不提交').toBe('no-reclaim')
     expect(log.snapshot().some((e) => e.type === 'compaction/summary')).toBe(false)
+  })
+})
+
+/**
+ * `G1-33` 的收口判据：冷热守卫**在接线上是活的**。
+ *
+ * 纯函数那一层（`prefixCacheCold` / `shouldCommitReclaim`）早有判据，而**生产路径是否真把
+ * 「距上一条 assistant 的间隔」算出来喂进闸**一直没人钉 —— 这条接线断掉的表现是**静默**的：
+ * 一切照旧跑，只是「冷 ⇒ 只守绝对地板」那一支永远不再被走到（旧图/旧会话反而更常被拒）。
+ * 判据的做法是**同一份历史只换 ts**：冷 ⇒ 提交并如实说是靠冷过的；热 ⇒ 守相对地板、历史原样不动。
+ */
+describe('★ 冷热守卫的接线（G1-33）：间隔从日志算出来，真喂进闸', () => {
+  /** 一次回收：过**绝对**地板（≥2k token）、低于**相对**地板（<5%）——正是冷热那一支管的形态。 */
+  const 种出过绝对低于相对的历史 = async (log: EventLog, ts: string): Promise<void> => {
+    await seedAt(log, 240, 450, ts) // ≈ 218k 字符 ≈ 54k token
+    // 保留窗口贴着历史尾 ⇒ 只推出 20 条消息（≈2.3k token）⇒ 占比 ≈4%
+  }
+
+  it('★ 前缀**已冷**（末条 assistant 早于 5min 窗）⇒ 低于相对地板也提交，且判决明说是「靠缓存已冷」过的', async () => {
+    const log = await tempLog()
+    await 种出过绝对低于相对的历史(log, '2026-09-13T00:00:00.000Z')
+    const verdict = await compactSession(log, { keepMessages: 460, summary: '短摘要' })
+    const ev = log.snapshot()
+      .filter((e): e is Extract<SessionEvent, { type: 'compaction/reclaim' }> => e.type === 'compaction/reclaim')
+      .at(-1)
+    expect(ev, '裁决要留痕').toBeDefined()
+    expect(ev!.reclaimedTokens, '这条要落在「过绝对地板」那一档').toBeGreaterThanOrEqual(MIN_RECLAIM_TOKENS)
+    expect(ev!.reclaimRatio, '这条要落在「低于相对地板」那一档（不然测不到冷热支）').toBeLessThan(MIN_RECLAIM_RATIO)
+    expect(verdict.committed, '冷 ⇒ 前缀反正要重建，回收量小也是纯收益').toBe(true)
+    expect(verdict.reason, '不许冒充「回收够多」：如实说是靠冷过的').toBe('reclaim-cache-cold')
+  })
+
+  it('★ **同一份历史**、前缀还热（末条 assistant 就在刚才）⇒ 守相对地板、拒；历史逐条不动', async () => {
+    const log = await tempLog()
+    await 种出过绝对低于相对的历史(log, new Date().toISOString())
+    const before = log.snapshot().length
+    const verdict = await compactSession(log, { keepMessages: 460, summary: '短摘要' })
+    expect(verdict.committed, '热前缀：占比不够就是「花钱买负收益」').toBe(false)
+    expect(verdict.reason).toBe('below-reclaim-floor')
+    expect(log.snapshot().some((e) => e.type === 'compaction/summary'), '历史没被改写').toBe(false)
+    expect(log.snapshot().length, '只多了那一条裁决诊断').toBe(before + 1)
   })
 })
