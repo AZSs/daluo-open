@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7385,
-    "packages/server/src/server.ts": 4202,
+    "packages/server/src/server.ts": 4242,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1288,
     "packages/core/src/session/event/schema.ts": 1181,
@@ -182,6 +182,13 @@
       "from": 7378,
       "to": 7385,
       "reason": "G10-39：`loadSessions` 带上/消费列表 revision（+7 行：一处状态、一处带参、一处 `unchanged` 早退与记录 revision + 三行理由注释）—— 没变就不动 DOM。只在**与上次同一档筛选**时带 revision（换档必须重取）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/server.ts",
+      "from": 4202,
+      "to": 4242,
+      "reason": "G2-41（spec/session-export.md 演进节）`/sessions/export` 先预扫体积 + 诚实响应头：+40 行 = stat 预扫与 413 分支（含 `x-daluo-bytes` / `x-daluo-excluded` 两个头与「排除清单为什么是 none」那段理由）+ 流式读（`createReadStream` → `ReadableStream`）+ `DEFAULT_MAX_EXPORT_BYTES` 常量与可注入选项 `maxExportBytes`。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

@@ -11,7 +11,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join, basename, sep } from 'node:path'
@@ -181,6 +181,9 @@ export interface AnswerRequest {
   selected?: string[]
 }
 
+/** 会话导出缺省上限（64 MiB）：超过就该走「分段/外部工具」，而不是让服务端把整份拉进内存。 */
+export const DEFAULT_MAX_EXPORT_BYTES = 64 * 1024 * 1024
+
 export interface DaluoServerOptions {
   llm: LlmClient
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
@@ -206,6 +209,12 @@ export interface DaluoServerOptions {
   openExternal?: (spec: { command: string; args: string[] }) => Promise<void>
   /** 应用清单的根（macOS 三处；判据注入临时目录，避免依赖这台机器装了什么）。 */
   appRoots?: readonly string[]
+  /**
+   * 会话导出（`/sessions/export`）的**体积上限**（字节；缺省 64 MiB）。
+   * 超过 ⇒ **413 + 什么都不读**（`G2-41`：先预扫体积，别把一次导出变成一次内存事故）。
+   * **判据必须注入**（写一个真 64 MiB 的夹具是浪费）：同 `configHome` / `openExternal` 先例。
+   */
+  maxExportBytes?: number
   /**
    * 宿主平台（缺省 `process.platform`）。**上游也是可注入的事实**
    * （dsh `OpenInAppInternals.platform`：*Injectable platform facts for deterministic tests*）——
@@ -3915,19 +3924,50 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch (error) {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
-        let bytes: Buffer
+        /**
+         * **先预扫体积，再决定读还是拒**（`G2-41`，spec/session-export.md 演进节）。
+         *
+         * 此前是 `readFile(exportFile)` 一把梭：一份几百 MB 的会话会把**整个文件**拉进内存
+         * （并且把事件循环按住），而客户端还在傻等 —— 一次导出不该变成一次内存事故。
+         * 现在：`stat` 先看体积，超限直接 **413**（一个字节都不读），并把**原始体积**写进响应头
+         * （客户端据此知道「要导出的东西到底多大」，而不是只看到一句「太大了」）。
+         */
+        let 体积: number
         try {
-          bytes = await readFile(exportFile)
+          体积 = (await stat(exportFile)).size
         } catch (error) {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
-        return new Response(bytes, {
+        const 上限 = opts.maxExportBytes ?? DEFAULT_MAX_EXPORT_BYTES
+        if (体积 > 上限) {
+          return json(413, {
+            error: `会话文件 ${体积} 字节，超过导出上限 ${上限} 字节`,
+            // 413 的**词表码**是 `payload-too-large`（`spec/web-errors.md`；自己另造一个会被漏斗拦成 500）
+            code: 'payload-too-large',
+            bytes: 体积,
+            limit: 上限,
+          }, {
+            ...NOSNIFF,
+            // **原始体积**写进响应头：客户端/运维一眼看得出「有多大」（错误体里也有，头是给脚本的）
+            'x-daluo-bytes': String(体积),
+            // **排除清单**：单会话导出**没有任何排除项** —— 如实写 `none`，别让客户端去猜
+            // 「是没有排除，还是这家店不报排除」（`G2-41` 的原话要求「排除清单写进响应头」；
+            // 本仓的导出是**单文件**，没有多文件打包那份排除名单，如实标 `none`）
+            'x-daluo-excluded': 'none',
+          })
+        }
+        // 读用**流**（不是 `readFile`）：体积已过门，但仍不该为一次下载把整份塞进内存
+        const 流 = createReadStream(exportFile) as unknown as ReadableStream<Uint8Array>
+        return new Response(流, {
           status: 200,
           headers: {
             'content-type': 'application/x-ndjson; charset=utf-8',
             // 浏览器有了它才会当下载而不是当页面渲染
             'content-disposition': `attachment; filename="${basename(exportFile)}"`,
-            'content-length': String(bytes.byteLength),
+            'content-length': String(体积),
+            // 这两条在**成功**的时候也要有（脚本两端读同一组头，不必分叉）
+            'x-daluo-bytes': String(体积),
+            'x-daluo-excluded': 'none',
           },
         })
       },
