@@ -158,6 +158,14 @@
 
 ## 演进
 
+- 2026-10-14（**扫描根的假绿修复**）：`collectFiles` 原先写死 `ROOTS = ['packages', 'scripts']`（理由：
+  对齐站点闸的引用宇宙）。对着**别人的仓**这就不再是「收窄」而是「静默漏根」——给 ZCode（内核在
+  `apps/zcode-cli/packages/*`）建图时**漏掉 `apps/` 下约 2670 个 .ts**，于是「图里搜不到 ⇒ 上游没有」这类
+  证据**假绿**（本仓最忌讳的一类错）。修法：**缺省扫整个 `--root`**（跳过 `node_modules`/`dist`/`.daluo`/
+  点目录/`.d.ts` 不变），要限定引用宇宙时用新参数 `--roots=packages,scripts` **显式**收窄；`collectFiles`
+  与 `buildIndexFromFs` 都接了可选的 `roots`。判据：新增 2 条（`apps/`+`web/` 必须被收到 = **先红**；
+  显式 `roots` 只扫子树）。实测：ZCode **4804 → 7480 文件**（+2676）、本仓 **669 → 676**（+7 个根级
+  `vitest*.config.ts` / `fixtures/plugins/*.ts`，此前被漏）。
 - 2026-09-15：本文件建立（六家调研 + 站内两次真跑的缺口证据 + 分层与 schema 决策）。
 - 2026-09-15（**索引器落地**）：`scripts/code-graph.ts` 用 TS 编译器 API 抽导出符号 + 四种 import 边
   （static / 动态 `import()` / `require()` / `import type`），按源码位置排序（索引 diff 稳定），落盘在

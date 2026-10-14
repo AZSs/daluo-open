@@ -18,11 +18,14 @@ import * as ts from 'typescript'
 
 import { buildCodeGraph, type CodeGraphIndex, type CodeGraphImport, type ParsedFile } from '../packages/core/src/agent/code-graph.ts'
 
-/** 索引覆盖的目录（对齐站点闸的引用宇宙：`packages/` + `scripts/`）。 */
-const ROOTS = ['packages', 'scripts']
-
-/** 递归收集 .ts（跳过 node_modules/dist/.daluo 与 .d.ts —— 后者是声明，不是实现）。 */
-export function collectFiles(root: string): string[] {
+/**
+ * 递归收集 .ts（跳过 node_modules/dist/.daluo/点目录与 .d.ts —— 后者是声明，不是实现）。
+ *
+ * **默认扫整个根**（不是写死 `packages/` + `scripts/`）：写死的那版对着别的仓会**静默漏根**——
+ * 实测对 `ZCode`（内核在 `apps/zcode-cli/packages/*`）漏掉 `apps/` 下约 **2670 个 .ts**，
+ * 于是「图里搜不到 = 没有」这类证据**假绿**。要限定某个引用宇宙时用 `roots` 显式收窄。
+ */
+export function collectFiles(root: string, roots?: readonly string[]): string[] {
   const out: string[] = []
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -32,8 +35,7 @@ export function collectFiles(root: string): string[] {
       else if (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) out.push(relative(root, p).split('\\').join('/'))
     }
   }
-  for (const r of ROOTS) {
-    const abs = join(root, r)
+  for (const abs of roots && roots.length > 0 ? roots.map((r) => join(root, r)) : [root]) {
     if (existsSync(abs)) walk(abs)
   }
   return out.sort()
@@ -175,8 +177,10 @@ export function buildIndexFromFs(input: {
   out: string
   parse?: (path: string, content: string) => ParsedFile
   now?: string
+  /** 收窄扫描根（缺省 = 整个 `root`）；见 `collectFiles`。 */
+  roots?: readonly string[]
 }): { index: CodeGraphIndex; stats: { total: number; parsed: number; reused: number } } {
-  const paths = collectFiles(input.root)
+  const paths = collectFiles(input.root, input.roots)
   const fileSet = new Set(paths)
   const parse = input.parse ?? ((p: string, c: string) => {
     const parsed = extractFile(p, c)
@@ -216,8 +220,11 @@ function main(): void {
   }
   const root = resolve(arg('root') ?? '.')
   const out = resolve(arg('out') ?? join(root, '.daluo', 'index', 'code-graph.json'))
+  // `--roots=packages,scripts` 可把扫描收窄到指定子树（缺省扫整个 root）。
+  const rootsArg = arg('roots')
+  const roots = rootsArg ? rootsArg.split(',').map((r) => r.trim()).filter((r) => r.length > 0) : undefined
   const t0 = Date.now()
-  const { index, stats } = buildIndexFromFs({ root, out })
+  const { index, stats } = buildIndexFromFs({ root, out, ...(roots ? { roots } : {}) })
   const symbols = Object.values(index.files).reduce((n, f) => n + f.symbols.length, 0)
   const edges = Object.values(index.files).reduce((n, f) => n + f.imports.length, 0)
   const resolvedEdges = Object.values(index.files).reduce((n, f) => n + f.imports.filter((i) => i.resolved !== undefined).length, 0)
