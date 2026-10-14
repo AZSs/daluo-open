@@ -216,7 +216,10 @@ describe('AgentRunner enableSubagent E2E', () => {
     expect(subReport?.type === 'subagent/report' ? subReport.result : null).toContain('我不能再派子代理')
     // 子代理的 tool/result（未注册 subagent error）在主 log 里是看不到的（子独立 log）——主只见子最终 reply
     const mainResult = log.snapshot().find((e) => e.type === 'tool/result')
-    expect(mainResult?.type === 'tool/result' ? mainResult.output : null).toBe('我不能再派子代理，自己干完：SUBDONE')
+    // 子代理是**编排类**工具 ⇒ 结果带模型可见的耗时头（`G2-63`，spec/tool-registry.md 演进节）
+    const 正文 = String(mainResult?.type === 'tool/result' ? mainResult.output : '')
+    expect(正文, '派活是分钟级：模型该知道等了多久').toMatch(/^\[耗时 \d+(\.\d+)?s\]\n/)
+    expect(正文).toContain('我不能再派子代理，自己干完：SUBDONE')
     await decision.fiber.dispose()
   })
 })

@@ -157,7 +157,7 @@ describe('remote MCP 工具经 AgentRunner（真 demo http server + mock LLM）'
         expect(result.reply).toContain('远端回显成功')
         const log = await EventLog.restore(logFile)
         const echoRes = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e')
-        expect(echoRes?.type === 'tool/result' ? echoRes.output : null).toBe('agent 调 remote mcp')
+        expect(echoRes?.type === 'tool/result' ? echoRes.output : null).toContain('agent 调 remote mcp')
         await decision.fiber.dispose()
       } finally {
         await rm(dir, { recursive: true, force: true })

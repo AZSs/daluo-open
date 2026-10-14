@@ -135,7 +135,7 @@ describe('MCP stdio client（真进程）', () => {
       expect(result.reply).toContain('回显成功')
       const log = await EventLog.restore(logFile)
       const echoRes = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e')
-      expect(echoRes?.type === 'tool/result' ? echoRes.output : null).toBe('agent 调 mcp')
+      expect(echoRes?.type === 'tool/result' ? echoRes.output : null).toContain('agent 调 mcp')
       await decision.fiber.dispose()
     } finally {
       handle.close()
