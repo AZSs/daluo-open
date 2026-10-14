@@ -1390,7 +1390,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **G2-43 CJK 路径下递归删除（fs.rmSync 在中文路径静默不删）** —— 现状：无；来源：I§4#18、1
 - [ ] **G2-44 命令输出流式回显 + 单独 abort 某条命令** —— 现状：有（浅）D§1 abort 透传；无流式回显协议；来源：I#22、1
 - [ ] **G2-45 端口发现（进程树归属判定 + 基线固定为首次快照）** —— 现状：无；来源：I#19、I§4#8、1
-- [ ] **G2-46 tree-kill（杀整个进程组/进程树）** —— 现状：不确定；来源：I#21、1 ⚠️**已复核剔除**
+- [x] **G2-46 tree-kill（杀整个进程组/进程树）** —— **已落（2026-10-14 第 71 批：`spec/bash-background.md` 演进节 + `core/src/agent/process-group.ts`）**：⚠️ 原行尾的「**已复核剔除**」是**过时判断**，本片用探针证伪 —— 实测 `bash -c 'sleep 25 & sleep 25'` 以 400ms 超时跑，工具如实报 killed(timeout) 但**两个 sleep 都活着、PPID=1**。两处「只做一半」都不够：①只杀直接子进程（execFile 的 timeout）⇒ 孙进程全留；②只杀进程组 ⇒ zsh 的 job control 会把 `cmd &` 放进**另一个进程组**（实测 shell 在 pgid A、后台作业在 pgid B），且 shell 一死孙进程 re-parent 到 init、PPID 链断。**落法**：`detached` + **自己管截止时间**（先快照子孙：`ps -Ao pid=,ppid=` 自根 BFS）+ `SIGTERM` 全组与快照 pid + 宽限 250ms 后 `SIGKILL` 再来一遍；**正常退出不碰孙子**（`cmd &` 是有意为之）；抛出的 error 形状逐字不变（补 `killed`/`signal`、`code` 保持 null）⇒ 上层渲染与语义表零改动。判据 5 条（超时不留孤儿 / 中断不留孤儿 / **正常退出不碰故意后台化的** / **忽略 SIGTERM 的孙子也收得掉**（钉 SIGKILL 兜底）/ 子孙快照能手到孙进程）、**变异 4/4 真红**。**残余如实记**：不重定向的 `cmd &` 会吊住前台调用（管继承）——那一路归 `G2-18`；非 POSIX/取不到 ps ⇒ 退化成只杀组；daluo 自己被 SIGKILL 留下的孤儿归 `G2-47`。 —— 来源：I#21、1
 - [ ] **G2-47 孤儿进程「下次启动先收尸」（PPID=1 + 命令行特征 + cwd 归属三重判定，绝不按端口盲杀）** —— 现状：无；来源：I#20、I§4#9、1
 - [ ] **G2-48 沙箱拒绝的归因与自愈（裸报错 → 具名路径 → request_path_access 反灌白名单）** —— 现状：有（浅）D§3/§4 无后端时把裸跑写进 ask 决策文案；来源：E§3#16、E§1.2、1
 - [ ] **G2-49 工具面四档装配（minimal / frontend / full / taiyi）** —— 现状：不确定；来源：A§2.1、A§15#6、1
