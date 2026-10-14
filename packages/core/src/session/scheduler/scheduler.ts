@@ -62,7 +62,14 @@ export interface StepContext {
   extraSystem?: string
   /** 当前日期快照（会话锚定；经动态 context 块 kind=date 注入，跨轮字节稳定在 system 外）。 */
   date?: string
-  /** 工作区快照（cwd/gitStatus，可选；经动态 context 块 kind=workspace 注入）。 */
+  /**
+   * 工作区快照（cwd/gitStatus，可选；经动态 context 块 kind=workspace 注入）。
+   *
+   * `cwd` 的口径（`G3-43` 起明确）= **会话起点根**：本次 run 的 cwd，也是**权限边界**、
+   * 静态 env 节与计划文件目录的依据。**当前工作目录不在它里面**——那是会话状态，单一来源是
+   * 事件日志的 fold（`session/working-directory.ts` 的 `当前工作目录()`），每处消费时现取，
+   * 免得同一个值在快照与日志里各存一份（切过目录之后快照就过期了）。
+   */
   workspace?: { cwd?: string; gitStatus?: string }
   /** 自动相关记忆查询（装配方注入 store.recallRanked；request 以当前提问为 query，动态注入 kind=memory）。返回全量（去重 + limit 在 request-step）。 */
   autoRecall?: (query: string) => readonly { key: string; content: string }[]

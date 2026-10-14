@@ -26,6 +26,12 @@ export interface ToolPreExecution {
   meta?: ToolMetadata
   /** 计划模式（fold state.planMode 镜像）——plan 活跃时 policy 只读约束。 */
   mode?: 'plan' | 'normal'
+  /**
+   * **当前工作目录**（`G3-43`，fold state.workingDirectory 镜像；由 dispatch 从会话日志注入，
+   * 与 `mode` 同款：都取自 fold、都不由调用方手填）。policy 用它当**执行基点**——
+   * 相对路径按谁解析、bash 在哪跑；**权限边界不跟它走**（越界候选 fail-closed 落回边界根）。
+   */
+  工作目录?: string
 }
 
 /**

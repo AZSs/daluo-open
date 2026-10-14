@@ -1,11 +1,11 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7376,
+    "packages/server/src/ui/page.js": 7378,
     "packages/server/src/server.ts": 4152,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1274,
-    "packages/core/src/session/event/schema.ts": 1167,
+    "packages/core/src/agent/runner.ts": 1288,
+    "packages/core/src/session/event/schema.ts": 1181,
     "packages/core/src/terminal/session.ts": 819
   },
   "notes": [
@@ -127,8 +127,7 @@
       "from": 4151,
       "to": 4152,
       "reason": "G3-42 归档日志的压缩出口（spec/session-compression.md）：服务端的会话枚举改用单一来源 `是会话日志名()`（认 `.jsonl` 与 `.jsonl.zstd`），+1 行 import —— 否则压缩过的会话会从侧栏**静默消失**。走闸的正路显式入账，不静默上调。"
-    }
-    ,
+    },
     {
       "date": "2026-10-14",
       "file": "packages/core/src/session/event/schema.ts",
@@ -142,6 +141,33 @@
       "from": 7373,
       "to": 7376,
       "reason": "G8-33：Web 流渲染器为 tool/batch **显式表态「不画」**（+3 行 = 一行守卫 + 两行理由）—— 逐批一条会把对话挤满；它的可见面在 `daluo log`。这一步是**渲染覆盖门**逼出来的：新事件类型不表态就落到兜底、把内部 type 印给用户看。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1167,
+      "to": 1181,
+      "reason": "G3-43 会话工作目录（spec/session-working-directory.md）：新增事件类型 working-directory/change（cwd，+14 行 = 契约注释 + 字段 + union 行 + 类型导出）。**不标 ignorable**：它参与 fold（投影 state.workingDirectory），静默跳过一条会折出错的「当前目录」——契约注释里写明了这条判据。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1274,
+      "to": 1288,
+      "reason": "G3-43：装配侧三件 —— ①从 fold 播种当前工作目录（续跑会话带着上次的目录回来）②起点根/当前目录两个字段分开写（切目录不扩权限面）③注册 working_directory 工具（写入侧的唯一同步点：事件落日志后把快照的 cwd 挪一格）。+14 行（含注释与其理由；先落 +25、去掉「把当前目录也存进快照」那条弯路后收紧到 +14）。走闸的正路显式入账，不静默上调。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7376,
+      "to": 7378,
+      "reason": "G3-43：Web 流渲染器给 working-directory/change **表态「画」**（+2 行 = 一行 label + 一行理由）——切目录改的是此后命令的执行基点，读者要知道「从哪之后按新目录算」（同 session/model-changed 的先例）。这一步是**渲染覆盖门**逼出来的：新事件类型不表态就落到兜底、把内部 type 印给用户看。"
+    },
+    {
+      "date": "2026-10-14",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1299,
+      "to": 1288
     }
   ]
 }

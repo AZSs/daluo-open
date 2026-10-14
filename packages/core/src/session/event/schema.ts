@@ -774,6 +774,19 @@ export const SessionModelChangedSchema = BaseEventSchema.extend({
   model: z.string().min(1),
 })
 
+/**
+ * working-directory/change（`G3-43`，spec/session-working-directory.md）：会话工作目录切换。
+ * **为什么落日志**：切目录是「这条命令在哪个目录跑的」这类要能审计的事实；装在运行态里，
+ * 重放同一份日志就折不出同一份会话（违反「唯一真相 = 事件日志」）。元数据事件（同
+ * session/renamed / session/model-changed）：fold 投影 `state.workingDirectory` 最新值、
+ * **不进 messages**、compaction 不触碰。派生规则：**生效目录 = 它之前最后一条本条**。
+ * **只记目录本身**：边界根不在这里（它由本次 run 的 env.cwd 定）——切目录不扩权限面。
+ */
+export const WorkingDirectoryChangedSchema = BaseEventSchema.extend({
+  type: z.literal('working-directory/change'),
+  cwd: z.string().min(1),
+})
+
 export const SessionArchivedSchema = BaseEventSchema.extend({
   type: z.literal('session/archived'),
   archived: z.boolean(),
@@ -1090,6 +1103,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   SessionRenamedSchema,
   SessionModelChangedSchema,
   SessionArchivedSchema,
+  WorkingDirectoryChangedSchema,
   SessionLabelsSchema,
   CommandRunSchema,
   CommandDoneSchema,

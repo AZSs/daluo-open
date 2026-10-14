@@ -151,6 +151,18 @@ export interface FoldedSession {
   /** 会话内模型（session/model-changed 最新值；缺省 undefined = 用配置默认）。 */
   model?: string
   /**
+   * **当前工作目录**（`working-directory/change` 最新值；`G3-43`）。
+   * 缺省 undefined = 用**会话起点根**（本次 run 的 env.cwd）。**不进 messages**、
+   * compaction 不触碰（同 model/title/goal/todos）——它是会话状态，不是对话内容。
+   */
+  workingDirectory?: string
+  /**
+   * 那条切换事件的 **seq**（`G3-43`）：模型可见块用它当**新旧标记**——块的去重是按
+   * 「内容与最近 5 条相等或为其前缀」判的，切回一个**用过的**目录会产生内容相同的块而被吞掉
+   * （模型于是永远看不到「已经回来了」）。带 seq 的块必然与历史不同 ⇒ 每次真变更都有一条可见通知。
+   */
+  workingDirectorySeq?: number
+  /**
    * 会话内**权限档**（policy/profile 最新值；缺省 undefined = 用启动环境那一档）。
    * 两个写者（用户芯片 / agent 的 escalate）写同一个事件；"只能升"约束在工具那一侧。
    */
@@ -507,6 +519,12 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 会话模型（spec/session-model.md 决策 1）：最新值覆盖。元数据事件——不进 messages、
       // 不被 compaction 触碰（同 session/renamed/goal/todos 的既有处理）。
       state.model = event.model
+      return state
+    case 'working-directory/change':
+      // 会话工作目录（`G3-43`，spec/session-working-directory.md）：最新值覆盖，缺省 = 起点根。
+      // 同 model/title 的既有处理：元数据事件、不进 messages、compaction 不触碰。
+      state.workingDirectory = event.cwd
+      state.workingDirectorySeq = event.seq
       return state
     case 'session/archived':
       // 归档位（spec/session-lifecycle.md）：同一状态位的翻转（单类型带布尔，对齐 goal/set 的
