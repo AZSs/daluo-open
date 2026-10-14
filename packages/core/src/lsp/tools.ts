@@ -9,6 +9,7 @@ import type { Tool, ToolOutcome } from '../agent/tool.ts'
 import { LSP } from '../agent/tools/names.ts'
 import type { LspServerManager } from './manager.ts'
 import type { LspServer } from './manager.ts'
+import { formatDiagnosticsBlock } from './diagnostics.ts'
 
 /**
  * 「这一条失败是不是**进程没了**造成的」（`G2-59`）。**保守**：只认这几种具名形态
@@ -49,7 +50,12 @@ async function 带一次重启(server: LspServer, 做事: () => Promise<ToolOutc
   }
 }
 
-export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover'
+/**
+ * 操作面（`G2-57`/`G2-62`，spec/c3-lsp.md）：**跳转与引用那两件早已是工具面**，
+ * 缺的是「**按需问一次诊断**」—— 在此之前模型只在「自己刚写完一个文件」时被后置注入一次诊断
+ * （`applyPostExecuteDiag`），它**没法主动问**「这个文件现在有没有问题」（比如读别人的代码时）。
+ */
+export type LspOperation = 'documentSymbol' | 'goToDefinition' | 'findReferences' | 'hover' | 'diagnostics'
 
 export interface LspToolParams {
   operation: LspOperation
@@ -111,13 +117,13 @@ export function createLspToolFromManager(manager: LspServerManager): Tool {
     readOnly: true,
     pathScoped: true,
     description:
-      '代码理解查询（语言服务器）：documentSymbol（文件符号）/ goToDefinition / findReferences / hover。path 绝对路径；position 操作给 line（1 基）。',
+      '代码理解查询（语言服务器）：documentSymbol（文件符号）/ goToDefinition / findReferences / hover / diagnostics（这个文件现在的 error/warning）。path 绝对路径；position 操作给 line（1 基）。',
     parameters: {
       type: 'object',
       properties: {
         operation: {
           type: 'string',
-          enum: ['documentSymbol', 'goToDefinition', 'findReferences', 'hover'],
+          enum: ['documentSymbol', 'goToDefinition', 'findReferences', 'hover', 'diagnostics'],
           description: '要执行的查询',
         },
         path: { type: 'string', description: '目标文件绝对路径' },
@@ -132,6 +138,22 @@ export function createLspToolFromManager(manager: LspServerManager): Tool {
       if (!path) return { kind: 'error', message: 'lsp: 缺 path 参数' }
       const line = typeof input.line === 'number' ? input.line : 1
       const character = typeof input.character === 'number' ? input.character : 1
+      /**
+       * **按需诊断**（`G2-62`）：这条**不走** pick + 请求那一路 —— 它要的是「这个文件现在有没有问题」，
+       * 而诊断是 server **推**出来的（`publishDiagnostics`），不是我们问出来的。于是复用后置注入
+       * 那条同源的 `probeDiagnostics`（**同一个 manager**、同一个渲染函数），四档结果各说各的：
+       * 有诊断 ⇒ 块；干净 ⇒ `(无 error/warning)`；超时 ⇒ 明说「这次没拿到，别当成无问题」；
+       * 没配这个扩展名 ⇒ error 并指路。
+       */
+      if (operation === 'diagnostics') {
+        const 果 = await manager.probeDiagnostics(path, 2500)
+        if (果.kind === '未配置') return { kind: 'error', message: `lsp: 这个扩展名没有对应的语言服务器（${path}）—— 用 DALUO_LSP_SERVERS 显式配，或让它对上自动探测的标记文件` }
+        if (果.kind === '超时') return { kind: 'success', output: '（LSP 诊断超时：**这次没拿到** —— 别把它当成「无问题」）' }
+        if (果.kind === '失败') return { kind: 'error', message: `lsp diagnostics: ${果.原因}` }
+        if (果.kind === '未连接') return { kind: 'error', message: 'lsp diagnostics: 连接不在（server 未启动或已退出）' }
+        const 块 = formatDiagnosticsBlock(path, 果.diags.diagnostics)
+        return { kind: 'success', output: 块 === '' ? '(无 error/warning)' : 块 }
+      }
       const server = manager.pick(path)
       if (!server) return { kind: 'error', message: 'lsp: 未配置语言服务器' }
       try {
