@@ -1,0 +1,107 @@
+/**
+ * `daluo policy check '<command>'`：**权限预检**（`G6-16` 的 `execpolicy check` 对应物）。
+ *
+ * **为什么要有它**：权限判定分散在「档位 + 禁命令 + 规则 DSL + 逃逸门 + 沙箱」五步里，
+ * 用户（或模型自己）想知道「这条命令在我这个档位下会怎样」此前只能**真跑一次看结果**——
+ * 而真跑是有副作用的。这个命令是**只读预检**：用**与真实会话同一份装配**（同样的档位解析、
+ * 同样的内置禁命令与规则 DSL、同样的技能根只读白名单、同样挂沙箱）跑一遍判定，
+ * 把结论（allow / ask / deny）、理由、以及「会不会挂沙箱」如实打出来。
+ *
+ * **与真实会话的边界（如实写）**：①它只判 **bash** 命令这一条路（其它工具走各自的路径判定，
+ * 预检不覆盖）；②会话级升级（escalation）会改档位，预检按**当前 env/设置**的档位算；
+ * ③ask 只说明「会问人」，不代表人一定批准。
+ */
+import {
+  createPolicy,
+  skillRootsFromEnv,
+  type PolicyProfile,
+} from '@daluo/core/internal'
+import { parseProfileEnv } from './cli-shared.ts'
+import { EXIT } from './exit-codes.ts'
+
+const 档位们: readonly PolicyProfile[] = ['read-only', 'workspace', 'danger-full']
+
+/** 预检结果（纯数据，便于直测渲染）。 */
+export interface PolicyCheckResult {
+  cwd: string
+  profile: PolicyProfile
+  outcome: 'allow' | 'ask' | 'deny'
+  /** deny 的理由 / ask 的问句（allow 时为 undefined）。 */
+  detail?: string
+  /** allow 时：是否会给这次执行挂 OS 沙箱、以及沙箱形态。 */
+  sandbox?: { workspace: string; readOnly: boolean }
+}
+
+/** 渲染预检结论（人话；三态各自说清「接下来会发生什么」）。 */
+export function renderPolicyCheck(r: PolicyCheckResult): string {
+  const 头 = `权限预检：档位 ${r.profile} · cwd ${r.cwd}\n`
+  if (r.outcome === 'deny') {
+    return `${头}结论：**拒绝**（命令不会执行，也不会问人）\n理由：${r.detail ?? '(未给)'}\n`
+  }
+  if (r.outcome === 'ask') {
+    return `${头}结论：**需要用户确认**（ask）：${r.detail ?? '(未给)'}\n`
+      + '说明：批准与否由人决定（预检只说明「会问」）。\n'
+  }
+  const 沙箱 = r.sandbox === undefined
+    ? '（不挂沙箱：当前平台没有可用后端，或这条命令不需要）'
+    : `（会挂 OS 沙箱：workspace=${r.sandbox.workspace}${r.sandbox.readOnly ? '，只读档' : ''}）`
+  return `${头}结论：**放行**${沙箱}\n`
+}
+
+/**
+ * 跑一次预检。`args` = `daluo policy check` 之后的参数。
+ * 只读：不写日志、不起会话、不执行命令。
+ */
+export async function runPolicyCheckCommand(input: {
+  args: readonly string[]
+  cwd: string
+  env: Record<string, string | undefined>
+}): Promise<{ exitCode: number; out: string }> {
+  const [verb, ...余] = input.args
+  if (verb !== 'check') {
+    return { exitCode: EXIT.input, out: `daluo policy: 未知动作 ${verb ?? '(缺)'}（目前只有 check）\n用法：daluo policy check '<命令>' [--profile read-only|workspace|danger-full]\n` }
+  }
+  const 命令 = 余.find((a) => !a.startsWith('--') && a !== 取值(余, '--profile'))
+  if (命令 === undefined || 命令.trim() === '') {
+    return { exitCode: EXIT.input, out: `daluo policy check: 缺要预检的命令\n用法：daluo policy check 'rm -rf /'\n` }
+  }
+  const 指定 = 取值(余, '--profile')
+  if (指定 !== undefined && !档位们.includes(指定 as PolicyProfile)) {
+    return { exitCode: EXIT.input, out: `daluo policy check: --profile 只认 ${档位们.join(' | ')}（收到 ${指定}）\n` }
+  }
+  const profile = (指定 as PolicyProfile | undefined) ?? parseProfileEnv(input.env)
+  // **与真实会话同一份装配**（`cli-shared` 的 setupSession）：档位 + 技能根只读白名单 + 挂沙箱
+  const 技能根 = skillRootsFromEnv(input.env)
+  const policy = createPolicy({
+    cwd: input.cwd,
+    profile,
+    enableBashSandbox: true,
+    ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}),
+  })
+  const outcome = policy({
+    toolName: 'bash',
+    input: { command: 命令 },
+    meta: { shell: true },
+  } as unknown as Parameters<typeof policy>[0])
+  if (outcome.kind === 'deny') {
+    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, outcome: 'deny', detail: outcome.reason }) }
+  }
+  if (outcome.kind === 'ask') {
+    const 问 = (outcome as { question?: string; reason?: string })
+    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, outcome: 'ask', detail: 问.question ?? 问.reason }) }
+  }
+  const 允许 = outcome as { input?: { sandbox?: { workspace: string; readOnly?: boolean } } }
+  const 沙箱 = 允许.input?.sandbox
+  return {
+    exitCode: 0,
+    out: renderPolicyCheck({
+      cwd: input.cwd, profile, outcome: 'allow',
+      ...(沙箱 !== undefined ? { sandbox: { workspace: 沙箱.workspace, readOnly: 沙箱.readOnly === true } } : {}),
+    }),
+  }
+}
+
+function 取值(args: readonly string[], flag: string): string | undefined {
+  const i = args.indexOf(flag)
+  return i < 0 ? undefined : args[i + 1]
+}
