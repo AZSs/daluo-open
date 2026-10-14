@@ -300,8 +300,9 @@ describe('seatbelt 探针=生产 profile（flaky 归因翻出的分叉，2026-09
       return { status: 0 }
     })
     expect(ok).toBe(true)
-    expect(profile, '生产 profile——探针必须跑它，否则「探针过、真跑挂」的假可用').toContain('(deny file-write* (subpath "/etc"))')
-    expect(profile).toContain('(allow file-write* (subpath "/tmp"))')
+    // 路径按**解析后**形态（2026-10-14 真跑探针：未解析的 /etc、/var 是空转，见 postmortem/0002）
+    expect(profile, '生产 profile——探针必须跑它，否则「探针过、真跑挂」的假可用').toContain('(deny file-write* (subpath "/private/etc"))')
+    expect(profile).toContain('(allow file-write* (subpath "/private/tmp"))')
     expect(profile).toContain('(deny network*)')
   })
 

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -43,9 +43,11 @@ describe('buildSandboxProfile', () => {
     expect(profile).toContain('(allow file-write* (subpath "/Users/alice/work"))')
     // 禁写破坏面
     expect(profile).toContain('(deny file-write* (subpath "/Users"))')
-    expect(profile).toContain('(deny file-write* (subpath "/etc"))')
+    // **必须是解析后的形态**（2026-10-14 真跑探针）：`/etc`、`/var` 在 macOS 上是符号链接，
+    // SBPL 的 subpath 比对在解析之后 ⇒ 写未解析的形态是**空转**（该挡的挡不住）。
+    expect(profile).toContain('(deny file-write* (subpath "/private/etc"))')
     expect(profile).toContain('(deny file-write* (subpath "/System"))')
-    expect(profile).toContain('(deny file-write* (subpath "/var"))')
+    expect(profile).toContain('(deny file-write* (subpath "/private/var"))')
     // 禁网
     expect(profile).toContain('(deny network*)')
   })
@@ -95,7 +97,7 @@ describe('buildSandboxProfile', () => {
   it('对照：正常路径（空格 / 中文 / 点）照常生成，不误伤', () => {
     const p = buildSandboxProfile('/Users/alice/my repo/中文 目录')
     expect(p).toContain('(allow file-write* (subpath "/Users/alice/my repo/中文 目录"))')
-    expect(p).toContain('(deny file-write* (subpath "/etc"))')
+    expect(p).toContain('(deny file-write* (subpath "/private/etc"))')
   })
 
   it('★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了）', () => {
@@ -112,6 +114,24 @@ describe('buildSandboxProfile', () => {
 })
 
 describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () => {
+  it('★ 写黑名单必须用**解析后**的路径：/etc 与 /var 在 macOS 上是符号链接（2026-10-14 真跑探针）', () => {
+    const p = buildSandboxProfile('/Users/alice/work')
+    // 实测：`(subpath "/var")` 对 `/var/tmp/x` **挡不住**（SBPL 的 subpath 比对发生在解析符号链接之后，
+    // 真实路径是 /private/var/tmp/x）；`(subpath "/private/var")` 才挡得住。⇒ 解析后的形态必须在。
+    expect(p, '/private/var 那条才是真正生效的').toContain('(deny file-write* (subpath "/private/var"))')
+    expect(p, '/private/etc 同理').toContain('(deny file-write* (subpath "/private/etc"))')
+    // **空转的解析前形态一律不留**（本仓不留听着像防护的空转条目）：`/etc`、`/var` 在 macOS 上恒为空转。
+    expect(p).not.toContain('(deny file-write* (subpath "/var"))')
+    expect(p).not.toContain('(deny file-write* (subpath "/etc"))')
+    // **但用户自己的临时区必须豁免**：`$TMPDIR` = `/private/var/folders/<u>/.../T`，它按用户隔离、
+    // 本就是给临时文件用的（禁掉它连本仓测试与 git 都会瘸）。豁免必须**排在** deny /private/var **之后**。
+    // 豁免也必须是**解析后**的形态——`tmpdir()` 返回的 `/var/folders/...` 同样是符号链接路径
+    // （本片第一版就栽在这里：豁免规则自己空转 ⇒ `$TMPDIR` 仍被拒）。
+    const tmp = realpathSync(tmpdir())
+    expect(p).toContain(`(allow file-write* (subpath "${tmp}"))`)
+    expect(p.indexOf(`(allow file-write* (subpath "${tmp}"))`)).toBeGreaterThan(p.indexOf('(deny file-write* (subpath "/private/var"))'))
+  })
+
   it('sandbox 下写 /etc 被拒、workspace 内写成功、禁网', async () => {
     const ws = '/tmp' // 测试 workspace
 
@@ -124,6 +144,19 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
     const sys = await bashTool.run({ command: 'touch /etc/daluo_sb_x', cwd: ws, sandbox: { workspace: ws } })
     const sysText = sys.kind === 'success' ? (sys.output as string) : sys.message
     expect(sysText).toMatch(/denied|not permitted|operation not permitted/i)
+
+    /**
+     * **补一条只有沙箱才挡得住的**（上面那条 /etc 其实是普通 Unix 权限挡的 —— 非 root 写 /etc 本来就 EPERM，
+     * 所以它**证明不了沙箱生效**；这正是 2026-10-14 那次真跑探针的教训）。`/var/tmp` 是**世界可写**的，
+     * 普通权限拦不住它 ⇒ 只有黑名单真生效才会被拒。
+     */
+    const sysWritable = await bashTool.run({ command: 'touch /var/tmp/daluo_sb_probe_$$', cwd: ws, sandbox: { workspace: ws } })
+    const sysWritableText = sysWritable.kind === 'success' ? (sysWritable.output as string) : sysWritable.message
+    expect(sysWritableText, '世界可写的 /var/tmp 也被拒，才说明写黑名单真的生效').toMatch(/denied|not permitted|operation not permitted/i)
+
+    // **对照：用户自己的 $TMPDIR 仍可写**（豁免没把该开的也关掉 —— 否则 git/测试会在真机上报 EPERM）
+    const tmpOk = await bashTool.run({ command: `touch ${join(tmpdir(), 'daluo_sb_tmp_ok')}`, cwd: ws, sandbox: { workspace: ws } })
+    expect(tmpOk.kind, `$TMPDIR 写应放行，实际：${tmpOk.kind === 'error' ? tmpOk.message : ''}`).toBe('success')
 
     // 禁网：curl 无法解析
     const net = await bashTool.run({ command: 'curl -sS -m 3 https://example.com 2>&1 | head -1', cwd: ws, sandbox: { workspace: ws } })

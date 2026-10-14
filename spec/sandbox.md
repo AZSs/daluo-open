@@ -32,13 +32,21 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 ```
 (version 1)
 (allow default)
-(deny file-write* (subpath "/Users"))     # 禁写用户区
-(deny file-write* (subpath "/etc"))       # 禁写系统配置
+(deny file-write* (subpath "/Users"))          # 禁写用户区
+(deny file-write* (subpath "/private/etc"))    # 禁写系统配置（**解析后**形态，见下）
 (deny file-write* (subpath "/System"))
-(deny file-write* (subpath "/var"))
-(allow file-write* (subpath "<workspace>"))  # 允许写 workspace（**末条**：SBPL 后写覆盖）
+(deny file-write* (subpath "/private/var"))    # 系统状态区（**解析后**形态）
+(allow file-write* (subpath "<$TMPDIR 解析后>")) # 用户自己的临时区（按用户隔离）必须豁免
+(allow file-write* (subpath "<workspace>"))   # 允许写 workspace（**末条**：SBPL 后写覆盖）
 (deny network*)                          # 禁网
 ```
+
+- **规则里的路径必须是「解析符号链接之后」的形态**（2026-10-14 真跑探针，见「演进」节）：SBPL 的
+  `subpath` 比对发生在**解析之后**，而 macOS 的 `/etc`、`/var`、`/tmp` 都是指向 `/private/*` 的符号链接
+  ⇒ 规则里写未解析形态就是**空转**：对 deny 而言 = **该挡的没挡住**（实测 `(subpath "/var")` 下写
+  `/var/tmp/x` **成功**）；对 allow 而言 = 该放行的没放行。故 profile 一律用 `解析路径()` 出具。
+- **`$TMPDIR` 豁免是必须的**：它 = `/private/var/folders/<u>/.../T`，落在上面的 `/private/var` 之内；
+  它按用户隔离、本就是给临时文件用的（不豁免的话连本仓测试与部分 git 操作都会 `Operation not permitted`）。
 
 - **黑名单**而非白名单：只禁破坏面，不枚举 bash 依赖（白名单精确复杂易脆）。
 - workspace 写放行必须是**末条**：SBPL **后写覆盖**（同族规则后出现者胜出），故 allow workspace 必须在所有
@@ -642,3 +650,37 @@ HTTP 服务、库调用都经过 `assembleTools`），经 `env-scrub.ts` 的模�
 
 **边界（如实记）**：只按**变量名**摘、**不扫值**（值里含密钥的普通变量会过去）；放行清单是逃生门；
 **不拦**「已放行命令自己去读 `~/.aws/credentials`」——那是文件面，归本档位的文件栅栏。
+
+## 演进：写黑名单的**符号链接陷阱**（2026-10-14，真跑探针抓到）
+
+**缺陷对象**：黑名单里 `(deny file-write* (subpath "/etc"))` 与 `(subpath "/var")` 两条在 macOS 上
+**永不命中** —— SBPL 的 `subpath` 比对发生在**解析符号链接之后**，而 `/etc`、`/var` 都指向 `/private/*`。
+实测（真跑 `sandbox-exec`，同一份 profile）：
+
+| profile 条目 | 写 `/var/tmp/x` | 写 `/private/var/tmp/x` |
+|---|---|---|
+| `(deny file-write* (subpath "/var"))`（旧） | **成功** | **成功** |
+| `(deny file-write* (subpath "/private/var"))`（新） | 被拒 | 被拒 |
+
+**为什么一直没被发现**：旧判据写的是 `/etc/...`（`packages/core/test/agent/tools/sandbox.test.ts:145`），
+而 `/etc` 是 **root 所有**——非 root 用户写它本来就 `EPERM` ⇒ **判据被普通 Unix 权限满足**，
+证明不了沙箱生效（**假绿**：同族里最隐蔽的一种）。
+
+**修法（三处，都在 `packages/core/src/agent/tools/sandbox.ts`）**：
+1. 规则一律用**解析后**形态：`解析路径()`（`:537`）包住 workspace / `$TMPDIR` / `readOnlyRoots`；
+   `/private/etc`（`:572`）、`/private/var`（`:574`）替换掉两条空转规则；解析失败回落原串。
+2. **`$TMPDIR` 必须豁免**（`:575`）：它在 `/private/var/folders/<u>/.../T`，禁掉它连本仓测试与部分 git 操作
+   都会 EPERM。豁免排在 deny 之后（SBPL 后写覆盖）。
+3. **不留空转条目**：未解析的 `/etc`、`/var` 两条**删掉**——留着会给人「覆盖了两处」的错觉。
+
+**同一片里我自己又踩了一次**（如实记）：第一版豁免写的是 `tmpdir()` 的**未解析**形态
+（`/var/folders/...`）⇒ 豁免规则自身空转 ⇒ `$TMPDIR` 仍被拒（判据当场红）。教训：**这类陷阱对 deny 和
+allow 一视同仁**，「解析」要么全做、要么不做。
+
+**判据（`packages/core/test/agent/tools/sandbox.test.ts`）**：
+- `:117` 纯函数：解析后形态必须在、空转形态必须不在、`$TMPDIR` 豁免必须在且**排在 deny 之后**；
+- `:151-155` 真跑：写**世界可写**的 `/var/tmp/...` 必须被拒（这条只有沙箱能挡 ⇒ 才证明黑名单生效）；
+- `:157-159` 正控：`$TMPDIR` 写**必须放行**（防「把该开的也关掉」）。
+
+**变异（真跑）**：**M1** 把 `/private/var` 改回 `/var`（复原空转）⇒ **3 红**；
+**M2** 去掉 `$TMPDIR` 豁免 ⇒ **2 红**。还原后 15 条全绿。

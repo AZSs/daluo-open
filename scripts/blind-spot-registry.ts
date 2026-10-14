@@ -66,7 +66,7 @@ export const 盲区们: readonly 盲区记载[] = [
     类: '平台',
     挡住的: '**内核级约束的真跑**：沙箱内可执行、workspace 外不可写、网络不可用 —— 单个平台只跑得到它那一套后端',
     为什么此刻挡: '`SandboxKind` 有四种（含 `none`），但任何一台机器只有一套；本机是 darwin，`bwrap` 只能靠 CI ubuntu / 容器，而容器里 userns 常被禁（探针不过 ⇒ skip 而非红）',
-    触发条件: 'CI 上有允许 userns 的 linux runner 之后（届时把 `unshare` 也纳入真跑）',
+    触发条件: 'CI 上有允许 userns 的 linux runner 之后（届时把 `unshare` 也纳入真跑，**并核 Linux 侧 `--bind` 是否也有同形符号链接陷阱** —— macOS 侧那两条已经栽过，见 `postmortem/0002-seatbelt-subpath-symlink.md`）',
     落点: 'spec/test-blind-spots.md',
     条件形态: ['!isDarwin()', "process.platform !== 'darwin'", "process.platform !== 'linux'", '!hasActiveSandbox()'],
   },
