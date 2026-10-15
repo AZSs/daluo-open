@@ -15,7 +15,7 @@ import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-poin
 import { foldToLlmMessages } from './to-llm.ts'
 import { assertRequestRebuildable, 请求协议违规 } from './request-invariant.ts'
 import { planToolImages } from './tool-images.ts'
-import { compactSession } from '../session/compaction.ts'
+import { MAX_COMPACTIONS, compactOnce, keepForBudget, resetMemoryAfterCompaction } from '../session/compaction-policy.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
@@ -368,12 +368,12 @@ if (log.state.planMode) {
             estimateChars: estTokens,
           })
         let account = 账()
-        while (compacted < 3 && account.tokens > threshold) {
+        while (compacted < MAX_COMPACTIONS && account.tokens > threshold) {
           // reclaim 闸（G1-32）：候选回收不够时**不提交**（历史原样保留、等下个边界）——
           // 省几百 token 却炸掉热前缀是负收益。没提交就**别再压**：同一份历史再压一次只会得到同一结论，
           // 而每轮重复调用还会白烧摘要那次 LLM 调用。
-          const verdict = await compactSession(log, {
-            keepMessages: budget.keepMessages ?? 8,
+          const verdict = await compactOnce(log, {
+            keepMessages: keepForBudget(budget.keepMessages),
             // token 预算（`G1-53`）：条数是条数、预算是预算 —— 两者取小，防「一条大 tool result 顶满保留窗口」
             ...(budget.keepTokens === undefined ? {} : { keepTokens: budget.keepTokens }),
             summarize,
@@ -388,10 +388,7 @@ if (log.state.planMode) {
           account = 账()
         }
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
-        if (compacted > 0 && ctx.memorySession) {
-          ctx.memorySession.injected.clear()
-          ctx.memorySession.used = 0
-        }
+        if (compacted > 0) resetMemoryAfterCompaction(ctx.memorySession)
       }
 
       // 动态上下文块**不在这一步就地注入**（旧写法「纯进程内、前置到当前 user turn」已随决策 7 撤掉）：

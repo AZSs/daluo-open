@@ -6,7 +6,7 @@
  */
 import type { Step, StepContext, StepOutcome } from '../scheduler.ts'
 import type { EventLog } from '../../event-log.ts'
-import { compactSession } from '../../compaction.ts'
+import { DEFAULT_KEEP_MESSAGES, MAX_COMPACTIONS, MIN_KEEP_MESSAGES, compactOnce, keepForOverflowAttempt, resetMemoryAfterCompaction } from '../../compaction-policy.ts'
 
 export interface OverflowStepConfig {
   /** 命中后下一步（默认 compact）。 */
@@ -84,9 +84,9 @@ export function describeCompactionStop(stop: CompactionStop): string {
  */
 export function compactStep(config: CompactStepConfig = {}): Step {
   const next = config.next ?? 'request'
-  const maxCompactions = config.maxCompactions ?? 3
-  const baseKeep = config.keepMessages ?? 8
-  const minKeep = config.minKeepMessages ?? 2
+  const maxCompactions = config.maxCompactions ?? MAX_COMPACTIONS
+  const baseKeep = config.keepMessages ?? DEFAULT_KEEP_MESSAGES
+  const minKeep = config.minKeepMessages ?? MIN_KEEP_MESSAGES
   let compacted = 0 // 闭包计数挂在 step 实例：runner 每 run 新建 compactStep() → 等效 per-run 熔断；
   // 若跨 Scheduler/run 复用同一 step 实例会累积（勿复用——每 run 新实例是惯例）。
 
@@ -103,10 +103,10 @@ export function compactStep(config: CompactStepConfig = {}): Step {
       // 逐次减半。注：默认熔断 maxCompactions=2 时真实序列只有 [keep, keep/2]——minKeep 下限在
       // maxCompactions>=3 才可达（fail-loud 优先于降到 minKeep）。已知边界（审计 B）：极短会话
       // （消息数 <= keep）折叠不缩反增一条摘要——真实溢出多为长历史（m >> keep）无此问题，记录不特判。
-      const keep = Math.max(Math.floor(fromBudget / 2 ** (compacted - 1)), minKeep)
+      const keep = keepForOverflowAttempt(fromBudget, compacted, minKeep)
       // **force**（G1-32）：这条路是「已经撞了窗口 400 / 溢出」之后的紧急恢复——回收地板在这里放行，
       // 因为替代方案不是「省点缓存钱」而是「这一轮直接失败」。仍然拦「没变小」的候选（那种提交只动标记）。
-      const verdict = await compactSession(log, {
+      const verdict = await compactOnce(log, {
         keepMessages: keep,
         // token 预算（`G1-53`）：**这条路正是「压完仍撞窗口」的现场**，预算压在这里最有用
         ...(ctx.compactBudget?.keepTokens === undefined ? {} : { keepTokens: ctx.compactBudget.keepTokens }),
@@ -121,10 +121,7 @@ export function compactStep(config: CompactStepConfig = {}): Step {
       }
       // 压缩清场后重置自动记忆去重/预算（镜像 request-step 预算压缩路径的 reset）：溢出请求发送前
       // 已把 autoRecall facts 的 key 记入 injected，若不清，重发时被去重滤掉 → 本轮相关记忆丢失。
-      if (ctx.memorySession) {
-        ctx.memorySession.injected.clear()
-        ctx.memorySession.used = 0
-      }
+      resetMemoryAfterCompaction(ctx.memorySession)
       return { next, reason: `compacted-${compacted}` }
     },
   }

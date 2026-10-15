@@ -9,6 +9,7 @@ import {
   safeSideChannel,
   sideChannelWarn,
 } from '../../../src/session/storage/side-channel.ts'
+import { 去注释 } from '../../support/source-scan.ts'
 
 /**
  * 旁路记录绝不抛（`spec/side-channel-fail-safe.md`，`G3-32` / `G8-24`）。
@@ -41,20 +42,6 @@ function 列目录(相对目录: string): string[] {
   }
   走(join(仓根, 相对目录))
   return 出
-}
-
-/** 行级去注释：跳过整行注释、剥掉行尾注释（`http://` 这类带冒号的不剥）。 */
-function 去注释(源: string): string {
-  return 源
-    .split('\n')
-    .map((行) => {
-      const 首 = 行.trimStart()
-      if (首.startsWith('//') || 首.startsWith('*') || 首.startsWith('/*')) return ''
-      const 位 = 行.indexOf('//')
-      if (位 >= 0 && 行[位 - 1] !== ':') return 行.slice(0, 位)
-      return 行
-    })
-    .join('\n')
 }
 
 /**
