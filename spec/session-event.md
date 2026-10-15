@@ -239,6 +239,13 @@ const SessionCreatedSchema = BaseEventSchema.extend({
   「sessionId 与首个事件一致」，且两份活跃日志不能共享身份）——因跳过源的出生事件，重编号与源**逐条对齐**。
 - **加了字段也要老 fixture 仍绿**：`forkedFrom` 是 optional，不带它的 `session/created` 照样合法（零迁移）；
   加事件成员同理（union 变宽、既有成员不变）——这条由演进防线测试保证。
+- **未知字段在「复制」路径上保真**（2026-10-15，`spec/session-lifecycle.md` 决策 2 的同款落地）：
+  本仓的零迁移靠**新增可选字段**，而 zod 的 `z.object` 缺省是 **strip**（契约不认识的键被静默丢掉）——
+  于是**唯一的重写路径** fork 成了漏洞：用旧版 fork 新版写的日志，新字段在重新序列化那一刻消失。
+  口径：**读**（`loadEvents*`）仍以本版 schema 为准（不认识的不解释）；**复制**（`loadRawRecords`）交原始
+  记录，只重写身份字段与校验和 ⇒ 字节保真。判据见 `test/session/lifecycle.test.ts` 的「未知字段保真」。
+  边界：不做全局 `passthrough`（那会改掉每一次 parse 的语义与校验和/深比较的既有口径，实测波及 33 条判据）；
+  只把「复制」这一条语义单独钉住。
 
 ## 演进加入：审批/提问事件（ask/*，spec/ask-channel.md）
 

@@ -6,9 +6,17 @@
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1287,
     "packages/core/src/session/event/schema.ts": 1181,
-    "packages/core/src/terminal/session.ts": 819
+    "packages/core/src/terminal/session.ts": 819,
+    "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-15",
+      "file": "packages/core/src/session/storage/jsonl.ts",
+      "from": 0,
+      "to": 809,
+      "reason": "新巨石入账（首次越线）：fork 未知字段保真（spec/session-lifecycle.md 决策 2 / spec/session-event.md）。原文件 **799 行**（距红线只差 1 行），本次为「让复制语义拿得到原始记录」新增 `loadRawRecords` + `loadEventsDetailed` 的 `records` 返回字段 + 必要注释 ⇒ 809。**为什么必须加在这里**：会话日志的读循环（版本头/校验和/seq 单调/未知类型/schema 五道校验）只在 jsonl.ts 一处，复制语义要复用它就绕不开本文件；放到别处 = 第二份读实现（`spec/jsonl-io-discipline.md` 明禁的那种漂移）。**治本路径与触发条件**：本文件已顶到上限，下一次为本文件新增能力前先拆（候选切法 = 把 `readTailEvents` 那一段独立成模块，它自包含且已有自己的判据），拆完把本 ceiling 调回实测值。注释已按「代码从简、理由进 spec」压到最小。"
+    },
     {
       "date": "2026-10-14",
       "file": "packages/server/src/server.ts",
