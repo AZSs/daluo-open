@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { READ_ENTRIES, TRUTH_READ_PATHS, type ReadEntry } from '../../src/session/corruption-policy.ts'
+import { 去注释 } from '../support/source-scan.ts'
 
 /**
  * 读真相的路径 × 损坏策略守卫（`spec/corruption-policy.md`，`G3-38`）。
@@ -52,19 +53,6 @@ function 列目录(相对目录: string): string[] {
  * **偏保守** —— 只把明显是注释的行/尾去掉；宁可少去，也不误删代码
  * （所以注册表文件自身也不许出现「入口名 + 左括号」的写法）。
  */
-function 去注释(源: string): string {
-  return 源
-    .split('\n')
-    .map((行) => {
-      const t = 行.trimStart()
-      if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) return ''
-      const i = 行.indexOf('//')
-      if (i >= 0 && 行[i - 1] !== ':') return 行.slice(0, i)
-      return 行
-    })
-    .join('\n')
-}
-
 /**
  * 检测器：给定文件表与读源码 ⇒ `file → 该文件出现的读入口`（按 `READ_ENTRIES` 序）。
  *

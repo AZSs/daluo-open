@@ -15,7 +15,7 @@ import type { TeamService } from '../team/service.ts'
 import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN, COUNCIL_RECONVENE } from './names.ts'
 import { LEAD_NAME, TeamError } from '../team/service.ts'
 import { EventLog } from '../../session/event-log.ts'
-import { compactSession } from '../../session/compaction.ts'
+import { COUNCIL_KEEP_MESSAGES, compactOnce } from '../../session/compaction-policy.ts'
 import {
   aggregateCouncil,
   buildRebuttalPrompt,
@@ -478,7 +478,7 @@ function makeCompactSeats(deps: CouncilToolDeps): (authorities: readonly string[
         // **不 force**（G1-32 自审修正）：席位会话是**项目级持久、跨场复用**的（`runner.ts` 的
         // 「席位会话路径——项目级持久」），场末把它的历史头重写一遍，恰恰是在炸**下一场**要用的暖前缀
         // ——这正是 reclaim 闸要防的形状。故交给闸判：真值得（席位攒了足够多）才压，不值就原样留着。
-        await compactSession(log, { keepMessages: compactKeepMessages ?? 6 })
+        await compactOnce(log, { keepMessages: compactKeepMessages ?? COUNCIL_KEEP_MESSAGES })
       } catch {
         // 压缩失败静默：不影响裁决结果
       }

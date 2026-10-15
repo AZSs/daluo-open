@@ -526,3 +526,28 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 **变异 2/2 真红**：① 把 `cacheCold: prefixCacheCold(...)` 换成 `false` ⇒ 冷那半红；
 ② 把 `SERVER_CACHE_WINDOW_MS` 归零 ⇒ 热那半红。判据与读数的口径见 `spec/llm-transport.md` 的缓存节
 （服务端 TTL 保守取 5min：宁可当热，也不轻易越地板去炸一个还热的前缀）。
+
+## 演进：压缩策略的**单一来源**（2026-10-15，红线③的机械化）
+
+**缺陷（实测）**：`compactSession(` 有 **3 处**直接调用，各自带一份**硬编码缺省**：
+
+| 驱动路径 | 位置 | 原写法 |
+|---|---|---|
+| 预算主动压（发送前按 token 阈值） | `agent/request-step.ts` | `keepMessages: budget.keepMessages ?? 8`、`while (compacted < 3 …)` |
+| 溢出紧急压（撞窗口后的恢复） | `scheduler/steps/overflow.ts` | `?? 3` / `?? 8` / `?? 2` + 自算逐次减半 |
+| 议会**场末压**（席位会话折叠） | `agent/council/tools.ts` | `keepMessages: compactKeepMessages ?? 6` |
+
+同一个业务事实（「压完保留几条」「连续压几次熔断」「逐次减半的地板」）散成**三份值**（8 / 8 / 6），
+清场后的「自动记忆去重 + 累计预算」重置也写了**两遍**。改一处必漂 —— 这正是红线③
+「它们是 **Step**，不是 **if**」与「同一能力不许两处实现」共同要防的形状。
+
+**落法**：新 `packages/core/src/session/compaction-policy.ts` = 策略的单一来源：
+`MAX_COMPACTIONS` / `DEFAULT_KEEP_MESSAGES` / `MIN_KEEP_MESSAGES` / `COUNCIL_KEEP_MESSAGES`（具名，
+**有意不同**于缺省 8：席位会话项目级持久、跨场复用，压得更凶）+ `keepForBudget` /
+`keepForOverflowAttempt(base, attempt, floor)` / `resetMemoryAfterCompaction` / **唯一的引擎调用面
+`compactOnce`**。三条路径的**语义差异留在各自调用方**（带不带 LLM 摘要、要不要 `force`、是否逐次减半）
+—— 不合成一个函数，否则差异会变成隐藏参数。**行为不变**（值逐一对应搬迁）。
+
+**判据**：`test/session/no-hardcoded-loop-branch.test.ts` 的 **R2** 按处数钉住（引擎调用面 1 处、
+四个常量各定义 1 次）；受影响的 `session` + `council` + `scheduler` 面 **877 条判据全绿**（值未变，
+故既有行为判据无需改动）。红线③的机械闸与射程边界见 `spec/scheduler.md` 的演进节。
