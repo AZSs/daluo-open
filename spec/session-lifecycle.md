@@ -50,6 +50,14 @@
 - **为什么必须重写 sessionId（而不是逐字复制）**：`EventLog.append` 校验「sessionId 与首个事件一致」
   （防串 session）——复制段带旧 id、后续带新 id 会被拒；而保持旧 id 则两份**活跃**日志共享同一身份，
   ls / 搜索索引 / 续跑的身份语义全部崩坏。`sessionId` 是身份不是内容。
+- **复制取原始记录，不取 parse 后的 typed 事件**（2026-10-15，判据在 `test/session/lifecycle.test.ts` 的
+  「未知字段保真」）：`SessionEvent.parse` 会把契约**不认识**的字段剥掉（zod 缺省 strip），而 fork 的语义是
+  **复制**——拿 typed 事件重新序列化，等于用旧版 fork 新版写的日志时**静默丢字段**（同款纪律在设置文件那侧
+  早就有：`test/settings/settings.test.ts` 的「读到的未知键在写回后仍在」）。
+  实现走 `loadRawRecords`（与 `loadEventsDetailed` **同一套校验**：版本头 / 校验和 / seq 单调 / 未知类型 / schema），
+  复制时只重写 `sessionId`、剔除旧 `$sha256`（写侧按新内容重算，见 `serializeEvent`）。
+  **边界（如实记）**：保的是**字节**——本版契约不认识的字段**不进 fold 态**（本版不解释它，留给读得懂它的
+  那一版）；派生面（`snapshot()`）仍以本版 schema 为准。「字节保真」与「本版理解」是两件事，别互相冒充。
 - `--at <seq>` 缺省 = 源末条（fork 整个会话）；越界（<1 或 >末条 seq）fail loud。
 - **锚点必须落在回合边界上**（2026-09-15 补齐：实现与本文原先都只校验了范围，漏了上游这句限定词）：
   上游那个 verb 的 JSDoc 是 "Fork one cold-readable **completed-turn** prefix into a new Session"
@@ -69,7 +77,9 @@
   ② 两边 fold 态 `messages` 在该前缀上**等价**（用户视角重放等价）；
   ③ **首事件**带 `forkedFrom { file, seq, sessionId }`（`fold` 态 `forkedFrom` 同步在位）；
   ④ fork 之后向新会话 append 正常（不因 sessionId 被拒）；
-  ⑤ 新会话身份 = 新文件 basename（`s-<ts>.jsonl` → `s-<ts>`）。
+  ⑤ 新会话身份 = 新文件 basename（`s-<ts>.jsonl` → `s-<ts>`）；
+  ⑥ **未知字段保真**：源里本版 schema **不认识**的字段，经 fork 后仍在目标文件的**字节**里（读原始行可验）；
+     而本版 fold 态**不解释**它（`snapshot()` 里没有）——「字节保真 ≠ 本版理解」这条边界要有判据钉住。
 
 ### 决策 3：操作入口是 core 助手 + CLI 子命令，HTTP 端点推迟
 

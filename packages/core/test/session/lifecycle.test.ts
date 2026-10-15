@@ -1,4 +1,4 @@
-import { mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -171,6 +171,38 @@ describe('forkSession（spec 决策 2 四判据）', () => {
     expect(forked.state.forkedFrom).toEqual({ file: 's-src.jsonl', seq: atSeq, sessionId: 's-src' })
     //    身份取自新文件名（与主路径同一约定）——不再另铸一份
     expect(newId).toBe('s-fork')
+  })
+
+  it('★ 未知字段保真：源日志里本版契约**不认识**的字段，fork 后仍在（前向兼容不许在一轮 fork 里静默丢）', async () => {
+    const dir = await tempDir()
+    const sourceFile = join(dir, 's-future.jsonl')
+    // 手写一份「比本版契约新」的日志：已声明字段 + 一个本版 schema 不认识的字段。
+    // 为什么这条要紧：本仓的「零迁移」策略**依赖新增可选字段**（`spec/session-event.md`）——
+    // 而 fork 是「parse 后重新序列化」，zod 缺省把未知键**剥掉** ⇒ 字段在重写那一刻静默消失。
+    // 同款纪律在设置文件那侧已有判据（`test/settings/settings.test.ts` 的「读到的未知键在写回后仍在」）。
+    const 行 = [
+      JSON.stringify({ $daluoFormat: 1 }),
+      JSON.stringify({ sessionId: 's-src', seq: 1, ts: '2026-09-15T00:00:00.000Z', type: 'session/created' }),
+      JSON.stringify({
+        sessionId: 's-src', seq: 2, ts: '2026-09-15T00:00:01.000Z', type: 'message/user',
+        content: '第一问', futureField: 'KEEP',
+      }),
+      JSON.stringify({ sessionId: 's-src', seq: 3, ts: '2026-09-15T00:00:02.000Z', type: 'message/assistant', content: [{ type: 'text', text: '第一答' }] }),
+    ]
+    await writeFile(sourceFile, `${行.join('\n')}\n`)
+
+    const forked = await forkSession({
+      sourceFile,
+      newFile: join(dir, 's-fork.jsonl'),
+      now: () => '2026-09-15T01:00:00.000Z',
+    })
+
+    // ① 落盘字节里仍在（用户拿文件看得到的那一层）
+    const raw = await readFile(join(dir, 's-fork.jsonl'), 'utf8')
+    expect(raw, 'fork 是「复制前缀」：契约不认识的字段也得原样带过去').toContain('"futureField":"KEEP"')
+    // ② 而**本版契约不认识它** ⇒ 派生面（parse 后的 typed 事件）不解释它 —— **字节保真 ≠ 本版理解**。
+    //    这正是「零迁移」该有的口径：字段留给**读得懂它的那一版**，本版只负责别扔。
+    expect((forked.snapshot()[1] as Record<string, unknown>)['futureField']).toBeUndefined()
   })
 
   it('★ ④ fork 之后向新会话 append 正常（不因 sessionId 被拒）', async () => {

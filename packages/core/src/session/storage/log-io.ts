@@ -184,7 +184,10 @@ export const JSONL_LOGS: readonly JsonlLog[] = [
     file: 'packages/core/src/session/storage/jsonl.ts',
     pathSources: ['sessionsDirOf', 'makeNewSessionLogFile'],
     writeEntries: ['appendEvent', 'appendEvents'],
-    readEntries: ['loadEvents', 'loadEventsDetailed'],
+    // `loadRawRecords`（2026-10-15）：与 `loadEventsDetailed` **同一套校验**的读入口，交出 `$sha256` 已剔除的
+    // **原始记录**——给**复制语义**用（`forkSession` 复制前缀时保真本版契约不认识的字段）。登记进本表是
+    // 穷尽守卫逼出来的（`jsonl-logs.test.ts` 的 P「漏一条即红」）：它是会话日志的读入口，就得在这表态。
+    readEntries: ['loadEvents', 'loadEventsDetailed', 'loadRawRecords'],
     disciplines: {
       headerInSameWrite: true,
       singleWritePerAppend: true,

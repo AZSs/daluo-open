@@ -311,14 +311,14 @@ export async function repairTornTail(file: string): Promise<void> {
 export async function loadEventsDetailed(
   file: string,
   opts: LoadOptions = {},
-): Promise<{ events: SessionEventType[]; lastSeenSeq: number }> {
+): Promise<{ events: SessionEventType[]; lastSeenSeq: number; records: Record<string, unknown>[] }> {
   const tolerate = opts.tolerateTornTail ?? true
   let text: string
   try {
     // 压缩件按后缀解压（`G3-42`）：编码与格式正交 —— 下面这套「格式」解析一个字不用改。
     text = await 读会话文本(file)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0 }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0, records: [] }
     throw error
   }
 
@@ -350,6 +350,9 @@ export async function loadEventsDetailed(
   }
 
   const events: SessionEventType[] = []
+  /** 与 `events` 逐条对齐的原始记录（`$sha256` 已剔除）：**复制语义**用（`forkSession` 保真本版契约不认识的
+   * 字段——`SessionEvent.parse` 会 strip 掉它们）。对齐靠**同一个循环**同时 push，不是第二次解析。 */
+  const records: Record<string, unknown>[] = []
   // 「见到过」的最大 seq（含被跳过的 ignorable 事件）——下一个 seq 由它推，不由数组长度推（见函数头注释）。
   let lastSeenSeq = 0
   for (let i = startIdx; i < lines.length; i++) {
@@ -422,8 +425,15 @@ export async function loadEventsDetailed(
     }
     lastSeenSeq = parsed.seq
     events.push(parsed)
+    records.push(raw)
   }
-  return { events, lastSeenSeq }
+  return { events, lastSeenSeq, records }
+}
+
+/** 读**原始记录**（与 `loadEventsDetailed` 同一套校验）：**复制语义**用（fork 前缀保字节）。
+ * 理由、边界与判据见 `spec/session-lifecycle.md` 决策 2 与 `spec/session-event.md`。 */
+export async function loadRawRecords(file: string, opts: LoadOptions = {}): Promise<Record<string, unknown>[]> {
+  return (await loadEventsDetailed(file, opts)).records
 }
 
 /**

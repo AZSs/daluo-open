@@ -10,7 +10,7 @@ import { basename } from 'node:path'
 
 import { EventLog } from './event-log.ts'
 import { headSummaryText } from './branch-summary.ts'
-import { appendEvents, fileIdentity } from './storage/jsonl.ts'
+import { appendEvents, fileIdentity, loadRawRecords } from './storage/jsonl.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 
 /**
@@ -272,9 +272,22 @@ export async function forkSession(opts: ForkSessionOptions): Promise<EventLog> {
   // 复制源 `[2..atSeq]`——**跳过源的 `session/created`**（那是源会话的身份声明，不是我们的），
   // 逐事件只重写 `sessionId`。因跳过 1 条而重编号恰好与源逐条对齐（源 2..atSeq → 新 2..atSeq），
   // 于是「除 sessionId 外逐字段一致」可以逐条对拍。
-  const copied: SessionEventType[] = events
-    .filter((event) => event.seq >= 2 && event.seq <= atSeq)
-    .map((event) => ({ ...event, sessionId }))
+  //
+  // **复制取原始记录、不取 parse 后的 typed 事件**（2026-10-15）：`SessionEvent.parse` 会把契约不认识的
+  // 字段剥掉（zod 缺省 strip）⇒ 拿 typed 事件重新序列化 = 用旧版 fork 新版写的日志时**静默丢字段**。
+  // fork 的语义是「复制前缀」，那就连本版读不懂的字节一起复制（`loadRawRecords` 与 `restore` 同一套校验：
+  // 版本头 / 校验和 / seq 单调 / 未知类型 / schema 一条不少）。
+  const records = await loadRawRecords(opts.sourceFile)
+  const copied = records
+    .filter((record) => {
+      const seq = record['seq']
+      return typeof seq === 'number' && seq >= 2 && seq <= atSeq
+    })
+    .map((record) => {
+      // 旧校验和必须剔除：`appendEvents` 会按**新**内容重算 `$sha256`（留着它等于把新行标成旧指纹）。
+      const { $sha256: _旧校验和, ...rest } = record
+      return { ...rest, sessionId }
+    })
   // 分支摘要（spec/session-tree.md 决策 2）：**只在源于切割点之后还有内容时**才有「被放弃路径」。
   // 注入位置 = **复制前缀之后**（新会话的最后一条，seq = atSeq+1）——于是「源 [2..atSeq] 与源逐条对齐」
   // 这条既有判据（决策 2 判据①）**原样成立**（摘要只是尾部多一条），且语义对：摘要出现在「你接着走之前」。
@@ -290,7 +303,10 @@ export async function forkSession(opts: ForkSessionOptions): Promise<EventLog> {
           abandoned: { sessionId: first.sessionId, file: basename(opts.sourceFile), fromSeq: atSeq },
         }]
       : []
-  await appendEvents(opts.newFile, [created, ...copied, ...trailing])
+  // `copied` 的类型层是「原始记录 + 重写的 sessionId」：它**已经**过 `loadRawRecords` 的同一套校验
+  // （含 schema），只是类型上还带着本版契约不认识的字段 ⇒ 这里的断言表达的是「校验已过 + 可能多字段」，
+  // 不是绕过检查（`appendEvents` 仍逐条过体积上限并重算 `$sha256`）。
+  await appendEvents(opts.newFile, [created, ...(copied as unknown as SessionEventType[]), ...trailing])
   // restore 而非手工构造：读回即校验（seq 链 / schema / 重放），且带回文件身份供后续 append。
   return EventLog.restore(opts.newFile)
 }
