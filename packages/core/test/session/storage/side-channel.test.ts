@@ -57,7 +57,17 @@ function 去注释(源: string): string {
     .join('\n')
 }
 
-/** 写盘调用点检测器：**带左括号**才算（`writeFileSync` / 纯字符串不算）。 */
+/**
+ * 写盘调用点检测器：**带左括号**才算（`writeFileSync` / 纯字符串不算）。
+ *
+ * **口径（别读大）**：它只认一次性写 API —— `writeFile` / `appendFile` / `createWriteStream`。
+ * `open()` + `handle.write` 形态的写**有意不在面内**（`log-io.ts`、`jsonl.ts:204` 那类句柄写），
+ * 理由与替代管控写在 `spec/side-channel-fail-safe.md` 决策 4 + 「边界」：检测面**如实标小**，
+ * 句柄写的 fail loud 由反向判据钉住（`side-channel-degrade.test.ts` 的「真相写失败仍 fail loud」）。
+ * ⇒ 本检测器的「双向穷尽」是**在这个口径内**的穷尽，不是「所有落盘写法都被覆盖」。
+ * （2026-10-15 加这段：一次独立审计把它读成「闸宣称覆盖全部写盘却漏了最要紧那条」——
+ * 面确实标小了，但小得有声明、有理由、有替代管控，不是隐形漏洞。）
+ */
 const 写盘正则 = /\b(?:writeFile|appendFile|createWriteStream)\(/g
 
 function 检测写盘(文件表: readonly string[], 读: 读源码): Map<string, number> {
