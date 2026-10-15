@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
-import { LlmClient, type ChatMessage } from '../../src/llm/client.ts'
-import { attachReasoningToLastToolTurn } from '../../src/agent/to-llm.ts'
+import { LlmClient } from '../../src/llm/client.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
 
 /**
@@ -128,31 +127,7 @@ describe('思考模式：带工具调用的助手轮要把 reasoning_content 回
   }, 60_000)
 })
 
-describe('挂载口径（纯函数）：只挂给**最后一条**带工具调用的助手轮，且不改入参', () => {
-  const toolCall = [{ id: 'c1', type: 'function' as const, function: { name: 'read_file', arguments: '{}' } }]
-  it('★ 挂到**最后一条**带 tool_calls 的 assistant；纯文本轮不动；空/未定义则原样返回', () => {
-    const 消息: ChatMessage[] = [
-      { role: 'user', content: 'u1' },
-      { role: 'assistant', content: null, tool_calls: toolCall },
-      { role: 'tool', tool_call_id: 'c1', content: 'r1' },
-      { role: 'assistant', content: '我先说一句。' }, // 纯文本轮：不该被挂
-      { role: 'assistant', content: null, tool_calls: [{ ...toolCall[0]!, id: 'c2' }] },
-      { role: 'tool', tool_call_id: 'c2', content: 'r2' },
-    ]
-    const 挂后 = attachReasoningToLastToolTurn(消息, '最新一轮的想法')
-    expect(挂后[4], '挂在最后一条工具轮上').toMatchObject({ reasoning_content: '最新一轮的想法' })
-    expect((挂后[1] as { reasoning_content?: string }).reasoning_content, '更早的工具轮**不该**被挂').toBeUndefined()
-    expect((挂后[3] as { reasoning_content?: string }).reasoning_content, '纯文本轮不该被挂').toBeUndefined()
-    expect((消息[4] as { reasoning_content?: string }).reasoning_content, '不许改入参（原数组原样）').toBeUndefined()
-    // 空/未定义 = 不回传（别给 provider 塞一个空字段冒充「回传过了」）
-    expect(attachReasoningToLastToolTurn(消息, undefined)).toBe(消息)
-    expect(attachReasoningToLastToolTurn(消息, '')).toBe(消息)
-    // 没有工具轮时原样返回
-    expect(attachReasoningToLastToolTurn([{ role: 'user', content: 'x' }], '有想法')).toEqual([{ role: 'user', content: 'x' }])
-  })
-})
-
-
+describe('思考模式回传（真 runner + 假 provider；spec/llm-transport.md 演进3）', () => {
   it('★ 两轮工具回环：每一轮回传的都是**最新那一轮**的思维链（不是最早的）', async () => {
     const dir = await tempDir()
     process.env.HOME = join(dir, 'home')
@@ -238,6 +213,7 @@ describe('挂载口径（纯函数）：只挂给**最后一条**带工具调用
     expect(上轮!.reasoning_content, '续跑时从**日志**里把它带回给 provider').toBe('上一轮（上次进程）留下的推理')
     await decision.fiber.dispose()
   }, 60_000)
+})
 
 /** 读日志原始字节（判据用，别经 fold）。 */
 async function EventLogRaw(file: string): Promise<string> {

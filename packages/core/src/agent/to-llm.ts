@@ -165,34 +165,17 @@ export function foldToLlmMessages(
 }
 
 /**
- * 把上一轮的思维链挂回**最后一条带工具调用的 assistant 消息**（spec/llm-transport.md 演进3）。
- *
- * 为什么是「最后一条带 tool_calls 的」：provider 要的是**它自己刚产出的那一轮**（思考模式下
- * 「带工具调用的助手轮」必须把 `reasoning_content` 回传），而历史里更早的轮次没有思维链可回传
- * （我们**不落日志**，决策 Q1）——它们也对不上「provider 只认它见过的推理」这件事。
- * 纯函数、不改入参（判据直接喂真消息数组）。
- */
-export function attachReasoningToLastToolTurn(
-  messages: readonly ChatMessage[],
-  reasoning: string | undefined,
-): readonly ChatMessage[] {
-  if (reasoning === undefined || reasoning === '') return messages
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const m = messages[i]
-    if (m !== undefined && m.role === 'assistant' && m.tool_calls !== undefined && m.tool_calls.length > 0) {
-      const out = messages.slice()
-      out[i] = { ...m, reasoning_content: reasoning }
-      return out
-    }
-  }
-  return messages
-}
-
-/**
  * 把**这一条 assistant 事件自己的**思维链分片挂上去（spec/llm-transport.md 演进3）。
  *
  * 只有**带工具调用的助手轮**才挂：provider 要回传的是「思考模式下那轮工具调用」的推理；
  * 纯文本轮挂上去没有依据（上游未要求），还会让请求体变大。
+ *
+ * **口径是「每一轮各自挂自己的」，不是「只挂最后一轮」**（2026-10-15 收口）：思维链自 2026-09-16
+ * 改判后**落日志**（每条助手轮自带 `reasoning` 分片），跨进程续跑时更早的轮次同样拿得到自己的推理；
+ * 只挂最后一轮会让「带工具回用的历史轮次」缺字段——上游在思考模式下判它 400。
+ * 此处曾经有过一个 `attachReasoningToLastToolTurn`（只挂最后一轮）+ 它自己的单测，两者断言的语义
+ * 与本函数**相反**且已无生产调用点 ⇒ 已删除，别照它改回来（判据见
+ * `test/agent/thinking-roundtrip.test.ts` 的「更早那轮**也**回传它自己的」）。
  */
 function withReasoningPart<T extends ChatMessage>(message: T, parts: readonly ContentPart[]): T {
   if (message.role !== 'assistant' || message.tool_calls === undefined || message.tool_calls.length === 0) return message
