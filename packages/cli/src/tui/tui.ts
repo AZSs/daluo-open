@@ -23,9 +23,11 @@ import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { resolveResumeAcrossWorktrees } from '../resume.ts'
 import { listSessions } from '../ls.ts'
+import { usageForLog } from '../usage.ts'
 import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
 import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
 import type { DialogItem } from './dialog.ts'
+import type { UsageFacts } from './usage-panel.ts'
 import { anchorChoices, rewindExtra, sessionChoices } from './sessions.ts'
 import { compactNow, type CompactResult } from './compact.ts'
 import { readMessageIndex, readSession } from './resume.ts'
@@ -301,6 +303,25 @@ export async function tuiChat(argv: string[]): Promise<void> {
     return { ok: true, path: settingsFile }
   }
   /**
+   * 读本会话的账（刀25 `/cost` `/context`）：**派生自会话日志**（`usageForLog` = `replayFile` + core 的
+   * `sumUsage` / `costForEvents` / `measureSessionTokens`），与 `daluo usage` 一行不差——同一语义不另算一份。
+   *
+   * 为什么不拿壳里那些实时读数凑：壳的 token 只活在这个进程里（重启就没了）、壳的金额是**每一轮的**
+   * 预算态（core 每次 `run()` 新建 `BudgetState`）。会话级的账只有日志知道，所以问日志。
+   * 日志损坏时 `usageForLog` 给一份 `corrupt` 报告（全 0 且没有费用）——那就照它说，不编。
+   */
+  const 读用量 = async (): Promise<UsageFacts> => {
+    const r = await usageForLog(当前.logFile, undefined, s.pricing)
+    return {
+      累计: { requests: r.requests, withUsage: r.withUsage, promptTokens: r.promptTokens, completionTokens: r.completionTokens, totalTokens: r.totalTokens, ...(r.cachedTokens !== undefined ? { cachedTokens: r.cachedTokens } : {}), ...(r.reasoningTokens !== undefined ? { reasoningTokens: r.reasoningTokens } : {}) },
+      ...(r.cost !== undefined ? { 费用: r.cost } : {}),
+      ...(r.tokens !== undefined ? { 压力: r.tokens } : {}),
+      残尾: r.truncated === true,
+      定价已配: s.pricing !== undefined,
+    }
+  }
+
+  /**
    * 正在跑的压缩（刀17e `/compact`）。
    *
    * **为什么得留住它**：压缩会 `await` 一次 LLM 摘要请求（几秒级），而那期间用户完全可能再提交一句话——
@@ -347,7 +368,20 @@ export async function tuiChat(argv: string[]): Promise<void> {
         onToolCall,
         onToolResult,
       })
-      return { reply: r.reply, usage: r.usage, ...(r.cost !== undefined ? { cost: r.cost } : {}) }
+      /**
+       * 金额（刀25 改口径）：core 给的 `r.cost` 是**这一轮**的（`BudgetState` 每次 `run()` 新建）——
+       * 拿它当状态栏的「花了多少」会与 `/cost` 面板的会话合计对不上（同一个词两个数，最难查）。
+       * 所以这里改成问日志要**会话累计**：`/cost` 与状态栏由此**天然一致**（一处读数、两处显示）。
+       * 没配定价 ⇒ 两边都没有金额（core 也不给 `r.cost`），一致地「不报」而不是一致地报 0。
+       */
+      const 账 = r.cost === undefined ? undefined : await usageForLog(当前.logFile, undefined, s.pricing)
+      return {
+        reply: r.reply,
+        usage: r.usage,
+        ...(账?.cost !== undefined
+          ? { cost: { total: 账.cost.total, currency: 账.cost.currency } }
+          : {}),
+      }
     } catch (error) {
       失败 = true
       throw error
@@ -553,7 +587,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   外提示(摆标题(false))
   const { unmount } = render(
     createTuiApp({
-      meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens },
+      meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens, compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens } },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
       info: infoOf(),
@@ -572,6 +606,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       switchSession: 换会话,
       runCompact: 压缩会话,
       theme: 主题判定.theme,
+      loadUsage: 读用量, // 刀25 `/cost` `/context`：读日志派生（与 `daluo usage` 同一份）
       loadTheme: 列主题,
       switchTheme: 换主题,
       initialVim: 起手键位, // vim 按键模式（刀24）

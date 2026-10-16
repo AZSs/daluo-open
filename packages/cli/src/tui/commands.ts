@@ -10,6 +10,7 @@
  * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。`/model` 在刀16（模型选择器，真闭环）
  * 就登记；`/new` `/resume` 在刀17b、`/fork` 在刀17c、`/rewind` 在刀17d（换会话 / 回退真的闭环）登记；
  * `/compact` 在刀17e（真压缩闭环 + reclaim 闸如实回报）登记；`/theme` 在刀19（主题真的能换、写进设置）登记；
+ * `/cost` `/context` 在刀25（读数真的读得出来：日志派生 + 与 `daluo usage` 同一份口径）登记；
  * `/vim` 在刀24（两态按键真的闭环、偏好写进设置）登记；
  * `/export` 等其余会话类命令等它们各自接上会话生命週期时再登记。
  */
@@ -28,6 +29,8 @@ export interface SlashCommand {
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
   { name: 'compact', describe: '压缩会话历史（发给模型的那份；屏上对话与日志事件都不动）' },
+  { name: 'context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口（只读面板，读会话日志）' },
+  { name: 'cost', describe: '本会话花销：按模型拆的费用 / 累计 token / 轮次（只读面板；没配定价就只报 token）' },
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
   { name: 'fork', args: '[seq]', describe: '从本会话分叉出新会话并切过去（省略 seq = 整个会话；给了就截至那条）' },
   { name: 'help', describe: '键位与命令一览' },

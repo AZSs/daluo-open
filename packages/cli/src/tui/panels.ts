@@ -1,6 +1,7 @@
 /**
- * 面板动作接线（spec/tui.md 刀16 / 刀17 / 刀17b–刀17e）：`/model`、`/status`、`/rename`、`/new`、
- * `/resume`、`/fork`、`/rewind`、`/compact` 这几条命令干的活——**开面板、填候选、采纳之后写日志与回执**。
+ * 面板动作接线（spec/tui.md 刀16 / 刀17 / 刀17b–刀17e / 刀25）：`/model`、`/status`、`/rename`、`/new`、
+ * `/resume`、`/fork`、`/rewind`、`/compact`、`/cost`、`/context` 这几条命令干的活——**开面板、填候选、
+ * 采纳之后写日志与回执**。
  *
  * 为什么单独一支：这些动作是「异步 IO + 面板状态 + 消息区回执」的三方接线，而 `app.ts` 是键位与渲染
  * 那个文件（且已贴着源码预算红线）；这里的每一步只依赖**给进来的那几个函数**，不碰组件里任何 state
@@ -15,6 +16,7 @@
  */
 import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
+import { contextItems, costItems, type UsageFacts } from './usage-panel.ts'
 import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 import type { TuiEntry } from './screen.ts'
@@ -95,6 +97,11 @@ export interface PanelActionDeps<Info extends SessionFace> {
   switchTheme: (选择: string) => Promise<ThemeSwitchResult>
   /** 采纳之后把壳里那份主题换掉（真相在设置里，壳这份只管当下渲染）。 */
   setTheme: (theme: Theme) => void
+  /**
+   * 读本会话的账（刀25 `/cost` `/context`）：**IO 在装配方**（`replayFile` 那份日志 + 定价表），
+   * 壳只把回来的数摆成行（`usage-panel.ts` 的纯函数）。两个面板共用这一次读——它们看的是同一份日志。
+   */
+  loadUsage: () => Promise<UsageFacts>
   /** 把一次换会话的结果落屏：消息区整块换掉 + 读数清零 + 一条带回执的系统条目。 */
   applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork' | 'rewind') => void
   /**
@@ -110,6 +117,14 @@ export interface PanelActions {
   openSessionPanel: () => void
   openRewindPanel: () => void
   openThemePanel: () => void
+  /**
+   * 开本会话的账（刀25）：`/cost` 与 `/context` 是同一次读的两种摆法。
+   *
+   * 第二参数是**壳自己那几件读数与配置**（窗口 / 压缩保留窗口 / 上一轮实测）——它们不是「账」的一部分，
+   * 而是渲染 `/context` 时才要的素材；由调用方在**这一次**给出（`props.meta` 与壳的 state 都是当下的值，
+   * 换过会话之后这里的窗口就是新会话的）。
+   */
+  openUsagePanel: (kind: 'cost' | 'context', 上下文: { 窗口: number; 保留: { messages: number; tokens: number }; 上一轮?: number }) => void
   /** 开新会话（刀17b）/ 从本会话分叉（刀17c）/ 回退到某个锚点（刀17d）。 */
   newSession: () => void
   fork: (args: string) => void
@@ -165,6 +180,25 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     deps.setPanel(openDialog('select', '主题', [], '正在看设置与终端…', 'theme'))
     void deps.loadTheme().then((r) => {
       deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'theme' ? d : { ...d, all: r.items, note: r.note }))
+    })
+  }
+
+  /**
+   * 开读数面板（刀25 `/cost` `/context`）：**先把面板打开**（带上「正在读…」），账回来再填——
+   * 读日志要 `replayFile` 整个文件，不能让面板空着等（同 `/model` `/resume` 的手法）。
+   *
+   * 回填的认领条件按**标题**：这两个面板是 `info`（没有 `intent` 可认），标题就是它们的身份；
+   * 用户若是「Esc 掉再另开一个」，回来的旧账不塞进新面板（同 ① 号不变量）。
+   * `note` 由纯函数给（没配定价、没跑过轮、残尾这些「为什么这一行不在」都写在里面）。
+   */
+  const openUsagePanel = (kind: 'cost' | 'context', 上下文: { 窗口: number; 保留: { messages: number; tokens: number }; 上一轮?: number }): void => {
+    const 标题 = kind === 'cost' ? '本会话花销' : '上下文'
+    deps.setPanel(openDialog('info', 标题, [], '正在读本会话的账…'))
+    void deps.loadUsage().then((f) => {
+      const r = kind === 'cost'
+        ? costItems(f)
+        : contextItems({ ...上下文, ...(f.压力 !== undefined ? { 压力: f.压力 } : {}) })
+      deps.setPanel((d) => (d === null || d.kind !== 'info' || d.title !== 标题 ? d : { ...d, all: r.items, note: r.note }))
     })
   }
 
@@ -342,5 +376,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, newSession, fork, rewind, rename, compact, theme, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }

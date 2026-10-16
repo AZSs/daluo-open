@@ -1,0 +1,114 @@
+/**
+ * `/cost` 与 `/context` 的面板条目（spec/tui.md 刀25）：**读数类**命令——与 `/status` 同族，
+ * 只是那两条答的是「花了多少」与「窗口占了多少」。
+ *
+ * **为什么是纯函数**（同 `sessions.ts` 的 `statusItems`）：面板形状只看入参，不碰 React、不碰会话，
+ * 于是「哪几行会出现、没数据时说什么」不必起真 pty 就能量。IO（读会话日志）在装配方，
+ * 这里只管把这些数摆成行。
+ *
+ * **两条口径必须分开写清**（这是本刀最要紧的一件事，`spec/token-meter.md`）：
+ * · **累计**（`UsageTotals`）= 这个会话一共烧了多少（各条 `message/assistant.usage` 相加）；
+ * · **当前压力**（`TokenMeasurement`）= 此刻窗口里占了多少（实测锚定 + 有符号增量）。
+ * 状态栏那一段 `ctx 5/128k` 用的是**上一轮真实 promptTokens**（第三个口径：最近一次请求的实测值）。
+ * 三个数不一样是**对的**，但屏上不能让它们看着像同一个数——所以 `/cost` 里两个都列，`/context` 里
+ * 把三个摆在一起并写明各自的口径。
+ *
+ * **没量到就不显示，不编造**（全仓同一条口径）：没配定价 ⇒ 不出现金额行（在 `note` 里说清为什么）；
+ * 一轮都跑过 ⇒ 不出现压力行（不写 0）；日志末行残破 ⇒ 照算但标出来。
+ */
+import { formatTokenMeasurement, type CostBreakdown, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+
+import { formatCost } from '../usage.ts'
+import { type DialogItem } from './dialog.ts'
+import { formatTokens } from './status-bar.ts'
+
+/** 本会话的账（装配方读会话日志派生；一处读数、两个面板共用）。 */
+export interface UsageFacts {
+  /** 累计账（`sumUsage`）：一共烧了多少。 */
+  累计: UsageTotals
+  /** 按模型的费用拆分（`costForEvents`）；**没配定价表 ⇒ 没有这一项**（不是 0）。 */
+  费用?: CostBreakdown
+  /** 当前压力（`measureSessionTokens`）；日志损坏或没有可量的历史 ⇒ 没有这一项。 */
+  压力?: TokenMeasurement
+  /** 末行是物理残行、被只读重放忽略了（`replayFile` 的 `truncated`）。 */
+  残尾: boolean
+  /** 定价表配没配（`pricing.models`）：**没配就得说清金额为什么不在**，而不是让人以为花的是 0。 */
+  定价已配: boolean
+}
+
+/** 缓存命中率：只有「有账」且 prompt 不为 0 时才有意义（分母为 0 不写 0%）。 */
+function 命中率(累计: UsageTotals): string | undefined {
+  if (累计.cachedTokens === undefined || 累计.promptTokens <= 0) return undefined
+  return `${formatTokens(累计.cachedTokens)} (${Math.round((累计.cachedTokens / 累计.promptTokens) * 100)}%)`
+}
+
+/** 累计 token 那一行：`↑12k ↓3.4k = 15k`（有缓存/思维链账就再补一段）。 */
+function 累计行(累计: UsageTotals): string {
+  const 命中 = 命中率(累计)
+  const 思维链 = 累计.reasoningTokens === undefined ? '' : ` · 思维链 ${formatTokens(累计.reasoningTokens)}`
+  return `↑${formatTokens(累计.promptTokens)} ↓${formatTokens(累计.completionTokens)} = ${formatTokens(累计.totalTokens)}`
+    + (命中 === undefined ? '' : ` · 缓存命中 ${命中}`)
+    + 思维链
+}
+
+/**
+ * `/cost` 的条目与 note。
+ *
+ * 顺序按「人先想知道什么」排：花了多少 → 怎么算出来的 → 一共烧了多少 token → 有没有缺账 → 现在的压力。
+ */
+export function costItems(f: UsageFacts): { items: DialogItem[]; note: string } {
+  const items: DialogItem[] = []
+  if (f.费用 !== undefined) {
+    // 金额行用 `usage.ts` 那一份 `formatCost`（`daluo usage` 打印的是同一行）——同一语义不许有两张表
+    items.push({ label: '本会话费用', describe: formatCost(f.费用), value: '' })
+  }
+  items.push({ label: '累计 token', describe: 累计行(f.累计), value: '' })
+  // 有账轮数：`requests` 是全部助手轮（含没带 usage 的），两者不等就是「有轮次没记账」——那是读数的一部分
+  items.push({
+    label: '轮次',
+    describe: f.累计.withUsage === f.累计.requests
+      ? `${f.累计.requests} 轮（都有账）`
+      : `${f.累计.requests} 轮（其中 ${f.累计.requests - f.累计.withUsage} 轮没带 usage——那几轮的量不在上面的账里）`,
+    value: '',
+  })
+  if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurement(f.压力), value: '' })
+
+  const 说明: string[] = []
+  if (f.费用 === undefined) {
+    说明.push(f.定价已配
+      ? '这个会话还没有可计价的账（没有一轮带回 usage）'
+      : '没配定价表（`pricing.models`）⇒ 只报 token，不报金额')
+  }
+  if (f.残尾) 说明.push('日志末行是残行，只读重放已忽略它（这一份账少那一条）')
+  说明.push('口径：本会话日志里各次 usage 累加；「当前压力」是此刻窗口里占了多少，两者本来就不是一个数')
+  return { items, note: 说明.join('；') }
+}
+
+/**
+ * `/context` 的条目与 note：窗口相关的三个数摆在一起。
+ *
+ * `上一轮实测` 是壳那份读数（上一次请求返回的 `promptTokens`）——它与 `当前压力` 会不一样：
+ * 前者是**那一刻的实测**，后者是**现在**的锚定 + 增量（中间又落了事件就会涨）。两个都列出来，
+ * 谁也不是谁的替代品（这正是 `spec/token-meter.md` 说不许拿估算顶实测的原因）。
+ */
+export function contextItems(f: {
+  窗口: number
+  保留: { messages: number; tokens: number }
+  压力?: TokenMeasurement
+  上一轮?: number
+}): { items: DialogItem[]; note: string } {
+  const items: DialogItem[] = [{ label: '窗口', describe: `${formatTokens(f.窗口)} token（配置声明的，压缩阈值与它同口径）`, value: '' }]
+  if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurement(f.压力), value: '' })
+  if (f.上一轮 !== undefined) items.push({ label: '上一轮实测', describe: `${formatTokens(f.上一轮)} token（上一次请求返回的 promptTokens）`, value: '' })
+  items.push({ label: '压缩保留窗口', describe: `最近 ${f.保留.messages} 条 / ${formatTokens(f.保留.tokens)} token`, value: '' })
+
+  const 说明 = [
+    ...(f.上一轮 === undefined
+      ? ['还没量到「上一轮实测」——跑一轮才有（不拿估算顶上去）']
+      : ['两个数会不一样：实测是那一刻的，压力是现在重新锚定过的']),
+    '压不压由 core 的回收闸判（省不了多少就不压），`/compact` 是手动那一条',
+    ...(f.压力 === undefined ? ['当前压力读不到（日志损坏）'] : []),
+    '口径见 spec/token-meter.md',
+  ]
+  return { items, note: 说明.join('；') }
+}

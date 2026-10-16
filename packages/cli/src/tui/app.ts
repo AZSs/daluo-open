@@ -55,6 +55,7 @@ import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
+import type { UsageFacts } from './usage-panel.ts'
 import type { ModelChoices } from './models.ts'
 import { bodyHeight, contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
 import type { FileIndex } from './file-index.ts'
@@ -70,7 +71,16 @@ export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: s
  * 状态栏固定元信息（装配时已知——spec/tui.md 刀4 / 刀14）。
  * `contextWindow` 是配置声明的**上下文窗口**（`compact.contextWindowTokens`）——壳不猜模型能装多少。
  */
-export interface TuiMeta { model: string; plan: string; contextWindow: number }
+export interface TuiMeta {
+  model: string
+  plan: string
+  contextWindow: number
+  /**
+   * 压缩保留窗口（刀25 `/context`）：与自动压缩**同一份**数字（`s.compact`，装配方给）——
+   * 壳不另写一份常量，否则「屏上说保留 40 条、实际按 20 条压」这种错永远查不出来。
+   */
+  compactKeep: { messages: number; tokens: number }
+}
 /**
  * 会话元信息（`/status` 用——刀9）：由装配方提供，壳不自己推算。
  * `logFile` 是**事件日志**落点，用户想知道「这次会话存在哪」时的唯一答案。
@@ -165,6 +175,11 @@ export interface TuiAppProps {
   loadTheme: () => Promise<{ items: DialogItem[]; note: string }>
   /** 换主题（刀19）：写设置 + 立即生效；写不进去就**不换**并如实报错（见 `panels.ts` 同名处）。 */
   switchTheme: (选择: string) => Promise<ThemeSwitchResult>
+  /**
+   * 读本会话的账（刀25 `/cost` `/context`）：装配方读会话日志派生（`usageForLog`：累计 + 按模型费用 +
+   * 当前压力），壳只负责把它摆成行。**一次读、两个面板共用**——它们看的是同一份日志。
+   */
+  loadUsage: () => Promise<UsageFacts>
   /**
    * 起手那一档 vim 模式（刀24）：**装配方读设置**（`ui.vim`）——壳不需要知道设置文件在哪，
    * 只需要知道「这一刻它是开着还是关着」。
@@ -452,6 +467,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     loadTheme: props.loadTheme,
     switchTheme: props.switchTheme,
     setTheme,
+    loadUsage: props.loadUsage,
     applySwitch: 落会话切换,
     // 压缩**真的提交**了：状态栏那个「上下文水位」是**上一轮量到的** promptTokens，
     // 而历史刚被重写 ⇒ 那个数已经不对应当前历史了。作废它（下次跑完重新量），
@@ -494,6 +510,16 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'rename': 面板.rename(cmd.args); return
       case 'theme': 面板.theme(cmd.args); return
       case 'vim': 切键位(cmd.args); return
+      // 刀25：两条读数面板。素材里「窗口 / 保留窗口 / 上一轮实测」是壳当下的读数（换过会话就是新会话的）。
+      case 'cost':
+      case 'context': {
+        面板.openUsagePanel(cmd.name, {
+          窗口: props.meta.contextWindow,
+          保留: props.meta.compactKeep,
+          ...(lastPrompt !== undefined ? { 上一轮: lastPrompt } : {}),
+        })
+        return
+      }
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
