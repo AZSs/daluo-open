@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀16 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`、刀18 版式重校）；**刀17 起步**（`/rename` 已落地，其余会话类命令见刀17）；刀19–刀23 见下节（续·对齐同类批次）。
+> 进度：刀1–刀16 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`、刀18 版式重校）；**刀17 进行中**（`/rename` `/new` `/resume` 已落地，其余会话类命令见刀17 的「待做」）；刀19–刀23 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -52,7 +52,7 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
    **两条约定**（写死为不变量）：
    ① **命令表里不放僵尸条目**——只登记「真能执行」的，列出来却回一句「未实现」比不列更糟；表与分派不同步时**出声**（`/xxx 还没接线`），不静默。
    ② **`/` 开头即命令，未知则报错而不交给模型**（`claudecode` 同约定）：否则打错一条命令会静默变成一次真实的 LLM 回合（既花钱又答非所问）。代价是从此「以 `/` 开头的提示词」发不出去（同类 TUI 共同的取舍）。
-   **待做（归刀17）**：会话类命令 `/new` `/resume` `/compact` `/rename` `/export` `/model` `/cost` `/context` `/rewind` —— 它们要动会话生命週期，与刀17 一起接。
+   **待做（归刀17）**：会话类命令 `/new` `/resume`（刀17b 已落地）`/compact` `/rename`（刀17a 已落地）`/export` `/model`（刀16 已落地）`/cost` `/context` `/rewind` —— 剩下的几只要动会话生命週期，与刀17 一起接。
 10. ✅ **`@` 文件补全** —— `wave-agent` `inputUtils.ts:62-82`、`dsh-TUI` `FileSuggestions.tsx:14-30`、`claudecode` `useTypeahead.tsx:37`、`opencode` `autocomplete.tsx:61`、`codex` `mentions_v2/`、`kimi-code` `file-mention-provider.ts`。
     **落地**：`tui/files.ts` 纯函数（`mentionAt` 定位光标处的提及片段、`rankPaths` 三档排序、`applyMention` 整段替换）+ `tui/file-index.ts`（索引）+ `app.ts` 复用刀9 的补全列表（候选源按「在敲命令 / 在敲提及」切换，交互不分叉）。
     **索引**：`git ls-files -z --cached --others --exclude-standard` **优先**（ignore 规则的权威在 git 手里——`node_modules`/`dist`/`.daluo` 都得排除，自己 walk 要么漏、要么重造 gitignore 解析器）；非 git 仓库回落有界遍历（同一条排除清单）。**懒加载**（第一次敲 `@` 才取，TUI 启动不为大仓库多等一拍）+ 按 cwd 缓存 + 上限 20000 条（超了如实标 `truncated`）。
@@ -104,7 +104,15 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     ③ **空日志先补 `session/created`**（复用刀16 的 `ensureSession`）：开局第一件事就是改名的路子最容易变成假故障，e2e 专门钉了这条（断言 created 与 renamed 两条事件的 `sessionId` 一致）。
     ④ **续跑读回标题**：`--resume` 挂载时折一次日志把 `state.title` 带进面板（同一个读点已登记在损坏策略注册表里）。
     **判据**：命令表 12 例（表自洽，加一条自动入面：`/rename` 的前缀命中、`helpLines` 含它）+ 真 pty e2e（改名前后 `/status` 的标题行、事件落日志与 `sessionId` 一致、不带参数只说用法且不写事件）。
-    **待做**：`/new` `/resume`（要先把「换会话」从 `buildSession` 的常量提升成可切换的身份，并与会话选择器一起接）、`/fork` `/rewind`（core 的 `forkSession` / `revertToMessage` 现成，采纳后同样要切到新文件）、`/compact`（core `compactSession` 现成但**全仓没有用户可触发的入口**，要自己装配 `summarize` 回调并处理 `committed=false`）、`/export`（现有语义在 `daluo log --export`（stdout 字节口）与 server 的 `/sessions/export`（413 + 流式），TUI 侧的落点要先定：写文件还是只报路径）。
+    **再做 `/new` 与 `/resume`（刀17b，2026-10-16）**：把「换会话」从 `buildSession` 的常量提升成**可切换的身份**，会话选择器复用刀16 的模态层（面板态新增 `intent`，同一个面板分别落到「切模型」与「换会话」；异步回来的候选**按 `intent` 认领**——候选回来时用户可能已经 Esc 或另开了别的面板，塞错等于改了用户没在看的那个）。
+    ① **换会话不重建装配**：`setupSession` 建的是**工作区级**装配（LSP/MCP 子进程、cordis decision Context、记忆库），会话级的东西只有 `sessionId` / `logFile` / `title` / `memorySession` 四个值——换会话就换这四个，而每轮 run 本来就自己 `EventLog.restore(logFile)` 重建会话态。
+    ② **`/resume` 的 id 取日志里那条**（`state.sessionId`）：`--resume` 那条路上壳显示的是装配时新生成的 `t-<now>`；`/status` 摆一个与日志对不上的 id 是**假读数**，比不显示更糟。
+    ③ **整块换掉消息区 + 清掉读数**（`/new` 与 `/resume` 共用一条落屏路径）：token 累计 / 上下文水位 / 上轮耗时 / 成本都是**上一个会话**的数字，留着等于在新会话的状态栏上摆别人的读数。
+    ④ **选中的就是当前那个 ⇒ 只给回执、不重放**：重放会把屏上已有的对话换成从日志 fold 出来的影子（连折叠态、滚动位置都变），而用户什么也没换到。候选的 `value` 是**全路径** ⇒「我在不在这个会话里」的判定就是同一个全路径的相等比较（拿文件名去比会永远不命中——e2e 与单测各钉了一条）。
+    ⑤ **损坏的会话不列**（切过去只会得到一次「读不动」，那是**入口**该说的话，摆成选项就是陷阱）；候选为空时 `note` 说清**为什么**（本目录还没有历史会话 / 这里只有损坏的）。回执里 `省略`（壳为渲染快截掉的）与 `tornTail`（日志自己缺了尾巴）**分开说**——都省掉就变成「这次会话就是这些」，那是对真相的假陈述。
+    ⑥ **回放走只读那条路**（`tui/resume.ts` 的 `readSession`，用 `replayFile` 而不是 `EventLog.restore`）：把正在看的那份日志顺手截断 + 写修复账，看的就是改完的那份（`spec/session-replay.md` 决策 3）。**顺带一条注册表约束**：读真相注册表是**一文件一条**，所以装配方 `tui.ts`（已有 `EventLog.restore` 那条）不能再放第二个读入口——这条规矩本身就是把回放拆出去的另一个理由。
+    **判据**：`tui-sessions.test.ts`（11 例：UTC 时间口径、候选四条规矩、只回放文本、超上限截断、回执里截断与残行分开）+ `tui-resume.test.ts`（3 例：身份/标题一概不新造、没名字是空串、**末行残行只报不修**——文件原文一字不动且修复账本不写）+ 真 pty e2e（三句轮流 → `/new` 日志换份 → `/resume` 等候选与 `当前` 标记 → Enter → 甲的第一句被回放而**乙的第二句不出现** → 再说话，断言那句**落进甲那份日志**、日志数仍为 2；把「换 logFile」那行注释掉当场变红——变异验过）。
+    **待做**：`/fork` `/rewind`（core 的 `forkSession` / `revertToMessage` 现成，采纳后同样要切到新文件）、`/compact`（core `compactSession` 现成但**全仓没有用户可触发的入口**，要自己装配 `summarize` 回调并处理 `committed=false`）、`/export`（现有语义在 `daluo log --export`（stdout 字节口）与 server 的 `/sessions/export`（413 + 流式），TUI 侧的落点要先定：写文件还是只报路径）。
 18. ✅ **版式重校：页边距 / 栅格 / 分区**（2026-10-16，刀18） —— `dsh-TUI`（`PageMargin` 页边距 + 悬挂缩进 + `Divider` 带标题）、`claudecode`、`codex`（`history_cell` 的分段）、`pi`。刀17a 落地后实测出的病：**没有栅格** —— 用户行顶格 `你> `（4 列）、助手缩进 2、工具卡正文缩 4、面板没有任何留白，即**四条互不相同的左边距**；段与段之间只有空行，读不出边界；表头在窄终端折成两行。
     **落地**：`tui/layout.ts`（版式数字的**唯一来源**：`PAGE_MARGIN=2` / `GUTTER=2` / 标记字形表 / `contentWidth` / `divider` / `shortenPath` / `headerLine`）+ `tui/chrome.ts`（外框三块：模态面板、候选/搜索行、输入区——形状只看各自入参，故 `app.ts` 只留「谁让位给谁」的接线，源码预算不被撑破）+ `screen.ts` 的条目渲染重写 + `markdown.ts` 的代码框与标题。
     **六条规矩**：① 整页左右各 `PAGE_MARGIN` 列页边距——用根的 `paddingX`，**不是**给每行加前缀空格（ink 的折行按**盒**的内容宽算，靠空格凑出来的边距在折行时续行会顶回第 0 列）；② **正文列对齐**：每个条目的正文从同一列起（标记 + 空格 = `GUTTER` 列），用户行不再顶格、助手与工具卡不再各缩各的；③ 段与段之间**恰好一行**空隙，段与壳之间由**通栏分隔线**画边界（表头下、输入区上各一条）；④ 表头恒为**一行**（硬裁——折两行会把消息区挤掉两行）；⑤ 面板画成**圆角框**（它是「另一层」的东西，此前只靠缩进，看着像消息的一部分）；⑥ 无用的占位行删掉（`⏳ 运行中…`、`…（生成中）`——状态栏已经在说这件事，画在消息区等于一天里绝大多数时间都多两行噪声）。

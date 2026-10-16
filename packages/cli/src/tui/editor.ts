@@ -18,6 +18,9 @@ export const PASTE_FOLD_LINES = 5
 export const PASTE_FOLD_CHARS = 1000
 export const EDITOR_UNDO_MAX = 50
 
+/** 输入区最多显示几行（超出则绕光标开窗）：防止长草稿把消息区挤没。 */
+export const EDITOR_MAX_ROWS = 8
+
 /** 折叠占位符（原子 token）：`[粘贴 #1 +42 行]`。 */
 const PLACEHOLDER_RE = /\[粘贴 #\d+ \+\d+ 行\]/
 const PLACEHOLDER_AT_END_RE = /\[粘贴 #\d+ \+\d+ 行\]$/
@@ -93,6 +96,17 @@ export function expandPastes(s: EditorState): string {
 
 export function editorEmpty(s: EditorState): boolean {
   return s.lines.length === 1 && s.lines[0] === ''
+}
+
+/**
+ * 输入区可见行窗口（行数超上限时绕光标开窗，保证光标在窗内）。
+ * 与编辑语义无关（纯粹是「屏幕就这么高」），但只有编辑态这一个入参——放这儿比放渲染层近。
+ */
+export function editorWindow(s: EditorState): { start: number; rows: string[] } {
+  const total = s.lines.length
+  if (total <= EDITOR_MAX_ROWS) return { start: 0, rows: s.lines }
+  const start = Math.min(Math.max(0, s.row - EDITOR_MAX_ROWS + 1), total - EDITOR_MAX_ROWS)
+  return { start, rows: s.lines.slice(start, start + EDITOR_MAX_ROWS) }
 }
 
 function snapshot(s: EditorState): Snapshot {

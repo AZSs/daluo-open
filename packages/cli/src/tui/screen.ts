@@ -324,6 +324,22 @@ export function bodyLines(model: TuiModel): string[] {
   return lines
 }
 
+/**
+ * 行首标记 → 颜色（颜色**名**是 ink 的词表，故这里只给字符串，渲染层原样交给 `<Text color>`）。
+ *
+ * 认的是 `layout.ts` 的**标记字形**——所以那些字形必须互不相同（助手正文的 `●` 与工具进行中的 `◌`
+ * 分开正是为此）：撞车就会把助手正文首行染成工具色，并盖掉 markdown 自己的 ANSI。
+ * 助手正文返回 `undefined`（**不加外层色**）：它自带 markdown 的 ANSI，外面再套一层会把它压掉。
+ */
+export function lineColor(line: string): string | undefined {
+  if (line.startsWith(mark(GLYPH.running))) return 'yellow' // 工具进行中
+  if (line.startsWith(mark(GLYPH.ok))) return 'green' // 工具成功
+  if (line.startsWith(mark(GLYPH.fail))) return 'red' // 工具失败
+  if (line.startsWith(mark(GLYPH.user))) return 'green' // 用户说的话
+  if (line.startsWith(mark(GLYPH.system))) return 'gray' // 系统/命令输出
+  return undefined
+}
+
 /** 视口窗口：吸底时取最后 height 行；否则从 scrollTop 起的 height 行（绝对锚定）。 */
 export function visibleBodyLines(model: TuiModel, height: number): string[] {
   const all = bodyLines(model)

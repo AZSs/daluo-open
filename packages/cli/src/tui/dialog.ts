@@ -28,6 +28,14 @@ export interface DialogItem {
 
 export interface DialogState {
   kind: 'select' | 'info'
+  /**
+   * 采纳（Enter）时**要做什么**（刀17b）：`'model'` = 切本会话模型、`'resume'` = 换会话。
+   *
+   * 为什么跟面板态存在一起（而不是壳里另存一份「这个面板是干嘛的」）：面板是**模态**的，
+   * Enter 总要落到一个动作上；另存一份就有「异步回来的候选填进了另一个面板」这种中间态
+   * （`note` 那条路已经踩过：候选回来时用户可能已经 Esc 掉、或另开了一个面板）。
+   */
+  intent: DialogIntent
   title: string
   /** 标题下面的一行补充（原因/提示）；空串 = 不画。 */
   note: string
@@ -37,11 +45,20 @@ export interface DialogState {
   cursor: number
 }
 
+/** 面板的「采纳」语义（见 `DialogState.intent`）。 */
+export type DialogIntent = 'model' | 'resume'
+
 /** 列表可见行数（超出就开窗——面板不该长到把整屏吃掉）。 */
 export const DIALOG_ROWS = 8
 
-export function openDialog(kind: 'select' | 'info', title: string, items: readonly DialogItem[], note = ''): DialogState {
-  return { kind, title, note, all: items, filter: '', cursor: 0 }
+export function openDialog(
+  kind: 'select' | 'info',
+  title: string,
+  items: readonly DialogItem[],
+  note = '',
+  intent: DialogIntent = 'model',
+): DialogState {
+  return { kind, intent, title, note, all: items, filter: '', cursor: 0 }
 }
 
 /** 过滤后可见的候选（大小写不敏感的子串匹配；`label` 与 `describe` 都算）。 */

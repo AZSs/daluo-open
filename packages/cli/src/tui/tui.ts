@@ -12,13 +12,17 @@ import {
   AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import { ensureSession, interruptedCallsReport, renameSession, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
-import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
+import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
 import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { resolveResumeAcrossWorktrees } from '../resume.ts'
+import { listSessions } from '../ls.ts'
 import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
 import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
+import type { DialogItem } from './dialog.ts'
+import { sessionChoices } from './sessions.ts'
+import { readSession } from './resume.ts'
 import { modelChoices, type ModelChoices } from './models.ts'
 import { fileIndex } from './file-index.ts'
 
@@ -93,7 +97,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
   }
 }
 
-function runOpts(s: Session, model: string) {
+function runOpts(s: Session, model: string, memorySession: Session['memorySession']) {
   return {
     // 会话模型（刀16 `/model`）：改过就用 `withModel` **派生**（同一 endpoint/fetch/超时/重试，只换 model）
     // ——与团队议事会席位（`runner.ts` 的成员 `model` 字段）同一条同源先例；没改就复用原客户端（少造一个对象）。
@@ -109,7 +113,7 @@ function runOpts(s: Session, model: string) {
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）
     ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
-    autoRecall: { store: s.memory.projects, limit: 5, session: s.memorySession },
+    autoRecall: { store: s.memory.projects, limit: 5, session: memorySession },
     // 工作区 cwd：动态上下文块（date/workspace）与**文件变更前自动打点**（spec/workspace-rewind.md）都用它。
     // 此前 tui 不传 ⇒ 这两件在 TUI 里静默不生效（判据查不到那种「跑了但没接」）。
     env: { cwd: s.cwd },
@@ -138,7 +142,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
       prompt,
       sessionId: s.sessionId,
       logFile: s.logFile,
-      ...runOpts(s, s.llm.model),
+      ...runOpts(s, s.llm.model, s.memorySession),
       onModelDelta: () => undefined,
       // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）——
       // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
@@ -175,8 +179,33 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
   const s = await buildSession(cwd, resumeLog)
   /**
+   * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是
+   * 换这三个字符串 + 换一份记忆注入账。
+   *
+   * **为什么不重建装配**（换会话看起来该「重开一个会话」）：装配是**工作区级**的——`setupSession`
+   * 建的是 LSP/MCP 子进程、cordis 决策 Context、记忆库（都按 cwd 装配，与「哪一次会话」无关），
+   * 每轮 run 自己按 `sessionId` + `logFile` 重建会话态（`EventLog.restore` → `ensureSession`）。
+   * 重建一套的代价是多起一套子进程 + 必须处置旧的（正是 `dispose` 那条路上的坑），换来的只是同样的字符串。
+   * 装配按会话绑定的东西只有一处：`memorySession`（「这个会话注入过哪些记忆」）——故它跟着换。
+   */
+  const 当前 = {
+    sessionId: s.sessionId,
+    logFile: s.logFile,
+    title: s.title,
+    memorySession: s.memorySession,
+  }
+  /** 家目录（表头把长路径写成 `~/…`；`/status` 里仍是完整路径）。只读环境素材，只取一次。 */
+  const 家目录 = process.env.HOME !== undefined && process.env.HOME !== '' ? process.env.HOME : undefined
+  /** 表头 / `/status` / 换会话回执读的**同一份**会话事实。 */
+  const infoOf = (): { sessionId: string; logFile: string; cwd: string; title: string; home?: string } => ({
+    sessionId: 当前.sessionId, logFile: 当前.logFile, cwd, title: 当前.title,
+    ...(家目录 !== undefined ? { home: 家目录 } : {}),
+  })
+  /**
    * 本会话当前模型（刀16）：初值 = 配置/环境给的那个；`/model` 采纳后更新它，此后每轮都用它跑。
    * 它是**装配方这一侧的镜像**（真相在会话日志的 `session/model-changed` 里）——只此一处，不另存。
+   * 换会话**不重置**它：模型是这次 TUI 的会话属性之外的东西（同一个进程里挑的模型，切会话后照样用），
+   * 而真要换回来只需再 `/model` 一次。
    */
   let 会话模型 = s.llm.model
   // 中断（G1）：Ctrl-C 中断进行中的回合（回空闲态）；空闲时 Ctrl-C 退出。dispose 由控制器统一走。
@@ -195,7 +224,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       const r = await s.runner.run({
         // 增量**原样透传**（刀15）：正文与思维链同一条通道、`kind` 在载荷里——此前这里只放行
         // `text`，把 core 已经送到的思维链白丢了（「能力在、壳没接」）。
-        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s, 会话模型), onModelDelta: onDelta, signal,
+        prompt, sessionId: 当前.sessionId, logFile: 当前.logFile,
+        ...runOpts(s, 会话模型, 当前.memorySession), onModelDelta: onDelta, signal,
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
         onToolCall,
         onToolResult,
@@ -211,9 +241,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
    */
   const 改会话名 = async (title: string): Promise<{ ok: true } | { ok: false; error: string }> => {
     try {
-      const log = await EventLog.restore(s.logFile, { onTruncated: () => undefined })
-      await ensureSession(log, s.sessionId)
+      const log = await EventLog.restore(当前.logFile, { onTruncated: () => undefined })
+      await ensureSession(log, 当前.sessionId)
       await renameSession(log, title)
+      当前.title = title // 装配方这份与壳那份一起更新（`/resume` 候选里读的就是它）
       return { ok: true }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -245,13 +276,57 @@ export async function tuiChat(argv: string[]): Promise<void> {
    */
   const switchModel = async (model: string): Promise<{ ok: true } | { ok: false; error: string }> => {
     try {
-      const log = await EventLog.restore(s.logFile, { onTruncated: () => undefined })
-      await ensureSession(log, s.sessionId)
+      const log = await EventLog.restore(当前.logFile, { onTruncated: () => undefined })
+      await ensureSession(log, 当前.sessionId)
       await setSessionModel(log, model)
       会话模型 = model
       return { ok: true }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  /**
+   * 列历史会话（刀17b `/resume` 的候选）：`listSessions` 是既有的纯函数（`daluo ls` 就是它），
+   * 摘要走 fold 态 + 派生索引缓存——壳不重造一份「读会话目录」的实现。
+   */
+  const loadSessions = async (): Promise<{ items: DialogItem[]; note: string }> => {
+    const dir = sessionsDirOf(cwd)
+    return sessionChoices(await listSessions(dir, { indexFile: sessionIndexFileOf(cwd) }), dir, 当前.logFile)
+  }
+  /**
+   * 换会话（刀17b `/new` 与 `/resume`）——**先备好新的，再换**：任何一步失败都原样退回，
+   * 当前会话照旧能跑（换会话失败最不该付出的代价是「把手里这个也弄丢了」）。
+   *
+   * `sessionId` 的来源（`/resume`）：**日志里那条**（`state.sessionId`）——它才是这次会话的身份，
+   * 而 `--resume` 那条路上壳显示的是装配时新生成的 `t-<now>`（`buildSession` 的老行为，此处不沿用：
+   * `/status` 摆一个与日志对不上的 id 是**假读数**，比不显示更糟）。空日志（还没建会话）⇒ 用新的。
+   */
+  const 换会话 = async (目标: { kind: 'new' } | { kind: 'resume'; file: string }) => {
+    try {
+      if (目标.kind === 'new') {
+        const ts = Date.now()
+        当前.sessionId = `t-${ts}`
+        当前.logFile = makeNewSessionLogFile(cwd, ts)
+        当前.title = ''
+        当前.memorySession = { injected: new Set(), used: 0 } // 新会话 = 新的一份「注入过哪些记忆」的账
+        return { ok: true as const, info: infoOf(), model: 会话模型, entries: [], 省略: 0, tornTail: false }
+      }
+      // 回放走 `tui/resume.ts` 的**只读**那条路（末行残行只报不修——它要交回前一份日志的原文）
+      const 历史 = await readSession(目标.file)
+      当前.logFile = 目标.file
+      当前.sessionId = 历史.sessionId ?? `t-${Date.now()}`
+      // 标题以**日志投影**为准（`/rename` 写的就是它）：壳那份镜像可能还停在上一个会话的名字上
+      当前.title = 历史.title
+      return {
+        ok: true as const,
+        info: infoOf(),
+        model: 会话模型,
+        entries: 历史.entries,
+        省略: 历史.省略,
+        tornTail: 历史.tornTail,
+      }
+    } catch (error) {
+      return { ok: false as const, error: error instanceof Error ? error.message : String(error) }
     }
   }
   // 真·全屏（spec/tui.md 刀7）：ink 的 alternate screen——与 vim/htop 同机制，
@@ -268,10 +343,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
-      info: {
-        sessionId: s.sessionId, logFile: s.logFile, cwd, title: s.title,
-        ...(process.env.HOME !== undefined && process.env.HOME !== '' ? { home: process.env.HOME } : {}),
-      },
+      info: infoOf(),
       onInterrupt: () => interrupt.handleSigint(),
       onExit: exitApp,
       // 工作区文件索引（刀10 `@` 提及）：懒加载 + 进程内缓存（`file-index.ts`）。
@@ -282,6 +354,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       loadModels,
       switchModel,
       renameSession: 改会话名,
+      loadSessions,
+      switchSession: 换会话,
       run,
     }),
     { alternateScreen: true, exitOnCtrlC: false },

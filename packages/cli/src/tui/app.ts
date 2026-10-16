@@ -28,14 +28,14 @@ import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
-  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleFolds, visibleBodyLines,
-  type TuiModel,
+  lineColor, pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleFolds, visibleBodyLines,
+  type TuiEntry, type TuiModel,
 } from './screen.ts'
 import {
   backspace, clearEditor, deleteForward, deleteToLineEnd, deleteToLineStart, deleteWordBefore, editorAt,
-  editorCursorOffset, editorEmpty, editorFromText, editorText, emptyEditor, expandPastes, insertNewline,
-  insertPaste, insertText, moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp, redo, undo,
-  type EditorState,
+  editorCursorOffset, editorEmpty, editorFromText, editorText, editorWindow, emptyEditor, expandPastes,
+  insertNewline, insertPaste, insertText, moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp,
+  redo, undo, type EditorState,
 } from './editor.ts'
 import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
@@ -45,13 +45,15 @@ import {
 } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import {
-  DIALOG_ROWS, dialogBackspace, dialogCurrent, dialogHint, dialogMove, dialogType, openDialog,
+  DIALOG_ROWS, dialogBackspace, dialogHint, dialogMove, dialogType, openDialog,
   type DialogItem, type DialogState,
 } from './dialog.ts'
+import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget } from './panels.ts'
 import { inputView, menuView, modalPanel } from './chrome.ts'
+import { statusItems, switchNotice } from './sessions.ts'
 import type { ModelChoices } from './models.ts'
 import { statusLine } from './status-bar.ts'
-import { contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN } from './layout.ts'
+import { contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 
@@ -134,6 +136,19 @@ export interface TuiAppProps {
    */
   renameSession: (title: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /**
+   * 列历史会话（刀17b `/resume` 面板的候选）：**IO 在装配方**（列目录 + fold 摘要），壳只画那张表。
+   * 同 `/model`：面板先开（带一句「正在列会话…」），候选回来再填。
+   */
+  loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
+  /**
+   * 换会话（刀17b `/new` 与 `/resume` 采纳）：装配方换掉会话身份（id / 日志 / 标题 / 记忆注入账）
+   * 并把要上屏的历史回放出来；壳把 `entries` 铺进消息区、把 `info` 换进自己那份镜像。
+   *
+   * **失败如实回报**（进消息区）：换会话失败时**旧的会话必须还在**——所以装配方是「先备好新的、
+   * 再换」，不在中途把旧的拆掉。
+   */
+  switchSession: (target: SwitchTarget) => Promise<SwitchResult<TuiSessionInfo>>
+  /**
    * 跑一轮（流式增量经 `onDelta`——正文与思维链同一条通道，`kind` 在载荷里，刀15；
    * 工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。
    */
@@ -148,9 +163,6 @@ export interface TuiAppProps {
 export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
   return h(TuiApp, props)
 }
-
-/** 输入区最多显示几行（超出则绕光标开窗）：防止长草稿把消息区挤没。 */
-const MAX_EDITOR_ROWS = 8
 
 /** 补全列表最多显示几行（超出只显示前 N 条——列表是提示不是内容，不该挤掉消息区）。 */
 const MAX_MENU_ROWS = 6
@@ -171,28 +183,6 @@ const STREAM_FLUSH_MS = 33
 
 /** 帮助面板的标题行（正文来自 `commands.ts` 的 `helpLines()`——不抄第二份）。 */
 const HELP_TITLE = '键位与命令'
-
-/**
- * 行首标记 → 颜色（颜色属渲染层，不放 screen 纯数据）。认的是 `layout.ts` 的**标记字形**——
- * 所以那些字形必须互不相同（助手正文的 `●` 与工具进行中的 `◌` 分开正是为此）：
- * 撞车就会把助手正文首行染成工具色，并盖掉 markdown 自己的 ANSI。
- */
-function lineColor(line: string): string | undefined {
-  if (line.startsWith(mark(GLYPH.running))) return 'yellow' // 工具进行中
-  if (line.startsWith(mark(GLYPH.ok))) return 'green' // 工具成功
-  if (line.startsWith(mark(GLYPH.fail))) return 'red' // 工具失败
-  if (line.startsWith(mark(GLYPH.user))) return 'green' // 用户说的话
-  if (line.startsWith(mark(GLYPH.system))) return 'gray' // 系统/命令输出
-  return undefined // assistant（含 markdown 自带 ANSI）与其他：不加外层色，避免覆盖内层
-}
-
-/** 输入区可见行窗口（行数超上限时绕光标开窗，保证光标在窗内）。 */
-function editorWindow(editor: EditorState): { start: number; rows: string[] } {
-  const total = editor.lines.length
-  if (total <= MAX_EDITOR_ROWS) return { start: 0, rows: editor.lines }
-  const start = Math.min(Math.max(0, editor.row - MAX_EDITOR_ROWS + 1), total - MAX_EDITOR_ROWS)
-  return { start, rows: editor.lines.slice(start, start + MAX_EDITOR_ROWS) }
-}
 
 function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [model, setModel] = useState<TuiModel>(() => emptyTui())
@@ -247,10 +237,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const [模型, set模型] = useState(props.meta.model)
   /**
-   * 本会话的标题（刀17 `/rename`）：初值取装配方读到的那份（续跑时可能已经有名字），
-   * 改名成功后就地更新——`/status` 与以后的选择器都读它这一处。
+   * **壳这一侧的会话身份镜像**（刀17 `/rename` 起、刀17b 扩成整份）：初值取装配方那份。
+   * 改名只改 `title`，换会话（`/new` `/resume`）整份换掉——`/status` 与表头都读它这一处，
+   * 于是「面板上说的会话」永远等于「壳以为自己在哪个会话」（不存第二份、也不会各说各的）。
    */
-  const [标题, set标题] = useState(props.info.title)
+  const [会话, set会话] = useState<TuiSessionInfo>(props.info)
   const pendingRef = useRef({ text: '', reasoning: '' }) // 未 flush 的流式 delta 累积（正文与思维链分开，节流同一拍）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
@@ -266,8 +257,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * （完整路径、会话 id 与全部读数在 `/status`）。
    */
   const 表头 = headerLine({
-    title: 标题, model: 模型, cwd: props.info.cwd,
-    ...(props.info.home !== undefined ? { home: props.info.home } : {}),
+    title: 会话.title, model: 模型, cwd: 会话.cwd,
+    ...(会话.home !== undefined ? { home: 会话.home } : {}),
   }, 内容宽)
 
   /**
@@ -380,60 +371,48 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setSearch(null)
   })
 
-  /** `/status` 面板的条目（刀16）：壳能诚实回答的那几项——不猜、不编。 */
-  const statusItems = (): DialogItem[] => [
-    { label: '模型', describe: 模型, value: '' },
-    { label: '计划档', describe: props.meta.plan, value: '' },
-    { label: '本会话 token', describe: `↑${tokens.prompt} ↓${tokens.completion}`, value: '' },
-    { label: '会话', describe: props.info.sessionId, value: '' },
-    // 没名字就不占一行（刀17）：`未命名` 是在替用户宣布一件他没做过的事
-    ...(标题 === '' ? [] : [{ label: '标题', describe: 标题, value: '' }]),
-    { label: '日志', describe: props.info.logFile, value: '' },
-    { label: '工作区', describe: props.info.cwd, value: '' },
-  ]
-
-  /** 打开模型选择器（刀16）：**先把面板打开**（带上「正在列模型…」），候选回来再填进去。 */
-  const 打开模型面板 = (): void => {
-    setDialog(openDialog('select', '选择模型', [], '正在列模型…'))
-    void props.loadModels().then((r) => {
-      const 项: DialogItem[] = r.models.map((m) => ({ label: m, describe: m === 模型 ? '当前' : '', value: m }))
-      // 期间用户已经 Esc 掉了 ⇒ **别把它重新弹回来**（这是「异步回来的东西」最容易犯的错）
-      setDialog((d) => (d === null || d.kind !== 'select' ? d : { ...d, all: 项, note: r.note }))
-    })
-  }
-
-  /** 采纳选择器里光标那项（刀16）：写日志 + 换之后的模型；失败如实进消息区。 */
-  const 采纳模型 = (state: DialogState): void => {
-    const 项 = dialogCurrent(state)
-    setDialog(null) // 先关（不管成不成，面板的活干完了）
-    if (项 === undefined) return
-    if (项.value === 模型) return // 选的就是当前那个：无事发生（不必为「同值」写一条日志）
-    void props.switchModel(项.value).then((r) => {
-      if (r.ok) set模型(项.value)
-      else setModel((m) => pushSystem(m, `切模型失败：${r.error}`))
-    })
-  }
+  /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */
+  const 会话状态条目 = (): DialogItem[] => statusItems({ 模型, 计划档: props.meta.plan, tokens, 会话 })
 
   /**
-   * 给本会话起名（刀17 `/rename <新名字>`）：事件落日志（真相），壳只更新自己那份镜像。
+   * 把一次「换会话」的结果落到屏上（`/new` 与 `/resume` 走同一条，**只差**回执里的一个词）。
    *
-   * **为什么必须带参数**（而不是弹一个输入框）：壳的模态层目前只有「选择」与「只读读数」两种形态，
-   * 文本输入要另建一套（光标、粘贴、IME…）——那是另一件事，不该由这条命令顺带带进来。
-   * 没给参数就说用法，不静默什么都不做。
+   * 为什么必须清掉那几份读数：token 累计、上下文水位、上轮耗时、成本都是**上一个会话**的数字，
+   * 留着它们等于在新会话的状态栏上摆别人的读数（同一条「没量到就不显示」——这里是「量到的是别人的」）。
+   * 消息区**整块换掉**（不是追加）：`/clear` 的语义是「屏上不留痕」，换会话比它更彻底——屏上那些
+   * 条目属于另一个会话，混在一起就再也分不清哪句是哪个会话里说的。
    */
-  const 改名 = (args: string): void => {
-    const 名 = args.trim()
-    if (名 === '') {
-      setModel((m) => pushSystem(m, '用法：/rename <新名字>（例：/rename 修好了缓存失效）'))
-      return
-    }
-    void props.renameSession(名).then((r) => {
-      if (r.ok) {
-        set标题(名)
-        setModel((m) => pushSystem(m, `已把本会话命名为「${名}」（会话日志里记了一条 session/renamed，/status 与 daluo ls 里都看得到）`))
-      } else setModel((m) => pushSystem(m, `改名失败：${r.error}`))
-    })
+  const 落会话切换 = (
+    r: SwitchPayload<TuiSessionInfo>,
+    kind: 'new' | 'resume',
+  ): void => {
+    set会话(r.info)
+    set模型(r.model)
+    setModel({ ...emptyTui(), entries: [...r.entries, { role: 'system', text: switchNotice(kind, r.info, r.省略, r.tornTail) }] })
+    setTokens({ prompt: 0, completion: 0 })
+    setLastPrompt(undefined)
+    setLastMs(undefined)
+    setCost(undefined)
+    setInterrupted(false)
   }
+
+  // 面板五条命令（`/model` `/status` `/rename` `/new` `/resume`）的接线搬在 `panels.ts`：
+  // 它们是「异步 IO + 面板状态 + 消息区回执」的三方接线，与键位/渲染无关。这里只喂依赖——
+  // 镜像的**取值**给函数（闭包常量会过期），**写入**给 setter，落地换会话仍由上面那一个函数做。
+  const 面板 = panelActions({
+    setPanel: setDialog,
+    pour: (text) => setModel((m) => pushSystem(m, text)),
+    currentModel: () => 模型,
+    currentLogFile: () => 会话.logFile,
+    setCurrentModel: set模型,
+    setSessionTitle: (title) => set会话((c) => ({ ...c, title })),
+    loadModels: props.loadModels,
+    switchModel: props.switchModel,
+    renameSession: props.renameSession,
+    loadSessions: props.loadSessions,
+    switchSession: props.switchSession,
+    applySwitch: 落会话切换,
+  })
 
   /**
    * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
@@ -450,9 +429,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'clear': setModel((m) => clearMessages(m)); return
       // `/status` 与 `/model` 都**开面板**（刀16），不往消息区打字：面板是临时读数（关掉不留痕），
       // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
-      case 'status': setDialog(openDialog('info', '会话状态', statusItems())); return
-      case 'model': 打开模型面板(); return
-      case 'rename': 改名(cmd.args); return
+      case 'status': setDialog(openDialog('info', '会话状态', 会话状态条目())); return
+      case 'model': 面板.openModelPanel(); return
+      case 'resume': 面板.openSessionPanel(); return
+      case 'new': 面板.newSession(); return
+      case 'rename': 面板.rename(cmd.args); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
@@ -566,8 +547,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (面板态.kind === 'select' && key.backspace) { 改(dialogBackspace); return }
       if (key.escape) { setDialog(null); return }
       if (key.return) {
-        if (面板态.kind === 'select') 采纳模型(面板态)
-        else setDialog(null) // 只读面板：Enter 就是关
+        // `select` 有两种语义（`intent`）：切模型 / 换会话——面板态自己带着这个标签（见 `DialogState.intent`）
+        if (面板态.kind === 'select') {
+          if (面板态.intent === 'resume') 面板.acceptSession(面板态)
+          else 面板.acceptModel(面板态)
+        } else setDialog(null) // 只读面板：Enter 就是关
         return
       }
       // 整段收（不是「取一个字符」）：一个 data chunk 可能带多个字符（中文一次两三个字是常态）
