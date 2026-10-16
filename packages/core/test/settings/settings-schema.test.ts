@@ -7,7 +7,7 @@ import {
 } from '../../src/settings/settings-schema.ts'
 import {
   clampFontSize, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy,
-  normalizeTheme, normalizeUiScale, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS,
+  normalizeTheme, normalizeUiScale, normalizeVim, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS,
 } from '../../src/settings/settings.ts'
 
 /**
@@ -34,6 +34,7 @@ describe('设置 schema 与注册表（单一来源）', () => {
     for (const v of 域('ui.sendWhileBusy')) expect(normalizeSendWhileBusy(v), `sendWhileBusy ${String(v)}`).toBe(v)
     for (const v of 域('ui.processDisplay')) expect(normalizeProcessDisplay(v), `processDisplay ${String(v)}`).toBe(v)
     for (const v of 域('ui.goalMode')) expect(normalizeGoalMode(v), `goalMode ${String(v)}`).toBe(v)
+    for (const v of 域('ui.vim')) expect(normalizeVim(v), `vim ${String(v)}`).toBe(v)
     for (const v of 域('ui.scale')) expect(String(normalizeUiScale(v)), `scale ${String(v)}`).toBe(String(v))
     // 域必须**穷尽**：运行时认的值一个不能少（少了 ⇒ 编辑器把合法配置标成非法）
     expect(域('ui.scale')).toEqual(['auto', ...UI_SCALE_STEPS])

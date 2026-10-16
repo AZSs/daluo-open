@@ -9,11 +9,11 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, EventLog, LlmClient, TokenEstimator, executeCall, readGitFacts, SETTING_UI_THEME, ToolRegistry,
+  AgentRunner, EventLog, LlmClient, TokenEstimator, executeCall, readGitFacts, SETTING_UI_THEME, SETTING_UI_VIM, ToolRegistry,
   type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import {
-  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, planRevert,
+  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert,
   planRevertAnchors, renameSession, saveSettings, setSetting, setSessionModel, stringSetting, toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
@@ -280,6 +280,25 @@ export async function tuiChat(argv: string[]): Promise<void> {
         `已写进 ${settingsFile}（下次启动仍是这一档）`,
       ],
     }
+  }
+  /**
+   * vim 模式（刀24 `/vim`）：偏好在设置 `ui.vim`——**同一个落点、同样的两条纪律**（读用归一化当尺子；
+   * 写是「先写设置、写不进去就不换屏」）。
+   *
+   * 与主题那一点不同：这里**没有「判定」这一步**——`ui.vim` 是个开关，没有「跟随终端」这种中间档，
+   * 所以装配方只把那一档读出来交给壳，壳自己管两态。
+   */
+  const 起手键位 = normalizeVim(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_VIM)) === 'on'
+  const 换键位 = async (开: boolean): Promise<{ ok: true; path: string } | { ok: false; error: string }> => {
+    try {
+      await saveSettings(settingsFile, setSetting(loadSettingsSync(settingsFile), SETTING_UI_VIM, 开 ? 'on' : 'off'))
+    } catch (error) {
+      return {
+        ok: false,
+        error: `设置写不进去（${settingsFile}）：${error instanceof Error ? error.message : String(error)}——vim 模式没换（屏上换了、下次启动变回去会更难查）`,
+      }
+    }
+    return { ok: true, path: settingsFile }
   }
   /**
    * 正在跑的压缩（刀17e `/compact`）。
@@ -555,6 +574,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       theme: 主题判定.theme,
       loadTheme: 列主题,
       switchTheme: 换主题,
+      initialVim: 起手键位, // vim 按键模式（刀24）
+      switchVim: 换键位,
       run,
       runShell: 跑用户命令, // `!` 本机命令（刀21）
     }),

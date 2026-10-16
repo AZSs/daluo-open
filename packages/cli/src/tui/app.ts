@@ -52,6 +52,7 @@ import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 /** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
 import { overlayKeys, type MenuItem } from './overlay-keys.ts'
+import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { ModelChoices } from './models.ts'
@@ -165,6 +166,16 @@ export interface TuiAppProps {
   /** 换主题（刀19）：写设置 + 立即生效；写不进去就**不换**并如实报错（见 `panels.ts` 同名处）。 */
   switchTheme: (选择: string) => Promise<ThemeSwitchResult>
   /**
+   * 起手那一档 vim 模式（刀24）：**装配方读设置**（`ui.vim`）——壳不需要知道设置文件在哪，
+   * 只需要知道「这一刻它是开着还是关着」。
+   */
+  initialVim: boolean
+  /**
+   * 把 vim 模式这一档写进设置（刀24 `/vim`）。**只写设置**，切屏由壳自己做——但两条纪律同 `/theme`：
+   * 先写成功再切屏（写不进去就不换），失败要把**原因**返回给壳去说（壳不编）。
+   */
+  switchVim: (开: boolean) => Promise<{ ok: true; path: string } | { ok: false; error: string }>
+  /**
    * 换会话（刀17b `/new` 与 `/resume` 采纳）：装配方换掉会话身份（id / 日志 / 标题 / 记忆注入账）
    * 并把要上屏的历史回放出来；壳把 `entries` 铺进消息区、把 `info` 换进自己那份镜像。
    *
@@ -202,6 +213,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [model, setModel] = useState<TuiModel>(() => emptyTui())
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
   const [tokens, setTokens] = useState({ prompt: 0, completion: 0 }) // 状态栏累计 token（刀4）
+  /**
+   * vim 模式（刀24）：`vimOn` 是这一档开没开（起手值来自设置 `ui.vim`），`vim` 是**两态状态机的全部可变量**
+   * （模式 / 挂起的命令 / 寄存器 / 最近一次改动）。`vimOn` 单独放一个 state 而不是塞进 `vim`：关掉之后
+   * 状态机里那些东西（寄存器、`.` 的记录）还得留着，再打开时不该从零开始。
+   */
+  const [vimOn, setVimOn] = useState(props.initialVim)
+  const [vim, setVim] = useState<VimState>(emptyVim)
   /**
    * 状态栏的**资源读数**（刀14）。三份都「没量到就不显示」，不编造：
    * · `lastPrompt` = **上一轮**的 promptTokens（= 此刻的上下文水位，不是累计——见 `status-bar.ts` 文件头①）；
@@ -442,6 +460,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   })
   // `!` 本机命令（刀21）的接线同样搬在 `shell-mode.ts`（同形：异步 IO ↔ 消息区回执）。
   const shell = shellActions({ 落: setModel, 跑: props.runShell })
+  // `/vim`（刀24）的接线同样搬在 `vim.ts`（同形：写设置 ↔ 切屏 ↔ 消息区回执）。
+  const 切键位 = vimToggle({
+    当前: () => vimOn,
+    落: (开) => { setVimOn(开); setVim((s) => (开 ? 回到插入(s) : 回到插入(s))) },
+    落回执: (text) => setModel((m) => pushSystem(m, text)),
+    写设置: props.switchVim,
+  })
   const 草稿 = useDraftTools({ 当前: () => editor, 落编辑: setEditor, 落回执: (t) => setModel((m) => pushSystem(m, t)), 忙: () => busy }) // 刀22（`draft.ts`：暂存槽 + 终端交接）
 
   /**
@@ -468,6 +493,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'compact': 面板.compact(); return
       case 'rename': 面板.rename(cmd.args); return
       case 'theme': 面板.theme(cmd.args); return
+      case 'vim': 切键位(cmd.args); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
@@ -496,6 +522,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
     if (!text || busy) return
     setEditor(emptyEditor())
+    // 提交完回**插入态**：普通态下草稿被清空后接着敲字会是「命令」，屏上什么都没发生——
+    // 那正是最难查的一种「坏了」（同 `vim.ts` 文件头里「交回 `/` 时也切插入态」的理由）。
+    if (vimOn) setVim(回到插入)
     setHistIdx(-1)
     setMenuIdx(0)
     setInterrupted(false) // 新回合清掉上一回合的中断标记
@@ -592,6 +621,21 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       采纳: acceptItem,
     })) return
 
+    // ⑥′ vim 两态（刀24）：**排在浮层之后**——浮层是模态（它占着屏，那一屏的按键就不该进输入区），
+    // vim 是输入区自己的模式；浮层关掉才轮到 vim 收这一键。`consumed:false` 的照常往下走
+    // （编辑键、输入历史、补全、`/` `@` 入口…都在下面那几段里，vim 不抢）。
+    if (vimOn) {
+      // 普通态空闲时 `?` 归壳（帮助面板）：它是壳的全局入口，不是 vim 的命令。至于「草稿非空就别吞」那条
+      // 不变量，`vimKey` 里没有这个概念，由这里补——同下面 ⑥ 的判定，两处用同一个 `editorEmpty`。
+      const 问号归壳 = vim.mode === 'normal' && vim.command.type === 'idle' && input === '?' && editorEmpty(editor)
+      if (!问号归壳) {
+        const r = vimKey(vim, editor, input, key)
+        if (r.vim !== vim) setVim(r.vim)
+        if (r.editor !== editor) setEditor(r.editor)
+        if (r.consumed) return
+      }
+    }
+
     // ③ 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
     // （浮层那四段里也有 `PgUp`/`PgDn`——它们只在自己占着屏时接，接不到才轮到这里。）
     if (key.pageUp) return scroll(height)
@@ -683,6 +727,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     help,
     素材: {
       model: 模型,
+      // vim 档（刀24）只放**当前模式**：状态栏只要那几个字，两态状态机里其余东西（寄存器、`.` 的记录）
+      // 不是给人看的状态。关着就不给这一段（`status-bar.ts` 那边是「`undefined` ⇒ 整段不出现」）。
+      ...(vimOn ? { vim: vim.mode } : {}),
       plan: props.meta.plan,
       busy,
       interrupted,

@@ -297,6 +297,27 @@ export function clearEditor(s: EditorState): EditorState {
   return commit(s, { lines: [''], row: 0, col: 0 })
 }
 
+/**
+ * 落一次「已算好坐标」的编辑（刀24 给 vim 引擎用）：与上面那些算子走**同一套**撤销栈纪律
+ * （压一帧、清重做栈）。为什么开这个口子而不是在 `vim.ts` 里自己拼 `EditorState`：撤销栈是
+ * `editor.ts` 的私有账，绕过它写就等于把 `u`/`Ctrl+Z` 弄坏（改完 `u` 回不到改之前）。
+ */
+export function applyEdit(s: EditorState, next: { lines: string[]; row: number; col: number }): EditorState {
+  return commit(s, next)
+}
+
+/**
+ * 把撤销栈里**从 `since` 起**压成的若干帧并成一帧（刀24：vim 的「一次插入 = 一次 `u`」）。
+ *
+ * `since` 是「进入插入态时 `past.length`」。这一轮打字压进去的帧都在 `since` 之后，
+ * 而 `past[since]` 正是**打字之前**那一帧 ⇒ 只留到它为止，一次 `u` 就回到起点。
+ * 期间用户若按过 `Ctrl+Z`（既有键，会减少栈深），`since` 可能已越界 —— 那种情况原样返回（不硬改）。
+ */
+export function squashUndo(s: EditorState, since: number): EditorState {
+  if (since < 0 || since >= s.past.length) return s
+  return { ...s, past: s.past.slice(0, since + 1) }
+}
+
 /** 撤销（Ctrl+Z / Ctrl+-）：把当前帧推入重做栈，弹出撤销栈。 */
 export function undo(s: EditorState): EditorState {
   const prev = s.past[s.past.length - 1]

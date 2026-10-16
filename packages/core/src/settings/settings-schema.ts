@@ -54,6 +54,7 @@ export const 设置项们: readonly 设置项[] = [
   { 键: 'ui.processDisplay', 类型: 'enum', 枚举: ['fold', 'expand'], 说明: '过程块缺省折叠还是展开' },
   { 键: 'ui.sessionOrder', 类型: 'object', 说明: '按工作区根记的会话排序：`{ <root>: string[] }`' },
   { 键: 'ui.goalMode', 类型: 'enum', 枚举: ['on', 'off'], 说明: '目标模式开关' },
+  { 键: 'ui.vim', 类型: 'enum', 枚举: ['on', 'off'], 说明: 'vim 按键模式（TUI 输入区两态，spec/tui.md 刀24）' },
   { 键: 'ui.scale', 类型: 'enum', 枚举: ['auto', 1, 1.25, 1.5, 2], 说明: '界面缩放（`auto` 或倍数）' },
   // ---- 授权 / 记忆 ----
   { 键: 'authorizations', 类型: 'object', 说明: '授权账本（`daluo auth`；spec/authorization.md）' },

@@ -82,6 +82,13 @@
             "off"
           ]
         },
+        "ui.vim": {
+          "description": "vim 按键模式（TUI 输入区两态，spec/tui.md 刀24）",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
         "ui.scale": {
           "description": "界面缩放（`auto` 或倍数）",
           "enum": [

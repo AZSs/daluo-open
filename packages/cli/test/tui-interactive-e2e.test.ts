@@ -38,6 +38,12 @@ import { afterEach, describe, expect, it } from 'vitest'
  * · 还有一条不在键解码上而在**分片**上：`use-input.js` 对每个 stdin data chunk 只
  *   `parseKeypress` 一次 ⇒ 一口气写多个转义序列只会解出一个畸形键（所以下面的方向键是**一写一键**）；
  *   也意味着**一个 chunk 可能不止一个字符**（中文一次来两三个字），处理时别假设「一次一个键」。
+ * · **往 pty 写长数据要等「终端真进了 raw 模式」**（刀17e 在 pre-commit 里偶发红过几次的真根因，
+ *   不是「机器慢」）：ink 先写首帧、再跑 effect 里的 `setRawMode(true)`，于是「banner 上屏」与
+ *   「能收整段粘贴」之间有一个窗口；在那个窗口里一次写 36KB，终端还停在 canonical 模式，
+ *   超过 `MAX_CANON`(1024) 的部分被**静默丢掉**（连 bracketed paste 的终止符一起丢 ⇒ ink 的输入
+ *   解析器永远挂在 `pending`、后面那个 Enter 也被吞掉，屏上一直空白）。判据见 `等原始流`：
+ *   `\x1b[?2004h` 与 raw 在同一个 effect 里（`setRawMode` 之后）——见到它就说明能收整段粘贴了。
  *
  * **确定性**：全程只碰本机回环与临时目录（HOME 与 XDG 都隔离，判据不读用户真实配置）。
  * `node-pty` 是**可选依赖**（同 `packages/core/src/terminal/pty.ts` 的处置）：拿不到就整片 skip——
@@ -192,6 +198,22 @@ function 消息区(s: string): string {
 function 输入区(s: string): string {
   const 线 = s.lastIndexOf('─'.repeat(30))
   return 线 < 0 ? s : s.slice(线)
+}
+
+/**
+ * 等**原始流**里出现某段字节。与 `waitFor`（看末帧）分开：模式转义（`\x1b[?2004h` 一类）与零宽 OSC
+ * **不在帧里**，`screen()` 按定义看不到它们。
+ *
+ * 存在的理由（刀17e 在 12 核满载下 3/3 红的根因，见用例内注释）：光等「banner 上屏」**不等于**
+ * 「终端能收输入了」——ink 是「先写首帧、再跑 effect 里的 `setRawMode(true)`」。中间那个窗口里
+ * 往 pty 写长数据会被 canonical 模式按 `MAX_CANON`(1024) **静默截断**。
+ */
+async function 等原始流(tui: Tui, pred: (s: string) => boolean, ms: number, label: string): Promise<void> {
+  const t0 = Date.now()
+  while (!pred(tui.raw())) {
+    if (Date.now() - t0 > ms) throw new Error(`等不到「${label}」（原始流里没有这段字节）`)
+    await sleep(50)
+  }
 }
 
 /** 会话目录（`.daluo/sessions`）下的全部日志（文件名 → 全文）：判「写没写、写进哪一份」用**盘上的事实**，不看屏。 */
@@ -1125,11 +1147,20 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
 
       // 第一轮：一段**巨长**的正文（12k 字符 ≈ 3k token ⇒ 折掉它就过得了绝对地板 2000）
       // 走真 bracketed paste（>1000 字符会折成占位符，提交时展开回原文）——逐字符打 12k 太慢。
-      // **这一轮的等待给得比别处宽**（90s，别处 25–40s）：36KB 的粘贴要经 pty 分批灌进子进程，
-      // 机器被别的东西占满时（开发机上的常态）这一轮实测要几十秒——40s 在 pre-commit 里红过一次，
-      // 那不是产品慢，只是这台机器的余量不够（判据本身没错，错的预算）。
+      //
+      // ★ **写这 36KB 之前必须等终端真进了 raw 模式**（本片唯一一处「加长等待治不了」的坑）：
+      // ink 是「先写首帧、再跑 effect 里的 `setRawMode(true)`/`setBracketedPasteMode(true)`」，
+      // 于是「banner 上屏」与「终端能收粘贴」之间**有一个窗口**；在这个窗口里往 pty 一次写 36KB，
+      // 终端还停在 canonical 模式，**每个「行」超过 MAX_CANON(1024) 的部分被静默丢掉**——连
+      // `\x1b[201~` 终止符一起丢，ink 的输入解析器就把这段永远挂在 `pending` 里 ⇒ 紧接着那个 Enter
+      // 也被吞掉，屏上永远空白。12 核满载实测 3/3 红、空载 3/3 绿，差异全在「写的时候 raw 开没开」。
+      // （原先这里是一条 `sleep(500)`：它赌的是「500ms 够子进程跑完 effect」，赌注在负载下不成立。）
+      // `?2004h` 是 ink 打开 bracketed paste 的转义（与 raw 同一个 effect 里、`setRawMode` 之后），
+      // 故「原始流里见到它」= 终端已经能收整段粘贴了。
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 20_000, '终端进 raw / bracketed paste 模式')
       tui.write(`\x1b[200~第一轮：${'甲'.repeat(12_000)}\x1b[201~`)
-      await sleep(500)
+      // 提交前的同步点同样不赌时间：等折叠占位符真的上屏（同刀8 粘贴那条），再按 Enter。
+      await tui.waitFor((s) => s.includes('[粘贴 #1 +1 行]'), 30_000, '折叠占位符')
       tui.write('\r')
       await 等回合落盘(cwd, '第一轮', 90_000, tui)
       // 第二轮：紧接着的一句话（让「保留最近 3 条」之外真的存在一条可折的巨长消息）
@@ -1273,6 +1304,78 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(消息区(二号.screen()), '带参数时**不开面板**（我就要这个，别让人再按一次 Enter）').not.toContain('过滤：')
       const 改后 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
       expect(改后.values?.['ui.theme']).toBe('dark')
+    } finally {
+      二号.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  it('★ 刀24：`/vim` 两态——切档写设置、普通态真改草稿、重启仍开着', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const { cwd, home, mock, tui } = await 起面板({}, rec)
+    const 设置 = join(home, '.config', 'daluo', 'settings.json')
+    try {
+      // 负控：没开 vim 时状态栏里**没有**模式字样（否则下面那条「开了就在」是空判据）
+      expect(输入区(tui.screen()), '起手没开 vim ⇒ 状态栏不该有模式字样').not.toContain('-- 插入 --')
+
+      // ── 开：先写设置再换屏（两条都要验：屏上是「现在」，盘上是「下次启动」）─────────
+      tui.write('/vim on')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('vim 模式：开'), 15_000, '/vim 回执')
+      expect(消息区(tui.screen()), '回执要说清写去了哪个文件').toContain('.config/daluo/settings.json')
+      expect(输入区(tui.screen()), '★ 开了就在状态栏看得见当前档').toContain('-- 插入 --')
+      const 盘 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘.values?.['ui.vim'], '★ /vim 写的是设置里的 ui.vim').toBe('on')
+
+      // ── Esc 回普通态：状态栏跟着变（「两态」在屏上的第一性事实）─────────────────
+      tui.write('\x1b')
+      await tui.waitFor((s) => 输入区(s).includes('-- 普通 --'), 10_000, 'Esc 回普通态')
+      expect(输入区(tui.screen())).not.toContain('-- 插入 --')
+
+      // ── 普通态空闲时 `?` 仍归壳：vim 收的是「普通态的字符命令」，这一键是壳的入口 ──
+      tui.write('?')
+      await tui.waitFor((s) => s.includes('键位与命令'), 10_000, '普通态 `?` 开帮助面板')
+      tui.write('\x1b') // 关面板（浮层吃掉这一键 ⇒ 不该顺带退回普通态以外的东西）
+      await sleep(300)
+      expect(输入区(tui.screen()), 'Esc 只关面板，模式不动').toContain('-- 普通 --')
+
+      // ── 普通态真改草稿：`i` 进插入态打字 → Esc → `0` `dw` 删掉第一个词 ────────────
+      // 一写一键：use-input 对每个 data chunk 只解一次键，一口气写会解成多字符（粘贴）。
+      for (const 键 of ['i', 'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd']) {
+        tui.write(键)
+        await sleep(60)
+      }
+      await tui.waitFor((s) => 输入区(s).includes('hello world'), 10_000, '插入态打进去的字落到草稿')
+      tui.write('\x1b')
+      await tui.waitFor((s) => 输入区(s).includes('-- 普通 --'), 10_000, 'Esc 回普通态')
+      tui.write('0')
+      await sleep(120)
+      tui.write('d')
+      await sleep(120)
+      tui.write('w')
+      await tui.waitFor((s) => 输入区(s).includes('world') && !输入区(s).includes('hello'), 10_000, '★ 普通态 `dw` 删掉一个词')
+
+      // ★ 硬判据：真提交出去的那份 prompt——普通态的命令字**没有**混进草稿（`dw` 不是 'world' 前面多两个字符）
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '普通态 Enter 也能提交')
+      const bodies = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean)
+        .map((l) => JSON.parse(l) as { body: { messages: { role: string; content: string }[] } })
+      const 提交原文 = bodies.flatMap((b) => b.body.messages)
+        .find((m) => m.role === 'user' && m.content.includes('world'))?.content
+      expect(提交原文, '★ 提交的正是 vim 编辑后的草稿').toBe('world')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+
+    // ── 重启：模式档来自设置（不是进程内状态）──────────────────────────────
+    const 二号 = startTui(cwd, home, mock.port)
+    try {
+      await 二号.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '第二面板起来')
+      expect(输入区(二号.screen()), '★ 重启后 vim 仍开着（偏好来自设置）').toContain('-- 插入 --')
     } finally {
       二号.kill()
       mock.close()

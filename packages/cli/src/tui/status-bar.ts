@@ -10,6 +10,7 @@
  *    布局好得多。丢的次序是一份显式的优先级表（见 `statusLine`），不是「谁在右边谁先死」。
  */
 import { clipToWidth, displayWidth } from './text-width.ts'
+import { vim模式字样, type VimMode } from './vim.ts'
 
 /** 状态栏要用到的全部素材（缺省 = 不显示那一段，**不显示 `0`**——那是另一句假话）。 */
 export interface StatusInput {
@@ -32,6 +33,11 @@ export interface StatusInput {
   branch?: { name: string; changed: number; detached: boolean }
   /** 累计成本（**没配定价就不给**，`spec/pricing.md` 口径①：缺账不当 0）。 */
   cost?: { total: number; currency: string }
+  /**
+   * vim 模式的当前档（`spec/tui.md` 刀24；`undefined` = vim 没开 ⇒ 整段不出现）。
+   * 它进**必留**段：普通态下敲字是命令、不进草稿——这一行不说，用户就是「敲了半天没反应」。
+   */
+  vim?: VimMode
 }
 
 /** 千位以上折成 `1.2k` / `12k` / `1.2M`（状态栏宽度是稀缺资源；精确值看 `/status`）。 */
@@ -79,12 +85,13 @@ function joinWidth(parts: readonly string[]): { text: string; width: number } {
  * 状态栏文本。`width` 缺省（拿不到终端宽度）⇒ 不裁剪，全给。
  *
  * 优先级（**从高到低**，装不下就从末尾丢）：
- * `模型`、`忙闲` → **必留**（「它是谁、它在跑吗」是这一行存在的理由）；
+ * `模型`、`忙闲` → **必留**（「它是谁、它在跑吗」是这一行存在的理由）；vim 模式开着时
+ * 前面还要加一段模式字样（`-- 普通 --` / `-- 插入 --`，刀24）——同样是「不看见就会误判」的那一类，故也在必留里；
  * 然后 `上下文水位` > `plan 档`（会不会写盘 > 花了多少）> `累计 token` > `分支` > `上轮耗时` > `成本`。
  */
 export function statusLine(input: StatusInput, width?: number): string {
   const 忙闲 = input.busy ? (input.interrupted ? '已中断（再按 Ctrl+C 退出）' : '运行中') : '空闲'
-  const 必留 = [input.model, 忙闲]
+  const 必留 = [...(input.vim === undefined ? [] : [vim模式字样(input.vim)]), input.model, 忙闲]
   const 可选: string[] = []
   if (input.context !== undefined) 可选.push(contextSegment(input.context))
   可选.push(`plan ${input.plan}`)
