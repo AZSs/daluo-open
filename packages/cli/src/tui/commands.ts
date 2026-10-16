@@ -12,7 +12,7 @@
  * `/compact` 在刀17e（真压缩闭环 + reclaim 闸如实回报）登记；`/theme` 在刀19（主题真的能换、写进设置）登记；
  * `/cost` `/context` 在刀25（读数真的读得出来：日志派生 + 与 `daluo usage` 同一份口径）登记；
  * `/vim` 在刀24（两态按键真的闭环、偏好写进设置）登记；
- * `/export` 等其余会话类命令等它们各自接上会话生命週期时再登记。
+ * `/export` 在刀26（真落盘 + 不覆盖 + 回执说清它**不是**字节备份）登记——**到此命令表没有待做的了**。
  */
 
 /** 一条命令的声明面。 */
@@ -32,6 +32,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口（只读面板，读会话日志）' },
   { name: 'cost', describe: '本会话花销：按模型拆的费用 / 累计 token / 轮次（只读面板；没配定价就只报 token）' },
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
+  { name: 'export', args: '[路径]', describe: '把本会话转写成 Markdown 落盘（省略路径 = .daluo/exports/；不覆盖既有文件）' },
   { name: 'fork', args: '[seq]', describe: '从本会话分叉出新会话并切过去（省略 seq = 整个会话；给了就截至那条）' },
   { name: 'help', describe: '键位与命令一览' },
   { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },

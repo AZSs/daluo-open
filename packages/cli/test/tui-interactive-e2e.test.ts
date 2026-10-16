@@ -1459,6 +1459,78 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     }
   }, 150_000)
 
+  it('★ 刀26：`/export` 把这场对话转写成 Markdown 落盘——回执给路径、**绝不覆盖**既有文件', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('导出用的一句话')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
+      // 收尾之后还有 `memory/extract` 那类尾巴事件会往日志里再补几条 ⇒ 等它静下来再导出，
+      // 否则「文件内容 == 那一刻的日志」这条断言会随机器快慢飘（同刀17e 的教训）
+      await sleep(800)
+
+      // 相对路径按 cwd 解析（用户给路径时的直觉）；文件名由测试给，避免跟时间戳较劲
+      tui.write('/export 导出.md')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已导出本会话'), 15_000, '/export 回执')
+      const 路径 = join(cwd, '导出.md')
+      expect(tui.screen(), '回执里要给**绝对路径**（不然用户不知道去哪找）').toContain(路径)
+      // 那一行比一屏宽 ⇒ 会折行（可能正好折在命令中间），所以判据按**词**判，不拿整串去比
+      expect(tui.screen(), '回执里要说明它不是备份（字节备份走 CLI 那条）').toContain('daluo log')
+      expect(tui.screen()).toContain('--export')
+
+      // ★ 硬判据：盘上那份是**这场对话**（说过的原话 + 助手那句），不是空壳
+      const 首次 = await readFile(路径, 'utf8')
+      expect(首次, '你说过的原话在里面').toContain('## 你说\n\n导出用的一句话')
+      expect(首次, '助手那轮也在').toContain('## 助手')
+      expect(首次, '头部有会话事实（日志落点）').toContain('- 日志：`')
+
+      // ★ 硬判据：同一条命令再来一次 ⇒ **拒绝 + 那个文件一字不改**（覆盖别人的文件不可逆）
+      tui.write('/export 导出.md')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已经存在'), 15_000, '重复导出被拒')
+      expect(await readFile(路径, 'utf8'), '★ 没覆盖').toBe(首次)
+
+      // 省略路径 ⇒ 缺省落点 `.daluo/exports/`（不往用户的仓库根目录扔文件）
+      tui.write('/export')
+      await sleep(300)
+      tui.write('\r')
+      // 同步点**不能**等 `.daluo/exports/` 这几个字：命令表那一行的 describe 里就有它，
+      // 补全列表一弹出来就满足（刀25 在那儿踩过一次假绿）。等**第二条回执**（第一条在上一轮里）。
+      await tui.waitFor((s) => (s.match(/已导出本会话/g) ?? []).length >= 2, 15_000, '缺省落点那条回执')
+      const 导出目录 = join(cwd, '.daluo', 'exports')
+      expect(existsSync(导出目录), '缺省落点是 .daluo/exports/').toBe(true)
+      const 缺省文件 = (await readdir(导出目录)).filter((f) => f.endsWith('.md'))
+      expect(缺省文件.length, '缺省落点里那份也在').toBe(1)
+      expect(await readFile(join(导出目录, 缺省文件[0]!), 'utf8'), '一样是这场对话').toContain('导出用的一句话')
+
+      // ★ 硬判据：**日志读不动时也要出声**（放在最后：这一步故意把日志弄坏）
+      // 读侧是 fail loud（`replayFile` 的损坏策略，见 `corruption-policy.ts`）——异常得被装配方兜住
+      // 并说一句原因，否则面板那句 `void … .then(…)` 就把它吞了 = 「按了没反应」（本仓禁止的失败静默）。
+      // **坏行不能落在末行**：末行残行是**容忍态**（当残尾如实报告、照样导出，那是另一条路）；
+      // 只有「中间坏了」才是 fail loud 那一态，所以坏行后面再补一条完整行。
+      const 日志们 = [...(await 读会话目录(cwd)).keys()]
+      expect(日志们.length, '这一场就一份会话日志').toBe(1)
+      const 坏日志 = join(cwd, '.daluo', 'sessions', 日志们[0]!)
+      await writeFile(坏日志, `${await readFile(坏日志, 'utf8')}这一行不是 JSON\n{"seq":99999,"type":"session/created"}\n`, 'utf8')
+      tui.write('/export 坏.md')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('日志读不动'), 15_000, '损坏日志要出声')
+      expect(existsSync(join(cwd, '坏.md')), '★ 读不动就不许落半份文件').toBe(false)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
   it('★ 刀8：Ctrl+C 语义——回合中第一次**不退出**（中断），第二次退出', async () => {
     const cwd = await tempDir()
     const home = await tempDir()

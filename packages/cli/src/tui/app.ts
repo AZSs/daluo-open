@@ -45,174 +45,20 @@ import { panelWindow } from './panel.ts'
 import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import { openDialog, type DialogItem, type DialogState } from './dialog.ts'
-import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget, type ThemeSwitchResult } from './panels.ts'
+import { panelActions, type SwitchPayload } from './panels.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
-import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 /** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
 import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
-import type { UsageFacts } from './usage-panel.ts'
-import type { ModelChoices } from './models.ts'
 import { bodyHeight, contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
-
-/** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
- *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
- *  **必填**：core 一定给（哪怕空串），壳这边缺了就画不出卡片正文——缺了会当场是类型错。 */
-export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string }
-export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: string }
-
-/**
- * 状态栏固定元信息（装配时已知——spec/tui.md 刀4 / 刀14）。
- * `contextWindow` 是配置声明的**上下文窗口**（`compact.contextWindowTokens`）——壳不猜模型能装多少。
- */
-export interface TuiMeta {
-  model: string
-  plan: string
-  contextWindow: number
-  /**
-   * 压缩保留窗口（刀25 `/context`）：与自动压缩**同一份**数字（`s.compact`，装配方给）——
-   * 壳不另写一份常量，否则「屏上说保留 40 条、实际按 20 条压」这种错永远查不出来。
-   */
-  compactKeep: { messages: number; tokens: number }
-}
-/**
- * 会话元信息（`/status` 用——刀9）：由装配方提供，壳不自己推算。
- * `logFile` 是**事件日志**落点，用户想知道「这次会话存在哪」时的唯一答案。
- */
-export interface TuiSessionInfo {
-  sessionId: string
-  logFile: string
-  cwd: string
-  /**
-   * 家目录（刀18，表头把长路径写成 `~/…` 用；`undefined` = 不缩写）。
-   * 它**不是**会话事实（不落日志、不进 `/status`），只是渲染表头的一件环境素材。
-   */
-  home?: string
-  /**
-   * 会话标题（刀17 `/rename`）：空串 = 还没起过名字。**不显示「未命名」这种兜底字**——
-   * 没名字就是没名字（与状态栏「没量到就不显示」同口径），起了名字才多一行。
-   */
-  title: string
-}
-/** 一轮结果：回复 + token 账（累计进状态栏）+ 花费（刀14，没配定价就没有）。 */
-export interface RunResult {
-  reply: string
-  usage?: { promptTokens: number; completionTokens: number }
-  cost?: { total: number; currency: string }
-}
-
-/**
- * `/model` 的候选由装配方合并后给进来（刀16）：合并规则（当前恒在 / 次序 / 探不到不是错误）
- * 在 `tui/models.ts`——那里有判据，壳只负责画那张表。
- */
-export interface TuiAppProps {
-  meta: TuiMeta
-  info: TuiSessionInfo
-  /**
-   * Ctrl+C（`exitOnCtrlC: false` 后归壳自己管）：语义由 `InterruptController` 定
-   * ——回合中中断当前 turn、空闲时退出（spec/agent-complete.md G1「一次中断、两次退出」）。
-   */
-  onInterrupt: () => void
-  /** 收尾退出（`/exit`；与空闲 Ctrl+C 同路——都由调用方的 dispose 负责收尾）。 */
-  onExit: () => void
-  /**
-   * 工作区文件索引（刀10 `@` 提及）：**第一次敲 `@` 才调**（懒加载，TUI 启动不为大仓库多等一拍），
-   * 由装配方给（`tui/file-index.ts`：`git ls-files` 优先、非 git 回落遍历）。返回的 promise 会被缓存。
-   */
-  loadFiles: () => Promise<FileIndex>
-  /**
-   * git 事实（刀14 状态栏的分支段）：复用 core 的 `git/facts.ts`（唯一来源）。
-   * 面板在**挂载时**与**每轮跑完**各调一次——后者不是多余：agent 自己会 `git checkout`/建 worktree，
-   * 分支显示一挂载就冻住的话，跑完一小时回头看的是**别的分支名**。
-   */
-  git: () => Promise<GitFacts>
-  /**
-   * 列可选模型（刀16 `/model` 面板的候选）：**合并规则在装配方**（当前 + 设置里声明的 + 探到的），
-   * 壳只负责画。探不到不是错误（spec/session-model.md 决策 2）——失败时把原因放进 `note` 如实显示，
-   * 而不是给一张空表让用户猜。
-   */
-  loadModels: () => Promise<ModelChoices>
-  /**
-   * 切本会话的模型（刀16）：写一条 `session/model-changed`，之后的请求都用新模型
-   * （spec/session-model.md 决策 1 + 决策 4）。**失败如实回报**——壳把原因打进消息区，不静默。
-   */
-  switchModel: (model: string) => Promise<{ ok: true } | { ok: false; error: string }>
-  /**
-   * 给本会话起名（刀17 `/rename`）：写一条 `session/renamed`，
-   * `daluo ls` / `/resume` 的候选里就按这个名字显示。**失败如实回报**（进消息区，不静默）。
-   */
-  renameSession: (title: string) => Promise<{ ok: true } | { ok: false; error: string }>
-  /**
-   * 列历史会话（刀17b `/resume` 面板的候选）：**IO 在装配方**（列目录 + fold 摘要），壳只画那张表。
-   * 同 `/model`：面板先开（带一句「正在列会话…」），候选回来再填。
-   */
-  loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
-  /**
-   * 列可回退的锚点（刀17d `/rewind` 面板的候选）：**IO 在装配方**——core 的 `planRevertAnchors`
-   * 逐条算「这个 seq 能不能当锚点、真回退时文件侧会怎样」（它**永不抛**：不可回也是一种结果，
-   * 不能回的那些也得如实摆出来），「那一刻说了什么」另读事件本体。壳只画那张表。
-   */
-  loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
-  /**
-   * 压一次本会话历史（刀17e `/compact`）：**IO 与判断都在装配方**（core 的 reclaim 闸决定压不压），
-   * 壳只把回执那几行打进消息区、并在**真的压了**之后作废那份过期的读数。
-   * 降级提示走传进来的 `warn`（壳把它接到消息区——缺省 `console.warn` 会把面板写花）。
-   * 名字不叫 `compactSession`：那个名字被结构门当「压缩引擎的调用面」数（见 `panels.ts` 同名处）。
-   */
-  runCompact: (warn: (message: string) => void) => Promise<CompactResult>
-  /**
-   * 起手那套主题（刀19）：**装配方判定**（设置里钉的档 + `system` 档探终端底色），壳只管渲染。
-   * 它是一份**具体主题**而不是偏好——壳不需要知道「为什么是深色」，那是回执要说的事。
-   */
-  theme: Theme
-  /** 列主题三档（`/theme` 面板的候选）：当前是哪一档由装配方标（它才知道设置里钉的是什么）。 */
-  loadTheme: () => Promise<{ items: DialogItem[]; note: string }>
-  /** 换主题（刀19）：写设置 + 立即生效；写不进去就**不换**并如实报错（见 `panels.ts` 同名处）。 */
-  switchTheme: (选择: string) => Promise<ThemeSwitchResult>
-  /**
-   * 读本会话的账（刀25 `/cost` `/context`）：装配方读会话日志派生（`usageForLog`：累计 + 按模型费用 +
-   * 当前压力），壳只负责把它摆成行。**一次读、两个面板共用**——它们看的是同一份日志。
-   */
-  loadUsage: () => Promise<UsageFacts>
-  /**
-   * 起手那一档 vim 模式（刀24）：**装配方读设置**（`ui.vim`）——壳不需要知道设置文件在哪，
-   * 只需要知道「这一刻它是开着还是关着」。
-   */
-  initialVim: boolean
-  /**
-   * 把 vim 模式这一档写进设置（刀24 `/vim`）。**只写设置**，切屏由壳自己做——但两条纪律同 `/theme`：
-   * 先写成功再切屏（写不进去就不换），失败要把**原因**返回给壳去说（壳不编）。
-   */
-  switchVim: (开: boolean) => Promise<{ ok: true; path: string } | { ok: false; error: string }>
-  /**
-   * 换会话（刀17b `/new` 与 `/resume` 采纳）：装配方换掉会话身份（id / 日志 / 标题 / 记忆注入账）
-   * 并把要上屏的历史回放出来；壳把 `entries` 铺进消息区、把 `info` 换进自己那份镜像。
-   *
-   * **失败如实回报**（进消息区）：换会话失败时**旧的会话必须还在**——所以装配方是「先备好新的、
-   * 再换」，不在中途把旧的拆掉。
-   */
-  switchSession: (target: SwitchTarget) => Promise<SwitchResult<TuiSessionInfo>>
-  /**
-   * 跑一轮（流式增量经 `onDelta`——正文与思维链同一条通道，`kind` 在载荷里，刀15；
-   * 工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。
-   */
-  run: (
-    prompt: string,
-    onDelta: (d: ModelDelta) => void,
-    onToolCall: (e: ToolCallEvent) => void,
-    onToolResult: (e: ToolResultEvent) => void,
-  ) => Promise<RunResult>
-  /** `!` 本机命令（刀21）：走 core 的同一条 dispatch，但**不落事件**（口径与理由见 `tui/shell-mode.ts`）。 */
-  runShell: (
-    命令: string, onToolCall: (e: ToolCallEvent) => void, onToolResult: (e: ToolResultEvent) => void,
-  ) => Promise<{ ok: boolean; 耗时毫秒: number }>
-}
+// 契约面（props / 结果 / 壳内部小结构）搬在 `app-types.ts`（刀26：本文件贴着 800 行红线）。
+import type { RunResult, ToolCallEvent, ToolResultEvent, TuiAppProps, TuiMeta, TuiSessionInfo } from './app-types.ts'
 
 export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
   return h(TuiApp, props)
@@ -468,6 +314,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     switchTheme: props.switchTheme,
     setTheme,
     loadUsage: props.loadUsage,
+    // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
+    usageContext: () => ({
+      窗口: props.meta.contextWindow,
+      保留: props.meta.compactKeep,
+      ...(lastPrompt !== undefined ? { 上一轮: lastPrompt } : {}),
+    }),
+    exportSession: props.exportSession,
     applySwitch: 落会话切换,
     // 压缩**真的提交**了：状态栏那个「上下文水位」是**上一轮量到的** promptTokens，
     // 而历史刚被重写 ⇒ 那个数已经不对应当前历史了。作废它（下次跑完重新量），
@@ -510,16 +363,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'rename': 面板.rename(cmd.args); return
       case 'theme': 面板.theme(cmd.args); return
       case 'vim': 切键位(cmd.args); return
-      // 刀25：两条读数面板。素材里「窗口 / 保留窗口 / 上一轮实测」是壳当下的读数（换过会话就是新会话的）。
+      // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
       case 'cost':
-      case 'context': {
-        面板.openUsagePanel(cmd.name, {
-          窗口: props.meta.contextWindow,
-          保留: props.meta.compactKeep,
-          ...(lastPrompt !== undefined ? { 上一轮: lastPrompt } : {}),
-        })
-        return
-      }
+      case 'context': 面板.openUsagePanel(cmd.name); return
+      case 'export': 面板.导出(cmd.args); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——

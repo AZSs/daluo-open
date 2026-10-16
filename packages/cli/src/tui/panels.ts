@@ -18,6 +18,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { contextItems, costItems, type UsageFacts } from './usage-panel.ts'
 import type { CompactResult } from './compact.ts'
+import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
 import type { TuiEntry } from './screen.ts'
 
@@ -105,6 +106,16 @@ export interface PanelActionDeps<Info extends SessionFace> {
   /** 把一次换会话的结果落屏：消息区整块换掉 + 读数清零 + 一条带回执的系统条目。 */
   applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork' | 'rewind') => void
   /**
+   * 把本会话转写成 Markdown 落盘（刀26 `/export`）：`IO 在装配方`（读日志 + 写文件），
+   * 路径省略 ⇒ 装配方给缺省落点（`.daluo/exports/`）。成功给回执行、失败给原因（都进消息区）。
+   */
+  exportSession: (路径?: string) => Promise<导出结果>
+  /**
+   * `/context` 要的壳侧素材（刀25）：窗口 / 压缩保留窗口 / 上一轮实测。
+   * **取值函数**——它是壳当下的读数（换过会话就是新会话的），闭包常量会过期。
+   */
+  usageContext: () => { 窗口: number; 保留: { messages: number; tokens: number }; 上一轮?: number }
+  /**
    * 历史被重写了（压缩**真的提交**了）⇒ 壳里那份「上一轮读数」不再对应当前历史（上下文水位会虚高）。
    * 它不是压缩的结果，而是**一条读数的作废**——作废就是作废（下次跑完再量），不拿估算值冒充读数。
    */
@@ -120,11 +131,11 @@ export interface PanelActions {
   /**
    * 开本会话的账（刀25）：`/cost` 与 `/context` 是同一次读的两种摆法。
    *
-   * 第二参数是**壳自己那几件读数与配置**（窗口 / 压缩保留窗口 / 上一轮实测）——它们不是「账」的一部分，
-   * 而是渲染 `/context` 时才要的素材；由调用方在**这一次**给出（`props.meta` 与壳的 state 都是当下的值，
-   * 换过会话之后这里的窗口就是新会话的）。
+   * `/context` 另要**壳自己那几件读数与配置**（窗口 / 压缩保留窗口 / 上一轮实测）——它们不是「账」
+   * 的一部分，而是渲染 `/context` 时才要的素材，故由 `deps.usageContext()` 在**这一次**取
+   * （取值函数而不是常量：换过会话之后，窗口就该是新会话的）。
    */
-  openUsagePanel: (kind: 'cost' | 'context', 上下文: { 窗口: number; 保留: { messages: number; tokens: number }; 上一轮?: number }) => void
+  openUsagePanel: (kind: 'cost' | 'context') => void
   /** 开新会话（刀17b）/ 从本会话分叉（刀17c）/ 回退到某个锚点（刀17d）。 */
   newSession: () => void
   fork: (args: string) => void
@@ -135,6 +146,8 @@ export interface PanelActions {
   compact: () => void
   /** `/theme [system|dark|light]`（刀19）：不带参数开选择器，带了就直切。 */
   theme: (args: string) => void
+  /** `/export [路径]`（刀26）：把本会话转写成 Markdown 落盘（缺省落点由装配方定）。 */
+  导出: (args: string) => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
   acceptModel: (state: DialogState) => void
   acceptSession: (state: DialogState) => void
@@ -191,13 +204,13 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
    * 用户若是「Esc 掉再另开一个」，回来的旧账不塞进新面板（同 ① 号不变量）。
    * `note` 由纯函数给（没配定价、没跑过轮、残尾这些「为什么这一行不在」都写在里面）。
    */
-  const openUsagePanel = (kind: 'cost' | 'context', 上下文: { 窗口: number; 保留: { messages: number; tokens: number }; 上一轮?: number }): void => {
+  const openUsagePanel = (kind: 'cost' | 'context'): void => {
     const 标题 = kind === 'cost' ? '本会话花销' : '上下文'
     deps.setPanel(openDialog('info', 标题, [], '正在读本会话的账…'))
     void deps.loadUsage().then((f) => {
       const r = kind === 'cost'
         ? costItems(f)
-        : contextItems({ ...上下文, ...(f.压力 !== undefined ? { 压力: f.压力 } : {}) })
+        : contextItems({ ...deps.usageContext(), ...(f.压力 !== undefined ? { 压力: f.压力 } : {}) })
       deps.setPanel((d) => (d === null || d.kind !== 'info' || d.title !== 标题 ? d : { ...d, all: r.items, note: r.note }))
     })
   }
@@ -347,6 +360,21 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
   }
 
   /**
+   * `/export [路径]`（刀26）：把本会话转写成 Markdown 落盘。
+   *
+   * **不替用户改路径**（不补扩展名、不覆盖那份旧的）：路径原样交给装配方（相对路径按 cwd 解析），
+   * 已经存在就失败并说明——导出是复制真相，覆盖别人的文件不可逆。也**不往 stdout 吐**：
+   * alternate screen 正占着屏，而且这条路是「给人看的转写」，字节备份另有一条
+   * （`daluo log --export`，回执里就写着这句）。
+   */
+  const 导出 = (args: string): void => {
+    const 路径 = args.trim()
+    void deps.exportSession(路径 === '' ? undefined : 路径).then((r) => {
+      deps.pour(r.ok ? r.lines.join('\n') : `导出失败：${r.error}`)
+    })
+  }
+
+  /**
    * 采纳会话选择器里光标那项（`/resume`）。
    *
    * 选中的就是当前会话 ⇒ **只给一句回执，不重放**：重放会把屏上已有的对话换成从日志 fold 出来的
@@ -376,5 +404,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }

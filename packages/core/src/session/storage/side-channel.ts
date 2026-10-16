@@ -143,4 +143,10 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 1,
     why: '`Ctrl+G` 外部编辑器的**一次性草稿件**（tmpdir 下的 `daluo-draft-xxxxxx/draft.md`，spec/tui.md 刀22）：既不是会话真相、也不是用户的持久文件（跑完即清）。写不进去的后果由**结局**表达 —— 归 `failed` 并由回执如实说出「外部编辑器没跑成」，所以**不许**经旁路 seam：经了就把「写不进」洗成静默成功，用户以为草稿交出去了、其实没有。',
   },
+  {
+    file: 'packages/cli/src/tui/export.ts',
+    role: 'user-file',
+    sites: 1,
+    why: '`/export` 转写出的 Markdown（用户给的路径或 `.daluo/exports/`，spec/tui.md 刀26）：它是**给用户带走的文件**，写不进去必须 fail loud —— 由回执把原因说出来（已存在也不覆盖），**不许**经旁路 seam：经了就把「写不进 / 已存在」洗成静默成功，用户以为导出成功了、其实盘上什么都没有。',
+  },
 ]
