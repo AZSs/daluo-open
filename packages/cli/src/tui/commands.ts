@@ -55,6 +55,7 @@ export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: 'Ctrl+O', action: '折叠的正文 / 思维链：全展开 → 全折叠，否则全展开（工具卡按 5 行折、思维链按 3 行，折起时写明还剩几行）' },
   { keys: 'Esc', action: '关补全列表 / 关模态面板（不落任何事件）/ 关帮助面板 / 退出搜索；都没有时清空输入' },
   { keys: '?', action: '开/关帮助面板（只认空输入；有草稿时照常打出一个 ?）' },
+  { keys: '!', action: '本机命令（`!git status`）：整行走本机 shell——不进模型、也不进会话日志' },
   { keys: 'Ctrl+C', action: '回合中中断；空闲（或连按两次）收尾退出；模态面板里先只关面板' },
 ]
 
