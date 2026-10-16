@@ -137,4 +137,10 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 2,
     why: '孤儿账本 `<cwd>/.daluo/processes.jsonl`（`G2-47`，spec/orphan-reaper.md）：两处（追加一笔 / 收尸后清账）。它是**旁路备忘**（「我们起过什么」），缺了只是下次启动收不到、**不会杀错** —— 所以走 `safeSideChannel`：写不进去出声降级，绝不打断起任务/收尸。',
   },
+  {
+    file: 'packages/cli/src/tui/external-editor.ts',
+    role: 'tool-artifact',
+    sites: 1,
+    why: '`Ctrl+G` 外部编辑器的**一次性草稿件**（tmpdir 下的 `daluo-draft-xxxxxx/draft.md`，spec/tui.md 刀22）：既不是会话真相、也不是用户的持久文件（跑完即清）。写不进去的后果由**结局**表达 —— 归 `failed` 并由回执如实说出「外部编辑器没跑成」，所以**不许**经旁路 seam：经了就把「写不进」洗成静默成功，用户以为草稿交出去了、其实没有。',
+  },
 ]

@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀21）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀22）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -104,8 +104,9 @@ interface Tui {
   write: (d: string) => void
   /** 累积的原始字节流（含全部历史帧）。 */
   raw: () => string
-  /** **末帧**：alt screen 每帧以 `\x1b[?2026h` 起、`\x1b[?2026l` 止，取最后一个起点之后的内容。
-   *  拿累积流直接 `includes` 等于「历史上出现过」，会把已经不在屏上的东西算成还在——本轮踩过。 */
+  /** **末帧**：alt screen 每帧以 `\x1b[?2026h` 起、`\x1b[?2026l` 止，取最后一个**已收尾**的帧的内容
+   *  （收尾标记没到的**半帧**不作数，见 `startTui` 里的注释）。拿累积流直接 `includes` 等于
+   *  「历史上出现过」，会把已经不在屏上的东西算成还在——本轮踩过。 */
   screen: () => string
   exitCode: () => number | null
   waitFor: (pred: (s: string) => boolean, ms: number, label: string) => Promise<void>
@@ -129,10 +130,27 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
   term.onData((d) => { out += d })
   term.onExit(({ exitCode }) => { code = exitCode })
   const 去色 = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, '')
+  /**
+   * **末帧**：只认**已经收尾**的那一帧——`\x1b[?2026l` 到了才算数。
+   *
+   * 为什么（刀19 在 pre-commit 重载下红过一次，本地加负载复现）：一帧的字节会被 pty **分批**
+   * 交到测试手里（一帧几百到几 KB，pty 缓冲满了就分两次吐），于是「取最后一个 `2026h` 之后
+   * 的内容」拿到的可能是**半帧**。半帧是**从未在屏上成立过**的画面：复现那次红的是 `/theme`
+   * 面板里 `深色`/`浅色` 那两行刚好吃在后半段，而 `waitFor` 恰好在半帧上就满足了它的条件
+   * （`当前：跟随终端` 在前半段）⇒ 紧随其后的断言看到的是同一个半帧，报「面板里没有『深色』」。
+   * 半帧不作数 ⇒ `waitFor` 与 `screen` 看到的是**同一帧**，不会再各看一半。
+   * 找不到任何收尾标记（终端不支持同步输出那种情形）就退回旧行为：从最后一个起点取到末尾。
+   */
+  const 末帧 = (): string => {
+    const 止 = out.lastIndexOf('\x1b[?2026l')
+    if (止 < 0) return out
+    const 起 = out.lastIndexOf('\x1b[?2026h', 止)
+    return 起 < 0 ? out : out.slice(起, 止)
+  }
   const waitFor = async (pred: (s: string) => boolean, ms: number, label: string): Promise<void> => {
     const t0 = Date.now()
     while (Date.now() - t0 < ms) {
-      if (pred(去色(out.slice(out.lastIndexOf('\x1b[?2026h'))))) return
+      if (pred(去色(末帧()))) return
       await sleep(50)
     }
     throw new Error(`等不到「${label}」；末帧：\n${JSON.stringify(去色(out.slice(-800)))}`)
@@ -140,7 +158,7 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
   return {
     write: (d) => { term.write(d) },
     raw: () => out,
-    screen: () => 去色(out.slice(out.lastIndexOf('\x1b[?2026h'))),
+    screen: () => 去色(末帧()),
     exitCode: () => code,
     waitFor,
     kill: () => { try { term.kill() } catch { /* 已死 */ } },
@@ -164,6 +182,16 @@ afterEach(async () => {
 function 消息区(s: string): string {
   const 线 = s.lastIndexOf('─'.repeat(30))
   return 线 < 0 ? s : s.slice(0, 线)
+}
+
+/**
+ * 末帧里的**输入区**（最后一条通栏分隔线之后的全部内容——包括它下面那行状态栏）。
+ * 判「草稿里现在是什么」必须看这一段：`消息区` 按定义**不含**它（刀22 的 e2e 第一版把输入区
+ * 当消息区判，断言当场红——而那正是版式的第一性事实：草稿在分隔线下面）。
+ */
+function 输入区(s: string): string {
+  const 线 = s.lastIndexOf('─'.repeat(30))
+  return 线 < 0 ? s : s.slice(线)
 }
 
 /** 会话目录（`.daluo/sessions`）下的全部日志（文件名 → 全文）：判「写没写、写进哪一份」用**盘上的事实**，不看屏。 */
@@ -198,16 +226,49 @@ async function 等落盘(cwd: string, needle: string, ms: number): Promise<Map<s
  *
  * 为什么判据只能走盘（刀17d 实测的两条）：这个 mock 答得太快（~70ms），屏上「运行中」那一帧
  * 根本采样不到；而累积流里每帧都会重绘「干完了。」，数它出现几次同样不可靠。
+ * **但它不是「可以提交下一轮了」的同步点**——见函数体的注释。
  */
-async function 等回合落盘(cwd: string, needle: string, ms: number): Promise<Map<string, string>> {
+async function 等回合落盘(cwd: string, needle: string, ms: number, tui: Tui): Promise<Map<string, string>> {
   const t0 = Date.now()
   for (;;) {
     const 们 = await 读会话目录(cwd)
     for (const 文 of 们.values()) {
       if (!文.includes(needle)) continue
-      if (解析事件(文).some((e) => e.type === 'message/assistant')) return 们
+      if (!解析事件(文).some((e) => e.type === 'message/assistant')) continue
+      // ★ **光看盘不够**（刀17e 在 pre-commit 重载下连踩两次）：助手事件是 core 写的，
+      //   壳的 `busy` 在它**之后**才落下；而 `submit()` 在 busy 时直接返回（`if (!text || busy) return`）
+      //   —— 「盘上落定了、屏上还在运行中」的窗口里提交下一轮 = 什么都没发生（那 250ms 的
+      //   `sleep` 平时够、重载下不够，超时在 40s 后才发作，红得看不出根因）。
+      //   两个合起来才是「这一轮跑完了」的诚实定义：盘上有助手事件 **且** 壳闲下来了。
+      if (!tui.screen().includes('运行中')) return 们
     }
     if (Date.now() - t0 > ms) throw new Error(`等不到「${needle}」这一轮跑完；现有：${[...们.keys()].join(' / ')}`)
+    await sleep(100)
+  }
+}
+
+/**
+ * 等 mock 的**请求记录**里出现某一笔（`rec` 是 `mock-llm.mjs` 逐行追加的 JSONL），
+ * 回来时给全部请求体（逐行解析，跳过读不懂的行——同一个原因见 `解析事件`）。
+ *
+ * 为什么判**请求体**的用例必须拿它当同步点（刀17e 记下的坑）：`等回合落盘` 的判据是
+ * 「这份日志里有 needle **且**有助手事件」——可日志里**早就**有前几轮的助手事件，
+ * 于是「这一轮的用户事件刚落、助手还没来」的时候它就已经满足了。轻载下看不出毛病
+ * （mock 把记录写在应答**之前**，快得像同一个瞬间），pre-commit 里全量跑（重载）时就会
+ * 读到「这一轮还没打到 mock」的那一刻 ⇒ 断言红得莫名其妙，而且本地单跑永远复现不了。
+ */
+async function 等请求(
+  rec: string,
+  needle: string,
+  ms: number,
+): Promise<{ body: { messages: { role: string; content: unknown }[] } }[]> {
+  const t0 = Date.now()
+  for (;;) {
+    const 全部 = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).flatMap((l) => {
+      try { return [JSON.parse(l) as { body: { messages: { role: string; content: unknown }[] } }] } catch { return [] }
+    })
+    if (全部.some((b) => JSON.stringify(b.body.messages).includes(needle))) return 全部
+    if (Date.now() - t0 > ms) throw new Error(`等不到「${needle}」打到 mock；记录里现有 ${全部.length} 笔`)
     await sleep(100)
   }
 }
@@ -238,7 +299,7 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
   }
 }
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀21）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀22）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -984,11 +1045,11 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('第一句：回退源')
       await sleep(250)
       tui.write('\r')
-      await 等回合落盘(cwd, '第一句：回退源', 25_000)
+      await 等回合落盘(cwd, '第一句：回退源', 25_000, tui)
       tui.write('第二句：回退源')
       await sleep(250)
       tui.write('\r')
-      const 源 = await 等回合落盘(cwd, '第二句：回退源', 25_000)
+      const 源 = await 等回合落盘(cwd, '第二句：回退源', 25_000, tui)
       expect(源.size, '开局只有一份日志').toBe(1)
       const 源名 = [...源.keys()][0]!
       const 源原文 = await 等日志静下来(cwd, 源名)
@@ -1040,7 +1101,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('第三句：回退后')
       await sleep(250)
       tui.write('\r')
-      const 收尾 = await 等回合落盘(cwd, '第三句：回退后', 25_000)
+      const 收尾 = await 等回合落盘(cwd, '第三句：回退后', 25_000, tui)
       expect(收尾.size, '回退不会每轮再造一份').toBe(2)
       expect(收尾.get(新名), '★ 回退之后的话写进新那份日志').toContain('第三句：回退后')
       expect(收尾.get(源名), '★ 源会话仍然一个字不改').toBe(源原文)
@@ -1064,15 +1125,18 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
 
       // 第一轮：一段**巨长**的正文（12k 字符 ≈ 3k token ⇒ 折掉它就过得了绝对地板 2000）
       // 走真 bracketed paste（>1000 字符会折成占位符，提交时展开回原文）——逐字符打 12k 太慢。
+      // **这一轮的等待给得比别处宽**（90s，别处 25–40s）：36KB 的粘贴要经 pty 分批灌进子进程，
+      // 机器被别的东西占满时（开发机上的常态）这一轮实测要几十秒——40s 在 pre-commit 里红过一次，
+      // 那不是产品慢，只是这台机器的余量不够（判据本身没错，错的预算）。
       tui.write(`\x1b[200~第一轮：${'甲'.repeat(12_000)}\x1b[201~`)
       await sleep(500)
       tui.write('\r')
-      await 等回合落盘(cwd, '第一轮', 40_000)
+      await 等回合落盘(cwd, '第一轮', 90_000, tui)
       // 第二轮：紧接着的一句话（让「保留最近 3 条」之外真的存在一条可折的巨长消息）
       tui.write('第二轮：小问题')
       await sleep(250)
       tui.write('\r')
-      const 一份 = await 等回合落盘(cwd, '第二轮：小问题', 40_000)
+      const 一份 = await 等回合落盘(cwd, '第二轮：小问题', 90_000, tui)
       expect(一份.size, '开局只有一份日志').toBe(1)
       const 名 = [...一份.keys()][0]!
       expect(tui.screen(), '跑过两轮 ⇒ 状态栏有上下文水位（这一段的读数待会儿要被作废）').toContain('ctx ')
@@ -1108,9 +1172,9 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('第三轮：压完了')
       await sleep(250)
       tui.write('\r')
-      await 等回合落盘(cwd, '第三轮：压完了', 40_000)
-      const 请求体 = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean)
-        .map((l) => JSON.parse(l) as { body: { messages: { role: string; content: unknown }[] } })
+      await 等回合落盘(cwd, '第三轮：压完了', 90_000, tui)
+      // 「这一轮落了盘」≠「这一轮的请求已到 mock」：要判请求体就得等请求体真到（见 `等请求` 的注释）。
+      const 请求体 = await 等请求(rec, '第三轮：压完了', 20_000)
       const 摘要处 = 请求体.findIndex((b) => JSON.stringify(b.body.messages).includes('以上是本次会话的完整记录'))
       expect(摘要处, '★ 压缩真发了一次摘要请求（尾部那条指令；这一笔就是它花的钱）').toBeGreaterThanOrEqual(0)
       expect(JSON.stringify(请求体[摘要处]?.body.messages), '摘要请求带的是压之前的**整份**历史（摘要读的是全貌）')
@@ -1378,6 +1442,67 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('\r')
       await tui.waitFor((s) => 消息区(s).includes('用法：`!<命令>`'), 10_000, '空命令的用法提示')
       expect(await 对话请求(), '空命令同样不进对话（对话请求一动不动）').toBe(一轮之后)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
+  it('★ 刀22：`Ctrl+G` 真起编辑器改草稿（交接完屏还回得来）、`Ctrl+S` 与暂存槽对调', async () => {
+    /**
+     * 「编辑器」= 一个 node 脚本（**真起进程、真走临时文件**）：草稿以 `不改` 开头就不动，否则盖成一句固定正文。
+     * 为什么不真起 vim：本用例要判的是「**交接之后还回得来**」与端到端接线，不是 vim 本身；
+     * 一份行为确定的脚本才能把「改了 / 没改」两条路都判到（终端交接那一半是 ink `suspendTerminal` 的事）。
+     */
+    const 家 = await tempDir()
+    const 编辑器 = join(家, 'ed.mjs')
+    await writeFile(
+      编辑器,
+      [
+        "import { readFileSync, writeFileSync } from 'node:fs'",
+        'const 文件 = process.argv[2]',
+        'const 原文 = readFileSync(文件, \'utf8\')',
+        "writeFileSync(文件, 原文.startsWith('不改') ? 原文 : '外部编辑器写的草稿')",
+      ].join('\n'),
+      'utf8',
+    )
+    const { cwd, mock, tui } = await 起面板({ EDITOR: `"${process.execPath}" "${编辑器}"` })
+    try {
+      tui.write('编辑器前的草稿')
+      await sleep(200)
+      tui.write('\x07') // Ctrl+G（0x07：老终端里是 BEL，raw mode 下就是一个普通控制字符）
+      await tui.waitFor((s) => 消息区(s).includes('外部编辑器改写完了'), 30_000, 'Ctrl+G 的回执')
+      const 首帧 = 输入区(tui.screen())
+      expect(首帧, '输入区换成编辑器里那份正文').toContain('外部编辑器写的草稿')
+      expect(首帧, '是**替换**不是追加：原来那份不在输入区了').not.toContain('编辑器前的草稿')
+      expect(消息区(tui.screen()), '回执点明还能撤回去').toContain('Ctrl+Z')
+      // ★ 交接的证据（字节级）：先**退出**备用屏把终端让给子进程，随后又**回来**（起手那次早于这一对）
+      const 流 = tui.raw()
+      expect(流, '真的退出过备用屏（`1049l`）').toContain('\x1b[?1049l')
+      expect(
+        流.slice(流.lastIndexOf('\x1b[?1049l')).includes('\x1b[?1049h'),
+        '★ 交接完又回到备用屏——不能把用户扔在主屏上（坐标/滚动全乱）',
+      ).toBe(true)
+
+      // 编辑器里没改那份：一条命令一个回执，草稿一个字不动
+      tui.write('\x15') // Ctrl+U：清掉输入区
+      await sleep(150)
+      tui.write('不改这个')
+      await sleep(200)
+      tui.write('\x07')
+      await tui.waitFor((s) => 消息区(s).includes('编辑器里没改动'), 30_000, '「没改动」的回执')
+      expect(输入区(tui.screen()), '没改 ⇒ 草稿一个字不动').toContain('不改这个')
+
+      // Ctrl+S：收进暂存槽（输入区空出来）→ 再按一次取回
+      tui.write('\x13') // Ctrl+S（0x13）
+      await tui.waitFor((s) => 消息区(s).includes('草稿已暂存'), 15_000, '暂存的回执')
+      expect(输入区(tui.screen()), '暂存之后输入区该空出来（那条草稿搬进槽里了）').not.toContain('不改这个')
+      tui.write('\x13')
+      await tui.waitFor((s) => 消息区(s).includes('取回暂存的草稿'), 15_000, '取回的回执')
+      expect(输入区(tui.screen()), '取回来还是它').toContain('不改这个')
+      // 暂存是**这次进程内**的事（不落盘、不进会话日志）：会话目录里不该有它的痕
+      const 日志 = [...(await 读会话目录(cwd)).values()].join('\n')
+      expect(日志, '暂存的草稿不进会话日志').not.toContain('不改这个')
     } finally {
       tui.kill()
       mock.close()
