@@ -2179,10 +2179,13 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       for (const l of 框行) {
         expect(缩进(l), `★ 代码框的每一行都在栅格上：${JSON.stringify(l)}`).toBe(4)
         expect(版心(l).startsWith('  │ '), '每一行都从 `│ ` 起（续行不许丢边框）').toBe(true)
+        expect(l.endsWith(' │'), '★ 刀32：右边框也在（四边闭合，不再是半个框）').toBe(true)
       }
+      expect(new Set(框行.map((l) => l.length)).size, '★ 框的每一行一样宽（右边缘落在同一列）').toBe(1)
       const 代码原文 = `const MARK31 = '${'X'.repeat(150)}'`
       expect(
-        框行.map((l) => 版心(l).slice(4)).join('').replace(/\s+/g, ''),
+        // 先剥右边框（刀32 起框是四边闭合的）：`  │ ` 之后是正文，行尾那个 ` │` 不是内容
+        框行.map((l) => 版心(l).slice(4).replace(/ │$/, '')).join('').replace(/\s+/g, ''),
         '折行不许吃字（断点那个空白是允许丢的）',
       ).toBe(代码原文.replace(/\s+/g, ''))
     } finally {

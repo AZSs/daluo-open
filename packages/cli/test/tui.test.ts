@@ -208,9 +208,9 @@ describe('TUI markdown 按宽折行（spec/tui.md 刀31）', () => {
     const 框行 = 行.filter((l) => l.includes('x'))
     expect(框行.length, '100 列代码在 40 列里必须折成多行').toBeGreaterThan(1)
     for (const l of 框行) expect(l.startsWith('│ '), `续行丢了边框：${JSON.stringify(l)}`).toBe(true)
-    expect(框行.map((l) => l.slice(2)).join(''), '正文一字不差').toBe(代码行)
-    expect(行[0]).toBe('┌')
-    expect(行[行.length - 1]).toBe('└─')
+    expect(框行.map((l) => l.slice(2, -2).replace(/ +$/, '')).join(''), '正文一字不差（去掉右边框与补齐的空白）').toBe(代码行)
+    expect(行[0]!.startsWith('┌') && 行[0]!.endsWith('┐'), '上边闭合').toBe(true)
+    expect(行[行.length - 1]!.startsWith('└') && 行[行.length - 1]!.endsWith('┘'), '下边闭合').toBe(true)
   })
 
   it('★ 引用：长句折、续行同样补 `│ `（引文的每一行都在框里）', () => {
@@ -268,6 +268,43 @@ describe('TUI markdown 按宽折行（spec/tui.md 刀31）', () => {
     } finally {
       chalk.level = 原级
     }
+  })
+})
+
+describe('TUI markdown 代码框补右边框（spec/tui.md 刀32）', () => {
+  /** 一行剥掉 ANSI 之后的显示宽（对齐判据量的是屏上的列）。 */
+  const 宽 = (l: string): number => displayWidth(l)
+
+  it('★ 四边闭合：上下边补 `─`、右边缘落在同一列（框宽按本块最长行，不拉满终端）', () => {
+    const 行 = renderMarkdownToAnsi('```ts\nconst a = 1\nlet bb = 22\n```', undefined, 60).split('\n')
+    expect(行[0], '上边：`┌ <语言> ` + 补 `─` + `┐`').toMatch(/^┌ ts ─+┐$/)
+    expect(行[行.length - 1], '下边').toMatch(/^└─+┘$/)
+    for (const l of 行.slice(1, -1)) expect(l, `体行右侧有线：${JSON.stringify(l)}`).toMatch(/ │$/)
+    expect(new Set(行.map(宽)).size, '框的每一行一样宽（右边缘同列 = 这就是「闭合」）').toBe(1)
+    // 框宽 = 最长体行 + 4（`│ ` 与 ` │`）：短代码块不该拖出一条长尾巴
+    expect(宽(行[0]!), '按内容定宽，不是按可用宽 60').toBe(宽('│ let bb = 22 │'))
+    expect(宽(行[0]!)).toBeLessThan(60)
+  })
+
+  it('★ 长行折行后框拉到可用宽、短行补空格对齐（右边缘仍在同一列）', () => {
+    const 行 = renderMarkdownToAnsi(`\`\`\`\n${'x'.repeat(60)}\n\`\`\``, undefined, 40).split('\n')
+    expect(new Set(行.map(宽)).size, '每一行都是 40 列').toBe(1)
+    expect(宽(行[0]!)).toBe(40)
+    expect(行[2], '短的那一行补空格到同宽').toMatch(/^│ x+ +│$/)
+  })
+
+  it('★ 宽度记账走显示列：中文代码行、空行、语言名带中文都不歪', () => {
+    const 行 = renderMarkdownToAnsi('```\n中文行\n\n结尾\n```', undefined, 40).split('\n')
+    expect(new Set(行.map(宽)).size).toBe(1)
+    expect(行[2], '空行也在框里（不是断开的）').toMatch(/^│ +│$/)
+    const 中 = renderMarkdownToAnsi('```\n中文\n```', undefined, 40).split('\n')
+    // `中文` = 4 列 ⇒ 框宽 4 + 4 = 8（按码元数记账的话这里会是 6）
+    expect(宽(中[0]!), '中文按两列记账').toBe(8)
+  })
+
+  it('不给宽 ⇒ 老外观（只有左边框、不折）——纯函数调用方逐字不变', () => {
+    expect(renderMarkdownToAnsi('```ts\nconst a = 1\nlet bb = 22\n```'))
+      .toBe('┌ ts\n│ const a = 1\n│ let bb = 22\n└─')
   })
 })
 
